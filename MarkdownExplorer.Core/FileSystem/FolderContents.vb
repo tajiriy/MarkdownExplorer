@@ -42,8 +42,13 @@ Namespace FileSystem
         ''' <summary>ファイルの大きさを、標準エクスプローラと同じく KB 単位（切り上げ、桁区切り付き）で表す。フォルダは空にする。</summary>
         Public Shared Function FormatSize(entry As FileEntry) As String
             If entry Is Nothing Then Throw New ArgumentNullException(NameOf(entry))
-            If entry.IsDirectory Then Return ""
-            Dim kilobytes As Long = (entry.Size + 1023) \ 1024
+            Return FormatSize(entry.Size, entry.IsDirectory)
+        End Function
+
+        ''' <summary>大きさの表示（<see cref="FormatSize(FileEntry)"/> と同じ。検索結果の行など。M1-85）。</summary>
+        Public Shared Function FormatSize(size As Long, isDirectory As Boolean) As String
+            If isDirectory Then Return ""
+            Dim kilobytes As Long = (size + 1023) \ 1024
             Return kilobytes.ToString("#,0", CultureInfo.InvariantCulture) & " KB"
         End Function
 

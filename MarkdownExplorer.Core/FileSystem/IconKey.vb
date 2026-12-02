@@ -22,9 +22,15 @@ Namespace FileSystem
         ''' <summary>拡張子ごとのキャッシュのキー（拡張子は小文字。拡張子がなければ空）。個別に取る項目は Nothing。</summary>
         Public Shared Function ForEntry(entry As FileEntry) As String
             If entry Is Nothing Then Throw New ArgumentNullException(NameOf(entry))
-            If entry.IsDirectory Then Return Folder
-            Dim extension As String = Path.GetExtension(entry.Name).ToLowerInvariant()
-            If PerFileExtensions.Contains(extension) AndAlso Not entry.IsCloudOnly Then Return Nothing
+            Return ForName(entry.Name, entry.IsDirectory, entry.IsCloudOnly)
+        End Function
+
+        ''' <summary>名前と種類から、<see cref="ForEntry"/> と同じキーを返す（検索結果の行など、<see cref="FileEntry"/> のないとき。M1-85）。</summary>
+        Public Shared Function ForName(name As String, isDirectory As Boolean, isCloudOnly As Boolean) As String
+            If name Is Nothing Then Throw New ArgumentNullException(NameOf(name))
+            If isDirectory Then Return Folder
+            Dim extension As String = Path.GetExtension(name).ToLowerInvariant()
+            If PerFileExtensions.Contains(extension) AndAlso Not isCloudOnly Then Return Nothing
             Return extension
         End Function
 

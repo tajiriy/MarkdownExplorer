@@ -54,6 +54,7 @@ Partial Class ExplorerForm
         Me.ModifiedColumn = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
         Me.TypeColumn = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
         Me.SizeColumn = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
+        Me.LocationColumn = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
         Me.PreviewPanel = New System.Windows.Forms.Panel()
         Me.StatusBar = New System.Windows.Forms.StatusStrip()
         Me.ItemCountLabel = New System.Windows.Forms.ToolStripStatusLabel()
@@ -368,12 +369,13 @@ Partial Class ExplorerForm
         'ItemList
         '
         Me.ItemList.BorderStyle = System.Windows.Forms.BorderStyle.None
-        Me.ItemList.Columns.AddRange(New System.Windows.Forms.ColumnHeader() {Me.NameColumn, Me.ModifiedColumn, Me.TypeColumn, Me.SizeColumn})
+        Me.ItemList.Columns.AddRange(New System.Windows.Forms.ColumnHeader() {Me.NameColumn, Me.ModifiedColumn, Me.TypeColumn, Me.SizeColumn, Me.LocationColumn})
         Me.ItemList.Dock = System.Windows.Forms.DockStyle.Fill
         Me.ItemList.FullRowSelect = True
         Me.ItemList.HideSelection = False
         Me.ItemList.Location = New System.Drawing.Point(0, 0)
         Me.ItemList.Name = "ItemList"
+        Me.ItemList.OwnerDraw = True
         Me.ItemList.Size = New System.Drawing.Size(600, 653)
         Me.ItemList.TabIndex = 0
         Me.ItemList.UseCompatibleStateImageBehavior = False
@@ -400,6 +402,11 @@ Partial Class ExplorerForm
         Me.SizeColumn.Text = "サイズ"
         Me.SizeColumn.TextAlign = System.Windows.Forms.HorizontalAlignment.Right
         Me.SizeColumn.Width = 80
+        '
+        'LocationColumn
+        '
+        Me.LocationColumn.Text = "場所"
+        Me.LocationColumn.Width = 260
         '
         'PreviewPanel
         '
@@ -541,6 +548,7 @@ Partial Class ExplorerForm
     Friend WithEvents ModifiedColumn As System.Windows.Forms.ColumnHeader
     Friend WithEvents TypeColumn As System.Windows.Forms.ColumnHeader
     Friend WithEvents SizeColumn As System.Windows.Forms.ColumnHeader
+    Friend WithEvents LocationColumn As System.Windows.Forms.ColumnHeader
     Friend WithEvents PreviewPanel As System.Windows.Forms.Panel
     Friend WithEvents StatusBar As System.Windows.Forms.StatusStrip
     Friend WithEvents ItemCountLabel As System.Windows.Forms.ToolStripStatusLabel

@@ -58,6 +58,35 @@ Namespace Platform
 
         Private Shared ReadOnly InfoSize As UInteger = CUInt(Marshal.SizeOf(GetType(SHFILEINFO)))
 
+        Private Const ILD_TRANSPARENT As UInteger = &H1UI
+        Private Const ILD_SELECTED As UInteger = &H4UI
+
+        <DllImport("comctl32.dll", ExactSpelling:=True)>
+        Private Shared Function ImageList_Draw(himl As IntPtr, i As Integer, hdcDst As IntPtr, x As Integer, y As Integer, fStyle As UInteger) As <MarshalAs(UnmanagedType.Bool)> Boolean
+        End Function
+
+        ''' <summary>システムのイメージリスト（小さいアイコン。プロセスで共有なので、壊さない）。</summary>
+        Private Shared _smallImageList As IntPtr
+
+        ''' <summary>
+        ''' システムのイメージリストの小さいアイコン index を、graphics の (x, y) に描く（自分で描く一覧の行。M1-85）。selected なら、選んだ行と同じく
+        ''' 色を重ねる。UI スレッドで呼ぶ。
+        ''' </summary>
+        Friend Shared Sub DrawSmallIcon(graphics As Graphics, index As Integer, x As Integer, y As Integer, selected As Boolean)
+            If index < 0 Then Return
+            If _smallImageList = IntPtr.Zero Then
+                Dim info As New SHFILEINFO()
+                _smallImageList = SHGetFileInfo("file", FILE_ATTRIBUTE_NORMAL, info, InfoSize, SHGFI_SYSICONINDEX Or SHGFI_SMALLICON Or SHGFI_USEFILEATTRIBUTES)
+                If _smallImageList = IntPtr.Zero Then Return
+            End If
+            Dim hdc As IntPtr = graphics.GetHdc()
+            Try
+                ImageList_Draw(_smallImageList, index, hdc, x, y, ILD_TRANSPARENT Or If(selected, ILD_SELECTED, 0UI))
+            Finally
+                graphics.ReleaseHdc(hdc)
+            End Try
+        End Sub
+
         ''' <summary>
         ''' 一覧に、システムのイメージリスト（小さいアイコン）を貼る。イメージリストはプロセスで共有なので、一覧が壊されたときに一緒に壊させない
         ''' （LVS_SHAREIMAGELISTS）。ハンドルを作り直したときも呼ぶ。

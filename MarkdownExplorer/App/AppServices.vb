@@ -1,6 +1,7 @@
 ﻿Imports MarkdownExplorer.Core.Index
 Imports MarkdownExplorer.Core.Logging
 Imports MarkdownExplorer.Core.QuickAccess
+Imports MarkdownExplorer.Core.Search
 Imports MarkdownExplorer.Core.Settings
 Imports MarkdownExplorer.Core.Storage
 Imports MarkdownExplorer.Platform
@@ -52,6 +53,7 @@ Friend NotInheritable Class AppServices
                 Sub(sender, e)
                     Log.Write(LogLevel.Info, String.Format(Globalization.CultureInfo.InvariantCulture, "起動から検索できるまで: {0:F0} ms",
                                                            (DateTime.UtcNow - processStart).TotalMilliseconds))
+                    WarmUpSearch(service)
                 End Sub
             service.Start(_settings)
             _index = service
@@ -59,6 +61,24 @@ Friend NotInheritable Class AppServices
             ' 索引がなくても、エクスプローラとビューワは使える。記録して続ける
             Log.Write(LogLevel.Error, "名前索引のサービスを始められなかった", ex)
         End Try
+    End Sub
+
+    ''' <summary>
+    ''' 索引を読み込んだ後に、検索の処理を裏で 1 回通しておく（最初の検索が JIT の分だけ遅くならないように。01 §7.1 の名前検索の応答。M1-85。
+    ''' 07 §1 #73）。失敗しても、最初の検索が遅くなるだけなので、記録して続ける。
+    ''' </summary>
+    Private Shared Sub WarmUpSearch(service As IndexService)
+        Task.Run(
+            Sub()
+                Try
+                    Dim store As IndexStore = service.Store
+                    If store Is Nothing Then Return
+                    Dim query As SearchQuery = SearchQuery.Parse("a")
+                    store.Read(Function(index As NameIndex) SearchResultRows.Create(index, NameSearcher.Search(index, query, New SearchOptions With {.Limit = 20}), query).Count)
+                Catch ex As Exception
+                    Log.Write(LogLevel.Warning, "検索の処理を前もって通せなかった（最初の検索が少し遅くなるだけ）", ex)
+                End Try
+            End Sub)
     End Sub
 
     ''' <summary>クイックアクセスのデータベースを開いた結果（<see cref="StartQuickAccess"/>。M1-73a）。</summary>

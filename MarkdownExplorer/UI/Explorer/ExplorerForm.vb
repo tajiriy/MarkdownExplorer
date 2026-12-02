@@ -319,7 +319,10 @@ Public Class ExplorerForm
         _loadCancellation = source
         Dim watch As Stopwatch = Stopwatch.StartNew()
         Dim showHidden As Boolean = AppServices.Settings.Explorer.ShowHidden
-        If Not refresh Then ItemCountLabel.Text = "読み込み中…"
+        ' 検索結果を出しているときに始めた移動（検索結果から開いた、戻る・サイドバーなど）か（終わったら検索結果をやめる。M1-85）
+        Dim resultsAtStart As Boolean = IsShowingResults
+        Dim resultsGenerationAtStart As Integer = _resultsGeneration
+        If Not refresh AndAlso Not resultsAtStart Then ItemCountLabel.Text = "読み込み中…"
         Try
             Dim contents As FolderContents = Await Task.Run(Function() FolderContents.Load(_enumerator, path, showHidden, source.Token))
             If source.IsCancellationRequested Then Return
@@ -332,10 +335,15 @@ Public Class ExplorerForm
             End If
             Dim leavingName As String = FocusedEntryName()
             Dim samePath As Boolean = String.Equals(path, _contents.Path, StringComparison.OrdinalIgnoreCase)
-            Dim view As ListViewState = If(refresh AndAlso samePath, CaptureListViewState(), Nothing)
-            ShowContents(contents)
+            ' 検索結果を出している間に終わった読み込みのうち、検索の前に始めたもの（起動時の最初のフォルダなど）と読み直しは、
+            ' 一覧を検索結果のまま、表示中のフォルダだけを替える（利用者の入力の後に、裏の読み込みで検索結果を消さない。M1-85）
+            Dim keepResults As Boolean = IsShowingResults AndAlso (refresh OrElse Not resultsAtStart OrElse resultsGenerationAtStart <> _resultsGeneration)
+            Dim view As ListViewState = If(refresh AndAlso samePath AndAlso Not keepResults, CaptureListViewState(), Nothing)
+            ShowContents(contents, updateList:=Not keepResults)
             UpdateHistory(path, historyIndex, leavingName)
-            If view IsNot Nothing Then
+            If keepResults Then
+                ' 一覧は検索結果のまま
+            ElseIf view IsNot Nothing Then
                 RestoreListViewState(view)
             Else
                 ' 同じフォルダを開き直したときは、フォーカスのあった項目を選び直す
@@ -457,8 +465,12 @@ Public Class ExplorerForm
                 OpenNewWindow(If(String.IsNullOrEmpty(CurrentFolder), Nothing, CurrentFolder))
                 Return True
             Case Keys.F5
-                ' 一覧を読み直し、索引にも反映する（読み直した後の閲覧時補正。02 §2.6、M1-59）
-                If Not String.IsNullOrEmpty(CurrentFolder) Then LoadFolder(CurrentFolder, -1, Nothing, refresh:=True)
+                ' 検索結果なら検索し直す（M1-85）。フォルダなら一覧を読み直し、索引にも反映する（読み直した後の閲覧時補正。02 §2.6、M1-59）
+                If IsShowingResults Then
+                    RunSearch()
+                ElseIf Not String.IsNullOrEmpty(CurrentFolder) Then
+                    LoadFolder(CurrentFolder, -1, Nothing, refresh:=True)
+                End If
                 Return True
             Case Keys.Back
                 If ItemList.Focused Then
@@ -497,6 +509,8 @@ Public Class ExplorerForm
     ''' 設定はすべてのウィンドウで共通（ほかのウィンドウには、次にフォルダを読んだときに効く）。保存は設定の保存（M1-25）で行う。07 §1 #15。
     ''' </summary>
     Private Sub ToggleHidden()
+        ' 検索結果には効かせない（検索では隠し属性で絞らない。07 §1 #51・#73）
+        If IsShowingResults Then Return
         AppServices.Settings.Explorer.ShowHidden = Not AppServices.Settings.Explorer.ShowHidden
         If Not String.IsNullOrEmpty(CurrentFolder) Then LoadFolder(CurrentFolder, -1, Nothing)
     End Sub
@@ -514,7 +528,12 @@ Public Class ExplorerForm
     Private Sub ItemList_MouseUp(sender As Object, e As MouseEventArgs) Handles ItemList.MouseUp
         If e.Button <> MouseButtons.Middle Then Return
         Dim hit As ListViewHitTestInfo = ItemList.HitTest(e.Location)
-        If hit.Item Is Nothing OrElse hit.Item.Index >= _contents.Entries.Count Then Return
+        If hit.Item Is Nothing Then Return
+        If IsShowingResults Then
+            If hit.Item.Index < _resultRows.Count AndAlso _resultRows(hit.Item.Index).IsFolder Then OpenNewWindow(_resultRows(hit.Item.Index).FullPath)
+            Return
+        End If
+        If hit.Item.Index >= _contents.Entries.Count Then Return
         Dim entry As FileEntry = _contents.Entries(hit.Item.Index)
         If OpenAction.For(entry) = OpenActionKind.Navigate Then OpenNewWindow(IO.Path.Combine(_contents.Path, entry.Name))
     End Sub
@@ -528,7 +547,12 @@ Public Class ExplorerForm
         Dim settings As ExplorerSettings = AppServices.Settings.Explorer
         If settings.SidebarWidth > 0 Then _logicalSidebarWidth = settings.SidebarWidth
         If settings.PreviewWidth > 0 Then _logicalPreviewWidth = settings.PreviewWidth
-        If settings.ColumnWidths.Count = _logicalColumnWidths.Length Then _logicalColumnWidths = settings.ColumnWidths.ToArray()
+        ' 列を足す前（M1-85 の場所の列より前）に保存した幅も、ある分だけ使う（足りない列はデザイナの幅のまま）
+        If settings.ColumnWidths.Count > 0 AndAlso settings.ColumnWidths.Count <= _logicalColumnWidths.Length Then
+            For index As Integer = 0 To settings.ColumnWidths.Count - 1
+                _logicalColumnWidths(index) = settings.ColumnWidths(index)
+            Next
+        End If
         Dim placement As WindowPlacement = Nothing
         If PlacementSource IsNot Nothing AndAlso Not PlacementSource.IsDisposed Then
             Dim offset As Integer = LogicalToDeviceUnits(NewWindowOffset)
@@ -604,8 +628,13 @@ Public Class ExplorerForm
         Dim total As Long = 0
         Dim hasFile As Boolean = False
         For Each index As Integer In ItemList.SelectedIndices
-            If index >= _contents.Entries.Count OrElse _contents.Entries(index).IsDirectory Then Continue For
-            total += _contents.Entries(index).Size
+            If IsShowingResults Then
+                If index >= _resultRows.Count OrElse _resultRows(index).IsFolder Then Continue For
+                total += _resultRows(index).Size
+            Else
+                If index >= _contents.Entries.Count OrElse _contents.Entries(index).IsDirectory Then Continue For
+                total += _contents.Entries(index).Size
+            End If
             hasFile = True
         Next
         SelectionLabel.Text = String.Format("{0:N0} 個の項目を選択", count) & If(hasFile, "  " & SizeText.FormatTotal(total), "")
@@ -613,6 +642,8 @@ Public Class ExplorerForm
 
     ''' <summary>フォーカスのある項目の名前（なければ Nothing）。</summary>
     Private Function FocusedEntryName() As String
+        ' 検索結果の行は、表示中のフォルダの項目ではない
+        If IsShowingResults Then Return Nothing
         Dim focusedItem As ListViewItem = ItemList.FocusedItem
         If focusedItem Is Nothing OrElse focusedItem.Index >= _contents.Entries.Count Then Return Nothing
         Return _contents.Entries(focusedItem.Index).Name
@@ -620,7 +651,7 @@ Public Class ExplorerForm
 
     ''' <summary>名前の項目を選び、フォーカスを置いて見える位置へ動かす。ない（消えた）ときは何もしない。</summary>
     Private Sub SelectEntry(name As String)
-        If name Is Nothing Then Return
+        If name Is Nothing OrElse IsShowingResults Then Return
         For index As Integer = 0 To _contents.Entries.Count - 1
             If String.Equals(_contents.Entries(index).Name, name, StringComparison.OrdinalIgnoreCase) Then
                 ItemList.SelectedIndices.Clear()
@@ -783,6 +814,11 @@ Public Class ExplorerForm
 
     Private Sub WatchRefreshTimer_Tick(sender As Object, e As EventArgs) Handles WatchRefreshTimer.Tick
         WatchRefreshTimer.Stop()
+        ' 検索結果を出している間は読み直さず、フォルダ表示に戻ったときに読み直す（一覧を検索結果から替えないため。M1-85）
+        If IsShowingResults Then
+            _folderRefreshPending = True
+            Return
+        End If
         ' 利用者の移動で読み込み中なら読み直さない（移動を取り消さないため。移動した先は新しく読まれる）
         If _loadCancellation IsNot Nothing OrElse String.IsNullOrEmpty(CurrentFolder) Then Return
         LoadFolder(CurrentFolder, -1, Nothing, refresh:=True)
@@ -797,6 +833,8 @@ Public Class ExplorerForm
 
     Private Function CaptureListViewState() As ListViewState
         Dim state As New ListViewState() With {.FocusedName = FocusedEntryName()}
+        ' 検索結果の行は、表示中のフォルダの項目ではない
+        If IsShowingResults Then Return state
         For Each index As Integer In ItemList.SelectedIndices
             If index < _contents.Entries.Count Then state.SelectedNames.Add(_contents.Entries(index).Name)
         Next
@@ -807,6 +845,7 @@ Public Class ExplorerForm
 
     ''' <summary>読み直した一覧に、前の状態を戻す（消えた項目は飛ばす）。</summary>
     Private Sub RestoreListViewState(state As ListViewState)
+        If IsShowingResults Then Return
         Dim topIndex As Integer = -1
         Dim focusedIndex As Integer = -1
         ItemList.BeginUpdate()
@@ -830,10 +869,18 @@ Public Class ExplorerForm
         MessageLabel.Text = "開けません: " & path & "（" & ex.Message & "）"
     End Sub
 
-    Private Sub ShowContents(contents As FolderContents)
+    ''' <summary>
+    ''' 表示中のフォルダを contents にする。updateList が False なら、一覧（検索結果を出している）は替えず、表示中のフォルダ・題・パンくずだけを替える
+    ''' （検索結果に戻る前に終わった読み込み。M1-85）。
+    ''' </summary>
+    Private Sub ShowContents(contents As FolderContents, Optional updateList As Boolean = True)
+        ' 検索結果からフォルダへ移った（項目を開いた、戻る・上へ、サイドバーなど）。検索結果をやめてフォルダ表示にする（02 §3.1 の表）
+        If updateList AndAlso IsShowingResults Then LeaveResultsForFolder()
         ' 仮想リストは、項目の数が変わっても選択の番号を残すので、別のフォルダの項目が選ばれたままにならないように消す
-        ItemList.SelectedIndices.Clear()
-        MessageLabel.Text = ""
+        If updateList Then
+            ItemList.SelectedIndices.Clear()
+            MessageLabel.Text = ""
+        End If
         ' ファイルごとのアイコンは、フォルダを移るたびに取り直す（前のフォルダの要求を捨て、失敗した結果も残さない）
         _fileIcons.Clear()
         _pendingFileIcons.Clear()
@@ -841,13 +888,15 @@ Public Class ExplorerForm
         _contents = contents
         Text = If(String.IsNullOrEmpty(contents.Path), "MarkdownExplorer", IO.Path.GetFileName(contents.Path.TrimEnd("\"c)) & " - MarkdownExplorer")
         If Text.StartsWith(" - ", StringComparison.Ordinal) Then Text = contents.Path & Text
-        ItemList.VirtualListSize = contents.Entries.Count
-        ItemList.Invalidate()
-        ItemCountLabel.Text = String.Format("{0:N0} 個の項目", contents.Entries.Count)
+        If updateList Then
+            ItemList.VirtualListSize = contents.Entries.Count
+            ItemList.Invalidate()
+            ItemCountLabel.Text = String.Format("{0:N0} 個の項目", contents.Entries.Count)
+        End If
         _breadcrumbSegments = Breadcrumb.Split(contents.Path)
         LayoutBreadcrumb()
         ' 読み直しで選択を戻しても、同じ項目の大きさが変わっただけでは選択の知らせが来ないことがあるので、数え直す
-        ScheduleSelectionUpdate()
+        If updateList Then ScheduleSelectionUpdate()
     End Sub
 
     ''' <summary>
@@ -1128,6 +1177,15 @@ Public Class ExplorerForm
 
     ''' <summary>仮想リストの 1 行を作る（見えている行だけが呼ばれる）。</summary>
     Private Sub ItemList_RetrieveVirtualItem(sender As Object, e As RetrieveVirtualItemEventArgs) Handles ItemList.RetrieveVirtualItem
+        If IsShowingResults Then
+            RetrieveResultItem(e)
+            Return
+        End If
+        If e.ItemIndex >= _contents.Entries.Count Then
+            ' 表示を替えている途中の問い合わせ（来ないはずだが、来ても落とさない）
+            e.Item = New ListViewItem("")
+            Return
+        End If
         Dim entry As FileEntry = _contents.Entries(e.ItemIndex)
         Dim key As String = IconKey.ForEntry(entry)
         Dim keyInfo As ShellIconInfo = KeyInfoFor(entry, key)
@@ -1165,7 +1223,10 @@ Public Class ExplorerForm
     ''' 別のスレッドで取ったら描き直す（04 §9。クラウドのみのファイルは IconKey が拡張子のキーを返すので、ここには来ない）。
     ''' </summary>
     Private Function PerFileIconIndex(entry As FileEntry, keyInfo As ShellIconInfo) As Integer
-        Dim fullPath As String = IO.Path.Combine(_contents.Path, entry.Name)
+        Return PerFileIconIndex(IO.Path.Combine(_contents.Path, entry.Name), keyInfo)
+    End Function
+
+    Private Function PerFileIconIndex(fullPath As String, keyInfo As ShellIconInfo) As Integer
         Dim index As Integer
         If _fileIcons.TryGetValue(fullPath, index) Then Return If(index >= 0, index, keyInfo.Index)
         If _pendingFileIcons.Add(fullPath) Then _fileIconLoader.Request(fullPath)
@@ -1183,6 +1244,8 @@ Public Class ExplorerForm
     ''' フォルダは、どの順でもファイルより前に置く（<see cref="FolderSort"/>）。
     ''' </summary>
     Private Sub ItemList_ColumnClick(sender As Object, e As ColumnClickEventArgs) Handles ItemList.ColumnClick
+        ' 検索結果の列での並べ替えは M1-85a
+        If IsShowingResults Then Return
         Dim column As SortColumn = SortColumnOf(ItemList.Columns(e.Column))
         If column = _sortColumn Then
             _sortDescending = Not _sortDescending
@@ -1237,6 +1300,8 @@ Public Class ExplorerForm
 
     ''' <summary>表示中の中身を、今の並べ替えの順に並べ直す。選択とフォーカスは同じ項目に残す。</summary>
     Private Async Sub ResortCurrent()
+        ' 検索結果の列での並べ替えは M1-85a（ここはフォルダの一覧だけ）
+        If IsShowingResults Then Return
         _sortVersion += 1
         Dim version As Integer = _sortVersion
         Dim contents As FolderContents = _contents
@@ -1249,8 +1314,8 @@ Public Class ExplorerForm
             If version = _sortVersion Then MessageLabel.Text = "並べ替えられません（" & ex.Message & "）"
             Return
         End Try
-        ' 並べ替えている間に、別の並べ替えやフォルダの移動があったら捨てる
-        If version <> _sortVersion OrElse contents IsNot _contents Then Return
+        ' 並べ替えている間に、別の並べ替えやフォルダの移動、検索結果への切り替えがあったら捨てる
+        If version <> _sortVersion OrElse contents IsNot _contents OrElse IsShowingResults Then Return
         Dim selected As New List(Of FileEntry)()
         For Each index As Integer In ItemList.SelectedIndices
             selected.Add(contents.Entries(index))
@@ -1288,6 +1353,10 @@ Public Class ExplorerForm
         If ModifierKeys <> Keys.None Then Return
         Dim focusedItem As ListViewItem = ItemList.FocusedItem
         If focusedItem Is Nothing OrElse Not focusedItem.Selected Then Return
+        If IsShowingResults Then
+            If focusedItem.Index < _resultRows.Count Then OpenResult(_resultRows(focusedItem.Index))
+            Return
+        End If
         OpenEntry(_contents.Entries(focusedItem.Index))
     End Sub
 
@@ -1295,8 +1364,12 @@ Public Class ExplorerForm
     ''' 項目を開く。フォルダならそこへ移動し、ファイルは関連付けられたアプリで開く（呼び出しは UI スレッドの外。Platform の ShellLauncher）。
     ''' クラウドのみのファイルも、利用者が開いたのでそのまま渡す（ダウンロードは OS に任せる）。
     ''' </summary>
-    Private Async Sub OpenEntry(entry As FileEntry)
-        Dim fullPath As String = IO.Path.Combine(_contents.Path, entry.Name)
+    Private Sub OpenEntry(entry As FileEntry)
+        OpenItem(IO.Path.Combine(_contents.Path, entry.Name), entry)
+    End Sub
+
+    ''' <summary>fullPath の項目 entry を開く（<see cref="OpenEntry"/>。検索結果の行からも。M1-85）。</summary>
+    Private Async Sub OpenItem(fullPath As String, entry As FileEntry)
         Dim action As OpenActionKind = OpenAction.For(entry)
         If action = OpenActionKind.Navigate Then
             NavigateTo(fullPath)
@@ -1347,6 +1420,10 @@ Public Class ExplorerForm
         ' 文字の検索には、いつも前方一致で答える。ListView の文字入力による検索は、IsPrefixSearch が False で届く（アプリで確かめた）。
         ' 完全一致の検索（FindItemWithText）は使っていない
         If Not e.IsTextSearch OrElse String.IsNullOrEmpty(e.Text) Then Return
+        If IsShowingResults Then
+            e.Index = TypeAhead.FindIndex(_resultRows, Function(row) row.Name, e.Text, e.StartIndex)
+            Return
+        End If
         e.Index = TypeAhead.FindIndex(_contents.Entries, Function(entry) entry.Name, e.Text, e.StartIndex)
     End Sub
 
