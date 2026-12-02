@@ -18,6 +18,11 @@ Namespace My
         End Property
 
         Private Sub MyApplication_Startup(sender As Object, e As StartupEventArgs) Handles Me.Startup
+            ' 診断用のコマンド（初回フルスキャンの測定。M1-83a）なら、アプリの保存先を使わずに測って終わる
+            If ScanDiagnostics.TryRun(e.CommandLine) Then
+                e.Cancel = True
+                Return
+            End If
             ' バックグラウンドのスレッドと Task の未処理の例外も記録する（UI スレッドの分は UnhandledException で受ける）
             AddHandler AppDomain.CurrentDomain.UnhandledException, AddressOf OnBackgroundUnhandledException
             AddHandler TaskScheduler.UnobservedTaskException, AddressOf OnUnobservedTaskException

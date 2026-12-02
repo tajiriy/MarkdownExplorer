@@ -79,6 +79,7 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="App\AppServices.vb" />
+    <Compile Include="App\ScanDiagnostics.vb" />
     <Compile Include="App\HostForm.vb">
       <SubType>Form</SubType>
     </Compile>
