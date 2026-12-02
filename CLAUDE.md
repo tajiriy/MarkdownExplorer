@@ -47,7 +47,7 @@ MarkdownExplorer は、快適なファイルエクスプローラと Markdown �
 - 本体は旧形式（非 SDK 形式）の vbproj なので、`dotnet build` ではなく Visual Studio の MSBuild でビルドする。`build.ps1` が vswhere で環境内の最新の MSBuild を見つける。MSBuild や vstest.console.exe を直接呼ばず、`build.ps1` を使う。
 - 単体テストは、`MarkdownExplorer.Tests/MarkdownExplorer.Tests.vbproj` ができたら `build.ps1` が自動で実行する（Visual Studio 同梱の `vstest.console.exe`、64bit のプロセス）。まだないうちは省略される。
 - Windows PowerShell 5.1 と PowerShell 7 のどちらでも動く。
-- 技術検証のコード（`spikes/`。M0 で作る検証用の小さなプログラム）は本体とは別扱いにする。本体のソリューションに含めず、`build.ps1` の対象外とし、Visual Studio の MSBuild（`build.ps1` と同じく vswhere で見つける）で直接ビルドしてよい（SDK 形式のスパイクは `dotnet build` でもよい）。ビルドの方法は `spikes/README.md` に書く。
+- 技術検証のコード（`spikes/`。M0 で作る検証用の小さなプログラム）は本体とは別扱いにする。本体のソリューションに含めず、`build.ps1` の対象外とし、Visual Studio の MSBuild（`build.ps1` と同じく vswhere で見つける）で直接ビルドしてよい。ビルドの方法は `spikes/README.md` に書く。
 - ビルドが MSB3027 / MSB3021（exe がロックされてコピーできない）で失敗したら、起動中の `MarkdownExplorer.exe` が原因。コードの問題ではない。動作確認で自分が起動したものなら終了させ、そうでなければユーザーにアプリの終了を頼む。
 
 ## 開発の進め方

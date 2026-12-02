@@ -1,0 +1,46 @@
+# spikes（技術検証）
+
+M0 の技術検証（[05-roadmap.md](../docs/05-roadmap.md) §1 の T1〜T8）で作る、検証用の小さなプログラムを置く。タスクは [06-tasks.md](../docs/06-tasks.md) §3。
+
+## 決まり
+
+- **本体とは別扱い。** 本体のソリューション（`MarkdownExplorer.slnx`）に含めず、`build.ps1` の対象外にする（05 §3 の Q17、CLAUDE.md）。
+- **1 つの検証に 1 つのフォルダ。** フォルダ名は `T<番号>-<短い名前>`。フォルダの直下にプロジェクト（`.vbproj`）を 1 つだけ置く。
+- **本体と同じ条件で作る。** 結果を本体に当てはめられるようにするため。
+  - プロジェクトは本体と同じ旧形式（非 SDK 形式）の vbproj にする。SDK 形式とは、NuGet のネイティブ DLL の出力のされ方や、VB のアプリケーションフレームワークの扱いが違うため
+  - .NET Framework 4.8。本体と同じく `PlatformTarget` を `AnyCPU`、`Prefer32Bit` を `false` にして、64bit で動かす。起動時に 64bit で動いていること（`Environment.Is64BitProcess`）を表示・出力する
+  - `Option Strict On`・`Option Explicit On`・`Option Infer Off`
+  - 書き方の規則（CLAUDE.md の「VB の書き方」「WinForms: デザイナとコードを分ける」）も本体と同じ。単体テストと完成度は問わない
+- **本体へはコードをコピーしない。** 検証で分かったこと（API の使い方、測定値、落とし穴）をもとに、本体では設計どおりに書き直す。スパイクは M0 の後も参照用に残す。
+- **ユーザーの環境を変える確認はしない。** レジストリ、OneDrive のファイルの状態、一時フォルダの外のファイルを変える確認は、06 §1.3 に従って [07-decision-log.md](../docs/07-decision-log.md) §3 に回す。検証の対象として作るファイル（ファイル操作など）は一時フォルダの中で作る。
+- **スパイク自身のデータの置き場所。** WebView2 のユーザーデータなど、スパイクが動くために作るデータは `%LOCALAPPDATA%\MarkdownExplorer.Spikes\<フォルダ名>\` に置く。本体の保存先（`%LOCALAPPDATA%\MarkdownExplorer\`）は使わない。
+
+## ビルドと実行
+
+```powershell
+# ビルド（vswhere で最新の MSBuild を見つけ、NuGet を復元してビルドする）
+.\spikes\build-spike.ps1 T1-WebView2
+.\spikes\build-spike.ps1 T1-WebView2 Release
+
+# 実行
+.\spikes\T1-WebView2\bin\Debug\T1-WebView2.exe
+```
+
+## 検証とフォルダの対応
+
+| T | 検証 | フォルダ | タスク |
+|---|---|---|---|
+| T1 | WebView2 + Markdig の表示 | `T1-WebView2/` | M0-02〜M0-08 |
+| T2 | 列挙の速度とメモリ | `T2-NameIndex/` | M0-09〜M0-11 |
+| T3 | 100 万件の検索速度 | `T2-NameIndex/`（T2 の構造を使うため、同じプロジェクトにコマンドを足す） | M0-12〜M0-15 |
+| T4 | SQLite FTS5 trigram | `T4-FullText/` | M0-16〜M0-20 |
+| T5 | シェル連携（右クリックメニュー、`IFileOperation`、長いパス、クラウドのみのファイル） | `T5-Shell/` | M0-21〜M0-26 |
+| T6 | OS のプレビューハンドラ | `T6-PreviewHandler/` | M0-27〜M0-29 |
+| T7 | `FileSystemWatcher` の負荷と取りこぼし | `T7-Watcher/` | M0-30〜M0-32 |
+| T8 | 単一インスタンスと `.md` の関連付け | `T8-SingleInstance/`（M0-36 の起動時間の測定だけは、06 §3 のとおり `T1-WebView2/` に組み込んで行う） | M0-33〜M0-36 |
+
+## 結果の記録先
+
+- 測定値・採否・仕様への影響の要約は、05 §1 の表の「結果」列に書く（06 の「記録」のタスクで）。
+- 測定の条件（マシン、データの量、手順）と、生の測定値は、各フォルダの `RESULTS.md` に書く。05 からはそこを参照する。
+- 仕様の変更が必要になったら、仕様書の修正は別のコミットにする（06 §3）。
