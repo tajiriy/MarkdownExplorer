@@ -457,6 +457,6 @@ frecency の計算:
 | WebView2 の `WebResourceRequested`（ローカルファイル配信） | イベントは UI スレッドで発生する。`GetDeferral()` で応答を保留し、ファイルはバックグラウンドで読んでから応答する |
 | WebView2 のその他のイベント・メソッド | UI スレッドで扱う。重い処理はバックグラウンドへ回す |
 | `ShellExecuteEx`、`SHGetFileInfo`、`IFileOperation`、`IShellLink` | バックグラウンドの STA スレッドで呼ぶ（`IFileOperation` は `SetOwnerWindow` で進捗ダイアログの親を指定する） |
-| 右クリックメニュー（`IContextMenu`） | メニューの表示とコマンドの実行は UI スレッドで行うしかない。呼ぶ前に、対象のルートが接続されていることを確かめる（未接続なら OS のメニューは出さず、アプリ独自の項目だけを出す） |
-| OS プレビューハンドラ（`IPreviewHandler`） | `SetWindow`・`DoPreview` は UI スレッドで呼ぶ。呼ぶ前に接続を確かめ、タイムアウトを設ける（§8） |
+| 右クリックメニュー（`IContextMenu`） | メニューの表示とコマンドの実行は UI スレッドで行うしかない。対象の親フォルダの属性を、直近 30 秒以内にバックグラウンドで取得できていれば OS のメニューを出す。そうでなければバックグラウンドで確かめ、確認中と失敗したときはアプリ独自の項目だけを出す（ルートの外のパスにも同じ規則を使う） |
+| OS プレビューハンドラ（`IPreviewHandler`） | `SetWindow`・`DoPreview` は UI スレッドで呼ぶ。呼ぶ前に、右クリックメニューと同じ規則で接続を確かめ、タイムアウトを設ける（§8） |
 | `FileSystemWatcher` のイベント | スレッドプールで発生する。画面に反映するときは UI スレッドへ渡す |
