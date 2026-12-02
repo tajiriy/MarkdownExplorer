@@ -53,9 +53,11 @@ Friend NotInheritable Class AppServices
     ''' <summary>クイックアクセスのデータベースを開いた結果（<see cref="StartQuickAccess"/>。M1-73a）。</summary>
     Friend NotInheritable Class QuickAccessStartup
 
-        Friend Sub New(database As AppDatabase, openResult As AppDatabaseOpenResult)
+        Friend Sub New(database As AppDatabase, openResult As AppDatabaseOpenResult, Optional pins As PinStore = Nothing, Optional backups As PinBackups = Nothing)
             Me.Database = database
             Me.OpenResult = openResult
+            Me.Pins = pins
+            Me.Backups = backups
         End Sub
 
         ''' <summary>app.db（開けなかったときは Nothing。その起動ではクイックアクセスを使わない）。</summary>
@@ -65,6 +67,12 @@ Friend NotInheritable Class AppServices
         ''' 開いた結果（開けなかったときは Nothing）。壊れていて退避して作り直したとき（Recovered）は、バックアップのピンから復元するかを確かめる（M1-77a）。
         ''' </summary>
         Friend ReadOnly Property OpenResult As AppDatabaseOpenResult
+
+        ''' <summary>ピンとグループ（開けなかったときは Nothing）。変わるたびに、自動でバックアップする（04 §11、M1-77）。</summary>
+        Friend ReadOnly Property Pins As PinStore
+
+        ''' <summary>ピン・グループの自動バックアップ（開けなかったときは Nothing）。壊れた app.db を作り直したときの復元に使う（M1-77a）。</summary>
+        Friend ReadOnly Property Backups As PinBackups
 
     End Class
 
@@ -92,12 +100,13 @@ Friend NotInheritable Class AppServices
             Return
         End If
         Dim path As String = _paths.AppDatabaseFile
-        Threading.Volatile.Write(_quickAccess, Task.Run(Function() OpenAppDatabase(path)))
+        Dim backupsFolder As String = _paths.BackupsFolder
+        Threading.Volatile.Write(_quickAccess, Task.Run(Function() OpenAppDatabase(path, backupsFolder)))
     End Sub
 
     Private Shared _quickAccessStarted As Integer
 
-    Private Shared Function OpenAppDatabase(path As String) As QuickAccessStartup
+    Private Shared Function OpenAppDatabase(path As String, backupsFolder As String) As QuickAccessStartup
         Try
             IO.Directory.CreateDirectory(IO.Path.GetDirectoryName(path))
             Dim database As New AppDatabase(path)
@@ -119,7 +128,10 @@ Friend NotInheritable Class AppServices
             Catch ex As Data.Common.DbException
                 Log.Write(LogLevel.Warning, "使わなくなった「よく使う」の行を消せなかった", ex)
             End Try
-            Return New QuickAccessStartup(database, result)
+            Dim backups As New PinBackups(backupsFolder, log:=Log)
+            Dim pins As New PinStore(database)
+            AddHandler pins.Changed, Sub(sender, e) BackUpPins(pins, backups)
+            Return New QuickAccessStartup(database, result, pins, backups)
         Catch ex As Exception When TypeOf ex Is NotSupportedException OrElse TypeOf ex Is Data.Common.DbException OrElse TypeOf ex Is AppDatabaseRecoveryException OrElse
                                    TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException
             Log.Write(LogLevel.Error, "app.db を開けなかった。この起動ではクイックアクセスを使わない: " & path, ex)
@@ -129,6 +141,22 @@ Friend NotInheritable Class AppServices
             Return New QuickAccessStartup(Nothing, Nothing)
         End Try
     End Function
+
+    ''' <summary>
+    ''' ピン・グループを自動でバックアップする（変わったときに、変えたスレッド〔UI スレッドの外〕で呼ぶ。04 §11、M1-77）。書けなくても、ピンの変更は
+    ''' 済んでいるので、記録して続ける。
+    ''' </summary>
+    Private Shared Sub BackUpPins(pins As PinStore, backups As PinBackups)
+        Try
+            ' 書き出しもバックアップのロックの中で取る（後から変えた状態が、新しい名前で書かれるように）
+            backups.Save(AddressOf pins.Export)
+        Catch ex As Exception When TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException OrElse TypeOf ex Is Data.Common.DbException
+            Log.Write(LogLevel.Warning, "ピン・グループをバックアップできなかった: " & backups.Folder, ex)
+        Catch ex As Exception
+            ' ピンの変更はもう済んでいるので、変えた側へ例外を返さない（記録して続ける）
+            Log.Write(LogLevel.Error, "ピン・グループをバックアップする途中で想定外のエラー: " & backups.Folder, ex)
+        End Try
+    End Sub
 
     Private Sub New()
     End Sub

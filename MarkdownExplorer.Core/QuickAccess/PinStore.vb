@@ -71,6 +71,16 @@ Namespace QuickAccess
         Private ReadOnly _database As AppDatabase
         Private ReadOnly _clock As Func(Of DateTime)
 
+        ''' <summary>
+        ''' ピン・グループが変わった（書き込みをコミットした後に、書いたスレッドで起きる）。自動バックアップ（04 §11、M1-77）に使う。
+        ''' 何も変わらなかった操作（ない番号を指定した、ピン留め済みのパスをもう一度ピン留めした）では起きない。
+        ''' </summary>
+        Public Event Changed As EventHandler
+
+        Private Sub OnChanged()
+            RaiseEvent Changed(Me, EventArgs.Empty)
+        End Sub
+
         ''' <param name="clock">今の日時（ピン留めした日時。テストで差し替える。既定は <see cref="DateTime.UtcNow"/>）。</param>
         Public Sub New(database As AppDatabase, Optional clock As Func(Of DateTime) = Nothing)
             If database Is Nothing Then Throw New ArgumentNullException(NameOf(database))
@@ -143,6 +153,7 @@ Namespace QuickAccess
             Using connection As SqliteConnection = _database.OpenConnection(), transaction As SqliteTransaction = connection.BeginTransaction(deferred:=False)
                 Dim id As Long = InsertGroup(connection, transaction, trimmed)
                 transaction.Commit()
+                OnChanged()
                 Return id
             End Using
         End Function
@@ -167,6 +178,7 @@ Namespace QuickAccess
                 order.Insert(Math.Max(0, Math.Min(index, order.Count)), groupId)
                 Renumber(connection, transaction, "pin_group", order)
                 transaction.Commit()
+                OnChanged()
             End Using
         End Sub
 
@@ -198,6 +210,7 @@ Namespace QuickAccess
                 ExecuteNonQuery(connection, transaction, "DELETE FROM pin_group WHERE id = $group;", groupId)
                 Renumber(connection, transaction, "pin_group", ReadIds(connection, transaction, "SELECT id FROM pin_group ORDER BY sort_order, id;", Nothing))
                 transaction.Commit()
+                OnChanged()
                 Return True
             End Using
         End Function
@@ -238,6 +251,7 @@ Namespace QuickAccess
                 End Using
                 Dim added As Pin = FindPin(connection, transaction, path)
                 transaction.Commit()
+                OnChanged()
                 Return added
             End Using
         End Function
@@ -247,7 +261,9 @@ Namespace QuickAccess
             Using connection As SqliteConnection = _database.OpenConnection(), command As SqliteCommand = connection.CreateCommand()
                 command.CommandText = "DELETE FROM pin WHERE id = $id;"
                 command.Parameters.AddWithValue("$id", pinId)
-                Return command.ExecuteNonQuery() > 0
+                Dim removed As Boolean = command.ExecuteNonQuery() > 0
+                If removed Then OnChanged()
+                Return removed
             End Using
         End Function
 
@@ -288,6 +304,7 @@ Namespace QuickAccess
                     Renumber(connection, transaction, "pin", ReadIds(connection, transaction, "SELECT id FROM pin WHERE group_id = $group ORDER BY sort_order, id;", source))
                 End If
                 transaction.Commit()
+                OnChanged()
             End Using
         End Sub
 
@@ -312,8 +329,78 @@ Namespace QuickAccess
                     changed = command.ExecuteNonQuery() > 0
                 End Using
                 transaction.Commit()
+                If changed Then OnChanged()
                 Return changed
             End Using
+        End Function
+
+        ''' <summary>すべてのグループとピンを、書き出しの形にする（02 §4.2 のエクスポート、自動バックアップ）。</summary>
+        Public Function Export() As PinExport
+            Return PinExport.FromGroups(GetGroups(), _clock())
+        End Function
+
+        ''' <summary>
+        ''' 書き出したものを入れる（02 §4.2 のインポート、バックアップからの復元。M1-77）。1 つのトランザクションで行い、途中で失敗したら何も変えない。
+        ''' replace が True なら、今のグループとピンをすべて消してから入れる。False なら、同じ名前のグループ（並びの最初のもの）へ足し、なければ最後に作る。
+        ''' どちらも、もうピン留めしてある場所（大文字小文字だけが違うものも）は飛ばす。入れたピンの数を返す。
+        ''' </summary>
+        Public Function Import(export As PinExport, replace As Boolean) As Integer
+            If export Is Nothing Then Throw New ArgumentNullException(NameOf(export))
+            Dim added As Integer = 0
+            Using connection As SqliteConnection = _database.OpenConnection(), transaction As SqliteTransaction = connection.BeginTransaction(deferred:=False)
+                If replace Then
+                    Using command As SqliteCommand = connection.CreateCommand()
+                        command.Transaction = transaction
+                        command.CommandText = "DELETE FROM pin; DELETE FROM pin_group;"
+                        command.ExecuteNonQuery()
+                    End Using
+                End If
+                For Each group As PinExportGroup In If(export.Groups, New List(Of PinExportGroup)())
+                    Dim name As String = CheckName(group.Name)
+                    Dim groupId As Long? = Nothing
+                    If Not replace Then
+                        Using command As SqliteCommand = connection.CreateCommand()
+                            command.Transaction = transaction
+                            command.CommandText = "SELECT id FROM pin_group WHERE name = $name ORDER BY sort_order, id LIMIT 1;"
+                            command.Parameters.AddWithValue("$name", name)
+                            Dim value As Object = command.ExecuteScalar()
+                            If value IsNot Nothing Then groupId = Convert.ToInt64(value, Globalization.CultureInfo.InvariantCulture)
+                        End Using
+                    End If
+                    If Not groupId.HasValue Then
+                        groupId = InsertGroup(connection, transaction, name)
+                        Using command As SqliteCommand = connection.CreateCommand()
+                            command.Transaction = transaction
+                            command.CommandText = "UPDATE pin_group SET collapsed = $collapsed WHERE id = $id;"
+                            command.Parameters.AddWithValue("$collapsed", If(group.Collapsed, 1, 0))
+                            command.Parameters.AddWithValue("$id", groupId.Value)
+                            command.ExecuteNonQuery()
+                        End Using
+                    End If
+                    For Each item As PinExportItem In If(group.Pins, New List(Of PinExportItem)())
+                        If item Is Nothing OrElse String.IsNullOrEmpty(item.Path) Then Continue For
+                        If FindPin(connection, transaction, item.Path) IsNot Nothing Then Continue For
+                        Dim [alias] As String = If(item.Alias, "").Trim()
+                        Using command As SqliteCommand = connection.CreateCommand()
+                            command.Transaction = transaction
+                            command.CommandText =
+                                "INSERT INTO pin (group_id, path_key, path, alias, is_folder, sort_order, created_at) " &
+                                "VALUES ($group, $key, $path, $alias, $folder, (SELECT coalesce(max(sort_order), -1) + 1 FROM pin WHERE group_id = $group), $created);"
+                            command.Parameters.AddWithValue("$group", groupId.Value)
+                            command.Parameters.AddWithValue("$key", AppDatabase.PathKey(item.Path))
+                            command.Parameters.AddWithValue("$path", item.Path)
+                            command.Parameters.AddWithValue("$alias", If([alias].Length = 0, CObj(DBNull.Value), [alias]))
+                            command.Parameters.AddWithValue("$folder", If(item.IsFolder, 1, 0))
+                            command.Parameters.AddWithValue("$created", UsageStore.ToUnixMilliseconds(item.CreatedAt))
+                            command.ExecuteNonQuery()
+                        End Using
+                        added += 1
+                    Next
+                Next
+                transaction.Commit()
+            End Using
+            OnChanged()
+            Return added
         End Function
 
         Private Shared Function CheckName(name As String) As String
@@ -332,7 +419,9 @@ Namespace QuickAccess
                 command.CommandText = sql
                 command.Parameters.AddWithValue("$value", value)
                 command.Parameters.AddWithValue("$id", id)
-                Return command.ExecuteNonQuery() > 0
+                Dim updated As Boolean = command.ExecuteNonQuery() > 0
+                If updated Then OnChanged()
+                Return updated
             End Using
         End Function
 
