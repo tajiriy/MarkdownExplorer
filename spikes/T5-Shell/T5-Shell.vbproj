@@ -71,6 +71,7 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="FileOperation.vb" />
+    <Compile Include="LongPathProbe.vb" />
     <Compile Include="MainForm.vb">
       <SubType>Form</SubType>
     </Compile>

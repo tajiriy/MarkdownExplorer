@@ -1,4 +1,4 @@
-﻿Imports System.IO
+Imports System.IO
 Imports System.Text
 
 ''' <summary>
@@ -7,7 +7,11 @@ Imports System.Text
 '''   T5-Shell.exe menu &lt;パス...&gt;           右クリックメニューを表示し、選ばれたコマンドを実行する（M0-21）
 '''   T5-Shell.exe invoke &lt;動詞&gt; &lt;パス...&gt;  メニューを表示せずに動詞（copy など）を実行する（M0-21）
 '''   T5-Shell.exe verbs-sub &lt;パス...&gt;      サブメニューに WM_INITMENUPOPUP を転送してから一覧にする（M0-22）
-''' パスはすべて同じフォルダの中の項目にする。記録は閉じるときに %LOCALAPPDATA%\MarkdownExplorer.Spikes\T5-Shell\t5.log に書き出す。
+'''   T5-Shell.exe invoke-text &lt;表示の文字列&gt; &lt;パス...&gt;  サブメニューの中の項目も含めて、表示の文字列で探して実行する（M0-22）
+'''   T5-Shell.exe fileop-copy &lt;コピー先&gt; &lt;パス...&gt;     IFileOperation でまとめてコピーする（M0-23）
+'''   T5-Shell.exe fileop-delete recycle|permanent &lt;パス...&gt;  IFileOperation でまとめて削除する（M0-23）
+'''   T5-Shell.exe longpath &lt;長いパスのファイル&gt; &lt;一時フォルダ&gt;  シェル API が 260 文字を超えるパスを扱えるか（M0-24）
+''' 右クリックメニューの動作では、パスはすべて同じフォルダの中の項目にする（fileop-* は別々のフォルダでよい）。記録は閉じるときに %LOCALAPPDATA%\MarkdownExplorer.Spikes\T5-Shell\t5.log に書き出す。
 ''' </summary>
 Public Class MainForm
 
@@ -109,6 +113,13 @@ Public Class MainForm
                         Dim aborted As Boolean = operation.Perform()
                         Log(String.Format("削除（{0}）: {1} 件、{2:F1} ms、取り消し {3}", args(2), args.Length - 3, watch.Elapsed.TotalMilliseconds, aborted))
                     End Using
+                Case "longpath"
+                    ' シェル API が 260 文字を超えるパスを扱えるか（M0-24）。args(2) は長いパスのファイル、args(3) はコピー先の一時フォルダ
+                    If args.Length < 4 Then
+                        Log("使い方: T5-Shell.exe longpath <長いパスのファイル> <一時フォルダ>")
+                        Return
+                    End If
+                    LongPathProbe.Run(Handle, args(2), args(3), AddressOf Log)
                 Case "invoke"
                     Using menu As New ShellContextMenu(Handle, args.Skip(3).ToArray())
                         menu.InvokeVerb(Handle, args(2))
