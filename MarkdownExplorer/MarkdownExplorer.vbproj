@@ -91,6 +91,7 @@
     <Compile Include="Platform\ListViewSortArrow.vb" />
     <Compile Include="Platform\NativeMethods.vb" />
     <Compile Include="Platform\ShellIcons.vb" />
+    <Compile Include="Platform\ShellLauncher.vb" />
     <Compile Include="Platform\Win32DirectoryEnumerator.vb" />
     <Compile Include="UI\Explorer\ExplorerForm.vb">
       <SubType>Form</SubType>

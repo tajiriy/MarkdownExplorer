@@ -328,6 +328,41 @@ Public Class ExplorerForm
         ItemList.Invalidate()
     End Sub
 
+    ''' <summary>
+    ''' ダブルクリック／Enter で開く（02 §5.3、M1-14）。フォーカスのある項目（選ばれているもの）を 1 つだけ開く
+    ''' （複数を選んでいても、アプリをまとめて起こさない。07 §1 #12）。Ctrl・Shift・Alt を押しているときは何もしない
+    ''' （Ctrl+Enter は M1-89、Shift+Enter は M3-20、Alt+Enter は M3-22 で割り当てる。03 §5.2）。
+    ''' </summary>
+    Private Sub ItemList_ItemActivate(sender As Object, e As EventArgs) Handles ItemList.ItemActivate
+        If ModifierKeys <> Keys.None Then Return
+        Dim focusedItem As ListViewItem = ItemList.FocusedItem
+        If focusedItem Is Nothing OrElse Not focusedItem.Selected Then Return
+        OpenEntry(_contents.Entries(focusedItem.Index))
+    End Sub
+
+    ''' <summary>
+    ''' 項目を開く。フォルダならそこへ移動し、ファイルは関連付けられたアプリで開く（呼び出しは UI スレッドの外。Platform の ShellLauncher）。
+    ''' クラウドのみのファイルも、利用者が開いたのでそのまま渡す（ダウンロードは OS に任せる）。
+    ''' </summary>
+    Private Async Sub OpenEntry(entry As FileEntry)
+        Dim fullPath As String = IO.Path.Combine(_contents.Path, entry.Name)
+        If OpenAction.For(entry) = OpenActionKind.Navigate Then
+            NavigateTo(fullPath)
+            Return
+        End If
+        Try
+            Await ShellLauncher.OpenAsync(fullPath, Handle)
+        Catch ex As Exception
+            ' Win32Exception は想定内（ない・アクセス拒否・関連付けの失敗など）。OS がダイアログを出すこともあるが、記録とステータスバーにも残す
+            If TypeOf ex Is ComponentModel.Win32Exception Then
+                AppServices.Log.Write(LogLevel.Warning, "開けなかった: " & fullPath, ex)
+            Else
+                AppServices.Log.Write(LogLevel.Error, "開く途中で想定外のエラー: " & fullPath, ex)
+            End If
+            If Not IsDisposed Then IndexStatusLabel.Text = "開けません: " & entry.Name & "（" & ex.Message & "）"
+        End Try
+    End Sub
+
     ''' <summary>一覧のハンドルが作り直されたら、システムのイメージリストと並べ替えの矢印を付け直す。</summary>
     Private Sub ItemList_HandleCreated(sender As Object, e As EventArgs) Handles ItemList.HandleCreated
         ShellIcons.AttachSmallImageList(ItemList)
