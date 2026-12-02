@@ -17,7 +17,7 @@
 
 - NuGet は PackageReference 形式で管理する。
 - 単一インスタンスは VB のアプリケーションフレームワーク（`My.Application`）の機能を使う。
-- `app.manifest` で長いパス（`longPathAware`）とモニターごとの DPI（PerMonitorV2）を有効にする。
+- `app.manifest` で長いパス（`longPathAware`）とモニターごとの DPI（PerMonitorV2）を有効にする。`longPathAware` は OS 側で長いパスが有効なときの補助で、長いパスへの対応そのものは `\\?\` で行う（01 §7.3）。
 
 ## 2. 全体構成
 
