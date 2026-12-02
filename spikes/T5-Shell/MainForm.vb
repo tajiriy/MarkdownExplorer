@@ -81,6 +81,34 @@ Public Class MainForm
                         ' シェルが別のスレッドで処理を続けることがあるので、少し待ってから閉じられるようにする
                         Await Task.Delay(3000)
                     End Using
+                Case "fileop-copy"
+                    ' 親フォルダの異なる複数の項目を、1 回の PerformOperations でコピーする（M0-23）
+                    Using operation As New FileOperation(Handle, FileOperation.FOF_ALLOWUNDO Or FileOperation.FOF_NOCONFIRMMKDIR)
+                        For Each source As String In args.Skip(3)
+                            operation.QueueCopy(source, args(2))
+                        Next
+                        Dim watch As Stopwatch = Stopwatch.StartNew()
+                        Dim aborted As Boolean = operation.Perform()
+                        Log(String.Format("コピー: {0} 件、{1:F1} ms、取り消し {2}", args.Length - 3, watch.Elapsed.TotalMilliseconds, aborted))
+                    End Using
+                Case "fileop-delete"
+                    ' recycle ならごみ箱へ（FOF_ALLOWUNDO）、permanent なら完全に削除する（M0-23。Q16）
+                    ' 打ち間違いで完全に削除しないように、recycle と permanent だけを受け付ける
+                    If args(2) <> "recycle" AndAlso args(2) <> "permanent" Then
+                        Log("使い方: T5-Shell.exe fileop-delete recycle|permanent <パス...>")
+                        Return
+                    End If
+                    Log(String.Format("OS の設定: ごみ箱へ移動するときに確認しない = {0}", FileOperation.NoConfirmRecycle()))
+                    Dim flags As UInteger = If(args(2) = "recycle", FileOperation.FOF_ALLOWUNDO, 0UI)
+                    Using operation As New FileOperation(Handle, flags)
+                        For Each path As String In args.Skip(3)
+                            operation.QueueDelete(path)
+                        Next
+                        Log("PerformOperations を呼ぶ（確認のダイアログが出ると、ここで止まる）")
+                        Dim watch As Stopwatch = Stopwatch.StartNew()
+                        Dim aborted As Boolean = operation.Perform()
+                        Log(String.Format("削除（{0}）: {1} 件、{2:F1} ms、取り消し {3}", args(2), args.Length - 3, watch.Elapsed.TotalMilliseconds, aborted))
+                    End Using
                 Case "invoke"
                     Using menu As New ShellContextMenu(Handle, args.Skip(3).ToArray())
                         menu.InvokeVerb(Handle, args(2))

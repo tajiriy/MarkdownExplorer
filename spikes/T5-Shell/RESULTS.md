@@ -53,3 +53,25 @@ M0-21 の途中から、PC の画面がロックされていた（ユーザー�
 - **サブメニューの項目の実行**（`T5-Shell.exe invoke-text zip <一時フォルダの a.txt>`）: 「送る」→「圧縮（zip 形式）フォルダー」を実行すると、一時フォルダに `a.zip` ができた（2 回目は `a (2).zip`）。
 - **描画**（アイコン付きの項目の `WM_MEASUREITEM`・`WM_DRAWITEM`）: 画面のロック中で確かめられなかった（07 §3 に積んだ）。この 2 つは、処理したら TRUE を返す決まりなので、ハンドラーが結果を書かなかったときは 1 を返すようにした（code-reviewer の指摘）。
 - `invoke-text` は、確認のために同じサブメニューへ `WM_INITMENUPOPUP` を 2 回送っているが、問題なく動いた。実際の表示では、`TrackPopupMenuEx` がサブメニューを開くたびに 1 回送る。
+
+## M0-23: 親フォルダの異なる複数の項目の、IFileOperation でのコピーと削除
+
+### 作り
+
+- `FileOperation.vb`: `IFileOperation`（`CLSID_FileOperation`）を作り、`SetOwnerWindow`・`SetOperationFlags` の後、項目ごとに `SHCreateItemFromParsingName` で `IShellItem` を作って `CopyItem`・`DeleteItem` で積み、最後に 1 回だけ `PerformOperations` を呼ぶ。取り消されたかは `GetAnyOperationsAborted` で見る。
+- OS の「ごみ箱へ移動するときに確認しない」の設定は `SHGetSettings(SSF_NOCONFIRMRECYCLE)` の `fNoConfirmRecycle`（3 番目のビット）で読める。
+- 確かめたファイルはすべて一時フォルダ（`scratchpad\t5op`）の中のもの。ネットワーク上の項目の代わりに、同じ一時フォルダを UNC のパス（`\\localhost\C$\…`）で指定した。
+
+### 確かめた結果
+
+| 操作 | フラグ | 結果 |
+|---|---|---|
+| コピー: `dirA\x1.txt` と `dirB\y1.txt`（親が異なる）を `dest` へ | `FOF_ALLOWUNDO \| FOF_NOCONFIRMMKDIR` | 1 回の `PerformOperations` で 2 件ともコピーされた（153 ms。短いので進捗ダイアログは出ない） |
+| ごみ箱へ: `dest\x1.txt` と `dirB\y1.txt`（親が異なる。ローカル） | `FOF_ALLOWUNDO` | 確認は出ず、2 件ともごみ箱へ移った（352 ms）。この PC の OS の設定は「確認しない」（`fNoConfirmRecycle` = True。Windows の既定） |
+| ごみ箱へ: `\\localhost\C$\…\dirA\z1.txt`（UNC） | `FOF_ALLOWUNDO` | 「ファイルの削除」の確認のダイアログが出た（UNC はごみ箱に入らないので、完全に削除する前の確認）。答えずにプロセスを止めたので、ファイルは残った |
+
+- **ローカルの項目は、OS の設定が「確認しない」のとき、確認なしでごみ箱へ移った。** ただしこれだけでは、OS の設定に従っているのか、常に確認しないのかを区別できない。設定を「確認する」に変えたときに確認が出るかは、OS の設定を変える必要があるので確かめていない（07 §3 の #3）。確認が出なければ、本体（M3-13）では `SHGetSettings` の値を読んで、自前で確認を出す（Q16）。
+- **ごみ箱に入らない項目（UNC）は、`FOF_NOCONFIRMATION` を付けていなければ、完全に削除する前の確認が出た。** 02 §5.4・05 §3 の Q16 の決定のうち「ごみ箱に入らない項目は確認する」は、`FOF_ALLOWUNDO` だけを付ければ満たせる。`FOF_WANTNUKEWARNING` は、`FOF_NOCONFIRMATION` を付けるときだけ要る。
+- `PerformOperations` の結果: スパイクは、失敗の HRESULT でも `GetAnyOperationsAborted` が True なら「取り消し」として扱っている。本体（M3-12）では、ユーザーの取り消し（`COPYENGINE_E_USER_CANCELLED` など）とエラーによる中断を分けてログに残す。
+- 進捗ダイアログ（大きなファイルや多数のファイルのとき）は、画面のロック中で目で確かめていない（07 §3 の #3 に含めた）。
+- 注意: 確かめるために、一時フォルダの 2 つの小さなファイル（`mdexplorer-t5-x1.txt`、`mdexplorer-t5-y1.txt`）がごみ箱に入っている。消してかまわない。
