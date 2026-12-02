@@ -138,15 +138,13 @@
                 End If
                 Dim target As String = rule.Target.Trim()
                 Select Case rule.TargetKind
-                    Case RuleTargetKind.Path
-                        result.AddPathRule(NormalizePath(target), rule)
-                    Case RuleTargetKind.EnvironmentPath
-                        Dim expanded As String = expand(target)
-                        If expanded.IndexOf("%"c) >= 0 OrElse ExclusionRule.ClassifyTarget(expanded) <> RuleTargetKind.Path Then
-                            result._warnings.Add(String.Format("環境変数を展開できないルールを飛ばした（種類 {0}、対象 {1}、展開した結果 {2}）", rule.Kind, rule.Target, expanded))
+                    Case RuleTargetKind.Path, RuleTargetKind.EnvironmentPath
+                        Dim resolved As String = ResolvePath(rule, expand)
+                        If resolved Is Nothing Then
+                            result._warnings.Add(String.Format("環境変数を展開できないルールを飛ばした（種類 {0}、対象 {1}、展開した結果 {2}）", rule.Kind, rule.Target, expand(target)))
                             Continue For
                         End If
-                        result.AddPathRule(NormalizePath(expanded), rule)
+                        result.AddPathRule(NormalizePath(resolved), rule)
                     Case RuleTargetKind.Name
                         AddTo(result._byName, target, rule)
                     Case RuleTargetKind.Wildcard
@@ -154,6 +152,19 @@
                 End Select
             Next
             Return result
+        End Function
+
+        ''' <summary>
+        ''' パスで指定したルール（絶対パス・環境変数入りのパス）の対象を、使える絶対パスにする（環境変数は展開する）。
+        ''' 展開できない・展開しても絶対パスにならないなら Nothing。ルールの判定（<see cref="Compile"/>）と、ルートの設定のハッシュ（M1-42）で同じ決まりにするため。
+        ''' </summary>
+        Friend Shared Function ResolvePath(rule As ExclusionRule, expand As Func(Of String, String)) As String
+            Dim target As String = rule.Target.Trim()
+            If rule.TargetKind = RuleTargetKind.Path Then Return target
+            If rule.TargetKind <> RuleTargetKind.EnvironmentPath Then Return Nothing
+            Dim expanded As String = expand(target)
+            If expanded Is Nothing OrElse expanded.IndexOf("%"c) >= 0 OrElse ExclusionRule.ClassifyTarget(expanded) <> RuleTargetKind.Path Then Return Nothing
+            Return expanded
         End Function
 
         ''' <summary>飛ばしたルールの説明（記録用）。</summary>
