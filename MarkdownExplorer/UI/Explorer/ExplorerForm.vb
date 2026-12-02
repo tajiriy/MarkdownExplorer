@@ -320,7 +320,7 @@ Public Class ExplorerForm
     ''' 選択（複数でも）・フォーカス・一番上の行を保つ。
     ''' </summary>
     Private Async Sub LoadFolder(path As String, historyIndex As Integer, selectName As String, Optional refresh As Boolean = False,
-                                 Optional restoreView As SearchView = Nothing)
+                                 Optional restoreView As SearchView = Nothing, Optional failed As Action(Of Exception) = Nothing)
         If Not refresh Then _navigationVersion += 1
         _pendingHistoryIndex = historyIndex
         If _loadCancellation IsNot Nothing Then _loadCancellation.Cancel()
@@ -387,6 +387,8 @@ Public Class ExplorerForm
             If source.IsCancellationRequested Then Return
             AppServices.Log.Write(LogLevel.Warning, "フォルダを開けなかった: " & path, ex)
             ShowError(path, ex)
+            ' 検索結果から開こうとしたときは、見つからなければ索引から消す（M1-89a）
+            If failed IsNot Nothing Then failed(ex)
             ' まだ何も表示していない（最初のフォルダ〔前回のフォルダ・引数〕が見つからない・つながらない）ときは、%USERPROFILE% を開く（02 §3.1、M1-25a）
             If Not refresh AndAlso String.IsNullOrEmpty(_contents.Path) Then OpenFallbackFolder(path, ex)
             ' 表示中のフォルダが消えた（読み直しで見つからない）ときは、標準エクスプローラと同じく、残っている上のフォルダへ移る
@@ -912,7 +914,8 @@ Public Class ExplorerForm
 
     ''' <summary>開けなかったことをステータスバーに出す。一覧と表示中のフォルダ（CurrentFolder）は前のままにする。</summary>
     Private Sub ShowError(path As String, ex As Exception)
-        ItemCountLabel.Text = String.Format("{0:N0} 個の項目", _contents.Entries.Count)
+        ' 検索結果から開けなかったときは、一覧は検索結果のままなので、件数も検索結果のまま（M1-89a）
+        If Not IsShowingResults Then ItemCountLabel.Text = String.Format("{0:N0} 個の項目", _contents.Entries.Count)
         MessageLabel.Text = "開けません: " & path & "（" & ex.Message & "）"
     End Sub
 
@@ -1419,11 +1422,18 @@ Public Class ExplorerForm
         OpenItem(IO.Path.Combine(_contents.Path, entry.Name), entry)
     End Sub
 
-    ''' <summary>fullPath の項目 entry を開く（<see cref="OpenEntry"/>。検索結果の行からも。M1-85）。</summary>
-    Private Async Sub OpenItem(fullPath As String, entry As FileEntry)
+    ''' <summary>
+    ''' fullPath の項目 entry を開く（<see cref="OpenEntry"/>。検索結果の行からも。M1-85）。fromSearch（検索結果・候補から開いた）なら、開けなかったときに
+    ''' 見つからなければ索引から消して知らせる（02 §2.6 の「開けなかったとき」、M1-89a）。
+    ''' </summary>
+    Private Async Sub OpenItem(fullPath As String, entry As FileEntry, Optional fromSearch As Boolean = False)
         Dim action As OpenActionKind = OpenAction.For(entry)
         If action = OpenActionKind.Navigate Then
-            NavigateTo(fullPath)
+            If fromSearch Then
+                LoadFolder(fullPath, -1, Nothing, failed:=Sub(ex) HandleSearchOpenFailure(fullPath, ex))
+            Else
+                NavigateTo(fullPath)
+            End If
             Return
         End If
         Try
@@ -1437,6 +1447,7 @@ Public Class ExplorerForm
                 AppServices.Log.Write(LogLevel.Error, "開く途中で想定外のエラー: " & fullPath, ex)
             End If
             If Not IsDisposed Then MessageLabel.Text = "開けません: " & entry.Name & "（" & ex.Message & "）"
+            If fromSearch AndAlso Not IsDisposed AndAlso TypeOf ex Is ComponentModel.Win32Exception Then HandleSearchOpenFailure(fullPath, ex)
         End Try
     End Sub
 

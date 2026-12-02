@@ -101,6 +101,12 @@ Partial Public Class ExplorerForm
     ''' <summary>結果を待って開くのが「場所を開く」（Ctrl+Enter。M1-89）か。</summary>
     Private _openLocationWhenReady As Boolean
 
+    ''' <summary>一覧に出している検索結果の、一致した項目の総数（索引から消した項目を一覧から消したときに減らす。M1-89a）。</summary>
+    Private _shownTotalCount As Integer
+
+    ''' <summary>開けなかったので、索引から消すかを確かめ直している項目のパス（同じ項目を重ねて確かめない。M1-89a）。</summary>
+    Private ReadOnly _checkingMissing As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+
     ''' <summary>Enter の後、利用実績・ピンの写しの用意を待つ上限（超えたら、写しなしの結果で開く）。</summary>
     Private Shared ReadOnly QuickAccessWaitLimit As TimeSpan = TimeSpan.FromSeconds(2)
 
@@ -337,6 +343,7 @@ Partial Public Class ExplorerForm
         _showingCandidates = False
         _shownQuery = query
         _shownWithoutQuickAccess = withoutQuickAccess
+        _shownTotalCount = presentation.TotalCount
         If _showingSearchMessage Then ShowSearchMessage("")
         Dim rows As List(Of SearchResultRow) = presentation.Rows
         Dim itemCount As Integer = rows.Count
@@ -710,7 +717,8 @@ Partial Public Class ExplorerForm
         If Not _showingCandidates AndAlso _shownQuery Is Nothing Then Return Nothing
         Dim focusedItem As ListViewItem = If(ItemList.VirtualListSize > 0, ItemList.FocusedItem, Nothing)
         Return New SearchView(If(_showingCandidates, "", _shownQuery), _searchMode, ScopeComboBox.SelectedIndex, _resultSortColumn, _resultSortDescending,
-                              _showingCandidates, _resultRows, If(focusedItem Is Nothing, -1, focusedItem.Index), ItemCountLabel.Text)
+                              _showingCandidates, _resultRows, If(focusedItem Is Nothing, -1, focusedItem.Index), ItemCountLabel.Text,
+                              If(_showingCandidates, 0, _shownTotalCount))
     End Function
 
     ''' <summary>
@@ -740,6 +748,7 @@ Partial Public Class ExplorerForm
         _showingCandidates = view.Candidates
         _shownQuery = If(view.Candidates, Nothing, view.Query)
         _shownWithoutQuickAccess = False
+        _shownTotalCount = view.TotalCount
         If _showingSearchMessage Then ShowSearchMessage("")
         ItemList.BeginUpdate()
         Try
@@ -781,7 +790,8 @@ Partial Public Class ExplorerForm
             If row.IsFolder Then NavigateTo(row.FullPath)
             Return
         End If
-        LoadFolder(parent, -1, FolderPath.GetName(row.FullPath))
+        ' 親フォルダを開けなかったら、見つからなければ索引から消す（M1-89a）
+        LoadFolder(parent, -1, FolderPath.GetName(row.FullPath), failed:=Sub(ex) HandleSearchOpenFailure(parent, ex))
     End Sub
 
     ''' <summary>検索ボックスの入力を、検索せずに消す。</summary>
@@ -874,7 +884,95 @@ Partial Public Class ExplorerForm
     Private Sub OpenResult(row As SearchResultRow)
         If row.Kind = SearchRowKind.Header Then Return
         Dim attributes As IO.FileAttributes = If(row.IsFolder, IO.FileAttributes.Directory, IO.FileAttributes.Normal)
-        OpenItem(row.FullPath, New FileEntry(row.Name, attributes, row.Size, row.LastWriteTimeUtc))
+        OpenItem(row.FullPath, New FileEntry(row.Name, attributes, row.Size, row.LastWriteTimeUtc), fromSearch:=True)
+    End Sub
+
+    ''' <summary>
+    ''' 検索結果・候補から開けなかった（M1-89a）。見つからなければ索引から消し（条件は 02 §2.7。UI スレッドの外で確かめ直す）、検索結果の一覧からも消して
+    ''' 知らせる。親フォルダにアクセスできない（未接続など）ときは、その旨を知らせる。ほかの理由（アクセス拒否など）・索引にない項目は、開けなかったときの
+    ''' 知らせのまま。同じ項目を確かめ直している間は、重ねて確かめない（止まった NAS では、確かめ直しが返るまで最大で接続確認の時間かかるため）。
+    ''' </summary>
+    Private Async Sub HandleSearchOpenFailure(path As String, failure As Exception)
+        Dim service As IndexService = AppServices.Index
+        If service Is Nothing OrElse Not _checkingMissing.Add(path) Then Return
+        Try
+            Dim outcome As MissingItemOutcome
+            Try
+                outcome = Await service.RemoveIfMissingAsync(path, failure)
+            Finally
+                _checkingMissing.Remove(path)
+            End Try
+            If IsDisposed Then Return
+            AppServices.Log.Write(LogLevel.Info, "検索結果から開けなかった項目を確かめた: " & path & "（" & outcome.ToString() & "）")
+            Select Case outcome
+                Case MissingItemOutcome.Removed
+                    MessageLabel.Text = "見つからないので、索引から消しました: " & path
+                    RemoveResultRows(path)
+                Case MissingItemOutcome.ParentUnavailable
+                    MessageLabel.Text = "場所にアクセスできません（未接続など）: " & path
+            End Select
+        Catch ex As Exception
+            ' 想定外（確かめ直しは例外を投げないので、一覧の更新などで）。記録して、知らせは開けなかったときのまま（Async Sub の例外でアプリを落とさない）
+            AppServices.Log.Write(LogLevel.Error, "開けなかった項目を確かめた後の処理で想定外のエラー: " & path, ex)
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' 索引から消した項目 path（フォルダなら配下も）を、出している検索結果・候補の一覧から消す（M1-89a）。行は新しい一覧に作り直す（履歴に残した表示は
+    ''' 変えない）。選んでいた項目が残れば、それを選んだまま。消えたら、その後ろ（なければ最後）の項目を選ぶ。候補表示では、項目がなくなった欄の見出しも消す。
+    ''' </summary>
+    Private Sub RemoveResultRows(path As String)
+        If Not IsShowingResults Then Return
+        ' 末尾の区切りをそろえて比べる（ドライブの直下 C:\ はそのまま）
+        Dim target As String = If(path.Length > 3, path.TrimEnd("\"c), path)
+        Dim prefix As String = If(target.EndsWith("\", StringComparison.Ordinal), target, target & "\")
+        Dim selectedIndex As Integer = If(ItemList.SelectedIndices.Count > 0, ItemList.SelectedIndices(0), -1)
+        Dim kept As New List(Of SearchResultRow)(_resultRows.Count)
+        Dim removedItems As Integer = 0
+        Dim selectRow As SearchResultRow = Nothing
+        For i As Integer = 0 To _resultRows.Count - 1
+            Dim row As SearchResultRow = _resultRows(i)
+            If row.Kind = SearchRowKind.Item Then
+                Dim fullPath As String = If(row.FullPath.Length > 3, row.FullPath.TrimEnd("\"c), row.FullPath)
+                If String.Equals(fullPath, target, StringComparison.OrdinalIgnoreCase) OrElse fullPath.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) Then
+                    removedItems += 1
+                    Continue For
+                End If
+                ' 選んでいた項目、それが消えたなら、その後ろで最初に残る項目
+                If selectRow Is Nothing AndAlso selectedIndex >= 0 AndAlso i >= selectedIndex Then selectRow = row
+            End If
+            kept.Add(row)
+        Next
+        If removedItems = 0 Then Return
+        If _showingCandidates Then
+            Dim sections As List(Of SearchResultRow) = kept
+            kept = sections.Where(Function(row As SearchResultRow, i As Integer) row.Kind = SearchRowKind.Item OrElse
+                                                                                (i + 1 < sections.Count AndAlso sections(i + 1).Kind = SearchRowKind.Item)).ToList()
+        End If
+        ItemList.BeginUpdate()
+        Try
+            ItemList.SelectedIndices.Clear()
+            ItemList.VirtualListSize = 0
+            _resultRows = kept
+            ItemList.VirtualListSize = kept.Count
+            Dim position As Integer = If(selectRow Is Nothing, kept.FindLastIndex(Function(row) row.Kind = SearchRowKind.Item), kept.IndexOf(selectRow))
+            If position >= 0 Then
+                ItemList.SelectedIndices.Add(position)
+                ItemList.Items(position).Focused = True
+                ItemList.EnsureVisible(position)
+            End If
+        Finally
+            ItemList.EndUpdate()
+        End Try
+        ItemList.Invalidate()
+        Dim items As Integer = kept.Where(Function(row) row.Kind = SearchRowKind.Item).Count()
+        If _showingCandidates Then
+            ItemCountLabel.Text = String.Format(Globalization.CultureInfo.CurrentCulture, "候補 {0:N0} 件", items)
+        Else
+            _shownTotalCount = Math.Max(items, _shownTotalCount - removedItems)
+            ItemCountLabel.Text = String.Format(Globalization.CultureInfo.CurrentCulture, "{0:N0} / {1:N0} 件{2}", items, _shownTotalCount, ResultSortText())
+        End If
+        ScheduleSelectionUpdate()
     End Sub
 
     ''' <summary>一覧の行を描く（自分で描くのは、検索結果の名前の列だけ。ほかは OS に任せる）。</summary>
@@ -1212,7 +1310,8 @@ Partial Public Class ExplorerForm
     Private NotInheritable Class SearchView
 
         Public Sub New(query As String, mode As SearchMode, scopeIndex As Integer, sortColumn As SearchSortColumn, sortDescending As Boolean,
-                       candidates As Boolean, rows As List(Of SearchResultRow), focusedIndex As Integer, countText As String)
+                       candidates As Boolean, rows As List(Of SearchResultRow), focusedIndex As Integer, countText As String, totalCount As Integer)
+            Me.TotalCount = totalCount
             Me.Query = query
             Me.Mode = mode
             Me.ScopeIndex = scopeIndex
@@ -1240,6 +1339,9 @@ Partial Public Class ExplorerForm
 
         ''' <summary>ステータスバーの件数の表示。</summary>
         Public ReadOnly Property CountText As String
+
+        ''' <summary>一致した項目の総数（候補表示では 0）。</summary>
+        Public ReadOnly Property TotalCount As Integer
 
     End Class
 
