@@ -75,7 +75,7 @@
 |---|---|
 | OS | Windows 11（Windows 10 22H2 でも動作する見込み） |
 | ランタイム | .NET Framework 4.8（Windows 標準搭載） |
-| Web 表示 | Microsoft Edge WebView2 Runtime（Windows 11 標準搭載） |
+| Web 表示 | Microsoft Edge WebView2 Runtime（Windows 11 標準搭載）。ない場合も、プレビューとビューワ以外の機能は動く（02 §1） |
 | プロセス | 64bit |
 | 権限 | 管理者権限不要 |
 | 配布 | GitHub のリリースで zip を配布し、展開して使う（インストーラなし） |
