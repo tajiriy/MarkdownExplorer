@@ -104,6 +104,31 @@ WebView2 の本文をクリックしてフォーカスを置いた状態で、`S
 - 文字の入力・矢印キー・PageDown など、アクセラレータでないキーは WebView2 の中で処理される（スクロールなど。ホストには来ない）。04 §7 の「WebView2 の中の動作のままにする」と合う。
 - テスト用の入力の注意（`scratchpad` の `sendinput.ps1`）: 対象のウィンドウがすでに前面にあるときに Alt を押すと、フォームがメニューの操作に入り、次の入力が失われる。前面に出すための Alt は、前面にないときだけ押す。
 
+## M0-07: SmartScreen の無効化と外部への通信
+
+### 作り
+
+- `CoreWebView2.Settings.IsReputationCheckingRequired = False` で SmartScreen を止めた（比べるため、環境変数 `T1_KEEP_SMARTSCREEN=1` のときは止めない）。
+- ページからの要求は、DevTools プロトコルの `Network.enable` と `Network.requestWillBeSent` ですべて記録し、アプリの仮想ホスト・`data:`・`blob:`・`about:` 以外を「外部」として数えた。
+- ランタイムが自分で行う通信は、スパイクのプロセスとその子孫（`msedgewebview2.exe`）の TCP 接続を、起動から 25 秒間 0.3 秒ごとに `Get-NetTCPConnection` で調べた（`scratchpad` の `net-watch.ps1`）。ループバックは除く。
+- ブラウザの追加の引数は、環境変数 `T1_BROWSER_ARGS` で `CoreWebView2EnvironmentOptions` に渡せるようにした（比べるための仕掛け）。
+
+### 確かめた結果（`samples/sample.md` の表示。外部画像なし）
+
+| 条件 | ページからの外部への要求 | ランタイムの外部への TCP 接続 |
+|---|---|---|
+| A: SmartScreen 有効、引数なし | 0 件 | 1 本（`40.99.x.x:443`） |
+| B: SmartScreen 無効、引数なし | 0 件 | 1 本（`40.99.x.x:443`） |
+| C: B + `--disable-background-networking` | 0 件 | 1 本（`40.104.x.x:443`） |
+| D: C + `--disable-component-update --disable-domain-reliability --no-pings --disable-features=msSmartScreenProtection` | 0 件 | 1 本（`40.99.x.x:443`） |
+
+- **ページからの外部への要求は起きない**（完了条件）。テンプレート・JS ライブラリ・画像は、すべてアプリの仮想ホストから読み込まれた。
+- **ランタイムの接続を 1 本、止められなかった。** どの条件でも、起動から約 6 秒後に、WebView2 のブラウザのプロセス（`--type` なし。ネットワークサービスではない）が Microsoft のアドレス（40.96.0.0/12 の範囲）へ 443 番で 1 本つないだ。
+  - Chromium の NetLog（`--log-net-log`）にはこの接続が出ない。Chromium のネットワークの仕組みの外（Edge 独自の設定の配信や診断データなど）からの通信と考えられる。
+  - 接続先のホスト名は、OS の DNS のキャッシュからも逆引きからも分からなかった。
+  - これを止めるには、OS のポリシー（レジストリ）で WebView2 の診断データなどを止める必要があると考えられる。ユーザーの環境を変えることになり、アプリから設定できる範囲の外なので、試していない。
+- 01 §7.2 の「WebView2 についても、アプリから設定できる範囲で通信を止める（SmartScreen の無効化など）」に対しては、SmartScreen を止める（`IsReputationCheckingRequired = False`）だけにする。ブラウザの追加の引数は、この接続に効果がなく、副作用（必要な部品の更新が止まるなど）のおそれがあるので、本体では付けない（07 §1 に記録した）。
+
 ## 後片付け
 
 - `%LOCALAPPDATA%\MarkdownExplorer.Spikes\` は、M0 が終わったら削除してよい（スパイクのユーザーデータだけが入っている）。

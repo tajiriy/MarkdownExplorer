@@ -33,6 +33,9 @@ Public Class MainForm
     ''' <summary>最後に届いた描画の結果（所要時間）。</summary>
     Private _lastRender As String = "描画: まだ"
 
+    ''' <summary>ページからの外部への要求の件数（M0-07）。</summary>
+    Private _externalRequests As Integer
+
     ''' <summary>イベントの記録（閉じるときに events.log に書き出す）。</summary>
     Private ReadOnly _logLines As New List(Of String)()
 
@@ -41,9 +44,25 @@ Public Class MainForm
 
     Private Async Sub MainForm_Load(sender As Object, e As EventArgs) Handles MyBase.Load
         Try
+            ' 比べるための仕掛け（M0-07）: 環境変数 T1_BROWSER_ARGS があれば、ブラウザの追加の引数として渡す
+            Dim browserArguments As String = System.Environment.GetEnvironmentVariable("T1_BROWSER_ARGS")
+            Dim options As New CoreWebView2EnvironmentOptions(browserArguments)
             Dim environment As CoreWebView2Environment =
-                Await CoreWebView2Environment.CreateAsync(Nothing, UserDataFolder)
+                Await CoreWebView2Environment.CreateAsync(Nothing, UserDataFolder, options)
             Await WebView.EnsureCoreWebView2Async(environment)
+            Log("ブラウザの追加の引数: " & If(String.IsNullOrEmpty(browserArguments), "（なし）", browserArguments))
+
+            ' SmartScreen（評判の確認）を止める。外部への通信を避けるため（01 §7.2、04 §7）。
+            ' 比べるための仕掛け: 環境変数 T1_KEEP_SMARTSCREEN=1 のときは止めない
+            Dim keepSmartScreen As Boolean = System.Environment.GetEnvironmentVariable("T1_KEEP_SMARTSCREEN") = "1"
+            WebView.CoreWebView2.Settings.IsReputationCheckingRequired = keepSmartScreen
+            Log("SmartScreen: " & If(keepSmartScreen, "有効", "無効"))
+
+            ' ページからの要求をすべて記録する（外部への要求が起きないかを確かめるため。M0-07）
+            Dim receiver As CoreWebView2DevToolsProtocolEventReceiver =
+                WebView.CoreWebView2.GetDevToolsProtocolEventReceiver("Network.requestWillBeSent")
+            AddHandler receiver.DevToolsProtocolEventReceived, AddressOf OnNetworkRequest
+            Await WebView.CoreWebView2.CallDevToolsProtocolMethodAsync("Network.enable", "{}")
 
             ' ブラウザ既定のキー（Ctrl+P の印刷、F5 の再読み込み、Ctrl+F の検索など）とズームを止める（04 §7）。
             ' キーは ProcessCmdKey と WebView.KeyDown の両方で記録する（実際に来るのは KeyDown。RESULTS.md）。
@@ -139,6 +158,22 @@ Public Class MainForm
         Log("遷移の開始: " & e.Uri)
     End Sub
 
+    ''' <summary>ページからの要求（DevTools プロトコルの Network.requestWillBeSent）。アプリの仮想ホスト・data:・blob:・about: 以外を「外部」として数える。</summary>
+    Private Sub OnNetworkRequest(sender As Object, e As CoreWebView2DevToolsProtocolEventReceivedEventArgs)
+        Dim parameters As Dictionary(Of String, Object) =
+            New JavaScriptSerializer().Deserialize(Of Dictionary(Of String, Object))(e.ParameterObjectAsJson)
+        Dim request As Dictionary(Of String, Object) = CType(parameters("request"), Dictionary(Of String, Object))
+        Dim url As String = CStr(request("url"))
+        Dim isInternal As Boolean =
+            url.StartsWith(AppOrigin, StringComparison.OrdinalIgnoreCase) OrElse
+            url.StartsWith(LocalFileServer.Origin, StringComparison.OrdinalIgnoreCase) OrElse
+            url.StartsWith("data:", StringComparison.OrdinalIgnoreCase) OrElse
+            url.StartsWith("blob:", StringComparison.OrdinalIgnoreCase) OrElse
+            url.StartsWith("about:", StringComparison.OrdinalIgnoreCase)
+        If Not isInternal Then _externalRequests += 1
+        Log(If(isInternal, "要求: ", "外部への要求: ") & If(url.Length > 120, url.Substring(0, 120) & "…", url))
+    End Sub
+
     ''' <summary>ズームはホストが ZoomFactor を設定して行う（04 §7）。</summary>
     Private Sub ChangeZoom(direction As Integer, source As String)
         Dim factor As Double = WebView.ZoomFactor * If(direction > 0, 1.1, 1 / 1.1)
@@ -158,6 +193,7 @@ Public Class MainForm
     ''' スパイクなので、閉じるときの小さな書き込みは UI スレッドで行う。
     ''' </summary>
     Private Sub MainForm_FormClosed(sender As Object, e As FormClosedEventArgs) Handles MyBase.FormClosed
+        Log("ページからの外部への要求: " & _externalRequests.ToString() & " 件")
         Dim logPath As String = Path.Combine(Path.GetDirectoryName(UserDataFolder), "events.log")
         ' WebView2 の初期化に失敗したときは、フォルダがまだないことがある
         Directory.CreateDirectory(Path.GetDirectoryName(logPath))
