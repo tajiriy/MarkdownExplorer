@@ -243,20 +243,22 @@ Partial Class ExplorerForm
         Me.RegexButton.CheckOnClick = True
         Me.RegexButton.AccessibleName = "正規表現"
         Me.RegexButton.DisplayStyle = System.Windows.Forms.ToolStripItemDisplayStyle.Text
+        Me.RegexButton.Enabled = False
         Me.RegexButton.Name = "RegexButton"
         Me.RegexButton.Size = New System.Drawing.Size(23, 25)
         Me.RegexButton.Text = ".*"
-        Me.RegexButton.ToolTipText = "正規表現"
+        Me.RegexButton.ToolTipText = "正規表現（まだ使えません）"
         '
         'FullPathButton
         '
         Me.FullPathButton.CheckOnClick = True
         Me.FullPathButton.AccessibleName = "フルパスで照合"
         Me.FullPathButton.DisplayStyle = System.Windows.Forms.ToolStripItemDisplayStyle.Text
+        Me.FullPathButton.Enabled = False
         Me.FullPathButton.Name = "FullPathButton"
         Me.FullPathButton.Size = New System.Drawing.Size(36, 25)
         Me.FullPathButton.Text = "パス"
-        Me.FullPathButton.ToolTipText = "フルパスで照合する"
+        Me.FullPathButton.ToolTipText = "フルパスで照合する（まだ使えません）"
         '
         'SearchModeToolStrip
         '
@@ -277,6 +279,7 @@ Partial Class ExplorerForm
         Me.AllModeButton.Name = "AllModeButton"
         Me.AllModeButton.Size = New System.Drawing.Size(48, 25)
         Me.AllModeButton.Text = "すべて"
+        Me.AllModeButton.ToolTipText = "フォルダとファイルを探す"
         '
         'FolderModeButton
         '
@@ -284,6 +287,7 @@ Partial Class ExplorerForm
         Me.FolderModeButton.Name = "FolderModeButton"
         Me.FolderModeButton.Size = New System.Drawing.Size(48, 25)
         Me.FolderModeButton.Text = "フォルダ"
+        Me.FolderModeButton.ToolTipText = "フォルダだけを探す"
         '
         'FileModeButton
         '
@@ -291,6 +295,7 @@ Partial Class ExplorerForm
         Me.FileModeButton.Name = "FileModeButton"
         Me.FileModeButton.Size = New System.Drawing.Size(48, 25)
         Me.FileModeButton.Text = "ファイル"
+        Me.FileModeButton.ToolTipText = "ファイルだけを探す"
         '
         'MarkdownModeButton
         '
@@ -298,13 +303,16 @@ Partial Class ExplorerForm
         Me.MarkdownModeButton.Name = "MarkdownModeButton"
         Me.MarkdownModeButton.Size = New System.Drawing.Size(62, 25)
         Me.MarkdownModeButton.Text = "Markdown"
+        Me.MarkdownModeButton.ToolTipText = "Markdown のファイルだけを探す"
         '
         'ContentModeButton
         '
         Me.ContentModeButton.DisplayStyle = System.Windows.Forms.ToolStripItemDisplayStyle.Text
+        Me.ContentModeButton.Enabled = False
         Me.ContentModeButton.Name = "ContentModeButton"
         Me.ContentModeButton.Size = New System.Drawing.Size(36, 25)
         Me.ContentModeButton.Text = "本文"
+        Me.ContentModeButton.ToolTipText = "Markdown の本文を探す（まだ使えません）"
         '
         'MainSplit
         '

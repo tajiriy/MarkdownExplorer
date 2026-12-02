@@ -41,6 +41,9 @@ Partial Public Class ExplorerForm
     ''' <summary>ステータスバーの知らせが、検索のもの（件数・読み込み中など）か。クエリを消したときに、検索のものだけを消すため。</summary>
     Private _showingSearchMessage As Boolean
 
+    ''' <summary>検索モード（02 §3.2。M1-84a）。本文（全文検索）は M3 で足す。</summary>
+    Private _searchMode As SearchMode = SearchMode.All
+
     ''' <summary>検索を使い始める（ウィンドウを開いたとき）。</summary>
     Private Sub StartSearch()
         Dim service As IndexService = AppServices.Index
@@ -57,6 +60,38 @@ Partial Public Class ExplorerForm
         If _searchRunner IsNot Nothing Then _searchRunner.Dispose()
         _searchRunner = Nothing
         _searchStore = Nothing
+    End Sub
+
+    Private Sub AllModeButton_Click(sender As Object, e As EventArgs) Handles AllModeButton.Click
+        SetSearchMode(SearchMode.All)
+    End Sub
+
+    Private Sub FolderModeButton_Click(sender As Object, e As EventArgs) Handles FolderModeButton.Click
+        SetSearchMode(SearchMode.Folders)
+    End Sub
+
+    Private Sub FileModeButton_Click(sender As Object, e As EventArgs) Handles FileModeButton.Click
+        SetSearchMode(SearchMode.Files)
+    End Sub
+
+    Private Sub MarkdownModeButton_Click(sender As Object, e As EventArgs) Handles MarkdownModeButton.Click
+        SetSearchMode(SearchMode.Markdown)
+    End Sub
+
+    ''' <summary>検索モードを切り替える（02 §3.2）。入力があれば、待たずに検索し直す。</summary>
+    Private Sub SetSearchMode(mode As SearchMode)
+        _searchMode = mode
+        AllModeButton.Checked = mode = SearchMode.All
+        FolderModeButton.Checked = mode = SearchMode.Folders
+        FileModeButton.Checked = mode = SearchMode.Files
+        MarkdownModeButton.Checked = mode = SearchMode.Markdown
+        SearchDelayTimer.Stop()
+        ' 変換中なら、確定を待ってから検索する（入力の待ちと同じ）。空の入力も RunSearch が後始末する
+        If NativeMethods.IsComposing(SearchBox.Handle) Then
+            SearchDelayTimer.Start()
+            Return
+        End If
+        RunSearch()
     End Sub
 
     ''' <summary>入力が変わった。入力が止まってから（約 30 ms。02 §3.1）検索する。</summary>
@@ -112,7 +147,9 @@ Partial Public Class ExplorerForm
             _searchStore = store
         End If
         Dim runner As NameSearchRunner = _searchRunner
-        Dim options As New SearchOptions With {.QuickAccess = Volatile.Read(_quickAccessSnapshot)}
+        ' Markdown の拡張子は、検索の途中で設定が変わっても影響しないよう写して渡す
+        Dim options As New SearchOptions With {.Mode = _searchMode, .MarkdownExtensions = AppServices.Settings.General.MarkdownExtensions.ToArray(),
+                                               .QuickAccess = Volatile.Read(_quickAccessSnapshot)}
         ' 次の検索のために、写しを新しくしておく（変わっていなければ、作り直さずに今の写しが返る）
         RefreshQuickAccessSnapshot()
         Dim watch As Stopwatch = Stopwatch.StartNew()
