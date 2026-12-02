@@ -759,6 +759,24 @@ Namespace Index
             End Get
         End Property
 
+        ''' <summary>エントリの列の塊の数（検索の走査用。<see cref="GetEntryChunk"/>）。</summary>
+        Public ReadOnly Property EntryChunkCount As Integer
+            Get
+                Return (_count + ChunkedArray(Of Integer).ChunkSize - 1) >> ChunkedArray(Of Integer).ChunkShift
+            End Get
+        End Property
+
+        ''' <summary>
+        ''' エントリの列の塊（<see cref="ChunkedArray(Of T).ChunkSize"/> 件ずつ）を返す（検索の走査で、列の配列を直接読むため。04 §5、M1-65）。
+        ''' 読み取りのロックの中で使い、ロックの外へ持ち越さない。削除済みの項目も含む（<see cref="EntryChunk"/>）。
+        ''' </summary>
+        Public Function GetEntryChunk(chunkIndex As Integer) As EntryChunk
+            If chunkIndex < 0 OrElse chunkIndex >= EntryChunkCount Then Throw New ArgumentOutOfRangeException(NameOf(chunkIndex))
+            Dim start As Integer = chunkIndex << ChunkedArray(Of Integer).ChunkShift
+            Return New EntryChunk(start, Math.Min(ChunkedArray(Of Integer).ChunkSize, _count - start), _parent.GetChunk(chunkIndex), _flags.GetChunk(chunkIndex),
+                                  _nameOffset.GetChunk(chunkIndex), _nameLength.GetChunk(chunkIndex), _normOffset.GetChunk(chunkIndex), _normLength.GetChunk(chunkIndex))
+        End Function
+
         ''' <summary>表示用の名前の位置と長さ（<see cref="Names"/> の中）。</summary>
         Public Function GetNameOffset(index As Integer) As Integer
             Return _nameOffset(Check(index))

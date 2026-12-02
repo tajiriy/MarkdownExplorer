@@ -629,6 +629,29 @@ Public Class NameIndexTests
             Assert.IsTrue((offset And (NamePool.ChunkSize - 1)) + index.GetNameLength(i) <= NamePool.ChunkSize)
             Assert.IsTrue(index.GetParent(i) < i)
         Next
+
+        ' エントリの列の塊（検索の走査用。M1-65）: 1 件ずつの Get… と同じ値。最後の塊は残りの件数だけ
+        Assert.AreEqual(3, index.EntryChunkCount)
+        Dim seen As Integer = 0
+        For chunkIndex As Integer = 0 To index.EntryChunkCount - 1
+            Dim entries As EntryChunk = index.GetEntryChunk(chunkIndex)
+            Assert.AreEqual(chunkIndex * ChunkedArray(Of Integer).ChunkSize, entries.Start)
+            For j As Integer = 0 To entries.Count - 1
+                Dim i As Integer = entries.Start + j
+                Assert.AreEqual(index.GetParent(i), entries.Parents(j))
+                Assert.AreEqual(index.GetFlags(i), entries.Flags(j))
+                Assert.AreEqual(index.GetNameOffset(i), entries.NameOffsets(j))
+                Assert.AreEqual(index.GetNameLength(i), CInt(entries.NameLengths(j)))
+                Assert.AreEqual(index.GetNormalizedOffset(i), entries.NormalizedOffsets(j))
+                Assert.AreEqual(index.GetNormalizedLength(i), CInt(entries.NormalizedLengths(j)))
+            Next
+            seen += entries.Count
+        Next
+        Assert.AreEqual(index.Count, seen)
+        Assert.AreEqual(index.Count - 2 * ChunkedArray(Of Integer).ChunkSize, index.GetEntryChunk(2).Count)
+        Assert.ThrowsExactly(Of ArgumentOutOfRangeException)(Sub() index.GetEntryChunk(3))
+        Assert.ThrowsExactly(Of ArgumentOutOfRangeException)(Sub() index.GetEntryChunk(-1))
+        Assert.AreEqual(0, New NameIndex(New TextNormalizer(True)).EntryChunkCount)
     End Sub
 
 End Class
