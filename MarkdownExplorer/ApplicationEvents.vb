@@ -24,6 +24,17 @@ Namespace My
 #End If
         End Sub
 
+        ''' <summary>
+        ''' 2 つ目の起動（M1-08b）。2 つ目のプロセスは引数を渡してすぐに終わる。隠しのホストを前面に出そうとしないようにし、
+        ''' ホストが見えるウィンドウを前面に出す。引数の解釈（Markdown → ビューワなど）は M2-55・M2-56。
+        ''' </summary>
+        Private Sub MyApplication_StartupNextInstance(sender As Object, e As StartupNextInstanceEventArgs) Handles Me.StartupNextInstance
+            e.BringToForeground = False
+            AppServices.Log.Write(LogLevel.Info, "2 つ目の起動を受け取った: 引数「" & String.Join(" ", e.CommandLine) & "」")
+            Dim host As HostForm = TryCast(MainForm, HostForm)
+            If host IsNot Nothing Then host.ActivateWindow()
+        End Sub
+
         Private Sub MyApplication_Shutdown(sender As Object, e As EventArgs) Handles Me.Shutdown
             AppServices.Log.Write(LogLevel.Info, "終了")
             AppServices.Shutdown()

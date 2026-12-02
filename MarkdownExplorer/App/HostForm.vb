@@ -58,6 +58,22 @@ Public Class HostForm
         window.Activate()
     End Sub
 
+    ''' <summary>
+    ''' 最後に開いた見えるウィンドウを前面に出す。2 つ目の起動のときに使う。
+    ''' 最小化されていれば、最小化の前の状態（最大化を含む）に戻す（WindowState = Normal だと、最大化していたウィンドウも通常の大きさになるため）。
+    ''' 前面に出す制限で、タスクバーの点滅だけになることがある（07 §3 #7 で確かめる）。
+    ''' </summary>
+    Friend Sub ActivateWindow()
+        If _windows.Count = 0 Then
+            ' 最初のウィンドウを開く前（または開けなかった）。引数の受け渡し（M2-55）では、待たせて後で開く
+            AppServices.Log.Write(LogLevel.Debug, "2 つ目の起動を受け取ったが、見えるウィンドウがまだない")
+            Return
+        End If
+        Dim window As Form = _windows(_windows.Count - 1)
+        If window.WindowState = FormWindowState.Minimized Then Platform.NativeMethods.ShowWindow(window.Handle, Platform.NativeMethods.SW_RESTORE)
+        window.Activate()
+    End Sub
+
     Private Sub Window_FormClosed(sender As Object, e As FormClosedEventArgs)
         _windows.Remove(DirectCast(sender, Form))
         If _windows.Count > 0 OrElse _closingWindows Then Return
