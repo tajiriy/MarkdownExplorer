@@ -66,6 +66,7 @@
     <Compile Include="NameNormalizer.vb" />
     <Compile Include="NativeMethods.vb" />
     <Compile Include="Program.vb" />
+    <Compile Include="SyntheticIndex.vb" />
     <Compile Include="TreeEnumerator.vb" />
   </ItemGroup>
   <ItemGroup>

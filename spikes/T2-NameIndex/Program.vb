@@ -11,8 +11,11 @@ Friend Module Program
     Friend Function Main(args As String()) As Integer
         Console.WriteLine("T2-NameIndex / {0} / CLR {1}", If(Environment.Is64BitProcess, "64bit", "32bit"), Environment.Version)
 
+        If args.Length >= 1 AndAlso args(0) = "synth" Then Return RunSynth(args)
+
         If args.Length < 2 OrElse (args(0) <> "enum" AndAlso args(0) <> "index" AndAlso args(0) <> "rescan") Then
             Console.WriteLine("使い方: T2-NameIndex.exe enum|index|rescan <フォルダ> [スレッド数（既定 1）]")
+            Console.WriteLine("        T2-NameIndex.exe synth [件数] [名前の平均の長さ] [日本語の割合] [階層の深さ] [フォルダの割合]")
             Return 2
         End If
 
@@ -86,6 +89,62 @@ Friend Module Program
         WriteDelta("  再スキャン中の最大", peak, before, count)
         WriteDelta("  再スキャンの後（GC 後）", afterRescan, before, count)
         GC.KeepAlive(index)
+        Return 0
+    End Function
+
+    ''' <summary>合成データの指定。コマンドラインの引数から読む（省略したものは既定値）。</summary>
+    Friend NotInheritable Class SynthOptions
+        Public Count As Integer = 1000000
+        ' 既定値は C:\ の実測（M0-11: 名前の平均 24.5 文字、フォルダ 12.5%）に近づける
+        Public AverageNameLength As Integer = 24
+        Public JapaneseRatio As Double = 0.3
+        Public MaxDepth As Integer = 12
+        Public FolderRatio As Double = 0.125
+        Public Seed As Integer = 12345
+
+        ''' <summary>args(start) から順に、件数・名前の平均の長さ・日本語の割合・階層の深さ・フォルダの割合を読む。</summary>
+        Friend Shared Function Parse(args As String(), start As Integer) As SynthOptions
+            Dim o As New SynthOptions()
+            Dim inv As CultureInfo = CultureInfo.InvariantCulture
+            If args.Length > start Then o.Count = Integer.Parse(args(start), inv)
+            If args.Length > start + 1 Then o.AverageNameLength = Integer.Parse(args(start + 1), inv)
+            If args.Length > start + 2 Then o.JapaneseRatio = Double.Parse(args(start + 2), inv)
+            If args.Length > start + 3 Then o.MaxDepth = Integer.Parse(args(start + 3), inv)
+            If args.Length > start + 4 Then o.FolderRatio = Double.Parse(args(start + 4), inv)
+            Return o
+        End Function
+
+        Friend Function Create() As NameIndex
+            Return SyntheticIndex.Create(Count, AverageNameLength, JapaneseRatio, MaxDepth, FolderRatio, Seed)
+        End Function
+    End Class
+
+    ''' <summary>合成データを作り、指定どおりになっているかの統計を出す（M0-12）。</summary>
+    Private Function RunSynth(args As String()) As Integer
+        Dim options As SynthOptions = SynthOptions.Parse(args, 1)
+        Dim watch As Stopwatch = Stopwatch.StartNew()
+        Dim index As NameIndex = options.Create()
+        Dim createMs As Long = watch.ElapsedMilliseconds
+
+        Dim folders As Integer = 0
+        Dim japanese As Integer = 0
+        Dim totalLength As Long = 0
+        Dim maxDepth As Integer = 0
+        Dim depth As Integer() = New Integer(index.Count - 1) {}
+        For i As Integer = 1 To index.Count - 1
+            Dim name As String = index.GetName(i)
+            totalLength += name.Length
+            If index.IsDirectory(i) Then folders += 1
+            If name.Any(Function(c) AscW(c) > &H7F) Then japanese += 1
+            depth(i) = depth(index.GetParent(i)) + 1
+            maxDepth = Math.Max(maxDepth, depth(i))
+        Next
+        Dim n As Integer = index.Count - 1
+        Console.WriteLine("指定: 件数 {0:N0}、名前の平均 {1} 文字、日本語の割合 {2:P0}、階層の深さ {3}、フォルダの割合 {4:P0}、乱数の種 {5}",
+                          options.Count, options.AverageNameLength, options.JapaneseRatio, options.MaxDepth, options.FolderRatio, options.Seed)
+        Console.WriteLine("結果: 件数 {0:N0}、名前の平均 {1:F1} 文字（重複を避ける番号を含む）、日本語を含む名前 {2:P1}、最大の深さ {3}、フォルダ {4:P1}",
+                          index.Count, totalLength / CDbl(n), japanese / CDbl(n), maxDepth, folders / CDbl(n))
+        Console.WriteLine("作る時間: {0:N0} ms", createMs)
         Return 0
     End Function
 
