@@ -55,6 +55,12 @@ Namespace Index
         ''' </summary>
         Private _lookup As Integer() = New Integer(MinimumLookupSize - 1) {}
 
+        ''' <summary>
+        ''' 引き当てのハッシュの、使われなくなった枠の数（名前の変更・移動の前の枠。線形探索の鎖を切らないよう空けずに残し、負荷率に数える。
+        ''' 作り直すと 0 に戻る）。
+        ''' </summary>
+        Private _staleSlots As Integer
+
         Private Const MinimumLookupSize As Integer = 16
 
         ''' <summary>ルートのエントリ（親が -1）の番号。</summary>
@@ -62,6 +68,15 @@ Namespace Index
 
         ''' <summary>フォルダのパスのキャッシュ（作り直すときは新しいものを作ってから入れ替える）。</summary>
         Private _folders As New FolderPathCache()
+
+        ''' <summary>
+        ''' フォルダの名前の変更で、パスのキャッシュの作り直しを後に回している（<see cref="Move"/> の deferFolderPaths）。書き込みのまとまりの終わりに
+        ''' <see cref="FlushFolderPaths"/> で作り直す（<see cref="IndexStore"/> が呼ぶので、読み取りの側には見えない）。
+        ''' </summary>
+        Private _folderPathsStale As Boolean
+
+        ''' <summary>後に回している間の、フォルダの検索用のフルパスの長さの上限の見積もり（作り直しが長すぎて失敗しないことを、後に回す前に確かめる）。</summary>
+        Private _folderLengthBound As Integer
 
         ''' <summary>フォルダのパスを組み立てる作業用の配列（書き込みのスレッドだけが使う）。</summary>
         Private ReadOnly _pathBuffer As Char() = New Char(Short.MaxValue - 1) {}
@@ -154,6 +169,8 @@ Namespace Index
             Dim normalized As String = _normalizer.Normalize(name)
             If name.Length > Short.MaxValue OrElse normalized.Length > Short.MaxValue Then Throw New ArgumentException("名前が長すぎます。", NameOf(name))
             Dim isFolder As Boolean = (flags And EntryFlags.Directory) <> 0
+            ' フォルダは親のパスのキャッシュから組み立てるので、後に回した作り直しを先に済ませる
+            If isFolder Then FlushFolderPaths()
             If isFolder AndAlso FolderPathLengthOf(_folders, parent, normalized.Length) > Short.MaxValue Then
                 Throw New ArgumentException("フォルダのパスが長すぎます。", NameOf(name))
             End If
@@ -161,7 +178,7 @@ Namespace Index
             EnsureCapacity(index + 1)
             If isFolder Then _folders.EnsureCapacity(_folders.Count + 1)
             ' 引き当てのハッシュを先に広げておく（数を増やした後で失敗しないように）
-            If (index + 1) * 2L > _lookup.Length Then RebuildLookup(index + 1)
+            If (index + 1L + _staleSlots) * 2L > _lookup.Length Then RebuildLookup(index + 1)
             _parent(index) = parent
             _nameOffset(index) = _names.Append(name)
             _nameLength(index) = CShort(name.Length)
@@ -185,12 +202,19 @@ Namespace Index
             End Get
         End Property
 
-        ''' <summary>詰め直すとよいか（削除済みが <see cref="MinimumDeletedForCompaction"/> 件以上で、全体の 1/4 を超えた。04 §4.1、M1-38）。</summary>
+        ''' <summary>
+        ''' 詰め直すとよいか（削除済みと、名前の変更で使われなくなった名前の数の和が <see cref="MinimumDeletedForCompaction"/> 以上で、全体の 1/4 を
+        ''' 超えた。04 §4.1、M1-38・M1-52）。名前の変更を繰り返すと名前プールに前の名前がたまるので、それも詰め直しで取り除く。
+        ''' </summary>
         Public ReadOnly Property ShouldCompact As Boolean
             Get
-                Return _deletedCount >= MinimumDeletedForCompaction AndAlso _deletedCount * 4L > _count
+                Dim waste As Long = CLng(_deletedCount) + _staleNames
+                Return waste >= MinimumDeletedForCompaction AndAlso waste * 4L > _count
             End Get
         End Property
+
+        ''' <summary>名前の変更・移動で使われなくなった、名前プールの名前の数（詰め直しで 0 に戻る）。</summary>
+        Private _staleNames As Integer
 
         ''' <summary>詰め直しを考える、削除済みの件数の下限（少ないうちは詰め直しの手間に見合わない）。</summary>
         Public Const MinimumDeletedForCompaction As Integer = 4096
@@ -292,6 +316,30 @@ Namespace Index
             End Try
         End Function
 
+        ''' <summary>
+        ''' 残す項目の名前を、名前プールの位置の小さい順に前へ寄せ、項目の番号（詰める前）ごとの新しい位置を返す（名前の変更の後の詰め直し）。
+        ''' 並べ替えのために、残す項目の数だけの配列を 2 つ使う。
+        ''' </summary>
+        Private Function RepackInOffsetOrder(pool As NamePool, offsets As ChunkedArray(Of Integer), lengths As ChunkedArray(Of Short)) As Integer()
+            Dim entries As New List(Of Integer)(_count - _deletedCount)
+            For j As Integer = 0 To _count - 1
+                If (_flags(j) And EntryFlags.Deleted) = 0 Then entries.Add(j)
+            Next
+            Dim order As Integer() = entries.ToArray()
+            Dim keys As Integer() = New Integer(order.Length - 1) {}
+            For i As Integer = 0 To order.Length - 1
+                keys(i) = offsets(order(i))
+            Next
+            Array.Sort(keys, order)
+            Dim result As Integer() = New Integer(_count - 1) {}
+            pool.BeginRepack()
+            For Each j As Integer In order
+                result(j) = pool.Repack(offsets(j), lengths(j))
+            Next
+            pool.FinishRepack()
+            Return result
+        End Function
+
         ''' <summary>使えない印を付ける（詰め直しの失敗。テストでは、置き場所の扱いを確かめるために呼ぶ）。</summary>
         Friend Sub MarkCorrupted()
             _corrupted = True
@@ -300,8 +348,18 @@ Namespace Index
         Private Function CompactCore() As Integer()
             Dim map As Integer() = New Integer(_count - 1) {}
             Dim kept As Integer = 0
-            _names.BeginRepack()
-            _normalizedNames.BeginRepack()
+            ' 名前はその場で前へ寄せるので、位置の小さい順に寄せる。名前の変更（Move）がなければ番号の順 = 位置の順なので、そのまま進めながら寄せる。
+            ' 名前の変更があれば、新しい名前はプールの後ろにあって順が食い違うので、先に位置の順に寄せて、新しい位置を覚えておく
+            ' （番号の順のまま寄せると、まだ寄せていない名前を上書きする）
+            Dim nameOffsets As Integer() = Nothing
+            Dim normOffsets As Integer() = Nothing
+            If _staleNames > 0 Then
+                nameOffsets = RepackInOffsetOrder(_names, _nameOffset, _nameLength)
+                normOffsets = RepackInOffsetOrder(_normalizedNames, _normOffset, _normLength)
+            Else
+                _names.BeginRepack()
+                _normalizedNames.BeginRepack()
+            End If
             For j As Integer = 0 To _count - 1
                 If (_flags(j) And EntryFlags.Deleted) <> 0 Then
                     map(j) = -1
@@ -311,9 +369,9 @@ Namespace Index
                 map(j) = k
                 Dim parent As Integer = _parent(j)
                 _parent(k) = If(parent < 0, -1, map(parent))
-                _nameOffset(k) = _names.Repack(_nameOffset(j), _nameLength(j))
+                _nameOffset(k) = If(nameOffsets Is Nothing, _names.Repack(_nameOffset(j), _nameLength(j)), nameOffsets(j))
                 _nameLength(k) = _nameLength(j)
-                _normOffset(k) = _normalizedNames.Repack(_normOffset(j), _normLength(j))
+                _normOffset(k) = If(normOffsets Is Nothing, _normalizedNames.Repack(_normOffset(j), _normLength(j)), normOffsets(j))
                 _normLength(k) = _normLength(j)
                 _flags(k) = _flags(j)
                 _rootId(k) = _rootId(j)
@@ -321,10 +379,13 @@ Namespace Index
                 _lastWriteTime(k) = _lastWriteTime(j)
                 kept += 1
             Next
-            _names.FinishRepack()
-            _normalizedNames.FinishRepack()
+            If nameOffsets Is Nothing Then
+                _names.FinishRepack()
+                _normalizedNames.FinishRepack()
+            End If
             _count = kept
             _deletedCount = 0
+            _staleNames = 0
             _parent.Shrink(kept)
             _nameOffset.Shrink(kept)
             _nameLength.Shrink(kept)
@@ -376,6 +437,8 @@ Namespace Index
         Public Function GetFolderSlot(index As Integer) As Integer
             Check(index)
             If (_flags(index) And EntryFlags.Directory) = 0 Then Return -1
+            ' 作り直しを後に回しているのは、書き込みのまとまりの中だけ（読み取りのロックの中で作り直すと、ほかの読み手と取り合うので、ここでは作り直さない）
+            If _folderPathsStale Then Throw New InvalidOperationException("フォルダのパスのキャッシュの作り直しが済んでいません（FlushFolderPaths を呼んでから読みます）。")
             Return _folders.SlotOf(index)
         End Function
 
@@ -428,7 +491,36 @@ Namespace Index
                 rebuilt.Add(i, _pathBuffer, length)
             Next
             _folders = rebuilt
+            _folderPathsStale = False
         End Sub
+
+        ''' <summary>
+        ''' フォルダの名前の変更で後に回したパスのキャッシュの作り直しを済ませる（<see cref="IndexStore"/> が、書き込みのまとまりの終わりに呼ぶ）。
+        ''' 後に回す前に長さを確かめているので、失敗しないはず（失敗したら例外。呼び出し側は索引を使えない印を付ける）。
+        ''' </summary>
+        Friend Sub FlushFolderPaths()
+            If _folderPathsStale Then RebuildFolderPaths()
+        End Sub
+
+        ''' <summary>フォルダ index の検索用のフルパスの長さを、親をたどって数える（キャッシュを使わない）。</summary>
+        Private Function FolderPathLengthByWalking(index As Integer) As Integer
+            Dim length As Integer = 0
+            Dim current As Integer = index
+            Dim childLength As Integer = -1
+            While current >= 0
+                Dim own As Integer = _normLength(current)
+                If childLength >= 0 Then
+                    ' 子との区切り（ドライブの直下 c:\ のように「\」で終わる名前の後には付けない）
+                    Dim offset As Integer = _normOffset(current)
+                    Dim endsWithSeparator As Boolean = own > 0 AndAlso _normalizedNames.GetChunk((offset + own - 1) >> NamePool.ChunkShift)((offset + own - 1) And (NamePool.ChunkSize - 1)) = "\"c
+                    If Not endsWithSeparator Then length += 1
+                End If
+                length += own
+                childLength = own
+                current = _parent(current)
+            End While
+            Return length
+        End Function
 
         ''' <summary>parent の下に、検索用の名前の長さが normalizedLength のフォルダを置いたときの、検索用のフルパスの長さ。</summary>
         Private Function FolderPathLengthOf(cache As FolderPathCache, parent As Integer, normalizedLength As Integer) As Integer
@@ -518,6 +610,88 @@ Namespace Index
                 If (_flags(index) And EntryFlags.Directory) <> 0 Then RebuildFolderPaths()
             End If
             Return True
+        End Function
+
+        ''' <summary>
+        ''' 項目の名前を変える・別のフォルダへ移す（変更監視の名前の変更。04 §4.4、M1-52）。フォルダなら配下はそのまま付いていき、
+        ''' フォルダのパスのキャッシュを作り直す。新しい名前は名前プールの後ろに足す（前の名前は詰め直しで取り除く）。
+        ''' newParent が index より後の番号なら、「親は子より前」を守れないので何もせずに False を返す（呼び出し側が消して足し直す）。
+        ''' 同じ名前の別の項目が newParent にあれば、呼び出し側が先に消す。
+        ''' deferFolderPaths が True なら、フォルダのパスのキャッシュの作り直しを、書き込みのまとまりの終わり（<see cref="FlushFolderPaths"/>）に回す
+        ''' （フォルダをまとめて移すとき、1 回ごとに作り直さない。100 万件で 1 回 30〜50 ms。長すぎるパスができうるときは、その場で作り直す）。
+        ''' </summary>
+        ''' <exception cref="ArgumentException">
+        ''' 削除済みの項目・ルート、新しい親がフォルダでない・削除済み、名前が空・長すぎる、移した後のフォルダのパスが長すぎる（そのときは元のまま）。
+        ''' </exception>
+        Public Function Move(index As Integer, newParent As Integer, newName As String, Optional deferFolderPaths As Boolean = False) As Boolean
+            ThrowIfCorrupted()
+            Check(index)
+            If newParent < 0 OrElse newParent >= _count Then Throw New ArgumentOutOfRangeException(NameOf(newParent))
+            If (_flags(index) And EntryFlags.Deleted) <> 0 Then Throw New ArgumentException("削除済みの項目は動かせません。", NameOf(index))
+            If _parent(index) < 0 Then Throw New ArgumentException("ルートは動かせません。", NameOf(index))
+            If (_flags(newParent) And EntryFlags.Directory) = 0 Then Throw New ArgumentException("新しい親がフォルダではありません。", NameOf(newParent))
+            If (_flags(newParent) And EntryFlags.Deleted) <> 0 Then Throw New ArgumentException("新しい親は削除済みです。", NameOf(newParent))
+            If String.IsNullOrEmpty(newName) Then Throw New ArgumentException("名前が空です。", NameOf(newName))
+            If newParent >= index Then Return False
+            ' 同じフォルダの中で大文字小文字だけを変えるなら、その場で書き換える
+            If newParent = _parent(index) AndAlso _names.EqualsIgnoreCase(_nameOffset(index), _nameLength(index), newName) AndAlso ChangeCase(index, newName) Then Return True
+            Dim normalized As String = _normalizer.Normalize(newName)
+            If newName.Length > Short.MaxValue OrElse normalized.Length > Short.MaxValue Then Throw New ArgumentException("名前が長すぎます。", NameOf(newName))
+            ' 引き当てのハッシュに枠を 1 つ足すので、先に空きを確かめる（前の枠は残る）
+            If (_count + 1L + _staleSlots) * 2L > _lookup.Length Then RebuildLookup(_count + 1)
+            Dim isFolder As Boolean = (_flags(index) And EntryFlags.Directory) <> 0
+            Dim oldParent As Integer = _parent(index)
+            Dim oldNameOffset As Integer = _nameOffset(index)
+            Dim oldNameLength As Short = _nameLength(index)
+            Dim oldNormOffset As Integer = _normOffset(index)
+            Dim oldNormLength As Short = _normLength(index)
+            Dim oldPathLength As Integer = If(isFolder, FolderPathLengthByWalking(index), 0)
+            _parent(index) = newParent
+            _nameOffset(index) = _names.Append(newName)
+            _nameLength(index) = CShort(newName.Length)
+            _normOffset(index) = _normalizedNames.Append(normalized)
+            _normLength(index) = CShort(normalized.Length)
+            If isFolder Then
+                ' 配下のパスは、このフォルダのパスが延びた分だけ延びる。いちばん長いパスにその分を足しても収まるなら、作り直しを後に回せる
+                Dim bound As Long = CLng(If(_folderPathsStale, _folderLengthBound, _folders.MaxLength)) + Math.Max(0, FolderPathLengthByWalking(index) - oldPathLength)
+                If deferFolderPaths AndAlso bound <= Short.MaxValue Then
+                    _folderPathsStale = True
+                    _folderLengthBound = CInt(bound)
+                Else
+                    Try
+                        RebuildFolderPaths()
+                    Catch
+                        ' パスが長すぎる。元に戻す（足した名前は、詰め直しで取り除く）
+                        _parent(index) = oldParent
+                        _nameOffset(index) = oldNameOffset
+                        _nameLength(index) = oldNameLength
+                        _normOffset(index) = oldNormOffset
+                        _normLength(index) = oldNormLength
+                        Throw
+                    End Try
+                End If
+            End If
+            InsertIntoLookup(index)
+            _staleSlots += 1
+            _staleNames += 1
+            Return True
+        End Function
+
+        ''' <summary>フォルダ index の配下の項目の番号（削除済みを除く。番号の小さい順）。後ろへ 1 回なめる。</summary>
+        Public Function GetDescendants(index As Integer) As List(Of Integer)
+            Check(index)
+            Dim result As New List(Of Integer)()
+            If (_flags(index) And EntryFlags.Directory) = 0 Then Return result
+            ' 親は子より前なので、配下の印を前から順に伝える
+            Dim inside As New HashSet(Of Integer) From {index}
+            For j As Integer = index + 1 To _count - 1
+                If (_flags(j) And EntryFlags.Deleted) <> 0 Then Continue For
+                If inside.Contains(_parent(j)) Then
+                    result.Add(j)
+                    If (_flags(j) And EntryFlags.Directory) <> 0 Then inside.Add(j)
+                End If
+            Next
+            Return result
         End Function
 
         ''' <summary>親の番号（ルートなら -1）。</summary>
@@ -621,6 +795,7 @@ Namespace Index
                 _lookup = previous
                 Throw
             End Try
+            _staleSlots = 0
         End Sub
 
         Private Sub InsertIntoLookup(index As Integer)
@@ -683,6 +858,9 @@ Namespace Index
             Public ReadOnly Paths As New NamePool()
             Public Count As Integer
 
+            ''' <summary>いちばん長いパスの長さ（名前の変更で、作り直しを後に回してよいかの見積もりに使う）。</summary>
+            Public MaxLength As Integer
+
             Public Sub EnsureCapacity(capacity As Integer)
                 If capacity <= Entry.Capacity Then Return
                 Entry.EnsureCapacity(capacity)
@@ -696,6 +874,7 @@ Namespace Index
                 Offset(Count) = Paths.Append(chars, 0, pathLength)
                 Length(Count) = CShort(pathLength)
                 Count += 1
+                If pathLength > MaxLength Then MaxLength = pathLength
             End Sub
 
             ''' <summary>エントリの番号から、フォルダの番号（2 分探索。番号は小さい順に並んでいる）。なければ -1。</summary>

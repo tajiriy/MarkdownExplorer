@@ -150,7 +150,7 @@ Namespace Index
                     Dim root As IndexRoot = Nothing
                     Dim rootPath As String = Nothing
                     If RootOf(change.Source, config, root, rootPath) Then
-                        errors.Add(New PendingChange(root, change.Source, ChangeAction.WatchError, rootPath, Nothing, Nothing, failure))
+                        errors.Add(New PendingChange(root, change.Source, ChangeAction.WatchError, rootPath, Nothing, Nothing, failure, config.Rules))
                     End If
                 Next
                 If errors.Count > 0 AndAlso Not _stopping.IsSet Then _handler.Invoke(errors)
@@ -232,7 +232,7 @@ Namespace Index
                         Dim oldTarget As Target = state.Evaluate(oldPath)
                         Dim newTarget As Target = state.Evaluate(newPath)
                         If oldTarget.Included AndAlso newTarget.Included AndAlso SameDecision(oldTarget.Decision, newTarget.Decision) Then
-                            renames.Add(New PendingChange(root, source, ChangeAction.Rename, newPath, oldPath, newTarget.ParentPolicy, Nothing))
+                            renames.Add(New PendingChange(root, source, ChangeAction.Rename, newPath, oldPath, newTarget.ParentPolicy, Nothing, config.Rules))
                             MoveDirty(dirty, dirtySet, oldPath, newPath)
                             state.AddRename(oldPath, newPath)
                         Else
@@ -250,9 +250,9 @@ Namespace Index
             ' 合わせ直しは、名前の変更をすべて当てた後として判定する
             For Each path As String In dirty
                 Dim target As Target = state.Evaluate(path)
-                If target.Included Then result.Add(New PendingChange(root, source, ChangeAction.Refresh, path, Nothing, target.ParentPolicy, Nothing))
+                If target.Included Then result.Add(New PendingChange(root, source, ChangeAction.Refresh, path, Nothing, target.ParentPolicy, Nothing, config.Rules))
             Next
-            If firstError IsNot Nothing Then result.Add(New PendingChange(root, source, ChangeAction.WatchError, rootPath, Nothing, Nothing, firstError.Failure))
+            If firstError IsNot Nothing Then result.Add(New PendingChange(root, source, ChangeAction.WatchError, rootPath, Nothing, Nothing, firstError.Failure, config.Rules))
         End Sub
 
         Private Shared Sub MarkDirty(dirty As List(Of String), dirtySet As HashSet(Of String), path As String)

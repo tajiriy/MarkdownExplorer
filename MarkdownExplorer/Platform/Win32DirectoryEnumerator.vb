@@ -87,7 +87,7 @@ Namespace Platform
         ''' FILETIME を UTC の日時にする。範囲外の値（NAS や書庫から来た壊れた日時など）は DateTime.MinValue にする
         ''' （1 つのファイルのためにフォルダ全体の列挙が失敗しないように）。
         ''' </summary>
-        Private Shared Function ToUtc(fileTime As Long) As DateTime
+        Friend Shared Function ToUtc(fileTime As Long) As DateTime
             If fileTime < 0 OrElse fileTime > MaxFileTime Then Return DateTime.MinValue
             Return DateTime.FromFileTimeUtc(fileTime)
         End Function

@@ -7,10 +7,50 @@ Imports MarkdownExplorer.Core.FileSystem
 ''' フォルダごとに、列挙の途中で例外を起こす（アクセス拒否・切断の再現）こともできる。
 ''' </summary>
 Public NotInheritable Class FakeDirectoryEnumerator
-    Implements IDirectoryEnumerator
+    Implements IDirectoryEnumerator, IFileEntryReader
 
     Private ReadOnly _folders As New Dictionary(Of String, List(Of FileEntry))(StringComparer.OrdinalIgnoreCase)
     Private ReadOnly _failures As New Dictionary(Of String, Tuple(Of Integer, Exception))(StringComparer.OrdinalIgnoreCase)
+    Private ReadOnly _entryFailures As New Dictionary(Of String, Exception)(StringComparer.OrdinalIgnoreCase)
+
+    ''' <summary>
+    ''' 項目 1 つの情報（<see cref="IFileEntryReader"/>。変更監視の反映のテスト用）。親のフォルダがなければ DirectoryNotFoundException、
+    ''' 項目がなければ FileNotFoundException。<see cref="FailEntry"/> で指定した例外も投げられる。
+    ''' </summary>
+    Public Function GetEntry(path As String) As FileEntry Implements IFileEntryReader.GetEntry
+        Dim failure As Exception = Nothing
+        If _entryFailures.TryGetValue(path, failure) Then Throw failure
+        Dim parent As String = IO.Path.GetDirectoryName(path)
+        Dim entries As List(Of FileEntry) = Nothing
+        If parent Is Nothing OrElse Not _folders.TryGetValue(parent, entries) Then Throw New DirectoryNotFoundException("フォルダがない: " & path)
+        Dim name As String = IO.Path.GetFileName(path)
+        Dim found As FileEntry = entries.FirstOrDefault(Function(entry) String.Equals(entry.Name, name, StringComparison.OrdinalIgnoreCase))
+        If found Is Nothing Then Throw New FileNotFoundException("項目がない: " & path)
+        Return found
+    End Function
+
+    ''' <summary><see cref="GetEntry"/> で path を読むと failure を投げる（アクセス拒否・切断の再現）。</summary>
+    Public Function FailEntry(path As String, failure As Exception) As FakeDirectoryEnumerator
+        _entryFailures(path) = failure
+        Return Me
+    End Function
+
+    ''' <summary>項目の名前を変える・移す（フォルダなら配下ごと）。属性・サイズ・更新日時は変えない。</summary>
+    Public Function Rename(oldPath As String, newPath As String) As FakeDirectoryEnumerator
+        Dim oldParent As String = IO.Path.GetDirectoryName(oldPath)
+        Dim oldName As String = IO.Path.GetFileName(oldPath)
+        Dim entry As FileEntry = _folders(oldParent).First(Function(item) String.Equals(item.Name, oldName, StringComparison.OrdinalIgnoreCase))
+        _folders(oldParent).Remove(entry)
+        Dim newParent As String = IO.Path.GetDirectoryName(newPath)
+        AddFolder(newParent)
+        _folders(newParent).Add(New FileEntry(IO.Path.GetFileName(newPath), entry.Attributes, entry.Size, entry.LastWriteTimeUtc))
+        For Each key As String In _folders.Keys.Where(Function(folder) String.Equals(folder, oldPath, StringComparison.OrdinalIgnoreCase) OrElse folder.StartsWith(oldPath & "\", StringComparison.OrdinalIgnoreCase)).ToList()
+            Dim children As List(Of FileEntry) = _folders(key)
+            _folders.Remove(key)
+            _folders(newPath & key.Substring(oldPath.Length)) = children
+        Next
+        Return Me
+    End Function
 
     ''' <summary>
     ''' フォルダを足す（親のフォルダには、このフォルダの項目も足す）。attributes は親に見せる属性（隠し・再解析ポイントなど。Directory は自動で付ける）。

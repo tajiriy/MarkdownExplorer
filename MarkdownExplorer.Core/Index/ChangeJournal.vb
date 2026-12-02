@@ -28,6 +28,17 @@ Namespace Index
             End Get
         End Property
 
+        ''' <summary>
+        ''' スキャンをしていて、記録をためているか（False なら、記録する側は配下の項目のパスを作るまでもない。<see cref="Touch"/> は時刻を進めるだけ）。
+        ''' </summary>
+        Public ReadOnly Property IsRecording As Boolean
+            Get
+                SyncLock _gate
+                    Return _sessions > 0
+                End SyncLock
+            End Get
+        End Property
+
         ''' <summary>ためている記録の数（0 なら、パスを作って調べるまでもない）。</summary>
         Public ReadOnly Property Count As Integer
             Get

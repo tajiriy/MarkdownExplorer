@@ -408,7 +408,8 @@ Namespace Index
             Return If(folder.EndsWith("\", StringComparison.Ordinal), folder & name, folder & "\" & name)
         End Function
 
-        Private Shared Function FlagsOf(entry As FileEntry) As EntryFlags
+        ''' <summary>列挙した項目の、索引のフラグ（変更監視の反映でも使う。M1-52）。</summary>
+        Friend Shared Function FlagsOf(entry As FileEntry) As EntryFlags
             Dim flags As EntryFlags = EntryFlags.None
             If entry.IsDirectory Then flags = flags Or EntryFlags.Directory
             If entry.IsHidden Then flags = flags Or EntryFlags.Hidden

@@ -26,7 +26,7 @@ Namespace Index
     ''' </summary>
     Public NotInheritable Class PendingChange
 
-        Friend Sub New(root As IndexRoot, source As IFileWatcher, action As ChangeAction, path As String, oldPath As String, parentPolicy As ChildPolicy, failure As Exception)
+        Friend Sub New(root As IndexRoot, source As IFileWatcher, action As ChangeAction, path As String, oldPath As String, parentPolicy As ChildPolicy, failure As Exception, rules As RuleSet)
             Me.Root = root
             Me.Source = source
             Me.Action = action
@@ -34,7 +34,11 @@ Namespace Index
             Me.OldPath = oldPath
             Me.ParentPolicy = parentPolicy
             Me.Failure = failure
+            Me.Rules = rules
         End Sub
+
+        ''' <summary>判定に使った除外ルール（反映する側が、同じルールで判定し直す）。</summary>
+        Public ReadOnly Property Rules As RuleSet
 
         ''' <summary>項目を受け持つルート（設定の並びの中のもの）。</summary>
         Public ReadOnly Property Root As IndexRoot

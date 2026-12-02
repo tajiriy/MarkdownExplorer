@@ -156,6 +156,14 @@ Namespace Index
                     ' 想定外も含めて記録し、まとまりの Task に渡す（書き込みのスレッドは止めない）
                     failure = ex
                 Finally
+                    ' フォルダの名前の変更で後に回したパスのキャッシュの作り直しを、ロックを放す前に済ませる（読み取りの側に、古いキャッシュを見せない）
+                    Try
+                        _index.FlushFolderPaths()
+                    Catch ex As Exception
+                        ' 後に回す前に長さを確かめているので、起きないはず。起きたらキャッシュと項目が食い違うので、使えない印を付ける
+                        _index.MarkCorrupted()
+                        If failure Is Nothing Then failure = ex
+                    End Try
                     Interlocked.Increment(_version)
                     _lock.ExitWriteLock()
                     Thread.CurrentThread.Priority = ThreadPriority.BelowNormal

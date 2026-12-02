@@ -6,13 +6,13 @@ Imports MarkdownExplorer.Core.FileSystem
 Namespace Platform
 
     ''' <summary>
-    ''' 項目の属性を読む（ルートの接続確認。02 §2.7、M1-49）。長いパスに対応するため、<c>\\?\</c>（UNC は <c>\\?\UNC\</c>）を付けて
+    ''' 項目の属性を読む（ルートの接続確認。02 §2.7、M1-49）。属性・サイズ・更新日時も読む（変更監視の反映。M1-52）。長いパスに対応するため、<c>\\?\</c>（UNC は <c>\\?\UNC\</c>）を付けて
     ''' <c>GetFileAttributesExW</c> を呼ぶ（04 §4.3）。エラーは Win32 のエラー番号から、IFileAttributesReader の取り決めの例外にする
     ''' （列挙の Win32DirectoryEnumerator とそろえる。ドライブがない〔ERROR_INVALID_DRIVE〕も「見つからない」に含め、「フォルダがない」と「未接続」を確実に分ける）。
     ''' 切断したネットワークでは長く止まることがあるので、呼び出し側（Core の RootConnectionChecker）が専用のスレッドで呼ぶ。
     ''' </summary>
     Friend NotInheritable Class FileAttributesReader
-        Implements IFileAttributesReader
+        Implements IFileAttributesReader, IFileEntryReader
 
         Private Const ERROR_FILE_NOT_FOUND As Integer = 2
         Private Const ERROR_PATH_NOT_FOUND As Integer = 3
@@ -20,7 +20,8 @@ Namespace Platform
         Private Const ERROR_INVALID_DRIVE As Integer = 15
         Private Const GetFileExInfoStandard As Integer = 0
 
-        <StructLayout(LayoutKind.Sequential)>
+        ' FILETIME は DWORD 2 つで、4 バイト境界に並ぶ（Long のまま 8 バイト境界にすると、日時とサイズの位置がずれる）
+        <StructLayout(LayoutKind.Sequential, Pack:=4)>
         Private Structure WIN32_FILE_ATTRIBUTE_DATA
             Public dwFileAttributes As UInteger
             Public ftCreationTime As Long
@@ -35,10 +36,28 @@ Namespace Platform
         End Function
 
         Public Function GetAttributes(path As String) As FileAttributes Implements IFileAttributesReader.GetAttributes
+            Return AttributesOf(Read(path))
+        End Function
+
+        ''' <summary>項目の情報（変更監視の反映。M1-52）。属性・サイズ・更新日時は、同じ GetFileAttributesExW で読む（中身は読まない）。</summary>
+        Public Function GetEntry(path As String) As FileEntry Implements IFileEntryReader.GetEntry
+            Dim data As WIN32_FILE_ATTRIBUTE_DATA = Read(path)
+            Dim attributes As FileAttributes = AttributesOf(data)
+            Dim name As String = FolderPath.GetName(path)
+            ' 列挙（Win32DirectoryEnumerator）とそろえる: フォルダのサイズは 0、範囲外の日時は DateTime.MinValue
+            Dim size As Long = If((attributes And FileAttributes.Directory) <> 0, 0L, (CLng(data.nFileSizeHigh) << 32) Or CLng(data.nFileSizeLow))
+            Return New FileEntry(If(name, path), attributes, size, Win32DirectoryEnumerator.ToUtc(data.ftLastWriteTime))
+        End Function
+
+        Private Shared Function Read(path As String) As WIN32_FILE_ATTRIBUTE_DATA
             Dim extended As String = LongPath.ToExtended(path)
             Dim data As New WIN32_FILE_ATTRIBUTE_DATA()
-            If GetFileAttributesEx(extended, GetFileExInfoStandard, data) Then Return CType(CInt(data.dwFileAttributes And &H7FFFFFFFUI), FileAttributes)
+            If GetFileAttributesEx(extended, GetFileExInfoStandard, data) Then Return data
             Throw ToException(Marshal.GetLastWin32Error(), path)
+        End Function
+
+        Private Shared Function AttributesOf(data As WIN32_FILE_ATTRIBUTE_DATA) As FileAttributes
+            Return CType(CInt(data.dwFileAttributes And &H7FFFFFFFUI), FileAttributes)
         End Function
 
         ''' <summary>Win32 のエラーを、呼び出し側が区別できる .NET の例外にする（IFileAttributesReader の取り決め）。</summary>
