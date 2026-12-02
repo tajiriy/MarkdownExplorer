@@ -20,6 +20,9 @@ Public Class ExplorerForm
     Private ReadOnly _history As New NavigationHistory(Of HistoryEntry)()
     Private _pendingHistoryIndex As Integer = -1
 
+    ' パンくず（M1-17）。表示中のフォルダの階層
+    Private _breadcrumbSegments As New List(Of BreadcrumbSegment)()
+
     ' アイコン（M1-12）: 拡張子ごとのキャッシュと、ファイルごとに取ったもの
     Private ReadOnly _keyIcons As New Dictionary(Of String, ShellIconInfo)(StringComparer.Ordinal)
     Private ReadOnly _fileIcons As New Dictionary(Of String, Integer)(StringComparer.OrdinalIgnoreCase)
@@ -329,6 +332,93 @@ Public Class ExplorerForm
         ItemList.VirtualListSize = contents.Entries.Count
         ItemList.Invalidate()
         ItemCountLabel.Text = String.Format("{0:N0} 個の項目", contents.Entries.Count)
+        _breadcrumbSegments = Breadcrumb.Split(contents.Path)
+        LayoutBreadcrumb()
+    End Sub
+
+    ''' <summary>
+    ''' アドレスバーにパンくずを並べる（03 §1.1、M1-17）。各階層のクリックでそこへ移動する。
+    ''' 入りきらないときは、根元の側の階層から「«」のメニューにまとめる（今のフォルダはいつも見せる）。
+    ''' 階層の数はフォルダによって変わるので、項目は実行時に作る。
+    ''' </summary>
+    Private Sub LayoutBreadcrumb()
+        BreadcrumbToolStrip.SuspendLayout()
+        Try
+            For Each item As ToolStripItem In BreadcrumbToolStrip.Items.Cast(Of ToolStripItem)().ToList()
+                item.Dispose()
+            Next
+            BreadcrumbToolStrip.Items.Clear()
+            If _breadcrumbSegments.Count = 0 Then Return
+            ' 階層ごとに、前の区切りとボタンを 1 組にして並べる（最初の階層は区切りなし）。
+            ' 幅は ToolStrip に入れてから測る（ToolStrip のフォントで測るため）
+            Dim groups As New List(Of ToolStripItem())()
+            For index As Integer = 0 To _breadcrumbSegments.Count - 1
+                Dim button As ToolStripButton = CreateBreadcrumbButton(_breadcrumbSegments(index))
+                Dim group As ToolStripItem() = If(index = 0, {CType(button, ToolStripItem)}, {New ToolStripLabel("▸") With {.AccessibleName = "区切り"}, button})
+                BreadcrumbToolStrip.Items.AddRange(group)
+                groups.Add(group)
+            Next
+            Dim available As Integer = BreadcrumbToolStrip.DisplayRectangle.Width
+            Dim widths As List(Of Integer) = groups.Select(Function(group) group.Sum(Function(item) ItemWidth(item))).ToList()
+            If widths.Sum() <= available Then Return
+            ' 入りきらない。根元から隠して「«」のメニューにまとめる。今のフォルダ（最後の階層）は残す
+            Dim overflow As New ToolStripDropDownButton("«") With {.AccessibleName = "上の階層", .ShowDropDownArrow = False, .ToolTipText = "上の階層"}
+            BreadcrumbToolStrip.Items.Insert(0, overflow)
+            Dim overflowWidth As Integer = ItemWidth(overflow)
+            Dim hidden As Integer = 0
+            While hidden < groups.Count - 1 AndAlso VisibleBreadcrumbWidth(groups, widths, hidden) + overflowWidth > available
+                hidden += 1
+            End While
+            If hidden = 0 Then
+                ' 階層が 1 つだけで狭いときなど。隠すものがなければ「«」は出さない
+                overflow.Dispose()
+                Return
+            End If
+            ' 隠した階層は、近いものを上にしてメニューに並べ、ボタンは捨てる。「«」の直後の区切りも捨てる
+            For index As Integer = hidden - 1 To 0 Step -1
+                Dim segment As BreadcrumbSegment = _breadcrumbSegments(index)
+                Dim menuItem As New ToolStripMenuItem(segment.Name) With {.Tag = segment.Path, .ToolTipText = segment.Path}
+                AddHandler menuItem.Click, AddressOf BreadcrumbItem_Click
+                overflow.DropDownItems.Add(menuItem)
+                For Each item As ToolStripItem In groups(index)
+                    item.Dispose()
+                Next
+            Next
+            groups(hidden)(0).Dispose()
+        Finally
+            BreadcrumbToolStrip.ResumeLayout()
+        End Try
+    End Sub
+
+    ''' <summary>hidden 個の階層を隠したときの幅（隠した後の最初の階層の前には区切りを出さない）。</summary>
+    Private Shared Function VisibleBreadcrumbWidth(groups As List(Of ToolStripItem()), widths As List(Of Integer), hidden As Integer) As Integer
+        Dim width As Integer = widths.Skip(hidden).Sum()
+        If hidden > 0 Then width -= ItemWidth(groups(hidden)(0))
+        Return width
+    End Function
+
+    Private Function CreateBreadcrumbButton(segment As BreadcrumbSegment) As ToolStripButton
+        Dim button As New ToolStripButton(segment.Name) With {
+            .DisplayStyle = ToolStripItemDisplayStyle.Text,
+            .AccessibleName = segment.Name,
+            .Tag = segment.Path,
+            .ToolTipText = segment.Path}
+        AddHandler button.Click, AddressOf BreadcrumbItem_Click
+        Return button
+    End Function
+
+    Private Shared Function ItemWidth(item As ToolStripItem) As Integer
+        Return item.GetPreferredSize(Size.Empty).Width + item.Margin.Horizontal
+    End Function
+
+    Private Sub BreadcrumbItem_Click(sender As Object, e As EventArgs)
+        Dim path As String = TryCast(DirectCast(sender, ToolStripItem).Tag, String)
+        If path IsNot Nothing Then NavigateTo(path)
+    End Sub
+
+    ''' <summary>アドレスバーの幅が変わったら、入りきる階層を並べ直す。</summary>
+    Private Sub BreadcrumbToolStrip_Resize(sender As Object, e As EventArgs) Handles BreadcrumbToolStrip.Resize
+        LayoutBreadcrumb()
     End Sub
 
     ''' <summary>仮想リストの 1 行を作る（見えている行だけが呼ばれる）。</summary>

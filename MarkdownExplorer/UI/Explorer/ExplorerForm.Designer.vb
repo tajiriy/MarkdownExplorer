@@ -25,6 +25,7 @@ Partial Class ExplorerForm
         Me.components = New System.ComponentModel.Container()
         Me.ToolbarPanel = New System.Windows.Forms.Panel()
         Me.AddressBarPanel = New System.Windows.Forms.Panel()
+        Me.BreadcrumbToolStrip = New System.Windows.Forms.ToolStrip()
         Me.CommandToolStrip = New System.Windows.Forms.ToolStrip()
         Me.RefreshButton = New System.Windows.Forms.ToolStripButton()
         Me.SettingsButton = New System.Windows.Forms.ToolStripButton()
@@ -60,6 +61,8 @@ Partial Class ExplorerForm
         Me.WatchStatusLabel = New System.Windows.Forms.ToolStripStatusLabel()
         Me.ScanStatusLabel = New System.Windows.Forms.ToolStripStatusLabel()
         Me.ToolbarPanel.SuspendLayout()
+        Me.AddressBarPanel.SuspendLayout()
+        Me.BreadcrumbToolStrip.SuspendLayout()
         Me.CommandToolStrip.SuspendLayout()
         Me.NavigationToolStrip.SuspendLayout()
         Me.SearchBarPanel.SuspendLayout()
@@ -91,11 +94,25 @@ Partial Class ExplorerForm
         'AddressBarPanel
         '
         Me.AddressBarPanel.BorderStyle = System.Windows.Forms.BorderStyle.FixedSingle
+        Me.AddressBarPanel.Controls.Add(Me.BreadcrumbToolStrip)
         Me.AddressBarPanel.Dock = System.Windows.Forms.DockStyle.Fill
         Me.AddressBarPanel.Location = New System.Drawing.Point(86, 2)
         Me.AddressBarPanel.Name = "AddressBarPanel"
         Me.AddressBarPanel.Size = New System.Drawing.Size(1038, 28)
         Me.AddressBarPanel.TabIndex = 1
+        '
+        'BreadcrumbToolStrip
+        '
+        Me.BreadcrumbToolStrip.AccessibleName = "アドレスバー"
+        Me.BreadcrumbToolStrip.BackColor = System.Drawing.SystemColors.Window
+        Me.BreadcrumbToolStrip.CanOverflow = False
+        Me.BreadcrumbToolStrip.Dock = System.Windows.Forms.DockStyle.Fill
+        Me.BreadcrumbToolStrip.GripStyle = System.Windows.Forms.ToolStripGripStyle.Hidden
+        Me.BreadcrumbToolStrip.Location = New System.Drawing.Point(0, 0)
+        Me.BreadcrumbToolStrip.Name = "BreadcrumbToolStrip"
+        Me.BreadcrumbToolStrip.RenderMode = System.Windows.Forms.ToolStripRenderMode.System
+        Me.BreadcrumbToolStrip.Size = New System.Drawing.Size(1036, 26)
+        Me.BreadcrumbToolStrip.TabIndex = 0
         '
         'CommandToolStrip
         '
@@ -415,6 +432,10 @@ Partial Class ExplorerForm
         Me.Text = "MarkdownExplorer"
         Me.ToolbarPanel.ResumeLayout(False)
         Me.ToolbarPanel.PerformLayout()
+        Me.AddressBarPanel.ResumeLayout(False)
+        Me.AddressBarPanel.PerformLayout()
+        Me.BreadcrumbToolStrip.ResumeLayout(False)
+        Me.BreadcrumbToolStrip.PerformLayout()
         Me.CommandToolStrip.ResumeLayout(False)
         Me.CommandToolStrip.PerformLayout()
         Me.NavigationToolStrip.ResumeLayout(False)
@@ -442,6 +463,7 @@ Partial Class ExplorerForm
 
     Friend WithEvents ToolbarPanel As System.Windows.Forms.Panel
     Friend WithEvents AddressBarPanel As System.Windows.Forms.Panel
+    Friend WithEvents BreadcrumbToolStrip As System.Windows.Forms.ToolStrip
     Friend WithEvents CommandToolStrip As System.Windows.Forms.ToolStrip
     Friend WithEvents RefreshButton As System.Windows.Forms.ToolStripButton
     Friend WithEvents SettingsButton As System.Windows.Forms.ToolStripButton
