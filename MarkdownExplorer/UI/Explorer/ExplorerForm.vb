@@ -22,6 +22,11 @@ Public Class ExplorerForm
 
     ' パンくず（M1-17）。表示中のフォルダの階層
     Private _breadcrumbSegments As New List(Of BreadcrumbSegment)()
+    ' 区切りのドロップダウン（M1-18）で、中のフォルダを読んでいる途中のものと、その区切り（開いたまま並べ直した・閉じたら取り消す）
+    Private _breadcrumbMenuCancellation As CancellationTokenSource
+    Private _breadcrumbMenuOwner As ToolStripDropDownButton
+    ''' <summary>区切りのドロップダウンに並べるフォルダの数の上限（07 §1 #14）。</summary>
+    Private Const MaxBreadcrumbMenuItems As Integer = 500
 
     ' アイコン（M1-12）: 拡張子ごとのキャッシュと、ファイルごとに取ったもの
     Private ReadOnly _keyIcons As New Dictionary(Of String, ShellIconInfo)(StringComparer.Ordinal)
@@ -337,11 +342,13 @@ Public Class ExplorerForm
     End Sub
 
     ''' <summary>
-    ''' アドレスバーにパンくずを並べる（03 §1.1、M1-17）。各階層のクリックでそこへ移動する。
+    ''' アドレスバーにパンくずを並べる（03 §1.1、M1-17）。各階層のボタンのクリックでそこへ移動し、後ろの区切り（▸）で
+    ''' その階層の中のフォルダを選べる（M1-18。今のフォルダの後ろにも付ける）。
     ''' 入りきらないときは、根元の側の階層から「«」のメニューにまとめる（今のフォルダはいつも見せる）。
     ''' 階層の数はフォルダによって変わるので、項目は実行時に作る。
     ''' </summary>
     Private Sub LayoutBreadcrumb()
+        If _breadcrumbMenuCancellation IsNot Nothing Then _breadcrumbMenuCancellation.Cancel()
         BreadcrumbToolStrip.SuspendLayout()
         Try
             For Each item As ToolStripItem In BreadcrumbToolStrip.Items.Cast(Of ToolStripItem)().ToList()
@@ -349,12 +356,11 @@ Public Class ExplorerForm
             Next
             BreadcrumbToolStrip.Items.Clear()
             If _breadcrumbSegments.Count = 0 Then Return
-            ' 階層ごとに、前の区切りとボタンを 1 組にして並べる（最初の階層は区切りなし）。
-            ' 幅は ToolStrip に入れてから測る（ToolStrip のフォントで測るため）
+            ' 階層ごとに、ボタンと後ろの区切りを 1 組にして並べる。幅は ToolStrip に入れてから測る（ToolStrip のフォントで測るため）
             Dim groups As New List(Of ToolStripItem())()
             For index As Integer = 0 To _breadcrumbSegments.Count - 1
-                Dim button As ToolStripButton = CreateBreadcrumbButton(_breadcrumbSegments(index))
-                Dim group As ToolStripItem() = If(index = 0, {CType(button, ToolStripItem)}, {New ToolStripLabel("▸") With {.AccessibleName = "区切り"}, button})
+                Dim nextName As String = If(index + 1 < _breadcrumbSegments.Count, _breadcrumbSegments(index + 1).Name, Nothing)
+                Dim group As ToolStripItem() = {CreateBreadcrumbButton(_breadcrumbSegments(index)), CreateBreadcrumbSeparator(_breadcrumbSegments(index), nextName)}
                 BreadcrumbToolStrip.Items.AddRange(group)
                 groups.Add(group)
             Next
@@ -366,7 +372,7 @@ Public Class ExplorerForm
             BreadcrumbToolStrip.Items.Insert(0, overflow)
             Dim overflowWidth As Integer = ItemWidth(overflow)
             Dim hidden As Integer = 0
-            While hidden < groups.Count - 1 AndAlso VisibleBreadcrumbWidth(groups, widths, hidden) + overflowWidth > available
+            While hidden < groups.Count - 1 AndAlso widths.Skip(hidden).Sum() + overflowWidth > available
                 hidden += 1
             End While
             If hidden = 0 Then
@@ -374,7 +380,7 @@ Public Class ExplorerForm
                 overflow.Dispose()
                 Return
             End If
-            ' 隠した階層は、近いものを上にしてメニューに並べ、ボタンは捨てる。「«」の直後の区切りも捨てる
+            ' 隠した階層は、近いものを上にしてメニューに並べ、ボタンと区切りは捨てる
             For index As Integer = hidden - 1 To 0 Step -1
                 Dim segment As BreadcrumbSegment = _breadcrumbSegments(index)
                 Dim menuItem As New ToolStripMenuItem(segment.Name) With {.Tag = segment.Path, .ToolTipText = segment.Path}
@@ -384,18 +390,99 @@ Public Class ExplorerForm
                     item.Dispose()
                 Next
             Next
-            groups(hidden)(0).Dispose()
         Finally
             BreadcrumbToolStrip.ResumeLayout()
         End Try
     End Sub
 
-    ''' <summary>hidden 個の階層を隠したときの幅（隠した後の最初の階層の前には区切りを出さない）。</summary>
-    Private Shared Function VisibleBreadcrumbWidth(groups As List(Of ToolStripItem()), widths As List(Of Integer), hidden As Integer) As Integer
-        Dim width As Integer = widths.Skip(hidden).Sum()
-        If hidden > 0 Then width -= ItemWidth(groups(hidden)(0))
-        Return width
+    ''' <summary>
+    ''' 階層の後ろの区切り（▸）。開くと、その階層の中のフォルダを並べる（M1-18）。nextName は、表示中のフォルダへ続く次の階層の名前
+    ''' （チェックの印を付ける。今のフォルダの後ろなら Nothing）。中身は開くたびに読み直す。
+    ''' </summary>
+    Private Function CreateBreadcrumbSeparator(segment As BreadcrumbSegment, nextName As String) As ToolStripDropDownButton
+        Dim separator As New ToolStripDropDownButton("▸") With {
+            .AccessibleName = segment.Name & " の中のフォルダ",
+            .ShowDropDownArrow = False,
+            .ToolTipText = segment.Name & " の中のフォルダ"}
+        ' 項目がないとドロップダウンが開かないので、読み込み中の表示を入れておく
+        separator.DropDownItems.Add(New ToolStripMenuItem("読み込み中…") With {.Enabled = False})
+        AddHandler separator.DropDownOpening, Sub(sender, e) LoadBreadcrumbMenu(separator, segment.Path, nextName)
+        AddHandler separator.DropDownClosed,
+            Sub(sender, e)
+                ' 隣の区切りを続けて開いたとき、新しい読み込みを取り消さないように、自分のものだけを取り消す
+                If _breadcrumbMenuOwner Is separator AndAlso _breadcrumbMenuCancellation IsNot Nothing Then _breadcrumbMenuCancellation.Cancel()
+            End Sub
+        Return separator
     End Function
+
+    ''' <summary>
+    ''' 区切りのドロップダウンに、path の中のフォルダを並べる。列挙は UI スレッドの外で行う（遅い NAS でも画面を止めない）。
+    ''' 隠し・システムのフォルダは、一覧と同じく出さない。多いときは <see cref="MaxBreadcrumbMenuItems"/> 個までにする。
+    ''' </summary>
+    Private Async Sub LoadBreadcrumbMenu(separator As ToolStripDropDownButton, path As String, nextName As String)
+        If _breadcrumbMenuCancellation IsNot Nothing Then _breadcrumbMenuCancellation.Cancel()
+        Dim source As New CancellationTokenSource()
+        _breadcrumbMenuCancellation = source
+        _breadcrumbMenuOwner = separator
+        SetBreadcrumbMenuMessage(separator, "読み込み中…")
+        Try
+            Dim contents As FolderContents = Await Task.Run(Function() FolderContents.Load(_enumerator, path, False, source.Token))
+            If source.IsCancellationRequested OrElse separator.IsDisposed Then Return
+            Dim folders As List(Of FileEntry) = contents.Entries.Where(Function(entry) entry.IsDirectory).ToList()
+            If folders.Count = 0 Then
+                SetBreadcrumbMenuMessage(separator, "（フォルダはありません）")
+                Return
+            End If
+            Dim items As New List(Of ToolStripItem)()
+            For Each folder As FileEntry In folders.Take(MaxBreadcrumbMenuItems)
+                Dim folderPath As String = IO.Path.Combine(path, folder.Name)
+                Dim menuItem As New ToolStripMenuItem(folder.Name) With {.Tag = folderPath, .ToolTipText = folderPath}
+                ' 表示中のフォルダへ続く階層に印を付ける（標準エクスプローラは太字。フォントを作らずに済む印にした）
+                menuItem.Checked = String.Equals(folder.Name, nextName, StringComparison.OrdinalIgnoreCase)
+                AddHandler menuItem.Click, AddressOf BreadcrumbItem_Click
+                items.Add(menuItem)
+            Next
+            If folders.Count > MaxBreadcrumbMenuItems Then
+                items.Add(New ToolStripMenuItem(String.Format("ほか {0:N0} 個（フォルダを開いて見てください）", folders.Count - MaxBreadcrumbMenuItems)) With {.Enabled = False})
+            End If
+            ReplaceBreadcrumbMenuItems(separator, items)
+        Catch ex As OperationCanceledException
+            ' 閉じた・並べ直した
+        Catch ex As Exception When TypeOf ex Is UnauthorizedAccessException OrElse TypeOf ex Is IO.IOException OrElse TypeOf ex Is ArgumentException
+            ' 想定内（アクセス拒否・ない・切断）。メニューに出す
+            AppServices.Log.Write(LogLevel.Warning, "区切りのメニューでフォルダを読めなかった: " & path, ex)
+            If Not source.IsCancellationRequested AndAlso Not separator.IsDisposed Then SetBreadcrumbMenuMessage(separator, "開けません（" & ex.Message & "）")
+        Catch ex As Exception
+            ' 想定外。記録してメニューに出す（利用者の操作なので、アプリは止めない）
+            AppServices.Log.Write(LogLevel.Error, "区切りのメニューを作る途中で想定外のエラー: " & path, ex)
+            If Not source.IsCancellationRequested AndAlso Not separator.IsDisposed Then SetBreadcrumbMenuMessage(separator, "開けません（" & ex.Message & "）")
+        Finally
+            If _breadcrumbMenuCancellation Is source Then
+                _breadcrumbMenuCancellation = Nothing
+                _breadcrumbMenuOwner = Nothing
+            End If
+            source.Dispose()
+        End Try
+    End Sub
+
+    ''' <summary>ドロップダウンの中身を、押せない 1 行の知らせにする。</summary>
+    Private Shared Sub SetBreadcrumbMenuMessage(separator As ToolStripDropDownButton, message As String)
+        ReplaceBreadcrumbMenuItems(separator, {New ToolStripMenuItem(message) With {.Enabled = False}})
+    End Sub
+
+    Private Shared Sub ReplaceBreadcrumbMenuItems(separator As ToolStripDropDownButton, items As IEnumerable(Of ToolStripItem))
+        Dim oldItems As List(Of ToolStripItem) = separator.DropDownItems.Cast(Of ToolStripItem)().ToList()
+        separator.DropDown.SuspendLayout()
+        Try
+            separator.DropDownItems.Clear()
+            separator.DropDownItems.AddRange(items.ToArray())
+        Finally
+            separator.DropDown.ResumeLayout()
+        End Try
+        For Each item As ToolStripItem In oldItems
+            item.Dispose()
+        Next
+    End Sub
 
     Private Function CreateBreadcrumbButton(segment As BreadcrumbSegment) As ToolStripButton
         Dim button As New ToolStripButton(segment.Name) With {
@@ -411,9 +498,13 @@ Public Class ExplorerForm
         Return item.GetPreferredSize(Size.Empty).Width + item.Margin.Horizontal
     End Function
 
+    ''' <summary>
+    ''' パンくずの階層・メニューの項目のクリック。移動するとパンくずを作り直す（開いているメニューも捨てる）ので、
+    ''' クリックの処理とメニューが閉じ終わってから移動する。
+    ''' </summary>
     Private Sub BreadcrumbItem_Click(sender As Object, e As EventArgs)
         Dim path As String = TryCast(DirectCast(sender, ToolStripItem).Tag, String)
-        If path IsNot Nothing Then NavigateTo(path)
+        If path IsNot Nothing Then BeginInvoke(New Action(Of String)(AddressOf NavigateTo), path)
     End Sub
 
     ''' <summary>アドレスバーの幅が変わったら、入りきる階層を並べ直す。</summary>
@@ -640,6 +731,7 @@ Public Class ExplorerForm
 
     Private Sub ExplorerForm_FormClosed(sender As Object, e As FormClosedEventArgs) Handles MyBase.FormClosed
         If _loadCancellation IsNot Nothing Then _loadCancellation.Cancel()
+        If _breadcrumbMenuCancellation IsNot Nothing Then _breadcrumbMenuCancellation.Cancel()
         If _fileIconLoader IsNot Nothing Then _fileIconLoader.Dispose()
     End Sub
 
