@@ -34,6 +34,12 @@ Namespace Search
         ''' </summary>
         Public Property ScopePath As String
 
+        ''' <summary>
+        ''' 利用実績・ピン（<see cref="QuickAccess.QuickAccessRanking.GetSnapshot"/>）。あれば、利用実績のあるものとピン留めしたものを先に並べる
+        ''' （02 §3.7 のグループ 1）。Nothing ならグループ 1 はない。
+        ''' </summary>
+        Public Property QuickAccess As QuickAccess.QuickAccessSnapshot
+
         ''' <summary>並べて返す件数の上限（<see cref="NameSearchResult.Top"/>。02 §3.1 の表示の上限 1,000 件）。0 以上。</summary>
         Public Property Limit As Integer = 1000
 

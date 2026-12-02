@@ -1,13 +1,16 @@
 ﻿Imports System.Threading
 Imports MarkdownExplorer.Core.FileSystem
 Imports MarkdownExplorer.Core.Index
+Imports MarkdownExplorer.Core.QuickAccess
 
 Namespace Search
 
     ''' <summary>
-    ''' 検索結果の並び（02 §3.7 のグループ 2、M1-72）: 一致の質（完全一致 &gt; 前方一致 &gt; 単語の先頭 &gt; 部分一致）の順、同じ質の中ではパスが浅い順、
-    ''' 次に名前順（フォルダの一覧と同じ、数を数として比べる順。<see cref="NaturalStringComparer"/>）、最後に番号の順（並びを 1 つに決めるため）。
-    ''' 利用実績・ピン（グループ 1）は M1-79、あいまい一致（グループ 3）は M3 で足す。
+    ''' 検索結果の並び（02 §3.7、M1-72・M1-79）。あいまい一致（グループ 3）は M3 で足す。
+    ''' - グループ 1: 利用実績がある（現在のスコアが <see cref="UsageThreshold"/> 以上）か、ピン留めした項目。スコアの高い順、同点は一致の質の順。
+    ''' - グループ 2: そのほかの項目。一致の質（完全一致 &gt; 前方一致 &gt; 単語の先頭 &gt; 部分一致）の順。
+    ''' - どちらも、それでも同じならパスが浅い順、次に名前順（フォルダの一覧と同じ、数を数として比べる順。<see cref="NaturalStringComparer"/>）、
+    '''   最後に番号の順（並びを 1 つに決めるため）。
     '''
     ''' パスの深さは、いちばん外側のルートからの深さ（07 §1 #52）。ルートの項目自身は 0、その直下は 1。サブルート（外側のルートの中にあるルート）は、
     ''' 外側のルートからの深さ（<c>D:\</c> の中の <c>D:\proj\docs</c> は 2）にして、外側のルートの中の項目と並びをそろえる。ほかのルートの中にない
@@ -23,9 +26,29 @@ Namespace Search
         ''' <summary>フォルダの項目の番号ごとの、パスの深さ（255 で頭打ち）。</summary>
         Private ReadOnly _folderDepths As Byte()
 
-        Public Sub New(index As NameIndex, cancellationToken As CancellationToken)
+        ''' <summary>グループ 1 に入れる利用実績の下限（02 §3.7。2 か月近く前に 1 回開いただけの項目〔約 0.06〕を、使ったことのない完全一致より先にしない）。</summary>
+        Public Const UsageThreshold As Double = 0.5
+
+        ''' <summary>グループ 1 の項目の番号 → 利用実績・ピン（なければ空）。</summary>
+        Private ReadOnly _boosts As Dictionary(Of Integer, QuickAccessEntry)
+
+        ''' <summary>
+        ''' グループ 1 の項目の印（項目の番号のビット。グループ 1 がなければ Nothing）。比べるたびに辞書を引かず、ビットを見るだけで済ませる
+        ''' （辞書を引くのは、両方がグループ 1 のときだけ。100 万件で約 125KB）。
+        ''' </summary>
+        Private ReadOnly _boostBits As Long()
+
+        ''' <param name="quickAccess">利用実績・ピン（M1-78。Nothing ならグループ 1 はない）。パスから項目の番号を、この索引で引く。</param>
+        Public Sub New(index As NameIndex, cancellationToken As CancellationToken, Optional quickAccess As QuickAccessSnapshot = Nothing)
             If index Is Nothing Then Throw New ArgumentNullException(NameOf(index))
             _index = index
+            _boosts = ResolveBoosts(index, quickAccess)
+            If _boosts.Count > 0 Then
+                _boostBits = New Long((index.Count + 63) \ 64 - 1) {}
+                For Each entry As Integer In _boosts.Keys
+                    _boostBits(entry >> 6) = _boostBits(entry >> 6) Or (1L << (entry And 63))
+                Next
+            End If
             Dim depths As Byte() = New Byte(index.Count - 1) {}
             ' ルートの深さ: いちばん外側のルート（自分を含む、自分を内側に持つルートのうち、パスがいちばん浅いもの）からの深さ
             Dim roots As List(Of Integer) = index.Roots.Where(Function(root) Not index.IsDeleted(root)).ToList()
@@ -50,6 +73,40 @@ Namespace Search
             Next
             _folderDepths = depths
         End Sub
+
+        ''' <summary>
+        ''' グループ 1 に入る項目（利用実績が下限以上か、ピン留めしたもの）を、パスから項目の番号に引く（辞書の件数〔数百から数千〕だけ引くので、
+        ''' 項目ごとにパスを作らない。04 §5）。索引にない・削除済みのものは除く。
+        ''' </summary>
+        Private Shared Function ResolveBoosts(index As NameIndex, quickAccess As QuickAccessSnapshot) As Dictionary(Of Integer, QuickAccessEntry)
+            Dim boosts As New Dictionary(Of Integer, QuickAccessEntry)()
+            If quickAccess Is Nothing Then Return boosts
+            For Each entry As QuickAccessEntry In quickAccess.Entries.Values
+                If Not entry.IsPinned AndAlso entry.Score < UsageThreshold Then Continue For
+                Dim found As Integer = index.FindPath(entry.Path)
+                If found < 0 OrElse index.IsDeleted(found) Then Continue For
+                ' 別の表記のパスが同じ項目に当たったら（大文字小文字だけが違う、など）、スコアの高いほうを取り、どちらかがピンならピンとする
+                Dim existing As QuickAccessEntry = Nothing
+                If boosts.TryGetValue(found, existing) Then
+                    Dim pinned As QuickAccessEntry = If(entry.IsPinned, entry, existing)
+                    entry = New QuickAccessEntry(pinned.PathKey, pinned.Path, Math.Max(entry.Score, existing.Score), entry.IsPinned OrElse existing.IsPinned, pinned.Alias)
+                End If
+                boosts(found) = entry
+            Next
+            Return boosts
+        End Function
+
+        ''' <summary>項目がグループ 1 に入るなら、その利用実績・ピン（入らなければ Nothing）。</summary>
+        Public Function BoostOf(entry As Integer) As QuickAccessEntry
+            If Not IsBoosted(entry) Then Return Nothing
+            Dim boost As QuickAccessEntry = Nothing
+            _boosts.TryGetValue(entry, boost)
+            Return boost
+        End Function
+
+        Private Function IsBoosted(entry As Integer) As Boolean
+            Return _boostBits IsNot Nothing AndAlso entry >= 0 AndAlso (entry >> 6) < _boostBits.Length AndAlso (_boostBits(entry >> 6) And (1L << (entry And 63))) <> 0
+        End Function
 
         ''' <summary>ルートのパスの深さ（ドライブの直下・共有の直下は 0。その下の階層ごとに 1）。</summary>
         Friend Shared Function RootDepth(rootPath As String) As Integer
@@ -83,8 +140,19 @@ Namespace Search
 
         ''' <summary>x が y より前なら負、後なら正（同じ項目でなければ 0 にならない）。</summary>
         Public Function Compare(x As SearchHit, y As SearchHit) As Integer Implements IComparer(Of SearchHit).Compare
-            If x.Quality <> y.Quality Then Return If(x.Quality > y.Quality, -1, 1)
             If x.EntryIndex = y.EntryIndex Then Return 0
+            If _boostBits IsNot Nothing Then
+                Dim boostedX As Boolean = IsBoosted(x.EntryIndex)
+                Dim boostedY As Boolean = IsBoosted(y.EntryIndex)
+                ' グループ 1（利用実績・ピン）が先。グループ 1 どうしはスコアの高い順
+                If boostedX <> boostedY Then Return If(boostedX, -1, 1)
+                If boostedX Then
+                    Dim scoreX As Double = _boosts(x.EntryIndex).Score
+                    Dim scoreY As Double = _boosts(y.EntryIndex).Score
+                    If scoreX <> scoreY Then Return If(scoreX > scoreY, -1, 1)
+                End If
+            End If
+            If x.Quality <> y.Quality Then Return If(x.Quality > y.Quality, -1, 1)
             Dim depthX As Integer = DepthOf(x.EntryIndex)
             Dim depthY As Integer = DepthOf(y.EntryIndex)
             If depthX <> depthY Then Return depthX.CompareTo(depthY)

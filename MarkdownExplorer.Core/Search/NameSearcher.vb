@@ -96,7 +96,7 @@ Namespace Search
             Next
             ' 上位の件数だけを部分ソートで選ぶ（04 §5。全件は並べない）。並べるものがなければ、深さの表も作らない（打ち間違いなど、一致のない入力で）
             Dim top As List(Of SearchHit) = If(hits.Count = 0 OrElse options.Limit = 0, New List(Of SearchHit)(),
-                                               New HitRanker(index, cancellationToken).SelectTop(hits, options.Limit, cancellationToken))
+                                               New HitRanker(index, cancellationToken, options.QuickAccess).SelectTop(hits, options.Limit, cancellationToken))
             Return New NameSearchResult(hits, top, False)
         End Function
 
