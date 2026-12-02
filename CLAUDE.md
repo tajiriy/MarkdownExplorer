@@ -11,7 +11,7 @@ MarkdownExplorer は、快適なファイルエクスプローラと Markdown �
 - Markdown は選ぶだけでプレビューし、ダブルクリックで専用のビューワで読む。`.md` を関連付けて、単体の Markdown ビューワとしても使う
 - 個人用のツール。常駐しない、管理者権限は不要、外部と通信しない、zip 展開で配布する
 
-**現状（2026-12-02）:** M0 の技術検証（T1〜T8）が終わり、main にマージした。結果は `docs/05-roadmap.md` §1、Claude の判断は `docs/07-decision-log.md` §1、ユーザーに頼む実機での確認は同 §3、ユーザーの判断を待つ論点は同 §4。本体のコードはテンプレート直後の状態（`Form1` は空）。次は M1（`docs/06-tasks.md` §4。ブランチ `m1-core`）。
+**現状（2026-12-02）:** M0 の技術検証（T1〜T8）が終わり、main にマージした。結果は `docs/05-roadmap.md` §1、Claude の判断は `docs/07-decision-log.md` §1、ユーザーに頼む実機での確認は同 §3、ユーザーの判断を待つ論点は同 §4。M1（`docs/06-tasks.md` §4。ブランチ `m1-core`）を進めている。進み具合は 06 の「状態」列。
 
 ## 仕様書（実装の前に必ず読む）
 
@@ -82,7 +82,7 @@ MarkdownExplorer は、快適なファイルエクスプローラと Markdown �
 | パス | 内容 |
 |---|---|
 | `MarkdownExplorer.slnx` | ソリューション |
-| `MarkdownExplorer/` | 本体（WinForms / 旧形式 vbproj / net48）。エントリポイントは `My.MyApplication` → `Form1` |
+| `MarkdownExplorer/` | 本体（WinForms / 旧形式 vbproj / net48）。エントリポイントは `My.MyApplication` → `App\HostForm`（常に非表示のメインフォーム。04 §10）→ `UI\Explorer\ExplorerForm` |
 | `docs/` | 仕様書 |
 | `spikes/` | 技術検証のコード（M0 で作る）。本体のソリューションに含めず、`build.ps1` の対象外 |
 | `build.ps1` | ビルドと単体テスト |

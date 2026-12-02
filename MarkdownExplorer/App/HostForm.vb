@@ -34,8 +34,8 @@ Public Class HostForm
 
     Private Sub OpenFirstWindow()
         Try
-            ' M1-09 でエクスプローラウィンドウに置き換える。引数による選び分けは M2-56
-            OpenWindow(New Form1())
+            ' 引数による選び分け（Markdown → ビューワなど）は M2-56
+            OpenWindow(New ExplorerForm())
         Catch ex As Exception
             ' 最初のウィンドウを開けないと、見えるものが何もないプロセスが残り、単一インスタンスの受け口も塞ぐ。記録して知らせ、アプリを終える
             AppServices.Log.Write(LogLevel.Error, "最初のウィンドウを開けなかった", ex)
