@@ -15,7 +15,7 @@ v1.0 = M1〜M3。
 
 | # | 検証内容 | 判断基準 |
 |---|---|---|
-| T1 | VB.NET／WinForms／.NET Framework 4.8 で WebView2 + Markdig を表示する。highlight.js・Mermaid・KaTeX の同梱での動作、ローカル画像の仮想 URL 配信 | 100KB の Markdown を 300ms 以内で表示 |
+| T1 | VB.NET／WinForms／.NET Framework 4.8 で WebView2 + Markdig を表示する。highlight.js・Mermaid・KaTeX の同梱での動作、ローカル画像の仮想 URL 配信、外部への通信の有無 | 100KB の Markdown を 300ms 以内で表示。外部画像を含まない文書の表示で、外部への通信が発生しない |
 | T2 | `FindFirstFileExW` による C:\ 全体の列挙速度と、100 万件を載せたときのメモリ | 3 分以内／200MB 以内 |
 | T3 | 合成データ 100 万件での検索速度（部分一致・パス・ワイルドカード・正規表現・あいまい） | 100ms 以内 |
 | T4 | SQLite FTS5 trigram を .NET Framework 4.8 で使う（パッケージの選定）。日本語の 1〜2 文字検索の速度 | Markdown 1 万件で 3 文字以上の検索が 200ms 以内 |
