@@ -215,10 +215,15 @@ Namespace Index
             Try
                 Return CompactCore()
             Catch
-                _corrupted = True
+                MarkCorrupted()
                 Throw
             End Try
         End Function
+
+        ''' <summary>使えない印を付ける（詰め直しの失敗。テストでは、置き場所の扱いを確かめるために呼ぶ）。</summary>
+        Friend Sub MarkCorrupted()
+            _corrupted = True
+        End Sub
 
         Private Function CompactCore() As Integer()
             Dim map As Integer() = New Integer(_count - 1) {}

@@ -24,6 +24,11 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- 単体テストから Friend のメンバー（壊れた状態を作るなど）を使う -->
+    <InternalsVisibleTo Include="MarkdownExplorer.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- 設定の JSON（MIT、netstandard2.0、依存なし。07 §2） -->
     <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
   </ItemGroup>
