@@ -223,13 +223,54 @@ WebView2 の構成:
 |---|---|
 | 環境 | `CoreWebView2Environment` を 1 つ作り、全 WebView2 で共有する。ユーザーデータは `%LOCALAPPDATA%\MarkdownExplorer\WebView2` |
 | アプリの資産 | `SetVirtualHostNameToFolderMapping` で `https://app.mdexplorer.example/` → `Assets\web` |
-| ローカルファイル | `https://file.mdexplorer.example/<符号化した絶対パス>` を `WebResourceRequested` で処理して返す（ドライブ・UNC を同じ形で扱え、許可の判定もできる） |
+| ローカルファイル | `https://file.mdexplorer.example/<符号化した絶対パス>` を `WebResourceRequested` で処理して返す（ドライブ・UNC を同じ形で扱う。返すのは §7.1 で許可したものだけ） |
 | CSP | スクリプトはアプリの資産のみ許可し、インライン・外部のスクリプトは禁止する。画像はアプリの資産・ローカル仮想 URL・`data:`、設定に応じて `https:` を許可する |
 | 遷移 | リンクのクリックは JavaScript で横取りし、ホストへ `postMessage` する。遷移・外部起動はホストが判断する。想定外の遷移は `NavigationStarting` で取り消す |
 | 再描画 | 本文の HTML だけを差し替え、ページ全体は再読み込みしない（速度とスクロール位置の維持のため） |
 | 無効化 | 既定のコンテキストメニューの不要な項目、Release ビルドでの開発者ツール、パスワード・フォームの自動入力 |
 
 - テーマ: CSS 変数でライト／ダークを定義する。「OS の設定に従う」は `prefers-color-scheme` で実現し、Mermaid のテーマも連動させる。
+
+### 7.1 リンク・資源の許可規則
+
+メールの添付など、他人が書いた Markdown を開くことを前提にする。リンクのクリックや画像の読み込みをきっかけに、意図しないプログラムの実行や外部への接続が起きないようにする。プレビューペインとビューワで同じ規則を使う。
+
+リンクをクリックしたとき:
+
+| リンク先 | 動作 |
+|---|---|
+| Markdown ファイル | ビューワで開く（ビューワ内なら遷移して履歴に積む） |
+| `#見出し` | 本文内をスクロールする |
+| フォルダ | エクスプローラウィンドウで開く |
+| その他のローカルファイル | 実行も関連付けアプリでの起動もしない。エクスプローラウィンドウで、そのファイルを選択した状態で開く |
+| UNC パスで、表示中の文書と異なる共有を指すもの | 上の規則に加え、開く前に確認する |
+| `http:`／`https:`／`mailto:` | 既定のアプリ（ブラウザ・メール）で開く |
+| 上記以外のスキーム（`javascript:`、ホスト付きの `file:`、`ms-` で始まるものなど） | 何もしない（無視したことをステータスバーに表示する） |
+
+資源を読み込むとき:
+
+| 資源 | 動作 |
+|---|---|
+| 相対パス・ローカルの絶対パスの画像 | 読み込む |
+| UNC パスの画像 | 表示中の文書と同じ共有（`\\server\share`）の中だけ読み込む。それ以外は読み込まない（外部へ SMB で接続し、認証情報を送る経路になるため） |
+| ホスト付きの `file:` URL | 読み込まない |
+| `data:` の画像 | 読み込む |
+| `http:`／`https:` の画像 | 設定に従う（未決事項 Q8） |
+| ローカルファイル配信（`file.mdexplorer.example`） | 画像の MIME 型（PNG、JPEG、GIF、BMP、WebP、SVG、ICO）のファイルだけを返し、それ以外は拒否する |
+
+埋め込み HTML（Markdig の出力全体をサニタイズにかけるため、Markdig が生成する要素も含めて許可する）:
+
+| 区分 | 許可するもの |
+|---|---|
+| タグ | `a` `abbr` `b` `blockquote` `br` `code` `dd` `del` `details` `div` `dl` `dt` `em` `h1`〜`h6` `hr` `i` `img` `input` `ins` `kbd` `li` `mark` `ol` `p` `pre` `s` `section` `span` `strong` `sub` `summary` `sup` `table` `tbody` `td` `tfoot` `th` `thead` `tr` `ul` |
+| 属性（全タグ） | `id` `class` `title` `data-line` |
+| 属性（個別） | `a`: `href`／`img`: `src` `alt` `width` `height`／`td`・`th`: `colspan` `rowspan`／`details`: `open`／`ol`: `start`／`input`: `type`（`checkbox` のみ）`checked` `disabled` |
+| `style` 属性 | `text-align` だけ許可する（表の列揃えのため） |
+| URL | `href`: 相対パス、`#`、`http:`、`https:`、`mailto:`／`src`: 相対パス、アプリの仮想ホスト、`data:image/…`、`https:`（設定で許可したとき） |
+
+- 上記以外のタグ・属性（`script`、`style` 要素、`iframe`、`object`、`embed`、`form`、`on` で始まるイベント属性など）は除去する。
+- SVG ファイルのプレビューは `<img>` で表示し、文書として直接開かない（SVG 内のスクリプトを動かさないため）。
+- Mermaid は `securityLevel: 'strict'`（既定）で使う。
 
 ## 8. プレビュー
 
