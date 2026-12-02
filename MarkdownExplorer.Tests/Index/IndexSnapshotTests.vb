@@ -134,6 +134,183 @@ Public Class IndexSnapshotTests
         Throw New InvalidOperationException("ルートの情報を作れなかった")
     End Function
 
+    ''' <summary>書いたものを読むと、削除済みを除いた同じ木に戻る。検索用の名前・引き当て・パスのキャッシュは、渡した正規化で作り直す（M1-41）。</summary>
+    <TestMethod>
+    Public Sub ReadsBackWhatWasWritten()
+        Dim original As NameIndex = CreateIndex()
+        IndexSnapshot.Write(original, Roots(), SnapshotPath, New DateTime(2026, 12, 2, 9, 0, 0, DateTimeKind.Utc))
+        Dim result As SnapshotLoadResult = IndexSnapshot.Read(SnapshotPath, New TextNormalizer(False))
+        Assert.AreEqual(SnapshotLoadStatus.Loaded, result.Status, result.Reason)
+        Assert.AreEqual(New DateTime(2026, 12, 2, 9, 0, 0, DateTimeKind.Utc), result.CreatedUtc)
+        Dim index As NameIndex = result.Index
+        Assert.AreEqual(6, index.Count)
+        Dim expected As New List(Of String)()
+        For i As Integer = 0 To original.Count - 1
+            If original.IsDeleted(i) Then Continue For
+            expected.Add(original.GetFullPath(i) & "|" & original.GetFlags(i).ToString() & "|" & original.GetRootId(i).ToString(Globalization.CultureInfo.InvariantCulture) & "|" &
+                         original.GetSize(i).ToString(Globalization.CultureInfo.InvariantCulture) & "|" & original.GetLastWriteTime(i).ToString(Globalization.CultureInfo.InvariantCulture))
+        Next
+        For i As Integer = 0 To index.Count - 1
+            Assert.AreEqual(expected(i), index.GetFullPath(i) & "|" & index.GetFlags(i).ToString() & "|" & index.GetRootId(i).ToString(Globalization.CultureInfo.InvariantCulture) & "|" &
+                            index.GetSize(i).ToString(Globalization.CultureInfo.InvariantCulture) & "|" & index.GetLastWriteTime(i).ToString(Globalization.CultureInfo.InvariantCulture))
+            Assert.AreEqual(i, index.FindPath(index.GetFullPath(i)))
+        Next
+        Assert.AreEqual("テスト" & ChrW(&HD800) & ".md", index.GetName(3), "対になっていないサロゲートもそのまま")
+        Assert.AreEqual("テスト" & ChrW(&HD800) & ".md", index.GetNormalizedName(3), "かなの同一視が OFF の正規化で作り直す")
+        Assert.AreEqual("c:\docs", index.GetFolderNormalizedPath(1))
+        Assert.AreEqual(2, result.Roots.Count)
+        Assert.AreEqual(1US, result.Roots(1).RootId)
+        Assert.AreEqual("\\nas\share", result.Roots(1).Path)
+        Assert.AreEqual("hash-nas", result.Roots(1).ConfigHash)
+        Assert.AreEqual(New DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc), result.Roots(1).LastScanUtc)
+        Assert.AreEqual(TimeSpan.FromMinutes(3), result.Roots(1).ScanDuration)
+        Assert.AreEqual(2, result.Roots(1).EntryCount)
+        ' 空の索引も読める
+        IndexSnapshot.Write(New NameIndex(New TextNormalizer(True)), {}, SnapshotPath)
+        Dim empty As SnapshotLoadResult = IndexSnapshot.Read(SnapshotPath, New TextNormalizer(True))
+        Assert.AreEqual(SnapshotLoadStatus.Loaded, empty.Status)
+        Assert.AreEqual(0, empty.Index.Count)
+    End Sub
+
+    <TestMethod>
+    Public Sub MissingFileIsNotFound()
+        Assert.AreEqual(SnapshotLoadStatus.NotFound, IndexSnapshot.Read(SnapshotPath, New TextNormalizer(True)).Status)
+    End Sub
+
+    ''' <summary>チェックサムが合わない・途中で切れている・マジックや形式の版が違うファイルは捨てる。</summary>
+    <TestMethod>
+    Public Sub DiscardsBrokenFiles()
+        IndexSnapshot.Write(CreateIndex(), Roots(), SnapshotPath)
+        Dim good As Byte() = File.ReadAllBytes(SnapshotPath)
+
+        Dim flipped As Byte() = DirectCast(good.Clone(), Byte())
+        flipped(flipped.Length \ 2) = CByte(flipped(flipped.Length \ 2) Xor &HFF)
+        AssertDiscarded(flipped, "チェックサム")
+
+        AssertDiscarded(good.Take(good.Length - 10).ToArray(), "チェックサム")
+        AssertDiscarded(good.Take(20).ToArray(), "短すぎる")
+
+        ' チェックサムは合っているが、マジック・版が違う
+        Dim body As Byte() = good.Take(good.Length - IndexSnapshot.ChecksumLength).ToArray()
+        Dim badMagic As Byte() = DirectCast(body.Clone(), Byte())
+        badMagic(0) = AscW("Z"c)
+        AssertDiscarded(WithChecksum(badMagic), "スナップショットのファイルではない")
+        Dim newer As Byte() = DirectCast(body.Clone(), Byte())
+        Array.Copy(BitConverter.GetBytes(IndexSnapshot.FormatVersion + 1), 0, newer, 4, 4)
+        AssertDiscarded(WithChecksum(newer), "形式の版")
+    End Sub
+
+    ''' <summary>チェックサムが合っていても、件数・長さ・親の番号が正しくなければ捨てる（巨大な配列は確保しない）。</summary>
+    <TestMethod>
+    Public Sub DiscardsInconsistentContent()
+        AssertDiscarded(WithChecksum(Body({}, Integer.MaxValue, Nothing)), "エントリの数")
+        AssertDiscarded(WithChecksum(Body(Nothing, 0, Nothing, rootCountOverride:=Integer.MaxValue)), "ルートの数")
+        AssertDiscarded(WithChecksum(Body({0US, 0US}, 0, Nothing)), "ルートの番号が重なっている")
+        AssertDiscarded(WithChecksum(Body({0US}, 1,
+            Sub(writer)
+                WriteEntry(writer, 5, "C:\")
+            End Sub)), "中身が正しくない")
+        AssertDiscarded(WithChecksum(Body({0US}, 2,
+            Sub(writer)
+                WriteEntry(writer, -1, "C:\")
+                WriteEntry(writer, 0, "")
+            End Sub)), "名前の長さ")
+        AssertDiscarded(WithChecksum(Body({0US}, 1,
+            Sub(writer)
+                WriteEntry(writer, -1, "C:\", nameLengthOverride:=-3)
+            End Sub)), "名前の長さ")
+        AssertDiscarded(WithChecksum(Body({0US}, 1,
+            Sub(writer)
+                WriteEntry(writer, -1, "C:\", nameLengthOverride:=Short.MaxValue)
+            End Sub)), "名前の長さ")
+        AssertDiscarded(WithChecksum(Body({0US}, 1,
+            Sub(writer)
+                WriteEntry(writer, -1, "c:/not-normalized/")
+            End Sub)), "中身が正しくない")
+        AssertDiscarded(WithChecksum(Body({0US}, 1,
+            Sub(writer)
+                WriteEntry(writer, -1, "C:\", rootId:=7US)
+            End Sub)), "ルートの情報とエントリが合わない")
+        AssertDiscarded(WithChecksum(Body({0US}, 1,
+            Sub(writer)
+                WriteEntry(writer, -1, "C:\")
+                writer.Write(CByte(0))
+            End Sub)), "余分なデータ")
+        AssertDiscarded(WithChecksum(Body({}, 0, Nothing, createdTicks:=Long.MaxValue)), "日時が正しくない")
+    End Sub
+
+    ''' <summary>ほかのプロセスが開いていて読めないときは、捨てずに「読めなかった」にする。</summary>
+    <TestMethod>
+    Public Sub LockedFileFails()
+        IndexSnapshot.Write(CreateIndex(), Roots(), SnapshotPath)
+        Using locked As New FileStream(SnapshotPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None)
+            Dim result As SnapshotLoadResult = IndexSnapshot.Read(SnapshotPath, New TextNormalizer(True))
+            Assert.AreEqual(SnapshotLoadStatus.Failed, result.Status)
+            Assert.IsInstanceOfType(Of IOException)(result.Exception)
+        End Using
+    End Sub
+
+    Private Sub AssertDiscarded(bytes As Byte(), reason As String)
+        Directory.CreateDirectory(Path.GetDirectoryName(SnapshotPath))
+        File.WriteAllBytes(SnapshotPath, bytes)
+        Dim result As SnapshotLoadResult = IndexSnapshot.Read(SnapshotPath, New TextNormalizer(True))
+        Assert.AreEqual(SnapshotLoadStatus.Discarded, result.Status, reason)
+        StringAssert.Contains(result.Reason, reason)
+        Assert.IsNull(result.Index)
+    End Sub
+
+    Private Shared Function WithChecksum(body As Byte()) As Byte()
+        Using sha As SHA256 = SHA256.Create()
+            Return body.Concat(sha.ComputeHash(body)).ToArray()
+        End Using
+    End Function
+
+    ''' <summary>
+    ''' 見出し・ルートの情報（rootIds の番号で 1 つずつ）・エントリの数を書き、続きを writeEntries で書いた本体（チェックサムなし）。
+    ''' rootCountOverride を渡すと、ルートの情報は書かずに、その数だけを書く。
+    ''' </summary>
+    Private Shared Function Body(rootIds As UShort(), entryCount As Integer, writeEntries As Action(Of BinaryWriter),
+                                 Optional rootCountOverride As Integer? = Nothing, Optional createdTicks As Long? = Nothing) As Byte()
+        Using stream As New MemoryStream()
+            Using writer As New BinaryWriter(stream)
+                writer.Write(Encoding.ASCII.GetBytes(IndexSnapshot.MagicText))
+                writer.Write(IndexSnapshot.FormatVersion)
+                writer.Write(If(createdTicks, DateTime.UtcNow.Ticks))
+                If rootCountOverride.HasValue Then
+                    writer.Write(rootCountOverride.Value)
+                Else
+                    writer.Write(rootIds.Length)
+                    For Each rootId As UShort In rootIds
+                        writer.Write(rootId)
+                        writer.Write(0)
+                        writer.Write(0)
+                        writer.Write(DateTime.UtcNow.Ticks)
+                        writer.Write(0L)
+                        writer.Write(0)
+                    Next
+                End If
+                writer.Write(entryCount)
+                If writeEntries IsNot Nothing Then writeEntries(writer)
+                ' 件数の確かめ（残りのバイト数）に引っかからないよう、末尾に余白は足さない
+                writer.Flush()
+                Return stream.ToArray()
+            End Using
+        End Using
+    End Function
+
+    Private Shared Sub WriteEntry(writer As BinaryWriter, parent As Integer, name As String,
+                                  Optional rootId As UShort = 0US, Optional nameLengthOverride As Short? = Nothing)
+        writer.Write(parent)
+        writer.Write(CUShort(EntryFlags.Directory))
+        writer.Write(rootId)
+        writer.Write(0L)
+        writer.Write(0L)
+        writer.Write(If(nameLengthOverride, CShort(name.Length)))
+        For Each c As Char In name
+            writer.Write(CUShort(AscW(c)))
+        Next
+    End Sub
+
     <TestMethod>
     Public Sub RejectsBadArguments()
         Assert.ThrowsExactly(Of ArgumentNullException)(Sub() IndexSnapshot.Write(Nothing, Roots(), SnapshotPath))
