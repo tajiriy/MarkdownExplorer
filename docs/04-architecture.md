@@ -426,7 +426,7 @@ sequenceDiagram
 - ピン・グループに変更があったら、エクスポートと同じ形式の JSON を `backups\` に保存する。
 - `index.bin` と `fulltext.db` はキャッシュなので、壊れていたら作り直す（§4.5）。
 
-`app.db` の主なテーブル:
+`app.db` の主なテーブル（`Core.QuickAccess.AppDatabase`。M1-73。スキーマの版は `PRAGMA user_version` に持ち、この版より新しい版のファイルは開かない。時刻は UTC の Unix 時間〔ミリ秒〕。接続は使うたびに開いて閉じ、外部キーの制約を接続ごとに有効にする）:
 
 ```sql
 CREATE TABLE pin_group (
@@ -438,7 +438,7 @@ CREATE TABLE pin_group (
 
 CREATE TABLE pin (
   id          INTEGER PRIMARY KEY,
-  group_id    INTEGER NOT NULL REFERENCES pin_group(id),
+  group_id    INTEGER NOT NULL REFERENCES pin_group(id),   -- ピンのあるグループは消せない
   path        TEXT    NOT NULL,
   alias       TEXT,
   is_folder   INTEGER NOT NULL,
@@ -448,7 +448,8 @@ CREATE TABLE pin (
 
 -- よく使う（frecency）
 CREATE TABLE usage (
-  path          TEXT    PRIMARY KEY,
+  path_key      TEXT    PRIMARY KEY,   -- 照合用（ToUpperInvariant でそろえたパス。大文字小文字を区別しない）
+  path          TEXT    NOT NULL,      -- 表示用（元の表記）
   is_folder     INTEGER NOT NULL,
   score         REAL    NOT NULL,            -- last_used_at 時点のスコア
   use_count     INTEGER NOT NULL,

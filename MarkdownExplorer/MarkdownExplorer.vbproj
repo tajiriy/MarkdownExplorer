@@ -153,4 +153,13 @@
     </ProjectReference>
   </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.VisualBasic.targets" />
+  <!--
+    SQLite のネイティブ DLL（SQLitePCLRaw.lib.e_sqlite3。Core 経由）は、32bit 用（runtimes\win-x86）も出力に入る。
+    本体は常に 64bit で動く（Prefer32Bit=false）ので、32bit 用は出力しない（配布 zip に不要なものを入れない。CLAUDE.md）。
+  -->
+  <Target Name="ExcludeX86NativeSqlite" BeforeTargets="AssignTargetPaths">
+    <ItemGroup>
+      <Content Remove="@(Content)" Condition="'%(Content.Link)' == 'runtimes\win-x86\native\e_sqlite3.dll'" />
+    </ItemGroup>
+  </Target>
 </Project>
