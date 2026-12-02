@@ -154,13 +154,15 @@ Namespace Index
                     _lock.ExitWriteLock()
                     Thread.CurrentThread.Priority = ThreadPriority.BelowNormal
                 End Try
+                ' 壊れた印は、まとまりの完了を知らせる前に付ける（完了を待った側が、すぐ次を入れても拒めるように）
+                Dim becameCorrupted As Boolean = _index.IsCorrupted AndAlso Interlocked.Exchange(_corrupted, 1) = 0
                 If failure Is Nothing Then
                     request.Completion.TrySetResult(True)
                 Else
                     _log.Write(LogLevel.Error, "索引の書き込みのまとまりが失敗した", failure)
                     request.Completion.TrySetException(failure)
                 End If
-                If _index.IsCorrupted AndAlso Interlocked.Exchange(_corrupted, 1) = 0 Then RaiseCorrupted()
+                If becameCorrupted Then RaiseCorrupted()
             Next
         End Sub
 

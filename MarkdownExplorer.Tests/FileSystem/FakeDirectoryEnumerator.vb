@@ -12,14 +12,17 @@ Public NotInheritable Class FakeDirectoryEnumerator
     Private ReadOnly _folders As New Dictionary(Of String, List(Of FileEntry))(StringComparer.OrdinalIgnoreCase)
     Private ReadOnly _failures As New Dictionary(Of String, Tuple(Of Integer, Exception))(StringComparer.OrdinalIgnoreCase)
 
-    ''' <summary>フォルダを足す（親のフォルダには、このフォルダの項目も足す）。</summary>
-    Public Function AddFolder(path As String) As FakeDirectoryEnumerator
+    ''' <summary>
+    ''' フォルダを足す（親のフォルダには、このフォルダの項目も足す）。attributes は親に見せる属性（隠し・再解析ポイントなど。Directory は自動で付ける）。
+    ''' すでにあるフォルダなら何もしない。
+    ''' </summary>
+    Public Function AddFolder(path As String, Optional attributes As FileAttributes = FileAttributes.Directory) As FakeDirectoryEnumerator
         If Not _folders.ContainsKey(path) Then
             _folders(path) = New List(Of FileEntry)()
             Dim parent As String = IO.Path.GetDirectoryName(path)
             If parent IsNot Nothing Then
                 AddFolder(parent)
-                _folders(parent).Add(New FileEntry(IO.Path.GetFileName(path), FileAttributes.Directory, 0, New DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc)))
+                _folders(parent).Add(New FileEntry(IO.Path.GetFileName(path), attributes Or FileAttributes.Directory, 0, New DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc)))
             End If
         End If
         Return Me
@@ -39,7 +42,11 @@ Public NotInheritable Class FakeDirectoryEnumerator
         Return Me
     End Function
 
+    ''' <summary>フォルダを列挙し始めるときに呼ぶ（列挙の合間にほかの処理を差し込むテスト用）。</summary>
+    Public Property OnEnumerate As Action(Of String)
+
     Public Iterator Function Enumerate(path As String, cancellationToken As CancellationToken) As IEnumerable(Of FileEntry) Implements IDirectoryEnumerator.Enumerate
+        If OnEnumerate IsNot Nothing Then OnEnumerate.Invoke(path)
         Dim entries As List(Of FileEntry) = Nothing
         If Not _folders.TryGetValue(path, entries) Then Throw New DirectoryNotFoundException("フォルダがない: " & path)
         Dim failure As Tuple(Of Integer, Exception) = Nothing
