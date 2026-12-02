@@ -32,6 +32,40 @@ Namespace Platform
             Return CInt((lParam.ToInt64() >> 16) And &HFFFFL) And Not FAPPCOMMAND_MASK
         End Function
 
+        ''' <summary>プロセスのメモリの量（GetProcessMemoryInfo の PROCESS_MEMORY_COUNTERS_EX）。PrivateUsage がプライベートバイト。</summary>
+        <StructLayout(LayoutKind.Sequential)>
+        Friend Structure PROCESS_MEMORY_COUNTERS_EX
+            Public cb As Integer
+            Public PageFaultCount As Integer
+            Public PeakWorkingSetSize As UIntPtr
+            Public WorkingSetSize As UIntPtr
+            Public QuotaPeakPagedPoolUsage As UIntPtr
+            Public QuotaPagedPoolUsage As UIntPtr
+            Public QuotaPeakNonPagedPoolUsage As UIntPtr
+            Public QuotaNonPagedPoolUsage As UIntPtr
+            Public PagefileUsage As UIntPtr
+            Public PeakPagefileUsage As UIntPtr
+            Public PrivateUsage As UIntPtr
+        End Structure
+
+        <DllImport("kernel32.dll", EntryPoint:="K32GetProcessMemoryInfo", SetLastError:=True)>
+        Private Shared Function GetProcessMemoryInfo(process As IntPtr, ByRef counters As PROCESS_MEMORY_COUNTERS_EX, size As Integer) As <MarshalAs(UnmanagedType.Bool)> Boolean
+        End Function
+
+        <DllImport("kernel32.dll")>
+        Private Shared Function GetCurrentProcess() As IntPtr
+        End Function
+
+        ''' <summary>
+        ''' このプロセスのプライベートバイト（01 §7.1 のメモリの測り方。M1-83b）。Process.PrivateMemorySize64 はすべてのプロセスの情報を取り直すので、
+        ''' 何度も見るときはこちらを使う。
+        ''' </summary>
+        Friend Shared Function PrivateBytes() As Long
+            Dim counters As New PROCESS_MEMORY_COUNTERS_EX With {.cb = Marshal.SizeOf(GetType(PROCESS_MEMORY_COUNTERS_EX))}
+            If Not GetProcessMemoryInfo(GetCurrentProcess(), counters, counters.cb) Then Throw New ComponentModel.Win32Exception(Marshal.GetLastWin32Error())
+            Return CLng(counters.PrivateUsage.ToUInt64())
+        End Function
+
     End Class
 
 End Namespace

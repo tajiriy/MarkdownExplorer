@@ -18,8 +18,8 @@ Namespace My
         End Property
 
         Private Sub MyApplication_Startup(sender As Object, e As StartupEventArgs) Handles Me.Startup
-            ' 診断用のコマンド（初回フルスキャンの測定。M1-83a）なら、アプリの保存先を使わずに測って終わる
-            If ScanDiagnostics.TryRun(e.CommandLine) Then
+            ' 診断用のコマンド（初回フルスキャンの測定 M1-83a、名前索引のメモリの測定 M1-83b）なら、アプリの保存先を使わずに測って終わる
+            If ScanDiagnostics.TryRun(e.CommandLine) OrElse MemoryDiagnostics.TryRun(e.CommandLine) Then
                 e.Cancel = True
                 Return
             End If
