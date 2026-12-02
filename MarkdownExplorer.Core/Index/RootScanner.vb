@@ -25,7 +25,10 @@ Namespace Index
             Me.TimedOut = timedOut
         End Sub
 
-        ''' <summary>ルートのフォルダを列挙できたか（False なら索引は変えていない。未接続などの扱いは M1-49・M1-50）。</summary>
+        ''' <summary>
+        ''' ルートのフォルダ（<see cref="RootScanner.ScanFolder"/> では、そのフォルダ）を列挙できたか（False なら索引は変えていない。
+        ''' 未接続などの扱いは M1-49・M1-50）。
+        ''' </summary>
         Public ReadOnly Property RootAvailable As Boolean
 
         ''' <summary>ルートのフォルダを列挙できなかった原因。</summary>
@@ -115,7 +118,7 @@ Namespace Index
         ''' <param name="progress">フォルダを 1 つ列挙するたびに、スキャンのスレッドで呼ぶ（列挙したフォルダの数、列挙して索引に入れる項目の数。M1-48）。</param>
         Public Function Scan(store As IndexStore, root As IndexRoot, rootFolder As String, rootId As UShort, cancellationToken As CancellationToken,
                              Optional progress As Action(Of Integer, Integer) = Nothing) As RootScanResult
-            Return Run(store, root, rootFolder, rootId, False, cancellationToken, progress)
+            Return Run(store, root, rootFolder, rootId, ScanMode.Initial, Nothing, Nothing, cancellationToken, progress)
         End Function
 
         ''' <summary>
@@ -127,11 +130,38 @@ Namespace Index
         ''' </summary>
         Public Function Rescan(store As IndexStore, root As IndexRoot, rootFolder As String, rootId As UShort, cancellationToken As CancellationToken,
                                Optional progress As Action(Of Integer, Integer) = Nothing) As RootScanResult
-            Return Run(store, root, rootFolder, rootId, True, cancellationToken, progress)
+            Return Run(store, root, rootFolder, rootId, ScanMode.Rescan, Nothing, Nothing, cancellationToken, progress)
         End Function
 
-        Private Function Run(store As IndexStore, root As IndexRoot, rootFolder As String, rootId As UShort, rescan As Boolean, cancellationToken As CancellationToken,
-                             progress As Action(Of Integer, Integer)) As RootScanResult
+        ''' <summary>
+        ''' ルートの中のフォルダ folder（索引にあること）の配下をスキャンする（変更監視で現れたフォルダ。04 §4.4、M1-53）。配下の項目は、
+        ''' なければ足し、あれば書き換える（変更監視が先に入れたものがあるため。再スキャンと同じ当て方）。消えた項目の削除はしない。
+        ''' children は、そのフォルダの子の扱い（<see cref="FolderToScan.Children"/>）。ルートの番号は、フォルダのエントリのものを使う。
+        ''' フォルダが索引にない・列挙できないときは、索引を変えずに <see cref="RootScanResult.RootAvailable"/> を False で返す。
+        ''' そのほかの戻り値・例外は <see cref="Rescan"/> と同じ。
+        ''' </summary>
+        ''' <param name="rootFolder">folder を含むルートのパス（<see cref="RootLayout.PathOf"/> の形）。</param>
+        Public Function ScanFolder(store As IndexStore, root As IndexRoot, rootFolder As String, folder As String, children As ChildPolicy,
+                                   cancellationToken As CancellationToken) As RootScanResult
+            Dim normalized As String = FileSystem.FolderPath.Normalize(folder)
+            If normalized Is Nothing OrElse rootFolder Is Nothing OrElse Not RootPath.IsSameOrInside(normalized, rootFolder) OrElse normalized.Length = rootFolder.Length Then
+                Throw New ArgumentException("ルートの中のフォルダを渡します: " & folder, NameOf(folder))
+            End If
+            Return Run(store, root, rootFolder, 0US, ScanMode.Folder, normalized, children, cancellationToken, Nothing)
+        End Function
+
+        ''' <summary>スキャンの進め方。</summary>
+        Private Enum ScanMode
+            ''' <summary>初回スキャン（足すだけ）。</summary>
+            Initial
+            ''' <summary>ルートの再スキャン（差分を当て、最後に見なかった項目を消す）。</summary>
+            Rescan
+            ''' <summary>ルートの中のフォルダ 1 つの配下（差分を当てるが、消さない）。</summary>
+            Folder
+        End Enum
+
+        Private Function Run(store As IndexStore, root As IndexRoot, rootFolder As String, rootId As UShort, mode As ScanMode, startFolder As String, startPolicy As ChildPolicy,
+                             cancellationToken As CancellationToken, progress As Action(Of Integer, Integer)) As RootScanResult
             If store Is Nothing Then Throw New ArgumentNullException(NameOf(store))
             If root Is Nothing Then Throw New ArgumentNullException(NameOf(root))
             If String.IsNullOrEmpty(rootFolder) OrElse Not String.Equals(RootPath.Normalize(rootFolder), rootFolder, StringComparison.Ordinal) Then
@@ -142,25 +172,38 @@ Namespace Index
                 Throw New ArgumentException("ルートのパスが、並びの中のものと違います: " & rootFolder, NameOf(rootFolder))
             End If
             Dim started As DateTime = DateTime.UtcNow
-            Dim exists As Boolean = store.Read(Function(index) index.Find(-1, rootFolder) >= 0)
-            If exists AndAlso Not rescan Then Throw New ArgumentException("ルートはすでに索引にあります: " & rootFolder, NameOf(rootFolder))
-            ' 索引にないルートの再スキャンは、初回スキャンと同じ
-            If Not exists Then rescan = False
+            Dim rescan As Boolean = mode <> ScanMode.Initial
+            If mode = ScanMode.Folder Then
+                ' フォルダが索引になければ（消えた・まだ足していない）、何もしない。ルートの番号はフォルダのエントリのもの
+                Dim folderEntry As Integer = store.Read(Function(index) FindUnderRoot(index, rootFolder, startFolder))
+                If folderEntry < 0 Then Return New RootScanResult(False, New DirectoryNotFoundException("フォルダが索引にありません: " & startFolder), 0, 0, 0, 0, 0, Nothing, DateTime.UtcNow - started)
+                rootId = store.Read(Function(index) index.GetRootId(folderEntry))
+            Else
+                startFolder = rootFolder
+                startPolicy = root.TopPolicy()
+                Dim exists As Boolean = store.Read(Function(index) index.Find(-1, rootFolder) >= 0)
+                If exists AndAlso Not rescan Then Throw New ArgumentException("ルートはすでに索引にあります: " & rootFolder, NameOf(rootFolder))
+                ' 索引にないルートの再スキャンは、初回スキャンと同じ
+                If Not exists Then
+                    rescan = False
+                    mode = ScanMode.Initial
+                End If
+            End If
 
             ' ほかの経路の変更を記録し始める（列挙の後に変えられた項目を、遅れて届いた列挙の結果で巻き戻さないため。M1-46）
             Dim journal As ChangeJournal = store.Journal
             Dim scanStart As Long = journal.BeginSession()
             Try
-                ' ルートのフォルダを先に列挙する（できなければ、索引は変えない）
+                ' 始めのフォルダ（ルートのフォルダ）を先に列挙する（できなければ、索引は変えない）
                 Dim rootChildren As List(Of PendingEntry)
                 Dim folders As New Stack(Of PendingFolder)()
                 Try
-                    rootChildren = ListFolder(root, rootFolder, root.TopPolicy(), folders, cancellationToken)
+                    rootChildren = ListFolder(root, startFolder, startPolicy, folders, cancellationToken)
                 Catch ex As EnumerationTimeoutException
-                    _log.Write(LogLevel.Warning, "ルートの列挙が応答しないので、未接続としてスキャンしなかった: " & rootFolder, ex)
+                    _log.Write(LogLevel.Warning, "列挙が応答しないので、未接続としてスキャンしなかった: " & startFolder, ex)
                     Return New RootScanResult(False, ex, 0, 0, 0, 0, 0, Nothing, DateTime.UtcNow - started, timedOut:=True)
                 Catch ex As Exception When IsSkippable(ex)
-                    _log.Write(LogLevel.Warning, "ルートを列挙できないので、スキャンしなかった: " & rootFolder, ex)
+                    _log.Write(LogLevel.Warning, "列挙できないので、スキャンしなかった: " & startFolder, ex)
                     Return New RootScanResult(False, ex, 0, 0, 0, 0, 0, Nothing, DateTime.UtcNow - started)
                 End Try
 
@@ -180,7 +223,8 @@ Namespace Index
                 Dim timedOut As Boolean = False
                 Try
                     If session IsNot Nothing Then
-                        last = SubmitBatch(store, state, Sub(index) session.Begin(index, index.Find(-1, rootFolder)), cancellationToken)
+                        Dim beginAt As String = startFolder
+                        last = SubmitBatch(store, state, Sub(index) session.Begin(index, FindUnderRoot(index, rootFolder, beginAt)), cancellationToken)
                     Else
                         last = SubmitBatch(store, state,
                             Sub(index)
@@ -188,7 +232,7 @@ Namespace Index
                                 state.Added += 1
                             End Sub, cancellationToken)
                     End If
-                    last = SubmitChildren(store, state, session, journal, scanStart, rootFolder, rootFolder, rootChildren, rootId, cancellationToken, last)
+                    last = SubmitChildren(store, state, session, journal, scanStart, rootFolder, startFolder, rootChildren, rootId, cancellationToken, last)
 
                     While folders.Count > 0
                         cancellationToken.ThrowIfCancellationRequested()
@@ -218,7 +262,8 @@ Namespace Index
                         If progress IsNot Nothing Then progress(folderCount, listed)
                         last = SubmitChildren(store, state, session, journal, since, rootFolder, folder.Path, children, rootId, cancellationToken, last)
                     End While
-                    If session IsNot Nothing AndAlso Not timedOut Then last = SubmitBatch(store, state, Sub(index) Sweep(index, state, session, journal, scanStart, rootId), cancellationToken)
+                    ' 最後の削除は、ルートの再スキャンだけ（フォルダ 1 つの配下では、ルート全体の掃除はできない）
+                    If mode = ScanMode.Rescan AndAlso Not timedOut Then last = SubmitBatch(store, state, Sub(index) Sweep(index, state, session, journal, scanStart, rootId), cancellationToken)
                     ' まとまりは入れた順に適用されるので、最後のものを待てばすべて適用されている（適用した側の失敗は state に入っている）
                     Try
                         last.GetAwaiter().GetResult()

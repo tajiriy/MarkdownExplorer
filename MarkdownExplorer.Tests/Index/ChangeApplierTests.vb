@@ -54,6 +54,12 @@ Public Class ChangeApplierTests
             Return Applier.Apply(Batcher.ProcessPending())
         End Function
 
+        ''' <summary>当てた結果の新しいフォルダの配下をスキャンする（M1-53。M1-57 の組み立てと同じ流れ）。</summary>
+        Public Function ScanNewFolders(result As ChangeApplyResult) As List(Of RootScanResult)
+            Dim scanner As New RootScanner(Tree, Rules, RootLayout.Create({Root}))
+            Return result.NewFolders.Select(Function(folder) scanner.ScanFolder(Store, folder.Root, RootFolder, folder.Path, folder.Children, CancellationToken.None)).ToList()
+        End Function
+
         Public Function Find(path As String) As Integer
             Return Store.Read(Function(index) index.FindPath(path))
         End Function
@@ -181,6 +187,99 @@ Public Class ChangeApplierTests
             Assert.AreEqual(-1, world.Find("C:\data\later\docs\b.md"), "配下は M1-53 のスキャンで入る")
             Assert.AreEqual(2L, world.Store.Read(Function(index) index.GetSize(index.FindPath("C:\data\a.md"))))
             Assert.AreEqual(-1, world.Find("C:\data\old.md"))
+        End Using
+    End Sub
+
+    ''' <summary>
+    ''' 現れたフォルダの配下をスキャンする（04 §4.4、M1-53）。変更監視が先に入れた配下の項目は、重ねて足さずに書き換える。除外ルール（階層制限・
+    ''' 中身を除外）は、そのフォルダの子の扱いから判定する。後からできたフォルダへ移したフォルダも、配下が戻る。結果は初めからスキャンしたときと同じ。
+    ''' </summary>
+    <TestMethod>
+    Public Sub ScansNewFolders()
+        Using world As World = CreateWorld(rules:={New ExclusionRule(ExclusionKind.DepthLimit, "C:\data\limited", 1), New ExclusionRule(ExclusionKind.ExcludeContents, "cache")})
+            world.Tree.AddFile("C:\data\fresh\one.md", 1).AddFile("C:\data\fresh\deep\two.md", 2).AddFile("C:\data\fresh\cache\skip.md", 3).
+                AddFile("C:\data\limited\top.md", 4).AddFile("C:\data\limited\sub\below.md", 5).
+                AddFolder("C:\data\later")
+            world.Watcher.RaiseCreated("C:\data\fresh")
+            ' 同じまとまりの、まだ索引にないフォルダの中の変更は捨てる（フォルダのスキャンで入る）
+            world.Watcher.RaiseCreated("C:\data\fresh\deep\two.md")
+            world.Watcher.RaiseCreated("C:\data\limited")
+            world.Watcher.RaiseCreated("C:\data\later")
+            Dim result As ChangeApplyResult = world.Apply()
+            Assert.AreEqual(3, result.Added)
+            CollectionAssert.AreEquivalent({"C:\data\fresh", "C:\data\limited", "C:\data\later"}, result.NewFolders.Select(Function(folder) folder.Path).ToArray())
+            ' スキャンする前に、中の項目の一部を変更監視が入れる（スキャンは、重ねて足さずに書き換える）
+            world.Watcher.RaiseCreated("C:\data\fresh\one.md")
+            Assert.AreEqual(1, world.Apply().Added)
+            Dim scans As List(Of RootScanResult) = world.ScanNewFolders(result)
+            Assert.IsTrue(scans.All(Function(scan) scan.RootAvailable AndAlso scan.BatchError Is Nothing))
+            CollectionAssert.AreEqual(world.Fresh(), world.Snapshot())
+            Assert.AreEqual(-1, world.Find("C:\data\limited\sub\below.md"), "階層制限は、そのフォルダの子の扱いから")
+            Assert.AreEqual(-1, world.Find("C:\data\fresh\cache\skip.md"))
+
+            ' 後からできたフォルダへ、前からあるフォルダを移す（消して足し直す）。配下はスキャンで戻る
+            world.Tree.Rename("C:\data\docs", "C:\data\later\docs")
+            world.Watcher.RaiseRenamed("C:\data\docs", "C:\data\later\docs")
+            Dim moved As ChangeApplyResult = world.Apply()
+            world.ScanNewFolders(moved)
+            Assert.IsTrue(world.Find("C:\data\later\docs\sub\c.md") >= 0)
+            CollectionAssert.AreEqual(world.Fresh(), world.Snapshot())
+        End Using
+    End Sub
+
+    ''' <summary>
+    ''' フォルダの中のスキャンでも、列挙を始めた後にほかの経路が変えた項目は巻き戻さない（M1-46）。列挙が止まったら、ルートを未接続として
+    ''' やめる（M1-50。それまでに入れた項目は残る）。
+    ''' </summary>
+    <TestMethod>
+    Public Sub ScanFolderHonorsJournalAndTimeouts()
+        Using world As World = CreateWorld()
+            world.Tree.AddFile("C:\data\fresh\one.md", 1).AddFile("C:\data\fresh\two.md", 2).AddFile("C:\data\fresh\deep\three.md", 3)
+            world.Watcher.RaiseCreated("C:\data\fresh")
+            Dim result As ChangeApplyResult = world.Apply()
+            Dim release As New ManualResetEventSlim(False)
+            Try
+                world.Tree.OnEnumerate =
+                    Sub(path)
+                        ' fresh を列挙し始めた後に、one.md をほかの経路が消した（索引にはない）。deep の列挙は止まる
+                        If path = "C:\data\fresh" Then world.Store.Journal.Touch("C:\data\fresh\one.md")
+                        If path = "C:\data\fresh\deep" Then release.Wait(TimeSpan.FromSeconds(30))
+                    End Sub
+                Using watched As New WatchedDirectoryEnumerator(world.Tree, TimeSpan.FromMilliseconds(500))
+                    Dim scanner As New RootScanner(watched, world.Rules)
+                    Dim folder As FolderToScan = result.NewFolders.Single()
+                    Dim scan As RootScanResult = scanner.ScanFolder(world.Store, folder.Root, RootFolder, folder.Path, folder.Children, CancellationToken.None)
+                    Assert.IsTrue(scan.TimedOut)
+                    Assert.IsTrue(scan.RootAvailable)
+                End Using
+            Finally
+                release.Set()
+                release.Dispose()
+            End Try
+            Assert.AreEqual(-1, world.Find("C:\data\fresh\one.md"), "ほかの経路の変更を巻き戻さない")
+            Assert.IsTrue(world.Find("C:\data\fresh\two.md") >= 0)
+            Assert.IsTrue(world.Find("C:\data\fresh\deep") >= 0)
+            Assert.AreEqual(-1, world.Find("C:\data\fresh\deep\three.md"), "止まったフォルダの配下は入らない")
+        End Using
+    End Sub
+
+    ''' <summary>スキャンする前にフォルダが消えた・列挙できないときは、索引を変えない。ルートの外やルートそのものは渡せない。</summary>
+    <TestMethod>
+    Public Sub SkipsFoldersThatAreGone()
+        Using world As World = CreateWorld()
+            world.Tree.AddFile("C:\data\fresh\one.md", 1)
+            world.Watcher.RaiseCreated("C:\data\fresh")
+            Dim result As ChangeApplyResult = world.Apply()
+            Dim before As String() = world.Snapshot()
+            world.Tree.Remove("C:\data\fresh")
+            Dim scan As RootScanResult = world.ScanNewFolders(result).Single()
+            Assert.IsFalse(scan.RootAvailable)
+            CollectionAssert.AreEqual(before, world.Snapshot())
+
+            Dim scanner As New RootScanner(world.Tree, world.Rules)
+            Assert.IsFalse(scanner.ScanFolder(world.Store, world.Root, RootFolder, "C:\data\nowhere", ChildPolicy.IncludeAll, CancellationToken.None).RootAvailable)
+            Assert.ThrowsExactly(Of ArgumentException)(Function() scanner.ScanFolder(world.Store, world.Root, RootFolder, RootFolder, ChildPolicy.IncludeAll, CancellationToken.None))
+            Assert.ThrowsExactly(Of ArgumentException)(Function() scanner.ScanFolder(world.Store, world.Root, RootFolder, "D:\other", ChildPolicy.IncludeAll, CancellationToken.None))
         End Using
     End Sub
 
