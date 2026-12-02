@@ -6,7 +6,7 @@ Namespace Search
     Public Enum TermKind
         ''' <summary>区切り文字を含まない語。名前に部分一致（除外の語はフルパスに部分一致）。</summary>
         Name
-        ''' <summary><c>\</c> か <c>/</c> を含む語。フルパスに部分一致。</summary>
+        ''' <summary><c>\</c> か <c>/</c>（全角の <c>＼</c>・<c>／</c> も）を含む語。フルパスに部分一致。</summary>
         Path
         ''' <summary>
         ''' <c>*</c> か <c>?</c> を含む語。名前全体に照合（区切り文字も含むなら、フルパスのうち区切り文字の直後から末尾までの部分か、フルパス全体。
@@ -35,7 +35,7 @@ Namespace Search
         ''' 引用した語も同じ。07 §1 #46）。
         ''' </summary>
         Private Sub Classify()
-            Dim hasSeparator As Boolean = Text.IndexOf("\"c) >= 0 OrElse Text.IndexOf("/"c) >= 0
+            Dim hasSeparator As Boolean = Text.IndexOfAny(SeparatorChars) >= 0
             If Text.StartsWith(RegexPrefix, StringComparison.OrdinalIgnoreCase) Then
                 Kind = TermKind.Regex
                 Argument = Text.Substring(RegexPrefix.Length)
@@ -58,6 +58,12 @@ Namespace Search
             End If
             If Extensions Is Nothing Then Extensions = New List(Of String)()
         End Sub
+
+        ''' <summary>
+        ''' 区切り文字とみなす文字。検索用の正規化（04 §4.2）で <c>\</c> になる文字（<c>\</c>・<c>/</c> と、全角の <c>＼</c>・<c>／</c>、小さい <c>﹨</c>）。
+        ''' 全角と半角を区別しない（02 §3.5）ので、全角で打った区切り文字もパスを含む語にする（07 §1 #48）。
+        ''' </summary>
+        Friend Shared ReadOnly SeparatorChars As Char() = {"\"c, "/"c, ChrW(&HFF3C), ChrW(&HFF0F), ChrW(&HFE68)}
 
         ''' <summary>正規表現の語の頭（大文字小文字は区別しない）。</summary>
         Friend Const RegexPrefix As String = "re:"

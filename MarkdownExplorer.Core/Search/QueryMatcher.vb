@@ -1,15 +1,17 @@
-﻿Imports MarkdownExplorer.Core.Index
+﻿Imports System.Threading
+Imports MarkdownExplorer.Core.Index
 
 Namespace Search
 
     ''' <summary>
     ''' クエリを、索引の項目に当てる形にしたもの（04 §5、M1-65）。語には、索引と同じ正規化（<see cref="NameIndex.Normalizer"/>）をかけて比べる。
-    ''' 読み取りのロックの中で作り、同じロックの中で使う（正規化の設定の作り直しで、索引の正規化が変わるため。<see cref="IndexStore.Read"/>）。
+    ''' 読み取りのロックの中で作り、<see cref="Prepare"/> を呼んでから、同じロックの中で使う（正規化の設定の作り直しで索引の正規化が変わり、
+    ''' 詰め直しで番号が変わるため。<see cref="IndexStore.Read"/>）。
     '''
     ''' 項目の一致の質は、満たした語の質のうち最も良いもの（07 §1 #47）。AND の語は入れ替えても結果が同じになるように、語の順には依らない。
     ''' 名前の一致の質で判定できない一致は、部分一致と同じ質にする（02 §3.7）。
     '''
-    ''' 今扱える語は、名前に当てる部分一致の語（除外でないもの）だけ。ほかの種類は、後のタスク（M1-66〜M1-69）で足す。
+    ''' 今扱える語は、名前に当てる部分一致の語とパスを含む語（除外でないもの）だけ。ほかの種類は、後のタスク（M1-67〜M1-69）で足す。
     ''' </summary>
     Friend NotInheritable Class QueryMatcher
 
@@ -24,9 +26,29 @@ Namespace Search
         End Sub
 
         Private Shared Function Compile(term As QueryTerm, normalizer As TextNormalizer) As TermMatcher
-            If term.Kind = TermKind.Name AndAlso Not term.Negated Then Return New NameTermMatcher(New SubstringMatcher(normalizer.Normalize(term.Argument)))
+            If Not term.Negated Then
+                Select Case term.Kind
+                    Case TermKind.Name
+                        Return New NameTermMatcher(New SubstringMatcher(normalizer.Normalize(term.Argument)))
+                    Case TermKind.Path
+                        ' 区切り文字の判定（正規化の前）と正規化がずれて、正規化した語に \ が残らなければ、名前の語として扱う（入力の途中で例外にしない）
+                        Dim normalized As String = normalizer.Normalize(term.Argument)
+                        If normalized.IndexOf("\"c) < 0 Then Return New NameTermMatcher(New SubstringMatcher(normalized))
+                        Return New PathTermMatcher(New SubstringMatcher(normalized))
+                End Select
+            End If
             Throw New NotSupportedException("まだ扱えない語です: " & term.ToString())
         End Function
+
+        ''' <summary>走査の前に、語ごとの下ごしらえ（フォルダごとに 1 回だけ調べることなど）をする。cancellationToken は途中でも見る。</summary>
+        Public Sub Prepare(index As NameIndex, cancellationToken As CancellationToken)
+            If index Is Nothing Then Throw New ArgumentNullException(NameOf(index))
+            For Each group As TermMatcher() In _groups
+                For Each alternative As TermMatcher In group
+                    alternative.Prepare(index, cancellationToken)
+                Next
+            Next
+        End Sub
 
         ''' <summary>カーソルの項目がクエリを満たせば、その一致の質。満たさなければ <see cref="MatchQuality.None"/>。</summary>
         Public Function Match(entry As EntryCursor) As MatchQuality
@@ -49,8 +71,14 @@ Namespace Search
 
     End Class
 
-    ''' <summary>語 1 つの照合（04 §5）。状態を持たず、複数のスレッドから同時に使ってよい。</summary>
+    ''' <summary>
+    ''' 語 1 つの照合（04 §5）。<see cref="Prepare"/> の後は状態を変えないので、走査は複数のスレッドから同時に行ってよい。
+    ''' </summary>
     Friend MustInherit Class TermMatcher
+
+        ''' <summary>走査の前の下ごしらえ（読み取りのロックの中で、走査と同じ索引に対して呼ぶ）。既定では何もしない。</summary>
+        Public Overridable Sub Prepare(index As NameIndex, cancellationToken As CancellationToken)
+        End Sub
 
         ''' <summary>カーソルの項目が語を満たせば、その一致の質。満たさなければ <see cref="MatchQuality.None"/>。</summary>
         Public MustOverride Function Match(entry As EntryCursor) As MatchQuality
@@ -75,6 +103,135 @@ Namespace Search
     End Class
 
     ''' <summary>
+    ''' パスを含む語（02 §3.4、M1-66）: 検索用のフルパスへの部分一致。一致の質は部分一致（02 §3.7）。
+    '''
+    ''' 項目のフルパスは「親のパス + <c>\</c> + 名前」（親がドライブの直下 <c>C:\</c> なら <c>\</c> は足さない。<see cref="NameIndex.EndsWithSeparator"/>）。語には区切り文字が
+    ''' あるので、名前に区切り文字がなければ、語が現れるのは (1) 親のパスの中か、(2) 親との境目の <c>\</c> を語の最後の区切り文字としてまたぐところ
+    ''' （親のパスが語の最後の区切り文字より前〔頭〕で終わり、名前が語の最後の区切り文字より後ろ〔尾〕で始まる）だけ。そこで、
+    ''' - 先に、フォルダごとに「パスに語を含むか」「パスが頭で終わるか」を 1 回だけ求めておく（フォルダのパスのキャッシュを、番号の小さい順〔親が先〕に
+    '''   読み、含むかは親の結果と名前から求める。削除済みのフォルダは飛ばす）。
+    ''' - 各項目では、親の結果と、名前が尾で始まるかだけを調べる（親のパスを項目ごとに走査しない。技術検証 T2 の M0-13）。
+    ''' 全角の <c>／</c>・<c>＼</c> が正規化で <c>\</c> になるので、名前に区切り文字があることもある。そのときは、パスを組み立てて（フォルダはキャッシュの
+    ''' パス、ファイルは親のパス + 名前）そのまま探す。
+    ''' </summary>
+    Friend NotInheritable Class PathTermMatcher
+        Inherits TermMatcher
+
+        Private Const ContainsBit As Byte = 1
+        Private Const EndsWithHeadBit As Byte = 2
+
+        ''' <summary>子のパスとの間に \ を足さないフォルダ（ドライブの直下 <c>C:\</c>。<see cref="NameIndex.EndsWithSeparator"/>）。</summary>
+        Private Const OmitsSeparatorBit As Byte = 4
+
+        Private ReadOnly _matcher As SubstringMatcher
+        Private ReadOnly _length As Integer
+
+        ''' <summary>語の最後の区切り文字より前（頭）と後ろ（尾）。</summary>
+        Private ReadOnly _head As Char()
+        Private ReadOnly _tail As Char()
+
+        ''' <summary>フォルダの項目の番号ごとの、<see cref="ContainsBit"/>・<see cref="EndsWithHeadBit"/>（<see cref="Prepare"/> で作る。フォルダでない項目は 0）。</summary>
+        Private _folderBits As Byte()
+
+        ''' <param name="matcher">正規化した語（区切り文字 <c>\</c> を含む）。</param>
+        Public Sub New(matcher As SubstringMatcher)
+            _matcher = matcher
+            Dim pattern As String = matcher.Pattern
+            _length = pattern.Length
+            Dim lastSeparator As Integer = pattern.LastIndexOf("\"c)
+            If lastSeparator < 0 Then Throw New ArgumentException("区切り文字を含みません: " & pattern, NameOf(matcher))
+            _head = pattern.Substring(0, lastSeparator).ToCharArray()
+            _tail = pattern.Substring(lastSeparator + 1).ToCharArray()
+        End Sub
+
+        Public Overrides Sub Prepare(index As NameIndex, cancellationToken As CancellationToken)
+            Dim bits As Byte() = New Byte(index.Count - 1) {}
+            Dim chars As Char() = Nothing
+            Dim start As Integer
+            Dim length As Integer
+            For slot As Integer = 0 To index.FolderCount - 1
+                If (slot And 4095) = 0 Then cancellationToken.ThrowIfCancellationRequested()
+                Dim entry As Integer = index.GetFolderPath(slot, chars, start, length)
+                ' 削除済みのフォルダ（詰め直すまで残る）は飛ばす。配下も削除済みなので、走査では見ない
+                If index.IsDeleted(entry) Then Continue For
+                Dim parent As Integer = index.GetParent(entry)
+                Dim nameOffset As Integer = index.GetNormalizedOffset(entry)
+                Dim nameChars As Char() = index.NormalizedNames.GetChunk(nameOffset >> NamePool.ChunkShift)
+                Dim nameStart As Integer = nameOffset And (NamePool.ChunkSize - 1)
+                Dim nameLength As Integer = index.GetNormalizedLength(entry)
+                Dim contains As Boolean
+                If parent < 0 OrElse ContainsSeparator(nameChars, nameStart, nameLength) Then
+                    ' ルートと、名前に区切り文字がある（全角の ／ など）フォルダは、キャッシュのパスで探す
+                    contains = _matcher.IndexOf(chars, start, length) >= 0
+                Else
+                    ' 親（番号が小さいので求め済み）の結果と名前から
+                    Dim parentBits As Byte = bits(parent)
+                    contains = (parentBits And ContainsBit) <> 0 OrElse
+                        ((parentBits And EndsWithHeadBit) <> 0 AndAlso StartsWithTail(nameChars, nameStart, nameLength))
+                End If
+                Dim value As Byte = If(contains, ContainsBit, CByte(0))
+                Dim omitsSeparator As Boolean = index.EndsWithSeparator(entry)
+                If omitsSeparator Then value = value Or OmitsSeparatorBit
+                If EndsWithHead(chars, start, length, omitsSeparator) Then value = value Or EndsWithHeadBit
+                bits(entry) = value
+            Next
+            _folderBits = bits
+        End Sub
+
+        Public Overrides Function Match(entry As EntryCursor) As MatchQuality
+            If _folderBits Is Nothing Then Throw New InvalidOperationException("Prepare を呼んでから使います。")
+            If (entry.Flags And EntryFlags.Directory) <> 0 Then
+                Return If((_folderBits(entry.EntryIndex) And ContainsBit) <> 0, MatchQuality.Substring, MatchQuality.None)
+            End If
+            If entry.Parent < 0 Then Return MatchQuality.None
+            Dim parentBits As Byte = _folderBits(entry.Parent)
+            If (parentBits And ContainsBit) <> 0 Then Return MatchQuality.Substring
+            If (parentBits And EndsWithHeadBit) <> 0 AndAlso StartsWithTail(entry.NormalizedChars, entry.NormalizedStart, entry.NormalizedLength) Then
+                Return MatchQuality.Substring
+            End If
+            If Not ContainsSeparator(entry.NormalizedChars, entry.NormalizedStart, entry.NormalizedLength) Then Return MatchQuality.None
+            ' 名前に区切り文字がある（まれ）: 親のパスの末尾（語の長さ - 1 文字）+ \ + 名前の中を、そのまま探す
+            If entry.LoadParentPath() < 0 Then Return MatchQuality.None
+            Dim from As Integer = Math.Max(0, entry.ParentPathLength - _length + 1)
+            If _matcher.IndexOfJoined(entry.ParentPathChars, entry.ParentPathStart, entry.ParentPathLength, (parentBits And OmitsSeparatorBit) = 0,
+                                      entry.NormalizedChars, entry.NormalizedStart, entry.NormalizedLength, from) >= 0 Then
+                Return MatchQuality.Substring
+            End If
+            Return MatchQuality.None
+        End Function
+
+        ''' <summary>名前が尾で始まるか。</summary>
+        Private Function StartsWithTail(chars As Char(), start As Integer, length As Integer) As Boolean
+            If length < _tail.Length Then Return False
+            For i As Integer = 0 To _tail.Length - 1
+                If chars(start + i) <> _tail(i) Then Return False
+            Next
+            Return True
+        End Function
+
+        ''' <summary>
+        ''' フォルダのパスが頭で終わるか（子との間に \ を足さないフォルダ〔<c>c:\</c>〕は、末尾の \ が子との境目なので、それを除いた <c>c:</c> で見る）。
+        ''' </summary>
+        Private Function EndsWithHead(chars As Char(), start As Integer, length As Integer, omitsSeparator As Boolean) As Boolean
+            If omitsSeparator AndAlso length > 0 Then length -= 1
+            If length < _head.Length Then Return False
+            Dim offset As Integer = start + length - _head.Length
+            For i As Integer = 0 To _head.Length - 1
+                If chars(offset + i) <> _head(i) Then Return False
+            Next
+            Return True
+        End Function
+
+        Private Shared Function ContainsSeparator(chars As Char(), start As Integer, length As Integer) As Boolean
+            For i As Integer = start To start + length - 1
+                If chars(i) = "\"c Then Return True
+            Next
+            Return False
+        End Function
+
+    End Class
+
+    ''' <summary>
     ''' 走査中の項目（検索のスレッドごとに 1 つ。複数のスレッドで共有しない）。<see cref="NameIndex.GetEntryChunk"/> の塊と、その中の位置を持ち、
     ''' 名前プールの中の名前の場所を引いておく。
     ''' </summary>
@@ -83,6 +240,10 @@ Namespace Search
         Private ReadOnly _index As NameIndex
         Private _entries As EntryChunk
         Private _position As Integer
+
+        ''' <summary><see cref="LoadParentPath"/> で引いた親の番号（同じ親なら引き直さない。まだ引いていなければ -2）。</summary>
+        Private _loadedParent As Integer = -2
+        Private _parentSlot As Integer
 
         Public Sub New(index As NameIndex)
             If index Is Nothing Then Throw New ArgumentNullException(NameOf(index))
@@ -116,6 +277,19 @@ Namespace Search
             End Get
         End Property
 
+        ''' <summary>
+        ''' 親のフォルダのパス（検索用のフルパス）を <see cref="ParentPathChars"/>・<see cref="ParentPathStart"/>・<see cref="ParentPathLength"/> に引き、
+        ''' 親のフォルダの番号を返す（親がなければ -1）。直前に引いた親と同じなら引き直さない（同じフォルダの項目は続いて並ぶことが多い）。
+        ''' </summary>
+        Public Function LoadParentPath() As Integer
+            If Parent <> _loadedParent Then
+                _loadedParent = Parent
+                _parentSlot = If(Parent < 0, -1, _index.GetFolderSlot(Parent))
+                If _parentSlot >= 0 Then _index.GetFolderPath(_parentSlot, ParentPathChars, ParentPathStart, ParentPathLength)
+            End If
+            Return _parentSlot
+        End Function
+
         ''' <summary>親の番号（ルートは -1）。</summary>
         Public Parent As Integer
 
@@ -131,6 +305,11 @@ Namespace Search
         Public DisplayChars As Char()
         Public DisplayStart As Integer
         Public DisplayLength As Integer
+
+        ''' <summary>親のフォルダの検索用のフルパスがある塊と、その中の位置・長さ（<see cref="LoadParentPath"/> で引く）。</summary>
+        Public ParentPathChars As Char()
+        Public ParentPathStart As Integer
+        Public ParentPathLength As Integer
 
     End Class
 

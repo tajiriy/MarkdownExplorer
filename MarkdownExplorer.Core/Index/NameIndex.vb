@@ -442,6 +442,21 @@ Namespace Index
             Return _folders.SlotOf(index)
         End Function
 
+        ''' <summary>
+        ''' フォルダのパスのキャッシュの slot 番目を、文字列を作らずに読む（検索の走査用。04 §5、M1-66）。フォルダの番号を返し、検索用のフルパスがある
+        ''' 名前プールの塊と、その中の位置・長さを chars・start・length に入れる。キャッシュには、詰め直すまで削除済みのフォルダも残る。
+        ''' 読み取りのロックの中で使い、配列は書き換えないこと。
+        ''' </summary>
+        Public Function GetFolderPath(slot As Integer, ByRef chars As Char(), ByRef start As Integer, ByRef length As Integer) As Integer
+            If slot < 0 OrElse slot >= _folders.Count Then Throw New ArgumentOutOfRangeException(NameOf(slot))
+            If _folderPathsStale Then Throw New InvalidOperationException("フォルダのパスのキャッシュの作り直しが済んでいません（FlushFolderPaths を呼んでから読みます）。")
+            Dim offset As Integer = _folders.Offset(slot)
+            chars = _folders.Paths.GetChunk(offset >> NamePool.ChunkShift)
+            start = offset And (NamePool.ChunkSize - 1)
+            length = _folders.Length(slot)
+            Return _folders.Entry(slot)
+        End Function
+
         ''' <summary>フォルダの検索用のフルパス（正規化したもの。キャッシュから作る）。フォルダでなければ Nothing。</summary>
         Public Function GetFolderNormalizedPath(index As Integer) As String
             Dim slot As Integer = GetFolderSlot(index)
@@ -502,6 +517,19 @@ Namespace Index
             If _folderPathsStale Then RebuildFolderPaths()
         End Sub
 
+        ''' <summary>
+        ''' 項目の表示用の名前が「\」で終わるか（ドライブの直下 <c>C:\</c> のルート）。そうなら、子のパスとの間に「\」を足さない（<see cref="GetFullPath"/> と
+        ''' 同じ規則）。名前に「\」は入らないので、ルートだけが当たる。検索用の名前では決めない（全角の <c>／</c>・<c>＼</c> が正規化で「\」になり、
+        ''' <c>b／</c> というフォルダの子のパスから区切りが抜けるため。M1-66）。
+        ''' </summary>
+        Public Function EndsWithSeparator(index As Integer) As Boolean
+            Check(index)
+            Dim length As Integer = _nameLength(index)
+            If length = 0 Then Return False
+            Dim last As Integer = _nameOffset(index) + length - 1
+            Return _names.GetChunk(last >> NamePool.ChunkShift)(last And (NamePool.ChunkSize - 1)) = "\"c
+        End Function
+
         ''' <summary>フォルダ index の検索用のフルパスの長さを、親をたどって数える（キャッシュを使わない）。</summary>
         Private Function FolderPathLengthByWalking(index As Integer) As Integer
             Dim length As Integer = 0
@@ -509,12 +537,8 @@ Namespace Index
             Dim childLength As Integer = -1
             While current >= 0
                 Dim own As Integer = _normLength(current)
-                If childLength >= 0 Then
-                    ' 子との区切り（ドライブの直下 c:\ のように「\」で終わる名前の後には付けない）
-                    Dim offset As Integer = _normOffset(current)
-                    Dim endsWithSeparator As Boolean = own > 0 AndAlso _normalizedNames.GetChunk((offset + own - 1) >> NamePool.ChunkShift)((offset + own - 1) And (NamePool.ChunkSize - 1)) = "\"c
-                    If Not endsWithSeparator Then length += 1
-                End If
+                ' 子との区切り（ドライブの直下 C:\ のように「\」で終わる名前の後には付けない）
+                If childLength >= 0 AndAlso Not EndsWithSeparator(current) Then length += 1
                 length += own
                 childLength = own
                 current = _parent(current)
@@ -527,7 +551,7 @@ Namespace Index
             If parent < 0 Then Return normalizedLength
             Dim parentSlot As Integer = cache.SlotOf(parent)
             Dim parentLength As Integer = cache.Length(parentSlot)
-            Return parentLength + If(cache.EndsWithSeparator(parentSlot), 0, 1) + normalizedLength
+            Return parentLength + If(EndsWithSeparator(parent), 0, 1) + normalizedLength
         End Function
 
         ''' <summary>
@@ -548,7 +572,7 @@ Namespace Index
                 Dim parentLength As Integer = cache.Length(parentSlot)
                 Array.Copy(cache.Paths.GetChunk(parentOffset >> NamePool.ChunkShift), parentOffset And (NamePool.ChunkSize - 1), _pathBuffer, 0, parentLength)
                 length = parentLength
-                If Not cache.EndsWithSeparator(parentSlot) Then
+                If Not EndsWithSeparator(parent) Then
                     _pathBuffer(length) = "\"c
                     length += 1
                 End If
@@ -921,14 +945,6 @@ Namespace Index
                     End If
                 End While
                 Return -1
-            End Function
-
-            ''' <summary>フォルダのパスが「\」で終わるか（ドライブの直下 <c>c:\</c>）。</summary>
-            Public Function EndsWithSeparator(slot As Integer) As Boolean
-                Dim pathLength As Integer = Length(slot)
-                If pathLength = 0 Then Return True
-                Dim last As Integer = Offset(slot) + pathLength - 1
-                Return Paths.GetChunk(last >> NamePool.ChunkShift)(last And (NamePool.ChunkSize - 1)) = "\"c
             End Function
 
         End Class

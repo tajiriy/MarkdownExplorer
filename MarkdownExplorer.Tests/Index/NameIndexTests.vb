@@ -654,4 +654,23 @@ Public Class NameIndexTests
         Assert.AreEqual(0, New NameIndex(New TextNormalizer(True)).EntryChunkCount)
     End Sub
 
+    ''' <summary>
+    ''' 子のパスとの間に「\」を足さないのは、表示用の名前が「\」で終わるルート（C:\）だけ。名前が全角の ／ で終わるフォルダは、検索用の名前が「\」で
+    ''' 終わっても、子との間に「\」を足す（表示用のフルパスと同じ規則。M1-66 で見つけた食い違い）。作り直しても同じ。
+    ''' </summary>
+    <TestMethod>
+    Public Sub SeparatorIsOmittedOnlyAfterDriveRoots()
+        Dim index As New NameIndex(New TextNormalizer(True))
+        Dim drive As Integer = index.Add(-1, "C:\", EntryFlags.Directory, 0US, 0, 0)
+        Dim slashed As Integer = index.Add(drive, "b／", EntryFlags.Directory, 0US, 0, 0)
+        Dim child As Integer = index.Add(slashed, "c", EntryFlags.Directory, 0US, 0, 0)
+        Assert.IsTrue(index.EndsWithSeparator(drive))
+        Assert.IsFalse(index.EndsWithSeparator(slashed))
+        Assert.AreEqual("C:\b／\c", index.GetFullPath(child))
+        Assert.AreEqual("c:\b\", index.GetFolderNormalizedPath(slashed))
+        Assert.AreEqual("c:\b\\c", index.GetFolderNormalizedPath(child))
+        index.RebuildFolderPaths()
+        Assert.AreEqual("c:\b\\c", index.GetFolderNormalizedPath(child))
+    End Sub
+
 End Class

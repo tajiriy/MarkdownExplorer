@@ -89,6 +89,17 @@ Public Class SearchQueryTests
         Assert.AreEqual("a*b", terms(8).Argument, "re: は、* を含んでもワイルドカードにしない")
         Assert.AreEqual("見積", terms(0).Argument)
 
+        ' 全角の区切り文字（正規化で \ になる）も区切り文字（07 §1 #48）
+        Assert.AreEqual(TermKind.Path, SearchQuery.Parse("案件Ａ／").Terms.Single().Kind)
+        Assert.AreEqual(TermKind.Path, SearchQuery.Parse("a＼b").Terms.Single().Kind)
+        Assert.IsTrue(SearchQuery.Parse("docs／*.md").Terms.Single().AgainstPath)
+        Assert.AreEqual(TermKind.Name, SearchQuery.Parse("a∕b").Terms.Single().Kind, "正規化で \ にならない文字（U+2215）は区切り文字にしない")
+        ' 区切り文字とみなす文字は、どちらの正規化の設定でも \ になる（判定と正規化がずれないこと）
+        For Each separator As Char In QueryTerm.SeparatorChars
+            Assert.AreEqual("\", New TextNormalizer(True).Normalize(separator.ToString()), AscW(separator).ToString("X4"))
+            Assert.AreEqual("\", New TextNormalizer(False).Normalize(separator.ToString()), AscW(separator).ToString("X4"))
+        Next
+
         ' 除外・引用の語も同じ判定
         Dim excluded As QueryTerm = SearchQuery.Parse("!ext:tmp").Terms.Single()
         Assert.IsTrue(excluded.Negated)

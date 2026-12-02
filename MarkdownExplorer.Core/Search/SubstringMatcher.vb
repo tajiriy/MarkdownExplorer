@@ -1,4 +1,5 @@
 ﻿Imports System.Globalization
+Imports MarkdownExplorer.Core.Index
 
 Namespace Search
 
@@ -47,6 +48,37 @@ Namespace Search
                     k += 1
                 End While
                 If k = m Then Return s - start
+            Next
+            Return -1
+        End Function
+
+        ''' <summary>
+        ''' a（aStart から aLength 文字）+ <c>\</c> + b（bStart から bLength 文字）をつないだものの中で、from 文字目以降に語が最初に現れる位置
+        ''' （つないだものの先頭からの数。なければ -1）。insertSeparator が False なら（親がドライブの直下 <c>C:\</c>。<see cref="NameIndex.EndsWithSeparator"/>）
+        ''' <c>\</c> を足さない。つないだ文字列は作らない（親のフォルダのパス + 名前で、項目のフルパスを表すため。M1-66）。
+        ''' </summary>
+        Public Function IndexOfJoined(a As Char(), aStart As Integer, aLength As Integer, insertSeparator As Boolean,
+                                      b As Char(), bStart As Integer, bLength As Integer, Optional from As Integer = 0) As Integer
+            Dim separator As Integer = If(insertSeparator, 1, 0)
+            Dim total As Integer = aLength + separator + bLength
+            Dim m As Integer = _pattern.Length
+            If m = 0 Then Return If(from <= total, from, -1)
+            For s As Integer = from To total - m
+                Dim k As Integer = 0
+                While k < m
+                    Dim p As Integer = s + k
+                    Dim c As Char
+                    If p < aLength Then
+                        c = a(aStart + p)
+                    ElseIf p < aLength + separator Then
+                        c = "\"c
+                    Else
+                        c = b(bStart + p - aLength - separator)
+                    End If
+                    If c <> _pattern(k) Then Exit While
+                    k += 1
+                End While
+                If k = m Then Return s
             Next
             Return -1
         End Function

@@ -45,6 +45,7 @@ Namespace Search
             Dim hits As New List(Of SearchHit)()
             If query.IsEmpty Then Return hits
             Dim matcher As New QueryMatcher(query, index.Normalizer)
+            matcher.Prepare(index, cancellationToken)
             Dim cursor As New EntryCursor(index)
             For chunk As Integer = 0 To index.EntryChunkCount - 1
                 cancellationToken.ThrowIfCancellationRequested()
