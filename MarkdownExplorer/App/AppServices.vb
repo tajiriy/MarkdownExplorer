@@ -111,6 +111,14 @@ Friend NotInheritable Class AppServices
                 Case AppDatabaseOpenStatus.Recovered
                     Log.Write(LogLevel.Warning, "app.db が壊れていたので退避し、空で作り直した: " & result.BrokenCopyPath, result.Error)
             End Select
+            ' 使わなくなった「よく使う」の行を消す（04 §11、M1-74。半減期の設定は 02 §10 の設定の画面で足す。今は既定の 14 日）。
+            ' 消せなくても、クイックアクセスは使える（記録して続ける）
+            Try
+                Dim pruned As Integer = New UsageStore(database).Prune()
+                If pruned > 0 Then Log.Write(LogLevel.Info, "使わなくなった「よく使う」の行を消した: " & pruned.ToString(Globalization.CultureInfo.InvariantCulture) & " 件")
+            Catch ex As Data.Common.DbException
+                Log.Write(LogLevel.Warning, "使わなくなった「よく使う」の行を消せなかった", ex)
+            End Try
             Return New QuickAccessStartup(database, result)
         Catch ex As Exception When TypeOf ex Is NotSupportedException OrElse TypeOf ex Is Data.Common.DbException OrElse TypeOf ex Is AppDatabaseRecoveryException OrElse
                                    TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException

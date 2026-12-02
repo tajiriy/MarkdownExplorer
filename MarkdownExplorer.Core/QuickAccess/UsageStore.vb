@@ -1,0 +1,228 @@
+﻿Imports Microsoft.Data.Sqlite
+
+Namespace QuickAccess
+
+    ''' <summary>「よく使う」に出す項目の種類（02 §4.3 の表示の切り替え）。</summary>
+    Public Enum UsageKind
+        All
+        Folders
+        Files
+    End Enum
+
+    ''' <summary>よく使う（usage）の 1 行。<see cref="Score"/> は読んだときの「現在のスコア」（減衰させた後）。</summary>
+    Public NotInheritable Class UsageEntry
+
+        Friend Sub New(path As String, isFolder As Boolean, score As Double, useCount As Integer, lastUsedAt As DateTime, hidden As Boolean)
+            Me.Path = path
+            PathKey = AppDatabase.PathKey(path)
+            Me.IsFolder = isFolder
+            Me.Score = score
+            Me.UseCount = useCount
+            Me.LastUsedAt = lastUsedAt
+            Me.Hidden = hidden
+        End Sub
+
+        ''' <summary>パス（最後に使ったときの表記）。</summary>
+        Public ReadOnly Property Path As String
+        ''' <summary>パスの照合用のキー（<see cref="AppDatabase.PathKey"/>。検索の並びで、パスからスコアを引く辞書のキーに使う）。</summary>
+        Public ReadOnly Property PathKey As String
+        Public ReadOnly Property IsFolder As Boolean
+        ''' <summary>現在のスコア（読んだ時刻まで減衰させたもの）。</summary>
+        Public ReadOnly Property Score As Double
+        Public ReadOnly Property UseCount As Integer
+        ''' <summary>最後に使った日時（UTC）。</summary>
+        Public ReadOnly Property LastUsedAt As DateTime
+        ''' <summary>「よく使うから外す」とした（02 §4.3）。</summary>
+        Public ReadOnly Property Hidden As Boolean
+
+        Public Overrides Function ToString() As String
+            Return Path & " " & Score.ToString("0.###", Globalization.CultureInfo.InvariantCulture)
+        End Function
+
+    End Class
+
+    ''' <summary>
+    ''' よく使う（frecency。02 §4.3、04 §11、M1-74）。利用のたびにスコアを +1 し、時間とともに指数的に減衰させる。
+    '''
+    ''' - 現在のスコア = score × 0.5 ^ ((現在時刻 − last_used_at) ÷ 半減期)。利用したとき: score ← 現在のスコア + 1、last_used_at ← 現在時刻。
+    ''' - 現在のスコアが 0.05 未満になった行は <see cref="Prune"/> で消す（1 回だけ使った項目は、半減期 14 日なら約 2 か月で消える）。ただし
+    '''   「よく使うから外す」とした行（hidden）は消さない（印が消えて、1 回使っただけでまた表示されるのを防ぐ）。
+    ''' - パスは、大文字小文字だけが違うものを同じ行にする（<see cref="AppDatabase.PathKey"/>）。パスの形は呼び出し側でそろえる。
+    ''' - ファイルの I/O なので、UI スレッドから呼ばない。
+    ''' </summary>
+    Public NotInheritable Class UsageStore
+
+        ''' <summary>半減期の既定値（02 §4.3）。</summary>
+        Public Shared ReadOnly DefaultHalfLife As TimeSpan = TimeSpan.FromDays(14)
+
+        ''' <summary>これより現在のスコアが小さい行を消す（04 §11）。</summary>
+        Public Const PruneThreshold As Double = 0.05
+
+        Private ReadOnly _database As AppDatabase
+        Private ReadOnly _halfLife As TimeSpan
+        Private ReadOnly _clock As Func(Of DateTime)
+
+        ''' <param name="halfLife">半減期（設定。既定は 14 日）。</param>
+        ''' <param name="clock">今の日時（テストで差し替える。既定は <see cref="DateTime.UtcNow"/>）。</param>
+        Public Sub New(database As AppDatabase, Optional halfLife As TimeSpan? = Nothing, Optional clock As Func(Of DateTime) = Nothing)
+            If database Is Nothing Then Throw New ArgumentNullException(NameOf(database))
+            Dim life As TimeSpan = If(halfLife, DefaultHalfLife)
+            If life <= TimeSpan.Zero Then Throw New ArgumentOutOfRangeException(NameOf(halfLife), "半減期は正の長さにします。")
+            _database = database
+            _halfLife = life
+            _clock = If(clock, Function() DateTime.UtcNow)
+        End Sub
+
+        ''' <summary>score を、lastUsedAt から now まで（どちらも Unix 時間のミリ秒）減衰させる。時刻が戻っていたら（now が前）減衰させない。</summary>
+        Public Shared Function Decay(score As Double, lastUsedAt As Long, now As Long, halfLife As TimeSpan) As Double
+            Dim elapsed As Long = Math.Max(0L, now - lastUsedAt)
+            Return score * Math.Pow(0.5, elapsed / halfLife.TotalMilliseconds)
+        End Function
+
+        ''' <summary>UTC の日時を Unix 時間のミリ秒に（種類が Local なら UTC に直す。Unspecified は UTC とみなす）。</summary>
+        Friend Shared Function ToUnixMilliseconds(value As DateTime) As Long
+            Dim utc As DateTime = If(value.Kind = DateTimeKind.Local, value.ToUniversalTime(), DateTime.SpecifyKind(value, DateTimeKind.Utc))
+            Return New DateTimeOffset(utc).ToUnixTimeMilliseconds()
+        End Function
+
+        Private Function Now() As Long
+            Return ToUnixMilliseconds(_clock())
+        End Function
+
+        Private Function CurrentScore(score As Double, lastUsedAt As Long, nowMilliseconds As Long) As Double
+            Return Decay(score, lastUsedAt, nowMilliseconds, _halfLife)
+        End Function
+
+        ''' <summary>
+        ''' 利用を記録する（02 §4.3 の「利用として数える操作」のとき、呼び出し側が呼ぶ）。スコアを減衰させてから +1 し、使った日時と回数を更新する。
+        ''' 表示用のパスは今回の表記にする。「よく使うから外す」の印はそのまま（スコアは検索の並びにも使うので、外していても数える）。
+        ''' </summary>
+        Public Sub RecordUse(path As String, isFolder As Boolean)
+            If String.IsNullOrEmpty(path) Then Throw New ArgumentException("パスが空です。", NameOf(path))
+            Dim key As String = AppDatabase.PathKey(path)
+            Dim nowMilliseconds As Long = Now()
+            ' BeginTransaction の既定は BEGIN IMMEDIATE（書き込みのロックを先に取る）なので、読んでから書く間にほかの接続が書くことはない
+            ' （ほかの接続が書いている間は、接続の既定の待ち時間まで待つ）
+            Using connection As SqliteConnection = _database.OpenConnection(), transaction As SqliteTransaction = connection.BeginTransaction(deferred:=False)
+                Dim score As Double = 0
+                Dim useCount As Integer = 0
+                Dim lastUsedAt As Long = nowMilliseconds
+                Using command As SqliteCommand = connection.CreateCommand()
+                    command.Transaction = transaction
+                    command.CommandText = "SELECT score, last_used_at, use_count FROM usage WHERE path_key = $key;"
+                    command.Parameters.AddWithValue("$key", key)
+                    Using reader As SqliteDataReader = command.ExecuteReader()
+                        If reader.Read() Then
+                            score = CurrentScore(reader.GetDouble(0), reader.GetInt64(1), nowMilliseconds)
+                            useCount = reader.GetInt32(2)
+                            ' 時刻が戻っていたら、最後に使った日時は戻さない（時計が直った後に、余分に減衰させないため）
+                            lastUsedAt = Math.Max(reader.GetInt64(1), nowMilliseconds)
+                        End If
+                    End Using
+                End Using
+                Using command As SqliteCommand = connection.CreateCommand()
+                    command.Transaction = transaction
+                    command.CommandText =
+                        "INSERT INTO usage (path_key, path, is_folder, score, use_count, last_used_at) VALUES ($key, $path, $folder, $score, $count, $now) " &
+                        "ON CONFLICT(path_key) DO UPDATE SET path = excluded.path, is_folder = excluded.is_folder, score = excluded.score, " &
+                        "use_count = excluded.use_count, last_used_at = excluded.last_used_at;"
+                    command.Parameters.AddWithValue("$key", key)
+                    command.Parameters.AddWithValue("$path", path)
+                    command.Parameters.AddWithValue("$folder", If(isFolder, 1, 0))
+                    command.Parameters.AddWithValue("$score", score + 1)
+                    command.Parameters.AddWithValue("$count", useCount + 1)
+                    command.Parameters.AddWithValue("$now", lastUsedAt)
+                    command.ExecuteNonQuery()
+                End Using
+                transaction.Commit()
+            End Using
+        End Sub
+
+        ''' <summary>
+        ''' すべての行（「よく使うから外す」とした行も）を、現在のスコアの高い順に返す（同点は最後に使ったのが新しい順、次にパスの順）。
+        ''' 減衰の係数は行ごとに違う（最後に使った日時による）ので、全行を読んで並べる。行は 0.05 未満で消えるので、使い方にもよるが数百から数千行の見込み。
+        ''' </summary>
+        Public Function GetAll() As List(Of UsageEntry)
+            Dim nowMilliseconds As Long = Now()
+            Dim entries As New List(Of UsageEntry)()
+            Using connection As SqliteConnection = _database.OpenConnection(), command As SqliteCommand = connection.CreateCommand()
+                command.CommandText = "SELECT path, is_folder, score, use_count, last_used_at, hidden FROM usage;"
+                Using reader As SqliteDataReader = command.ExecuteReader()
+                    While reader.Read()
+                        Dim lastUsedAt As Long = reader.GetInt64(4)
+                        entries.Add(New UsageEntry(reader.GetString(0), reader.GetInt64(1) <> 0, CurrentScore(reader.GetDouble(2), lastUsedAt, nowMilliseconds),
+                                                   reader.GetInt32(3), DateTimeOffset.FromUnixTimeMilliseconds(lastUsedAt).UtcDateTime, reader.GetInt64(5) <> 0))
+                    End While
+                End Using
+            End Using
+            entries.Sort(Function(x, y)
+                             Dim result As Integer = y.Score.CompareTo(x.Score)
+                             If result <> 0 Then Return result
+                             result = y.LastUsedAt.CompareTo(x.LastUsedAt)
+                             If result <> 0 Then Return result
+                             Return String.CompareOrdinal(x.PathKey, y.PathKey)
+                         End Function)
+            Return entries
+        End Function
+
+        ''' <summary>
+        ''' 「よく使う」に出す上位 count 件（02 §4.3。「よく使うから外す」とした行を除き、kind で絞る）。ピン留め済みのものを除くのは呼び出し側。
+        ''' </summary>
+        Public Function GetTop(count As Integer, Optional kind As UsageKind = UsageKind.All) As List(Of UsageEntry)
+            If count < 0 Then Throw New ArgumentOutOfRangeException(NameOf(count))
+            Return GetAll().Where(Function(entry) Not entry.Hidden AndAlso
+                                      (kind = UsageKind.All OrElse (kind = UsageKind.Folders) = entry.IsFolder)).Take(count).ToList()
+        End Function
+
+        ''' <summary>「よく使うから外す」の印を付ける・外す（02 §4.3）。行がなければ False（何もしない）。</summary>
+        Public Function SetHidden(path As String, hidden As Boolean) As Boolean
+            If String.IsNullOrEmpty(path) Then Throw New ArgumentException("パスが空です。", NameOf(path))
+            Using connection As SqliteConnection = _database.OpenConnection(), command As SqliteCommand = connection.CreateCommand()
+                command.CommandText = "UPDATE usage SET hidden = $hidden WHERE path_key = $key;"
+                command.Parameters.AddWithValue("$hidden", If(hidden, 1, 0))
+                command.Parameters.AddWithValue("$key", AppDatabase.PathKey(path))
+                Return command.ExecuteNonQuery() > 0
+            End Using
+        End Function
+
+        ''' <summary>
+        ''' 現在のスコアが <see cref="PruneThreshold"/> 未満の行を消し、消した数を返す（「よく使うから外す」とした行は残す）。起動時などに呼ぶ。
+        ''' </summary>
+        Public Function Prune() As Integer
+            Dim nowMilliseconds As Long = Now()
+            Dim stale As New List(Of String)()
+            Using connection As SqliteConnection = _database.OpenConnection(), transaction As SqliteTransaction = connection.BeginTransaction(deferred:=False)
+                Using command As SqliteCommand = connection.CreateCommand()
+                    command.Transaction = transaction
+                    command.CommandText = "SELECT path_key, score, last_used_at FROM usage WHERE hidden = 0;"
+                    Using reader As SqliteDataReader = command.ExecuteReader()
+                        While reader.Read()
+                            If CurrentScore(reader.GetDouble(1), reader.GetInt64(2), nowMilliseconds) < PruneThreshold Then stale.Add(reader.GetString(0))
+                        End While
+                    End Using
+                End Using
+                Using command As SqliteCommand = connection.CreateCommand()
+                    command.Transaction = transaction
+                    command.CommandText = "DELETE FROM usage WHERE path_key = $key;"
+                    Dim parameter As SqliteParameter = command.Parameters.Add("$key", SqliteType.Text)
+                    For Each key As String In stale
+                        parameter.Value = key
+                        command.ExecuteNonQuery()
+                    Next
+                End Using
+                transaction.Commit()
+            End Using
+            Return stale.Count
+        End Function
+
+        ''' <summary>すべての行を消す（履歴の全消去。02 §4.5。「よく使うから外す」の印も消える）。</summary>
+        Public Sub Clear()
+            Using connection As SqliteConnection = _database.OpenConnection(), command As SqliteCommand = connection.CreateCommand()
+                command.CommandText = "DELETE FROM usage;"
+                command.ExecuteNonQuery()
+            End Using
+        End Sub
+
+    End Class
+
+End Namespace
