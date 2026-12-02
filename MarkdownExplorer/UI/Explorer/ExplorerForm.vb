@@ -28,6 +28,10 @@ Public Class ExplorerForm
     ''' <summary>区切りのドロップダウンに並べるフォルダの数の上限（07 §1 #14）。</summary>
     Private Const MaxBreadcrumbMenuItems As Integer = 500
 
+    ' 表示中のフォルダの変更の監視（M1-22）。_watchedPath は監視しているフォルダ（張れなかったら Nothing）
+    Private _folderWatcher As IO.FileSystemWatcher
+    Private _watchedPath As String
+
     ' アイコン（M1-12）: 拡張子ごとのキャッシュと、ファイルごとに取ったもの
     Private ReadOnly _keyIcons As New Dictionary(Of String, ShellIconInfo)(StringComparer.Ordinal)
     Private ReadOnly _fileIcons As New Dictionary(Of String, Integer)(StringComparer.OrdinalIgnoreCase)
@@ -137,16 +141,18 @@ Public Class ExplorerForm
     ''' 開けない（アクセス拒否・ない・切断）ときは、記録してステータスバーに出し、表示も履歴も前のままにする。
     ''' historyIndex は、戻る／進むで履歴の中へ移るときの位置（-1 なら新しい場所として履歴に足す）。
     ''' selectName は、表示した後で選ぶ項目の名前（上へ・戻るで、元いたフォルダを選ぶため）。
+    ''' refresh は、変更の監視による読み直し（M1-22）。利用者の移動ではないので移動の版を上げず、「読み込み中」も出さず、
+    ''' 選択（複数でも）・フォーカス・一番上の行を保つ。
     ''' </summary>
-    Private Async Sub LoadFolder(path As String, historyIndex As Integer, selectName As String)
-        _navigationVersion += 1
+    Private Async Sub LoadFolder(path As String, historyIndex As Integer, selectName As String, Optional refresh As Boolean = False)
+        If Not refresh Then _navigationVersion += 1
         _pendingHistoryIndex = historyIndex
         If _loadCancellation IsNot Nothing Then _loadCancellation.Cancel()
         Dim source As New CancellationTokenSource()
         _loadCancellation = source
         Dim watch As Stopwatch = Stopwatch.StartNew()
         Dim showHidden As Boolean = AppServices.Settings.Explorer.ShowHidden
-        ItemCountLabel.Text = "読み込み中…"
+        If Not refresh Then ItemCountLabel.Text = "読み込み中…"
         Try
             Dim contents As FolderContents = Await Task.Run(Function() FolderContents.Load(_enumerator, path, showHidden, source.Token))
             If source.IsCancellationRequested Then Return
@@ -159,11 +165,17 @@ Public Class ExplorerForm
             End If
             Dim leavingName As String = FocusedEntryName()
             Dim samePath As Boolean = String.Equals(path, _contents.Path, StringComparison.OrdinalIgnoreCase)
+            Dim view As ListViewState = If(refresh AndAlso samePath, CaptureListViewState(), Nothing)
             ShowContents(contents)
             UpdateHistory(path, historyIndex, leavingName)
-            ' 同じフォルダを開き直したときは、フォーカスのあった項目を選び直す
-            SelectEntry(If(selectName, If(samePath, leavingName, Nothing)))
+            If view IsNot Nothing Then
+                RestoreListViewState(view)
+            Else
+                ' 同じフォルダを開き直したときは、フォーカスのあった項目を選び直す
+                SelectEntry(If(selectName, If(samePath, leavingName, Nothing)))
+            End If
             UpdateNavigationButtons()
+            If Not String.Equals(path, _watchedPath, StringComparison.OrdinalIgnoreCase) Then StartWatching(path)
             ' 並べ替えている間に列見出しがクリックされていたら、その順に並べ直す
             If column <> _sortColumn OrElse descending <> _sortDescending Then ResortCurrent()
             ' 01 §7.1 の「フォルダ表示」の測り方（移動の操作 → 一覧に全項目が並ぶ）に合わせて、描き終えるまでを測る
@@ -176,6 +188,8 @@ Public Class ExplorerForm
             If source.IsCancellationRequested Then Return
             AppServices.Log.Write(LogLevel.Warning, "フォルダを開けなかった: " & path, ex)
             ShowError(path, ex)
+            ' 表示中のフォルダが消えた（読み直しで見つからない）ときは、標準エクスプローラと同じく、残っている上のフォルダへ移る
+            If refresh AndAlso TypeOf ex Is IO.DirectoryNotFoundException Then NavigateToExistingAncestor(path)
         Catch ex As Exception
             ' 想定外。記録して知らせ、「読み込み中」のままにしない（利用者の操作なので、アプリは止めない）
             If source.IsCancellationRequested Then Return
@@ -329,6 +343,175 @@ Public Class ExplorerForm
         Friend ReadOnly Property FocusedName As String
 
     End Class
+
+    ''' <summary>
+    ''' 表示中のフォルダの変更を監視する（02 §5.2、M1-22）。直下の項目の作成・削除・名前の変更・大きさ・更新日時・属性の変化で読み直す。
+    ''' 監視を張るときはフォルダを開くので、UI スレッドの外で張る（切断した NAS で画面を止めない）。張れなかったら記録して、監視なしで続ける。
+    ''' 一覧を読んでから監視を張るまでの間の変更は、次の変更まで反映されない（毎回読み直すと、移動のたびに列挙が 2 回になるため）。
+    ''' </summary>
+    Private Async Sub StartWatching(path As String)
+        StopWatching()
+        _watchedPath = path
+        Dim watcher As IO.FileSystemWatcher = Nothing
+        Try
+            watcher = Await Task.Run(Function() CreateWatcher(path))
+        Catch ex As Exception
+            ' 想定内（長すぎるパス・切断・アクセス拒否・監視に対応しないファイルシステム）は Warning、それ以外は Error で記録する。
+            ' どちらでも一覧は表示できているので、監視なしで続ける（監視は付随の機能なので、アプリは止めない）
+            Dim expected As Boolean = TypeOf ex Is ArgumentException OrElse TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException OrElse TypeOf ex Is PlatformNotSupportedException
+            AppServices.Log.Write(If(expected, LogLevel.Warning, LogLevel.Error), "フォルダの変更を監視できない: " & path, ex)
+            If Not IsDisposed AndAlso String.Equals(path, _watchedPath, StringComparison.OrdinalIgnoreCase) Then
+                _watchedPath = Nothing
+                WatchStatusLabel.Text = "変更を監視していません"
+            End If
+            Return
+        End Try
+        ' 張っている間に別のフォルダへ移った・ウィンドウを閉じたら捨てる
+        If IsDisposed OrElse Not String.Equals(path, _watchedPath, StringComparison.OrdinalIgnoreCase) OrElse _folderWatcher IsNot Nothing Then
+            watcher.Dispose()
+            Return
+        End If
+        _folderWatcher = watcher
+        WatchStatusLabel.Text = ""
+    End Sub
+
+    ''' <summary>監視を作って有効にする（フォルダを開く。UI スレッドから呼ばない）。イベントはスレッドプールで起きる。</summary>
+    Private Function CreateWatcher(path As String) As IO.FileSystemWatcher
+        Dim watcher As New IO.FileSystemWatcher(path) With {
+            .IncludeSubdirectories = False,
+            .NotifyFilter = IO.NotifyFilters.FileName Or IO.NotifyFilters.DirectoryName Or IO.NotifyFilters.Size Or IO.NotifyFilters.LastWrite Or IO.NotifyFilters.Attributes,
+            .InternalBufferSize = 64 * 1024}
+        Try
+            AddHandler watcher.Created, AddressOf FolderWatcher_Changed
+            AddHandler watcher.Deleted, AddressOf FolderWatcher_Changed
+            AddHandler watcher.Changed, AddressOf FolderWatcher_Changed
+            AddHandler watcher.Renamed, AddressOf FolderWatcher_Changed
+            AddHandler watcher.Error, AddressOf FolderWatcher_Error
+            watcher.EnableRaisingEvents = True
+            Return watcher
+        Catch
+            watcher.Dispose()
+            Throw
+        End Try
+    End Function
+
+    ''' <summary>監視をやめる。予約した読み直し（タイマー）は止めない（張り直すときにも呼ぶため。Tick は表示中のフォルダを読み直す）。</summary>
+    Private Sub StopWatching()
+        If _folderWatcher IsNot Nothing Then
+            _folderWatcher.Dispose()
+            _folderWatcher = Nothing
+        End If
+        _watchedPath = Nothing
+    End Sub
+
+    ''' <summary>変更を受けた（スレッドプール）。UI スレッドで読み直しを予約する。</summary>
+    Private Sub FolderWatcher_Changed(sender As Object, e As IO.FileSystemEventArgs)
+        PostToUi(Sub() ScheduleRefresh(sender))
+    End Sub
+
+    ''' <summary>
+    ''' 監視が続けられなくなった（変更が多すぎて取りこぼした・切断）。読み直して、監視を張り直す。
+    ''' </summary>
+    Private Sub FolderWatcher_Error(sender As Object, e As IO.ErrorEventArgs)
+        AppServices.Log.Write(LogLevel.Warning, "フォルダの変更の監視でエラー: " & _watchedPath, e.GetException())
+        PostToUi(
+            Sub()
+                If sender IsNot _folderWatcher Then Return
+                Dim path As String = _watchedPath
+                StopWatching()
+                If path IsNot Nothing Then StartWatching(path)
+                ScheduleRefresh(Nothing)
+            End Sub)
+    End Sub
+
+    ''' <summary>
+    ''' path の上のフォルダのうち、今もある一番近いものへ移る（表示中のフォルダが消えたとき。M1-22）。あるかどうかは UI スレッドの外で見る。
+    ''' 見ている間に利用者が別のフォルダへ移ったら何もしない。どこも見つからなければ、今の表示とエラーの表示のままにする。
+    ''' </summary>
+    Private Async Sub NavigateToExistingAncestor(path As String)
+        Dim version As Integer = _navigationVersion
+        Dim ancestor As String
+        Try
+            ancestor = Await Task.Run(Function() FindExistingAncestor(path))
+        Catch ex As Exception
+            AppServices.Log.Write(LogLevel.Error, "上のフォルダを探す途中で想定外のエラー: " & path, ex)
+            Return
+        End Try
+        If ancestor Is Nothing OrElse IsDisposed OrElse version <> _navigationVersion Then Return
+        AppServices.Log.Write(LogLevel.Info, "表示中のフォルダが見つからないので、上のフォルダへ移る: " & path & " → " & ancestor)
+        NavigateTo(ancestor)
+    End Sub
+
+    ''' <summary>上のフォルダを順に見て、あるものを返す（なければ Nothing）。UI スレッドから呼ばない。</summary>
+    Private Shared Function FindExistingAncestor(path As String) As String
+        Dim current As String = FolderPath.GetParent(path)
+        While current IsNot Nothing
+            If IO.Directory.Exists(LongPath.ToExtended(current)) Then Return current
+            current = FolderPath.GetParent(current)
+        End While
+        Return Nothing
+    End Function
+
+    ''' <summary>ほかのスレッドから UI スレッドへ処理を渡す。ウィンドウが閉じていく途中なら捨てる。</summary>
+    Private Sub PostToUi(action As Action)
+        Try
+            If IsHandleCreated AndAlso Not IsDisposed Then BeginInvoke(action)
+        Catch ex As Exception When TypeOf ex Is InvalidOperationException OrElse TypeOf ex Is ObjectDisposedException
+            ' 閉じる途中でハンドルがなくなった。読み直す必要もない
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' 読み直しを予約する。続けて変更が来ても、最初の変更から <see cref="WatchRefreshTimer"/> の間隔の後に 1 回だけ読み直す
+    ''' （ログを書き続けるファイルなどがあっても、読み直しは間隔に 1 回に収まる）。古い監視からの知らせは捨てる。
+    ''' </summary>
+    Private Sub ScheduleRefresh(sender As Object)
+        If sender IsNot Nothing AndAlso sender IsNot _folderWatcher Then Return
+        If Not WatchRefreshTimer.Enabled Then WatchRefreshTimer.Start()
+    End Sub
+
+    Private Sub WatchRefreshTimer_Tick(sender As Object, e As EventArgs) Handles WatchRefreshTimer.Tick
+        WatchRefreshTimer.Stop()
+        ' 利用者の移動で読み込み中なら読み直さない（移動を取り消さないため。移動した先は新しく読まれる）
+        If _loadCancellation IsNot Nothing OrElse String.IsNullOrEmpty(CurrentFolder) Then Return
+        LoadFolder(CurrentFolder, -1, Nothing, refresh:=True)
+    End Sub
+
+    ''' <summary>読み直しの前の一覧の状態（選ばれていた項目の名前、フォーカスのある項目、一番上に見えていた項目）。</summary>
+    Private NotInheritable Class ListViewState
+        Friend ReadOnly Property SelectedNames As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+        Friend Property FocusedName As String
+        Friend Property TopName As String
+    End Class
+
+    Private Function CaptureListViewState() As ListViewState
+        Dim state As New ListViewState() With {.FocusedName = FocusedEntryName()}
+        For Each index As Integer In ItemList.SelectedIndices
+            If index < _contents.Entries.Count Then state.SelectedNames.Add(_contents.Entries(index).Name)
+        Next
+        Dim top As ListViewItem = If(_contents.Entries.Count > 0, ItemList.TopItem, Nothing)
+        If top IsNot Nothing AndAlso top.Index < _contents.Entries.Count Then state.TopName = _contents.Entries(top.Index).Name
+        Return state
+    End Function
+
+    ''' <summary>読み直した一覧に、前の状態を戻す（消えた項目は飛ばす）。</summary>
+    Private Sub RestoreListViewState(state As ListViewState)
+        Dim topIndex As Integer = -1
+        Dim focusedIndex As Integer = -1
+        ItemList.BeginUpdate()
+        Try
+            For index As Integer = 0 To _contents.Entries.Count - 1
+                Dim name As String = _contents.Entries(index).Name
+                If state.SelectedNames.Contains(name) Then ItemList.SelectedIndices.Add(index)
+                If String.Equals(name, state.FocusedName, StringComparison.OrdinalIgnoreCase) Then focusedIndex = index
+                If String.Equals(name, state.TopName, StringComparison.OrdinalIgnoreCase) Then topIndex = index
+            Next
+            If focusedIndex >= 0 Then ItemList.Items(focusedIndex).Focused = True
+        Finally
+            ItemList.EndUpdate()
+        End Try
+        If topIndex >= 0 Then ItemList.TopItem = ItemList.Items(topIndex)
+    End Sub
 
     ''' <summary>開けなかったことをステータスバーに出す。一覧と表示中のフォルダ（CurrentFolder）は前のままにする。</summary>
     Private Sub ShowError(path As String, ex As Exception)
@@ -855,6 +1038,8 @@ Public Class ExplorerForm
 
     Private Sub ExplorerForm_FormClosed(sender As Object, e As FormClosedEventArgs) Handles MyBase.FormClosed
         If _loadCancellation IsNot Nothing Then _loadCancellation.Cancel()
+        WatchRefreshTimer.Stop()
+        StopWatching()
         If _breadcrumbMenuCancellation IsNot Nothing Then _breadcrumbMenuCancellation.Cancel()
         If _fileIconLoader IsNot Nothing Then _fileIconLoader.Dispose()
     End Sub

@@ -61,6 +61,7 @@ Partial Class ExplorerForm
         Me.IndexStatusLabel = New System.Windows.Forms.ToolStripStatusLabel()
         Me.WatchStatusLabel = New System.Windows.Forms.ToolStripStatusLabel()
         Me.ScanStatusLabel = New System.Windows.Forms.ToolStripStatusLabel()
+        Me.WatchRefreshTimer = New System.Windows.Forms.Timer(Me.components)
         Me.ToolbarPanel.SuspendLayout()
         Me.AddressBarPanel.SuspendLayout()
         Me.BreadcrumbToolStrip.SuspendLayout()
@@ -429,6 +430,10 @@ Partial Class ExplorerForm
         Me.ScanStatusLabel.Name = "ScanStatusLabel"
         Me.ScanStatusLabel.Size = New System.Drawing.Size(0, 19)
         '
+        'WatchRefreshTimer
+        '
+        Me.WatchRefreshTimer.Interval = 500
+        '
         'ExplorerForm
         '
         Me.AutoScaleDimensions = New System.Drawing.SizeF(96.0!, 96.0!)
@@ -513,4 +518,5 @@ Partial Class ExplorerForm
     Friend WithEvents IndexStatusLabel As System.Windows.Forms.ToolStripStatusLabel
     Friend WithEvents WatchStatusLabel As System.Windows.Forms.ToolStripStatusLabel
     Friend WithEvents ScanStatusLabel As System.Windows.Forms.ToolStripStatusLabel
+    Friend WithEvents WatchRefreshTimer As System.Windows.Forms.Timer
 End Class
