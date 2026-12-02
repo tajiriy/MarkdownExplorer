@@ -1,0 +1,164 @@
+# CLAUDE.md
+
+このリポジトリで作業する Claude Code（および開発者）向けのガイド。
+
+## プロジェクト概要
+
+MarkdownExplorer は、快適なファイルエクスプローラと Markdown プレビューワを一体化した Windows デスクトップアプリ。コンセプトは「辿らずに、打って飛ぶ。開かずに、選んで読む。」
+
+- 自前の索引（名前索引 + Markdown の本文索引）によるインクリメンタル検索で、階層をたどらずに目的のフォルダ・ファイルへ飛ぶ
+- 使用実績で育つクイックアクセス（よく使う・最近使った・グループ分けできるピン）
+- Markdown は選ぶだけでプレビューし、ダブルクリックで専用のビューワで読む。`.md` を関連付けて、単体の Markdown ビューワとしても使う
+- 個人用のツール。常駐しない、管理者権限は不要、外部と通信しない、zip 展開で配布する
+
+**現状（2026-12-02）:** 仕様書（`docs/`）ができたところ。コードはテンプレート直後の状態（`Form1` は空）。次は M0 の技術検証（`docs/05-roadmap.md` §1 の T1〜T8。タスクは `docs/06-tasks.md` §3）。
+
+## 仕様書（実装の前に必ず読む）
+
+| ファイル | 読むとき |
+|---|---|
+| `docs/README.md` | 最初に。壁打ちでの決定事項（D1〜D12）と、こちらから提案した仕様（要レビュー）の一覧 |
+| `docs/01-requirements.md` | スコープ（v1.0／v1.1 以降／対象外）、動作環境、性能目標（§7.1）、信頼性・安全性（§7.2） |
+| `docs/02-functional-spec.md` | 機能を実装するとき（索引、検索、クイックアクセス、エクスプローラ、プレビュー、ビューワ、関連付け、設定） |
+| `docs/03-ui-spec.md` | 画面構成とキー操作 |
+| `docs/04-architecture.md` | プロジェクト構成、内部設計（データ構造・SQL・WebView2 の構成・シェル連携）、保存データ、テスト方針 |
+| `docs/05-roadmap.md` | マイルストーン（M0〜M4）、技術検証（T1〜T8）、リスク、未決事項（Q1〜Q17）、見送った案 |
+| `docs/06-tasks.md` | 作業に着手するとき。1 タスク = 1 コミットのタスク一覧、進め方（§1。タスクの流れ、マイルストーンの区切り、ユーザーがいない間の判断）、未決事項が必要になるタスク |
+| `docs/07-decision-log.md` | ユーザーがいない間に Claude が下した判断、追加したライブラリ、ユーザーに頼む確認の記録。判断をしたら追記する |
+
+- 決定事項（D1〜D12）は前提として扱う。制約にぶつかって変えたほうがよい場合は、根拠を示してユーザーに相談する。
+- 未決事項（05 §3）と、README の「仕様に盛り込んだ提案（要レビュー）」は、推奨案（仕様書の「提案」）で実装し、`docs/07-decision-log.md` に記録する。仕様にない判断が必要になったときも同じ。ユーザーがあとでまとめて見直す（06 §1.3）。
+- 技術検証の結果（数値・採否）、設計の変更、未決事項の結論は、同じターンで該当するドキュメントに反映する（ドキュメントとコードをずらさない）。
+- ドキュメントは今のファイル名（番号付き）のまま更新する。新しく作るときは `docs/` に置き、`docs/README.md` の表に追加する。
+- 仕様を追加・変更したとき、実装に着手する前、マイルストーンの区切りでは、サブエージェント `spec-reviewer`（`.claude/agents/spec-reviewer.md`。読み取り専用）で仕様書をレビューする。
+- リポジトリの作業ルール（ビルド・規約・Git）は、この CLAUDE.md が正。
+
+## ビルド・テスト・実行
+
+```powershell
+.\build.ps1                 # MarkdownExplorer.slnx を Debug でビルドし、単体テストを実行
+.\build.ps1 Release         # Release でビルドし、単体テストを実行
+.\build.ps1 -SkipTests      # 単体テストを省略
+
+# 実行（.md を渡すとビューワ、フォルダを渡すとそのフォルダを開く。機能の実装後）
+.\MarkdownExplorer\bin\Debug\MarkdownExplorer.exe [パス]
+```
+
+- 本体は旧形式（非 SDK 形式）の vbproj なので、`dotnet build` ではなく Visual Studio の MSBuild でビルドする。`build.ps1` が vswhere で環境内の最新の MSBuild を見つける。MSBuild や vstest.console.exe を直接呼ばず、`build.ps1` を使う。
+- 単体テストは、`MarkdownExplorer.Tests/MarkdownExplorer.Tests.vbproj` ができたら `build.ps1` が自動で実行する（Visual Studio 同梱の `vstest.console.exe`、64bit のプロセス）。まだないうちは省略される。
+- Windows PowerShell 5.1 と PowerShell 7 のどちらでも動く。
+- 技術検証のコード（`spikes/`。M0 で作る検証用の小さなプログラム）は本体とは別扱いにする。本体のソリューションに含めず、`build.ps1` の対象外とし、Visual Studio の MSBuild（`build.ps1` と同じく vswhere で見つける）で直接ビルドしてよい（SDK 形式のスパイクは `dotnet build` でもよい）。ビルドの方法は `spikes/README.md` に書く。
+- ビルドが MSB3027 / MSB3021（exe がロックされてコピーできない）で失敗したら、起動中の `MarkdownExplorer.exe` が原因。コードの問題ではない。動作確認で自分が起動したものなら終了させ、そうでなければユーザーにアプリの終了を頼む。
+
+## 開発の進め方
+
+- タスクは 06 §1.1 の流れ（プラン → 実装 → ビルド・テスト → 差分のレビュー〔`code-reviewer`〕→ コミット）で進める。マイルストーンの区切りでは 06 §1.2 のレビュー（`milestone-reviewer`・`spec-reviewer`）を行う。ユーザーの確認を待たずに最後のタスクまで進め、判断は 06 §1.3 に従う。
+- ソースコード（`.vb`・`.vbproj`・`.resx`・`.ps1` など）を変えたら、必ず `.\build.ps1` を実行し、エラーがなく単体テストが通ることを確かめてから完了とする。結果は報告に含める。警告が増えたら原因を調べる。`spikes/` だけを変えたときは、そのスパイクを直接ビルドして確かめる。
+- Core の処理を追加・変更したら、単体テストを追加する（対象は 04 §13）。
+- 画面を変えたら、アプリを起動して確認する（スクリーンショットで確かめ、キー操作は UI Automation などで送る）。
+- 単体テストでは、実際の `%LOCALAPPDATA%\MarkdownExplorer` やユーザーのフォルダを読み書きしない。保存先とファイルシステムを差し替えられるようにし、一時フォルダを使う。
+- `.md` の関連付け（HKCU のレジストリ）、OneDrive のファイルの状態、一時フォルダの外のファイルなど、ユーザーの環境を変える動作確認は実行しない。`docs/07-decision-log.md` §3 に積み、ユーザーにまとめて頼む。ファイル操作の動作確認は一時フォルダの中で行う。
+- NuGet パッケージと同梱する JS ライブラリは、許容的なライセンス（MIT・BSD・Apache-2.0 など）で net48 か netstandard2.0 に対応していれば、承認なしで追加してよい。理由・ライセンスをコミットメッセージと `docs/07-decision-log.md` §2 に、ライセンス表記を `THIRDPARTY-NOTICES.txt` に書く。それ以外はユーザーに確認する。
+
+## 技術スタックと制約
+
+| 区分 | 内容 |
+|---|---|
+| 言語・UI | VB.NET / Windows Forms |
+| ランタイム | .NET Framework 4.8。64bit で実行する |
+| プロジェクト形式 | 本体は旧形式の vbproj（ToolsVersion 15.0）、ソリューションは `.slnx`。NuGet は PackageReference で管理する |
+| Markdown | Markdig → HtmlSanitizer → WebView2。highlight.js・Mermaid・KaTeX・CSS は同梱し、オフラインで動かす |
+| データ | SQLite（FTS5 + trigram が必須。パッケージは T4 で決める）、設定は JSON（ライブラリは未定） |
+| Windows 連携 | P/Invoke（`FindFirstFileExW`、`SHGetFileInfo`、`ShellExecuteEx` など）、COM（`IContextMenu`、`IPreviewHandler`、`IFileOperation`、`IShellLink`） |
+
+- .NET Framework 4.8 は意図して選んだもの。.NET 10・C#・WPF への移行は、具体的な制約にぶつかるまで提案しない（05 §4）。
+- NuGet パッケージは net48 か netstandard2.0 に対応しているものを選ぶ。
+- .NET Framework の exe は、既定で「32bit 優先」になる。64bit で動かすため、vbproj の各構成に `<Prefer32Bit>false</Prefer32Bit>` を書いている。消さないこと（`release.ps1` が exe を確認し、32bit ならリリースを中止する）。
+- モニターごとの DPI（PerMonitorV2）は `App.config` の `DpiAwareness` で、Windows 10 との互換性（`supportedOS`）と長いパス（`longPathAware`）は `app.manifest` で有効にする（04 §1）。**まだ `app.manifest` を追加していない。**
+- 単一インスタンスは VB のアプリケーションフレームワーク（`My.Application` の `IsSingleInstance`・`StartupNextInstance`）で実現する。
+
+## プロジェクト構成
+
+| パス | 内容 |
+|---|---|
+| `MarkdownExplorer.slnx` | ソリューション |
+| `MarkdownExplorer/` | 本体（WinForms / 旧形式 vbproj / net48）。エントリポイントは `My.MyApplication` → `Form1` |
+| `docs/` | 仕様書 |
+| `spikes/` | 技術検証のコード（M0 で作る）。本体のソリューションに含めず、`build.ps1` の対象外 |
+| `build.ps1` | ビルドと単体テスト |
+| `release.ps1` | GitHub リリースの作成 |
+
+予定している構成（04 §3）:
+
+- `MarkdownExplorer/`: UI・起動・Windows 連携（`App/`、`UI/Explorer|Viewer|Settings|Controls/`、`Platform/`、`Assets/web/`）
+- `MarkdownExplorer.Core/`: UI に依存しないロジック（VB / netstandard2.0 / SDK 形式）。索引、除外ルール、検索、本文索引、クイックアクセス、Markdown 変換、設定
+- `MarkdownExplorer.Tests/`: Core の単体テスト・性能テスト（VB / net48）。`build.ps1` はこの名前と場所を前提にしている。作ったらソリューションに追加する
+- ファイル列挙や変更監視などの OS に依存する部分は、Core にインターフェイスを置き、実装は本体の `Platform/` に置く（テストでは偽物を差し込む）
+- COM interop を C# のライブラリに分けるかは未決（Q7）
+
+## 実装で守ること（要件から）
+
+- **UI スレッドで I/O をしない。** NAS の切断・アクセス拒否・タイムアウトがあっても画面を固めない（01 §7.2）。スキャン・索引の読み書き・プレビューの読み込みはバックグラウンドで行い、キャンセルできるようにする。UI スレッドでしか扱えない処理（WebView2 のイベント、右クリックメニュー、プレビューハンドラ）の扱いは 04 §14 に従う。
+- **ユーザーが操作したとき以外に、ファイルを変更・削除しない。** 削除は既定でごみ箱へ移す。
+- **OneDrive 等の「クラウドのみ」のファイルを勝手にダウンロードさせない。** 索引・プレビュー・本文索引で中身を読む前に、属性で判定する（04 §9）。
+- **Markdown 内のスクリプトは実行しない。** サニタイズ + CSP + 遷移の制御で守る（04 §7）。
+- **外部と通信しない。** 例外は Markdown 内の外部画像を設定に従って読み込むことだけ。
+- 260 文字を超える長いパスを前提にする。Win32 API は Unicode（`W`）版を使う。ファイル I/O は `\\?\`（UNC は `\\?\UNC\`）を付けて呼ぶ（04 §4.3）。シェル API（アイコン、右クリックメニュー、`ShellExecuteEx` など）への渡し方は、技術検証 T5 の結果に従う（01 §7.3）。
+- 保存データは `%LOCALAPPDATA%\MarkdownExplorer\` に置く（04 §11）。WebView2 のユーザーデータもここに置く（exe の隣に作らせない）。
+- 例外を握りつぶさない。想定内のエラー（アクセス拒否、ファイルなし、切断、タイムアウト）はログに残してスキップする（04 §12）。
+- 性能目標（01 §7.1）を意識する。索引・検索の処理を変えたら、合成データ（100 万件）の性能テストで確かめる。
+
+## VB の書き方
+
+- `Option Strict On`・`Option Explicit On`・`Option Infer Off` にする（vbproj で設定する。プロジェクトを追加するときも同じ）。
+- 変数の宣言（`Dim`・`Using`・`For`・`For Each`）には `As` で型を書く。ラムダの引数は省略してよい。
+- `New` で作るときは `Dim names As New List(Of String)` のように書く（型を 2 回書かない）。
+- `ReadOnly` などのキーワードと同じ名前のメンバーは、`Me.ReadOnly` のように書く。
+
+## WinForms: デザイナとコードを分ける
+
+画面はデザイナで変更されることがある。デザイナで開ける状態を保つ。
+
+- コントロールの配置・サイズ・Anchor/Dock・色・フォント・表示文字列は、`.Designer.vb`（`InitializeComponent`）に置く。`.vb` にはイベント処理と表示のロジックだけを書き、処理の本体は Core に書く。
+- 実行時にコントロールを `New` して配置しない（データによって数が変わるものは除く）。
+- `.Designer.vb` を手で編集するときは、デザイナが生成する書き方に合わせる（`Me.` 修飾、`SuspendLayout`/`ResumeLayout`、`Friend WithEvents` のフィールドはクラスの末尾）。ループ・条件分岐・独自メソッドの呼び出しは入れない。
+- `.Designer.vb` の `Dispose` から `.vb` 側のフィールドを参照しない（デザイナが壊れる）。解放は `FormClosed` などで行う。
+- フォームやユーザーコントロールを追加するときは `.vb`・`.Designer.vb`・`.resx` をそろえ、vbproj の `SubType` と `DependentUpon` を設定する。
+- `My Project/` の `*.Designer.vb` は自動生成なので、手で編集しない。例外として、アプリケーションフレームワークの設定（単一インスタンス、シャットダウン モードなど）は、`Application.myapp` と `Application.Designer.vb` を、Visual Studio のプロジェクトデザイナが生成するのと同じ内容にそろえて編集してよい（05 §3 の Q14）。`Application.myapp` で表せない内容は書かない（プロジェクトのプロパティを開くと生成し直され、消えるため）。
+
+## バージョンとリリース
+
+- セマンティックバージョニング。バージョンの正は `MarkdownExplorer/My Project/AssemblyInfo.vb`。`AssemblyVersion` と `AssemblyFileVersion` を同じ `X.Y.Z.0` にそろえる（`release.ps1` が確認する）。Core などのプロジェクトを足したら、そちらも同時に上げる。
+- 今の `1.0.0.0` はテンプレートの既定値。v1.0 は M1〜M3 の完了時なので、最初のリリースの前に `0.x.0.0` に下げる（番号はユーザーに確認する）。
+- リリースはユーザーに頼まれたときに作る。`release.ps1` が、Release のビルドと単体テスト → exe の確認（バージョン、64bit）→ zip 化 → push → タグ `vX.Y.Z` → `gh release create` を行う。手順を手で再現しない。
+
+```powershell
+.\release.ps1 -NotesFile release-notes-vX.Y.Z.md            # リリースを作成する
+.\release.ps1 -NotesFile release-notes-vX.Y.Z.md -DryRun     # zip の作成までを検証する（dist\ に残る）
+```
+
+- 前提: `main` ブランチにいて、作業ツリーがクリーンで、リモート `origin` が設定済みで、gh にログイン済みで、同じタグがないこと。`-DryRun` ではこれらを警告にとどめる。
+- 配布 zip（`dist\MarkdownExplorer-vX.Y.Z-win-x64.zip`）には、`MarkdownExplorer\bin\Release` の中身を pdb と XML ドキュメントを除いてすべて入れる。実行に必要なもの（NuGet の DLL、`runtimes\` のネイティブ DLL、`Assets\web` など）は出力フォルダにコピーされるように設定し、不要なものは出力しない。
+- サードパーティの DLL や JS（Markdig、WebView2、highlight.js、Mermaid、KaTeX など）を同梱したら、リポジトリのルートの `THIRDPARTY-NOTICES.txt` にライセンス表記を追加する。`release.ps1` が zip に入れる（サードパーティの DLL があるのにこのファイルがなければ、リリースを中止する）。
+- リリースノートは日本語で、ツールを使う人向けに書く（ダウンロードと起動の手順、主な機能・変更点）。ルートに一時ファイル `release-notes-vX.Y.Z.md` を作って `-NotesFile` で渡す（.gitignore 済み）。
+- `release.ps1` は、このリポジトリの中の exe から起動している MarkdownExplorer を終了させてからビルドする。
+- GitHub のリモートはまだない。作ったらここに追記する。
+
+## Git
+
+- 実装はマイルストーンごとのブランチ（`m0-spikes` のように `mN-<短い名前>`）で行う。マイルストーンのレビュー（06 §1.2）が終わったら、Claude が main にマージする（`--no-ff`）。それ以外のブランチの切り方とマージはユーザーの指示に従う。リリース（`release.ps1`）は `main` から作る。
+- 実装とドキュメントのコミットは、06 §1 の流れで Claude が行う。それ以外のコミットはユーザーに頼まれたときに行う。論理的に独立した変更ごとに分ける。
+- 実装のコミットは `docs/06-tasks.md` のタスク単位で作り、メッセージの 1 行目を「ID: 要約」にする（進め方は 06 §1）。
+- コミットメッセージは日本語。1 行目に短い要約を書き、必要なら空行の後に理由を書く。
+- `bin/`・`obj/`・`.vs/`・`dist/`・`release-notes-*.md` は .gitignore 済み。
+
+## ファイルのエンコーディングと改行
+
+- 改行は CRLF（`.gitattributes` で統一している。`.sh` だけ LF）。
+- `.vb` など Visual Studio のファイルは BOM 付き UTF-8（`.vbproj` は BOM なし）。既存のファイルに合わせる。
+- `.ps1` は BOM 付き UTF-8。BOM がないと Windows PowerShell 5.1 が日本語を Shift-JIS として読み、構文エラーになる。
+- `.md` は UTF-8（BOM なし）。
+
+## 言語
+
+ユーザーとのやり取り、ドキュメント、コードのコメント、画面の表示文字列は日本語にする。
