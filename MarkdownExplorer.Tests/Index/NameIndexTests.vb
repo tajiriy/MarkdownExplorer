@@ -495,6 +495,101 @@ Public Class NameIndexTests
         Assert.AreEqual(-1, empty.FindPath("F:\"))
     End Sub
 
+    ''' <summary>
+    ''' かなの同一視の設定を切り替えたら、検索用の名前とフォルダのパスを新しい正規化で作り直す。表示用の名前・引き当ては変わらず、
+    ''' 後から足す項目にも新しい正規化がかかる（M1-41a）。
+    ''' </summary>
+    <TestMethod>
+    Public Sub RebuildsNormalizedNamesWithNewSetting()
+        Dim unify As New TextNormalizer(True)
+        Dim index As New NameIndex(unify)
+        Dim root As Integer = index.Add(-1, "C:\", EntryFlags.Directory, 0US, 0, 0)
+        Dim docs As Integer = index.Add(root, "ドキュメント", EntryFlags.Directory, 0US, 0, 0)
+        Dim file As Integer = index.Add(docs, "カタカナ.MD", EntryFlags.None, 0US, 0, 0)
+        Dim gone As Integer = index.Add(root, "ゴミ", EntryFlags.Directory, 0US, 0, 0)
+        index.Delete(gone)
+        Assert.AreEqual("かたかな.md", index.GetNormalizedName(file))
+        Assert.AreEqual("c:\どきゅめんと", index.GetFolderNormalizedPath(docs))
+
+        Dim keepKana As New TextNormalizer(False)
+        index.RebuildNormalizedNames(keepKana)
+        Assert.AreSame(keepKana, index.Normalizer)
+        Assert.AreEqual("カタカナ.md", index.GetNormalizedName(file))
+        Assert.AreEqual("c:\ドキュメント", index.GetFolderNormalizedPath(docs))
+        Assert.AreEqual("ゴミ", index.GetNormalizedName(gone), "削除済みも作り直す（詰め直すまで残るため）")
+        Assert.AreEqual("カタカナ.MD", index.GetName(file), "表示用の名前は変わらない")
+        Assert.AreEqual(file, index.FindPath("C:\ドキュメント\カタカナ.md"))
+        Dim added As Integer = index.Add(docs, "ヒラガナ", EntryFlags.Directory, 0US, 0, 0)
+        Assert.AreEqual("c:\ドキュメント\ヒラガナ", index.GetFolderNormalizedPath(added), "後から足す項目にも新しい正規化")
+
+        index.RebuildNormalizedNames(unify)
+        Assert.AreEqual("かたかな.md", index.GetNormalizedName(file))
+        Assert.AreEqual("c:\どきゅめんと\ひらがな", index.GetFolderNormalizedPath(added))
+        Assert.ThrowsExactly(Of ArgumentNullException)(Sub() index.RebuildNormalizedNames(Nothing))
+
+        ' 空の索引でも作り直せ、その後も足せる
+        Dim empty As New NameIndex(unify)
+        empty.RebuildNormalizedNames(keepKana)
+        Dim first As Integer = empty.Add(-1, "D:\", EntryFlags.Directory, 0US, 0, 0)
+        Assert.AreEqual("d:\", empty.GetNormalizedName(first))
+    End Sub
+
+    ''' <summary>塊をまたぐ件数でも作り直せ、その後に足す・詰め直すことができる。</summary>
+    <TestMethod>
+    Public Sub RebuildAcrossChunksThenAddAndCompact()
+        Dim index As New NameIndex(New TextNormalizer(True))
+        Dim root As Integer = index.Add(-1, "C:\", EntryFlags.Directory, 0US, 0, 0)
+        Dim folders As New List(Of Integer) From {root}
+        For i As Integer = 1 To ChunkedArray(Of Integer).ChunkSize + 10
+            Dim isFolder As Boolean = i Mod 16 = 0
+            Dim entry As Integer = index.Add(folders(i Mod folders.Count), "ファイル" & i.ToString(Globalization.CultureInfo.InvariantCulture), If(isFolder, EntryFlags.Directory, EntryFlags.None), 0US, 0, 0)
+            If isFolder Then folders.Add(entry)
+        Next
+        index.Delete(Enumerable.Range(1, 5000).Where(Function(i) i Mod 3 = 0))
+        index.RebuildNormalizedNames(New TextNormalizer(False))
+        For i As Integer = 1 To index.Count - 1 Step 997
+            Assert.AreEqual(index.GetName(i).ToLowerInvariant(), index.GetNormalizedName(i))
+        Next
+        Dim added As Integer = index.Add(folders.Last(), "テスト", EntryFlags.Directory, 0US, 0, 0)
+        Assert.AreEqual("テスト", index.GetNormalizedName(added))
+        Dim expected As New Dictionary(Of String, String)()
+        For i As Integer = 0 To index.Count - 1
+            If Not index.IsDeleted(i) AndAlso index.IsDirectory(i) Then expected.Add(index.GetFullPath(i), index.GetFolderNormalizedPath(i))
+        Next
+        index.Compact()
+        For i As Integer = 0 To index.Count - 1
+            If index.IsDirectory(i) Then Assert.AreEqual(expected(index.GetFullPath(i)), index.GetFolderNormalizedPath(i))
+            Assert.AreEqual(index.GetName(i).ToLowerInvariant(), index.GetNormalizedName(i))
+        Next
+    End Sub
+
+    ''' <summary>新しい正規化で名前やフォルダのパスが長くなりすぎるときは、元の正規化のまま失敗する（途中まで書き換えない）。</summary>
+    <TestMethod>
+    Public Sub FailedRebuildKeepsPreviousNames()
+        Dim original As New TextNormalizer(True)
+        Dim index As New NameIndex(original)
+        Dim root As Integer = index.Add(-1, "C:\", EntryFlags.Directory, 0US, 0, 0)
+        Dim level1 As Integer = index.Add(root, New String("a"c, 12000), EntryFlags.Directory, 0US, 0, 0)
+        Dim level2 As Integer = index.Add(level1, New String("b"c, 12000), EntryFlags.Directory, 0US, 0, 0)
+        Dim file As Integer = index.Add(level2, "カナ.md", EntryFlags.None, 0US, 0, 0)
+        Dim before As String = index.GetFolderNormalizedPath(level2)
+
+        ' 名前ごとに 2 倍にすると、名前は入るがフォルダのパスが長すぎる（パスのキャッシュの作り直しで失敗する）
+        Assert.ThrowsExactly(Of ArgumentException)(Sub() index.RebuildNormalizedNames(Function(name) name & name, New TextNormalizer(False)))
+        Assert.AreSame(original, index.Normalizer)
+        Assert.AreEqual(before, index.GetFolderNormalizedPath(level2))
+        Assert.AreEqual("かな.md", index.GetNormalizedName(file))
+
+        ' 名前そのものが長すぎる（名前の作り直しの途中で失敗する）
+        Assert.ThrowsExactly(Of ArgumentException)(Sub() index.RebuildNormalizedNames(Function(name) New String("z"c, Short.MaxValue + 1), New TextNormalizer(False)))
+        Assert.AreSame(original, index.Normalizer)
+        Assert.AreEqual("かな.md", index.GetNormalizedName(file))
+        Assert.AreEqual(before, index.GetFolderNormalizedPath(level2))
+        ' 失敗の後も足せる
+        Dim added As Integer = index.Add(level2, "後.md", EntryFlags.None, 0US, 0, 0)
+        Assert.AreEqual(added, index.FindPath(index.GetFullPath(level2) & "\後.md"))
+    End Sub
+
     ''' <summary>正規化で長さが変わる名前も、表示用と検索用のそれぞれの長さで持つ。</summary>
     <TestMethod>
     Public Sub NormalizationMayChangeLength()

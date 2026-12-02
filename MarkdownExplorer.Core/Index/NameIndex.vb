@@ -33,21 +33,21 @@ Namespace Index
     ''' </summary>
     Public NotInheritable Class NameIndex
 
-        Private ReadOnly _normalizer As TextNormalizer
+        Private _normalizer As TextNormalizer
         Private _count As Integer
         Private _deletedCount As Integer
         Private _corrupted As Boolean
         Private ReadOnly _parent As New ChunkedArray(Of Integer)()
         Private ReadOnly _nameOffset As New ChunkedArray(Of Integer)()
         Private ReadOnly _nameLength As New ChunkedArray(Of Short)()
-        Private ReadOnly _normOffset As New ChunkedArray(Of Integer)()
-        Private ReadOnly _normLength As New ChunkedArray(Of Short)()
+        Private _normOffset As New ChunkedArray(Of Integer)()
+        Private _normLength As New ChunkedArray(Of Short)()
         Private ReadOnly _flags As New ChunkedArray(Of EntryFlags)()
         Private ReadOnly _rootId As New ChunkedArray(Of UShort)()
         Private ReadOnly _size As New ChunkedArray(Of Long)()
         Private ReadOnly _lastWriteTime As New ChunkedArray(Of Long)()
         Private ReadOnly _names As New NamePool()
-        Private ReadOnly _normalizedNames As New NamePool()
+        Private _normalizedNames As New NamePool()
 
         ''' <summary>
         ''' 引き当てのハッシュ。番号 + 1 を入れ、0 は空き（文字列は持たない。名前は名前プールから読む）。開番地法（線形探索）で、
@@ -69,6 +69,59 @@ Namespace Index
         ''' <param name="normalizer">検索用の名前の正規化（04 §4.2。かなの同一視の設定を含む）。</param>
         Public Sub New(normalizer As TextNormalizer)
             If normalizer Is Nothing Then Throw New ArgumentNullException(NameOf(normalizer))
+            _normalizer = normalizer
+        End Sub
+
+        ''' <summary>
+        ''' 検索用の名前の正規化（04 §4.2）。検索語にも同じ正規化をかける。作り直し（<see cref="RebuildNormalizedNames"/>）で変わるので、
+        ''' 読み取りのロックの中で取り、検索語の正規化も同じ読み取りの中で行う（<see cref="IndexStore.Read"/>）。
+        ''' </summary>
+        Public ReadOnly Property Normalizer As TextNormalizer
+            Get
+                Return _normalizer
+            End Get
+        End Property
+
+        ''' <summary>
+        ''' 検索用の名前プールとフォルダのパスのキャッシュを、新しい正規化で作り直す（ひらがな／カタカナの同一視の設定を変えたとき。04 §4.5、M1-41a）。
+        ''' 新しい名前プールを作ってから入れ替える。途中で失敗したら（名前やパスが長くなりすぎるなど）、元のまま例外を投げる。
+        ''' 書き込みのスレッドから呼ぶ（<see cref="IndexStore.Submit"/>）。
+        ''' </summary>
+        ''' <exception cref="ArgumentException">新しい正規化で、検索用の名前かフォルダのパスが長すぎる。</exception>
+        Public Sub RebuildNormalizedNames(normalizer As TextNormalizer)
+            If normalizer Is Nothing Then Throw New ArgumentNullException(NameOf(normalizer))
+            RebuildNormalizedNames(AddressOf normalizer.Normalize, normalizer)
+        End Sub
+
+        ''' <summary>正規化の処理を差し替えて作り直す（テストで、長さが変わる正規化を使って失敗のときの戻し方を確かめるため）。</summary>
+        Friend Sub RebuildNormalizedNames(normalize As Func(Of String, String), normalizer As TextNormalizer)
+            ThrowIfCorrupted()
+            Dim pool As New NamePool()
+            Dim offsets As New ChunkedArray(Of Integer)()
+            Dim lengths As New ChunkedArray(Of Short)()
+            ' ほかの列と同じ大きさにしておく（足すときは、親の列の大きさを見て、全部の列を伸ばすため）
+            offsets.EnsureCapacity(_parent.Capacity)
+            lengths.EnsureCapacity(_parent.Capacity)
+            For i As Integer = 0 To _count - 1
+                Dim normalized As String = normalize(GetName(i))
+                If normalized.Length > Short.MaxValue Then Throw New ArgumentException("検索用の名前が長すぎます: " & GetFullPath(i), NameOf(normalize))
+                offsets(i) = pool.Append(normalized)
+                lengths(i) = CShort(normalized.Length)
+            Next
+            Dim previousPool As NamePool = _normalizedNames
+            Dim previousOffsets As ChunkedArray(Of Integer) = _normOffset
+            Dim previousLengths As ChunkedArray(Of Short) = _normLength
+            _normalizedNames = pool
+            _normOffset = offsets
+            _normLength = lengths
+            Try
+                RebuildFolderPaths()
+            Catch
+                _normalizedNames = previousPool
+                _normOffset = previousOffsets
+                _normLength = previousLengths
+                Throw
+            End Try
             _normalizer = normalizer
         End Sub
 
