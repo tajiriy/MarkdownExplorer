@@ -46,11 +46,12 @@ MarkdownExplorer は、快適なファイルエクスプローラと Markdown �
 - 本体は旧形式（非 SDK 形式）の vbproj なので、`dotnet build` ではなく Visual Studio の MSBuild でビルドする。`build.ps1` が vswhere で環境内の最新の MSBuild を見つける。MSBuild や vstest.console.exe を直接呼ばず、`build.ps1` を使う。
 - 単体テストは、`MarkdownExplorer.Tests/MarkdownExplorer.Tests.vbproj` ができたら `build.ps1` が自動で実行する（Visual Studio 同梱の `vstest.console.exe`、64bit のプロセス）。まだないうちは省略される。
 - Windows PowerShell 5.1 と PowerShell 7 のどちらでも動く。
+- 技術検証のコード（`spikes/`。M0 で作る検証用の小さなプログラム）は本体とは別扱いにする。本体のソリューションに含めず、`build.ps1` の対象外とし、Visual Studio の MSBuild（`build.ps1` と同じく vswhere で見つける）で直接ビルドしてよい（SDK 形式のスパイクは `dotnet build` でもよい）。ビルドの方法は `spikes/README.md` に書く。
 - ビルドが MSB3027 / MSB3021（exe がロックされてコピーできない）で失敗したら、起動中の `MarkdownExplorer.exe` が原因。コードの問題ではないので、ユーザーにアプリの終了を頼む。
 
 ## 開発の進め方
 
-- ソースコード（`.vb`・`.vbproj`・`.resx`・`.ps1` など）を変えたら、必ず `.\build.ps1` を実行し、エラーがなく単体テストが通ることを確かめてから完了とする。結果は報告に含める。警告が増えたら原因を調べる。
+- ソースコード（`.vb`・`.vbproj`・`.resx`・`.ps1` など）を変えたら、必ず `.\build.ps1` を実行し、エラーがなく単体テストが通ることを確かめてから完了とする。結果は報告に含める。警告が増えたら原因を調べる。`spikes/` だけを変えたときは、そのスパイクを直接ビルドして確かめる。
 - Core の処理を追加・変更したら、単体テストを追加する（対象は 04 §13）。
 - 画面を変えたら、アプリを起動して確認する。
 - 単体テストでは、実際の `%LOCALAPPDATA%\MarkdownExplorer` やユーザーのフォルダを読み書きしない。保存先とファイルシステムを差し替えられるようにし、一時フォルダを使う。
@@ -81,6 +82,7 @@ MarkdownExplorer は、快適なファイルエクスプローラと Markdown �
 | `MarkdownExplorer.slnx` | ソリューション |
 | `MarkdownExplorer/` | 本体（WinForms / 旧形式 vbproj / net48）。エントリポイントは `My.MyApplication` → `Form1` |
 | `docs/` | 仕様書 |
+| `spikes/` | 技術検証のコード（M0 で作る）。本体のソリューションに含めず、`build.ps1` の対象外 |
 | `build.ps1` | ビルドと単体テスト |
 | `release.ps1` | GitHub リリースの作成 |
 
