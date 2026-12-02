@@ -112,11 +112,19 @@ Namespace Search
             End If
             Dim remembered As PreviousSearch = PreviousSearch.Create(_store, version, index, query, options, result)
             SyncLock _gate
-                ' 破棄した後に走り終えた検索は覚えない（前回のヒットを放したままにする）
-                If Not _disposed Then Volatile.Write(_previous, remembered)
+                ' 破棄した後・取り消した後に走り終えた検索は覚えない（Cancel → Reset で放した前回のヒットを、走っていた検索が覚え直さないように）
+                If Not _disposed AndAlso Not token.IsCancellationRequested Then Volatile.Write(_previous, remembered)
             End SyncLock
             Return result
         End Function
+
+        ''' <summary>
+        ''' 前回の検索を忘れ、前回のヒット（最大で索引の件数 × 8 バイト）を放す（候補表示・フォルダ表示へ移ったとき。04 §5、M1-86）。
+        ''' 次の検索は全件を走査する。
+        ''' </summary>
+        Public Sub Reset()
+            Volatile.Write(_previous, Nothing)
+        End Sub
 
         ''' <summary>前回のヒットだけを照合し直した回数（テストで、最適化が働いたかを確かめる）。</summary>
         Friend ReadOnly Property RefinedCount As Integer

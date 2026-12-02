@@ -465,7 +465,7 @@ Public Class ExplorerForm
                 OpenNewWindow(If(String.IsNullOrEmpty(CurrentFolder), Nothing, CurrentFolder))
                 Return True
             Case Keys.F5
-                ' 検索結果なら検索し直す（M1-85）。フォルダなら一覧を読み直し、索引にも反映する（読み直した後の閲覧時補正。02 §2.6、M1-59）
+                ' 検索結果なら検索し直し、候補なら作り直す（M1-85・M1-86）。フォルダなら一覧を読み直し、索引にも反映する（読み直した後の閲覧時補正。02 §2.6、M1-59）
                 If IsShowingResults Then
                     RunSearch()
                 ElseIf Not String.IsNullOrEmpty(CurrentFolder) Then
@@ -530,7 +530,9 @@ Public Class ExplorerForm
         Dim hit As ListViewHitTestInfo = ItemList.HitTest(e.Location)
         If hit.Item Is Nothing Then Return
         If IsShowingResults Then
-            If hit.Item.Index < _resultRows.Count AndAlso _resultRows(hit.Item.Index).IsFolder Then OpenNewWindow(_resultRows(hit.Item.Index).FullPath)
+            If hit.Item.Index < _resultRows.Count AndAlso _resultRows(hit.Item.Index).Kind = Core.Search.SearchRowKind.Item AndAlso _resultRows(hit.Item.Index).IsFolder Then
+                OpenNewWindow(_resultRows(hit.Item.Index).FullPath)
+            End If
             Return
         End If
         If hit.Item.Index >= _contents.Entries.Count Then Return
@@ -620,24 +622,28 @@ Public Class ExplorerForm
         ' SelectedIndices の列挙は LVM_GETNEXTITEM を順に送る（1 万件の全選択で約 9 ms。M1-26 で測った）
         _selectionUpdatePending = False
         If IsDisposed Then Return
-        Dim count As Integer = ItemList.SelectedIndices.Count
-        If count = 0 Then
+        If ItemList.SelectedIndices.Count = 0 Then
             SelectionLabel.Text = ""
             Return
         End If
+        Dim count As Integer = 0
         Dim total As Long = 0
         Dim hasFile As Boolean = False
         For Each index As Integer In ItemList.SelectedIndices
             If IsShowingResults Then
-                If index >= _resultRows.Count OrElse _resultRows(index).IsFolder Then Continue For
+                ' 欄の見出しの行（候補表示）は項目ではないので数えない
+                If index >= _resultRows.Count OrElse _resultRows(index).Kind = Core.Search.SearchRowKind.Header Then Continue For
+                count += 1
+                If _resultRows(index).IsFolder Then Continue For
                 total += _resultRows(index).Size
             Else
+                count += 1
                 If index >= _contents.Entries.Count OrElse _contents.Entries(index).IsDirectory Then Continue For
                 total += _contents.Entries(index).Size
             End If
             hasFile = True
         Next
-        SelectionLabel.Text = String.Format("{0:N0} 個の項目を選択", count) & If(hasFile, "  " & SizeText.FormatTotal(total), "")
+        SelectionLabel.Text = If(count = 0, "", String.Format("{0:N0} 個の項目を選択", count) & If(hasFile, "  " & SizeText.FormatTotal(total), ""))
     End Sub
 
     ''' <summary>フォーカスのある項目の名前（なければ Nothing）。</summary>
@@ -1357,6 +1363,7 @@ Public Class ExplorerForm
         Dim focusedItem As ListViewItem = ItemList.FocusedItem
         If focusedItem Is Nothing OrElse Not focusedItem.Selected Then Return
         If IsShowingResults Then
+            ' 検索結果・候補の行（見出しの行は開かない）
             If focusedItem.Index < _resultRows.Count Then OpenResult(_resultRows(focusedItem.Index))
             Return
         End If
@@ -1424,7 +1431,8 @@ Public Class ExplorerForm
         ' 完全一致の検索（FindItemWithText）は使っていない
         If Not e.IsTextSearch OrElse String.IsNullOrEmpty(e.Text) Then Return
         If IsShowingResults Then
-            e.Index = TypeAhead.FindIndex(_resultRows, Function(row) row.Name, e.Text, e.StartIndex)
+            ' 欄の見出しの行（候補表示）には飛ばない
+            e.Index = TypeAhead.FindIndex(_resultRows, Function(row) If(row.Kind = Core.Search.SearchRowKind.Header, "", row.Name), e.Text, e.StartIndex)
             Return
         End If
         e.Index = TypeAhead.FindIndex(_contents.Entries, Function(entry) entry.Name, e.Text, e.StartIndex)

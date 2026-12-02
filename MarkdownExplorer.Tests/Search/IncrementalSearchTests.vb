@@ -287,6 +287,40 @@ Public Class IncrementalSearchTests
         End Using
     End Sub
 
+    ''' <summary>Reset の後は、前回のヒットから絞り込まない（候補表示・フォルダ表示へ移ったとき。04 §5、M1-86）。取り消した検索の後でも同じ。</summary>
+    <TestMethod>
+    Public Sub RunnerResetForgetsPrevious()
+        Using runner As New NameSearchRunner(_store)
+            Search(runner, "r")
+            runner.Reset()
+            Assert.AreEqual(Expected("re"), Search(runner, "re"))
+            Assert.AreEqual(0, runner.RefinedCount, "放した後は全件を走査する")
+            Assert.AreEqual(Expected("rea"), Search(runner, "rea"))
+            Assert.AreEqual(1, runner.RefinedCount, "次からはまた絞り込む")
+            ' 表示用の形にしている間に取り消し、放す（クエリを消して候補表示に戻ったとき）
+            Using projecting As New ManualResetEventSlim(False), release As New ManualResetEventSlim(False)
+                Dim pending As Task(Of String) = runner.Start(SearchQuery.Parse("read"), New SearchOptions(),
+                                                              Function(index As NameIndex, result As NameSearchResult)
+                                                                  projecting.Set()
+                                                                  release.Wait()
+                                                                  Return Format(index, result)
+                                                              End Function)
+                Assert.IsTrue(projecting.Wait(10000))
+                runner.Cancel()
+                runner.Reset()
+                release.Set()
+                Try
+                    pending.Wait(10000)
+                    Assert.Fail("取り消した検索は結果を返さない")
+                Catch ex As AggregateException When TypeOf ex.InnerException Is OperationCanceledException
+                    ' 取り消し済み
+                End Try
+            End Using
+            Assert.AreEqual(Expected("readm"), Search(runner, "readm"))
+            Assert.AreEqual(2, runner.RefinedCount, "取り消した read は rea から絞り込んだが、取り消して放した後の readm は全件を走査する")
+        End Using
+    End Sub
+
     Private Function Search(runner As NameSearchRunner, text As String) As String
         Return runner.Start(SearchQuery.Parse(text), New SearchOptions(), Function(index As NameIndex, result As NameSearchResult) Format(index, result)).Result
     End Function

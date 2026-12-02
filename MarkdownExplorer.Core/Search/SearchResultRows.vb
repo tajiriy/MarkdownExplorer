@@ -4,13 +4,36 @@ Imports MarkdownExplorer.Core.QuickAccess
 
 Namespace Search
 
+    ''' <summary>一覧の行の種類（M1-86）。</summary>
+    Public Enum SearchRowKind
+        ''' <summary>項目（開ける行）。</summary>
+        Item
+        ''' <summary>欄の見出し（候補表示の「よく使う」「最近使った」など。開けない）。</summary>
+        Header
+    End Enum
+
+    ''' <summary>行の場所の状態（M1-86。候補表示では、索引にない場所の有無を UI スレッドの外で確かめる）。</summary>
+    Public Enum SearchRowStatus
+        ''' <summary>ある（索引にある、または確かめてあった）。</summary>
+        Normal
+        ''' <summary>索引になく、まだ確かめていない。</summary>
+        NotIndexed
+        ''' <summary>見つからない（移動・削除された。リンク切れ）。</summary>
+        Missing
+        ''' <summary>つながらない（ネットワークの切断・時間切れ・アクセス拒否など）。</summary>
+        Unavailable
+    End Enum
+
     ''' <summary>
     ''' 検索結果の 1 行（表示用。02 §3.8、M1-85）。索引の読み取りのロックの中で作り、ロックの外では索引の番号を使わずにこれだけで表示する。
     ''' </summary>
     Public NotInheritable Class SearchResultRow
 
         Friend Sub New(fullPath As String, name As String, location As String, flags As EntryFlags, rootId As UShort, size As Long, lastWriteTimeUtc As DateTime,
-                       quality As MatchQuality, nameHighlights As IReadOnlyList(Of TextRange), [alias] As String, aliasHighlights As IReadOnlyList(Of TextRange))
+                       quality As MatchQuality, nameHighlights As IReadOnlyList(Of TextRange), [alias] As String, aliasHighlights As IReadOnlyList(Of TextRange),
+                       Optional kind As SearchRowKind = SearchRowKind.Item, Optional status As SearchRowStatus = SearchRowStatus.Normal)
+            Me.Kind = kind
+            Me.Status = status
             Me.FullPath = fullPath
             Me.Name = name
             Me.Location = location
@@ -23,6 +46,41 @@ Namespace Search
             Me.Alias = [alias]
             Me.AliasHighlights = aliasHighlights
         End Sub
+
+        ''' <summary>欄の見出し（name に見出しの文字。開けない）。</summary>
+        Public Shared Function Header(title As String) As SearchResultRow
+            If title Is Nothing Then Throw New ArgumentNullException(NameOf(title))
+            Return New SearchResultRow("", title, "", EntryFlags.None, 0US, 0, DateTime.MinValue, MatchQuality.None,
+                                       Array.Empty(Of TextRange)(), Nothing, Array.Empty(Of TextRange)(), SearchRowKind.Header)
+        End Function
+
+        ''' <summary>
+        ''' 索引にない場所の行（候補表示で、索引の外の場所や、索引から消えた場所。M1-86）。名前と場所はパスから作る。大きさ・更新日時は、
+        ''' 確かめたときに分かったもの（分からなければ 0・<see cref="DateTime.MinValue"/>）。
+        ''' </summary>
+        Public Shared Function ForPath(fullPath As String, isFolder As Boolean, status As SearchRowStatus, Optional size As Long = 0,
+                                       Optional lastWriteTimeUtc As DateTime = Nothing) As SearchResultRow
+            If String.IsNullOrEmpty(fullPath) Then Throw New ArgumentException("パスが空です。", NameOf(fullPath))
+            Dim trimmed As String = If(fullPath.Length > 3, fullPath.TrimEnd("\"c), fullPath)
+            Dim cut As Integer = trimmed.LastIndexOf("\"c)
+            Dim name As String = trimmed
+            Dim location As String = ""
+            ' ドライブの直下（C:\）と共有（\\server\share）は、それ自体が名前
+            If cut > 0 AndAlso Not (trimmed.StartsWith("\\", StringComparison.Ordinal) AndAlso trimmed.IndexOf("\"c, 2) = cut) AndAlso cut < trimmed.Length - 1 Then
+                name = trimmed.Substring(cut + 1)
+                location = trimmed.Substring(0, cut)
+                If location.Length = 2 AndAlso location(1) = ":"c Then location &= "\"
+            End If
+            Return New SearchResultRow(fullPath, name, location, If(isFolder, EntryFlags.Directory, EntryFlags.None), 0US, size,
+                                       If(lastWriteTimeUtc = Nothing, DateTime.MinValue, lastWriteTimeUtc), MatchQuality.None,
+                                       Array.Empty(Of TextRange)(), Nothing, Array.Empty(Of TextRange)(), SearchRowKind.Item, status)
+        End Function
+
+        ''' <summary>行の種類（項目か、欄の見出しか）。</summary>
+        Public ReadOnly Property Kind As SearchRowKind
+
+        ''' <summary>場所の状態（索引にある・ない、見つからない、つながらない）。</summary>
+        Public ReadOnly Property Status As SearchRowStatus
 
         ''' <summary>表示用のフルパス（開くときに使う）。</summary>
         Public ReadOnly Property FullPath As String
@@ -91,23 +149,10 @@ Namespace Search
                 Dim hit As SearchHit = result.Top(i)
                 Dim entry As Integer = hit.EntryIndex
                 Dim fullPath As String = index.GetFullPath(entry)
-                Dim parent As Integer = index.GetParent(entry)
-                Dim name As String
-                Dim location As String
-                If parent < 0 Then
-                    ' ルート: 索引の名前はルートのパス。最後の部分を名前、その前を場所にする
-                    Dim chars As Char() = fullPath.ToCharArray()
-                    Dim nameStart As Integer = RootName.NameStart(chars, 0, chars.Length)
-                    name = fullPath.Substring(nameStart)
-                    location = If(nameStart = 0, "", fullPath.Substring(0, nameStart).TrimEnd("\"c))
-                    ' ドライブの直下が親（D:\docs）なら、場所は D:\ のまま
-                    If location.Length = 2 AndAlso location(1) = ":"c Then location &= "\"
-                Else
-                    name = index.GetName(entry)
-                    ' 場所はフルパスから名前（と区切り）を除いたもの（親のパスを組み立て直さない。親がドライブの直下なら区切りは残す）
-                    Dim cut As Integer = fullPath.Length - name.Length - If(index.EndsWithSeparator(parent), 0, 1)
-                    location = If(cut > 0, fullPath.Substring(0, cut), index.GetFullPath(parent))
-                End If
+                Dim name As String = Nothing
+                Dim location As String = Nothing
+                ' ルートは、索引の名前（ルートのパス）の最後の部分を名前、その前を場所にする。ほかは、フルパスから名前（と区切り）を除いたものが場所
+                SplitName(index, entry, fullPath, name, location)
                 Dim flags As EntryFlags = index.GetFlags(entry)
                 Dim isFile As Boolean = (flags And EntryFlags.Directory) = 0
                 Dim lastWrite As Long = index.GetLastWriteTime(entry)
@@ -130,6 +175,47 @@ Namespace Search
             Next
             Return rows
         End Function
+
+        ''' <summary>
+        ''' 候補表示の場所（M1-86）を、表示用の行にする（読み取りのロックの中で呼ぶ）。索引にある場所は索引の大きさ・更新日時で、ない場所は
+        ''' <see cref="SearchRowStatus.NotIndexed"/> の行にする（有無は、呼び出し側が UI スレッドの外で確かめる）。並びは candidates のまま。
+        ''' </summary>
+        Public Shared Function FromCandidates(index As NameIndex, candidates As IEnumerable(Of CandidatePath)) As List(Of SearchResultRow)
+            If candidates Is Nothing Then Throw New ArgumentNullException(NameOf(candidates))
+            Dim rows As New List(Of SearchResultRow)()
+            For Each candidate As CandidatePath In candidates
+                Dim found As Integer = If(index Is Nothing, -1, index.FindPath(candidate.Path))
+                If found < 0 OrElse index.IsDeleted(found) Then
+                    rows.Add(SearchResultRow.ForPath(candidate.Path, candidate.IsFolder, SearchRowStatus.NotIndexed))
+                    Continue For
+                End If
+                Dim fullPath As String = index.GetFullPath(found)
+                Dim name As String = Nothing
+                Dim location As String = Nothing
+                SplitName(index, found, fullPath, name, location)
+                Dim lastWrite As Long = index.GetLastWriteTime(found)
+                rows.Add(New SearchResultRow(fullPath, name, location, index.GetFlags(found), index.GetRootId(found), index.GetSize(found),
+                                             If(lastWrite > 0 AndAlso lastWrite <= MaxFileTime, DateTime.FromFileTimeUtc(lastWrite), DateTime.MinValue),
+                                             MatchQuality.None, Array.Empty(Of TextRange)(), Nothing, Array.Empty(Of TextRange)()))
+            Next
+            Return rows
+        End Function
+
+        ''' <summary>項目の名前と場所（ルートのフォルダは、ルートのパスの最後の部分と、その前。表示と同じ規則）。</summary>
+        Private Shared Sub SplitName(index As NameIndex, entry As Integer, fullPath As String, ByRef name As String, ByRef location As String)
+            Dim parent As Integer = index.GetParent(entry)
+            If parent < 0 Then
+                Dim chars As Char() = fullPath.ToCharArray()
+                Dim nameStart As Integer = RootName.NameStart(chars, 0, chars.Length)
+                name = fullPath.Substring(nameStart)
+                location = If(nameStart = 0, "", fullPath.Substring(0, nameStart).TrimEnd("\"c))
+                If location.Length = 2 AndAlso location(1) = ":"c Then location &= "\"
+            Else
+                name = index.GetName(entry)
+                Dim cut As Integer = fullPath.Length - name.Length - If(index.EndsWithSeparator(parent), 0, 1)
+                location = If(cut > 0, fullPath.Substring(0, cut), index.GetFullPath(parent))
+            End If
+        End Sub
 
         ''' <summary>ピンの別名（表示用の元の表記）を、項目の番号ごとに引く（別名つきのピンだけ。索引にない・削除済みは除く）。</summary>
         Private Shared Function AliasesOf(index As NameIndex, quickAccess As QuickAccessSnapshot) As Dictionary(Of Integer, List(Of String))
