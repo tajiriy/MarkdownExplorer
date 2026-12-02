@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Core の単体テスト・性能テスト（04 §3、§13）。本体と同じ .NET Framework 4.8 で、64bit で動かす
+    （build.ps1 が vstest.console.exe に /Platform:x64 を渡す）。
+    テストでは、実際の %LOCALAPPDATA%\MarkdownExplorer やユーザーのフォルダを読み書きしない（CLAUDE.md）。
+  -->
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <RootNamespace>MarkdownExplorer.Tests</RootNamespace>
+    <AssemblyName>MarkdownExplorer.Tests</AssemblyName>
+    <MyType>Empty</MyType>
+    <OptionStrict>On</OptionStrict>
+    <OptionExplicit>On</OptionExplicit>
+    <OptionInfer>Off</OptionInfer>
+    <OptionCompare>Binary</OptionCompare>
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <Prefer32Bit>false</Prefer32Bit>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- MSTest（MIT）。07 §2 -->
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
+    <PackageReference Include="MSTest.TestAdapter" Version="4.5.3" />
+    <PackageReference Include="MSTest.TestFramework" Version="4.5.3" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\MarkdownExplorer.Core\MarkdownExplorer.Core.vbproj" />
+  </ItemGroup>
+
+</Project>

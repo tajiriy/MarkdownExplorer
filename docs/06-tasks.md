@@ -144,7 +144,7 @@ README の「仕様に盛り込んだ提案（要レビュー）」も、関係�
 | M1-01 | モニターごとの DPI に対応する（`app.manifest` を追加して `supportedOS` を宣言し、`App.config` に `DpiAwareness=PerMonitorV2` を書く。04 §1） | 拡大率の違うモニターの間でウィンドウを移しても、配置と文字の大きさが崩れない | — | 実機確認待ち（2026-12-02） |
 | M1-01a | `app.manifest` に `longPathAware` を加える（04 §1） | — | M1-01 | 2026-12-02 |
 | M1-02 | `MarkdownExplorer.Core`（VB／netstandard2.0／SDK 形式）を追加し、ソリューションと本体の参照に加える | `Option Strict On`・`Option Explicit On`・`Option Infer Off`。build.ps1 が通る | — | 2026-12-02 |
-| M1-03 | `MarkdownExplorer.Tests`（VB／net48）を追加し、最初のテストを 1 つ置く（NuGet: テストフレームワーク。要承認） | build.ps1 でテストが実行される | M1-02 | |
+| M1-03 | `MarkdownExplorer.Tests`（VB／net48）を追加し、最初のテストを 1 つ置く（NuGet: テストフレームワーク。要承認） | build.ps1 でテストが実行される | M1-02 | 2026-12-02 |
 | M1-04 | 保存先（`%LOCALAPPDATA%\MarkdownExplorer\` 配下）のパスを 1 か所で決め、テストで差し替えられるようにする | テストで一時フォルダに向けられる | M1-03 | |
 | M1-05 | ログ出力を追加する（日ごと、7 日間保持、04 §12） | 古いログが消えるテスト | M1-04 | |
 | M1-06 | 未処理例外をログに残し、利用者に知らせる | 例外を起こして確認 | M1-05 | |

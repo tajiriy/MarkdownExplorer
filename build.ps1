@@ -94,6 +94,11 @@ Write-Host "=== 単体テスト ($Config) ===" -ForegroundColor Cyan
 Write-Host "対象: $testDll"
 
 # /Platform:x64 : アプリは 64bit で動かすため、テストも 64bit のプロセスで実行する（大量データの性能テストを含む）
-& $vstest $testDll /Platform:x64
-if ($LASTEXITCODE -ne 0) { Fail "単体テストに失敗しました（終了コード $LASTEXITCODE）" }
+# 出力は画面に出しながら受け取り、テストが 1 件も実行されなかったとき（アダプターが読み込めないなど）も失敗にする。
+# vstest は、テストが見つからなくても終了コード 0 を返すため
+& $vstest $testDll /Platform:x64 | Tee-Object -Variable vstestLines | Out-Host
+$vstestExit = $LASTEXITCODE
+if ($vstestExit -ne 0) { Fail "単体テストに失敗しました（終了コード $vstestExit）" }
+$executed = $vstestLines | Where-Object { $_ -match '(テストの合計数|Total tests):\s*[1-9]' }
+if (-not $executed) { Fail "単体テストが 1 件も実行されませんでした（テストのアダプターが読み込めていない可能性があります）" }
 exit 0
