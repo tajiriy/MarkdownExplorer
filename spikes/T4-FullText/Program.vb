@@ -14,6 +14,7 @@ Friend Module Program
         If args.Length >= 1 AndAlso args(0) = "probe" Then Return RunProbe()
         If args.Length >= 1 AndAlso args(0) = "ingest" Then Return RunIngest(args)
         If args.Length >= 1 AndAlso args(0) = "search" Then Return RunSearch(args)
+        If args.Length >= 1 AndAlso args(0) = "search-short" Then Return RunSearchShort()
         Console.WriteLine("使い方: T4-FullText.exe probe")
         Console.WriteLine("        T4-FullText.exe ingest [件数（既定 10000）] [平均バイト数（既定 8192）] [kana]   一時フォルダの fulltext.db に取り込む")
         Console.WriteLine("        T4-FullText.exe search                                                  3 文字以上の語の検索時間を測る")
@@ -67,6 +68,49 @@ Friend Module Program
                 Next
                 times.Sort()
                 Console.WriteLine("MATCH {0,-22} 一致 {1,6:N0} 件（読んだ行 {2}）  最小 {3,7:F1} ms  中央値 {4,7:F1} ms", query, total, rows, times(0), times(2))
+            Next
+        End Using
+        Return 0
+    End Function
+
+    ''' <summary>
+    ''' 1〜2 文字の語だけの検索と、3 文字以上の語と混ざったときの絞り込みの時間を測る（M0-18）。
+    ''' 上位 100 件を読む時間と、一致の総数を数える時間を分けて出す。
+    ''' </summary>
+    Private Function RunSearchShort() As Integer
+        If Not File.Exists(DatabasePath) Then
+            Console.WriteLine("データベースがありません。先に ingest を実行してください: {0}", DatabasePath)
+            Return 2
+        End If
+        Dim cases As New List(Of Tuple(Of String(), String)) From {
+            Tuple.Create(New String() {"仕様"}, CStr(Nothing)),
+            Tuple.Create(New String() {"設計"}, CStr(Nothing)),
+            Tuple.Create(New String() {"仕"}, CStr(Nothing)),
+            Tuple.Create(New String() {"仕様", "設計"}, CStr(Nothing)),
+            Tuple.Create(New String() {"ぬね"}, CStr(Nothing)),
+            Tuple.Create(New String() {"仕様"}, """スケジュール"""),
+            Tuple.Create(New String() {"仕"}, """performance"""),
+            Tuple.Create(New String() {"仕様"}, """かきく""")}
+        Using connection As New Microsoft.Data.Sqlite.SqliteConnection("Data Source=" & DatabasePath & ";Mode=ReadOnly")
+            connection.Open()
+            For Each item As Tuple(Of String(), String) In cases
+                Dim total As Integer = 0
+                Dim countMs As Double = 0
+                FullTextBench.SearchShort(connection, item.Item1, item.Item2, total, countMs)
+                Dim readTimes As New List(Of Double)()
+                Dim countTimes As New List(Of Double)()
+                Dim rows As Integer = 0
+                For i As Integer = 1 To 5
+                    Dim watch As Stopwatch = Stopwatch.StartNew()
+                    rows = FullTextBench.SearchShort(connection, item.Item1, item.Item2, total, countMs)
+                    Dim all As Double = watch.Elapsed.TotalMilliseconds
+                    countTimes.Add(countMs)
+                    readTimes.Add(all - countMs)
+                Next
+                readTimes.Sort()
+                countTimes.Sort()
+                Console.WriteLine("LIKE {0,-12} MATCH {1,-16} 一致 {2,6:N0} 件（読んだ行 {3}）  上位 100 件 {4,7:F1} ms  総数 {5,7:F1} ms（中央値）",
+                                  String.Join(" ", item.Item1), If(item.Item2, "（なし）"), total, rows, readTimes(2), countTimes(2))
             Next
         End Using
         Return 0

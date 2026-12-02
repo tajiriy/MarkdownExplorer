@@ -90,6 +90,44 @@ Friend NotInheritable Class FullTextBench
         End Using
     End Function
 
+    ''' <summary>
+    ''' 1〜2 文字の語の検索（M0-18。02 §3.9）。trigram の索引が使えないので、本文に LIKE '%語%' をかける（全件の走査）。
+    ''' matchQuery を渡したときは、3 文字以上の語の MATCH で候補を絞ってから、残りの語を LIKE で照合する（語が混ざるとき）。
+    ''' 上位 100 件（MATCH があれば bm25 の順、なければ取り込みの順）を、語の前後の抜粋付きで読む。一致の総数は countMs に分けて測る。
+    ''' </summary>
+    Friend Shared Function SearchShort(connection As SqliteConnection, shortTerms As String(), matchQuery As String,
+                                       ByRef total As Integer, ByRef countMs As Double) As Integer
+        Dim where As New StringBuilder()
+        If matchQuery IsNot Nothing Then where.Append("md_fts MATCH $q AND ")
+        For i As Integer = 0 To shortTerms.Length - 1
+            If i > 0 Then where.Append(" AND ")
+            where.Append("md_fts.body LIKE $l").Append(i)
+        Next
+        Dim countWatch As Stopwatch = Stopwatch.StartNew()
+        Using command As SqliteCommand = connection.CreateCommand()
+            command.CommandText = "SELECT count(*) FROM md_fts WHERE " & where.ToString()
+            AddShortParameters(command, shortTerms, matchQuery)
+            total = Convert.ToInt32(command.ExecuteScalar(), Globalization.CultureInfo.InvariantCulture)
+        End Using
+        countMs = countWatch.Elapsed.TotalMilliseconds
+        Using command As SqliteCommand = connection.CreateCommand()
+            ' 抜粋: 最初の語が現れる位置の前後（snippet は MATCH でしか使えないため）
+            command.CommandText = "SELECT d.path, substr(md_fts.body, max(instr(md_fts.body, $raw0) - 20, 1), 60) FROM md_fts JOIN md_doc d ON d.id = md_fts.rowid WHERE " &
+                                  where.ToString() &
+                                  If(matchQuery IsNot Nothing, " ORDER BY bm25(md_fts)", "") & " LIMIT 100"
+            AddShortParameters(command, shortTerms, matchQuery)
+            command.Parameters.AddWithValue("$raw0", shortTerms(0))
+            Return ReadAll(command)
+        End Using
+    End Function
+
+    Private Shared Sub AddShortParameters(command As SqliteCommand, shortTerms As String(), matchQuery As String)
+        If matchQuery IsNot Nothing Then command.Parameters.AddWithValue("$q", "{title body} : (" & matchQuery & ")")
+        For i As Integer = 0 To shortTerms.Length - 1
+            command.Parameters.AddWithValue("$l" & i.ToString(Globalization.CultureInfo.InvariantCulture), "%" & shortTerms(i) & "%")
+        Next
+    End Sub
+
     Friend Shared Function ReadAll(command As SqliteCommand) As Integer
         Dim rows As Integer = 0
         Using reader As SqliteDataReader = command.ExecuteReader()
