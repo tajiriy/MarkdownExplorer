@@ -48,20 +48,23 @@
     ''' <summary>項目 1 つの判定の結果。</summary>
     Public Structure RuleDecision
 
-        Public Sub New(included As Boolean, children As ChildPolicy, matchedRule As Boolean)
+        Public Sub New(included As Boolean, children As ChildPolicy)
             Me.Included = included
             Me.Children = children
-            Me.MatchedRule = matchedRule
         End Sub
+
+        ''' <summary>索引しない（配下も）。</summary>
+        Public Shared ReadOnly Property Excluded As RuleDecision
+            Get
+                Return New RuleDecision(False, ChildPolicy.ExcludeAll)
+            End Get
+        End Property
 
         ''' <summary>この項目を索引するか。</summary>
         Public ReadOnly Property Included As Boolean
 
         ''' <summary>この項目（フォルダ）の子の扱い。</summary>
         Public ReadOnly Property Children As ChildPolicy
-
-        ''' <summary>この項目そのものに当てはまるルールがあったか（隠し・システムの項目の扱いで使う。M1-31）。</summary>
-        Public ReadOnly Property MatchedRule As Boolean
 
     End Structure
 
@@ -76,7 +79,9 @@
     ''' - 除外された範囲（完全除外・中身を除外の配下、階層制限を超えた所）の中で含め直せるのは、例外だけ（02 §2.3 の「上位で除外・制限されていても索引する」）。
     '''   例外の配下でも、さらに深い所のルールは効く。
     ''' - 名前・ワイルドカードのルールは、どの階層の、その名前のフォルダ・ファイルにも当てはまる（階層制限も、当てはまるフォルダごとに効く）。
-    ''' - 例外のパスへ向かう経路の扱いは M1-32、隠し・システムの項目の扱いは M1-31。
+    ''' - 隠し・システムの項目（ルートが隠しを含めないとき）は、その項目にパスか名前で指定したルールがなければ索引せず、配下にも降りない。
+    '''   ルールがあれば、隠しでない項目と同じに判定する（02 §2.3。ワイルドカードのルールでは含め直さない。M1-31）。
+    ''' - 例外のパスへ向かう経路の扱いは M1-32。
     ''' </summary>
     Public NotInheritable Class RuleSet
 
@@ -132,10 +137,11 @@
 
         ''' <summary>
         ''' 項目 1 つを判定する。parent は親フォルダの <see cref="RuleDecision.Children"/>（ルートそのものを判定するときは <see cref="ChildPolicy.IncludeAll"/>）。
-        ''' fullPath は項目のパス（\\?\ なしの形）、name はその名前。
+        ''' fullPath は項目のパス（\\?\ なしの形）、name はその名前。hidden は、項目が隠し・システムの属性を持ち、ルートの設定が
+        ''' 隠しを含めない（既定）なら True（隠しを含めるルートでは、常に False を渡す）。
         ''' ルートより上の祖先にあるルールは見ない（ルートの扱いは M1-34・M1-43 で決める）。
         ''' </summary>
-        Public Function Evaluate(parent As ChildPolicy, fullPath As String, name As String) As RuleDecision
+        Public Function Evaluate(parent As ChildPolicy, fullPath As String, name As String, hidden As Boolean) As RuleDecision
             ' 親から受け継ぐ扱い
             Dim inherited As Boolean
             Dim defaultChildren As ChildPolicy
@@ -151,34 +157,46 @@
                     defaultChildren = ChildPolicy.ExcludeAll
             End Select
 
-            Dim winner As ExclusionRule = WinningRule(fullPath, name)
-            If winner Is Nothing Then Return New RuleDecision(inherited, If(inherited, defaultChildren, ChildPolicy.ExcludeAll), False)
+            Dim specific As Boolean
+            Dim winner As ExclusionRule = WinningRule(fullPath, name, specific)
 
             ' 除外された範囲の中で含め直せるのは、例外だけ
-            If winner.Kind = ExclusionKind.Exception Then Return New RuleDecision(True, ChildPolicy.IncludeAll, True)
-            If Not inherited Then Return New RuleDecision(False, ChildPolicy.ExcludeAll, True)
+            If winner IsNot Nothing AndAlso winner.Kind = ExclusionKind.Exception Then Return New RuleDecision(True, ChildPolicy.IncludeAll)
+            If Not inherited Then Return RuleDecision.Excluded
+            ' 隠し・システムの項目は、パスか名前で指定したルールがなければ索引しない。あれば、隠しでない項目と同じに判定する
+            ' （隠しであることで、隠しでない場合より広く含まれることはない）
+            If hidden AndAlso Not specific Then Return RuleDecision.Excluded
+            If winner Is Nothing Then Return New RuleDecision(True, defaultChildren)
             Select Case winner.Kind
                 Case ExclusionKind.Exclude
-                    Return New RuleDecision(False, ChildPolicy.ExcludeAll, True)
+                    Return RuleDecision.Excluded
                 Case ExclusionKind.ExcludeContents
-                    Return New RuleDecision(True, ChildPolicy.ExcludeAll, True)
+                    Return New RuleDecision(True, ChildPolicy.ExcludeAll)
                 Case Else
                     ' 階層制限。深さがなければ無制限（上位の階層制限を上書きする）
                     Dim children As ChildPolicy = If(winner.Depth.HasValue, ChildPolicy.Limited(winner.Depth.Value), ChildPolicy.IncludeAll)
-                    Return New RuleDecision(True, children, True)
+                    Return New RuleDecision(True, children)
             End Select
         End Function
 
         ''' <summary>
         ''' 項目に当てはまるルールのうち、優先するもの。パスで指定したルールが当てはまれば、その中から選ぶ。なければ名前・ワイルドカードの
         ''' ルールから選ぶ。どちらも 例外 &gt; 完全除外 &gt; 中身を除外 &gt; 階層制限 の順。当てはまるものがなければ Nothing。
+        ''' specific は、パスか名前で指定したルールが当てはまったか（隠し・システムの項目の扱いで使う）。
         ''' </summary>
-        Private Function WinningRule(fullPath As String, name As String) As ExclusionRule
+        Private Function WinningRule(fullPath As String, name As String, ByRef specific As Boolean) As ExclusionRule
+            specific = False
             Dim candidates As List(Of ExclusionRule) = Nothing
-            If _byPath.Count > 0 AndAlso fullPath IsNot Nothing AndAlso _byPath.TryGetValue(NormalizePath(fullPath), candidates) Then Return Better(Nothing, candidates)
+            If _byPath.Count > 0 AndAlso fullPath IsNot Nothing AndAlso _byPath.TryGetValue(NormalizePath(fullPath), candidates) Then
+                specific = True
+                Return Better(Nothing, candidates)
+            End If
             If name Is Nothing Then Return Nothing
             Dim winner As ExclusionRule = Nothing
-            If _byName.Count > 0 AndAlso _byName.TryGetValue(name, candidates) Then winner = Better(winner, candidates)
+            If _byName.Count > 0 AndAlso _byName.TryGetValue(name, candidates) Then
+                specific = True
+                winner = Better(winner, candidates)
+            End If
             For Each wildcard As Tuple(Of WildcardPattern, ExclusionRule) In _wildcards
                 If wildcard.Item1.IsMatch(name) Then winner = Better(winner, wildcard.Item2)
             Next

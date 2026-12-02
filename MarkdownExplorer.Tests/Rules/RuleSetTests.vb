@@ -5,15 +5,20 @@ Imports Microsoft.VisualStudio.TestTools.UnitTesting
 Public Class RuleSetTests
 
     Private Shared Function Compile(ParamArray rules As ExclusionRule()) As RuleSet
-        Return RuleSet.Compile(rules, Function(text) text.Replace("%LOCALAPPDATA%", "C:\Users\me\AppData\Local").Replace("%APPDATA%", "C:\Users\me\AppData\Roaming").Replace("%RELATIVE%", "relative"))
+        Return RuleSet.Compile(rules, Function(text) text.Replace("%LOCALAPPDATA%", "C:\Users\me\AppData\Local").Replace("%APPDATA%", "C:\Users\me\AppData\Roaming").Replace("%USERPROFILE%", "C:\Users\me").Replace("%RELATIVE%", "relative"))
     End Function
 
     ''' <summary>上から順に判定して、最後の項目の結果を返す（スキャンが降りていくのと同じ）。</summary>
     Private Shared Function Walk(rules As RuleSet, ParamArray paths As String()) As RuleDecision
+        Return WalkHidden(rules, New String() {}, paths)
+    End Function
+
+    ''' <summary><see cref="Walk"/> と同じ。hiddenPaths に挙げた項目は、隠し・システムの項目（ルートが隠しを含めない）として判定する。</summary>
+    Private Shared Function WalkHidden(rules As RuleSet, hiddenPaths As String(), ParamArray paths As String()) As RuleDecision
         Dim policy As ChildPolicy = ChildPolicy.IncludeAll
         Dim decision As RuleDecision = Nothing
         For Each path As String In paths
-            decision = rules.Evaluate(policy, path, IO.Path.GetFileName(path.TrimEnd("\"c)))
+            decision = rules.Evaluate(policy, path, IO.Path.GetFileName(path.TrimEnd("\"c)), hiddenPaths.Contains(path))
             policy = decision.Children
         Next
         Return decision
@@ -39,7 +44,7 @@ Public Class RuleSetTests
         Assert.AreEqual(ChildMode.ExcludeAll, folder.Children.Mode)
         Assert.IsFalse(Walk(rules, "D:\src", "D:\src\app", "D:\src\app\node_modules", "D:\src\app\node_modules\lodash").Included)
         ' 名前は大文字小文字を区別しない
-        Assert.IsTrue(Walk(rules, "D:\src", "D:\src\Node_Modules").MatchedRule)
+        Assert.AreEqual(ChildMode.ExcludeAll, Walk(rules, "D:\src", "D:\src\Node_Modules").Children.Mode)
     End Sub
 
     ''' <summary>階層制限: 指定フォルダから N 階層下まで（02 §2.3 の Program Files → 1 階層）。</summary>
@@ -157,7 +162,7 @@ Public Class RuleSetTests
         Assert.IsTrue(Walk(rules, "\\nas\share", "\\nas\share\new").Included)
         Assert.IsTrue(Walk(rules, "E:\", "E:\a").Included)
         Assert.IsFalse(Walk(rules, "E:\", "E:\a", "E:\a\b").Included)
-        Dim none As RuleDecision = rules.Evaluate(ChildPolicy.IncludeAll, Nothing, Nothing)
+        Dim none As RuleDecision = rules.Evaluate(ChildPolicy.IncludeAll, Nothing, Nothing, False)
         Assert.IsTrue(none.Included)
         Assert.AreEqual(ChildMode.IncludeAll, none.Children.Mode)
     End Sub
@@ -184,7 +189,79 @@ Public Class RuleSetTests
         Assert.IsFalse(Walk(rules, "D:\docs", "D:\docs\~$report.docx").Included)
         Assert.IsFalse(Walk(rules, "D:\docs", "D:\docs\thumbs.DB").Included)
         Assert.IsTrue(Walk(rules, "D:\docs", "D:\docs\report.docx").Included)
-        Assert.IsFalse(Walk(rules, "D:\docs", "D:\docs\report.docx").MatchedRule)
+    End Sub
+
+    ''' <summary>
+    ''' 隠し・システムの項目は、パスか名前で指定したルールがなければ索引せず、配下にも降りない（02 §2.3）。
+    ''' AppData・ProgramData（隠しフォルダ）は推奨プリセットの階層制限の範囲で、.git は名前の「中身を除外」でフォルダ自体が索引される。
+    ''' </summary>
+    <TestMethod>
+    Public Sub HiddenItemsNeedPathOrNameRule()
+        Dim rules As RuleSet = Compile(
+            New ExclusionRule(ExclusionKind.DepthLimit, "%USERPROFILE%\AppData", 2),
+            New ExclusionRule(ExclusionKind.DepthLimit, "C:\ProgramData", 1),
+            New ExclusionRule(ExclusionKind.ExcludeContents, ".git"),
+            New ExclusionRule(ExclusionKind.DepthLimit, ".c*", 1))
+        Dim appData As String() = {"C:\Users\me\AppData"}
+        Dim profile As String() = {"C:\", "C:\Users", "C:\Users\me", "C:\Users\me\AppData"}
+        Dim decision As RuleDecision = WalkHidden(rules, appData, profile)
+        Assert.IsTrue(decision.Included)
+        Assert.AreEqual(ChildPolicy.Limited(2), decision.Children)
+        Assert.IsTrue(WalkHidden(rules, appData, profile.Concat({"C:\Users\me\AppData\Roaming", "C:\Users\me\AppData\Roaming\Code"}).ToArray()).Included)
+        Assert.IsFalse(WalkHidden(rules, appData, profile.Concat({"C:\Users\me\AppData\Roaming", "C:\Users\me\AppData\Roaming\Code", "C:\Users\me\AppData\Roaming\Code\User"}).ToArray()).Included)
+        ' 範囲の中でも、ルールのない隠しの項目は索引しない
+        Assert.IsFalse(WalkHidden(rules, {"C:\Users\me\AppData", "C:\Users\me\AppData\Local\secret"}, profile.Concat({"C:\Users\me\AppData\Local", "C:\Users\me\AppData\Local\secret"}).ToArray()).Included)
+
+        Dim programData As String() = {"C:\ProgramData"}
+        Assert.IsTrue(WalkHidden(rules, programData, "C:\", "C:\ProgramData", "C:\ProgramData\App").Included)
+        Assert.IsFalse(WalkHidden(rules, programData, "C:\", "C:\ProgramData", "C:\ProgramData\App", "C:\ProgramData\App\x").Included)
+
+        Dim git As RuleDecision = WalkHidden(rules, {"D:\src\.git"}, "D:\src", "D:\src\.git")
+        Assert.IsTrue(git.Included)
+        Assert.AreEqual(ChildMode.ExcludeAll, git.Children.Mode)
+
+        ' ルールのない隠しの項目は、配下（隠しでなくても）も索引しない
+        Assert.IsFalse(WalkHidden(rules, {"D:\src\secret"}, "D:\src", "D:\src\secret").Included)
+        Assert.IsFalse(WalkHidden(rules, {"D:\src\secret"}, "D:\src", "D:\src\secret", "D:\src\secret\a.md").Included)
+        Assert.IsTrue(Walk(rules, "D:\src", "D:\src\secret", "D:\src\secret\a.md").Included, "隠しでなければ索引する")
+        Assert.IsFalse(WalkHidden(rules, {"D:\src\desktop.ini"}, "D:\src", "D:\src\desktop.ini").Included, "隠しのファイルも同じ")
+
+        ' ワイルドカードのルールでは含め直さない
+        Assert.IsFalse(WalkHidden(rules, {"D:\src\.cache"}, "D:\src", "D:\src\.cache").Included)
+        Assert.IsTrue(Walk(rules, "D:\src", "D:\src\.cache").Included)
+    End Sub
+
+    ''' <summary>隠しの項目に当てはまるパス・名前のルールは、種類ごとに隠しでない項目と同じに効く（例外・完全除外・中身を除外、名前の大文字小文字、ファイル）。</summary>
+    <TestMethod>
+    Public Sub HiddenItemsFollowTheirRules()
+        Dim rules As RuleSet = Compile(
+            New ExclusionRule(ExclusionKind.Exception, "C:\hide\keep"),
+            New ExclusionRule(ExclusionKind.ExcludeContents, ".git"),
+            New ExclusionRule(ExclusionKind.Exclude, "D:\x\.git"),
+            New ExclusionRule(ExclusionKind.ExcludeContents, "D:\y\.cache"))
+        Dim keep As RuleDecision = WalkHidden(rules, {"C:\hide\keep"}, "C:\", "C:\hide", "C:\hide\keep")
+        Assert.IsTrue(keep.Included)
+        Assert.AreEqual(ChildMode.IncludeAll, keep.Children.Mode)
+        Assert.IsFalse(WalkHidden(rules, {"D:\x\.git"}, "D:\x", "D:\x\.git").Included, "パスの完全除外が、名前の中身を除外より優先する")
+        Dim cache As RuleDecision = WalkHidden(rules, {"D:\y\.cache"}, "D:\y", "D:\y\.cache")
+        Assert.IsTrue(cache.Included)
+        Assert.AreEqual(ChildMode.ExcludeAll, cache.Children.Mode)
+        Assert.IsTrue(WalkHidden(rules, {"D:\z\.GIT"}, "D:\z", "D:\z\.GIT").Included, "名前は大文字小文字を区別しない")
+        ' サブモジュールの .git はファイル（隠し）。名前のルールがあれば索引する
+        Assert.IsTrue(WalkHidden(rules, {"D:\sub\.git"}, "D:\sub", "D:\sub\.git").Included)
+    End Sub
+
+    ''' <summary>隠しの項目にルールがあっても、隠しでない場合より広くは含めない（ほかのルールが勝てばそちらに従う）。</summary>
+    <TestMethod>
+    Public Sub HiddenNeverIncludesMoreThanVisible()
+        Dim rules As RuleSet = Compile(
+            New ExclusionRule(ExclusionKind.ExcludeContents, ".git"),
+            New ExclusionRule(ExclusionKind.Exclude, ".g*"),
+            New ExclusionRule(ExclusionKind.Exclude, "D:\data"),
+            New ExclusionRule(ExclusionKind.DepthLimit, "D:\data\.vs", Nothing))
+        Assert.IsFalse(WalkHidden(rules, {"D:\src\.git"}, "D:\src", "D:\src\.git").Included)
+        Assert.IsFalse(Walk(rules, "D:\src", "D:\src\.git").Included)
+        Assert.IsFalse(WalkHidden(rules, {"D:\data\.vs"}, "D:\", "D:\data", "D:\data\.vs").Included, "除外された範囲の中では、例外でなければ含め直さない")
     End Sub
 
     ''' <summary>使えないルールと、環境変数を展開できないルールは、警告を残して飛ばす。</summary>
