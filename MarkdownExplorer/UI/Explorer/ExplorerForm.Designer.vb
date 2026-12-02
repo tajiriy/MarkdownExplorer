@@ -331,6 +331,7 @@ Partial Class ExplorerForm
         Me.ItemList.TabIndex = 0
         Me.ItemList.UseCompatibleStateImageBehavior = False
         Me.ItemList.View = System.Windows.Forms.View.Details
+        Me.ItemList.VirtualMode = True
         '
         'NameColumn
         '
@@ -340,12 +341,12 @@ Partial Class ExplorerForm
         'ModifiedColumn
         '
         Me.ModifiedColumn.Text = "更新日時"
-        Me.ModifiedColumn.Width = 130
+        Me.ModifiedColumn.Width = 150
         '
         'TypeColumn
         '
         Me.TypeColumn.Text = "種類"
-        Me.TypeColumn.Width = 100
+        Me.TypeColumn.Width = 140
         '
         'SizeColumn
         '

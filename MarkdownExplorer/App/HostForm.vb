@@ -35,7 +35,10 @@ Public Class HostForm
     Private Sub OpenFirstWindow()
         Try
             ' 引数による選び分け（Markdown → ビューワなど）は M2-56
-            OpenWindow(New ExplorerForm())
+            ' 引数が絶対パスなら、そのフォルダを開く（仮。コマンドラインの解釈は M2-56）
+            Dim args As String() = Environment.GetCommandLineArgs()
+            Dim initialFolder As String = If(args.Length >= 2 AndAlso IO.Path.IsPathRooted(args(1)), args(1), Nothing)
+            OpenWindow(New ExplorerForm() With {.InitialFolder = initialFolder})
         Catch ex As Exception
             ' 最初のウィンドウを開けないと、見えるものが何もないプロセスが残り、単一インスタンスの受け口も塞ぐ。記録して知らせ、アプリを終える
             AppServices.Log.Write(LogLevel.Error, "最初のウィンドウを開けなかった", ex)

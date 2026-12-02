@@ -1,0 +1,61 @@
+﻿Imports System.IO
+Imports System.Threading
+Imports MarkdownExplorer.Core.FileSystem
+Imports Microsoft.VisualStudio.TestTools.UnitTesting
+
+<TestClass>
+Public Class FolderContentsTests
+
+    <TestMethod>
+    Public Sub FoldersFirstThenNameIgnoringCase()
+        Dim enumerator As New FakeDirectoryEnumerator()
+        enumerator.AddFile("C:\r\b.md", 1).AddFile("C:\r\A.txt", 1).AddFolder("C:\r\zeta").AddFolder("C:\r\Alpha")
+        Dim contents As FolderContents = FolderContents.Load(enumerator, "C:\r", False, CancellationToken.None)
+        CollectionAssert.AreEqual({"Alpha", "zeta", "A.txt", "b.md"}, contents.Entries.Select(Function(entry) entry.Name).ToArray())
+        Assert.AreEqual("C:\r", contents.Path)
+    End Sub
+
+    ''' <summary>既定では隠し・システムの項目を除く（M1-21 で切り替える）。</summary>
+    <TestMethod>
+    Public Sub HidesHiddenAndSystemUnlessRequested()
+        Dim enumerator As New FakeDirectoryEnumerator()
+        enumerator.AddFile("C:\r\visible.md", 1).AddFile("C:\r\hidden.md", 1, FileAttributes.Hidden).AddFile("C:\r\desktop.ini", 1, FileAttributes.Hidden Or FileAttributes.System)
+        CollectionAssert.AreEqual({"visible.md"}, FolderContents.Load(enumerator, "C:\r", False, CancellationToken.None).Entries.Select(Function(entry) entry.Name).ToArray())
+        Assert.AreEqual(3, FolderContents.Load(enumerator, "C:\r", True, CancellationToken.None).Entries.Count)
+    End Sub
+
+    <TestMethod>
+    Public Sub PropagatesEnumerationErrors()
+        Dim enumerator As New FakeDirectoryEnumerator()
+        enumerator.AddFile("C:\r\a.md", 1).FailAt("C:\r", 0, New UnauthorizedAccessException("拒否"))
+        Assert.ThrowsExactly(Of UnauthorizedAccessException)(
+            Sub()
+                FolderContents.Load(enumerator, "C:\r", False, CancellationToken.None)
+            End Sub)
+    End Sub
+
+    <TestMethod>
+    Public Sub EmptyFolderAndCancellation()
+        Dim enumerator As New FakeDirectoryEnumerator()
+        enumerator.AddFolder("C:\r\empty").AddFile("C:\r\a.md", 1)
+        Assert.AreEqual(0, FolderContents.Load(enumerator, "C:\r\empty", False, CancellationToken.None).Entries.Count)
+        Using source As New CancellationTokenSource()
+            source.Cancel()
+            Assert.ThrowsExactly(Of OperationCanceledException)(
+                Sub()
+                    FolderContents.Load(enumerator, "C:\r", False, source.Token)
+                End Sub)
+        End Using
+    End Sub
+
+    ''' <summary>大きさは KB 単位で切り上げ、桁区切りを付ける（標準エクスプローラと同じ）。フォルダは空。</summary>
+    <TestMethod>
+    Public Sub FormatsSizeInKilobytes()
+        Assert.AreEqual("0 KB", FolderContents.FormatSize(New FileEntry("a", FileAttributes.Archive, 0, DateTime.UtcNow)))
+        Assert.AreEqual("1 KB", FolderContents.FormatSize(New FileEntry("a", FileAttributes.Archive, 1, DateTime.UtcNow)))
+        Assert.AreEqual("1 KB", FolderContents.FormatSize(New FileEntry("a", FileAttributes.Archive, 1024, DateTime.UtcNow)))
+        Assert.AreEqual("1,206 KB", FolderContents.FormatSize(New FileEntry("a", FileAttributes.Archive, 1234567, DateTime.UtcNow)))
+        Assert.AreEqual("", FolderContents.FormatSize(New FileEntry("d", FileAttributes.Directory, 0, DateTime.UtcNow)))
+    End Sub
+
+End Class
