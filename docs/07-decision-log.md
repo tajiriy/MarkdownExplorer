@@ -19,6 +19,7 @@ NuGet パッケージと同梱する JS ライブラリ。本体に入れたも�
 | 日付 | タスク | 名前・バージョン | ライセンス | 対応フレームワーク | 用途 |
 |---|---|---|---|---|---|
 | 2026-12-02 | M0-02 | `Microsoft.Web.WebView2` 1.0.4370.26 | BSD-3-Clause 相当（Microsoft、パッケージの `LICENSE.txt`） | net462 以降（net48 で動作を確認） | T1 のスパイク（WebView2 の表示）。本体に入れるのは M2-01 で、`THIRDPARTY-NOTICES.txt` もそのときに書く（スパイクは配布しないため） |
+| 2026-12-02 | M0-03 | `Markdig` 1.6.0（依存: `System.Memory` 4.6.3 ほか、Microsoft、MIT） | BSD-2-Clause | net462・netstandard2.0 | T1 のスパイク（Markdown の変換）。本体に入れるのは M2-09 |
 
 ## 3. ユーザーに頼む確認
 
