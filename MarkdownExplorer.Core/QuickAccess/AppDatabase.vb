@@ -16,7 +16,7 @@ Namespace QuickAccess
     Public NotInheritable Class AppDatabase
 
         ''' <summary>この版が使うスキーマの版。</summary>
-        Public Const SchemaVersion As Integer = 2
+        Public Const SchemaVersion As Integer = 3
 
         Private ReadOnly _connectionString As String
         Private ReadOnly _clock As Func(Of DateTime)
@@ -164,10 +164,12 @@ Namespace QuickAccess
 
         ''' <summary>
         ''' 版ごとの移行（キーは移行した後の版）。版 2: 最近使ったに照合用のキーを足し、同じパスを 1 行にする（M1-75。版 1 は開発中にだけ使った形なので、
-        ''' 最近使ったの中身は捨てて作り直す）。
+        ''' 最近使ったの中身は捨てて作り直す）。版 3: ピンに照合用のキーを足し、同じパスは 1 つだけにする（M1-76。版 2 まではピンを書くコードが
+        ''' なかったので、作り直す）。
         ''' </summary>
         Private Shared ReadOnly Migrations As New Dictionary(Of Integer, String()) From {
-            {2, {"DROP TABLE IF EXISTS recent;", RecentTable, RecentIndex}}
+            {2, {"DROP TABLE IF EXISTS recent;", RecentTable, RecentIndex}},
+            {3, {"DROP TABLE IF EXISTS pin;", PinTable, PinIndex}}
         }
 
         ''' <summary>接続を開く（外部キーの制約を有効にして）。呼び出し側で閉じる。</summary>
@@ -209,6 +211,21 @@ Namespace QuickAccess
             End Using
         End Sub
 
+        ''' <summary>ピンの表（版 3。同じパスは 1 つだけピン留めする）。</summary>
+        Private Const PinTable As String =
+            "CREATE TABLE IF NOT EXISTS pin (
+                id          INTEGER PRIMARY KEY,
+                group_id    INTEGER NOT NULL REFERENCES pin_group(id),
+                path_key    TEXT    NOT NULL UNIQUE,
+                path        TEXT    NOT NULL,
+                alias       TEXT,
+                is_folder   INTEGER NOT NULL,
+                sort_order  INTEGER NOT NULL,
+                created_at  INTEGER NOT NULL
+            );"
+
+        Private Const PinIndex As String = "CREATE INDEX IF NOT EXISTS pin_group_id ON pin(group_id);"
+
         ''' <summary>最近使ったの表（版 2）。</summary>
         Private Const RecentTable As String =
             "CREATE TABLE IF NOT EXISTS recent (
@@ -233,16 +250,8 @@ Namespace QuickAccess
                 sort_order  INTEGER NOT NULL,
                 collapsed   INTEGER NOT NULL DEFAULT 0
             );",
-            "CREATE TABLE IF NOT EXISTS pin (
-                id          INTEGER PRIMARY KEY,
-                group_id    INTEGER NOT NULL REFERENCES pin_group(id),
-                path        TEXT    NOT NULL,
-                alias       TEXT,
-                is_folder   INTEGER NOT NULL,
-                sort_order  INTEGER NOT NULL,
-                created_at  INTEGER NOT NULL
-            );",
-            "CREATE INDEX IF NOT EXISTS pin_group_id ON pin(group_id);",
+            PinTable,
+            PinIndex,
             "CREATE TABLE IF NOT EXISTS usage (
                 path_key      TEXT    PRIMARY KEY,
                 path          TEXT    NOT NULL,

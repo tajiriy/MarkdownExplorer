@@ -428,7 +428,7 @@ sequenceDiagram
 - ピン・グループに変更があったら、エクスポートと同じ形式の JSON を `backups\` に保存する。
 - `index.bin` と `fulltext.db` はキャッシュなので、壊れていたら作り直す（§4.5）。
 
-`app.db` の主なテーブル（`Core.QuickAccess.AppDatabase`。M1-73。スキーマの版は `PRAGMA user_version` に持ち、古い版のファイルには版ごとの移行を当て、この版より新しい版のファイルは開かない。今は版 2。時刻は UTC の Unix 時間〔ミリ秒〕。接続は使うたびに開いて閉じ、外部キーの制約を接続ごとに有効にする）:
+`app.db` の主なテーブル（`Core.QuickAccess.AppDatabase`。M1-73。スキーマの版は `PRAGMA user_version` に持ち、古い版のファイルには版ごとの移行を当て、この版より新しい版のファイルは開かない。今は版 3。時刻は UTC の Unix 時間〔ミリ秒〕。接続は使うたびに開いて閉じ、外部キーの制約を接続ごとに有効にする）:
 
 ```sql
 CREATE TABLE pin_group (
@@ -441,6 +441,7 @@ CREATE TABLE pin_group (
 CREATE TABLE pin (
   id          INTEGER PRIMARY KEY,
   group_id    INTEGER NOT NULL REFERENCES pin_group(id),   -- ピンのあるグループは消せない
+  path_key    TEXT    NOT NULL UNIQUE,   -- 照合用（同じ場所は 1 つだけピン留めする）
   path        TEXT    NOT NULL,
   alias       TEXT,
   is_folder   INTEGER NOT NULL,
@@ -480,6 +481,7 @@ frecency の計算:
 - 「よく使うから外す」とした行（`hidden = 1`）は削除の対象外にする（印が消えて、1 回使っただけでまた表示されるのを防ぐため）。
 - `Core.QuickAccess.UsageStore`（M1-74）: 利用の記録（減衰させてから +1。表示用のパスは今回の表記）、上位の一覧（「よく使うから外す」とした行を除き、フォルダ・ファイルで絞る。ピン留め済みを除くのは呼び出し側）、外す印、削除（起動時に `app.db` を開いた後に行う）、全消去。時刻が戻っていたら減衰させない。外した行も、利用は数える（スコアは検索の並びにも使うため）。
 - `Core.QuickAccess.RecentStore`（M1-75）: 利用した順の一覧。同じパス（大文字小文字だけが違うものも）は 1 行にし、使うたびに消してから足し直して先頭へ上げる。表に残すのは新しいものから 200 件まで（表示は最新 20 件。件数は設定で変えられる）。1 件の削除と全消去。
+- `Core.QuickAccess.PinStore`（M1-76）: グループの作成・名前の変更・削除・並べ替え・折りたたみと、ピンの追加・削除・移動・並べ替え・別名・パスの付け替え。同じ場所は 1 つだけピン留めする。グループを指定せずにピン留めすると「未分類」（名前で探し、なければ作る）に入れる。グループを消すときは、ピンを「未分類」へ移すか一緒に消すかを呼び出し側が選ぶ。並びは 0 からの連番で、並べ替えのたびに振り直す。
 
 ## 12. ログとエラー処理
 

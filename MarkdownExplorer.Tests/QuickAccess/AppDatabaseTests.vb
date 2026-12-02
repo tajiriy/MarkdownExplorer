@@ -48,7 +48,7 @@ Public Class AppDatabaseTests
             Assert.AreEqual(CLng(AppDatabase.SchemaVersion), CLng(Scalar(connection, "PRAGMA user_version;")))
             Assert.AreEqual(1L, CLng(Scalar(connection, "PRAGMA foreign_keys;")), "外部キーの制約は接続ごとに有効")
             Execute(connection, "INSERT INTO pin_group (id, name, sort_order) VALUES (1, 'よく見る', 0);")
-            Execute(connection, "INSERT INTO pin (group_id, path, is_folder, sort_order, created_at) VALUES (1, 'D:\docs', 1, 0, 0);")
+            Execute(connection, "INSERT INTO pin (group_id, path_key, path, is_folder, sort_order, created_at) VALUES (1, 'D:\DOCS', 'D:\docs', 1, 0, 0);")
             Execute(connection, "INSERT INTO usage (path_key, path, is_folder, score, use_count, last_used_at) VALUES ('" & AppDatabase.PathKey("D:\ドキュメント\Ａ.md") &
                     "', 'D:\ドキュメント\Ａ.md', 0, 1.0, 1, 0);")
         End Using
@@ -59,7 +59,7 @@ Public Class AppDatabaseTests
                             "照合用のキーは、全角の英字も含めて大文字小文字を区別しない。表示用のパスは元の表記")
             Assert.ThrowsExactly(Of SqliteException)(Sub() Execute(connection, "INSERT INTO usage (path_key, path, is_folder, score, use_count, last_used_at) VALUES ('" &
                                                                    AppDatabase.PathKey("d:\ドキュメント\ａ.md") & "', 'x', 0, 1.0, 1, 0);"), "大文字小文字だけが違うパスは同じ行")
-            Assert.ThrowsExactly(Of SqliteException)(Sub() Execute(connection, "INSERT INTO pin (group_id, path, is_folder, sort_order, created_at) VALUES (9, 'x', 0, 0, 0);"),
+            Assert.ThrowsExactly(Of SqliteException)(Sub() Execute(connection, "INSERT INTO pin (group_id, path_key, path, is_folder, sort_order, created_at) VALUES (9, 'X', 'x', 0, 0, 0);"),
                                                      "ないグループのピンは入らない")
             Assert.ThrowsExactly(Of SqliteException)(Sub() Execute(connection, "DELETE FROM pin_group WHERE id = 1;"), "ピンのあるグループは消せない")
             Execute(connection, "DELETE FROM pin;")
@@ -236,6 +236,7 @@ Public Class AppDatabaseTests
         Using connection As SqliteConnection = New AppDatabase(path).OpenConnection()
             Assert.AreEqual(CLng(AppDatabase.SchemaVersion), CLng(Scalar(connection, "PRAGMA user_version;")))
             Assert.AreEqual(1L, CLng(Scalar(connection, "SELECT count(*) FROM pragma_table_info('recent') WHERE name = 'path_key';")), "最近使ったに照合用のキー")
+            Assert.AreEqual(1L, CLng(Scalar(connection, "SELECT count(*) FROM pragma_table_info('pin') WHERE name = 'path_key';")), "ピンに照合用のキー（版 3）")
             Assert.AreEqual(0L, CLng(Scalar(connection, "SELECT count(*) FROM recent;")), "最近使ったの中身は捨てる")
             Assert.AreEqual(2L, CLng(Scalar(connection, "SELECT use_count FROM usage WHERE path_key = 'D:\X';")), "よく使うの中身は残す")
         End Using
