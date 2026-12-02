@@ -820,6 +820,17 @@ Public Class ExplorerForm
         Return True
     End Function
 
+    ''' <summary>
+    ''' 一覧で文字を打つと、その文字で始まる項目へ飛ぶ（02 §5.2、M1-20）。打った文字の受け取りと選び直しは ListView が行い、
+    ''' 仮想リストでは探す先だけをここで答える（続けて打った文字は前の文字とつなげて、同じ文字を繰り返すと次の項目から探して渡してくる）。
+    ''' </summary>
+    Private Sub ItemList_SearchForVirtualItem(sender As Object, e As SearchForVirtualItemEventArgs) Handles ItemList.SearchForVirtualItem
+        ' 文字の検索には、いつも前方一致で答える。ListView の文字入力による検索は、IsPrefixSearch が False で届く（アプリで確かめた）。
+        ' 完全一致の検索（FindItemWithText）は使っていない
+        If Not e.IsTextSearch OrElse String.IsNullOrEmpty(e.Text) Then Return
+        e.Index = TypeAhead.FindIndex(_contents.Entries, Function(entry) entry.Name, e.Text, e.StartIndex)
+    End Sub
+
     ''' <summary>一覧のハンドルが作り直されたら、システムのイメージリストと並べ替えの矢印を付け直す。</summary>
     Private Sub ItemList_HandleCreated(sender As Object, e As EventArgs) Handles ItemList.HandleCreated
         ShellIcons.AttachSmallImageList(ItemList)
