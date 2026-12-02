@@ -23,8 +23,25 @@ Public Class MainForm
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                      "MarkdownExplorer.Spikes", "T1-WebView2", "WebView2")
 
-    ''' <summary>テンプレートの準備ができたら送る本文の HTML。</summary>
-    Private _pendingHtml As String
+    ''' <summary>表示する Markdown のパス。</summary>
+    Private _markdownPath As String
+
+    ''' <summary>
+    ''' 表示の時間の測定（M0-08）。01 §7.1 の測り方に合わせ、始点は「選択後の待ちが終わった時点」にあたる読み込みの前、
+    ''' 終点はページからの bodyPainted（本文の描画の完了）の受信。KaTeX と Mermaid は別に記録する。
+    ''' </summary>
+    Private ReadOnly _renderWatch As New Stopwatch()
+    Private _readMs As Double
+    Private _convertMs As Double
+    Private _postedAtMs As Double
+    ''' <summary>表示した回数と、繰り返す回数（環境変数 T1_RENDER_REPEAT。2 回目以降はテンプレートの読み込み済みの状態での表示）。</summary>
+    Private _renderCount As Integer
+    Private _renderRepeats As Integer
+    ''' <summary>
+    ''' ウォームアップ（環境変数 T1_WARMUP=1）: 最初に samples\sample.md を表示してから測る。
+    ''' 起動直後の初回の表示が遅い原因（Markdig の JIT、ページの最初のレイアウト）を、空打ちで消せるかを確かめるため。
+    ''' </summary>
+    Private _warmupPending As Boolean
 
     ''' <summary>ページから届いた CSP の違反の件数と、最初の 1 件の内容。描画の後に届くこともある。</summary>
     Private _cspViolations As Integer
@@ -73,12 +90,10 @@ Public Class MainForm
             Dim webFolder As String = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "web")
             WebView.CoreWebView2.SetVirtualHostNameToFolderMapping(AppHostName, webFolder, CoreWebView2HostResourceAccessKind.DenyCors)
 
-            Dim markdownPath As String = GetMarkdownPath()
-            _fileServer = New LocalFileServer(WebView.CoreWebView2, markdownPath)
-
-            ' ファイルの読み込みは UI スレッドの外で行う
-            Dim source As String = Await Task.Run(Function() File.ReadAllText(markdownPath, Encoding.UTF8))
-            _pendingHtml = MarkdownRenderer.ToHtml(source, Path.GetDirectoryName(markdownPath))
+            _markdownPath = GetMarkdownPath()
+            _fileServer = New LocalFileServer(WebView.CoreWebView2, _markdownPath)
+            Integer.TryParse(System.Environment.GetEnvironmentVariable("T1_RENDER_REPEAT"), _renderRepeats)
+            _warmupPending = System.Environment.GetEnvironmentVariable("T1_WARMUP") = "1"
 
             ' 環境の情報はタイトルに出し続ける（ステータスバーは描画の結果で上書きされ、長いと表示されないため）
             Text = String.Format("T1: WebView2 {0} / {1} / {2}",
@@ -106,17 +121,33 @@ Public Class MainForm
         Select Case type
             Case "ready"
                 Log("ページの準備ができた（ready）")
-                If _pendingHtml IsNot Nothing Then WebView.CoreWebView2.PostWebMessageAsString(_pendingHtml)
+                StartRender()
+            Case "bodyPainted"
+                Dim totalMs As Double = _renderWatch.Elapsed.TotalMilliseconds
+                If _warmupPending Then
+                    Log(String.Format("ウォームアップ（sample.md）: 合計 {0:F1} ms（変換 {1:F1}）", totalMs, _convertMs))
+                    Return
+                End If
+                _lastRender = String.Format("表示 {0} 回目: {1:F1} ms", _renderCount, totalMs)
+                Log(String.Format("表示 {0} 回目: 合計 {1:F1} ms（読み込み {2:F1} / 変換 {3:F1} / 送るまで {4:F1} / ページ: 本文 {5:F1}・描画待ち {6:F1}）",
+                                  _renderCount, totalMs, _readMs, _convertMs, _postedAtMs,
+                                  Convert.ToDouble(message("bodyMs")), Convert.ToDouble(message("paintMs"))))
+                ShowRenderStatus()
             Case "mouse"
                 ' マウスのサイドボタン。ページの既定の動作（履歴の移動）は JavaScript で止めてある
                 Log("マウスのサイドボタン（ページから）: " & CStr(message("button")))
             Case "zoom"
                 ChangeZoom(Convert.ToInt32(message("direction")), "Ctrl + ホイール（ページから）")
             Case "rendered"
-                _lastRender = String.Format("描画: 本文 {0:F1} ms / 数式 {1:F1} ms / 図 {2:F1} ms（{3} 個）",
-                                            Convert.ToDouble(message("bodyMs")), Convert.ToDouble(message("mathMs")),
-                                            Convert.ToDouble(message("diagramMs")), message("diagrams"))
-                ShowRenderStatus()
+                If _warmupPending Then
+                    _warmupPending = False
+                    StartRender()
+                    Return
+                End If
+                Log(String.Format("表示 {0} 回目: 数式 {1:F1} ms / 図 {2:F1} ms（{3} 個）",
+                                  _renderCount, Convert.ToDouble(message("mathMs")),
+                                  Convert.ToDouble(message("diagramMs")), message("diagrams")))
+                If _renderCount <= _renderRepeats Then StartRender()
             Case "csp"
                 _cspViolations += 1
                 If _firstCspViolation Is Nothing Then
@@ -128,6 +159,36 @@ Public Class MainForm
                 MessageBox.Show(Me, CStr(message("message")), "T1: ページでエラー", MessageBoxButtons.OK, MessageBoxIcon.Error)
         End Select
     End Sub
+
+    ''' <summary>
+    ''' 表示の 1 回分。読み込みと変換は UI スレッドの外で行い、本文の HTML をページへ送る（04 §7 の「再描画」）。
+    ''' </summary>
+    Private Async Sub StartRender()
+        Try
+            If Not _warmupPending Then _renderCount += 1
+            _renderWatch.Restart()
+            Dim markdownPath As String =
+                If(_warmupPending, Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "samples", "sample.md"), _markdownPath)
+            Dim result As Tuple(Of String, Double, Double) = Await Task.Run(Function() ReadAndConvert(markdownPath))
+            _readMs = result.Item2
+            _convertMs = result.Item3
+            _postedAtMs = _renderWatch.Elapsed.TotalMilliseconds
+            WebView.CoreWebView2.PostWebMessageAsString(result.Item1)
+        Catch ex As Exception
+            StatusLabel.Text = "表示に失敗しました: " & ex.Message
+            MessageBox.Show(Me, ex.ToString(), "T1: 表示に失敗しました", MessageBoxButtons.OK, MessageBoxIcon.Error)
+        End Try
+    End Sub
+
+    ''' <summary>Markdown を読み込んで HTML の本文に変換する。それぞれの時間（ms）も返す。</summary>
+    Private Shared Function ReadAndConvert(markdownPath As String) As Tuple(Of String, Double, Double)
+        Dim watch As Stopwatch = Stopwatch.StartNew()
+        Dim source As String = File.ReadAllText(markdownPath, Encoding.UTF8)
+        Dim readMs As Double = watch.Elapsed.TotalMilliseconds
+        watch.Restart()
+        Dim html As String = MarkdownRenderer.ToHtml(source, System.IO.Path.GetDirectoryName(markdownPath))
+        Return Tuple.Create(html, readMs, watch.Elapsed.TotalMilliseconds)
+    End Function
 
     ''' <summary>
     ''' アプリのショートカット。WebView2 にフォーカスがあるときのアクセラレータキー（Ctrl・Alt 付きのキー、F キーなど）も、

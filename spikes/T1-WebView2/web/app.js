@@ -40,7 +40,13 @@
     content.querySelectorAll('pre code').forEach(function (el) { hljs.highlightElement(el); });
     const bodyDone = performance.now();
 
+    // 本文の描画の完了（01 §7.1 の終点）: 次のフレームの描画が終わるまで待ってからホストへ知らせる
+    await new Promise(function (resolve) { requestAnimationFrame(function () { setTimeout(resolve, 0); }); });
+    const painted = performance.now();
+    post({ type: 'bodyPainted', bodyMs: bodyDone - start, paintMs: painted - bodyDone });
+
     // 01 §7.1 の測り方に合わせ、KaTeX と Mermaid の時間は本文と分けて記録する
+    const mathStart = performance.now();
     content.querySelectorAll('.math').forEach(function (el) {
       katex.render(stripMathDelimiters(el.textContent), el, { displayMode: el.tagName === 'DIV', throwOnError: false });
     });
@@ -58,7 +64,7 @@
       await mermaid.run({ nodes: diagrams });
     }
     const allDone = performance.now();
-    post({ type: 'rendered', bodyMs: bodyDone - start, mathMs: mathDone - bodyDone, diagramMs: allDone - mathDone, diagrams: diagrams.length });
+    post({ type: 'rendered', mathMs: mathDone - mathStart, diagramMs: allDone - mathDone, diagrams: diagrams.length });
   }
 
   // マウスのサイドボタン（button 3: 戻る、4: 進む）。ページの既定の動作（履歴の移動）を止め、ホストへ回す（04 §7）
