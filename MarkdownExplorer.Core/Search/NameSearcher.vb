@@ -55,7 +55,7 @@ Namespace Search
             If options.Limit < 0 Then Throw New ArgumentOutOfRangeException(NameOf(options), "Limit は 0 以上にします。")
             Dim hits As New List(Of SearchHit)()
             If query.IsEmpty Then Return New NameSearchResult(hits, New List(Of SearchHit)(), False)
-            Dim matcher As New QueryMatcher(query, index.Normalizer)
+            Dim matcher As New QueryMatcher(query, index.Normalizer, PinAliases.Resolve(index, options.QuickAccess))
             Dim scope As Integer = -1
             If options.ScopePath IsNot Nothing Then
                 scope = index.FindPath(options.ScopePath)

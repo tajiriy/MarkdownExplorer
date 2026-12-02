@@ -13,33 +13,39 @@ Namespace Search
     '''
     ''' 除外の語（02 §3.4、M1-69）は、除外でない語と同じ照合の結果を否定する。照合の対象は <see cref="QueryTerm.MatchesFullPath"/> で決める
     ''' （除外の名前の語はフルパスへの部分一致。除外のワイルドカード・<c>ext:</c> は、除外でないときと同じ対象）。<c>re:</c> は M3-32 で足す。
+    '''
+    ''' ピンの別名（02 §4.2、M1-80）は、除外でない名前の語（区切り文字・ワイルドカードを含まない語）だけが、名前と同じく部分一致で当てる。
+    ''' 名前に一致しなくても別名に一致すれば、部分一致の質で満たす（02 §3.7）。除外の語・パスを含む語・ワイルドカード・<c>ext:</c> は、別名を見ない
+    ''' （07 §1 #63）。
     ''' </summary>
     Friend NotInheritable Class QueryMatcher
 
         ''' <summary>まとまり（AND）ごとの、語（OR）の照合。</summary>
         Private ReadOnly _groups As TermMatcher()()
 
+        ''' <param name="aliases">ピンの別名（<see cref="PinAliases.Resolve"/>。同じ索引の項目の番号で引いたもの）。Nothing なら別名は見ない。</param>
         ''' <exception cref="NotSupportedException">まだ扱えない種類の語がある。</exception>
-        Public Sub New(query As SearchQuery, normalizer As TextNormalizer)
+        Public Sub New(query As SearchQuery, normalizer As TextNormalizer, Optional aliases As IReadOnlyList(Of PinAlias) = Nothing)
             If query Is Nothing Then Throw New ArgumentNullException(NameOf(query))
             If normalizer Is Nothing Then Throw New ArgumentNullException(NameOf(normalizer))
-            _groups = query.Groups.Select(Function(group) group.Alternatives.Select(Function(term) Compile(term, normalizer)).ToArray()).ToArray()
+            _groups = query.Groups.Select(Function(group) group.Alternatives.Select(Function(term) Compile(term, normalizer, aliases)).ToArray()).ToArray()
         End Sub
 
-        Private Shared Function Compile(term As QueryTerm, normalizer As TextNormalizer) As TermMatcher
-            Dim matcher As TermMatcher = CompileTarget(term, normalizer)
+        Private Shared Function Compile(term As QueryTerm, normalizer As TextNormalizer, aliases As IReadOnlyList(Of PinAlias)) As TermMatcher
+            ' 除外の語は別名を見ない（除外の名前の語はフルパスに当てるので、そもそも別名の照合にならないが、念のため渡さない）
+            Dim matcher As TermMatcher = CompileTarget(term, normalizer, If(term.Negated, Nothing, aliases))
             If term.Negated Then Return New NegatedTermMatcher(matcher)
             Return matcher
         End Function
 
         ''' <summary>語の照合（除外なら、否定する前のもの）。</summary>
-        Private Shared Function CompileTarget(term As QueryTerm, normalizer As TextNormalizer) As TermMatcher
+        Private Shared Function CompileTarget(term As QueryTerm, normalizer As TextNormalizer, aliases As IReadOnlyList(Of PinAlias)) As TermMatcher
             Select Case term.Kind
                 Case TermKind.Name, TermKind.Path
                     Dim normalized As String = normalizer.Normalize(term.Argument)
                     ' フルパスに当てる語（パスを含む語と、除外の名前の語）。正規化した語に \ が残らなくても、フルパスへの部分一致として扱える
                     If term.MatchesFullPath Then Return New PathTermMatcher(New SubstringMatcher(normalized))
-                    Return New NameTermMatcher(New SubstringMatcher(normalized))
+                    Return New NameTermMatcher(New SubstringMatcher(normalized), aliases)
                 Case TermKind.Wildcard
                     ' 区切り文字を含むか（フルパスに当てるか）は、正規化した後のパターンで決める（区切り文字の判定と正規化がずれても、例外にしない）
                     Return New WildcardTermMatcher(New WildcardMatcher(normalizer.Normalize(term.Argument)))
@@ -106,19 +112,48 @@ Namespace Search
 
     End Class
 
-    ''' <summary>名前に当てる部分一致の語（M1-65）。</summary>
+    ''' <summary>
+    ''' 名前に当てる部分一致の語（M1-65）。ピンの別名（M1-80）にも当て、名前に一致しなくても別名に一致すれば部分一致の質で満たす。
+    ''' 別名に語を含む項目は <see cref="Prepare"/> で 1 回だけ求め、項目の番号のビットで印を付けておく（走査では、名前に一致しなかった項目のビットを見るだけ）。
+    ''' </summary>
     Friend NotInheritable Class NameTermMatcher
         Inherits TermMatcher
 
         Private ReadOnly _matcher As SubstringMatcher
 
-        Public Sub New(matcher As SubstringMatcher)
+        ''' <summary>ピンの別名（なければ Nothing）。</summary>
+        Private ReadOnly _aliases As IReadOnlyList(Of PinAlias)
+
+        ''' <summary>別名に語を含む項目の印（項目の番号のビット。<see cref="Prepare"/> で作る。そういう項目がなければ Nothing）。</summary>
+        Private _aliasBits As Long()
+
+        Public Sub New(matcher As SubstringMatcher, Optional aliases As IReadOnlyList(Of PinAlias) = Nothing)
             _matcher = matcher
+            _aliases = aliases
+        End Sub
+
+        Public Overrides Sub Prepare(index As NameIndex, cancellationToken As CancellationToken)
+            Dim bits As Long() = Nothing
+            If _aliases IsNot Nothing Then
+                For Each [alias] As PinAlias In _aliases
+                    cancellationToken.ThrowIfCancellationRequested()
+                    If [alias].Entry < 0 OrElse [alias].Entry >= index.Count Then Continue For
+                    If _matcher.IndexOf([alias].Normalized, 0, [alias].Normalized.Length) < 0 Then Continue For
+                    If bits Is Nothing Then bits = New Long((index.Count + 63) \ 64 - 1) {}
+                    bits([alias].Entry >> 6) = bits([alias].Entry >> 6) Or (1L << ([alias].Entry And 63))
+                Next
+            End If
+            _aliasBits = bits
         End Sub
 
         Public Overrides Function Match(entry As EntryCursor) As MatchQuality
-            Return _matcher.Match(entry.NormalizedChars, entry.NormalizedStart, entry.NormalizedLength,
-                                  entry.DisplayChars, entry.DisplayStart, entry.DisplayLength, (entry.Flags And EntryFlags.Directory) = 0)
+            Dim quality As MatchQuality = _matcher.Match(entry.NormalizedChars, entry.NormalizedStart, entry.NormalizedLength,
+                                                         entry.DisplayChars, entry.DisplayStart, entry.DisplayLength, (entry.Flags And EntryFlags.Directory) = 0)
+            If quality = MatchQuality.None AndAlso _aliasBits IsNot Nothing Then
+                Dim number As Integer = entry.EntryIndex
+                If (number >> 6) < _aliasBits.Length AndAlso (_aliasBits(number >> 6) And (1L << (number And 63))) <> 0 Then Return MatchQuality.Substring
+            End If
+            Return quality
         End Function
 
     End Class
