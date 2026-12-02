@@ -22,6 +22,8 @@ Public Class ExplorerForm
     Private _pendingHistoryIndex As Integer = -1
     ''' <summary>次にフォルダを表示し終えたときにステータスバーに出す知らせ（最初のフォルダを開けなかった理由。M1-25a）。</summary>
     Private _pendingNotice As String
+    ''' <summary>選択の表示を更新する予約があるか（続けて届く選択の変化を、1 回の数え直しにまとめる。M1-26）。</summary>
+    Private _selectionUpdatePending As Boolean
 
     ' パンくず（M1-17）。表示中のフォルダの階層
     Private _breadcrumbSegments As New List(Of BreadcrumbSegment)()
@@ -279,7 +281,7 @@ Public Class ExplorerForm
             UpdateNavigationButtons()
             If Not String.Equals(path, _watchedPath, StringComparison.OrdinalIgnoreCase) Then StartWatching(path)
             If _pendingNotice IsNot Nothing Then
-                IndexStatusLabel.Text = _pendingNotice
+                MessageLabel.Text = _pendingNotice
                 _pendingNotice = Nothing
             End If
             ' 並べ替えている間に列見出しがクリックされていたら、その順に並べ直す
@@ -489,6 +491,51 @@ Public Class ExplorerForm
         settings.PreviewWidth = _logicalPreviewWidth
         settings.ColumnWidths = If(_logicalColumnWidths Is Nothing, New List(Of Integer)(), _logicalColumnWidths.ToList())
         If Not String.IsNullOrEmpty(CurrentFolder) Then settings.LastFolder = CurrentFolder
+    End Sub
+
+    ''' <summary>
+    ''' 選択が変わった（M1-26）。仮想リストでは、Shift での範囲の選択は VirtualItemsSelectionRangeChanged だけで届くので、両方を受ける。
+    ''' 1 回の操作で何度も届くので、まとめて 1 回だけ数え直す。
+    ''' </summary>
+    Private Sub ItemList_SelectedIndexChanged(sender As Object, e As EventArgs) Handles ItemList.SelectedIndexChanged
+        ScheduleSelectionUpdate()
+    End Sub
+
+    Private Sub ItemList_VirtualItemsSelectionRangeChanged(sender As Object, e As ListViewVirtualItemsSelectionRangeChangedEventArgs) Handles ItemList.VirtualItemsSelectionRangeChanged
+        ScheduleSelectionUpdate()
+    End Sub
+
+    Private Sub ScheduleSelectionUpdate()
+        If _selectionUpdatePending OrElse Not IsHandleCreated Then Return
+        _selectionUpdatePending = True
+        Try
+            BeginInvoke(New MethodInvoker(AddressOf UpdateSelectionLabel))
+        Catch ex As InvalidOperationException
+            ' 閉じる途中でハンドルがなくなった
+            _selectionUpdatePending = False
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' ステータスバーに選択の数と、選んだファイルの大きさの合計を出す（標準エクスプローラと同じく「3 個の項目を選択  1.17 MB」。フォルダの大きさは数えない）。
+    ''' </summary>
+    Private Sub UpdateSelectionLabel()
+        ' SelectedIndices の列挙は LVM_GETNEXTITEM を順に送る（1 万件の全選択で約 9 ms。M1-26 で測った）
+        _selectionUpdatePending = False
+        If IsDisposed Then Return
+        Dim count As Integer = ItemList.SelectedIndices.Count
+        If count = 0 Then
+            SelectionLabel.Text = ""
+            Return
+        End If
+        Dim total As Long = 0
+        Dim hasFile As Boolean = False
+        For Each index As Integer In ItemList.SelectedIndices
+            If index >= _contents.Entries.Count OrElse _contents.Entries(index).IsDirectory Then Continue For
+            total += _contents.Entries(index).Size
+            hasFile = True
+        Next
+        SelectionLabel.Text = String.Format("{0:N0} 個の項目を選択", count) & If(hasFile, "  " & SizeText.FormatTotal(total), "")
     End Sub
 
     ''' <summary>フォーカスのある項目の名前（なければ Nothing）。</summary>
@@ -707,13 +754,13 @@ Public Class ExplorerForm
     ''' <summary>開けなかったことをステータスバーに出す。一覧と表示中のフォルダ（CurrentFolder）は前のままにする。</summary>
     Private Sub ShowError(path As String, ex As Exception)
         ItemCountLabel.Text = String.Format("{0:N0} 個の項目", _contents.Entries.Count)
-        IndexStatusLabel.Text = "開けません: " & path & "（" & ex.Message & "）"
+        MessageLabel.Text = "開けません: " & path & "（" & ex.Message & "）"
     End Sub
 
     Private Sub ShowContents(contents As FolderContents)
         ' 仮想リストは、項目の数が変わっても選択の番号を残すので、別のフォルダの項目が選ばれたままにならないように消す
         ItemList.SelectedIndices.Clear()
-        IndexStatusLabel.Text = ""
+        MessageLabel.Text = ""
         ' ファイルごとのアイコンは、フォルダを移るたびに取り直す（前のフォルダの要求を捨て、失敗した結果も残さない）
         _fileIcons.Clear()
         _pendingFileIcons.Clear()
@@ -726,6 +773,8 @@ Public Class ExplorerForm
         ItemCountLabel.Text = String.Format("{0:N0} 個の項目", contents.Entries.Count)
         _breadcrumbSegments = Breadcrumb.Split(contents.Path)
         LayoutBreadcrumb()
+        ' 読み直しで選択を戻しても、同じ項目の大きさが変わっただけでは選択の知らせが来ないことがあるので、数え直す
+        ScheduleSelectionUpdate()
     End Sub
 
     ''' <summary>
@@ -949,7 +998,7 @@ Public Class ExplorerForm
         Dim text As String = AddressTextBox.Text
         Dim path As String = AddressInput.Resolve(text, If(String.IsNullOrEmpty(CurrentFolder), Nothing, CurrentFolder))
         If path Is Nothing Then
-            IndexStatusLabel.Text = "パスとして読めません: " & text
+            MessageLabel.Text = "パスとして読めません: " & text
             Return
         End If
         EndAddressEdit()
@@ -968,7 +1017,7 @@ Public Class ExplorerForm
             kind = Await Task.Run(Function() PathKind(path))
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Error, "アドレスを確かめる途中で想定外のエラー: " & path, ex)
-            If Not IsDisposed Then IndexStatusLabel.Text = "開けません: " & path & "（" & ex.Message & "）"
+            If Not IsDisposed Then MessageLabel.Text = "開けません: " & path & "（" & ex.Message & "）"
             Return
         End Try
         ' 確かめている間に、利用者が別のフォルダへ移ったら何もしない
@@ -1124,7 +1173,7 @@ Public Class ExplorerForm
         Catch ex As Exception
             ' 想定外。記録して知らせ、一覧は前の順のままにする（利用者の操作なので、アプリは止めない）
             AppServices.Log.Write(LogLevel.Error, "並べ替えの途中で想定外のエラー: " & contents.Path, ex)
-            If version = _sortVersion Then IndexStatusLabel.Text = "並べ替えられません（" & ex.Message & "）"
+            If version = _sortVersion Then MessageLabel.Text = "並べ替えられません（" & ex.Message & "）"
             Return
         End Try
         ' 並べ替えている間に、別の並べ替えやフォルダの移動があったら捨てる
@@ -1190,7 +1239,7 @@ Public Class ExplorerForm
             Else
                 AppServices.Log.Write(LogLevel.Error, "開く途中で想定外のエラー: " & fullPath, ex)
             End If
-            If Not IsDisposed Then IndexStatusLabel.Text = "開けません: " & entry.Name & "（" & ex.Message & "）"
+            If Not IsDisposed Then MessageLabel.Text = "開けません: " & entry.Name & "（" & ex.Message & "）"
         End Try
     End Sub
 

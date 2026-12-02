@@ -58,6 +58,7 @@ Partial Class ExplorerForm
         Me.StatusBar = New System.Windows.Forms.StatusStrip()
         Me.ItemCountLabel = New System.Windows.Forms.ToolStripStatusLabel()
         Me.SelectionLabel = New System.Windows.Forms.ToolStripStatusLabel()
+        Me.MessageLabel = New System.Windows.Forms.ToolStripStatusLabel()
         Me.IndexStatusLabel = New System.Windows.Forms.ToolStripStatusLabel()
         Me.WatchStatusLabel = New System.Windows.Forms.ToolStripStatusLabel()
         Me.ScanStatusLabel = New System.Windows.Forms.ToolStripStatusLabel()
@@ -402,7 +403,7 @@ Partial Class ExplorerForm
         '
         'StatusBar
         '
-        Me.StatusBar.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.ItemCountLabel, Me.SelectionLabel, Me.IndexStatusLabel, Me.WatchStatusLabel, Me.ScanStatusLabel})
+        Me.StatusBar.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.ItemCountLabel, Me.SelectionLabel, Me.MessageLabel, Me.IndexStatusLabel, Me.WatchStatusLabel, Me.ScanStatusLabel})
         Me.StatusBar.Location = New System.Drawing.Point(0, 717)
         Me.StatusBar.Name = "StatusBar"
         Me.StatusBar.Size = New System.Drawing.Size(1184, 24)
@@ -418,12 +419,17 @@ Partial Class ExplorerForm
         Me.SelectionLabel.Name = "SelectionLabel"
         Me.SelectionLabel.Size = New System.Drawing.Size(0, 19)
         '
+        'MessageLabel
+        '
+        Me.MessageLabel.Name = "MessageLabel"
+        Me.MessageLabel.Size = New System.Drawing.Size(1169, 19)
+        Me.MessageLabel.Spring = True
+        Me.MessageLabel.TextAlign = System.Drawing.ContentAlignment.MiddleLeft
+        '
         'IndexStatusLabel
         '
         Me.IndexStatusLabel.Name = "IndexStatusLabel"
-        Me.IndexStatusLabel.Size = New System.Drawing.Size(1169, 19)
-        Me.IndexStatusLabel.Spring = True
-        Me.IndexStatusLabel.TextAlign = System.Drawing.ContentAlignment.MiddleLeft
+        Me.IndexStatusLabel.Size = New System.Drawing.Size(0, 19)
         '
         'WatchStatusLabel
         '
@@ -526,6 +532,7 @@ Partial Class ExplorerForm
     Friend WithEvents StatusBar As System.Windows.Forms.StatusStrip
     Friend WithEvents ItemCountLabel As System.Windows.Forms.ToolStripStatusLabel
     Friend WithEvents SelectionLabel As System.Windows.Forms.ToolStripStatusLabel
+    Friend WithEvents MessageLabel As System.Windows.Forms.ToolStripStatusLabel
     Friend WithEvents IndexStatusLabel As System.Windows.Forms.ToolStripStatusLabel
     Friend WithEvents WatchStatusLabel As System.Windows.Forms.ToolStripStatusLabel
     Friend WithEvents ScanStatusLabel As System.Windows.Forms.ToolStripStatusLabel
