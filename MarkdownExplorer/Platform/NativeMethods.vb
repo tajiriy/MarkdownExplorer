@@ -15,6 +15,18 @@ Namespace Platform
         Friend Shared Function ShowWindow(hWnd As IntPtr, nCmdShow As Integer) As <MarshalAs(UnmanagedType.Bool)> Boolean
         End Function
 
+        ''' <summary>マウスの戻る／進むボタンや、キーボードのブラウザ用のキーから届くコマンド（子のウィンドウから親へ送られる）。</summary>
+        Friend Const WM_APPCOMMAND As Integer = &H319
+        Friend Const APPCOMMAND_BROWSER_BACKWARD As Integer = 1
+        Friend Const APPCOMMAND_BROWSER_FORWARD As Integer = 2
+        ''' <summary>lParam の上位の語のうち、コマンドではない部分（どの装置から来たか）。</summary>
+        Private Const FAPPCOMMAND_MASK As Integer = &HF000
+
+        ''' <summary>WM_APPCOMMAND の lParam から、コマンド（APPCOMMAND_*）を取り出す（GET_APPCOMMAND_LPARAM）。</summary>
+        Friend Shared Function GetAppCommand(lParam As IntPtr) As Integer
+            Return CInt((lParam.ToInt64() >> 16) And &HFFFFL) And Not FAPPCOMMAND_MASK
+        End Function
+
     End Class
 
 End Namespace

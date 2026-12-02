@@ -15,6 +15,11 @@ Public Class ExplorerForm
     ''' <summary>フォルダの移動のたびに上げる。待っている間に利用者が別のフォルダへ移ったら、古い操作の結果で移動しないために使う。</summary>
     Private _navigationVersion As Integer
 
+    ' 履歴（M1-16）。ウィンドウごとに持つ。履歴は移動に成功したときだけ進める。
+    ' _pendingHistoryIndex は、戻る／進むで読み込んでいる先の位置（続けて押したときに、その先から数えるため。読み込んでいなければ -1）
+    Private ReadOnly _history As New NavigationHistory(Of HistoryEntry)()
+    Private _pendingHistoryIndex As Integer = -1
+
     ' アイコン（M1-12）: 拡張子ごとのキャッシュと、ファイルごとに取ったもの
     Private ReadOnly _keyIcons As New Dictionary(Of String, ShellIconInfo)(StringComparer.Ordinal)
     Private ReadOnly _fileIcons As New Dictionary(Of String, Integer)(StringComparer.OrdinalIgnoreCase)
@@ -54,6 +59,7 @@ Public Class ExplorerForm
         _logicalSidebarWidth = MainSplit.SplitterDistance
         _logicalPreviewWidth = ContentSplit.Panel2.Width
         ApplyDpiLayout()
+        UpdateNavigationButtons()
         NavigateTo(If(InitialFolder, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)))
     End Sub
 
@@ -113,12 +119,20 @@ Public Class ExplorerForm
         _logicalPreviewWidth = ToLogical(ContentSplit.Panel2.Width)
     End Sub
 
+    ''' <summary>フォルダを開く（M1-11）。履歴に足す（M1-16）。</summary>
+    Friend Sub NavigateTo(path As String)
+        LoadFolder(path, -1, Nothing)
+    End Sub
+
     ''' <summary>
-    ''' フォルダを開く（M1-11）。列挙は UI スレッドの外で行い、前の読み込みは取り消す。
-    ''' 開けない（アクセス拒否・ない・切断）ときは、記録してステータスバーに出す。
+    ''' フォルダを読み込んで表示する。列挙は UI スレッドの外で行い、前の読み込みは取り消す。
+    ''' 開けない（アクセス拒否・ない・切断）ときは、記録してステータスバーに出し、表示も履歴も前のままにする。
+    ''' historyIndex は、戻る／進むで履歴の中へ移るときの位置（-1 なら新しい場所として履歴に足す）。
+    ''' selectName は、表示した後で選ぶ項目の名前（上へ・戻るで、元いたフォルダを選ぶため）。
     ''' </summary>
-    Friend Async Sub NavigateTo(path As String)
+    Private Async Sub LoadFolder(path As String, historyIndex As Integer, selectName As String)
         _navigationVersion += 1
+        _pendingHistoryIndex = historyIndex
         If _loadCancellation IsNot Nothing Then _loadCancellation.Cancel()
         Dim source As New CancellationTokenSource()
         _loadCancellation = source
@@ -134,7 +148,13 @@ Public Class ExplorerForm
                 contents = Await SortAsync(contents, column, descending)
                 If source.IsCancellationRequested Then Return
             End If
+            Dim leavingName As String = FocusedEntryName()
+            Dim samePath As Boolean = String.Equals(path, _contents.Path, StringComparison.OrdinalIgnoreCase)
             ShowContents(contents)
+            UpdateHistory(path, historyIndex, leavingName)
+            ' 同じフォルダを開き直したときは、フォーカスのあった項目を選び直す
+            SelectEntry(If(selectName, If(samePath, leavingName, Nothing)))
+            UpdateNavigationButtons()
             ' 並べ替えている間に列見出しがクリックされていたら、その順に並べ直す
             If column <> _sortColumn OrElse descending <> _sortDescending Then ResortCurrent()
             ' 01 §7.1 の「フォルダ表示」の測り方（移動の操作 → 一覧に全項目が並ぶ）に合わせて、描き終えるまでを測る
@@ -153,10 +173,141 @@ Public Class ExplorerForm
             AppServices.Log.Write(LogLevel.Error, "フォルダを開く途中で想定外のエラー: " & path, ex)
             ShowError(path, ex)
         Finally
-            If _loadCancellation Is source Then _loadCancellation = Nothing
+            If _loadCancellation Is source Then
+                _loadCancellation = Nothing
+                _pendingHistoryIndex = -1
+            End If
             source.Dispose()
         End Try
     End Sub
+
+    ''' <summary>
+    ''' 移動に成功したら履歴を進める。離れるフォルダの項目には、フォーカスのあった項目の名前を覚えておく（戻ったときに選ぶ）。
+    ''' 同じフォルダを開き直したときは、履歴に足さない。
+    ''' </summary>
+    Private Sub UpdateHistory(path As String, historyIndex As Integer, leavingName As String)
+        If _history.Index >= 0 Then _history.ReplaceCurrent(New HistoryEntry(_history.Current.Path, leavingName))
+        If historyIndex >= 0 Then
+            _history.MoveTo(historyIndex)
+        ElseIf _history.Index < 0 OrElse Not String.Equals(_history.Current.Path, path, StringComparison.OrdinalIgnoreCase) Then
+            _history.Visit(New HistoryEntry(path, Nothing))
+        End If
+    End Sub
+
+    ''' <summary>戻る（Alt+←、一覧での Backspace、マウスの戻るボタン）。読み込み中なら、その先から数える。</summary>
+    Private Sub GoBack()
+        Dim from As Integer = If(_pendingHistoryIndex >= 0, _pendingHistoryIndex, _history.Index)
+        If from > 0 Then GoToHistory(from - 1)
+    End Sub
+
+    ''' <summary>進む（Alt+→、マウスの進むボタン）。</summary>
+    Private Sub GoForward()
+        Dim from As Integer = If(_pendingHistoryIndex >= 0, _pendingHistoryIndex, _history.Index)
+        If from >= 0 AndAlso from < _history.Count - 1 Then GoToHistory(from + 1)
+    End Sub
+
+    Private Sub GoToHistory(position As Integer)
+        Dim entry As HistoryEntry = _history(position)
+        LoadFolder(entry.Path, position, entry.FocusedName)
+    End Sub
+
+    ''' <summary>上のフォルダへ（Alt+↑）。いたフォルダを選んだ状態にする。ドライブの直下と UNC の共有より上には行かない。</summary>
+    Private Sub GoUp()
+        Dim parent As String = FolderPath.GetParent(CurrentFolder)
+        If parent IsNot Nothing Then LoadFolder(parent, -1, FolderPath.GetName(CurrentFolder))
+    End Sub
+
+    Private Sub UpdateNavigationButtons()
+        BackButton.Enabled = _history.CanGoBack
+        ForwardButton.Enabled = _history.CanGoForward
+        UpButton.Enabled = FolderPath.GetParent(CurrentFolder) IsNot Nothing
+    End Sub
+
+    Private Sub BackButton_Click(sender As Object, e As EventArgs) Handles BackButton.Click
+        GoBack()
+    End Sub
+
+    Private Sub ForwardButton_Click(sender As Object, e As EventArgs) Handles ForwardButton.Click
+        GoForward()
+    End Sub
+
+    Private Sub UpButton_Click(sender As Object, e As EventArgs) Handles UpButton.Click
+        GoUp()
+    End Sub
+
+    ''' <summary>戻る・進む・上へのキー（03 §5.2）。Backspace は一覧にフォーカスがあるときだけ（検索ボックスなどでは文字を消す）。</summary>
+    Protected Overrides Function ProcessCmdKey(ByRef msg As Message, keyData As Keys) As Boolean
+        Select Case keyData
+            Case Keys.Alt Or Keys.Left
+                GoBack()
+                Return True
+            Case Keys.Alt Or Keys.Right
+                GoForward()
+                Return True
+            Case Keys.Alt Or Keys.Up
+                GoUp()
+                Return True
+            Case Keys.Back
+                If ItemList.Focused Then
+                    GoBack()
+                    Return True
+                End If
+        End Select
+        Return MyBase.ProcessCmdKey(msg, keyData)
+    End Function
+
+    ''' <summary>
+    ''' マウスの戻る／進むボタン（03 §4）。ボタンは押した場所のコントロールに届き、OS が WM_APPCOMMAND にして親へ送るので、フォームで受ける。
+    ''' </summary>
+    Protected Overrides Sub WndProc(ByRef m As Message)
+        If m.Msg = NativeMethods.WM_APPCOMMAND Then
+            Select Case NativeMethods.GetAppCommand(m.LParam)
+                Case NativeMethods.APPCOMMAND_BROWSER_BACKWARD
+                    GoBack()
+                    m.Result = New IntPtr(1)
+                    Return
+                Case NativeMethods.APPCOMMAND_BROWSER_FORWARD
+                    GoForward()
+                    m.Result = New IntPtr(1)
+                    Return
+            End Select
+        End If
+        MyBase.WndProc(m)
+    End Sub
+
+    ''' <summary>フォーカスのある項目の名前（なければ Nothing）。</summary>
+    Private Function FocusedEntryName() As String
+        Dim focusedItem As ListViewItem = ItemList.FocusedItem
+        If focusedItem Is Nothing OrElse focusedItem.Index >= _contents.Entries.Count Then Return Nothing
+        Return _contents.Entries(focusedItem.Index).Name
+    End Function
+
+    ''' <summary>名前の項目を選び、フォーカスを置いて見える位置へ動かす。ない（消えた）ときは何もしない。</summary>
+    Private Sub SelectEntry(name As String)
+        If name Is Nothing Then Return
+        For index As Integer = 0 To _contents.Entries.Count - 1
+            If String.Equals(_contents.Entries(index).Name, name, StringComparison.OrdinalIgnoreCase) Then
+                ItemList.SelectedIndices.Clear()
+                ItemList.SelectedIndices.Add(index)
+                ItemList.Items(index).Focused = True
+                ItemList.EnsureVisible(index)
+                Return
+            End If
+        Next
+    End Sub
+
+    ''' <summary>履歴の 1 項目。フォルダと、そこを離れたときにフォーカスのあった項目の名前。</summary>
+    Private NotInheritable Class HistoryEntry
+
+        Friend Sub New(path As String, focusedName As String)
+            Me.Path = path
+            Me.FocusedName = focusedName
+        End Sub
+
+        Friend ReadOnly Property Path As String
+        Friend ReadOnly Property FocusedName As String
+
+    End Class
 
     ''' <summary>開けなかったことをステータスバーに出す。一覧と表示中のフォルダ（CurrentFolder）は前のままにする。</summary>
     Private Sub ShowError(path As String, ex As Exception)
