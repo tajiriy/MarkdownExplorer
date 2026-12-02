@@ -18,6 +18,7 @@ Namespace My
             AppServices.Initialize(AppDataPaths.CreateDefault())
             AppServices.Log.Write(LogLevel.Info, String.Format("起動: バージョン {0}、{1}、引数「{2}」",
                                                               Info.Version, If(Environment.Is64BitProcess, "64bit", "32bit"), String.Join(" ", e.CommandLine)))
+            AppServices.LoadSettings(AddressOf AskUseSettingsBackup, AddressOf NotifySettings)
 #If DEBUG Then
             StartDebugFault()
 #End If
@@ -52,6 +53,19 @@ Namespace My
         Private Sub OnUnobservedTaskException(sender As Object, e As UnobservedTaskExceptionEventArgs)
             AppServices.Log.Write(LogLevel.Error, "待たれなかった Task の例外", e.Exception)
             e.SetObserved()
+        End Sub
+
+        ''' <summary>設定のファイルが壊れていたとき、前回正常に読めた設定（.bak）で起動するかを確かめる（04 §11）。</summary>
+        Private Shared Function AskUseSettingsBackup(result As Core.Settings.SettingsLoadResult) As Boolean
+            Dim answer As DialogResult = MessageBox.Show(
+                "設定のファイルが壊れていました。前回正常に読めた設定で起動しますか？" & vbCrLf & vbCrLf &
+                "［いいえ］を選ぶと、既定の設定で起動します。壊れたファイルは次の名前で残しています。" & vbCrLf & result.BrokenCopyPath,
+                "MarkdownExplorer", MessageBoxButtons.YesNo, MessageBoxIcon.Warning)
+            Return answer = DialogResult.Yes
+        End Function
+
+        Private Shared Sub NotifySettings(message As String)
+            MessageBox.Show(message, "MarkdownExplorer", MessageBoxButtons.OK, MessageBoxIcon.Warning)
         End Sub
 
         ''' <summary>エラーのダイアログを出している間は 1（同じ例外がくり返し起きても、ダイアログを重ねて出さない。ログには毎回残す）。</summary>

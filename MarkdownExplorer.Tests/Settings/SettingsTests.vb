@@ -80,7 +80,7 @@ Public Class SettingsTests
     <TestMethod>
     Public Sub BrokenJsonThrowsSettingsFormatException()
         ' 列挙は名前だけを受け付ける（数値だと、定義にない値も通ってしまうため）
-        For Each json As String In {"{ ""General"": ", "not json", "", "{ ""General"": { ""LogLevel"": ""Verbose"" } }", "{ ""General"": { ""LogLevel"": 99 } }"}
+        For Each json As String In {"{ ""General"": ", "not json", "", "{ ""General"": { ""LogLevel"": ""Verbose"" } }", "{ ""General"": { ""LogLevel"": 99 } }", "{ ""Version"": ""abc"" }", "{ ""General"": [1, 2] }", "{ ""General"": { ""MarkdownExtensions"": {} } }"}
             Assert.ThrowsExactly(Of SettingsFormatException)(
                 Sub()
                     SettingsSerializer.Deserialize(json)
@@ -94,11 +94,11 @@ Public Class SettingsTests
         Dim folder As String = Path.Combine(Path.GetTempPath(), "mdexplorer-tests-" & Guid.NewGuid().ToString("N"))
         Try
             Dim store As New SettingsStore(Path.Combine(folder, "settings.json"))
-            Assert.AreEqual(LogLevel.Info, store.Load().General.LogLevel, "ファイルがなければ既定値")
+            Assert.AreEqual(LogLevel.Info, store.Load().Settings.General.LogLevel, "ファイルがなければ既定値")
             Dim settings As New AppSettings()
             settings.General.LogLevel = LogLevel.Debug
             store.Save(settings)
-            Assert.AreEqual(LogLevel.Debug, store.Load().General.LogLevel)
+            Assert.AreEqual(LogLevel.Debug, store.Load().Settings.General.LogLevel)
             ' BOM なしの UTF-8
             Dim bytes As Byte() = File.ReadAllBytes(store.Path)
             Assert.AreNotEqual(&HEF, CInt(bytes(0)))
