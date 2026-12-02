@@ -24,6 +24,8 @@ Namespace Index
     '''
     ''' - 親の番号は、子の番号より小さい（親を先に足す）。ルートのエントリは親が -1 で、名前にルートのパスを入れる。
     ''' - 配列と名前プールは、固定の大きさの塊に分けて持つ（<see cref="ChunkedArray(Of T)"/>・<see cref="NamePool"/>）。
+    ''' - 「(親の番号, 名前) → 番号」の引き当てのハッシュを持つ（<see cref="Find"/>。M1-36）。名前は OS と同じく大文字小文字だけを区別しない序数比較で比べ、
+    '''   検索用の正規化は使わない（<c>テスト.md</c> と <c>てすと.md</c>、半角の <c>ｱ.txt</c> と全角の <c>ア.txt</c> は別の項目。04 §4.1）。
     ''' - 書き込みは 1 つのスレッドだけが行う。読み書きの排他は M1-39 で足す。
     ''' </summary>
     Public NotInheritable Class NameIndex
@@ -41,6 +43,14 @@ Namespace Index
         Private ReadOnly _lastWriteTime As New ChunkedArray(Of Long)()
         Private ReadOnly _names As New NamePool()
         Private ReadOnly _normalizedNames As New NamePool()
+
+        ''' <summary>
+        ''' 引き当てのハッシュ。番号 + 1 を入れ、0 は空き（文字列は持たない。名前は名前プールから読む）。開番地法（線形探索）で、
+        ''' 大きさは 2 のべき乗、負荷率は 0.5 以下（超えたら倍の大きさで作り直す）。
+        ''' </summary>
+        Private _lookup As Integer() = New Integer(MinimumLookupSize - 1) {}
+
+        Private Const MinimumLookupSize As Integer = 16
 
         ''' <param name="normalizer">検索用の名前の正規化（04 §4.2。かなの同一視の設定を含む）。</param>
         Public Sub New(normalizer As TextNormalizer)
@@ -68,6 +78,8 @@ Namespace Index
             If name.Length > Short.MaxValue OrElse normalized.Length > Short.MaxValue Then Throw New ArgumentException("名前が長すぎます。", NameOf(name))
             Dim index As Integer = _count
             EnsureCapacity(index + 1)
+            ' 引き当てのハッシュを先に広げておく（数を増やした後で失敗しないように）
+            If (index + 1) * 2L > _lookup.Length Then RebuildLookup(index + 1)
             _parent(index) = parent
             _nameOffset(index) = _names.Append(name)
             _nameLength(index) = CShort(name.Length)
@@ -78,7 +90,28 @@ Namespace Index
             _size(index) = size
             _lastWriteTime(index) = lastWriteTime
             _count += 1
+            InsertIntoLookup(index)
             Return index
+        End Function
+
+        ''' <summary>
+        ''' (親の番号, 名前) の項目の番号。なければ -1。名前は大文字小文字だけを区別しない（OS と同じ）。大文字小文字だけが違う項目が
+        ''' 同じフォルダに複数あるとき（大文字小文字を区別するフォルダ）は、表記まで同じものを返し、なければ先に足したものを返す。
+        ''' </summary>
+        Public Function Find(parent As Integer, name As String) As Integer
+            If name Is Nothing Then Return -1
+            Dim mask As Integer = _lookup.Length - 1
+            Dim slot As Integer = HashOf(parent, name) And mask
+            Dim fallback As Integer = -1
+            While _lookup(slot) <> 0
+                Dim candidate As Integer = _lookup(slot) - 1
+                If _parent(candidate) = parent AndAlso _names.EqualsIgnoreCase(_nameOffset(candidate), _nameLength(candidate), name) Then
+                    If _names.EqualsOrdinal(_nameOffset(candidate), _nameLength(candidate), name) Then Return candidate
+                    If fallback < 0 Then fallback = candidate
+                End If
+                slot = (slot + 1) And mask
+            End While
+            Return fallback
         End Function
 
         ''' <summary>親の番号（ルートなら -1）。</summary>
@@ -165,6 +198,67 @@ Namespace Index
             _size.EnsureCapacity(count)
             _lastWriteTime.EnsureCapacity(count)
         End Sub
+
+        ''' <summary>今のエントリから引き当てのハッシュを作り直す（expectedCount 件で負荷率が 0.5 以下になる大きさで）。新しい表ができてから入れ替える。</summary>
+        Private Sub RebuildLookup(expectedCount As Integer)
+            Dim size As Integer = MinimumLookupSize
+            While size < expectedCount * 2L
+                size <<= 1
+            End While
+            Dim previous As Integer() = _lookup
+            _lookup = New Integer(size - 1) {}
+            Try
+                For i As Integer = 0 To _count - 1
+                    InsertIntoLookup(i)
+                Next
+            Catch
+                _lookup = previous
+                Throw
+            End Try
+        End Sub
+
+        Private Sub InsertIntoLookup(index As Integer)
+            Dim mask As Integer = _lookup.Length - 1
+            Dim offset As Integer = _nameOffset(index)
+            Dim slot As Integer = HashOf(_parent(index), _names.GetChunk(offset >> NamePool.ChunkShift), offset And (NamePool.ChunkSize - 1), _nameLength(index)) And mask
+            While _lookup(slot) <> 0
+                slot = (slot + 1) And mask
+            End While
+            _lookup(slot) = index + 1
+        End Sub
+
+        ''' <summary>
+        ''' (親の番号, 名前) のハッシュ（FNV-1a）。名前は 1 文字ずつ <see cref="Char.ToUpperInvariant"/> でそろえる（<see cref="NamePool.EqualsIgnoreCase"/> と同じ）。
+        ''' VB は整数のあふれを例外にするので、Long で計算して 32 ビットに切り詰める（32 ビット × 25 ビットの積は Long に収まる）。
+        ''' </summary>
+        Private Shared Function HashOf(parent As Integer, chars As Char(), start As Integer, count As Integer) As Integer
+            Dim hash As Long = (2166136261L Xor parent) And &HFFFFFFFFL
+            For i As Integer = start To start + count - 1
+                hash = MixChar(hash, chars(i))
+            Next
+            Return Finish(hash)
+        End Function
+
+        Private Shared Function HashOf(parent As Integer, name As String) As Integer
+            Dim hash As Long = (2166136261L Xor parent) And &HFFFFFFFFL
+            For i As Integer = 0 To name.Length - 1
+                hash = MixChar(hash, name(i))
+            Next
+            Return Finish(hash)
+        End Function
+
+        Private Shared Function MixChar(hash As Long, c As Char) As Long
+            Return ((hash Xor AscW(Char.ToUpperInvariant(c))) * 16777619L) And &HFFFFFFFFL
+        End Function
+
+        ''' <summary>
+        ''' 上位のビットを下位に混ぜてから 31 ビットにする（FNV-1a の積は下位の k ビットが入力の下位 k ビットだけで決まるので、表の大きさ 2^k で
+        ''' 位置を取ると、上位のバイトだけが違う文字〔漢字など〕が同じ位置に偏るため）。
+        ''' </summary>
+        Private Shared Function Finish(hash As Long) As Integer
+            hash = hash Xor (hash >> 16)
+            Return CInt(hash And &H7FFFFFFFL)
+        End Function
 
         Private Function Check(index As Integer) As Integer
             If index < 0 OrElse index >= _count Then Throw New ArgumentOutOfRangeException(NameOf(index))

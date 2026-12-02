@@ -130,6 +130,91 @@ Public Class NameIndexTests
         Assert.AreEqual(count, index.Count, "失敗したら数に入れない")
     End Sub
 
+    ''' <summary>
+    ''' 引き当ては、OS と同じく大文字小文字だけを区別しない。検索用の正規化は使わないので、テスト.md と てすと.md、半角の ｱ.txt と全角の ア.txt は
+    ''' 別の項目として引ける（04 §4.1、M1-36）。
+    ''' </summary>
+    <TestMethod>
+    Public Sub FindDistinguishesKanaAndWidth()
+        Dim index As New NameIndex(New TextNormalizer(True))
+        Dim root As Integer = index.Add(-1, "C:\", EntryFlags.Directory, 0US, 0, 0)
+        Dim katakana As Integer = index.Add(root, "テスト.md", EntryFlags.None, 0US, 0, 0)
+        Dim hiragana As Integer = index.Add(root, "てすと.md", EntryFlags.None, 0US, 0, 0)
+        Dim halfWidth As Integer = index.Add(root, "ｱ.txt", EntryFlags.None, 0US, 0, 0)
+        Dim fullWidth As Integer = index.Add(root, "ア.txt", EntryFlags.None, 0US, 0, 0)
+        Dim docs As Integer = index.Add(root, "Docs", EntryFlags.Directory, 0US, 0, 0)
+        Dim readme As Integer = index.Add(docs, "README.md", EntryFlags.None, 0US, 0, 0)
+        Assert.AreEqual(katakana, index.Find(root, "テスト.md"))
+        Assert.AreEqual(hiragana, index.Find(root, "てすと.md"))
+        Assert.AreEqual(katakana, index.Find(root, "テスト.MD"))
+        Assert.AreEqual(halfWidth, index.Find(root, "ｱ.txt"))
+        Assert.AreEqual(fullWidth, index.Find(root, "ア.txt"))
+        Assert.AreEqual(readme, index.Find(docs, "readme.md"))
+        Assert.AreEqual(docs, index.Find(root, "DOCS"))
+        Assert.AreEqual(root, index.Find(-1, "c:\"), "ルートは親 -1 で引ける")
+        Assert.AreEqual(-1, index.Find(root, "README.md"), "親が違えば別")
+        Assert.AreEqual(-1, index.Find(root, "テスト"))
+        Assert.AreEqual(-1, index.Find(root, Nothing))
+        Assert.AreEqual(-1, index.Find(999, "Docs"))
+    End Sub
+
+    ''' <summary>大文字小文字を区別するフォルダでは、大文字小文字だけが違う項目が並ぶ。表記まで同じものを優先して引く。</summary>
+    <TestMethod>
+    Public Sub FindPrefersExactCaseInCaseSensitiveFolders()
+        Dim index As New NameIndex(New TextNormalizer(True))
+        Dim root As Integer = index.Add(-1, "D:\wsl", EntryFlags.Directory, 0US, 0, 0)
+        Dim lower As Integer = index.Add(root, "a.txt", EntryFlags.None, 0US, 0, 0)
+        Dim upper As Integer = index.Add(root, "A.txt", EntryFlags.None, 0US, 0, 0)
+        Assert.AreEqual(lower, index.Find(root, "a.txt"))
+        Assert.AreEqual(upper, index.Find(root, "A.txt"))
+        Assert.AreEqual(lower, index.Find(root, "A.TXT"), "どちらとも表記が違えば、先に足したもの")
+        ' ハッシュを作り直した後も同じ
+        For i As Integer = 0 To 999
+            index.Add(root, "f" & i.ToString(Globalization.CultureInfo.InvariantCulture), EntryFlags.None, 0US, 0, 0)
+        Next
+        Assert.AreEqual(lower, index.Find(root, "a.txt"))
+        Assert.AreEqual(upper, index.Find(root, "A.txt"))
+        Assert.AreEqual(lower, index.Find(root, "A.TXT"))
+    End Sub
+
+    ''' <summary>英字以外の大文字小文字も区別しない（1 文字ずつ大文字にそろえる）。1 文字に大文字がない ß は SS と別。空の索引でも引ける。</summary>
+    <TestMethod>
+    Public Sub FindIgnoresNonAsciiCase()
+        Dim index As New NameIndex(New TextNormalizer(True))
+        Assert.AreEqual(-1, index.Find(-1, "C:\"), "空の索引")
+        Dim root As Integer = index.Add(-1, "C:\", EntryFlags.Directory, 0US, 0, 0)
+        Dim accent As Integer = index.Add(root, "Éclair.md", EntryFlags.None, 0US, 0, 0)
+        Dim greek As Integer = index.Add(root, "σοφία.txt", EntryFlags.None, 0US, 0, 0)
+        Dim cyrillic As Integer = index.Add(root, "Документ", EntryFlags.Directory, 0US, 0, 0)
+        Dim eszett As Integer = index.Add(root, "straße", EntryFlags.None, 0US, 0, 0)
+        Assert.AreEqual(accent, index.Find(root, "éCLAIR.MD"))
+        Assert.AreEqual(greek, index.Find(root, "ΣΟΦΊΑ.TXT"))
+        Assert.AreEqual(cyrillic, index.Find(root, "документ"))
+        Assert.AreEqual(eszett, index.Find(root, "STRAßE"))
+        Assert.AreEqual(-1, index.Find(root, "STRASSE"))
+    End Sub
+
+    ''' <summary>件数が増えてハッシュを作り直しても、すべて引ける。</summary>
+    <TestMethod>
+    Public Sub FindAfterManyAdds()
+        Dim index As New NameIndex(New TextNormalizer(True))
+        Dim root As Integer = index.Add(-1, "C:\", EntryFlags.Directory, 0US, 0, 0)
+        Dim folders As New List(Of Integer) From {root}
+        Dim added As New List(Of Tuple(Of Integer, String, Integer))()
+        For i As Integer = 1 To 50000
+            Dim parent As Integer = folders(i Mod folders.Count)
+            Dim name As String = If(i Mod 3 = 0, "Item", "項目") & (i Mod 1000).ToString(Globalization.CultureInfo.InvariantCulture) & If(i Mod 7 = 0, "", ".md")
+            If index.Find(parent, name) >= 0 Then Continue For
+            Dim entry As Integer = index.Add(parent, name, If(i Mod 50 = 0, EntryFlags.Directory, EntryFlags.None), 0US, 0, 0)
+            If i Mod 50 = 0 Then folders.Add(entry)
+            added.Add(Tuple.Create(parent, name, entry))
+        Next
+        Assert.IsTrue(added.Count > 10000)
+        For Each item As Tuple(Of Integer, String, Integer) In added
+            Assert.AreEqual(item.Item3, index.Find(item.Item1, item.Item2.ToUpperInvariant()), item.Item2)
+        Next
+    End Sub
+
     ''' <summary>正規化で長さが変わる名前も、表示用と検索用のそれぞれの長さで持つ。</summary>
     <TestMethod>
     Public Sub NormalizationMayChangeLength()

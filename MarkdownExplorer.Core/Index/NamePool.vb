@@ -76,6 +76,19 @@
             Return True
         End Function
 
+        ''' <summary>位置にある名前が text と表記まで同じか（序数比較）。文字列を作らない。</summary>
+        Public Function EqualsOrdinal(offset As Integer, count As Integer, text As String) As Boolean
+            CheckRange(offset, count)
+            If text Is Nothing OrElse text.Length <> count Then Return False
+            If count = 0 Then Return True
+            Dim chunk As Char() = _chunks(offset >> ChunkShift)
+            Dim start As Integer = offset And ChunkMask
+            For i As Integer = 0 To count - 1
+                If chunk(start + i) <> text(i) Then Return False
+            Next
+            Return True
+        End Function
+
         ''' <summary>塊の文字の配列（検索の走査用）。位置 offset の名前は、塊 offset &gt;&gt; <see cref="ChunkShift"/> の offset And (<see cref="ChunkSize"/> - 1) から。</summary>
         Public Function GetChunk(chunkIndex As Integer) As Char()
             If chunkIndex < 0 OrElse chunkIndex >= _chunkCount Then Throw New ArgumentOutOfRangeException(NameOf(chunkIndex))
