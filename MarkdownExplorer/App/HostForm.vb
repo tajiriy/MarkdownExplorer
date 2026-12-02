@@ -1,4 +1,5 @@
 ﻿Imports MarkdownExplorer.Core.Logging
+Imports MarkdownExplorer.Core.QuickAccess
 
 ''' <summary>
 ''' 常に非表示のメインフォーム（04 §10、M1-08a。技術検証 T8 の M0-33・M0-34）。
@@ -39,12 +40,58 @@ Public Class HostForm
             Dim args As String() = Environment.GetCommandLineArgs()
             Dim initialFolder As String = If(args.Length >= 2 AndAlso IO.Path.IsPathRooted(args(1)), args(1), AppServices.Settings.Explorer.LastFolder)
             OpenWindow(New ExplorerForm() With {.InitialFolder = initialFolder})
+            OfferPinRestore()
         Catch ex As Exception
             ' 最初のウィンドウを開けないと、見えるものが何もないプロセスが残り、単一インスタンスの受け口も塞ぐ。記録して知らせ、アプリを終える
             AppServices.Log.Write(LogLevel.Error, "最初のウィンドウを開けなかった", ex)
             Dim logFolder As String = If(AppServices.Paths Is Nothing, Nothing, AppServices.Paths.LogsFolder)
             MessageBox.Show(ErrorReport.UserMessage(ex, True, logFolder), "MarkdownExplorer", MessageBoxButtons.OK, MessageBoxIcon.Error)
             If _windows.Count = 0 Then Close()
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' 起動時に app.db が壊れていて作り直したなら、バックアップからピン・グループを戻すかを確かめる（04 §11、M1-77a）。app.db を開き終えるのを待ち、
+    ''' バックアップを探すのと戻すのは UI スレッドの外で行う。確かめるのは UI スレッドで（最初のウィンドウの上に出す）。
+    ''' </summary>
+    Private Async Sub OfferPinRestore()
+        Dim startup As AppServices.QuickAccessStartup
+        Dim backup As PinBackup
+        Try
+            startup = Await AppServices.QuickAccess
+            If startup.Pins Is Nothing OrElse startup.OpenResult Is Nothing Then Return
+            backup = Await Task.Run(Function() PinRecovery.FindRestorable(startup.OpenResult, startup.Pins, startup.Backups))
+        Catch ex As Exception
+            ' 探す段階で失敗したら、確かめずに記録だけする（利用者は戻すことを選んでいない）
+            AppServices.Log.Write(LogLevel.Error, "ピン・グループを戻せるバックアップを探せなかった", ex)
+            Return
+        End Try
+        If backup Is Nothing Then Return
+        ' 待っている間に最初のウィンドウが閉じた（アプリが終わりかけている）なら、確かめない
+        Dim owner As Form = _windows.FirstOrDefault()
+        If owner Is Nothing OrElse owner.IsDisposed Then
+            AppServices.Log.Write(LogLevel.Warning, "ピン・グループを戻すかを確かめる前にウィンドウが閉じた: " & backup.Path)
+            Return
+        End If
+        Try
+            Dim answer As DialogResult = MessageBox.Show(owner,
+                "ピン・グループのデータベース（app.db）が壊れていたため、作り直しました。" & vbCrLf &
+                "バックアップ（" & backup.Export.ExportedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm", Globalization.CultureInfo.CurrentCulture) &
+                "、ピン " & backup.PinCount.ToString(Globalization.CultureInfo.CurrentCulture) & " 件）から、ピン・グループを戻しますか？" & vbCrLf & vbCrLf &
+                "壊れたファイルは次の名前で残しています。" & vbCrLf & startup.OpenResult.BrokenCopyPath,
+                "MarkdownExplorer", MessageBoxButtons.YesNo, MessageBoxIcon.Warning)
+            If answer <> DialogResult.Yes Then
+                AppServices.Log.Write(LogLevel.Info, "ピン・グループをバックアップから戻さなかった（利用者が選んだ）: " & backup.Path)
+                Return
+            End If
+            Dim restored As Integer = Await Task.Run(Function() PinRecovery.Restore(startup.Pins, backup))
+            AppServices.Log.Write(LogLevel.Info, "ピン・グループをバックアップから戻した（ピン " & restored.ToString(Globalization.CultureInfo.InvariantCulture) & " 件）: " & backup.Path)
+        Catch ex As Exception
+            ' 戻すことを選んだ後に失敗した。記録して知らせる
+            AppServices.Log.Write(LogLevel.Error, "ピン・グループをバックアップから戻せなかった", ex)
+            Dim visible As Form = _windows.FirstOrDefault(Function(window) Not window.IsDisposed)
+            MessageBox.Show(visible, "ピン・グループをバックアップから戻せませんでした。" & vbCrLf & vbCrLf & ex.Message,
+                            "MarkdownExplorer", MessageBoxButtons.OK, MessageBoxIcon.Error)
         End Try
     End Sub
 
