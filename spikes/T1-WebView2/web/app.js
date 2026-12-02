@@ -61,6 +61,25 @@
     post({ type: 'rendered', bodyMs: bodyDone - start, mathMs: mathDone - bodyDone, diagramMs: allDone - mathDone, diagrams: diagrams.length });
   }
 
+  // マウスのサイドボタン（button 3: 戻る、4: 進む）。ページの既定の動作（履歴の移動）を止め、ホストへ回す（04 §7）
+  document.addEventListener('mousedown', function (e) {
+    if (e.button === 3 || e.button === 4) { e.preventDefault(); }
+  });
+  document.addEventListener('mouseup', function (e) {
+    if (e.button === 3 || e.button === 4) {
+      e.preventDefault();
+      post({ type: 'mouse', button: e.button === 3 ? 'back' : 'forward' });
+    }
+  });
+
+  // Ctrl + ホイールのズームは IsZoomControlEnabled を無効にしてあるので、ここで受けてホストへ回す（04 §7）
+  document.addEventListener('wheel', function (e) {
+    if (e.ctrlKey) {
+      e.preventDefault();
+      post({ type: 'zoom', direction: e.deltaY < 0 ? 1 : -1 });
+    }
+  }, { passive: false });
+
   webview.addEventListener('message', function (e) {
     if (typeof e.data !== 'string') { return; }
     render(e.data).catch(function (err) { post({ type: 'error', message: String((err && err.stack) || err) }); });

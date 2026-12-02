@@ -101,7 +101,7 @@ README の「仕様に盛り込んだ提案（要レビュー）」も、関係�
 | M0-03 | T1: Markdig で Markdown を HTML に変換して表示する（NuGet: `Markdig`。要承認） | GFM の表・タスクリストが表示される | M0-02 | 2026-12-02 |
 | M0-04 | T1: highlight.js・Mermaid・KaTeX を同梱し、計画している CSP（04 §7）を適用した状態で描画する。テンプレートを `SetVirtualHostNameToFolderMapping` で読み込み、本文の HTML だけを差し替える形にする（04 §7） | オフラインで 3 つとも描画され、CSP の下で表示が崩れない | M0-03 | 2026-12-02 |
 | M0-05 | T1: ローカル画像を `WebResourceRequested`（`GetDeferral`）で配信する | 相対パスと UNC の画像が表示され、読み込み中も UI が固まらない | M0-03 | 2026-12-02 |
-| M0-06 | T1: ブラウザ既定のキーを止め、アプリのキー、マウスのサイドボタン、Ctrl + ホイールをホストで受け取る | WebView2 にフォーカスがあっても Ctrl+P・F5・サイドボタン・Ctrl + ホイール（`IsZoomControlEnabled` を無効にし、JavaScript で受けて送る）をホストで受け取れる | M0-02 | |
+| M0-06 | T1: ブラウザ既定のキーを止め、アプリのキー、マウスのサイドボタン、Ctrl + ホイールをホストで受け取る | WebView2 にフォーカスがあっても Ctrl+P・F5・サイドボタン・Ctrl + ホイール（`IsZoomControlEnabled` を無効にし、JavaScript で受けて送る）をホストで受け取れる | M0-02 | 2026-12-02 |
 | M0-07 | T1: SmartScreen を無効にし、表示中に外部への通信が起きないかを確かめる | 外部画像のない文書の表示で、ページからの外部への要求が起きない。WebView2 ランタイムが自分で行う通信は記録し、止められるものは止める | M0-02 | |
 | M0-08 | T1: 100KB の Markdown の表示時間を、本体と同じ読み込み方（テンプレート + 本文の差し替え）で測り、結果を 05 に記録する（始点はホスト側の変換の前、終点は描画の完了〔`requestAnimationFrame` の後など〕。KaTeX・Mermaid は別に記録する。01 §7.1） | 01 §7.1 の測り方での測定値と採否が 05 にある | M0-04〜M0-07 | |
 | M0-09 | T2: `FindFirstFileExW` で指定したドライブを列挙するコンソールのスパイクを作る | `\\?\` 付きで長いパスも列挙できる。件数と所要時間を出力する | M0-01 | |
@@ -330,7 +330,7 @@ README の「仕様に盛り込んだ提案（要レビュー）」も、関係�
 | M2-01 | 本体に WebView2 を導入し、共有の環境とユーザーデータフォルダ（`%LOCALAPPDATA%\MarkdownExplorer\WebView2`）を用意して、プレビュー領域に空の WebView2 を置く（NuGet: `Microsoft.Web.WebView2`。要承認）。`THIRDPARTY-NOTICES.txt` に追記し、WinForms では使わない `Microsoft.Web.WebView2.Wpf.dll` を出力しないようにする（`spikes/T1-WebView2/RESULTS.md`） | exe の隣にユーザーデータが作られない。プレビュー領域に WebView2 がある（M2-02〜M2-04 はここで確かめる） | — | |
 | M2-02 | WebView2 ランタイムがないときに、プレビューとビューワの代わりに案内を出す（02 §1） | ランタイムが見つからない状態を模して確認 | M2-01 | |
 | M2-03 | WebView2 の設定（開発者ツール〔Release〕、既定のメニュー、自動入力、SmartScreen を無効化） | — | M2-01 | |
-| M2-04 | ブラウザ既定のキーを止め、アプリのショートカットとマウスのサイドボタンをホストへ回す（04 §7） | WebView2 にフォーカスがあっても Alt+←・F5 がアプリの動作になり、本文で選んだ文字は Ctrl+C でコピーできる（03 §5 の規則） | M2-03 | |
+| M2-04 | ブラウザ既定のキーを止め、アプリのショートカットとマウスのサイドボタンをホストへ回す（04 §7。WinForms の WebView2 ではアクセラレータキーは `ProcessCmdKey` ではなく `WebView.KeyDown` に来るので、ショートカットの処理を 1 か所にまとめて両方から呼ぶ。`spikes/T1-WebView2/RESULTS.md`） | WebView2 にフォーカスがあっても Alt+←・F5 がアプリの動作になり、本文で選んだ文字は Ctrl+C でコピーできる（03 §5 の規則） | M2-03 | |
 | M2-05 | アプリの資産の仮想ホスト（`app.mdexplorer.example`）と、`Assets\web` を出力フォルダにコピーする設定 | — | M2-01 | |
 | M2-06 | リンク・資源の許可判定を Core に追加する（04 §7.1 の表。受け付けるパスはドライブの絶対パスと UNC だけにし、`\\?\GLOBALROOT\…` などのデバイス形式は拒否する。`spikes/T1-WebView2/RESULTS.md`） | 表の各行のテスト | — | |
 | M2-07 | ローカルファイルの配信（`WebResourceRequested` + `GetDeferral`、画像の MIME 型だけ、UNC は同じ共有だけ。要求の URL は `System.Uri` を通さずに戻す。どの経路でも必ず応答を設定し、`Image` 以外の要求は拒否し、`nosniff` と CSP のヘッダーを付ける。ネットワークドライブの文字で参照した画像の扱いも決める。`spikes/T1-WebView2/RESULTS.md`） | NAS の画像を読む間も UI が固まらない | M2-05、M2-06 | |

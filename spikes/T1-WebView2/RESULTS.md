@@ -76,6 +76,34 @@
   - ルートからのパス（`/img.png`）とドライブ相対（`C:img.png`）は、Markdown ファイルのドライブ・共有を基準にする（プロセスのカレントディレクトリを基準にしない）
   - 生の HTML の `<img src="docs/logo.png">` も書き換える（サニタイズの段階で）
 
+## M0-06: キー操作・サイドボタン・Ctrl + ホイール
+
+### 作り
+
+- `CoreWebView2.Settings.AreBrowserAcceleratorKeysEnabled = False` と `IsZoomControlEnabled = False` にした（04 §7）。
+- キー: フォームの `ProcessCmdKey` と、WebView2 コントロールの `KeyDown` の両方で記録した。
+- サイドボタン: ページの JavaScript で `mousedown`・`mouseup` の `button` 3（戻る）・4（進む）を受け、`preventDefault` で既定の動作（履歴の移動）を止めて、ホストへ `postMessage` する。
+- Ctrl + ホイール: ページの JavaScript で `wheel`（`passive: false`）を受け、`ctrlKey` のときは `preventDefault` して、向きをホストへ送る。ホストが `ZoomFactor` を 1.1 倍ずつ変える（0.25〜5.0）。
+
+### 確かめた結果
+
+WebView2 の本文をクリックしてフォーカスを置いた状態で、`SendInput` で次の順に送った（記録は閉じたときに `%LOCALAPPDATA%\MarkdownExplorer.Spikes\T1-WebView2\events.log` に書き出す）。
+
+| 入力 | ホストで受けた経路 | ブラウザ既定の動作 |
+|---|---|---|
+| Ctrl+P | `WebView.KeyDown`（`P, Control`） | 印刷のダイアログは出ない |
+| F5 | `WebView.KeyDown`（`F5`） | 再読み込みされない（遷移が起きない） |
+| Alt+← | `WebView.KeyDown`（`Left, Alt`） | 戻らない |
+| Ctrl+F | `WebView.KeyDown`（`F, Control`） | ブラウザの検索バーは出ない |
+| Ctrl+プラス／Ctrl+マイナス | `WebView.KeyDown`（`Oemplus, Control`／`OemMinus, Control`） | ズームしない |
+| サイドボタン（戻る・進む） | ページからのメッセージ（`back`・`forward`） | 履歴を移動しない（遷移が起きない） |
+| Ctrl + ホイール（上・下） | ページからのメッセージ → ホストが `ZoomFactor` を 1.10 → 1.00 に変えた | ブラウザのズームはしない |
+
+- **アクセラレータキーは `ProcessCmdKey` には来ず、WebView2 コントロールの `KeyDown` に来る。** WinForms の WebView2 コントロールは、`AcceleratorKeyPressed` を受けると `KeyDown` を発生させる（`CoreWebView2Controller` は公開されていない）。本体では、ショートカットの処理を 1 か所にまとめ、フォームの `ProcessCmdKey`（WinForms のコントロールにフォーカスがあるとき）と `WebView.KeyDown`（WebView2 にフォーカスがあるとき）の両方から呼ぶ。
+- Ctrl や Alt を単独で押したとき（`ControlKey`・`Menu`）も `KeyDown` に来る。ショートカットの判定では修飾キーだけの押下を無視する。
+- 文字の入力・矢印キー・PageDown など、アクセラレータでないキーは WebView2 の中で処理される（スクロールなど。ホストには来ない）。04 §7 の「WebView2 の中の動作のままにする」と合う。
+- テスト用の入力の注意（`scratchpad` の `sendinput.ps1`）: 対象のウィンドウがすでに前面にあるときに Alt を押すと、フォームがメニューの操作に入り、次の入力が失われる。前面に出すための Alt は、前面にないときだけ押す。
+
 ## 後片付け
 
 - `%LOCALAPPDATA%\MarkdownExplorer.Spikes\` は、M0 が終わったら削除してよい（スパイクのユーザーデータだけが入っている）。

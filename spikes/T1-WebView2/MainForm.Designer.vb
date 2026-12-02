@@ -26,6 +26,7 @@ Partial Class MainForm
         Me.StatusStrip = New System.Windows.Forms.StatusStrip()
         Me.StatusLabel = New System.Windows.Forms.ToolStripStatusLabel()
         Me.ImageStatusLabel = New System.Windows.Forms.ToolStripStatusLabel()
+        Me.EventLog = New System.Windows.Forms.ListBox()
         CType(Me.WebView, System.ComponentModel.ISupportInitialize).BeginInit()
         Me.StatusStrip.SuspendLayout()
         Me.SuspendLayout()
@@ -38,9 +39,20 @@ Partial Class MainForm
         Me.WebView.Dock = System.Windows.Forms.DockStyle.Fill
         Me.WebView.Location = New System.Drawing.Point(0, 0)
         Me.WebView.Name = "WebView"
-        Me.WebView.Size = New System.Drawing.Size(984, 639)
+        Me.WebView.Size = New System.Drawing.Size(984, 519)
         Me.WebView.TabIndex = 0
         Me.WebView.ZoomFactor = 1.0R
+        '
+        'EventLog
+        '
+        Me.EventLog.Dock = System.Windows.Forms.DockStyle.Bottom
+        Me.EventLog.IntegralHeight = False
+        Me.EventLog.ItemHeight = 15
+        Me.EventLog.Location = New System.Drawing.Point(0, 519)
+        Me.EventLog.Name = "EventLog"
+        Me.EventLog.Size = New System.Drawing.Size(984, 120)
+        Me.EventLog.TabIndex = 2
+        Me.EventLog.TabStop = False
         '
         'StatusStrip
         '
@@ -67,6 +79,7 @@ Partial Class MainForm
         Me.AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font
         Me.ClientSize = New System.Drawing.Size(984, 661)
         Me.Controls.Add(Me.WebView)
+        Me.Controls.Add(Me.EventLog)
         Me.Controls.Add(Me.StatusStrip)
         Me.Name = "MainForm"
         Me.Text = "T1: WebView2"
@@ -82,4 +95,5 @@ Partial Class MainForm
     Friend WithEvents StatusStrip As System.Windows.Forms.StatusStrip
     Friend WithEvents StatusLabel As System.Windows.Forms.ToolStripStatusLabel
     Friend WithEvents ImageStatusLabel As System.Windows.Forms.ToolStripStatusLabel
+    Friend WithEvents EventLog As System.Windows.Forms.ListBox
 End Class

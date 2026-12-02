@@ -33,6 +33,9 @@ Public Class MainForm
     ''' <summary>最後に届いた描画の結果（所要時間）。</summary>
     Private _lastRender As String = "描画: まだ"
 
+    ''' <summary>イベントの記録（閉じるときに events.log に書き出す）。</summary>
+    Private ReadOnly _logLines As New List(Of String)()
+
     ''' <summary>ローカルの画像を返すもの。</summary>
     Private WithEvents _fileServer As LocalFileServer
 
@@ -41,6 +44,12 @@ Public Class MainForm
             Dim environment As CoreWebView2Environment =
                 Await CoreWebView2Environment.CreateAsync(Nothing, UserDataFolder)
             Await WebView.EnsureCoreWebView2Async(environment)
+
+            ' ブラウザ既定のキー（Ctrl+P の印刷、F5 の再読み込み、Ctrl+F の検索など）とズームを止める（04 §7）。
+            ' キーは ProcessCmdKey と WebView.KeyDown の両方で記録する（実際に来るのは KeyDown。RESULTS.md）。
+            ' Ctrl + ホイールとサイドボタンは、ページの JavaScript からのメッセージでホストが受け取る
+            WebView.CoreWebView2.Settings.AreBrowserAcceleratorKeysEnabled = False
+            WebView.CoreWebView2.Settings.IsZoomControlEnabled = False
 
             Dim webFolder As String = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "web")
             WebView.CoreWebView2.SetVirtualHostNameToFolderMapping(AppHostName, webFolder, CoreWebView2HostResourceAccessKind.DenyCors)
@@ -77,7 +86,13 @@ Public Class MainForm
         Dim type As String = CStr(message("type"))
         Select Case type
             Case "ready"
+                Log("ページの準備ができた（ready）")
                 If _pendingHtml IsNot Nothing Then WebView.CoreWebView2.PostWebMessageAsString(_pendingHtml)
+            Case "mouse"
+                ' マウスのサイドボタン。ページの既定の動作（履歴の移動）は JavaScript で止めてある
+                Log("マウスのサイドボタン（ページから）: " & CStr(message("button")))
+            Case "zoom"
+                ChangeZoom(Convert.ToInt32(message("direction")), "Ctrl + ホイール（ページから）")
             Case "rendered"
                 _lastRender = String.Format("描画: 本文 {0:F1} ms / 数式 {1:F1} ms / 図 {2:F1} ms（{3} 個）",
                                             Convert.ToDouble(message("bodyMs")), Convert.ToDouble(message("mathMs")),
@@ -93,6 +108,60 @@ Public Class MainForm
                 StatusLabel.Text = "ページでエラー: " & CStr(message("message"))
                 MessageBox.Show(Me, CStr(message("message")), "T1: ページでエラー", MessageBoxButtons.OK, MessageBoxIcon.Error)
         End Select
+    End Sub
+
+    ''' <summary>
+    ''' アプリのショートカット。WebView2 にフォーカスがあるときのアクセラレータキー（Ctrl・Alt 付きのキー、F キーなど）も、
+    ''' WinForms の WebView2 コントロールがここへ回してくるかを確かめる（M0-06）。
+    ''' </summary>
+    Protected Overrides Function ProcessCmdKey(ByRef msg As Message, keyData As Keys) As Boolean
+        Select Case keyData
+            Case Keys.Control Or Keys.P, Keys.F5, Keys.Alt Or Keys.Left, Keys.Alt Or Keys.Right, Keys.Control Or Keys.F
+                Log("キー（ProcessCmdKey）: " & keyData.ToString())
+                Return True
+            Case Keys.Control Or Keys.Oemplus, Keys.Control Or Keys.Add
+                ChangeZoom(1, "Ctrl+プラス（ProcessCmdKey）")
+                Return True
+            Case Keys.Control Or Keys.OemMinus, Keys.Control Or Keys.Subtract
+                ChangeZoom(-1, "Ctrl+マイナス（ProcessCmdKey）")
+                Return True
+        End Select
+        Return MyBase.ProcessCmdKey(msg, keyData)
+    End Function
+
+    ''' <summary>ProcessCmdKey で受けなかったキーが、WebView2 コントロールの KeyDown に来るかを記録する。</summary>
+    Private Sub WebView_KeyDown(sender As Object, e As KeyEventArgs) Handles WebView.KeyDown
+        Log("キー（WebView.KeyDown）: " & e.KeyData.ToString())
+    End Sub
+
+    ''' <summary>ページの遷移を記録する（F5 の再読み込みやサイドボタンの「戻る」で遷移が起きていないかを見るため）。</summary>
+    Private Sub WebView_NavigationStarting(sender As Object, e As CoreWebView2NavigationStartingEventArgs) Handles WebView.NavigationStarting
+        Log("遷移の開始: " & e.Uri)
+    End Sub
+
+    ''' <summary>ズームはホストが ZoomFactor を設定して行う（04 §7）。</summary>
+    Private Sub ChangeZoom(direction As Integer, source As String)
+        Dim factor As Double = WebView.ZoomFactor * If(direction > 0, 1.1, 1 / 1.1)
+        WebView.ZoomFactor = Math.Max(0.25, Math.Min(5.0, factor))
+        Log(String.Format("ズーム {0:F2}（{1}）", WebView.ZoomFactor, source))
+    End Sub
+
+    Private Sub Log(text As String)
+        Dim line As String = Date.Now.ToString("HH:mm:ss.fff") & "  " & text
+        EventLog.Items.Insert(0, line)
+        _logLines.Add(line)
+        Debug.WriteLine(text)
+    End Sub
+
+    ''' <summary>
+    ''' 閉じるときに、記録をスパイクのデータフォルダの events.log に書き出す（検証のときに外から読むため）。
+    ''' スパイクなので、閉じるときの小さな書き込みは UI スレッドで行う。
+    ''' </summary>
+    Private Sub MainForm_FormClosed(sender As Object, e As FormClosedEventArgs) Handles MyBase.FormClosed
+        Dim logPath As String = Path.Combine(Path.GetDirectoryName(UserDataFolder), "events.log")
+        ' WebView2 の初期化に失敗したときは、フォルダがまだないことがある
+        Directory.CreateDirectory(Path.GetDirectoryName(logPath))
+        File.WriteAllLines(logPath, _logLines, Encoding.UTF8)
     End Sub
 
     Private Sub FileServer_StatsChanged(sender As Object, e As EventArgs) Handles _fileServer.StatsChanged
