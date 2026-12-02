@@ -98,6 +98,9 @@ Partial Public Class ExplorerForm
     ''' <summary>結果を待って開く Enter を押した時刻（Stopwatch のタイムスタンプ）。</summary>
     Private _openRequestedAt As Long
 
+    ''' <summary>結果を待って開くのが「場所を開く」（Ctrl+Enter。M1-89）か。</summary>
+    Private _openLocationWhenReady As Boolean
+
     ''' <summary>Enter の後、利用実績・ピンの写しの用意を待つ上限（超えたら、写しなしの結果で開く）。</summary>
     Private Shared ReadOnly QuickAccessWaitLimit As TimeSpan = TimeSpan.FromSeconds(2)
 
@@ -393,15 +396,22 @@ Partial Public Class ExplorerForm
     Private Sub OpenWhenReadyIfFinal()
         If Not _openWhenReady OrElse Not ResultsAreFinal() Then Return
         _openWhenReady = False
-        OpenSelectedResult()
+        OpenSelectedResult(_openLocationWhenReady)
     End Sub
 
-    ''' <summary>検索結果・候補で選んでいる項目（フォーカスのある項目。なければ選んだうちの最初）を開く。見出しの行は開かない。</summary>
-    Private Sub OpenSelectedResult()
+    ''' <summary>
+    ''' 検索結果・候補で選んでいる項目（フォーカスのある項目。なければ選んだうちの最初）を開く。location なら「場所を開く」（M1-89）。見出しの行は開かない。
+    ''' </summary>
+    Private Sub OpenSelectedResult(Optional location As Boolean = False)
         If Not IsShowingResults OrElse ItemList.SelectedIndices.Count = 0 Then Return
         Dim focusedItem As ListViewItem = ItemList.FocusedItem
         Dim index As Integer = If(focusedItem IsNot Nothing AndAlso focusedItem.Selected, focusedItem.Index, ItemList.SelectedIndices(0))
-        If index >= 0 AndAlso index < _resultRows.Count Then OpenResult(_resultRows(index))
+        If index < 0 OrElse index >= _resultRows.Count Then Return
+        If location Then
+            OpenResultLocation(_resultRows(index))
+        Else
+            OpenResult(_resultRows(index))
+        End If
     End Sub
 
     ''' <summary>
@@ -593,10 +603,10 @@ Partial Public Class ExplorerForm
                     _openWhenReady = False
                     MoveResultSelection(If(keyData = Keys.Up, -1, 1))
                     Return True
-                Case Keys.Enter
-                    ' IME の変換を確定する Enter では開かない
+                Case Keys.Enter, Keys.Control Or Keys.Enter
+                    ' IME の変換を確定する Enter では開かない。Ctrl+Enter は「場所を開く」（M1-89）
                     If NativeMethods.IsComposing(SearchBox.Handle) Then Return False
-                    OpenFromSearchBox()
+                    OpenFromSearchBox(location:=keyData <> Keys.Enter)
                     Return True
                 Case Keys.Tab
                     ' 一覧へフォーカスを移す（ファイル操作・複数選択のため。表示はそのまま）。変換中の Tab は IME に任せる
@@ -610,6 +620,11 @@ Partial Public Class ExplorerForm
                     Return True
             End Select
             Return False
+        End If
+        If ItemList.Focused AndAlso keyData = (Keys.Control Or Keys.Enter) AndAlso IsShowingResults Then
+            ' 一覧の Ctrl+Enter: 選んでいる項目の「場所を開く」（M1-89）
+            OpenSelectedResult(location:=True)
+            Return True
         End If
         If ItemList.Focused AndAlso keyData = Keys.Escape AndAlso IsShowingResults Then
             If _showingCandidates Then
@@ -629,26 +644,27 @@ Partial Public Class ExplorerForm
     ''' 検索ボックスの Enter（02 §3.1 の表）。選んでいる項目を開く。今の入力の結果がまだ出ていなければ（入力の待ち・検索の途中、利用実績・ピンの写しの
     ''' 用意を待っているとき）、出てから開く。索引の読み込みを待っている間は何も開かない。
     ''' </summary>
-    Private Sub OpenFromSearchBox()
+    Private Sub OpenFromSearchBox(location As Boolean)
         _openWhenReady = False
         Dim text As String = SearchBox.Text
         If String.IsNullOrWhiteSpace(text) Then
             ' 候補表示（作っている途中で、前の検索結果が残っているときは開かない）
-            If _showingCandidates Then OpenSelectedResult()
+            If _showingCandidates Then OpenSelectedResult(location)
             Return
         End If
         If SearchQuery.Parse(text).IsEmpty Then
             ' 語が残らない入力は、直前の表示（候補表示か前回の検索結果）の行に従う（07 §1 #55）
-            OpenSelectedResult()
+            OpenSelectedResult(location)
             Return
         End If
         If _searchWaitingForIndex Then Return
         ' 一覧がまだ検索結果の形でなくても（起動直後に候補を作っている途中など）、今の入力の結果が出るのを待って開く
         If ResultsAreFinal() Then
-            OpenSelectedResult()
+            OpenSelectedResult(location)
             Return
         End If
         _openWhenReady = True
+        _openLocationWhenReady = location
         _openRequestedAt = Stopwatch.GetTimestamp()
         ' 利用実績・ピンの写しの用意が長くかかっても（app.db が応答しないなど）待ち続けないよう、上限が来たら確かめ直す
         Task.Delay(QuickAccessWaitLimit).ContinueWith(Sub(done) PostToUi(AddressOf OpenWhenReadyIfFinal))
@@ -683,6 +699,89 @@ Partial Public Class ExplorerForm
             ' 作っている途中の候補は出さない
             _candidatesVersion += 1
         End If
+    End Sub
+
+    ''' <summary>
+    ''' 一覧に出している検索結果・候補の表示を写す（フォルダへ移るときに履歴に残す。M1-89）。検索結果・候補を出していないとき、索引の読み込み中などの
+    ''' 知らせだけの表示のときは Nothing。
+    ''' </summary>
+    Private Function CaptureSearchView() As SearchView
+        If Not IsShowingResults Then Return Nothing
+        If Not _showingCandidates AndAlso _shownQuery Is Nothing Then Return Nothing
+        Dim focusedItem As ListViewItem = If(ItemList.VirtualListSize > 0, ItemList.FocusedItem, Nothing)
+        Return New SearchView(If(_showingCandidates, "", _shownQuery), _searchMode, ScopeComboBox.SelectedIndex, _resultSortColumn, _resultSortDescending,
+                              _showingCandidates, _resultRows, If(focusedItem Is Nothing, -1, focusedItem.Index), ItemCountLabel.Text)
+    End Function
+
+    ''' <summary>
+    ''' 履歴の検索結果・候補の表示を出し直す（「戻る」「進む」。02 §3.8、M1-89）。入力・モード・範囲・並べ方も、そのときのものに戻す
+    ''' （モードは、最後に使ったモードとしては覚え直さない）。行は残していたものをそのまま出す（検索し直さない。新しくするときは F5）。
+    ''' </summary>
+    Private Sub RestoreSearchView(view As SearchView)
+        SearchDelayTimer.Stop()
+        If _searchRunner IsNot Nothing Then _searchRunner.Cancel()
+        _searchPending = False
+        _searchWaitingForIndex = False
+        _openWhenReady = False
+        ' 作っている途中の候補は出さない
+        _candidatesVersion += 1
+        _suppressSearch = True
+        Try
+            SearchBox.Text = view.Query
+        Finally
+            _suppressSearch = False
+        End Try
+        ShowSearchMode(view.Mode)
+        ' 範囲を先に戻す（検索結果を出す前なので、切り替えても検索し直さない）
+        If view.ScopeIndex >= 0 AndAlso view.ScopeIndex < ScopeComboBox.Items.Count Then ScopeComboBox.SelectedIndex = view.ScopeIndex
+        _resultSortColumn = view.SortColumn
+        _resultSortDescending = view.SortDescending
+        If Not IsShowingResults Then EnterResults()
+        _showingCandidates = view.Candidates
+        _shownQuery = If(view.Candidates, Nothing, view.Query)
+        _shownWithoutQuickAccess = False
+        If _showingSearchMessage Then ShowSearchMessage("")
+        ItemList.BeginUpdate()
+        Try
+            ItemList.SelectedIndices.Clear()
+            ItemList.VirtualListSize = 0
+            ' 写して出す（一覧の行を後で書き換えても、履歴の表示は変えない）
+            _resultRows = New List(Of SearchResultRow)(view.Rows)
+            ItemList.VirtualListSize = _resultRows.Count
+            Dim focused As Integer = view.FocusedIndex
+            If focused < 0 OrElse focused >= _resultRows.Count OrElse _resultRows(focused).Kind = SearchRowKind.Header Then
+                focused = _resultRows.FindIndex(Function(row) row.Kind = SearchRowKind.Item)
+            End If
+            If focused >= 0 Then
+                ItemList.SelectedIndices.Add(focused)
+                ItemList.Items(focused).Focused = True
+                ItemList.EnsureVisible(focused)
+            End If
+        Finally
+            ItemList.EndUpdate()
+        End Try
+        If view.Candidates Then
+            ListViewSortArrow.Apply(ItemList, Nothing, False)
+        Else
+            UpdateResultSortArrow()
+        End If
+        ItemList.Invalidate()
+        ItemCountLabel.Text = view.CountText
+        ScheduleSelectionUpdate()
+    End Sub
+
+    ''' <summary>
+    ''' 検索結果の行の「場所を開く」（Ctrl+Enter。02 §3.8、03 §5.1、M1-89）: 親フォルダへ移り、その項目を選ぶ。親のない項目（ドライブの直下・共有）は、
+    ''' それ自体を開く。見出しの行は何もしない。
+    ''' </summary>
+    Private Sub OpenResultLocation(row As SearchResultRow)
+        If row.Kind = SearchRowKind.Header Then Return
+        Dim parent As String = FolderPath.GetParent(row.FullPath)
+        If parent Is Nothing Then
+            If row.IsFolder Then NavigateTo(row.FullPath)
+            Return
+        End If
+        LoadFolder(parent, -1, FolderPath.GetName(row.FullPath))
     End Sub
 
     ''' <summary>検索ボックスの入力を、検索せずに消す。</summary>
@@ -1103,6 +1202,44 @@ Partial Public Class ExplorerForm
 
         ''' <summary>範囲（「このフォルダ以下」）の索引の状況（範囲が「全体」なら Indexed。M1-88）。</summary>
         Public ReadOnly Property Coverage As ScopeCoverage
+
+    End Class
+
+    ''' <summary>
+    ''' 履歴に残す、検索結果・候補の表示（「戻る」で出し直す。02 §3.8、M1-89）。行は表示していたもの（上限 1,000 件まで）をそのまま持つ
+    ''' （検索し直さない。見ていた表示に戻る）。
+    ''' </summary>
+    Private NotInheritable Class SearchView
+
+        Public Sub New(query As String, mode As SearchMode, scopeIndex As Integer, sortColumn As SearchSortColumn, sortDescending As Boolean,
+                       candidates As Boolean, rows As List(Of SearchResultRow), focusedIndex As Integer, countText As String)
+            Me.Query = query
+            Me.Mode = mode
+            Me.ScopeIndex = scopeIndex
+            Me.SortColumn = sortColumn
+            Me.SortDescending = sortDescending
+            Me.Candidates = candidates
+            Me.Rows = rows
+            Me.FocusedIndex = focusedIndex
+            Me.CountText = countText
+        End Sub
+
+        Public ReadOnly Property Query As String
+        Public ReadOnly Property Mode As SearchMode
+        Public ReadOnly Property ScopeIndex As Integer
+        Public ReadOnly Property SortColumn As SearchSortColumn
+        Public ReadOnly Property SortDescending As Boolean
+
+        ''' <summary>候補表示か（検索結果なら False）。</summary>
+        Public ReadOnly Property Candidates As Boolean
+
+        Public ReadOnly Property Rows As List(Of SearchResultRow)
+
+        ''' <summary>フォーカスのあった行（なければ -1）。</summary>
+        Public ReadOnly Property FocusedIndex As Integer
+
+        ''' <summary>ステータスバーの件数の表示。</summary>
+        Public ReadOnly Property CountText As String
 
     End Class
 

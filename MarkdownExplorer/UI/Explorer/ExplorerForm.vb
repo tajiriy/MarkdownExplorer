@@ -319,7 +319,8 @@ Public Class ExplorerForm
     ''' refresh は、変更の監視による読み直し（M1-22）。利用者の移動ではないので移動の版を上げず、「読み込み中」も出さず、
     ''' 選択（複数でも）・フォーカス・一番上の行を保つ。
     ''' </summary>
-    Private Async Sub LoadFolder(path As String, historyIndex As Integer, selectName As String, Optional refresh As Boolean = False)
+    Private Async Sub LoadFolder(path As String, historyIndex As Integer, selectName As String, Optional refresh As Boolean = False,
+                                 Optional restoreView As SearchView = Nothing)
         If Not refresh Then _navigationVersion += 1
         _pendingHistoryIndex = historyIndex
         If _loadCancellation IsNot Nothing Then _loadCancellation.Cancel()
@@ -347,10 +348,15 @@ Public Class ExplorerForm
             ' 一覧を検索結果のまま、表示中のフォルダだけを替える（利用者の入力の後に、裏の読み込みで検索結果を消さない。M1-85）
             Dim keepResults As Boolean = IsShowingResults AndAlso (refresh OrElse Not resultsAtStart OrElse resultsGenerationAtStart <> _resultsGeneration)
             Dim view As ListViewState = If(refresh AndAlso samePath AndAlso Not keepResults, CaptureListViewState(), Nothing)
+            ' 検索結果・候補から移るなら、その表示を履歴に残す（「戻る」で出し直す。02 §3.8、M1-89）
+            Dim leavingView As SearchView = If(Not refresh AndAlso Not keepResults, CaptureSearchView(), Nothing)
             ShowContents(contents, updateList:=Not keepResults)
-            UpdateHistory(path, historyIndex, leavingName)
+            UpdateHistory(path, historyIndex, leavingName, leavingView, keepResults)
             If keepResults Then
                 ' 一覧は検索結果のまま
+            ElseIf restoreView IsNot Nothing Then
+                ' 履歴の検索結果・候補の表示へ戻った。そのときの行をそのまま出し直す
+                RestoreSearchView(restoreView)
             ElseIf view IsNot Nothing Then
                 RestoreListViewState(view)
             Else
@@ -402,12 +408,30 @@ Public Class ExplorerForm
     ''' <summary>
     ''' 移動に成功したら履歴を進める。離れるフォルダの項目には、フォーカスのあった項目の名前を覚えておく（戻ったときに選ぶ）。
     ''' 同じフォルダを開き直したときは、履歴に足さない。
+    ''' 検索結果・候補から移ったとき（leavingView）は、その表示の項目を履歴に挟む（「戻る」で出し直す。02 §3.8、M1-89。今の項目が履歴から出し直した
+    ''' 表示なら、その項目を離れるときの表示に置き換える）。このときは、同じフォルダへ移っても履歴に足す。
+    ''' 出し直した表示を閉じて（Esc など）フォルダ表示から移ったときは、その項目をフォルダの項目にする（閉じた表示を「戻る」で出さない）。
+    ''' keepResults（一覧は検索結果のまま、表示中のフォルダだけを替えた）のときは、今の項目の表示はそのまま。
     ''' </summary>
-    Private Sub UpdateHistory(path As String, historyIndex As Integer, leavingName As String)
-        If _history.Index >= 0 Then _history.ReplaceCurrent(New HistoryEntry(_history.Current.Path, leavingName))
+    Private Sub UpdateHistory(path As String, historyIndex As Integer, leavingName As String, leavingView As SearchView, keepResults As Boolean)
+        Dim insertView As Boolean = False
+        If _history.Index >= 0 Then
+            Dim current As HistoryEntry = _history.Current
+            If leavingView Is Nothing Then
+                _history.ReplaceCurrent(New HistoryEntry(current.Path, leavingName, If(keepResults, current.SearchView, Nothing)))
+            ElseIf current.SearchView IsNot Nothing Then
+                _history.ReplaceCurrent(New HistoryEntry(current.Path, current.FocusedName, leavingView))
+            Else
+                ' フォルダの項目の上に検索結果を出していた（フォルダの項目は、フォーカスのあった項目を含めてそのまま）
+                insertView = historyIndex < 0
+            End If
+        End If
         If historyIndex >= 0 Then
             _history.MoveTo(historyIndex)
-        ElseIf _history.Index < 0 OrElse Not String.Equals(_history.Current.Path, path, StringComparison.OrdinalIgnoreCase) Then
+            Return
+        End If
+        If insertView Then _history.Visit(New HistoryEntry(_history.Current.Path, Nothing, leavingView))
+        If leavingView IsNot Nothing OrElse _history.Index < 0 OrElse Not String.Equals(_history.Current.Path, path, StringComparison.OrdinalIgnoreCase) Then
             _history.Visit(New HistoryEntry(path, Nothing))
         End If
     End Sub
@@ -426,7 +450,7 @@ Public Class ExplorerForm
 
     Private Sub GoToHistory(position As Integer)
         Dim entry As HistoryEntry = _history(position)
-        LoadFolder(entry.Path, position, entry.FocusedName)
+        LoadFolder(entry.Path, position, entry.FocusedName, restoreView:=entry.SearchView)
     End Sub
 
     ''' <summary>上のフォルダへ（Alt+↑）。いたフォルダを選んだ状態にする。ドライブの直下と UNC の共有より上には行かない。</summary>
@@ -679,16 +703,23 @@ Public Class ExplorerForm
         Next
     End Sub
 
-    ''' <summary>履歴の 1 項目。フォルダと、そこを離れたときにフォーカスのあった項目の名前。</summary>
+    ''' <summary>
+    ''' 履歴の 1 項目。フォルダと、そこを離れたときにフォーカスのあった項目の名前。検索結果・候補の表示の項目（M1-89）は、その表示（searchView）と、
+    ''' その表示を出していたときの表示中のフォルダ（path）。
+    ''' </summary>
     Private NotInheritable Class HistoryEntry
 
-        Friend Sub New(path As String, focusedName As String)
+        Friend Sub New(path As String, focusedName As String, Optional searchView As SearchView = Nothing)
             Me.Path = path
             Me.FocusedName = focusedName
+            Me.SearchView = searchView
         End Sub
 
         Friend ReadOnly Property Path As String
         Friend ReadOnly Property FocusedName As String
+
+        ''' <summary>検索結果・候補の表示（フォルダの項目なら Nothing）。</summary>
+        Friend ReadOnly Property SearchView As SearchView
 
     End Class
 
@@ -1366,7 +1397,7 @@ Public Class ExplorerForm
     ''' <summary>
     ''' ダブルクリック／Enter で開く（02 §5.3、M1-14）。フォーカスのある項目（選ばれているもの）を 1 つだけ開く
     ''' （複数を選んでいても、アプリをまとめて起こさない。07 §1 #12）。Ctrl・Shift・Alt を押しているときは何もしない
-    ''' （Ctrl+Enter は M1-89、Shift+Enter は M3-20、Alt+Enter は M3-22 で割り当てる。03 §5.2）。
+    ''' （検索結果の Ctrl+Enter〔場所を開く〕は ProcessCmdKey で受ける〔M1-89〕。Shift+Enter は M3-20、Alt+Enter は M3-22 で割り当てる。03 §5.2）。
     ''' </summary>
     Private Sub ItemList_ItemActivate(sender As Object, e As EventArgs) Handles ItemList.ItemActivate
         If ModifierKeys <> Keys.None Then Return
