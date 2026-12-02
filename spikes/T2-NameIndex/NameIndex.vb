@@ -11,6 +11,7 @@ Friend NotInheritable Class NameIndex
     Friend Const FlagSystem As UShort = &H4US
     Friend Const FlagReparsePoint As UShort = &H8US
     Friend Const FlagCloudOnly As UShort = &H10US
+    Friend Const FlagDeleted As UShort = &H20US
 
     Private _count As Integer
     Private _parentIndex As Integer()
@@ -136,6 +137,36 @@ Friend NotInheritable Class NameIndex
         Next
     End Sub
 
+    ''' <summary>再スキャンで見つけた項目の属性・サイズ・更新日時を更新する。変わったら True。</summary>
+    Friend Function Update(index As Integer, flags As UShort, size As Long, lastWriteTime As Long) As Boolean
+        If _flags(index) = flags AndAlso _size(index) = size AndAlso _lastWriteTime(index) = lastWriteTime Then Return False
+        _flags(index) = flags
+        _size(index) = size
+        _lastWriteTime(index) = lastWriteTime
+        Return True
+    End Function
+
+    ''' <summary>削除済みの印を付ける（04 §4.1。詰め直しは本体で作る）。新たに印を付けたら True。</summary>
+    Friend Function MarkDeleted(index As Integer) As Boolean
+        If (_flags(index) And FlagDeleted) <> 0 Then Return False
+        _flags(index) = _flags(index) Or FlagDeleted
+        Return True
+    End Function
+
+    ''' <summary>追加した項目を引き当てのハッシュに入れる。負荷率が 0.5 を超えるなら作り直す。</summary>
+    Friend Sub AddToLookup(index As Integer)
+        If _count * 2 > _lookup.Length Then
+            BuildLookup()
+            Return
+        End If
+        Dim mask As Integer = _lookup.Length - 1
+        Dim slot As Integer = HashOf(_parentIndex(index), _names, _nameOffset(index), _nameLength(index)) And mask
+        While _lookup(slot) <> 0
+            slot = (slot + 1) And mask
+        End While
+        _lookup(slot) = index + 1
+    End Sub
+
     ''' <summary>(親, 名前) から番号を引く。なければ -1。</summary>
     Friend Function Find(parentIndex As Integer, name As String) As Integer
         Dim mask As Integer = _lookup.Length - 1
@@ -219,6 +250,18 @@ Friend NotInheritable Class NameIndex
         _folderPathPool = pool
     End Sub
 
+    Friend Function AverageFolderNormPathLength() As Double
+        Dim total As Long = 0
+        Dim n As Integer = 0
+        For i As Integer = 0 To _count - 1
+            If _folderPathOffset(i) >= 0 Then
+                total += _folderPathLength(i)
+                n += 1
+            End If
+        Next
+        Return If(n = 0, 0.0, total / CDbl(n))
+    End Function
+
     Friend Function GetFolderNormPath(index As Integer) As String
         Return New String(_folderPathPool, _folderPathOffset(index), _folderPathLength(index))
     End Function
@@ -270,9 +313,15 @@ Friend NotInheritable Class NameIndex
         Return CInt(h And &H7FFFFFFFL)
     End Function
 
+    ''' <summary>
+    ''' 配列を伸ばすときの増え方（M0-11 の比較用）。1 なら 2 倍、8 なら 1/8 ずつ増やす。
+    ''' 切り詰めた後に 1 件足すと、2 倍では列と名前プールが丸ごと倍になり、メモリが大きく増えるため。
+    ''' </summary>
+    Friend Shared Property GrowthDivisor As Integer = 1
+
     Private Shared Function AppendChars(ByRef pool As Char(), ByRef used As Integer, text As String) As Integer
         If used + text.Length > pool.Length Then
-            Array.Resize(pool, Math.Max(pool.Length * 2, used + text.Length))
+            Array.Resize(pool, Math.Max(pool.Length + Math.Max(pool.Length \ GrowthDivisor, 4096), used + text.Length))
         End If
         text.CopyTo(0, pool, used, text.Length)
         Dim offset As Integer = used
@@ -281,7 +330,7 @@ Friend NotInheritable Class NameIndex
     End Function
 
     Private Sub GrowEntries()
-        Dim size As Integer = _parentIndex.Length * 2
+        Dim size As Integer = _parentIndex.Length + Math.Max(_parentIndex.Length \ GrowthDivisor, 1024)
         Array.Resize(_parentIndex, size)
         Array.Resize(_nameOffset, size)
         Array.Resize(_nameLength, size)

@@ -11,8 +11,8 @@ Friend Module Program
     Friend Function Main(args As String()) As Integer
         Console.WriteLine("T2-NameIndex / {0} / CLR {1}", If(Environment.Is64BitProcess, "64bit", "32bit"), Environment.Version)
 
-        If args.Length < 2 OrElse (args(0) <> "enum" AndAlso args(0) <> "index") Then
-            Console.WriteLine("使い方: T2-NameIndex.exe enum|index <フォルダ> [スレッド数（既定 1）]")
+        If args.Length < 2 OrElse (args(0) <> "enum" AndAlso args(0) <> "index" AndAlso args(0) <> "rescan") Then
+            Console.WriteLine("使い方: T2-NameIndex.exe enum|index|rescan <フォルダ> [スレッド数（既定 1）]")
             Return 2
         End If
 
@@ -25,7 +25,68 @@ Friend Module Program
         End If
 
         If args(0) = "index" Then Return RunIndex(root, threads)
+        If args(0) = "rescan" Then Return RunRescan(root, threads)
         Return RunEnum(root, threads)
+    End Function
+
+    ''' <summary>
+    ''' 定常時と再スキャン中のメモリを測る（M0-11）。索引は M0-10 の構造（引き当てのハッシュ + フォルダのパス 案 2）にする。
+    ''' 再スキャン中は 20 ms ごとにプライベートバイトとマネージドのメモリを測り、最大値を出す。
+    ''' </summary>
+    Private Function RunRescan(root As String, threads As Integer) As Integer
+        ' 比べるための仕掛け: 環境変数 T2_GROWTH_DIVISOR（既定 1 = 2 倍に伸ばす。8 なら 1/8 ずつ）
+        Dim divisor As Integer = 1
+        If Integer.TryParse(Environment.GetEnvironmentVariable("T2_GROWTH_DIVISOR"), divisor) AndAlso divisor >= 1 Then NameIndex.GrowthDivisor = divisor
+        Console.WriteLine("配列の伸ばし方:           1/{0} ずつ（1 は 2 倍）", NameIndex.GrowthDivisor)
+        Dim before As MemorySample = MeasureAfterGc()
+
+        Dim watch As Stopwatch = Stopwatch.StartNew()
+        Dim builder As New IndexBuilder()
+        Dim index As NameIndex = builder.Build(root, threads)
+        Dim buildMs As Long = watch.ElapsedMilliseconds
+        index.TrimExcess()
+        index.BuildLookup()
+        index.BuildFolderNormPathPool()
+        Dim steady As MemorySample = MeasureAfterGc()
+        Dim count As Integer = index.Count
+        Dim folderCount As Integer = index.FolderCount()
+        Dim averageFolderPath As Double = index.AverageFolderNormPathLength()
+
+        ' 再スキャン中の最大値を測る
+        Dim peak As New MemorySample()
+        Dim sampling As Boolean = True
+        Dim sampler As New Threading.Thread(
+            Sub()
+                Using current As Process = Process.GetCurrentProcess()
+                    While Threading.Volatile.Read(sampling)
+                        current.Refresh()
+                        peak.PrivateBytes = Math.Max(peak.PrivateBytes, current.PrivateMemorySize64)
+                        peak.ManagedBytes = Math.Max(peak.ManagedBytes, GC.GetTotalMemory(False))
+                        Threading.Thread.Sleep(20)
+                    End While
+                End Using
+            End Sub) With {.IsBackground = True}
+        sampler.Start()
+
+        watch.Restart()
+        Dim rescanner As New IndexBuilder()
+        Dim result As IndexBuilder.RescanResult = rescanner.Rescan(index, root, threads)
+        Dim rescanMs As Long = watch.ElapsedMilliseconds
+        Threading.Volatile.Write(sampling, False)
+        sampler.Join()
+        Dim afterRescan As MemorySample = MeasureAfterGc()
+
+        Console.WriteLine("対象:                     {0}", root)
+        Console.WriteLine("件数:                     {0:N0}（フォルダ {1:N0}、列挙できなかったフォルダ {2:N0}）", count, folderCount, builder.ErrorCount)
+        Console.WriteLine("名前の平均:               {0:F1} 文字、フォルダのパスの平均 {1:F1} 文字", index.NamePoolLength / CDbl(count), averageFolderPath)
+        Console.WriteLine("列挙して索引に載せる時間: {0:N0} ms（{1} スレッド）", buildMs, threads)
+        Console.WriteLine("再スキャンの時間:         {0:N0} ms（追加 {1:N0}、更新 {2:N0}、削除 {3:N0}）", rescanMs, result.Added, result.Updated, result.Deleted)
+        Console.WriteLine("増分（左: プライベートバイト、右: マネージド）:")
+        WriteDelta("  定常時（GC 後）", steady, before, count)
+        WriteDelta("  再スキャン中の最大", peak, before, count)
+        WriteDelta("  再スキャンの後（GC 後）", afterRescan, before, count)
+        GC.KeepAlive(index)
+        Return 0
     End Function
 
     Private Function RunEnum(root As String, threads As Integer) As Integer
