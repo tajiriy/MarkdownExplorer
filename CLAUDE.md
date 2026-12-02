@@ -94,7 +94,7 @@ MarkdownExplorer は、快適なファイルエクスプローラと Markdown �
 - `MarkdownExplorer.Core/`: UI に依存しないロジック（VB / netstandard2.0 / SDK 形式）。索引、除外ルール、検索、本文索引、クイックアクセス、Markdown 変換、設定
 - `MarkdownExplorer.Tests/`: Core の単体テスト・性能テスト（VB / net48）。`build.ps1` はこの名前と場所を前提にしている。作ったらソリューションに追加する
 - ファイル列挙や変更監視などの OS に依存する部分は、Core にインターフェイスを置き、実装は本体の `Platform/` に置く（テストでは偽物を差し込む）
-- COM interop を C# のライブラリに分けるかは未決（Q7）
+- COM interop は C# のライブラリに分けず、VB で `Platform/` に書く（05 §3 の Q7。技術検証 T5・T6）
 
 ## 実装で守ること（要件から）
 
