@@ -24,6 +24,7 @@ Public Class IndexServiceTests
         Public Service As IndexService
         Public ReadOnly Log As New MemoryLog()
         Public SaveInterval As TimeSpan = TimeSpan.FromMinutes(10)
+        Public ConnectionTimeout As TimeSpan = TimeSpan.FromSeconds(30)
 
         ''' <summary>記録の中身（テストが失敗したときの手がかり）。</summary>
         Public Function LogText() As String
@@ -65,7 +66,7 @@ Public Class IndexServiceTests
             Service = New IndexService(New IndexServiceOptions With {
                 .Enumerator = Tree, .EntryReader = Tree, .AttributesReader = Tree, .WatcherFactory = Factory,
                 .SnapshotPath = SnapshotPath, .Clock = Function() Now, .ExpandEnvironment = Function(text) text,
-                .EnumerationTimeout = TimeSpan.FromSeconds(5), .ConnectionTimeout = TimeSpan.FromSeconds(30),
+                .EnumerationTimeout = TimeSpan.FromSeconds(5), .ConnectionTimeout = ConnectionTimeout,
                 .ChangeInterval = TimeSpan.FromMilliseconds(20), .ReconnectInterval = TimeSpan.FromMilliseconds(50),
                 .MaxScheduleWait = TimeSpan.FromMilliseconds(50), .SaveInterval = SaveInterval, .Log = Log})
             Service.Start(Settings)
@@ -383,6 +384,64 @@ Public Class IndexServiceTests
             Assert.AreEqual(2, listings, "終わった後に、もう一度列挙する")
             Assert.IsTrue(fixture.Has("C:\data\docs\late.md"))
             Assert.AreEqual(1, result.Added)
+        End Using
+    End Sub
+
+    ''' <summary>
+    ''' 開けなかった項目を索引から消すのは、「見つからない」で、確かめ直しても見つからず、親フォルダにアクセスできるときだけ（02 §2.7、M1-60）。
+    ''' 「切断」「アクセス拒否」「確かめ直したらあった」「親にアクセスできない（ない・切断・止まった）」では消さない。
+    ''' </summary>
+    <TestMethod>
+    Public Sub RemovesOnlyMissingItems()
+        Using fixture As New Fixture()
+            fixture.ConnectionTimeout = TimeSpan.FromMilliseconds(500)
+            Dim service As IndexService = fixture.Restart()
+
+            ' 切断・アクセス拒否では消さない（本当になくても）
+            fixture.Tree.Remove("C:\data\a.md")
+            Assert.AreEqual(MissingItemOutcome.NotMissing, service.RemoveIfMissing("C:\data\a.md", New IOException("ネットワーク名が見つかりません")))
+            Assert.AreEqual(MissingItemOutcome.NotMissing, service.RemoveIfMissing("C:\data\a.md", New UnauthorizedAccessException("拒否")))
+            Assert.IsTrue(fixture.Has("C:\data\a.md"))
+            ' 見つからず、親にアクセスできる: 消す
+            Assert.AreEqual(MissingItemOutcome.Removed, service.RemoveIfMissing("C:\data\a.md", New FileNotFoundException("ない")))
+            Assert.IsFalse(fixture.Has("C:\data\a.md"))
+            Assert.AreEqual(MissingItemOutcome.NotIndexed, service.RemoveIfMissing("C:\data\a.md", New FileNotFoundException("ない")))
+
+            ' 「見つからない」と言われても、確かめ直したらあれば消さない。確かめ直しで拒否・切断なら、見つからないとは言えないので消さない
+            Assert.AreEqual(MissingItemOutcome.NotMissing, service.RemoveIfMissing("C:\data\docs\b.md", New FileNotFoundException("ない")))
+            fixture.Tree.FailEntry("C:\data\docs\b.md", New UnauthorizedAccessException("拒否"))
+            Assert.AreEqual(MissingItemOutcome.NotMissing, service.RemoveIfMissing("C:\data\docs\b.md", New FileNotFoundException("ない")))
+            fixture.Tree.FailEntry("C:\data\docs\b.md", New IOException("切断"))
+            Assert.AreEqual(MissingItemOutcome.NotMissing, service.RemoveIfMissing("C:\data\docs\b.md", New FileNotFoundException("ない")))
+            fixture.Tree.FailEntry("C:\data\docs\b.md", Nothing)
+            ' 親がフォルダでない（同じ名前のファイルに替わった）: 消さない
+            fixture.Tree.Remove("C:\data\docs").AddFile("C:\data\docs", 1)
+            Assert.AreEqual(MissingItemOutcome.ParentUnavailable, service.RemoveIfMissing("C:\data\docs\b.md", New FileNotFoundException("ない")))
+            ' 親（docs）ごとない: 消さない（ドライブや共有が外れたのかもしれない）
+            fixture.Tree.Remove("C:\data\docs")
+            Assert.AreEqual(MissingItemOutcome.ParentUnavailable, service.RemoveIfMissing("C:\data\docs\b.md", New DirectoryNotFoundException("ない")))
+            Assert.IsTrue(fixture.Has("C:\data\docs\b.md"))
+            ' フォルダ（docs）は、親（ルート）にアクセスできるので、配下ごと消す。Win32 のエラー番号 3（パスが見つからない）でもよい
+            Assert.AreEqual(MissingItemOutcome.Removed, service.RemoveIfMissing("C:\data\docs", New ComponentModel.Win32Exception(3)))
+            Assert.IsFalse(fixture.Has("C:\data\docs\b.md"))
+
+            ' 親が切断・応答しない: 消さない。ルートそのものは消さない
+            fixture.Tree.Remove("\\nas\share\c.md").FailEntry("\\nas\share", New IOException("切断"))
+            Assert.AreEqual(MissingItemOutcome.ParentUnavailable, service.RemoveIfMissing("\\nas\share\c.md", New FileNotFoundException("ない")))
+            fixture.Tree.FailEntry("\\nas\share", Nothing)
+            Using release As New ManualResetEventSlim(False)
+                fixture.Tree.OnGetAttributes = Sub(path) release.Wait(TimeSpan.FromSeconds(10))
+                Try
+                    Assert.AreEqual(MissingItemOutcome.ParentUnavailable, service.RemoveIfMissing("\\nas\share\c.md", New FileNotFoundException("ない")))
+                Finally
+                    release.Set()
+                    fixture.Tree.OnGetAttributes = Nothing
+                End Try
+            End Using
+            Assert.IsTrue(fixture.Has("\\nas\share\c.md"))
+            Assert.AreEqual(MissingItemOutcome.NotIndexed, service.RemoveIfMissing("C:\data", New DirectoryNotFoundException("ない")), "ルートは消さない")
+            ' Win32 のエラー番号 2（ファイルが見つからない。ShellExecuteEx などから）でもよい
+            Assert.AreEqual(MissingItemOutcome.Removed, service.RemoveIfMissingAsync("\\nas\share\c.md", New ComponentModel.Win32Exception(2)).Result)
         End Using
     End Sub
 
