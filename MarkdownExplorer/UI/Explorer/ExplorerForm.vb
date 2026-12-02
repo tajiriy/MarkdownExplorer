@@ -19,6 +19,11 @@ Public Class ExplorerForm
     Private ReadOnly _pendingFileIcons As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
     Private _fileIconLoader As PerFileIconLoader
 
+    ' 並べ替え（M1-13）。_sortVersion は、列見出しを続けてクリックしたときに古い並べ替えの結果を捨てるためのもの
+    Private _sortColumn As SortColumn = SortColumn.Name
+    Private _sortDescending As Boolean
+    Private _sortVersion As Integer
+
     ''' <summary>最初に開くフォルダ（Nothing なら %USERPROFILE%）。表示する前にホストが設定する。</summary>
     Friend Property InitialFolder As String
 
@@ -34,6 +39,7 @@ Public Class ExplorerForm
         ScopeComboBox.SelectedIndex = 0
         ShellIcons.AttachSmallImageList(ItemList)
         _fileIconLoader = New PerFileIconLoader(AddressOf FileIconLoaded)
+        UpdateSortArrow()
         NavigateTo(If(InitialFolder, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)))
     End Sub
 
@@ -50,7 +56,16 @@ Public Class ExplorerForm
         Try
             Dim contents As FolderContents = Await Task.Run(Function() FolderContents.Load(_enumerator, path, False, source.Token))
             If source.IsCancellationRequested Then Return
+            ' 読んだ直後は名前の昇順。ほかの順で表示しているなら、その順に並べ替える
+            Dim column As SortColumn = _sortColumn
+            Dim descending As Boolean = _sortDescending
+            If column <> SortColumn.Name OrElse descending Then
+                contents = Await SortAsync(contents, column, descending)
+                If source.IsCancellationRequested Then Return
+            End If
             ShowContents(contents)
+            ' 並べ替えている間に列見出しがクリックされていたら、その順に並べ直す
+            If column <> _sortColumn OrElse descending <> _sortDescending Then ResortCurrent()
             ' 01 §7.1 の「フォルダ表示」の測り方（移動の操作 → 一覧に全項目が並ぶ）に合わせて、描き終えるまでを測る
             ItemList.Update()
             AppServices.Log.Write(LogLevel.Debug, String.Format("フォルダを表示した: {0}、{1:N0} 件、{2:F0} ms", path, contents.Entries.Count, watch.Elapsed.TotalMilliseconds))
@@ -98,13 +113,21 @@ Public Class ExplorerForm
     Private Sub ItemList_RetrieveVirtualItem(sender As Object, e As RetrieveVirtualItemEventArgs) Handles ItemList.RetrieveVirtualItem
         Dim entry As FileEntry = _contents.Entries(e.ItemIndex)
         Dim key As String = IconKey.ForEntry(entry)
-        Dim keyInfo As ShellIconInfo = IconForKey(If(key, IO.Path.GetExtension(entry.Name).ToLowerInvariant()))
+        Dim keyInfo As ShellIconInfo = KeyInfoFor(entry, key)
         Dim item As New ListViewItem(entry.Name) With {.ImageIndex = If(key IsNot Nothing, keyInfo.Index, PerFileIconIndex(entry, keyInfo))}
         item.SubItems.Add(If(entry.LastWriteTimeUtc = DateTime.MinValue, "", entry.LastWriteTimeUtc.ToLocalTime().ToString("yyyy/MM/dd HH:mm")))
         item.SubItems.Add(keyInfo.TypeName)
         item.SubItems.Add(FolderContents.FormatSize(entry))
         e.Item = item
     End Sub
+
+    ''' <summary>
+    ''' 項目の、拡張子ごとのアイコンと種類の名前。key は <see cref="IconKey.ForEntry"/> の結果で、Nothing（ファイルごとに違う種類）なら
+    ''' 拡張子のものを返す（種類の名前は、ファイルごとに違う種類でも拡張子のものを出す）。
+    ''' </summary>
+    Private Function KeyInfoFor(entry As FileEntry, key As String) As ShellIconInfo
+        Return IconForKey(If(key, IO.Path.GetExtension(entry.Name).ToLowerInvariant()))
+    End Function
 
     ''' <summary>
     ''' 拡張子ごとのアイコンと種類の名前（キャッシュ。ファイルに触れずに OS から取るので、UI スレッドで呼んでよい）。
@@ -136,9 +159,111 @@ Public Class ExplorerForm
         ItemList.Invalidate()
     End Sub
 
-    ''' <summary>一覧のハンドルが作り直されたら、システムのイメージリストを貼り直す。</summary>
+    ''' <summary>
+    ''' 列見出しのクリックで並べ替える（M1-13）。同じ列なら向きを変える。別の列は昇順から（更新日時だけは、新しいものを探すことが多いので新しい順から）。
+    ''' フォルダは、どの順でもファイルより前に置く（<see cref="FolderSort"/>）。
+    ''' </summary>
+    Private Sub ItemList_ColumnClick(sender As Object, e As ColumnClickEventArgs) Handles ItemList.ColumnClick
+        Dim column As SortColumn = SortColumnOf(ItemList.Columns(e.Column))
+        If column = _sortColumn Then
+            _sortDescending = Not _sortDescending
+        Else
+            _sortColumn = column
+            _sortDescending = column = SortColumn.Modified
+        End If
+        UpdateSortArrow()
+        ResortCurrent()
+    End Sub
+
+    Private Function SortColumnOf(header As ColumnHeader) As SortColumn
+        If header Is ModifiedColumn Then Return SortColumn.Modified
+        If header Is TypeColumn Then Return SortColumn.Type
+        If header Is SizeColumn Then Return SortColumn.Size
+        Return SortColumn.Name
+    End Function
+
+    Private Function HeaderOf(column As SortColumn) As ColumnHeader
+        Select Case column
+            Case SortColumn.Modified
+                Return ModifiedColumn
+            Case SortColumn.Type
+                Return TypeColumn
+            Case SortColumn.Size
+                Return SizeColumn
+            Case Else
+                Return NameColumn
+        End Select
+    End Function
+
+    Private Sub UpdateSortArrow()
+        ListViewSortArrow.Apply(ItemList, HeaderOf(_sortColumn), _sortDescending)
+    End Sub
+
+    ''' <summary>
+    ''' contents を並べ替える。並べ替えは UI スレッドの外で行う（項目の多いフォルダでも画面を止めない）。
+    ''' 種類の名前は OS から取るので、先に UI スレッドで項目ごとに引いておく（キャッシュは UI スレッドだけで使う）。
+    ''' </summary>
+    Private Async Function SortAsync(contents As FolderContents, column As SortColumn, descending As Boolean) As Task(Of FolderContents)
+        Dim typeName As Func(Of FileEntry, String) = Nothing
+        If column = SortColumn.Type Then
+            ' FileEntry は参照で比べる（同じ中身の項目でも別のもの）
+            Dim names As New Dictionary(Of FileEntry, String)(contents.Entries.Count)
+            For Each entry As FileEntry In contents.Entries
+                names(entry) = KeyInfoFor(entry, IconKey.ForEntry(entry)).TypeName
+            Next
+            typeName = Function(entry) names(entry)
+        End If
+        Return Await Task.Run(Function() contents.Sorted(column, descending, typeName))
+    End Function
+
+    ''' <summary>表示中の中身を、今の並べ替えの順に並べ直す。選択とフォーカスは同じ項目に残す。</summary>
+    Private Async Sub ResortCurrent()
+        _sortVersion += 1
+        Dim version As Integer = _sortVersion
+        Dim contents As FolderContents = _contents
+        Dim sorted As FolderContents
+        Try
+            sorted = Await SortAsync(contents, _sortColumn, _sortDescending)
+        Catch ex As Exception
+            ' 想定外。記録して知らせ、一覧は前の順のままにする（利用者の操作なので、アプリは止めない）
+            AppServices.Log.Write(LogLevel.Error, "並べ替えの途中で想定外のエラー: " & contents.Path, ex)
+            If version = _sortVersion Then IndexStatusLabel.Text = "並べ替えられません（" & ex.Message & "）"
+            Return
+        End Try
+        ' 並べ替えている間に、別の並べ替えやフォルダの移動があったら捨てる
+        If version <> _sortVersion OrElse contents IsNot _contents Then Return
+        Dim selected As New List(Of FileEntry)()
+        For Each index As Integer In ItemList.SelectedIndices
+            selected.Add(contents.Entries(index))
+        Next
+        Dim focusedItem As ListViewItem = ItemList.FocusedItem
+        Dim focused As FileEntry = If(focusedItem IsNot Nothing, contents.Entries(focusedItem.Index), Nothing)
+        _contents = sorted
+        Dim positions As New Dictionary(Of FileEntry, Integer)(sorted.Entries.Count)
+        For index As Integer = 0 To sorted.Entries.Count - 1
+            positions(sorted.Entries(index)) = index
+        Next
+        ItemList.BeginUpdate()
+        Try
+            ItemList.SelectedIndices.Clear()
+            For Each entry As FileEntry In selected
+                ItemList.SelectedIndices.Add(positions(entry))
+            Next
+            If focused IsNot Nothing Then
+                Dim focusedIndex As Integer = positions(focused)
+                ItemList.Items(focusedIndex).Focused = True
+                ItemList.EnsureVisible(focusedIndex)
+            End If
+        Finally
+            ItemList.EndUpdate()
+        End Try
+        ItemList.Invalidate()
+    End Sub
+
+    ''' <summary>一覧のハンドルが作り直されたら、システムのイメージリストと並べ替えの矢印を付け直す。</summary>
     Private Sub ItemList_HandleCreated(sender As Object, e As EventArgs) Handles ItemList.HandleCreated
         ShellIcons.AttachSmallImageList(ItemList)
+        UpdateSortArrow()
     End Sub
 
     Private Sub ExplorerForm_FormClosed(sender As Object, e As FormClosedEventArgs) Handles MyBase.FormClosed

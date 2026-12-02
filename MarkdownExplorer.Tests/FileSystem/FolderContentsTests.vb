@@ -15,6 +15,19 @@ Public Class FolderContentsTests
         Assert.AreEqual("C:\r", contents.Path)
     End Sub
 
+    ''' <summary>名前の数字は数として比べる（M1-13）。並べ替えた中身も同じフォルダを指す。</summary>
+    <TestMethod>
+    Public Sub NaturalOrderAndSorted()
+        Dim enumerator As New FakeDirectoryEnumerator()
+        enumerator.AddFile("C:\r\file10.md", 1).AddFile("C:\r\file2.md", 3).AddFolder("C:\r\folder_10").AddFolder("C:\r\folder_2")
+        Dim contents As FolderContents = FolderContents.Load(enumerator, "C:\r", False, CancellationToken.None)
+        CollectionAssert.AreEqual({"folder_2", "folder_10", "file2.md", "file10.md"}, contents.Entries.Select(Function(entry) entry.Name).ToArray())
+        Dim bySize As FolderContents = contents.Sorted(SortColumn.Size, True)
+        Assert.AreEqual("C:\r", bySize.Path)
+        CollectionAssert.AreEqual({"folder_10", "folder_2", "file2.md", "file10.md"}, bySize.Entries.Select(Function(entry) entry.Name).ToArray())
+        Assert.AreEqual("file10.md", contents.Entries(3).Name, "元の中身は変えない")
+    End Sub
+
     ''' <summary>既定では隠し・システムの項目を除く（M1-21 で切り替える）。</summary>
     <TestMethod>
     Public Sub HidesHiddenAndSystemUnlessRequested()

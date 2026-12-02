@@ -14,13 +14,13 @@ Namespace FileSystem
         ''' <summary>フォルダのパス。</summary>
         Public ReadOnly Property Path As String
 
-        ''' <summary>項目（フォルダが先、それぞれ名前の順）。</summary>
+        ''' <summary>項目（一覧に出す順。<see cref="Load"/> の直後は、フォルダが先で、それぞれ名前の順）。</summary>
         Public ReadOnly Property Entries As IReadOnlyList(Of FileEntry)
 
         ''' <summary>
         ''' path の中身を読んで並べる（M1-11）。UI スレッドから呼ばない（列挙は止まることがある）。
         ''' includeHidden が False なら、隠し・システムの項目を除く（標準エクスプローラの既定と同じ。切り替えは M1-21）。
-        ''' 並び順は、フォルダが先で、名前の大文字小文字を区別しない順（列見出しでの並べ替えは M1-13）。
+        ''' 並び順は、フォルダが先で、名前の順（数字は数として比べる。<see cref="FolderSort"/>）。
         ''' </summary>
         Public Shared Function Load(enumerator As IDirectoryEnumerator, path As String, includeHidden As Boolean, cancellationToken As CancellationToken) As FolderContents
             If enumerator Is Nothing Then Throw New ArgumentNullException(NameOf(enumerator))
@@ -30,13 +30,13 @@ Namespace FileSystem
                 entries.Add(entry)
             Next
             cancellationToken.ThrowIfCancellationRequested()
-            entries.Sort(AddressOf CompareForListing)
+            entries.Sort(FolderSort.CreateComparison(SortColumn.Name, False))
             Return New FolderContents(path, entries)
         End Function
 
-        Private Shared Function CompareForListing(x As FileEntry, y As FileEntry) As Integer
-            If x.IsDirectory <> y.IsDirectory Then Return If(x.IsDirectory, -1, 1)
-            Return String.Compare(x.Name, y.Name, StringComparison.OrdinalIgnoreCase)
+        ''' <summary>並べ替えた中身を返す（M1-13。同じフォルダの、項目の順だけが違うもの）。typeName は <see cref="FolderSort.CreateComparison"/> と同じ。</summary>
+        Public Function Sorted(column As SortColumn, descending As Boolean, Optional typeName As Func(Of FileEntry, String) = Nothing) As FolderContents
+            Return New FolderContents(Path, FolderSort.Sort(Entries, column, descending, typeName))
         End Function
 
         ''' <summary>ファイルの大きさを、標準エクスプローラと同じく KB 単位（切り上げ、桁区切り付き）で表す。フォルダは空にする。</summary>
