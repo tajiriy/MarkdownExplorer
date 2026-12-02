@@ -1,0 +1,40 @@
+## Visual Studio / .NET 向け .gitattributes
+
+# 既定: テキストは自動判定し、リポジトリ内は LF・作業ツリーは CRLF で扱う
+# （各自の core.autocrlf 設定より優先される）
+* text=auto eol=crlf
+
+# ソースコード・プロジェクトファイル
+*.vb          text eol=crlf
+*.cs          text eol=crlf diff=csharp
+*.sln         text eol=crlf
+*.slnx        text eol=crlf
+*.vbproj      text eol=crlf
+*.csproj      text eol=crlf
+*.props       text eol=crlf
+*.targets     text eol=crlf
+*.config      text eol=crlf
+*.settings    text eol=crlf
+*.myapp       text eol=crlf
+*.resx        text eol=crlf
+*.xml         text eol=crlf
+*.json        text eol=crlf
+*.md          text eol=crlf diff=markdown
+
+# シェルスクリプトは Unix 系で実行するため LF 固定
+*.sh          text eol=lf
+
+# バイナリ（改行変換・差分表示をしない）
+*.png         binary
+*.jpg         binary
+*.jpeg        binary
+*.gif         binary
+*.bmp         binary
+*.ico         binary
+*.dll         binary
+*.exe         binary
+*.pdb         binary
+*.pdf         binary
+*.zip         binary
+*.snk         binary
+*.pfx         binary
