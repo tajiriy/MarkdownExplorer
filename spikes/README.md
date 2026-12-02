@@ -10,6 +10,7 @@ M0 の技術検証（[05-roadmap.md](../docs/05-roadmap.md) §1 の T1〜T8）�
   - プロジェクトは本体と同じ旧形式（非 SDK 形式）の vbproj にする。SDK 形式とは、NuGet のネイティブ DLL の出力のされ方や、VB のアプリケーションフレームワークの扱いが違うため
   - .NET Framework 4.8。本体と同じく `PlatformTarget` を `AnyCPU`、`Prefer32Bit` を `false` にして、64bit で動かす。起動時に 64bit で動いていること（`Environment.Is64BitProcess`）を表示・出力する
   - `Option Strict On`・`Option Explicit On`・`Option Infer Off`
+  - 画面を出すスパイク（WinForms）は、本体と同じくモニターごとの DPI に対応させる（`App.config` の `DpiAwareness` = `PerMonitorV2` と、`app.manifest` の `supportedOS`〔Windows 10〕。04 §1）。DPI に対応しないと、ほかのプロセスのウィンドウ（プレビューハンドラ）の配置や、WebView2・メニューの描画が本体と変わる（T6、M0 のレビュー）
   - 書き方の規則（CLAUDE.md の「VB の書き方」「WinForms: デザイナとコードを分ける」）も本体と同じ。単体テストと完成度は問わない
 - **本体へはコードをコピーしない。** 検証で分かったこと（API の使い方、測定値、落とし穴）をもとに、本体では設計どおりに書き直す。スパイクは M0 の後も参照用に残す。
 - **ユーザーの環境を変える確認はしない。** レジストリ、OneDrive のファイルの状態、一時フォルダの外のファイルを変える確認は、06 §1.3 に従って [07-decision-log.md](../docs/07-decision-log.md) §3 に回す。検証の対象として作るファイル（ファイル操作など）は一時フォルダの中で作る。

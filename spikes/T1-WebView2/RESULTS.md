@@ -196,6 +196,19 @@ while ([Text.Encoding]::UTF8.GetByteCount($text.Substring(0, $cut)) -gt 102400) 
 
 - 2 つ目の起動は、引数を渡して 53〜74 ms で終わり、起動中のウィンドウで 0.1〜0.25 秒で表示された。
 
+### 追記: 本体と同じ DPI の設定（PerMonitorV2）で測り直した（M0 のレビュー）
+
+- 上の測定と M0-08 は、スパイクが DPI に対応しない状態（`DpiAwareness` も manifest もない）で測っていた。この PC の画面は 150% なので、WebView2 は 100% で描いて引き伸ばされていた。本体は PerMonitorV2（04 §1）なので、T6 と同じく `App.config` の `DpiAwareness` と `app.manifest`（`supportedOS`）を足して、同じ手順で測り直した（Release、画面のロック中、各 6 回）。
+
+| 文書 | Load | WebView2 の準備 | ページの準備（ready） | 本文の表示 |
+|---|---|---|---|---|
+| 100KB | 85〜143 ms | 386〜631 ms | 517〜752 ms | **925〜1,375 ms**（中央値 約 1,030 ms） |
+| `samples/sample.md`（1KB） | 91〜118 ms | 390〜428 ms | 515〜550 ms | **793〜829 ms** |
+
+- PerMonitorV2 でも目標（1.5 秒）を満たした。100KB の文書は、DPI に対応しない状態（896〜993 ms）より少し遅く、ばらつきも大きい（150% で描く分）。今回は 1 回目もビルドの直後ではなかったので、1,101 ms だった。
+- 測った後、このスパイクのユーザーデータを使う WebView2 のプロセス（msedgewebview2）は残っていなかった（ほかのアプリのものは残っていた）。
+- M0-08 のプレビューの時間（300ms の目標）も DPI に対応しない状態での値なので、M2-19a・M2-31 で、本体の PerMonitorV2 で測り直す。
+
 ## 後片付け
 
 - `%LOCALAPPDATA%\MarkdownExplorer.Spikes\` は、M0 が終わったら削除してよい（スパイクのユーザーデータだけが入っている）。
