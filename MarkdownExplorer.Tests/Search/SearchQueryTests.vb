@@ -71,6 +71,66 @@ Public Class SearchQueryTests
     End Sub
 
     ''' <summary>
+    ''' 語の種類（02 §3.4、M1-64）: 名前・パスを含む語・ワイルドカード（区切り文字も含むならフルパスに）・<c>ext:</c>（<c>;</c> 区切り、先頭の
+    ''' <c>.</c> は外す）・<c>re:</c>。<c>re:</c>・<c>ext:</c> は大文字小文字を区別せず、ほかの判定より先。フルパスに当てるか（<c>MatchesFullPath</c>）。
+    ''' </summary>
+    <TestMethod>
+    Public Sub ClassifiesTerms()
+        Dim terms As IReadOnlyList(Of QueryTerm) = SearchQuery.Parse("見積 proj\docs 案件A/ *.md docs\*.md report_??.xlsx ext:.md;TXT;;md re:^README\. RE:a*b").Terms
+        CollectionAssert.AreEqual(
+            {TermKind.Name, TermKind.Path, TermKind.Path, TermKind.Wildcard, TermKind.Wildcard, TermKind.Wildcard, TermKind.Extension, TermKind.Regex, TermKind.Regex},
+            terms.Select(Function(term) term.Kind).ToArray())
+        Assert.IsFalse(terms(0).AgainstPath)
+        Assert.IsTrue(terms(1).AgainstPath)
+        Assert.IsFalse(terms(3).AgainstPath, "区切り文字のないワイルドカードは名前に")
+        Assert.IsTrue(terms(4).AgainstPath, "区切り文字を含むワイルドカードはフルパスに")
+        CollectionAssert.AreEqual({"md", "TXT"}, terms(6).Extensions.ToArray())
+        Assert.AreEqual("^README\.", terms(7).Argument)
+        Assert.AreEqual("a*b", terms(8).Argument, "re: は、* を含んでもワイルドカードにしない")
+        Assert.AreEqual("見積", terms(0).Argument)
+
+        ' 除外・引用の語も同じ判定
+        Dim excluded As QueryTerm = SearchQuery.Parse("!ext:tmp").Terms.Single()
+        Assert.IsTrue(excluded.Negated)
+        Assert.AreEqual(TermKind.Extension, excluded.Kind)
+        Assert.AreEqual(TermKind.Wildcard, SearchQuery.Parse("!~$*").Terms.Single().Kind)
+        Assert.AreEqual(TermKind.Name, SearchQuery.Parse("!node_modules").Terms.Single().Kind)
+        Assert.AreEqual(TermKind.Regex, SearchQuery.Parse("""re:a b""").Terms.Single().Kind)
+
+        ' フルパスに当てるか: パスを含む語・区切り文字を含むワイルドカード・除外の名前の語。除外のワイルドカードなどは、除外でないときと同じ
+        Assert.IsTrue(SearchQuery.Parse("proj\docs").Terms.Single().MatchesFullPath)
+        Assert.IsTrue(SearchQuery.Parse("docs\*.md").Terms.Single().MatchesFullPath)
+        Assert.IsTrue(SearchQuery.Parse("!node_modules").Terms.Single().MatchesFullPath)
+        Assert.IsFalse(SearchQuery.Parse("node_modules").Terms.Single().MatchesFullPath)
+        Assert.IsFalse(SearchQuery.Parse("!~$*").Terms.Single().MatchesFullPath)
+        Assert.IsFalse(SearchQuery.Parse("!ext:tmp").Terms.Single().MatchesFullPath)
+        Assert.IsFalse(SearchQuery.Parse("!re:^a").Terms.Single().MatchesFullPath)
+    End Sub
+
+    ''' <summary>
+    ''' 中身のない <c>ext:</c>・<c>re:</c>（打っている途中）は捨てる（M1-64、07 §1 #46）。除外の語でも OR の中でも、その語だけを除く。
+    ''' </summary>
+    <TestMethod>
+    Public Sub DropsVacuousTerms()
+        Assert.IsTrue(New QueryTerm("ext:", False).IsVacuous)
+        Assert.IsTrue(New QueryTerm("ext:;.", False).IsVacuous)
+        Assert.IsTrue(New QueryTerm("RE:", False).IsVacuous)
+        Assert.IsFalse(New QueryTerm("a", False).IsVacuous)
+        Assert.IsFalse(New QueryTerm("ext:md", False).IsVacuous)
+
+        Assert.IsTrue(SearchQuery.Parse("ext:").IsEmpty)
+        Assert.IsTrue(SearchQuery.Parse("ext:;.").IsEmpty)
+        Assert.IsTrue(SearchQuery.Parse("re:").IsEmpty)
+        Assert.IsTrue(SearchQuery.Parse("!ext:").IsEmpty)
+        Assert.IsTrue(SearchQuery.Parse("""re:""").IsEmpty)
+        CollectionAssert.AreEqual({"見積"}, Groups(SearchQuery.Parse("見積 ext:")))
+        CollectionAssert.AreEqual({"a"}, Groups(SearchQuery.Parse("a|ext:")))
+        CollectionAssert.AreEqual({"b"}, Groups(SearchQuery.Parse("ext:|b")))
+        CollectionAssert.AreEqual({"a", "b"}, Groups(SearchQuery.Parse("a ext:|b")), "捨てた語の後ろの | は、前のまとまりにつながない")
+        CollectionAssert.AreEqual({"a", "!c"}, Groups(SearchQuery.Parse("a !re: !c")))
+    End Sub
+
+    ''' <summary>
     ''' 引用符の中の空白（全角も）は語の一部。閉じる引用符がなければ最後まで。空の引用は捨てる。隣り合った断片（引用の前後の文字・続けた引用）は
     ''' つないで 1 つの語にする（07 §1 #44）。
     ''' </summary>

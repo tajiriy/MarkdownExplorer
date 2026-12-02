@@ -2,7 +2,24 @@
 
 Namespace Search
 
-    ''' <summary>クエリの語 1 つ（02 §3.4、M1-62・M1-63）。</summary>
+    ''' <summary>語の種類（02 §3.4、M1-64）。</summary>
+    Public Enum TermKind
+        ''' <summary>区切り文字を含まない語。名前に部分一致（除外の語はフルパスに部分一致）。</summary>
+        Name
+        ''' <summary><c>\</c> か <c>/</c> を含む語。フルパスに部分一致。</summary>
+        Path
+        ''' <summary>
+        ''' <c>*</c> か <c>?</c> を含む語。名前全体に照合（区切り文字も含むなら、フルパスのうち区切り文字の直後から末尾までの部分か、フルパス全体。
+        ''' <see cref="QueryTerm.AgainstPath"/>）。
+        ''' </summary>
+        Wildcard
+        ''' <summary><c>ext:</c> で始まる語。拡張子（<c>;</c> 区切りで複数）。</summary>
+        Extension
+        ''' <summary><c>re:</c> で始まる語。正規表現（名前に。元の表記に大文字小文字を区別せずに）。</summary>
+        Regex
+    End Enum
+
+    ''' <summary>クエリの語 1 つ（02 §3.4、M1-62・M1-63・M1-64）。</summary>
     Public NotInheritable Class QueryTerm
 
         Public Sub New(text As String, quoted As Boolean, Optional negated As Boolean = False)
@@ -10,7 +27,117 @@ Namespace Search
             Me.Text = text
             Me.Quoted = quoted
             Me.Negated = negated
+            Classify()
         End Sub
+
+        ''' <summary>
+        ''' 種類を決める。優先順位は <c>re:</c> → <c>ext:</c> → ワイルドカード → パスを含む語 → 名前（<c>re:</c>・<c>ext:</c> は大文字小文字を区別しない。
+        ''' 引用した語も同じ。07 §1 #46）。
+        ''' </summary>
+        Private Sub Classify()
+            Dim hasSeparator As Boolean = Text.IndexOf("\"c) >= 0 OrElse Text.IndexOf("/"c) >= 0
+            If Text.StartsWith(RegexPrefix, StringComparison.OrdinalIgnoreCase) Then
+                Kind = TermKind.Regex
+                Argument = Text.Substring(RegexPrefix.Length)
+            ElseIf Text.StartsWith(ExtensionPrefix, StringComparison.OrdinalIgnoreCase) Then
+                Kind = TermKind.Extension
+                Argument = Text.Substring(ExtensionPrefix.Length)
+                Extensions = Argument.Split(";"c).Select(Function(part) part.Trim().TrimStart("."c)).Where(Function(part) part.Length > 0).
+                    Distinct(StringComparer.OrdinalIgnoreCase).ToList()
+            ElseIf Text.IndexOf("*"c) >= 0 OrElse Text.IndexOf("?"c) >= 0 Then
+                Kind = TermKind.Wildcard
+                Argument = Text
+                AgainstPath = hasSeparator
+            ElseIf hasSeparator Then
+                Kind = TermKind.Path
+                Argument = Text
+                AgainstPath = True
+            Else
+                Kind = TermKind.Name
+                Argument = Text
+            End If
+            If Extensions Is Nothing Then Extensions = New List(Of String)()
+        End Sub
+
+        ''' <summary>正規表現の語の頭（大文字小文字は区別しない）。</summary>
+        Friend Const RegexPrefix As String = "re:"
+
+        ''' <summary>拡張子の語の頭（大文字小文字は区別しない）。</summary>
+        Friend Const ExtensionPrefix As String = "ext:"
+
+        ''' <summary>種類。</summary>
+        Public Property Kind As TermKind
+            Get
+                Return _kind
+            End Get
+            Private Set(value As TermKind)
+                _kind = value
+            End Set
+        End Property
+
+        Private _kind As TermKind
+
+        ''' <summary>照合に使う部分（<c>re:</c>・<c>ext:</c> の後ろ。ほかの種類では <see cref="Text"/>）。</summary>
+        Public Property Argument As String
+            Get
+                Return _argument
+            End Get
+            Private Set(value As String)
+                _argument = value
+            End Set
+        End Property
+
+        Private _argument As String
+
+        ''' <summary>拡張子の語の拡張子（先頭の <c>.</c> を外し、空と重複を除いたもの。ほかの種類では空）。</summary>
+        Public Property Extensions As IReadOnlyList(Of String)
+            Get
+                Return _extensions
+            End Get
+            Private Set(value As IReadOnlyList(Of String))
+                _extensions = value
+            End Set
+        End Property
+
+        Private _extensions As IReadOnlyList(Of String)
+
+        ''' <summary>
+        ''' 語の書き方がフルパスを指す（パスを含む語、区切り文字を含むワイルドカード）。区切り文字を含むワイルドカード（<c>docs\*.md</c>）は、
+        ''' フルパスのうち区切り文字の直後から末尾までの部分か、フルパス全体に当てる（<c>D:\proj\docs\a.md</c> は <c>docs\a.md</c> の部分で一致する）。
+        ''' 照合する側は <see cref="MatchesFullPath"/> を見る。
+        ''' </summary>
+        Public Property AgainstPath As Boolean
+            Get
+                Return _againstPath
+            End Get
+            Private Set(value As Boolean)
+                _againstPath = value
+            End Set
+        End Property
+
+        Private _againstPath As Boolean
+
+        ''' <summary>
+        ''' フルパスに照合する（02 §3.4）。<see cref="AgainstPath"/> の語と、除外の名前の語（<c>!node_modules</c> は、そのフォルダの中のものも除く）。
+        ''' 除外のワイルドカード・<c>ext:</c>・<c>re:</c> は、除外でないときと同じ対象に当てる。「フルパス」ボタン（すべての語をフルパスに）は、
+        ''' 照合する側で重ねる。
+        ''' </summary>
+        Public ReadOnly Property MatchesFullPath As Boolean
+            Get
+                Return AgainstPath OrElse (Negated AndAlso Kind = TermKind.Name)
+            End Get
+        End Property
+
+        ''' <summary>
+        ''' 照合に使う部分が空（<c>ext:</c>・<c>re:</c> だけを打った途中など）。<see cref="SearchQuery.Parse"/> はこの語を捨てる（除外の語でも
+        ''' OR の中でも、その語だけを無いものとして扱う。打っている途中で結果が空にならないように。07 §1 #46）。
+        ''' </summary>
+        Public ReadOnly Property IsVacuous As Boolean
+            Get
+                If Kind = TermKind.Extension Then Return Extensions.Count = 0
+                Return Argument.Length = 0
+            End Get
+        End Property
 
         ''' <summary>語（引用符と、除外の <c>!</c> は外したもの。正規化はしていない）。</summary>
         Public ReadOnly Property Text As String
@@ -48,7 +175,7 @@ Namespace Search
     End Class
 
     ''' <summary>
-    ''' 検索のクエリ（02 §3.4、M1-62・M1-63）。まとまり（<see cref="Groups"/>）をすべて満たすもの（AND）。まとまりは、<c>|</c> でつないだ語のどれかを
+    ''' 検索のクエリ（02 §3.4、M1-62・M1-63・M1-64）。まとまり（<see cref="Groups"/>）をすべて満たすもの（AND）。まとまりは、<c>|</c> でつないだ語のどれかを
     ''' 満たすもの（OR）。OR は AND より強く結び付く（<c>a b|c</c> は「a、かつ（b または c）」）。
     '''
     ''' - 語を区切るのは、引用符の外の空白（全角の空白を含む）と <c>|</c>。<c>"…"</c> の中の空白と <c>|</c> は語の一部（閉じる引用符がなければ最後まで）。
@@ -58,12 +185,10 @@ Namespace Search
     '''   <c>!</c> だけの語は捨てる。
     ''' - <c>re:</c> で始まる語（<c>!</c> の後も）は、<c>|</c> で切らない（正規表現の選択に使うため。空白では切るので、空白を含む正規表現は引用する）。
     ''' - 全角の <c>｜</c>・<c>！</c> は演算子にしない（日本語のファイル名に全角の <c>！</c> がよく使われるため）。
-    ''' - 空の語は捨てる。除外の語だけのクエリは、除くもの以外のすべてを表す（07 §1 #45）。
+    ''' - 空の語と、中身のない <c>ext:</c>・<c>re:</c>（<see cref="QueryTerm.IsVacuous"/>）は捨てる。OR の中にあれば、その語だけを除く
+    '''   （<c>a|ext:</c> は <c>a</c>）。除外の語だけのクエリは、除くもの以外のすべてを表す（07 §1 #45）。
     ''' </summary>
     Public NotInheritable Class SearchQuery
-
-        ''' <summary>正規表現の語の頭（大文字小文字は区別しない）。</summary>
-        Friend Const RegexPrefix As String = "re:"
 
         Private Sub New(groups As List(Of QueryGroup))
             Me.Groups = groups
@@ -149,7 +274,7 @@ Namespace Search
             ''' <summary>書いている語が正規表現（<c>re:</c> で始まる）。</summary>
             Public ReadOnly Property InRegex As Boolean
                 Get
-                    Return _text.Length >= RegexPrefix.Length AndAlso String.Equals(_text.ToString(0, RegexPrefix.Length), RegexPrefix, StringComparison.OrdinalIgnoreCase)
+                    Return _text.Length >= QueryTerm.RegexPrefix.Length AndAlso String.Equals(_text.ToString(0, QueryTerm.RegexPrefix.Length), QueryTerm.RegexPrefix, StringComparison.OrdinalIgnoreCase)
                 End Get
             End Property
 
@@ -170,7 +295,10 @@ Namespace Search
                 If _current IsNot Nothing Then _joinNext = True
             End Sub
 
-            ''' <summary>書いていた語を終える（空なら捨てる）。</summary>
+            ''' <summary>
+            ''' 書いていた語を終える。空なら捨てる。中身のない語（<see cref="QueryTerm.IsVacuous"/>）は、まとまりの区切りには数えて、語だけを捨てる
+            ''' （<c>a ext:|b</c> は <c>a</c> と <c>b</c>。語だけのまとまりは閉じるときに捨てる）。
+            ''' </summary>
             Public Sub EndTerm()
                 If _text.Length > 0 Then
                     Dim term As New QueryTerm(_text.ToString(), _quoted, _negated)
@@ -178,7 +306,7 @@ Namespace Search
                         Finish()
                         _current = New List(Of QueryTerm)()
                     End If
-                    _current.Add(term)
+                    If Not term.IsVacuous Then _current.Add(term)
                     _joinNext = False
                 End If
                 _text.Clear()
@@ -186,7 +314,7 @@ Namespace Search
                 _negated = False
             End Sub
 
-            ''' <summary>今のまとまりを閉じる。</summary>
+            ''' <summary>今のまとまりを閉じる（語がなければ捨てる）。</summary>
             Public Sub Finish()
                 If _current IsNot Nothing AndAlso _current.Count > 0 Then _groups.Add(New QueryGroup(_current))
                 _current = Nothing
