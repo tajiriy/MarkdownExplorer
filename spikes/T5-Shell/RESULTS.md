@@ -98,3 +98,18 @@ M0-21 の途中から、PC の画面がロックされていた（ユーザー�
 - **この PC（Windows 11、10.0.26300、`LongPathsEnabled` = 0）では、シェル API は 260 文字を超えるパスをそのまま渡せば扱えた。`\\?\` を付けると失敗する。** 01 §7.3・04 §4.3 の「シェル API への渡し方は T5 の結果に従う」に対しては、**シェル API には `\\?\` を付けずに渡す**（ファイル I/O だけに付ける）。
 - `ShellExecuteEx` の `properties` は、どちらのパスでも `TRUE` を返したが、ダイアログが実際に開いたかは非同期で、確かめていない。
 - 注意: 動作環境の Windows 10 22H2（01 §6）では確かめていない。シェルの長いパスの扱いは OS の版で違う可能性がある。M3-29a（長いパスを扱えない操作は通知して中止する）では、失敗したときに通知する作りにしておく。
+
+## M0-25: SHGetFileInfo・IShellLink がクラウドのみのファイルのダウンロードを起こすか
+
+### 作り
+
+- `CloudProbe.vb`（`T5-Shell.exe cloudprobe <API> <ファイル> [<API> <ファイル> ...]`）: API を 1 つ呼び、呼ぶ前・直後・5 秒後のファイルの属性を記録する。クラウドのみの印（`FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS`・`RECALL_ON_OPEN`・`OFFLINE`。04 §9）が消えれば、ダウンロードが起きたと分かる。
+- API: `attr`（属性を読むだけ。基準）、`icon`（`SHGetFileInfo` の `SHGFI_ICON`・`SHGFI_TYPENAME`）、`icon-attr`（`SHGFI_USEFILEATTRIBUTES` を付ける）、`lnk`（`IShellLink` で .lnk を読み込み `GetPath`）、`lnk-resolve`（さらに `Resolve`。`SLR_NO_UI`・`SLR_NOUPDATE`・`SLR_NOSEARCH`・`SLR_NOTRACK`・`SLR_NOLINKINFO`）。`.lnk` では、リンク先の属性も記録する。
+- ファイルの中身もリンクも変更しない（`Load` は `STGM_READ`、`Resolve` は `SLR_NOUPDATE`）。
+
+### 結果
+
+- 一時フォルダの普通のファイル（`.md` と、それへの `.lnk`）で、すべての API が動き、属性が変わらないことを確かめた（`SHGetFileInfo` は .md で 22〜45 ms、.lnk で 108〜142 ms。`IShellLink` の読み込みと解決は 12〜53 ms）。
+- **クラウドのみのファイルでは確かめていない。** ダウンロードが起きると OneDrive のファイルの状態が変わる（ユーザーの環境を変える）ため、06 §1.3 に従って、07 §3 #5 に手順を積んだ。
+  - 手順の組み立て（code-reviewer の指摘を反映）: `.md` のアイコンはレジストリから決まり、ファイルを読まない見込みなので、アイコンをファイルから読む `.exe` と `.lnk`（自身がクラウドのみ）も試す。リンク先のダウンロードを見る `lnk`・`lnk-resolve` では、`.lnk` 自身は OneDrive の外に置く（`Load` は `.lnk` の中身を読むので、`.lnk` がクラウドのみだとそれ自体がダウンロードされ、結果が紛らわしくなる）。
+- 結果が出るまでは、本体は 04 §9 の安全側の扱いのまま実装する（クラウドのみのファイルのアイコンは `SHGFI_USEFILEATTRIBUTES` で拡張子から取り、`.lnk` は解決しない）。確認の結果、ダウンロードを起こさない API が分かれば、その扱いを緩める（M3 のアイコン・ショートカットのタスクで反映する）。

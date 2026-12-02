@@ -1,4 +1,4 @@
-Imports System.IO
+﻿Imports System.IO
 Imports System.Text
 
 ''' <summary>
@@ -11,6 +11,7 @@ Imports System.Text
 '''   T5-Shell.exe fileop-copy &lt;コピー先&gt; &lt;パス...&gt;     IFileOperation でまとめてコピーする（M0-23）
 '''   T5-Shell.exe fileop-delete recycle|permanent &lt;パス...&gt;  IFileOperation でまとめて削除する（M0-23）
 '''   T5-Shell.exe longpath &lt;長いパスのファイル&gt; &lt;一時フォルダ&gt;  シェル API が 260 文字を超えるパスを扱えるか（M0-24）
+'''   T5-Shell.exe cloudprobe &lt;API&gt; &lt;ファイル&gt; [...]  API がクラウドのみのファイルのダウンロードを起こすか（M0-25。CloudProbe を参照）
 ''' 右クリックメニューの動作では、パスはすべて同じフォルダの中の項目にする（fileop-* は別々のフォルダでよい）。記録は閉じるときに %LOCALAPPDATA%\MarkdownExplorer.Spikes\T5-Shell\t5.log に書き出す。
 ''' </summary>
 Public Class MainForm
@@ -120,6 +121,17 @@ Public Class MainForm
                         Return
                     End If
                     LongPathProbe.Run(Handle, args(2), args(3), AddressOf Log)
+                Case "cloudprobe"
+                    ' SHGetFileInfo・IShellLink がクラウドのみのファイルのダウンロードを起こすか（M0-25）。
+                    ' 「API ファイル」の組を並べて渡し、順に試す（実機での確認を 1 回の起動で済ませるため。07 §3）
+                    If args.Length < 4 OrElse args.Length Mod 2 <> 0 Then
+                        Log("使い方: T5-Shell.exe cloudprobe <API> <ファイル> [<API> <ファイル> ...]（API は attr|icon|icon-attr|lnk|lnk-resolve）")
+                        Return
+                    End If
+                    For i As Integer = 2 To args.Length - 2 Step 2
+                        Await CloudProbe.RunAsync(Handle, args(i), args(i + 1), AddressOf Log)
+                    Next
+                    Log("終わった")
                 Case "invoke"
                     Using menu As New ShellContextMenu(Handle, args.Skip(3).ToArray())
                         menu.InvokeVerb(Handle, args(2))

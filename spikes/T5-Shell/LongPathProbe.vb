@@ -1,4 +1,4 @@
-Imports System.IO
+﻿Imports System.IO
 Imports System.Runtime.InteropServices
 
 ''' <summary>
@@ -10,27 +10,6 @@ Friend NotInheritable Class LongPathProbe
 
     Private Sub New()
     End Sub
-
-    <StructLayout(LayoutKind.Sequential, CharSet:=CharSet.Unicode)>
-    Private Structure SHFILEINFO
-        Public hIcon As IntPtr
-        Public iIcon As Integer
-        Public dwAttributes As UInteger
-        <MarshalAs(UnmanagedType.ByValTStr, SizeConst:=260)> Public szDisplayName As String
-        <MarshalAs(UnmanagedType.ByValTStr, SizeConst:=80)> Public szTypeName As String
-    End Structure
-
-    Private Const SHGFI_ICON As UInteger = &H100UI
-    Private Const SHGFI_SMALLICON As UInteger = &H1UI
-    Private Const SHGFI_TYPENAME As UInteger = &H400UI
-
-    <DllImport("shell32.dll", CharSet:=CharSet.Unicode, EntryPoint:="SHGetFileInfoW", ExactSpelling:=True)>
-    Private Shared Function SHGetFileInfo(pszPath As String, dwFileAttributes As UInteger, ByRef psfi As SHFILEINFO, cbFileInfo As UInteger, uFlags As UInteger) As IntPtr
-    End Function
-
-    <DllImport("user32.dll")>
-    Private Shared Function DestroyIcon(hIcon As IntPtr) As <MarshalAs(UnmanagedType.Bool)> Boolean
-    End Function
 
     <StructLayout(LayoutKind.Sequential, CharSet:=CharSet.Unicode)>
     Private Structure SHELLEXECUTEINFO
@@ -95,11 +74,12 @@ Friend NotInheritable Class LongPathProbe
     End Function
 
     Private Shared Function IconProbe(path As String) As String
-        Dim info As New SHFILEINFO()
-        Dim result As IntPtr = SHGetFileInfo(path, 0, info, CUInt(Marshal.SizeOf(GetType(SHFILEINFO))), SHGFI_ICON Or SHGFI_SMALLICON Or SHGFI_TYPENAME)
+        Dim info As New ShellInterop.SHFILEINFO()
+        Dim result As IntPtr = ShellInterop.SHGetFileInfo(path, 0, info, CUInt(Marshal.SizeOf(GetType(ShellInterop.SHFILEINFO))),
+                                                         ShellInterop.SHGFI_ICON Or ShellInterop.SHGFI_SMALLICON Or ShellInterop.SHGFI_TYPENAME)
         If result = IntPtr.Zero Then Return "失敗（戻り値 0）"
         Dim text As String = String.Format("成功（アイコン {0}、種類「{1}」）", If(info.hIcon = IntPtr.Zero, "なし", "あり"), info.szTypeName)
-        If info.hIcon <> IntPtr.Zero Then DestroyIcon(info.hIcon)
+        If info.hIcon <> IntPtr.Zero Then ShellInterop.DestroyIcon(info.hIcon)
         Return text
     End Function
 

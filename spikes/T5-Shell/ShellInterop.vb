@@ -145,4 +145,27 @@ Friend NotInheritable Class ShellInterop
     Friend Shared Function GetMenuItemInfo(hMenu As IntPtr, item As UInteger, <MarshalAs(UnmanagedType.Bool)> fByPosition As Boolean, ByRef lpmii As MENUITEMINFO) As <MarshalAs(UnmanagedType.Bool)> Boolean
     End Function
 
+    ' SHGetFileInfo（M0-24・M0-25）
+    Friend Const SHGFI_SMALLICON As UInteger = &H1UI
+    Friend Const SHGFI_USEFILEATTRIBUTES As UInteger = &H10UI
+    Friend Const SHGFI_ICON As UInteger = &H100UI
+    Friend Const SHGFI_TYPENAME As UInteger = &H400UI
+
+    <StructLayout(LayoutKind.Sequential, CharSet:=CharSet.Unicode)>
+    Friend Structure SHFILEINFO
+        Public hIcon As IntPtr
+        Public iIcon As Integer
+        Public dwAttributes As UInteger
+        <MarshalAs(UnmanagedType.ByValTStr, SizeConst:=260)> Public szDisplayName As String
+        <MarshalAs(UnmanagedType.ByValTStr, SizeConst:=80)> Public szTypeName As String
+    End Structure
+
+    <DllImport("shell32.dll", CharSet:=CharSet.Unicode, EntryPoint:="SHGetFileInfoW", ExactSpelling:=True)>
+    Friend Shared Function SHGetFileInfo(pszPath As String, dwFileAttributes As UInteger, ByRef psfi As SHFILEINFO, cbFileInfo As UInteger, uFlags As UInteger) As IntPtr
+    End Function
+
+    <DllImport("user32.dll")>
+    Friend Shared Function DestroyIcon(hIcon As IntPtr) As <MarshalAs(UnmanagedType.Bool)> Boolean
+    End Function
+
 End Class
