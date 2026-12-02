@@ -1,0 +1,90 @@
+﻿Imports MarkdownExplorer.Core.Logging
+
+''' <summary>
+''' 常に非表示のメインフォーム（04 §10、M1-08a。技術検証 T8 の M0-33・M0-34）。
+''' アプリの寿命と、2 つ目の起動からの要求の受け口だけを受け持つ。見えるウィンドウ（エクスプローラ・ビューワ）はこのフォームが開いて数え、
+''' 最後の見えるウィンドウが閉じたら（保存〔M1-58〕を終えてから）自分を閉じて、アプリを終える。
+''' このフォームは <see cref="Application.OpenForms"/> に入るので、OpenForms を順に見る処理では除く。
+''' </summary>
+Public Class HostForm
+
+    Private ReadOnly _windows As New List(Of Form)()
+
+    ''' <summary>ホスト自身が閉じる途中で、見えるウィンドウを閉じている間は True（そのときは Window_FormClosed からホストを閉じ直さない）。</summary>
+    Private _closingWindows As Boolean
+
+    ''' <summary>開いている見えるウィンドウ（順に見るときは写しを使う。閉じると減るため）。</summary>
+    Friend ReadOnly Property Windows As IReadOnlyList(Of Form)
+        Get
+            Return _windows.ToArray()
+        End Get
+    End Property
+
+    ''' <summary>表示しようとしても非表示のままにする。ハンドルは作る（2 つ目の起動の要求を、このフォームのスレッドで受けるため）。</summary>
+    Protected Overrides Sub SetVisibleCore(value As Boolean)
+        If Not IsHandleCreated Then CreateHandle()
+        MyBase.SetVisibleCore(False)
+    End Sub
+
+    Protected Overrides Sub OnHandleCreated(e As EventArgs)
+        MyBase.OnHandleCreated(e)
+        ' 最初のウィンドウは、メッセージのループが回り始めてから開く
+        BeginInvoke(New Action(AddressOf OpenFirstWindow))
+    End Sub
+
+    Private Sub OpenFirstWindow()
+        Try
+            ' M1-09 でエクスプローラウィンドウに置き換える。引数による選び分けは M2-56
+            OpenWindow(New Form1())
+        Catch ex As Exception
+            ' 最初のウィンドウを開けないと、見えるものが何もないプロセスが残り、単一インスタンスの受け口も塞ぐ。記録して知らせ、アプリを終える
+            AppServices.Log.Write(LogLevel.Error, "最初のウィンドウを開けなかった", ex)
+            Dim logFolder As String = If(AppServices.Paths Is Nothing, Nothing, AppServices.Paths.LogsFolder)
+            MessageBox.Show(ErrorReport.UserMessage(ex, True, logFolder), "MarkdownExplorer", MessageBoxButtons.OK, MessageBoxIcon.Error)
+            If _windows.Count = 0 Then Close()
+        End Try
+    End Sub
+
+    ''' <summary>見えるウィンドウを開いて数える。開けなかったら数えない（例外は呼び出し側へ）。</summary>
+    Friend Sub OpenWindow(window As Form)
+        AddHandler window.FormClosed, AddressOf Window_FormClosed
+        Try
+            window.Show()
+        Catch
+            RemoveHandler window.FormClosed, AddressOf Window_FormClosed
+            Throw
+        End Try
+        _windows.Add(window)
+        window.Activate()
+    End Sub
+
+    Private Sub Window_FormClosed(sender As Object, e As FormClosedEventArgs)
+        _windows.Remove(DirectCast(sender, Form))
+        If _windows.Count > 0 OrElse _closingWindows Then Return
+        ' 最後の見えるウィンドウが閉じた。保存（M1-58）と、保存中の起動要求での取りやめ（M2-58）はここに足す。
+        ' ログオフ・シャットダウン（e.CloseReason = CloseReason.WindowsShutDown）のときは、保存を待たずに同期で行う（04 §10）
+        AppServices.Log.Write(LogLevel.Info, "最後のウィンドウが閉じたので終了する")
+        Close()
+    End Sub
+
+    ''' <summary>
+    ''' 外からホストへ直接閉じる要求が届いたとき（タスク マネージャーの「タスクの終了」など）は、見えるウィンドウを先に閉じる
+    ''' （各ウィンドウの終了処理を通すため）。閉じるのを取りやめたウィンドウがあれば、ホストも閉じない。
+    ''' ログオフ・シャットダウンでは、各ウィンドウにも OS から閉じる要求が届くので、ここでは閉じない。
+    ''' </summary>
+    Protected Overrides Sub OnFormClosing(e As FormClosingEventArgs)
+        If _windows.Count > 0 AndAlso e.CloseReason <> CloseReason.WindowsShutDown Then
+            _closingWindows = True
+            Try
+                For Each window As Form In _windows.ToArray()
+                    window.Close()
+                Next
+            Finally
+                _closingWindows = False
+            End Try
+            If _windows.Count > 0 Then e.Cancel = True
+        End If
+        MyBase.OnFormClosing(e)
+    End Sub
+
+End Class
