@@ -264,6 +264,8 @@ Public Class ExplorerForm
         _drivesNode = New TreeNode("ドライブ／ネットワーク") With {.ImageIndex = 0, .SelectedImageIndex = 0}
         SidebarTree.Nodes.Add(_drivesNode)
         LoadDrives()
+        ' ピン留めの節（M1-92）を一番上に足す
+        StartPins()
     End Sub
 
     ''' <summary>
@@ -330,22 +332,32 @@ Public Class ExplorerForm
         End Try
     End Sub
 
-    ''' <summary>サイドバーの項目のクリックで、そこへ移る（節の見出しは何もしない）。</summary>
+    ''' <summary>
+    ''' サイドバーの項目のクリックで、そこへ移る（節・グループの見出しは何もしない）。ドライブ／ネットワークの項目は Tag がパス、ピンなどは
+    ''' <see cref="SidebarEntry"/>（移った操作の種類も持つ。M1-91・M1-92）。中クリックはフォルダを新しいウィンドウで開く。
+    ''' </summary>
     Private Sub SidebarTree_NodeMouseClick(sender As Object, e As TreeNodeMouseClickEventArgs) Handles SidebarTree.NodeMouseClick
-        Dim path As String = TryCast(e.Node.Tag, String)
-        If path Is Nothing Then Return
-        ' 今のサイドバーの項目は「ドライブ／ネットワーク」だけ（ピン・よく使う・最近使ったは M1-92〜M1-96a で、それぞれの種類を渡す）
-        If e.Button = MouseButtons.Left Then NavigateTo(path, NavigationSource.Drive)
-        If e.Button = MouseButtons.Middle Then OpenNewWindow(path, NavigationSource.Drive)
+        Dim entry As SidebarEntry = SidebarEntryOf(e.Node)
+        If entry Is Nothing Then Return
+        If e.Button = MouseButtons.Left Then OpenSidebarEntry(entry)
+        If e.Button = MouseButtons.Middle AndAlso entry.IsFolder Then OpenNewWindow(entry.Path, entry.Source)
     End Sub
 
     Private Sub SidebarTree_KeyDown(sender As Object, e As KeyEventArgs) Handles SidebarTree.KeyDown
         If e.KeyCode <> Keys.Enter OrElse SidebarTree.SelectedNode Is Nothing Then Return
-        Dim path As String = TryCast(SidebarTree.SelectedNode.Tag, String)
-        If path Is Nothing Then Return
+        Dim entry As SidebarEntry = SidebarEntryOf(SidebarTree.SelectedNode)
+        If entry Is Nothing Then Return
         e.SuppressKeyPress = True
-        NavigateTo(path, NavigationSource.Drive)
+        OpenSidebarEntry(entry)
     End Sub
+
+    ''' <summary>サイドバーの項目の行き先（見出しなら Nothing）。ドライブ／ネットワークの項目は、Tag のパスから作る。</summary>
+    Private Shared Function SidebarEntryOf(node As TreeNode) As SidebarEntry
+        Dim entry As SidebarEntry = TryCast(node.Tag, SidebarEntry)
+        If entry IsNot Nothing Then Return entry
+        Dim path As String = TryCast(node.Tag, String)
+        Return If(path Is Nothing, Nothing, New SidebarEntry(path, True, NavigationSource.Drive))
+    End Function
 
     ''' <summary>
     ''' フォルダを読み込んで表示する。列挙は UI スレッドの外で行い、前の読み込みは取り消す。
@@ -1550,6 +1562,7 @@ Public Class ExplorerForm
         Dim service As IndexService = AppServices.Index
         If service IsNot Nothing Then RemoveHandler service.StatusChanged, AddressOf IndexService_StatusChanged
         StopSearch()
+        StopPins()
         SaveWindowState()
         If _loadCancellation IsNot Nothing Then _loadCancellation.Cancel()
         WatchRefreshTimer.Stop()

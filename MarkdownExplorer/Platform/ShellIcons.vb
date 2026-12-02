@@ -116,6 +116,25 @@ Namespace Platform
         End Function
 
         ''' <summary>
+        ''' 種類（<see cref="Core.FileSystem.IconKey"/> のキー）の小さいアイコンの絵（サイドバーのピンなど。M1-92）。ファイルに触れない（SHGFI_USEFILEATTRIBUTES）が、
+        ''' 種類のアイコンの処理を読み込むことがあるので、UI スレッドからは呼ばず、STA スレッドで呼ぶ。取れなければ Nothing。絵は呼び出し側が Dispose する。
+        ''' </summary>
+        Friend Shared Function SmallImageForKey(key As String) As Bitmap
+            Dim isFolder As Boolean = key = Core.FileSystem.IconKey.Folder
+            Dim info As New SHFILEINFO()
+            Dim result As IntPtr = SHGetFileInfo(If(isFolder, "folder", "file" & key), If(isFolder, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL), info, InfoSize,
+                                                 SHGFI_ICON Or SHGFI_SMALLICON Or SHGFI_USEFILEATTRIBUTES)
+            If result = IntPtr.Zero OrElse info.hIcon = IntPtr.Zero Then Return Nothing
+            Try
+                Using icon As Icon = Icon.FromHandle(info.hIcon)
+                    Return icon.ToBitmap()
+                End Using
+            Finally
+                DestroyIcon(info.hIcon)
+            End Try
+        End Function
+
+        ''' <summary>
         ''' ドライブの表示名（「ローカル ディスク (C:)」など）と小さいアイコン（M1-23）。ドライブに問い合わせる（切断したネットワークドライブでは待たされる）ので、
         ''' UI スレッドから呼ばず、STA スレッドで呼ぶ。取れなければ Nothing。アイコンは呼び出し側が Dispose する。
         ''' </summary>

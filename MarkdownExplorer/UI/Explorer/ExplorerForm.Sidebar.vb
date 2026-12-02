@@ -1,0 +1,349 @@
+﻿Imports System.Collections.Concurrent
+Imports MarkdownExplorer.Core.FileSystem
+Imports MarkdownExplorer.Core.Logging
+Imports MarkdownExplorer.Core.QuickAccess
+Imports MarkdownExplorer.Platform
+
+' エクスプローラウィンドウのサイドバーのクイックアクセス（02 §4.1・§4.2、03 §1 の (3)。M1-92〜）。ピン留めの節を、グループごとに出す。
+' ピン・グループはデータベース（app.db）から UI スレッドの外で読み、変わったら読み直す（ほかのウィンドウで変えたときも）。
+' 場所の有無（リンク切れ・未接続）は、UI スレッドの外で属性だけを読んで確かめる。XML コメントは ExplorerForm.vb の側にだけ書く（部分クラスでは 1 つだけ）。
+Partial Public Class ExplorerForm
+
+    ''' <summary>サイドバーの「ピン留め」の節。</summary>
+    Private _pinsNode As TreeNode
+
+    ''' <summary>変わったら読み直すために見ているピンの置き場所（ウィンドウを閉じたら外す）。</summary>
+    Private _watchedPins As PinStore
+
+    ''' <summary>ピンを読み直した回数（読み直している間に、また変わったら、古い結果を出さない）。</summary>
+    Private _pinsVersion As Integer
+
+    ''' <summary>ピンの節を組み立てている間は True（そのときのグループの開閉は保存しない）。</summary>
+    Private _buildingPins As Boolean
+
+    ''' <summary>前に確かめたピンの場所の有無（読み直したときに、確かめ終わるまでは前の表示を出す）。</summary>
+    Private ReadOnly _pinStatuses As New Dictionary(Of String, LocationStatus)(StringComparer.OrdinalIgnoreCase)
+
+    ''' <summary>サイドバーのアイコン（種類のキー → SidebarImageList の番号）と、取りに行っている種類。</summary>
+    Private ReadOnly _sidebarIcons As New Dictionary(Of String, Integer)(StringComparer.OrdinalIgnoreCase)
+    Private ReadOnly _sidebarIconQueries As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+
+    ''' <summary>ピンの場所の有無を確かめるのを待つ上限（止まったネットワークの場所で長く待たない。超えたら「未接続」とする）。</summary>
+    Private Shared ReadOnly PinCheckTimeout As TimeSpan = TimeSpan.FromSeconds(2)
+
+    ''' <summary>
+    ''' 確かめている途中の場所（パス → 確かめのタスク。アプリで共通）。止まった場所の確かめは、返るまでスレッドを塞ぐので、読み直しのたびに重ねて始めず、
+    ''' 前の確かめを待つ（待つ時間は <see cref="PinCheckTimeout"/> まで）。
+    ''' </summary>
+    Private Shared ReadOnly PendingLocationChecks As New ConcurrentDictionary(Of String, Task(Of LocationStatus))(StringComparer.OrdinalIgnoreCase)
+
+    ''' <summary>グループの開閉の保存（呼んだ順に 1 本ずつ書く）。</summary>
+    Private _collapseSave As Task = Task.CompletedTask
+
+    ''' <summary>
+    ''' このスレッドでグループの開閉を保存しているウィンドウ（その保存で起きた変更の知らせでは、自分は読み直さない。表示はもう替わっているため。
+    ''' ほかのウィンドウは読み直す）。
+    ''' </summary>
+    <ThreadStatic> Private Shared _savingCollapseFor As ExplorerForm
+
+    ''' <summary>サイドバーの項目（ピン・よく使う・最近使った）の行き先と、移った操作の種類（利用として数える。M1-91）。</summary>
+    Private NotInheritable Class SidebarEntry
+
+        Public Sub New(path As String, isFolder As Boolean, source As NavigationSource, Optional label As String = Nothing)
+            Me.Path = path
+            Me.IsFolder = isFolder
+            Me.Source = source
+            Me.Label = label
+        End Sub
+
+        Public ReadOnly Property Path As String
+        Public ReadOnly Property IsFolder As Boolean
+        Public ReadOnly Property Source As NavigationSource
+
+        ''' <summary>表示する名前（別名か名前。状態の添え書きの前のもの。Nothing なら項目の文字のまま）。</summary>
+        Public ReadOnly Property Label As String
+
+    End Class
+
+    ''' <summary>サイドバーのピンのグループの見出し。</summary>
+    Private NotInheritable Class SidebarGroup
+
+        Public Sub New(groupId As Long)
+            Me.GroupId = groupId
+        End Sub
+
+        Public ReadOnly Property GroupId As Long
+
+    End Class
+
+    ''' <summary>サイドバーに「ピン留め」の節を足し、app.db を開き終えたらピンを出す（M1-92）。</summary>
+    Private Async Sub StartPins()
+        _pinsNode = New TreeNode("ピン留め") With {.ImageIndex = 0, .SelectedImageIndex = 0}
+        SidebarTree.Nodes.Insert(0, _pinsNode)
+        Dim startup As AppServices.QuickAccessStartup
+        Try
+            startup = Await AppServices.QuickAccess
+        Catch ex As Exception
+            AppServices.Log.Write(LogLevel.Warning, "サイドバーにピンを出せなかった", ex)
+            Return
+        End Try
+        If IsDisposed Then Return
+        If startup.Pins Is Nothing Then
+            ' app.db を開けなかった（記録は開いた側が残している）
+            ShowPinsMessage("ピンを読み込めませんでした（ログを確認してください）")
+            Return
+        End If
+        _watchedPins = startup.Pins
+        AddHandler _watchedPins.Changed, AddressOf Pins_Changed
+        LoadPins()
+    End Sub
+
+    ''' <summary>ピンの変更を見るのをやめる（ウィンドウを閉じたとき）。</summary>
+    Private Sub StopPins()
+        If _watchedPins IsNot Nothing Then RemoveHandler _watchedPins.Changed, AddressOf Pins_Changed
+        _watchedPins = Nothing
+        ' 読み直し・確かめの途中の結果を捨てる
+        _pinsVersion += 1
+    End Sub
+
+    ''' <summary>ピン・グループが変わった（変えたスレッドから届く）。</summary>
+    Private Sub Pins_Changed(sender As Object, e As EventArgs)
+        ' 自分がグループの開閉を保存して起きた知らせなら、読み直さない（表示はもう替わっている。作り直すと選択・スクロールが失われる）
+        If _savingCollapseFor Is Me Then Return
+        PostToUi(AddressOf LoadPins)
+    End Sub
+
+    ''' <summary>ピン・グループを UI スレッドの外で読み、節を作り直してから、場所の有無を確かめる。</summary>
+    Private Async Sub LoadPins()
+        Dim pins As PinStore = _watchedPins
+        If pins Is Nothing OrElse IsDisposed Then Return
+        _pinsVersion += 1
+        Dim version As Integer = _pinsVersion
+        Dim groups As List(Of PinGroup)
+        Try
+            groups = Await Task.Run(Function() pins.GetGroups())
+        Catch ex As Exception
+            ' データベースを読めなかった（使用中など）。前の表示のまま
+            AppServices.Log.Write(LogLevel.Warning, "ピンを読めなかった", ex)
+            Return
+        End Try
+        If IsDisposed OrElse version <> _pinsVersion Then Return
+        ShowPins(groups)
+        CheckPinLocations(version, groups.SelectMany(Function(group) group.Pins).ToList())
+    End Sub
+
+    ''' <summary>
+    ''' 「ピン留め」の節を作り直す（02 §4.2）。グループを見出しにして、中のピンを並べる（別名があれば別名、なければ名前。ヒントにパス）。
+    ''' グループの開閉は保存したとおりにする。ピンが 1 つもなければ、その旨を出す。
+    ''' </summary>
+    Private Sub ShowPins(groups As List(Of PinGroup))
+        SidebarTree.BeginUpdate()
+        _buildingPins = True
+        Try
+            _pinsNode.Nodes.Clear()
+            If groups.All(Function(group) group.Pins.Count = 0 AndAlso group.Name = PinStore.UncategorizedName) Then
+                _pinsNode.Nodes.Add(New TreeNode("（ピンはまだありません）") With {.ForeColor = SystemColors.GrayText, .ImageIndex = 0, .SelectedImageIndex = 0})
+            End If
+            For Each group As PinGroup In groups
+                If group.Pins.Count = 0 AndAlso group.Name = PinStore.UncategorizedName Then Continue For
+                Dim groupNode As New TreeNode(group.Name) With {.Tag = New SidebarGroup(group.Id), .ImageIndex = 0, .SelectedImageIndex = 0}
+                For Each pin As Pin In group.Pins
+                    Dim label As String = If(pin.Alias, LocationName(pin.Path))
+                    Dim node As New TreeNode(label) With {.Tag = New SidebarEntry(pin.Path, pin.IsFolder, NavigationSource.Pin, label)}
+                    Dim status As LocationStatus
+                    ApplyPinStatus(node, If(_pinStatuses.TryGetValue(pin.Path, status), status, LocationStatus.Available))
+                    SetSidebarIcon(node, IconKeyOf(pin.Path, pin.IsFolder))
+                    groupNode.Nodes.Add(node)
+                Next
+                _pinsNode.Nodes.Add(groupNode)
+                If group.Collapsed Then groupNode.Collapse() Else groupNode.Expand()
+            Next
+            _pinsNode.Expand()
+        Finally
+            _buildingPins = False
+            SidebarTree.EndUpdate()
+        End Try
+    End Sub
+
+    ''' <summary>「ピン留め」の節に、知らせを 1 行だけ出す。</summary>
+    Private Sub ShowPinsMessage(message As String)
+        _pinsNode.Nodes.Clear()
+        _pinsNode.Nodes.Add(New TreeNode(message) With {.ForeColor = SystemColors.GrayText, .ImageIndex = 0, .SelectedImageIndex = 0})
+        _pinsNode.Expand()
+    End Sub
+
+    ''' <summary>
+    ''' ピンの場所の有無を、UI スレッドの外で並べて確かめ（属性だけを読む）、リンク切れ・未接続を表示に映す（02 §4.2・§2.7）。
+    ''' 待つのは <see cref="PinCheckTimeout"/> まで（超えたら未接続）。確かめている間に読み直したら、古い結果は出さない。
+    ''' </summary>
+    Private Async Sub CheckPinLocations(version As Integer, pins As List(Of Pin))
+        If pins.Count = 0 Then Return
+        Dim paths As List(Of String) = pins.Select(Function(pin) pin.Path).Distinct(StringComparer.OrdinalIgnoreCase).ToList()
+        Dim statuses As Dictionary(Of String, LocationStatus)
+        Try
+            statuses = Await Task.Run(Function() CheckLocations(paths))
+        Catch ex As Exception
+            AppServices.Log.Write(LogLevel.Warning, "ピンの場所を確かめられなかった", ex)
+            Return
+        End Try
+        If IsDisposed OrElse version <> _pinsVersion Then Return
+        For Each pair As KeyValuePair(Of String, LocationStatus) In statuses
+            _pinStatuses(pair.Key) = pair.Value
+        Next
+        SidebarTree.BeginUpdate()
+        Try
+            For Each groupNode As TreeNode In _pinsNode.Nodes
+                For Each node As TreeNode In groupNode.Nodes
+                    Dim entry As SidebarEntry = TryCast(node.Tag, SidebarEntry)
+                    Dim status As LocationStatus
+                    If entry IsNot Nothing AndAlso statuses.TryGetValue(entry.Path, status) Then ApplyPinStatus(node, status)
+                Next
+            Next
+        Finally
+            SidebarTree.EndUpdate()
+        End Try
+    End Sub
+
+    ''' <summary>場所の有無を並べて確かめる（UI スレッドの外で呼ぶ）。時間内に終わらなかった場所は未接続。</summary>
+    Private Shared Function CheckLocations(paths As List(Of String)) As Dictionary(Of String, LocationStatus)
+        Dim reader As New FileAttributesReader()
+        ' 確かめている途中の場所は、その確かめを待つ（止まった場所で、塞がれるスレッドを積み上げない）
+        Dim checks As List(Of Task(Of LocationStatus)) = paths.Select(Function(path) PendingLocationChecks.GetOrAdd(path, Function(key) StartLocationCheck(reader, key))).ToList()
+        Try
+            Task.WaitAll(checks.ToArray(), PinCheckTimeout)
+        Catch ex As AggregateException
+            ' 個々の失敗は、下で状態を見て未接続にする（Check は想定内の失敗を状態にして返すので、ここに来るのは想定外のとき。記録する）
+            AppServices.Log.Write(LogLevel.Warning, "ピンの場所を確かめる途中で想定外のエラー", ex)
+        End Try
+        Dim result As New Dictionary(Of String, LocationStatus)(StringComparer.OrdinalIgnoreCase)
+        For i As Integer = 0 To paths.Count - 1
+            result(paths(i)) = If(checks(i).Status = TaskStatus.RanToCompletion, checks(i).Result, LocationStatus.Unavailable)
+        Next
+        Return result
+    End Function
+
+    ''' <summary>場所の確かめを始める（終わったら、確かめている途中の場所から外す）。</summary>
+    Private Shared Function StartLocationCheck(reader As FileAttributesReader, path As String) As Task(Of LocationStatus)
+        Dim check As Task(Of LocationStatus) = Task.Run(Function() LocationChecker.Check(reader, path))
+        check.ContinueWith(
+            Sub(done)
+                DirectCast(PendingLocationChecks, ICollection(Of KeyValuePair(Of String, Task(Of LocationStatus)))).Remove(New KeyValuePair(Of String, Task(Of LocationStatus))(path, check))
+            End Sub, TaskScheduler.Default)
+        Return check
+    End Function
+
+    ''' <summary>ピンの項目に、場所の有無を映す（リンク切れ・未接続は薄い色で、名前の後ろとヒントに添える）。</summary>
+    Private Shared Sub ApplyPinStatus(node As TreeNode, status As LocationStatus)
+        Dim entry As SidebarEntry = DirectCast(node.Tag, SidebarEntry)
+        Dim label As String = If(entry.Label, node.Text)
+        Select Case status
+            Case LocationStatus.Missing
+                node.Text = label & "（リンク切れ）"
+                node.ForeColor = SystemColors.GrayText
+                node.ToolTipText = entry.Path & vbCrLf & "見つかりません（移動・削除された）"
+            Case LocationStatus.Unavailable
+                node.Text = label & "（未接続）"
+                node.ForeColor = SystemColors.GrayText
+                node.ToolTipText = entry.Path & vbCrLf & "つながりません（未接続）"
+            Case Else
+                node.Text = label
+                node.ForeColor = Color.Empty
+                node.ToolTipText = entry.Path
+        End Select
+    End Sub
+
+    ''' <summary>パスの最後の部分（ドライブの直下などは、パスのまま）。</summary>
+    Private Shared Function LocationName(path As String) As String
+        Dim name As String = FolderPath.GetName(path)
+        Return If(String.IsNullOrEmpty(name), path, name)
+    End Function
+
+    ''' <summary>サイドバーのアイコンの種類のキー（拡張子ごと。ファイルごとに違う種類〔.exe など〕も拡張子のアイコンにする）。</summary>
+    Private Shared Function IconKeyOf(path As String, isFolder As Boolean) As String
+        Return If(IconKey.ForName(LocationName(path), isFolder, False), IO.Path.GetExtension(path).ToLowerInvariant())
+    End Function
+
+    ''' <summary>
+    ''' サイドバーの項目に、種類のアイコンを付ける。まだ取っていない種類は、STA スレッドで取ってから付ける（取るまでは空の絵。取れなければ空のまま）。
+    ''' </summary>
+    Private Async Sub SetSidebarIcon(node As TreeNode, key As String)
+        Dim index As Integer
+        If _sidebarIcons.TryGetValue(key, index) Then
+            node.ImageIndex = index
+            node.SelectedImageIndex = index
+            Return
+        End If
+        node.ImageIndex = 0
+        node.SelectedImageIndex = 0
+        If Not _sidebarIconQueries.Add(key) Then Return
+        Dim image As Bitmap
+        Try
+            image = Await StaWorker.RunAsync("SidebarIcon", Function() ShellIcons.SmallImageForKey(key))
+        Catch ex As Exception
+            ' アイコンは飾りなので、取れなければ空の絵のまま続ける（その種類は、もう取りに行かない）
+            AppServices.Log.Write(LogLevel.Warning, "サイドバーのアイコンを取れなかった: " & key, ex)
+            _sidebarIcons(key) = 0
+            Return
+        Finally
+            _sidebarIconQueries.Remove(key)
+        End Try
+        If image Is Nothing Then
+            _sidebarIcons(key) = 0
+            Return
+        End If
+        If IsDisposed OrElse Disposing OrElse _watchedPins Is Nothing Then
+            image.Dispose()
+            Return
+        End If
+        ' ImageList は絵を写して持つので、渡した絵は捨てる
+        SidebarImageList.Images.Add(image)
+        image.Dispose()
+        index = SidebarImageList.Images.Count - 1
+        _sidebarIcons(key) = index
+        ' 待っている間に作り直した項目にも付ける
+        For Each groupNode As TreeNode In _pinsNode.Nodes
+            For Each child As TreeNode In groupNode.Nodes
+                Dim entry As SidebarEntry = TryCast(child.Tag, SidebarEntry)
+                If entry IsNot Nothing AndAlso String.Equals(IconKeyOf(entry.Path, entry.IsFolder), key, StringComparison.OrdinalIgnoreCase) Then
+                    child.ImageIndex = index
+                    child.SelectedImageIndex = index
+                End If
+            Next
+        Next
+    End Sub
+
+    ''' <summary>
+    ''' サイドバーのピンなどを開く（02 §4.2）。フォルダならそこへ移り、ファイルなら関連付けで開く。どちらも利用として数える（ピンなどから移ったフォルダは
+    ''' すぐ。02 §4.3、M1-91）。
+    ''' </summary>
+    Private Sub OpenSidebarEntry(entry As SidebarEntry)
+        If entry.IsFolder Then
+            NavigateTo(entry.Path, entry.Source)
+        Else
+            OpenItem(entry.Path, New FileEntry(LocationName(entry.Path), IO.FileAttributes.Normal, 0, DateTime.MinValue))
+        End If
+    End Sub
+
+    ''' <summary>グループを開閉した（利用者の操作のときだけ、app.db に覚える。02 §4.2）。</summary>
+    Private Sub SidebarTree_AfterExpandOrCollapse(sender As Object, e As TreeViewEventArgs) Handles SidebarTree.AfterExpand, SidebarTree.AfterCollapse
+        If _buildingPins Then Return
+        Dim group As SidebarGroup = TryCast(e.Node.Tag, SidebarGroup)
+        Dim pins As PinStore = _watchedPins
+        If group Is Nothing OrElse pins Is Nothing Then Return
+        Dim collapsed As Boolean = Not e.Node.IsExpanded
+        ' 呼んだ順に 1 本ずつ書く（続けて開閉したときに、古い状態で上書きしない）
+        _collapseSave = _collapseSave.ContinueWith(
+            Sub(previous)
+                _savingCollapseFor = Me
+                Try
+                    pins.SetGroupCollapsed(group.GroupId, collapsed)
+                Catch ex As Exception
+                    ' 開閉を覚えられなかっただけ（表示は変わっている）。記録して続ける
+                    AppServices.Log.Write(LogLevel.Warning, "ピンのグループの開閉を覚えられなかった", ex)
+                Finally
+                    _savingCollapseFor = Nothing
+                End Try
+            End Sub, TaskScheduler.Default)
+    End Sub
+
+End Class
