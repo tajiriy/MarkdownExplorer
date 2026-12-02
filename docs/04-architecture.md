@@ -281,7 +281,8 @@ WebView2 の構成:
 | UNC パスの画像 | 表示中の文書と同じ共有（`\\server\share`）の中だけ読み込む。それ以外は読み込まない（外部へ SMB で接続し、認証情報を送る経路になるため） |
 | ホスト付きの `file:` URL | 読み込まない |
 | `data:` の画像 | 読み込む |
-| `http:`／`https:` の画像 | 設定に従う（未決事項 Q8） |
+| `https:` の画像 | 設定に従う（未決事項 Q8） |
+| `http:` の画像 | 設定にかかわらず読み込まない（ページが https の仮想ホストなので、混在コンテンツになるため） |
 | ローカルファイル配信（`file.mdexplorer.example`） | 画像の MIME 型（PNG、JPEG、GIF、BMP、WebP、SVG、ICO）のファイルだけを返し、それ以外は拒否する（Markdown が参照する資源のための経路。表示中のファイル自体は `view.mdexplorer.example` で返す。§7） |
 
 埋め込み HTML（Markdig の出力全体をサニタイズにかけるため、Markdig が生成する要素も含めて許可する）:
