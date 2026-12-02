@@ -52,6 +52,16 @@
             End While
         End Sub
 
+        ''' <summary>count 件を入れるのに要らない後ろの塊を手放す（詰め直しの後。M1-38）。</summary>
+        Public Sub Shrink(count As Integer)
+            If count < 0 Then Throw New ArgumentOutOfRangeException(NameOf(count))
+            Dim needed As Integer = (count + ChunkSize - 1) >> ChunkShift
+            While _chunkCount > needed
+                _chunkCount -= 1
+                _chunks(_chunkCount) = Nothing
+            End While
+        End Sub
+
         ''' <summary>塊そのもの（検索の走査用。番号 i の項目は、塊 i &gt;&gt; <see cref="ChunkShift"/> の i And (<see cref="ChunkSize"/> - 1) 番目）。</summary>
         Public Function GetChunk(chunkIndex As Integer) As T()
             If chunkIndex < 0 OrElse chunkIndex >= _chunkCount Then Throw New ArgumentOutOfRangeException(NameOf(chunkIndex))

@@ -95,7 +95,46 @@
             Return _chunks(chunkIndex)
         End Function
 
+        ''' <summary>
+        ''' 詰め直しを始める（M1-38）。この後、残す名前を位置の小さい順に <see cref="Repack"/> で前へ寄せ、最後に <see cref="FinishRepack"/> を呼ぶ。
+        ''' 新しい配列を作らずに、その場で詰める（名前は足した順に並んでいて、残すものだけを同じ規則で並べ直すと、位置は元より後ろにならない）。
+        ''' </summary>
+        Public Sub BeginRepack()
+            _repackEnd = 0
+            _repacking = True
+        End Sub
+
+        ''' <summary>位置 offset の名前（count 文字）を、詰めた位置へ寄せ、新しい位置を返す。位置の小さい順に呼ぶこと。</summary>
+        Public Function Repack(offset As Integer, count As Integer) As Integer
+            If Not _repacking Then Throw New InvalidOperationException("BeginRepack の後に呼びます。")
+            CheckRange(offset, count)
+            If (_repackEnd And ChunkMask) + count > ChunkSize Then _repackEnd = ((_repackEnd >> ChunkShift) + 1) << ChunkShift
+            Dim target As Integer = _repackEnd
+            If target > offset Then Throw New InvalidOperationException("名前を位置の小さい順に寄せていません。")
+            If count > 0 AndAlso target <> offset Then
+                Array.Copy(_chunks(offset >> ChunkShift), offset And ChunkMask, _chunks(target >> ChunkShift), target And ChunkMask, count)
+            End If
+            _repackEnd = target + count
+            Return target
+        End Function
+
+        ''' <summary>詰め直しを終え、要らなくなった後ろの塊を手放す。</summary>
+        Public Sub FinishRepack()
+            If Not _repacking Then Throw New InvalidOperationException("BeginRepack の後に呼びます。")
+            _repacking = False
+            _end = _repackEnd
+            Dim needed As Integer = (_end + ChunkSize - 1) >> ChunkShift
+            While _chunkCount > needed
+                _chunkCount -= 1
+                _chunks(_chunkCount) = Nothing
+            End While
+        End Sub
+
+        Private _repackEnd As Integer
+        Private _repacking As Boolean
+
         Private Function Reserve(count As Integer) As Integer
+            If _repacking Then Throw New InvalidOperationException("詰め直しの途中は足せません。")
             If count > ChunkSize Then Throw New ArgumentException("名前が長すぎます（" & count.ToString(Globalization.CultureInfo.InvariantCulture) & " 文字）。", NameOf(count))
             ' 今の塊に入りきらなければ、次の塊の先頭へ
             If (_end And ChunkMask) + count > ChunkSize Then _end = ((_end >> ChunkShift) + 1) << ChunkShift

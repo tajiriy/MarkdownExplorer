@@ -35,6 +35,8 @@ Namespace Index
 
         Private ReadOnly _normalizer As TextNormalizer
         Private _count As Integer
+        Private _deletedCount As Integer
+        Private _corrupted As Boolean
         Private ReadOnly _parent As New ChunkedArray(Of Integer)()
         Private ReadOnly _nameOffset As New ChunkedArray(Of Integer)()
         Private ReadOnly _nameLength As New ChunkedArray(Of Short)()
@@ -87,8 +89,11 @@ Namespace Index
         ''' 名前が空、または長すぎる（フォルダは、検索用のフルパスが長すぎる）。親がフォルダでない。ルートの名前がそろえた形のパスでない。
         ''' </exception>
         Public Function Add(parent As Integer, name As String, flags As EntryFlags, rootId As UShort, size As Long, lastWriteTime As Long) As Integer
+            ThrowIfCorrupted()
             If parent < -1 OrElse parent >= _count Then Throw New ArgumentOutOfRangeException(NameOf(parent))
             If parent >= 0 AndAlso (_flags(parent) And EntryFlags.Directory) = 0 Then Throw New ArgumentException("親がフォルダではありません。", NameOf(parent))
+            If parent >= 0 AndAlso (_flags(parent) And EntryFlags.Deleted) <> 0 Then Throw New ArgumentException("親は削除済みです。", NameOf(parent))
+            If (flags And EntryFlags.Deleted) <> 0 Then Throw New ArgumentException("削除済みの印は Delete で付けます。", NameOf(flags))
             If String.IsNullOrEmpty(name) Then Throw New ArgumentException("名前が空です。", NameOf(name))
             If parent = -1 AndAlso Not String.Equals(RootPath.Normalize(name), name, StringComparison.Ordinal) Then
                 Throw New ArgumentException("ルートの名前は、そろえた形のパスにします: " & name, NameOf(name))
@@ -118,6 +123,147 @@ Namespace Index
             InsertIntoLookup(index)
             If parent = -1 Then _roots.Add(index)
             Return index
+        End Function
+
+        ''' <summary>削除済みのエントリの数（詰め直すまで残っている数）。</summary>
+        Public ReadOnly Property DeletedCount As Integer
+            Get
+                Return _deletedCount
+            End Get
+        End Property
+
+        ''' <summary>詰め直すとよいか（削除済みが <see cref="MinimumDeletedForCompaction"/> 件以上で、全体の 1/4 を超えた。04 §4.1、M1-38）。</summary>
+        Public ReadOnly Property ShouldCompact As Boolean
+            Get
+                Return _deletedCount >= MinimumDeletedForCompaction AndAlso _deletedCount * 4L > _count
+            End Get
+        End Property
+
+        ''' <summary>詰め直しを考える、削除済みの件数の下限（少ないうちは詰め直しの手間に見合わない）。</summary>
+        Public Const MinimumDeletedForCompaction As Integer = 4096
+
+        Public Function IsDeleted(index As Integer) As Boolean
+            Return (_flags(Check(index)) And EntryFlags.Deleted) <> 0
+        End Function
+
+        ''' <summary>
+        ''' 項目に削除済みの印を付ける（04 §4.1）。フォルダなら、配下の項目にもまとめて付ける（04 §4.4。フォルダが消えたら配下も消す）。
+        ''' 削除済みの項目は <see cref="Find"/>・<see cref="FindPath"/> で引けなくなり、詰め直し（<see cref="Compact"/>）で取り除く。
+        ''' 新しく印を付けた数を返す（すでに削除済みなら 0）。
+        ''' </summary>
+        Public Function Delete(index As Integer) As Integer
+            Return Delete({index})
+        End Function
+
+        ''' <summary>
+        ''' 複数の項目にまとめて削除済みの印を付ける（フォルダの配下も）。フォルダの配下を拾うのに後ろへ 1 回なめるので、フォルダを多く消すときは
+        ''' 1 件ずつではなく、まとめて渡す（再スキャンの差分・変更監視。M1-45・M1-52）。新しく印を付けた数を返す。
+        ''' </summary>
+        Public Function Delete(indices As IEnumerable(Of Integer)) As Integer
+            If indices Is Nothing Then Throw New ArgumentNullException(NameOf(indices))
+            ThrowIfCorrupted()
+            Dim targets As List(Of Integer) = indices.ToList()
+            For Each index As Integer In targets
+                Check(index)
+            Next
+            Dim deleted As Integer = 0
+            Dim firstFolder As Integer = Integer.MaxValue
+            For Each index As Integer In targets
+                If (_flags(index) And EntryFlags.Deleted) <> 0 Then Continue For
+                _flags(index) = _flags(index) Or EntryFlags.Deleted
+                deleted += 1
+                If (_flags(index) And EntryFlags.Directory) <> 0 Then firstFolder = Math.Min(firstFolder, index)
+            Next
+            If firstFolder <> Integer.MaxValue Then
+                ' 親の番号は子より小さいので、いちばん前のフォルダから後ろへ 1 回なめれば、親が削除済みの項目（= 配下）をすべて拾える
+                For j As Integer = firstFolder + 1 To _count - 1
+                    If (_flags(j) And EntryFlags.Deleted) <> 0 Then Continue For
+                    Dim parent As Integer = _parent(j)
+                    If parent >= firstFolder AndAlso (_flags(parent) And EntryFlags.Deleted) <> 0 Then
+                        _flags(j) = _flags(j) Or EntryFlags.Deleted
+                        deleted += 1
+                    End If
+                Next
+            End If
+            _deletedCount += deleted
+            Return deleted
+        End Function
+
+        ''' <summary>
+        ''' 詰め直しの途中で失敗して、索引が使えなくなったか（その場で詰めるので元に戻せない）。True なら、この索引は捨てて作り直す
+        ''' （スキャンし直す。書き込みのスレッドが扱う。M1-39）。以後の書き込みは InvalidOperationException になる。
+        ''' </summary>
+        Public ReadOnly Property IsCorrupted As Boolean
+            Get
+                Return _corrupted
+            End Get
+        End Property
+
+        Private Sub ThrowIfCorrupted()
+            If _corrupted Then Throw New InvalidOperationException("索引は詰め直しの途中で失敗したので使えません。作り直してください。")
+        End Sub
+
+        ''' <summary>
+        ''' 削除済みの項目を取り除いて詰め直す（04 §4.1、M1-38）。残す項目の順（親が子より前）は変えない。新しい配列は作らずにその場で詰め、
+        ''' 名前プールも前へ寄せて、要らなくなった後ろの塊を手放す。引き当てのハッシュとフォルダのパスのキャッシュは作り直す。
+        ''' 元の番号から新しい番号への対応を返す（取り除いたものは -1。番号を覚えている側が付け直すため）。
+        ''' 項目の番号と名前プールの位置が変わるので、読み取りのロックの外で番号や塊を持ち越さないこと（M1-39）。
+        ''' 途中で失敗したら元に戻せないので、<see cref="IsCorrupted"/> を立てて例外をそのまま投げる。
+        ''' </summary>
+        Public Function Compact() As Integer()
+            ThrowIfCorrupted()
+            Try
+                Return CompactCore()
+            Catch
+                _corrupted = True
+                Throw
+            End Try
+        End Function
+
+        Private Function CompactCore() As Integer()
+            Dim map As Integer() = New Integer(_count - 1) {}
+            Dim kept As Integer = 0
+            _names.BeginRepack()
+            _normalizedNames.BeginRepack()
+            For j As Integer = 0 To _count - 1
+                If (_flags(j) And EntryFlags.Deleted) <> 0 Then
+                    map(j) = -1
+                    Continue For
+                End If
+                Dim k As Integer = kept
+                map(j) = k
+                Dim parent As Integer = _parent(j)
+                _parent(k) = If(parent < 0, -1, map(parent))
+                _nameOffset(k) = _names.Repack(_nameOffset(j), _nameLength(j))
+                _nameLength(k) = _nameLength(j)
+                _normOffset(k) = _normalizedNames.Repack(_normOffset(j), _normLength(j))
+                _normLength(k) = _normLength(j)
+                _flags(k) = _flags(j)
+                _rootId(k) = _rootId(j)
+                _size(k) = _size(j)
+                _lastWriteTime(k) = _lastWriteTime(j)
+                kept += 1
+            Next
+            _names.FinishRepack()
+            _normalizedNames.FinishRepack()
+            _count = kept
+            _deletedCount = 0
+            _parent.Shrink(kept)
+            _nameOffset.Shrink(kept)
+            _nameLength.Shrink(kept)
+            _normOffset.Shrink(kept)
+            _normLength.Shrink(kept)
+            _flags.Shrink(kept)
+            _rootId.Shrink(kept)
+            _size.Shrink(kept)
+            _lastWriteTime.Shrink(kept)
+            _roots.Clear()
+            For i As Integer = 0 To kept - 1
+                If _parent(i) = -1 Then _roots.Add(i)
+            Next
+            RebuildLookup(kept)
+            RebuildFolderPaths()
+            Return map
         End Function
 
         ''' <summary>
@@ -173,6 +319,7 @@ Namespace Index
             Dim best As Integer = -1
             Dim bestLength As Integer = -1
             For Each root As Integer In _roots
+                If (_flags(root) And EntryFlags.Deleted) <> 0 Then Continue For
                 Dim rootName As String = GetName(root)
                 If rootName.Length > bestLength AndAlso RootPath.IsSameOrInside(normalized, rootName) Then
                     best = root
@@ -252,7 +399,8 @@ Namespace Index
             Dim fallback As Integer = -1
             While _lookup(slot) <> 0
                 Dim candidate As Integer = _lookup(slot) - 1
-                If _parent(candidate) = parent AndAlso _names.EqualsIgnoreCase(_nameOffset(candidate), _nameLength(candidate), name) Then
+                If _parent(candidate) = parent AndAlso (_flags(candidate) And EntryFlags.Deleted) = 0 AndAlso
+                   _names.EqualsIgnoreCase(_nameOffset(candidate), _nameLength(candidate), name) Then
                     If _names.EqualsOrdinal(_nameOffset(candidate), _nameLength(candidate), name) Then Return candidate
                     If fallback < 0 Then fallback = candidate
                 End If

@@ -61,6 +61,46 @@ Public Class NamePoolTests
         Assert.IsFalse(full.EqualsIgnoreCase(0, 1, Nothing))
     End Sub
 
+    ''' <summary>詰め直しは、残す名前を前へ寄せ、塊の切れ目の規則を保ち、後ろの塊を手放す。位置の小さい順でなければ例外。</summary>
+    <TestMethod>
+    Public Sub RepacksInPlace()
+        Dim pool As New NamePool()
+        Dim first As Integer = pool.Append(New String("a"c, NamePool.ChunkSize - 10))
+        Dim second As Integer = pool.Append("0123456789")
+        Dim third As Integer = pool.Append("abcdefghijklmnopqrstuvwxyz")
+        Dim empty As Integer = pool.Append("")
+        Dim fourth As Integer = pool.Append(New String("z"c, NamePool.ChunkSize - 10))
+        Assert.AreEqual(NamePool.ChunkSize, third, "3 つ目は次の塊へ")
+        Assert.AreEqual(NamePool.ChunkSize * 2, fourth)
+        Assert.AreEqual(3, pool.ChunkCount)
+        pool.BeginRepack()
+        Assert.ThrowsExactly(Of InvalidOperationException)(Sub() pool.Append("x"), "詰め直しの途中は足せない")
+        Dim newSecond As Integer = pool.Repack(second, 10)
+        Assert.AreEqual(0, newSecond)
+        Dim newThird As Integer = pool.Repack(third, 26)
+        Assert.AreEqual(10, newThird)
+        Dim newEmpty As Integer = pool.Repack(empty, 0)
+        Assert.AreEqual(36, newEmpty)
+        Dim newFourth As Integer = pool.Repack(fourth, NamePool.ChunkSize - 10)
+        Assert.AreEqual(NamePool.ChunkSize, newFourth, "入りきらなければ次の塊の先頭（元の位置より後ろにはならない）")
+        pool.FinishRepack()
+        Assert.AreEqual(2, pool.ChunkCount, "後ろの塊を手放す")
+        Assert.AreEqual("0123456789", pool.GetString(newSecond, 10))
+        Assert.AreEqual("abcdefghijklmnopqrstuvwxyz", pool.GetString(newThird, 26))
+        Assert.AreEqual(New String("z"c, NamePool.ChunkSize - 10), pool.GetString(newFourth, NamePool.ChunkSize - 10))
+        Assert.AreEqual(NamePool.ChunkSize * 2 - 10, pool.Append("tail"), "詰めた後は続きに足す")
+        ' 位置の小さい順に呼ばないと例外
+        Dim wrong As New NamePool()
+        Dim x As Integer = wrong.Append("xx")
+        Dim y As Integer = wrong.Append("yy")
+        wrong.BeginRepack()
+        wrong.Repack(y, 2)
+        wrong.Repack(y, 2)
+        Assert.ThrowsExactly(Of InvalidOperationException)(Sub() wrong.Repack(x, 2))
+        Dim notStarted As New NamePool()
+        Assert.ThrowsExactly(Of InvalidOperationException)(Sub() notStarted.Repack(0, 0), "BeginRepack の前")
+    End Sub
+
     <TestMethod>
     Public Sub AppendsFromBufferAndComparesIgnoringCase()
         Dim pool As New NamePool()
@@ -314,6 +354,145 @@ Public Class NameIndexTests
             End Try
         Next
         Assert.IsTrue(thrown)
+    End Sub
+
+    ''' <summary>フォルダを削除すると配下もまとめて削除済みになり、引けなくなる。同じ名前で足し直せる（M1-38）。</summary>
+    <TestMethod>
+    Public Sub DeleteMarksSubtree()
+        Dim index As New NameIndex(New TextNormalizer(True))
+        Dim root As Integer = index.Add(-1, "C:\", EntryFlags.Directory, 0US, 0, 0)
+        Dim docs As Integer = index.Add(root, "Docs", EntryFlags.Directory, 0US, 0, 0)
+        Dim other As Integer = index.Add(root, "Other", EntryFlags.Directory, 0US, 0, 0)
+        Dim sub1 As Integer = index.Add(docs, "Sub", EntryFlags.Directory, 0US, 0, 0)
+        Dim a As Integer = index.Add(sub1, "a.md", EntryFlags.None, 0US, 0, 0)
+        Dim b As Integer = index.Add(other, "b.md", EntryFlags.None, 0US, 0, 0)
+        Dim c As Integer = index.Add(docs, "c.md", EntryFlags.None, 0US, 0, 0)
+        Assert.AreEqual(1, index.Delete(b))
+        Assert.AreEqual(4, index.Delete(docs), "Docs・Sub・a.md・c.md")
+        Assert.AreEqual(0, index.Delete(a), "すでに削除済み")
+        Assert.AreEqual(5, index.DeletedCount)
+        Assert.IsTrue(index.IsDeleted(sub1))
+        Assert.IsTrue(index.IsDeleted(c))
+        Assert.IsFalse(index.IsDeleted(other))
+        Assert.IsFalse(index.IsDeleted(root))
+        Assert.AreEqual(-1, index.Find(root, "Docs"))
+        Assert.AreEqual(-1, index.FindPath("C:\Docs\Sub\a.md"))
+        Assert.AreEqual(-1, index.FindPath("C:\Other\b.md"))
+        Assert.AreEqual(other, index.FindPath("C:\Other"))
+        Assert.ThrowsExactly(Of ArgumentException)(Sub() index.Add(docs, "x", EntryFlags.None, 0US, 0, 0), "削除済みの親")
+        Assert.ThrowsExactly(Of ArgumentException)(Sub() index.Add(root, "x", EntryFlags.Deleted, 0US, 0, 0))
+        Dim again As Integer = index.Add(root, "docs", EntryFlags.Directory, 0US, 0, 0)
+        Assert.AreEqual(again, index.Find(root, "Docs"))
+        Assert.AreEqual(again, index.FindPath("C:\DOCS"))
+        ' ルートを削除すると、ルートごと引けなくなる
+        index.Delete(root)
+        Assert.AreEqual(-1, index.FindPath("C:\"))
+        Assert.AreEqual(index.Count, index.DeletedCount)
+    End Sub
+
+    ''' <summary>
+    ''' 詰め直すと、削除済みを取り除き、残した項目の名前・属性・パス・引き当ては元のまま。名前プールと配列の後ろの塊は手放す（M1-38）。
+    ''' </summary>
+    <TestMethod>
+    Public Sub CompactKeepsLiveEntries()
+        Dim index As New NameIndex(New TextNormalizer(True))
+        Dim root As Integer = index.Add(-1, "D:\", EntryFlags.Directory, 4US, 0, 0)
+        Dim folders As New List(Of Integer) From {root}
+        For i As Integer = 1 To 60000
+            Dim parent As Integer = folders((i * 31) Mod folders.Count)
+            Dim isFolder As Boolean = i Mod 8 = 0
+            Dim name As String = If(i Mod 2 = 0, "Ｆｏｌｄｅｒ", "テスト") & i.ToString(Globalization.CultureInfo.InvariantCulture) & New String("x"c, i Mod 40)
+            Dim entry As Integer = index.Add(parent, name, If(isFolder, EntryFlags.Directory, EntryFlags.Hidden), 4US, i, i * 3L)
+            If isFolder Then folders.Add(entry)
+        Next
+        ' フォルダの一部（配下ごと）とファイルの一部を削除する
+        For i As Integer = 1 To index.Count - 1 Step 97
+            If Not index.IsDeleted(i) Then index.Delete(i)
+        Next
+        Dim beforeNamesLength As Integer = index.Names.Length
+        Dim expected As New Dictionary(Of Integer, String)()
+        For i As Integer = 0 To index.Count - 1
+            If Not index.IsDeleted(i) Then expected.Add(i, index.GetFullPath(i) & "|" & index.GetNormalizedName(i) & "|" & index.GetFlags(i).ToString() & "|" & index.GetSize(i).ToString(Globalization.CultureInfo.InvariantCulture) & "|" & index.GetLastWriteTime(i).ToString(Globalization.CultureInfo.InvariantCulture) & "|" & If(index.GetFolderNormalizedPath(i), ""))
+        Next
+        Dim oldCount As Integer = index.Count
+        Assert.IsTrue(index.DeletedCount > 1000)
+
+        Dim map As Integer() = index.Compact()
+        Assert.AreEqual(oldCount, map.Length)
+        Assert.AreEqual(expected.Count, index.Count)
+        Assert.AreEqual(0, index.DeletedCount)
+        Assert.IsTrue(index.Names.Length < beforeNamesLength)
+        For j As Integer = 0 To oldCount - 1
+            If Not expected.ContainsKey(j) Then
+                Assert.AreEqual(-1, map(j))
+                Continue For
+            End If
+            Dim k As Integer = map(j)
+            Dim actual As String = index.GetFullPath(k) & "|" & index.GetNormalizedName(k) & "|" & index.GetFlags(k).ToString() & "|" & index.GetSize(k).ToString(Globalization.CultureInfo.InvariantCulture) & "|" & index.GetLastWriteTime(k).ToString(Globalization.CultureInfo.InvariantCulture) & "|" & If(index.GetFolderNormalizedPath(k), "")
+            Assert.AreEqual(expected(j), actual)
+            Assert.AreEqual(4US, index.GetRootId(k))
+            Assert.IsTrue(index.GetParent(k) < k)
+            Assert.AreEqual(k, index.FindPath(index.GetFullPath(k)))
+        Next
+        ' 詰め直した後も足せる
+        Dim added As Integer = index.Add(0, "new.md", EntryFlags.None, 4US, 0, 0)
+        Assert.AreEqual(added, index.FindPath("D:\new.md"))
+    End Sub
+
+    ''' <summary>
+    ''' まとめて削除しても配下まで印が付く。ルートが複数でも詰め直せ、大文字小文字だけが違う項目の片方を消しても、もう一方を引ける。
+    ''' 削除がなければ詰め直しは番号を変えない。
+    ''' </summary>
+    <TestMethod>
+    Public Sub CompactWithManyRootsAndCaseVariants()
+        Dim index As New NameIndex(New TextNormalizer(True))
+        Dim c As Integer = index.Add(-1, "C:\", EntryFlags.Directory, 0US, 0, 0)
+        Dim d As Integer = index.Add(-1, "D:\", EntryFlags.Directory, 1US, 0, 0)
+        Dim cDocs As Integer = index.Add(c, "Docs", EntryFlags.Directory, 0US, 0, 0)
+        Dim dDocs As Integer = index.Add(d, "Docs", EntryFlags.Directory, 1US, 0, 0)
+        Dim lower As Integer = index.Add(dDocs, "a.txt", EntryFlags.None, 1US, 0, 0)
+        Dim upper As Integer = index.Add(dDocs, "A.txt", EntryFlags.None, 1US, 0, 0)
+        Dim cSub As Integer = index.Add(cDocs, "Sub", EntryFlags.Directory, 0US, 0, 0)
+        index.Add(cSub, "x.md", EntryFlags.None, 0US, 0, 0)
+        Dim e As Integer = index.Add(-1, "E:\", EntryFlags.Directory, 2US, 0, 0)
+        index.Add(e, "y.md", EntryFlags.None, 2US, 0, 0)
+
+        Dim identity As Integer() = index.Compact()
+        CollectionAssert.AreEqual(Enumerable.Range(0, index.Count).ToArray(), identity, "削除がなければ番号は変わらない")
+
+        Assert.AreEqual(5, index.Delete({cSub, lower, e}), "Sub と配下の x.md、a.txt、E:\ と配下の y.md")
+        Assert.AreEqual(upper, index.FindPath("D:\Docs\A.TXT"), "片方を消しても、もう一方を引ける")
+        Dim map As Integer() = index.Compact()
+        Assert.AreEqual(5, index.Count)
+        Assert.AreEqual(c, map(c))
+        Assert.AreEqual(d, map(d))
+        Assert.AreEqual(-1, map(e))
+        Assert.AreEqual(map(cDocs), index.FindPath("C:\Docs"))
+        Assert.AreEqual(map(upper), index.FindPath("d:\docs\a.txt"))
+        Assert.AreEqual(-1, index.FindPath("E:\"))
+        Assert.AreEqual(4, index.FolderCount, "残ったフォルダは C:\・D:\・C:\Docs・D:\Docs")
+        Assert.AreEqual(3, index.GetFolderSlot(map(dDocs)))
+    End Sub
+
+    <TestMethod>
+    Public Sub ShouldCompactAfterQuarterDeleted()
+        Dim index As New NameIndex(New TextNormalizer(False))
+        Dim root As Integer = index.Add(-1, "E:\", EntryFlags.Directory, 0US, 0, 0)
+        Dim files As New List(Of Integer)()
+        For i As Integer = 1 To NameIndex.MinimumDeletedForCompaction * 3
+            files.Add(index.Add(root, "f" & i.ToString(Globalization.CultureInfo.InvariantCulture), EntryFlags.None, 0US, 0, 0))
+        Next
+        For i As Integer = 0 To NameIndex.MinimumDeletedForCompaction - 1
+            index.Delete(files(i))
+        Next
+        Assert.IsTrue(index.ShouldCompact, "1/4 を超えた")
+        Dim empty As New NameIndex(New TextNormalizer(False))
+        Dim small As Integer = empty.Add(-1, "F:\", EntryFlags.Directory, 0US, 0, 0)
+        empty.Delete(small)
+        Assert.IsFalse(empty.ShouldCompact, "件数が少なければ詰め直さない")
+        empty.Compact()
+        Assert.AreEqual(0, empty.Count)
+        Assert.AreEqual(-1, empty.FindPath("F:\"))
     End Sub
 
     ''' <summary>正規化で長さが変わる名前も、表示用と検索用のそれぞれの長さで持つ。</summary>
