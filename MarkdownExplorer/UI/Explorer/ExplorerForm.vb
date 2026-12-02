@@ -91,6 +91,7 @@ Public Class ExplorerForm
         UpdateNavigationButtons()
         InitializeSidebar()
         StartIndexStatus()
+        StartSearch()
         NavigateTo(If(InitialFolder, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)))
     End Sub
 
@@ -1358,6 +1359,7 @@ Public Class ExplorerForm
     Private Sub ExplorerForm_FormClosed(sender As Object, e As FormClosedEventArgs) Handles MyBase.FormClosed
         Dim service As IndexService = AppServices.Index
         If service IsNot Nothing Then RemoveHandler service.StatusChanged, AddressOf IndexService_StatusChanged
+        StopSearch()
         SaveWindowState()
         If _loadCancellation IsNot Nothing Then _loadCancellation.Cancel()
         WatchRefreshTimer.Stop()

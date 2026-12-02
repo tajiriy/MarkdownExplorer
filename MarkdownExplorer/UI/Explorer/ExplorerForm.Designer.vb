@@ -63,6 +63,7 @@ Partial Class ExplorerForm
         Me.WatchStatusLabel = New System.Windows.Forms.ToolStripStatusLabel()
         Me.ScanStatusLabel = New System.Windows.Forms.ToolStripStatusLabel()
         Me.WatchRefreshTimer = New System.Windows.Forms.Timer(Me.components)
+        Me.SearchDelayTimer = New System.Windows.Forms.Timer(Me.components)
         Me.SidebarImageList = New System.Windows.Forms.ImageList(Me.components)
         Me.ToolbarPanel.SuspendLayout()
         Me.AddressBarPanel.SuspendLayout()
@@ -445,6 +446,10 @@ Partial Class ExplorerForm
         '
         Me.WatchRefreshTimer.Interval = 500
         '
+        'SearchDelayTimer
+        '
+        Me.SearchDelayTimer.Interval = 30
+        '
         'SidebarImageList
         '
         Me.SidebarImageList.ColorDepth = System.Windows.Forms.ColorDepth.Depth32Bit
@@ -537,5 +542,6 @@ Partial Class ExplorerForm
     Friend WithEvents WatchStatusLabel As System.Windows.Forms.ToolStripStatusLabel
     Friend WithEvents ScanStatusLabel As System.Windows.Forms.ToolStripStatusLabel
     Friend WithEvents WatchRefreshTimer As System.Windows.Forms.Timer
+    Friend WithEvents SearchDelayTimer As System.Windows.Forms.Timer
     Friend WithEvents SidebarImageList As System.Windows.Forms.ImageList
 End Class

@@ -32,6 +32,34 @@ Namespace Platform
             Return CInt((lParam.ToInt64() >> 16) And &HFFFFL) And Not FAPPCOMMAND_MASK
         End Function
 
+        ''' <summary>変換中の文字列（ImmGetCompositionString の GCS_COMPSTR）。</summary>
+        Private Const GCS_COMPSTR As Integer = &H8
+
+        <DllImport("imm32.dll")>
+        Private Shared Function ImmGetContext(hWnd As IntPtr) As IntPtr
+        End Function
+
+        <DllImport("imm32.dll")>
+        Private Shared Function ImmReleaseContext(hWnd As IntPtr, hIMC As IntPtr) As <MarshalAs(UnmanagedType.Bool)> Boolean
+        End Function
+
+        <DllImport("imm32.dll", CharSet:=CharSet.Unicode)>
+        Private Shared Function ImmGetCompositionStringW(hIMC As IntPtr, index As Integer, buffer As IntPtr, length As Integer) As Integer
+        End Function
+
+        ''' <summary>
+        ''' ウィンドウで日本語入力の変換中か（変換中の文字列がある。02 §3.1 の「変換の確定後に検索する」。M1-84）。入力の文脈がなければ False。
+        ''' </summary>
+        Friend Shared Function IsComposing(hWnd As IntPtr) As Boolean
+            Dim context As IntPtr = ImmGetContext(hWnd)
+            If context = IntPtr.Zero Then Return False
+            Try
+                Return ImmGetCompositionStringW(context, GCS_COMPSTR, IntPtr.Zero, 0) > 0
+            Finally
+                ImmReleaseContext(hWnd, context)
+            End Try
+        End Function
+
         ''' <summary>プロセスのメモリの量（GetProcessMemoryInfo の PROCESS_MEMORY_COUNTERS_EX）。PrivateUsage がプライベートバイト。</summary>
         <StructLayout(LayoutKind.Sequential)>
         Friend Structure PROCESS_MEMORY_COUNTERS_EX
