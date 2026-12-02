@@ -62,6 +62,9 @@ Namespace QuickAccess
         Private ReadOnly _halfLife As TimeSpan
         Private ReadOnly _clock As Func(Of DateTime)
 
+        ''' <summary>よく使うが変わった（書き込みをコミットした後に、書いたスレッドで起きる。検索の並びの辞書〔M1-78〕を作り直す合図）。</summary>
+        Public Event Changed As EventHandler
+
         ''' <param name="halfLife">半減期（設定。既定は 14 日）。</param>
         ''' <param name="clock">今の日時（テストで差し替える。既定は <see cref="DateTime.UtcNow"/>）。</param>
         Public Sub New(database As AppDatabase, Optional halfLife As TimeSpan? = Nothing, Optional clock As Func(Of DateTime) = Nothing)
@@ -136,6 +139,7 @@ Namespace QuickAccess
                 End Using
                 transaction.Commit()
             End Using
+            RaiseEvent Changed(Me, EventArgs.Empty)
         End Sub
 
         ''' <summary>
@@ -181,7 +185,9 @@ Namespace QuickAccess
                 command.CommandText = "UPDATE usage SET hidden = $hidden WHERE path_key = $key;"
                 command.Parameters.AddWithValue("$hidden", If(hidden, 1, 0))
                 command.Parameters.AddWithValue("$key", AppDatabase.PathKey(path))
-                Return command.ExecuteNonQuery() > 0
+                Dim updated As Boolean = command.ExecuteNonQuery() > 0
+                If updated Then RaiseEvent Changed(Me, EventArgs.Empty)
+                Return updated
             End Using
         End Function
 
@@ -212,6 +218,7 @@ Namespace QuickAccess
                 End Using
                 transaction.Commit()
             End Using
+            If stale.Count > 0 Then RaiseEvent Changed(Me, EventArgs.Empty)
             Return stale.Count
         End Function
 
@@ -221,6 +228,7 @@ Namespace QuickAccess
                 command.CommandText = "DELETE FROM usage;"
                 command.ExecuteNonQuery()
             End Using
+            RaiseEvent Changed(Me, EventArgs.Empty)
         End Sub
 
     End Class

@@ -53,11 +53,15 @@ Friend NotInheritable Class AppServices
     ''' <summary>クイックアクセスのデータベースを開いた結果（<see cref="StartQuickAccess"/>。M1-73a）。</summary>
     Friend NotInheritable Class QuickAccessStartup
 
-        Friend Sub New(database As AppDatabase, openResult As AppDatabaseOpenResult, Optional pins As PinStore = Nothing, Optional backups As PinBackups = Nothing)
+        Friend Sub New(database As AppDatabase, openResult As AppDatabaseOpenResult, Optional pins As PinStore = Nothing, Optional backups As PinBackups = Nothing,
+                       Optional usage As UsageStore = Nothing, Optional recent As RecentStore = Nothing, Optional ranking As QuickAccessRanking = Nothing)
             Me.Database = database
             Me.OpenResult = openResult
             Me.Pins = pins
             Me.Backups = backups
+            Me.Usage = usage
+            Me.Recent = recent
+            Me.Ranking = ranking
         End Sub
 
         ''' <summary>app.db（開けなかったときは Nothing。その起動ではクイックアクセスを使わない）。</summary>
@@ -73,6 +77,15 @@ Friend NotInheritable Class AppServices
 
         ''' <summary>ピン・グループの自動バックアップ（開けなかったときは Nothing）。壊れた app.db を作り直したときの復元に使う（M1-77a）。</summary>
         Friend ReadOnly Property Backups As PinBackups
+
+        ''' <summary>よく使う（開けなかったときは Nothing。M1-74）。</summary>
+        Friend ReadOnly Property Usage As UsageStore
+
+        ''' <summary>最近使った（開けなかったときは Nothing。M1-75）。</summary>
+        Friend ReadOnly Property Recent As RecentStore
+
+        ''' <summary>検索の並びに使う「パス → 利用実績・ピン」の辞書（開けなかったときは Nothing。M1-78）。</summary>
+        Friend ReadOnly Property Ranking As QuickAccessRanking
 
     End Class
 
@@ -122,8 +135,9 @@ Friend NotInheritable Class AppServices
             End Select
             ' 使わなくなった「よく使う」の行を消す（04 §11、M1-74。半減期の設定は 02 §10 の設定の画面で足す。今は既定の 14 日）。
             ' 消せなくても、クイックアクセスは使える（記録して続ける）
+            Dim usage As New UsageStore(database)
             Try
-                Dim pruned As Integer = New UsageStore(database).Prune()
+                Dim pruned As Integer = usage.Prune()
                 If pruned > 0 Then Log.Write(LogLevel.Info, "使わなくなった「よく使う」の行を消した: " & pruned.ToString(Globalization.CultureInfo.InvariantCulture) & " 件")
             Catch ex As Data.Common.DbException
                 Log.Write(LogLevel.Warning, "使わなくなった「よく使う」の行を消せなかった", ex)
@@ -131,7 +145,7 @@ Friend NotInheritable Class AppServices
             Dim backups As New PinBackups(backupsFolder, log:=Log)
             Dim pins As New PinStore(database)
             AddHandler pins.Changed, Sub(sender, e) BackUpPins(pins, backups)
-            Return New QuickAccessStartup(database, result, pins, backups)
+            Return New QuickAccessStartup(database, result, pins, backups, usage, New RecentStore(database), New QuickAccessRanking(usage, pins))
         Catch ex As Exception When TypeOf ex Is NotSupportedException OrElse TypeOf ex Is Data.Common.DbException OrElse TypeOf ex Is AppDatabaseRecoveryException OrElse
                                    TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException
             Log.Write(LogLevel.Error, "app.db を開けなかった。この起動ではクイックアクセスを使わない: " & path, ex)
