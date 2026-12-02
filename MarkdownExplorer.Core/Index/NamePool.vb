@@ -76,6 +76,13 @@
             Return True
         End Function
 
+        ''' <summary>位置にある名前を、同じ長さの text で上書きする（大文字小文字だけの名前の変更。M1-45）。</summary>
+        Public Sub Overwrite(offset As Integer, text As String)
+            If text Is Nothing Then Throw New ArgumentNullException(NameOf(text))
+            CheckRange(offset, text.Length)
+            If text.Length > 0 Then text.CopyTo(0, _chunks(offset >> ChunkShift), offset And ChunkMask, text.Length)
+        End Sub
+
         ''' <summary>位置にある名前が text と表記まで同じか（序数比較）。文字列を作らない。</summary>
         Public Function EqualsOrdinal(offset As Integer, count As Integer, text As String) As Boolean
             CheckRange(offset, count)

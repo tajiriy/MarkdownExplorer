@@ -195,6 +195,25 @@ Namespace Index
         ''' <summary>詰め直しを考える、削除済みの件数の下限（少ないうちは詰め直しの手間に見合わない）。</summary>
         Public Const MinimumDeletedForCompaction As Integer = 4096
 
+        ''' <summary>
+        ''' 項目の属性・サイズ・更新日時を書き換える（再スキャン・変更監視。M1-45）。名前と親は変えない。フォルダとファイルの入れ替わりは
+        ''' 書き換えでは扱わない（削除して足し直す。フォルダのパスのキャッシュが変わるため）。変わったら True。
+        ''' </summary>
+        ''' <exception cref="ArgumentException">削除済みの項目、削除済みの印を付けようとした、フォルダとファイルが入れ替わる。</exception>
+        Public Function Update(index As Integer, flags As EntryFlags, size As Long, lastWriteTime As Long) As Boolean
+            ThrowIfCorrupted()
+            Check(index)
+            Dim current As EntryFlags = _flags(index)
+            If (current And EntryFlags.Deleted) <> 0 Then Throw New ArgumentException("削除済みの項目は書き換えられません。", NameOf(index))
+            If (flags And EntryFlags.Deleted) <> 0 Then Throw New ArgumentException("削除済みの印は Delete で付けます。", NameOf(flags))
+            If (flags And EntryFlags.Directory) <> (current And EntryFlags.Directory) Then Throw New ArgumentException("フォルダとファイルの入れ替わりは、削除して足し直します。", NameOf(flags))
+            If current = flags AndAlso _size(index) = size AndAlso _lastWriteTime(index) = lastWriteTime Then Return False
+            _flags(index) = flags
+            _size(index) = size
+            _lastWriteTime(index) = lastWriteTime
+            Return True
+        End Function
+
         Public Function IsDeleted(index As Integer) As Boolean
             Return (_flags(Check(index)) And EntryFlags.Deleted) <> 0
         End Function
@@ -451,6 +470,15 @@ Namespace Index
         ''' 同じフォルダに複数あるとき（大文字小文字を区別するフォルダ）は、表記まで同じものを返し、なければ先に足したものを返す。
         ''' </summary>
         Public Function Find(parent As Integer, name As String) As Integer
+            Return FindCore(parent, name, exactOnly:=False)
+        End Function
+
+        ''' <summary>(親の番号, 名前) の項目のうち、表記まで同じもの（序数比較）の番号。なければ -1（再スキャンで、大文字小文字だけが違う兄弟を見分けるため）。</summary>
+        Public Function FindExact(parent As Integer, name As String) As Integer
+            Return FindCore(parent, name, exactOnly:=True)
+        End Function
+
+        Private Function FindCore(parent As Integer, name As String, exactOnly As Boolean) As Integer
             If name Is Nothing Then Return -1
             Dim mask As Integer = _lookup.Length - 1
             Dim slot As Integer = HashOf(parent, name) And mask
@@ -464,7 +492,32 @@ Namespace Index
                 End If
                 slot = (slot + 1) And mask
             End While
-            Return fallback
+            Return If(exactOnly, -1, fallback)
+        End Function
+
+        ''' <summary>
+        ''' 項目の名前の大文字小文字だけを変える（再スキャンで、大文字小文字だけを変えた項目を、消して足し直さずに直すため。フォルダの配下を保つ。M1-45）。
+        ''' 大文字小文字を区別しない比較で同じ名前に限る（長さも引き当てのハッシュも変わらないので、名前をその場で書き換える）。
+        ''' 検索用の名前が変わるとき（まれ）は、それも書き換え、フォルダならパスのキャッシュを作り直す。
+        ''' 検索用の名前の長さが変わるときは何もせずに False を返す（呼び出し側が消して足し直す）。
+        ''' </summary>
+        ''' <exception cref="ArgumentException">大文字小文字を区別しない比較で違う名前・削除済みの項目。</exception>
+        Public Function ChangeCase(index As Integer, newName As String) As Boolean
+            ThrowIfCorrupted()
+            Check(index)
+            If (_flags(index) And EntryFlags.Deleted) <> 0 Then Throw New ArgumentException("削除済みの項目は書き換えられません。", NameOf(index))
+            Dim offset As Integer = _nameOffset(index)
+            Dim length As Integer = _nameLength(index)
+            If newName Is Nothing OrElse Not _names.EqualsIgnoreCase(offset, length, newName) Then Throw New ArgumentException("大文字小文字だけが違う名前にします。", NameOf(newName))
+            Dim normalized As String = _normalizer.Normalize(newName)
+            Dim normalizedChanged As Boolean = Not _normalizedNames.EqualsOrdinal(_normOffset(index), _normLength(index), normalized)
+            If normalizedChanged AndAlso normalized.Length <> _normLength(index) Then Return False
+            _names.Overwrite(offset, newName)
+            If normalizedChanged Then
+                _normalizedNames.Overwrite(_normOffset(index), normalized)
+                If (_flags(index) And EntryFlags.Directory) <> 0 Then RebuildFolderPaths()
+            End If
+            Return True
         End Function
 
         ''' <summary>親の番号（ルートなら -1）。</summary>

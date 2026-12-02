@@ -1,4 +1,5 @@
-﻿Imports System.IO
+﻿Imports System.Collections
+Imports System.IO
 Imports System.Threading
 Imports System.Threading.Tasks
 Imports MarkdownExplorer.Core.FileSystem
@@ -7,37 +8,46 @@ Imports MarkdownExplorer.Core.Rules
 
 Namespace Index
 
-    ''' <summary>ルート 1 つのスキャンの結果（M1-43）。</summary>
+    ''' <summary>ルート 1 つのスキャン・再スキャンの結果（M1-43・M1-45）。</summary>
     Public NotInheritable Class RootScanResult
 
-        Friend Sub New(rootAvailable As Boolean, rootError As Exception, entryCount As Integer, folderCount As Integer, skippedFolders As Integer, batchError As Exception, duration As TimeSpan)
+        Friend Sub New(rootAvailable As Boolean, rootError As Exception, entryCount As Integer, updatedCount As Integer, removedCount As Integer,
+                       folderCount As Integer, skippedFolders As Integer, batchError As Exception, duration As TimeSpan)
             Me.RootAvailable = rootAvailable
             Me.RootError = rootError
             Me.EntryCount = entryCount
+            Me.UpdatedCount = updatedCount
+            Me.RemovedCount = removedCount
             Me.FolderCount = folderCount
             Me.SkippedFolders = skippedFolders
             Me.BatchError = batchError
             Me.Duration = duration
         End Sub
 
-        ''' <summary>ルートのフォルダを列挙できたか（False なら索引には何も足していない。未接続などの扱いは M1-49・M1-50）。</summary>
+        ''' <summary>ルートのフォルダを列挙できたか（False なら索引は変えていない。未接続などの扱いは M1-49・M1-50）。</summary>
         Public ReadOnly Property RootAvailable As Boolean
 
         ''' <summary>ルートのフォルダを列挙できなかった原因。</summary>
         Public ReadOnly Property RootError As Exception
 
-        ''' <summary>索引に実際に足した項目の数（ルート自身を含む。足せずに飛ばした項目は数えない）。</summary>
+        ''' <summary>索引に実際に足した項目の数（初回スキャンではルート自身を含む。足せずに飛ばした項目は数えない）。</summary>
         Public ReadOnly Property EntryCount As Integer
+
+        ''' <summary>再スキャンで、属性・サイズ・更新日時を書き換えた項目の数。</summary>
+        Public ReadOnly Property UpdatedCount As Integer
+
+        ''' <summary>再スキャンで、削除済みにした項目の数（フォルダの配下も含む）。</summary>
+        Public ReadOnly Property RemovedCount As Integer
 
         ''' <summary>列挙したフォルダの数。</summary>
         Public ReadOnly Property FolderCount As Integer
 
-        ''' <summary>列挙できずに飛ばしたフォルダの数（アクセス拒否・途中で消えた・切断など。記録してある）。</summary>
+        ''' <summary>列挙できずに飛ばしたフォルダの数（アクセス拒否・途中で消えた・切断など。記録してある。再スキャンでは、その配下を消さない）。</summary>
         Public ReadOnly Property SkippedFolders As Integer
 
         ''' <summary>
-        ''' 索引に足すまとまりが失敗したときの、最初の例外（なければ Nothing）。失敗したら索引は不完全なので、呼び出し側はこのルートを
-        ''' スキャンし直す（索引が使えなくなったときは、置き場所ごと作り直す。<see cref="IndexStore.Corrupted"/>）。
+        ''' 索引に入れるまとまりが失敗したときの、最初の例外（なければ Nothing）。失敗したら索引は不完全なので、呼び出し側はこのルートを
+        ''' スキャンし直す（再スキャンでは、消えた項目の削除もしない）。索引が使えなくなったときは、置き場所ごと作り直す（<see cref="IndexStore.Corrupted"/>）。
         ''' </summary>
         Public ReadOnly Property BatchError As Exception
 
@@ -46,18 +56,21 @@ Namespace Index
     End Class
 
     ''' <summary>
-    ''' ルートを 1 つ初回スキャンして、索引に足す（04 §4.3、M1-43）。フォルダを 1 つ列挙するたびに、その直下の項目をまとまり（<see cref="IndexStore.Submit"/>）で入れる。
+    ''' ルートを 1 つスキャンして、索引に入れる（04 §4.3）。フォルダを 1 つ列挙するたびに、その直下の項目をまとまり（<see cref="IndexStore.Submit"/>）で入れる。
+    ''' 初回スキャン（<see cref="Scan"/>。M1-43）は足すだけ、再スキャン（<see cref="Rescan"/>。M1-45）はフォルダごとに差分（追加・更新）を当て、
+    ''' 最後に見なかった項目を削除済みにする（索引全体の複製は作らない）。
     '''
-    ''' - 項目ごとに除外ルール（<see cref="RuleSet.Evaluate"/>）で判定し、索引に入れるものだけを足す。中を列挙するのは、
+    ''' - 項目ごとに除外ルール（<see cref="RuleSet.Evaluate"/>）で判定し、索引に入れるものだけを扱う。中を列挙するのは、
     '''   再解析ポイントでなく、判定の <see cref="RuleDecision.Descend"/> が True のフォルダだけ。
     ''' - 隠し・システムの項目は、ルートが隠しを含めないときだけ隠しとして判定する（02 §2.3）。
     ''' - ルートそのものは、明示して足したものなので、ルールで判定せずに必ず入れる。直下の扱いはルートの最大階層（<see cref="IndexRoot.TopPolicy"/>）。
     '''   ルートより上の祖先のルールも見ない（07 §1 の 19・31）。
-    ''' - アクセス拒否・途中で消えた・切断などで列挙できないフォルダは、記録して飛ばす（途中まで列挙できても、その直下は足さない）。
+    ''' - アクセス拒否・途中で消えた・切断などで列挙できないフォルダは、記録して飛ばす（途中まで列挙できても、その直下は足さない。
+    '''   再スキャンでは、その配下の項目を消さない。切断で索引を壊さないため。01 §7.2）。
     ''' - まとまりの中では、親を、このルートのエントリからパスでたどり直す（まとまりの間に詰め直しで番号が変わることがあるため。
     '''   ほかのルートの木に足さないよう、索引全体からは引かない）。まとまりは <see cref="MaxBatchSize"/> 件まで。
     ''' - 内側のルート（サブルート。無効なものも含む）のフォルダは、索引に入れず、降りもしない（項目を二重に持たない。そのフォルダは内側のルートの
-    '''   エントリが受け持つ。02 §2.2、04 §4.3、M1-44）。
+    '''   エントリが受け持つ。02 §2.2、04 §4.3、M1-44）。再スキャンで消すのも、このルートの番号の項目だけ。
     ''' - 呼ぶのは UI スレッドの外（列挙は止まることがあり、列が満ちると待つ）。並列化と優先度は M1-47。
     ''' </summary>
     Public NotInheritable Class RootScanner
@@ -81,14 +94,30 @@ Namespace Index
         End Sub
 
         ''' <summary>
-        ''' root をスキャンして、store の索引に足す。終わるのは、足したまとまりがすべて適用されてから。まとまりの失敗は
+        ''' root を初回スキャンして、store の索引に足す。終わるのは、入れたまとまりがすべて適用されてから。まとまりの失敗は
         ''' <see cref="RootScanResult.BatchError"/> で返す。取り消されたら OperationCanceledException（それまでに足した項目は索引に残る）。
         ''' 索引が使えなくなった後なら InvalidOperationException（<see cref="IndexStore.Submit"/>）。
         ''' </summary>
         ''' <param name="rootFolder">ルートのパス（<see cref="RootLayout.PathOf"/> の形）。</param>
         ''' <param name="rootId">エントリに付けるルートの番号（<see cref="RootState.RootId"/>）。</param>
-        ''' <exception cref="ArgumentException">rootFolder がそろえた形でない。ルートがすでに索引にある（初回スキャン用。再スキャンは M1-45）。</exception>
+        ''' <exception cref="ArgumentException">rootFolder がそろえた形でない・並びのものと違う。ルートがすでに索引にある（再スキャンは <see cref="Rescan"/>）。</exception>
         Public Function Scan(store As IndexStore, root As IndexRoot, rootFolder As String, rootId As UShort, cancellationToken As CancellationToken) As RootScanResult
+            Return Run(store, root, rootFolder, rootId, False, cancellationToken)
+        End Function
+
+        ''' <summary>
+        ''' root を再スキャンし、フォルダごとに差分を当てる（04 §4.3、M1-45）。今ある項目は (親, 名前) で引いて属性・サイズ・更新日時を書き換え、
+        ''' ない項目は足し、最後に、このルートの項目のうち今回見なかったものを削除済みにする（列挙できなかったフォルダの配下は消さない）。
+        ''' 取り消されたとき・まとまりが失敗したときは、削除はしない（それまでの追加・書き換えは残る。全部を列挙し終えて削除のまとまりを入れた後の
+        ''' 取り消しでは、削除も当たる）。ルートが索引になければ初回スキャンをする。
+        ''' 戻り値・例外は <see cref="Scan"/> と同じ（すでに索引にあっても例外にしない）。
+        ''' 再スキャン中にほかの経路（変更監視など）で足された項目の扱いは M1-46。
+        ''' </summary>
+        Public Function Rescan(store As IndexStore, root As IndexRoot, rootFolder As String, rootId As UShort, cancellationToken As CancellationToken) As RootScanResult
+            Return Run(store, root, rootFolder, rootId, True, cancellationToken)
+        End Function
+
+        Private Function Run(store As IndexStore, root As IndexRoot, rootFolder As String, rootId As UShort, rescan As Boolean, cancellationToken As CancellationToken) As RootScanResult
             If store Is Nothing Then Throw New ArgumentNullException(NameOf(store))
             If root Is Nothing Then Throw New ArgumentNullException(NameOf(root))
             If String.IsNullOrEmpty(rootFolder) OrElse Not String.Equals(RootPath.Normalize(rootFolder), rootFolder, StringComparison.Ordinal) Then
@@ -99,50 +128,77 @@ Namespace Index
                 Throw New ArgumentException("ルートのパスが、並びの中のものと違います: " & rootFolder, NameOf(rootFolder))
             End If
             Dim started As DateTime = DateTime.UtcNow
-            If store.Read(Function(index) index.Find(-1, rootFolder)) >= 0 Then Throw New ArgumentException("ルートはすでに索引にあります: " & rootFolder, NameOf(rootFolder))
+            Dim exists As Boolean = store.Read(Function(index) index.Find(-1, rootFolder) >= 0)
+            If exists AndAlso Not rescan Then Throw New ArgumentException("ルートはすでに索引にあります: " & rootFolder, NameOf(rootFolder))
+            ' 索引にないルートの再スキャンは、初回スキャンと同じ
+            If Not exists Then rescan = False
 
-            ' ルートのフォルダを先に列挙する（できなければ、索引には何も足さない）
+            ' ルートのフォルダを先に列挙する（できなければ、索引は変えない）
             Dim rootChildren As List(Of PendingEntry)
             Dim folders As New Stack(Of PendingFolder)()
             Try
                 rootChildren = ListFolder(root, rootFolder, root.TopPolicy(), folders, cancellationToken)
             Catch ex As Exception When IsSkippable(ex)
                 _log.Write(LogLevel.Warning, "ルートを列挙できないので、スキャンしなかった: " & rootFolder, ex)
-                Return New RootScanResult(False, ex, 0, 0, 0, Nothing, DateTime.UtcNow - started)
+                Return New RootScanResult(False, ex, 0, 0, 0, 0, 0, Nothing, DateTime.UtcNow - started)
             End Try
 
             Dim state As New ScanState()
+            Dim session As RescanSession = If(rescan, New RescanSession(), Nothing)
+            Dim compacted As EventHandler(Of IndexCompactedEventArgs) = Nothing
+            If session IsNot Nothing Then
+                ' 詰め直しで番号が変わったら、「見た」印も付け直す（書き込みのスレッドで、ロックの中で呼ばれる）
+                compacted = Sub(sender, e) session.Remap(e.Map)
+                AddHandler store.Compacted, compacted
+            End If
             Dim folderCount As Integer = 1
             Dim skipped As Integer = 0
-            Dim last As Task = SubmitBatch(store, state,
-                Sub(index)
-                    index.Add(-1, rootFolder, EntryFlags.Directory, rootId, 0, 0)
-                    state.Added += 1
-                End Sub, cancellationToken)
-            last = SubmitChildren(store, state, rootFolder, rootFolder, rootChildren, rootId, cancellationToken, last)
-
-            While folders.Count > 0
-                cancellationToken.ThrowIfCancellationRequested()
-                Dim folder As PendingFolder = folders.Pop()
-                Dim children As List(Of PendingEntry)
-                Try
-                    children = ListFolder(root, folder.Path, folder.Children, folders, cancellationToken)
-                Catch ex As Exception When IsSkippable(ex)
-                    _log.Write(LogLevel.Info, "フォルダを列挙できないので飛ばした: " & folder.Path, ex)
-                    skipped += 1
-                    Continue While
-                End Try
-                folderCount += 1
-                last = SubmitChildren(store, state, rootFolder, folder.Path, children, rootId, cancellationToken, last)
-            End While
-            ' まとまりは入れた順に適用されるので、最後のものを待てばすべて適用されている（適用した側の失敗は state に入っている）
             Try
-                last.GetAwaiter().GetResult()
-            Catch ex As Exception When Not TypeOf ex Is OperationCanceledException
-                ' 最後のまとまりの失敗（索引が使えなくなって、適用されなかった場合も含む）。記録は置き場所が行っている
-                state.RecordFailure(ex)
+                Dim last As Task
+                If session IsNot Nothing Then
+                    last = SubmitBatch(store, state, Sub(index) session.Begin(index, index.Find(-1, rootFolder)), cancellationToken)
+                Else
+                    last = SubmitBatch(store, state,
+                        Sub(index)
+                            index.Add(-1, rootFolder, EntryFlags.Directory, rootId, 0, 0)
+                            state.Added += 1
+                        End Sub, cancellationToken)
+                End If
+                last = SubmitChildren(store, state, session, rootFolder, rootFolder, rootChildren, rootId, cancellationToken, last)
+
+                While folders.Count > 0
+                    cancellationToken.ThrowIfCancellationRequested()
+                    Dim folder As PendingFolder = folders.Pop()
+                    Dim children As List(Of PendingEntry)
+                    Try
+                        children = ListFolder(root, folder.Path, folder.Children, folders, cancellationToken)
+                    Catch ex As Exception When IsSkippable(ex)
+                        _log.Write(LogLevel.Info, "フォルダを列挙できないので飛ばした: " & folder.Path, ex)
+                        skipped += 1
+                        If session IsNot Nothing Then
+                            ' その配下は消さない（切断・アクセス拒否で索引を壊さない）
+                            Dim failedPath As String = folder.Path
+                            last = SubmitBatch(store, state, Sub(index) session.KeepUnder(FindUnderRoot(index, rootFolder, failedPath)), cancellationToken)
+                        End If
+                        Continue While
+                    End Try
+                    folderCount += 1
+                    last = SubmitChildren(store, state, session, rootFolder, folder.Path, children, rootId, cancellationToken, last)
+                End While
+                If session IsNot Nothing Then last = SubmitBatch(store, state, Sub(index) Sweep(index, state, session, rootId), cancellationToken)
+                ' まとまりは入れた順に適用されるので、最後のものを待てばすべて適用されている（適用した側の失敗は state に入っている）
+                Try
+                    last.GetAwaiter().GetResult()
+                Catch ex As Exception When Not TypeOf ex Is OperationCanceledException
+                    ' 最後のまとまりの失敗（索引が使えなくなって、適用されなかった場合も含む）。記録は置き場所が行っている
+                    state.RecordFailure(ex)
+                End Try
+            Finally
+                If compacted IsNot Nothing Then RemoveHandler store.Compacted, compacted
             End Try
-            Return New RootScanResult(True, Nothing, Volatile.Read(state.Added), folderCount, skipped, state.Failure, DateTime.UtcNow - started)
+            Dim updated As Integer = If(session Is Nothing, 0, Volatile.Read(session.Updated))
+            Dim removed As Integer = If(session Is Nothing, 0, Volatile.Read(session.Removed))
+            Return New RootScanResult(True, Nothing, Volatile.Read(state.Added), updated, removed, folderCount, skipped, state.Failure, DateTime.UtcNow - started)
         End Function
 
         ''' <summary>
@@ -171,15 +227,19 @@ Namespace Index
         End Function
 
         ''' <summary>フォルダ parentPath の直下の項目を、まとまりに分けて入れる。親はまとまりの中でパスから引き直す。</summary>
-        Private Function SubmitChildren(store As IndexStore, state As ScanState, rootPath As String, parentPath As String, children As List(Of PendingEntry), rootId As UShort, cancellationToken As CancellationToken, last As Task) As Task
+        Private Function SubmitChildren(store As IndexStore, state As ScanState, session As RescanSession, rootPath As String, parentPath As String, children As List(Of PendingEntry),
+                                        rootId As UShort, cancellationToken As CancellationToken, last As Task) As Task
             If children.Count = 0 Then Return last
+            ' 再スキャンでは、このフォルダで列挙した名前（表記のまま）を、どのまとまりからも見られるようにする（大文字小文字だけが違う兄弟を見分けるため）
+            Dim folderNames As HashSet(Of String) = Nothing
+            If session IsNot Nothing Then folderNames = New HashSet(Of String)(children.Select(Function(child) child.Name), StringComparer.Ordinal)
             If children.Count <= MaxBatchSize Then
                 ' 分けなくてよい（この後は誰も触らないので、そのまま渡す）
-                Return SubmitBatch(store, state, Sub(index) AddBatch(index, state, rootPath, parentPath, children, rootId), cancellationToken)
+                Return SubmitBatch(store, state, Sub(index) ApplyBatch(index, state, session, rootPath, parentPath, children, folderNames, rootId), cancellationToken)
             End If
             For start As Integer = 0 To children.Count - 1 Step MaxBatchSize
                 Dim batch As List(Of PendingEntry) = children.GetRange(start, Math.Min(MaxBatchSize, children.Count - start))
-                last = SubmitBatch(store, state, Sub(index) AddBatch(index, state, rootPath, parentPath, batch, rootId), cancellationToken)
+                last = SubmitBatch(store, state, Sub(index) ApplyBatch(index, state, session, rootPath, parentPath, batch, folderNames, rootId), cancellationToken)
             Next
             Return last
         End Function
@@ -197,8 +257,19 @@ Namespace Index
                 End Sub, cancellationToken)
         End Function
 
-        ''' <summary>書き込みのスレッドで、まとまりを索引に足す。足せない項目（名前・パスが長すぎるなど）は記録して飛ばす。</summary>
-        Private Sub AddBatch(index As NameIndex, state As ScanState, rootPath As String, parentPath As String, batch As List(Of PendingEntry), rootId As UShort)
+        ''' <summary>テスト用: まとまりを当てる前に、親のパスを渡して呼ぶ（まとまりの失敗を起こすため）。</summary>
+        Friend Property BeforeApply As Action(Of String)
+
+        ''' <summary>
+        ''' 書き込みのスレッドで、まとまりを索引に当てる。初回スキャンでは足すだけ。再スキャンでは、今ある項目（(親, 名前) を表記まで同じに引く）は
+        ''' 書き換え、ない項目は足し、どちらも「見た」印を付ける。
+        ''' 大文字小文字だけが違う項目は、今回の列挙にその表記がなく、まだ見ていなければ、大文字小文字だけを変えたとみなして名前を書き換える
+        ''' （消して足し直さない。フォルダの配下を保つ）。そうでなければ別の項目（大文字小文字を区別するフォルダ）として足す。
+        ''' フォルダとファイルが入れ替わった項目は、消して足し直す。足せない項目（名前・パスが長すぎるなど）は記録して飛ばす。
+        ''' </summary>
+        Private Sub ApplyBatch(index As NameIndex, state As ScanState, session As RescanSession, rootPath As String, parentPath As String, batch As List(Of PendingEntry),
+                               folderNames As HashSet(Of String), rootId As UShort)
+            If BeforeApply IsNot Nothing Then BeforeApply.Invoke(parentPath)
             Dim parent As Integer = FindUnderRoot(index, rootPath, parentPath)
             If parent < 0 Then
                 ' 親を足せなかった（パスが長すぎるなど。そのときに記録してある）
@@ -206,12 +277,57 @@ Namespace Index
             End If
             For Each entry As PendingEntry In batch
                 Try
-                    index.Add(parent, entry.Name, entry.Flags, rootId, entry.Size, entry.LastWriteTime)
-                    state.Added += 1
+                    If session Is Nothing Then
+                        index.Add(parent, entry.Name, entry.Flags, rootId, entry.Size, entry.LastWriteTime)
+                        state.Added += 1
+                        Continue For
+                    End If
+                    Dim existing As Integer = index.FindExact(parent, entry.Name)
+                    If existing < 0 Then
+                        Dim similar As Integer = index.Find(parent, entry.Name)
+                        If similar >= 0 AndAlso Not session.IsSeen(similar) AndAlso Not folderNames.Contains(index.GetName(similar)) Then
+                            If index.ChangeCase(similar, entry.Name) Then
+                                existing = similar
+                            Else
+                                session.Removed += index.Delete(similar)
+                            End If
+                        End If
+                    End If
+                    If existing >= 0 AndAlso (index.GetFlags(existing) And EntryFlags.Directory) <> (entry.Flags And EntryFlags.Directory) Then
+                        session.Removed += index.Delete(existing)
+                        existing = -1
+                    End If
+                    If existing >= 0 Then
+                        If index.Update(existing, entry.Flags, entry.Size, entry.LastWriteTime) Then session.Updated += 1
+                        session.MarkSeen(existing)
+                    Else
+                        session.MarkSeen(index.Add(parent, entry.Name, entry.Flags, rootId, entry.Size, entry.LastWriteTime))
+                        state.Added += 1
+                    End If
                 Catch ex As ArgumentException
                     _log.Write(LogLevel.Warning, "索引に入れられない項目を飛ばした: " & Combine(parentPath, entry.Name), ex)
                 End Try
             Next
+        End Sub
+
+        ''' <summary>
+        ''' 再スキャンの最後に、このルートの項目のうち今回見なかったものを、まとめて削除済みにする（列挙できなかったフォルダの配下は残す）。
+        ''' 途中のまとまりが失敗していたら消さない（見た印が欠けているかもしれないため）。親は子より前なので、前から 1 回なめれば、残す範囲が決まる。
+        ''' </summary>
+        Private Shared Sub Sweep(index As NameIndex, state As ScanState, session As RescanSession, rootId As UShort)
+            If state.Failure IsNot Nothing Then Return
+            Dim count As Integer = index.Count
+            Dim keepTree As New BitArray(count)
+            Dim doomed As New List(Of Integer)()
+            For i As Integer = 0 To count - 1
+                If index.GetRootId(i) <> rootId OrElse index.IsDeleted(i) Then Continue For
+                Dim parent As Integer = index.GetParent(i)
+                Dim underKept As Boolean = parent >= 0 AndAlso keepTree(parent)
+                If underKept OrElse session.IsKeptUnder(i) Then keepTree(i) = True
+                If underKept OrElse session.IsSeen(i) Then Continue For
+                doomed.Add(i)
+            Next
+            If doomed.Count > 0 Then session.Removed += index.Delete(doomed)
         End Sub
 
         ''' <summary>このルートのエントリから、path（rootPath の下。Combine で作ったもの）を名前で 1 つずつたどる。なければ -1。</summary>
@@ -269,6 +385,68 @@ Namespace Index
             ''' <summary>最初の失敗だけを残す。</summary>
             Public Sub RecordFailure(ex As Exception)
                 Interlocked.CompareExchange(_failure, ex, Nothing)
+            End Sub
+
+        End Class
+
+        ''' <summary>
+        ''' 再スキャン 1 回の「見た」印と「配下を残す」印（項目の番号ごとに 1 ビット）。書き込みのスレッドだけが触る
+        ''' （まとまりと、詰め直しの知らせ。どちらも書き込みのロックの中）。
+        ''' </summary>
+        Private NotInheritable Class RescanSession
+
+            Private _seen As New BitArray(0)
+            Private _keepUnder As New BitArray(0)
+
+            ''' <summary>書き換えた数・削除済みにした数（書き込みのスレッドだけが増やす）。</summary>
+            Public Updated As Integer
+            Public Removed As Integer
+
+            ''' <summary>再スキャンを始める（ルートのエントリは見たことにする）。</summary>
+            Public Sub Begin(index As NameIndex, root As Integer)
+                _seen = New BitArray(index.Count)
+                _keepUnder = New BitArray(index.Count)
+                If root >= 0 Then MarkSeen(root)
+            End Sub
+
+            Public Sub MarkSeen(entry As Integer)
+                SetBit(_seen, entry)
+            End Sub
+
+            ''' <summary>列挙できなかったフォルダの配下を残す（フォルダが見つからなければ何もしない）。</summary>
+            Public Sub KeepUnder(folder As Integer)
+                If folder >= 0 Then SetBit(_keepUnder, folder)
+            End Sub
+
+            Public Function IsSeen(entry As Integer) As Boolean
+                Return entry < _seen.Length AndAlso _seen(entry)
+            End Function
+
+            Public Function IsKeptUnder(entry As Integer) As Boolean
+                Return entry < _keepUnder.Length AndAlso _keepUnder(entry)
+            End Function
+
+            ''' <summary>詰め直しの番号の対応に合わせて、印を付け直す。</summary>
+            Public Sub Remap(map As Integer())
+                _seen = RemapBits(_seen, map)
+                _keepUnder = RemapBits(_keepUnder, map)
+            End Sub
+
+            Private Shared Function RemapBits(bits As BitArray, map As Integer()) As BitArray
+                Dim size As Integer = 0
+                For Each target As Integer In map
+                    If target >= size Then size = target + 1
+                Next
+                Dim result As New BitArray(size)
+                For j As Integer = 0 To Math.Min(bits.Length, map.Length) - 1
+                    If bits(j) AndAlso map(j) >= 0 Then result(map(j)) = True
+                Next
+                Return result
+            End Function
+
+            Private Shared Sub SetBit(bits As BitArray, entry As Integer)
+                If entry >= bits.Length Then bits.Length = Math.Max(entry + 1, bits.Length * 2)
+                bits(entry) = True
             End Sub
 
         End Class

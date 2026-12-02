@@ -36,6 +36,26 @@ Public NotInheritable Class FakeDirectoryEnumerator
         Return Me
     End Function
 
+    ''' <summary>項目を消す（フォルダなら配下も）。名前は大文字小文字を区別しない。</summary>
+    Public Function Remove(path As String) As FakeDirectoryEnumerator
+        Dim parent As String = IO.Path.GetDirectoryName(path)
+        Dim name As String = IO.Path.GetFileName(path)
+        _folders(parent).RemoveAll(Function(entry) String.Equals(entry.Name, name, StringComparison.OrdinalIgnoreCase))
+        For Each key As String In _folders.Keys.Where(Function(folder) String.Equals(folder, path, StringComparison.OrdinalIgnoreCase) OrElse folder.StartsWith(path & "\", StringComparison.OrdinalIgnoreCase)).ToList()
+            _folders.Remove(key)
+        Next
+        Return Me
+    End Function
+
+    ''' <summary>ファイルを置き換える（なければ足す）。サイズ・属性・更新日時を変えたことにする。</summary>
+    Public Function SetFile(path As String, size As Long, Optional attributes As FileAttributes = FileAttributes.Archive, Optional lastWriteTimeUtc As DateTime? = Nothing) As FakeDirectoryEnumerator
+        Dim parent As String = IO.Path.GetDirectoryName(path)
+        If _folders.ContainsKey(parent) Then Remove(path)
+        AddFolder(parent)
+        _folders(parent).Add(New FileEntry(IO.Path.GetFileName(path), attributes, size, If(lastWriteTimeUtc, New DateTime(2026, 12, 3, 0, 0, 0, DateTimeKind.Utc))))
+        Return Me
+    End Function
+
     ''' <summary>path を列挙すると、afterCount 件を返した後に failure を投げる（0 なら最初に投げる）。</summary>
     Public Function FailAt(path As String, afterCount As Integer, failure As Exception) As FakeDirectoryEnumerator
         _failures(path) = Tuple.Create(afterCount, failure)
