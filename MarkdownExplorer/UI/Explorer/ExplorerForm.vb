@@ -90,7 +90,63 @@ Public Class ExplorerForm
         ApplyDpiLayout()
         UpdateNavigationButtons()
         InitializeSidebar()
+        StartIndexStatus()
         NavigateTo(If(InitialFolder, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)))
+    End Sub
+
+    ''' <summary>ステータスバーの索引の状態の更新を、まとめて待っているなら 1。</summary>
+    Private _indexStatusPending As Integer
+
+    ''' <summary>ステータスバーに索引の状態（件数・監視・未接続・スキャンの進捗）を出し始める（02 §2.6、03 §1 の (6)、M1-61）。</summary>
+    Private Sub StartIndexStatus()
+        Dim service As IndexService = AppServices.Index
+        If service Is Nothing Then Return
+        AddHandler service.StatusChanged, AddressOf IndexService_StatusChanged
+        RequestIndexStatus(service)
+    End Sub
+
+    ''' <summary>索引の状態が変わったかもしれない（いろいろなスレッドから、続けて届く）。</summary>
+    Private Sub IndexService_StatusChanged(sender As Object, e As EventArgs)
+        RequestIndexStatus(DirectCast(sender, IndexService))
+    End Sub
+
+    ''' <summary>
+    ''' 少し待って（続けて届く知らせを 1 回にまとめる）、UI スレッドの外で状態を取り、UI スレッドで表示する（件数は索引のロックの中で取るので、
+    ''' UI スレッドでは取らない）。
+    ''' </summary>
+    Private Sub RequestIndexStatus(service As IndexService)
+        If Interlocked.Exchange(_indexStatusPending, 1) <> 0 Then Return
+        Task.Run(
+            Async Function()
+                Await Task.Delay(IndexStatusInterval)
+                Interlocked.Exchange(_indexStatusPending, 0)
+                Dim status As IndexStatus
+                Try
+                    status = service.GetStatus()
+                Catch ex As ObjectDisposedException
+                    ' 終了中
+                    Return
+                Catch ex As Exception
+                    ' 想定外（表示が古いままになるだけなので、記録して続ける）
+                    AppServices.Log.Write(LogLevel.Error, "索引の状態を取れなかった", ex)
+                    Return
+                End Try
+                Try
+                    If IsHandleCreated AndAlso Not IsDisposed Then BeginInvoke(New Action(Sub() ShowIndexStatus(status)))
+                Catch ex As Exception When TypeOf ex Is ObjectDisposedException OrElse TypeOf ex Is InvalidOperationException
+                    ' ウィンドウを閉じた
+                End Try
+            End Function)
+    End Sub
+
+    ''' <summary>索引の状態の表示を更新する間隔（スキャンの進捗が続けて届いても、これより多くは描き直さない）。</summary>
+    Private Shared ReadOnly IndexStatusInterval As TimeSpan = TimeSpan.FromMilliseconds(250)
+
+    Private Sub ShowIndexStatus(status As IndexStatus)
+        If IsDisposed Then Return
+        IndexStatusLabel.Text = status.IndexText
+        WatchStatusLabel.Text = status.WatchText
+        ScanStatusLabel.Text = status.ScanText
     End Sub
 
     ''' <summary>
@@ -1300,6 +1356,8 @@ Public Class ExplorerForm
     End Sub
 
     Private Sub ExplorerForm_FormClosed(sender As Object, e As FormClosedEventArgs) Handles MyBase.FormClosed
+        Dim service As IndexService = AppServices.Index
+        If service IsNot Nothing Then RemoveHandler service.StatusChanged, AddressOf IndexService_StatusChanged
         SaveWindowState()
         If _loadCancellation IsNot Nothing Then _loadCancellation.Cancel()
         WatchRefreshTimer.Stop()

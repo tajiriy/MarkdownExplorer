@@ -445,6 +445,38 @@ Public Class IndexServiceTests
         End Using
     End Sub
 
+    ''' <summary>
+    ''' ステータスバー向けの状態（M1-61）: 件数・監視しているルート・未接続のルート・走っているスキャンの進捗・最後に終わったスキャン。変わったら知らせる。
+    ''' </summary>
+    <TestMethod>
+    Public Sub ReportsStatus()
+        Using fixture As New Fixture()
+            fixture.Tree.FailEntry("\\nas\share", New IOException("切断"))
+            Dim changes As Integer = 0
+            Dim scanning As IndexStatus = Nothing
+            Dim service As IndexService = fixture.StartOnly()
+            AddHandler service.StatusChanged,
+                Sub(sender, e)
+                    Interlocked.Increment(changes)
+                    Dim status As IndexStatus = service.GetStatus()
+                    If status.Scans.Count > 0 Then Volatile.Write(scanning, status)
+                End Sub
+            fixture.CountEnumerations("C:\data\docs", delay:=300)
+            Assert.IsTrue(service.WaitForIdle(TimeSpan.FromSeconds(20)))
+            Dim final As IndexStatus = service.GetStatus()
+            Assert.IsTrue(final.Loaded)
+            Assert.AreEqual(4, final.EntryCount, "C:\data・a.md・docs・b.md（ルートも数える）。共有は未接続なので入っていない")
+            Assert.AreEqual(2, final.RootCount)
+            Assert.AreEqual(1, final.WatchingCount)
+            Assert.AreEqual(1, final.UnavailableCount)
+            Assert.AreEqual(0, final.Scans.Count)
+            Assert.AreEqual("C:\data スキャン完了", final.ScanText)
+            Assert.IsTrue(Volatile.Read(changes) > 0)
+            Assert.IsNotNull(Volatile.Read(scanning), "スキャンの最中の状態も知らせる")
+            Assert.AreEqual("C:\data", scanning.Scans.Single().Job.RootFolder)
+        End Using
+    End Sub
+
     ''' <summary>スナップショットを読めなかった（使用中など）ときは、空の索引で始め、同じファイルを上書きしない（M1-41）。</summary>
     <TestMethod>
     Public Sub KeepsUnreadableSnapshot()

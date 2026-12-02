@@ -155,6 +155,51 @@ Namespace Index
         ''' <summary>スキャンの進捗（スキャンのスレッドから起こす。<see cref="ScanCoordinator.Progress"/>）。</summary>
         Public Event Progress As EventHandler(Of ScanProgressEventArgs)
 
+        ''' <summary>
+        ''' 状態（<see cref="GetStatus"/>）が変わったかもしれない（読み込み・接続状態・スキャンの進捗・索引の変更。M1-61）。いろいろなスレッドから、
+        ''' 続けて起こす（受け取る側は間引き、<see cref="GetStatus"/> も UI スレッドの外で呼ぶ）。
+        ''' </summary>
+        Public Event StatusChanged As EventHandler
+
+        ' 走っているスキャンの最新の進捗（ルートのパス → 進捗）と、最後に終わったスキャン
+        Private ReadOnly _progress As New Dictionary(Of String, ScanProgressEventArgs)(StringComparer.OrdinalIgnoreCase)
+        Private ReadOnly _progressOrder As New List(Of String)()
+        Private _lastScan As ScanProgressEventArgs
+
+        ''' <summary>
+        ''' 今の状態の写し（ステータスバー。M1-61）。件数は索引の読み取りのロックの中で取るので、UI スレッドからは呼ばない（書き込みが長く続くと待つ）。
+        ''' </summary>
+        Public Function GetStatus() As IndexStatus
+            Dim store As IndexStore = Me.Store
+            Dim monitor As RootConnectionMonitor = Connections
+            Dim count As Integer = 0
+            If store IsNot Nothing Then count = store.Read(Function(index) index.Count - index.DeletedCount)
+            Dim roots As List(Of IndexRoot)
+            Dim scans As List(Of ScanProgressEventArgs)
+            Dim last As ScanProgressEventArgs
+            SyncLock _gate
+                roots = _roots.ToList()
+                scans = _progressOrder.Select(Function(key) _progress(key)).ToList()
+                last = _lastScan
+            End SyncLock
+            Dim watchers As RootWatchers = _watchers
+            Dim watching As Integer = If(watchers Is Nothing, 0, roots.Where(Function(root) watchers.IsWatching(root)).Count())
+            Dim unavailable As Integer = If(monitor Is Nothing, 0, monitor.UnavailableRoots().Count)
+            Return New IndexStatus(store IsNot Nothing, count, roots.Count, watching, unavailable, scans, last)
+        End Function
+
+        Private Sub RaiseStatusChanged()
+            Dim handlers As EventHandler = StatusChangedEvent
+            If handlers Is Nothing Then Return
+            For Each handler As EventHandler In handlers.GetInvocationList()
+                Try
+                    handler(Me, EventArgs.Empty)
+                Catch ex As Exception
+                    _log.Write(LogLevel.Error, "索引の状態の知らせを受けた側が失敗した", ex)
+                End Try
+            Next
+        End Sub
+
         ''' <summary>索引（スナップショットを読み込むまでは Nothing）。</summary>
         Public ReadOnly Property Store As IndexStore
             Get
@@ -265,6 +310,7 @@ Namespace Index
             If loaded.Status = SnapshotLoadStatus.Loaded Then Interlocked.Exchange(_savedVersion, store.Version)
             Volatile.Write(_store, store)
             RaiseLoaded()
+            RaiseStatusChanged()
 
             ' 2. ルートの設定を比べ、外したルートの項目を消す
             Dim allRoots As List(Of IndexRoot) = settings.Indexing.Roots.Where(Function(root) root IsNot Nothing).ToList()
@@ -308,8 +354,11 @@ Namespace Index
             _applier = New ChangeApplier(store, _options.EntryReader, _log)
             _batcher = New ChangeBatcher(_queue, layout, rules, AddressOf IndexedFolder, AddressOf HandleChanges, _options.ChangeInterval, _log)
             _watchers = New RootWatchers(_options.WatcherFactory, _queue, _batcher, _checker, _log)
-            Volatile.Write(_monitor, New RootConnectionMonitor(_checker, _watchers, _scheduler, AddressOf OnReconnected, _options.ReconnectInterval, _log))
+            Dim monitor As New RootConnectionMonitor(_checker, _watchers, _scheduler, AddressOf OnReconnected, _options.ReconnectInterval, _log)
+            AddHandler monitor.StateChanged, Sub(sender, e) RaiseStatusChanged()
+            Volatile.Write(_monitor, monitor)
             CheckConnections(states.Select(Function(state) state.Root).ToList(), token)
+            RaiseStatusChanged()
 
             ' 4. 設定が変わった・新しい・期限が来たルートをスキャンする（つながっているものだけ）。期限の確認・接続の確認のスレッドを始める前に、
             '    列に入れた印を付ける（起動時のスキャンの最中に、同じルートを重ねて予約しないように）
@@ -401,6 +450,7 @@ Namespace Index
         Private Sub HandleChanges(batch As IReadOnlyList(Of PendingChange))
             Dim token As CancellationToken = _cancel.Token
             Dim result As ChangeApplyResult = _applier.Apply(batch, token)
+            If result.Added + result.Updated + result.Removed + result.Moved > 0 Then RaiseStatusChanged()
             For Each folder As FolderToScan In result.NewFolders
                 Dim target As FolderToScan = folder
                 Enqueue(New WorkItem(Sub() ScanFolder(target)))
@@ -511,7 +561,23 @@ Namespace Index
         End Sub
 
         Private Sub OnProgress(sender As Object, e As ScanProgressEventArgs)
-            RaiseEvent Progress(Me, e)
+            Dim key As String = e.Job.RootFolder
+            SyncLock _gate
+                If e.IsCompleted Then
+                    _progress.Remove(key)
+                    _progressOrder.Remove(key)
+                    _lastScan = e
+                Else
+                    If Not _progress.ContainsKey(key) Then _progressOrder.Add(key)
+                    _progress(key) = e
+                End If
+            End SyncLock
+            Try
+                RaiseEvent Progress(Me, e)
+            Catch ex As Exception
+                _log.Write(LogLevel.Error, "スキャンの進捗の知らせを受けた側が失敗した", ex)
+            End Try
+            RaiseStatusChanged()
         End Sub
 
         Private Sub HandleScanResult(outcome As ScanJobResult)
@@ -623,6 +689,7 @@ Namespace Index
                     End Sub, _cancel.Token).GetAwaiter().GetResult()
                 If removed = 0 Then Return MissingItemOutcome.NotIndexed
                 _log.Write(LogLevel.Info, String.Format(Globalization.CultureInfo.InvariantCulture, "開けなかった項目が見つからないので、索引から消した: {0}（{1} 件）", normalized, removed))
+                RaiseStatusChanged()
                 Return MissingItemOutcome.Removed
             Catch ex As OperationCanceledException
                 Return MissingItemOutcome.NotMissing
@@ -750,6 +817,7 @@ Namespace Index
             If pass.Added + pass.Updated + pass.Removed > 0 Then
                 _log.Write(LogLevel.Info, String.Format(Globalization.CultureInfo.InvariantCulture, "表示したフォルダを索引に反映した: {0}（追加 {1}・更新 {2}・削除 {3}）",
                                                         folder, pass.Added, pass.Updated, pass.Removed))
+                RaiseStatusChanged()
             End If
         End Sub
 
