@@ -29,6 +29,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\MarkdownExplorer.Core\MarkdownExplorer.Core.vbproj" />
+    <!-- 本体の Platform（Windows 連携）を一時フォルダで確かめるため（InternalsVisibleTo） -->
+    <ProjectReference Include="..\MarkdownExplorer\MarkdownExplorer.vbproj" />
   </ItemGroup>
 
 </Project>

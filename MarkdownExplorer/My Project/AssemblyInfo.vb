@@ -17,6 +17,9 @@ Imports System.Runtime.InteropServices
 
 <Assembly: ComVisible(False)>
 
+' Windows 連携の実装（Platform）を、一時フォルダで単体テストするため
+<Assembly: System.Runtime.CompilerServices.InternalsVisibleTo("MarkdownExplorer.Tests")>
+
 'このプロジェクトが COM に公開される場合、次の GUID が typelib の ID になります
 <Assembly: Guid("400f3aeb-1b91-4bd1-abc5-b5b0be984241")>
 
