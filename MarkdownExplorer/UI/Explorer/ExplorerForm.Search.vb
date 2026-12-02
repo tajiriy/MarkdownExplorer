@@ -176,6 +176,43 @@ Partial Public Class ExplorerForm
         MarkdownModeButton.Checked = mode = SearchMode.Markdown
     End Sub
 
+    ''' <summary>
+    ''' 検索の範囲（全体／このフォルダ以下。02 §3.3、M1-88）を切り替えた。検索結果を出していれば、待たずに検索し直す（候補表示は範囲によらない）。
+    ''' 範囲はウィンドウごとに持ち、ウィンドウを開いたときは「全体」から始める。
+    ''' </summary>
+    Private Sub ScopeComboBox_SelectedIndexChanged(sender As Object, e As EventArgs) Handles ScopeComboBox.SelectedIndexChanged
+        ' 条件を変えたら、Enter で待っていた項目は開かない
+        _openWhenReady = False
+        If Not IsShowingResults OrElse _showingCandidates OrElse String.IsNullOrWhiteSpace(SearchBox.Text) Then Return
+        SearchDelayTimer.Stop()
+        If NativeMethods.IsComposing(SearchBox.Handle) Then
+            SearchDelayTimer.Start()
+            Return
+        End If
+        RunSearch()
+    End Sub
+
+    ''' <summary>
+    ''' 範囲が「このフォルダ以下」なら、表示中のフォルダ（検索結果を出す前に表示していたフォルダ）。「全体」なら Nothing。
+    ''' 表示中のフォルダが空なのは、ウィンドウを開いて最初のフォルダを読み終えるまでの間だけ（親のない表示〔PC など〕は持たない）。その間は全体を探す。
+    ''' </summary>
+    Private Function SearchScopePath() As String
+        If ScopeComboBox.SelectedIndex <> 1 OrElse String.IsNullOrEmpty(CurrentFolder) Then Return Nothing
+        Return CurrentFolder
+    End Function
+
+    ''' <summary>範囲の索引の状況を、結果の上に出す知らせにする（対象なら Nothing。02 §3.3、07 §1 #77）。</summary>
+    Private Shared Function ScopeNotice(coverage As ScopeCoverage) As String
+        Select Case coverage
+            Case ScopeCoverage.NotIndexed
+                Return "このフォルダは索引の対象外です。範囲を「全体」にすると、索引の中を探せます。"
+            Case ScopeCoverage.Partial
+                Return "このフォルダは一部だけが索引の対象です（中にあるルートの中だけを探しました）。"
+            Case Else
+                Return Nothing
+        End Select
+    End Function
+
     ''' <summary>入力が変わった。入力が止まってから（約 30 ms。02 §3.1）検索する。</summary>
     Private Sub SearchBox_TextChanged(sender As Object, e As EventArgs) Handles SearchBox.TextChanged
         If _suppressSearch Then Return
@@ -243,7 +280,8 @@ Partial Public Class ExplorerForm
         ' Markdown の拡張子は、検索の途中で設定が変わっても影響しないよう写して渡す
         Dim options As New SearchOptions With {.Mode = _searchMode, .MarkdownExtensions = AppServices.Settings.General.MarkdownExtensions.ToArray(),
                                                .QuickAccess = Volatile.Read(_quickAccessSnapshot),
-                                               .SortColumn = _resultSortColumn, .SortDescending = _resultSortDescending}
+                                               .SortColumn = _resultSortColumn, .SortDescending = _resultSortDescending,
+                                               .ScopePath = SearchScopePath()}
         ' 次の検索のために、写しを新しくしておく（変わっていなければ、作り直さずに今の写しが返る）
         RefreshQuickAccessSnapshot()
         Dim watch As Stopwatch = Stopwatch.StartNew()
@@ -253,7 +291,9 @@ Partial Public Class ExplorerForm
             ' 始めるところも Try の中に置く（Async Sub の例外は、受け取り手がなくアプリを落とすため）。表示用の行は、検索と同じ読み取りのロックの中で作る
             started = runner.Start(query, options,
                                    Function(index As NameIndex, result As NameSearchResult)
-                                       Return New SearchPresentation(SearchResultRows.Create(index, result, query, options.QuickAccess), result.TotalCount)
+                                       ' 範囲の索引の状況も、同じ読み取りのロックの中で求める（対象外・一部だけが対象を、結果の上に出す。02 §3.3）
+                                       Dim coverage As ScopeCoverage = If(options.ScopePath Is Nothing, ScopeCoverage.Indexed, service.GetScopeCoverage(index, options.ScopePath))
+                                       Return New SearchPresentation(SearchResultRows.Create(index, result, query, options.QuickAccess), result.TotalCount, coverage)
                                    End Function)
             Dim presentation As SearchPresentation = Await started
             If IsDisposed OrElse Not runner.IsCurrent(started) Then Return
@@ -295,18 +335,28 @@ Partial Public Class ExplorerForm
         _shownQuery = query
         _shownWithoutQuickAccess = withoutQuickAccess
         If _showingSearchMessage Then ShowSearchMessage("")
+        Dim rows As List(Of SearchResultRow) = presentation.Rows
+        Dim itemCount As Integer = rows.Count
+        Dim notice As String = ScopeNotice(presentation.Coverage)
+        If notice IsNot Nothing Then
+            ' 範囲が索引の対象外・一部だけが対象なら、結果の上に知らせの行を出す（「該当なし」と区別できるように。02 §3.3）
+            rows = New List(Of SearchResultRow)(rows.Count + 1) From {SearchResultRow.Header(notice)}
+            rows.AddRange(presentation.Rows)
+        End If
         ItemList.BeginUpdate()
         Try
             ' 行の数を 0 にしてから行を替える（前の行の数のまま新しい行を引かれて、範囲の外を読まないように）
             ItemList.SelectedIndices.Clear()
             ItemList.VirtualListSize = 0
-            _resultRows = presentation.Rows
+            _resultRows = rows
             ItemList.VirtualListSize = _resultRows.Count
-            If _resultRows.Count > 0 Then
-                ItemList.SelectedIndices.Add(0)
-                ItemList.Items(0).Focused = True
-                ItemList.EnsureVisible(0)
+            ' 先頭の項目を選ぶ（知らせの行は飛ばす）
+            Dim first As Integer = _resultRows.FindIndex(Function(row) row.Kind = SearchRowKind.Item)
+            If first >= 0 Then
+                ItemList.SelectedIndices.Add(first)
+                ItemList.Items(first).Focused = True
             End If
+            If _resultRows.Count > 0 Then ItemList.EnsureVisible(0)
         Finally
             ItemList.EndUpdate()
         End Try
@@ -314,7 +364,7 @@ Partial Public Class ExplorerForm
         ItemList.Invalidate()
         ItemList.Update()
         ItemCountLabel.Text = String.Format(Globalization.CultureInfo.CurrentCulture, "{0:N0} / {1:N0} 件（{2:N0} ms）{3}",
-                                            _resultRows.Count, presentation.TotalCount, watch.Elapsed.TotalMilliseconds, ResultSortText())
+                                            itemCount, presentation.TotalCount, watch.Elapsed.TotalMilliseconds, ResultSortText())
         ScheduleSelectionUpdate()
         If withoutQuickAccess AndAlso Volatile.Read(_quickAccessSnapshot) IsNot Nothing Then
             ' 利用実績・ピンの写しが用意できる前に始めた検索だった。写しを使って検索し直す（並びのグループ 1 と別名。起動直後に別名で打って
@@ -795,10 +845,20 @@ Partial Public Class ExplorerForm
         Using brush As New SolidBrush(ItemList.BackColor)
             e.Graphics.FillRectangle(brush, e.Bounds)
         End Using
-        If e.ColumnIndex <> 0 Then Return
-        Dim area As New Rectangle(e.Bounds.X + LogicalToDeviceUnits(4), e.Bounds.Y, Math.Max(0, e.Bounds.Width - LogicalToDeviceUnits(4)), e.Bounds.Height)
-        TextRenderer.DrawText(e.Graphics, row.Name, BoldListFont(), area, SystemColors.GrayText,
-                              TextFormatFlags.NoPadding Or TextFormatFlags.SingleLine Or TextFormatFlags.VerticalCenter Or TextFormatFlags.NoPrefix Or TextFormatFlags.EndEllipsis)
+        ' 文字は列の境に関わらず行の幅いっぱいに描く（範囲の知らせなどの長い文も読めるように。M1-88）。列ごとに呼ばれるので、どの順で描かれても
+        ' 重ならないよう、行全体に置いた文字のうち、その列の範囲だけを描く
+        Dim rowBounds As Rectangle = e.Item.Bounds
+        Dim left As Integer = rowBounds.X + LogicalToDeviceUnits(4)
+        Dim area As New Rectangle(left, e.Bounds.Y, Math.Max(0, rowBounds.Right - left), e.Bounds.Height)
+        Dim state As Drawing2D.GraphicsState = e.Graphics.Save()
+        Try
+            e.Graphics.SetClip(e.Bounds)
+            TextRenderer.DrawText(e.Graphics, row.Name, BoldListFont(), area, SystemColors.GrayText,
+                                  TextFormatFlags.NoPadding Or TextFormatFlags.SingleLine Or TextFormatFlags.VerticalCenter Or TextFormatFlags.NoPrefix Or
+                                  TextFormatFlags.EndEllipsis Or TextFormatFlags.PreserveGraphicsClipping)
+        Finally
+            e.Graphics.Restore(state)
+        End Try
     End Sub
 
     ''' <summary>
@@ -1029,9 +1089,10 @@ Partial Public Class ExplorerForm
     ''' <summary>検索の結果のうち、表示に使うもの（索引の読み取りのロックの中で作る。項目の番号はロックの外へ持ち越さない）。</summary>
     Private NotInheritable Class SearchPresentation
 
-        Public Sub New(rows As List(Of SearchResultRow), totalCount As Integer)
+        Public Sub New(rows As List(Of SearchResultRow), totalCount As Integer, coverage As ScopeCoverage)
             Me.Rows = rows
             Me.TotalCount = totalCount
+            Me.Coverage = coverage
         End Sub
 
         ''' <summary>表示する行（並べた順。表示の上限まで）。</summary>
@@ -1039,6 +1100,9 @@ Partial Public Class ExplorerForm
 
         ''' <summary>一致した項目の総数。</summary>
         Public ReadOnly Property TotalCount As Integer
+
+        ''' <summary>範囲（「このフォルダ以下」）の索引の状況（範囲が「全体」なら Indexed。M1-88）。</summary>
+        Public ReadOnly Property Coverage As ScopeCoverage
 
     End Class
 

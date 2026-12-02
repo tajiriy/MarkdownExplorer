@@ -362,6 +362,30 @@ Public Class IndexServiceTests
         End Using
     End Sub
 
+    ''' <summary>
+    ''' 検索の範囲にしたフォルダの状況（02 §3.3、M1-88）: 中身が索引の対象なら Indexed。ルートの外・中身を除外したフォルダ・階層制限の末端・再解析ポイント・
+    ''' 完全除外のフォルダは NotIndexed。中身が対象でなくても、中に別のルートがあれば Partial。判定は閲覧時補正と同じ。
+    ''' </summary>
+    <TestMethod>
+    Public Sub ReportsScopeCoverage()
+        Using fixture As New Fixture()
+            fixture.Settings.Indexing.Rules.Add(New ExclusionRule(ExclusionKind.ExcludeContents, "cache"))
+            fixture.Settings.Indexing.Rules.Add(New ExclusionRule(ExclusionKind.Exclude, "trash"))
+            fixture.Settings.Indexing.Rules.Add(New ExclusionRule(ExclusionKind.DepthLimit, "C:\data\deep", 1))
+            fixture.Tree.AddFile("C:\data\cache\x.md", 1).AddFile("C:\data\trash\y.md", 1).AddFile("C:\data\deep\one\two\z.md", 1).
+                AddFolder("C:\data\link", FileAttributes.ReparsePoint).AddFile("C:\data\link\inside.md", 2)
+            Dim service As IndexService = fixture.Restart()
+            Dim coverage As Func(Of String, ScopeCoverage) = Function(folder) service.Store.Read(Function(index) service.GetScopeCoverage(index, folder))
+            For Each folder As String In {"C:\data", "c:\DATA\docs\", "C:\data\deep", "\\nas\share"}
+                Assert.AreEqual(ScopeCoverage.Indexed, coverage(folder), folder)
+            Next
+            For Each folder As String In {"C:\data\cache", "C:\data\trash", "C:\data\deep\one", "C:\data\link", "D:\elsewhere", "relative"}
+                Assert.AreEqual(ScopeCoverage.NotIndexed, coverage(folder), folder)
+            Next
+            Assert.AreEqual(ScopeCoverage.Partial, coverage("C:\"), "中に C:\data がある")
+        End Using
+    End Sub
+
     ''' <summary>補正が走っている間に同じフォルダを頼まれたら、すぐに戻り、走っている補正が終わった後にもう一度列挙して当てる。</summary>
     <TestMethod>
     Public Sub RepeatsCorrectionRequestedWhileRunning()

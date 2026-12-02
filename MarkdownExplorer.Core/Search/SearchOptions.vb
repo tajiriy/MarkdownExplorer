@@ -42,7 +42,8 @@ Namespace Search
 
         ''' <summary>
         ''' 範囲（「このフォルダ以下」。02 §3.3）。このフォルダの配下（フォルダ自身は含めない）だけを探す。Nothing なら全体（全ルート）。
-        ''' 索引にないフォルダなら、結果は空で <see cref="NameSearchResult.ScopeNotIndexed"/> が True。
+        ''' 索引にないフォルダなら <see cref="NameSearchResult.ScopeNotIndexed"/> が True で、その中にある別のルートの木だけを探す（なければ結果は空。M1-88）。
+        ''' 中身を索引しないフォルダ（中身を除外・階層制限の末端・再解析ポイント）かどうかは、除外ルールが要るので <see cref="Index.IndexService.GetScopeCoverage"/> で求める。
         ''' </summary>
         Public Property ScopePath As String
 
@@ -95,7 +96,8 @@ Namespace Search
         End Property
 
         ''' <summary>
-        ''' 範囲のフォルダが索引にない（ルートの外、除外・階層制限の範囲。02 §3.3）。「該当なし」と区別して表示するため。このとき <see cref="Hits"/> は空。
+        ''' 範囲のフォルダが索引にない（ルートの外、除外・階層制限の範囲。02 §3.3）。このとき <see cref="Hits"/> は、範囲の中にある別のルートの木の項目だけ
+        ''' （なければ空。M1-88）。表示する状況（対象外・一部だけが対象）は <see cref="Index.IndexService.GetScopeCoverage"/> で求める。
         ''' </summary>
         Public ReadOnly Property ScopeNotIndexed As Boolean
 

@@ -896,6 +896,37 @@ Namespace Index
             Next
         End Sub
 
+        ''' <summary>
+        ''' 検索の範囲（「このフォルダ以下」。02 §3.3、M1-88）にしたフォルダ folder の、索引の対象としての状況。索引の読み取りのロックの中で、その index を
+        ''' 渡して呼ぶ（検索の結果を表示用の形にするときに。UI スレッドからは呼ばない）。判定は閲覧時補正と同じ（ルートから判定をつなぎ、途中のフォルダの
+        ''' 属性は索引から引く）。中身が対象なら Indexed、対象でなくても中に別のルートがあれば Partial、どちらでもなければ NotIndexed
+        ''' （ルートの外、除外・階層制限の範囲、中身を除外したフォルダ、再解析ポイント。07 §1 #55 の (7)）。起動の流れでルートを決める前は NotIndexed。
+        ''' </summary>
+        Public Function GetScopeCoverage(index As NameIndex, folder As String) As ScopeCoverage
+            If index Is Nothing Then Throw New ArgumentNullException(NameOf(index))
+            Dim normalized As String = FolderPath.Normalize(folder)
+            If normalized Is Nothing Then Return ScopeCoverage.NotIndexed
+            Dim layout As RootLayout
+            Dim rules As RuleSet
+            SyncLock _gate
+                layout = _layout
+                rules = _rules
+            End SyncLock
+            If layout Is Nothing OrElse rules Is Nothing Then Return ScopeCoverage.NotIndexed
+            Dim owner As IndexRoot = layout.OwnerOf(normalized)
+            If owner IsNot Nothing AndAlso layout.Roots.Contains(owner) AndAlso
+               PolicyOf(index, layout, rules, owner, layout.PathOf(owner), normalized).HasValue Then
+                Return ScopeCoverage.Indexed
+            End If
+            For Each root As IndexRoot In layout.Roots
+                Dim rootFolder As String = layout.PathOf(root)
+                If RootPath.IsSameOrInside(rootFolder, normalized) AndAlso Not String.Equals(rootFolder, normalized, StringComparison.OrdinalIgnoreCase) Then
+                    Return ScopeCoverage.Partial
+                End If
+            Next
+            Return ScopeCoverage.NotIndexed
+        End Function
+
         ''' <summary>フォルダ folder の子の扱い（ルートから判定をつなぐ。途中のフォルダの属性は索引から引く）。索引の外なら Nothing。</summary>
         Private Shared Function PolicyOf(index As NameIndex, layout As RootLayout, rules As RuleSet, root As IndexRoot, rootFolder As String, folder As String) As ChildPolicy?
             Dim policy As ChildPolicy = root.TopPolicy()

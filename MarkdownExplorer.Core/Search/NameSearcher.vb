@@ -1,5 +1,6 @@
 ﻿Imports System.Threading
 Imports System.Threading.Tasks
+Imports MarkdownExplorer.Core.FileSystem
 Imports MarkdownExplorer.Core.Index
 
 Namespace Search
@@ -72,12 +73,18 @@ Namespace Search
             Dim hits As New List(Of SearchHit)()
             If query.IsEmpty Then Return New NameSearchResult(hits, New List(Of SearchHit)(), False)
             Dim matcher As New QueryMatcher(query, index.Normalizer, PinAliases.Resolve(index, options.QuickAccess))
+            ' 範囲のフォルダが索引になくても、その中にある別のルートの木は探す（「一部だけが索引の対象」。07 §1 #77）
             Dim scope As Integer = -1
+            Dim scopePath As String = Nothing
+            Dim scopeNotIndexed As Boolean = False
             If options.ScopePath IsNot Nothing Then
                 scope = index.FindPath(options.ScopePath)
-                If scope < 0 OrElse Not index.IsDirectory(scope) Then Return New NameSearchResult(hits, New List(Of SearchHit)(), True)
+                If scope >= 0 AndAlso Not index.IsDirectory(scope) Then scope = -1
+                scopeNotIndexed = scope < 0
+                scopePath = If(scope >= 0, index.GetFullPath(scope), FolderPath.Normalize(options.ScopePath))
+                If scopePath Is Nothing Then Return New NameSearchResult(hits, New List(Of SearchHit)(), True)
             End If
-            Dim filter As New EntryFilter(options, scope, index.Normalizer)
+            Dim filter As New EntryFilter(options, scope, scopePath, index.Normalizer)
             Dim parallelOptions As New ParallelOptions With {.CancellationToken = cancellationToken, .MaxDegreeOfParallelism = options.MaxDegreeOfParallelism}
             ' 下ごしらえ（範囲と、語ごとのフォルダごとの表）は互いに独立なので、並列に行う（それぞれの中は、親を先に求めるので 1 スレッド。M1-82）
             Dim preparations As List(Of Action) = matcher.GetPreparations(index, cancellationToken)
@@ -95,7 +102,7 @@ Namespace Search
                 Dim first As Integer = filter.FirstEntry
                 Dim firstChunk As Integer = first >> ChunkedArray(Of Integer).ChunkShift
                 Dim chunkCount As Integer = index.EntryChunkCount - firstChunk
-                If chunkCount <= 0 Then Return New NameSearchResult(hits, New List(Of SearchHit)(), False)
+                If chunkCount <= 0 Then Return New NameSearchResult(hits, New List(Of SearchHit)(), scopeNotIndexed)
                 parts = ScanInParallel(index, chunkCount, parallelOptions,
                                        Function(i As Integer, cursor As EntryCursor) ScanChunk(index, firstChunk + i, first, cursor, filter, matcher))
             Else
@@ -109,7 +116,7 @@ Namespace Search
                         previousChunk = chunk
                     End If
                 Next
-                If starts.Count = 0 Then Return New NameSearchResult(hits, New List(Of SearchHit)(), False)
+                If starts.Count = 0 Then Return New NameSearchResult(hits, New List(Of SearchHit)(), scopeNotIndexed)
                 starts.Add(candidates.Count)
                 parts = ScanInParallel(index, starts.Count - 1, parallelOptions,
                                        Function(i As Integer, cursor As EntryCursor) ScanCandidates(index, candidates, starts(i), starts(i + 1), cursor, filter, matcher))
@@ -128,7 +135,7 @@ Namespace Search
                 ' 列の順（M1-85a）。すべての一致から、その列の順で上位を選び直す（02 §3.7）
                 top = TopSelector.SelectTop(hits, options.Limit, New ColumnRanker(index, options.SortColumn, options.SortDescending, cancellationToken), cancellationToken)
             End If
-            Return New NameSearchResult(hits, top, False)
+            Return New NameSearchResult(hits, top, scopeNotIndexed)
         End Function
 
         ''' <summary>
@@ -212,8 +219,11 @@ Namespace Search
         ''' <summary>Markdown の拡張子（モードが Markdown のときだけ）。<c>ext:</c> と同じ当て方（07 §1 #50）。</summary>
         Private ReadOnly _markdown As ExtensionTermMatcher
 
-        ''' <summary>範囲のフォルダの番号（範囲がなければ -1）。</summary>
+        ''' <summary>範囲のフォルダの番号（範囲がない、または範囲のフォルダが索引になければ -1）。</summary>
         Private ReadOnly _scope As Integer
+
+        ''' <summary>範囲のフォルダのパス（範囲がなければ Nothing）。</summary>
+        Private ReadOnly _scopePath As String
 
         ''' <summary>フォルダの項目の番号ごとの、範囲の配下か（<see cref="Prepare"/> で作る。範囲がなければ Nothing）。</summary>
         Private _inside As Boolean()
@@ -227,9 +237,11 @@ Namespace Search
 
         Private _first As Integer
 
-        Public Sub New(options As SearchOptions, scope As Integer, normalizer As TextNormalizer)
+        ''' <summary>scope は範囲のフォルダの番号（索引になければ -1）、scopePath はそのパス（範囲がなければ Nothing）。</summary>
+        Public Sub New(options As SearchOptions, scope As Integer, scopePath As String, normalizer As TextNormalizer)
             _mode = options.Mode
             _scope = scope
+            _scopePath = scopePath
             If _mode = SearchMode.Markdown Then
                 Dim extensions As IEnumerable(Of String) = If(options.MarkdownExtensions, CType(Array.Empty(Of String)(), IReadOnlyList(Of String)))
                 _markdown = New ExtensionTermMatcher(extensions.Where(Function(extension) extension IsNot Nothing).
@@ -242,12 +254,13 @@ Namespace Search
         ''' - 範囲の中にある別のルート（サブルート。外側のルートの走査はそこで止まり、親が -1 の別の木になる）は、パスで範囲の配下と決める。
         ''' - ほかのフォルダは、親が範囲か範囲の配下なら配下。フォルダのパスのキャッシュの順（番号の小さい順で、親が先）に求める。
         ''' 配下は、範囲より後の番号と、範囲の中のサブルート（範囲より前に足したこともある）以降にしかないので、走査はその最小の番号から始められる。
+        ''' 範囲のフォルダが索引にないときは、範囲の中のサブルートの木だけが配下（なければ走査しない）。
         ''' </summary>
         Public Sub Prepare(index As NameIndex, cancellationToken As CancellationToken)
-            If _scope < 0 Then Return
+            If _scopePath Is Nothing Then Return
             Dim inside As Boolean() = New Boolean(index.Count - 1) {}
-            _first = _scope + 1
-            Dim scopePath As String = index.GetFullPath(_scope)
+            _first = If(_scope >= 0, _scope + 1, Integer.MaxValue)
+            Dim scopePath As String = _scopePath
             For Each root As Integer In index.Roots
                 If root = _scope OrElse index.IsDeleted(root) Then Continue For
                 Dim rootName As String = index.GetName(root)
@@ -281,7 +294,7 @@ Namespace Search
                 Case SearchMode.Markdown
                     If isFolder OrElse _markdown.Match(entry) = MatchQuality.None Then Return False
             End Select
-            If _scope >= 0 Then
+            If _scopePath IsNot Nothing Then
                 Dim parent As Integer = entry.Parent
                 If parent < 0 Then
                     ' ルート: 範囲の中のサブルートなら配下

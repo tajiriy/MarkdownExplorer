@@ -504,6 +504,34 @@ Public Class NameSearcherTests
     End Sub
 
     ''' <summary>
+    ''' 範囲のフォルダが索引にない（ルートの外）ときも、その中にある別のルートの木は探す（「一部だけが索引の対象」。M1-88、07 §1 #77）。ScopeNotIndexed は True。
+    ''' 中にルートがなければ空。前回のヒットからは絞り込まない（範囲が索引にない結果は覚えない）。
+    ''' </summary>
+    <TestMethod>
+    Public Sub ScopeOutsideIndexSearchesInnerRoots()
+        Dim index As New NameIndex(New TextNormalizer(True))
+        Dim other As Integer = index.Add(-1, "E:\x", EntryFlags.Directory, 0US, 0, 0)
+        index.Add(other, "e.md", EntryFlags.None, 0US, 0, 0)
+        Dim first As Integer = index.Add(-1, "D:\work\a", EntryFlags.Directory, 1US, 0, 0)
+        index.Add(first, "a.md", EntryFlags.None, 1US, 0, 0)
+        Dim second As Integer = index.Add(-1, "D:\work\b\c", EntryFlags.Directory, 2US, 0, 0)
+        Dim deep As Integer = index.Add(second, "deep", EntryFlags.Directory, 2US, 0, 0)
+        index.Add(deep, "c.md", EntryFlags.None, 2US, 0, 0)
+
+        Dim result As NameSearchResult = NameSearcher.Search(index, SearchQuery.Parse("!zzz"), New SearchOptions With {.ScopePath = "d:\WORK\"})
+        Assert.IsTrue(result.ScopeNotIndexed)
+        CollectionAssert.AreEqual({"D:\work\a", "D:\work\a\a.md", "D:\work\b\c", "D:\work\b\c\deep", "D:\work\b\c\deep\c.md"},
+                                  FoundWith(index, "!zzz", New SearchOptions With {.ScopePath = "d:\WORK\"}), "中のルートは、ルート自身も配下")
+        CollectionAssert.AreEqual({"D:\work\b\c\deep\c.md"}, FoundWith(index, "md", New SearchOptions With {.ScopePath = "D:\work\b"}))
+        For Each outside As String In {"F:\", "D:\work\a\a.md", "D:\elsewhere"}
+            result = NameSearcher.Search(index, SearchQuery.Parse("!zzz"), New SearchOptions With {.ScopePath = outside})
+            Assert.IsTrue(result.ScopeNotIndexed, outside)
+            Assert.AreEqual(0, result.Hits.Count, outside)
+        Next
+        Assert.AreEqual(0, FoundWith(index, "md", New SearchOptions With {.ScopePath = "D:\work\b\c\deep\c.md"}).Length, "ファイルは範囲にならない")
+    End Sub
+
+    ''' <summary>
     ''' 並列の走査（M1-71）の結果は、1 スレッドで走査したときと同じ（番号の小さい順。塊をまたぐ大きな木で、いろいろな語・範囲・モードを組み合わせる）。
     ''' </summary>
     <TestMethod>
