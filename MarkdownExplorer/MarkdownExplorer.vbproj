@@ -89,6 +89,7 @@
     <Compile Include="ApplicationEvents.vb" />
     <Compile Include="My Project\AssemblyInfo.vb" />
     <Compile Include="Platform\FileAttributesReader.vb" />
+    <Compile Include="Platform\FileWatcherFactory.vb" />
     <Compile Include="Platform\ListViewSortArrow.vb" />
     <Compile Include="Platform\NativeMethods.vb" />
     <Compile Include="Platform\ShellIcons.vb" />
