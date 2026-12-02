@@ -64,6 +64,12 @@ Public Class ExplorerForm
     Friend Property InitialFolder As String
 
     ''' <summary>
+    ''' 開いたときに、検索ボックスにフォーカスを置いて候補を出すか（02 §3.1、05 §3 の Q15。M1-87）。表示するフォルダの指定がない起動（引数なし）では True、
+    ''' 指定がある起動・Ctrl+N・中クリックなどでは False（一覧にフォーカスを置く）。表示する前にホストが設定する。
+    ''' </summary>
+    Friend Property FocusSearchOnStart As Boolean
+
+    ''' <summary>
     ''' このウィンドウを開いたウィンドウ（Ctrl+N・中クリック。M1-24）。あれば、その大きさと最大化を引き継いで少しずらして出す（M1-25）。
     ''' なければ、最後に閉じたウィンドウの位置と大きさ（設定）で出す。
     ''' </summary>
@@ -93,6 +99,8 @@ Public Class ExplorerForm
         StartIndexStatus()
         StartSearch()
         NavigateTo(If(InitialFolder, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)))
+        ' 開いたときのフォーカス（02 §3.1）。検索ボックスなら、フォーカスが来たときに候補を出す（SearchBox_Enter）。フォルダは読み込んだ後も、Esc で見られる
+        ActiveControl = If(FocusSearchOnStart, DirectCast(SearchBox, Control), ItemList)
     End Sub
 
     ''' <summary>ステータスバーの索引の状態の更新を、まとめて待っているなら 1。</summary>
@@ -447,6 +455,8 @@ Public Class ExplorerForm
 
     ''' <summary>戻る・進む・上へのキー（03 §5.2）。Backspace は一覧にフォーカスがあるときだけ（検索ボックスなどでは文字を消す）。</summary>
     Protected Overrides Function ProcessCmdKey(ByRef msg As Message, keyData As Keys) As Boolean
+        ' 検索ボックスの ↑／↓・Enter・Tab・Esc と、一覧の Esc（02 §3.1 の表。M1-87）
+        If ProcessSearchKey(keyData) Then Return True
         Select Case keyData
             Case Keys.Alt Or Keys.Left
                 GoBack()

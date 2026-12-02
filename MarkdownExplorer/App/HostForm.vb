@@ -38,8 +38,10 @@ Public Class HostForm
             ' 引数による選び分け（Markdown → ビューワなど）は M2-56
             ' 引数が絶対パスなら、そのフォルダを開く（仮。コマンドラインの解釈は M2-56）。引数がなければ、前回のフォルダを開く（02 §1、M1-25a）
             Dim args As String() = Environment.GetCommandLineArgs()
-            Dim initialFolder As String = If(args.Length >= 2 AndAlso IO.Path.IsPathRooted(args(1)), args(1), AppServices.Settings.Explorer.LastFolder)
-            OpenWindow(New ExplorerForm() With {.InitialFolder = initialFolder})
+            Dim folderGiven As Boolean = args.Length >= 2 AndAlso IO.Path.IsPathRooted(args(1))
+            Dim initialFolder As String = If(folderGiven, args(1), AppServices.Settings.Explorer.LastFolder)
+            ' フォルダの指定がなければ、検索ボックスにフォーカスを置いて候補を出す（指定があれば一覧へ。02 §3.1、M1-87）
+            OpenWindow(New ExplorerForm() With {.InitialFolder = initialFolder, .FocusSearchOnStart = Not folderGiven})
             OfferPinRestore()
         Catch ex As Exception
             ' 最初のウィンドウを開けないと、見えるものが何もないプロセスが残り、単一インスタンスの受け口も塞ぐ。記録して知らせ、アプリを終える

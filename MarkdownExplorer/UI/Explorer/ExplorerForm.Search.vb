@@ -77,6 +77,30 @@ Partial Public Class ExplorerForm
     ''' <summary>候補の場所の有無を確かめるのを待つ上限（ネットワークの場所で長く待たない。超えたら「つながらない」とする）。</summary>
     Private Shared ReadOnly CandidateCheckTimeout As TimeSpan = TimeSpan.FromSeconds(2)
 
+    ''' <summary>一覧に出している検索結果を作った入力（検索ボックスの文字。検索結果を出していなければ Nothing。M1-87）。</summary>
+    Private _shownQuery As String
+
+    ''' <summary>一覧に出している検索結果を、利用実績・ピンの写しなしで作ったか（写しが用意できたら検索し直す。04 §5、M1-87）。</summary>
+    Private _shownWithoutQuickAccess As Boolean
+
+    ''' <summary>検索を始め、まだ結果を受け取っていない（M1-87。検索ボックスの Enter で、今の入力の結果を待つため）。</summary>
+    Private _searchPending As Boolean
+
+    ''' <summary>検索ボックスで Enter を押したが、今の入力の結果がまだない。結果が出たら、選んだ項目（先頭）を開く（M1-87）。</summary>
+    Private _openWhenReady As Boolean
+
+    ''' <summary>利用実績・ピンの写しを初めて作り終えた（作れなかったときも。M1-87）。</summary>
+    Private _quickAccessSettled As Boolean
+
+    ''' <summary>写しを作る最初の試みを終えたら 1（そのとき 1 回だけ UI スレッドへ知らせる）。</summary>
+    Private _quickAccessFirstAttemptDone As Integer
+
+    ''' <summary>結果を待って開く Enter を押した時刻（Stopwatch のタイムスタンプ）。</summary>
+    Private _openRequestedAt As Long
+
+    ''' <summary>Enter の後、利用実績・ピンの写しの用意を待つ上限（超えたら、写しなしの結果で開く）。</summary>
+    Private Shared ReadOnly QuickAccessWaitLimit As TimeSpan = TimeSpan.FromSeconds(2)
+
     ''' <summary>検索結果を出しているか（M1-85。候補表示も含む）。</summary>
     Private ReadOnly Property IsShowingResults As Boolean
         Get
@@ -130,6 +154,8 @@ Partial Public Class ExplorerForm
     ''' 入力があれば待たずに検索し直す。
     ''' </summary>
     Private Sub SetSearchMode(mode As SearchMode)
+        ' 条件を変えたら、Enter で待っていた項目は開かない
+        _openWhenReady = False
         ShowSearchMode(mode)
         AppServices.Settings.Search.LastMode = mode
         SearchDelayTimer.Stop()
@@ -153,6 +179,8 @@ Partial Public Class ExplorerForm
     ''' <summary>入力が変わった。入力が止まってから（約 30 ms。02 §3.1）検索する。</summary>
     Private Sub SearchBox_TextChanged(sender As Object, e As EventArgs) Handles SearchBox.TextChanged
         If _suppressSearch Then Return
+        ' Enter の後に打ち足したら、前の入力の結果は開かない
+        _openWhenReady = False
         SearchDelayTimer.Stop()
         SearchDelayTimer.Start()
     End Sub
@@ -183,6 +211,8 @@ Partial Public Class ExplorerForm
         If String.IsNullOrWhiteSpace(text) Then
             ' クエリを消した。候補表示にする（02 §3.1 の表。検索の知らせも消す）
             If _searchRunner IsNot Nothing Then _searchRunner.Cancel()
+            _searchPending = False
+            _openWhenReady = False
             If _showingSearchMessage Then ShowSearchMessage("")
             ShowCandidates()
             Return
@@ -195,9 +225,12 @@ Partial Public Class ExplorerForm
         Dim service As IndexService = AppServices.Index
         Dim store As IndexStore = If(service Is Nothing, Nothing, service.Store)
         If store Is Nothing Then
+            ' 索引の読み込みを待つ（02 §3.1: 入力は受け付け、一覧に「索引を読み込み中」と出す。読み込みが終わったら同じクエリで検索し、それまでは Enter で何も開かない）
             If _searchRunner IsNot Nothing Then _searchRunner.Cancel()
+            _searchPending = False
+            _openWhenReady = False
             _searchWaitingForIndex = service IsNot Nothing
-            ShowSearchMessage(If(service Is Nothing, "名前索引を使えません（ログを確認してください）", "索引を読み込み中…"))
+            ShowListMessage(If(service Is Nothing, "名前索引を使えません（ログを確認してください）", "索引を読み込み中…（読み込みが終わったら検索します）"))
             Return
         End If
         If store IsNot _searchStore Then
@@ -215,6 +248,7 @@ Partial Public Class ExplorerForm
         RefreshQuickAccessSnapshot()
         Dim watch As Stopwatch = Stopwatch.StartNew()
         Dim started As Task(Of SearchPresentation) = Nothing
+        _searchPending = True
         Try
             ' 始めるところも Try の中に置く（Async Sub の例外は、受け取り手がなくアプリを落とすため）。表示用の行は、検索と同じ読み取りのロックの中で作る
             started = runner.Start(query, options,
@@ -223,28 +257,43 @@ Partial Public Class ExplorerForm
                                    End Function)
             Dim presentation As SearchPresentation = Await started
             If IsDisposed OrElse Not runner.IsCurrent(started) Then Return
-            ShowResults(presentation, watch)
+            _searchPending = False
+            ShowResults(presentation, watch, text, options.QuickAccess Is Nothing)
         Catch ex As OperationCanceledException
-            ' 次の入力で取り消した
+            ' 次の入力で取り消した（次の検索が待ちの印を引き継ぐ）
         Catch ex As ObjectDisposedException When _searchStopped OrElse IsDisposed
             ' ウィンドウを閉じた
         Catch ex As NotSupportedException
             ' まだ扱えない種類の語。今は re: だけ（M3-32 で正規表現を足したら、この知らせは要らなくなる）
-            If Not IsDisposed AndAlso started IsNot Nothing AndAlso runner.IsCurrent(started) Then ShowSearchMessage("正規表現（re:）はまだ使えません")
+            If Not IsDisposed AndAlso started IsNot Nothing AndAlso runner.IsCurrent(started) Then
+                SearchFailed()
+                ShowSearchMessage("正規表現（re:）はまだ使えません")
+            End If
         Catch ex As Exception
             ' 索引が使えなくなった（作り直しを待つ）など。記録して知らせ、入力は続けられるようにする
             AppServices.Log.Write(LogLevel.Error, "名前検索に失敗した: " & text, ex)
-            If Not IsDisposed AndAlso started IsNot Nothing AndAlso runner.IsCurrent(started) Then ShowSearchMessage("検索できません（" & ex.Message & "）")
+            If Not IsDisposed AndAlso (started Is Nothing OrElse runner.IsCurrent(started)) Then
+                SearchFailed()
+                ShowSearchMessage("検索できません（" & ex.Message & "）")
+            End If
         End Try
+    End Sub
+
+    ''' <summary>今の検索が結果を出せなかった。Enter で待っていた項目は開かない（表示は前のまま）。</summary>
+    Private Sub SearchFailed()
+        _searchPending = False
+        _openWhenReady = False
     End Sub
 
     ''' <summary>
     ''' 検索の結果を一覧に出す（02 §3.1・§3.8、03 §1.2、M1-85）。先頭を選び、件数と所要時間（検索を始めてから一覧を描き終えるまで。01 §7.1）を
     ''' ステータスバーに出す。フォーカスは検索ボックスのまま（続けて入力できる）。
     ''' </summary>
-    Private Sub ShowResults(presentation As SearchPresentation, watch As Stopwatch)
+    Private Sub ShowResults(presentation As SearchPresentation, watch As Stopwatch, query As String, withoutQuickAccess As Boolean)
         If Not IsShowingResults Then EnterResults()
         _showingCandidates = False
+        _shownQuery = query
+        _shownWithoutQuickAccess = withoutQuickAccess
         If _showingSearchMessage Then ShowSearchMessage("")
         ItemList.BeginUpdate()
         Try
@@ -266,6 +315,81 @@ Partial Public Class ExplorerForm
         ItemList.Update()
         ItemCountLabel.Text = String.Format(Globalization.CultureInfo.CurrentCulture, "{0:N0} / {1:N0} 件（{2:N0} ms）{3}",
                                             _resultRows.Count, presentation.TotalCount, watch.Elapsed.TotalMilliseconds, ResultSortText())
+        ScheduleSelectionUpdate()
+        If withoutQuickAccess AndAlso Volatile.Read(_quickAccessSnapshot) IsNot Nothing Then
+            ' 利用実績・ピンの写しが用意できる前に始めた検索だった。写しを使って検索し直す（並びのグループ 1 と別名。起動直後に別名で打って
+            ' Enter で開くときに、別の項目を開かないように。04 §5）。Enter で待っている項目は、検索し直した結果で開く
+            RunSearch()
+            Return
+        End If
+        OpenWhenReadyIfFinal()
+    End Sub
+
+    ''' <summary>
+    ''' 一覧に出している検索結果が、今の入力の最終の結果か（M1-87）。入力の待ち・検索の途中・索引の読み込み待ちのときと、利用実績・ピンの写しが
+    ''' 用意できる前に作った結果（用意できたら検索し直す）は、まだ最終ではない。
+    ''' </summary>
+    Private Function ResultsAreFinal() As Boolean
+        If SearchDelayTimer.Enabled OrElse _searchPending OrElse _searchWaitingForIndex Then Return False
+        If _showingCandidates OrElse _shownQuery Is Nothing OrElse Not String.Equals(_shownQuery, SearchBox.Text, StringComparison.Ordinal) Then Return False
+        ' 写しなしで作った結果は、写しを作り終えて、写しがない（データベースを使えない）と分かったときだけ最終。
+        ' 写しを作り終えないまま Enter から上限の時間が過ぎたら、写しを待たずに最終とする
+        Return Not _shownWithoutQuickAccess OrElse (_quickAccessSettled AndAlso Volatile.Read(_quickAccessSnapshot) Is Nothing) OrElse
+               (_openWhenReady AndAlso Not _quickAccessSettled AndAlso
+                Stopwatch.GetTimestamp() - _openRequestedAt >= QuickAccessWaitLimit.TotalSeconds * Stopwatch.Frequency)
+    End Function
+
+    ''' <summary>Enter で待っていた項目を、今の入力の最終の結果が出ていれば開く。</summary>
+    Private Sub OpenWhenReadyIfFinal()
+        If Not _openWhenReady OrElse Not ResultsAreFinal() Then Return
+        _openWhenReady = False
+        OpenSelectedResult()
+    End Sub
+
+    ''' <summary>検索結果・候補で選んでいる項目（フォーカスのある項目。なければ選んだうちの最初）を開く。見出しの行は開かない。</summary>
+    Private Sub OpenSelectedResult()
+        If Not IsShowingResults OrElse ItemList.SelectedIndices.Count = 0 Then Return
+        Dim focusedItem As ListViewItem = ItemList.FocusedItem
+        Dim index As Integer = If(focusedItem IsNot Nothing AndAlso focusedItem.Selected, focusedItem.Index, ItemList.SelectedIndices(0))
+        If index >= 0 AndAlso index < _resultRows.Count Then OpenResult(_resultRows(index))
+    End Sub
+
+    ''' <summary>
+    ''' 利用実績・ピンの写しを初めて作り終えた（作れなかったときも。UI スレッド）。写しなしで出した検索結果があれば、写しを使って検索し直す
+    ''' （04 §5、M1-87）。そうでなければ、Enter で待っていた項目を開く。
+    ''' </summary>
+    Private Sub QuickAccessSettled()
+        If IsDisposed OrElse _searchStopped Then Return
+        _quickAccessSettled = True
+        If _shownWithoutQuickAccess AndAlso _shownQuery IsNot Nothing AndAlso Not _showingCandidates AndAlso Volatile.Read(_quickAccessSnapshot) IsNot Nothing AndAlso
+           Not SearchDelayTimer.Enabled AndAlso Not _searchPending AndAlso Not _searchWaitingForIndex Then
+            RunSearch()
+            Return
+        End If
+        OpenWhenReadyIfFinal()
+    End Sub
+
+    ''' <summary>
+    ''' 一覧に知らせを 1 行だけ出す（索引の読み込み中など。M1-87）。検索結果の形のまま、見出しの行として出す（選べず、開けない）。
+    ''' </summary>
+    Private Sub ShowListMessage(message As String)
+        If Not IsShowingResults Then EnterResults()
+        _showingCandidates = False
+        _shownQuery = Nothing
+        _shownWithoutQuickAccess = False
+        If _showingSearchMessage Then ShowSearchMessage("")
+        ItemList.BeginUpdate()
+        Try
+            ItemList.SelectedIndices.Clear()
+            ItemList.VirtualListSize = 0
+            _resultRows = New List(Of SearchResultRow) From {SearchResultRow.Header(message)}
+            ItemList.VirtualListSize = _resultRows.Count
+        Finally
+            ItemList.EndUpdate()
+        End Try
+        ListViewSortArrow.Apply(ItemList, Nothing, False)
+        ItemList.Invalidate()
+        ItemCountLabel.Text = ""
         ScheduleSelectionUpdate()
     End Sub
 
@@ -289,6 +413,7 @@ Partial Public Class ExplorerForm
     Private Sub SortResultsBy(header As ColumnHeader)
         ' 候補表示は欄ごとの並び（よく使う・最近使った）なので、列では並べ替えない
         If _showingCandidates Then Return
+        _openWhenReady = False
         Dim column As SearchSortColumn
         If header Is NameColumn Then
             column = SearchSortColumn.Name
@@ -357,6 +482,9 @@ Partial Public Class ExplorerForm
         _resultSortDescending = False
         _showingCandidates = False
         _candidatesVersion += 1
+        _shownQuery = Nothing
+        _shownWithoutQuickAccess = False
+        _openWhenReady = False
         ' 前回の検索のヒットを放す（04 §5）
         If _searchRunner IsNot Nothing Then _searchRunner.Reset()
         ItemList.BeginUpdate()
@@ -393,9 +521,158 @@ Partial Public Class ExplorerForm
         End Try
         SearchDelayTimer.Stop()
         If _searchRunner IsNot Nothing Then _searchRunner.Cancel()
+        _searchPending = False
+        _searchWaitingForIndex = False
         If _showingSearchMessage Then ShowSearchMessage("")
         _folderRefreshPending = False
         LeaveResults()
+        ' 検索ボックスから飛んだなら、移った先のフォルダを続けて見られるよう、一覧へフォーカスを移す（07 §1 #76）
+        If SearchBox.Focused Then ItemList.Focus()
+    End Sub
+
+    ''' <summary>
+    ''' 検索ボックス・一覧のキー（02 §3.1 の表、03 §5。M1-87）。処理したら True。フォームの ProcessCmdKey から、ほかのキーより先に呼ぶ
+    ''' （TextBox・ListView の既定の動作より先に受けるため）。日本語入力の変換中のキーは、変換に使うので受けない。
+    ''' </summary>
+    Private Function ProcessSearchKey(keyData As Keys) As Boolean
+        If SearchBox.Focused Then
+            Select Case keyData
+                Case Keys.Up, Keys.Down
+                    ' 一覧の選択を動かす（フォーカスは検索ボックスのまま。続けて入力できる）
+                    If Not IsShowingResults OrElse NativeMethods.IsComposing(SearchBox.Handle) Then Return False
+                    _openWhenReady = False
+                    MoveResultSelection(If(keyData = Keys.Up, -1, 1))
+                    Return True
+                Case Keys.Enter
+                    ' IME の変換を確定する Enter では開かない
+                    If NativeMethods.IsComposing(SearchBox.Handle) Then Return False
+                    OpenFromSearchBox()
+                    Return True
+                Case Keys.Tab
+                    ' 一覧へフォーカスを移す（ファイル操作・複数選択のため。表示はそのまま）。変換中の Tab は IME に任せる
+                    If NativeMethods.IsComposing(SearchBox.Handle) Then Return False
+                    _openWhenReady = False
+                    ItemList.Focus()
+                    Return True
+                Case Keys.Escape
+                    If NativeMethods.IsComposing(SearchBox.Handle) Then Return False
+                    EscapeFromSearchBox()
+                    Return True
+            End Select
+            Return False
+        End If
+        If ItemList.Focused AndAlso keyData = Keys.Escape AndAlso IsShowingResults Then
+            If _showingCandidates Then
+                ' 候補表示: フォルダ表示に戻る（フォーカスは一覧のまま）
+                LeaveCandidatesToFolder()
+            Else
+                ' 検索結果: 検索ボックスへ戻る（クエリはそのまま。続けて打てるよう、カーソルは末尾に）
+                SearchBox.Focus()
+                SearchBox.Select(SearchBox.TextLength, 0)
+            End If
+            Return True
+        End If
+        Return False
+    End Function
+
+    ''' <summary>
+    ''' 検索ボックスの Enter（02 §3.1 の表）。選んでいる項目を開く。今の入力の結果がまだ出ていなければ（入力の待ち・検索の途中、利用実績・ピンの写しの
+    ''' 用意を待っているとき）、出てから開く。索引の読み込みを待っている間は何も開かない。
+    ''' </summary>
+    Private Sub OpenFromSearchBox()
+        _openWhenReady = False
+        Dim text As String = SearchBox.Text
+        If String.IsNullOrWhiteSpace(text) Then
+            ' 候補表示（作っている途中で、前の検索結果が残っているときは開かない）
+            If _showingCandidates Then OpenSelectedResult()
+            Return
+        End If
+        If SearchQuery.Parse(text).IsEmpty Then
+            ' 語が残らない入力は、直前の表示（候補表示か前回の検索結果）の行に従う（07 §1 #55）
+            OpenSelectedResult()
+            Return
+        End If
+        If _searchWaitingForIndex Then Return
+        ' 一覧がまだ検索結果の形でなくても（起動直後に候補を作っている途中など）、今の入力の結果が出るのを待って開く
+        If ResultsAreFinal() Then
+            OpenSelectedResult()
+            Return
+        End If
+        _openWhenReady = True
+        _openRequestedAt = Stopwatch.GetTimestamp()
+        ' 利用実績・ピンの写しの用意が長くかかっても（app.db が応答しないなど）待ち続けないよう、上限が来たら確かめ直す
+        Task.Delay(QuickAccessWaitLimit).ContinueWith(Sub(done) PostToUi(AddressOf OpenWhenReadyIfFinal))
+    End Sub
+
+    ''' <summary>
+    ''' 検索ボックスの Esc（02 §3.1 の表）。検索結果ならクエリを消して候補表示に、候補表示（とフォルダ表示）ならクエリを消してフォルダ表示に戻り、
+    ''' 一覧へフォーカスを移す。
+    ''' </summary>
+    Private Sub EscapeFromSearchBox()
+        _openWhenReady = False
+        If IsShowingResults AndAlso Not _showingCandidates Then
+            ClearSearchQuery()
+            RunSearch()
+            Return
+        End If
+        LeaveCandidatesToFolder()
+        ItemList.Focus()
+    End Sub
+
+    ''' <summary>候補表示（または候補を作っている途中）をやめて、表示中のフォルダの一覧に戻る。クエリも消す。</summary>
+    Private Sub LeaveCandidatesToFolder()
+        ClearSearchQuery()
+        If _searchRunner IsNot Nothing Then _searchRunner.Cancel()
+        _searchPending = False
+        _searchWaitingForIndex = False
+        _openWhenReady = False
+        If _showingSearchMessage Then ShowSearchMessage("")
+        If IsShowingResults Then
+            LeaveResults()
+        Else
+            ' 作っている途中の候補は出さない
+            _candidatesVersion += 1
+        End If
+    End Sub
+
+    ''' <summary>検索ボックスの入力を、検索せずに消す。</summary>
+    Private Sub ClearSearchQuery()
+        SearchDelayTimer.Stop()
+        If SearchBox.TextLength = 0 Then Return
+        _suppressSearch = True
+        Try
+            SearchBox.Text = ""
+        Finally
+            _suppressSearch = False
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' 検索結果・候補の選択を、見出しの行を飛ばして 1 つ上か下の項目へ移す（検索ボックスの ↑／↓）。端では動かさない。選んでいなければ先頭の項目を選ぶ。
+    ''' </summary>
+    Private Sub MoveResultSelection(direction As Integer)
+        Dim current As Integer = -1
+        If ItemList.SelectedIndices.Count > 0 Then
+            Dim focusedItem As ListViewItem = ItemList.FocusedItem
+            current = If(focusedItem IsNot Nothing AndAlso focusedItem.Selected, focusedItem.Index, ItemList.SelectedIndices(0))
+        End If
+        Dim target As Integer
+        If current < 0 Then
+            target = _resultRows.FindIndex(Function(row) row.Kind = SearchRowKind.Item)
+        Else
+            target = current
+            Do
+                target += direction
+                If target < 0 OrElse target >= _resultRows.Count Then Return
+            Loop While _resultRows(target).Kind = SearchRowKind.Header
+        End If
+        If target < 0 Then Return
+        ItemList.SelectedIndices.Clear()
+        ItemList.SelectedIndices.Add(target)
+        ItemList.Items(target).Focused = True
+        ' すぐ上が欄の見出しなら、見出しも見えるようにする
+        If target > 0 AndAlso _resultRows(target - 1).Kind = SearchRowKind.Header Then ItemList.EnsureVisible(target - 1)
+        ItemList.EnsureVisible(target)
     End Sub
 
     ''' <summary>検索結果の 1 行を作る（仮想リスト。列の並びは一覧の列の順: 名前、更新日時、種類、サイズ、場所）。</summary>
@@ -533,6 +810,8 @@ Partial Public Class ExplorerForm
 
     ''' <summary>検索ボックス・一覧からフォーカスが離れた。候補表示のまま、ほかの所（サイドバー・アドレスバーなど）を操作したら、フォルダ表示に戻る（02 §3.1 の表）。</summary>
     Private Sub SearchOrList_Leave(sender As Object, e As EventArgs) Handles SearchBox.Leave, ItemList.Leave
+        ' 検索ボックスを離れたら（一覧で別の項目を選ぶなど）、Enter で待っていた項目は開かない
+        If sender Is SearchBox Then _openWhenReady = False
         ' フォーカスの移り先は、この後で決まる
         If _showingCandidates Then BeginInvoke(New MethodInvoker(AddressOf LeaveCandidatesIfFocusMovedAway))
     End Sub
@@ -591,6 +870,8 @@ Partial Public Class ExplorerForm
         End If
         If Not IsShowingResults Then EnterResults()
         _showingCandidates = True
+        _shownQuery = Nothing
+        _shownWithoutQuickAccess = False
         ItemList.BeginUpdate()
         Try
             ItemList.SelectedIndices.Clear()
@@ -723,9 +1004,13 @@ Partial Public Class ExplorerForm
         If Interlocked.Exchange(_quickAccessRefreshing, 1) <> 0 Then Return
         Task.Run(
             Async Function()
+                Dim firstSnapshot As Boolean = False
                 Try
                     Dim startup As AppServices.QuickAccessStartup = Await AppServices.QuickAccess
-                    If startup.Ranking IsNot Nothing Then Volatile.Write(_quickAccessSnapshot, startup.Ranking.GetSnapshot())
+                    If startup.Ranking IsNot Nothing Then
+                        Dim snapshot As QuickAccessSnapshot = startup.Ranking.GetSnapshot()
+                        firstSnapshot = Interlocked.Exchange(_quickAccessSnapshot, snapshot) Is Nothing
+                    End If
                     Interlocked.Exchange(_quickAccessFailedAt, 0)
                 Catch ex As Exception
                     ' データベースを読めなかった（使用中など）。前の写しのまま検索し、しばらくしてからもう一度作る（続けて失敗したら記録しない）
@@ -734,6 +1019,9 @@ Partial Public Class ExplorerForm
                     End If
                 Finally
                     Interlocked.Exchange(_quickAccessRefreshing, 0)
+                    ' 最初の試みを終えたとき（作れなかったときも）と、写しが初めてできたときに知らせる（写しなしで出した検索結果を検索し直す。M1-87）
+                    Dim firstAttempt As Boolean = Interlocked.Exchange(_quickAccessFirstAttemptDone, 1) = 0
+                    If firstAttempt OrElse firstSnapshot Then PostToUi(AddressOf QuickAccessSettled)
                 End Try
             End Function)
     End Sub
