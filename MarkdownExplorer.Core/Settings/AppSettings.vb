@@ -1,4 +1,5 @@
-﻿Imports MarkdownExplorer.Core.Logging
+﻿Imports MarkdownExplorer.Core.Rules
+Imports MarkdownExplorer.Core.Logging
 Imports Newtonsoft.Json
 Imports Newtonsoft.Json.Linq
 
@@ -29,6 +30,9 @@ Namespace Settings
         ''' <summary>検索（02 §3、§10）。</summary>
         Public Property Search As New SearchSettings()
 
+        ''' <summary>索引（02 §2。除外ルール。ルートは M1-34 で足す）。</summary>
+        Public Property Indexing As New IndexingSettings()
+
         ''' <summary>この版が知らない項目（そのまま書き戻す）。</summary>
         <JsonExtensionData>
         Public Property Unknown As IDictionary(Of String, JToken)
@@ -43,6 +47,8 @@ Namespace Settings
             If Explorer Is Nothing Then Explorer = New ExplorerSettings()
             Explorer.Normalize()
             If Search Is Nothing Then Search = New SearchSettings()
+            If Indexing Is Nothing Then Indexing = New IndexingSettings()
+            Indexing.Normalize()
         End Sub
 
     End Class
@@ -76,6 +82,27 @@ Namespace Settings
             End If
             MarkdownExtensions = If(extensions.Count = 0, New GeneralSettings().MarkdownExtensions, extensions)
             If LogLevel <> LogLevel.Info AndAlso LogLevel <> LogLevel.Debug Then LogLevel = LogLevel.Info
+        End Sub
+
+    End Class
+
+    ''' <summary>索引の設定（02 §2）。</summary>
+    Public NotInheritable Class IndexingSettings
+
+        ''' <summary>利用者が足した除外ルール（02 §2.3。推奨プリセットは M1-33 で別に持つ）。</summary>
+        Public Property Rules As New List(Of ExclusionRule)()
+
+        ''' <summary>この版が知らない項目（そのまま書き戻す）。</summary>
+        <JsonExtensionData>
+        Public Property Unknown As IDictionary(Of String, JToken)
+
+        ''' <summary>
+        ''' 空の要素（null）を除く。使えないルール（書き方が正しくない・名前で指定した例外・知らない種類など。<see cref="ExclusionRule.IsValid"/>）は
+        ''' 捨てずに残す（手で書いたルールを、次の保存で消さないため）。判定のとき（M1-30）に記録して飛ばす。
+        ''' </summary>
+        Public Sub Normalize()
+            If Rules Is Nothing Then Rules = New List(Of ExclusionRule)()
+            Rules.RemoveAll(Function(rule) rule Is Nothing)
         End Sub
 
     End Class

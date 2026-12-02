@@ -88,12 +88,12 @@ MarkdownExplorer.slnx
 ├─ MarkdownExplorer.Core/       VB / netstandard2.0     UI に依存しないロジック
 │   ├─ FileSystem/              列挙のインターフェイス（実装は本体の Platform）、項目、長いパスの形
 │   ├─ Index/                   名前索引（データ構造、スキャン、差分適用、スナップショット）
-│   ├─ Rules/                   除外ルールの評価
-│   ├─ Search/                  クエリ解析、マッチング、スコアリング
+│   ├─ Rules/                   除外ルール（モデル・評価）
+│   ├─ Search/                  検索用の正規化、クエリ解析、マッチング、スコアリング
 │   ├─ FullText/                本文索引（SQLite FTS5）
 │   ├─ QuickAccess/             ピン、履歴、frecency
 │   ├─ Markdown/                Markdig パイプライン、HTML 生成
-│   ├─ Text/                    文字コード判定、正規化
+│   ├─ Text/                    文字コード判定
 │   ├─ Logging/                 ログ（§12。日ごとのファイル、別のスレッドで書く）
 │   ├─ Settings/                設定モデル、読み書き
 │   └─ Storage/                 保存データの置き場所（§11。テストでは一時フォルダに向ける）
