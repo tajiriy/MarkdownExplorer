@@ -11,6 +11,7 @@ Public NotInheritable Class FakeDirectoryEnumerator
 
     ''' <summary>項目の属性（<see cref="IFileAttributesReader"/>。接続確認のテスト用）。フォルダ（ドライブの直下を含む）なら Directory。</summary>
     Public Function GetAttributes(path As String) As FileAttributes Implements IFileAttributesReader.GetAttributes
+        If OnGetAttributes IsNot Nothing Then OnGetAttributes.Invoke(path)
         Dim failure As Exception = Nothing
         If _entryFailures.TryGetValue(path, failure) Then Throw failure
         If _folders.ContainsKey(path) Then Return FileAttributes.Directory
@@ -116,6 +117,9 @@ Public NotInheritable Class FakeDirectoryEnumerator
 
     ''' <summary>フォルダを列挙し始めるときに呼ぶ（列挙の合間にほかの処理を差し込むテスト用）。</summary>
     Public Property OnEnumerate As Action(Of String)
+
+    ''' <summary>属性を読むとき（<see cref="GetAttributes"/>）に呼ぶ（接続確認が止まった状態を再現するテスト用）。</summary>
+    Public Property OnGetAttributes As Action(Of String)
 
     Public Iterator Function Enumerate(path As String, cancellationToken As CancellationToken) As IEnumerable(Of FileEntry) Implements IDirectoryEnumerator.Enumerate
         If OnEnumerate IsNot Nothing Then OnEnumerate.Invoke(path)
