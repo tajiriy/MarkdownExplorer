@@ -145,9 +145,10 @@ Public Class ExplorerForm
         Dim source As New CancellationTokenSource()
         _loadCancellation = source
         Dim watch As Stopwatch = Stopwatch.StartNew()
+        Dim showHidden As Boolean = AppServices.Settings.Explorer.ShowHidden
         ItemCountLabel.Text = "読み込み中…"
         Try
-            Dim contents As FolderContents = Await Task.Run(Function() FolderContents.Load(_enumerator, path, False, source.Token))
+            Dim contents As FolderContents = Await Task.Run(Function() FolderContents.Load(_enumerator, path, showHidden, source.Token))
             If source.IsCancellationRequested Then Return
             ' 読んだ直後は名前の昇順。ほかの順で表示しているなら、その順に並べ替える
             Dim column As SortColumn = _sortColumn
@@ -255,6 +256,9 @@ Public Class ExplorerForm
             Case Keys.Alt Or Keys.Up
                 GoUp()
                 Return True
+            Case Keys.Control Or Keys.H
+                ToggleHidden()
+                Return True
             Case Keys.Back
                 If ItemList.Focused Then
                     GoBack()
@@ -281,6 +285,15 @@ Public Class ExplorerForm
             End Select
         End If
         MyBase.WndProc(m)
+    End Sub
+
+    ''' <summary>
+    ''' 隠し・システムの項目を出すかを切り替え（Ctrl+H。02 §5.2、M1-21）、表示中のフォルダを読み直す（フォーカスのあった項目は選び直す）。
+    ''' 設定はすべてのウィンドウで共通（ほかのウィンドウには、次にフォルダを読んだときに効く）。保存は設定の保存（M1-25）で行う。07 §1 #15。
+    ''' </summary>
+    Private Sub ToggleHidden()
+        AppServices.Settings.Explorer.ShowHidden = Not AppServices.Settings.Explorer.ShowHidden
+        If Not String.IsNullOrEmpty(CurrentFolder) Then LoadFolder(CurrentFolder, -1, Nothing)
     End Sub
 
     ''' <summary>フォーカスのある項目の名前（なければ Nothing）。</summary>
@@ -424,9 +437,10 @@ Public Class ExplorerForm
         Dim source As New CancellationTokenSource()
         _breadcrumbMenuCancellation = source
         _breadcrumbMenuOwner = separator
+        Dim showHidden As Boolean = AppServices.Settings.Explorer.ShowHidden
         SetBreadcrumbMenuMessage(separator, "読み込み中…")
         Try
-            Dim contents As FolderContents = Await Task.Run(Function() FolderContents.Load(_enumerator, path, False, source.Token))
+            Dim contents As FolderContents = Await Task.Run(Function() FolderContents.Load(_enumerator, path, showHidden, source.Token))
             If source.IsCancellationRequested OrElse separator.IsDisposed Then Return
             Dim folders As List(Of FileEntry) = contents.Entries.Where(Function(entry) entry.IsDirectory).ToList()
             If folders.Count = 0 Then
@@ -618,6 +632,8 @@ Public Class ExplorerForm
         item.SubItems.Add(If(entry.LastWriteTimeUtc = DateTime.MinValue, "", entry.LastWriteTimeUtc.ToLocalTime().ToString("yyyy/MM/dd HH:mm")))
         item.SubItems.Add(keyInfo.TypeName)
         item.SubItems.Add(FolderContents.FormatSize(entry))
+        ' 隠し・システムの項目は、標準エクスプローラと同じく薄く出す（表示するのは Ctrl+H で切り替えたときだけ。M1-21）
+        If entry.IsHidden OrElse entry.IsSystem Then item.ForeColor = SystemColors.GrayText
         e.Item = item
     End Sub
 

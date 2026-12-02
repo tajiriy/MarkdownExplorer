@@ -23,6 +23,9 @@ Namespace Settings
         ''' <summary>全般（02 §10）。</summary>
         Public Property General As New GeneralSettings()
 
+        ''' <summary>エクスプローラウィンドウ（02 §5）。</summary>
+        Public Property Explorer As New ExplorerSettings()
+
         ''' <summary>この版が知らない項目（そのまま書き戻す）。</summary>
         <JsonExtensionData>
         Public Property Unknown As IDictionary(Of String, JToken)
@@ -34,6 +37,7 @@ Namespace Settings
         Public Sub Normalize()
             If General Is Nothing Then General = New GeneralSettings()
             General.Normalize()
+            If Explorer Is Nothing Then Explorer = New ExplorerSettings()
         End Sub
 
     End Class
@@ -68,6 +72,18 @@ Namespace Settings
             MarkdownExtensions = If(extensions.Count = 0, New GeneralSettings().MarkdownExtensions, extensions)
             If LogLevel <> LogLevel.Info AndAlso LogLevel <> LogLevel.Debug Then LogLevel = LogLevel.Info
         End Sub
+
+    End Class
+
+    ''' <summary>エクスプローラウィンドウの設定（02 §5）。すべてのウィンドウで共通。</summary>
+    Public NotInheritable Class ExplorerSettings
+
+        ''' <summary>隠し・システムの項目を一覧に出す（02 §5.2、Ctrl+H。M1-21）。既定は出さない（標準エクスプローラと同じ）。</summary>
+        Public Property ShowHidden As Boolean
+
+        ''' <summary>この版が知らない項目（そのまま書き戻す）。</summary>
+        <JsonExtensionData>
+        Public Property Unknown As IDictionary(Of String, JToken)
 
     End Class
 

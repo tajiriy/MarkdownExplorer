@@ -12,12 +12,14 @@ Public Class SettingsTests
         Dim settings As New AppSettings()
         settings.General.MarkdownExtensions = New List(Of String) From {".md", ".txt"}
         settings.General.LogLevel = LogLevel.Debug
+        settings.Explorer.ShowHidden = True
 
         Dim restored As AppSettings = SettingsSerializer.Deserialize(SettingsSerializer.Serialize(settings))
 
         Assert.AreEqual(AppSettings.CurrentVersion, restored.Version)
         CollectionAssert.AreEqual(New List(Of String) From {".md", ".txt"}, restored.General.MarkdownExtensions)
         Assert.AreEqual(LogLevel.Debug, restored.General.LogLevel)
+        Assert.IsTrue(restored.Explorer.ShowHidden)
     End Sub
 
     ''' <summary>列挙は名前で書く（人が読み書きしやすく、値の並びを変えても壊れない）。</summary>
@@ -34,13 +36,15 @@ Public Class SettingsTests
         Dim restored As AppSettings = SettingsSerializer.Deserialize("{ ""Version"": 1 }")
         CollectionAssert.AreEqual(New List(Of String) From {".md", ".markdown", ".mdown", ".mkd"}, restored.General.MarkdownExtensions)
         Assert.AreEqual(LogLevel.Info, restored.General.LogLevel)
+        Assert.IsFalse(restored.Explorer.ShowHidden)
     End Sub
 
     ''' <summary>null と書かれた項目も既定値に戻す。</summary>
     <TestMethod>
     Public Sub NullSectionsUseDefaults()
-        Dim restored As AppSettings = SettingsSerializer.Deserialize("{ ""General"": null }")
+        Dim restored As AppSettings = SettingsSerializer.Deserialize("{ ""General"": null, ""Explorer"": null }")
         Assert.IsNotNull(restored.General)
+        Assert.IsNotNull(restored.Explorer)
         Assert.AreEqual(4, restored.General.MarkdownExtensions.Count)
         restored = SettingsSerializer.Deserialize("{ ""General"": { ""MarkdownExtensions"": null } }")
         Assert.AreEqual(4, restored.General.MarkdownExtensions.Count)
