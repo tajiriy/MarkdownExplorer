@@ -1,0 +1,66 @@
+﻿Imports MarkdownExplorer.Core.Search
+Imports Microsoft.VisualStudio.TestTools.UnitTesting
+
+<TestClass>
+Public Class TextNormalizerTests
+
+    Private Shared ReadOnly Normalizer As TextNormalizer = TextNormalizer.Default
+
+    ''' <summary>全角／半角、大文字／小文字、区切りの違いを同じにする（04 §4.2）。</summary>
+    <TestMethod>
+    Public Sub UnifiesWidthCaseAndSeparator()
+        Assert.AreEqual("abc123", Normalizer.Normalize("ＡＢＣ１２３"))
+        Assert.AreEqual("report.md", Normalizer.Normalize("Report.MD"))
+        Assert.AreEqual("a\b\c", Normalizer.Normalize("a/b／c"))
+        Assert.AreEqual("ガギ", Normalizer.Normalize("ｶﾞｷﾞ"))
+        Assert.AreEqual("キロ", Normalizer.Normalize("㌔"))
+        Assert.AreEqual("é", Normalizer.Normalize("e" & ChrW(&H301)))
+        Assert.AreEqual("", Normalizer.Normalize(""))
+    End Sub
+
+    ''' <summary>不正な UTF-16（対になっていないサロゲート）でも例外にせず、その文字だけ NFKC を省く。</summary>
+    <TestMethod>
+    Public Sub InvalidUtf16IsKept()
+        Dim text As String = "Ａ" & ChrW(&HD800) & "B"
+        Assert.AreEqual("a" & ChrW(&HD800) & "b", Normalizer.Normalize(text))
+        Assert.AreEqual(Normalizer.Normalize(text), Normalizer.NormalizeWithMap(text).Text)
+    End Sub
+
+    ''' <summary>索引用（Normalize）と強調表示用（NormalizeWithMap）の文字列は、いつも同じ。</summary>
+    <TestMethod>
+    Public Sub MapTextMatchesNormalize()
+        For Each sample As String In {"README.md", "ＡｶﾞB", "㌔メートル", "e" & ChrW(&H301) & "cole", "日本語のファイル名.txt", "C:/Users/ＭＥ", "😀emoji.md", "ｱｲｳｴｵﾊﾟﾋﾟ"}
+            Assert.AreEqual(Normalizer.Normalize(sample), Normalizer.NormalizeWithMap(sample).Text, sample)
+        Next
+    End Sub
+
+    ''' <summary>正規化した文字列の範囲を、元の文字列の範囲に写す（強調表示のため）。</summary>
+    <TestMethod>
+    Public Sub MapsRangesBackToOriginal()
+        ' 「Ａ」「ｶﾞ」「B」→「a」「ガ」「b」
+        Dim mapped As NormalizedText = Normalizer.NormalizeWithMap("ＡｶﾞB")
+        Assert.AreEqual("aガb", mapped.Text)
+        Assert.AreEqual(New TextRange(1, 2), mapped.ToOriginalRange(1, 1))
+        Assert.AreEqual(New TextRange(1, 3), mapped.ToOriginalRange(1, 2))
+        Assert.AreEqual(New TextRange(0, 4), mapped.ToOriginalRange(0, 3))
+        ' 「㌔」1 文字 →「キロ」2 文字: どちらの文字も元の 1 文字に写る
+        Dim expanded As NormalizedText = Normalizer.NormalizeWithMap("x㌔y")
+        Assert.AreEqual("xキロy", expanded.Text)
+        Assert.AreEqual(New TextRange(1, 1), expanded.ToOriginalRange(2, 1))
+        Assert.AreEqual(New TextRange(1, 2), expanded.ToOriginalRange(1, 3))
+        ' サロゲートの対は 2 単位で 1 文字
+        Dim emoji As NormalizedText = Normalizer.NormalizeWithMap("😀A")
+        Assert.AreEqual(New TextRange(2, 1), emoji.ToOriginalRange(2, 1))
+    End Sub
+
+    <TestMethod>
+    Public Sub RejectsBadRanges()
+        Dim mapped As NormalizedText = Normalizer.NormalizeWithMap("abc")
+        Assert.ThrowsExactly(Of ArgumentOutOfRangeException)(
+            Sub()
+                mapped.ToOriginalRange(2, 2)
+            End Sub)
+        Assert.AreEqual(New TextRange(3, 0), mapped.ToOriginalRange(3, 0))
+    End Sub
+
+End Class
