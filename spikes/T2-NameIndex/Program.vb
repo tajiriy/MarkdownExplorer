@@ -12,6 +12,7 @@ Friend Module Program
         Console.WriteLine("T2-NameIndex / {0} / CLR {1}", If(Environment.Is64BitProcess, "64bit", "32bit"), Environment.Version)
 
         If args.Length >= 1 AndAlso args(0) = "synth" Then Return RunSynth(args)
+        If args.Length >= 1 AndAlso args(0) = "search" Then Return RunSearch(args)
 
         If args.Length < 2 OrElse (args(0) <> "enum" AndAlso args(0) <> "index" AndAlso args(0) <> "rescan") Then
             Console.WriteLine("使い方: T2-NameIndex.exe enum|index|rescan <フォルダ> [スレッド数（既定 1）]")
@@ -147,6 +148,68 @@ Friend Module Program
         Console.WriteLine("作る時間: {0:N0} ms", createMs)
         Return 0
     End Function
+
+    ''' <summary>
+    ''' 合成データで検索の速さを測る（M0-13）。各クエリを 1 回空打ちしてから 5 回測り、最小と中央値を出す。
+    ''' 01 §7.1 の「名前検索の応答」のうち、走査の部分（並列）だけを測る（一覧の描画は含まない）。
+    ''' </summary>
+    Private Function RunSearch(args As String()) As Integer
+        Dim options As SynthOptions = SynthOptions.Parse(args, 1)
+        Dim index As NameIndex = options.Create()
+        index.BuildFolderNormPathPool()
+        Dim bench As New SearchBench(index)
+        Console.WriteLine("合成データ: {0:N0} 件、名前の平均 {1} 文字、日本語 {2:P0}、深さ {3}、フォルダ {4:P1}。並列度 {5}",
+                          index.Count, options.AverageNameLength, options.JapaneseRatio, options.MaxDepth, options.FolderRatio, Environment.ProcessorCount)
+
+        Dim queries As New List(Of Tuple(Of String, String, Func(Of Integer)))()
+        For Each text As String In {"s", "sp", "spe", "spec", "markdown", "仕", "仕様", "仕様書", "xyzzy"}
+            Dim term As String = NameNormalizer.Normalize(text)
+            queries.Add(New Tuple(Of String, String, Func(Of Integer))("部分一致", text, Function() bench.CountSubstring({term})))
+        Next
+        Dim andTerms As String() = {NameNormalizer.Normalize("project"), NameNormalizer.Normalize("spec")}
+        queries.Add(New Tuple(Of String, String, Func(Of Integer))("部分一致（AND）", "project spec", Function() bench.CountSubstring(andTerms)))
+        ' 合成データの名前は「語 + _番号」なので、フォルダの境目をまたいで一致させるには番号の末尾や \ を使う
+        For Each text As String In {"docs\spec", "project\", "仕様書\議事録", "\spec", "_1\", "_12\仕様"}
+            Dim term As String = NameNormalizer.Normalize(text)
+            queries.Add(New Tuple(Of String, String, Func(Of Integer))("パスを含む語", text, Function() bench.CountPath(term)))
+            queries.Add(New Tuple(Of String, String, Func(Of Integer))("パス（速い版）", text, Function() bench.CountPathFast(term)))
+        Next
+        For Each text As String In {"*.md", "spec*", "*仕様*.xlsx", "*_12345*", "*-*-*.pdf"}
+            Dim pattern As String = NameNormalizer.Normalize(text)
+            queries.Add(New Tuple(Of String, String, Func(Of Integer))("ワイルドカード", text, Function() bench.CountWildcard(pattern)))
+        Next
+
+        For Each query As Tuple(Of String, String, Func(Of Integer)) In queries
+            Measure(query.Item1, query.Item2, query.Item3)
+        Next
+
+        ' パスを含む語の速い版が、素朴版と同じ件数になるかを確かめる（M1-66 の根拠のため）
+        Dim pathMismatches As Integer = 0
+        For Each text As String In {"docs\spec", "project\", "仕様書\議事録", "\spec", "_1\", "_12\仕様", "_1\spec", "c:\", "_3\_"}
+            Dim term As String = NameNormalizer.Normalize(text)
+            Dim naive As Integer = bench.CountPath(term)
+            Dim fast As Integer = bench.CountPathFast(term)
+            If naive <> fast Then
+                pathMismatches += 1
+                Console.WriteLine("不一致: {0}（素朴版 {1:N0}、速い版 {2:N0}）", text, naive, fast)
+            End If
+        Next
+        Console.WriteLine("パスを含む語の速い版と素朴版の比較: 9 クエリ中、不一致 {0}", pathMismatches)
+        Return 0
+    End Function
+
+    ''' <summary>1 回空打ちしてから 5 回測り、件数・最小・中央値を出す。</summary>
+    Friend Sub Measure(kind As String, text As String, run As Func(Of Integer))
+        Dim hits As Integer = run()
+        Dim times As New List(Of Double)()
+        For i As Integer = 1 To 5
+            Dim watch As Stopwatch = Stopwatch.StartNew()
+            hits = run()
+            times.Add(watch.Elapsed.TotalMilliseconds)
+        Next
+        times.Sort()
+        Console.WriteLine("{0,-14} {1,-16} 一致 {2,9:N0} 件  最小 {3,7:F1} ms  中央値 {4,7:F1} ms", kind, text, hits, times(0), times(2))
+    End Sub
 
     Private Function RunEnum(root As String, threads As Integer) As Integer
         Dim enumerator As New TreeEnumerator()

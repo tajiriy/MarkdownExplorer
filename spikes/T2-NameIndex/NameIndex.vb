@@ -78,6 +78,36 @@ Friend NotInheritable Class NameIndex
         Return New String(_names, _nameOffset(index), _nameLength(index))
     End Function
 
+    ''' <summary>検索の走査用（T3）: 検索用の名前プールと、各エントリの位置・長さ。走査中に文字列を作らないため、配列を直接渡す。</summary>
+    Friend ReadOnly Property NormPool As Char()
+        Get
+            Return _norms
+        End Get
+    End Property
+
+    Friend Function NormOffset(index As Integer) As Integer
+        Return _normOffset(index)
+    End Function
+
+    Friend Function NormLength(index As Integer) As Integer
+        Return _normLength(index)
+    End Function
+
+    ''' <summary>検索の走査用（T3）: フォルダの検索用のパス（案 2）の配列と、各フォルダの位置・長さ。BuildFolderNormPathPool の後に使う。</summary>
+    Friend ReadOnly Property FolderPathPool As Char()
+        Get
+            Return _folderPathPool
+        End Get
+    End Property
+
+    Friend Function FolderPathOffset(index As Integer) As Integer
+        Return _folderPathOffset(index)
+    End Function
+
+    Friend Function FolderPathLength(index As Integer) As Integer
+        Return _folderPathLength(index)
+    End Function
+
     Friend Function GetParent(index As Integer) As Integer
         Return _parentIndex(index)
     End Function
