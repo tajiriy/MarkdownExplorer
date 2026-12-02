@@ -139,11 +139,13 @@ MarkdownExplorer.slnx
 
 ### 4.4 変更監視
 
-- 変更監視 ON のルートごとに `FileSystemWatcher`（`IncludeSubdirectories = True`、`InternalBufferSize = 64KB`、`NotifyFilter = FileName Or DirectoryName Or Size Or LastWrite`）を置く。
+- 変更監視 ON のルートごとに `FileSystemWatcher`（`IncludeSubdirectories = True`、`InternalBufferSize = 64KB`、`NotifyFilter = FileName Or DirectoryName Or Size Or LastWrite Or Attributes`）を置く。`Attributes` は、クラウドのみ⇔ローカルの切り替わりや隠し属性の変化を反映するために使う（イベントが増える影響は T7 で確かめる）。
 - イベントはキューに入れ、200ms ごとにまとめて処理する（同じ項目の連続イベントは統合し、除外ルールに該当するものは捨てる）。
 - 作成・変更のイベントは、対象の実在と属性を確認してから反映する。
 - `Error` イベント（バッファあふれ等）が起きたら、そのルートの再スキャンを予約する。
 - フォルダの名前変更は、親参照の構造なので当該エントリの名前の差し替えだけで済む。
+- フォルダが現れたとき（作成、監視範囲の外からの移動、名前変更で除外の対象から外れた場合）は、そのフォルダ以下をスキャンして反映する（FileSystemWatcher はフォルダ自体のイベントしか通知せず、配下は通知しないため）。
+- フォルダが消えたとき（削除、監視範囲の外への移動）は、配下の項目もまとめて削除する。
 - 表示中フォルダの自動更新（02 §5.2）とビューワの自動リロード（02 §7.4）は個別の監視で行う（索引の監視が OFF のルートでも動く）。
 
 ### 4.5 スナップショット（index.bin）
