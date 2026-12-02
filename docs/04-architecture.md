@@ -253,7 +253,7 @@ WebView2 の構成:
 | 遷移 | リンクのクリックは JavaScript で横取りし、ホストへ `postMessage` する。遷移・外部起動はホストが判断する。想定外の遷移は `NavigationStarting` で取り消す |
 | 再描画 | 本文の HTML だけを差し替え、ページ全体は再読み込みしない（速度とスクロール位置の維持のため） |
 | 無効化 | 既定のコンテキストメニューの不要な項目、Release ビルドでの開発者ツール、パスワード・フォームの自動入力、SmartScreen（`IsReputationCheckingRequired = False`。外部への通信を避けるため） |
-| キー操作 | `AreBrowserAcceleratorKeysEnabled = False` にして、ブラウザ既定のキー（Ctrl+F、Ctrl+P の印刷、F5・Ctrl+R の再読み込み、Ctrl+± のズーム、開発者ツールなど）を止める。アプリのショートカットは `AcceleratorKeyPressed` で受け取ってホスト側の処理に回し、WebView2 にフォーカスがあってもアプリのキー操作が効くようにする。回すのは 03 §5 の規則で「ウィンドウのどこでも効く」キーだけで、文字の選択・コピー・スクロールなどは WebView2 の中の動作のままにする。マウスのサイドボタンもホストの戻る／進むに回す。ズームはホストが `ZoomFactor` を設定して行う（Ctrl + ホイールは `IsZoomControlEnabled` を無効にし、JavaScript で受けてホストへ送る） |
+| キー操作 | `AreBrowserAcceleratorKeysEnabled = False` にして、ブラウザ既定のキー（Ctrl+F、Ctrl+P の印刷、F5・Ctrl+R の再読み込み、Ctrl+± のズーム、開発者ツールなど）を止める。アプリのショートカットは、WinForms の WebView2 コントロールが `AcceleratorKeyPressed` を `KeyDown` として回してくるので、そこで受け取ってホスト側の処理に回し、WebView2 にフォーカスがあってもアプリのキー操作が効くようにする（フォームの `ProcessCmdKey` には来ない。ショートカットの処理は 1 か所にまとめ、`ProcessCmdKey` と `WebView.KeyDown` の両方から呼ぶ。技術検証 T1）。回すのは 03 §5 の規則で「ウィンドウのどこでも効く」キーだけで、文字の選択・コピー・スクロールなどは WebView2 の中の動作のままにする。マウスのサイドボタンもホストの戻る／進むに回す。ズームはホストが `ZoomFactor` を設定して行う（Ctrl + ホイールは `IsZoomControlEnabled` を無効にし、JavaScript で受けてホストへ送る） |
 
 - テーマ: CSS 変数でライト／ダークを定義する。「OS の設定に従う」は `prefers-color-scheme` で実現し、Mermaid のテーマも連動させる。
 
