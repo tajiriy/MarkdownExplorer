@@ -14,6 +14,9 @@ Friend NotInheritable Class FakeFileWatcherFactory
     ''' <summary>作った監視（作った順）。</summary>
     Public ReadOnly Watchers As New List(Of FakeFileWatcher)()
 
+    ''' <summary>True なら、作った監視を返す前に止める（作ってから登録するまでに切断した場合の再現）。</summary>
+    Public Property StopOnCreate As Boolean
+
     Public Function Watch(path As String, queue As FileChangeQueue) As IFileWatcher Implements IFileWatcherFactory.Watch
         Dim failure As Exception = Nothing
         If FailFor.TryGetValue(path, failure) Then Throw failure
@@ -21,6 +24,7 @@ Friend NotInheritable Class FakeFileWatcherFactory
         SyncLock Watchers
             Watchers.Add(watcher)
         End SyncLock
+        If StopOnCreate Then watcher.RaiseFailure(New IOException("作った直後に切断"))
         Return watcher
     End Function
 

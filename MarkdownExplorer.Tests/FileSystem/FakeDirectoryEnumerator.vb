@@ -7,7 +7,15 @@ Imports MarkdownExplorer.Core.FileSystem
 ''' フォルダごとに、列挙の途中で例外を起こす（アクセス拒否・切断の再現）こともできる。
 ''' </summary>
 Public NotInheritable Class FakeDirectoryEnumerator
-    Implements IDirectoryEnumerator, IFileEntryReader
+    Implements IDirectoryEnumerator, IFileEntryReader, IFileAttributesReader
+
+    ''' <summary>項目の属性（<see cref="IFileAttributesReader"/>。接続確認のテスト用）。フォルダ（ドライブの直下を含む）なら Directory。</summary>
+    Public Function GetAttributes(path As String) As FileAttributes Implements IFileAttributesReader.GetAttributes
+        Dim failure As Exception = Nothing
+        If _entryFailures.TryGetValue(path, failure) Then Throw failure
+        If _folders.ContainsKey(path) Then Return FileAttributes.Directory
+        Return GetEntry(path).Attributes
+    End Function
 
     Private ReadOnly _folders As New Dictionary(Of String, List(Of FileEntry))(StringComparer.OrdinalIgnoreCase)
     Private ReadOnly _failures As New Dictionary(Of String, Tuple(Of Integer, Exception))(StringComparer.OrdinalIgnoreCase)
@@ -29,9 +37,13 @@ Public NotInheritable Class FakeDirectoryEnumerator
         Return found
     End Function
 
-    ''' <summary><see cref="GetEntry"/> で path を読むと failure を投げる（アクセス拒否・切断の再現）。</summary>
+    ''' <summary><see cref="GetEntry"/>・<see cref="GetAttributes"/> で path を読むと failure を投げる（アクセス拒否・切断の再現）。Nothing なら解除する。</summary>
     Public Function FailEntry(path As String, failure As Exception) As FakeDirectoryEnumerator
-        _entryFailures(path) = failure
+        If failure Is Nothing Then
+            _entryFailures.Remove(path)
+        Else
+            _entryFailures(path) = failure
+        End If
         Return Me
     End Function
 
