@@ -336,17 +336,17 @@ Partial Class ExplorerForm
         'NameColumn
         '
         Me.NameColumn.Text = "名前"
-        Me.NameColumn.Width = 280
+        Me.NameColumn.Width = 240
         '
         'ModifiedColumn
         '
         Me.ModifiedColumn.Text = "更新日時"
-        Me.ModifiedColumn.Width = 150
+        Me.ModifiedColumn.Width = 160
         '
         'TypeColumn
         '
         Me.TypeColumn.Text = "種類"
-        Me.TypeColumn.Width = 140
+        Me.TypeColumn.Width = 120
         '
         'SizeColumn
         '

@@ -89,6 +89,7 @@
     <Compile Include="ApplicationEvents.vb" />
     <Compile Include="My Project\AssemblyInfo.vb" />
     <Compile Include="Platform\NativeMethods.vb" />
+    <Compile Include="Platform\ShellIcons.vb" />
     <Compile Include="Platform\Win32DirectoryEnumerator.vb" />
     <Compile Include="UI\Explorer\ExplorerForm.vb">
       <SubType>Form</SubType>

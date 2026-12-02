@@ -13,6 +13,12 @@ Public Class ExplorerForm
     Private _contents As New FolderContents("", New List(Of FileEntry)())
     Private _loadCancellation As CancellationTokenSource
 
+    ' アイコン（M1-12）: 拡張子ごとのキャッシュと、ファイルごとに取ったもの
+    Private ReadOnly _keyIcons As New Dictionary(Of String, ShellIconInfo)(StringComparer.Ordinal)
+    Private ReadOnly _fileIcons As New Dictionary(Of String, Integer)(StringComparer.OrdinalIgnoreCase)
+    Private ReadOnly _pendingFileIcons As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+    Private _fileIconLoader As PerFileIconLoader
+
     ''' <summary>最初に開くフォルダ（Nothing なら %USERPROFILE%）。表示する前にホストが設定する。</summary>
     Friend Property InitialFolder As String
 
@@ -26,6 +32,8 @@ Public Class ExplorerForm
     Private Sub ExplorerForm_Load(sender As Object, e As EventArgs) Handles MyBase.Load
         ' 検索の範囲は「全体」から始める（03 §1.1 の (2)）
         ScopeComboBox.SelectedIndex = 0
+        ShellIcons.AttachSmallImageList(ItemList)
+        _fileIconLoader = New PerFileIconLoader(AddressOf FileIconLoaded)
         NavigateTo(If(InitialFolder, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)))
     End Sub
 
@@ -74,6 +82,10 @@ Public Class ExplorerForm
         ' 仮想リストは、項目の数が変わっても選択の番号を残すので、別のフォルダの項目が選ばれたままにならないように消す
         ItemList.SelectedIndices.Clear()
         IndexStatusLabel.Text = ""
+        ' ファイルごとのアイコンは、フォルダを移るたびに取り直す（前のフォルダの要求を捨て、失敗した結果も残さない）
+        _fileIcons.Clear()
+        _pendingFileIcons.Clear()
+        If _fileIconLoader IsNot Nothing Then _fileIconLoader.Reset()
         _contents = contents
         Text = If(String.IsNullOrEmpty(contents.Path), "MarkdownExplorer", IO.Path.GetFileName(contents.Path.TrimEnd("\"c)) & " - MarkdownExplorer")
         If Text.StartsWith(" - ", StringComparison.Ordinal) Then Text = contents.Path & Text
@@ -85,22 +97,53 @@ Public Class ExplorerForm
     ''' <summary>仮想リストの 1 行を作る（見えている行だけが呼ばれる）。</summary>
     Private Sub ItemList_RetrieveVirtualItem(sender As Object, e As RetrieveVirtualItemEventArgs) Handles ItemList.RetrieveVirtualItem
         Dim entry As FileEntry = _contents.Entries(e.ItemIndex)
-        Dim item As New ListViewItem(entry.Name)
+        Dim key As String = IconKey.ForEntry(entry)
+        Dim keyInfo As ShellIconInfo = IconForKey(If(key, IO.Path.GetExtension(entry.Name).ToLowerInvariant()))
+        Dim item As New ListViewItem(entry.Name) With {.ImageIndex = If(key IsNot Nothing, keyInfo.Index, PerFileIconIndex(entry, keyInfo))}
         item.SubItems.Add(If(entry.LastWriteTimeUtc = DateTime.MinValue, "", entry.LastWriteTimeUtc.ToLocalTime().ToString("yyyy/MM/dd HH:mm")))
-        item.SubItems.Add(TypeName(entry))
+        item.SubItems.Add(keyInfo.TypeName)
         item.SubItems.Add(FolderContents.FormatSize(entry))
         e.Item = item
     End Sub
 
-    ''' <summary>種類の表示（仮。M1-12 で OS の種類の名前にする）。</summary>
-    Private Shared Function TypeName(entry As FileEntry) As String
-        If entry.IsDirectory Then Return "ファイル フォルダー"
-        Dim extension As String = IO.Path.GetExtension(entry.Name)
-        Return If(String.IsNullOrEmpty(extension), "ファイル", extension.TrimStart("."c).ToUpperInvariant() & " ファイル")
+    ''' <summary>
+    ''' 拡張子ごとのアイコンと種類の名前（キャッシュ。ファイルに触れずに OS から取るので、UI スレッドで呼んでよい）。
+    ''' </summary>
+    Private Function IconForKey(key As String) As ShellIconInfo
+        Dim info As ShellIconInfo = Nothing
+        If Not _keyIcons.TryGetValue(key, info) Then
+            info = ShellIcons.ForKey(key)
+            _keyIcons(key) = info
+        End If
+        Return info
     End Function
+
+    ''' <summary>
+    ''' ファイルごとに違う種類（実行ファイル・ショートカットなど）のアイコンの番号。取れるまで拡張子のアイコンを出し、
+    ''' 別のスレッドで取ったら描き直す（04 §9。クラウドのみのファイルは IconKey が拡張子のキーを返すので、ここには来ない）。
+    ''' </summary>
+    Private Function PerFileIconIndex(entry As FileEntry, keyInfo As ShellIconInfo) As Integer
+        Dim fullPath As String = IO.Path.Combine(_contents.Path, entry.Name)
+        Dim index As Integer
+        If _fileIcons.TryGetValue(fullPath, index) Then Return If(index >= 0, index, keyInfo.Index)
+        If _pendingFileIcons.Add(fullPath) Then _fileIconLoader.Request(fullPath)
+        Return keyInfo.Index
+    End Function
+
+    Private Sub FileIconLoaded(path As String, index As Integer)
+        _pendingFileIcons.Remove(path)
+        _fileIcons(path) = index
+        ItemList.Invalidate()
+    End Sub
+
+    ''' <summary>一覧のハンドルが作り直されたら、システムのイメージリストを貼り直す。</summary>
+    Private Sub ItemList_HandleCreated(sender As Object, e As EventArgs) Handles ItemList.HandleCreated
+        ShellIcons.AttachSmallImageList(ItemList)
+    End Sub
 
     Private Sub ExplorerForm_FormClosed(sender As Object, e As FormClosedEventArgs) Handles MyBase.FormClosed
         If _loadCancellation IsNot Nothing Then _loadCancellation.Cancel()
+        If _fileIconLoader IsNot Nothing Then _fileIconLoader.Dispose()
     End Sub
 
 End Class

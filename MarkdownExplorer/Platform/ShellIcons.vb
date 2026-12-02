@@ -1,0 +1,166 @@
+﻿Imports System.Collections.Concurrent
+Imports System.IO
+Imports System.Runtime.InteropServices
+Imports System.Threading
+
+Namespace Platform
+
+    ''' <summary>
+    ''' OS のアイコンと種類の名前（04 §9、M1-12）。アイコンはシステムのイメージリスト（小さいアイコン）の番号で扱い、一覧にそのまま貼る。
+    ''' シェル API には \\?\ を付けずに渡す（04 §9）。
+    ''' </summary>
+    Friend NotInheritable Class ShellIcons
+
+        Private Sub New()
+        End Sub
+
+        <StructLayout(LayoutKind.Sequential, CharSet:=CharSet.Unicode)>
+        Private Structure SHFILEINFO
+            Public hIcon As IntPtr
+            Public iIcon As Integer
+            Public dwAttributes As UInteger
+            <MarshalAs(UnmanagedType.ByValTStr, SizeConst:=260)> Public szDisplayName As String
+            <MarshalAs(UnmanagedType.ByValTStr, SizeConst:=80)> Public szTypeName As String
+        End Structure
+
+        Private Const SHGFI_SMALLICON As UInteger = &H1UI
+        Private Const SHGFI_USEFILEATTRIBUTES As UInteger = &H10UI
+        Private Const SHGFI_TYPENAME As UInteger = &H400UI
+        Private Const SHGFI_SYSICONINDEX As UInteger = &H4000UI
+        Private Const FILE_ATTRIBUTE_DIRECTORY As UInteger = &H10UI
+        Private Const FILE_ATTRIBUTE_NORMAL As UInteger = &H80UI
+        Private Const LVM_SETIMAGELIST As Integer = &H1003
+        Private Const LVSIL_SMALL As Integer = 1
+        Private Const GWL_STYLE As Integer = -16
+        Private Const LVS_SHAREIMAGELISTS As Integer = &H40
+
+        <DllImport("shell32.dll", CharSet:=CharSet.Unicode, EntryPoint:="SHGetFileInfoW", ExactSpelling:=True)>
+        Private Shared Function SHGetFileInfo(pszPath As String, dwFileAttributes As UInteger, ByRef psfi As SHFILEINFO, cbFileInfo As UInteger, uFlags As UInteger) As IntPtr
+        End Function
+
+        <DllImport("user32.dll", CharSet:=CharSet.Unicode, EntryPoint:="SendMessageW", ExactSpelling:=True)>
+        Private Shared Function SendMessage(hWnd As IntPtr, msg As Integer, wParam As IntPtr, lParam As IntPtr) As IntPtr
+        End Function
+
+        <DllImport("user32.dll", EntryPoint:="GetWindowLongW", ExactSpelling:=True)>
+        Private Shared Function GetWindowLong(hWnd As IntPtr, nIndex As Integer) As Integer
+        End Function
+
+        <DllImport("user32.dll", EntryPoint:="SetWindowLongW", ExactSpelling:=True)>
+        Private Shared Function SetWindowLong(hWnd As IntPtr, nIndex As Integer, dwNewLong As Integer) As Integer
+        End Function
+
+        Private Shared ReadOnly InfoSize As UInteger = CUInt(Marshal.SizeOf(GetType(SHFILEINFO)))
+
+        ''' <summary>
+        ''' 一覧に、システムのイメージリスト（小さいアイコン）を貼る。イメージリストはプロセスで共有なので、一覧が壊されたときに一緒に壊させない
+        ''' （LVS_SHAREIMAGELISTS）。ハンドルを作り直したときも呼ぶ。
+        ''' 一覧の SmallImageList（WinForms の ImageList）は意図して設定しない（設定すると共有のイメージリストが置き換わる）。
+        ''' ImageIndex は ImageList がなくても、そのまま OS に渡る。
+        ''' アイコンの大きさは主モニターの DPI のもの（システムのイメージリストは共有なので、ウィンドウごとには変えられない）。
+        ''' </summary>
+        Friend Shared Sub AttachSmallImageList(list As ListView)
+            Dim info As New SHFILEINFO()
+            ' イメージリストを得るだけなので、ファイルに触れない呼び方にする
+            Dim imageList As IntPtr = SHGetFileInfo("file", FILE_ATTRIBUTE_NORMAL, info, InfoSize, SHGFI_SYSICONINDEX Or SHGFI_SMALLICON Or SHGFI_USEFILEATTRIBUTES)
+            If imageList = IntPtr.Zero Then Return
+            SetWindowLong(list.Handle, GWL_STYLE, GetWindowLong(list.Handle, GWL_STYLE) Or LVS_SHAREIMAGELISTS)
+            SendMessage(list.Handle, LVM_SETIMAGELIST, New IntPtr(LVSIL_SMALL), imageList)
+        End Sub
+
+        ''' <summary>
+        ''' 拡張子（<see cref="Core.FileSystem.IconKey"/> のキー）ごとのアイコンの番号と種類の名前。ファイルに触れない（SHGFI_USEFILEATTRIBUTES）。
+        ''' </summary>
+        Friend Shared Function ForKey(key As String) As ShellIconInfo
+            Dim isFolder As Boolean = key = Core.FileSystem.IconKey.Folder
+            Dim info As New SHFILEINFO()
+            Dim result As IntPtr = SHGetFileInfo(If(isFolder, "folder", "file" & key), If(isFolder, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL), info, InfoSize,
+                                                 SHGFI_SYSICONINDEX Or SHGFI_SMALLICON Or SHGFI_TYPENAME Or SHGFI_USEFILEATTRIBUTES)
+            If result = IntPtr.Zero Then Return New ShellIconInfo(-1, "")
+            Return New ShellIconInfo(info.iIcon, info.szTypeName)
+        End Function
+
+        ''' <summary>ファイルから個別にアイコンの番号を取る（ファイルを読む。UI スレッドから呼ばない）。取れなければ -1。</summary>
+        Friend Shared Function IndexForFile(path As String) As Integer
+            Dim info As New SHFILEINFO()
+            Dim result As IntPtr = SHGetFileInfo(path, 0UI, info, InfoSize, SHGFI_SYSICONINDEX Or SHGFI_SMALLICON)
+            Return If(result = IntPtr.Zero, -1, info.iIcon)
+        End Function
+
+    End Class
+
+    ''' <summary>アイコンの番号（システムのイメージリスト）と、種類の名前。</summary>
+    Friend NotInheritable Class ShellIconInfo
+
+        Friend Sub New(index As Integer, typeName As String)
+            Me.Index = index
+            Me.TypeName = typeName
+        End Sub
+
+        Friend ReadOnly Property Index As Integer
+        Friend ReadOnly Property TypeName As String
+
+    End Class
+
+    ''' <summary>
+    ''' ファイルごとのアイコンを、専用の STA スレッドで取る（シェル API は COM を使うため STA で呼ぶ。ファイルを読むので UI スレッドで呼ばない）。
+    ''' 結果は、作ったときに渡した同期コンテキスト（UI スレッド）で知らせる。
+    ''' </summary>
+    Friend NotInheritable Class PerFileIconLoader
+        Implements IDisposable
+
+        Private ReadOnly _queue As New BlockingCollection(Of Tuple(Of String, Integer))()
+        Private ReadOnly _context As SynchronizationContext
+        Private ReadOnly _loaded As Action(Of String, Integer)
+        Private ReadOnly _worker As Thread
+        ''' <summary>世代（フォルダを移るたびに上げる）。古い世代の要求は取らずに捨てる。</summary>
+        Private _generation As Integer
+        Private _disposed As Integer
+
+        ''' <summary>loaded（パス、アイコンの番号）は UI スレッドで呼ばれる（今の世代の結果だけ）。</summary>
+        Friend Sub New(loaded As Action(Of String, Integer))
+            _context = SynchronizationContext.Current
+            If _context Is Nothing Then Throw New InvalidOperationException("UI スレッドで作る。")
+            _loaded = loaded
+            _worker = New Thread(AddressOf Work) With {.IsBackground = True, .Name = "PerFileIconLoader", .Priority = ThreadPriority.BelowNormal}
+            _worker.SetApartmentState(ApartmentState.STA)
+            _worker.Start()
+        End Sub
+
+        ''' <summary>それまでの要求を捨てる（フォルダを移ったとき。待っている要求の後ろに、新しいフォルダの要求が並ばないように）。</summary>
+        Friend Sub Reset()
+            Interlocked.Increment(_generation)
+        End Sub
+
+        ''' <summary>アイコンを取るファイルを足す（重複は呼び出し側で除く）。</summary>
+        Friend Sub Request(path As String)
+            If Volatile.Read(_disposed) = 0 Then _queue.Add(Tuple.Create(path, Volatile.Read(_generation)))
+        End Sub
+
+        Private Sub Work()
+            For Each request As Tuple(Of String, Integer) In _queue.GetConsumingEnumerable()
+                If Volatile.Read(_disposed) <> 0 Then Exit For
+                If request.Item2 <> Volatile.Read(_generation) Then Continue For
+                Dim index As Integer = -1
+                Try
+                    index = ShellIcons.IndexForFile(request.Item1)
+                Catch ex As Exception
+                    ' アイコンが取れなくても、拡張子のアイコンのまま続ける（スレッドを終わらせない）
+                    AppServices.Log.Write(Core.Logging.LogLevel.Warning, "アイコンを取れなかった: " & request.Item1, ex)
+                End Try
+                Dim generation As Integer = request.Item2
+                _context.Post(
+                    Sub(state)
+                        If Volatile.Read(_disposed) = 0 AndAlso generation = Volatile.Read(_generation) Then _loaded(request.Item1, index)
+                    End Sub, Nothing)
+            Next
+        End Sub
+
+        ''' <summary>待っている要求を捨てて、スレッドを終わらせる（取っている途中の 1 件は終わるまで待たない）。</summary>
+        Public Sub Dispose() Implements IDisposable.Dispose
+            If Interlocked.Exchange(_disposed, 1) = 0 Then _queue.CompleteAdding()
+        End Sub
+
+    End Class
+
+End Namespace
