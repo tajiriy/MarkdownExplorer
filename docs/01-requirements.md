@@ -78,7 +78,7 @@
 | Web 表示 | Microsoft Edge WebView2 Runtime（Windows 11 標準搭載） |
 | プロセス | 64bit |
 | 権限 | 管理者権限不要 |
-| 配布 | zip 展開（インストーラなし）を想定 |
+| 配布 | GitHub のリリースで zip を配布し、展開して使う（インストーラなし） |
 
 ## 7. 非機能要件
 
