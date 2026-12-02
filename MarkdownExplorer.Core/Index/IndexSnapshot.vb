@@ -112,12 +112,22 @@ Namespace Index
         ''' </summary>
         ''' <param name="createdUtc">作成日時（UTC。既定は今。テストで差し替える）。</param>
         Public Shared Sub Write(index As NameIndex, roots As IEnumerable(Of SnapshotRoot), path As String, Optional createdUtc As DateTime? = Nothing)
+            WriteTemporary(index, roots, path, createdUtc)
+            Commit(path)
+        End Sub
+
+        ''' <summary>
+        ''' スナップショットを一時ファイル（<c>path</c> + <c>.tmp</c>）に書く（OS のキャッシュまで。ディスクへの書き出しと置き換えは <see cref="Commit"/>）。
+        ''' 索引の読み取りのロックの中で呼び、ディスクへの書き出しはロックの外で行う（定期の保存で、スキャンの書き込みを長く待たせないため。04 §4.5、M1-58）。
+        ''' 失敗したら一時ファイルを消して、例外をそのまま投げる。
+        ''' </summary>
+        Public Shared Sub WriteTemporary(index As NameIndex, roots As IEnumerable(Of SnapshotRoot), path As String, Optional createdUtc As DateTime? = Nothing)
             If index Is Nothing Then Throw New ArgumentNullException(NameOf(index))
             If roots Is Nothing Then Throw New ArgumentNullException(NameOf(roots))
             If String.IsNullOrEmpty(path) Then Throw New ArgumentException("保存先がありません。", NameOf(path))
             Dim folder As String = IO.Path.GetDirectoryName(path)
             If Not String.IsNullOrEmpty(folder) Then Directory.CreateDirectory(folder)
-            Dim temporary As String = path & ".tmp"
+            Dim temporary As String = TemporaryPathOf(path)
             Try
                 Using file As New FileStream(temporary, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 16)
                     Using hashing As New HashingStream(file)
@@ -128,6 +138,22 @@ Namespace Index
                         Dim checksum As Byte() = hashing.GetHashAndReset()
                         file.Write(checksum, 0, checksum.Length)
                     End Using
+                End Using
+            Catch
+                DeleteTemporary(temporary)
+                Throw
+            End Try
+        End Sub
+
+        ''' <summary>
+        ''' <see cref="WriteTemporary"/> で書いた一時ファイルをディスクへ書き出し（fsync）、元のファイルと置き換える（途中で落ちても元のファイルが残る）。
+        ''' 索引のロックの外で呼んでよい。失敗したら一時ファイルを消して、例外をそのまま投げる。
+        ''' </summary>
+        Public Shared Sub Commit(path As String)
+            If String.IsNullOrEmpty(path) Then Throw New ArgumentException("保存先がありません。", NameOf(path))
+            Dim temporary As String = TemporaryPathOf(path)
+            Try
+                Using file As New FileStream(temporary, FileMode.Open, FileAccess.ReadWrite, FileShare.None)
                     file.Flush(True)
                 End Using
                 If File.Exists(path) Then
@@ -136,12 +162,20 @@ Namespace Index
                     File.Move(temporary, path)
                 End If
             Catch
-                Try
-                    If File.Exists(temporary) Then File.Delete(temporary)
-                Catch cleanupFailure As Exception When TypeOf cleanupFailure Is IOException OrElse TypeOf cleanupFailure Is UnauthorizedAccessException
-                    ' 一時ファイルを消せなくても、元の失敗のほうを投げる（一時ファイルは次に書くときに上書きする）
-                End Try
+                DeleteTemporary(temporary)
                 Throw
+            End Try
+        End Sub
+
+        Private Shared Function TemporaryPathOf(path As String) As String
+            Return path & ".tmp"
+        End Function
+
+        Private Shared Sub DeleteTemporary(temporary As String)
+            Try
+                If File.Exists(temporary) Then File.Delete(temporary)
+            Catch cleanupFailure As Exception When TypeOf cleanupFailure Is IOException OrElse TypeOf cleanupFailure Is UnauthorizedAccessException
+                ' 一時ファイルを消せなくても、元の失敗のほうを投げる（一時ファイルは次に書くときに上書きする）
             End Try
         End Sub
 

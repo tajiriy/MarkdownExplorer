@@ -98,7 +98,7 @@ Public Class HostForm
     Private Sub Window_FormClosed(sender As Object, e As FormClosedEventArgs)
         _windows.Remove(DirectCast(sender, Form))
         If _windows.Count > 0 OrElse _closingWindows Then Return
-        ' 最後の見えるウィンドウが閉じた。設定を保存してから終える（M1-25）。索引の保存（M1-58）と、保存中の起動要求での取りやめ（M2-58）はここに足す
+        ' 最後の見えるウィンドウが閉じた。設定と索引を保存してから終える（M1-25・M1-58）。保存中の起動要求での取りやめ（M2-58）はここに足す
         AppServices.Log.Write(LogLevel.Info, "最後のウィンドウが閉じたので終了する")
         SaveAndClose(e.CloseReason = CloseReason.WindowsShutDown)
     End Sub
@@ -110,9 +110,10 @@ Public Class HostForm
     Private Async Sub SaveAndClose(shuttingDown As Boolean)
         If shuttingDown Then
             AppServices.SaveSettings()
+            AppServices.SaveIndex()
         Else
             Try
-                Await AppServices.SaveSettingsAsync()
+                Await Task.WhenAll(AppServices.SaveSettingsAsync(), AppServices.SaveIndexAsync())
             Catch ex As Exception
                 AppServices.Log.Write(LogLevel.Error, "終了時の保存の途中で想定外のエラー", ex)
             End Try
@@ -143,8 +144,10 @@ Public Class HostForm
             If _windows.Count > 0 Then
                 e.Cancel = True
             Else
-                ' ウィンドウを閉じ終えた（この経路では Window_FormClosed から保存しないので、ここで同期で保存する）
+                ' ウィンドウを閉じ終えた（この経路では Window_FormClosed から保存しないので、ここで同期で保存する。外から閉じる要求が
+                ' 届いたときだけのまれな経路で、すぐ終えるので、UI スレッドで待つ。索引が大きいと 1 秒ほど）
                 AppServices.SaveSettings()
+                AppServices.SaveIndex()
             End If
         End If
         MyBase.OnFormClosing(e)

@@ -180,7 +180,27 @@ Friend NotInheritable Class AppServices
         End SyncLock
     End Sub
 
-    ''' <summary>名前索引のサービスを止めてから、ログを書き終えて閉じる（スナップショットの保存は M1-58）。</summary>
+    ''' <summary>
+    ''' 名前索引のスナップショットを、変わっていれば呼んだスレッドで保存する（終了時。M1-58。ログオフ・シャットダウンのときは同期で）。
+    ''' 保存できなかったら記録して戻る（終了の途中なので、知らせない）。
+    ''' </summary>
+    Friend Shared Sub SaveIndex()
+        Dim index As IndexService = _index
+        If index Is Nothing Then Return
+        Try
+            index.SaveSnapshotIfChanged()
+        Catch ex As Exception
+            Log.Write(LogLevel.Error, "終了時に索引を保存する途中で想定外のエラー", ex)
+        End Try
+    End Sub
+
+    ''' <summary>名前索引のスナップショットを、変わっていれば UI スレッドの外で保存する（最後のウィンドウが閉じたとき。M1-58）。</summary>
+    Friend Shared Function SaveIndexAsync() As Task
+        If _index Is Nothing Then Return Task.CompletedTask
+        Return Task.Run(AddressOf SaveIndex)
+    End Function
+
+    ''' <summary>名前索引のサービスを止めてから、ログを書き終えて閉じる（スナップショットは、その前にホストが保存している）。</summary>
     Friend Shared Sub Shutdown()
         Dim index As IndexService = Threading.Interlocked.Exchange(_index, Nothing)
         If index IsNot Nothing Then

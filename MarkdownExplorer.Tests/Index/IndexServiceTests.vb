@@ -23,6 +23,7 @@ Public Class IndexServiceTests
         Public Now As New DateTime(2026, 12, 3, 12, 0, 0, DateTimeKind.Utc)
         Public Service As IndexService
         Public ReadOnly Log As New MemoryLog()
+        Public SaveInterval As TimeSpan = TimeSpan.FromMinutes(10)
 
         ''' <summary>記録の中身（テストが失敗したときの手がかり）。</summary>
         Public Function LogText() As String
@@ -66,7 +67,7 @@ Public Class IndexServiceTests
                 .SnapshotPath = SnapshotPath, .Clock = Function() Now, .ExpandEnvironment = Function(text) text,
                 .EnumerationTimeout = TimeSpan.FromSeconds(5), .ConnectionTimeout = TimeSpan.FromSeconds(30),
                 .ChangeInterval = TimeSpan.FromMilliseconds(20), .ReconnectInterval = TimeSpan.FromMilliseconds(50),
-                .MaxScheduleWait = TimeSpan.FromMilliseconds(50), .Log = Log})
+                .MaxScheduleWait = TimeSpan.FromMilliseconds(50), .SaveInterval = SaveInterval, .Log = Log})
             Service.Start(Settings)
             Return Service
         End Function
@@ -240,6 +241,36 @@ Public Class IndexServiceTests
             Finally
                 release.Set()
             End Try
+        End Using
+    End Sub
+
+    ''' <summary>
+    ''' スナップショットは、変わったときだけ書く（読み込んだままなら書かない）。定期の保存は、変わっていれば書くので、次の起動で変更監視の反映が
+    ''' 残っている（04 §4.5、M1-58）。
+    ''' </summary>
+    <TestMethod>
+    Public Sub SavesOnlyWhenChanged()
+        Using fixture As New Fixture()
+            ' 起動時に再スキャンするルートがあると、索引の版が進む（中身が変わらなくても、次の定期の保存で書く）。ここでは再スキャンしないようにする
+            fixture.Nas.Rescan = RescanPolicy.Interval
+            fixture.Restart()
+            fixture.SaveInterval = TimeSpan.FromMilliseconds(100)
+            Dim service As IndexService = fixture.Restart()
+            Assert.IsFalse(service.HasUnsavedChanges, "読み込んだスナップショットのまま")
+            Assert.IsFalse(service.SaveSnapshotIfChanged())
+
+            Dim written As DateTime = File.GetLastWriteTimeUtc(fixture.SnapshotPath)
+            fixture.Tree.AddFile("C:\data\live.md", 8)
+            fixture.Factory.Find("C:\data").RaiseCreated("C:\data\live.md")
+            Assert.IsTrue(Fixture.Eventually(Function() fixture.Has("C:\data\live.md")))
+            Assert.IsTrue(Fixture.Eventually(Function() Not service.HasUnsavedChanges), "定期の保存で書く")
+            Assert.IsTrue(File.GetLastWriteTimeUtc(fixture.SnapshotPath) >= written)
+
+            ' 保存せずに止めても、定期の保存で書いた変更は次の起動で残る（データのルートは期限が来ていないので、再スキャンしない）
+            service.Dispose()
+            fixture.Service = Nothing
+            fixture.Restart()
+            Assert.IsTrue(fixture.Has("C:\data\live.md"))
         End Using
     End Sub
 

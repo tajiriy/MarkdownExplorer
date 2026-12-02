@@ -26,6 +26,26 @@ Public Class IndexSnapshotTests
         End Get
     End Property
 
+    ''' <summary>
+    ''' 一時ファイルへの書き出し（ロックの中）と、ディスクへの書き出し・置き換え（ロックの外）に分けても、まとめて書いたときと同じファイルになる
+    ''' （04 §4.5、M1-58）。一時ファイルがなければ置き換えない。
+    ''' </summary>
+    <TestMethod>
+    Public Sub WritesInTwoSteps()
+        Dim created As New DateTime(2026, 12, 3, 0, 0, 0, DateTimeKind.Utc)
+        IndexSnapshot.Write(CreateIndex(), Roots(), SnapshotPath, created)
+        Dim whole As Byte() = File.ReadAllBytes(SnapshotPath)
+        File.Delete(SnapshotPath)
+        IndexSnapshot.WriteTemporary(CreateIndex(), Roots(), SnapshotPath, created)
+        Assert.IsFalse(File.Exists(SnapshotPath), "置き換えるまでは、元のファイルのまま")
+        Assert.IsTrue(File.Exists(SnapshotPath & ".tmp"))
+        IndexSnapshot.Commit(SnapshotPath)
+        CollectionAssert.AreEqual(whole, File.ReadAllBytes(SnapshotPath))
+        Assert.IsFalse(File.Exists(SnapshotPath & ".tmp"))
+        Assert.ThrowsExactly(Of FileNotFoundException)(Sub() IndexSnapshot.Commit(SnapshotPath))
+        CollectionAssert.AreEqual(whole, File.ReadAllBytes(SnapshotPath), "一時ファイルがなければ、元のファイルはそのまま")
+    End Sub
+
     Private Shared Function CreateIndex() As NameIndex
         Dim index As New NameIndex(New TextNormalizer(True))
         Dim root As Integer = index.Add(-1, "C:\", EntryFlags.Directory, 0US, 0, 0)

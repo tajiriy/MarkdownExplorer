@@ -49,6 +49,9 @@ Namespace Index
         ''' <summary>スキャンが失敗したルートを、方針の期限で回し直さない時間（確かめるたびに再スキャンしないように）。</summary>
         Public Property FailureBackoff As TimeSpan = TimeSpan.FromHours(1)
 
+        ''' <summary>スナップショットの定期の保存の間隔（変わっていれば保存する。04 §4.5）。</summary>
+        Public Property SaveInterval As TimeSpan = TimeSpan.FromMinutes(10)
+
     End Class
 
     ''' <summary>
@@ -99,8 +102,12 @@ Namespace Index
         Private _monitor As RootConnectionMonitor
         Private _worker As Thread
         Private _timer As Thread
+        Private _saver As Thread
         Private _busy As Integer
         Private _disposed As Integer
+        ' 保存は 1 本ずつ（定期の保存と終了時の保存が、同じ一時ファイルを書かないように）。前に保存した索引の版（-1 はまだ）
+        Private ReadOnly _saveGate As New Object()
+        Private _savedVersion As Long = -1
 
         Public Sub New(options As IndexServiceOptions)
             If options Is Nothing Then Throw New ArgumentNullException(NameOf(options))
@@ -228,6 +235,8 @@ Namespace Index
             End Select
             Dim index As NameIndex = If(loaded.Status = SnapshotLoadStatus.Loaded, loaded.Index, New NameIndex(normalizer))
             Dim store As New IndexStore(index, _log)
+            ' 読み込んだスナップショットのままなら、保存しなくてよい（読めなかった・なかったときは、変わったものとして扱う）
+            If loaded.Status = SnapshotLoadStatus.Loaded Then Interlocked.Exchange(_savedVersion, store.Version)
             Volatile.Write(_store, store)
             RaiseLoaded()
 
@@ -296,6 +305,9 @@ Namespace Index
             ' 5. スナップショットがなかった・捨てたなら、書き直す（壊れたファイルを毎回確かめて捨てないように）。取り消された（終了中）なら書かない
             token.ThrowIfCancellationRequested()
             If loaded.Status = SnapshotLoadStatus.NotFound OrElse loaded.Status = SnapshotLoadStatus.Discarded Then SaveSnapshot()
+            ' 定期の保存を始める（読めなかったスナップショットも、ここから先は今の索引で上書きしてよい）
+            _saver = New Thread(AddressOf SaveLoop) With {.IsBackground = True, .Name = "MarkdownExplorer.IndexSave", .Priority = ThreadPriority.BelowNormal}
+            _saver.Start()
             _log.Write(LogLevel.Info, String.Format(Globalization.CultureInfo.InvariantCulture, "索引の起動の流れを終えた: {0} 件、{1:F1} 秒",
                                                     store.Read(Function(current) current.Count - current.DeletedCount), watch.Elapsed.TotalSeconds))
         End Sub
@@ -527,28 +539,68 @@ Namespace Index
             Return New RootScanner(_enumerator, _rules, _layout, _log)
         End Function
 
+        ''' <summary>前に保存した後に、索引が変わったか（読み込んだスナップショットのままなら False）。</summary>
+        Public ReadOnly Property HasUnsavedChanges As Boolean
+            Get
+                Dim store As IndexStore = Me.Store
+                Return store IsNot Nothing AndAlso store.Version <> Interlocked.Read(_savedVersion)
+            End Get
+        End Property
+
         ''' <summary>
-        ''' スナップショットを書く（索引の読み取りのロックの中で。04 §4.5）。書けなければ記録する。定期の保存と終了時の保存は M1-58。
+        ''' スナップショットを書く（04 §4.5、M1-58）。索引の読み取りのロックの中では一時ファイルへの書き出しまでにし、ディスクへの書き出しと置き換えは
+        ''' ロックの外で行う（スキャン・変更監視の書き込みを長く待たせない）。保存は 1 本ずつ。書けなければ記録して False を返す。
+        ''' どのスレッドから呼んでもよい（UI スレッドからは呼ばない。大きな索引では数百 ms かかる）。
         ''' </summary>
-        Public Sub SaveSnapshot()
+        Public Function SaveSnapshot() As Boolean
             Dim store As IndexStore = Me.Store
-            If store Is Nothing Then Return
-            Dim roots As List(Of SnapshotRoot)
-            SyncLock _gate
-                roots = _snapshotRoots.Values.ToList()
+            If store Is Nothing Then Return False
+            SyncLock _saveGate
+                Dim roots As List(Of SnapshotRoot)
+                SyncLock _gate
+                    roots = _snapshotRoots.Values.ToList()
+                End SyncLock
+                Dim watch As Diagnostics.Stopwatch = Diagnostics.Stopwatch.StartNew()
+                Dim version As Long
+                Dim locked As TimeSpan
+                Try
+                    store.Read(
+                        Function(index)
+                            ' 版は書き込みのロックの中で進むので、読み取りのロックの中で取れば、書く中身と一致する
+                            version = store.Version
+                            IndexSnapshot.WriteTemporary(index, roots, _options.SnapshotPath, _clock.Invoke())
+                            Return True
+                        End Function)
+                    locked = watch.Elapsed
+                    IndexSnapshot.Commit(_options.SnapshotPath)
+                Catch ex As Exception When TypeOf ex Is IOException OrElse TypeOf ex Is UnauthorizedAccessException
+                    _log.Write(LogLevel.Error, "索引のスナップショットを書けなかった: " & _options.SnapshotPath, ex)
+                    Return False
+                End Try
+                Interlocked.Exchange(_savedVersion, version)
+                _log.Write(LogLevel.Info, String.Format(Globalization.CultureInfo.InvariantCulture, "索引のスナップショットを書いた: {0}（全体 {1:F0} ms、うちロックの中 {2:F0} ms）",
+                                                        _options.SnapshotPath, watch.Elapsed.TotalMilliseconds, locked.TotalMilliseconds))
+                Return True
             End SyncLock
-            Dim watch As Diagnostics.Stopwatch = Diagnostics.Stopwatch.StartNew()
-            Try
-                store.Read(
-                    Function(index)
-                        IndexSnapshot.Write(index, roots, _options.SnapshotPath, _clock.Invoke())
-                        Return True
-                    End Function)
-                _log.Write(LogLevel.Info, String.Format(Globalization.CultureInfo.InvariantCulture, "索引のスナップショットを書いた: {0}（{1:F0} ms）",
-                                                        _options.SnapshotPath, watch.Elapsed.TotalMilliseconds))
-            Catch ex As Exception When TypeOf ex Is IOException OrElse TypeOf ex Is UnauthorizedAccessException
-                _log.Write(LogLevel.Error, "索引のスナップショットを書けなかった: " & _options.SnapshotPath, ex)
-            End Try
+        End Function
+
+        ''' <summary>前に保存した後に索引が変わっていれば、スナップショットを書く（定期の保存・終了時の保存。M1-58）。書いたら True。</summary>
+        Public Function SaveSnapshotIfChanged() As Boolean
+            If Not HasUnsavedChanges Then Return False
+            Return SaveSnapshot()
+        End Function
+
+        ''' <summary>定期の保存（専用のスレッド。<see cref="IndexServiceOptions.SaveInterval"/> ごとに、変わっていれば保存する）。</summary>
+        Private Sub SaveLoop()
+            Dim token As CancellationToken = _cancel.Token
+            While Not token.WaitHandle.WaitOne(_options.SaveInterval)
+                Try
+                    SaveSnapshotIfChanged()
+                Catch ex As Exception
+                    ' 想定していない失敗。記録して、次の保存を続ける
+                    _log.Write(LogLevel.Error, "索引のスナップショットの定期の保存に失敗した", ex)
+                End Try
+            End While
         End Sub
 
         Private Sub RaiseLoaded()
@@ -573,6 +625,7 @@ Namespace Index
             If monitor IsNot Nothing Then monitor.Dispose()
             If _batcher IsNot Nothing Then _batcher.Dispose()
             If _timer IsNot Nothing Then _timer.Join()
+            If _saver IsNot Nothing Then _saver.Join()
             If _watchers IsNot Nothing Then _watchers.Dispose()
             _enumerator.Dispose()
             Dim store As IndexStore = Volatile.Read(_store)
