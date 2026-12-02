@@ -42,7 +42,7 @@ Namespace Search
             ElseIf Text.StartsWith(ExtensionPrefix, StringComparison.OrdinalIgnoreCase) Then
                 Kind = TermKind.Extension
                 Argument = Text.Substring(ExtensionPrefix.Length)
-                Extensions = Argument.Split(";"c).Select(Function(part) part.Trim().TrimStart("."c)).Where(Function(part) part.Length > 0).
+                Extensions = Argument.Split(";"c).Select(Function(part) part.Trim().TrimStart(DotChars)).Where(Function(part) part.Length > 0).
                     Distinct(StringComparer.OrdinalIgnoreCase).ToList()
             ElseIf Text.IndexOf("*"c) >= 0 OrElse Text.IndexOf("?"c) >= 0 Then
                 Kind = TermKind.Wildcard
@@ -64,6 +64,11 @@ Namespace Search
         ''' 全角と半角を区別しない（02 §3.5）ので、全角で打った区切り文字もパスを含む語にする（07 §1 #48）。
         ''' </summary>
         Friend Shared ReadOnly SeparatorChars As Char() = {"\"c, "/"c, ChrW(&HFF3C), ChrW(&HFF0F), ChrW(&HFE68)}
+
+        ''' <summary>
+        ''' 拡張子の頭から外す点。検索用の正規化（04 §4.2）で <c>.</c> になる文字（<c>.</c> と、全角の <c>．</c>、小さい <c>﹒</c>、<c>․</c>。07 §1 #50）。
+        ''' </summary>
+        Friend Shared ReadOnly DotChars As Char() = {"."c, ChrW(&HFF0E), ChrW(&HFE52), ChrW(&H2024)}
 
         ''' <summary>正規表現の語の頭（大文字小文字は区別しない）。</summary>
         Friend Const RegexPrefix As String = "re:"

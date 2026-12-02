@@ -320,11 +320,36 @@ Public Class NameSearcherTests
         CollectionAssert.AreEqual({"D:\proj\docs2", "D:\proj\docs2\a.md", "D:\proj\docs2\x／y.txt"}, FoundPaths(index, "proj\docs"), "詰め直した後も同じ")
     End Sub
 
-    ''' <summary>まだ扱えない種類の語（ext:・re:・除外。M1-68・M1-69）は例外。取り消し。</summary>
+    ''' <summary>
+    ''' ext:（02 §3.4、M1-68）: ファイルの名前が「. + 拡張子」で終わるか。; 区切りで複数、先頭の . は外す、大文字小文字・全角半角を区別しない。. を含む拡張子も。
+    ''' フォルダは一致しない（07 §1 #50）。質は部分一致。
+    ''' </summary>
+    <TestMethod>
+    Public Sub FiltersByExtension()
+        Dim index As New NameIndex(New TextNormalizer(True))
+        Dim root As Integer = index.Add(-1, "D:\", EntryFlags.Directory, 0US, 0, 0)
+        For Each name As String In {"spec.md", "README.MD", "notes.txt", "a.mdx", "backup.tar.gz", ".md", "noext"}
+            index.Add(root, name, EntryFlags.None, 0US, 0, 0)
+        Next
+        index.Add(root, "folder.md", EntryFlags.Directory, 0US, 0, 0)
+        CollectionAssert.AreEqual({"D:\spec.md", "D:\README.MD", "D:\.md"}, FoundPaths(index, "ext:md"), "フォルダは一致しない")
+        CollectionAssert.AreEqual({"D:\spec.md", "D:\README.MD", "D:\notes.txt", "D:\.md"}, FoundPaths(index, "EXT:.md;TXT"))
+        CollectionAssert.AreEqual(FoundPaths(index, "ext:md"), FoundPaths(index, "ext:ｍｄ"), "全角")
+        CollectionAssert.AreEqual(FoundPaths(index, "ext:md"), FoundPaths(index, "ext:．ｍｄ"), "全角の点も外す")
+        CollectionAssert.AreEqual(FoundPaths(index, "ext:md;txt"), FoundPaths(index, """ext: md ; .txt"""), "空白は外す")
+        Assert.IsTrue(SearchQuery.Parse("ext:．").IsEmpty, "全角の点だけは中身のない ext:")
+        CollectionAssert.AreEqual({"D:\backup.tar.gz"}, FoundPaths(index, "ext:tar.gz"))
+        CollectionAssert.AreEqual({"D:\backup.tar.gz"}, FoundPaths(index, "ext:gz"))
+        CollectionAssert.AreEqual({"D:\spec.md:Exact"}, FoundPaths(index, "ext:md spec"), "名前の語と組み合わせると、質は名前の語の質")
+        CollectionAssert.AreEqual({"D:\notes.txt", "D:\a.mdx"}, FoundPaths(index, "ext:txt|ext:mdx"))
+        Assert.AreEqual(0, FoundPaths(index, "ext:zip").Length)
+    End Sub
+
+    ''' <summary>まだ扱えない種類の語（re:・除外。M3-32・M1-69）は例外。取り消し。</summary>
     <TestMethod>
     Public Sub RejectsUnsupportedTermsAndHonorsCancellation()
         Dim index As NameIndex = CreateIndex()
-        For Each query As String In {"ext:md", "re:^spec", "spec !old", "!docs\spec", "!*.md"}
+        For Each query As String In {"re:^spec", "spec !old", "!docs\spec", "!*.md", "!ext:md"}
             Assert.ThrowsExactly(Of NotSupportedException)(Function() NameSearcher.Search(index, SearchQuery.Parse(query)), query)
         Next
         Using source As New CancellationTokenSource()
