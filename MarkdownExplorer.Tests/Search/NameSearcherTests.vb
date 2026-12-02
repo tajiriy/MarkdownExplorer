@@ -345,11 +345,80 @@ Public Class NameSearcherTests
         Assert.AreEqual(0, FoundPaths(index, "ext:zip").Length)
     End Sub
 
-    ''' <summary>まだ扱えない種類の語（re:・除外。M3-32・M1-69）は例外。取り消し。</summary>
+    ''' <summary>
+    ''' 除外（02 §3.4、M1-69）: 名前の語・パスを含む語はフルパスへの部分一致で除く（そのフォルダの配下も除く）。ワイルドカード・ext: は、除外でない
+    ''' ときと同じ対象に当てて否定する。除外の語だけのクエリは、除くもの以外のすべて。OR の中の除外は「一致しない」で満たす。
+    ''' </summary>
+    <TestMethod>
+    Public Sub ExcludesTerms()
+        Dim index As New NameIndex(New TextNormalizer(True))
+        Dim d As Integer = index.Add(-1, "D:\", EntryFlags.Directory, 0US, 0, 0)
+        Dim proj As Integer = index.Add(d, "proj", EntryFlags.Directory, 0US, 0, 0)
+        index.Add(proj, "readme.md", EntryFlags.None, 0US, 0, 0)
+        Dim modules As Integer = index.Add(proj, "node_modules", EntryFlags.Directory, 0US, 0, 0)
+        index.Add(modules, "readme.txt", EntryFlags.None, 0US, 0, 0)
+        Dim pkg As Integer = index.Add(modules, "pkg", EntryFlags.Directory, 0US, 0, 0)
+        index.Add(pkg, "readme.md", EntryFlags.None, 0US, 0, 0)
+        Dim docs As Integer = index.Add(proj, "docs", EntryFlags.Directory, 0US, 0, 0)
+        index.Add(docs, "~$report.docx", EntryFlags.None, 0US, 0, 0)
+        index.Add(docs, "report.docx", EntryFlags.None, 0US, 0, 0)
+        index.Add(docs, "cache.tmp", EntryFlags.None, 0US, 0, 0)
+        index.Add(docs, "cache.txt", EntryFlags.None, 0US, 0, 0)
+        index.Add(docs, "cache.tmp", EntryFlags.Directory, 0US, 0, 0)
+
+        ' 06 の完了条件の 3 つ
+        CollectionAssert.AreEqual({"D:\proj\readme.md:Exact"}, FoundPaths(index, "readme !node_modules"), "フルパスで除く（配下も）")
+        CollectionAssert.AreEqual({"D:\proj\docs\report.docx:Exact"}, FoundPaths(index, "report !~$*"), "ワイルドカードは名前に当てて否定")
+        CollectionAssert.AreEqual({"D:\proj\docs\cache.txt:Exact", "D:\proj\docs\cache.tmp:Prefix"}, FoundPaths(index, "cache !ext:tmp"),
+                                  "ext: はファイルだけに当たるので、フォルダの cache.tmp は除かれない")
+
+        CollectionAssert.AreEqual({"D:\", "D:\proj", "D:\proj\readme.md", "D:\proj\docs", "D:\proj\docs\~$report.docx", "D:\proj\docs\report.docx",
+                                   "D:\proj\docs\cache.tmp", "D:\proj\docs\cache.txt", "D:\proj\docs\cache.tmp"}, FoundPaths(index, "!node"),
+                                  "除外の語だけ。名前の一部でもフルパスで除く")
+        CollectionAssert.AreEqual({"D:\proj\readme.md:Exact", "D:\proj\node_modules\pkg\readme.md:Exact"}, FoundPaths(index, "readme !proj\node_modules\readme"),
+                                  "パスを含む語の除外")
+        CollectionAssert.AreEqual({"D:\proj\readme.md:Exact", "D:\proj\node_modules\pkg\readme.md:Exact"}, FoundPaths(index, "readme !node_modules\*.txt"),
+                                  "パスのワイルドカードの除外（直下だけ）")
+        CollectionAssert.AreEqual({"D:\proj\readme.md:Exact", "D:\proj\node_modules\readme.txt:Exact"}, FoundPaths(index, "readme !pkg|txt"),
+                                  "OR の中の除外は「一致しない」で満たす")
+        CollectionAssert.AreEqual({"D:\proj\readme.md:Exact"}, FoundPaths(index, "readme !""node modules"" !node_"), "引用した語の除外")
+    End Sub
+
+    ''' <summary>
+    ''' 除外の名前の語は「正規化したフルパスに語を含まない」項目と、除外のワイルドカードは「除外でないときの結果」の残りと同じ（乱数の木。
+    ''' 区切り文字のない語のフルパスへの部分一致を、素朴な走査と突き合わせる）。
+    ''' </summary>
+    <TestMethod>
+    Public Sub NegationsAgreeWithNaiveScan()
+        Dim random As New Random(20261205)
+        Dim fullPaths As Dictionary(Of Integer, String) = Nothing
+        Dim index As NameIndex = CreateRandomTree(random, fullPaths)
+        Dim all As Integer() = fullPaths.Keys.OrderBy(Function(key) key).ToArray()
+        Dim terms As New List(Of String) From {"a", "あ", "ab", "srv", "c:", "x", "share"}
+        Dim samples As List(Of String) = fullPaths.Values.ToList()
+        For i As Integer = 1 To 200
+            Dim path As String = samples(random.Next(samples.Count))
+            Dim start As Integer = random.Next(path.Length)
+            Dim term As String = path.Substring(start, random.Next(1, Math.Min(8, path.Length - start) + 1))
+            If Not term.Contains("\") AndAlso Not term.Contains(":") Then terms.Add(term)
+        Next
+        For Each term As String In terms
+            Dim query As SearchQuery = SearchQuery.Parse("!""" & term & """")
+            Assert.AreEqual(TermKind.Name, query.Terms.Single().Kind, term)
+            Dim expected As Integer() = fullPaths.Where(Function(pair) Not pair.Value.Contains(term)).Select(Function(pair) pair.Key).OrderBy(Function(key) key).ToArray()
+            AssertSameEntries(index, expected, query, "!" & term)
+        Next
+        For Each pattern As String In {"a*", "*b", "?", "*\*", "\*", "*あ*\a*"}
+            Dim positive As Integer() = NameSearcher.Search(index, SearchQuery.Parse("""" & pattern & """")).Select(Function(hit) hit.EntryIndex).ToArray()
+            AssertSameEntries(index, all.Except(positive).ToArray(), SearchQuery.Parse("!""" & pattern & """"), "!" & pattern)
+        Next
+    End Sub
+
+    ''' <summary>まだ扱えない種類の語（re:。M3-32）は例外。取り消し。</summary>
     <TestMethod>
     Public Sub RejectsUnsupportedTermsAndHonorsCancellation()
         Dim index As NameIndex = CreateIndex()
-        For Each query As String In {"re:^spec", "spec !old", "!docs\spec", "!*.md", "!ext:md"}
+        For Each query As String In {"re:^spec", "spec !re:old"}
             Assert.ThrowsExactly(Of NotSupportedException)(Function() NameSearcher.Search(index, SearchQuery.Parse(query)), query)
         Next
         Using source As New CancellationTokenSource()

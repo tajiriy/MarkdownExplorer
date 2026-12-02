@@ -11,7 +11,8 @@ Namespace Search
     ''' 項目の一致の質は、満たした語の質のうち最も良いもの（07 §1 #47）。AND の語は入れ替えても結果が同じになるように、語の順には依らない。
     ''' 名前の一致の質で判定できない一致は、部分一致と同じ質にする（02 §3.7）。
     '''
-    ''' 今扱える語は、名前に当てる部分一致の語・パスを含む語・ワイルドカード・<c>ext:</c>（除外でないもの）だけ。除外は M1-69、<c>re:</c> は M3-32 で足す。
+    ''' 除外の語（02 §3.4、M1-69）は、除外でない語と同じ照合の結果を否定する。照合の対象は <see cref="QueryTerm.MatchesFullPath"/> で決める
+    ''' （除外の名前の語はフルパスへの部分一致。除外のワイルドカード・<c>ext:</c> は、除外でないときと同じ対象）。<c>re:</c> は M3-32 で足す。
     ''' </summary>
     Friend NotInheritable Class QueryMatcher
 
@@ -26,23 +27,26 @@ Namespace Search
         End Sub
 
         Private Shared Function Compile(term As QueryTerm, normalizer As TextNormalizer) As TermMatcher
-            If Not term.Negated Then
-                Select Case term.Kind
-                    Case TermKind.Name
-                        Return New NameTermMatcher(New SubstringMatcher(normalizer.Normalize(term.Argument)))
-                    Case TermKind.Path
-                        ' 区切り文字の判定（正規化の前）と正規化がずれて、正規化した語に \ が残らなければ、名前の語として扱う（入力の途中で例外にしない）
-                        Dim normalized As String = normalizer.Normalize(term.Argument)
-                        If normalized.IndexOf("\"c) < 0 Then Return New NameTermMatcher(New SubstringMatcher(normalized))
-                        Return New PathTermMatcher(New SubstringMatcher(normalized))
-                    Case TermKind.Wildcard
-                        ' 区切り文字を含むか（フルパスに当てるか）は、正規化した後のパターンで決める（パスを含む語と同じ理由）
-                        Return New WildcardTermMatcher(New WildcardMatcher(normalizer.Normalize(term.Argument)))
-                    Case TermKind.Extension
-                        ' 頭の点は正規化の前に外してあるが、正規化で点になる文字が残っていれば、ここでも外す（拡張子が空になれば、その拡張子は使わない）
-                        Return New ExtensionTermMatcher(term.Extensions.Select(Function(extension) normalizer.Normalize(extension).TrimStart("."c)))
-                End Select
-            End If
+            Dim matcher As TermMatcher = CompileTarget(term, normalizer)
+            If term.Negated Then Return New NegatedTermMatcher(matcher)
+            Return matcher
+        End Function
+
+        ''' <summary>語の照合（除外なら、否定する前のもの）。</summary>
+        Private Shared Function CompileTarget(term As QueryTerm, normalizer As TextNormalizer) As TermMatcher
+            Select Case term.Kind
+                Case TermKind.Name, TermKind.Path
+                    Dim normalized As String = normalizer.Normalize(term.Argument)
+                    ' フルパスに当てる語（パスを含む語と、除外の名前の語）。正規化した語に \ が残らなくても、フルパスへの部分一致として扱える
+                    If term.MatchesFullPath Then Return New PathTermMatcher(New SubstringMatcher(normalized))
+                    Return New NameTermMatcher(New SubstringMatcher(normalized))
+                Case TermKind.Wildcard
+                    ' 区切り文字を含むか（フルパスに当てるか）は、正規化した後のパターンで決める（区切り文字の判定と正規化がずれても、例外にしない）
+                    Return New WildcardTermMatcher(New WildcardMatcher(normalizer.Normalize(term.Argument)))
+                Case TermKind.Extension
+                    ' 頭の点は正規化の前に外してあるが、正規化で点になる文字が残っていれば、ここでも外す（拡張子が空になれば、その拡張子は使わない）
+                    Return New ExtensionTermMatcher(term.Extensions.Select(Function(extension) normalizer.Normalize(extension).TrimStart("."c)))
+            End Select
             Throw New NotSupportedException("まだ扱えない語です: " & term.ToString())
         End Function
 
@@ -120,10 +124,12 @@ Namespace Search
     End Class
 
     ''' <summary>
-    ''' パスを含む語（02 §3.4、M1-66）: 検索用のフルパスへの部分一致。一致の質は部分一致（02 §3.7）。
+    ''' 検索用のフルパスへの部分一致（02 §3.4）: パスを含む語（M1-66）と、除外の名前の語（M1-69。<see cref="QueryTerm.MatchesFullPath"/>）。
+    ''' 一致の質は部分一致（02 §3.7）。
     '''
-    ''' 項目のフルパスは「親のパス + <c>\</c> + 名前」（親がドライブの直下 <c>C:\</c> なら <c>\</c> は足さない。<see cref="NameIndex.EndsWithSeparator"/>）。語には区切り文字が
-    ''' あるので、名前に区切り文字がなければ、語が現れるのは (1) 親のパスの中か、(2) 親との境目の <c>\</c> を語の最後の区切り文字としてまたぐところ
+    ''' 項目のフルパスは「親のパス + <c>\</c> + 名前」（親がドライブの直下 <c>C:\</c> なら <c>\</c> は足さない。<see cref="NameIndex.EndsWithSeparator"/>）。
+    ''' 語に区切り文字がなければ、語が現れるのは親のパスの中か名前の中だけ（親との境目の <c>\</c> をまたげない）。語に区切り文字があれば、
+    ''' 名前に区切り文字がないかぎり、語が現れるのは (1) 親のパスの中か、(2) 親との境目の <c>\</c> を語の最後の区切り文字としてまたぐところ
     ''' （親のパスが語の最後の区切り文字より前〔頭〕で終わり、名前が語の最後の区切り文字より後ろ〔尾〕で始まる）だけ。そこで、
     ''' - 先に、フォルダごとに「パスに語を含むか」「パスが頭で終わるか」を 1 回だけ求めておく（フォルダのパスのキャッシュを、番号の小さい順〔親が先〕に
     '''   読み、含むかは親の結果と名前から求める。削除済みのフォルダは飛ばす）。
@@ -143,23 +149,31 @@ Namespace Search
         Private ReadOnly _matcher As SubstringMatcher
         Private ReadOnly _length As Integer
 
-        ''' <summary>語の最後の区切り文字より前（頭）と後ろ（尾）。</summary>
+        ''' <summary>語の最後の区切り文字より前（頭）と後ろ（尾）。語に区切り文字がなければ Nothing。</summary>
         Private ReadOnly _head As Char()
         Private ReadOnly _tail As Char()
 
         ''' <summary>フォルダの項目の番号ごとの、<see cref="ContainsBit"/>・<see cref="EndsWithHeadBit"/>（<see cref="Prepare"/> で作る。フォルダでない項目は 0）。</summary>
         Private _folderBits As Byte()
 
-        ''' <param name="matcher">正規化した語（区切り文字 <c>\</c> を含む）。</param>
+        ''' <param name="matcher">正規化した語。</param>
         Public Sub New(matcher As SubstringMatcher)
             _matcher = matcher
             Dim pattern As String = matcher.Pattern
             _length = pattern.Length
             Dim lastSeparator As Integer = pattern.LastIndexOf("\"c)
-            If lastSeparator < 0 Then Throw New ArgumentException("区切り文字を含みません: " & pattern, NameOf(matcher))
-            _head = pattern.Substring(0, lastSeparator).ToCharArray()
-            _tail = pattern.Substring(lastSeparator + 1).ToCharArray()
+            If lastSeparator >= 0 Then
+                _head = pattern.Substring(0, lastSeparator).ToCharArray()
+                _tail = pattern.Substring(lastSeparator + 1).ToCharArray()
+            End If
         End Sub
+
+        ''' <summary>名前（区切り文字がないもの）と親の結果から、フルパスに語を含むか。</summary>
+        Private Function ContainsAcrossParent(parentBits As Byte, chars As Char(), start As Integer, length As Integer) As Boolean
+            If (parentBits And ContainsBit) <> 0 Then Return True
+            If _head Is Nothing Then Return _matcher.IndexOf(chars, start, length) >= 0
+            Return (parentBits And EndsWithHeadBit) <> 0 AndAlso StartsWithTail(chars, start, length)
+        End Function
 
         Public Overrides Sub Prepare(index As NameIndex, cancellationToken As CancellationToken)
             Dim bits As Byte() = New Byte(index.Count - 1) {}
@@ -182,14 +196,12 @@ Namespace Search
                     contains = _matcher.IndexOf(chars, start, length) >= 0
                 Else
                     ' 親（番号が小さいので求め済み）の結果と名前から
-                    Dim parentBits As Byte = bits(parent)
-                    contains = (parentBits And ContainsBit) <> 0 OrElse
-                        ((parentBits And EndsWithHeadBit) <> 0 AndAlso StartsWithTail(nameChars, nameStart, nameLength))
+                    contains = ContainsAcrossParent(bits(parent), nameChars, nameStart, nameLength)
                 End If
                 Dim value As Byte = If(contains, ContainsBit, CByte(0))
                 Dim omitsSeparator As Boolean = index.EndsWithSeparator(entry)
                 If omitsSeparator Then value = value Or OmitsSeparatorBit
-                If EndsWithHead(chars, start, length, omitsSeparator) Then value = value Or EndsWithHeadBit
+                If _head IsNot Nothing AndAlso EndsWithHead(chars, start, length, omitsSeparator) Then value = value Or EndsWithHeadBit
                 bits(entry) = value
             Next
             _folderBits = bits
@@ -200,12 +212,14 @@ Namespace Search
             If (entry.Flags And EntryFlags.Directory) <> 0 Then
                 Return If((_folderBits(entry.EntryIndex) And ContainsBit) <> 0, MatchQuality.Substring, MatchQuality.None)
             End If
-            If entry.Parent < 0 Then Return MatchQuality.None
-            Dim parentBits As Byte = _folderBits(entry.Parent)
-            If (parentBits And ContainsBit) <> 0 Then Return MatchQuality.Substring
-            If (parentBits And EndsWithHeadBit) <> 0 AndAlso StartsWithTail(entry.NormalizedChars, entry.NormalizedStart, entry.NormalizedLength) Then
-                Return MatchQuality.Substring
+            ' 親のない項目（ルート。今はフォルダだけ）は、名前がフルパス
+            If entry.Parent < 0 Then
+                Return If(_matcher.IndexOf(entry.NormalizedChars, entry.NormalizedStart, entry.NormalizedLength) >= 0, MatchQuality.Substring, MatchQuality.None)
             End If
+            Dim parentBits As Byte = _folderBits(entry.Parent)
+            If ContainsAcrossParent(parentBits, entry.NormalizedChars, entry.NormalizedStart, entry.NormalizedLength) Then Return MatchQuality.Substring
+            ' 語に区切り文字がなければ、名前の中も調べ終えている
+            If _head Is Nothing Then Return MatchQuality.None
             If Not ContainsSeparator(entry.NormalizedChars, entry.NormalizedStart, entry.NormalizedLength) Then Return MatchQuality.None
             ' 名前に区切り文字がある（まれ）: 親のパスの末尾（語の長さ - 1 文字）+ \ + 名前の中を、そのまま探す
             If entry.LoadParentPath() < 0 Then Return MatchQuality.None
@@ -315,6 +329,29 @@ Namespace Search
             Dim length As Integer
             entry.LoadFullPath(chars, start, length)
             Return If(_matcher.IsPathMatch(chars, start, length), MatchQuality.Substring, MatchQuality.None)
+        End Function
+
+    End Class
+
+    ''' <summary>
+    ''' 除外の語（02 §3.4、M1-69）: 中の照合の結果を否定する（中の照合が一致しなければ、部分一致の質で満たす）。下ごしらえは中の照合のものをそのまま使う。
+    ''' </summary>
+    Friend NotInheritable Class NegatedTermMatcher
+        Inherits TermMatcher
+
+        Private ReadOnly _inner As TermMatcher
+
+        Public Sub New(inner As TermMatcher)
+            If inner Is Nothing Then Throw New ArgumentNullException(NameOf(inner))
+            _inner = inner
+        End Sub
+
+        Public Overrides Sub Prepare(index As NameIndex, cancellationToken As CancellationToken)
+            _inner.Prepare(index, cancellationToken)
+        End Sub
+
+        Public Overrides Function Match(entry As EntryCursor) As MatchQuality
+            Return If(_inner.Match(entry) = MatchQuality.None, MatchQuality.Substring, MatchQuality.None)
         End Function
 
     End Class
