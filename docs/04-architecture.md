@@ -11,7 +11,7 @@
 | Markdown → HTML | Markdig | .NET Standard 2.0 対応のため .NET Framework 4.8 で使える |
 | HTML サニタイズ | HtmlSanitizer | |
 | データベース | SQLite（FTS5 + trigram トークナイザが必須） | `Microsoft.Data.Sqlite` 10.x（依存の `SQLitePCLRaw` がネイティブの SQLite を持つ。11.0 以降は netstandard2.0 をやめたので 10.x に留める。技術検証 T4） |
-| 設定ファイル | JSON（`System.Text.Json` または `Newtonsoft.Json`） | .NET Framework では NuGet で追加 |
+| 設定ファイル | JSON（`Newtonsoft.Json` 13.x） | 依存がなく 1 つの DLL で済むため（`System.Text.Json` は net48 で多くの DLL と binding redirect が要る。07 §2） |
 | 同梱 JS/CSS | highlight.js、Mermaid、KaTeX、GitHub 風 CSS | オフラインで動作させるため同梱 |
 | Windows API | P/Invoke: `FindFirstFileExW`、`SHGetFileInfo`、`ShellExecuteEx` など／COM: `IContextMenu`、`IPreviewHandler`、`IFileOperation`、`IShellLink` | |
 

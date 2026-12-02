@@ -35,6 +35,7 @@ NuGet パッケージと同梱する JS ライブラリ。本体に入れたも�
 | 2026-12-02 | M0-04 | Mermaid 12.3.0（同梱の依存を含む） | MIT（同梱の依存は個別のライセンス。本体の M2-23 で確かめる） | 同上 | T1 のスパイク（図）。最新の 12.4.1 は公開の翌日だったため、公開から約 1 か月の 12.3.0 にした。本体は M2-23 |
 | 2026-12-02 | M0-16 | `Microsoft.Data.Sqlite` 10.0.15（依存: `SQLitePCLRaw.bundle_e_sqlite3` 2.1.13 ほか。ネイティブの SQLite 3.53.3） | MIT（Microsoft.Data.Sqlite）、Apache-2.0（SQLitePCLRaw）、パブリックドメイン（SQLite） | netstandard2.0（net48 で動作を確認。11.0.0 以降は net10.0 だけなので 10.x に留める） | T4 のスパイク（本文索引。FTS5 trigram）。System.Data.SQLite 2.0.4 と比べて選んだ（ネイティブの SQLite をパッケージだけで揃えられるため。`spikes/T4-FullText/RESULTS.md`）。本体は M1-73 |
 | 2026-12-02 | M1-03 | `MSTest.TestFramework`・`MSTest.TestAdapter` 4.5.3、`Microsoft.NET.Test.Sdk` 18.12.0 | MIT（Microsoft） | net462 以降（net48 で動作を確認） | 単体テスト（`MarkdownExplorer.Tests`）。テスト専用で配布しないので、`THIRDPARTY-NOTICES.txt` には書かない。公開から約 3 週間の最新の安定版 |
+| 2026-12-02 | M1-07 | `Newtonsoft.Json` 13.0.4 | MIT（James Newton-King） | netstandard2.0 ほか（net48 で動作を確認） | 設定（`settings.json`）の読み書き。`System.Text.Json` 10.x と比べて選んだ（`System.Text.Json` は net48 で `System.Memory`・`System.Text.Encodings.Web`・`Microsoft.Bcl.AsyncInterfaces` など多くの DLL と binding redirect が要る。Newtonsoft.Json は依存がなく 1 つの DLL で済む）。知らない項目を保持して書き戻せる（`JsonExtensionData`）。最新の安定版（公開は 2025-09）。`THIRDPARTY-NOTICES.txt` に表記した |
 
 ## 3. ユーザーに頼む確認
 
