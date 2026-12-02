@@ -6,8 +6,8 @@ Namespace QuickAccess
     ''' クイックアクセスのデータベース <c>app.db</c>（04 §11、M1-73）: ピン・グループ（<c>pin_group</c>・<c>pin</c>）、よく使う（<c>usage</c>）、
     ''' 最近使った（<c>recent</c>）。SQLite を WAL モードで使う（読み手と書き手が待ち合わずに済み、書き込みの途中で落ちても壊れにくい）。
     '''
-    ''' - スキーマの版は <c>PRAGMA user_version</c> に持つ。<see cref="Initialize"/> が、版が 0（新しいファイル）なら表を作る（版 1 だけなので、
-    '''   移行はまだない。版を上げるときに、版ごとの移行を足す）。この版より新しい版で作られたファイルは、何も書き換えずに例外にする
+    ''' - スキーマの版は <c>PRAGMA user_version</c> に持つ。<see cref="Initialize"/> が、版が 0（新しいファイル）なら今の版の表を作り、古い版なら
+    '''   版ごとの移行（<see cref="Migrations"/>）を順に当てる。この版より新しい版で作られたファイルは、何も書き換えずに例外にする
     '''   （古い版で書き換えて壊さないため）。
     ''' - 接続は使うたびに開いて閉じる（接続のプールは使わない。閉じたらファイルを放すので、壊れたファイルを退避する〔M1-73a〕ときや、
     '''   テストで一時フォルダを消すときに困らない）。外部キーの制約は接続ごとに有効にする。
@@ -16,7 +16,7 @@ Namespace QuickAccess
     Public NotInheritable Class AppDatabase
 
         ''' <summary>この版が使うスキーマの版。</summary>
-        Public Const SchemaVersion As Integer = 1
+        Public Const SchemaVersion As Integer = 2
 
         Private ReadOnly _connectionString As String
         Private ReadOnly _clock As Func(Of DateTime)
@@ -143,14 +143,32 @@ Namespace QuickAccess
                 Execute(connection, "PRAGMA journal_mode = WAL;")
                 If version = SchemaVersion Then Return
                 Using transaction As SqliteTransaction = connection.BeginTransaction()
-                    For Each statement As String In SchemaStatements
-                        Execute(connection, statement, transaction)
-                    Next
+                    If version = 0 Then
+                        ' 新しいファイル: 今の版の表を作る
+                        For Each statement As String In SchemaStatements
+                            Execute(connection, statement, transaction)
+                        Next
+                    Else
+                        ' 古い版: 版ごとの移行を順に当てる
+                        For target As Integer = version + 1 To SchemaVersion
+                            For Each statement As String In Migrations(target)
+                                Execute(connection, statement, transaction)
+                            Next
+                        Next
+                    End If
                     Execute(connection, "PRAGMA user_version = " & SchemaVersion.ToString(Globalization.CultureInfo.InvariantCulture) & ";", transaction)
                     transaction.Commit()
                 End Using
             End Using
         End Sub
+
+        ''' <summary>
+        ''' 版ごとの移行（キーは移行した後の版）。版 2: 最近使ったに照合用のキーを足し、同じパスを 1 行にする（M1-75。版 1 は開発中にだけ使った形なので、
+        ''' 最近使ったの中身は捨てて作り直す）。
+        ''' </summary>
+        Private Shared ReadOnly Migrations As New Dictionary(Of Integer, String()) From {
+            {2, {"DROP TABLE IF EXISTS recent;", RecentTable, RecentIndex}}
+        }
 
         ''' <summary>接続を開く（外部キーの制約を有効にして）。呼び出し側で閉じる。</summary>
         Public Function OpenConnection() As SqliteConnection
@@ -191,9 +209,21 @@ Namespace QuickAccess
             End Using
         End Sub
 
+        ''' <summary>最近使ったの表（版 2）。</summary>
+        Private Const RecentTable As String =
+            "CREATE TABLE IF NOT EXISTS recent (
+                id         INTEGER PRIMARY KEY,
+                path_key   TEXT    NOT NULL UNIQUE,
+                path       TEXT    NOT NULL,
+                is_folder  INTEGER NOT NULL,
+                used_at    INTEGER NOT NULL
+            );"
+
+        Private Const RecentIndex As String = "CREATE INDEX IF NOT EXISTS recent_used_at ON recent(used_at);"
+
         ''' <summary>
-        ''' 版 1 の表（04 §11、07 §1 #53）。時刻は UTC の Unix 時間（ミリ秒）。よく使うは、パスの照合用のキー（<see cref="PathKey"/>）を主キーにし、
-        ''' 表示用のパス（元の表記）を別に持つ。
+        ''' 今の版の表（新しいファイルに作る。04 §11、07 §1 #53・#57）。時刻は UTC の Unix 時間（ミリ秒）。よく使う・最近使ったは、パスの照合用のキー
+        ''' （<see cref="PathKey"/>）で 1 つのパスを 1 行にし、表示用のパス（元の表記）を別に持つ。
         ''' ピンのあるグループは消せない（グループを消すときにピンをどうするかは、呼び出し側で決めてから消す。M1-76）。
         ''' </summary>
         Private Shared ReadOnly SchemaStatements As String() = {
@@ -222,13 +252,8 @@ Namespace QuickAccess
                 last_used_at  INTEGER NOT NULL,
                 hidden        INTEGER NOT NULL DEFAULT 0
             );",
-            "CREATE TABLE IF NOT EXISTS recent (
-                id         INTEGER PRIMARY KEY,
-                path       TEXT    NOT NULL,
-                is_folder  INTEGER NOT NULL,
-                used_at    INTEGER NOT NULL
-            );",
-            "CREATE INDEX IF NOT EXISTS recent_used_at ON recent(used_at);"
+            RecentTable,
+            RecentIndex
         }
 
     End Class

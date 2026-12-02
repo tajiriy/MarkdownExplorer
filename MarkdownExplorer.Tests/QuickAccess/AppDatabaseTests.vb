@@ -211,6 +211,39 @@ Public Class AppDatabaseTests
         CollectionAssert.AreEqual({path}, IO.Directory.GetFiles(_folder), "退避していない")
     End Sub
 
+    ''' <summary>
+    ''' 古い版のファイルは、版ごとの移行を当てる。版 1 → 2: 最近使ったに照合用のキーを足す（開発中だけの形なので、最近使ったの中身は捨てる）。
+    ''' ほかの表の中身は残す。
+    ''' </summary>
+    <TestMethod>
+    Public Sub MigratesFromVersion1()
+        Dim path As String = IO.Path.Combine(_folder, "app.db")
+        Using connection As New SqliteConnection("Data Source=" & path & ";Pooling=False")
+            connection.Open()
+            For Each sql As String In {
+                    "CREATE TABLE pin_group (id INTEGER PRIMARY KEY, name TEXT NOT NULL, sort_order INTEGER NOT NULL, collapsed INTEGER NOT NULL DEFAULT 0);",
+                    "CREATE TABLE pin (id INTEGER PRIMARY KEY, group_id INTEGER NOT NULL REFERENCES pin_group(id), path TEXT NOT NULL, alias TEXT, is_folder INTEGER NOT NULL, sort_order INTEGER NOT NULL, created_at INTEGER NOT NULL);",
+                    "CREATE TABLE usage (path_key TEXT PRIMARY KEY, path TEXT NOT NULL, is_folder INTEGER NOT NULL, score REAL NOT NULL, use_count INTEGER NOT NULL, last_used_at INTEGER NOT NULL, hidden INTEGER NOT NULL DEFAULT 0);",
+                    "CREATE TABLE recent (id INTEGER PRIMARY KEY, path TEXT NOT NULL, is_folder INTEGER NOT NULL, used_at INTEGER NOT NULL);",
+                    "INSERT INTO usage (path_key, path, is_folder, score, use_count, last_used_at) VALUES ('D:\X', 'D:\x', 1, 2.0, 2, 0);",
+                    "INSERT INTO recent (path, is_folder, used_at) VALUES ('D:\x', 1, 0);",
+                    "PRAGMA user_version = 1;"}
+                Execute(connection, sql)
+            Next
+        End Using
+        Dim result As AppDatabaseOpenResult = New AppDatabase(path).InitializeOrRecover()
+        Assert.AreEqual(AppDatabaseOpenStatus.Opened, result.Status)
+        Using connection As SqliteConnection = New AppDatabase(path).OpenConnection()
+            Assert.AreEqual(CLng(AppDatabase.SchemaVersion), CLng(Scalar(connection, "PRAGMA user_version;")))
+            Assert.AreEqual(1L, CLng(Scalar(connection, "SELECT count(*) FROM pragma_table_info('recent') WHERE name = 'path_key';")), "最近使ったに照合用のキー")
+            Assert.AreEqual(0L, CLng(Scalar(connection, "SELECT count(*) FROM recent;")), "最近使ったの中身は捨てる")
+            Assert.AreEqual(2L, CLng(Scalar(connection, "SELECT use_count FROM usage WHERE path_key = 'D:\X';")), "よく使うの中身は残す")
+        End Using
+        Dim recent As New RecentStore(New AppDatabase(path))
+        recent.RecordUse("D:\x", True)
+        Assert.AreEqual("D:\x", recent.GetLatest(1).Single().Path)
+    End Sub
+
     ''' <summary>この版より新しい版で作られたファイルは、書き換えずに例外にする。閉じたらファイルを放す（消せる）。</summary>
     <TestMethod>
     Public Sub RejectsNewerSchemaAndReleasesFile()
