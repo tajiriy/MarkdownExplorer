@@ -1,0 +1,358 @@
+# 04. アーキテクチャ・内部設計
+
+## 1. 技術スタック
+
+| 区分 | 採用 | 備考 |
+|---|---|---|
+| 言語 | VB.NET | |
+| UI | Windows Forms | |
+| ランタイム | .NET Framework 4.8 | 64bit で実行する（`Prefer32Bit` を無効化）。大量の索引をメモリに載せるため |
+| Web 表示 | Microsoft Edge WebView2（NuGet: `Microsoft.Web.WebView2`） | Evergreen Runtime（Windows 11 は標準搭載） |
+| Markdown → HTML | Markdig | .NET Standard 2.0 対応のため .NET Framework 4.8 で使える |
+| HTML サニタイズ | HtmlSanitizer | |
+| データベース | SQLite（FTS5 + trigram トークナイザが必須） | パッケージ（`Microsoft.Data.Sqlite`／`System.Data.SQLite`）は技術検証 T4 で決定 |
+| 設定ファイル | JSON（`System.Text.Json` または `Newtonsoft.Json`） | .NET Framework では NuGet で追加 |
+| 同梱 JS/CSS | highlight.js、Mermaid、KaTeX、GitHub 風 CSS | オフラインで動作させるため同梱 |
+| Windows API | P/Invoke: `FindFirstFileExW`、`SHGetFileInfo`、`ShellExecuteEx` など／COM: `IContextMenu`、`IPreviewHandler`、`IFileOperation`、`IShellLink` | |
+
+- NuGet は PackageReference 形式で管理する。
+- 単一インスタンスは VB のアプリケーションフレームワーク（`My.Application`）の機能を使う。
+- `app.manifest` で長いパス（`longPathAware`）とモニターごとの DPI（PerMonitorV2）を有効にする。
+
+## 2. 全体構成
+
+```mermaid
+flowchart TB
+  subgraph UI["UI 層（WinForms）"]
+    EW["エクスプローラウィンドウ"]
+    VW["ビューワウィンドウ"]
+    SW["設定ウィンドウ"]
+  end
+  subgraph Core["コア（UI に依存しない）"]
+    IDX["名前索引サービス"]
+    RULE["除外ルール"]
+    SRCH["検索エンジン"]
+    FTS["本文索引サービス"]
+    QA["クイックアクセス・履歴"]
+    MD["Markdown レンダラ"]
+  end
+  subgraph Platform["Windows 連携"]
+    ENUM["ファイル列挙"]
+    FSW["変更監視"]
+    SHELL["シェル（アイコン・右クリック・開く・ファイル操作）"]
+    PH["プレビューハンドラ"]
+    WV["WebView2"]
+  end
+  subgraph Store["保存データ"]
+    SNAP[("index.bin")]
+    DB[("app.db")]
+    FDB[("fulltext.db")]
+    CFG[("settings.json")]
+  end
+  EW --> SRCH
+  EW --> QA
+  EW --> SHELL
+  EW --> PH
+  EW --> WV
+  VW --> MD
+  VW --> WV
+  VW --> SRCH
+  SW --> IDX
+  SW --> CFG
+  SRCH --> IDX
+  SRCH --> FTS
+  SRCH --> QA
+  IDX --> RULE
+  IDX --> ENUM
+  IDX --> FSW
+  IDX --> SNAP
+  IDX -- ".md の追加・変更を通知" --> FTS
+  FTS --> FDB
+  QA --> DB
+```
+
+## 3. プロジェクト構成（案）
+
+```text
+MarkdownExplorer.slnx
+├─ MarkdownExplorer/            VB / WinForms / net48   UI・起動・Windows 連携
+│   ├─ App/                     起動、単一インスタンス、コマンドライン
+│   ├─ UI/Explorer/             エクスプローラウィンドウ
+│   ├─ UI/Viewer/               ビューワウィンドウ
+│   ├─ UI/Settings/             設定ウィンドウ
+│   ├─ UI/Controls/             共通コントロール（仮想リスト、アドレスバー等）
+│   ├─ Platform/                P/Invoke・COM interop（シェル、プレビューハンドラ、ファイル列挙）
+│   └─ Assets/web/              template.html、CSS、highlight.js、Mermaid、KaTeX
+├─ MarkdownExplorer.Core/       VB / netstandard2.0     UI に依存しないロジック
+│   ├─ Index/                   名前索引（データ構造、スキャン、差分適用、スナップショット）
+│   ├─ Rules/                   除外ルールの評価
+│   ├─ Search/                  クエリ解析、マッチング、スコアリング
+│   ├─ FullText/                本文索引（SQLite FTS5）
+│   ├─ QuickAccess/             ピン、履歴、frecency
+│   ├─ Markdown/                Markdig パイプライン、HTML 生成
+│   ├─ Text/                    文字コード判定、正規化
+│   └─ Settings/                設定モデル、読み書き
+└─ MarkdownExplorer.Tests/      VB / net48              Core の単体テスト・性能テスト
+```
+
+- Core を .NET Standard 2.0 の別プロジェクトに分けることで、単体テストがしやすくなり、将来 .NET 10 へ移行する場合も UI 層以外はそのまま使える。
+- ファイル列挙や変更監視は Core 側にインターフェイスを置き、実装は Platform に置く（テストでは偽のファイルシステムを差し込む）。
+- COM interop の実装量が多くなる場合は、`Platform` を C# のクラスライブラリ（net48）に分ける選択肢もある（未決事項 Q7）。
+
+## 4. 名前索引
+
+### 4.1 データ構造（メモリ常駐）
+
+フルパスを文字列で持たず、「親への参照 + 名前」の木構造を配列で持つ。フォルダの名前変更・移動が配下の更新なしで済み、メモリも節約できる。
+
+| フィールド | 型 | 内容 |
+|---|---|---|
+| ParentIndex | Int32 | 親エントリの番号（ルートは -1） |
+| NameOffset／NameLength | Int32／Int16 | 名前プール内の位置と長さ |
+| Flags | UInt16 | フォルダ、隠し、システム、再解析ポイント、クラウドのみ、削除済み |
+| RootId | UInt16 | 所属するルート |
+| Size | Int64 | ファイルサイズ |
+| LastWriteTime | Int64 | 更新日時（FILETIME） |
+
+- 名前プール: 全エントリの名前を連結した `Char()`。表示用（元の表記）と検索用（§4.2 の正規化済み）の 2 本を持つ。
+- フォルダのフルパス文字列はフォルダ単位でキャッシュする（フォルダ数はファイル数よりずっと少ない）。パスでの検索と表示に使う。
+- 引き当て: フォルダは「正規化パス → 番号」の辞書、ファイルは「(親番号, 正規化名) → 番号」のハッシュで引く（変更監視の反映に使う）。
+- 削除は「削除済み」フラグを立てるだけにし、一定量たまったらコンパクション（詰め直し）する。
+- メモリの見積もり: 1 件あたり 約 30 バイト + 名前（平均 20 文字 × 2 バイト × 2 本 = 80 バイト）+ 引き当て用 → 100 万件で 150〜200MB 程度。
+- 排他制御: 更新は単一の書き込みスレッドがバッチで適用し、検索は読み取りロック（`ReaderWriterLockSlim`）で行う。1 回の検索は数十 ms のため、書き込みの待ちは短い。
+
+### 4.2 正規化
+
+- 索引時と検索時に同じ正規化をかける: NFKC → 小文字化 → （設定 ON のとき）カタカナをひらがなに統一 → `/` を `\` に統一。
+- 正規化で文字数が変わることがあるため、強調表示用に元の文字位置との対応を計算する。
+
+### 4.3 スキャン
+
+- `FindFirstFileExW`（`FindExInfoBasic` + `FIND_FIRST_EX_LARGE_FETCH`）を使う。.NET 標準の列挙より速く、短い名前（8.3 形式）の取得も省ける。
+- 長いパスに対応するため、`\\?\`（UNC は `\\?\UNC\`）を付けて呼び出す。
+- ルート単位で並列に処理する。同じ物理ドライブ内の並列度は SSD で 2〜4、HDD・ネットワークは 1。
+- 除外ルールは事前にコンパイル（パス辞書・名前辞書・ワイルドカード）しておき、フォルダに降りる前に判定する（除外された配下には降りない）。
+- 内側ルート（02 §2.2 のサブルート）と再解析ポイントには降りない。アクセス拒否・途中で消えたパスはスキップして記録する。
+- 再スキャンは別の一時構造に一覧を作り、終わったら既存の索引との差分（追加・削除・更新）を適用する。スキャン中も既存の索引で検索できる。
+- スレッドの優先度を下げ、UI の操作を妨げない。ネットワークにはタイムアウトを設ける。
+
+### 4.4 変更監視
+
+- 変更監視 ON のルートごとに `FileSystemWatcher`（`IncludeSubdirectories = True`、`InternalBufferSize = 64KB`、`NotifyFilter = FileName Or DirectoryName Or Size Or LastWrite`）を置く。
+- イベントはキューに入れ、200ms ごとにまとめて処理する（同じ項目の連続イベントは統合し、除外ルールに該当するものは捨てる）。
+- 作成・変更のイベントは、対象の実在と属性を確認してから反映する。
+- `Error` イベント（バッファあふれ等）が起きたら、そのルートの再スキャンを予約する。
+- フォルダの名前変更は、親参照の構造なので当該エントリの名前の差し替えだけで済む。
+- 表示中フォルダの自動更新（02 §5.2）とビューワの自動リロード（02 §7.4）は個別の監視で行う（索引の監視が OFF のルートでも動く）。
+
+### 4.5 スナップショット（index.bin）
+
+| 部分 | 内容 |
+|---|---|
+| ヘッダ | マジック、形式バージョン、作成日時、ルート定義のハッシュ、除外ルールのハッシュ |
+| ルート情報 | ルートごとの最終スキャン日時、所要時間、件数 |
+| エントリ配列 | §4.1 の配列をそのまま書き出す |
+| 名前プール | 表示用（検索用を保存するか読み込み時に再生成するかは技術検証で決める） |
+| フッタ | チェックサム |
+
+- 書き込みは一時ファイルに出力してから置き換える（途中で落ちても壊れない）。
+- 読み込み時に形式バージョン・チェックサムが合わなければ破棄して再構築する。
+- ルート定義・除外ルールのハッシュが変わっていれば、該当するルートを再スキャンする。
+
+## 5. 検索エンジン
+
+```mermaid
+flowchart LR
+  Q["入力"] --> P["クエリ解析"] --> F["モード・範囲・拡張子で<br/>候補を絞る"] --> M["マッチング<br/>（並列）"] --> S["スコアリング"] --> T["上位 N 件を<br/>部分ソート"] --> UI["一覧へ表示"]
+```
+
+- 並列化: エントリ配列をチャンクに分けて `Parallel.For` で走査する。新しい入力が来たら `CancellationToken` で前の検索を中断する。
+- インクリメンタル最適化: 前回のクエリに文字を足しただけの場合は、前回のヒット集合だけを再評価する。
+- マッチャ:
+  - 部分一致: 正規化済み名前プールに対する序数比較
+  - パスを含む語: フォルダのパスキャッシュ + 名前に対する部分一致
+  - ワイルドカード: `*` と `?` だけを扱う専用の高速マッチャ
+  - 正規表現: `Regex`（タイムアウト付き。誤った入力で固まらないようにする）
+  - あいまい: 部分一致しなかったものだけを対象に、サブシーケンス判定 → fzf 風のスコア
+- スコア: 一致の質 + frecency + ピン + パスの浅さ（02 §3.7）。frecency はクイックアクセスサービスが持つ「パス → スコア」の辞書を参照する。
+- 上位 N 件はヒープで部分ソートし、全件のソートはしない。総ヒット数は数えておく。
+
+## 6. 本文索引（SQLite FTS5）
+
+本文索引は `fulltext.db` として独立させ、ピンや履歴（`app.db`）に影響を与えずに削除・再構築できるようにする。
+
+```sql
+-- 取り込み済みの文書
+CREATE TABLE md_doc (
+  id          INTEGER PRIMARY KEY,
+  path        TEXT    NOT NULL UNIQUE,
+  size        INTEGER NOT NULL,
+  mtime       INTEGER NOT NULL,       -- FILETIME
+  encoding    TEXT,
+  indexed_at  INTEGER NOT NULL
+);
+
+-- 全文索引（rowid = md_doc.id）
+CREATE VIRTUAL TABLE md_fts USING fts5(
+  title,                              -- ファイル名 + 最初の見出し
+  body,                               -- 本文（NFKC 正規化のみ）
+  tokenize = 'trigram'
+);
+```
+
+- trigram トークナイザは、日本語を形態素解析なしで部分一致検索できる。3 文字以上の語は `MATCH`、1〜2 文字の語は `LIKE '%語%'`（全件走査）で検索する。
+- 本文は NFKC 正規化だけをかけて格納する（抜粋の表示を崩さないため、かなの統一はしない）。ひらがな／カタカナの同一視は、クエリ側で両方の表記を OR に展開して実現する。
+- 抜粋は `snippet()`、並び順は `bm25()` + frecency。
+- 取り込みはバックグラウンドのキューで行い、複数件を 1 トランザクションにまとめる。WAL モードを使う。
+- 規模の目安: Markdown 1 万件 × 平均 8KB で本文 約 80MB。trigram の索引は本文の数倍になりうるため、統計で可視化し、対象サイズの上限とルート単位の ON／OFF で調整する。
+
+## 7. Markdown レンダリング
+
+```mermaid
+flowchart LR
+  A[".md ファイル"] --> B["読み込み<br/>文字コード判定"] --> C["Markdig で<br/>HTML 生成"] --> D["サニタイズ"] --> E["テンプレートへ<br/>埋め込み"] --> F["WebView2<br/>highlight.js / Mermaid / KaTeX"]
+```
+
+- Markdig の拡張: パイプテーブル、タスクリスト、脚注、自動リンク、取り消し線、絵文字、アラート（`> [!NOTE]`）、数式、Mermaid（ダイアグラム）、YAML フロントマター、見出し ID（GitHub 互換）。
+- ブロック要素にソースの行番号（`data-line` 属性）を付ける。外部エディタを「表示中の位置の行」で開く機能と、本文検索の一致位置へのスクロールに使う。
+- リンク・画像の URL は描画時に解決する。相対パスは Markdown ファイルの場所を基準に絶対パスにし、ローカルファイル用の仮想 URL に変換する。
+
+WebView2 の構成:
+
+| 項目 | 方針 |
+|---|---|
+| 環境 | `CoreWebView2Environment` を 1 つ作り、全 WebView2 で共有する。ユーザーデータは `%LOCALAPPDATA%\MarkdownExplorer\WebView2` |
+| アプリの資産 | `SetVirtualHostNameToFolderMapping` で `https://app.mdexplorer.example/` → `Assets\web` |
+| ローカルファイル | `https://file.mdexplorer.example/<符号化した絶対パス>` を `WebResourceRequested` で処理して返す（ドライブ・UNC を同じ形で扱え、許可の判定もできる） |
+| CSP | スクリプトはアプリの資産のみ許可し、インライン・外部のスクリプトは禁止する。画像はアプリの資産・ローカル仮想 URL・`data:`、設定に応じて `https:` を許可する |
+| 遷移 | リンクのクリックは JavaScript で横取りし、ホストへ `postMessage` する。遷移・外部起動はホストが判断する。想定外の遷移は `NavigationStarting` で取り消す |
+| 再描画 | 本文の HTML だけを差し替え、ページ全体は再読み込みしない（速度とスクロール位置の維持のため） |
+| 無効化 | 既定のコンテキストメニューの不要な項目、Release ビルドでの開発者ツール、パスワード・フォームの自動入力 |
+
+- テーマ: CSS 変数でライト／ダークを定義する。「OS の設定に従う」は `prefers-color-scheme` で実現し、Mermaid のテーマも連動させる。
+
+## 8. プレビュー
+
+- プレビューの提供者を拡張子で選ぶ（`IPreviewProvider`: `CanPreview`、`ShowAsync(path, CancellationToken)`）。
+- 優先順位: Markdown > テキスト・コード > 画像 > PDF > OS プレビューハンドラ > ファイル情報。
+- Markdown・テキスト・画像・PDF は 1 つの WebView2 を使い回す（PDF は WebView2 内蔵のビューアで表示する）。
+- OS プレビューハンドラ（v1.1）:
+  1. `HKCR\<拡張子>\ShellEx\{8895b1c6-b41f-4c1c-a562-0d564250836f}` からハンドラの CLSID を取得する
+  2. ハンドラを生成する（多くはプロセス外の `prevhost.exe` で動く）
+  3. `IInitializeWithStream`（なければ `IInitializeWithFile`）で初期化する
+  4. `SetWindow` でホスト用パネルを指定し、`DoPreview` で描画する
+  5. 選択が変わったら `Unload` して解放する
+  - 時間がかかる・失敗する場合に備えてタイムアウトを設け、ファイル情報の表示にフォールバックする。
+  - WebView2 とハンドラ用パネルは重ねて配置し、表示を切り替える。
+
+## 9. シェル連携
+
+| 機能 | 実装 |
+|---|---|
+| アイコン | `SHGetFileInfo`。拡張子単位でキャッシュする。`.exe`・`.lnk`・`.ico` などは個別に非同期で取得する |
+| 開く | `ShellExecuteEx`（既定の動詞） |
+| 右クリックメニュー | `IShellFolder.GetUIObjectOf` → `IContextMenu` → `QueryContextMenu` → `TrackPopupMenuEx` → `InvokeCommand`。サブメニューの描画のため `IContextMenu2/3` へウィンドウメッセージを転送する |
+| コピー・移動・削除 | `IFileOperation`（複数ファイルを 1 つの進捗ダイアログで処理。ごみ箱・競合確認は OS 標準） |
+| クリップボード | `CF_HDROP` + `Preferred DropEffect`（コピー／切り取りの区別）。標準エクスプローラと相互に使える |
+| ドラッグ | `DoDragDrop`（ファイルドロップ形式） |
+| ショートカットの解決 | `IShellLink` |
+| 標準エクスプローラで開く | `explorer.exe /select,"<パス>"` |
+| プロパティ | `SHObjectProperties` |
+| クラウドのみの判定 | 属性 `FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS`／`FILE_ATTRIBUTE_RECALL_ON_OPEN`／`FILE_ATTRIBUTE_OFFLINE` |
+
+## 10. 起動とプロセス
+
+```mermaid
+sequenceDiagram
+  participant U as ユーザー
+  participant A as アプリ
+  participant BG as バックグラウンド
+  U->>A: 起動（引数あり／なし）
+  A->>A: 単一インスタンス判定（起動中なら引数を渡して終了）
+  A->>A: 設定の読み込み
+  A->>U: ウィンドウ表示（.md ならビューワ）
+  A->>BG: 索引の準備を開始
+  BG->>BG: スナップショット読み込み → 検索可能に
+  BG->>BG: 変更監視を開始
+  BG->>BG: 再スキャン（方針に従う）→ 差分適用
+  BG->>BG: 本文索引の更新
+```
+
+- 起動直後に UI を表示し、索引の準備はバックグラウンドで行う（準備中も通常のフォルダ閲覧はできる）。
+- `.md` からビューワだけを開いた場合は、名前索引の読み込みをクイックオープン（Ctrl+P）を使うときまで遅らせ、ビューワの表示を最速にする。エクスプローラウィンドウを開いた時点で通常どおり準備する。
+- 最後のウィンドウを閉じたら、（索引を読み込んでいれば）スナップショットを保存してから終了する。
+- 単一インスタンスは VB のアプリケーションフレームワーク（`IsSingleInstance`、`StartupNextInstance` イベント）で実現する。
+
+## 11. 保存データ
+
+保存場所: `%LOCALAPPDATA%\MarkdownExplorer\`
+
+| ファイル | 内容 | 形式 |
+|---|---|---|
+| `settings.json` | 設定、索引ルート、除外ルール、ウィンドウの状態 | JSON |
+| `index\index.bin` | 名前索引のスナップショット | 独自バイナリ |
+| `app.db` | ピン・グループ、利用履歴 | SQLite |
+| `fulltext.db` | 本文索引 | SQLite（FTS5） |
+| `WebView2\` | WebView2 のユーザーデータ | — |
+| `logs\` | ログ（日ごと、7 日間保持） | テキスト |
+
+`app.db` の主なテーブル:
+
+```sql
+CREATE TABLE pin_group (
+  id          INTEGER PRIMARY KEY,
+  name        TEXT    NOT NULL,
+  sort_order  INTEGER NOT NULL,
+  collapsed   INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE pin (
+  id          INTEGER PRIMARY KEY,
+  group_id    INTEGER NOT NULL REFERENCES pin_group(id),
+  path        TEXT    NOT NULL,
+  alias       TEXT,
+  is_folder   INTEGER NOT NULL,
+  sort_order  INTEGER NOT NULL,
+  created_at  INTEGER NOT NULL
+);
+
+-- よく使う（frecency）
+CREATE TABLE usage (
+  path          TEXT    PRIMARY KEY,
+  is_folder     INTEGER NOT NULL,
+  score         REAL    NOT NULL,            -- last_used_at 時点のスコア
+  use_count     INTEGER NOT NULL,
+  last_used_at  INTEGER NOT NULL,
+  hidden        INTEGER NOT NULL DEFAULT 0   -- 「よく使うから外す」
+);
+
+-- 最近使った
+CREATE TABLE recent (
+  id         INTEGER PRIMARY KEY,
+  path       TEXT    NOT NULL,
+  is_folder  INTEGER NOT NULL,
+  used_at    INTEGER NOT NULL
+);
+```
+
+frecency の計算:
+
+```text
+現在のスコア = score × 0.5 ^ ((現在時刻 − last_used_at) ÷ 半減期)
+利用したとき: score ← 現在のスコア + 1、last_used_at ← 現在時刻
+```
+
+- 半減期は既定 14 日。1 回だけ使った項目は約 2 か月で削除対象（現在のスコア 0.05 未満）になり、自然に消える。
+
+## 12. ログとエラー処理
+
+- ログは `logs\` に日ごとに出力する（既定は Info 以上。設定で Debug）。
+- 例外は握りつぶさずにログに残し、利用者にはステータスバーや通知で簡潔に伝える。
+- 想定内のエラー（アクセス拒否、ファイルなし、ネットワーク切断、タイムアウト）は処理を止めずに記録してスキップする。
+
+## 13. テスト方針
+
+- Core の単体テスト: クエリ解析、各マッチャ、スコアリング、除外ルールの評価、正規化、frecency、文字コード判定、Markdown 変換（期待 HTML との比較）。
+- スキャン・差分適用: 一時フォルダにツリーを作って検証する。
+- 性能テスト: 合成データ 100 万件・300 万件で、検索時間・メモリ・スナップショットの読み書き時間を計測し、01 の性能目標と比べる。
+- 手動テストの観点: NAS の切断、OneDrive のクラウドのみのファイル、長いパス、アクセス拒否のフォルダ、巨大なフォルダ、IME での入力。
