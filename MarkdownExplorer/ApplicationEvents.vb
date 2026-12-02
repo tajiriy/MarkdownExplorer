@@ -10,6 +10,13 @@ Namespace My
     ''' </summary>
     Partial Friend Class MyApplication
 
+        ''' <summary>常に非表示のホスト（メインフォーム。04 §10）。見えるウィンドウを開くときに使う（M1-24）。</summary>
+        Friend ReadOnly Property Host As HostForm
+            Get
+                Return TryCast(MainForm, HostForm)
+            End Get
+        End Property
+
         Private Sub MyApplication_Startup(sender As Object, e As StartupEventArgs) Handles Me.Startup
             ' バックグラウンドのスレッドと Task の未処理の例外も記録する（UI スレッドの分は UnhandledException で受ける）
             AddHandler AppDomain.CurrentDomain.UnhandledException, AddressOf OnBackgroundUnhandledException

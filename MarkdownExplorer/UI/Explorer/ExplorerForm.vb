@@ -215,7 +215,9 @@ Public Class ExplorerForm
     ''' <summary>サイドバーの項目のクリックで、そこへ移る（節の見出しは何もしない）。</summary>
     Private Sub SidebarTree_NodeMouseClick(sender As Object, e As TreeNodeMouseClickEventArgs) Handles SidebarTree.NodeMouseClick
         Dim path As String = TryCast(e.Node.Tag, String)
-        If e.Button = MouseButtons.Left AndAlso path IsNot Nothing Then NavigateTo(path)
+        If path Is Nothing Then Return
+        If e.Button = MouseButtons.Left Then NavigateTo(path)
+        If e.Button = MouseButtons.Middle Then OpenNewWindow(path)
     End Sub
 
     Private Sub SidebarTree_KeyDown(sender As Object, e As KeyEventArgs) Handles SidebarTree.KeyDown
@@ -363,6 +365,10 @@ Public Class ExplorerForm
             Case Keys.Control Or Keys.H
                 ToggleHidden()
                 Return True
+            Case Keys.Control Or Keys.N
+                ' 標準エクスプローラと同じく、今のフォルダを新しいウィンドウで開く
+                OpenNewWindow(If(String.IsNullOrEmpty(CurrentFolder), Nothing, CurrentFolder))
+                Return True
             Case Keys.Back
                 If ItemList.Focused Then
                     GoBack()
@@ -402,6 +408,24 @@ Public Class ExplorerForm
     Private Sub ToggleHidden()
         AppServices.Settings.Explorer.ShowHidden = Not AppServices.Settings.Explorer.ShowHidden
         If Not String.IsNullOrEmpty(CurrentFolder) Then LoadFolder(CurrentFolder, -1, Nothing)
+    End Sub
+
+    ''' <summary>
+    ''' 新しいエクスプローラウィンドウで folder を開く（02 §5.3、M1-24）。ウィンドウはホストが開いて数える（04 §10）ので、ホストに頼む。
+    ''' folder が Nothing なら既定のフォルダ（%USERPROFILE%）。
+    ''' </summary>
+    Private Shared Sub OpenNewWindow(folder As String)
+        Dim host As HostForm = My.Application.Host
+        If host IsNot Nothing Then host.OpenExplorerWindow(folder)
+    End Sub
+
+    ''' <summary>一覧のフォルダの中クリックで、そのフォルダを新しいウィンドウで開く（M1-24）。ファイルの中クリック（ビューワ）は M2-50。</summary>
+    Private Sub ItemList_MouseUp(sender As Object, e As MouseEventArgs) Handles ItemList.MouseUp
+        If e.Button <> MouseButtons.Middle Then Return
+        Dim hit As ListViewHitTestInfo = ItemList.HitTest(e.Location)
+        If hit.Item Is Nothing OrElse hit.Item.Index >= _contents.Entries.Count Then Return
+        Dim entry As FileEntry = _contents.Entries(hit.Item.Index)
+        If OpenAction.For(entry) = OpenActionKind.Navigate Then OpenNewWindow(IO.Path.Combine(_contents.Path, entry.Name))
     End Sub
 
     ''' <summary>フォーカスのある項目の名前（なければ Nothing）。</summary>
@@ -782,8 +806,15 @@ Public Class ExplorerForm
             .Tag = segment.Path,
             .ToolTipText = segment.Path}
         AddHandler button.Click, AddressOf BreadcrumbItem_Click
+        AddHandler button.MouseUp, AddressOf BreadcrumbItem_MouseUp
         Return button
     End Function
+
+    ''' <summary>パンくずの階層の中クリックで、その階層を新しいウィンドウで開く（M1-24）。</summary>
+    Private Sub BreadcrumbItem_MouseUp(sender As Object, e As MouseEventArgs)
+        Dim path As String = TryCast(DirectCast(sender, ToolStripItem).Tag, String)
+        If e.Button = MouseButtons.Middle AndAlso path IsNot Nothing Then OpenNewWindow(path)
+    End Sub
 
     Private Shared Function ItemWidth(item As ToolStripItem) As Integer
         Return item.GetPreferredSize(Size.Empty).Width + item.Margin.Horizontal

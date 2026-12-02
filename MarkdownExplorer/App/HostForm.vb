@@ -48,13 +48,31 @@ Public Class HostForm
         End Try
     End Sub
 
-    ''' <summary>見えるウィンドウを開いて数える。開けなかったら数えない（例外は呼び出し側へ）。</summary>
+    ''' <summary>
+    ''' 新しいエクスプローラウィンドウで folder を開く（M1-24。Ctrl+N・中クリック）。開けなかったら記録して知らせる
+    ''' （ほかのウィンドウは開いたままなので、アプリは止めない）。
+    ''' </summary>
+    Friend Sub OpenExplorerWindow(folder As String)
+        ' ホストが閉じる途中（見えるウィンドウを閉じている間）は開かない
+        If _closingWindows OrElse IsDisposed Then Return
+        Try
+            OpenWindow(New ExplorerForm() With {.InitialFolder = folder})
+        Catch ex As Exception
+            AppServices.Log.Write(LogLevel.Error, "新しいウィンドウを開けなかった: " & folder, ex)
+            Dim logFolder As String = If(AppServices.Paths Is Nothing, Nothing, AppServices.Paths.LogsFolder)
+            MessageBox.Show(ErrorReport.UserMessage(ex, False, logFolder), "MarkdownExplorer", MessageBoxButtons.OK, MessageBoxIcon.Error)
+        End Try
+    End Sub
+
+    ''' <summary>見えるウィンドウを開いて数える。開けなかったら数えず、ウィンドウを破棄する（例外は呼び出し側へ）。</summary>
     Friend Sub OpenWindow(window As Form)
         AddHandler window.FormClosed, AddressOf Window_FormClosed
         Try
             window.Show()
         Catch
             RemoveHandler window.FormClosed, AddressOf Window_FormClosed
+            ' Load の途中まで作った監視やアイコンのスレッドなどを残さない
+            window.Dispose()
             Throw
         End Try
         _windows.Add(window)
