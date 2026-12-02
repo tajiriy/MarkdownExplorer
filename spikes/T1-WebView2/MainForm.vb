@@ -59,7 +59,31 @@ Public Class MainForm
     ''' <summary>ローカルの画像を返すもの。</summary>
     Private WithEvents _fileServer As LocalFileServer
 
+    ''' <summary>
+    ''' .md からの起動時間の測定（M0-36。01 §7.1: アプリが起動していない状態でのプロセスの起動 → 本文の表示）。
+    ''' 最初の本文の表示（ウォームアップを除く）までを、プロセスの起動時刻から測って記録する。
+    ''' 環境変数 T1_EXIT_AFTER_RENDER=1 なら、記録したら閉じる（くり返し測るため）。
+    ''' </summary>
+    Private _startupMeasured As Boolean
+
+    Private Shared Function SinceProcessStart() As Double
+        Using self As Process = Process.GetCurrentProcess()
+            Return (DateTime.Now - self.StartTime).TotalMilliseconds
+        End Using
+    End Function
+
+    ''' <summary>2 つ目の起動から届いた Markdown を、このウィンドウで開き直す（M0-36。単一インスタンス）。</summary>
+    Friend Sub OpenMarkdown(markdownPath As String)
+        Log("2 つ目の起動から受け取った: " & markdownPath)
+        If WebView.CoreWebView2 Is Nothing Then Return
+        _markdownPath = markdownPath
+        If _fileServer IsNot Nothing Then _fileServer.Detach()
+        _fileServer = New LocalFileServer(WebView.CoreWebView2, markdownPath)
+        StartRender()
+    End Sub
+
     Private Async Sub MainForm_Load(sender As Object, e As EventArgs) Handles MyBase.Load
+        Log(String.Format("起動の時間: Load {0:F0} ms（プロセスの起動から）", SinceProcessStart()))
         Try
             ' 比べるための仕掛け（M0-07）: 環境変数 T1_BROWSER_ARGS があれば、ブラウザの追加の引数として渡す
             Dim browserArguments As String = System.Environment.GetEnvironmentVariable("T1_BROWSER_ARGS")
@@ -67,6 +91,7 @@ Public Class MainForm
             Dim environment As CoreWebView2Environment =
                 Await CoreWebView2Environment.CreateAsync(Nothing, UserDataFolder, options)
             Await WebView.EnsureCoreWebView2Async(environment)
+            Log(String.Format("起動の時間: WebView2 の準備ができた {0:F0} ms", SinceProcessStart()))
             Log("ブラウザの追加の引数: " & If(String.IsNullOrEmpty(browserArguments), "（なし）", browserArguments))
 
             ' SmartScreen（評判の確認）を止める。外部への通信を避けるため（01 §7.2、04 §7）。
@@ -120,13 +145,20 @@ Public Class MainForm
         Dim type As String = CStr(message("type"))
         Select Case type
             Case "ready"
-                Log("ページの準備ができた（ready）")
+                Log(String.Format("ページの準備ができた（ready）。起動の時間: {0:F0} ms", SinceProcessStart()))
                 StartRender()
             Case "bodyPainted"
                 Dim totalMs As Double = _renderWatch.Elapsed.TotalMilliseconds
                 If _warmupPending Then
                     Log(String.Format("ウォームアップ（sample.md）: 合計 {0:F1} ms（変換 {1:F1}）", totalMs, _convertMs))
                     Return
+                End If
+                If Not _startupMeasured Then
+                    _startupMeasured = True
+                    Log(String.Format("起動の時間: プロセスの起動 → 本文の表示 {0:F0} ms（01 §7.1 の .md からのビューワ起動）", SinceProcessStart()))
+                    If System.Environment.GetEnvironmentVariable("T1_EXIT_AFTER_RENDER") = "1" Then
+                        BeginInvoke(New Action(Sub() Close()))
+                    End If
                 End If
                 _lastRender = String.Format("表示 {0} 回目: {1:F1} ms", _renderCount, totalMs)
                 Log(String.Format("表示 {0} 回目: 合計 {1:F1} ms（読み込み {2:F1} / 変換 {3:F1} / 送るまで {4:F1} / ページ: 本文 {5:F1}・描画待ち {6:F1}）",

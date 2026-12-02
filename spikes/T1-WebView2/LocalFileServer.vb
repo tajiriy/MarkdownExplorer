@@ -39,6 +39,12 @@ Friend NotInheritable Class LocalFileServer
         AddHandler webView.WebResourceRequested, AddressOf OnWebResourceRequested
     End Sub
 
+    ''' <summary>別の Markdown を開き直すときに、要求の受け付けをやめる（M0-36。新しい LocalFileServer に差し替える前に呼ぶ）。</summary>
+    Friend Sub Detach()
+        RemoveHandler _webView.WebResourceRequested, AddressOf OnWebResourceRequested
+        _webView.RemoveWebResourceRequestedFilter(Origin & "*", CoreWebView2WebResourceContext.All)
+    End Sub
+
     ''' <summary>配信・拒否・失敗・読み込み中の件数。</summary>
     Friend ReadOnly Property Summary As String
         Get
