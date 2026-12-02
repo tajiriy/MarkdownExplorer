@@ -16,6 +16,18 @@ Namespace Search
         Markdown
     End Enum
 
+    ''' <summary>検索結果の並べ方（02 §3.7、M1-85a）。</summary>
+    Public Enum SearchSortColumn
+        ''' <summary>関連度順（02 §3.7 のグループと一致の質。<see cref="HitRanker"/>）。</summary>
+        Relevance
+        Name
+        ''' <summary>場所（親のフォルダ）。</summary>
+        Location
+        ''' <summary>更新日時。</summary>
+        Modified
+        Size
+    End Enum
+
     ''' <summary>名前検索の条件（クエリのほか。02 §3.2・§3.3、M1-70）。</summary>
     Public NotInheritable Class SearchOptions
 
@@ -39,6 +51,15 @@ Namespace Search
         ''' （02 §3.7 のグループ 1）。Nothing ならグループ 1 はない。
         ''' </summary>
         Public Property QuickAccess As QuickAccess.QuickAccessSnapshot
+
+        ''' <summary>
+        ''' 並べ方（02 §3.7）。関連度順のほかは、すべての一致からその列の順で上位を選ぶ（<see cref="ColumnRanker"/>。M1-85a）。
+        ''' 絞り込みの結果は変わらない（インクリメンタル最適化の条件にも入らない）。
+        ''' </summary>
+        Public Property SortColumn As SearchSortColumn = SearchSortColumn.Relevance
+
+        ''' <summary>列の順を逆（降順）にする（関連度順では使わない）。</summary>
+        Public Property SortDescending As Boolean
 
         ''' <summary>並べて返す件数の上限（<see cref="NameSearchResult.Top"/>。02 §3.1 の表示の上限 1,000 件）。0 以上。</summary>
         Public Property Limit As Integer = 1000

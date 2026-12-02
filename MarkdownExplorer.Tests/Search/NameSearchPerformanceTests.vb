@@ -78,9 +78,10 @@ Public Class NameSearchPerformanceTests
     ''' query を Runs 回検索し、最初の 1 回を除いた中央値（ms）を返す。parallelism は走査に使うスレッドの数の上限（-1 は制限しない）。
     ''' ヒットが minimumHits 件より少なければ失敗にする（合成データとクエリが、06 の完了条件の形〔数十万件ヒットなど〕になっているか）。ヒットの数も返す。
     ''' </summary>
-    Private Function Measure(query As String, scope As String, mode As SearchMode, parallelism As Integer, minimumHits As Integer, ByRef hits As Integer) As Double
+    Private Function Measure(query As String, scope As String, mode As SearchMode, parallelism As Integer, minimumHits As Integer, ByRef hits As Integer,
+                             Optional sort As SearchSortColumn = SearchSortColumn.Relevance) As Double
         Dim parsed As SearchQuery = SearchQuery.Parse(query)
-        Dim options As New SearchOptions With {.QuickAccess = _snapshot, .ScopePath = scope, .Mode = mode, .MaxDegreeOfParallelism = parallelism}
+        Dim options As New SearchOptions With {.QuickAccess = _snapshot, .ScopePath = scope, .Mode = mode, .MaxDegreeOfParallelism = parallelism, .SortColumn = sort}
         Dim times As New List(Of Double)()
         hits = 0
         GC.Collect()
@@ -94,8 +95,9 @@ Public Class NameSearchPerformanceTests
         Next
         times.Sort()
         Dim median As Double = times(times.Count \ 2)
-        TestContext.WriteLine(String.Format(Globalization.CultureInfo.InvariantCulture, "{0,-24} {1,-6} {2,-9} hits {3,9:N0}  median {4,6:N1} ms  max {5,6:N1} ms",
-                                            query, If(scope Is Nothing, "", "scope"), If(mode = SearchMode.All, "", mode.ToString()), hits, median, times(times.Count - 1)))
+        TestContext.WriteLine(String.Format(Globalization.CultureInfo.InvariantCulture, "{0,-24} {1,-6} {2,-9} {3,-9} hits {4,9:N0}  median {5,6:N1} ms  max {6,6:N1} ms",
+                                            query, If(scope Is Nothing, "", "scope"), If(mode = SearchMode.All, "", mode.ToString()),
+                                            If(sort = SearchSortColumn.Relevance, "", sort.ToString()), hits, median, times(times.Count - 1)))
         Assert.IsTrue(hits >= minimumHits, query & " のヒットが " & hits.ToString(Globalization.CultureInfo.InvariantCulture) & " 件で、" &
                       minimumHits.ToString(Globalization.CultureInfo.InvariantCulture) & " 件に足りない（合成データとクエリが合っていない）")
         Return median
@@ -135,6 +137,19 @@ Public Class NameSearchPerformanceTests
             End If
             If median > limit Then results.Add(item.Item1 & If(item.Item2 Is Nothing, "", "（範囲あり）") & ": " & median.ToString("N1", Globalization.CultureInfo.InvariantCulture) & " ms")
         Next
+        ' 列の順の並べ替え（M1-85a）。すべての一致から、その列の順で上位を選ぶ
+        For Each item As Tuple(Of String, SearchSortColumn) In {
+            Tuple.Create("s", SearchSortColumn.Name),
+            Tuple.Create("s", SearchSortColumn.Modified),
+            Tuple.Create("spec", SearchSortColumn.Location),
+            Tuple.Create("\spec \data", SearchSortColumn.Location),
+            Tuple.Create("\spec \data", SearchSortColumn.Size)}
+            Dim median As Double = Measure(item.Item1, Nothing, SearchMode.All, -1, 1, hits, item.Item2)
+            If median > limit Then results.Add(item.Item1 & "（" & item.Item2.ToString() & " の順）: " & median.ToString("N1", Globalization.CultureInfo.InvariantCulture) & " ms")
+        Next
+        ' 参考: 数十万件ヒットする語を場所の順に並べると重い（長いパスどうしを比べる。07 §1 #74）。目標では確かめない
+        TestContext.WriteLine("--- 場所の順（参考）")
+        Measure("s", Nothing, SearchMode.All, -1, 1, hits, SearchSortColumn.Location)
         ' 参考: 走査に使うスレッドを 4 つにしたとき（論理コアの少ない PC の目安。目標では確かめない）
         TestContext.WriteLine("--- MaxDegreeOfParallelism 4（参考）")
         For Each query As String In {"s", "\spec \data", "\spec \data \notes", "\spec*\*.md", "notes !test"}

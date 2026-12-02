@@ -266,6 +266,27 @@ Public Class IncrementalSearchTests
         Next
     End Sub
 
+    ''' <summary>
+    ''' 並べ方（列の順。M1-85a）は絞り込みに影響しない: 並べ方だけを変えても、語を足しても、前回のヒットから絞り込み、上位はすべての一致から
+    ''' その列の順で選ぶ（全件の走査と同じ結果）。
+    ''' </summary>
+    <TestMethod>
+    Public Sub RunnerRefinesWithColumnSort()
+        Using runner As New NameSearchRunner(_store)
+            Dim sorted As New SearchOptions With {.SortColumn = SearchSortColumn.Name, .SortDescending = True, .Limit = 2}
+            Dim relevance As New SearchOptions With {.Limit = 2}
+            Dim steps As Tuple(Of String, SearchOptions)() = {Tuple.Create("d", sorted), Tuple.Create("d", relevance), Tuple.Create("do", sorted), Tuple.Create("doc", relevance)}
+            For Each [step] As Tuple(Of String, SearchOptions) In steps
+                Dim query As String = [step].Item1
+                Dim options As SearchOptions = [step].Item2
+                Dim actual As String = runner.Start(SearchQuery.Parse(query), options, Function(index As NameIndex, result As NameSearchResult) Format(index, result)).Result
+                Dim expected As String = _store.Read(Function(index As NameIndex) Format(index, NameSearcher.Search(index, SearchQuery.Parse(query), options)))
+                Assert.AreEqual(expected, actual, query)
+            Next
+            Assert.AreEqual(3, runner.RefinedCount, "最初の検索のほかは、並べ方を変えても前回のヒットから絞り込む")
+        End Using
+    End Sub
+
     Private Function Search(runner As NameSearchRunner, text As String) As String
         Return runner.Start(SearchQuery.Parse(text), New SearchOptions(), Function(index As NameIndex, result As NameSearchResult) Format(index, result)).Result
     End Function

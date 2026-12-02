@@ -119,8 +119,15 @@ Namespace Search
                 If partHits IsNot Nothing Then hits.AddRange(partHits)
             Next
             ' 上位の件数だけを部分ソートで選ぶ（04 §5。全件は並べない）。並べるものがなければ、深さの表も作らない（打ち間違いなど、一致のない入力で）
-            Dim top As List(Of SearchHit) = If(hits.Count = 0 OrElse options.Limit = 0, New List(Of SearchHit)(),
-                                               New HitRanker(index, cancellationToken, options.QuickAccess).SelectTop(hits, options.Limit, cancellationToken))
+            Dim top As List(Of SearchHit)
+            If hits.Count = 0 OrElse options.Limit = 0 Then
+                top = New List(Of SearchHit)()
+            ElseIf options.SortColumn = SearchSortColumn.Relevance Then
+                top = New HitRanker(index, cancellationToken, options.QuickAccess).SelectTop(hits, options.Limit, cancellationToken)
+            Else
+                ' 列の順（M1-85a）。すべての一致から、その列の順で上位を選び直す（02 §3.7）
+                top = TopSelector.SelectTop(hits, options.Limit, New ColumnRanker(index, options.SortColumn, options.SortDescending, cancellationToken), cancellationToken)
+            End If
             Return New NameSearchResult(hits, top, False)
         End Function
 

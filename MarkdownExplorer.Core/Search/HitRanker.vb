@@ -171,11 +171,18 @@ Namespace Search
 
         ''' <summary>名前順に使う表示用の名前（ルートのフォルダは、ルートのパスの最後の部分）の場所。</summary>
         Private Sub LoadName(entry As Integer, ByRef chars As Char(), ByRef start As Integer, ByRef length As Integer)
-            Dim offset As Integer = _index.GetNameOffset(entry)
-            chars = _index.Names.GetChunk(offset >> NamePool.ChunkShift)
+            LoadDisplayName(_index, entry, chars, start, length)
+        End Sub
+
+        ''' <summary>
+        ''' 項目の表示用の名前（ルートのフォルダは、ルートのパスの最後の部分。<see cref="RootName"/>）の、名前プールの中の場所（文字列を作らない）。
+        ''' </summary>
+        Friend Shared Sub LoadDisplayName(index As NameIndex, entry As Integer, ByRef chars As Char(), ByRef start As Integer, ByRef length As Integer)
+            Dim offset As Integer = index.GetNameOffset(entry)
+            chars = index.Names.GetChunk(offset >> NamePool.ChunkShift)
             start = offset And (NamePool.ChunkSize - 1)
-            length = _index.GetNameLength(entry)
-            If _index.GetParent(entry) < 0 AndAlso _index.IsDirectory(entry) Then
+            length = index.GetNameLength(entry)
+            If index.GetParent(entry) < 0 AndAlso index.IsDirectory(entry) Then
                 Dim nameEnd As Integer = start + length
                 start = RootName.NameStart(chars, start, length)
                 length = nameEnd - start
@@ -187,10 +194,26 @@ Namespace Search
         ''' hits は書き換えない。
         ''' </summary>
         Public Function SelectTop(hits As IReadOnlyList(Of SearchHit), limit As Integer, cancellationToken As CancellationToken) As List(Of SearchHit)
+            Return TopSelector.SelectTop(hits, limit, Me, cancellationToken)
+        End Function
+
+    End Class
+
+    ''' <summary>
+    ''' 一致した項目から、並びの先頭の limit 件を選んで並べる（04 §5: 全件は並べず、limit 件のヒープで選んでから並べる。M1-72・M1-85a）。
+    ''' hits は書き換えない。比べ方（comparer）は、同じ項目でなければ 0 を返さないこと（並びを 1 つに決める）。
+    ''' </summary>
+    Friend NotInheritable Class TopSelector
+
+        Private Sub New()
+        End Sub
+
+        Public Shared Function SelectTop(hits As IReadOnlyList(Of SearchHit), limit As Integer, comparer As IComparer(Of SearchHit),
+                                         cancellationToken As CancellationToken) As List(Of SearchHit)
             If limit <= 0 OrElse hits.Count = 0 Then Return New List(Of SearchHit)()
             If hits.Count <= limit Then
                 Dim all As New List(Of SearchHit)(hits)
-                all.Sort(Me)
+                all.Sort(comparer)
                 Return all
             End If
             ' 並びの後ろのものが根に来るヒープ（limit 件）。根より前のものが来たら入れ替える
@@ -201,42 +224,226 @@ Namespace Search
                 Dim hit As SearchHit = hits(i)
                 If count < limit Then
                     heap(count) = hit
-                    SiftUp(heap, count)
+                    SiftUp(heap, count, comparer)
                     count += 1
-                ElseIf Compare(hit, heap(0)) < 0 Then
+                ElseIf comparer.Compare(hit, heap(0)) < 0 Then
                     heap(0) = hit
-                    SiftDown(heap, count)
+                    SiftDown(heap, count, comparer)
                 End If
             Next
             Dim top As New List(Of SearchHit)(heap)
-            top.Sort(Me)
+            top.Sort(comparer)
             Return top
         End Function
 
-        Private Sub SiftUp(heap As SearchHit(), position As Integer)
+        Private Shared Sub SiftUp(heap As SearchHit(), position As Integer, comparer As IComparer(Of SearchHit))
             Dim item As SearchHit = heap(position)
             While position > 0
                 Dim parent As Integer = (position - 1) \ 2
-                If Compare(heap(parent), item) >= 0 Then Exit While
+                If comparer.Compare(heap(parent), item) >= 0 Then Exit While
                 heap(position) = heap(parent)
                 position = parent
             End While
             heap(position) = item
         End Sub
 
-        Private Sub SiftDown(heap As SearchHit(), count As Integer)
+        Private Shared Sub SiftDown(heap As SearchHit(), count As Integer, comparer As IComparer(Of SearchHit))
             Dim item As SearchHit = heap(0)
             Dim position As Integer = 0
             While True
                 Dim child As Integer = position * 2 + 1
                 If child >= count Then Exit While
-                If child + 1 < count AndAlso Compare(heap(child + 1), heap(child)) > 0 Then child += 1
-                If Compare(item, heap(child)) >= 0 Then Exit While
+                If child + 1 < count AndAlso comparer.Compare(heap(child + 1), heap(child)) > 0 Then child += 1
+                If comparer.Compare(item, heap(child)) >= 0 Then Exit While
                 heap(position) = heap(child)
                 position = child
             End While
             heap(position) = item
         End Sub
+
+    End Class
+
+    ''' <summary>
+    ''' 列の順の並び（02 §3.7 の「列見出しのクリックで、名前・場所・更新日時・サイズの順にも並べ替えられる」。M1-85a）。すべての一致から、その列の順で
+    ''' 上位を選ぶ（<see cref="TopSelector"/>）。フォルダの一覧と同じく、フォルダはどの順でもファイルより前に置く。同じ値なら名前順（昇順）、
+    ''' それでも同じなら番号の順（並びを 1 つに決める）。名前は、数を数として比べる順（<see cref="NaturalStringComparer"/>）。
+    ''' 場所（親のフォルダ）は、フォルダの木の順（ルートはパスの順、同じ親の中は名前順で、深さ優先の行きがけ順）で比べる。並べる前にフォルダごとの順位を
+    ''' 1 回だけ求め、比べるときは親の順位の数を比べるだけにする（長いパスどうしを比べると、数十万件の一致で目標の時間を超えるため。07 §1 #74）。
+    ''' ルートのフォルダは、自分の順位を場所の順位とする（ルートの親は索引にないため）。読み取りのロックの中で作り、同じロックの中で使う。
+    ''' </summary>
+    Friend NotInheritable Class ColumnRanker
+        Implements IComparer(Of SearchHit)
+
+        Private ReadOnly _index As NameIndex
+        Private ReadOnly _column As SearchSortColumn
+        Private ReadOnly _descending As Boolean
+
+        ''' <summary>フォルダの項目の番号ごとの、木の順の順位（場所の順のときだけ作る。塊に分けた配列なので、大きなオブジェクトのヒープに入らない）。</summary>
+        Private ReadOnly _folderRanks As ChunkedArray(Of Integer)
+
+        Public Sub New(index As NameIndex, column As SearchSortColumn, descending As Boolean, Optional cancellationToken As CancellationToken = Nothing)
+            If index Is Nothing Then Throw New ArgumentNullException(NameOf(index))
+            If column = SearchSortColumn.Relevance Then Throw New ArgumentOutOfRangeException(NameOf(column), "関連度順は HitRanker で並べます。")
+            _index = index
+            _column = column
+            _descending = descending
+            If column = SearchSortColumn.Location Then _folderRanks = FolderRanksOf(index, cancellationToken)
+        End Sub
+
+        ''' <summary>索引ごとの、場所の順の順位と、それを求めたときの木の形の版（打ち進めるたびに求め直さない）。索引がなくなれば一緒に消える。</summary>
+        Private Shared ReadOnly RankCache As New Runtime.CompilerServices.ConditionalWeakTable(Of NameIndex, Tuple(Of Integer, ChunkedArray(Of Integer)))()
+        Private Shared ReadOnly RankCacheGate As New Object()
+
+        ''' <summary>
+        ''' 場所の順の順位（木の形が変わっていなければ、前に求めたものを使う。<see cref="NameIndex.StructureVersion"/>）。読み取りのロックの中で呼ぶので、
+        ''' その間に木の形は変わらない。複数の検索が同時に求めても、どれも同じ結果になる。
+        ''' </summary>
+        Private Shared Function FolderRanksOf(index As NameIndex, cancellationToken As CancellationToken) As ChunkedArray(Of Integer)
+            Dim version As Integer = index.StructureVersion
+            Dim cached As Tuple(Of Integer, ChunkedArray(Of Integer)) = Nothing
+            SyncLock RankCacheGate
+                If RankCache.TryGetValue(index, cached) AndAlso cached.Item1 = version Then Return cached.Item2
+            End SyncLock
+            Dim ranks As ChunkedArray(Of Integer) = ComputeFolderRanks(index, cancellationToken)
+            SyncLock RankCacheGate
+                RankCache.Remove(index)
+                RankCache.Add(index, Tuple.Create(version, ranks))
+            End SyncLock
+            Return ranks
+        End Function
+
+        ''' <summary>
+        ''' フォルダごとの、木の順（深さ優先の行きがけ順。ルートはパスの順、同じ親の中は名前順）の順位を、項目の番号で引ける形で求める
+        ''' （比べるときにフォルダの番号を 2 分探索で引かない）。
+        ''' </summary>
+        Private Shared Function ComputeFolderRanks(index As NameIndex, cancellationToken As CancellationToken) As ChunkedArray(Of Integer)
+            Dim total As Integer = index.Count
+            Dim folders As Integer = index.FolderCount
+            ' 親ごとの子のフォルダのつながり（フォルダの番号で持つ。項目の番号 + 1 を入れ、0 はなし）。フォルダの番号から項目の番号への表も作る
+            Dim slotEntries As Integer() = New Integer(folders - 1) {}
+            Dim firstChild As Integer() = New Integer(folders - 1) {}
+            Dim nextSibling As Integer() = New Integer(folders - 1) {}
+            Dim roots As New List(Of Integer)()
+            Dim chars As Char() = Nothing
+            Dim start As Integer
+            Dim length As Integer
+            For slot As Integer = 0 To folders - 1
+                slotEntries(slot) = index.GetFolderPath(slot, chars, start, length)
+            Next
+            Dim slotOf As Func(Of Integer, Integer) = Function(entry) Array.BinarySearch(slotEntries, entry)
+            For slot As Integer = folders - 1 To 0 Step -1
+                If (slot And 4095) = 0 Then cancellationToken.ThrowIfCancellationRequested()
+                Dim entry As Integer = slotEntries(slot)
+                If index.IsDeleted(entry) Then Continue For
+                Dim parent As Integer = index.GetParent(entry)
+                If parent < 0 Then
+                    roots.Add(entry)
+                Else
+                    Dim parentSlot As Integer = slotOf(parent)
+                    nextSibling(slot) = firstChild(parentSlot)
+                    firstChild(parentSlot) = entry + 1
+                End If
+            Next
+            ' ルートどうしはパス（ルートの名前はパス全体）で、同じ親の中は表示用の名前で比べる（数を数として比べる順）
+            Dim byName As Comparison(Of Integer) =
+                Function(x, y)
+                    Dim charsX As Char() = Nothing
+                    Dim startX As Integer
+                    Dim lengthX As Integer
+                    Dim charsY As Char() = Nothing
+                    Dim startY As Integer
+                    Dim lengthY As Integer
+                    If index.GetParent(x) < 0 Then
+                        Dim offsetX As Integer = index.GetNameOffset(x)
+                        charsX = index.Names.GetChunk(offsetX >> NamePool.ChunkShift)
+                        startX = offsetX And (NamePool.ChunkSize - 1)
+                        lengthX = index.GetNameLength(x)
+                        Dim offsetY As Integer = index.GetNameOffset(y)
+                        charsY = index.Names.GetChunk(offsetY >> NamePool.ChunkShift)
+                        startY = offsetY And (NamePool.ChunkSize - 1)
+                        lengthY = index.GetNameLength(y)
+                    Else
+                        HitRanker.LoadDisplayName(index, x, charsX, startX, lengthX)
+                        HitRanker.LoadDisplayName(index, y, charsY, startY, lengthY)
+                    End If
+                    Dim result As Integer = NaturalStringComparer.Compare(charsX, startX, lengthX, charsY, startY, lengthY)
+                    Return If(result <> 0, result, x.CompareTo(y))
+                End Function
+            Dim ranks As New ChunkedArray(Of Integer)()
+            ranks.EnsureCapacity(total)
+            Dim rank As Integer = 0
+            Dim stack As New Stack(Of Integer)()
+            roots.Sort(byName)
+            For i As Integer = roots.Count - 1 To 0 Step -1
+                stack.Push(roots(i))
+            Next
+            Dim siblings As New List(Of Integer)()
+            While stack.Count > 0
+                If (rank And 4095) = 0 Then cancellationToken.ThrowIfCancellationRequested()
+                Dim entry As Integer = stack.Pop()
+                ranks(entry) = rank
+                rank += 1
+                Dim child As Integer = firstChild(slotOf(entry))
+                If child = 0 Then Continue While
+                siblings.Clear()
+                While child <> 0
+                    siblings.Add(child - 1)
+                    child = nextSibling(slotOf(child - 1))
+                End While
+                siblings.Sort(byName)
+                For i As Integer = siblings.Count - 1 To 0 Step -1
+                    stack.Push(siblings(i))
+                Next
+            End While
+            Return ranks
+        End Function
+
+        Public Function Compare(x As SearchHit, y As SearchHit) As Integer Implements IComparer(Of SearchHit).Compare
+            If x.EntryIndex = y.EntryIndex Then Return 0
+            Dim folderX As Boolean = _index.IsDirectory(x.EntryIndex)
+            Dim folderY As Boolean = _index.IsDirectory(y.EntryIndex)
+            If folderX <> folderY Then Return If(folderX, -1, 1)
+            Dim result As Integer
+            Select Case _column
+                Case SearchSortColumn.Name
+                    result = CompareNames(x.EntryIndex, y.EntryIndex)
+                Case SearchSortColumn.Location
+                    result = CompareLocations(x.EntryIndex, y.EntryIndex)
+                Case SearchSortColumn.Modified
+                    result = _index.GetLastWriteTime(x.EntryIndex).CompareTo(_index.GetLastWriteTime(y.EntryIndex))
+                Case SearchSortColumn.Size
+                    result = _index.GetSize(x.EntryIndex).CompareTo(_index.GetSize(y.EntryIndex))
+            End Select
+            If _descending Then result = -result
+            If result <> 0 Then Return result
+            If _column <> SearchSortColumn.Name Then
+                result = CompareNames(x.EntryIndex, y.EntryIndex)
+                If result <> 0 Then Return result
+            End If
+            Return x.EntryIndex.CompareTo(y.EntryIndex)
+        End Function
+
+        Private Function CompareNames(x As Integer, y As Integer) As Integer
+            Dim charsX As Char() = Nothing
+            Dim startX As Integer
+            Dim lengthX As Integer
+            Dim charsY As Char() = Nothing
+            Dim startY As Integer
+            Dim lengthY As Integer
+            HitRanker.LoadDisplayName(_index, x, charsX, startX, lengthX)
+            HitRanker.LoadDisplayName(_index, y, charsY, startY, lengthY)
+            Return NaturalStringComparer.Compare(charsX, startX, lengthX, charsY, startY, lengthY)
+        End Function
+
+        Private Function CompareLocations(x As Integer, y As Integer) As Integer
+            Return LocationRank(x).CompareTo(LocationRank(y))
+        End Function
+
+        ''' <summary>場所の順位（親のフォルダの、木の順の順位。ルートのフォルダは自分の順位）。</summary>
+        Private Function LocationRank(entry As Integer) As Integer
+            Dim parent As Integer = _index.GetParent(entry)
+            Return _folderRanks(If(parent >= 0, parent, entry))
+        End Function
 
     End Class
 

@@ -61,6 +61,10 @@ Partial Public Class ExplorerForm
     Private _boldListFont As Font
     Private _boldListFontBase As Font
 
+    ''' <summary>検索結果の並べ方（関連度順か、列の順。M1-85a）。検索結果の表示をやめたら関連度順に戻す。</summary>
+    Private _resultSortColumn As SearchSortColumn = SearchSortColumn.Relevance
+    Private _resultSortDescending As Boolean
+
     ''' <summary>検索結果に入った回数（検索結果に入る前に始めたフォルダの読み込みを見分ける。M1-85）。</summary>
     Private _resultsGeneration As Integer
 
@@ -194,7 +198,8 @@ Partial Public Class ExplorerForm
         Dim runner As NameSearchRunner = _searchRunner
         ' Markdown の拡張子は、検索の途中で設定が変わっても影響しないよう写して渡す
         Dim options As New SearchOptions With {.Mode = _searchMode, .MarkdownExtensions = AppServices.Settings.General.MarkdownExtensions.ToArray(),
-                                               .QuickAccess = Volatile.Read(_quickAccessSnapshot)}
+                                               .QuickAccess = Volatile.Read(_quickAccessSnapshot),
+                                               .SortColumn = _resultSortColumn, .SortDescending = _resultSortDescending}
         ' 次の検索のために、写しを新しくしておく（変わっていなければ、作り直さずに今の写しが返る）
         RefreshQuickAccessSnapshot()
         Dim watch As Stopwatch = Stopwatch.StartNew()
@@ -244,10 +249,11 @@ Partial Public Class ExplorerForm
         Finally
             ItemList.EndUpdate()
         End Try
+        UpdateResultSortArrow()
         ItemList.Invalidate()
         ItemList.Update()
-        ItemCountLabel.Text = String.Format(Globalization.CultureInfo.CurrentCulture, "{0:N0} / {1:N0} 件（{2:N0} ms）",
-                                            _resultRows.Count, presentation.TotalCount, watch.Elapsed.TotalMilliseconds)
+        ItemCountLabel.Text = String.Format(Globalization.CultureInfo.CurrentCulture, "{0:N0} / {1:N0} 件（{2:N0} ms）{3}",
+                                            _resultRows.Count, presentation.TotalCount, watch.Elapsed.TotalMilliseconds, ResultSortText())
         ScheduleSelectionUpdate()
     End Sub
 
@@ -264,9 +270,77 @@ Partial Public Class ExplorerForm
     End Sub
 
     ''' <summary>
+    ''' 検索結果の列見出しのクリック（02 §3.7、M1-85a）。名前・場所・更新日時・サイズの列で、すべての一致からその列の順で上位を選び直す（検索し直す）。
+    ''' 同じ列をもう一度押すと向きを変え、3 回目で関連度順に戻す（「関連度順に戻す」。07 §1 #74）。最初の向きはフォルダの一覧と同じく昇順
+    ''' （更新日時だけは新しい順）。種類の列では並べ替えない。
+    ''' </summary>
+    Private Sub SortResultsBy(header As ColumnHeader)
+        Dim column As SearchSortColumn
+        If header Is NameColumn Then
+            column = SearchSortColumn.Name
+        ElseIf header Is LocationColumn Then
+            column = SearchSortColumn.Location
+        ElseIf header Is ModifiedColumn Then
+            column = SearchSortColumn.Modified
+        ElseIf header Is SizeColumn Then
+            column = SearchSortColumn.Size
+        Else
+            Return
+        End If
+        Dim firstDescending As Boolean = column = SearchSortColumn.Modified
+        If column <> _resultSortColumn Then
+            _resultSortColumn = column
+            _resultSortDescending = firstDescending
+        ElseIf _resultSortDescending = firstDescending Then
+            _resultSortDescending = Not firstDescending
+        Else
+            _resultSortColumn = SearchSortColumn.Relevance
+            _resultSortDescending = False
+        End If
+        UpdateResultSortArrow()
+        SearchDelayTimer.Stop()
+        RunSearch()
+    End Sub
+
+    ''' <summary>検索結果の並べ方を、列見出しの矢印に映す（関連度順なら矢印なし）。</summary>
+    Private Sub UpdateResultSortArrow()
+        Dim header As ColumnHeader = Nothing
+        Select Case _resultSortColumn
+            Case SearchSortColumn.Name
+                header = NameColumn
+            Case SearchSortColumn.Location
+                header = LocationColumn
+            Case SearchSortColumn.Modified
+                header = ModifiedColumn
+            Case SearchSortColumn.Size
+                header = SizeColumn
+        End Select
+        ListViewSortArrow.Apply(ItemList, header, _resultSortDescending)
+    End Sub
+
+    ''' <summary>ステータスバーの件数の後ろに添える並べ方（関連度順なら空）。</summary>
+    Private Function ResultSortText() As String
+        Select Case _resultSortColumn
+            Case SearchSortColumn.Name
+                Return "・名前順"
+            Case SearchSortColumn.Location
+                Return "・場所順"
+            Case SearchSortColumn.Modified
+                Return "・更新日時順"
+            Case SearchSortColumn.Size
+                Return "・サイズ順"
+            Case Else
+                Return ""
+        End Select
+    End Function
+
+    ''' <summary>
     ''' 検索結果をやめて、表示中のフォルダの一覧に戻す（M1-85。候補表示は M1-86）。結果を出している間に表示中のフォルダが変わっていたら読み直す。
+    ''' 検索結果の並べ方は関連度順に戻す（M1-85a）。
     ''' </summary>
     Private Sub LeaveResults()
+        _resultSortColumn = SearchSortColumn.Relevance
+        _resultSortDescending = False
         ItemList.BeginUpdate()
         Try
             ' 行の数を 0 にしてからフォルダの項目に替える（検索結果の行の数のままフォルダの項目を引かれて、範囲の外を読まないように）

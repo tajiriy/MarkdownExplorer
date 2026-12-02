@@ -1244,8 +1244,11 @@ Public Class ExplorerForm
     ''' フォルダは、どの順でもファイルより前に置く（<see cref="FolderSort"/>）。
     ''' </summary>
     Private Sub ItemList_ColumnClick(sender As Object, e As ColumnClickEventArgs) Handles ItemList.ColumnClick
-        ' 検索結果の列での並べ替えは M1-85a
-        If IsShowingResults Then Return
+        ' 検索結果は、すべての一致から列の順で選び直す（M1-85a）
+        If IsShowingResults Then
+            SortResultsBy(ItemList.Columns(e.Column))
+            Return
+        End If
         Dim column As SortColumn = SortColumnOf(ItemList.Columns(e.Column))
         If column = _sortColumn Then
             _sortDescending = Not _sortDescending
@@ -1430,7 +1433,11 @@ Public Class ExplorerForm
     ''' <summary>一覧のハンドルが作り直されたら、システムのイメージリストと並べ替えの矢印を付け直す。</summary>
     Private Sub ItemList_HandleCreated(sender As Object, e As EventArgs) Handles ItemList.HandleCreated
         ShellIcons.AttachSmallImageList(ItemList)
-        UpdateSortArrow()
+        If IsShowingResults Then
+            UpdateResultSortArrow()
+        Else
+            UpdateSortArrow()
+        End If
     End Sub
 
     Private Sub ExplorerForm_FormClosed(sender As Object, e As FormClosedEventArgs) Handles MyBase.FormClosed

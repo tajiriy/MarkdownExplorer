@@ -148,6 +148,25 @@ Namespace Index
         End Property
 
         ''' <summary>
+        ''' 木の形と名前が変わった回数（項目の追加・削除・名前の変更・移動・詰め直しで増える。大きさ・更新日時の書き換えでは増えない）。
+        ''' 木の形から求めたもの（場所の順の順位など。M1-85a）を、変わっていなければ使い回すために使う。書き込みのロックの中で変わる。
+        ''' </summary>
+        Friend ReadOnly Property StructureVersion As Integer
+            Get
+                Return _structureVersion
+            End Get
+        End Property
+
+        Private _structureVersion As Integer
+
+        ''' <summary>
+        ''' 木の形の版を進める（変える操作の最初に呼ぶ。失敗して何も変わらなくても進める〔求め直すだけで、安全側〕。上限まで行ったら折り返す）。
+        ''' </summary>
+        Private Sub BumpStructureVersion()
+            _structureVersion = If(_structureVersion = Integer.MaxValue, Integer.MinValue, _structureVersion + 1)
+        End Sub
+
+        ''' <summary>
         ''' エントリを足し、その番号を返す。parent は親の番号（ルートなら -1）。lastWriteTime は更新日時の FILETIME（UTC）。
         ''' 検索用の名前は、ここで正規化して入れる。引数はすべて先に確かめる（途中で失敗して、列や名前プールが半端に書かれた状態を数に入れない）。
         ''' ルート（parent が -1）の名前は、<see cref="RootPath.Normalize"/> でそろえた形のルートのパスにする（<see cref="FindPath"/> がこの形で比べるため）。
@@ -158,6 +177,7 @@ Namespace Index
         ''' </exception>
         Public Function Add(parent As Integer, name As String, flags As EntryFlags, rootId As UShort, size As Long, lastWriteTime As Long) As Integer
             ThrowIfCorrupted()
+            BumpStructureVersion()
             If parent < -1 OrElse parent >= _count Then Throw New ArgumentOutOfRangeException(NameOf(parent))
             If parent >= 0 AndAlso (_flags(parent) And EntryFlags.Directory) = 0 Then Throw New ArgumentException("親がフォルダではありません。", NameOf(parent))
             If parent >= 0 AndAlso (_flags(parent) And EntryFlags.Deleted) <> 0 Then Throw New ArgumentException("親は削除済みです。", NameOf(parent))
@@ -258,6 +278,7 @@ Namespace Index
         Public Function Delete(indices As IEnumerable(Of Integer)) As Integer
             If indices Is Nothing Then Throw New ArgumentNullException(NameOf(indices))
             ThrowIfCorrupted()
+            BumpStructureVersion()
             Dim targets As List(Of Integer) = indices.ToList()
             For Each index As Integer In targets
                 Check(index)
@@ -308,6 +329,7 @@ Namespace Index
         ''' </summary>
         Public Function Compact() As Integer()
             ThrowIfCorrupted()
+            BumpStructureVersion()
             Try
                 Return CompactCore()
             Catch
@@ -628,6 +650,7 @@ Namespace Index
         ''' <exception cref="ArgumentException">大文字小文字を区別しない比較で違う名前・削除済みの項目。</exception>
         Public Function ChangeCase(index As Integer, newName As String) As Boolean
             ThrowIfCorrupted()
+            BumpStructureVersion()
             Check(index)
             If (_flags(index) And EntryFlags.Deleted) <> 0 Then Throw New ArgumentException("削除済みの項目は書き換えられません。", NameOf(index))
             Dim offset As Integer = _nameOffset(index)
@@ -657,6 +680,7 @@ Namespace Index
         ''' </exception>
         Public Function Move(index As Integer, newParent As Integer, newName As String, Optional deferFolderPaths As Boolean = False) As Boolean
             ThrowIfCorrupted()
+            BumpStructureVersion()
             Check(index)
             If newParent < 0 OrElse newParent >= _count Then Throw New ArgumentOutOfRangeException(NameOf(newParent))
             If (_flags(index) And EntryFlags.Deleted) <> 0 Then Throw New ArgumentException("削除済みの項目は動かせません。", NameOf(index))
