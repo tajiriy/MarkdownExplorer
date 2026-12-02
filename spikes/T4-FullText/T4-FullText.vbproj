@@ -62,7 +62,9 @@
     <Import Include="System.Threading.Tasks" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="FullTextBench.vb" />
     <Compile Include="Program.vb" />
+    <Compile Include="SyntheticMarkdown.vb" />
   </ItemGroup>
   <ItemGroup>
     <None Include="App.config" />

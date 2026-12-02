@@ -12,8 +12,64 @@ Friend Module Program
     Friend Function Main(args As String()) As Integer
         Console.WriteLine("T4-FullText / {0} / CLR {1}", If(Environment.Is64BitProcess, "64bit", "32bit"), Environment.Version)
         If args.Length >= 1 AndAlso args(0) = "probe" Then Return RunProbe()
+        If args.Length >= 1 AndAlso args(0) = "ingest" Then Return RunIngest(args)
+        If args.Length >= 1 AndAlso args(0) = "search" Then Return RunSearch(args)
         Console.WriteLine("使い方: T4-FullText.exe probe")
+        Console.WriteLine("        T4-FullText.exe ingest [件数（既定 10000）] [平均バイト数（既定 8192）] [kana]   一時フォルダの fulltext.db に取り込む")
+        Console.WriteLine("        T4-FullText.exe search                                                  3 文字以上の語の検索時間を測る")
         Return 2
+    End Function
+
+    ''' <summary>測定用のデータベース。一時フォルダに置く（06 §1。ユーザーのデータに触れない）。</summary>
+    Private ReadOnly DatabasePath As String = Path.Combine(Path.GetTempPath(), "mdexplorer-t4", "fulltext.db")
+
+    ''' <summary>合成の Markdown を取り込み、時間とデータベースの大きさを出す（M0-17・M0-19）。</summary>
+    Private Function RunIngest(args As String()) As Integer
+        Dim inv As Globalization.CultureInfo = Globalization.CultureInfo.InvariantCulture
+        Dim count As Integer = If(args.Length > 1, Integer.Parse(args(1), inv), 10000)
+        Dim averageBytes As Integer = If(args.Length > 2, Integer.Parse(args(2), inv), 8192)
+        Dim kanaColumn As Boolean = args.Length > 3 AndAlso args(3) = "kana"
+        Dim totalBytes As Long = 0
+        Dim ms As Long = FullTextBench.Ingest(DatabasePath, count, averageBytes, kanaColumn, totalBytes)
+        Dim dbBytes As Long = New FileInfo(DatabasePath).Length
+        Console.WriteLine("取り込み: {0:N0} 件、本文の合計 {1:F1} MB（UTF-8）、{2:N0} ms、かなの列 {3}", count, totalBytes / 1048576.0, ms, If(kanaColumn, "あり", "なし"))
+        Console.WriteLine("データベース: {0:F1} MB（本文の {1:F1} 倍）  {2}", dbBytes / 1048576.0, dbBytes / CDbl(totalBytes), DatabasePath)
+        Return 0
+    End Function
+
+    ''' <summary>
+    ''' 3 文字以上の語の検索時間を測る（M0-17）。各クエリを 1 回空打ちしてから 5 回測り、最小と中央値を出す。
+    ''' 01 §7.1 の「本文検索」のうち、検索の実行と、上位 100 件を抜粋付きで読むところまで（一覧の描画は含まない）。
+    ''' </summary>
+    Private Function RunSearch(args As String()) As Integer
+        If Not File.Exists(DatabasePath) Then
+            Console.WriteLine("データベースがありません。先に ingest を実行してください: {0}", DatabasePath)
+            Return 2
+        End If
+        Using connection As New Microsoft.Data.Sqlite.SqliteConnection("Data Source=" & DatabasePath & ";Mode=ReadOnly")
+            connection.Open()
+            Dim firstQuery As Boolean = True
+            For Each query As String In {"""仕様書""", """スケジュール""", """markdown""", """performance""", """仕様書"" ""議事録""", """かきくけ""", """xyzzyq"""}
+                Dim total As Integer = 0
+                ' 空打ち。接続を開いてから最初の検索（データベースのページがまだ読まれていない）の時間も出す
+                Dim warmup As Stopwatch = Stopwatch.StartNew()
+                FullTextBench.SearchMatch(connection, query, total)
+                If firstQuery Then
+                    Console.WriteLine("接続を開いて最初の検索（空打ち）: {0:F1} ms", warmup.Elapsed.TotalMilliseconds)
+                    firstQuery = False
+                End If
+                Dim times As New List(Of Double)()
+                Dim rows As Integer = 0
+                For i As Integer = 1 To 5
+                    Dim watch As Stopwatch = Stopwatch.StartNew()
+                    rows = FullTextBench.SearchMatch(connection, query, total)
+                    times.Add(watch.Elapsed.TotalMilliseconds)
+                Next
+                times.Sort()
+                Console.WriteLine("MATCH {0,-22} 一致 {1,6:N0} 件（読んだ行 {2}）  最小 {3,7:F1} ms  中央値 {4,7:F1} ms", query, total, rows, times(0), times(2))
+            Next
+        End Using
+        Return 0
     End Function
 
     ''' <summary>採用したパッケージで確認する。</summary>
