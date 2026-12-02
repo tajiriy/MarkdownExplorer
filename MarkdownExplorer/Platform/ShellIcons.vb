@@ -24,6 +24,8 @@ Namespace Platform
         End Structure
 
         Private Const SHGFI_SMALLICON As UInteger = &H1UI
+        Private Const SHGFI_ICON As UInteger = &H100UI
+        Private Const SHGFI_DISPLAYNAME As UInteger = &H200UI
         Private Const SHGFI_USEFILEATTRIBUTES As UInteger = &H10UI
         Private Const SHGFI_TYPENAME As UInteger = &H400UI
         Private Const SHGFI_SYSICONINDEX As UInteger = &H4000UI
@@ -40,6 +42,10 @@ Namespace Platform
 
         <DllImport("user32.dll", CharSet:=CharSet.Unicode, EntryPoint:="SendMessageW", ExactSpelling:=True)>
         Private Shared Function SendMessage(hWnd As IntPtr, msg As Integer, wParam As IntPtr, lParam As IntPtr) As IntPtr
+        End Function
+
+        <DllImport("user32.dll", ExactSpelling:=True)>
+        Private Shared Function DestroyIcon(hIcon As IntPtr) As <MarshalAs(UnmanagedType.Bool)> Boolean
         End Function
 
         <DllImport("user32.dll", EntryPoint:="GetWindowLongW", ExactSpelling:=True)>
@@ -80,12 +86,46 @@ Namespace Platform
             Return New ShellIconInfo(info.iIcon, info.szTypeName)
         End Function
 
+        ''' <summary>
+        ''' ドライブの表示名（「ローカル ディスク (C:)」など）と小さいアイコン（M1-23）。ドライブに問い合わせる（切断したネットワークドライブでは待たされる）ので、
+        ''' UI スレッドから呼ばず、STA スレッドで呼ぶ。取れなければ Nothing。アイコンは呼び出し側が Dispose する。
+        ''' </summary>
+        Friend Shared Function ForDrive(root As String) As ShellDriveInfo
+            Dim info As New SHFILEINFO()
+            Dim result As IntPtr = SHGetFileInfo(root, 0UI, info, InfoSize, SHGFI_DISPLAYNAME Or SHGFI_ICON Or SHGFI_SMALLICON)
+            If result = IntPtr.Zero Then Return Nothing
+            Dim image As Bitmap = Nothing
+            If info.hIcon <> IntPtr.Zero Then
+                Try
+                    Using icon As Icon = Icon.FromHandle(info.hIcon)
+                        image = icon.ToBitmap()
+                    End Using
+                Finally
+                    DestroyIcon(info.hIcon)
+                End Try
+            End If
+            Return New ShellDriveInfo(info.szDisplayName, image)
+        End Function
+
         ''' <summary>ファイルから個別にアイコンの番号を取る（ファイルを読む。UI スレッドから呼ばない）。取れなければ -1。</summary>
         Friend Shared Function IndexForFile(path As String) As Integer
             Dim info As New SHFILEINFO()
             Dim result As IntPtr = SHGetFileInfo(path, 0UI, info, InfoSize, SHGFI_SYSICONINDEX Or SHGFI_SMALLICON)
             Return If(result = IntPtr.Zero, -1, info.iIcon)
         End Function
+
+    End Class
+
+    ''' <summary>ドライブの表示名と小さいアイコン（取れなければ Nothing）。</summary>
+    Friend NotInheritable Class ShellDriveInfo
+
+        Friend Sub New(displayName As String, image As Bitmap)
+            Me.DisplayName = displayName
+            Me.Image = image
+        End Sub
+
+        Friend ReadOnly Property DisplayName As String
+        Friend ReadOnly Property Image As Bitmap
 
     End Class
 

@@ -15,6 +15,11 @@ Namespace Platform
         Friend Shared Function ShowWindow(hWnd As IntPtr, nCmdShow As Integer) As <MarshalAs(UnmanagedType.Bool)> Boolean
         End Function
 
+        ''' <summary>装置の抜き差し（トップレベルのウィンドウに届く）。DBT_DEVICEARRIVAL・DBT_DEVICEREMOVECOMPLETE でドライブが増減する。</summary>
+        Friend Const WM_DEVICECHANGE As Integer = &H219
+        Friend Const DBT_DEVICEARRIVAL As Integer = &H8000
+        Friend Const DBT_DEVICEREMOVECOMPLETE As Integer = &H8004
+
         ''' <summary>マウスの戻る／進むボタンや、キーボードのブラウザ用のキーから届くコマンド（子のウィンドウから親へ送られる）。</summary>
         Friend Const WM_APPCOMMAND As Integer = &H319
         Friend Const APPCOMMAND_BROWSER_BACKWARD As Integer = 1

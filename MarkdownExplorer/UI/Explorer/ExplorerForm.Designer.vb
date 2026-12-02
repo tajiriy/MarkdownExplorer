@@ -62,6 +62,7 @@ Partial Class ExplorerForm
         Me.WatchStatusLabel = New System.Windows.Forms.ToolStripStatusLabel()
         Me.ScanStatusLabel = New System.Windows.Forms.ToolStripStatusLabel()
         Me.WatchRefreshTimer = New System.Windows.Forms.Timer(Me.components)
+        Me.SidebarImageList = New System.Windows.Forms.ImageList(Me.components)
         Me.ToolbarPanel.SuspendLayout()
         Me.AddressBarPanel.SuspendLayout()
         Me.BreadcrumbToolStrip.SuspendLayout()
@@ -326,9 +327,13 @@ Partial Class ExplorerForm
         Me.SidebarTree.BorderStyle = System.Windows.Forms.BorderStyle.None
         Me.SidebarTree.Dock = System.Windows.Forms.DockStyle.Fill
         Me.SidebarTree.HideSelection = False
+        Me.SidebarTree.ImageIndex = 0
+        Me.SidebarTree.ImageList = Me.SidebarImageList
         Me.SidebarTree.Location = New System.Drawing.Point(0, 0)
         Me.SidebarTree.Name = "SidebarTree"
+        Me.SidebarTree.SelectedImageIndex = 0
         Me.SidebarTree.ShowLines = False
+        Me.SidebarTree.ShowNodeToolTips = True
         Me.SidebarTree.Size = New System.Drawing.Size(220, 653)
         Me.SidebarTree.TabIndex = 0
         '
@@ -434,6 +439,12 @@ Partial Class ExplorerForm
         '
         Me.WatchRefreshTimer.Interval = 500
         '
+        'SidebarImageList
+        '
+        Me.SidebarImageList.ColorDepth = System.Windows.Forms.ColorDepth.Depth32Bit
+        Me.SidebarImageList.ImageSize = New System.Drawing.Size(16, 16)
+        Me.SidebarImageList.TransparentColor = System.Drawing.Color.Transparent
+        '
         'ExplorerForm
         '
         Me.AutoScaleDimensions = New System.Drawing.SizeF(96.0!, 96.0!)
@@ -519,4 +530,5 @@ Partial Class ExplorerForm
     Friend WithEvents WatchStatusLabel As System.Windows.Forms.ToolStripStatusLabel
     Friend WithEvents ScanStatusLabel As System.Windows.Forms.ToolStripStatusLabel
     Friend WithEvents WatchRefreshTimer As System.Windows.Forms.Timer
+    Friend WithEvents SidebarImageList As System.Windows.Forms.ImageList
 End Class

@@ -32,6 +32,10 @@ Public Class ExplorerForm
     Private _folderWatcher As IO.FileSystemWatcher
     Private _watchedPath As String
 
+    ' サイドバー（M1-23）。_driveQueries は、表示名とアイコンを問い合わせ中のドライブ（同じドライブに重ねて問い合わせないため）
+    Private _drivesNode As TreeNode
+    Private ReadOnly _driveQueries As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+
     ' アイコン（M1-12）: 拡張子ごとのキャッシュと、ファイルごとに取ったもの
     Private ReadOnly _keyIcons As New Dictionary(Of String, ShellIconInfo)(StringComparer.Ordinal)
     Private ReadOnly _fileIcons As New Dictionary(Of String, Integer)(StringComparer.OrdinalIgnoreCase)
@@ -72,6 +76,7 @@ Public Class ExplorerForm
         _logicalPreviewWidth = ContentSplit.Panel2.Width
         ApplyDpiLayout()
         UpdateNavigationButtons()
+        InitializeSidebar()
         NavigateTo(If(InitialFolder, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)))
     End Sub
 
@@ -134,6 +139,91 @@ Public Class ExplorerForm
     ''' <summary>フォルダを開く（M1-11）。履歴に足す（M1-16）。</summary>
     Friend Sub NavigateTo(path As String)
         LoadFolder(path, -1, Nothing)
+    End Sub
+
+    ''' <summary>
+    ''' サイドバーを用意する（02 §4.1。今はドライブの節だけ。ピン留め・よく使う・最近使ったは M1-9x で上に足す）。
+    ''' アイコンは OS の小さいアイコンの大きさにする。0 番は節の見出し用の空の絵。
+    ''' </summary>
+    Private Sub InitializeSidebar()
+        SidebarImageList.ImageSize = SystemInformation.SmallIconSize
+        SidebarImageList.Images.Add(New Bitmap(SidebarImageList.ImageSize.Width, SidebarImageList.ImageSize.Height))
+        _drivesNode = New TreeNode("ドライブ") With {.ImageIndex = 0, .SelectedImageIndex = 0}
+        SidebarTree.Nodes.Add(_drivesNode)
+        LoadDrives()
+    End Sub
+
+    ''' <summary>
+    ''' ドライブの節を並べ直す（M1-23）。割り当てたネットワークドライブもここに並ぶ。ドライブの文字はすぐに並べ（問い合わせない）、
+    ''' 表示名とアイコンは、ドライブごとに UI スレッドの外で取って入れ替える（切断したネットワークドライブで画面を止めない）。
+    ''' UNC のネットワークの場所は、ルートの設定（M1-34）ができたら足す。
+    ''' </summary>
+    Private Sub LoadDrives()
+        ' 閉じる途中に、ドライブの抜き差しの知らせから呼ばれたとき
+        If IsDisposed Then Return
+        SidebarTree.BeginUpdate()
+        Try
+            _drivesNode.Nodes.Clear()
+            For Each root As String In Environment.GetLogicalDrives()
+                _drivesNode.Nodes.Add(New TreeNode(root.TrimEnd("\"c)) With {.Tag = root, .ToolTipText = root, .ImageIndex = 0, .SelectedImageIndex = 0})
+                LoadDriveInfo(root)
+            Next
+            _drivesNode.Expand()
+        Finally
+            SidebarTree.EndUpdate()
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' ドライブの表示名とアイコンを問い合わせて、その時点で並んでいる同じドライブの項目に入れる。問い合わせ中なら重ねて問い合わせない
+    ''' （切断したネットワークドライブは数十秒返らないことがあり、抜き差しのたびに待つスレッドが増えないように）。
+    ''' アイコンの大きさはシステムの DPI のもの（モニターを移っても変えない）。
+    ''' </summary>
+    Private Async Sub LoadDriveInfo(root As String)
+        If Not _driveQueries.Add(root) Then Return
+        Dim info As ShellDriveInfo
+        Try
+            info = Await StaWorker.RunAsync("DriveInfo", Function() ShellIcons.ForDrive(root))
+        Catch ex As Exception
+            ' 表示名とアイコンは飾りなので、取れなければドライブの文字のまま続ける
+            AppServices.Log.Write(LogLevel.Warning, "ドライブの表示名とアイコンを取れなかった: " & root, ex)
+            Return
+        Finally
+            _driveQueries.Remove(root)
+        End Try
+        If info Is Nothing Then Return
+        Try
+            If IsDisposed Then Return
+            ' 待っている間に並べ直したら、今の項目に入れる。ドライブが外されていたら捨てる
+            Dim node As TreeNode = _drivesNode.Nodes.Cast(Of TreeNode)().FirstOrDefault(Function(candidate) String.Equals(TryCast(candidate.Tag, String), root, StringComparison.OrdinalIgnoreCase))
+            If node Is Nothing Then Return
+            If info.Image IsNot Nothing Then
+                If SidebarImageList.Images.ContainsKey(root) Then SidebarImageList.Images.RemoveByKey(root)
+                SidebarImageList.Images.Add(root, info.Image)
+                node.ImageKey = root
+                node.SelectedImageKey = root
+            End If
+            If Not String.IsNullOrEmpty(info.DisplayName) Then node.Text = info.DisplayName
+        Catch ex As Exception
+            ' 想定外。飾りなので、記録してドライブの文字のまま続ける
+            AppServices.Log.Write(LogLevel.Error, "ドライブの表示名とアイコンを入れる途中で想定外のエラー: " & root, ex)
+        Finally
+            If info.Image IsNot Nothing Then info.Image.Dispose()
+        End Try
+    End Sub
+
+    ''' <summary>サイドバーの項目のクリックで、そこへ移る（節の見出しは何もしない）。</summary>
+    Private Sub SidebarTree_NodeMouseClick(sender As Object, e As TreeNodeMouseClickEventArgs) Handles SidebarTree.NodeMouseClick
+        Dim path As String = TryCast(e.Node.Tag, String)
+        If e.Button = MouseButtons.Left AndAlso path IsNot Nothing Then NavigateTo(path)
+    End Sub
+
+    Private Sub SidebarTree_KeyDown(sender As Object, e As KeyEventArgs) Handles SidebarTree.KeyDown
+        If e.KeyCode <> Keys.Enter OrElse SidebarTree.SelectedNode Is Nothing Then Return
+        Dim path As String = TryCast(SidebarTree.SelectedNode.Tag, String)
+        If path Is Nothing Then Return
+        e.SuppressKeyPress = True
+        NavigateTo(path)
     End Sub
 
     ''' <summary>
@@ -286,6 +376,10 @@ Public Class ExplorerForm
     ''' マウスの戻る／進むボタン（03 §4）。ボタンは押した場所のコントロールに届き、OS が WM_APPCOMMAND にして親へ送るので、フォームで受ける。
     ''' </summary>
     Protected Overrides Sub WndProc(ByRef m As Message)
+        ' ドライブの抜き差し（USB メモリなど）で、サイドバーのドライブを並べ直す（M1-23）
+        If m.Msg = NativeMethods.WM_DEVICECHANGE AndAlso (m.WParam.ToInt64() = NativeMethods.DBT_DEVICEARRIVAL OrElse m.WParam.ToInt64() = NativeMethods.DBT_DEVICEREMOVECOMPLETE) Then
+            If _drivesNode IsNot Nothing Then BeginInvoke(New MethodInvoker(AddressOf LoadDrives))
+        End If
         If m.Msg = NativeMethods.WM_APPCOMMAND Then
             Select Case NativeMethods.GetAppCommand(m.LParam)
                 Case NativeMethods.APPCOMMAND_BROWSER_BACKWARD
