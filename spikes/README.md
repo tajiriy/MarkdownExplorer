@@ -26,6 +26,8 @@ M0 の技術検証（[05-roadmap.md](../docs/05-roadmap.md) §1 の T1〜T8）�
 .\spikes\T1-WebView2\bin\Debug\T1-WebView2.exe
 ```
 
+- T1 は、ビルドの前に `.\spikes\T1-WebView2\get-libs.ps1` で JS ライブラリ（highlight.js・Mermaid・KaTeX）を `web\lib` に取得する。バージョンと整合性（SHA-512）はスクリプトに固定してある。`web\lib` は大きいので、スパイクではリポジトリに入れない（.gitignore 済み）。
+
 ## 検証とフォルダの対応
 
 | T | 検証 | フォルダ | タスク |

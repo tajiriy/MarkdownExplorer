@@ -20,6 +20,9 @@ NuGet パッケージと同梱する JS ライブラリ。本体に入れたも�
 |---|---|---|---|---|---|
 | 2026-12-02 | M0-02 | `Microsoft.Web.WebView2` 1.0.4370.26 | BSD-3-Clause 相当（Microsoft、パッケージの `LICENSE.txt`） | net462 以降（net48 で動作を確認） | T1 のスパイク（WebView2 の表示）。本体に入れるのは M2-01 で、`THIRDPARTY-NOTICES.txt` もそのときに書く（スパイクは配布しないため） |
 | 2026-12-02 | M0-03 | `Markdig` 1.6.0（依存: `System.Memory` 4.6.3 ほか、Microsoft、MIT） | BSD-2-Clause | net462・netstandard2.0 | T1 のスパイク（Markdown の変換）。本体に入れるのは M2-09 |
+| 2026-12-02 | M0-04 | highlight.js 11.12.0（npm: `@highlightjs/cdn-assets`） | BSD-3-Clause | ブラウザ（WebView2）。オフラインで動く | T1 のスパイク（コードの強調表示）。本体は M2-21 |
+| 2026-12-02 | M0-04 | KaTeX 0.19.1 | MIT | 同上 | T1 のスパイク（数式）。本体は M2-22 |
+| 2026-12-02 | M0-04 | Mermaid 12.3.0（同梱の依存を含む） | MIT（同梱の依存は個別のライセンス。本体の M2-23 で確かめる） | 同上 | T1 のスパイク（図）。最新の 12.4.1 は公開の翌日だったため、公開から約 1 か月の 12.3.0 にした。本体は M2-23 |
 
 ## 3. ユーザーに頼む確認
 

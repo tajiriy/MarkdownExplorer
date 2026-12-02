@@ -14,7 +14,7 @@ Markdig で変換して WebView2 で表示する。日本語の段落と **強�
 
 - [x] WebView2 で表示する
 - [x] Markdig で変換する
-- [ ] highlight.js・Mermaid・KaTeX を同梱する
+- [x] highlight.js・Mermaid・KaTeX を同梱する
 
 ## 自動リンクと脚注
 
@@ -32,3 +32,18 @@ names.Add("MarkdownExplorer")
 ```
 
 > 引用のブロック。
+
+## 数式（KaTeX）
+
+インラインの数式 $E = mc^2$ と、ブロックの数式:
+
+$$
+\int_0^1 x^2 \, dx = \frac{1}{3}
+$$
+
+## 図（Mermaid）
+
+```mermaid
+flowchart LR
+  A[入力] --> B[検索] --> C[一覧]
+```
