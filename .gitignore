@@ -101,3 +101,7 @@ ehthumbs.db
 Desktop.ini
 $RECYCLE.BIN/
 .DS_Store
+
+# 配布用 zip（release.ps1 が作る）とリリースノートの一時ファイル
+dist/
+release-notes-*.md
