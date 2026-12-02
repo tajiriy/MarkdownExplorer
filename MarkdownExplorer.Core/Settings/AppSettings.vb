@@ -38,6 +38,7 @@ Namespace Settings
             If General Is Nothing Then General = New GeneralSettings()
             General.Normalize()
             If Explorer Is Nothing Then Explorer = New ExplorerSettings()
+            Explorer.Normalize()
         End Sub
 
     End Class
@@ -81,9 +82,32 @@ Namespace Settings
         ''' <summary>隠し・システムの項目を一覧に出す（02 §5.2、Ctrl+H。M1-21）。既定は出さない（標準エクスプローラと同じ）。</summary>
         Public Property ShowHidden As Boolean
 
+        ''' <summary>最後に閉じたウィンドウの位置と大きさ（M1-25。次に最初のウィンドウを開くときに使う）。Nothing なら OS の既定の位置。</summary>
+        Public Property Window As WindowPlacement
+
+        ''' <summary>サイドバーの幅（96 DPI での値。M1-01b・M1-25）。0 ならデザイナの既定。</summary>
+        Public Property SidebarWidth As Integer
+
+        ''' <summary>プレビューの幅（96 DPI での値）。0 ならデザイナの既定。</summary>
+        Public Property PreviewWidth As Integer
+
+        ''' <summary>一覧の列の幅（96 DPI での値。名前・更新日時・種類・サイズの順）。空ならデザイナの既定。</summary>
+        Public Property ColumnWidths As New List(Of Integer)()
+
         ''' <summary>この版が知らない項目（そのまま書き戻す）。</summary>
         <JsonExtensionData>
         Public Property Unknown As IDictionary(Of String, JToken)
+
+        ''' <summary>
+        ''' 使えない値を既定に戻す（手で編集されたファイルでも、画面が壊れないように）。小さすぎる配置は捨て、幅は負なら既定、
+        ''' 列の幅は 1 つでも正でなければ全体を既定に戻す（列の数が合わないときは、使う側で既定にする）。
+        ''' </summary>
+        Public Sub Normalize()
+            If Window IsNot Nothing AndAlso (Window.Width < WindowPlacement.MinimumWidth OrElse Window.Height < WindowPlacement.MinimumHeight) Then Window = Nothing
+            If SidebarWidth < 0 Then SidebarWidth = 0
+            If PreviewWidth < 0 Then PreviewWidth = 0
+            If ColumnWidths Is Nothing OrElse ColumnWidths.Any(Function(width) width <= 0) Then ColumnWidths = New List(Of Integer)()
+        End Sub
 
     End Class
 

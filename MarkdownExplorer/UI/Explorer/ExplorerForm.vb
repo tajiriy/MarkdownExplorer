@@ -1,6 +1,7 @@
 ﻿Imports System.Threading
 Imports MarkdownExplorer.Core.FileSystem
 Imports MarkdownExplorer.Core.Logging
+Imports MarkdownExplorer.Core.Settings
 Imports MarkdownExplorer.Platform
 
 ''' <summary>
@@ -57,6 +58,12 @@ Public Class ExplorerForm
     ''' <summary>最初に開くフォルダ（Nothing なら %USERPROFILE%）。表示する前にホストが設定する。</summary>
     Friend Property InitialFolder As String
 
+    ''' <summary>
+    ''' このウィンドウを開いたウィンドウ（Ctrl+N・中クリック。M1-24）。あれば、その大きさと最大化を引き継いで少しずらして出す（M1-25）。
+    ''' なければ、最後に閉じたウィンドウの位置と大きさ（設定）で出す。
+    ''' </summary>
+    Friend Property PlacementSource As Form
+
     ''' <summary>表示中のフォルダ。</summary>
     Friend ReadOnly Property CurrentFolder As String
         Get
@@ -74,6 +81,7 @@ Public Class ExplorerForm
         _logicalColumnWidths = ItemList.Columns.Cast(Of ColumnHeader)().Select(Function(column) column.Width).ToArray()
         _logicalSidebarWidth = MainSplit.SplitterDistance
         _logicalPreviewWidth = ContentSplit.Panel2.Width
+        RestoreWindowState()
         ApplyDpiLayout()
         UpdateNavigationButtons()
         InitializeSidebar()
@@ -414,9 +422,9 @@ Public Class ExplorerForm
     ''' 新しいエクスプローラウィンドウで folder を開く（02 §5.3、M1-24）。ウィンドウはホストが開いて数える（04 §10）ので、ホストに頼む。
     ''' folder が Nothing なら既定のフォルダ（%USERPROFILE%）。
     ''' </summary>
-    Private Shared Sub OpenNewWindow(folder As String)
+    Private Sub OpenNewWindow(folder As String)
         Dim host As HostForm = My.Application.Host
-        If host IsNot Nothing Then host.OpenExplorerWindow(folder)
+        If host IsNot Nothing Then host.OpenExplorerWindow(folder, Me)
     End Sub
 
     ''' <summary>一覧のフォルダの中クリックで、そのフォルダを新しいウィンドウで開く（M1-24）。ファイルの中クリック（ビューワ）は M2-50。</summary>
@@ -426,6 +434,52 @@ Public Class ExplorerForm
         If hit.Item Is Nothing OrElse hit.Item.Index >= _contents.Entries.Count Then Return
         Dim entry As FileEntry = _contents.Entries(hit.Item.Index)
         If OpenAction.For(entry) = OpenActionKind.Navigate Then OpenNewWindow(IO.Path.Combine(_contents.Path, entry.Name))
+    End Sub
+
+    ''' <summary>
+    ''' ウィンドウの位置・大きさ、サイドバーとプレビューの幅、列の幅を戻す（03 §4、M1-25）。幅は 96 DPI での値（M1-01b）。
+    ''' 開いたウィンドウがあれば、その大きさと最大化を引き継いで少しずらす（M1-24 の新しいウィンドウ）。
+    ''' 保存した位置が今の画面に見えない（モニターを外したなど）ときは、OS の既定の位置のままにする。
+    ''' </summary>
+    Private Sub RestoreWindowState()
+        Dim settings As ExplorerSettings = AppServices.Settings.Explorer
+        If settings.SidebarWidth > 0 Then _logicalSidebarWidth = settings.SidebarWidth
+        If settings.PreviewWidth > 0 Then _logicalPreviewWidth = settings.PreviewWidth
+        If settings.ColumnWidths.Count = _logicalColumnWidths.Length Then _logicalColumnWidths = settings.ColumnWidths.ToArray()
+        Dim placement As WindowPlacement = Nothing
+        If PlacementSource IsNot Nothing AndAlso Not PlacementSource.IsDisposed Then
+            Dim offset As Integer = LogicalToDeviceUnits(NewWindowOffset)
+            Dim source As Rectangle = If(PlacementSource.WindowState = FormWindowState.Normal, PlacementSource.Bounds, PlacementSource.RestoreBounds)
+            source.Offset(offset, offset)
+            placement = WindowPlacement.FromRectangle(source, PlacementSource.WindowState = FormWindowState.Maximized)
+        ElseIf settings.Window IsNot Nothing Then
+            placement = settings.Window
+        End If
+        ' 開いたウィンドウは、この後は使わない（閉じた後まで参照を持ち続けない）
+        PlacementSource = Nothing
+        If placement Is Nothing OrElse Not placement.IsUsable(Screen.AllScreens.Select(Function(screen) screen.WorkingArea)) Then Return
+        ' 大きさを変えると分割の位置が動くが、まだ DPI に合わせる前なので、利用者が変えた幅として覚えない
+        _applyingDpiLayout = True
+        Try
+            StartPosition = FormStartPosition.Manual
+            Bounds = placement.ToRectangle()
+            If placement.Maximized Then WindowState = FormWindowState.Maximized
+        Finally
+            _applyingDpiLayout = False
+        End Try
+    End Sub
+
+    ''' <summary>新しいウィンドウを、開いたウィンドウからずらす量（96 DPI での値）。</summary>
+    Private Const NewWindowOffset As Integer = 30
+
+    ''' <summary>閉じるときに、ウィンドウの状態を設定に覚える（最後に閉じたウィンドウのものが残る。保存はホストが終了時に行う）。</summary>
+    Private Sub SaveWindowState()
+        Dim settings As ExplorerSettings = AppServices.Settings.Explorer
+        Dim normalBounds As Rectangle = If(WindowState = FormWindowState.Normal, Bounds, RestoreBounds)
+        settings.Window = WindowPlacement.FromRectangle(normalBounds, WindowState = FormWindowState.Maximized)
+        settings.SidebarWidth = _logicalSidebarWidth
+        settings.PreviewWidth = _logicalPreviewWidth
+        settings.ColumnWidths = If(_logicalColumnWidths Is Nothing, New List(Of Integer)(), _logicalColumnWidths.ToList())
     End Sub
 
     ''' <summary>フォーカスのある項目の名前（なければ Nothing）。</summary>
@@ -1162,6 +1216,7 @@ Public Class ExplorerForm
     End Sub
 
     Private Sub ExplorerForm_FormClosed(sender As Object, e As FormClosedEventArgs) Handles MyBase.FormClosed
+        SaveWindowState()
         If _loadCancellation IsNot Nothing Then _loadCancellation.Cancel()
         WatchRefreshTimer.Stop()
         StopWatching()

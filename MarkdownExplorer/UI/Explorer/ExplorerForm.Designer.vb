@@ -373,7 +373,7 @@ Partial Class ExplorerForm
         'NameColumn
         '
         Me.NameColumn.Text = "名前"
-        Me.NameColumn.Width = 240
+        Me.NameColumn.Width = 220
         '
         'ModifiedColumn
         '

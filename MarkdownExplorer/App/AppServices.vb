@@ -109,6 +109,42 @@ Friend NotInheritable Class AppServices
         If _log IsNot Nothing Then _log.MinimumLevel = _settings.General.LogLevel
     End Sub
 
+    ''' <summary>保存を 1 本ずつにする（保存中に開いたウィンドウがすぐ閉じても、2 本が同時に書かないように）。</summary>
+    Private Shared ReadOnly SaveLock As New Object()
+
+    ''' <summary>
+    ''' 設定を保存する（M1-25。最後のウィンドウが閉じたときにホストが呼ぶ）。今の設定の写しを呼んだスレッド（UI スレッド）で取り、
+    ''' 書き込みは UI スレッドの外で行う（書いている間に UI スレッドが設定を変えても、写しには影響しない）。
+    ''' </summary>
+    Friend Shared Function SaveSettingsAsync() As Task
+        If Not _canSaveSettings OrElse _settingsStore Is Nothing Then Return Task.CompletedTask
+        Dim snapshot As AppSettings = SettingsSerializer.Deserialize(SettingsSerializer.Serialize(_settings))
+        Return Task.Run(Sub() SaveSettings(snapshot))
+    End Function
+
+    ''' <summary>設定を、呼んだスレッドで保存する（ログオフ・シャットダウンのときなど、待たずに終えたいとき）。</summary>
+    Friend Shared Sub SaveSettings()
+        SaveSettings(_settings)
+    End Sub
+
+    ''' <summary>
+    ''' 読めなかった設定（<see cref="CanSaveSettings"/> が False）は、元のファイルを守るため保存しない。保存できなかったら記録する
+    ''' （終了の途中なので、知らせない。想定外の例外も記録して戻る）。
+    ''' </summary>
+    Private Shared Sub SaveSettings(settings As AppSettings)
+        If Not _canSaveSettings OrElse _settingsStore Is Nothing Then Return
+        SyncLock SaveLock
+            Try
+                _settingsStore.Save(settings)
+                Log.Write(LogLevel.Info, "設定を保存した: " & _settingsStore.Path)
+            Catch ex As Exception When TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException
+                Log.Write(LogLevel.Error, "設定を保存できなかった: " & _settingsStore.Path, ex)
+            Catch ex As Exception
+                Log.Write(LogLevel.Error, "設定を保存する途中で想定外のエラー: " & _settingsStore.Path, ex)
+            End Try
+        End SyncLock
+    End Sub
+
     ''' <summary>ログを書き終えてから閉じる。</summary>
     Friend Shared Sub Shutdown()
         If _log IsNot Nothing Then _log.Dispose()

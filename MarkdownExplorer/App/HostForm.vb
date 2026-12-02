@@ -52,11 +52,11 @@ Public Class HostForm
     ''' 新しいエクスプローラウィンドウで folder を開く（M1-24。Ctrl+N・中クリック）。開けなかったら記録して知らせる
     ''' （ほかのウィンドウは開いたままなので、アプリは止めない）。
     ''' </summary>
-    Friend Sub OpenExplorerWindow(folder As String)
+    Friend Sub OpenExplorerWindow(folder As String, Optional opener As Form = Nothing)
         ' ホストが閉じる途中（見えるウィンドウを閉じている間）は開かない
         If _closingWindows OrElse IsDisposed Then Return
         Try
-            OpenWindow(New ExplorerForm() With {.InitialFolder = folder})
+            OpenWindow(New ExplorerForm() With {.InitialFolder = folder, .PlacementSource = opener})
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Error, "新しいウィンドウを開けなかった: " & folder, ex)
             Dim logFolder As String = If(AppServices.Paths Is Nothing, Nothing, AppServices.Paths.LogsFolder)
@@ -98,10 +98,31 @@ Public Class HostForm
     Private Sub Window_FormClosed(sender As Object, e As FormClosedEventArgs)
         _windows.Remove(DirectCast(sender, Form))
         If _windows.Count > 0 OrElse _closingWindows Then Return
-        ' 最後の見えるウィンドウが閉じた。保存（M1-58）と、保存中の起動要求での取りやめ（M2-58）はここに足す。
-        ' ログオフ・シャットダウン（e.CloseReason = CloseReason.WindowsShutDown）のときは、保存を待たずに同期で行う（04 §10）
+        ' 最後の見えるウィンドウが閉じた。設定を保存してから終える（M1-25）。索引の保存（M1-58）と、保存中の起動要求での取りやめ（M2-58）はここに足す
         AppServices.Log.Write(LogLevel.Info, "最後のウィンドウが閉じたので終了する")
-        Close()
+        SaveAndClose(e.CloseReason = CloseReason.WindowsShutDown)
+    End Sub
+
+    ''' <summary>
+    ''' 保存してからホストを閉じる。保存は UI スレッドの外で行い、その間もメッセージのループを回す（2 つ目の起動の要求を受けられるように）。
+    ''' 保存の間に新しいウィンドウが開いたら、閉じるのを取りやめる。ログオフ・シャットダウンのときは、待たずに同期で保存する（04 §10）。
+    ''' </summary>
+    Private Async Sub SaveAndClose(shuttingDown As Boolean)
+        If shuttingDown Then
+            AppServices.SaveSettings()
+        Else
+            Try
+                Await AppServices.SaveSettingsAsync()
+            Catch ex As Exception
+                AppServices.Log.Write(LogLevel.Error, "終了時の保存の途中で想定外のエラー", ex)
+            End Try
+            If _windows.Count > 0 Then
+                AppServices.Log.Write(LogLevel.Info, "保存の間にウィンドウが開いたので、終了を取りやめる")
+                Return
+            End If
+        End If
+        ' 保存の間に、ほかの経路（2 本目の保存）で閉じていることがある
+        If Not IsDisposed Then Close()
     End Sub
 
     ''' <summary>
@@ -119,7 +140,12 @@ Public Class HostForm
             Finally
                 _closingWindows = False
             End Try
-            If _windows.Count > 0 Then e.Cancel = True
+            If _windows.Count > 0 Then
+                e.Cancel = True
+            Else
+                ' ウィンドウを閉じ終えた（この経路では Window_FormClosed から保存しないので、ここで同期で保存する）
+                AppServices.SaveSettings()
+            End If
         End If
         MyBase.OnFormClosing(e)
     End Sub
