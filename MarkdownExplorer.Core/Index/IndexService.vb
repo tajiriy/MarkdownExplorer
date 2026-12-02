@@ -214,6 +214,32 @@ Namespace Index
             End Get
         End Property
 
+        ''' <summary>
+        ''' 未接続（フォルダがないときも）のルートの、索引でのルートの番号（<see cref="NameIndex.GetRootId"/>）。検索結果で、そのルートの項目をグレー表示する
+        ''' （02 §2.7、M1-90）。起動の途中（ルートを決める前）は空。どのスレッドから呼んでもよい（索引〔IndexStore〕の読み取りのロックは取らず、
+        ''' このサービスのロックを短く取るだけ。I/O はしない）。
+        ''' </summary>
+        Public Function GetUnavailableRootIds() As HashSet(Of UShort)
+            Dim result As New HashSet(Of UShort)()
+            Dim monitor As RootConnectionMonitor = Connections
+            If monitor Is Nothing Then Return result
+            ' 未接続のルートがなければ、すぐ返す（検索のたびに呼ぶので）
+            If monitor.UnavailableRoots().Count = 0 Then Return result
+            ' 今の並びのルートと番号を写してから、接続の状態を引く（状態はパスで引くので、設定を読み直したルートでもよい。ロックは重ねない）
+            Dim roots As New List(Of Tuple(Of IndexRoot, UShort))()
+            SyncLock _gate
+                If _layout Is Nothing Then Return result
+                For Each root As IndexRoot In _layout.Roots
+                    Dim rootId As UShort
+                    If _rootIds.TryGetValue(_layout.PathOf(root), rootId) Then roots.Add(Tuple.Create(root, rootId))
+                Next
+            End SyncLock
+            For Each root As Tuple(Of IndexRoot, UShort) In roots
+                If monitor.StateOf(root.Item1) <> RootConnectionState.Connected Then result.Add(root.Item2)
+            Next
+            Return result
+        End Function
+
         ''' <summary>読み込んだスナップショットの状態（読み込むまでは Nothing）。</summary>
         Public ReadOnly Property SnapshotStatus As SnapshotLoadStatus?
             Get

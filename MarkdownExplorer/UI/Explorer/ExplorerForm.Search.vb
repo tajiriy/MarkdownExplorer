@@ -293,6 +293,8 @@ Partial Public Class ExplorerForm
                                                .ScopePath = SearchScopePath()}
         ' 次の検索のために、写しを新しくしておく（変わっていなければ、作り直さずに今の写しが返る）
         RefreshQuickAccessSnapshot()
+        ' 未接続のルートの項目は、グレー表示する（02 §2.7、M1-90。接続の状態は検索したときのもの。変わったら F5 か次の入力で映る）
+        Dim unavailableRoots As HashSet(Of UShort) = service.GetUnavailableRootIds()
         Dim watch As Stopwatch = Stopwatch.StartNew()
         Dim started As Task(Of SearchPresentation) = Nothing
         _searchPending = True
@@ -302,7 +304,8 @@ Partial Public Class ExplorerForm
                                    Function(index As NameIndex, result As NameSearchResult)
                                        ' 範囲の索引の状況も、同じ読み取りのロックの中で求める（対象外・一部だけが対象を、結果の上に出す。02 §3.3）
                                        Dim coverage As ScopeCoverage = If(options.ScopePath Is Nothing, ScopeCoverage.Indexed, service.GetScopeCoverage(index, options.ScopePath))
-                                       Return New SearchPresentation(SearchResultRows.Create(index, result, query, options.QuickAccess), result.TotalCount, coverage)
+                                       Return New SearchPresentation(SearchResultRows.Create(index, result, query, options.QuickAccess, unavailableRoots:=unavailableRoots),
+                                                                     result.TotalCount, coverage)
                                    End Function)
             Dim presentation As SearchPresentation = Await started
             If IsDisposed OrElse Not runner.IsCurrent(started) Then Return
@@ -865,7 +868,9 @@ Partial Public Class ExplorerForm
         item.SubItems.Add(typeName)
         item.SubItems.Add(FolderContents.FormatSize(row.Size, row.IsFolder))
         item.SubItems.Add(row.Location)
-        If (row.Flags And (EntryFlags.Hidden Or EntryFlags.System)) <> 0 OrElse row.Status = SearchRowStatus.Missing OrElse row.Status = SearchRowStatus.Unavailable Then
+        ' 隠し・システム、見つからない・つながらない場所、未接続のルートの項目（02 §2.7、M1-90）は薄く出す
+        If (row.Flags And (EntryFlags.Hidden Or EntryFlags.System)) <> 0 OrElse row.Status = SearchRowStatus.Missing OrElse row.Status = SearchRowStatus.Unavailable OrElse
+           row.Status = SearchRowStatus.RootUnavailable Then
             item.ForeColor = SystemColors.GrayText
         End If
         e.Item = item
@@ -1160,8 +1165,10 @@ Partial Public Class ExplorerForm
         If startup.Usage Is Nothing OrElse startup.Recent Is Nothing Then Return New List(Of SearchResultRow)()
         Dim candidates As List(Of CandidatePath) = QuickAccessCandidates.Select(startup.Usage, startup.Recent, startup.Pins)
         Dim store As IndexStore = If(service Is Nothing, Nothing, service.Store)
+        ' 未接続のルートの項目は、グレー表示する（M1-90）
+        Dim unavailableRoots As HashSet(Of UShort) = If(service Is Nothing, Nothing, service.GetUnavailableRootIds())
         Dim rows As List(Of SearchResultRow) = If(store Is Nothing, SearchResultRows.FromCandidates(Nothing, candidates),
-                                                  store.Read(Function(index As NameIndex) SearchResultRows.FromCandidates(index, candidates)))
+                                                  store.Read(Function(index As NameIndex) SearchResultRows.FromCandidates(index, candidates, unavailableRoots)))
         ' 索引にない場所の有無を、並べて確かめる（時間切れのものは「つながらない」）
         Dim reader As New FileAttributesReader()
         Dim checks As New Dictionary(Of Integer, Task(Of SearchResultRow))()

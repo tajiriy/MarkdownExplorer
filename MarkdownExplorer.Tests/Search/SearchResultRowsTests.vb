@@ -101,4 +101,33 @@ Public Class SearchResultRowsTests
         End Try
     End Sub
 
+    ''' <summary>未接続のルートの項目は RootUnavailable（グレー表示。大きさ・更新日時は索引のもの。02 §2.7、M1-90）。検索結果も候補も同じ。</summary>
+    <TestMethod>
+    Public Sub MarksRowsOfUnavailableRoots()
+        Dim index As New NameIndex(New TextNormalizer(True))
+        Dim local As Integer = index.Add(-1, "D:\work", EntryFlags.Directory, 1US, 0, 0)
+        index.Add(local, "plan.md", EntryFlags.None, 1US, 10, 0)
+        Dim nas As Integer = index.Add(-1, "\\nas\share", EntryFlags.Directory, 2US, 0, 0)
+        index.Add(nas, "plan.txt", EntryFlags.None, 2US, 20, New DateTime(2026, 11, 1, 0, 0, 0, DateTimeKind.Utc).ToFileTimeUtc())
+        Dim query As SearchQuery = SearchQuery.Parse("plan")
+        Dim unavailable As New HashSet(Of UShort) From {2US}
+        Dim rows As List(Of SearchResultRow) = SearchResultRows.Create(index, NameSearcher.Search(index, query), query, unavailableRoots:=unavailable)
+        Assert.AreEqual(SearchRowStatus.Normal, rows.Single(Function(row) row.Name = "plan.md").Status)
+        Dim offline As SearchResultRow = rows.Single(Function(row) row.Name = "plan.txt")
+        Assert.AreEqual(SearchRowStatus.RootUnavailable, offline.Status)
+        Assert.AreEqual(20L, offline.Size)
+        Assert.AreEqual(New DateTime(2026, 11, 1, 0, 0, 0, DateTimeKind.Utc), offline.LastWriteTimeUtc)
+        Assert.IsTrue(SearchResultRows.Create(index, NameSearcher.Search(index, query), query).All(Function(row) row.Status = SearchRowStatus.Normal), "渡さなければ Normal")
+
+        Dim candidates As CandidatePath() = {New CandidatePath("\\nas\share\plan.txt", False, CandidateSection.Recent),
+                                             New CandidatePath("D:\work\plan.md", False, CandidateSection.Recent),
+                                             New CandidatePath("E:\outside.md", False, CandidateSection.Recent)}
+        ' 索引にない候補（ルートの番号は 0）は、0 番のルートが未接続でも NotIndexed のまま（有無は呼び出し側が確かめる）
+        unavailable.Add(0US)
+        Dim candidateRows As List(Of SearchResultRow) = SearchResultRows.FromCandidates(index, candidates, unavailable)
+        Assert.AreEqual(SearchRowStatus.RootUnavailable, candidateRows(0).Status)
+        Assert.AreEqual(SearchRowStatus.Normal, candidateRows(1).Status)
+        Assert.AreEqual(SearchRowStatus.NotIndexed, candidateRows(2).Status)
+    End Sub
+
 End Class

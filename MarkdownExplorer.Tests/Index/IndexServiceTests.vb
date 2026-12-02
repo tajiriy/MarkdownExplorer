@@ -386,6 +386,24 @@ Public Class IndexServiceTests
         End Using
     End Sub
 
+    ''' <summary>未接続（フォルダがないときも）のルートの番号を返す（検索結果のグレー表示。02 §2.7、M1-90）。つながったら外れる。</summary>
+    <TestMethod>
+    Public Sub ReportsUnavailableRootIds()
+        Using fixture As New Fixture()
+            Dim service As IndexService = fixture.Restart()
+            Assert.AreEqual(0, service.GetUnavailableRootIds().Count)
+            Dim nasId As UShort = service.Store.Read(Function(index) index.GetRootId(index.FindPath("\\nas\share")))
+            Dim dataId As UShort = service.Store.Read(Function(index) index.GetRootId(index.FindPath("C:\data")))
+            Assert.AreNotEqual(nasId, dataId)
+            service.Connections.MarkUnavailable(fixture.Nas, RootConnectionState.Disconnected)
+            CollectionAssert.AreEquivalent({nasId}, service.GetUnavailableRootIds().ToArray())
+            service.Connections.MarkUnavailable(fixture.Data, RootConnectionState.Missing)
+            CollectionAssert.AreEquivalent({nasId, dataId}, service.GetUnavailableRootIds().ToArray())
+            service.Connections.MarkConnected(fixture.Nas)
+            CollectionAssert.AreEquivalent({dataId}, service.GetUnavailableRootIds().ToArray())
+        End Using
+    End Sub
+
     ''' <summary>補正が走っている間に同じフォルダを頼まれたら、すぐに戻り、走っている補正が終わった後にもう一度列挙して当てる。</summary>
     <TestMethod>
     Public Sub RepeatsCorrectionRequestedWhileRunning()

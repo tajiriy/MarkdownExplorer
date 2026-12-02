@@ -22,6 +22,8 @@ Namespace Search
         Missing
         ''' <summary>つながらない（ネットワークの切断・時間切れ・アクセス拒否など）。</summary>
         Unavailable
+        ''' <summary>索引にあるが、そのルートが未接続（グレー表示する。大きさ・更新日時は索引のもの。02 §2.7、M1-90）。</summary>
+        RootUnavailable
     End Enum
 
     ''' <summary>
@@ -135,9 +137,11 @@ Namespace Search
         ''' <summary>
         ''' result の上位（<see cref="NameSearchResult.Top"/>。並べた順）を、表示用の行にする。検索したのと同じ読み取りのロックの中で呼ぶ。
         ''' 一致箇所の強調は <see cref="MatchHighlighter"/>。quickAccess（検索に使った利用実績・ピンの写し）があれば、ピンの別名に語が一致した行に別名を添える。
+        ''' unavailableRoots（未接続のルートの番号。<see cref="IndexService.GetUnavailableRootIds"/>）のルートの項目は <see cref="SearchRowStatus.RootUnavailable"/>（M1-90）。
         ''' </summary>
         Public Shared Function Create(index As NameIndex, result As NameSearchResult, query As SearchQuery, Optional quickAccess As QuickAccessSnapshot = Nothing,
-                                      Optional cancellationToken As CancellationToken = Nothing) As List(Of SearchResultRow)
+                                      Optional cancellationToken As CancellationToken = Nothing,
+                                      Optional unavailableRoots As ICollection(Of UShort) = Nothing) As List(Of SearchResultRow)
             If index Is Nothing Then Throw New ArgumentNullException(NameOf(index))
             If result Is Nothing Then Throw New ArgumentNullException(NameOf(result))
             If query Is Nothing Then Throw New ArgumentNullException(NameOf(query))
@@ -169,9 +173,10 @@ Namespace Search
                         End If
                     Next
                 End If
-                rows.Add(New SearchResultRow(fullPath, name, location, flags, index.GetRootId(entry), index.GetSize(entry),
+                Dim rootId As UShort = index.GetRootId(entry)
+                rows.Add(New SearchResultRow(fullPath, name, location, flags, rootId, index.GetSize(entry),
                                              If(lastWrite > 0 AndAlso lastWrite <= MaxFileTime, DateTime.FromFileTimeUtc(lastWrite), DateTime.MinValue), hit.Quality,
-                                             highlighter.Highlight(name, isFile), [alias], aliasHighlights))
+                                             highlighter.Highlight(name, isFile), [alias], aliasHighlights, SearchRowKind.Item, StatusOf(rootId, unavailableRoots)))
             Next
             Return rows
         End Function
@@ -179,8 +184,10 @@ Namespace Search
         ''' <summary>
         ''' 候補表示の場所（M1-86）を、表示用の行にする（読み取りのロックの中で呼ぶ）。索引にある場所は索引の大きさ・更新日時で、ない場所は
         ''' <see cref="SearchRowStatus.NotIndexed"/> の行にする（有無は、呼び出し側が UI スレッドの外で確かめる）。並びは candidates のまま。
+        ''' unavailableRoots のルートの項目は <see cref="SearchRowStatus.RootUnavailable"/>（M1-90）。
         ''' </summary>
-        Public Shared Function FromCandidates(index As NameIndex, candidates As IEnumerable(Of CandidatePath)) As List(Of SearchResultRow)
+        Public Shared Function FromCandidates(index As NameIndex, candidates As IEnumerable(Of CandidatePath),
+                                              Optional unavailableRoots As ICollection(Of UShort) = Nothing) As List(Of SearchResultRow)
             If candidates Is Nothing Then Throw New ArgumentNullException(NameOf(candidates))
             Dim rows As New List(Of SearchResultRow)()
             For Each candidate As CandidatePath In candidates
@@ -194,11 +201,18 @@ Namespace Search
                 Dim location As String = Nothing
                 SplitName(index, found, fullPath, name, location)
                 Dim lastWrite As Long = index.GetLastWriteTime(found)
-                rows.Add(New SearchResultRow(fullPath, name, location, index.GetFlags(found), index.GetRootId(found), index.GetSize(found),
+                Dim rootId As UShort = index.GetRootId(found)
+                rows.Add(New SearchResultRow(fullPath, name, location, index.GetFlags(found), rootId, index.GetSize(found),
                                              If(lastWrite > 0 AndAlso lastWrite <= MaxFileTime, DateTime.FromFileTimeUtc(lastWrite), DateTime.MinValue),
-                                             MatchQuality.None, Array.Empty(Of TextRange)(), Nothing, Array.Empty(Of TextRange)()))
+                                             MatchQuality.None, Array.Empty(Of TextRange)(), Nothing, Array.Empty(Of TextRange)(), SearchRowKind.Item,
+                                             StatusOf(rootId, unavailableRoots)))
             Next
             Return rows
+        End Function
+
+        ''' <summary>索引にある項目の状態（ルートが未接続なら RootUnavailable）。</summary>
+        Private Shared Function StatusOf(rootId As UShort, unavailableRoots As ICollection(Of UShort)) As SearchRowStatus
+            Return If(unavailableRoots IsNot Nothing AndAlso unavailableRoots.Contains(rootId), SearchRowStatus.RootUnavailable, SearchRowStatus.Normal)
         End Function
 
         ''' <summary>項目の名前と場所（ルートのフォルダは、ルートのパスの最後の部分と、その前。表示と同じ規則）。</summary>
