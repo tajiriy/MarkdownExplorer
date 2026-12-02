@@ -8,11 +8,13 @@
 #   .\build.ps1               # Debug でビルドし、単体テストを実行
 #   .\build.ps1 Release       # Release でビルドし、単体テストを実行
 #   .\build.ps1 -SkipTests    # 単体テストを省略
+#   .\build.ps1 -Detailed     # 単体テストの出力を詳しくする（性能テストが測った値を表示する）
 
 param(
     [ValidateSet("Debug", "Release")]
     [string]$Config = "Debug",
-    [switch]$SkipTests
+    [switch]$SkipTests,
+    [switch]$Detailed
 )
 
 $ErrorActionPreference = "Stop"
@@ -96,9 +98,18 @@ Write-Host "対象: $testDll"
 # /Platform:x64 : アプリは 64bit で動かすため、テストも 64bit のプロセスで実行する（大量データの性能テストを含む）
 # 出力は画面に出しながら受け取り、テストが 1 件も実行されなかったとき（アダプターが読み込めないなど）も失敗にする。
 # vstest は、テストが見つからなくても終了コード 0 を返すため
-& $vstest $testDll /Platform:x64 | Tee-Object -Variable vstestLines | Out-Host
+# -Detailed: 各テストの出力（性能テストが TestContext に書いた測定値など）も表示する
+$vstestArgs = @($testDll, '/Platform:x64')
+if ($Detailed) { $vstestArgs += '/logger:console;verbosity=detailed' }
+& $vstest @vstestArgs | Tee-Object -Variable vstestLines | Out-Host
 $vstestExit = $LASTEXITCODE
 if ($vstestExit -ne 0) { Fail "単体テストに失敗しました（終了コード $vstestExit）" }
 $executed = $vstestLines | Where-Object { $_ -match '(テストの合計数|Total tests):\s*[1-9]' }
 if (-not $executed) { Fail "単体テストが 1 件も実行されませんでした（テストのアダプターが読み込めていない可能性があります）" }
+# スキップ（結論を出さなかった性能テストなど）は失敗にしないが、見落とさないよう知らせる
+$skipped = $vstestLines | Where-Object { $_ -match '^\s*(スキップ|Skipped):\s*[1-9]' }
+if ($skipped) {
+    Write-Host ""
+    Write-Host "警告: スキップしたテストがあります（MarkdownExplorer が起動中だと、メモリの性能テストは測りません）。" -ForegroundColor Yellow
+}
 exit 0

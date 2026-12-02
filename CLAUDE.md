@@ -39,6 +39,7 @@ MarkdownExplorer は、快適なファイルエクスプローラと Markdown �
 .\build.ps1                 # MarkdownExplorer.slnx を Debug でビルドし、単体テストを実行
 .\build.ps1 Release         # Release でビルドし、単体テストを実行
 .\build.ps1 -SkipTests      # 単体テストを省略
+.\build.ps1 -Detailed       # 単体テストの出力を詳しくする（性能テストの測定値を表示する）
 
 # 実行（.md を渡すとビューワ、フォルダを渡すとそのフォルダを開く。機能の実装後）
 .\MarkdownExplorer\bin\Debug\MarkdownExplorer.exe [パス]
