@@ -315,6 +315,7 @@ WebView2 の構成:
   5. 選択が変わったら `Unload` して解放する
   - 時間がかかる・失敗する場合に備えてタイムアウトを設け、ファイル情報の表示にフォールバックする。
   - WebView2 とハンドラ用パネルは重ねて配置し、表示を切り替える。
+  - 技術検証 T6 で分かったこと（v1.1 で着手するときに設計し直す）: Office のハンドラは `prevhost.exe` ではなく Office のアプリ自身（`EXCEL.EXE -Embedding` など）で動き、`CLSCTX_LOCAL_SERVER` で作る。Office のハンドラは `IInitializeWithFile` にだけ対応する。ホストは PerMonitorV2 でないと表示がずれる。作成・初期化・`DoPreview` は呼び出したスレッドを止める（xlsx で約 2 秒）ので、UI スレッドでのタイムアウトは作れず、ハンドラを UI スレッドとは別の STA スレッド（メッセージのループを持つ）で作る仕組みが要る（未検証）。Word のプロセスは解放の後もアプリの終了後も残る（`spikes/T6-PreviewHandler/RESULTS.md`）。
 
 ## 9. シェル連携
 
