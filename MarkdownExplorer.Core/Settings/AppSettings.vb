@@ -26,6 +26,9 @@ Namespace Settings
         ''' <summary>エクスプローラウィンドウ（02 §5）。</summary>
         Public Property Explorer As New ExplorerSettings()
 
+        ''' <summary>検索（02 §3、§10）。</summary>
+        Public Property Search As New SearchSettings()
+
         ''' <summary>この版が知らない項目（そのまま書き戻す）。</summary>
         <JsonExtensionData>
         Public Property Unknown As IDictionary(Of String, JToken)
@@ -39,6 +42,7 @@ Namespace Settings
             General.Normalize()
             If Explorer Is Nothing Then Explorer = New ExplorerSettings()
             Explorer.Normalize()
+            If Search Is Nothing Then Search = New SearchSettings()
         End Sub
 
     End Class
@@ -73,6 +77,18 @@ Namespace Settings
             MarkdownExtensions = If(extensions.Count = 0, New GeneralSettings().MarkdownExtensions, extensions)
             If LogLevel <> LogLevel.Info AndAlso LogLevel <> LogLevel.Debug Then LogLevel = LogLevel.Info
         End Sub
+
+    End Class
+
+    ''' <summary>検索の設定（02 §3、§10）。</summary>
+    Public NotInheritable Class SearchSettings
+
+        ''' <summary>ひらがなとカタカナを区別しない（02 §3.5。既定 ON）。変えたら名前の索引を作り直す（04 §4.2）。</summary>
+        Public Property UnifyKana As Boolean = True
+
+        ''' <summary>この版が知らない項目（そのまま書き戻す）。</summary>
+        <JsonExtensionData>
+        Public Property Unknown As IDictionary(Of String, JToken)
 
     End Class
 

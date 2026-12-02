@@ -4,14 +4,20 @@ Imports System.Text
 Namespace Search
 
     ''' <summary>
-    ''' 索引と検索で同じにかける正規化（04 §4.2、M1-27）: NFKC → 小文字化 → 「/」を「\」に統一。
-    ''' 全角と半角（「ＡＢＣ」「ｶﾞ」）、大文字と小文字、区切りの違いを同じに扱うため。
+    ''' 索引と検索で同じにかける正規化（04 §4.2、M1-27）: NFKC → 小文字化 → （設定 ON のとき）カタカナをひらがなに統一（M1-28）→ 「/」を「\」に統一。
+    ''' 全角と半角（「ＡＢＣ」「ｶﾞ」）、大文字と小文字、ひらがなとカタカナ、区切りの違いを同じに扱うため。
     ''' 不正な UTF-16（対になっていないサロゲート）を含む名前では NFKC が例外を投げるので、その部分だけ NFKC を省いて続ける
     ''' （技術検証 T2。`spikes/T2-NameIndex/RESULTS.md`）。
     ''' </summary>
     Public NotInheritable Class TextNormalizer
 
-        Public Shared ReadOnly [Default] As New TextNormalizer()
+        ''' <summary>unifyKana は、カタカナをひらがなに統一するか（02 §3.5。設定 Search.UnifyKana、既定 ON）。</summary>
+        Public Sub New(unifyKana As Boolean)
+            Me.UnifyKana = unifyKana
+        End Sub
+
+        ''' <summary>カタカナをひらがなに統一するか。変えたら名前の索引を作り直す（索引の文字列が変わるため）。</summary>
+        Public ReadOnly Property UnifyKana As Boolean
 
         ''' <summary>
         ''' 正規化した文字列。索引と検索で使う（速さを優先し、元の文字位置との対応は作らない）。
@@ -19,10 +25,10 @@ Namespace Search
         ''' </summary>
         Public Function Normalize(text As String) As String
             If text Is Nothing Then Throw New ArgumentNullException(NameOf(text))
-            If IsAscii(text) Then Return LowerAndUnifySeparator(text)
+            If IsAscii(text) Then Return Finish(text)
             Dim composed As String = TryNormalizeWhole(text)
             If composed Is Nothing Then Return NormalizeWithMap(text).Text
-            Return LowerAndUnifySeparator(composed)
+            Return Finish(composed)
         End Function
 
         ''' <summary>
@@ -46,12 +52,12 @@ Namespace Search
                 Next
                 index = unitEnd
             End While
-            Dim result As String = LowerAndUnifySeparator(builder.ToString())
+            Dim result As String = Finish(builder.ToString())
             ' 単位ごとの結果が、文字列全体の NFKC と違う（単位をまたいで合成される文字がある）ときは、全体の結果を正とし、対応はおおよそにする。
             ' 不正な UTF-16 を含む名前では全体の NFKC ができないので、単位をまたぐ合成（ハングルの字母など）はしない（まれなので受け入れる）
             Dim whole As String = TryNormalizeWhole(text)
             If whole IsNot Nothing Then
-                Dim expected As String = LowerAndUnifySeparator(whole)
+                Dim expected As String = Finish(whole)
                 If Not String.Equals(expected, result, StringComparison.Ordinal) Then Return NormalizedText.Approximate(expected, text.Length)
             End If
             Return New NormalizedText(result, starts.ToArray(), ends.ToArray())
@@ -96,9 +102,29 @@ Namespace Search
             End Try
         End Function
 
-        ''' <summary>小文字化（UTF-16 の 1 単位ずつで、文字数は変わらない）と、「/」を「\」に統一。</summary>
-        Private Shared Function LowerAndUnifySeparator(text As String) As String
-            Return text.ToLowerInvariant().Replace("/"c, "\"c)
+        ''' <summary>
+        ''' 小文字化（UTF-16 の 1 単位ずつで、文字数は変わらない）、カタカナをひらがなに統一（設定 ON のとき。文字数は変わらない）、「/」を「\」に統一。
+        ''' 文字数が変わらないので、NormalizeWithMap の位置の対応はそのまま使える。
+        ''' </summary>
+        Private Function Finish(text As String) As String
+            Dim lowered As String = text.ToLowerInvariant().Replace("/"c, "\"c)
+            Return If(UnifyKana, ToHiragana(lowered), lowered)
+        End Function
+
+        ''' <summary>
+        ''' カタカナ（ァ〜ヶ、踊り字のヽ・ヾ）を、対応するひらがなに替える。ひらがなのないもの（ヷ〜ヺ）と長音符（ー）はそのまま。
+        ''' 半角のカタカナは、NFKC で全角になってからここに来る。
+        ''' </summary>
+        Friend Shared Function ToHiragana(text As String) As String
+            Dim chars As Char() = Nothing
+            For index As Integer = 0 To text.Length - 1
+                Dim code As Integer = AscW(text(index))
+                If (code >= &H30A1 AndAlso code <= &H30F6) OrElse code = &H30FD OrElse code = &H30FE Then
+                    If chars Is Nothing Then chars = text.ToCharArray()
+                    chars(index) = ChrW(code - &H60)
+                End If
+            Next
+            Return If(chars Is Nothing, text, New String(chars))
         End Function
 
         Private Shared Function IsAscii(text As String) As Boolean

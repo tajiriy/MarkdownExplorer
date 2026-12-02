@@ -4,7 +4,8 @@ Imports Microsoft.VisualStudio.TestTools.UnitTesting
 <TestClass>
 Public Class TextNormalizerTests
 
-    Private Shared ReadOnly Normalizer As TextNormalizer = TextNormalizer.Default
+    Private Shared ReadOnly Normalizer As New TextNormalizer(unifyKana:=False)
+    Private Shared ReadOnly KanaNormalizer As New TextNormalizer(unifyKana:=True)
 
     ''' <summary>全角／半角、大文字／小文字、区切りの違いを同じにする（04 §4.2）。</summary>
     <TestMethod>
@@ -51,6 +52,27 @@ Public Class TextNormalizerTests
         ' サロゲートの対は 2 単位で 1 文字
         Dim emoji As NormalizedText = Normalizer.NormalizeWithMap("😀A")
         Assert.AreEqual(New TextRange(2, 1), emoji.ToOriginalRange(2, 1))
+    End Sub
+
+    ''' <summary>かなの統一（M1-28）: カタカナ（半角を含む）をひらがなにする。ひらがなのないもの・長音符はそのまま。文字数は変わらない。</summary>
+    <TestMethod>
+    Public Sub UnifiesKanaWhenEnabled()
+        Assert.AreEqual("ふぁいる", KanaNormalizer.Normalize("ファイル"))
+        Assert.AreEqual("がぎ", KanaNormalizer.Normalize("ｶﾞｷﾞ"))
+        Assert.AreEqual("めーる", KanaNormalizer.Normalize("メール"))
+        Assert.AreEqual("ゔぁ", KanaNormalizer.Normalize("ヴァ"))
+        Assert.AreEqual("ゕゖ", KanaNormalizer.Normalize("ヵヶ"))
+        Assert.AreEqual("ゝゞ", KanaNormalizer.Normalize("ヽヾ"))
+        Assert.AreEqual("ヷ", KanaNormalizer.Normalize("ヷ"))
+        Assert.AreEqual("にほんご.md", KanaNormalizer.Normalize("ニホンゴ.MD"))
+        Assert.AreEqual("ファイル", Normalizer.Normalize("ファイル"))
+        ' 位置の対応も同じに使える
+        Dim mapped As NormalizedText = KanaNormalizer.NormalizeWithMap("ＡｶﾞB")
+        Assert.AreEqual("aがb", mapped.Text)
+        Assert.AreEqual(New TextRange(1, 2), mapped.ToOriginalRange(1, 1))
+        For Each sample As String In {"ﾊﾟｿｺﾝ", "カタカナとひらがな", "ＡＢＣカナ"}
+            Assert.AreEqual(KanaNormalizer.Normalize(sample), KanaNormalizer.NormalizeWithMap(sample).Text, sample)
+        Next
     End Sub
 
     <TestMethod>

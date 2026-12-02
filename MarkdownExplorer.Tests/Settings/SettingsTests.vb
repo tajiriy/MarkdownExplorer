@@ -13,6 +13,7 @@ Public Class SettingsTests
         settings.General.MarkdownExtensions = New List(Of String) From {".md", ".txt"}
         settings.General.LogLevel = LogLevel.Debug
         settings.Explorer.ShowHidden = True
+        settings.Search.UnifyKana = False
 
         Dim restored As AppSettings = SettingsSerializer.Deserialize(SettingsSerializer.Serialize(settings))
 
@@ -20,6 +21,7 @@ Public Class SettingsTests
         CollectionAssert.AreEqual(New List(Of String) From {".md", ".txt"}, restored.General.MarkdownExtensions)
         Assert.AreEqual(LogLevel.Debug, restored.General.LogLevel)
         Assert.IsTrue(restored.Explorer.ShowHidden)
+        Assert.IsFalse(restored.Search.UnifyKana)
     End Sub
 
     ''' <summary>列挙は名前で書く（人が読み書きしやすく、値の並びを変えても壊れない）。</summary>
@@ -37,14 +39,16 @@ Public Class SettingsTests
         CollectionAssert.AreEqual(New List(Of String) From {".md", ".markdown", ".mdown", ".mkd"}, restored.General.MarkdownExtensions)
         Assert.AreEqual(LogLevel.Info, restored.General.LogLevel)
         Assert.IsFalse(restored.Explorer.ShowHidden)
+        Assert.IsTrue(restored.Search.UnifyKana, "かなの統一は既定 ON（02 §3.5）")
     End Sub
 
     ''' <summary>null と書かれた項目も既定値に戻す。</summary>
     <TestMethod>
     Public Sub NullSectionsUseDefaults()
-        Dim restored As AppSettings = SettingsSerializer.Deserialize("{ ""General"": null, ""Explorer"": null }")
+        Dim restored As AppSettings = SettingsSerializer.Deserialize("{ ""General"": null, ""Explorer"": null, ""Search"": null }")
         Assert.IsNotNull(restored.General)
         Assert.IsNotNull(restored.Explorer)
+        Assert.IsTrue(restored.Search.UnifyKana)
         Assert.AreEqual(4, restored.General.MarkdownExtensions.Count)
         restored = SettingsSerializer.Deserialize("{ ""General"": { ""MarkdownExtensions"": null } }")
         Assert.AreEqual(4, restored.General.MarkdownExtensions.Count)
