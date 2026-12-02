@@ -28,6 +28,7 @@ NuGet パッケージと同梱する JS ライブラリ。本体に入れたも�
 | 2026-12-02 | M0-04 | highlight.js 11.12.0（npm: `@highlightjs/cdn-assets`） | BSD-3-Clause | ブラウザ（WebView2）。オフラインで動く | T1 のスパイク（コードの強調表示）。本体は M2-21 |
 | 2026-12-02 | M0-04 | KaTeX 0.19.1 | MIT | 同上 | T1 のスパイク（数式）。本体は M2-22 |
 | 2026-12-02 | M0-04 | Mermaid 12.3.0（同梱の依存を含む） | MIT（同梱の依存は個別のライセンス。本体の M2-23 で確かめる） | 同上 | T1 のスパイク（図）。最新の 12.4.1 は公開の翌日だったため、公開から約 1 か月の 12.3.0 にした。本体は M2-23 |
+| 2026-12-02 | M0-16 | `Microsoft.Data.Sqlite` 10.0.15（依存: `SQLitePCLRaw.bundle_e_sqlite3` 2.1.13 ほか。ネイティブの SQLite 3.53.3） | MIT（Microsoft.Data.Sqlite）、Apache-2.0（SQLitePCLRaw）、パブリックドメイン（SQLite） | netstandard2.0（net48 で動作を確認。11.0.0 以降は net10.0 だけなので 10.x に留める） | T4 のスパイク（本文索引。FTS5 trigram）。System.Data.SQLite 2.0.4 と比べて選んだ（ネイティブの SQLite をパッケージだけで揃えられるため。`spikes/T4-FullText/RESULTS.md`）。本体は M1-73 |
 
 ## 3. ユーザーに頼む確認
 
