@@ -173,12 +173,13 @@
 | Shift+Enter | 標準エクスプローラで開く（ファイルは選択した状態） |
 | Alt+Enter | プロパティ |
 | F2 | 名前の変更 |
-| Delete／Shift+Delete | ごみ箱へ移動／完全に削除 |
+| Delete／Ctrl+D | ごみ箱へ移動（Ctrl+D は標準エクスプローラと同じ） |
+| Shift+Delete | 完全に削除 |
 | Ctrl+C／Ctrl+X／Ctrl+V | コピー／切り取り／貼り付け |
 | Ctrl+A | すべて選択 |
 | Ctrl+Shift+C | パスのコピー |
 | Ctrl+Shift+N | 新しいフォルダ |
-| Ctrl+D | ピン留め／解除 |
+| Ctrl+Shift+P | ピン留め／解除 |
 | Ctrl+Shift+E | 外部エディタで開く |
 | Ctrl+Shift+T | ターミナルで開く |
 | Ctrl+H | 隠しファイルの表示切替 |
