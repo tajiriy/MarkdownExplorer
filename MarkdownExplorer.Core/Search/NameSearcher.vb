@@ -38,8 +38,9 @@ Namespace Search
         End Sub
 
         ''' <summary>
-        ''' query を満たす項目を、番号の小さい順に返す。空のクエリ（<see cref="SearchQuery.IsEmpty"/>）なら空。options が Nothing なら、モードは
-        ''' 「すべて」で範囲は全体。cancellationToken は塊ごとに見る。
+        ''' query を満たす項目を探す。すべての項目（番号の小さい順）と、並びの先頭から上限までの項目（02 §3.7 の順）と総数を返す。
+        ''' 空のクエリ（<see cref="SearchQuery.IsEmpty"/>）なら空。options が Nothing なら、モードは「すべて」、範囲は全体、上限は 1,000 件。
+        ''' cancellationToken は塊ごとに見る。
         ''' </summary>
         ''' <exception cref="NotSupportedException">まだ扱えない種類の語がある。</exception>
         ''' <exception cref="OperationCanceledException">取り消された。</exception>
@@ -51,13 +52,14 @@ Namespace Search
             If options.MaxDegreeOfParallelism = 0 OrElse options.MaxDegreeOfParallelism < -1 Then
                 Throw New ArgumentOutOfRangeException(NameOf(options), "MaxDegreeOfParallelism は -1 か 1 以上にします。")
             End If
+            If options.Limit < 0 Then Throw New ArgumentOutOfRangeException(NameOf(options), "Limit は 0 以上にします。")
             Dim hits As New List(Of SearchHit)()
-            If query.IsEmpty Then Return New NameSearchResult(hits, False)
+            If query.IsEmpty Then Return New NameSearchResult(hits, New List(Of SearchHit)(), False)
             Dim matcher As New QueryMatcher(query, index.Normalizer)
             Dim scope As Integer = -1
             If options.ScopePath IsNot Nothing Then
                 scope = index.FindPath(options.ScopePath)
-                If scope < 0 OrElse Not index.IsDirectory(scope) Then Return New NameSearchResult(hits, True)
+                If scope < 0 OrElse Not index.IsDirectory(scope) Then Return New NameSearchResult(hits, New List(Of SearchHit)(), True)
             End If
             Dim filter As New EntryFilter(options, scope, index.Normalizer)
             filter.Prepare(index, cancellationToken)
@@ -66,7 +68,7 @@ Namespace Search
             Dim first As Integer = filter.FirstEntry
             Dim firstChunk As Integer = first >> ChunkedArray(Of Integer).ChunkShift
             Dim chunkCount As Integer = index.EntryChunkCount - firstChunk
-            If chunkCount <= 0 Then Return New NameSearchResult(hits, False)
+            If chunkCount <= 0 Then Return New NameSearchResult(hits, New List(Of SearchHit)(), False)
             ' 塊ごとに並列に走査する（04 §5）。カーソルはスレッドごとに持ち、結果は塊ごとに分けて、最後に塊の順につなぐ（番号の小さい順を保つ）
             Dim perChunk As List(Of SearchHit)() = New List(Of SearchHit)(chunkCount - 1) {}
             Dim parallelOptions As New ParallelOptions With {.CancellationToken = cancellationToken, .MaxDegreeOfParallelism = options.MaxDegreeOfParallelism}
@@ -92,7 +94,10 @@ Namespace Search
             For Each chunkHits As List(Of SearchHit) In perChunk
                 If chunkHits IsNot Nothing Then hits.AddRange(chunkHits)
             Next
-            Return New NameSearchResult(hits, False)
+            ' 上位の件数だけを部分ソートで選ぶ（04 §5。全件は並べない）。並べるものがなければ、深さの表も作らない（打ち間違いなど、一致のない入力で）
+            Dim top As List(Of SearchHit) = If(hits.Count = 0 OrElse options.Limit = 0, New List(Of SearchHit)(),
+                                               New HitRanker(index, cancellationToken).SelectTop(hits, options.Limit, cancellationToken))
+            Return New NameSearchResult(hits, top, False)
         End Function
 
         ''' <summary>塊 1 つを走査し、一致した項目を返す（なければ Nothing）。番号が first より前の項目は見ない。</summary>

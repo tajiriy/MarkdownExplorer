@@ -111,6 +111,62 @@
             Return String.CompareOrdinal(x, y)
         End Function
 
+        ''' <summary>
+        ''' 文字の配列の一部どうしを、<see cref="Compare(String, String)"/> と同じ規則で比べる（文字列を作らずに、名前プールの名前を比べるため。
+        ''' 検索結果の並び。M1-72）。大文字小文字を区別しない比較は、1 文字ずつ <see cref="Char.ToUpperInvariant"/> でそろえる（序数で大文字小文字を
+        ''' 区別しない比較と同じ）。
+        ''' </summary>
+        Public Shared Function Compare(x As Char(), xStart As Integer, xLength As Integer, y As Char(), yStart As Integer, yLength As Integer) As Integer
+            Dim i As Integer = 0
+            Dim j As Integer = 0
+            While i < xLength AndAlso j < yLength
+                Dim a As Char = x(xStart + i)
+                Dim b As Char = y(yStart + j)
+                If IsAsciiDigit(a) AndAlso IsAsciiDigit(b) Then
+                    While i < xLength - 1 AndAlso x(xStart + i) = "0"c AndAlso IsAsciiDigit(x(xStart + i + 1))
+                        i += 1
+                    End While
+                    While j < yLength - 1 AndAlso y(yStart + j) = "0"c AndAlso IsAsciiDigit(y(yStart + j + 1))
+                        j += 1
+                    End While
+                    Dim startX As Integer = i
+                    Dim startY As Integer = j
+                    While i < xLength AndAlso IsAsciiDigit(x(xStart + i))
+                        i += 1
+                    End While
+                    While j < yLength AndAlso IsAsciiDigit(y(yStart + j))
+                        j += 1
+                    End While
+                    Dim lengthX As Integer = i - startX
+                    Dim lengthY As Integer = j - startY
+                    If lengthX <> lengthY Then Return lengthX.CompareTo(lengthY)
+                    For k As Integer = 0 To lengthX - 1
+                        Dim digitX As Char = x(xStart + startX + k)
+                        Dim digitY As Char = y(yStart + startY + k)
+                        If digitX <> digitY Then Return AscW(digitX) - AscW(digitY)
+                    Next
+                Else
+                    If a <> b Then
+                        Dim upperA As Char = Char.ToUpperInvariant(a)
+                        Dim upperB As Char = Char.ToUpperInvariant(b)
+                        If upperA <> upperB Then Return AscW(upperA) - AscW(upperB)
+                    End If
+                    i += 1
+                    j += 1
+                End If
+            End While
+            If i < xLength Then Return 1
+            If j < yLength Then Return -1
+            Dim lengthResult As Integer = xLength.CompareTo(yLength)
+            If lengthResult <> 0 Then Return lengthResult
+            For k As Integer = 0 To xLength - 1
+                Dim charX As Char = x(xStart + k)
+                Dim charY As Char = y(yStart + k)
+                If charX <> charY Then Return AscW(charX) - AscW(charY)
+            Next
+            Return 0
+        End Function
+
         Private Shared Function IsAsciiDigit(c As Char) As Boolean
             Return c >= "0"c AndAlso c <= "9"c
         End Function

@@ -34,6 +34,9 @@ Namespace Search
         ''' </summary>
         Public Property ScopePath As String
 
+        ''' <summary>並べて返す件数の上限（<see cref="NameSearchResult.Top"/>。02 §3.1 の表示の上限 1,000 件）。0 以上。</summary>
+        Public Property Limit As Integer = 1000
+
         ''' <summary>
         ''' 走査に使うスレッドの数の上限（<see cref="System.Threading.Tasks.ParallelOptions.MaxDegreeOfParallelism"/>）。-1（制限しない）か 1 以上。
         ''' </summary>
@@ -41,16 +44,27 @@ Namespace Search
 
     End Class
 
-    ''' <summary>名前検索の結果（M1-70）。</summary>
+    ''' <summary>名前検索の結果（M1-70・M1-72）。項目の番号は、検索したのと同じ読み取りのロックの中で使う。</summary>
     Public NotInheritable Class NameSearchResult
 
-        Friend Sub New(hits As List(Of SearchHit), scopeNotIndexed As Boolean)
+        Friend Sub New(hits As List(Of SearchHit), top As List(Of SearchHit), scopeNotIndexed As Boolean)
             Me.Hits = hits
+            Me.Top = top
             Me.ScopeNotIndexed = scopeNotIndexed
         End Sub
 
-        ''' <summary>一致した項目（番号の小さい順）。番号は、検索したのと同じ読み取りのロックの中で使う。</summary>
+        ''' <summary>一致したすべての項目（番号の小さい順。表示の上限で切らない。インクリメンタル最適化〔04 §5〕で、前回のヒットとして使う）。</summary>
         Public ReadOnly Property Hits As List(Of SearchHit)
+
+        ''' <summary>一致した項目のうち、並びの先頭から <see cref="SearchOptions.Limit"/> 件（02 §3.7 の順に並べたもの。<see cref="HitRanker"/>）。</summary>
+        Public ReadOnly Property Top As List(Of SearchHit)
+
+        ''' <summary>一致した項目の総数（02 §3.1 で、表示の上限とあわせて出す）。</summary>
+        Public ReadOnly Property TotalCount As Integer
+            Get
+                Return Hits.Count
+            End Get
+        End Property
 
         ''' <summary>
         ''' 範囲のフォルダが索引にない（ルートの外、除外・階層制限の範囲。02 §3.3）。「該当なし」と区別して表示するため。このとき <see cref="Hits"/> は空。
