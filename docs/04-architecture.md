@@ -326,7 +326,7 @@ WebView2 の構成:
 | クリップボード | `CF_HDROP` + `Preferred DropEffect`（コピー／切り取りの区別）。標準エクスプローラと相互に使える |
 | ドラッグ | `DoDragDrop`（ファイルドロップ形式） |
 | ショートカットの解決 | `IShellLink` |
-| 標準エクスプローラで開く | `explorer.exe /select,"<パス>"` |
+| 標準エクスプローラで開く | `SHOpenFolderAndSelectItems`（PIDL は `SHParseDisplayName` で作る。成否を HRESULT で受け取れる。`explorer.exe /select` は成否が分からないので使わない） |
 | プロパティ | `SHObjectProperties` |
 | クラウドのみの判定 | 属性 `FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS`／`FILE_ATTRIBUTE_RECALL_ON_OPEN`／`FILE_ATTRIBUTE_OFFLINE` |
 
