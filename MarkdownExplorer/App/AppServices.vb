@@ -42,6 +42,17 @@ Friend NotInheritable Class AppServices
                 .VolumeOf = AddressOf volumes.VolumeOf,
                 .ParallelismOf = AddressOf volumes.ParallelismOf,
                 .Log = Log})
+            ' 起動 → 検索可能（01 §7.1 の 2 秒。M1-83）を、プロセスの開始から測って記録する（01 §7.1 の始点はプロセスの起動なので、
+            ' このプロセスの中で測り始めた時刻ではなく、OS が記録したプロセスの開始時刻を使う。Loaded は作業のスレッドから 1 回だけ起きる）
+            Dim processStart As DateTime
+            Using current As Process = Process.GetCurrentProcess()
+                processStart = current.StartTime.ToUniversalTime()
+            End Using
+            AddHandler service.Loaded,
+                Sub(sender, e)
+                    Log.Write(LogLevel.Info, String.Format(Globalization.CultureInfo.InvariantCulture, "起動から検索できるまで: {0:F0} ms",
+                                                           (DateTime.UtcNow - processStart).TotalMilliseconds))
+                End Sub
             service.Start(_settings)
             _index = service
         Catch ex As Exception

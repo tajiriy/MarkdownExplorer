@@ -31,22 +31,11 @@ Public Class NameSearchPerformanceTests
 
     <ClassInitialize>
     Public Shared Sub BuildIndex(context As TestContext)
-        _index = New NameIndex(New TextNormalizer(True))
-        Dim root As Integer = _index.Add(-1, "E:\", EntryFlags.Directory, 0US, 0, 0)
-        Dim words As String() = {"project", "spec", "report", "markdown", "readme", "notes", "仕様書", "議事録", "見積", "design", "test", "data"}
-        Dim extensions As String() = {".md", ".txt", ".xlsx", ".pdf", ".docx", ".png"}
-        Dim random As New Random(42)
-        Dim folders As New List(Of Integer) From {root}
-        Dim files As New List(Of Integer)()
-        For i As Integer = 1 To 1000000 - 1
-            Dim parent As Integer = folders(random.Next(folders.Count))
-            Dim name As String = words(random.Next(words.Length)) & "_" & words(random.Next(words.Length)) & "_" & i.ToString(Globalization.CultureInfo.InvariantCulture)
-            If random.Next(8) = 0 Then
-                folders.Add(_index.Add(parent, name, EntryFlags.Directory, 0US, 0, 0))
-            Else
-                files.Add(_index.Add(parent, name & extensions(random.Next(extensions.Length)), EntryFlags.None, 0US, 1, 1))
-            End If
-        Next
+        Dim data As SyntheticIndex = SyntheticIndex.Build(1000000)
+        _index = data.Index
+        Dim folders As List(Of Integer) = data.Folders
+        Dim files As List(Of Integer) = data.Files
+        Dim random As New Random(7)
         ' 範囲: 早く足したフォルダ（ランダムに親を選ぶ木では、配下が多い）
         _scope = _index.GetFullPath(folders(1))
         ' 利用実績 500 件、ピン 50 件（うち 20 件に別名）
