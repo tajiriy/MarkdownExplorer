@@ -244,6 +244,8 @@ WebView2 の構成:
 | 環境 | `CoreWebView2Environment` を 1 つ作り、全 WebView2 で共有する。ユーザーデータは `%LOCALAPPDATA%\MarkdownExplorer\WebView2` |
 | アプリの資産 | `SetVirtualHostNameToFolderMapping` で `https://app.mdexplorer.example/` → `Assets\web` |
 | ローカルファイル | `https://file.mdexplorer.example/<符号化した絶対パス>` を `WebResourceRequested` で処理して返す（ドライブ・UNC を同じ形で扱う。返すのは §7.1 で許可したものだけ） |
+| 表示中のファイル自体 | プレビュー・ビューワで表示しているファイル（PDF、画像など）は `https://view.mdexplorer.example/<トークン>` で返す。トークンはその時点の表示対象の 1 ファイルに結び付け、表示対象が変わったら無効にする。MIME 型は拡張子で決める。この URL への遷移だけは許可する（PDF を内蔵のビューアで表示するため） |
+| 独自 CSS | ホストがファイルを読み、`<style>` としてテンプレートに差し込む（ローカルファイル配信の対象にはしない） |
 | CSP | スクリプトはアプリの資産のみ許可し、インライン・外部のスクリプトは禁止する。画像はアプリの資産・ローカル仮想 URL・`data:`、設定に応じて `https:` を許可する |
 | 遷移 | リンクのクリックは JavaScript で横取りし、ホストへ `postMessage` する。遷移・外部起動はホストが判断する。想定外の遷移は `NavigationStarting` で取り消す |
 | 再描画 | 本文の HTML だけを差し替え、ページ全体は再読み込みしない（速度とスクロール位置の維持のため） |
@@ -277,7 +279,7 @@ WebView2 の構成:
 | ホスト付きの `file:` URL | 読み込まない |
 | `data:` の画像 | 読み込む |
 | `http:`／`https:` の画像 | 設定に従う（未決事項 Q8） |
-| ローカルファイル配信（`file.mdexplorer.example`） | 画像の MIME 型（PNG、JPEG、GIF、BMP、WebP、SVG、ICO）のファイルだけを返し、それ以外は拒否する |
+| ローカルファイル配信（`file.mdexplorer.example`） | 画像の MIME 型（PNG、JPEG、GIF、BMP、WebP、SVG、ICO）のファイルだけを返し、それ以外は拒否する（Markdown が参照する資源のための経路。表示中のファイル自体は `view.mdexplorer.example` で返す。§7） |
 
 埋め込み HTML（Markdig の出力全体をサニタイズにかけるため、Markdig が生成する要素も含めて許可する）:
 
@@ -297,7 +299,7 @@ WebView2 の構成:
 
 - プレビューの提供者を拡張子で選ぶ（`IPreviewProvider`: `CanPreview`、`ShowAsync(path, CancellationToken)`）。
 - 優先順位: Markdown > テキスト・コード > 画像 > PDF > OS プレビューハンドラ > ファイル情報。
-- Markdown・テキスト・画像・PDF は 1 つの WebView2 を使い回す（PDF は WebView2 内蔵のビューアで表示する）。
+- Markdown・テキスト・画像・PDF は 1 つの WebView2 を使い回す（PDF は `view.mdexplorer.example` の URL へ遷移させて、WebView2 内蔵のビューアで表示する。画像は同じ URL を `<img>` で表示する。§7）。
 - OS プレビューハンドラ（v1.1）:
   1. `HKCR\<拡張子>\ShellEx\{8895b1c6-b41f-4c1c-a562-0d564250836f}` からハンドラの CLSID を取得する
   2. ハンドラを生成する（多くはプロセス外の `prevhost.exe` で動く）
