@@ -40,6 +40,8 @@ Public Class NameIndexMoveTests
         Assert.AreEqual("c:\data\papers\sub", index.GetFolderNormalizedPath(sub1).ToLowerInvariant())
         CollectionAssert.AreEqual({sub1, a, b}, index.GetDescendants(docs).ToArray())
         Assert.AreEqual(0, index.GetDescendants(a).Count, "ファイルには配下がない")
+        CollectionAssert.AreEqual({sub1, b}, index.GetChildren(docs).ToArray(), "直下だけ")
+        CollectionAssert.AreEqual({docs, other}, index.GetChildren(root).ToArray())
 
         ' 大文字小文字だけ
         Assert.IsTrue(index.Move(a, sub1, "A.md"))

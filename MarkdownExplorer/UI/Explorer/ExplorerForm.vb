@@ -285,6 +285,12 @@ Public Class ExplorerForm
                 SelectEntry(If(selectName, If(samePath, leavingName, Nothing)))
             End If
             UpdateNavigationButtons()
+            ' 表示したフォルダの直下を、索引にも反映する（閲覧時補正。02 §2.6、M1-59。サービスが裏で列挙し直して当てるので、待たない）
+            Dim service As IndexService = AppServices.Index
+            If service IsNot Nothing Then
+                ' 結果は待たない（補正は例外を投げず、失敗はサービスが記録する）
+                Dim ignored As Task = service.CorrectFolderAsync(path)
+            End If
             If Not String.Equals(path, _watchedPath, StringComparison.OrdinalIgnoreCase) Then StartWatching(path)
             If _pendingNotice IsNot Nothing Then
                 MessageLabel.Text = _pendingNotice
@@ -392,6 +398,10 @@ Public Class ExplorerForm
             Case Keys.Control Or Keys.N
                 ' 標準エクスプローラと同じく、今のフォルダを新しいウィンドウで開く
                 OpenNewWindow(If(String.IsNullOrEmpty(CurrentFolder), Nothing, CurrentFolder))
+                Return True
+            Case Keys.F5
+                ' 一覧を読み直し、索引にも反映する（読み直した後の閲覧時補正。02 §2.6、M1-59）
+                If Not String.IsNullOrEmpty(CurrentFolder) Then LoadFolder(CurrentFolder, -1, Nothing, refresh:=True)
                 Return True
             Case Keys.Back
                 If ItemList.Focused Then

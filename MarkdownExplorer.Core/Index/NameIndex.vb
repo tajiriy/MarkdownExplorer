@@ -677,6 +677,17 @@ Namespace Index
             Return True
         End Function
 
+        ''' <summary>フォルダ index の直下の項目の番号（削除済みを除く。番号の小さい順）。子は親より後ろにあるので、後ろへ 1 回なめる（閲覧時補正。M1-59）。</summary>
+        Public Function GetChildren(index As Integer) As List(Of Integer)
+            Check(index)
+            Dim result As New List(Of Integer)()
+            If (_flags(index) And EntryFlags.Directory) = 0 Then Return result
+            For j As Integer = index + 1 To _count - 1
+                If _parent(j) = index AndAlso (_flags(j) And EntryFlags.Deleted) = 0 Then result.Add(j)
+            Next
+            Return result
+        End Function
+
         ''' <summary>フォルダ index の配下の項目の番号（削除済みを除く。番号の小さい順）。後ろへ 1 回なめる。</summary>
         Public Function GetDescendants(index As Integer) As List(Of Integer)
             Check(index)

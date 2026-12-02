@@ -54,6 +54,20 @@ Namespace Index
 
     End Class
 
+    ''' <summary>閲覧時補正の結果（<see cref="IndexService.CorrectFolderAsync"/>）。</summary>
+    Public NotInheritable Class FolderCorrection
+
+        Public Property Added As Integer
+        Public Property Updated As Integer
+
+        ''' <summary>削除済みにした項目の数（フォルダの配下を含む）。</summary>
+        Public Property Removed As Integer
+
+        ''' <summary>新しく入ったフォルダ（配下をスキャンに回した）。</summary>
+        Public ReadOnly Property NewFolders As New List(Of FolderToScan)()
+
+    End Class
+
     ''' <summary>
     ''' 名前索引のサービス（起動時の流れと、起動中の更新の組み立て。04 §4、M1-57）。
     '''
@@ -537,6 +551,209 @@ Namespace Index
 
         Private Function NewScanner() As RootScanner
             Return New RootScanner(_enumerator, _rules, _layout, _log)
+        End Function
+
+        ''' <summary>
+        ''' 閲覧時補正（02 §2.6、04 §4.3、M1-59）: 表示したフォルダ folder の直下を列挙し直して（隠し・システムも含めて）、除外ルールを当てて索引に
+        ''' 反映する（足す・書き換える・消す。消えたフォルダは配下ごと。新しいフォルダは配下をスキャンに回す）。UI スレッドの外で行い、すぐに戻る
+        ''' （結果は Task）。索引の外のフォルダ・未接続のルート・起動の途中・同じフォルダの補正が走っている間は何もしない。
+        ''' 列挙を始める前から変更の記録を始め、列挙の後にほかの経路（変更監視など）が変えた項目は、この列挙の結果で巻き戻さない。
+        ''' 失敗（アクセス拒否・切断など）は記録するだけで、例外にしない。
+        ''' </summary>
+        Public Function CorrectFolderAsync(folder As String) As Task(Of FolderCorrection)
+            Return Task.Run(Function() CorrectFolder(folder))
+        End Function
+
+        ''' <summary>
+        ''' 補正している（列挙から反映まで）フォルダと、その間にもう一度頼まれたか（頼まれたら、終わった後にもう一度行う。先の列挙は、後から起きた
+        ''' 変更より前の状態かもしれないため）。
+        ''' </summary>
+        Private ReadOnly _correcting As New Dictionary(Of String, Boolean)(StringComparer.OrdinalIgnoreCase)
+
+        ''' <summary><see cref="CorrectFolderAsync"/> の本体（呼んだスレッドで行う。テストからも呼ぶ）。</summary>
+        Friend Function CorrectFolder(folder As String) As FolderCorrection
+            Dim result As New FolderCorrection()
+            Try
+                Dim store As IndexStore = Me.Store
+                Dim monitor As RootConnectionMonitor = Connections
+                Dim normalized As String = FolderPath.Normalize(folder)
+                If store Is Nothing OrElse monitor Is Nothing OrElse normalized Is Nothing OrElse Volatile.Read(_disposed) <> 0 Then Return result
+                Dim layout As RootLayout
+                Dim rules As RuleSet
+                Dim root As IndexRoot
+                Dim rootFolder As String
+                Dim rootId As UShort
+                SyncLock _gate
+                    layout = _layout
+                    rules = _rules
+                    If layout Is Nothing Then Return result
+                    root = layout.OwnerOf(normalized)
+                    If root Is Nothing Then Return result
+                    rootFolder = layout.PathOf(root)
+                    If Not _rootIds.TryGetValue(rootFolder, rootId) Then Return result
+                    If _correcting.ContainsKey(normalized) Then
+                        ' 走っている補正が終わった後に、もう一度行う
+                        _correcting(normalized) = True
+                        Return result
+                    End If
+                    _correcting.Add(normalized, False)
+                End SyncLock
+                Try
+                    Do
+                        If monitor.StateOf(root) <> RootConnectionState.Connected Then Return result
+                        CorrectOnce(store, layout, rules, root, rootFolder, rootId, normalized, result)
+                        ' 走っている間に、もう一度頼まれていたら繰り返す
+                        SyncLock _gate
+                            If Not _correcting(normalized) Then Exit Do
+                            _correcting(normalized) = False
+                        End SyncLock
+                    Loop
+                Finally
+                    SyncLock _gate
+                        _correcting.Remove(normalized)
+                    End SyncLock
+                End Try
+            Catch ex As OperationCanceledException
+                ' 終了中
+            Catch ex As ObjectDisposedException
+                ' 終了中
+            Catch ex As Exception When TypeOf ex Is IOException OrElse TypeOf ex Is UnauthorizedAccessException OrElse TypeOf ex Is EnumerationTimeoutException
+                _log.Write(LogLevel.Info, "表示したフォルダを列挙し直せないので、索引に反映しなかった: " & folder, ex)
+            Catch ex As Exception
+                _log.Write(LogLevel.Error, "表示したフォルダを索引に反映する途中で想定外のエラー: " & folder, ex)
+            End Try
+            Return result
+        End Function
+
+        ''' <summary>1 回の補正（列挙し直して、書き込みのスレッドで当て、新しいフォルダをスキャンに回す）。結果は result に足していく。</summary>
+        Private Sub CorrectOnce(store As IndexStore, layout As RootLayout, rules As RuleSet, root As IndexRoot, rootFolder As String, rootId As UShort,
+                                folder As String, result As FolderCorrection)
+            Dim journal As ChangeJournal = store.Journal
+            Dim since As Long = journal.BeginSession()
+            Dim pass As New FolderCorrection()
+            Try
+                Dim entries As List(Of FileEntry) = _enumerator.Enumerate(folder, _cancel.Token).ToList()
+                ' 大文字小文字だけが違う兄弟（大文字小文字を区別するフォルダ）は、名前で突き合わせられないので補正しない（スキャンに任せる）
+                If entries.Select(Function(entry) entry.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() <> entries.Count Then
+                    _log.Write(LogLevel.Info, "大文字小文字だけが違う名前があるので、表示したフォルダを索引に反映しなかった: " & folder)
+                    Return
+                End If
+                store.Submit(Sub(index) ApplyCorrection(index, journal, since, layout, rules, root, rootFolder, rootId, folder, entries, pass), _cancel.Token).GetAwaiter().GetResult()
+            Finally
+                journal.EndSession()
+            End Try
+            For Each newFolder As FolderToScan In pass.NewFolders
+                Dim target As FolderToScan = newFolder
+                Enqueue(New WorkItem(Sub() ScanFolder(target)))
+                result.NewFolders.Add(newFolder)
+            Next
+            result.Added += pass.Added
+            result.Updated += pass.Updated
+            result.Removed += pass.Removed
+            If pass.Added + pass.Updated + pass.Removed > 0 Then
+                _log.Write(LogLevel.Info, String.Format(Globalization.CultureInfo.InvariantCulture, "表示したフォルダを索引に反映した: {0}（追加 {1}・更新 {2}・削除 {3}）",
+                                                        folder, pass.Added, pass.Updated, pass.Removed))
+            End If
+        End Sub
+
+        ''' <summary>書き込みのスレッドで、フォルダの直下の差分を当てる。</summary>
+        Private Shared Sub ApplyCorrection(index As NameIndex, journal As ChangeJournal, since As Long, layout As RootLayout, rules As RuleSet, root As IndexRoot,
+                                           rootFolder As String, rootId As UShort, folder As String, entries As List(Of FileEntry), result As FolderCorrection)
+            ' フォルダの子の扱いを、ルートから判定をつないで求める（途中のフォルダが索引にない・除外されている・降りないなら、索引の外なので何もしない）
+            Dim policy As ChildPolicy? = PolicyOf(index, layout, rules, root, rootFolder, folder)
+            If Not policy.HasValue Then Return
+            Dim parent As Integer = index.FindPath(folder)
+            If parent < 0 OrElse Not index.IsDirectory(parent) Then Return
+            ' 索引に入れる項目（名前は大文字小文字を区別せずに突き合わせる。大文字小文字だけが違う兄弟は、呼び出し側が除いている）
+            Dim listed As New Dictionary(Of String, Tuple(Of FileEntry, RuleDecision))(StringComparer.OrdinalIgnoreCase)
+            For Each entry As FileEntry In entries
+                Dim path As String = CombinePath(folder, entry.Name)
+                If entry.IsDirectory AndAlso layout.IsOtherRoot(root, path) Then Continue For
+                Dim hidden As Boolean = (entry.IsHidden OrElse entry.IsSystem) AndAlso Not root.IncludeHidden
+                Dim decision As RuleDecision = rules.Evaluate(policy.Value, path, entry.Name, hidden)
+                If decision.Included AndAlso Not listed.ContainsKey(entry.Name) Then listed.Add(entry.Name, Tuple.Create(entry, decision))
+            Next
+            ' 列挙を始めた後にほかの経路（変更監視など）が変えた名前は、当てる前に 1 回だけ調べる（この後、自分が記録する分と混ぜないため）
+            Dim children As List(Of Integer) = index.GetChildren(parent)
+            Dim changedByOthers As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+            For Each name As String In children.Select(Function(child) index.GetName(child)).Concat(listed.Keys)
+                If journal.TouchedAfter(CombinePath(folder, name), since) Then changedByOthers.Add(name)
+            Next
+            ' 消すもの: 索引にあって、入れる項目にないもの（フォルダとファイルが入れ替わったものも）。消したフォルダの配下も記録する（スキャンが足し直さないように）
+            Dim deletions As New List(Of Integer)()
+            For Each child As Integer In children
+                Dim name As String = index.GetName(child)
+                If changedByOthers.Contains(name) Then Continue For
+                Dim wanted As Tuple(Of FileEntry, RuleDecision) = Nothing
+                If Not listed.TryGetValue(name, wanted) OrElse wanted.Item1.IsDirectory <> index.IsDirectory(child) Then deletions.Add(child)
+            Next
+            If deletions.Count > 0 Then
+                Dim paths As New List(Of String)()
+                For Each item As Integer In deletions
+                    paths.Add(index.GetFullPath(item))
+                    If index.IsDirectory(item) Then paths.AddRange(index.GetDescendants(item).Select(Function(descendant) index.GetFullPath(descendant)))
+                Next
+                result.Removed += index.Delete(deletions)
+                For Each path As String In paths
+                    journal.Touch(path)
+                Next
+            End If
+            ' 足す・書き換える
+            For Each pair As KeyValuePair(Of String, Tuple(Of FileEntry, RuleDecision)) In listed
+                Dim entry As FileEntry = pair.Value.Item1
+                Dim decision As RuleDecision = pair.Value.Item2
+                Dim path As String = CombinePath(folder, entry.Name)
+                If changedByOthers.Contains(entry.Name) Then Continue For
+                Dim flags As EntryFlags = RootScanner.FlagsOf(entry)
+                Dim time As Long = RootScanner.FileTimeOf(entry.LastWriteTimeUtc)
+                Try
+                    Dim existing As Integer = index.Find(parent, entry.Name)
+                    If existing >= 0 Then
+                        Dim changed As Boolean = False
+                        If Not String.Equals(index.GetName(existing), entry.Name, StringComparison.Ordinal) AndAlso index.ChangeCase(existing, entry.Name) Then changed = True
+                        If index.Update(existing, flags, entry.Size, time) Then changed = True
+                        If changed Then
+                            result.Updated += 1
+                            journal.Touch(path)
+                        End If
+                        Continue For
+                    End If
+                    index.Add(parent, entry.Name, flags, rootId, entry.Size, time)
+                Catch ex As ArgumentException
+                    ' 名前・パスが長すぎるなど（スキャンと同じく飛ばす）
+                    Continue For
+                End Try
+                result.Added += 1
+                journal.Touch(path)
+                If entry.IsDirectory AndAlso Not entry.IsReparsePoint AndAlso decision.Descend Then
+                    result.NewFolders.Add(New FolderToScan(root, path, decision.Children, rules))
+                End If
+            Next
+        End Sub
+
+        ''' <summary>フォルダ folder の子の扱い（ルートから判定をつなぐ。途中のフォルダの属性は索引から引く）。索引の外なら Nothing。</summary>
+        Private Shared Function PolicyOf(index As NameIndex, layout As RootLayout, rules As RuleSet, root As IndexRoot, rootFolder As String, folder As String) As ChildPolicy?
+            Dim policy As ChildPolicy = root.TopPolicy()
+            If String.Equals(folder, rootFolder, StringComparison.OrdinalIgnoreCase) Then Return policy
+            Dim relative As String = folder.Substring(rootFolder.Length).TrimStart("\"c)
+            Dim current As String = rootFolder
+            For Each part As String In relative.Split("\"c)
+                current = CombinePath(current, part)
+                If layout.IsOtherRoot(root, current) Then Return Nothing
+                Dim entry As Integer = index.FindPath(current)
+                If entry < 0 OrElse Not index.IsDirectory(entry) Then Return Nothing
+                Dim flags As EntryFlags = index.GetFlags(entry)
+                If (flags And EntryFlags.ReparsePoint) <> 0 Then Return Nothing
+                Dim hidden As Boolean = (flags And (EntryFlags.Hidden Or EntryFlags.System)) <> 0 AndAlso Not root.IncludeHidden
+                Dim decision As RuleDecision = rules.Evaluate(policy, current, part, hidden)
+                If Not decision.Included OrElse Not decision.Descend Then Return Nothing
+                policy = decision.Children
+            Next
+            Return policy
+        End Function
+
+        Private Shared Function CombinePath(folder As String, name As String) As String
+            Return If(folder.EndsWith("\", StringComparison.Ordinal), folder & name, folder & "\" & name)
         End Function
 
         ''' <summary>前に保存した後に、索引が変わったか（読み込んだスナップショットのままなら False）。</summary>

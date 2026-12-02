@@ -274,6 +274,118 @@ Public Class IndexServiceTests
         End Using
     End Sub
 
+    ''' <summary>
+    ''' 閲覧時補正（02 §2.6、M1-59）: 表示したフォルダの直下を列挙し直して、足す・消す・書き換える（隠しはルールどおり入れない）。新しいフォルダは配下を
+    ''' スキャンする。列挙の後にほかの経路が変えた項目は巻き戻さない。索引の外のフォルダ・未接続のルートでは何もしない。
+    ''' </summary>
+    <TestMethod>
+    Public Sub CorrectsDisplayedFolders()
+        Using fixture As New Fixture()
+            Dim service As IndexService = fixture.Restart()
+            ' 変更監視の知らせなしに変わった（監視していない間など）
+            fixture.Tree.AddFile("C:\data\docs\new.md", 5).AddFile("C:\data\docs\secret.md", 6, FileAttributes.Hidden).
+                AddFile("C:\data\docs\more\deep.md", 7).SetFile("C:\data\docs\b.md", 99)
+            fixture.Tree.AddFile("C:\data\gone.md", 1)
+            Dim correction As FolderCorrection = service.CorrectFolder("C:\data\docs")
+            Assert.AreEqual(2, correction.Added, "new.md と more")
+            Assert.AreEqual(1, correction.Updated, "b.md のサイズ")
+            Assert.AreEqual("C:\data\docs\more", correction.NewFolders.Single().Path)
+            Assert.IsTrue(fixture.Has("C:\data\docs\new.md"))
+            Assert.IsFalse(fixture.Has("C:\data\docs\secret.md"), "隠しはルールどおり入れない")
+            Assert.IsTrue(Fixture.Eventually(Function() fixture.Has("C:\data\docs\more\deep.md")), "新しいフォルダは配下をスキャンする")
+            Assert.IsFalse(fixture.Has("C:\data\gone.md"), "補正するのは表示したフォルダの直下だけ")
+
+            ' 消えた項目は消す。列挙を始めた後にほかの経路が変えた項目は残す
+            fixture.Tree.Remove("C:\data\docs\new.md").Remove("C:\data\docs\b.md")
+            fixture.Tree.OnEnumerate =
+                Sub(path)
+                    If path = "C:\data\docs" Then service.Store.Journal.Touch("C:\data\docs\b.md")
+                End Sub
+            correction = service.CorrectFolder("C:\data\docs")
+            fixture.Tree.OnEnumerate = Nothing
+            Assert.AreEqual(1, correction.Removed)
+            Assert.IsFalse(fixture.Has("C:\data\docs\new.md"))
+            Assert.IsTrue(fixture.Has("C:\data\docs\b.md"), "列挙の後に変えられた項目は巻き戻さない")
+
+            ' 索引の外・未接続のルートでは何もしない
+            Assert.AreEqual(0, service.CorrectFolder("D:\elsewhere").Added)
+            fixture.Tree.AddFile("\\nas\share\late.md", 8)
+            service.Connections.MarkUnavailable(fixture.Nas, RootConnectionState.Disconnected)
+            fixture.Tree.FailEntry("\\nas\share", New IOException("切断"))
+            Assert.AreEqual(0, service.CorrectFolder("\\nas\share").Added)
+            Assert.IsFalse(fixture.Has("\\nas\share\late.md"))
+        End Using
+    End Sub
+
+    ''' <summary>
+    ''' 閲覧時補正の細部: フォルダとファイルの入れ替わりは消して足し直す。大文字小文字だけの変更は名前を書き換える（配下は残る）。隠しになった項目は消す。
+    ''' 再解析ポイントのフォルダは足すが、配下はスキャンしない（表示しても補正しない）。除外ルールで中に降りないフォルダ・列挙できないフォルダでは何もしない。
+    ''' </summary>
+    <TestMethod>
+    Public Sub CorrectsEdgeCases()
+        Using fixture As New Fixture()
+            fixture.Settings.Indexing.Rules.Add(New ExclusionRule(ExclusionKind.ExcludeContents, "cache"))
+            fixture.Tree.AddFile("C:\data\cache\x.md", 1)
+            Dim service As IndexService = fixture.Restart()
+
+            ' 入れ替わり（docs\b.md がフォルダになった）
+            fixture.Tree.Remove("C:\data\docs\b.md").AddFolder("C:\data\docs\b.md")
+            Dim swapped As FolderCorrection = service.CorrectFolder("C:\data\docs")
+            Assert.AreEqual(1, swapped.Added)
+            Assert.IsTrue(service.Store.Read(Function(index) index.IsDirectory(index.FindPath("C:\data\docs\b.md"))), "消して、フォルダとして足し直す")
+
+            ' 大文字小文字だけ（docs → Docs）と、隠しになった項目（a.md）
+            Dim deep As Integer = service.Store.Read(Function(index) index.FindPath("C:\data\docs\b.md"))
+            fixture.Tree.Rename("C:\data\docs", "C:\data\Docs").SetFile("C:\data\a.md", 1, FileAttributes.Hidden)
+            Dim renamed As FolderCorrection = service.CorrectFolder("C:\data")
+            Assert.AreEqual(1, renamed.Updated)
+            Assert.AreEqual("Docs", service.Store.Read(Function(index) index.GetName(index.FindPath("C:\data\docs"))))
+            Assert.AreEqual(deep, service.Store.Read(Function(index) index.FindPath("C:\data\Docs\b.md")), "配下は残る")
+            Assert.IsFalse(fixture.Has("C:\data\a.md"), "隠しになったので消す")
+
+            ' 再解析ポイントのフォルダ
+            fixture.Tree.AddFolder("C:\data\link", FileAttributes.ReparsePoint).AddFile("C:\data\link\inside.md", 2)
+            Dim linked As FolderCorrection = service.CorrectFolder("C:\data")
+            Assert.IsTrue(fixture.Has("C:\data\link"))
+            Assert.AreEqual(0, linked.NewFolders.Count, "再解析ポイントには降りない")
+            Assert.AreEqual(0, service.CorrectFolder("C:\data\link").Added)
+            Assert.IsFalse(fixture.Has("C:\data\link\inside.md"))
+
+            ' 中身を除外したフォルダ・列挙できないフォルダ
+            Assert.AreEqual(0, service.CorrectFolder("C:\data\cache").Added)
+            Assert.IsFalse(fixture.Has("C:\data\cache\x.md"))
+            fixture.Tree.AddFile("C:\data\Docs\more.md", 3).FailAt("C:\data\Docs", 0, New IOException("切断"))
+            Dim failed As FolderCorrection = service.CorrectFolder("C:\data\Docs")
+            Assert.AreEqual(0, failed.Added + failed.Removed)
+            Assert.IsTrue(fixture.Has("C:\data\Docs\b.md"), "列挙できなければ、索引は変えない")
+        End Using
+    End Sub
+
+    ''' <summary>補正が走っている間に同じフォルダを頼まれたら、すぐに戻り、走っている補正が終わった後にもう一度列挙して当てる。</summary>
+    <TestMethod>
+    Public Sub RepeatsCorrectionRequestedWhileRunning()
+        Using fixture As New Fixture()
+            Dim service As IndexService = fixture.Restart()
+            Dim listings As Integer = 0
+            Dim during As FolderCorrection = Nothing
+            fixture.Tree.OnEnumerate =
+                Sub(path)
+                    If path <> "C:\data\docs" Then Return
+                    If Interlocked.Increment(listings) = 1 Then
+                        ' 1 回目の列挙の最中に、変更と、同じフォルダの補正の頼みが届いた
+                        fixture.Tree.AddFile("C:\data\docs\late.md", 9)
+                        during = Task.Run(Function() service.CorrectFolder("C:\data\docs")).Result
+                    End If
+                End Sub
+            Dim result As FolderCorrection = service.CorrectFolder("C:\data\docs")
+            fixture.Tree.OnEnumerate = Nothing
+            Assert.AreEqual(0, during.Added, "走っている間の頼みは、すぐに戻る")
+            Assert.AreEqual(2, listings, "終わった後に、もう一度列挙する")
+            Assert.IsTrue(fixture.Has("C:\data\docs\late.md"))
+            Assert.AreEqual(1, result.Added)
+        End Using
+    End Sub
+
     ''' <summary>スナップショットを読めなかった（使用中など）ときは、空の索引で始め、同じファイルを上書きしない（M1-41）。</summary>
     <TestMethod>
     Public Sub KeepsUnreadableSnapshot()
