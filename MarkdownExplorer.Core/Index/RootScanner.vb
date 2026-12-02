@@ -103,8 +103,10 @@ Namespace Index
         ''' <param name="rootFolder">ルートのパス（<see cref="RootLayout.PathOf"/> の形）。</param>
         ''' <param name="rootId">エントリに付けるルートの番号（<see cref="RootState.RootId"/>）。</param>
         ''' <exception cref="ArgumentException">rootFolder がそろえた形でない・並びのものと違う。ルートがすでに索引にある（再スキャンは <see cref="Rescan"/>）。</exception>
-        Public Function Scan(store As IndexStore, root As IndexRoot, rootFolder As String, rootId As UShort, cancellationToken As CancellationToken) As RootScanResult
-            Return Run(store, root, rootFolder, rootId, False, cancellationToken)
+        ''' <param name="progress">フォルダを 1 つ列挙するたびに、スキャンのスレッドで呼ぶ（列挙したフォルダの数、列挙して索引に入れる項目の数。M1-48）。</param>
+        Public Function Scan(store As IndexStore, root As IndexRoot, rootFolder As String, rootId As UShort, cancellationToken As CancellationToken,
+                             Optional progress As Action(Of Integer, Integer) = Nothing) As RootScanResult
+            Return Run(store, root, rootFolder, rootId, False, cancellationToken, progress)
         End Function
 
         ''' <summary>
@@ -114,11 +116,13 @@ Namespace Index
         ''' 取り消しでは、削除も当たる）。ルートが索引になければ初回スキャンをする。
         ''' 戻り値・例外は <see cref="Scan"/> と同じ（すでに索引にあっても例外にしない）。
         ''' </summary>
-        Public Function Rescan(store As IndexStore, root As IndexRoot, rootFolder As String, rootId As UShort, cancellationToken As CancellationToken) As RootScanResult
-            Return Run(store, root, rootFolder, rootId, True, cancellationToken)
+        Public Function Rescan(store As IndexStore, root As IndexRoot, rootFolder As String, rootId As UShort, cancellationToken As CancellationToken,
+                               Optional progress As Action(Of Integer, Integer) = Nothing) As RootScanResult
+            Return Run(store, root, rootFolder, rootId, True, cancellationToken, progress)
         End Function
 
-        Private Function Run(store As IndexStore, root As IndexRoot, rootFolder As String, rootId As UShort, rescan As Boolean, cancellationToken As CancellationToken) As RootScanResult
+        Private Function Run(store As IndexStore, root As IndexRoot, rootFolder As String, rootId As UShort, rescan As Boolean, cancellationToken As CancellationToken,
+                             progress As Action(Of Integer, Integer)) As RootScanResult
             If store Is Nothing Then Throw New ArgumentNullException(NameOf(store))
             If root Is Nothing Then Throw New ArgumentNullException(NameOf(root))
             If String.IsNullOrEmpty(rootFolder) OrElse Not String.Equals(RootPath.Normalize(rootFolder), rootFolder, StringComparison.Ordinal) Then
@@ -157,6 +161,8 @@ Namespace Index
                     AddHandler store.Compacted, compacted
                 End If
                 Dim folderCount As Integer = 1
+                Dim listed As Integer = rootChildren.Count
+                If progress IsNot Nothing Then progress(folderCount, listed)
                 Dim skipped As Integer = 0
                 Dim last As Task = Nothing
                 Try
@@ -190,6 +196,8 @@ Namespace Index
                             Continue While
                         End Try
                         folderCount += 1
+                        listed += children.Count
+                        If progress IsNot Nothing Then progress(folderCount, listed)
                         last = SubmitChildren(store, state, session, journal, since, rootFolder, folder.Path, children, rootId, cancellationToken, last)
                     End While
                     If session IsNot Nothing Then last = SubmitBatch(store, state, Sub(index) Sweep(index, state, session, journal, scanStart, rootId), cancellationToken)

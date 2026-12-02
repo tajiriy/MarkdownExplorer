@@ -152,6 +152,111 @@ Public Class ScanCoordinatorTests
         End Using
     End Sub
 
+    ''' <summary>
+    ''' 進捗はルートごとに、列挙が進むたびに（間隔 0 なら毎回）知らせ、数は増える一方で、最後に「終わった」を 1 回知らせる。見込みの件数があれば割合を出し、
+    ''' 終わるまでは 99 で止め、成功して終わったら 100（M1-48）。
+    ''' </summary>
+    <TestMethod>
+    Public Sub ReportsProgressPerRoot()
+        Dim tree As FakeDirectoryEnumerator = CreateTree()
+        Dim events As New Concurrent.ConcurrentQueue(Of ScanProgressEventArgs)()
+        Using store As New IndexStore(New NameIndex(New TextNormalizer(True)))
+            Dim coordinator As New ScanCoordinator(New RootScanner(tree, RuleSet.Compile(New ExclusionRule() {})), store) With {.ProgressInterval = TimeSpan.Zero}
+            AddHandler coordinator.Progress, Sub(sender, e) events.Enqueue(e)
+            AddHandler coordinator.Progress, Sub(sender, e) Throw New InvalidOperationException("受け手の失敗はスキャンを止めない")
+            Dim withExpectation As New ScanJob(IndexRoot.Create("C:\a", RootKind.Folder), "C:\a", 0US, rescan:=False, expectedEntries:=2)
+            Dim results As IReadOnlyList(Of ScanJobResult) = coordinator.Run({withExpectation, Job("D:\d", 1US)}, CancellationToken.None)
+            Assert.IsTrue(results.All(Function(result) result.Result IsNot Nothing))
+
+            For Each rootEvents As IGrouping(Of ScanJob, ScanProgressEventArgs) In events.GroupBy(Function(e) e.Job)
+                Dim list As List(Of ScanProgressEventArgs) = rootEvents.ToList()
+                Assert.AreEqual(1, list.Where(Function(e) e.IsCompleted).Count(), "終わったことは 1 回")
+                Assert.IsTrue(list.Last().IsCompleted)
+                Assert.IsTrue(list.Last().Succeeded)
+                Assert.AreEqual(100.0, list.Last().Percent)
+                Assert.AreEqual(2, list.Last().FoldersListed, "ルートと x")
+                Assert.AreEqual(3, list.Last().EntriesListed, "x・y.md・z.md")
+                For i As Integer = 1 To list.Count - 1
+                    Assert.IsTrue(list(i).EntriesListed >= list(i - 1).EntriesListed)
+                Next
+                Dim running As List(Of ScanProgressEventArgs) = list.Where(Function(e) Not e.IsCompleted).ToList()
+                Assert.AreEqual(2, running.Count, "フォルダを列挙するたびに知らせる")
+                If rootEvents.Key Is withExpectation Then
+                    Assert.IsTrue(running.All(Function(e) e.Percent.HasValue AndAlso e.Percent.Value <= 99.0), "見込みより多くても、終わるまでは 99 まで")
+                    Assert.AreEqual(99.0, running.Last().Percent, "見込み 2 に対して 3 件で、99 に止まる")
+                Else
+                    Assert.IsTrue(running.All(Function(e) Not e.Percent.HasValue), "見込みがなければ割合は出さない")
+                End If
+            Next
+        End Using
+    End Sub
+
+    ''' <summary>
+    ''' 再スキャンでも進捗を知らせる。取り消しで終わったら、失敗とは分けて知らせる（始める前の取り消しも、途中の取り消しも）。見込みの件数が負なら 0。
+    ''' </summary>
+    <TestMethod>
+    Public Sub ReportsRescanProgressAndCancellation()
+        Dim tree As FakeDirectoryEnumerator = CreateTree()
+        Dim events As New Concurrent.ConcurrentQueue(Of ScanProgressEventArgs)()
+        Using store As New IndexStore(New NameIndex(New TextNormalizer(True)))
+            Dim scanner As New RootScanner(tree, RuleSet.Compile(New ExclusionRule() {}))
+            Dim coordinator As New ScanCoordinator(scanner, store) With {.ProgressInterval = TimeSpan.Zero}
+            AddHandler coordinator.Progress, Sub(sender, e) events.Enqueue(e)
+            coordinator.Run({Job("C:\a", 0US)}, CancellationToken.None)
+            Dim rescan As New ScanJob(IndexRoot.Create("C:\a", RootKind.Folder), "C:\a", 0US, rescan:=True, expectedEntries:=-5)
+            Assert.AreEqual(0, rescan.ExpectedEntries)
+            Dim drained As ScanProgressEventArgs = Nothing
+            While events.TryDequeue(drained)
+            End While
+            coordinator.Run({rescan}, CancellationToken.None)
+            Assert.AreEqual(3, events.Where(Function(e) Not e.IsCompleted).Count() + 1, "再スキャンでもフォルダごとに知らせる（ルートと x の 2 回と、終わり）")
+            Assert.IsTrue(events.Last().Succeeded)
+            Assert.AreEqual(3, events.Last().EntriesListed)
+
+            ' 途中の取り消し
+            While events.TryDequeue(drained)
+            End While
+            Using cancel As New CancellationTokenSource()
+                tree.OnEnumerate =
+                    Sub(path)
+                        If path = "D:\d\x" Then cancel.Cancel()
+                    End Sub
+                Dim results As IReadOnlyList(Of ScanJobResult) = coordinator.Run({Job("D:\d", 1US)}, cancel.Token)
+                Assert.IsTrue(results(0).Cancelled)
+                Assert.IsTrue(events.Last().IsCompleted)
+                Assert.IsTrue(events.Last().Cancelled)
+                Assert.IsFalse(events.Last().Succeeded)
+                ' 始める前の取り消し
+                While events.TryDequeue(drained)
+                End While
+                coordinator.Run({Job("\\nas\share", 2US, RootKind.Network)}, cancel.Token)
+                Assert.AreEqual(1, events.Count)
+                Assert.IsTrue(events.Single().Cancelled)
+            End Using
+        End Using
+    End Sub
+
+    ''' <summary>間隔の間は間引く（最初の 1 回と、終わったときだけになる）。失敗・取り消しで終わっても「終わった」を知らせ、成功ではない。</summary>
+    <TestMethod>
+    Public Sub ThrottlesAndReportsFailures()
+        Dim tree As FakeDirectoryEnumerator = CreateTree()
+        Dim events As New Concurrent.ConcurrentQueue(Of ScanProgressEventArgs)()
+        Using store As New IndexStore(New NameIndex(New TextNormalizer(True)))
+            Dim coordinator As New ScanCoordinator(New RootScanner(tree, RuleSet.Compile(New ExclusionRule() {})), store) With {.ProgressInterval = TimeSpan.FromHours(1)}
+            AddHandler coordinator.Progress, Sub(sender, e) events.Enqueue(e)
+            Dim bad As New ScanJob(IndexRoot.Create("D:\d", RootKind.Folder), "d:\d\", 1US, rescan:=False)
+            coordinator.Run({Job("C:\a", 0US), bad}, CancellationToken.None)
+            Dim good As List(Of ScanProgressEventArgs) = events.Where(Function(e) e.Job.RootFolder = "C:\a").ToList()
+            Assert.AreEqual(2, good.Count, "最初の 1 回と、終わったとき")
+            Dim failed As List(Of ScanProgressEventArgs) = events.Where(Function(e) e.Job Is bad).ToList()
+            Assert.AreEqual(1, failed.Count)
+            Assert.IsTrue(failed(0).IsCompleted)
+            Assert.IsFalse(failed(0).Succeeded)
+            Assert.IsFalse(failed(0).Cancelled, "失敗は取り消しと分ける")
+            Assert.IsFalse(failed(0).Percent.HasValue)
+        End Using
+    End Sub
+
     <TestMethod>
     Public Sub DefaultVolumeIsDriveOrServer()
         Assert.AreEqual("C:", ScanCoordinator.DefaultVolumeOf("c:\Users\me"))
