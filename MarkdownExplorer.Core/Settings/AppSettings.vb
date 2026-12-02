@@ -1,4 +1,5 @@
-﻿Imports MarkdownExplorer.Core.Rules
+﻿Imports MarkdownExplorer.Core.Index
+Imports MarkdownExplorer.Core.Rules
 Imports MarkdownExplorer.Core.Logging
 Imports Newtonsoft.Json
 Imports Newtonsoft.Json.Linq
@@ -30,7 +31,7 @@ Namespace Settings
         ''' <summary>検索（02 §3、§10）。</summary>
         Public Property Search As New SearchSettings()
 
-        ''' <summary>索引（02 §2。除外ルール。ルートは M1-34 で足す）。</summary>
+        ''' <summary>索引（02 §2。ルートと除外ルール）。</summary>
         Public Property Indexing As New IndexingSettings()
 
         ''' <summary>この版が知らない項目（そのまま書き戻す）。</summary>
@@ -89,6 +90,9 @@ Namespace Settings
     ''' <summary>索引の設定（02 §2）。</summary>
     Public NotInheritable Class IndexingSettings
 
+        ''' <summary>索引のルート（02 §2.2。M1-34）。包含関係にあるものは、内側がサブルートになる（<see cref="RootLayout"/>）。</summary>
+        Public Property Roots As New List(Of IndexRoot)()
+
         ''' <summary>利用者が足した除外ルール（02 §2.3。推奨プリセットは <see cref="RulePresets"/> に持ち、ここには入れない）。</summary>
         Public Property Rules As New List(Of ExclusionRule)()
 
@@ -135,8 +139,16 @@ Namespace Settings
         ''' 空の要素（null）を除く。使えないルール（書き方が正しくない・名前で指定した例外・知らない種類など。<see cref="ExclusionRule.IsValid"/>）は
         ''' 捨てずに残す（手で書いたルールを、次の保存で消さないため）。判定のとき（M1-30）に記録して飛ばす。
         ''' OFF にしたプリセットの ID は、空の要素と重複を除き、前後の空白を取る。
+        ''' ルートは空の要素を除き、パスをそろえた形にする（使えないパスは、手で書いたものを消さないよう、そのまま残す）。
         ''' </summary>
         Public Sub Normalize()
+            If Roots Is Nothing Then Roots = New List(Of IndexRoot)()
+            Roots.RemoveAll(Function(root) root Is Nothing)
+            For Each root As IndexRoot In Roots
+                root.Normalize()
+                Dim path As String = RootPath.Normalize(root.Path)
+                If path IsNot Nothing Then root.Path = path
+            Next
             If Rules Is Nothing Then Rules = New List(Of ExclusionRule)()
             Rules.RemoveAll(Function(rule) rule Is Nothing)
             DisabledPresetCategories = CleanIds(DisabledPresetCategories)

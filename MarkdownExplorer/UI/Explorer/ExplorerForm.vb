@@ -1,5 +1,6 @@
 ﻿Imports System.Threading
 Imports MarkdownExplorer.Core.FileSystem
+Imports MarkdownExplorer.Core.Index
 Imports MarkdownExplorer.Core.Logging
 Imports MarkdownExplorer.Core.Settings
 Imports MarkdownExplorer.Platform
@@ -160,7 +161,7 @@ Public Class ExplorerForm
     Private Sub InitializeSidebar()
         SidebarImageList.ImageSize = SystemInformation.SmallIconSize
         SidebarImageList.Images.Add(New Bitmap(SidebarImageList.ImageSize.Width, SidebarImageList.ImageSize.Height))
-        _drivesNode = New TreeNode("ドライブ") With {.ImageIndex = 0, .SelectedImageIndex = 0}
+        _drivesNode = New TreeNode("ドライブ／ネットワーク") With {.ImageIndex = 0, .SelectedImageIndex = 0}
         SidebarTree.Nodes.Add(_drivesNode)
         LoadDrives()
     End Sub
@@ -168,7 +169,8 @@ Public Class ExplorerForm
     ''' <summary>
     ''' ドライブの節を並べ直す（M1-23）。割り当てたネットワークドライブもここに並ぶ。ドライブの文字はすぐに並べ（問い合わせない）、
     ''' 表示名とアイコンは、ドライブごとに UI スレッドの外で取って入れ替える（切断したネットワークドライブで画面を止めない）。
-    ''' UNC のネットワークの場所は、ルートの設定（M1-34）ができたら足す。
+    ''' ドライブの後に、索引のルートにした UNC の場所（<c>\\nas\share</c>。M1-34）を並べる。こちらは表示名を取らず、パスのまま出す
+    ''' （シェルの表示名は共有の名前だけで、どのサーバーか分からないため）。
     ''' </summary>
     Private Sub LoadDrives()
         ' 閉じる途中に、ドライブの抜き差しの知らせから呼ばれたとき
@@ -179,6 +181,10 @@ Public Class ExplorerForm
             For Each root As String In Environment.GetLogicalDrives()
                 _drivesNode.Nodes.Add(New TreeNode(root.TrimEnd("\"c)) With {.Tag = root, .ToolTipText = root, .ImageIndex = 0, .SelectedImageIndex = 0})
                 LoadDriveInfo(root)
+            Next
+            For Each share As String In RootLayout.Create(AppServices.Settings.Indexing.Roots).UncPaths()
+                _drivesNode.Nodes.Add(New TreeNode(share) With {.Tag = share, .ToolTipText = share, .ImageIndex = 0, .SelectedImageIndex = 0})
+                LoadDriveInfo(share)
             Next
             _drivesNode.Expand()
         Finally
@@ -215,7 +221,7 @@ Public Class ExplorerForm
                 node.ImageKey = root
                 node.SelectedImageKey = root
             End If
-            If Not String.IsNullOrEmpty(info.DisplayName) Then node.Text = info.DisplayName
+            If Not String.IsNullOrEmpty(info.DisplayName) AndAlso Not RootPath.IsUnc(root) Then node.Text = info.DisplayName
         Catch ex As Exception
             ' 想定外。飾りなので、記録してドライブの文字のまま続ける
             AppServices.Log.Write(LogLevel.Error, "ドライブの表示名とアイコンを入れる途中で想定外のエラー: " & root, ex)

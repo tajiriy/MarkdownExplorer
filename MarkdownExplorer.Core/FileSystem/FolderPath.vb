@@ -31,6 +31,12 @@
             Return trimmed.Substring(trimmed.LastIndexOf("\"c) + 1)
         End Function
 
+        ''' <summary>区切りを「\」にそろえ、<c>\\?\</c> と末尾の区切りを除いた形（ドライブの直下は <c>C:\</c>）。絶対パスでなければ Nothing。</summary>
+        Public Shared Function Normalize(path As String) As String
+            Dim rootLength As Integer
+            Return Normalize(path, rootLength)
+        End Function
+
         ''' <summary>
         ''' 区切りを「\」にそろえ、末尾の区切りを除く（ドライブの直下は「C:\」のまま）。rootLength は上がれない部分の長さ
         ''' （<c>C:\</c> は 3、<c>\\server\share</c> はその長さ）。絶対パスでなければ Nothing。

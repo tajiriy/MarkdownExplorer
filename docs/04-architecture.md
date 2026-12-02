@@ -87,7 +87,7 @@ MarkdownExplorer.slnx
 │   └─ Assets/web/              template.html、CSS、highlight.js、Mermaid、KaTeX
 ├─ MarkdownExplorer.Core/       VB / netstandard2.0     UI に依存しないロジック
 │   ├─ FileSystem/              列挙のインターフェイス（実装は本体の Platform）、項目、長いパスの形
-│   ├─ Index/                   名前索引（データ構造、スキャン、差分適用、スナップショット）
+│   ├─ Index/                   名前索引（ルートのモデル、データ構造、スキャン、差分適用、スナップショット）
 │   ├─ Rules/                   除外ルール（モデル・評価）
 │   ├─ Search/                  検索用の正規化、クエリ解析、マッチング、スコアリング
 │   ├─ FullText/                本文索引（SQLite FTS5）
