@@ -24,6 +24,13 @@ Public Class ExplorerForm
     Private _sortDescending As Boolean
     Private _sortVersion As Integer
 
+    ' DPI に合わせる配置（M1-01b）。WinForms（.NET Framework 4.8）は、一覧の列の幅と分割の位置を DPI に合わせて広げないので、
+    ' 96 DPI での値（デザイナの値と、利用者が変えた後の値）を持っておき、起動時と DPI が変わったときに合わせ直す
+    Private _logicalColumnWidths As Integer()
+    Private _logicalSidebarWidth As Integer
+    Private _logicalPreviewWidth As Integer
+    Private _applyingDpiLayout As Boolean
+
     ''' <summary>最初に開くフォルダ（Nothing なら %USERPROFILE%）。表示する前にホストが設定する。</summary>
     Friend Property InitialFolder As String
 
@@ -40,7 +47,68 @@ Public Class ExplorerForm
         ShellIcons.AttachSmallImageList(ItemList)
         _fileIconLoader = New PerFileIconLoader(AddressOf FileIconLoaded)
         UpdateSortArrow()
+        ' デザイナの列の幅と分割の位置は 96 DPI での値。フォームの自動拡大（AutoScaleMode.Dpi）はこれらを広げないので、ここで合わせる
+        _logicalColumnWidths = ItemList.Columns.Cast(Of ColumnHeader)().Select(Function(column) column.Width).ToArray()
+        _logicalSidebarWidth = MainSplit.SplitterDistance
+        _logicalPreviewWidth = ContentSplit.Panel2.Width
+        ApplyDpiLayout()
         NavigateTo(If(InitialFolder, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)))
+    End Sub
+
+    ''' <summary>
+    ''' DPI が変わった（拡大率の違うモニターへ移った）。フォームの拡大は WinForms が行うので、その後で列の幅と分割の位置を合わせる。
+    ''' このイベントは WinForms が拡大する前に来るので、拡大の途中の幅を利用者の変更として覚えないように、合わせ終わるまで止める。
+    ''' </summary>
+    Private Sub ExplorerForm_DpiChanged(sender As Object, e As DpiChangedEventArgs) Handles MyBase.DpiChanged
+        If _logicalColumnWidths Is Nothing Then Return
+        _applyingDpiLayout = True
+        BeginInvoke(New MethodInvoker(AddressOf ApplyDpiLayout))
+    End Sub
+
+    ''' <summary>列の幅と分割の位置を、今の DPI に合わせる。</summary>
+    Private Sub ApplyDpiLayout()
+        _applyingDpiLayout = True
+        Try
+            ' 列は今は固定。実行時に列を足すとき（列の表示の切り替えなど）は、_logicalColumnWidths も作り直す
+            For index As Integer = 0 To Math.Min(ItemList.Columns.Count, _logicalColumnWidths.Length) - 1
+                ItemList.Columns(index).Width = ToDevice(_logicalColumnWidths(index))
+            Next
+            SetSplitterDistance(MainSplit, ToDevice(_logicalSidebarWidth))
+            SetSplitterDistance(ContentSplit, ContentSplit.Width - ContentSplit.SplitterWidth - ToDevice(_logicalPreviewWidth))
+        Finally
+            _applyingDpiLayout = False
+        End Try
+    End Sub
+
+    ''' <summary>分割の位置を、両側の最小の幅に収めて設定する（収まらないほど狭ければ変えない）。</summary>
+    Private Shared Sub SetSplitterDistance(split As SplitContainer, distance As Integer)
+        Dim maximum As Integer = split.Width - split.SplitterWidth - split.Panel2MinSize
+        If maximum < split.Panel1MinSize Then Return
+        split.SplitterDistance = Math.Max(split.Panel1MinSize, Math.Min(distance, maximum))
+    End Sub
+
+    Private Function ToDevice(logical As Integer) As Integer
+        Return CInt(Math.Round(logical * DeviceDpi / 96.0))
+    End Function
+
+    Private Function ToLogical(device As Integer) As Integer
+        Return CInt(Math.Round(device * 96.0 / DeviceDpi))
+    End Function
+
+    ' 利用者が列の幅や分割の位置を変えたら、96 DPI での値として覚える（DPI が変わったときと、M1-25 で保存するときに使う）
+    Private Sub ItemList_ColumnWidthChanged(sender As Object, e As ColumnWidthChangedEventArgs) Handles ItemList.ColumnWidthChanged
+        If _applyingDpiLayout OrElse _logicalColumnWidths Is Nothing OrElse e.ColumnIndex >= _logicalColumnWidths.Length Then Return
+        _logicalColumnWidths(e.ColumnIndex) = ToLogical(ItemList.Columns(e.ColumnIndex).Width)
+    End Sub
+
+    Private Sub MainSplit_SplitterMoved(sender As Object, e As SplitterEventArgs) Handles MainSplit.SplitterMoved
+        If _applyingDpiLayout OrElse _logicalColumnWidths Is Nothing Then Return
+        _logicalSidebarWidth = ToLogical(MainSplit.SplitterDistance)
+    End Sub
+
+    Private Sub ContentSplit_SplitterMoved(sender As Object, e As SplitterEventArgs) Handles ContentSplit.SplitterMoved
+        If _applyingDpiLayout OrElse _logicalColumnWidths Is Nothing Then Return
+        _logicalPreviewWidth = ToLogical(ContentSplit.Panel2.Width)
     End Sub
 
     ''' <summary>

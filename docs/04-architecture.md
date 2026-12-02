@@ -18,6 +18,7 @@
 - NuGet は PackageReference 形式で管理する。
 - 単一インスタンスは VB のアプリケーションフレームワーク（`My.Application`）の機能を使う。
 - モニターごとの DPI（PerMonitorV2）は、`App.config` の `System.Windows.Forms.ApplicationConfigurationSection` に `DpiAwareness` を書いて有効にする（.NET Framework 4.7 以降の WinForms で推奨される方法。manifest で DPI を指定すると、この設定を上書きするので使わない）。
+- 画面に出すフォームは、DPI 基準で自動拡大する（`AutoScaleMode.Dpi`、`AutoScaleDimensions` は 96）。フォント基準（`Font`）では、拡大率 150% で起動したときに自動拡大の倍率が 1 になり、文字だけが大きくなって配置が 96 DPI の大きさのままだった（M1-01b。07 §1 #11）。一覧（`ListView`）の列の幅と `SplitContainer` の分割の位置は、WinForms が DPI に合わせて広げないので、96 DPI での値（デザイナの値と、利用者が変えた後の値）を持っておき、起動時と DPI が変わったとき（`DpiChanged`）に合わせる。保存するとき（M1-25）も 96 DPI での値にする。
 - `app.manifest` では、Windows 10 との互換性（`supportedOS`）と、長いパス（`longPathAware`）を宣言する。`longPathAware` は OS 側で長いパスが有効なときの補助で、長いパスへの対応そのものは `\\?\` で行う（01 §7.3）。
 
 ## 2. 全体構成
