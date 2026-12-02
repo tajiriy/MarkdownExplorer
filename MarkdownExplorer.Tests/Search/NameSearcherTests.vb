@@ -502,6 +502,36 @@ Public Class NameSearcherTests
                                   "削除済みのサブルートは入れない")
     End Sub
 
+    ''' <summary>
+    ''' 並列の走査（M1-71）の結果は、1 スレッドで走査したときと同じ（番号の小さい順。塊をまたぐ大きな木で、いろいろな語・範囲・モードを組み合わせる）。
+    ''' </summary>
+    <TestMethod>
+    Public Sub ParallelScanMatchesSequential()
+        Dim index As New NameIndex(New TextNormalizer(True))
+        Dim random As New Random(20261206)
+        Dim pieces As String() = {"a", "b", "ab", "ア", "／", "x", ".md", ".txt"}
+        Dim folders As New List(Of Integer) From {index.Add(-1, "C:\", EntryFlags.Directory, 0US, 0, 0)}
+        For i As Integer = 1 To ChunkedArray(Of Integer).ChunkSize * 3 + 100
+            Dim name As String = pieces(random.Next(pieces.Length)) & pieces(random.Next(pieces.Length)) & i.ToString(Globalization.CultureInfo.InvariantCulture)
+            Dim isFolder As Boolean = random.Next(8) = 0
+            Dim added As Integer = index.Add(folders(random.Next(folders.Count)), name, If(isFolder, EntryFlags.Directory, EntryFlags.None), 0US, 0, 0)
+            If isFolder Then folders.Add(added)
+        Next
+        Dim scope As String = index.GetFullPath(folders(folders.Count \ 3))
+        Dim total As Integer = 0
+        For Each query As String In {"a", "ab x", "\a", "*.md", "a\*", "!b", "ext:txt|ア", "a !x"}
+            For Each options As SearchOptions In {New SearchOptions(), New SearchOptions With {.Mode = SearchMode.Markdown},
+                                                  New SearchOptions With {.ScopePath = scope}, New SearchOptions With {.Mode = SearchMode.Folders, .ScopePath = "C:\"}}
+                Dim parallel As String() = NameSearcher.Search(index, SearchQuery.Parse(query), options).Hits.Select(Function(hit) hit.ToString()).ToArray()
+                options.MaxDegreeOfParallelism = 1
+                Dim sequential As String() = NameSearcher.Search(index, SearchQuery.Parse(query), options).Hits.Select(Function(hit) hit.ToString()).ToArray()
+                CollectionAssert.AreEqual(sequential, parallel, query)
+                total += sequential.Length
+            Next
+        Next
+        Assert.IsTrue(total > ChunkedArray(Of Integer).ChunkSize, "塊をまたいで一致がある")
+    End Sub
+
     ''' <summary>まだ扱えない種類の語（re:。M3-32）は例外。取り消し。</summary>
     <TestMethod>
     Public Sub RejectsUnsupportedTermsAndHonorsCancellation()

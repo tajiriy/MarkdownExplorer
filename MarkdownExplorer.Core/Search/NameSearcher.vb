@@ -1,4 +1,5 @@
 ﻿Imports System.Threading
+Imports System.Threading.Tasks
 Imports MarkdownExplorer.Core.Index
 
 Namespace Search
@@ -26,8 +27,10 @@ Namespace Search
     End Structure
 
     ''' <summary>
-    ''' 名前索引の検索（04 §5、M1-65・M1-70）。エントリの列を塊ごとに読み（<see cref="NameIndex.GetEntryChunk"/>）、削除済みの項目を飛ばして、
-    ''' モード・範囲（<see cref="SearchOptions"/>）で絞り、クエリを満たす項目を集める。読み取りのロックの中で呼ぶ（<see cref="IndexStore.Read"/>）。
+    ''' 名前索引の検索（04 §5、M1-65・M1-70・M1-71）。エントリの列を塊ごとに並列に読み（<see cref="NameIndex.GetEntryChunk"/>）、削除済みの項目を
+    ''' 飛ばして、モード・範囲（<see cref="SearchOptions"/>）で絞り、クエリを満たす項目を集める。読み取りのロックの中で呼ぶ
+    ''' （<see cref="IndexStore.Read"/>。並列の走査の間も、呼んだスレッドがロックを持ち続ける）。入力のたびに前の検索を取り消すには
+    ''' <see cref="NameSearchRunner"/> を使う。
     ''' </summary>
     Public NotInheritable Class NameSearcher
 
@@ -45,6 +48,9 @@ Namespace Search
             If index Is Nothing Then Throw New ArgumentNullException(NameOf(index))
             If query Is Nothing Then Throw New ArgumentNullException(NameOf(query))
             If options Is Nothing Then options = New SearchOptions()
+            If options.MaxDegreeOfParallelism = 0 OrElse options.MaxDegreeOfParallelism < -1 Then
+                Throw New ArgumentOutOfRangeException(NameOf(options), "MaxDegreeOfParallelism は -1 か 1 以上にします。")
+            End If
             Dim hits As New List(Of SearchHit)()
             If query.IsEmpty Then Return New NameSearchResult(hits, False)
             Dim matcher As New QueryMatcher(query, index.Normalizer)
@@ -56,23 +62,56 @@ Namespace Search
             Dim filter As New EntryFilter(options, scope, index.Normalizer)
             filter.Prepare(index, cancellationToken)
             matcher.Prepare(index, cancellationToken)
-            Dim cursor As New EntryCursor(index)
             ' 範囲の配下は、範囲のフォルダより後の番号（親は子より前）と、範囲の中のサブルート以降にしかない
             Dim first As Integer = filter.FirstEntry
-            For chunk As Integer = first >> ChunkedArray(Of Integer).ChunkShift To index.EntryChunkCount - 1
-                cancellationToken.ThrowIfCancellationRequested()
-                Dim entries As EntryChunk = index.GetEntryChunk(chunk)
-                cursor.SetChunk(entries)
-                Dim flags As EntryFlags() = entries.Flags
-                For position As Integer = Math.Max(0, first - entries.Start) To entries.Count - 1
-                    If (flags(position) And EntryFlags.Deleted) <> 0 Then Continue For
-                    cursor.MoveTo(position)
-                    If Not filter.Accepts(cursor) Then Continue For
-                    Dim quality As MatchQuality = matcher.Match(cursor)
-                    If quality <> MatchQuality.None Then hits.Add(New SearchHit(entries.Start + position, quality))
-                Next
+            Dim firstChunk As Integer = first >> ChunkedArray(Of Integer).ChunkShift
+            Dim chunkCount As Integer = index.EntryChunkCount - firstChunk
+            If chunkCount <= 0 Then Return New NameSearchResult(hits, False)
+            ' 塊ごとに並列に走査する（04 §5）。カーソルはスレッドごとに持ち、結果は塊ごとに分けて、最後に塊の順につなぐ（番号の小さい順を保つ）
+            Dim perChunk As List(Of SearchHit)() = New List(Of SearchHit)(chunkCount - 1) {}
+            Dim parallelOptions As New ParallelOptions With {.CancellationToken = cancellationToken, .MaxDegreeOfParallelism = options.MaxDegreeOfParallelism}
+            Try
+                Parallel.For(0, chunkCount, parallelOptions,
+                             Function() New EntryCursor(index),
+                             Function(i As Integer, state As ParallelLoopState, cursor As EntryCursor) As EntryCursor
+                                 If cancellationToken.IsCancellationRequested Then
+                                     state.Stop()
+                                     Return cursor
+                                 End If
+                                 perChunk(i) = ScanChunk(index, firstChunk + i, first, cursor, filter, matcher)
+                                 Return cursor
+                             End Function,
+                             Sub(cursor As EntryCursor)
+                             End Sub)
+            Catch ex As AggregateException When ex.InnerExceptions.Count = 1
+                ' 走査の中の例外は、包まずにそのまま投げる
+                Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex.InnerExceptions(0)).Throw()
+                Throw
+            End Try
+            cancellationToken.ThrowIfCancellationRequested()
+            For Each chunkHits As List(Of SearchHit) In perChunk
+                If chunkHits IsNot Nothing Then hits.AddRange(chunkHits)
             Next
             Return New NameSearchResult(hits, False)
+        End Function
+
+        ''' <summary>塊 1 つを走査し、一致した項目を返す（なければ Nothing）。番号が first より前の項目は見ない。</summary>
+        Private Shared Function ScanChunk(index As NameIndex, chunk As Integer, first As Integer, cursor As EntryCursor,
+                                          filter As EntryFilter, matcher As QueryMatcher) As List(Of SearchHit)
+            Dim entries As EntryChunk = index.GetEntryChunk(chunk)
+            cursor.SetChunk(entries)
+            Dim flags As EntryFlags() = entries.Flags
+            Dim hits As List(Of SearchHit) = Nothing
+            For position As Integer = Math.Max(0, first - entries.Start) To entries.Count - 1
+                If (flags(position) And EntryFlags.Deleted) <> 0 Then Continue For
+                cursor.MoveTo(position)
+                If Not filter.Accepts(cursor) Then Continue For
+                Dim quality As MatchQuality = matcher.Match(cursor)
+                If quality = MatchQuality.None Then Continue For
+                If hits Is Nothing Then hits = New List(Of SearchHit)()
+                hits.Add(New SearchHit(entries.Start + position, quality))
+            Next
+            Return hits
         End Function
 
     End Class

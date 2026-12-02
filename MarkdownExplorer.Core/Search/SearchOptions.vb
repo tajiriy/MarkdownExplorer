@@ -34,6 +34,11 @@ Namespace Search
         ''' </summary>
         Public Property ScopePath As String
 
+        ''' <summary>
+        ''' 走査に使うスレッドの数の上限（<see cref="System.Threading.Tasks.ParallelOptions.MaxDegreeOfParallelism"/>）。-1（制限しない）か 1 以上。
+        ''' </summary>
+        Public Property MaxDegreeOfParallelism As Integer = -1
+
     End Class
 
     ''' <summary>名前検索の結果（M1-70）。</summary>
