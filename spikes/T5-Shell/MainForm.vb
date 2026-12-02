@@ -6,6 +6,7 @@ Imports System.Text
 '''   T5-Shell.exe verbs &lt;パス...&gt;          右クリックメニューの項目を一覧にし、QueryContextMenu の時間を出す（M0-21）
 '''   T5-Shell.exe menu &lt;パス...&gt;           右クリックメニューを表示し、選ばれたコマンドを実行する（M0-21）
 '''   T5-Shell.exe invoke &lt;動詞&gt; &lt;パス...&gt;  メニューを表示せずに動詞（copy など）を実行する（M0-21）
+'''   T5-Shell.exe verbs-sub &lt;パス...&gt;      サブメニューに WM_INITMENUPOPUP を転送してから一覧にする（M0-22）
 ''' パスはすべて同じフォルダの中の項目にする。記録は閉じるときに %LOCALAPPDATA%\MarkdownExplorer.Spikes\T5-Shell\t5.log に書き出す。
 ''' </summary>
 Public Class MainForm
@@ -14,6 +15,15 @@ Public Class MainForm
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MarkdownExplorer.Spikes", "T5-Shell")
 
     Private ReadOnly _lines As New List(Of String)()
+
+    ''' <summary>表示中の右クリックメニュー。表示中に届くメッセージをシェル拡張へ転送するため（M0-22）。</summary>
+    Private _activeMenu As ShellContextMenu
+
+    ''' <summary>メニューの表示中、サブメニューの中身と描画のメッセージをシェル拡張へ転送する（M0-22）。</summary>
+    Protected Overrides Sub WndProc(ByRef m As Message)
+        If _activeMenu IsNot Nothing AndAlso _activeMenu.HandleMenuMessage(m) Then Return
+        MyBase.WndProc(m)
+    End Sub
 
     Private Async Sub MainForm_Shown(sender As Object, e As EventArgs) Handles MyBase.Shown
         Dim args As String() = Environment.GetCommandLineArgs()
@@ -44,8 +54,32 @@ Public Class MainForm
                     Using menu As New ShellContextMenu(Handle, args.Skip(2).ToArray())
                         Log(String.Format("QueryContextMenu: {0:F1} ms", menu.QueryMilliseconds))
                         Dim location As Point = PointToScreen(New Point(ClientSize.Width \ 3, ClientSize.Height \ 3))
-                        Dim command As Integer = menu.Show(Handle, location.X, location.Y)
+                        _activeMenu = menu
+                        Dim command As Integer
+                        Try
+                            command = menu.Show(Handle, location.X, location.Y)
+                        Finally
+                            _activeMenu = Nothing
+                        End Try
                         Log(If(command = 0, "取り消された", "選ばれたコマンドを実行した: " & command.ToString(Globalization.CultureInfo.InvariantCulture)))
+                    End Using
+                Case "verbs-sub"
+                    Using menu As New ShellContextMenu(Handle, args.Skip(2).ToArray())
+                        menu.PopulateSubmenus = True
+                        For Each line As String In menu.ListItems()
+                            Log(line)
+                        Next
+                    End Using
+                Case "invoke-text"
+                    ' サブメニューの中の項目も、表示の文字列で探して実行する（M0-22）
+                    Using menu As New ShellContextMenu(Handle, args.Skip(3).ToArray())
+                        ' 「送る」の中身は、WM_INITMENUPOPUP の後に少しずつ入る（メッセージを処理しながら待つ必要がある）
+                        menu.PopulateSubmenus = True
+                        menu.ListItems()
+                        Await Task.Delay(1500)
+                        Log(If(menu.InvokeByText(Handle, args(2), AddressOf Log), "項目を実行した: ", "項目が見つからない: ") & args(2))
+                        ' シェルが別のスレッドで処理を続けることがあるので、少し待ってから閉じられるようにする
+                        Await Task.Delay(3000)
                     End Using
                 Case "invoke"
                     Using menu As New ShellContextMenu(Handle, args.Skip(3).ToArray())

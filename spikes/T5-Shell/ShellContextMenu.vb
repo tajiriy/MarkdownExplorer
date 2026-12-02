@@ -109,9 +109,84 @@ Friend NotInheritable Class ShellContextMenu
             lines.Add(String.Format("{0}{1}{2}{3}", indent, text,
                                     If(String.IsNullOrEmpty(verb), "", " [" & verb & "]"),
                                     If(info.hSubMenu = IntPtr.Zero, " (" & info.wID.ToString(Globalization.CultureInfo.InvariantCulture) & ")", " ▶")))
-            If info.hSubMenu <> IntPtr.Zero Then ListItems(info.hSubMenu, depth + 1, lines)
+            If info.hSubMenu <> IntPtr.Zero Then
+                ' サブメニューを開いたときと同じく WM_INITMENUPOPUP を転送して、中身を入れてもらう（M0-22）
+                If _populateSubmenus Then
+                    Dim result As IntPtr = IntPtr.Zero
+                    ForwardMenuMessage(WM_INITMENUPOPUP, info.hSubMenu, New IntPtr(position), result)
+                End If
+                ListItems(info.hSubMenu, depth + 1, lines)
+            End If
         Next
     End Sub
+
+    ''' <summary>
+    ''' 表示の文字列に text を含む項目（サブメニューの中も含む）のコマンドを実行する（M0-22 の確認用）。
+    ''' サブメニューの中身は WM_INITMENUPOPUP の転送で入れる。見つからなければ False。
+    ''' </summary>
+    Friend Function InvokeByText(owner As IntPtr, text As String, log As Action(Of String)) As Boolean
+        _populateSubmenus = True
+        ' 一覧（サブメニューの中身を入れた後）の「表示の文字列 … (番号)」から、文字列を含む行の番号を取り出す
+        For Each line As String In ListItems()
+            log("  " & line)
+            Dim open As Integer = line.LastIndexOf(" (", StringComparison.Ordinal)
+            If line.Contains(text) AndAlso open >= 0 AndAlso line.EndsWith(")", StringComparison.Ordinal) Then
+                Dim commandId As UInteger = UInteger.Parse(line.Substring(open + 2, line.Length - open - 3), Globalization.CultureInfo.InvariantCulture)
+                log("実行する項目: " & line.Trim())
+                InvokeCommandId(owner, commandId)
+                Return True
+            End If
+        Next
+        Return False
+    End Function
+
+    Private _populateSubmenus As Boolean
+
+    ''' <summary>一覧を作る前に、サブメニューへ WM_INITMENUPOPUP を転送して中身を入れてもらうか（M0-22 の確認用）。</summary>
+    Friend Property PopulateSubmenus As Boolean
+        Get
+            Return _populateSubmenus
+        End Get
+        Set(value As Boolean)
+            _populateSubmenus = value
+        End Set
+    End Property
+
+    Friend Const WM_INITMENUPOPUP As Integer = &H117
+    Friend Const WM_DRAWITEM As Integer = &H2B
+    Friend Const WM_MEASUREITEM As Integer = &H2C
+    Friend Const WM_MENUCHAR As Integer = &H120
+
+    ''' <summary>
+    ''' メニューの表示中に、持ち主のウィンドウに届くメッセージをシェル拡張へ転送する（M0-22）。
+    ''' サブメニューの中身（「送る」「アクセスを許可する」など）は WM_INITMENUPOPUP で入り、アイコン付きの項目は
+    ''' WM_MEASUREITEM・WM_DRAWITEM で描かれる。転送して処理されたら True を返し、m.Result に結果を入れる。
+    ''' </summary>
+    Friend Function HandleMenuMessage(ByRef m As Message) As Boolean
+        Select Case m.Msg
+            Case WM_INITMENUPOPUP, WM_DRAWITEM, WM_MEASUREITEM, WM_MENUCHAR
+                Dim result As IntPtr = IntPtr.Zero
+                If ForwardMenuMessage(m.Msg, m.WParam, m.LParam, result) Then
+                    ' WM_DRAWITEM・WM_MEASUREITEM は、処理したら TRUE を返す決まり（結果を書かないハンドラーもある）
+                    If (m.Msg = WM_DRAWITEM OrElse m.Msg = WM_MEASUREITEM) AndAlso result = IntPtr.Zero Then result = New IntPtr(1)
+                    m.Result = result
+                    Return True
+                End If
+        End Select
+        Return False
+    End Function
+
+    ''' <summary>IContextMenu3（なければ IContextMenu2）にメッセージを渡す。どちらもなければ False。</summary>
+    Private Function ForwardMenuMessage(message As Integer, wParam As IntPtr, lParam As IntPtr, ByRef result As IntPtr) As Boolean
+        If _contextMenu3 IsNot Nothing Then
+            Return _contextMenu3.HandleMenuMsg2(CUInt(message), wParam, lParam, result) >= 0
+        End If
+        ' WM_MENUCHAR は IContextMenu3 の役割なので、IContextMenu2 には渡さない
+        If _contextMenu2 IsNot Nothing AndAlso message <> WM_MENUCHAR Then
+            Return _contextMenu2.HandleMenuMsg(CUInt(message), wParam, lParam) >= 0
+        End If
+        Return False
+    End Function
 
     Private Shared Function ReadItemText(menu As IntPtr, position As Integer, length As UInteger) As String
         ' 文字列を持たない項目（オーナー描画など）は、空として扱う
