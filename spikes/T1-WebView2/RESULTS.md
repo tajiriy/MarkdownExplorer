@@ -38,6 +38,44 @@
   - KaTeX のフォントは woff2（20 ファイル、約 300KB）だけでよい。CSS は woff・ttf も候補に挙げるが、woff2 が読めればそれ以外は要求されない。
   - 取得したファイルの合計は約 6.2MB（Mermaid 5.5MB、KaTeX のフォント 0.3MB、highlight.js 0.13MB など）。
 
+## M0-05: ローカルの画像の配信
+
+### 作り
+
+- 画像の URL は、変換の前に Markdig の構文木（`LinkInline` の `IsImage`）で書き換える。相対パスは Markdown ファイルの場所を基準に絶対パスにし、絶対パス全体を 1 つの区間として `Uri.EscapeDataString` で符号化して `https://file.mdexplorer.example/<符号化したパス>` にした（04 §7）。ホスト付きの `file:` と、スキームのある URL（`https:`・`data:` など）は書き換えない。
+  - VB では `document.Descendants(Of LinkInline)()` が `ContainerBlock.Descendants`（型引数がブロックに限られる）に解決されてビルドできない。`MarkdownObjectExtensions.Descendants(Of LinkInline)(document)` と明示して呼ぶ。
+- `AddWebResourceRequestedFilter("https://file.mdexplorer.example/*", All)` と `WebResourceRequested` で受け、`GetDeferral` で応答を遅らせ、ファイルは `Task.Run` で読む（`\\?\` を付けて `File.ReadAllBytes`）。`Await` の後は UI スレッドに戻るので、そこで `CreateWebResourceResponse` を作って `Complete` する。
+- 要求の URL は `System.Uri` を通さず、文字列のまま取り出して `UnescapeDataString` で戻した（区間の中の `%5C` などを正規化されないように）。そのままのパスで受け取れた。
+- 守りの作り（code-reviewer の指摘で加えた）:
+  - どの経路でも必ず応答を設定する。`WebResourceRequested` で応答を設定しないと、要求がそのままネットワークへ流れる（`file.mdexplorer.example` の名前解決が外へ出る）ため。想定外の例外（不正な文字を含むパスで `Path.GetExtension` が投げる `ArgumentException` など）は記録して 500 を返す。
+  - 画像として読み込む要求（`ResourceContext` が `Image`）にだけ応え、それ以外（文書としての遷移など）は 403 を返す。SVG を文書として開くと、中のスクリプトが CSP なしで動くため（04 §7.1）。フィルタは `All` のままにする（`Image` に絞ると、対象外の要求がネットワークへ流れる）。
+  - 返す画像には `X-Content-Type-Options: nosniff` と `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; sandbox` を付ける。
+  - 受け付けるパスは、ドライブの絶対パス（`X:\…`）と UNC（`\\server\share\…`）だけにする。`\\?\GLOBALROOT\Device\Mup\server\share\…` のようなデバイス形式は、共有の判定をすり抜けて外部へ SMB で接続できるので拒否する。
+
+### 確かめた結果
+
+検証用の文書は `samples/images-test.md`（相対パスの PNG・遅い PNG・SVG・画像以外・別の共有の UNC・ホスト付きの `file:`・不正な文字を含むパス・デバイス形式のパスを 1 つずつ含む）。
+
+| 文書の開き方 | 配信 | 拒否 | 失敗 |
+|---|---|---|---|
+| ローカルのパス（`D:\…\samples\images-test.md`） | 3（相対・遅い・SVG） | 3（画像以外・別の共有・デバイス形式） | 1（不正な文字。500） |
+| UNC のパス（`\\localhost\D$\…\samples\images-test.md`） | 3（相対パスは同じ共有の UNC になる） | 3（同上。別の共有は読みに行く前に拒否する） | 1（同上） |
+
+- 絶対パスの画像（別のフォルダの PNG を `<C:\…\abs.png>` で参照）も、ローカルと UNC のどちらの文書からも表示された（`scratchpad` の文書で確認。マシンに依存するパスなので `samples` には入れていない）。
+- 読み込み中も UI は固まらない: 名前に `slow` を含む画像は 3 秒遅らせて返す（スパイク専用の仕掛け。遅い NAS を模す）。待っている間もほかの画像と本文が表示され、プロセスの `Responding` は True のまま。3 秒後に遅い画像が表示された。
+- SVG を指すリンク（生の HTML の `<a href="https://file.mdexplorer.example/…pic.svg">`）をクリックすると、403 のエラーページになり、SVG は文書として開かれなかった。
+- ホスト付きの `file:` URL（`file://localhost/C$/…`）は書き換えず、読み込まれなかった。CSP の違反としては報告されなかった（https のページから `file:` を読めない、という WebView2 の制限で先に止まると考えられる）。
+
+### 本体への申し送り（06 に追記した）
+
+- M2-06（許可判定）: 受け付けるパスの形（デバイス形式を拒否）を判定に入れ、テストにする。
+- M2-07（配信）: 必ず応答を設定する、`Image` 以外の要求を拒否する、`nosniff` と CSP のヘッダーを付ける、要求の URL は `System.Uri` を通さずに戻す。ネットワークドライブの文字（`Z:` など）で参照した画像は「UNC は同じ共有だけ」の規則にかからない（すでに接続しているドライブなので、新しく外部へ接続する経路にはならない）。この扱いでよいかを決める。
+- M2-16（URL の書き換え）: スパイクの書き換えは次の書き方に弱いので、本体ではテストで押さえる。
+  - 相対 URL の `?`・`#`（`![](a.svg#gh-dark-mode-only)`、`![](a.png?v=2)`）を取り除いてからパスにする
+  - 不正な文字や途中の `:` を含む URL で例外にしない（リンク 1 件ごとに処理し、その画像だけを表示しない。文書全体の表示を失敗させない）
+  - ルートからのパス（`/img.png`）とドライブ相対（`C:img.png`）は、Markdown ファイルのドライブ・共有を基準にする（プロセスのカレントディレクトリを基準にしない）
+  - 生の HTML の `<img src="docs/logo.png">` も書き換える（サニタイズの段階で）
+
 ## 後片付け
 
 - `%LOCALAPPDATA%\MarkdownExplorer.Spikes\` は、M0 が終わったら削除してよい（スパイクのユーザーデータだけが入っている）。

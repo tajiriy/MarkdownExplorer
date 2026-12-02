@@ -8,6 +8,7 @@ Imports Microsoft.Web.WebView2.Core
 ''' テンプレート（web\template.html）を仮想ホスト https://app.mdexplorer.example/ から読み込み、
 ''' 本文の HTML だけを PostWebMessageAsString で送って差し替える（04 §7）。
 ''' highlight.js・KaTeX・Mermaid は web\lib に同梱する（get-libs.ps1 で取得）。
+''' Markdown が参照するローカルの画像は LocalFileServer が https://file.mdexplorer.example/ で返す。
 ''' 表示する Markdown はコマンドラインの最初の引数で指定する（省略時は samples\sample.md）。
 ''' ユーザーデータフォルダは exe の隣ではなく %LOCALAPPDATA% の配下に置く（04 §7）。
 ''' </summary>
@@ -32,6 +33,9 @@ Public Class MainForm
     ''' <summary>最後に届いた描画の結果（所要時間）。</summary>
     Private _lastRender As String = "描画: まだ"
 
+    ''' <summary>ローカルの画像を返すもの。</summary>
+    Private WithEvents _fileServer As LocalFileServer
+
     Private Async Sub MainForm_Load(sender As Object, e As EventArgs) Handles MyBase.Load
         Try
             Dim environment As CoreWebView2Environment =
@@ -42,9 +46,11 @@ Public Class MainForm
             WebView.CoreWebView2.SetVirtualHostNameToFolderMapping(AppHostName, webFolder, CoreWebView2HostResourceAccessKind.DenyCors)
 
             Dim markdownPath As String = GetMarkdownPath()
+            _fileServer = New LocalFileServer(WebView.CoreWebView2, markdownPath)
+
             ' ファイルの読み込みは UI スレッドの外で行う
             Dim source As String = Await Task.Run(Function() File.ReadAllText(markdownPath, Encoding.UTF8))
-            _pendingHtml = MarkdownRenderer.ToHtml(source)
+            _pendingHtml = MarkdownRenderer.ToHtml(source, Path.GetDirectoryName(markdownPath))
 
             ' 環境の情報はタイトルに出し続ける（ステータスバーは描画の結果で上書きされ、長いと表示されないため）
             Text = String.Format("T1: WebView2 {0} / {1} / {2}",
@@ -89,9 +95,15 @@ Public Class MainForm
         End Select
     End Sub
 
+    Private Sub FileServer_StatsChanged(sender As Object, e As EventArgs) Handles _fileServer.StatsChanged
+        ShowRenderStatus()
+    End Sub
+
     Private Sub ShowRenderStatus()
         StatusLabel.Text = String.Format("{0} / CSP の違反 {1} 件{2}", _lastRender, _cspViolations,
                                          If(_firstCspViolation Is Nothing, "", "（最初: " & _firstCspViolation & "）"))
+        ' 画像の件数は 2 つ目のラベルに出す（1 つにまとめると長くなり、ステータスバーに収まらないと表示されないため）
+        ImageStatusLabel.Text = If(_fileServer Is Nothing, "", _fileServer.Summary)
     End Sub
 
     ''' <summary>表示する Markdown のパス。コマンドラインの最初の引数、なければ同梱のサンプル。</summary>

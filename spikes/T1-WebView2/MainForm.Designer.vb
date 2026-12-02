@@ -25,6 +25,7 @@ Partial Class MainForm
         Me.WebView = New Microsoft.Web.WebView2.WinForms.WebView2()
         Me.StatusStrip = New System.Windows.Forms.StatusStrip()
         Me.StatusLabel = New System.Windows.Forms.ToolStripStatusLabel()
+        Me.ImageStatusLabel = New System.Windows.Forms.ToolStripStatusLabel()
         CType(Me.WebView, System.ComponentModel.ISupportInitialize).BeginInit()
         Me.StatusStrip.SuspendLayout()
         Me.SuspendLayout()
@@ -43,7 +44,7 @@ Partial Class MainForm
         '
         'StatusStrip
         '
-        Me.StatusStrip.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.StatusLabel})
+        Me.StatusStrip.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.StatusLabel, Me.ImageStatusLabel})
         Me.StatusStrip.Location = New System.Drawing.Point(0, 639)
         Me.StatusStrip.Name = "StatusStrip"
         Me.StatusStrip.Size = New System.Drawing.Size(984, 22)
@@ -54,6 +55,11 @@ Partial Class MainForm
         Me.StatusLabel.Name = "StatusLabel"
         Me.StatusLabel.Size = New System.Drawing.Size(55, 17)
         Me.StatusLabel.Text = "準備中…"
+        '
+        'ImageStatusLabel
+        '
+        Me.ImageStatusLabel.Name = "ImageStatusLabel"
+        Me.ImageStatusLabel.Size = New System.Drawing.Size(0, 17)
         '
         'MainForm
         '
@@ -75,4 +81,5 @@ Partial Class MainForm
     Friend WithEvents WebView As Microsoft.Web.WebView2.WinForms.WebView2
     Friend WithEvents StatusStrip As System.Windows.Forms.StatusStrip
     Friend WithEvents StatusLabel As System.Windows.Forms.ToolStripStatusLabel
+    Friend WithEvents ImageStatusLabel As System.Windows.Forms.ToolStripStatusLabel
 End Class
