@@ -9,8 +9,8 @@ Namespace Search
         ''' <summary><c>\</c> か <c>/</c>（全角の <c>＼</c>・<c>／</c> も）を含む語。フルパスに部分一致。</summary>
         Path
         ''' <summary>
-        ''' <c>*</c> か <c>?</c> を含む語。名前全体に照合（区切り文字も含むなら、フルパスのうち区切り文字の直後から末尾までの部分か、フルパス全体。
-        ''' <see cref="QueryTerm.AgainstPath"/>）。
+        ''' <c>*</c> か <c>?</c> を含む語。名前全体に照合（区切り文字も含むなら、フルパスの末尾の部分。<see cref="QueryTerm.AgainstPath"/>・
+        ''' <see cref="WildcardMatcher"/>）。
         ''' </summary>
         Wildcard
         ''' <summary><c>ext:</c> で始まる語。拡張子（<c>;</c> 区切りで複数）。</summary>
@@ -109,7 +109,8 @@ Namespace Search
 
         ''' <summary>
         ''' 語の書き方がフルパスを指す（パスを含む語、区切り文字を含むワイルドカード）。区切り文字を含むワイルドカード（<c>docs\*.md</c>）は、
-        ''' フルパスのうち区切り文字の直後から末尾までの部分か、フルパス全体に当てる（<c>D:\proj\docs\a.md</c> は <c>docs\a.md</c> の部分で一致する）。
+        ''' フルパスのうち区切り文字の直後（パターンが区切り文字で始まるなら区切り文字）から末尾までの部分か、フルパス全体に当てる
+        ''' （<c>D:\proj\docs\a.md</c> は <c>docs\a.md</c> の部分で一致する）。<c>*</c>・<c>?</c> は区切り文字に一致しない（07 §1 #49）。
         ''' 照合する側は <see cref="MatchesFullPath"/> を見る。
         ''' </summary>
         Public Property AgainstPath As Boolean

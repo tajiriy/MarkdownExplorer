@@ -147,9 +147,34 @@ Public Class NameSearcherTests
     ''' </summary>
     <TestMethod>
     Public Sub PathTermsAgreeWithNaiveScan()
+        Dim random As New Random(20261203)
+        Dim fullPaths As Dictionary(Of Integer, String) = Nothing
+        Dim index As NameIndex = CreateRandomTree(random, fullPaths)
+        Dim terms As New List(Of String) From {"\", "\a", "a\", "b\あ", "\\srv", "c:\a", "\\", "a\b\", "あ\あ\あ", "x\x\x\x"}
+        Dim samples As List(Of String) = fullPaths.Values.ToList()
+        For i As Integer = 1 To 300
+            Dim path As String = samples(random.Next(samples.Count))
+            Dim start As Integer = random.Next(path.Length)
+            Dim term As String = path.Substring(start, random.Next(1, Math.Min(12, path.Length - start) + 1))
+            If term.Contains("\") Then terms.Add(term)
+        Next
+        Assert.IsTrue(terms.Count > 100)
+        For Each term As String In terms
+            ' 引用して、語全体を 1 つのパスを含む語にする（"!" や "|" で始まらない語だけを作っている）
+            Dim query As SearchQuery = SearchQuery.Parse("""" & term & """")
+            Assert.AreEqual(TermKind.Path, query.Terms.Single().Kind, term)
+            Dim expected As Integer() = fullPaths.Where(Function(pair) pair.Value.Contains(term)).Select(Function(pair) pair.Key).OrderBy(Function(key) key).ToArray()
+            AssertSameEntries(index, expected, query, term)
+        Next
+    End Sub
+
+    ''' <summary>
+    ''' 乱数で作った木（C:\ と \\srv\share の 2 つのルートの下に 600 項目。名前は a・b・ア・あ・全角の ／ などをつないだもの。フォルダをいくつか
+    ''' 削除済みにする）。fullPaths には、削除済みでない項目の、表示用のフルパスを正規化したものを入れる。
+    ''' </summary>
+    Private Shared Function CreateRandomTree(random As Random, ByRef fullPaths As Dictionary(Of Integer, String)) As NameIndex
         Dim normalizer As New TextNormalizer(True)
         Dim index As New NameIndex(normalizer)
-        Dim random As New Random(20261203)
         Dim pieces As String() = {"a", "b", "ab", "ア", "あ", "／", "x"}
         Dim folders As New List(Of Integer) From {index.Add(-1, "C:\", EntryFlags.Directory, 0US, 0, 0), index.Add(-1, "\\srv\share", EntryFlags.Directory, 1US, 0, 0)}
         For i As Integer = 1 To 600
@@ -165,30 +190,107 @@ Public Class NameSearcherTests
         For i As Integer = 0 To 5
             index.Delete(folders(random.Next(2, folders.Count)))
         Next
-        Dim fullPaths As New Dictionary(Of Integer, String)()
+        fullPaths = New Dictionary(Of Integer, String)()
         For i As Integer = 0 To index.Count - 1
             If Not index.IsDeleted(i) Then fullPaths.Add(i, normalizer.Normalize(index.GetFullPath(i)))
         Next
-        Dim terms As New List(Of String) From {"\", "\a", "a\", "b\あ", "\\srv", "c:\a", "\\", "a\b\", "あ\あ\あ", "x\x\x\x"}
+        Return index
+    End Function
+
+    ''' <summary>検索の結果（番号）が expected と同じか。違えば、漏れと余分のフルパスをメッセージに出す。</summary>
+    Private Shared Sub AssertSameEntries(index As NameIndex, expected As Integer(), query As SearchQuery, label As String)
+        Dim actual As Integer() = NameSearcher.Search(index, query).Select(Function(hit) hit.EntryIndex).ToArray()
+        Dim differences As String = String.Join(" / ", expected.Except(actual).Select(Function(i) "漏れ " & index.GetFullPath(i)).
+            Concat(actual.Except(expected).Select(Function(i) "余分 " & index.GetFullPath(i))))
+        CollectionAssert.AreEqual(expected, actual, label & ": " & differences)
+    End Sub
+
+    ''' <summary>
+    ''' ワイルドカード（02 §3.4、M1-67）: 区切り文字を含まないパターンは名前全体に、含むパターンはフルパスの末尾の部分に当てる。* と ? は、パスでは区切り
+    ''' 文字に一致しない（docs\*.md は docs の直下だけ）。名前では、全角の ／ がなった \ にも一致する。質は部分一致。
+    ''' </summary>
+    <TestMethod>
+    Public Sub MatchesWildcards()
+        Dim index As NameIndex = CreateTree()
+        CollectionAssert.AreEqual({"D:\proj\docs\spec.md", "D:\proj\docs\sub\deep.md", "D:\proj\docs2\a.md", "D:\top.md", "\\nas\share\docs\f.md"}, FoundPaths(index, "*.md"))
+        CollectionAssert.AreEqual({"D:\proj\docs2\x／y.txt", "D:\案件A\b.txt", "D:\営業／経理\e.txt", "D:\営業／経理\月次\r.txt"}, FoundPaths(index, "*.txt"))
+        CollectionAssert.AreEqual({"D:\proj\docs\spec.md", "\\nas\share\docs\f.md"}, FoundPaths(index, "docs\*.md"), "docs の直下だけ")
+        CollectionAssert.AreEqual({"D:\proj\docs\spec.md", "D:\proj\docs\sub\deep.md", "\\nas\share\docs\f.md"}, FoundPaths(index, "\docs\ *.md"), "配下すべては、パスを含む語と組み合わせる")
+        CollectionAssert.AreEqual({"D:\top.md"}, FoundPaths(index, "?:\*.md"), "フルパス全体（ドライブの直下）")
+        CollectionAssert.AreEqual({"D:\proj\docs", "D:\proj\docs2"}, FoundPaths(index, "proj\doc*"), "フォルダはキャッシュのパスで")
+        CollectionAssert.AreEqual({"\\nas\share\docs\f.md"}, FoundPaths(index, "\\nas\*\*\*"), "区切り文字で始まるパターン（UNC）")
+        CollectionAssert.AreEqual({"D:\proj\docs2\x／y.txt"}, FoundPaths(index, "docs2\x\*.txt"), "名前の中の全角の ／ も、パスでは区切り文字")
+        Assert.AreEqual(0, FoundPaths(index, "docs2\*.txt").Length)
+        CollectionAssert.AreEqual({"D:\proj\docs\spec.md:Exact"}, FoundPaths(index, "*.md spec"), "名前の語と組み合わせると、質は名前の語の質")
+        CollectionAssert.AreEqual({"D:\proj\docs2\a.md", "D:\top.md", "\\nas\share\docs\f.md"}, FoundPaths(index, "?.md|t*.md"))
+    End Sub
+
+    ''' <summary>
+    ''' ワイルドカードの結果が、正規表現で書いた素朴な判定と同じ（乱数の木）。名前のパターンは「名前全体」、パスのパターンは「区切り文字の直後
+    ''' （パターンが区切り文字で始まるなら区切り文字）から始まる末尾の部分全体」で、* と ? は区切り文字に一致しない（07 §1 #49）。
+    ''' </summary>
+    <TestMethod>
+    Public Sub WildcardsAgreeWithNaiveScan()
+        Dim random As New Random(20261204)
+        Dim fullPaths As Dictionary(Of Integer, String) = Nothing
+        Dim index As NameIndex = CreateRandomTree(random, fullPaths)
+        Dim names As New Dictionary(Of Integer, String)()
+        For Each key As Integer In fullPaths.Keys
+            names.Add(key, index.GetNormalizedName(key))
+        Next
+        Dim patterns As New List(Of String) From {"*", "?", "*\*", "\*", "*\", "?:\*", "\\*", "\\srv\*\*", "a*", "*b", "*あ*", "??", "*\*\*", "a*\*b", "*\\*"}
         Dim samples As List(Of String) = fullPaths.Values.ToList()
         For i As Integer = 1 To 300
+            ' 実在するパスの末尾の部分か名前から作り、文字をいくつか ? と * に替える
             Dim path As String = samples(random.Next(samples.Count))
-            Dim start As Integer = random.Next(path.Length)
-            Dim term As String = path.Substring(start, random.Next(1, Math.Min(12, path.Length - start) + 1))
-            If term.Contains("\") Then terms.Add(term)
+            Dim separators As Integer() = Enumerable.Range(0, path.Length).Where(Function(position) path(position) = "\"c).ToArray()
+            Dim text As String = If(separators.Length = 0 OrElse random.Next(3) = 0, path.Substring(path.LastIndexOf("\"c) + 1),
+                                    path.Substring(separators(random.Next(separators.Length)) + If(random.Next(4) = 0, 0, 1)))
+            Dim builder As New Text.StringBuilder()
+            Dim j As Integer = 0
+            While j < text.Length
+                Dim roll As Integer = random.Next(10)
+                If roll = 0 AndAlso text(j) <> "\"c Then
+                    builder.Append("?"c)
+                    j += 1
+                ElseIf roll = 1 Then
+                    builder.Append("*"c)
+                    j += random.Next(0, 3)
+                Else
+                    builder.Append(text(j))
+                    j += 1
+                End If
+            End While
+            Dim pattern As String = builder.ToString()
+            If pattern.Contains("*") OrElse pattern.Contains("?") Then patterns.Add(pattern)
         Next
-        Assert.IsTrue(terms.Count > 100)
-        For Each term As String In terms
-            ' 引用して、語全体を 1 つのパスを含む語にする（"!" や "|" で始まらない語だけを作っている）
-            Dim query As SearchQuery = SearchQuery.Parse("""" & term & """")
-            Assert.AreEqual(TermKind.Path, query.Terms.Single().Kind, term)
-            Dim expected As Integer() = fullPaths.Where(Function(pair) pair.Value.Contains(term)).Select(Function(pair) pair.Key).OrderBy(Function(key) key).ToArray()
-            Dim actual As Integer() = NameSearcher.Search(index, query).Select(Function(hit) hit.EntryIndex).ToArray()
-            Dim differences As String = String.Join(" / ", expected.Except(actual).Select(Function(i) "漏れ " & index.GetFullPath(i)).
-                Concat(actual.Except(expected).Select(Function(i) "余分 " & index.GetFullPath(i))))
-            CollectionAssert.AreEqual(expected, actual, term & ": " & differences)
+        Assert.IsTrue(patterns.Count > 150)
+        For Each pattern As String In patterns
+            Dim query As SearchQuery = SearchQuery.Parse("""" & pattern & """")
+            Assert.AreEqual(TermKind.Wildcard, query.Terms.Single().Kind, pattern)
+            Dim expected As Integer()
+            If pattern.Contains("\") Then
+                Dim body As String = Text.RegularExpressions.Regex.Escape(pattern).Replace("\*", "[^\\]*").Replace("\?", "[^\\]")
+                Dim regex As New Text.RegularExpressions.Regex("^" & body & "$")
+                Dim startsWithSeparator As Boolean = pattern.StartsWith("\", StringComparison.Ordinal)
+                expected = fullPaths.Where(Function(pair) WildcardPathMatches(regex, pair.Value, startsWithSeparator)).Select(Function(pair) pair.Key).OrderBy(Function(key) key).ToArray()
+            Else
+                Dim body As String = Text.RegularExpressions.Regex.Escape(pattern).Replace("\*", ".*").Replace("\?", ".")
+                Dim regex As New Text.RegularExpressions.Regex("^" & body & "$", Text.RegularExpressions.RegexOptions.Singleline)
+                expected = names.Where(Function(pair) regex.IsMatch(pair.Value)).Select(Function(pair) pair.Key).OrderBy(Function(key) key).ToArray()
+            End If
+            AssertSameEntries(index, expected, query, pattern)
         Next
     End Sub
+
+    ''' <summary>フルパスの、当ててよい位置から始まる末尾の部分のどれかが、正規表現に全体で一致するか（素朴な判定）。</summary>
+    Private Shared Function WildcardPathMatches(regex As Text.RegularExpressions.Regex, path As String, startsWithSeparator As Boolean) As Boolean
+        For position As Integer = 0 To path.Length - 1
+            Dim allowed As Boolean = If(startsWithSeparator, path(position) = "\"c, position = 0 OrElse path(position - 1) = "\"c)
+            If allowed AndAlso regex.IsMatch(path.Substring(position)) Then Return True
+        Next
+        Return False
+    End Function
 
     ''' <summary>
     ''' フォルダを移した後（パスのキャッシュの作り直しを書き込みのまとまりの終わりに回す。M1-52）も、IndexStore を通した検索では新しいパスで見つかる。
@@ -218,11 +320,11 @@ Public Class NameSearcherTests
         CollectionAssert.AreEqual({"D:\proj\docs2", "D:\proj\docs2\a.md", "D:\proj\docs2\x／y.txt"}, FoundPaths(index, "proj\docs"), "詰め直した後も同じ")
     End Sub
 
-    ''' <summary>まだ扱えない種類の語（ワイルドカード・ext:・re:・除外。M1-67〜M1-69）は例外。取り消し。</summary>
+    ''' <summary>まだ扱えない種類の語（ext:・re:・除外。M1-68・M1-69）は例外。取り消し。</summary>
     <TestMethod>
     Public Sub RejectsUnsupportedTermsAndHonorsCancellation()
         Dim index As NameIndex = CreateIndex()
-        For Each query As String In {"*.md", "ext:md", "re:^spec", "spec !old", "!docs\spec"}
+        For Each query As String In {"ext:md", "re:^spec", "spec !old", "!docs\spec", "!*.md"}
             Assert.ThrowsExactly(Of NotSupportedException)(Function() NameSearcher.Search(index, SearchQuery.Parse(query)), query)
         Next
         Using source As New CancellationTokenSource()
