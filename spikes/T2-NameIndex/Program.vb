@@ -13,6 +13,7 @@ Friend Module Program
 
         If args.Length >= 1 AndAlso args(0) = "synth" Then Return RunSynth(args)
         If args.Length >= 1 AndAlso args(0) = "search" Then Return RunSearch(args)
+        If args.Length >= 1 AndAlso args(0) = "search-ex" Then Return RunSearchEx(args)
 
         If args.Length < 2 OrElse (args(0) <> "enum" AndAlso args(0) <> "index" AndAlso args(0) <> "rescan") Then
             Console.WriteLine("使い方: T2-NameIndex.exe enum|index|rescan <フォルダ> [スレッド数（既定 1）]")
@@ -195,6 +196,51 @@ Friend Module Program
             End If
         Next
         Console.WriteLine("パスを含む語の速い版と素朴版の比較: 9 クエリ中、不一致 {0}", pathMismatches)
+        Return 0
+    End Function
+
+    ''' <summary>
+    ''' 合成データで、正規表現とあいまい検索の速さを測る（M0-14）。正規表現は、解釈実行と RegexOptions.Compiled の両方で測る。
+    ''' </summary>
+    Private Function RunSearchEx(args As String()) As Integer
+        Dim options As SynthOptions = SynthOptions.Parse(args, 1)
+        Dim index As NameIndex = options.Create()
+        Dim bench As New SearchBench(index)
+        Console.WriteLine("合成データ: {0:N0} 件、名前の平均 {1} 文字、日本語 {2:P0}、深さ {3}、フォルダ {4:P1}。並列度 {5}",
+                          index.Count, options.AverageNameLength, options.JapaneseRatio, options.MaxDepth, options.FolderRatio, Environment.ProcessorCount)
+
+        Dim patterns As String() = {"^spec.*\.md$", "\d{5,}", "(仕様|設計).*\.xlsx$", "report[-_]final", "^[a-z]+-[a-z]+_\d+\.pdf$"}
+        For Each compiled As Boolean In {False, True}
+            For Each pattern As String In patterns
+                ' 04 §5: 表示用の名前に IgnoreCase で照合し、タイムアウトを付ける
+                Dim regexOptions As Text.RegularExpressions.RegexOptions =
+                    Text.RegularExpressions.RegexOptions.IgnoreCase Or Text.RegularExpressions.RegexOptions.CultureInvariant Or
+                    If(compiled, Text.RegularExpressions.RegexOptions.Compiled, Text.RegularExpressions.RegexOptions.None)
+                Dim regex As New Text.RegularExpressions.Regex(pattern, regexOptions, TimeSpan.FromSeconds(1))
+                Measure(If(compiled, "正規表現（Compiled）", "正規表現"), pattern, Function() bench.CountRegex(regex))
+            Next
+        Next
+
+        ' 正規表現の時間のうち、名前の文字列を作る分
+        Measure("比較", "文字列を作るだけ", Function() bench.CountNameStringsOnly())
+        ' 必ず含まれる文字列で候補を絞ってから正規表現をかける版（文字列はパターンから手で取り出した）
+        Dim prefiltered As New List(Of Tuple(Of String, String()))() From {
+            Tuple.Create("^spec.*\.md$", New String() {"spec", ".md"}),
+            Tuple.Create("report[-_]final", New String() {"report", "final"}),
+            Tuple.Create("^[a-z]+-[a-z]+_\d+\.pdf$", New String() {".pdf"})}
+        For Each item As Tuple(Of String, String()) In prefiltered
+            Dim regex As New Text.RegularExpressions.Regex(item.Item1,
+                Text.RegularExpressions.RegexOptions.IgnoreCase Or Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1))
+            Dim literals As String() = item.Item2
+            Measure("正規表現（絞り込み）", item.Item1, Function() bench.CountRegexWithPrefilter(regex, literals))
+        Next
+
+        For Each text As String In {"mdexp", "spcmd", "prjdoc", "rptfin", "仕様議", "xyzqv"}
+            Dim term As String = NameNormalizer.Normalize(text)
+            Dim best As Integer = 0
+            Measure("あいまい", text, Function() bench.CountFuzzy(term, best))
+            Console.WriteLine("    （部分一致しなかったものだけが対象。最高点 {0}）", best)
+        Next
         Return 0
     End Function
 
