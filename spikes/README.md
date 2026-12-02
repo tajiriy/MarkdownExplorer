@@ -27,6 +27,7 @@ M0 の技術検証（[05-roadmap.md](../docs/05-roadmap.md) §1 の T1〜T8）�
 ```
 
 - T1 は、ビルドの前に `.\spikes\T1-WebView2\get-libs.ps1` で JS ライブラリ（highlight.js・Mermaid・KaTeX）を `web\lib` に取得する。バージョンと整合性（SHA-512）はスクリプトに固定してある。`web\lib` は大きいので、スパイクではリポジトリに入れない（.gitignore 済み）。
+- T6 は、Office（Excel・Word・PowerPoint）が入った PC で、`.\spikes\T6-PreviewHandler\make-samples.ps1` で見本（`sample.xlsx`・`sample.docx`・`sample.pptx`）を一時フォルダの `mdexplorer-t6` に作ってから動かす。Office のテンプレートを書き換えて作るので、Office のアプリは起動しない。動かすときは Office のアプリをすべて閉じておく（ハンドラが動いている Office のプロセスを使うおそれがあるため。動いていれば、スパイクは何もせずに中止する）。
 
 ## 検証用のスクリプト（`tools/`）
 
