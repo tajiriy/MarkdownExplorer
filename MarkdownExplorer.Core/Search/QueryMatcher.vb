@@ -5,7 +5,7 @@ Namespace Search
 
     ''' <summary>
     ''' クエリを、索引の項目に当てる形にしたもの（04 §5、M1-65）。語には、索引と同じ正規化（<see cref="NameIndex.Normalizer"/>）をかけて比べる。
-    ''' 読み取りのロックの中で作り、<see cref="Prepare"/> を呼んでから、同じロックの中で使う（正規化の設定の作り直しで索引の正規化が変わり、
+    ''' 読み取りのロックの中で作り、<see cref="GetPreparations"/> の下ごしらえをすべて済ませてから、同じロックの中で使う（正規化の設定の作り直しで索引の正規化が変わり、
     ''' 詰め直しで番号が変わるため。<see cref="IndexStore.Read"/>）。
     '''
     ''' 項目の一致の質は、満たした語の質のうち最も良いもの（07 §1 #47）。AND の語は入れ替えても結果が同じになるように、語の順には依らない。
@@ -56,15 +56,21 @@ Namespace Search
             Throw New NotSupportedException("まだ扱えない語です: " & term.ToString())
         End Function
 
-        ''' <summary>走査の前に、語ごとの下ごしらえ（フォルダごとに 1 回だけ調べることなど）をする。cancellationToken は途中でも見る。</summary>
-        Public Sub Prepare(index As NameIndex, cancellationToken As CancellationToken)
+        ''' <summary>
+        ''' 走査の前の、語ごとの下ごしらえ（フォルダごとに 1 回だけ調べることなど）。語どうしは独立なので、呼び出し側が並列に呼んでよい
+        ''' （パスを含む語・パスのワイルドカードが複数あると、1 つずつでは語の数だけ時間がかかる。M1-82）。cancellationToken は途中でも見る。
+        ''' </summary>
+        Public Function GetPreparations(index As NameIndex, cancellationToken As CancellationToken) As List(Of Action)
             If index Is Nothing Then Throw New ArgumentNullException(NameOf(index))
+            Dim preparations As New List(Of Action)()
             For Each group As TermMatcher() In _groups
                 For Each alternative As TermMatcher In group
-                    alternative.Prepare(index, cancellationToken)
+                    Dim matcher As TermMatcher = alternative
+                    preparations.Add(Sub() matcher.Prepare(index, cancellationToken))
                 Next
             Next
-        End Sub
+            Return preparations
+        End Function
 
         ''' <summary>カーソルの項目がクエリを満たせば、その一致の質。満たさなければ <see cref="MatchQuality.None"/>。</summary>
         Public Function Match(entry As EntryCursor) As MatchQuality

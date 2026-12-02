@@ -543,6 +543,11 @@ Public Class NameSearcherTests
         Using source As New CancellationTokenSource()
             source.Cancel()
             Assert.ThrowsExactly(Of OperationCanceledException)(Function() NameSearcher.Search(index, SearchQuery.Parse("spec"), cancellationToken:=source.Token))
+            ' 下ごしらえ（パスを含む語・パスのワイルドカード・範囲）を並列に行うときも、包まずに投げる
+            Dim scoped As New SearchOptions With {.ScopePath = "D:\docs"}
+            For Each query As String In {"\docs \spec", "docs\*.md", "spec"}
+                Assert.ThrowsExactly(Of OperationCanceledException)(Function() NameSearcher.Search(index, SearchQuery.Parse(query), scoped, source.Token), query)
+            Next
         End Using
         Assert.ThrowsExactly(Of ArgumentNullException)(Function() NameSearcher.Search(Nothing, SearchQuery.Parse("a")))
         Assert.ThrowsExactly(Of ArgumentNullException)(Function() NameSearcher.Search(index, Nothing))

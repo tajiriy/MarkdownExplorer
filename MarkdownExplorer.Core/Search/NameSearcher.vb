@@ -78,10 +78,17 @@ Namespace Search
                 If scope < 0 OrElse Not index.IsDirectory(scope) Then Return New NameSearchResult(hits, New List(Of SearchHit)(), True)
             End If
             Dim filter As New EntryFilter(options, scope, index.Normalizer)
-            filter.Prepare(index, cancellationToken)
-            matcher.Prepare(index, cancellationToken)
-            ' 塊ごとに並列に走査する（04 §5）。カーソルはスレッドごとに持ち、結果は塊ごとに分けて、最後に塊の順につなぐ（番号の小さい順を保つ）
             Dim parallelOptions As New ParallelOptions With {.CancellationToken = cancellationToken, .MaxDegreeOfParallelism = options.MaxDegreeOfParallelism}
+            ' 下ごしらえ（範囲と、語ごとのフォルダごとの表）は互いに独立なので、並列に行う（それぞれの中は、親を先に求めるので 1 スレッド。M1-82）
+            Dim preparations As List(Of Action) = matcher.GetPreparations(index, cancellationToken)
+            preparations.Add(Sub() filter.Prepare(index, cancellationToken))
+            Try
+                Parallel.Invoke(parallelOptions, preparations.ToArray())
+            Catch ex As AggregateException When ex.InnerExceptions.Count = 1
+                Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex.InnerExceptions(0)).Throw()
+                Throw
+            End Try
+            ' 塊ごとに並列に走査する（04 §5）。カーソルはスレッドごとに持ち、結果は塊ごとに分けて、最後に塊の順につなぐ（番号の小さい順を保つ）
             Dim parts As List(Of SearchHit)()
             If candidates Is Nothing Then
                 ' 範囲の配下は、範囲のフォルダより後の番号（親は子より前）と、範囲の中のサブルート以降にしかない
