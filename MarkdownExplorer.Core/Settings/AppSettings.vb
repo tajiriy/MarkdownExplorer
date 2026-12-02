@@ -181,6 +181,29 @@ Namespace Settings
         ''' <summary>ひらがなとカタカナを区別しない（02 §3.5。既定 ON）。変えたら名前の索引を作り直す（04 §4.2）。</summary>
         Public Property UnifyKana As Boolean = True
 
+        ''' <summary>
+        ''' 最後に使った検索モード（02 §3.2 の「前回のモード」。M1-84b）。すべてのウィンドウで共通。設定ファイルには名前で書き、知らない名前
+        ''' （新しい版で足したモードなど）は「すべて」として扱う（名前はそのまま書き戻す）。起動時のモードを固定にする設定は M3-35 で足す。
+        ''' </summary>
+        <JsonIgnore>
+        Public Property LastMode As Search.SearchMode
+            Get
+                If String.IsNullOrWhiteSpace(LastModeName) Then Return Search.SearchMode.All
+                For Each candidate As String In [Enum].GetNames(GetType(Search.SearchMode))
+                    If String.Equals(candidate, LastModeName.Trim(), StringComparison.OrdinalIgnoreCase) Then
+                        Return DirectCast([Enum].Parse(GetType(Search.SearchMode), candidate), Search.SearchMode)
+                    End If
+                Next
+                Return Search.SearchMode.All
+            End Get
+            Set(value As Search.SearchMode)
+                LastModeName = value.ToString()
+            End Set
+        End Property
+
+        <JsonProperty("LastMode", NullValueHandling:=NullValueHandling.Ignore)>
+        Private Property LastModeName As String
+
         ''' <summary>この版が知らない項目（そのまま書き戻す）。</summary>
         <JsonExtensionData>
         Public Property Unknown As IDictionary(Of String, JToken)

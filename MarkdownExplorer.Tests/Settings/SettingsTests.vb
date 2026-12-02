@@ -24,6 +24,22 @@ Public Class SettingsTests
         Assert.IsFalse(restored.Search.UnifyKana)
     End Sub
 
+    ''' <summary>最後に使った検索モード（M1-84b）。既定は「すべて」。名前で書いて読み戻す。知らない名前は「すべて」として扱い、名前はそのまま書き戻す。</summary>
+    <TestMethod>
+    Public Sub LastSearchModeRoundTripsAndToleratesUnknownNames()
+        Dim settings As New AppSettings()
+        Assert.AreEqual(Core.Search.SearchMode.All, settings.Search.LastMode)
+        settings.Search.LastMode = Core.Search.SearchMode.Markdown
+        Dim json As String = SettingsSerializer.Serialize(settings)
+        StringAssert.Contains(json, """LastMode"": ""Markdown""")
+        Assert.AreEqual(Core.Search.SearchMode.Markdown, SettingsSerializer.Deserialize(json).Search.LastMode)
+        Assert.AreEqual(Core.Search.SearchMode.Folders, SettingsSerializer.Deserialize("{ ""Search"": { ""LastMode"": ""folders"" } }").Search.LastMode, "大文字小文字は区別しない")
+        Dim unknown As AppSettings = SettingsSerializer.Deserialize("{ ""Search"": { ""LastMode"": ""Content"" } }")
+        Assert.AreEqual(Core.Search.SearchMode.All, unknown.Search.LastMode)
+        StringAssert.Contains(SettingsSerializer.Serialize(unknown), """LastMode"": ""Content""", "知らない名前は書き戻す")
+        Assert.AreEqual(Core.Search.SearchMode.All, SettingsSerializer.Deserialize("{ ""Search"": { ""LastMode"": ""2"" } }").Search.LastMode, "数は名前として扱わない")
+    End Sub
+
     ''' <summary>列挙は名前で書く（人が読み書きしやすく、値の並びを変えても壊れない）。</summary>
     <TestMethod>
     Public Sub WritesEnumAsName()

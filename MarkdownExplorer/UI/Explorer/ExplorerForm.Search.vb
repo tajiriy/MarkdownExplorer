@@ -48,6 +48,8 @@ Partial Public Class ExplorerForm
     Private Sub StartSearch()
         Dim service As IndexService = AppServices.Index
         If service IsNot Nothing Then AddHandler service.Loaded, AddressOf IndexService_Loaded
+        ' 最後に使ったモードで始める（02 §3.2 の「前回のモード」。M1-84b）
+        ShowSearchMode(AppServices.Settings.Search.LastMode)
         RefreshQuickAccessSnapshot()
     End Sub
 
@@ -78,13 +80,13 @@ Partial Public Class ExplorerForm
         SetSearchMode(SearchMode.Markdown)
     End Sub
 
-    ''' <summary>検索モードを切り替える（02 §3.2）。入力があれば、待たずに検索し直す。</summary>
+    ''' <summary>
+    ''' 検索モードを切り替える（02 §3.2）。最後に使ったモードとして設定に覚え（すべてのウィンドウで共通。保存は設定の保存で行う。M1-84b）、
+    ''' 入力があれば待たずに検索し直す。
+    ''' </summary>
     Private Sub SetSearchMode(mode As SearchMode)
-        _searchMode = mode
-        AllModeButton.Checked = mode = SearchMode.All
-        FolderModeButton.Checked = mode = SearchMode.Folders
-        FileModeButton.Checked = mode = SearchMode.Files
-        MarkdownModeButton.Checked = mode = SearchMode.Markdown
+        ShowSearchMode(mode)
+        AppServices.Settings.Search.LastMode = mode
         SearchDelayTimer.Stop()
         ' 変換中なら、確定を待ってから検索する（入力の待ちと同じ）。空の入力も RunSearch が後始末する
         If NativeMethods.IsComposing(SearchBox.Handle) Then
@@ -92,6 +94,15 @@ Partial Public Class ExplorerForm
             Return
         End If
         RunSearch()
+    End Sub
+
+    ''' <summary>モードを、検索し直さずにボタンへ映す。</summary>
+    Private Sub ShowSearchMode(mode As SearchMode)
+        _searchMode = mode
+        AllModeButton.Checked = mode = SearchMode.All
+        FolderModeButton.Checked = mode = SearchMode.Folders
+        FileModeButton.Checked = mode = SearchMode.Files
+        MarkdownModeButton.Checked = mode = SearchMode.Markdown
     End Sub
 
     ''' <summary>入力が変わった。入力が止まってから（約 30 ms。02 §3.1）検索する。</summary>
