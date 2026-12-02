@@ -28,6 +28,18 @@ M0 の技術検証（[05-roadmap.md](../docs/05-roadmap.md) §1 の T1〜T8）�
 
 - T1 は、ビルドの前に `.\spikes\T1-WebView2\get-libs.ps1` で JS ライブラリ（highlight.js・Mermaid・KaTeX）を `web\lib` に取得する。バージョンと整合性（SHA-512）はスクリプトに固定してある。`web\lib` は大きいので、スパイクではリポジトリに入れない（.gitignore 済み）。
 
+## 検証用のスクリプト（`tools/`）
+
+画面と通信の確認に使う。どれも PowerShell 7 で動かす（`pwsh -File`）。座標はウィンドウの左上からの物理ピクセル。
+
+| スクリプト | 用途 |
+|---|---|
+| `capture-window.ps1 -ProcessId <PID> -OutFile <PNG>` | プロセスのメインウィンドウを PNG に保存する（`PrintWindow`） |
+| `sendinput.ps1 -ProcessId <PID> -Actions "click:600,400;keys:Ctrl+P;xbutton:1@600,400;wheel:1@600,400;wait:500"` | キー・クリック・サイドボタン・Ctrl + ホイールを順に送る。ウィンドウを (100,100) に移し、対象が前面にない、またはカーソルの下が対象でないときは何も送らずに中止する（ほかのアプリへ入力しないため） |
+| `net-watch.ps1 -ProcessId <PID> -Seconds 25` | プロセスとその子孫の TCP 接続（ループバック以外）を一定時間調べて、接続先の一覧を出す |
+
+- `sendinput.ps1` は実際のマウスとキーボードの入力を送るので、動かしている間は PC を操作しない。終わるとカーソルを元の位置に戻す。
+
 ## 検証とフォルダの対応
 
 | T | 検証 | フォルダ | タスク |

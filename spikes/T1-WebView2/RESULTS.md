@@ -102,7 +102,7 @@ WebView2 の本文をクリックしてフォーカスを置いた状態で、`S
 - **アクセラレータキーは `ProcessCmdKey` には来ず、WebView2 コントロールの `KeyDown` に来る。** WinForms の WebView2 コントロールは、`AcceleratorKeyPressed` を受けると `KeyDown` を発生させる（`CoreWebView2Controller` は公開されていない）。本体では、ショートカットの処理を 1 か所にまとめ、フォームの `ProcessCmdKey`（WinForms のコントロールにフォーカスがあるとき）と `WebView.KeyDown`（WebView2 にフォーカスがあるとき）の両方から呼ぶ。
 - Ctrl や Alt を単独で押したとき（`ControlKey`・`Menu`）も `KeyDown` に来る。ショートカットの判定では修飾キーだけの押下を無視する。
 - 文字の入力・矢印キー・PageDown など、アクセラレータでないキーは WebView2 の中で処理される（スクロールなど。ホストには来ない）。04 §7 の「WebView2 の中の動作のままにする」と合う。
-- テスト用の入力の注意（`scratchpad` の `sendinput.ps1`）: 対象のウィンドウがすでに前面にあるときに Alt を押すと、フォームがメニューの操作に入り、次の入力が失われる。前面に出すための Alt は、前面にないときだけ押す。
+- テスト用の入力の注意（`spikes/tools/sendinput.ps1`）: 対象のウィンドウがすでに前面にあるときに Alt を押すと、フォームがメニューの操作に入り、次の入力が失われる。前面に出すための Alt は、前面にないときだけ押す。
 
 ## M0-07: SmartScreen の無効化と外部への通信
 
@@ -110,7 +110,7 @@ WebView2 の本文をクリックしてフォーカスを置いた状態で、`S
 
 - `CoreWebView2.Settings.IsReputationCheckingRequired = False` で SmartScreen を止めた（比べるため、環境変数 `T1_KEEP_SMARTSCREEN=1` のときは止めない）。
 - ページからの要求は、DevTools プロトコルの `Network.enable` と `Network.requestWillBeSent` ですべて記録し、アプリの仮想ホスト・`data:`・`blob:`・`about:` 以外を「外部」として数えた。
-- ランタイムが自分で行う通信は、スパイクのプロセスとその子孫（`msedgewebview2.exe`）の TCP 接続を、起動から 25 秒間 0.3 秒ごとに `Get-NetTCPConnection` で調べた（`scratchpad` の `net-watch.ps1`）。ループバックは除く。
+- ランタイムが自分で行う通信は、スパイクのプロセスとその子孫（`msedgewebview2.exe`）の TCP 接続を、起動から 25 秒間 0.3 秒ごとに `Get-NetTCPConnection` で調べた（`spikes/tools/net-watch.ps1`）。ループバックは除く。
 - ブラウザの追加の引数は、環境変数 `T1_BROWSER_ARGS` で `CoreWebView2EnvironmentOptions` に渡せるようにした（比べるための仕掛け）。
 
 ### 確かめた結果（`samples/sample.md` の表示。外部画像なし）
