@@ -230,12 +230,12 @@ CREATE VIRTUAL TABLE md_fts USING fts5(
 
 ```mermaid
 flowchart LR
-  A[".md ファイル"] --> B["読み込み<br/>文字コード判定"] --> C["Markdig で<br/>HTML 生成"] --> D["サニタイズ"] --> E["テンプレートへ<br/>埋め込み"] --> F["WebView2<br/>highlight.js / Mermaid / KaTeX"]
+  A[".md ファイル"] --> B["読み込み<br/>文字コード判定"] --> C["Markdig で<br/>HTML 生成"] --> C2["URL の<br/>書き換え"] --> D["サニタイズ"] --> E["テンプレートへ<br/>埋め込み"] --> F["WebView2<br/>highlight.js / Mermaid / KaTeX"]
 ```
 
 - Markdig の拡張: パイプテーブル、タスクリスト、脚注、自動リンク、取り消し線、絵文字、アラート（`> [!NOTE]`）、数式、Mermaid（ダイアグラム）、YAML フロントマター、見出し ID（GitHub 互換）。
 - ブロック要素にソースの行番号（`data-line` 属性）を付ける。外部エディタを「表示中の位置の行」で開く機能と、本文検索の一致位置へのスクロールに使う。
-- リンク・画像の URL は描画時に解決する。相対パスは Markdown ファイルの場所を基準に絶対パスにし、ローカルファイル用の仮想 URL に変換する。
+- リンク・画像の URL は、サニタイズの前に書き換える。相対パス・ローカルの絶対パス・UNC パス・ホストなしの `file:` URL は、Markdown ファイルの場所を基準に絶対パスにしてから、ローカルファイル用の仮想 URL（`https://file.mdexplorer.example/…`）に変える。読み込むかどうかの判定（§7.1）は、配信するときとクリックされたときに行う。
 
 WebView2 の構成:
 
@@ -289,7 +289,7 @@ WebView2 の構成:
 | 属性（全タグ） | `id` `class` `title` `data-line` |
 | 属性（個別） | `a`: `href`／`img`: `src` `alt` `width` `height`／`td`・`th`: `colspan` `rowspan`／`details`: `open`／`ol`: `start`／`input`: `type`（`checkbox` のみ）`checked` `disabled` |
 | `style` 属性 | `text-align` だけ許可する（表の列揃えのため） |
-| URL | `href`: 相対パス、`#`、`http:`、`https:`、`mailto:`／`src`: 相対パス、アプリの仮想ホスト、`data:image/…`、`https:`（設定で許可したとき） |
+| URL（URL の書き換えの後に判定する） | `href`: `#`、`https://file.mdexplorer.example/`、`http:`、`https:`、`mailto:`／`src`: `https://file.mdexplorer.example/`、`https://app.mdexplorer.example/`、`data:image/…`、それ以外の `https:`（外部画像の設定で許可したとき） |
 
 - 上記以外のタグ・属性（`script`、`style` 要素、`iframe`、`object`、`embed`、`form`、`on` で始まるイベント属性など）は除去する。
 - SVG ファイルのプレビューは `<img>` で表示し、文書として直接開かない（SVG 内のスクリプトを動かさないため）。
