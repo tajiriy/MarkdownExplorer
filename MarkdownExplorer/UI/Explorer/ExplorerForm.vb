@@ -507,6 +507,103 @@ Public Class ExplorerForm
         If path IsNot Nothing Then BeginInvoke(New Action(Of String)(AddressOf NavigateTo), path)
     End Sub
 
+    ''' <summary>パンくずの空いた所（階層のボタンや区切りのない所）をクリックしたら、テキストで入力できるようにする（M1-19）。</summary>
+    Private Sub BreadcrumbToolStrip_MouseDown(sender As Object, e As MouseEventArgs) Handles BreadcrumbToolStrip.MouseDown
+        If e.Button = MouseButtons.Left AndAlso BreadcrumbToolStrip.GetItemAt(e.Location) Is Nothing Then BeginAddressEdit()
+    End Sub
+
+    ''' <summary>
+    ''' アドレスバーをテキストの入力に切り替える（M1-19。Alt+D・Ctrl+L・F4 は M1-98 で割り当てる）。表示中のフォルダのパスを入れて全体を選ぶ。
+    ''' </summary>
+    Friend Sub BeginAddressEdit()
+        AddressTextBox.Text = CurrentFolder
+        BreadcrumbToolStrip.Visible = False
+        AddressTextBox.Visible = True
+        AddressTextBox.Focus()
+        AddressTextBox.SelectAll()
+    End Sub
+
+    ''' <summary>テキストの入力をやめて、パンくずに戻す。</summary>
+    Private Sub EndAddressEdit()
+        If Not AddressTextBox.Visible Then Return
+        AddressTextBox.Visible = False
+        BreadcrumbToolStrip.Visible = True
+    End Sub
+
+    Private Sub AddressTextBox_KeyDown(sender As Object, e As KeyEventArgs) Handles AddressTextBox.KeyDown
+        Select Case e.KeyCode
+            Case Keys.Enter
+                e.SuppressKeyPress = True
+                CommitAddress()
+            Case Keys.Escape
+                e.SuppressKeyPress = True
+                EndAddressEdit()
+                ItemList.Focus()
+        End Select
+    End Sub
+
+    ''' <summary>ほかの所をクリックしたら、入力をやめる（標準エクスプローラと同じ）。</summary>
+    Private Sub AddressTextBox_Leave(sender As Object, e As EventArgs) Handles AddressTextBox.Leave
+        EndAddressEdit()
+    End Sub
+
+    ''' <summary>
+    ''' 入力したパスへ移る。環境変数を展開し、相対パスは表示中のフォルダから数える（Core の AddressInput）。パスとして読めないときは、入力を続けられるようにする。
+    ''' </summary>
+    Private Sub CommitAddress()
+        Dim text As String = AddressTextBox.Text
+        Dim path As String = AddressInput.Resolve(text, If(String.IsNullOrEmpty(CurrentFolder), Nothing, CurrentFolder))
+        If path Is Nothing Then
+            IndexStatusLabel.Text = "パスとして読めません: " & text
+            Return
+        End If
+        EndAddressEdit()
+        ItemList.Focus()
+        OpenAddress(path)
+    End Sub
+
+    ''' <summary>
+    ''' 入力したパスを開く。フォルダならそこへ移り、ファイルならそのフォルダを開いてファイルを選ぶ。あるかどうかは UI スレッドの外で確かめる
+    ''' （属性を見るだけなので、クラウドのみのファイルもダウンロードされない）。どちらでもなければステータスバーに出す。
+    ''' </summary>
+    Private Async Sub OpenAddress(path As String)
+        Dim version As Integer = _navigationVersion
+        Dim kind As AddressTarget
+        Try
+            kind = Await Task.Run(Function() PathKind(path))
+        Catch ex As Exception
+            AppServices.Log.Write(LogLevel.Error, "アドレスを確かめる途中で想定外のエラー: " & path, ex)
+            If Not IsDisposed Then IndexStatusLabel.Text = "開けません: " & path & "（" & ex.Message & "）"
+            Return
+        End Try
+        ' 確かめている間に、利用者が別のフォルダへ移ったら何もしない
+        If IsDisposed OrElse version <> _navigationVersion Then Return
+        Select Case kind
+            Case AddressTarget.Folder
+                NavigateTo(path)
+            Case AddressTarget.File
+                Dim parent As String = FolderPath.GetParent(path)
+                If parent IsNot Nothing Then LoadFolder(parent, -1, IO.Path.GetFileName(path))
+            Case Else
+                ' ない・切断・アクセス拒否のときも、フォルダとして開いてみて、その結果（理由）をステータスバーに出す
+                NavigateTo(path)
+        End Select
+    End Sub
+
+    Private Enum AddressTarget
+        ''' <summary>ない・読めない。</summary>
+        Missing
+        Folder
+        File
+    End Enum
+
+    Private Shared Function PathKind(path As String) As AddressTarget
+        Dim extended As String = LongPath.ToExtended(path)
+        If IO.Directory.Exists(extended) Then Return AddressTarget.Folder
+        If IO.File.Exists(extended) Then Return AddressTarget.File
+        Return AddressTarget.Missing
+    End Function
+
     ''' <summary>アドレスバーの幅が変わったら、入りきる階層を並べ直す。</summary>
     Private Sub BreadcrumbToolStrip_Resize(sender As Object, e As EventArgs) Handles BreadcrumbToolStrip.Resize
         LayoutBreadcrumb()

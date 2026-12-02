@@ -26,6 +26,7 @@ Partial Class ExplorerForm
         Me.ToolbarPanel = New System.Windows.Forms.Panel()
         Me.AddressBarPanel = New System.Windows.Forms.Panel()
         Me.BreadcrumbToolStrip = New System.Windows.Forms.ToolStrip()
+        Me.AddressTextBox = New System.Windows.Forms.TextBox()
         Me.CommandToolStrip = New System.Windows.Forms.ToolStrip()
         Me.RefreshButton = New System.Windows.Forms.ToolStripButton()
         Me.SettingsButton = New System.Windows.Forms.ToolStripButton()
@@ -95,6 +96,7 @@ Partial Class ExplorerForm
         '
         Me.AddressBarPanel.BorderStyle = System.Windows.Forms.BorderStyle.FixedSingle
         Me.AddressBarPanel.Controls.Add(Me.BreadcrumbToolStrip)
+        Me.AddressBarPanel.Controls.Add(Me.AddressTextBox)
         Me.AddressBarPanel.Dock = System.Windows.Forms.DockStyle.Fill
         Me.AddressBarPanel.Location = New System.Drawing.Point(86, 2)
         Me.AddressBarPanel.Name = "AddressBarPanel"
@@ -113,6 +115,18 @@ Partial Class ExplorerForm
         Me.BreadcrumbToolStrip.RenderMode = System.Windows.Forms.ToolStripRenderMode.System
         Me.BreadcrumbToolStrip.Size = New System.Drawing.Size(1036, 26)
         Me.BreadcrumbToolStrip.TabIndex = 0
+        '
+        'AddressTextBox
+        '
+        Me.AddressTextBox.AccessibleName = "アドレス"
+        Me.AddressTextBox.Anchor = CType(((System.Windows.Forms.AnchorStyles.Top Or System.Windows.Forms.AnchorStyles.Left) _
+            Or System.Windows.Forms.AnchorStyles.Right), System.Windows.Forms.AnchorStyles)
+        Me.AddressTextBox.BorderStyle = System.Windows.Forms.BorderStyle.None
+        Me.AddressTextBox.Location = New System.Drawing.Point(4, 5)
+        Me.AddressTextBox.Name = "AddressTextBox"
+        Me.AddressTextBox.Size = New System.Drawing.Size(1028, 16)
+        Me.AddressTextBox.TabIndex = 1
+        Me.AddressTextBox.Visible = False
         '
         'CommandToolStrip
         '
@@ -464,6 +478,7 @@ Partial Class ExplorerForm
     Friend WithEvents ToolbarPanel As System.Windows.Forms.Panel
     Friend WithEvents AddressBarPanel As System.Windows.Forms.Panel
     Friend WithEvents BreadcrumbToolStrip As System.Windows.Forms.ToolStrip
+    Friend WithEvents AddressTextBox As System.Windows.Forms.TextBox
     Friend WithEvents CommandToolStrip As System.Windows.Forms.ToolStrip
     Friend WithEvents RefreshButton As System.Windows.Forms.ToolStripButton
     Friend WithEvents SettingsButton As System.Windows.Forms.ToolStripButton
