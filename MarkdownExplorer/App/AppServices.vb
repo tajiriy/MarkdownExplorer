@@ -1,9 +1,11 @@
-﻿Imports MarkdownExplorer.Core.Logging
+﻿Imports MarkdownExplorer.Core.Index
+Imports MarkdownExplorer.Core.Logging
 Imports MarkdownExplorer.Core.Settings
 Imports MarkdownExplorer.Core.Storage
+Imports MarkdownExplorer.Platform
 
 ''' <summary>
-''' アプリ全体で 1 つずつ使うもの（保存先、ログ、設定）。起動時に <see cref="Initialize"/> と <see cref="LoadSettings"/>、
+''' アプリ全体で 1 つずつ使うもの（保存先、ログ、設定、名前索引）。起動時に <see cref="Initialize"/>・<see cref="LoadSettings"/>・<see cref="StartIndex"/>、
 ''' 終了時に <see cref="Shutdown"/> を呼ぶ。
 ''' </summary>
 Friend NotInheritable Class AppServices
@@ -13,6 +15,39 @@ Friend NotInheritable Class AppServices
     Private Shared _settingsStore As SettingsStore
     Private Shared _settings As New AppSettings()
     Private Shared _canSaveSettings As Boolean
+    Private Shared _index As IndexService
+
+    ''' <summary>名前索引のサービス（<see cref="StartIndex"/> の前は Nothing。索引は、読み込みが済むまで <see cref="IndexService.Store"/> が Nothing）。</summary>
+    Friend Shared ReadOnly Property Index As IndexService
+        Get
+            Return _index
+        End Get
+    End Property
+
+    ''' <summary>
+    ''' 名前索引のサービスを始める（04 §4、M1-57）。スナップショットの読み込み・接続の確認・スキャンは、サービスの作業のスレッドで行う
+    ''' （UI スレッドを待たせない）。OS に依存する部分は Platform の実装を渡す。
+    ''' </summary>
+    Friend Shared Sub StartIndex()
+        Try
+            Dim volumes As New StorageVolumes(Log)
+            Dim reader As New FileAttributesReader()
+            Dim service As New IndexService(New IndexServiceOptions With {
+                .Enumerator = New Win32DirectoryEnumerator(),
+                .EntryReader = reader,
+                .AttributesReader = reader,
+                .WatcherFactory = New FileWatcherFactory(),
+                .SnapshotPath = _paths.IndexSnapshotFile,
+                .VolumeOf = AddressOf volumes.VolumeOf,
+                .ParallelismOf = AddressOf volumes.ParallelismOf,
+                .Log = Log})
+            service.Start(_settings)
+            _index = service
+        Catch ex As Exception
+            ' 索引がなくても、エクスプローラとビューワは使える。記録して続ける
+            Log.Write(LogLevel.Error, "名前索引のサービスを始められなかった", ex)
+        End Try
+    End Sub
 
     Private Sub New()
     End Sub
@@ -145,8 +180,16 @@ Friend NotInheritable Class AppServices
         End SyncLock
     End Sub
 
-    ''' <summary>ログを書き終えてから閉じる。</summary>
+    ''' <summary>名前索引のサービスを止めてから、ログを書き終えて閉じる（スナップショットの保存は M1-58）。</summary>
     Friend Shared Sub Shutdown()
+        Dim index As IndexService = Threading.Interlocked.Exchange(_index, Nothing)
+        If index IsNot Nothing Then
+            Try
+                index.Dispose()
+            Catch ex As Exception
+                Log.Write(LogLevel.Error, "名前索引のサービスを止める途中で想定外のエラー", ex)
+            End Try
+        End If
         If _log IsNot Nothing Then _log.Dispose()
     End Sub
 

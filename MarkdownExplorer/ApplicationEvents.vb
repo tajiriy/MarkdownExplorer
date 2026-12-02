@@ -26,6 +26,8 @@ Namespace My
             AppServices.Log.Write(LogLevel.Info, String.Format("起動: バージョン {0}、{1}、引数「{2}」",
                                                               Info.Version, If(Environment.Is64BitProcess, "64bit", "32bit"), String.Join(" ", e.CommandLine)))
             AppServices.LoadSettings(AddressOf AskUseSettingsBackup, AddressOf NotifySettings)
+            ' 名前索引は、裏で読み込み・確認・スキャンを進める（最初のウィンドウを待たせない。04 §4、M1-57）
+            AppServices.StartIndex()
 #If DEBUG Then
             StartDebugFault()
 #End If

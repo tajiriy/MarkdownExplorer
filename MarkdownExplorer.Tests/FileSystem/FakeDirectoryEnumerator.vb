@@ -109,9 +109,13 @@ Public NotInheritable Class FakeDirectoryEnumerator
         Return Me
     End Function
 
-    ''' <summary>path を列挙すると、afterCount 件を返した後に failure を投げる（0 なら最初に投げる）。</summary>
+    ''' <summary>path を列挙すると、afterCount 件を返した後に failure を投げる（0 なら最初に投げる）。failure が Nothing なら解除する。</summary>
     Public Function FailAt(path As String, afterCount As Integer, failure As Exception) As FakeDirectoryEnumerator
-        _failures(path) = Tuple.Create(afterCount, failure)
+        If failure Is Nothing Then
+            _failures.Remove(path)
+        Else
+            _failures(path) = Tuple.Create(afterCount, failure)
+        End If
         Return Me
     End Function
 

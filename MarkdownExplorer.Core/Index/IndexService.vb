@@ -1,0 +1,596 @@
+﻿Imports System.Collections.Concurrent
+Imports System.IO
+Imports System.Threading
+Imports MarkdownExplorer.Core.FileSystem
+Imports MarkdownExplorer.Core.Logging
+Imports MarkdownExplorer.Core.Rules
+Imports MarkdownExplorer.Core.Search
+Imports MarkdownExplorer.Core.Settings
+
+Namespace Index
+
+    ''' <summary>索引のサービスに渡すもの（OS に依存する部分は本体の Platform の実装を渡す。テストでは偽の実装）。</summary>
+    Public NotInheritable Class IndexServiceOptions
+
+        ''' <summary>フォルダの列挙（<see cref="WatchedDirectoryEnumerator"/> で包んで使う）。</summary>
+        Public Property Enumerator As IDirectoryEnumerator
+
+        ''' <summary>変更監視の反映で、実物を確かめる読み手。</summary>
+        Public Property EntryReader As IFileEntryReader
+
+        ''' <summary>接続確認の読み手。</summary>
+        Public Property AttributesReader As IFileAttributesReader
+
+        Public Property WatcherFactory As IFileWatcherFactory
+
+        ''' <summary>スナップショット（<c>index.bin</c>）のパス。</summary>
+        Public Property SnapshotPath As String
+
+        ''' <summary>ボリュームの見分け方と並列度（<see cref="ScanCoordinator"/>。Nothing なら既定）。</summary>
+        Public Property VolumeOf As Func(Of String, String)
+        Public Property ParallelismOf As Func(Of String, Integer)
+
+        ''' <summary>今の日時（UTC。テストで差し替える）。</summary>
+        Public Property Clock As Func(Of DateTime)
+
+        ''' <summary>環境変数の展開（テストで差し替える）。</summary>
+        Public Property ExpandEnvironment As Func(Of String, String)
+
+        Public Property Log As ILog
+
+        Public Property EnumerationTimeout As TimeSpan = WatchedDirectoryEnumerator.DefaultTimeout
+        Public Property ConnectionTimeout As TimeSpan = RootConnectionChecker.DefaultTimeout
+        Public Property ChangeInterval As TimeSpan = ChangeBatcher.DefaultInterval
+        Public Property ReconnectInterval As TimeSpan = RootConnectionMonitor.DefaultInterval
+
+        ''' <summary>再スキャンの期限を確かめる間隔の上限（時計の変更に備える）。</summary>
+        Public Property MaxScheduleWait As TimeSpan = TimeSpan.FromHours(1)
+
+        ''' <summary>スキャンが失敗したルートを、方針の期限で回し直さない時間（確かめるたびに再スキャンしないように）。</summary>
+        Public Property FailureBackoff As TimeSpan = TimeSpan.FromHours(1)
+
+    End Class
+
+    ''' <summary>
+    ''' 名前索引のサービス（起動時の流れと、起動中の更新の組み立て。04 §4、M1-57）。
+    '''
+    ''' 起動時（<see cref="Start"/>。作業のスレッドで行う）:
+    ''' <list type="number">
+    ''' <item>スナップショットを読み込み、すぐに検索できるようにする（<see cref="Loaded"/>）。ない・捨てたときは空の索引から作り、スキャンの後で書き直す。
+    '''   読めなかったときは空の索引で始め、同じファイルへの上書きは急がない（M1-41）。</item>
+    ''' <item>ルートの設定のハッシュを比べ、設定から外したルート・無効にしたルートの項目を消す（M1-42）。</item>
+    ''' <item>ルートの接続を確かめ（並列に。1 つにつき最大 5 秒）、変更監視が ON のルートは監視を始める。未接続のルートは
+    '''   <see cref="RootConnectionMonitor"/> が 5 分ごとに確かめる（02 §2.7）。</item>
+    ''' <item>設定が変わったルート・新しいルート・方針の期限が来たルートを（つながっているものだけ）スキャンする（<see cref="ScanCoordinator"/> で並列に）。</item>
+    ''' </list>
+    ''' 起動中: 変更監視の変更を反映し（<see cref="ChangeBatcher"/>・<see cref="ChangeApplier"/>）、現れたフォルダの配下・監視のエラーで予約した再スキャン・
+    ''' 接続に戻ったルート・方針の期限が来たルートを、作業のスレッドで順にスキャンする（同じルートのスキャンを重ねない）。
+    ''' スキャンが失敗したルートは、<see cref="IndexServiceOptions.FailureBackoff"/> の間は方針の期限で回し直さない。
+    ''' </summary>
+    Public NotInheritable Class IndexService
+        Implements IDisposable
+
+        Private ReadOnly _options As IndexServiceOptions
+        Private ReadOnly _log As ILog
+        Private ReadOnly _clock As Func(Of DateTime)
+        Private ReadOnly _enumerator As WatchedDirectoryEnumerator
+        Private ReadOnly _checker As RootConnectionChecker
+        Private ReadOnly _queue As New FileChangeQueue()
+        Private ReadOnly _scheduler As RescanScheduler
+        Private ReadOnly _cancel As New CancellationTokenSource()
+        Private ReadOnly _work As New BlockingCollection(Of WorkItem)()
+        Private ReadOnly _gate As New Object()
+        ' 作業の列に入れて、まだ始めていない再スキャン（ルートごとに 1 つ）と、走っている再スキャン
+        Private ReadOnly _pendingRescans As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+        Private ReadOnly _runningRescans As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+        ' スキャンが失敗した日時（方針の期限で回し直さない間）
+        Private ReadOnly _failedAt As New Dictionary(Of String, DateTime)(StringComparer.OrdinalIgnoreCase)
+        ' スナップショットに書くルートの情報・ルートの番号・設定のハッシュ
+        Private ReadOnly _snapshotRoots As New Dictionary(Of String, SnapshotRoot)(StringComparer.OrdinalIgnoreCase)
+        Private ReadOnly _rootIds As New Dictionary(Of String, UShort)(StringComparer.OrdinalIgnoreCase)
+        Private ReadOnly _hashes As New Dictionary(Of String, String)(StringComparer.OrdinalIgnoreCase)
+        Private _store As IndexStore
+        Private _layout As RootLayout
+        Private _rules As RuleSet
+        Private _roots As New List(Of IndexRoot)()
+        Private _batcher As ChangeBatcher
+        Private _applier As ChangeApplier
+        Private _watchers As RootWatchers
+        Private _monitor As RootConnectionMonitor
+        Private _worker As Thread
+        Private _timer As Thread
+        Private _busy As Integer
+        Private _disposed As Integer
+
+        Public Sub New(options As IndexServiceOptions)
+            If options Is Nothing Then Throw New ArgumentNullException(NameOf(options))
+            If options.Enumerator Is Nothing OrElse options.EntryReader Is Nothing OrElse options.AttributesReader Is Nothing OrElse options.WatcherFactory Is Nothing Then
+                Throw New ArgumentException("列挙・読み手・監視の作り手を渡します。", NameOf(options))
+            End If
+            If String.IsNullOrEmpty(options.SnapshotPath) Then Throw New ArgumentException("スナップショットのパスを渡します。", NameOf(options))
+            _options = options
+            _log = If(options.Log, DirectCast(NullLog.Instance, ILog))
+            _clock = If(options.Clock, Function() DateTime.UtcNow)
+            _enumerator = New WatchedDirectoryEnumerator(options.Enumerator, options.EnumerationTimeout)
+            _checker = New RootConnectionChecker(options.AttributesReader, options.ConnectionTimeout)
+            _scheduler = New RescanScheduler(_clock)
+        End Sub
+
+        ''' <summary>スナップショットを読み込んで、検索できるようになった（作業のスレッドから起こす）。</summary>
+        Public Event Loaded As EventHandler
+
+        ''' <summary>スキャンの進捗（スキャンのスレッドから起こす。<see cref="ScanCoordinator.Progress"/>）。</summary>
+        Public Event Progress As EventHandler(Of ScanProgressEventArgs)
+
+        ''' <summary>索引（スナップショットを読み込むまでは Nothing）。</summary>
+        Public ReadOnly Property Store As IndexStore
+            Get
+                Return Volatile.Read(_store)
+            End Get
+        End Property
+
+        ''' <summary>ルートの接続状態（起動の途中までは Nothing）。</summary>
+        Public ReadOnly Property Connections As RootConnectionMonitor
+            Get
+                Return Volatile.Read(_monitor)
+            End Get
+        End Property
+
+        ''' <summary>読み込んだスナップショットの状態（読み込むまでは Nothing）。</summary>
+        Public ReadOnly Property SnapshotStatus As SnapshotLoadStatus?
+            Get
+                SyncLock _gate
+                    Return _snapshotStatus
+                End SyncLock
+            End Get
+        End Property
+
+        Private _snapshotStatus As SnapshotLoadStatus?
+
+        ''' <summary>
+        ''' 起動の流れを始める（作業のスレッドで行い、すぐに戻る）。settings はこの時点の写しを使う（索引の設定を変えたときの扱いは設定画面のタスク）。
+        ''' </summary>
+        Public Sub Start(settings As AppSettings)
+            If settings Is Nothing Then Throw New ArgumentNullException(NameOf(settings))
+            If Volatile.Read(_disposed) <> 0 Then Throw New ObjectDisposedException(NameOf(IndexService))
+            If _worker IsNot Nothing Then Throw New InvalidOperationException("すでに始めています。")
+            Dim copy As AppSettings = SettingsSerializer.Deserialize(SettingsSerializer.Serialize(settings))
+            Enqueue(New WorkItem(Sub() Startup(copy)))
+            _worker = New Thread(AddressOf WorkLoop) With {.IsBackground = True, .Name = "MarkdownExplorer.IndexService", .Priority = ThreadPriority.BelowNormal}
+            _worker.Start()
+        End Sub
+
+        ''' <summary>テスト用: 作業の列が空になり、走っている作業もなくなるまで待つ。</summary>
+        Friend Function WaitForIdle(timeout As TimeSpan) As Boolean
+            Return SpinWait.SpinUntil(Function() Volatile.Read(_busy) = 0, timeout)
+        End Function
+
+        ''' <summary>
+        ''' root を再スキャンする（手動。期限・失敗の間隔によらない。つながっていなければ何もしない）。ルートはパスで突き合わせる
+        ''' （設定の別の写しの <see cref="IndexRoot"/> を渡してよい）。
+        ''' </summary>
+        Public Sub RequestRescan(root As IndexRoot)
+            QueueRescans({root}, ignoreBackoff:=True)
+        End Sub
+
+        Private Sub Enqueue(item As WorkItem)
+            Interlocked.Increment(_busy)
+            Try
+                _work.Add(item)
+            Catch ex As InvalidOperationException
+                ' 破棄した後（終了中）
+                Interlocked.Decrement(_busy)
+            End Try
+        End Sub
+
+        Private Sub WorkLoop()
+            Dim token As CancellationToken = _cancel.Token
+            Try
+                For Each item As WorkItem In _work.GetConsumingEnumerable(token)
+                    Try
+                        item.Run.Invoke()
+                    Catch ex As OperationCanceledException When token.IsCancellationRequested
+                        Exit For
+                    Catch ex As ObjectDisposedException When token.IsCancellationRequested
+                        Exit For
+                    Catch ex As Exception
+                        _log.Write(LogLevel.Error, "索引の作業が失敗した", ex)
+                    Finally
+                        Interlocked.Decrement(_busy)
+                    End Try
+                Next
+            Catch ex As OperationCanceledException
+                ' 終了中
+            End Try
+        End Sub
+
+        ''' <summary>起動の流れ（作業のスレッド）。</summary>
+        Private Sub Startup(settings As AppSettings)
+            Dim token As CancellationToken = _cancel.Token
+            Dim normalizer As New TextNormalizer(settings.Search.UnifyKana)
+
+            ' 1. スナップショットを読み込んで、すぐに検索できるようにする
+            Dim watch As Diagnostics.Stopwatch = Diagnostics.Stopwatch.StartNew()
+            Dim loaded As SnapshotLoadResult = IndexSnapshot.Read(_options.SnapshotPath, normalizer)
+            SyncLock _gate
+                _snapshotStatus = loaded.Status
+            End SyncLock
+            Select Case loaded.Status
+                Case SnapshotLoadStatus.Loaded
+                    _log.Write(LogLevel.Info, String.Format(Globalization.CultureInfo.InvariantCulture, "索引のスナップショットを読んだ: {0} 件、{1:F0} ms",
+                                                            loaded.Index.Count, watch.Elapsed.TotalMilliseconds))
+                Case SnapshotLoadStatus.NotFound
+                    _log.Write(LogLevel.Info, "索引のスナップショットがないので、空の索引から作る: " & _options.SnapshotPath)
+                Case SnapshotLoadStatus.Discarded
+                    _log.Write(LogLevel.Warning, "索引のスナップショットを捨てて、空の索引から作り直す（" & loaded.Reason & "）: " & _options.SnapshotPath, loaded.Exception)
+                Case Else
+                    _log.Write(LogLevel.Error, "索引のスナップショットを読めなかったので、空の索引で始める（上書きは急がない）: " & _options.SnapshotPath, loaded.Exception)
+            End Select
+            Dim index As NameIndex = If(loaded.Status = SnapshotLoadStatus.Loaded, loaded.Index, New NameIndex(normalizer))
+            Dim store As New IndexStore(index, _log)
+            Volatile.Write(_store, store)
+            RaiseLoaded()
+
+            ' 2. ルートの設定を比べ、外したルートの項目を消す
+            Dim allRoots As List(Of IndexRoot) = settings.Indexing.Roots.Where(Function(root) root IsNot Nothing).ToList()
+            Dim layout As RootLayout = RootLayout.Create(allRoots)
+            For Each warning As String In layout.Warnings
+                _log.Write(LogLevel.Warning, warning)
+            Next
+            Dim ruleList As List(Of ExclusionRule) = RulePresets.EffectiveRules(settings.Indexing)
+            Dim rules As RuleSet = RuleSet.Compile(ruleList, _options.ExpandEnvironment)
+            For Each warning As String In rules.Warnings
+                _log.Write(LogLevel.Warning, warning)
+            Next
+            SyncLock _gate
+                _layout = layout
+                _rules = rules
+            End SyncLock
+            Dim changes As RootChanges = RootChanges.Compare(layout, ruleList, loaded.Roots, _options.ExpandEnvironment)
+            For Each removed As SnapshotRoot In changes.Removed
+                RemoveRoot(store, removed)
+            Next
+            Dim states As New List(Of RootState)(changes.Roots)
+            SyncLock _gate
+                For Each state As RootState In states
+                    Dim key As String = layout.PathOf(state.Root)
+                    _rootIds(key) = state.RootId
+                    _hashes(key) = state.ConfigHash
+                    If state.Change = RootChangeKind.Unchanged AndAlso state.Previous IsNot Nothing Then
+                        _snapshotRoots(key) = state.Previous
+                        _scheduler.Restore(state.Root, state.Previous.LastScanUtc)
+                    Else
+                        ' スキャンを終えるまでは、設定のハッシュを空にしておく（途中で終わったら、次の起動でも設定が変わったものとしてスキャンする）
+                        Dim previous As SnapshotRoot = state.Previous
+                        _snapshotRoots(key) = New SnapshotRoot(state.RootId, key, String.Empty, If(previous Is Nothing, DateTime.MinValue, previous.LastScanUtc),
+                                                               If(previous Is Nothing, TimeSpan.Zero, previous.ScanDuration), If(previous Is Nothing, 0, previous.EntryCount))
+                    End If
+                Next
+                _roots = states.Select(Function(state) state.Root).ToList()
+            End SyncLock
+
+            ' 3. 変更監視・接続の確認の部品を組み立て、接続を確かめて監視を始める
+            _applier = New ChangeApplier(store, _options.EntryReader, _log)
+            _batcher = New ChangeBatcher(_queue, layout, rules, AddressOf IndexedFolder, AddressOf HandleChanges, _options.ChangeInterval, _log)
+            _watchers = New RootWatchers(_options.WatcherFactory, _queue, _batcher, _checker, _log)
+            Volatile.Write(_monitor, New RootConnectionMonitor(_checker, _watchers, _scheduler, AddressOf OnReconnected, _options.ReconnectInterval, _log))
+            CheckConnections(states.Select(Function(state) state.Root).ToList(), token)
+
+            ' 4. 設定が変わった・新しい・期限が来たルートをスキャンする（つながっているものだけ）。期限の確認・接続の確認のスレッドを始める前に、
+            '    列に入れた印を付ける（起動時のスキャンの最中に、同じルートを重ねて予約しないように）
+            Dim toScan As List(Of IndexRoot) = states.Where(Function(state) state.Change <> RootChangeKind.Unchanged OrElse _scheduler.IsDue(state.Root)).
+                Select(Function(state) state.Root).Where(Function(root) _monitor.StateOf(root) = RootConnectionState.Connected).ToList()
+            SyncLock _gate
+                For Each root As IndexRoot In toScan
+                    _pendingRescans.Add(layout.PathOf(root))
+                Next
+            End SyncLock
+            ' 破棄と行き違ったら、スレッドを始めない
+            token.ThrowIfCancellationRequested()
+            _batcher.Start()
+            _monitor.Start()
+            _timer = New Thread(AddressOf ScheduleLoop) With {.IsBackground = True, .Name = "MarkdownExplorer.IndexSchedule", .Priority = ThreadPriority.BelowNormal}
+            _timer.Start()
+            RunRescans(toScan, token)
+
+            ' 5. スナップショットがなかった・捨てたなら、書き直す（壊れたファイルを毎回確かめて捨てないように）。取り消された（終了中）なら書かない
+            token.ThrowIfCancellationRequested()
+            If loaded.Status = SnapshotLoadStatus.NotFound OrElse loaded.Status = SnapshotLoadStatus.Discarded Then SaveSnapshot()
+            _log.Write(LogLevel.Info, String.Format(Globalization.CultureInfo.InvariantCulture, "索引の起動の流れを終えた: {0} 件、{1:F1} 秒",
+                                                    store.Read(Function(current) current.Count - current.DeletedCount), watch.Elapsed.TotalSeconds))
+        End Sub
+
+        ''' <summary>設定から外した・無効にしたルートの項目を消す（ルートのエントリを、配下ごと）。</summary>
+        Private Sub RemoveRoot(store As IndexStore, removed As SnapshotRoot)
+            Dim folder As String = If(RootPath.Normalize(removed.Path), removed.Path)
+            store.Submit(
+                Sub(index)
+                    Dim entry As Integer = index.Find(-1, folder)
+                    If entry >= 0 AndAlso index.GetRootId(entry) = removed.RootId Then index.Delete(entry)
+                End Sub).GetAwaiter().GetResult()
+            _log.Write(LogLevel.Info, "設定から外したルートの項目を索引から消した: " & folder)
+        End Sub
+
+        ''' <summary>ルートの接続を並列に確かめ、変更監視が ON のルートは監視を始める。未接続のルートは <see cref="RootConnectionMonitor"/> に知らせる。</summary>
+        Private Sub CheckConnections(roots As List(Of IndexRoot), token As CancellationToken)
+            Dim tasks As New List(Of Task)()
+            For Each root As IndexRoot In roots
+                Dim target As IndexRoot = root
+                tasks.Add(Task.Run(
+                    Sub()
+                        Dim state As RootConnectionState
+                        If target.Watch Then
+                            Select Case _watchers.Start(target, token)
+                                Case WatchStartResult.Started
+                                    state = RootConnectionState.Connected
+                                Case WatchStartResult.Missing
+                                    state = RootConnectionState.Missing
+                                Case Else
+                                    state = RootConnectionState.Disconnected
+                            End Select
+                        Else
+                            state = _checker.Check(_layout.PathOf(target), token).State
+                        End If
+                        If state <> RootConnectionState.Connected Then _monitor.MarkUnavailable(target, state)
+                    End Sub, token))
+            Next
+            Try
+                Task.WaitAll(tasks.ToArray(), token)
+            Catch ex As Exception When token.IsCancellationRequested AndAlso (TypeOf ex Is OperationCanceledException OrElse TypeOf ex Is AggregateException)
+                ' 取り消された（終了中）。走っている確認が終わるのを待ってから抜ける（破棄の後に監視を始めたり、状態を変えたりしないように。確認は取り消しで打ち切れる）
+                Try
+                    Task.WaitAll(tasks.ToArray())
+                Catch inner As AggregateException
+                    ' 取り消し・終了中の失敗
+                End Try
+                Throw New OperationCanceledException(token)
+            End Try
+            _log.Write(LogLevel.Info, String.Format(Globalization.CultureInfo.InvariantCulture, "ルートの接続を確かめた: {0} 個のうち未接続 {1} 個、監視中 {2} 個",
+                                                    roots.Count, _monitor.UnavailableRoots().Count, roots.Where(Function(root) _watchers.IsWatching(root)).Count()))
+        End Sub
+
+        ''' <summary>索引にあるフォルダのフラグ（変更監視の絞り込み。<see cref="ChangeBatcher"/>）。</summary>
+        Private Function IndexedFolder(path As String) As EntryFlags?
+            Return Store.Read(Of EntryFlags?)(
+                Function(index)
+                    Dim entry As Integer = index.FindPath(path)
+                    If entry < 0 OrElse Not index.IsDirectory(entry) Then Return Nothing
+                    Return index.GetFlags(entry)
+                End Function)
+        End Function
+
+        ''' <summary>変更監視のまとまりを反映する（<see cref="ChangeBatcher"/> のスレッド）。</summary>
+        Private Sub HandleChanges(batch As IReadOnlyList(Of PendingChange))
+            Dim token As CancellationToken = _cancel.Token
+            Dim result As ChangeApplyResult = _applier.Apply(batch, token)
+            For Each folder As FolderToScan In result.NewFolders
+                Dim target As FolderToScan = folder
+                Enqueue(New WorkItem(Sub() ScanFolder(target)))
+            Next
+            If result.Errors.Count > 0 Then
+                Dim outcome As WatchErrorOutcome = _watchers.HandleErrors(result.Errors, token)
+                For Each root As IndexRoot In outcome.Stopped
+                    _monitor.MarkUnavailable(root, RootConnectionState.Disconnected)
+                Next
+            End If
+            QueueRescans(_watchers.TakeRescanRequests(), ignoreBackoff:=True)
+        End Sub
+
+        ''' <summary>接続に戻ったルート（<see cref="RootConnectionMonitor"/> のスレッド）。期限が来たものと、止まる前に予約した再スキャンを回す。</summary>
+        Private Sub OnReconnected(roots As IReadOnlyList(Of ReconnectedRoot))
+            QueueRescans(roots.Where(Function(item) item.RescanDue).Select(Function(item) item.Root), ignoreBackoff:=False)
+            QueueRescans(_watchers.TakeRescanRequests(), ignoreBackoff:=True)
+        End Sub
+
+        ''' <summary>方針の期限を確かめる（専用のスレッド。次の期限か、長くても <see cref="IndexServiceOptions.MaxScheduleWait"/> ごとに起きる）。</summary>
+        Private Sub ScheduleLoop()
+            Dim token As CancellationToken = _cancel.Token
+            While Not token.IsCancellationRequested
+                Dim roots As List(Of IndexRoot)
+                SyncLock _gate
+                    roots = _roots.ToList()
+                End SyncLock
+                Dim wait As TimeSpan = _options.MaxScheduleWait
+                Dim nextDue As DateTime? = _scheduler.NextDue(roots)
+                If nextDue.HasValue Then
+                    Dim untilDue As TimeSpan = nextDue.Value - _clock.Invoke()
+                    If untilDue < wait Then wait = untilDue
+                End If
+                ' 期限を過ぎていても、続けて起きすぎない（1 秒か、上限の短いほう）
+                Dim minimum As TimeSpan = If(_options.MaxScheduleWait < TimeSpan.FromSeconds(1), _options.MaxScheduleWait, TimeSpan.FromSeconds(1))
+                If wait < minimum Then wait = minimum
+                If token.WaitHandle.WaitOne(wait) Then Exit While
+                Try
+                    QueueRescans(_scheduler.DueRoots(roots), ignoreBackoff:=False)
+                    QueueRescans(_watchers.TakeRescanRequests(), ignoreBackoff:=True)
+                Catch ex As Exception When Not TypeOf ex Is ObjectDisposedException
+                    _log.Write(LogLevel.Error, "再スキャンの期限を確かめられなかった", ex)
+                Catch ex As ObjectDisposedException
+                    Exit While
+                End Try
+            End While
+        End Sub
+
+        ''' <summary>
+        ''' 再スキャンを作業の列に入れる（つながっているルートだけ。同じルートがまだ列にあれば入れない）。ignoreBackoff が False（方針の期限・接続に
+        ''' 戻ったとき）なら、そのルートを走らせている間と、失敗してから <see cref="IndexServiceOptions.FailureBackoff"/> たっていない間は入れない。
+        ''' True（監視のエラー・手動）なら、走らせている間でも入れる（走っているスキャンが、エラーの前の状態を列挙し終えているかもしれないため）。
+        ''' </summary>
+        Private Sub QueueRescans(roots As IEnumerable(Of IndexRoot), ignoreBackoff As Boolean)
+            Dim monitor As RootConnectionMonitor = Connections
+            If monitor Is Nothing Then Return
+            Dim now As DateTime = _clock.Invoke()
+            Dim accepted As New List(Of IndexRoot)()
+            SyncLock _gate
+                For Each given As IndexRoot In roots
+                    If _layout Is Nothing Then Exit For
+                    Dim key As String = RootPath.Normalize(given.Path)
+                    If key Is Nothing OrElse Not _rootIds.ContainsKey(key) Then Continue For
+                    ' 外から渡されたルート（設定の写しの前のものなど）は、並びの中のルートに置き換える（並びの中のものと参照で比べる部品があるため）
+                    Dim root As IndexRoot = _layout.OwnerOf(key)
+                    If root Is Nothing OrElse Not String.Equals(_layout.PathOf(root), key, StringComparison.OrdinalIgnoreCase) Then Continue For
+                    If monitor.StateOf(root) <> RootConnectionState.Connected Then Continue For
+                    If Not ignoreBackoff Then
+                        If _runningRescans.Contains(key) Then Continue For
+                        Dim failed As DateTime
+                        If _failedAt.TryGetValue(key, failed) AndAlso now - failed < _options.FailureBackoff Then Continue For
+                    End If
+                    If _pendingRescans.Add(key) Then accepted.Add(root)
+                Next
+            End SyncLock
+            If accepted.Count > 0 Then Enqueue(New WorkItem(Sub() RunRescans(accepted, _cancel.Token)))
+        End Sub
+
+        ''' <summary>roots を再スキャンする（作業のスレッド。ボリュームごとに並列に）。結果に従って、接続状態・期限・スナップショットの情報を更新する。</summary>
+        Private Sub RunRescans(roots As List(Of IndexRoot), token As CancellationToken)
+            Dim jobs As New List(Of ScanJob)()
+            SyncLock _gate
+                For Each root As IndexRoot In roots
+                    Dim key As String = _layout.PathOf(root)
+                    ' 列から外して、走っている印を付ける（走っている間は、方針の期限で重ねて予約しない）
+                    _pendingRescans.Remove(key)
+                    _runningRescans.Add(key)
+                    Dim previous As SnapshotRoot = Nothing
+                    _snapshotRoots.TryGetValue(key, previous)
+                    jobs.Add(New ScanJob(root, key, _rootIds(key), rescan:=True, expectedEntries:=If(previous Is Nothing, 0, Math.Max(0, previous.EntryCount - 1))))
+                Next
+            End SyncLock
+            If jobs.Count = 0 Then Return
+            Try
+                Dim coordinator As New ScanCoordinator(NewScanner(), Store, _options.VolumeOf, _options.ParallelismOf, _log)
+                AddHandler coordinator.Progress, AddressOf OnProgress
+                Dim results As IReadOnlyList(Of ScanJobResult) = coordinator.Run(jobs, token)
+                For Each result As ScanJobResult In results
+                    HandleScanResult(result)
+                Next
+            Finally
+                SyncLock _gate
+                    For Each job As ScanJob In jobs
+                        _runningRescans.Remove(job.RootFolder)
+                    Next
+                End SyncLock
+            End Try
+        End Sub
+
+        Private Sub OnProgress(sender As Object, e As ScanProgressEventArgs)
+            RaiseEvent Progress(Me, e)
+        End Sub
+
+        Private Sub HandleScanResult(outcome As ScanJobResult)
+            If outcome Is Nothing OrElse outcome.Cancelled Then Return
+            Dim root As IndexRoot = outcome.Job.Root
+            Dim key As String = outcome.Job.RootFolder
+            Dim scan As RootScanResult = outcome.Result
+            If outcome.Failure IsNot Nothing OrElse scan Is Nothing OrElse scan.BatchError IsNot Nothing Then
+                ' 失敗は記録済み。期限は来たままなので、しばらく回し直さない
+                SyncLock _gate
+                    _failedAt(key) = _clock.Invoke()
+                End SyncLock
+                Return
+            End If
+            If scan.TimedOut OrElse Not scan.RootAvailable Then
+                _monitor.MarkUnavailable(root, RootConnectionState.Disconnected, scan.RootError)
+                Return
+            End If
+            _scheduler.MarkScanned(root)
+            _monitor.MarkConnected(root)
+            Dim rootId As UShort = outcome.Job.RootId
+            Dim count As Integer = Store.Read(Function(index) CountEntries(index, rootId))
+            SyncLock _gate
+                _failedAt.Remove(key)
+                _snapshotRoots(key) = New SnapshotRoot(rootId, key, _hashes(key), _scheduler.LastScan(root).Value, scan.Duration, count)
+            End SyncLock
+            _log.Write(LogLevel.Info, String.Format(Globalization.CultureInfo.InvariantCulture, "スキャンを終えた: {0}（{1} 件、追加 {2}・更新 {3}・削除 {4}、{5:F1} 秒）",
+                                                    key, count, scan.EntryCount, scan.UpdatedCount, scan.RemovedCount, scan.Duration.TotalSeconds))
+        End Sub
+
+        Private Shared Function CountEntries(index As NameIndex, rootId As UShort) As Integer
+            Dim count As Integer = 0
+            For i As Integer = 0 To index.Count - 1
+                If index.GetRootId(i) = rootId AndAlso Not index.IsDeleted(i) Then count += 1
+            Next
+            Return count
+        End Function
+
+        ''' <summary>現れたフォルダの配下をスキャンする（作業のスレッド）。</summary>
+        Private Sub ScanFolder(folder As FolderToScan)
+            If Connections.StateOf(folder.Root) <> RootConnectionState.Connected Then Return
+            Dim rootFolder As String
+            SyncLock _gate
+                rootFolder = _layout.PathOf(folder.Root)
+            End SyncLock
+            Dim result As RootScanResult = NewScanner().ScanFolder(Store, folder.Root, rootFolder, folder.Path, folder.Children, _cancel.Token)
+            If result.TimedOut Then _monitor.MarkUnavailable(folder.Root, RootConnectionState.Disconnected, result.RootError)
+        End Sub
+
+        Private Function NewScanner() As RootScanner
+            Return New RootScanner(_enumerator, _rules, _layout, _log)
+        End Function
+
+        ''' <summary>
+        ''' スナップショットを書く（索引の読み取りのロックの中で。04 §4.5）。書けなければ記録する。定期の保存と終了時の保存は M1-58。
+        ''' </summary>
+        Public Sub SaveSnapshot()
+            Dim store As IndexStore = Me.Store
+            If store Is Nothing Then Return
+            Dim roots As List(Of SnapshotRoot)
+            SyncLock _gate
+                roots = _snapshotRoots.Values.ToList()
+            End SyncLock
+            Dim watch As Diagnostics.Stopwatch = Diagnostics.Stopwatch.StartNew()
+            Try
+                store.Read(
+                    Function(index)
+                        IndexSnapshot.Write(index, roots, _options.SnapshotPath, _clock.Invoke())
+                        Return True
+                    End Function)
+                _log.Write(LogLevel.Info, String.Format(Globalization.CultureInfo.InvariantCulture, "索引のスナップショットを書いた: {0}（{1:F0} ms）",
+                                                        _options.SnapshotPath, watch.Elapsed.TotalMilliseconds))
+            Catch ex As Exception When TypeOf ex Is IOException OrElse TypeOf ex Is UnauthorizedAccessException
+                _log.Write(LogLevel.Error, "索引のスナップショットを書けなかった: " & _options.SnapshotPath, ex)
+            End Try
+        End Sub
+
+        Private Sub RaiseLoaded()
+            Try
+                RaiseEvent Loaded(Me, EventArgs.Empty)
+            Catch ex As Exception
+                _log.Write(LogLevel.Error, "索引の読み込みの知らせを受けた側が失敗した", ex)
+            End Try
+        End Sub
+
+        ''' <summary>
+        ''' 止める（スキャン・確認を取り消し、スレッドが終わるのを待つ）。スナップショットの保存は呼び出し側が先に行う（M1-58）。
+        ''' UI スレッドから呼んでもよいが、受け取った側（<see cref="Progress"/> など）が UI スレッドを同期で待たないこと。
+        ''' </summary>
+        Public Sub Dispose() Implements IDisposable.Dispose
+            If Interlocked.Exchange(_disposed, 1) <> 0 Then Return
+            _cancel.Cancel()
+            ' 先に作業のスレッドを止める（起動の流れの途中なら、部品を作り終えるか、取り消しで抜けるのを待つ）
+            _work.CompleteAdding()
+            If _worker IsNot Nothing Then _worker.Join()
+            Dim monitor As RootConnectionMonitor = Volatile.Read(_monitor)
+            If monitor IsNot Nothing Then monitor.Dispose()
+            If _batcher IsNot Nothing Then _batcher.Dispose()
+            If _timer IsNot Nothing Then _timer.Join()
+            If _watchers IsNot Nothing Then _watchers.Dispose()
+            _enumerator.Dispose()
+            Dim store As IndexStore = Volatile.Read(_store)
+            If store IsNot Nothing Then store.Dispose()
+            _cancel.Dispose()
+        End Sub
+
+        ''' <summary>作業の列に入れるもの。</summary>
+        Private NotInheritable Class WorkItem
+
+            Public Sub New(run As Action)
+                Me.Run = run
+            End Sub
+
+            Public ReadOnly Property Run As Action
+
+        End Class
+
+    End Class
+
+End Namespace
