@@ -11,7 +11,7 @@ MarkdownExplorer は、快適なファイルエクスプローラと Markdown �
 - Markdown は選ぶだけでプレビューし、ダブルクリックで専用のビューワで読む。`.md` を関連付けて、単体の Markdown ビューワとしても使う
 - 個人用のツール。常駐しない、管理者権限は不要、外部と通信しない、zip 展開で配布する
 
-**現状（2026-12-02）:** 仕様書（`docs/`）ができたところ。コードはテンプレート直後の状態（`Form1` は空）。次は M0 の技術検証（`docs/05-roadmap.md` §1 の T1〜T8。タスクは `docs/06-tasks.md` §3）。
+**現状（2026-12-02）:** M0 の技術検証（T1〜T8）が終わり、main にマージした。結果は `docs/05-roadmap.md` §1、Claude の判断は `docs/07-decision-log.md` §1、ユーザーに頼む実機での確認は同 §3、ユーザーの判断を待つ論点は同 §4。本体のコードはテンプレート直後の状態（`Form1` は空）。次は M1（`docs/06-tasks.md` §4。ブランチ `m1-core`）。
 
 ## 仕様書（実装の前に必ず読む）
 
@@ -47,7 +47,7 @@ MarkdownExplorer は、快適なファイルエクスプローラと Markdown �
 - 本体は旧形式（非 SDK 形式）の vbproj なので、`dotnet build` ではなく Visual Studio の MSBuild でビルドする。`build.ps1` が vswhere で環境内の最新の MSBuild を見つける。MSBuild や vstest.console.exe を直接呼ばず、`build.ps1` を使う。
 - 単体テストは、`MarkdownExplorer.Tests/MarkdownExplorer.Tests.vbproj` ができたら `build.ps1` が自動で実行する（Visual Studio 同梱の `vstest.console.exe`、64bit のプロセス）。まだないうちは省略される。
 - Windows PowerShell 5.1 と PowerShell 7 のどちらでも動く。
-- 技術検証のコード（`spikes/`。M0 で作る検証用の小さなプログラム）は本体とは別扱いにする。本体のソリューションに含めず、`build.ps1` の対象外とし、Visual Studio の MSBuild（`build.ps1` と同じく vswhere で見つける）で直接ビルドしてよい（SDK 形式のスパイクは `dotnet build` でもよい）。ビルドの方法は `spikes/README.md` に書く。
+- 技術検証のコード（`spikes/`。M0 で作る検証用の小さなプログラム）は本体とは別扱いにする。本体のソリューションに含めず、`build.ps1` の対象外とし、Visual Studio の MSBuild（`build.ps1` と同じく vswhere で見つける）で直接ビルドしてよい。ビルドの方法は `spikes/README.md` に書く。
 - ビルドが MSB3027 / MSB3021（exe がロックされてコピーできない）で失敗したら、起動中の `MarkdownExplorer.exe` が原因。コードの問題ではない。動作確認で自分が起動したものなら終了させ、そうでなければユーザーにアプリの終了を頼む。
 
 ## 開発の進め方
@@ -68,7 +68,7 @@ MarkdownExplorer は、快適なファイルエクスプローラと Markdown �
 | ランタイム | .NET Framework 4.8。64bit で実行する |
 | プロジェクト形式 | 本体は旧形式の vbproj（ToolsVersion 15.0）、ソリューションは `.slnx`。NuGet は PackageReference で管理する |
 | Markdown | Markdig → HtmlSanitizer → WebView2。highlight.js・Mermaid・KaTeX・CSS は同梱し、オフラインで動かす |
-| データ | SQLite（FTS5 + trigram が必須。パッケージは T4 で決める）、設定は JSON（ライブラリは未定） |
+| データ | SQLite（FTS5 + trigram が必須。パッケージは `Microsoft.Data.Sqlite` 10.x。11.0 以降は net48 で使えない。技術検証 T4）、設定は JSON（ライブラリは未定） |
 | Windows 連携 | P/Invoke（`FindFirstFileExW`、`SHGetFileInfo`、`ShellExecuteEx` など）、COM（`IContextMenu`、`IPreviewHandler`、`IFileOperation`、`IShellLink`） |
 
 - .NET Framework 4.8 は意図して選んだもの。.NET 10・C#・WPF への移行は、具体的な制約にぶつかるまで提案しない（05 §4）。
@@ -94,7 +94,7 @@ MarkdownExplorer は、快適なファイルエクスプローラと Markdown �
 - `MarkdownExplorer.Core/`: UI に依存しないロジック（VB / netstandard2.0 / SDK 形式）。索引、除外ルール、検索、本文索引、クイックアクセス、Markdown 変換、設定
 - `MarkdownExplorer.Tests/`: Core の単体テスト・性能テスト（VB / net48）。`build.ps1` はこの名前と場所を前提にしている。作ったらソリューションに追加する
 - ファイル列挙や変更監視などの OS に依存する部分は、Core にインターフェイスを置き、実装は本体の `Platform/` に置く（テストでは偽物を差し込む）
-- COM interop を C# のライブラリに分けるかは未決（Q7）
+- COM interop は C# のライブラリに分けず、VB で `Platform/` に書く（05 §3 の Q7。技術検証 T5・T6）
 
 ## 実装で守ること（要件から）
 
@@ -102,8 +102,8 @@ MarkdownExplorer は、快適なファイルエクスプローラと Markdown �
 - **ユーザーが操作したとき以外に、ファイルを変更・削除しない。** 削除は既定でごみ箱へ移す。
 - **OneDrive 等の「クラウドのみ」のファイルを勝手にダウンロードさせない。** 索引・プレビュー・本文索引で中身を読む前に、属性で判定する（04 §9）。
 - **Markdown 内のスクリプトは実行しない。** サニタイズ + CSP + 遷移の制御で守る（04 §7）。
-- **外部と通信しない。** 例外は Markdown 内の外部画像を設定に従って読み込むことだけ。
-- 260 文字を超える長いパスを前提にする。Win32 API は Unicode（`W`）版を使う。ファイル I/O は `\\?\`（UNC は `\\?\UNC\`）を付けて呼ぶ（04 §4.3）。シェル API（アイコン、右クリックメニュー、`ShellExecuteEx` など）への渡し方は、技術検証 T5 の結果に従う（01 §7.3）。
+- **外部と通信しない。** 例外は Markdown 内の外部画像を設定に従って読み込むことだけ（WebView2 のランタイムが自分でつなぐ 1 本は、アプリから止められないので受け入れている。07 §1 の 1）。
+- 260 文字を超える長いパスを前提にする。Win32 API は Unicode（`W`）版を使う。ファイル I/O は `\\?\`（UNC は `\\?\UNC\`）を付けて呼ぶ（04 §4.3）。シェル API（アイコン、右クリックメニュー、`ShellExecuteEx`、`IFileOperation` など）には `\\?\` を付けずにそのままのパスを渡す（付けると失敗する。技術検証 T5。01 §7.3・04 §9）。
 - 保存データは `%LOCALAPPDATA%\MarkdownExplorer\` に置く（04 §11）。WebView2 のユーザーデータもここに置く（exe の隣に作らせない）。
 - 例外を握りつぶさない。想定内のエラー（アクセス拒否、ファイルなし、切断、タイムアウト）はログに残してスキップする（04 §12）。
 - 性能目標（01 §7.1）を意識する。索引・検索の処理を変えたら、合成データ（100 万件）の性能テストで確かめる。
