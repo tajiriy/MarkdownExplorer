@@ -71,7 +71,7 @@ MarkdownExplorer は、快適なファイルエクスプローラと Markdown �
 - .NET Framework 4.8 は意図して選んだもの。.NET 10・C#・WPF への移行は、具体的な制約にぶつかるまで提案しない（05 §4）。
 - NuGet パッケージは net48 か netstandard2.0 に対応しているものを選ぶ。
 - .NET Framework の exe は、既定で「32bit 優先」になる。64bit で動かすため、vbproj の各構成に `<Prefer32Bit>false</Prefer32Bit>` を書いている。消さないこと（`release.ps1` が exe を確認し、32bit ならリリースを中止する）。
-- `app.manifest` で長いパス（`longPathAware`）とモニターごとの DPI（PerMonitorV2）を有効にする（04 §1）。**まだ `app.manifest` を追加していない。**
+- モニターごとの DPI（PerMonitorV2）は `App.config` の `DpiAwareness` で、Windows 10 との互換性（`supportedOS`）と長いパス（`longPathAware`）は `app.manifest` で有効にする（04 §1）。**まだ `app.manifest` を追加していない。**
 - 単一インスタンスは VB のアプリケーションフレームワーク（`My.Application` の `IsSingleInstance`・`StartupNextInstance`）で実現する。
 
 ## プロジェクト構成

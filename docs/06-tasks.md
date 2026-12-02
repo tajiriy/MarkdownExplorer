@@ -88,7 +88,8 @@ README の「仕様に盛り込んだ提案（要レビュー）」も、関係�
 
 | ID | 作業（コミットの目的） | 完了条件 | 依存 | 状態 |
 |---|---|---|---|---|
-| M1-01 | `app.manifest` を追加し、PerMonitorV2 と `longPathAware` を有効にする（04 §1） | 高 DPI のモニターで表示がぼやけない | — | |
+| M1-01 | モニターごとの DPI に対応する（`app.manifest` を追加して `supportedOS` を宣言し、`App.config` に `DpiAwareness=PerMonitorV2` を書く。04 §1） | 拡大率の違うモニターの間でウィンドウを移しても、配置と文字の大きさが崩れない | — | |
+| M1-01a | `app.manifest` に `longPathAware` を加える（04 §1） | — | M1-01 | |
 | M1-02 | `MarkdownExplorer.Core`（VB／netstandard2.0／SDK 形式）を追加し、ソリューションと本体の参照に加える | `Option Strict On`・`Option Explicit On`・`Option Infer Off`。build.ps1 が通る | — | |
 | M1-03 | `MarkdownExplorer.Tests`（VB／net48）を追加し、最初のテストを 1 つ置く（NuGet: テストフレームワーク。要承認） | build.ps1 でテストが実行される | M1-02 | |
 | M1-04 | 保存先（`%LOCALAPPDATA%\MarkdownExplorer\` 配下）のパスを 1 か所で決め、テストで差し替えられるようにする | テストで一時フォルダに向けられる | M1-03 | |
