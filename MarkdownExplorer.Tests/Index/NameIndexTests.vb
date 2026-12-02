@@ -215,6 +215,107 @@ Public Class NameIndexTests
         Next
     End Sub
 
+    ''' <summary>表示用のフルパスは親をたどって作り、フォルダの検索用のフルパスはキャッシュから読む（M1-37）。</summary>
+    <TestMethod>
+    Public Sub BuildsFullAndFolderPaths()
+        Dim index As New NameIndex(New TextNormalizer(True))
+        Dim drive As Integer = index.Add(-1, "C:\", EntryFlags.Directory, 0US, 0, 0)
+        Dim users As Integer = index.Add(drive, "Users", EntryFlags.Directory, 0US, 0, 0)
+        Dim me1 As Integer = index.Add(users, "Me", EntryFlags.Directory, 0US, 0, 0)
+        Dim docs As Integer = index.Add(me1, "ドキュメント", EntryFlags.Directory, 0US, 0, 0)
+        Dim readme As Integer = index.Add(docs, "README.md", EntryFlags.None, 0US, 0, 0)
+        Dim share As Integer = index.Add(-1, "\\nas\share", EntryFlags.Directory, 1US, 0, 0)
+        Dim wide As Integer = index.Add(share, "Ａｒｃｈｉｖｅ", EntryFlags.Directory, 1US, 0, 0)
+        Assert.AreEqual("C:\", index.GetFullPath(drive))
+        Assert.AreEqual("C:\Users", index.GetFullPath(users))
+        Assert.AreEqual("C:\Users\Me\ドキュメント\README.md", index.GetFullPath(readme))
+        Assert.AreEqual("\\nas\share\Ａｒｃｈｉｖｅ", index.GetFullPath(wide))
+        Assert.AreEqual("c:\", index.GetFolderNormalizedPath(drive))
+        Assert.AreEqual("c:\users", index.GetFolderNormalizedPath(users))
+        Assert.AreEqual("c:\users\me\どきゅめんと", index.GetFolderNormalizedPath(docs))
+        Assert.AreEqual("\\nas\share\archive", index.GetFolderNormalizedPath(wide))
+        Assert.IsNull(index.GetFolderNormalizedPath(readme), "ファイルのパスはキャッシュしない")
+        Assert.AreEqual(6, index.FolderCount)
+        Assert.AreEqual(-1, index.GetFolderSlot(readme))
+        Assert.AreEqual(3, index.GetFolderSlot(docs))
+        Dim count As Integer = index.Count
+        Assert.ThrowsExactly(Of ArgumentException)(Sub() index.Add(readme, "x", EntryFlags.Directory, 0US, 0, 0), "親がファイル")
+        Assert.AreEqual(count, index.Count)
+        Assert.AreEqual(6, index.FolderCount)
+        ' ルートの名前は、そろえた形のパス（RootPath.Normalize）にする
+        Assert.ThrowsExactly(Of ArgumentException)(Sub() index.Add(-1, "D:\data\", EntryFlags.Directory, 0US, 0, 0))
+        Assert.ThrowsExactly(Of ArgumentException)(Sub() index.Add(-1, "d:\data", EntryFlags.Directory, 0US, 0, 0))
+        Assert.ThrowsExactly(Of ArgumentException)(Sub() index.Add(-1, "relative", EntryFlags.Directory, 0US, 0, 0))
+        Assert.AreEqual(count, index.Count)
+    End Sub
+
+    ''' <summary>パスから引くときは、いちばん内側のルート（サブルート）からたどる。\\?\・末尾の区切り・大文字小文字の違いは同じに扱う。</summary>
+    <TestMethod>
+    Public Sub FindPathUsesInnermostRoot()
+        Dim index As New NameIndex(New TextNormalizer(True))
+        Dim drive As Integer = index.Add(-1, "C:\", EntryFlags.Directory, 0US, 0, 0)
+        Dim users As Integer = index.Add(drive, "Users", EntryFlags.Directory, 0US, 0, 0)
+        Dim me1 As Integer = index.Add(users, "Me", EntryFlags.Directory, 0US, 0, 0)
+        ' C:\Users\Me\Docs は別のルート（外側のスキャンはここで止まるので、外側の木には Docs がない）
+        Dim docsRoot As Integer = index.Add(-1, "C:\Users\Me\Docs", EntryFlags.Directory, 1US, 0, 0)
+        Dim inner As Integer = index.Add(docsRoot, "inner.md", EntryFlags.None, 1US, 0, 0)
+        Dim share As Integer = index.Add(-1, "\\nas\share", EntryFlags.Directory, 2US, 0, 0)
+        Dim shared1 As Integer = index.Add(share, "a.txt", EntryFlags.None, 2US, 0, 0)
+        Assert.AreEqual(drive, index.FindPath("C:\"))
+        Assert.AreEqual(drive, index.FindPath("c:"))
+        Assert.AreEqual(me1, index.FindPath("\\?\C:\users\ME\"))
+        Assert.AreEqual(docsRoot, index.FindPath("C:\Users\Me\Docs"))
+        Assert.AreEqual(inner, index.FindPath("c:\users\me\docs\INNER.md"))
+        Assert.AreEqual(shared1, index.FindPath("\\?\UNC\nas\share\A.TXT"))
+        Assert.AreEqual(share, index.FindPath("\\nas\share\"))
+        Assert.AreEqual(-1, index.FindPath("C:\Users\none"))
+        Assert.AreEqual(-1, index.FindPath("C:\Users\\Me"), "区切りの重複")
+        Assert.AreEqual(-1, index.FindPath("C:\Users\Me\Docs2\x"))
+        Assert.AreEqual(-1, index.FindPath("E:\x"))
+        Assert.AreEqual(-1, index.FindPath("relative"))
+        Assert.AreEqual(-1, index.FindPath(Nothing))
+    End Sub
+
+    ''' <summary>作り直したフォルダのパスのキャッシュは、足しながら作ったものと同じ。パスが長すぎるフォルダは足さない。</summary>
+    <TestMethod>
+    Public Sub RebuiltFolderPathsMatchAndLongPathsAreRejected()
+        Dim index As New NameIndex(New TextNormalizer(True))
+        Dim root As Integer = index.Add(-1, "D:\", EntryFlags.Directory, 0US, 0, 0)
+        Dim folders As New List(Of Integer) From {root}
+        For i As Integer = 1 To 20000
+            Dim parent As Integer = folders((i * 7919) Mod folders.Count)
+            Dim isFolder As Boolean = i Mod 4 = 0
+            Dim entry As Integer = index.Add(parent, "フォルダ" & i.ToString(Globalization.CultureInfo.InvariantCulture), If(isFolder, EntryFlags.Directory, EntryFlags.None), 0US, 0, 0)
+            If isFolder Then folders.Add(entry)
+        Next
+        Dim before As New List(Of String)()
+        For Each folder As Integer In folders
+            before.Add(index.GetFolderNormalizedPath(folder))
+        Next
+        index.RebuildFolderPaths()
+        Assert.AreEqual(folders.Count, index.FolderCount)
+        For i As Integer = 0 To folders.Count - 1
+            Assert.AreEqual(before(i), index.GetFolderNormalizedPath(folders(i)))
+        Next
+
+        ' 検索用のフルパスが Int16 を超えるフォルダは足さない（数に入れない）
+        Dim deep As Integer = root
+        Dim segment As New String("d"c, 200)
+        Dim thrown As Boolean = False
+        For level As Integer = 1 To 200
+            Dim count As Integer = index.Count
+            Try
+                deep = index.Add(deep, segment, EntryFlags.Directory, 0US, 0, 0)
+            Catch ex As ArgumentException
+                thrown = True
+                Assert.AreEqual(count, index.Count)
+                Assert.IsTrue(index.GetFolderNormalizedPath(deep).Length + 1 + segment.Length > Short.MaxValue)
+                Exit For
+            End Try
+        Next
+        Assert.IsTrue(thrown)
+    End Sub
+
     ''' <summary>正規化で長さが変わる名前も、表示用と検索用のそれぞれの長さで持つ。</summary>
     <TestMethod>
     Public Sub NormalizationMayChangeLength()
@@ -233,11 +334,11 @@ Public Class NameIndexTests
         Dim index As New NameIndex(New TextNormalizer(True))
         Dim root As Integer = index.Add(-1, "E:\", EntryFlags.Directory, 0US, 0, 0)
         Dim count As Integer = ChunkedArray(Of Integer).ChunkSize * 2 + 100
-        Dim parent As Integer = root
+        Dim folders As New List(Of Integer) From {root}
         For i As Integer = 1 To count
             Dim name As String = "フォルダ" & New String("x"c, i Mod 97) & i.ToString(Globalization.CultureInfo.InvariantCulture)
-            Dim added As Integer = index.Add(parent, name, If(i Mod 10 = 0, EntryFlags.Directory, EntryFlags.None), CUShort(i Mod 5), i, i * 2L)
-            If i Mod 10 = 0 Then parent = added
+            Dim added As Integer = index.Add(folders(i Mod folders.Count), name, If(i Mod 10 = 0, EntryFlags.Directory, EntryFlags.None), CUShort(i Mod 5), i, i * 2L)
+            If i Mod 10 = 0 Then folders.Add(added)
         Next
         Assert.AreEqual(count + 1, index.Count)
         For Each i As Integer In {1, 99, ChunkedArray(Of Integer).ChunkSize - 1, ChunkedArray(Of Integer).ChunkSize, ChunkedArray(Of Integer).ChunkSize + 1, count}

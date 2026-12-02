@@ -1,4 +1,5 @@
-﻿Imports MarkdownExplorer.Core.Search
+﻿Imports System.Text
+Imports MarkdownExplorer.Core.Search
 
 Namespace Index
 
@@ -26,6 +27,8 @@ Namespace Index
     ''' - 配列と名前プールは、固定の大きさの塊に分けて持つ（<see cref="ChunkedArray(Of T)"/>・<see cref="NamePool"/>）。
     ''' - 「(親の番号, 名前) → 番号」の引き当てのハッシュを持つ（<see cref="Find"/>。M1-36）。名前は OS と同じく大文字小文字だけを区別しない序数比較で比べ、
     '''   検索用の正規化は使わない（<c>テスト.md</c> と <c>てすと.md</c>、半角の <c>ｱ.txt</c> と全角の <c>ア.txt</c> は別の項目。04 §4.1）。
+    ''' - フォルダの検索用のフルパスは、フォルダの分だけ 1 つの名前プールに連結してキャッシュする（位置と長さもフォルダの分だけ。
+    '''   パスを含む語の検索に使う。M1-37）。表示用のフルパスはキャッシュせず、親をたどって作る（<see cref="GetFullPath"/>。07 §1 の 2）。
     ''' - 書き込みは 1 つのスレッドだけが行う。読み書きの排他は M1-39 で足す。
     ''' </summary>
     Public NotInheritable Class NameIndex
@@ -52,6 +55,15 @@ Namespace Index
 
         Private Const MinimumLookupSize As Integer = 16
 
+        ''' <summary>ルートのエントリ（親が -1）の番号。</summary>
+        Private ReadOnly _roots As New List(Of Integer)()
+
+        ''' <summary>フォルダのパスのキャッシュ（作り直すときは新しいものを作ってから入れ替える）。</summary>
+        Private _folders As New FolderPathCache()
+
+        ''' <summary>フォルダのパスを組み立てる作業用の配列（書き込みのスレッドだけが使う）。</summary>
+        Private ReadOnly _pathBuffer As Char() = New Char(Short.MaxValue - 1) {}
+
         ''' <param name="normalizer">検索用の名前の正規化（04 §4.2。かなの同一視の設定を含む）。</param>
         Public Sub New(normalizer As TextNormalizer)
             If normalizer Is Nothing Then Throw New ArgumentNullException(NameOf(normalizer))
@@ -68,16 +80,28 @@ Namespace Index
         ''' <summary>
         ''' エントリを足し、その番号を返す。parent は親の番号（ルートなら -1）。lastWriteTime は更新日時の FILETIME（UTC）。
         ''' 検索用の名前は、ここで正規化して入れる。引数はすべて先に確かめる（途中で失敗して、列や名前プールが半端に書かれた状態を数に入れない）。
+        ''' ルート（parent が -1）の名前は、<see cref="RootPath.Normalize"/> でそろえた形のルートのパスにする（<see cref="FindPath"/> がこの形で比べるため）。
         ''' </summary>
         ''' <exception cref="ArgumentOutOfRangeException">parent がまだない番号。</exception>
-        ''' <exception cref="ArgumentException">名前が空、または長すぎる。</exception>
+        ''' <exception cref="ArgumentException">
+        ''' 名前が空、または長すぎる（フォルダは、検索用のフルパスが長すぎる）。親がフォルダでない。ルートの名前がそろえた形のパスでない。
+        ''' </exception>
         Public Function Add(parent As Integer, name As String, flags As EntryFlags, rootId As UShort, size As Long, lastWriteTime As Long) As Integer
             If parent < -1 OrElse parent >= _count Then Throw New ArgumentOutOfRangeException(NameOf(parent))
+            If parent >= 0 AndAlso (_flags(parent) And EntryFlags.Directory) = 0 Then Throw New ArgumentException("親がフォルダではありません。", NameOf(parent))
             If String.IsNullOrEmpty(name) Then Throw New ArgumentException("名前が空です。", NameOf(name))
+            If parent = -1 AndAlso Not String.Equals(RootPath.Normalize(name), name, StringComparison.Ordinal) Then
+                Throw New ArgumentException("ルートの名前は、そろえた形のパスにします: " & name, NameOf(name))
+            End If
             Dim normalized As String = _normalizer.Normalize(name)
             If name.Length > Short.MaxValue OrElse normalized.Length > Short.MaxValue Then Throw New ArgumentException("名前が長すぎます。", NameOf(name))
+            Dim isFolder As Boolean = (flags And EntryFlags.Directory) <> 0
+            If isFolder AndAlso FolderPathLengthOf(_folders, parent, normalized.Length) > Short.MaxValue Then
+                Throw New ArgumentException("フォルダのパスが長すぎます。", NameOf(name))
+            End If
             Dim index As Integer = _count
             EnsureCapacity(index + 1)
+            If isFolder Then _folders.EnsureCapacity(_folders.Count + 1)
             ' 引き当てのハッシュを先に広げておく（数を増やした後で失敗しないように）
             If (index + 1) * 2L > _lookup.Length Then RebuildLookup(index + 1)
             _parent(index) = parent
@@ -89,9 +113,132 @@ Namespace Index
             _rootId(index) = rootId
             _size(index) = size
             _lastWriteTime(index) = lastWriteTime
+            If isFolder Then _folders.Add(index, _pathBuffer, BuildFolderPath(_folders, index))
             _count += 1
             InsertIntoLookup(index)
+            If parent = -1 Then _roots.Add(index)
             Return index
+        End Function
+
+        ''' <summary>
+        ''' 表示用のフルパス（親をたどって作る。キャッシュしない。07 §1 の 2）。ルートのエントリの名前はルートのパスなので、
+        ''' <c>C:\</c> の下は <c>C:\Users</c>、<c>\\nas\share</c> の下は <c>\\nas\share\docs</c> のようになる。
+        ''' </summary>
+        Public Function GetFullPath(index As Integer) As String
+            Check(index)
+            Dim chain As New List(Of Integer)()
+            Dim current As Integer = index
+            While current >= 0
+                chain.Add(current)
+                current = _parent(current)
+            End While
+            Dim builder As New StringBuilder()
+            For i As Integer = chain.Count - 1 To 0 Step -1
+                If builder.Length > 0 AndAlso builder(builder.Length - 1) <> "\"c Then builder.Append("\"c)
+                Dim entry As Integer = chain(i)
+                Dim offset As Integer = _nameOffset(entry)
+                builder.Append(_names.GetChunk(offset >> NamePool.ChunkShift), offset And (NamePool.ChunkSize - 1), _nameLength(entry))
+            Next
+            Return builder.ToString()
+        End Function
+
+        ''' <summary>フォルダの数（フォルダのパスのキャッシュの件数。削除済みを含む）。</summary>
+        Public ReadOnly Property FolderCount As Integer
+            Get
+                Return _folders.Count
+            End Get
+        End Property
+
+        ''' <summary>エントリの番号から、フォルダの番号（フォルダのパスのキャッシュの中の位置）。フォルダでなければ -1。</summary>
+        Public Function GetFolderSlot(index As Integer) As Integer
+            Check(index)
+            If (_flags(index) And EntryFlags.Directory) = 0 Then Return -1
+            Return _folders.SlotOf(index)
+        End Function
+
+        ''' <summary>フォルダの検索用のフルパス（正規化したもの。キャッシュから作る）。フォルダでなければ Nothing。</summary>
+        Public Function GetFolderNormalizedPath(index As Integer) As String
+            Dim slot As Integer = GetFolderSlot(index)
+            If slot < 0 Then Return Nothing
+            Return _folders.Paths.GetString(_folders.Offset(slot), _folders.Length(slot))
+        End Function
+
+        ''' <summary>
+        ''' パスから項目の番号を引く（M1-37）。path を含むルートのうち、いちばん内側のもの（サブルート）から、名前を 1 つずつ <see cref="Find"/> でたどる。
+        ''' <c>\\?\</c>・末尾の区切り・大文字小文字の違いは同じに扱う。なければ -1。
+        ''' </summary>
+        Public Function FindPath(path As String) As Integer
+            Dim normalized As String = FileSystem.FolderPath.Normalize(path)
+            If normalized Is Nothing Then Return -1
+            Dim best As Integer = -1
+            Dim bestLength As Integer = -1
+            For Each root As Integer In _roots
+                Dim rootName As String = GetName(root)
+                If rootName.Length > bestLength AndAlso RootPath.IsSameOrInside(normalized, rootName) Then
+                    best = root
+                    bestLength = rootName.Length
+                End If
+            Next
+            If best < 0 Then Return -1
+            Dim rest As String = normalized.Substring(bestLength).TrimStart("\"c)
+            If rest.Length = 0 Then Return best
+            Dim current As Integer = best
+            For Each component As String In rest.Split("\"c)
+                current = Find(current, component)
+                If current < 0 Then Return -1
+            Next
+            Return current
+        End Function
+
+        ''' <summary>
+        ''' フォルダのパスのキャッシュを、今のエントリから作り直す（フォルダの名前の変更・詰め直し・検索用の名前の作り直しの後に使う。M1-38・M1-41a・M1-52）。
+        ''' 新しいキャッシュを作ってから入れ替える。検索用のフルパスが長すぎるフォルダがあれば、元のキャッシュのまま ArgumentException を投げる
+        ''' （名前を変える側が、変える前に長さを確かめる）。
+        ''' </summary>
+        Public Sub RebuildFolderPaths()
+            Dim rebuilt As New FolderPathCache()
+            For i As Integer = 0 To _count - 1
+                If (_flags(i) And EntryFlags.Directory) = 0 Then Continue For
+                Dim length As Integer = BuildFolderPath(rebuilt, i)
+                rebuilt.EnsureCapacity(rebuilt.Count + 1)
+                rebuilt.Add(i, _pathBuffer, length)
+            Next
+            _folders = rebuilt
+        End Sub
+
+        ''' <summary>parent の下に、検索用の名前の長さが normalizedLength のフォルダを置いたときの、検索用のフルパスの長さ。</summary>
+        Private Function FolderPathLengthOf(cache As FolderPathCache, parent As Integer, normalizedLength As Integer) As Integer
+            If parent < 0 Then Return normalizedLength
+            Dim parentSlot As Integer = cache.SlotOf(parent)
+            Dim parentLength As Integer = cache.Length(parentSlot)
+            Return parentLength + If(cache.EndsWithSeparator(parentSlot), 0, 1) + normalizedLength
+        End Function
+
+        ''' <summary>
+        ''' フォルダ index の検索用のフルパス（親のパス + 「\」+ 検索用の名前）を作業用の配列に組み立て、その長さを返す（親は cache に入っていること）。
+        ''' </summary>
+        ''' <exception cref="ArgumentException">長すぎる（Int16 を超える）。</exception>
+        Private Function BuildFolderPath(cache As FolderPathCache, index As Integer) As Integer
+            Dim parent As Integer = _parent(index)
+            Dim normOffset As Integer = _normOffset(index)
+            Dim normLength As Integer = _normLength(index)
+            If FolderPathLengthOf(cache, parent, normLength) > Short.MaxValue Then
+                Throw New ArgumentException("フォルダのパスが長すぎます: " & GetFullPath(index), NameOf(index))
+            End If
+            Dim length As Integer = 0
+            If parent >= 0 Then
+                Dim parentSlot As Integer = cache.SlotOf(parent)
+                Dim parentOffset As Integer = cache.Offset(parentSlot)
+                Dim parentLength As Integer = cache.Length(parentSlot)
+                Array.Copy(cache.Paths.GetChunk(parentOffset >> NamePool.ChunkShift), parentOffset And (NamePool.ChunkSize - 1), _pathBuffer, 0, parentLength)
+                length = parentLength
+                If Not cache.EndsWithSeparator(parentSlot) Then
+                    _pathBuffer(length) = "\"c
+                    length += 1
+                End If
+            End If
+            Array.Copy(_normalizedNames.GetChunk(normOffset >> NamePool.ChunkShift), normOffset And (NamePool.ChunkSize - 1), _pathBuffer, length, normLength)
+            Return length + normLength
         End Function
 
         ''' <summary>
@@ -264,6 +411,60 @@ Namespace Index
             If index < 0 OrElse index >= _count Then Throw New ArgumentOutOfRangeException(NameOf(index))
             Return index
         End Function
+
+        ''' <summary>
+        ''' フォルダのパスのキャッシュ（04 §4.1、M1-37）。フォルダの番号ごとに、エントリの番号（小さい順）と、検索用のフルパスの位置・長さを持つ
+        ''' （1 フォルダ 10 バイト + パス）。パスは 1 つの名前プールに連結する。
+        ''' </summary>
+        Private NotInheritable Class FolderPathCache
+
+            Public ReadOnly Entry As New ChunkedArray(Of Integer)()
+            Public ReadOnly Offset As New ChunkedArray(Of Integer)()
+            Public ReadOnly Length As New ChunkedArray(Of Short)()
+            Public ReadOnly Paths As New NamePool()
+            Public Count As Integer
+
+            Public Sub EnsureCapacity(capacity As Integer)
+                If capacity <= Entry.Capacity Then Return
+                Entry.EnsureCapacity(capacity)
+                Offset.EnsureCapacity(capacity)
+                Length.EnsureCapacity(capacity)
+            End Sub
+
+            ''' <summary>フォルダ index の、検索用のフルパス（chars の先頭から length 文字）を最後に足す。</summary>
+            Public Sub Add(index As Integer, chars As Char(), pathLength As Integer)
+                Entry(Count) = index
+                Offset(Count) = Paths.Append(chars, 0, pathLength)
+                Length(Count) = CShort(pathLength)
+                Count += 1
+            End Sub
+
+            ''' <summary>エントリの番号から、フォルダの番号（2 分探索。番号は小さい順に並んでいる）。なければ -1。</summary>
+            Public Function SlotOf(index As Integer) As Integer
+                Dim low As Integer = 0
+                Dim high As Integer = Count - 1
+                While low <= high
+                    Dim middle As Integer = low + (high - low) \ 2
+                    Dim entryIndex As Integer = Entry(middle)
+                    If entryIndex = index Then Return middle
+                    If entryIndex < index Then
+                        low = middle + 1
+                    Else
+                        high = middle - 1
+                    End If
+                End While
+                Return -1
+            End Function
+
+            ''' <summary>フォルダのパスが「\」で終わるか（ドライブの直下 <c>c:\</c>）。</summary>
+            Public Function EndsWithSeparator(slot As Integer) As Boolean
+                Dim pathLength As Integer = Length(slot)
+                If pathLength = 0 Then Return True
+                Dim last As Integer = Offset(slot) + pathLength - 1
+                Return Paths.GetChunk(last >> NamePool.ChunkShift)(last And (NamePool.ChunkSize - 1)) = "\"c
+            End Function
+
+        End Class
 
     End Class
 
