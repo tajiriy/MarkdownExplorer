@@ -92,6 +92,8 @@
     <Compile Include="Platform\NativeMethods.vb" />
     <Compile Include="Platform\ShellIcons.vb" />
     <Compile Include="Platform\ShellLauncher.vb" />
+    <Compile Include="Platform\ShellLinkResolver.vb" />
+    <Compile Include="Platform\StaWorker.vb" />
     <Compile Include="Platform\Win32DirectoryEnumerator.vb" />
     <Compile Include="UI\Explorer\ExplorerForm.vb">
       <SubType>Form</SubType>

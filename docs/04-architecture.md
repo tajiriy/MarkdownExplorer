@@ -331,7 +331,7 @@ WebView2 の構成:
 | コピー・移動・削除 | `IFileOperation`（複数ファイルを 1 つの進捗ダイアログで処理。ごみ箱・競合確認は OS 標準） |
 | クリップボード | `CF_HDROP` + `Preferred DropEffect`（コピー／切り取りの区別）。標準エクスプローラと相互に使える |
 | ドラッグ | `DoDragDrop`（ファイルドロップ形式） |
-| ショートカットの解決 | `IShellLink`。`IPersistFile.Load` は `STGM_READ` で読み、リンク先のパスは `GetPath` で得る。`Resolve` は `SLR_NO_UI` `SLR_NOUPDATE` `SLR_NOSEARCH` `SLR_NOTRACK` `SLR_NOLINKINFO` を付けて呼ぶ（UI を出さず、`.lnk` を書き換えず、移動したリンク先を探さない。切断した NAS で待たされないため。技術検証 T5 の `CloudProbe`）。`.lnk` 自身がクラウドのみなら読み込まない（読み込むとダウンロードされる）。リンク先がクラウドのみかは、`GetPath` で得たパスの属性で見る |
+| ショートカットの解決 | `IShellLink`。`IPersistFile.Load` は `STGM_READ` で読み、リンク先のパスは `GetIDList` → `SHGetPathFromIDListEx` で得る（`GetPath` は MAX_PATH までしか返さないので、ID リストがないときだけ使う。M1-15）。`Resolve` は `SLR_NO_UI` `SLR_NOUPDATE` `SLR_NOSEARCH` `SLR_NOTRACK` `SLR_NOLINKINFO` を付けて呼ぶ（UI を出さず、`.lnk` を書き換えず、移動したリンク先を探さない。切断した NAS で待たされないため。技術検証 T5 の `CloudProbe`）。`.lnk` 自身がクラウドのみなら読み込まない（読み込むとダウンロードされる）。リンク先がクラウドのみかは、`GetPath` で得たパスの属性で見る |
 | 標準エクスプローラで開く | `SHOpenFolderAndSelectItems`（PIDL は `SHParseDisplayName` で作る。成否を HRESULT で受け取れる。`explorer.exe /select` は成否が分からないので使わない） |
 | プロパティ | `SHObjectProperties` |
 | クラウドのみの判定 | 属性 `FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS`／`FILE_ATTRIBUTE_RECALL_ON_OPEN`／`FILE_ATTRIBUTE_OFFLINE` |

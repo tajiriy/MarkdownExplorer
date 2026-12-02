@@ -6,11 +6,13 @@
         Navigate
         ''' <summary>関連付けられたアプリで開く（OS の既定の動詞）。</summary>
         ShellOpen
+        ''' <summary>ショートカット（.lnk）。リンク先がフォルダなら移動し、それ以外は .lnk を OS に開かせる（M1-15）。</summary>
+        OpenShortcut
     End Enum
 
     ''' <summary>
-    ''' 項目ごとの開き方を決める（02 §5.3 の表）。今は、フォルダなら移動、それ以外は関連付けアプリ。
-    ''' ショートカットのリンク先がフォルダなら移動する（M1-15）、Markdown はビューワで開く（M2-39）は、ここに足していく。
+    ''' 項目ごとの開き方を決める（02 §5.3 の表）。フォルダなら移動、ショートカットはリンク先を見て決める、それ以外は関連付けアプリ。
+    ''' Markdown はビューワで開く（M2-39）は、ここに足していく。
     ''' </summary>
     Public NotInheritable Class OpenAction
 
@@ -19,7 +21,9 @@
 
         Public Shared Function [For](entry As FileEntry) As OpenActionKind
             If entry Is Nothing Then Throw New ArgumentNullException(NameOf(entry))
-            Return If(entry.IsDirectory, OpenActionKind.Navigate, OpenActionKind.ShellOpen)
+            If entry.IsDirectory Then Return OpenActionKind.Navigate
+            If entry.Name.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) Then Return OpenActionKind.OpenShortcut
+            Return OpenActionKind.ShellOpen
         End Function
 
     End Class

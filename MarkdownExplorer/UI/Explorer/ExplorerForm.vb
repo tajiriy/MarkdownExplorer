@@ -12,6 +12,8 @@ Public Class ExplorerForm
     Private ReadOnly _enumerator As IDirectoryEnumerator = New Win32DirectoryEnumerator()
     Private _contents As New FolderContents("", New List(Of FileEntry)())
     Private _loadCancellation As CancellationTokenSource
+    ''' <summary>フォルダの移動のたびに上げる。待っている間に利用者が別のフォルダへ移ったら、古い操作の結果で移動しないために使う。</summary>
+    Private _navigationVersion As Integer
 
     ' アイコン（M1-12）: 拡張子ごとのキャッシュと、ファイルごとに取ったもの
     Private ReadOnly _keyIcons As New Dictionary(Of String, ShellIconInfo)(StringComparer.Ordinal)
@@ -116,6 +118,7 @@ Public Class ExplorerForm
     ''' 開けない（アクセス拒否・ない・切断）ときは、記録してステータスバーに出す。
     ''' </summary>
     Friend Async Sub NavigateTo(path As String)
+        _navigationVersion += 1
         If _loadCancellation IsNot Nothing Then _loadCancellation.Cancel()
         Dim source As New CancellationTokenSource()
         _loadCancellation = source
@@ -346,11 +349,13 @@ Public Class ExplorerForm
     ''' </summary>
     Private Async Sub OpenEntry(entry As FileEntry)
         Dim fullPath As String = IO.Path.Combine(_contents.Path, entry.Name)
-        If OpenAction.For(entry) = OpenActionKind.Navigate Then
+        Dim action As OpenActionKind = OpenAction.For(entry)
+        If action = OpenActionKind.Navigate Then
             NavigateTo(fullPath)
             Return
         End If
         Try
+            If action = OpenActionKind.OpenShortcut AndAlso Await NavigateToShortcutTargetAsync(fullPath) Then Return
             Await ShellLauncher.OpenAsync(fullPath, Handle)
         Catch ex As Exception
             ' Win32Exception は想定内（ない・アクセス拒否・関連付けの失敗など）。OS がダイアログを出すこともあるが、記録とステータスバーにも残す
@@ -362,6 +367,29 @@ Public Class ExplorerForm
             If Not IsDisposed Then IndexStatusLabel.Text = "開けません: " & entry.Name & "（" & ex.Message & "）"
         End Try
     End Sub
+
+    ''' <summary>
+    ''' ショートカットのリンク先がフォルダなら、そこへ移動して True を返す（02 §5.3、M1-15）。フォルダでない・読めないときは False
+    ''' （呼び出し側が .lnk を OS に開かせる。壊れた .lnk やなくなったリンク先は、OS が知らせる）。
+    ''' 解決している間（切断した NAS で数秒かかることがある）に利用者が別のフォルダへ移ったら、移動せずに True を返す。
+    ''' </summary>
+    Private Async Function NavigateToShortcutTargetAsync(linkPath As String) As Task(Of Boolean)
+        Dim version As Integer = _navigationVersion
+        Dim target As ShortcutTarget
+        Try
+            target = Await ShellLinkResolver.ResolveAsync(linkPath)
+        Catch ex As Exception
+            ' 壊れている・アクセス拒否・ないなど（COM の HRESULT はいろいろな例外になる）。記録して、OS に .lnk を開かせ、OS の表示に任せる
+            AppServices.Log.Write(LogLevel.Warning, "ショートカットを読めなかった: " & linkPath, ex)
+            Return IsDisposed
+        End Try
+        ' 待っている間にウィンドウが閉じたら何もしない
+        If IsDisposed Then Return True
+        If target Is Nothing OrElse Not target.IsDirectory Then Return False
+        ' 待っている間に利用者が別のフォルダへ移ったら、リンク先へは移らない（ファイルを指すものは、上で開かせている）
+        If version = _navigationVersion Then NavigateTo(target.Path)
+        Return True
+    End Function
 
     ''' <summary>一覧のハンドルが作り直されたら、システムのイメージリストと並べ替えの矢印を付け直す。</summary>
     Private Sub ItemList_HandleCreated(sender As Object, e As EventArgs) Handles ItemList.HandleCreated

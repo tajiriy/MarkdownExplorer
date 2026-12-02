@@ -1,6 +1,5 @@
 ﻿Imports System.ComponentModel
 Imports System.Runtime.InteropServices
-Imports System.Threading
 
 Namespace Platform
 
@@ -49,37 +48,24 @@ Namespace Platform
         ''' </summary>
         Friend Shared Function OpenAsync(path As String, owner As IntPtr) As Task
             If String.IsNullOrEmpty(path) Then Throw New ArgumentException("パスが空です。", NameOf(path))
-            Dim completion As New TaskCompletionSource(Of Boolean)()
-            Dim worker As New Thread(
-                Sub()
-                    Try
-                        Dim info As New SHELLEXECUTEINFO With {
-                            .cbSize = Marshal.SizeOf(GetType(SHELLEXECUTEINFO)),
-                            .fMask = SEE_MASK_NOASYNC,
-                            .hwnd = owner,
-                            .lpFile = path,
-                            .lpDirectory = WorkingDirectoryFor(path),
-                            .nShow = SW_SHOWNORMAL}
-                        If ShellExecuteEx(info) Then
-                            completion.SetResult(True)
-                        Else
-                            Dim errorCode As Integer = Marshal.GetLastWin32Error()
-                            If errorCode = ERROR_CANCELLED Then
-                                completion.SetResult(False)
-                            ElseIf errorCode = 0 Then
-                                ' 失敗の一部では GetLastError が設定されず、hInstApp に SE_ERR_*（32 以下）だけが入る
-                                completion.SetException(New Win32Exception(0, String.Format("開けませんでした（ShellExecuteEx のエラー {0}）", info.hInstApp.ToInt64())))
-                            Else
-                                completion.SetException(New Win32Exception(errorCode))
-                            End If
-                        End If
-                    Catch ex As Exception
-                        completion.SetException(ex)
-                    End Try
-                End Sub) With {.IsBackground = True, .Name = "ShellLauncher"}
-            worker.SetApartmentState(ApartmentState.STA)
-            worker.Start()
-            Return completion.Task
+            Return StaWorker.RunAsync("ShellLauncher", Function() Open(path, owner))
+        End Function
+
+        ''' <summary>STA スレッドで呼ぶ。開いたら True、利用者が取り消したら False。</summary>
+        Private Shared Function Open(path As String, owner As IntPtr) As Boolean
+            Dim info As New SHELLEXECUTEINFO With {
+                .cbSize = Marshal.SizeOf(GetType(SHELLEXECUTEINFO)),
+                .fMask = SEE_MASK_NOASYNC,
+                .hwnd = owner,
+                .lpFile = path,
+                .lpDirectory = WorkingDirectoryFor(path),
+                .nShow = SW_SHOWNORMAL}
+            If ShellExecuteEx(info) Then Return True
+            Dim errorCode As Integer = Marshal.GetLastWin32Error()
+            If errorCode = ERROR_CANCELLED Then Return False
+            ' 失敗の一部では GetLastError が設定されず、hInstApp に SE_ERR_*（32 以下）だけが入る
+            If errorCode = 0 Then Throw New Win32Exception(0, String.Format("開けませんでした（ShellExecuteEx のエラー {0}）", info.hInstApp.ToInt64()))
+            Throw New Win32Exception(errorCode)
         End Function
 
         ''' <summary>
