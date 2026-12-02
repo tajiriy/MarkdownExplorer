@@ -123,7 +123,7 @@ Friend NotInheritable Class TreeEnumerator
         stats.Errors(code) = count + 1
     End Sub
 
-    Private Shared Function CombinePath(directory As String, name As String) As String
+    Friend Shared Function CombinePath(directory As String, name As String) As String
         If directory.EndsWith("\", StringComparison.Ordinal) Then Return directory & name
         Return directory & "\" & name
     End Function

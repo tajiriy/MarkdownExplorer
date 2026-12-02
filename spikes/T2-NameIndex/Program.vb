@@ -2,15 +2,17 @@
 
 ''' <summary>
 ''' T2・T3 のスパイク（名前索引）のエントリポイント。
-''' 使い方: T2-NameIndex.exe enum &lt;フォルダ&gt; [スレッド数]
+''' 使い方:
+'''   T2-NameIndex.exe enum &lt;フォルダ&gt; [スレッド数]     列挙だけを行い、件数と所要時間を出す（M0-09）
+'''   T2-NameIndex.exe index &lt;フォルダ&gt; [スレッド数]    名前索引に載せ、メモリの増分などを出す（M0-10）
 ''' </summary>
 Friend Module Program
 
     Friend Function Main(args As String()) As Integer
         Console.WriteLine("T2-NameIndex / {0} / CLR {1}", If(Environment.Is64BitProcess, "64bit", "32bit"), Environment.Version)
 
-        If args.Length < 2 OrElse args(0) <> "enum" Then
-            Console.WriteLine("使い方: T2-NameIndex.exe enum <フォルダ> [スレッド数（既定 1）]")
+        If args.Length < 2 OrElse (args(0) <> "enum" AndAlso args(0) <> "index") Then
+            Console.WriteLine("使い方: T2-NameIndex.exe enum|index <フォルダ> [スレッド数（既定 1）]")
             Return 2
         End If
 
@@ -22,6 +24,11 @@ Friend Module Program
             Return 2
         End If
 
+        If args(0) = "index" Then Return RunIndex(root, threads)
+        Return RunEnum(root, threads)
+    End Function
+
+    Private Function RunEnum(root As String, threads As Integer) As Integer
         Dim enumerator As New TreeEnumerator()
         Dim watch As Stopwatch = Stopwatch.StartNew()
         enumerator.Run(root, threads)
@@ -39,5 +46,109 @@ Friend Module Program
         Next
         Return 0
     End Function
+
+    ''' <summary>
+    ''' 名前索引に載せて、メモリの増分を測る（M0-10）。01 §7.1 の測り方: プロセスのプライベートバイトを、
+    ''' 索引を作る前と後（GC 後）で比べた増分。
+    ''' </summary>
+    Private Function RunIndex(root As String, threads As Integer) As Integer
+        Dim before As MemorySample = MeasureAfterGc()
+
+        Dim watch As Stopwatch = Stopwatch.StartNew()
+        Dim builder As New IndexBuilder()
+        Dim index As NameIndex = builder.Build(root, threads)
+        Dim buildMs As Long = watch.ElapsedMilliseconds
+        Dim afterBuild As MemorySample = MeasureAfterGc()
+
+        index.TrimExcess()
+        Dim afterTrim As MemorySample = MeasureAfterGc()
+
+        watch.Restart()
+        index.BuildLookup()
+        Dim lookupMs As Long = watch.ElapsedMilliseconds
+        Dim afterLookup As MemorySample = MeasureAfterGc()
+
+        ' フォルダのパスのキャッシュ（04 §4.1）は 2 つの持ち方を比べる。
+        ' 案 2（検索用のパスだけを 1 本の文字の配列に持つ）を先に作って測り、その上に案 1（表示用・検索用の文字列）を足して測る
+        watch.Restart()
+        index.BuildFolderNormPathPool()
+        Dim folderPoolMs As Long = watch.ElapsedMilliseconds
+        Dim afterFolderPool As MemorySample = MeasureAfterGc()
+
+        watch.Restart()
+        index.BuildFolderPathCache()
+        Dim folderCacheMs As Long = watch.ElapsedMilliseconds
+        Dim afterFolderCache As MemorySample = MeasureAfterGc()
+
+        ' 案 2 の内容が案 1 の検索用のパスと一致するかを確かめる
+        Dim poolMismatches As Integer = 0
+        For i As Integer = 0 To index.Count - 1
+            If index.IsDirectory(i) AndAlso index.GetFolderNormPath(i) <> index.GetFolderNormPathString(i) Then poolMismatches += 1
+        Next
+
+        watch.Restart()
+        index.RebuildNormalizedPool(AddressOf NameNormalizer.Normalize)
+        Dim rebuildMs As Long = watch.ElapsedMilliseconds
+        Dim afterRebuild As MemorySample = MeasureAfterGc()
+
+        ' 引き当てが正しいかを、一部のエントリで確かめる
+        Dim mismatches As Integer = 0
+        Dim checkedCount As Integer = 0
+        For i As Integer = 1 To index.Count - 1 Step 97
+            checkedCount += 1
+            If index.Find(index.GetParent(i), index.GetName(i)) <> i Then mismatches += 1
+        Next
+
+        Dim count As Integer = index.Count
+        Console.WriteLine("対象:                     {0}", root)
+        Console.WriteLine("件数:                     {0:N0}（列挙できなかったフォルダ {1:N0}）", count, builder.ErrorCount)
+        Console.WriteLine("列挙して索引に載せる時間: {0:N0} ms（{1} スレッド）", buildMs, threads)
+        Console.WriteLine("名前プール:               {0:N0} 文字（1 件あたり {1:F1} 文字）", index.NamePoolLength, index.NamePoolLength / count)
+        Console.WriteLine("フォルダのパスの平均:     {0:F1} 文字（フォルダ {1:N0} 件）", index.AverageFolderPathLength(), index.FolderCount())
+        Console.WriteLine("増分（GC と LOH の圧縮の後。左: プライベートバイト〔01 §7.1 の指標〕、右: 生きているマネージドのメモリ）:")
+        WriteDelta("  載せた直後（配列の余りあり）", afterBuild, before, count)
+        WriteDelta("  余りを切り詰めた後", afterTrim, before, count)
+        WriteDelta("  + 引き当てのハッシュ", afterLookup, before, count)
+        WriteDelta("  + フォルダのパス 案 2（検索用だけを 1 本の配列に）", afterFolderPool, before, count)
+        WriteDelta("  + フォルダのパス 案 1（表示用・検索用の文字列）", afterFolderCache, before, count)
+        WriteDelta("  + 検索用の名前プールを作り直した後", afterRebuild, before, count)
+        Console.WriteLine("案 1 だけの増分: {0:F1} MB（プライベートバイト）／ {1:F1} MB（マネージド）",
+                          (afterFolderCache.PrivateBytes - afterFolderPool.PrivateBytes) / 1048576.0,
+                          (afterFolderCache.ManagedBytes - afterFolderPool.ManagedBytes) / 1048576.0)
+        Console.WriteLine("引き当てのハッシュを作る時間:       {0:N0} ms（容量 {1:N0}）", lookupMs, index.LookupCapacity)
+        Console.WriteLine("フォルダのパス 案 2 を作る時間:     {0:N0} ms（案 1 との不一致 {1}）", folderPoolMs, poolMismatches)
+        Console.WriteLine("フォルダのパス 案 1 を作る時間:     {0:N0} ms", folderCacheMs)
+        Console.WriteLine("検索用の名前プールを作り直す時間:   {0:N0} ms", rebuildMs)
+        Console.WriteLine("引き当ての確認:           {0:N0} 件中、不一致 {1}", checkedCount, mismatches)
+        GC.KeepAlive(index)
+        Return 0
+    End Function
+
+    Private Structure MemorySample
+        Public PrivateBytes As Long
+        Public ManagedBytes As Long
+    End Structure
+
+    ''' <summary>
+    ''' GC の後（大きなオブジェクトのヒープも圧縮する）に、プライベートバイトと生きているマネージドのメモリを測る。
+    ''' 配列を作り直した後の古い配列（LOH）がプライベートバイトに残り続けないようにするため。
+    ''' </summary>
+    Private Function MeasureAfterGc() As MemorySample
+        System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce
+        GC.Collect()
+        GC.WaitForPendingFinalizers()
+        GC.Collect()
+        Using current As Process = Process.GetCurrentProcess()
+            Return New MemorySample With {.PrivateBytes = current.PrivateMemorySize64, .ManagedBytes = GC.GetTotalMemory(False)}
+        End Using
+    End Function
+
+    Private Sub WriteDelta(label As String, sample As MemorySample, baseline As MemorySample, count As Integer)
+        Dim privateDelta As Long = sample.PrivateBytes - baseline.PrivateBytes
+        Dim managedDelta As Long = sample.ManagedBytes - baseline.ManagedBytes
+        Console.WriteLine("{0}: {1:F1} MB（100 万件に換算 {2:F0} MB）／ {3:F1} MB（1 件あたり {4:F1} バイト、100 万件に換算 {5:F0} MB）",
+                          label, privateDelta / 1048576.0, privateDelta / CDbl(count) * 1000000.0 / 1048576.0,
+                          managedDelta / 1048576.0, managedDelta / CDbl(count), managedDelta / CDbl(count) * 1000000.0 / 1048576.0)
+    End Sub
 
 End Module
