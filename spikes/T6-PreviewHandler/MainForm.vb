@@ -64,6 +64,10 @@ Public Class MainForm
                             _host.Load(target, init, AddressOf Log)
                             Await Task.Delay(1500)
                         Next
+                        ' 解放待ちのゴミ（RCW など）と、増え続けるものを区別するため、測る前に GC を回す
+                        GC.Collect()
+                        GC.WaitForPendingFinalizers()
+                        GC.Collect()
                         Log(String.Format("{0} 巡目の後: {1}", round, DescribeProcesses()))
                     Next
                     _host.Unload()
@@ -106,12 +110,15 @@ Public Class MainForm
             If processes.Length = 0 Then Continue For
             Dim privateBytes As Long = 0
             Dim handleCount As Integer = 0
+            Dim ids As New List(Of String)()
             For Each target As Process In processes
                 privateBytes += target.PrivateMemorySize64
                 handleCount += target.HandleCount
+                ids.Add(target.Id.ToString(Globalization.CultureInfo.InvariantCulture))
                 target.Dispose()
             Next
-            text.AppendFormat("{0} {1} 個（{2:F0} MB、ハンドル {3}）、", name, processes.Length, privateBytes / 1048576.0, handleCount)
+            ' PID も出す（ハンドラのプロセスが使い回されているか、毎回作り直されているかを見るため）
+            text.AppendFormat("{0} {1} 個（PID {2}、{3:F0} MB、ハンドル {4}）、", name, processes.Length, String.Join("/", ids), privateBytes / 1048576.0, handleCount)
         Next
         Using self As Process = Process.GetCurrentProcess()
             text.AppendFormat("自分 {0:F0} MB（マネージ {1:F1} MB、ハンドル {2}、GDI {3}、USER {4}）",
