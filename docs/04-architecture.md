@@ -244,6 +244,7 @@ WebView2 の構成:
 | 遷移 | リンクのクリックは JavaScript で横取りし、ホストへ `postMessage` する。遷移・外部起動はホストが判断する。想定外の遷移は `NavigationStarting` で取り消す |
 | 再描画 | 本文の HTML だけを差し替え、ページ全体は再読み込みしない（速度とスクロール位置の維持のため） |
 | 無効化 | 既定のコンテキストメニューの不要な項目、Release ビルドでの開発者ツール、パスワード・フォームの自動入力、SmartScreen（`IsReputationCheckingRequired = False`。外部への通信を避けるため） |
+| キー操作 | `AreBrowserAcceleratorKeysEnabled = False` にして、ブラウザ既定のキー（Ctrl+F、Ctrl+P の印刷、F5・Ctrl+R の再読み込み、Ctrl+± のズーム、開発者ツールなど）を止める。アプリのショートカットは `AcceleratorKeyPressed` で受け取ってホスト側の処理に回し、WebView2 にフォーカスがあってもアプリのキー操作が効くようにする。マウスのサイドボタンもホストの戻る／進むに回す。ズームはホストが `ZoomFactor` を設定して行う |
 
 - テーマ: CSS 変数でライト／ダークを定義する。「OS の設定に従う」は `prefers-color-scheme` で実現し、Mermaid のテーマも連動させる。
 
