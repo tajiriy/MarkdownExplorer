@@ -73,6 +73,12 @@ Namespace Index
             End Get
         End Property
 
+        ''' <summary>
+        ''' ほかの経路で項目を変えた時刻の記録（M1-46）。変更監視などで索引を書き換えるまとまりは、書き換えた項目のパスを <see cref="ChangeJournal.Touch"/> で
+        ''' 記録する（スキャンが、遅れて届いた列挙の結果で巻き戻さないように）。
+        ''' </summary>
+        Public ReadOnly Property Journal As New ChangeJournal()
+
         ''' <summary>索引が使えなくなったか（<see cref="Corrupted"/>）。</summary>
         Public ReadOnly Property IsCorrupted As Boolean
             Get

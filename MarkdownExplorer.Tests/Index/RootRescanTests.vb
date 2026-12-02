@@ -257,6 +257,104 @@ Public Class RootRescanTests
         End Using
     End Sub
 
+    ''' <summary>
+    ''' フォルダの列挙を始めた後に、ほかの経路（変更監視など）が作成・削除・書き換えした項目は、遅れて届いた列挙の結果で巻き戻さない（04 §4.3、M1-46）。
+    ''' ここでは docs の列挙が始まった所で、列挙の結果（古い）とは違う変更を索引に当てる。
+    ''' </summary>
+    <TestMethod>
+    Public Sub DoesNotRollBackChangesFromOtherPaths()
+        Dim tree As FakeDirectoryEnumerator = CreateTree().AddFile("C:\data\docs\keep.md", 1)
+        Dim root As IndexRoot = IndexRoot.Create(RootFolder, RootKind.Folder)
+        Using store As New IndexStore(New NameIndex(New TextNormalizer(True)))
+            Dim scanner As New RootScanner(tree, CreateRules())
+            scanner.Scan(store, root, RootFolder, 0US, CancellationToken.None)
+            tree.OnEnumerate =
+                Sub(path)
+                    If path <> "C:\data\docs" Then Return
+                    ' 変更監視が当てたことにする（列挙の結果には、まだ反映されていない）
+                    store.Submit(
+                        Sub(index)
+                            index.Delete(index.FindPath("C:\data\docs\readme.md"))
+                            store.Journal.Touch("C:\data\docs\readme.md")
+                            index.Add(index.FindPath("C:\data\docs"), "created.md", EntryFlags.None, 0US, 5, 0)
+                            store.Journal.Touch("C:\data\docs\created.md")
+                            Dim keep As Integer = index.FindPath("C:\data\docs\keep.md")
+                            index.Update(keep, EntryFlags.None, 777, index.GetLastWriteTime(keep))
+                            store.Journal.Touch("\\?\C:\DATA\docs\keep.md")
+                            ' 列挙を終えたルートの直下に、フォルダごと作られた（配下も記録する）
+                            Dim made As Integer = index.Add(index.Find(-1, "C:\data"), "made", EntryFlags.Directory, 0US, 0, 0)
+                            index.Add(made, "inner.md", EntryFlags.None, 0US, 1, 0)
+                            store.Journal.Touch("C:\data\made")
+                            store.Journal.Touch("C:\data\made\inner.md")
+                        End Sub).Wait()
+                End Sub
+            Dim result As RootScanResult = scanner.Rescan(store, root, RootFolder, 0US, CancellationToken.None)
+            Assert.IsNull(result.BatchError)
+            Dim all As String() = Paths(store)
+            CollectionAssert.DoesNotContain(all, "C:\data\docs\readme.md", "消された項目を、古い列挙の結果で足し直さない")
+            CollectionAssert.Contains(all, "C:\data\docs\created.md", "作られた項目を、古い列挙の結果にないからと消さない")
+            Assert.AreEqual(777L, store.Read(Function(index) index.GetSize(index.FindPath("C:\data\docs\keep.md"))), "書き換えを古い値に戻さない")
+            CollectionAssert.Contains(all, "C:\data\made\inner.md", "列挙の後に作られたフォルダは、配下ごと残す")
+            Assert.AreEqual(0, store.Journal.Count, "スキャンが終わったら記録を捨てる")
+
+            ' スキャンをしていない間の変更は記録しないので、次の再スキャンは列挙の結果どおりに当てる
+            tree.OnEnumerate = Nothing
+            store.Journal.Touch("C:\data\docs\readme.md")
+            scanner.Rescan(store, root, RootFolder, 0US, CancellationToken.None)
+            CollectionAssert.Contains(Paths(store), "C:\data\docs\readme.md")
+            CollectionAssert.DoesNotContain(Paths(store), "C:\data\docs\created.md")
+            Assert.AreEqual(1L, store.Read(Function(index) index.GetSize(index.FindPath("C:\data\docs\keep.md"))))
+        End Using
+    End Sub
+
+    ''' <summary>初回スキャンでも、列挙を始めた後にほかの経路が変えた項目（ここでは消された項目）は足さない。</summary>
+    <TestMethod>
+    Public Sub InitialScanRespectsChangesFromOtherPaths()
+        Dim tree As FakeDirectoryEnumerator = CreateTree()
+        Using store As New IndexStore(New NameIndex(New TextNormalizer(True)))
+            tree.OnEnumerate =
+                Sub(path)
+                    If path = "C:\data\docs" Then store.Submit(Sub(index) store.Journal.Touch("C:\data\docs\readme.md")).Wait()
+                End Sub
+            Dim scanner As New RootScanner(tree, CreateRules())
+            scanner.Scan(store, IndexRoot.Create(RootFolder, RootKind.Folder), RootFolder, 0US, CancellationToken.None)
+            CollectionAssert.DoesNotContain(Paths(store), "C:\data\docs\readme.md")
+            CollectionAssert.Contains(Paths(store), "C:\data\docs\sub\a.md")
+        End Using
+    End Sub
+
+    ''' <summary>
+    ''' 取り消して抜けるときも、入れたまとまりが当たり終わるまで待ってから戻る（片付けた後に残りが当たって、ほかの経路の変更を巻き戻さないように）。
+    ''' ここでは書き込みのスレッドを止めておき、ルートの直下のまとまりが列で待っている間に取り消す。
+    ''' </summary>
+    <TestMethod>
+    Public Sub CancelWaitsForQueuedBatches()
+        Dim tree As FakeDirectoryEnumerator = CreateTree()
+        Dim root As IndexRoot = IndexRoot.Create(RootFolder, RootKind.Folder)
+        Using store As New IndexStore(New NameIndex(New TextNormalizer(True)))
+            Dim scanner As New RootScanner(tree, CreateRules())
+            scanner.Scan(store, root, RootFolder, 0US, CancellationToken.None)
+            tree.AddFile("C:\data\new.md", 1)
+            Using gate As New ManualResetEventSlim(False)
+                Using cancel As New CancellationTokenSource()
+                    tree.OnEnumerate =
+                        Sub(path)
+                            If path = RootFolder Then
+                                ' 書き込みのスレッドを止める（少し後で放す）
+                                store.Submit(Sub(index) gate.Wait())
+                                Threading.Tasks.Task.Delay(300).ContinueWith(Sub(t) gate.Set())
+                            ElseIf path = "C:\data\docs" Then
+                                cancel.Cancel()
+                            End If
+                        End Sub
+                    Assert.ThrowsExactly(Of OperationCanceledException)(Sub() scanner.Rescan(store, root, RootFolder, 0US, cancel.Token))
+                End Using
+                CollectionAssert.Contains(Paths(store), "C:\data\new.md", "戻った時には、列で待っていたまとまりも当たっている")
+                Assert.AreEqual(0, store.Journal.Count)
+            End Using
+        End Using
+    End Sub
+
     ''' <summary>取り消したら、見なかった項目は消さない（それまでの書き換え・追加は残る）。</summary>
     <TestMethod>
     Public Sub CancelledRescanDeletesNothing()
