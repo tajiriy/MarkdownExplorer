@@ -19,11 +19,14 @@ Namespace QuickAccess
         Public Const SchemaVersion As Integer = 1
 
         Private ReadOnly _connectionString As String
+        Private ReadOnly _clock As Func(Of DateTime)
 
         ''' <param name="path">app.db のパス（<see cref="Storage.AppDataPaths.AppDatabaseFile"/>）。</param>
-        Public Sub New(path As String)
+        ''' <param name="clock">壊れたファイルを退避するときの名前の日時（テストで差し替える。既定は今の日時）。</param>
+        Public Sub New(path As String, Optional clock As Func(Of DateTime) = Nothing)
             If String.IsNullOrEmpty(path) Then Throw New ArgumentException("パスが空です。", NameOf(path))
             Me.Path = path
+            _clock = If(clock, Function() DateTime.Now)
             _connectionString = New SqliteConnectionStringBuilder With {
                 .DataSource = path,
                 .Mode = SqliteOpenMode.ReadWriteCreate,
@@ -33,6 +36,96 @@ Namespace QuickAccess
 
         ''' <summary>app.db のパス。</summary>
         Public ReadOnly Property Path As String
+
+        ''' <summary>
+        ''' 起動時に使う（04 §11、M1-73a）。ファイルがなければ作る。あれば整合性を確かめ（<c>PRAGMA quick_check</c>）、壊れていれば
+        ''' <c>app.db.broken-&lt;日時&gt;</c> として退避して（<c>-wal</c>・<c>-shm</c> も同じ名前の後ろに付けて退避する）、空で作り直す。
+        ''' 壊れているとみなすのは、整合性の確認で問題が見つかったときと、SQLite が「壊れている」「データベースでない」と返したときだけ。
+        ''' 使用中・権限がない・この版より新しい版で作られた、などのときは、ファイルに触らずに例外にする（呼び出し側は、その起動ではクイックアクセスを
+        ''' 使わない）。バックアップから復元するかを利用者に確かめるのは、呼び出し側（M1-77a）。
+        ''' </summary>
+        ''' <exception cref="NotSupportedException">この版より新しい版で作られたファイル。</exception>
+        ''' <exception cref="SqliteException">開けない（使用中など。壊れている場合を除く）。</exception>
+        ''' <exception cref="IO.IOException">壊れたファイルを退避できない。</exception>
+        ''' <exception cref="UnauthorizedAccessException">壊れたファイルを退避する権限がない。</exception>
+        Public Function InitializeOrRecover() As AppDatabaseOpenResult
+            If Not IO.File.Exists(Path) Then
+                ' app.db がないのに -wal・-shm だけが残っている（前の退避が途中で失敗したなど）なら、先に退避する（SQLite は WAL がどの
+                ' データベースのものかを確かめないので、古い WAL を新しい app.db に読ませない）
+                Dim orphan As String = If(JournalExists(), MoveAside(), Nothing)
+                Initialize()
+                Return New AppDatabaseOpenResult(AppDatabaseOpenStatus.Created, orphan, Nothing)
+            End If
+            Dim problem As String = Nothing
+            Dim [error] As SqliteException = Nothing
+            Try
+                problem = QuickCheck()
+                If problem Is Nothing Then
+                    Initialize()
+                    Return New AppDatabaseOpenResult(AppDatabaseOpenStatus.Opened, Nothing, Nothing)
+                End If
+            Catch ex As SqliteException When IsCorruption(ex)
+                problem = ex.Message
+                [error] = ex
+            End Try
+            Dim brokenCopy As String = MoveAside()
+            Try
+                Initialize()
+            Catch ex As Exception When TypeOf ex Is SqliteException OrElse TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException
+                ' 退避した後で作り直せなかった（ディスクが満杯など）。退避した先が分かるようにする
+                Throw New AppDatabaseRecoveryException(brokenCopy, ex)
+            End Try
+            Return New AppDatabaseOpenResult(AppDatabaseOpenStatus.Recovered, brokenCopy, If(CType([error], Exception), New AppDatabaseCorruptException(problem)))
+        End Function
+
+        ''' <summary>app.db の -wal か -shm が残っているか。</summary>
+        Private Function JournalExists() As Boolean
+            Return IO.File.Exists(Path & "-wal") OrElse IO.File.Exists(Path & "-shm")
+        End Function
+
+        ''' <summary>整合性を確かめる。問題がなければ Nothing、あれば見つかった問題（<c>PRAGMA quick_check</c> の結果）。</summary>
+        Private Function QuickCheck() As String
+            Using connection As SqliteConnection = OpenConnection(), command As SqliteCommand = connection.CreateCommand()
+                command.CommandText = "PRAGMA quick_check;"
+                Dim lines As New List(Of String)()
+                Using reader As SqliteDataReader = command.ExecuteReader()
+                    While reader.Read()
+                        lines.Add(reader.GetString(0))
+                    End While
+                End Using
+                If lines.Count = 1 AndAlso lines(0) = "ok" Then Return Nothing
+                Return If(lines.Count = 0, "quick_check の結果がない", String.Join(" / ", lines))
+            End Using
+        End Function
+
+        ''' <summary>SQLite が「壊れている」（SQLITE_CORRUPT）か「データベースでない」（SQLITE_NOTADB）と返した。</summary>
+        Private Shared Function IsCorruption(ex As SqliteException) As Boolean
+            Const SqliteCorrupt As Integer = 11
+            Const SqliteNotADatabase As Integer = 26
+            Return ex.SqliteErrorCode = SqliteCorrupt OrElse ex.SqliteErrorCode = SqliteNotADatabase
+        End Function
+
+        ''' <summary>
+        ''' 残っている <c>-wal</c>・<c>-shm</c> と app.db を、<c>app.db.broken-yyyyMMdd-HHmmss</c>（同じ名前があれば末尾に -1、-2 …）とその後ろに
+        ''' <c>-wal</c>・<c>-shm</c> を付けた名前に移し、移した先を返す。-wal・-shm を先に、app.db を最後に移す（途中で失敗しても app.db が残り、
+        ''' 次の起動で同じ手順をやり直せる。app.db だけが先に消えて、古い WAL が新しい app.db に読まれることがないように）。
+        ''' 単一インスタンスで動く前提（同時に 2 つが退避しない）。
+        ''' </summary>
+        Private Function MoveAside() As String
+            Dim basePath As String = Path & ".broken-" & _clock().ToString("yyyyMMdd-HHmmss", Globalization.CultureInfo.InvariantCulture)
+            Dim brokenCopy As String = basePath
+            Dim suffix As Integer = 1
+            While IO.File.Exists(brokenCopy) OrElse IO.Directory.Exists(brokenCopy) OrElse
+                  IO.File.Exists(brokenCopy & "-wal") OrElse IO.File.Exists(brokenCopy & "-shm")
+                brokenCopy = basePath & "-" & suffix.ToString(Globalization.CultureInfo.InvariantCulture)
+                suffix += 1
+            End While
+            For Each journal As String In {"-wal", "-shm"}
+                If IO.File.Exists(Path & journal) Then IO.File.Move(Path & journal, brokenCopy & journal)
+            Next
+            If IO.File.Exists(Path) Then IO.File.Move(Path, brokenCopy)
+            Return brokenCopy
+        End Function
 
         ''' <summary>
         ''' ファイルがなければ作り、WAL モードにして、表を作る（版が 0 のとき）。何度呼んでもよい。フォルダはあること。

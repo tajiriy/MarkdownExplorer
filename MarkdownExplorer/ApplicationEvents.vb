@@ -28,6 +28,8 @@ Namespace My
             AppServices.LoadSettings(AddressOf AskUseSettingsBackup, AddressOf NotifySettings)
             ' 名前索引は、裏で読み込み・確認・スキャンを進める（最初のウィンドウを待たせない。04 §4、M1-57）
             AppServices.StartIndex()
+            ' クイックアクセスのデータベースも、裏で開いて整合性を確かめる（04 §11、M1-73a）
+            AppServices.StartQuickAccess()
 #If DEBUG Then
             StartDebugFault()
 #End If

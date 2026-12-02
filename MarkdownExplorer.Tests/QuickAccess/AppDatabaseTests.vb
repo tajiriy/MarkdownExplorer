@@ -68,6 +68,149 @@ Public Class AppDatabaseTests
         End Using
     End Sub
 
+    Private Shared ReadOnly FixedTime As New DateTime(2026, 12, 3, 10, 15, 0)
+
+    ''' <summary>起動時（M1-73a）: なければ作る。あれば整合性を確かめて開く。</summary>
+    <TestMethod>
+    Public Sub CreatesOrOpensOnStartup()
+        Dim path As String = IO.Path.Combine(_folder, "app.db")
+        Dim database As New AppDatabase(path, Function() FixedTime)
+        Dim created As AppDatabaseOpenResult = database.InitializeOrRecover()
+        Assert.AreEqual(AppDatabaseOpenStatus.Created, created.Status)
+        Assert.IsNull(created.BrokenCopyPath)
+        Using connection As SqliteConnection = database.OpenConnection()
+            Execute(connection, "INSERT INTO pin_group (name, sort_order) VALUES ('a', 0);")
+        End Using
+        Dim opened As AppDatabaseOpenResult = database.InitializeOrRecover()
+        Assert.AreEqual(AppDatabaseOpenStatus.Opened, opened.Status)
+        Assert.IsNull(opened.Error)
+        Using connection As SqliteConnection = database.OpenConnection()
+            Assert.AreEqual(1L, CLng(Scalar(connection, "SELECT count(*) FROM pin_group;")))
+        End Using
+        Assert.AreEqual(1, IO.Directory.GetFiles(_folder).Length, "閉じた後は app.db だけ（WAL は書き戻して消える）")
+    End Sub
+
+    ''' <summary>
+    ''' データベースでないファイルは、app.db.broken-&lt;日時&gt; に退避して空で作り直す（04 §11、M1-73a）。残っている -wal・-shm も一緒に退避する
+    ''' （壊れた -wal は SQLite が開いたときに消すこともある）。
+    ''' 同じ名前があれば -1 を付ける。
+    ''' </summary>
+    <TestMethod>
+    Public Sub RecoversFromNonDatabaseFile()
+        Dim path As String = IO.Path.Combine(_folder, "app.db")
+        IO.File.WriteAllText(path, "これはデータベースではない。これはデータベースではない。これはデータベースではない。")
+        IO.File.WriteAllText(path & "-wal", "古い WAL")
+        IO.File.WriteAllText(path & ".broken-20261203-101500", "前に退避したもの")
+        Dim result As AppDatabaseOpenResult = New AppDatabase(path, Function() FixedTime).InitializeOrRecover()
+        Assert.AreEqual(AppDatabaseOpenStatus.Recovered, result.Status)
+        Assert.AreEqual(path & ".broken-20261203-101500-1", result.BrokenCopyPath)
+        Assert.IsInstanceOfType(Of SqliteException)(result.Error)
+        StringAssert.StartsWith(IO.File.ReadAllText(result.BrokenCopyPath), "これはデータベースではない")
+        ' 壊れた -wal は、開いたときに SQLite が消すこともある。残っていれば退避し、新しい app.db の横には残さない
+        If IO.File.Exists(result.BrokenCopyPath & "-wal") Then Assert.AreEqual("古い WAL", IO.File.ReadAllText(result.BrokenCopyPath & "-wal"))
+        Assert.IsFalse(IO.File.Exists(path & "-wal"), "古い WAL を新しい app.db に読ませない")
+        Assert.AreEqual("前に退避したもの", IO.File.ReadAllText(path & ".broken-20261203-101500"), "前に退避したものは上書きしない")
+        Using connection As SqliteConnection = New AppDatabase(path).OpenConnection()
+            Assert.AreEqual(CLng(AppDatabase.SchemaVersion), CLng(Scalar(connection, "PRAGMA user_version;")), "空で作り直した")
+            Assert.AreEqual(0L, CLng(Scalar(connection, "SELECT count(*) FROM usage;")))
+        End Using
+    End Sub
+
+    ''' <summary>
+    ''' app.db がないのに -wal・-shm だけが残っている（前の退避が途中で失敗したなど）ときは、先にそれらを退避してから作る（古い WAL を新しい app.db に
+    ''' 読ませない。M1-73a）。退避の名前は、-shm も含めて同じ名前がないものにする。
+    ''' </summary>
+    <TestMethod>
+    Public Sub MovesOrphanJournalsBeforeCreating()
+        Dim path As String = IO.Path.Combine(_folder, "app.db")
+        IO.File.WriteAllText(path & "-wal", "残っていた WAL")
+        IO.File.WriteAllText(path & "-shm", "残っていた SHM")
+        IO.File.WriteAllText(path & ".broken-20261203-101500-shm", "前の退避の -shm")
+        Dim result As AppDatabaseOpenResult = New AppDatabase(path, Function() FixedTime).InitializeOrRecover()
+        Assert.AreEqual(AppDatabaseOpenStatus.Created, result.Status)
+        Assert.AreEqual(path & ".broken-20261203-101500-1", result.BrokenCopyPath)
+        Assert.AreEqual("残っていた WAL", IO.File.ReadAllText(result.BrokenCopyPath & "-wal"))
+        Assert.AreEqual("残っていた SHM", IO.File.ReadAllText(result.BrokenCopyPath & "-shm"))
+        Assert.IsFalse(IO.File.Exists(result.BrokenCopyPath), "app.db はなかったので、-wal・-shm だけを退避した")
+        Assert.IsFalse(IO.File.Exists(path & "-wal"))
+        Using connection As SqliteConnection = New AppDatabase(path).OpenConnection()
+            Assert.AreEqual(CLng(AppDatabase.SchemaVersion), CLng(Scalar(connection, "PRAGMA user_version;")))
+        End Using
+    End Sub
+
+    ''' <summary>退避の途中で失敗しても（-shm を移せない）、app.db は元の場所に残り（-wal・-shm を先に、app.db を最後に移す）、次の起動でやり直せる。</summary>
+    <TestMethod>
+    Public Sub KeepsDatabaseWhenMovingAsideFails()
+        Dim path As String = IO.Path.Combine(_folder, "app.db")
+        IO.File.WriteAllText(path, "これはデータベースではない。これはデータベースではない。")
+        IO.File.WriteAllText(path & "-shm", "使用中の SHM")
+        Using locked As New IO.FileStream(path & "-shm", IO.FileMode.Open, IO.FileAccess.ReadWrite, IO.FileShare.None)
+            Dim failed As Boolean = False
+            Try
+                Dim unexpected As AppDatabaseOpenResult = New AppDatabase(path, Function() FixedTime).InitializeOrRecover()
+                Assert.Fail("例外にならなかった: " & unexpected.Status.ToString())
+            Catch ex As Exception When TypeOf ex Is IO.IOException OrElse TypeOf ex Is SqliteException
+                failed = True
+            End Try
+            Assert.IsTrue(failed, "退避できない（または開けない）ので例外")
+            StringAssert.StartsWith(IO.File.ReadAllText(path), "これはデータベースではない", "app.db は元の場所に残る")
+        End Using
+        Dim retried As AppDatabaseOpenResult = New AppDatabase(path, Function() FixedTime).InitializeOrRecover()
+        Assert.AreEqual(AppDatabaseOpenStatus.Recovered, retried.Status, "次の起動でやり直せる")
+    End Sub
+
+    ''' <summary>中身の一部が壊れたファイル（整合性の確認で問題が見つかる、または SQLite が壊れていると返す）も、退避して作り直す。</summary>
+    <TestMethod>
+    Public Sub RecoversFromCorruptedPages()
+        Dim path As String = IO.Path.Combine(_folder, "app.db")
+        Dim database As New AppDatabase(path, Function() FixedTime)
+        database.Initialize()
+        Using connection As SqliteConnection = database.OpenConnection()
+            Using transaction As SqliteTransaction = connection.BeginTransaction()
+                For i As Integer = 1 To 3000
+                    Using command As SqliteCommand = connection.CreateCommand()
+                        command.Transaction = transaction
+                        command.CommandText = "INSERT INTO usage (path_key, path, is_folder, score, use_count, last_used_at) VALUES ($key, $path, 0, 1.0, 1, 0);"
+                        command.Parameters.AddWithValue("$key", "D:\DOCS\FILE" & i.ToString(Globalization.CultureInfo.InvariantCulture))
+                        command.Parameters.AddWithValue("$path", "D:\docs\file" & i.ToString(Globalization.CultureInfo.InvariantCulture))
+                        command.ExecuteNonQuery()
+                    End Using
+                Next
+                transaction.Commit()
+            End Using
+        End Using
+        Dim bytes As Byte() = IO.File.ReadAllBytes(path)
+        Assert.IsTrue(bytes.Length > 4096 * 8, "複数のページがある")
+        ' 先頭のページ（ヘッダと表の定義）は残し、途中のページを壊す
+        For i As Integer = 4096 * 3 To 4096 * 6 - 1
+            bytes(i) = &HA5
+        Next
+        IO.File.WriteAllBytes(path, bytes)
+        Dim result As AppDatabaseOpenResult = database.InitializeOrRecover()
+        Assert.AreEqual(AppDatabaseOpenStatus.Recovered, result.Status)
+        Assert.IsNotNull(result.Error)
+        Assert.IsTrue(IO.File.Exists(result.BrokenCopyPath))
+        Using connection As SqliteConnection = database.OpenConnection()
+            Assert.AreEqual(0L, CLng(Scalar(connection, "SELECT count(*) FROM usage;")), "空で作り直した")
+        End Using
+    End Sub
+
+    ''' <summary>使用中で開けない、この版より新しい版で作られた、などのときは、ファイルに触らずに例外にする（壊れているとはみなさない）。</summary>
+    <TestMethod>
+    Public Sub LeavesUnreadableFilesAlone()
+        Dim path As String = IO.Path.Combine(_folder, "app.db")
+        Dim database As New AppDatabase(path, Function() FixedTime)
+        database.Initialize()
+        Using connection As SqliteConnection = database.OpenConnection()
+            Execute(connection, "PRAGMA user_version = " & (AppDatabase.SchemaVersion + 1).ToString(Globalization.CultureInfo.InvariantCulture) & ";")
+        End Using
+        Assert.ThrowsExactly(Of NotSupportedException)(Function() database.InitializeOrRecover())
+        Using locked As New IO.FileStream(path, IO.FileMode.Open, IO.FileAccess.ReadWrite, IO.FileShare.None)
+            Assert.ThrowsExactly(Of SqliteException)(Function() database.InitializeOrRecover(), "使用中")
+        End Using
+        CollectionAssert.AreEqual({path}, IO.Directory.GetFiles(_folder), "退避していない")
+    End Sub
+
     ''' <summary>この版より新しい版で作られたファイルは、書き換えずに例外にする。閉じたらファイルを放す（消せる）。</summary>
     <TestMethod>
     Public Sub RejectsNewerSchemaAndReleasesFile()

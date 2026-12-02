@@ -1,12 +1,13 @@
 ﻿Imports MarkdownExplorer.Core.Index
 Imports MarkdownExplorer.Core.Logging
+Imports MarkdownExplorer.Core.QuickAccess
 Imports MarkdownExplorer.Core.Settings
 Imports MarkdownExplorer.Core.Storage
 Imports MarkdownExplorer.Platform
 
 ''' <summary>
-''' アプリ全体で 1 つずつ使うもの（保存先、ログ、設定、名前索引）。起動時に <see cref="Initialize"/>・<see cref="LoadSettings"/>・<see cref="StartIndex"/>、
-''' 終了時に <see cref="Shutdown"/> を呼ぶ。
+''' アプリ全体で 1 つずつ使うもの（保存先、ログ、設定、名前索引、クイックアクセスのデータベース）。起動時に <see cref="Initialize"/>・
+''' <see cref="LoadSettings"/>・<see cref="StartIndex"/>・<see cref="StartQuickAccess"/>、終了時に <see cref="Shutdown"/> を呼ぶ。
 ''' </summary>
 Friend NotInheritable Class AppServices
 
@@ -48,6 +49,78 @@ Friend NotInheritable Class AppServices
             Log.Write(LogLevel.Error, "名前索引のサービスを始められなかった", ex)
         End Try
     End Sub
+
+    ''' <summary>クイックアクセスのデータベースを開いた結果（<see cref="StartQuickAccess"/>。M1-73a）。</summary>
+    Friend NotInheritable Class QuickAccessStartup
+
+        Friend Sub New(database As AppDatabase, openResult As AppDatabaseOpenResult)
+            Me.Database = database
+            Me.OpenResult = openResult
+        End Sub
+
+        ''' <summary>app.db（開けなかったときは Nothing。その起動ではクイックアクセスを使わない）。</summary>
+        Friend ReadOnly Property Database As AppDatabase
+
+        ''' <summary>
+        ''' 開いた結果（開けなかったときは Nothing）。壊れていて退避して作り直したとき（Recovered）は、バックアップのピンから復元するかを確かめる（M1-77a）。
+        ''' </summary>
+        Friend ReadOnly Property OpenResult As AppDatabaseOpenResult
+
+    End Class
+
+    Private Shared ReadOnly NotStarted As Task(Of QuickAccessStartup) = Task.FromResult(New QuickAccessStartup(Nothing, Nothing))
+    Private Shared _quickAccess As Task(Of QuickAccessStartup) = NotStarted
+
+    ''' <summary>
+    ''' クイックアクセスのデータベースを開き終えたら、その結果を返す Task（<see cref="StartQuickAccess"/> の前は、データベースのない結果）。
+    ''' データベースと、開いた結果（壊れていたかどうか）は、この Task の結果として一緒に受け取る。
+    ''' </summary>
+    Friend Shared ReadOnly Property QuickAccess As Task(Of QuickAccessStartup)
+        Get
+            Return Threading.Volatile.Read(_quickAccess)
+        End Get
+    End Property
+
+    ''' <summary>
+    ''' クイックアクセスのデータベース（app.db）を、UI スレッドの外で開く（04 §11、M1-73a）。なければ作り、壊れていれば退避して空で作り直す。
+    ''' 開けない（使用中・権限がない・新しい版で作られた）ときは記録して、その起動ではクイックアクセスを使わない（ファイルには触らない）。
+    ''' 起動時に 1 回だけ呼ぶ（2 回目以降は何もしない）。
+    ''' </summary>
+    Friend Shared Sub StartQuickAccess()
+        If Threading.Interlocked.Exchange(_quickAccessStarted, 1) <> 0 Then
+            Log.Write(LogLevel.Warning, "クイックアクセスのデータベースを 2 回開こうとした（2 回目は何もしない）")
+            Return
+        End If
+        Dim path As String = _paths.AppDatabaseFile
+        Threading.Volatile.Write(_quickAccess, Task.Run(Function() OpenAppDatabase(path)))
+    End Sub
+
+    Private Shared _quickAccessStarted As Integer
+
+    Private Shared Function OpenAppDatabase(path As String) As QuickAccessStartup
+        Try
+            IO.Directory.CreateDirectory(IO.Path.GetDirectoryName(path))
+            Dim database As New AppDatabase(path)
+            Dim result As AppDatabaseOpenResult = database.InitializeOrRecover()
+            Select Case result.Status
+                Case AppDatabaseOpenStatus.Opened
+                    Log.Write(LogLevel.Info, "app.db を開いた: " & path)
+                Case AppDatabaseOpenStatus.Created
+                    Log.Write(LogLevel.Info, "app.db を作った: " & path)
+                    If result.BrokenCopyPath IsNot Nothing Then Log.Write(LogLevel.Warning, "app.db がないのに残っていた -wal・-shm を退避した: " & result.BrokenCopyPath)
+                Case AppDatabaseOpenStatus.Recovered
+                    Log.Write(LogLevel.Warning, "app.db が壊れていたので退避し、空で作り直した: " & result.BrokenCopyPath, result.Error)
+            End Select
+            Return New QuickAccessStartup(database, result)
+        Catch ex As Exception When TypeOf ex Is NotSupportedException OrElse TypeOf ex Is Data.Common.DbException OrElse TypeOf ex Is AppDatabaseRecoveryException OrElse
+                                   TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException
+            Log.Write(LogLevel.Error, "app.db を開けなかった。この起動ではクイックアクセスを使わない: " & path, ex)
+            Return New QuickAccessStartup(Nothing, Nothing)
+        Catch ex As Exception
+            Log.Write(LogLevel.Error, "app.db を開く途中で想定外のエラー。この起動ではクイックアクセスを使わない: " & path, ex)
+            Return New QuickAccessStartup(Nothing, Nothing)
+        End Try
+    End Function
 
     Private Sub New()
     End Sub
