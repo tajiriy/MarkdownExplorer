@@ -68,7 +68,7 @@ MarkdownExplorer は、快適なファイルエクスプローラと Markdown �
 | ランタイム | .NET Framework 4.8。64bit で実行する |
 | プロジェクト形式 | 本体は旧形式の vbproj（ToolsVersion 15.0）、ソリューションは `.slnx`。NuGet は PackageReference で管理する |
 | Markdown | Markdig → HtmlSanitizer → WebView2。highlight.js・Mermaid・KaTeX・CSS は同梱し、オフラインで動かす |
-| データ | SQLite（FTS5 + trigram が必須。パッケージは T4 で決める）、設定は JSON（ライブラリは未定） |
+| データ | SQLite（FTS5 + trigram が必須。パッケージは `Microsoft.Data.Sqlite` 10.x。11.0 以降は net48 で使えない。技術検証 T4）、設定は JSON（ライブラリは未定） |
 | Windows 連携 | P/Invoke（`FindFirstFileExW`、`SHGetFileInfo`、`ShellExecuteEx` など）、COM（`IContextMenu`、`IPreviewHandler`、`IFileOperation`、`IShellLink`） |
 
 - .NET Framework 4.8 は意図して選んだもの。.NET 10・C#・WPF への移行は、具体的な制約にぶつかるまで提案しない（05 §4）。

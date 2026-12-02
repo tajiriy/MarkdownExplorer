@@ -10,7 +10,7 @@
 | Web 表示 | Microsoft Edge WebView2（NuGet: `Microsoft.Web.WebView2`） | Evergreen Runtime（Windows 11 は標準搭載） |
 | Markdown → HTML | Markdig | .NET Standard 2.0 対応のため .NET Framework 4.8 で使える |
 | HTML サニタイズ | HtmlSanitizer | |
-| データベース | SQLite（FTS5 + trigram トークナイザが必須） | パッケージ（`Microsoft.Data.Sqlite`／`System.Data.SQLite`）は技術検証 T4 で決定 |
+| データベース | SQLite（FTS5 + trigram トークナイザが必須） | `Microsoft.Data.Sqlite` 10.x（依存の `SQLitePCLRaw` がネイティブの SQLite を持つ。11.0 以降は netstandard2.0 をやめたので 10.x に留める。技術検証 T4） |
 | 設定ファイル | JSON（`System.Text.Json` または `Newtonsoft.Json`） | .NET Framework では NuGet で追加 |
 | 同梱 JS/CSS | highlight.js、Mermaid、KaTeX、GitHub 風 CSS | オフラインで動作させるため同梱 |
 | Windows API | P/Invoke: `FindFirstFileExW`、`SHGetFileInfo`、`ShellExecuteEx` など／COM: `IContextMenu`、`IPreviewHandler`、`IFileOperation`、`IShellLink` | |
