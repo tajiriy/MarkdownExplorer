@@ -18,6 +18,58 @@ Public Class SearchQueryTests
         Assert.IsTrue(SearchQuery.Parse(Nothing).IsEmpty)
     End Sub
 
+    Private Shared Function Groups(query As SearchQuery) As String()
+        Return query.Groups.Select(Function(group) group.ToString()).ToArray()
+    End Function
+
+    ''' <summary>
+    ''' OR（<c>|</c>）は AND（空白）より強く結び付く（02 §3.4、M1-63）: <c>a b|c</c> は「a、かつ（b または c）」。<c>|</c> の前後の空白、先頭・末尾・続けた
+    ''' <c>|</c>、引用符の中の <c>|</c>。
+    ''' </summary>
+    <TestMethod>
+    Public Sub BindsOrTighterThanAnd()
+        Dim query As SearchQuery = SearchQuery.Parse("a b|c")
+        CollectionAssert.AreEqual({"a", "b|c"}, Groups(query))
+        Assert.AreEqual(2, query.Groups(1).Alternatives.Count)
+        CollectionAssert.AreEqual({"xlsx|xlsm"}, Groups(SearchQuery.Parse("xlsx|xlsm")))
+        CollectionAssert.AreEqual({"a|b", "c"}, Groups(SearchQuery.Parse("a | b c")))
+        CollectionAssert.AreEqual({"a|b"}, Groups(SearchQuery.Parse("a |b")))
+        CollectionAssert.AreEqual({"a|b"}, Groups(SearchQuery.Parse("a| b")))
+        CollectionAssert.AreEqual({"a|b"}, Groups(SearchQuery.Parse("a||b")))
+        CollectionAssert.AreEqual({"a"}, Groups(SearchQuery.Parse("|a|")))
+        Assert.IsTrue(SearchQuery.Parse(" | ").IsEmpty)
+        CollectionAssert.AreEqual({"""a|b"""}, Groups(SearchQuery.Parse("""a|b""")), "引用符の中の | は文字")
+        CollectionAssert.AreEqual({"""a b""|c"}, Groups(SearchQuery.Parse("""a b""|c")))
+        ' re: の語は | で切らない（正規表現の選択）。空白では切る
+        CollectionAssert.AreEqual({"re:^(a|b)$", "md"}, SearchQuery.Parse("re:^(a|b)$ md").Terms.Select(Function(term) term.Text).ToArray())
+        Assert.AreEqual("RE:x|y", SearchQuery.Parse("!RE:x|y").Terms.Single().Text)
+        ' 全角の ｜ は演算子にしない
+        Assert.AreEqual("a｜b", SearchQuery.Parse("a｜b").Terms.Single().Text)
+    End Sub
+
+    ''' <summary>
+    ''' 語の頭の <c>!</c> は除外（M1-63）。引用した語句・OR の中の語にも付けられる。語の途中の <c>!</c> は文字。<c>!</c> だけの語は捨てる。
+    ''' </summary>
+    <TestMethod>
+    Public Sub ParsesNegation()
+        Dim query As SearchQuery = SearchQuery.Parse("readme !node_modules")
+        CollectionAssert.AreEqual({"readme", "!node_modules"}, Groups(query))
+        Assert.IsFalse(query.Terms(0).Negated)
+        Assert.IsTrue(query.Terms(1).Negated)
+        Assert.AreEqual("node_modules", query.Terms(1).Text)
+        Dim phrase As QueryTerm = SearchQuery.Parse("!""a b""").Terms.Single()
+        Assert.IsTrue(phrase.Negated)
+        Assert.IsTrue(phrase.Quoted)
+        Assert.AreEqual("a b", phrase.Text)
+        CollectionAssert.AreEqual({"a|!b"}, Groups(SearchQuery.Parse("a|!b")))
+        CollectionAssert.AreEqual({"!~$*"}, Groups(SearchQuery.Parse("!~$*")))
+        Assert.AreEqual("a!b", SearchQuery.Parse("a!b").Terms.Single().Text)
+        Assert.IsFalse(SearchQuery.Parse("a!b").Terms.Single().Negated)
+        CollectionAssert.AreEqual({"x"}, Groups(SearchQuery.Parse("! x !")))
+        Assert.AreEqual("""!a""", SearchQuery.Parse("""!a""").Terms.Single().ToString(), "引用符の中の ! は文字")
+        Assert.IsFalse(SearchQuery.Parse("！重要").Terms.Single().Negated, "全角の ！ は演算子にしない")
+    End Sub
+
     ''' <summary>
     ''' 引用符の中の空白（全角も）は語の一部。閉じる引用符がなければ最後まで。空の引用は捨てる。隣り合った断片（引用の前後の文字・続けた引用）は
     ''' つないで 1 つの語にする（07 §1 #44）。
