@@ -187,6 +187,41 @@ Friend NotInheritable Class AppServices
         End Try
     End Function
 
+    ''' <summary>利用の記録を 1 本ずつ書く（データベースへの書き込みを重ねない）。</summary>
+    Private Shared ReadOnly UsageGate As New Threading.SemaphoreSlim(1, 1)
+
+    ''' <summary>
+    ''' 利用（「よく使う」「最近使った」）を記録する（02 §4.3・§4.4、M1-91）。数えるかどうかは呼び出し側が決める（<see cref="UsagePolicy"/>）。
+    ''' UI スレッドの外で、1 本ずつ書く（すぐ戻る）。パスの表記は、割り当てたドライブと共有のうち索引のルートの表記にそろえる（07 §1 #71）。
+    ''' データベースを開けなかったときは記録しない。書けなかったら記録して続ける（利用者の操作は止めない）。
+    ''' </summary>
+    Friend Shared Sub RecordUsage(path As String, isFolder As Boolean)
+        If String.IsNullOrEmpty(path) Then Return
+        Task.Run(
+            Async Function()
+                Await UsageGate.WaitAsync().ConfigureAwait(False)
+                Try
+                    Dim startup As QuickAccessStartup = Await QuickAccess.ConfigureAwait(False)
+                    If startup.Usage Is Nothing OrElse startup.Recent Is Nothing Then Return
+                    Dim service As IndexService = Index
+                    Dim isInsideRoot As Func(Of String, Boolean) = If(service Is Nothing, Nothing, New Func(Of String, Boolean)(AddressOf service.IsInsideRoot))
+                    Dim recorded As String = path
+                    Try
+                        recorded = UsagePolicy.ResolvePath(path, AddressOf NetworkDriveNotation.Alternatives, isInsideRoot)
+                    Catch ex As Exception When TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException OrElse TypeOf ex Is ComponentModel.Win32Exception
+                        ' 読み替えは記録の精度を上げる補助。できなくても、そのままの表記で記録する
+                        Log.Write(LogLevel.Warning, "割り当てたドライブと共有の表記を読み替えられなかった（そのままの表記で記録する）: " & path, ex)
+                    End Try
+                    startup.Usage.RecordUse(recorded, isFolder)
+                    startup.Recent.RecordUse(recorded, isFolder)
+                Catch ex As Exception
+                    Log.Write(LogLevel.Warning, "利用を記録できなかった: " & path, ex)
+                Finally
+                    UsageGate.Release()
+                End Try
+            End Function)
+    End Sub
+
     ''' <summary>
     ''' ピン・グループを自動でバックアップする（変わったときに、変えたスレッド〔UI スレッドの外〕で呼ぶ。04 §11、M1-77）。書けなくても、ピンの変更は
     ''' 済んでいるので、記録して続ける。

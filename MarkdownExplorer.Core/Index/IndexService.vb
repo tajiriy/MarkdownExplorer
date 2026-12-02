@@ -215,6 +215,20 @@ Namespace Index
         End Property
 
         ''' <summary>
+        ''' path が、使えるルートのどれかの中（ルートそのものも）か（利用を記録するパスの表記をそろえるときに使う。07 §1 #71、M1-91）。除外ルールは見ない。
+        ''' 起動の流れでルートを決める前は False。どのスレッドから呼んでもよい（このサービスのロックを短く取るだけ。I/O はしない）。
+        ''' </summary>
+        Public Function IsInsideRoot(path As String) As Boolean
+            Dim normalized As String = FolderPath.Normalize(path)
+            If normalized Is Nothing Then Return False
+            SyncLock _gate
+                If _layout Is Nothing Then Return False
+                Dim owner As IndexRoot = _layout.OwnerOf(normalized)
+                Return owner IsNot Nothing AndAlso _layout.Roots.Contains(owner)
+            End SyncLock
+        End Function
+
+        ''' <summary>
         ''' 未接続（フォルダがないときも）のルートの、索引でのルートの番号（<see cref="NameIndex.GetRootId"/>）。検索結果で、そのルートの項目をグレー表示する
         ''' （02 §2.7、M1-90）。起動の途中（ルートを決める前）は空。どのスレッドから呼んでもよい（索引〔IndexStore〕の読み取りのロックは取らず、
         ''' このサービスのロックを短く取るだけ。I/O はしない）。

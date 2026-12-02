@@ -790,11 +790,12 @@ Partial Public Class ExplorerForm
         If row.Kind = SearchRowKind.Header Then Return
         Dim parent As String = FolderPath.GetParent(row.FullPath)
         If parent Is Nothing Then
-            If row.IsFolder Then NavigateTo(row.FullPath)
+            If row.IsFolder Then NavigateTo(row.FullPath, NavigationSource.SearchResult)
             Return
         End If
         ' 親フォルダを開けなかったら、見つからなければ索引から消す（M1-89a）
-        LoadFolder(parent, -1, FolderPath.GetName(row.FullPath), failed:=Sub(ex) HandleSearchOpenFailure(parent, ex))
+        ' 検索結果から移ったフォルダとして、利用として数える（M1-91）
+        LoadFolder(parent, -1, FolderPath.GetName(row.FullPath), failed:=Sub(ex) HandleSearchOpenFailure(parent, ex), usage:=NavigationSource.SearchResult)
     End Sub
 
     ''' <summary>検索ボックスの入力を、検索せずに消す。</summary>

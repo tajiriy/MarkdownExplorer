@@ -386,6 +386,20 @@ Public Class IndexServiceTests
         End Using
     End Sub
 
+    ''' <summary>パスが使えるルートの中か（利用を記録する表記をそろえる。07 §1 #71、M1-91）。ルートそのもの・中は True、外・相対パスは False。</summary>
+    <TestMethod>
+    Public Sub TellsWhetherPathIsInsideRoot()
+        Using fixture As New Fixture()
+            Dim service As IndexService = fixture.Restart()
+            For Each path As String In {"C:\data", "c:\DATA\docs\b.md", "\\nas\share", "\\NAS\share\c.md", "C:\data\not-scanned-yet"}
+                Assert.IsTrue(service.IsInsideRoot(path), path)
+            Next
+            For Each path As String In {"C:\", "C:\database", "D:\data", "\\nas\other", "relative\path", ""}
+                Assert.IsFalse(service.IsInsideRoot(path), path)
+            Next
+        End Using
+    End Sub
+
     ''' <summary>未接続（フォルダがないときも）のルートの番号を返す（検索結果のグレー表示。02 §2.7、M1-90）。つながったら外れる。</summary>
     <TestMethod>
     Public Sub ReportsUnavailableRootIds()

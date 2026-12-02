@@ -101,11 +101,12 @@ Public Class HostForm
     ''' 新しいエクスプローラウィンドウで folder を開く（M1-24。Ctrl+N・中クリック）。開けなかったら記録して知らせる
     ''' （ほかのウィンドウは開いたままなので、アプリは止めない）。
     ''' </summary>
-    Friend Sub OpenExplorerWindow(folder As String, Optional opener As Form = Nothing)
+    Friend Sub OpenExplorerWindow(folder As String, Optional opener As Form = Nothing, Optional source As NavigationSource = NavigationSource.None)
         ' ホストが閉じる途中（見えるウィンドウを閉じている間）は開かない
         If _closingWindows OrElse IsDisposed Then Return
         Try
-            OpenWindow(New ExplorerForm() With {.InitialFolder = folder, .PlacementSource = opener})
+            ' 最初のフォルダは、開いた元の種類で利用として数える（M1-91。Ctrl+N は数えない）
+            OpenWindow(New ExplorerForm() With {.InitialFolder = folder, .PlacementSource = opener, .InitialSource = source})
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Error, "新しいウィンドウを開けなかった: " & folder, ex)
             Dim logFolder As String = If(AppServices.Paths Is Nothing, Nothing, AppServices.Paths.LogsFolder)

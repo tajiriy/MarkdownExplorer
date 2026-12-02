@@ -2,6 +2,7 @@
 Imports MarkdownExplorer.Core.FileSystem
 Imports MarkdownExplorer.Core.Index
 Imports MarkdownExplorer.Core.Logging
+Imports MarkdownExplorer.Core.QuickAccess
 Imports MarkdownExplorer.Core.Settings
 Imports MarkdownExplorer.Platform
 
@@ -70,6 +71,12 @@ Public Class ExplorerForm
     Friend Property FocusSearchOnStart As Boolean
 
     ''' <summary>
+    ''' 最初のフォルダへ移った操作の種類（利用として数えるか。02 §4.3、M1-91）。起動時のフォルダ・Ctrl+N は None（数えない）、中クリックで開いたときは、
+    ''' 開いた元の種類（検索結果・一覧など）。表示する前にホストが設定する。
+    ''' </summary>
+    Friend Property InitialSource As NavigationSource
+
+    ''' <summary>
     ''' このウィンドウを開いたウィンドウ（Ctrl+N・中クリック。M1-24）。あれば、その大きさと最大化を引き継いで少しずらして出す（M1-25）。
     ''' なければ、最後に閉じたウィンドウの位置と大きさ（設定）で出す。
     ''' </summary>
@@ -98,7 +105,7 @@ Public Class ExplorerForm
         InitializeSidebar()
         StartIndexStatus()
         StartSearch()
-        NavigateTo(If(InitialFolder, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)))
+        NavigateTo(If(InitialFolder, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)), InitialSource)
         ' 開いたときのフォーカス（02 §3.1）。検索ボックスなら、フォーカスが来たときに候補を出す（SearchBox_Enter）。フォルダは読み込んだ後も、Esc で見られる
         ActiveControl = If(FocusSearchOnStart, DirectCast(SearchBox, Control), ItemList)
     End Sub
@@ -219,6 +226,34 @@ Public Class ExplorerForm
         LoadFolder(path, -1, Nothing)
     End Sub
 
+    ''' <summary>フォルダを開く（source は移った操作の種類。利用として数えるかを決める。02 §4.3、M1-91）。</summary>
+    Friend Sub NavigateTo(path As String, source As NavigationSource)
+        LoadFolder(path, -1, Nothing, usage:=source)
+    End Sub
+
+    ''' <summary>
+    ''' フォルダへ移り終えた（M1-91）。source によって、すぐ、または <see cref="UsagePolicy.DwellTime"/> 表示し続けたら、利用として記録する
+    ''' （その間に別のフォルダへ移ったら数えない。ウィンドウを閉じたときも数えない）。
+    ''' </summary>
+    Private Sub NoteNavigation(path As String, source As NavigationSource)
+        Select Case UsagePolicy.TimingOf(source)
+            Case UsageTiming.Immediately
+                AppServices.RecordUsage(path, True)
+            Case UsageTiming.AfterDwell
+                ' 表示し続けたかは、別のフォルダを表示したか（_folderShownVersion）で見る（同じフォルダの読み直し〔Ctrl+H など〕・開けなかった移動では途切れない）
+                Dim version As Integer = _folderShownVersion
+                Task.Delay(UsagePolicy.DwellTime).ContinueWith(
+                    Sub(done) PostToUi(
+                        Sub()
+                            If IsDisposed OrElse version <> _folderShownVersion OrElse Not String.Equals(CurrentFolder, path, StringComparison.OrdinalIgnoreCase) Then Return
+                            AppServices.RecordUsage(path, True)
+                        End Sub))
+        End Select
+    End Sub
+
+    ''' <summary>別のフォルダを表示した回数（利用の 3 秒の判定に使う。M1-91）。</summary>
+    Private _folderShownVersion As Integer
+
     ''' <summary>
     ''' サイドバーを用意する（02 §4.1。今はドライブの節だけ。ピン留め・よく使う・最近使ったは M1-9x で上に足す）。
     ''' アイコンは OS の小さいアイコンの大きさにする。0 番は節の見出し用の空の絵。
@@ -299,8 +334,9 @@ Public Class ExplorerForm
     Private Sub SidebarTree_NodeMouseClick(sender As Object, e As TreeNodeMouseClickEventArgs) Handles SidebarTree.NodeMouseClick
         Dim path As String = TryCast(e.Node.Tag, String)
         If path Is Nothing Then Return
-        If e.Button = MouseButtons.Left Then NavigateTo(path)
-        If e.Button = MouseButtons.Middle Then OpenNewWindow(path)
+        ' 今のサイドバーの項目は「ドライブ／ネットワーク」だけ（ピン・よく使う・最近使ったは M1-92〜M1-96a で、それぞれの種類を渡す）
+        If e.Button = MouseButtons.Left Then NavigateTo(path, NavigationSource.Drive)
+        If e.Button = MouseButtons.Middle Then OpenNewWindow(path, NavigationSource.Drive)
     End Sub
 
     Private Sub SidebarTree_KeyDown(sender As Object, e As KeyEventArgs) Handles SidebarTree.KeyDown
@@ -308,7 +344,7 @@ Public Class ExplorerForm
         Dim path As String = TryCast(SidebarTree.SelectedNode.Tag, String)
         If path Is Nothing Then Return
         e.SuppressKeyPress = True
-        NavigateTo(path)
+        NavigateTo(path, NavigationSource.Drive)
     End Sub
 
     ''' <summary>
@@ -320,7 +356,8 @@ Public Class ExplorerForm
     ''' 選択（複数でも）・フォーカス・一番上の行を保つ。
     ''' </summary>
     Private Async Sub LoadFolder(path As String, historyIndex As Integer, selectName As String, Optional refresh As Boolean = False,
-                                 Optional restoreView As SearchView = Nothing, Optional failed As Action(Of Exception) = Nothing)
+                                 Optional restoreView As SearchView = Nothing, Optional failed As Action(Of Exception) = Nothing,
+                                 Optional usage As NavigationSource = NavigationSource.None)
         If Not refresh Then _navigationVersion += 1
         _pendingHistoryIndex = historyIndex
         If _loadCancellation IsNot Nothing Then _loadCancellation.Cancel()
@@ -351,7 +388,10 @@ Public Class ExplorerForm
             ' 検索結果・候補から移るなら、その表示を履歴に残す（「戻る」で出し直す。02 §3.8、M1-89）
             Dim leavingView As SearchView = If(Not refresh AndAlso Not keepResults, CaptureSearchView(), Nothing)
             ShowContents(contents, updateList:=Not keepResults)
+            If Not samePath Then _folderShownVersion += 1
             UpdateHistory(path, historyIndex, leavingName, leavingView, keepResults)
+            ' 利用として数える（移った操作の種類による。02 §4.3、M1-91）
+            If Not refresh Then NoteNavigation(path, usage)
             If keepResults Then
                 ' 一覧は検索結果のまま
             ElseIf restoreView IsNot Nothing Then
@@ -555,9 +595,10 @@ Public Class ExplorerForm
     ''' 新しいエクスプローラウィンドウで folder を開く（02 §5.3、M1-24）。ウィンドウはホストが開いて数える（04 §10）ので、ホストに頼む。
     ''' folder が Nothing なら既定のフォルダ（%USERPROFILE%）。
     ''' </summary>
-    Private Sub OpenNewWindow(folder As String)
+    Private Sub OpenNewWindow(folder As String, Optional source As NavigationSource = NavigationSource.None)
         Dim host As HostForm = My.Application.Host
-        If host IsNot Nothing Then host.OpenExplorerWindow(folder, Me)
+        ' 新しいウィンドウの最初のフォルダも、開いた元の種類で利用として数える（M1-91）
+        If host IsNot Nothing Then host.OpenExplorerWindow(folder, Me, source)
     End Sub
 
     ''' <summary>一覧のフォルダの中クリックで、そのフォルダを新しいウィンドウで開く（M1-24）。ファイルの中クリック（ビューワ）は M2-50。</summary>
@@ -567,13 +608,13 @@ Public Class ExplorerForm
         If hit.Item Is Nothing Then Return
         If IsShowingResults Then
             If hit.Item.Index < _resultRows.Count AndAlso _resultRows(hit.Item.Index).Kind = Core.Search.SearchRowKind.Item AndAlso _resultRows(hit.Item.Index).IsFolder Then
-                OpenNewWindow(_resultRows(hit.Item.Index).FullPath)
+                OpenNewWindow(_resultRows(hit.Item.Index).FullPath, NavigationSource.SearchResult)
             End If
             Return
         End If
         If hit.Item.Index >= _contents.Entries.Count Then Return
         Dim entry As FileEntry = _contents.Entries(hit.Item.Index)
-        If OpenAction.For(entry) = OpenActionKind.Navigate Then OpenNewWindow(IO.Path.Combine(_contents.Path, entry.Name))
+        If OpenAction.For(entry) = OpenActionKind.Navigate Then OpenNewWindow(IO.Path.Combine(_contents.Path, entry.Name), NavigationSource.List)
     End Sub
 
     ''' <summary>
@@ -1194,15 +1235,16 @@ Public Class ExplorerForm
         End Try
         ' 確かめている間に、利用者が別のフォルダへ移ったら何もしない
         If IsDisposed OrElse version <> _navigationVersion Then Return
+        ' アドレスバーへの入力から移ったフォルダは、利用として数える（02 §4.3、M1-91。ファイルを入れたときは、そのファイルのあるフォルダ）
         Select Case kind
             Case AddressTarget.Folder
-                NavigateTo(path)
+                NavigateTo(path, NavigationSource.AddressBar)
             Case AddressTarget.File
                 Dim parent As String = FolderPath.GetParent(path)
-                If parent IsNot Nothing Then LoadFolder(parent, -1, IO.Path.GetFileName(path))
+                If parent IsNot Nothing Then LoadFolder(parent, -1, IO.Path.GetFileName(path), usage:=NavigationSource.AddressBar)
             Case Else
                 ' ない・切断・アクセス拒否のときも、フォルダとして開いてみて、その結果（理由）をステータスバーに出す
-                NavigateTo(path)
+                NavigateTo(path, NavigationSource.AddressBar)
         End Select
     End Sub
 
@@ -1425,20 +1467,23 @@ Public Class ExplorerForm
     ''' <summary>
     ''' fullPath の項目 entry を開く（<see cref="OpenEntry"/>。検索結果の行からも。M1-85）。fromSearch（検索結果・候補から開いた）なら、開けなかったときに
     ''' 見つからなければ索引から消して知らせる（02 §2.6 の「開けなかったとき」、M1-89a）。
+    ''' 利用として数える（02 §4.3、M1-91）: ファイルは開けたらすぐ。フォルダは、検索結果からならすぐ、一覧からなら 3 秒表示してから。
     ''' </summary>
     Private Async Sub OpenItem(fullPath As String, entry As FileEntry, Optional fromSearch As Boolean = False)
         Dim action As OpenActionKind = OpenAction.For(entry)
+        Dim source As NavigationSource = If(fromSearch, NavigationSource.SearchResult, NavigationSource.List)
         If action = OpenActionKind.Navigate Then
             If fromSearch Then
-                LoadFolder(fullPath, -1, Nothing, failed:=Sub(ex) HandleSearchOpenFailure(fullPath, ex))
+                LoadFolder(fullPath, -1, Nothing, failed:=Sub(ex) HandleSearchOpenFailure(fullPath, ex), usage:=source)
             Else
-                NavigateTo(fullPath)
+                NavigateTo(fullPath, source)
             End If
             Return
         End If
         Try
-            If action = OpenActionKind.OpenShortcut AndAlso Await NavigateToShortcutTargetAsync(fullPath) Then Return
+            If action = OpenActionKind.OpenShortcut AndAlso Await NavigateToShortcutTargetAsync(fullPath, source) Then Return
             Await ShellLauncher.OpenAsync(fullPath, Handle)
+            AppServices.RecordUsage(fullPath, False)
         Catch ex As Exception
             ' Win32Exception は想定内（ない・アクセス拒否・関連付けの失敗など）。OS がダイアログを出すこともあるが、記録とステータスバーにも残す
             If TypeOf ex Is ComponentModel.Win32Exception Then
@@ -1456,7 +1501,7 @@ Public Class ExplorerForm
     ''' （呼び出し側が .lnk を OS に開かせる。壊れた .lnk やなくなったリンク先は、OS が知らせる）。
     ''' 解決している間（切断した NAS で数秒かかることがある）に利用者が別のフォルダへ移ったら、移動せずに True を返す。
     ''' </summary>
-    Private Async Function NavigateToShortcutTargetAsync(linkPath As String) As Task(Of Boolean)
+    Private Async Function NavigateToShortcutTargetAsync(linkPath As String, source As NavigationSource) As Task(Of Boolean)
         Dim version As Integer = _navigationVersion
         Dim target As ShortcutTarget
         Try
@@ -1470,7 +1515,8 @@ Public Class ExplorerForm
         If IsDisposed Then Return True
         If target Is Nothing OrElse Not target.IsDirectory Then Return False
         ' 待っている間に利用者が別のフォルダへ移ったら、リンク先へは移らない（ファイルを指すものは、上で開かせている）
-        If version = _navigationVersion Then NavigateTo(target.Path)
+        ' リンク先のフォルダは、ショートカットを開いた元の種類で利用として数える（M1-91）
+        If version = _navigationVersion Then NavigateTo(target.Path, source)
         Return True
     End Function
 

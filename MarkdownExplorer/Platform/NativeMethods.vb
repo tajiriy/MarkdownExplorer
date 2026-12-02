@@ -32,6 +32,18 @@ Namespace Platform
             Return CInt((lParam.ToInt64() >> 16) And &HFFFFL) And Not FAPPCOMMAND_MASK
         End Function
 
+        ''' <summary>WNetGetConnection の結果: 成功。</summary>
+        Friend Const NO_ERROR As Integer = 0
+        ''' <summary>WNetGetConnection の結果: 覚えている接続だが、今はつながっていない（共有の名前は返る）。</summary>
+        Friend Const ERROR_CONNECTION_UNAVAIL As Integer = 1201
+        ''' <summary>WNetGetConnection の結果: バッファーが足りない（必要な長さが返る）。</summary>
+        Friend Const ERROR_MORE_DATA As Integer = 234
+
+        ''' <summary>割り当てたドライブ（<c>Z:</c>）の共有の名前（<c>\\server\share</c>）を返す（M1-91）。ネットワークを引くことがあるので、UI スレッドからは呼ばない。</summary>
+        <DllImport("mpr.dll", CharSet:=CharSet.Unicode, EntryPoint:="WNetGetConnectionW")>
+        Friend Shared Function WNetGetConnection(localName As String, remoteName As System.Text.StringBuilder, ByRef length As Integer) As Integer
+        End Function
+
         ''' <summary>変換中の文字列（ImmGetCompositionString の GCS_COMPSTR）。</summary>
         Private Const GCS_COMPSTR As Integer = &H8
 
