@@ -31,6 +31,7 @@
 - **完了の条件を満たす。** 2 つ目のプロセスは引数を渡してすぐに終わり、引数によって開くウィンドウを選ぶ方法（方法 1）は、`My Project` の自動生成のファイルを手で変えずに済む。
 - 方法 1 は、メインフォームが閉じない（非表示のまま）ので、`ShutdownMode` を「すべてのフォームが閉じたら」にしなくてよく、終了の判断（最後の見えるウィンドウが閉じた → 保存 → 終了）をアプリ側で持てる。`HostForm` を閉じるまでは、`StartupNextInstance` を取りこぼさない。閉じる瞬間の競合は M0-34 で確かめる。
 - 終了処理（最後のウィンドウが閉じた後の保存と、その間の起動要求での取りやめ）のコードもこのスパイクに入っているが、確かめるのは M0-34。
+- **2 つ目の起動の相対パスは、そのまま渡る**（M0-35 の作業中に確かめた）。カレントフォルダの違う 2 つ目のプロセスから `rel\b.md` を渡すと、1 つ目の `StartupNextInstance` には `rel\b.md` のまま届き、2 つ目のカレントフォルダは渡らなかった。VB のアプリケーションフレームワークは引数だけを渡すので、1 つ目では正しく解釈できない。関連付けと標準エクスプローラからは絶対パスが来るので、困るのはコマンドラインで相対パスを打った場合だけ。本体では、相対パスが届いたら、1 つ目のカレントフォルダで解釈して、見つからなければ「フルパスで指定してください」と通知する（M2-56）。
 
 ### 確かめていないこと（画面のロック中のため。07 §3 #7）
 
@@ -75,3 +76,31 @@
 
 - 12 回とも、起動要求は失われなかった（A が受け取るか、B が自分で開くかのどちらか）。6,025 ms の回は、B の起動が A の `Shutdown` の記録より 44 ms 前だったが、B が 1 つ目として起動した（A は `HostForm` を閉じた時点で、受け付けをやめていた）。
 - ただし、境目を 25 ms 刻みで各 1 回試しただけで、失われる隙間がないとまでは言えない。.NET Framework の実装では、1 つ目が `HostForm` を閉じてから単一インスタンスの受け付けをやめるまでの間に届いた引数は、メインフォームに渡せずに捨てられる可能性がある。本体では、保存が終わってから `HostForm` を閉じるまでの処理を最小にする（保存の後に重い後片付けをしない）。
+
+## M0-35: `.md` の関連付けを HKCU に登録・解除する
+
+### 作り
+
+- `Association.vb`: `.md`・`.markdown` を、ユーザー単位（HKCU。管理者権限は不要）で「プログラムから開く」の候補として登録・解除する（02 §9）。Windows 10/11 では、アプリが既定のアプリ（`UserChoice`）を直接変えることはできないので、登録の後に「既定のアプリ」の設定画面（`ms-settings:defaultapps?registeredAppUser=<登録名>`）を開き、ユーザーに選んでもらう。
+- 書き込むもの（スパイクでは名前に「Spike」を付けて、本体の登録とぶつからないようにした）:
+
+| キー（HKCU の下） | 値の名前 | 値 |
+|---|---|---|
+| `Software\Classes\MarkdownExplorer.Spike.Markdown` | （既定） | 種類の表示名 |
+| `…\MarkdownExplorer.Spike.Markdown\DefaultIcon` | （既定） | `"<exe>",0` |
+| `…\MarkdownExplorer.Spike.Markdown\shell\open` | `FriendlyAppName` | 「プログラムから開く」に出るアプリ名（書かないと exe のバージョン情報の説明が使われる） |
+| `…\MarkdownExplorer.Spike.Markdown\shell\open\command` | （既定） | `"<exe>" "%1"` |
+| `Software\Classes\.md\OpenWithProgids`・`Software\Classes\.markdown\OpenWithProgids` | `MarkdownExplorer.Spike.Markdown` | （空） |
+| `Software\MarkdownExplorer.Spike\Capabilities` | `ApplicationName`・`ApplicationDescription` | アプリ名・説明（「既定のアプリ」の設定画面に出る） |
+| `Software\MarkdownExplorer.Spike\Capabilities\FileAssociations` | `.md`・`.markdown` | `MarkdownExplorer.Spike.Markdown` |
+| `Software\RegisteredApplications` | `MarkdownExplorer.Spike` | `Software\MarkdownExplorer.Spike\Capabilities` |
+
+- 書いたら `SHChangeNotify(SHCNE_ASSOCCHANGED)` でシェルに知らせる。
+- 解除は、このアプリが書いたものだけを消す（`.md` のキーそのものや、ほかのアプリの `OpenWithProgids` には触れない）。ユーザーがこのアプリを既定に選んでいた場合、`UserChoice` は残るが ProgID が消えるので、次に開くときに Windows がアプリを選び直させる見込み。
+- `T8-SingleInstance.exe --association-status`（読むだけ）、`--register [--dry-run]`、`--unregister [--dry-run]`。`--dry-run` は、書き込む・消す内容を記録するだけで、レジストリを変えない。
+
+### 結果
+
+- **状態の表示と dry-run だけを実行した**（登録・解除の本番は HKCU のレジストリを変えるので、06 §1.3 に従って実行せず、07 §3 #8 に手順を積んだ）。状態の表示では、この PC の `.md`・`.markdown` に `UserChoice` はなく、スパイクの登録もなかった。dry-run で上の表のとおりの書き込みが記録され、実行の前後で `HKCU\Software\Classes\.md` が変わっていないことを `reg query` で確かめた。
+- 完了の条件（標準エクスプローラから .md を開くとスパイクが起動し、解除で元に戻る）は、07 §3 #8 の結果を待つ。
+- 実機で確かめるまで分からないこと（M2-59 に引き継ぐ）: `Applications\<exe 名>` キー（`SupportedTypes` など）がなくても「プログラムから開く」に出るか、`OpenWithProgids` の値を空の文字列（`REG_SZ`）で書いてよいか、Windows 11 の「既定のアプリ」の設定画面にこのアプリが出るか、HKCU に `.md` のキーがなかったときに登録で作られた空のキー（`Software\Classes\.md\OpenWithProgids`）が解除の後に残ることの影響。

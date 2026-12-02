@@ -72,6 +72,7 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="ApplicationEvents.vb" />
+    <Compile Include="Association.vb" />
     <Compile Include="DocumentForm.vb">
       <SubType>Form</SubType>
     </Compile>
