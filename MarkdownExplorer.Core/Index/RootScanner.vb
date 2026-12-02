@@ -56,7 +56,9 @@ Namespace Index
     ''' - アクセス拒否・途中で消えた・切断などで列挙できないフォルダは、記録して飛ばす（途中まで列挙できても、その直下は足さない）。
     ''' - まとまりの中では、親を、このルートのエントリからパスでたどり直す（まとまりの間に詰め直しで番号が変わることがあるため。
     '''   ほかのルートの木に足さないよう、索引全体からは引かない）。まとまりは <see cref="MaxBatchSize"/> 件まで。
-    ''' - 呼ぶのは UI スレッドの外（列挙は止まることがあり、列が満ちると待つ）。並列化と優先度は M1-47、サブルートの手前で止めるのは M1-44。
+    ''' - 内側のルート（サブルート。無効なものも含む）のフォルダは、索引に入れず、降りもしない（項目を二重に持たない。そのフォルダは内側のルートの
+    '''   エントリが受け持つ。02 §2.2、04 §4.3、M1-44）。
+    ''' - 呼ぶのは UI スレッドの外（列挙は止まることがあり、列が満ちると待つ）。並列化と優先度は M1-47。
     ''' </summary>
     Public NotInheritable Class RootScanner
 
@@ -66,12 +68,15 @@ Namespace Index
         Private ReadOnly _enumerator As IDirectoryEnumerator
         Private ReadOnly _rules As RuleSet
         Private ReadOnly _log As ILog
+        Private ReadOnly _layout As RootLayout
 
-        Public Sub New(enumerator As IDirectoryEnumerator, rules As RuleSet, Optional log As ILog = Nothing)
+        ''' <param name="layout">ルートの並び（内側のルートの手前で止めるため。省略すると止めない）。スキャンするルートは、この並びにあるものを渡す。</param>
+        Public Sub New(enumerator As IDirectoryEnumerator, rules As RuleSet, Optional layout As RootLayout = Nothing, Optional log As ILog = Nothing)
             If enumerator Is Nothing Then Throw New ArgumentNullException(NameOf(enumerator))
             If rules Is Nothing Then Throw New ArgumentNullException(NameOf(rules))
             _enumerator = enumerator
             _rules = rules
+            _layout = layout
             _log = If(log, DirectCast(NullLog.Instance, ILog))
         End Sub
 
@@ -88,6 +93,10 @@ Namespace Index
             If root Is Nothing Then Throw New ArgumentNullException(NameOf(root))
             If String.IsNullOrEmpty(rootFolder) OrElse Not String.Equals(RootPath.Normalize(rootFolder), rootFolder, StringComparison.Ordinal) Then
                 Throw New ArgumentException("ルートのパスは、そろえた形にします: " & rootFolder, NameOf(rootFolder))
+            End If
+            ' 内側のルートの判定は、並びの中のルートと参照で比べるので、並びにあるルートを渡すこと（並びにないなら PathOf が ArgumentException）
+            If _layout IsNot Nothing AndAlso Not String.Equals(_layout.PathOf(root), rootFolder, StringComparison.OrdinalIgnoreCase) Then
+                Throw New ArgumentException("ルートのパスが、並びの中のものと違います: " & rootFolder, NameOf(rootFolder))
             End If
             Dim started As DateTime = DateTime.UtcNow
             If store.Read(Function(index) index.Find(-1, rootFolder)) >= 0 Then Throw New ArgumentException("ルートはすでに索引にあります: " & rootFolder, NameOf(rootFolder))
@@ -145,6 +154,8 @@ Namespace Index
             Dim found As New List(Of PendingFolder)()
             For Each entry As FileEntry In _enumerator.Enumerate(path, cancellationToken)
                 Dim childPath As String = Combine(path, entry.Name)
+                ' 内側のルートは、そのルートのスキャンが受け持つ
+                If entry.IsDirectory AndAlso _layout IsNot Nothing AndAlso _layout.IsOtherRoot(root, childPath) Then Continue For
                 Dim hidden As Boolean = (entry.IsHidden OrElse entry.IsSystem) AndAlso Not root.IncludeHidden
                 Dim decision As RuleDecision = _rules.Evaluate(policy, childPath, entry.Name, hidden:=hidden)
                 If Not decision.Included Then Continue For

@@ -240,6 +240,73 @@ Public Class RootScannerTests
         End Using
     End Sub
 
+    ''' <summary>
+    ''' 外側のルートのスキャンは、内側のルート（サブルート）の手前で止まる。内側は内側のスキャンが受け持ち、項目は二重に持たない（02 §2.2、M1-44）。
+    ''' 無効にした内側のルートでも止まる。
+    ''' </summary>
+    <TestMethod>
+    Public Sub StopsAtInnerRoots()
+        Dim outer As IndexRoot = IndexRoot.Create(RootFolder, RootKind.Folder)
+        Dim docs As IndexRoot = IndexRoot.Create("C:\data\docs", RootKind.Folder)
+        Dim deep As IndexRoot = IndexRoot.Create("C:\data\node_modules\pkg", RootKind.Folder)
+        Dim layout As RootLayout = RootLayout.Create({outer, docs, deep})
+        Using store As IndexStore = CreateStore()
+            Dim scanner As New RootScanner(CreateTree(), CreateRules(), layout)
+            scanner.Scan(store, outer, layout.PathOf(outer), 0US, CancellationToken.None)
+            Dim outerOnly As String() = Paths(store)
+            CollectionAssert.DoesNotContain(outerOnly, "C:\data\docs", "内側のルートのフォルダは入れない")
+            CollectionAssert.DoesNotContain(outerOnly, "C:\data\docs\readme.md")
+            CollectionAssert.Contains(outerOnly, "C:\data\node_modules", "中身を除外したフォルダの中にある内側のルートには、どのみち降りない")
+
+            scanner.Scan(store, docs, layout.PathOf(docs), 1US, CancellationToken.None)
+            CollectionAssert.AreEqual(outerOnly.Concat({"C:\data\docs", "C:\data\docs\readme.md", "C:\data\docs\sub", "C:\data\docs\sub\a.md"}).OrderBy(Function(path) path, StringComparer.Ordinal).ToArray(), Paths(store), "二重に持たない")
+            store.Read(
+                Function(index)
+                    Dim readme As Integer = index.FindPath("C:\data\docs\readme.md")
+                    Assert.AreEqual(1US, index.GetRootId(readme), "内側のルートのエントリが受け持つ")
+                    Assert.AreEqual(-1, index.GetParent(index.FindPath("C:\data\docs")))
+                    Return 0
+                End Function)
+        End Using
+
+        ' 無効にした内側のルートの手前でも止まる（その範囲は、外側の設定で索引しない。07 §1 の 22）
+        docs.Enabled = False
+        Using store As IndexStore = CreateStore()
+            Dim scanner As New RootScanner(CreateTree(), CreateRules(), layout)
+            scanner.Scan(store, outer, layout.PathOf(outer), 0US, CancellationToken.None)
+            CollectionAssert.DoesNotContain(Paths(store), "C:\data\docs\readme.md")
+        End Using
+
+        ' 内側のルートの判定は、除外ルールより先（.git は名前の「中身を除外」で入るはずのフォルダだが、内側のルートなら外側に入れない）。
+        ' ファイルには見ない（内側のルートと同じパスのファイルは、外側に入る）
+        Dim git As IndexRoot = IndexRoot.Create("C:\data\.git", RootKind.Folder)
+        Dim notFolder As IndexRoot = IndexRoot.Create("C:\data\hidden.txt", RootKind.Folder)
+        Using store As IndexStore = CreateStore()
+            Dim hiddenRoot As IndexRoot = IndexRoot.Create(RootFolder, RootKind.Folder)
+            Dim includeLayout As RootLayout = RootLayout.Create({hiddenRoot, git, notFolder})
+            hiddenRoot.IncludeHidden = True
+            Dim scanner As New RootScanner(CreateTree(), CreateRules(), includeLayout)
+            scanner.Scan(store, hiddenRoot, includeLayout.PathOf(hiddenRoot), 0US, CancellationToken.None)
+            Dim all As String() = Paths(store)
+            CollectionAssert.DoesNotContain(all, "C:\data\.git")
+            CollectionAssert.Contains(all, "C:\data\hidden.txt")
+            ' 並びにないルート・並びと違うパスは拒む
+            Assert.ThrowsExactly(Of ArgumentException)(Sub() scanner.Scan(store, IndexRoot.Create("C:\other", RootKind.Folder), "C:\other", 0US, CancellationToken.None))
+            Assert.ThrowsExactly(Of ArgumentException)(Sub() scanner.Scan(store, git, "C:\data\docs", 0US, CancellationToken.None))
+        End Using
+
+        ' 深い所にある内側のルート: 外側は、その手前のフォルダまで入れる
+        Dim sub1 As IndexRoot = IndexRoot.Create("C:\data\docs\sub", RootKind.Folder)
+        Dim subLayout As RootLayout = RootLayout.Create({outer, sub1})
+        Using store As IndexStore = CreateStore()
+            Dim scanner As New RootScanner(CreateTree(), CreateRules(), subLayout)
+            scanner.Scan(store, outer, subLayout.PathOf(outer), 0US, CancellationToken.None)
+            Dim all As String() = Paths(store)
+            CollectionAssert.Contains(all, "C:\data\docs\readme.md")
+            CollectionAssert.DoesNotContain(all, "C:\data\docs\sub")
+        End Using
+    End Sub
+
     ''' <summary>まとまりの上限より多い項目のフォルダも、分けて全部入れる。取り消したら OperationCanceledException。</summary>
     <TestMethod>
     Public Sub SplitsLargeFoldersAndHonorsCancellation()
