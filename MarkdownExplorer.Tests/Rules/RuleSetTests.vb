@@ -181,6 +181,122 @@ Public Class RuleSetTests
         Assert.IsFalse(Walk(rules, "C:\", "C:\Windows", "C:\Windows\Logs").Included, "例外でないルールは、除外された範囲の中では含め直さない")
     End Sub
 
+    ''' <summary>中身を除外した node_modules の配下にある例外へは、経路のフォルダだけを索引に入れて降りる（02 §2.3、04 §4.3）。</summary>
+    <TestMethod>
+    Public Sub ExceptionUnderExcludedContents()
+        Dim rules As RuleSet = Compile(
+            New ExclusionRule(ExclusionKind.ExcludeContents, "node_modules"),
+            New ExclusionRule(ExclusionKind.Exception, "D:\src\app\node_modules\mylib\docs"))
+        Dim modules As String() = {"D:\src", "D:\src\app", "D:\src\app\node_modules"}
+        Dim mylib As String() = modules.Concat({"D:\src\app\node_modules\mylib"}).ToArray()
+        Assert.IsTrue(Walk(rules, "D:\src").Descend, "ふつうのフォルダには降りる")
+
+        Dim modulesDecision As RuleDecision = Walk(rules, modules)
+        Assert.IsTrue(modulesDecision.Included)
+        Assert.AreEqual(ChildMode.ExcludeAll, modulesDecision.Children.Mode)
+        Assert.IsTrue(modulesDecision.Descend, "例外へ向かう経路なので、中を列挙する")
+        Dim mylibDecision As RuleDecision = Walk(rules, mylib)
+        Assert.IsTrue(mylibDecision.Included)
+        Assert.IsTrue(mylibDecision.Descend)
+        Dim docs As RuleDecision = Walk(rules, mylib.Concat({"D:\src\app\node_modules\mylib\docs"}).ToArray())
+        Assert.IsTrue(docs.Included)
+        Assert.AreEqual(ChildMode.IncludeAll, docs.Children.Mode)
+        Assert.IsTrue(Walk(rules, mylib.Concat({"D:\src\app\node_modules\mylib\docs", "D:\src\app\node_modules\mylib\docs\guide", "D:\src\app\node_modules\mylib\docs\guide\a.md"}).ToArray()).Included)
+
+        ' 経路から外れた項目は入れず、降りない
+        Dim lodash As RuleDecision = Walk(rules, modules.Concat({"D:\src\app\node_modules\lodash"}).ToArray())
+        Assert.IsFalse(lodash.Included)
+        Assert.IsFalse(lodash.Descend)
+        Assert.IsFalse(Walk(rules, mylib.Concat({"D:\src\app\node_modules\mylib\src"}).ToArray()).Included)
+        Assert.IsFalse(Walk(rules, mylib.Concat({"D:\src\app\node_modules\mylib\package.json"}).ToArray()).Included)
+        ' ほかの node_modules には降りない
+        Dim other As RuleDecision = Walk(rules, "D:\src", "D:\src\web", "D:\src\web\node_modules")
+        Assert.IsTrue(other.Included)
+        Assert.IsFalse(other.Descend)
+    End Sub
+
+    ''' <summary>経路上のフォルダは、完全除外・隠し・階層制限を超えた所でも索引に入れる。UNC と環境変数のパスでも同じ。</summary>
+    <TestMethod>
+    Public Sub ExceptionPathThroughExcludedAndHidden()
+        Dim rules As RuleSet = Compile(
+            New ExclusionRule(ExclusionKind.Exclude, "C:\Windows"),
+            New ExclusionRule(ExclusionKind.Exception, "C:\Windows\Fonts"),
+            New ExclusionRule(ExclusionKind.DepthLimit, "%USERPROFILE%\AppData", 1),
+            New ExclusionRule(ExclusionKind.Exception, "%APPDATA%\Code\User"),
+            New ExclusionRule(ExclusionKind.Exception, "D:\hid\keep"),
+            New ExclusionRule(ExclusionKind.Exclude, "\\nas\share\old"),
+            New ExclusionRule(ExclusionKind.Exception, "\\nas\share\old\keep"))
+
+        ' C:\Windows 自体は入るが、その中のほかの項目は入らない（02 §2.3 の例）
+        Dim windows As RuleDecision = Walk(rules, "C:\", "C:\Windows")
+        Assert.IsTrue(windows.Included)
+        Assert.IsTrue(windows.Descend)
+        Dim system32 As RuleDecision = Walk(rules, "C:\", "C:\Windows", "C:\Windows\System32")
+        Assert.IsFalse(system32.Included)
+        Assert.IsFalse(system32.Descend)
+        Assert.IsTrue(Walk(rules, "C:\", "C:\Windows", "C:\Windows\Fonts", "C:\Windows\Fonts\meiryo.ttc").Included)
+
+        ' 階層制限を超えた所（Roaming\Code）も、経路なら入る
+        Dim roaming As String() = {"C:\", "C:\Users", "C:\Users\me", "C:\Users\me\AppData", "C:\Users\me\AppData\Roaming"}
+        Dim appData As String() = {"C:\Users\me\AppData"}
+        Dim code As RuleDecision = WalkHidden(rules, appData, roaming.Concat({"C:\Users\me\AppData\Roaming\Code"}).ToArray())
+        Assert.IsTrue(code.Included)
+        Assert.IsTrue(code.Descend)
+        Dim user As RuleDecision = WalkHidden(rules, appData, roaming.Concat({"C:\Users\me\AppData\Roaming\Code", "C:\Users\me\AppData\Roaming\Code\User"}).ToArray())
+        Assert.IsTrue(user.Included)
+        Assert.AreEqual(ChildMode.IncludeAll, user.Children.Mode)
+        Assert.IsFalse(WalkHidden(rules, appData, roaming.Concat({"C:\Users\me\AppData\Roaming\Other"}).ToArray()).Included)
+        Assert.IsFalse(WalkHidden(rules, appData, roaming.Concat({"C:\Users\me\AppData\Roaming\Code", "C:\Users\me\AppData\Roaming\Code\Cache"}).ToArray()).Included)
+
+        ' ルールのない隠しのフォルダも、経路なら入る
+        Dim hid As RuleDecision = WalkHidden(rules, {"D:\hid"}, "D:\", "D:\hid")
+        Assert.IsTrue(hid.Included)
+        Assert.IsTrue(hid.Descend)
+        Assert.IsFalse(WalkHidden(rules, {"D:\hid"}, "D:\", "D:\hid", "D:\hid\x").Included)
+        Assert.IsTrue(WalkHidden(rules, {"D:\hid"}, "D:\", "D:\hid", "D:\hid\keep").Included)
+
+        ' UNC（\\?\UNC\ の形でも同じ）
+        Assert.IsTrue(Walk(rules, "\\nas\share", "\\nas\share\old").Descend)
+        Assert.IsTrue(Walk(rules, "\\nas\share", "\\?\UNC\nas\share\old", "\\?\UNC\nas\share\old\keep").Included)
+        Assert.IsFalse(Walk(rules, "\\nas\share", "\\nas\share\old", "\\nas\share\old\y").Included)
+        Assert.IsTrue(rules.Evaluate(ChildPolicy.ExcludeAll, "\\nas\share", "share", False).Included)
+        Assert.IsFalse(rules.Evaluate(ChildPolicy.ExcludeAll, "\\nas", "nas", False).Included, "\\server はフォルダではないので経路にしない")
+        Assert.IsFalse(rules.Evaluate(ChildPolicy.ExcludeAll, Nothing, "Windows", False).Included)
+    End Sub
+
+    ''' <summary>例外が入れ子になっていても、階層制限の途中に経路があっても、経路と例外だけが入る。展開できない例外は経路を作らない。</summary>
+    <TestMethod>
+    Public Sub NestedExceptionsAndPathInsideDepthLimit()
+        Dim nested As RuleSet = Compile(
+            New ExclusionRule(ExclusionKind.Exclude, "C:\a"),
+            New ExclusionRule(ExclusionKind.Exception, "C:\a\b"),
+            New ExclusionRule(ExclusionKind.Exclude, "C:\a\b\c"),
+            New ExclusionRule(ExclusionKind.Exception, "C:\a\b\c\d"))
+        Assert.IsTrue(Walk(nested, "C:\", "C:\a", "C:\a\b", "C:\a\b\y").Included)
+        Dim c As RuleDecision = Walk(nested, "C:\", "C:\a", "C:\a\b", "C:\a\b\c")
+        Assert.IsTrue(c.Included)
+        Assert.IsTrue(c.Descend)
+        Assert.IsFalse(Walk(nested, "C:\", "C:\a", "C:\a\b", "C:\a\b\c", "C:\a\b\c\x").Included)
+        Assert.IsTrue(Walk(nested, "C:\", "C:\a", "C:\a\b", "C:\a\b\c", "C:\a\b\c\d", "C:\a\b\c\d\x").Included)
+
+        ' 階層制限が残っている所は、経路でもふつうに含める（ほかの子も入る）。制限を超えた所から経路だけになる
+        Dim limited As RuleSet = Compile(
+            New ExclusionRule(ExclusionKind.DepthLimit, "D:\lim", 2),
+            New ExclusionRule(ExclusionKind.Exception, "D:\lim\a\b\c\d"))
+        Dim a As RuleDecision = Walk(limited, "D:\", "D:\lim", "D:\lim\a")
+        Assert.AreEqual(ChildPolicy.Limited(1), a.Children)
+        Assert.IsTrue(Walk(limited, "D:\", "D:\lim", "D:\lim\a", "D:\lim\a\other").Included)
+        Assert.IsTrue(Walk(limited, "D:\", "D:\lim", "D:\lim\a", "D:\lim\a\b", "D:\lim\a\b\c").Descend)
+        Assert.IsFalse(Walk(limited, "D:\", "D:\lim", "D:\lim\a", "D:\lim\a\b", "D:\lim\a\b\x").Included)
+        Assert.IsTrue(Walk(limited, "D:\", "D:\lim", "D:\lim\a", "D:\lim\a\b", "D:\lim\a\b\c", "D:\lim\a\b\c\d").Included)
+
+        Dim unexpandable As RuleSet = Compile(
+            New ExclusionRule(ExclusionKind.Exclude, "D:\x"),
+            New ExclusionRule(ExclusionKind.Exception, "%RELATIVE%\keep"))
+        Assert.AreEqual(1, unexpandable.Warnings.Count)
+        Assert.IsFalse(unexpandable.Evaluate(ChildPolicy.ExcludeAll, "relative", "relative", False).Included)
+    End Sub
+
     <TestMethod>
     Public Sub WildcardAndNameMatchFiles()
         Dim rules As RuleSet = Compile(

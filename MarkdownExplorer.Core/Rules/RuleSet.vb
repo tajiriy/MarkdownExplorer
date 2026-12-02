@@ -4,7 +4,7 @@
     Public Enum ChildMode
         ''' <summary>子を含める（ルールがなければ、そのまま下へ）。</summary>
         IncludeAll
-        ''' <summary>子を含めない（例外だけが含め直せる）。</summary>
+        ''' <summary>子を含めない（例外と、例外のパスへ向かう経路だけが含め直せる）。</summary>
         ExcludeAll
         ''' <summary>あと N 階層まで含める（階層制限）。</summary>
         Limited
@@ -49,8 +49,13 @@
     Public Structure RuleDecision
 
         Public Sub New(included As Boolean, children As ChildPolicy)
+            Me.New(included, children, children.Mode <> ChildMode.ExcludeAll)
+        End Sub
+
+        Private Sub New(included As Boolean, children As ChildPolicy, descend As Boolean)
             Me.Included = included
             Me.Children = children
+            Me.Descend = descend
         End Sub
 
         ''' <summary>索引しない（配下も）。</summary>
@@ -60,11 +65,31 @@
             End Get
         End Property
 
+        ''' <summary>
+        ''' 例外のパスへ向かう経路上のフォルダ。除外・隠しであっても索引に入れ（木構造をつなぐため）、中を列挙する。子は子を含めない扱いで
+        ''' 判定するので、経路と例外だけが含まれる（02 §2.3、04 §4.3、M1-32）。
+        ''' </summary>
+        Public Shared ReadOnly Property ExceptionPath As RuleDecision
+            Get
+                Return New RuleDecision(True, ChildPolicy.ExcludeAll, True)
+            End Get
+        End Property
+
         ''' <summary>この項目を索引するか。</summary>
         Public ReadOnly Property Included As Boolean
 
         ''' <summary>この項目（フォルダ）の子の扱い。</summary>
         Public ReadOnly Property Children As ChildPolicy
+
+        ''' <summary>
+        ''' この項目がフォルダなら、中を列挙するか。子を含めないフォルダでは False（降りない）。ただし、例外のパスへ向かう経路上のフォルダは
+        ''' True（<see cref="ExceptionPath"/>）。ファイルでも True になることがある（フォルダかどうかは見ていない）。
+        ''' 呼び出し側（スキャン M1-43、変更監視 M1-51a）は次の順で使う:
+        ''' (1) <see cref="Included"/> が False なら索引に入れない。(2) フォルダで、再解析ポイントでなく（04 §4.3）、Descend が True のときだけ列挙する。
+        ''' (3) 子は、この項目の <see cref="Children"/> を parent にして <see cref="RuleSet.Evaluate"/> で判定する（深い所のパスだけを判定するときも、
+        ''' ルートから順に Evaluate をつなぐ）。
+        ''' </summary>
+        Public ReadOnly Property Descend As Boolean
 
     End Structure
 
@@ -81,10 +106,13 @@
     ''' - 名前・ワイルドカードのルールは、どの階層の、その名前のフォルダ・ファイルにも当てはまる（階層制限も、当てはまるフォルダごとに効く）。
     ''' - 隠し・システムの項目（ルートが隠しを含めないとき）は、その項目にパスか名前で指定したルールがなければ索引せず、配下にも降りない。
     '''   ルールがあれば、隠しでない項目と同じに判定する（02 §2.3。ワイルドカードのルールでは含め直さない。M1-31）。
-    ''' - 例外のパスへ向かう経路の扱いは M1-32。
+    ''' - 例外のパスへ向かう経路上のフォルダは、完全除外・中身を除外・隠し・階層制限を超えた所であっても索引に入れ、経路だけを降りる
+    '''   （経路から外れた項目は入れない。02 §2.3、04 §4.3。M1-32）。
     ''' </summary>
     Public NotInheritable Class RuleSet
 
+        ''' <summary>例外のパスの祖先（経路上のフォルダ。正規化したパス）。</summary>
+        Private ReadOnly _exceptionAncestors As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
         Private ReadOnly _byPath As New Dictionary(Of String, List(Of ExclusionRule))(StringComparer.OrdinalIgnoreCase)
         Private ReadOnly _byName As New Dictionary(Of String, List(Of ExclusionRule))(StringComparer.OrdinalIgnoreCase)
         Private ReadOnly _wildcards As New List(Of Tuple(Of WildcardPattern, ExclusionRule))()
@@ -111,14 +139,14 @@
                 Dim target As String = rule.Target.Trim()
                 Select Case rule.TargetKind
                     Case RuleTargetKind.Path
-                        AddTo(result._byPath, NormalizePath(target), rule)
+                        result.AddPathRule(NormalizePath(target), rule)
                     Case RuleTargetKind.EnvironmentPath
                         Dim expanded As String = expand(target)
                         If expanded.IndexOf("%"c) >= 0 OrElse ExclusionRule.ClassifyTarget(expanded) <> RuleTargetKind.Path Then
                             result._warnings.Add(String.Format("環境変数を展開できないルールを飛ばした（種類 {0}、対象 {1}、展開した結果 {2}）", rule.Kind, rule.Target, expanded))
                             Continue For
                         End If
-                        AddTo(result._byPath, NormalizePath(expanded), rule)
+                        result.AddPathRule(NormalizePath(expanded), rule)
                     Case RuleTargetKind.Name
                         AddTo(result._byName, target, rule)
                     Case RuleTargetKind.Wildcard
@@ -142,6 +170,16 @@
         ''' ルートより上の祖先にあるルールは見ない（ルートの扱いは M1-34・M1-43 で決める）。
         ''' </summary>
         Public Function Evaluate(parent As ChildPolicy, fullPath As String, name As String, hidden As Boolean) As RuleDecision
+            ' 例外の祖先は、パスのルールがあるときだけできる
+            Dim key As String = If(fullPath Is Nothing OrElse _byPath.Count = 0, Nothing, NormalizePath(fullPath))
+            Dim decision As RuleDecision = Decide(parent, key, name, hidden)
+            ' 中に降りないフォルダ（除外された項目を含む）でも、例外のパスへ向かう経路上なら、索引に入れて経路だけを降りる
+            If Not decision.Descend AndAlso key IsNot Nothing AndAlso _exceptionAncestors.Contains(key) Then Return RuleDecision.ExceptionPath
+            Return decision
+        End Function
+
+        ''' <summary>経路を考えずに判定する。key は正規化したパス（パスのルールがなければ Nothing でよい）。</summary>
+        Private Function Decide(parent As ChildPolicy, key As String, name As String, hidden As Boolean) As RuleDecision
             ' 親から受け継ぐ扱い
             Dim inherited As Boolean
             Dim defaultChildren As ChildPolicy
@@ -158,7 +196,7 @@
             End Select
 
             Dim specific As Boolean
-            Dim winner As ExclusionRule = WinningRule(fullPath, name, specific)
+            Dim winner As ExclusionRule = WinningRule(key, name, specific)
 
             ' 除外された範囲の中で含め直せるのは、例外だけ
             If winner IsNot Nothing AndAlso winner.Kind = ExclusionKind.Exception Then Return New RuleDecision(True, ChildPolicy.IncludeAll)
@@ -184,10 +222,10 @@
         ''' ルールから選ぶ。どちらも 例外 &gt; 完全除外 &gt; 中身を除外 &gt; 階層制限 の順。当てはまるものがなければ Nothing。
         ''' specific は、パスか名前で指定したルールが当てはまったか（隠し・システムの項目の扱いで使う）。
         ''' </summary>
-        Private Function WinningRule(fullPath As String, name As String, ByRef specific As Boolean) As ExclusionRule
+        Private Function WinningRule(key As String, name As String, ByRef specific As Boolean) As ExclusionRule
             specific = False
             Dim candidates As List(Of ExclusionRule) = Nothing
-            If _byPath.Count > 0 AndAlso fullPath IsNot Nothing AndAlso _byPath.TryGetValue(NormalizePath(fullPath), candidates) Then
+            If key IsNot Nothing AndAlso _byPath.Count > 0 AndAlso _byPath.TryGetValue(key, candidates) Then
                 specific = True
                 Return Better(Nothing, candidates)
             End If
@@ -240,6 +278,22 @@
             If normal.EndsWith("\", StringComparison.Ordinal) Then normal = normal.TrimEnd("\"c)
             Return normal
         End Function
+
+        ''' <summary>パスのルールを足す。例外なら、その祖先（C:\Windows\Fonts なら C:\Windows と C:）を経路として覚える。</summary>
+        Private Sub AddPathRule(path As String, rule As ExclusionRule)
+            AddTo(_byPath, path, rule)
+            If rule.Kind <> ExclusionKind.Exception Then Return
+            Dim ancestor As String = path
+            Dim index As Integer = ancestor.LastIndexOf("\"c)
+            ' ドライブは「C:」まで、UNC は「\\server\share」まで（\\server はフォルダではない）
+            Dim minimum As Integer = 1
+            If ancestor.StartsWith("\\", StringComparison.Ordinal) Then minimum = Math.Max(1, ancestor.IndexOf("\"c, 2))
+            While index > minimum
+                ancestor = ancestor.Substring(0, index)
+                _exceptionAncestors.Add(ancestor)
+                index = ancestor.LastIndexOf("\"c)
+            End While
+        End Sub
 
         Private Shared Sub AddTo(map As Dictionary(Of String, List(Of ExclusionRule)), key As String, rule As ExclusionRule)
             Dim list As List(Of ExclusionRule) = Nothing
