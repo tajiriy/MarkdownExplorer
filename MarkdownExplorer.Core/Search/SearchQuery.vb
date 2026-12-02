@@ -42,7 +42,8 @@ Namespace Search
             ElseIf Text.StartsWith(ExtensionPrefix, StringComparison.OrdinalIgnoreCase) Then
                 Kind = TermKind.Extension
                 Argument = Text.Substring(ExtensionPrefix.Length)
-                Extensions = Argument.Split(";"c).Select(Function(part) part.Trim().TrimStart(DotChars)).Where(Function(part) part.Length > 0).
+                ' 区切りは ; と全角の ；（07 §1 #50）
+                Extensions = Argument.Split({";"c, ChrW(&HFF1B)}).Select(Function(part) part.Trim().TrimStart(DotChars)).Where(Function(part) part.Length > 0).
                     Distinct(StringComparer.OrdinalIgnoreCase).ToList()
             ElseIf Text.IndexOf("*"c) >= 0 OrElse Text.IndexOf("?"c) >= 0 Then
                 Kind = TermKind.Wildcard

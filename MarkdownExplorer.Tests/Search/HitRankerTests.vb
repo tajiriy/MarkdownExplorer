@@ -56,11 +56,43 @@ Public Class HitRankerTests
         Dim file As Integer = index.Add(subRoot, "a.md", EntryFlags.None, 0US, 0, 0)
         Dim drive As Integer = index.Add(-1, "D:\", EntryFlags.Directory, 1US, 0, 0)
         Dim shallow As Integer = index.Add(drive, "b.md", EntryFlags.None, 1US, 0, 0)
+        ' ほかのルートの中にないルートは、登録した場所の深さに左右されず 0 から数える（07 §1 #52）
+        Dim documents As Integer = index.Add(-1, "C:\Users\me\Documents", EntryFlags.Directory, 2US, 0, 0)
+        Dim inDocuments As Integer = index.Add(documents, "c.md", EntryFlags.None, 2US, 0, 0)
         Dim ranker As New HitRanker(index, CancellationToken.None)
-        Assert.AreEqual(3, ranker.DepthOf(file))
+        Assert.AreEqual(3, ranker.DepthOf(file), "D:\ の中のサブルートは、D:\ からの深さ")
         Assert.AreEqual(1, ranker.DepthOf(shallow))
         Assert.AreEqual(2, ranker.DepthOf(subRoot))
-        CollectionAssert.AreEqual({"D:\b.md", "D:\proj\docs\a.md"}, TopPaths(index, ".md"))
+        Assert.AreEqual(0, ranker.DepthOf(documents))
+        Assert.AreEqual(1, ranker.DepthOf(inDocuments))
+        CollectionAssert.AreEqual({"D:\b.md", "C:\Users\me\Documents\c.md", "D:\proj\docs\a.md"}, TopPaths(index, ".md"), "同じ深さは名前順")
+        ' 外側のルートを削除済みにすると、内側のルートは 0 から数える
+        index.Delete(drive)
+        Dim afterDelete As New HitRanker(index, CancellationToken.None)
+        Assert.AreEqual(0, afterDelete.DepthOf(subRoot))
+        Assert.AreEqual(1, afterDelete.DepthOf(file))
+    End Sub
+
+    ''' <summary>ルートのフォルダの名前（07 §1 #47）: ドライブの直下と共有はパス全体、それより下のフォルダをルートにしたものは最後の部分。</summary>
+    <TestMethod>
+    Public Sub TakesLastComponentAsRootName()
+        For Each pair As String() In {({"D:\", "D:\"}), ({"D:\Development", "Development"}), ({"\\nas\share", "\\nas\share"}), ({"\\nas\share\docs", "docs"}),
+                                     ({"C:\Users\me\Documents", "Documents"}), ({"\\server", "\\server"}), ({"", ""}), ({"D:", "D:"}),
+                                     ({"\\nas\share\", "\\nas\share\"})}
+            Dim chars As Char() = ("##" & pair(0)).ToCharArray()
+            Dim start As Integer = RootName.NameStart(chars, 2, pair(0).Length)
+            Assert.AreEqual(pair(1), New String(chars, start, chars.Length - start), pair(0))
+        Next
+        Dim index As New NameIndex(New TextNormalizer(True))
+        Dim development As Integer = index.Add(-1, "D:\Development", EntryFlags.Directory, 0US, 0, 0)
+        Dim nested As Integer = index.Add(development, "development", EntryFlags.Directory, 0US, 0, 0)
+        index.Add(-1, "C:\Users\me\Documents", EntryFlags.Directory, 1US, 0, 0)
+        Dim results As NameSearchResult = NameSearcher.Search(index, SearchQuery.Parse("development"))
+        CollectionAssert.AreEqual({"D:\Development:Exact", "D:\Development\development:Exact"},
+                                  results.Top.Select(Function(hit) index.GetFullPath(hit.EntryIndex) & ":" & hit.Quality.ToString()).ToArray(), "ルートも完全一致")
+        CollectionAssert.AreEqual({"D:\Development", "D:\Development\development"}, TopPaths(index, "Dev*"), "ワイルドカードも最後の部分に")
+        Assert.AreEqual(0, TopPaths(index, "users").Length, "ルートのパスの途中は名前ではない")
+        CollectionAssert.AreEqual({"C:\Users\me\Documents"}, TopPaths(index, "\users\"), "パスを含む語ではフルパスに当てる")
     End Sub
 
     ''' <summary>上限の件数をヒープで選んだ結果は、全件を並べた先頭と同じ（乱数の木。いろいろな上限）。</summary>

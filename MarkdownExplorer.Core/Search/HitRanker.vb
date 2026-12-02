@@ -9,9 +9,11 @@ Namespace Search
     ''' 次に名前順（フォルダの一覧と同じ、数を数として比べる順。<see cref="NaturalStringComparer"/>）、最後に番号の順（並びを 1 つに決めるため）。
     ''' 利用実績・ピン（グループ 1）は M1-79、あいまい一致（グループ 3）は M3 で足す。
     '''
-    ''' パスの深さは、フォルダごとに番号の順（親が先）に 1 回だけ求める（ルートは、ルートのパスの深さ。<c>D:\</c> と <c>\\server\share</c> は 0、
-    ''' サブルート <c>D:\proj\docs</c> は 2）。読み取りのロックの中で作り、同じロックの中で使う。作った後は状態を変えないので、複数のスレッドから
-    ''' 同時に比べてよい。
+    ''' パスの深さは、いちばん外側のルートからの深さ（07 §1 #52）。ルートの項目自身は 0、その直下は 1。サブルート（外側のルートの中にあるルート）は、
+    ''' 外側のルートからの深さ（<c>D:\</c> の中の <c>D:\proj\docs</c> は 2）にして、外側のルートの中の項目と並びをそろえる。ほかのルートの中にない
+    ''' ルートどうしは、登録した場所の深さに左右されないよう、どれも 0 から数える。フォルダごとに番号の順（親が先）に 1 回だけ求める。
+    ''' 名前順では、ルートのフォルダは最後の部分を名前にする（<see cref="RootName"/>）。
+    ''' 読み取りのロックの中で作り、同じロックの中で使う。作った後は状態を変えないので、複数のスレッドから同時に比べてよい。
     ''' </summary>
     Friend NotInheritable Class HitRanker
         Implements IComparer(Of SearchHit)
@@ -25,6 +27,17 @@ Namespace Search
             If index Is Nothing Then Throw New ArgumentNullException(NameOf(index))
             _index = index
             Dim depths As Byte() = New Byte(index.Count - 1) {}
+            ' ルートの深さ: いちばん外側のルート（自分を含む、自分を内側に持つルートのうち、パスがいちばん浅いもの）からの深さ
+            Dim roots As List(Of Integer) = index.Roots.Where(Function(root) Not index.IsDeleted(root)).ToList()
+            Dim rootPaths As Dictionary(Of Integer, String) = roots.ToDictionary(Function(root) root, Function(root) index.GetName(root))
+            For Each root As Integer In roots
+                Dim own As Integer = RootDepth(rootPaths(root))
+                Dim outermost As Integer = own
+                For Each other As Integer In roots
+                    If RootPath.IsSameOrInside(rootPaths(root), rootPaths(other)) Then outermost = Math.Min(outermost, RootDepth(rootPaths(other)))
+                Next
+                depths(root) = Clamp(own - outermost)
+            Next
             Dim chars As Char() = Nothing
             Dim start As Integer
             Dim length As Integer
@@ -33,7 +46,7 @@ Namespace Search
                 Dim entry As Integer = index.GetFolderPath(slot, chars, start, length)
                 If index.IsDeleted(entry) Then Continue For
                 Dim parent As Integer = index.GetParent(entry)
-                depths(entry) = If(parent < 0, Clamp(RootDepth(index.GetName(entry))), Clamp(depths(parent) + 1))
+                If parent >= 0 Then depths(entry) = Clamp(depths(parent) + 1)
             Next
             _folderDepths = depths
         End Sub
@@ -75,15 +88,31 @@ Namespace Search
             Dim depthX As Integer = DepthOf(x.EntryIndex)
             Dim depthY As Integer = DepthOf(y.EntryIndex)
             If depthX <> depthY Then Return depthX.CompareTo(depthY)
-            Dim offsetX As Integer = _index.GetNameOffset(x.EntryIndex)
-            Dim offsetY As Integer = _index.GetNameOffset(y.EntryIndex)
-            Dim names As NamePool = _index.Names
-            Dim result As Integer = NaturalStringComparer.Compare(
-                names.GetChunk(offsetX >> NamePool.ChunkShift), offsetX And (NamePool.ChunkSize - 1), _index.GetNameLength(x.EntryIndex),
-                names.GetChunk(offsetY >> NamePool.ChunkShift), offsetY And (NamePool.ChunkSize - 1), _index.GetNameLength(y.EntryIndex))
+            Dim charsX As Char() = Nothing
+            Dim startX As Integer
+            Dim lengthX As Integer
+            Dim charsY As Char() = Nothing
+            Dim startY As Integer
+            Dim lengthY As Integer
+            LoadName(x.EntryIndex, charsX, startX, lengthX)
+            LoadName(y.EntryIndex, charsY, startY, lengthY)
+            Dim result As Integer = NaturalStringComparer.Compare(charsX, startX, lengthX, charsY, startY, lengthY)
             If result <> 0 Then Return result
             Return x.EntryIndex.CompareTo(y.EntryIndex)
         End Function
+
+        ''' <summary>名前順に使う表示用の名前（ルートのフォルダは、ルートのパスの最後の部分）の場所。</summary>
+        Private Sub LoadName(entry As Integer, ByRef chars As Char(), ByRef start As Integer, ByRef length As Integer)
+            Dim offset As Integer = _index.GetNameOffset(entry)
+            chars = _index.Names.GetChunk(offset >> NamePool.ChunkShift)
+            start = offset And (NamePool.ChunkSize - 1)
+            length = _index.GetNameLength(entry)
+            If _index.GetParent(entry) < 0 AndAlso _index.IsDirectory(entry) Then
+                Dim nameEnd As Integer = start + length
+                start = RootName.NameStart(chars, start, length)
+                length = nameEnd - start
+            End If
+        End Sub
 
         ''' <summary>
         ''' hits のうち、並びの先頭から limit 件を並べて返す（02 §3.1 の表示の上限。04 §5: 全件は並べず、limit 件のヒープで選んでから並べる）。

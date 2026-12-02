@@ -41,14 +41,14 @@
 ### 1.2 検索中
 
 ```text
-| [All|Dir|File|MD|Text] [ proj docs_                           ] [All v] [.*] [P] |
+| [All|Dir|File|MD|Text] [ docs_                                ] [All v] [.*] [P] |
 +-------------------+---------------------------------------------+----------------+
 | PINNED            | Name             Location          Modified |                |
 |  ...              | [D] docs         D:\Dev\ProjectA\   12-02   |                |
 |                   | [D] docs         D:\Dev\ProjectB\   11-28   |                |
 |                   | [F] proj-docs.md C:\Users\me\Notes\ 11-15   |                |
 |                   | --- fuzzy matches ------------------------- |                |
-|                   | [D] project_docs \\nas\share\       10-01   |                |
+|                   | [D] documents    \\nas\share\       10-01   |                |
 |                   |                                             |                |
 |                   | 1,000 / 3,214 hits (32 ms)                  |                |
 +-------------------+---------------------------------------------+----------------+

@@ -430,6 +430,15 @@ Namespace Search
             DisplayChars = _index.Names.GetChunk(nameOffset >> NamePool.ChunkShift)
             DisplayStart = nameOffset And (NamePool.ChunkSize - 1)
             DisplayLength = _entries.NameLengths(position)
+            ' ルートのフォルダは、ルートのパスの最後の部分を名前にする（07 §1 #47。フルパスに当てる語は、フォルダのパスのキャッシュを使う）
+            If Parent < 0 AndAlso (Flags And EntryFlags.Directory) <> 0 Then
+                Dim normalizedEnd As Integer = NormalizedStart + NormalizedLength
+                NormalizedStart = RootName.NameStart(NormalizedChars, NormalizedStart, NormalizedLength)
+                NormalizedLength = normalizedEnd - NormalizedStart
+                Dim displayEnd As Integer = DisplayStart + DisplayLength
+                DisplayStart = RootName.NameStart(DisplayChars, DisplayStart, DisplayLength)
+                DisplayLength = displayEnd - DisplayStart
+            End If
         End Sub
 
         ''' <summary>項目の番号。</summary>

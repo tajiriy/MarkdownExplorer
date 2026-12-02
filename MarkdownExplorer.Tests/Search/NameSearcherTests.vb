@@ -344,6 +344,7 @@ Public Class NameSearcherTests
         CollectionAssert.AreEqual(FoundPaths(index, "ext:md"), FoundPaths(index, "ext:ｍｄ"), "全角")
         CollectionAssert.AreEqual(FoundPaths(index, "ext:md"), FoundPaths(index, "ext:．ｍｄ"), "全角の点も外す")
         CollectionAssert.AreEqual(FoundPaths(index, "ext:md;txt"), FoundPaths(index, """ext: md ; .txt"""), "空白は外す")
+        CollectionAssert.AreEqual(FoundPaths(index, "ext:md;txt"), FoundPaths(index, "ext:md；txt"), "全角の ； も区切り")
         Assert.IsTrue(SearchQuery.Parse("ext:．").IsEmpty, "全角の点だけは中身のない ext:")
         CollectionAssert.AreEqual({"D:\backup.tar.gz"}, FoundPaths(index, "ext:tar.gz"))
         CollectionAssert.AreEqual({"D:\backup.tar.gz"}, FoundPaths(index, "ext:gz"))
