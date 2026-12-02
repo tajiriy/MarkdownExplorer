@@ -103,7 +103,7 @@
 
 - **状態の表示と dry-run だけを実行した**（登録・解除の本番は HKCU のレジストリを変えるので、06 §1.3 に従って実行せず、07 §3 #8 に手順を積んだ）。状態の表示では、この PC の `.md`・`.markdown` に `UserChoice` はなく、スパイクの登録もなかった。dry-run で上の表のとおりの書き込みが記録され、実行の前後で `HKCU\Software\Classes\.md` が変わっていないことを `reg query` で確かめた。
 - 完了の条件（標準エクスプローラから .md を開くとスパイクが起動し、解除で元に戻る）は、07 §3 #8 の結果を待つ。
-- 実機で確かめるまで分からないこと（M2-59 に引き継ぐ）: `Applications\<exe 名>` キー（`SupportedTypes` など）がなくても「プログラムから開く」に出るか、`OpenWithProgids` の値を空の文字列（`REG_SZ`）で書いてよいか、Windows 11 の「既定のアプリ」の設定画面にこのアプリが出るか、HKCU に `.md` のキーがなかったときに登録で作られた空のキー（`Software\Classes\.md\OpenWithProgids`）が解除の後に残ることの影響。
+- 実機で確かめるまで分からないこと（M2-59 に引き継ぐ）: `Applications\<exe 名>` キー（`SupportedTypes` など）がなくても「プログラムから開く」に出るか、`OpenWithProgids` の値を空の文字列（`REG_SZ`）で書いてよいか、Windows 11 の「既定のアプリ」の設定画面にこのアプリが出るか。なお、HKCU に `.md` のキーがなかったときに登録で作られるキー（`Software\Classes\.md\OpenWithProgids` など）は、解除で空になったら消すようにした（値も子のキーもないときだけ。M0 のレビュー）。
 
 ## M0-36: .md からの起動時間
 

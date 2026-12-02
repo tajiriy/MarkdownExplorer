@@ -66,12 +66,25 @@ Friend NotInheritable Class Association
             Using key As RegistryKey = Registry.CurrentUser.OpenSubKey("Software\Classes\" & extension & "\OpenWithProgids", True)
                 If key IsNot Nothing Then key.DeleteValue(ProgId, False)
             End Using
+            ' 登録で作られて空になったキーは消す（値も子のキーもないときだけ。ほかのアプリの値があれば残す。M0 のレビュー）
+            DeleteKeyIfEmpty("Software\Classes\" & extension & "\OpenWithProgids")
+            DeleteKeyIfEmpty("Software\Classes\" & extension)
         Next
         Registry.CurrentUser.DeleteSubKeyTree(ApplicationKey, False)
         Using key As RegistryKey = Registry.CurrentUser.OpenSubKey("Software\RegisteredApplications", True)
             If key IsNot Nothing Then key.DeleteValue(ApplicationRegistrationName, False)
         End Using
         SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, IntPtr.Zero, IntPtr.Zero)
+    End Sub
+
+    ''' <summary>HKCU の下のキーが、値（既定値を含む）も子のキーも持たなければ消す。</summary>
+    Private Shared Sub DeleteKeyIfEmpty(subKey As String)
+        Dim empty As Boolean
+        Using key As RegistryKey = Registry.CurrentUser.OpenSubKey(subKey)
+            If key Is Nothing Then Return
+            empty = key.ValueCount = 0 AndAlso key.SubKeyCount = 0
+        End Using
+        If empty Then Registry.CurrentUser.DeleteSubKey(subKey, False)
     End Sub
 
     ''' <summary>今の状態を読むだけで返す（レジストリを変えない）。</summary>

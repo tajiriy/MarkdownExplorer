@@ -55,6 +55,18 @@ M0 の技術検証（[05-roadmap.md](../docs/05-roadmap.md) §1 の T1〜T8）�
 | T7 | `FileSystemWatcher` の負荷と取りこぼし | `T7-Watcher/` | M0-30〜M0-32 |
 | T8 | 単一インスタンスと `.md` の関連付け | `T8-SingleInstance/`（M0-36 の起動時間の測定だけは、06 §3 のとおり `T1-WebView2/` に組み込んで行う） | M0-33〜M0-36 |
 
+## 後片付け（M0 の後に消してよいもの）
+
+| 場所 | 中身 |
+|---|---|
+| `%LOCALAPPDATA%\MarkdownExplorer.Spikes\` | スパイクの記録と WebView2 のユーザーデータ |
+| `%TEMP%\mdexplorer-t4\` | T4 の本文索引のデータベース（最大で約 480 MB） |
+| `%TEMP%\mdexplorer-t6\` | T6 の見本（xlsx・docx・pptx） |
+| `%TEMP%\mdexplorer-t5\`・`%TEMP%\mdexplorer-t8\` | 07 §3 の確認でユーザーが作るもの |
+| ごみ箱の `mdexplorer-t5-x1.txt`・`mdexplorer-t5-y1.txt` | M0-23 の確認でごみ箱へ移したもの |
+
+- T8 の関連付けを登録した場合は、スパイクの exe を消す前に `--unregister` で解除する（07 §3 #8）。
+
 ## 結果の記録先
 
 - 測定値・採否・仕様への影響の要約は、05 §1 の表の「結果」列に書く（06 の「記録」のタスクで）。
