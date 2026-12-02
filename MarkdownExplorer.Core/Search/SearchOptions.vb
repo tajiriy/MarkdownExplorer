@@ -54,13 +54,14 @@ Namespace Search
     Public NotInheritable Class NameSearchResult
 
         Friend Sub New(hits As List(Of SearchHit), top As List(Of SearchHit), scopeNotIndexed As Boolean)
-            Me.Hits = hits
+            ' 前回のヒットとして次の検索でも使うので（インクリメンタル最適化）、読み取り専用で渡す
+            Me.Hits = hits.AsReadOnly()
             Me.Top = top
             Me.ScopeNotIndexed = scopeNotIndexed
         End Sub
 
         ''' <summary>一致したすべての項目（番号の小さい順。表示の上限で切らない。インクリメンタル最適化〔04 §5〕で、前回のヒットとして使う）。</summary>
-        Public ReadOnly Property Hits As List(Of SearchHit)
+        Public ReadOnly Property Hits As IReadOnlyList(Of SearchHit)
 
         ''' <summary>一致した項目のうち、並びの先頭から <see cref="SearchOptions.Limit"/> 件（02 §3.7 の順に並べたもの。<see cref="HitRanker"/>）。</summary>
         Public ReadOnly Property Top As List(Of SearchHit)

@@ -46,6 +46,22 @@ Namespace Search
         ''' <exception cref="OperationCanceledException">取り消された。</exception>
         Public Shared Function Search(index As NameIndex, query As SearchQuery, Optional options As SearchOptions = Nothing,
                                       Optional cancellationToken As CancellationToken = Nothing) As NameSearchResult
+            Return Run(index, query, options, Nothing, cancellationToken)
+        End Function
+
+        ''' <summary>
+        ''' 前回の検索のヒット（candidates。番号の小さい順）だけを照合し直す（インクリメンタル最適化。04 §5、M1-81）。結果は <see cref="Search"/> と
+        ''' 同じ形。ヒットが前回のヒットに含まれることは、呼び出し側が確かめておく（<see cref="PreviousSearch.CanRefine"/>）。
+        ''' </summary>
+        Friend Shared Function Refine(index As NameIndex, query As SearchQuery, options As SearchOptions, candidates As IReadOnlyList(Of SearchHit),
+                                      cancellationToken As CancellationToken) As NameSearchResult
+            If candidates Is Nothing Then Throw New ArgumentNullException(NameOf(candidates))
+            Return Run(index, query, options, candidates, cancellationToken)
+        End Function
+
+        ''' <summary>検索の本体。candidates が Nothing なら全件を、あればその項目だけを照合する。</summary>
+        Private Shared Function Run(index As NameIndex, query As SearchQuery, options As SearchOptions, candidates As IReadOnlyList(Of SearchHit),
+                                    cancellationToken As CancellationToken) As NameSearchResult
             If index Is Nothing Then Throw New ArgumentNullException(NameOf(index))
             If query Is Nothing Then Throw New ArgumentNullException(NameOf(query))
             If options Is Nothing Then options = New SearchOptions()
@@ -64,40 +80,91 @@ Namespace Search
             Dim filter As New EntryFilter(options, scope, index.Normalizer)
             filter.Prepare(index, cancellationToken)
             matcher.Prepare(index, cancellationToken)
-            ' 範囲の配下は、範囲のフォルダより後の番号（親は子より前）と、範囲の中のサブルート以降にしかない
-            Dim first As Integer = filter.FirstEntry
-            Dim firstChunk As Integer = first >> ChunkedArray(Of Integer).ChunkShift
-            Dim chunkCount As Integer = index.EntryChunkCount - firstChunk
-            If chunkCount <= 0 Then Return New NameSearchResult(hits, New List(Of SearchHit)(), False)
             ' 塊ごとに並列に走査する（04 §5）。カーソルはスレッドごとに持ち、結果は塊ごとに分けて、最後に塊の順につなぐ（番号の小さい順を保つ）
-            Dim perChunk As List(Of SearchHit)() = New List(Of SearchHit)(chunkCount - 1) {}
             Dim parallelOptions As New ParallelOptions With {.CancellationToken = cancellationToken, .MaxDegreeOfParallelism = options.MaxDegreeOfParallelism}
+            Dim parts As List(Of SearchHit)()
+            If candidates Is Nothing Then
+                ' 範囲の配下は、範囲のフォルダより後の番号（親は子より前）と、範囲の中のサブルート以降にしかない
+                Dim first As Integer = filter.FirstEntry
+                Dim firstChunk As Integer = first >> ChunkedArray(Of Integer).ChunkShift
+                Dim chunkCount As Integer = index.EntryChunkCount - firstChunk
+                If chunkCount <= 0 Then Return New NameSearchResult(hits, New List(Of SearchHit)(), False)
+                parts = ScanInParallel(index, chunkCount, parallelOptions,
+                                       Function(i As Integer, cursor As EntryCursor) ScanChunk(index, firstChunk + i, first, cursor, filter, matcher))
+            Else
+                ' 前回のヒットを、塊ごとの区間に分ける（番号の小さい順に並んでいるので、塊が変わるところで切る）
+                Dim starts As New List(Of Integer)()
+                Dim previousChunk As Integer = -1
+                For i As Integer = 0 To candidates.Count - 1
+                    Dim chunk As Integer = candidates(i).EntryIndex >> ChunkedArray(Of Integer).ChunkShift
+                    If chunk <> previousChunk Then
+                        starts.Add(i)
+                        previousChunk = chunk
+                    End If
+                Next
+                If starts.Count = 0 Then Return New NameSearchResult(hits, New List(Of SearchHit)(), False)
+                starts.Add(candidates.Count)
+                parts = ScanInParallel(index, starts.Count - 1, parallelOptions,
+                                       Function(i As Integer, cursor As EntryCursor) ScanCandidates(index, candidates, starts(i), starts(i + 1), cursor, filter, matcher))
+            End If
+            cancellationToken.ThrowIfCancellationRequested()
+            For Each partHits As List(Of SearchHit) In parts
+                If partHits IsNot Nothing Then hits.AddRange(partHits)
+            Next
+            ' 上位の件数だけを部分ソートで選ぶ（04 §5。全件は並べない）。並べるものがなければ、深さの表も作らない（打ち間違いなど、一致のない入力で）
+            Dim top As List(Of SearchHit) = If(hits.Count = 0 OrElse options.Limit = 0, New List(Of SearchHit)(),
+                                               New HitRanker(index, cancellationToken, options.QuickAccess).SelectTop(hits, options.Limit, cancellationToken))
+            Return New NameSearchResult(hits, top, False)
+        End Function
+
+        ''' <summary>
+        ''' 0 から count - 1 までの区間を並列に scan し、区間ごとの結果を返す。カーソルはスレッドごとに作る。取り消されたら残りの区間は見ない
+        ''' （呼び出し側が取り消しを確かめる）。走査の中の例外は、包まずにそのまま投げる。
+        ''' </summary>
+        Private Shared Function ScanInParallel(index As NameIndex, count As Integer, parallelOptions As ParallelOptions,
+                                               scan As Func(Of Integer, EntryCursor, List(Of SearchHit))) As List(Of SearchHit)()
+            Dim parts As List(Of SearchHit)() = New List(Of SearchHit)(count - 1) {}
+            Dim cancellationToken As CancellationToken = parallelOptions.CancellationToken
             Try
-                Parallel.For(0, chunkCount, parallelOptions,
+                Parallel.For(0, count, parallelOptions,
                              Function() New EntryCursor(index),
                              Function(i As Integer, state As ParallelLoopState, cursor As EntryCursor) As EntryCursor
                                  If cancellationToken.IsCancellationRequested Then
                                      state.Stop()
                                      Return cursor
                                  End If
-                                 perChunk(i) = ScanChunk(index, firstChunk + i, first, cursor, filter, matcher)
+                                 parts(i) = scan(i, cursor)
                                  Return cursor
                              End Function,
                              Sub(cursor As EntryCursor)
                              End Sub)
             Catch ex As AggregateException When ex.InnerExceptions.Count = 1
-                ' 走査の中の例外は、包まずにそのまま投げる
                 Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex.InnerExceptions(0)).Throw()
                 Throw
             End Try
-            cancellationToken.ThrowIfCancellationRequested()
-            For Each chunkHits As List(Of SearchHit) In perChunk
-                If chunkHits IsNot Nothing Then hits.AddRange(chunkHits)
+            Return parts
+        End Function
+
+        ''' <summary>
+        ''' 前回のヒットのうち candidates の first から last - 1 番目（同じ塊の項目）を照合し直し、一致した項目を返す（なければ Nothing）。
+        ''' </summary>
+        Private Shared Function ScanCandidates(index As NameIndex, candidates As IReadOnlyList(Of SearchHit), first As Integer, last As Integer,
+                                               cursor As EntryCursor, filter As EntryFilter, matcher As QueryMatcher) As List(Of SearchHit)
+            Dim entries As EntryChunk = index.GetEntryChunk(candidates(first).EntryIndex >> ChunkedArray(Of Integer).ChunkShift)
+            cursor.SetChunk(entries)
+            Dim flags As EntryFlags() = entries.Flags
+            Dim hits As List(Of SearchHit) = Nothing
+            For i As Integer = first To last - 1
+                Dim position As Integer = candidates(i).EntryIndex - entries.Start
+                If (flags(position) And EntryFlags.Deleted) <> 0 Then Continue For
+                cursor.MoveTo(position)
+                If Not filter.Accepts(cursor) Then Continue For
+                Dim quality As MatchQuality = matcher.Match(cursor)
+                If quality = MatchQuality.None Then Continue For
+                If hits Is Nothing Then hits = New List(Of SearchHit)()
+                hits.Add(New SearchHit(entries.Start + position, quality))
             Next
-            ' 上位の件数だけを部分ソートで選ぶ（04 §5。全件は並べない）。並べるものがなければ、深さの表も作らない（打ち間違いなど、一致のない入力で）
-            Dim top As List(Of SearchHit) = If(hits.Count = 0 OrElse options.Limit = 0, New List(Of SearchHit)(),
-                                               New HitRanker(index, cancellationToken, options.QuickAccess).SelectTop(hits, options.Limit, cancellationToken))
-            Return New NameSearchResult(hits, top, False)
+            Return hits
         End Function
 
         ''' <summary>塊 1 つを走査し、一致した項目を返す（なければ Nothing）。番号が first より前の項目は見ない。</summary>

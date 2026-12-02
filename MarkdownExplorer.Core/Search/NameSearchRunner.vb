@@ -9,6 +9,10 @@ Namespace Search
     ''' （インクリメンタル検索で、入力のたびに検索し直すため。02 §3.1）。取り消しが間に合えば、その検索は結果を返さない（Task は取り消し済み）。
     ''' 間に合わず結果を返し終えた検索もあるので、受け取る側（UI スレッド）は、結果を使う前に <see cref="IsCurrent"/> で今の検索か確かめる
     ''' （<see cref="Start"/>・<see cref="Cancel"/> と受け取りを同じ UI スレッドで行えば、古いクエリの結果で一覧を上書きしない）。
+    '''
+    ''' 走査し終えた検索を覚えておき、次の検索が 04 §5 の条件を満たせば、前回のヒットだけを照合し直す（インクリメンタル最適化。M1-81。
+    ''' <see cref="PreviousSearch"/>）。走査の途中で取り消された検索は覚えない。前後して終わった検索のどちらを覚えても、それぞれのヒットはそのクエリについて
+    ''' そろっているので、次の検索の結果は変わらない。
     ''' </summary>
     Public NotInheritable Class NameSearchRunner
         Implements IDisposable
@@ -27,6 +31,12 @@ Namespace Search
         Private _generation As Long
 
         Private _disposed As Boolean
+
+        ''' <summary>走査し終えた、いちばん最近の検索（次の検索で絞り込みに使えなければ Nothing。読み書きは Volatile で）。</summary>
+        Private _previous As PreviousSearch
+
+        ''' <summary>前回のヒットだけを照合し直した回数（テスト用）。</summary>
+        Private _refinedCount As Integer
 
         Public Sub New(store As IndexStore)
             If store Is Nothing Then Throw New ArgumentNullException(NameOf(store))
@@ -65,7 +75,7 @@ Namespace Search
                         token.ThrowIfCancellationRequested()
                         Dim projected As T = _store.Read(
                             Function(index As NameIndex) As T
-                                Dim result As NameSearchResult = NameSearcher.Search(index, query, options, token)
+                                Dim result As NameSearchResult = SearchOrRefine(index, query, options, token)
                                 token.ThrowIfCancellationRequested()
                                 Return project(index, result)
                             End Function)
@@ -85,6 +95,35 @@ Namespace Search
             End SyncLock
             Return started
         End Function
+
+        ''' <summary>
+        ''' 前回の検索から絞り込めれば前回のヒットだけを、そうでなければ全件を照合し、走査し終えた検索を次の検索の前回として覚える。
+        ''' 読み取りのロックの中で呼ぶ（版は、書き込みのまとまりがロックを放す前に上げるので、ロックの中では変わらない）。
+        ''' </summary>
+        Private Function SearchOrRefine(index As NameIndex, query As SearchQuery, options As SearchOptions, token As CancellationToken) As NameSearchResult
+            Dim version As Long = _store.Version
+            Dim previous As PreviousSearch = Volatile.Read(_previous)
+            Dim result As NameSearchResult
+            If previous IsNot Nothing AndAlso previous.CanRefine(_store, version, index, query, options) Then
+                result = NameSearcher.Refine(index, query, options, previous.Hits, token)
+                Interlocked.Increment(_refinedCount)
+            Else
+                result = NameSearcher.Search(index, query, options, token)
+            End If
+            Dim remembered As PreviousSearch = PreviousSearch.Create(_store, version, index, query, options, result)
+            SyncLock _gate
+                ' 破棄した後に走り終えた検索は覚えない（前回のヒットを放したままにする）
+                If Not _disposed Then Volatile.Write(_previous, remembered)
+            End SyncLock
+            Return result
+        End Function
+
+        ''' <summary>前回のヒットだけを照合し直した回数（テストで、最適化が働いたかを確かめる）。</summary>
+        Friend ReadOnly Property RefinedCount As Integer
+            Get
+                Return Volatile.Read(_refinedCount)
+            End Get
+        End Property
 
         ''' <summary>
         ''' task が今の検索（いちばん新しく始め、まだ取り消していないもの）か。結果を返し終えた後でも、次の検索を始めるか <see cref="Cancel"/> を
@@ -114,6 +153,8 @@ Namespace Search
                 If _disposed Then Return
                 _disposed = True
                 _latest = Nothing
+                ' 前回のヒット（最大で索引の件数分）を放す
+                Volatile.Write(_previous, Nothing)
                 If _current IsNot Nothing Then
                     _current.Cancel()
                     _current = Nothing

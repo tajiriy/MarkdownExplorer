@@ -71,7 +71,7 @@ Public Class NameSearcherTests
         For i As Integer = 1 To count
             index.Add(root, "file_" & i.ToString("D5", Globalization.CultureInfo.InvariantCulture) & ".txt", EntryFlags.None, 0US, 0, 0)
         Next
-        Dim hits As List(Of SearchHit) = NameSearcher.Search(index, SearchQuery.Parse("txt")).Hits
+        Dim hits As IReadOnlyList(Of SearchHit) = NameSearcher.Search(index, SearchQuery.Parse("txt")).Hits
         Assert.AreEqual(count, hits.Count)
         Assert.IsTrue(hits.Select(Function(hit) hit.EntryIndex).SequenceEqual(Enumerable.Range(1, count)))
         Dim last As SearchHit = NameSearcher.Search(index, SearchQuery.Parse("file_" & count.ToString("D5", Globalization.CultureInfo.InvariantCulture))).Hits.Single()
@@ -113,7 +113,7 @@ Public Class NameSearcherTests
 
     ''' <summary>一致した項目の表示用のフルパス（番号の小さい順）。一致の質はすべて部分一致であることも確かめる。</summary>
     Private Shared Function FoundPaths(index As NameIndex, query As String) As String()
-        Dim hits As List(Of SearchHit) = NameSearcher.Search(index, SearchQuery.Parse(query)).Hits
+        Dim hits As IReadOnlyList(Of SearchHit) = NameSearcher.Search(index, SearchQuery.Parse(query)).Hits
         Return hits.Select(Function(hit) index.GetFullPath(hit.EntryIndex) & If(hit.Quality = MatchQuality.Substring, "", ":" & hit.Quality.ToString())).ToArray()
     End Function
 
