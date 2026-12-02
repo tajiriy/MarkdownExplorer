@@ -1,0 +1,103 @@
+﻿Imports System.IO
+
+Namespace Storage
+
+    ''' <summary>
+    ''' 保存データの置き場所を 1 か所で決める（04 §11）。既定の根は <c>%LOCALAPPDATA%\MarkdownExplorer\</c>。
+    ''' 根を引数で受け取るので、テストでは一時フォルダに向けられる（実際の保存先を読み書きしない。CLAUDE.md）。
+    ''' このクラスはパスを組み立てるだけで、ファイルやフォルダには触れない（作るのは使う側）。
+    ''' </summary>
+    Public NotInheritable Class AppDataPaths
+
+        ''' <summary>%LOCALAPPDATA% の下に作るフォルダの名前。</summary>
+        Public Const FolderName As String = "MarkdownExplorer"
+
+        ''' <summary>保存データの根（絶対パス）を指定して作る。</summary>
+        ''' <exception cref="ArgumentException">根が空か、絶対パスでない。</exception>
+        Public Sub New(root As String)
+            If String.IsNullOrWhiteSpace(root) Then Throw New ArgumentException("保存先の根が空です。", NameOf(root))
+            If Not IsFullyQualified(root) Then Throw New ArgumentException("保存先の根は絶対パスで指定します: " & root, NameOf(root))
+            Me.Root = Path.GetFullPath(root)
+        End Sub
+
+        ''' <summary>
+        ''' ドライブ名と区切りで始まる（<c>C:\…</c>）か、UNC（<c>\\server\share…</c>）か。
+        ''' <c>Path.IsPathRooted</c> は <c>\foo</c>・<c>C:foo</c> も真にするが、これらは現在のドライブ・フォルダで解釈されるので受け付けない。
+        ''' </summary>
+        Private Shared Function IsFullyQualified(target As String) As Boolean
+            If target.Length >= 3 AndAlso Char.IsLetter(target(0)) AndAlso target(1) = ":"c AndAlso IsSeparator(target(2)) Then Return True
+            Return target.Length >= 3 AndAlso IsSeparator(target(0)) AndAlso IsSeparator(target(1)) AndAlso Not IsSeparator(target(2))
+        End Function
+
+        Private Shared Function IsSeparator(c As Char) As Boolean
+            Return c = Path.DirectorySeparatorChar OrElse c = Path.AltDirectorySeparatorChar
+        End Function
+
+        ''' <summary>既定の保存先（<c>%LOCALAPPDATA%\MarkdownExplorer\</c>）で作る。</summary>
+        Public Shared Function CreateDefault() As AppDataPaths
+            Dim localAppData As String = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)
+            Return New AppDataPaths(Path.Combine(localAppData, FolderName))
+        End Function
+
+        ''' <summary>保存データの根。</summary>
+        Public ReadOnly Property Root As String
+
+        ''' <summary>設定、索引ルート、除外ルール、ウィンドウの状態（JSON）。</summary>
+        Public ReadOnly Property SettingsFile As String
+            Get
+                Return Path.Combine(Root, "settings.json")
+            End Get
+        End Property
+
+        ''' <summary>名前索引のスナップショットを置くフォルダ。</summary>
+        Public ReadOnly Property IndexFolder As String
+            Get
+                Return Path.Combine(Root, "index")
+            End Get
+        End Property
+
+        ''' <summary>名前索引のスナップショット（独自バイナリ。04 §4.5）。</summary>
+        Public ReadOnly Property IndexSnapshotFile As String
+            Get
+                Return Path.Combine(IndexFolder, "index.bin")
+            End Get
+        End Property
+
+        ''' <summary>ピン・グループ、利用履歴（SQLite）。</summary>
+        Public ReadOnly Property AppDatabaseFile As String
+            Get
+                Return Path.Combine(Root, "app.db")
+            End Get
+        End Property
+
+        ''' <summary>本文索引（SQLite FTS5）。</summary>
+        Public ReadOnly Property FullTextDatabaseFile As String
+            Get
+                Return Path.Combine(Root, "fulltext.db")
+            End Get
+        End Property
+
+        ''' <summary>WebView2 のユーザーデータ（exe の隣に作らせない。04 §7）。</summary>
+        Public ReadOnly Property WebView2Folder As String
+            Get
+                Return Path.Combine(Root, "WebView2")
+            End Get
+        End Property
+
+        ''' <summary>ログ（日ごと、7 日間保持。04 §12）。</summary>
+        Public ReadOnly Property LogsFolder As String
+            Get
+                Return Path.Combine(Root, "logs")
+            End Get
+        End Property
+
+        ''' <summary>ピン・グループの自動バックアップ（直近 10 世代）。</summary>
+        Public ReadOnly Property BackupsFolder As String
+            Get
+                Return Path.Combine(Root, "backups")
+            End Get
+        End Property
+
+    End Class
+
+End Namespace

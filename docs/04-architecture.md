@@ -92,7 +92,8 @@ MarkdownExplorer.slnx
 │   ├─ QuickAccess/             ピン、履歴、frecency
 │   ├─ Markdown/                Markdig パイプライン、HTML 生成
 │   ├─ Text/                    文字コード判定、正規化
-│   └─ Settings/                設定モデル、読み書き
+│   ├─ Settings/                設定モデル、読み書き
+│   └─ Storage/                 保存データの置き場所（§11。テストでは一時フォルダに向ける）
 └─ MarkdownExplorer.Tests/      VB / net48              Core の単体テスト・性能テスト
 ```
 
