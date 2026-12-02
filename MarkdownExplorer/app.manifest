@@ -3,6 +3,7 @@
   アプリケーション マニフェスト（04 §1）。
   - supportedOS: Windows 10 / 11 との互換性を宣言する（WinForms のモニターごとの DPI〔PerMonitorV2〕に必要）。
   - DPI の設定は、ここ（dpiAware）ではなく App.config の DpiAwareness で行う（.NET Framework 4.7 以降の WinForms の方法）。
+  - longPathAware: 長いパスの補助（下のコメント）。
 -->
 <assembly manifestVersion="1.0" xmlns="urn:schemas-microsoft-com:asm.v1">
   <assemblyIdentity version="1.0.0.0" name="MarkdownExplorer.app" />
@@ -14,6 +15,15 @@
       </requestedPrivileges>
     </security>
   </trustInfo>
+  <application xmlns="urn:schemas-microsoft-com:asm.v3">
+    <windowsSettings>
+      <!--
+        OS の長いパスの設定（LongPathsEnabled）が有効なときに、\\?\ を付けなくても 260 文字を超えるパスを扱えるようにする補助。
+        LongPathsEnabled は既定で無効なので、長いパスへの対応そのものは \\?\ で行う（01 §7.3、04 §1）。
+      -->
+      <longPathAware xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">true</longPathAware>
+    </windowsSettings>
+  </application>
   <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
     <application>
       <!-- Windows 10 / 11 -->
