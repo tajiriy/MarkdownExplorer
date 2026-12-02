@@ -155,7 +155,7 @@ MarkdownExplorer.slnx
 
 ### 4.4 変更監視
 
-- 変更監視 ON のルートごとに `FileSystemWatcher`（`IncludeSubdirectories = True`、`InternalBufferSize = 64KB`、`NotifyFilter = FileName Or DirectoryName Or Size Or LastWrite Or Attributes`）を置く。`Attributes` は、クラウドのみ⇔ローカルの切り替わりや隠し属性の変化を反映するために使う（イベントが増える影響は T7 で確かめる）。
+- 変更監視 ON のルートごとに `FileSystemWatcher`（`IncludeSubdirectories = True`、`InternalBufferSize = 64KB`、`NotifyFilter = FileName Or DirectoryName Or Size Or LastWrite Or Attributes`）を置く。`Attributes` は、クラウドのみ⇔ローカルの切り替わりや隠し属性の変化を反映するために使う（技術検証 T7: イベントは約 18% 増えたが、CPU 負荷の差は測れないほど小さかった）。
 - イベントはキューに入れ、200ms ごとにまとめて処理する（同じ項目の連続イベントは統合し、除外ルールに該当するものは捨てる）。
 - 作成・変更のイベントは、対象の実在と属性を確認してから反映する。
 - `Error` イベント（バッファあふれ等）が起きたら、そのルートの再スキャンを予約する。
@@ -229,7 +229,7 @@ CREATE VIRTUAL TABLE md_fts USING fts5(
 - 本文は NFKC 正規化だけをかけて格納する（抜粋の表示を崩さないため、かなの統一はしない）。ひらがな／カタカナの同一視は、クエリ側で両方の表記を OR に展開して実現する。
 - 抜粋は `snippet()`、並び順は `bm25()` + frecency。
 - 取り込みはバックグラウンドのキューで行い、複数件を 1 トランザクションにまとめる。WAL モードを使う。
-- 規模の目安: Markdown 1 万件 × 平均 8KB で本文 約 80MB。trigram の索引は本文の数倍になりうるため、統計で可視化し、対象サイズの上限とルート単位の ON／OFF で調整する。
+- 規模の目安: Markdown 1 万件 × 平均 8KB で本文 約 80MB。trigram の索引は本文の数倍になりうる（技術検証 T4: 1 万件・本文 79MB で索引 267MB、3.4 倍）ため、統計で可視化し、対象サイズの上限とルート単位の ON／OFF で調整する。
 
 ## 7. Markdown レンダリング
 
