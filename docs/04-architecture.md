@@ -329,6 +329,8 @@ WebView2 の構成:
 | プロパティ | `SHObjectProperties` |
 | クラウドのみの判定 | 属性 `FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS`／`FILE_ATTRIBUTE_RECALL_ON_OPEN`／`FILE_ATTRIBUTE_OFFLINE` |
 
+- 長いパス（01 §7.3）: シェル API（`SHGetFileInfo`、`SHParseDisplayName`、`SHCreateItemFromParsingName`、`ShellExecuteEx`、`explorer.exe` の引数など）には、`\\?\` を付けずにそのままのパスを渡す。技術検証 T5（M0-24。Windows 11、`LongPathsEnabled` = 0）では、430 文字のパスで、アイコン・PIDL・右クリックメニュー・`IFileOperation` のコピー・`ShellExecuteEx` がそのまま動き、`\\?\` を付けると `ShellExecuteEx` 以外は `E_INVALIDARG` などで失敗した。失敗したときは通知して中止する（M3-29a）。Windows 10 22H2 と `explorer /select` は確かめていない（07 §3）。
+
 ファイルの中身を読む処理は、読む前に属性でクラウドのみかを判定し、次のように扱う。
 
 | 処理 | クラウドのみのとき |
