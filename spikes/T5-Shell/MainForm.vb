@@ -88,6 +88,11 @@ Public Class MainForm
                     End Using
                 Case "fileop-copy"
                     ' 親フォルダの異なる複数の項目を、1 回の PerformOperations でコピーする（M0-23）
+                    ' コピー先は一時フォルダの中だけにする（ユーザーのファイルを上書きしないため。M0 のレビュー）
+                    If Not IsUnderTemp(args(2)) Then
+                        Log("中止: コピー先は一時フォルダ（" & IO.Path.GetTempPath() & "）の中にする")
+                        Return
+                    End If
                     Using operation As New FileOperation(Handle, FileOperation.FOF_ALLOWUNDO Or FileOperation.FOF_NOCONFIRMMKDIR)
                         For Each source As String In args.Skip(3)
                             operation.QueueCopy(source, args(2))
@@ -101,6 +106,12 @@ Public Class MainForm
                     ' 打ち間違いで完全に削除しないように、recycle と permanent だけを受け付ける
                     If args(2) <> "recycle" AndAlso args(2) <> "permanent" Then
                         Log("使い方: T5-Shell.exe fileop-delete recycle|permanent <パス...>")
+                        Return
+                    End If
+                    ' 削除するのは一時フォルダの中の項目だけにする（打ち間違いでユーザーのファイルを消さないため。M0 のレビュー）
+                    ' UNC で一時フォルダを指す確認（M0-23 の \\localhost\C$\…）は、ここでは受け付けない
+                    If Not args.Skip(3).All(Function(target) IsUnderTemp(target)) Then
+                        Log("中止: 削除するのは一時フォルダ（" & IO.Path.GetTempPath() & "）の中の項目だけにする")
                         Return
                     End If
                     Log(String.Format("OS の設定: ごみ箱へ移動するときに確認しない = {0}", FileOperation.NoConfirmRecycle()))
@@ -145,6 +156,12 @@ Public Class MainForm
             Log("失敗: " & ex.ToString())
         End Try
     End Sub
+
+    ''' <summary>パスが一時フォルダの中か（ファイルを変える動作の安全のため）。</summary>
+    Private Shared Function IsUnderTemp(target As String) As Boolean
+        Dim tempRoot As String = IO.Path.GetFullPath(IO.Path.GetTempPath())
+        Return IO.Path.GetFullPath(target).StartsWith(tempRoot, StringComparison.OrdinalIgnoreCase)
+    End Function
 
     Private Sub Log(text As String)
         _lines.Add(text)
