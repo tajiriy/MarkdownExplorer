@@ -442,8 +442,16 @@ Namespace Index
             Return _folders.SlotOf(index)
         End Function
 
+        ''' <summary>ルートのエントリ（親が -1）の番号（削除済みを含む。範囲の検索で、範囲の中にあるサブルートを見つけるため。M1-70）。</summary>
+        Public ReadOnly Property Roots As IReadOnlyList(Of Integer)
+            Get
+                Return _roots.AsReadOnly()
+            End Get
+        End Property
+
         ''' <summary>
-        ''' フォルダのパスのキャッシュの slot 番目を、文字列を作らずに読む（検索の走査用。04 §5、M1-66）。フォルダの番号を返し、検索用のフルパスがある
+        ''' フォルダのパスのキャッシュの slot 番目を、文字列を作らずに読む（検索の走査用。04 §5、M1-66）。slot はフォルダの番号の小さい順
+        ''' （親が先）に並ぶ（2 分探索の前提でもある）ので、slot の順に読めば、親の結果を子より先に求められる。フォルダの番号を返し、検索用のフルパスがある
         ''' 名前プールの塊と、その中の位置・長さを chars・start・length に入れる。キャッシュには、詰め直すまで削除済みのフォルダも残る。
         ''' 読み取りのロックの中で使い、配列は書き換えないこと。
         ''' </summary>

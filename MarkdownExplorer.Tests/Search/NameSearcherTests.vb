@@ -19,7 +19,7 @@ Public Class NameSearcherTests
 
     ''' <summary>一致した項目の「名前:質」（番号の小さい順）。</summary>
     Private Shared Function Found(index As NameIndex, query As String) As String()
-        Return NameSearcher.Search(index, SearchQuery.Parse(query)).Select(Function(hit) index.GetName(hit.EntryIndex) & ":" & hit.Quality.ToString()).ToArray()
+        Return NameSearcher.Search(index, SearchQuery.Parse(query)).Hits.Select(Function(hit) index.GetName(hit.EntryIndex) & ":" & hit.Quality.ToString()).ToArray()
     End Function
 
     ''' <summary>名前の部分一致と一致の質（M1-65）。番号の小さい順に返す。</summary>
@@ -71,12 +71,19 @@ Public Class NameSearcherTests
         For i As Integer = 1 To count
             index.Add(root, "file_" & i.ToString("D5", Globalization.CultureInfo.InvariantCulture) & ".txt", EntryFlags.None, 0US, 0, 0)
         Next
-        Dim hits As List(Of SearchHit) = NameSearcher.Search(index, SearchQuery.Parse("txt"))
+        Dim hits As List(Of SearchHit) = NameSearcher.Search(index, SearchQuery.Parse("txt")).Hits
         Assert.AreEqual(count, hits.Count)
         Assert.IsTrue(hits.Select(Function(hit) hit.EntryIndex).SequenceEqual(Enumerable.Range(1, count)))
-        Dim last As SearchHit = NameSearcher.Search(index, SearchQuery.Parse("file_" & count.ToString("D5", Globalization.CultureInfo.InvariantCulture))).Single()
+        Dim last As SearchHit = NameSearcher.Search(index, SearchQuery.Parse("file_" & count.ToString("D5", Globalization.CultureInfo.InvariantCulture))).Hits.Single()
         Assert.AreEqual(count, last.EntryIndex)
         Assert.AreEqual(MatchQuality.Exact, last.Quality)
+
+        ' 範囲を付けると、範囲のフォルダより後の番号から走査する（2 つ目の塊にあるフォルダ。範囲がルートなら全件）
+        Dim late As Integer = index.Add(root, "late", EntryFlags.Directory, 0US, 0, 0)
+        Dim inside As Integer = index.Add(late, "file_00001.txt", EntryFlags.None, 0US, 0, 0)
+        Assert.IsTrue(late >= ChunkedArray(Of Integer).ChunkSize)
+        CollectionAssert.AreEqual({inside}, NameSearcher.Search(index, SearchQuery.Parse("txt"), New SearchOptions With {.ScopePath = "E:\late"}).Hits.Select(Function(hit) hit.EntryIndex).ToArray())
+        Assert.AreEqual(count + 1, NameSearcher.Search(index, SearchQuery.Parse("txt"), New SearchOptions With {.ScopePath = "E:\"}).Hits.Count)
     End Sub
 
     ''' <summary>フォルダとファイルを入れた索引（パスを含む語の検索用）。項目は「表示用のフルパス」で引く。</summary>
@@ -106,7 +113,7 @@ Public Class NameSearcherTests
 
     ''' <summary>一致した項目の表示用のフルパス（番号の小さい順）。一致の質はすべて部分一致であることも確かめる。</summary>
     Private Shared Function FoundPaths(index As NameIndex, query As String) As String()
-        Dim hits As List(Of SearchHit) = NameSearcher.Search(index, SearchQuery.Parse(query))
+        Dim hits As List(Of SearchHit) = NameSearcher.Search(index, SearchQuery.Parse(query)).Hits
         Return hits.Select(Function(hit) index.GetFullPath(hit.EntryIndex) & If(hit.Quality = MatchQuality.Substring, "", ":" & hit.Quality.ToString())).ToArray()
     End Function
 
@@ -199,7 +206,7 @@ Public Class NameSearcherTests
 
     ''' <summary>検索の結果（番号）が expected と同じか。違えば、漏れと余分のフルパスをメッセージに出す。</summary>
     Private Shared Sub AssertSameEntries(index As NameIndex, expected As Integer(), query As SearchQuery, label As String)
-        Dim actual As Integer() = NameSearcher.Search(index, query).Select(Function(hit) hit.EntryIndex).ToArray()
+        Dim actual As Integer() = NameSearcher.Search(index, query).Hits.Select(Function(hit) hit.EntryIndex).ToArray()
         Dim differences As String = String.Join(" / ", expected.Except(actual).Select(Function(i) "漏れ " & index.GetFullPath(i)).
             Concat(actual.Except(expected).Select(Function(i) "余分 " & index.GetFullPath(i))))
         CollectionAssert.AreEqual(expected, actual, label & ": " & differences)
@@ -409,9 +416,90 @@ Public Class NameSearcherTests
             AssertSameEntries(index, expected, query, "!" & term)
         Next
         For Each pattern As String In {"a*", "*b", "?", "*\*", "\*", "*あ*\a*"}
-            Dim positive As Integer() = NameSearcher.Search(index, SearchQuery.Parse("""" & pattern & """")).Select(Function(hit) hit.EntryIndex).ToArray()
+            Dim positive As Integer() = NameSearcher.Search(index, SearchQuery.Parse("""" & pattern & """")).Hits.Select(Function(hit) hit.EntryIndex).ToArray()
             AssertSameEntries(index, all.Except(positive).ToArray(), SearchQuery.Parse("!""" & pattern & """"), "!" & pattern)
         Next
+    End Sub
+
+    ''' <summary>options を付けて検索し、一致した項目の表示用のフルパス（番号の小さい順）。</summary>
+    Private Shared Function FoundWith(index As NameIndex, query As String, options As SearchOptions) As String()
+        Return NameSearcher.Search(index, SearchQuery.Parse(query), options).Hits.Select(Function(hit) index.GetFullPath(hit.EntryIndex)).ToArray()
+    End Function
+
+    ''' <summary>
+    ''' 検索モード（02 §3.2、M1-70）: すべて／フォルダ／ファイル／Markdown（設定の Markdown の拡張子。ext: と同じ当て方で、フォルダは当たらない）。
+    ''' </summary>
+    <TestMethod>
+    Public Sub FiltersByMode()
+        Dim index As NameIndex = CreateTree()
+        CollectionAssert.AreEqual({"D:\", "D:\proj", "D:\proj\docs", "D:\proj\docs\sub", "D:\proj\docs2", "D:\案件A", "D:\営業／経理", "D:\営業／経理\月次",
+                                   "\\nas\share", "\\nas\share\docs"}, FoundWith(index, "!zzz", New SearchOptions With {.Mode = SearchMode.Folders}))
+        CollectionAssert.AreEqual({"D:\proj\docs\spec.md", "D:\proj\docs\sub\deep.md", "D:\proj\docs2\a.md", "D:\proj\docs2\x／y.txt", "D:\案件A\b.txt",
+                                   "D:\営業／経理\e.txt", "D:\営業／経理\月次\r.txt", "D:\top.md", "\\nas\share\docs\f.md"},
+                                  FoundWith(index, "!zzz", New SearchOptions With {.Mode = SearchMode.Files}))
+        CollectionAssert.AreEqual({"D:\proj\docs\spec.md", "D:\proj\docs\sub\deep.md", "D:\proj\docs2\a.md", "D:\top.md", "\\nas\share\docs\f.md"},
+                                  FoundWith(index, "!zzz", New SearchOptions With {.Mode = SearchMode.Markdown}), "既定の Markdown の拡張子")
+        CollectionAssert.AreEqual({"D:\proj\docs2\x／y.txt", "D:\案件A\b.txt", "D:\営業／経理\e.txt", "D:\営業／経理\月次\r.txt"},
+                                  FoundWith(index, "!zzz", New SearchOptions With {.Mode = SearchMode.Markdown, .MarkdownExtensions = {" TXT "}}), "設定の拡張子（. なし・大文字も）")
+        CollectionAssert.AreEqual({"D:\proj\docs", "D:\proj\docs2", "\\nas\share\docs"}, FoundWith(index, "docs", New SearchOptions With {.Mode = SearchMode.Folders}))
+        CollectionAssert.AreEqual({"D:\proj\docs\spec.md", "D:\proj\docs\sub\deep.md", "\\nas\share\docs\f.md"},
+                                  FoundWith(index, "\docs\", New SearchOptions With {.Mode = SearchMode.Markdown}))
+        Assert.AreEqual(0, FoundWith(index, "!zzz", New SearchOptions With {.Mode = SearchMode.Markdown, .MarkdownExtensions = {}}).Length)
+    End Sub
+
+    ''' <summary>
+    ''' 範囲「このフォルダ以下」（02 §3.3、M1-70）: フォルダの配下だけ（フォルダ自身は含めない。07 §1 #51）。パスは大文字小文字・末尾の区切りを問わない。
+    ''' 索引にないフォルダ（ルートの外、ファイル、削除済み）なら、結果は空で ScopeNotIndexed。
+    ''' </summary>
+    <TestMethod>
+    Public Sub FiltersByScope()
+        Dim index As NameIndex = CreateTree()
+        CollectionAssert.AreEqual({"D:\proj\docs", "D:\proj\docs\spec.md", "D:\proj\docs\sub", "D:\proj\docs\sub\deep.md", "D:\proj\docs2", "D:\proj\docs2\a.md",
+                                   "D:\proj\docs2\x／y.txt"}, FoundWith(index, "!zzz", New SearchOptions With {.ScopePath = "D:\proj"}))
+        CollectionAssert.AreEqual(FoundWith(index, "!zzz", New SearchOptions With {.ScopePath = "D:\proj"}),
+                                  FoundWith(index, "!zzz", New SearchOptions With {.ScopePath = "d:\PROJ\"}))
+        CollectionAssert.AreEqual({"D:\proj\docs\spec.md", "D:\proj\docs\sub\deep.md"},
+                                  FoundWith(index, "!zzz", New SearchOptions With {.ScopePath = "D:\proj\docs", .Mode = SearchMode.Files}))
+        CollectionAssert.AreEqual({"\\nas\share\docs", "\\nas\share\docs\f.md"}, FoundWith(index, "!zzz", New SearchOptions With {.ScopePath = "\\nas\share"}))
+        CollectionAssert.AreEqual({"D:\proj\docs\spec.md"}, FoundWith(index, "spec", New SearchOptions With {.ScopePath = "D:\"}))
+        Assert.AreEqual(0, FoundWith(index, "spec", New SearchOptions With {.ScopePath = "\\nas\share"}).Length)
+        Assert.IsFalse(NameSearcher.Search(index, SearchQuery.Parse("spec"), New SearchOptions With {.ScopePath = "\\nas\share"}).ScopeNotIndexed, "該当なし")
+
+        For Each outside As String In {"E:\other", "D:\top.md", "D:\proj\missing"}
+            Dim result As NameSearchResult = NameSearcher.Search(index, SearchQuery.Parse("spec"), New SearchOptions With {.ScopePath = outside})
+            Assert.IsTrue(result.ScopeNotIndexed, outside)
+            Assert.AreEqual(0, result.Hits.Count, outside)
+        Next
+        index.Delete(index.FindPath("D:\proj\docs"))
+        Assert.IsTrue(NameSearcher.Search(index, SearchQuery.Parse("spec"), New SearchOptions With {.ScopePath = "D:\proj\docs"}).ScopeNotIndexed, "削除済み")
+    End Sub
+
+    ''' <summary>
+    ''' 範囲の中にサブルート（外側のルートの中にある別のルート。親が -1 の別の木）があれば、その木も範囲の配下。サブルートが範囲より前の番号でもよい。
+    ''' </summary>
+    <TestMethod>
+    Public Sub ScopeIncludesSubRoots()
+        Dim index As New NameIndex(New TextNormalizer(True))
+        Dim proj As Integer = index.Add(-1, "D:\proj", EntryFlags.Directory, 0US, 0, 0)
+        index.Add(proj, "a.md", EntryFlags.None, 0US, 0, 0)
+        Dim subFolder As Integer = index.Add(proj, "sub", EntryFlags.Directory, 0US, 0, 0)
+        index.Add(subFolder, "b.md", EntryFlags.None, 0US, 0, 0)
+        Dim docs As Integer = index.Add(-1, "D:\proj\docs", EntryFlags.Directory, 1US, 0, 0)
+        index.Add(docs, "c.md", EntryFlags.None, 1US, 0, 0)
+        Dim other As Integer = index.Add(-1, "D:\other", EntryFlags.Directory, 2US, 0, 0)
+        index.Add(other, "d.md", EntryFlags.None, 2US, 0, 0)
+        Dim drive As Integer = index.Add(-1, "D:\", EntryFlags.Directory, 3US, 0, 0)
+        index.Add(drive, "e.md", EntryFlags.None, 3US, 0, 0)
+
+        CollectionAssert.AreEqual({"D:\proj\a.md", "D:\proj\sub", "D:\proj\sub\b.md", "D:\proj\docs", "D:\proj\docs\c.md"},
+                                  FoundWith(index, "!zzz", New SearchOptions With {.ScopePath = "D:\proj"}))
+        CollectionAssert.AreEqual({"D:\proj", "D:\proj\a.md", "D:\proj\sub", "D:\proj\sub\b.md", "D:\proj\docs", "D:\proj\docs\c.md", "D:\other", "D:\other\d.md",
+                                   "D:\e.md"}, FoundWith(index, "!zzz", New SearchOptions With {.ScopePath = "D:\"}), "サブルートが範囲より前の番号")
+        CollectionAssert.AreEqual({"D:\proj\docs\c.md"}, FoundWith(index, "!zzz", New SearchOptions With {.ScopePath = "d:\PROJ\docs"}), "いちばん内側のルートで引く")
+        CollectionAssert.AreEqual({"D:\proj\sub\b.md"}, FoundWith(index, "md", New SearchOptions With {.ScopePath = "D:\proj\sub"}))
+        index.Delete(docs)
+        CollectionAssert.AreEqual({"D:\proj\a.md", "D:\proj\sub", "D:\proj\sub\b.md"}, FoundWith(index, "!zzz", New SearchOptions With {.ScopePath = "D:\proj"}),
+                                  "削除済みのサブルートは入れない")
     End Sub
 
     ''' <summary>まだ扱えない種類の語（re:。M3-32）は例外。取り消し。</summary>
@@ -423,7 +511,7 @@ Public Class NameSearcherTests
         Next
         Using source As New CancellationTokenSource()
             source.Cancel()
-            Assert.ThrowsExactly(Of OperationCanceledException)(Function() NameSearcher.Search(index, SearchQuery.Parse("spec"), source.Token))
+            Assert.ThrowsExactly(Of OperationCanceledException)(Function() NameSearcher.Search(index, SearchQuery.Parse("spec"), cancellationToken:=source.Token))
         End Using
         Assert.ThrowsExactly(Of ArgumentNullException)(Function() NameSearcher.Search(Nothing, SearchQuery.Parse("a")))
         Assert.ThrowsExactly(Of ArgumentNullException)(Function() NameSearcher.Search(index, Nothing))
