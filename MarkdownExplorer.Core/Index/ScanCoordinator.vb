@@ -188,7 +188,7 @@ Namespace Index
         Private Function RunJob(job As ScanJob, cancellationToken As CancellationToken) As ScanJobResult
             Dim listed As New ListedCounts()
             Dim outcome As ScanJobResult = RunScan(job, cancellationToken, listed)
-            Dim succeeded As Boolean = outcome.Result IsNot Nothing AndAlso outcome.Result.RootAvailable AndAlso outcome.Result.BatchError Is Nothing
+            Dim succeeded As Boolean = outcome.Result IsNot Nothing AndAlso outcome.Result.RootAvailable AndAlso outcome.Result.BatchError Is Nothing AndAlso Not outcome.Result.TimedOut
             RaiseProgress(New ScanProgressEventArgs(job, listed.Folders, listed.Entries, completed:=True, succeeded:=succeeded, cancelled:=outcome.Cancelled))
             Return outcome
         End Function

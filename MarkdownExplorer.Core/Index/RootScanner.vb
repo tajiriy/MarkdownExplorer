@@ -12,7 +12,7 @@ Namespace Index
     Public NotInheritable Class RootScanResult
 
         Friend Sub New(rootAvailable As Boolean, rootError As Exception, entryCount As Integer, updatedCount As Integer, removedCount As Integer,
-                       folderCount As Integer, skippedFolders As Integer, batchError As Exception, duration As TimeSpan)
+                       folderCount As Integer, skippedFolders As Integer, batchError As Exception, duration As TimeSpan, Optional timedOut As Boolean = False)
             Me.RootAvailable = rootAvailable
             Me.RootError = rootError
             Me.EntryCount = entryCount
@@ -22,6 +22,7 @@ Namespace Index
             Me.SkippedFolders = skippedFolders
             Me.BatchError = batchError
             Me.Duration = duration
+            Me.TimedOut = timedOut
         End Sub
 
         ''' <summary>ルートのフォルダを列挙できたか（False なら索引は変えていない。未接続などの扱いは M1-49・M1-50）。</summary>
@@ -53,6 +54,12 @@ Namespace Index
 
         Public ReadOnly Property Duration As TimeSpan
 
+        ''' <summary>
+        ''' 列挙が時間内に応答しなかったので、スキャンを途中でやめた（02 §2.7。ルートは未接続として扱う。M1-50）。それまでに入れた項目は残り、
+        ''' 再スキャンでも最後の削除はしない。ルートのフォルダの列挙で止まったときは <see cref="RootAvailable"/> も False。
+        ''' </summary>
+        Public ReadOnly Property TimedOut As Boolean
+
     End Class
 
     ''' <summary>
@@ -73,6 +80,8 @@ Namespace Index
     '''   エントリが受け持つ。02 §2.2、04 §4.3、M1-44）。再スキャンで消すのも、このルートの番号の項目だけ。
     ''' - フォルダの列挙を始めた後に、ほかの経路（変更監視など）が変えた項目は、遅れて届いた列挙の結果で巻き戻さない（足し直さない・書き換えない・
     '''   消さない。<see cref="IndexStore.Journal"/>。04 §4.3、M1-46）。
+    ''' - 列挙が時間内に応答しない（<see cref="EnumerationTimeoutException"/>。<see cref="WatchedDirectoryEnumerator"/> で包む）ときは、そのフォルダを
+    '''   飛ばすのではなく、ルートを未接続としてスキャンをやめる（02 §2.7、M1-50）。
     ''' - 呼ぶのは UI スレッドの外（列挙は止まることがあり、列が満ちると待つ）。並列化と優先度は M1-47。
     ''' </summary>
     Public NotInheritable Class RootScanner
@@ -147,6 +156,9 @@ Namespace Index
                 Dim folders As New Stack(Of PendingFolder)()
                 Try
                     rootChildren = ListFolder(root, rootFolder, root.TopPolicy(), folders, cancellationToken)
+                Catch ex As EnumerationTimeoutException
+                    _log.Write(LogLevel.Warning, "ルートの列挙が応答しないので、未接続としてスキャンしなかった: " & rootFolder, ex)
+                    Return New RootScanResult(False, ex, 0, 0, 0, 0, 0, Nothing, DateTime.UtcNow - started, timedOut:=True)
                 Catch ex As Exception When IsSkippable(ex)
                     _log.Write(LogLevel.Warning, "ルートを列挙できないので、スキャンしなかった: " & rootFolder, ex)
                     Return New RootScanResult(False, ex, 0, 0, 0, 0, 0, Nothing, DateTime.UtcNow - started)
@@ -165,6 +177,7 @@ Namespace Index
                 If progress IsNot Nothing Then progress(folderCount, listed)
                 Dim skipped As Integer = 0
                 Dim last As Task = Nothing
+                Dim timedOut As Boolean = False
                 Try
                     If session IsNot Nothing Then
                         last = SubmitBatch(store, state, Sub(index) session.Begin(index, index.Find(-1, rootFolder)), cancellationToken)
@@ -185,6 +198,11 @@ Namespace Index
                         Dim children As List(Of PendingEntry)
                         Try
                             children = ListFolder(root, folder.Path, folder.Children, folders, cancellationToken)
+                        Catch ex As EnumerationTimeoutException
+                            ' 止まった。ルートを未接続として、ここでやめる（最後の削除もしない）
+                            _log.Write(LogLevel.Warning, "列挙が応答しないので、ルートを未接続としてスキャンをやめた: " & folder.Path, ex)
+                            timedOut = True
+                            Exit While
                         Catch ex As Exception When IsSkippable(ex)
                             _log.Write(LogLevel.Info, "フォルダを列挙できないので飛ばした: " & folder.Path, ex)
                             skipped += 1
@@ -200,7 +218,7 @@ Namespace Index
                         If progress IsNot Nothing Then progress(folderCount, listed)
                         last = SubmitChildren(store, state, session, journal, since, rootFolder, folder.Path, children, rootId, cancellationToken, last)
                     End While
-                    If session IsNot Nothing Then last = SubmitBatch(store, state, Sub(index) Sweep(index, state, session, journal, scanStart, rootId), cancellationToken)
+                    If session IsNot Nothing AndAlso Not timedOut Then last = SubmitBatch(store, state, Sub(index) Sweep(index, state, session, journal, scanStart, rootId), cancellationToken)
                     ' まとまりは入れた順に適用されるので、最後のものを待てばすべて適用されている（適用した側の失敗は state に入っている）
                     Try
                         last.GetAwaiter().GetResult()
@@ -222,7 +240,7 @@ Namespace Index
                 End Try
                 Dim updated As Integer = If(session Is Nothing, 0, Volatile.Read(session.Updated))
                 Dim removed As Integer = If(session Is Nothing, 0, Volatile.Read(session.Removed))
-                Return New RootScanResult(True, Nothing, Volatile.Read(state.Added), updated, removed, folderCount, skipped, state.Failure, DateTime.UtcNow - started)
+                Return New RootScanResult(True, Nothing, Volatile.Read(state.Added), updated, removed, folderCount, skipped, state.Failure, DateTime.UtcNow - started, timedOut)
             Finally
                 journal.EndSession()
             End Try
