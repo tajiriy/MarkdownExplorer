@@ -94,6 +94,9 @@ Namespace Settings
         ''' <summary>一覧の列の幅（96 DPI での値。名前・更新日時・種類・サイズの順）。空ならデザイナの既定。</summary>
         Public Property ColumnWidths As New List(Of Integer)()
 
+        ''' <summary>最後に閉じたウィンドウで表示していたフォルダ（M1-25a。引数なしで起動したときに開く。02 §1）。Nothing なら %USERPROFILE%。</summary>
+        Public Property LastFolder As String
+
         ''' <summary>この版が知らない項目（そのまま書き戻す）。</summary>
         <JsonExtensionData>
         Public Property Unknown As IDictionary(Of String, JToken)
@@ -107,6 +110,7 @@ Namespace Settings
             If SidebarWidth < 0 Then SidebarWidth = 0
             If PreviewWidth < 0 Then PreviewWidth = 0
             If ColumnWidths Is Nothing OrElse ColumnWidths.Any(Function(width) width <= 0) Then ColumnWidths = New List(Of Integer)()
+            If String.IsNullOrWhiteSpace(LastFolder) Then LastFolder = Nothing
         End Sub
 
     End Class

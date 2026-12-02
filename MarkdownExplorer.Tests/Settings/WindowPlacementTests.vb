@@ -42,7 +42,9 @@ Public Class WindowPlacementTests
         settings.Explorer.SidebarWidth = 250
         settings.Explorer.PreviewWidth = 400
         settings.Explorer.ColumnWidths = New List(Of Integer) From {220, 160, 120, 80}
+        settings.Explorer.LastFolder = "C:\Users\me\docs"
         Dim restored As AppSettings = SettingsSerializer.Deserialize(SettingsSerializer.Serialize(settings))
+        Assert.AreEqual("C:\Users\me\docs", restored.Explorer.LastFolder)
         Assert.AreEqual(New Rectangle(10, 20, 1200, 800), restored.Explorer.Window.ToRectangle())
         Assert.AreEqual(250, restored.Explorer.SidebarWidth)
         Assert.AreEqual(400, restored.Explorer.PreviewWidth)
@@ -53,8 +55,9 @@ Public Class WindowPlacementTests
         Assert.IsNull(broken.Explorer.Window)
         Assert.AreEqual(0, broken.Explorer.SidebarWidth)
         Assert.AreEqual(0, broken.Explorer.ColumnWidths.Count)
-        Dim nulls As AppSettings = SettingsSerializer.Deserialize("{ ""Explorer"": { ""ColumnWidths"": null } }")
+        Dim nulls As AppSettings = SettingsSerializer.Deserialize("{ ""Explorer"": { ""ColumnWidths"": null, ""LastFolder"": ""  "" } }")
         Assert.AreEqual(0, nulls.Explorer.ColumnWidths.Count)
+        Assert.IsNull(nulls.Explorer.LastFolder)
     End Sub
 
 End Class

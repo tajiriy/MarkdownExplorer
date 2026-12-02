@@ -20,6 +20,8 @@ Public Class ExplorerForm
     ' _pendingHistoryIndex は、戻る／進むで読み込んでいる先の位置（続けて押したときに、その先から数えるため。読み込んでいなければ -1）
     Private ReadOnly _history As New NavigationHistory(Of HistoryEntry)()
     Private _pendingHistoryIndex As Integer = -1
+    ''' <summary>次にフォルダを表示し終えたときにステータスバーに出す知らせ（最初のフォルダを開けなかった理由。M1-25a）。</summary>
+    Private _pendingNotice As String
 
     ' パンくず（M1-17）。表示中のフォルダの階層
     Private _breadcrumbSegments As New List(Of BreadcrumbSegment)()
@@ -276,6 +278,10 @@ Public Class ExplorerForm
             End If
             UpdateNavigationButtons()
             If Not String.Equals(path, _watchedPath, StringComparison.OrdinalIgnoreCase) Then StartWatching(path)
+            If _pendingNotice IsNot Nothing Then
+                IndexStatusLabel.Text = _pendingNotice
+                _pendingNotice = Nothing
+            End If
             ' 並べ替えている間に列見出しがクリックされていたら、その順に並べ直す
             If column <> _sortColumn OrElse descending <> _sortDescending Then ResortCurrent()
             ' 01 §7.1 の「フォルダ表示」の測り方（移動の操作 → 一覧に全項目が並ぶ）に合わせて、描き終えるまでを測る
@@ -288,6 +294,8 @@ Public Class ExplorerForm
             If source.IsCancellationRequested Then Return
             AppServices.Log.Write(LogLevel.Warning, "フォルダを開けなかった: " & path, ex)
             ShowError(path, ex)
+            ' まだ何も表示していない（最初のフォルダ〔前回のフォルダ・引数〕が見つからない・つながらない）ときは、%USERPROFILE% を開く（02 §3.1、M1-25a）
+            If Not refresh AndAlso String.IsNullOrEmpty(_contents.Path) Then OpenFallbackFolder(path, ex)
             ' 表示中のフォルダが消えた（読み直しで見つからない）ときは、標準エクスプローラと同じく、残っている上のフォルダへ移る
             If refresh AndAlso TypeOf ex Is IO.DirectoryNotFoundException Then NavigateToExistingAncestor(path)
         Catch ex As Exception
@@ -480,6 +488,7 @@ Public Class ExplorerForm
         settings.SidebarWidth = _logicalSidebarWidth
         settings.PreviewWidth = _logicalPreviewWidth
         settings.ColumnWidths = If(_logicalColumnWidths Is Nothing, New List(Of Integer)(), _logicalColumnWidths.ToList())
+        If Not String.IsNullOrEmpty(CurrentFolder) Then settings.LastFolder = CurrentFolder
     End Sub
 
     ''' <summary>フォーカスのある項目の名前（なければ Nothing）。</summary>
@@ -594,6 +603,16 @@ Public Class ExplorerForm
                 If path IsNot Nothing Then StartWatching(path)
                 ScheduleRefresh(Nothing)
             End Sub)
+    End Sub
+
+    ''' <summary>最初のフォルダを開けなかったときに、%USERPROFILE% を開く（それも開けなかったなら、何もしない）。</summary>
+    Private Sub OpenFallbackFolder(failedPath As String, reason As Exception)
+        Dim profile As String = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)
+        If String.IsNullOrEmpty(profile) OrElse String.Equals(profile.TrimEnd("\"c), failedPath.TrimEnd("\"c), StringComparison.OrdinalIgnoreCase) Then Return
+        AppServices.Log.Write(LogLevel.Info, "最初のフォルダを開けなかったので、ユーザーのフォルダを開く: " & failedPath)
+        ' 開き直すとステータスバーのエラーが消えるので、開き終えてから理由を出す（いつの間にか別のフォルダが開いたように見えないように）
+        _pendingNotice = "開けなかったので、ユーザーのフォルダを開きました: " & failedPath & "（" & reason.Message & "）"
+        NavigateTo(profile)
     End Sub
 
     ''' <summary>
