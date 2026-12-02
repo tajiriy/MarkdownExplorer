@@ -113,3 +113,22 @@ M0-21 の途中から、PC の画面がロックされていた（ユーザー�
 - **クラウドのみのファイルでは確かめていない。** ダウンロードが起きると OneDrive のファイルの状態が変わる（ユーザーの環境を変える）ため、06 §1.3 に従って、07 §3 #5 に手順を積んだ。
   - 手順の組み立て（code-reviewer の指摘を反映）: `.md` のアイコンはレジストリから決まり、ファイルを読まない見込みなので、アイコンをファイルから読む `.exe` と `.lnk`（自身がクラウドのみ）も試す。リンク先のダウンロードを見る `lnk`・`lnk-resolve` では、`.lnk` 自身は OneDrive の外に置く（`Load` は `.lnk` の中身を読むので、`.lnk` がクラウドのみだとそれ自体がダウンロードされ、結果が紛らわしくなる）。
 - 結果が出るまでは、本体は 04 §9 の安全側の扱いのまま実装する（クラウドのみのファイルのアイコンは `SHGFI_USEFILEATTRIBUTES` で拡張子から取り、`.lnk` は解決しない）。確認の結果、ダウンロードを起こさない API が分かれば、その扱いを緩める（M3 のアイコン・ショートカットのタスクで反映する）。
+
+## T5 のまとめ（M0-26）
+
+### 判定
+
+- **採用。** 右クリックメニュー（サブメニュー・「送る」を含む）、親フォルダの異なる項目のコピー・削除、長いパスは、VB.NET／.NET Framework 4.8 から動いた。05 §1 の T5 の結果欄に記録した。
+- 残り（07 §3）: メニューの表示とサブメニューの描画（#1・#2）、ごみ箱の確認の OS の設定への追従と進捗ダイアログ（#3）、`explorer /select` の長いパス（#4）、クラウドのみのファイルでのダウンロードの有無（#5）。どれも、結果によって変わるのは本体の実装の細部（自前の確認を出すか、など）で、採否は変わらない。
+
+### Q7（COM interop を C# のライブラリに分けるか）の材料
+
+| 観点 | T5 で分かったこと |
+|---|---|
+| 書けるか | `IShellFolder`・`IContextMenu`・`IContextMenu2/3`・`IFileOperation`・`IShellItem`・`IShellLinkW` を、`ComImport`・`InterfaceType(InterfaceIsIUnknown)`・`PreserveSig` で宣言して呼べた。構造体（`CMINVOKECOMMANDINFOEX`・`MENUITEMINFO`・`SHFILEINFO`・`SHELLEXECUTEINFO`）の `MarshalAs` も問題ない。C# の `unsafe`（ポインタ）が要る場面はなかった（`IntPtr` と `Marshal` で足りた） |
+| 量 | 宣言（`ShellInterop.vb`）約 170 行、右クリックメニュー（`ShellContextMenu.vb`）約 280 行、`IFileOperation`（`FileOperation.vb`）約 120 行。本体の `Platform/` も同程度の見込み |
+| VB 固有の手間 | 引数の属性の書き方（`<MarshalAs(...)> name As Type`）、16 進数の型（`&H...UI`）、`Option Strict` での明示の変換（`DirectCast`・`CUInt`）、整数のあふれの検査（T2 のハッシュでは `Long` で計算して切り詰めた）。どれも書き方を覚えれば済み、設計に影響しない |
+| 注意点 | 派生のインターフェイス（`IContextMenu3` など）は、基底のメソッドから vtable の順に並べ直す（C# でも同じ）。メニューの表示中のメッセージの転送は、フォームの `WndProc` で行う（VB でそのまま書けた） |
+| C# に分ける場合の得失 | 得: Web の資料・サンプルの多くが C# で、宣言をそのまま写せる。失: プロジェクトと言語が 1 つ増え、ビルド（旧形式の vbproj と SDK 形式の csproj の混在）とレビューの手間が増える |
+
+- T5 だけで見ると、**VB のままで書け、C# に分ける必要はない**見込み。T6（プレビューハンドラのホスト。`IPreviewHandler`・`IInitializeWithFile` など）の結果と合わせて、M0-37 で決める（06 §1.3。M1-10 の前に決める）。
