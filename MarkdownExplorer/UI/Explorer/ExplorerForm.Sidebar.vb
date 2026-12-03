@@ -49,12 +49,16 @@ Partial Public Class ExplorerForm
     ''' <summary>サイドバーの項目（ピン・よく使う・最近使った）の行き先と、移った操作の種類（利用として数える。M1-91）。</summary>
     Private NotInheritable Class SidebarEntry
 
-        Public Sub New(path As String, isFolder As Boolean, source As NavigationSource, Optional label As String = Nothing)
+        Public Sub New(path As String, isFolder As Boolean, source As NavigationSource, Optional label As String = Nothing, Optional pinId As Long = 0)
             Me.Path = path
             Me.IsFolder = isFolder
             Me.Source = source
             Me.Label = label
+            Me.PinId = pinId
         End Sub
+
+        ''' <summary>ピンの番号（ピンでなければ 0）。</summary>
+        Public ReadOnly Property PinId As Long
 
         Public ReadOnly Property Path As String
         Public ReadOnly Property IsFolder As Boolean
@@ -151,7 +155,7 @@ Partial Public Class ExplorerForm
                 Dim groupNode As New TreeNode(group.Name) With {.Tag = New SidebarGroup(group.Id), .ImageIndex = 0, .SelectedImageIndex = 0}
                 For Each pin As Pin In group.Pins
                     Dim label As String = If(pin.Alias, LocationName(pin.Path))
-                    Dim node As New TreeNode(label) With {.Tag = New SidebarEntry(pin.Path, pin.IsFolder, NavigationSource.Pin, label)}
+                    Dim node As New TreeNode(label) With {.Tag = New SidebarEntry(pin.Path, pin.IsFolder, NavigationSource.Pin, label, pin.Id)}
                     Dim status As LocationStatus
                     ApplyPinStatus(node, If(_pinStatuses.TryGetValue(pin.Path, status), status, LocationStatus.Available))
                     SetSidebarIcon(node, IconKeyOf(pin.Path, pin.IsFolder))
@@ -414,7 +418,15 @@ Partial Public Class ExplorerForm
     ''' <summary>サイドバーの上をドラッグしている（ピン留めの節の上なら受ける）。</summary>
     Private Sub SidebarTree_DragOver(sender As Object, e As DragEventArgs) Handles SidebarTree.DragEnter, SidebarTree.DragOver
         e.Effect = DragDropEffects.None
-        If _watchedPins Is Nothing OrElse Not e.Data.GetDataPresent(DataFormats.FileDrop) Then Return
+        If _watchedPins Is Nothing Then Return
+        ' サイドバーの中のピン・グループのドラッグ（並べ替え・グループ間の移動。M1-94）
+        Dim dragged As TreeNode = DraggedSidebarNode(e.Data)
+        If dragged IsNot Nothing Then
+            Dim target As TreeNode = SidebarTree.GetNodeAt(SidebarTree.PointToClient(New Point(e.X, e.Y)))
+            If SidebarMoveTarget(dragged, target) IsNot Nothing Then e.Effect = DragDropEffects.Move
+            Return
+        End If
+        If Not e.Data.GetDataPresent(DataFormats.FileDrop) Then Return
         If Not IsPinDropTarget(SidebarTree.GetNodeAt(SidebarTree.PointToClient(New Point(e.X, e.Y)))) Then Return
         ' ほかのアプリからのドラッグも、ファイルには触れない（リンクとして受ける。リンクを許さなければコピーとして受けるが、コピーはしない）
         If (e.AllowedEffect And DragDropEffects.Link) <> 0 Then
@@ -429,6 +441,11 @@ Partial Public Class ExplorerForm
     ''' あるものは、そのグループへ動かす。フォルダかどうかは UI スレッドの外で属性を読んで決める。
     ''' </summary>
     Private Sub SidebarTree_DragDrop(sender As Object, e As DragEventArgs) Handles SidebarTree.DragDrop
+        Dim dragged As TreeNode = DraggedSidebarNode(e.Data)
+        If dragged IsNot Nothing Then
+            MoveSidebarNode(dragged, SidebarTree.GetNodeAt(SidebarTree.PointToClient(New Point(e.X, e.Y))))
+            Return
+        End If
         Dim pins As PinStore = _watchedPins
         Dim paths As String() = TryCast(e.Data.GetData(DataFormats.FileDrop), String())
         If pins Is Nothing OrElse paths Is Nothing OrElse paths.Length = 0 Then Return
@@ -444,6 +461,91 @@ Partial Public Class ExplorerForm
                 Dim items As List(Of Tuple(Of String, Boolean)) = dropped.Select(Function(path) Tuple.Create(path, IsFolderPath(reader, path))).ToList()
                 Return PinActions.Add(pins, items, groupId, resolve)
             End Function)
+    End Sub
+
+    ''' <summary>
+    ''' サイドバーのピン・グループをドラッグし始めた（並べ替え・グループ間の移動。02 §4.2、M1-94）。サイドバーの中だけで受ける（ほかのアプリには何も渡さない）。
+    ''' </summary>
+    Private Sub SidebarTree_ItemDrag(sender As Object, e As ItemDragEventArgs) Handles SidebarTree.ItemDrag
+        Dim node As TreeNode = TryCast(e.Item, TreeNode)
+        If e.Button <> MouseButtons.Left OrElse node Is Nothing OrElse _watchedPins Is Nothing Then Return
+        If Not IsPinNode(node) AndAlso TryCast(node.Tag, SidebarGroup) Is Nothing Then Return
+        SidebarTree.SelectedNode = node
+        SidebarTree.DoDragDrop(New DataObject(GetType(SidebarDrag).FullName, New SidebarDrag(node)), DragDropEffects.Move)
+    End Sub
+
+    ''' <summary>サイドバーの中のドラッグで運ぶもの（ほかのアプリが受け取れない形にする）。</summary>
+    Private NotInheritable Class SidebarDrag
+
+        Public Sub New(node As TreeNode)
+            Me.Node = node
+        End Sub
+
+        Public ReadOnly Property Node As TreeNode
+
+    End Class
+
+    ''' <summary>ドラッグしているサイドバーの項目（サイドバーの中のドラッグでなければ Nothing）。</summary>
+    Private Shared Function DraggedSidebarNode(data As IDataObject) As TreeNode
+        Dim drag As SidebarDrag = TryCast(data.GetData(GetType(SidebarDrag).FullName), SidebarDrag)
+        Return If(drag Is Nothing, Nothing, drag.Node)
+    End Function
+
+    ''' <summary>node がピンの項目か。</summary>
+    Private Shared Function IsPinNode(node As TreeNode) As Boolean
+        Dim entry As SidebarEntry = TryCast(node.Tag, SidebarEntry)
+        Return entry IsNot Nothing AndAlso entry.PinId <> 0
+    End Function
+
+    ''' <summary>
+    ''' dragged を target に落としたときに入るグループの見出しの項目（落とせなければ Nothing）。ピンは、グループの見出しに落とすとその最後へ、ピンに落とすと
+    ''' そのピンの位置へ入る。グループは、ほかのグループ（か、その中のピン）に落とすと、そのグループの位置へ入る。
+    ''' </summary>
+    Private Function SidebarMoveTarget(dragged As TreeNode, target As TreeNode) As TreeNode
+        If target Is Nothing OrElse target Is dragged OrElse Not IsPinDropTarget(target) Then Return Nothing
+        Dim targetGroup As TreeNode = If(TryCast(target.Tag, SidebarGroup) IsNot Nothing, target,
+                                         If(IsPinNode(target) AndAlso target.Parent IsNot Nothing AndAlso TryCast(target.Parent.Tag, SidebarGroup) IsNot Nothing, target.Parent, Nothing))
+        If targetGroup Is Nothing Then Return Nothing
+        If TryCast(dragged.Tag, SidebarGroup) IsNot Nothing AndAlso targetGroup Is dragged Then Return Nothing
+        Return targetGroup
+    End Function
+
+    ''' <summary>
+    ''' ドラッグしたピン・グループを動かす（UI スレッドの外で app.db に書き、変更の知らせで読み直す）。並びの位置は、表示している並びではなく app.db の並びで
+    ''' 決める（空の「未分類」は表示していないため）。
+    ''' </summary>
+    Private Async Sub MoveSidebarNode(dragged As TreeNode, target As TreeNode)
+        Dim pins As PinStore = _watchedPins
+        Dim targetGroupNode As TreeNode = SidebarMoveTarget(dragged, target)
+        If pins Is Nothing OrElse targetGroupNode Is Nothing Then Return
+        Dim targetGroupId As Long = DirectCast(targetGroupNode.Tag, SidebarGroup).GroupId
+        Dim draggedEntry As SidebarEntry = TryCast(dragged.Tag, SidebarEntry)
+        Dim draggedGroup As SidebarGroup = TryCast(dragged.Tag, SidebarGroup)
+        ' ピンに落としたら、そのピンの位置（app.db の並びで探す。ほかのウィンドウの変更がまだ映っていなくても、ずれないように）。グループの見出しに落としたら、最後
+        Dim targetPinId As Long = If(IsPinNode(target), DirectCast(target.Tag, SidebarEntry).PinId, 0)
+        Try
+            Await Task.Run(
+                Sub()
+                    If draggedEntry IsNot Nothing Then
+                        Dim pinIndex As Integer = Integer.MaxValue
+                        If targetPinId <> 0 Then
+                            Dim group As PinGroup = pins.GetGroups().FirstOrDefault(Function(candidate) candidate.Id = targetGroupId)
+                            Dim found As Integer = If(group Is Nothing, -1, group.Pins.ToList().FindIndex(Function(pin) pin.Id = targetPinId))
+                            If found >= 0 Then pinIndex = found
+                        End If
+                        pins.MovePin(draggedEntry.PinId, targetGroupId, pinIndex)
+                    ElseIf draggedGroup IsNot Nothing Then
+                        Dim order As List(Of PinGroup) = pins.GetGroups()
+                        Dim index As Integer = order.FindIndex(Function(group) group.Id = targetGroupId)
+                        If index >= 0 Then pins.MoveGroup(draggedGroup.GroupId, index)
+                    End If
+                End Sub)
+        Catch ex As Exception
+            ' ほかのウィンドウで消した・データベースに書けない。記録して知らせる（読み直しで今の並びに戻る）
+            AppServices.Log.Write(LogLevel.Warning, "ピン・グループを動かせなかった", ex)
+            If Not IsDisposed Then MessageLabel.Text = "ピン・グループを動かせませんでした（" & ex.Message & "）"
+            LoadPins()
+        End Try
     End Sub
 
     ''' <summary>node が「ピン留め」の節（見出し・グループ・ピン・知らせの行）か。</summary>
