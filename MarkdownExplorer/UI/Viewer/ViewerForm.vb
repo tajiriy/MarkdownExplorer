@@ -178,6 +178,7 @@ Public Class ViewerForm
             _page = New MarkdownPage(ViewerView.CoreWebView2, "ビューワ")
             _page.LinkRequested = Sub(link) FollowLinkLater(link.Href, link.NewWindow)
             _page.NavigateRequested = AddressOf GoHistoryLater
+            _page.HeadingChanged = AddressOf OnHeadingChanged
             ' 外部の画像を読み込むかは、ここで決めた値を、テンプレート（CSP）とサニタイズの両方に使う（M2-28）
             _externalImages = AppServices.Settings.Viewer.LoadExternalImages
             _page.TemplateUri = PageTemplates.UriFor(_externalImages)
@@ -313,6 +314,8 @@ Public Class ViewerForm
         TocTree.BeginUpdate()
         Try
             TocTree.Nodes.Clear()
+            _tocNodes.Clear()
+            _outlineVersion += 1
             If items Is Nothing Then Return
             Dim parents As New List(Of Tuple(Of Integer, TreeNode))()
             For Each item As OutlineItem In items
@@ -327,6 +330,7 @@ Public Class ViewerForm
                     parents(parents.Count - 1).Item2.Nodes.Add(node)
                 End If
                 parents.Add(Tuple.Create(item.Level, node))
+                If Not String.IsNullOrEmpty(item.Id) AndAlso Not _tocNodes.ContainsKey(item.Id) Then _tocNodes.Add(item.Id, node)
             Next
             TocTree.ExpandAll()
             If TocTree.Nodes.Count > 0 Then TocTree.Nodes(0).EnsureVisible()
@@ -358,7 +362,54 @@ Public Class ViewerForm
     Private Sub ScrollToHeading(node As TreeNode)
         Dim id As String = If(node Is Nothing, Nothing, TryCast(node.Tag, String))
         If String.IsNullOrEmpty(id) OrElse _page Is Nothing OrElse Not _viewerReady Then Return
+        _tocChosenAt = Stopwatch.GetTimestamp()
         _page.ScrollToHeading(id)
+    End Sub
+
+    ''' <summary>目次の見出しの id → 行（今の位置の強調に使う。M2-42）。</summary>
+    Private ReadOnly _tocNodes As New Dictionary(Of String, TreeNode)(StringComparer.Ordinal)
+
+    ''' <summary>利用者が目次で見出しを選んだ時刻（その直後は、ページからの今の位置で選択を動かさない）。</summary>
+    Private _tocChosenAt As Long
+
+    ''' <summary>目次で選んだ直後の待ちの間に届いた今の見出しと、待っているか（M2-42）。</summary>
+    Private _heldHeading As String
+    Private _holdingHeading As Boolean
+
+    ''' <summary>目次を作り直した回数（待ちの間に文書が替わったら、待っていた見出しを捨てる）。</summary>
+    Private _outlineVersion As Integer
+
+    ''' <summary>目次で選んだ直後に、ページからの今の位置を受けない時間（ミリ秒）。</summary>
+    Private Const TocChoiceHoldMilliseconds As Double = 1000
+
+    ''' <summary>
+    ''' 本文の今の見出しが変わった（ページから。M2-42）。目次のその行を選んで見えるようにする（スクロールは起こさない）。最初の見出しより上なら選択を外す。
+    ''' 利用者が目次で選んだ直後（1 秒）は動かさず、その間に届いたものは待ちが明けてから当てはめる（いちばん下の見出しは上端まで来ないので、選んだ行から
+    ''' 別の行へすぐ飛ばないように）。
+    ''' </summary>
+    Private Async Sub OnHeadingChanged(id As String)
+        If IsDisposed Then Return
+        Dim remaining As Double = TocChoiceHoldMilliseconds - RenderTiming.Since(_tocChosenAt)
+        If remaining > 0 Then
+            ' 待つ間に届いたものは、最後の 1 つを覚えておき、待ちが明けたら当てはめる（その間に目次を作り直したら捨てる）
+            _heldHeading = id
+            If _holdingHeading Then Return
+            _holdingHeading = True
+            Dim outline As Integer = _outlineVersion
+            Try
+                Await Task.Delay(CInt(Math.Ceiling(remaining)))
+            Finally
+                _holdingHeading = False
+            End Try
+            If IsDisposed OrElse outline <> _outlineVersion Then Return
+            OnHeadingChanged(_heldHeading)
+            Return
+        End If
+        Dim node As TreeNode = Nothing
+        If Not String.IsNullOrEmpty(id) Then _tocNodes.TryGetValue(id, node)
+        If TocTree.SelectedNode Is node Then Return
+        TocTree.SelectedNode = node
+        If node IsNot Nothing Then node.EnsureVisible()
     End Sub
 
     ''' <summary>ステータスバーに、文字コード・大きさ・更新日時を出す（03 §2 の (5)。M2-39a。空の欄は隠し、区切り線だけが残らないようにする）。</summary>

@@ -88,6 +88,23 @@ Public Class PageMessagesTests
         Assert.ThrowsExactly(Of ArgumentNullException)(Function() PageMessages.Folder(Nothing))
     End Sub
 
+    ''' <summary>
+    ''' ページの今の見出し（M2-42）。番号は 1 以上の整数、id は空か接頭辞の付いたものだけを受ける（ページは信頼しない）。
+    ''' </summary>
+    <TestMethod>
+    Public Sub ReadsCurrentHeading()
+        Dim heading As PageHeading = PageMessages.ReadHeading("{""type"":""heading"",""sequence"":5,""id"":""user-content-節-1""}")
+        Assert.AreEqual(5, heading.Sequence)
+        Assert.AreEqual("user-content-節-1", heading.Id)
+        Assert.AreEqual("", PageMessages.ReadHeading("{""type"":""heading"",""sequence"":5,""id"":""""}").Id, "最初の見出しより上")
+        For Each json As String In {"{""type"":""heading"",""sequence"":5,""id"":""toc""}", "{""type"":""heading"",""id"":""user-content-a""}",
+                                    "{""type"":""heading"",""sequence"":0,""id"":""user-content-a""}", "{""type"":""heading"",""sequence"":""5"",""id"":""user-content-a""}",
+                                    "{""type"":""heading"",""sequence"":5,""id"":1}", "{""type"":""heading"",""sequence"":5}", "{""type"":""painted"",""sequence"":5}",
+                                    "{""type"":""heading"",""sequence"":5,""id"":""user-content-" & New String("a"c, 3000) & """}"}
+            Assert.IsNull(PageMessages.ReadHeading(json), json.Substring(0, Math.Min(80, json.Length)))
+        Next
+    End Sub
+
     ''' <summary>目次のクリックで、見出しへスクロールする（M2-41）。id が空なら作らない。</summary>
     <TestMethod>
     Public Sub BuildsScrollToMessages()

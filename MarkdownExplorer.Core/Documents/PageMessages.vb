@@ -7,7 +7,7 @@ Namespace Documents
     ''' プレビュー・ビューワのページ（<c>Assets/web/app.js</c>）とホストの間のメッセージ（JSON。04 §7、M2-19）。ホストからは <c>render</c>（本文の HTML）・
     ''' <c>notice</c>（知らせの文字）・<c>clear</c>、ページからは <c>ready</c>（準備ができた）・<c>csp</c>（CSP で止めたもの。M2-21）・<c>painted</c>・
     ''' <c>diagrams</c>（表示の時間。M2-19a）・<c>link</c>（リンクのクリック）・<c>navigate</c>（マウスのサイドボタン。M2-26）・<c>open</c>（ファイル情報の
-    ''' 「開く」。M2-30）・<c>download</c>（ファイル情報の「表示する〔ダウンロードされます〕」。M2-37）・<c>viewer</c>（ファイル情報の「ビューワで開く」。M2-39）を送る。ホストからは、ほかに <c>fileinfo</c>（ファイル情報。M2-30）・<c>text</c>（テキスト・コード。M2-32）・<c>image</c>（画像。M2-33）・<c>folder</c>（フォルダの中身。M2-36）・<c>scrollto</c>（見出しへのスクロール。M2-41）を送る。
+    ''' 「開く」。M2-30）・<c>heading</c>（目次の今の位置。M2-42）・<c>download</c>（ファイル情報の「表示する〔ダウンロードされます〕」。M2-37）・<c>viewer</c>（ファイル情報の「ビューワで開く」。M2-39）を送る。ホストからは、ほかに <c>fileinfo</c>（ファイル情報。M2-30）・<c>text</c>（テキスト・コード。M2-32）・<c>image</c>（画像。M2-33）・<c>folder</c>（フォルダの中身。M2-36）・<c>scrollto</c>（見出しへのスクロール。M2-41）を送る。
     ''' </summary>
     Public NotInheritable Class PageMessages
 
@@ -195,6 +195,27 @@ Namespace Documents
             End Select
         End Function
 
+        ''' <summary>見出しの id の長さの上限（ページは信頼しないので、これより長いものは受けない）。</summary>
+        Private Const MaxHeadingId As Integer = 2048
+
+        ''' <summary>
+        ''' ページの今の見出し（<c>heading</c>。目次の今の位置。M2-42）を読む。番号は 1 以上の整数、id は空（見出しより上）か接頭辞
+        ''' <see cref="MarkdownConverter.IdPrefix"/> の付いた文字列だけを受ける（ページは信頼しない）。種類が違う・形が崩れているときは Nothing。
+        ''' </summary>
+        Public Shared Function ReadHeading(json As String) As PageHeading
+            If KindOf(json) <> "heading" Then Return Nothing
+            Dim message As JObject = DirectCast(JToken.Parse(json), JObject)
+            Dim sequence As JValue = TryCast(message("sequence"), JValue)
+            If sequence Is Nothing OrElse Not TypeOf sequence.Value Is Long Then Return Nothing
+            Dim number As Long = DirectCast(sequence.Value, Long)
+            If number < 1 OrElse number > Integer.MaxValue Then Return Nothing
+            Dim id As JValue = TryCast(message("id"), JValue)
+            If id Is Nothing OrElse id.Type <> JTokenType.String Then Return Nothing
+            Dim text As String = CStr(id.Value)
+            If text.Length > MaxHeadingId OrElse (text.Length > 0 AndAlso Not text.StartsWith(MarkdownConverter.IdPrefix, StringComparison.Ordinal)) Then Return Nothing
+            Return New PageHeading(CInt(number), text)
+        End Function
+
         ''' <summary>CSP の違反の報告の、項目ごとの長さの上限（記録を読める長さに保つ）。</summary>
         Private Const MaxReportField As Integer = 200
 
@@ -233,6 +254,22 @@ Namespace Documents
         Private Shared Function Serialize(message As JObject) As String
             Return message.ToString(Formatting.None)
         End Function
+
+    End Class
+
+    ''' <summary>ページの今の見出し（<see cref="PageMessages.ReadHeading"/>。M2-42）。</summary>
+    Public NotInheritable Class PageHeading
+
+        Friend Sub New(sequence As Integer, id As String)
+            Me.Sequence = sequence
+            Me.Id = id
+        End Sub
+
+        ''' <summary>本文の番号（<see cref="PageMessages.Render"/> で付けたもの）。</summary>
+        Public ReadOnly Property Sequence As Integer
+
+        ''' <summary>見出しの id（接頭辞付き。最初の見出しより上なら空）。</summary>
+        Public ReadOnly Property Id As String
 
     End Class
 

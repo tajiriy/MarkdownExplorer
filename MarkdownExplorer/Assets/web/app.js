@@ -539,6 +539,62 @@
     return null;
   }
 
+  // 目次の今の位置（02 §7.2。M2-42）。ビューワ（コンパクト表示でないページ）で、本文の見出し（h1〜h4。目次と同じ）のうち、上端が画面の上の方より上にある
+  // 最後のものを今の見出しとし、変わったときだけホストへ送る（本文の番号を添える）。スクロールのたびに 1 フレームに 1 回だけ、二分探索で決める
+  // （見出しの多い文書でも重くしない）。いちばん下までスクロールしたときは、画面に入っている最後の見出しにする（スクロールできない短い文書は除く）。
+  // 描かれていない見出し（閉じた details の中など）は、上端が 0 になって二分探索の前提（文書の順に上端が増える）を崩すので、集めるときに除き、
+  // 開閉したら集め直す
+  const tracksHeadings = !document.documentElement.classList.contains('compact');
+  let headingElements = [];
+  let headingSequence = null;
+  let currentHeading = null;
+  let headingPending = false;
+  function collectHeadings(sequence) {
+    headingElements = (tracksHeadings && typeof sequence === 'number')
+      ? Array.prototype.filter.call(content.querySelectorAll('h1[id], h2[id], h3[id], h4[id]'), function (element) { return element.getClientRects().length > 0; })
+      : [];
+    headingSequence = typeof sequence === 'number' ? sequence : null;
+    currentHeading = null;
+  }
+  function scheduleHeadingReport() {
+    if (headingPending || headingElements.length === 0) return;
+    headingPending = true;
+    window.requestAnimationFrame(reportHeading);
+  }
+  function reportHeading() {
+    headingPending = false;
+    if (headingElements.length === 0) return;
+    const scrollHeight = document.documentElement.scrollHeight;
+    const atBottom = scrollHeight > window.innerHeight + 2 && window.innerHeight + window.scrollY >= scrollHeight - 2;
+    const threshold = atBottom ? window.innerHeight : Math.min(80, window.innerHeight / 4);
+    let low = 0;
+    let high = headingElements.length - 1;
+    let found = -1;
+    while (low <= high) {
+      const middle = (low + high) >> 1;
+      if (headingElements[middle].getBoundingClientRect().top <= threshold) {
+        found = middle;
+        low = middle + 1;
+      } else {
+        high = middle - 1;
+      }
+    }
+    const id = found >= 0 ? headingElements[found].id : '';
+    if (id === currentHeading) return;
+    currentHeading = id;
+    window.chrome.webview.postMessage({ type: 'heading', sequence: headingSequence, id: id });
+  }
+  if (tracksHeadings) {
+    window.addEventListener('scroll', scheduleHeadingReport, { passive: true });
+    window.addEventListener('resize', scheduleHeadingReport);
+    // details の開閉（toggle は泡立たないので、捕捉で受ける）。本文の見出しを集め直す
+    content.addEventListener('toggle', function () {
+      if (headingSequence === null) return;
+      collectHeadings(headingSequence);
+      scheduleHeadingReport();
+    }, true);
+  }
+
   // ホストからのメッセージ（PostWebMessageAsJson。ホストからしか届かない）
   window.chrome.webview.addEventListener('message', function (event) {
     const message = event.data;
@@ -550,9 +606,10 @@
       if (typeof message.id === 'string' && scrollToFragment(message.id)) keepScrollWhileSettling(captureScroll());
       return;
     }
-    // 前の本文の図の描画（非同期）と、位置の保ち直しは、ここで打ち切る
+    // 前の本文の図の描画（非同期）と、位置の保ち直しは、ここで打ち切る。目次の今の位置も、前の本文のものは送らない
     renderGeneration++;
     stopScrollKeeper();
+    collectHeadings(null);
     switch (message.type) {
       case 'render': {
         // 本文はホストでサニタイズ済み（04 §7.1）
@@ -571,6 +628,7 @@
         const numbered = typeof sequence === 'number';
         const generation = renderGeneration;
         rendered = true;
+        collectHeadings(sequence);
         if (saved) {
           keepScrollWhileSettling(saved);
         } else if (typeof message.fragment === 'string' && message.fragment) {
@@ -588,6 +646,7 @@
               type: 'painted', sequence: sequence, pageMs: performance.now() - started, bodyMs: bodyDone - started, mathMs: mathDone - bodyDone
             });
           }
+          if (generation === renderGeneration) scheduleHeadingReport();
           if (generation !== renderGeneration) return;
           renderDiagrams(content, numbered ? function (count) {
             window.chrome.webview.postMessage({ type: 'diagrams', sequence: sequence, count: count, pageMs: performance.now() - started });

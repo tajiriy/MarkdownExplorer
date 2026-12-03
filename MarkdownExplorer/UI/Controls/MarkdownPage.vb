@@ -237,6 +237,10 @@ Friend NotInheritable Class MarkdownPage
             Case "open"
                 ' ファイル情報の「開く」（M2-30。何を開くかは呼び出し側が、今出しているものから決める）
                 If OpenRequested IsNot Nothing Then OpenRequested.Invoke()
+            Case "heading"
+                ' 目次の今の位置（M2-42）。今の本文の知らせだけを受ける
+                Dim heading As PageHeading = PageMessages.ReadHeading(json)
+                If heading IsNot Nothing AndAlso heading.Sequence = _sequence AndAlso HeadingChanged IsNot Nothing Then HeadingChanged.Invoke(heading.Id)
             Case "viewer"
                 ' ファイル情報の「ビューワで開く」（M2-39。何を開くかは呼び出し側が、今出しているものから決める）
                 If ViewerRequested IsNot Nothing Then ViewerRequested.Invoke()
@@ -260,6 +264,9 @@ Friend NotInheritable Class MarkdownPage
 
     ''' <summary>ファイル情報の「表示する（ダウンロードされます）」が押された（UI スレッドで呼ぶ。中で読み込みを始めず、後に回すこと。M2-37）。</summary>
     Friend Property DownloadRequested As Action
+
+    ''' <summary>本文の今の見出しが変わった（id は接頭辞付き。最初の見出しより上なら空。UI スレッドで呼ぶ。M2-42）。</summary>
+    Friend Property HeadingChanged As Action(Of String)
 
     ''' <summary>ファイル情報の「ビューワで開く」が押された（UI スレッドで呼ぶ。中でダイアログを出さず、後に回すこと。M2-39）。</summary>
     Friend Property ViewerRequested As Action
