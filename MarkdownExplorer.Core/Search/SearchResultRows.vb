@@ -1,4 +1,5 @@
 ﻿Imports System.Threading
+Imports MarkdownExplorer.Core.FileSystem
 Imports MarkdownExplorer.Core.Index
 Imports MarkdownExplorer.Core.QuickAccess
 
@@ -77,6 +78,29 @@ Namespace Search
                                        If(lastWriteTimeUtc = Nothing, DateTime.MinValue, lastWriteTimeUtc), MatchQuality.None,
                                        Array.Empty(Of TextRange)(), Nothing, Array.Empty(Of TextRange)(), SearchRowKind.Item, status)
         End Function
+
+        ''' <summary>
+        ''' 確かめて見つかった場所の行（候補表示で、索引にない場所の有無を確かめたとき。M1 のレビュー）。属性（クラウドのみ・隠しなど）・大きさ・
+        ''' 更新日時は、読んだ項目のもの。名前と場所はパスから作る（<see cref="ForPath"/> と同じ）。
+        ''' </summary>
+        Public Shared Function ForEntry(fullPath As String, entry As FileEntry) As SearchResultRow
+            If entry Is Nothing Then Throw New ArgumentNullException(NameOf(entry))
+            Dim row As SearchResultRow = ForPath(fullPath, entry.IsDirectory, SearchRowStatus.Normal, entry.Size, entry.LastWriteTimeUtc)
+            Return New SearchResultRow(row.FullPath, row.Name, row.Location, RootScanner.FlagsOf(entry), 0US, row.Size, row.LastWriteTimeUtc, MatchQuality.None,
+                                       Array.Empty(Of TextRange)(), Nothing, Array.Empty(Of TextRange)(), SearchRowKind.Item, SearchRowStatus.Normal)
+        End Function
+
+        ''' <summary>
+        ''' アイコンのキー（<see cref="IconKey.ForName"/>。Nothing なら、ファイルごとのアイコンを取る）。ファイルごとのアイコンは、ファイルに触れるので、
+        ''' 状態を確かめた行（<see cref="SearchRowStatus.Normal"/>）で、クラウドのみでないものに限る（04 §9。確かめていない・見つからない・
+        ''' つながらない場所は拡張子のアイコンにする。止まった NAS でアイコンのスレッドを待たせず、クラウドのみかの判定を通らない場所に触れない）。
+        ''' </summary>
+        Public ReadOnly Property ShellIconKey As String
+            Get
+                Dim avoidFile As Boolean = (Flags And EntryFlags.CloudOnly) <> 0 OrElse Status <> SearchRowStatus.Normal
+                Return IconKey.ForName(Name, IsFolder, avoidFile)
+            End Get
+        End Property
 
         ''' <summary>行の種類（項目か、欄の見出しか）。</summary>
         Public ReadOnly Property Kind As SearchRowKind

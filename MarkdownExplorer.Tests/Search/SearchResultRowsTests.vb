@@ -1,4 +1,5 @@
-﻿Imports MarkdownExplorer.Core.Index
+﻿Imports MarkdownExplorer.Core.FileSystem
+Imports MarkdownExplorer.Core.Index
 Imports MarkdownExplorer.Core.QuickAccess
 Imports MarkdownExplorer.Core.Search
 Imports Microsoft.VisualStudio.TestTools.UnitTesting
@@ -128,6 +129,28 @@ Public Class SearchResultRowsTests
         Assert.AreEqual(SearchRowStatus.RootUnavailable, candidateRows(0).Status)
         Assert.AreEqual(SearchRowStatus.Normal, candidateRows(1).Status)
         Assert.AreEqual(SearchRowStatus.NotIndexed, candidateRows(2).Status)
+    End Sub
+
+    ''' <summary>
+    ''' 行のアイコンのキー（M1 のレビュー。04 §9）: ファイルごとのアイコン（実行ファイル・ショートカットなど）を取るのは、確かめた行で、クラウドのみでないものだけ。
+    ''' 確かめていない・見つからない・つながらない行と、クラウドのみの項目は、拡張子のアイコンにする（ファイルに触れない）。確かめた行は、読んだ属性を持つ。
+    ''' </summary>
+    <TestMethod>
+    Public Sub ChoosesIconKeyWithoutTouchingUncheckedOrCloudOnlyFiles()
+        Dim local As New FileEntry("Tool.lnk", IO.FileAttributes.Archive, 10, New DateTime(2026, 12, 3, 0, 0, 0, DateTimeKind.Utc))
+        Dim checkedRow As SearchResultRow = SearchResultRow.ForEntry("C:\work\Tool.lnk", local)
+        Assert.IsNull(checkedRow.ShellIconKey, "確かめた、ローカルにあるショートカットは、ファイルごとのアイコン")
+        Assert.AreEqual(10L, checkedRow.Size)
+        Assert.AreEqual("C:\work", checkedRow.Location)
+        Dim cloudOnly As New FileEntry("Tool.lnk", CType(&H400000 Or IO.FileAttributes.Archive, IO.FileAttributes), 10, DateTime.MinValue)
+        Dim cloudRow As SearchResultRow = SearchResultRow.ForEntry("C:\OneDrive\Tool.lnk", cloudOnly)
+        Assert.IsTrue((cloudRow.Flags And EntryFlags.CloudOnly) <> 0)
+        Assert.AreEqual(".lnk", cloudRow.ShellIconKey)
+        For Each status As SearchRowStatus In {SearchRowStatus.NotIndexed, SearchRowStatus.Missing, SearchRowStatus.Unavailable, SearchRowStatus.RootUnavailable}
+            Assert.AreEqual(".lnk", SearchResultRow.ForPath("\\nas\share\Tool.lnk", False, status).ShellIconKey, status.ToString())
+        Next
+        Assert.AreEqual(IconKey.Folder, SearchResultRow.ForPath("D:\docs", True, SearchRowStatus.NotIndexed).ShellIconKey)
+        Assert.AreEqual(".md", SearchResultRow.ForPath("D:\a.md", False, SearchRowStatus.Normal).ShellIconKey)
     End Sub
 
 End Class

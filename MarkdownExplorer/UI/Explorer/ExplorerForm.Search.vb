@@ -937,7 +937,8 @@ Partial Public Class ExplorerForm
 
     ''' <summary>検索結果の行のアイコンの番号と種類の名前（フォルダの一覧と同じく、拡張子ごとのキャッシュか、ファイルごとに取ったもの）。</summary>
     Private Function ResultIconIndex(row As SearchResultRow, ByRef typeName As String) As Integer
-        Dim key As String = IconKey.ForName(row.Name, row.IsFolder, (row.Flags And EntryFlags.CloudOnly) <> 0)
+        ' 確かめていない・見つからない・つながらない場所と、クラウドのみの項目は、ファイルに触れずに拡張子のアイコンにする（04 §9）
+        Dim key As String = row.ShellIconKey
         Dim info As ShellIconInfo = IconForKey(If(key, IO.Path.GetExtension(row.Name).ToLowerInvariant()))
         typeName = info.TypeName
         If key IsNot Nothing Then Return info.Index
@@ -1435,7 +1436,8 @@ Partial Public Class ExplorerForm
             Dim failure As Exception
             Try
                 Dim entry As FileEntry = reader.GetEntry(path)
-                Return SearchResultRow.ForPath(path, entry.IsDirectory, SearchRowStatus.Normal, entry.Size, entry.LastWriteTimeUtc)
+                ' 読んだ属性（クラウドのみなど）を行に持たせる（アイコンを取るときに、クラウドのみのファイルに触れないように）
+                Return SearchResultRow.ForEntry(path, entry)
             Catch ex As Exception When LocationChecker.IsExpected(ex)
                 ' 見つからない・切断・アクセス拒否・パスの形が不正など。その失敗から見分ける（パスは読み直さない）
                 failure = ex
