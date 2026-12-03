@@ -4,7 +4,6 @@ Imports MarkdownExplorer.Core.Index
 Imports MarkdownExplorer.Core.Logging
 Imports MarkdownExplorer.Core.QuickAccess
 Imports MarkdownExplorer.Core.Settings
-Imports MarkdownExplorer.Core.Viewer
 Imports MarkdownExplorer.Platform
 
 ''' <summary>
@@ -1579,17 +1578,22 @@ Public Class ExplorerForm
     ''' Markdown をビューワで開く（02 §7.3。M2-39。最後にアクティブだったビューワで開き、なければ新しく開く）。size（一覧・索引の大きさ）が 10MB を
     ''' 超えるときは、開く前に確かめる（02 §6.1）。開いたら利用として数える。
     ''' </summary>
-    Friend Sub OpenInViewer(path As String, size As Long)
+    Friend Sub OpenInViewer(path As String, size As Long, Optional newWindow As Boolean = False, Optional fragment As String = Nothing)
         If IsDisposed OrElse String.IsNullOrEmpty(path) Then Return
-        If ViewerDocument.NeedsConfirmation(size) Then
-            Dim answer As DialogResult = MessageBox.Show(Me, ViewerDocument.ConfirmText(FolderPath.GetName(path), size), "ビューワで開く",
-                                                         MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2)
-            If answer <> DialogResult.Yes OrElse IsDisposed Then Return
-        End If
+        If Not HostForm.ConfirmLargeDocument(Me, path, size) OrElse IsDisposed Then Return
         Dim host As HostForm = My.Application.Host
         If host Is Nothing Then Return
-        host.OpenViewer(path)
+        host.OpenViewer(path, newWindow, fragment)
         AppServices.RecordUsage(path, False)
+    End Sub
+
+    ''' <summary>
+    ''' このウィンドウを folder へ移し、selectName があればその項目を選ぶ（ビューワのリンク・「ファイルの場所を開く」から。02 §7.3。M2-40）。
+    ''' 検索結果を出していれば、やめてフォルダを出す。一覧から開いたフォルダとして利用を数える。
+    ''' </summary>
+    Friend Sub ShowLocation(folder As String, Optional selectName As String = Nothing)
+        If IsDisposed OrElse String.IsNullOrEmpty(folder) Then Return
+        LoadFolder(folder, -1, selectName, usage:=NavigationSource.List)
     End Sub
 
     ''' <summary>

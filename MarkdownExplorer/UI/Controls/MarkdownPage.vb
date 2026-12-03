@@ -87,12 +87,12 @@ Friend NotInheritable Class MarkdownPage
 
     ''' <summary>
     ''' 本文（サニタイズ済みの HTML）を出す。timing を渡すと、描き終えたときに時間を Debug の記録に残す。keepScroll は、同じ文書を描き直すとき True
-    ''' （見えている位置を保つ。ページ全体は読み直さない。04 §7 の「再描画」。M2-25）。
+    ''' （見えている位置を保つ。ページ全体は読み直さない。04 §7 の「再描画」。M2-25）。fragment は、描いた後にスクロールする見出し（リンクの # の後。M2-40）。
     ''' </summary>
-    Friend Sub Show(html As String, Optional timing As RenderTiming = Nothing, Optional keepScroll As Boolean = False)
+    Friend Sub Show(html As String, Optional timing As RenderTiming = Nothing, Optional keepScroll As Boolean = False, Optional fragment As String = Nothing)
         _sequence = If(_sequence = Integer.MaxValue, 1, _sequence + 1)
         _timing = timing
-        Post(PageMessages.Render(html, _sequence, keepScroll))
+        Post(PageMessages.Render(html, _sequence, keepScroll, fragment))
     End Sub
 
     ''' <summary>

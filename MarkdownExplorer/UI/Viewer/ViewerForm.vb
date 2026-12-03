@@ -9,13 +9,19 @@ Imports Microsoft.Web.WebView2.Core
 ''' <summary>
 ''' ビューワウィンドウ（02 §7、03 §2。M2-38・M2-39）。ツールバー（戻る・進む・パス・編集・場所を開く・配色・パネル）、ファイルパネル、本文（WebView2）、
 ''' 目次パネル、ステータスバー（文字コード・大きさ・更新日時・自動リロード）。配置と表示文字列はデザイナにあり、ここには表示のロジックだけを書く。
-''' 文書を開くと履歴に積み、戻る・進むで行き来する（02 §7.3。M2-39）。ステータスバーは M2-39a、リンクの遷移は M2-40、目次は M2-41、ファイルパネルは
-''' M2-43、自動リロードは M2-44。
+''' 文書を開くと履歴に積み、戻る・進むで行き来する（02 §7.3。M2-39）。ステータスバーは M2-39a、リンクは M2-40（Markdown はこのビューワで、フォルダ・
+''' その他のファイルはエクスプローラウィンドウで開く）、目次は M2-41、ファイルパネルは M2-43、自動リロードは M2-44。
 ''' </summary>
 Public Class ViewerForm
 
     ''' <summary>最初に出す文書（開く前に設定する）。</summary>
     Friend Property InitialDocument As String
+
+    ''' <summary>最初に出す文書の中の見出し（リンクの # の後。開く前に設定する。M2-40）。</summary>
+    Friend Property InitialFragment As String
+
+    ''' <summary>次に読み込む文書で、描いた後にスクロールする見出し（読み込みを始めたら空にする）。</summary>
+    Private _pendingFragment As String
 
     ''' <summary>文書の履歴（戻る・進む）。</summary>
     Private ReadOnly _history As New DocumentHistory()
@@ -78,18 +84,22 @@ Public Class ViewerForm
         _layoutReady = True
         ApplyDpiLayout()
         ShowStatus(ViewerStatus.Empty)
-        If Not String.IsNullOrEmpty(InitialDocument) Then _history.Navigate(InitialDocument)
+        If Not String.IsNullOrEmpty(InitialDocument) Then
+            _history.Navigate(InitialDocument)
+            _pendingFragment = InitialFragment
+        End If
         ShowCurrentHeader()
         InitializeViewer()
     End Sub
 
     ''' <summary>
     ''' 文書を開く（02 §7.3。M2-39）。履歴に積み（今の文書と同じなら積まずに読み直す）、本文に出す。本文の WebView2 を用意する前なら、用意できたときに出す。
-    ''' UI スレッドで呼ぶ。
+    ''' fragment は、描いた後にスクロールする見出し（リンクの # の後。M2-40）。UI スレッドで呼ぶ。
     ''' </summary>
-    Friend Sub OpenDocument(path As String)
+    Friend Sub OpenDocument(path As String, Optional fragment As String = Nothing)
         If String.IsNullOrEmpty(path) OrElse IsDisposed Then Return
         _history.Navigate(path)
+        _pendingFragment = fragment
         ShowCurrent()
     End Sub
 
@@ -98,7 +108,9 @@ Public Class ViewerForm
         ShowCurrentHeader()
         Dim path As String = _history.Current
         If path Is Nothing OrElse Not _viewerReady Then Return
-        LoadDocument(path)
+        Dim fragment As String = _pendingFragment
+        _pendingFragment = Nothing
+        LoadDocument(path, fragment:=fragment)
     End Sub
 
     ''' <summary>題名・パス・戻る／進むのボタンを、履歴の今の文書に合わせる。</summary>
@@ -222,7 +234,7 @@ Public Class ViewerForm
     ''' ビューワは、利用者が開いたので、クラウドのみの文書も読む（04 §9）。大きさは 256MB まで（10MB を超えるものは、開く前に確かめている）。
     ''' 読み込みの途中で別の文書を開いたら、結果は出さない。
     ''' </summary>
-    Private Async Sub LoadDocument(path As String, Optional keepScroll As Boolean = False)
+    Private Async Sub LoadDocument(path As String, Optional keepScroll As Boolean = False, Optional fragment As String = Nothing)
         _loadVersion += 1
         Dim version As Integer = _loadVersion
         ' 前の読み込みの変換は、まだ始めていなければ始めない（読み込み〔関所の中〕は止められないので、終わった後に版を確かめて捨てる）
@@ -267,7 +279,7 @@ Public Class ViewerForm
             If IsDisposed OrElse version <> _loadVersion Then Return
             ' 本文が参照する画像の判定（UNC の共有）に使うので、ページに出す前に設定する
             _files.DocumentPath = path
-            _page.Show(html, New RenderTiming(path, started, readMilliseconds, convertMilliseconds), keepScroll)
+            _page.Show(html, New RenderTiming(path, started, readMilliseconds, convertMilliseconds), keepScroll, fragment)
             ShowStatus(ViewerStatus.For(read.EncodingName, read.Size, read.LastWriteTimeUtc))
         Catch ex As OperationCanceledException
             ' 別の文書を開いた・案内を出した（この読み込みの結果は出さない）
@@ -307,12 +319,14 @@ Public Class ViewerForm
     ''' <summary>戻る（Alt+←・ツールバー・マウスのサイドボタン）。</summary>
     Private Sub GoBack()
         If IsDisposed OrElse _history.GoBack() Is Nothing Then Return
+        _pendingFragment = Nothing
         ShowCurrent()
     End Sub
 
     ''' <summary>進む（Alt+→・ツールバー・マウスのサイドボタン）。</summary>
     Private Sub GoForward()
         If IsDisposed OrElse _history.GoForward() Is Nothing Then Return
+        _pendingFragment = Nothing
         ShowCurrent()
     End Sub
 
@@ -394,17 +408,19 @@ Public Class ViewerForm
     Private Sub FollowLinkLater(href As String, newWindow As Boolean)
         If IsDisposed OrElse Not IsHandleCreated Then Return
         Try
-            BeginInvoke(New MethodInvoker(Sub() FollowLink(href)))
+            BeginInvoke(New MethodInvoker(Sub() FollowLink(href, newWindow)))
         Catch ex As InvalidOperationException
             ' 閉じる途中でハンドルがなくなった
         End Try
     End Sub
 
     ''' <summary>
-    ''' 本文のリンクを開く（04 §7.1）。http(s)・mailto は既定のアプリで開く。開かない種類のリンクは、開かなかったことをステータスバーに出す。
-    ''' Markdown・フォルダ・ほかのファイルへのリンクは M2-40 で開く。
+    ''' 本文のリンクを開く（04 §7.1、02 §7.3。M2-39・M2-40）。http(s)・mailto は既定のアプリで開く。開かない種類のリンクは、開かなかったことをステータスバーに
+    ''' 出す。Markdown はこのビューワで開いて履歴に積む（newWindow なら新しいビューワで。# の後は、その見出しへ。10MB を超えるものは確かめる）。
+    ''' フォルダ・その他のファイルは、最後にアクティブだったエクスプローラウィンドウを、その場所へ移す（その他のファイルは選ぶ。newWindow なら新しい
+    ''' ウィンドウで開く）。表示中の文書と別の共有を指すものは、開く前に確かめる。フォルダかどうかの確かめは、場所ごとの関所を通して UI スレッドの外で行う。
     ''' </summary>
-    Private Async Sub FollowLink(href As String)
+    Private Async Sub FollowLink(href As String, newWindow As Boolean)
         Try
             If IsDisposed Then Return
             Dim target As LinkTarget = ContentPolicy.ClassifyLink(href, If(_files Is Nothing, Nothing, _files.DocumentPath))
@@ -414,15 +430,49 @@ Public Class ViewerForm
                 Case LinkKind.Ignored
                     AppServices.Log.Write(LogLevel.Info, "ビューワのリンクを開かなかった（" & target.Reason & "）: " & ShortenLink(href))
                     MessageLabel.Text = "このリンクは開きません（安全のため、開かない種類のリンクです）"
+                    Return
                 Case LinkKind.External
                     Await ShellLauncher.OpenUrlAsync(target.Uri, Handle)
+                    Return
+            End Select
+            ' フォルダへのリンク（sub/）の末尾の区切りは除く（履歴・利用の記録で、同じ場所を別の表記にしない）
+            Dim path As String = If(FolderPath.Normalize(target.Path), target.Path)
+            If target.RequiresConfirmation Then
+                Dim answer As DialogResult = MessageBox.Show(Me, "表示中の文書と別の共有にある場所を開きます。" & vbCrLf & vbCrLf & path & vbCrLf & vbCrLf & "開きますか？",
+                                                             "リンクを開く", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2)
+                If answer <> DialogResult.Yes OrElse IsDisposed Then Return
+            End If
+            Dim reader As New FileAttributesReader()
+            Dim result As GateResult(Of FileEntry) = Await AppServices.PreviewReads.RunAsync(path, Function() reader.GetEntry(path))
+            If IsDisposed Then Return
+            If result.Outcome <> GateOutcome.Completed Then
+                MessageLabel.Text = "リンク先を確かめられませんでした（ネットワークの場所が応答しません）: " & path
+                Return
+            End If
+            Dim host As HostForm = My.Application.Host
+            If host Is Nothing Then Return
+            Select Case ContentPolicy.DecideLocalLink(path, result.Value.IsDirectory, AppServices.Settings.General.MarkdownExtensions)
+                Case LocalLinkAction.OpenMarkdown
+                    If Not HostForm.ConfirmLargeDocument(Me, path, result.Value.Size) OrElse IsDisposed Then Return
+                    If newWindow Then
+                        host.OpenViewer(path, newWindow:=True, fragment:=target.Fragment)
+                    Else
+                        OpenDocument(path, target.Fragment)
+                    End If
+                    AppServices.RecordUsage(path, False)
+                Case LocalLinkAction.OpenFolder
+                    host.ShowInExplorer(path, Nothing, newWindow)
                 Case Else
-                    MessageLabel.Text = "ファイル・フォルダへのリンクは、まだ開けません: " & target.Path
+                    host.ShowInExplorer(FolderPath.GetParent(path), FolderPath.GetName(path), newWindow)
             End Select
         Catch ex As Win32Exception
             ' 既定のアプリがない・開けない
             AppServices.Log.Write(LogLevel.Warning, "ビューワのリンクを既定のアプリで開けなかった: " & ShortenLink(href), ex)
             If Not IsDisposed Then MessageLabel.Text = "リンクを開けませんでした（" & ex.Message & "）"
+        Catch ex As Exception When LocationChecker.IsExpected(ex)
+            ' リンク先がない・アクセス拒否・切断など（想定内）
+            AppServices.Log.Write(LogLevel.Info, "ビューワのリンク先を開けなかった: " & ShortenLink(href) & "（" & ex.GetType().Name & "）")
+            If Not IsDisposed Then MessageLabel.Text = "リンク先を開けませんでした。" & DocumentReader.FailureText(ex, Nothing)
         Catch ex As Exception
             ' 想定外（記録して知らせる。Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Error, "ビューワのリンクを開けなかった: " & ShortenLink(href), ex)

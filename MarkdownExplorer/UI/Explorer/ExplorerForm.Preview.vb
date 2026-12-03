@@ -157,8 +157,8 @@ Partial Class ExplorerForm
 
     ''' <summary>
     ''' 本文のリンクを、04 §7.1 の規則で開く（M2-26）。http(s)・mailto は既定のアプリで開く。フォルダはこのウィンドウ（newWindow なら新しいウィンドウ）で開く。
-    ''' その他のファイルは、実行も関連付けアプリでの起動もせず、場所を開いてそのファイルを選ぶ（Markdown をビューワで開くのは M2-40。それまでは同じく
-    ''' 選び、プレビューに出す）。表示中の文書と別の共有を指すものは、開く前に確かめる。開かない種類のリンクは、開かなかったことをステータスバーに出す。
+    ''' Markdown はビューワで開く（newWindow なら新しいビューワで。M2-40）。その他のファイルは、実行も関連付けアプリでの起動もせず、場所を開いてその
+    ''' ファイルを選ぶ。表示中の文書と別の共有を指すものは、開く前に確かめる。開かない種類のリンクは、開かなかったことをステータスバーに出す。
     ''' フォルダかどうかの確かめは、場所ごとの関所を通して UI スレッドの外で行う（NAS が応答しないときに固めない）。
     ''' </summary>
     Private Async Sub FollowPreviewLink(href As String, newWindow As Boolean)
@@ -199,6 +199,9 @@ Partial Class ExplorerForm
                     Else
                         NavigateTo(path, NavigationSource.List)
                     End If
+                Case LocalLinkAction.OpenMarkdown
+                    ' Markdown はビューワで開く（02 §7.3。M2-40。新しいウィンドウの指定なら新しいビューワで。リンクの # の後は、その見出しへ）
+                    OpenInViewer(path, result.Value.Size, newWindow, target.Fragment)
                 Case Else
                     RevealFromPreview(path, newWindow)
             End Select

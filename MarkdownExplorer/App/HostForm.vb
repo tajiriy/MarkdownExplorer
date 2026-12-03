@@ -135,24 +135,24 @@ Public Class HostForm
         End Try
     End Sub
 
-    ''' <summary>ビューワウィンドウ（アクティブになった順。最後が、最後にアクティブだったもの。02 §7.3。M2-39）。</summary>
-    Private ReadOnly _viewerOrder As New List(Of ViewerForm)()
+    ''' <summary>見えるウィンドウ（アクティブになった順。最後が、最後にアクティブだったもの。02 §7.3 のビューワ・エクスプローラの使い回し。M2-39・M2-40）。</summary>
+    Private ReadOnly _activation As New List(Of Form)()
 
     ''' <summary>
     ''' Markdown をビューワで開く（02 §7.3。M2-39）。既定では、最後にアクティブだったビューワで開き（履歴に積み、戻るで前の文書に戻れる）、前に出す。
-    ''' ビューワがない・newWindow のときは、新しいビューワを開く。開けなかったら記録して知らせる。大きい文書の確かめは、呼び出し側が行う。
+    ''' ビューワがない・newWindow のときは、新しいビューワを開く。fragment は文書の中の見出し（リンクの <c>#</c> の後。M2-40）。開けなかったら記録して
+    ''' 知らせる。大きい文書の確かめ（<see cref="ConfirmLargeDocument"/>）は、呼び出し側が行う。
     ''' </summary>
-    Friend Sub OpenViewer(path As String, Optional newWindow As Boolean = False)
+    Friend Sub OpenViewer(path As String, Optional newWindow As Boolean = False, Optional fragment As String = Nothing)
         If _closingWindows OrElse IsDisposed OrElse String.IsNullOrEmpty(path) Then Return
-        Dim viewer As ViewerForm = If(newWindow, Nothing, LastActiveViewer())
+        Dim viewer As ViewerForm = If(newWindow, Nothing, LastActive(Of ViewerForm)(Function(candidate) candidate.CanShowDocuments))
         If viewer IsNot Nothing Then
-            viewer.OpenDocument(path)
-            If viewer.WindowState = FormWindowState.Minimized Then Platform.NativeMethods.ShowWindow(viewer.Handle, Platform.NativeMethods.SW_RESTORE)
-            viewer.Activate()
+            viewer.OpenDocument(path, fragment)
+            ShowInFront(viewer)
             Return
         End If
         Try
-            OpenWindow(New ViewerForm() With {.InitialDocument = path})
+            OpenWindow(New ViewerForm() With {.InitialDocument = path, .InitialFragment = fragment})
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Error, "ビューワを開けなかった: " & path, ex)
             Dim logFolder As String = If(AppServices.Paths Is Nothing, Nothing, AppServices.Paths.LogsFolder)
@@ -160,40 +160,70 @@ Public Class HostForm
         End Try
     End Sub
 
-    ''' <summary>最後にアクティブだったビューワ（本文を出せないもの〔案内を出した〕は飛ばす。なければ Nothing）。</summary>
-    Private Function LastActiveViewer() As ViewerForm
-        For index As Integer = _viewerOrder.Count - 1 To 0 Step -1
-            If _viewerOrder(index).CanShowDocuments Then Return _viewerOrder(index)
+    ''' <summary>
+    ''' 大きい文書（10MB を超える。02 §6.1）をビューワで開く前に確かめる（owner の上に出す。既定は「いいえ」）。開いてよければ True。size は一覧・索引・
+    ''' 属性の大きさ。
+    ''' </summary>
+    Friend Shared Function ConfirmLargeDocument(owner As IWin32Window, path As String, size As Long) As Boolean
+        If Not Core.Viewer.ViewerDocument.NeedsConfirmation(size) Then Return True
+        Return MessageBox.Show(owner, Core.Viewer.ViewerDocument.ConfirmText(Core.FileSystem.FolderPath.GetName(path), size), "ビューワで開く",
+                               MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) = DialogResult.Yes
+    End Function
+
+    ''' <summary>
+    ''' ビューワからエクスプローラウィンドウを開く（フォルダ・その他のファイルへのリンク、「ファイルの場所を開く」。02 §7.3。M2-40）。最後にアクティブだった
+    ''' エクスプローラウィンドウを folder へ移し（selectName があれば、その項目を選ぶ）、前に出す。なければ・newWindow なら新しく開く（新しいウィンドウでは
+    ''' 場所を開くだけ）。
+    ''' </summary>
+    Friend Sub ShowInExplorer(folder As String, Optional selectName As String = Nothing, Optional newWindow As Boolean = False)
+        If _closingWindows OrElse IsDisposed OrElse String.IsNullOrEmpty(folder) Then Return
+        Dim explorer As ExplorerForm = If(newWindow, Nothing, LastActive(Of ExplorerForm)(Function(candidate) True))
+        If explorer Is Nothing Then
+            OpenExplorerWindow(folder, Nothing, NavigationSource.List)
+            Return
+        End If
+        ShowInFront(explorer)
+        explorer.ShowLocation(folder, selectName)
+    End Sub
+
+    ''' <summary>最後にアクティブだった T のウィンドウのうち、usable を満たすもの（なければ Nothing）。</summary>
+    Private Function LastActive(Of T As Form)(usable As Func(Of T, Boolean)) As T
+        For index As Integer = _activation.Count - 1 To 0 Step -1
+            Dim candidate As T = TryCast(_activation(index), T)
+            If candidate IsNot Nothing AndAlso Not candidate.IsDisposed AndAlso usable(candidate) Then Return candidate
         Next
         Return Nothing
     End Function
 
-    ''' <summary>ビューワがアクティブになった（使い回す順の最後へ回す）。</summary>
-    Private Sub Viewer_Activated(sender As Object, e As EventArgs)
-        Dim viewer As ViewerForm = DirectCast(sender, ViewerForm)
-        _viewerOrder.Remove(viewer)
-        _viewerOrder.Add(viewer)
+    ''' <summary>ウィンドウを前に出す（最小化されていれば、最小化の前の状態に戻す）。</summary>
+    Private Shared Sub ShowInFront(window As Form)
+        If window.WindowState = FormWindowState.Minimized Then Platform.NativeMethods.ShowWindow(window.Handle, Platform.NativeMethods.SW_RESTORE)
+        window.Activate()
+    End Sub
+
+    ''' <summary>ウィンドウがアクティブになった（使い回す順の最後へ回す）。</summary>
+    Private Sub Window_Activated(sender As Object, e As EventArgs)
+        Dim window As Form = DirectCast(sender, Form)
+        _activation.Remove(window)
+        _activation.Add(window)
     End Sub
 
     ''' <summary>見えるウィンドウを開いて数える。開けなかったら数えず、ウィンドウを破棄する（例外は呼び出し側へ）。</summary>
     Friend Sub OpenWindow(window As Form)
         AddHandler window.FormClosed, AddressOf Window_FormClosed
-        Dim viewer As ViewerForm = TryCast(window, ViewerForm)
-        If viewer IsNot Nothing Then AddHandler viewer.Activated, AddressOf Viewer_Activated
+        AddHandler window.Activated, AddressOf Window_Activated
         Try
             window.Show()
         Catch
             RemoveHandler window.FormClosed, AddressOf Window_FormClosed
-            If viewer IsNot Nothing Then
-                RemoveHandler viewer.Activated, AddressOf Viewer_Activated
-                _viewerOrder.Remove(viewer)
-            End If
+            RemoveHandler window.Activated, AddressOf Window_Activated
+            _activation.Remove(window)
             ' Load の途中まで作った監視やアイコンのスレッドなどを残さない
             window.Dispose()
             Throw
         End Try
         _windows.Add(window)
-        If viewer IsNot Nothing AndAlso Not _viewerOrder.Contains(viewer) Then _viewerOrder.Add(viewer)
+        If Not _activation.Contains(window) Then _activation.Add(window)
         window.Activate()
     End Sub
 
@@ -214,12 +244,10 @@ Public Class HostForm
     End Sub
 
     Private Sub Window_FormClosed(sender As Object, e As FormClosedEventArgs)
-        _windows.Remove(DirectCast(sender, Form))
-        Dim viewer As ViewerForm = TryCast(sender, ViewerForm)
-        If viewer IsNot Nothing Then
-            RemoveHandler viewer.Activated, AddressOf Viewer_Activated
-            _viewerOrder.Remove(viewer)
-        End If
+        Dim closed As Form = DirectCast(sender, Form)
+        _windows.Remove(closed)
+        RemoveHandler closed.Activated, AddressOf Window_Activated
+        _activation.Remove(closed)
         If _windows.Count > 0 OrElse _closingWindows Then Return
         ' 最後の見えるウィンドウが閉じた。設定と索引を保存してから終える（M1-25・M1-58）。保存中の起動要求での取りやめ（M2-58）はここに足す
         AppServices.Log.Write(LogLevel.Info, "最後のウィンドウが閉じたので終了する")

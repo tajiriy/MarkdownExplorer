@@ -566,6 +566,11 @@
         rendered = true;
         if (saved) {
           keepScrollWhileSettling(saved);
+        } else if (typeof message.fragment === 'string' && message.fragment) {
+          // 他の文書の見出しへのリンクで開いた（M2-40）。その見出しへスクロールし（見つからなければ先頭）、画像・図・数式の描画で高さが変わっても、
+          // 見出しが同じ位置に残るように保ち直す（F5 の位置の保持と同じ仕組み）
+          window.scrollTo(0, 0);
+          if (scrollToFragment(message.fragment)) keepScrollWhileSettling(captureScroll());
         } else {
           window.scrollTo(0, 0);
         }
@@ -669,7 +674,8 @@
   document.addEventListener('click', onLinkClick, true);
   document.addEventListener('auxclick', onLinkClick, true);
 
-  // 本文の中の見出し・脚注へスクロールする。本文の id には接頭辞（user-content-）が付いているので、読み替える（M2-14。本文の外の要素には飛ばない）
+  // 本文の中の見出し・脚注へスクロールする。本文の id には接頭辞（user-content-）が付いているので、読み替える（M2-14。本文の外の要素には飛ばない）。
+  // 見つけてスクロールしたら true
   function scrollToFragment(fragment) {
     let name = fragment;
     try {
@@ -679,11 +685,15 @@
     }
     if (!name) {
       window.scrollTo(0, 0);
-      return;
+      return false;
     }
     const prefix = 'user-content-';
     const element = document.getElementById(name.indexOf(prefix) === 0 ? name : prefix + name);
-    if (element && content.contains(element)) element.scrollIntoView();
+    if (element && content.contains(element)) {
+      element.scrollIntoView();
+      return true;
+    }
+    return false;
   }
 
   // マウスのサイドボタン（戻る 3・進む 4）。ページの履歴の移動を止め、ホストの戻る・進むに回す（WebView2 の上では、ホストの WM_APPCOMMAND に来ない。M2-04）

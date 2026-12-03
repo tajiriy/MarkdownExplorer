@@ -88,6 +88,15 @@ Public Class PageMessagesTests
         Assert.ThrowsExactly(Of ArgumentNullException)(Function() PageMessages.Folder(Nothing))
     End Sub
 
+    ''' <summary>他の文書の見出しへのリンクで開いたときは、描いた後にスクロールする見出しを送る（M2-40）。位置を保つ描き直しでは送らない。</summary>
+    <TestMethod>
+    Public Sub CarriesFragmentForLinkedDocuments()
+        Assert.AreEqual("見出し-1", CStr(JObject.Parse(PageMessages.Render("<p>a</p>", 3, fragment:="見出し-1"))("fragment")))
+        Assert.IsNull(JObject.Parse(PageMessages.Render("<p>a</p>", 3))("fragment"))
+        Assert.IsNull(JObject.Parse(PageMessages.Render("<p>a</p>", 3, fragment:=""))("fragment"))
+        Assert.IsNull(JObject.Parse(PageMessages.Render("<p>a</p>", 3, keepScroll:=True, fragment:="x"))("fragment"), "位置を保つときは送らない")
+    End Sub
+
     ''' <summary>ページからのメッセージの種類を読む。形の崩れたもの・種類が文字列でないものは Nothing（ページは信頼しない）。</summary>
     <TestMethod>
     Public Sub ReadsPageMessageKinds()
