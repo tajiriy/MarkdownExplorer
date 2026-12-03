@@ -394,3 +394,27 @@ body {
 .markdown-body input[type="checkbox"] {
   pointer-events: none;
 }
+
+/* ページ内検索の一致（M2-47）。今の一致は濃い色にする */
+mark.find-hit {
+  background-color: #fff2a8;
+  color: inherit;
+  border-radius: 2px;
+}
+
+mark.find-hit.find-current {
+  background-color: #ff9632;
+  color: #1f2328;
+}
+
+@media (prefers-color-scheme: dark) {
+  mark.find-hit {
+    background-color: #5c4d00;
+    color: inherit;
+  }
+
+  mark.find-hit.find-current {
+    background-color: #e5841f;
+    color: #0d1117;
+  }
+}

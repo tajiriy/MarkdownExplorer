@@ -3,6 +3,7 @@ Imports MarkdownExplorer.Core.Documents
 Imports MarkdownExplorer.Core.FileSystem
 Imports MarkdownExplorer.Core.Index
 Imports MarkdownExplorer.Core.Logging
+Imports MarkdownExplorer.Core.Search
 Imports MarkdownExplorer.Core.Settings
 Imports MarkdownExplorer.Core.Viewer
 Imports MarkdownExplorer.Platform
@@ -185,6 +186,7 @@ Public Class ViewerForm
             _page.NavigateRequested = AddressOf GoHistoryLater
             _page.HeadingChanged = AddressOf OnHeadingChanged
             _page.ZoomRequested = AddressOf ZoomLater
+            _page.FindTextReceived = AddressOf FindTextLater
             ' 外部の画像を読み込むかは、ここで決めた値を、テンプレート（CSP）とサニタイズの両方に使う（M2-28）
             _externalImages = AppServices.Settings.Viewer.LoadExternalImages
             _page.TemplateUri = PageTemplates.UriFor(_externalImages)
@@ -319,6 +321,8 @@ Public Class ViewerForm
             ShowStatus(ViewerStatus.For(read.EncodingName, read.Size, read.LastWriteTimeUtc))
             ClearReloadNotice()
             WatchDocument(path)
+            _showingDocument = True
+            RefreshFind(reloading OrElse keepScroll)
         Catch ex As OperationCanceledException
             ' 別の文書を開いた・案内を出した（この読み込みの結果は出さない）
         Catch ex As DocumentTooComplexException
@@ -371,6 +375,8 @@ Public Class ViewerForm
         ShowOutline(Nothing)
         ClearReloadNotice()
         StopWatchingDocument()
+        _showingDocument = False
+        RefreshFind(False)
     End Sub
 
     ''' <summary>
@@ -542,9 +548,209 @@ Public Class ViewerForm
                 Return AddressOf ZoomOut
             Case Keys.Control Or Keys.D0, Keys.Control Or Keys.NumPad0
                 Return AddressOf ResetZoom
+            Case Keys.Control Or Keys.F
+                Return AddressOf ShowFind
+            Case Keys.F3
+                Return AddressOf FindNext
+            Case Keys.Shift Or Keys.F3
+                Return AddressOf FindPrevious
+            Case Keys.Escape
+                ' ページ内検索を開いているときだけ（閉じる）
+                If FindStrip.Visible Then Return AddressOf HideFind
         End Select
         Return Nothing
     End Function
+
+    ' ---- ページ内検索（02 §7.4・03 §5.2。M2-47） ----
+
+    ''' <summary>照合に使う本文の文字（本文ごと。まだ受け取っていなければ Nothing）。</summary>
+    Private _find As PageFind
+
+    ''' <summary>本文の文字を頼んで待っている本文の番号（待っていなければ 0）と、届いたときの照合のしかた。</summary>
+    Private _findWaiting As Integer
+    Private _findPendingScroll As Boolean
+    Private _findPendingKeep As Boolean
+
+    ''' <summary>今の一致の範囲と、今の一致の番号（0 から）。</summary>
+    Private _findMatches As New List(Of TextRange)()
+    Private _findIndex As Integer
+
+    ''' <summary>照合を始めた回数（古い照合の結果は出さない）。</summary>
+    Private _findVersion As Integer
+
+    ''' <summary>本文（Markdown）を出している（知らせを出しているときは False。検索するものがない）。</summary>
+    Private _showingDocument As Boolean
+
+    ''' <summary>検索のバーを出して、検索語を選ぶ（Ctrl+F）。検索語があれば、照合し直す。</summary>
+    Private Sub ShowFind()
+        If IsDisposed OrElse Not _viewerReady Then Return
+        FindStrip.Visible = True
+        FindBox.Focus()
+        FindBox.SelectAll()
+        If FindBox.Text.Trim().Length > 0 Then RunFind(scroll:=True, keepIndex:=False)
+    End Sub
+
+    ''' <summary>検索のバーを閉じ、強調を消して、本文へフォーカスを戻す（Esc・閉じる）。</summary>
+    Private Sub HideFind()
+        If IsDisposed OrElse Not FindStrip.Visible Then Return
+        FindTimer.Stop()
+        _findVersion += 1
+        _findMatches = New List(Of TextRange)()
+        FindCountLabel.Text = ""
+        FindStrip.Visible = False
+        If _page IsNot Nothing Then _page.ClearFind()
+        If ViewerView.Visible Then ViewerView.Focus()
+    End Sub
+
+    Private Sub FindCloseButton_Click(sender As Object, e As EventArgs) Handles FindCloseButton.Click
+        HideFind()
+    End Sub
+
+    Private Sub FindPrevButton_Click(sender As Object, e As EventArgs) Handles FindPrevButton.Click
+        FindPrevious()
+    End Sub
+
+    Private Sub FindNextButton_Click(sender As Object, e As EventArgs) Handles FindNextButton.Click
+        FindNext()
+    End Sub
+
+    ''' <summary>検索語を打った（少し待ってから照合する。続けて打ったら 1 回だけ）。</summary>
+    Private Sub FindBox_TextChanged(sender As Object, e As EventArgs) Handles FindBox.TextChanged
+        FindTimer.Stop()
+        FindTimer.Start()
+    End Sub
+
+    Private Sub FindTimer_Tick(sender As Object, e As EventArgs) Handles FindTimer.Tick
+        FindTimer.Stop()
+        RunFind(scroll:=True, keepIndex:=False)
+    End Sub
+
+    ''' <summary>検索語の欄のキー（Enter は次、Shift+Enter は前。Esc はウィンドウのキー〔WindowKeyAction〕で閉じる）。</summary>
+    Private Sub FindBox_KeyDown(sender As Object, e As KeyEventArgs) Handles FindBox.KeyDown
+        Select Case e.KeyData
+            Case Keys.Enter
+                FindNext()
+            Case Keys.Shift Or Keys.Enter
+                FindPrevious()
+            Case Else
+                Return
+        End Select
+        e.Handled = True
+        e.SuppressKeyPress = True
+    End Sub
+
+    Private Sub FindNext()
+        MoveFind(True)
+    End Sub
+
+    Private Sub FindPrevious()
+        MoveFind(False)
+    End Sub
+
+    ''' <summary>
+    ''' 次（forward が False なら前）の一致へ移る（F3・Shift+F3・Enter）。検索のバーを出していなければ出す。打った後の待ちの間なら、待たずに照合する（最初の一致へ）。
+    ''' </summary>
+    Private Sub MoveFind(forward As Boolean)
+        If IsDisposed OrElse Not _viewerReady Then Return
+        If Not FindStrip.Visible Then
+            ShowFind()
+            Return
+        End If
+        If FindTimer.Enabled Then
+            FindTimer.Stop()
+            RunFind(scroll:=True, keepIndex:=False)
+            Return
+        End If
+        Dim count As Integer = _findMatches.Count
+        If count = 0 OrElse _find Is Nothing OrElse _page Is Nothing Then Return
+        _findIndex = (_findIndex + If(forward, 1, -1) + count) Mod count
+        _page.MoveFind(_find.Sequence, _findIndex)
+        FindCountLabel.Text = PageFind.Describe(_findIndex, count)
+    End Sub
+
+    ''' <summary>
+    ''' 検索語で照合して、一致を強調する（02 §7.4）。本文の文字をまだ受け取っていなければ頼み、届いたら照合し直す。照合は UI スレッドの外で行う。
+    ''' scroll は今の一致へスクロールするか、keepIndex は今の一致の番号を保つか（自動リロード・読み直しの後）。
+    ''' </summary>
+    Private Async Sub RunFind(scroll As Boolean, keepIndex As Boolean)
+        _findVersion += 1
+        Dim version As Integer = _findVersion
+        Try
+            If IsDisposed OrElse _page Is Nothing OrElse Not _viewerReady Then Return
+            Dim query As String = FindBox.Text
+            If String.IsNullOrWhiteSpace(query) Then
+                _findMatches = New List(Of TextRange)()
+                _page.ClearFind()
+                FindCountLabel.Text = ""
+                Return
+            End If
+            If Not _showingDocument Then
+                ' 知らせを出している（本文がない）
+                _findMatches = New List(Of TextRange)()
+                FindCountLabel.Text = PageFind.Describe(0, 0)
+                Return
+            End If
+            Dim find As PageFind = _find
+            If find Is Nothing OrElse find.Sequence <> _page.Sequence Then
+                ' 本文の文字を頼む（届いたら、このしかたで照合し直す）
+                _find = Nothing
+                _findWaiting = _page.Sequence
+                _findPendingScroll = scroll
+                _findPendingKeep = keepIndex
+                _page.RequestFindText()
+                Return
+            End If
+            Dim matches As List(Of TextRange) = Await Task.Run(Function() find.Find(query))
+            If IsDisposed OrElse version <> _findVersion OrElse _find IsNot find OrElse Not FindStrip.Visible Then Return
+            Dim index As Integer = If(keepIndex, Math.Max(0, Math.Min(_findIndex, matches.Count - 1)), 0)
+            _findMatches = matches
+            _findIndex = index
+            _page.ShowFindHits(find.Sequence, find.TextLength, matches, index, scroll)
+            FindCountLabel.Text = PageFind.Describe(index, matches.Count)
+        Catch ex As Exception
+            ' 想定外（記録する。Async Sub の外へ出さない）
+            AppServices.Log.Write(LogLevel.Error, "ビューワ: ページ内検索に失敗した", ex)
+        End Try
+    End Sub
+
+    ''' <summary>本文の文字が届いた（ページから。WebView2 のイベントの中なので、後に回す）。</summary>
+    Private Sub FindTextLater(text As PageFindText)
+        If IsDisposed OrElse Not IsHandleCreated Then Return
+        Try
+            BeginInvoke(New MethodInvoker(Sub() OnFindText(text)))
+        Catch ex As InvalidOperationException
+            ' 閉じる途中でハンドルがなくなった
+        End Try
+    End Sub
+
+    ''' <summary>本文の文字を正規化して（UI スレッドの外で）覚え、待っていた照合をやり直す。</summary>
+    Private Async Sub OnFindText(text As PageFindText)
+        Try
+            If IsDisposed OrElse text.Sequence <> _findWaiting Then Return
+            _findWaiting = 0
+            Dim normalizer As New TextNormalizer(AppServices.Settings.Search.UnifyKana)
+            Dim find As PageFind = Await Task.Run(Function() New PageFind(text.Text, text.Sequence, normalizer))
+            If IsDisposed OrElse _page Is Nothing OrElse find.Sequence <> _page.Sequence Then Return
+            _find = find
+            If FindStrip.Visible Then RunFind(_findPendingScroll, _findPendingKeep)
+        Catch ex As Exception
+            ' 想定外（記録する。Async Sub の外へ出さない）
+            AppServices.Log.Write(LogLevel.Error, "ビューワ: ページ内検索の本文を用意できなかった", ex)
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' 本文を替えた・知らせを出した。覚えた本文の文字を捨て、検索のバーを出していて検索語があれば、新しい本文で照合し直す（スクロールはしない。読み直しなら
+    ''' 今の一致の番号を保つ）。
+    ''' </summary>
+    Private Sub RefreshFind(sameDocument As Boolean)
+        _find = Nothing
+        _findWaiting = 0
+        _findMatches = New List(Of TextRange)()
+        If Not FindStrip.Visible OrElse FindBox.Text.Trim().Length = 0 Then Return
+        FindCountLabel.Text = ""
+        RunFind(scroll:=False, keepIndex:=sameDocument)
+    End Sub
 
     ' ---- 配色（03 §2 の [Theme]。M2-46b） ----
 

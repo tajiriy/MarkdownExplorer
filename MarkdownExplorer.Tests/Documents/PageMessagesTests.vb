@@ -220,6 +220,31 @@ Public Class PageMessagesTests
         Next
     End Sub
 
+    ''' <summary>ページ内検索（M2-47）。本文の文字の要求・一致の強調・移動・消去を送り、返った本文の文字を読む（番号のないもの・型の違うものは受けない）。</summary>
+    <TestMethod>
+    Public Sub BuildsAndReadsFindMessages()
+        Assert.AreEqual("findtext", CStr(JObject.Parse(PageMessages.FindTextRequest())("type")))
+        Dim hits As JObject = JObject.Parse(PageMessages.FindHits(4, 120, {New MarkdownExplorer.Core.Search.TextRange(3, 2), New MarkdownExplorer.Core.Search.TextRange(10, 5)}, 1, True))
+        Assert.AreEqual("find", CStr(hits("type")))
+        Assert.AreEqual(4, CInt(hits("sequence")))
+        Assert.AreEqual(120, CInt(hits("length")))
+        Assert.AreEqual("[[3,2],[10,5]]", hits("ranges").ToString(Newtonsoft.Json.Formatting.None))
+        Assert.AreEqual(1, CInt(hits("index")))
+        Assert.IsTrue(CBool(hits("scroll")))
+        Dim move As JObject = JObject.Parse(PageMessages.FindMove(4, 2))
+        Assert.AreEqual("findmove", CStr(move("type")))
+        Assert.AreEqual(2, CInt(move("index")))
+        Assert.AreEqual("findclear", CStr(JObject.Parse(PageMessages.FindClear())("type")))
+        Dim text As PageFindText = PageMessages.ReadFindText("{""type"":""findtext"",""sequence"":7,""text"":""本文\n二行目""}")
+        Assert.AreEqual(7, text.Sequence)
+        Assert.AreEqual("本文" & vbLf & "二行目", text.Text)
+        For Each json As String In {"{""type"":""findtext"",""sequence"":null,""text"":""a""}", "{""type"":""findtext"",""sequence"":0,""text"":""a""}",
+                                    "{""type"":""findtext"",""sequence"":1,""text"":5}", "{""type"":""findtext"",""sequence"":1.5,""text"":""a""}",
+                                    "{""type"":""heading"",""sequence"":1,""text"":""a""}", "{type:", Nothing}
+            Assert.IsNull(PageMessages.ReadFindText(json), If(json, "(Nothing)"))
+        Next
+    End Sub
+
     ''' <summary>独自 CSS を送る（M2-46）。文字のまま JSON に入れる（Nothing は空にして外す）。</summary>
     <TestMethod>
     Public Sub BuildsStyleMessages()

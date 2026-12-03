@@ -1,4 +1,5 @@
-﻿Imports Newtonsoft.Json
+﻿Imports MarkdownExplorer.Core.Search
+Imports Newtonsoft.Json
 Imports Newtonsoft.Json.Linq
 
 Namespace Documents
@@ -7,7 +8,7 @@ Namespace Documents
     ''' プレビュー・ビューワのページ（<c>Assets/web/app.js</c>）とホストの間のメッセージ（JSON。04 §7、M2-19）。ホストからは <c>render</c>（本文の HTML）・
     ''' <c>notice</c>（知らせの文字）・<c>clear</c>、ページからは <c>ready</c>（準備ができた）・<c>csp</c>（CSP で止めたもの。M2-21）・<c>painted</c>・
     ''' <c>diagrams</c>（表示の時間。M2-19a）・<c>link</c>（リンクのクリック）・<c>navigate</c>（マウスのサイドボタン。M2-26）・<c>open</c>（ファイル情報の
-    ''' 「開く」。M2-30）・<c>heading</c>（目次の今の位置。M2-42）・<c>download</c>（ファイル情報の「表示する〔ダウンロードされます〕」。M2-37）・<c>viewer</c>（ファイル情報の「ビューワで開く」。M2-39）を送る。ホストからは、ほかに <c>fileinfo</c>（ファイル情報。M2-30）・<c>text</c>（テキスト・コード。M2-32）・<c>image</c>（画像。M2-33）・<c>folder</c>（フォルダの中身。M2-36）・<c>scrollto</c>（見出しへのスクロール。M2-41）を送る。
+    ''' 「開く」。M2-30）・<c>heading</c>（目次の今の位置。M2-42）・<c>download</c>（ファイル情報の「表示する〔ダウンロードされます〕」。M2-37）・<c>viewer</c>（ファイル情報の「ビューワで開く」。M2-39）を送る。ホストからは、ほかに <c>fileinfo</c>（ファイル情報。M2-30）・<c>text</c>（テキスト・コード。M2-32）・<c>image</c>（画像。M2-33）・<c>folder</c>（フォルダの中身。M2-36）・<c>scrollto</c>（見出しへのスクロール。M2-41）、ページ内検索の <c>findtext</c>・<c>find</c>・<c>findmove</c>・<c>findclear</c>（M2-47。ページは <c>findtext</c> に本文の文字を返す）を送る。
     ''' </summary>
     Public NotInheritable Class PageMessages
 
@@ -147,6 +148,56 @@ Namespace Documents
             Return Serialize(New JObject From {{"type", "style"}, {"css", If(css, "")}})
         End Function
 
+        ''' <summary>ページ内検索（M2-47）。本文の文字（照合する文字。ブロックの境目に改行を入れたもの）を返してもらう（ページは <c>findtext</c> で返す）。</summary>
+        Public Shared Function FindTextRequest() As String
+            Return Serialize(New JObject From {{"type", "findtext"}})
+        End Function
+
+        ''' <summary>
+        ''' ページ内検索の一致を強調する（M2-47）。ranges は本文の文字（<see cref="ReadFindText"/>）の中の範囲、index は今の一致（0 から）。sequence はその
+        ''' 文字を返した本文の番号、textLength はその文字の長さ（ページは、集め直した文字の長さが違えば当てない）。scroll が True なら、今の一致へスクロールする
+        ''' （自動リロードで描き直した後は、見えている位置を保つ）。
+        ''' </summary>
+        Public Shared Function FindHits(sequence As Integer, textLength As Integer, ranges As IEnumerable(Of TextRange), index As Integer, scroll As Boolean) As String
+            If ranges Is Nothing Then Throw New ArgumentNullException(NameOf(ranges))
+            Dim list As New JArray()
+            For Each range As TextRange In ranges
+                list.Add(New JArray(range.Start, range.Length))
+            Next
+            Return Serialize(New JObject From {{"type", "find"}, {"sequence", sequence}, {"length", textLength}, {"ranges", list}, {"index", index}, {"scroll", scroll}})
+        End Function
+
+        ''' <summary>ページ内検索の今の一致を替えて、そこへスクロールする（M2-47）。</summary>
+        Public Shared Function FindMove(sequence As Integer, index As Integer) As String
+            Return Serialize(New JObject From {{"type", "findmove"}, {"sequence", sequence}, {"index", index}})
+        End Function
+
+        ''' <summary>ページ内検索の強調を消す（M2-47）。</summary>
+        Public Shared Function FindClear() As String
+            Return Serialize(New JObject From {{"type", "findclear"}})
+        End Function
+
+        ''' <summary>ページ内検索で受ける本文の文字の長さの上限（それより長いものは受けない）。</summary>
+        Public Const MaxFindText As Integer = 64 * 1024 * 1024
+
+        ''' <summary>
+        ''' ページが返した本文の文字（<c>findtext</c>。M2-47）を読む。番号は 1 以上の整数、文字は文字列（<see cref="MaxFindText"/> まで）だけを受ける。
+        ''' 種類が違う・形が崩れている・Markdown の本文を出していない（番号がない）ときは Nothing。
+        ''' </summary>
+        Public Shared Function ReadFindText(json As String) As PageFindText
+            If KindOf(json) <> "findtext" Then Return Nothing
+            Dim message As JObject = DirectCast(JToken.Parse(json), JObject)
+            Dim sequence As JValue = TryCast(message("sequence"), JValue)
+            If sequence Is Nothing OrElse Not TypeOf sequence.Value Is Long Then Return Nothing
+            Dim number As Long = DirectCast(sequence.Value, Long)
+            If number < 1 OrElse number > Integer.MaxValue Then Return Nothing
+            Dim text As JValue = TryCast(message("text"), JValue)
+            If text Is Nothing OrElse text.Type <> JTokenType.String Then Return Nothing
+            Dim value As String = CStr(text.Value)
+            If value.Length > MaxFindText Then Return Nothing
+            Return New PageFindText(CInt(number), value)
+        End Function
+
         ''' <summary>何も出さない。</summary>
         Public Shared Function Clear() As String
             Return Serialize(New JObject From {{"type", "clear"}})
@@ -281,6 +332,22 @@ Namespace Documents
         Private Shared Function Serialize(message As JObject) As String
             Return message.ToString(Formatting.None)
         End Function
+
+    End Class
+
+    ''' <summary>ページ内検索で、ページが返した本文の文字（<see cref="PageMessages.ReadFindText"/>。M2-47）。</summary>
+    Public NotInheritable Class PageFindText
+
+        Friend Sub New(sequence As Integer, text As String)
+            Me.Sequence = sequence
+            Me.Text = text
+        End Sub
+
+        ''' <summary>本文の番号（<see cref="PageMessages.Render"/> で付けたもの）。</summary>
+        Public ReadOnly Property Sequence As Integer
+
+        ''' <summary>照合する文字（ブロックの境目に改行を入れたもの。数式・図・ボタンの文字は含まない）。</summary>
+        Public ReadOnly Property Text As String
 
     End Class
 

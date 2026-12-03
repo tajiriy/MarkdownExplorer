@@ -40,6 +40,12 @@ Partial Class ViewerForm
         Me.ContentSplit = New System.Windows.Forms.SplitContainer()
         Me.ViewerPanel = New System.Windows.Forms.Panel()
         Me.ViewerView = New Microsoft.Web.WebView2.WinForms.WebView2()
+        Me.FindStrip = New System.Windows.Forms.ToolStrip()
+        Me.FindBox = New System.Windows.Forms.ToolStripTextBox()
+        Me.FindPrevButton = New System.Windows.Forms.ToolStripButton()
+        Me.FindNextButton = New System.Windows.Forms.ToolStripButton()
+        Me.FindCountLabel = New System.Windows.Forms.ToolStripLabel()
+        Me.FindCloseButton = New System.Windows.Forms.ToolStripButton()
         Me.ViewerGuidePanel = New System.Windows.Forms.Panel()
         Me.ViewerStoppedLabel = New System.Windows.Forms.Label()
         Me.ViewerFailedLabel = New System.Windows.Forms.Label()
@@ -54,6 +60,7 @@ Partial Class ViewerForm
         Me.ZoomLabel = New System.Windows.Forms.ToolStripStatusLabel()
         Me.MessageLabel = New System.Windows.Forms.ToolStripStatusLabel()
         Me.ReloadTimer = New System.Windows.Forms.Timer(Me.components)
+        Me.FindTimer = New System.Windows.Forms.Timer(Me.components)
         Me.ViewerToolStrip.SuspendLayout()
         CType(Me.MainSplit, System.ComponentModel.ISupportInitialize).BeginInit()
         Me.MainSplit.Panel1.SuspendLayout()
@@ -65,6 +72,7 @@ Partial Class ViewerForm
         Me.ContentSplit.SuspendLayout()
         Me.ViewerPanel.SuspendLayout()
         CType(Me.ViewerView, System.ComponentModel.ISupportInitialize).BeginInit()
+        Me.FindStrip.SuspendLayout()
         Me.ViewerGuidePanel.SuspendLayout()
         Me.StatusBar.SuspendLayout()
         Me.SuspendLayout()
@@ -224,6 +232,7 @@ Partial Class ViewerForm
         Me.ViewerPanel.BackColor = System.Drawing.SystemColors.Window
         Me.ViewerPanel.Controls.Add(Me.ViewerView)
         Me.ViewerPanel.Controls.Add(Me.ViewerGuidePanel)
+        Me.ViewerPanel.Controls.Add(Me.FindStrip)
         Me.ViewerPanel.Dock = System.Windows.Forms.DockStyle.Fill
         Me.ViewerPanel.Location = New System.Drawing.Point(0, 0)
         Me.ViewerPanel.Name = "ViewerPanel"
@@ -242,6 +251,58 @@ Partial Class ViewerForm
         Me.ViewerView.Size = New System.Drawing.Size(652, 711)
         Me.ViewerView.TabIndex = 0
         Me.ViewerView.ZoomFactor = 1.0R
+        '
+        'FindStrip
+        '
+        Me.FindStrip.GripStyle = System.Windows.Forms.ToolStripGripStyle.Hidden
+        Me.FindStrip.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.FindBox, Me.FindPrevButton, Me.FindNextButton, Me.FindCountLabel, Me.FindCloseButton})
+        Me.FindStrip.Location = New System.Drawing.Point(0, 0)
+        Me.FindStrip.Name = "FindStrip"
+        Me.FindStrip.Padding = New System.Windows.Forms.Padding(2, 0, 2, 0)
+        Me.FindStrip.Size = New System.Drawing.Size(652, 25)
+        Me.FindStrip.TabIndex = 2
+        Me.FindStrip.Visible = False
+        '
+        'FindBox
+        '
+        Me.FindBox.AccessibleName = "ページ内検索"
+        Me.FindBox.AutoSize = False
+        Me.FindBox.Name = "FindBox"
+        Me.FindBox.Size = New System.Drawing.Size(240, 23)
+        Me.FindBox.ToolTipText = "ページ内検索（Enter で次、Shift+Enter で前、Esc で閉じる）"
+        '
+        'FindPrevButton
+        '
+        Me.FindPrevButton.AccessibleName = "前の一致"
+        Me.FindPrevButton.DisplayStyle = System.Windows.Forms.ToolStripItemDisplayStyle.Text
+        Me.FindPrevButton.Name = "FindPrevButton"
+        Me.FindPrevButton.Size = New System.Drawing.Size(35, 22)
+        Me.FindPrevButton.Text = "前へ"
+        Me.FindPrevButton.ToolTipText = "前の一致（Shift+F3）"
+        '
+        'FindNextButton
+        '
+        Me.FindNextButton.AccessibleName = "次の一致"
+        Me.FindNextButton.DisplayStyle = System.Windows.Forms.ToolStripItemDisplayStyle.Text
+        Me.FindNextButton.Name = "FindNextButton"
+        Me.FindNextButton.Size = New System.Drawing.Size(35, 22)
+        Me.FindNextButton.Text = "次へ"
+        Me.FindNextButton.ToolTipText = "次の一致（F3）"
+        '
+        'FindCountLabel
+        '
+        Me.FindCountLabel.Name = "FindCountLabel"
+        Me.FindCountLabel.Size = New System.Drawing.Size(0, 22)
+        '
+        'FindCloseButton
+        '
+        Me.FindCloseButton.AccessibleName = "ページ内検索を閉じる"
+        Me.FindCloseButton.Alignment = System.Windows.Forms.ToolStripItemAlignment.Right
+        Me.FindCloseButton.DisplayStyle = System.Windows.Forms.ToolStripItemDisplayStyle.Text
+        Me.FindCloseButton.Name = "FindCloseButton"
+        Me.FindCloseButton.Size = New System.Drawing.Size(47, 22)
+        Me.FindCloseButton.Text = "閉じる"
+        Me.FindCloseButton.ToolTipText = "閉じる（Esc）"
         '
         'ViewerGuidePanel
         '
@@ -363,6 +424,10 @@ Partial Class ViewerForm
         '
         Me.ReloadTimer.Interval = 200
         '
+        'FindTimer
+        '
+        Me.FindTimer.Interval = 150
+        '
         'ViewerForm
         '
         Me.AutoScaleDimensions = New System.Drawing.SizeF(96.0!, 96.0!)
@@ -388,7 +453,10 @@ Partial Class ViewerForm
         CType(Me.ContentSplit, System.ComponentModel.ISupportInitialize).EndInit()
         Me.ContentSplit.ResumeLayout(False)
         Me.ViewerPanel.ResumeLayout(False)
+        Me.ViewerPanel.PerformLayout()
         CType(Me.ViewerView, System.ComponentModel.ISupportInitialize).EndInit()
+        Me.FindStrip.ResumeLayout(False)
+        Me.FindStrip.PerformLayout()
         Me.ViewerGuidePanel.ResumeLayout(False)
         Me.ViewerGuidePanel.PerformLayout()
         Me.StatusBar.ResumeLayout(False)
@@ -429,4 +497,11 @@ Partial Class ViewerForm
     Friend WithEvents ThemeSystemItem As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents ThemeLightItem As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents ThemeDarkItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents FindStrip As System.Windows.Forms.ToolStrip
+    Friend WithEvents FindBox As System.Windows.Forms.ToolStripTextBox
+    Friend WithEvents FindPrevButton As System.Windows.Forms.ToolStripButton
+    Friend WithEvents FindNextButton As System.Windows.Forms.ToolStripButton
+    Friend WithEvents FindCountLabel As System.Windows.Forms.ToolStripLabel
+    Friend WithEvents FindCloseButton As System.Windows.Forms.ToolStripButton
+    Friend WithEvents FindTimer As System.Windows.Forms.Timer
 End Class

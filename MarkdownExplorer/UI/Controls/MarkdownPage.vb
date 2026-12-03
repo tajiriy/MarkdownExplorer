@@ -2,6 +2,7 @@
 Imports MarkdownExplorer.Core.Documents
 Imports MarkdownExplorer.Core.Logging
 Imports MarkdownExplorer.Core.Preview
+Imports MarkdownExplorer.Core.Search
 Imports Microsoft.Web.WebView2.Core
 
 ''' <summary>
@@ -21,6 +22,9 @@ Friend NotInheritable Class MarkdownPage
 
     ''' <summary>独自 CSS（ページの準備ができたときに、本文より先に送り直す。M2-46）。</summary>
     Private _style As String
+
+    ''' <summary>ページ内検索の本文の文字を頼んで、まだ届いていない（ページの準備ができたときに、本文の後に頼み直す。M2-47）。</summary>
+    Private _findTextRequested As Boolean
 
     ''' <summary>最後に送った本文の番号（ページの時間の報告と突き合わせる）。</summary>
     Private _sequence As Integer
@@ -155,6 +159,37 @@ Friend NotInheritable Class MarkdownPage
         If _onTemplate AndAlso _readyReceived Then Send(_style)
     End Sub
 
+    ''' <summary>最後に送った本文の番号（ページ内検索で、ページが返した本文の文字と突き合わせる。M2-47）。</summary>
+    Friend ReadOnly Property Sequence As Integer
+        Get
+            Return _sequence
+        End Get
+    End Property
+
+    ''' <summary>
+    ''' ページ内検索（M2-47）。本文の文字を頼む（<see cref="FindTextReceived"/> で届く）。ページの準備がまだ・入れ物へ戻る途中なら、準備ができたときに
+    ''' 本文の後に頼む（先に送っても、読み込み中のページには届かないため）。
+    ''' </summary>
+    Friend Sub RequestFindText()
+        _findTextRequested = True
+        If _onTemplate AndAlso _readyReceived AndAlso Not _returningToTemplate Then Send(PageMessages.FindTextRequest())
+    End Sub
+
+    ''' <summary>ページ内検索の一致を強調する（sequence は本文の文字を受け取った本文の番号。M2-47）。最後に送った内容は変えない。</summary>
+    Friend Sub ShowFindHits(sequence As Integer, textLength As Integer, ranges As IEnumerable(Of TextRange), index As Integer, scroll As Boolean)
+        If _onTemplate Then Send(PageMessages.FindHits(sequence, textLength, ranges, index, scroll))
+    End Sub
+
+    ''' <summary>ページ内検索の今の一致を替えて、そこへスクロールする（M2-47）。</summary>
+    Friend Sub MoveFind(sequence As Integer, index As Integer)
+        If _onTemplate Then Send(PageMessages.FindMove(sequence, index))
+    End Sub
+
+    ''' <summary>ページ内検索の強調を消す（M2-47）。</summary>
+    Friend Sub ClearFind()
+        If _onTemplate Then Send(PageMessages.FindClear())
+    End Sub
+
     ''' <summary>何も出さない。</summary>
     Friend Sub Clear()
         _timing = Nothing
@@ -231,6 +266,7 @@ Friend NotInheritable Class MarkdownPage
                 _returningToTemplate = False
                 If _style IsNot Nothing Then Send(_style)
                 If _current IsNot Nothing Then Send(_current)
+                If _findTextRequested Then Send(PageMessages.FindTextRequest())
             Case "csp"
                 ' CSP で止めたもの（同梱のライブラリが CSP に触れていないかを確かめるため。ページが本文 1 つにつき 10 件までに区切る。M2-21）
                 Dim violation As String = PageMessages.DescribeCspViolation(json)
@@ -264,6 +300,12 @@ Friend NotInheritable Class MarkdownPage
                 ' マウスのサイドボタン（ページの上では、ホストの WM_APPCOMMAND に来ない。M2-04・M2-26）
                 Dim back As Boolean? = PageMessages.ReadNavigate(json)
                 If back.HasValue AndAlso NavigateRequested IsNot Nothing Then NavigateRequested.Invoke(back.Value)
+            Case "findtext"
+                ' ページ内検索の本文の文字（M2-47）。今の本文のものだけを受ける
+                Dim text As PageFindText = PageMessages.ReadFindText(json)
+                If text Is Nothing OrElse text.Sequence <> _sequence Then Return
+                _findTextRequested = False
+                If FindTextReceived IsNot Nothing Then FindTextReceived.Invoke(text)
             Case "zoom"
                 ' Ctrl + ホイール（WebView2 自身の拡大は止めてあるので、ページが受けて送る。倍率はホストが決める。M2-45）
                 Dim zoomIn As Boolean? = PageMessages.ReadZoom(json)
@@ -299,6 +341,9 @@ Friend NotInheritable Class MarkdownPage
 
     ''' <summary>Ctrl + ホイールが回された（True は拡大、False は縮小。UI スレッドで呼ぶ。M2-45）。</summary>
     Friend Property ZoomRequested As Action(Of Boolean)
+
+    ''' <summary>ページ内検索の本文の文字が届いた（今の本文のものだけ。UI スレッドで呼ぶ。中で重い処理をせず、後に回すこと。M2-47）。</summary>
+    Friend Property FindTextReceived As Action(Of PageFindText)
 
     ''' <summary>
     ''' 表示の時間を Debug の記録に残す（01 §7.1 の「Markdown プレビュー」。始点は読み込みの前、終点はページが本文を描いた後の次のフレーム。数式は内訳に、
