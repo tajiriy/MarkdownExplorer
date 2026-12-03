@@ -255,7 +255,7 @@ Partial Public Class ExplorerForm
 
     ''' <summary>
     ''' 索引の設定を差し替えた（設定ウィンドウの適用。04 §4.6、M1-100a。作業のスレッドから届く）。UNC のルートが変わったら、サイドバーの
-    ''' ドライブ／ネットワークを並べ直す（変わらなければ、選んでいる項目を保つため作り直さない）。検索結果を出していれば検索し直す
+    ''' ドライブ／ネットワークを並べ直す（変わらなければ、選んでいる項目を保つため作り直さない）。検索結果を出していれば検索し直し、候補表示なら作り直す
     ''' （ステータスバーは StatusChanged で直る）。
     ''' </summary>
     Private Sub IndexService_ConfigurationChanged(sender As Object, e As EventArgs)
@@ -268,7 +268,13 @@ Partial Public Class ExplorerForm
                         Where(Function(tag) tag IsNot Nothing AndAlso tag.StartsWith("\\", StringComparison.Ordinal)).ToList()
                     If Not shares.SequenceEqual(shown, StringComparer.OrdinalIgnoreCase) Then LoadDrives()
                 End If
-                If IsShowingResults AndAlso Not _showingCandidates AndAlso Not String.IsNullOrWhiteSpace(SearchBox.Text) Then RunSearch()
+                If Not IsShowingResults Then Return
+                If _showingCandidates Then
+                    ' 候補表示も作り直す（「索引のルートがありません」の知らせ・未接続の印を、新しいルートに合わせる。選んでいた項目は選び直す）
+                    ShowCandidates(SelectedResultPath())
+                ElseIf Not String.IsNullOrWhiteSpace(SearchBox.Text) Then
+                    RunSearch()
+                End If
             End Sub)
     End Sub
 
