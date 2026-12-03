@@ -1,5 +1,7 @@
-﻿Imports MarkdownExplorer.Core.Logging
+﻿Imports MarkdownExplorer.Core.FileSystem
+Imports MarkdownExplorer.Core.Logging
 Imports MarkdownExplorer.Core.QuickAccess
+Imports MarkdownExplorer.Core.Startup
 
 ''' <summary>
 ''' 常に非表示のメインフォーム（04 §10、M1-08a。技術検証 T8 の M0-33・M0-34）。
@@ -35,13 +37,25 @@ Public Class HostForm
 
     Private Sub OpenFirstWindow()
         Try
-            ' 引数による選び分け（Markdown → ビューワなど）は M2-56
-            ' 引数が絶対パスなら、そのフォルダを開く（仮。コマンドラインの解釈は M2-56）。引数がなければ、前回のフォルダを開く（02 §1、M1-25a）
-            Dim args As String() = Environment.GetCommandLineArgs()
-            Dim folderGiven As Boolean = args.Length >= 2 AndAlso IO.Path.IsPathRooted(args(1))
-            Dim initialFolder As String = If(folderGiven, args(1), AppServices.Settings.Explorer.LastFolder)
-            ' フォルダの指定がなければ、検索ボックスにフォーカスを置いて候補を出す（指定があれば一覧へ。02 §3.1、M1-87）
-            OpenWindow(New ExplorerForm() With {.InitialFolder = initialFolder, .FocusSearchOnStart = Not folderGiven})
+            ' 起動の引数で開くものを決める（02 §1・§9。M2-56）。相対パスは、この起動の今のフォルダで解く
+            Dim request As LaunchRequest = LaunchArguments.Parse(Environment.GetCommandLineArgs().Skip(1), Environment.CurrentDirectory,
+                                                                 AppServices.Settings.General.MarkdownExtensions)
+            HandleLaunch(request, firstLaunch:=True)
+            ' 知らせ（開けないパス）を出している間に、ほかの経路で閉じた
+            If IsDisposed Then Return
+            ' 最初のウィンドウを開くまでに、2 つ目の起動から届いた要求（M2-55）
+            _started = True
+            Dim pending As LaunchRequest() = _pendingLaunches.ToArray()
+            _pendingLaunches.Clear()
+            For Each queued As LaunchRequest In pending
+                HandleLaunch(queued, firstLaunch:=False)
+                If IsDisposed Then Return
+            Next
+            ' 何も開けなかった（開けなかった旨は、それぞれの開く処理が知らせた）。見えるものがないプロセスを残さない
+            If _windows.Count = 0 AndAlso _openingLocations = 0 Then
+                Close()
+                Return
+            End If
             OfferPinRestore()
         Catch ex As Exception
             ' 最初のウィンドウを開けないと、見えるものが何もないプロセスが残り、単一インスタンスの受け口も塞ぐ。記録して知らせ、アプリを終える
@@ -231,6 +245,131 @@ Public Class HostForm
         window.Activate()
     End Sub
 
+    ' ---- 起動の引数（02 §1・§9。M2-55・M2-56） ----
+
+    ''' <summary>最初の起動の引数を処理した（それまでに届いた 2 つ目の起動の要求は、待たせて後で処理する）。</summary>
+    Private _started As Boolean
+
+    ''' <summary>最初の起動の引数を処理する前に、2 つ目の起動から届いた要求。</summary>
+    Private ReadOnly _pendingLaunches As New List(Of LaunchRequest)()
+
+    ''' <summary>フォルダかファイルかを確かめている途中の、起動の引数の場所の数（その間は、ウィンドウがなくてもアプリを終えない）。</summary>
+    Private _openingLocations As Integer
+
+    ''' <summary>起動の引数の場所がフォルダかファイルかを確かめるのを待つ時間（切断した NAS で固まらないように）。</summary>
+    Private Shared ReadOnly LocationProbeTimeout As TimeSpan = TimeSpan.FromSeconds(3)
+
+    ''' <summary>
+    ''' 2 つ目の起動の引数（実行ファイルを除いたもの）を受ける（M2-55）。2 つ目の今のフォルダは渡らないので、相対パスは開かない（02 §9）。最初の起動の
+    ''' 引数を処理する前なら、待たせて後で処理する。UI スレッドで呼ぶ。
+    ''' </summary>
+    Friend Sub HandleNextInstance(arguments As IEnumerable(Of String))
+        Dim request As LaunchRequest = LaunchArguments.Parse(arguments, Nothing, AppServices.Settings.General.MarkdownExtensions)
+        If Not _started Then
+            _pendingLaunches.Add(request)
+            Return
+        End If
+        HandleLaunch(request, firstLaunch:=False)
+    End Sub
+
+    ''' <summary>
+    ''' 起動の引数で開く（02 §1・§9）。Markdown はビューワだけ（使い回すかは、ビューワから開くときと同じ。<c>--new-window</c> なら新しく）。フォルダ・ほかの
+    ''' ファイルはエクスプローラ（使い回すのは最後にアクティブだったもの。ファイルなら、その場所で選ぶ）。指定がなければ、最初の起動では起動時のフォルダの
+    ''' エクスプローラを開き、2 つ目の起動では今のウィンドウを前に出す（<c>--new-window</c> なら新しいエクスプローラ）。開けないパスは、その旨を知らせる。
+    ''' </summary>
+    Private Sub HandleLaunch(request As LaunchRequest, firstLaunch As Boolean)
+        If request.IgnoredArguments.Count > 0 Then
+            AppServices.Log.Write(LogLevel.Info, If(request.IsDiagnostics, "診断用のコマンドは、起動中のアプリでは使わない: ", "起動の引数のうち使わなかったもの: ") &
+                                                 String.Join(" ", request.IgnoredArguments))
+        End If
+        ' 2 つ目の起動の診断用のコマンドは、記録だけにする（ウィンドウを開かず、前にも出さない。M2-56）
+        If request.IsDiagnostics AndAlso Not firstLaunch Then Return
+        ' 開くものがないとき・開けないときに、代わりに起動時のフォルダのエクスプローラを開くか（見えるウィンドウが 1 つもなくならないように）
+        Dim needsWindow As Boolean = firstLaunch OrElse (_windows.Count = 0 AndAlso _openingLocations = 0)
+        Select Case request.Kind
+            Case LaunchTargetKind.Markdown
+                OpenViewer(request.Path, request.NewWindow)
+            Case LaunchTargetKind.Location
+                OpenLocation(request.Path, request.NewWindow)
+            Case LaunchTargetKind.Rejected
+                AppServices.Log.Write(LogLevel.Warning, "起動の引数を開かなかった: " & request.Problem)
+                If needsWindow Then OpenStartupExplorer()
+                Dim owner As Form = LastActive(Of Form)(Function(candidate) True)
+                MessageBox.Show(owner, request.Problem, "MarkdownExplorer", MessageBoxButtons.OK, MessageBoxIcon.Information)
+            Case Else
+                If needsWindow OrElse request.NewWindow Then
+                    OpenStartupExplorer()
+                Else
+                    ActivateWindow()
+                End If
+        End Select
+    End Sub
+
+    ''' <summary>起動時のフォルダ（前回のフォルダ）のエクスプローラを開き、検索ボックスにフォーカスを置いて候補を出す（02 §1・§3.1、M1-25a・M1-87）。</summary>
+    Private Sub OpenStartupExplorer()
+        If _closingWindows OrElse IsDisposed Then Return
+        Try
+            OpenWindow(New ExplorerForm() With {.InitialFolder = AppServices.Settings.Explorer.LastFolder, .FocusSearchOnStart = True})
+        Catch ex As Exception
+            AppServices.Log.Write(LogLevel.Error, "エクスプローラウィンドウを開けなかった", ex)
+            Dim logFolder As String = If(AppServices.Paths Is Nothing, Nothing, AppServices.Paths.LogsFolder)
+            MessageBox.Show(ErrorReport.UserMessage(ex, _windows.Count = 0, logFolder), "MarkdownExplorer", MessageBoxButtons.OK, MessageBoxIcon.Error)
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' 起動の引数のフォルダ・ほかのファイルを、エクスプローラで開く（一覧にフォーカスを置く。02 §3.1）。ファイルなら、その場所を開いて選ぶ（Markdown で
+    ''' ないので、関連付けのアプリでは開かない）。フォルダかファイルかは UI スレッドの外で確かめ、確かめられなければ（ない・読めない・3 秒で返らない）フォルダ
+    ''' として開く（開けなければ、エクスプローラが知らせる）。newWindow なら、エクスプローラを使い回さない。
+    ''' </summary>
+    Private Async Sub OpenLocation(path As String, newWindow As Boolean)
+        _openingLocations += 1
+        Try
+            Dim probe As Task(Of Boolean?) = Task.Run(Function() ProbeIsFile(path))
+            Dim isFile As Boolean = False
+            If Await Task.WhenAny(probe, Task.Delay(LocationProbeTimeout)) Is probe Then
+                isFile = (Await probe).GetValueOrDefault()
+            Else
+                AppServices.Log.Write(LogLevel.Info, "起動の引数の場所を確かめ終わらないので、フォルダとして開く: " & path)
+            End If
+            If _closingWindows OrElse IsDisposed Then Return
+            Dim folder As String = If(isFile, FolderPath.GetParent(path), path)
+            Dim selectName As String = If(isFile, FolderPath.GetName(path), Nothing)
+            Dim explorer As ExplorerForm = If(newWindow, Nothing, LastActive(Of ExplorerForm)(Function(candidate) True))
+            If explorer Is Nothing Then
+                OpenExplorerWindow(folder, Nothing, NavigationSource.List, selectName)
+            Else
+                ShowInFront(explorer)
+                explorer.ShowLocation(folder, selectName)
+            End If
+        Catch ex As Exception
+            AppServices.Log.Write(LogLevel.Error, "起動の引数の場所を開けなかった: " & path, ex)
+        Finally
+            _openingLocations -= 1
+        End Try
+        ' 開けなかった（最初の起動、または確かめている間に最後のウィンドウが閉じた）。見えるものがないプロセスを残さない
+        If _windows.Count = 0 AndAlso _openingLocations = 0 AndAlso _started AndAlso Not IsDisposed Then SaveAndClose(False)
+    End Sub
+
+    ''' <summary>
+    ''' path がファイルなら True、フォルダなら False。確かめられなければ Nothing（記録する。呼び出し側はフォルダとして開く）。UI スレッドの外で呼ぶ。
+    ''' 例外は外へ出さない（待つのをやめた後に投げても、観測されないまま残らないように）。
+    ''' </summary>
+    Private Shared Function ProbeIsFile(path As String) As Boolean?
+        Try
+            Return (IO.File.GetAttributes(LongPath.ToExtended(path)) And IO.FileAttributes.Directory) = 0
+        Catch ex As Exception When TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException OrElse TypeOf ex Is ArgumentException OrElse
+                                   TypeOf ex Is NotSupportedException
+            ' ない・読めない・切断など（想定内）
+            AppServices.Log.Write(LogLevel.Info, "起動の引数の場所を確かめられなかった: " & path & "（" & ex.GetType().Name & ": " & ex.Message & "）")
+            Return Nothing
+        Catch ex As Exception
+            ' 想定外。記録して、フォルダとして開く
+            AppServices.Log.Write(LogLevel.Error, "起動の引数の場所を確かめられなかった（想定外）: " & path, ex)
+            Return Nothing
+        End Try
+    End Function
+
     ''' <summary>
     ''' 最後に開いた見えるウィンドウを前面に出す。2 つ目の起動のときに使う。
     ''' 最小化されていれば、最小化の前の状態（最大化を含む）に戻す（WindowState = Normal だと、最大化していたウィンドウも通常の大きさになるため）。
@@ -238,7 +377,7 @@ Public Class HostForm
     ''' </summary>
     Friend Sub ActivateWindow()
         If _windows.Count = 0 Then
-            ' 最初のウィンドウを開く前（または開けなかった）。引数の受け渡し（M2-55）では、待たせて後で開く
+            ' 最初のウィンドウを開く前（または開けなかった）
             AppServices.Log.Write(LogLevel.Debug, "2 つ目の起動を受け取ったが、見えるウィンドウがまだない")
             Return
         End If
@@ -272,7 +411,8 @@ Public Class HostForm
             Catch ex As Exception
                 AppServices.Log.Write(LogLevel.Error, "終了時の保存の途中で想定外のエラー", ex)
             End Try
-            If _windows.Count > 0 Then
+            If _windows.Count > 0 OrElse _openingLocations > 0 Then
+                ' 起動の引数の場所を確かめている途中なら、開き終えたところで（開けなければ、もう一度保存して）終える
                 AppServices.Log.Write(LogLevel.Info, "保存の間にウィンドウが開いたので、終了を取りやめる")
                 Return
             End If
