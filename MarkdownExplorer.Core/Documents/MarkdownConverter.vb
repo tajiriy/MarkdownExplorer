@@ -22,7 +22,7 @@ Namespace Documents
     ''' GitHub 互換の見出し ID（github-slugger と同じ規則。接頭辞 <see cref="IdPrefix"/> を付ける。M2-14）、ブロックのソースの行番号
     ''' （<c>data-line</c>。1 から数える。M2-15）。
     ''' 出力は本文だけ（スタイルとスクリプトはテンプレートが持つ）。生の HTML はそのまま出すので、表示の前に必ずサニタイズする（04 §7.1。M2-17）。
-    ''' URL の書き換えは、M2-16 で足す。どのスレッドから使ってもよい。
+    ''' リンク・画像の URL の書き換え（M2-16）は、文書のパスを渡す <see cref="ToHtml(String, String)"/> で行う。どのスレッドから使ってもよい。
     ''' </summary>
     Public NotInheritable Class MarkdownConverter
 
@@ -86,9 +86,19 @@ Namespace Documents
             End Using
         End Function
 
-        ''' <summary>Markdown を HTML の本文にする（<see cref="Parse"/> と <see cref="Render"/> を続けて行う）。</summary>
+        ''' <summary>Markdown を HTML の本文にする（<see cref="Parse"/> と <see cref="Render"/> を続けて行う。リンク・画像の URL は書き換えない）。</summary>
         Public Shared Function ToHtml(source As String) As String
             Return Render(Parse(source))
+        End Function
+
+        ''' <summary>
+        ''' 表示する Markdown を HTML の本文にする。リンク・画像のローカルのパスを、documentPath（Markdown ファイルのパス）を基準にローカルファイルの
+        ''' 仮想 URL に書き換えてから描く（<see cref="UrlRewriter"/>。M2-16）。
+        ''' </summary>
+        Public Shared Function ToHtml(source As String, documentPath As String) As String
+            Dim document As MarkdownDocument = Parse(source)
+            UrlRewriter.Rewrite(document, documentPath)
+            Return Render(document)
         End Function
 
         ''' <summary>
