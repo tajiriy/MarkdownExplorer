@@ -48,6 +48,16 @@ Public Class PreviewTargetTests
         Assert.AreEqual(PreviewKind.Other, PreviewTarget.ForItem("C:\img\a.tiff", False, 10, Modified, Extensions).Kind)
     End Sub
 
+    ''' <summary>.pdf は PDF（大文字小文字は区別しない）。テキストの拡張子が先。フォルダ・ショートカットは PDF にしない（M2-34）。</summary>
+    <TestMethod>
+    Public Sub ClassifiesPdfItems()
+        Assert.AreEqual(PreviewKind.Pdf, PreviewTarget.ForItem("C:\docs\a.pdf", False, 10, Modified, Extensions).Kind)
+        Assert.AreEqual(PreviewKind.Pdf, PreviewTarget.ForItem("\\nas\share\B.PDF", False, 10, Modified, Extensions).Kind)
+        Assert.AreEqual(PreviewKind.Text, PreviewTarget.ForItem("C:\docs\a.pdf", False, 10, Modified, Extensions, textExtensions:={".pdf"}).Kind)
+        Assert.AreEqual(PreviewKind.Folder, PreviewTarget.ForItem("C:\docs\old.pdf", True, 0, Modified, Extensions).Kind)
+        Assert.AreEqual(PreviewKind.Other, PreviewTarget.ForItem("C:\docs\a.pdf.lnk", False, 10, Modified, Extensions).Kind)
+    End Sub
+
     ''' <summary>ショートカット（.lnk。大文字小文字は区別しない。フォルダは違う）とクラウドのみの印（M2-30a）。</summary>
     <TestMethod>
     Public Sub MarksShortcutsAndCloudOnlyItems()

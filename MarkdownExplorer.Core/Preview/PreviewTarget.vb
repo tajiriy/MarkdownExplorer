@@ -13,6 +13,8 @@ Namespace Preview
         Text
         ''' <summary>画像（02 §6.2。拡張子は <see cref="Documents.ContentPolicy.ImageMimeType"/> の種類。M2-33）。</summary>
         Image
+        ''' <summary>PDF（02 §6.2。WebView2 の内蔵のビューアで出す。M2-34）。</summary>
+        Pdf
         ''' <summary>フォルダ（README・中身の一覧は M2-36）。</summary>
         Folder
         ''' <summary>複数の項目（件数と合計の大きさは M2-30b）。</summary>
@@ -62,7 +64,8 @@ Namespace Preview
 
         ''' <summary>
         ''' 一覧の 1 項目から決める。isFolder ならフォルダ、拡張子が markdownExtensions（「.md」の形。大文字小文字は区別しない）のどれかなら Markdown、
-        ''' textExtensions のどれかならテキスト・コード、画像の拡張子なら画像（この順に先）、ほかはそのほかのファイル。isCloudOnly は一覧・索引の属性。
+        ''' textExtensions のどれかならテキスト・コード、画像の拡張子なら画像、.pdf なら PDF（この順に先）、ほかはそのほかのファイル。isCloudOnly は
+        ''' 一覧・索引の属性。
         ''' </summary>
         Public Shared Function ForItem(path As String, isFolder As Boolean, size As Long, lastWriteTimeUtc As DateTime, markdownExtensions As IEnumerable(Of String),
                                        Optional isCloudOnly As Boolean = False, Optional textExtensions As IEnumerable(Of String) = Nothing) As PreviewTarget
@@ -76,6 +79,8 @@ Namespace Preview
                 kind = PreviewKind.Text
             ElseIf Documents.ContentPolicy.ImageMimeType(path) IsNot Nothing Then
                 kind = PreviewKind.Image
+            ElseIf Documents.ContentPolicy.ViewMimeType(path) = Documents.ContentPolicy.PdfMimeType Then
+                kind = PreviewKind.Pdf
             End If
             Return New PreviewTarget(kind) With {._Path = path, ._Size = If(isFolder, 0L, size), ._LastWriteTimeUtc = lastWriteTimeUtc, ._IsCloudOnly = isCloudOnly AndAlso Not isFolder}
         End Function

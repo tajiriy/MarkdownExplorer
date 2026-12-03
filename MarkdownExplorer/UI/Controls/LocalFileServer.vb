@@ -26,7 +26,7 @@ Friend NotInheritable Class LocalFileServer
     Friend Const MaxImageBytes As Long = Core.Preview.ImagePreview.MaxBytes
 
     ''' <summary>返す PDF の大きさの上限（画像と同じく、メモリに読み込んでから返す）。</summary>
-    Friend Const MaxPdfBytes As Long = 256L * 1024 * 1024
+    Friend Const MaxPdfBytes As Long = Core.Preview.PdfPreview.MaxBytes
 
     ''' <summary>返すファイルに付けるヘッダー（Content-Type の後に続ける）。</summary>
     Private Const SafetyHeaders As String =

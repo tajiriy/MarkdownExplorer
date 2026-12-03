@@ -8,6 +8,7 @@ Imports Microsoft.Web.WebView2.Core
 ''' プレビュー・ビューワのページ（<c>Assets/web/template.html</c>・<c>app.js</c>）とのやり取り（04 §7、M2-19）。本文・知らせをページへ送る。
 ''' ページの準備ができた（<c>ready</c>）ときは、最後に送った内容を送り直す（最初の読み込みと、描画のプロセスが止まって読み直した後。M2-03）。
 ''' ページからのメッセージは、送り元がアプリの資産のときだけ受け付ける（04 §7）。本文の表示にかかった時間を Debug の記録に残す（01 §7.1。M2-19a）。
+''' PDF は、WebView2 を表示中のファイル自体の URL へ遷移させて出し、ほかのものを出すときは入れ物へ戻ってから送る（M2-34）。
 ''' UI スレッドで使う。
 ''' </summary>
 Friend NotInheritable Class MarkdownPage
@@ -27,6 +28,22 @@ Friend NotInheritable Class MarkdownPage
     ''' <summary>ページの準備ができた（ready）ことが、一度でもあったか。</summary>
     Private _readyReceived As Boolean
 
+    ''' <summary>本文の入れ物（テンプレート）を出している・読み込んでいる（False なら、PDF などの文書へ遷移している。M2-34）。</summary>
+    Private _onTemplate As Boolean = True
+
+    ''' <summary>文書から入れ物へ戻る遷移を始めた（その後の ready は、描画のプロセスの読み直しではないので、時間の記録を捨てない）。</summary>
+    Private _returningToTemplate As Boolean
+
+    ''' <summary>
+    ''' 遷移して出している文書の URL の、トークンまでの部分（<c>https://view…/&lt;トークン&gt;/</c>。遷移の URL と比べる）と、その時間の記録（M2-34）。
+    ''' </summary>
+    Private _documentPrefix As String
+    Private _documentTiming As RenderTiming
+
+    ''' <summary>今の文書への遷移の番号（NavigationStarting で覚え、NavigationCompleted で突き合わせる）。</summary>
+    Private _documentNavigationId As ULong
+    Private _documentNavigating As Boolean
+
     ''' <param name="core">ページを表示する WebView2（守り〔<see cref="WebViewGuard"/>〕を付けたもの）。</param>
     ''' <param name="name">記録に書く名前（「プレビュー」など）。</param>
     Friend Sub New(core As CoreWebView2, name As String)
@@ -34,6 +51,38 @@ Friend NotInheritable Class MarkdownPage
         _core = core
         _name = name
         AddHandler core.WebMessageReceived, AddressOf OnWebMessageReceived
+        AddHandler core.NavigationStarting, AddressOf OnNavigationStarting
+        AddHandler core.NavigationCompleted, AddressOf OnNavigationCompleted
+    End Sub
+
+    ''' <summary>
+    ''' 本文の入れ物（テンプレート）の URL（<see cref="PageTemplates.UriFor"/>）。文書（PDF）を出した後に、ほかのものを出すときは、ここへ戻ってから送る（M2-34）。
+    ''' </summary>
+    Friend Property TemplateUri As String
+
+    ''' <summary>
+    ''' 文書（PDF）を出す（02 §6.2。M2-34）。url は表示中のファイル自体の URL（遷移を守りが許すもの）。WebView2 をその URL へ遷移させ、内蔵のビューアで出す。
+    ''' 読み込めたら timing の時間を記録し、読み込めなかったら <see cref="DocumentFailed"/> を呼ぶ。この後にほかのものを出すと、入れ物へ戻る。
+    ''' </summary>
+    Friend Sub ShowDocument(url As String, Optional timing As RenderTiming = Nothing)
+        If url Is Nothing OrElse Not url.StartsWith(VirtualHosts.ViewOrigin, StringComparison.OrdinalIgnoreCase) Then
+            Throw New ArgumentException("表示中のファイル自体の URL ではありません。", NameOf(url))
+        End If
+        _sequence = If(_sequence = Integer.MaxValue, 1, _sequence + 1)
+        _timing = Nothing
+        _current = Nothing
+        _onTemplate = False
+        _returningToTemplate = False
+        Dim slash As Integer = url.IndexOf("/"c, VirtualHosts.ViewOrigin.Length)
+        _documentPrefix = If(slash < 0, url, url.Substring(0, slash + 1))
+        _documentTiming = timing
+        _documentNavigating = False
+        Try
+            _core.Navigate(url)
+        Catch ex As Exception When TypeOf ex Is InvalidOperationException OrElse TypeOf ex Is Runtime.InteropServices.COMException OrElse TypeOf ex Is ObjectDisposedException
+            AppServices.Log.Write(LogLevel.Debug, _name & ": 文書へ遷移できなかった（" & ex.GetType().Name & "）")
+            If DocumentFailed IsNot Nothing Then DocumentFailed.Invoke()
+        End Try
     End Sub
 
     ''' <summary>
@@ -85,11 +134,51 @@ Friend NotInheritable Class MarkdownPage
     End Sub
 
     ''' <summary>
-    ''' 送る（ページの準備がまだなら、ページには届かず、準備ができたときに送り直す。読み込み中のページに送っても、同じく送り直しで届く）。
+    ''' 送る（ページの準備がまだなら、ページには届かず、準備ができたときに送り直す。読み込み中のページに送っても、同じく送り直しで届く）。文書（PDF）を
+    ''' 出しているときは、入れ物へ戻る遷移を始め、準備ができたときに送る（M2-34）。
     ''' </summary>
     Private Sub Post(message As String)
         _current = message
+        If Not _onTemplate AndAlso TemplateUri IsNot Nothing Then
+            _onTemplate = True
+            _returningToTemplate = True
+            _documentPrefix = Nothing
+            _documentTiming = Nothing
+            _documentNavigating = False
+            Try
+                _core.Navigate(TemplateUri)
+            Catch ex As Exception When TypeOf ex Is InvalidOperationException OrElse TypeOf ex Is Runtime.InteropServices.COMException OrElse TypeOf ex Is ObjectDisposedException
+                AppServices.Log.Write(LogLevel.Debug, _name & ": 入れ物へ戻れなかった（" & ex.GetType().Name & "）")
+            End Try
+            Return
+        End If
         Send(message)
+    End Sub
+
+    ''' <summary>今の文書（PDF）への遷移の番号を覚える（M2-34。守りが取り消すときも、ここには来る）。</summary>
+    Private Sub OnNavigationStarting(sender As Object, e As CoreWebView2NavigationStartingEventArgs)
+        If _onTemplate OrElse _documentPrefix Is Nothing OrElse e.Uri Is Nothing OrElse Not e.Uri.StartsWith(_documentPrefix, StringComparison.OrdinalIgnoreCase) Then Return
+        _documentNavigationId = e.NavigationId
+        _documentNavigating = True
+    End Sub
+
+    ''' <summary>
+    ''' 文書（PDF）の読み込みの結果（M2-34）。今の文書への遷移だけを見る（番号で突き合わせる。前の文書・入れ物への遷移は見ない）。読み込めたら時間を記録し、
+    ''' 読み込めなかったら（守りが取り消した場合も含む）<see cref="DocumentFailed"/> を呼ぶ（失敗の記録は守り〔<see cref="WebViewGuard"/>〕が書く）。
+    ''' こちらで別の遷移に置き換えたときは、文書の印（入れ物へ戻る・別の文書）を先に変えているので、ここでは見ない。
+    ''' </summary>
+    Private Sub OnNavigationCompleted(sender As Object, e As CoreWebView2NavigationCompletedEventArgs)
+        If _onTemplate OrElse Not _documentNavigating OrElse e.NavigationId <> _documentNavigationId Then Return
+        _documentNavigating = False
+        Dim timing As RenderTiming = _documentTiming
+        _documentTiming = Nothing
+        If e.IsSuccess Then
+            If timing IsNot Nothing Then
+                AppServices.Log.Write(LogLevel.Debug, String.Format(CultureInfo.InvariantCulture, "{0}: 表示した（合計 {1:0} ms。文書の読み込み）: {2}", _name, timing.ElapsedMilliseconds(), timing.Label))
+            End If
+        ElseIf DocumentFailed IsNot Nothing Then
+            DocumentFailed.Invoke()
+        End If
     End Sub
 
     Private Sub Send(message As String)
@@ -107,9 +196,11 @@ Friend NotInheritable Class MarkdownPage
         Dim json As String = e.WebMessageAsJson
         Select Case PageMessages.KindOf(json)
             Case "ready"
-                ' 2 回目からの ready は、描画のプロセスを読み直した後（送り直した本文の時間は、読み直しを含むので記録しない）
-                If _readyReceived Then _timing = Nothing
+                ' 2 回目からの ready は、描画のプロセスを読み直した後（送り直した本文の時間は、読み直しを含むので記録しない）。文書（PDF）から入れ物へ
+                ' 戻ったときは、時間を記録する（M2-34）
+                If _readyReceived AndAlso Not _returningToTemplate Then _timing = Nothing
                 _readyReceived = True
+                _returningToTemplate = False
                 If _current IsNot Nothing Then Send(_current)
             Case "csp"
                 ' CSP で止めたもの（同梱のライブラリが CSP に触れていないかを確かめるため。ページが本文 1 つにつき 10 件までに区切る。M2-21）
@@ -147,6 +238,9 @@ Friend NotInheritable Class MarkdownPage
 
     ''' <summary>今出している画像を、ページが読み込めなかった（UI スレッドで呼ぶ。M2-33）。</summary>
     Friend Property ImageFailed As Action
+
+    ''' <summary>今出している文書（PDF）を読み込めなかった（UI スレッドで呼ぶ。M2-34）。</summary>
+    Friend Property DocumentFailed As Action
 
     ''' <summary>マウスのサイドボタンが押された（True は戻る、False は進む。UI スレッドで呼ぶ）。</summary>
     Friend Property NavigateRequested As Action(Of Boolean)

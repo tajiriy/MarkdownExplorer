@@ -89,10 +89,12 @@ Partial Class ExplorerForm
             _previewPage.NavigateRequested = AddressOf GoHistoryLater
             _previewPage.OpenRequested = AddressOf OpenFromPreviewLater
             _previewPage.ImageFailed = AddressOf OnPreviewImageFailed
+            _previewPage.DocumentFailed = AddressOf OnPreviewDocumentFailed
             ' 本文を差し込む入れ物を読み込んでおく（本文はページの準備ができてから届く）。外部の画像を読み込むかは、ここで決めた値を、テンプレート（CSP）と
-            ' サニタイズの両方に使う（設定を変えたときの読み直しは、設定のプレビューのページ〔M3-38〕で行う。M2-28）
+            ' サニタイズの両方に使う（設定を変えたときの読み直しは、設定のプレビューのページ〔M3-38〕で行う。M2-28）。PDF を出した後は、同じ入れ物へ戻る（M2-34）
             _previewExternalImages = AppServices.Settings.Preview.LoadExternalImages
-            PreviewView.CoreWebView2.Navigate(PageTemplates.UriFor(_previewExternalImages, compact:=True))
+            _previewPage.TemplateUri = PageTemplates.UriFor(_previewExternalImages, compact:=True)
+            PreviewView.CoreWebView2.Navigate(_previewPage.TemplateUri)
             _previewReady = True
             AppServices.Log.Write(LogLevel.Info, "プレビューの WebView2 を用意した（ランタイム " & environment.BrowserVersionString & "）")
             ' 最初の表示を待たせないように、変換を空打ちしておく（作業のスレッドで。アプリで 1 回だけ。ページ側の空打ちは app.js。M2-19a）
@@ -322,8 +324,8 @@ Partial Class ExplorerForm
     End Sub
 
     ''' <summary>
-    ''' 出すものの種類ごとに、提供者へ渡す（02 §6.2。今は Markdown、テキスト・コード〔M2-32〕、画像〔M2-33〕、読まない項目とそのほかのファイルの
-    ''' ファイル情報〔M2-30〕、複数の件数と合計〔M2-30b〕。ほかの種類〔PDF・フォルダ〕は M2-34〜M2-36 で足し、それまでは何も出さない）。
+    ''' 出すものの種類ごとに、提供者へ渡す（02 §6.2。今は Markdown、テキスト・コード〔M2-32〕、画像〔M2-33〕、PDF〔M2-34〕、読まない項目とそのほかの
+    ''' ファイルのファイル情報〔M2-30〕、複数の件数と合計〔M2-30b〕。フォルダは M2-36 で足し、それまでは何も出さない）。
     ''' 表示中のファイル自体の URL は、ここで取り消す（前の表示対象の URL に応えない。画像は新しく発行する。M2-07a）。
     ''' </summary>
     Private Sub ShowPreviewTarget(target As PreviewTarget, version As Integer, Optional keepScroll As Boolean = False)
@@ -338,6 +340,8 @@ Partial Class ExplorerForm
                 LoadTextPreview(target, version, keepScroll)
             Case PreviewKind.Image
                 ShowImagePreview(target, version)
+            Case PreviewKind.Pdf
+                ShowPdfPreview(target, version)
             Case PreviewKind.Unreachable
                 ' 未接続のルートの中・つながらない・見つからない項目は読まず、索引の情報を出す（02 §6.1。開けないので「開く」は出さない）
                 ShowFileInfo(target, version, target.Reason, canOpen:=False)
@@ -634,28 +638,69 @@ Partial Class ExplorerForm
             Return
         End If
         _previewFiles.DocumentPath = Nothing
-        If Not String.Equals(_failedImage, target.Path, StringComparison.OrdinalIgnoreCase) Then _failedImage = Nothing
+        ForgetFailedView(target.Path)
         Dim url As String = _previewFiles.View.Issue(target.Path)
         _previewPage.ShowImage(url, ImagePreview.Describe(target.Path, target.Size), ImagePreview.HasPixelSize(target.Path),
                                New RenderTiming(target.Path, Stopwatch.GetTimestamp(), 0, 0))
     End Sub
 
-    ''' <summary>続けて読み込めなかったかを見るための、最後に読み込めなかった画像のパス（M2-33）。</summary>
-    Private _failedImage As String
+    ''' <summary>
+    ''' PDF を出す（02 §6.2。M2-34）。表示中のファイル自体の URL を発行して WebView2 をそこへ遷移させ、内蔵のビューアで出す（配信は場所ごとの関所を
+    ''' 通して、UI スレッドの外で読む）。クラウドのみ（一覧・索引の属性）・256MB を超える PDF は読まず、理由を添えてファイル情報を出す。ほかのものを
+    ''' 出すときは、ページが入れ物へ戻る（<see cref="MarkdownPage.TemplateUri"/>）。
+    ''' </summary>
+    Private Sub ShowPdfPreview(target As PreviewTarget, version As Integer)
+        If target.IsCloudOnly Then
+            ShowFileInfo(target, version, "クラウドのみのファイルです。プレビューではダウンロードしません。", canOpen:=True)
+            Return
+        End If
+        If target.Size > PdfPreview.MaxBytes Then
+            ShowFileInfo(target, version, PdfPreview.TooLargeNote(target.Size), canOpen:=True)
+            Return
+        End If
+        _previewFiles.DocumentPath = Nothing
+        ForgetFailedView(target.Path)
+        Dim url As String = _previewFiles.View.Issue(target.Path)
+        _previewPage.ShowDocument(url, New RenderTiming(target.Path, Stopwatch.GetTimestamp(), 0, 0))
+    End Sub
+
+    ''' <summary>続けて読み込めなかったかを見るための、最後に読み込めなかった画像・PDF のパス（M2-33・M2-34）。</summary>
+    Private _failedView As String
+
+    ''' <summary>path と違うものの失敗は忘れる（画像・PDF を出すときに呼ぶ）。</summary>
+    Private Sub ForgetFailedView(path As String)
+        If Not String.Equals(_failedView, path, StringComparison.OrdinalIgnoreCase) Then _failedView = Nothing
+    End Sub
 
     ''' <summary>
-    ''' 出している画像を、ページが読み込めなかった（M2-33）。一時的な理由（場所が応答しない・前の読み込みが返っていない）もありうるので、同じ項目を
-    ''' 選んだままでも、次の選択の通知で出し直す（M2-29 の Markdown と同じ）。同じ画像が続けて読み込めなかったとき（壊れているなど）は、選択の通知では
-    ''' 出し直さない（フォルダの変更の監視の通知のたびに、読み直してちらつかないように）。F5 では、いつでも出し直す。
+    ''' 出している画像・PDF を読み込めなかった。今の選択のものか（kind の種類で、選択が変わっていない）を確かめ、続けての失敗でなければ True を返す
+    ''' （一時的な理由〔場所が応答しない・前の読み込みが返っていない〕もありうるので、選択の通知で出し直す。M2-29 の Markdown と同じ。同じものが続けて
+    ''' 読み込めなかったとき〔壊れているなど〕は、フォルダの変更の監視の通知のたびに読み直してちらつかないように、出し直さない。F5 では、いつでも出し直す）。
     ''' </summary>
-    Private Sub OnPreviewImageFailed()
-        If IsDisposed OrElse _shownTarget Is Nothing OrElse _shownTarget.Kind <> PreviewKind.Image OrElse Not _previewTarget.SameAs(_shownTarget) Then Return
+    Private Function NoteViewFailure(kind As PreviewKind, ByRef isCurrent As Boolean) As Boolean
+        isCurrent = Not IsDisposed AndAlso _shownTarget IsNot Nothing AndAlso _shownTarget.Kind = kind AndAlso _previewTarget.SameAs(_shownTarget)
+        If Not isCurrent Then Return False
         Dim path As String = _shownTarget.Path
-        AppServices.Log.Write(LogLevel.Info, "プレビューで画像を読み込めなかった: " & path)
-        If String.Equals(_failedImage, path, StringComparison.OrdinalIgnoreCase) Then Return
-        _failedImage = path
+        AppServices.Log.Write(LogLevel.Info, "プレビューで" & If(kind = PreviewKind.Pdf, " PDF ", "画像") & "を読み込めなかった: " & path)
+        If String.Equals(_failedView, path, StringComparison.OrdinalIgnoreCase) Then Return False
+        _failedView = path
+        Return True
+    End Function
+
+    ''' <summary>出している画像を、ページが読み込めなかった（M2-33。壊れている・読めない・場所が応答しないなど。ページは、その旨を出している）。</summary>
+    Private Sub OnPreviewImageFailed()
+        Dim isCurrent As Boolean
+        If Not NoteViewFailure(PreviewKind.Image, isCurrent) Then Return
         _previewRetry = True
         _shownTarget = Nothing
+    End Sub
+
+    ''' <summary>出している PDF を読み込めなかった（M2-34。読めない・ほかのアプリが使用中・場所が応答しないなど）。知らせを出す。</summary>
+    Private Sub OnPreviewDocumentFailed()
+        Dim isCurrent As Boolean
+        Dim retry As Boolean = NoteViewFailure(PreviewKind.Pdf, isCurrent)
+        If Not isCurrent Then Return
+        ShowPreviewNotice(_previewVersion, "PDF を表示できませんでした（読めない、ほかのアプリが使用中、場所が応答しない、など）。F5 で読み直します。", retry)
     End Sub
 
     ''' <summary>
