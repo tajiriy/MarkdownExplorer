@@ -107,6 +107,23 @@ Public Class MarkdownConverterTests
         Assert.AreEqual("<blockquote>" & vbLf & "<p>普通の引用</p>" & vbLf & "</blockquote>" & vbLf, MarkdownConverter.ToHtml("> 普通の引用"))
     End Sub
 
+    ''' <summary>
+    ''' 数式（M2-11）。<c>$...$</c> はインライン、<c>$$...$$</c> は別行の数式として、テンプレートの KaTeX が描く要素にする（中身は HTML の
+    ''' エスケープだけ）。金額のような <c>$5 and $6</c>、コードの中、<c>\$</c> は数式にしない。
+    ''' </summary>
+    <TestMethod>
+    Public Sub ConvertsMath()
+        StringAssert.Contains(MarkdownConverter.ToHtml("式 $a^2 < b$ です"), "式 <span class=""math"">\(a^2 &lt; b\)</span> です")
+        Dim block As String = MarkdownConverter.ToHtml("$$" & vbLf & "x = \frac{1}{2}" & vbLf & "$$")
+        Assert.AreEqual("<div class=""math"">" & vbLf & "\[" & vbLf & "x = \frac{1}{2}" & vbLf & "\]</div>" & vbLf, block)
+        Assert.IsFalse(MarkdownConverter.ToHtml("価格は $5 と $6 です").Contains("class=""math"""))
+        Assert.IsFalse(MarkdownConverter.ToHtml("`$a$` と" & vbLf & vbLf & "```" & vbLf & "$$x$$" & vbLf & "```").Contains("class=""math"""))
+        StringAssert.Contains(MarkdownConverter.ToHtml("\$a\$"), "$a$")
+        Assert.IsFalse(MarkdownConverter.ToHtml("\$a\$").Contains("class=""math"""))
+        ' 数式の中の HTML は、要素にならない
+        StringAssert.Contains(MarkdownConverter.ToHtml("$<script>x</script>$"), "\(&lt;script&gt;x&lt;/script&gt;\)")
+    End Sub
+
     ''' <summary>生の HTML はそのまま出す（変換では消さない。表示の前のサニタイズ〔M2-17〕で除く）。</summary>
     <TestMethod>
     Public Sub KeepsRawHtmlForTheSanitizer()

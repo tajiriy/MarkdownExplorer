@@ -364,7 +364,7 @@ M1 の区切りのレビュー（milestone-reviewer。2026-12-03）の指摘の�
 | M2-09 | Markdig を導入し、CommonMark + GFM（表・タスクリスト・取り消し線・自動リンク・脚注）で HTML にする（NuGet: `Markdig`。要承認）。`THIRDPARTY-NOTICES.txt` に Markdig と依存パッケージ（`System.Memory` ほか。`spikes/T1-WebView2/RESULTS.md`）を追記する。Core の `Documents/MarkdownConverter`（許容的なライセンスで netstandard2.0 に対応するので、CLAUDE.md の規則で承認なしに入れた。07 §2） | テスト | M2-08 | 2026-12-03 |
 | M2-10 | 絵文字のショートコード（Markdig の `UseEmojiAndSmiley`。顔文字は変換しない） | テスト | M2-09 | 2026-12-03 |
 | M2-10a | アラート（`> [!NOTE]` など。Markdig の `UseAlertBlocks`。題名は文字だけで出し、アイコンはテンプレートの CSS〔M2-19〕で付ける） | テスト | M2-09 | 2026-12-03 |
-| M2-11 | 数式（`$...$`、`$$...$$`）を KaTeX 用の要素で出力する | テスト | M2-09 | |
+| M2-11 | 数式（`$...$`、`$$...$$`）を KaTeX 用の要素で出力する（Markdig の `UseMathematics`） | テスト | M2-09 | 2026-12-03 |
 | M2-12 | ` ```mermaid ` を Mermaid 用の要素で出力する | テスト | M2-09 | |
 | M2-13 | YAML フロントマターを本文から分ける | テスト | M2-09 | |
 | M2-14 | 見出し ID を GitHub 互換で生成する（日本語の見出しを含む。本文の `id` には接頭辞 `user-content-` を付け、`#見出し` へのリンクはテンプレートで読み替える。04 §7.1。脚注の往復リンク〔Markdig の `#fn:1`・`#fnref:1`〕も同じく読み替えて飛べるようにする。M2-09 のレビュー） | テスト（「toc」「content」などの見出しでも、テンプレートの要素とぶつからない） | M2-09 | |
@@ -381,7 +381,7 @@ M1 の区切りのレビュー（milestone-reviewer。2026-12-03）の指摘の�
 | M2-19a | 起動後のアイドルのときに、Markdig の変換とプレビューの WebView2 での表示を小さな文書で空打ちする（起動直後の初回の表示を 01 §7.1 の目標に収めるため。`spikes/T1-WebView2/RESULTS.md` の M0-08） | Release ビルドで、起動直後の初回のプレビュー（100KB）が 300ms 以内（highlight.js・KaTeX・Mermaid を載せた後で測る） | M2-19、M2-21、M2-22、M2-23 | |
 | M2-20 | ダークの CSS と、テーマの切り替え（ライト／ダーク／OS の設定に従う） | — | M2-19 | |
 | M2-21 | highlight.js を同梱し、コードを強調表示する（`THIRDPARTY-NOTICES.txt` に追記） | — | M2-19 | |
-| M2-22 | KaTeX を同梱し、数式を描画する（同上。フォントは woff2 だけでよい。`spikes/T1-WebView2/RESULTS.md`） | — | M2-19、M2-11 | |
+| M2-22 | KaTeX を同梱し、数式を描画する（同上。フォントは woff2 だけでよい。`spikes/T1-WebView2/RESULTS.md`。描くのは `class="math"` の要素で、中身は `textContent` で読んで `\(…\)`・`\[…\]` を外し、`div` は別行の数式にする。要素には `katex.render` の結果だけを入れる〔`innerHTML` で読み書きしない。`trust: false`・`throwOnError: false`〕。生の HTML で書いた `class="math"` の要素もサニタイズを通るため。M2-11 のレビュー） | — | M2-19、M2-11 | |
 | M2-23 | Mermaid を同梱し、図を描画する（`securityLevel: 'strict'`、テーマに連動。同上。約 5.5MB あるので、図があるときだけ読み込む。`spikes/T1-WebView2/RESULTS.md`） | — | M2-20、M2-12 | |
 | M2-24 | CSP を設定する（04 §7。本文を表示する M2-19 より前に、テンプレートと一緒に入れる。M2-05 の仮のテンプレートは `default-src 'none'` にしてある） | 外部のスクリプト・インラインのスクリプトが動かない | M2-05 | |
 | M2-25 | 本文の HTML だけを差し替えて再描画する（スクロール位置を維持） | — | M2-19 | |

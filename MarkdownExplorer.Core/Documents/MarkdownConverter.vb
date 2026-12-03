@@ -12,9 +12,11 @@ Namespace Documents
 
     ''' <summary>
     ''' Markdown を HTML の本文にする（02 §7.5、04 §7、M2-09〜）。CommonMark + GFM（表・タスクリスト・取り消し線・自動リンク・脚注）と、
-    ''' 絵文字のショートコード（<c>:smile:</c>。顔文字〔<c>:)</c>〕は変換しない。GitHub と同じ。M2-10）、GitHub 形式のアラート（M2-10a）。
+    ''' 絵文字のショートコード（<c>:smile:</c>。顔文字〔<c>:)</c>〕は変換しない。GitHub と同じ。M2-10）、GitHub 形式のアラート（M2-10a）、
+    ''' 数式（<c>$...$</c>・<c>$$...$$</c> を、テンプレートの KaTeX が描く <c>class="math"</c> の要素にする。インラインは <c>span</c>、別行は <c>div</c> で、
+    ''' 中身は <c>\(…\)</c>・<c>\[…\]</c>。M2-11）。
     ''' 出力は本文だけ（スタイルとスクリプトはテンプレートが持つ）。生の HTML はそのまま出すので、表示の前に必ずサニタイズする（04 §7.1。M2-17）。
-    ''' 数式・図・フロントマター・見出し ID・行番号・URL の書き換えは、M2-11〜M2-16 で足す。どのスレッドから使ってもよい。
+    ''' 図・フロントマター・見出し ID・行番号・URL の書き換えは、M2-12〜M2-16 で足す。どのスレッドから使ってもよい。
     ''' </summary>
     Public NotInheritable Class MarkdownConverter
 
@@ -38,6 +40,7 @@ Namespace Documents
                 .UseFootnotes() _
                 .UseEmojiAndSmiley(enableSmileys:=False) _
                 .UseAlertBlocks(AddressOf RenderAlertTitle) _
+                .UseMathematics() _
                 .Build()
 
         ''' <summary>Markdown を構文木にする（URL の書き換えなどで、HTML にする前に手を入れるため）。</summary>
