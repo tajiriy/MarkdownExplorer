@@ -100,6 +100,9 @@ Public Class IndexSettingsPage
     ''' </summary>
     Friend Function ValidateChanges() As Boolean Implements ISettingsPage.ValidateChanges
         _rescanNow = True
+        ' 更新を止めている間（M1-99a）は、適用で止めた状態を外し、起動の流れのとおりすぐスキャンするので、時期を聞かない（M1 のレビュー）
+        Dim service As IndexService = AppServices.Index
+        If service IsNot Nothing AndAlso service.HoldReason IsNot Nothing Then Return True
         Dim preview As RootSettingsPreview = RootSettingsPreview.Compare(_before, CloneIndexing(_edited), AddressOf Environment.ExpandEnvironmentVariables)
         If preview.Added.Count = 0 AndAlso preview.Changed.Count = 0 Then Return True
         Dim lines As New List(Of String) From {"索引の設定を変えます。"}
