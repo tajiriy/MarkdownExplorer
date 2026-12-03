@@ -108,6 +108,7 @@ Partial Public Class ExplorerForm
         _watchedPins = Nothing
         ' 読み直し・確かめの途中の結果を捨てる
         _pinsVersion += 1
+        _editGroupAfterLoad = 0
     End Sub
 
     ''' <summary>ピン・グループが変わった（変えたスレッドから届く）。</summary>
@@ -121,6 +122,12 @@ Partial Public Class ExplorerForm
     Private Async Sub LoadPins()
         Dim pins As PinStore = _watchedPins
         If pins Is Nothing OrElse IsDisposed Then Return
+        If _editingSidebar Then
+            ' 名前を編集している間は作り直さない（打っている名前が消えるため）。編集を終えたら読み直す
+            _pinsReloadPending = True
+            Return
+        End If
+        _pinsReloadPending = False
         _pinsVersion += 1
         Dim version As Integer = _pinsVersion
         Dim groups As List(Of PinGroup)
@@ -141,6 +148,8 @@ Partial Public Class ExplorerForm
     ''' グループの開閉は保存したとおりにする。ピンが 1 つもなければ、その旨を出す。
     ''' </summary>
     Private Sub ShowPins(groups As List(Of PinGroup))
+        ' 選んでいた項目（グループ・ピン）は、作り直した後も選び直す
+        Dim selectedKey As String = PinNodeKey(SidebarTree.SelectedNode)
         SidebarTree.BeginUpdate()
         _buildingPins = True
         Try
@@ -165,11 +174,37 @@ Partial Public Class ExplorerForm
                 If group.Collapsed Then groupNode.Collapse() Else groupNode.Expand()
             Next
             _pinsNode.Expand()
+            If selectedKey IsNot Nothing Then
+                For Each groupNode As TreeNode In _pinsNode.Nodes
+                    If PinNodeKey(groupNode) = selectedKey Then SidebarTree.SelectedNode = groupNode
+                    For Each child As TreeNode In groupNode.Nodes
+                        If PinNodeKey(child) = selectedKey Then SidebarTree.SelectedNode = child
+                    Next
+                Next
+            End If
         Finally
             _buildingPins = False
             SidebarTree.EndUpdate()
         End Try
+        ' 作ったばかりのグループは、名前をすぐ打てるようにする（M1-94a）
+        If _editGroupAfterLoad <> 0 Then
+            Dim created As TreeNode = FindGroupNode(_editGroupAfterLoad)
+            If created IsNot Nothing Then
+                _editGroupAfterLoad = 0
+                BeginSidebarEdit(created)
+            End If
+        End If
     End Sub
+
+    ''' <summary>グループ・ピンの項目を見分けるキー（作り直した後に選び直すため。ほかは Nothing）。</summary>
+    Private Shared Function PinNodeKey(node As TreeNode) As String
+        If node Is Nothing Then Return Nothing
+        Dim group As SidebarGroup = TryCast(node.Tag, SidebarGroup)
+        If group IsNot Nothing Then Return "g" & group.GroupId.ToString(Globalization.CultureInfo.InvariantCulture)
+        Dim entry As SidebarEntry = TryCast(node.Tag, SidebarEntry)
+        If entry IsNot Nothing AndAlso entry.PinId <> 0 Then Return "p" & entry.PinId.ToString(Globalization.CultureInfo.InvariantCulture)
+        Return Nothing
+    End Function
 
     ''' <summary>「ピン留め」の節に、知らせを 1 行だけ出す。</summary>
     Private Sub ShowPinsMessage(message As String)
@@ -565,6 +600,227 @@ Partial Public Class ExplorerForm
             AppServices.Log.Write(LogLevel.Info, "ピン留めする場所の種類が分からなかった（ファイルとして扱う）: " & path, ex)
             Return False
         End Try
+    End Function
+
+    ''' <summary>作ったばかりで、読み直したら名前を打てるようにするグループの番号（なければ 0）。</summary>
+    Private _editGroupAfterLoad As Long
+
+    ''' <summary>新しいグループの名前（同じ名前があれば番号を添える）。</summary>
+    Private Const NewGroupName As String = "新しいグループ"
+
+    ''' <summary>
+    ''' サイドバーの右クリックメニューを開く（02 §4.2、M1-94a）。ピン留めの節の上だけで開き、押した項目を選ぶ。グループの見出しなら名前を変える・消す、
+    ''' ピンなら外す、を出す（「新しいグループ」はどこでも）。
+    ''' </summary>
+    Private Sub SidebarMenu_Opening(sender As Object, e As ComponentModel.CancelEventArgs) Handles SidebarMenu.Opening
+        ' 右ボタンで押した項目。キーボード（アプリケーションキー・Shift+F10）で開いたときは、選んでいる項目
+        Dim node As TreeNode = If(_menuNode, SidebarTree.SelectedNode)
+        _menuNode = Nothing
+        If _watchedPins Is Nothing OrElse Not IsPinDropTarget(node) Then
+            e.Cancel = True
+            Return
+        End If
+        SidebarTree.SelectedNode = node
+        Dim isGroup As Boolean = TryCast(node.Tag, SidebarGroup) IsNot Nothing
+        RenameGroupMenuItem.Visible = isGroup
+        DeleteGroupMenuItem.Visible = isGroup
+        UnpinMenuItem.Visible = IsPinNode(node)
+    End Sub
+
+    ''' <summary>右ボタンで押したサイドバーの項目（右クリックメニューの対象。開いたら消す）。</summary>
+    Private _menuNode As TreeNode
+
+    Private Sub SidebarTree_MouseDown(sender As Object, e As MouseEventArgs) Handles SidebarTree.MouseDown
+        If e.Button = MouseButtons.Right Then _menuNode = SidebarTree.GetNodeAt(e.Location)
+    End Sub
+
+    Private Sub NewGroupMenuItem_Click(sender As Object, e As EventArgs) Handles NewGroupMenuItem.Click
+        CreatePinGroup()
+    End Sub
+
+    Private Sub RenameGroupMenuItem_Click(sender As Object, e As EventArgs) Handles RenameGroupMenuItem.Click
+        Dim node As TreeNode = SidebarTree.SelectedNode
+        ' メニューが閉じて、フォーカスがサイドバーに戻ってから始める（すぐ確定・取り消しにならないように）
+        If node IsNot Nothing Then BeginInvoke(New MethodInvoker(Sub() BeginSidebarEdit(node)))
+    End Sub
+
+    Private Sub DeleteGroupMenuItem_Click(sender As Object, e As EventArgs) Handles DeleteGroupMenuItem.Click
+        If SidebarTree.SelectedNode IsNot Nothing Then DeletePinGroup(SidebarTree.SelectedNode)
+    End Sub
+
+    Private Sub UnpinMenuItem_Click(sender As Object, e As EventArgs) Handles UnpinMenuItem.Click
+        If SidebarTree.SelectedNode IsNot Nothing Then UnpinNode(SidebarTree.SelectedNode)
+    End Sub
+
+    ''' <summary>サイドバーの F2（名前を変える）と Delete（グループを消す・ピン留めを外す）。M1-94a。</summary>
+    Private Sub SidebarTree_PinKeys(sender As Object, e As KeyEventArgs) Handles SidebarTree.KeyDown
+        Dim node As TreeNode = SidebarTree.SelectedNode
+        If node Is Nothing OrElse _watchedPins Is Nothing OrElse e.Modifiers <> Keys.None Then Return
+        Select Case e.KeyCode
+            Case Keys.F2
+                If BeginSidebarEdit(node) Then e.Handled = True
+            Case Keys.Delete
+                If TryCast(node.Tag, SidebarGroup) IsNot Nothing Then
+                    e.Handled = True
+                    DeletePinGroup(node)
+                ElseIf IsPinNode(node) Then
+                    e.Handled = True
+                    UnpinNode(node)
+                End If
+        End Select
+    End Sub
+
+    ''' <summary>グループの見出しの名前を、その場で編集し始める（グループでなければ False）。</summary>
+    Private Function BeginSidebarEdit(node As TreeNode) As Boolean
+        If TryCast(node.Tag, SidebarGroup) Is Nothing Then Return False
+        If node.TreeView Is Nothing Then Return False
+        ' 編集は、この操作で始めたときだけ（選んだ項目をもう一度押して、思わず編集にならないように）
+        SidebarTree.LabelEdit = True
+        SidebarTree.SelectedNode = node
+        _editingSidebar = True
+        node.BeginEdit()
+        If Not node.IsEditing Then
+            ' 始められなかった（項目が見えないなど）。元に戻す
+            _editingSidebar = False
+            SidebarTree.LabelEdit = False
+            If _pinsReloadPending Then LoadPins()
+            Return False
+        End If
+        Return True
+    End Function
+
+    ''' <summary>サイドバーの名前を編集している（その間は作り直さない）。</summary>
+    Private _editingSidebar As Boolean
+
+    ''' <summary>編集している間に、読み直しを頼まれた。</summary>
+    Private _pinsReloadPending As Boolean
+
+    Private Sub SidebarTree_BeforeLabelEdit(sender As Object, e As NodeLabelEditEventArgs) Handles SidebarTree.BeforeLabelEdit
+        If TryCast(e.Node.Tag, SidebarGroup) Is Nothing Then e.CancelEdit = True
+    End Sub
+
+    ''' <summary>名前の編集を終えた（Enter・ほかへ移った。Esc なら e.Label が Nothing）。空なら元に戻す。app.db には UI スレッドの外で書く。</summary>
+    Private Async Sub SidebarTree_AfterLabelEdit(sender As Object, e As NodeLabelEditEventArgs) Handles SidebarTree.AfterLabelEdit
+        ' 編集の通知の中では、TreeView の形を変えない（終わってから戻し、編集の間に頼まれた読み直しをする）
+        _editingSidebar = False
+        BeginInvoke(New MethodInvoker(
+            Sub()
+                SidebarTree.LabelEdit = False
+                If _pinsReloadPending Then LoadPins()
+            End Sub))
+        Dim group As SidebarGroup = TryCast(e.Node.Tag, SidebarGroup)
+        Dim pins As PinStore = _watchedPins
+        If e.Label Is Nothing OrElse group Is Nothing OrElse pins Is Nothing Then Return
+        Dim name As String = e.Label.Trim()
+        If name.Length = 0 Then
+            e.CancelEdit = True
+            MessageLabel.Text = "グループの名前が空なので、変えませんでした"
+            Return
+        End If
+        Try
+            Dim renamed As Boolean = Await Task.Run(Function() pins.RenameGroup(group.GroupId, name))
+            If Not renamed AndAlso Not IsDisposed Then
+                ' ほかのウィンドウで消していた。今の並びに戻す
+                MessageLabel.Text = "グループが見つからないので、名前を変えませんでした"
+                LoadPins()
+            End If
+        Catch ex As Exception
+            ' 長すぎる名前・ほかのウィンドウで消した・データベースに書けない。記録して知らせ、今の名前に戻す
+            AppServices.Log.Write(LogLevel.Warning, "グループの名前を変えられなかった", ex)
+            If Not IsDisposed Then MessageLabel.Text = "グループの名前を変えられませんでした（" & ex.Message & "）"
+            LoadPins()
+        End Try
+    End Sub
+
+    ''' <summary>グループを作り（最後に足す）、読み直したら名前を打てるようにする（02 §4.2、M1-94a）。</summary>
+    Private Async Sub CreatePinGroup()
+        Dim pins As PinStore = _watchedPins
+        If pins Is Nothing Then Return
+        Dim id As Long
+        Try
+            id = Await Task.Run(
+                Function()
+                    Dim names As New HashSet(Of String)(pins.GetGroups().Select(Function(group) group.Name), StringComparer.CurrentCultureIgnoreCase)
+                    Dim name As String = NewGroupName
+                    Dim number As Integer = 2
+                    While names.Contains(name)
+                        name = String.Format(Globalization.CultureInfo.CurrentCulture, "{0} ({1})", NewGroupName, number)
+                        number += 1
+                    End While
+                    Return pins.AddGroup(name)
+                End Function)
+        Catch ex As Exception
+            AppServices.Log.Write(LogLevel.Warning, "ピンのグループを作れなかった", ex)
+            If Not IsDisposed Then MessageLabel.Text = "グループを作れませんでした（" & ex.Message & "）"
+            Return
+        End Try
+        If IsDisposed Then Return
+        ' 読み直しが先に終わっていれば、すぐ編集する。まだなら読み直した後で
+        Dim created As TreeNode = FindGroupNode(id)
+        If created IsNot Nothing Then
+            BeginSidebarEdit(created)
+        Else
+            _editGroupAfterLoad = id
+        End If
+    End Sub
+
+    ''' <summary>
+    ''' グループを消す（02 §4.2、M1-94a。07 §1 #58）。ピンがなければすぐ消す。ピンがあれば、「未分類」へ移すか一緒に消すかを確かめる（「未分類」自体を消すときは、
+    ''' ピンも消してよいかだけを確かめる）。
+    ''' </summary>
+    Private Async Sub DeletePinGroup(node As TreeNode)
+        Dim group As SidebarGroup = TryCast(node.Tag, SidebarGroup)
+        Dim pins As PinStore = _watchedPins
+        If group Is Nothing OrElse pins Is Nothing Then Return
+        Dim name As String = node.Text
+        Dim count As Integer = node.Nodes.Cast(Of TreeNode)().Where(Function(child) IsPinNode(child)).Count()
+        Dim deletePins As Boolean = False
+        If count > 0 Then
+            If name = PinStore.UncategorizedName Then
+                Dim answer As DialogResult = MessageBox.Show(Me,
+                    String.Format(Globalization.CultureInfo.CurrentCulture, "「{0}」のグループを消すと、中のピン（{1:N0} 件）も消えます。消しますか？", name, count),
+                    "MarkdownExplorer", MessageBoxButtons.OKCancel, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2)
+                If answer <> DialogResult.OK Then Return
+                deletePins = True
+            Else
+                Dim answer As DialogResult = MessageBox.Show(Me,
+                    String.Format(Globalization.CultureInfo.CurrentCulture, "グループ「{0}」を消します。中のピン（{1:N0} 件）はどうしますか？", name, count) & vbCrLf & vbCrLf &
+                    "［はい］ピンを「未分類」へ移す" & vbCrLf & "［いいえ］ピンも一緒に消す",
+                    "MarkdownExplorer", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question, MessageBoxDefaultButton.Button1)
+                If answer = DialogResult.Cancel Then Return
+                deletePins = (answer = DialogResult.No)
+            End If
+        End If
+        Try
+            Await Task.Run(Sub() pins.DeleteGroup(group.GroupId, deletePins))
+        Catch ex As Exception
+            AppServices.Log.Write(LogLevel.Warning, "ピンのグループを消せなかった", ex)
+            If Not IsDisposed Then MessageLabel.Text = "グループを消せませんでした（" & ex.Message & "）"
+        End Try
+    End Sub
+
+    ''' <summary>ピンを外す（サイドバーの右クリック・Delete。確かめない。また Ctrl+Shift+P でピン留めできる）。</summary>
+    Private Async Sub UnpinNode(node As TreeNode)
+        Dim entry As SidebarEntry = TryCast(node.Tag, SidebarEntry)
+        Dim pins As PinStore = _watchedPins
+        If entry Is Nothing OrElse entry.PinId = 0 OrElse pins Is Nothing Then Return
+        Try
+            Await Task.Run(Function() pins.RemovePin(entry.PinId))
+            If Not IsDisposed Then MessageLabel.Text = "ピン留めを外しました: " & entry.Path
+        Catch ex As Exception
+            AppServices.Log.Write(LogLevel.Warning, "ピン留めを外せなかった", ex)
+            If Not IsDisposed Then MessageLabel.Text = "ピン留めを外せませんでした（" & ex.Message & "）"
+        End Try
+    End Sub
+
+    ''' <summary>グループの見出しの項目（なければ Nothing）。</summary>
+    Private Function FindGroupNode(groupId As Long) As TreeNode
+        If _pinsNode Is Nothing Then Return Nothing
+        Return _pinsNode.Nodes.Cast(Of TreeNode)().FirstOrDefault(
+            Function(node)
+                Dim group As SidebarGroup = TryCast(node.Tag, SidebarGroup)
+                Return group IsNot Nothing AndAlso group.GroupId = groupId
+            End Function)
     End Function
 
     ''' <summary>グループを開閉した（利用者の操作のときだけ、app.db に覚える。02 §4.2）。</summary>

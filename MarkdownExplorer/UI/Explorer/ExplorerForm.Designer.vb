@@ -66,6 +66,11 @@ Partial Class ExplorerForm
         Me.WatchRefreshTimer = New System.Windows.Forms.Timer(Me.components)
         Me.SearchDelayTimer = New System.Windows.Forms.Timer(Me.components)
         Me.SidebarImageList = New System.Windows.Forms.ImageList(Me.components)
+        Me.SidebarMenu = New System.Windows.Forms.ContextMenuStrip(Me.components)
+        Me.NewGroupMenuItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.RenameGroupMenuItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.DeleteGroupMenuItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.UnpinMenuItem = New System.Windows.Forms.ToolStripMenuItem()
         Me.ToolbarPanel.SuspendLayout()
         Me.AddressBarPanel.SuspendLayout()
         Me.BreadcrumbToolStrip.SuspendLayout()
@@ -83,6 +88,7 @@ Partial Class ExplorerForm
         Me.ContentSplit.Panel2.SuspendLayout()
         Me.ContentSplit.SuspendLayout()
         Me.StatusBar.SuspendLayout()
+        Me.SidebarMenu.SuspendLayout()
         Me.SuspendLayout()
         '
         'ToolbarPanel
@@ -337,6 +343,7 @@ Partial Class ExplorerForm
         '
         Me.SidebarTree.AllowDrop = True
         Me.SidebarTree.BorderStyle = System.Windows.Forms.BorderStyle.None
+        Me.SidebarTree.ContextMenuStrip = Me.SidebarMenu
         Me.SidebarTree.Dock = System.Windows.Forms.DockStyle.Fill
         Me.SidebarTree.HideSelection = False
         Me.SidebarTree.ImageIndex = 0
@@ -472,6 +479,39 @@ Partial Class ExplorerForm
         Me.SidebarImageList.ImageSize = New System.Drawing.Size(16, 16)
         Me.SidebarImageList.TransparentColor = System.Drawing.Color.Transparent
         '
+        'SidebarMenu
+        '
+        Me.SidebarMenu.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.NewGroupMenuItem, Me.RenameGroupMenuItem, Me.DeleteGroupMenuItem, Me.UnpinMenuItem})
+        Me.SidebarMenu.Name = "SidebarMenu"
+        Me.SidebarMenu.Size = New System.Drawing.Size(201, 92)
+        '
+        'NewGroupMenuItem
+        '
+        Me.NewGroupMenuItem.Name = "NewGroupMenuItem"
+        Me.NewGroupMenuItem.Size = New System.Drawing.Size(200, 22)
+        Me.NewGroupMenuItem.Text = "新しいグループ"
+        '
+        'RenameGroupMenuItem
+        '
+        Me.RenameGroupMenuItem.Name = "RenameGroupMenuItem"
+        Me.RenameGroupMenuItem.ShortcutKeyDisplayString = "F2"
+        Me.RenameGroupMenuItem.Size = New System.Drawing.Size(200, 22)
+        Me.RenameGroupMenuItem.Text = "名前を変える"
+        '
+        'DeleteGroupMenuItem
+        '
+        Me.DeleteGroupMenuItem.Name = "DeleteGroupMenuItem"
+        Me.DeleteGroupMenuItem.ShortcutKeyDisplayString = "Delete"
+        Me.DeleteGroupMenuItem.Size = New System.Drawing.Size(200, 22)
+        Me.DeleteGroupMenuItem.Text = "グループを消す"
+        '
+        'UnpinMenuItem
+        '
+        Me.UnpinMenuItem.Name = "UnpinMenuItem"
+        Me.UnpinMenuItem.ShortcutKeyDisplayString = "Delete"
+        Me.UnpinMenuItem.Size = New System.Drawing.Size(200, 22)
+        Me.UnpinMenuItem.Text = "ピン留めを外す"
+        '
         'ExplorerForm
         '
         Me.AutoScaleDimensions = New System.Drawing.SizeF(96.0!, 96.0!)
@@ -513,6 +553,7 @@ Partial Class ExplorerForm
         Me.ContentSplit.ResumeLayout(False)
         Me.StatusBar.ResumeLayout(False)
         Me.StatusBar.PerformLayout()
+        Me.SidebarMenu.ResumeLayout(False)
         Me.ResumeLayout(False)
         Me.PerformLayout()
 
@@ -561,4 +602,9 @@ Partial Class ExplorerForm
     Friend WithEvents WatchRefreshTimer As System.Windows.Forms.Timer
     Friend WithEvents SearchDelayTimer As System.Windows.Forms.Timer
     Friend WithEvents SidebarImageList As System.Windows.Forms.ImageList
+    Friend WithEvents SidebarMenu As System.Windows.Forms.ContextMenuStrip
+    Friend WithEvents NewGroupMenuItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents RenameGroupMenuItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents DeleteGroupMenuItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents UnpinMenuItem As System.Windows.Forms.ToolStripMenuItem
 End Class
