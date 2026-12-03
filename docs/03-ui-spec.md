@@ -122,26 +122,28 @@
 
 ```text
 +----------------------------------------------------------------------------------+
-| General      | Roots                                                    [+] [-]  |
-| Index      < |  [x] C:\           Drive    depth: -  rescan: startup  watch: on  |
-| Search       |  [x] D:\           Drive    depth: -  rescan: startup  watch: on  |
-| QuickAccess  |  [x] \\nas\share   Network  depth: 4  rescan: 24h      watch: off |
-| Preview      |  [x] %OneDrive%    Sync     depth: -  rescan: startup  watch: on  |
-| Viewer       |                                                                   |
-| External     | Exclusion presets                              [Reset to default] |
-| Association  |  [x] Windows system  [x] Applications  [x] User profile           |
-| Shortcuts    |  [x] Development     [x] Temp / OS metadata                       |
-|              |  Custom: [Exclude] D:\Archive\old   [Depth 2] \\nas\share\photo   |
-|              |                                                                   |
-|              | Statistics                                                        |
-|              |  1,234,567 entries | 180 MB | last full scan 2026-12-02 09:15     |
-|              |  Largest: C:\Users\me\AppData\Local\...  120,345   [Exclude v]    |
-|              |  [Rebuild all] [Rescan root] [Rebuild full-text index]            |
+| General      | [Roots] [Exclusion rules]                                         |
+| Index      < |  [path or %VAR% ...........................] [Browse...] [Add]    |
+| Search       |  On Path          Kind     Status        Depth Rescan  Watch Hid  |
+| QuickAccess  |  [x] C:\          Drive    1,234 items   -     startup on    -    |
+| Preview      |  [x] \\nas\share  Network  Disconnected  4     24h     off   -    |
+| Viewer       |  [x] %OneDrive%   Sync     Scanning      -     startup on    -    |
+| External     |  [Remove selected] [Rescan selected]          [Rebuild all...]    |
+| Association  |  Selected root: depth / rescan / watch / hidden / full-text       |
+| Shortcuts    | ----------------------------------------------------------------- |
+|              |  (Exclusion rules tab)                                            |
+|              |  Presets: [x] Windows system > items ...   [Reset to default]    |
+|              |  Custom:  Kind | Target | Depth                                  |
+|              |  [Exclude v] [target .............] [depth] [ ] unlimited         |
+|              |  [Add] [Replace] [Delete]                                         |
+|              |  (Statistics: M3-43)                                              |
 +--------------+-------------------------------------------------------------------+
+|                                                    [OK] [Cancel] [Apply]        |
 ```
 
 - M1 では索引のページだけを作り、ほかのページは一覧に出すが選べない（02 §10）。下に OK／キャンセル／適用を置く。
-- ルートの一覧には状態の列（件数・スキャン中・次の起動でスキャン・未接続・フォルダがない など。言葉は 07 §1 #96）を出す（02 §2.7 の「設定画面で知らせる」）。統計の欄は M3-43。
+- ルートの一覧には状態の列を出す（02 §2.7 の「設定画面で知らせる」）。言葉は「N 件」「スキャン中」「次の起動でスキャン」「未スキャン」「未接続」「フォルダがない」「無効」「止めています」「適用後に確かめます」（02 §2.2）。統計の欄は M3-43。
+- 「選んだルートを外す」「選んだルートを再スキャン」「すべて再構築...」は、ルートの一覧の下に置く（02 §2.6）。
 - [+] はパスの入力欄（環境変数を書ける）と「参照...」で追加する（02 §2.2）。
 - 索引のページは「ルート」と「除外ルール」のタブに分ける（縦に並べると、どちらの一覧も狭くなるため。07 §1 #97）。推奨プリセットはカテゴリ → 項目のチェック付きの木、独自のルールは一覧と、種類・対象・深さの入力欄（追加・変更・削除）。
 
