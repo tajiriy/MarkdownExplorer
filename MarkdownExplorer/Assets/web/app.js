@@ -238,6 +238,46 @@
     setTimeout(run, 100);
   }
 
+  // コードのコピーボタン（02 §7.4。M2-27）。本文のコードブロック（pre > code）ごとに右上に置く（図・フロントマターには付けない）。押すとコードの文字を
+  // クリップボードへ書く（ページの中の操作。ホストは通さない）。ボタンは DOM で作り、本文の HTML には混ぜない
+  const CopyLabel = 'コピー';
+  function addCopyButtons(root) {
+    const blocks = root.querySelectorAll('pre > code');
+    for (let i = 0; i < blocks.length; i++) {
+      const pre = blocks[i].parentElement;
+      if (pre.classList.contains('mermaid') || pre.closest('details.front-matter')) continue;
+      // コードブロックは横にスクロールするので、ボタンは pre の外（包む入れ物の右上）に置く
+      const wrapper = document.createElement('div');
+      wrapper.className = 'code-block';
+      pre.parentNode.insertBefore(wrapper, pre);
+      wrapper.appendChild(pre);
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'code-copy';
+      button.textContent = CopyLabel;
+      button.setAttribute('aria-label', 'コードをコピー');
+      button.addEventListener('click', onCopyClick);
+      wrapper.appendChild(button);
+    }
+  }
+
+  function onCopyClick(event) {
+    const button = event.currentTarget;
+    const code = button.parentElement ? button.parentElement.querySelector('pre > code') : null;
+    if (!code) return;
+    const done = function (text) {
+      button.textContent = text;
+      // 続けて押したときは、最後に押してから 1.5 秒で戻す
+      clearTimeout(button.resetTimer);
+      button.resetTimer = setTimeout(function () { button.textContent = CopyLabel; }, 1500);
+    };
+    if (!navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') {
+      done('コピーできません');
+      return;
+    }
+    navigator.clipboard.writeText(code.textContent).then(function () { done('コピーしました'); }, function () { done('コピーできません'); });
+  }
+
   function languageOf(element) {
     const prefix = 'language-';
     for (let i = 0; i < element.classList.length; i++) {
@@ -264,6 +304,7 @@
         content.className = 'markdown-body';
         content.innerHTML = String(message.html || '');
         highlightCode(content);
+        addCopyButtons(content);
         const bodyDone = performance.now();
         renderMath(content);
         const mathDone = performance.now();

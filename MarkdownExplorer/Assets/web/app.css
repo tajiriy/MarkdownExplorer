@@ -81,6 +81,34 @@ body {
   background: transparent;
 }
 
+/* コードのコピーボタン（M2-27）。コードブロックを包む入れ物の右上に置き（横にスクロールしても動かない）、ふだんは薄く、コードブロックにマウスを載せた・
+   ボタンにフォーカスがあるときに濃く出す。ボタンの文字は、本文を選んでコピーしたときに混ざらないようにする */
+.markdown-body .code-block {
+  position: relative;
+}
+/* 本文の最後のコードブロックの下の余白は 0 にする（GitHub の CSS は最後の要素の余白を 0 にするが、包んだ pre の余白は入れ物の外へ出るため） */
+.markdown-body .code-block:last-child > pre {
+  margin-bottom: 0;
+}
+.markdown-body .code-block > .code-copy {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  padding: 2px 8px;
+  border: 1px solid var(--borderColor-default);
+  border-radius: 6px;
+  color: var(--fgColor-muted);
+  background-color: var(--bgColor-default);
+  font: 12px "Segoe UI", "Yu Gothic UI", Meiryo, sans-serif;
+  cursor: pointer;
+  opacity: 0.35;
+  user-select: none;
+}
+.markdown-body .code-block:hover > .code-copy,
+.markdown-body .code-block > .code-copy:focus-visible {
+  opacity: 1;
+}
+
 /* 数式（KaTeX。M2-22）。長い別行の数式は、本文を広げずに横へスクロールする */
 .markdown-body div.math {
   overflow-x: auto;
