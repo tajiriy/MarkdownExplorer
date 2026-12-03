@@ -321,8 +321,8 @@ Partial Class ExplorerForm
     End Sub
 
     ''' <summary>
-    ''' 出すものの種類ごとに、提供者へ渡す（02 §6.2。今は Markdown、読まない項目とそのほかのファイルのファイル情報〔M2-30〕、複数の件数と合計〔M2-30b〕。
-    ''' ほかの種類〔テキスト・画像・PDF・フォルダ〕は M2-32〜M2-36 で足し、それまでは何も出さない）。
+    ''' 出すものの種類ごとに、提供者へ渡す（02 §6.2。今は Markdown、テキスト・コード〔M2-32〕、読まない項目とそのほかのファイルのファイル情報〔M2-30〕、
+    ''' 複数の件数と合計〔M2-30b〕。ほかの種類〔画像・PDF・フォルダ〕は M2-33〜M2-36 で足し、それまでは何も出さない）。
     ''' </summary>
     Private Sub ShowPreviewTarget(target As PreviewTarget, version As Integer, Optional keepScroll As Boolean = False)
         If IsDisposed OrElse version <> _previewVersion OrElse _previewPage Is Nothing Then Return
@@ -331,6 +331,8 @@ Partial Class ExplorerForm
         Select Case target.Kind
             Case PreviewKind.Markdown
                 LoadPreview(target, version, keepScroll)
+            Case PreviewKind.Text
+                LoadTextPreview(target, version, keepScroll)
             Case PreviewKind.Unreachable
                 ' 未接続のルートの中・つながらない・見つからない項目は読まず、索引の情報を出す（02 §6.1。開けないので「開く」は出さない）
                 ShowFileInfo(target, version, target.Reason, canOpen:=False)
@@ -461,6 +463,7 @@ Partial Class ExplorerForm
         Dim selected As Integer = ItemList.SelectedIndices.Count
         If selected = 0 Then Return PreviewTarget.None
         Dim extensions As IEnumerable(Of String) = AppServices.Settings.General.MarkdownExtensions
+        Dim textExtensions As IEnumerable(Of String) = AppServices.Settings.Preview.TextExtensions
         If selected > 1 Then
             Dim count As Integer
             Dim total As Long
@@ -483,11 +486,12 @@ Partial Class ExplorerForm
                     Return PreviewTarget.ForUnreachable(row.FullPath, row.Size, row.LastWriteTimeUtc, "見つかりません（移動・削除されたようです）。")
             End Select
             Return PreviewTarget.ForItem(row.FullPath, row.IsFolder, row.Size, row.LastWriteTimeUtc, extensions,
-                                         isCloudOnly:=(row.Flags And Core.Index.EntryFlags.CloudOnly) <> 0)
+                                         isCloudOnly:=(row.Flags And Core.Index.EntryFlags.CloudOnly) <> 0, textExtensions:=textExtensions)
         End If
         If _contents Is Nothing OrElse index >= _contents.Entries.Count Then Return PreviewTarget.None
         Dim entry As FileEntry = _contents.Entries(index)
-        Return PreviewTarget.ForItem(IO.Path.Combine(_contents.Path, entry.Name), entry.IsDirectory, entry.Size, entry.LastWriteTimeUtc, extensions, isCloudOnly:=entry.IsCloudOnly)
+        Return PreviewTarget.ForItem(IO.Path.Combine(_contents.Path, entry.Name), entry.IsDirectory, entry.Size, entry.LastWriteTimeUtc, extensions,
+                                     isCloudOnly:=entry.IsCloudOnly, textExtensions:=textExtensions)
     End Function
 
     ''' <summary>
@@ -540,6 +544,65 @@ Partial Class ExplorerForm
             _previewPage.Show(html, New RenderTiming(path, started, readMilliseconds, convertMilliseconds), keepScroll)
         Catch ex As DocumentTooComplexException
             ShowPreviewNotice(version, "入れ子が深すぎるので、表示できません。")
+        Catch ex As Exception When LocationChecker.IsExpected(ex)
+            ' 見つからない・アクセス拒否・切断など（想定内）
+            AppServices.Log.Write(LogLevel.Info, "プレビューで読めなかった: " & path & "（" & ex.GetType().Name & "）")
+            ShowPreviewNotice(version, "読めませんでした。" & DocumentReader.FailureText(ex, path), retry:=True)
+        Catch ex As Exception
+            ' 想定外（記録して知らせる。Async Sub の外へ出さない）
+            AppServices.Log.Write(LogLevel.Error, "プレビューを出せなかった: " & path, ex)
+            ShowPreviewNotice(version, "プレビューを出せませんでした（ログを確認してください）。")
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' テキスト・コードを出す（02 §6.1・§6.2。M2-32）。先頭 1MB までを読み（場所ごとの関所を通して、UI スレッドの外で）、改行をそろえて行を数え（UI スレッドの
+    ''' 外で）、ページに渡す。強調表示の言語は拡張子で決め、256KB を超えたら色を付けない（ページの描画で、次の選択の表示を遅らせないため）。読み込みの途中で
+    ''' 選択が変わったら、結果は出さない。
+    ''' </summary>
+    Private Async Sub LoadTextPreview(target As PreviewTarget, version As Integer, Optional keepScroll As Boolean = False)
+        Dim path As String = target.Path
+        Try
+            Dim started As Long = Stopwatch.GetTimestamp()
+            Dim reader As New FileAttributesReader()
+            Dim result As GateResult(Of DocumentRead) =
+                Await AppServices.PreviewReads.RunAsync(path, Function() DocumentReader.ReadHead(path, reader, TextPreview.MaxBytes, allowCloudDownload:=False))
+            Dim readMilliseconds As Double = RenderTiming.Since(started)
+            If IsDisposed OrElse version <> _previewVersion Then Return
+            Select Case result.Outcome
+                Case GateOutcome.TimedOut
+                    ShowPreviewNotice(version, "時間内に読めませんでした（ネットワークの場所が応答しません）。", retry:=True)
+                    Return
+                Case GateOutcome.Busy
+                    ShowPreviewNotice(version, "確認中です（この場所への前の読み込みが、まだ終わっていません）。", retry:=True)
+                    Return
+            End Select
+            Dim read As DocumentRead = result.Value
+            Select Case read.Kind
+                Case DocumentReadKind.CloudOnly
+                    ShowFileInfo(target, version, "クラウドのみのファイルです。プレビューではダウンロードしません。", canOpen:=True)
+                    Return
+                Case DocumentReadKind.NotText
+                    ShowFileInfo(target, version, "文字のファイルではないので、プレビューしません。", canOpen:=True)
+                    Return
+                Case DocumentReadKind.NotFile
+                    ShowPreviewNotice(version, "ファイルではないので、プレビューしません。")
+                    Return
+            End Select
+            Dim preparing As Long = Stopwatch.GetTimestamp()
+            Dim prepared As Tuple(Of String, Integer) = Await Task.Run(
+                Function()
+                    Dim normalized As String = TextPreview.NormalizeNewlines(read.Text)
+                    Return Tuple.Create(normalized, TextPreview.CountLines(normalized))
+                End Function)
+            Dim prepareMilliseconds As Double = RenderTiming.Since(preparing)
+            If IsDisposed OrElse version <> _previewVersion Then Return
+            Dim text As String = prepared.Item1
+            Dim language As String = TextPreview.HighlightLanguage(path, text.Length)
+            Dim highlightSkipped As Boolean = language Is Nothing AndAlso TextPreview.LanguageFor(path) IsNot Nothing
+            _previewFiles.DocumentPath = Nothing
+            _previewPage.ShowText(text, language, TextPreview.Describe(read.EncodingName, prepared.Item2), TextPreview.NoteFor(read.Truncated, read.Size, highlightSkipped),
+                                  New RenderTiming(path, started, readMilliseconds, prepareMilliseconds), keepScroll)
         Catch ex As Exception When LocationChecker.IsExpected(ex)
             ' 見つからない・アクセス拒否・切断など（想定内）
             AppServices.Log.Write(LogLevel.Info, "プレビューで読めなかった: " & path & "（" & ex.GetType().Name & "）")

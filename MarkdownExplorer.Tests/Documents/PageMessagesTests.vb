@@ -20,6 +20,26 @@ Public Class PageMessagesTests
         Assert.ThrowsExactly(Of ArgumentNullException)(Function() PageMessages.Notice(Nothing))
     End Sub
 
+    ''' <summary>テキスト・コード（M2-32）。本文・見出し・添える文は文字列のまま入り、ないもの（Nothing）は空の文字列。番号と位置の保持は本文と同じ。</summary>
+    <TestMethod>
+    Public Sub BuildsTextMessages()
+        Dim text As JObject = JObject.Parse(PageMessages.Text("<script>alert(1)</script>" & vbLf & "2 行目", "javascript", "UTF-8・2 行", "先頭だけ", 5, keepScroll:=True))
+        Assert.AreEqual("text", CStr(text("type")))
+        Assert.AreEqual("<script>alert(1)</script>" & vbLf & "2 行目", CStr(text("text")))
+        Assert.AreEqual("javascript", CStr(text("language")))
+        Assert.AreEqual("UTF-8・2 行", CStr(text("info")))
+        Assert.AreEqual("先頭だけ", CStr(text("note")))
+        Assert.AreEqual(5, CInt(text("sequence")))
+        Assert.IsTrue(CBool(text("keepScroll")))
+        Dim plain As JObject = JObject.Parse(PageMessages.Text("", Nothing, Nothing, Nothing))
+        Assert.AreEqual("", CStr(plain("language")))
+        Assert.AreEqual("", CStr(plain("info")))
+        Assert.AreEqual("", CStr(plain("note")))
+        Assert.IsNull(plain("sequence"))
+        Assert.IsNull(plain("keepScroll"))
+        Assert.ThrowsExactly(Of ArgumentNullException)(Function() PageMessages.Text(Nothing, Nothing, Nothing, Nothing))
+    End Sub
+
     ''' <summary>ページからのメッセージの種類を読む。形の崩れたもの・種類が文字列でないものは Nothing（ページは信頼しない）。</summary>
     <TestMethod>
     Public Sub ReadsPageMessageKinds()

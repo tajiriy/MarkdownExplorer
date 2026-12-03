@@ -274,6 +274,88 @@
     }
   }
 
+  // テキスト・コード（02 §6.1・§6.2。M2-32）。見出し（文字コードと行の数）・添える文と、行番号の列と本文の列。本文は折り返さず、横にスクロールしても
+  // 行番号は左に残す。言語（拡張子でホストが決める）があり、highlight.js が知っていて、256KB までのときだけ色を付ける（推測はしない）。行番号は本文を
+  // 選んでコピーしたときに混ざらないようにする。本文は 1 行ずつ高さをそろえた要素にする（日本語など、ほかの字体で描く文字のある行は高くなり、行番号の
+  // 列とずれるため）。500 行ずつのまとまりにし、見えていないまとまりは描かない（content-visibility。1MB のログでも表示を待たせないため）。
+  // 本文の HTML は、文字をエスケープしたものと、highlight.js がエスケープして色の span（class だけ）を付けたものだけから作る
+  const LinesPerChunk = 500;
+  function renderText(message) {
+    const text = typeof message.text === 'string' ? message.text : '';
+    const info = document.createElement('div');
+    info.className = 'text-info';
+    info.textContent = typeof message.info === 'string' ? message.info : '';
+    content.appendChild(info);
+    if (typeof message.note === 'string' && message.note) {
+      const note = document.createElement('div');
+      note.className = 'text-note';
+      note.textContent = message.note;
+      content.appendChild(note);
+    }
+    if (!text) return;
+    const language = typeof message.language === 'string' ? message.language : '';
+    let lines = null;
+    if (language && highlighter && highlighter.getLanguage(language) && text.length <= MaxHighlightLength) {
+      try {
+        lines = splitHighlighted(highlighter.highlight(text, { language: language, ignoreIllegals: true }).value);
+      } catch (e) {
+        // 強調できないものは、そのまま出す
+        lines = null;
+      }
+    }
+    const codeTag = lines ? '<code class="hljs">' : '<code>';
+    if (!lines) lines = escapeHtml(text).split('\n');
+    // 最後の改行の後は行にしない（ホストの TextPreview.CountLines と同じ数え方）
+    if (text.charAt(text.length - 1) === '\n') lines.pop();
+    const body = document.createElement('div');
+    body.className = 'text-body';
+    // 行番号の列の幅（桁の数。まとまりごとに描くので、幅をそろえて本文の列の位置を合わせる）
+    body.style.setProperty('--text-digits', String(Math.max(2, String(lines.length).length)));
+    const parts = [];
+    for (let start = 0; start < lines.length; start += LinesPerChunk) {
+      const end = Math.min(start + LinesPerChunk, lines.length);
+      let numbers = String(start + 1);
+      for (let i = start + 2; i <= end; i++) numbers += '\n' + i;
+      parts.push('<div class="text-chunk" style="--text-lines:' + (end - start) + '"><pre class="text-gutter" aria-hidden="true">' + numbers +
+        '</pre><pre class="text-code">' + codeTag + '<span class="line">' + lines.slice(start, end).join('</span><span class="line">') + '</span></code></pre></div>');
+    }
+    body.innerHTML = parts.join('');
+    content.appendChild(body);
+  }
+
+  function escapeHtml(text) {
+    return text.replace(/[&<>]/g, function (c) { return c === '&' ? '&amp;' : (c === '<' ? '&lt;' : '&gt;'); });
+  }
+
+  // highlight.js の結果（エスケープした文字と、色の span〔<span class="…">・</span>〕だけ）を行に分ける。行をまたぐ span（複数行のコメント・文字列）は、
+  // 行の終わりで閉じ、次の行の始めで開き直す
+  const HighlightToken = /<span[^>]*>|<\/span>|\n/g;
+  function splitHighlighted(html) {
+    const lines = [];
+    const open = [];
+    let current = '';
+    let last = 0;
+    HighlightToken.lastIndex = 0;
+    let match;
+    while ((match = HighlightToken.exec(html)) !== null) {
+      current += html.substring(last, match.index);
+      last = HighlightToken.lastIndex;
+      const token = match[0];
+      if (token === '\n') {
+        lines.push(current + '</span>'.repeat(open.length));
+        current = open.join('');
+      } else if (token === '</span>') {
+        open.pop();
+        current += token;
+      } else {
+        open.push(token);
+        current += token;
+      }
+    }
+    lines.push(current + html.substring(last));
+    return lines;
+  }
+
   // 描いた後の次のフレーム（requestAnimationFrame の後の setTimeout）で callback を 1 回だけ呼ぶ。ページが見えないとき（最小化など）はフレームが
   // 来ないので、100 ms で呼ぶ（図を描き始められるように）
   function afterNextPaint(callback) {
@@ -378,6 +460,26 @@
             window.chrome.webview.postMessage({ type: 'diagrams', sequence: sequence, count: count, pageMs: performance.now() - started });
           } : null);
         });
+        break;
+      }
+      case 'text': {
+        // テキスト・コード（M2-32）。同じファイルの描き直し（F5）なら、見えている位置を保つ
+        const started = performance.now();
+        const savedY = (message.keepScroll === true && content.className === 'text-view') ? window.scrollY : null;
+        const savedX = savedY === null ? 0 : window.scrollX;
+        violationReports = 0;
+        content.className = 'text-view';
+        content.textContent = '';
+        renderText(message);
+        const bodyDone = performance.now();
+        rendered = true;
+        window.scrollTo(savedX, savedY === null ? 0 : savedY);
+        const sequence = message.sequence;
+        if (typeof sequence === 'number') {
+          afterNextPaint(function () {
+            window.chrome.webview.postMessage({ type: 'painted', sequence: sequence, pageMs: performance.now() - started, bodyMs: bodyDone - started, mathMs: 0 });
+          });
+        }
         break;
       }
       case 'fileinfo':

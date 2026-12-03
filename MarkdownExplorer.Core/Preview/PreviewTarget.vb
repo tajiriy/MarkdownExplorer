@@ -9,6 +9,8 @@ Namespace Preview
         None
         ''' <summary>Markdown（02 §6.2。拡張子は設定）。</summary>
         Markdown
+        ''' <summary>テキスト・コード（02 §6.2。拡張子は設定。M2-32）。</summary>
+        Text
         ''' <summary>フォルダ（README・中身の一覧は M2-36）。</summary>
         Folder
         ''' <summary>複数の項目（件数と合計の大きさは M2-30b）。</summary>
@@ -58,16 +60,18 @@ Namespace Preview
 
         ''' <summary>
         ''' 一覧の 1 項目から決める。isFolder ならフォルダ、拡張子が markdownExtensions（「.md」の形。大文字小文字は区別しない）のどれかなら Markdown、
-        ''' ほかはそのほかのファイル。isCloudOnly は一覧・索引の属性。
+        ''' textExtensions のどれかならテキスト・コード（Markdown の拡張子が先）、ほかはそのほかのファイル。isCloudOnly は一覧・索引の属性。
         ''' </summary>
         Public Shared Function ForItem(path As String, isFolder As Boolean, size As Long, lastWriteTimeUtc As DateTime, markdownExtensions As IEnumerable(Of String),
-                                       Optional isCloudOnly As Boolean = False) As PreviewTarget
+                                       Optional isCloudOnly As Boolean = False, Optional textExtensions As IEnumerable(Of String) = Nothing) As PreviewTarget
             If String.IsNullOrEmpty(path) Then Throw New ArgumentException("パスが空です。", NameOf(path))
             Dim kind As PreviewKind = PreviewKind.Other
             If isFolder Then
                 kind = PreviewKind.Folder
-            ElseIf IsMarkdown(path, markdownExtensions) Then
+            ElseIf HasExtension(path, markdownExtensions) Then
                 kind = PreviewKind.Markdown
+            ElseIf HasExtension(path, textExtensions) Then
+                kind = PreviewKind.Text
             End If
             Return New PreviewTarget(kind) With {._Path = path, ._Size = If(isFolder, 0L, size), ._LastWriteTimeUtc = lastWriteTimeUtc, ._IsCloudOnly = isCloudOnly AndAlso Not isFolder}
         End Function
@@ -109,7 +113,7 @@ Namespace Preview
             Return String.Join(vbLf, lines)
         End Function
 
-        Private Shared Function IsMarkdown(path As String, extensions As IEnumerable(Of String)) As Boolean
+        Private Shared Function HasExtension(path As String, extensions As IEnumerable(Of String)) As Boolean
             If extensions Is Nothing Then Return False
             Dim dot As Integer = path.LastIndexOf("."c)
             If dot < 0 OrElse dot < path.LastIndexOf("\"c) Then Return False

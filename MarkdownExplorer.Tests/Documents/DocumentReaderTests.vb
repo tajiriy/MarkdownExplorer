@@ -96,6 +96,58 @@ Public Class DocumentReaderTests
         Assert.ThrowsExactly(Of ArgumentException)(Function() DocumentReader.Read("", _entries, 1024, False))
     End Sub
 
+    ''' <summary>
+    ''' 先頭だけを読む（M2-32）。上限より大きいファイルは先頭まで読んで印を付け、途中で切れた多バイト文字は捨てる。上限以下は全体を読む。
+    ''' </summary>
+    <TestMethod>
+    Public Sub ReadsHeadOfLargeFiles()
+        ' 「あ」は UTF-8 で 3 バイト。上限 1000 なら 333 文字（999 バイト）と、334 文字目の先頭の 1 バイト（捨てる）
+        Dim path As String = WriteFile("large.log", Encoding.UTF8.GetBytes(New String("あ"c, 1000)))
+        Dim head As DocumentRead = DocumentReader.ReadHead(path, _entries, 1000, False)
+        Assert.AreEqual(DocumentReadKind.Read, head.Kind)
+        Assert.IsTrue(head.Truncated)
+        Assert.AreEqual(3000L, head.Size)
+        Assert.AreEqual(New String("あ"c, 333), head.Text)
+        Assert.AreEqual("UTF-8", head.EncodingName)
+        Dim whole As DocumentRead = DocumentReader.ReadHead(path, _entries, 3000, False)
+        Assert.IsFalse(whole.Truncated, "上限ちょうどは全体")
+        Assert.AreEqual(New String("あ"c, 1000), whole.Text)
+        Dim exact As DocumentRead = DocumentReader.ReadHead(WriteFile("exact.txt", Encoding.ASCII.GetBytes(New String("a"c, 1000))), _entries, 1000, False)
+        Assert.IsFalse(exact.Truncated, "1 バイト文字で上限ちょうど")
+        Assert.AreEqual(1000, exact.Text.Length)
+        Assert.IsTrue(DocumentReader.ReadHead(WriteFile("over.txt", Encoding.ASCII.GetBytes(New String("a"c, 1001))), _entries, 1000, False).Truncated, "1 バイト超え")
+        Assert.IsTrue(DocumentReader.ReadHead(path, _entries, 0, False).Truncated, "上限 0 でも続きがあれば先頭だけ")
+        Dim empty As DocumentRead = DocumentReader.ReadHead(WriteFile("empty.txt", New Byte() {}), _entries, 1000, False)
+        Assert.AreEqual(DocumentReadKind.Read, empty.Kind)
+        Assert.AreEqual("", empty.Text)
+        Assert.IsFalse(empty.Truncated)
+        ' 属性では小さかった（読む間に書き足された）ものも、上限までしか読まない
+        _entries.Replaced(path) = New FileEntry("large.log", FileAttributes.Archive, 10, DateTime.MinValue)
+        Assert.AreEqual(333, DocumentReader.ReadHead(path, _entries, 1000, False).Text.Length)
+        Assert.IsFalse(DocumentReader.Read(WriteFile("small.md", Encoding.UTF8.GetBytes("a")), _entries, 10, False).Truncated, "全体を読む Read では立てない")
+    End Sub
+
+    ''' <summary>先頭だけの読み込みでも、クラウドのみのファイル・文字でないもの・フォルダは読まない（M2-32）。</summary>
+    <TestMethod>
+    Public Sub ReadHeadSkipsCloudOnlyBinaryAndFolders()
+        Dim path As String = WriteFile("cloud.txt", Encoding.UTF8.GetBytes("本文"))
+        Dim recallOnDataAccess As FileAttributes = CType(&H400000, FileAttributes)
+        _entries.Replaced(path) = New FileEntry("cloud.txt", FileAttributes.Archive Or recallOnDataAccess, 6, DateTime.MinValue)
+        Assert.AreEqual(DocumentReadKind.CloudOnly, DocumentReader.ReadHead(path, _entries, 1000, False).Kind)
+        Assert.AreEqual(DocumentReadKind.Read, DocumentReader.ReadHead(path, _entries, 1000, True).Kind)
+        Dim binary(4999) As Byte
+        For i As Integer = 0 To binary.Length - 1
+            binary(i) = CByte(&H41 + i Mod 26)
+        Next
+        binary(100) = 0
+        Assert.AreEqual(DocumentReadKind.NotText, DocumentReader.ReadHead(WriteFile("data.log", binary), _entries, 1000, False).Kind)
+        Dim folder As String = IO.Path.Combine(_folder, "folder.txt")
+        Directory.CreateDirectory(folder)
+        Assert.AreEqual(DocumentReadKind.NotFile, DocumentReader.ReadHead(folder, _entries, 1000, False).Kind)
+        Assert.ThrowsExactly(Of FileNotFoundException)(Function() DocumentReader.ReadHead(IO.Path.Combine(_folder, "missing.txt"), _entries, 1000, False))
+        Assert.ThrowsExactly(Of ArgumentOutOfRangeException)(Function() DocumentReader.ReadHead(path, _entries, -1, False))
+    End Sub
+
     ''' <summary>ほかのアプリが書き込み用に開いているファイルも読む（共有の許可）。</summary>
     <TestMethod>
     Public Sub ReadsFilesOpenForWriting()

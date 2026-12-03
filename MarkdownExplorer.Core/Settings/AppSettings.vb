@@ -58,6 +58,7 @@ Namespace Settings
             Indexing.Normalize()
             If Viewer Is Nothing Then Viewer = New ViewerSettings()
             If Preview Is Nothing Then Preview = New PreviewSettings()
+            Preview.Normalize()
         End Sub
 
     End Class
@@ -70,9 +71,21 @@ Namespace Settings
         ''' </summary>
         Public Property LoadExternalImages As Boolean
 
+        ''' <summary>
+        ''' テキスト・コードとしてプレビューする拡張子（02 §6.2 の「テキスト・コード」。小文字、先頭に「.」。M2-32）。Markdown の拡張子は Markdown として出す。
+        ''' </summary>
+        Public Property TextExtensions As New List(Of String) From {
+            ".txt", ".log", ".csv", ".tsv", ".json", ".xml", ".yaml", ".yml", ".ini", ".toml", ".config", ".vb", ".cs", ".js", ".mjs", ".ts",
+            ".py", ".ps1", ".psm1", ".psd1", ".bat", ".cmd", ".sql", ".html", ".htm", ".css", ".sh", ".java", ".c", ".h", ".cpp", ".go", ".rs", ".rb", ".php"}
+
         ''' <summary>この版が知らない項目（そのまま書き戻す）。</summary>
         <JsonExtensionData>
         Public Property Unknown As IDictionary(Of String, JToken)
+
+        ''' <summary>拡張子を小文字・先頭に「.」の形にそろえ、空の要素と重複を除く。すべて空なら既定値に戻す。</summary>
+        Public Sub Normalize()
+            TextExtensions = ExtensionLists.Normalize(TextExtensions, New PreviewSettings().TextExtensions)
+        End Sub
 
     End Class
 
@@ -94,18 +107,31 @@ Namespace Settings
         ''' ログの詳細度は Info と Debug だけを使う（それ以外なら Info）。
         ''' </summary>
         Public Sub Normalize()
+            MarkdownExtensions = ExtensionLists.Normalize(MarkdownExtensions, New GeneralSettings().MarkdownExtensions)
+            If LogLevel <> LogLevel.Info AndAlso LogLevel <> LogLevel.Debug Then LogLevel = LogLevel.Info
+        End Sub
+
+    End Class
+
+    ''' <summary>拡張子の一覧のそろえ方（Markdown の拡張子・プレビューの対象の拡張子で共通）。</summary>
+    Friend NotInheritable Class ExtensionLists
+
+        Private Sub New()
+        End Sub
+
+        ''' <summary>小文字・先頭に「.」の形にそろえ、空の要素と重複を除く。すべて空なら defaults に戻す。</summary>
+        Friend Shared Function Normalize(list As IEnumerable(Of String), defaults As List(Of String)) As List(Of String)
             Dim extensions As New List(Of String)()
-            If MarkdownExtensions IsNot Nothing Then
-                For Each extension As String In MarkdownExtensions
+            If list IsNot Nothing Then
+                For Each extension As String In list
                     If String.IsNullOrWhiteSpace(extension) Then Continue For
                     Dim normalized As String = extension.Trim().ToLowerInvariant()
                     If Not normalized.StartsWith(".", StringComparison.Ordinal) Then normalized = "." & normalized
                     If Not extensions.Contains(normalized) Then extensions.Add(normalized)
                 Next
             End If
-            MarkdownExtensions = If(extensions.Count = 0, New GeneralSettings().MarkdownExtensions, extensions)
-            If LogLevel <> LogLevel.Info AndAlso LogLevel <> LogLevel.Debug Then LogLevel = LogLevel.Info
-        End Sub
+            Return If(extensions.Count = 0, defaults, extensions)
+        End Function
 
     End Class
 

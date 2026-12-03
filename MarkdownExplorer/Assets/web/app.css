@@ -102,6 +102,86 @@ body {
   cursor: pointer;
 }
 
+/* テキスト・コード（02 §6.1・§6.2。M2-32）。見出し・添える文（ページの幅で折り返す）と、行番号の列と本文の列。本文は折り返さず、ページごと横に
+   スクロールする（行番号の列は左に残す）。行の高さは px で決め、本文は 1 行ずつその高さの要素にする（日本語など、ほかの字体で描く文字のある行が
+   高くなって、行番号とずれないように） */
+.text-view {
+  --text-line-height: 20px;
+  padding: 8px 0 24px;
+  color: var(--app-fgColor-default);
+  font-family: "Segoe UI", "Yu Gothic UI", Meiryo, sans-serif;
+  font-size: 12px;
+}
+.compact .text-view {
+  --text-line-height: 18px;
+}
+.text-info,
+.text-note {
+  padding: 0 16px 4px;
+  color: var(--app-fgColor-muted);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.text-body {
+  box-sizing: border-box;
+  width: max-content;
+  min-width: 100%;
+  margin-top: 4px;
+  border-top: 1px solid var(--app-borderColor);
+}
+/* 500 行ずつのまとまり（行番号と本文の行）。見えていないまとまりは描かない。描かない間の高さは、行の数 × 行の高さ（行の高さは決まっているので正確） */
+.text-chunk {
+  display: flex;
+  align-items: flex-start;
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto calc(var(--text-lines) * var(--text-line-height));
+}
+.text-body pre {
+  flex: none;
+  margin: 0;
+  padding: 0 16px 0 12px;
+  /* 本文のコードブロック（github-markdown-css）と同じ字体 */
+  font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  font-size: 13px;
+  line-height: var(--text-line-height);
+  white-space: pre;
+  tab-size: 4;
+}
+.compact .text-body pre {
+  font-size: 12px;
+}
+.text-chunk:first-child > pre {
+  padding-top: 8px;
+}
+.text-chunk:last-child > pre {
+  padding-bottom: 8px;
+}
+.text-body .text-gutter {
+  position: sticky;
+  left: 0;
+  /* 桁の数に合わせた幅（まとまりごとに描くので、本文の列の位置をそろえる） */
+  width: calc(var(--text-digits) * 1ch);
+  padding-right: 12px;
+  border-right: 1px solid var(--app-borderColor);
+  color: var(--app-fgColor-muted);
+  background-color: var(--app-bgColor-muted);
+  text-align: right;
+  user-select: none;
+}
+.text-code code {
+  display: block;
+}
+.text-code .line {
+  display: block;
+  height: var(--text-line-height);
+}
+.text-code code.hljs {
+  padding: 0;
+  color: inherit;
+  background: transparent;
+}
+
 /* アラートのアイコン（題名は文字だけで出すので、CSS で付ける。M2-10a） */
 .markdown-body .markdown-alert .markdown-alert-title::before {
   display: inline-block;

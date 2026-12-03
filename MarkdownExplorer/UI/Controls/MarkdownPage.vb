@@ -46,6 +46,16 @@ Friend NotInheritable Class MarkdownPage
         Post(PageMessages.Render(html, _sequence, keepScroll))
     End Sub
 
+    ''' <summary>
+    ''' テキスト・コードを出す（02 §6.1。M2-32）。text は改行を LF にそろえたもの、language は強調表示の言語（Nothing なら色を付けない）、info は見出しの文、
+    ''' note は添える文。timing・keepScroll は <see cref="Show"/> と同じ。
+    ''' </summary>
+    Friend Sub ShowText(text As String, language As String, info As String, note As String, Optional timing As RenderTiming = Nothing, Optional keepScroll As Boolean = False)
+        _sequence = If(_sequence = Integer.MaxValue, 1, _sequence + 1)
+        _timing = timing
+        Post(PageMessages.Text(text, language, info, note, _sequence, keepScroll))
+    End Sub
+
     ''' <summary>表示できないときの知らせを出す（文字だけ）。</summary>
     Friend Sub ShowNotice(text As String)
         _timing = Nothing

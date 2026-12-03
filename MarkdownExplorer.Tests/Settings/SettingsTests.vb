@@ -171,6 +171,24 @@ Public Class SettingsTests
         Assert.AreEqual(4, restored.General.MarkdownExtensions.Count, "すべて空なら既定値")
     End Sub
 
+    ''' <summary>プレビューのテキスト・コードの拡張子（M2-32）。既定値があり、手で編集されたものはそろえる（すべて空・null なら既定値）。</summary>
+    <TestMethod>
+    Public Sub NormalizesTextExtensions()
+        Dim defaults As List(Of String) = SettingsSerializer.Deserialize("{ ""Version"": 1 }").Preview.TextExtensions
+        CollectionAssert.Contains(defaults, ".txt")
+        CollectionAssert.Contains(defaults, ".log")
+        CollectionAssert.Contains(defaults, ".vb")
+        CollectionAssert.DoesNotContain(defaults, ".md", "Markdown は Markdown として出す")
+        Dim restored As AppSettings = SettingsSerializer.Deserialize("{ ""Preview"": { ""TextExtensions"": ["".LOG"", ""txt"", null, "".log""] } }")
+        CollectionAssert.AreEqual(New List(Of String) From {".log", ".txt"}, restored.Preview.TextExtensions)
+        restored = SettingsSerializer.Deserialize("{ ""Preview"": { ""TextExtensions"": null } }")
+        Assert.AreEqual(defaults.Count, restored.Preview.TextExtensions.Count)
+        restored = SettingsSerializer.Deserialize("{ ""Preview"": { ""TextExtensions"": ["" ""] } }")
+        Assert.AreEqual(defaults.Count, restored.Preview.TextExtensions.Count, "すべて空なら既定値")
+        Dim roundTrip As AppSettings = SettingsSerializer.Deserialize(SettingsSerializer.Serialize(restored))
+        CollectionAssert.AreEqual(defaults, roundTrip.Preview.TextExtensions)
+    End Sub
+
     ''' <summary>ログの詳細度は Info と Debug だけを使う（ほかの値なら Info）。</summary>
     <TestMethod>
     Public Sub LogLevelLimitedToInfoOrDebug()

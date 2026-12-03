@@ -20,11 +20,12 @@ Namespace Documents
     ''' <summary>文書の読み込みの結果。</summary>
     Public NotInheritable Class DocumentRead
 
-        Friend Sub New(kind As DocumentReadKind, size As Long, Optional text As String = Nothing, Optional encodingName As String = Nothing)
+        Friend Sub New(kind As DocumentReadKind, size As Long, Optional text As String = Nothing, Optional encodingName As String = Nothing, Optional truncated As Boolean = False)
             Me.Kind = kind
             Me.Size = size
             Me.Text = text
             Me.EncodingName = encodingName
+            Me.Truncated = truncated
         End Sub
 
         Public ReadOnly Property Kind As DocumentReadKind
@@ -37,6 +38,9 @@ Namespace Documents
 
         ''' <summary>判定した文字コードの表示名（<see cref="DocumentReadKind.Read"/> のときだけ）。</summary>
         Public ReadOnly Property EncodingName As String
+
+        ''' <summary>先頭だけを読んだ（<see cref="DocumentReader.ReadHead"/> で、ファイルが上限より大きかった。M2-32）。</summary>
+        Public ReadOnly Property Truncated As Boolean
 
     End Class
 
@@ -75,6 +79,36 @@ Namespace Documents
                 Dim decoded As DecodedText = TextDecoder.Decode(bytes, count, isComplete:=True)
                 If decoded.Kind = TextEncodingKind.Binary Then Return New DocumentRead(DocumentReadKind.NotText, length)
                 Return New DocumentRead(DocumentReadKind.Read, length, decoded.Text, decoded.EncodingName)
+            End Using
+        End Function
+
+        ''' <summary>
+        ''' path の先頭 maxBytes までを読む（テキスト・コードのプレビュー。02 §6.1 の「先頭 1MB まで」。M2-32）。<see cref="Read"/> と同じく、読む前に属性を見て、
+        ''' フォルダ・クラウドのみのファイル（allowCloudDownload が False のとき）は読まない。上限より大きいファイルも先頭だけを読み、
+        ''' <see cref="DocumentRead.Truncated"/> を立てる（途中で切れた文字は捨てる）。先頭に NUL があれば文字ではない（04 §7.2）。
+        ''' </summary>
+        Public Shared Function ReadHead(path As String, entries As IFileEntryReader, maxBytes As Integer, allowCloudDownload As Boolean) As DocumentRead
+            If String.IsNullOrEmpty(path) Then Throw New ArgumentException("パスが空です。", NameOf(path))
+            If entries Is Nothing Then Throw New ArgumentNullException(NameOf(entries))
+            If maxBytes < 0 Then Throw New ArgumentOutOfRangeException(NameOf(maxBytes))
+            Dim entry As FileEntry = entries.GetEntry(path)
+            If entry.IsDirectory Then Return New DocumentRead(DocumentReadKind.NotFile, 0)
+            If entry.IsCloudOnly AndAlso Not allowCloudDownload Then Return New DocumentRead(DocumentReadKind.CloudOnly, entry.Size)
+            Using stream As New FileStream(LongPath.ToExtended(path), FileMode.Open, FileAccess.Read, FileShare.ReadWrite Or FileShare.Delete)
+                Dim length As Long = stream.Length
+                Dim bytes(CInt(Math.Min(length, CLng(maxBytes))) - 1) As Byte
+                Dim count As Integer = 0
+                While count < bytes.Length
+                    Dim chunk As Integer = stream.Read(bytes, count, bytes.Length - count)
+                    If chunk = 0 Then Exit While
+                    count += chunk
+                End While
+                ' 先頭だけか（読んだ後に続きがあるか）は、大きさではなく、実際に続きを読めるかで決める（読む間に縮んだ・伸びたファイルでも食い違わない）
+                Dim truncated As Boolean = count = bytes.Length AndAlso stream.ReadByte() >= 0
+                Dim size As Long = Math.Max(stream.Length, count)
+                Dim decoded As DecodedText = TextDecoder.Decode(bytes, count, isComplete:=Not truncated)
+                If decoded.Kind = TextEncodingKind.Binary Then Return New DocumentRead(DocumentReadKind.NotText, size)
+                Return New DocumentRead(DocumentReadKind.Read, size, decoded.Text, decoded.EncodingName, truncated)
             End Using
         End Function
 

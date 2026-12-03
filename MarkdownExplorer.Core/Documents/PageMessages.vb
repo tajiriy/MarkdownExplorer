@@ -7,7 +7,7 @@ Namespace Documents
     ''' プレビュー・ビューワのページ（<c>Assets/web/app.js</c>）とホストの間のメッセージ（JSON。04 §7、M2-19）。ホストからは <c>render</c>（本文の HTML）・
     ''' <c>notice</c>（知らせの文字）・<c>clear</c>、ページからは <c>ready</c>（準備ができた）・<c>csp</c>（CSP で止めたもの。M2-21）・<c>painted</c>・
     ''' <c>diagrams</c>（表示の時間。M2-19a）・<c>link</c>（リンクのクリック）・<c>navigate</c>（マウスのサイドボタン。M2-26）・<c>open</c>（ファイル情報の
-    ''' 「開く」。M2-30）を送る。ホストからは、ほかに <c>fileinfo</c>（ファイル情報。M2-30）を送る。
+    ''' 「開く」。M2-30）を送る。ホストからは、ほかに <c>fileinfo</c>（ファイル情報。M2-30）・<c>text</c>（テキスト・コード。M2-32）を送る。
     ''' </summary>
     Public NotInheritable Class PageMessages
 
@@ -81,6 +81,21 @@ Namespace Documents
             Return Serialize(New JObject From {
                 {"type", "fileinfo"}, {"name", view.Name}, {"typeName", view.TypeName}, {"size", view.SizeLabel}, {"modified", view.Modified},
                 {"location", view.Location}, {"linkTarget", view.LinkTarget}, {"icon", view.Icon}, {"note", view.Note}, {"canOpen", view.CanOpen}})
+        End Function
+
+        ''' <summary>
+        ''' テキスト・コードを出す（02 §6.1・§6.2。M2-32）。content は改行を LF にそろえたもの。language は強調表示の言語（Nothing なら色を付けない。ページは
+        ''' highlight.js が知っている言語・256KB までのときだけ色を付ける）。info は見出しの文（文字コードと行の数）、note は添える文（先頭だけを出したなど。
+        ''' なければ Nothing）。sequence・keepScroll は <see cref="Render"/> と同じ。
+        ''' </summary>
+        Public Shared Function Text(content As String, language As String, info As String, note As String, Optional sequence As Integer = 0,
+                                    Optional keepScroll As Boolean = False) As String
+            If content Is Nothing Then Throw New ArgumentNullException(NameOf(content))
+            Dim message As New JObject From {
+                {"type", "text"}, {"text", content}, {"language", If(language, "")}, {"info", If(info, "")}, {"note", If(note, "")}}
+            If sequence > 0 Then message("sequence") = sequence
+            If keepScroll Then message("keepScroll") = True
+            Return Serialize(message)
         End Function
 
         ''' <summary>何も出さない。</summary>

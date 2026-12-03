@@ -23,6 +23,19 @@ Public Class PreviewTargetTests
         Assert.ThrowsExactly(Of ArgumentException)(Function() PreviewTarget.ForItem("", False, 0, Modified, Extensions))
     End Sub
 
+    ''' <summary>テキスト・コードの拡張子（設定）はテキスト。Markdown の拡張子が先。フォルダはフォルダ（M2-32）。</summary>
+    <TestMethod>
+    Public Sub ClassifiesTextItems()
+        Dim texts As String() = {".txt", ".LOG", ".md"}
+        Assert.AreEqual(PreviewKind.Text, PreviewTarget.ForItem("C:\logs\a.log", False, 10, Modified, Extensions, textExtensions:=texts).Kind)
+        Assert.AreEqual(PreviewKind.Text, PreviewTarget.ForItem("C:\logs\A.TXT", False, 10, Modified, Extensions, textExtensions:=texts).Kind)
+        Assert.AreEqual(PreviewKind.Markdown, PreviewTarget.ForItem("C:\docs\a.md", False, 10, Modified, Extensions, textExtensions:=texts).Kind)
+        Assert.AreEqual(PreviewKind.Other, PreviewTarget.ForItem("C:\docs\a.csv", False, 10, Modified, Extensions, textExtensions:=texts).Kind)
+        Assert.AreEqual(PreviewKind.Other, PreviewTarget.ForItem("C:\docs\a.log", False, 10, Modified, Extensions).Kind, "設定がなければテキストにしない")
+        Assert.AreEqual(PreviewKind.Folder, PreviewTarget.ForItem("C:\logs\old.log", True, 0, Modified, Extensions, textExtensions:=texts).Kind)
+        Assert.IsTrue(PreviewTarget.ForItem("C:\logs\a.log", False, 10, Modified, Extensions, isCloudOnly:=True, textExtensions:=texts).IsCloudOnly)
+    End Sub
+
     ''' <summary>ショートカット（.lnk。大文字小文字は区別しない。フォルダは違う）とクラウドのみの印（M2-30a）。</summary>
     <TestMethod>
     Public Sub MarksShortcutsAndCloudOnlyItems()
