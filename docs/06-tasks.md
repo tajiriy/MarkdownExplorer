@@ -368,7 +368,7 @@ M1 の区切りのレビュー（milestone-reviewer。2026-12-03）の指摘の�
 | M2-12 | ` ```mermaid ` を Mermaid 用の要素で出力する（Markdig の `UseDiagrams`。`<pre class="mermaid">`。nomnoml は普通のコードのまま） | テスト | M2-09 | 2026-12-03 |
 | M2-13 | YAML フロントマターを本文から分ける（Markdig の `UseYamlFrontMatter`。折りたためるメタ情報〔`<details class="front-matter">`〕として出す） | テスト | M2-09 | 2026-12-03 |
 | M2-14 | 見出し ID を GitHub 互換で生成する（github-slugger と同じ規則の `MarkdownConverter.Slugify`。見出しの接頭辞は変換で付け、脚注・生の HTML の `id` には M2-17 で付ける。日本語の見出しを含む。本文の `id` には接頭辞 `user-content-` を付け、`#見出し` へのリンクはテンプレートで読み替える。04 §7.1。脚注の往復リンク〔Markdig の `#fn:1`・`#fnref:1`〕も同じく読み替えて飛べるようにする。M2-09 のレビュー） | テスト（「toc」「content」などの見出しでも、テンプレートの要素とぶつからない） | M2-09 | 2026-12-03 |
-| M2-15 | ブロック要素にソースの行番号（`data-line`）を付ける | テスト | M2-09 | |
+| M2-15 | ブロック要素にソースの行番号（`data-line`）を付ける（1 から数える。`MarkdownConverter.SourceLineAttribute`） | テスト | M2-09 | 2026-12-03 |
 | M2-16 | リンク・画像の URL を、サニタイズの前に書き換える（相対パス・ローカルの絶対パス・UNC・ホストなしの `file:` を、絶対パスにしてから仮想 URL にする。04 §7。`?`・`#`、不正な文字、ルートからのパス、生の HTML の `img` の扱いは `spikes/T1-WebView2/RESULTS.md` の申し送りに従う） | テスト | M2-09、M2-06 | |
 | M2-17 | HtmlSanitizer を導入し、04 §7.1 の許可リストでサニタイズする（NuGet: `HtmlSanitizer`。要承認）。接頭辞（`MarkdownConverter.IdPrefix`）のない `id`（脚注の `fn:1`・`fnref:1`、生の HTML）に接頭辞を付ける（見出しは M2-14 で付けてある）。生の HTML の `id="toc"`・`id="user-content-toc"` の両方と、`name` 属性（`window.名前` を差し替えられる。許可リストにないので除く）をテストする（M2-14 のレビュー） | 許可・除去のテスト | M2-16 | |
 | M2-18 | 改行の扱いの設定（CommonMark 準拠／改行をそのまま改行）。Q9 の決定が前提 | テスト | M2-09 | |

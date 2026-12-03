@@ -19,9 +19,10 @@ Namespace Documents
     ''' 数式（<c>$...$</c>・<c>$$...$$</c> を、テンプレートの KaTeX が描く <c>class="math"</c> の要素にする。インラインは <c>span</c>、別行は <c>div</c> で、
     ''' 中身は <c>\(…\)</c>・<c>\[…\]</c>。M2-11）、<c>```mermaid</c> の図（テンプレートの Mermaid が描く <c>&lt;pre class="mermaid"&gt;</c>。M2-12）、
     ''' 先頭の YAML フロントマター（本文から分け、折りたためるメタ情報〔<c>&lt;details class="front-matter"&gt;</c>〕として出す。M2-13）、
-    ''' GitHub 互換の見出し ID（github-slugger と同じ規則。接頭辞 <see cref="IdPrefix"/> を付ける。M2-14）。
+    ''' GitHub 互換の見出し ID（github-slugger と同じ規則。接頭辞 <see cref="IdPrefix"/> を付ける。M2-14）、ブロックのソースの行番号
+    ''' （<c>data-line</c>。1 から数える。M2-15）。
     ''' 出力は本文だけ（スタイルとスクリプトはテンプレートが持つ）。生の HTML はそのまま出すので、表示の前に必ずサニタイズする（04 §7.1。M2-17）。
-    ''' 行番号・URL の書き換えは、M2-15・M2-16 で足す。どのスレッドから使ってもよい。
+    ''' URL の書き換えは、M2-16 で足す。どのスレッドから使ってもよい。
     ''' </summary>
     Public NotInheritable Class MarkdownConverter
 
@@ -64,6 +65,7 @@ Namespace Documents
             RestoreUnknownAlerts(document)
             RemoveEmptyFrontMatter(document, source)
             AssignHeadingIds(document)
+            AddSourceLines(document)
             Return document
         End Function
 
@@ -109,6 +111,20 @@ Namespace Documents
             End Sub
 
         End Class
+
+        ''' <summary>ソースの行番号の属性の名前（04 §7。§7.1 の許可リストにある）。</summary>
+        Public Const SourceLineAttribute As String = "data-line"
+
+        ''' <summary>
+        ''' ブロック要素に、ソースの行番号（1 から数える。外部エディタの行と同じ）を付ける（04 §7、M2-15）。外部エディタを「表示中の位置の行」で開く
+        ''' 機能と、本文検索の一致位置へのスクロールに使う。構文木のすべてのブロックに付ける（属性を出さないもの〔生の HTML、詰めたリストの中の段落など〕
+        ''' では出ない。そのときは外側の要素〔リストの項目など〕の行番号を使う）。
+        ''' </summary>
+        Private Shared Sub AddSourceLines(document As MarkdownDocument)
+            For Each block As Block In document.Descendants(Of Block)()
+                block.GetAttributes().AddPropertyIfNotExist(SourceLineAttribute, (block.Line + 1).ToString(CultureInfo.InvariantCulture))
+            Next
+        End Sub
 
         ''' <summary>
         ''' 見出しに ID を付ける（M2-14）。GitHub（github-slugger）と同じく、見出しの文字から <see cref="Slugify"/> で作り、文書の中で重複したら
