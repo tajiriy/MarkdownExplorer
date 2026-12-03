@@ -4,6 +4,7 @@
 (function () {
   const content = document.getElementById('content');
   const highlighter = (typeof hljs === 'object' && hljs) ? hljs : null;
+  const mathRenderer = (typeof katex === 'object' && katex) ? katex : null;
 
   // CSP で止めたものを、ホストの記録に残す（04 §7。同梱のライブラリが CSP に触れていないかを確かめるため。M2-21）。本文 1 つにつき 10 件まで
   const MaxViolationReports = 10;
@@ -42,6 +43,35 @@
     }
   }
 
+  // 数式（KaTeX。M2-22）。class="math" の span（文中）・div（別行）の文字を読み、区切り（\(…\)・\[…\]）を外して描く。要素には katex.render の
+  // 結果だけを入れる（innerHTML で読み書きしない。生の HTML で書いた class="math" の要素もサニタイズを通るため。M2-11）。\href などの外へつながる
+  // コマンドは使わせない（trust: false）。書き間違いは、例外にせずに赤い文字で出す（throwOnError: false）。極端な大きさ・展開は区切る
+  const MathOptions = { throwOnError: false, trust: false, strict: 'ignore', maxSize: 50, maxExpand: 1000 };
+  function renderMath(root) {
+    if (!mathRenderer) return;
+    const elements = root.querySelectorAll('span.math, div.math');
+    for (let i = 0; i < elements.length; i++) {
+      const element = elements[i];
+      const display = element.tagName === 'DIV';
+      const source = stripMathDelimiters(element.textContent);
+      try {
+        mathRenderer.render(source, element, Object.assign({ displayMode: display }, MathOptions));
+      } catch (e) {
+        // 描けない数式は、そのまま出す
+      }
+    }
+  }
+
+  function stripMathDelimiters(text) {
+    const source = text.trim();
+    if (source.length >= 4) {
+      const open = source.substring(0, 2);
+      const close = source.substring(source.length - 2);
+      if ((open === '\\(' && close === '\\)') || (open === '\\[' && close === '\\]')) return source.substring(2, source.length - 2);
+    }
+    return source;
+  }
+
   function languageOf(element) {
     const prefix = 'language-';
     for (let i = 0; i < element.classList.length; i++) {
@@ -62,6 +92,7 @@
         content.className = 'markdown-body';
         content.innerHTML = String(message.html || '');
         highlightCode(content);
+        renderMath(content);
         window.scrollTo(0, 0);
         break;
       case 'notice':

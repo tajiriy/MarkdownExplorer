@@ -38,3 +38,4 @@
 *.zip         binary
 *.snk         binary
 *.pfx         binary
+*.woff2       binary

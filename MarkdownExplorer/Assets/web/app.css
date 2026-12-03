@@ -81,6 +81,12 @@ body {
   background: transparent;
 }
 
+/* 数式（KaTeX。M2-22）。長い別行の数式は、本文を広げずに横へスクロールする */
+.markdown-body div.math {
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
 /* タスクリストのチェックボックスは押せない（サニタイズで disabled にしている） */
 .markdown-body input[type="checkbox"] {
   pointer-events: none;
