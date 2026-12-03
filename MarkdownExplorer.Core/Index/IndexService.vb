@@ -185,7 +185,7 @@ Namespace Index
             Dim watchers As RootWatchers = _watchers
             Dim watching As Integer = If(watchers Is Nothing, 0, roots.Where(Function(root) watchers.IsWatching(root)).Count())
             Dim unavailable As Integer = If(monitor Is Nothing, 0, monitor.UnavailableRoots().Count)
-            Return New IndexStatus(store IsNot Nothing, count, roots.Count, watching, unavailable, scans, last)
+            Return New IndexStatus(store IsNot Nothing, count, roots.Count, watching, unavailable, scans, last, HoldReason)
         End Function
 
         Private Sub RaiseStatusChanged()
@@ -273,6 +273,18 @@ Namespace Index
             Return result
         End Function
 
+        ''' <summary>
+        ''' 索引の更新を止めているわけ（ルートの設定が不確かなとき。04 §4.6、M1-99a）。止めていなければ Nothing。止めている間は、スナップショットを読み込んで
+        ''' 検索はできるが、ルートの項目の削除・スキャン・監視・スナップショットの保存・開けなかった項目の削除をしない。
+        ''' </summary>
+        Public ReadOnly Property HoldReason As String
+            Get
+                Return Volatile.Read(_holdReason)
+            End Get
+        End Property
+
+        Private _holdReason As String
+
         ''' <summary>読み込んだスナップショットの状態（読み込むまでは Nothing）。</summary>
         Public ReadOnly Property SnapshotStatus As SnapshotLoadStatus?
             Get
@@ -286,11 +298,14 @@ Namespace Index
 
         ''' <summary>
         ''' 起動の流れを始める（作業のスレッドで行い、すぐに戻る）。settings はこの時点の写しを使う（索引の設定を変えたときの扱いは設定画面のタスク）。
+        ''' holdReason を渡すと、ルートの設定が不確かとして、スナップショットを読み込むだけにし、索引の更新を止める（<see cref="HoldReason"/>。
+        ''' 設定ファイルを読めず既定値で起動したときなど、ルートが 0 件の既定値で、索引の全ルートの項目を消さないため。04 §4.6、M1-99a）。
         ''' </summary>
-        Public Sub Start(settings As AppSettings)
+        Public Sub Start(settings As AppSettings, Optional holdReason As String = Nothing)
             If settings Is Nothing Then Throw New ArgumentNullException(NameOf(settings))
             If Volatile.Read(_disposed) <> 0 Then Throw New ObjectDisposedException(NameOf(IndexService))
             If _worker IsNot Nothing Then Throw New InvalidOperationException("すでに始めています。")
+            Volatile.Write(_holdReason, holdReason)
             Dim copy As AppSettings = SettingsSerializer.Deserialize(SettingsSerializer.Serialize(settings))
             Enqueue(New WorkItem(Sub() Startup(copy)))
             _worker = New Thread(AddressOf WorkLoop) With {.IsBackground = True, .Name = "MarkdownExplorer.IndexService", .Priority = ThreadPriority.BelowNormal}
@@ -370,6 +385,11 @@ Namespace Index
             Volatile.Write(_store, store)
             RaiseLoaded()
             RaiseStatusChanged()
+            If HoldReason IsNot Nothing Then
+                ' ルートの設定が不確か。項目を消さず、スキャン・監視・保存もしない（04 §4.6、M1-99a）
+                _log.Write(LogLevel.Warning, "ルートの設定が不確かなので、索引の更新を止める（" & HoldReason & "）")
+                Return
+            End If
 
             ' 2. ルートの設定を比べ、外したルートの項目を消す
             Dim allRoots As List(Of IndexRoot) = settings.Indexing.Roots.Where(Function(root) root IsNot Nothing).ToList()
@@ -721,6 +741,8 @@ Namespace Index
         Friend Function RemoveIfMissing(path As String, failure As Exception) As MissingItemOutcome
             Try
                 If Not IsNotFound(failure) Then Return MissingItemOutcome.NotMissing
+                ' 更新を止めている間は、索引から消さない（M1-99a）
+                If HoldReason IsNot Nothing Then Return MissingItemOutcome.NotIndexed
                 Dim store As IndexStore = Me.Store
                 Dim normalized As String = FolderPath.Normalize(path)
                 If store Is Nothing OrElse normalized Is Nothing Then Return MissingItemOutcome.NotIndexed
@@ -1027,6 +1049,8 @@ Namespace Index
         Public Function SaveSnapshot() As Boolean
             Dim store As IndexStore = Me.Store
             If store Is Nothing Then Return False
+            ' 更新を止めている間は、読み込んだスナップショット（ルートの情報を含む）を上書きしない（M1-99a）
+            If HoldReason IsNot Nothing Then Return False
             SyncLock _saveGate
                 Dim roots As List(Of SnapshotRoot)
                 SyncLock _gate

@@ -19,6 +19,12 @@ Friend NotInheritable Class AppServices
     Private Shared _canSaveSettings As Boolean
     Private Shared _index As IndexService
 
+    ''' <summary>
+    ''' 索引の更新を止めるわけ（ルートの設定が不確かなとき。04 §4.6、M1-99a）。設定ファイルを読めなかった・壊れていて既定値で起動した、設定ファイルが
+    ''' なくルートが 0 件（初回セットアップの前）のとき。それ以外は Nothing。
+    ''' </summary>
+    Private Shared _indexHoldReason As String
+
     ''' <summary>名前索引のサービス（<see cref="StartIndex"/> の前は Nothing。索引は、読み込みが済むまで <see cref="IndexService.Store"/> が Nothing）。</summary>
     Friend Shared ReadOnly Property Index As IndexService
         Get
@@ -55,7 +61,7 @@ Friend NotInheritable Class AppServices
                                                            (DateTime.UtcNow - processStart).TotalMilliseconds))
                     WarmUpSearch(service)
                 End Sub
-            service.Start(_settings)
+            service.Start(_settings, _indexHoldReason)
             _index = service
         Catch ex As Exception
             ' 索引がなくても、エクスプローラとビューワは使える。記録して続ける
@@ -310,6 +316,7 @@ Friend NotInheritable Class AppServices
         Catch ex As Exception When TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException
             Log.Write(LogLevel.Error, "設定のファイルを読めなかった: " & _settingsStore.Path, ex)
             _canSaveSettings = False
+            _indexHoldReason = "索引の更新を止めています（設定を読めなかったため）"
             notify("設定のファイルを読めませんでした。既定の設定で起動します。" & vbCrLf &
                    "元のファイルを守るため、今回の起動では設定を保存しません。" & vbCrLf & vbCrLf & _settingsStore.Path)
             Return
@@ -325,9 +332,12 @@ Friend NotInheritable Class AppServices
                 Log.Write(LogLevel.Info, "設定のファイルがないので、既定の設定で起動する")
             Case SettingsLoadStatus.Broken
                 Log.Write(LogLevel.Warning, "設定のファイルが壊れていたので退避した: " & result.BrokenCopyPath, result.Error)
+                ' 既定値で起動するなら、索引の更新を止める（.bak で起動できたら、下で外す）
+                _indexHoldReason = "索引の更新を止めています（設定が壊れていたため）"
                 If result.BackupAvailable AndAlso askUseBackup(result) Then
                     Try
                         _settings = _settingsStore.LoadBackup()
+                        _indexHoldReason = Nothing
                         Log.Write(LogLevel.Info, "前回の設定（.bak）で起動する: " & _settingsStore.BackupPath)
                     Catch ex As Exception When TypeOf ex Is SettingsFormatException OrElse TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException
                         Log.Write(LogLevel.Error, "前回の設定（.bak）で起動できなかった: " & _settingsStore.BackupPath, ex)
@@ -338,6 +348,9 @@ Friend NotInheritable Class AppServices
                            "壊れたファイルは次の名前で残しています。" & vbCrLf & vbCrLf & result.BrokenCopyPath)
                 End If
         End Select
+        ' 初回セットアップの前（終えた印がなく、ルートが 0 件）なら、残っている索引を消さない（設定が壊れていた起動の後に既定値を保存したときも、
+        ' 次の起動でここに当たる。04 §4.6、M1-99a）
+        If _indexHoldReason Is Nothing AndAlso _settings.Indexing.NeedsSetup Then _indexHoldReason = "索引のルートがまだありません（初回セットアップの前）"
         If _log IsNot Nothing Then _log.MinimumLevel = _settings.General.LogLevel
     End Sub
 

@@ -10,7 +10,8 @@ Namespace Index
     Public NotInheritable Class IndexStatus
 
         Public Sub New(loaded As Boolean, entryCount As Integer, rootCount As Integer, watchingCount As Integer, unavailableCount As Integer,
-                       scans As IReadOnlyList(Of ScanProgressEventArgs), lastScan As ScanProgressEventArgs)
+                       scans As IReadOnlyList(Of ScanProgressEventArgs), lastScan As ScanProgressEventArgs, Optional holdReason As String = Nothing)
+            Me.HoldReason = holdReason
             Me.Loaded = loaded
             Me.EntryCount = entryCount
             Me.RootCount = rootCount
@@ -19,6 +20,9 @@ Namespace Index
             Me.Scans = If(scans, New List(Of ScanProgressEventArgs)())
             Me.LastScan = lastScan
         End Sub
+
+        ''' <summary>索引の更新を止めているわけ（ルートの設定が不確かなとき。04 §4.6、M1-99a。止めていなければ Nothing）。</summary>
+        Public ReadOnly Property HoldReason As String
 
         ''' <summary>スナップショットを読み込んで、検索できるようになった。</summary>
         Public ReadOnly Property Loaded As Boolean
@@ -49,9 +53,10 @@ Namespace Index
             End Get
         End Property
 
-        ''' <summary>監視と接続（例: 「監視中」「監視中・未接続 1」「監視なし」。ルートがなければ空）。</summary>
+        ''' <summary>監視と接続（例: 「監視中」「監視中・未接続 1」「監視なし」。ルートがなければ空。更新を止めていれば、そのわけ）。</summary>
         Public ReadOnly Property WatchText As String
             Get
+                If HoldReason IsNot Nothing Then Return HoldReason
                 If RootCount = 0 Then Return String.Empty
                 Dim parts As New List(Of String)()
                 parts.Add(If(WatchingCount > 0, "監視中", "監視なし"))

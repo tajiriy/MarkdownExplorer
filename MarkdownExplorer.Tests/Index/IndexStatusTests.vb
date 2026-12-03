@@ -16,6 +16,7 @@ Public Class IndexStatusTests
     ''' </summary>
     <TestMethod>
     Public Sub FormatsStatusTexts()
+        Assert.AreEqual("止めている", New IndexStatus(True, 10, 0, 0, 0, Nothing, Nothing, "止めている").WatchText, "更新を止めていれば、そのわけ（M1-99a）")
         Dim loading As New IndexStatus(False, 0, 0, 0, 0, Nothing, Nothing)
         Assert.AreEqual("索引 読み込み中…", loading.IndexText)
         Assert.AreEqual(String.Empty, loading.WatchText, "ルートがなければ出さない")

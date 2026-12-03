@@ -54,6 +54,26 @@ Public Class SettingsTests
         StringAssert.Contains(SettingsSerializer.Serialize(unknown), """FrequentKind"": ""Markdown""", "知らない名前は書き戻す")
     End Sub
 
+    ''' <summary>
+    ''' 初回セットアップの前（終えた印がなく、ルートが 0 件。M1-99a）。印は書いて読み戻せる。ルートがあれば、印がなくてもセットアップの前ではない
+    ''' （この印がなかった版の設定）。
+    ''' </summary>
+    <TestMethod>
+    Public Sub TellsWhetherSetupIsNeeded()
+        Dim settings As New AppSettings()
+        Assert.IsTrue(settings.Indexing.NeedsSetup)
+        settings.Indexing.Roots.Add(Core.Index.IndexRoot.Create("D:\work", Core.Index.RootKind.Folder))
+        Assert.IsFalse(settings.Indexing.NeedsSetup, "ルートがある")
+        settings.Indexing.Roots.Clear()
+        settings.Indexing.SetupCompleted = True
+        Assert.IsFalse(settings.Indexing.NeedsSetup, "ルートを外しても、終えた印があれば")
+        Dim json As String = SettingsSerializer.Serialize(settings)
+        StringAssert.Contains(json, """SetupCompleted"": true")
+        Assert.IsFalse(json.Contains("NeedsSetup"), "求めた値は書かない")
+        Assert.IsTrue(SettingsSerializer.Deserialize(json).Indexing.SetupCompleted)
+        Assert.IsTrue(SettingsSerializer.Deserialize("{ ""Version"": 1 }").Indexing.NeedsSetup)
+    End Sub
+
     ''' <summary>列挙は名前で書く（人が読み書きしやすく、値の並びを変えても壊れない）。</summary>
     <TestMethod>
     Public Sub WritesEnumAsName()

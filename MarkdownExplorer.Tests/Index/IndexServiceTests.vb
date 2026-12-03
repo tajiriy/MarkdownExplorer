@@ -24,6 +24,8 @@ Public Class IndexServiceTests
         Public Service As IndexService
         Public ReadOnly Log As New MemoryLog()
         Public SaveInterval As TimeSpan = TimeSpan.FromMinutes(10)
+        ''' <summary>次に始めるサービスに渡す、更新を止めるわけ（Nothing なら止めない）。</summary>
+        Public HoldReason As String
         Public ConnectionTimeout As TimeSpan = TimeSpan.FromSeconds(30)
 
         ''' <summary>記録の中身（テストが失敗したときの手がかり）。</summary>
@@ -69,7 +71,7 @@ Public Class IndexServiceTests
                 .EnumerationTimeout = TimeSpan.FromSeconds(5), .ConnectionTimeout = ConnectionTimeout,
                 .ChangeInterval = TimeSpan.FromMilliseconds(20), .ReconnectInterval = TimeSpan.FromMilliseconds(50),
                 .MaxScheduleWait = TimeSpan.FromMilliseconds(50), .SaveInterval = SaveInterval, .Log = Log})
-            Service.Start(Settings)
+            Service.Start(Settings, HoldReason)
             Return Service
         End Function
 
@@ -415,6 +417,45 @@ Public Class IndexServiceTests
             CollectionAssert.AreEquivalent({nasId, dataId}, service.GetUnavailableRootIds().ToArray())
             service.Connections.MarkConnected(fixture.Nas)
             CollectionAssert.AreEquivalent({dataId}, service.GetUnavailableRootIds().ToArray())
+        End Using
+    End Sub
+
+    ''' <summary>
+    ''' ルートの設定が不確か（設定ファイルを読めず、ルートが 0 件の既定値で起動したなど）なら、スナップショットを読み込んで検索はできるが、ルートの項目を
+    ''' 消さず、スキャン・保存・開けなかった項目の削除もしない（04 §4.6、M1-99a）。設定を読めた次の起動では、元どおりに続く。
+    ''' </summary>
+    <TestMethod>
+    Public Sub HoldsIndexWhenRootsAreUncertain()
+        Using fixture As New Fixture()
+            fixture.Restart()
+            Assert.IsTrue(fixture.Has("C:\data\docs\b.md"))
+            Dim roots As List(Of IndexRoot) = fixture.Settings.Indexing.Roots.ToList()
+            fixture.Settings.Indexing.Roots.Clear()
+            fixture.HoldReason = "索引の更新を止めています（テスト）"
+            Dim listings As Func(Of Integer) = fixture.CountEnumerations("C:\data")
+            Dim service As IndexService = fixture.Restart()
+            Assert.IsTrue(fixture.Has("C:\data\docs\b.md"), "ルートが 0 件でも、項目を消さない")
+            Assert.IsTrue(fixture.Has("\\nas\share\c.md"))
+            Assert.AreEqual(0, listings(), "スキャンしない")
+            Assert.AreEqual(fixture.HoldReason, service.HoldReason)
+            Assert.AreEqual(fixture.HoldReason, service.GetStatus().WatchText, "ステータスバーにわけを出す")
+            Assert.IsFalse(service.SaveSnapshot(), "スナップショットを上書きしない")
+            fixture.Tree.Remove("C:\data\a.md")
+            Assert.AreEqual(MissingItemOutcome.NotIndexed, service.RemoveIfMissing("C:\data\a.md", New IO.FileNotFoundException()))
+            Assert.IsTrue(fixture.Has("C:\data\a.md"), "開けなかった項目も消さない")
+            fixture.Tree.AddFile("C:\data\new.md", 4)
+            service.CorrectFolder("C:\data")
+            Assert.IsFalse(fixture.Has("C:\data\new.md"), "閲覧時補正もしない")
+            Assert.IsTrue(fixture.Has("C:\data\docs\b.md"))
+            Assert.IsFalse(service.SaveSnapshotIfChanged())
+            ' 設定を読めた次の起動では、元どおり（止めていた間のスナップショットはそのまま）
+            For Each root As IndexRoot In roots
+                fixture.Settings.Indexing.Roots.Add(root)
+            Next
+            fixture.HoldReason = Nothing
+            service = fixture.Restart()
+            Assert.IsNull(service.HoldReason)
+            Assert.IsTrue(fixture.Has("C:\data\docs\b.md"))
         End Using
     End Sub
 

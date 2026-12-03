@@ -105,6 +105,22 @@ Namespace Settings
         ''' </summary>
         Public Property DisabledPresets As New List(Of String)()
 
+        ''' <summary>
+        ''' 初回セットアップを終えた（「後で」で閉じたときも。02 §2.2、M1-103）。設定ウィンドウでルートを足したときも終えたものとする（M1-100）。
+        ''' </summary>
+        Public Property SetupCompleted As Boolean
+
+        ''' <summary>
+        ''' 初回セットアップの前（終えた印がなく、ルートが 0 件）。この間は、索引のサービスがルートの項目を消さない（04 §4.6、M1-99a。ルートが 0 件の
+        ''' 既定値で、残っている索引を消さないため。設定が壊れていた起動の後に既定値を保存したときも、次の起動でここに当たる）。
+        ''' </summary>
+        <JsonIgnore>
+        Public ReadOnly Property NeedsSetup As Boolean
+            Get
+                Return Not SetupCompleted AndAlso (Roots Is Nothing OrElse Roots.Count = 0)
+            End Get
+        End Property
+
         ''' <summary>この版が知らない項目（そのまま書き戻す）。</summary>
         <JsonExtensionData>
         Public Property Unknown As IDictionary(Of String, JToken)
