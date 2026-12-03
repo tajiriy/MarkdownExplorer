@@ -187,7 +187,8 @@ Public Class IndexSettingsPage
         item.SubItems(HiddenColumn.Index).Text = If(root.IncludeHidden, "○", "")
     End Sub
 
-    Private Shared Function KindText(kind As RootKind) As String
+    ''' <summary>ルートの種類の表示名（初回セットアップでも使う）。</summary>
+    Friend Shared Function KindText(kind As RootKind) As String
         Select Case kind
             Case RootKind.Drive
                 Return "ドライブ"

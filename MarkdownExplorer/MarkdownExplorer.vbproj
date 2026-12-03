@@ -137,6 +137,7 @@
     <Compile Include="UI\Settings\ISettingsPage.vb" />
     <Compile Include="Platform\FolderPicker.vb" />
     <Compile Include="Platform\RootKinds.vb" />
+    <Compile Include="Platform\SetupDrives.vb" />
     <Compile Include="UI\Settings\IndexSettingsPage.vb">
       <SubType>UserControl</SubType>
     </Compile>
@@ -146,6 +147,13 @@
     <Compile Include="UI\Settings\IndexSettingsPage.Designer.vb">
       <DependentUpon>IndexSettingsPage.vb</DependentUpon>
       <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Include="UI\Settings\SetupForm.vb">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="UI\Settings\SetupForm.Designer.vb">
+      <DependentUpon>SetupForm.vb</DependentUpon>
+      <SubType>Form</SubType>
     </Compile>
     <Compile Include="UI\Settings\SettingsForm.vb">
       <SubType>Form</SubType>
@@ -181,6 +189,9 @@
     </EmbeddedResource>
     <EmbeddedResource Include="UI\Settings\IndexSettingsPage.resx">
       <DependentUpon>IndexSettingsPage.vb</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="UI\Settings\SetupForm.resx">
+      <DependentUpon>SetupForm.vb</DependentUpon>
     </EmbeddedResource>
     <EmbeddedResource Include="UI\Settings\SettingsForm.resx">
       <DependentUpon>SettingsForm.vb</DependentUpon>

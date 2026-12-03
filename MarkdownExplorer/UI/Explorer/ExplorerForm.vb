@@ -89,6 +89,23 @@ Public Class ExplorerForm
         End Get
     End Property
 
+    ''' <summary>初回セットアップ（02 §2.2、M1-103）: 最初のエクスプローラウィンドウを出した後に、その上にモーダルで出す（.md だけの起動では出さない）。</summary>
+    Private Sub ExplorerForm_Shown(sender As Object, e As EventArgs) Handles MyBase.Shown
+        If AppServices.TakeSetupPending() Then BeginInvoke(New MethodInvoker(AddressOf ShowFirstRunSetup))
+    End Sub
+
+    Private Sub ShowFirstRunSetup()
+        If IsDisposed Then Return
+        Using setup As New SetupForm()
+            setup.ShowDialog(Me)
+        End Using
+        If IsDisposed Then Return
+        ' ルートを決めた（または「後で」）。候補表示・検索結果の「ルートがありません」の知らせを直す
+        If IsShowingResults Then
+            If _showingCandidates Then ShowCandidates() Else If Not String.IsNullOrWhiteSpace(SearchBox.Text) Then RunSearch()
+        End If
+    End Sub
+
     Private Sub ExplorerForm_Load(sender As Object, e As EventArgs) Handles MyBase.Load
         ' 検索の範囲は「全体」から始める（03 §1.1 の (2)）
         ScopeComboBox.SelectedIndex = 0

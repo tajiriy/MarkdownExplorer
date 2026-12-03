@@ -27,6 +27,10 @@ Namespace Platform
         Private Const IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS As Integer = &H560000
         Private Const IOCTL_STORAGE_QUERY_PROPERTY As Integer = &H2D1400
         Private Const StorageDeviceSeekPenaltyProperty As Integer = 7
+        Private Const StorageDeviceProperty As Integer = 0
+        Private Const BusTypeUsb As Integer = 7
+        ''' <summary>内蔵とみなすバスの種類（STORAGE_BUS_TYPE の SCSI・ATA・RAID・SAS・SATA・Spaces・NVMe・SCM・UFS）。</summary>
+        Private Shared ReadOnly InternalBusTypes As New HashSet(Of Integer) From {1, 3, 8, 10, 11, 16, 17, 18, 19}
         Private Const PropertyStandardQuery As Integer = 0
         Private Const FILE_SHARE_READ As Integer = 1
         Private Const FILE_SHARE_WRITE As Integer = 2
@@ -120,6 +124,33 @@ Namespace Platform
             Catch ex As Exception When TypeOf ex Is Win32Exception OrElse TypeOf ex Is IOException
                 _log.Write(LogLevel.Info, "ディスクの種類を調べられないので、既定の並列度にする: " & volume, ex)
                 Return ScanCoordinator.DefaultLocalParallelism
+            End Try
+        End Function
+
+        ''' <summary>
+        ''' ドライブ（C:）のディスクのつなぎ方（初回セットアップの既定のチェック。02 §2.2、M1-103）。<c>IOCTL_STORAGE_QUERY_PROPERTY</c> の
+        ''' <c>StorageDeviceProperty</c> の BusType で見る。ATA・SCSI・RAID・SAS・SATA・NVMe・記憶域スペースなどは内蔵、USB は USB、
+        ''' 仮想ドライブ（クラウドのドライブなど）・そのほか・分からないときは Other（内蔵とみなさない）。
+        ''' </summary>
+        Friend Shared Function BusOf(drive As String, Optional log As ILog = Nothing) As DriveBus
+            Try
+                Using handle As SafeFileHandle = Open("\\.\" & drive)
+                    Dim input As Byte() = New Byte(11) {}
+                    BitConverter.GetBytes(StorageDeviceProperty).CopyTo(input, 0)
+                    BitConverter.GetBytes(PropertyStandardQuery).CopyTo(input, 4)
+                    ' STORAGE_DEVICE_DESCRIPTOR: Version（4）・Size（4）・DeviceType など（4）・各文字列の位置（4 × 4）・BusType（4。28 バイト目）…
+                    Dim output As Byte() = New Byte(1023) {}
+                    Dim returned As Integer = 0
+                    If Not DeviceIoControl(handle, IOCTL_STORAGE_QUERY_PROPERTY, input, input.Length, output, output.Length, returned, IntPtr.Zero) OrElse returned < 32 Then
+                        Throw New Win32Exception(Marshal.GetLastWin32Error())
+                    End If
+                    Dim bus As Integer = BitConverter.ToInt32(output, 28)
+                    If bus = BusTypeUsb Then Return DriveBus.Usb
+                    Return If(InternalBusTypes.Contains(bus), DriveBus.Internal, DriveBus.Other)
+                End Using
+            Catch ex As Exception When TypeOf ex Is Win32Exception OrElse TypeOf ex Is IOException
+                If log IsNot Nothing Then log.Write(LogLevel.Debug, "ディスクのつなぎ方を調べられないので、内蔵とみなさない: " & drive, ex)
+                Return DriveBus.Other
             End Try
         End Function
 

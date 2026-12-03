@@ -25,6 +25,12 @@ Friend NotInheritable Class AppServices
     ''' </summary>
     Private Shared _indexHoldReason As String
 
+    ''' <summary>初回セットアップをまだ出していない（02 §2.2。設定を読めて、終えた印がなく、ルートが 0 件の起動。M1-103）。</summary>
+    Private Shared _setupPending As Boolean
+
+    ''' <summary>設定が壊れていた・読めなかったので、既定値で起動した（ルートの設定が不確か。04 §4.6）。</summary>
+    Private Shared _settingsUncertain As Boolean
+
     ''' <summary>名前索引のサービス（<see cref="StartIndex"/> の前は Nothing。索引は、読み込みが済むまで <see cref="IndexService.Store"/> が Nothing）。</summary>
     Friend Shared ReadOnly Property Index As IndexService
         Get
@@ -317,6 +323,7 @@ Friend NotInheritable Class AppServices
             Log.Write(LogLevel.Error, "設定のファイルを読めなかった: " & _settingsStore.Path, ex)
             _canSaveSettings = False
             _indexHoldReason = "索引の更新を止めています（設定を読めなかったため）"
+            _settingsUncertain = True
             notify("設定のファイルを読めませんでした。既定の設定で起動します。" & vbCrLf &
                    "元のファイルを守るため、今回の起動では設定を保存しません。" & vbCrLf & vbCrLf & _settingsStore.Path)
             Return
@@ -350,9 +357,34 @@ Friend NotInheritable Class AppServices
         End Select
         ' 初回セットアップの前（終えた印がなく、ルートが 0 件）なら、残っている索引を消さない（設定が壊れていた起動の後に既定値を保存したときも、
         ' 次の起動でここに当たる。04 §4.6、M1-99a）
-        If _indexHoldReason Is Nothing AndAlso _settings.Indexing.NeedsSetup Then _indexHoldReason = "索引のルートがまだありません（初回セットアップの前）"
+        _settingsUncertain = _indexHoldReason IsNot Nothing
+        If _indexHoldReason Is Nothing AndAlso _settings.Indexing.NeedsSetup Then
+            _indexHoldReason = "索引のルートがまだありません（初回セットアップの前）"
+            ' 初回セットアップは、設定を読めた（ファイルがなかった）ときだけ出す（壊れていた・読めなかった起動では出さない。02 §2.2）
+            _setupPending = True
+        End If
         If _log IsNot Nothing Then _log.MinimumLevel = _settings.General.LogLevel
     End Sub
+
+    ''' <summary>
+    ''' 初回セットアップを出すか（02 §2.2、M1-103）。出すなら True を返し、印を外す（最初に聞いたエクスプローラウィンドウだけが出す。UI スレッドで呼ぶ）。
+    ''' </summary>
+    Friend Shared Function TakeSetupPending() As Boolean
+        If Not _setupPending Then Return False
+        _setupPending = False
+        Return True
+    End Function
+
+    ''' <summary>
+    ''' 索引のルートがない（有効なルートが 0 件）ので、候補表示と検索結果に知らせる（02 §2.2）。設定が壊れていた・読めなかった起動（ルートの設定が
+    ''' 不確かで、索引の更新を止めている間）は、残っている索引を使えるので知らせない。
+    ''' </summary>
+    Friend Shared ReadOnly Property HasNoRoots As Boolean
+        Get
+            If _settings Is Nothing OrElse _settings.Indexing.Roots.Any(Function(root) root IsNot Nothing AndAlso root.Enabled) Then Return False
+            Return Not _settingsUncertain
+        End Get
+    End Property
 
     ''' <summary>保存を 1 本ずつにする（保存中に開いたウィンドウがすぐ閉じても、2 本が同時に書かないように）。</summary>
     Private Shared ReadOnly SaveLock As New Object()

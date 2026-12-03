@@ -217,6 +217,11 @@ Partial Public Class ExplorerForm
         Return CurrentFolder
     End Function
 
+    ''' <summary>索引のルートがないときの知らせ（02 §2.2、M1-103。ルートがあれば Nothing）。</summary>
+    Private Shared Function NoRootsNotice() As String
+        Return If(AppServices.HasNoRoots, "索引のルートがありません。設定（Ctrl+,）で追加してください。", Nothing)
+    End Function
+
     ''' <summary>範囲の索引の状況を、結果の上に出す知らせにする（対象なら Nothing。02 §3.3、07 §1 #77）。</summary>
     Private Shared Function ScopeNotice(coverage As ScopeCoverage) As String
         Select Case coverage
@@ -381,7 +386,7 @@ Partial Public Class ExplorerForm
         If _showingSearchMessage Then ShowSearchMessage("")
         Dim rows As List(Of SearchResultRow) = presentation.Rows
         Dim itemCount As Integer = rows.Count
-        Dim notice As String = ScopeNotice(presentation.Coverage)
+        Dim notice As String = If(NoRootsNotice(), ScopeNotice(presentation.Coverage))
         If notice IsNot Nothing Then
             ' 範囲が索引の対象外・一部だけが対象なら、結果の上に知らせの行を出す（「該当なし」と区別できるように。02 §3.3）
             rows = New List(Of SearchResultRow)(rows.Count + 1) From {SearchResultRow.Header(notice)}
@@ -1261,6 +1266,9 @@ Partial Public Class ExplorerForm
             rows = New List(Of SearchResultRow) From {SearchResultRow.Header(If(failed, "「よく使う」「最近使った」を読み込めませんでした（ログを確認してください）。名前の一部を入力すると、索引から探せます。",
                                                                                   "「よく使う」「最近使った」はまだありません。名前の一部を入力すると、索引から探せます。"))}
         End If
+        ' 索引のルートがなければ、先頭で知らせる（02 §2.2）
+        Dim noRoots As String = NoRootsNotice()
+        If noRoots IsNot Nothing Then rows.Insert(0, SearchResultRow.Header(noRoots))
         If Not IsShowingResults Then EnterResults()
         _showingCandidates = True
         _candidatesWithoutIndex = withoutIndex
