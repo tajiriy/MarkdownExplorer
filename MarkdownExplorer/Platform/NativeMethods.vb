@@ -72,6 +72,41 @@ Namespace Platform
             End Try
         End Function
 
+        Private Const LVM_SETITEMSTATE As Integer = &H1000 + 43
+        Private Const LVIS_SELECTED As Integer = &H2
+
+        <StructLayout(LayoutKind.Sequential, CharSet:=CharSet.Unicode)>
+        Private Structure LVITEM
+            Public mask As Integer
+            Public iItem As Integer
+            Public iSubItem As Integer
+            Public state As Integer
+            Public stateMask As Integer
+            Public pszText As IntPtr
+            Public cchTextMax As Integer
+            Public iImage As Integer
+            Public lParam As IntPtr
+            Public iIndent As Integer
+            Public iGroupId As Integer
+            Public cColumns As Integer
+            Public puColumns As IntPtr
+            Public piColFmt As IntPtr
+            Public iGroup As Integer
+        End Structure
+
+        <DllImport("user32.dll", EntryPoint:="SendMessageW")>
+        Private Shared Function SendMessage(hWnd As IntPtr, msg As Integer, wParam As IntPtr, ByRef lParam As LVITEM) As IntPtr
+        End Function
+
+        ''' <summary>
+        ''' リストビューの項目 index（-1 ならすべての項目）の選択を、1 回のメッセージで付ける・外す（LVM_SETITEMSTATE。仮想リストで 10 万件を全選択しても
+        ''' 1 件ずつ送らない。M1-98）。
+        ''' </summary>
+        Friend Shared Sub SetListViewSelection(listView As IntPtr, index As Integer, selected As Boolean)
+            Dim item As New LVITEM With {.stateMask = LVIS_SELECTED, .state = If(selected, LVIS_SELECTED, 0)}
+            SendMessage(listView, LVM_SETITEMSTATE, New IntPtr(index), item)
+        End Sub
+
         ''' <summary>プロセスのメモリの量（GetProcessMemoryInfo の PROCESS_MEMORY_COUNTERS_EX）。PrivateUsage がプライベートバイト。</summary>
         <StructLayout(LayoutKind.Sequential)>
         Friend Structure PROCESS_MEMORY_COUNTERS_EX

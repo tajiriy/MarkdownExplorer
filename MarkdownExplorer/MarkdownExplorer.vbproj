@@ -115,6 +115,9 @@
     <Compile Include="UI\Explorer\ExplorerForm.Search.vb">
       <DependentUpon>ExplorerForm.vb</DependentUpon>
     </Compile>
+    <Compile Include="UI\Explorer\ExplorerForm.Shortcuts.vb">
+      <DependentUpon>ExplorerForm.vb</DependentUpon>
+    </Compile>
     <Compile Include="UI\Explorer\ExplorerForm.Sidebar.vb">
       <DependentUpon>ExplorerForm.vb</DependentUpon>
     </Compile>

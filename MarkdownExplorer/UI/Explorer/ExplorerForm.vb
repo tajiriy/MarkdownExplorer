@@ -546,6 +546,8 @@ Public Class ExplorerForm
         If ProcessSearchKey(keyData) Then Return True
         ' アドレスバーの候補の ↑／↓・Tab・Enter・Esc（02 §5.1、M1-97）
         If ProcessAddressCompletionKey(keyData) Then Return True
+        ' M1 の範囲のショートカット（03 §5.1、M1-98）
+        If ProcessShortcutKey(keyData) Then Return True
         Select Case keyData
             Case Keys.Alt Or Keys.Left
                 GoBack()
@@ -705,6 +707,8 @@ Public Class ExplorerForm
     End Sub
 
     Private Sub ItemList_VirtualItemsSelectionRangeChanged(sender As Object, e As ListViewVirtualItemsSelectionRangeChangedEventArgs) Handles ItemList.VirtualItemsSelectionRangeChanged
+        ' Shift+クリック・全選択の範囲に入った見出しの行（候補表示・範囲の知らせ）は選ばない（M1-98）
+        If e.IsSelected Then DeselectHeaderRows(e.StartIndex, e.EndIndex)
         ScheduleSelectionUpdate()
     End Sub
 
@@ -1197,9 +1201,15 @@ Public Class ExplorerForm
     End Sub
 
     ''' <summary>
-    ''' アドレスバーをテキストの入力に切り替える（M1-19。Alt+D・Ctrl+L・F4 は M1-98 で割り当てる）。表示中のフォルダのパスを入れて全体を選ぶ。
+    ''' アドレスバーをテキストの入力に切り替える（M1-19。Alt+D・Ctrl+L・F4 は M1-98）。表示中のフォルダのパスを入れて全体を選ぶ。
+    ''' もう入力しているなら、打った文字は残して全体を選ぶ（標準エクスプローラと同じ）。
     ''' </summary>
     Friend Sub BeginAddressEdit()
+        If AddressTextBox.Visible Then
+            AddressTextBox.Focus()
+            AddressTextBox.SelectAll()
+            Return
+        End If
         AddressTextBox.Text = CurrentFolder
         BreadcrumbToolStrip.Visible = False
         AddressTextBox.Visible = True
@@ -1456,10 +1466,15 @@ Public Class ExplorerForm
         Next
         ItemList.BeginUpdate()
         Try
-            ItemList.SelectedIndices.Clear()
-            For Each entry As FileEntry In selected
-                ItemList.SelectedIndices.Add(positions(entry))
-            Next
+            If selected.Count > 0 AndAlso selected.Count = sorted.Entries.Count Then
+                ' すべて選んでいたら、1 回で選び直す（10 万件で 1 件ずつ送って固まらないように。M1-98）
+                NativeMethods.SetListViewSelection(ItemList.Handle, -1, True)
+            Else
+                ItemList.SelectedIndices.Clear()
+                For Each entry As FileEntry In selected
+                    ItemList.SelectedIndices.Add(positions(entry))
+                Next
+            End If
             If focused IsNot Nothing Then
                 Dim focusedIndex As Integer = positions(focused)
                 ItemList.Items(focusedIndex).Focused = True

@@ -160,13 +160,14 @@ Partial Public Class ExplorerForm
 
     ''' <summary>
     ''' 検索モードを切り替える（02 §3.2）。最後に使ったモードとして設定に覚え（すべてのウィンドウで共通。保存は設定の保存で行う。M1-84b）、
-    ''' 入力があれば待たずに検索し直す。
+    ''' 入力があれば待たずに検索し直す。入力が空なら、表示は変えない（候補表示はモードによらない。フォルダ表示のまま候補表示にもしない。M1-98）。
     ''' </summary>
     Private Sub SetSearchMode(mode As SearchMode)
         ' 条件を変えたら、Enter で待っていた項目は開かない
         _openWhenReady = False
         ShowSearchMode(mode)
         AppServices.Settings.Search.LastMode = mode
+        If String.IsNullOrWhiteSpace(SearchBox.Text) Then Return
         SearchDelayTimer.Stop()
         ' 変換中なら、確定を待ってから検索する（入力の待ちと同じ）。空の入力も RunSearch が後始末する
         If NativeMethods.IsComposing(SearchBox.Handle) Then
@@ -636,9 +637,14 @@ Partial Public Class ExplorerForm
             End Select
             Return False
         End If
-        If ItemList.Focused AndAlso keyData = (Keys.Control Or Keys.Enter) AndAlso IsShowingResults Then
-            ' 一覧の Ctrl+Enter: 選んでいる項目の「場所を開く」（M1-89）
-            OpenSelectedResult(location:=True)
+        If ItemList.Focused AndAlso keyData = (Keys.Control Or Keys.Enter) Then
+            If IsShowingResults Then
+                ' 一覧の Ctrl+Enter: 選んでいる項目の「場所を開く」（M1-89）
+                OpenSelectedResult(location:=True)
+            Else
+                ' フォルダ表示の Ctrl+Enter: 選んでいるフォルダを新しいウィンドウで開く（標準エクスプローラと同じ。M1-98）
+                OpenFocusedFolderInNewWindow()
+            End If
             Return True
         End If
         If ItemList.Focused AndAlso keyData = Keys.Escape AndAlso IsShowingResults Then
