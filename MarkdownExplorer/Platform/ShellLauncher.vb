@@ -51,14 +51,29 @@ Namespace Platform
             Return StaWorker.RunAsync("ShellLauncher", Function() Open(path, owner))
         End Function
 
+        ''' <summary>
+        ''' http(s) の URL を既定のブラウザで開く（利用者がリンクを押したときだけ呼ぶ。アプリ自身は通信しない。01 §7.2）。作業フォルダは指定しない。
+        ''' </summary>
+        Friend Shared Function OpenUrlAsync(url As String, owner As IntPtr) As Task
+            If String.IsNullOrEmpty(url) OrElse Not (url.StartsWith("https://", StringComparison.OrdinalIgnoreCase) OrElse url.StartsWith("http://", StringComparison.OrdinalIgnoreCase)) Then
+                Throw New ArgumentException("http(s) の URL ではありません: " & url, NameOf(url))
+            End If
+            Return StaWorker.RunAsync("ShellLauncher", Function() Execute(url, Nothing, owner))
+        End Function
+
         ''' <summary>STA スレッドで呼ぶ。開いたら True、利用者が取り消したら False。</summary>
         Private Shared Function Open(path As String, owner As IntPtr) As Boolean
+            Return Execute(path, WorkingDirectoryFor(path), owner)
+        End Function
+
+        ''' <summary>STA スレッドで呼ぶ。target を既定の動詞で開く。開いたら True、利用者が取り消したら False。</summary>
+        Private Shared Function Execute(target As String, directory As String, owner As IntPtr) As Boolean
             Dim info As New SHELLEXECUTEINFO With {
                 .cbSize = Marshal.SizeOf(GetType(SHELLEXECUTEINFO)),
                 .fMask = SEE_MASK_NOASYNC,
                 .hwnd = owner,
-                .lpFile = path,
-                .lpDirectory = WorkingDirectoryFor(path),
+                .lpFile = target,
+                .lpDirectory = directory,
                 .nShow = SW_SHOWNORMAL}
             If ShellExecuteEx(info) Then Return True
             Dim errorCode As Integer = Marshal.GetLastWin32Error()

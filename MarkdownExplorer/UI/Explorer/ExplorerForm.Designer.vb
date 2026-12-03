@@ -57,6 +57,9 @@ Partial Class ExplorerForm
         Me.LocationColumn = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
         Me.PreviewPanel = New System.Windows.Forms.Panel()
         Me.PreviewView = New Microsoft.Web.WebView2.WinForms.WebView2()
+        Me.PreviewGuidePanel = New System.Windows.Forms.Panel()
+        Me.PreviewGuideLabel = New System.Windows.Forms.Label()
+        Me.PreviewRuntimeLink = New System.Windows.Forms.LinkLabel()
         Me.StatusBar = New System.Windows.Forms.StatusStrip()
         Me.ItemCountLabel = New System.Windows.Forms.ToolStripStatusLabel()
         Me.SelectionLabel = New System.Windows.Forms.ToolStripStatusLabel()
@@ -105,6 +108,8 @@ Partial Class ExplorerForm
         Me.ContentSplit.SuspendLayout()
         Me.StatusBar.SuspendLayout()
         Me.SidebarMenu.SuspendLayout()
+        Me.PreviewPanel.SuspendLayout()
+        Me.PreviewGuidePanel.SuspendLayout()
         Me.SuspendLayout()
         '
         'ToolbarPanel
@@ -436,6 +441,7 @@ Partial Class ExplorerForm
         '
         Me.PreviewPanel.BackColor = System.Drawing.SystemColors.Window
         Me.PreviewPanel.Controls.Add(Me.PreviewView)
+        Me.PreviewPanel.Controls.Add(Me.PreviewGuidePanel)
         Me.PreviewPanel.Dock = System.Windows.Forms.DockStyle.Fill
         Me.PreviewPanel.Location = New System.Drawing.Point(0, 0)
         Me.PreviewPanel.Name = "PreviewPanel"
@@ -454,6 +460,38 @@ Partial Class ExplorerForm
         Me.PreviewView.Size = New System.Drawing.Size(356, 653)
         Me.PreviewView.TabIndex = 0
         Me.PreviewView.ZoomFactor = 1.0R
+        '
+        'PreviewGuidePanel
+        '
+        Me.PreviewGuidePanel.Controls.Add(Me.PreviewRuntimeLink)
+        Me.PreviewGuidePanel.Controls.Add(Me.PreviewGuideLabel)
+        Me.PreviewGuidePanel.Dock = System.Windows.Forms.DockStyle.Fill
+        Me.PreviewGuidePanel.Location = New System.Drawing.Point(0, 0)
+        Me.PreviewGuidePanel.Name = "PreviewGuidePanel"
+        Me.PreviewGuidePanel.Padding = New System.Windows.Forms.Padding(12)
+        Me.PreviewGuidePanel.Size = New System.Drawing.Size(356, 653)
+        Me.PreviewGuidePanel.TabIndex = 1
+        Me.PreviewGuidePanel.Visible = False
+        '
+        'PreviewGuideLabel
+        '
+        Me.PreviewGuideLabel.Dock = System.Windows.Forms.DockStyle.Top
+        Me.PreviewGuideLabel.Location = New System.Drawing.Point(12, 12)
+        Me.PreviewGuideLabel.Name = "PreviewGuideLabel"
+        Me.PreviewGuideLabel.Size = New System.Drawing.Size(332, 96)
+        Me.PreviewGuideLabel.TabIndex = 0
+        Me.PreviewGuideLabel.Text = "プレビューを表示するには、Microsoft Edge WebView2 ランタイムが必要です。" & Global.Microsoft.VisualBasic.ChrW(13) & Global.Microsoft.VisualBasic.ChrW(10) & "ランタイムを入れてから、MarkdownExplorer を起動し直してください（フォルダの閲覧・検索・クイックアクセスは、このまま使えます）。"
+        '
+        'PreviewRuntimeLink
+        '
+        Me.PreviewRuntimeLink.AutoSize = True
+        Me.PreviewRuntimeLink.Dock = System.Windows.Forms.DockStyle.Top
+        Me.PreviewRuntimeLink.Location = New System.Drawing.Point(12, 108)
+        Me.PreviewRuntimeLink.Name = "PreviewRuntimeLink"
+        Me.PreviewRuntimeLink.Size = New System.Drawing.Size(240, 15)
+        Me.PreviewRuntimeLink.TabIndex = 1
+        Me.PreviewRuntimeLink.TabStop = True
+        Me.PreviewRuntimeLink.Text = "WebView2 ランタイムの入手方法（ブラウザで開く）"
         '
         'StatusBar
         '
@@ -677,6 +715,9 @@ Partial Class ExplorerForm
         Me.StatusBar.ResumeLayout(False)
         Me.StatusBar.PerformLayout()
         Me.SidebarMenu.ResumeLayout(False)
+        Me.PreviewPanel.ResumeLayout(False)
+        Me.PreviewGuidePanel.ResumeLayout(False)
+        Me.PreviewGuidePanel.PerformLayout()
         Me.ResumeLayout(False)
         Me.PerformLayout()
 
@@ -716,6 +757,9 @@ Partial Class ExplorerForm
     Friend WithEvents LocationColumn As System.Windows.Forms.ColumnHeader
     Friend WithEvents PreviewPanel As System.Windows.Forms.Panel
     Friend WithEvents PreviewView As Microsoft.Web.WebView2.WinForms.WebView2
+    Friend WithEvents PreviewGuidePanel As System.Windows.Forms.Panel
+    Friend WithEvents PreviewGuideLabel As System.Windows.Forms.Label
+    Friend WithEvents PreviewRuntimeLink As System.Windows.Forms.LinkLabel
     Friend WithEvents StatusBar As System.Windows.Forms.StatusStrip
     Friend WithEvents ItemCountLabel As System.Windows.Forms.ToolStripStatusLabel
     Friend WithEvents SelectionLabel As System.Windows.Forms.ToolStripStatusLabel
