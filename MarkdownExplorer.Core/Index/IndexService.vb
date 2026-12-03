@@ -690,9 +690,10 @@ Namespace Index
             For Each removed As SnapshotRoot In changes.Removed
                 Dim old As IndexRoot = Nothing
                 If oldByKey.TryGetValue(If(RootPath.Normalize(removed.Path), removed.Path), old) Then
+                    ' 未接続の記録を先に外してから、監視をやめる（確かめている途中のルートの監視を、確かめた側が外されたことに気づいて止めるため。M2-00c）
+                    monitor.Forget(old)
                     _watchers.Stop(old)
                     _scheduler.Forget(old)
-                    monitor.Forget(old)
                 End If
             Next
             _watchers.PruneRescans(changes.Roots.Select(Function(state) state.Root))

@@ -11,7 +11,7 @@ Namespace Index
 
         ''' <summary>書き込みのスレッドで、フォルダの直下の差分を当てる。</summary>
         Friend Shared Sub Apply(index As NameIndex, journal As ChangeJournal, since As Long, layout As RootLayout, rules As RuleSet, root As IndexRoot,
-                                           rootFolder As String, rootId As UShort, folder As String, entries As List(Of FileEntry), result As FolderCorrection)
+                                rootFolder As String, rootId As UShort, folder As String, entries As List(Of FileEntry), result As FolderCorrection)
             ' 補正を始めた後で、設定の差し替えがそのルートを外していたら、何もしない（外した項目を足し直さない。M1-100）
             Dim rootEntry As Integer = index.Find(-1, rootFolder)
             If rootEntry < 0 OrElse index.GetRootId(rootEntry) <> rootId Then Return

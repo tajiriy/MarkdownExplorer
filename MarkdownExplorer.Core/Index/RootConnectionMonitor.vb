@@ -118,11 +118,21 @@ Namespace Index
                 MarkConnected(root)
                 Return
             End If
+            SetUnavailable(root, state, reason, onlyIfTracked:=False)
+        End Sub
+
+        ''' <summary>
+        ''' 未接続の記録を書く（onlyIfTracked なら、まだ記録にあるときだけ書き換える。確かめている間に設定の差し替えで外されたルートを、記録し直さない
+        ''' ため。M2-00c）。変更監視をやめ、状態が変わったら記録する。
+        ''' </summary>
+        Private Sub SetUnavailable(root As IndexRoot, state As RootConnectionState, reason As Exception, onlyIfTracked As Boolean)
             Dim key As String = KeyOf(root)
             Dim changed As Boolean
             SyncLock _gate
                 Dim previous As Tuple(Of IndexRoot, RootConnectionState) = Nothing
-                changed = Not _unavailable.TryGetValue(key, previous) OrElse previous.Item2 <> state
+                Dim tracked As Boolean = _unavailable.TryGetValue(key, previous)
+                If onlyIfTracked AndAlso Not tracked Then Return
+                changed = Not tracked OrElse previous.Item2 <> state
                 _unavailable(key) = Tuple.Create(root, state)
             End SyncLock
             _watchers.Stop(root)
@@ -157,7 +167,10 @@ Namespace Index
             End SyncLock
         End Sub
 
-        ''' <summary>root を忘れる（設定から外したとき。記録もイベントもない）。</summary>
+        ''' <summary>
+        ''' root を忘れる（設定から外したとき。記録もイベントもない）。呼び出し側は、変更監視をやめる前に呼ぶ（確かめている途中のルートの監視を、
+        ''' 確かめた側が始めてから外したことに気づいて止めるため。<see cref="CheckOne"/>。M2-00c）。
+        ''' </summary>
         Public Sub Forget(root As IndexRoot)
             SyncLock _gate
                 _unavailable.Remove(KeyOf(root))
@@ -188,26 +201,46 @@ Namespace Index
             Return reconnected
         End Function
 
-        ''' <summary>1 つのルートを確かめる。つながって監視を再開できたら（変更監視が OFF なら、つながったら）結果を返す。</summary>
+        ''' <summary>
+        ''' 1 つのルートを確かめる。つながって監視を再開できたら（変更監視が OFF なら、つながったら）結果を返す。確かめている間（最大 5 秒）に、設定の
+        ''' 差し替えでルートが外された・覚え直された（M1-100）ことがあるので、確かめた後は記録にある今のルートで続ける。外されていたら何もしない
+        ''' （監視を始めない、未接続と記録し直さない。M2-00c）。監視を始めている間に外された・覚え直されたら、始めた監視を止める。
+        ''' </summary>
         Private Function CheckOne(root As IndexRoot, cancellationToken As CancellationToken) As ReconnectedRoot
-            Dim result As RootConnectionResult = _checker.Check(KeyOf(root), cancellationToken)
+            Dim key As String = KeyOf(root)
+            Dim result As RootConnectionResult = _checker.Check(key, cancellationToken)
+            Dim current As IndexRoot = TrackedRoot(key)
+            If current Is Nothing Then Return Nothing
             If result.State <> RootConnectionState.Connected Then
                 ' 状態が変わったとき（未接続 ⇔ フォルダがない）だけ記録する
-                MarkUnavailable(root, result.State, result.Failure)
+                SetUnavailable(current, result.State, result.Failure, onlyIfTracked:=True)
                 Return Nothing
             End If
             Dim watching As Boolean = False
-            If root.Watch Then
-                Dim started As WatchStartResult = _watchers.Start(root, cancellationToken)
+            If current.Watch Then
+                Dim started As WatchStartResult = _watchers.Start(current, cancellationToken)
                 If started <> WatchStartResult.Started Then
-                    MarkUnavailable(root, If(started = WatchStartResult.Missing, RootConnectionState.Missing, RootConnectionState.Disconnected))
+                    SetUnavailable(current, If(started = WatchStartResult.Missing, RootConnectionState.Missing, RootConnectionState.Disconnected), Nothing, onlyIfTracked:=True)
+                    Return Nothing
+                End If
+                If TrackedRoot(key) IsNot current Then
+                    ' 監視を始めている間に、外された・覚え直された（差し替えは、記録を変えてから監視をやめる。次の確認で、今のルートで確かめ直す）
+                    _watchers.Stop(current)
                     Return Nothing
                 End If
                 watching = True
             End If
-            Dim due As Boolean = _scheduler.IsDue(root)
-            MarkConnected(root)
-            Return New ReconnectedRoot(root, watching, due)
+            Dim due As Boolean = _scheduler.IsDue(current)
+            MarkConnected(current)
+            Return New ReconnectedRoot(current, watching, due)
+        End Function
+
+        ''' <summary>未接続の記録にある、パスが key のルート（なければ Nothing）。</summary>
+        Private Function TrackedRoot(key As String) As IndexRoot
+            SyncLock _gate
+                Dim entry As Tuple(Of IndexRoot, RootConnectionState) = Nothing
+                Return If(_unavailable.TryGetValue(key, entry), entry.Item1, Nothing)
+            End SyncLock
         End Function
 
         ''' <summary>定期の確認を始める（専用のスレッド。優先度を下げる）。</summary>
