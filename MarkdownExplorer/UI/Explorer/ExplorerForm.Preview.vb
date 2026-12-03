@@ -8,6 +8,19 @@ Partial Class ExplorerForm
     ''' <summary>プレビューの WebView2 を用意し終えた（CoreWebView2 が使える）。</summary>
     Private _previewReady As Boolean
 
+    ''' <summary>プレビューの WebView2 の設定と遷移の守り（M2-03）。</summary>
+    Private _previewGuard As WebViewGuard
+
+    ''' <summary>プレビューの代わりに出す案内の種類（M2-02・M2-03。文言はデザイナの Label に置く）。</summary>
+    Private Enum PreviewGuideKind
+        ''' <summary>WebView2 ランタイムがない（入手方法とリンクを出す）。</summary>
+        RuntimeMissing
+        ''' <summary>ランタイムがない以外の理由で、用意できなかった。</summary>
+        Failed
+        ''' <summary>描画のプロセスが続けて止まった・ブラウザのプロセスが止まった。</summary>
+        Stopped
+    End Enum
+
     ''' <summary>
     ''' ウィンドウを出した後の最初のアイドルのときに、プレビューの WebView2 を用意する（起動 → 検索可能の時間〔01 §7.1〕に響かないように、
     ''' ウィンドウを出すのを待たせない。M2-01）。
@@ -29,12 +42,13 @@ Partial Class ExplorerForm
             If IsDisposed Then Return
             Await PreviewView.EnsureCoreWebView2Async(environment)
             If IsDisposed Then Return
+            _previewGuard = New WebViewGuard(PreviewView, "プレビュー", AddressOf OnPreviewLinkRequested, AddressOf OnPreviewUnusable)
             _previewReady = True
             AppServices.Log.Write(LogLevel.Info, "プレビューの WebView2 を用意した（ランタイム " & environment.BrowserVersionString & "）")
         Catch ex As WebView2RuntimeNotFoundException
             ' ランタイムがない（02 §1、M2-02）。プレビューの代わりに入手方法を案内する（ほかの機能はそのまま使える）
             AppServices.Log.Write(LogLevel.Warning, "WebView2 ランタイムが見つからないので、プレビューを使えない", ex)
-            If Not IsDisposed Then ShowPreviewGuide(runtimeMissing:=True)
+            If Not IsDisposed Then ShowPreviewGuide(PreviewGuideKind.RuntimeMissing)
         Catch ex As Exception When TypeOf ex Is InvalidOperationException OrElse TypeOf ex Is ObjectDisposedException
             ' ウィンドウを閉じた・作っている途中で破棄された
             If Not IsDisposed Then AppServices.Log.Write(LogLevel.Warning, "プレビューの WebView2 を用意できなかった", ex)
@@ -42,21 +56,31 @@ Partial Class ExplorerForm
             ' 想定外（ユーザーデータのフォルダに書けない、ランタイムの場所の指定が正しくないなど）。記録して、その旨を出し、プレビューなしで続ける
             ' （Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Error, "プレビューの WebView2 を用意できなかった", ex)
-            If Not IsDisposed Then ShowPreviewGuide(runtimeMissing:=False)
+            If Not IsDisposed Then ShowPreviewGuide(PreviewGuideKind.Failed)
         End Try
     End Sub
 
     ''' <summary>
-    ''' プレビューの代わりに案内を出す（02 §1、M2-02）。ランタイムがないときは、入手方法（デザイナの文言とリンク）を出す。そのほかの失敗では、
-    ''' 用意できなかったことだけを出す（起動し直すまで、プレビューは使えない）。
+    ''' プレビューの代わりに案内を出す（02 §1、M2-02・M2-03）。このウィンドウのプレビューは、もう使わない（新しいウィンドウでは、また用意する）。
     ''' </summary>
-    Private Sub ShowPreviewGuide(runtimeMissing As Boolean)
-        If Not runtimeMissing Then
-            PreviewGuideLabel.Text = "プレビューを用意できませんでした（ログを確認してください）。フォルダの閲覧・検索・クイックアクセスは、このまま使えます。"
-            PreviewRuntimeLink.Visible = False
-        End If
+    Private Sub ShowPreviewGuide(kind As PreviewGuideKind)
+        PreviewRuntimeLabel.Visible = (kind = PreviewGuideKind.RuntimeMissing)
+        PreviewRuntimeLink.Visible = (kind = PreviewGuideKind.RuntimeMissing)
+        PreviewFailedLabel.Visible = (kind = PreviewGuideKind.Failed)
+        PreviewStoppedLabel.Visible = (kind = PreviewGuideKind.Stopped)
+        _previewReady = False
         PreviewView.Visible = False
         PreviewGuidePanel.Visible = True
+    End Sub
+
+    ''' <summary>プレビューの描画のプロセスが続けて止まった・ブラウザのプロセスが止まった（M2-03）。</summary>
+    Private Sub OnPreviewUnusable()
+        ShowPreviewGuide(PreviewGuideKind.Stopped)
+    End Sub
+
+    ''' <summary>プレビューで横取りした遷移・新しいウィンドウのリンク（04 §7.1 の規則で開く処理は M2-26。今は記録だけ）。</summary>
+    Private Sub OnPreviewLinkRequested(uri As String)
+        AppServices.Log.Write(LogLevel.Debug, "プレビューのリンク（M2-26 で開く）: " & uri)
     End Sub
 
     ''' <summary>WebView2 ランタイムの入手方法のページを、既定のブラウザで開く（利用者が押したときだけ。アプリ自身は通信しない）。</summary>

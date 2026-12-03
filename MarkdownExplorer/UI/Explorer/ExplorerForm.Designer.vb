@@ -58,8 +58,10 @@ Partial Class ExplorerForm
         Me.PreviewPanel = New System.Windows.Forms.Panel()
         Me.PreviewView = New Microsoft.Web.WebView2.WinForms.WebView2()
         Me.PreviewGuidePanel = New System.Windows.Forms.Panel()
-        Me.PreviewGuideLabel = New System.Windows.Forms.Label()
+        Me.PreviewRuntimeLabel = New System.Windows.Forms.Label()
         Me.PreviewRuntimeLink = New System.Windows.Forms.LinkLabel()
+        Me.PreviewFailedLabel = New System.Windows.Forms.Label()
+        Me.PreviewStoppedLabel = New System.Windows.Forms.Label()
         Me.StatusBar = New System.Windows.Forms.StatusStrip()
         Me.ItemCountLabel = New System.Windows.Forms.ToolStripStatusLabel()
         Me.SelectionLabel = New System.Windows.Forms.ToolStripStatusLabel()
@@ -463,8 +465,10 @@ Partial Class ExplorerForm
         '
         'PreviewGuidePanel
         '
+        Me.PreviewGuidePanel.Controls.Add(Me.PreviewStoppedLabel)
+        Me.PreviewGuidePanel.Controls.Add(Me.PreviewFailedLabel)
         Me.PreviewGuidePanel.Controls.Add(Me.PreviewRuntimeLink)
-        Me.PreviewGuidePanel.Controls.Add(Me.PreviewGuideLabel)
+        Me.PreviewGuidePanel.Controls.Add(Me.PreviewRuntimeLabel)
         Me.PreviewGuidePanel.Dock = System.Windows.Forms.DockStyle.Fill
         Me.PreviewGuidePanel.Location = New System.Drawing.Point(0, 0)
         Me.PreviewGuidePanel.Name = "PreviewGuidePanel"
@@ -473,14 +477,14 @@ Partial Class ExplorerForm
         Me.PreviewGuidePanel.TabIndex = 1
         Me.PreviewGuidePanel.Visible = False
         '
-        'PreviewGuideLabel
+        'PreviewRuntimeLabel
         '
-        Me.PreviewGuideLabel.Dock = System.Windows.Forms.DockStyle.Top
-        Me.PreviewGuideLabel.Location = New System.Drawing.Point(12, 12)
-        Me.PreviewGuideLabel.Name = "PreviewGuideLabel"
-        Me.PreviewGuideLabel.Size = New System.Drawing.Size(332, 96)
-        Me.PreviewGuideLabel.TabIndex = 0
-        Me.PreviewGuideLabel.Text = "プレビューを表示するには、Microsoft Edge WebView2 ランタイムが必要です。" & Global.Microsoft.VisualBasic.ChrW(13) & Global.Microsoft.VisualBasic.ChrW(10) & "ランタイムを入れてから、MarkdownExplorer を起動し直してください（フォルダの閲覧・検索・クイックアクセスは、このまま使えます）。"
+        Me.PreviewRuntimeLabel.Dock = System.Windows.Forms.DockStyle.Top
+        Me.PreviewRuntimeLabel.Location = New System.Drawing.Point(12, 12)
+        Me.PreviewRuntimeLabel.Name = "PreviewRuntimeLabel"
+        Me.PreviewRuntimeLabel.Size = New System.Drawing.Size(332, 96)
+        Me.PreviewRuntimeLabel.TabIndex = 0
+        Me.PreviewRuntimeLabel.Text = "プレビューを表示するには、Microsoft Edge WebView2 ランタイムが必要です。" & Global.Microsoft.VisualBasic.ChrW(13) & Global.Microsoft.VisualBasic.ChrW(10) & "ランタイムを入れてから、MarkdownExplorer を起動し直してください（フォルダの閲覧・検索・クイックアクセスは、このまま使えます）。"
         '
         'PreviewRuntimeLink
         '
@@ -492,6 +496,26 @@ Partial Class ExplorerForm
         Me.PreviewRuntimeLink.TabIndex = 1
         Me.PreviewRuntimeLink.TabStop = True
         Me.PreviewRuntimeLink.Text = "WebView2 ランタイムの入手方法（ブラウザで開く）"
+        '
+        'PreviewFailedLabel
+        '
+        Me.PreviewFailedLabel.Dock = System.Windows.Forms.DockStyle.Top
+        Me.PreviewFailedLabel.Location = New System.Drawing.Point(12, 123)
+        Me.PreviewFailedLabel.Name = "PreviewFailedLabel"
+        Me.PreviewFailedLabel.Size = New System.Drawing.Size(332, 96)
+        Me.PreviewFailedLabel.TabIndex = 2
+        Me.PreviewFailedLabel.Text = "プレビューを用意できませんでした（ログを確認してください）。フォルダの閲覧・検索・クイックアクセスは、このまま使えます。"
+        Me.PreviewFailedLabel.Visible = False
+        '
+        'PreviewStoppedLabel
+        '
+        Me.PreviewStoppedLabel.Dock = System.Windows.Forms.DockStyle.Top
+        Me.PreviewStoppedLabel.Location = New System.Drawing.Point(12, 219)
+        Me.PreviewStoppedLabel.Name = "PreviewStoppedLabel"
+        Me.PreviewStoppedLabel.Size = New System.Drawing.Size(332, 96)
+        Me.PreviewStoppedLabel.TabIndex = 3
+        Me.PreviewStoppedLabel.Text = "プレビューが止まりました。新しいウィンドウ（Ctrl+N）で開き直すと、また使えます（フォルダの閲覧・検索・クイックアクセスは、このウィンドウでもこのまま使えます）。"
+        Me.PreviewStoppedLabel.Visible = False
         '
         'StatusBar
         '
@@ -758,8 +782,10 @@ Partial Class ExplorerForm
     Friend WithEvents PreviewPanel As System.Windows.Forms.Panel
     Friend WithEvents PreviewView As Microsoft.Web.WebView2.WinForms.WebView2
     Friend WithEvents PreviewGuidePanel As System.Windows.Forms.Panel
-    Friend WithEvents PreviewGuideLabel As System.Windows.Forms.Label
+    Friend WithEvents PreviewRuntimeLabel As System.Windows.Forms.Label
     Friend WithEvents PreviewRuntimeLink As System.Windows.Forms.LinkLabel
+    Friend WithEvents PreviewFailedLabel As System.Windows.Forms.Label
+    Friend WithEvents PreviewStoppedLabel As System.Windows.Forms.Label
     Friend WithEvents StatusBar As System.Windows.Forms.StatusStrip
     Friend WithEvents ItemCountLabel As System.Windows.Forms.ToolStripStatusLabel
     Friend WithEvents SelectionLabel As System.Windows.Forms.ToolStripStatusLabel

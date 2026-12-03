@@ -22,4 +22,9 @@ Friend NotInheritable Class WebViewEnvironment
         Return _environment
     End Function
 
+    ''' <summary>共有の環境を捨てる（ブラウザのプロセスが止まったとき。次の <see cref="GetAsync"/> で作り直す。M2-03）。</summary>
+    Friend Shared Sub Invalidate()
+        _environment = Nothing
+    End Sub
+
 End Class
