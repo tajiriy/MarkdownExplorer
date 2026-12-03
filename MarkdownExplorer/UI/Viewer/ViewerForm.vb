@@ -548,6 +548,10 @@ Public Class ViewerForm
                 Return AddressOf ZoomOut
             Case Keys.Control Or Keys.D0, Keys.Control Or Keys.NumPad0
                 Return AddressOf ResetZoom
+            Case Keys.Control Or Keys.B
+                Return AddressOf ToggleFilePanel
+            Case Keys.Control Or Keys.Shift Or Keys.B
+                Return AddressOf ToggleTocPanel
             Case Keys.Control Or Keys.F
                 Return AddressOf ShowFind
             Case Keys.F3
@@ -560,6 +564,60 @@ Public Class ViewerForm
         End Select
         Return Nothing
     End Function
+
+    ' ---- パネルの表示（03 §2 の [Panels]・03 §5.2。M2-48） ----
+
+    ''' <summary>パネルのメニューを開く。今の表示に印を付ける。</summary>
+    Private Sub PanelsButton_DropDownOpening(sender As Object, e As EventArgs) Handles PanelsButton.DropDownOpening
+        FilePanelItem.Checked = Not MainSplit.Panel1Collapsed
+        TocPanelItem.Checked = Not ContentSplit.Panel2Collapsed
+    End Sub
+
+    Private Sub FilePanelItem_Click(sender As Object, e As EventArgs) Handles FilePanelItem.Click
+        ToggleFilePanel()
+    End Sub
+
+    Private Sub TocPanelItem_Click(sender As Object, e As EventArgs) Handles TocPanelItem.Click
+        ToggleTocPanel()
+    End Sub
+
+    ''' <summary>ファイルパネルの表示を切り替える（Ctrl+B）。</summary>
+    Private Sub ToggleFilePanel()
+        SetFilePanelVisible(MainSplit.Panel1Collapsed)
+    End Sub
+
+    ''' <summary>目次パネルの表示を切り替える（Ctrl+Shift+B）。</summary>
+    Private Sub ToggleTocPanel()
+        SetTocPanelVisible(ContentSplit.Panel2Collapsed)
+    End Sub
+
+    ''' <summary>
+    ''' ファイルパネルを出す・隠す。隠すパネルにフォーカスがあれば、本文へ移す。出すときは、覚えている幅に戻す（隠している間に DPI が変わっても）。
+    ''' 本文は、隠した分だけ広がる（目次パネルの幅は変わらない）。
+    ''' </summary>
+    Private Sub SetFilePanelVisible(visible As Boolean)
+        If IsDisposed OrElse MainSplit.Panel1Collapsed = Not visible Then Return
+        If Not visible AndAlso MainSplit.Panel1.ContainsFocus Then FocusBody()
+        MainSplit.Panel1Collapsed = Not visible
+        If visible Then ApplyDpiLayout()
+    End Sub
+
+    ''' <summary>目次パネルを出す・隠す（ファイルパネルと同じ）。</summary>
+    Private Sub SetTocPanelVisible(visible As Boolean)
+        If IsDisposed OrElse ContentSplit.Panel2Collapsed = Not visible Then Return
+        If Not visible AndAlso ContentSplit.Panel2.ContainsFocus Then FocusBody()
+        ContentSplit.Panel2Collapsed = Not visible
+        If visible Then ApplyDpiLayout()
+    End Sub
+
+    ''' <summary>本文へフォーカスを移す（本文を出せないときは、ウィンドウへ）。</summary>
+    Private Sub FocusBody()
+        If ViewerView.Visible Then
+            ViewerView.Focus()
+        Else
+            Focus()
+        End If
+    End Sub
 
     ' ---- ページ内検索（02 §7.4・03 §5.2。M2-47） ----
 
@@ -1410,8 +1468,9 @@ Public Class ViewerForm
     Private Sub ApplyDpiLayout()
         _applyingDpiLayout = True
         Try
-            SetSplitterDistance(MainSplit, ToDevice(_logicalFilePanelWidth))
-            SetSplitterDistance(ContentSplit, ContentSplit.Width - ContentSplit.SplitterWidth - ToDevice(_logicalTocWidth))
+            ' 隠しているパネルの分割は、出したときに合わせる（M2-48）
+            If Not MainSplit.Panel1Collapsed Then SetSplitterDistance(MainSplit, ToDevice(_logicalFilePanelWidth))
+            If Not ContentSplit.Panel2Collapsed Then SetSplitterDistance(ContentSplit, ContentSplit.Width - ContentSplit.SplitterWidth - ToDevice(_logicalTocWidth))
         Finally
             _applyingDpiLayout = False
         End Try

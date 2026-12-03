@@ -28,7 +28,9 @@ Partial Class ViewerForm
         Me.ForwardButton = New System.Windows.Forms.ToolStripButton()
         Me.NavigationSeparator = New System.Windows.Forms.ToolStripSeparator()
         Me.PathLabel = New System.Windows.Forms.ToolStripLabel()
-        Me.PanelsButton = New System.Windows.Forms.ToolStripButton()
+        Me.PanelsButton = New System.Windows.Forms.ToolStripDropDownButton()
+        Me.FilePanelItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.TocPanelItem = New System.Windows.Forms.ToolStripMenuItem()
         Me.ThemeButton = New System.Windows.Forms.ToolStripDropDownButton()
         Me.ThemeSystemItem = New System.Windows.Forms.ToolStripMenuItem()
         Me.ThemeLightItem = New System.Windows.Forms.ToolStripMenuItem()
@@ -125,10 +127,25 @@ Partial Class ViewerForm
         Me.PanelsButton.AccessibleName = "パネル"
         Me.PanelsButton.Alignment = System.Windows.Forms.ToolStripItemAlignment.Right
         Me.PanelsButton.DisplayStyle = System.Windows.Forms.ToolStripItemDisplayStyle.Text
+        Me.PanelsButton.DropDownItems.AddRange(New System.Windows.Forms.ToolStripItem() {Me.FilePanelItem, Me.TocPanelItem})
         Me.PanelsButton.Name = "PanelsButton"
-        Me.PanelsButton.Size = New System.Drawing.Size(42, 22)
+        Me.PanelsButton.Size = New System.Drawing.Size(51, 22)
         Me.PanelsButton.Text = "パネル"
         Me.PanelsButton.ToolTipText = "パネルの表示を切り替える（ファイル Ctrl+B、目次 Ctrl+Shift+B）"
+        '
+        'FilePanelItem
+        '
+        Me.FilePanelItem.Name = "FilePanelItem"
+        Me.FilePanelItem.ShortcutKeyDisplayString = "Ctrl+B"
+        Me.FilePanelItem.Size = New System.Drawing.Size(220, 22)
+        Me.FilePanelItem.Text = "ファイルパネル"
+        '
+        'TocPanelItem
+        '
+        Me.TocPanelItem.Name = "TocPanelItem"
+        Me.TocPanelItem.ShortcutKeyDisplayString = "Ctrl+Shift+B"
+        Me.TocPanelItem.Size = New System.Drawing.Size(220, 22)
+        Me.TocPanelItem.Text = "目次パネル"
         '
         'ThemeButton
         '
@@ -471,7 +488,7 @@ Partial Class ViewerForm
     Friend WithEvents ForwardButton As System.Windows.Forms.ToolStripButton
     Friend WithEvents NavigationSeparator As System.Windows.Forms.ToolStripSeparator
     Friend WithEvents PathLabel As System.Windows.Forms.ToolStripLabel
-    Friend WithEvents PanelsButton As System.Windows.Forms.ToolStripButton
+    Friend WithEvents PanelsButton As System.Windows.Forms.ToolStripDropDownButton
     Friend WithEvents ThemeButton As System.Windows.Forms.ToolStripDropDownButton
     Friend WithEvents LocateButton As System.Windows.Forms.ToolStripButton
     Friend WithEvents EditButton As System.Windows.Forms.ToolStripButton
@@ -504,4 +521,6 @@ Partial Class ViewerForm
     Friend WithEvents FindCountLabel As System.Windows.Forms.ToolStripLabel
     Friend WithEvents FindCloseButton As System.Windows.Forms.ToolStripButton
     Friend WithEvents FindTimer As System.Windows.Forms.Timer
+    Friend WithEvents FilePanelItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents TocPanelItem As System.Windows.Forms.ToolStripMenuItem
 End Class
