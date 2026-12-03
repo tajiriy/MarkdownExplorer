@@ -8,9 +8,10 @@ Imports Markdig.Syntax
 Namespace Documents
 
     ''' <summary>
-    ''' Markdown を HTML の本文にする（02 §7.5、04 §7、M2-09）。CommonMark + GFM（表・タスクリスト・取り消し線・自動リンク・脚注）。
+    ''' Markdown を HTML の本文にする（02 §7.5、04 §7、M2-09〜）。CommonMark + GFM（表・タスクリスト・取り消し線・自動リンク・脚注）と、
+    ''' 絵文字のショートコード（<c>:smile:</c>。顔文字〔<c>:)</c>〕は変換しない。GitHub と同じ。M2-10）。
     ''' 出力は本文だけ（スタイルとスクリプトはテンプレートが持つ）。生の HTML はそのまま出すので、表示の前に必ずサニタイズする（04 §7.1。M2-17）。
-    ''' 数式・図・絵文字・フロントマター・見出し ID・行番号・URL の書き換えは、M2-10〜M2-16 で足す。どのスレッドから使ってもよい。
+    ''' アラート・数式・図・フロントマター・見出し ID・行番号・URL の書き換えは、M2-10a〜M2-16 で足す。どのスレッドから使ってもよい。
     ''' </summary>
     Public NotInheritable Class MarkdownConverter
 
@@ -25,6 +26,7 @@ Namespace Documents
                 .UseEmphasisExtras(EmphasisExtraOptions.Strikethrough) _
                 .UseAutoLinks() _
                 .UseFootnotes() _
+                .UseEmojiAndSmiley(enableSmileys:=False) _
                 .Build()
 
         ''' <summary>Markdown を構文木にする（URL の書き換えなどで、HTML にする前に手を入れるため）。</summary>

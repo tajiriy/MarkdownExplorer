@@ -362,7 +362,7 @@ M1 の区切りのレビュー（milestone-reviewer。2026-12-03）の指摘の�
 |---|---|---|---|---|
 | M2-08 | 文字コードの判定（04 §7.2 の規則。BOM → NUL ならテキストでない → UTF-8 → Shift_JIS → UTF-8 で置換文字） | テスト（BOM の 3 種、ASCII だけ、末尾で多バイト文字が切れた UTF-8、Shift_JIS、NUL を含むもの、どれでもないもの） | — | 2026-12-03 |
 | M2-09 | Markdig を導入し、CommonMark + GFM（表・タスクリスト・取り消し線・自動リンク・脚注）で HTML にする（NuGet: `Markdig`。要承認）。`THIRDPARTY-NOTICES.txt` に Markdig と依存パッケージ（`System.Memory` ほか。`spikes/T1-WebView2/RESULTS.md`）を追記する。Core の `Documents/MarkdownConverter`（許容的なライセンスで netstandard2.0 に対応するので、CLAUDE.md の規則で承認なしに入れた。07 §2） | テスト | M2-08 | 2026-12-03 |
-| M2-10 | 絵文字のショートコード | テスト | M2-09 | |
+| M2-10 | 絵文字のショートコード（Markdig の `UseEmojiAndSmiley`。顔文字は変換しない） | テスト | M2-09 | 2026-12-03 |
 | M2-10a | アラート（`> [!NOTE]` など） | テスト | M2-09 | |
 | M2-11 | 数式（`$...$`、`$$...$$`）を KaTeX 用の要素で出力する | テスト | M2-09 | |
 | M2-12 | ` ```mermaid ` を Mermaid 用の要素で出力する | テスト | M2-09 | |

@@ -50,6 +50,20 @@ Public Class MarkdownConverterTests
         StringAssert.Contains(html, "注の文")
     End Sub
 
+    ''' <summary>絵文字のショートコード（M2-10）。顔文字・知らない名前・コードの中は変換しない。</summary>
+    <TestMethod>
+    Public Sub ConvertsEmojiShortcodes()
+        StringAssert.Contains(MarkdownConverter.ToHtml("笑顔 :smile: と :+1:"), "笑顔 " & Char.ConvertFromUtf32(&H1F604) & " と " & Char.ConvertFromUtf32(&H1F44D))
+        StringAssert.Contains(MarkdownConverter.ToHtml(":tada: 完了"), Char.ConvertFromUtf32(&H1F389))
+        ' 文字に置き換えるだけで、タグ・属性は足さない（サニタイズの前提を広げない）
+        Assert.AreEqual("<p>" & Char.ConvertFromUtf32(&H1F604) & "</p>" & vbLf, MarkdownConverter.ToHtml(":smile:"))
+        Dim smiley As String = MarkdownConverter.ToHtml("顔文字 :) と ;-) と :D")
+        StringAssert.Contains(smiley, "顔文字 :) と ;-) と :D")
+        StringAssert.Contains(MarkdownConverter.ToHtml("知らない :not-an-emoji-name: のまま"), ":not-an-emoji-name:")
+        StringAssert.Contains(MarkdownConverter.ToHtml("`:smile:`"), "<code>:smile:</code>")
+        StringAssert.Contains(MarkdownConverter.ToHtml("```" & vbLf & ":smile:" & vbLf & "```"), ":smile:")
+    End Sub
+
     ''' <summary>生の HTML はそのまま出す（変換では消さない。表示の前のサニタイズ〔M2-17〕で除く）。</summary>
     <TestMethod>
     Public Sub KeepsRawHtmlForTheSanitizer()
