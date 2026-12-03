@@ -106,6 +106,48 @@ Public Class LocationProbeTests
         End Try
     End Sub
 
+    ''' <summary>
+    ''' 終わった確かめが一覧に残っていても（取り除く処理がまだ動いていない）、その古い結果を返さずに確かめ直す（M2-00a の不具合の修正。決定的に
+    ''' 再現する）。
+    ''' </summary>
+    <TestMethod>
+    Public Sub IgnoresCompletedChecksLeftPending()
+        Dim reader As ScriptedReader = NewReader()
+        reader.Entries("C:\new.md") = New FileEntry("new.md", FileAttributes.Archive, 1, DateTime.MinValue)
+        Dim probe As New LocationProbe(reader, reader, Nothing)
+        probe.LeaveCompletedForTest("C:\new.md", New LocationProbeResult(LocationStatus.Missing, Nothing))
+        Assert.AreEqual(LocationStatus.Available, probe.CheckAsync("C:\new.md", TimeSpan.FromSeconds(10)).Result.Status)
+        Assert.AreEqual(1, reader.Reads)
+    End Sub
+
+    ''' <summary>確かめている途中のパスを、多くのスレッドから同時に確かめても、読みに行くのは 1 回（重ねて確かめない）。</summary>
+    <TestMethod>
+    Public Sub StartsOneCheckForConcurrentCallers()
+        Dim reader As ScriptedReader = NewReader()
+        reader.Blocked.Add("C:\work\a.md")
+        Try
+            Dim probe As New LocationProbe(reader, reader, Nothing)
+            Using ready As New CountdownEvent(16), go As New ManualResetEventSlim(False)
+                ' Task.Run は中の Task をほどくので、ほどかない StartNew で、それぞれ専用のスレッドから同時に呼ぶ
+                Dim callers As Task(Of Task(Of LocationProbeResult))() = Enumerable.Range(0, 16).Select(
+                    Function(i) Task.Factory.StartNew(Function()
+                                                          ready.Signal()
+                                                          go.Wait()
+                                                          Return probe.Start("C:\work\a.md")
+                                                      End Function, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default)).ToArray()
+                ready.Wait(TimeSpan.FromSeconds(10))
+                go.Set()
+                Task.WaitAll(callers)
+                Assert.AreEqual(1, callers.Select(Function(c) c.Result).Distinct().Count(), "同じ確かめを共有する")
+            End Using
+            Assert.IsTrue(SpinWait.SpinUntil(Function() reader.Reads = 1, TimeSpan.FromSeconds(5)))
+            Thread.Sleep(100)
+            Assert.AreEqual(1, reader.Reads, "読みに行くのは 1 回")
+        Finally
+            reader.Gate.Set()
+        End Try
+    End Sub
+
     ''' <summary>すぐに終わる確かめも、終わった後は使い回さない（次の確かめで読み直す。ファイルを作った・つながり直した後に、古い結果を返さない）。</summary>
     <TestMethod>
     Public Sub RereadsAfterFastChecks()

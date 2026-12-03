@@ -47,7 +47,11 @@ Namespace FileSystem
         Private ReadOnly _attributes As IFileAttributesReader
         Private ReadOnly _isInUnavailableRoot As Func(Of String, Boolean)
         Private ReadOnly _log As ILog
-        Private ReadOnly _pending As New ConcurrentDictionary(Of String, Task(Of LocationProbeResult))(StringComparer.OrdinalIgnoreCase)
+        ''' <summary>
+        ''' 確かめている途中のパスと、その確かめ。Lazy に包んで、並べて登録しても確かめを 1 回だけ始める（ConcurrentDictionary.GetOrAdd は、競ったときに
+        ''' 作る関数を複数回呼ぶことがあり、負けた側の確かめが重ねて動くため）。
+        ''' </summary>
+        Private ReadOnly _pending As New ConcurrentDictionary(Of String, Lazy(Of Task(Of LocationProbeResult)))(StringComparer.OrdinalIgnoreCase)
 
         ''' <param name="entries">項目の情報を読む（本体の Platform の実装。テストでは偽物）。</param>
         ''' <param name="attributes">見つからないときに、ドライブ・共有の有無を読む。</param>
@@ -68,15 +72,29 @@ Namespace FileSystem
         Public Function Start(path As String, Optional readInsideUnavailableRoot As Boolean = False) As Task(Of LocationProbeResult)
             If String.IsNullOrEmpty(path) Then Throw New ArgumentException("パスが空です。", NameOf(path))
             If Not readInsideUnavailableRoot AndAlso _isInUnavailableRoot IsNot Nothing AndAlso _isInUnavailableRoot(path) Then Return Task.FromResult(UnavailableResult)
-            Dim check As Task(Of LocationProbeResult) = _pending.GetOrAdd(path, AddressOf Begin)
-            ' すぐに終わった確かめは、取り除く処理（Begin の ContinueWith）が登録より先に動いて残ることがある。残すと、古い結果を返し続けるので外す
-            If check.IsCompleted Then RemovePending(path, check)
-            Return check
+            Dim created As Lazy(Of Task(Of LocationProbeResult)) = NewPending(path)
+            Dim entry As Lazy(Of Task(Of LocationProbeResult)) = _pending.GetOrAdd(path, created)
+            ' ほかの呼び出しが始めて終わった確かめが残っていることがある（取り除く処理〔NewPending の ContinueWith〕がまだ動いていない）。その古い
+            ' 結果は返さず、外して始め直す（ファイルを作った・つながり直した後に、古い結果を返さない。始め直すのは 1 回だけ）
+            If Not ReferenceEquals(entry, created) AndAlso entry.Value.IsCompleted Then
+                RemovePending(path, entry)
+                created = NewPending(path)
+                entry = _pending.GetOrAdd(path, created)
+            End If
+            ' この呼び出しで始めた確かめがすぐに終わったときは、次の呼び出しのために外す
+            If entry.Value.IsCompleted Then RemovePending(path, entry)
+            Return entry.Value
         End Function
 
-        Private Sub RemovePending(path As String, check As Task(Of LocationProbeResult))
-            DirectCast(_pending, ICollection(Of KeyValuePair(Of String, Task(Of LocationProbeResult)))).Remove(
-                New KeyValuePair(Of String, Task(Of LocationProbeResult))(path, check))
+        ''' <summary>path の確かめを外す（entry が今も登録されているものと同じときだけ。ほかの呼び出しが登録した新しい確かめは外さない）。</summary>
+        Private Sub RemovePending(path As String, entry As Lazy(Of Task(Of LocationProbeResult)))
+            DirectCast(_pending, ICollection(Of KeyValuePair(Of String, Lazy(Of Task(Of LocationProbeResult))))).Remove(
+                New KeyValuePair(Of String, Lazy(Of Task(Of LocationProbeResult)))(path, entry))
+        End Sub
+
+        ''' <summary>終わった確かめを、確かめている途中の一覧に残す（取り除く処理がまだ動いていない状態を作る。テスト用）。</summary>
+        Friend Sub LeaveCompletedForTest(path As String, result As LocationProbeResult)
+            _pending(path) = New Lazy(Of Task(Of LocationProbeResult))(Function() Task.FromResult(result))
         End Sub
 
         ''' <summary>paths を並べて確かめ、timeout まで待つ（呼んだスレッドを塞ぐので、UI スレッドからは呼ばない）。パス（大文字小文字を区別しない）→ 結果。</summary>
@@ -125,11 +143,19 @@ Namespace FileSystem
             End Select
         End Function
 
-        ''' <summary>確かめを UI スレッドの外で始め、終わったら確かめている途中の一覧から外す。</summary>
-        Private Function Begin(path As String) As Task(Of LocationProbeResult)
-            Dim check As Task(Of LocationProbeResult) = Task.Run(Function() Probe(path))
-            check.ContinueWith(Sub(done) RemovePending(path, check), TaskScheduler.Default)
-            Return check
+        ''' <summary>
+        ''' 確かめの登録を作る。確かめは、登録が決まって最初に値を読んだときに UI スレッドの外で始め、終わったら確かめている途中の一覧から外す
+        ''' （登録で負けた側の Lazy は読まれないので、確かめは始まらない）。
+        ''' </summary>
+        Private Function NewPending(path As String) As Lazy(Of Task(Of LocationProbeResult))
+            Dim entry As Lazy(Of Task(Of LocationProbeResult)) = Nothing
+            entry = New Lazy(Of Task(Of LocationProbeResult))(
+                Function()
+                    Dim check As Task(Of LocationProbeResult) = Task.Run(Function() Probe(path))
+                    check.ContinueWith(Sub(done) RemovePending(path, entry), TaskScheduler.Default)
+                    Return check
+                End Function)
+            Return entry
         End Function
 
         Private Function Probe(path As String) As LocationProbeResult
