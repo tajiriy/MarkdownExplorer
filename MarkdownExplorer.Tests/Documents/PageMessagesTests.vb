@@ -245,6 +245,21 @@ Public Class PageMessagesTests
         Next
     End Sub
 
+    ''' <summary>今見えている先頭の行を頼み、返った行を読む（M2-54）。番号のないもの・負の行・型の違うものは受けない。</summary>
+    <TestMethod>
+    Public Sub BuildsAndReadsTopLineMessages()
+        Assert.AreEqual("topline", CStr(JObject.Parse(PageMessages.TopLineRequest())("type")))
+        Dim top As PageTopLine = PageMessages.ReadTopLine("{""type"":""topline"",""sequence"":3,""line"":42}")
+        Assert.AreEqual(3, top.Sequence)
+        Assert.AreEqual(42, top.Line)
+        Assert.AreEqual(0, PageMessages.ReadTopLine("{""type"":""topline"",""sequence"":3,""line"":0}").Line)
+        For Each json As String In {"{""type"":""topline"",""sequence"":null,""line"":1}", "{""type"":""topline"",""sequence"":1,""line"":-1}",
+                                    "{""type"":""topline"",""sequence"":1,""line"":""1""}", "{""type"":""topline"",""sequence"":1,""line"":1.5}",
+                                    "{""type"":""findtext"",""sequence"":1,""line"":1}", "{type:", Nothing}
+            Assert.IsNull(PageMessages.ReadTopLine(json), If(json, "(Nothing)"))
+        Next
+    End Sub
+
     ''' <summary>独自 CSS を送る（M2-46）。文字のまま JSON に入れる（Nothing は空にして外す）。</summary>
     <TestMethod>
     Public Sub BuildsStyleMessages()

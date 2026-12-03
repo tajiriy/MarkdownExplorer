@@ -52,6 +52,9 @@ Partial Public Class ExplorerForm
             Case Keys.Control Or Keys.Shift Or Keys.P
                 ' ピン留め・解除（02 §4.2、M1-93）
                 Return AddressOf TogglePinForSelection
+            Case Keys.Control Or Keys.Shift Or Keys.E
+                ' 外部エディタで開く（02 §8、M2-54）
+                Return AddressOf OpenSelectionInEditor
             Case Keys.Control Or Keys.N
                 ' 標準エクスプローラと同じく、今のフォルダを新しいウィンドウで開く
                 Return Sub() OpenNewWindow(If(String.IsNullOrEmpty(CurrentFolder), Nothing, CurrentFolder))

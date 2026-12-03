@@ -166,6 +166,26 @@ Friend NotInheritable Class MarkdownPage
         End Get
     End Property
 
+    ''' <summary>今見えている先頭の行を待っている（届いたら、今の本文のものなら行を、そうでなければ 0 を入れる）。</summary>
+    Private _topLine As TaskCompletionSource(Of Integer)
+
+    ''' <summary>
+    ''' 今見えている先頭の行（1 から）を、ページに尋ねる（外部エディタで、表示中の位置の行で開く。M2-54）。Markdown の本文を出していない・timeout ミリ秒のうちに
+    ''' 返事がない・ページの準備ができていないときは 0。UI スレッドで呼ぶ。
+    ''' </summary>
+    Friend Async Function RequestTopLineAsync(timeout As Integer) As Task(Of Integer)
+        If Not _onTemplate OrElse Not _readyReceived OrElse _returningToTemplate Then Return 0
+        If _topLine IsNot Nothing Then _topLine.TrySetResult(0)
+        ' 返事を受けたハンドラの中で、待っている側の続きを動かさない（後に回す）
+        Dim pending As New TaskCompletionSource(Of Integer)(TaskCreationOptions.RunContinuationsAsynchronously)
+        _topLine = pending
+        Send(PageMessages.TopLineRequest())
+        Dim finished As Task = Await Task.WhenAny(pending.Task, Task.Delay(timeout))
+        If _topLine Is pending Then _topLine = Nothing
+        If finished IsNot pending.Task Then Return 0
+        Return pending.Task.Result
+    End Function
+
     ''' <summary>
     ''' ページ内検索（M2-47）。本文の文字を頼む（<see cref="FindTextReceived"/> で届く）。ページの準備がまだ・入れ物へ戻る途中なら、準備ができたときに
     ''' 本文の後に頼む（先に送っても、読み込み中のページには届かないため）。
@@ -300,6 +320,13 @@ Friend NotInheritable Class MarkdownPage
                 ' マウスのサイドボタン（ページの上では、ホストの WM_APPCOMMAND に来ない。M2-04・M2-26）
                 Dim back As Boolean? = PageMessages.ReadNavigate(json)
                 If back.HasValue AndAlso NavigateRequested IsNot Nothing Then NavigateRequested.Invoke(back.Value)
+            Case "topline"
+                ' 今見えている先頭の行（M2-54）。今の本文のものだけを受ける
+                Dim top As PageTopLine = PageMessages.ReadTopLine(json)
+                Dim pendingTop As TaskCompletionSource(Of Integer) = _topLine
+                If pendingTop Is Nothing OrElse top Is Nothing OrElse top.Sequence <> _sequence Then Return
+                _topLine = Nothing
+                pendingTop.TrySetResult(top.Line)
             Case "findtext"
                 ' ページ内検索の本文の文字（M2-47）。今の本文のものだけを受ける
                 Dim text As PageFindText = PageMessages.ReadFindText(json)

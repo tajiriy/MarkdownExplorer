@@ -304,6 +304,34 @@ Partial Class ExplorerForm
         Return WindowKeyAction(keyData)
     End Function
 
+    ''' <summary>
+    ''' 選んでいるファイル（1 つだけのとき。フォルダは除く）を、外部エディタで開く（Ctrl+Shift+E。02 §8。M2-54）。プレビューにその Markdown を出していれば、
+    ''' プレビューで今見えている先頭の行で開く（なければ 1 行目）。開けなければステータスバーに出す。
+    ''' </summary>
+    Private Async Sub OpenSelectionInEditor()
+        Try
+            Dim target As PreviewTarget = SelectedPreviewTarget()
+            Dim isFile As Boolean = target.Kind <> PreviewKind.None AndAlso target.Kind <> PreviewKind.Multiple AndAlso target.Kind <> PreviewKind.Folder AndAlso
+                                   target.Kind <> PreviewKind.Unreachable
+            If IsDisposed OrElse Not isFile OrElse String.IsNullOrEmpty(target.Path) Then
+                MessageLabel.Text = "外部エディタで開くファイルを 1 つ選んでください"
+                Return
+            End If
+            Dim line As Integer = 1
+            If _previewReady AndAlso _previewPage IsNot Nothing AndAlso target.Kind = PreviewKind.Markdown AndAlso _previewStamp IsNot Nothing AndAlso target.SameAs(_shownTarget) Then
+                Dim top As Integer = Await _previewPage.RequestTopLineAsync(500)
+                If top > 0 Then line = top
+            End If
+            If IsDisposed Then Return
+            Dim problem As String = Await EditorLauncher.OpenAsync(target.Path, line)
+            If problem IsNot Nothing AndAlso Not IsDisposed Then MessageLabel.Text = problem
+        Catch ex As Exception
+            ' 想定外（記録して知らせる。Async Sub の外へ出さない）
+            AppServices.Log.Write(LogLevel.Error, "外部エディタで開けなかった", ex)
+            If Not IsDisposed Then MessageLabel.Text = "外部エディタで開けませんでした（ログを確認してください）"
+        End Try
+    End Sub
+
     ''' <summary>プレビューの表示の倍率（1.0 が 100%。このウィンドウの間だけ。M2-45a）。</summary>
     Private _previewZoom As Double = ZoomLevels.Normal
 

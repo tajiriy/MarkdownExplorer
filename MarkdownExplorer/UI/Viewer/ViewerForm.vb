@@ -554,6 +554,8 @@ Public Class ViewerForm
                 Return AddressOf ResetZoom
             Case Keys.Control Or Keys.Shift Or Keys.O
                 Return AddressOf LocateDocument
+            Case Keys.Control Or Keys.Shift Or Keys.E
+                Return AddressOf OpenInEditor
             Case Keys.Control Or Keys.Shift Or Keys.C
                 Return AddressOf CopyDocumentPath
             Case Keys.Control Or Keys.B
@@ -603,6 +605,34 @@ Public Class ViewerForm
         Activate()
         OpenDocument(path)
         AppServices.RecordUsage(path, False)
+    End Sub
+
+    ' ---- 外部エディタで開く（03 §2 の [Edit]・03 §5.2・02 §8。M2-54） ----
+
+    Private Sub EditButton_Click(sender As Object, e As EventArgs) Handles EditButton.Click
+        OpenInEditor()
+    End Sub
+
+    ''' <summary>
+    ''' 表示中の文書を、外部エディタで、今見えている先頭の行で開く（Ctrl+Shift+E）。行はページに尋ね、わからなければ 1 行目。開けなければステータスバーに出す。
+    ''' </summary>
+    Private Async Sub OpenInEditor()
+        Try
+            Dim path As String = _history.Current
+            If IsDisposed OrElse path Is Nothing Then Return
+            Dim line As Integer = 1
+            If _viewerReady AndAlso _page IsNot Nothing AndAlso _showingDocument Then
+                Dim top As Integer = Await _page.RequestTopLineAsync(500)
+                If top > 0 Then line = top
+            End If
+            If IsDisposed Then Return
+            Dim problem As String = Await EditorLauncher.OpenAsync(path, line)
+            If problem IsNot Nothing AndAlso Not IsDisposed Then MessageLabel.Text = problem
+        Catch ex As Exception
+            ' 想定外（記録して知らせる。Async Sub の外へ出さない）
+            AppServices.Log.Write(LogLevel.Error, "ビューワ: 外部エディタで開けなかった", ex)
+            If Not IsDisposed Then MessageLabel.Text = "外部エディタで開けませんでした（ログを確認してください）"
+        End Try
     End Sub
 
     ' ---- ファイルの場所を開く（03 §2 の [Locate]・03 §5.2。M2-49） ----

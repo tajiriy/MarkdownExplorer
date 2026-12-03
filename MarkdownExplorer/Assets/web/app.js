@@ -743,6 +743,12 @@
       if (typeof message.id === 'string' && scrollToFragment(message.id)) keepScrollWhileSettling(captureScroll());
       return;
     }
+    // 今見えている先頭の行（外部エディタで、表示中の位置の行で開く。M2-54）。Markdown の本文を出していなければ、番号なしで返す
+    if (message.type === 'topline') {
+      const top = findSequence === null ? null : captureScroll();
+      window.chrome.webview.postMessage({ type: 'topline', sequence: findSequence, line: top ? top.line : 0 });
+      return;
+    }
     // ページ内検索（M2-47）。本文は変えないので、描画は止めない。Markdown の本文を出していないとき（番号がない）は、文字を返さない
     if (message.type === 'findtext') {
       window.chrome.webview.postMessage({ type: 'findtext', sequence: findSequence, text: findSequence === null ? '' : collectFindText() });

@@ -152,6 +152,7 @@
     <Compile Include="UI\Controls\CheckTreeView.vb">
       <SubType>Component</SubType>
     </Compile>
+    <Compile Include="UI\Controls\EditorLauncher.vb" />
     <Compile Include="UI\Controls\LocalFileServer.vb" />
     <Compile Include="UI\Controls\MarkdownPage.vb" />
     <Compile Include="UI\Controls\UserStyles.vb" />

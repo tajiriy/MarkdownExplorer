@@ -172,6 +172,29 @@ Namespace Documents
             Return Serialize(New JObject From {{"type", "findmove"}, {"sequence", sequence}, {"index", index}})
         End Function
 
+        ''' <summary>今見えている先頭の行を返してもらう（外部エディタで、表示中の位置の行で開く。M2-54。ページは <c>topline</c> で返す）。</summary>
+        Public Shared Function TopLineRequest() As String
+            Return Serialize(New JObject From {{"type", "topline"}})
+        End Function
+
+        ''' <summary>
+        ''' ページが返した今見えている先頭の行（<c>topline</c>。M2-54）を読む。番号は 1 以上の整数、行は 0 以上の整数（0 はわからない）だけを受ける。
+        ''' Markdown の本文を出していない（番号がない）・形が崩れているときは Nothing。
+        ''' </summary>
+        Public Shared Function ReadTopLine(json As String) As PageTopLine
+            If KindOf(json) <> "topline" Then Return Nothing
+            Dim message As JObject = DirectCast(JToken.Parse(json), JObject)
+            Dim sequence As JValue = TryCast(message("sequence"), JValue)
+            If sequence Is Nothing OrElse Not TypeOf sequence.Value Is Long Then Return Nothing
+            Dim number As Long = DirectCast(sequence.Value, Long)
+            If number < 1 OrElse number > Integer.MaxValue Then Return Nothing
+            Dim line As JValue = TryCast(message("line"), JValue)
+            If line Is Nothing OrElse Not TypeOf line.Value Is Long Then Return Nothing
+            Dim value As Long = DirectCast(line.Value, Long)
+            If value < 0 OrElse value > Integer.MaxValue Then Return Nothing
+            Return New PageTopLine(CInt(number), CInt(value))
+        End Function
+
         ''' <summary>ページ内検索の強調を消す（M2-47）。</summary>
         Public Shared Function FindClear() As String
             Return Serialize(New JObject From {{"type", "findclear"}})
@@ -332,6 +355,22 @@ Namespace Documents
         Private Shared Function Serialize(message As JObject) As String
             Return message.ToString(Formatting.None)
         End Function
+
+    End Class
+
+    ''' <summary>ページが返した今見えている先頭の行（<see cref="PageMessages.ReadTopLine"/>。M2-54）。</summary>
+    Public NotInheritable Class PageTopLine
+
+        Friend Sub New(sequence As Integer, line As Integer)
+            Me.Sequence = sequence
+            Me.Line = line
+        End Sub
+
+        ''' <summary>本文の番号。</summary>
+        Public ReadOnly Property Sequence As Integer
+
+        ''' <summary>行（1 から。0 はわからない）。</summary>
+        Public ReadOnly Property Line As Integer
 
     End Class
 
