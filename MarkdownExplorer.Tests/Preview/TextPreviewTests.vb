@@ -1,4 +1,5 @@
 ﻿Imports MarkdownExplorer.Core.Preview
+Imports MarkdownExplorer.Core.Settings
 Imports Microsoft.VisualStudio.TestTools.UnitTesting
 
 ''' <summary>テキスト・コードのプレビュー（02 §6.1・§6.2。M2-32）。</summary>
@@ -21,6 +22,18 @@ Public Class TextPreviewTests
         Assert.IsNull(TextPreview.LanguageFor("C:\src\a.unknown"))
         Assert.IsNull(TextPreview.LanguageFor(""))
         Assert.IsNull(TextPreview.LanguageFor(Nothing))
+    End Sub
+
+    ''' <summary>HTML ファイルは、既定の設定でテキスト・コードとしてソースを出し、XML として色を付ける（描画しない。M2-35）。</summary>
+    <TestMethod>
+    Public Sub ShowsHtmlAsSource()
+        Dim settings As New PreviewSettings()
+        CollectionAssert.Contains(settings.TextExtensions, ".html")
+        CollectionAssert.Contains(settings.TextExtensions, ".htm")
+        For Each name As String In {"C:\site\index.html", "C:\site\OLD.HTM"}
+            Assert.AreEqual(PreviewKind.Text, PreviewTarget.ForItem(name, False, 10, DateTime.MinValue, {".md"}, textExtensions:=settings.TextExtensions).Kind, name)
+            Assert.AreEqual("xml", TextPreview.LanguageFor(name), name)
+        Next
     End Sub
 
     ''' <summary>256KB（文字数）を超えたら色を付けない。</summary>
