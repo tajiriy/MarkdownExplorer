@@ -62,6 +62,7 @@ Partial Class ExplorerForm
         Me.MessageLabel = New System.Windows.Forms.ToolStripStatusLabel()
         Me.IndexStatusLabel = New System.Windows.Forms.ToolStripStatusLabel()
         Me.WatchStatusLabel = New System.Windows.Forms.ToolStripStatusLabel()
+        Me.FolderWatchLabel = New System.Windows.Forms.ToolStripStatusLabel()
         Me.ScanStatusLabel = New System.Windows.Forms.ToolStripStatusLabel()
         Me.WatchRefreshTimer = New System.Windows.Forms.Timer(Me.components)
         Me.SearchDelayTimer = New System.Windows.Forms.Timer(Me.components)
@@ -440,7 +441,7 @@ Partial Class ExplorerForm
         '
         'StatusBar
         '
-        Me.StatusBar.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.ItemCountLabel, Me.SelectionLabel, Me.MessageLabel, Me.IndexStatusLabel, Me.WatchStatusLabel, Me.ScanStatusLabel})
+        Me.StatusBar.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.ItemCountLabel, Me.SelectionLabel, Me.MessageLabel, Me.IndexStatusLabel, Me.WatchStatusLabel, Me.FolderWatchLabel, Me.ScanStatusLabel})
         Me.StatusBar.Location = New System.Drawing.Point(0, 717)
         Me.StatusBar.Name = "StatusBar"
         Me.StatusBar.Size = New System.Drawing.Size(1184, 24)
@@ -472,6 +473,11 @@ Partial Class ExplorerForm
         '
         Me.WatchStatusLabel.Name = "WatchStatusLabel"
         Me.WatchStatusLabel.Size = New System.Drawing.Size(0, 19)
+        '
+        'FolderWatchLabel
+        '
+        Me.FolderWatchLabel.Name = "FolderWatchLabel"
+        Me.FolderWatchLabel.Size = New System.Drawing.Size(0, 19)
         '
         'ScanStatusLabel
         '
@@ -698,6 +704,7 @@ Partial Class ExplorerForm
     Friend WithEvents MessageLabel As System.Windows.Forms.ToolStripStatusLabel
     Friend WithEvents IndexStatusLabel As System.Windows.Forms.ToolStripStatusLabel
     Friend WithEvents WatchStatusLabel As System.Windows.Forms.ToolStripStatusLabel
+    Friend WithEvents FolderWatchLabel As System.Windows.Forms.ToolStripStatusLabel
     Friend WithEvents ScanStatusLabel As System.Windows.Forms.ToolStripStatusLabel
     Friend WithEvents WatchRefreshTimer As System.Windows.Forms.Timer
     Friend WithEvents SearchDelayTimer As System.Windows.Forms.Timer

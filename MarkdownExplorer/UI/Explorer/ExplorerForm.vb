@@ -845,7 +845,8 @@ Public Class ExplorerForm
             AppServices.Log.Write(If(expected, LogLevel.Warning, LogLevel.Error), "フォルダの変更を監視できない: " & path, ex)
             If Not IsDisposed AndAlso String.Equals(path, _watchedPath, StringComparison.OrdinalIgnoreCase) Then
                 _watchedPath = Nothing
-                WatchStatusLabel.Text = "変更を監視していません"
+                ' 索引の状態（WatchStatusLabel。M1-61）とは別の欄に出す（フォルダを移るたびに、索引の監視・未接続の表示を消さないように）
+                FolderWatchLabel.Text = "このフォルダの変更を監視していません"
             End If
             Return
         End Try
@@ -855,7 +856,7 @@ Public Class ExplorerForm
             Return
         End If
         _folderWatcher = watcher
-        WatchStatusLabel.Text = ""
+        FolderWatchLabel.Text = ""
     End Sub
 
     ''' <summary>監視を作って有効にする（フォルダを開く。UI スレッドから呼ばない）。イベントはスレッドプールで起きる。</summary>
