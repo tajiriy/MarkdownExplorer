@@ -619,14 +619,16 @@ Namespace Index
             _monitor.Start()
             _timer = New Thread(AddressOf ScheduleLoop) With {.IsBackground = True, .Name = "MarkdownExplorer.IndexSchedule", .Priority = ThreadPriority.BelowNormal}
             _timer.Start()
+            ' 定期の保存を、起動時のスキャンの前に始める（遅い NAS の初回スキャンなどが長くても、10 分ごとに保存する。M1 のレビュー。スキャンの途中の
+            ' 保存では、スキャンし終えていないルートの設定のハッシュは空か前のままなので、次の起動で取り直せる。04 §4.5。読めなかったスナップショットも、
+            ' ここから先は今の索引で上書きしてよい）
+            _saver = New Thread(AddressOf SaveLoop) With {.IsBackground = True, .Name = "MarkdownExplorer.IndexSave", .Priority = ThreadPriority.BelowNormal}
+            _saver.Start()
             RunRescans(toScan, token)
 
             ' 5. スナップショットがなかった・捨てたなら、書き直す（壊れたファイルを毎回確かめて捨てないように）。取り消された（終了中）なら書かない
             token.ThrowIfCancellationRequested()
             If loadStatus = SnapshotLoadStatus.NotFound OrElse loadStatus = SnapshotLoadStatus.Discarded Then SaveSnapshot()
-            ' 定期の保存を始める（読めなかったスナップショットも、ここから先は今の索引で上書きしてよい）
-            _saver = New Thread(AddressOf SaveLoop) With {.IsBackground = True, .Name = "MarkdownExplorer.IndexSave", .Priority = ThreadPriority.BelowNormal}
-            _saver.Start()
             _log.Write(LogLevel.Info, String.Format(Globalization.CultureInfo.InvariantCulture, "索引の起動の流れを終えた: {0} 件、{1:F1} 秒",
                                                     store.Read(Function(current) current.Count - current.DeletedCount), watch.Elapsed.TotalSeconds))
         End Sub
