@@ -9,7 +9,7 @@ Partial Public Class ExplorerForm
     ''' <summary>
     ''' M1 の範囲のショートカット（03 §5.1）。処理したら True。
     ''' Ctrl+F／Ctrl+E／F3: 検索ボックスへ（文字を全選択）。Ctrl+1〜4: 検索モード。Ctrl+Shift+F: 検索範囲の切替。Alt+D／Ctrl+L／F4: アドレスバーを編集。
-    ''' Ctrl+W: ウィンドウを閉じる。Ctrl+A: 一覧ですべて選ぶ（一覧にフォーカスがあるときだけ。テキスト入力では、その場の動作）。
+    ''' Ctrl+W: ウィンドウを閉じる。Ctrl+A: 一覧ですべて選ぶ（一覧にフォーカスがあるときだけ。テキスト入力では、その場の動作）。Ctrl+,: 設定（M1-99）。
     ''' </summary>
     Private Function ProcessShortcutKey(keyData As Keys) As Boolean
         Select Case keyData
@@ -40,6 +40,10 @@ Partial Public Class ExplorerForm
             Case Keys.Control Or Keys.W
                 Close()
                 Return True
+            Case Keys.Control Or Keys.Oemcomma
+                ' 設定ウィンドウ（02 §10、M1-99）
+                OpenSettings()
+                Return True
             Case Keys.Control Or Keys.A
                 If Not ItemList.Focused Then Return False
                 SelectAllItems()
@@ -47,6 +51,16 @@ Partial Public Class ExplorerForm
         End Select
         Return False
     End Function
+
+    ''' <summary>設定ウィンドウを開く（1 つだけ。ホストが開いて数える）。</summary>
+    Private Sub OpenSettings()
+        Dim host As HostForm = My.Application.Host
+        If host IsNot Nothing Then host.OpenSettingsWindow()
+    End Sub
+
+    Private Sub SettingsButton_Click(sender As Object, e As EventArgs) Handles SettingsButton.Click
+        OpenSettings()
+    End Sub
 
     ''' <summary>検索ボックスへ移り、文字を全選択する（標準エクスプローラと同じ。続けて打つと置き換わる）。</summary>
     Private Sub FocusSearchBox()

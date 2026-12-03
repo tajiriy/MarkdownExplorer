@@ -1,0 +1,195 @@
+﻿Imports MarkdownExplorer.Core.Logging
+
+''' <summary>
+''' 設定ウィンドウ（02 §10、03 §3、M1-99）。左にページの一覧、右にページ、下に OK／キャンセル／適用。1 つだけ開き、モードレスで、タスクバーに出る
+''' （ホストが見えるウィンドウとして数える。04 §10）。ページの一覧はすべて出し、まだ作っていないページは選べない（07 §1 #70・#94）。
+''' OK・適用で、ページの変更を確かめてから設定に書き、すぐ保存する。設定ファイルを読めなかった起動では、保存しない旨を出し、ページは変えられない。
+''' 配置と表示文字列はデザイナにあり、ここにはページの切り替えと確定の流れだけを書く。
+''' </summary>
+Public Class SettingsForm
+
+    ''' <summary>一覧の並びのページ（まだ作っていないページは Nothing）。</summary>
+    Private _pages As Control()
+
+    ''' <summary>今出しているページの番号。</summary>
+    Private _currentIndex As Integer = -1
+
+    ''' <summary>適用している途中（重ねて適用しない）。</summary>
+    Private _applying As Boolean
+
+    ''' <summary>確かめずに閉じてよい（OK で適用した後・キャンセル）。</summary>
+    Private _closeWithoutAsking As Boolean
+
+    Public Sub New()
+        InitializeComponent()
+    End Sub
+
+    Private Sub SettingsForm_Load(sender As Object, e As EventArgs) Handles MyBase.Load
+        ' 一覧の並び（デザイナの Items と同じ順）: 全般・索引・検索・クイックアクセス・プレビュー・ビューワ・外部アプリ・関連付け・ショートカット
+        _pages = {Nothing, IndexPage, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing}
+        ' 行の高さは DPI に合わせる（オーナー描画の ItemHeight は、WinForms が合わせない）
+        PageList.ItemHeight = PageList.Font.Height + LogicalToDeviceUnits(10)
+        For Each page As ISettingsPage In SettingsPages()
+            page.LoadFrom(AppServices.Settings)
+            AddHandler page.DirtyChanged, AddressOf Page_DirtyChanged
+        Next
+        If Not AppServices.CanSaveSettings Then
+            ' 設定ファイルを読めなかった起動。元のファイルを守るため保存しないので、変えられないようにする（04 §11）
+            ReadOnlyLabel.Visible = True
+            For Each page As Control In _pages
+                If page IsNot Nothing Then page.Enabled = False
+            Next
+        End If
+        PageList.SelectedIndex = Array.IndexOf(_pages, IndexPage)
+        UpdateApplyButton()
+    End Sub
+
+    ''' <summary>
+    ''' DPI が変わった（拡大率の違うモニターへ移った）。フォントは WinForms が拡大するので、その後でオーナー描画の行の高さを合わせ直す
+    ''' （このイベントは拡大の前に来る）。
+    ''' </summary>
+    Private Sub SettingsForm_DpiChanged(sender As Object, e As DpiChangedEventArgs) Handles MyBase.DpiChanged
+        BeginInvoke(New MethodInvoker(Sub() If Not IsDisposed Then PageList.ItemHeight = PageList.Font.Height + LogicalToDeviceUnits(10)))
+    End Sub
+
+    ''' <summary>作ってあるページ。</summary>
+    Private Function SettingsPages() As IEnumerable(Of ISettingsPage)
+        Return _pages.OfType(Of ISettingsPage)()
+    End Function
+
+    ''' <summary>ページの名前を描く（まだ作っていないページは薄く）。</summary>
+    Private Sub PageList_DrawItem(sender As Object, e As DrawItemEventArgs) Handles PageList.DrawItem
+        If e.Index < 0 Then Return
+        Dim available As Boolean = _pages IsNot Nothing AndAlso _pages(e.Index) IsNot Nothing
+        Dim selected As Boolean = (e.State And DrawItemState.Selected) <> 0 AndAlso available
+        e.Graphics.FillRectangle(If(selected, SystemBrushes.Highlight, SystemBrushes.Window), e.Bounds)
+        Dim color As Color = If(Not available, SystemColors.GrayText, If(selected, SystemColors.HighlightText, SystemColors.WindowText))
+        Dim bounds As Rectangle = Rectangle.FromLTRB(e.Bounds.Left + LogicalToDeviceUnits(8), e.Bounds.Top, e.Bounds.Right, e.Bounds.Bottom)
+        TextRenderer.DrawText(e.Graphics, CStr(PageList.Items(e.Index)), PageList.Font, bounds, color,
+                              TextFormatFlags.VerticalCenter Or TextFormatFlags.Left Or TextFormatFlags.EndEllipsis Or TextFormatFlags.NoPrefix)
+        If (e.State And DrawItemState.Focus) <> 0 Then e.DrawFocusRectangle()
+    End Sub
+
+    ''' <summary>ページを切り替える（まだ作っていないページは選べないので、前のページに戻す）。</summary>
+    Private Sub PageList_SelectedIndexChanged(sender As Object, e As EventArgs) Handles PageList.SelectedIndexChanged
+        Dim index As Integer = PageList.SelectedIndex
+        If _pages Is Nothing OrElse index < 0 OrElse index = _currentIndex Then Return
+        If _pages(index) Is Nothing Then
+            PageList.SelectedIndex = _currentIndex
+            Return
+        End If
+        _currentIndex = index
+        For i As Integer = 0 To _pages.Length - 1
+            If _pages(i) IsNot Nothing Then _pages(i).Visible = i = index
+        Next
+        PageTitleLabel.Text = CStr(PageList.Items(index))
+    End Sub
+
+    Private Sub Page_DirtyChanged(sender As Object, e As EventArgs)
+        UpdateApplyButton()
+    End Sub
+
+    Private Sub UpdateApplyButton()
+        ApplySettingsButton.Enabled = Not _applying AndAlso AppServices.CanSaveSettings AndAlso SettingsPages().Any(Function(page) page.IsDirty)
+    End Sub
+
+    ''' <summary>
+    ''' 変更を適用する（OK・適用）。変更のあるページを確かめ、誤りがあればそのページを出して止める。設定に書き、すぐ保存する（UI スレッドの外で。
+    ''' 終了時の保存と同じ口で 1 本ずつ書く）。適用したら True（変更がないときも True）。
+    ''' </summary>
+    Private Async Function ApplyAsync() As Task(Of Boolean)
+        If _applying Then Return False
+        Dim dirty As List(Of ISettingsPage) = SettingsPages().Where(Function(page) page.IsDirty).ToList()
+        If dirty.Count = 0 Then Return True
+        If Not AppServices.CanSaveSettings Then Return False
+        For Each page As ISettingsPage In dirty
+            If Not page.ValidateChanges() Then
+                PageList.SelectedIndex = Array.IndexOf(_pages, DirectCast(page, Control))
+                Return False
+            End If
+        Next
+        ' 保存している間は、ページ・一覧・OK を触れないようにする（保存の後で読み直すので、その間の編集が消えないように）
+        SetApplying(True)
+        Try
+            For Each page As ISettingsPage In dirty
+                page.ApplyTo(AppServices.Settings)
+            Next
+            Dim saved As Boolean = Await AppServices.SaveSettingsAsync()
+            If IsDisposed Then Return saved
+            If Not saved Then
+                ' 実行中の設定には反映したが、ファイルに書けなかった（使用中・書き込み拒否・ディスクがいっぱいなど。記録は保存する側が残している）
+                MessageBox.Show(Me, "設定をファイルに保存できませんでした。今回の起動の間だけ有効です（ログを確認してください）。", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning)
+                Return False
+            End If
+            AppServices.Log.Write(LogLevel.Info, "設定を適用して保存した")
+            For Each page As ISettingsPage In dirty
+                page.LoadFrom(AppServices.Settings)
+            Next
+            Return True
+        Catch ex As Exception
+            ' 想定外。記録して知らせ、ウィンドウは開いたままにする
+            AppServices.Log.Write(LogLevel.Error, "設定を適用できなかった", ex)
+            If Not IsDisposed Then MessageBox.Show(Me, "設定を適用できませんでした。" & vbCrLf & vbCrLf & ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error)
+            Return False
+        Finally
+            If Not IsDisposed Then SetApplying(False)
+        End Try
+    End Function
+
+    ''' <summary>適用している間は、ページ・一覧・OK・キャンセルを触れないようにする。</summary>
+    Private Sub SetApplying(applying As Boolean)
+        _applying = applying
+        ContentPanel.Enabled = Not applying
+        PageList.Enabled = Not applying
+        OkSettingsButton.Enabled = Not applying
+        CancelSettingsButton.Enabled = Not applying
+        UpdateApplyButton()
+    End Sub
+
+    Private Async Sub OkSettingsButton_Click(sender As Object, e As EventArgs) Handles OkSettingsButton.Click
+        If Not Await ApplyAsync() OrElse IsDisposed Then Return
+        _closeWithoutAsking = True
+        Close()
+    End Sub
+
+    ''' <summary>キャンセル（Esc も）。変更があれば、捨ててよいかを確かめる（既定は「いいえ」。Esc の押し間違いで、入力を失わないように。07 §1 #95）。</summary>
+    Private Sub CancelSettingsButton_Click(sender As Object, e As EventArgs) Handles CancelSettingsButton.Click
+        If _applying Then Return
+        If SettingsPages().Any(Function(page) page.IsDirty) AndAlso
+           MessageBox.Show(Me, "変更を適用せずに閉じますか？", Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) <> DialogResult.Yes Then
+            Return
+        End If
+        _closeWithoutAsking = True
+        Close()
+    End Sub
+
+    Private Async Sub ApplySettingsButton_Click(sender As Object, e As EventArgs) Handles ApplySettingsButton.Click
+        Await ApplyAsync()
+    End Sub
+
+    ''' <summary>
+    ''' 変更を残したまま閉じる（右上の閉じるボタンなど）ときは、適用するかを確かめる。ログオフ・アプリの終了のときは確かめない（変更は捨てる）。
+    ''' </summary>
+    Private Async Sub SettingsForm_FormClosing(sender As Object, e As FormClosingEventArgs) Handles MyBase.FormClosing
+        ' 適用している途中は閉じない（終わってから閉じ直す。重ねて確かめない）
+        If _applying AndAlso e.CloseReason = CloseReason.UserClosing Then
+            e.Cancel = True
+            Return
+        End If
+        If _closeWithoutAsking OrElse e.CloseReason <> CloseReason.UserClosing OrElse Not SettingsPages().Any(Function(page) page.IsDirty) Then Return
+        Select Case MessageBox.Show(Me, "変更を適用しますか？", Text, MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question)
+            Case DialogResult.Yes
+                ' 適用し終えてから閉じ直す（適用に失敗したら、開いたまま）
+                e.Cancel = True
+                If Await ApplyAsync() AndAlso Not IsDisposed Then
+                    _closeWithoutAsking = True
+                    Close()
+                End If
+            Case DialogResult.No
+                Return
+            Case Else
+                e.Cancel = True
+        End Select
+    End Sub
+
+End Class

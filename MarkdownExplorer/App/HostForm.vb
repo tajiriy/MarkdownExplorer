@@ -114,6 +114,27 @@ Public Class HostForm
         End Try
     End Sub
 
+    ''' <summary>
+    ''' 設定ウィンドウを開く（02 §10、M1-99。Ctrl+,・⚙）。1 つだけ開き、開いていれば前に出す。見えるウィンドウとして数える（設定ウィンドウだけが
+    ''' 残っているときは終了しない。04 §10）。開けなかったら記録して知らせる。
+    ''' </summary>
+    Friend Sub OpenSettingsWindow()
+        If _closingWindows OrElse IsDisposed Then Return
+        Dim existing As SettingsForm = _windows.OfType(Of SettingsForm)().FirstOrDefault(Function(window) Not window.IsDisposed)
+        If existing IsNot Nothing Then
+            If existing.WindowState = FormWindowState.Minimized Then Platform.NativeMethods.ShowWindow(existing.Handle, Platform.NativeMethods.SW_RESTORE)
+            existing.Activate()
+            Return
+        End If
+        Try
+            OpenWindow(New SettingsForm())
+        Catch ex As Exception
+            AppServices.Log.Write(LogLevel.Error, "設定ウィンドウを開けなかった", ex)
+            Dim logFolder As String = If(AppServices.Paths Is Nothing, Nothing, AppServices.Paths.LogsFolder)
+            MessageBox.Show(ErrorReport.UserMessage(ex, False, logFolder), "MarkdownExplorer", MessageBoxButtons.OK, MessageBoxIcon.Error)
+        End Try
+    End Sub
+
     ''' <summary>見えるウィンドウを開いて数える。開けなかったら数えず、ウィンドウを破棄する（例外は呼び出し側へ）。</summary>
     Friend Sub OpenWindow(window As Form)
         AddHandler window.FormClosed, AddressOf Window_FormClosed

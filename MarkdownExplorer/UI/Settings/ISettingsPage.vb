@@ -1,0 +1,24 @@
+﻿Imports MarkdownExplorer.Core.Settings
+
+''' <summary>
+''' 設定ウィンドウのページ（02 §10、M1-99）。ページは開いたときに今の設定を読み込み、利用者の変更を持つ。設定ウィンドウが OK・適用で、確かめてから
+''' 設定に書き、保存する。
+''' </summary>
+Friend Interface ISettingsPage
+
+    ''' <summary>まだ適用していない変更がある。</summary>
+    ReadOnly Property IsDirty As Boolean
+
+    ''' <summary>変更があるかが変わった（適用ボタンの有効・無効）。</summary>
+    Event DirtyChanged As EventHandler
+
+    ''' <summary>設定の今の値を、ページに入れる（開いたとき・適用した後。変更は捨てる）。</summary>
+    Sub LoadFrom(settings As AppSettings)
+
+    ''' <summary>変更を確かめる（入力の誤りがあれば知らせて False。設定には書かない）。</summary>
+    Function ValidateChanges() As Boolean
+
+    ''' <summary>変更を settings に書く（UI スレッドで呼ぶ。I/O はしない）。</summary>
+    Sub ApplyTo(settings As AppSettings)
+
+End Interface

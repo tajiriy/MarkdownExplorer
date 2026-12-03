@@ -358,13 +358,14 @@ Friend NotInheritable Class AppServices
     Private Shared ReadOnly SaveLock As New Object()
 
     ''' <summary>
-    ''' 設定を保存する（M1-25。最後のウィンドウが閉じたときにホストが呼ぶ）。今の設定の写しを呼んだスレッド（UI スレッド）で取り、
-    ''' 書き込みは UI スレッドの外で行う（書いている間に UI スレッドが設定を変えても、写しには影響しない）。
+    ''' 設定を保存する（M1-25。最後のウィンドウが閉じたときにホストが呼ぶ。設定ウィンドウの OK・適用でも呼ぶ。M1-99）。今の設定の写しを呼んだスレッド
+    ''' （UI スレッド）で取り、書き込みは UI スレッドの外で行う（書いている間に UI スレッドが設定を変えても、写しには影響しない）。
+    ''' 保存できたら True（保存しない起動〔<see cref="CanSaveSettings"/> が False〕・保存できなかったときは False。失敗は記録してある）。
     ''' </summary>
-    Friend Shared Function SaveSettingsAsync() As Task
-        If Not _canSaveSettings OrElse _settingsStore Is Nothing Then Return Task.CompletedTask
+    Friend Shared Function SaveSettingsAsync() As Task(Of Boolean)
+        If Not _canSaveSettings OrElse _settingsStore Is Nothing Then Return Task.FromResult(False)
         Dim snapshot As AppSettings = SettingsSerializer.Deserialize(SettingsSerializer.Serialize(_settings))
-        Return Task.Run(Sub() SaveSettings(snapshot))
+        Return Task.Run(Function() SaveSettings(snapshot))
     End Function
 
     ''' <summary>設定を、呼んだスレッドで保存する（ログオフ・シャットダウンのときなど、待たずに終えたいとき）。</summary>
@@ -373,22 +374,24 @@ Friend NotInheritable Class AppServices
     End Sub
 
     ''' <summary>
-    ''' 読めなかった設定（<see cref="CanSaveSettings"/> が False）は、元のファイルを守るため保存しない。保存できなかったら記録する
-    ''' （終了の途中なので、知らせない。想定外の例外も記録して戻る）。
+    ''' 読めなかった設定（<see cref="CanSaveSettings"/> が False）は、元のファイルを守るため保存しない。保存できなかったら記録して False を返す
+    ''' （終了の途中では知らせない。設定ウィンドウは戻り値で知らせる。想定外の例外も記録して戻る）。
     ''' </summary>
-    Private Shared Sub SaveSettings(settings As AppSettings)
-        If Not _canSaveSettings OrElse _settingsStore Is Nothing Then Return
+    Private Shared Function SaveSettings(settings As AppSettings) As Boolean
+        If Not _canSaveSettings OrElse _settingsStore Is Nothing Then Return False
         SyncLock SaveLock
             Try
                 _settingsStore.Save(settings)
                 Log.Write(LogLevel.Info, "設定を保存した: " & _settingsStore.Path)
+                Return True
             Catch ex As Exception When TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException
                 Log.Write(LogLevel.Error, "設定を保存できなかった: " & _settingsStore.Path, ex)
             Catch ex As Exception
                 Log.Write(LogLevel.Error, "設定を保存する途中で想定外のエラー: " & _settingsStore.Path, ex)
             End Try
+            Return False
         End SyncLock
-    End Sub
+    End Function
 
     ''' <summary>
     ''' 名前索引のスナップショットを、変わっていれば呼んだスレッドで保存する（終了時。M1-58。ログオフ・シャットダウンのときは同期で）。
