@@ -466,10 +466,18 @@ Friend NotInheritable Class AppServices
     ''' <summary>
     ''' 保存データを使う印を取る（<see cref="Initialize"/> の後、設定を読む前に UI スレッドで呼ぶ）。ほかのプロセス（版・ビルドの違う exe）が持っていれば
     ''' False。同じ exe の 2 つ目の起動は、単一インスタンスの仕組みで引数を渡して終わるので、ここには来ない。前のプロセスが異常終了して残した印は、
-    ''' 取れたものとする。
+    ''' 取れたものとする。印そのものを作れない（同じ名前の別の種類のオブジェクト・権限など）ときは、記録して印なしで起動する（守りは付け足しの機能なので、
+    ''' 起動を止めない）。
     ''' </summary>
     Friend Shared Function TryAcquireDataLock() As Boolean
-        Dim mutex As New Threading.Mutex(False, _paths.DataLockName)
+        Dim mutex As Threading.Mutex
+        Try
+            mutex = New Threading.Mutex(False, _paths.DataLockName)
+        Catch ex As Exception When TypeOf ex Is UnauthorizedAccessException OrElse TypeOf ex Is Threading.WaitHandleCannotBeOpenedException OrElse
+                                   TypeOf ex Is IO.IOException OrElse TypeOf ex Is ArgumentException
+            Log.Write(LogLevel.Warning, "保存データの印を作れないので、印なしで起動する", ex)
+            Return True
+        End Try
         Dim acquired As Boolean
         Try
             acquired = mutex.WaitOne(0)

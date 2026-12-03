@@ -35,6 +35,8 @@ Namespace My
                 AppServices.Log.Write(LogLevel.Warning, "別の MarkdownExplorer が同じ保存データを使っているので、起動をやめた: " & AppServices.Paths.Root)
                 MessageBox.Show("別の MarkdownExplorer（版やビルドが違うもの）が起動中です。そちらを終了してから起動してください。" & vbCrLf & vbCrLf &
                                 "保存データ: " & AppServices.Paths.Root, "MarkdownExplorer", MessageBoxButtons.OK, MessageBoxIcon.Information)
+                ' 起動をやめると Shutdown のイベントが起きないので、ここでログを閉じる（書きかけの行を残さない）
+                AppServices.Shutdown()
                 e.Cancel = True
                 Return
             End If
