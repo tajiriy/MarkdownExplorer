@@ -135,6 +135,18 @@ Public Class ChangeApplierTests
                 Assert.AreEqual(2, result.Unreadable.Count, "同じボリュームのほかの変更も見送る")
                 Assert.IsFalse(reads.Contains("C:\data\new.md"), "止まったボリュームの項目は、このまとまりでは読みに行かない")
                 Assert.IsTrue(world.Find("C:\data\new.md") < 0, "確かめられない項目は足さない")
+                ' 止まった読み取りが返るまでは、次のまとまりでも同じボリュームは読みに行かない
+                world.Watcher.RaiseCreated("C:\data\new.md")
+                Dim following As ChangeApplyResult = applier.Apply(world.Batcher.ProcessPending())
+                Assert.AreEqual(1, following.Unreadable.Count)
+                Assert.IsFalse(reads.Contains("C:\data\new.md"))
+                ' 返ったら、また読む（止まっていた読み取りが返るのを少し待つ）
+                gate.Set()
+                Thread.Sleep(300)
+                world.Watcher.RaiseCreated("C:\data\new.md")
+                Dim recovered As ChangeApplyResult = applier.Apply(world.Batcher.ProcessPending())
+                Assert.AreEqual(0, recovered.Unreadable.Count)
+                Assert.IsTrue(world.Find("C:\data\new.md") >= 0)
             Finally
                 world.Tree.OnGetEntry = Nothing
                 gate.Set()

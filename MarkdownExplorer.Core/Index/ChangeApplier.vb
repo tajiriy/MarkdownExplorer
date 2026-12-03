@@ -66,7 +66,8 @@ Namespace Index
     '''   届いた列挙の結果で巻き戻さないように。M1-46）。フォルダの削除・名前の変更では、スキャン中なら配下の項目も記録する。
     ''' - 実物を確かめられない（アクセス拒否・切断など）変更は、索引を変えずに記録して <see cref="ChangeApplyResult.Unreadable"/> で返す。
     ''' - 実物の確かめは時間を区切る（止まった NAS で、ほかのルートの反映と終了が待たされないように。M2-00d）。時間内に返らなければ、確かめられない
-    '''   ものとして扱い、同じまとまりの同じボリューム（ドライブ・共有）の項目は読みに行かない（止まった場所で待ちを重ねない）。
+    '''   ものとして扱い、その読み取りが裏で返るまでは、同じボリューム（ドライブ・共有）の項目を読みに行かない（次のまとまりでも。止まった場所で
+    '''   待ちとスレッドを重ねない）。待っている間も終了の取り消しを見る。
     ''' </summary>
     Public NotInheritable Class ChangeApplier
 
@@ -77,6 +78,9 @@ Namespace Index
         Private ReadOnly _reader As IFileEntryReader
         Private ReadOnly _log As ILog
         Private ReadOnly _readTimeout As TimeSpan
+
+        ''' <summary>時間内に返らなかった読み取り（ボリューム → その読み取り）。返るまでは、そのボリュームの項目を読みに行かない。</summary>
+        Private ReadOnly _stalledReads As New Concurrent.ConcurrentDictionary(Of String, Task)(StringComparer.OrdinalIgnoreCase)
 
         Public Sub New(store As IndexStore, reader As IFileEntryReader, Optional log As ILog = Nothing, Optional readTimeout As TimeSpan? = Nothing)
             If store Is Nothing Then Throw New ArgumentNullException(NameOf(store))
@@ -122,9 +126,9 @@ Namespace Index
                         result.Errors.Add(change)
                         Continue For
                     Case ChangeAction.Rename
-                        ProbeInto(probes, change.OldPath, stalled)
+                        ProbeInto(probes, change.OldPath, stalled, cancellationToken)
                 End Select
-                ProbeInto(probes, change.Path, stalled)
+                ProbeInto(probes, change.Path, stalled, cancellationToken)
                 work.Add(change)
             Next
             If work.Count = 0 Then Return result
@@ -132,21 +136,30 @@ Namespace Index
             Return result
         End Function
 
-        Private Sub ProbeInto(probes As Dictionary(Of String, Probe), path As String, stalled As HashSet(Of String))
+        Private Sub ProbeInto(probes As Dictionary(Of String, Probe), path As String, stalled As HashSet(Of String), cancellationToken As CancellationToken)
             If probes.ContainsKey(path) Then Return
             Dim volume As String = VolumeOf(path)
-            If volume IsNot Nothing AndAlso stalled.Contains(volume) Then
-                probes.Add(path, New Probe(ProbeState.Unknown, Nothing))
-                Return
+            If volume IsNot Nothing Then
+                ' 前のまとまりで止まった読み取りが、まだ返っていなければ読みに行かない
+                Dim pending As Task = Nothing
+                If _stalledReads.TryGetValue(volume, pending) AndAlso Not pending.IsCompleted Then stalled.Add(volume)
+                If stalled.Contains(volume) Then
+                    probes.Add(path, New Probe(ProbeState.Unknown, Nothing))
+                    Return
+                End If
             End If
             Dim probe As Probe
             Try
-                ' 別のスレッドで読み、時間を区切って待つ（返らなければ、裏で終わるのを待たずに先へ進む。後から失敗しても、その例外は見たことにする）
+                ' 別のスレッドで読み、時間を区切って待つ（終了の取り消しも見る。返らなければ、裏で終わるのを待たずに先へ進む。後から失敗しても、
+                ' その例外は見たことにする）
                 Dim read As Task(Of FileEntry) = Task.Run(Function() _reader.GetEntry(path))
-                If Task.WaitAny({read}, _readTimeout) <> 0 Then
+                If Task.WaitAny(New Task() {read}, CInt(Math.Min(Integer.MaxValue, _readTimeout.TotalMilliseconds)), cancellationToken) <> 0 Then
                     read.ContinueWith(Function(done) done.Exception, TaskContinuationOptions.OnlyOnFaulted)
-                    _log.Write(LogLevel.Info, "変更のあった項目の確かめが応答しないので、索引を変えなかった（同じ場所の、このまとまりのほかの変更も見送る）: " & path)
-                    If volume IsNot Nothing Then stalled.Add(volume)
+                    _log.Write(LogLevel.Info, "変更のあった項目の確かめが応答しないので、索引を変えなかった（同じ場所のほかの変更も、返るまで見送る）: " & path)
+                    If volume IsNot Nothing Then
+                        stalled.Add(volume)
+                        _stalledReads(volume) = read
+                    End If
                     probes.Add(path, New Probe(ProbeState.Unknown, Nothing))
                     Return
                 End If
@@ -168,7 +181,8 @@ Namespace Index
             Try
                 Dim root As String = IO.Path.GetPathRoot(path)
                 Return If(String.IsNullOrEmpty(root), Nothing, root)
-            Catch ex As ArgumentException
+            Catch ex As Exception When TypeOf ex Is ArgumentException OrElse TypeOf ex Is IOException OrElse TypeOf ex Is NotSupportedException
+                ' 使えない形のパス（1 件のために、まとまり全体を失敗させない）
                 Return Nothing
             End Try
         End Function
