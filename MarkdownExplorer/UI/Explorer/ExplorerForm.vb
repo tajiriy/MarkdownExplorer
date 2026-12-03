@@ -885,6 +885,8 @@ Public Class ExplorerForm
 
     ''' <summary>変更を受けた（スレッドプール）。UI スレッドで読み直しを予約する。</summary>
     Private Sub FolderWatcher_Changed(sender As Object, e As IO.FileSystemEventArgs)
+        ' プレビューに出しているファイルの変更なら、プレビューも読み直す（M2-44a）
+        NotePreviewChange(e)
         PostToUi(Sub() ScheduleRefresh(sender))
     End Sub
 
@@ -1657,6 +1659,8 @@ Public Class ExplorerForm
         If _loadCancellation IsNot Nothing Then _loadCancellation.Cancel()
         WatchRefreshTimer.Stop()
         StopWatching()
+        PreviewReloadTimer.Stop()
+        StopPreviewWatching()
         If _breadcrumbMenuCancellation IsNot Nothing Then _breadcrumbMenuCancellation.Cancel()
         If _fileIconLoader IsNot Nothing Then _fileIconLoader.Dispose()
     End Sub

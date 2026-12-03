@@ -1,4 +1,5 @@
 ﻿Imports System.IO
+Imports MarkdownExplorer.Core.FileSystem
 Imports MarkdownExplorer.Core.Viewer
 Imports Microsoft.VisualStudio.TestTools.UnitTesting
 
@@ -30,6 +31,19 @@ Public Class AutoReloadTests
         Assert.AreEqual(ReloadFailureKind.Keep, AutoReload.Classify(New PathTooLongException()))
         Assert.AreEqual(ReloadFailureKind.Keep, AutoReload.Classify(New ArgumentException()))
         Assert.ThrowsExactly(Of ArgumentNullException)(Function() AutoReload.Classify(Nothing))
+    End Sub
+
+    ''' <summary>版は、大きさと更新日時が同じなら同じ（属性だけの変化では読み直さない。M2-44a）。</summary>
+    <TestMethod>
+    Public Sub ComparesFileStamps()
+        Dim time As New DateTime(2026, 12, 4, 3, 0, 0, DateTimeKind.Utc)
+        Dim stamp As New FileStamp(100, time)
+        Assert.IsTrue(stamp.SameAs(New FileStamp(100, time)))
+        Assert.IsTrue(stamp.SameAs(FileStamp.For(New FileEntry("a.md", FileAttributes.Archive Or FileAttributes.ReadOnly, 100, time))), "属性は見ない")
+        Assert.IsFalse(stamp.SameAs(New FileStamp(101, time)), "大きさ")
+        Assert.IsFalse(stamp.SameAs(New FileStamp(100, time.AddTicks(1))), "更新日時")
+        Assert.IsFalse(stamp.SameAs(Nothing))
+        Assert.ThrowsExactly(Of ArgumentNullException)(Function() FileStamp.For(Nothing))
     End Sub
 
     ''' <summary>最後の知らせから 200ms 後に読む。続けて届けば延びるが、最初の知らせから 2 秒は超えない。</summary>

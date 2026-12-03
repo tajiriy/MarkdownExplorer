@@ -1,4 +1,5 @@
 ﻿Imports System.IO
+Imports MarkdownExplorer.Core.FileSystem
 
 Namespace Viewer
 
@@ -56,6 +57,33 @@ Namespace Viewer
             If TypeOf failure Is PathTooLongException Then Return ReloadFailureKind.Keep
             If TypeOf failure Is IOException OrElse TypeOf failure Is UnauthorizedAccessException Then Return ReloadFailureKind.Retry
             Return ReloadFailureKind.Keep
+        End Function
+
+    End Class
+
+    ''' <summary>
+    ''' ファイルの版（大きさと更新日時。M2-44a）。読み直す前に、表示したときから変わったかを見る（プレビューは、表示中のフォルダの監視〔属性の変化も知らせる〕を
+    ''' 使うので、クラウドのみ⇔ローカルの切り替わり・隠し属性の変化などの、中身の変わらない知らせでは読み直さないように）。
+    ''' </summary>
+    Public NotInheritable Class FileStamp
+
+        Public Sub New(size As Long, lastWriteTimeUtc As DateTime)
+            Me.Size = size
+            Me.LastWriteTimeUtc = lastWriteTimeUtc
+        End Sub
+
+        Public ReadOnly Property Size As Long
+        Public ReadOnly Property LastWriteTimeUtc As DateTime
+
+        ''' <summary>項目の情報から作る。</summary>
+        Public Shared Function [For](entry As FileEntry) As FileStamp
+            If entry Is Nothing Then Throw New ArgumentNullException(NameOf(entry))
+            Return New FileStamp(entry.Size, entry.LastWriteTimeUtc)
+        End Function
+
+        ''' <summary>同じ版か（大きさと更新日時が同じ）。other が Nothing なら違う。</summary>
+        Public Function SameAs(other As FileStamp) As Boolean
+            Return other IsNot Nothing AndAlso other.Size = Size AndAlso other.LastWriteTimeUtc = LastWriteTimeUtc
         End Function
 
     End Class
