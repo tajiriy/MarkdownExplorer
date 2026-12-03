@@ -557,6 +557,10 @@ Public Class ExplorerForm
             Case Keys.Control Or Keys.H
                 ToggleHidden()
                 Return True
+            Case Keys.Control Or Keys.Shift Or Keys.P
+                ' ピン留め・解除（02 §4.2、M1-93。どこにフォーカスがあっても効く。03 §5）
+                TogglePinForSelection()
+                Return True
             Case Keys.Control Or Keys.N
                 ' 標準エクスプローラと同じく、今のフォルダを新しいウィンドウで開く
                 OpenNewWindow(If(String.IsNullOrEmpty(CurrentFolder), Nothing, CurrentFolder))

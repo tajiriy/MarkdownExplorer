@@ -187,6 +187,22 @@ Friend NotInheritable Class AppServices
         End Try
     End Function
 
+    ''' <summary>
+    ''' 利用の記録・ピン留めに使うパスの表記（07 §1 #71・#83）: 割り当てたドライブと共有のうち、索引のルートの中にある表記にそろえる（どれもルートの外なら
+    ''' 共有の表記）。ネットワークを引くことがあるので、UI スレッドからは呼ばない。読み替えに失敗したら、記録してそのままの表記を返す
+    ''' （読み替えは補助なので、利用者の操作は止めない）。
+    ''' </summary>
+    Friend Shared Function ResolveNotation(path As String) As String
+        Dim service As IndexService = Index
+        Dim isInsideRoot As Func(Of String, Boolean) = If(service Is Nothing, Nothing, New Func(Of String, Boolean)(AddressOf service.IsInsideRoot))
+        Try
+            Return UsagePolicy.ResolvePath(path, AddressOf NetworkDriveNotation.Alternatives, isInsideRoot)
+        Catch ex As Exception When TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException OrElse TypeOf ex Is ComponentModel.Win32Exception
+            Log.Write(LogLevel.Warning, "割り当てたドライブと共有の表記を読み替えられなかった（そのままの表記を使う）: " & path, ex)
+            Return path
+        End Try
+    End Function
+
     ''' <summary>利用の記録を 1 本ずつ書く（データベースへの書き込みを重ねない）。</summary>
     Private Shared ReadOnly UsageGate As New Threading.SemaphoreSlim(1, 1)
 
@@ -203,15 +219,7 @@ Friend NotInheritable Class AppServices
                 Try
                     Dim startup As QuickAccessStartup = Await QuickAccess.ConfigureAwait(False)
                     If startup.Usage Is Nothing OrElse startup.Recent Is Nothing Then Return
-                    Dim service As IndexService = Index
-                    Dim isInsideRoot As Func(Of String, Boolean) = If(service Is Nothing, Nothing, New Func(Of String, Boolean)(AddressOf service.IsInsideRoot))
-                    Dim recorded As String = path
-                    Try
-                        recorded = UsagePolicy.ResolvePath(path, AddressOf NetworkDriveNotation.Alternatives, isInsideRoot)
-                    Catch ex As Exception When TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException OrElse TypeOf ex Is ComponentModel.Win32Exception
-                        ' 読み替えは記録の精度を上げる補助。できなくても、そのままの表記で記録する
-                        Log.Write(LogLevel.Warning, "割り当てたドライブと共有の表記を読み替えられなかった（そのままの表記で記録する）: " & path, ex)
-                    End Try
+                    Dim recorded As String = ResolveNotation(path)
                     startup.Usage.RecordUse(recorded, isFolder)
                     startup.Recent.RecordUse(recorded, isFolder)
                 Catch ex As Exception

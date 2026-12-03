@@ -335,6 +335,7 @@ Partial Class ExplorerForm
         '
         'SidebarTree
         '
+        Me.SidebarTree.AllowDrop = True
         Me.SidebarTree.BorderStyle = System.Windows.Forms.BorderStyle.None
         Me.SidebarTree.Dock = System.Windows.Forms.DockStyle.Fill
         Me.SidebarTree.HideSelection = False

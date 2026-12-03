@@ -142,7 +142,9 @@ Partial Public Class ExplorerForm
         Try
             _pinsNode.Nodes.Clear()
             If groups.All(Function(group) group.Pins.Count = 0 AndAlso group.Name = PinStore.UncategorizedName) Then
-                _pinsNode.Nodes.Add(New TreeNode("（ピンはまだありません）") With {.ForeColor = SystemColors.GrayText, .ImageIndex = 0, .SelectedImageIndex = 0})
+                _pinsNode.Nodes.Add(New TreeNode("（ピンはまだありません）") With {
+                    .ForeColor = SystemColors.GrayText, .ImageIndex = 0, .SelectedImageIndex = 0,
+                    .ToolTipText = "一覧で選んで Ctrl+Shift+P を押すか、ここへドラッグすると、ピン留めできます"})
             End If
             For Each group As PinGroup In groups
                 If group.Pins.Count = 0 AndAlso group.Name = PinStore.UncategorizedName Then Continue For
@@ -323,6 +325,145 @@ Partial Public Class ExplorerForm
             OpenItem(entry.Path, New FileEntry(LocationName(entry.Path), IO.FileAttributes.Normal, 0, DateTime.MinValue))
         End If
     End Sub
+
+    ''' <summary>
+    ''' ピン留めを切り替える（Ctrl+Shift+P。02 §4.2、M1-93）。サイドバーにフォーカスがあれば、選んでいる項目（ピンなら外す）。ほかでは、一覧で選んでいる項目
+    ''' （検索結果・候補なら、その行。何も選んでいなければ表示中のフォルダ）。選んだものがすべてピン留め済みなら外し、そうでなければピン留めする。
+    ''' 新しいピンは、サイドバーで選んでいるグループ（なければ「未分類」）に入れる。
+    ''' </summary>
+    Private Sub TogglePinForSelection()
+        Dim pins As PinStore = _watchedPins
+        If pins Is Nothing Then
+            MessageLabel.Text = "ピン留めを使えません（app.db を開けませんでした）"
+            Return
+        End If
+        Dim items As New List(Of Tuple(Of String, Boolean))()
+        If SidebarTree.Focused Then
+            Dim entry As SidebarEntry = If(SidebarTree.SelectedNode Is Nothing, Nothing, SidebarEntryOf(SidebarTree.SelectedNode))
+            If entry IsNot Nothing Then items.Add(Tuple.Create(entry.Path, entry.IsFolder))
+        Else
+            items.AddRange(SelectedItemsForPin())
+        End If
+        If items.Count = 0 Then Return
+        Dim groupId As Long? = SelectedPinGroup()
+        RunPinAction(Function(resolve) PinActions.Toggle(pins, items, groupId, resolve))
+    End Sub
+
+    ''' <summary>一覧で選んでいる項目（パス、フォルダか）。何も選んでいなければ、フォルダ表示では表示中のフォルダ。</summary>
+    Private Function SelectedItemsForPin() As List(Of Tuple(Of String, Boolean))
+        Dim items As New List(Of Tuple(Of String, Boolean))()
+        For Each index As Integer In ItemList.SelectedIndices
+            If IsShowingResults Then
+                If index < _resultRows.Count AndAlso _resultRows(index).Kind = Core.Search.SearchRowKind.Item Then
+                    items.Add(Tuple.Create(_resultRows(index).FullPath, _resultRows(index).IsFolder))
+                End If
+            ElseIf index < _contents.Entries.Count Then
+                Dim entry As FileEntry = _contents.Entries(index)
+                items.Add(Tuple.Create(IO.Path.Combine(_contents.Path, entry.Name), entry.IsDirectory))
+            End If
+        Next
+        If items.Count = 0 AndAlso Not IsShowingResults AndAlso Not String.IsNullOrEmpty(CurrentFolder) Then items.Add(Tuple.Create(CurrentFolder, True))
+        Return items
+    End Function
+
+    ''' <summary>サイドバーで選んでいるグループ（グループの見出しか、その中のピン）。なければ Nothing（「未分類」に入れる）。</summary>
+    Private Function SelectedPinGroup() As Long?
+        Dim node As TreeNode = SidebarTree.SelectedNode
+        If node Is Nothing Then Return Nothing
+        Dim group As SidebarGroup = TryCast(node.Tag, SidebarGroup)
+        If group Is Nothing AndAlso node.Parent IsNot Nothing Then group = TryCast(node.Parent.Tag, SidebarGroup)
+        Return If(group Is Nothing, CType(Nothing, Long?), group.GroupId)
+    End Function
+
+    ''' <summary>
+    ''' ピン留め・解除を UI スレッドの外で行い、結果をステータスバーに出す（表記は利用の記録と同じくそろえる。07 §1 #71）。サイドバーは、変更の知らせで読み直す。
+    ''' </summary>
+    Private Async Sub RunPinAction(action As Func(Of Func(Of String, String), PinActionResult))
+        Dim result As PinActionResult
+        Try
+            result = Await Task.Run(Function() action(AddressOf AppServices.ResolveNotation))
+        Catch ex As Exception
+            ' データベースに書けなかった（使用中など）・グループが消えていた。記録して知らせる
+            AppServices.Log.Write(LogLevel.Warning, "ピン留め・解除できなかった", ex)
+            If Not IsDisposed Then MessageLabel.Text = "ピン留め・解除できませんでした（" & ex.Message & "）"
+            Return
+        End Try
+        If IsDisposed Then Return
+        If result.Pinned > 0 Then
+            MessageLabel.Text = String.Format(Globalization.CultureInfo.CurrentCulture, "ピン留めしました（{0:N0} 件）", result.Pinned)
+        ElseIf result.Unpinned > 0 Then
+            MessageLabel.Text = String.Format(Globalization.CultureInfo.CurrentCulture, "ピン留めを外しました（{0:N0} 件）", result.Unpinned)
+        ElseIf result.Moved > 0 Then
+            MessageLabel.Text = String.Format(Globalization.CultureInfo.CurrentCulture, "ピンをグループへ動かしました（{0:N0} 件）", result.Moved)
+        Else
+            MessageLabel.Text = "すでにピン留めしています"
+        End If
+    End Sub
+
+    ''' <summary>
+    ''' 一覧の項目をドラッグし始めた（サイドバーへドラッグしてピン留めする。02 §4.2、M1-93）。ファイルの一覧として渡し、許す操作はリンクだけにする
+    ''' （ほかのアプリへ落としても、コピー・移動はしない。ファイル操作は M3）。
+    ''' </summary>
+    Private Sub ItemList_ItemDrag(sender As Object, e As ItemDragEventArgs) Handles ItemList.ItemDrag
+        If e.Button <> MouseButtons.Left OrElse ItemList.SelectedIndices.Count = 0 Then Return
+        Dim paths As String() = SelectedItemsForPin().Select(Function(item) item.Item1).ToArray()
+        If paths.Length = 0 Then Return
+        ItemList.DoDragDrop(New DataObject(DataFormats.FileDrop, paths), DragDropEffects.Link)
+    End Sub
+
+    ''' <summary>サイドバーの上をドラッグしている（ピン留めの節の上なら受ける）。</summary>
+    Private Sub SidebarTree_DragOver(sender As Object, e As DragEventArgs) Handles SidebarTree.DragEnter, SidebarTree.DragOver
+        e.Effect = DragDropEffects.None
+        If _watchedPins Is Nothing OrElse Not e.Data.GetDataPresent(DataFormats.FileDrop) Then Return
+        If Not IsPinDropTarget(SidebarTree.GetNodeAt(SidebarTree.PointToClient(New Point(e.X, e.Y)))) Then Return
+        ' ほかのアプリからのドラッグも、ファイルには触れない（リンクとして受ける。リンクを許さなければコピーとして受けるが、コピーはしない）
+        If (e.AllowedEffect And DragDropEffects.Link) <> 0 Then
+            e.Effect = DragDropEffects.Link
+        ElseIf (e.AllowedEffect And DragDropEffects.Copy) <> 0 Then
+            e.Effect = DragDropEffects.Copy
+        End If
+    End Sub
+
+    ''' <summary>
+    ''' サイドバーに落とした（M1-93）。ピン留めの節の上なら、落とした場所のグループ（節の見出しなら「未分類」）にピン留めする。ピン留め済みで別のグループに
+    ''' あるものは、そのグループへ動かす。フォルダかどうかは UI スレッドの外で属性を読んで決める。
+    ''' </summary>
+    Private Sub SidebarTree_DragDrop(sender As Object, e As DragEventArgs) Handles SidebarTree.DragDrop
+        Dim pins As PinStore = _watchedPins
+        Dim paths As String() = TryCast(e.Data.GetData(DataFormats.FileDrop), String())
+        If pins Is Nothing OrElse paths Is Nothing OrElse paths.Length = 0 Then Return
+        Dim node As TreeNode = SidebarTree.GetNodeAt(SidebarTree.PointToClient(New Point(e.X, e.Y)))
+        If Not IsPinDropTarget(node) Then Return
+        Dim group As SidebarGroup = TryCast(node.Tag, SidebarGroup)
+        If group Is Nothing AndAlso node.Parent IsNot Nothing Then group = TryCast(node.Parent.Tag, SidebarGroup)
+        Dim groupId As Long? = If(group Is Nothing, CType(Nothing, Long?), group.GroupId)
+        Dim dropped As String() = paths
+        RunPinAction(
+            Function(resolve)
+                Dim reader As New FileAttributesReader()
+                Dim items As List(Of Tuple(Of String, Boolean)) = dropped.Select(Function(path) Tuple.Create(path, IsFolderPath(reader, path))).ToList()
+                Return PinActions.Add(pins, items, groupId, resolve)
+            End Function)
+    End Sub
+
+    ''' <summary>node が「ピン留め」の節（見出し・グループ・ピン・知らせの行）か。</summary>
+    Private Function IsPinDropTarget(node As TreeNode) As Boolean
+        While node IsNot Nothing
+            If node Is _pinsNode Then Return True
+            node = node.Parent
+        End While
+        Return False
+    End Function
+
+    ''' <summary>path がフォルダか（属性を読む。読めなければファイルとする。UI スレッドの外で呼ぶ）。</summary>
+    Private Shared Function IsFolderPath(reader As FileAttributesReader, path As String) As Boolean
+        Try
+            Return (reader.GetAttributes(path) And IO.FileAttributes.Directory) <> 0
+        Catch ex As Exception When TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException OrElse TypeOf ex Is ArgumentException
+            AppServices.Log.Write(LogLevel.Info, "ピン留めする場所の種類が分からなかった（ファイルとして扱う）: " & path, ex)
+            Return False
+        End Try
+    End Function
 
     ''' <summary>グループを開閉した（利用者の操作のときだけ、app.db に覚える。02 §4.2）。</summary>
     Private Sub SidebarTree_AfterExpandOrCollapse(sender As Object, e As TreeViewEventArgs) Handles SidebarTree.AfterExpand, SidebarTree.AfterCollapse
