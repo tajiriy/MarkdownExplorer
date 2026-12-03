@@ -8,7 +8,8 @@
      ほか（接続・フレーム・オブジェクト・フォームの送り先・base）は許さない。 -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src https://app.mdexplorer.example; style-src https://app.mdexplorer.example 'unsafe-inline'; img-src https://app.mdexplorer.example https://file.mdexplorer.example https://view.mdexplorer.example data:; font-src https://app.mdexplorer.example; base-uri 'none'; form-action 'none'">
 <title>MarkdownExplorer</title>
-<link rel="stylesheet" href="css/github-markdown-light.css">
+<!-- 本文の見た目（GitHub 風）。ライト・ダークは prefers-color-scheme で切り替わる（ホストが設定に合わせて決める。M2-20） -->
+<link rel="stylesheet" href="css/github-markdown.css">
 <link rel="stylesheet" href="app.css">
 <script src="app.js" defer></script>
 </head>

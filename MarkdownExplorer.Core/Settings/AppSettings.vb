@@ -204,6 +204,29 @@ Namespace Settings
         ''' </summary>
         Public Property HardLineBreaks As Boolean
 
+        ''' <summary>
+        ''' 本文の配色（02 §7.4。M2-20）。既定は OS の設定に従う。プレビューとビューワで共通。設定ファイルには名前で書き、知らない名前は「OS の設定に従う」
+        ''' として扱って、名前はそのまま書き戻す。
+        ''' </summary>
+        <JsonIgnore>
+        Public Property Theme As ViewerTheme
+            Get
+                If String.IsNullOrWhiteSpace(ThemeName) Then Return ViewerTheme.System
+                For Each candidate As String In [Enum].GetNames(GetType(ViewerTheme))
+                    If String.Equals(candidate, ThemeName.Trim(), StringComparison.OrdinalIgnoreCase) Then
+                        Return DirectCast([Enum].Parse(GetType(ViewerTheme), candidate), ViewerTheme)
+                    End If
+                Next
+                Return ViewerTheme.System
+            End Get
+            Set(value As ViewerTheme)
+                ThemeName = value.ToString()
+            End Set
+        End Property
+
+        <JsonProperty("Theme", NullValueHandling:=NullValueHandling.Ignore)>
+        Private Property ThemeName As String
+
         ''' <summary>この版が知らない項目（そのまま書き戻す）。</summary>
         <JsonExtensionData>
         Public Property Unknown As IDictionary(Of String, JToken)

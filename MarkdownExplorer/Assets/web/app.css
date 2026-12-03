@@ -1,10 +1,25 @@
-/* プレビュー・ビューワのページの、アプリ独自のスタイル（M2-19）。本文の見た目は github-markdown-css（css/github-markdown-light.css）。 */
+/* プレビュー・ビューワのページの、アプリ独自のスタイル（M2-19）。本文の見た目は github-markdown-css（css/github-markdown.css）。 */
+
+/* ページの配色（本文の外: 背景・知らせ・スクロールバー）。ライト・ダークは prefers-color-scheme で切り替わる（ホストが設定に合わせて決める。M2-20）。
+   色は github-markdown-css の本文と合わせる */
+:root {
+  color-scheme: light;
+  --app-bgColor: #ffffff;
+  --app-fgColor-muted: #59636e;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --app-bgColor: #0d1117;
+    --app-fgColor-muted: #9198a1;
+  }
+}
 
 html,
 body {
   margin: 0;
   padding: 0;
-  background-color: #ffffff;
+  background-color: var(--app-bgColor);
 }
 
 /* 本文の余白（プレビューは狭いので、GitHub より小さめ） */
@@ -18,7 +33,7 @@ body {
 /* 表示できないときの知らせ */
 .notice {
   padding: 16px 20px;
-  color: #59636e;
+  color: var(--app-fgColor-muted);
   font-family: "Segoe UI", "Yu Gothic UI", Meiryo, sans-serif;
   font-size: 13px;
   line-height: 1.6;
@@ -45,9 +60,9 @@ body {
 .markdown-body details.front-matter {
   margin-bottom: 16px;
   padding: 4px 12px;
-  border: 1px solid #d1d9e0;
+  border: 1px solid var(--borderColor-default);
   border-radius: 6px;
-  color: #59636e;
+  color: var(--fgColor-muted);
   font-size: 85%;
 }
 .markdown-body details.front-matter > summary {

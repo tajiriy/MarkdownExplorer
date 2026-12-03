@@ -1,5 +1,6 @@
 ﻿Imports MarkdownExplorer.Core.Documents
 Imports MarkdownExplorer.Core.Logging
+Imports MarkdownExplorer.Core.Settings
 Imports Microsoft.Web.WebView2.Core
 Imports Microsoft.Web.WebView2.WinForms
 
@@ -14,6 +15,7 @@ Imports Microsoft.Web.WebView2.WinForms
 ''' - 既定の右クリックメニューは、コピー・すべて選択・リンクのアドレスのコピー・画像のコピーだけを残す。
 ''' - 遷移はアプリの資産（<c>https://app.mdexplorer.example/</c>）と <c>about:blank</c>、表示中の PDF の URL（<see cref="ViewNavigationAllowed"/>）だけを
 '''   許し、それ以外は取り消す（利用者が始めたものは、リンクの規則〔04 §7.1〕に回す。M2-26）。
+''' - 本文の配色（ライト・ダーク・OS の設定に従う）を、ページの <c>prefers-color-scheme</c> として渡す（M2-20）。
 ''' - PDF ビューアの保存のボタンを出さない（保存は OS のダイアログになり、ダウンロードの取り消しが効かないため。M2-07a）。
 ''' - 新しいウィンドウ（中クリック・Shift+クリック・<c>window.open</c>）は常に横取りして、リンクの規則に回す（ポップアップには守りが効かないため）。
 ''' - ダウンロードは取り消す。
@@ -70,6 +72,7 @@ Friend NotInheritable Class WebViewGuard
         ' PDF ビューアの保存は OS のダイアログになり、DownloadStarting を通らないので、ボタンを出さない（保存は「ファイルの場所を開く」から。M2-07a）
         settings.HiddenPdfToolbarItems = CoreWebView2PdfToolbarItems.Save Or CoreWebView2PdfToolbarItems.SaveAs
         core.SetVirtualHostNameToFolderMapping(VirtualHosts.AppHostName, AssetsFolder(), CoreWebView2HostResourceAccessKind.DenyCors)
+        ApplyTheme(core, AppServices.Settings.Viewer.Theme)
         AddHandler core.NavigationStarting, AddressOf OnNavigationStarting
         AddHandler core.NavigationCompleted, AddressOf OnNavigationCompleted
         AddHandler core.NewWindowRequested, AddressOf OnNewWindowRequested
@@ -84,6 +87,22 @@ Friend NotInheritable Class WebViewGuard
     ''' </summary>
     Friend Sub ResetFailures()
         _failures = 0
+    End Sub
+
+    ''' <summary>
+    ''' 本文の配色（02 §7.4。M2-20）を、ページの <c>prefers-color-scheme</c> として渡す（ページの CSS はこれでライト・ダークを切り替える。04 §7）。
+    ''' プロファイルの設定なので、同じプロファイルのすべての WebView2（プレビュー・ビューワ）に効き、開いているページにもすぐ効く。
+    ''' </summary>
+    Friend Shared Sub ApplyTheme(webView As CoreWebView2, theme As ViewerTheme)
+        If webView Is Nothing Then Throw New ArgumentNullException(NameOf(webView))
+        Select Case theme
+            Case ViewerTheme.Light
+                webView.Profile.PreferredColorScheme = CoreWebView2PreferredColorScheme.Light
+            Case ViewerTheme.Dark
+                webView.Profile.PreferredColorScheme = CoreWebView2PreferredColorScheme.Dark
+            Case Else
+                webView.Profile.PreferredColorScheme = CoreWebView2PreferredColorScheme.Auto
+        End Select
     End Sub
 
     ''' <summary>アプリの資産のフォルダ（exe の隣の <c>Assets\web</c>。ビルドで出力フォルダにコピーする）。</summary>

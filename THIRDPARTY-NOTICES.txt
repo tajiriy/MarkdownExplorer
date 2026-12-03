@@ -390,7 +390,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-github-markdown-css 5.9.0（css/github-markdown-light.css）
+github-markdown-css 5.9.0（css/github-markdown.css）
 https://github.com/sindresorhus/github-markdown-css
 ================================================================================
 

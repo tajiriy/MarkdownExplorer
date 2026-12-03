@@ -37,7 +37,23 @@ Public Class SettingsTests
         Dim nullViewer As AppSettings = SettingsSerializer.Deserialize("{ ""Viewer"": null }")
         Assert.IsNotNull(nullViewer.Viewer)
         Assert.IsFalse(nullViewer.Viewer.HardLineBreaks)
-        StringAssert.Contains(SettingsSerializer.Serialize(SettingsSerializer.Deserialize("{ ""Viewer"": { ""Theme"": ""Dark"" } }")), """Theme"": ""Dark""", "知らない項目は書き戻す")
+        StringAssert.Contains(SettingsSerializer.Serialize(SettingsSerializer.Deserialize("{ ""Viewer"": { ""CustomCss"": ""a.css"" } }")), """CustomCss"": ""a.css""", "知らない項目は書き戻す")
+    End Sub
+
+    ''' <summary>本文の配色（M2-20）。既定は OS の設定に従う。名前で書いて読み戻す。知らない名前は OS の設定に従うとして扱い、名前はそのまま書き戻す。</summary>
+    <TestMethod>
+    Public Sub ViewerThemeRoundTripsAndToleratesUnknownNames()
+        Dim settings As New AppSettings()
+        Assert.AreEqual(ViewerTheme.System, settings.Viewer.Theme)
+        settings.Viewer.Theme = ViewerTheme.Dark
+        Dim json As String = SettingsSerializer.Serialize(settings)
+        StringAssert.Contains(json, """Theme"": ""Dark""")
+        Assert.AreEqual(ViewerTheme.Dark, SettingsSerializer.Deserialize(json).Viewer.Theme)
+        Assert.AreEqual(ViewerTheme.Light, SettingsSerializer.Deserialize("{ ""Viewer"": { ""Theme"": "" light "" } }").Viewer.Theme, "大文字小文字・前後の空白は区別しない")
+        Dim unknown As AppSettings = SettingsSerializer.Deserialize("{ ""Viewer"": { ""Theme"": ""Sepia"" } }")
+        Assert.AreEqual(ViewerTheme.System, unknown.Viewer.Theme)
+        StringAssert.Contains(SettingsSerializer.Serialize(unknown), """Theme"": ""Sepia""", "知らない名前は書き戻す")
+        Assert.AreEqual(ViewerTheme.System, SettingsSerializer.Deserialize("{ ""Viewer"": { ""Theme"": ""2"" } }").Viewer.Theme, "数は名前として扱わない")
     End Sub
 
     ''' <summary>最後に使った検索モード（M1-84b）。既定は「すべて」。名前で書いて読み戻す。知らない名前は「すべて」として扱い、名前はそのまま書き戻す。</summary>
