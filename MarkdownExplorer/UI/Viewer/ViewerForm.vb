@@ -1,6 +1,7 @@
 ﻿Imports System.ComponentModel
 Imports MarkdownExplorer.Core.Documents
 Imports MarkdownExplorer.Core.FileSystem
+Imports MarkdownExplorer.Core.Index
 Imports MarkdownExplorer.Core.Logging
 Imports MarkdownExplorer.Core.Viewer
 Imports MarkdownExplorer.Platform
@@ -84,6 +85,8 @@ Public Class ViewerForm
         _layoutReady = True
         ApplyDpiLayout()
         ShowStatus(ViewerStatus.Empty)
+        Dim service As IndexService = AppServices.Index
+        If service IsNot Nothing Then AddHandler service.Loaded, AddressOf IndexService_Loaded
         If Not String.IsNullOrEmpty(InitialDocument) Then
             _history.Navigate(InitialDocument)
             _pendingFragment = InitialFragment
@@ -282,6 +285,7 @@ Public Class ViewerForm
             _files.DocumentPath = path
             _page.Show(converted.Html, New RenderTiming(path, started, readMilliseconds, convertMilliseconds), keepScroll, fragment)
             ShowOutline(converted.Outline)
+            ShowFilePanelFor(path)
             ShowStatus(ViewerStatus.For(read.EncodingName, read.Size, read.LastWriteTimeUtc))
         Catch ex As OperationCanceledException
             ' 別の文書を開いた・案内を出した（この読み込みの結果は出さない）
@@ -593,6 +597,244 @@ Public Class ViewerForm
         If href Is Nothing Then Return "(なし)"
         Return If(href.Length > 300, href.Substring(0, 300) & "…", href)
     End Function
+
+    ' ---- ファイルパネル（02 §7.2。M2-43） ----
+
+    ''' <summary>ファイルパネルの節に付ける情報。</summary>
+    Private NotInheritable Class PanelNode
+        Public Sub New(path As String, kind As PanelNodeKind)
+            Me.Path = path
+            Me.Kind = kind
+        End Sub
+        Public ReadOnly Property Path As String
+        Public ReadOnly Property Kind As PanelNodeKind
+        ''' <summary>中身を読み込んだ・読み込んでいる（フォルダ）。</summary>
+        Public Property Loaded As Boolean
+        Public Property Loading As Boolean
+    End Class
+
+    Private Enum PanelNodeKind
+        ''' <summary>上のフォルダへ（押すと、パネルをそのフォルダで出し直す）。</summary>
+        Up
+        Folder
+        File
+        ''' <summary>読み込み中・読めなかったことを出す行。</summary>
+        Placeholder
+    End Enum
+
+    ''' <summary>ファイルの列挙（フォルダの中身。場所ごとの関所を通して呼ぶ）。</summary>
+    Private ReadOnly _enumerator As IDirectoryEnumerator = New Win32DirectoryEnumerator()
+
+    ''' <summary>ファイルパネルが出しているフォルダ（いちばん上の節）。</summary>
+    Private _panelFolder As String
+
+    ''' <summary>ファイルパネルを出し直した回数（古い読み込みの結果は出さない）。</summary>
+    Private _panelVersion As Integer
+
+    ''' <summary>索引の読み込みを待っているか（読み込み終えたら、サブフォルダを絞り直す）。</summary>
+    Private _panelWaitingForIndex As Boolean
+
+    ''' <summary>
+    ''' 文書を出した後に、ファイルパネルをその文書のフォルダに合わせる（本文の表示を待たせないように、本文を出した後に読む。同じフォルダなら、今の文書を
+    ''' 選ぶだけ）。
+    ''' </summary>
+    Private Sub ShowFilePanelFor(documentPath As String)
+        Dim folder As String = FolderPath.GetParent(documentPath)
+        If folder Is Nothing Then Return
+        If String.Equals(folder, _panelFolder, StringComparison.OrdinalIgnoreCase) Then
+            SelectPanelDocument()
+            Return
+        End If
+        ShowFilePanelFolder(folder)
+    End Sub
+
+    ''' <summary>ファイルパネルを folder で出し直す（いちばん上に「上のフォルダ」、その下に folder の節を開いて出す）。</summary>
+    Private Sub ShowFilePanelFolder(folder As String)
+        _panelFolder = folder
+        _panelVersion += 1
+        FileTree.BeginUpdate()
+        Try
+            FileTree.Nodes.Clear()
+            Dim parent As String = FolderPath.GetParent(folder)
+            If parent IsNot Nothing Then
+                FileTree.Nodes.Add(New TreeNode("..（上のフォルダ）") With {.Tag = New PanelNode(parent, PanelNodeKind.Up), .ToolTipText = parent})
+            End If
+            Dim root As TreeNode = NewFolderNode(folder, If(FolderPath.GetName(folder), folder))
+            FileTree.Nodes.Add(root)
+            root.Expand()
+        Finally
+            FileTree.EndUpdate()
+        End Try
+    End Sub
+
+    ''' <summary>フォルダの節（中身は開いたときに読む。それまでは「読み込み中…」の行を置いて、開けるようにする）。</summary>
+    Private Shared Function NewFolderNode(path As String, text As String) As TreeNode
+        Dim node As New TreeNode(text) With {.Tag = New PanelNode(path, PanelNodeKind.Folder), .ToolTipText = path}
+        node.Nodes.Add(NewPlaceholder("読み込み中…"))
+        Return node
+    End Function
+
+    Private Shared Function NewPlaceholder(text As String) As TreeNode
+        Return New TreeNode(text) With {.Tag = New PanelNode(Nothing, PanelNodeKind.Placeholder), .ForeColor = SystemColors.GrayText}
+    End Function
+
+    Private Sub FileTree_BeforeExpand(sender As Object, e As TreeViewCancelEventArgs) Handles FileTree.BeforeExpand
+        Dim info As PanelNode = TryCast(e.Node.Tag, PanelNode)
+        If info IsNot Nothing AndAlso info.Kind = PanelNodeKind.Folder AndAlso Not info.Loaded Then LoadPanelFolder(e.Node)
+    End Sub
+
+    ''' <summary>
+    ''' フォルダの節の中身を読む（02 §7.2。場所ごとの関所を通して、UI スレッドの外で）。サブフォルダは、索引を読み込み済みで、フォルダが索引の対象のときだけ、
+    ''' 配下に Markdown があるものに絞る（それ以外はすべて出す）。Markdown のファイルを出す。読めなかったときは、その旨の行を出す（もう一度開くと読み直す）。
+    ''' </summary>
+    Private Async Sub LoadPanelFolder(node As TreeNode)
+        Dim info As PanelNode = DirectCast(node.Tag, PanelNode)
+        If info.Loading Then Return
+        info.Loading = True
+        Dim version As Integer = _panelVersion
+        Dim folder As String = info.Path
+        Try
+            Dim showHidden As Boolean = AppServices.Settings.Explorer.ShowHidden
+            Dim enumerator As IDirectoryEnumerator = _enumerator
+            Dim result As GateResult(Of FolderContents) =
+                Await AppServices.PreviewReads.RunAsync(folder, Function() FolderContents.Load(enumerator, folder, showHidden, Threading.CancellationToken.None))
+            If IsDisposed OrElse version <> _panelVersion Then Return
+            If result.Outcome <> GateOutcome.Completed Then
+                ShowPanelPlaceholder(node, "（この場所が応答しません）")
+                Return
+            End If
+            Dim extensions As List(Of String) = AppServices.Settings.General.MarkdownExtensions
+            ' 索引を読み込む前なら、読み込み終えたときに絞り直す
+            Dim service As IndexService = AppServices.Index
+            If service IsNot Nothing AndAlso service.Store Is Nothing Then _panelWaitingForIndex = True
+            Dim filter As HashSet(Of String) = Await Task.Run(Function() MarkdownFoldersFor(folder, extensions))
+            If IsDisposed OrElse version <> _panelVersion Then Return
+            Dim items As List(Of FilePanelItem) = FilePanelListing.Build(result.Value.Entries, extensions, filter)
+            FileTree.BeginUpdate()
+            Try
+                node.Nodes.Clear()
+                For Each item As FilePanelItem In items
+                    Dim path As String = IO.Path.Combine(folder, item.Name)
+                    If item.IsFolder Then
+                        node.Nodes.Add(NewFolderNode(path, item.Name))
+                    Else
+                        node.Nodes.Add(New TreeNode(item.Name) With {.Tag = New PanelNode(path, PanelNodeKind.File), .ToolTipText = path})
+                    End If
+                Next
+                If items.Count = 0 Then node.Nodes.Add(NewPlaceholder("（Markdown はありません）"))
+            Finally
+                FileTree.EndUpdate()
+            End Try
+            info.Loaded = True
+            SelectPanelDocument()
+        Catch ex As Exception When LocationChecker.IsExpected(ex)
+            ' 見つからない・アクセス拒否・切断など（想定内）
+            AppServices.Log.Write(LogLevel.Info, "ビューワのファイルパネルで読めなかった: " & folder & "（" & ex.GetType().Name & "）")
+            If Not IsDisposed AndAlso version = _panelVersion Then ShowPanelPlaceholder(node, "（開けません）")
+        Catch ex As Exception
+            ' 想定外（記録する。Async Sub の外へ出さない）
+            AppServices.Log.Write(LogLevel.Error, "ビューワのファイルパネルを出せなかった: " & folder, ex)
+            If Not IsDisposed AndAlso version = _panelVersion Then ShowPanelPlaceholder(node, "（開けません）")
+        Finally
+            info.Loading = False
+        End Try
+    End Sub
+
+    ''' <summary>読めなかったことを出す（まだ読み込んでいないことにして、もう一度開くと読み直す）。</summary>
+    Private Sub ShowPanelPlaceholder(node As TreeNode, text As String)
+        node.Nodes.Clear()
+        node.Nodes.Add(NewPlaceholder(text))
+    End Sub
+
+    ''' <summary>
+    ''' 索引で絞り込めるなら、folder の直下のフォルダのうち、配下に Markdown があるものの名前。絞り込めない（索引を読み込む前・索引の対象外・まだ索引にない）
+    ''' なら Nothing（すべてのサブフォルダを出す）。UI スレッドの外で呼ぶ（索引の読み取りのロックを取る）。
+    ''' </summary>
+    Private Shared Function MarkdownFoldersFor(folder As String, extensions As IEnumerable(Of String)) As HashSet(Of String)
+        Dim service As IndexService = AppServices.Index
+        Dim store As IndexStore = If(service Is Nothing, Nothing, service.Store)
+        If store Is Nothing Then Return Nothing
+        Try
+            Return store.Read(
+                Function(index As NameIndex)
+                    If service.GetScopeCoverage(index, folder) <> ScopeCoverage.Indexed Then Return Nothing
+                    Dim row As Integer = index.FindPath(folder)
+                    If row < 0 Then Return Nothing
+                    Return index.ChildFoldersContaining(row, extensions)
+                End Function)
+        Catch ex As Exception When TypeOf ex Is InvalidOperationException OrElse TypeOf ex Is ObjectDisposedException
+            ' 索引が壊れている・終了中（絞らずに、すべて出す）
+            Return Nothing
+        End Try
+    End Function
+
+    ''' <summary>索引を読み込み終えた（索引の作業のスレッドから）。待っていたなら、ファイルパネルを出し直して、サブフォルダを絞る。</summary>
+    Private Sub IndexService_Loaded(sender As Object, e As EventArgs)
+        If Not _panelWaitingForIndex OrElse IsDisposed OrElse Not IsHandleCreated Then Return
+        Try
+            BeginInvoke(New MethodInvoker(
+                Sub()
+                    If IsDisposed OrElse Not _panelWaitingForIndex OrElse _panelFolder Is Nothing Then Return
+                    _panelWaitingForIndex = False
+                    ShowFilePanelFolder(_panelFolder)
+                End Sub))
+        Catch ex As InvalidOperationException
+            ' 閉じる途中でハンドルがなくなった
+        End Try
+    End Sub
+
+    ''' <summary>ファイルパネルで、今の文書の節を選ぶ（読み込んだ節の中にあれば）。</summary>
+    Private Sub SelectPanelDocument()
+        Dim path As String = _history.Current
+        If path Is Nothing Then Return
+        Dim node As TreeNode = FindPanelNode(FileTree.Nodes, path)
+        If node IsNot Nothing AndAlso FileTree.SelectedNode IsNot node Then FileTree.SelectedNode = node
+    End Sub
+
+    Private Shared Function FindPanelNode(nodes As TreeNodeCollection, path As String) As TreeNode
+        For Each node As TreeNode In nodes
+            Dim info As PanelNode = TryCast(node.Tag, PanelNode)
+            If info Is Nothing Then Continue For
+            If info.Kind = PanelNodeKind.File AndAlso String.Equals(info.Path, path, StringComparison.OrdinalIgnoreCase) Then Return node
+            If info.Kind = PanelNodeKind.Folder AndAlso info.Loaded Then
+                Dim found As TreeNode = FindPanelNode(node.Nodes, path)
+                If found IsNot Nothing Then Return found
+            End If
+        Next
+        Return Nothing
+    End Function
+
+    ''' <summary>ファイルパネルの節をクリックした（＋・－の所は除く）。Markdown はこのビューワで開き、「上のフォルダ」はパネルをそのフォルダで出し直す。</summary>
+    Private Sub FileTree_NodeMouseClick(sender As Object, e As TreeNodeMouseClickEventArgs) Handles FileTree.NodeMouseClick
+        If e.Button <> MouseButtons.Left Then Return
+        If FileTree.HitTest(e.Location).Location = TreeViewHitTestLocations.PlusMinus Then Return
+        ActivatePanelNode(e.Node)
+    End Sub
+
+    Private Sub FileTree_KeyDown(sender As Object, e As KeyEventArgs) Handles FileTree.KeyDown
+        If e.KeyCode <> Keys.Enter OrElse FileTree.SelectedNode Is Nothing Then Return
+        e.Handled = True
+        e.SuppressKeyPress = True
+        ActivatePanelNode(FileTree.SelectedNode)
+    End Sub
+
+    Private Sub ActivatePanelNode(node As TreeNode)
+        Dim info As PanelNode = If(node Is Nothing, Nothing, TryCast(node.Tag, PanelNode))
+        If info Is Nothing Then Return
+        Select Case info.Kind
+            Case PanelNodeKind.File
+                If String.Equals(info.Path, _history.Current, StringComparison.OrdinalIgnoreCase) Then Return
+                OpenDocument(info.Path)
+                AppServices.RecordUsage(info.Path, False)
+            Case PanelNodeKind.Up
+                ShowFilePanelFolder(info.Path)
+        End Select
+    End Sub
+
+    Private Sub ViewerForm_FormClosed(sender As Object, e As FormClosedEventArgs) Handles MyBase.FormClosed
+        Dim service As IndexService = AppServices.Index
+        If service IsNot Nothing Then RemoveHandler service.Loaded, AddressOf IndexService_Loaded
+    End Sub
 
     ''' <summary>DPI が変わった（拡大率の違うモニターへ移った）。WinForms がフォームを拡大した後で、分割の位置を合わせる。</summary>
     Private Sub ViewerForm_DpiChanged(sender As Object, e As DpiChangedEventArgs) Handles MyBase.DpiChanged
