@@ -50,19 +50,71 @@ Partial Class IndexSettingsPage
         Me.HiddenCheckBox = New System.Windows.Forms.CheckBox()
         Me.FullTextCheckBox = New System.Windows.Forms.CheckBox()
         Me.StatusTimer = New System.Windows.Forms.Timer(Me.components)
+        Me.IndexTabs = New System.Windows.Forms.TabControl()
+        Me.RootsTab = New System.Windows.Forms.TabPage()
+        Me.RulesTab = New System.Windows.Forms.TabPage()
+        Me.PresetsLabel = New System.Windows.Forms.Label()
+        Me.PresetTree = New MarkdownExplorer.CheckTreeView()
+        Me.PresetButtonsPanel = New System.Windows.Forms.Panel()
+        Me.ResetPresetsButton = New System.Windows.Forms.Button()
+        Me.CustomRulesLabel = New System.Windows.Forms.Label()
+        Me.RuleList = New System.Windows.Forms.ListView()
+        Me.RuleKindColumn = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
+        Me.RuleTargetColumn = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
+        Me.RuleDepthColumn = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
+        Me.RuleEditPanel = New System.Windows.Forms.Panel()
+        Me.RuleKindComboBox = New System.Windows.Forms.ComboBox()
+        Me.RuleTargetTextBox = New System.Windows.Forms.TextBox()
+        Me.RuleDepthUpDown = New System.Windows.Forms.NumericUpDown()
+        Me.RuleDepthUnlimitedCheckBox = New System.Windows.Forms.CheckBox()
+        Me.AddRuleButton = New System.Windows.Forms.Button()
+        Me.ReplaceRuleButton = New System.Windows.Forms.Button()
+        Me.RemoveRuleButton = New System.Windows.Forms.Button()
         Me.AddPanel.SuspendLayout()
         Me.RootButtonsPanel.SuspendLayout()
         Me.RootEditorGroup.SuspendLayout()
         CType(Me.DepthUpDown, System.ComponentModel.ISupportInitialize).BeginInit()
         CType(Me.IntervalUpDown, System.ComponentModel.ISupportInitialize).BeginInit()
+        Me.IndexTabs.SuspendLayout()
+        Me.RootsTab.SuspendLayout()
+        Me.RulesTab.SuspendLayout()
+        Me.PresetButtonsPanel.SuspendLayout()
+        Me.RuleEditPanel.SuspendLayout()
+        CType(Me.RuleDepthUpDown, System.ComponentModel.ISupportInitialize).BeginInit()
         Me.SuspendLayout()
+        '
+        'IndexTabs
+        '
+        Me.IndexTabs.Controls.Add(Me.RootsTab)
+        Me.IndexTabs.Controls.Add(Me.RulesTab)
+        Me.IndexTabs.Dock = System.Windows.Forms.DockStyle.Fill
+        Me.IndexTabs.Location = New System.Drawing.Point(0, 0)
+        Me.IndexTabs.Name = "IndexTabs"
+        Me.IndexTabs.SelectedIndex = 0
+        Me.IndexTabs.Size = New System.Drawing.Size(600, 420)
+        Me.IndexTabs.TabIndex = 0
+        '
+        'RootsTab
+        '
+        Me.RootsTab.Controls.Add(Me.RootList)
+        Me.RootsTab.Controls.Add(Me.RootButtonsPanel)
+        Me.RootsTab.Controls.Add(Me.RootEditorGroup)
+        Me.RootsTab.Controls.Add(Me.AddPanel)
+        Me.RootsTab.Controls.Add(Me.RootsLabel)
+        Me.RootsTab.Location = New System.Drawing.Point(4, 24)
+        Me.RootsTab.Name = "RootsTab"
+        Me.RootsTab.Padding = New System.Windows.Forms.Padding(3)
+        Me.RootsTab.Size = New System.Drawing.Size(592, 392)
+        Me.RootsTab.TabIndex = 0
+        Me.RootsTab.Text = "ルート"
+        Me.RootsTab.UseVisualStyleBackColor = True
         '
         'RootsLabel
         '
         Me.RootsLabel.Dock = System.Windows.Forms.DockStyle.Top
-        Me.RootsLabel.Location = New System.Drawing.Point(0, 0)
+        Me.RootsLabel.Location = New System.Drawing.Point(3, 3)
         Me.RootsLabel.Name = "RootsLabel"
-        Me.RootsLabel.Size = New System.Drawing.Size(600, 24)
+        Me.RootsLabel.Size = New System.Drawing.Size(586, 24)
         Me.RootsLabel.TabIndex = 0
         Me.RootsLabel.Text = "ルート（索引するフォルダ・ドライブ。チェックを外すと無効）"
         '
@@ -72,9 +124,9 @@ Partial Class IndexSettingsPage
         Me.AddPanel.Controls.Add(Me.BrowseButton)
         Me.AddPanel.Controls.Add(Me.AddRootButton)
         Me.AddPanel.Dock = System.Windows.Forms.DockStyle.Top
-        Me.AddPanel.Location = New System.Drawing.Point(0, 24)
+        Me.AddPanel.Location = New System.Drawing.Point(3, 27)
         Me.AddPanel.Name = "AddPanel"
-        Me.AddPanel.Size = New System.Drawing.Size(600, 34)
+        Me.AddPanel.Size = New System.Drawing.Size(586, 34)
         Me.AddPanel.TabIndex = 1
         '
         'AddPathTextBox
@@ -84,13 +136,13 @@ Partial Class IndexSettingsPage
             Or System.Windows.Forms.AnchorStyles.Right), System.Windows.Forms.AnchorStyles)
         Me.AddPathTextBox.Location = New System.Drawing.Point(0, 4)
         Me.AddPathTextBox.Name = "AddPathTextBox"
-        Me.AddPathTextBox.Size = New System.Drawing.Size(400, 23)
+        Me.AddPathTextBox.Size = New System.Drawing.Size(386, 23)
         Me.AddPathTextBox.TabIndex = 0
         '
         'BrowseButton
         '
         Me.BrowseButton.Anchor = CType((System.Windows.Forms.AnchorStyles.Top Or System.Windows.Forms.AnchorStyles.Right), System.Windows.Forms.AnchorStyles)
-        Me.BrowseButton.Location = New System.Drawing.Point(406, 2)
+        Me.BrowseButton.Location = New System.Drawing.Point(392, 2)
         Me.BrowseButton.Name = "BrowseButton"
         Me.BrowseButton.Size = New System.Drawing.Size(92, 27)
         Me.BrowseButton.TabIndex = 1
@@ -100,7 +152,7 @@ Partial Class IndexSettingsPage
         'AddRootButton
         '
         Me.AddRootButton.Anchor = CType((System.Windows.Forms.AnchorStyles.Top Or System.Windows.Forms.AnchorStyles.Right), System.Windows.Forms.AnchorStyles)
-        Me.AddRootButton.Location = New System.Drawing.Point(504, 2)
+        Me.AddRootButton.Location = New System.Drawing.Point(490, 2)
         Me.AddRootButton.Name = "AddRootButton"
         Me.AddRootButton.Size = New System.Drawing.Size(92, 27)
         Me.AddRootButton.TabIndex = 2
@@ -115,11 +167,11 @@ Partial Class IndexSettingsPage
         Me.RootList.Dock = System.Windows.Forms.DockStyle.Fill
         Me.RootList.FullRowSelect = True
         Me.RootList.HideSelection = False
-        Me.RootList.Location = New System.Drawing.Point(0, 58)
+        Me.RootList.Location = New System.Drawing.Point(3, 61)
         Me.RootList.MultiSelect = False
         Me.RootList.Name = "RootList"
         Me.RootList.ShowItemToolTips = True
-        Me.RootList.Size = New System.Drawing.Size(600, 166)
+        Me.RootList.Size = New System.Drawing.Size(586, 132)
         Me.RootList.TabIndex = 2
         Me.RootList.UseCompatibleStateImageBehavior = False
         Me.RootList.View = System.Windows.Forms.View.Details
@@ -163,9 +215,9 @@ Partial Class IndexSettingsPage
         '
         Me.RootButtonsPanel.Controls.Add(Me.RemoveRootButton)
         Me.RootButtonsPanel.Dock = System.Windows.Forms.DockStyle.Bottom
-        Me.RootButtonsPanel.Location = New System.Drawing.Point(0, 224)
+        Me.RootButtonsPanel.Location = New System.Drawing.Point(3, 193)
         Me.RootButtonsPanel.Name = "RootButtonsPanel"
-        Me.RootButtonsPanel.Size = New System.Drawing.Size(600, 36)
+        Me.RootButtonsPanel.Size = New System.Drawing.Size(586, 36)
         Me.RootButtonsPanel.TabIndex = 3
         '
         'RemoveRootButton
@@ -192,9 +244,9 @@ Partial Class IndexSettingsPage
         Me.RootEditorGroup.Controls.Add(Me.FullTextCheckBox)
         Me.RootEditorGroup.Dock = System.Windows.Forms.DockStyle.Bottom
         Me.RootEditorGroup.Enabled = False
-        Me.RootEditorGroup.Location = New System.Drawing.Point(0, 260)
+        Me.RootEditorGroup.Location = New System.Drawing.Point(3, 229)
         Me.RootEditorGroup.Name = "RootEditorGroup"
-        Me.RootEditorGroup.Size = New System.Drawing.Size(600, 160)
+        Me.RootEditorGroup.Size = New System.Drawing.Size(586, 160)
         Me.RootEditorGroup.TabIndex = 4
         Me.RootEditorGroup.TabStop = False
         Me.RootEditorGroup.Text = "選んだルートの設定"
@@ -299,6 +351,188 @@ Partial Class IndexSettingsPage
         Me.FullTextCheckBox.Text = "Markdown の本文を索引する（まだ使えません）"
         Me.FullTextCheckBox.UseVisualStyleBackColor = True
         '
+        'RulesTab
+        '
+        Me.RulesTab.Controls.Add(Me.RuleList)
+        Me.RulesTab.Controls.Add(Me.RuleEditPanel)
+        Me.RulesTab.Controls.Add(Me.CustomRulesLabel)
+        Me.RulesTab.Controls.Add(Me.PresetButtonsPanel)
+        Me.RulesTab.Controls.Add(Me.PresetTree)
+        Me.RulesTab.Controls.Add(Me.PresetsLabel)
+        Me.RulesTab.Location = New System.Drawing.Point(4, 24)
+        Me.RulesTab.Name = "RulesTab"
+        Me.RulesTab.Padding = New System.Windows.Forms.Padding(3)
+        Me.RulesTab.Size = New System.Drawing.Size(592, 392)
+        Me.RulesTab.TabIndex = 1
+        Me.RulesTab.Text = "除外ルール"
+        Me.RulesTab.UseVisualStyleBackColor = True
+        '
+        'PresetsLabel
+        '
+        Me.PresetsLabel.Dock = System.Windows.Forms.DockStyle.Top
+        Me.PresetsLabel.Location = New System.Drawing.Point(3, 3)
+        Me.PresetsLabel.Name = "PresetsLabel"
+        Me.PresetsLabel.Size = New System.Drawing.Size(586, 24)
+        Me.PresetsLabel.TabIndex = 0
+        Me.PresetsLabel.Text = "推奨プリセット（チェックを外すと、その除外をやめる。カテゴリを開くと項目が並ぶ）"
+        '
+        'PresetTree
+        '
+        Me.PresetTree.AccessibleName = "推奨プリセット"
+        Me.PresetTree.CheckBoxes = True
+        Me.PresetTree.Dock = System.Windows.Forms.DockStyle.Top
+        Me.PresetTree.HideSelection = False
+        Me.PresetTree.Location = New System.Drawing.Point(3, 27)
+        Me.PresetTree.Name = "PresetTree"
+        Me.PresetTree.ShowNodeToolTips = True
+        Me.PresetTree.Size = New System.Drawing.Size(586, 120)
+        Me.PresetTree.TabIndex = 1
+        '
+        'PresetButtonsPanel
+        '
+        Me.PresetButtonsPanel.Controls.Add(Me.ResetPresetsButton)
+        Me.PresetButtonsPanel.Dock = System.Windows.Forms.DockStyle.Top
+        Me.PresetButtonsPanel.Location = New System.Drawing.Point(3, 147)
+        Me.PresetButtonsPanel.Name = "PresetButtonsPanel"
+        Me.PresetButtonsPanel.Size = New System.Drawing.Size(586, 36)
+        Me.PresetButtonsPanel.TabIndex = 2
+        '
+        'ResetPresetsButton
+        '
+        Me.ResetPresetsButton.Location = New System.Drawing.Point(0, 4)
+        Me.ResetPresetsButton.Name = "ResetPresetsButton"
+        Me.ResetPresetsButton.Size = New System.Drawing.Size(140, 27)
+        Me.ResetPresetsButton.TabIndex = 0
+        Me.ResetPresetsButton.Text = "推奨設定に戻す"
+        Me.ResetPresetsButton.UseVisualStyleBackColor = True
+        '
+        'CustomRulesLabel
+        '
+        Me.CustomRulesLabel.Dock = System.Windows.Forms.DockStyle.Top
+        Me.CustomRulesLabel.Location = New System.Drawing.Point(3, 183)
+        Me.CustomRulesLabel.Name = "CustomRulesLabel"
+        Me.CustomRulesLabel.Size = New System.Drawing.Size(586, 24)
+        Me.CustomRulesLabel.TabIndex = 3
+        Me.CustomRulesLabel.Text = "独自のルール（対象はパス・環境変数入りのパス・名前・ワイルドカード。例外はパスだけ）"
+        '
+        'RuleList
+        '
+        Me.RuleList.AccessibleName = "独自のルール"
+        Me.RuleList.Columns.AddRange(New System.Windows.Forms.ColumnHeader() {Me.RuleKindColumn, Me.RuleTargetColumn, Me.RuleDepthColumn})
+        Me.RuleList.Dock = System.Windows.Forms.DockStyle.Fill
+        Me.RuleList.FullRowSelect = True
+        Me.RuleList.HideSelection = False
+        Me.RuleList.Location = New System.Drawing.Point(3, 207)
+        Me.RuleList.MultiSelect = False
+        Me.RuleList.Name = "RuleList"
+        Me.RuleList.ShowItemToolTips = True
+        Me.RuleList.Size = New System.Drawing.Size(586, 112)
+        Me.RuleList.TabIndex = 4
+        Me.RuleList.UseCompatibleStateImageBehavior = False
+        Me.RuleList.View = System.Windows.Forms.View.Details
+        '
+        'RuleKindColumn
+        '
+        Me.RuleKindColumn.Text = "種類"
+        Me.RuleKindColumn.Width = 100
+        '
+        'RuleTargetColumn
+        '
+        Me.RuleTargetColumn.Text = "対象"
+        Me.RuleTargetColumn.Width = 380
+        '
+        'RuleDepthColumn
+        '
+        Me.RuleDepthColumn.Text = "深さ"
+        Me.RuleDepthColumn.Width = 80
+        '
+        'RuleEditPanel
+        '
+        Me.RuleEditPanel.Controls.Add(Me.RuleKindComboBox)
+        Me.RuleEditPanel.Controls.Add(Me.RuleTargetTextBox)
+        Me.RuleEditPanel.Controls.Add(Me.RuleDepthUpDown)
+        Me.RuleEditPanel.Controls.Add(Me.RuleDepthUnlimitedCheckBox)
+        Me.RuleEditPanel.Controls.Add(Me.AddRuleButton)
+        Me.RuleEditPanel.Controls.Add(Me.ReplaceRuleButton)
+        Me.RuleEditPanel.Controls.Add(Me.RemoveRuleButton)
+        Me.RuleEditPanel.Dock = System.Windows.Forms.DockStyle.Bottom
+        Me.RuleEditPanel.Location = New System.Drawing.Point(3, 319)
+        Me.RuleEditPanel.Name = "RuleEditPanel"
+        Me.RuleEditPanel.Size = New System.Drawing.Size(586, 70)
+        Me.RuleEditPanel.TabIndex = 5
+        '
+        'RuleKindComboBox
+        '
+        Me.RuleKindComboBox.AccessibleName = "ルールの種類"
+        Me.RuleKindComboBox.DropDownStyle = System.Windows.Forms.ComboBoxStyle.DropDownList
+        Me.RuleKindComboBox.FormattingEnabled = True
+        Me.RuleKindComboBox.Items.AddRange(New Object() {"完全除外", "中身を除外", "階層制限", "例外"})
+        Me.RuleKindComboBox.Location = New System.Drawing.Point(0, 6)
+        Me.RuleKindComboBox.Name = "RuleKindComboBox"
+        Me.RuleKindComboBox.Size = New System.Drawing.Size(100, 23)
+        Me.RuleKindComboBox.TabIndex = 0
+        '
+        'RuleTargetTextBox
+        '
+        Me.RuleTargetTextBox.AccessibleName = "ルールの対象"
+        Me.RuleTargetTextBox.Anchor = CType(((System.Windows.Forms.AnchorStyles.Top Or System.Windows.Forms.AnchorStyles.Left) _
+            Or System.Windows.Forms.AnchorStyles.Right), System.Windows.Forms.AnchorStyles)
+        Me.RuleTargetTextBox.Location = New System.Drawing.Point(106, 6)
+        Me.RuleTargetTextBox.Name = "RuleTargetTextBox"
+        Me.RuleTargetTextBox.Size = New System.Drawing.Size(338, 23)
+        Me.RuleTargetTextBox.TabIndex = 1
+        '
+        'RuleDepthUpDown
+        '
+        Me.RuleDepthUpDown.AccessibleName = "階層制限の深さ"
+        Me.RuleDepthUpDown.Anchor = CType((System.Windows.Forms.AnchorStyles.Top Or System.Windows.Forms.AnchorStyles.Right), System.Windows.Forms.AnchorStyles)
+        Me.RuleDepthUpDown.Location = New System.Drawing.Point(450, 6)
+        Me.RuleDepthUpDown.Maximum = New Decimal(New Integer() {99, 0, 0, 0})
+        Me.RuleDepthUpDown.Name = "RuleDepthUpDown"
+        Me.RuleDepthUpDown.Size = New System.Drawing.Size(56, 23)
+        Me.RuleDepthUpDown.TabIndex = 2
+        Me.RuleDepthUpDown.Value = New Decimal(New Integer() {1, 0, 0, 0})
+        '
+        'RuleDepthUnlimitedCheckBox
+        '
+        Me.RuleDepthUnlimitedCheckBox.Anchor = CType((System.Windows.Forms.AnchorStyles.Top Or System.Windows.Forms.AnchorStyles.Right), System.Windows.Forms.AnchorStyles)
+        Me.RuleDepthUnlimitedCheckBox.AutoSize = True
+        Me.RuleDepthUnlimitedCheckBox.Location = New System.Drawing.Point(512, 8)
+        Me.RuleDepthUnlimitedCheckBox.Name = "RuleDepthUnlimitedCheckBox"
+        Me.RuleDepthUnlimitedCheckBox.Size = New System.Drawing.Size(62, 19)
+        Me.RuleDepthUnlimitedCheckBox.TabIndex = 3
+        Me.RuleDepthUnlimitedCheckBox.Text = "無制限"
+        Me.RuleDepthUnlimitedCheckBox.UseVisualStyleBackColor = True
+        '
+        'AddRuleButton
+        '
+        Me.AddRuleButton.Location = New System.Drawing.Point(0, 38)
+        Me.AddRuleButton.Name = "AddRuleButton"
+        Me.AddRuleButton.Size = New System.Drawing.Size(92, 27)
+        Me.AddRuleButton.TabIndex = 4
+        Me.AddRuleButton.Text = "追加"
+        Me.AddRuleButton.UseVisualStyleBackColor = True
+        '
+        'ReplaceRuleButton
+        '
+        Me.ReplaceRuleButton.Enabled = False
+        Me.ReplaceRuleButton.Location = New System.Drawing.Point(98, 38)
+        Me.ReplaceRuleButton.Name = "ReplaceRuleButton"
+        Me.ReplaceRuleButton.Size = New System.Drawing.Size(92, 27)
+        Me.ReplaceRuleButton.TabIndex = 5
+        Me.ReplaceRuleButton.Text = "変更"
+        Me.ReplaceRuleButton.UseVisualStyleBackColor = True
+        '
+        'RemoveRuleButton
+        '
+        Me.RemoveRuleButton.Enabled = False
+        Me.RemoveRuleButton.Location = New System.Drawing.Point(196, 38)
+        Me.RemoveRuleButton.Name = "RemoveRuleButton"
+        Me.RemoveRuleButton.Size = New System.Drawing.Size(92, 27)
+        Me.RemoveRuleButton.TabIndex = 6
+        Me.RemoveRuleButton.Text = "削除"
+        Me.RemoveRuleButton.UseVisualStyleBackColor = True
+        '
         'StatusTimer
         '
         Me.StatusTimer.Enabled = True
@@ -308,11 +542,7 @@ Partial Class IndexSettingsPage
         '
         Me.AutoScaleDimensions = New System.Drawing.SizeF(96.0!, 96.0!)
         Me.AutoScaleMode = System.Windows.Forms.AutoScaleMode.Dpi
-        Me.Controls.Add(Me.RootList)
-        Me.Controls.Add(Me.RootButtonsPanel)
-        Me.Controls.Add(Me.RootEditorGroup)
-        Me.Controls.Add(Me.AddPanel)
-        Me.Controls.Add(Me.RootsLabel)
+        Me.Controls.Add(Me.IndexTabs)
         Me.Font = New System.Drawing.Font("Yu Gothic UI", 9.0!, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
         Me.Name = "IndexSettingsPage"
         Me.Size = New System.Drawing.Size(600, 420)
@@ -323,6 +553,13 @@ Partial Class IndexSettingsPage
         Me.RootEditorGroup.PerformLayout()
         CType(Me.DepthUpDown, System.ComponentModel.ISupportInitialize).EndInit()
         CType(Me.IntervalUpDown, System.ComponentModel.ISupportInitialize).EndInit()
+        Me.IndexTabs.ResumeLayout(False)
+        Me.RootsTab.ResumeLayout(False)
+        Me.RulesTab.ResumeLayout(False)
+        Me.PresetButtonsPanel.ResumeLayout(False)
+        Me.RuleEditPanel.ResumeLayout(False)
+        Me.RuleEditPanel.PerformLayout()
+        CType(Me.RuleDepthUpDown, System.ComponentModel.ISupportInitialize).EndInit()
         Me.ResumeLayout(False)
 
     End Sub
@@ -354,4 +591,24 @@ Partial Class IndexSettingsPage
     Friend WithEvents HiddenCheckBox As System.Windows.Forms.CheckBox
     Friend WithEvents FullTextCheckBox As System.Windows.Forms.CheckBox
     Friend WithEvents StatusTimer As System.Windows.Forms.Timer
+    Friend WithEvents IndexTabs As System.Windows.Forms.TabControl
+    Friend WithEvents RootsTab As System.Windows.Forms.TabPage
+    Friend WithEvents RulesTab As System.Windows.Forms.TabPage
+    Friend WithEvents PresetsLabel As System.Windows.Forms.Label
+    Friend WithEvents PresetTree As MarkdownExplorer.CheckTreeView
+    Friend WithEvents PresetButtonsPanel As System.Windows.Forms.Panel
+    Friend WithEvents ResetPresetsButton As System.Windows.Forms.Button
+    Friend WithEvents CustomRulesLabel As System.Windows.Forms.Label
+    Friend WithEvents RuleList As System.Windows.Forms.ListView
+    Friend WithEvents RuleKindColumn As System.Windows.Forms.ColumnHeader
+    Friend WithEvents RuleTargetColumn As System.Windows.Forms.ColumnHeader
+    Friend WithEvents RuleDepthColumn As System.Windows.Forms.ColumnHeader
+    Friend WithEvents RuleEditPanel As System.Windows.Forms.Panel
+    Friend WithEvents RuleKindComboBox As System.Windows.Forms.ComboBox
+    Friend WithEvents RuleTargetTextBox As System.Windows.Forms.TextBox
+    Friend WithEvents RuleDepthUpDown As System.Windows.Forms.NumericUpDown
+    Friend WithEvents RuleDepthUnlimitedCheckBox As System.Windows.Forms.CheckBox
+    Friend WithEvents AddRuleButton As System.Windows.Forms.Button
+    Friend WithEvents ReplaceRuleButton As System.Windows.Forms.Button
+    Friend WithEvents RemoveRuleButton As System.Windows.Forms.Button
 End Class

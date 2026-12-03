@@ -5,9 +5,10 @@ Imports MarkdownExplorer.Core.Settings
 Imports MarkdownExplorer.Platform
 
 ''' <summary>
-''' 設定ウィンドウの「索引」ページ（02 §2.2・§2.3・§10、03 §3。M1-100a）。ルートの一覧と、追加（パスの入力・「参照...」）・外す・無効にする・
-''' ルートごとの設定の変更。変更は OK・適用のときに確かめて（再スキャンを今すぐか次の起動時か）、索引のサービスへ差し替える。除外ルールは M1-101、
-''' 再構築は M1-102。配置と表示文字列はデザイナにあり、ここには設定の読み書きと表示のロジックだけを書く。
+''' 設定ウィンドウの「索引」ページ（02 §2.2・§2.3・§10、03 §3）。「ルート」タブ（M1-100a）はルートの一覧と、追加（パスの入力・「参照...」）・外す・
+''' 無効にする・ルートごとの設定の変更。「除外ルール」タブ（M1-101。IndexSettingsPage.Rules.vb）は推奨プリセットと独自のルール。
+''' 変更は OK・適用のときにまとめて確かめて（再スキャンを今すぐか次の起動時か）、索引のサービスへ差し替える。再構築は M1-102。
+''' 配置と表示文字列はデザイナにあり、ここには設定の読み書きと表示のロジックだけを書く。
 ''' </summary>
 Public Class IndexSettingsPage
     Implements ISettingsPage
@@ -15,10 +16,17 @@ Public Class IndexSettingsPage
     ''' <summary>開いたとき（適用した後）の索引の設定（変更の見積もりと、外す・無効にするときの確かめに使う）。</summary>
     Private _before As IndexingSettings
 
-    ''' <summary>編集しているルート（設定の写し）。</summary>
-    Private _roots As New List(Of IndexRoot)()
+    ''' <summary>編集している索引の設定（写し。ルート・独自のルール・プリセットの ON／OFF を書き換える）。</summary>
+    Private _edited As New IndexingSettings()
 
-    ''' <summary>開いたときのルートを文字にしたもの（変更があるかを比べる）。</summary>
+    ''' <summary>編集しているルート（<see cref="_edited"/> の Roots。_edited を差し替えても、いつも今のものを指す）。</summary>
+    Private ReadOnly Property EditedRoots As List(Of IndexRoot)
+        Get
+            Return _edited.Roots
+        End Get
+    End Property
+
+    ''' <summary>開いたときの索引の設定を文字にしたもの（変更があるかを比べる）。</summary>
     Private _original As String
 
     Private _dirty As Boolean
@@ -37,11 +45,14 @@ Public Class IndexSettingsPage
     Private _refreshing As Boolean
 
     ''' <summary>デザイナの列の幅（96 DPI での値。WinForms は ListView の列の幅を DPI に合わせないので、コードで合わせる。04 §1）。</summary>
-    Private ReadOnly _logicalColumnWidths As Integer()
+    Private ReadOnly _logicalColumnWidths As New Dictionary(Of ColumnHeader, Integer)()
 
     Public Sub New()
         InitializeComponent()
-        _logicalColumnWidths = RootList.Columns.Cast(Of ColumnHeader)().Select(Function(column) column.Width).ToArray()
+        For Each column As ColumnHeader In RootList.Columns.Cast(Of ColumnHeader)().Concat(RuleList.Columns.Cast(Of ColumnHeader)())
+            _logicalColumnWidths(column) = column.Width
+        Next
+        RuleKindComboBox.SelectedIndex = 0
     End Sub
 
     Private Sub IndexSettingsPage_Load(sender As Object, e As EventArgs) Handles MyBase.Load
@@ -54,8 +65,8 @@ Public Class IndexSettingsPage
     End Sub
 
     Private Sub ApplyColumnWidths()
-        For index As Integer = 0 To Math.Min(RootList.Columns.Count, _logicalColumnWidths.Length) - 1
-            RootList.Columns(index).Width = LogicalToDeviceUnits(_logicalColumnWidths(index))
+        For Each pair As KeyValuePair(Of ColumnHeader, Integer) In _logicalColumnWidths
+            pair.Key.Width = LogicalToDeviceUnits(pair.Value)
         Next
     End Sub
 
@@ -72,27 +83,29 @@ Public Class IndexSettingsPage
         ' 適用の後に読み直すときは、選んでいたルートを選び直す
         Dim selected As IndexRoot = SelectedRoot()
         Dim selectedPath As String = If(selected Is Nothing, Nothing, RootPath.Normalize(selected.Path))
+        Dim selectedRuleIndex As Integer = If(RuleList.SelectedIndices.Count = 0, -1, RuleList.SelectedIndices(0))
         _before = copy.Indexing
-        _roots = CloneRoots(_before.Roots)
-        _original = RootsText(_roots)
-        ShowRoots(_roots.FirstOrDefault(Function(root) selectedPath IsNot Nothing AndAlso String.Equals(RootPath.Normalize(root.Path), selectedPath, StringComparison.OrdinalIgnoreCase)))
+        _edited = CloneIndexing(_before)
+        _original = IndexingText(_edited)
+        ShowRoots(EditedRoots.FirstOrDefault(Function(root) selectedPath IsNot Nothing AndAlso String.Equals(RootPath.Normalize(root.Path), selectedPath, StringComparison.OrdinalIgnoreCase)))
+        ShowPresets()
+        ShowRules(If(selectedRuleIndex >= 0 AndAlso selectedRuleIndex < _edited.Rules.Count, _edited.Rules(selectedRuleIndex), Nothing))
         SetDirty(False)
         RefreshSummaries()
     End Sub
 
     ''' <summary>
-    ''' 適用の前に確かめる（02 §2.3）。新しいルート・設定が変わったルートがあれば、今すぐスキャンするか、次の起動時にするかを選ぶ（キャンセルなら適用しない）。
+    ''' 適用の前に確かめる（02 §2.3）。新しいルート・設定（除外ルールを含む）が変わったルートがあれば、スキャンするルート・外すルートと消える件数を出し、
+    ''' 今すぐスキャンするか、次の起動時にするかを選ぶ（キャンセルなら適用しない）。外すだけなら、外すときに確かめているので、ここでは確かめない。
     ''' </summary>
     Friend Function ValidateChanges() As Boolean Implements ISettingsPage.ValidateChanges
         _rescanNow = True
-        Dim after As IndexingSettings = CloneIndexing(_before)
-        after.Roots = CloneRoots(_roots)
-        Dim preview As RootSettingsPreview = RootSettingsPreview.Compare(_before, after, AddressOf Environment.ExpandEnvironmentVariables)
+        Dim preview As RootSettingsPreview = RootSettingsPreview.Compare(_before, CloneIndexing(_edited), AddressOf Environment.ExpandEnvironmentVariables)
         If preview.Added.Count = 0 AndAlso preview.Changed.Count = 0 Then Return True
         Dim lines As New List(Of String) From {"索引の設定を変えます。"}
         If preview.Added.Count > 0 Then lines.Add("新しくスキャンする: " & String.Join("、", preview.Added))
         If preview.Changed.Count > 0 Then lines.Add("設定が変わってスキャンし直す: " & String.Join("、", preview.Changed))
-        If preview.Removed.Count > 0 Then lines.Add("索引から外す: " & String.Join("、", preview.Removed))
+        If preview.Removed.Count > 0 Then lines.Add("索引から外す: " & String.Join("、", preview.Removed.Select(Function(path) path & CountSuffix(path))))
         lines.Add("")
         lines.Add("今すぐスキャンしますか？")
         lines.Add("［はい］今すぐ（おすすめ）")
@@ -110,8 +123,20 @@ Public Class IndexSettingsPage
         End Select
     End Function
 
+    ''' <summary>索引から消える件数（「（1,234 件）」。まだ数えていなければ空）。</summary>
+    Private Function CountSuffix(path As String) As String
+        Dim summary As RootSummary = Nothing
+        If Not _summaries.TryGetValue(path, summary) OrElse Not summary.Scanned Then Return ""
+        Return "（" & summary.EntryCount.ToString("N0", Globalization.CultureInfo.CurrentCulture) & " 件）"
+    End Function
+
     Friend Sub ApplyTo(settings As AppSettings) Implements ISettingsPage.ApplyTo
-        settings.Indexing.Roots = CloneRoots(_roots)
+        ' このページで変えるもの（ルート・独自のルール・プリセットの ON／OFF）だけを書く（ほかの索引の設定と、知らない項目はそのまま）
+        Dim edited As IndexingSettings = CloneIndexing(_edited)
+        settings.Indexing.Roots = edited.Roots
+        settings.Indexing.Rules = edited.Rules
+        settings.Indexing.DisabledPresetCategories = edited.DisabledPresetCategories
+        settings.Indexing.DisabledPresets = edited.DisabledPresets
         ' ルートを決めたら、初回セットアップを終えたものとする（02 §2.2、M1-99a）
         If settings.Indexing.Roots.Count > 0 Then settings.Indexing.SetupCompleted = True
     End Sub
@@ -135,7 +160,7 @@ Public Class IndexSettingsPage
         RootList.BeginUpdate()
         Try
             RootList.Items.Clear()
-            For Each root As IndexRoot In _roots
+            For Each root As IndexRoot In EditedRoots
                 Dim item As New ListViewItem(root.Path) With {.Tag = root, .Checked = root.Enabled}
                 For i As Integer = 1 To RootList.Columns.Count - 1
                     item.SubItems.Add("")
@@ -303,7 +328,7 @@ Public Class IndexSettingsPage
         Dim root As IndexRoot = SelectedRoot()
         If root Is Nothing Then Return
         If IsIndexed(root) AndAlso Not ConfirmRemoval(root, disabling:=False) Then Return
-        _roots.Remove(root)
+        EditedRoots.Remove(root)
         ShowRoots(Nothing)
         MarkChanged()
     End Sub
@@ -328,7 +353,7 @@ Public Class IndexSettingsPage
             lines.Add("索引から、このルートの項目を消します（ファイルは消しません）。")
         End If
         If disabling Then lines.Add("有効に戻すと、スキャンし直します。")
-        Dim outer As IndexRoot = _roots.Where(Function(other) other IsNot root AndAlso other.Enabled AndAlso
+        Dim outer As IndexRoot = EditedRoots.Where(Function(other) other IsNot root AndAlso other.Enabled AndAlso
                                                   RootPath.IsSameOrInside(key, RootPath.Normalize(other.Path)) AndAlso
                                                   Not String.Equals(RootPath.Normalize(other.Path), key, StringComparison.OrdinalIgnoreCase)).
                                      OrderByDescending(Function(other) other.Path.Length).FirstOrDefault()
@@ -351,13 +376,15 @@ Public Class IndexSettingsPage
         End If
     End Sub
 
-    Private Sub AddPathTextBox_Enter(sender As Object, e As EventArgs) Handles AddPathTextBox.Enter
-        ' 入力している間は、Enter で設定ウィンドウを閉じない
+    Private Sub AddTextBox_Enter(sender As Object, e As EventArgs) Handles AddPathTextBox.Enter, RuleTargetTextBox.Enter, RuleKindComboBox.Enter, RuleDepthUpDown.Enter,
+        RuleDepthUnlimitedCheckBox.Enter
+        ' 入力している間は、Enter で設定ウィンドウを閉じない（Enter は追加にする）
         Dim form As Form = FindForm()
         If form IsNot Nothing Then form.AcceptButton = Nothing
     End Sub
 
-    Private Sub AddPathTextBox_Leave(sender As Object, e As EventArgs) Handles AddPathTextBox.Leave
+    Private Sub AddTextBox_Leave(sender As Object, e As EventArgs) Handles AddPathTextBox.Leave, RuleTargetTextBox.Leave, RuleKindComboBox.Leave, RuleDepthUpDown.Leave,
+        RuleDepthUnlimitedCheckBox.Leave
         Dim form As SettingsForm = TryCast(FindForm(), SettingsForm)
         If form IsNot Nothing Then form.AcceptButton = form.OkSettingsButton
     End Sub
@@ -403,7 +430,7 @@ Public Class IndexSettingsPage
             ShowError("ルートにできるパスではありません。ドライブ（C:\）・フォルダ（D:\work）・共有（\\server\share）の形で入力してください。")
             Return
         End If
-        If _roots.Any(Function(root) String.Equals(RootPath.Normalize(root.Path), path, StringComparison.OrdinalIgnoreCase)) Then
+        If EditedRoots.Any(Function(root) String.Equals(RootPath.Normalize(root.Path), path, StringComparison.OrdinalIgnoreCase)) Then
             ShowError("すでにルートにしています: " & path)
             Return
         End If
@@ -443,9 +470,9 @@ Public Class IndexSettingsPage
             End If
         End If
         ' 確かめている間に同じパスを足していたら、重ねない
-        If _roots.Any(Function(root) String.Equals(RootPath.Normalize(root.Path), path, StringComparison.OrdinalIgnoreCase)) Then Return
+        If EditedRoots.Any(Function(root) String.Equals(RootPath.Normalize(root.Path), path, StringComparison.OrdinalIgnoreCase)) Then Return
         Dim added As IndexRoot = IndexRoot.Create(path, kind.Value)
-        _roots.Add(added)
+        EditedRoots.Add(added)
         AddPathTextBox.Clear()
         ShowRoots(added)
         MarkChanged()
@@ -468,7 +495,7 @@ Public Class IndexSettingsPage
     End Sub
 
     Private Sub MarkChanged()
-        SetDirty(RootsText(_roots) <> _original)
+        SetDirty(IndexingText(_edited) <> _original)
     End Sub
 
     Private Sub SetDirty(dirty As Boolean)
@@ -477,20 +504,18 @@ Public Class IndexSettingsPage
         RaiseEvent DirtyChanged(Me, EventArgs.Empty)
     End Sub
 
-    ''' <summary>ルートの並びを文字にする（変更があるかを比べるため）。</summary>
-    Private Shared Function RootsText(roots As List(Of IndexRoot)) As String
-        Dim holder As New AppSettings()
-        holder.Indexing.Roots.AddRange(roots)
-        Return SettingsSerializer.Serialize(holder)
+    ''' <summary>
+    ''' 索引の設定を文字にする（変更があるかを比べるため）。OFF にしたプリセットの ID は並べてから比べる（ON・OFF を往復して並びだけが変わったものを、
+    ''' 変更とみなさない）。
+    ''' </summary>
+    Private Shared Function IndexingText(indexing As IndexingSettings) As String
+        Dim copy As IndexingSettings = CloneIndexing(indexing)
+        copy.DisabledPresetCategories.Sort(StringComparer.Ordinal)
+        copy.DisabledPresets.Sort(StringComparer.Ordinal)
+        Return SettingsSerializer.Serialize(New AppSettings With {.Indexing = copy})
     End Function
 
-    ''' <summary>ルートの写し（ページの編集が、設定そのものを変えないように）。</summary>
-    Private Shared Function CloneRoots(roots As IEnumerable(Of IndexRoot)) As List(Of IndexRoot)
-        Dim holder As New AppSettings()
-        holder.Indexing.Roots.AddRange(If(roots, New List(Of IndexRoot)()).Where(Function(root) root IsNot Nothing))
-        Return SettingsSerializer.Deserialize(SettingsSerializer.Serialize(holder)).Indexing.Roots
-    End Function
-
+    ''' <summary>索引の設定の写し（ページの編集が、設定そのものを変えないように）。</summary>
     Private Shared Function CloneIndexing(indexing As IndexingSettings) As IndexingSettings
         Dim holder As New AppSettings With {.Indexing = indexing}
         Return SettingsSerializer.Deserialize(SettingsSerializer.Serialize(holder)).Indexing
