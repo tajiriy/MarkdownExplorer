@@ -135,18 +135,65 @@ Public Class HostForm
         End Try
     End Sub
 
+    ''' <summary>ビューワウィンドウ（アクティブになった順。最後が、最後にアクティブだったもの。02 §7.3。M2-39）。</summary>
+    Private ReadOnly _viewerOrder As New List(Of ViewerForm)()
+
+    ''' <summary>
+    ''' Markdown をビューワで開く（02 §7.3。M2-39）。既定では、最後にアクティブだったビューワで開き（履歴に積み、戻るで前の文書に戻れる）、前に出す。
+    ''' ビューワがない・newWindow のときは、新しいビューワを開く。開けなかったら記録して知らせる。大きい文書の確かめは、呼び出し側が行う。
+    ''' </summary>
+    Friend Sub OpenViewer(path As String, Optional newWindow As Boolean = False)
+        If _closingWindows OrElse IsDisposed OrElse String.IsNullOrEmpty(path) Then Return
+        Dim viewer As ViewerForm = If(newWindow, Nothing, LastActiveViewer())
+        If viewer IsNot Nothing Then
+            viewer.OpenDocument(path)
+            If viewer.WindowState = FormWindowState.Minimized Then Platform.NativeMethods.ShowWindow(viewer.Handle, Platform.NativeMethods.SW_RESTORE)
+            viewer.Activate()
+            Return
+        End If
+        Try
+            OpenWindow(New ViewerForm() With {.InitialDocument = path})
+        Catch ex As Exception
+            AppServices.Log.Write(LogLevel.Error, "ビューワを開けなかった: " & path, ex)
+            Dim logFolder As String = If(AppServices.Paths Is Nothing, Nothing, AppServices.Paths.LogsFolder)
+            MessageBox.Show(ErrorReport.UserMessage(ex, False, logFolder), "MarkdownExplorer", MessageBoxButtons.OK, MessageBoxIcon.Error)
+        End Try
+    End Sub
+
+    ''' <summary>最後にアクティブだったビューワ（本文を出せないもの〔案内を出した〕は飛ばす。なければ Nothing）。</summary>
+    Private Function LastActiveViewer() As ViewerForm
+        For index As Integer = _viewerOrder.Count - 1 To 0 Step -1
+            If _viewerOrder(index).CanShowDocuments Then Return _viewerOrder(index)
+        Next
+        Return Nothing
+    End Function
+
+    ''' <summary>ビューワがアクティブになった（使い回す順の最後へ回す）。</summary>
+    Private Sub Viewer_Activated(sender As Object, e As EventArgs)
+        Dim viewer As ViewerForm = DirectCast(sender, ViewerForm)
+        _viewerOrder.Remove(viewer)
+        _viewerOrder.Add(viewer)
+    End Sub
+
     ''' <summary>見えるウィンドウを開いて数える。開けなかったら数えず、ウィンドウを破棄する（例外は呼び出し側へ）。</summary>
     Friend Sub OpenWindow(window As Form)
         AddHandler window.FormClosed, AddressOf Window_FormClosed
+        Dim viewer As ViewerForm = TryCast(window, ViewerForm)
+        If viewer IsNot Nothing Then AddHandler viewer.Activated, AddressOf Viewer_Activated
         Try
             window.Show()
         Catch
             RemoveHandler window.FormClosed, AddressOf Window_FormClosed
+            If viewer IsNot Nothing Then
+                RemoveHandler viewer.Activated, AddressOf Viewer_Activated
+                _viewerOrder.Remove(viewer)
+            End If
             ' Load の途中まで作った監視やアイコンのスレッドなどを残さない
             window.Dispose()
             Throw
         End Try
         _windows.Add(window)
+        If viewer IsNot Nothing AndAlso Not _viewerOrder.Contains(viewer) Then _viewerOrder.Add(viewer)
         window.Activate()
     End Sub
 
@@ -168,6 +215,11 @@ Public Class HostForm
 
     Private Sub Window_FormClosed(sender As Object, e As FormClosedEventArgs)
         _windows.Remove(DirectCast(sender, Form))
+        Dim viewer As ViewerForm = TryCast(sender, ViewerForm)
+        If viewer IsNot Nothing Then
+            RemoveHandler viewer.Activated, AddressOf Viewer_Activated
+            _viewerOrder.Remove(viewer)
+        End If
         If _windows.Count > 0 OrElse _closingWindows Then Return
         ' 最後の見えるウィンドウが閉じた。設定と索引を保存してから終える（M1-25・M1-58）。保存中の起動要求での取りやめ（M2-58）はここに足す
         AppServices.Log.Write(LogLevel.Info, "最後のウィンドウが閉じたので終了する")

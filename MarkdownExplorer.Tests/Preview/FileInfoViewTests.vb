@@ -65,6 +65,12 @@ Public Class FileInfoViewTests
         Dim linked As JObject = JObject.Parse(PageMessages.FileInfo(FileInfoView.For(link, "ショートカット", "", Nothing, True, "\\nas\share\target.txt")))
         Assert.AreEqual("\\nas\share\target.txt", CStr(linked("linkTarget")))
         Assert.IsFalse(CBool(message("canDownload")), "既定では「表示する（ダウンロードされます）」を出さない")
+        Assert.IsFalse(CBool(message("canView")), "既定では「ビューワで開く」を出さない")
+        ' プレビューしない大きい Markdown は「ビューワで開く」（M2-39）
+        Dim large As PreviewTarget = PreviewTarget.ForItem("C:\docs\big.md", False, 5L * 1024 * 1024, Modified, {".md"})
+        Dim view As FileInfoView = FileInfoView.For(large, "Markdown", "", "大きい", True, canOpenInViewer:=True)
+        Assert.IsTrue(view.CanOpenInViewer)
+        Assert.IsTrue(CBool(JObject.Parse(PageMessages.FileInfo(view))("canView")))
         Assert.ThrowsExactly(Of ArgumentNullException)(Function() PageMessages.FileInfo(Nothing))
     End Sub
 

@@ -42,15 +42,19 @@ Namespace Preview
         ''' <summary>「表示する（ダウンロードされます）」ボタンを出す（クラウドのみのファイルで、中身を出せる種類のとき。02 §6.1・04 §9。M2-37）。</summary>
         Public ReadOnly Property CanDownload As Boolean
 
+        ''' <summary>「ビューワで開く」ボタンを出す（プレビューしない大きい Markdown。02 §6.1。M2-39）。</summary>
+        Public ReadOnly Property CanOpenInViewer As Boolean
+
         ''' <summary>クラウドのみのファイルを読まなかったときの添える文（M2-37）。</summary>
         Public Const CloudOnlyNote As String = "クラウドのみのファイルです（この PC にはまだダウンロードされていません）。プレビューでは、自動ではダウンロードしません。"
 
         ''' <summary>
         ''' target（一覧・索引の値）から作る。typeName と icon（PNG の data: URL）は、呼び出し側が OS から取ったもの（取れなければ Nothing）。
-        ''' linkTarget はショートカットのリンク先（読めたときだけ）。canDownload は「表示する（ダウンロードされます）」ボタンを出すか。
+        ''' linkTarget はショートカットのリンク先（読めたときだけ）。canDownload は「表示する（ダウンロードされます）」ボタンを、canOpenInViewer は「ビューワで開く」ボタンを出すか。
         ''' </summary>
         Public Shared Function [For](target As PreviewTarget, typeName As String, icon As String, note As String, canOpen As Boolean,
-                                     Optional linkTarget As String = Nothing, Optional canDownload As Boolean = False) As FileInfoView
+                                     Optional linkTarget As String = Nothing, Optional canDownload As Boolean = False,
+                                     Optional canOpenInViewer As Boolean = False) As FileInfoView
             If target Is Nothing OrElse String.IsNullOrEmpty(target.Path) Then Throw New ArgumentException("パスのない表示対象です。", NameOf(target))
             Dim view As New FileInfoView()
             view._Name = If(FolderPath.GetName(target.Path), target.Path)
@@ -64,6 +68,7 @@ Namespace Preview
             view._CanOpen = canOpen
             view._LinkTarget = If(linkTarget, "")
             view._CanDownload = canDownload
+            view._CanOpenInViewer = canOpenInViewer
             Return view
         End Function
 

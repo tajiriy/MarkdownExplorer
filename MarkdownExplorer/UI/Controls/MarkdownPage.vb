@@ -228,6 +228,9 @@ Friend NotInheritable Class MarkdownPage
             Case "open"
                 ' ファイル情報の「開く」（M2-30。何を開くかは呼び出し側が、今出しているものから決める）
                 If OpenRequested IsNot Nothing Then OpenRequested.Invoke()
+            Case "viewer"
+                ' ファイル情報の「ビューワで開く」（M2-39。何を開くかは呼び出し側が、今出しているものから決める）
+                If ViewerRequested IsNot Nothing Then ViewerRequested.Invoke()
             Case "download"
                 ' ファイル情報の「表示する（ダウンロードされます）」（M2-37。何を出すかは呼び出し側が、今出しているものから決める）
                 If DownloadRequested IsNot Nothing Then DownloadRequested.Invoke()
@@ -248,6 +251,9 @@ Friend NotInheritable Class MarkdownPage
 
     ''' <summary>ファイル情報の「表示する（ダウンロードされます）」が押された（UI スレッドで呼ぶ。中で読み込みを始めず、後に回すこと。M2-37）。</summary>
     Friend Property DownloadRequested As Action
+
+    ''' <summary>ファイル情報の「ビューワで開く」が押された（UI スレッドで呼ぶ。中でダイアログを出さず、後に回すこと。M2-39）。</summary>
+    Friend Property ViewerRequested As Action
 
     ''' <summary>今出している画像を、ページが読み込めなかった（UI スレッドで呼ぶ。M2-33）。</summary>
     Friend Property ImageFailed As Action

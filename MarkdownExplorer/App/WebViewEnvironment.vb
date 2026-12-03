@@ -8,6 +8,9 @@ Friend NotInheritable Class WebViewEnvironment
 
     Private Shared _environment As Task(Of CoreWebView2Environment)
 
+    ''' <summary>WebView2 ランタイムの入手方法のページ（Microsoft。ランタイムがないときの案内のリンク。利用者が押したときだけ既定のブラウザで開く）。</summary>
+    Friend Const RuntimeDownloadUrl As String = "https://developer.microsoft.com/microsoft-edge/webview2/"
+
     Private Sub New()
     End Sub
 

@@ -92,6 +92,7 @@ body {
   color: var(--app-fgColor-muted);
   white-space: pre-wrap;
 }
+.file-info-viewer,
 .file-info-download,
 .file-info-open {
   margin: 0 8px 8px 0;

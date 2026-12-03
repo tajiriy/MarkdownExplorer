@@ -5,7 +5,9 @@ Imports Microsoft.VisualStudio.TestTools.UnitTesting
 <TestClass>
 Public Class OpenActionTests
 
-    ''' <summary>フォルダは移動、ショートカットはリンク先を見て決める、それ以外（Markdown・クラウドのみを含む）は関連付けアプリで開く。</summary>
+    ''' <summary>
+    ''' フォルダは移動、ショートカットはリンク先を見て決める、それ以外（クラウドのみを含む。Markdown の拡張子を渡さなければ Markdown も）は関連付けアプリで開く。
+    ''' </summary>
     <TestMethod>
     Public Sub ChoosesActionByKind()
         Dim now As DateTime = DateTime.UtcNow
@@ -19,6 +21,20 @@ Public Class OpenActionTests
         Assert.AreEqual(OpenActionKind.Navigate, OpenAction.For(New FileEntry("odd.lnk", FileAttributes.Directory, 0, now)))
         ' インターネットのショートカット（.url）はリンク先を解決せず、OS に開かせる
         Assert.AreEqual(OpenActionKind.ShellOpen, OpenAction.For(New FileEntry("site.url", FileAttributes.Archive, 10, now)))
+    End Sub
+
+    ''' <summary>Markdown の拡張子（設定）のファイルはビューワで開く（M2-39）。フォルダ・ショートカットは、名前が .md でも従来どおり。</summary>
+    <TestMethod>
+    Public Sub OpensMarkdownInViewer()
+        Dim now As DateTime = DateTime.UtcNow
+        Dim extensions As String() = {".md", ".markdown"}
+        Assert.AreEqual(OpenActionKind.OpenInViewer, OpenAction.For(New FileEntry("README.md", FileAttributes.Archive, 10, now), extensions))
+        Assert.AreEqual(OpenActionKind.OpenInViewer, OpenAction.For(New FileEntry("Spec.MARKDOWN", FileAttributes.Archive, 10, now), extensions))
+        Assert.AreEqual(OpenActionKind.OpenInViewer, OpenAction.For(New FileEntry("cloud.md", CType(&H400000, FileAttributes), 10, now), extensions), "クラウドのみでも、利用者が開いたのでビューワで開く")
+        Assert.AreEqual(OpenActionKind.ShellOpen, OpenAction.For(New FileEntry("notes.txt", FileAttributes.Archive, 10, now), extensions))
+        Assert.AreEqual(OpenActionKind.ShellOpen, OpenAction.For(New FileEntry("md", FileAttributes.Archive, 10, now), extensions))
+        Assert.AreEqual(OpenActionKind.Navigate, OpenAction.For(New FileEntry("docs.md", FileAttributes.Directory, 0, now), extensions))
+        Assert.AreEqual(OpenActionKind.OpenShortcut, OpenAction.For(New FileEntry("a.md.lnk", FileAttributes.Archive, 10, now), extensions))
     End Sub
 
     <TestMethod>

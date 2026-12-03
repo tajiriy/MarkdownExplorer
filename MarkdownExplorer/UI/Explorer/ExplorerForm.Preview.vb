@@ -89,6 +89,7 @@ Partial Class ExplorerForm
             _previewPage.NavigateRequested = AddressOf GoHistoryLater
             _previewPage.OpenRequested = AddressOf OpenFromPreviewLater
             _previewPage.DownloadRequested = AddressOf DownloadFromPreviewLater
+            _previewPage.ViewerRequested = AddressOf ViewerFromPreviewLater
             _previewPage.ImageFailed = AddressOf OnPreviewImageFailed
             _previewPage.DocumentFailed = AddressOf OnPreviewDocumentFailed
             ' 本文を差し込む入れ物を読み込んでおく（本文はページの準備ができてから届く）。外部の画像を読み込むかは、ここで決めた値を、テンプレート（CSP）と
@@ -334,6 +335,7 @@ Partial Class ExplorerForm
         _shownTarget = target
         _openableTarget = Nothing
         _downloadableTarget = Nothing
+        _viewableTarget = Nothing
         _previewFiles.View.Revoke()
         Select Case target.Kind
             Case PreviewKind.Markdown
@@ -372,7 +374,8 @@ Partial Class ExplorerForm
     ''' ファイル情報を出す（02 §6.1。M2-30）。値は一覧・索引のもので、ファイルは読まない。アイコンと種類の名前は、拡張子の種類ごとに OS から取る
     ''' （ファイルに触れない。STA スレッドで取り、ウィンドウの中で覚えておく）。note はプレビューしない理由など。
     ''' </summary>
-    Private Async Sub ShowFileInfo(target As PreviewTarget, version As Integer, note As String, canOpen As Boolean, Optional canDownload As Boolean = False)
+    Private Async Sub ShowFileInfo(target As PreviewTarget, version As Integer, note As String, canOpen As Boolean, Optional canDownload As Boolean = False,
+                                   Optional canOpenInViewer As Boolean = False)
         Try
             ' ファイルに触れないので、ファイルごとにアイコンが違う種類（.exe・.lnk など）も、拡張子のアイコンにする（クラウドのみのファイルと同じ扱い）
             Dim key As String = IconKey.ForName(If(FolderPath.GetName(target.Path), target.Path), False, isCloudOnly:=True)
@@ -417,11 +420,12 @@ Partial Class ExplorerForm
             _previewFiles.DocumentPath = Nothing
             _openableTarget = If(canOpen, target, Nothing)
             _downloadableTarget = If(canDownload, target, Nothing)
+            _viewableTarget = If(canOpenInViewer, target, Nothing)
             If retry Then
                 _previewRetry = True
                 _shownTarget = Nothing
             End If
-            _previewPage.ShowFileInfo(FileInfoView.For(target, typeAndIcon.Item1, typeAndIcon.Item2, note, canOpen, linkTarget, canDownload))
+            _previewPage.ShowFileInfo(FileInfoView.For(target, typeAndIcon.Item1, typeAndIcon.Item2, note, canOpen, linkTarget, canDownload, canOpenInViewer))
         Catch ex As Exception
             ' 想定外（記録して、文字だけで知らせる。Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Error, "プレビューのファイル情報を出せなかった: " & target.Path, ex)
@@ -491,6 +495,29 @@ Partial Class ExplorerForm
         Finally
             _cloudAllowedPath = Nothing
         End Try
+    End Sub
+
+    ''' <summary>「ビューワで開く」を出しているファイル情報の対象（ほかを出したら Nothing。M2-39）。</summary>
+    Private _viewableTarget As PreviewTarget
+
+    ''' <summary>ファイル情報の「ビューワで開く」（ページから。後で行う。M2-39）。</summary>
+    Private Sub ViewerFromPreviewLater()
+        If IsDisposed OrElse Not IsHandleCreated Then Return
+        Try
+            BeginInvoke(New MethodInvoker(AddressOf ViewerFromPreview))
+        Catch ex As InvalidOperationException
+            ' 閉じる途中でハンドルがなくなった
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' プレビューしない大きい Markdown を、ビューワで開く（02 §6.1。M2-39）。ボタンを出している項目を選んだままのときだけ（ページを信頼しない。選択が
+    ''' 変わった後の古い押下では開かない）。
+    ''' </summary>
+    Private Sub ViewerFromPreview()
+        Dim target As PreviewTarget = _viewableTarget
+        If IsDisposed OrElse target Is Nothing OrElse Not SelectedPreviewTarget().SameAs(target) Then Return
+        OpenInViewer(target.Path, target.Size)
     End Sub
 
     ''' <summary>ファイル情報の「開く」（ページから。後で行う）。</summary>
@@ -582,7 +609,7 @@ Partial Class ExplorerForm
             ' プレビューしないものは、理由を添えてファイル情報を出す（02 §6.1。クラウドのみなら「表示する〔ダウンロードされます〕」も。M2-37。ビューワで開くボタンは M2-39）
             Select Case read.Kind
                 Case DocumentReadKind.TooLarge
-                    ShowFileInfo(target, version, "大きいので、プレビューしません（" & SizeText.FormatTotal(read.Size) & "。プレビューは 1 MB まで）。", canOpen:=True)
+                    ShowFileInfo(target, version, "大きいので、プレビューしません（" & SizeText.FormatTotal(read.Size) & "。プレビューは 1 MB まで）。", canOpen:=True, canOpenInViewer:=True)
                     Return
                 Case DocumentReadKind.CloudOnly
                     ShowFileInfo(target, version, FileInfoView.CloudOnlyNote, canOpen:=True, canDownload:=target.CanShowCloudOnly)
@@ -855,15 +882,12 @@ Partial Class ExplorerForm
     ''' <summary>WebView2 ランタイムの入手方法のページを、既定のブラウザで開く（利用者が押したときだけ。アプリ自身は通信しない）。</summary>
     Private Async Sub PreviewRuntimeLink_LinkClicked(sender As Object, e As LinkLabelLinkClickedEventArgs) Handles PreviewRuntimeLink.LinkClicked
         Try
-            Await ShellLauncher.OpenUrlAsync(WebViewRuntimeUrl, Handle)
+            Await ShellLauncher.OpenUrlAsync(WebViewEnvironment.RuntimeDownloadUrl, Handle)
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Warning, "WebView2 ランタイムのページを開けなかった", ex)
-            If Not IsDisposed Then MessageLabel.Text = "ブラウザを開けませんでした: " & WebViewRuntimeUrl
+            If Not IsDisposed Then MessageLabel.Text = "ブラウザを開けませんでした: " & WebViewEnvironment.RuntimeDownloadUrl
         End Try
     End Sub
-
-    ''' <summary>WebView2 ランタイムの入手方法のページ（Microsoft）。</summary>
-    Private Const WebViewRuntimeUrl As String = "https://developer.microsoft.com/microsoft-edge/webview2/"
 
     ''' <summary>ウィンドウを閉じるときに、アイドルの待ちを外す（閉じた後に用意し始めないように）。</summary>
     Private Sub CancelPreviewInitialization()

@@ -264,6 +264,15 @@
       note.textContent = text(message.note);
       content.appendChild(note);
     }
+    if (message.canView === true) {
+      // プレビューしない大きい Markdown を、ビューワで開く（M2-39。何を開くかはホストが決める）
+      const view = document.createElement('button');
+      view.type = 'button';
+      view.className = 'file-info-viewer';
+      view.textContent = 'ビューワで開く';
+      view.addEventListener('click', function () { window.chrome.webview.postMessage({ type: 'viewer' }); });
+      content.appendChild(view);
+    }
     if (message.canDownload === true) {
       // クラウドのみのファイルを、ダウンロードして表示する（M2-37。何を出すかはホストが決める）
       const download = document.createElement('button');

@@ -94,6 +94,7 @@ MarkdownExplorer.slnx
 │   ├─ QuickAccess/             ピン、履歴、frecency
 │   ├─ Documents/               文字コード判定、Markdig のパイプライン・HTML 生成、リンク・資源の許可規則、仮想 URL（M2-06〜M2-09。Markdig の `Markdown` クラスとぶつからないように、名前空間を `Markdown` にしない）
 │   ├─ Preview/                 プレビューに出すものの種類の振り分け（`PreviewTarget`）、選択後の待ち（`PreviewScheduler`。M2-29）
+│   ├─ Viewer/                  ビューワの文書の履歴（`DocumentHistory`）、開く前の大きさの確かめ（`ViewerDocument`。M2-39）
 │   ├─ Logging/                 ログ（§12。日ごとのファイル、別のスレッドで書く）
 │   ├─ Settings/                設定モデル、読み書き
 │   └─ Storage/                 保存データの置き場所（§11。テストでは一時フォルダに向ける）
@@ -343,7 +344,7 @@ WebView2 の構成:
 | `http:` の画像 | 設定にかかわらず読み込まない（ページが https の仮想ホストなので、混在コンテンツになるため） |
 | ローカルファイル配信（`file.mdexplorer.example`） | 画像の MIME 型（PNG、JPEG、GIF、BMP、WebP、SVG、ICO）のファイルだけを返し、それ以外は拒否する（Markdown が参照する資源のための経路。表示中のファイル自体は `view.mdexplorer.example` で返す。§7） |
 
-埋め込み HTML（Markdig の出力全体をサニタイズにかけるため、Markdig が生成する要素も含めて許可する）:
+埋め込み HTML（Markdig の出力全体をサニタイズにかけるため、Markdig が生成する要素も含めて許可する。大きい文書では、トップレベルのブロック 500 個ごとのまとまりでサニタイズしてつなぐ〔AngleSharp で兄弟の要素をたどる時間が 2 乗で増えるため。生の HTML で開いたタグが閉じきっている所だけで区切る。`MarkdownConverter.RenderChunks`。M2-39。07 §1 #140〕）:
 
 | 区分 | 許可するもの |
 |---|---|

@@ -84,19 +84,85 @@ Namespace Documents
         Public Shared Function Render(document As MarkdownDocument, Optional hardLineBreaks As Boolean = False) As String
             If document Is Nothing Then Throw New ArgumentNullException(NameOf(document))
             Using writer As New StringWriter(CultureInfo.InvariantCulture)
-                Dim renderer As New HtmlRenderer(writer)
-                Pipeline.Setup(renderer)
-                Dim lineBreaks As LineBreakInlineRenderer = renderer.ObjectRenderers.FindExact(Of LineBreakInlineRenderer)()
-                If lineBreaks IsNot Nothing Then lineBreaks.RenderAsHardlineBreak = hardLineBreaks
-                ' 図は Mermaid だけ（02 §7.5）。Markdig の図の拡張が図にする nomnoml は、普通のコードとして出す（描く仕組みを同梱しないため）
-                Dim codeRenderer As CodeBlockRenderer = renderer.ObjectRenderers.FindExact(Of CodeBlockRenderer)()
-                If codeRenderer IsNot Nothing Then codeRenderer.BlocksAsDiv.Remove("nomnoml")
-                ' フロントマターは、Markdig の既定では何も出さないので、折りたためるメタ情報として出す（02 §7.5）
-                renderer.ObjectRenderers.ReplaceOrAdd(Of YamlFrontMatterHtmlRenderer)(New FrontMatterRenderer())
+                Dim renderer As HtmlRenderer = CreateRenderer(writer, hardLineBreaks)
                 renderer.Render(document)
                 writer.Flush()
                 Return writer.ToString()
             End Using
+        End Function
+
+        ''' <summary>HTML を書く部品を、この変換の設定で作る（<see cref="Render"/>・<see cref="RenderChunks"/> で共通）。</summary>
+        Private Shared Function CreateRenderer(writer As TextWriter, hardLineBreaks As Boolean) As HtmlRenderer
+            Dim renderer As New HtmlRenderer(writer)
+            Pipeline.Setup(renderer)
+            Dim lineBreaks As LineBreakInlineRenderer = renderer.ObjectRenderers.FindExact(Of LineBreakInlineRenderer)()
+            If lineBreaks IsNot Nothing Then lineBreaks.RenderAsHardlineBreak = hardLineBreaks
+            ' 図は Mermaid だけ（02 §7.5）。Markdig の図の拡張が図にする nomnoml は、普通のコードとして出す（描く仕組みを同梱しないため）
+            Dim codeRenderer As CodeBlockRenderer = renderer.ObjectRenderers.FindExact(Of CodeBlockRenderer)()
+            If codeRenderer IsNot Nothing Then codeRenderer.BlocksAsDiv.Remove("nomnoml")
+            ' フロントマターは、Markdig の既定では何も出さないので、折りたためるメタ情報として出す（02 §7.5）
+            renderer.ObjectRenderers.ReplaceOrAdd(Of YamlFrontMatterHtmlRenderer)(New FrontMatterRenderer())
+            Return renderer
+        End Function
+
+        ''' <summary>サニタイズをまとめて行うトップレベルのブロックの数（<see cref="RenderChunks"/> の既定）。</summary>
+        Public Const BlocksPerChunk As Integer = 500
+
+        ''' <summary>
+        ''' 構文木を、トップレベルのブロックのまとまりごとの HTML にする（M2-39）。つなげると <see cref="Render"/> と同じになる。サニタイズ（AngleSharp）の時間は、
+        ''' 兄弟の要素の数の 2 乗で増える（AngleSharp の NextSibling が兄弟の一覧を頭から探すため。2 万の見出しのある 2MB の文書で 8 秒かかった）ので、
+        ''' まとまりごとにサニタイズしてつなぐために使う。区切るのは、blocksPerChunk 個を超えたところで、生の HTML のブロックで開いたタグが閉じきっている
+        ''' 所だけ（<c>&lt;details&gt;</c> を開いて、後のブロックで閉じる文書などを、途中で分けない）。
+        ''' </summary>
+        Public Shared Function RenderChunks(document As MarkdownDocument, Optional hardLineBreaks As Boolean = False,
+                                            Optional blocksPerChunk As Integer = BlocksPerChunk) As List(Of String)
+            If document Is Nothing Then Throw New ArgumentNullException(NameOf(document))
+            If blocksPerChunk < 1 Then Throw New ArgumentOutOfRangeException(NameOf(blocksPerChunk))
+            Dim chunks As New List(Of String)()
+            Using writer As New StringWriter(CultureInfo.InvariantCulture)
+                Dim renderer As HtmlRenderer = CreateRenderer(writer, hardLineBreaks)
+                Dim output As StringBuilder = writer.GetStringBuilder()
+                Dim start As Integer = 0
+                Dim blocks As Integer = 0
+                Dim openTags As Integer = 0
+                For Each block As Block In document
+                    renderer.Write(block)
+                    blocks += 1
+                    Dim html As HtmlBlock = TryCast(block, HtmlBlock)
+                    If html IsNot Nothing Then openTags = Math.Max(0, openTags + RawTagBalance(html.Lines.ToString()))
+                    If blocks >= blocksPerChunk AndAlso openTags = 0 Then
+                        writer.Flush()
+                        chunks.Add(output.ToString(start, output.Length - start))
+                        start = output.Length
+                        blocks = 0
+                    End If
+                Next
+                writer.Flush()
+                If output.Length > start OrElse chunks.Count = 0 Then chunks.Add(output.ToString(start, output.Length - start))
+            End Using
+            Return chunks
+        End Function
+
+        ''' <summary>
+        ''' 開いたままとみなさない要素。中身を持たない要素（閉じタグを書かない）と、閉じタグを省ける要素（<c>p</c>・<c>li</c>・<c>td</c> など。後の要素で
+        ''' 暗黙に閉じるので、閉じずに書いた文書でも、以降を区切れるように）。
+        ''' </summary>
+        Private Shared ReadOnly VoidElements As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase) From {
+            "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr",
+            "p", "li", "dt", "dd", "tr", "td", "th", "thead", "tbody", "tfoot", "option", "optgroup", "colgroup", "rb", "rt", "rp"}
+
+        ''' <summary>タグ（開き・閉じ。コメントは先に除く）。</summary>
+        Private Shared ReadOnly RawTag As New RegularExpressions.Regex("<(/?)([A-Za-z][A-Za-z0-9-]*)\b[^>]*?(/?)>", RegularExpressions.RegexOptions.CultureInvariant)
+        Private Shared ReadOnly RawComment As New RegularExpressions.Regex("<!--.*?-->", RegularExpressions.RegexOptions.Singleline Or RegularExpressions.RegexOptions.CultureInvariant)
+
+        ''' <summary>生の HTML の、開いたタグの数から閉じたタグの数を引いたもの（中身を持たない要素・自分で閉じたタグは数えない。目安で数える）。</summary>
+        Private Shared Function RawTagBalance(html As String) As Integer
+            Dim balance As Integer = 0
+            For Each match As RegularExpressions.Match In RawTag.Matches(RawComment.Replace(html, ""))
+                If VoidElements.Contains(match.Groups(2).Value) OrElse match.Groups(3).Length > 0 Then Continue For
+                balance += If(match.Groups(1).Length > 0, -1, 1)
+            Next
+            Return balance
         End Function
 
         ''' <summary>Markdown を HTML の本文にする（<see cref="Parse"/> と <see cref="Render"/> を続けて行う。リンク・画像の URL は書き換えない）。</summary>
@@ -119,7 +185,17 @@ Namespace Documents
         ''' （<c>https:</c>）を読み込むか、hardLineBreaks は改行をそのまま改行にするか（どちらも設定）。プレビュー・ビューワはこれを使う。
         ''' </summary>
         Public Shared Function ToSafeHtml(source As String, documentPath As String, allowExternalImages As Boolean, Optional hardLineBreaks As Boolean = False) As String
-            Return ContentSanitizer.Sanitize(ToHtml(source, documentPath, hardLineBreaks), documentPath, allowExternalImages)
+            Dim document As MarkdownDocument = Parse(source)
+            UrlRewriter.Rewrite(document, documentPath)
+            ' トップレベルのブロックのまとまりごとにサニタイズしてつなぐ（大きい文書で、サニタイズの時間が 2 乗で増えないように。M2-39）。サニタイズした
+            ' 断片は、それぞれ閉じた HTML なので、つないでも、前の断片が後の断片の解釈を変えることはない
+            Dim chunks As List(Of String) = RenderChunks(document, hardLineBreaks)
+            If chunks.Count = 1 Then Return ContentSanitizer.Sanitize(chunks(0), documentPath, allowExternalImages)
+            Dim builder As New StringBuilder()
+            For Each chunk As String In chunks
+                builder.Append(ContentSanitizer.Sanitize(chunk, documentPath, allowExternalImages))
+            Next
+            Return builder.ToString()
         End Function
 
         ''' <summary>

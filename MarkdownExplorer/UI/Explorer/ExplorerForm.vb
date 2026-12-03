@@ -4,6 +4,7 @@ Imports MarkdownExplorer.Core.Index
 Imports MarkdownExplorer.Core.Logging
 Imports MarkdownExplorer.Core.QuickAccess
 Imports MarkdownExplorer.Core.Settings
+Imports MarkdownExplorer.Core.Viewer
 Imports MarkdownExplorer.Platform
 
 ''' <summary>
@@ -1543,7 +1544,7 @@ Public Class ExplorerForm
     ''' 利用として数える（02 §4.3、M1-91）: ファイルは開けたらすぐ。フォルダは、検索結果からならすぐ、一覧からなら 3 秒表示してから。
     ''' </summary>
     Private Async Sub OpenItem(fullPath As String, entry As FileEntry, Optional fromSearch As Boolean = False)
-        Dim action As OpenActionKind = OpenAction.For(entry)
+        Dim action As OpenActionKind = OpenAction.For(entry, AppServices.Settings.General.MarkdownExtensions)
         Dim source As NavigationSource = If(fromSearch, NavigationSource.SearchResult, NavigationSource.List)
         If action = OpenActionKind.Navigate Then
             If fromSearch Then
@@ -1551,6 +1552,11 @@ Public Class ExplorerForm
             Else
                 NavigateTo(fullPath, source)
             End If
+            Return
+        End If
+        If action = OpenActionKind.OpenInViewer Then
+            ' Markdown はビューワで開く（02 §5.3・§7。M2-39。見つからない・読めないときは、ビューワが知らせる）
+            OpenInViewer(fullPath, entry.Size)
             Return
         End If
         Try
@@ -1567,6 +1573,23 @@ Public Class ExplorerForm
             If Not IsDisposed Then MessageLabel.Text = "開けません: " & entry.Name & "（" & ex.Message & "）"
             If fromSearch AndAlso Not IsDisposed AndAlso TypeOf ex Is ComponentModel.Win32Exception Then HandleSearchOpenFailure(fullPath, ex)
         End Try
+    End Sub
+
+    ''' <summary>
+    ''' Markdown をビューワで開く（02 §7.3。M2-39。最後にアクティブだったビューワで開き、なければ新しく開く）。size（一覧・索引の大きさ）が 10MB を
+    ''' 超えるときは、開く前に確かめる（02 §6.1）。開いたら利用として数える。
+    ''' </summary>
+    Friend Sub OpenInViewer(path As String, size As Long)
+        If IsDisposed OrElse String.IsNullOrEmpty(path) Then Return
+        If ViewerDocument.NeedsConfirmation(size) Then
+            Dim answer As DialogResult = MessageBox.Show(Me, ViewerDocument.ConfirmText(FolderPath.GetName(path), size), "ビューワで開く",
+                                                         MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2)
+            If answer <> DialogResult.Yes OrElse IsDisposed Then Return
+        End If
+        Dim host As HostForm = My.Application.Host
+        If host Is Nothing Then Return
+        host.OpenViewer(path)
+        AppServices.RecordUsage(path, False)
     End Sub
 
     ''' <summary>

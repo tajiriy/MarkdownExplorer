@@ -324,4 +324,47 @@ Public Class MarkdownConverterTests
         Next
     End Sub
 
+    ''' <summary>
+    ''' トップレベルのブロックのまとまりごとの HTML（M2-39）。決めた数を超えたところで区切り、つなぐと全体を一度に描いたものと同じになる。
+    ''' </summary>
+    <TestMethod>
+    Public Sub RendersChunksThatJoinToTheWholeDocument()
+        Dim source As String = String.Join(vbLf & vbLf, Enumerable.Range(1, 12).Select(Function(n) "段落 " & n.ToString()))
+        Dim chunks As List(Of String) = MarkdownConverter.RenderChunks(MarkdownConverter.Parse(source), blocksPerChunk:=5)
+        Assert.AreEqual(3, chunks.Count, "5・5・2 個")
+        Assert.AreEqual(MarkdownConverter.Render(MarkdownConverter.Parse(source)), String.Concat(chunks))
+        Assert.AreEqual(1, MarkdownConverter.RenderChunks(MarkdownConverter.Parse("")).Count, "空でも 1 つ")
+        Assert.ThrowsExactly(Of ArgumentOutOfRangeException)(Function() MarkdownConverter.RenderChunks(MarkdownConverter.Parse("a"), blocksPerChunk:=0))
+    End Sub
+
+    ''' <summary>生の HTML で開いたタグが後のブロックで閉じるまでは、区切らない（<c>&lt;details&gt;</c> の中の Markdown など）。</summary>
+    <TestMethod>
+    Public Sub DoesNotSplitInsideOpenRawHtml()
+        Dim inside As String = String.Join(vbLf & vbLf, Enumerable.Range(1, 6).Select(Function(n) "中の段落 " & n.ToString()))
+        Dim after As String = String.Join(vbLf & vbLf, Enumerable.Range(1, 3).Select(Function(n) "後の段落 " & n.ToString()))
+        Dim source As String = "<details>" & vbLf & "<summary>見出し</summary>" & vbLf & vbLf & inside & vbLf & vbLf & "</details>" & vbLf & vbLf & after
+        Dim chunks As List(Of String) = MarkdownConverter.RenderChunks(MarkdownConverter.Parse(source), blocksPerChunk:=2)
+        Dim opening As String = chunks.First(Function(chunk) chunk.Contains("<details>"))
+        StringAssert.Contains(opening, "</details>", "開いた details と同じまとまりで閉じる")
+        Assert.IsTrue(chunks.Count >= 2, "閉じた後は区切る")
+        ' 中身のない要素・自分で閉じたタグ・コメントは、開いたままとみなさない
+        Dim voids As String = "<div><img src=""a.png""><br><hr/><!-- <div> --></div>" & vbLf & vbLf & String.Join(vbLf & vbLf, Enumerable.Range(1, 4).Select(Function(n) "段落 " & n.ToString()))
+        Assert.IsTrue(MarkdownConverter.RenderChunks(MarkdownConverter.Parse(voids), blocksPerChunk:=2).Count >= 2)
+        ' 閉じタグを省ける要素（p・li など）を閉じずに書いても、以降を区切れる
+        Dim unclosed As String = "<p>閉じない段落" & vbLf & vbLf & String.Join(vbLf & vbLf, Enumerable.Range(1, 6).Select(Function(n) "段落 " & n.ToString()))
+        Assert.IsTrue(MarkdownConverter.RenderChunks(MarkdownConverter.Parse(unclosed), blocksPerChunk:=2).Count >= 3)
+    End Sub
+
+    ''' <summary>大きい文書（ブロックがまとまりの数を超える）を、まとまりごとにサニタイズしても、全体を一度にサニタイズしたものと同じになる（M2-39）。</summary>
+    <TestMethod>
+    Public Sub SanitizesLargeDocumentsInChunks()
+        Dim path As String = "C:\docs\big.md"
+        Dim source As String = "<details>" & vbLf & vbLf & "折りたたみ" & vbLf & vbLf & "</details>" & vbLf & vbLf &
+            String.Join(vbLf & vbLf, Enumerable.Range(1, MarkdownConverter.BlocksPerChunk * 2 + 100).Select(Function(n) "## 節 " & n.ToString() & vbLf & vbLf & "本文 [リンク](a.md) <script>alert(1)</script>"))
+        Dim expected As String = ContentSanitizer.Sanitize(MarkdownConverter.ToHtml(source, path), path, False)
+        Dim actual As String = MarkdownConverter.ToSafeHtml(source, path, allowExternalImages:=False)
+        Assert.AreEqual(expected, actual)
+        Assert.IsFalse(actual.Contains("<script"), "スクリプトは除く")
+    End Sub
+
 End Class

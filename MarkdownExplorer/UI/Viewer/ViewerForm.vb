@@ -1,9 +1,65 @@
-﻿''' <summary>
-''' ビューワウィンドウ（02 §7、03 §2。M2-38）。ツールバー（戻る・進む・パス・編集・場所を開く・配色・パネル）、ファイルパネル、本文（WebView2）、
-''' 目次パネル、ステータスバー（文字コード・大きさ・更新日時・自動リロード）。配置と表示文字列はデザイナにあり、ここには表示のロジックだけを書く
-''' （本文の表示は M2-39、目次は M2-41、ファイルパネルは M2-43、自動リロードは M2-44）。
+﻿Imports System.ComponentModel
+Imports MarkdownExplorer.Core.Documents
+Imports MarkdownExplorer.Core.FileSystem
+Imports MarkdownExplorer.Core.Logging
+Imports MarkdownExplorer.Core.Viewer
+Imports MarkdownExplorer.Platform
+Imports Microsoft.Web.WebView2.Core
+
+''' <summary>
+''' ビューワウィンドウ（02 §7、03 §2。M2-38・M2-39）。ツールバー（戻る・進む・パス・編集・場所を開く・配色・パネル）、ファイルパネル、本文（WebView2）、
+''' 目次パネル、ステータスバー（文字コード・大きさ・更新日時・自動リロード）。配置と表示文字列はデザイナにあり、ここには表示のロジックだけを書く。
+''' 文書を開くと履歴に積み、戻る・進むで行き来する（02 §7.3。M2-39）。ステータスバーは M2-39a、リンクの遷移は M2-40、目次は M2-41、ファイルパネルは
+''' M2-43、自動リロードは M2-44。
 ''' </summary>
 Public Class ViewerForm
+
+    ''' <summary>最初に出す文書（開く前に設定する）。</summary>
+    Friend Property InitialDocument As String
+
+    ''' <summary>文書の履歴（戻る・進む）。</summary>
+    Private ReadOnly _history As New DocumentHistory()
+
+    ''' <summary>本文の WebView2 を用意し終えた（CoreWebView2 が使える）。</summary>
+    Private _viewerReady As Boolean
+
+    ''' <summary>本文の WebView2 の設定と遷移の守り（M2-03）。</summary>
+    Private _guard As WebViewGuard
+
+    ''' <summary>本文が参照する画像の配信（ビューワでは、クラウドのみの画像も読む。利用者が文書を開いたため。04 §9）。</summary>
+    Private _files As LocalFileServer
+
+    ''' <summary>本文のページとのやり取り。</summary>
+    Private _page As MarkdownPage
+
+    ''' <summary>外部の画像（https）を読み込む（読み込んだテンプレートの CSP とそろえる。05 §3 の Q8。設定のビューワの値）。</summary>
+    Private _externalImages As Boolean
+
+    ''' <summary>文書の読み込みの番号（別の文書を開いたら進める。古い読み込みの結果は出さない）。</summary>
+    Private _loadVersion As Integer
+
+    ''' <summary>今の読み込みの取り消し（別の文書を開いたら、前の読み込みの変換を始めない・やめる）。</summary>
+    Private _loadCancellation As Threading.CancellationTokenSource
+
+    ''' <summary>本文の代わりに案内を出した（このウィンドウでは、もう本文を出せない）。</summary>
+    Private _guideShown As Boolean
+
+    ''' <summary>本文を出せる（案内を出していない）。使い回すビューワを選ぶときに見る（M2-39）。</summary>
+    Friend ReadOnly Property CanShowDocuments As Boolean
+        Get
+            Return Not _guideShown AndAlso Not IsDisposed
+        End Get
+    End Property
+
+    ''' <summary>本文の代わりに出す案内の種類（プレビューと同じ。M2-02・M2-03。文言はデザイナの Label に置く）。</summary>
+    Private Enum GuideKind
+        ''' <summary>WebView2 ランタイムがない（入手方法とリンクを出す）。</summary>
+        RuntimeMissing
+        ''' <summary>ランタイムがない以外の理由で、用意できなかった。</summary>
+        Failed
+        ''' <summary>描画のプロセスが続けて止まった・ブラウザのプロセスが止まった。</summary>
+        Stopped
+    End Enum
 
     ''' <summary>ファイルパネルと目次パネルの幅（96 DPI での値。DPI が変わったときに合わせ直す）。</summary>
     Private _logicalFilePanelWidth As Integer
@@ -21,7 +77,330 @@ Public Class ViewerForm
         _logicalTocWidth = ContentSplit.Panel2.Width
         _layoutReady = True
         ApplyDpiLayout()
+        If Not String.IsNullOrEmpty(InitialDocument) Then _history.Navigate(InitialDocument)
+        ShowCurrentHeader()
+        InitializeViewer()
     End Sub
+
+    ''' <summary>
+    ''' 文書を開く（02 §7.3。M2-39）。履歴に積み（今の文書と同じなら積まずに読み直す）、本文に出す。本文の WebView2 を用意する前なら、用意できたときに出す。
+    ''' UI スレッドで呼ぶ。
+    ''' </summary>
+    Friend Sub OpenDocument(path As String)
+        If String.IsNullOrEmpty(path) OrElse IsDisposed Then Return
+        _history.Navigate(path)
+        ShowCurrent()
+    End Sub
+
+    ''' <summary>履歴の今の文書を出す（見出し・戻る・進むを合わせ、本文を読み込む）。</summary>
+    Private Sub ShowCurrent()
+        ShowCurrentHeader()
+        Dim path As String = _history.Current
+        If path Is Nothing OrElse Not _viewerReady Then Return
+        LoadDocument(path)
+    End Sub
+
+    ''' <summary>題名・パス・戻る／進むのボタンを、履歴の今の文書に合わせる。</summary>
+    Private Sub ShowCurrentHeader()
+        Dim path As String = _history.Current
+        BackButton.Enabled = _history.CanGoBack
+        ForwardButton.Enabled = _history.CanGoForward
+        If path Is Nothing Then
+            Text = "MarkdownExplorer ビューワ"
+            PathLabel.Text = ""
+            Return
+        End If
+        Text = If(FolderPath.GetName(path), path) & " - MarkdownExplorer"
+        PathLabel.ToolTipText = path
+        FitPathLabel()
+    End Sub
+
+    ''' <summary>
+    ''' ツールバーのパスを、空いている幅に合わせて先頭を省略して出す（長いパスで右寄せのボタンを隠さない。M2-38 のレビュー）。全体はツールチップに出す。
+    ''' </summary>
+    Private Sub FitPathLabel()
+        Dim path As String = _history.Current
+        If path Is Nothing Then Return
+        Dim others As Integer = 0
+        For Each item As ToolStripItem In ViewerToolStrip.Items
+            If item IsNot PathLabel AndAlso item.Available Then others += item.Width + item.Margin.Horizontal
+        Next
+        Dim available As Integer = ViewerToolStrip.DisplayRectangle.Width - others - PathLabel.Margin.Horizontal - LogicalToDeviceUnits(16)
+        PathLabel.Text = FitText(path, available, PathLabel.Font)
+    End Sub
+
+    ''' <summary>text が width に収まらなければ、先頭を「…」にして、収まるだけの末尾を残す（末尾のファイル名を優先して見せる）。</summary>
+    Private Shared Function FitText(text As String, width As Integer, font As Font) As String
+        If width <= 0 Then Return ""
+        If TextRenderer.MeasureText(text, font).Width <= width Then Return text
+        ' 末尾の何文字を残せるか（残す文字が多いほど幅が広い。二分探索）
+        Dim low As Integer = 0
+        Dim high As Integer = text.Length
+        While low < high
+            Dim middle As Integer = (low + high + 1) \ 2
+            If TextRenderer.MeasureText("…" & text.Substring(text.Length - middle), font).Width <= width Then
+                low = middle
+            Else
+                high = middle - 1
+            End If
+        End While
+        Return If(low = 0, "…", "…" & text.Substring(text.Length - low))
+    End Function
+
+    Private Sub ViewerToolStrip_SizeChanged(sender As Object, e As EventArgs) Handles ViewerToolStrip.SizeChanged
+        FitPathLabel()
+    End Sub
+
+    ''' <summary>共有の環境で本文の WebView2 を作る（失敗は記録して、本文の代わりに案内を出す）。</summary>
+    Private Async Sub InitializeViewer()
+        Try
+            Dim environment As CoreWebView2Environment = Await WebViewEnvironment.GetAsync()
+            If IsDisposed Then Return
+            Await ViewerView.EnsureCoreWebView2Async(environment)
+            If IsDisposed Then Return
+            _guard = New WebViewGuard(ViewerView, "ビューワ", AddressOf OnLinkRequested, AddressOf OnViewerUnusable)
+            ' ビューワは、利用者が文書を開いたので、クラウドのみの画像も読む（04 §9）
+            _files = New LocalFileServer(ViewerView.CoreWebView2, "ビューワ", AppServices.PreviewReads, New FileAttributesReader(), allowCloudDownload:=True)
+            _guard.ViewNavigationAllowed = AddressOf _files.IsViewDocument
+            _page = New MarkdownPage(ViewerView.CoreWebView2, "ビューワ")
+            _page.LinkRequested = Sub(link) FollowLinkLater(link.Href, link.NewWindow)
+            _page.NavigateRequested = AddressOf GoHistoryLater
+            ' 外部の画像を読み込むかは、ここで決めた値を、テンプレート（CSP）とサニタイズの両方に使う（M2-28）
+            _externalImages = AppServices.Settings.Viewer.LoadExternalImages
+            _page.TemplateUri = PageTemplates.UriFor(_externalImages)
+            ViewerView.CoreWebView2.Navigate(_page.TemplateUri)
+            _viewerReady = True
+            AppServices.Log.Write(LogLevel.Info, "ビューワの WebView2 を用意した")
+            AppServices.WarmUpConverter()
+            ' 用意する前に開いた文書を出す
+            ShowCurrent()
+        Catch ex As WebView2RuntimeNotFoundException
+            ' ランタイムがない（02 §1、M2-02）。本文の代わりに入手方法を案内する
+            AppServices.Log.Write(LogLevel.Warning, "WebView2 ランタイムが見つからないので、ビューワで表示できない", ex)
+            If Not IsDisposed Then ShowGuide(GuideKind.RuntimeMissing)
+        Catch ex As Exception When TypeOf ex Is InvalidOperationException OrElse TypeOf ex Is ObjectDisposedException
+            ' ウィンドウを閉じた・作っている途中で破棄された
+            If Not IsDisposed Then AppServices.Log.Write(LogLevel.Warning, "ビューワの WebView2 を用意できなかった", ex)
+        Catch ex As Exception
+            ' 想定外。記録して、その旨を出す（Async Sub の外へ出さない）
+            AppServices.Log.Write(LogLevel.Error, "ビューワの WebView2 を用意できなかった", ex)
+            If Not IsDisposed Then ShowGuide(GuideKind.Failed)
+        End Try
+    End Sub
+
+    ''' <summary>本文の代わりに案内を出す（02 §1、M2-02・M2-03）。このウィンドウの本文は、もう使わない。</summary>
+    Private Sub ShowGuide(kind As GuideKind)
+        ViewerRuntimeLabel.Visible = (kind = GuideKind.RuntimeMissing)
+        ViewerRuntimeLink.Visible = (kind = GuideKind.RuntimeMissing)
+        ViewerFailedLabel.Visible = (kind = GuideKind.Failed)
+        ViewerStoppedLabel.Visible = (kind = GuideKind.Stopped)
+        _viewerReady = False
+        _guideShown = True
+        If _loadCancellation IsNot Nothing Then _loadCancellation.Cancel()
+        ViewerView.Visible = False
+        ViewerGuidePanel.Visible = True
+    End Sub
+
+    ''' <summary>本文の描画のプロセスが続けて止まった・ブラウザのプロセスが止まった（M2-03）。</summary>
+    Private Sub OnViewerUnusable()
+        ShowGuide(GuideKind.Stopped)
+    End Sub
+
+    ''' <summary>WebView2 ランタイムの入手方法のページを、既定のブラウザで開く（利用者が押したときだけ。アプリ自身は通信しない）。</summary>
+    Private Async Sub ViewerRuntimeLink_LinkClicked(sender As Object, e As LinkLabelLinkClickedEventArgs) Handles ViewerRuntimeLink.LinkClicked
+        Try
+            Await ShellLauncher.OpenUrlAsync(WebViewEnvironment.RuntimeDownloadUrl, Handle)
+        Catch ex As Exception
+            AppServices.Log.Write(LogLevel.Warning, "WebView2 ランタイムのページを開けなかった", ex)
+            If Not IsDisposed Then MessageLabel.Text = "ブラウザを開けませんでした: " & WebViewEnvironment.RuntimeDownloadUrl
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' 文書を読み（場所ごとの関所を通して、UI スレッドの外で）、変換・URL の書き換え・サニタイズ（UI スレッドの外で）をして、本文に出す（04 §7）。
+    ''' ビューワは、利用者が開いたので、クラウドのみの文書も読む（04 §9）。大きさは 256MB まで（10MB を超えるものは、開く前に確かめている）。
+    ''' 読み込みの途中で別の文書を開いたら、結果は出さない。
+    ''' </summary>
+    Private Async Sub LoadDocument(path As String, Optional keepScroll As Boolean = False)
+        _loadVersion += 1
+        Dim version As Integer = _loadVersion
+        ' 前の読み込みの変換は、まだ始めていなければ始めない（読み込み〔関所の中〕は止められないので、終わった後に版を確かめて捨てる）
+        If _loadCancellation IsNot Nothing Then _loadCancellation.Cancel()
+        Dim cancellation As New Threading.CancellationTokenSource()
+        _loadCancellation = cancellation
+        Dim token As Threading.CancellationToken = cancellation.Token
+        Try
+            Dim started As Long = Stopwatch.GetTimestamp()
+            Dim reader As New FileAttributesReader()
+            Dim result As GateResult(Of DocumentRead) =
+                Await AppServices.PreviewReads.RunAsync(path, Function() DocumentReader.Read(path, reader, ViewerDocument.MaxBytes, allowCloudDownload:=True))
+            Dim readMilliseconds As Double = RenderTiming.Since(started)
+            If IsDisposed OrElse version <> _loadVersion Then Return
+            Select Case result.Outcome
+                Case GateOutcome.TimedOut
+                    ShowNotice(version, "時間内に読めませんでした（ネットワークの場所が応答しません）。")
+                    Return
+                Case GateOutcome.Busy
+                    ShowNotice(version, "確認中です（この場所への前の読み込みが、まだ終わっていません）。")
+                    Return
+            End Select
+            Dim read As DocumentRead = result.Value
+            token.ThrowIfCancellationRequested()
+            Select Case read.Kind
+                Case DocumentReadKind.TooLarge
+                    ShowNotice(version, ViewerDocument.TooLargeText(read.Size))
+                    Return
+                Case DocumentReadKind.NotText
+                    ShowNotice(version, "文字のファイルではないので、表示できません。")
+                    Return
+                Case DocumentReadKind.NotFile, DocumentReadKind.CloudOnly
+                    ShowNotice(version, "ファイルではないので、表示できません。")
+                    Return
+            End Select
+            Dim hardLineBreaks As Boolean = AppServices.Settings.Viewer.HardLineBreaks
+            Dim externalImages As Boolean = _externalImages
+            Dim converting As Long = Stopwatch.GetTimestamp()
+            Dim text As String = read.Text
+            Dim html As String = Await Task.Run(Function() MarkdownConverter.ToSafeHtml(text, path, allowExternalImages:=externalImages, hardLineBreaks:=hardLineBreaks), token)
+            Dim convertMilliseconds As Double = RenderTiming.Since(converting)
+            If IsDisposed OrElse version <> _loadVersion Then Return
+            ' 本文が参照する画像の判定（UNC の共有）に使うので、ページに出す前に設定する
+            _files.DocumentPath = path
+            _page.Show(html, New RenderTiming(path, started, readMilliseconds, convertMilliseconds), keepScroll)
+        Catch ex As OperationCanceledException
+            ' 別の文書を開いた・案内を出した（この読み込みの結果は出さない）
+        Catch ex As DocumentTooComplexException
+            ShowNotice(version, "入れ子が深すぎるので、表示できません。")
+        Catch ex As Exception When LocationChecker.IsExpected(ex)
+            ' 見つからない・アクセス拒否・切断など（想定内）
+            AppServices.Log.Write(LogLevel.Info, "ビューワで読めなかった: " & path & "（" & ex.GetType().Name & "）")
+            ShowNotice(version, "読めませんでした。" & DocumentReader.FailureText(ex, path))
+        Catch ex As Exception
+            ' 想定外（記録して知らせる。Async Sub の外へ出さない）
+            AppServices.Log.Write(LogLevel.Error, "ビューワで表示できなかった: " & path, ex)
+            ShowNotice(version, "表示できませんでした（ログを確認してください）。")
+        End Try
+    End Sub
+
+    ''' <summary>今の読み込みのときだけ、知らせを出す（本文の画像の判定の基準は外す）。</summary>
+    Private Sub ShowNotice(version As Integer, text As String)
+        If IsDisposed OrElse version <> _loadVersion OrElse _page Is Nothing Then Return
+        _files.DocumentPath = Nothing
+        _page.ShowNotice(text)
+    End Sub
+
+    ''' <summary>戻る（Alt+←・ツールバー・マウスのサイドボタン）。</summary>
+    Private Sub GoBack()
+        If IsDisposed OrElse _history.GoBack() Is Nothing Then Return
+        ShowCurrent()
+    End Sub
+
+    ''' <summary>進む（Alt+→・ツールバー・マウスのサイドボタン）。</summary>
+    Private Sub GoForward()
+        If IsDisposed OrElse _history.GoForward() Is Nothing Then Return
+        ShowCurrent()
+    End Sub
+
+    Private Sub BackButton_Click(sender As Object, e As EventArgs) Handles BackButton.Click
+        GoBack()
+    End Sub
+
+    Private Sub ForwardButton_Click(sender As Object, e As EventArgs) Handles ForwardButton.Click
+        GoForward()
+    End Sub
+
+    ''' <summary>本文の上のマウスのサイドボタン（back が True なら戻る）。後で行う（閉じる途中なら何もしない）。</summary>
+    Private Sub GoHistoryLater(back As Boolean)
+        If IsDisposed OrElse Not IsHandleCreated Then Return
+        Try
+            BeginInvoke(If(back, New MethodInvoker(AddressOf GoBack), New MethodInvoker(AddressOf GoForward)))
+        Catch ex As InvalidOperationException
+            ' 閉じる途中でハンドルがなくなった
+        End Try
+    End Sub
+
+    ''' <summary>ウィンドウのどこでも効くキー（03 §5.2。ほかのキーは M2-39b 以降で足す）。</summary>
+    Private Function WindowKeyAction(keyData As Keys) As MethodInvoker
+        Select Case keyData
+            Case Keys.Alt Or Keys.Left
+                Return AddressOf GoBack
+            Case Keys.Alt Or Keys.Right
+                Return AddressOf GoForward
+        End Select
+        Return Nothing
+    End Function
+
+    Protected Overrides Function ProcessCmdKey(ByRef msg As Message, keyData As Keys) As Boolean
+        Dim action As MethodInvoker = WindowKeyAction(keyData)
+        If action IsNot Nothing Then
+            action()
+            Return True
+        End If
+        Return MyBase.ProcessCmdKey(msg, keyData)
+    End Function
+
+    ''' <summary>
+    ''' 本文の WebView2 にフォーカスがあるときのキー（04 §7、M2-04）。WinForms の WebView2 は、アクセラレータキーを KeyDown として回してくる（フォームの
+    ''' ProcessCmdKey には来ない）。ウィンドウのどこでも効くキーだけを受け取り、処理は後に回す（AcceleratorKeyPressed の中では、プロセスをまたぐ COM の
+    ''' 呼び出しが失敗するため）。
+    ''' </summary>
+    Private Sub ViewerView_KeyDown(sender As Object, e As KeyEventArgs) Handles ViewerView.KeyDown
+        Dim action As MethodInvoker = WindowKeyAction(e.KeyData)
+        If action Is Nothing Then Return
+        e.Handled = True
+        BeginInvoke(action)
+    End Sub
+
+    ''' <summary>守りが横取りした遷移・新しいウィンドウ（ページのスクリプトが横取りしなかったもの）。本文のリンクと同じ規則で開く。</summary>
+    Private Sub OnLinkRequested(uri As String)
+        FollowLinkLater(uri, newWindow:=False)
+    End Sub
+
+    ''' <summary>本文のリンクを、後で開く（WebView2 のイベントの中では、ダイアログ・シェルを始めない）。</summary>
+    Private Sub FollowLinkLater(href As String, newWindow As Boolean)
+        If IsDisposed OrElse Not IsHandleCreated Then Return
+        Try
+            BeginInvoke(New MethodInvoker(Sub() FollowLink(href)))
+        Catch ex As InvalidOperationException
+            ' 閉じる途中でハンドルがなくなった
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' 本文のリンクを開く（04 §7.1）。http(s)・mailto は既定のアプリで開く。開かない種類のリンクは、開かなかったことをステータスバーに出す。
+    ''' Markdown・フォルダ・ほかのファイルへのリンクは M2-40 で開く。
+    ''' </summary>
+    Private Async Sub FollowLink(href As String)
+        Try
+            If IsDisposed Then Return
+            Dim target As LinkTarget = ContentPolicy.ClassifyLink(href, If(_files Is Nothing, Nothing, _files.DocumentPath))
+            Select Case target.Kind
+                Case LinkKind.Anchor
+                    Return
+                Case LinkKind.Ignored
+                    AppServices.Log.Write(LogLevel.Info, "ビューワのリンクを開かなかった（" & target.Reason & "）: " & ShortenLink(href))
+                    MessageLabel.Text = "このリンクは開きません（安全のため、開かない種類のリンクです）"
+                Case LinkKind.External
+                    Await ShellLauncher.OpenUrlAsync(target.Uri, Handle)
+                Case Else
+                    MessageLabel.Text = "ファイル・フォルダへのリンクは、まだ開けません: " & target.Path
+            End Select
+        Catch ex As Win32Exception
+            ' 既定のアプリがない・開けない
+            AppServices.Log.Write(LogLevel.Warning, "ビューワのリンクを既定のアプリで開けなかった: " & ShortenLink(href), ex)
+            If Not IsDisposed Then MessageLabel.Text = "リンクを開けませんでした（" & ex.Message & "）"
+        Catch ex As Exception
+            ' 想定外（記録して知らせる。Async Sub の外へ出さない）
+            AppServices.Log.Write(LogLevel.Error, "ビューワのリンクを開けなかった: " & ShortenLink(href), ex)
+            If Not IsDisposed Then MessageLabel.Text = "リンクを開けませんでした（ログを確認してください）"
+        End Try
+    End Sub
+
+    ''' <summary>記録に書くリンク（長いものは切る）。</summary>
+    Private Shared Function ShortenLink(href As String) As String
+        If href Is Nothing Then Return "(なし)"
+        Return If(href.Length > 300, href.Substring(0, 300) & "…", href)
+    End Function
 
     ''' <summary>DPI が変わった（拡大率の違うモニターへ移った）。WinForms がフォームを拡大した後で、分割の位置を合わせる。</summary>
     Private Sub ViewerForm_DpiChanged(sender As Object, e As DpiChangedEventArgs) Handles MyBase.DpiChanged
