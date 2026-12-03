@@ -58,4 +58,14 @@ Public Class AppDataPathsTests
         Next
     End Sub
 
+    ''' <summary>保存データの印の名前（M2-00f）: 同じ根なら同じ（大文字小文字・末尾の区切りの違いを含む）、違う根なら違う。セッションの中だけで効く。</summary>
+    <TestMethod>
+    Public Sub DataLockNameDependsOnRoot()
+        Dim a As String = New AppDataPaths("C:\Users\me\AppData\Local\MarkdownExplorer").DataLockName
+        Assert.AreEqual(a, New AppDataPaths("c:\users\ME\appdata\local\markdownexplorer\").DataLockName)
+        Assert.AreNotEqual(a, New AppDataPaths("C:\temp\MarkdownExplorer").DataLockName)
+        StringAssert.StartsWith(a, "Local\MarkdownExplorer.Data.")
+        Assert.AreEqual("Local\MarkdownExplorer.Data.".Length + 16, a.Length)
+    End Sub
+
 End Class

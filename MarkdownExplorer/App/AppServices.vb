@@ -460,6 +460,31 @@ Friend NotInheritable Class AppServices
         Return Task.Run(AddressOf SaveIndex)
     End Function
 
+    ''' <summary>保存データを使っている印（04 §10、M2-00f）。持っている間は、ほかのプロセスが同じ保存データで起動しない。</summary>
+    Private Shared _dataLock As Threading.Mutex
+
+    ''' <summary>
+    ''' 保存データを使う印を取る（<see cref="Initialize"/> の後、設定を読む前に UI スレッドで呼ぶ）。ほかのプロセス（版・ビルドの違う exe）が持っていれば
+    ''' False。同じ exe の 2 つ目の起動は、単一インスタンスの仕組みで引数を渡して終わるので、ここには来ない。前のプロセスが異常終了して残した印は、
+    ''' 取れたものとする。
+    ''' </summary>
+    Friend Shared Function TryAcquireDataLock() As Boolean
+        Dim mutex As New Threading.Mutex(False, _paths.DataLockName)
+        Dim acquired As Boolean
+        Try
+            acquired = mutex.WaitOne(0)
+        Catch ex As Threading.AbandonedMutexException
+            Log.Write(LogLevel.Warning, "前のプロセスが保存データの印を残して終わっていた（異常終了）。印を引き継ぐ", ex)
+            acquired = True
+        End Try
+        If Not acquired Then
+            mutex.Dispose()
+            Return False
+        End If
+        _dataLock = mutex
+        Return True
+    End Function
+
     ''' <summary>名前索引のサービスを止めてから、ログを書き終えて閉じる（スナップショットは、その前にホストが保存している）。</summary>
     Friend Shared Sub Shutdown()
         Dim index As IndexService = Threading.Interlocked.Exchange(_index, Nothing)
@@ -469,6 +494,16 @@ Friend NotInheritable Class AppServices
             Catch ex As Exception
                 Log.Write(LogLevel.Error, "名前索引のサービスを止める途中で想定外のエラー", ex)
             End Try
+        End If
+        ' 保存データの印を放す（印を取ったスレッド〔UI スレッド〕で呼ぶ。放さずに終わっても、プロセスの終了で放される）
+        Dim dataLock As Threading.Mutex = Threading.Interlocked.Exchange(_dataLock, Nothing)
+        If dataLock IsNot Nothing Then
+            Try
+                dataLock.ReleaseMutex()
+            Catch ex As ApplicationException
+                ' ほかのスレッドから呼ばれた（バックグラウンドの未処理の例外での終了など）。プロセスの終了で放される
+            End Try
+            dataLock.Dispose()
         End If
         If _log IsNot Nothing Then _log.Dispose()
     End Sub
