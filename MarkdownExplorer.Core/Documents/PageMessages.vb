@@ -195,6 +195,25 @@ Namespace Documents
             End Select
         End Function
 
+        ''' <summary>
+        ''' ページが受けた Ctrl + ホイール（<c>zoom</c>。WebView2 自身の拡大は止めてある。M2-45）を読む。拡大なら True、縮小なら False、種類が違う・
+        ''' 形が崩れているときは Nothing。
+        ''' </summary>
+        Public Shared Function ReadZoom(json As String) As Boolean?
+            If KindOf(json) <> "zoom" Then Return Nothing
+            Dim message As JObject = DirectCast(JToken.Parse(json), JObject)
+            Dim direction As JValue = TryCast(message("direction"), JValue)
+            If direction Is Nothing OrElse direction.Type <> JTokenType.String Then Return Nothing
+            Select Case CStr(direction.Value)
+                Case "in"
+                    Return True
+                Case "out"
+                    Return False
+                Case Else
+                    Return Nothing
+            End Select
+        End Function
+
         ''' <summary>見出しの id の長さの上限（ページは信頼しないので、これより長いものは受けない）。</summary>
         Private Const MaxHeadingId As Integer = 2048
 

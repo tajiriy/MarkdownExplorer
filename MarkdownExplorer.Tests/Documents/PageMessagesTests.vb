@@ -209,6 +209,17 @@ Public Class PageMessagesTests
         Next
     End Sub
 
+    ''' <summary>Ctrl + ホイールを読む（M2-45）。拡大は True、縮小は False、それ以外は Nothing。</summary>
+    <TestMethod>
+    Public Sub ReadsZoomRequests()
+        Assert.AreEqual(True, PageMessages.ReadZoom("{""type"":""zoom"",""direction"":""in""}"))
+        Assert.AreEqual(False, PageMessages.ReadZoom("{""type"":""zoom"",""direction"":""out""}"))
+        For Each json As String In {"{""type"":""zoom""}", "{""type"":""zoom"",""direction"":""up""}", "{""type"":""zoom"",""direction"":-1}",
+                                    "{""type"":""navigate"",""direction"":""in""}", "{type:", Nothing}
+            Assert.IsFalse(PageMessages.ReadZoom(json).HasValue, If(json, "(Nothing)"))
+        Next
+    End Sub
+
     ''' <summary>CSP の違反の報告を、記録の 1 行にする（M2-21）。ページは信頼しないので、長さを区切り、制御文字を除き、型の違う項目は使わない。</summary>
     <TestMethod>
     Public Sub DescribesCspViolations()

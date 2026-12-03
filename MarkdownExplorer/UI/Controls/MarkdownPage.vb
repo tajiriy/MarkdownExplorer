@@ -251,6 +251,10 @@ Friend NotInheritable Class MarkdownPage
                 ' マウスのサイドボタン（ページの上では、ホストの WM_APPCOMMAND に来ない。M2-04・M2-26）
                 Dim back As Boolean? = PageMessages.ReadNavigate(json)
                 If back.HasValue AndAlso NavigateRequested IsNot Nothing Then NavigateRequested.Invoke(back.Value)
+            Case "zoom"
+                ' Ctrl + ホイール（WebView2 自身の拡大は止めてあるので、ページが受けて送る。倍率はホストが決める。M2-45）
+                Dim zoomIn As Boolean? = PageMessages.ReadZoom(json)
+                If zoomIn.HasValue AndAlso ZoomRequested IsNot Nothing Then ZoomRequested.Invoke(zoomIn.Value)
             Case Else
                 ' 知らない種類は無視する（ページは信頼しない）
         End Select
@@ -279,6 +283,9 @@ Friend NotInheritable Class MarkdownPage
 
     ''' <summary>マウスのサイドボタンが押された（True は戻る、False は進む。UI スレッドで呼ぶ）。</summary>
     Friend Property NavigateRequested As Action(Of Boolean)
+
+    ''' <summary>Ctrl + ホイールが回された（True は拡大、False は縮小。UI スレッドで呼ぶ。M2-45）。</summary>
+    Friend Property ZoomRequested As Action(Of Boolean)
 
     ''' <summary>
     ''' 表示の時間を Debug の記録に残す（01 §7.1 の「Markdown プレビュー」。始点は読み込みの前、終点はページが本文を描いた後の次のフレーム。数式は内訳に、

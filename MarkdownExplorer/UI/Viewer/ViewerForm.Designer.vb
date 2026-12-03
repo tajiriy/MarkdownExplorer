@@ -48,6 +48,7 @@ Partial Class ViewerForm
         Me.FileSizeLabel = New System.Windows.Forms.ToolStripStatusLabel()
         Me.ModifiedLabel = New System.Windows.Forms.ToolStripStatusLabel()
         Me.AutoReloadLabel = New System.Windows.Forms.ToolStripStatusLabel()
+        Me.ZoomLabel = New System.Windows.Forms.ToolStripStatusLabel()
         Me.MessageLabel = New System.Windows.Forms.ToolStripStatusLabel()
         Me.ReloadTimer = New System.Windows.Forms.Timer(Me.components)
         Me.ViewerToolStrip.SuspendLayout()
@@ -290,7 +291,7 @@ Partial Class ViewerForm
         '
         'StatusBar
         '
-        Me.StatusBar.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.EncodingLabel, Me.FileSizeLabel, Me.ModifiedLabel, Me.AutoReloadLabel, Me.MessageLabel})
+        Me.StatusBar.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.EncodingLabel, Me.FileSizeLabel, Me.ModifiedLabel, Me.AutoReloadLabel, Me.ZoomLabel, Me.MessageLabel})
         Me.StatusBar.Location = New System.Drawing.Point(0, 736)
         Me.StatusBar.Name = "StatusBar"
         Me.StatusBar.Size = New System.Drawing.Size(1100, 24)
@@ -320,6 +321,14 @@ Partial Class ViewerForm
         Me.AutoReloadLabel.Name = "AutoReloadLabel"
         Me.AutoReloadLabel.Size = New System.Drawing.Size(0, 19)
         Me.AutoReloadLabel.Visible = False
+        '
+        'ZoomLabel
+        '
+        Me.ZoomLabel.BorderSides = System.Windows.Forms.ToolStripStatusLabelBorderSides.Right
+        Me.ZoomLabel.Name = "ZoomLabel"
+        Me.ZoomLabel.Size = New System.Drawing.Size(0, 19)
+        Me.ZoomLabel.ToolTipText = "表示の倍率（Ctrl+0 で 100% に戻す）"
+        Me.ZoomLabel.Visible = False
         '
         'MessageLabel
         '
@@ -392,6 +401,7 @@ Partial Class ViewerForm
     Friend WithEvents FileSizeLabel As System.Windows.Forms.ToolStripStatusLabel
     Friend WithEvents ModifiedLabel As System.Windows.Forms.ToolStripStatusLabel
     Friend WithEvents AutoReloadLabel As System.Windows.Forms.ToolStripStatusLabel
+    Friend WithEvents ZoomLabel As System.Windows.Forms.ToolStripStatusLabel
     Friend WithEvents MessageLabel As System.Windows.Forms.ToolStripStatusLabel
     Friend WithEvents ReloadTimer As System.Windows.Forms.Timer
 End Class

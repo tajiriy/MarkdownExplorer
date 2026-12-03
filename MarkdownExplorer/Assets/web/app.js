@@ -772,6 +772,22 @@
     window.chrome.webview.postMessage({ type: 'navigate', direction: event.button === 3 ? 'back' : 'forward' });
   }, true);
 
+  // Ctrl + ホイール（タッチパッドのピンチも Ctrl 付きのホイールで来る）。WebView2 自身の拡大は止めてあるので、向きをホストへ送り、倍率はホストが
+  // 決める（M2-45）。ホイールの 1 目盛り（100 px）で 1 段階。ピンチの小さな動きは足し合わせ、半目盛りを超えたら 1 段階にする（続けて来ても段階を飛ばさない）
+  let zoomDelta = 0;
+  let zoomIdle = 0;
+  document.addEventListener('wheel', function (event) {
+    if (!event.ctrlKey) return;
+    event.preventDefault();
+    const scale = event.deltaMode === 1 ? 40 : event.deltaMode === 2 ? 800 : 1;
+    zoomDelta += event.deltaY * scale;
+    clearTimeout(zoomIdle);
+    zoomIdle = setTimeout(function () { zoomDelta = 0; }, 300);
+    if (Math.abs(zoomDelta) < 50) return;
+    window.chrome.webview.postMessage({ type: 'zoom', direction: zoomDelta < 0 ? 'in' : 'out' });
+    zoomDelta = 0;
+  }, { capture: true, passive: false });
+
   // 配色（prefers-color-scheme。ホストが設定に合わせて決める。M2-20）が変わったら、図を描き直す（図の色は描くときに決まるため）
   darkScheme.addEventListener('change', function () {
     if (!mermaidApi) return;

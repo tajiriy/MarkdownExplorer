@@ -11,7 +11,8 @@ Imports Microsoft.Web.WebView2.Core
 ''' ビューワウィンドウ（02 §7、03 §2。M2-38・M2-39）。ツールバー（戻る・進む・パス・編集・場所を開く・配色・パネル）、ファイルパネル、本文（WebView2）、
 ''' 目次パネル、ステータスバー（文字コード・大きさ・更新日時・自動リロード）。配置と表示文字列はデザイナにあり、ここには表示のロジックだけを書く。
 ''' 文書を開くと履歴に積み、戻る・進むで行き来する（02 §7.3。M2-39）。ステータスバーは M2-39a、リンクは M2-40（Markdown はこのビューワで、フォルダ・
-''' その他のファイルはエクスプローラウィンドウで開く）、目次は M2-41（H1〜H4。クリックでその見出しへ）、ファイルパネルは M2-43（文書のフォルダの Markdown とサブフォルダ）、自動リロードは M2-44（文書のフォルダを監視し、保存されたら見えている位置を保って描き直す）。
+''' その他のファイルはエクスプローラウィンドウで開く）、目次は M2-41（H1〜H4。クリックでその見出しへ）、ファイルパネルは M2-43（文書のフォルダの Markdown とサブフォルダ）、自動リロードは M2-44（文書のフォルダを監視し、保存されたら見えている位置を保って描き直す）、
+''' ズームは M2-45（Ctrl + ホイール・Ctrl+±・Ctrl+0）。
 ''' </summary>
 Public Class ViewerForm
 
@@ -182,6 +183,7 @@ Public Class ViewerForm
             _page.LinkRequested = Sub(link) FollowLinkLater(link.Href, link.NewWindow)
             _page.NavigateRequested = AddressOf GoHistoryLater
             _page.HeadingChanged = AddressOf OnHeadingChanged
+            _page.ZoomRequested = AddressOf ZoomLater
             ' 外部の画像を読み込むかは、ここで決めた値を、テンプレート（CSP）とサニタイズの両方に使う（M2-28）
             _externalImages = AppServices.Settings.Viewer.LoadExternalImages
             _page.TemplateUri = PageTemplates.UriFor(_externalImages)
@@ -513,9 +515,60 @@ Public Class ViewerForm
                 Return AddressOf Close
             Case Keys.Control Or Keys.Oemcomma
                 Return AddressOf OpenSettings
+            Case Keys.Control Or Keys.Oemplus, Keys.Control Or Keys.Shift Or Keys.Oemplus, Keys.Control Or Keys.Add
+                ' Ctrl++（日本語の配列では Shift+; の「+」。Ctrl+; と、英語の配列の Ctrl+= も同じキー）
+                Return AddressOf ZoomIn
+            Case Keys.Control Or Keys.OemMinus, Keys.Control Or Keys.Subtract
+                Return AddressOf ZoomOut
+            Case Keys.Control Or Keys.D0, Keys.Control Or Keys.NumPad0
+                Return AddressOf ResetZoom
         End Select
         Return Nothing
     End Function
+
+    ' ---- ズーム（02 §7.4・03 §5.2。M2-45） ----
+
+    ''' <summary>本文の表示の倍率（1.0 が 100%。このウィンドウの間だけ。記憶は M2-51）。</summary>
+    Private _zoom As Double = ZoomLevels.Normal
+
+    Private Sub ZoomIn()
+        ZoomBy(True)
+    End Sub
+
+    Private Sub ZoomOut()
+        ZoomBy(False)
+    End Sub
+
+    ''' <summary>本文の倍率を 1 段階上げる（zoomIn が False なら下げる。Ctrl + ホイール・Ctrl+±）。</summary>
+    Private Sub ZoomBy(zoomIn As Boolean)
+        SetZoom(ZoomLevels.Step(_zoom, zoomIn))
+    End Sub
+
+    ''' <summary>Ctrl + ホイール（ページから）。WebView2 のイベントの中では WebView2 の設定を変えず、後に回す（04 §14）。</summary>
+    Private Sub ZoomLater(zoomIn As Boolean)
+        If IsDisposed OrElse Not IsHandleCreated Then Return
+        Try
+            BeginInvoke(New MethodInvoker(Sub() ZoomBy(zoomIn)))
+        Catch ex As InvalidOperationException
+            ' 閉じる途中でハンドルがなくなった
+        End Try
+    End Sub
+
+    ''' <summary>100% に戻す（Ctrl+0）。</summary>
+    Private Sub ResetZoom()
+        SetZoom(ZoomLevels.Normal)
+    End Sub
+
+    ''' <summary>
+    ''' 本文の倍率を変える（WebView2 の ZoomFactor。ページの文字・画像・図をまとめて拡大する。WebView2 自身の拡大〔Ctrl + ホイール・Ctrl+±〕は止めてあるので、
+    ''' ホストが決める。M2-04）。100% でなければ、ステータスバーに倍率を出す。
+    ''' </summary>
+    Private Sub SetZoom(value As Double)
+        If IsDisposed Then Return
+        _zoom = ZoomLevels.Clamp(value)
+        ViewerView.ZoomFactor = _zoom
+        SetStatusLabel(ZoomLabel, If(ZoomLevels.IsNormal(_zoom), "", "倍率 " & ZoomLevels.Describe(_zoom)))
+    End Sub
 
     ''' <summary>今の文書を読み直して描き直す（F5。見えている位置を保つ。M2-39b）。</summary>
     Private Sub ReloadDocument()
