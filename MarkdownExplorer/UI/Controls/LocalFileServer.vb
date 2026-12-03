@@ -34,35 +34,11 @@ Friend NotInheritable Class LocalFileServer
         "Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; sandbox" & vbCrLf &
         "Cache-Control: no-store"
 
-    ''' <summary>クラウドのみの画像の代わりに返す画像（プレビューではダウンロードさせない。04 §9）。</summary>
-    Private Const CloudOnlyPlaceholder As String =
-        "<svg xmlns=""http://www.w3.org/2000/svg"" width=""360"" height=""40"" viewBox=""0 0 360 40"">" &
-        "<rect x=""0.5"" y=""0.5"" width=""359"" height=""39"" rx=""4"" fill=""#f6f8fa"" stroke=""#d0d7de"" stroke-dasharray=""4 3""/>" &
-        "<text x=""180"" y=""25"" font-family=""Segoe UI, Meiryo, sans-serif"" font-size=""13"" fill=""#57606a"" text-anchor=""middle"">" &
-        "クラウドのみの画像（プレビューではダウンロードしません）</text></svg>"
-
     Private ReadOnly _core As CoreWebView2
     Private ReadOnly _name As String
     Private ReadOnly _gate As ReadGate
     Private ReadOnly _entries As IFileEntryReader
     Private ReadOnly _allowCloudDownload As Boolean
-
-    ''' <summary>読み込みの結果の種類。</summary>
-    Private Enum ReadKind
-        Read
-        CloudOnly
-        TooLarge
-        NotFile
-    End Enum
-
-    Private NotInheritable Class FileRead
-        Public Sub New(kind As ReadKind, Optional bytes As Byte() = Nothing)
-            Me.Kind = kind
-            Me.Bytes = bytes
-        End Sub
-        Public ReadOnly Property Kind As ReadKind
-        Public ReadOnly Property Bytes As Byte()
-    End Class
 
     ''' <summary>要求に応えるために読むもの（判定を通ったもの）。</summary>
     Private NotInheritable Class ServePlan
@@ -128,9 +104,9 @@ Friend NotInheritable Class LocalFileServer
             If plan Is Nothing Then Return
             path = plan.Path
             deferral = e.GetDeferral()
-            Dim result As GateResult(Of FileRead)
+            Dim result As GateResult(Of ServedFile)
             Try
-                result = Await _gate.RunAsync(path, Function() ReadFile(plan))
+                result = Await _gate.RunAsync(path, Function() ServedFileReader.Read(plan.Path, _entries, plan.MaxBytes, plan.AllowCloudDownload))
             Catch ex As Exception When LocationChecker.IsExpected(ex)
                 ' ファイルがない・アクセス拒否・切断など（想定内）
                 Respond(e, 404, "Not Found", "読めなかった（" & ex.GetType().Name & "）", path)
@@ -143,18 +119,18 @@ Friend NotInheritable Class LocalFileServer
                 Case GateOutcome.Busy
                     Respond(e, 503, "Service Unavailable", "同じ場所で前の読み込みが止まっている", path, LogLevel.Info)
                 Case Else
-                    Dim read As FileRead = result.Value
+                    Dim read As ServedFile = result.Value
                     Select Case read.Kind
-                        Case ReadKind.Read
+                        Case ServedFileKind.Read
                             Respond(e, 200, "OK", Nothing, path, content:=read.Bytes, mimeType:=plan.MimeType)
-                        Case ReadKind.CloudOnly
+                        Case ServedFileKind.CloudOnly
                             If plan.CloudPlaceholder Then
-                                Respond(e, 200, "OK", "クラウドのみなので、代わりの画像を返した", path, content:=System.Text.Encoding.UTF8.GetBytes(CloudOnlyPlaceholder),
+                                Respond(e, 200, "OK", "クラウドのみなので、代わりの画像を返した", path, content:=System.Text.Encoding.UTF8.GetBytes(ServedFileReader.CloudOnlyPlaceholder),
                                         mimeType:="image/svg+xml")
                             Else
                                 Respond(e, 403, "Forbidden", "クラウドのみ（ダウンロードしてよいと指定されていない）", path)
                             End If
-                        Case ReadKind.TooLarge
+                        Case ServedFileKind.TooLarge
                             Respond(e, 413, "Payload Too Large", "大きすぎる（上限 " & (plan.MaxBytes \ (1024 * 1024)).ToString() & "MB）", path)
                         Case Else
                             Respond(e, 404, "Not Found", "ファイルではない", path)
@@ -246,30 +222,5 @@ Friend NotInheritable Class LocalFileServer
             AppServices.Log.Write(LogLevel.Warning, _name & ": 応答を作れなかった（" & status.ToString() & "）: " & If(target, ""), ex)
         End Try
     End Sub
-
-    ''' <summary>
-    ''' ファイルを読む（UI スレッドの外で、関所を通して呼ぶ）。読む前に属性・大きさを見る（クラウドのみのファイルをダウンロードさせない、大きすぎるものを
-    ''' 読まない）。開いた後も大きさを見直し、上限までしか読まない。
-    ''' </summary>
-    Private Function ReadFile(plan As ServePlan) As FileRead
-        Dim entry As FileEntry = _entries.GetEntry(plan.Path)
-        If entry.IsDirectory Then Return New FileRead(ReadKind.NotFile)
-        If entry.IsCloudOnly AndAlso Not plan.AllowCloudDownload Then Return New FileRead(ReadKind.CloudOnly)
-        If entry.Size > plan.MaxBytes Then Return New FileRead(ReadKind.TooLarge)
-        Using stream As New FileStream(LongPath.ToExtended(plan.Path), FileMode.Open, FileAccess.Read, FileShare.ReadWrite Or FileShare.Delete)
-            Dim length As Long = stream.Length
-            If length > plan.MaxBytes Then Return New FileRead(ReadKind.TooLarge)
-            Dim bytes(CInt(length) - 1) As Byte
-            Dim offset As Integer = 0
-            While offset < bytes.Length
-                Dim count As Integer = stream.Read(bytes, offset, bytes.Length - offset)
-                If count = 0 Then Exit While
-                offset += count
-            End While
-            ' 読む間に短くなった
-            If offset < bytes.Length Then Array.Resize(bytes, offset)
-            Return New FileRead(ReadKind.Read, bytes)
-        End Using
-    End Function
 
 End Class
