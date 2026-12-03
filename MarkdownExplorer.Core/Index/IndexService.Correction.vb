@@ -1,0 +1,207 @@
+﻿Imports System.IO
+Imports System.Threading
+Imports MarkdownExplorer.Core.FileSystem
+Imports MarkdownExplorer.Core.Logging
+Imports MarkdownExplorer.Core.Rules
+
+Namespace Index
+
+    ' 索引のサービスのうち、表示したフォルダの閲覧時補正（02 §2.5）と、開けなかった項目の削除（02 §2.7）。差分を当てる処理は CorrectionApplier、
+    ' 範囲の判定は IndexScope（M2-00b で IndexService.vb から分けた）。
+    Partial Public NotInheritable Class IndexService
+
+        ''' <summary>
+        ''' 閲覧時補正（02 §2.5、04 §4.3、M1-59）: 表示したフォルダ folder の直下を列挙し直して（隠し・システムも含めて）、除外ルールを当てて索引に
+        ''' 反映する（足す・書き換える・消す。消えたフォルダは配下ごと。新しいフォルダは配下をスキャンに回す）。UI スレッドの外で行い、すぐに戻る
+        ''' （結果は Task）。索引の外のフォルダ・未接続のルート・起動の途中・同じフォルダの補正が走っている間は何もしない。
+        ''' 列挙を始める前から変更の記録を始め、列挙の後にほかの経路（変更監視など）が変えた項目は、この列挙の結果で巻き戻さない。
+        ''' 失敗（アクセス拒否・切断など）は記録するだけで、例外にしない。
+        ''' </summary>
+        Public Function CorrectFolderAsync(folder As String) As Task(Of FolderCorrection)
+            Return Task.Run(Function() CorrectFolder(folder))
+        End Function
+
+        ''' <summary>
+        ''' 補正している（列挙から反映まで）フォルダと、その間にもう一度頼まれたか（頼まれたら、終わった後にもう一度行う。先の列挙は、後から起きた
+        ''' 変更より前の状態かもしれないため）。
+        ''' </summary>
+        Private ReadOnly _correcting As New Dictionary(Of String, Boolean)(StringComparer.OrdinalIgnoreCase)
+
+        ''' <summary>
+        ''' 開けなかった項目を、条件を満たすときだけ索引から消す（02 §2.7、M1-60。呼び出しは検索結果から開けなかったとき。M1-89a）。
+        ''' 消すのは、開けなかった理由（failure）が「ファイルまたはパスが見つからない」で、確かめ直しても見つからず、親フォルダにはアクセスできる
+        ''' ときだけ。切断・時間切れ・アクセス拒否では消さない。確かめ直しは UI スレッドの外で行い、時間を区切る（接続確認と同じ。止まったら消さない）。
+        ''' 消したら、フォルダなら配下も消し、変更の記録に残す。例外は投げない（想定外の失敗は記録して、消さなかったとして返す）。
+        ''' </summary>
+        Public Function RemoveIfMissingAsync(path As String, failure As Exception) As Task(Of MissingItemOutcome)
+            Return Task.Run(Function() RemoveIfMissing(path, failure))
+        End Function
+
+        ''' <summary><see cref="RemoveIfMissingAsync"/> の本体（呼んだスレッドで行う。テストからも呼ぶ）。</summary>
+        Friend Function RemoveIfMissing(path As String, failure As Exception) As MissingItemOutcome
+            Try
+                If Not IsNotFound(failure) Then Return MissingItemOutcome.NotMissing
+                ' 更新を止めている間は、索引から消さない（M1-99a）
+                If HoldReason IsNot Nothing Then Return MissingItemOutcome.NotIndexed
+                Dim store As IndexStore = Me.Store
+                Dim normalized As String = FolderPath.Normalize(path)
+                If store Is Nothing OrElse normalized Is Nothing Then Return MissingItemOutcome.NotIndexed
+                Dim indexed As Boolean = store.Read(Function(index) IsRemovable(index, normalized))
+                If Not indexed Then Return MissingItemOutcome.NotIndexed
+                ' 確かめ直す（項目がないこと、親フォルダにアクセスできること）。止まったら消さない
+                Dim parent As String = FolderPath.GetParent(normalized)
+                Dim probe As Task(Of MissingItemOutcome) = Task.Run(Function() ProbeMissing(normalized, parent))
+                If Not probe.Wait(CInt(Math.Min(Integer.MaxValue, _options.ConnectionTimeout.TotalMilliseconds)), _cancel.Token) Then
+                    _log.Write(LogLevel.Info, "開けなかった項目の親フォルダが応答しないので、索引から消さなかった: " & normalized)
+                    Return MissingItemOutcome.ParentUnavailable
+                End If
+                If probe.Result <> MissingItemOutcome.Removed Then Return probe.Result
+                Dim removed As Integer = 0
+                store.Submit(
+                    Sub(index)
+                        If Not IsRemovable(index, normalized) Then Return
+                        Dim item As Integer = index.FindPath(normalized)
+                        Dim paths As New List(Of String) From {index.GetFullPath(item)}
+                        If index.IsDirectory(item) Then paths.AddRange(index.GetDescendants(item).Select(Function(descendant) index.GetFullPath(descendant)))
+                        removed = index.Delete(item)
+                        For Each touched As String In paths
+                            store.Journal.Touch(touched)
+                        Next
+                    End Sub, _cancel.Token).GetAwaiter().GetResult()
+                If removed = 0 Then Return MissingItemOutcome.NotIndexed
+                _log.Write(LogLevel.Info, String.Format(Globalization.CultureInfo.InvariantCulture, "開けなかった項目が見つからないので、索引から消した: {0}（{1} 件）", normalized, removed))
+                RaiseStatusChanged()
+                Return MissingItemOutcome.Removed
+            Catch ex As OperationCanceledException
+                Return MissingItemOutcome.NotMissing
+            Catch ex As ObjectDisposedException
+                Return MissingItemOutcome.NotMissing
+            Catch ex As Exception
+                _log.Write(LogLevel.Error, "開けなかった項目を索引から消す途中で想定外のエラー: " & path, ex)
+                Return MissingItemOutcome.NotMissing
+            End Try
+        End Function
+
+        ''' <summary>「ファイルまたはパスが見つからない」か（.NET の例外と、Win32 のエラー番号 2・3）。</summary>
+        Private Shared Function IsNotFound(failure As Exception) As Boolean
+            If TypeOf failure Is FileNotFoundException OrElse TypeOf failure Is DirectoryNotFoundException Then Return True
+            Dim win32 As ComponentModel.Win32Exception = TryCast(failure, ComponentModel.Win32Exception)
+            Return win32 IsNot Nothing AndAlso (win32.NativeErrorCode = 2 OrElse win32.NativeErrorCode = 3)
+        End Function
+
+        ''' <summary>path が索引にあり、ルートそのものではないか（ルートがないときは、消さずに未接続として扱う。02 §2.7）。</summary>
+        Private Shared Function IsRemovable(index As NameIndex, path As String) As Boolean
+            Dim item As Integer = index.FindPath(path)
+            Return item >= 0 AndAlso index.GetParent(item) >= 0
+        End Function
+
+        ''' <summary>項目がなく、親フォルダにアクセスできれば Removed（消してよい）。項目があれば NotMissing、親にアクセスできなければ ParentUnavailable。</summary>
+        Private Function ProbeMissing(path As String, parent As String) As MissingItemOutcome
+            Try
+                _options.EntryReader.GetEntry(path)
+                Return MissingItemOutcome.NotMissing
+            Catch ex As Exception When TypeOf ex Is FileNotFoundException OrElse TypeOf ex Is DirectoryNotFoundException
+                ' 見つからない。親を確かめる
+            Catch ex As Exception When TypeOf ex Is IOException OrElse TypeOf ex Is UnauthorizedAccessException
+                ' 切断・アクセス拒否など（見つからないとは言えない）
+                Return MissingItemOutcome.NotMissing
+            End Try
+            If parent Is Nothing Then Return MissingItemOutcome.ParentUnavailable
+            Try
+                Dim attributes As FileAttributes = _options.AttributesReader.GetAttributes(parent)
+                Return If((attributes And FileAttributes.Directory) <> 0, MissingItemOutcome.Removed, MissingItemOutcome.ParentUnavailable)
+            Catch ex As Exception When TypeOf ex Is IOException OrElse TypeOf ex Is UnauthorizedAccessException
+                Return MissingItemOutcome.ParentUnavailable
+            End Try
+        End Function
+
+        ''' <summary><see cref="CorrectFolderAsync"/> の本体（呼んだスレッドで行う。テストからも呼ぶ）。</summary>
+        Friend Function CorrectFolder(folder As String) As FolderCorrection
+            Dim result As New FolderCorrection()
+            Try
+                Dim store As IndexStore = Me.Store
+                Dim monitor As RootConnectionMonitor = Connections
+                Dim normalized As String = FolderPath.Normalize(folder)
+                If store Is Nothing OrElse monitor Is Nothing OrElse normalized Is Nothing OrElse Volatile.Read(_disposed) <> 0 Then Return result
+                Dim layout As RootLayout
+                Dim rules As RuleSet
+                Dim root As IndexRoot
+                Dim rootFolder As String
+                Dim rootId As UShort
+                SyncLock _gate
+                    layout = _layout
+                    rules = _rules
+                    If layout Is Nothing Then Return result
+                    root = layout.OwnerOf(normalized)
+                    If root Is Nothing Then Return result
+                    rootFolder = layout.PathOf(root)
+                    If Not _rootIds.TryGetValue(rootFolder, rootId) Then Return result
+                    If _correcting.ContainsKey(normalized) Then
+                        ' 走っている補正が終わった後に、もう一度行う
+                        _correcting(normalized) = True
+                        Return result
+                    End If
+                    _correcting.Add(normalized, False)
+                End SyncLock
+                Try
+                    Do
+                        If monitor.StateOf(root) <> RootConnectionState.Connected Then Return result
+                        CorrectOnce(store, layout, rules, root, rootFolder, rootId, normalized, result)
+                        ' 走っている間に、もう一度頼まれていたら繰り返す
+                        SyncLock _gate
+                            If Not _correcting(normalized) Then Exit Do
+                            _correcting(normalized) = False
+                        End SyncLock
+                    Loop
+                Finally
+                    SyncLock _gate
+                        _correcting.Remove(normalized)
+                    End SyncLock
+                End Try
+            Catch ex As OperationCanceledException
+                ' 終了中
+            Catch ex As ObjectDisposedException
+                ' 終了中
+            Catch ex As Exception When TypeOf ex Is IOException OrElse TypeOf ex Is UnauthorizedAccessException OrElse TypeOf ex Is EnumerationTimeoutException
+                _log.Write(LogLevel.Info, "表示したフォルダを列挙し直せないので、索引に反映しなかった: " & folder, ex)
+            Catch ex As Exception
+                _log.Write(LogLevel.Error, "表示したフォルダを索引に反映する途中で想定外のエラー: " & folder, ex)
+            End Try
+            Return result
+        End Function
+
+        ''' <summary>1 回の補正（列挙し直して、書き込みのスレッドで当て、新しいフォルダをスキャンに回す）。結果は result に足していく。</summary>
+        Private Sub CorrectOnce(store As IndexStore, layout As RootLayout, rules As RuleSet, root As IndexRoot, rootFolder As String, rootId As UShort,
+                                folder As String, result As FolderCorrection)
+            Dim journal As ChangeJournal = store.Journal
+            Dim since As Long = journal.BeginSession()
+            Dim pass As New FolderCorrection()
+            Try
+                Dim entries As List(Of FileEntry) = _enumerator.Enumerate(folder, _cancel.Token).ToList()
+                ' 大文字小文字だけが違う兄弟（大文字小文字を区別するフォルダ）は、名前で突き合わせられないので補正しない（スキャンに任せる）
+                If entries.Select(Function(entry) entry.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() <> entries.Count Then
+                    _log.Write(LogLevel.Info, "大文字小文字だけが違う名前があるので、表示したフォルダを索引に反映しなかった: " & folder)
+                    Return
+                End If
+                store.Submit(Sub(index) CorrectionApplier.Apply(index, journal, since, layout, rules, root, rootFolder, rootId, folder, entries, pass), _cancel.Token).GetAwaiter().GetResult()
+            Finally
+                journal.EndSession()
+            End Try
+            For Each newFolder As FolderToScan In pass.NewFolders
+                Dim target As FolderToScan = newFolder
+                Enqueue(New WorkItem(Sub() ScanFolder(target)))
+                result.NewFolders.Add(newFolder)
+            Next
+            result.Added += pass.Added
+            result.Updated += pass.Updated
+            result.Removed += pass.Removed
+            If pass.Added + pass.Updated + pass.Removed > 0 Then
+                _log.Write(LogLevel.Info, String.Format(Globalization.CultureInfo.InvariantCulture, "表示したフォルダを索引に反映した: {0}（追加 {1}・更新 {2}・削除 {3}）",
+                                                        folder, pass.Added, pass.Updated, pass.Removed))
+                RaiseStatusChanged()
+            End If
+        End Sub
+
+    End Class
+
+End Namespace
