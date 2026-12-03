@@ -59,9 +59,16 @@ Namespace Documents
                 .Build()
 
         ''' <summary>Markdown を構文木にする（URL の書き換えなどで、HTML にする前に手を入れるため）。</summary>
+        ''' <exception cref="DocumentTooComplexException">入れ子が深すぎる（Markdig の上限）。</exception>
         Public Shared Function Parse(source As String) As MarkdownDocument
             If source Is Nothing Then Throw New ArgumentNullException(NameOf(source))
-            Dim document As MarkdownDocument = Markdig.Markdown.Parse(source, Pipeline)
+            Dim document As MarkdownDocument
+            Try
+                document = Markdig.Markdown.Parse(source, Pipeline)
+            Catch ex As ArgumentException
+                ' Markdig は、入れ子が深すぎる入力を ArgumentException で拒む（引数の Nothing は上で除いている）
+                Throw New DocumentTooComplexException("Markdown の入れ子が深すぎるので、表示できません。", ex)
+            End Try
             RestoreUnknownAlerts(document)
             RemoveEmptyFrontMatter(document, source)
             AssignHeadingIds(document)
@@ -99,6 +106,14 @@ Namespace Documents
             Dim document As MarkdownDocument = Parse(source)
             UrlRewriter.Rewrite(document, documentPath)
             Return Render(document)
+        End Function
+
+        ''' <summary>
+        ''' 表示する Markdown を、表示してよい HTML の本文にする（変換 → URL の書き換え → サニタイズ。04 §7 の流れ）。allowExternalImages は外部の画像
+        ''' （<c>https:</c>）を読み込むか（設定）。プレビュー・ビューワはこれを使う。
+        ''' </summary>
+        Public Shared Function ToSafeHtml(source As String, documentPath As String, allowExternalImages As Boolean) As String
+            Return ContentSanitizer.Sanitize(ToHtml(source, documentPath), documentPath, allowExternalImages)
         End Function
 
         ''' <summary>

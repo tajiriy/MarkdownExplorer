@@ -350,7 +350,7 @@ WebView2 の構成:
 | `style` 属性 | `text-align` だけ許可する（表の列揃えのため） |
 | URL（URL の書き換えの後に判定する） | `href`: `#`、`https://file.mdexplorer.example/`、`http:`、`https:`、`mailto:`／`src`: `https://file.mdexplorer.example/`、`https://app.mdexplorer.example/`、`data:image/…`、それ以外の `https:`（外部画像の設定で許可したとき） |
 
-- 上記以外のタグ・属性（`script`、`style` 要素、`iframe`、`object`、`embed`、`form`、`on` で始まるイベント属性など）は除去する。
+- 上記以外のタグ・属性（`script`、`style` 要素、`iframe`、`object`、`embed`、`form`、`on` で始まるイベント属性など）は除去する。許可しないタグの中の文字は残す（GitHub と同じ）が、スクリプト・スタイル・埋め込み・フォームの入力など（`script`・`style`・`iframe`・`object`・`svg`・`textarea` など）は中身ごと除く。`input` はチェックボックスだけを、押せない状態で残す。実装は Core の `Documents.ContentSanitizer`（HtmlSanitizer。M2-17）で、URL は `UrlRewriter` で書き換えてから `ContentPolicy` で判定する。
 - 本文の `id`（見出し ID を含む）には、GitHub と同じく接頭辞 `user-content-` を付ける（テンプレートの要素の `id` とぶつかって目次などが壊れること、`window.名前` で要素を引くコードが本文の要素で差し替えられること〔DOM clobbering〕を防ぐ）。`#見出し` へのリンクは、テンプレートのスクリプトが接頭辞付きの `id` に読み替える。テンプレートのスクリプトは、名前付きのグローバル（`window.名前`）に頼らない。
 - 判定は Core の `Documents.ContentPolicy` にまとめる（文字列だけで判定し、ファイルシステムには触れない。Markdown・フォルダ・その他のファイルの区別は、呼び出し側がフォルダかどうかを確かめて決める）。受け付けるパスの形は、ドライブの絶対パスと UNC（共有名まで）だけ。デバイスの形（`\\?\…`・`\\.\…`）、「.」「..」と末尾が「.」・空白の区間（Win32 が整えると上の階層を指し、UNC では共有の外へ出られる）、空の区間、ドライブの後の「:」、使えない文字、予約されたデバイス名（`nul.png` など）は受け付けない（リンクは何もせず、資源は読み込まない）。
 - 書き換え（M2-16）の後に残った `file:` の URL（ホスト付き、プロトコル相対の `//host/…` など）は、ホストの有無にかかわらず何もしない・読み込まない。途中に空白・制御文字を含む URL も同じ。外部のリンクは、解釈した形（`AbsoluteUri`）を既定のアプリへ渡す。
