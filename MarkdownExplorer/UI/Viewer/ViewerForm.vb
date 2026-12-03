@@ -334,16 +334,35 @@ Public Class ViewerForm
         End Try
     End Sub
 
-    ''' <summary>ウィンドウのどこでも効くキー（03 §5.2。ほかのキーは M2-39b 以降で足す）。</summary>
+    ''' <summary>ウィンドウのどこでも効くキー（03 §5.2。ほかのキーは、それぞれの機能のタスクで足す）。</summary>
     Private Function WindowKeyAction(keyData As Keys) As MethodInvoker
         Select Case keyData
             Case Keys.Alt Or Keys.Left
                 Return AddressOf GoBack
             Case Keys.Alt Or Keys.Right
                 Return AddressOf GoForward
+            Case Keys.F5
+                Return AddressOf ReloadDocument
+            Case Keys.Control Or Keys.W
+                Return AddressOf Close
+            Case Keys.Control Or Keys.Oemcomma
+                Return AddressOf OpenSettings
         End Select
         Return Nothing
     End Function
+
+    ''' <summary>今の文書を読み直して描き直す（F5。見えている位置を保つ。M2-39b）。</summary>
+    Private Sub ReloadDocument()
+        Dim path As String = _history.Current
+        If IsDisposed OrElse path Is Nothing OrElse Not _viewerReady Then Return
+        LoadDocument(path, keepScroll:=True)
+    End Sub
+
+    ''' <summary>設定ウィンドウを開く（Ctrl+,。エクスプローラと同じ。関連付けからビューワだけを開いたときも、設定にたどり着けるように。03 §5.2）。</summary>
+    Private Sub OpenSettings()
+        Dim host As HostForm = My.Application.Host
+        If host IsNot Nothing Then host.OpenSettingsWindow()
+    End Sub
 
     Protected Overrides Function ProcessCmdKey(ByRef msg As Message, keyData As Keys) As Boolean
         Dim action As MethodInvoker = WindowKeyAction(keyData)
