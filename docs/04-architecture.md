@@ -300,7 +300,7 @@ WebView2 の構成:
 | 項目 | 方針 |
 |---|---|
 | 環境 | `CoreWebView2Environment` を 1 つ作り、全 WebView2 で共有する。ユーザーデータは `%LOCALAPPDATA%\MarkdownExplorer\WebView2` |
-| アプリの資産 | `SetVirtualHostNameToFolderMapping` で `https://app.mdexplorer.example/` → `Assets\web` |
+| アプリの資産 | `SetVirtualHostNameToFolderMapping`（`DenyCors`）で `https://app.mdexplorer.example/` → `Assets\web`（exe の隣。ビルドで出力フォルダにコピーする）。WebView2 を用意したら、本文を差し込む入れ物の `template.html` を読み込んでおく。読み込めなかったときはログに残す |
 | ローカルファイル | `https://file.mdexplorer.example/<符号化した絶対パス>` を `WebResourceRequested` で処理して返す（ドライブ・UNC を同じ形で扱う。返すのは §7.1 で許可したものだけ）。フィルタは `CoreWebView2WebResourceContext.All` で登録し、どの経路でも（拒否・失敗・例外でも）必ず応答を設定する（設定しないと要求が外へ出て、`*.mdexplorer.example` の名前解決が起きる。技術検証 T1 の M0-05）。画像（`ResourceContext = Image`）以外の要求は拒否し、応答には `X-Content-Type-Options: nosniff` と CSP のヘッダーを付ける。要求の URL は `System.Uri` を通さずに戻し、デバイスの形のパス（`\\.\`・`\\?\` など）は拒否する |
 | 表示中のファイル自体 | プレビュー・ビューワで表示しているファイル（PDF、画像など）は `https://view.mdexplorer.example/<トークン>` で返す。トークンはその時点の表示対象の 1 ファイルに結び付け、表示対象が変わったら無効にする。MIME 型は拡張子で決める。この URL への遷移は、PDF のときだけ許可する（PDF を内蔵のビューアで表示するため）。ほかの種類（SVG など）はページとして開かず、応答には `nosniff` と、スクリプトを動かさない CSP（`sandbox`）のヘッダーを付ける。ローカルファイルと同じく、どの経路でも必ず応答を設定する |
 | 独自 CSS | ホストがファイルを読み、`<style>` としてテンプレートに差し込む（ローカルファイル配信の対象にはしない） |

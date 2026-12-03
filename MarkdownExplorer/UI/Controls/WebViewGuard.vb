@@ -3,8 +3,10 @@ Imports Microsoft.Web.WebView2.Core
 Imports Microsoft.Web.WebView2.WinForms
 
 ''' <summary>
-''' WebView2 の設定と遷移の守り（04 §7 の「無効化」「遷移」「新しいウィンドウ・ダウンロード・異常終了」、M2-03）。プレビューとビューワで共通に使う。
+''' WebView2 の設定と遷移の守り（04 §7 の「アプリの資産」「無効化」「遷移」「新しいウィンドウ・ダウンロード・異常終了」「キー操作」、M2-03〜M2-05）。
+''' プレビューとビューワで共通に使う。
 '''
+''' - アプリの資産（出力フォルダの <c>Assets\web</c>）を <c>https://app.mdexplorer.example/</c> に割り当てる（ほかの送り元からの読み込みは許さない。M2-05）。
 ''' - 開発者ツール（Release）、パスワード・フォームの自動入力、SmartScreen（外部への通信を避ける）、ステータスの吹き出し、ホストのオブジェクトを止める。
 ''' - ブラウザ既定のキー（Ctrl+F・Ctrl+P・F5・Alt+← など）と、WebView2 自身の拡大（Ctrl + ホイール・Ctrl+±）を止める（M2-04。アプリのキーは、WinForms の
 '''   WebView2 が KeyDown として回してくるので、ホストが受ける。拡大はホストが ZoomFactor で行う。M2-45）。
@@ -19,7 +21,13 @@ Imports Microsoft.Web.WebView2.WinForms
 ''' </summary>
 Friend NotInheritable Class WebViewGuard
 
-    Friend Const AppOrigin As String = "https://app.mdexplorer.example/"
+    ''' <summary>アプリの資産の仮想ホスト（04 §7）。</summary>
+    Friend Const AppHostName As String = "app.mdexplorer.example"
+
+    Friend Const AppOrigin As String = "https://" & AppHostName & "/"
+
+    ''' <summary>プレビュー・ビューワのページ（本文を差し込む入れ物）。</summary>
+    Friend Const TemplateUri As String = AppOrigin & "template.html"
 
     ''' <summary>同じ表示対象で描画のプロセスが続けて失敗したら止める回数（04 §7。それより前は読み直す）。</summary>
     Private Const MaxConsecutiveFailures As Integer = 3
@@ -32,6 +40,9 @@ Friend NotInheritable Class WebViewGuard
     Private ReadOnly _onLink As Action(Of String)
     Private ReadOnly _onUnusable As Action
     Private _failures As Integer
+
+    ''' <summary>最後に始まった遷移の URI（読み込みの結果の記録に使う。CoreWebView2 が使えなくなっていても読めるように覚えておく）。</summary>
+    Private _navigatingUri As String
 
     ''' <param name="view">守る WebView2（CoreWebView2 を用意し終えたもの）。</param>
     ''' <param name="name">記録に書く名前（「プレビュー」など）。</param>
@@ -59,7 +70,9 @@ Friend NotInheritable Class WebViewGuard
         settings.IsSwipeNavigationEnabled = False
         settings.AreBrowserAcceleratorKeysEnabled = False
         settings.IsZoomControlEnabled = False
+        core.SetVirtualHostNameToFolderMapping(AppHostName, AssetsFolder(), CoreWebView2HostResourceAccessKind.DenyCors)
         AddHandler core.NavigationStarting, AddressOf OnNavigationStarting
+        AddHandler core.NavigationCompleted, AddressOf OnNavigationCompleted
         AddHandler core.NewWindowRequested, AddressOf OnNewWindowRequested
         AddHandler core.DownloadStarting, AddressOf OnDownloadStarting
         AddHandler core.ContextMenuRequested, AddressOf OnContextMenuRequested
@@ -74,6 +87,11 @@ Friend NotInheritable Class WebViewGuard
         _failures = 0
     End Sub
 
+    ''' <summary>アプリの資産のフォルダ（exe の隣の <c>Assets\web</c>。ビルドで出力フォルダにコピーする）。</summary>
+    Friend Shared Function AssetsFolder() As String
+        Return IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Assets", "web")
+    End Function
+
     ''' <summary>遷移してよい URI か（アプリの資産と about:blank）。</summary>
     Friend Shared Function IsAllowedNavigation(uri As String) As Boolean
         If String.IsNullOrEmpty(uri) Then Return False
@@ -81,10 +99,25 @@ Friend NotInheritable Class WebViewGuard
     End Function
 
     Private Sub OnNavigationStarting(sender As Object, e As CoreWebView2NavigationStartingEventArgs)
+        _navigatingUri = e.Uri
         If IsAllowedNavigation(e.Uri) Then Return
         e.Cancel = True
         AppServices.Log.Write(LogLevel.Info, _name & ": 想定外の遷移を取り消した" & If(e.IsUserInitiated, "（利用者の操作。リンクの規則に回す）", "") & ": " & Shorten(e.Uri))
         If e.IsUserInitiated Then PostLink(e.Uri)
+    End Sub
+
+    ''' <summary>
+    ''' 読み込みの失敗を記録する（アプリの資産がない・壊れているときの手がかり）。守りが取り消した遷移（取り消しは OnNavigationStarting で記録済み）は
+    ''' 失敗として扱わない。
+    ''' </summary>
+    Private Sub OnNavigationCompleted(sender As Object, e As CoreWebView2NavigationCompletedEventArgs)
+        If e.IsSuccess Then
+            AppServices.Log.Write(LogLevel.Debug, _name & ": 読み込んだ: " & Shorten(_navigatingUri))
+        ElseIf e.WebErrorStatus = CoreWebView2WebErrorStatus.OperationCanceled Then
+            AppServices.Log.Write(LogLevel.Debug, _name & ": 読み込みを取り消した: " & Shorten(_navigatingUri))
+        Else
+            AppServices.Log.Write(LogLevel.Warning, _name & ": 読み込めなかった（" & e.WebErrorStatus.ToString() & "、HTTP " & e.HttpStatusCode.ToString() & "）: " & Shorten(_navigatingUri))
+        End If
     End Sub
 
     Private Sub OnNewWindowRequested(sender As Object, e As CoreWebView2NewWindowRequestedEventArgs)

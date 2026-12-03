@@ -220,6 +220,9 @@
     </None>
     <None Include="App.config" />
     <None Include="app.manifest" />
+    <Content Include="Assets\web\**\*">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\MarkdownExplorer.Core\MarkdownExplorer.Core.vbproj">

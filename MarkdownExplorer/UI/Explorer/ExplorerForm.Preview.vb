@@ -43,6 +43,8 @@ Partial Class ExplorerForm
             Await PreviewView.EnsureCoreWebView2Async(environment)
             If IsDisposed Then Return
             _previewGuard = New WebViewGuard(PreviewView, "プレビュー", AddressOf OnPreviewLinkRequested, AddressOf OnPreviewUnusable)
+            ' 本文を差し込む入れ物を読み込んでおく（本文の表示は M2-19）
+            PreviewView.CoreWebView2.Navigate(WebViewGuard.TemplateUri)
             _previewReady = True
             AppServices.Log.Write(LogLevel.Info, "プレビューの WebView2 を用意した（ランタイム " & environment.BrowserVersionString & "）")
         Catch ex As WebView2RuntimeNotFoundException
