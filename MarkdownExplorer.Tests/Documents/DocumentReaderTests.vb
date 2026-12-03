@@ -59,6 +59,12 @@ Public Class DocumentReaderTests
         Dim empty As DocumentRead = DocumentReader.Read(WriteFile("c.md", New Byte() {}), _entries, 1024, False)
         Assert.AreEqual(DocumentReadKind.Read, empty.Kind)
         Assert.AreEqual("", empty.Text)
+        ' 更新日時は、読む前に読んだ属性の値（M2-39a）
+        Dim stamped As String = WriteFile("d.md", Encoding.UTF8.GetBytes("x"))
+        Dim time As New DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc)
+        _entries.Replaced(stamped) = New FileEntry("d.md", FileAttributes.Archive, 1, time)
+        Assert.AreEqual(time, DocumentReader.Read(stamped, _entries, 1024, False).LastWriteTimeUtc)
+        Assert.AreEqual(time, DocumentReader.ReadHead(stamped, _entries, 1024, False).LastWriteTimeUtc)
     End Sub
 
     ''' <summary>上限より大きいファイルは読まない（属性を読んだ後に大きくなったものも）。</summary>

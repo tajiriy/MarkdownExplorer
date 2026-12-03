@@ -20,12 +20,14 @@ Namespace Documents
     ''' <summary>文書の読み込みの結果。</summary>
     Public NotInheritable Class DocumentRead
 
-        Friend Sub New(kind As DocumentReadKind, size As Long, Optional text As String = Nothing, Optional encodingName As String = Nothing, Optional truncated As Boolean = False)
+        Friend Sub New(kind As DocumentReadKind, size As Long, Optional text As String = Nothing, Optional encodingName As String = Nothing, Optional truncated As Boolean = False,
+                       Optional lastWriteTimeUtc As DateTime = Nothing)
             Me.Kind = kind
             Me.Size = size
             Me.Text = text
             Me.EncodingName = encodingName
             Me.Truncated = truncated
+            Me.LastWriteTimeUtc = lastWriteTimeUtc
         End Sub
 
         Public ReadOnly Property Kind As DocumentReadKind
@@ -41,6 +43,9 @@ Namespace Documents
 
         ''' <summary>先頭だけを読んだ（<see cref="DocumentReader.ReadHead"/> で、ファイルが上限より大きかった。M2-32）。</summary>
         Public ReadOnly Property Truncated As Boolean
+
+        ''' <summary>更新日時（UTC。読む前に読んだ属性の値。わからなければ <see cref="DateTime.MinValue"/>。ビューワのステータスバー。M2-39a）。</summary>
+        Public ReadOnly Property LastWriteTimeUtc As DateTime
 
     End Class
 
@@ -78,7 +83,7 @@ Namespace Documents
                 End While
                 Dim decoded As DecodedText = TextDecoder.Decode(bytes, count, isComplete:=True)
                 If decoded.Kind = TextEncodingKind.Binary Then Return New DocumentRead(DocumentReadKind.NotText, length)
-                Return New DocumentRead(DocumentReadKind.Read, length, decoded.Text, decoded.EncodingName)
+                Return New DocumentRead(DocumentReadKind.Read, length, decoded.Text, decoded.EncodingName, lastWriteTimeUtc:=entry.LastWriteTimeUtc)
             End Using
         End Function
 
@@ -108,7 +113,7 @@ Namespace Documents
                 Dim size As Long = Math.Max(stream.Length, count)
                 Dim decoded As DecodedText = TextDecoder.Decode(bytes, count, isComplete:=Not truncated)
                 If decoded.Kind = TextEncodingKind.Binary Then Return New DocumentRead(DocumentReadKind.NotText, size)
-                Return New DocumentRead(DocumentReadKind.Read, size, decoded.Text, decoded.EncodingName, truncated)
+                Return New DocumentRead(DocumentReadKind.Read, size, decoded.Text, decoded.EncodingName, truncated, entry.LastWriteTimeUtc)
             End Using
         End Function
 

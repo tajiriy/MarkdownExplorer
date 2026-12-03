@@ -77,6 +77,7 @@ Public Class ViewerForm
         _logicalTocWidth = ContentSplit.Panel2.Width
         _layoutReady = True
         ApplyDpiLayout()
+        ShowStatus(ViewerStatus.Empty)
         If Not String.IsNullOrEmpty(InitialDocument) Then _history.Navigate(InitialDocument)
         ShowCurrentHeader()
         InitializeViewer()
@@ -267,6 +268,7 @@ Public Class ViewerForm
             ' 本文が参照する画像の判定（UNC の共有）に使うので、ページに出す前に設定する
             _files.DocumentPath = path
             _page.Show(html, New RenderTiming(path, started, readMilliseconds, convertMilliseconds), keepScroll)
+            ShowStatus(ViewerStatus.For(read.EncodingName, read.Size, read.LastWriteTimeUtc))
         Catch ex As OperationCanceledException
             ' 別の文書を開いた・案内を出した（この読み込みの結果は出さない）
         Catch ex As DocumentTooComplexException
@@ -287,6 +289,19 @@ Public Class ViewerForm
         If IsDisposed OrElse version <> _loadVersion OrElse _page Is Nothing Then Return
         _files.DocumentPath = Nothing
         _page.ShowNotice(text)
+        ShowStatus(ViewerStatus.Empty)
+    End Sub
+
+    ''' <summary>ステータスバーに、文字コード・大きさ・更新日時を出す（03 §2 の (5)。M2-39a。空の欄は隠し、区切り線だけが残らないようにする）。</summary>
+    Private Sub ShowStatus(status As ViewerStatus)
+        SetStatusLabel(EncodingLabel, status.EncodingText)
+        SetStatusLabel(FileSizeLabel, status.SizeText)
+        SetStatusLabel(ModifiedLabel, status.ModifiedText)
+    End Sub
+
+    Private Shared Sub SetStatusLabel(label As ToolStripStatusLabel, text As String)
+        label.Text = text
+        label.Visible = text.Length > 0
     End Sub
 
     ''' <summary>戻る（Alt+←・ツールバー・マウスのサイドボタン）。</summary>

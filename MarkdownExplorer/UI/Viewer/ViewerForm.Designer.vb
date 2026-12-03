@@ -296,16 +296,19 @@ Partial Class ViewerForm
         '
         'EncodingLabel
         '
+        Me.EncodingLabel.BorderSides = System.Windows.Forms.ToolStripStatusLabelBorderSides.Right
         Me.EncodingLabel.Name = "EncodingLabel"
         Me.EncodingLabel.Size = New System.Drawing.Size(0, 19)
         '
         'FileSizeLabel
         '
+        Me.FileSizeLabel.BorderSides = System.Windows.Forms.ToolStripStatusLabelBorderSides.Right
         Me.FileSizeLabel.Name = "FileSizeLabel"
         Me.FileSizeLabel.Size = New System.Drawing.Size(0, 19)
         '
         'ModifiedLabel
         '
+        Me.ModifiedLabel.BorderSides = System.Windows.Forms.ToolStripStatusLabelBorderSides.Right
         Me.ModifiedLabel.Name = "ModifiedLabel"
         Me.ModifiedLabel.Size = New System.Drawing.Size(0, 19)
         '
@@ -313,6 +316,7 @@ Partial Class ViewerForm
         '
         Me.AutoReloadLabel.Name = "AutoReloadLabel"
         Me.AutoReloadLabel.Size = New System.Drawing.Size(0, 19)
+        Me.AutoReloadLabel.Visible = False
         '
         'MessageLabel
         '
