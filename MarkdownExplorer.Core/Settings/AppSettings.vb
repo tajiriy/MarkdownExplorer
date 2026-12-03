@@ -40,6 +40,9 @@ Namespace Settings
         ''' <summary>プレビューペイン（02 §6、§10 の「プレビュー」）。</summary>
         Public Property Preview As New PreviewSettings()
 
+        ''' <summary>外部アプリ（外部エディタ。02 §8、§10 の「外部アプリ」。M2-53）。</summary>
+        Public Property ExternalApps As New ExternalAppsSettings()
+
         ''' <summary>この版が知らない項目（そのまま書き戻す）。</summary>
         <JsonExtensionData>
         Public Property Unknown As IDictionary(Of String, JToken)
@@ -58,6 +61,7 @@ Namespace Settings
             Indexing.Normalize()
             If Viewer Is Nothing Then Viewer = New ViewerSettings()
             If Preview Is Nothing Then Preview = New PreviewSettings()
+            If ExternalApps Is Nothing Then ExternalApps = New ExternalAppsSettings()
             Preview.Normalize()
         End Sub
 
@@ -319,6 +323,24 @@ Namespace Settings
 
         ''' <summary>本文の表示の倍率（1.0 が 100%。M2-45・M2-51。戻すときに 25〜500% に収める）。</summary>
         Public Property Zoom As Double = 1.0
+
+        ''' <summary>この版が知らない項目（そのまま書き戻す）。</summary>
+        <JsonExtensionData>
+        Public Property Unknown As IDictionary(Of String, JToken)
+
+    End Class
+
+    ''' <summary>外部アプリの設定（02 §8・§10。M2-53）。設定の画面は M3。</summary>
+    Public NotInheritable Class ExternalAppsSettings
+
+        ''' <summary>
+        ''' 外部エディタの実行ファイル（02 §8）。空なら、初めて使うときに既定を探して入れる（VS Code の <c>Code.exe</c>。なければメモ帳。
+        ''' <see cref="FileSystem.ExternalEditor.Detect"/>）。
+        ''' </summary>
+        Public Property EditorPath As String
+
+        ''' <summary>外部エディタの引数のテンプレート（<c>{path}</c>・<c>{line}</c> を置き換える。空なら <c>"{path}"</c>）。</summary>
+        Public Property EditorArguments As String
 
         ''' <summary>この版が知らない項目（そのまま書き戻す）。</summary>
         <JsonExtensionData>

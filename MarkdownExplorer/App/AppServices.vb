@@ -473,6 +473,31 @@ Friend NotInheritable Class AppServices
     End Function
 
     ''' <summary>
+    ''' 外部エディタの実行ファイルと引数のテンプレート（02 §8。M2-53）。設定が空なら、既定（VS Code の <c>Code.exe</c>。なければメモ帳）を UI スレッドの外で探す。
+    ''' VS Code が見つかったら設定に入れる（保存は、ほかの設定と同じく終了時。次からは探さない）。メモ帳は設定に入れない（後で VS Code を入れたら見つかるように）。
+    ''' 返すのは設定の値のまま（起動の前に、呼び出し側が <see cref="ExternalEditor.Prepare"/> にかける）。探すときの想定外の例外は、呼び出し側へそのまま伝える。
+    ''' UI スレッドで呼ぶ。
+    ''' </summary>
+    Friend Shared Async Function GetEditorAsync() As Task(Of EditorLaunch)
+        Dim apps As ExternalAppsSettings = Settings.ExternalApps
+        If Not String.IsNullOrWhiteSpace(apps.EditorPath) Then Return New EditorLaunch(apps.EditorPath, apps.EditorArguments)
+        ' PATH にネットワークの場所があっても画面を止めないよう、ファイルの有無は UI スレッドの外で見る（決まった場所を先に見る）
+        Dim detected As EditorLaunch = Await Task.Run(
+            Function() ExternalEditor.Detect(Function(path) IO.File.Exists(path), Function(name) Environment.GetEnvironmentVariable(name),
+                                             Function(text) Environment.ExpandEnvironmentVariables(text)))
+        ' 探している間に設定が入ったら、そちらを使う
+        If Not String.IsNullOrWhiteSpace(apps.EditorPath) Then Return New EditorLaunch(apps.EditorPath, apps.EditorArguments)
+        If Not detected.IsFallback Then
+            apps.EditorPath = detected.FileName
+            apps.EditorArguments = detected.Arguments
+            Log.Write(LogLevel.Info, "外部エディタを既定にした: " & detected.FileName & " " & detected.Arguments)
+        Else
+            Log.Write(LogLevel.Info, "VS Code が見つからないので、メモ帳で開く（設定には残さない）: " & detected.FileName)
+        End If
+        Return detected
+    End Function
+
+    ''' <summary>
     ''' 名前索引のスナップショットを、変わっていれば呼んだスレッドで保存する（終了時。M1-58。ログオフ・シャットダウンのときは同期で）。
     ''' 保存できなかったら記録して戻る（終了の途中なので、知らせない）。
     ''' </summary>

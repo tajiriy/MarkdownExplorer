@@ -1,0 +1,128 @@
+﻿Imports System.Globalization
+Imports System.IO
+
+Namespace FileSystem
+
+    ''' <summary>外部エディタで開くための起動のしかた（実行ファイルと引数）。</summary>
+    Public NotInheritable Class EditorLaunch
+
+        Public Sub New(fileName As String, arguments As String, Optional isFallback As Boolean = False)
+            Me.FileName = fileName
+            Me.Arguments = arguments
+            Me.IsFallback = isFallback
+        End Sub
+
+        Public ReadOnly Property FileName As String
+        Public ReadOnly Property Arguments As String
+
+        ''' <summary>既定を探して見つからず、メモ帳にした（設定に残さない。後で VS Code を入れたら、次に探すときに見つかるように）。</summary>
+        Public ReadOnly Property IsFallback As Boolean
+
+    End Class
+
+    ''' <summary>
+    ''' 外部エディタ（02 §8。M2-53）。設定の実行ファイルと引数のテンプレート（<c>{path}</c>・<c>{line}</c> を置き換える）から、起動のしかたを作る。
+    ''' 起動はシェルを通さずに（<c>UseShellExecute</c> を False にして）実行ファイルを直接起こす前提。実行ファイルが <c>.exe</c>・<c>.com</c> でなければ
+    ''' （<c>.cmd</c>・<c>.bat</c> は cmd.exe が引数を解釈し、引用符の中でも <c>%名前%</c> を展開する。拡張子のない名前も、それらに当たりうる）、
+    ''' 危ない文字を含むパスは渡さない。初回の既定は VS Code（見つからなければメモ帳）。VS Code は <c>bin\code.cmd</c> ではなく、その 2 つ上のフォルダの
+    ''' <c>Code.exe</c> を使う。
+    ''' </summary>
+    Public NotInheritable Class ExternalEditor
+
+        Private Sub New()
+        End Sub
+
+        ''' <summary>VS Code の引数のテンプレート（行を指定して開く）。</summary>
+        Public Const VsCodeArguments As String = "-g ""{path}:{line}"""
+
+        ''' <summary>メモ帳など、行を指定できないエディタの引数のテンプレート。</summary>
+        Public Const PlainArguments As String = """{path}"""
+
+        ''' <summary>cmd.exe に渡すと危ない文字（cmd.exe が解釈する文字・改行・NUL）。</summary>
+        Private Shared ReadOnly UnsafeCharacters As Char() = {"%"c, "^"c, "&"c, "|"c, "<"c, ">"c, """"c, ChrW(13), ChrW(10), ChrW(0)}
+
+        ''' <summary>
+        ''' 起動のしかたを作る。editorPath は実行ファイル（前後の空白・引用符は外す）、template は引数のテンプレート、path は開くファイル（通常のパス）、
+        ''' line は行（1 から。1 未満は 1）。実行ファイルが <c>.exe</c>・<c>.com</c> でなく、path に危ない文字があれば Nothing（安全に渡せない）。
+        ''' </summary>
+        Public Shared Function Prepare(editorPath As String, template As String, path As String, line As Integer) As EditorLaunch
+            If String.IsNullOrWhiteSpace(editorPath) Then Throw New ArgumentException("エディタの実行ファイルが空です。", NameOf(editorPath))
+            If String.IsNullOrEmpty(path) Then Throw New ArgumentException("パスが空です。", NameOf(path))
+            Dim fileName As String = CleanFileName(editorPath)
+            If fileName.Length = 0 Then Throw New ArgumentException("エディタの実行ファイルが空です。", NameOf(editorPath))
+            If NeedsSafePath(fileName) AndAlso path.IndexOfAny(UnsafeCharacters) >= 0 Then Return Nothing
+            Return New EditorLaunch(fileName, ExpandArguments(template, path, line))
+        End Function
+
+        ''' <summary>
+        ''' テンプレートの <c>{line}</c> を行の番号に、<c>{path}</c> を path に置き換える（この順。path の中の <c>{line}</c> は置き換えない。ほかの文字はそのまま。
+        ''' 引用符はテンプレートに書く）。テンプレートが空なら、path を引用符で囲んだものにする。
+        ''' </summary>
+        Public Shared Function ExpandArguments(template As String, path As String, line As Integer) As String
+            If path Is Nothing Then Throw New ArgumentNullException(NameOf(path))
+            Dim text As String = If(String.IsNullOrWhiteSpace(template), PlainArguments, template)
+            Return text.Replace("{line}", Math.Max(1, line).ToString(CultureInfo.InvariantCulture)).Replace("{path}", path)
+        End Function
+
+        ''' <summary>
+        ''' 実行ファイルに渡すパスを確かめる必要があるか（<c>.exe</c>・<c>.com</c> でない。<c>.cmd</c>・<c>.bat</c> は cmd.exe が引数を解釈し、拡張子のない名前は
+        ''' それらに当たりうる）。
+        ''' </summary>
+        Public Shared Function NeedsSafePath(editorPath As String) As Boolean
+            Dim fileName As String = CleanFileName(editorPath)
+            Return Not (fileName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) OrElse fileName.EndsWith(".com", StringComparison.OrdinalIgnoreCase))
+        End Function
+
+        ''' <summary>前後の空白と引用符を外した実行ファイル。</summary>
+        Private Shared Function CleanFileName(editorPath As String) As String
+            If editorPath Is Nothing Then Return ""
+            Return editorPath.Trim().Trim(""""c).Trim()
+        End Function
+
+        ''' <summary>
+        ''' 既定のエディタを探す（初回だけ）。VS Code の <c>Code.exe</c>（利用者ごとの場所 → すべての利用者の場所。見つからなければ、PATH のうち絶対パスの
+        ''' <c>bin</c> フォルダにある <c>code.cmd</c> の 2 つ上）、なければメモ帳（<see cref="EditorLaunch.IsFallback"/>）。決まった場所を先に見る（PATH の
+        ''' 切断したネットワークの場所で待たないように）。fileExists はファイルがあるか、variable は環境変数（LOCALAPPDATA・ProgramFiles・SystemRoot・PATH）、
+        ''' expand は PATH の要素の環境変数の展開を返す（テストでは差し替える）。
+        ''' </summary>
+        Public Shared Function Detect(fileExists As Func(Of String, Boolean), variable As Func(Of String, String), Optional expand As Func(Of String, String) = Nothing) As EditorLaunch
+            If fileExists Is Nothing Then Throw New ArgumentNullException(NameOf(fileExists))
+            If variable Is Nothing Then Throw New ArgumentNullException(NameOf(variable))
+            Dim fixedCandidates As New List(Of String)()
+            Dim localAppData As String = variable("LOCALAPPDATA")
+            If Not String.IsNullOrEmpty(localAppData) Then fixedCandidates.Add(Path.Combine(localAppData, "Programs", "Microsoft VS Code", "Code.exe"))
+            Dim programFiles As String = variable("ProgramFiles")
+            If Not String.IsNullOrEmpty(programFiles) Then fixedCandidates.Add(Path.Combine(programFiles, "Microsoft VS Code", "Code.exe"))
+            For Each candidate As String In fixedCandidates
+                If fileExists(candidate) Then Return New EditorLaunch(candidate, VsCodeArguments)
+            Next
+            Dim fromPath As String = FindInPath(variable("PATH"), fileExists, If(expand, Function(text As String) text))
+            If fromPath IsNot Nothing Then Return New EditorLaunch(fromPath, VsCodeArguments)
+            Dim systemRoot As String = variable("SystemRoot")
+            Dim notepad As String = If(String.IsNullOrEmpty(systemRoot), "notepad.exe", Path.Combine(systemRoot, "System32", "notepad.exe"))
+            Return New EditorLaunch(notepad, PlainArguments, isFallback:=True)
+        End Function
+
+        ''' <summary>PATH の絶対パスの <c>bin</c> フォルダにある <c>code.cmd</c> から、2 つ上の <c>Code.exe</c> を探す（なければ Nothing）。</summary>
+        Private Shared Function FindInPath(pathVariable As String, fileExists As Func(Of String, Boolean), expand As Func(Of String, String)) As String
+            If String.IsNullOrEmpty(pathVariable) Then Return Nothing
+            For Each element As String In pathVariable.Split(";"c)
+                Dim folder As String = expand(element.Trim().Trim(""""c)).Trim()
+                If folder.Length = 0 Then Continue For
+                Try
+                    ' 相対パス（今のフォルダからの）は使わない。bin フォルダでなければ、2 つ上は VS Code の場所ではない
+                    If Not Path.IsPathRooted(folder) OrElse Not String.Equals(Path.GetFileName(folder.TrimEnd("\"c)), "bin", StringComparison.OrdinalIgnoreCase) Then Continue For
+                    Dim install As String = Path.GetDirectoryName(folder.TrimEnd("\"c))
+                    If install Is Nothing Then Continue For
+                    Dim exe As String = Path.Combine(install, "Code.exe")
+                    If fileExists(Path.Combine(folder, "code.cmd")) AndAlso fileExists(exe) Then Return exe
+                Catch ex As ArgumentException
+                    ' PATH の壊れた要素（使えない文字）は飛ばす
+                End Try
+            Next
+            Return Nothing
+        End Function
+
+    End Class
+
+End Namespace

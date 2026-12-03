@@ -1,0 +1,76 @@
+﻿Imports MarkdownExplorer.Core.FileSystem
+Imports Microsoft.VisualStudio.TestTools.UnitTesting
+
+''' <summary>外部エディタの起動のしかた（02 §8。M2-53）。</summary>
+<TestClass>
+Public Class ExternalEditorTests
+
+    ''' <summary>テンプレートの {line}・{path} を置き換える。% & ^ 空白を含むパスも、exe にはそのまま入れる。パスの中の {line} は置き換えない。</summary>
+    <TestMethod>
+    Public Sub ExpandsTemplate()
+        Assert.AreEqual("-g ""C:\docs\a b.md:12""", ExternalEditor.ExpandArguments(ExternalEditor.VsCodeArguments, "C:\docs\a b.md", 12))
+        Assert.AreEqual("-g ""C:\100%\a&b^c.md:1""", ExternalEditor.ExpandArguments(ExternalEditor.VsCodeArguments, "C:\100%\a&b^c.md", 0), "行は 1 から")
+        Assert.AreEqual("""C:\docs\a.md""", ExternalEditor.ExpandArguments("", "C:\docs\a.md", 5), "空なら引用符で囲んだパス")
+        Assert.AreEqual("--line 3 --file C:\a.md C:\a.md", ExternalEditor.ExpandArguments("--line {line} --file {path} {path}", "C:\a.md", 3))
+        Assert.AreEqual("-g ""C:\{line}\a.md:4""", ExternalEditor.ExpandArguments(ExternalEditor.VsCodeArguments, "C:\{line}\a.md", 4), "パスの中の {line} はそのまま")
+        Dim launch As EditorLaunch = ExternalEditor.Prepare(" ""C:\Code\Code.exe"" ", ExternalEditor.VsCodeArguments, "C:\100%\a&b.md", 7)
+        Assert.AreEqual("C:\Code\Code.exe", launch.FileName, "前後の空白・引用符を外す")
+        Assert.AreEqual("-g ""C:\100%\a&b.md:7""", launch.Arguments)
+        Assert.IsFalse(launch.IsFallback)
+    End Sub
+
+    ''' <summary>.exe・.com でなければ（.cmd・.bat・拡張子なし）、cmd.exe が解釈する文字・改行を含むパスを渡さない（Nothing）。ふつうのパスは渡す。</summary>
+    <TestMethod>
+    Public Sub RejectsUnsafePathsForNonExecutables()
+        Assert.IsTrue(ExternalEditor.NeedsSafePath("C:\Code\bin\code.cmd"))
+        Assert.IsTrue(ExternalEditor.NeedsSafePath("""C:\tools\edit.BAT"" "))
+        Assert.IsTrue(ExternalEditor.NeedsSafePath("code"), "拡張子なし（code.cmd に当たりうる）")
+        Assert.IsTrue(ExternalEditor.NeedsSafePath("C:\tools\edit.ps1"))
+        Assert.IsFalse(ExternalEditor.NeedsSafePath("C:\Code\Code.EXE "))
+        Assert.IsFalse(ExternalEditor.NeedsSafePath("""C:\tools\old.com"""))
+        For Each editor As String In {"C:\Code\bin\code.cmd", "code"}
+            For Each unsafePath As String In {"C:\100%\a.md", "C:\a&b.md", "C:\a^b.md", "C:\a|b.md", "C:\a<b.md", "C:\a>b.md", "C:\a" & vbLf & "b.md"}
+                Assert.IsNull(ExternalEditor.Prepare(editor, ExternalEditor.VsCodeArguments, unsafePath, 1), editor & " " & unsafePath)
+            Next
+            Assert.IsNotNull(ExternalEditor.Prepare(editor, ExternalEditor.VsCodeArguments, "C:\docs\a b (1)!.md", 1), editor)
+        Next
+        Assert.ThrowsExactly(Of ArgumentException)(Function() ExternalEditor.Prepare(" ", "", "C:\a.md", 1))
+        Assert.ThrowsExactly(Of ArgumentException)(Function() ExternalEditor.Prepare("""""", "", "C:\a.md", 1))
+    End Sub
+
+    ''' <summary>
+    ''' VS Code の Code.exe を探す（決まった場所を先に。PATH は絶対パスの bin フォルダの code.cmd の 2 つ上だけ。環境変数を展開する）。なければメモ帳（設定に残さない印）。
+    ''' </summary>
+    <TestMethod>
+    Public Sub DetectsVsCodeOrNotepad()
+        Dim variables As New Dictionary(Of String, String) From {
+            {"LOCALAPPDATA", "C:\Users\u\AppData\Local"}, {"ProgramFiles", "C:\Program Files"},
+            {"PATH", "C:\Windows;  ;bin;C:\tools;""%APPS%\VS Code\bin"";C:\bad|path\bin"}, {"SystemRoot", "C:\Windows"}}
+        Dim lookup As Func(Of String, String) = Function(name) If(variables.ContainsKey(name), variables(name), Nothing)
+        Dim expand As Func(Of String, String) = Function(text) text.Replace("%APPS%", "D:\Apps")
+        Dim checkedPaths As New List(Of String)()
+        Dim files As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase) From {
+            "D:\Apps\VS Code\bin\code.cmd", "D:\Apps\VS Code\Code.exe", "C:\tools\code.cmd", "C:\Code.exe"}
+        Dim exists As Func(Of String, Boolean) = Function(path)
+                                                      checkedPaths.Add(path)
+                                                      Return files.Contains(path)
+                                                  End Function
+        ' PATH の bin の code.cmd から（C:\tools\code.cmd は bin でないので使わない。相対の bin も使わない）
+        Dim found As EditorLaunch = ExternalEditor.Detect(exists, lookup, expand)
+        Assert.AreEqual("D:\Apps\VS Code\Code.exe", found.FileName)
+        Assert.AreEqual(ExternalEditor.VsCodeArguments, found.Arguments)
+        Assert.IsFalse(found.IsFallback)
+        Assert.IsFalse(checkedPaths.Contains("C:\tools\code.cmd"), "bin でないフォルダは見ない")
+        ' 決まった場所があれば、PATH は見ない
+        files.Add("C:\Users\u\AppData\Local\Programs\Microsoft VS Code\Code.exe")
+        checkedPaths.Clear()
+        Assert.AreEqual("C:\Users\u\AppData\Local\Programs\Microsoft VS Code\Code.exe", ExternalEditor.Detect(exists, lookup, expand).FileName)
+        Assert.AreEqual(1, checkedPaths.Count, "PATH を見ていない")
+        ' なければメモ帳
+        Dim notepad As EditorLaunch = ExternalEditor.Detect(Function(path) False, lookup)
+        Assert.AreEqual("C:\Windows\System32\notepad.exe", notepad.FileName)
+        Assert.AreEqual(ExternalEditor.PlainArguments, notepad.Arguments)
+        Assert.IsTrue(notepad.IsFallback)
+    End Sub
+
+End Class

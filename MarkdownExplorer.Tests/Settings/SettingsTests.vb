@@ -83,6 +83,21 @@ Public Class SettingsTests
         Assert.AreEqual(1.0, old.Viewer.Zoom)
     End Sub
 
+    ''' <summary>外部エディタ（M2-53）。既定は空（初めて使うときに探す）。書いて読み戻せる。区分が null なら既定。</summary>
+    <TestMethod>
+    Public Sub ExternalEditorSettingsRoundTrip()
+        Assert.IsNull(New AppSettings().ExternalApps.EditorPath)
+        Dim settings As New AppSettings()
+        settings.ExternalApps.EditorPath = "C:\Code\Code.exe"
+        settings.ExternalApps.EditorArguments = MarkdownExplorer.Core.FileSystem.ExternalEditor.VsCodeArguments
+        Dim loaded As AppSettings = SettingsSerializer.Deserialize(SettingsSerializer.Serialize(settings))
+        Assert.AreEqual("C:\Code\Code.exe", loaded.ExternalApps.EditorPath)
+        Assert.AreEqual(MarkdownExplorer.Core.FileSystem.ExternalEditor.VsCodeArguments, loaded.ExternalApps.EditorArguments)
+        Dim nullSection As AppSettings = SettingsSerializer.Deserialize("{ ""ExternalApps"": null }")
+        Assert.IsNotNull(nullSection.ExternalApps)
+        Assert.IsNull(nullSection.ExternalApps.EditorPath)
+    End Sub
+
     ''' <summary>ビューワのウィンドウの使い回し（M2-50a）。既定は使い回す。書いて読み戻せる。項目がなければ既定。</summary>
     <TestMethod>
     Public Sub ReuseViewerWindowRoundTrip()
