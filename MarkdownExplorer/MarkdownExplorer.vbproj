@@ -115,6 +115,9 @@
     <Compile Include="UI\Explorer\ExplorerForm.Sidebar.vb">
       <DependentUpon>ExplorerForm.vb</DependentUpon>
     </Compile>
+    <Compile Include="UI\Explorer\ExplorerForm.SidebarUsage.vb">
+      <DependentUpon>ExplorerForm.vb</DependentUpon>
+    </Compile>
     <Compile Include="UI\Explorer\RelinkPinForm.vb">
       <SubType>Form</SubType>
     </Compile>

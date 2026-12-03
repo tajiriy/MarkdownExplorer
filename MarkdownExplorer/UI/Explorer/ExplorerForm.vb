@@ -255,7 +255,7 @@ Public Class ExplorerForm
     Private _folderShownVersion As Integer
 
     ''' <summary>
-    ''' サイドバーを用意する（02 §4.1。今はドライブの節だけ。ピン留め・よく使う・最近使ったは M1-9x で上に足す）。
+    ''' サイドバーを用意する（02 §4.1）。ドライブの節を置き、その上にピン留め・よく使う（・最近使った）の節を足す（M1-92〜）。
     ''' アイコンは OS の小さいアイコンの大きさにする。0 番は節の見出し用の空の絵。
     ''' </summary>
     Private Sub InitializeSidebar()
@@ -264,7 +264,7 @@ Public Class ExplorerForm
         _drivesNode = New TreeNode("ドライブ／ネットワーク") With {.ImageIndex = 0, .SelectedImageIndex = 0}
         SidebarTree.Nodes.Add(_drivesNode)
         LoadDrives()
-        ' ピン留めの節（M1-92）を一番上に足す
+        ' ピン留めの節（M1-92）を一番上に、その下によく使う（M1-96）を足す
         StartPins()
     End Sub
 
@@ -1576,6 +1576,7 @@ Public Class ExplorerForm
         If service IsNot Nothing Then RemoveHandler service.StatusChanged, AddressOf IndexService_StatusChanged
         StopSearch()
         StopPins()
+        StopFrequent()
         SaveWindowState()
         If _loadCancellation IsNot Nothing Then _loadCancellation.Cancel()
         WatchRefreshTimer.Stop()

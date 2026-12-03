@@ -40,6 +40,20 @@ Public Class SettingsTests
         Assert.AreEqual(Core.Search.SearchMode.All, SettingsSerializer.Deserialize("{ ""Search"": { ""LastMode"": ""2"" } }").Search.LastMode, "数は名前として扱わない")
     End Sub
 
+    ''' <summary>サイドバーの「よく使う」の種類（M1-96）。既定は「すべて」。名前で書いて読み戻す。知らない名前は「すべて」として扱い、名前はそのまま書き戻す。</summary>
+    <TestMethod>
+    Public Sub FrequentKindRoundTripsAndToleratesUnknownNames()
+        Dim settings As New AppSettings()
+        Assert.AreEqual(Core.QuickAccess.UsageKind.All, settings.Explorer.FrequentKind)
+        settings.Explorer.FrequentKind = Core.QuickAccess.UsageKind.Folders
+        Dim json As String = SettingsSerializer.Serialize(settings)
+        StringAssert.Contains(json, """FrequentKind"": ""Folders""")
+        Assert.AreEqual(Core.QuickAccess.UsageKind.Folders, SettingsSerializer.Deserialize(json).Explorer.FrequentKind)
+        Dim unknown As AppSettings = SettingsSerializer.Deserialize("{ ""Explorer"": { ""FrequentKind"": ""Markdown"" } }")
+        Assert.AreEqual(Core.QuickAccess.UsageKind.All, unknown.Explorer.FrequentKind)
+        StringAssert.Contains(SettingsSerializer.Serialize(unknown), """FrequentKind"": ""Markdown""", "知らない名前は書き戻す")
+    End Sub
+
     ''' <summary>列挙は名前で書く（人が読み書きしやすく、値の並びを変えても壊れない）。</summary>
     <TestMethod>
     Public Sub WritesEnumAsName()

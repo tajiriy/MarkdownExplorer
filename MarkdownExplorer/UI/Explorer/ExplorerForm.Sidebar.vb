@@ -5,7 +5,8 @@ Imports MarkdownExplorer.Core.Logging
 Imports MarkdownExplorer.Core.QuickAccess
 Imports MarkdownExplorer.Platform
 
-' エクスプローラウィンドウのサイドバーのクイックアクセス（02 §4.1・§4.2、03 §1 の (3)。M1-92〜）。ピン留めの節を、グループごとに出す。
+' エクスプローラウィンドウのサイドバーのクイックアクセス（02 §4.1・§4.2、03 §1 の (3)。M1-92〜）。ピン留めの節を、グループごとに出す（よく使う・最近使ったの節は
+' ExplorerForm.SidebarUsage.vb）。
 ' ピン・グループはデータベース（app.db）から UI スレッドの外で読み、変わったら読み直す（ほかのウィンドウで変えたときも）。
 ' 場所の有無（リンク切れ・未接続）は、UI スレッドの外で属性だけを読んで確かめる。XML コメントは ExplorerForm.vb の側にだけ書く（部分クラスでは 1 つだけ）。
 Partial Public Class ExplorerForm
@@ -22,8 +23,8 @@ Partial Public Class ExplorerForm
     ''' <summary>ピンの節を組み立てている間は True（そのときのグループの開閉は保存しない）。</summary>
     Private _buildingPins As Boolean
 
-    ''' <summary>前に確かめたピンの場所の有無（読み直したときに、確かめ終わるまでは前の表示を出す）。</summary>
-    Private ReadOnly _pinStatuses As New Dictionary(Of String, LocationStatus)(StringComparer.OrdinalIgnoreCase)
+    ''' <summary>前に確かめたサイドバーの場所の有無（読み直したときに、確かめ終わるまでは前の表示を出す。ピン・よく使う・最近使ったで共通）。</summary>
+    Private ReadOnly _locationStatuses As New Dictionary(Of String, LocationStatus)(StringComparer.OrdinalIgnoreCase)
 
     ''' <summary>サイドバーのアイコン（種類のキー → SidebarImageList の番号）と、取りに行っている種類。</summary>
     Private ReadOnly _sidebarIcons As New Dictionary(Of String, Integer)(StringComparer.OrdinalIgnoreCase)
@@ -90,22 +91,32 @@ Partial Public Class ExplorerForm
     Private Async Sub StartPins()
         _pinsNode = New TreeNode("ピン留め") With {.ImageIndex = 0, .SelectedImageIndex = 0}
         SidebarTree.Nodes.Insert(0, _pinsNode)
+        ' よく使う（M1-96）はピン留めの下
+        AddFrequentSection()
         Dim startup As AppServices.QuickAccessStartup
         Try
             startup = Await AppServices.QuickAccess
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Warning, "サイドバーにピンを出せなかった", ex)
+            If Not IsDisposed Then ShowQuickAccessUnavailable()
             Return
         End Try
         If IsDisposed Then Return
         If startup.Pins Is Nothing Then
             ' app.db を開けなかった（記録は開いた側が残している）
-            ShowPinsMessage("ピンを読み込めませんでした（ログを確認してください）")
+            ShowQuickAccessUnavailable()
             Return
         End If
         _watchedPins = startup.Pins
         AddHandler _watchedPins.Changed, AddressOf Pins_Changed
         LoadPins()
+        StartFrequent(startup.Usage)
+    End Sub
+
+    ''' <summary>app.db を開けなかったので、ピン留め・よく使うの節に、その旨を出す。</summary>
+    Private Sub ShowQuickAccessUnavailable()
+        ShowSectionMessage(_pinsNode, "ピンを読み込めませんでした（ログを確認してください）")
+        ShowSectionMessage(_frequentNode, "読み込めませんでした（ログを確認してください）")
     End Sub
 
     ''' <summary>ピンの変更を見るのをやめる（ウィンドウを閉じたとき）。</summary>
@@ -122,6 +133,8 @@ Partial Public Class ExplorerForm
         ' 自分がグループの開閉を保存して起きた知らせなら、読み直さない（表示はもう替わっている。作り直すと選択・スクロールが失われる）
         If _savingCollapseFor Is Me Then Return
         PostToUi(AddressOf LoadPins)
+        ' ピン留め済みの場所は、よく使うに出さない（02 §4.3）ので、よく使うも読み直す
+        PostToUi(AddressOf LoadFrequent)
     End Sub
 
     ''' <summary>ピン・グループを UI スレッドの外で読み、節を作り直してから、場所の有無を確かめる。</summary>
@@ -146,7 +159,7 @@ Partial Public Class ExplorerForm
         End Try
         If IsDisposed OrElse version <> _pinsVersion Then Return
         ShowPins(groups)
-        CheckPinLocations(version, groups.SelectMany(Function(group) group.Pins).ToList())
+        CheckSidebarLocations(groups.SelectMany(Function(group) group.Pins).Select(Function(pin) pin.Path).ToList(), Function() version = _pinsVersion)
     End Sub
 
     ''' <summary>
@@ -172,7 +185,7 @@ Partial Public Class ExplorerForm
                     Dim label As String = If(pin.Alias, LocationName(pin.Path))
                     Dim node As New TreeNode(label) With {.Tag = New SidebarEntry(pin.Path, pin.IsFolder, NavigationSource.Pin, label, pin.Id, pin.Alias)}
                     Dim status As LocationStatus
-                    ApplyPinStatus(node, If(_pinStatuses.TryGetValue(pin.Path, status), status, LocationStatus.Available))
+                    ApplyLocationStatus(node, If(_locationStatuses.TryGetValue(pin.Path, status), status, LocationStatus.Available))
                     SetSidebarIcon(node, IconKeyOf(pin.Path, pin.IsFolder))
                     groupNode.Nodes.Add(node)
                 Next
@@ -212,39 +225,55 @@ Partial Public Class ExplorerForm
         Return Nothing
     End Function
 
-    ''' <summary>「ピン留め」の節に、知らせを 1 行だけ出す。</summary>
-    Private Sub ShowPinsMessage(message As String)
-        _pinsNode.Nodes.Clear()
-        _pinsNode.Nodes.Add(New TreeNode(message) With {.ForeColor = SystemColors.GrayText, .ImageIndex = 0, .SelectedImageIndex = 0})
-        _pinsNode.Expand()
+    ''' <summary>サイドバーの節に、知らせを 1 行だけ出す（そのときの開閉は、利用者の操作として覚えない）。</summary>
+    Private Sub ShowSectionMessage(section As TreeNode, message As String)
+        _buildingUsageSections = True
+        Try
+            section.Nodes.Clear()
+            section.Nodes.Add(New TreeNode(message) With {.ForeColor = SystemColors.GrayText, .ImageIndex = 0, .SelectedImageIndex = 0})
+            section.Expand()
+        Finally
+            _buildingUsageSections = False
+        End Try
     End Sub
 
+    ''' <summary>サイドバーのピン・よく使う・最近使ったの項目（グループの中も）。</summary>
+    Private Iterator Function QuickAccessEntryNodes() As IEnumerable(Of TreeNode)
+        For Each section As TreeNode In {_pinsNode, _frequentNode}
+            If section Is Nothing Then Continue For
+            For Each node As TreeNode In section.Nodes
+                If TypeOf node.Tag Is SidebarEntry Then Yield node
+                For Each child As TreeNode In node.Nodes
+                    If TypeOf child.Tag Is SidebarEntry Then Yield child
+                Next
+            Next
+        Next
+    End Function
+
     ''' <summary>
-    ''' ピンの場所の有無を、UI スレッドの外で並べて確かめ（属性だけを読む）、リンク切れ・未接続を表示に映す（02 §4.2・§2.7）。
-    ''' 待つのは <see cref="PinCheckTimeout"/> まで（超えたら未接続）。確かめている間に読み直したら、古い結果は出さない。
+    ''' サイドバーの場所（ピン・よく使う・最近使った）の有無を、UI スレッドの外で並べて確かめ（属性だけを読む）、リンク切れ・見つからない・未接続を表示に映す
+    ''' （02 §4.2・§2.7）。待つのは <see cref="PinCheckTimeout"/> まで（超えたら未接続）。確かめている間に読み直したら（isCurrent が False）、古い結果は出さない。
     ''' </summary>
-    Private Async Sub CheckPinLocations(version As Integer, pins As List(Of Pin))
-        If pins.Count = 0 Then Return
-        Dim paths As List(Of String) = pins.Select(Function(pin) pin.Path).Distinct(StringComparer.OrdinalIgnoreCase).ToList()
+    Private Async Sub CheckSidebarLocations(locations As List(Of String), isCurrent As Func(Of Boolean))
+        If locations.Count = 0 Then Return
+        Dim paths As List(Of String) = locations.Distinct(StringComparer.OrdinalIgnoreCase).ToList()
         Dim statuses As Dictionary(Of String, LocationStatus)
         Try
             statuses = Await Task.Run(Function() CheckLocations(paths))
         Catch ex As Exception
-            AppServices.Log.Write(LogLevel.Warning, "ピンの場所を確かめられなかった", ex)
+            AppServices.Log.Write(LogLevel.Warning, "サイドバーの場所を確かめられなかった", ex)
             Return
         End Try
-        If IsDisposed OrElse version <> _pinsVersion Then Return
+        If IsDisposed OrElse Not isCurrent() Then Return
         For Each pair As KeyValuePair(Of String, LocationStatus) In statuses
-            _pinStatuses(pair.Key) = pair.Value
+            _locationStatuses(pair.Key) = pair.Value
         Next
         SidebarTree.BeginUpdate()
         Try
-            For Each groupNode As TreeNode In _pinsNode.Nodes
-                For Each node As TreeNode In groupNode.Nodes
-                    Dim entry As SidebarEntry = TryCast(node.Tag, SidebarEntry)
-                    Dim status As LocationStatus
-                    If entry IsNot Nothing AndAlso statuses.TryGetValue(entry.Path, status) Then ApplyPinStatus(node, status)
-                Next
+            ' 同じ場所がほかの節にもあれば、そちらにも映す
+            For Each node As TreeNode In QuickAccessEntryNodes()
+                Dim status As LocationStatus
+                If statuses.TryGetValue(DirectCast(node.Tag, SidebarEntry).Path, status) Then ApplyLocationStatus(node, status)
             Next
         Finally
             SidebarTree.EndUpdate()
@@ -260,7 +289,7 @@ Partial Public Class ExplorerForm
             Task.WaitAll(checks.ToArray(), PinCheckTimeout)
         Catch ex As AggregateException
             ' 個々の失敗は、下で状態を見て未接続にする（Check は想定内の失敗を状態にして返すので、ここに来るのは想定外のとき。記録する）
-            AppServices.Log.Write(LogLevel.Warning, "ピンの場所を確かめる途中で想定外のエラー", ex)
+            AppServices.Log.Write(LogLevel.Warning, "サイドバーの場所を確かめる途中で想定外のエラー", ex)
         End Try
         Dim result As New Dictionary(Of String, LocationStatus)(StringComparer.OrdinalIgnoreCase)
         For i As Integer = 0 To paths.Count - 1
@@ -279,13 +308,16 @@ Partial Public Class ExplorerForm
         Return check
     End Function
 
-    ''' <summary>ピンの項目に、場所の有無を映す（リンク切れ・未接続は薄い色で、名前の後ろとヒントに添える）。</summary>
-    Private Shared Sub ApplyPinStatus(node As TreeNode, status As LocationStatus)
+    ''' <summary>
+    ''' サイドバーの項目に、場所の有無を映す（見つからない・未接続は薄い色で、名前の後ろとヒントに添える）。見つからないピンは「リンク切れ」（付け替えられる）、
+    ''' よく使う・最近使ったは「見つかりません」と添える。
+    ''' </summary>
+    Private Shared Sub ApplyLocationStatus(node As TreeNode, status As LocationStatus)
         Dim entry As SidebarEntry = DirectCast(node.Tag, SidebarEntry)
         Dim label As String = If(entry.Label, node.Text)
         Select Case status
             Case LocationStatus.Missing
-                node.Text = label & "（リンク切れ）"
+                node.Text = label & If(entry.PinId <> 0, "（リンク切れ）", "（見つかりません）")
                 node.ForeColor = SystemColors.GrayText
                 node.ToolTipText = entry.Path & vbCrLf & "見つかりません（移動・削除された）"
             Case LocationStatus.Unavailable
@@ -338,7 +370,7 @@ Partial Public Class ExplorerForm
             _sidebarIcons(key) = 0
             Return
         End If
-        If IsDisposed OrElse Disposing OrElse _watchedPins Is Nothing Then
+        If IsDisposed OrElse Disposing OrElse (_watchedPins Is Nothing AndAlso _watchedUsage Is Nothing) Then
             image.Dispose()
             Return
         End If
@@ -348,14 +380,12 @@ Partial Public Class ExplorerForm
         index = SidebarImageList.Images.Count - 1
         _sidebarIcons(key) = index
         ' 待っている間に作り直した項目にも付ける
-        For Each groupNode As TreeNode In _pinsNode.Nodes
-            For Each child As TreeNode In groupNode.Nodes
-                Dim entry As SidebarEntry = TryCast(child.Tag, SidebarEntry)
-                If entry IsNot Nothing AndAlso String.Equals(IconKeyOf(entry.Path, entry.IsFolder), key, StringComparison.OrdinalIgnoreCase) Then
-                    child.ImageIndex = index
-                    child.SelectedImageIndex = index
-                End If
-            Next
+        For Each child As TreeNode In QuickAccessEntryNodes()
+            Dim entry As SidebarEntry = DirectCast(child.Tag, SidebarEntry)
+            If String.Equals(IconKeyOf(entry.Path, entry.IsFolder), key, StringComparison.OrdinalIgnoreCase) Then
+                child.ImageIndex = index
+                child.SelectedImageIndex = index
+            End If
         Next
     End Sub
 
@@ -591,8 +621,14 @@ Partial Public Class ExplorerForm
 
     ''' <summary>node が「ピン留め」の節（見出し・グループ・ピン・知らせの行）か。</summary>
     Private Function IsPinDropTarget(node As TreeNode) As Boolean
+        Return IsInSection(node, _pinsNode)
+    End Function
+
+    ''' <summary>node が section の節（見出しか、その中の項目）か。</summary>
+    Private Shared Function IsInSection(node As TreeNode, section As TreeNode) As Boolean
+        If section Is Nothing Then Return False
         While node IsNot Nothing
-            If node Is _pinsNode Then Return True
+            If node Is section Then Return True
             node = node.Parent
         End While
         Return False
@@ -615,26 +651,31 @@ Partial Public Class ExplorerForm
     Private Const NewGroupName As String = "新しいグループ"
 
     ''' <summary>
-    ''' サイドバーの右クリックメニューを開く（02 §4.2、M1-94a）。ピン留めの節の上だけで開き、押した項目を選ぶ。グループの見出しなら名前を変える・消す、
-    ''' ピンなら外す、を出す（「新しいグループ」はどこでも）。
+    ''' サイドバーの右クリックメニューを開く（02 §4.2・§4.3、M1-94a・M1-96）。ピン留め・よく使うの節の上だけで開き、押した項目を選ぶ。
+    ''' ピン留めの節では、グループの見出しなら名前を変える・消す、ピンなら外す、を出す（「新しいグループ」はどこでも）。よく使うの節では、出す種類の切替
+    ''' （どこでも）と、項目なら「よく使うから外す」を出す。
     ''' </summary>
     Private Sub SidebarMenu_Opening(sender As Object, e As ComponentModel.CancelEventArgs) Handles SidebarMenu.Opening
         ' 右ボタンで押した項目。キーボード（アプリケーションキー・Shift+F10）で開いたときは、選んでいる項目
         Dim node As TreeNode = If(_menuNode, SidebarTree.SelectedNode)
         _menuNode = Nothing
-        If _watchedPins Is Nothing OrElse Not IsPinDropTarget(node) Then
+        Dim inPins As Boolean = _watchedPins IsNot Nothing AndAlso IsPinDropTarget(node)
+        Dim inFrequent As Boolean = _watchedUsage IsNot Nothing AndAlso IsInSection(node, _frequentNode)
+        If Not inPins AndAlso Not inFrequent Then
             e.Cancel = True
             Return
         End If
         SidebarTree.SelectedNode = node
         Dim isGroup As Boolean = TryCast(node.Tag, SidebarGroup) IsNot Nothing
+        NewGroupMenuItem.Visible = inPins
         RenameGroupMenuItem.Visible = isGroup
         DeleteGroupMenuItem.Visible = isGroup
         AliasMenuItem.Visible = IsPinNode(node)
         ' 付け替えは、リンク切れ（見つからない）のピンだけ（未接続は、つながれば戻るので出さない。M1-95）
         Dim status As LocationStatus
-        RelinkMenuItem.Visible = IsPinNode(node) AndAlso _pinStatuses.TryGetValue(DirectCast(node.Tag, SidebarEntry).Path, status) AndAlso status = LocationStatus.Missing
+        RelinkMenuItem.Visible = IsPinNode(node) AndAlso _locationStatuses.TryGetValue(DirectCast(node.Tag, SidebarEntry).Path, status) AndAlso status = LocationStatus.Missing
         UnpinMenuItem.Visible = IsPinNode(node)
+        ShowFrequentMenuItems(inFrequent, node)
     End Sub
 
     ''' <summary>右ボタンで押したサイドバーの項目（右クリックメニューの対象。開いたら消す）。</summary>
@@ -746,7 +787,7 @@ Partial Public Class ExplorerForm
         If SidebarTree.SelectedNode IsNot Nothing Then UnpinNode(SidebarTree.SelectedNode)
     End Sub
 
-    ''' <summary>サイドバーの F2（名前を変える）と Delete（グループを消す・ピン留めを外す）。M1-94a。</summary>
+    ''' <summary>サイドバーの F2（名前を変える）と Delete（グループを消す・ピン留めを外す・よく使うから外す）。M1-94a・M1-96。</summary>
     Private Sub SidebarTree_PinKeys(sender As Object, e As KeyEventArgs) Handles SidebarTree.KeyDown
         Dim node As TreeNode = SidebarTree.SelectedNode
         If node Is Nothing OrElse _watchedPins Is Nothing OrElse e.Modifiers <> Keys.None Then Return
@@ -754,7 +795,11 @@ Partial Public Class ExplorerForm
             Case Keys.F2
                 If BeginSidebarEdit(node) Then e.Handled = True
             Case Keys.Delete
-                If TryCast(node.Tag, SidebarGroup) IsNot Nothing Then
+                If IsFrequentNode(node) Then
+                    ' よく使うの項目は、よく使うから外す（M1-96）
+                    e.Handled = True
+                    HideFrequent(node)
+                ElseIf TryCast(node.Tag, SidebarGroup) IsNot Nothing Then
                     e.Handled = True
                     DeletePinGroup(node)
                 ElseIf IsPinNode(node) Then
@@ -785,7 +830,7 @@ Partial Public Class ExplorerForm
             _editingSidebar = False
             SidebarTree.LabelEdit = False
             RestorePinLabel(node)
-            If _pinsReloadPending Then LoadPins()
+            RunPendingSidebarReloads()
             Return False
         End If
         Return True
@@ -797,6 +842,12 @@ Partial Public Class ExplorerForm
     ''' <summary>編集している間に、読み直しを頼まれた。</summary>
     Private _pinsReloadPending As Boolean
 
+    ''' <summary>名前の編集の間に頼まれた、サイドバーの節の読み直しをする。</summary>
+    Private Sub RunPendingSidebarReloads()
+        If _pinsReloadPending Then LoadPins()
+        If _frequentReloadPending Then LoadFrequent()
+    End Sub
+
     Private Sub SidebarTree_BeforeLabelEdit(sender As Object, e As NodeLabelEditEventArgs) Handles SidebarTree.BeforeLabelEdit
         If TryCast(e.Node.Tag, SidebarGroup) Is Nothing AndAlso Not IsPinNode(e.Node) Then e.CancelEdit = True
     End Sub
@@ -807,7 +858,7 @@ Partial Public Class ExplorerForm
         Dim entry As SidebarEntry = DirectCast(node.Tag, SidebarEntry)
         node.Text = entry.Label
         Dim status As LocationStatus
-        ApplyPinStatus(node, If(_pinStatuses.TryGetValue(entry.Path, status), status, LocationStatus.Available))
+        ApplyLocationStatus(node, If(_locationStatuses.TryGetValue(entry.Path, status), status, LocationStatus.Available))
     End Sub
 
     ''' <summary>名前の編集を終えた（Enter・ほかへ移った。Esc なら e.Label が Nothing）。空なら元に戻す。app.db には UI スレッドの外で書く。</summary>
@@ -817,7 +868,7 @@ Partial Public Class ExplorerForm
         BeginInvoke(New MethodInvoker(
             Sub()
                 SidebarTree.LabelEdit = False
-                If _pinsReloadPending Then LoadPins()
+                RunPendingSidebarReloads()
             End Sub))
         If IsPinNode(e.Node) Then
             EndPinAliasEdit(e)

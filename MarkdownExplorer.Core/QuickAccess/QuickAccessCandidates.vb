@@ -41,6 +41,29 @@
         ''' <summary>「最近使った」の件数（02 §4.4 の最新 20 件）。</summary>
         Public Const RecentCount As Integer = 20
 
+        ''' <summary>
+        ''' サイドバーの「よく使う」（02 §4.3、M1-96）: kind の種類の上位 count 件。「よく使うから外す」とした場所と、ピン留め済みの場所は除く（pins が Nothing なら、
+        ''' ピン留めでは除かない）。
+        ''' </summary>
+        Public Shared Function SelectFrequent(usage As UsageStore, kind As UsageKind, Optional pins As PinStore = Nothing,
+                                              Optional count As Integer = FrequentCount) As List(Of UsageEntry)
+            If usage Is Nothing Then Throw New ArgumentNullException(NameOf(usage))
+            Dim pinned As HashSet(Of String) = PinnedKeys(pins)
+            ' ピン留め済みの分を除いても足りるよう、多めに読む
+            Return usage.GetTop(count + pinned.Count, kind).Where(Function(entry) Not pinned.Contains(entry.PathKey)).Take(count).ToList()
+        End Function
+
+        ''' <summary>ピン留め済みの場所のキー（pins が Nothing なら空）。</summary>
+        Private Shared Function PinnedKeys(pins As PinStore) As HashSet(Of String)
+            Dim pinned As New HashSet(Of String)(StringComparer.Ordinal)
+            If pins IsNot Nothing Then
+                For Each pin As Pin In pins.GetPins()
+                    pinned.Add(pin.PathKey)
+                Next
+            End If
+            Return pinned
+        End Function
+
         ''' <summary>候補を、よく使う → 最近使った の順に返す。pins が Nothing なら、ピン留めでは除かない。</summary>
         Public Shared Function [Select](usage As UsageStore, recent As RecentStore, Optional pins As PinStore = Nothing) As List(Of CandidatePath)
             If usage Is Nothing Then Throw New ArgumentNullException(NameOf(usage))

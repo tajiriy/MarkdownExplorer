@@ -73,6 +73,11 @@ Partial Class ExplorerForm
         Me.RelinkMenuItem = New System.Windows.Forms.ToolStripMenuItem()
         Me.DeleteGroupMenuItem = New System.Windows.Forms.ToolStripMenuItem()
         Me.UnpinMenuItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.FrequentAllMenuItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.FrequentFoldersMenuItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.FrequentFilesMenuItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.FrequentMenuSeparator = New System.Windows.Forms.ToolStripSeparator()
+        Me.HideFrequentMenuItem = New System.Windows.Forms.ToolStripMenuItem()
         Me.ToolbarPanel.SuspendLayout()
         Me.AddressBarPanel.SuspendLayout()
         Me.BreadcrumbToolStrip.SuspendLayout()
@@ -483,9 +488,9 @@ Partial Class ExplorerForm
         '
         'SidebarMenu
         '
-        Me.SidebarMenu.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.NewGroupMenuItem, Me.RenameGroupMenuItem, Me.AliasMenuItem, Me.RelinkMenuItem, Me.DeleteGroupMenuItem, Me.UnpinMenuItem})
+        Me.SidebarMenu.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.NewGroupMenuItem, Me.RenameGroupMenuItem, Me.AliasMenuItem, Me.RelinkMenuItem, Me.DeleteGroupMenuItem, Me.UnpinMenuItem, Me.FrequentAllMenuItem, Me.FrequentFoldersMenuItem, Me.FrequentFilesMenuItem, Me.FrequentMenuSeparator, Me.HideFrequentMenuItem})
         Me.SidebarMenu.Name = "SidebarMenu"
-        Me.SidebarMenu.Size = New System.Drawing.Size(201, 136)
+        Me.SidebarMenu.Size = New System.Drawing.Size(201, 236)
         '
         'NewGroupMenuItem
         '
@@ -526,6 +531,36 @@ Partial Class ExplorerForm
         Me.UnpinMenuItem.ShortcutKeyDisplayString = "Delete"
         Me.UnpinMenuItem.Size = New System.Drawing.Size(200, 22)
         Me.UnpinMenuItem.Text = "ピン留めを外す"
+        '
+        'FrequentAllMenuItem
+        '
+        Me.FrequentAllMenuItem.Name = "FrequentAllMenuItem"
+        Me.FrequentAllMenuItem.Size = New System.Drawing.Size(200, 22)
+        Me.FrequentAllMenuItem.Text = "すべて表示"
+        '
+        'FrequentFoldersMenuItem
+        '
+        Me.FrequentFoldersMenuItem.Name = "FrequentFoldersMenuItem"
+        Me.FrequentFoldersMenuItem.Size = New System.Drawing.Size(200, 22)
+        Me.FrequentFoldersMenuItem.Text = "フォルダだけ表示"
+        '
+        'FrequentFilesMenuItem
+        '
+        Me.FrequentFilesMenuItem.Name = "FrequentFilesMenuItem"
+        Me.FrequentFilesMenuItem.Size = New System.Drawing.Size(200, 22)
+        Me.FrequentFilesMenuItem.Text = "ファイルだけ表示"
+        '
+        'FrequentMenuSeparator
+        '
+        Me.FrequentMenuSeparator.Name = "FrequentMenuSeparator"
+        Me.FrequentMenuSeparator.Size = New System.Drawing.Size(197, 6)
+        '
+        'HideFrequentMenuItem
+        '
+        Me.HideFrequentMenuItem.Name = "HideFrequentMenuItem"
+        Me.HideFrequentMenuItem.ShortcutKeyDisplayString = "Delete"
+        Me.HideFrequentMenuItem.Size = New System.Drawing.Size(200, 22)
+        Me.HideFrequentMenuItem.Text = "よく使うから外す"
         '
         'ExplorerForm
         '
@@ -624,4 +659,9 @@ Partial Class ExplorerForm
     Friend WithEvents RelinkMenuItem As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents DeleteGroupMenuItem As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents UnpinMenuItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents FrequentAllMenuItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents FrequentFoldersMenuItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents FrequentFilesMenuItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents FrequentMenuSeparator As System.Windows.Forms.ToolStripSeparator
+    Friend WithEvents HideFrequentMenuItem As System.Windows.Forms.ToolStripMenuItem
 End Class

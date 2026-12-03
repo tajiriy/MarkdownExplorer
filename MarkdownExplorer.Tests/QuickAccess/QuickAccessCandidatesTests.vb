@@ -56,6 +56,22 @@ Public Class QuickAccessCandidatesTests
                       "ピンを渡さなければ除かない")
     End Sub
 
+    ''' <summary>サイドバーの「よく使う」（M1-96）: 種類で絞り、ピン留め済みと「よく使うから外す」を除いて上位から。</summary>
+    <TestMethod>
+    Public Sub SelectsFrequentForSidebar()
+        Use("D:\folder", 3)
+        Use("D:\file.md", 2, isFolder:=False)
+        Use("D:\pinned", 2)
+        Use("D:\hidden", 4)
+        _pins.AddPin("D:\pinned", True)
+        Assert.IsTrue(_usage.SetHidden("D:\hidden", True))
+        CollectionAssert.AreEqual({"D:\folder", "D:\file.md"}, QuickAccessCandidates.SelectFrequent(_usage, UsageKind.All, _pins).Select(Function(entry) entry.Path).ToArray())
+        CollectionAssert.AreEqual({"D:\folder"}, QuickAccessCandidates.SelectFrequent(_usage, UsageKind.Folders, _pins).Select(Function(entry) entry.Path).ToArray())
+        CollectionAssert.AreEqual({"D:\file.md"}, QuickAccessCandidates.SelectFrequent(_usage, UsageKind.Files, _pins).Select(Function(entry) entry.Path).ToArray())
+        CollectionAssert.AreEqual({"D:\folder", "D:\pinned"}, QuickAccessCandidates.SelectFrequent(_usage, UsageKind.Folders).Select(Function(entry) entry.Path).ToArray(), "ピンを渡さなければ除かない")
+        Assert.AreEqual(1, QuickAccessCandidates.SelectFrequent(_usage, UsageKind.All, _pins, count:=1).Count)
+    End Sub
+
     ''' <summary>よく使うは 15 件、最近使ったは 20 件まで。</summary>
     <TestMethod>
     Public Sub LimitsCounts()

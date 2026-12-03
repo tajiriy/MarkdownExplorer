@@ -216,6 +216,29 @@ Namespace Settings
         ''' <summary>隠し・システムの項目を一覧に出す（02 §5.2、Ctrl+H。M1-21）。既定は出さない（標準エクスプローラと同じ）。</summary>
         Public Property ShowHidden As Boolean
 
+        ''' <summary>
+        ''' サイドバーの「よく使う」に出す種類（02 §4.3 の「すべて／フォルダ／ファイル」。M1-96）。設定ファイルには名前で書き、知らない名前は「すべて」として扱って、
+        ''' 名前はそのまま書き戻す。
+        ''' </summary>
+        <JsonIgnore>
+        Public Property FrequentKind As QuickAccess.UsageKind
+            Get
+                If String.IsNullOrWhiteSpace(FrequentKindName) Then Return QuickAccess.UsageKind.All
+                For Each candidate As String In [Enum].GetNames(GetType(QuickAccess.UsageKind))
+                    If String.Equals(candidate, FrequentKindName.Trim(), StringComparison.OrdinalIgnoreCase) Then
+                        Return DirectCast([Enum].Parse(GetType(QuickAccess.UsageKind), candidate), QuickAccess.UsageKind)
+                    End If
+                Next
+                Return QuickAccess.UsageKind.All
+            End Get
+            Set(value As QuickAccess.UsageKind)
+                FrequentKindName = value.ToString()
+            End Set
+        End Property
+
+        <JsonProperty("FrequentKind", NullValueHandling:=NullValueHandling.Ignore)>
+        Private Property FrequentKindName As String
+
         ''' <summary>最後に閉じたウィンドウの位置と大きさ（M1-25。次に最初のウィンドウを開くときに使う）。Nothing なら OS の既定の位置。</summary>
         Public Property Window As WindowPlacement
 
