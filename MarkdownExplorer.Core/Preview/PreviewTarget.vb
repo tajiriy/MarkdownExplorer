@@ -1,0 +1,108 @@
+﻿Imports System.Globalization
+Imports MarkdownExplorer.Core.FileSystem
+
+Namespace Preview
+
+    ''' <summary>プレビューに出すものの種類（02 §6。どの提供者が出すかを決める。M2-29）。</summary>
+    Public Enum PreviewKind
+        ''' <summary>何も出さない（選択なし・見出しの行）。</summary>
+        None
+        ''' <summary>Markdown（02 §6.2。拡張子は設定）。</summary>
+        Markdown
+        ''' <summary>フォルダ（README・中身の一覧は M2-36）。</summary>
+        Folder
+        ''' <summary>複数の項目（件数と合計の大きさは M2-30b）。</summary>
+        Multiple
+        ''' <summary>読まない項目（未接続のルートの中・つながらない・見つからない）。索引の情報と、読まない理由を出す（02 §6.1）。</summary>
+        Unreachable
+        ''' <summary>そのほかのファイル（テキスト・画像・PDF・ファイル情報は M2-30〜M2-34）。</summary>
+        Other
+    End Enum
+
+    ''' <summary>プレビューに出すもの（選択から決める。比べて、同じなら読み直さない）。</summary>
+    Public NotInheritable Class PreviewTarget
+
+        Private Sub New(kind As PreviewKind)
+            Me.Kind = kind
+        End Sub
+
+        ''' <summary>何も出さない。</summary>
+        Public Shared ReadOnly Property None As New PreviewTarget(PreviewKind.None)
+
+        Public ReadOnly Property Kind As PreviewKind
+
+        ''' <summary>項目のパス（<see cref="PreviewKind.None"/>・<see cref="PreviewKind.Multiple"/> では Nothing）。</summary>
+        Public ReadOnly Property Path As String
+
+        ''' <summary>大きさ（索引・一覧の値。フォルダは 0）。複数のときは、ファイルの大きさの合計。</summary>
+        Public ReadOnly Property Size As Long
+
+        ''' <summary>更新日時（UTC。索引・一覧の値。わからなければ <see cref="DateTime.MinValue"/>）。</summary>
+        Public ReadOnly Property LastWriteTimeUtc As DateTime
+
+        ''' <summary>複数のときの項目の数。</summary>
+        Public ReadOnly Property Count As Integer
+
+        ''' <summary><see cref="PreviewKind.Unreachable"/> の、読まない理由（画面に出す文）。</summary>
+        Public ReadOnly Property Reason As String
+
+        ''' <summary>
+        ''' 一覧の 1 項目から決める。isFolder ならフォルダ、拡張子が markdownExtensions（「.md」の形。大文字小文字は区別しない）のどれかなら Markdown、
+        ''' ほかはそのほかのファイル。
+        ''' </summary>
+        Public Shared Function ForItem(path As String, isFolder As Boolean, size As Long, lastWriteTimeUtc As DateTime, markdownExtensions As IEnumerable(Of String)) As PreviewTarget
+            If String.IsNullOrEmpty(path) Then Throw New ArgumentException("パスが空です。", NameOf(path))
+            Dim kind As PreviewKind = PreviewKind.Other
+            If isFolder Then
+                kind = PreviewKind.Folder
+            ElseIf IsMarkdown(path, markdownExtensions) Then
+                kind = PreviewKind.Markdown
+            End If
+            Return New PreviewTarget(kind) With {._Path = path, ._Size = If(isFolder, 0L, size), ._LastWriteTimeUtc = lastWriteTimeUtc}
+        End Function
+
+        ''' <summary>読まない項目（未接続のルートの中など）。reason は読まない理由（画面に出す文）。</summary>
+        Public Shared Function ForUnreachable(path As String, size As Long, lastWriteTimeUtc As DateTime, reason As String) As PreviewTarget
+            If String.IsNullOrEmpty(path) Then Throw New ArgumentException("パスが空です。", NameOf(path))
+            Return New PreviewTarget(PreviewKind.Unreachable) With {._Path = path, ._Size = size, ._LastWriteTimeUtc = lastWriteTimeUtc, ._Reason = reason}
+        End Function
+
+        ''' <summary>複数の項目（count は数、totalSize はファイルの大きさの合計）。</summary>
+        Public Shared Function ForMultiple(count As Integer, totalSize As Long) As PreviewTarget
+            Return New PreviewTarget(PreviewKind.Multiple) With {._Count = count, ._Size = totalSize}
+        End Function
+
+        ''' <summary>同じものを出すか（種類とパスが同じ。パスの大文字小文字は区別しない。複数は数と合計が同じ）。</summary>
+        Public Function SameAs(other As PreviewTarget) As Boolean
+            If other Is Nothing OrElse other.Kind <> Kind Then Return False
+            If Kind = PreviewKind.Multiple Then Return other.Count = Count AndAlso other.Size = Size
+            Return String.Equals(other.Path, Path, StringComparison.OrdinalIgnoreCase)
+        End Function
+
+        ''' <summary>
+        ''' 読まない項目の知らせ（理由と、索引の情報〔名前・場所・大きさ・更新日時〕。02 §6.1）。日時は地方時で出す。
+        ''' </summary>
+        Public Function DescribeUnreachable() As String
+            Dim lines As New List(Of String) From {If(Reason, "読み込みません。"), ""}
+            Dim name As String = FolderPath.GetName(Path)
+            lines.Add("名前: " & If(name, Path))
+            Dim location As String = FolderPath.GetParent(Path)
+            If location IsNot Nothing Then lines.Add("場所: " & location)
+            If Size > 0 Then lines.Add("大きさ: " & SizeText.FormatTotal(Size))
+            If LastWriteTimeUtc > DateTime.MinValue Then
+                lines.Add("更新日時: " & DateTime.SpecifyKind(LastWriteTimeUtc, DateTimeKind.Utc).ToLocalTime().ToString("yyyy/MM/dd HH:mm", CultureInfo.InvariantCulture))
+            End If
+            Return String.Join(vbLf, lines)
+        End Function
+
+        Private Shared Function IsMarkdown(path As String, extensions As IEnumerable(Of String)) As Boolean
+            If extensions Is Nothing Then Return False
+            Dim dot As Integer = path.LastIndexOf("."c)
+            If dot < 0 OrElse dot < path.LastIndexOf("\"c) Then Return False
+            Dim extension As String = path.Substring(dot)
+            Return extensions.Any(Function(candidate) String.Equals(candidate, extension, StringComparison.OrdinalIgnoreCase))
+        End Function
+
+    End Class
+
+End Namespace

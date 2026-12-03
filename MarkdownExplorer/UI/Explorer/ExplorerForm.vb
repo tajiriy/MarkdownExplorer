@@ -748,8 +748,18 @@ Public Class ExplorerForm
             SelectionLabel.Text = ""
             Return
         End If
-        Dim count As Integer = 0
-        Dim total As Long = 0
+        Dim count As Integer
+        Dim total As Long
+        Dim hasFile As Boolean = MeasureSelection(count, total)
+        SelectionLabel.Text = If(count = 0, "", String.Format("{0:N0} 個の項目を選択", count) & If(hasFile, "  " & SizeText.FormatTotal(total), ""))
+    End Sub
+
+    ''' <summary>
+    ''' 選んだ項目の数（欄の見出しの行は数えない）と、ファイルの大きさの合計（フォルダは数えない）。ファイルが 1 つでもあれば True。
+    ''' </summary>
+    Private Function MeasureSelection(ByRef count As Integer, ByRef total As Long) As Boolean
+        count = 0
+        total = 0
         Dim hasFile As Boolean = False
         For Each index As Integer In ItemList.SelectedIndices
             If IsShowingResults Then
@@ -759,14 +769,15 @@ Public Class ExplorerForm
                 If _resultRows(index).IsFolder Then Continue For
                 total += _resultRows(index).Size
             Else
+                If _contents Is Nothing OrElse index >= _contents.Entries.Count Then Continue For
                 count += 1
-                If index >= _contents.Entries.Count OrElse _contents.Entries(index).IsDirectory Then Continue For
+                If _contents.Entries(index).IsDirectory Then Continue For
                 total += _contents.Entries(index).Size
             End If
             hasFile = True
         Next
-        SelectionLabel.Text = If(count = 0, "", String.Format("{0:N0} 個の項目を選択", count) & If(hasFile, "  " & SizeText.FormatTotal(total), ""))
-    End Sub
+        Return hasFile
+    End Function
 
     ''' <summary>フォーカスのある項目の名前（なければ Nothing）。</summary>
     Private Function FocusedEntryName() As String

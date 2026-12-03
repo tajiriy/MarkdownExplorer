@@ -1,0 +1,53 @@
+﻿Imports MarkdownExplorer.Core.Preview
+Imports Microsoft.VisualStudio.TestTools.UnitTesting
+
+''' <summary>プレビューに出すものの種類（02 §6、M2-29）。</summary>
+<TestClass>
+Public Class PreviewTargetTests
+
+    Private Shared ReadOnly Extensions As String() = {".md", ".markdown"}
+    Private Shared ReadOnly Modified As New DateTime(2026, 12, 1, 1, 2, 0, DateTimeKind.Utc)
+
+    ''' <summary>一覧の項目から種類を決める（フォルダ・Markdown〔拡張子は設定。大文字小文字は区別しない〕・そのほか）。</summary>
+    <TestMethod>
+    Public Sub ClassifiesItems()
+        Assert.AreEqual(PreviewKind.Markdown, PreviewTarget.ForItem("C:\docs\a.md", False, 10, Modified, Extensions).Kind)
+        Assert.AreEqual(PreviewKind.Markdown, PreviewTarget.ForItem("C:\docs\A.MARKDOWN", False, 10, Modified, Extensions).Kind)
+        Assert.AreEqual(PreviewKind.Other, PreviewTarget.ForItem("C:\docs\a.txt", False, 10, Modified, Extensions).Kind)
+        Assert.AreEqual(PreviewKind.Other, PreviewTarget.ForItem("C:\docs.md\readme", False, 10, Modified, Extensions).Kind, "フォルダの名前の拡張子は見ない")
+        Assert.AreEqual(PreviewKind.Other, PreviewTarget.ForItem("C:\docs\a.md", False, 10, Modified, Nothing).Kind)
+        Dim folder As PreviewTarget = PreviewTarget.ForItem("C:\docs\notes.md", True, 99, Modified, Extensions)
+        Assert.AreEqual(PreviewKind.Folder, folder.Kind, "フォルダは名前が .md でもフォルダ")
+        Assert.AreEqual(0L, folder.Size)
+        Assert.AreEqual(PreviewKind.None, PreviewTarget.None.Kind)
+        Assert.ThrowsExactly(Of ArgumentException)(Function() PreviewTarget.ForItem("", False, 0, Modified, Extensions))
+    End Sub
+
+    ''' <summary>同じものか（種類とパス。パスの大文字小文字は区別しない。複数は数と合計）。</summary>
+    <TestMethod>
+    Public Sub ComparesTargets()
+        Dim a As PreviewTarget = PreviewTarget.ForItem("C:\docs\a.md", False, 10, Modified, Extensions)
+        Assert.IsTrue(a.SameAs(PreviewTarget.ForItem("c:\DOCS\A.md", False, 20, DateTime.MinValue, Extensions)))
+        Assert.IsFalse(a.SameAs(PreviewTarget.ForItem("C:\docs\b.md", False, 10, Modified, Extensions)))
+        Assert.IsFalse(a.SameAs(PreviewTarget.ForUnreachable("C:\docs\a.md", 10, Modified, "つながらない")), "種類が違えば違う")
+        Assert.IsFalse(a.SameAs(Nothing))
+        Assert.IsTrue(PreviewTarget.None.SameAs(PreviewTarget.None))
+        Assert.IsTrue(PreviewTarget.ForMultiple(2, 30).SameAs(PreviewTarget.ForMultiple(2, 30)))
+        Assert.IsFalse(PreviewTarget.ForMultiple(2, 30).SameAs(PreviewTarget.ForMultiple(3, 30)))
+    End Sub
+
+    ''' <summary>読まない項目の知らせ: 理由と索引の情報（名前・場所・大きさ・更新日時。日時は地方時）。わからない値は出さない。</summary>
+    <TestMethod>
+    Public Sub DescribesUnreachableItems()
+        Dim target As PreviewTarget = PreviewTarget.ForUnreachable("\\nas\share\docs\a.md", 2048, Modified, "ルートが未接続なので読み込みません。")
+        Dim lines As String() = target.DescribeUnreachable().Split(ChrW(10))
+        Assert.AreEqual("ルートが未接続なので読み込みません。", lines(0))
+        CollectionAssert.Contains(lines, "名前: a.md")
+        CollectionAssert.Contains(lines, "場所: \\nas\share\docs")
+        Assert.IsTrue(lines.Any(Function(line) line.StartsWith("大きさ: ", StringComparison.Ordinal)))
+        CollectionAssert.Contains(lines, "更新日時: " & Modified.ToLocalTime().ToString("yyyy/MM/dd HH:mm", Globalization.CultureInfo.InvariantCulture))
+        Dim bare As String() = PreviewTarget.ForUnreachable("\\nas\share\a.md", 0, DateTime.MinValue, Nothing).DescribeUnreachable().Split(ChrW(10))
+        Assert.IsFalse(bare.Any(Function(line) line.StartsWith("大きさ", StringComparison.Ordinal) OrElse line.StartsWith("更新日時", StringComparison.Ordinal)))
+    End Sub
+
+End Class
