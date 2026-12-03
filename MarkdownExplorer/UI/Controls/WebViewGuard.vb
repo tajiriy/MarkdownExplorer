@@ -1,4 +1,5 @@
-﻿Imports MarkdownExplorer.Core.Logging
+﻿Imports MarkdownExplorer.Core.Documents
+Imports MarkdownExplorer.Core.Logging
 Imports Microsoft.Web.WebView2.Core
 Imports Microsoft.Web.WebView2.WinForms
 
@@ -21,13 +22,8 @@ Imports Microsoft.Web.WebView2.WinForms
 ''' </summary>
 Friend NotInheritable Class WebViewGuard
 
-    ''' <summary>アプリの資産の仮想ホスト（04 §7）。</summary>
-    Friend Const AppHostName As String = "app.mdexplorer.example"
-
-    Friend Const AppOrigin As String = "https://" & AppHostName & "/"
-
     ''' <summary>プレビュー・ビューワのページ（本文を差し込む入れ物）。</summary>
-    Friend Const TemplateUri As String = AppOrigin & "template.html"
+    Friend Const TemplateUri As String = VirtualHosts.AppOrigin & "template.html"
 
     ''' <summary>同じ表示対象で描画のプロセスが続けて失敗したら止める回数（04 §7。それより前は読み直す）。</summary>
     Private Const MaxConsecutiveFailures As Integer = 3
@@ -70,7 +66,7 @@ Friend NotInheritable Class WebViewGuard
         settings.IsSwipeNavigationEnabled = False
         settings.AreBrowserAcceleratorKeysEnabled = False
         settings.IsZoomControlEnabled = False
-        core.SetVirtualHostNameToFolderMapping(AppHostName, AssetsFolder(), CoreWebView2HostResourceAccessKind.DenyCors)
+        core.SetVirtualHostNameToFolderMapping(VirtualHosts.AppHostName, AssetsFolder(), CoreWebView2HostResourceAccessKind.DenyCors)
         AddHandler core.NavigationStarting, AddressOf OnNavigationStarting
         AddHandler core.NavigationCompleted, AddressOf OnNavigationCompleted
         AddHandler core.NewWindowRequested, AddressOf OnNewWindowRequested
@@ -95,7 +91,7 @@ Friend NotInheritable Class WebViewGuard
     ''' <summary>遷移してよい URI か（アプリの資産と about:blank）。</summary>
     Friend Shared Function IsAllowedNavigation(uri As String) As Boolean
         If String.IsNullOrEmpty(uri) Then Return False
-        Return uri.StartsWith(AppOrigin, StringComparison.OrdinalIgnoreCase) OrElse String.Equals(uri, "about:blank", StringComparison.OrdinalIgnoreCase)
+        Return uri.StartsWith(VirtualHosts.AppOrigin, StringComparison.OrdinalIgnoreCase) OrElse String.Equals(uri, "about:blank", StringComparison.OrdinalIgnoreCase)
     End Function
 
     Private Sub OnNavigationStarting(sender As Object, e As CoreWebView2NavigationStartingEventArgs)
