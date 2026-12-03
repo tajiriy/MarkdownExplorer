@@ -1333,6 +1333,24 @@ Public Class ViewerForm
         ActivatePanelNode(FileTree.SelectedNode)
     End Sub
 
+    ''' <summary>
+    ''' ファイルパネルの中クリック（TreeView の NodeMouseClick は左・右のクリックでしか起きないので、ボタンを離したときに、その位置の節を見る。M2-50）。
+    ''' </summary>
+    Private Sub FileTree_MouseUp(sender As Object, e As MouseEventArgs) Handles FileTree.MouseUp
+        If e.Button <> MouseButtons.Middle Then Return
+        OpenPanelNodeInNewWindow(FileTree.GetNodeAt(e.Location))
+    End Sub
+
+    ''' <summary>ファイルパネルの Markdown の中クリックで、新しいビューワで開く（02 §7.3。M2-50）。フォルダ・上のフォルダには何もしない。</summary>
+    Private Sub OpenPanelNodeInNewWindow(node As TreeNode)
+        Dim info As PanelNode = If(node Is Nothing, Nothing, TryCast(node.Tag, PanelNode))
+        If info Is Nothing OrElse info.Kind <> PanelNodeKind.File Then Return
+        Dim host As HostForm = My.Application.Host
+        If host Is Nothing Then Return
+        host.OpenViewer(info.Path, newWindow:=True)
+        AppServices.RecordUsage(info.Path, False)
+    End Sub
+
     Private Sub ActivatePanelNode(node As TreeNode)
         Dim info As PanelNode = If(node Is Nothing, Nothing, TryCast(node.Tag, PanelNode))
         If info Is Nothing Then Return

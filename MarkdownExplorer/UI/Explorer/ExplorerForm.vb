@@ -356,13 +356,28 @@ Public Class ExplorerForm
 
     ''' <summary>
     ''' サイドバーの項目のクリックで、そこへ移る（節・グループの見出しは何もしない）。ドライブ／ネットワークの項目は Tag がパス、ピンなどは
-    ''' <see cref="SidebarEntry"/>（移った操作の種類も持つ。M1-91・M1-92）。中クリックはフォルダを新しいウィンドウで開く。
+    ''' <see cref="SidebarEntry"/>（移った操作の種類も持つ。M1-91・M1-92）。中クリックは <see cref="SidebarTree_MouseUp"/>。
     ''' </summary>
     Private Sub SidebarTree_NodeMouseClick(sender As Object, e As TreeNodeMouseClickEventArgs) Handles SidebarTree.NodeMouseClick
         Dim entry As SidebarEntry = SidebarEntryOf(e.Node)
         If entry Is Nothing Then Return
         If e.Button = MouseButtons.Left Then OpenSidebarEntry(entry)
-        If e.Button = MouseButtons.Middle AndAlso entry.IsFolder Then OpenNewWindow(entry.Path, entry.Source)
+    End Sub
+
+    ''' <summary>
+    ''' サイドバーの項目の中クリック。フォルダは新しいウィンドウ、Markdown は新しいビューワで開く（M1-24・M2-50）。TreeView の NodeMouseClick は
+    ''' 左・右のクリックでしか起きないので、マウスのボタンを離したときに、その位置の項目を見る。
+    ''' </summary>
+    Private Sub SidebarTree_MouseUp(sender As Object, e As MouseEventArgs) Handles SidebarTree.MouseUp
+        If e.Button <> MouseButtons.Middle Then Return
+        Dim node As TreeNode = SidebarTree.GetNodeAt(e.Location)
+        Dim entry As SidebarEntry = If(node Is Nothing, Nothing, SidebarEntryOf(node))
+        If entry Is Nothing Then Return
+        If entry.IsFolder Then
+            OpenNewWindow(entry.Path, entry.Source)
+        ElseIf IsMarkdownName(LocationName(entry.Path)) Then
+            OpenInViewer(entry.Path, 0, newWindow:=True)
+        End If
     End Sub
 
     ''' <summary>サイドバーの Enter で開く（Ctrl+Enter は ProcessCmdKey で受ける。M1-98b。Shift+Enter も、前どおり開く）。</summary>
@@ -641,20 +656,49 @@ Public Class ExplorerForm
         If host IsNot Nothing Then host.OpenExplorerWindow(folder, Me, source)
     End Sub
 
-    ''' <summary>一覧のフォルダの中クリックで、そのフォルダを新しいウィンドウで開く（M1-24）。ファイルの中クリック（ビューワ）は M2-50。</summary>
+    ''' <summary>
+    ''' 一覧の中クリック。フォルダは新しいウィンドウで開き（M1-24）、Markdown は新しいビューワで開く（02 §5.3・§7.3。M2-50）。ほかのファイルには何もしない。
+    ''' </summary>
     Private Sub ItemList_MouseUp(sender As Object, e As MouseEventArgs) Handles ItemList.MouseUp
         If e.Button <> MouseButtons.Middle Then Return
         Dim hit As ListViewHitTestInfo = ItemList.HitTest(e.Location)
         If hit.Item Is Nothing Then Return
         If IsShowingResults Then
-            If hit.Item.Index < _resultRows.Count AndAlso _resultRows(hit.Item.Index).Kind = Core.Search.SearchRowKind.Item AndAlso _resultRows(hit.Item.Index).IsFolder Then
-                OpenNewWindow(_resultRows(hit.Item.Index).FullPath, NavigationSource.SearchResult)
+            If hit.Item.Index >= _resultRows.Count OrElse _resultRows(hit.Item.Index).Kind <> Core.Search.SearchRowKind.Item Then Return
+            Dim row As Core.Search.SearchResultRow = _resultRows(hit.Item.Index)
+            If row.IsFolder Then
+                OpenNewWindow(row.FullPath, NavigationSource.SearchResult)
+            ElseIf IsMarkdownName(row.Name) Then
+                OpenResultInNewViewer(row)
             End If
             Return
         End If
         If hit.Item.Index >= _contents.Entries.Count Then Return
         Dim entry As FileEntry = _contents.Entries(hit.Item.Index)
-        If OpenAction.For(entry) = OpenActionKind.Navigate Then OpenNewWindow(IO.Path.Combine(_contents.Path, entry.Name), NavigationSource.List)
+        Dim path As String = IO.Path.Combine(_contents.Path, entry.Name)
+        Select Case OpenAction.For(entry, AppServices.Settings.General.MarkdownExtensions)
+            Case OpenActionKind.Navigate
+                OpenNewWindow(path, NavigationSource.List)
+            Case OpenActionKind.OpenInViewer
+                OpenInViewer(path, entry.Size, newWindow:=True)
+        End Select
+    End Sub
+
+    ''' <summary>name が Markdown の拡張子（設定）か。</summary>
+    Private Shared Function IsMarkdownName(name As String) As Boolean
+        If String.IsNullOrEmpty(name) Then Return False
+        Return OpenAction.For(New FileEntry(name, IO.FileAttributes.Normal, 0, DateTime.MinValue), AppServices.Settings.General.MarkdownExtensions) = OpenActionKind.OpenInViewer
+    End Function
+
+    ''' <summary>検索結果の Markdown を、新しいビューワで開く（未接続のルートの項目は、開く前につながるかを確かめる。Enter と同じ。M2-50）。</summary>
+    Private Async Sub OpenResultInNewViewer(row As Core.Search.SearchResultRow)
+        Try
+            If Not Await EnsureReachableAsync(row) OrElse IsDisposed Then Return
+            OpenInViewer(row.FullPath, row.Size, newWindow:=True)
+        Catch ex As Exception
+            ' 想定外（記録する。Async Sub の外へ出さない）
+            AppServices.Log.Write(LogLevel.Error, "検索結果を新しいビューワで開けなかった: " & row.FullPath, ex)
+        End Try
     End Sub
 
     ''' <summary>
