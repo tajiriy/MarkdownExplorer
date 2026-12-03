@@ -52,6 +52,37 @@ Public Class SettingsTests
         Assert.AreEqual(18, fonts.Viewer.FontSize.Value)
     End Sub
 
+    ''' <summary>ビューワのウィンドウの状態（M2-51）。既定は位置なし・パネルを出す・100%。書いて読み戻せる。</summary>
+    <TestMethod>
+    Public Sub ViewerWindowStateRoundTrip()
+        Dim defaults As New AppSettings()
+        Assert.IsNull(defaults.Viewer.Window)
+        Assert.AreEqual(0, defaults.Viewer.FilePanelWidth)
+        Assert.IsTrue(defaults.Viewer.ShowFilePanel)
+        Assert.IsTrue(defaults.Viewer.ShowToc)
+        Assert.AreEqual(1.0, defaults.Viewer.Zoom)
+        Dim settings As New AppSettings()
+        settings.Viewer.Window = WindowPlacement.FromRectangle(New Drawing.Rectangle(10, 20, 800, 600), True)
+        settings.Viewer.FilePanelWidth = 180
+        settings.Viewer.TocWidth = 260
+        settings.Viewer.ShowFilePanel = False
+        settings.Viewer.Zoom = 1.25
+        Dim loaded As AppSettings = SettingsSerializer.Deserialize(SettingsSerializer.Serialize(settings))
+        Assert.AreEqual(800, loaded.Viewer.Window.Width)
+        Assert.IsTrue(loaded.Viewer.Window.Maximized)
+        Assert.AreEqual(180, loaded.Viewer.FilePanelWidth)
+        Assert.AreEqual(260, loaded.Viewer.TocWidth)
+        Assert.IsFalse(loaded.Viewer.ShowFilePanel)
+        Assert.IsTrue(loaded.Viewer.ShowToc)
+        Assert.AreEqual(1.25, loaded.Viewer.Zoom)
+        ' 項目がない（前の版の）設定は既定
+        Dim old As AppSettings = SettingsSerializer.Deserialize("{ ""Viewer"": { ""HardLineBreaks"": true } }")
+        Assert.IsNull(old.Viewer.Window)
+        Assert.IsTrue(old.Viewer.ShowFilePanel)
+        Assert.IsTrue(old.Viewer.ShowToc)
+        Assert.AreEqual(1.0, old.Viewer.Zoom)
+    End Sub
+
     ''' <summary>ビューワのウィンドウの使い回し（M2-50a）。既定は使い回す。書いて読み戻せる。項目がなければ既定。</summary>
     <TestMethod>
     Public Sub ReuseViewerWindowRoundTrip()

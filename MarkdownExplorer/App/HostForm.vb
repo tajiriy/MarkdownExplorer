@@ -154,7 +154,9 @@ Public Class HostForm
             Return
         End If
         Try
-            OpenWindow(New ViewerForm() With {.InitialDocument = path, .InitialFragment = fragment})
+            ' ほかのビューワを開いていれば、その大きさを引き継いで少しずらして出す（重ならないように。M2-51）
+            Dim placementSource As ViewerForm = LastActive(Of ViewerForm)(Function(candidate) True)
+            OpenWindow(New ViewerForm() With {.InitialDocument = path, .InitialFragment = fragment, .PlacementSource = placementSource})
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Error, "ビューワを開けなかった: " & path, ex)
             Dim logFolder As String = If(AppServices.Paths Is Nothing, Nothing, AppServices.Paths.LogsFolder)

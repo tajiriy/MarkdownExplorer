@@ -302,6 +302,24 @@ Namespace Settings
         ''' <summary>ビューワの本文の文字サイズ（px。8〜72 に収める。M2-46a）。Nothing なら既定（16px）。プレビューには効かない。</summary>
         Public Property FontSize As Integer?
 
+        ''' <summary>最後に閉じたビューワの位置と大きさ（02 §7.1。M2-51。次にビューワを開くときに使う）。Nothing なら OS の既定の位置。</summary>
+        Public Property Window As WindowPlacement
+
+        ''' <summary>ファイルパネルの幅（96 DPI での値。M2-51）。0 ならデザイナの既定。</summary>
+        Public Property FilePanelWidth As Integer
+
+        ''' <summary>目次パネルの幅（96 DPI での値。M2-51）。0 ならデザイナの既定。</summary>
+        Public Property TocWidth As Integer
+
+        ''' <summary>ファイルパネルを出す（M2-48・M2-51）。既定は出す。</summary>
+        Public Property ShowFilePanel As Boolean = True
+
+        ''' <summary>目次パネルを出す（M2-48・M2-51）。既定は出す。</summary>
+        Public Property ShowToc As Boolean = True
+
+        ''' <summary>本文の表示の倍率（1.0 が 100%。M2-45・M2-51。戻すときに 25〜500% に収める）。</summary>
+        Public Property Zoom As Double = 1.0
+
         ''' <summary>この版が知らない項目（そのまま書き戻す）。</summary>
         <JsonExtensionData>
         Public Property Unknown As IDictionary(Of String, JToken)

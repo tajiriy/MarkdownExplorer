@@ -24,6 +24,9 @@ Public Class ViewerForm
     ''' <summary>最初に出す文書の中の見出し（リンクの # の後。開く前に設定する。M2-40）。</summary>
     Friend Property InitialFragment As String
 
+    ''' <summary>このビューワを開いたときにアクティブだったビューワ（あれば、その大きさを引き継いで少しずらして出す。M2-51）。開く前にホストが設定する。</summary>
+    Friend Property PlacementSource As Form
+
     ''' <summary>次に読み込む文書で、描いた後にスクロールする見出し（読み込みを始めたら空にする）。</summary>
     Private _pendingFragment As String
 
@@ -85,6 +88,7 @@ Public Class ViewerForm
         ' デザイナの分割の位置は 96 DPI での値。フォームの自動拡大（AutoScaleMode.Dpi）はこれを広げないので、ここで合わせる（ExplorerForm と同じ。04 §1）
         _logicalFilePanelWidth = MainSplit.SplitterDistance
         _logicalTocWidth = ContentSplit.Panel2.Width
+        RestoreWindowState()
         _layoutReady = True
         ApplyDpiLayout()
         ShowStatus(ViewerStatus.Empty)
@@ -954,7 +958,7 @@ Public Class ViewerForm
 
     ' ---- ズーム（02 §7.4・03 §5.2。M2-45） ----
 
-    ''' <summary>本文の表示の倍率（1.0 が 100%。このウィンドウの間だけ。記憶は M2-51）。</summary>
+    ''' <summary>本文の表示の倍率（1.0 が 100%。最後に閉じたビューワのものを設定に覚え、次に開くときに戻す。M2-51）。</summary>
     Private _zoom As Double = ZoomLevels.Normal
 
     Private Sub ZoomIn()
@@ -1570,7 +1574,62 @@ Public Class ViewerForm
         End Try
     End Sub
 
+    ' ---- ウィンドウの状態の記憶（02 §7.1・03 §4。M2-51） ----
+
+    ''' <summary>新しいビューワを、開いていたビューワからずらす量（96 DPI での値）。</summary>
+    Private Const NewWindowOffset As Integer = 30
+
+    ''' <summary>
+    ''' 最後に閉じたビューワの状態（位置・大きさ・最大化、パネルの幅と表示、倍率）を戻す（M2-51）。ほかのビューワを開いていれば、その大きさと最大化を
+    ''' 引き継いで少しずらす。保存した位置が今の画面に見えないときは、OS の既定の位置のままにする（エクスプローラと同じ。M1-25）。
+    ''' </summary>
+    Private Sub RestoreWindowState()
+        Dim settings As ViewerSettings = AppServices.Settings.Viewer
+        If settings.FilePanelWidth > 0 Then _logicalFilePanelWidth = settings.FilePanelWidth
+        If settings.TocWidth > 0 Then _logicalTocWidth = settings.TocWidth
+        MainSplit.Panel1Collapsed = Not settings.ShowFilePanel
+        ContentSplit.Panel2Collapsed = Not settings.ShowToc
+        SetZoom(settings.Zoom)
+        Dim placement As WindowPlacement = Nothing
+        If PlacementSource IsNot Nothing AndAlso Not PlacementSource.IsDisposed Then
+            Dim offset As Integer = LogicalToDeviceUnits(NewWindowOffset)
+            Dim source As Rectangle = If(PlacementSource.WindowState = FormWindowState.Normal, PlacementSource.Bounds, PlacementSource.RestoreBounds)
+            source.Offset(offset, offset)
+            placement = WindowPlacement.FromRectangle(source, PlacementSource.WindowState = FormWindowState.Maximized)
+        ElseIf settings.Window IsNot Nothing Then
+            placement = settings.Window
+        End If
+        ' 開いていたビューワは、この後は使わない（閉じた後まで参照を持ち続けない）
+        PlacementSource = Nothing
+        If placement Is Nothing OrElse Not placement.IsUsable(Screen.AllScreens.Select(Function(screen) screen.WorkingArea)) Then Return
+        ' 大きさを変えると分割の位置が動くが、まだ DPI に合わせる前なので、利用者が変えた幅として覚えない
+        _applyingDpiLayout = True
+        Try
+            StartPosition = FormStartPosition.Manual
+            Bounds = placement.ToRectangle()
+            If placement.Maximized Then WindowState = FormWindowState.Maximized
+        Finally
+            _applyingDpiLayout = False
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' 閉じるときに、ウィンドウの状態を設定に覚える（最後に閉じたビューワのものが残る。保存はホストが終了時に行う）。集中モードのまま閉じたら、入る前のパネルの
+    ''' 表示を覚える（07 §1 #155）。
+    ''' </summary>
+    Private Sub SaveWindowState()
+        Dim settings As ViewerSettings = AppServices.Settings.Viewer
+        Dim normalBounds As Rectangle = If(WindowState = FormWindowState.Normal, Bounds, RestoreBounds)
+        settings.Window = WindowPlacement.FromRectangle(normalBounds, WindowState = FormWindowState.Maximized)
+        settings.FilePanelWidth = _logicalFilePanelWidth
+        settings.TocWidth = _logicalTocWidth
+        settings.ShowFilePanel = If(_focusMode, _filePanelBeforeFocus, Not MainSplit.Panel1Collapsed)
+        settings.ShowToc = If(_focusMode, _tocPanelBeforeFocus, Not ContentSplit.Panel2Collapsed)
+        settings.Zoom = _zoom
+    End Sub
+
     Private Sub ViewerForm_FormClosed(sender As Object, e As FormClosedEventArgs) Handles MyBase.FormClosed
+        SaveWindowState()
         Dim service As IndexService = AppServices.Index
         If service IsNot Nothing Then RemoveHandler service.Loaded, AddressOf IndexService_Loaded
         StopWatchingDocument()
