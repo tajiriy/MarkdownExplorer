@@ -155,6 +155,31 @@ Public Class PinBackupTests
         Assert.AreEqual(1, restorable.PinCount)
     End Sub
 
+    ''' <summary>
+    ''' グループの開閉だけが違う中身は、同じとみなして書かない（開閉を繰り返しても、誤操作の前の世代が 10 世代の枠から押し出されない。M1-98c）。
+    ''' 書くときは、そのときの開閉も残す。
+    ''' </summary>
+    <TestMethod>
+    Public Sub IgnoresCollapseOnlyChanges()
+        Dim backups As New PinBackups(IO.Path.Combine(_folder, "backups"), Function() _now)
+        Dim store As PinStore = CreateStore("a.db")
+        Dim group As Long = store.AddGroup("仕事")
+        store.AddPin("D:\a", True, group)
+        Dim first As String = backups.Save(AddressOf store.Export)
+        For i As Integer = 1 To 12
+            _now = _now.AddSeconds(1)
+            store.SetGroupCollapsed(group, i Mod 2 = 1)
+            Assert.AreEqual(first, backups.Save(AddressOf store.Export), "開閉だけの違いでは書かない")
+        Next
+        Assert.AreEqual(1, backups.List().Count)
+        _now = _now.AddSeconds(1)
+        store.SetGroupCollapsed(group, True)
+        store.AddPin("D:\b", True, group)
+        Dim second As String = backups.Save(AddressOf store.Export)
+        Assert.AreNotEqual(first, second)
+        Assert.IsTrue(backups.Load(second).Groups.Single(Function(item) item.Name = "仕事").Collapsed, "書くときは開閉も残す")
+    End Sub
+
     ''' <summary>読めない JSON（壊れている、新しい形、名前のないグループ、パスのないピン）は、決まった例外にする。</summary>
     <TestMethod>
     Public Sub RejectsBrokenExports()

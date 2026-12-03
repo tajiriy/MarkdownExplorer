@@ -105,7 +105,10 @@ Namespace QuickAccess
             End SyncLock
         End Function
 
-        ''' <summary>ファイル path の中身が、export と同じ（書き出した日時は比べない）。読めなければ違うとみなす。</summary>
+        ''' <summary>
+        ''' ファイル path の中身が、export と同じ（書き出した日時と、グループの開閉は比べない。開閉を繰り返すたびに世代を書いて、誤操作の前の世代を
+        ''' 10 世代の枠から押し出さないように。M1-98c）。読めなければ違うとみなす。
+        ''' </summary>
         Private Function SameContent(path As String, export As PinExport) As Boolean
             Try
                 Return Comparable(Load(path)) = Comparable(export)
@@ -115,7 +118,8 @@ Namespace QuickAccess
         End Function
 
         Private Shared Function Comparable(export As PinExport) As String
-            Return PinExportSerializer.Serialize(New PinExport With {.Version = export.Version, .Groups = export.Groups})
+            Dim groups As List(Of PinExportGroup) = export.Groups.Select(Function(group) New PinExportGroup With {.Name = group.Name, .Pins = group.Pins}).ToList()
+            Return PinExportSerializer.Serialize(New PinExport With {.Version = export.Version, .Groups = groups})
         End Function
 
         ''' <summary>前に書けずに残った一時ファイルを消す。</summary>
