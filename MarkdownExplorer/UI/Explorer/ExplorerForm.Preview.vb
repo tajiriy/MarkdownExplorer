@@ -9,7 +9,7 @@ Imports MarkdownExplorer.Platform
 Imports Microsoft.Web.WebView2.Core
 
 ' エクスプローラウィンドウのプレビュー領域（02 §6、04 §7・§8。M2-01 から）。表示の仕組み（出すものの種類の振り分け・選択後の待ち・中断）は M2-29、
-' Markdown の表示は M2-19。ほかの種類の表示は M2-30〜M2-36。表示中のファイルの自動リロードは M2-44a。
+' Markdown の表示は M2-19。ほかの種類の表示は M2-30〜M2-36。表示中のファイルの自動リロードは M2-44a、ズームは M2-45a。
 Partial Class ExplorerForm
 
     ''' <summary>プレビューの WebView2 を用意し終えた（CoreWebView2 が使える）。</summary>
@@ -93,6 +93,7 @@ Partial Class ExplorerForm
             _previewPage.ViewerRequested = AddressOf ViewerFromPreviewLater
             _previewPage.ImageFailed = AddressOf OnPreviewImageFailed
             _previewPage.DocumentFailed = AddressOf OnPreviewDocumentFailed
+            _previewPage.ZoomRequested = AddressOf ZoomPreviewLater
             ' 本文を差し込む入れ物を読み込んでおく（本文はページの準備ができてから届く）。外部の画像を読み込むかは、ここで決めた値を、テンプレート（CSP）と
             ' サニタイズの両方に使う（設定を変えたときの読み直しは、設定のプレビューのページ〔M3-38〕で行う。M2-28）。PDF を出した後は、同じ入れ物へ戻る（M2-34）
             _previewExternalImages = AppServices.Settings.Preview.LoadExternalImages
@@ -130,6 +131,8 @@ Partial Class ExplorerForm
         _previewReady = False
         PreviewView.Visible = False
         PreviewGuidePanel.Visible = True
+        ' 倍率は、もう変えられないので出さない（M2-45a）
+        PreviewZoomLabel.Visible = False
     End Sub
 
     ''' <summary>プレビューの描画のプロセスが続けて止まった・ブラウザのプロセスが止まった（M2-03）。</summary>
@@ -263,7 +266,8 @@ Partial Class ExplorerForm
 
     ''' <summary>
     ''' プレビューで受けるキー。候補表示・検索結果の Esc は、一覧にフォーカスがあるときと同じ（02 §3.1 の表）。F5 は、一覧と同じ動作に加えて、プレビューを
-    ''' 読み直す（02 §3.1 の表。見えている位置は保つ。M2-25）。ほかは、ウィンドウのどこでも効くキー。
+    ''' 読み直す（02 §3.1 の表。見えている位置は保つ。M2-25）。Ctrl+±・Ctrl+0 は、プレビューの倍率（ビューワと同じキー。M2-45a）。ほかは、ウィンドウの
+    ''' どこでも効くキー。
     ''' </summary>
     Private Function PreviewKeyAction(keyData As Keys) As MethodInvoker
         If keyData = Keys.Escape Then
@@ -276,8 +280,46 @@ Partial Class ExplorerForm
                        ReloadPreview()
                    End Sub
         End If
+        Select Case keyData
+            Case Keys.Control Or Keys.Oemplus, Keys.Control Or Keys.Shift Or Keys.Oemplus, Keys.Control Or Keys.Add
+                Return Sub() ZoomPreviewBy(True)
+            Case Keys.Control Or Keys.OemMinus, Keys.Control Or Keys.Subtract
+                Return Sub() ZoomPreviewBy(False)
+            Case Keys.Control Or Keys.D0, Keys.Control Or Keys.NumPad0
+                Return Sub() SetPreviewZoom(ZoomLevels.Normal)
+        End Select
         Return WindowKeyAction(keyData)
     End Function
+
+    ''' <summary>プレビューの表示の倍率（1.0 が 100%。このウィンドウの間だけ。M2-45a）。</summary>
+    Private _previewZoom As Double = ZoomLevels.Normal
+
+    ''' <summary>Ctrl + ホイール（ページから）。WebView2 のイベントの中では WebView2 の設定を変えず、後に回す（04 §14）。</summary>
+    Private Sub ZoomPreviewLater(zoomIn As Boolean)
+        If IsDisposed OrElse Not IsHandleCreated Then Return
+        Try
+            BeginInvoke(New MethodInvoker(Sub() ZoomPreviewBy(zoomIn)))
+        Catch ex As InvalidOperationException
+            ' 閉じる途中でハンドルがなくなった
+        End Try
+    End Sub
+
+    ''' <summary>プレビューの倍率を 1 段階上げる（zoomIn が False なら下げる。Ctrl + ホイール。プレビューにフォーカスがあるときの Ctrl+±）。</summary>
+    Private Sub ZoomPreviewBy(zoomIn As Boolean)
+        SetPreviewZoom(ZoomLevels.Step(_previewZoom, zoomIn))
+    End Sub
+
+    ''' <summary>
+    ''' プレビューの倍率を変える（WebView2 の ZoomFactor。ビューワと同じ段階。M2-45）。選んだ項目を替えても保つ。100% でなければ、ステータスバーに出す。
+    ''' </summary>
+    Private Sub SetPreviewZoom(value As Double)
+        If IsDisposed OrElse Not _previewReady Then Return
+        _previewZoom = ZoomLevels.Clamp(value)
+        PreviewView.ZoomFactor = _previewZoom
+        Dim text As String = If(ZoomLevels.IsNormal(_previewZoom), "", "プレビュー " & ZoomLevels.Describe(_previewZoom))
+        PreviewZoomLabel.Text = text
+        PreviewZoomLabel.Visible = text.Length > 0
+    End Sub
 
     ''' <summary>
     ''' 表示している文書を読み直して描き直す（見えている位置は保つ。M2-25）。一覧の読み直しで選択が変わったときは、そちらの読み込み（版が新しい）が勝つ。
