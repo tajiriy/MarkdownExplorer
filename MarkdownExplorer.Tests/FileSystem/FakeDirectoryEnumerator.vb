@@ -27,6 +27,8 @@ Public NotInheritable Class FakeDirectoryEnumerator
     ''' 項目がなければ FileNotFoundException。<see cref="FailEntry"/> で指定した例外も投げられる。
     ''' </summary>
     Public Function GetEntry(path As String) As FileEntry Implements IFileEntryReader.GetEntry
+        Dim onGetEntryHook As Action(Of String) = OnGetEntry
+        If onGetEntryHook IsNot Nothing Then onGetEntryHook(path)
         Dim failure As Exception = Nothing
         If _entryFailures.TryGetValue(path, failure) Then Throw failure
         Dim parent As String = IO.Path.GetDirectoryName(path)
@@ -124,6 +126,9 @@ Public NotInheritable Class FakeDirectoryEnumerator
 
     ''' <summary>属性を読むとき（<see cref="GetAttributes"/>）に呼ぶ（接続確認が止まった状態を再現するテスト用）。</summary>
     Public Property OnGetAttributes As Action(Of String)
+
+    ''' <summary><see cref="GetEntry"/> で読むときに呼ぶ（止まった場所の再現など）。</summary>
+    Public Property OnGetEntry As Action(Of String)
 
     Public Iterator Function Enumerate(path As String, cancellationToken As CancellationToken) As IEnumerable(Of FileEntry) Implements IDirectoryEnumerator.Enumerate
         If OnEnumerate IsNot Nothing Then OnEnumerate.Invoke(path)

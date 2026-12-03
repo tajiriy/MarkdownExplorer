@@ -65,19 +65,26 @@ Namespace Index
     ''' - 書き換えた項目（足した・消した・書き換えた・名前を変えた）のパスを、<see cref="IndexStore.Journal"/> に記録する（スキャンが、遅れて
     '''   届いた列挙の結果で巻き戻さないように。M1-46）。フォルダの削除・名前の変更では、スキャン中なら配下の項目も記録する。
     ''' - 実物を確かめられない（アクセス拒否・切断など）変更は、索引を変えずに記録して <see cref="ChangeApplyResult.Unreadable"/> で返す。
+    ''' - 実物の確かめは時間を区切る（止まった NAS で、ほかのルートの反映と終了が待たされないように。M2-00d）。時間内に返らなければ、確かめられない
+    '''   ものとして扱い、同じまとまりの同じボリューム（ドライブ・共有）の項目は読みに行かない（止まった場所で待ちを重ねない）。
     ''' </summary>
     Public NotInheritable Class ChangeApplier
+
+        ''' <summary>実物の確かめを待つ上限の既定（接続の確認と同じ 5 秒）。</summary>
+        Public Shared ReadOnly DefaultReadTimeout As TimeSpan = TimeSpan.FromSeconds(5)
 
         Private ReadOnly _store As IndexStore
         Private ReadOnly _reader As IFileEntryReader
         Private ReadOnly _log As ILog
+        Private ReadOnly _readTimeout As TimeSpan
 
-        Public Sub New(store As IndexStore, reader As IFileEntryReader, Optional log As ILog = Nothing)
+        Public Sub New(store As IndexStore, reader As IFileEntryReader, Optional log As ILog = Nothing, Optional readTimeout As TimeSpan? = Nothing)
             If store Is Nothing Then Throw New ArgumentNullException(NameOf(store))
             If reader Is Nothing Then Throw New ArgumentNullException(NameOf(reader))
             _store = store
             _reader = reader
             _log = If(log, DirectCast(NullLog.Instance, ILog))
+            _readTimeout = If(readTimeout, DefaultReadTimeout)
         End Sub
 
         ''' <summary>実物を確かめた結果。</summary>
@@ -105,6 +112,8 @@ Namespace Index
             Dim result As New ChangeApplyResult()
             ' 実物を先に確かめる（索引のロックの外で）
             Dim probes As New Dictionary(Of String, Probe)(StringComparer.OrdinalIgnoreCase)
+            ' このまとまりで、確かめが時間内に返らなかったボリューム（ドライブ・共有）
+            Dim stalled As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
             Dim work As New List(Of PendingChange)()
             For Each change As PendingChange In changes
                 cancellationToken.ThrowIfCancellationRequested()
@@ -113,9 +122,9 @@ Namespace Index
                         result.Errors.Add(change)
                         Continue For
                     Case ChangeAction.Rename
-                        ProbeInto(probes, change.OldPath)
+                        ProbeInto(probes, change.OldPath, stalled)
                 End Select
-                ProbeInto(probes, change.Path)
+                ProbeInto(probes, change.Path, stalled)
                 work.Add(change)
             Next
             If work.Count = 0 Then Return result
@@ -123,11 +132,25 @@ Namespace Index
             Return result
         End Function
 
-        Private Sub ProbeInto(probes As Dictionary(Of String, Probe), path As String)
+        Private Sub ProbeInto(probes As Dictionary(Of String, Probe), path As String, stalled As HashSet(Of String))
             If probes.ContainsKey(path) Then Return
+            Dim volume As String = VolumeOf(path)
+            If volume IsNot Nothing AndAlso stalled.Contains(volume) Then
+                probes.Add(path, New Probe(ProbeState.Unknown, Nothing))
+                Return
+            End If
             Dim probe As Probe
             Try
-                probe = New Probe(ProbeState.Exists, _reader.GetEntry(path))
+                ' 別のスレッドで読み、時間を区切って待つ（返らなければ、裏で終わるのを待たずに先へ進む。後から失敗しても、その例外は見たことにする）
+                Dim read As Task(Of FileEntry) = Task.Run(Function() _reader.GetEntry(path))
+                If Task.WaitAny({read}, _readTimeout) <> 0 Then
+                    read.ContinueWith(Function(done) done.Exception, TaskContinuationOptions.OnlyOnFaulted)
+                    _log.Write(LogLevel.Info, "変更のあった項目の確かめが応答しないので、索引を変えなかった（同じ場所の、このまとまりのほかの変更も見送る）: " & path)
+                    If volume IsNot Nothing Then stalled.Add(volume)
+                    probes.Add(path, New Probe(ProbeState.Unknown, Nothing))
+                    Return
+                End If
+                probe = New Probe(ProbeState.Exists, read.GetAwaiter().GetResult())
             Catch ex As FileNotFoundException
                 probe = New Probe(ProbeState.Missing, Nothing)
             Catch ex As DirectoryNotFoundException
@@ -139,6 +162,16 @@ Namespace Index
             End Try
             probes.Add(path, probe)
         End Sub
+
+        ''' <summary>ドライブの直下（<c>C:\</c>）か共有（<c>\\server\share</c>）。分からなければ Nothing。</summary>
+        Private Shared Function VolumeOf(path As String) As String
+            Try
+                Dim root As String = IO.Path.GetPathRoot(path)
+                Return If(String.IsNullOrEmpty(root), Nothing, root)
+            Catch ex As ArgumentException
+                Return Nothing
+            End Try
+        End Function
 
         ''' <summary>書き込みのスレッドで、索引を書き換える。</summary>
         Private Sub ApplyCore(index As NameIndex, work As List(Of PendingChange), probes As Dictionary(Of String, Probe), result As ChangeApplyResult)

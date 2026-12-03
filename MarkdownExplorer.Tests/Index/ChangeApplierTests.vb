@@ -111,6 +111,37 @@ Public Class ChangeApplierTests
         Return world
     End Function
 
+    ''' <summary>
+    ''' 実物の確かめが応答しない（止まった NAS など）ときは、時間を区切って確かめられないものとして扱い、同じまとまりの同じボリュームの項目は
+    ''' 読みに行かない（ほかのルートの反映と終了を待たせない。M2-00d）。
+    ''' </summary>
+    <TestMethod>
+    Public Sub GivesUpOnStalledReads()
+        Using world As World = CreateWorld()
+            Dim gate As New ManualResetEventSlim(False)
+            Dim reads As New Concurrent.ConcurrentBag(Of String)()
+            Try
+                world.Tree.SetFile("C:\data\a.md", 10).AddFile("C:\data\new.md", 7)
+                world.Tree.OnGetEntry = Sub(path)
+                                            reads.Add(path)
+                                            If String.Equals(path, "C:\data\a.md", StringComparison.OrdinalIgnoreCase) Then gate.Wait(TimeSpan.FromSeconds(20))
+                                        End Sub
+                world.Watcher.RaiseChanged("C:\data\a.md")
+                world.Watcher.RaiseCreated("C:\data\new.md")
+                Dim applier As New ChangeApplier(world.Store, world.Tree, Nothing, TimeSpan.FromMilliseconds(200))
+                Dim watch As Diagnostics.Stopwatch = Diagnostics.Stopwatch.StartNew()
+                Dim result As ChangeApplyResult = applier.Apply(world.Batcher.ProcessPending())
+                Assert.IsTrue(watch.Elapsed < TimeSpan.FromSeconds(3), "止まった読み取りを待ち続けない: " & watch.Elapsed.ToString())
+                Assert.AreEqual(2, result.Unreadable.Count, "同じボリュームのほかの変更も見送る")
+                Assert.IsFalse(reads.Contains("C:\data\new.md"), "止まったボリュームの項目は、このまとまりでは読みに行かない")
+                Assert.IsTrue(world.Find("C:\data\new.md") < 0, "確かめられない項目は足さない")
+            Finally
+                world.Tree.OnGetEntry = Nothing
+                gate.Set()
+            End Try
+        End Using
+    End Sub
+
     ''' <summary>作成・変更・削除を、実物を確かめて当てる。フォルダを消したら配下も消える。結果は、初めからスキャンしたときと同じ（04 §4.4、M1-52）。</summary>
     <TestMethod>
     Public Sub AppliesCreatesChangesAndDeletes()
