@@ -37,7 +37,11 @@ Public Class SettingsTests
         Dim nullViewer As AppSettings = SettingsSerializer.Deserialize("{ ""Viewer"": null }")
         Assert.IsNotNull(nullViewer.Viewer)
         Assert.IsFalse(nullViewer.Viewer.HardLineBreaks)
-        StringAssert.Contains(SettingsSerializer.Serialize(SettingsSerializer.Deserialize("{ ""Viewer"": { ""CustomCss"": ""a.css"" } }")), """CustomCss"": ""a.css""", "知らない項目は書き戻す")
+        StringAssert.Contains(SettingsSerializer.Serialize(SettingsSerializer.Deserialize("{ ""Viewer"": { ""FutureOption"": ""a"" } }")), """FutureOption"": ""a""", "知らない項目は書き戻す")
+        ' 独自 CSS（M2-46）。既定は使わない。書いて読み戻せる
+        Assert.IsNull(New AppSettings().Viewer.CustomCss)
+        settings.Viewer.CustomCss = "C:\styles\a.css"
+        Assert.AreEqual("C:\styles\a.css", SettingsSerializer.Deserialize(SettingsSerializer.Serialize(settings)).Viewer.CustomCss)
     End Sub
 
     ''' <summary>外部の画像の読み込み（M2-28。05 §3 の Q8）。既定はビューワでは読み込み、プレビューでは読み込まない。書いて読み戻せる。</summary>

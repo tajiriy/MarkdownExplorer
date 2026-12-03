@@ -99,6 +99,7 @@ Partial Class ExplorerForm
             _previewExternalImages = AppServices.Settings.Preview.LoadExternalImages
             _previewPage.TemplateUri = PageTemplates.UriFor(_previewExternalImages, compact:=True)
             PreviewView.CoreWebView2.Navigate(_previewPage.TemplateUri)
+            ApplyPreviewUserStyle()
             _previewReady = True
             AppServices.Log.Write(LogLevel.Info, "プレビューの WebView2 を用意した（ランタイム " & environment.BrowserVersionString & "）")
             ' 最初の表示を待たせないように、変換を空打ちしておく（作業のスレッドで。アプリで 1 回だけ。ページ側の空打ちは app.js。M2-19a）
@@ -117,6 +118,18 @@ Partial Class ExplorerForm
             ' （Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Error, "プレビューの WebView2 を用意できなかった", ex)
             If Not IsDisposed Then ShowPreviewGuide(PreviewGuideKind.Failed)
+        End Try
+    End Sub
+
+    ''' <summary>独自 CSS（設定のファイル）を読んで、プレビューのページに差し込む（M2-46。読めなければ記録だけ。ビューワと同じ CSS）。</summary>
+    Private Async Sub ApplyPreviewUserStyle()
+        Try
+            Dim style As UserStyleRead = Await UserStyles.LoadAsync("プレビュー")
+            If style Is Nothing OrElse style.Css Is Nothing OrElse IsDisposed OrElse _previewPage Is Nothing Then Return
+            _previewPage.SetStyle(style.Css)
+        Catch ex As Exception
+            ' 想定外（記録して、独自 CSS なしで続ける。Async Sub の外へ出さない）
+            AppServices.Log.Write(LogLevel.Error, "プレビュー: 独自 CSS を差し込めなかった", ex)
         End Try
     End Sub
 

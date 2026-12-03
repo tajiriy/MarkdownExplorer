@@ -19,6 +19,9 @@ Friend NotInheritable Class MarkdownPage
     ''' <summary>最後に送った内容（ページの準備ができたときに送り直す）。</summary>
     Private _current As String
 
+    ''' <summary>独自 CSS（ページの準備ができたときに、本文より先に送り直す。M2-46）。</summary>
+    Private _style As String
+
     ''' <summary>最後に送った本文の番号（ページの時間の報告と突き合わせる）。</summary>
     Private _sequence As Integer
 
@@ -143,6 +146,15 @@ Friend NotInheritable Class MarkdownPage
         Post(PageMessages.FileInfo(view))
     End Sub
 
+    ''' <summary>
+    ''' 独自 CSS を差し込む（02 §7.4。M2-46。空なら外す）。本文の入れ物を出していて準備ができていれば、すぐ送る。そうでなければ、準備ができたときに送る
+    ''' （入れ物を読み直したとき・文書〔PDF〕から戻ったときも、本文より先に送り直す）。
+    ''' </summary>
+    Friend Sub SetStyle(css As String)
+        _style = PageMessages.Style(css)
+        If _onTemplate AndAlso _readyReceived Then Send(_style)
+    End Sub
+
     ''' <summary>何も出さない。</summary>
     Friend Sub Clear()
         _timing = Nothing
@@ -217,6 +229,7 @@ Friend NotInheritable Class MarkdownPage
                 If _readyReceived AndAlso Not _returningToTemplate Then _timing = Nothing
                 _readyReceived = True
                 _returningToTemplate = False
+                If _style IsNot Nothing Then Send(_style)
                 If _current IsNot Nothing Then Send(_current)
             Case "csp"
                 ' CSP で止めたもの（同梱のライブラリが CSP に触れていないかを確かめるため。ページが本文 1 つにつき 10 件までに区切る。M2-21）

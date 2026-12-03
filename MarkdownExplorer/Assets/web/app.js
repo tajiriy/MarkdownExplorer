@@ -606,6 +606,18 @@
       if (typeof message.id === 'string' && scrollToFragment(message.id)) keepScrollWhileSettling(captureScroll());
       return;
     }
+    if (message.type === 'style') {
+      // 独自 CSS（M2-46。ホストが設定のファイルを読んで送る）。文字として入れる（HTML としては解釈しない）。CSP（style-src）の下で効き、外部の読み込み
+      // （@import・url() の https など）は CSP が止める。本文は変えないので、描画は止めない
+      let element = document.getElementById('user-style');
+      if (!element) {
+        element = document.createElement('style');
+        element.id = 'user-style';
+        document.head.appendChild(element);
+      }
+      element.textContent = typeof message.css === 'string' ? message.css : '';
+      return;
+    }
     // 前の本文の図の描画（非同期）と、位置の保ち直しは、ここで打ち切る。目次の今の位置も、前の本文のものは送らない
     renderGeneration++;
     stopScrollKeeper();

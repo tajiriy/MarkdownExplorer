@@ -188,6 +188,7 @@ Public Class ViewerForm
             _externalImages = AppServices.Settings.Viewer.LoadExternalImages
             _page.TemplateUri = PageTemplates.UriFor(_externalImages)
             ViewerView.CoreWebView2.Navigate(_page.TemplateUri)
+            ApplyUserStyle()
             _viewerReady = True
             AppServices.Log.Write(LogLevel.Info, "ビューワの WebView2 を用意した")
             AppServices.WarmUpConverter()
@@ -204,6 +205,19 @@ Public Class ViewerForm
             ' 想定外。記録して、その旨を出す（Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Error, "ビューワの WebView2 を用意できなかった", ex)
             If Not IsDisposed Then ShowGuide(GuideKind.Failed)
+        End Try
+    End Sub
+
+    ''' <summary>独自 CSS（設定のファイル）を読んで、本文のページに差し込む（M2-46。読めなければ、ステータスバーに出す）。</summary>
+    Private Async Sub ApplyUserStyle()
+        Try
+            Dim style As UserStyleRead = Await UserStyles.LoadAsync("ビューワ")
+            If style Is Nothing OrElse IsDisposed OrElse _page Is Nothing Then Return
+            If style.Css IsNot Nothing Then _page.SetStyle(style.Css)
+            If style.Problem IsNot Nothing Then MessageLabel.Text = "独自 CSS を読めませんでした（" & style.Problem & "）"
+        Catch ex As Exception
+            ' 想定外（記録して、独自 CSS なしで続ける。Async Sub の外へ出さない）
+            AppServices.Log.Write(LogLevel.Error, "ビューワ: 独自 CSS を差し込めなかった", ex)
         End Try
     End Sub
 

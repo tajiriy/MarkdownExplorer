@@ -220,6 +220,15 @@ Public Class PageMessagesTests
         Next
     End Sub
 
+    ''' <summary>独自 CSS を送る（M2-46）。文字のまま JSON に入れる（Nothing は空にして外す）。</summary>
+    <TestMethod>
+    Public Sub BuildsStyleMessages()
+        Dim message As JObject = JObject.Parse(PageMessages.Style("h1 { content: ""</style>""; }"))
+        Assert.AreEqual("style", CStr(message("type")))
+        Assert.AreEqual("h1 { content: ""</style>""; }", CStr(message("css")))
+        Assert.AreEqual("", CStr(JObject.Parse(PageMessages.Style(Nothing))("css")))
+    End Sub
+
     ''' <summary>CSP の違反の報告を、記録の 1 行にする（M2-21）。ページは信頼しないので、長さを区切り、制御文字を除き、型の違う項目は使わない。</summary>
     <TestMethod>
     Public Sub DescribesCspViolations()

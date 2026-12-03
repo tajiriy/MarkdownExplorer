@@ -280,6 +280,12 @@ Namespace Settings
         <JsonProperty("Theme", NullValueHandling:=NullValueHandling.Ignore)>
         Private Property ThemeName As String
 
+        ''' <summary>
+        ''' 独自 CSS のファイル（絶対パス。02 §7.4・§10。M2-46）。空なら使わない。プレビューとビューワで共通。ホストが読んで、本文のページに <c>&lt;style&gt;</c> として
+        ''' 差し込む（CSP の下で効く。外部の読み込みは CSP が止める）。設定の画面は M3-39。
+        ''' </summary>
+        Public Property CustomCss As String
+
         ''' <summary>この版が知らない項目（そのまま書き戻す）。</summary>
         <JsonExtensionData>
         Public Property Unknown As IDictionary(Of String, JToken)

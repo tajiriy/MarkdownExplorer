@@ -139,6 +139,14 @@ Namespace Documents
             Return Serialize(New JObject From {{"type", "scrollto"}, {"id", id}})
         End Function
 
+        ''' <summary>
+        ''' 独自 CSS（02 §7.4。M2-46）。ページは <c>&lt;style&gt;</c> の中身として差し込む（文字として入れるので、HTML としては解釈されない。CSP の下で効く）。
+        ''' 空なら外す。
+        ''' </summary>
+        Public Shared Function Style(css As String) As String
+            Return Serialize(New JObject From {{"type", "style"}, {"css", If(css, "")}})
+        End Function
+
         ''' <summary>何も出さない。</summary>
         Public Shared Function Clear() As String
             Return Serialize(New JObject From {{"type", "clear"}})
