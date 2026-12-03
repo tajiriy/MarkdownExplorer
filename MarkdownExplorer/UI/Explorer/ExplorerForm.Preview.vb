@@ -88,6 +88,7 @@ Partial Class ExplorerForm
             _previewPage.LinkRequested = Sub(link) FollowPreviewLinkLater(link.Href, link.NewWindow)
             _previewPage.NavigateRequested = AddressOf GoHistoryLater
             _previewPage.OpenRequested = AddressOf OpenFromPreviewLater
+            _previewPage.DownloadRequested = AddressOf DownloadFromPreviewLater
             _previewPage.ImageFailed = AddressOf OnPreviewImageFailed
             _previewPage.DocumentFailed = AddressOf OnPreviewDocumentFailed
             ' 本文を差し込む入れ物を読み込んでおく（本文はページの準備ができてから届く）。外部の画像を読み込むかは、ここで決めた値を、テンプレート（CSP）と
@@ -332,6 +333,7 @@ Partial Class ExplorerForm
         If IsDisposed OrElse version <> _previewVersion OrElse _previewPage Is Nothing Then Return
         _shownTarget = target
         _openableTarget = Nothing
+        _downloadableTarget = Nothing
         _previewFiles.View.Revoke()
         Select Case target.Kind
             Case PreviewKind.Markdown
@@ -370,7 +372,7 @@ Partial Class ExplorerForm
     ''' ファイル情報を出す（02 §6.1。M2-30）。値は一覧・索引のもので、ファイルは読まない。アイコンと種類の名前は、拡張子の種類ごとに OS から取る
     ''' （ファイルに触れない。STA スレッドで取り、ウィンドウの中で覚えておく）。note はプレビューしない理由など。
     ''' </summary>
-    Private Async Sub ShowFileInfo(target As PreviewTarget, version As Integer, note As String, canOpen As Boolean)
+    Private Async Sub ShowFileInfo(target As PreviewTarget, version As Integer, note As String, canOpen As Boolean, Optional canDownload As Boolean = False)
         Try
             ' ファイルに触れないので、ファイルごとにアイコンが違う種類（.exe・.lnk など）も、拡張子のアイコンにする（クラウドのみのファイルと同じ扱い）
             Dim key As String = IconKey.ForName(If(FolderPath.GetName(target.Path), target.Path), False, isCloudOnly:=True)
@@ -414,11 +416,12 @@ Partial Class ExplorerForm
             End If
             _previewFiles.DocumentPath = Nothing
             _openableTarget = If(canOpen, target, Nothing)
+            _downloadableTarget = If(canDownload, target, Nothing)
             If retry Then
                 _previewRetry = True
                 _shownTarget = Nothing
             End If
-            _previewPage.ShowFileInfo(FileInfoView.For(target, typeAndIcon.Item1, typeAndIcon.Item2, note, canOpen, linkTarget))
+            _previewPage.ShowFileInfo(FileInfoView.For(target, typeAndIcon.Item1, typeAndIcon.Item2, note, canOpen, linkTarget, canDownload))
         Catch ex As Exception
             ' 想定外（記録して、文字だけで知らせる。Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Error, "プレビューのファイル情報を出せなかった: " & target.Path, ex)
@@ -444,6 +447,51 @@ Partial Class ExplorerForm
             End Using
         End Using
     End Function
+
+    ''' <summary>「表示する（ダウンロードされます）」を出しているファイル情報の対象（ほかを出したら Nothing。M2-37）。</summary>
+    Private _downloadableTarget As PreviewTarget
+
+    ''' <summary>
+    ''' 利用者が「表示する（ダウンロードされます）」を押した項目のパス（押したときの 1 回の表示の間だけ設定する。M2-37）。
+    ''' </summary>
+    Private _cloudAllowedPath As String
+
+    ''' <summary>target を、クラウドのみでも読んでよいか（利用者が押した項目のときだけ。04 §9）。</summary>
+    Private Function AllowsCloudDownload(target As PreviewTarget) As Boolean
+        Return _cloudAllowedPath IsNot Nothing AndAlso String.Equals(_cloudAllowedPath, target.Path, StringComparison.OrdinalIgnoreCase)
+    End Function
+
+    ''' <summary>ファイル情報の「表示する（ダウンロードされます）」（ページから。後で行う。M2-37）。</summary>
+    Private Sub DownloadFromPreviewLater()
+        If IsDisposed OrElse Not IsHandleCreated Then Return
+        Try
+            BeginInvoke(New MethodInvoker(AddressOf DownloadFromPreview))
+        Catch ex As InvalidOperationException
+            ' 閉じる途中でハンドルがなくなった
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' クラウドのみのファイルを、ダウンロードして出す（02 §6.1・04 §9。M2-37）。ボタンを出している項目を選んだままのときだけ（ページを信頼しない。
+    ''' 選択が変わった後の古い押下ではダウンロードしない）。その項目だけ、クラウドのみでも読むようにして、待たずに出し直す。
+    ''' </summary>
+    Private Sub DownloadFromPreview()
+        Dim target As PreviewTarget = _downloadableTarget
+        If IsDisposed OrElse target Is Nothing OrElse Not _previewReady OrElse Not SelectedPreviewTarget().SameAs(target) Then Return
+        AppServices.Log.Write(LogLevel.Info, "プレビューで、クラウドのみのファイルをダウンロードして出す: " & target.Path)
+        _previewRetry = False
+        _previewScheduler.Cancel()
+        _previewVersion += 1
+        _previewTarget = target
+        ' 許しは、押したときの 1 回の表示だけ（各提供者は、読み始める前〔最初の待ちの前〕に許しを受け取る）。時間切れの後の読み直し・F5・戻ったときは、
+        ' まだクラウドのみなら、またボタンを出す（自動ではダウンロードしない。04 §9）
+        _cloudAllowedPath = target.Path
+        Try
+            ShowPreviewTarget(target, _previewVersion)
+        Finally
+            _cloudAllowedPath = Nothing
+        End Try
+    End Sub
 
     ''' <summary>ファイル情報の「開く」（ページから。後で行う）。</summary>
     Private Sub OpenFromPreviewLater()
@@ -515,8 +563,10 @@ Partial Class ExplorerForm
             ' 表示の時間を測る（01 §7.1。始点は読み込みの前〔選択後の待ちが終わった時点〕）
             Dim started As Long = Stopwatch.GetTimestamp()
             Dim reader As New FileAttributesReader()
+            ' クラウドのみのファイルは、利用者が「表示する（ダウンロードされます）」を押したときだけ読む（M2-37）
+            Dim allowCloud As Boolean = AllowsCloudDownload(target)
             Dim result As GateResult(Of DocumentRead) =
-                Await AppServices.PreviewReads.RunAsync(path, Function() DocumentReader.Read(path, reader, PreviewMaxBytes, allowCloudDownload:=False))
+                Await AppServices.PreviewReads.RunAsync(path, Function() DocumentReader.Read(path, reader, PreviewMaxBytes, allowCloudDownload:=allowCloud))
             Dim readMilliseconds As Double = RenderTiming.Since(started)
             If IsDisposed OrElse version <> _previewVersion Then Return
             Select Case result.Outcome
@@ -529,13 +579,13 @@ Partial Class ExplorerForm
                     Return
             End Select
             Dim read As DocumentRead = result.Value
-            ' プレビューしないものは、理由を添えてファイル情報を出す（02 §6.1。ビューワで開く・ダウンロードして表示するボタンは M2-39・M2-37）
+            ' プレビューしないものは、理由を添えてファイル情報を出す（02 §6.1。クラウドのみなら「表示する〔ダウンロードされます〕」も。M2-37。ビューワで開くボタンは M2-39）
             Select Case read.Kind
                 Case DocumentReadKind.TooLarge
                     ShowFileInfo(target, version, "大きいので、プレビューしません（" & SizeText.FormatTotal(read.Size) & "。プレビューは 1 MB まで）。", canOpen:=True)
                     Return
                 Case DocumentReadKind.CloudOnly
-                    ShowFileInfo(target, version, "クラウドのみのファイルです。プレビューではダウンロードしません。", canOpen:=True)
+                    ShowFileInfo(target, version, FileInfoView.CloudOnlyNote, canOpen:=True, canDownload:=target.CanShowCloudOnly)
                     Return
                 Case DocumentReadKind.NotText
                     ShowFileInfo(target, version, "文字のファイルではないので、プレビューしません。", canOpen:=True)
@@ -576,8 +626,9 @@ Partial Class ExplorerForm
         Try
             Dim started As Long = Stopwatch.GetTimestamp()
             Dim reader As New FileAttributesReader()
+            Dim allowCloud As Boolean = AllowsCloudDownload(target)
             Dim result As GateResult(Of DocumentRead) =
-                Await AppServices.PreviewReads.RunAsync(path, Function() DocumentReader.ReadHead(path, reader, TextPreview.MaxBytes, allowCloudDownload:=False))
+                Await AppServices.PreviewReads.RunAsync(path, Function() DocumentReader.ReadHead(path, reader, TextPreview.MaxBytes, allowCloudDownload:=allowCloud))
             Dim readMilliseconds As Double = RenderTiming.Since(started)
             If IsDisposed OrElse version <> _previewVersion Then Return
             Select Case result.Outcome
@@ -591,7 +642,7 @@ Partial Class ExplorerForm
             Dim read As DocumentRead = result.Value
             Select Case read.Kind
                 Case DocumentReadKind.CloudOnly
-                    ShowFileInfo(target, version, "クラウドのみのファイルです。プレビューではダウンロードしません。", canOpen:=True)
+                    ShowFileInfo(target, version, FileInfoView.CloudOnlyNote, canOpen:=True, canDownload:=target.CanShowCloudOnly)
                     Return
                 Case DocumentReadKind.NotText
                     ShowFileInfo(target, version, "文字のファイルではないので、プレビューしません。", canOpen:=True)
@@ -712,8 +763,9 @@ Partial Class ExplorerForm
     ''' （配信の側でも、読む前に属性を見直して断る）。
     ''' </summary>
     Private Sub ShowImagePreview(target As PreviewTarget, version As Integer)
-        If target.IsCloudOnly Then
-            ShowFileInfo(target, version, "クラウドのみのファイルです。プレビューではダウンロードしません。", canOpen:=True)
+        Dim allowCloud As Boolean = AllowsCloudDownload(target)
+        If target.IsCloudOnly AndAlso Not allowCloud Then
+            ShowFileInfo(target, version, FileInfoView.CloudOnlyNote, canOpen:=True, canDownload:=target.CanShowCloudOnly)
             Return
         End If
         If target.Size > ImagePreview.MaxBytes Then
@@ -722,7 +774,7 @@ Partial Class ExplorerForm
         End If
         _previewFiles.DocumentPath = Nothing
         ForgetFailedView(target.Path)
-        Dim url As String = _previewFiles.View.Issue(target.Path)
+        Dim url As String = _previewFiles.View.Issue(target.Path, allowCloud)
         _previewPage.ShowImage(url, ImagePreview.Describe(target.Path, target.Size), ImagePreview.HasPixelSize(target.Path),
                                New RenderTiming(target.Path, Stopwatch.GetTimestamp(), 0, 0))
     End Sub
@@ -733,8 +785,9 @@ Partial Class ExplorerForm
     ''' 出すときは、ページが入れ物へ戻る（<see cref="MarkdownPage.TemplateUri"/>）。
     ''' </summary>
     Private Sub ShowPdfPreview(target As PreviewTarget, version As Integer)
-        If target.IsCloudOnly Then
-            ShowFileInfo(target, version, "クラウドのみのファイルです。プレビューではダウンロードしません。", canOpen:=True)
+        Dim allowCloud As Boolean = AllowsCloudDownload(target)
+        If target.IsCloudOnly AndAlso Not allowCloud Then
+            ShowFileInfo(target, version, FileInfoView.CloudOnlyNote, canOpen:=True, canDownload:=target.CanShowCloudOnly)
             Return
         End If
         If target.Size > PdfPreview.MaxBytes Then
@@ -743,7 +796,7 @@ Partial Class ExplorerForm
         End If
         _previewFiles.DocumentPath = Nothing
         ForgetFailedView(target.Path)
-        Dim url As String = _previewFiles.View.Issue(target.Path)
+        Dim url As String = _previewFiles.View.Issue(target.Path, allowCloud)
         _previewPage.ShowDocument(url, New RenderTiming(target.Path, Stopwatch.GetTimestamp(), 0, 0))
     End Sub
 

@@ -64,7 +64,29 @@ Public Class FileInfoViewTests
         Dim link As PreviewTarget = PreviewTarget.ForItem("C:\docs\a.lnk", False, 10, Modified, {".md"})
         Dim linked As JObject = JObject.Parse(PageMessages.FileInfo(FileInfoView.For(link, "ショートカット", "", Nothing, True, "\\nas\share\target.txt")))
         Assert.AreEqual("\\nas\share\target.txt", CStr(linked("linkTarget")))
+        Assert.IsFalse(CBool(message("canDownload")), "既定では「表示する（ダウンロードされます）」を出さない")
         Assert.ThrowsExactly(Of ArgumentNullException)(Function() PageMessages.FileInfo(Nothing))
+    End Sub
+
+    ''' <summary>
+    ''' クラウドのみのファイル（M2-37）。中身を出せる種類（Markdown・テキスト・画像・PDF）だけ「表示する（ダウンロードされます）」を出せる。ボタンの印と
+    ''' 添える文がメッセージに入る。
+    ''' </summary>
+    <TestMethod>
+    Public Sub OffersDownloadForCloudOnlyFiles()
+        Dim texts As String() = {".txt"}
+        For Each name As String In {"C:\cloud\a.md", "C:\cloud\b.txt", "C:\cloud\c.png", "C:\cloud\d.pdf"}
+            Assert.IsTrue(PreviewTarget.ForItem(name, False, 10, Modified, {".md"}, isCloudOnly:=True, textExtensions:=texts).CanShowCloudOnly, name)
+        Next
+        Assert.IsFalse(PreviewTarget.ForItem("C:\cloud\e.zip", False, 10, Modified, {".md"}, isCloudOnly:=True, textExtensions:=texts).CanShowCloudOnly)
+        Assert.IsFalse(PreviewTarget.ForItem("C:\cloud\sub", True, 0, Modified, {".md"}).CanShowCloudOnly)
+        Assert.IsFalse(PreviewTarget.None.CanShowCloudOnly)
+        Dim target As PreviewTarget = PreviewTarget.ForItem("C:\cloud\a.md", False, 10, Modified, {".md"}, isCloudOnly:=True)
+        Dim view As FileInfoView = FileInfoView.For(target, "Markdown", "", FileInfoView.CloudOnlyNote, True, canDownload:=target.CanShowCloudOnly)
+        Assert.IsTrue(view.CanDownload)
+        Dim message As JObject = JObject.Parse(PageMessages.FileInfo(view))
+        Assert.IsTrue(CBool(message("canDownload")))
+        Assert.AreEqual(FileInfoView.CloudOnlyNote, CStr(message("note")))
     End Sub
 
 End Class

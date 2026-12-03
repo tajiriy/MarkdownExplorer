@@ -55,6 +55,15 @@ Namespace Preview
         ''' <summary>クラウドのみのファイル（一覧・索引の属性。中身を読むとダウンロードされる。04 §9）。</summary>
         Public ReadOnly Property IsCloudOnly As Boolean
 
+        ''' <summary>
+        ''' クラウドのみのとき、利用者が押せば、ダウンロードして中身を出せる種類か（Markdown・テキスト・画像・PDF。02 §6.1 の「表示するとダウンロードされます」。M2-37）。
+        ''' </summary>
+        Public ReadOnly Property CanShowCloudOnly As Boolean
+            Get
+                Return Kind = PreviewKind.Markdown OrElse Kind = PreviewKind.Text OrElse Kind = PreviewKind.Image OrElse Kind = PreviewKind.Pdf
+            End Get
+        End Property
+
         ''' <summary>ショートカット（拡張子が .lnk。M2-30a）。</summary>
         Public ReadOnly Property IsShortcut As Boolean
             Get

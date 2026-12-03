@@ -7,7 +7,7 @@ Namespace Documents
     ''' プレビュー・ビューワのページ（<c>Assets/web/app.js</c>）とホストの間のメッセージ（JSON。04 §7、M2-19）。ホストからは <c>render</c>（本文の HTML）・
     ''' <c>notice</c>（知らせの文字）・<c>clear</c>、ページからは <c>ready</c>（準備ができた）・<c>csp</c>（CSP で止めたもの。M2-21）・<c>painted</c>・
     ''' <c>diagrams</c>（表示の時間。M2-19a）・<c>link</c>（リンクのクリック）・<c>navigate</c>（マウスのサイドボタン。M2-26）・<c>open</c>（ファイル情報の
-    ''' 「開く」。M2-30）を送る。ホストからは、ほかに <c>fileinfo</c>（ファイル情報。M2-30）・<c>text</c>（テキスト・コード。M2-32）・<c>image</c>（画像。M2-33）・<c>folder</c>（フォルダの中身。M2-36）を送る。
+    ''' 「開く」。M2-30）・<c>download</c>（ファイル情報の「表示する〔ダウンロードされます〕」。M2-37）を送る。ホストからは、ほかに <c>fileinfo</c>（ファイル情報。M2-30）・<c>text</c>（テキスト・コード。M2-32）・<c>image</c>（画像。M2-33）・<c>folder</c>（フォルダの中身。M2-36）を送る。
     ''' </summary>
     Public NotInheritable Class PageMessages
 
@@ -74,13 +74,14 @@ Namespace Documents
 
         ''' <summary>
         ''' ファイル情報を出す（02 §6.1。M2-30）。ページは項目を文字として出し、アイコンは PNG の data: URL のときだけ出す。「開く」を押すと、ページは
-        ''' <c>open</c> を返す。
+        ''' <c>open</c> を、「表示する（ダウンロードされます）」を押すと <c>download</c> を返す（M2-37）。
         ''' </summary>
         Public Shared Function FileInfo(view As Preview.FileInfoView) As String
             If view Is Nothing Then Throw New ArgumentNullException(NameOf(view))
             Return Serialize(New JObject From {
                 {"type", "fileinfo"}, {"name", view.Name}, {"typeName", view.TypeName}, {"size", view.SizeLabel}, {"modified", view.Modified},
-                {"location", view.Location}, {"linkTarget", view.LinkTarget}, {"icon", view.Icon}, {"note", view.Note}, {"canOpen", view.CanOpen}})
+                {"location", view.Location}, {"linkTarget", view.LinkTarget}, {"icon", view.Icon}, {"note", view.Note}, {"canOpen", view.CanOpen},
+                {"canDownload", view.CanDownload}})
         End Function
 
         ''' <summary>

@@ -264,6 +264,15 @@
       note.textContent = text(message.note);
       content.appendChild(note);
     }
+    if (message.canDownload === true) {
+      // クラウドのみのファイルを、ダウンロードして表示する（M2-37。何を出すかはホストが決める）
+      const download = document.createElement('button');
+      download.type = 'button';
+      download.className = 'file-info-download';
+      download.textContent = '表示する（ダウンロードされます）';
+      download.addEventListener('click', function () { window.chrome.webview.postMessage({ type: 'download' }); });
+      content.appendChild(download);
+    }
     if (message.canOpen === true) {
       const button = document.createElement('button');
       button.type = 'button';
