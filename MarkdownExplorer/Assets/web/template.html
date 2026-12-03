@@ -2,14 +2,17 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<!-- プレビュー・ビューワのページ（04 §7）。アプリの資産として https://app.mdexplorer.example/ から読み込む（M2-05）。本文の表示（スタイル・スクリプト）は M2-19。
+<!-- プレビュー・ビューワのページ（04 §7）。アプリの資産として https://app.mdexplorer.example/ から読み込む（M2-05）。本文はホストからのメッセージで差し込む（M2-19）。
      CSP（04 §7。M2-24）: スクリプトはアプリの資産だけ（インライン・外部・イベント属性は動かない）。スタイルはアプリの資産とインライン（KaTeX・Mermaid の出力、
      表の列の寄せ）。画像はアプリの資産・ローカルファイル・表示中のファイル・data: だけ（外部の画像を設定で許すのは M2-28）。フォントはアプリの資産だけ。
      ほか（接続・フレーム・オブジェクト・フォームの送り先・base）は許さない。 -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src https://app.mdexplorer.example; style-src https://app.mdexplorer.example 'unsafe-inline'; img-src https://app.mdexplorer.example https://file.mdexplorer.example https://view.mdexplorer.example data:; font-src https://app.mdexplorer.example; base-uri 'none'; form-action 'none'">
 <title>MarkdownExplorer</title>
+<link rel="stylesheet" href="css/github-markdown-light.css">
+<link rel="stylesheet" href="app.css">
+<script src="app.js" defer></script>
 </head>
 <body>
-<main id="content"></main>
+<main id="content" class="markdown-body"></main>
 </body>
 </html>

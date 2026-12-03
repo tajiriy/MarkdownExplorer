@@ -1,4 +1,6 @@
-﻿Imports MarkdownExplorer.Core.Logging
+﻿Imports MarkdownExplorer.Core.Documents
+Imports MarkdownExplorer.Core.FileSystem
+Imports MarkdownExplorer.Core.Logging
 Imports MarkdownExplorer.Platform
 Imports Microsoft.Web.WebView2.Core
 
@@ -13,6 +15,24 @@ Partial Class ExplorerForm
 
     ''' <summary>プレビューの Markdown が参照する画像（M2-07。クラウドのみの画像はダウンロードさせない）と、表示中のファイル自体（M2-07a）の配信。</summary>
     Private _previewFiles As LocalFileServer
+
+    ''' <summary>プレビューのページとのやり取り（M2-19）。</summary>
+    Private _previewPage As MarkdownPage
+
+    ''' <summary>プレビューに出している（読み込み中を含む）文書のパス。なければ Nothing。</summary>
+    Private _previewPath As String
+
+    ''' <summary>
+    ''' 今の文書を一時的な理由（時間切れ・ロック・アクセス拒否・切断など）で読めなかった。同じ項目を選んだままでも、次の選択の通知（一覧の読み直し・F5）で
+    ''' 読み直す。
+    ''' </summary>
+    Private _previewRetry As Boolean
+
+    ''' <summary>プレビューの読み込みの番号（選択が変わったら進める。古い読み込みの結果は出さない）。</summary>
+    Private _previewVersion As Integer
+
+    ''' <summary>プレビューする Markdown の大きさの上限（02 §6.1。設定〔M3-38〕は後で足す）。</summary>
+    Private Const PreviewMaxBytes As Long = 1024L * 1024
 
     ''' <summary>プレビューの代わりに出す案内の種類（M2-02・M2-03。文言はデザイナの Label に置く）。</summary>
     Private Enum PreviewGuideKind
@@ -48,10 +68,13 @@ Partial Class ExplorerForm
             _previewGuard = New WebViewGuard(PreviewView, "プレビュー", AddressOf OnPreviewLinkRequested, AddressOf OnPreviewUnusable)
             _previewFiles = New LocalFileServer(PreviewView.CoreWebView2, "プレビュー", AppServices.PreviewReads, New FileAttributesReader(), allowCloudDownload:=False)
             _previewGuard.ViewNavigationAllowed = AddressOf _previewFiles.IsViewDocument
-            ' 本文を差し込む入れ物を読み込んでおく（本文の表示は M2-19）
+            _previewPage = New MarkdownPage(PreviewView.CoreWebView2, "プレビュー")
+            ' 本文を差し込む入れ物を読み込んでおく（本文はページの準備ができてから届く）
             PreviewView.CoreWebView2.Navigate(WebViewGuard.TemplateUri)
             _previewReady = True
             AppServices.Log.Write(LogLevel.Info, "プレビューの WebView2 を用意した（ランタイム " & environment.BrowserVersionString & "）")
+            ' 用意する前に選んでいた項目を出す
+            UpdatePreviewForSelection()
         Catch ex As WebView2RuntimeNotFoundException
             ' ランタイムがない（02 §1、M2-02）。プレビューの代わりに入手方法を案内する（ほかの機能はそのまま使える）
             AppServices.Log.Write(LogLevel.Warning, "WebView2 ランタイムが見つからないので、プレビューを使えない", ex)
@@ -125,6 +148,112 @@ Partial Class ExplorerForm
             SearchBox.Focus()
             SearchBox.Select(SearchBox.TextLength, 0)
         End If
+    End Sub
+
+    ''' <summary>
+    ''' 選択に合わせてプレビューを出す（M2-19 の最小の流れ。提供者の選択・選択後の待ち・中断は M2-29）。Markdown の項目が 1 件だけ選ばれていれば、その文書を
+    ''' 出す。選んだ項目が変わっていなければ読み直さない（フォルダの変更の監視で一覧を読み直すと、選択を戻すときに選択の変更が届くので、書き続けられる
+    ''' ファイルがあるフォルダでちらつかないように）。
+    ''' </summary>
+    Private Sub UpdatePreviewForSelection()
+        If Not _previewReady OrElse _previewPage Is Nothing OrElse IsDisposed Then Return
+        Dim path As String = SelectedPreviewPath()
+        If path IsNot Nothing AndAlso Not IsMarkdownPath(path) Then path = Nothing
+        If Not _previewRetry AndAlso String.Equals(path, _previewPath, StringComparison.OrdinalIgnoreCase) Then Return
+        _previewRetry = False
+        _previewPath = path
+        _previewVersion += 1
+        If path Is Nothing Then
+            _previewFiles.DocumentPath = Nothing
+            _previewPage.Clear()
+            Return
+        End If
+        LoadPreview(path, _previewVersion)
+    End Sub
+
+    ''' <summary>1 件だけ選んだファイル（フォルダ・見出しの行は除く）のパス。なければ Nothing。</summary>
+    Private Function SelectedPreviewPath() As String
+        If ItemList.SelectedIndices.Count <> 1 Then Return Nothing
+        Dim index As Integer = ItemList.SelectedIndices(0)
+        If IsShowingResults Then
+            If index >= _resultRows.Count Then Return Nothing
+            Dim row As Core.Search.SearchResultRow = _resultRows(index)
+            If row.Kind = Core.Search.SearchRowKind.Header OrElse row.IsFolder Then Return Nothing
+            Return row.FullPath
+        End If
+        If _contents Is Nothing OrElse index >= _contents.Entries.Count Then Return Nothing
+        Dim entry As FileEntry = _contents.Entries(index)
+        If entry.IsDirectory Then Return Nothing
+        Return IO.Path.Combine(_contents.Path, entry.Name)
+    End Function
+
+    ''' <summary>Markdown の拡張子（設定）のファイルか。</summary>
+    Private Shared Function IsMarkdownPath(path As String) As Boolean
+        Dim dot As Integer = path.LastIndexOf("."c)
+        If dot < 0 OrElse dot < path.LastIndexOf("\"c) Then Return False
+        Dim extension As String = path.Substring(dot)
+        Return AppServices.Settings.General.MarkdownExtensions.Any(Function(candidate) String.Equals(candidate, extension, StringComparison.OrdinalIgnoreCase))
+    End Function
+
+    ''' <summary>
+    ''' 文書を読み（場所ごとの関所を通して、UI スレッドの外で）、変換・URL の書き換え・サニタイズ（UI スレッドの外で）をして、ページに出す（04 §7）。
+    ''' 外部の画像は読み込まない（05 §3 の Q8。プレビューは選んだだけなので）。読み込みの途中で選択が変わったら、結果は出さない。
+    ''' </summary>
+    Private Async Sub LoadPreview(path As String, version As Integer)
+        Try
+            Dim reader As New FileAttributesReader()
+            Dim result As GateResult(Of DocumentRead) =
+                Await AppServices.PreviewReads.RunAsync(path, Function() DocumentReader.Read(path, reader, PreviewMaxBytes, allowCloudDownload:=False))
+            If IsDisposed OrElse version <> _previewVersion Then Return
+            Select Case result.Outcome
+                Case GateOutcome.TimedOut, GateOutcome.Busy
+                    ShowPreviewNotice(version, "時間内に読めませんでした（ネットワークの場所が応答しません）。", retry:=True)
+                    Return
+            End Select
+            Dim read As DocumentRead = result.Value
+            Select Case read.Kind
+                Case DocumentReadKind.TooLarge
+                    ShowPreviewNotice(version, "大きいので、プレビューしません（" & SizeText.FormatTotal(read.Size) & "。プレビューは 1 MB まで）。")
+                    Return
+                Case DocumentReadKind.CloudOnly
+                    ShowPreviewNotice(version, "クラウドのみのファイルです。プレビューではダウンロードしません。")
+                    Return
+                Case DocumentReadKind.NotText
+                    ShowPreviewNotice(version, "文字のファイルではないので、プレビューしません。")
+                    Return
+                Case DocumentReadKind.NotFile
+                    ShowPreviewNotice(version, "ファイルではないので、プレビューしません。")
+                    Return
+            End Select
+            Dim hardLineBreaks As Boolean = AppServices.Settings.Viewer.HardLineBreaks
+            Dim html As String = Await Task.Run(Function() MarkdownConverter.ToSafeHtml(read.Text, path, allowExternalImages:=False, hardLineBreaks:=hardLineBreaks))
+            If IsDisposed OrElse version <> _previewVersion Then Return
+            ' 本文が参照する画像の判定（UNC の共有）に使うので、ページに出す前に設定する
+            _previewFiles.DocumentPath = path
+            _previewGuard.ResetFailures()
+            _previewPage.Show(html)
+        Catch ex As DocumentTooComplexException
+            ShowPreviewNotice(version, "入れ子が深すぎるので、表示できません。")
+        Catch ex As Exception When LocationChecker.IsExpected(ex)
+            ' 見つからない・アクセス拒否・切断など（想定内）
+            AppServices.Log.Write(LogLevel.Info, "プレビューで読めなかった: " & path & "（" & ex.GetType().Name & "）")
+            ShowPreviewNotice(version, "読めませんでした。" & DocumentReader.FailureText(ex, path), retry:=True)
+        Catch ex As Exception
+            ' 想定外（記録して知らせる。Async Sub の外へ出さない）
+            AppServices.Log.Write(LogLevel.Error, "プレビューを出せなかった: " & path, ex)
+            ShowPreviewNotice(version, "プレビューを出せませんでした（ログを確認してください）。")
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' 今の読み込みのときだけ、知らせを出す（本文の画像の判定の基準は外す）。retry は一時的な失敗のとき True（同じ項目を選んだままでも、次の選択の通知で
+    ''' 読み直す）。
+    ''' </summary>
+    Private Sub ShowPreviewNotice(version As Integer, text As String, Optional retry As Boolean = False)
+        If IsDisposed OrElse version <> _previewVersion OrElse _previewPage Is Nothing Then Return
+        _previewRetry = retry
+        _previewFiles.DocumentPath = Nothing
+        _previewPage.ShowNotice(text)
     End Sub
 
     ''' <summary>WebView2 ランタイムの入手方法のページを、既定のブラウザで開く（利用者が押したときだけ。アプリ自身は通信しない）。</summary>

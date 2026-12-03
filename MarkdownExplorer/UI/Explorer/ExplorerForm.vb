@@ -724,11 +724,17 @@ Public Class ExplorerForm
         If _selectionUpdatePending OrElse Not IsHandleCreated Then Return
         _selectionUpdatePending = True
         Try
-            BeginInvoke(New MethodInvoker(AddressOf UpdateSelectionLabel))
+            BeginInvoke(New MethodInvoker(AddressOf OnSelectionSettled))
         Catch ex As InvalidOperationException
             ' 閉じる途中でハンドルがなくなった
             _selectionUpdatePending = False
         End Try
+    End Sub
+
+    ''' <summary>選択が落ち着いた（1 回の操作でまとめて 1 回）。ステータスバーとプレビューを合わせる（M2-19）。</summary>
+    Private Sub OnSelectionSettled()
+        UpdateSelectionLabel()
+        UpdatePreviewForSelection()
     End Sub
 
     ''' <summary>

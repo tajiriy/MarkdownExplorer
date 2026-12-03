@@ -1,0 +1,63 @@
+/* プレビュー・ビューワのページの、アプリ独自のスタイル（M2-19）。本文の見た目は github-markdown-css（css/github-markdown-light.css）。 */
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background-color: #ffffff;
+}
+
+/* 本文の余白（プレビューは狭いので、GitHub より小さめ） */
+.markdown-body {
+  box-sizing: border-box;
+  min-width: 200px;
+  padding: 16px 20px 32px;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", "Yu Gothic UI", Meiryo, Helvetica, Arial, sans-serif;
+}
+
+/* 表示できないときの知らせ */
+.notice {
+  padding: 16px 20px;
+  color: #59636e;
+  font-family: "Segoe UI", "Yu Gothic UI", Meiryo, sans-serif;
+  font-size: 13px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  /* 長いパスも折り返す */
+  overflow-wrap: anywhere;
+}
+
+/* アラートのアイコン（題名は文字だけで出すので、CSS で付ける。M2-10a） */
+.markdown-body .markdown-alert .markdown-alert-title::before {
+  display: inline-block;
+  width: 1.2em;
+  margin-right: 6px;
+  text-align: center;
+  font-weight: normal;
+}
+.markdown-body .markdown-alert.markdown-alert-note .markdown-alert-title::before { content: "\24D8"; }
+.markdown-body .markdown-alert.markdown-alert-tip .markdown-alert-title::before { content: "\2726"; }
+.markdown-body .markdown-alert.markdown-alert-important .markdown-alert-title::before { content: "\2757"; }
+.markdown-body .markdown-alert.markdown-alert-warning .markdown-alert-title::before { content: "\26A0"; }
+.markdown-body .markdown-alert.markdown-alert-caution .markdown-alert-title::before { content: "\26D4"; }
+
+/* フロントマター（折りたためるメタ情報。M2-13） */
+.markdown-body details.front-matter {
+  margin-bottom: 16px;
+  padding: 4px 12px;
+  border: 1px solid #d1d9e0;
+  border-radius: 6px;
+  color: #59636e;
+  font-size: 85%;
+}
+.markdown-body details.front-matter > summary {
+  cursor: pointer;
+}
+.markdown-body details.front-matter pre {
+  margin: 8px 0 4px;
+}
+
+/* タスクリストのチェックボックスは押せない（サニタイズで disabled にしている） */
+.markdown-body input[type="checkbox"] {
+  pointer-events: none;
+}

@@ -139,6 +139,7 @@
       <SubType>Component</SubType>
     </Compile>
     <Compile Include="UI\Controls\LocalFileServer.vb" />
+    <Compile Include="UI\Controls\MarkdownPage.vb" />
     <Compile Include="UI\Controls\WebViewGuard.vb" />
     <Compile Include="UI\Settings\ISettingsPage.vb" />
     <Compile Include="Platform\FolderPicker.vb" />
