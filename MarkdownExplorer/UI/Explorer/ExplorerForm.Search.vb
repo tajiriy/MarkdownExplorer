@@ -74,9 +74,6 @@ Partial Public Class ExplorerForm
     ''' <summary>候補を作り始めた回数（作っている間に入力が始まったら、古い候補を出さない）。</summary>
     Private _candidatesVersion As Integer
 
-    ''' <summary>候補の場所の有無を確かめるのを待つ上限（ネットワークの場所で長く待たない。超えたら「未接続」とする）。</summary>
-    Private Shared ReadOnly CandidateCheckTimeout As TimeSpan = TimeSpan.FromSeconds(2)
-
     ''' <summary>一覧に出している検索結果を作った入力（検索ボックスの文字。検索結果を出していなければ Nothing。M1-87）。</summary>
     Private _shownQuery As String
 
@@ -959,9 +956,6 @@ Partial Public Class ExplorerForm
         OpenItem(row.FullPath, New FileEntry(row.Name, attributes, row.Size, row.LastWriteTimeUtc), fromSearch:=True)
     End Sub
 
-    ''' <summary>グレーの項目を開く前に、つながるかを確かめるのを待つ上限（02 §2.7 の接続確認と同じ 5 秒）。</summary>
-    Private Shared ReadOnly ReachCheckTimeout As TimeSpan = TimeSpan.FromSeconds(5)
-
     ''' <summary>
     ''' 未接続のルートの項目（グレー。M1-90）は、開く前に UI スレッドの外で、つながるかを確かめる（属性だけを読む。待つのは 5 秒まで）。つながらなければ
     ''' 開かずに、検索結果のまま知らせて False を返す（開いてから、OS の時間切れまで待たせない。07 §1 #83）。ほかの項目はすぐ True。
@@ -975,17 +969,9 @@ Partial Public Class ExplorerForm
         Dim status As LocationStatus = LocationStatus.Unavailable
         _checkingReach = True
         Try
-            ' スレッドを塞がずに待つ（確かめはピンと共有。返らなければ、時間切れで未接続とする）
-            Dim check As Task(Of LocationStatus) = PendingLocationChecks.GetOrAdd(path, Function(key) StartLocationCheck(New FileAttributesReader(), key))
-            Dim finished As Task = Await Task.WhenAny(check, Task.Delay(ReachCheckTimeout))
-            If finished Is check Then
-                If check.Status = TaskStatus.RanToCompletion Then
-                    status = check.Result
-                Else
-                    ' Check は失敗を状態にして返すので、ここに来るのは想定外のとき。記録して、未接続とする
-                    AppServices.Log.Write(LogLevel.Warning, "つながるか確かめられなかった: " & path, check.Exception)
-                End If
-            End If
+            ' スレッドを塞がずに待つ（確かめはサイドバー・候補表示と共有する。返らなければ、時間切れで未接続とする。M2-00a）。グレーの項目は未接続の
+            ' ルートの中なので、ルートの状態を見ずに読みに行く（つながったかを確かめるため）
+            status = (Await AppServices.Locations.CheckAsync(path, LocationProbe.OpenTimeout, readInsideUnavailableRoot:=True)).Status
         Finally
             _checkingReach = False
         End Try
@@ -1380,50 +1366,21 @@ Partial Public Class ExplorerForm
 
     ''' <summary>
     ''' 候補の行の場所の有無を、並べて確かめた行にしてパスで返す（UI スレッドの外で呼ぶ）。
-    ''' 中身は読まないので、クラウドのみのファイルもダウンロードしない。待つのは <see cref="CandidateCheckTimeout"/> まで（時間切れは「未接続」）。
+    ''' 中身は読まないので、クラウドのみのファイルもダウンロードしない。待つのは <see cref="LocationProbe.ListTimeout"/> まで（時間切れは「未接続」）。
     ''' 確かめている途中の場所は、重ねて確かめずに前の確かめを待つ（止まった場所で、塞がれるスレッドを積み上げない）。
     ''' </summary>
     Private Shared Function ResolveCandidateRows(rows As List(Of SearchResultRow)) As Dictionary(Of String, SearchResultRow)
-        Dim reader As New FileAttributesReader()
-        Dim checks As New Dictionary(Of String, Tuple(Of Task(Of SearchResultRow), Boolean))(StringComparer.OrdinalIgnoreCase)
-        ' 索引にない行（確認中）のパス。索引にある行は、時間切れなら索引の情報のまま残す（確かめを足したことで、あるのに「未接続」に替えない）
-        Dim notIndexed As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
-        For Each row As SearchResultRow In rows
-            If row.Status = SearchRowStatus.NotIndexed Then notIndexed.Add(row.FullPath)
-            If checks.ContainsKey(row.FullPath) Then Continue For
-            Dim isFolder As Boolean = row.IsFolder
-            checks(row.FullPath) = Tuple.Create(PendingCandidateChecks.GetOrAdd(row.FullPath, Function(path) StartCandidateCheck(reader, path, isFolder)), isFolder)
-        Next
+        ' 確かめは Core の部品にまとめてある（未接続のルートの中は読まない、確かめている途中の場所は待つ。M2-00a）
+        Dim results As Dictionary(Of String, LocationProbeResult) = AppServices.Locations.Check(rows.Select(Function(row) row.FullPath), LocationProbe.ListTimeout)
         Dim result As New Dictionary(Of String, SearchResultRow)(StringComparer.OrdinalIgnoreCase)
-        If checks.Count = 0 Then Return result
-        Try
-            Task.WaitAll(checks.Values.Select(Function(check) DirectCast(check.Item1, Task)).ToArray(), CandidateCheckTimeout)
-        Catch ex As AggregateException
-            ' CheckCandidate は失敗を状態にして返すので、ここに来るのは想定外のとき。記録して、その行は「未接続」にする
-            AppServices.Log.Write(LogLevel.Warning, "候補の場所を確かめる途中で想定外のエラー", ex)
-        End Try
-        For Each check As KeyValuePair(Of String, Tuple(Of Task(Of SearchResultRow), Boolean)) In checks
-            Dim task As Task(Of SearchResultRow) = check.Value.Item1
-            If task.Status = TaskStatus.RanToCompletion Then
-                result(check.Key) = task.Result
-            ElseIf notIndexed.Contains(check.Key) Then
-                result(check.Key) = SearchResultRow.ForPath(check.Key, check.Value.Item2, SearchRowStatus.Unavailable)
-            End If
+        For Each row As SearchResultRow In rows
+            Dim probe As LocationProbeResult = Nothing
+            If result.ContainsKey(row.FullPath) OrElse Not results.TryGetValue(row.FullPath, probe) Then Continue For
+            ' 索引にある行は、時間切れなら索引の情報のまま残す（確かめを足したことで、あるのに「未接続」に替えない）
+            If probe.TimedOut AndAlso row.Status <> SearchRowStatus.NotIndexed Then Continue For
+            result(row.FullPath) = CandidateRowOf(row.FullPath, row.IsFolder, probe)
         Next
         Return result
-    End Function
-
-    ''' <summary>確かめている途中の候補の場所（パス → 確かめのタスク。アプリで共通）。</summary>
-    Private Shared ReadOnly PendingCandidateChecks As New Concurrent.ConcurrentDictionary(Of String, Task(Of SearchResultRow))(StringComparer.OrdinalIgnoreCase)
-
-    ''' <summary>候補の場所の確かめを始める（終わったら、確かめている途中の場所から外す）。</summary>
-    Private Shared Function StartCandidateCheck(reader As FileAttributesReader, path As String, isFolder As Boolean) As Task(Of SearchResultRow)
-        Dim check As Task(Of SearchResultRow) = Task.Run(Function() CheckCandidate(reader, path, isFolder))
-        check.ContinueWith(
-            Sub(done)
-                DirectCast(PendingCandidateChecks, ICollection(Of KeyValuePair(Of String, Task(Of SearchResultRow)))).Remove(New KeyValuePair(Of String, Task(Of SearchResultRow))(path, check))
-            End Sub, TaskScheduler.Default)
-        Return check
     End Function
 
     ''' <summary>検索結果・候補の行の更新日時の表示（分からなければ空）。</summary>
@@ -1432,35 +1389,20 @@ Partial Public Class ExplorerForm
     End Function
 
     ''' <summary>
-    ''' 候補の場所の有無を確かめる（02 §2.7 の「場所の状態」。M1-98a）。未接続のルートの中なら、属性を読まずに未接続。それ以外は属性を読み、
-    ''' 読めたら大きさ・更新日時も入れる。読めなければ、見分けはピンと同じ <see cref="LocationChecker"/> に寄せる（アクセスを拒否されたら、ある）。
+    ''' 候補の場所の確かめの結果（<see cref="LocationProbe"/>。02 §2.7 の「場所の状態」）を、候補の行にする。読めたら属性・大きさ・更新日時も入れる
+    ''' （アクセスを拒否された場所は、あるが属性は分からない）。
     ''' </summary>
-    Private Shared Function CheckCandidate(reader As FileAttributesReader, path As String, isFolder As Boolean) As SearchResultRow
-        Try
-            Dim service As IndexService = AppServices.Index
-            If service IsNot Nothing AndAlso service.IsInUnavailableRoot(path) Then Return SearchResultRow.ForPath(path, isFolder, SearchRowStatus.Unavailable)
-            Dim failure As Exception
-            Try
-                Dim entry As FileEntry = reader.GetEntry(path)
-                ' 読んだ属性（クラウドのみなど）を行に持たせる（アイコンを取るときに、クラウドのみのファイルに触れないように）
-                Return SearchResultRow.ForEntry(path, entry)
-            Catch ex As Exception When LocationChecker.IsExpected(ex)
-                ' 見つからない・切断・アクセス拒否・パスの形が不正など。その失敗から見分ける（パスは読み直さない）
-                failure = ex
-            End Try
-            Select Case LocationChecker.Classify(reader, path, failure)
-                Case LocationStatus.Available
-                    Return SearchResultRow.ForPath(path, isFolder, SearchRowStatus.Normal)
-                Case LocationStatus.Missing
-                    Return SearchResultRow.ForPath(path, isFolder, SearchRowStatus.Missing)
-                Case Else
-                    Return SearchResultRow.ForPath(path, isFolder, SearchRowStatus.Unavailable)
-            End Select
-        Catch ex As Exception
-            ' 想定外。記録して「未接続」にし、ほかの候補は出す（ここで投げると、待っている Task.WaitAll が例外になり、候補がすべて出なくなる）
-            AppServices.Log.Write(LogLevel.Warning, "候補の場所を確かめられなかった: " & path, ex)
-            Return SearchResultRow.ForPath(path, isFolder, SearchRowStatus.Unavailable)
-        End Try
+    Private Shared Function CandidateRowOf(path As String, isFolder As Boolean, probe As LocationProbeResult) As SearchResultRow
+        Select Case probe.Status
+            Case LocationStatus.Available
+                ' 読んだ属性（クラウドのみなど）を行に持たせる（アイコンを取るときに、クラウドのみのファイルに触れないように）。アクセスを拒否された
+                ' 場所は、あるが属性は分からない
+                Return If(probe.Entry IsNot Nothing, SearchResultRow.ForEntry(path, probe.Entry), SearchResultRow.ForPath(path, isFolder, SearchRowStatus.Normal))
+            Case LocationStatus.Missing
+                Return SearchResultRow.ForPath(path, isFolder, SearchRowStatus.Missing)
+            Case Else
+                Return SearchResultRow.ForPath(path, isFolder, SearchRowStatus.Unavailable)
+        End Select
     End Function
 
     ''' <summary>text を、強調する範囲だけ太字・強調の色で、x から左詰めに描く。描き終えた右端を返す。</summary>

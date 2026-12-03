@@ -1,4 +1,5 @@
-﻿Imports MarkdownExplorer.Core.Index
+﻿Imports MarkdownExplorer.Core.FileSystem
+Imports MarkdownExplorer.Core.Index
 Imports MarkdownExplorer.Core.Logging
 Imports MarkdownExplorer.Core.QuickAccess
 Imports MarkdownExplorer.Core.Search
@@ -30,6 +31,20 @@ Friend NotInheritable Class AppServices
 
     ''' <summary>設定が壊れていた・読めなかったので、既定値で起動した（ルートの設定が不確か。04 §4.6）。</summary>
     Private Shared _settingsUncertain As Boolean
+
+    ''' <summary>場所の状態の確かめ（02 §2.7、M2-00a）。アプリで 1 つを共有する（確かめている途中の場所を、画面をまたいで重ねて確かめない）。</summary>
+    Private Shared ReadOnly LocationsHolder As New Lazy(Of LocationProbe)(
+        Function()
+            Dim reader As New FileAttributesReader()
+            Return New LocationProbe(reader, reader, Function(path) _index IsNot Nothing AndAlso _index.IsInUnavailableRoot(path), Log)
+        End Function)
+
+    ''' <summary>場所の状態の確かめ（サイドバー・候補表示・開く前の確かめ。どのスレッドから使ってもよい）。</summary>
+    Friend Shared ReadOnly Property Locations As LocationProbe
+        Get
+            Return LocationsHolder.Value
+        End Get
+    End Property
 
     ''' <summary>名前索引のサービス（<see cref="StartIndex"/> の前は Nothing。索引は、読み込みが済むまで <see cref="IndexService.Store"/> が Nothing）。</summary>
     Friend Shared ReadOnly Property Index As IndexService
