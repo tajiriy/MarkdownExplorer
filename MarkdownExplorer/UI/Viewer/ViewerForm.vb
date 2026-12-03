@@ -558,9 +558,12 @@ Public Class ViewerForm
                 Return AddressOf FindNext
             Case Keys.Shift Or Keys.F3
                 Return AddressOf FindPrevious
+            Case Keys.F11
+                Return AddressOf ToggleFocusMode
             Case Keys.Escape
-                ' ページ内検索を開いているときだけ（閉じる）
+                ' ページ内検索を開いていれば閉じ、集中モードなら抜ける（どちらでもなければ何もしない）
                 If FindStrip.Visible Then Return AddressOf HideFind
+                If _focusMode Then Return AddressOf ExitFocusMode
         End Select
         Return Nothing
     End Function
@@ -617,6 +620,59 @@ Public Class ViewerForm
         Else
             Focus()
         End If
+    End Sub
+
+    ' ---- 集中モード（02 §7.4・03 §5.2。M2-48a） ----
+
+    ''' <summary>集中モード中か。</summary>
+    Private _focusMode As Boolean
+
+    ''' <summary>集中モードに入る前のパネルの表示（抜けたら戻す）。</summary>
+    Private _filePanelBeforeFocus As Boolean
+    Private _tocPanelBeforeFocus As Boolean
+
+    ''' <summary>集中モードを切り替える（F11）。</summary>
+    Private Sub ToggleFocusMode()
+        If _focusMode Then
+            ExitFocusMode()
+        Else
+            EnterFocusMode()
+        End If
+    End Sub
+
+    ''' <summary>
+    ''' 集中モードに入る（02 §7.4）。左右のパネル・ツールバー・ステータスバーを隠し、本文だけを出す（ページ内検索のバーは、出していればそのまま）。
+    ''' ウィンドウの大きさは変えない。
+    ''' </summary>
+    Private Sub EnterFocusMode()
+        If IsDisposed OrElse _focusMode Then Return
+        _focusMode = True
+        _filePanelBeforeFocus = Not MainSplit.Panel1Collapsed
+        _tocPanelBeforeFocus = Not ContentSplit.Panel2Collapsed
+        SuspendLayout()
+        Try
+            SetFilePanelVisible(False)
+            SetTocPanelVisible(False)
+            ViewerToolStrip.Visible = False
+            StatusBar.Visible = False
+        Finally
+            ResumeLayout()
+        End Try
+    End Sub
+
+    ''' <summary>集中モードを抜ける（Esc・F11）。ツールバー・ステータスバーを出し、パネルを入る前の表示に戻す。</summary>
+    Private Sub ExitFocusMode()
+        If IsDisposed OrElse Not _focusMode Then Return
+        _focusMode = False
+        SuspendLayout()
+        Try
+            ViewerToolStrip.Visible = True
+            StatusBar.Visible = True
+        Finally
+            ResumeLayout()
+        End Try
+        SetFilePanelVisible(_filePanelBeforeFocus)
+        SetTocPanelVisible(_tocPanelBeforeFocus)
     End Sub
 
     ' ---- ページ内検索（02 §7.4・03 §5.2。M2-47） ----
