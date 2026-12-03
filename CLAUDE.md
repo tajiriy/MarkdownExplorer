@@ -11,7 +11,7 @@ MarkdownExplorer は、快適なファイルエクスプローラと Markdown �
 - Markdown は選ぶだけでプレビューし、ダブルクリックで専用のビューワで読む。`.md` を関連付けて、単体の Markdown ビューワとしても使う
 - 個人用のツール。常駐しない、管理者権限は不要、外部と通信しない、zip 展開で配布する
 
-**現状（2026-12-02）:** M0 の技術検証（T1〜T8）が終わり、main にマージした。結果は `docs/05-roadmap.md` §1、Claude の判断は `docs/07-decision-log.md` §1、ユーザーに頼む実機での確認は同 §3、ユーザーの判断を待つ論点は同 §4。M1（`docs/06-tasks.md` §4。ブランチ `m1-core`）を進めている。進み具合は 06 の「状態」列。
+**現状（2026-12-03）:** M0（技術検証）と M1（索引・検索・クイックアクセス・設定画面〔索引〕・初回セットアップ）が終わり、それぞれマイルストーンのレビューを経て main にマージした。結果は `docs/05-roadmap.md` §1、Claude の判断は `docs/07-decision-log.md` §1、ユーザーに頼む実機での確認は同 §3、ユーザーの判断を待つ論点は同 §4。M2（`docs/06-tasks.md` §5。ブランチ `m2-preview`）を進めている。最初に §5.0（M1 のレビューからの申し送り）を片付ける。進み具合は 06 の「状態」列。
 
 ## 仕様書（実装の前に必ず読む）
 
@@ -46,7 +46,7 @@ MarkdownExplorer は、快適なファイルエクスプローラと Markdown �
 ```
 
 - 本体は旧形式（非 SDK 形式）の vbproj なので、`dotnet build` ではなく Visual Studio の MSBuild でビルドする。`build.ps1` が vswhere で環境内の最新の MSBuild を見つける。MSBuild や vstest.console.exe を直接呼ばず、`build.ps1` を使う。
-- 単体テストは、`MarkdownExplorer.Tests/MarkdownExplorer.Tests.vbproj` ができたら `build.ps1` が自動で実行する（Visual Studio 同梱の `vstest.console.exe`、64bit のプロセス）。まだないうちは省略される。
+- 単体テストは `MarkdownExplorer.Tests/MarkdownExplorer.Tests.vbproj` を `build.ps1` が実行する（Visual Studio 同梱の `vstest.console.exe`、64bit のプロセス。実行した件数は、画面の出力ではなく TRX の集計で確かめる）。
 - Windows PowerShell 5.1 と PowerShell 7 のどちらでも動く。
 - 技術検証のコード（`spikes/`。M0 で作る検証用の小さなプログラム）は本体とは別扱いにする。本体のソリューションに含めず、`build.ps1` の対象外とし、Visual Studio の MSBuild（`build.ps1` と同じく vswhere で見つける）で直接ビルドしてよい。ビルドの方法は `spikes/README.md` に書く。
 - ビルドが MSB3027 / MSB3021（exe がロックされてコピーできない）で失敗したら、起動中の `MarkdownExplorer.exe` が原因。コードの問題ではない。動作確認で自分が起動したものなら終了させ、そうでなければユーザーにアプリの終了を頼む。
@@ -83,17 +83,18 @@ MarkdownExplorer は、快適なファイルエクスプローラと Markdown �
 | パス | 内容 |
 |---|---|
 | `MarkdownExplorer.slnx` | ソリューション |
-| `MarkdownExplorer/` | 本体（WinForms / 旧形式 vbproj / net48）。エントリポイントは `My.MyApplication` → `App\HostForm`（常に非表示のメインフォーム。04 §10）→ `UI\Explorer\ExplorerForm` |
+| `MarkdownExplorer/` | 本体（WinForms / 旧形式 vbproj / net48）。エントリポイントは `My.MyApplication` → `App\HostForm`（常に非表示のメインフォーム。04 §10）→ `UI\Explorer\ExplorerForm`。`App/`（起動・サービスの組み立て）、`UI/Explorer|Settings|Controls/`、`Platform/`（P/Invoke・COM・OS の実装） |
+| `MarkdownExplorer.Core/` | UI に依存しないロジック（VB / netstandard2.0 / SDK 形式）。`Index/`（名前索引・スキャン・変更監視・索引のサービス）、`Search/`、`QuickAccess/`、`Rules/`（除外ルール）、`Settings/`、`FileSystem/`、`Storage/`、`Logging/` |
+| `MarkdownExplorer.Tests/` | Core の単体テスト・性能テスト（VB / net48。MSTest）。ソリューションに入っている |
 | `docs/` | 仕様書 |
 | `spikes/` | 技術検証のコード（M0 で作る）。本体のソリューションに含めず、`build.ps1` の対象外 |
 | `build.ps1` | ビルドと単体テスト |
 | `release.ps1` | GitHub リリースの作成 |
 
-予定している構成（04 §3）:
+構成の決まり（04 §3）:
 
-- `MarkdownExplorer/`: UI・起動・Windows 連携（`App/`、`UI/Explorer|Viewer|Settings|Controls/`、`Platform/`、`Assets/web/`）
-- `MarkdownExplorer.Core/`: UI に依存しないロジック（VB / netstandard2.0 / SDK 形式）。索引、除外ルール、検索、本文索引、クイックアクセス、Markdown 変換、設定
-- `MarkdownExplorer.Tests/`: Core の単体テスト・性能テスト（VB / net48）。`build.ps1` はこの名前と場所を前提にしている。作ったらソリューションに追加する
+- M2 以降で足すもの: 本体の `UI/Viewer/`・`Assets/web/`（WebView2 の資産）、Core の本文索引・Markdown 変換
+- `MarkdownExplorer.Tests/` の名前と場所は、`build.ps1` が前提にしている
 - ファイル列挙や変更監視などの OS に依存する部分は、Core にインターフェイスを置き、実装は本体の `Platform/` に置く（テストでは偽物を差し込む）
 - COM interop は C# のライブラリに分けず、VB で `Platform/` に書く（05 §3 の Q7。技術検証 T5・T6）
 
