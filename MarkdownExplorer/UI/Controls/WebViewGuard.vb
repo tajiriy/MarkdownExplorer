@@ -141,8 +141,14 @@ Friend NotInheritable Class WebViewGuard
     End Sub
 
     Private Sub OnNewWindowRequested(sender As Object, e As CoreWebView2NewWindowRequestedEventArgs)
-        ' 新しいウィンドウ（ポップアップの WebView2）は開かせない（守りが効かないため）
+        ' 新しいウィンドウ（ポップアップの WebView2）は開かせない（守りが効かないため）。リンクの規則に回すのは、利用者の操作（クリックなど）によるものだけ
+        ' （遷移と同じ。WebView2 はポップアップを止めないので、PDF の中のスクリプトなどの、クリックなしの要求で外のブラウザや新しいビューワを開かない。
+        ' M2 のレビュー）
         e.Handled = True
+        If Not e.IsUserInitiated Then
+            AppServices.Log.Write(LogLevel.Info, _name & ": 利用者の操作でない新しいウィンドウの要求を開かなかった: " & Shorten(e.Uri))
+            Return
+        End If
         AppServices.Log.Write(LogLevel.Info, _name & ": 新しいウィンドウを開かせず、リンクの規則に回した: " & Shorten(e.Uri))
         PostLink(e.Uri)
     End Sub
