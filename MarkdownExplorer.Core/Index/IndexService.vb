@@ -400,6 +400,80 @@ Namespace Index
             QueueRescans({root}, ignoreBackoff:=True)
         End Sub
 
+        ''' <summary>
+        ''' 設定画面の「再スキャン」（02 §2.6、M1-102）: root をすぐに再スキャンする（期限・失敗の間隔によらない）。設定の差し替えで「次の起動時」を
+        ''' 選んだルートも、求められたのでスキャンする。つながっていない・更新を止めている間・設定にないルートは何もしない（画面では押せない）。
+        ''' ルートはパスで突き合わせる（設定の別の写しを渡してよい）。
+        ''' </summary>
+        Public Sub RescanNow(root As IndexRoot)
+            If root Is Nothing Then Throw New ArgumentNullException(NameOf(root))
+            Dim key As String = RootPath.Normalize(root.Path)
+            Dim monitor As RootConnectionMonitor = Connections
+            If key Is Nothing OrElse monitor Is Nothing Then Return
+            SyncLock _gate
+                If _layout Is Nothing Then Return
+                Dim current As IndexRoot = _layout.OwnerOf(key)
+                If current Is Nothing OrElse Not String.Equals(_layout.PathOf(current), key, StringComparison.OrdinalIgnoreCase) Then Return
+                ' つながっていなければ、延期の印も残す（何もしない）
+                If monitor.StateOf(current) <> RootConnectionState.Connected Then Return
+                _deferred.Remove(key)
+            End SyncLock
+            QueueRescans({root}, ignoreBackoff:=True)
+        End Sub
+
+        ''' <summary>
+        ''' すべて再構築（02 §2.6、M1-102）: つながっているルートの項目を消して、空からスキャンし直す（終わるまで、そのルートの項目は検索に出ない）。
+        ''' 未接続のルートの項目は残し、つながったときに方針どおりスキャンする。「次の起動時」を選んだルートもスキャンする。作業のスレッドで行うので、
+        ''' 待たずに戻る（走っているスキャンがあれば、その後に始める）。更新を止めている間は何もしない。
+        ''' </summary>
+        Public Sub RebuildAll()
+            Enqueue(New WorkItem(Sub() RebuildAllCore(_cancel.Token)))
+        End Sub
+
+        Private Sub RebuildAllCore(token As CancellationToken)
+            Dim monitor As RootConnectionMonitor = Connections
+            If monitor Is Nothing Then Return
+            Dim targets As New List(Of IndexRoot)()
+            Dim ids As New Dictionary(Of String, UShort)(StringComparer.OrdinalIgnoreCase)
+            Dim kept As Integer = 0
+            SyncLock _gate
+                If _layout Is Nothing Then Return
+                For Each root As IndexRoot In _roots
+                    Dim key As String = _layout.PathOf(root)
+                    Dim rootId As UShort
+                    If Not root.Enabled OrElse Not _rootIds.TryGetValue(key, rootId) Then Continue For
+                    If monitor.StateOf(root) <> RootConnectionState.Connected Then
+                        kept += 1
+                        Continue For
+                    End If
+                    _deferred.Remove(key)
+                    targets.Add(root)
+                    ids(key) = rootId
+                    ' 終える前に止まった（終了など）ら、次の起動でスキャンし直すよう、設定のハッシュを空にしておく（件数は進捗の見込みに残す）
+                    Dim before As SnapshotRoot = Nothing
+                    If _snapshotRoots.TryGetValue(key, before) Then
+                        _snapshotRoots(key) = New SnapshotRoot(rootId, key, String.Empty, before.LastScanUtc, before.ScanDuration, before.EntryCount)
+                    End If
+                Next
+            End SyncLock
+            Dim store As IndexStore = Me.Store
+            For Each pair As KeyValuePair(Of String, UShort) In ids
+                ' 終了するなら、ここでやめる（消していないルートの項目は残る。ハッシュは空なので、次の起動でスキャンし直す）
+                token.ThrowIfCancellationRequested()
+                Dim folder As String = pair.Key
+                Dim rootId As UShort = pair.Value
+                store.Submit(
+                    Sub(index)
+                        Dim entry As Integer = index.Find(-1, folder)
+                        If entry >= 0 AndAlso index.GetRootId(entry) = rootId Then index.Delete(entry)
+                    End Sub).GetAwaiter().GetResult()
+            Next
+            _log.Write(LogLevel.Info, String.Format(Globalization.CultureInfo.InvariantCulture, "すべて再構築: {0} 個のルートを空からスキャンし直す（未接続の {1} 個は項目を残す）",
+                                                    targets.Count, kept))
+            RaiseStatusChanged()
+            If targets.Count > 0 Then RunRescans(targets, token)
+        End Sub
+
         Private Sub Enqueue(item As WorkItem)
             Interlocked.Increment(_busy)
             Try
@@ -697,7 +771,12 @@ Namespace Index
             Next
             For Each key As String In cancelled
                 Dim root As IndexRoot = layout.OwnerOf(key)
-                If root IsNot Nothing AndAlso String.Equals(layout.PathOf(root), key, StringComparison.OrdinalIgnoreCase) Then toScan.Add(root)
+                If root Is Nothing OrElse Not String.Equals(layout.PathOf(root), key, StringComparison.OrdinalIgnoreCase) Then Continue For
+                ' 差し替えのために止めた再スキャンは、必ずやり直す（「次の起動時」で延期にしても。すべて再構築で項目を消した後なら、消えたままにしない）
+                SyncLock _gate
+                    _deferred.Remove(key)
+                End SyncLock
+                toScan.Add(root)
             Next
             QueueRescans(toScan.Distinct(), ignoreBackoff:=True)
             _log.Write(LogLevel.Info, String.Format(Globalization.CultureInfo.InvariantCulture, "索引の設定を差し替えた: ルート {0} 個（新しい {1}・変わった {2}・外した {3}）、{4}",

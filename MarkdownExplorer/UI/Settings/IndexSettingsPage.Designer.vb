@@ -38,6 +38,8 @@ Partial Class IndexSettingsPage
         Me.HiddenColumn = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
         Me.RootButtonsPanel = New System.Windows.Forms.Panel()
         Me.RemoveRootButton = New System.Windows.Forms.Button()
+        Me.RescanRootButton = New System.Windows.Forms.Button()
+        Me.RebuildAllButton = New System.Windows.Forms.Button()
         Me.RootEditorGroup = New System.Windows.Forms.GroupBox()
         Me.DepthCheckBox = New System.Windows.Forms.CheckBox()
         Me.DepthUpDown = New System.Windows.Forms.NumericUpDown()
@@ -179,7 +181,7 @@ Partial Class IndexSettingsPage
         'PathColumn
         '
         Me.PathColumn.Text = "パス"
-        Me.PathColumn.Width = 190
+        Me.PathColumn.Width = 170
         '
         'KindColumn
         '
@@ -214,6 +216,8 @@ Partial Class IndexSettingsPage
         'RootButtonsPanel
         '
         Me.RootButtonsPanel.Controls.Add(Me.RemoveRootButton)
+        Me.RootButtonsPanel.Controls.Add(Me.RescanRootButton)
+        Me.RootButtonsPanel.Controls.Add(Me.RebuildAllButton)
         Me.RootButtonsPanel.Dock = System.Windows.Forms.DockStyle.Bottom
         Me.RootButtonsPanel.Location = New System.Drawing.Point(3, 193)
         Me.RootButtonsPanel.Name = "RootButtonsPanel"
@@ -229,6 +233,27 @@ Partial Class IndexSettingsPage
         Me.RemoveRootButton.TabIndex = 0
         Me.RemoveRootButton.Text = "選んだルートを外す"
         Me.RemoveRootButton.UseVisualStyleBackColor = True
+        '
+        'RescanRootButton
+        '
+        Me.RescanRootButton.Enabled = False
+        Me.RescanRootButton.Location = New System.Drawing.Point(146, 4)
+        Me.RescanRootButton.Name = "RescanRootButton"
+        Me.RescanRootButton.Size = New System.Drawing.Size(170, 27)
+        Me.RescanRootButton.TabIndex = 1
+        Me.RescanRootButton.Text = "選んだルートを再スキャン"
+        Me.RescanRootButton.UseVisualStyleBackColor = True
+        '
+        'RebuildAllButton
+        '
+        Me.RebuildAllButton.Anchor = CType((System.Windows.Forms.AnchorStyles.Top Or System.Windows.Forms.AnchorStyles.Right), System.Windows.Forms.AnchorStyles)
+        Me.RebuildAllButton.Enabled = False
+        Me.RebuildAllButton.Location = New System.Drawing.Point(446, 4)
+        Me.RebuildAllButton.Name = "RebuildAllButton"
+        Me.RebuildAllButton.Size = New System.Drawing.Size(140, 27)
+        Me.RebuildAllButton.TabIndex = 2
+        Me.RebuildAllButton.Text = "すべて再構築..."
+        Me.RebuildAllButton.UseVisualStyleBackColor = True
         '
         'RootEditorGroup
         '
@@ -579,6 +604,8 @@ Partial Class IndexSettingsPage
     Friend WithEvents HiddenColumn As System.Windows.Forms.ColumnHeader
     Friend WithEvents RootButtonsPanel As System.Windows.Forms.Panel
     Friend WithEvents RemoveRootButton As System.Windows.Forms.Button
+    Friend WithEvents RescanRootButton As System.Windows.Forms.Button
+    Friend WithEvents RebuildAllButton As System.Windows.Forms.Button
     Friend WithEvents RootEditorGroup As System.Windows.Forms.GroupBox
     Friend WithEvents DepthCheckBox As System.Windows.Forms.CheckBox
     Friend WithEvents DepthUpDown As System.Windows.Forms.NumericUpDown

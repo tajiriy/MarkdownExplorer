@@ -547,6 +547,76 @@ Public Class IndexServiceTests
         End Using
     End Sub
 
+    ''' <summary>
+    ''' すべて再構築（02 §2.6、M1-102）: つながっているルートの項目を消して空からスキャンし直す（終わるまで項目は消えている）。未接続のルートの項目は残す。
+    ''' </summary>
+    <TestMethod>
+    Public Sub RebuildsConnectedRootsAndKeepsUnavailable()
+        Using fixture As New Fixture()
+            Dim service As IndexService = fixture.Restart()
+            fixture.Tree.FailEntry("\\nas\share", New IOException("切断"))
+            service.Connections.MarkUnavailable(fixture.Nas, RootConnectionState.Disconnected)
+            ' C:\data の列挙を遅らせて、その間に項目が消えていることを確かめる
+            Dim listed As Func(Of Integer) = fixture.CountEnumerations("C:\data", delay:=500)
+            service.RebuildAll()
+            Assert.IsTrue(Fixture.Eventually(Function() listed() > 0), fixture.LogText())
+            Assert.IsFalse(fixture.Has("C:\data\a.md"), "空からスキャンし直す（終わるまで、項目は消えている）")
+            Assert.IsTrue(service.WaitForIdle(TimeSpan.FromSeconds(20)))
+            Assert.IsTrue(fixture.Has("C:\data\a.md"), fixture.LogText())
+            Assert.IsTrue(fixture.Has("C:\data\docs\b.md"))
+            Assert.AreEqual(1, CountNamed(service, "a.md"), "2 度出さない")
+            Assert.AreEqual("4 件", service.GetRootSummaries()("C:\data").Text)
+            Assert.IsTrue(fixture.Has("\\nas\share\c.md"), "未接続のルートの項目は残す")
+            StringAssert.Contains(fixture.LogText(), "すべて再構築: 1 個のルートを空からスキャンし直す（未接続の 1 個は項目を残す）")
+        End Using
+    End Sub
+
+    ''' <summary>
+    ''' すべて再構築が、設定の差し替え（「次の起動時」）を待っている間に走っても、消した項目を消えたままにしない（差し替えのために止めたスキャンは、
+    ''' 延期にしても必ずやり直す。M1-102 のレビュー）。
+    ''' </summary>
+    <TestMethod>
+    Public Sub RebuildIsRedoneWhenApplyingForNextStart()
+        Using fixture As New Fixture()
+            Dim service As IndexService = fixture.Restart()
+            ' 作業のスレッドを、遅いスキャンでふさいでおく（その間に、再構築と差し替えを同じ列に並べる）
+            Dim listed As Func(Of Integer) = fixture.CountEnumerations("\\nas\share", delay:=500)
+            service.RescanNow(fixture.Nas)
+            Assert.IsTrue(Fixture.Eventually(Function() listed() > 0))
+            service.RebuildAll()
+            fixture.Settings.Indexing.Rules.Add(New ExclusionRule(ExclusionKind.Exclude, "*.tmp"))
+            service.ApplySettings(fixture.Settings, rescanNow:=False)
+            Assert.IsTrue(service.WaitForIdle(TimeSpan.FromSeconds(20)))
+            Assert.IsTrue(fixture.Has("C:\data\a.md"), fixture.LogText())
+            Assert.IsTrue(fixture.Has("\\nas\share\c.md"), fixture.LogText())
+        End Using
+    End Sub
+
+    ''' <summary>設定画面の「再スキャン」（M1-102）: 「次の起動時」を選んだルートも、求められたらスキャンする。未接続のルートは何もしない。</summary>
+    <TestMethod>
+    Public Sub RescansRootOnRequest()
+        Using fixture As New Fixture()
+            fixture.Tree.AddFile("C:\other\x.md", 5)
+            Dim service As IndexService = fixture.Restart()
+            fixture.Settings.Indexing.Roots.Add(IndexRoot.Create("C:\other", RootKind.Folder))
+            service.ApplySettings(fixture.Settings, rescanNow:=False)
+            Assert.IsTrue(service.WaitForIdle(TimeSpan.FromSeconds(20)))
+            Assert.IsFalse(fixture.Has("C:\other\x.md"))
+            ' 設定の別の写しを渡してよい（パスで突き合わせる）
+            service.RescanNow(IndexRoot.Create("C:\other", RootKind.Folder))
+            Assert.IsTrue(Fixture.Eventually(Function() fixture.Has("C:\other\x.md")), fixture.LogText())
+            Assert.IsTrue(service.WaitForIdle(TimeSpan.FromSeconds(20)))
+            Assert.AreEqual("2 件", service.GetRootSummaries()("C:\other").Text)
+
+            fixture.Tree.AddFile("\\nas\share\late.md", 8)
+            fixture.Tree.FailEntry("\\nas\share", New IOException("切断"))
+            service.Connections.MarkUnavailable(fixture.Nas, RootConnectionState.Disconnected)
+            service.RescanNow(fixture.Nas)
+            Assert.IsTrue(service.WaitForIdle(TimeSpan.FromSeconds(20)))
+            Assert.IsFalse(fixture.Has("\\nas\share\late.md"), "未接続のルートは再スキャンしない")
+        End Using
+    End Sub
+
     ''' <summary>ルートごとの状態（設定ウィンドウの状態の列。M1-100a）: 件数・未接続・フォルダがない・未スキャン・スキャン中・次の起動でスキャン。</summary>
     <TestMethod>
     Public Sub SummarizesRoots()

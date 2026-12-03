@@ -243,7 +243,11 @@ Public Class IndexSettingsPage
             ' 状態の列は表示だけなので、取れなければ前の表示のまま続ける（Async Sub の外へ出すと、アプリの未処理の例外になる）
             AppServices.Log.Write(LogLevel.Warning, "ルートの状態を取れなかった", ex)
         Finally
-            If version = _refreshVersion Then _refreshing = False
+            If version = _refreshVersion Then
+                _refreshing = False
+                ' 止めた状態が外れた（適用した）ことなども、ボタンに映す
+                If Not IsDisposed Then UpdateRootButtons()
+            End If
         End Try
     End Sub
 
@@ -257,6 +261,71 @@ Public Class IndexSettingsPage
         Return DirectCast(RootList.SelectedItems(0).Tag, IndexRoot)
     End Function
 
+    ''' <summary>
+    ''' ルートのボタンを、選んだルートと状態に合わせる（02 §2.6）。再スキャンは、索引しているルートがつながっているときだけ（未接続・フォルダがない・
+    ''' まだ適用していない・無効なら押せない）。すべて再構築は、索引しているルートがあるときだけ。どちらも、更新を止めている間は押せない。
+    ''' </summary>
+    Private Sub UpdateRootButtons()
+        Dim root As IndexRoot = SelectedRoot()
+        RemoveRootButton.Enabled = root IsNot Nothing
+        Dim service As IndexService = AppServices.Index
+        Dim running As Boolean = service IsNot Nothing AndAlso service.HoldReason Is Nothing
+        RescanRootButton.Enabled = running AndAlso root IsNot Nothing AndAlso root.Enabled AndAlso IsIndexed(root) AndAlso
+                                   IsConnected(root)
+        RebuildAllButton.Enabled = running AndAlso _before IsNot Nothing AndAlso _before.Roots.Any(Function(other) other.Enabled)
+    End Sub
+
+    ''' <summary>索引のサービスから取った状態で、ルートがつながっているか（まだ取っていなければ False）。</summary>
+    Private Function IsConnected(root As IndexRoot) As Boolean
+        Dim key As String = RootPath.Normalize(root.Path)
+        Dim summary As RootSummary = Nothing
+        Return key IsNot Nothing AndAlso _summaries.TryGetValue(key, summary) AndAlso summary.Connection = RootConnectionState.Connected
+    End Function
+
+    ''' <summary>適用していない変更があれば、先に適用を求める（再スキャン・すべて再構築は、適用した設定で行うため。02 §2.3）。</summary>
+    Private Function EnsureApplied() As Boolean
+        If Not IsDirty Then Return True
+        MessageBox.Show(FindForm(), "適用していない変更があります。先に「適用」を押してから、もう一度押してください。", "索引の設定",
+                        MessageBoxButtons.OK, MessageBoxIcon.Information)
+        Return False
+    End Function
+
+    ''' <summary>選んだルートを、すぐに再スキャンする（02 §2.6。「次の起動時」を選んだルートも）。</summary>
+    Private Sub RescanRootButton_Click(sender As Object, e As EventArgs) Handles RescanRootButton.Click
+        Dim root As IndexRoot = SelectedRoot()
+        Dim service As IndexService = AppServices.Index
+        If root Is Nothing OrElse service Is Nothing OrElse Not EnsureApplied() Then Return
+        service.RescanNow(root)
+        RefreshSummaries()
+    End Sub
+
+    ''' <summary>
+    ''' すべて再構築（02 §2.6）。つながっているルートを空からスキャンし直すこと、終わるまで検索結果が欠けること、未接続のルートの項目は残すことを
+    ''' 出して確かめる（既定は「いいえ」）。
+    ''' </summary>
+    Private Sub RebuildAllButton_Click(sender As Object, e As EventArgs) Handles RebuildAllButton.Click
+        Dim service As IndexService = AppServices.Index
+        If service Is Nothing OrElse Not EnsureApplied() Then Return
+        Dim enabled As List(Of IndexRoot) = _before.Roots.Where(Function(root) root.Enabled).ToList()
+        Dim connected As Integer = enabled.Where(Function(root) IsConnected(root)).Count()
+        Dim lines As New List(Of String) From {
+            "索引をすべて作り直しますか？",
+            "つながっているルート（" & connected.ToString(Globalization.CultureInfo.CurrentCulture) & " 個）の項目を消して、空からスキャンし直します。" &
+            "終わるまで、検索結果が欠けます。"}
+        If enabled.Count > connected Then
+            lines.Add("未接続のルート（" & (enabled.Count - connected).ToString(Globalization.CultureInfo.CurrentCulture) & " 個）の項目は残し、つながったときにスキャンします。")
+        End If
+        lines.Add("")
+        lines.Add("索引がおかしいとき（あるはずの項目が出ないなど）の回復用です。ふつうは「選んだルートを再スキャン」で足ります。")
+        If MessageBox.Show(FindForm(), String.Join(vbCrLf, lines), "すべて再構築", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
+                           MessageBoxDefaultButton.Button2) <> DialogResult.Yes Then
+            Return
+        End If
+        AppServices.Log.Write(LogLevel.Info, "すべて再構築を始めた（設定ウィンドウから）")
+        service.RebuildAll()
+        RefreshSummaries()
+    End Sub
+
     Private Sub RootList_SelectedIndexChanged(sender As Object, e As EventArgs) Handles RootList.SelectedIndexChanged
         ShowEditor()
     End Sub
@@ -264,7 +333,7 @@ Public Class IndexSettingsPage
     ''' <summary>選んだルートの設定を、下の欄に出す（選んでいなければ使えない）。</summary>
     Private Sub ShowEditor()
         Dim root As IndexRoot = SelectedRoot()
-        RemoveRootButton.Enabled = root IsNot Nothing
+        UpdateRootButtons()
         RootEditorGroup.Enabled = root IsNot Nothing
         If root Is Nothing Then Return
         _loading = True
