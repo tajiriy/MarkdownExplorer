@@ -29,7 +29,10 @@ Partial Class ViewerForm
         Me.NavigationSeparator = New System.Windows.Forms.ToolStripSeparator()
         Me.PathLabel = New System.Windows.Forms.ToolStripLabel()
         Me.PanelsButton = New System.Windows.Forms.ToolStripButton()
-        Me.ThemeButton = New System.Windows.Forms.ToolStripButton()
+        Me.ThemeButton = New System.Windows.Forms.ToolStripDropDownButton()
+        Me.ThemeSystemItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.ThemeLightItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.ThemeDarkItem = New System.Windows.Forms.ToolStripMenuItem()
         Me.LocateButton = New System.Windows.Forms.ToolStripButton()
         Me.EditButton = New System.Windows.Forms.ToolStripButton()
         Me.MainSplit = New System.Windows.Forms.SplitContainer()
@@ -124,10 +127,29 @@ Partial Class ViewerForm
         Me.ThemeButton.AccessibleName = "配色"
         Me.ThemeButton.Alignment = System.Windows.Forms.ToolStripItemAlignment.Right
         Me.ThemeButton.DisplayStyle = System.Windows.Forms.ToolStripItemDisplayStyle.Text
+        Me.ThemeButton.DropDownItems.AddRange(New System.Windows.Forms.ToolStripItem() {Me.ThemeSystemItem, Me.ThemeLightItem, Me.ThemeDarkItem})
         Me.ThemeButton.Name = "ThemeButton"
-        Me.ThemeButton.Size = New System.Drawing.Size(35, 22)
+        Me.ThemeButton.Size = New System.Drawing.Size(44, 22)
         Me.ThemeButton.Text = "配色"
-        Me.ThemeButton.ToolTipText = "本文の配色を切り替える（ライト・ダーク・OS の設定に従う）"
+        Me.ThemeButton.ToolTipText = "本文の配色を切り替える（ライト・ダーク・OS の設定に従う。プレビューにも効く）"
+        '
+        'ThemeSystemItem
+        '
+        Me.ThemeSystemItem.Name = "ThemeSystemItem"
+        Me.ThemeSystemItem.Size = New System.Drawing.Size(180, 22)
+        Me.ThemeSystemItem.Text = "OS の設定に従う"
+        '
+        'ThemeLightItem
+        '
+        Me.ThemeLightItem.Name = "ThemeLightItem"
+        Me.ThemeLightItem.Size = New System.Drawing.Size(180, 22)
+        Me.ThemeLightItem.Text = "ライト"
+        '
+        'ThemeDarkItem
+        '
+        Me.ThemeDarkItem.Name = "ThemeDarkItem"
+        Me.ThemeDarkItem.Size = New System.Drawing.Size(180, 22)
+        Me.ThemeDarkItem.Text = "ダーク"
         '
         'LocateButton
         '
@@ -382,7 +404,7 @@ Partial Class ViewerForm
     Friend WithEvents NavigationSeparator As System.Windows.Forms.ToolStripSeparator
     Friend WithEvents PathLabel As System.Windows.Forms.ToolStripLabel
     Friend WithEvents PanelsButton As System.Windows.Forms.ToolStripButton
-    Friend WithEvents ThemeButton As System.Windows.Forms.ToolStripButton
+    Friend WithEvents ThemeButton As System.Windows.Forms.ToolStripDropDownButton
     Friend WithEvents LocateButton As System.Windows.Forms.ToolStripButton
     Friend WithEvents EditButton As System.Windows.Forms.ToolStripButton
     Friend WithEvents MainSplit As System.Windows.Forms.SplitContainer
@@ -404,4 +426,7 @@ Partial Class ViewerForm
     Friend WithEvents ZoomLabel As System.Windows.Forms.ToolStripStatusLabel
     Friend WithEvents MessageLabel As System.Windows.Forms.ToolStripStatusLabel
     Friend WithEvents ReloadTimer As System.Windows.Forms.Timer
+    Friend WithEvents ThemeSystemItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents ThemeLightItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents ThemeDarkItem As System.Windows.Forms.ToolStripMenuItem
 End Class

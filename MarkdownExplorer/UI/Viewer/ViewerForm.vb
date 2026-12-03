@@ -3,6 +3,7 @@ Imports MarkdownExplorer.Core.Documents
 Imports MarkdownExplorer.Core.FileSystem
 Imports MarkdownExplorer.Core.Index
 Imports MarkdownExplorer.Core.Logging
+Imports MarkdownExplorer.Core.Settings
 Imports MarkdownExplorer.Core.Viewer
 Imports MarkdownExplorer.Platform
 Imports Microsoft.Web.WebView2.Core
@@ -544,6 +545,47 @@ Public Class ViewerForm
         End Select
         Return Nothing
     End Function
+
+    ' ---- 配色（03 §2 の [Theme]。M2-46b） ----
+
+    ''' <summary>配色のメニューを開く。今の設定に印を付ける。</summary>
+    Private Sub ThemeButton_DropDownOpening(sender As Object, e As EventArgs) Handles ThemeButton.DropDownOpening
+        Dim theme As ViewerTheme = AppServices.Settings.Viewer.Theme
+        ThemeSystemItem.Checked = theme = ViewerTheme.System
+        ThemeLightItem.Checked = theme = ViewerTheme.Light
+        ThemeDarkItem.Checked = theme = ViewerTheme.Dark
+    End Sub
+
+    Private Sub ThemeSystemItem_Click(sender As Object, e As EventArgs) Handles ThemeSystemItem.Click
+        ChangeTheme(ViewerTheme.System)
+    End Sub
+
+    Private Sub ThemeLightItem_Click(sender As Object, e As EventArgs) Handles ThemeLightItem.Click
+        ChangeTheme(ViewerTheme.Light)
+    End Sub
+
+    Private Sub ThemeDarkItem_Click(sender As Object, e As EventArgs) Handles ThemeDarkItem.Click
+        ChangeTheme(ViewerTheme.Dark)
+    End Sub
+
+    ''' <summary>
+    ''' 本文の配色を変えて保存する（02 §7.4。07 §1 #119）。WebView2 のプロファイルの設定なので、開いているプレビュー・ビューワのすべての本文に、すぐ効く
+    ''' （このビューワの WebView2 を使えないときは、次に用意する WebView2 から効く）。保存は UI スレッドの外で行い、できなければステータスバーに出す。
+    ''' </summary>
+    Private Async Sub ChangeTheme(theme As ViewerTheme)
+        Try
+            If IsDisposed OrElse AppServices.Settings.Viewer.Theme = theme Then Return
+            AppServices.Settings.Viewer.Theme = theme
+            If _viewerReady AndAlso ViewerView.CoreWebView2 IsNot Nothing Then WebViewGuard.ApplyTheme(ViewerView.CoreWebView2, theme)
+            AppServices.Log.Write(LogLevel.Info, "ビューワ: 配色を変えた: " & theme.ToString())
+            Dim saved As Boolean = Await AppServices.SaveSettingsAsync()
+            If Not saved AndAlso Not IsDisposed Then MessageLabel.Text = "配色を保存できませんでした（次に起動したときは、元の配色に戻ります）"
+        Catch ex As Exception
+            ' 想定外（記録して知らせる。Async Sub の外へ出さない）
+            AppServices.Log.Write(LogLevel.Error, "ビューワ: 配色を変えられなかった", ex)
+            If Not IsDisposed Then MessageLabel.Text = "配色を変えられませんでした（ログを確認してください）"
+        End Try
+    End Sub
 
     ' ---- ズーム（02 §7.4・03 §5.2。M2-45） ----
 
