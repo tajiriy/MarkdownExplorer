@@ -147,6 +147,35 @@ Public Class MarkdownConverterTests
         Next
     End Sub
 
+    ''' <summary>
+    ''' 先頭の YAML フロントマター（M2-13）は本文から分け、折りたためるメタ情報（閉じた details）として、YAML のコードで出す（中身はエスケープ）。
+    ''' 先頭でない <c>---</c> と、閉じていないものは、フロントマターにしない。
+    ''' </summary>
+    <TestMethod>
+    Public Sub SeparatesYamlFrontMatter()
+        Dim html As String = MarkdownConverter.ToHtml("---" & vbLf & "title: 題名 <b>" & vbLf & "tags: [a, b]" & vbLf & "---" & vbLf & vbLf & "# 本文")
+        Assert.AreEqual("<details class=""front-matter"">" & vbLf & "<summary>メタ情報</summary>" & vbLf &
+                        "<pre><code class=""language-yaml"">title: 題名 &lt;b&gt;" & vbLf & "tags: [a, b]" & vbLf & "</code></pre>" & vbLf & "</details>" & vbLf &
+                        "<h1>本文</h1>" & vbLf, html)
+        ' 先頭でないものは、区切り線と見出しのまま
+        Dim later As String = MarkdownConverter.ToHtml("本文" & vbLf & vbLf & "---" & vbLf & "a: 1" & vbLf & "---")
+        Assert.IsFalse(later.Contains("front-matter"))
+        StringAssert.Contains(later, "<hr />")
+        ' 閉じていないもの
+        Assert.IsFalse(MarkdownConverter.ToHtml("---" & vbLf & "a: 1" & vbLf & vbLf & "本文").Contains("front-matter"))
+        ' 「...」で閉じる形、CRLF（LF と同じ結果）、中身が空、続けて変換しても同じ
+        StringAssert.Contains(MarkdownConverter.ToHtml("---" & vbLf & "a: 1" & vbLf & "..." & vbLf & vbLf & "本文"), "<code class=""language-yaml"">a: 1" & vbLf & "</code>")
+        Dim lf As String = "---" & vbLf & "a: 1" & vbLf & "b: 2" & vbLf & "---" & vbLf & "本文"
+        Assert.AreEqual(MarkdownConverter.ToHtml(lf), MarkdownConverter.ToHtml(lf.Replace(vbLf, vbCrLf)))
+        ' 中身が空のもの（GitHub と同じく何も出さない）。区切り線を 2 本続けただけの「- - -」などは、区切り線のまま
+        Assert.AreEqual("<p>本文</p>" & vbLf, MarkdownConverter.ToHtml("---" & vbLf & "---" & vbLf & "本文"))
+        Assert.AreEqual("<p>本文</p>" & vbLf, MarkdownConverter.ToHtml("---" & vbCrLf & "---" & vbCrLf & vbCrLf & "本文"))
+        StringAssert.StartsWith(MarkdownConverter.ToHtml("- - -" & vbLf & "---" & vbLf & "本文"), "<hr />")
+        StringAssert.StartsWith(MarkdownConverter.ToHtml("本文" & vbLf & vbLf & "---" & vbLf & "---"), "<p>本文</p>")
+        StringAssert.Contains(MarkdownConverter.ToHtml("本文" & vbLf & vbLf & "---" & vbLf & "---"), "<hr />")
+        Assert.AreEqual(html, MarkdownConverter.ToHtml("---" & vbLf & "title: 題名 <b>" & vbLf & "tags: [a, b]" & vbLf & "---" & vbLf & vbLf & "# 本文"))
+    End Sub
+
     ''' <summary>生の HTML はそのまま出す（変換では消さない。表示の前のサニタイズ〔M2-17〕で除く）。</summary>
     <TestMethod>
     Public Sub KeepsRawHtmlForTheSanitizer()

@@ -3,6 +3,7 @@ Imports System.IO
 Imports Markdig
 Imports Markdig.Extensions.Alerts
 Imports Markdig.Extensions.EmphasisExtras
+Imports Markdig.Extensions.Yaml
 Imports Markdig.Helpers
 Imports Markdig.Renderers
 Imports Markdig.Renderers.Html
@@ -15,9 +16,10 @@ Namespace Documents
     ''' Markdown を HTML の本文にする（02 §7.5、04 §7、M2-09〜）。CommonMark + GFM（表・タスクリスト・取り消し線・自動リンク・脚注）と、
     ''' 絵文字のショートコード（<c>:smile:</c>。顔文字〔<c>:)</c>〕は変換しない。GitHub と同じ。M2-10）、GitHub 形式のアラート（M2-10a）、
     ''' 数式（<c>$...$</c>・<c>$$...$$</c> を、テンプレートの KaTeX が描く <c>class="math"</c> の要素にする。インラインは <c>span</c>、別行は <c>div</c> で、
-    ''' 中身は <c>\(…\)</c>・<c>\[…\]</c>。M2-11）、<c>```mermaid</c> の図（テンプレートの Mermaid が描く <c>&lt;pre class="mermaid"&gt;</c>。M2-12）。
+    ''' 中身は <c>\(…\)</c>・<c>\[…\]</c>。M2-11）、<c>```mermaid</c> の図（テンプレートの Mermaid が描く <c>&lt;pre class="mermaid"&gt;</c>。M2-12）、
+    ''' 先頭の YAML フロントマター（本文から分け、折りたためるメタ情報〔<c>&lt;details class="front-matter"&gt;</c>〕として出す。M2-13）。
     ''' 出力は本文だけ（スタイルとスクリプトはテンプレートが持つ）。生の HTML はそのまま出すので、表示の前に必ずサニタイズする（04 §7.1。M2-17）。
-    ''' フロントマター・見出し ID・行番号・URL の書き換えは、M2-13〜M2-16 で足す。どのスレッドから使ってもよい。
+    ''' 見出し ID・行番号・URL の書き換えは、M2-14〜M2-16 で足す。どのスレッドから使ってもよい。
     ''' </summary>
     Public NotInheritable Class MarkdownConverter
 
@@ -43,6 +45,7 @@ Namespace Documents
                 .UseAlertBlocks(AddressOf RenderAlertTitle) _
                 .UseMathematics() _
                 .UseDiagrams() _
+                .UseYamlFrontMatter() _
                 .Build()
 
         ''' <summary>Markdown を構文木にする（URL の書き換えなどで、HTML にする前に手を入れるため）。</summary>
@@ -50,6 +53,7 @@ Namespace Documents
             If source Is Nothing Then Throw New ArgumentNullException(NameOf(source))
             Dim document As MarkdownDocument = Markdig.Markdown.Parse(source, Pipeline)
             RestoreUnknownAlerts(document)
+            RemoveEmptyFrontMatter(document, source)
             Return document
         End Function
 
@@ -62,6 +66,8 @@ Namespace Documents
                 ' 図は Mermaid だけ（02 §7.5）。Markdig の図の拡張が図にする nomnoml は、普通のコードとして出す（描く仕組みを同梱しないため）
                 Dim codeRenderer As CodeBlockRenderer = renderer.ObjectRenderers.FindExact(Of CodeBlockRenderer)()
                 If codeRenderer IsNot Nothing Then codeRenderer.BlocksAsDiv.Remove("nomnoml")
+                ' フロントマターは、Markdig の既定では何も出さないので、折りたためるメタ情報として出す（02 §7.5）
+                renderer.ObjectRenderers.ReplaceOrAdd(Of YamlFrontMatterHtmlRenderer)(New FrontMatterRenderer())
                 renderer.Render(document)
                 writer.Flush()
                 Return writer.ToString()
@@ -72,6 +78,42 @@ Namespace Documents
         Public Shared Function ToHtml(source As String) As String
             Return Render(Parse(source))
         End Function
+
+        ''' <summary>
+        ''' 先頭の YAML フロントマターを、折りたためるメタ情報として出す（02 §7.5、M2-13）。中身は YAML のコードとして、エスケープして出す
+        ''' （区切りの <c>---</c> は含めない）。閉じた状態で出す。中身が空なら何も出さない。
+        ''' </summary>
+        Private NotInheritable Class FrontMatterRenderer
+            Inherits HtmlObjectRenderer(Of YamlFrontMatterBlock)
+
+            Protected Overrides Sub Write(renderer As HtmlRenderer, obj As YamlFrontMatterBlock)
+                ' 中身が空なら何も出さない（GitHub と同じ）
+                If obj.Lines.Count = 0 OrElse obj.Lines.ToString().Trim().Length = 0 Then Return
+                renderer.EnsureLine()
+                renderer.WriteLine("<details class=""front-matter"">")
+                renderer.WriteLine("<summary>メタ情報</summary>")
+                renderer.Write("<pre><code class=""language-yaml"">")
+                renderer.WriteLeafRawLines(obj, True, True)
+                renderer.WriteLine("</code></pre>")
+                renderer.WriteLine("</details>")
+            End Sub
+
+        End Class
+
+        ''' <summary>
+        ''' 中身が空のフロントマター（先頭の 2 行がちょうど <c>---</c> と <c>---</c>。Jekyll などで使う）を除く（M2-13）。Markdig はフロントマターに
+        ''' せず区切り線 2 本にするが、GitHub と同じく何も出さない。
+        ''' </summary>
+        Private Shared Sub RemoveEmptyFrontMatter(document As MarkdownDocument, source As String)
+            If document.Count < 2 Then Return
+            Dim first As ThematicBreakBlock = TryCast(document(0), ThematicBreakBlock)
+            Dim second As ThematicBreakBlock = TryCast(document(1), ThematicBreakBlock)
+            If first Is Nothing OrElse second Is Nothing OrElse first.Line <> 0 OrElse second.Line <> 1 Then Return
+            Dim lines As String() = source.Split({vbLf}, 3, StringSplitOptions.None)
+            If lines.Length < 2 OrElse lines(0).TrimEnd() <> "---" OrElse lines(1).TrimEnd() <> "---" Then Return
+            document.RemoveAt(1)
+            document.RemoveAt(0)
+        End Sub
 
         ''' <summary>
         ''' アラートの題名を、文字だけで出す（Markdig の既定は SVG のアイコンを付けるが、サニタイズの許可リストに <c>svg</c> はないので、アイコンは
