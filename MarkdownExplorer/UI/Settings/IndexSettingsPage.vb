@@ -1,37 +1,499 @@
-﻿Imports MarkdownExplorer.Core.Settings
+﻿Imports System.Runtime.InteropServices
+Imports MarkdownExplorer.Core.Index
+Imports MarkdownExplorer.Core.Logging
+Imports MarkdownExplorer.Core.Settings
+Imports MarkdownExplorer.Platform
 
 ''' <summary>
-''' 設定ウィンドウの「索引」ページ（02 §2.2・§2.3・§2.6・§10、03 §3。M1-99 は骨格、ルートの一覧は M1-100、除外ルールは M1-101、再構築は M1-102）。
-''' 配置と表示文字列はデザイナにあり、ここには設定の読み書きと表示のロジックだけを書く。
+''' 設定ウィンドウの「索引」ページ（02 §2.2・§2.3・§10、03 §3。M1-100a）。ルートの一覧と、追加（パスの入力・「参照...」）・外す・無効にする・
+''' ルートごとの設定の変更。変更は OK・適用のときに確かめて（再スキャンを今すぐか次の起動時か）、索引のサービスへ差し替える。除外ルールは M1-101、
+''' 再構築は M1-102。配置と表示文字列はデザイナにあり、ここには設定の読み書きと表示のロジックだけを書く。
 ''' </summary>
 Public Class IndexSettingsPage
     Implements ISettingsPage
 
+    ''' <summary>開いたとき（適用した後）の索引の設定（変更の見積もりと、外す・無効にするときの確かめに使う）。</summary>
+    Private _before As IndexingSettings
+
+    ''' <summary>編集しているルート（設定の写し）。</summary>
+    Private _roots As New List(Of IndexRoot)()
+
+    ''' <summary>開いたときのルートを文字にしたもの（変更があるかを比べる）。</summary>
+    Private _original As String
+
+    Private _dirty As Boolean
+
+    ''' <summary>画面に値を入れている間（変更として扱わない）。</summary>
+    Private _loading As Boolean
+
+    ''' <summary>適用の確かめで選んだ、再スキャンの時期（今すぐなら True）。</summary>
+    Private _rescanNow As Boolean = True
+
+    ''' <summary>索引のサービスから取ったルートの状態（パス → 状態）。</summary>
+    Private _summaries As New Dictionary(Of String, RootSummary)(StringComparer.OrdinalIgnoreCase)
+
+    ''' <summary>状態の取り直しの番号（最後に始めたものの結果だけを使う）と、取り直している途中か。</summary>
+    Private _refreshVersion As Integer
+    Private _refreshing As Boolean
+
+    ''' <summary>デザイナの列の幅（96 DPI での値。WinForms は ListView の列の幅を DPI に合わせないので、コードで合わせる。04 §1）。</summary>
+    Private ReadOnly _logicalColumnWidths As Integer()
+
     Public Sub New()
         InitializeComponent()
+        _logicalColumnWidths = RootList.Columns.Cast(Of ColumnHeader)().Select(Function(column) column.Width).ToArray()
+    End Sub
+
+    Private Sub IndexSettingsPage_Load(sender As Object, e As EventArgs) Handles MyBase.Load
+        ApplyColumnWidths()
+    End Sub
+
+    ''' <summary>DPI が変わった（フォントの拡大は WinForms が済ませた後に来る）。列の幅を合わせ直す。</summary>
+    Private Sub IndexSettingsPage_DpiChangedAfterParent(sender As Object, e As EventArgs) Handles MyBase.DpiChangedAfterParent
+        ApplyColumnWidths()
+    End Sub
+
+    Private Sub ApplyColumnWidths()
+        For index As Integer = 0 To Math.Min(RootList.Columns.Count, _logicalColumnWidths.Length) - 1
+            RootList.Columns(index).Width = LogicalToDeviceUnits(_logicalColumnWidths(index))
+        Next
     End Sub
 
     Public Event DirtyChanged As EventHandler Implements ISettingsPage.DirtyChanged
 
     Public ReadOnly Property IsDirty As Boolean Implements ISettingsPage.IsDirty
         Get
-            Return False
+            Return _dirty
         End Get
     End Property
 
     Friend Sub LoadFrom(settings As AppSettings) Implements ISettingsPage.LoadFrom
+        Dim copy As AppSettings = SettingsSerializer.Deserialize(SettingsSerializer.Serialize(settings))
+        ' 適用の後に読み直すときは、選んでいたルートを選び直す
+        Dim selected As IndexRoot = SelectedRoot()
+        Dim selectedPath As String = If(selected Is Nothing, Nothing, RootPath.Normalize(selected.Path))
+        _before = copy.Indexing
+        _roots = CloneRoots(_before.Roots)
+        _original = RootsText(_roots)
+        ShowRoots(_roots.FirstOrDefault(Function(root) selectedPath IsNot Nothing AndAlso String.Equals(RootPath.Normalize(root.Path), selectedPath, StringComparison.OrdinalIgnoreCase)))
+        SetDirty(False)
+        RefreshSummaries()
     End Sub
 
+    ''' <summary>
+    ''' 適用の前に確かめる（02 §2.3）。新しいルート・設定が変わったルートがあれば、今すぐスキャンするか、次の起動時にするかを選ぶ（キャンセルなら適用しない）。
+    ''' </summary>
     Friend Function ValidateChanges() As Boolean Implements ISettingsPage.ValidateChanges
-        Return True
+        _rescanNow = True
+        Dim after As IndexingSettings = CloneIndexing(_before)
+        after.Roots = CloneRoots(_roots)
+        Dim preview As RootSettingsPreview = RootSettingsPreview.Compare(_before, after, AddressOf Environment.ExpandEnvironmentVariables)
+        If preview.Added.Count = 0 AndAlso preview.Changed.Count = 0 Then Return True
+        Dim lines As New List(Of String) From {"索引の設定を変えます。"}
+        If preview.Added.Count > 0 Then lines.Add("新しくスキャンする: " & String.Join("、", preview.Added))
+        If preview.Changed.Count > 0 Then lines.Add("設定が変わってスキャンし直す: " & String.Join("、", preview.Changed))
+        If preview.Removed.Count > 0 Then lines.Add("索引から外す: " & String.Join("、", preview.Removed))
+        lines.Add("")
+        lines.Add("今すぐスキャンしますか？")
+        lines.Add("［はい］今すぐ（おすすめ）")
+        lines.Add("［いいえ］次の起動時（再スキャンが手動のみのルートも、次の起動でスキャンします。それまでは前の設定のままです）")
+        lines.Add("［キャンセル］適用しない")
+        Select Case MessageBox.Show(FindForm(), String.Join(vbCrLf, lines), "索引の設定", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question)
+            Case DialogResult.Yes
+                _rescanNow = True
+                Return True
+            Case DialogResult.No
+                _rescanNow = False
+                Return True
+            Case Else
+                Return False
+        End Select
     End Function
 
     Friend Sub ApplyTo(settings As AppSettings) Implements ISettingsPage.ApplyTo
+        settings.Indexing.Roots = CloneRoots(_roots)
+        ' ルートを決めたら、初回セットアップを終えたものとする（02 §2.2、M1-99a）
+        If settings.Indexing.Roots.Count > 0 Then settings.Indexing.SetupCompleted = True
     End Sub
 
-    ''' <summary>変更があるかが変わったことを知らせる（設定ウィンドウの適用ボタン）。</summary>
-    Private Sub OnDirtyChanged()
+    ''' <summary>索引のサービスへ差し替える（作業のスレッドで行うので、待たずに戻る。止めていれば、止めた状態を外す。04 §4.6）。</summary>
+    Friend Sub AfterApplied() Implements ISettingsPage.AfterApplied
+        Dim service As IndexService = AppServices.Index
+        If service Is Nothing Then Return
+        Try
+            service.ApplySettings(AppServices.Settings, _rescanNow)
+        Catch ex As Exception When TypeOf ex Is InvalidOperationException OrElse TypeOf ex Is ObjectDisposedException
+            ' 索引のサービスがまだ始まっていない・終了中。設定は保存してあるので、次の起動で効く
+            AppServices.Log.Write(LogLevel.Warning, "索引の設定を差し替えられなかった（次の起動で効く）", ex)
+        End Try
+    End Sub
+
+    ''' <summary>ルートの一覧を出し直す（select を選ぶ。Nothing なら前に選んでいたもの）。</summary>
+    Private Sub ShowRoots(selectRoot As IndexRoot)
+        Dim selected As IndexRoot = If(selectRoot, SelectedRoot())
+        _loading = True
+        RootList.BeginUpdate()
+        Try
+            RootList.Items.Clear()
+            For Each root As IndexRoot In _roots
+                Dim item As New ListViewItem(root.Path) With {.Tag = root, .Checked = root.Enabled}
+                For i As Integer = 1 To RootList.Columns.Count - 1
+                    item.SubItems.Add("")
+                Next
+                FillItem(item)
+                RootList.Items.Add(item)
+                If root Is selected Then item.Selected = True
+            Next
+        Finally
+            RootList.EndUpdate()
+            _loading = False
+        End Try
+        ShowEditor()
+    End Sub
+
+    ''' <summary>一覧の行に、ルートの設定と状態を出す。</summary>
+    Private Sub FillItem(item As ListViewItem)
+        Dim root As IndexRoot = DirectCast(item.Tag, IndexRoot)
+        item.SubItems(KindColumn.Index).Text = KindText(root.Kind)
+        item.SubItems(StatusColumn.Index).Text = StatusText(root)
+        item.SubItems(DepthColumn.Index).Text = If(root.MaxDepth.HasValue, root.MaxDepth.Value.ToString(Globalization.CultureInfo.CurrentCulture), "無制限")
+        item.SubItems(RescanColumn.Index).Text = RescanText(root)
+        item.SubItems(WatchColumn.Index).Text = If(root.Watch, "○", "")
+        item.SubItems(HiddenColumn.Index).Text = If(root.IncludeHidden, "○", "")
+    End Sub
+
+    Private Shared Function KindText(kind As RootKind) As String
+        Select Case kind
+            Case RootKind.Drive
+                Return "ドライブ"
+            Case RootKind.Network
+                Return "ネットワーク"
+            Case RootKind.Synced
+                Return "同期フォルダ"
+            Case Else
+                Return "フォルダ"
+        End Select
+    End Function
+
+    Private Shared Function RescanText(root As IndexRoot) As String
+        Select Case root.Rescan
+            Case RescanPolicy.Interval
+                Return root.RescanIntervalHours.ToString(Globalization.CultureInfo.CurrentCulture) & " 時間ごと"
+            Case RescanPolicy.Manual
+                Return "手動"
+            Case Else
+                Return "起動時"
+        End Select
+    End Function
+
+    ''' <summary>状態の列（02 §2.7 の「設定画面で知らせる」）。</summary>
+    Private Function StatusText(root As IndexRoot) As String
+        If Not root.Enabled Then Return "無効"
+        Dim service As IndexService = AppServices.Index
+        If service IsNot Nothing AndAlso service.HoldReason IsNot Nothing Then Return "止めています"
+        Dim summary As RootSummary = Nothing
+        Dim key As String = RootPath.Normalize(root.Path)
+        If key IsNot Nothing AndAlso _summaries.TryGetValue(key, summary) Then Return summary.Text
+        Return "適用後に確かめます"
+    End Function
+
+    ''' <summary>
+    ''' 索引のサービスからルートの状態を UI スレッドの外で取り、状態の列を直す。重ねて呼んだら、最後に呼んだものの結果だけを使う
+    ''' （先に呼んだものの結果が後から届いて、新しい状態を古い状態で上書きしないように）。
+    ''' </summary>
+    Private Async Sub RefreshSummaries()
+        Dim service As IndexService = AppServices.Index
+        If service Is Nothing Then Return
+        _refreshVersion += 1
+        Dim version As Integer = _refreshVersion
+        _refreshing = True
+        Try
+            Dim summaries As Dictionary(Of String, RootSummary) = Await Task.Run(Function() service.GetRootSummaries())
+            If IsDisposed OrElse version <> _refreshVersion Then Return
+            _summaries = summaries
+            For Each item As ListViewItem In RootList.Items
+                item.SubItems(StatusColumn.Index).Text = StatusText(DirectCast(item.Tag, IndexRoot))
+            Next
+        Catch ex As Exception
+            ' 状態の列は表示だけなので、取れなければ前の表示のまま続ける（Async Sub の外へ出すと、アプリの未処理の例外になる）
+            AppServices.Log.Write(LogLevel.Warning, "ルートの状態を取れなかった", ex)
+        Finally
+            If version = _refreshVersion Then _refreshing = False
+        End Try
+    End Sub
+
+    ''' <summary>状態の列を、ときどき取り直す（スキャンの進み・接続の変化を映す）。ページが見えていて、前の取り直しが終わっているときだけ。</summary>
+    Private Sub StatusTimer_Tick(sender As Object, e As EventArgs) Handles StatusTimer.Tick
+        If Visible AndAlso Not _refreshing AndAlso RootList.Items.Count > 0 Then RefreshSummaries()
+    End Sub
+
+    Private Function SelectedRoot() As IndexRoot
+        If RootList.SelectedItems.Count = 0 Then Return Nothing
+        Return DirectCast(RootList.SelectedItems(0).Tag, IndexRoot)
+    End Function
+
+    Private Sub RootList_SelectedIndexChanged(sender As Object, e As EventArgs) Handles RootList.SelectedIndexChanged
+        ShowEditor()
+    End Sub
+
+    ''' <summary>選んだルートの設定を、下の欄に出す（選んでいなければ使えない）。</summary>
+    Private Sub ShowEditor()
+        Dim root As IndexRoot = SelectedRoot()
+        RemoveRootButton.Enabled = root IsNot Nothing
+        RootEditorGroup.Enabled = root IsNot Nothing
+        If root Is Nothing Then Return
+        _loading = True
+        Try
+            DepthCheckBox.Checked = root.MaxDepth.HasValue
+            DepthUpDown.Value = Math.Max(DepthUpDown.Minimum, Math.Min(DepthUpDown.Maximum, If(root.MaxDepth, 3)))
+            DepthUpDown.Enabled = root.MaxDepth.HasValue
+            RescanComboBox.SelectedIndex = If(root.Rescan = RescanPolicy.Interval, 1, If(root.Rescan = RescanPolicy.Manual, 2, 0))
+            IntervalUpDown.Value = Math.Max(IntervalUpDown.Minimum, Math.Min(IntervalUpDown.Maximum, root.RescanIntervalHours))
+            IntervalUpDown.Enabled = root.Rescan = RescanPolicy.Interval
+            WatchCheckBox.Checked = root.Watch
+            HiddenCheckBox.Checked = root.IncludeHidden
+            FullTextCheckBox.Checked = root.FullText
+        Finally
+            _loading = False
+        End Try
+    End Sub
+
+    ''' <summary>下の欄の変更を、選んだルートに書く。</summary>
+    Private Sub Editor_Changed(sender As Object, e As EventArgs) Handles DepthCheckBox.CheckedChanged, DepthUpDown.ValueChanged, RescanComboBox.SelectedIndexChanged,
+        IntervalUpDown.ValueChanged, WatchCheckBox.CheckedChanged, HiddenCheckBox.CheckedChanged
+        If _loading Then Return
+        Dim root As IndexRoot = SelectedRoot()
+        If root Is Nothing Then Return
+        root.MaxDepth = If(DepthCheckBox.Checked, CInt(DepthUpDown.Value), CType(Nothing, Integer?))
+        DepthUpDown.Enabled = DepthCheckBox.Checked
+        root.Rescan = If(RescanComboBox.SelectedIndex = 1, RescanPolicy.Interval, If(RescanComboBox.SelectedIndex = 2, RescanPolicy.Manual, RescanPolicy.OnStartup))
+        root.RescanIntervalHours = CInt(IntervalUpDown.Value)
+        IntervalUpDown.Enabled = root.Rescan = RescanPolicy.Interval
+        root.Watch = WatchCheckBox.Checked
+        root.IncludeHidden = HiddenCheckBox.Checked
+        FillItem(RootList.SelectedItems(0))
+        MarkChanged()
+    End Sub
+
+    ''' <summary>
+    ''' チェックを外して無効にする（02 §2.2。無効にすると索引から消える）。今索引しているルートなら、消える件数を出して確かめる（既定は「いいえ」）。
+    ''' </summary>
+    Private Sub RootList_ItemCheck(sender As Object, e As ItemCheckEventArgs) Handles RootList.ItemCheck
+        If _loading Then Return
+        Dim root As IndexRoot = DirectCast(RootList.Items(e.Index).Tag, IndexRoot)
+        Dim enable As Boolean = e.NewValue = CheckState.Checked
+        If enable = root.Enabled Then Return
+        If Not enable AndAlso IsIndexed(root) AndAlso Not ConfirmRemoval(root, disabling:=True) Then
+            e.NewValue = e.CurrentValue
+            Return
+        End If
+        root.Enabled = enable
+        ' 印が替わるのは、この知らせの後（その間に一覧を作り直していたら、行はもうない）
+        Dim item As ListViewItem = RootList.Items(e.Index)
+        If Not IsHandleCreated Then Return
+        BeginInvoke(New MethodInvoker(
+            Sub()
+                If IsDisposed Then Return
+                If item.ListView Is RootList Then FillItem(item)
+                MarkChanged()
+            End Sub))
+    End Sub
+
+    Private Sub RemoveRootButton_Click(sender As Object, e As EventArgs) Handles RemoveRootButton.Click
+        Dim root As IndexRoot = SelectedRoot()
+        If root Is Nothing Then Return
+        If IsIndexed(root) AndAlso Not ConfirmRemoval(root, disabling:=False) Then Return
+        _roots.Remove(root)
+        ShowRoots(Nothing)
+        MarkChanged()
+    End Sub
+
+    ''' <summary>開いたとき（適用した後）に索引していたルートか（有効で、設定にあった）。</summary>
+    Private Function IsIndexed(root As IndexRoot) As Boolean
+        Dim key As String = RootPath.Normalize(root.Path)
+        Return _before.Roots.Any(Function(other) other.Enabled AndAlso String.Equals(RootPath.Normalize(other.Path), key, StringComparison.OrdinalIgnoreCase))
+    End Function
+
+    ''' <summary>
+    ''' 外す・無効にする前に確かめる（02 §2.2、07 §1 #94。消える件数、サブルートなら外側をスキャンし直すこと、ピン・よく使うはそのままであること。既定は「いいえ」）。
+    ''' </summary>
+    Private Function ConfirmRemoval(root As IndexRoot, disabling As Boolean) As Boolean
+        Dim key As String = RootPath.Normalize(root.Path)
+        Dim lines As New List(Of String)()
+        lines.Add("「" & root.Path & "」を" & If(disabling, "無効にしますか？", "外しますか？"))
+        Dim summary As RootSummary = Nothing
+        If key IsNot Nothing AndAlso _summaries.TryGetValue(key, summary) AndAlso summary.Scanned Then
+            lines.Add("索引から " & summary.EntryCount.ToString("N0", Globalization.CultureInfo.CurrentCulture) & " 件を消します（ファイルは消しません）。")
+        Else
+            lines.Add("索引から、このルートの項目を消します（ファイルは消しません）。")
+        End If
+        If disabling Then lines.Add("有効に戻すと、スキャンし直します。")
+        Dim outer As IndexRoot = _roots.Where(Function(other) other IsNot root AndAlso other.Enabled AndAlso
+                                                  RootPath.IsSameOrInside(key, RootPath.Normalize(other.Path)) AndAlso
+                                                  Not String.Equals(RootPath.Normalize(other.Path), key, StringComparison.OrdinalIgnoreCase)).
+                                     OrderByDescending(Function(other) other.Path.Length).FirstOrDefault()
+        If outer IsNot Nothing Then lines.Add("外側の「" & outer.Path & "」をスキャンし直して、この範囲を入れ直します。")
+        lines.Add("ピン・よく使う・最近使ったはそのままです（索引の外の場所は、別名では検索に出なくなります）。")
+        Return MessageBox.Show(FindForm(), String.Join(vbCrLf, lines), "索引の設定", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
+                               MessageBoxDefaultButton.Button2) = DialogResult.Yes
+    End Function
+
+    Private Sub AddRootButton_Click(sender As Object, e As EventArgs) Handles AddRootButton.Click
+        AddRoot(AddPathTextBox.Text)
+    End Sub
+
+    Private Sub AddPathTextBox_KeyDown(sender As Object, e As KeyEventArgs) Handles AddPathTextBox.KeyDown
+        ' Enter は、設定ウィンドウの OK ではなく、追加にする
+        If e.KeyCode = Keys.Enter AndAlso e.Modifiers = Keys.None Then
+            e.SuppressKeyPress = True
+            e.Handled = True
+            AddRoot(AddPathTextBox.Text)
+        End If
+    End Sub
+
+    Private Sub AddPathTextBox_Enter(sender As Object, e As EventArgs) Handles AddPathTextBox.Enter
+        ' 入力している間は、Enter で設定ウィンドウを閉じない
+        Dim form As Form = FindForm()
+        If form IsNot Nothing Then form.AcceptButton = Nothing
+    End Sub
+
+    Private Sub AddPathTextBox_Leave(sender As Object, e As EventArgs) Handles AddPathTextBox.Leave
+        Dim form As SettingsForm = TryCast(FindForm(), SettingsForm)
+        If form IsNot Nothing Then form.AcceptButton = form.OkSettingsButton
+    End Sub
+
+    ''' <summary>「参照...」: フォルダを選ぶ画面で選んだフォルダを追加する。</summary>
+    Private Sub BrowseButton_Click(sender As Object, e As EventArgs) Handles BrowseButton.Click
+        ' 最初に開くフォルダは、入力欄のパスがローカルの固定ドライブのときだけ渡す（ネットワークの場所は、開く前に UI スレッドで待つことがあるため）
+        Dim initial As String = RootPath.Normalize(Environment.ExpandEnvironmentVariables(AddPathTextBox.Text.Trim().Trim(""""c)))
+        If initial IsNot Nothing AndAlso Not RootKinds.IsLocalFixed(initial) Then initial = Nothing
+        Dim picked As String
+        Try
+            picked = FolderPicker.Pick(FindForm(), "索引するフォルダを選ぶ", initial)
+        Catch ex As Exception When TypeOf ex Is COMException OrElse TypeOf ex Is InvalidCastException
+            AppServices.Log.Write(LogLevel.Warning, "フォルダを選ぶ画面を出せなかった", ex)
+            ShowError("フォルダを選ぶ画面を出せませんでした。パスを入力して「追加」を押してください。")
+            Return
+        End Try
+        If picked Is Nothing Then Return
+        AddPathTextBox.Text = picked
+        AddRoot(picked)
+    End Sub
+
+    ''' <summary>入力したパスをルートに足す（<see cref="AddRootAsync"/>）。想定外の例外は記録して知らせる（Async Sub の外へ出さない）。</summary>
+    Private Async Sub AddRoot(text As String)
+        Try
+            Await AddRootAsync(text)
+        Catch ex As Exception
+            AppServices.Log.Write(LogLevel.Error, "ルートを追加できなかった: " & text, ex)
+            If Not IsDisposed Then ShowError("ルートを追加できませんでした。" & vbCrLf & vbCrLf & ex.Message)
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' 入力したパスをルートに足す（02 §2.2）。環境変数を展開し、ルートにできない形・同じパスの 2 つ目は拒む。種類（リムーバブル・光学は拒む）と、あるかを
+    ''' UI スレッドの外で確かめる（5 秒まで）。ローカルで見つからなければ拒み、ネットワークでつながらなければ、未接続のまま足すかを確かめる。
+    ''' </summary>
+    Private Async Function AddRootAsync(text As String) As Task
+        Dim input As String = Environment.ExpandEnvironmentVariables(If(text, "")).Trim().Trim(""""c)
+        If input.Length = 0 Then Return
+        ' \\?\・\\.\ の形は受け付けない（02 §2.2。ふつうの形で入力してもらう）
+        Dim path As String = If(input.StartsWith("\\?\", StringComparison.Ordinal) OrElse input.StartsWith("\\.\", StringComparison.Ordinal), Nothing, RootPath.Normalize(input))
+        If path Is Nothing Then
+            ShowError("ルートにできるパスではありません。ドライブ（C:\）・フォルダ（D:\work）・共有（\\server\share）の形で入力してください。")
+            Return
+        End If
+        If _roots.Any(Function(root) String.Equals(RootPath.Normalize(root.Path), path, StringComparison.OrdinalIgnoreCase)) Then
+            ShowError("すでにルートにしています: " & path)
+            Return
+        End If
+        AddPanel.Enabled = False
+        Dim kind As RootKind?
+        Dim reachable As Boolean
+        Try
+            Dim check As Task(Of Tuple(Of RootKind?, Boolean)) = Task.Run(Function() Tuple.Create(RootKinds.Classify(path), IsFolder(path)))
+            If Await Task.WhenAny(check, Task.Delay(TimeSpan.FromSeconds(5))) Is check Then
+                kind = check.Result.Item1
+                reachable = check.Result.Item2
+            Else
+                ' 応答しない（止まったネットワークの場所など）
+                kind = If(RootPath.IsUnc(path), RootKind.Network, CType(Nothing, RootKind?))
+                reachable = False
+            End If
+        Catch ex As Exception
+            AppServices.Log.Write(LogLevel.Warning, "ルートにするパスを確かめられなかった: " & path, ex)
+            kind = Nothing
+            reachable = False
+        Finally
+            If Not IsDisposed Then AddPanel.Enabled = True
+        End Try
+        If IsDisposed Then Return
+        If Not kind.HasValue Then
+            ShowError("リムーバブルドライブ・光学ドライブ・種類の分からないドライブは、索引の対象外です（閲覧はできます）: " & path)
+            Return
+        End If
+        If Not reachable Then
+            If kind.Value <> RootKind.Network Then
+                ShowError("フォルダが見つかりません: " & path)
+                Return
+            End If
+            If MessageBox.Show(FindForm(), "「" & path & "」につながりません。未接続のまま追加しますか？" & vbCrLf & "（つながったときにスキャンします）", "索引の設定",
+                               MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) <> DialogResult.Yes Then
+                Return
+            End If
+        End If
+        ' 確かめている間に同じパスを足していたら、重ねない
+        If _roots.Any(Function(root) String.Equals(RootPath.Normalize(root.Path), path, StringComparison.OrdinalIgnoreCase)) Then Return
+        Dim added As IndexRoot = IndexRoot.Create(path, kind.Value)
+        _roots.Add(added)
+        AddPathTextBox.Clear()
+        ShowRoots(added)
+        MarkChanged()
+    End Function
+
+    ''' <summary>path がフォルダとしてあるか（属性だけを読む。UI スレッドの外で呼ぶ）。</summary>
+    Private Shared Function IsFolder(path As String) As Boolean
+        Try
+            Return (New FileAttributesReader().GetAttributes(path) And IO.FileAttributes.Directory) <> 0
+        Catch ex As Exception When TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException OrElse TypeOf ex Is ArgumentException
+            ' アクセスを拒否されたら、あるとみなす（ルートにはできる）
+            Return TypeOf ex Is UnauthorizedAccessException
+        End Try
+    End Function
+
+    ''' <summary>追加できないわけを知らせ、入力欄へ戻る（入力を直して続けられるように）。</summary>
+    Private Sub ShowError(message As String)
+        MessageBox.Show(FindForm(), message, "索引の設定", MessageBoxButtons.OK, MessageBoxIcon.Warning)
+        If Not IsDisposed AndAlso AddPathTextBox.CanFocus Then AddPathTextBox.Focus()
+    End Sub
+
+    Private Sub MarkChanged()
+        SetDirty(RootsText(_roots) <> _original)
+    End Sub
+
+    Private Sub SetDirty(dirty As Boolean)
+        If _dirty = dirty Then Return
+        _dirty = dirty
         RaiseEvent DirtyChanged(Me, EventArgs.Empty)
     End Sub
+
+    ''' <summary>ルートの並びを文字にする（変更があるかを比べるため）。</summary>
+    Private Shared Function RootsText(roots As List(Of IndexRoot)) As String
+        Dim holder As New AppSettings()
+        holder.Indexing.Roots.AddRange(roots)
+        Return SettingsSerializer.Serialize(holder)
+    End Function
+
+    ''' <summary>ルートの写し（ページの編集が、設定そのものを変えないように）。</summary>
+    Private Shared Function CloneRoots(roots As IEnumerable(Of IndexRoot)) As List(Of IndexRoot)
+        Dim holder As New AppSettings()
+        holder.Indexing.Roots.AddRange(If(roots, New List(Of IndexRoot)()).Where(Function(root) root IsNot Nothing))
+        Return SettingsSerializer.Deserialize(SettingsSerializer.Serialize(holder)).Indexing.Roots
+    End Function
+
+    Private Shared Function CloneIndexing(indexing As IndexingSettings) As IndexingSettings
+        Dim holder As New AppSettings With {.Indexing = indexing}
+        Return SettingsSerializer.Deserialize(SettingsSerializer.Serialize(holder)).Indexing
+    End Function
 
 End Class

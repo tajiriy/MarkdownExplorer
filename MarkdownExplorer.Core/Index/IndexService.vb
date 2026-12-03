@@ -301,6 +301,31 @@ Namespace Index
 
         Private _holdReason As String
 
+        ''' <summary>
+        ''' 今のルートごとの状態（設定ウィンドウの状態の列。02 §2.7、03 §3、M1-100a）。パス → 状態。起動の途中・止めている間は空。
+        ''' どのスレッドから呼んでもよい（このサービスのロックを短く取るだけ。I/O はしない）。
+        ''' </summary>
+        Public Function GetRootSummaries() As Dictionary(Of String, RootSummary)
+            Dim result As New Dictionary(Of String, RootSummary)(StringComparer.OrdinalIgnoreCase)
+            Dim monitor As RootConnectionMonitor = Connections
+            If monitor Is Nothing Then Return result
+            Dim roots As New List(Of Tuple(Of IndexRoot, String, SnapshotRoot, Boolean, Boolean))()
+            SyncLock _gate
+                If _layout Is Nothing Then Return result
+                For Each root As IndexRoot In _roots
+                    Dim key As String = _layout.PathOf(root)
+                    Dim snapshot As SnapshotRoot = Nothing
+                    _snapshotRoots.TryGetValue(key, snapshot)
+                    roots.Add(Tuple.Create(root, key, snapshot, _runningRescans.Contains(key) OrElse _pendingRescans.Contains(key), _deferred.Contains(key)))
+                Next
+            End SyncLock
+            For Each item As Tuple(Of IndexRoot, String, SnapshotRoot, Boolean, Boolean) In roots
+                Dim scanned As Boolean = item.Item3 IsNot Nothing AndAlso Not String.IsNullOrEmpty(item.Item3.ConfigHash)
+                result(item.Item2) = New RootSummary(item.Item2, monitor.StateOf(item.Item1), If(item.Item3 Is Nothing, 0, item.Item3.EntryCount), scanned, item.Item4, item.Item5)
+            Next
+            Return result
+        End Function
+
         ''' <summary>読み込んだスナップショットの状態（読み込むまでは Nothing）。</summary>
         Public ReadOnly Property SnapshotStatus As SnapshotLoadStatus?
             Get

@@ -40,7 +40,7 @@ Namespace Platform
         End Function
 
         ''' <summary>ドライブ（<c>Z:</c>）を割り当てた共有の名前（末尾の区切りなし）。割り当てていない・分からないときは Nothing。</summary>
-        Private Shared Function RemoteNameOf(drive As String) As String
+        Friend Shared Function RemoteNameOf(drive As String) As String
             Dim length As Integer = 512
             For attempt As Integer = 1 To 2
                 Dim buffer As New StringBuilder(length)

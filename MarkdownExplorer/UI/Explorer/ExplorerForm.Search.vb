@@ -120,7 +120,10 @@ Partial Public Class ExplorerForm
     ''' <summary>検索を使い始める（ウィンドウを開いたとき）。</summary>
     Private Sub StartSearch()
         Dim service As IndexService = AppServices.Index
-        If service IsNot Nothing Then AddHandler service.Loaded, AddressOf IndexService_Loaded
+        If service IsNot Nothing Then
+            AddHandler service.Loaded, AddressOf IndexService_Loaded
+            AddHandler service.ConfigurationChanged, AddressOf IndexService_ConfigurationChanged
+        End If
         ' 最後に使ったモードで始める（02 §3.2 の「前回のモード」。M1-84b）
         ShowSearchMode(AppServices.Settings.Search.LastMode)
         ' 場所の列は、検索結果のときだけ出す（列の幅の表での位置は、デザイナの並びのまま覚えておく）
@@ -134,7 +137,10 @@ Partial Public Class ExplorerForm
         _searchStopped = True
         SearchDelayTimer.Stop()
         Dim service As IndexService = AppServices.Index
-        If service IsNot Nothing Then RemoveHandler service.Loaded, AddressOf IndexService_Loaded
+        If service IsNot Nothing Then
+            RemoveHandler service.Loaded, AddressOf IndexService_Loaded
+            RemoveHandler service.ConfigurationChanged, AddressOf IndexService_ConfigurationChanged
+        End If
         If _searchRunner IsNot Nothing Then _searchRunner.Dispose()
         _searchRunner = Nothing
         _searchStore = Nothing
@@ -240,6 +246,25 @@ Partial Public Class ExplorerForm
             Return
         End If
         RunSearch()
+    End Sub
+
+    ''' <summary>
+    ''' 索引の設定を差し替えた（設定ウィンドウの適用。04 §4.6、M1-100a。作業のスレッドから届く）。UNC のルートが変わったら、サイドバーの
+    ''' ドライブ／ネットワークを並べ直す（変わらなければ、選んでいる項目を保つため作り直さない）。検索結果を出していれば検索し直す
+    ''' （ステータスバーは StatusChanged で直る）。
+    ''' </summary>
+    Private Sub IndexService_ConfigurationChanged(sender As Object, e As EventArgs)
+        PostToUi(
+            Sub()
+                If IsDisposed Then Return
+                If _drivesNode IsNot Nothing Then
+                    Dim shares As IReadOnlyList(Of String) = RootLayout.Create(AppServices.Settings.Indexing.Roots).UncPaths()
+                    Dim shown As List(Of String) = _drivesNode.Nodes.Cast(Of TreeNode)().Select(Function(node) TryCast(node.Tag, String)).
+                        Where(Function(tag) tag IsNot Nothing AndAlso tag.StartsWith("\\", StringComparison.Ordinal)).ToList()
+                    If Not shares.SequenceEqual(shown, StringComparer.OrdinalIgnoreCase) Then LoadDrives()
+                End If
+                If IsShowingResults AndAlso Not _showingCandidates AndAlso Not String.IsNullOrWhiteSpace(SearchBox.Text) Then RunSearch()
+            End Sub)
     End Sub
 
     ''' <summary>索引を読み込み終えた（作業のスレッドから）。読み込みを待っている入力があれば、同じクエリで検索する（02 §3.1）。</summary>

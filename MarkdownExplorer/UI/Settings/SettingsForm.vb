@@ -116,15 +116,17 @@ Public Class SettingsForm
             Next
             Dim saved As Boolean = Await AppServices.SaveSettingsAsync()
             If IsDisposed Then Return saved
+            If saved Then AppServices.Log.Write(LogLevel.Info, "設定を適用して保存した")
+            ' 保存できなくても、実行中の設定には書いたので、動いている部品へも反映する（今回の起動の間だけ有効。ページは書いた設定で読み直す）
+            For Each page As ISettingsPage In dirty
+                page.AfterApplied()
+                page.LoadFrom(AppServices.Settings)
+            Next
             If Not saved Then
-                ' 実行中の設定には反映したが、ファイルに書けなかった（使用中・書き込み拒否・ディスクがいっぱいなど。記録は保存する側が残している）
+                ' ファイルに書けなかった（使用中・書き込み拒否・ディスクがいっぱいなど。記録は保存する側が残している）
                 MessageBox.Show(Me, "設定をファイルに保存できませんでした。今回の起動の間だけ有効です（ログを確認してください）。", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning)
                 Return False
             End If
-            AppServices.Log.Write(LogLevel.Info, "設定を適用して保存した")
-            For Each page As ISettingsPage In dirty
-                page.LoadFrom(AppServices.Settings)
-            Next
             Return True
         Catch ex As Exception
             ' 想定外。記録して知らせ、ウィンドウは開いたままにする

@@ -21,4 +21,7 @@ Friend Interface ISettingsPage
     ''' <summary>変更を settings に書く（UI スレッドで呼ぶ。I/O はしない）。</summary>
     Sub ApplyTo(settings As AppSettings)
 
+    ''' <summary>書いた設定を保存し終えた後に、動いている部品へ反映する（索引のサービスへの差し替えなど。UI スレッドで呼ぶ。待たずに戻る）。</summary>
+    Sub AfterApplied()
+
 End Interface

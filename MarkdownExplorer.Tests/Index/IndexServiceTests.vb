@@ -538,10 +538,30 @@ Public Class IndexServiceTests
             Thread.Sleep(400)
             Assert.IsTrue(service.WaitForIdle(TimeSpan.FromSeconds(20)))
             Assert.IsFalse(fixture.Has("C:\other\x.md"), "次の起動時なら、新しいルートはまだスキャンしない")
+            Assert.AreEqual("次の起動でスキャン", service.GetRootSummaries()("C:\other").Text)
+            Assert.AreEqual("次の起動でスキャン", service.GetRootSummaries()("C:\data\docs").Text)
             Assert.AreEqual(1, CountNamed(service, "b.md"), "サブルートの範囲は外側の木に残す")
             service = fixture.Restart()
             Assert.IsTrue(fixture.Has("C:\other\x.md"), "次の起動でスキャンした")
             Assert.AreEqual(1, CountNamed(service, "b.md"), "サブルートにしても、2 度出さない")
+        End Using
+    End Sub
+
+    ''' <summary>ルートごとの状態（設定ウィンドウの状態の列。M1-100a）: 件数・未接続・フォルダがない・未スキャン・スキャン中・次の起動でスキャン。</summary>
+    <TestMethod>
+    Public Sub SummarizesRoots()
+        Using fixture As New Fixture()
+            Dim service As IndexService = fixture.Restart()
+            Dim summaries As Dictionary(Of String, RootSummary) = service.GetRootSummaries()
+            Assert.AreEqual(2, summaries.Count)
+            Assert.AreEqual("4 件", summaries("C:\data").Text, "ルートの項目の数（C:\data・a.md・docs・b.md）")
+            service.Connections.MarkUnavailable(fixture.Nas, RootConnectionState.Disconnected)
+            Assert.AreEqual("未接続", service.GetRootSummaries()("\\nas\share").Text)
+            service.Connections.MarkUnavailable(fixture.Data, RootConnectionState.Missing)
+            Assert.AreEqual("フォルダがない", service.GetRootSummaries()("C:\data").Text)
+            Assert.AreEqual("未スキャン", New RootSummary("D:\x", RootConnectionState.Connected, 0, False, False, False).Text)
+            Assert.AreEqual("スキャン中", New RootSummary("D:\x", RootConnectionState.Connected, 0, False, True, False).Text)
+            Assert.AreEqual("次の起動でスキャン", New RootSummary("D:\x", RootConnectionState.Connected, 5, True, False, True).Text)
         End Using
     End Sub
 

@@ -132,6 +132,8 @@
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="UI\Settings\ISettingsPage.vb" />
+    <Compile Include="Platform\FolderPicker.vb" />
+    <Compile Include="Platform\RootKinds.vb" />
     <Compile Include="UI\Settings\IndexSettingsPage.vb">
       <SubType>UserControl</SubType>
     </Compile>
