@@ -37,6 +37,9 @@ Namespace Settings
         ''' <summary>Markdown の表示（プレビュー・ビューワ。02 §7.5、§10 の「ビューワ」）。</summary>
         Public Property Viewer As New ViewerSettings()
 
+        ''' <summary>プレビューペイン（02 §6、§10 の「プレビュー」）。</summary>
+        Public Property Preview As New PreviewSettings()
+
         ''' <summary>この版が知らない項目（そのまま書き戻す）。</summary>
         <JsonExtensionData>
         Public Property Unknown As IDictionary(Of String, JToken)
@@ -54,7 +57,22 @@ Namespace Settings
             If Indexing Is Nothing Then Indexing = New IndexingSettings()
             Indexing.Normalize()
             If Viewer Is Nothing Then Viewer = New ViewerSettings()
+            If Preview Is Nothing Then Preview = New PreviewSettings()
         End Sub
+
+    End Class
+
+    ''' <summary>プレビューペインの設定（02 §6、§10 の「プレビュー」）。</summary>
+    Public NotInheritable Class PreviewSettings
+
+        ''' <summary>
+        ''' Markdown の中の外部の画像（https）を読み込む（02 §7.5。05 §3 の Q8。M2-28）。既定は読み込まない（選んだだけで外部へ要求が出て、開封を追跡されうるため）。
+        ''' </summary>
+        Public Property LoadExternalImages As Boolean
+
+        ''' <summary>この版が知らない項目（そのまま書き戻す）。</summary>
+        <JsonExtensionData>
+        Public Property Unknown As IDictionary(Of String, JToken)
 
     End Class
 
@@ -203,6 +221,12 @@ Namespace Settings
         ''' ただの改行は空白として続ける）。
         ''' </summary>
         Public Property HardLineBreaks As Boolean
+
+        ''' <summary>
+        ''' ビューワで、Markdown の中の外部の画像（https）を読み込む（02 §7.5。05 §3 の Q8。M2-28）。既定は読み込む（開いて読むと決めた文書なので）。
+        ''' プレビューは <see cref="PreviewSettings.LoadExternalImages"/>。
+        ''' </summary>
+        Public Property LoadExternalImages As Boolean = True
 
         ''' <summary>
         ''' 本文の配色（02 §7.4。M2-20）。既定は OS の設定に従う。プレビューとビューワで共通。設定ファイルには名前で書き、知らない名前は「OS の設定に従う」

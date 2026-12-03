@@ -4,8 +4,10 @@
 <meta charset="utf-8">
 <!-- プレビュー・ビューワのページ（04 §7）。アプリの資産として https://app.mdexplorer.example/ から読み込む（M2-05）。本文はホストからのメッセージで差し込む（M2-19）。
      CSP（04 §7。M2-24）: スクリプトはアプリの資産だけ（インライン・外部・イベント属性は動かない）。スタイルはアプリの資産とインライン（KaTeX・Mermaid の出力、
-     表の列の寄せ）。画像はアプリの資産・ローカルファイル・表示中のファイル・data: だけ（外部の画像を設定で許すのは M2-28）。フォントはアプリの資産だけ。
-     ほか（接続・フレーム・オブジェクト・フォームの送り先・base）は許さない。 -->
+     表の列の寄せ）。画像はアプリの資産・ローカルファイル・表示中のファイル・data: だけ。フォントはアプリの資産だけ。
+     ほか（接続・フレーム・オブジェクト・フォームの送り先・base）は許さない。
+     外部の画像（https）を読み込む設定のときは、img-src に https: を足した template-external.html を読み込む（M2-28。CSP は読み込んだ後に緩められないため）。
+     2 つのファイルは CSP の img-src だけが違う（単体テストで確かめる）。片方を変えたら、もう片方も同じに変えること。 -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src https://app.mdexplorer.example; style-src https://app.mdexplorer.example 'unsafe-inline'; img-src https://app.mdexplorer.example https://file.mdexplorer.example https://view.mdexplorer.example data:; font-src https://app.mdexplorer.example; base-uri 'none'; form-action 'none'">
 <title>MarkdownExplorer</title>
 <!-- 本文の見た目（GitHub 風）。ライト・ダークは prefers-color-scheme で切り替わる（ホストが設定に合わせて決める。M2-20） -->

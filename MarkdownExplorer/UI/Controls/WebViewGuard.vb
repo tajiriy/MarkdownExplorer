@@ -25,9 +25,6 @@ Imports Microsoft.Web.WebView2.WinForms
 ''' </summary>
 Friend NotInheritable Class WebViewGuard
 
-    ''' <summary>プレビュー・ビューワのページ（本文を差し込む入れ物）。</summary>
-    Friend Const TemplateUri As String = VirtualHosts.AppOrigin & "template.html"
-
     ''' <summary>同じ表示対象で描画のプロセスが続けて失敗したら止める回数（04 §7。それより前は読み直す）。</summary>
     Private Const MaxConsecutiveFailures As Integer = 3
 

@@ -21,6 +21,9 @@ Partial Class ExplorerForm
     ''' <summary>プレビューのページとのやり取り（M2-19）。</summary>
     Private _previewPage As MarkdownPage
 
+    ''' <summary>プレビューで外部の画像（https）を読み込む（読み込んだテンプレートの CSP とそろえる。05 §3 の Q8。M2-28）。</summary>
+    Private _previewExternalImages As Boolean
+
     ''' <summary>プレビューに出している（読み込み中を含む）文書のパス。なければ Nothing。</summary>
     Private _previewPath As String
 
@@ -73,8 +76,10 @@ Partial Class ExplorerForm
             _previewPage = New MarkdownPage(PreviewView.CoreWebView2, "プレビュー")
             _previewPage.LinkRequested = Sub(link) FollowPreviewLinkLater(link.Href, link.NewWindow)
             _previewPage.NavigateRequested = AddressOf GoHistoryLater
-            ' 本文を差し込む入れ物を読み込んでおく（本文はページの準備ができてから届く）
-            PreviewView.CoreWebView2.Navigate(WebViewGuard.TemplateUri)
+            ' 本文を差し込む入れ物を読み込んでおく（本文はページの準備ができてから届く）。外部の画像を読み込むかは、ここで決めた値を、テンプレート（CSP）と
+            ' サニタイズの両方に使う（設定を変えたときの読み直しは、設定のプレビューのページ〔M3-38〕で行う。M2-28）
+            _previewExternalImages = AppServices.Settings.Preview.LoadExternalImages
+            PreviewView.CoreWebView2.Navigate(PageTemplates.UriFor(_previewExternalImages))
             _previewReady = True
             AppServices.Log.Write(LogLevel.Info, "プレビューの WebView2 を用意した（ランタイム " & environment.BrowserVersionString & "）")
             ' 最初の表示を待たせないように、変換を空打ちしておく（作業のスレッドで。アプリで 1 回だけ。ページ側の空打ちは app.js。M2-19a）
@@ -323,7 +328,7 @@ Partial Class ExplorerForm
 
     ''' <summary>
     ''' 文書を読み（場所ごとの関所を通して、UI スレッドの外で）、変換・URL の書き換え・サニタイズ（UI スレッドの外で）をして、ページに出す（04 §7）。
-    ''' 外部の画像は読み込まない（05 §3 の Q8。プレビューは選んだだけなので）。読み込みの途中で選択が変わったら、結果は出さない。
+    ''' 外部の画像は、設定（プレビュー。既定は読み込まない。05 §3 の Q8。M2-28）のときだけ読み込む。読み込みの途中で選択が変わったら、結果は出さない。
     ''' </summary>
     Private Async Sub LoadPreview(path As String, version As Integer, Optional keepScroll As Boolean = False)
         Try
@@ -355,8 +360,9 @@ Partial Class ExplorerForm
                     Return
             End Select
             Dim hardLineBreaks As Boolean = AppServices.Settings.Viewer.HardLineBreaks
+            Dim externalImages As Boolean = _previewExternalImages
             Dim converting As Long = Stopwatch.GetTimestamp()
-            Dim html As String = Await Task.Run(Function() MarkdownConverter.ToSafeHtml(read.Text, path, allowExternalImages:=False, hardLineBreaks:=hardLineBreaks))
+            Dim html As String = Await Task.Run(Function() MarkdownConverter.ToSafeHtml(read.Text, path, allowExternalImages:=externalImages, hardLineBreaks:=hardLineBreaks))
             Dim convertMilliseconds As Double = RenderTiming.Since(converting)
             If IsDisposed OrElse version <> _previewVersion Then Return
             ' 本文が参照する画像の判定（UNC の共有）に使うので、ページに出す前に設定する

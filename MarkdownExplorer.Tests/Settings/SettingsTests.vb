@@ -40,6 +40,25 @@ Public Class SettingsTests
         StringAssert.Contains(SettingsSerializer.Serialize(SettingsSerializer.Deserialize("{ ""Viewer"": { ""CustomCss"": ""a.css"" } }")), """CustomCss"": ""a.css""", "知らない項目は書き戻す")
     End Sub
 
+    ''' <summary>外部の画像の読み込み（M2-28。05 §3 の Q8）。既定はビューワでは読み込み、プレビューでは読み込まない。書いて読み戻せる。</summary>
+    <TestMethod>
+    Public Sub ExternalImageSettingsRoundTrip()
+        Dim settings As New AppSettings()
+        Assert.IsTrue(settings.Viewer.LoadExternalImages)
+        Assert.IsFalse(settings.Preview.LoadExternalImages)
+        settings.Viewer.LoadExternalImages = False
+        settings.Preview.LoadExternalImages = True
+        Dim loaded As AppSettings = SettingsSerializer.Deserialize(SettingsSerializer.Serialize(settings))
+        Assert.IsFalse(loaded.Viewer.LoadExternalImages)
+        Assert.IsTrue(loaded.Preview.LoadExternalImages)
+        ' 項目がない・区分が null のときは既定
+        Dim old As AppSettings = SettingsSerializer.Deserialize("{ ""Viewer"": { ""HardLineBreaks"": true }, ""Preview"": null }")
+        Assert.IsTrue(old.Viewer.LoadExternalImages)
+        Assert.IsNotNull(old.Preview)
+        Assert.IsFalse(old.Preview.LoadExternalImages)
+        StringAssert.Contains(SettingsSerializer.Serialize(SettingsSerializer.Deserialize("{ ""Preview"": { ""Delay"": 150 } }")), """Delay"": 150", "知らない項目は書き戻す")
+    End Sub
+
     ''' <summary>本文の配色（M2-20）。既定は OS の設定に従う。名前で書いて読み戻す。知らない名前は OS の設定に従うとして扱い、名前はそのまま書き戻す。</summary>
     <TestMethod>
     Public Sub ViewerThemeRoundTripsAndToleratesUnknownNames()

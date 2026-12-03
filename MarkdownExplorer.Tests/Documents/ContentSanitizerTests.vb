@@ -128,6 +128,14 @@ Public Class ContentSanitizerTests
             Assert.IsFalse(cleaned.IndexOf("onclick", StringComparison.OrdinalIgnoreCase) >= 0, html & " → " & cleaned)
         Next
         Assert.AreEqual("<p style=""text-align: left"">x</p>", Clean("<p style=""text-align: left; position: fixed; top: 0; z-index: 9"">x</p>"))
+        ' 外部の画像を許しても、インラインの CSS の url() は外への経路にならない（style は text-align だけ。M2-28）
+        For Each html As String In {"<div style=""background:url(https://e.com/a.png)"">x</div>", "<p style=""background-image: url('https://e.com/a.png'); text-align: center"">x</p>",
+                                    "<span style=""list-style: url(https://e.com/a.png)"">x</span>", "<div style=""border-image: url(https://e.com/a.png) 30"">x</div>"}
+            Dim cleaned As String = Clean(html, allowExternalImages:=True)
+            Assert.IsFalse(cleaned.Contains("url("), html & " → " & cleaned)
+            Assert.IsFalse(cleaned.Contains("e.com"), html & " → " & cleaned)
+        Next
+        StringAssert.Contains(Clean("<p style=""background-image: url('https://e.com/a.png'); text-align: center"">x</p>", allowExternalImages:=True), "text-align: center")
         For Each html As String In {"<img name=""x"" src=""data:image/png;base64,AA=="">", "<form name=""x""><p>f</p></form>", "<a id=""x"" name=""y"">x</a>"}
             Assert.IsFalse(Clean(html).Contains("name="), html)
         Next
