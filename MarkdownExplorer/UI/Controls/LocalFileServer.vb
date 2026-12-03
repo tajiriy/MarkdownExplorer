@@ -106,7 +106,10 @@ Friend NotInheritable Class LocalFileServer
             deferral = e.GetDeferral()
             Dim result As GateResult(Of ServedFile)
             Try
-                result = Await _gate.RunAsync(path, Function() ServedFileReader.Read(plan.Path, _entries, plan.MaxBytes, plan.AllowCloudDownload))
+                Dim work As Func(Of ServedFile) = Function() ServedFileReader.Read(plan.Path, _entries, plan.MaxBytes, plan.AllowCloudDownload)
+                ' 表示中のファイル（PDF・画像）を、利用者が「表示する（ダウンロードされます）」で読むときは、5 秒で打ち切らず、同じ場所のほかの読み込みも
+                ' 塞がない（M2 のレビュー）。本文が参照する画像は、今までどおり関所の順番で読む
+                result = Await If(Not isFile AndAlso plan.AllowCloudDownload, _gate.RunLongAsync(path, work, ReadGate.LongReadTimeout), _gate.RunAsync(path, work))
             Catch ex As Exception When LocationChecker.IsExpected(ex)
                 ' ファイルがない・アクセス拒否・切断など（想定内）
                 Respond(e, 404, "Not Found", "読めなかった（" & ex.GetType().Name & "）", path)

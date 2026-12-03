@@ -153,4 +153,124 @@ Public Class ReadGateTests
         End Using
     End Sub
 
+    ''' <summary>
+    ''' 利用者が始めた長い読み込み（M2 のレビュー）は、ふつうの読み込みとは別の順番（長く読んでいる間も、同じ場所のプレビューは読める）。時間切れでも、
+    ''' ふつうの読み込みは止めない（後から失敗しても、例外は外へ出ない）。結果と例外は RunAsync と同じ。
+    ''' </summary>
+    <TestMethod>
+    Public Sub LongReadsDoNotHoldOrStallThePlace()
+        Dim gate As New ReadGate(TimeSpan.FromSeconds(5))
+        Using release As New ManualResetEventSlim(False)
+            ' 長い読み込みの途中でも、同じ場所のふつうの読み込みはすぐ読める
+            Dim longRead As Task(Of GateResult(Of Integer)) = gate.RunLongAsync("C:\docs\big.pdf",
+                Function()
+                    release.Wait(TimeSpan.FromSeconds(10))
+                    Return 1
+                End Function, TimeSpan.FromSeconds(10))
+            Dim quick As GateResult(Of Integer) = gate.RunAsync("C:\docs\a.png", Function() 2).GetAwaiter().GetResult()
+            Assert.AreEqual(GateOutcome.Completed, quick.Outcome)
+            Assert.AreEqual(2, quick.Value)
+            release.Set()
+            Dim finished As GateResult(Of Integer) = longRead.GetAwaiter().GetResult()
+            Assert.AreEqual(GateOutcome.Completed, finished.Outcome)
+            Assert.AreEqual(1, finished.Value)
+        End Using
+        ' 時間切れでも、場所を止まったとみなさない
+        Using release As New ManualResetEventSlim(False)
+            Dim timedOut As GateResult(Of Integer) = gate.RunLongAsync(Of Integer)("\\nas\share\big.md",
+                Function()
+                    release.Wait(TimeSpan.FromSeconds(10))
+                    Throw New IOException("後から失敗")
+                End Function, ShortTimeout).GetAwaiter().GetResult()
+            Assert.AreEqual(GateOutcome.TimedOut, timedOut.Outcome)
+            Assert.AreEqual(GateOutcome.Completed, gate.RunAsync("\\nas\share\a.png", Function() 3).GetAwaiter().GetResult().Outcome)
+            release.Set()
+        End Using
+        ' 例外は時間内ならそのまま投げる
+        Assert.ThrowsExactly(Of FileNotFoundException)(
+            Function() gate.RunLongAsync(Of Integer)("C:\missing.md",
+                Function()
+                    Throw New FileNotFoundException("ない")
+                End Function, TimeSpan.FromSeconds(5)).GetAwaiter().GetResult())
+    End Sub
+
+    ''' <summary>
+    ''' 時間切れの長い読み込みが返るまでは、次の長い読み込みを読みに行かせない（Busy。止まった NAS で塞がれるスレッドを積み上げない）。返ったら、また読む。
+    ''' 長い読み込み同士は 1 本ずつ（後のものは前のものを待つ）。
+    ''' </summary>
+    <TestMethod>
+    Public Sub LongReadsDoNotPileUpOnStalledPlaces()
+        Dim gate As New ReadGate(TimeSpan.FromSeconds(5))
+        Using release As New ManualResetEventSlim(False)
+            Dim calls As Integer = 0
+            Dim timedOut As GateResult(Of Integer) = gate.RunLongAsync("\\nas\share\a.md",
+                Function()
+                    Interlocked.Increment(calls)
+                    release.Wait(TimeSpan.FromSeconds(10))
+                    Return 1
+                End Function, ShortTimeout).GetAwaiter().GetResult()
+            Assert.AreEqual(GateOutcome.TimedOut, timedOut.Outcome)
+            Dim skipped As GateResult(Of Integer) = gate.RunLongAsync("\\NAS\SHARE\b.md",
+                Function()
+                    Interlocked.Increment(calls)
+                    Return 2
+                End Function, TimeSpan.FromSeconds(5)).GetAwaiter().GetResult()
+            Assert.AreEqual(GateOutcome.Busy, skipped.Outcome)
+            Assert.AreEqual(1, calls, "止まった長い読み込みが返るまでは、読みに行かない")
+            Assert.AreEqual(GateOutcome.Completed, gate.RunAsync("\\nas\share\c.png", Function() 3).GetAwaiter().GetResult().Outcome, "ふつうの読み込みは止めない")
+            release.Set()
+            Dim deadline As DateTime = DateTime.UtcNow.AddSeconds(5)
+            Dim again As GateResult(Of Integer)
+            Do
+                again = gate.RunLongAsync("\\nas\share\b.md", Function() 4, TimeSpan.FromSeconds(5)).GetAwaiter().GetResult()
+                If again.Outcome = GateOutcome.Completed OrElse DateTime.UtcNow > deadline Then Exit Do
+                Thread.Sleep(20)
+            Loop
+            Assert.AreEqual(GateOutcome.Completed, again.Outcome)
+        End Using
+        ' 長い読み込み同士は 1 本ずつ（後のものは、前のものが返るのを待ってから読む）
+        Using release As New ManualResetEventSlim(False)
+            Dim running As Integer = 0
+            Dim most As Integer = 0
+            Dim work As Func(Of Integer) =
+                Function()
+                    Dim now As Integer = Interlocked.Increment(running)
+                    If now > Volatile.Read(most) Then Volatile.Write(most, now)
+                    release.Wait(TimeSpan.FromSeconds(10))
+                    Interlocked.Decrement(running)
+                    Return 5
+                End Function
+            Dim first As Task(Of GateResult(Of Integer)) = gate.RunLongAsync("D:\a.md", work, TimeSpan.FromSeconds(10))
+            Dim second As Task(Of GateResult(Of Integer)) = gate.RunLongAsync("D:\b.md", work, TimeSpan.FromSeconds(10))
+            Thread.Sleep(200)
+            release.Set()
+            Assert.AreEqual(GateOutcome.Completed, first.GetAwaiter().GetResult().Outcome)
+            Assert.AreEqual(GateOutcome.Completed, second.GetAwaiter().GetResult().Outcome)
+            Assert.AreEqual(1, Volatile.Read(most))
+        End Using
+    End Sub
+
+    ''' <summary>場所が止まっている（ふつうの読み込みが返っていない）ときは、長い読み込みも読みに行かない（Busy）。</summary>
+    <TestMethod>
+    Public Sub LongReadsSkipStalledPlaces()
+        Dim gate As New ReadGate(ShortTimeout)
+        Using release As New ManualResetEventSlim(False)
+            Dim stalled As GateResult(Of Integer) = gate.RunAsync("Z:\slow.png",
+                Function()
+                    release.Wait(TimeSpan.FromSeconds(10))
+                    Return 1
+                End Function).GetAwaiter().GetResult()
+            Assert.AreEqual(GateOutcome.TimedOut, stalled.Outcome)
+            Dim calls As Integer = 0
+            Dim skipped As GateResult(Of Integer) = gate.RunLongAsync("Z:\big.md",
+                Function()
+                    Interlocked.Increment(calls)
+                    Return 2
+                End Function, TimeSpan.FromSeconds(5)).GetAwaiter().GetResult()
+            Assert.AreEqual(GateOutcome.Busy, skipped.Outcome)
+            Assert.AreEqual(0, calls)
+            release.Set()
+        End Using
+    End Sub
+
 End Class

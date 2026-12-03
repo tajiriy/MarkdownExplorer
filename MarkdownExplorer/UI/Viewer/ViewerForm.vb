@@ -298,7 +298,7 @@ Public Class ViewerForm
             Dim result As GateResult(Of DocumentRead) = prepared.Result
             Select Case result.Outcome
                 Case GateOutcome.TimedOut
-                    LoadFailed(version, path, reloading, "時間内に読めませんでした（ネットワークの場所が応答しません）。", Nothing)
+                    LoadFailed(version, path, reloading, "時間内に読めませんでした（ネットワークの場所が応答しない、ダウンロードに時間がかかっているなど）。F5 で読み直せます。", Nothing)
                     Return
                 Case GateOutcome.Busy
                     LoadFailed(version, path, reloading, "確認中です（この場所への前の読み込みが、まだ終わっていません）。", ReloadFailureKind.Retry)
@@ -379,7 +379,8 @@ Public Class ViewerForm
         Dim started As Long = Stopwatch.GetTimestamp()
         Dim reader As New FileAttributesReader()
         Dim result As GateResult(Of DocumentRead) =
-            Await AppServices.PreviewReads.RunAsync(path, Function() DocumentReader.Read(path, reader, ViewerDocument.MaxBytes, allowCloudDownload:=Not reloading))
+            Await AppServices.PreviewReads.RunLongAsync(path, Function() DocumentReader.Read(path, reader, ViewerDocument.MaxBytes, allowCloudDownload:=Not reloading),
+                                                        ReadGate.LongReadTimeout)
         Dim readMilliseconds As Double = RenderTiming.Since(started)
         If result.Outcome <> GateOutcome.Completed OrElse result.Value.Kind <> DocumentReadKind.Read Then
             Return New PreparedDocument(started, result, readMilliseconds, Nothing, 0)

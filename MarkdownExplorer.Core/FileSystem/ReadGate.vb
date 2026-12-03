@@ -47,7 +47,16 @@ Namespace FileSystem
             Public ReadOnly Turn As New SemaphoreSlim(1, 1)
             ''' <summary>止まった読み込み（返るまでは読みに行かない）。なければ Nothing。</summary>
             Public Stalled As Task
+            ''' <summary>長い読み込み（<see cref="RunLongAsync"/>）の順番（1 本ずつ。ふつうの読み込みとは別）。止まった長い読み込みは、返るまで持ったままにする。</summary>
+            Public ReadOnly LongTurn As New SemaphoreSlim(1, 1)
+            ''' <summary>止まった長い読み込み（返るまでは、次の長い読み込みを読みに行かせない）。なければ Nothing。</summary>
+            Public LongStalled As Task
         End Class
+
+        ''' <summary>
+        ''' 利用者が始めた、長くかかりうる読み込み（<see cref="RunLongAsync"/>）の時間の上限（ビューワで開く文書の本文、ダウンロードを許したクラウドのみのファイル）。
+        ''' </summary>
+        Public Shared ReadOnly LongReadTimeout As TimeSpan = TimeSpan.FromMinutes(2)
 
         ''' <param name="timeout">1 回の要求に使える時間（順番を待つ時間と、読む時間を合わせたもの）。</param>
         Public Sub New(timeout As TimeSpan)
@@ -120,6 +129,64 @@ Namespace FileSystem
                 End Sub, TaskScheduler.Default)
             cancellation.ThrowIfCancellationRequested()
             Return New GateResult(Of T)(GateOutcome.TimedOut, Nothing)
+        End Function
+
+        ''' <summary>
+        ''' 利用者が始めた、長くかかりうる読み込み（ビューワで開く文書の本文、ダウンロードを許したクラウドのみのファイル。M2 のレビュー）。ふつうの読み込み
+        ''' （<see cref="RunAsync"/>）とは別の順番で、場所ごとに 1 本ずつ、順番を待つ時間と読む時間を合わせて timeout まで待つ（長く読んでいる間も、同じ場所の
+        ''' プレビューは読める）。時間内に返らなかった長い読み込みは、返るまで次の長い読み込みを読みに行かせない（<see cref="GateOutcome.Busy"/>。止まった SMB で
+        ''' 塞がれるスレッドを積み上げない）が、ふつうの読み込みは止めない（ダウンロード中・大きいファイルで遅いだけのことがあるため）。ふつうの読み込みが
+        ''' 止まっている場所へは、読みに行かない（Busy）。work の例外の扱いは <see cref="RunAsync"/> と同じ。
+        ''' </summary>
+        ''' <exception cref="OperationCanceledException">cancellation で取り消した。</exception>
+        Public Async Function RunLongAsync(Of T)(path As String, work As Func(Of T), timeout As TimeSpan, Optional cancellation As CancellationToken = Nothing) As Task(Of GateResult(Of T))
+            If work Is Nothing Then Throw New ArgumentNullException(NameOf(work))
+            If timeout <= TimeSpan.Zero Then Throw New ArgumentOutOfRangeException(NameOf(timeout))
+            Dim key As String = PlaceOf(path)
+            Dim place As Place = If(key Is Nothing, New Place(), _places.GetOrAdd(key, Function(k) New Place()))
+            If IsRunning(place.Stalled) OrElse IsRunning(place.LongStalled) Then Return New GateResult(Of T)(GateOutcome.Busy, Nothing)
+            Dim watch As Stopwatch = Stopwatch.StartNew()
+            If Not Await place.LongTurn.WaitAsync(timeout, cancellation).ConfigureAwait(False) Then
+                Return New GateResult(Of T)(If(IsRunning(place.LongStalled), GateOutcome.Busy, GateOutcome.TimedOut), Nothing)
+            End If
+            Dim remaining As TimeSpan = timeout - watch.Elapsed
+            If remaining <= TimeSpan.Zero Then
+                place.LongTurn.Release()
+                Return New GateResult(Of T)(GateOutcome.TimedOut, Nothing)
+            End If
+            Dim read As Task(Of T)
+            Try
+                read = Task.Run(work)
+            Catch
+                place.LongTurn.Release()
+                Throw
+            End Try
+            Dim finished As Task
+            Using delay As CancellationTokenSource = CancellationTokenSource.CreateLinkedTokenSource(cancellation)
+                finished = Await Task.WhenAny(read, Task.Delay(remaining, delay.Token)).ConfigureAwait(False)
+                delay.Cancel()
+            End Using
+            If finished Is read Then
+                place.LongTurn.Release()
+                Return New GateResult(Of T)(GateOutcome.Completed, Await read.ConfigureAwait(False))
+            End If
+            ' 時間切れ（または取り消し）。返るまでは、次の長い読み込みを読みに行かせない（順番も持ったまま）。返ったら、順番を返して印を外す
+            Volatile.Write(Of Task)(place.LongStalled, read)
+            Dim reopen As Task = read.ContinueWith(
+                Sub(done)
+                    ' 後から失敗しても、待っている人はいない（例外は見たことにして捨てる）
+                    Dim ignored As AggregateException = done.Exception
+                    Interlocked.CompareExchange(Of Task)(place.LongStalled, Nothing, read)
+                    place.LongTurn.Release()
+                End Sub, TaskScheduler.Default)
+            cancellation.ThrowIfCancellationRequested()
+            Return New GateResult(Of T)(GateOutcome.TimedOut, Nothing)
+        End Function
+
+        ''' <summary>止まった読み込みの印（task）が、まだ返っていないか。</summary>
+        Private Shared Function IsRunning(ByRef stalled As Task) As Boolean
+            Dim current As Task = Volatile.Read(Of Task)(stalled)
+            Return current IsNot Nothing AndAlso Not current.IsCompleted
         End Function
 
     End Class

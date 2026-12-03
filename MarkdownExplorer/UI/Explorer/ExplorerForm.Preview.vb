@@ -758,8 +758,10 @@ Partial Class ExplorerForm
             Dim reader As New FileAttributesReader()
             ' クラウドのみのファイルは、利用者が「表示する（ダウンロードされます）」を押したときだけ読む（M2-37）
             Dim allowCloud As Boolean = AllowsCloudDownload(target)
+            Dim work As Func(Of DocumentRead) = Function() DocumentReader.Read(path, reader, PreviewMaxBytes, allowCloudDownload:=allowCloud)
+            ' 押して始めたダウンロードは、プレビューの 5 秒で打ち切らず、同じ場所のほかの読み込みも塞がない（M2 のレビュー）
             Dim result As GateResult(Of DocumentRead) =
-                Await AppServices.PreviewReads.RunAsync(path, Function() DocumentReader.Read(path, reader, PreviewMaxBytes, allowCloudDownload:=allowCloud))
+                Await If(allowCloud, AppServices.PreviewReads.RunLongAsync(path, work, ReadGate.LongReadTimeout), AppServices.PreviewReads.RunAsync(path, work))
             Dim readMilliseconds As Double = RenderTiming.Since(started)
             If IsDisposed OrElse version <> _previewVersion Then Return
             Select Case result.Outcome
@@ -827,8 +829,10 @@ Partial Class ExplorerForm
             Dim started As Long = Stopwatch.GetTimestamp()
             Dim reader As New FileAttributesReader()
             Dim allowCloud As Boolean = AllowsCloudDownload(target)
+            Dim work As Func(Of DocumentRead) = Function() DocumentReader.ReadHead(path, reader, TextPreview.MaxBytes, allowCloudDownload:=allowCloud)
+            ' 押して始めたダウンロードは、プレビューの 5 秒で打ち切らず、同じ場所のほかの読み込みも塞がない（M2 のレビュー）
             Dim result As GateResult(Of DocumentRead) =
-                Await AppServices.PreviewReads.RunAsync(path, Function() DocumentReader.ReadHead(path, reader, TextPreview.MaxBytes, allowCloudDownload:=allowCloud))
+                Await If(allowCloud, AppServices.PreviewReads.RunLongAsync(path, work, ReadGate.LongReadTimeout), AppServices.PreviewReads.RunAsync(path, work))
             Dim readMilliseconds As Double = RenderTiming.Since(started)
             If IsDisposed OrElse version <> _previewVersion Then Return
             Select Case result.Outcome
