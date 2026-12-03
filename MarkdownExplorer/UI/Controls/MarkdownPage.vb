@@ -62,6 +62,10 @@ Friend NotInheritable Class MarkdownPage
         Select Case PageMessages.KindOf(e.WebMessageAsJson)
             Case "ready"
                 If _current IsNot Nothing Then Send(_current)
+            Case "csp"
+                ' CSP で止めたもの（同梱のライブラリが CSP に触れていないかを確かめるため。ページが本文 1 つにつき 10 件までに区切る。M2-21）
+                Dim violation As String = PageMessages.DescribeCspViolation(e.WebMessageAsJson)
+                If violation IsNot Nothing Then AppServices.Log.Write(LogLevel.Warning, _name & ": CSP で止めた: " & violation)
             Case Else
                 ' リンクのクリックなどは M2-26
         End Select

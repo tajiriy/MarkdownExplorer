@@ -72,6 +72,15 @@ body {
   margin: 8px 0 4px;
 }
 
+/* コードの強調表示（highlight.js。M2-21）。並び・スクロール・背景・余白・文字の色は本文の CSS（pre）に合わせ、highlight.js のスタイルは語の色だけを使う */
+.markdown-body pre code.hljs {
+  display: inline;
+  overflow: visible;
+  padding: 0;
+  color: inherit;
+  background: transparent;
+}
+
 /* タスクリストのチェックボックスは押せない（サニタイズで disabled にしている） */
 .markdown-body input[type="checkbox"] {
   pointer-events: none;

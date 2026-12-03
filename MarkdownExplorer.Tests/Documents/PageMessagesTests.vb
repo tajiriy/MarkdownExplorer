@@ -30,4 +30,23 @@ Public Class PageMessagesTests
         Next
     End Sub
 
+    ''' <summary>CSP の違反の報告を、記録の 1 行にする（M2-21）。ページは信頼しないので、長さを区切り、制御文字を除き、型の違う項目は使わない。</summary>
+    <TestMethod>
+    Public Sub DescribesCspViolations()
+        Assert.AreEqual("指令 img-src、止めたもの https://csp-test.invalid/x.png、場所 https://app.mdexplorer.example/app.css:3",
+                        PageMessages.DescribeCspViolation("{""type"":""csp"",""directive"":""img-src"",""blocked"":""https://csp-test.invalid/x.png"",""source"":""https://app.mdexplorer.example/app.css"",""line"":3}"))
+        Assert.AreEqual("指令 style-src-attr、止めたもの inline", PageMessages.DescribeCspViolation("{""type"":""csp"",""directive"":""style-src-attr"",""blocked"":""inline"",""source"":"""",""line"":0}"))
+        ' 項目がない・型が違う
+        Assert.AreEqual("指令 (不明)、止めたもの (不明)", PageMessages.DescribeCspViolation("{""type"":""csp""}"))
+        Assert.AreEqual("指令 (不明)、止めたもの (不明)、場所 s", PageMessages.DescribeCspViolation("{""type"":""csp"",""directive"":1,""blocked"":{""a"":1},""source"":""s"",""line"":""9""}"))
+        Assert.AreEqual("指令 (不明)、止めたもの (不明)、場所 s", PageMessages.DescribeCspViolation("{""type"":""csp"",""source"":""s"",""line"":99999999999999999999999}"))
+        Assert.AreEqual("指令 (不明)、止めたもの (不明)、場所 s", PageMessages.DescribeCspViolation("{""type"":""csp"",""source"":""s"",""line"":1.5}"))
+        ' 改行などの制御文字は空白にし、長い項目は区切る
+        Assert.AreEqual("指令 a b、止めたもの " & New String("x"c, 200) & "…", PageMessages.DescribeCspViolation("{""type"":""csp"",""directive"":""a\nb"",""blocked"":""" & New String("x"c, 500) & """}"))
+        ' 種類が違う・形が崩れている
+        Assert.IsNull(PageMessages.DescribeCspViolation("{""type"":""ready""}"))
+        Assert.IsNull(PageMessages.DescribeCspViolation("{type:"))
+        Assert.IsNull(PageMessages.DescribeCspViolation(Nothing))
+    End Sub
+
 End Class
