@@ -64,6 +64,49 @@ Public Class MarkdownConverterTests
         StringAssert.Contains(MarkdownConverter.ToHtml("```" & vbLf & ":smile:" & vbLf & "```"), ":smile:")
     End Sub
 
+    ''' <summary>GitHub 形式のアラート（M2-10a）。5 つの種類（大文字・小文字は区別しない）は、題名を文字だけで出す（SVG のアイコンを付けない）。</summary>
+    <TestMethod>
+    Public Sub ConvertsAlerts()
+        Dim html As String = MarkdownConverter.ToHtml("> [!NOTE]" & vbLf & "> 注意すること")
+        Assert.AreEqual("<div class=""markdown-alert markdown-alert-note"">" & vbLf & "<p class=""markdown-alert-title"">Note</p>" & vbLf & "<p>注意すること</p>" & vbLf & "</div>" & vbLf, html)
+        Dim expected As New Dictionary(Of String, String) From {{"TIP", "Tip"}, {"IMPORTANT", "Important"}, {"warning", "Warning"}, {"Caution", "Caution"}}
+        For Each pair As KeyValuePair(Of String, String) In expected
+            Dim alert As String = MarkdownConverter.ToHtml("> [!" & pair.Key & "]" & vbLf & "> 本文")
+            StringAssert.Contains(alert, "markdown-alert-" & pair.Key.ToLowerInvariant() & """", pair.Key)
+            StringAssert.Contains(alert, "<p class=""markdown-alert-title"">" & pair.Value & "</p>", pair.Key)
+            Assert.IsFalse(alert.Contains("<svg"), pair.Key)
+        Next
+    End Sub
+
+    ''' <summary>知らない種類は GitHub と同じく普通の引用のまま（種類の文字も残し、class にしない）。リストの中・普通の引用はアラートにしない。</summary>
+    <TestMethod>
+    Public Sub KeepsUnknownAlertKindsAsQuotes()
+        Assert.AreEqual("<blockquote>" & vbLf & "<p>[!CUSTOM]" & vbLf & "知らない種類</p>" & vbLf & "</blockquote>" & vbLf,
+                        MarkdownConverter.ToHtml("> [!CUSTOM]" & vbLf & "> 知らない種類"))
+        Assert.AreEqual("<blockquote>" & vbLf & "<p>[!x"" onclick=""a]</p>" & vbLf & "</blockquote>" & vbLf, MarkdownConverter.ToHtml("> [!x"" onclick=""a]").Replace("&quot;", """"))
+        ' 種類の行だけ・空行を挟む・リストが続く（GitHub と同じく、種類の行は別の段落）
+        Assert.AreEqual("<blockquote>" & vbLf & "<p>[!CUSTOM]</p>" & vbLf & "</blockquote>" & vbLf, MarkdownConverter.ToHtml("> [!CUSTOM]"))
+        Assert.AreEqual("<blockquote>" & vbLf & "<p>[!CUSTOM]</p>" & vbLf & "<p>本文</p>" & vbLf & "</blockquote>" & vbLf,
+                        MarkdownConverter.ToHtml("> [!CUSTOM]" & vbLf & ">" & vbLf & "> 本文"))
+        Assert.AreEqual("<blockquote>" & vbLf & "<p>[!CUSTOM]</p>" & vbLf & "<ul>" & vbLf & "<li>a</li>" & vbLf & "</ul>" & vbLf & "</blockquote>" & vbLf,
+                        MarkdownConverter.ToHtml("> [!CUSTOM]" & vbLf & "> - a"))
+        ' 知らない種類の中の、引用の中のアラート（入れ子はアラートにしない）
+        Dim inner As String = MarkdownConverter.ToHtml("> [!CUSTOM]" & vbLf & "> > [!NOTE]" & vbLf & "> > x")
+        Assert.IsFalse(inner.Contains("markdown-alert"), inner)
+        StringAssert.Contains(inner, "[!CUSTOM]")
+        StringAssert.Contains(inner, "[!NOTE]")
+        ' 戻した段落の行番号は、種類の行（行番号を付ける M2-15 のため）
+        Dim document As Markdig.Syntax.MarkdownDocument = MarkdownConverter.Parse("本文" & vbLf & vbLf & "> [!CUSTOM]" & vbLf & "> - a")
+        Dim quote As Markdig.Syntax.QuoteBlock = DirectCast(document(1), Markdig.Syntax.QuoteBlock)
+        Assert.AreEqual(2, quote.Line)
+        Assert.AreEqual(2, quote(0).Line)
+        Assert.AreEqual(3, quote(1).Line)
+        Dim nested As String = MarkdownConverter.ToHtml("- > [!TIP]" & vbLf & "  > 入れ子")
+        Assert.IsFalse(nested.Contains("markdown-alert"))
+        StringAssert.Contains(nested, "[!TIP]")
+        Assert.AreEqual("<blockquote>" & vbLf & "<p>普通の引用</p>" & vbLf & "</blockquote>" & vbLf, MarkdownConverter.ToHtml("> 普通の引用"))
+    End Sub
+
     ''' <summary>生の HTML はそのまま出す（変換では消さない。表示の前のサニタイズ〔M2-17〕で除く）。</summary>
     <TestMethod>
     Public Sub KeepsRawHtmlForTheSanitizer()

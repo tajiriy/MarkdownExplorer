@@ -1,22 +1,32 @@
 ﻿Imports System.Globalization
 Imports System.IO
 Imports Markdig
+Imports Markdig.Extensions.Alerts
 Imports Markdig.Extensions.EmphasisExtras
+Imports Markdig.Helpers
 Imports Markdig.Renderers
 Imports Markdig.Syntax
+Imports Markdig.Syntax.Inlines
 
 Namespace Documents
 
     ''' <summary>
     ''' Markdown を HTML の本文にする（02 §7.5、04 §7、M2-09〜）。CommonMark + GFM（表・タスクリスト・取り消し線・自動リンク・脚注）と、
-    ''' 絵文字のショートコード（<c>:smile:</c>。顔文字〔<c>:)</c>〕は変換しない。GitHub と同じ。M2-10）。
+    ''' 絵文字のショートコード（<c>:smile:</c>。顔文字〔<c>:)</c>〕は変換しない。GitHub と同じ。M2-10）、GitHub 形式のアラート（M2-10a）。
     ''' 出力は本文だけ（スタイルとスクリプトはテンプレートが持つ）。生の HTML はそのまま出すので、表示の前に必ずサニタイズする（04 §7.1。M2-17）。
-    ''' アラート・数式・図・フロントマター・見出し ID・行番号・URL の書き換えは、M2-10a〜M2-16 で足す。どのスレッドから使ってもよい。
+    ''' 数式・図・フロントマター・見出し ID・行番号・URL の書き換えは、M2-11〜M2-16 で足す。どのスレッドから使ってもよい。
     ''' </summary>
     Public NotInheritable Class MarkdownConverter
 
         Private Sub New()
         End Sub
+
+        ''' <summary>
+        ''' GitHub のアラートの種類と題名（大文字・小文字は区別しない。題名は GitHub と同じ英語）。ほかの種類（<c>[!CUSTOM]</c> など）は、GitHub と同じく
+        ''' 普通の引用のままにする。
+        ''' </summary>
+        Private Shared ReadOnly AlertTitles As New Dictionary(Of String, String)(StringComparer.OrdinalIgnoreCase) From {
+            {"NOTE", "Note"}, {"TIP", "Tip"}, {"IMPORTANT", "Important"}, {"WARNING", "Warning"}, {"CAUTION", "Caution"}}
 
         ''' <summary>変換の設定（作るのに時間がかかるので 1 つを使い回す。Markdig の MarkdownPipeline は、作った後は並べて使える）。</summary>
         Private Shared ReadOnly Pipeline As MarkdownPipeline =
@@ -27,12 +37,15 @@ Namespace Documents
                 .UseAutoLinks() _
                 .UseFootnotes() _
                 .UseEmojiAndSmiley(enableSmileys:=False) _
+                .UseAlertBlocks(AddressOf RenderAlertTitle) _
                 .Build()
 
         ''' <summary>Markdown を構文木にする（URL の書き換えなどで、HTML にする前に手を入れるため）。</summary>
         Public Shared Function Parse(source As String) As MarkdownDocument
             If source Is Nothing Then Throw New ArgumentNullException(NameOf(source))
-            Return Markdig.Markdown.Parse(source, Pipeline)
+            Dim document As MarkdownDocument = Markdig.Markdown.Parse(source, Pipeline)
+            RestoreUnknownAlerts(document)
+            Return document
         End Function
 
         ''' <summary>構文木を HTML の本文にする。</summary>
@@ -51,6 +64,53 @@ Namespace Documents
         Public Shared Function ToHtml(source As String) As String
             Return Render(Parse(source))
         End Function
+
+        ''' <summary>
+        ''' アラートの題名を、文字だけで出す（Markdig の既定は SVG のアイコンを付けるが、サニタイズの許可リストに <c>svg</c> はないので、アイコンは
+        ''' テンプレートの CSS で付ける）。
+        ''' </summary>
+        Private Shared Sub RenderAlertTitle(renderer As HtmlRenderer, kind As StringSlice)
+            Dim title As String = Nothing
+            If Not AlertTitles.TryGetValue(kind.ToString(), title) Then Return
+            renderer.Write("<p class=""markdown-alert-title"">").Write(title).WriteLine("</p>")
+        End Sub
+
+        ''' <summary>
+        ''' 知らない種類のアラート（Markdig はどの種類もアラートにする）を、GitHub と同じく普通の引用に戻す（<c>[!CUSTOM]</c> の文字も戻す。
+        ''' 利用者の書いた種類の名前を、要素の class にしないため）。
+        ''' </summary>
+        Private Shared Sub RestoreUnknownAlerts(document As MarkdownDocument)
+            For Each alert As AlertBlock In document.Descendants(Of AlertBlock)().ToList()
+                Dim kind As String = alert.Kind.ToString()
+                If AlertTitles.ContainsKey(kind) Then Continue For
+                Dim quote As New QuoteBlock(Nothing) With {.Line = alert.Line, .Column = alert.Column, .Span = alert.Span}
+                While alert.Count > 0
+                    Dim child As Block = alert(0)
+                    alert.RemoveAt(0)
+                    quote.Add(child)
+                End While
+                ' 「[!種類]」の文字を戻す。種類の行から始まる段落（Markdig は種類の文字を除いて残す。種類の行だけなら中身は空）に戻し、
+                ' 同じ段落に本文が続くときは改行を挟む。そういう段落がなければ、種類の行の位置に段落を作る
+                Dim marker As New LiteralInline("[!" & kind & "]")
+                Dim first As ParagraphBlock = If(quote.Count > 0, TryCast(quote(0), ParagraphBlock), Nothing)
+                If first IsNot Nothing AndAlso first.Line = alert.Line AndAlso first.Inline IsNot Nothing Then
+                    If first.Inline.FirstChild Is Nothing Then
+                        first.Inline.AppendChild(marker)
+                    Else
+                        first.Inline.FirstChild.InsertBefore(marker)
+                        marker.InsertAfter(New LineBreakInline())
+                    End If
+                Else
+                    Dim paragraph As New ParagraphBlock() With {.Inline = New ContainerInline(), .Line = alert.Line, .Column = alert.Column}
+                    paragraph.Inline.AppendChild(marker)
+                    quote.Insert(0, paragraph)
+                End If
+                Dim parent As ContainerBlock = alert.Parent
+                Dim index As Integer = parent.IndexOf(alert)
+                parent.RemoveAt(index)
+                parent.Insert(index, quote)
+            Next
+        End Sub
 
     End Class
 
