@@ -240,7 +240,8 @@ Namespace Index
             SyncLock _gate
                 If _layout Is Nothing Then Return False
                 Dim owner As IndexRoot = _layout.OwnerOf(normalized)
-                Return owner IsNot Nothing AndAlso _layout.Roots.Contains(owner)
+                ' 無効にしたルートの範囲は、使えるルートの中ではない（無効にしたサブルートの範囲は、外側のルートも受け持たない）
+                Return owner IsNot Nothing AndAlso _layout.Roots.Contains(owner) AndAlso owner.Enabled AndAlso _rootIds.ContainsKey(_layout.PathOf(owner))
             End SyncLock
         End Function
 
@@ -1368,17 +1369,21 @@ Namespace Index
             If normalized Is Nothing Then Return ScopeCoverage.NotIndexed
             Dim layout As RootLayout
             Dim rules As RuleSet
+            Dim usable As HashSet(Of String)
             SyncLock _gate
                 layout = _layout
                 rules = _rules
+                ' 使えるルート（有効で、今の並びにあるもの。無効にしたルートの範囲は対象外）
+                usable = New HashSet(Of String)(_rootIds.Keys, StringComparer.OrdinalIgnoreCase)
             End SyncLock
             If layout Is Nothing OrElse rules Is Nothing Then Return ScopeCoverage.NotIndexed
             Dim owner As IndexRoot = layout.OwnerOf(normalized)
-            If owner IsNot Nothing AndAlso layout.Roots.Contains(owner) AndAlso
+            If owner IsNot Nothing AndAlso layout.Roots.Contains(owner) AndAlso owner.Enabled AndAlso usable.Contains(layout.PathOf(owner)) AndAlso
                PolicyOf(index, layout, rules, owner, layout.PathOf(owner), normalized).HasValue Then
                 Return ScopeCoverage.Indexed
             End If
             For Each root As IndexRoot In layout.Roots
+                If Not root.Enabled OrElse Not usable.Contains(layout.PathOf(root)) Then Continue For
                 Dim rootFolder As String = layout.PathOf(root)
                 If RootPath.IsSameOrInside(rootFolder, normalized) AndAlso Not String.Equals(rootFolder, normalized, StringComparison.OrdinalIgnoreCase) Then
                     Return ScopeCoverage.Partial

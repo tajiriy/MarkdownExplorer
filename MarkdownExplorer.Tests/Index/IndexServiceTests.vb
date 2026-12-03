@@ -402,6 +402,28 @@ Public Class IndexServiceTests
         End Using
     End Sub
 
+    ''' <summary>
+    ''' 無効にしたルート（とサブルート）は、使えるルートとして扱わない（範囲は「対象外」、外側のルートは「一部だけ」、ルートの中ではない。M1 のレビュー）。
+    ''' </summary>
+    <TestMethod>
+    Public Sub TreatsDisabledRootsAsNotIndexed()
+        Using fixture As New Fixture()
+            fixture.Nas.Enabled = False
+            Dim docs As IndexRoot = IndexRoot.Create("C:\data\docs", RootKind.Folder)
+            docs.Enabled = False
+            fixture.Settings.Indexing.Roots.Add(docs)
+            Dim service As IndexService = fixture.Restart()
+            Dim coverage As Func(Of String, ScopeCoverage) = Function(folder) service.Store.Read(Function(index) service.GetScopeCoverage(index, folder))
+            Assert.AreEqual(ScopeCoverage.NotIndexed, coverage("\\nas\share"))
+            Assert.AreEqual(ScopeCoverage.NotIndexed, coverage("C:\data\docs"), "無効にしたサブルートの範囲は、外側でも索引しない")
+            Assert.AreEqual(ScopeCoverage.Indexed, coverage("C:\data"))
+            Assert.AreEqual(ScopeCoverage.Partial, coverage("C:\"), "中にある有効なルートは C:\data だけ")
+            Assert.IsFalse(service.IsInsideRoot("\\nas\share\c.md"))
+            Assert.IsFalse(service.IsInsideRoot("C:\data\docs\b.md"))
+            Assert.IsTrue(service.IsInsideRoot("C:\data\a.md"))
+        End Using
+    End Sub
+
     ''' <summary>未接続（フォルダがないときも）のルートの番号を返す（検索結果のグレー表示。02 §2.7、M1-90）。つながったら外れる。</summary>
     <TestMethod>
     Public Sub ReportsUnavailableRootIds()
