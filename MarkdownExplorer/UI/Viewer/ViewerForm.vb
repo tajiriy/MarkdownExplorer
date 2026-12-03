@@ -560,6 +560,8 @@ Public Class ViewerForm
                 Return AddressOf ToggleFilePanel
             Case Keys.Control Or Keys.Shift Or Keys.B
                 Return AddressOf ToggleTocPanel
+            Case Keys.Control Or Keys.P
+                Return AddressOf ShowQuickOpen
             Case Keys.Control Or Keys.F
                 Return AddressOf ShowFind
             Case Keys.F3
@@ -575,6 +577,33 @@ Public Class ViewerForm
         End Select
         Return Nothing
     End Function
+
+    ' ---- Markdown クイックオープン（02 §7.4・03 §2.1。M2-52） ----
+
+    ''' <summary>開いているクイックオープン（なければ Nothing）。</summary>
+    Private _quickOpen As QuickOpenForm
+
+    ''' <summary>Markdown クイックオープンを出す（Ctrl+P）。出していれば前に出す。</summary>
+    Private Sub ShowQuickOpen()
+        If IsDisposed OrElse Not _viewerReady Then Return
+        If _quickOpen IsNot Nothing AndAlso Not _quickOpen.IsDisposed Then
+            _quickOpen.Activate()
+            Return
+        End If
+        Dim form As New QuickOpenForm() With {.Chosen = AddressOf OpenFromQuickOpen}
+        AddHandler form.FormClosed, Sub(sender, e) _quickOpen = Nothing
+        _quickOpen = form
+        form.Show(Me)
+    End Sub
+
+    ''' <summary>クイックオープンで選んだ文書を、このビューワで開く（履歴に積み、利用として数える。大きい文書は開く前に確かめる）。</summary>
+    Private Sub OpenFromQuickOpen(path As String, size As Long)
+        If IsDisposed OrElse String.IsNullOrEmpty(path) Then Return
+        If Not HostForm.ConfirmLargeDocument(Me, path, size) OrElse IsDisposed Then Return
+        Activate()
+        OpenDocument(path)
+        AppServices.RecordUsage(path, False)
+    End Sub
 
     ' ---- ファイルの場所を開く（03 §2 の [Locate]・03 §5.2。M2-49） ----
 

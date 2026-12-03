@@ -1,0 +1,324 @@
+﻿Imports MarkdownExplorer.Core.Index
+Imports MarkdownExplorer.Core.Logging
+Imports MarkdownExplorer.Core.QuickAccess
+Imports MarkdownExplorer.Core.Search
+Imports MarkdownExplorer.Core.Viewer
+
+''' <summary>
+''' Markdown クイックオープン（Ctrl+P。02 §7.4・03 §2.1。M2-52）。名前索引で Markdown だけを探し（照合・正規化・並びは名前検索と同じ。モードは Markdown、
+''' 範囲は全体）、上位 <see cref="MaxResults"/> 件を出す。入力が空のときは、よく使う・最近使った Markdown を出す。Enter で開き（<see cref="Chosen"/>）、
+''' Esc・ほかのウィンドウへ移ると閉じる。配置と表示文字列はデザイナにあり、ここには表示のロジックだけを書く。
+''' </summary>
+Public Class QuickOpenForm
+
+    ''' <summary>出す件数の上限。</summary>
+    Friend Const MaxResults As Integer = 50
+
+    ''' <summary>選んだ文書を開く（パスと大きさ。開く前に呼ぶ側が大きい文書を確かめる）。開く前にビューワが設定する。</summary>
+    Friend Property Chosen As Action(Of String, Long)
+
+    ''' <summary>一覧に出している行（一覧の行と同じ順）。</summary>
+    Private _rows As New List(Of SearchResultRow)()
+
+    ''' <summary>名前検索（索引を作り直したら作り直す）。</summary>
+    Private _runner As NameSearchRunner
+    Private _runnerStore As IndexStore
+
+    ''' <summary>並びに使う利用実績・ピンの写し（作れなければ Nothing。並びは名前の一致だけになる）。</summary>
+    Private _quickAccess As QuickAccessSnapshot
+
+    ''' <summary>表示を作り直した回数（古い結果は出さない）。</summary>
+    Private _version As Integer
+
+    ''' <summary>索引の読み込みを待っている（読み込み終えたら、同じ入力で探す）。</summary>
+    Private _waitingForIndex As Boolean
+
+    ''' <summary>開く文書を選んで閉じる途中（ほかのウィンドウへ移ったことで、もう一度閉じない）。</summary>
+    Private _closing As Boolean
+
+    ''' <summary>今の入力の結果を待っている（その間の Enter では、前の入力の行を開かない）。</summary>
+    Private _pending As Boolean
+
+    ''' <summary>結果を待つ間に Enter を押した（結果が出たら、選んだ行を開く）。</summary>
+    Private _openWhenReady As Boolean
+
+    Private Sub QuickOpenForm_Load(sender As Object, e As EventArgs) Handles MyBase.Load
+        ' 一覧の列の幅は、WinForms が DPI に合わせないので、ここで合わせる（04 §1）
+        NameColumn.Width = LogicalToDeviceUnits(200)
+        LocationColumn.Width = LogicalToDeviceUnits(330)
+        ' 開いたビューワの本文の上の中ほどに出す
+        If Owner IsNot Nothing Then
+            Dim client As Rectangle = Owner.RectangleToScreen(Owner.ClientRectangle)
+            Location = New Point(client.Left + Math.Max(0, (client.Width - Width) \ 2), client.Top + LogicalToDeviceUnits(32))
+        End If
+        Dim service As IndexService = AppServices.Index
+        If service IsNot Nothing Then AddHandler service.Loaded, AddressOf IndexService_Loaded
+        LoadQuickAccess()
+        ShowCandidates()
+    End Sub
+
+    Private Sub QuickOpenForm_FormClosed(sender As Object, e As FormClosedEventArgs) Handles MyBase.FormClosed
+        SearchTimer.Stop()
+        Dim service As IndexService = AppServices.Index
+        If service IsNot Nothing Then RemoveHandler service.Loaded, AddressOf IndexService_Loaded
+        If _runner IsNot Nothing Then
+            _runner.Dispose()
+            _runner = Nothing
+        End If
+    End Sub
+
+    ''' <summary>ほかのウィンドウへ移った（ビューワをクリックしたなど）。閉じる。</summary>
+    Private Sub QuickOpenForm_Deactivate(sender As Object, e As EventArgs) Handles MyBase.Deactivate
+        If _closing Then Return
+        _closing = True
+        Close()
+    End Sub
+
+    ''' <summary>並びに使う利用実績・ピンの写しを、UI スレッドの外で作る（できたら、打っている入力で探し直す）。</summary>
+    Private Async Sub LoadQuickAccess()
+        Try
+            Dim pending As Task(Of AppServices.QuickAccessStartup) = AppServices.QuickAccess
+            If pending Is Nothing Then Return
+            Dim startup As AppServices.QuickAccessStartup = Await pending
+            If startup.Ranking Is Nothing OrElse IsDisposed Then Return
+            Dim snapshot As QuickAccessSnapshot = Await Task.Run(Function() startup.Ranking.GetSnapshot())
+            If IsDisposed Then Return
+            _quickAccess = snapshot
+            If QueryBox.Text.Trim().Length > 0 Then RunSearch()
+        Catch ex As Exception
+            ' データベースを読めなかった（使用中など）。名前の一致だけで並べる
+            AppServices.Log.Write(LogLevel.Warning, "クイックオープン: 並びに使う利用実績・ピンを読めなかった", ex)
+        End Try
+    End Sub
+
+    Private Sub QueryBox_TextChanged(sender As Object, e As EventArgs) Handles QueryBox.TextChanged
+        SearchTimer.Stop()
+        SearchTimer.Start()
+    End Sub
+
+    Private Sub SearchTimer_Tick(sender As Object, e As EventArgs) Handles SearchTimer.Tick
+        SearchTimer.Stop()
+        RunSearch()
+    End Sub
+
+    ''' <summary>入力で探す（UI スレッド）。空なら候補を出す。今の入力の結果だけを出す。</summary>
+    Private Async Sub RunSearch()
+        If IsDisposed Then Return
+        Dim text As String = QueryBox.Text
+        _waitingForIndex = False
+        If String.IsNullOrWhiteSpace(text) Then
+            ShowCandidates()
+            Return
+        End If
+        _version += 1
+        Dim version As Integer = _version
+        _pending = True
+        Dim query As SearchQuery = SearchQuery.Parse(text)
+        ' 語が残らない入力（`!` だけなど）は、直前の表示を残す（名前検索と同じ）
+        If query.IsEmpty Then
+            _pending = False
+            _openWhenReady = False
+            Return
+        End If
+        Dim service As IndexService = AppServices.Index
+        Dim store As IndexStore = If(service Is Nothing, Nothing, service.Store)
+        If store Is Nothing Then
+            ' 索引の読み込みを待つ（読み込み終えたら、同じ入力で探す。02 §7.4）
+            If _runner IsNot Nothing Then _runner.Cancel()
+            _waitingForIndex = service IsNot Nothing
+            ShowRows(New List(Of SearchResultRow)(), If(service Is Nothing, "名前索引を使えません（ログを確認してください）", "索引を読み込み中…（読み込みが終わったら探します）"))
+            Return
+        End If
+        If store IsNot _runnerStore Then
+            If _runner IsNot Nothing Then _runner.Dispose()
+            _runner = New NameSearchRunner(store)
+            _runnerStore = store
+        End If
+        Dim runner As NameSearchRunner = _runner
+        Dim options As New SearchOptions With {.Mode = SearchMode.Markdown, .MarkdownExtensions = AppServices.Settings.General.MarkdownExtensions.ToArray(),
+                                               .QuickAccess = _quickAccess}
+        Dim unavailableRoots As HashSet(Of UShort) = service.GetUnavailableRootIds()
+        Dim started As Task(Of Tuple(Of List(Of SearchResultRow), Integer)) = Nothing
+        Try
+            ' 表示用の行は、検索と同じ読み取りのロックの中で作る（項目の番号をロックの外へ持ち越さない）
+            started = runner.Start(query, options,
+                                   Function(index As NameIndex, result As NameSearchResult)
+                                       Dim items As List(Of SearchResultRow) = SearchResultRows.Create(index, result, query, options.QuickAccess, unavailableRoots:=unavailableRoots).
+                                           Where(Function(row) row.Kind = SearchRowKind.Item AndAlso Not row.IsFolder).Take(MaxResults).ToList()
+                                       Return Tuple.Create(items, result.TotalCount)
+                                   End Function)
+            Dim found As Tuple(Of List(Of SearchResultRow), Integer) = Await started
+            If IsDisposed OrElse version <> _version OrElse Not runner.IsCurrent(started) Then Return
+            Dim rows As List(Of SearchResultRow) = found.Item1
+            Dim status As String
+            If rows.Count = 0 Then
+                status = "見つかりません"
+            ElseIf found.Item2 > rows.Count Then
+                status = "上位 " & rows.Count & " 件（全 " & found.Item2.ToString("N0") & " 件）"
+            Else
+                status = rows.Count & " 件"
+            End If
+            ShowRows(rows, status)
+        Catch ex As OperationCanceledException
+            ' 次の入力で取り消した
+        Catch ex As ObjectDisposedException When IsDisposed
+            ' 閉じた
+        Catch ex As NotSupportedException
+            ' まだ扱えない種類の語（re:）
+            If Not IsDisposed AndAlso version = _version Then ShowRows(New List(Of SearchResultRow)(), "正規表現（re:）はまだ使えません")
+        Catch ex As Exception
+            ' 索引が使えなくなったなど。記録して知らせ、入力は続けられるようにする
+            AppServices.Log.Write(LogLevel.Error, "クイックオープン: 探せなかった: " & text, ex)
+            If Not IsDisposed AndAlso version = _version Then ShowRows(New List(Of SearchResultRow)(), "探せません（" & ex.Message & "）")
+        End Try
+    End Sub
+
+    ''' <summary>入力が空のときの候補（よく使う・最近使った Markdown）を出す。データベースと索引は UI スレッドの外で読む。</summary>
+    Private Async Sub ShowCandidates()
+        _version += 1
+        Dim version As Integer = _version
+        _pending = True
+        If _runner IsNot Nothing Then _runner.Cancel()
+        Dim extensions As String() = AppServices.Settings.General.MarkdownExtensions.ToArray()
+        Dim rows As List(Of SearchResultRow)
+        Try
+            rows = Await Task.Run(Function() BuildCandidateRows(extensions))
+        Catch ex As Exception
+            ' データベース・索引を読めなかった（記録して、候補なしで続ける）
+            AppServices.Log.Write(LogLevel.Warning, "クイックオープン: 候補を作れなかった", ex)
+            rows = New List(Of SearchResultRow)()
+        End Try
+        If IsDisposed OrElse version <> _version OrElse QueryBox.Text.Trim().Length > 0 Then Return
+        ShowRows(rows, If(rows.Count = 0, "名前を打って探します（よく使う・最近使った Markdown はまだありません）", "よく使う・最近使った Markdown"))
+    End Sub
+
+    ''' <summary>候補の行を作る（UI スレッドの外で呼ぶ）。利用実績を読めないときは空。</summary>
+    Private Shared Function BuildCandidateRows(extensions As String()) As List(Of SearchResultRow)
+        Dim pending As Task(Of AppServices.QuickAccessStartup) = AppServices.QuickAccess
+        If pending Is Nothing Then Return New List(Of SearchResultRow)()
+        Dim startup As AppServices.QuickAccessStartup = pending.Result
+        If startup.Usage Is Nothing OrElse startup.Recent Is Nothing Then Return New List(Of SearchResultRow)()
+        Dim frequent As IEnumerable(Of String) = startup.Usage.GetTop(MaxResults * 4, UsageKind.Files).Select(Function(entry) entry.Path)
+        Dim recent As IEnumerable(Of String) = startup.Recent.GetLatest(MaxResults * 4).Where(Function(entry) Not entry.IsFolder).Select(Function(entry) entry.Path)
+        Dim candidates As List(Of CandidatePath) = QuickOpenCandidates.Select(frequent, recent, extensions, MaxResults)
+        Dim service As IndexService = AppServices.Index
+        Dim store As IndexStore = If(service Is Nothing, Nothing, service.Store)
+        Dim unavailableRoots As HashSet(Of UShort) = If(service Is Nothing, Nothing, service.GetUnavailableRootIds())
+        Return If(store Is Nothing, SearchResultRows.FromCandidates(Nothing, candidates),
+                  store.Read(Function(index As NameIndex) SearchResultRows.FromCandidates(index, candidates, unavailableRoots)))
+    End Function
+
+    ''' <summary>行を一覧に出し、先頭を選ぶ。未接続のルートの中の行・見つからない行は、灰色にする。</summary>
+    Private Sub ShowRows(rows As List(Of SearchResultRow), status As String)
+        _rows = rows
+        ResultList.BeginUpdate()
+        Try
+            ResultList.Items.Clear()
+            For Each row As SearchResultRow In rows
+                Dim item As New ListViewItem(row.Name) With {.ToolTipText = row.FullPath}
+                item.SubItems.Add(If(row.Location, ""))
+                If row.Status = SearchRowStatus.RootUnavailable OrElse row.Status = SearchRowStatus.Unavailable OrElse row.Status = SearchRowStatus.Missing Then
+                    item.ForeColor = SystemColors.GrayText
+                End If
+                ResultList.Items.Add(item)
+            Next
+            If ResultList.Items.Count > 0 Then
+                ResultList.Items(0).Selected = True
+                ResultList.Items(0).Focused = True
+            End If
+        Finally
+            ResultList.EndUpdate()
+        End Try
+        StatusLabel.Text = If(status, "")
+        _pending = False
+        ' 結果を待つ間に Enter を押していたら、選んだ行（先頭）を開く
+        If _openWhenReady Then
+            _openWhenReady = False
+            If rows.Count > 0 Then OpenSelected()
+        End If
+    End Sub
+
+    ''' <summary>索引を読み込み終えた（索引の作業のスレッドから）。待っていたら、同じ入力で探す。</summary>
+    Private Sub IndexService_Loaded(sender As Object, e As EventArgs)
+        If Not _waitingForIndex OrElse IsDisposed OrElse Not IsHandleCreated Then Return
+        Try
+            BeginInvoke(New MethodInvoker(
+                Sub()
+                    If IsDisposed OrElse Not _waitingForIndex Then Return
+                    RunSearch()
+                End Sub))
+        Catch ex As Exception When TypeOf ex Is InvalidOperationException OrElse TypeOf ex Is ObjectDisposedException
+            ' 閉じる途中でハンドルがなくなった
+        End Try
+    End Sub
+
+    ''' <summary>選んでいる行の番号（なければ -1）。</summary>
+    Private Function SelectedIndex() As Integer
+        Return If(ResultList.SelectedIndices.Count = 0, -1, ResultList.SelectedIndices(0))
+    End Function
+
+    ''' <summary>選んでいる行を delta だけ動かす（端で止まる）。</summary>
+    Private Sub MoveSelection(delta As Integer)
+        Dim count As Integer = ResultList.Items.Count
+        If count = 0 Then Return
+        Dim index As Integer = Math.Max(0, Math.Min(count - 1, Math.Max(SelectedIndex(), 0) + delta))
+        ResultList.Items(index).Selected = True
+        ResultList.Items(index).Focused = True
+        ResultList.EnsureVisible(index)
+    End Sub
+
+    ''' <summary>
+    ''' 選んでいる文書を開いて、閉じる。打った後の待ちの間・結果を待つ間は、前の入力の行を開かず、今の入力の結果が出てから先頭（選んだ行）を開く。
+    ''' 灰色の行（未接続のルートの中・見つからない）も開き、読めなければビューワが知らせる。
+    ''' </summary>
+    Private Sub OpenSelected()
+        If SearchTimer.Enabled Then
+            SearchTimer.Stop()
+            _openWhenReady = True
+            RunSearch()
+            Return
+        End If
+        If _pending Then
+            _openWhenReady = True
+            Return
+        End If
+        Dim index As Integer = SelectedIndex()
+        If index < 0 OrElse index >= _rows.Count Then Return
+        Dim row As SearchResultRow = _rows(index)
+        Dim chosen As Action(Of String, Long) = Me.Chosen
+        _closing = True
+        Close()
+        If chosen IsNot Nothing Then chosen(row.FullPath, row.Size)
+    End Sub
+
+    ''' <summary>↑↓・PageUp/PageDown は一覧の選択を動かし、Enter で開き、Esc で閉じる（入力の欄にフォーカスがあっても効く）。</summary>
+    Protected Overrides Function ProcessCmdKey(ByRef msg As Message, keyData As Keys) As Boolean
+        Select Case keyData
+            Case Keys.Escape
+                _closing = True
+                Close()
+                Return True
+            Case Keys.Enter
+                OpenSelected()
+                Return True
+            Case Keys.Down
+                MoveSelection(1)
+                Return True
+            Case Keys.Up
+                MoveSelection(-1)
+                Return True
+            Case Keys.PageDown
+                MoveSelection(10)
+                Return True
+            Case Keys.PageUp
+                MoveSelection(-10)
+                Return True
+        End Select
+        Return MyBase.ProcessCmdKey(msg, keyData)
+    End Function
+
+    Private Sub ResultList_ItemActivate(sender As Object, e As EventArgs) Handles ResultList.ItemActivate
+        OpenSelected()
+    End Sub
+
+End Class

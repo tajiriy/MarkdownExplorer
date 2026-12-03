@@ -135,6 +135,13 @@
       <DependentUpon>RelinkPinForm.vb</DependentUpon>
       <SubType>Form</SubType>
     </Compile>
+    <Compile Include="UI\Viewer\QuickOpenForm.vb">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="UI\Viewer\QuickOpenForm.Designer.vb">
+      <DependentUpon>QuickOpenForm.vb</DependentUpon>
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="UI\Viewer\ViewerForm.vb">
       <SubType>Form</SubType>
     </Compile>
@@ -198,6 +205,9 @@
     </EmbeddedResource>
     <EmbeddedResource Include="UI\Explorer\ExplorerForm.resx">
       <DependentUpon>ExplorerForm.vb</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="UI\Viewer\QuickOpenForm.resx">
+      <DependentUpon>QuickOpenForm.vb</DependentUpon>
     </EmbeddedResource>
     <EmbeddedResource Include="UI\Viewer\ViewerForm.resx">
       <DependentUpon>ViewerForm.vb</DependentUpon>
