@@ -11,6 +11,9 @@ Partial Class ExplorerForm
     ''' <summary>プレビューの WebView2 の設定と遷移の守り（M2-03）。</summary>
     Private _previewGuard As WebViewGuard
 
+    ''' <summary>プレビューの Markdown が参照する画像の配信（M2-07。クラウドのみの画像はダウンロードさせない）。</summary>
+    Private _previewFiles As LocalFileServer
+
     ''' <summary>プレビューの代わりに出す案内の種類（M2-02・M2-03。文言はデザイナの Label に置く）。</summary>
     Private Enum PreviewGuideKind
         ''' <summary>WebView2 ランタイムがない（入手方法とリンクを出す）。</summary>
@@ -43,6 +46,7 @@ Partial Class ExplorerForm
             Await PreviewView.EnsureCoreWebView2Async(environment)
             If IsDisposed Then Return
             _previewGuard = New WebViewGuard(PreviewView, "プレビュー", AddressOf OnPreviewLinkRequested, AddressOf OnPreviewUnusable)
+            _previewFiles = New LocalFileServer(PreviewView.CoreWebView2, "プレビュー", AppServices.PreviewReads, New FileAttributesReader(), allowCloudDownload:=False)
             ' 本文を差し込む入れ物を読み込んでおく（本文の表示は M2-19）
             PreviewView.CoreWebView2.Navigate(WebViewGuard.TemplateUri)
             _previewReady = True

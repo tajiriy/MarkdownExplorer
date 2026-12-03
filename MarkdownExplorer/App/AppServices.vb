@@ -46,6 +46,18 @@ Friend NotInheritable Class AppServices
         End Get
     End Property
 
+    ''' <summary>
+    ''' プレビュー・ビューワの読み込みの関所（04 §14、M2-07）。場所（共有・ドライブ）ごとに 1 本ずつ、時間を区切って読む。アプリで 1 つを共有する
+    ''' （止まった共有を、ウィンドウをまたいで避ける）。どのスレッドから使ってもよい。
+    ''' </summary>
+    Friend Shared ReadOnly Property PreviewReads As ReadGate
+        Get
+            Return PreviewReadsHolder.Value
+        End Get
+    End Property
+
+    Private Shared ReadOnly PreviewReadsHolder As New Lazy(Of ReadGate)(Function() New ReadGate(LocationProbe.OpenTimeout))
+
     ''' <summary>名前索引のサービス（<see cref="StartIndex"/> の前は Nothing。索引は、読み込みが済むまで <see cref="IndexService.Store"/> が Nothing）。</summary>
     Friend Shared ReadOnly Property Index As IndexService
         Get
