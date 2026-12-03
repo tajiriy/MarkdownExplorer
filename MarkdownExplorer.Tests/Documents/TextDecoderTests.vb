@@ -54,6 +54,39 @@ Public Class TextDecoderTests
             Assert.AreEqual(New String("あ"c, 99), decoded.Text)
         Next
         Assert.AreNotEqual(TextEncodingKind.Utf8, Decode(bytes.Take(bytes.Length - 1).ToArray(), isComplete:=True).Kind)
+        ' 4 バイトの文字（絵文字）が 1〜3 バイトで切れたとき
+        Dim emoji As Byte() = Encoding.UTF8.GetBytes("a" & Char.ConvertFromUtf32(&H1F600))
+        For kept As Integer = 2 To 4
+            Dim decoded As DecodedText = Decode(emoji.Take(kept).ToArray(), isComplete:=False)
+            Assert.AreEqual(TextEncodingKind.Utf8, decoded.Kind, "kept " & kept.ToString())
+            Assert.AreEqual("a", decoded.Text)
+        Next
+        ' BOM の後で切れたとき
+        Dim withBom As Byte() = WithPrefix({&HEF, &HBB, &HBF}, Encoding.UTF8.GetBytes("あい"))
+        Assert.AreEqual("あ", Decode(withBom.Take(withBom.Length - 1).ToArray(), isComplete:=False).Text)
+        ' 先頭の count バイトだけを使う
+        Dim padded As Byte() = Encoding.UTF8.GetBytes("abc").Concat(New Byte() {0, 0, 0}).ToArray()
+        Assert.AreEqual("abc", TextDecoder.Decode(padded, 3, True).Text)
+    End Sub
+
+    ''' <summary>一部だけを読んだ UTF-16 の末尾で、文字の途中・サロゲートペアの前半で切れたら捨てる（置換文字を出さない）。</summary>
+    <TestMethod>
+    Public Sub TrimsUtf16CutAtTheEndOfPartialReads()
+        Dim text As String = "a" & Char.ConvertFromUtf32(&H1F600)
+        Dim little As Byte() = WithPrefix({&HFF, &HFE}, Encoding.Unicode.GetBytes(text))
+        Assert.AreEqual("a", Decode(little.Take(little.Length - 2).ToArray(), isComplete:=False).Text, "LE の前半で切れた")
+        Assert.AreEqual("a", Decode(little.Take(little.Length - 1).ToArray(), isComplete:=False).Text, "LE の後半の途中で切れた")
+        Dim big As Byte() = WithPrefix({&HFE, &HFF}, Encoding.BigEndianUnicode.GetBytes(text))
+        Assert.AreEqual("a", Decode(big.Take(big.Length - 2).ToArray(), isComplete:=False).Text, "BE の前半で切れた")
+        Assert.AreEqual(text, Decode(little).Text)
+    End Sub
+
+    ''' <summary>範囲の外の count と、Nothing は使えない。</summary>
+    <TestMethod>
+    Public Sub RejectsInvalidArguments()
+        Assert.ThrowsExactly(Of ArgumentNullException)(Function() TextDecoder.Decode(Nothing, 0, True))
+        Assert.ThrowsExactly(Of ArgumentOutOfRangeException)(Function() TextDecoder.Decode(New Byte(2) {}, 4, True))
+        Assert.ThrowsExactly(Of ArgumentOutOfRangeException)(Function() TextDecoder.Decode(New Byte(2) {}, -1, True))
     End Sub
 
     ''' <summary>Shift_JIS（UTF-8 として正しくない日本語）。一部だけを読んで、末尾で 2 バイト文字が切れていても Shift_JIS。</summary>

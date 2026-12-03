@@ -70,6 +70,9 @@ Namespace Documents
         Public Const BinaryProbeLength As Integer = 64 * 1024
 
         Private Shared ReadOnly StrictUtf8 As New UTF8Encoding(False, True)
+        Private Shared ReadOnly LenientUtf8 As New UTF8Encoding(False, False)
+        Private Shared ReadOnly LittleEndian As New UnicodeEncoding(False, False)
+        Private Shared ReadOnly BigEndian As New UnicodeEncoding(True, False)
 
         Private Sub New()
         End Sub
@@ -84,10 +87,10 @@ Namespace Documents
                 Return New DecodedText(TextEncodingKind.Utf8Bom, Utf8Lenient(bytes, 3, TrimUtf8Tail(bytes, 3, count - 3, isComplete)))
             End If
             If count >= 2 AndAlso bytes(0) = &HFF AndAlso bytes(1) = &HFE Then
-                Return New DecodedText(TextEncodingKind.Utf16LittleEndian, Utf16(New UnicodeEncoding(False, False), bytes, count, isComplete))
+                Return New DecodedText(TextEncodingKind.Utf16LittleEndian, Utf16(LittleEndian, bigEndian:=False, bytes, count, isComplete))
             End If
             If count >= 2 AndAlso bytes(0) = &HFE AndAlso bytes(1) = &HFF Then
-                Return New DecodedText(TextEncodingKind.Utf16BigEndian, Utf16(New UnicodeEncoding(True, False), bytes, count, isComplete))
+                Return New DecodedText(TextEncodingKind.Utf16BigEndian, Utf16(BigEndian, bigEndian:=True, bytes, count, isComplete))
             End If
             ' 2. NUL があればテキストでない（BOM のない UTF-16 は扱わない）
             If Array.IndexOf(bytes, CByte(0), 0, Math.Min(count, BinaryProbeLength)) >= 0 Then Return New DecodedText(TextEncodingKind.Binary, Nothing)
@@ -122,13 +125,19 @@ Namespace Documents
         End Function
 
         Private Shared Function Utf8Lenient(bytes As Byte(), offset As Integer, length As Integer) As String
-            Return New UTF8Encoding(False, False).GetString(bytes, offset, length)
+            Return LenientUtf8.GetString(bytes, offset, length)
         End Function
 
-        Private Shared Function Utf16(encoding As Encoding, bytes As Byte(), count As Integer, isComplete As Boolean) As String
+        Private Shared Function Utf16(encoding As Encoding, bigEndian As Boolean, bytes As Byte(), count As Integer, isComplete As Boolean) As String
             Dim length As Integer = count - 2
-            ' 一部だけを読んだときは、奇数の末尾（文字の途中）を捨てる
-            If Not isComplete AndAlso length Mod 2 = 1 Then length -= 1
+            If Not isComplete Then
+                ' 一部だけを読んだときは、奇数の末尾（文字の途中）と、末尾で切れたサロゲートペアの前半（絵文字など）を捨てる
+                If length Mod 2 = 1 Then length -= 1
+                If length >= 2 Then
+                    Dim high As Byte = If(bigEndian, bytes(2 + length - 2), bytes(2 + length - 1))
+                    If high >= &HD8 AndAlso high <= &HDB Then length -= 2
+                End If
+            End If
             Return encoding.GetString(bytes, 2, length)
         End Function
 
