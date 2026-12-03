@@ -303,6 +303,52 @@
     }
   });
 
+  // リンク（04 §7・§7.1。M2-26）。本文のリンクのクリック・中クリックを横取りして、ページは遷移しない。本文の中の見出し・脚注（#…）はここでスクロールし、
+  // それ以外はホストへ送る（ホストが規則で開く）。中クリック・Ctrl+クリック・Shift+クリックは「新しいウィンドウで」の印を付ける
+  function onLinkClick(event) {
+    if (event.type === 'auxclick' && event.button !== 1) return;
+    const target = event.target;
+    if (!target || typeof target.closest !== 'function') return;
+    const anchor = target.closest('a[href]');
+    if (!anchor || !content.contains(anchor)) return;
+    event.preventDefault();
+    const href = anchor.getAttribute('href') || '';
+    if (href.charAt(0) === '#') {
+      scrollToFragment(href.substring(1));
+      return;
+    }
+    window.chrome.webview.postMessage({ type: 'link', href: href, newWindow: event.type === 'auxclick' || event.ctrlKey || event.shiftKey });
+  }
+  document.addEventListener('click', onLinkClick, true);
+  document.addEventListener('auxclick', onLinkClick, true);
+
+  // 本文の中の見出し・脚注へスクロールする。本文の id には接頭辞（user-content-）が付いているので、読み替える（M2-14。本文の外の要素には飛ばない）
+  function scrollToFragment(fragment) {
+    let name = fragment;
+    try {
+      name = decodeURIComponent(fragment);
+    } catch (e) {
+      // 符号化の崩れたものは、そのまま探す
+    }
+    if (!name) {
+      window.scrollTo(0, 0);
+      return;
+    }
+    const prefix = 'user-content-';
+    const element = document.getElementById(name.indexOf(prefix) === 0 ? name : prefix + name);
+    if (element && content.contains(element)) element.scrollIntoView();
+  }
+
+  // マウスのサイドボタン（戻る 3・進む 4）。ページの履歴の移動を止め、ホストの戻る・進むに回す（WebView2 の上では、ホストの WM_APPCOMMAND に来ない。M2-04）
+  document.addEventListener('mousedown', function (event) {
+    if (event.button === 3 || event.button === 4) event.preventDefault();
+  }, true);
+  document.addEventListener('mouseup', function (event) {
+    if (event.button !== 3 && event.button !== 4) return;
+    event.preventDefault();
+    window.chrome.webview.postMessage({ type: 'navigate', direction: event.button === 3 ? 'back' : 'forward' });
+  }, true);
+
   // 配色（prefers-color-scheme。ホストが設定に合わせて決める。M2-20）が変わったら、図を描き直す（図の色は描くときに決まるため）
   darkScheme.addEventListener('change', function () {
     if (!mermaidApi) return;

@@ -79,6 +79,32 @@ Public Class PageMessagesTests
         Next
     End Sub
 
+    ''' <summary>リンクのクリックを読む（M2-26）。URL は文字列のときだけ受け、長すぎるものは捨てる。新しいウィンドウの印は真偽値のときだけ受ける。</summary>
+    <TestMethod>
+    Public Sub ReadsLinks()
+        Dim link As PageLink = PageMessages.ReadLink("{""type"":""link"",""href"":""https://e.com/a?b=1#c"",""newWindow"":true}")
+        Assert.AreEqual("https://e.com/a?b=1#c", link.Href)
+        Assert.IsTrue(link.NewWindow)
+        Assert.IsFalse(PageMessages.ReadLink("{""type"":""link"",""href"":""about:invalid""}").NewWindow)
+        Assert.IsFalse(PageMessages.ReadLink("{""type"":""link"",""href"":"""",""newWindow"":""true""}").NewWindow, "真偽値でない印は使わない")
+        Assert.AreEqual("", PageMessages.ReadLink("{""type"":""link"",""href"":""""}").Href)
+        For Each json As String In {"{""type"":""link""}", "{""type"":""link"",""href"":1}", "{""type"":""link"",""href"":{""a"":1}}",
+                                    "{""type"":""link"",""href"":""" & New String("a"c, 32769) & """}", "{""type"":""ready"",""href"":""x""}", "{type:", Nothing}
+            Assert.IsNull(PageMessages.ReadLink(json), If(json, "(Nothing)").Substring(0, Math.Min(40, If(json, "(Nothing)").Length)))
+        Next
+    End Sub
+
+    ''' <summary>マウスのサイドボタンを読む（M2-26）。戻るは True、進むは False、それ以外は Nothing。</summary>
+    <TestMethod>
+    Public Sub ReadsNavigateRequests()
+        Assert.AreEqual(True, PageMessages.ReadNavigate("{""type"":""navigate"",""direction"":""back""}"))
+        Assert.AreEqual(False, PageMessages.ReadNavigate("{""type"":""navigate"",""direction"":""forward""}"))
+        For Each json As String In {"{""type"":""navigate""}", "{""type"":""navigate"",""direction"":""up""}", "{""type"":""navigate"",""direction"":1}",
+                                    "{""type"":""link"",""direction"":""back""}", "{type:", Nothing}
+            Assert.IsFalse(PageMessages.ReadNavigate(json).HasValue, If(json, "(Nothing)"))
+        Next
+    End Sub
+
     ''' <summary>CSP の違反の報告を、記録の 1 行にする（M2-21）。ページは信頼しないので、長さを区切り、制御文字を除き、型の違う項目は使わない。</summary>
     <TestMethod>
     Public Sub DescribesCspViolations()

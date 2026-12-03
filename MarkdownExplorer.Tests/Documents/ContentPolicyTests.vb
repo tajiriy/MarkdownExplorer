@@ -126,13 +126,14 @@ Public Class ContentPolicyTests
         Assert.IsFalse(ContentPolicy.ClassifyLink(LocalFileUrl.FromPath("C:\a.md"), ShareDocument).RequiresConfirmation, "ローカルのパスは確かめない")
     End Sub
 
-    ''' <summary>http・https・mailto は既定のアプリで開く。アプリの仮想ホストと、それ以外のスキームは何もしない。</summary>
+    ''' <summary>http・https・mailto は既定のアプリで開く。アプリの仮想ホストと、それ以外のスキーム、添付を指定した mailto（M2-26）は何もしない。</summary>
     <TestMethod>
     Public Sub ClassifiesExternalAndIgnoredLinks()
         Dim expected As New Dictionary(Of String, String) From {
             {"https://example.com/a?b=1#c", "https://example.com/a?b=1#c"}, {"http://example.com/", "http://example.com/"},
             {"HTTPS://EXAMPLE.COM/", "https://example.com/"}, {" mailto:someone@example.com ", "mailto:someone@example.com"},
-            {"https://example.com/%E6%97%A5%E6%9C%AC", "https://example.com/%E6%97%A5%E6%9C%AC"}}
+            {"https://example.com/%E6%97%A5%E6%9C%AC", "https://example.com/%E6%97%A5%E6%9C%AC"},
+            {"mailto:a@example.com?subject=hi&body=x", "mailto:a@example.com?subject=hi&body=x"}}
         For Each pair As KeyValuePair(Of String, String) In expected
             Dim target As LinkTarget = ContentPolicy.ClassifyLink(pair.Key, LocalDocument)
             Assert.AreEqual(LinkKind.External, target.Kind, pair.Key)
@@ -143,7 +144,9 @@ Public Class ContentPolicyTests
                                     "a.md", "https://app.mdexplorer.example/template.html", "https://view.mdexplorer.example/token", "https://MDEXPLORER.EXAMPLE/",
                                     "http://file.mdexplorer.example/C%3A%5Ca.md", "https://file.mdexplorer.example:444/C%3A%5Ca.md", "https://app.mdexplorer.example./x",
                                     "https://example.com/a b", "https://example.com/a" & vbLf & "b", "mailto:a@example.com" & vbCrLf & "Bcc: x@example.com",
-                                    "https://example.com/" & vbTab & "a", "https://example.com/" & ChrW(&H85) & "a"}
+                                    "https://example.com/" & vbTab & "a", "https://example.com/" & ChrW(&H85) & "a",
+                                    "mailto:a@example.com?attach=C:\secret.txt", "mailto:a@example.com?subject=x&Attachment=%2Fetc%2Fpasswd",
+                                    "mailto:a@example.com?%61ttach=x", "mailto:a@example.com?body=x;attach=y"}
             Dim target As LinkTarget = ContentPolicy.ClassifyLink(href, LocalDocument)
             Assert.AreEqual(LinkKind.Ignored, target.Kind, If(href, "(Nothing)"))
             Assert.IsFalse(String.IsNullOrEmpty(target.Reason), If(href, "(Nothing)"))

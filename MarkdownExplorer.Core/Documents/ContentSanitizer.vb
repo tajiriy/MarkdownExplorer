@@ -83,7 +83,11 @@ Namespace Documents
             Return sanitizer.Sanitize(html)
         End Function
 
-        ''' <summary>URL を判定する（許さなければ Nothing で属性ごと除く）。生の HTML のローカルのパスも、ここで仮想 URL に書き換える。</summary>
+        ''' <summary>
+        ''' URL を判定する（許さなければ Nothing で属性ごと除く）。生の HTML のローカルのパスも、ここで仮想 URL に書き換える。開かないリンク（04 §7.1 の
+        ''' 「上記以外のスキーム」など）は、属性を除かずに <see cref="UrlRewriter.InvalidUrl"/> にする（押したときにページがホストへ送り、ホストが
+        ''' 開かなかったことをステータスバーに出せるように。M2-26。この URL へは遷移もしない）。
+        ''' </summary>
         Private Shared Function FilterUrl(element As IElement, originalUrl As String, documentPath As String, allowExternalImages As Boolean) As String
             If originalUrl Is Nothing Then Return Nothing
             Select Case element.LocalName.ToLowerInvariant()
@@ -92,7 +96,7 @@ Namespace Documents
                     Return If(ContentPolicy.CheckImageSource(source, documentPath, allowExternalImages).IsAllowed, source, Nothing)
                 Case "a"
                     Dim href As String = UrlRewriter.RewriteUrl(originalUrl, documentPath, isImage:=False)
-                    Return If(ContentPolicy.ClassifyLink(href, documentPath).Kind = LinkKind.Ignored, Nothing, href)
+                    Return If(ContentPolicy.ClassifyLink(href, documentPath).Kind = LinkKind.Ignored, UrlRewriter.InvalidUrl, href)
                 Case Else
                     Return Nothing
             End Select

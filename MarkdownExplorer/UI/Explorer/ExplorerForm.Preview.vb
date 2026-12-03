@@ -1,6 +1,8 @@
-﻿Imports MarkdownExplorer.Core.Documents
+﻿Imports System.ComponentModel
+Imports MarkdownExplorer.Core.Documents
 Imports MarkdownExplorer.Core.FileSystem
 Imports MarkdownExplorer.Core.Logging
+Imports MarkdownExplorer.Core.QuickAccess
 Imports MarkdownExplorer.Platform
 Imports Microsoft.Web.WebView2.Core
 
@@ -69,6 +71,8 @@ Partial Class ExplorerForm
             _previewFiles = New LocalFileServer(PreviewView.CoreWebView2, "プレビュー", AppServices.PreviewReads, New FileAttributesReader(), allowCloudDownload:=False)
             _previewGuard.ViewNavigationAllowed = AddressOf _previewFiles.IsViewDocument
             _previewPage = New MarkdownPage(PreviewView.CoreWebView2, "プレビュー")
+            _previewPage.LinkRequested = Sub(link) FollowPreviewLinkLater(link.Href, link.NewWindow)
+            _previewPage.NavigateRequested = AddressOf GoHistoryLater
             ' 本文を差し込む入れ物を読み込んでおく（本文はページの準備ができてから届く）
             PreviewView.CoreWebView2.Navigate(WebViewGuard.TemplateUri)
             _previewReady = True
@@ -110,10 +114,113 @@ Partial Class ExplorerForm
         ShowPreviewGuide(PreviewGuideKind.Stopped)
     End Sub
 
-    ''' <summary>プレビューで横取りした遷移・新しいウィンドウのリンク（04 §7.1 の規則で開く処理は M2-26。今は記録だけ）。</summary>
+    ''' <summary>
+    ''' プレビューで守りが横取りした遷移・新しいウィンドウ（ページのスクリプトが横取りしなかったもの。04 §7）。本文のリンクと同じ規則で開く。
+    ''' </summary>
     Private Sub OnPreviewLinkRequested(uri As String)
-        AppServices.Log.Write(LogLevel.Debug, "プレビューのリンク（M2-26 で開く）: " & uri)
+        FollowPreviewLinkLater(uri, newWindow:=False)
     End Sub
+
+    ''' <summary>
+    ''' 本文のリンクを、後で開く（04 §7.1。WebView2 のイベントの中では、ダイアログ・シェル・フォルダの読み込みを始めない）。
+    ''' </summary>
+    Private Sub FollowPreviewLinkLater(href As String, newWindow As Boolean)
+        If IsDisposed OrElse Not IsHandleCreated Then Return
+        Try
+            BeginInvoke(New MethodInvoker(Sub() FollowPreviewLink(href, newWindow)))
+        Catch ex As InvalidOperationException
+            ' 閉じる途中でハンドルがなくなった
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' 本文のリンクを、04 §7.1 の規則で開く（M2-26）。http(s)・mailto は既定のアプリで開く。フォルダはこのウィンドウ（newWindow なら新しいウィンドウ）で開く。
+    ''' その他のファイルは、実行も関連付けアプリでの起動もせず、場所を開いてそのファイルを選ぶ（Markdown をビューワで開くのは M2-40。それまでは同じく
+    ''' 選び、プレビューに出す）。表示中の文書と別の共有を指すものは、開く前に確かめる。開かない種類のリンクは、開かなかったことをステータスバーに出す。
+    ''' フォルダかどうかの確かめは、場所ごとの関所を通して UI スレッドの外で行う（NAS が応答しないときに固めない）。
+    ''' </summary>
+    Private Async Sub FollowPreviewLink(href As String, newWindow As Boolean)
+        Try
+            If IsDisposed Then Return
+            Dim documentPath As String = If(_previewFiles Is Nothing, Nothing, _previewFiles.DocumentPath)
+            Dim target As LinkTarget = ContentPolicy.ClassifyLink(href, documentPath)
+            Select Case target.Kind
+                Case LinkKind.Anchor
+                    ' 本文の中の見出しは、ページがスクロールする（ここには来ない）
+                    Return
+                Case LinkKind.Ignored
+                    AppServices.Log.Write(LogLevel.Info, "プレビューのリンクを開かなかった（" & target.Reason & "）: " & ShortenLink(href))
+                    MessageLabel.Text = "このリンクは開きません（安全のため、開かない種類のリンクです）"
+                    Return
+                Case LinkKind.External
+                    Await ShellLauncher.OpenUrlAsync(target.Uri, Handle)
+                    Return
+            End Select
+            ' フォルダへのリンク（sub/）の末尾の区切りは除く（履歴・利用の記録で、同じ場所を別の表記にしない）
+            Dim path As String = If(FolderPath.Normalize(target.Path), target.Path)
+            If target.RequiresConfirmation Then
+                Dim answer As DialogResult = MessageBox.Show(Me, "表示中の文書と別の共有にある場所を開きます。" & vbCrLf & vbCrLf & path & vbCrLf & vbCrLf & "開きますか？",
+                                                             "リンクを開く", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2)
+                If answer <> DialogResult.Yes OrElse IsDisposed Then Return
+            End If
+            Dim reader As New FileAttributesReader()
+            Dim result As GateResult(Of FileEntry) = Await AppServices.PreviewReads.RunAsync(path, Function() reader.GetEntry(path))
+            If IsDisposed Then Return
+            If result.Outcome <> GateOutcome.Completed Then
+                MessageLabel.Text = "リンク先を確かめられませんでした（ネットワークの場所が応答しません）: " & path
+                Return
+            End If
+            Select Case ContentPolicy.DecideLocalLink(path, result.Value.IsDirectory, AppServices.Settings.General.MarkdownExtensions)
+                Case LocalLinkAction.OpenFolder
+                    If newWindow Then
+                        OpenNewWindow(path, NavigationSource.List)
+                    Else
+                        NavigateTo(path, NavigationSource.List)
+                    End If
+                Case Else
+                    RevealFromPreview(path, newWindow)
+            End Select
+        Catch ex As Win32Exception
+            ' 既定のアプリがない・開けない（mailto でメールのアプリがないなど）
+            AppServices.Log.Write(LogLevel.Warning, "プレビューのリンクを既定のアプリで開けなかった: " & ShortenLink(href), ex)
+            If Not IsDisposed Then MessageLabel.Text = "リンクを開けませんでした（" & ex.Message & "）"
+        Catch ex As Exception When LocationChecker.IsExpected(ex)
+            ' リンク先がない・アクセス拒否・切断など（想定内）
+            AppServices.Log.Write(LogLevel.Info, "プレビューのリンク先を開けなかった: " & ShortenLink(href) & "（" & ex.GetType().Name & "）")
+            If Not IsDisposed Then MessageLabel.Text = "リンク先を開けませんでした。" & DocumentReader.FailureText(ex, Nothing)
+        Catch ex As Exception
+            ' 想定外（記録して知らせる。Async Sub の外へ出さない）
+            AppServices.Log.Write(LogLevel.Error, "プレビューのリンクを開けなかった: " & ShortenLink(href), ex)
+            If Not IsDisposed Then MessageLabel.Text = "リンクを開けませんでした（ログを確認してください）"
+        End Try
+    End Sub
+
+    ''' <summary>プレビューの上のマウスのサイドボタン（back が True なら戻る）。後で行う（閉じる途中なら何もしない）。</summary>
+    Private Sub GoHistoryLater(back As Boolean)
+        If IsDisposed OrElse Not IsHandleCreated Then Return
+        Try
+            BeginInvoke(If(back, New MethodInvoker(AddressOf GoBack), New MethodInvoker(AddressOf GoForward)))
+        Catch ex As InvalidOperationException
+            ' 閉じる途中でハンドルがなくなった
+        End Try
+    End Sub
+
+    ''' <summary>リンク先のファイルの場所を開いて、そのファイルを選ぶ（新しいウィンドウでは、場所を開くだけ）。</summary>
+    Private Sub RevealFromPreview(path As String, newWindow As Boolean)
+        Dim folder As String = FolderPath.GetParent(path)
+        If folder Is Nothing Then Return
+        If newWindow Then
+            OpenNewWindow(folder, NavigationSource.List)
+        Else
+            LoadFolder(folder, -1, FolderPath.GetName(path), usage:=NavigationSource.List)
+        End If
+    End Sub
+
+    ''' <summary>記録に書くリンク（長いものは切る）。</summary>
+    Private Shared Function ShortenLink(href As String) As String
+        If href Is Nothing Then Return "(なし)"
+        Return If(href.Length > 300, href.Substring(0, 300) & "…", href)
+    End Function
 
     ''' <summary>
     ''' プレビューの WebView2 にフォーカスがあるときのキー（04 §7、M2-04）。WinForms の WebView2 は、アクセラレータキー（Ctrl・Alt との組、F キー、Esc など）を

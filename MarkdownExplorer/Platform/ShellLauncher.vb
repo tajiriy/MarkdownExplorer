@@ -52,11 +52,13 @@ Namespace Platform
         End Function
 
         ''' <summary>
-        ''' http(s) の URL を既定のブラウザで開く（利用者がリンクを押したときだけ呼ぶ。アプリ自身は通信しない。01 §7.2）。作業フォルダは指定しない。
+        ''' http(s)・mailto の URL を既定のアプリ（ブラウザ・メール）で開く（利用者がリンクを押したときだけ呼ぶ。アプリ自身は通信しない。01 §7.2・04 §7.1）。
+        ''' 作業フォルダは指定しない。環境変数は展開しない（<c>SEE_MASK_DOENVSUBST</c> を付けないので、URL の中の <c>%…%</c> はそのまま渡る。M2-26）。
         ''' </summary>
         Friend Shared Function OpenUrlAsync(url As String, owner As IntPtr) As Task
-            If String.IsNullOrEmpty(url) OrElse Not (url.StartsWith("https://", StringComparison.OrdinalIgnoreCase) OrElse url.StartsWith("http://", StringComparison.OrdinalIgnoreCase)) Then
-                Throw New ArgumentException("http(s) の URL ではありません: " & url, NameOf(url))
+            If String.IsNullOrEmpty(url) OrElse Not (url.StartsWith("https://", StringComparison.OrdinalIgnoreCase) OrElse url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) OrElse
+                                                    url.StartsWith("mailto:", StringComparison.OrdinalIgnoreCase)) Then
+                Throw New ArgumentException("http(s)・mailto の URL ではありません: " & url, NameOf(url))
             End If
             Return StaWorker.RunAsync("ShellLauncher", Function() Execute(url, Nothing, owner))
         End Function

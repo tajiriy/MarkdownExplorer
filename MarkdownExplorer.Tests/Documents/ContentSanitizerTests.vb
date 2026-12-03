@@ -80,7 +80,8 @@ Public Class ContentSanitizerTests
         Next
         For Each href As String In {"javascript:alert(1)", "JaVaScRiPt:alert(1)", "java&#x09;script:alert(1)", "vbscript:x", "data:text/html,x", "file://nas/share/a.md",
                                     "ms-settings:", "https://app.mdexplorer.example/template.html", "//e.com/"}
-            Assert.AreEqual("<a>x</a>", Clean("<a href=""" & href & """>x</a>"), href)
+            ' 開かないリンクは about:invalid にする（押したら、開かなかったことを知らせるため。M2-26）
+            Assert.AreEqual("<a href=""about:invalid"">x</a>", Clean("<a href=""" & href & """>x</a>"), href)
         Next
         For Each href As String In {"https://e.com/", "http://e.com/", "mailto:a@e.com", "#見出し"}
             Assert.AreEqual("<a href=""" & href & """>x</a>", Clean("<a href=""" & href & """>x</a>"), href)
@@ -108,9 +109,10 @@ Public Class ContentSanitizerTests
     <TestMethod>
     Public Sub RejectsBypasses()
         Dim markdown As String = MarkdownConverter.ToSafeHtml("[x](javascript:alert(1)) ![y](javascript:alert(2)) <javascript:alert(3)> [z](JAVASCRIPT:alert(4))", Document, True)
-        ' 属性（href・src）には残らない（自動リンクの表示の文字としては残る）
+        ' 属性（href・src）には残らない（自動リンクの表示の文字としては残る）。リンクは about:invalid になる（押したら、開かなかったことを知らせる。M2-26）
         Assert.IsFalse(markdown.IndexOf("=""javascript", StringComparison.OrdinalIgnoreCase) >= 0, markdown)
-        Assert.IsFalse(markdown.Contains("href=") OrElse markdown.Contains("src="), markdown)
+        Assert.IsFalse(markdown.Replace("href=""about:invalid""", "").Contains("href=") OrElse markdown.Contains("src="), markdown)
+        StringAssert.Contains(markdown, "href=""about:invalid""")
         Dim local As String = MarkdownConverter.ToSafeHtml("![図](img/a.png) [他](b.md#s)", Document, False)
         StringAssert.Contains(local, "src=""" & LocalFileUrl.FromPath("C:\docs\img\a.png") & """")
         StringAssert.Contains(local, "href=""" & LocalFileUrl.FromPath("C:\docs\b.md", "s") & """")

@@ -6,7 +6,7 @@ Namespace Documents
     ''' <summary>
     ''' プレビュー・ビューワのページ（<c>Assets/web/app.js</c>）とホストの間のメッセージ（JSON。04 §7、M2-19）。ホストからは <c>render</c>（本文の HTML）・
     ''' <c>notice</c>（知らせの文字）・<c>clear</c>、ページからは <c>ready</c>（準備ができた）・<c>csp</c>（CSP で止めたもの。M2-21）・<c>painted</c>・
-    ''' <c>diagrams</c>（表示の時間。M2-19a）を送る。
+    ''' <c>diagrams</c>（表示の時間。M2-19a）・<c>link</c>（リンクのクリック）・<c>navigate</c>（マウスのサイドボタン。M2-26）を送る。
     ''' </summary>
     Public NotInheritable Class PageMessages
 
@@ -91,6 +91,42 @@ Namespace Documents
             End Try
         End Function
 
+        ''' <summary>リンクの URL の長さの上限（これより長いものは、ページが作るリンクではないので受けない）。</summary>
+        Private Const MaxLinkLength As Integer = 32768
+
+        ''' <summary>
+        ''' ページが横取りしたリンクのクリック（<c>link</c>。04 §7。M2-26）を読む。種類が違う・形が崩れている・URL が文字列でない・長すぎるときは Nothing。
+        ''' URL の中身は判定しない（ホストが <see cref="ContentPolicy.ClassifyLink"/> で判定する）。
+        ''' </summary>
+        Public Shared Function ReadLink(json As String) As PageLink
+            If KindOf(json) <> "link" Then Return Nothing
+            Dim message As JObject = DirectCast(JToken.Parse(json), JObject)
+            Dim href As JValue = TryCast(message("href"), JValue)
+            If href Is Nothing OrElse href.Type <> JTokenType.String Then Return Nothing
+            Dim text As String = CStr(href.Value)
+            If text.Length > MaxLinkLength Then Return Nothing
+            Dim newWindow As JValue = TryCast(message("newWindow"), JValue)
+            Return New PageLink(text, newWindow IsNot Nothing AndAlso newWindow.Type = JTokenType.Boolean AndAlso CBool(newWindow.Value))
+        End Function
+
+        ''' <summary>
+        ''' ページが受けたマウスのサイドボタン（<c>navigate</c>。M2-26）を読む。戻るなら True、進むなら False、種類が違う・形が崩れているときは Nothing。
+        ''' </summary>
+        Public Shared Function ReadNavigate(json As String) As Boolean?
+            If KindOf(json) <> "navigate" Then Return Nothing
+            Dim message As JObject = DirectCast(JToken.Parse(json), JObject)
+            Dim direction As JValue = TryCast(message("direction"), JValue)
+            If direction Is Nothing OrElse direction.Type <> JTokenType.String Then Return Nothing
+            Select Case CStr(direction.Value)
+                Case "back"
+                    Return True
+                Case "forward"
+                    Return False
+                Case Else
+                    Return Nothing
+            End Select
+        End Function
+
         ''' <summary>CSP の違反の報告の、項目ごとの長さの上限（記録を読める長さに保つ）。</summary>
         Private Const MaxReportField As Integer = 200
 
@@ -129,6 +165,22 @@ Namespace Documents
         Private Shared Function Serialize(message As JObject) As String
             Return message.ToString(Formatting.None)
         End Function
+
+    End Class
+
+    ''' <summary>ページが横取りしたリンクのクリック（<see cref="PageMessages.ReadLink"/>。M2-26）。</summary>
+    Public NotInheritable Class PageLink
+
+        Friend Sub New(href As String, newWindow As Boolean)
+            Me.Href = href
+            Me.NewWindow = newWindow
+        End Sub
+
+        ''' <summary>リンクの URL（本文の <c>href</c> のまま。まだ判定していない）。</summary>
+        Public ReadOnly Property Href As String
+
+        ''' <summary>新しいウィンドウで開く（中クリック・Ctrl+クリック・Shift+クリック）。</summary>
+        Public ReadOnly Property NewWindow As Boolean
 
     End Class
 

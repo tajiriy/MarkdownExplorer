@@ -196,10 +196,23 @@
                     If VirtualHosts.IsVirtualHost(parsed.Host) Then Return LinkTarget.ForIgnored("アプリの内部の URL")
                     Return LinkTarget.ForExternal(parsed.AbsoluteUri)
                 Case System.Uri.UriSchemeMailto
+                    ' 添付の指定（attach・attachment）は、メールのアプリによってはローカルのファイルを添付するので開かない（M2-26 のレビュー）
+                    If HasMailAttachment(parsed.Query) Then Return LinkTarget.ForIgnored("添付を指定した mailto")
                     Return LinkTarget.ForExternal(parsed.AbsoluteUri)
                 Case Else
                     Return LinkTarget.ForIgnored("対応しないスキーム（" & parsed.Scheme & ":）")
             End Select
+        End Function
+
+        ''' <summary>mailto のクエリ（「?」から）に、添付の指定（attach・attachment。符号化・大文字小文字は問わない）があるか。</summary>
+        Private Shared Function HasMailAttachment(query As String) As Boolean
+            If String.IsNullOrEmpty(query) Then Return False
+            For Each part As String In query.TrimStart("?"c).Split({"&"c, ";"c})
+                Dim separator As Integer = part.IndexOf("="c)
+                Dim name As String = Uri.UnescapeDataString(If(separator >= 0, part.Substring(0, separator), part)).Trim()
+                If String.Equals(name, "attach", StringComparison.OrdinalIgnoreCase) OrElse String.Equals(name, "attachment", StringComparison.OrdinalIgnoreCase) Then Return True
+            Next
+            Return False
         End Function
 
         ''' <summary>

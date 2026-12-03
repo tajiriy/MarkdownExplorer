@@ -90,10 +90,24 @@ Friend NotInheritable Class MarkdownPage
                 If violation IsNot Nothing Then AppServices.Log.Write(LogLevel.Warning, _name & ": CSP で止めた: " & violation)
             Case "painted", "diagrams"
                 RecordTiming(PageMessages.ReadReport(json))
+            Case "link"
+                ' 本文のリンクのクリック（ページが横取りした。判定と処理は呼び出し側。04 §7.1。M2-26）
+                Dim link As PageLink = PageMessages.ReadLink(json)
+                If link IsNot Nothing AndAlso LinkRequested IsNot Nothing Then LinkRequested.Invoke(link)
+            Case "navigate"
+                ' マウスのサイドボタン（ページの上では、ホストの WM_APPCOMMAND に来ない。M2-04・M2-26）
+                Dim back As Boolean? = PageMessages.ReadNavigate(json)
+                If back.HasValue AndAlso NavigateRequested IsNot Nothing Then NavigateRequested.Invoke(back.Value)
             Case Else
-                ' リンクのクリックなどは M2-26
+                ' 知らない種類は無視する（ページは信頼しない）
         End Select
     End Sub
+
+    ''' <summary>本文のリンクがクリックされた（UI スレッドで呼ぶ。中で重い処理・ダイアログを出さず、後に回すこと）。</summary>
+    Friend Property LinkRequested As Action(Of PageLink)
+
+    ''' <summary>マウスのサイドボタンが押された（True は戻る、False は進む。UI スレッドで呼ぶ）。</summary>
+    Friend Property NavigateRequested As Action(Of Boolean)
 
     ''' <summary>
     ''' 表示の時間を Debug の記録に残す（01 §7.1 の「Markdown プレビュー」。始点は読み込みの前、終点はページが本文を描いた後の次のフレーム。数式は内訳に、
