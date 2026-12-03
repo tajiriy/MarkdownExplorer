@@ -105,6 +105,9 @@
     <Compile Include="UI\Explorer\ExplorerForm.vb">
       <SubType>Form</SubType>
     </Compile>
+    <Compile Include="UI\Explorer\ExplorerForm.AddressCompletion.vb">
+      <DependentUpon>ExplorerForm.vb</DependentUpon>
+    </Compile>
     <Compile Include="UI\Explorer\ExplorerForm.Designer.vb">
       <DependentUpon>ExplorerForm.vb</DependentUpon>
       <SubType>Form</SubType>

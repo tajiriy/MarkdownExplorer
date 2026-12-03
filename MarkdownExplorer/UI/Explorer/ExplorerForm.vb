@@ -544,6 +544,8 @@ Public Class ExplorerForm
     Protected Overrides Function ProcessCmdKey(ByRef msg As Message, keyData As Keys) As Boolean
         ' 検索ボックスの ↑／↓・Enter・Tab・Esc と、一覧の Esc（02 §3.1 の表。M1-87）
         If ProcessSearchKey(keyData) Then Return True
+        ' アドレスバーの候補の ↑／↓・Tab・Enter・Esc（02 §5.1、M1-97）
+        If ProcessAddressCompletionKey(keyData) Then Return True
         Select Case keyData
             Case Keys.Alt Or Keys.Left
                 GoBack()
@@ -1205,9 +1207,12 @@ Public Class ExplorerForm
         AddressTextBox.SelectAll()
     End Sub
 
-    ''' <summary>テキストの入力をやめて、パンくずに戻す。</summary>
+    ''' <summary>テキストの入力をやめて、パンくずに戻す（候補も閉じる）。</summary>
     Private Sub EndAddressEdit()
+        HideAddressCompletions()
         If Not AddressTextBox.Visible Then Return
+        ' フォーカスのある入力欄を隠すと、次のコントロール（検索ボックス）へ移って候補表示が出るので、先に一覧へ移す
+        If AddressTextBox.Focused Then ItemList.Focus()
         AddressTextBox.Visible = False
         BreadcrumbToolStrip.Visible = True
     End Sub
@@ -1224,8 +1229,9 @@ Public Class ExplorerForm
         End Select
     End Sub
 
-    ''' <summary>ほかの所をクリックしたら、入力をやめる（標準エクスプローラと同じ）。</summary>
+    ''' <summary>ほかの所をクリックしたら、入力をやめる（標準エクスプローラと同じ。候補を押したときは続ける。M1-97）。</summary>
     Private Sub AddressTextBox_Leave(sender As Object, e As EventArgs) Handles AddressTextBox.Leave
+        If AddressCompletionList.Focused Then Return
         EndAddressEdit()
     End Sub
 
@@ -1233,6 +1239,7 @@ Public Class ExplorerForm
     ''' 入力したパスへ移る。環境変数を展開し、相対パスは表示中のフォルダから数える（Core の AddressInput）。パスとして読めないときは、入力を続けられるようにする。
     ''' </summary>
     Private Sub CommitAddress()
+        HideAddressCompletions()
         Dim text As String = AddressTextBox.Text
         Dim path As String = AddressInput.Resolve(text, If(String.IsNullOrEmpty(CurrentFolder), Nothing, CurrentFolder))
         If path Is Nothing Then

@@ -65,6 +65,8 @@ Partial Class ExplorerForm
         Me.ScanStatusLabel = New System.Windows.Forms.ToolStripStatusLabel()
         Me.WatchRefreshTimer = New System.Windows.Forms.Timer(Me.components)
         Me.SearchDelayTimer = New System.Windows.Forms.Timer(Me.components)
+        Me.AddressCompletionList = New System.Windows.Forms.ListBox()
+        Me.AddressCompletionTimer = New System.Windows.Forms.Timer(Me.components)
         Me.SidebarImageList = New System.Windows.Forms.ImageList(Me.components)
         Me.SidebarMenu = New System.Windows.Forms.ContextMenuStrip(Me.components)
         Me.NewGroupMenuItem = New System.Windows.Forms.ToolStripMenuItem()
@@ -482,6 +484,23 @@ Partial Class ExplorerForm
         '
         Me.SearchDelayTimer.Interval = 30
         '
+        'AddressCompletionList
+        '
+        Me.AddressCompletionList.AccessibleName = "アドレスの候補"
+        Me.AddressCompletionList.FormattingEnabled = True
+        Me.AddressCompletionList.IntegralHeight = False
+        Me.AddressCompletionList.ItemHeight = 15
+        Me.AddressCompletionList.Location = New System.Drawing.Point(8, 36)
+        Me.AddressCompletionList.Name = "AddressCompletionList"
+        Me.AddressCompletionList.Size = New System.Drawing.Size(600, 184)
+        Me.AddressCompletionList.TabIndex = 4
+        Me.AddressCompletionList.TabStop = False
+        Me.AddressCompletionList.Visible = False
+        '
+        'AddressCompletionTimer
+        '
+        Me.AddressCompletionTimer.Interval = 120
+        '
         'SidebarImageList
         '
         Me.SidebarImageList.ColorDepth = System.Windows.Forms.ColorDepth.Depth32Bit
@@ -582,6 +601,7 @@ Partial Class ExplorerForm
         Me.AutoScaleDimensions = New System.Drawing.SizeF(96.0!, 96.0!)
         Me.AutoScaleMode = System.Windows.Forms.AutoScaleMode.Dpi
         Me.ClientSize = New System.Drawing.Size(1184, 741)
+        Me.Controls.Add(Me.AddressCompletionList)
         Me.Controls.Add(Me.MainSplit)
         Me.Controls.Add(Me.SearchBarPanel)
         Me.Controls.Add(Me.ToolbarPanel)
@@ -666,6 +686,8 @@ Partial Class ExplorerForm
     Friend WithEvents ScanStatusLabel As System.Windows.Forms.ToolStripStatusLabel
     Friend WithEvents WatchRefreshTimer As System.Windows.Forms.Timer
     Friend WithEvents SearchDelayTimer As System.Windows.Forms.Timer
+    Friend WithEvents AddressCompletionList As System.Windows.Forms.ListBox
+    Friend WithEvents AddressCompletionTimer As System.Windows.Forms.Timer
     Friend WithEvents SidebarImageList As System.Windows.Forms.ImageList
     Friend WithEvents SidebarMenu As System.Windows.Forms.ContextMenuStrip
     Friend WithEvents NewGroupMenuItem As System.Windows.Forms.ToolStripMenuItem
