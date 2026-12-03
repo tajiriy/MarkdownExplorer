@@ -49,7 +49,7 @@ Public Class PinStoreTests
         Assert.IsNull(_store.FindPin("D:\docs").Alias, "空なら別名を外す")
         Assert.IsTrue(_store.ChangePinPath(b.Id, "E:\spec.md", False))
         Assert.AreEqual("E:\spec.md", _store.FindPin("e:\SPEC.md").Path)
-        Assert.ThrowsExactly(Of InvalidOperationException)(Function() _store.ChangePinPath(b.Id, "D:\notes", True), "もうほかのピンになっているパス")
+        Assert.ThrowsExactly(Of PinAlreadyExistsException)(Function() _store.ChangePinPath(b.Id, "D:\notes", True), "もうほかのピンになっているパス")
         Assert.IsTrue(_store.RemovePin(b.Id))
         Assert.IsFalse(_store.RemovePin(b.Id))
         CollectionAssert.AreEqual({"仕事:", "未分類:D:\docs,D:\notes"}, Layout())

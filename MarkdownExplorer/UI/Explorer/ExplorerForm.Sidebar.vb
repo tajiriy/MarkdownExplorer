@@ -631,6 +631,9 @@ Partial Public Class ExplorerForm
         RenameGroupMenuItem.Visible = isGroup
         DeleteGroupMenuItem.Visible = isGroup
         AliasMenuItem.Visible = IsPinNode(node)
+        ' 付け替えは、リンク切れ（見つからない）のピンだけ（未接続は、つながれば戻るので出さない。M1-95）
+        Dim status As LocationStatus
+        RelinkMenuItem.Visible = IsPinNode(node) AndAlso _pinStatuses.TryGetValue(DirectCast(node.Tag, SidebarEntry).Path, status) AndAlso status = LocationStatus.Missing
         UnpinMenuItem.Visible = IsPinNode(node)
     End Sub
 
@@ -655,6 +658,85 @@ Partial Public Class ExplorerForm
         Dim node As TreeNode = SidebarTree.SelectedNode
         If node IsNot Nothing Then BeginInvoke(New MethodInvoker(Sub() BeginSidebarEdit(node)))
     End Sub
+
+    Private Sub RelinkMenuItem_Click(sender As Object, e As EventArgs) Handles RelinkMenuItem.Click
+        If SidebarTree.SelectedNode IsNot Nothing Then RelinkPin(SidebarTree.SelectedNode)
+    End Sub
+
+    ''' <summary>
+    ''' リンク切れのピンを、索引の同じ名前の場所に付け替える（02 §4.2、M1-95）。候補は UI スレッドの外で索引から探し（近い順。<see cref="PinRelink"/>）、
+    ''' 選ぶ画面で利用者が選んだ場所に付け替える。候補がなければ、その旨を知らせる。
+    ''' </summary>
+    Private Async Sub RelinkPin(node As TreeNode)
+        Dim entry As SidebarEntry = TryCast(node.Tag, SidebarEntry)
+        Dim pins As PinStore = _watchedPins
+        ' 探している間・選んでいる間に、また頼まれても重ねない（選ぶ画面が重なって出ないように）
+        If entry Is Nothing OrElse entry.PinId = 0 OrElse pins Is Nothing OrElse _relinking Then Return
+        _relinking = True
+        Try
+            Await RelinkPinCore(entry, pins)
+        Finally
+            _relinking = False
+        End Try
+    End Sub
+
+    ''' <summary>ピンを付け替えている途中（探す・選ぶ・付け替える）。</summary>
+    Private _relinking As Boolean
+
+    Private Async Function RelinkPinCore(entry As SidebarEntry, pins As PinStore) As Task
+        Dim service As IndexService = AppServices.Index
+        Dim store As IndexStore = If(service Is Nothing, Nothing, service.Store)
+        If store Is Nothing Then
+            MessageLabel.Text = "索引を読み込んでから付け替えてください"
+            Return
+        End If
+        MessageLabel.Text = "付け替える先を索引から探しています…"
+        Dim candidates As List(Of String)
+        Dim pinnedCount As Integer = 0
+        Try
+            candidates = Await Task.Run(
+                Function()
+                    Dim found As List(Of String) = store.Read(Function(index As NameIndex) PinRelink.FindCandidates(index, entry.Path, entry.IsFolder))
+                    ' もうピン留めしている場所は、付け替え先にできないので除く（同じ場所は 1 つだけピン留めできる。02 §4.2）
+                    Dim free As List(Of String) = found.Where(Function(path) pins.FindPin(path) Is Nothing).ToList()
+                    pinnedCount = found.Count - free.Count
+                    Return free
+                End Function)
+        Catch ex As Exception
+            AppServices.Log.Write(LogLevel.Warning, "ピンの付け替え先を探せなかった: " & entry.Path, ex)
+            If Not IsDisposed Then MessageLabel.Text = "付け替える先を探せませんでした（" & ex.Message & "）"
+            Return
+        End Try
+        If IsDisposed Then Return
+        If candidates.Count = 0 Then
+            MessageLabel.Text = If(pinnedCount > 0, "同じ名前の場所は、どれもピン留め済みです: ", "索引に同じ名前の場所が見つかりません: ") & LocationName(entry.Path)
+            Return
+        End If
+        MessageLabel.Text = ""
+        Dim target As String
+        Using dialog As New RelinkPinForm(entry.Path, candidates)
+            If dialog.ShowDialog(Me) <> DialogResult.OK Then Return
+            target = dialog.SelectedPath
+        End Using
+        If target Is Nothing OrElse IsDisposed Then Return
+        Try
+            Dim changed As Boolean = Await Task.Run(Function() pins.ChangePinPath(entry.PinId, target, entry.IsFolder))
+            If IsDisposed Then Return
+            If changed Then
+                MessageLabel.Text = "ピンを付け替えました: " & target
+            Else
+                ' ほかのウィンドウで外していた。今の並びに戻す
+                MessageLabel.Text = "ピンが見つからないので、付け替えませんでした"
+                LoadPins()
+            End If
+        Catch ex As PinAlreadyExistsException
+            ' 選んでいる間に、ほかのウィンドウでその場所をピン留めした
+            If Not IsDisposed Then MessageLabel.Text = "その場所は、もうピン留めしています: " & target
+        Catch ex As Exception
+            AppServices.Log.Write(LogLevel.Warning, "ピンを付け替えられなかった: " & entry.Path, ex)
+            If Not IsDisposed Then MessageLabel.Text = "ピンを付け替えられませんでした（" & ex.Message & "）"
+        End Try
+    End Function
 
     Private Sub DeleteGroupMenuItem_Click(sender As Object, e As EventArgs) Handles DeleteGroupMenuItem.Click
         If SidebarTree.SelectedNode IsNot Nothing Then DeletePinGroup(SidebarTree.SelectedNode)

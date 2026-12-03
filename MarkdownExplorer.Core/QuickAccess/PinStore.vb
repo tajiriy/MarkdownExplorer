@@ -32,6 +32,20 @@ Namespace QuickAccess
 
     End Class
 
+    ''' <summary>そのパスは、もうほかのピンになっている（同じ場所は 1 つだけピン留めできる。02 §4.2。ピンの付け替え。M1-95）。</summary>
+    Public NotInheritable Class PinAlreadyExistsException
+        Inherits InvalidOperationException
+
+        Public Sub New(path As String)
+            MyBase.New("そのパスは、もうピン留めしています: " & path)
+            Me.Path = path
+        End Sub
+
+        ''' <summary>もうピンになっているパス。</summary>
+        Public ReadOnly Property Path As String
+
+    End Class
+
     ''' <summary>ピンのグループ（02 §4.2）と、その中のピン（並べた順）。</summary>
     Public NotInheritable Class PinGroup
 
@@ -311,13 +325,13 @@ Namespace QuickAccess
         ''' <summary>
         ''' ピンのパスを付け替える（リンク切れのピンを、索引の同じ名前の項目に付け替える。02 §4.2、M1-95）。ピンがなければ False。
         ''' </summary>
-        ''' <exception cref="InvalidOperationException">付け替える先のパスは、もうほかのピンになっている。</exception>
+        ''' <exception cref="PinAlreadyExistsException">付け替える先のパスは、もうほかのピンになっている。</exception>
         Public Function ChangePinPath(pinId As Long, path As String, isFolder As Boolean) As Boolean
             If String.IsNullOrEmpty(path) Then Throw New ArgumentException("パスが空です。", NameOf(path))
             ' 確かめると付け替えるを、書き込みのロックを取った 1 つのトランザクションで行う
             Using connection As SqliteConnection = _database.OpenConnection(), transaction As SqliteTransaction = connection.BeginTransaction(deferred:=False)
                 Dim other As Pin = FindPin(connection, transaction, path)
-                If other IsNot Nothing AndAlso other.Id <> pinId Then Throw New InvalidOperationException("そのパスは、もうピン留めしています: " & path)
+                If other IsNot Nothing AndAlso other.Id <> pinId Then Throw New PinAlreadyExistsException(path)
                 Dim changed As Boolean
                 Using command As SqliteCommand = connection.CreateCommand()
                     command.Transaction = transaction

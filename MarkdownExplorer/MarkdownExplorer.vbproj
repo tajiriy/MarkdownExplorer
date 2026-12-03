@@ -115,6 +115,13 @@
     <Compile Include="UI\Explorer\ExplorerForm.Sidebar.vb">
       <DependentUpon>ExplorerForm.vb</DependentUpon>
     </Compile>
+    <Compile Include="UI\Explorer\RelinkPinForm.vb">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="UI\Explorer\RelinkPinForm.Designer.vb">
+      <DependentUpon>RelinkPinForm.vb</DependentUpon>
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="My Project\Application.Designer.vb">
       <AutoGen>True</AutoGen>
       <DependentUpon>Application.myapp</DependentUpon>
@@ -136,6 +143,9 @@
     </EmbeddedResource>
     <EmbeddedResource Include="UI\Explorer\ExplorerForm.resx">
       <DependentUpon>ExplorerForm.vb</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="UI\Explorer\RelinkPinForm.resx">
+      <DependentUpon>RelinkPinForm.vb</DependentUpon>
     </EmbeddedResource>
     <EmbeddedResource Include="My Project\Resources.resx">
       <Generator>VbMyResourcesResXFileCodeGenerator</Generator>
