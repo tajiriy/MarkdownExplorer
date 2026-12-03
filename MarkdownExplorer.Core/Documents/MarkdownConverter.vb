@@ -8,6 +8,7 @@ Imports Markdig.Extensions.Yaml
 Imports Markdig.Helpers
 Imports Markdig.Renderers
 Imports Markdig.Renderers.Html
+Imports Markdig.Renderers.Html.Inlines
 Imports Markdig.Syntax
 Imports Markdig.Syntax.Inlines
 
@@ -22,7 +23,7 @@ Namespace Documents
     ''' GitHub 互換の見出し ID（github-slugger と同じ規則。接頭辞 <see cref="IdPrefix"/> を付ける。M2-14）、ブロックのソースの行番号
     ''' （<c>data-line</c>。1 から数える。M2-15）。
     ''' 出力は本文だけ（スタイルとスクリプトはテンプレートが持つ）。生の HTML はそのまま出すので、表示の前に必ずサニタイズする（04 §7.1。M2-17）。
-    ''' リンク・画像の URL の書き換え（M2-16）は、文書のパスを渡す <see cref="ToHtml(String, String)"/> で行う。どのスレッドから使ってもよい。
+    ''' リンク・画像の URL の書き換え（M2-16）は、文書のパスを渡す <see cref="ToHtml(String, String, Boolean)"/> で行う。どのスレッドから使ってもよい。
     ''' </summary>
     Public NotInheritable Class MarkdownConverter
 
@@ -76,12 +77,17 @@ Namespace Documents
             Return document
         End Function
 
-        ''' <summary>構文木を HTML の本文にする。</summary>
-        Public Shared Function Render(document As MarkdownDocument) As String
+        ''' <summary>
+        ''' 構文木を HTML の本文にする。hardLineBreaks が True なら、ただの改行（ソフト改行）も改行（<c>&lt;br /&gt;</c>）にする（設定の「改行をそのまま
+        ''' 改行」。02 §7.5、M2-18）。False なら CommonMark 準拠。
+        ''' </summary>
+        Public Shared Function Render(document As MarkdownDocument, Optional hardLineBreaks As Boolean = False) As String
             If document Is Nothing Then Throw New ArgumentNullException(NameOf(document))
             Using writer As New StringWriter(CultureInfo.InvariantCulture)
                 Dim renderer As New HtmlRenderer(writer)
                 Pipeline.Setup(renderer)
+                Dim lineBreaks As LineBreakInlineRenderer = renderer.ObjectRenderers.FindExact(Of LineBreakInlineRenderer)()
+                If lineBreaks IsNot Nothing Then lineBreaks.RenderAsHardlineBreak = hardLineBreaks
                 ' 図は Mermaid だけ（02 §7.5）。Markdig の図の拡張が図にする nomnoml は、普通のコードとして出す（描く仕組みを同梱しないため）
                 Dim codeRenderer As CodeBlockRenderer = renderer.ObjectRenderers.FindExact(Of CodeBlockRenderer)()
                 If codeRenderer IsNot Nothing Then codeRenderer.BlocksAsDiv.Remove("nomnoml")
@@ -102,18 +108,18 @@ Namespace Documents
         ''' 表示する Markdown を HTML の本文にする。リンク・画像のローカルのパスを、documentPath（Markdown ファイルのパス）を基準にローカルファイルの
         ''' 仮想 URL に書き換えてから描く（<see cref="UrlRewriter"/>。M2-16）。
         ''' </summary>
-        Public Shared Function ToHtml(source As String, documentPath As String) As String
+        Public Shared Function ToHtml(source As String, documentPath As String, Optional hardLineBreaks As Boolean = False) As String
             Dim document As MarkdownDocument = Parse(source)
             UrlRewriter.Rewrite(document, documentPath)
-            Return Render(document)
+            Return Render(document, hardLineBreaks)
         End Function
 
         ''' <summary>
         ''' 表示する Markdown を、表示してよい HTML の本文にする（変換 → URL の書き換え → サニタイズ。04 §7 の流れ）。allowExternalImages は外部の画像
-        ''' （<c>https:</c>）を読み込むか（設定）。プレビュー・ビューワはこれを使う。
+        ''' （<c>https:</c>）を読み込むか、hardLineBreaks は改行をそのまま改行にするか（どちらも設定）。プレビュー・ビューワはこれを使う。
         ''' </summary>
-        Public Shared Function ToSafeHtml(source As String, documentPath As String, allowExternalImages As Boolean) As String
-            Return ContentSanitizer.Sanitize(ToHtml(source, documentPath), documentPath, allowExternalImages)
+        Public Shared Function ToSafeHtml(source As String, documentPath As String, allowExternalImages As Boolean, Optional hardLineBreaks As Boolean = False) As String
+            Return ContentSanitizer.Sanitize(ToHtml(source, documentPath, hardLineBreaks), documentPath, allowExternalImages)
         End Function
 
         ''' <summary>

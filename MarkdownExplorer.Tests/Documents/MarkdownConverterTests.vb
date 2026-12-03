@@ -259,6 +259,31 @@ Public Class MarkdownConverterTests
         StringAssert.Contains(MarkdownConverter.ToHtml("本文" & vbLf & vbLf & "> [!CUSTOM]" & vbLf & "> - a"), "<blockquote data-line=""3"">" & vbLf & "<p data-line=""3"">[!CUSTOM]</p>")
     End Sub
 
+    ''' <summary>
+    ''' 改行の扱い（M2-18。05 §3 の Q9）: 既定は CommonMark 準拠（ただの改行は空白として続け、行末の半角スペース 2 つ・バックスラッシュで改行）。
+    ''' 設定で「改行をそのまま改行」にすると、ただの改行も改行にする。コードの中の改行は、どちらでも変わらない。
+    ''' </summary>
+    <TestMethod>
+    Public Sub FollowsTheLineBreakSetting()
+        Dim source As String = "一行目" & vbLf & "二行目  " & vbLf & "三行目\" & vbLf & "四行目" & vbLf & vbLf & "```" & vbLf & "a" & vbLf & "b" & vbLf & "```"
+        Dim commonMark As String = WithoutLines(MarkdownConverter.Render(MarkdownConverter.Parse(source)))
+        StringAssert.Contains(commonMark, "<p>一行目" & vbLf & "二行目<br />" & vbLf & "三行目<br />" & vbLf & "四行目</p>")
+        Dim hard As String = WithoutLines(MarkdownConverter.Render(MarkdownConverter.Parse(source), hardLineBreaks:=True))
+        StringAssert.Contains(hard, "<p>一行目<br />" & vbLf & "二行目<br />" & vbLf & "三行目<br />" & vbLf & "四行目</p>")
+        StringAssert.Contains(hard, "<code>a" & vbLf & "b" & vbLf & "</code>")
+        Assert.AreEqual(commonMark, WithoutLines(MarkdownConverter.ToHtml(source, "C:\docs\a.md")))
+        StringAssert.Contains(MarkdownConverter.ToSafeHtml("a" & vbLf & "b", "C:\docs\a.md", False, hardLineBreaks:=True), "a<br>" & vbLf & "b")
+        StringAssert.Contains(MarkdownConverter.ToSafeHtml("a" & vbLf & "b", "C:\docs\a.md", False), "a" & vbLf & "b")
+        ' 見出しの ID は、改行の設定で変わらない（2 行の Setext 見出しでも。#見出し のリンクが設定で切れない）。改行は空白ではないので除く
+        ' （github-slugger も半角の空白だけを「-」にする）
+        Dim setext As Markdig.Syntax.MarkdownDocument = MarkdownConverter.Parse("Foo" & vbLf & "bar" & vbLf & "===")
+        Dim soft As String = MarkdownConverter.Render(setext)
+        Dim hardHeading As String = MarkdownConverter.Render(setext, hardLineBreaks:=True)
+        StringAssert.Contains(soft, "<h1 id=""user-content-foobar""")
+        StringAssert.Contains(hardHeading, "<h1 id=""user-content-foobar""")
+        StringAssert.Contains(hardHeading, "Foo<br />")
+    End Sub
+
     ''' <summary>生の HTML はそのまま出す（変換では消さない。表示の前のサニタイズ〔M2-17〕で除く）。</summary>
     <TestMethod>
     Public Sub KeepsRawHtmlForTheSanitizer()

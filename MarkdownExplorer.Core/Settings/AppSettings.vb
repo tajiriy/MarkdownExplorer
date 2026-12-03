@@ -34,6 +34,9 @@ Namespace Settings
         ''' <summary>索引（02 §2。ルートと除外ルール）。</summary>
         Public Property Indexing As New IndexingSettings()
 
+        ''' <summary>Markdown の表示（プレビュー・ビューワ。02 §7.5、§10 の「ビューワ」）。</summary>
+        Public Property Viewer As New ViewerSettings()
+
         ''' <summary>この版が知らない項目（そのまま書き戻す）。</summary>
         <JsonExtensionData>
         Public Property Unknown As IDictionary(Of String, JToken)
@@ -50,6 +53,7 @@ Namespace Settings
             If Search Is Nothing Then Search = New SearchSettings()
             If Indexing Is Nothing Then Indexing = New IndexingSettings()
             Indexing.Normalize()
+            If Viewer Is Nothing Then Viewer = New ViewerSettings()
         End Sub
 
     End Class
@@ -188,6 +192,21 @@ Namespace Settings
             Next
             Return result
         End Function
+
+    End Class
+
+    ''' <summary>Markdown の表示の設定（プレビュー・ビューワで共通。02 §7.5、§10 の「ビューワ」）。項目は、使う機能のタスクで足していく。</summary>
+    Public NotInheritable Class ViewerSettings
+
+        ''' <summary>
+        ''' 改行をそのまま改行として表示する（02 §7.5。05 §3 の Q9。M2-18）。既定は CommonMark 準拠（行末の半角スペース 2 つ・バックスラッシュで改行し、
+        ''' ただの改行は空白として続ける）。
+        ''' </summary>
+        Public Property HardLineBreaks As Boolean
+
+        ''' <summary>この版が知らない項目（そのまま書き戻す）。</summary>
+        <JsonExtensionData>
+        Public Property Unknown As IDictionary(Of String, JToken)
 
     End Class
 

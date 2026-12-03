@@ -24,6 +24,22 @@ Public Class SettingsTests
         Assert.IsFalse(restored.Search.UnifyKana)
     End Sub
 
+    ''' <summary>改行の扱い（M2-18）。既定は CommonMark 準拠（False）。書いて読み戻せる。項目がない・null の「ビューワ」は既定値になる。</summary>
+    <TestMethod>
+    Public Sub ViewerSettingsRoundTrip()
+        Assert.IsFalse(New AppSettings().Viewer.HardLineBreaks)
+        Dim settings As New AppSettings()
+        settings.Viewer.HardLineBreaks = True
+        Dim json As String = SettingsSerializer.Serialize(settings)
+        StringAssert.Contains(json, """HardLineBreaks"": true")
+        Assert.IsTrue(SettingsSerializer.Deserialize(json).Viewer.HardLineBreaks)
+        Assert.IsFalse(SettingsSerializer.Deserialize("{ ""General"": {} }").Viewer.HardLineBreaks)
+        Dim nullViewer As AppSettings = SettingsSerializer.Deserialize("{ ""Viewer"": null }")
+        Assert.IsNotNull(nullViewer.Viewer)
+        Assert.IsFalse(nullViewer.Viewer.HardLineBreaks)
+        StringAssert.Contains(SettingsSerializer.Serialize(SettingsSerializer.Deserialize("{ ""Viewer"": { ""Theme"": ""Dark"" } }")), """Theme"": ""Dark""", "知らない項目は書き戻す")
+    End Sub
+
     ''' <summary>最後に使った検索モード（M1-84b）。既定は「すべて」。名前で書いて読み戻す。知らない名前は「すべて」として扱い、名前はそのまま書き戻す。</summary>
     <TestMethod>
     Public Sub LastSearchModeRoundTripsAndToleratesUnknownNames()
