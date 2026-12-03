@@ -505,6 +505,8 @@ Public Class HostForm
                 If _closingWindows OrElse IsDisposed Then Return
             End If
             OpenViewer(path, newWindow)
+            ' 関連付け（コマンドライン）から開いた文書も、利用として数える（02 §4.3。M2-62）。あると分かったものだけ（大きさを見られなかったものは数えない）
+            If size.HasValue Then AppServices.RecordUsage(path, False)
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Error, "起動の引数の文書を開けなかった: " & path, ex)
         Finally
