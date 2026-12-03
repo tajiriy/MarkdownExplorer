@@ -66,7 +66,80 @@ Partial Class ExplorerForm
     ''' ウィンドウを出すのを待たせない。M2-01）。
     ''' </summary>
     Private Sub SchedulePreviewInitialization()
+        If _previewInitializationScheduled Then Return
+        _previewInitializationScheduled = True
         AddHandler Application.Idle, AddressOf InitializePreviewOnIdle
+    End Sub
+
+    ''' <summary>プレビューの WebView2 の用意を始めた（2 回目は始めない）。</summary>
+    Private _previewInitializationScheduled As Boolean
+
+    ''' <summary>プレビューペインを隠している（Alt+P。02 §6.1。M2-29a）。隠している間は読み込まず、監視もしない。</summary>
+    Private _previewHidden As Boolean
+
+    ''' <summary>
+    ''' プレビューペインの表示を切り替える（Alt+P。02 §6.1、03 §5.1。M2-29a）。新しく開くウィンドウもこれに合わせるよう、設定にもすぐ書く（保存は終了時。
+    ''' 閉じたときは、そのウィンドウの状態を書く）。
+    ''' </summary>
+    Private Sub TogglePreviewPane()
+        SetPreviewHidden(Not _previewHidden)
+        AppServices.Settings.Explorer.ShowPreview = Not _previewHidden
+    End Sub
+
+    ''' <summary>
+    ''' プレビューペインを隠す・出す。隠すときは、読み込みと監視をやめて中身を消し（隠したまま古い表示や監視を持ち続けない）、プレビューにフォーカスがあれば
+    ''' 一覧へ移す。出すときは、覚えている幅に戻し、選んでいる項目を出す（WebView2 をまだ用意していなければ、ここで用意を始める）。
+    ''' </summary>
+    Private Sub SetPreviewHidden(hidden As Boolean)
+        If hidden = _previewHidden Then Return
+        _previewHidden = hidden
+        If hidden Then
+            Dim hadFocus As Boolean = ContentSplit.Panel2.ContainsFocus
+            _previewScheduler.Cancel()
+            _previewVersion += 1
+            ' 自動リロード（M2-44a）をやめる（表示中のファイルの知らせも受けない）
+            PreviewReloadTimer.Stop()
+            StopPreviewWatching()
+            Threading.Volatile.Write(_previewReloadPath, Nothing)
+            _previewReloadDebounce.Clear()
+            _previewStamp = Nothing
+            _previewTarget = PreviewTarget.None
+            _shownTarget = PreviewTarget.None
+            _openableTarget = Nothing
+            _downloadableTarget = Nothing
+            _viewableTarget = Nothing
+            If _previewReady AndAlso _previewPage IsNot Nothing Then
+                ' 出していたファイルの URL も取り消す（ShowPreviewTarget と同じ。M2-07a）
+                _previewFiles.View.Revoke()
+                _previewFiles.DocumentPath = Nothing
+                _previewPage.Clear()
+            End If
+            ' 倍率の表示はプレビューのものなので、隠している間は出さない
+            PreviewZoomLabel.Visible = False
+            ' 折りたたむ途中の分割の位置の変化は、利用者が変えた幅として覚えない
+            _applyingDpiLayout = True
+            Try
+                ContentSplit.Panel2Collapsed = True
+            Finally
+                _applyingDpiLayout = False
+            End Try
+            If hadFocus Then ItemList.Focus()
+            Return
+        End If
+        ' 隠している間に大きさが変わっても、覚えている幅で出す（出す途中の分割の位置の変化も、利用者が変えた幅として覚え直さない）
+        _applyingDpiLayout = True
+        Try
+            ContentSplit.Panel2Collapsed = False
+            SetSplitterDistance(ContentSplit, ContentSplit.Width - ContentSplit.SplitterWidth - ToDevice(_logicalPreviewWidth))
+        Finally
+            _applyingDpiLayout = False
+        End Try
+        PreviewZoomLabel.Visible = Not ZoomLevels.IsNormal(_previewZoom)
+        If _previewReady Then
+            UpdatePreviewForSelection()
+        ElseIf IsHandleCreated Then
+            SchedulePreviewInitialization()
+        End If
     End Sub
 
     Private Sub InitializePreviewOnIdle(sender As Object, e As EventArgs)
@@ -393,7 +466,7 @@ Partial Class ExplorerForm
     ''' </summary>
     Private Async Sub UpdatePreviewForSelection()
         Try
-            If Not _previewReady OrElse _previewPage Is Nothing OrElse IsDisposed Then Return
+            If _previewHidden OrElse Not _previewReady OrElse _previewPage Is Nothing OrElse IsDisposed Then Return
             Dim target As PreviewTarget = SelectedPreviewTarget()
             If Not _previewRetry AndAlso target.SameAs(_previewTarget) Then Return
             _previewRetry = False

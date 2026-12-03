@@ -95,8 +95,8 @@ Public Class ExplorerForm
     ''' <summary>初回セットアップ（02 §2.2、M1-103）: 最初のエクスプローラウィンドウを出した後に、その上にモーダルで出す（.md だけの起動では出さない）。</summary>
     Private Sub ExplorerForm_Shown(sender As Object, e As EventArgs) Handles MyBase.Shown
         If AppServices.TakeSetupPending() Then BeginInvoke(New MethodInvoker(AddressOf ShowFirstRunSetup))
-        ' プレビューの WebView2 は、ウィンドウを出した後のアイドルのときに用意する（M2-01）
-        SchedulePreviewInitialization()
+        ' プレビューの WebView2 は、ウィンドウを出した後のアイドルのときに用意する（M2-01）。プレビューペインを隠していれば、出すときまで用意しない（M2-29a）
+        If Not _previewHidden Then SchedulePreviewInitialization()
     End Sub
 
     Private Sub ShowFirstRunSetup()
@@ -241,7 +241,8 @@ Public Class ExplorerForm
     End Sub
 
     Private Sub ContentSplit_SplitterMoved(sender As Object, e As SplitterEventArgs) Handles ContentSplit.SplitterMoved
-        If _applyingDpiLayout OrElse _logicalColumnWidths Is Nothing Then Return
+        ' プレビューペインを隠している間（M2-29a）は、幅を覚え直さない
+        If _applyingDpiLayout OrElse _previewHidden OrElse _logicalColumnWidths Is Nothing Then Return
         _logicalPreviewWidth = ToLogical(ContentSplit.Panel2.Width)
     End Sub
 
@@ -712,6 +713,8 @@ Public Class ExplorerForm
         Dim settings As ExplorerSettings = AppServices.Settings.Explorer
         If settings.SidebarWidth > 0 Then _logicalSidebarWidth = settings.SidebarWidth
         If settings.PreviewWidth > 0 Then _logicalPreviewWidth = settings.PreviewWidth
+        ' プレビューペインを隠していた（M2-29a）
+        If Not settings.ShowPreview Then SetPreviewHidden(True)
         ' 列を足す前（M1-85 の場所の列より前）に保存した幅も、ある分だけ使う（足りない列はデザイナの幅のまま）
         If settings.ColumnWidths.Count > 0 AndAlso settings.ColumnWidths.Count <= _logicalColumnWidths.Length Then
             For index As Integer = 0 To settings.ColumnWidths.Count - 1
@@ -751,6 +754,7 @@ Public Class ExplorerForm
         settings.Window = WindowPlacement.FromRectangle(normalBounds, WindowState = FormWindowState.Maximized)
         settings.SidebarWidth = _logicalSidebarWidth
         settings.PreviewWidth = _logicalPreviewWidth
+        settings.ShowPreview = Not _previewHidden
         settings.ColumnWidths = If(_logicalColumnWidths Is Nothing, New List(Of Integer)(), _logicalColumnWidths.ToList())
         If Not String.IsNullOrEmpty(CurrentFolder) Then settings.LastFolder = CurrentFolder
     End Sub

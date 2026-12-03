@@ -98,6 +98,16 @@ Public Class SettingsTests
         Assert.IsNull(nullSection.ExternalApps.EditorPath)
     End Sub
 
+    ''' <summary>プレビューペインの表示（M2-29a）。既定は出す。書いて読み戻せる。項目がなければ既定。</summary>
+    <TestMethod>
+    Public Sub ShowPreviewRoundTrip()
+        Assert.IsTrue(New AppSettings().Explorer.ShowPreview)
+        Dim settings As New AppSettings()
+        settings.Explorer.ShowPreview = False
+        Assert.IsFalse(SettingsSerializer.Deserialize(SettingsSerializer.Serialize(settings)).Explorer.ShowPreview)
+        Assert.IsTrue(SettingsSerializer.Deserialize("{ ""Explorer"": { ""PreviewWidth"": 300 } }").Explorer.ShowPreview)
+    End Sub
+
     ''' <summary>関連付けの「今後確認しない」exe（M2-61）。既定は空。書いて読み戻せる。空の要素と重複は除く。区分が null なら既定。</summary>
     <TestMethod>
     Public Sub AssociationSettingsRoundTrip()

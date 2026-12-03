@@ -449,6 +449,9 @@ Namespace Settings
         ''' <summary>プレビューの幅（96 DPI での値）。0 ならデザイナの既定。</summary>
         Public Property PreviewWidth As Integer
 
+        ''' <summary>プレビューペインを出す（Alt+P で切り替える。02 §6.1。M2-29a）。既定は出す。</summary>
+        Public Property ShowPreview As Boolean = True
+
         ''' <summary>一覧の列の幅（96 DPI での値。名前・更新日時・種類・サイズの順）。空ならデザイナの既定。</summary>
         Public Property ColumnWidths As New List(Of Integer)()
 
