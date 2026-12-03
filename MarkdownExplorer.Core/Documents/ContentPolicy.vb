@@ -264,6 +264,16 @@
             Return ResourceCheck.AllowLocal(path, mimeType)
         End Function
 
+        ''' <summary>PDF の MIME 型。</summary>
+        Public Const PdfMimeType As String = "application/pdf"
+
+        ''' <summary>表示中のファイル自体として返す MIME 型（04 §7。画像と PDF。拡張子から）。返さない種類は Nothing。</summary>
+        Public Shared Function ViewMimeType(path As String) As String
+            Dim image As String = ImageMimeType(path)
+            If image IsNot Nothing Then Return image
+            Return If(String.Equals(ExtensionOf(path), ".pdf", StringComparison.OrdinalIgnoreCase), PdfMimeType, Nothing)
+        End Function
+
         ''' <summary>画像の MIME 型（拡張子から）。画像でなければ Nothing。</summary>
         Public Shared Function ImageMimeType(path As String) As String
             Dim extension As String = ExtensionOf(path)

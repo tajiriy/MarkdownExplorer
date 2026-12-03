@@ -12,8 +12,9 @@ Imports Microsoft.Web.WebView2.WinForms
 ''' - ブラウザ既定のキー（Ctrl+F・Ctrl+P・F5・Alt+← など）と、WebView2 自身の拡大（Ctrl + ホイール・Ctrl+±）を止める（M2-04。アプリのキーは、WinForms の
 '''   WebView2 が KeyDown として回してくるので、ホストが受ける。拡大はホストが ZoomFactor で行う。M2-45）。
 ''' - 既定の右クリックメニューは、コピー・すべて選択・リンクのアドレスのコピー・画像のコピーだけを残す。
-''' - 遷移はアプリの資産（<c>https://app.mdexplorer.example/</c>）と <c>about:blank</c> だけを許し、それ以外は取り消す（利用者が始めたものは、リンクの
-'''   規則〔04 §7.1〕に回す。M2-26）。<c>view.</c> の URL（PDF）は M2-07a で足す。
+''' - 遷移はアプリの資産（<c>https://app.mdexplorer.example/</c>）と <c>about:blank</c>、表示中の PDF の URL（<see cref="ViewNavigationAllowed"/>）だけを
+'''   許し、それ以外は取り消す（利用者が始めたものは、リンクの規則〔04 §7.1〕に回す。M2-26）。
+''' - PDF ビューアの保存のボタンを出さない（保存は OS のダイアログになり、ダウンロードの取り消しが効かないため。M2-07a）。
 ''' - 新しいウィンドウ（中クリック・Shift+クリック・<c>window.open</c>）は常に横取りして、リンクの規則に回す（ポップアップには守りが効かないため）。
 ''' - ダウンロードは取り消す。
 ''' - 描画のプロセスが止まった・応答しないときは読み直す（表示中の内容は、読み直したページが出し直す。M2-19）。同じ表示対象で続けて 3 回失敗したら、
@@ -66,6 +67,8 @@ Friend NotInheritable Class WebViewGuard
         settings.IsSwipeNavigationEnabled = False
         settings.AreBrowserAcceleratorKeysEnabled = False
         settings.IsZoomControlEnabled = False
+        ' PDF ビューアの保存は OS のダイアログになり、DownloadStarting を通らないので、ボタンを出さない（保存は「ファイルの場所を開く」から。M2-07a）
+        settings.HiddenPdfToolbarItems = CoreWebView2PdfToolbarItems.Save Or CoreWebView2PdfToolbarItems.SaveAs
         core.SetVirtualHostNameToFolderMapping(VirtualHosts.AppHostName, AssetsFolder(), CoreWebView2HostResourceAccessKind.DenyCors)
         AddHandler core.NavigationStarting, AddressOf OnNavigationStarting
         AddHandler core.NavigationCompleted, AddressOf OnNavigationCompleted
@@ -88,6 +91,11 @@ Friend NotInheritable Class WebViewGuard
         Return IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Assets", "web")
     End Function
 
+    ''' <summary>
+    ''' アプリの資産と about:blank のほかに遷移を許す URI（表示中の PDF の URL。<see cref="LocalFileServer.IsViewDocument"/>。M2-07a）。Nothing なら許さない。
+    ''' </summary>
+    Friend Property ViewNavigationAllowed As Func(Of String, Boolean)
+
     ''' <summary>遷移してよい URI か（アプリの資産と about:blank）。</summary>
     Friend Shared Function IsAllowedNavigation(uri As String) As Boolean
         If String.IsNullOrEmpty(uri) Then Return False
@@ -96,7 +104,7 @@ Friend NotInheritable Class WebViewGuard
 
     Private Sub OnNavigationStarting(sender As Object, e As CoreWebView2NavigationStartingEventArgs)
         _navigatingUri = e.Uri
-        If IsAllowedNavigation(e.Uri) Then Return
+        If IsAllowedNavigation(e.Uri) OrElse (ViewNavigationAllowed IsNot Nothing AndAlso ViewNavigationAllowed(e.Uri)) Then Return
         e.Cancel = True
         AppServices.Log.Write(LogLevel.Info, _name & ": 想定外の遷移を取り消した" & If(e.IsUserInitiated, "（利用者の操作。リンクの規則に回す）", "") & ": " & Shorten(e.Uri))
         If e.IsUserInitiated Then PostLink(e.Uri)

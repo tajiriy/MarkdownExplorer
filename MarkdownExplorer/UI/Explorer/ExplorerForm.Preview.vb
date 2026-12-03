@@ -11,7 +11,7 @@ Partial Class ExplorerForm
     ''' <summary>プレビューの WebView2 の設定と遷移の守り（M2-03）。</summary>
     Private _previewGuard As WebViewGuard
 
-    ''' <summary>プレビューの Markdown が参照する画像の配信（M2-07。クラウドのみの画像はダウンロードさせない）。</summary>
+    ''' <summary>プレビューの Markdown が参照する画像（M2-07。クラウドのみの画像はダウンロードさせない）と、表示中のファイル自体（M2-07a）の配信。</summary>
     Private _previewFiles As LocalFileServer
 
     ''' <summary>プレビューの代わりに出す案内の種類（M2-02・M2-03。文言はデザイナの Label に置く）。</summary>
@@ -47,6 +47,7 @@ Partial Class ExplorerForm
             If IsDisposed Then Return
             _previewGuard = New WebViewGuard(PreviewView, "プレビュー", AddressOf OnPreviewLinkRequested, AddressOf OnPreviewUnusable)
             _previewFiles = New LocalFileServer(PreviewView.CoreWebView2, "プレビュー", AppServices.PreviewReads, New FileAttributesReader(), allowCloudDownload:=False)
+            _previewGuard.ViewNavigationAllowed = AddressOf _previewFiles.IsViewDocument
             ' 本文を差し込む入れ物を読み込んでおく（本文の表示は M2-19）
             PreviewView.CoreWebView2.Navigate(WebViewGuard.TemplateUri)
             _previewReady = True
