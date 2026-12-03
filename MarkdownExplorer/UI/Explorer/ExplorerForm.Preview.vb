@@ -321,8 +321,8 @@ Partial Class ExplorerForm
     End Sub
 
     ''' <summary>
-    ''' 出すものの種類ごとに、提供者へ渡す（02 §6.2。今は Markdown、読まない項目とそのほかのファイルのファイル情報。ほかの種類〔テキスト・画像・PDF・
-    ''' フォルダ・複数〕は M2-30b〜M2-36 で足し、それまでは何も出さない）。
+    ''' 出すものの種類ごとに、提供者へ渡す（02 §6.2。今は Markdown、読まない項目とそのほかのファイルのファイル情報〔M2-30〕、複数の件数と合計〔M2-30b〕。
+    ''' ほかの種類〔テキスト・画像・PDF・フォルダ〕は M2-32〜M2-36 で足し、それまでは何も出さない）。
     ''' </summary>
     Private Sub ShowPreviewTarget(target As PreviewTarget, version As Integer, Optional keepScroll As Boolean = False)
         If IsDisposed OrElse version <> _previewVersion OrElse _previewPage Is Nothing Then Return
@@ -337,6 +337,10 @@ Partial Class ExplorerForm
             Case PreviewKind.Other
                 ' 表示できない種類は、ファイル情報と「開く」（02 §6.1。M2-30）
                 ShowFileInfo(target, version, Nothing, canOpen:=True)
+            Case PreviewKind.Multiple
+                ' 複数選択は、件数とファイルの大きさの合計（02 §6.1。M2-30b。ファイルは読まない）
+                _previewFiles.DocumentPath = Nothing
+                _previewPage.ShowFileInfo(FileInfoView.ForSelection(target))
             Case Else
                 _previewFiles.DocumentPath = Nothing
                 _previewPage.Clear()
@@ -460,8 +464,10 @@ Partial Class ExplorerForm
         If selected > 1 Then
             Dim count As Integer
             Dim total As Long
-            MeasureSelection(count, total)
-            Return PreviewTarget.ForMultiple(count, total)
+            Dim hasFiles As Boolean = MeasureSelection(count, total)
+            ' 欄の見出しの行だけを選んだときは、項目がないので何も出さない（ステータスバーと同じ）
+            If count = 0 Then Return PreviewTarget.None
+            Return PreviewTarget.ForMultiple(count, total, hasFiles)
         End If
         Dim index As Integer = ItemList.SelectedIndices(0)
         If IsShowingResults Then

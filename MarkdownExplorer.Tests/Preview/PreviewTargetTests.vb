@@ -46,6 +46,7 @@ Public Class PreviewTargetTests
         Assert.IsTrue(PreviewTarget.None.SameAs(PreviewTarget.None))
         Assert.IsTrue(PreviewTarget.ForMultiple(2, 30).SameAs(PreviewTarget.ForMultiple(2, 30)))
         Assert.IsFalse(PreviewTarget.ForMultiple(2, 30).SameAs(PreviewTarget.ForMultiple(3, 30)))
+        Assert.IsFalse(PreviewTarget.ForMultiple(2, 0, hasFiles:=True).SameAs(PreviewTarget.ForMultiple(2, 0, hasFiles:=False)), "0 バイトのファイルの有無で違う")
     End Sub
 
     ''' <summary>読まない項目の知らせ: 理由と索引の情報（名前・場所・大きさ・更新日時。日時は地方時）。わからない値は出さない。</summary>

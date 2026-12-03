@@ -35,6 +35,20 @@ Public Class FileInfoViewTests
         Assert.ThrowsExactly(Of ArgumentException)(Function() FileInfoView.For(PreviewTarget.None, Nothing, Nothing, Nothing, False))
     End Sub
 
+    ''' <summary>複数の項目の件数と合計（M2-30b）。フォルダだけのときは大きさを出さない。複数でないものは受け付けない。</summary>
+    <TestMethod>
+    Public Sub BuildsSelectionSummary()
+        Dim files As FileInfoView = FileInfoView.ForSelection(PreviewTarget.ForMultiple(1234, 2048))
+        Assert.AreEqual("1,234 個の項目を選択", files.Name)
+        Assert.AreEqual("2.00 KB（ファイルの合計）", files.SizeLabel)
+        Assert.IsFalse(files.CanOpen)
+        Assert.AreEqual("", files.Icon)
+        Assert.AreEqual("", files.Location)
+        Assert.AreEqual("", FileInfoView.ForSelection(PreviewTarget.ForMultiple(2, 0, hasFiles:=False)).SizeLabel)
+        Assert.ThrowsExactly(Of ArgumentException)(Function() FileInfoView.ForSelection(PreviewTarget.None))
+        Assert.ThrowsExactly(Of ArgumentException)(Function() FileInfoView.ForSelection(Nothing))
+    End Sub
+
     ''' <summary>ページへ送るメッセージ（項目は文字のまま入る）。</summary>
     <TestMethod>
     Public Sub BuildsPageMessage()

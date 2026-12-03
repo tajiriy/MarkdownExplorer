@@ -60,6 +60,24 @@ Namespace Preview
             Return view
         End Function
 
+        ''' <summary>
+        ''' 複数の項目の件数と、ファイルの大きさの合計（02 §6.1。M2-30b）。名前の欄に「3 個の項目を選択」、大きさの欄に合計（フォルダだけのときは出さない）。
+        ''' アイコン・場所・「開く」は出さない。
+        ''' </summary>
+        Public Shared Function ForSelection(target As PreviewTarget) As FileInfoView
+            If target Is Nothing OrElse target.Kind <> PreviewKind.Multiple Then Throw New ArgumentException("複数の項目ではありません。", NameOf(target))
+            Dim view As New FileInfoView()
+            view._Name = target.Count.ToString("N0", CultureInfo.InvariantCulture) & " 個の項目を選択"
+            view._TypeName = ""
+            view._SizeLabel = If(target.HasFiles, SizeText.FormatTotal(Math.Max(0L, target.Size)) & "（ファイルの合計）", "")
+            view._Modified = ""
+            view._Location = ""
+            view._Icon = ""
+            view._Note = ""
+            view._LinkTarget = ""
+            Return view
+        End Function
+
     End Class
 
 End Namespace

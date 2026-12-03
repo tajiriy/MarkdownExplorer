@@ -78,15 +78,18 @@ Namespace Preview
             Return New PreviewTarget(PreviewKind.Unreachable) With {._Path = path, ._Size = size, ._LastWriteTimeUtc = lastWriteTimeUtc, ._Reason = reason}
         End Function
 
-        ''' <summary>複数の項目（count は数、totalSize はファイルの大きさの合計）。</summary>
-        Public Shared Function ForMultiple(count As Integer, totalSize As Long) As PreviewTarget
-            Return New PreviewTarget(PreviewKind.Multiple) With {._Count = count, ._Size = totalSize}
+        ''' <summary>複数の項目（count は数、totalSize はファイルの大きさの合計、hasFiles はファイルが 1 つでもあるか〔フォルダだけなら大きさは出さない〕）。</summary>
+        Public Shared Function ForMultiple(count As Integer, totalSize As Long, Optional hasFiles As Boolean = True) As PreviewTarget
+            Return New PreviewTarget(PreviewKind.Multiple) With {._Count = count, ._Size = totalSize, ._HasFiles = hasFiles}
         End Function
 
-        ''' <summary>同じものを出すか（種類とパスが同じ。パスの大文字小文字は区別しない。複数は数と合計が同じ）。</summary>
+        ''' <summary>複数の項目に、ファイルが 1 つでもあるか（<see cref="PreviewKind.Multiple"/> のとき）。</summary>
+        Public ReadOnly Property HasFiles As Boolean
+
+        ''' <summary>同じものを出すか（種類とパスが同じ。パスの大文字小文字は区別しない。複数は数・合計・ファイルの有無が同じ）。</summary>
         Public Function SameAs(other As PreviewTarget) As Boolean
             If other Is Nothing OrElse other.Kind <> Kind Then Return False
-            If Kind = PreviewKind.Multiple Then Return other.Count = Count AndAlso other.Size = Size
+            If Kind = PreviewKind.Multiple Then Return other.Count = Count AndAlso other.Size = Size AndAlso other.HasFiles = HasFiles
             Return String.Equals(other.Path, Path, StringComparison.OrdinalIgnoreCase)
         End Function
 
