@@ -6,6 +6,8 @@ Imports Microsoft.Web.WebView2.WinForms
 ''' WebView2 の設定と遷移の守り（04 §7 の「無効化」「遷移」「新しいウィンドウ・ダウンロード・異常終了」、M2-03）。プレビューとビューワで共通に使う。
 '''
 ''' - 開発者ツール（Release）、パスワード・フォームの自動入力、SmartScreen（外部への通信を避ける）、ステータスの吹き出し、ホストのオブジェクトを止める。
+''' - ブラウザ既定のキー（Ctrl+F・Ctrl+P・F5・Alt+← など）と、WebView2 自身の拡大（Ctrl + ホイール・Ctrl+±）を止める（M2-04。アプリのキーは、WinForms の
+'''   WebView2 が KeyDown として回してくるので、ホストが受ける。拡大はホストが ZoomFactor で行う。M2-45）。
 ''' - 既定の右クリックメニューは、コピー・すべて選択・リンクのアドレスのコピー・画像のコピーだけを残す。
 ''' - 遷移はアプリの資産（<c>https://app.mdexplorer.example/</c>）と <c>about:blank</c> だけを許し、それ以外は取り消す（利用者が始めたものは、リンクの
 '''   規則〔04 §7.1〕に回す。M2-26）。<c>view.</c> の URL（PDF）は M2-07a で足す。
@@ -55,6 +57,8 @@ Friend NotInheritable Class WebViewGuard
         settings.AreHostObjectsAllowed = False
         settings.IsStatusBarEnabled = False
         settings.IsSwipeNavigationEnabled = False
+        settings.AreBrowserAcceleratorKeysEnabled = False
+        settings.IsZoomControlEnabled = False
         AddHandler core.NavigationStarting, AddressOf OnNavigationStarting
         AddHandler core.NewWindowRequested, AddressOf OnNewWindowRequested
         AddHandler core.DownloadStarting, AddressOf OnDownloadStarting

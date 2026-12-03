@@ -567,54 +567,30 @@ Public Class ExplorerForm
         GoUp()
     End Sub
 
-    ''' <summary>戻る・進む・上へのキー（03 §5.2）。Backspace は一覧にフォーカスがあるときだけ（検索ボックスなどでは文字を消す）。</summary>
+    ''' <summary>
+    ''' フォームのキー（03 §5）。その場所でだけ効くキー（検索ボックス・一覧・アドレスバーの候補・サイドバー）を先に受け、残りはウィンドウのどこでも効くキー
+    ''' （<see cref="WindowKeyAction"/>。プレビューの WebView2 からも同じ処理を呼ぶ。M2-04）として受ける。
+    ''' </summary>
     Protected Overrides Function ProcessCmdKey(ByRef msg As Message, keyData As Keys) As Boolean
         ' 検索ボックスの ↑／↓・Enter・Tab・Esc と、一覧の Esc（02 §3.1 の表。M1-87）
         If ProcessSearchKey(keyData) Then Return True
         ' アドレスバーの候補の ↑／↓・Tab・Enter・Esc（02 §5.1、M1-97）
         If ProcessAddressCompletionKey(keyData) Then Return True
-        ' M1 の範囲のショートカット（03 §5.1、M1-98）
-        If ProcessShortcutKey(keyData) Then Return True
         ' サイドバーの Ctrl+Enter: フォルダを新しいウィンドウで開く（中クリックと同じ。03 §5、M1-98b。一覧の Ctrl+Enter と同じく、フォームで先に受ける）
         If keyData = (Keys.Control Or Keys.Enter) AndAlso msg.HWnd = SidebarTree.Handle Then
             OpenSidebarSelectionInNewWindow()
             Return True
         End If
-        Select Case keyData
-            Case Keys.Alt Or Keys.Left
-                GoBack()
-                Return True
-            Case Keys.Alt Or Keys.Right
-                GoForward()
-                Return True
-            Case Keys.Alt Or Keys.Up
-                GoUp()
-                Return True
-            Case Keys.Control Or Keys.H
-                ToggleHidden()
-                Return True
-            Case Keys.Control Or Keys.Shift Or Keys.P
-                ' ピン留め・解除（02 §4.2、M1-93。どこにフォーカスがあっても効く。03 §5）
-                TogglePinForSelection()
-                Return True
-            Case Keys.Control Or Keys.N
-                ' 標準エクスプローラと同じく、今のフォルダを新しいウィンドウで開く
-                OpenNewWindow(If(String.IsNullOrEmpty(CurrentFolder), Nothing, CurrentFolder))
-                Return True
-            Case Keys.F5
-                ' 検索結果なら検索し直し、候補なら作り直す（M1-85・M1-86）。フォルダなら一覧を読み直し、索引にも反映する（読み直した後の閲覧時補正。02 §2.5、M1-59）
-                If IsShowingResults Then
-                    RunSearch()
-                ElseIf Not String.IsNullOrEmpty(CurrentFolder) Then
-                    LoadFolder(CurrentFolder, -1, Nothing, refresh:=True)
-                End If
-                Return True
-            Case Keys.Back
-                If ItemList.Focused Then
-                    GoBack()
-                    Return True
-                End If
-        End Select
+        ' Backspace は一覧にフォーカスがあるときだけ戻る（検索ボックスなどでは文字を消す。03 §5.1）
+        If keyData = Keys.Back AndAlso ItemList.Focused Then
+            GoBack()
+            Return True
+        End If
+        Dim action As MethodInvoker = WindowKeyAction(keyData)
+        If action IsNot Nothing Then
+            action()
+            Return True
+        End If
         Return MyBase.ProcessCmdKey(msg, keyData)
     End Function
 

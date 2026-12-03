@@ -83,6 +83,43 @@ Partial Class ExplorerForm
         AppServices.Log.Write(LogLevel.Debug, "プレビューのリンク（M2-26 で開く）: " & uri)
     End Sub
 
+    ''' <summary>
+    ''' プレビューの WebView2 にフォーカスがあるときのキー（04 §7、M2-04）。WinForms の WebView2 は、アクセラレータキー（Ctrl・Alt との組、F キー、Esc など）を
+    ''' KeyDown として回してくる（フォームの ProcessCmdKey には来ない）。ウィンドウのどこでも効くキーだけを受け取り（Handled）、処理は後に回す
+    ''' （AcceleratorKeyPressed の中では、プロセスをまたぐ COM の呼び出し〔ダイアログ・シェル〕が失敗するため）。文字の選択・コピー（Ctrl+A・Ctrl+C）や
+    ''' スクロールは受け取らず、WebView2 の中の動作のままにする（03 §5）。
+    ''' </summary>
+    Private Sub PreviewView_KeyDown(sender As Object, e As KeyEventArgs) Handles PreviewView.KeyDown
+        Dim action As MethodInvoker = PreviewKeyAction(e.KeyData)
+        If action Is Nothing Then Return
+        e.Handled = True
+        BeginInvoke(action)
+    End Sub
+
+    ''' <summary>
+    ''' プレビューで受けるキー。候補表示・検索結果の Esc は、一覧にフォーカスがあるときと同じ（02 §3.1 の表）。ほかは、ウィンドウのどこでも効くキー。
+    ''' F5 でプレビューも読み直すのは、プレビューの仕組み（M2-29）で足す。
+    ''' </summary>
+    Private Function PreviewKeyAction(keyData As Keys) As MethodInvoker
+        If keyData = Keys.Escape Then
+            If Not IsShowingResults Then Return Nothing
+            Return AddressOf EscapeFromPreview
+        End If
+        Return WindowKeyAction(keyData)
+    End Function
+
+    ''' <summary>候補表示ならフォルダ表示に戻って一覧へ、検索結果なら検索ボックスへ戻る（クエリはそのまま。02 §3.1 の表）。</summary>
+    Private Sub EscapeFromPreview()
+        If Not IsShowingResults Then Return
+        If _showingCandidates Then
+            LeaveCandidatesToFolder()
+            ItemList.Focus()
+        Else
+            SearchBox.Focus()
+            SearchBox.Select(SearchBox.TextLength, 0)
+        End If
+    End Sub
+
     ''' <summary>WebView2 ランタイムの入手方法のページを、既定のブラウザで開く（利用者が押したときだけ。アプリ自身は通信しない）。</summary>
     Private Async Sub PreviewRuntimeLink_LinkClicked(sender As Object, e As LinkLabelLinkClickedEventArgs) Handles PreviewRuntimeLink.LinkClicked
         Try
