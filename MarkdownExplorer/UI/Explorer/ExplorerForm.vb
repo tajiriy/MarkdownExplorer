@@ -343,12 +343,20 @@ Public Class ExplorerForm
         If e.Button = MouseButtons.Middle AndAlso entry.IsFolder Then OpenNewWindow(entry.Path, entry.Source)
     End Sub
 
+    ''' <summary>サイドバーの Enter で開く（Ctrl+Enter は ProcessCmdKey で受ける。M1-98b。Shift+Enter も、前どおり開く）。</summary>
     Private Sub SidebarTree_KeyDown(sender As Object, e As KeyEventArgs) Handles SidebarTree.KeyDown
-        If e.KeyCode <> Keys.Enter OrElse SidebarTree.SelectedNode Is Nothing Then Return
+        If e.KeyCode <> Keys.Enter OrElse e.Control OrElse e.Alt OrElse SidebarTree.SelectedNode Is Nothing Then Return
         Dim entry As SidebarEntry = SidebarEntryOf(SidebarTree.SelectedNode)
         If entry Is Nothing Then Return
         e.SuppressKeyPress = True
         OpenSidebarEntry(entry)
+    End Sub
+
+    ''' <summary>サイドバーで選んでいるフォルダを、新しいウィンドウで開く（Ctrl+Enter。中クリックと同じ。ファイル・見出しには何もしない）。</summary>
+    Private Sub OpenSidebarSelectionInNewWindow()
+        If SidebarTree.SelectedNode Is Nothing Then Return
+        Dim entry As SidebarEntry = SidebarEntryOf(SidebarTree.SelectedNode)
+        If entry IsNot Nothing AndAlso entry.IsFolder Then OpenNewWindow(entry.Path, entry.Source)
     End Sub
 
     ''' <summary>サイドバーの項目の行き先（見出しなら Nothing）。ドライブ／ネットワークの項目は、Tag のパスから作る。</summary>
@@ -548,6 +556,11 @@ Public Class ExplorerForm
         If ProcessAddressCompletionKey(keyData) Then Return True
         ' M1 の範囲のショートカット（03 §5.1、M1-98）
         If ProcessShortcutKey(keyData) Then Return True
+        ' サイドバーの Ctrl+Enter: フォルダを新しいウィンドウで開く（中クリックと同じ。03 §5、M1-98b。一覧の Ctrl+Enter と同じく、フォームで先に受ける）
+        If keyData = (Keys.Control Or Keys.Enter) AndAlso msg.HWnd = SidebarTree.Handle Then
+            OpenSidebarSelectionInNewWindow()
+            Return True
+        End If
         Select Case keyData
             Case Keys.Alt Or Keys.Left
                 GoBack()

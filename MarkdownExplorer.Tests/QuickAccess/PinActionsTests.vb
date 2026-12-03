@@ -50,6 +50,44 @@ Public Class PinActionsTests
         Assert.AreEqual(0, PinActions.Toggle(_pins, New List(Of Tuple(Of String, Boolean))(), Nothing).Pinned)
     End Sub
 
+    ''' <summary>外す前に確かめる、別名のあるピン（M1-98b）。すべてピン留め済みで外すときだけ、別名のあるものを返す。</summary>
+    <TestMethod>
+    Public Sub ListsAliasedPinsBeforeUnpinning()
+        Dim a As Pin = _pins.AddPin("C:\a", True)
+        _pins.AddPin("C:\b", True)
+        _pins.SetAlias(a.Id, "資料")
+        CollectionAssert.AreEqual({"資料"}, PinActions.AliasedPinsToRemove(_pins, Items("C:\a", "c:\A", "C:\b")).Select(Function(pin) pin.Alias).ToArray(), "同じピンは 1 つ")
+        Assert.AreEqual(0, PinActions.AliasedPinsToRemove(_pins, Items("C:\b")).Count, "別名がない")
+        Assert.AreEqual(0, PinActions.AliasedPinsToRemove(_pins, Items("C:\a", "C:\new")).Count, "まだのものがあればピン留めするので、外さない")
+        Assert.AreEqual(0, PinActions.AliasedPinsToRemove(_pins, Items()).Count)
+    End Sub
+
+    ''' <summary>外すだけ（M1-98b。確かめた後に、状態が変わっていてもピン留めには回らない）。</summary>
+    <TestMethod>
+    Public Sub UnpinsOnly()
+        _pins.AddPin("C:\a", True)
+        Dim result As PinActionResult = PinActions.Unpin(_pins, Items("c:\A", "C:\new", "C:\a"))
+        Assert.AreEqual(1, result.Unpinned)
+        Assert.AreEqual(0, result.Pinned, "ピン留めしていない場所は足さない")
+        Assert.AreEqual(0, Pinned().Length)
+    End Sub
+
+    ''' <summary>グループへ移動（M1-98b）: 指定したグループの最後へ。グループがない・指定しないなら「未分類」へ（なければ作る）。ピンがなければ False。</summary>
+    <TestMethod>
+    Public Sub MovesPinToGroup()
+        Dim work As Long = _pins.AddGroup("Work")
+        Dim a As Pin = _pins.AddPin("C:\a", True, work)
+        _pins.AddPin("C:\b", True, work)
+        Assert.IsTrue(PinActions.MoveToGroup(_pins, a.Id, Nothing))
+        CollectionAssert.AreEqual({"Work:C:\b", "未分類:C:\a"}, Pinned(), "未分類がなければ作る")
+        Assert.IsTrue(PinActions.MoveToGroup(_pins, a.Id, work))
+        CollectionAssert.AreEqual({"Work:C:\b", "Work:C:\a"}, Pinned(), "グループの最後へ")
+        Assert.IsTrue(PinActions.MoveToGroup(_pins, a.Id, 9999))
+        CollectionAssert.AreEqual({"Work:C:\b", "未分類:C:\a"}, Pinned(), "ないグループなら未分類へ")
+        Assert.AreEqual(1, _pins.GetGroups().Where(Function(group) group.Name = PinStore.UncategorizedName).Count(), "未分類は 1 つのまま")
+        Assert.IsFalse(PinActions.MoveToGroup(_pins, 9999, work))
+    End Sub
+
     ''' <summary>表記をそろえてから照らし合わせる（割り当てたドライブと共有を同じ場所にする。07 §1 #71）。</summary>
     <TestMethod>
     Public Sub ResolvesNotationBeforeMatching()

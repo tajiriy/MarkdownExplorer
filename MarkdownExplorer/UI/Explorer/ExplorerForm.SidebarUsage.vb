@@ -271,6 +271,8 @@ Partial Public Class ExplorerForm
         Dim canHide As Boolean = inFrequent AndAlso IsFrequentNode(node)
         FrequentMenuSeparator.Visible = canHide
         HideFrequentMenuItem.Visible = canHide
+        ' よく使う・最近使ったの項目は、ここからもピン留めできる（キーボードでも。02 §4.3、M1-98b）
+        PinEntryMenuItem.Visible = _watchedPins IsNot Nothing AndAlso (canHide OrElse (inRecent AndAlso IsRecentNode(node)))
         RemoveRecentMenuItem.Visible = inRecent AndAlso IsRecentNode(node)
         ClearRecentMenuItem.Visible = inRecent
     End Sub
@@ -286,6 +288,16 @@ Partial Public Class ExplorerForm
         For Each window As ExplorerForm In Application.OpenForms.OfType(Of ExplorerForm)().ToList()
             window.LoadFrequent()
         Next
+    End Sub
+
+    ''' <summary>よく使う・最近使ったの項目をピン留めする（「未分類」の最後へ）。</summary>
+    Private Sub PinEntryMenuItem_Click(sender As Object, e As EventArgs) Handles PinEntryMenuItem.Click
+        Dim pins As PinStore = _watchedPins
+        ' メニューを開いた項目（開いている間に作り直しても、その行き先をピン留めする）
+        Dim entry As SidebarEntry = _menuEntry
+        If pins Is Nothing OrElse entry Is Nothing Then Return
+        Dim items As New List(Of Tuple(Of String, Boolean)) From {Tuple.Create(entry.Path, entry.IsFolder)}
+        RunPinAction(Function(resolve) PinActions.Add(pins, items, Nothing, resolve))
     End Sub
 
     Private Sub HideFrequentMenuItem_Click(sender As Object, e As EventArgs) Handles HideFrequentMenuItem.Click

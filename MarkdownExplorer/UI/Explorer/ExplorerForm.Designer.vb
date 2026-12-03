@@ -82,6 +82,8 @@ Partial Class ExplorerForm
         Me.HideFrequentMenuItem = New System.Windows.Forms.ToolStripMenuItem()
         Me.RemoveRecentMenuItem = New System.Windows.Forms.ToolStripMenuItem()
         Me.ClearRecentMenuItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.MoveToGroupMenuItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.PinEntryMenuItem = New System.Windows.Forms.ToolStripMenuItem()
         Me.ToolbarPanel.SuspendLayout()
         Me.AddressBarPanel.SuspendLayout()
         Me.BreadcrumbToolStrip.SuspendLayout()
@@ -509,7 +511,7 @@ Partial Class ExplorerForm
         '
         'SidebarMenu
         '
-        Me.SidebarMenu.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.NewGroupMenuItem, Me.RenameGroupMenuItem, Me.AliasMenuItem, Me.RelinkMenuItem, Me.DeleteGroupMenuItem, Me.UnpinMenuItem, Me.FrequentAllMenuItem, Me.FrequentFoldersMenuItem, Me.FrequentFilesMenuItem, Me.FrequentMenuSeparator, Me.HideFrequentMenuItem, Me.RemoveRecentMenuItem, Me.ClearRecentMenuItem})
+        Me.SidebarMenu.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.NewGroupMenuItem, Me.RenameGroupMenuItem, Me.AliasMenuItem, Me.MoveToGroupMenuItem, Me.RelinkMenuItem, Me.DeleteGroupMenuItem, Me.UnpinMenuItem, Me.FrequentAllMenuItem, Me.FrequentFoldersMenuItem, Me.FrequentFilesMenuItem, Me.FrequentMenuSeparator, Me.PinEntryMenuItem, Me.HideFrequentMenuItem, Me.RemoveRecentMenuItem, Me.ClearRecentMenuItem})
         Me.SidebarMenu.Name = "SidebarMenu"
         Me.SidebarMenu.Size = New System.Drawing.Size(221, 280)
         '
@@ -595,6 +597,19 @@ Partial Class ExplorerForm
         Me.ClearRecentMenuItem.Name = "ClearRecentMenuItem"
         Me.ClearRecentMenuItem.Size = New System.Drawing.Size(220, 22)
         Me.ClearRecentMenuItem.Text = "最近使った履歴を消去..."
+        '
+        'MoveToGroupMenuItem
+        '
+        Me.MoveToGroupMenuItem.Name = "MoveToGroupMenuItem"
+        Me.MoveToGroupMenuItem.Size = New System.Drawing.Size(220, 22)
+        Me.MoveToGroupMenuItem.Text = "グループへ移動"
+        '
+        'PinEntryMenuItem
+        '
+        Me.PinEntryMenuItem.Name = "PinEntryMenuItem"
+        Me.PinEntryMenuItem.ShortcutKeyDisplayString = "Ctrl+Shift+P"
+        Me.PinEntryMenuItem.Size = New System.Drawing.Size(220, 22)
+        Me.PinEntryMenuItem.Text = "ピン留めする"
         '
         'ExplorerForm
         '
@@ -703,4 +718,6 @@ Partial Class ExplorerForm
     Friend WithEvents HideFrequentMenuItem As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents RemoveRecentMenuItem As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents ClearRecentMenuItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents MoveToGroupMenuItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents PinEntryMenuItem As System.Windows.Forms.ToolStripMenuItem
 End Class

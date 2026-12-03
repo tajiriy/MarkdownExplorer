@@ -416,12 +416,14 @@ Partial Public Class ExplorerForm
     ''' （検索結果・候補なら、その行。何も選んでいなければ表示中のフォルダ）。選んだものがすべてピン留め済みなら外し、そうでなければピン留めする。
     ''' 新しいピンは、サイドバーで選んでいるグループ（なければ「未分類」）に入れる。
     ''' </summary>
-    Private Sub TogglePinForSelection()
+    Private Async Sub TogglePinForSelection()
         Dim pins As PinStore = _watchedPins
         If pins Is Nothing Then
             MessageLabel.Text = "ピン留めを使えません（app.db を開けませんでした）"
             Return
         End If
+        ' 確かめている間に、また押されても重ねない（ダイアログが 2 つ出る・外した後に足し直す、を防ぐ）
+        If _togglingPin Then Return
         Dim items As New List(Of Tuple(Of String, Boolean))()
         If SidebarTree.Focused Then
             Dim entry As SidebarEntry = If(SidebarTree.SelectedNode Is Nothing, Nothing, SidebarEntryOf(SidebarTree.SelectedNode))
@@ -429,10 +431,44 @@ Partial Public Class ExplorerForm
         Else
             items.AddRange(SelectedItemsForPin())
         End If
-        If items.Count = 0 Then Return
+        If items.Count = 0 Then
+            ' サイドバーのグループ・節の見出しは、ピン留めできない（03 §5。M1-98b）
+            If SidebarTree.Focused Then MessageLabel.Text = "ピン留めする項目を選んでください（見出しはピン留めできません）"
+            Return
+        End If
         Dim groupId As Long? = SelectedPinGroup()
-        RunPinAction(Function(resolve) PinActions.Toggle(pins, items, groupId, resolve))
+        _togglingPin = True
+        Try
+            ' 外すピンに別名があれば、先に確かめる（別名は、もう一度ピン留めしても戻らない。02 §4.2、M1-98b）
+            Dim aliased As List(Of Pin)
+            Try
+                aliased = Await Task.Run(Function() PinActions.AliasedPinsToRemove(pins, items, AddressOf AppServices.ResolveNotation))
+            Catch ex As Exception
+                AppServices.Log.Write(LogLevel.Warning, "ピン留め・解除の前に、ピンを読めなかった", ex)
+                If Not IsDisposed Then MessageLabel.Text = "ピン留め・解除できませんでした（" & ex.Message & "）"
+                Return
+            End Try
+            If IsDisposed Then Return
+            If aliased.Count = 0 Then
+                RunPinAction(Function(resolve) PinActions.Toggle(pins, items, groupId, resolve))
+            ElseIf ConfirmUnpinAliased(aliased.Select(Function(pin) pin.Alias)) Then
+                ' 確かめた後は外すだけ（確かめている間にほかのウィンドウで外していても、ピン留めには回らない）
+                RunPinAction(Function(resolve) PinActions.Unpin(pins, items, resolve))
+            End If
+        Finally
+            _togglingPin = False
+        End Try
     End Sub
+
+    ''' <summary>ピン留めの切り替えを確かめている途中（Ctrl+Shift+P を重ねない）。</summary>
+    Private _togglingPin As Boolean
+
+    ''' <summary>別名のあるピンを外す前に確かめる（既定は「いいえ」）。外してよければ True。</summary>
+    Private Function ConfirmUnpinAliased(aliases As IEnumerable(Of String)) As Boolean
+        Dim names As String = String.Join("、", aliases.Select(Function(name) "「" & name & "」"))
+        Return MessageBox.Show(Me, "別名のあるピンのピン留めを外しますか？" & vbCrLf & "別名（" & names & "）も消えます（もう一度ピン留めしても戻りません）。",
+                               "ピン留めを外す", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) = DialogResult.Yes
+    End Function
 
     ''' <summary>一覧で選んでいる項目（パス、フォルダか）。何も選んでいなければ、フォルダ表示では表示中のフォルダ。</summary>
     Private Function SelectedItemsForPin() As List(Of Tuple(Of String, Boolean))
@@ -669,6 +705,8 @@ Partial Public Class ExplorerForm
         ' 右ボタンで押した項目。キーボード（アプリケーションキー・Shift+F10）で開いたときは、選んでいる項目
         Dim node As TreeNode = If(_menuNode, SidebarTree.SelectedNode)
         _menuNode = Nothing
+        ' メニューの対象（開いている間にツリーを作り直しても、押した項目の行き先で操作する。M1-98b）
+        _menuEntry = If(node Is Nothing, Nothing, TryCast(node.Tag, SidebarEntry))
         Dim inPins As Boolean = _watchedPins IsNot Nothing AndAlso IsPinDropTarget(node)
         Dim inFrequent As Boolean = _watchedUsage IsNot Nothing AndAlso IsInSection(node, _frequentNode)
         Dim inRecent As Boolean = _watchedRecent IsNot Nothing AndAlso IsInSection(node, _recentNode)
@@ -686,7 +724,64 @@ Partial Public Class ExplorerForm
         Dim status As LocationStatus
         RelinkMenuItem.Visible = IsPinNode(node) AndAlso _locationStatuses.TryGetValue(DirectCast(node.Tag, SidebarEntry).Path, status) AndAlso status = LocationStatus.Missing
         UnpinMenuItem.Visible = IsPinNode(node)
+        ShowMoveToGroupItems(node)
         ShowUsageMenuItems(inFrequent, inRecent, node)
+    End Sub
+
+    ''' <summary>
+    ''' ピンの右クリックの「グループへ移動 ▸」に、今出しているグループ（ピンのあるグループを除く）を並べる（キーボードでもグループ間を動かせるように。
+    ''' 02 §4.2、M1-98b）。「未分類」を出していなければ（空のとき）、それも並べる。グループの数はデータで変わるので、ここで作る。
+    ''' </summary>
+    Private Sub ShowMoveToGroupItems(node As TreeNode)
+        For Each old As ToolStripItem In MoveToGroupMenuItem.DropDownItems.Cast(Of ToolStripItem)().ToList()
+            old.Dispose()
+        Next
+        MoveToGroupMenuItem.DropDownItems.Clear()
+        ' Visible は、メニューが出るまで False を返すので、読み返さずに決めた値で判断する
+        Dim show As Boolean = IsPinNode(node)
+        MoveToGroupMenuItem.Visible = show
+        If Not show Then Return
+        Dim current As SidebarGroup = If(node.Parent Is Nothing, Nothing, TryCast(node.Parent.Tag, SidebarGroup))
+        Dim showsUncategorized As Boolean = False
+        For Each groupNode As TreeNode In _pinsNode.Nodes
+            Dim group As SidebarGroup = TryCast(groupNode.Tag, SidebarGroup)
+            If group Is Nothing Then Continue For
+            If groupNode.Text = PinStore.UncategorizedName Then showsUncategorized = True
+            If current IsNot Nothing AndAlso group.GroupId = current.GroupId Then Continue For
+            Dim item As New ToolStripMenuItem(groupNode.Text) With {.Tag = group.GroupId}
+            AddHandler item.Click, AddressOf MoveToGroupItem_Click
+            MoveToGroupMenuItem.DropDownItems.Add(item)
+        Next
+        If Not showsUncategorized Then
+            Dim item As New ToolStripMenuItem(PinStore.UncategorizedName)
+            AddHandler item.Click, AddressOf MoveToGroupItem_Click
+            MoveToGroupMenuItem.DropDownItems.Add(item)
+        End If
+        MoveToGroupMenuItem.Enabled = MoveToGroupMenuItem.DropDownItems.Count > 0
+    End Sub
+
+    ''' <summary>右クリックメニューを開いた項目の行き先（ピン・よく使う・最近使った。見出しなら Nothing）。</summary>
+    Private _menuEntry As SidebarEntry
+
+    ''' <summary>メニューを開いたピンを、選んだグループの最後へ動かす（UI スレッドの外で app.db に書き、変更の知らせで読み直す）。</summary>
+    Private Async Sub MoveToGroupItem_Click(sender As Object, e As EventArgs)
+        Dim pins As PinStore = _watchedPins
+        Dim entry As SidebarEntry = _menuEntry
+        If pins Is Nothing OrElse entry Is Nothing OrElse entry.PinId = 0 Then Return
+        Dim pinId As Long = entry.PinId
+        Dim tag As Object = DirectCast(sender, ToolStripItem).Tag
+        Dim groupId As Long? = If(tag Is Nothing, CType(Nothing, Long?), CLng(tag))
+        Dim name As String = DirectCast(sender, ToolStripItem).Text
+        Try
+            Dim moved As Boolean = Await Task.Run(Function() PinActions.MoveToGroup(pins, pinId, groupId))
+            If IsDisposed Then Return
+            MessageLabel.Text = If(moved, "ピンを「" & name & "」へ動かしました", "ピンが見つからないので、動かしませんでした")
+            If Not moved Then LoadPins()
+        Catch ex As Exception
+            AppServices.Log.Write(LogLevel.Warning, "ピンをグループへ動かせなかった", ex)
+            If Not IsDisposed Then MessageLabel.Text = "ピンを動かせませんでした（" & ex.Message & "）"
+            LoadPins()
+        End Try
     End Sub
 
     ''' <summary>右ボタンで押したサイドバーの項目（右クリックメニューの対象。開いたら消す）。</summary>
@@ -902,6 +997,12 @@ Partial Public Class ExplorerForm
             MessageLabel.Text = "グループの名前が空なので、変えませんでした"
             Return
         End If
+        If name = PinStore.UncategorizedName AndAlso e.Node.Text <> PinStore.UncategorizedName Then
+            ' 「未分類」はアプリが使う名前（空のときは出さないので、同じ名前のグループが消えて見えなくなる。02 §4.2、M1-98b）
+            e.CancelEdit = True
+            MessageLabel.Text = "「" & PinStore.UncategorizedName & "」はアプリが使う名前なので、付けられません"
+            Return
+        End If
         Try
             Dim renamed As Boolean = Await Task.Run(Function() pins.RenameGroup(group.GroupId, name))
             If Not renamed AndAlso Not IsDisposed Then
@@ -1045,11 +1146,13 @@ Partial Public Class ExplorerForm
         End Try
     End Sub
 
-    ''' <summary>ピンを外す（サイドバーの右クリック・Delete。確かめない。また Ctrl+Shift+P でピン留めできる）。</summary>
+    ''' <summary>ピンを外す（サイドバーの右クリック・Delete。別名のあるピンは確かめる。別名がなければ、また Ctrl+Shift+P でピン留めし直せる）。</summary>
     Private Async Sub UnpinNode(node As TreeNode)
         Dim entry As SidebarEntry = TryCast(node.Tag, SidebarEntry)
         Dim pins As PinStore = _watchedPins
         If entry Is Nothing OrElse entry.PinId = 0 OrElse pins Is Nothing Then Return
+        ' 別名のあるピンは、外す前に確かめる（02 §4.2、M1-98b）
+        If entry.Alias IsNot Nothing AndAlso Not ConfirmUnpinAliased({entry.Alias}) Then Return
         Try
             Await Task.Run(Function() pins.RemovePin(entry.PinId))
             If Not IsDisposed Then MessageLabel.Text = "ピン留めを外しました: " & entry.Path
