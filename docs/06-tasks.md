@@ -360,7 +360,7 @@ M1 の区切りのレビュー（milestone-reviewer。2026-12-03）の指摘の�
 
 | ID | 作業（コミットの目的） | 完了条件 | 依存 | 状態 |
 |---|---|---|---|---|
-| M2-08 | 文字コードの判定（UTF-8 の BOM あり／なし、UTF-16、Shift_JIS） | テスト | — | |
+| M2-08 | 文字コードの判定（04 §7.2 の規則。BOM → NUL ならテキストでない → UTF-8 → Shift_JIS → UTF-8 で置換文字） | テスト（BOM の 3 種、ASCII だけ、末尾で多バイト文字が切れた UTF-8、Shift_JIS、NUL を含むもの、どれでもないもの） | — | |
 | M2-09 | Markdig を導入し、CommonMark + GFM（表・タスクリスト・取り消し線・自動リンク・脚注）で HTML にする（NuGet: `Markdig`。要承認）。`THIRDPARTY-NOTICES.txt` に Markdig と依存パッケージ（`System.Memory` ほか。`spikes/T1-WebView2/RESULTS.md`）を追記する | テスト | M2-08 | |
 | M2-10 | 絵文字のショートコード | テスト | M2-09 | |
 | M2-10a | アラート（`> [!NOTE]` など） | テスト | M2-09 | |
