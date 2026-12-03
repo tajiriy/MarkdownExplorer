@@ -53,6 +53,8 @@ Public Class QuickOpenForm
         End If
         Dim service As IndexService = AppServices.Index
         If service IsNot Nothing Then AddHandler service.Loaded, AddressOf IndexService_Loaded
+        ' Markdown から起動して名前索引の読み込みを遅らせていたら、スナップショットの読み込みだけを始める（04 §10、M2-57）
+        AppServices.EnsureIndexLoaded()
         LoadQuickAccess()
         ShowCandidates()
     End Sub

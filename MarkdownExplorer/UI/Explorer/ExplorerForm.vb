@@ -130,6 +130,8 @@ Public Class ExplorerForm
         LoadFolder(If(InitialFolder, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)), -1, If(InitialFolder Is Nothing, Nothing, InitialSelection), usage:=InitialSource)
         ' 開いたときのフォーカス（02 §3.1）。検索ボックスなら、フォーカスが来たときに候補を出す（SearchBox_Enter）。フォルダは読み込んだ後も、Esc で見られる
         ActiveControl = If(FocusSearchOnStart, DirectCast(SearchBox, Control), ItemList)
+        ' Markdown から起動して名前索引の読み込みを遅らせていたら、ここで始める（索引の知らせを受ける用意をした後。04 §10、M2-57）
+        AppServices.EnsureIndexStarted()
     End Sub
 
     ''' <summary>ステータスバーの索引の状態の更新を、まとめて待っているなら 1。</summary>

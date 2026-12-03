@@ -26,6 +26,8 @@ Public Class IndexServiceTests
         Public SaveInterval As TimeSpan = TimeSpan.FromMinutes(10)
         ''' <summary>次に始めるサービスに渡す、更新を止めるわけ（Nothing なら止めない）。</summary>
         Public HoldReason As String
+        ''' <summary>次に始めるサービスを、読み込むだけにする（M2-57）。</summary>
+        Public LoadOnly As Boolean
         Public ConnectionTimeout As TimeSpan = TimeSpan.FromSeconds(30)
 
         ''' <summary>記録の中身（テストが失敗したときの手がかり）。</summary>
@@ -71,7 +73,7 @@ Public Class IndexServiceTests
                 .EnumerationTimeout = TimeSpan.FromSeconds(5), .ConnectionTimeout = ConnectionTimeout,
                 .ChangeInterval = TimeSpan.FromMilliseconds(20), .ReconnectInterval = TimeSpan.FromMilliseconds(50),
                 .MaxScheduleWait = TimeSpan.FromMilliseconds(50), .SaveInterval = SaveInterval, .Log = Log})
-            Service.Start(Settings, HoldReason)
+            Service.Start(Settings, HoldReason, LoadOnly)
             Return Service
         End Function
 
@@ -841,6 +843,61 @@ Public Class IndexServiceTests
     End Sub
 
     ''' <summary>スナップショットを読めなかった（使用中など）ときは、空の索引で始め、同じファイルを上書きしない（M1-41）。</summary>
+    ''' <summary>
+    ''' 読み込むだけ（Markdown から起動したとき。04 §10、M2-57）: スナップショットは読み込んで検索に使えるが、起動時の再スキャン・監視はせず、
+    ''' 保存もしない（ルートの情報がないため）。続けると、起動の流れの 2 以降を 1 回だけ行う。
+    ''' </summary>
+    <TestMethod>
+    Public Sub LoadsOnlyUntilContinued()
+        Using fixture As New Fixture()
+            fixture.Restart()
+            Dim listings As Func(Of Integer) = fixture.CountEnumerations("\\nas\share")
+            fixture.LoadOnly = True
+            fixture.StartOnly()
+            Dim service As IndexService = fixture.Service
+            Assert.IsTrue(service.WaitForIdle(TimeSpan.FromSeconds(20)))
+            Assert.AreEqual(SnapshotLoadStatus.Loaded, service.SnapshotStatus)
+            Assert.IsTrue(fixture.Has("C:\data\docs\b.md"), "スナップショットは検索に使える")
+            Assert.AreEqual(0, listings(), "起動時の再スキャンをしない")
+            Assert.IsNull(fixture.Factory.Find("C:\data"), "監視しない")
+            Assert.IsNull(service.Connections, "接続を確かめない")
+            Assert.IsFalse(service.SaveSnapshot(), "ルートの情報がないので保存しない")
+            StringAssert.Contains(fixture.LogText(), "読み込むだけにする")
+            service.ContinueStartup()
+            Assert.IsTrue(service.WaitForIdle(TimeSpan.FromSeconds(20)))
+            Assert.IsTrue(Fixture.Eventually(Function() listings() = 1), "続けると、起動時の再スキャンをする")
+            Assert.IsNotNull(fixture.Factory.Find("C:\data"), "続けると監視する")
+            Assert.IsTrue(service.SaveSnapshot())
+            ' 2 回目は何もしない
+            service.ContinueStartup()
+            Assert.IsTrue(service.WaitForIdle(TimeSpan.FromSeconds(20)))
+            Assert.AreEqual(1, listings())
+            ' 続けた後のスナップショットは、ルートの情報を持つ（次の普通の起動で、ルートを外したものとして消さない）
+            fixture.LoadOnly = False
+            fixture.Restart()
+            Assert.IsTrue(fixture.Has("C:\data\docs\b.md"))
+            Assert.IsTrue(fixture.Has("\\nas\share\c.md"))
+        End Using
+    End Sub
+
+    ''' <summary>読み込むだけの間に設定を差し替えると、先に起動の流れの 2 以降を行ってから差し替える。スナップショットがないときも、保存しない。</summary>
+    <TestMethod>
+    Public Sub ContinuesStartupBeforeApplyingSettings()
+        Using fixture As New Fixture()
+            fixture.LoadOnly = True
+            Dim service As IndexService = fixture.Restart()
+            Assert.AreEqual(SnapshotLoadStatus.NotFound, service.SnapshotStatus)
+            Assert.IsFalse(service.SaveSnapshotIfChanged(), "読み込むだけの間は、空の索引を書かない")
+            Assert.IsFalse(File.Exists(fixture.SnapshotPath))
+            Assert.IsFalse(fixture.Has("C:\data\a.md"))
+            service.ApplySettings(fixture.Settings)
+            Assert.IsTrue(service.WaitForIdle(TimeSpan.FromSeconds(20)))
+            Assert.IsTrue(fixture.Has("C:\data\a.md"), "起動の流れの 2 以降でスキャンした")
+            Assert.IsNotNull(service.Connections)
+            Assert.IsTrue(File.Exists(fixture.SnapshotPath), "空から作ったので書き直した")
+        End Using
+    End Sub
+
     <TestMethod>
     Public Sub KeepsUnreadableSnapshot()
         Using fixture As New Fixture()

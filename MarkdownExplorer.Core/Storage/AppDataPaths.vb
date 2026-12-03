@@ -106,6 +106,16 @@ Namespace Storage
             End Get
         End Property
 
+        ''' <summary>
+        ''' 起動の JIT の記録（.NET Framework の Multicore JIT のプロファイル。起動のしかた〔ビューワ・エクスプローラ〕ごとに 1 つ。消しても、次の起動が
+        ''' 少し遅くなるだけ。04 §10・§11、M2-57）。
+        ''' </summary>
+        Public ReadOnly Property JitProfileFolder As String
+            Get
+                Return Path.Combine(Root, "jit")
+            End Get
+        End Property
+
         ''' <summary>ピン・グループの自動バックアップ（直近 10 世代）。</summary>
         Public ReadOnly Property BackupsFolder As String
             Get

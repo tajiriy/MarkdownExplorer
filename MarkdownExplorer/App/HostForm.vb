@@ -37,9 +37,10 @@ Public Class HostForm
 
     Private Sub OpenFirstWindow()
         Try
-            ' 起動の引数で開くものを決める（02 §1・§9。M2-56）。相対パスは、この起動の今のフォルダで解く
-            Dim request As LaunchRequest = LaunchArguments.Parse(Environment.GetCommandLineArgs().Skip(1), Environment.CurrentDirectory,
-                                                                 AppServices.Settings.General.MarkdownExtensions)
+            ' 起動の引数で開くものを決める（02 §1・§9。M2-56）。起動時に解釈したもの（相対パスは、この起動の今のフォルダで解いた）
+            Dim request As LaunchRequest = If(AppServices.StartupLaunch,
+                                              LaunchArguments.Parse(Environment.GetCommandLineArgs().Skip(1), Environment.CurrentDirectory,
+                                                                    AppServices.Settings.General.MarkdownExtensions))
             HandleLaunch(request, firstLaunch:=True)
             ' 知らせ（開けないパス）を出している間に、ほかの経路で閉じた
             If IsDisposed Then Return
@@ -52,7 +53,7 @@ Public Class HostForm
                 If IsDisposed Then Return
             Next
             ' 何も開けなかった（開けなかった旨は、それぞれの開く処理が知らせた）。見えるものがないプロセスを残さない
-            If _windows.Count = 0 AndAlso _openingLocations = 0 Then
+            If _windows.Count = 0 AndAlso _launchesInProgress = 0 Then
                 Close()
                 Return
             End If
@@ -253,11 +254,14 @@ Public Class HostForm
     ''' <summary>最初の起動の引数を処理する前に、2 つ目の起動から届いた要求。</summary>
     Private ReadOnly _pendingLaunches As New List(Of LaunchRequest)()
 
-    ''' <summary>フォルダかファイルかを確かめている途中の、起動の引数の場所の数（その間は、ウィンドウがなくてもアプリを終えない）。</summary>
-    Private _openingLocations As Integer
+    ''' <summary>開く前に確かめている途中の、起動の引数の数（フォルダかファイルか・大きさ。その間は、ウィンドウがなくてもアプリを終えない）。</summary>
+    Private _launchesInProgress As Integer
 
     ''' <summary>起動の引数の場所がフォルダかファイルかを確かめるのを待つ時間（切断した NAS で固まらないように）。</summary>
     Private Shared ReadOnly LocationProbeTimeout As TimeSpan = TimeSpan.FromSeconds(3)
+
+    ''' <summary>起動の引数の Markdown の大きさを確かめるのを待つ時間（過ぎたら確かめずに開く。読み込みはビューワが時間を区切る）。</summary>
+    Private Shared ReadOnly SizeProbeTimeout As TimeSpan = TimeSpan.FromSeconds(1)
 
     ''' <summary>
     ''' 2 つ目の起動の引数（実行ファイルを除いたもの）を受ける（M2-55）。2 つ目の今のフォルダは渡らないので、相対パスは開かない（02 §9）。最初の起動の
@@ -285,10 +289,10 @@ Public Class HostForm
         ' 2 つ目の起動の診断用のコマンドは、記録だけにする（ウィンドウを開かず、前にも出さない。M2-56）
         If request.IsDiagnostics AndAlso Not firstLaunch Then Return
         ' 開くものがないとき・開けないときに、代わりに起動時のフォルダのエクスプローラを開くか（見えるウィンドウが 1 つもなくならないように）
-        Dim needsWindow As Boolean = firstLaunch OrElse (_windows.Count = 0 AndAlso _openingLocations = 0)
+        Dim needsWindow As Boolean = firstLaunch OrElse (_windows.Count = 0 AndAlso _launchesInProgress = 0)
         Select Case request.Kind
             Case LaunchTargetKind.Markdown
-                OpenViewer(request.Path, request.NewWindow)
+                OpenLaunchedDocument(request.Path, request.NewWindow)
             Case LaunchTargetKind.Location
                 OpenLocation(request.Path, request.NewWindow)
             Case LaunchTargetKind.Rejected
@@ -323,7 +327,7 @@ Public Class HostForm
     ''' として開く（開けなければ、エクスプローラが知らせる）。newWindow なら、エクスプローラを使い回さない。
     ''' </summary>
     Private Async Sub OpenLocation(path As String, newWindow As Boolean)
-        _openingLocations += 1
+        _launchesInProgress += 1
         Try
             Dim probe As Task(Of Boolean?) = Task.Run(Function() ProbeIsFile(path))
             Dim isFile As Boolean = False
@@ -345,11 +349,64 @@ Public Class HostForm
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Error, "起動の引数の場所を開けなかった: " & path, ex)
         Finally
-            _openingLocations -= 1
+            ' Try の中の Return で抜けたときも、ここで確かめる
+            _launchesInProgress -= 1
+            CloseIfNothingOpened()
         End Try
-        ' 開けなかった（最初の起動、または確かめている間に最後のウィンドウが閉じた）。見えるものがないプロセスを残さない
-        If _windows.Count = 0 AndAlso _openingLocations = 0 AndAlso _started AndAlso Not IsDisposed Then SaveAndClose(False)
     End Sub
+
+    ''' <summary>
+    ''' 起動の引数の Markdown をビューワで開く。大きい文書（10MB を超える）は、開く前に確かめる（02 §6.1。ほかの開き方と同じ）。大きさは UI スレッドの
+    ''' 外で見て、1 秒で分からない・見られないときは確かめずに開く（読めなければ、ビューワが知らせる）。
+    ''' </summary>
+    Private Async Sub OpenLaunchedDocument(path As String, newWindow As Boolean)
+        _launchesInProgress += 1
+        Try
+            Dim probe As Task(Of Long?) = Task.Run(Function() ProbeSize(path))
+            Dim size As Long? = Nothing
+            If Await Task.WhenAny(probe, Task.Delay(SizeProbeTimeout)) Is probe Then size = Await probe
+            If _closingWindows OrElse IsDisposed Then Return
+            If size.HasValue AndAlso Core.Viewer.ViewerDocument.NeedsConfirmation(size.Value) Then
+                Dim owner As Form = LastActive(Of Form)(Function(candidate) True)
+                If Not ConfirmLargeDocument(owner, path, size.Value) Then
+                    AppServices.Log.Write(LogLevel.Info, "大きい文書なので、開くのをやめた: " & path)
+                    Return
+                End If
+                If _closingWindows OrElse IsDisposed Then Return
+            End If
+            OpenViewer(path, newWindow)
+        Catch ex As Exception
+            AppServices.Log.Write(LogLevel.Error, "起動の引数の文書を開けなかった: " & path, ex)
+        Finally
+            ' Try の中の Return（開くのをやめた）で抜けたときも、ここで確かめる
+            _launchesInProgress -= 1
+            CloseIfNothingOpened()
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' 起動の引数を開き終えて、見えるウィンドウが 1 つもない（開けなかった・開くのをやめた・確かめている間に最後のウィンドウが閉じた）。見えるものがない
+    ''' プロセスを残さない（保存してから終える）。最初の起動の引数を処理し終える前（<see cref="OpenFirstWindow"/> が確かめる）と、ホストが閉じる途中は、何もしない。
+    ''' </summary>
+    Private Sub CloseIfNothingOpened()
+        If _closingWindows OrElse IsDisposed OrElse Not _started Then Return
+        If _windows.Count = 0 AndAlso _launchesInProgress = 0 Then SaveAndClose(False)
+    End Sub
+
+    ''' <summary>path の大きさ（バイト）。見られなければ Nothing（記録する）。UI スレッドの外で呼ぶ。クラウドのみのファイルもダウンロードさせない（属性だけを見る）。</summary>
+    Private Shared Function ProbeSize(path As String) As Long?
+        Try
+            Return New IO.FileInfo(LongPath.ToExtended(path)).Length
+        Catch ex As Exception When TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException OrElse TypeOf ex Is ArgumentException OrElse
+                                   TypeOf ex Is NotSupportedException
+            ' ない・読めない・フォルダなど（想定内。ビューワが知らせる）
+            AppServices.Log.Write(LogLevel.Info, "起動の引数の文書の大きさを見られなかった: " & path & "（" & ex.GetType().Name & "）")
+            Return Nothing
+        Catch ex As Exception
+            AppServices.Log.Write(LogLevel.Error, "起動の引数の文書の大きさを見られなかった（想定外）: " & path, ex)
+            Return Nothing
+        End Try
+    End Function
 
     ''' <summary>
     ''' path がファイルなら True、フォルダなら False。確かめられなければ Nothing（記録する。呼び出し側はフォルダとして開く）。UI スレッドの外で呼ぶ。
@@ -411,8 +468,8 @@ Public Class HostForm
             Catch ex As Exception
                 AppServices.Log.Write(LogLevel.Error, "終了時の保存の途中で想定外のエラー", ex)
             End Try
-            If _windows.Count > 0 OrElse _openingLocations > 0 Then
-                ' 起動の引数の場所を確かめている途中なら、開き終えたところで（開けなければ、もう一度保存して）終える
+            If _windows.Count > 0 OrElse _launchesInProgress > 0 Then
+                ' 起動の引数を確かめている途中なら、開き終えたところで（開けなければ、もう一度保存して）終える
                 AppServices.Log.Write(LogLevel.Info, "保存の間にウィンドウが開いたので、終了を取りやめる")
                 Return
             End If

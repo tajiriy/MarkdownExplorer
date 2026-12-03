@@ -13,7 +13,7 @@ Public Class AppDataPathsTests
 
         Assert.AreEqual(Path.GetFullPath(root), paths.Root)
         For Each target As String In {paths.SettingsFile, paths.IndexFolder, paths.IndexSnapshotFile, paths.AppDatabaseFile,
-                                      paths.FullTextDatabaseFile, paths.WebView2Folder, paths.LogsFolder, paths.BackupsFolder}
+                                      paths.FullTextDatabaseFile, paths.WebView2Folder, paths.LogsFolder, paths.BackupsFolder, paths.JitProfileFolder}
             StringAssert.StartsWith(target, root & Path.DirectorySeparatorChar)
         Next
         ' パスを組み立てるだけで、フォルダは作らない
@@ -31,6 +31,7 @@ Public Class AppDataPathsTests
         Assert.AreEqual("C:\data\WebView2", paths.WebView2Folder)
         Assert.AreEqual("C:\data\logs", paths.LogsFolder)
         Assert.AreEqual("C:\data\backups", paths.BackupsFolder)
+        Assert.AreEqual("C:\data\jit", paths.JitProfileFolder)
     End Sub
 
     ''' <summary>既定は %LOCALAPPDATA%\MarkdownExplorer（パスを組み立てるだけで、読み書きはしない）。</summary>

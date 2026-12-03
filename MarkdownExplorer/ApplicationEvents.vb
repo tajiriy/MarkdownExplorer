@@ -1,4 +1,5 @@
 ﻿Imports MarkdownExplorer.Core.Logging
+Imports MarkdownExplorer.Core.Startup
 Imports MarkdownExplorer.Core.Storage
 Imports Microsoft.VisualBasic.ApplicationServices
 
@@ -30,6 +31,7 @@ Namespace My
             AppServices.Initialize(AppDataPaths.CreateDefault())
             AppServices.Log.Write(LogLevel.Info, String.Format("起動: バージョン {0}、{1}、引数「{2}」",
                                                               Info.Version, If(Environment.Is64BitProcess, "64bit", "32bit"), String.Join(" ", e.CommandLine)))
+            StartJitProfile(e.CommandLine)
             ' 版・ビルドの違う exe が同じ保存データを使っていたら、起動しない（設定と索引を上書きし合わないように。04 §10、M2-00f）
             If Not AppServices.TryAcquireDataLock() Then
                 AppServices.Log.Write(LogLevel.Warning, "別の MarkdownExplorer が同じ保存データを使っているので、起動をやめた: " & AppServices.Paths.Root)
@@ -41,13 +43,43 @@ Namespace My
                 Return
             End If
             AppServices.LoadSettings(AddressOf AskUseSettingsBackup, AddressOf NotifySettings)
+            ' 起動の引数（02 §9。M2-56）。相対パスは、この起動の今のフォルダで解く
+            Dim launch As LaunchRequest = LaunchArguments.Parse(e.CommandLine, Environment.CurrentDirectory, AppServices.Settings.General.MarkdownExtensions)
+            AppServices.StartupLaunch = launch
+            ' Markdown からビューワだけを開くなら、ビューワを最速で出す。WebView2 の環境をフォームより先に作り始め、名前索引の読み込みは、クイックオープンか
+            ' エクスプローラウィンドウを開くまで遅らせる（04 §10、M2-57）
+            Dim viewerOnly As Boolean = launch.Kind = LaunchTargetKind.Markdown
+            If viewerOnly Then
+                AppServices.MeasureFirstDocument()
+                WebViewEnvironment.Prepare()
+            End If
             ' 名前索引は、裏で読み込み・確認・スキャンを進める（最初のウィンドウを待たせない。04 §4、M1-57）
-            AppServices.StartIndex()
+            AppServices.StartIndex(deferLoading:=viewerOnly)
             ' クイックアクセスのデータベースも、裏で開いて整合性を確かめる（04 §11、M1-73a）
             AppServices.StartQuickAccess()
 #If DEBUG Then
             StartDebugFault()
 #End If
+        End Sub
+
+        ''' <summary>
+        ''' 起動の JIT を、前回の同じ起動のしかたの記録をもとに、裏のスレッドで先に行う（.NET Framework の Multicore JIT。Markdown の最初の変換の JIT が、
+        ''' .md からのビューワ起動の時間の多くを占めるため。04 §10、M2-57）。記録は保存データの <c>jit\</c> に、ビューワ・エクスプローラで分けて置く
+        ''' （どちらで起動するかは、設定を読む前なので、既定の Markdown の拡張子で見分ける。設定で足した拡張子では、エクスプローラの記録を使う）。2 つ目の起動は、
+        ''' ここに来ない。診断用のコマンド（<c>--diag-</c>）を含む起動は記録しない（短い起動の記録で、普段の起動の記録を上書きしない）。
+        ''' 使えなくても起動が少し遅くなるだけなので、記録して続ける。
+        ''' </summary>
+        Private Shared Sub StartJitProfile(arguments As IEnumerable(Of String))
+            Try
+                Dim folder As String = AppServices.Paths.JitProfileFolder
+                IO.Directory.CreateDirectory(folder)
+                Dim launch As LaunchRequest = LaunchArguments.Parse(arguments, Environment.CurrentDirectory, New Core.Settings.AppSettings().General.MarkdownExtensions)
+                If launch.IsDiagnostics Then Return
+                Global.System.Runtime.ProfileOptimization.SetProfileRoot(folder)
+                Global.System.Runtime.ProfileOptimization.StartProfile(If(launch.Kind = LaunchTargetKind.Markdown, "viewer.jitprofile", "explorer.jitprofile"))
+            Catch ex As Exception When TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException OrElse TypeOf ex Is NotSupportedException
+                AppServices.Log.Write(LogLevel.Warning, "起動の JIT の記録を使えない（起動が少し遅くなるだけ）", ex)
+            End Try
         End Sub
 
         ''' <summary>

@@ -54,6 +54,12 @@ Public Class ViewerForm
     ''' <summary>今の読み込みの取り消し（別の文書を開いたら、前の読み込みの変換を始めない・やめる）。</summary>
     Private _loadCancellation As Threading.CancellationTokenSource
 
+    ''' <summary>
+    ''' 最初の文書の読み込みと変換（本文の WebView2 を用意している間に、並行して進める。04 §10、M2-57）。用意できたときに出す文書が同じなら、この結果を使う。
+    ''' </summary>
+    Private _prefetch As Task(Of PreparedDocument)
+    Private _prefetchPath As String
+
     ''' <summary>本文の代わりに案内を出した（このウィンドウでは、もう本文を出せない）。</summary>
     Private _guideShown As Boolean
 
@@ -94,9 +100,14 @@ Public Class ViewerForm
         ShowStatus(ViewerStatus.Empty)
         Dim service As IndexService = AppServices.Index
         If service IsNot Nothing Then AddHandler service.Loaded, AddressOf IndexService_Loaded
+        ' 外部の画像を読み込むかは、ここで決めた値を、テンプレート（CSP）とサニタイズの両方に使う（M2-28。最初の文書の変換を先に始めるので、ここで決める）
+        _externalImages = AppServices.Settings.Viewer.LoadExternalImages
         If Not String.IsNullOrEmpty(InitialDocument) Then
             _history.Navigate(InitialDocument)
             _pendingFragment = InitialFragment
+            ' 本文の WebView2 を用意している間に、読み込みと変換を進めておく（04 §10、M2-57）
+            _prefetchPath = InitialDocument
+            _prefetch = PrepareAsync(InitialDocument, reloading:=False, Threading.CancellationToken.None)
         End If
         ShowCurrentHeader()
         InitializeViewer()
@@ -191,14 +202,14 @@ Public Class ViewerForm
             _page.HeadingChanged = AddressOf OnHeadingChanged
             _page.ZoomRequested = AddressOf ZoomLater
             _page.FindTextReceived = AddressOf FindTextLater
-            ' 外部の画像を読み込むかは、ここで決めた値を、テンプレート（CSP）とサニタイズの両方に使う（M2-28）
-            _externalImages = AppServices.Settings.Viewer.LoadExternalImages
+            _page.Painted = AddressOf AppServices.RecordDocumentShown
             _page.TemplateUri = PageTemplates.UriFor(_externalImages)
             ViewerView.CoreWebView2.Navigate(_page.TemplateUri)
             ApplyUserStyle()
             _viewerReady = True
             AppServices.Log.Write(LogLevel.Info, "ビューワの WebView2 を用意した")
-            AppServices.WarmUpConverter()
+            ' 最初の文書を先に変換しているなら、それが空打ちの代わりになる（並べて走らせると、最初の表示が遅れる。M2-57）
+            If _prefetch Is Nothing Then AppServices.WarmUpConverter()
             ' 用意する前に開いた文書を出す
             ShowCurrent()
         Catch ex As WebView2RuntimeNotFoundException
@@ -235,6 +246,9 @@ Public Class ViewerForm
 
     ''' <summary>本文の代わりに案内を出す（02 §1、M2-02・M2-03）。このウィンドウの本文は、もう使わない。</summary>
     Private Sub ShowGuide(kind As GuideKind)
+        ' 先に進めていた最初の文書の読み込みは、もう出さない（変換の結果を持ち続けない）
+        DiscardPrefetch(_prefetch)
+        _prefetch = Nothing
         ViewerRuntimeLabel.Visible = (kind = GuideKind.RuntimeMissing)
         ViewerRuntimeLink.Visible = (kind = GuideKind.RuntimeMissing)
         ViewerFailedLabel.Visible = (kind = GuideKind.Failed)
@@ -279,12 +293,9 @@ Public Class ViewerForm
         _loadCancellation = cancellation
         Dim token As Threading.CancellationToken = cancellation.Token
         Try
-            Dim started As Long = Stopwatch.GetTimestamp()
-            Dim reader As New FileAttributesReader()
-            Dim result As GateResult(Of DocumentRead) =
-                Await AppServices.PreviewReads.RunAsync(path, Function() DocumentReader.Read(path, reader, ViewerDocument.MaxBytes, allowCloudDownload:=Not reloading))
-            Dim readMilliseconds As Double = RenderTiming.Since(started)
+            Dim prepared As PreparedDocument = Await TakePrepared(path, reloading, token)
             If IsDisposed OrElse version <> _loadVersion Then Return
+            Dim result As GateResult(Of DocumentRead) = prepared.Result
             Select Case result.Outcome
                 Case GateOutcome.TimedOut
                     LoadFailed(version, path, reloading, "時間内に読めませんでした（ネットワークの場所が応答しません）。", Nothing)
@@ -310,16 +321,10 @@ Public Class ViewerForm
                     LoadFailed(version, path, reloading, "クラウドのみのファイルです。F5 で読み込みます。", ReloadFailureKind.Keep)
                     Return
             End Select
-            Dim hardLineBreaks As Boolean = AppServices.Settings.Viewer.HardLineBreaks
-            Dim externalImages As Boolean = _externalImages
-            Dim converting As Long = Stopwatch.GetTimestamp()
-            Dim text As String = read.Text
-            Dim converted As SafeDocument = Await Task.Run(Function() MarkdownConverter.ToSafeDocument(text, path, allowExternalImages:=externalImages, hardLineBreaks:=hardLineBreaks), token)
-            Dim convertMilliseconds As Double = RenderTiming.Since(converting)
-            If IsDisposed OrElse version <> _loadVersion Then Return
+            Dim converted As SafeDocument = prepared.Converted
             ' 本文が参照する画像の判定（UNC の共有）に使うので、ページに出す前に設定する
             _files.DocumentPath = path
-            _page.Show(converted.Html, New RenderTiming(path, started, readMilliseconds, convertMilliseconds), keepScroll, fragment)
+            _page.Show(converted.Html, New RenderTiming(path, prepared.Started, prepared.ReadMilliseconds, prepared.ConvertMilliseconds), keepScroll, fragment)
             ShowOutline(converted.Outline)
             ShowFilePanelFor(path)
             ShowStatus(ViewerStatus.For(read.EncodingName, read.Size, read.LastWriteTimeUtc))
@@ -342,6 +347,75 @@ Public Class ViewerForm
         Finally
             If _userLoadVersion = version Then _userLoadVersion = 0
         End Try
+    End Sub
+
+    ''' <summary>文書の読み込みと変換の結果（<see cref="PrepareAsync"/>。M2-57）。</summary>
+    Private NotInheritable Class PreparedDocument
+
+        Friend Sub New(started As Long, result As GateResult(Of DocumentRead), readMilliseconds As Double, converted As SafeDocument, convertMilliseconds As Double)
+            Me.Started = started
+            Me.Result = result
+            Me.ReadMilliseconds = readMilliseconds
+            Me.Converted = converted
+            Me.ConvertMilliseconds = convertMilliseconds
+        End Sub
+
+        ''' <summary>読み込みを始めた時刻（Stopwatch の値。表示の時間の始点）。</summary>
+        Friend ReadOnly Property Started As Long
+        Friend ReadOnly Property Result As GateResult(Of DocumentRead)
+        Friend ReadOnly Property ReadMilliseconds As Double
+        ''' <summary>変換した本文（読めて、文字のファイルだったときだけ。それ以外は Nothing）。</summary>
+        Friend ReadOnly Property Converted As SafeDocument
+        Friend ReadOnly Property ConvertMilliseconds As Double
+
+    End Class
+
+    ''' <summary>
+    ''' path を読み（場所ごとの関所を通して、UI スレッドの外で）、読めたら変換・URL の書き換え・サニタイズをする（UI スレッドの外で）。ページには出さないので、
+    ''' 本文の WebView2 を用意する前に始めてよい（M2-57）。外部の画像の扱いは <see cref="_externalImages"/>（Load で決める）に従う。UI スレッドで呼ぶ。
+    ''' 変換できない（入れ子が深すぎるなど）・読めない（想定内・想定外）ときの例外は、そのまま返す（受け取った <see cref="LoadDocument"/> が扱う）。
+    ''' </summary>
+    Private Async Function PrepareAsync(path As String, reloading As Boolean, token As Threading.CancellationToken) As Task(Of PreparedDocument)
+        Dim started As Long = Stopwatch.GetTimestamp()
+        Dim reader As New FileAttributesReader()
+        Dim result As GateResult(Of DocumentRead) =
+            Await AppServices.PreviewReads.RunAsync(path, Function() DocumentReader.Read(path, reader, ViewerDocument.MaxBytes, allowCloudDownload:=Not reloading))
+        Dim readMilliseconds As Double = RenderTiming.Since(started)
+        If result.Outcome <> GateOutcome.Completed OrElse result.Value.Kind <> DocumentReadKind.Read Then
+            Return New PreparedDocument(started, result, readMilliseconds, Nothing, 0)
+        End If
+        token.ThrowIfCancellationRequested()
+        Dim hardLineBreaks As Boolean = AppServices.Settings.Viewer.HardLineBreaks
+        Dim externalImages As Boolean = _externalImages
+        Dim converting As Long = Stopwatch.GetTimestamp()
+        Dim text As String = result.Value.Text
+        Dim converted As SafeDocument = Await Task.Run(Function() MarkdownConverter.ToSafeDocument(text, path, allowExternalImages:=externalImages, hardLineBreaks:=hardLineBreaks), token)
+        Return New PreparedDocument(started, result, readMilliseconds, converted, RenderTiming.Since(converting))
+    End Function
+
+    ''' <summary>
+    ''' path の読み込みと変換の結果を待つ Task。先に始めておいた最初の文書の読み込み（<see cref="_prefetch"/>）が同じ文書なら、それを使う（自動リロードでは
+    ''' 使わない）。使わなかった先の読み込みは捨てる。
+    ''' </summary>
+    Private Function TakePrepared(path As String, reloading As Boolean, token As Threading.CancellationToken) As Task(Of PreparedDocument)
+        Dim prefetch As Task(Of PreparedDocument) = _prefetch
+        _prefetch = Nothing
+        If prefetch IsNot Nothing Then
+            If Not reloading AndAlso String.Equals(_prefetchPath, path, StringComparison.OrdinalIgnoreCase) Then Return prefetch
+            DiscardPrefetch(prefetch)
+        End If
+        Return PrepareAsync(path, reloading, token)
+    End Function
+
+    ''' <summary>
+    ''' 使わなかった先の読み込みを捨てる（出す前に別の文書を開いた・閉じた）。失敗していたら、Debug の記録だけにする（その文書は出さないので、知らせない。
+    ''' 例外を観測しないまま残さない）。
+    ''' </summary>
+    Private Shared Sub DiscardPrefetch(prefetch As Task(Of PreparedDocument))
+        If prefetch Is Nothing Then Return
+        prefetch.ContinueWith(
+            Sub(done) AppServices.Log.Write(LogLevel.Debug, "ビューワ: 使わなかった先の読み込みが失敗していた", done.Exception),
+            Threading.CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted Or TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default)
     End Sub
 
     ''' <summary>
@@ -1689,6 +1763,8 @@ Public Class ViewerForm
 
     Private Sub ViewerForm_FormClosed(sender As Object, e As FormClosedEventArgs) Handles MyBase.FormClosed
         SaveWindowState()
+        DiscardPrefetch(_prefetch)
+        _prefetch = Nothing
         Dim service As IndexService = AppServices.Index
         If service IsNot Nothing Then RemoveHandler service.Loaded, AddressOf IndexService_Loaded
         StopWatchingDocument()

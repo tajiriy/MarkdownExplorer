@@ -25,6 +25,23 @@ Friend NotInheritable Class WebViewEnvironment
         Return _environment
     End Function
 
+    ''' <summary>
+    ''' 共有の環境を、使う前に作り始める（Markdown から起動したとき。ビューワのフォームを出すのと並行して、ブラウザのプロセスを起こす。04 §10、M2-57）。
+    ''' 作れなかったときの例外は、ここで受け止めて記録しない（使うときの <see cref="GetAsync"/> で作り直し、そこで扱う）。作り始められなかった（同期で例外）
+    ''' ときも、記録して続ける（起動を止めない）。
+    ''' </summary>
+    Friend Shared Sub Prepare()
+        Try
+            GetAsync().ContinueWith(
+                Function(created) created.Exception,
+                Threading.CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted Or TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default)
+        Catch ex As Exception
+            ' 使うときに作り直して、そこで扱う（ランタイムがないときの案内など）
+            _environment = Nothing
+            AppServices.Log.Write(Core.Logging.LogLevel.Warning, "WebView2 の環境を先に作り始められなかった（使うときに作り直す）", ex)
+        End Try
+    End Sub
+
     ''' <summary>共有の環境を捨てる（ブラウザのプロセスが止まったとき。次の <see cref="GetAsync"/> で作り直す。M2-03）。</summary>
     Friend Shared Sub Invalidate()
         _environment = Nothing

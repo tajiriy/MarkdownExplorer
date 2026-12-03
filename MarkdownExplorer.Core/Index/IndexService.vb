@@ -137,6 +137,13 @@ Namespace Index
         ' 更新を止めている間に読み込んだスナップショットのルートの情報と状態（止めた状態を外すときに使う。M1-100）
         Private _heldRoots As IReadOnlyList(Of SnapshotRoot)
         Private _heldStatus As SnapshotLoadStatus
+        ' 読み込むだけにする（1 なら、起動の流れの 2 以降を <see cref="ContinueStartup"/> まで待つ。04 §10、M2-57）
+        Private _loadOnly As Integer
+        ' 読み込むだけにして待っている、起動の流れの 2 以降の材料（作業のスレッドだけが読み書きする）。待っている間は 1（保存しない。ルートの情報がないため）
+        Private _waitingSettings As AppSettings
+        Private _waitingRoots As IReadOnlyList(Of SnapshotRoot)
+        Private _waitingStatus As SnapshotLoadStatus
+        Private _rootsWaiting As Integer
         ' 走っている再スキャンの取り消し（設定を差し替えるときに止める）と、差し替えのために取り消したルート（差し替えた後でやり直す）
         Private _rescanCancel As CancellationTokenSource
         Private ReadOnly _cancelledByApply As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
@@ -342,16 +349,39 @@ Namespace Index
         ''' 起動の流れを始める（作業のスレッドで行い、すぐに戻る）。settings はこの時点の写しを使う（索引の設定を変えたときの扱いは設定画面のタスク）。
         ''' holdReason を渡すと、ルートの設定が不確かとして、スナップショットを読み込むだけにし、索引の更新を止める（<see cref="HoldReason"/>。
         ''' 設定ファイルを読めず既定値で起動したときなど、ルートが 0 件の既定値で、索引の全ルートの項目を消さないため。04 §4.6、M1-99a）。
+        ''' loadOnly なら、スナップショットを読み込むだけにし、ルートの確認・監視・起動時の再スキャン（起動の流れの 2 以降）は <see cref="ContinueStartup"/>
+        ''' まで待つ（Markdown からビューワだけを開いたとき。04 §10、M2-57）。その間は保存しない。
         ''' </summary>
-        Public Sub Start(settings As AppSettings, Optional holdReason As String = Nothing)
+        Public Sub Start(settings As AppSettings, Optional holdReason As String = Nothing, Optional loadOnly As Boolean = False)
             If settings Is Nothing Then Throw New ArgumentNullException(NameOf(settings))
             If Volatile.Read(_disposed) <> 0 Then Throw New ObjectDisposedException(NameOf(IndexService))
             If _worker IsNot Nothing Then Throw New InvalidOperationException("すでに始めています。")
             Volatile.Write(_holdReason, holdReason)
+            Volatile.Write(_loadOnly, If(loadOnly, 1, 0))
             Dim copy As AppSettings = SettingsSerializer.Deserialize(SettingsSerializer.Serialize(settings))
             Enqueue(New WorkItem(Sub() Startup(copy)))
             _worker = New Thread(AddressOf WorkLoop) With {.IsBackground = True, .Name = "MarkdownExplorer.IndexService", .Priority = ThreadPriority.BelowNormal}
             _worker.Start()
+        End Sub
+
+        ''' <summary>
+        ''' <see cref="Start"/> で読み込むだけにしていたら、起動の流れの 2 以降（ルートの確認・監視・起動時の再スキャン）を始める（作業のスレッドで行い、
+        ''' すぐに戻る。エクスプローラウィンドウを開いたとき。04 §10、M2-57）。読み込むだけにしていない・もう始めたなら、何もしない。
+        ''' </summary>
+        Public Sub ContinueStartup()
+            If Interlocked.Exchange(_loadOnly, 0) = 0 Then Return
+            Enqueue(New WorkItem(AddressOf ContinueWaitingStartup))
+        End Sub
+
+        ''' <summary>待っていた起動の流れの 2 以降（作業のスレッド）。読み込みより先に続けるよう求められていたら、読み込みの続きで行っている。</summary>
+        Private Sub ContinueWaitingStartup()
+            Dim settings As AppSettings = _waitingSettings
+            If settings Is Nothing Then Return
+            _waitingSettings = Nothing
+            _log.Write(LogLevel.Info, "索引の起動の流れの続き（ルートの確認・監視・起動時の再スキャン）を始める")
+            ' 保存を止めている印は、ConfigureRoots がルートの情報を組み立て終えたところで外す（途中で失敗したら、外さずに保存しない）
+            ConfigureRoots(settings, _waitingRoots, _waitingStatus, _cancel.Token)
+            RaiseStatusChanged()
         End Sub
 
         ''' <summary>テスト用: 作業の列が空になり、走っている作業もなくなるまで待つ。</summary>
@@ -370,6 +400,8 @@ Namespace Index
             If settings Is Nothing Then Throw New ArgumentNullException(NameOf(settings))
             If Volatile.Read(_disposed) <> 0 Then Throw New ObjectDisposedException(NameOf(IndexService))
             If _worker Is Nothing Then Throw New InvalidOperationException("まだ始めていません。")
+            ' 読み込むだけにしていたら、先に起動の流れの 2 以降を行う（差し替えは、それを前提にする）
+            ContinueStartup()
             Dim copy As AppSettings = SettingsSerializer.Deserialize(SettingsSerializer.Serialize(settings))
             ' 走っている再スキャンを止める（古い設定のまま最後まで走らせない。止めたルートは、差し替えた後でやり直す）。列で待っている再スキャンは、
             ' 始まるときに差し替えを待っていることを見て、走らせずにやり直しに回る
@@ -542,6 +574,15 @@ Namespace Index
                 _heldStatus = loaded.Status
                 Return
             End If
+            If Volatile.Read(_loadOnly) <> 0 Then
+                ' 読み込むだけにする（Markdown から起動したとき。04 §10、M2-57）。2 以降は ContinueStartup で行う。それまでは保存しない
+                Volatile.Write(_rootsWaiting, 1)
+                _waitingSettings = settings
+                _waitingRoots = loaded.Roots
+                _waitingStatus = loaded.Status
+                _log.Write(LogLevel.Info, "索引はスナップショットを読み込むだけにする（ルートの確認・監視・起動時の再スキャンは、エクスプローラウィンドウを開いたときに行う）")
+                Return
+            End If
             ConfigureRoots(settings, loaded.Roots, loaded.Status, token)
         End Sub
 
@@ -590,6 +631,8 @@ Namespace Index
                 Next
                 _roots = states.Select(Function(state) state.Root).ToList()
             End SyncLock
+            ' ルートの情報がそろったので、読み込むだけにしていたなら、保存してよい（空から作ったなら、5 で書き直す。M2-57）
+            Volatile.Write(_rootsWaiting, 0)
 
             ' 3. 変更監視・接続の確認の部品を組み立て、接続を確かめて監視を始める
             _applier = New ChangeApplier(store, _options.EntryReader, _log)
@@ -1129,6 +1172,8 @@ Namespace Index
             If store Is Nothing Then Return False
             ' 更新を止めている間は、読み込んだスナップショット（ルートの情報を含む）を上書きしない（M1-99a）
             If HoldReason IsNot Nothing Then Return False
+            ' 読み込むだけにしている間も上書きしない（ルートの情報をまだ持っていない。M2-57）
+            If Volatile.Read(_rootsWaiting) <> 0 Then Return False
             SyncLock _saveGate
                 Dim roots As List(Of SnapshotRoot)
                 SyncLock _gate

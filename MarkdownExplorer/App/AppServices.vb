@@ -4,6 +4,7 @@ Imports MarkdownExplorer.Core.Logging
 Imports MarkdownExplorer.Core.QuickAccess
 Imports MarkdownExplorer.Core.Search
 Imports MarkdownExplorer.Core.Settings
+Imports MarkdownExplorer.Core.Startup
 Imports MarkdownExplorer.Core.Storage
 Imports MarkdownExplorer.Platform
 
@@ -19,6 +20,27 @@ Friend NotInheritable Class AppServices
     Private Shared _settings As New AppSettings()
     Private Shared _canSaveSettings As Boolean
     Private Shared _index As IndexService
+
+    ''' <summary>名前索引の始め方（04 §10、M2-57）。UI スレッドだけが読み書きする。</summary>
+    Private Enum IndexStage
+        ''' <summary>作っただけ（Markdown から起動したので、読み込みを遅らせている）。</summary>
+        Waiting
+        ''' <summary>スナップショットを読み込むだけにした（クイックオープンを使った）。</summary>
+        LoadOnly
+        ''' <summary>起動の流れをすべて始めた。</summary>
+        Started
+    End Enum
+
+    Private Shared _indexStage As IndexStage = IndexStage.Started
+
+    ''' <summary>名前索引の読み込みを始めた時刻（遅らせたときに、読み込みの時間を記録する。Stopwatch の値）。</summary>
+    Private Shared _indexStartedAt As Long
+
+    ''' <summary>最初の起動の引数（02 §9。M2-56）。起動時に解釈して、ホストが最初のウィンドウを開くときに使う。</summary>
+    Friend Shared Property StartupLaunch As LaunchRequest
+
+    ''' <summary>Markdown から起動したので、最初の本文の表示までの時間を記録する（01 §7.1。M2-57）。UI スレッドだけが読み書きする。</summary>
+    Private Shared _measureFirstDocument As Boolean
 
     ''' <summary>
     ''' 索引の更新を止めるわけ（ルートの設定が不確かなとき。04 §4.6、M1-99a）。設定ファイルを読めなかった・壊れていて既定値で起動した、設定ファイルが
@@ -87,9 +109,10 @@ Friend NotInheritable Class AppServices
 
     ''' <summary>
     ''' 名前索引のサービスを始める（04 §4、M1-57）。スナップショットの読み込み・接続の確認・スキャンは、サービスの作業のスレッドで行う
-    ''' （UI スレッドを待たせない）。OS に依存する部分は Platform の実装を渡す。
+    ''' （UI スレッドを待たせない）。OS に依存する部分は Platform の実装を渡す。deferLoading なら、サービスを作るだけにし、読み込みは
+    ''' <see cref="EnsureIndexLoaded"/>・<see cref="EnsureIndexStarted"/> まで遅らせる（Markdown からビューワだけを開くとき。04 §10、M2-57）。
     ''' </summary>
-    Friend Shared Sub StartIndex()
+    Friend Shared Sub StartIndex(Optional deferLoading As Boolean = False)
         Try
             Dim volumes As New StorageVolumes(Log)
             Dim reader As New FileAttributesReader()
@@ -110,16 +133,83 @@ Friend NotInheritable Class AppServices
             End Using
             AddHandler service.Loaded,
                 Sub(sender, e)
-                    Log.Write(LogLevel.Info, String.Format(Globalization.CultureInfo.InvariantCulture, "起動から検索できるまで: {0:F0} ms",
-                                                           (DateTime.UtcNow - processStart).TotalMilliseconds))
+                    If deferLoading Then
+                        ' 遅らせて読み込んだ（起動からの時間は、01 §7.1 の「起動 → 検索可能」ではない）
+                        Log.Write(LogLevel.Info, String.Format(Globalization.CultureInfo.InvariantCulture, "名前索引の読み込みを始めてから検索できるまで: {0:F0} ms",
+                                                               RenderTiming.Since(Threading.Volatile.Read(_indexStartedAt))))
+                    Else
+                        Log.Write(LogLevel.Info, String.Format(Globalization.CultureInfo.InvariantCulture, "起動から検索できるまで: {0:F0} ms",
+                                                               (DateTime.UtcNow - processStart).TotalMilliseconds))
+                    End If
                     WarmUpSearch(service)
                 End Sub
+            If deferLoading Then
+                _index = service
+                _indexStage = IndexStage.Waiting
+                Log.Write(LogLevel.Info, "名前索引の読み込みを遅らせる（Markdown から起動した。クイックオープンかエクスプローラウィンドウを開いたときに読み込む）")
+                Return
+            End If
             service.Start(_settings, _indexHoldReason)
+            _indexStage = IndexStage.Started
             _index = service
         Catch ex As Exception
             ' 索引がなくても、エクスプローラとビューワは使える。記録して続ける
             Log.Write(LogLevel.Error, "名前索引のサービスを始められなかった", ex)
         End Try
+    End Sub
+
+    ''' <summary>
+    ''' 名前索引を検索に使えるようにする（クイックオープンを使うとき。04 §10、M2-57）。読み込みを遅らせていたら、スナップショットの読み込みだけを始める
+    ''' （ルートの確認・監視・起動時の再スキャンは、エクスプローラウィンドウを開くまで待つ）。UI スレッドで呼ぶ。
+    ''' </summary>
+    Friend Shared Sub EnsureIndexLoaded()
+        If _index Is Nothing OrElse _indexStage <> IndexStage.Waiting Then Return
+        BeginIndex(loadOnly:=True)
+    End Sub
+
+    ''' <summary>
+    ''' 名前索引の起動の流れをすべて行う（エクスプローラウィンドウ・設定ウィンドウを開くとき。04 §10、M2-57）。読み込みを遅らせていたら始め、
+    ''' 読み込むだけにしていたら続きを始める。UI スレッドで呼ぶ。
+    ''' </summary>
+    Friend Shared Sub EnsureIndexStarted()
+        If _index Is Nothing Then Return
+        Select Case _indexStage
+            Case IndexStage.Waiting
+                BeginIndex(loadOnly:=False)
+            Case IndexStage.LoadOnly
+                _index.ContinueStartup()
+                _indexStage = IndexStage.Started
+        End Select
+    End Sub
+
+    ''' <summary>遅らせていた名前索引の読み込みを始める（始められなければ記録する。索引がなくても、エクスプローラとビューワは使える）。</summary>
+    Private Shared Sub BeginIndex(loadOnly As Boolean)
+        Try
+            Threading.Volatile.Write(_indexStartedAt, Stopwatch.GetTimestamp())
+            _index.Start(_settings, _indexHoldReason, loadOnly)
+            _indexStage = If(loadOnly, IndexStage.LoadOnly, IndexStage.Started)
+            Log.Write(LogLevel.Info, If(loadOnly, "名前索引のスナップショットの読み込みを始める（クイックオープン）", "名前索引の読み込みを始める"))
+        Catch ex As Exception
+            Log.Write(LogLevel.Error, "名前索引の読み込みを始められなかった", ex)
+            _indexStage = IndexStage.Started
+        End Try
+    End Sub
+
+    ''' <summary>Markdown から起動した。最初の本文の表示までの時間を記録する（01 §7.1 の「.md からのビューワ起動」。M2-57）。UI スレッドで呼ぶ。</summary>
+    Friend Shared Sub MeasureFirstDocument()
+        _measureFirstDocument = True
+    End Sub
+
+    ''' <summary>ビューワが本文を描いた（Markdown から起動したなら、最初の 1 回だけ、プロセスの開始からの時間を記録する）。UI スレッドで呼ぶ。</summary>
+    Friend Shared Sub RecordDocumentShown()
+        If Not _measureFirstDocument Then Return
+        _measureFirstDocument = False
+        Dim processStart As DateTime
+        Using current As Process = Process.GetCurrentProcess()
+            processStart = current.StartTime.ToUniversalTime()
+        End Using
+        Log.Write(LogLevel.Info, String.Format(Globalization.CultureInfo.InvariantCulture, "起動から本文の表示まで: {0:F0} ms（Markdown から起動した）",
+                                               (DateTime.UtcNow - processStart).TotalMilliseconds))
     End Sub
 
     ''' <summary>

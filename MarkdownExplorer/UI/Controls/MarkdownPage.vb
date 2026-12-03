@@ -372,6 +372,9 @@ Friend NotInheritable Class MarkdownPage
     ''' <summary>ページ内検索の本文の文字が届いた（今の本文のものだけ。UI スレッドで呼ぶ。中で重い処理をせず、後に回すこと。M2-47）。</summary>
     Friend Property FindTextReceived As Action(Of PageFindText)
 
+    ''' <summary>本文を描いた（今の本文につき 1 回。UI スレッドで呼ぶ。起動から本文の表示までの記録に使う。M2-57）。</summary>
+    Friend Property Painted As Action
+
     ''' <summary>
     ''' 表示の時間を Debug の記録に残す（01 §7.1 の「Markdown プレビュー」。始点は読み込みの前、終点はページが本文を描いた後の次のフレーム。数式は内訳に、
     ''' 図は別に書く）。今の本文の報告だけを使い、同じ本文は 1 回だけ書く（描画のプロセスを読み直した後の送り直しでは書かない。ready で時間の記録を捨てる）。
@@ -386,6 +389,7 @@ Friend NotInheritable Class MarkdownPage
             AppServices.Log.Write(LogLevel.Debug, String.Format(CultureInfo.InvariantCulture,
                 "{0}: 表示した（合計 {1:0} ms。読み込み {2:0}、変換 {3:0}、ページ {4:0}〔本文 {5:0}・数式 {6:0}〕）: {7}",
                 _name, total, timing.ReadMilliseconds, timing.ConvertMilliseconds, report.PageMilliseconds, report.BodyMilliseconds, report.MathMilliseconds, timing.Label))
+            If Painted IsNot Nothing Then Painted.Invoke()
         Else
             If timing.DiagramsRecorded Then Return
             timing.DiagramsRecorded = True
