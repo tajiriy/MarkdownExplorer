@@ -92,6 +92,8 @@ Public Class ExplorerForm
     ''' <summary>初回セットアップ（02 §2.2、M1-103）: 最初のエクスプローラウィンドウを出した後に、その上にモーダルで出す（.md だけの起動では出さない）。</summary>
     Private Sub ExplorerForm_Shown(sender As Object, e As EventArgs) Handles MyBase.Shown
         If AppServices.TakeSetupPending() Then BeginInvoke(New MethodInvoker(AddressOf ShowFirstRunSetup))
+        ' プレビューの WebView2 は、ウィンドウを出した後のアイドルのときに用意する（M2-01）
+        SchedulePreviewInitialization()
     End Sub
 
     Private Sub ShowFirstRunSetup()
@@ -1625,6 +1627,7 @@ Public Class ExplorerForm
     End Sub
 
     Private Sub ExplorerForm_FormClosed(sender As Object, e As FormClosedEventArgs) Handles MyBase.FormClosed
+        CancelPreviewInitialization()
         Dim service As IndexService = AppServices.Index
         If service IsNot Nothing Then RemoveHandler service.StatusChanged, AddressOf IndexService_StatusChanged
         StopSearch()

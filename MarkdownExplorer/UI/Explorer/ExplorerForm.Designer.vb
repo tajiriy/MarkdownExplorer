@@ -56,6 +56,7 @@ Partial Class ExplorerForm
         Me.SizeColumn = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
         Me.LocationColumn = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
         Me.PreviewPanel = New System.Windows.Forms.Panel()
+        Me.PreviewView = New Microsoft.Web.WebView2.WinForms.WebView2()
         Me.StatusBar = New System.Windows.Forms.StatusStrip()
         Me.ItemCountLabel = New System.Windows.Forms.ToolStripStatusLabel()
         Me.SelectionLabel = New System.Windows.Forms.ToolStripStatusLabel()
@@ -98,6 +99,7 @@ Partial Class ExplorerForm
         Me.MainSplit.Panel2.SuspendLayout()
         Me.MainSplit.SuspendLayout()
         CType(Me.ContentSplit, System.ComponentModel.ISupportInitialize).BeginInit()
+        CType(Me.PreviewView, System.ComponentModel.ISupportInitialize).BeginInit()
         Me.ContentSplit.Panel1.SuspendLayout()
         Me.ContentSplit.Panel2.SuspendLayout()
         Me.ContentSplit.SuspendLayout()
@@ -433,11 +435,25 @@ Partial Class ExplorerForm
         'PreviewPanel
         '
         Me.PreviewPanel.BackColor = System.Drawing.SystemColors.Window
+        Me.PreviewPanel.Controls.Add(Me.PreviewView)
         Me.PreviewPanel.Dock = System.Windows.Forms.DockStyle.Fill
         Me.PreviewPanel.Location = New System.Drawing.Point(0, 0)
         Me.PreviewPanel.Name = "PreviewPanel"
         Me.PreviewPanel.Size = New System.Drawing.Size(356, 653)
         Me.PreviewPanel.TabIndex = 0
+        '
+        'PreviewView
+        '
+        Me.PreviewView.AccessibleName = "プレビュー"
+        Me.PreviewView.AllowExternalDrop = False
+        Me.PreviewView.CreationProperties = Nothing
+        Me.PreviewView.DefaultBackgroundColor = System.Drawing.Color.White
+        Me.PreviewView.Dock = System.Windows.Forms.DockStyle.Fill
+        Me.PreviewView.Location = New System.Drawing.Point(0, 0)
+        Me.PreviewView.Name = "PreviewView"
+        Me.PreviewView.Size = New System.Drawing.Size(356, 653)
+        Me.PreviewView.TabIndex = 0
+        Me.PreviewView.ZoomFactor = 1.0R
         '
         'StatusBar
         '
@@ -656,6 +672,7 @@ Partial Class ExplorerForm
         Me.ContentSplit.Panel1.ResumeLayout(False)
         Me.ContentSplit.Panel2.ResumeLayout(False)
         CType(Me.ContentSplit, System.ComponentModel.ISupportInitialize).EndInit()
+        CType(Me.PreviewView, System.ComponentModel.ISupportInitialize).EndInit()
         Me.ContentSplit.ResumeLayout(False)
         Me.StatusBar.ResumeLayout(False)
         Me.StatusBar.PerformLayout()
@@ -698,6 +715,7 @@ Partial Class ExplorerForm
     Friend WithEvents SizeColumn As System.Windows.Forms.ColumnHeader
     Friend WithEvents LocationColumn As System.Windows.Forms.ColumnHeader
     Friend WithEvents PreviewPanel As System.Windows.Forms.Panel
+    Friend WithEvents PreviewView As Microsoft.Web.WebView2.WinForms.WebView2
     Friend WithEvents StatusBar As System.Windows.Forms.StatusStrip
     Friend WithEvents ItemCountLabel As System.Windows.Forms.ToolStripStatusLabel
     Friend WithEvents SelectionLabel As System.Windows.Forms.ToolStripStatusLabel
