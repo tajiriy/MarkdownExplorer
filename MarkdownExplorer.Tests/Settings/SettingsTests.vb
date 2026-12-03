@@ -52,6 +52,16 @@ Public Class SettingsTests
         Assert.AreEqual(18, fonts.Viewer.FontSize.Value)
     End Sub
 
+    ''' <summary>ビューワのウィンドウの使い回し（M2-50a）。既定は使い回す。書いて読み戻せる。項目がなければ既定。</summary>
+    <TestMethod>
+    Public Sub ReuseViewerWindowRoundTrip()
+        Assert.IsTrue(New AppSettings().General.ReuseViewerWindow)
+        Dim settings As New AppSettings()
+        settings.General.ReuseViewerWindow = False
+        Assert.IsFalse(SettingsSerializer.Deserialize(SettingsSerializer.Serialize(settings)).General.ReuseViewerWindow)
+        Assert.IsTrue(SettingsSerializer.Deserialize("{ ""General"": { ""LogLevel"": ""Info"" } }").General.ReuseViewerWindow)
+    End Sub
+
     ''' <summary>外部の画像の読み込み（M2-28。05 §3 の Q8）。既定はビューワでは読み込み、プレビューでは読み込まない。書いて読み戻せる。</summary>
     <TestMethod>
     Public Sub ExternalImageSettingsRoundTrip()

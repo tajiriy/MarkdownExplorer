@@ -141,11 +141,12 @@ Public Class HostForm
 
     ''' <summary>
     ''' Markdown をビューワで開く（02 §7.3。M2-39）。既定では、最後にアクティブだったビューワで開き（履歴に積み、戻るで前の文書に戻れる）、前に出す。
-    ''' ビューワがない・newWindow のときは、新しいビューワを開く。fragment は文書の中の見出し（リンクの <c>#</c> の後。M2-40）。開けなかったら記録して
+    ''' ビューワがない・newWindow のとき・ウィンドウを使い回さない設定（M2-50a）のときは、新しいビューワを開く。fragment は文書の中の見出し（リンクの <c>#</c> の後。M2-40）。開けなかったら記録して
     ''' 知らせる。大きい文書の確かめ（<see cref="ConfirmLargeDocument"/>）は、呼び出し側が行う。
     ''' </summary>
     Friend Sub OpenViewer(path As String, Optional newWindow As Boolean = False, Optional fragment As String = Nothing)
         If _closingWindows OrElse IsDisposed OrElse String.IsNullOrEmpty(path) Then Return
+        If Not AppServices.Settings.General.ReuseViewerWindow Then newWindow = True
         Dim viewer As ViewerForm = If(newWindow, Nothing, LastActive(Of ViewerForm)(Function(candidate) candidate.CanShowDocuments))
         If viewer IsNot Nothing Then
             viewer.OpenDocument(path, fragment)

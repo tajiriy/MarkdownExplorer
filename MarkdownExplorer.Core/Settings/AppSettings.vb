@@ -101,6 +101,13 @@ Namespace Settings
         ''' <summary>ログの詳細度（04 §12。Info か Debug）。</summary>
         Public Property LogLevel As LogLevel = LogLevel.Info
 
+        ''' <summary>
+        ''' ビューワのウィンドウを使い回す（02 §7.3・§10。05 §3 の Q1。M2-50a）。既定は使い回す（最後にアクティブだったビューワで開く）。OFF なら、ビューワの外
+        ''' （エクスプローラの一覧・プレビュー・検索結果など）から開く Markdown を、毎回新しいビューワで開く（ビューワの中のリンク・ファイルパネルは、そのビューワで開く）。
+        ''' 設定の画面は M3。
+        ''' </summary>
+        Public Property ReuseViewerWindow As Boolean = True
+
         ''' <summary>この版が知らない項目（そのまま書き戻す）。</summary>
         <JsonExtensionData>
         Public Property Unknown As IDictionary(Of String, JToken)
