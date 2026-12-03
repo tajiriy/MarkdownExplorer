@@ -135,6 +135,13 @@
       <DependentUpon>RelinkPinForm.vb</DependentUpon>
       <SubType>Form</SubType>
     </Compile>
+    <Compile Include="UI\Viewer\ViewerForm.vb">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="UI\Viewer\ViewerForm.Designer.vb">
+      <DependentUpon>ViewerForm.vb</DependentUpon>
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="UI\Controls\CheckTreeView.vb">
       <SubType>Component</SubType>
     </Compile>
@@ -190,6 +197,9 @@
     </EmbeddedResource>
     <EmbeddedResource Include="UI\Explorer\ExplorerForm.resx">
       <DependentUpon>ExplorerForm.vb</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="UI\Viewer\ViewerForm.resx">
+      <DependentUpon>ViewerForm.vb</DependentUpon>
     </EmbeddedResource>
     <EmbeddedResource Include="UI\Explorer\RelinkPinForm.resx">
       <DependentUpon>RelinkPinForm.vb</DependentUpon>
