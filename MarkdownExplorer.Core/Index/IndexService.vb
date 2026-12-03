@@ -134,6 +134,16 @@ Namespace Index
         ' 保存は 1 本ずつ（定期の保存と終了時の保存が、同じ一時ファイルを書かないように）。前に保存した索引の版（-1 はまだ）
         Private ReadOnly _saveGate As New Object()
         Private _savedVersion As Long = -1
+        ' 更新を止めている間に読み込んだスナップショットのルートの情報と状態（止めた状態を外すときに使う。M1-100）
+        Private _heldRoots As IReadOnlyList(Of SnapshotRoot)
+        Private _heldStatus As SnapshotLoadStatus
+        ' 走っている再スキャンの取り消し（設定を差し替えるときに止める）と、差し替えのために取り消したルート（差し替えた後でやり直す）
+        Private _rescanCancel As CancellationTokenSource
+        Private ReadOnly _cancelledByApply As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+        ' 差し替えを待っている数（その間に始まる再スキャンは、古い設定で走らせずに、差し替えた後でやり直す）
+        Private _applyPending As Integer
+        ' 「次の起動時」を選んだ、設定が変わった・新しいルート（この起動の間はスキャンしない。04 §4.6）
+        Private ReadOnly _deferred As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
 
         Public Sub New(options As IndexServiceOptions)
             If options Is Nothing Then Throw New ArgumentNullException(NameOf(options))
@@ -151,6 +161,12 @@ Namespace Index
 
         ''' <summary>スナップショットを読み込んで、検索できるようになった（作業のスレッドから起こす）。</summary>
         Public Event Loaded As EventHandler
+
+        ''' <summary>
+        ''' 索引の設定を差し替えた（<see cref="ApplySettings"/>。作業のスレッドから起こす）。ウィンドウはサイドバー・ステータスバーを作り直し、検索結果を
+        ''' 出していれば検索し直す（04 §4.6）。
+        ''' </summary>
+        Public Event ConfigurationChanged As EventHandler
 
         ''' <summary>スキャンの進捗（スキャンのスレッドから起こす。<see cref="ScanCoordinator.Progress"/>）。</summary>
         Public Event Progress As EventHandler(Of ScanProgressEventArgs)
@@ -318,6 +334,40 @@ Namespace Index
         End Function
 
         ''' <summary>
+        ''' 索引の設定（ルート・除外ルール）を差し替える（設定ウィンドウの適用。04 §4.6 の「設定の差し替え」、M1-100）。settings はこの時点の写しを使う。
+        ''' 作業のスレッドで順に行い、終わったら <see cref="ConfigurationChanged"/> を起こす。走っている再スキャンは取り消し、差し替えた後でやり直す。
+        ''' rescanNow が False（「次の起動時」）なら、設定が変わったルート・新しいルートをスキャンしない（設定のハッシュを空にしておくので、次の起動で
+        ''' スキャンする）。外したサブルートの外側は、範囲が欠けないよう必ずスキャンする。更新を止めていれば（<see cref="HoldReason"/>）、止めた状態を外して、
+        ''' 起動の流れの 2 以降を行う。
+        ''' </summary>
+        Public Sub ApplySettings(settings As AppSettings, Optional rescanNow As Boolean = True)
+            If settings Is Nothing Then Throw New ArgumentNullException(NameOf(settings))
+            If Volatile.Read(_disposed) <> 0 Then Throw New ObjectDisposedException(NameOf(IndexService))
+            If _worker Is Nothing Then Throw New InvalidOperationException("まだ始めていません。")
+            Dim copy As AppSettings = SettingsSerializer.Deserialize(SettingsSerializer.Serialize(settings))
+            ' 走っている再スキャンを止める（古い設定のまま最後まで走らせない。止めたルートは、差し替えた後でやり直す）。列で待っている再スキャンは、
+            ' 始まるときに差し替えを待っていることを見て、走らせずにやり直しに回る
+            Interlocked.Increment(_applyPending)
+            Dim running As CancellationTokenSource
+            SyncLock _gate
+                running = _rescanCancel
+            End SyncLock
+            If running IsNot Nothing Then
+                Try
+                    running.Cancel()
+                Catch ex As ObjectDisposedException
+                    ' ちょうど走り終えた
+                End Try
+            End If
+            Enqueue(New WorkItem(
+                Sub()
+                    ' 差し替えを始めた（この中で行うスキャンは、新しい設定で走らせる）
+                    Interlocked.Decrement(_applyPending)
+                    ApplySettingsCore(copy, rescanNow)
+                End Sub))
+        End Sub
+
+        ''' <summary>
         ''' root を再スキャンする（手動。期限・失敗の間隔によらない。つながっていなければ何もしない）。ルートはパスで突き合わせる
         ''' （設定の別の写しの <see cref="IndexRoot"/> を渡してよい）。
         ''' </summary>
@@ -386,10 +436,22 @@ Namespace Index
             RaiseLoaded()
             RaiseStatusChanged()
             If HoldReason IsNot Nothing Then
-                ' ルートの設定が不確か。項目を消さず、スキャン・監視・保存もしない（04 §4.6、M1-99a）
+                ' ルートの設定が不確か。項目を消さず、スキャン・監視・保存もしない（04 §4.6、M1-99a）。止めた状態を外すときのために、ルートの情報を覚えておく
                 _log.Write(LogLevel.Warning, "ルートの設定が不確かなので、索引の更新を止める（" & HoldReason & "）")
+                _heldRoots = loaded.Roots
+                _heldStatus = loaded.Status
                 Return
             End If
+            ConfigureRoots(settings, loaded.Roots, loaded.Status, token)
+        End Sub
+
+        ''' <summary>
+        ''' 起動の流れの 2 以降（ルートの設定を比べて外したルートの項目を消し、接続を確かめて監視を始め、スキャンし、定期の保存を始める）。起動時と、
+        ''' 止めた状態を外すとき（<see cref="ApplySettings"/>）に、作業のスレッドで行う。
+        ''' </summary>
+        Private Sub ConfigureRoots(settings As AppSettings, previousRoots As IReadOnlyList(Of SnapshotRoot), loadStatus As SnapshotLoadStatus, token As CancellationToken)
+            Dim watch As Diagnostics.Stopwatch = Diagnostics.Stopwatch.StartNew()
+            Dim store As IndexStore = Me.Store
 
             ' 2. ルートの設定を比べ、外したルートの項目を消す
             Dim allRoots As List(Of IndexRoot) = settings.Indexing.Roots.Where(Function(root) root IsNot Nothing).ToList()
@@ -406,7 +468,7 @@ Namespace Index
                 _layout = layout
                 _rules = rules
             End SyncLock
-            Dim changes As RootChanges = RootChanges.Compare(layout, ruleList, loaded.Roots, _options.ExpandEnvironment)
+            Dim changes As RootChanges = RootChanges.Compare(layout, ruleList, If(previousRoots, New List(Of SnapshotRoot)()), _options.ExpandEnvironment)
             For Each removed As SnapshotRoot In changes.Removed
                 RemoveRoot(store, removed)
             Next
@@ -443,6 +505,10 @@ Namespace Index
             '    列に入れた印を付ける（起動時のスキャンの最中に、同じルートを重ねて予約しないように）
             Dim toScan As List(Of IndexRoot) = states.Where(Function(state) state.Change <> RootChangeKind.Unchanged OrElse _scheduler.IsDue(state.Root)).
                 Select(Function(state) state.Root).Where(Function(root) _monitor.StateOf(root) = RootConnectionState.Connected).ToList()
+            ' 新しいサブルートをスキャンするなら、外側の木から、その範囲を先に消す（同じ項目を 2 度出さない。04 §4.6）
+            For Each state As RootState In states.Where(Function(item) item.Change = RootChangeKind.Added AndAlso toScan.Contains(item.Root))
+                RemoveOuterRange(store, layout.PathOf(state.Root), state.RootId)
+            Next
             SyncLock _gate
                 For Each root As IndexRoot In toScan
                     _pendingRescans.Add(layout.PathOf(root))
@@ -458,12 +524,180 @@ Namespace Index
 
             ' 5. スナップショットがなかった・捨てたなら、書き直す（壊れたファイルを毎回確かめて捨てないように）。取り消された（終了中）なら書かない
             token.ThrowIfCancellationRequested()
-            If loaded.Status = SnapshotLoadStatus.NotFound OrElse loaded.Status = SnapshotLoadStatus.Discarded Then SaveSnapshot()
+            If loadStatus = SnapshotLoadStatus.NotFound OrElse loadStatus = SnapshotLoadStatus.Discarded Then SaveSnapshot()
             ' 定期の保存を始める（読めなかったスナップショットも、ここから先は今の索引で上書きしてよい）
             _saver = New Thread(AddressOf SaveLoop) With {.IsBackground = True, .Name = "MarkdownExplorer.IndexSave", .Priority = ThreadPriority.BelowNormal}
             _saver.Start()
             _log.Write(LogLevel.Info, String.Format(Globalization.CultureInfo.InvariantCulture, "索引の起動の流れを終えた: {0} 件、{1:F1} 秒",
                                                     store.Read(Function(current) current.Count - current.DeletedCount), watch.Elapsed.TotalSeconds))
+        End Sub
+
+        ''' <summary>
+        ''' 設定の差し替えの本体（作業のスレッド。04 §4.6 の「設定の差し替え」の順）。止めていれば、止めた状態を外して起動の流れの 2 以降を行う。
+        ''' </summary>
+        Private Sub ApplySettingsCore(settings As AppSettings, rescanNow As Boolean)
+            Dim token As CancellationToken = _cancel.Token
+            If HoldReason IsNot Nothing Then
+                Dim reason As String = HoldReason
+                Volatile.Write(_holdReason, Nothing)
+                _log.Write(LogLevel.Info, "索引の更新を止めていたのを外し、設定のルートで始める")
+                Try
+                    ConfigureRoots(settings, _heldRoots, _heldStatus, token)
+                Catch ex As Exception When Not TypeOf ex Is OperationCanceledException
+                    ' 始められなかった（ルートの番号が足りないなど）。止めた状態に戻す（索引を消したり、保存したりしない）
+                    Volatile.Write(_holdReason, reason)
+                    _log.Write(LogLevel.Error, "止めていた索引の更新を始められなかった", ex)
+                    RaiseStatusChanged()
+                    Return
+                End Try
+                RaiseConfigurationChanged()
+                RaiseStatusChanged()
+                Return
+            End If
+            Dim store As IndexStore = Me.Store
+            Dim monitor As RootConnectionMonitor = Connections
+            If store Is Nothing OrElse monitor Is Nothing OrElse _batcher Is Nothing Then Return
+
+            Dim layout As RootLayout = RootLayout.Create(settings.Indexing.Roots.Where(Function(root) root IsNot Nothing).ToList())
+            For Each warning As String In layout.Warnings
+                _log.Write(LogLevel.Warning, warning)
+            Next
+            Dim ruleList As List(Of ExclusionRule) = RulePresets.EffectiveRules(settings.Indexing)
+            Dim rules As RuleSet = RuleSet.Compile(ruleList, _options.ExpandEnvironment)
+            For Each warning As String In rules.Warnings
+                _log.Write(LogLevel.Warning, warning)
+            Next
+            Dim oldLayout As RootLayout
+            Dim oldRoots As List(Of IndexRoot)
+            Dim previous As List(Of SnapshotRoot)
+            Dim cancelled As List(Of String)
+            SyncLock _gate
+                oldLayout = _layout
+                oldRoots = _roots.ToList()
+                previous = _snapshotRoots.Values.ToList()
+                cancelled = _cancelledByApply.ToList()
+                _cancelledByApply.Clear()
+            End SyncLock
+            Dim changes As RootChanges = RootChanges.Compare(layout, ruleList, previous, _options.ExpandEnvironment)
+            Dim oldByKey As New Dictionary(Of String, IndexRoot)(StringComparer.OrdinalIgnoreCase)
+            For Each root As IndexRoot In oldRoots
+                oldByKey(oldLayout.PathOf(root)) = root
+            Next
+
+            ' 1. 外すルート: 監視をやめ、再スキャンの予約・期限・接続状態を捨てる
+            For Each removed As SnapshotRoot In changes.Removed
+                Dim old As IndexRoot = Nothing
+                If oldByKey.TryGetValue(If(RootPath.Normalize(removed.Path), removed.Path), old) Then
+                    _watchers.Stop(old)
+                    _scheduler.Forget(old)
+                    monitor.Forget(old)
+                End If
+            Next
+            _watchers.PruneRescans(changes.Roots.Select(Function(state) state.Root))
+            ' 2. 変更の束ねを、新しい並びとルールにする（外したルートの変更は、これ以降は当てない）
+            _batcher.Configure(layout, rules)
+            ' 3. 外したルートの項目を消す
+            For Each removed As SnapshotRoot In changes.Removed
+                RemoveRoot(store, removed)
+            Next
+            ' 4. 並び・ルール・番号・ハッシュを差し替える（設定が変わった・新しいルートは、スキャンを終えるまでハッシュを空にしておく）
+            SyncLock _gate
+                _layout = layout
+                _rules = rules
+                Dim keys As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+                For Each state As RootState In changes.Roots
+                    Dim key As String = layout.PathOf(state.Root)
+                    keys.Add(key)
+                    _rootIds(key) = state.RootId
+                    _hashes(key) = state.ConfigHash
+                    If state.Change = RootChangeKind.Unchanged AndAlso state.Previous IsNot Nothing Then
+                        _snapshotRoots(key) = state.Previous
+                    Else
+                        Dim before As SnapshotRoot = state.Previous
+                        _snapshotRoots(key) = New SnapshotRoot(state.RootId, key, String.Empty, If(before Is Nothing, DateTime.MinValue, before.LastScanUtc),
+                                                               If(before Is Nothing, TimeSpan.Zero, before.ScanDuration), If(before Is Nothing, 0, before.EntryCount))
+                    End If
+                Next
+                For Each key As String In _rootIds.Keys.ToList()
+                    If keys.Contains(key) Then Continue For
+                    _rootIds.Remove(key)
+                    _hashes.Remove(key)
+                    _snapshotRoots.Remove(key)
+                    _failedAt.Remove(key)
+                    _deferred.Remove(key)
+                Next
+                ' 「次の起動時」なら、設定が変わった・新しいルートを、この起動の間はスキャンしない（方針の期限・接続に戻ったときも）。「今すぐ」なら外す
+                For Each state As RootState In changes.Roots.Where(Function(item) item.Change <> RootChangeKind.Unchanged)
+                    If rescanNow Then _deferred.Remove(layout.PathOf(state.Root)) Else _deferred.Add(layout.PathOf(state.Root))
+                Next
+                _roots = changes.Roots.Select(Function(state) state.Root).ToList()
+            End SyncLock
+            ' 5. 監視: 新しいルートは接続を確かめて監視を始める。監視の ON／OFF が変わったルートは始める・やめる。未接続のルートは、新しい設定で覚え直す
+            '    （つながったときに、新しい設定で監視を始めるように）
+            Dim toCheck As New List(Of IndexRoot)()
+            For Each state As RootState In changes.Roots
+                Dim old As IndexRoot = Nothing
+                If Not oldByKey.TryGetValue(layout.PathOf(state.Root), old) Then
+                    toCheck.Add(state.Root)
+                    Continue For
+                End If
+                Dim connection As RootConnectionState = monitor.StateOf(old)
+                If connection <> RootConnectionState.Connected Then
+                    monitor.Rebind(state.Root)
+                ElseIf old.Watch AndAlso Not state.Root.Watch Then
+                    _watchers.Stop(old)
+                ElseIf Not old.Watch AndAlso state.Root.Watch Then
+                    toCheck.Add(state.Root)
+                End If
+            Next
+            If toCheck.Count > 0 Then CheckConnections(toCheck, token)
+            ' 6. 新しいサブルートを今スキャンするなら、外側の木から、その範囲を先に消す（内側をスキャンする間に、同じ項目を 2 度出さない。今スキャンしない
+            '    ・つながっていないなら、外側の木を残す〔範囲に穴をあけない〕）
+            If rescanNow Then
+                For Each state As RootState In changes.Roots.Where(Function(item) item.Change = RootChangeKind.Added)
+                    If monitor.StateOf(state.Root) = RootConnectionState.Connected Then RemoveOuterRange(store, layout.PathOf(state.Root), state.RootId)
+                Next
+            End If
+            ' 7. スキャン: 設定が変わった・新しいルート（「次の起動時」なら、しない）、外したサブルートの外側（範囲が欠けないよう必ず）、差し替えのために止めたルート
+            Dim toScan As New List(Of IndexRoot)()
+            If rescanNow Then toScan.AddRange(changes.Roots.Where(Function(state) state.Change <> RootChangeKind.Unchanged).Select(Function(state) state.Root))
+            For Each removed As SnapshotRoot In changes.Removed
+                Dim outer As IndexRoot = layout.OwnerOf(If(RootPath.Normalize(removed.Path), removed.Path))
+                If outer Is Nothing Then Continue For
+                ' 外側は「次の起動時」でもスキャンする（範囲に穴をあけない）
+                SyncLock _gate
+                    _deferred.Remove(layout.PathOf(outer))
+                End SyncLock
+                toScan.Add(outer)
+            Next
+            For Each key As String In cancelled
+                Dim root As IndexRoot = layout.OwnerOf(key)
+                If root IsNot Nothing AndAlso String.Equals(layout.PathOf(root), key, StringComparison.OrdinalIgnoreCase) Then toScan.Add(root)
+            Next
+            QueueRescans(toScan.Distinct(), ignoreBackoff:=True)
+            _log.Write(LogLevel.Info, String.Format(Globalization.CultureInfo.InvariantCulture, "索引の設定を差し替えた: ルート {0} 個（新しい {1}・変わった {2}・外した {3}）、{4}",
+                                                    changes.Roots.Count, changes.Roots.Where(Function(state) state.Change = RootChangeKind.Added).Count(),
+                                                    changes.Roots.Where(Function(state) state.Change = RootChangeKind.Changed).Count(), changes.Removed.Count,
+                                                    If(rescanNow, "今すぐスキャンする", "次の起動時にスキャンする")))
+            RaiseConfigurationChanged()
+            RaiseStatusChanged()
+        End Sub
+
+        ''' <summary>新しいサブルート path の範囲を、外側のルートの木から消す（ルートのエントリは消さない。内側をスキャンする前に呼ぶ）。</summary>
+        Private Shared Sub RemoveOuterRange(store As IndexStore, path As String, rootId As UShort)
+            store.Submit(
+                Sub(index)
+                    Dim entry As Integer = index.FindPath(path)
+                    If entry >= 0 AndAlso index.GetParent(entry) >= 0 AndAlso index.GetRootId(entry) <> rootId Then index.Delete(entry)
+                End Sub).GetAwaiter().GetResult()
+        End Sub
+
+        Private Sub RaiseConfigurationChanged()
+            Try
+                RaiseEvent ConfigurationChanged(Me, EventArgs.Empty)
+            Catch ex As Exception
+                _log.Write(LogLevel.Error, "索引の設定の差し替えの知らせを受けた側が失敗した", ex)
+            End Try
         End Sub
 
         ''' <summary>設定から外した・無効にしたルートの項目を消す（ルートのエントリを、配下ごと）。</summary>
@@ -593,6 +827,8 @@ Namespace Index
                     If _layout Is Nothing Then Exit For
                     Dim key As String = RootPath.Normalize(given.Path)
                     If key Is Nothing OrElse Not _rootIds.ContainsKey(key) Then Continue For
+                    ' 「次の起動時」を選んだルートは、この起動の間はスキャンしない
+                    If _deferred.Contains(key) Then Continue For
                     ' 外から渡されたルート（設定の写しの前のものなど）は、並びの中のルートに置き換える（並びの中のものと参照で比べる部品があるため）
                     Dim root As IndexRoot = _layout.OwnerOf(key)
                     If root Is Nothing OrElse Not String.Equals(_layout.PathOf(root), key, StringComparison.OrdinalIgnoreCase) Then Continue For
@@ -611,31 +847,56 @@ Namespace Index
         ''' <summary>roots を再スキャンする（作業のスレッド。ボリュームごとに並列に）。結果に従って、接続状態・期限・スナップショットの情報を更新する。</summary>
         Private Sub RunRescans(roots As List(Of IndexRoot), token As CancellationToken)
             Dim jobs As New List(Of ScanJob)()
+            ' スキャンを始めたときの設定のハッシュ（終えたときに書く。途中で設定を差し替えても、古い設定のスキャンを「設定どおり」と記録しない。04 §4.6）
+            Dim hashes As New Dictionary(Of String, String)(StringComparer.OrdinalIgnoreCase)
+            Dim cancel As CancellationTokenSource = CancellationTokenSource.CreateLinkedTokenSource(token)
             SyncLock _gate
-                For Each root As IndexRoot In roots
-                    Dim key As String = _layout.PathOf(root)
-                    ' 列から外して、走っている印を付ける（走っている間は、方針の期限で重ねて予約しない）
-                    _pendingRescans.Remove(key)
+                For Each given As IndexRoot In roots
+                    Dim key As String = RootPath.Normalize(given.Path)
+                    If key IsNot Nothing Then _pendingRescans.Remove(key)
+                    ' 差し替えを待っている間は、古い設定で走らせない（差し替えた後でやり直す）
+                    If key IsNot Nothing AndAlso Volatile.Read(_applyPending) > 0 Then
+                        _cancelledByApply.Add(key)
+                        Continue For
+                    End If
+                    ' 列に入れた後で設定から外したルートは、スキャンしない（項目を足し直さないように。M1-100）。今の並びのルートでスキャンする
+                    If key Is Nothing OrElse _layout Is Nothing OrElse Not _rootIds.ContainsKey(key) Then Continue For
+                    Dim root As IndexRoot = _layout.OwnerOf(key)
+                    If root Is Nothing OrElse Not String.Equals(_layout.PathOf(root), key, StringComparison.OrdinalIgnoreCase) Then Continue For
+                    ' 走っている印を付ける（走っている間は、方針の期限で重ねて予約しない）
                     _runningRescans.Add(key)
                     Dim previous As SnapshotRoot = Nothing
                     _snapshotRoots.TryGetValue(key, previous)
+                    hashes(key) = _hashes(key)
                     jobs.Add(New ScanJob(root, key, _rootIds(key), rescan:=True, expectedEntries:=If(previous Is Nothing, 0, Math.Max(0, previous.EntryCount - 1))))
                 Next
+                If jobs.Count > 0 Then _rescanCancel = cancel
             End SyncLock
-            If jobs.Count = 0 Then Return
+            If jobs.Count = 0 Then
+                cancel.Dispose()
+                Return
+            End If
             Try
                 Dim coordinator As New ScanCoordinator(NewScanner(), Store, _options.VolumeOf, _options.ParallelismOf, _log)
                 AddHandler coordinator.Progress, AddressOf OnProgress
-                Dim results As IReadOnlyList(Of ScanJobResult) = coordinator.Run(jobs, token)
+                Dim results As IReadOnlyList(Of ScanJobResult) = coordinator.Run(jobs, cancel.Token)
                 For Each result As ScanJobResult In results
-                    HandleScanResult(result)
+                    If result IsNot Nothing AndAlso result.Cancelled AndAlso cancel.IsCancellationRequested AndAlso Not token.IsCancellationRequested Then
+                        ' 設定を差し替えるために止めた。差し替えた後でやり直す
+                        SyncLock _gate
+                            _cancelledByApply.Add(result.Job.RootFolder)
+                        End SyncLock
+                    End If
+                    HandleScanResult(result, hashes)
                 Next
             Finally
                 SyncLock _gate
                     For Each job As ScanJob In jobs
                         _runningRescans.Remove(job.RootFolder)
                     Next
+                    If _rescanCancel Is cancel Then _rescanCancel = Nothing
                 End SyncLock
+                cancel.Dispose()
             End Try
         End Sub
 
@@ -659,7 +920,7 @@ Namespace Index
             RaiseStatusChanged()
         End Sub
 
-        Private Sub HandleScanResult(outcome As ScanJobResult)
+        Private Sub HandleScanResult(outcome As ScanJobResult, startHashes As Dictionary(Of String, String))
             If outcome Is Nothing OrElse outcome.Cancelled Then Return
             Dim root As IndexRoot = outcome.Job.Root
             Dim key As String = outcome.Job.RootFolder
@@ -681,7 +942,11 @@ Namespace Index
             Dim count As Integer = Store.Read(Function(index) CountEntries(index, rootId))
             SyncLock _gate
                 _failedAt.Remove(key)
-                _snapshotRoots(key) = New SnapshotRoot(rootId, key, _hashes(key), _scheduler.LastScan(root).Value, scan.Duration, count)
+                ' 外したルートの結果は書かない。書く設定のハッシュは、スキャンを始めたときのもの
+                If Not _rootIds.ContainsKey(key) Then Return
+                Dim hash As String = Nothing
+                If Not startHashes.TryGetValue(key, hash) Then hash = String.Empty
+                _snapshotRoots(key) = New SnapshotRoot(rootId, key, hash, _scheduler.LastScan(root).Value, scan.Duration, count)
             End SyncLock
             _log.Write(LogLevel.Info, String.Format(Globalization.CultureInfo.InvariantCulture, "スキャンを終えた: {0}（{1} 件、追加 {2}・更新 {3}・削除 {4}、{5:F1} 秒）",
                                                     key, count, scan.EntryCount, scan.UpdatedCount, scan.RemovedCount, scan.Duration.TotalSeconds))
@@ -698,12 +963,17 @@ Namespace Index
         ''' <summary>現れたフォルダの配下をスキャンする（作業のスレッド）。</summary>
         Private Sub ScanFolder(folder As FolderToScan)
             If Connections.StateOf(folder.Root) <> RootConnectionState.Connected Then Return
-            Dim rootFolder As String
+            Dim rootFolder As String = RootPath.Normalize(folder.Root.Path)
+            Dim root As IndexRoot
             SyncLock _gate
-                rootFolder = _layout.PathOf(folder.Root)
+                ' 列に入れた後で設定から外したルートは、スキャンしない（項目を足し直さないように）。差し替えた後なら、今の並びのルートでスキャンする
+                ' （ルートはパスで突き合わせる。M1-100）
+                If rootFolder Is Nothing OrElse _layout Is Nothing OrElse Not _rootIds.ContainsKey(rootFolder) Then Return
+                root = _layout.OwnerOf(rootFolder)
+                If root Is Nothing OrElse Not String.Equals(_layout.PathOf(root), rootFolder, StringComparison.OrdinalIgnoreCase) Then Return
             End SyncLock
-            Dim result As RootScanResult = NewScanner().ScanFolder(Store, folder.Root, rootFolder, folder.Path, folder.Children, _cancel.Token)
-            If result.TimedOut Then _monitor.MarkUnavailable(folder.Root, RootConnectionState.Disconnected, result.RootError)
+            Dim result As RootScanResult = NewScanner().ScanFolder(Store, root, rootFolder, folder.Path, folder.Children, _cancel.Token)
+            If result.TimedOut Then _monitor.MarkUnavailable(root, RootConnectionState.Disconnected, result.RootError)
         End Sub
 
         Private Function NewScanner() As RootScanner
@@ -905,6 +1175,9 @@ Namespace Index
         ''' <summary>書き込みのスレッドで、フォルダの直下の差分を当てる。</summary>
         Private Shared Sub ApplyCorrection(index As NameIndex, journal As ChangeJournal, since As Long, layout As RootLayout, rules As RuleSet, root As IndexRoot,
                                            rootFolder As String, rootId As UShort, folder As String, entries As List(Of FileEntry), result As FolderCorrection)
+            ' 補正を始めた後で、設定の差し替えがそのルートを外していたら、何もしない（外した項目を足し直さない。M1-100）
+            Dim rootEntry As Integer = index.Find(-1, rootFolder)
+            If rootEntry < 0 OrElse index.GetRootId(rootEntry) <> rootId Then Return
             ' フォルダの子の扱いを、ルートから判定をつないで求める（途中のフォルダが索引にない・除外されている・降りないなら、索引の外なので何もしない）
             Dim policy As ChildPolicy? = PolicyOf(index, layout, rules, root, rootFolder, folder)
             If Not policy.HasValue Then Return

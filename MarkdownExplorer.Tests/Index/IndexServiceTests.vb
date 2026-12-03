@@ -459,6 +459,141 @@ Public Class IndexServiceTests
         End Using
     End Sub
 
+    ''' <summary>名前が name の項目の数（削除済みを除く）。</summary>
+    Private Shared Function CountNamed(service As IndexService, name As String) As Integer
+        Return service.Store.Read(
+            Function(index)
+                Dim count As Integer = 0
+                For i As Integer = 0 To index.Count - 1
+                    If Not index.IsDeleted(i) AndAlso index.GetName(i) = name Then count += 1
+                Next
+                Return count
+            End Function)
+    End Function
+
+    ''' <summary>
+    ''' 設定の差し替え（04 §4.6、M1-100）: 外したルートの項目を消し、足したルートをスキャンし、差し替えたことを知らせる。終えたスキャンは新しい設定の
+    ''' ハッシュで記録するので、起動し直しても、もうスキャンしない。
+    ''' </summary>
+    <TestMethod>
+    Public Sub AppliesAddedAndRemovedRoots()
+        Using fixture As New Fixture()
+            fixture.Tree.AddFile("C:\other\x.md", 5)
+            Dim service As IndexService = fixture.Restart()
+            Assert.IsTrue(fixture.Has("\\nas\share\c.md"))
+            Dim changed As Integer = 0
+            AddHandler service.ConfigurationChanged, Sub(sender, e) Interlocked.Increment(changed)
+            fixture.Settings.Indexing.Roots.Remove(fixture.Nas)
+            Dim other As IndexRoot = IndexRoot.Create("C:\other", RootKind.Folder)
+            other.Rescan = RescanPolicy.Interval
+            other.RescanIntervalHours = 24
+            fixture.Settings.Indexing.Roots.Add(other)
+            service.ApplySettings(fixture.Settings)
+            Assert.IsTrue(service.WaitForIdle(TimeSpan.FromSeconds(20)))
+            Assert.IsFalse(fixture.Has("\\nas\share\c.md"), "外したルートの項目を消す")
+            Assert.IsTrue(fixture.Has("C:\other\x.md"), "足したルートをスキャンする")
+            Assert.IsTrue(fixture.Has("C:\data\docs\b.md"), "変わらないルートはそのまま")
+            Assert.AreEqual(1, changed)
+            Assert.AreEqual(2, service.GetStatus().RootCount)
+            Dim listings As Func(Of Integer) = fixture.CountEnumerations("C:\other")
+            fixture.Restart()
+            Assert.AreEqual(0, listings(), "設定どおりと記録したので、起動し直してもスキャンしない")
+            Assert.IsFalse(fixture.Has("\\nas\share\c.md"))
+        End Using
+    End Sub
+
+    ''' <summary>除外ルールを変えたとき、「今すぐ」ならすぐスキャンし、「次の起動時」なら次の起動でスキャンする（ハッシュを空にしておく）。</summary>
+    <TestMethod>
+    Public Sub AppliesRuleChangeNowOrAtNextStart()
+        Using fixture As New Fixture()
+            Dim service As IndexService = fixture.Restart()
+            Assert.IsTrue(fixture.Has("C:\data\docs\b.md"))
+            fixture.Settings.Indexing.Rules.Add(New ExclusionRule(ExclusionKind.Exclude, "docs"))
+            service.ApplySettings(fixture.Settings, rescanNow:=False)
+            Assert.IsTrue(service.WaitForIdle(TimeSpan.FromSeconds(20)))
+            Assert.IsTrue(fixture.Has("C:\data\docs\b.md"), "次の起動時なら、まだスキャンしない")
+            service = fixture.Restart()
+            Assert.IsFalse(fixture.Has("C:\data\docs\b.md"), "次の起動でスキャンして、除外した")
+            fixture.Settings.Indexing.Rules.Clear()
+            service.ApplySettings(fixture.Settings)
+            Assert.IsTrue(service.WaitForIdle(TimeSpan.FromSeconds(20)))
+            Assert.IsTrue(fixture.Has("C:\data\docs\b.md"), "ルールを外して、今すぐスキャンした")
+        End Using
+    End Sub
+
+    ''' <summary>
+    ''' 「次の起動時」を選んだら、新しいルート・サブルートは、この起動の間はスキャンしない（方針の期限でも）。サブルートの範囲は外側の木に残す（穴をあけない）。
+    ''' 次の起動でスキャンする。
+    ''' </summary>
+    <TestMethod>
+    Public Sub DefersNewRootsUntilNextStart()
+        Using fixture As New Fixture()
+            fixture.Tree.AddFile("C:\other\x.md", 5)
+            Dim service As IndexService = fixture.Restart()
+            fixture.Settings.Indexing.Roots.Add(IndexRoot.Create("C:\other", RootKind.Folder))
+            fixture.Settings.Indexing.Roots.Add(IndexRoot.Create("C:\data\docs", RootKind.Folder))
+            service.ApplySettings(fixture.Settings, rescanNow:=False)
+            Assert.IsTrue(service.WaitForIdle(TimeSpan.FromSeconds(20)))
+            ' 方針の期限の確かめ（50 ms ごと）を何回か回しても、スキャンしない
+            Thread.Sleep(400)
+            Assert.IsTrue(service.WaitForIdle(TimeSpan.FromSeconds(20)))
+            Assert.IsFalse(fixture.Has("C:\other\x.md"), "次の起動時なら、新しいルートはまだスキャンしない")
+            Assert.AreEqual(1, CountNamed(service, "b.md"), "サブルートの範囲は外側の木に残す")
+            service = fixture.Restart()
+            Assert.IsTrue(fixture.Has("C:\other\x.md"), "次の起動でスキャンした")
+            Assert.AreEqual(1, CountNamed(service, "b.md"), "サブルートにしても、2 度出さない")
+        End Using
+    End Sub
+
+    ''' <summary>更新を止めていたら（M1-99a）、差し替えで止めた状態を外し、設定のルートで起動の流れの 2 以降を行う。</summary>
+    <TestMethod>
+    Public Sub ReleasesHoldOnApply()
+        Using fixture As New Fixture()
+            fixture.Restart()
+            Dim roots As List(Of IndexRoot) = fixture.Settings.Indexing.Roots.ToList()
+            fixture.Settings.Indexing.Roots.Clear()
+            fixture.HoldReason = "止めている"
+            Dim service As IndexService = fixture.Restart()
+            Assert.AreEqual("止めている", service.HoldReason)
+            fixture.Tree.AddFile("C:\other\x.md", 5)
+            For Each root As IndexRoot In roots
+                fixture.Settings.Indexing.Roots.Add(root)
+            Next
+            fixture.Settings.Indexing.Roots.Add(IndexRoot.Create("C:\other", RootKind.Folder))
+            service.ApplySettings(fixture.Settings)
+            Assert.IsTrue(service.WaitForIdle(TimeSpan.FromSeconds(20)))
+            Assert.IsNull(service.HoldReason)
+            Assert.IsTrue(fixture.Has("C:\other\x.md"), "新しいルートをスキャンした")
+            Assert.IsTrue(fixture.Has("C:\data\docs\b.md"), "前からのルートの項目は残る")
+            Assert.AreNotEqual(String.Empty, service.GetStatus().WatchText, "監視を始めた")
+            Assert.IsTrue(service.SaveSnapshot(), "保存できる")
+            fixture.HoldReason = Nothing
+        End Using
+    End Sub
+
+    ''' <summary>
+    ''' サブルートを足すと、外側の木からその範囲を先に消してから内側をスキャンする（同じ項目を 2 度出さない）。外すと、範囲が欠けないよう、「次の起動時」でも
+    ''' 外側をスキャンする。
+    ''' </summary>
+    <TestMethod>
+    Public Sub AppliesSubrootWithoutDuplicatesOrGaps()
+        Using fixture As New Fixture()
+            Dim service As IndexService = fixture.Restart()
+            Dim inner As IndexRoot = IndexRoot.Create("C:\data\docs", RootKind.Folder)
+            fixture.Settings.Indexing.Roots.Add(inner)
+            service.ApplySettings(fixture.Settings)
+            Assert.IsTrue(service.WaitForIdle(TimeSpan.FromSeconds(20)))
+            Assert.AreEqual(1, CountNamed(service, "b.md"), "サブルートを足しても、2 度出さない")
+            Assert.IsTrue(fixture.Has("C:\data\docs\b.md"))
+            Assert.IsTrue(fixture.Has("C:\data\a.md"))
+            fixture.Settings.Indexing.Roots.Remove(inner)
+            service.ApplySettings(fixture.Settings, rescanNow:=False)
+            Assert.IsTrue(service.WaitForIdle(TimeSpan.FromSeconds(20)))
+            Assert.AreEqual(1, CountNamed(service, "b.md"), "サブルートを外しても、範囲を欠かさない")
+            Assert.IsTrue(fixture.Has("C:\data\docs\b.md"))
+        End Using
+    End Sub
+
     ''' <summary>パスが未接続のルートの中か（02 §2.7 の「場所の状態」、M1-98a）。ルートの外・つながっているルートの中は False。</summary>
     <TestMethod>
     Public Sub TellsWhetherPathIsInUnavailableRoot()

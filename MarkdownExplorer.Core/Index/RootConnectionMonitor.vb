@@ -145,6 +145,18 @@ Namespace Index
             End If
         End Sub
 
+        ''' <summary>
+        ''' 未接続のルートの記録を、新しい設定の root（同じパス）に替える（設定の差し替えで、つながったときに新しい設定で監視を始めるように。状態・記録・
+        ''' イベントはそのまま。M1-100）。記録になければ何もしない。
+        ''' </summary>
+        Public Sub Rebind(root As IndexRoot)
+            Dim key As String = KeyOf(root)
+            SyncLock _gate
+                Dim entry As Tuple(Of IndexRoot, RootConnectionState) = Nothing
+                If _unavailable.TryGetValue(key, entry) Then _unavailable(key) = Tuple.Create(root, entry.Item2)
+            End SyncLock
+        End Sub
+
         ''' <summary>root を忘れる（設定から外したとき。記録もイベントもない）。</summary>
         Public Sub Forget(root As IndexRoot)
             SyncLock _gate
