@@ -130,7 +130,7 @@ Public Class ViewerForm
             Return
         End If
         Text = If(FolderPath.GetName(path), path) & " - MarkdownExplorer"
-        PathLabel.ToolTipText = path
+        PathLabel.ToolTipText = path & vbCrLf & "クリックでパスをコピー（Ctrl+Shift+C）"
         FitPathLabel()
     End Sub
 
@@ -550,6 +550,8 @@ Public Class ViewerForm
                 Return AddressOf ResetZoom
             Case Keys.Control Or Keys.Shift Or Keys.O
                 Return AddressOf LocateDocument
+            Case Keys.Control Or Keys.Shift Or Keys.C
+                Return AddressOf CopyDocumentPath
             Case Keys.Control Or Keys.B
                 Return AddressOf ToggleFilePanel
             Case Keys.Control Or Keys.Shift Or Keys.B
@@ -586,6 +588,29 @@ Public Class ViewerForm
         Dim host As HostForm = My.Application.Host
         If folder Is Nothing OrElse host Is Nothing Then Return
         host.ShowInExplorer(folder, FolderPath.GetName(path))
+    End Sub
+
+    ' ---- ファイルパスのコピー（03 §2 のファイルパス・03 §5.2。M2-49a） ----
+
+    Private Sub PathLabel_Click(sender As Object, e As EventArgs) Handles PathLabel.Click
+        CopyDocumentPath()
+    End Sub
+
+    ''' <summary>
+    ''' 表示中の文書のパスを、文字としてクリップボードに入れる（Ctrl+Shift+C・ツールバーのパスのクリック）。ほかのアプリがクリップボードを使っていて入れられなければ、
+    ''' 少し間を置いてやり直し、だめならステータスバーに出す。
+    ''' </summary>
+    Private Sub CopyDocumentPath()
+        Dim path As String = _history.Current
+        If IsDisposed OrElse path Is Nothing Then Return
+        Try
+            Clipboard.SetDataObject(path, True, 5, 100)
+            MessageLabel.Text = "パスをコピーしました: " & path
+        Catch ex As Runtime.InteropServices.ExternalException
+            ' ほかのアプリがクリップボードを開いたまま（想定内）
+            AppServices.Log.Write(LogLevel.Warning, "ビューワ: パスをクリップボードに入れられなかった", ex)
+            MessageLabel.Text = "パスをコピーできませんでした（ほかのアプリがクリップボードを使っています）"
+        End Try
     End Sub
 
     ' ---- パネルの表示（03 §2 の [Panels]・03 §5.2。M2-48） ----
