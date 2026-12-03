@@ -15,12 +15,13 @@ Namespace Documents
 
         ''' <summary>
         ''' 本文（サニタイズ済みの HTML）を出す。sequence（1 以上）を付けると、ページは描いた後に同じ番号で <c>painted</c>（図を描き終えたら <c>diagrams</c>）を
-        ''' 返す（表示の時間を測るため。M2-19a）。
+        ''' 返す（表示の時間を測るため。M2-19a）。keepScroll は、同じ文書を描き直すとき True（ページは見えている位置を保つ。M2-25）。False なら先頭から出す。
         ''' </summary>
-        Public Shared Function Render(html As String, Optional sequence As Integer = 0) As String
+        Public Shared Function Render(html As String, Optional sequence As Integer = 0, Optional keepScroll As Boolean = False) As String
             If html Is Nothing Then Throw New ArgumentNullException(NameOf(html))
             Dim message As New JObject From {{"type", "render"}, {"html", html}}
             If sequence > 0 Then message("sequence") = sequence
+            If keepScroll Then message("keepScroll") = True
             Return Serialize(message)
         End Function
 

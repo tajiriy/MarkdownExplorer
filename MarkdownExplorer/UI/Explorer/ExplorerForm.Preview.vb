@@ -129,16 +129,33 @@ Partial Class ExplorerForm
     End Sub
 
     ''' <summary>
-    ''' プレビューで受けるキー。候補表示・検索結果の Esc は、一覧にフォーカスがあるときと同じ（02 §3.1 の表）。ほかは、ウィンドウのどこでも効くキー。
-    ''' F5 でプレビューも読み直すのは、プレビューの仕組み（M2-29）で足す。
+    ''' プレビューで受けるキー。候補表示・検索結果の Esc は、一覧にフォーカスがあるときと同じ（02 §3.1 の表）。F5 は、一覧と同じ動作に加えて、プレビューを
+    ''' 読み直す（02 §3.1 の表。見えている位置は保つ。M2-25）。ほかは、ウィンドウのどこでも効くキー。
     ''' </summary>
     Private Function PreviewKeyAction(keyData As Keys) As MethodInvoker
         If keyData = Keys.Escape Then
             If Not IsShowingResults Then Return Nothing
             Return AddressOf EscapeFromPreview
         End If
+        If keyData = Keys.F5 Then
+            Return Sub()
+                       Reload()
+                       ReloadPreview()
+                   End Sub
+        End If
         Return WindowKeyAction(keyData)
     End Function
+
+    ''' <summary>
+    ''' 表示している文書を読み直して描き直す（見えている位置は保つ。M2-25）。一覧の読み直しで選択が変わったときは、そちらの読み込み（版が新しい）が勝つ。
+    ''' </summary>
+    Private Sub ReloadPreview()
+        If Not _previewReady OrElse _previewPage Is Nothing OrElse IsDisposed OrElse _previewPath Is Nothing Then Return
+        ' 読めなかった後の読み直しは、ここで行う（一覧の読み直しの選択の通知で、もう一度読まないように）
+        _previewRetry = False
+        _previewVersion += 1
+        LoadPreview(_previewPath, _previewVersion, keepScroll:=True)
+    End Sub
 
     ''' <summary>候補表示ならフォルダ表示に戻って一覧へ、検索結果なら検索ボックスへ戻る（クエリはそのまま。02 §3.1 の表）。</summary>
     Private Sub EscapeFromPreview()
@@ -201,7 +218,7 @@ Partial Class ExplorerForm
     ''' 文書を読み（場所ごとの関所を通して、UI スレッドの外で）、変換・URL の書き換え・サニタイズ（UI スレッドの外で）をして、ページに出す（04 §7）。
     ''' 外部の画像は読み込まない（05 §3 の Q8。プレビューは選んだだけなので）。読み込みの途中で選択が変わったら、結果は出さない。
     ''' </summary>
-    Private Async Sub LoadPreview(path As String, version As Integer)
+    Private Async Sub LoadPreview(path As String, version As Integer, Optional keepScroll As Boolean = False)
         Try
             ' 表示の時間を測る（01 §7.1。始点は読み込みの前。選択後の待ちは M2-29）
             Dim started As Long = Stopwatch.GetTimestamp()
@@ -238,7 +255,7 @@ Partial Class ExplorerForm
             ' 本文が参照する画像の判定（UNC の共有）に使うので、ページに出す前に設定する
             _previewFiles.DocumentPath = path
             _previewGuard.ResetFailures()
-            _previewPage.Show(html, New RenderTiming(path, started, readMilliseconds, convertMilliseconds))
+            _previewPage.Show(html, New RenderTiming(path, started, readMilliseconds, convertMilliseconds), keepScroll)
         Catch ex As DocumentTooComplexException
             ShowPreviewNotice(version, "入れ子が深すぎるので、表示できません。")
         Catch ex As Exception When LocationChecker.IsExpected(ex)

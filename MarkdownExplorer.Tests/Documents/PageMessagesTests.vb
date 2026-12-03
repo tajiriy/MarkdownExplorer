@@ -40,6 +40,15 @@ Public Class PageMessagesTests
         Assert.IsNull(JObject.Parse(PageMessages.Render("<p>a</p>", 0))("sequence"))
     End Sub
 
+    ''' <summary>同じ文書の描き直しでは、見えている位置を保つ印を付ける（M2-25）。付けないときは項目を書かない（先頭から出す）。</summary>
+    <TestMethod>
+    Public Sub MarksScrollKeepingRenders()
+        Dim kept As JObject = JObject.Parse(PageMessages.Render("<p>a</p>", 2, keepScroll:=True))
+        Assert.IsTrue(CBool(kept("keepScroll")))
+        Assert.AreEqual(2, CInt(kept("sequence")))
+        Assert.IsNull(JObject.Parse(PageMessages.Render("<p>a</p>", 2))("keepScroll"))
+    End Sub
+
     ''' <summary>ページからの表示の時間の報告を読む（M2-19a）。番号のないもの・種類の違うものは Nothing。時間・数の型の違い・負の値は 0。</summary>
     <TestMethod>
     Public Sub ReadsPageReports()

@@ -156,6 +156,75 @@
     return drawn;
   }
 
+  // 再描画（M2-25。04 §7 の「再描画」）。同じ文書を描き直すときは、見えている位置を保つ。画面の上端にかかる、行番号（data-line）の付いた要素を
+  // 目印にして、描き直した後に同じ行の要素を同じ高さに戻す（同じ行がなければ、その前で最も近い行。目印がなければ、スクロールの位置をそのまま戻す）。
+  // 描き直した後に画像の読み込み・図・数式で高さが変わっても、利用者が操作する（ホイール・キー・クリック・タッチ）までの間（2 秒まで）は、目印の位置に戻し続ける
+  const ScrollSettleMilliseconds = 2000;
+  let scrollKeeper = null;
+
+  function captureScroll() {
+    const elements = content.querySelectorAll('[data-line]');
+    for (let i = 0; i < elements.length; i++) {
+      const rect = elements[i].getBoundingClientRect();
+      if (rect.bottom > 0 && rect.height > 0) {
+        const line = parseInt(elements[i].getAttribute('data-line'), 10);
+        if (line > 0) return { x: window.scrollX, y: window.scrollY, line: line, offset: rect.top };
+      }
+    }
+    return { x: window.scrollX, y: window.scrollY, line: 0, offset: 0 };
+  }
+
+  function restoreScroll(saved) {
+    const target = saved.line > 0 ? findLineElement(saved.line) : null;
+    if (target) {
+      window.scrollTo(saved.x, window.scrollY + target.getBoundingClientRect().top - saved.offset);
+    } else {
+      window.scrollTo(saved.x, saved.y);
+    }
+  }
+
+  function findLineElement(line) {
+    const elements = content.querySelectorAll('[data-line]');
+    let best = null;
+    let bestLine = 0;
+    for (let i = 0; i < elements.length; i++) {
+      const current = parseInt(elements[i].getAttribute('data-line'), 10);
+      if (current === line) return elements[i];
+      if (current < line && current > bestLine) {
+        best = elements[i];
+        bestLine = current;
+      }
+    }
+    return best;
+  }
+
+  // 利用者の操作（これがあったら、位置の保ち直しをやめる。ブラウザが位置を補正しただけのときは続ける）
+  const UserScrollEvents = ['wheel', 'keydown', 'pointerdown', 'touchstart'];
+
+  function keepScrollWhileSettling(saved) {
+    stopScrollKeeper();
+    restoreScroll(saved);
+    if (typeof ResizeObserver !== 'function') return;
+    const keeper = { saved: saved, observer: null, timer: 0 };
+    keeper.observer = new ResizeObserver(function () {
+      if (scrollKeeper === keeper) restoreScroll(keeper.saved);
+    });
+    keeper.timer = setTimeout(function () {
+      if (scrollKeeper === keeper) stopScrollKeeper();
+    }, ScrollSettleMilliseconds);
+    scrollKeeper = keeper;
+    for (let i = 0; i < UserScrollEvents.length; i++) window.addEventListener(UserScrollEvents[i], stopScrollKeeper, { capture: true, passive: true });
+    keeper.observer.observe(content);
+  }
+
+  function stopScrollKeeper() {
+    if (!scrollKeeper) return;
+    for (let i = 0; i < UserScrollEvents.length; i++) window.removeEventListener(UserScrollEvents[i], stopScrollKeeper, { capture: true });
+    scrollKeeper.observer.disconnect();
+    clearTimeout(scrollKeeper.timer);
+    scrollKeeper = null;
+  }
+
   // 描いた後の次のフレーム（requestAnimationFrame の後の setTimeout）で callback を 1 回だけ呼ぶ。ページが見えないとき（最小化など）はフレームが
   // 来ないので、100 ms で呼ぶ（図を描き始められるように）
   function afterNextPaint(callback) {
@@ -182,12 +251,15 @@
   window.chrome.webview.addEventListener('message', function (event) {
     const message = event.data;
     if (!message || typeof message !== 'object') return;
-    // 前の本文の図の描画（非同期）は、ここで打ち切る
+    // 前の本文の図の描画（非同期）と、位置の保ち直しは、ここで打ち切る
     renderGeneration++;
+    stopScrollKeeper();
     switch (message.type) {
       case 'render': {
         // 本文はホストでサニタイズ済み（04 §7.1）
         const started = performance.now();
+        // 同じ文書の描き直しなら、見えている位置を覚えておく（知らせを出していたときは先頭から）
+        const saved = (message.keepScroll === true && content.className === 'markdown-body') ? captureScroll() : null;
         violationReports = 0;
         content.className = 'markdown-body';
         content.innerHTML = String(message.html || '');
@@ -199,7 +271,11 @@
         const numbered = typeof sequence === 'number';
         const generation = renderGeneration;
         rendered = true;
-        window.scrollTo(0, 0);
+        if (saved) {
+          keepScrollWhileSettling(saved);
+        } else {
+          window.scrollTo(0, 0);
+        }
         // 本文を描いた後の次のフレームで、表示の時間をホストへ知らせ（01 §7.1。M2-19a）、それから図を描く（図は本文の表示を待たせない）
         afterNextPaint(function () {
           if (numbered) {
