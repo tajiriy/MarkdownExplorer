@@ -80,7 +80,7 @@ Namespace Documents
             If view Is Nothing Then Throw New ArgumentNullException(NameOf(view))
             Return Serialize(New JObject From {
                 {"type", "fileinfo"}, {"name", view.Name}, {"typeName", view.TypeName}, {"size", view.SizeLabel}, {"modified", view.Modified},
-                {"location", view.Location}, {"icon", view.Icon}, {"note", view.Note}, {"canOpen", view.CanOpen}})
+                {"location", view.Location}, {"linkTarget", view.LinkTarget}, {"icon", view.Icon}, {"note", view.Note}, {"canOpen", view.CanOpen}})
         End Function
 
         ''' <summary>何も出さない。</summary>

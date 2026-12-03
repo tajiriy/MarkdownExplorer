@@ -46,11 +46,22 @@ Namespace Preview
         ''' <summary><see cref="PreviewKind.Unreachable"/> の、読まない理由（画面に出す文）。</summary>
         Public ReadOnly Property Reason As String
 
+        ''' <summary>クラウドのみのファイル（一覧・索引の属性。中身を読むとダウンロードされる。04 §9）。</summary>
+        Public ReadOnly Property IsCloudOnly As Boolean
+
+        ''' <summary>ショートカット（拡張子が .lnk。M2-30a）。</summary>
+        Public ReadOnly Property IsShortcut As Boolean
+            Get
+                Return Kind <> PreviewKind.Folder AndAlso Path IsNot Nothing AndAlso Path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase)
+            End Get
+        End Property
+
         ''' <summary>
         ''' 一覧の 1 項目から決める。isFolder ならフォルダ、拡張子が markdownExtensions（「.md」の形。大文字小文字は区別しない）のどれかなら Markdown、
-        ''' ほかはそのほかのファイル。
+        ''' ほかはそのほかのファイル。isCloudOnly は一覧・索引の属性。
         ''' </summary>
-        Public Shared Function ForItem(path As String, isFolder As Boolean, size As Long, lastWriteTimeUtc As DateTime, markdownExtensions As IEnumerable(Of String)) As PreviewTarget
+        Public Shared Function ForItem(path As String, isFolder As Boolean, size As Long, lastWriteTimeUtc As DateTime, markdownExtensions As IEnumerable(Of String),
+                                       Optional isCloudOnly As Boolean = False) As PreviewTarget
             If String.IsNullOrEmpty(path) Then Throw New ArgumentException("パスが空です。", NameOf(path))
             Dim kind As PreviewKind = PreviewKind.Other
             If isFolder Then
@@ -58,7 +69,7 @@ Namespace Preview
             ElseIf IsMarkdown(path, markdownExtensions) Then
                 kind = PreviewKind.Markdown
             End If
-            Return New PreviewTarget(kind) With {._Path = path, ._Size = If(isFolder, 0L, size), ._LastWriteTimeUtc = lastWriteTimeUtc}
+            Return New PreviewTarget(kind) With {._Path = path, ._Size = If(isFolder, 0L, size), ._LastWriteTimeUtc = lastWriteTimeUtc, ._IsCloudOnly = isCloudOnly AndAlso Not isFolder}
         End Function
 
         ''' <summary>読まない項目（未接続のルートの中など）。reason は読まない理由（画面に出す文）。</summary>

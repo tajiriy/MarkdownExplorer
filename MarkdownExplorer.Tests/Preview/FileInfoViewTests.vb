@@ -45,6 +45,11 @@ Public Class FileInfoViewTests
         Assert.AreEqual("10 バイト", CStr(message("size")))
         Assert.AreEqual("注", CStr(message("note")))
         Assert.IsTrue(CBool(message("canOpen")))
+        Assert.AreEqual("", CStr(message("linkTarget")))
+        ' ショートカットのリンク先（M2-30a）
+        Dim link As PreviewTarget = PreviewTarget.ForItem("C:\docs\a.lnk", False, 10, Modified, {".md"})
+        Dim linked As JObject = JObject.Parse(PageMessages.FileInfo(FileInfoView.For(link, "ショートカット", "", Nothing, True, "\\nas\share\target.txt")))
+        Assert.AreEqual("\\nas\share\target.txt", CStr(linked("linkTarget")))
         Assert.ThrowsExactly(Of ArgumentNullException)(Function() PageMessages.FileInfo(Nothing))
     End Sub
 

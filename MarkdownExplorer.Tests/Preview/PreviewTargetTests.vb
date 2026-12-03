@@ -23,6 +23,18 @@ Public Class PreviewTargetTests
         Assert.ThrowsExactly(Of ArgumentException)(Function() PreviewTarget.ForItem("", False, 0, Modified, Extensions))
     End Sub
 
+    ''' <summary>ショートカット（.lnk。大文字小文字は区別しない。フォルダは違う）とクラウドのみの印（M2-30a）。</summary>
+    <TestMethod>
+    Public Sub MarksShortcutsAndCloudOnlyItems()
+        Assert.IsTrue(PreviewTarget.ForItem("C:\docs\a.LNK", False, 1, Modified, Extensions).IsShortcut)
+        Assert.IsFalse(PreviewTarget.ForItem("C:\docs\a.lnk", True, 1, Modified, Extensions).IsShortcut)
+        Assert.IsFalse(PreviewTarget.ForItem("C:\docs\a.txt", False, 1, Modified, Extensions).IsShortcut)
+        Assert.IsFalse(PreviewTarget.None.IsShortcut)
+        Assert.IsTrue(PreviewTarget.ForItem("C:\docs\a.lnk", False, 1, Modified, Extensions, isCloudOnly:=True).IsCloudOnly)
+        Assert.IsFalse(PreviewTarget.ForItem("C:\docs\a.lnk", False, 1, Modified, Extensions).IsCloudOnly)
+        Assert.IsFalse(PreviewTarget.ForItem("C:\docs\sub", True, 0, Modified, Extensions, isCloudOnly:=True).IsCloudOnly, "フォルダはクラウドのみにしない")
+    End Sub
+
     ''' <summary>同じものか（種類とパス。パスの大文字小文字は区別しない。複数は数と合計）。</summary>
     <TestMethod>
     Public Sub ComparesTargets()

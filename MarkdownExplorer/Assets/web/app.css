@@ -83,6 +83,7 @@ body {
 .file-info-note {
   margin: 0 0 12px;
   color: var(--app-fgColor-muted);
+  white-space: pre-wrap;
 }
 .file-info-open {
   padding: 4px 16px;

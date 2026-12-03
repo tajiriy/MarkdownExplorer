@@ -36,10 +36,15 @@ Namespace Preview
         ''' <summary>「開く」ボタンを出す（読まない項目〔つながらない場所〕では出さない）。</summary>
         Public ReadOnly Property CanOpen As Boolean
 
+        ''' <summary>ショートカットのリンク先（.lnk に記録されたパス。M2-30a。なければ空）。</summary>
+        Public ReadOnly Property LinkTarget As String
+
         ''' <summary>
         ''' target（一覧・索引の値）から作る。typeName と icon（PNG の data: URL）は、呼び出し側が OS から取ったもの（取れなければ Nothing）。
+        ''' linkTarget はショートカットのリンク先（読めたときだけ）。
         ''' </summary>
-        Public Shared Function [For](target As PreviewTarget, typeName As String, icon As String, note As String, canOpen As Boolean) As FileInfoView
+        Public Shared Function [For](target As PreviewTarget, typeName As String, icon As String, note As String, canOpen As Boolean,
+                                     Optional linkTarget As String = Nothing) As FileInfoView
             If target Is Nothing OrElse String.IsNullOrEmpty(target.Path) Then Throw New ArgumentException("パスのない表示対象です。", NameOf(target))
             Dim view As New FileInfoView()
             view._Name = If(FolderPath.GetName(target.Path), target.Path)
@@ -51,6 +56,7 @@ Namespace Preview
             view._Icon = If(icon, "")
             view._Note = If(note, "")
             view._CanOpen = canOpen
+            view._LinkTarget = If(linkTarget, "")
             Return view
         End Function
 

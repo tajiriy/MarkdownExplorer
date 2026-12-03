@@ -73,6 +73,27 @@ Namespace Platform
         End Function
 
         ''' <summary>
+        ''' linkPath に記録されたリンク先のパスだけを、UI スレッドの外（STA）で読む（プレビューのファイル情報。M2-30a）。解決（Resolve）もリンク先の確かめもしない
+        ''' （リンク先の共有が止まっていても待たされないため）。ファイルシステムのパスでないときは Nothing。読み込めない .lnk は、例外で終わる Task を返す。
+        ''' .lnk 自身がクラウドのみなら呼ばない（読むとダウンロードされる。04 §9）。
+        ''' </summary>
+        Friend Shared Function ReadTargetPathAsync(linkPath As String) As Task(Of String)
+            If String.IsNullOrEmpty(linkPath) Then Throw New ArgumentException("パスが空です。", NameOf(linkPath))
+            Return StaWorker.RunAsync("ShellLinkResolver", Function() ReadTargetPath(linkPath))
+        End Function
+
+        Private Shared Function ReadTargetPath(linkPath As String) As String
+            Dim link As IShellLinkW = DirectCast(Activator.CreateInstance(Type.GetTypeFromCLSID(CLSID_ShellLink)), IShellLinkW)
+            Try
+                ' シェル API なので、パスには \\?\ を付けない（04 §9）
+                DirectCast(link, IPersistFile).Load(linkPath, STGM_READ)
+                Return TargetPathOf(link)
+            Finally
+                Marshal.ReleaseComObject(link)
+            End Try
+        End Function
+
+        ''' <summary>
         ''' リンク先のファイルシステムのパス。GetPath は MAX_PATH までしか返さないので、先に ID リストから長いパスのまま取る
         ''' （SHGetPathFromIDListEx）。ファイルシステムでないもの（コントロールパネルなど）は Nothing。
         ''' </summary>

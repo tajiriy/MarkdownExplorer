@@ -243,7 +243,8 @@
     name.textContent = text(message.name);
     content.appendChild(name);
     const list = document.createElement('dl');
-    const rows = [['種類', text(message.typeName)], ['大きさ', text(message.size)], ['更新日時', text(message.modified)], ['場所', text(message.location)]];
+    const rows = [['種類', text(message.typeName)], ['大きさ', text(message.size)], ['更新日時', text(message.modified)], ['場所', text(message.location)],
+      ['リンク先', text(message.linkTarget)]];
     for (let i = 0; i < rows.length; i++) {
       if (!rows[i][1]) continue;
       const term = document.createElement('dt');

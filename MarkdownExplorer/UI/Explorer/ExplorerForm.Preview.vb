@@ -355,22 +355,66 @@ Partial Class ExplorerForm
     ''' </summary>
     Private Async Sub ShowFileInfo(target As PreviewTarget, version As Integer, note As String, canOpen As Boolean)
         Try
-            Dim key As String = IconKey.ForName(If(FolderPath.GetName(target.Path), target.Path), False, False)
+            ' ファイルに触れないので、ファイルごとにアイコンが違う種類（.exe・.lnk など）も、拡張子のアイコンにする（クラウドのみのファイルと同じ扱い）
+            Dim key As String = IconKey.ForName(If(FolderPath.GetName(target.Path), target.Path), False, isCloudOnly:=True)
             Dim typeAndIcon As Tuple(Of String, String) = Nothing
             If Not _fileInfoIcons.TryGetValue(key, typeAndIcon) Then
                 typeAndIcon = Await StaWorker.RunAsync("PreviewFileInfo", Function() LoadFileInfoIcon(key))
                 _fileInfoIcons(key) = typeAndIcon
             End If
             If IsDisposed OrElse version <> _previewVersion OrElse _previewPage Is Nothing Then Return
+            ' ショートカットは、記録されたリンク先を出す（M2-30a。解決もリンク先の確かめもしない。.lnk は場所ごとの関所を通して読み、クラウドのみなら読まない）
+            Dim linkTarget As String = Nothing
+            Dim retry As Boolean = False
+            If target.IsShortcut AndAlso target.Kind = PreviewKind.Other Then
+                If target.IsCloudOnly Then
+                    note = JoinNote(note, "クラウドのみのショートカットなので、リンク先は読みません。")
+                Else
+                    Dim linkPath As String = target.Path
+                    Try
+                        Dim result As GateResult(Of String) = Await AppServices.PreviewReads.RunAsync(linkPath, Function() ShellLinkResolver.ReadTargetPathAsync(linkPath).GetAwaiter().GetResult())
+                        If IsDisposed OrElse version <> _previewVersion OrElse _previewPage Is Nothing Then Return
+                        ' 時間切れ・前の読み込みが返っていないときは、次の選択の通知・F5 で読み直す（M2-29 の Markdown と同じ。07 §1 #128）
+                        If result.Outcome = GateOutcome.TimedOut Then
+                            note = JoinNote(note, "時間内にリンク先を読めませんでした（この場所が応答しません）。")
+                            retry = True
+                        ElseIf result.Outcome = GateOutcome.Busy Then
+                            note = JoinNote(note, "確認中です（この場所への前の読み込みが、まだ終わっていません）。")
+                            retry = True
+                        ElseIf result.Value Is Nothing Then
+                            note = JoinNote(note, "リンク先はファイル・フォルダではありません。")
+                        Else
+                            linkTarget = result.Value
+                        End If
+                    Catch ex As Exception When TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException OrElse TypeOf ex Is Runtime.InteropServices.COMException OrElse
+                                               TypeOf ex Is ArgumentException
+                        ' 壊れている・アクセス拒否・ないなど（想定内。COM の HRESULT はいろいろな例外になる）
+                        AppServices.Log.Write(LogLevel.Info, "プレビューでショートカットを読めなかった: " & linkPath & "（" & ex.GetType().Name & "）")
+                        If IsDisposed OrElse version <> _previewVersion OrElse _previewPage Is Nothing Then Return
+                        note = JoinNote(note, "ショートカットを読めませんでした。")
+                    End Try
+                End If
+            End If
             _previewFiles.DocumentPath = Nothing
             _openableTarget = If(canOpen, target, Nothing)
-            _previewPage.ShowFileInfo(FileInfoView.For(target, typeAndIcon.Item1, typeAndIcon.Item2, note, canOpen))
+            If retry Then
+                _previewRetry = True
+                _shownTarget = Nothing
+            End If
+            _previewPage.ShowFileInfo(FileInfoView.For(target, typeAndIcon.Item1, typeAndIcon.Item2, note, canOpen, linkTarget))
         Catch ex As Exception
             ' 想定外（記録して、文字だけで知らせる。Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Error, "プレビューのファイル情報を出せなかった: " & target.Path, ex)
             ShowPreviewNotice(version, If(target.Kind = PreviewKind.Unreachable, target.DescribeUnreachable(), If(note, "プレビューできない種類です。")))
         End Try
     End Sub
+
+    ''' <summary>添える文をつなぐ（どちらかが空なら、もう一方）。</summary>
+    Private Shared Function JoinNote(first As String, second As String) As String
+        If String.IsNullOrEmpty(first) Then Return second
+        If String.IsNullOrEmpty(second) Then Return first
+        Return first & vbLf & second
+    End Function
 
     ''' <summary>STA スレッドで呼ぶ。種類の名前と大きいアイコン（PNG の data: URL。取れなければ Nothing）。</summary>
     Private Shared Function LoadFileInfoIcon(key As String) As Tuple(Of String, String)
@@ -432,11 +476,12 @@ Partial Class ExplorerForm
                 Case Core.Search.SearchRowStatus.Missing
                     Return PreviewTarget.ForUnreachable(row.FullPath, row.Size, row.LastWriteTimeUtc, "見つかりません（移動・削除されたようです）。")
             End Select
-            Return PreviewTarget.ForItem(row.FullPath, row.IsFolder, row.Size, row.LastWriteTimeUtc, extensions)
+            Return PreviewTarget.ForItem(row.FullPath, row.IsFolder, row.Size, row.LastWriteTimeUtc, extensions,
+                                         isCloudOnly:=(row.Flags And Core.Index.EntryFlags.CloudOnly) <> 0)
         End If
         If _contents Is Nothing OrElse index >= _contents.Entries.Count Then Return PreviewTarget.None
         Dim entry As FileEntry = _contents.Entries(index)
-        Return PreviewTarget.ForItem(IO.Path.Combine(_contents.Path, entry.Name), entry.IsDirectory, entry.Size, entry.LastWriteTimeUtc, extensions)
+        Return PreviewTarget.ForItem(IO.Path.Combine(_contents.Path, entry.Name), entry.IsDirectory, entry.Size, entry.LastWriteTimeUtc, extensions, isCloudOnly:=entry.IsCloudOnly)
     End Function
 
     ''' <summary>
