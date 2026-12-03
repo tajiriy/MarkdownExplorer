@@ -73,6 +73,8 @@ Partial Class ExplorerForm
             PreviewView.CoreWebView2.Navigate(WebViewGuard.TemplateUri)
             _previewReady = True
             AppServices.Log.Write(LogLevel.Info, "プレビューの WebView2 を用意した（ランタイム " & environment.BrowserVersionString & "）")
+            ' 最初の表示を待たせないように、変換を空打ちしておく（作業のスレッドで。アプリで 1 回だけ。ページ側の空打ちは app.js。M2-19a）
+            AppServices.WarmUpConverter()
             ' 用意する前に選んでいた項目を出す
             UpdatePreviewForSelection()
         Catch ex As WebView2RuntimeNotFoundException
@@ -201,9 +203,12 @@ Partial Class ExplorerForm
     ''' </summary>
     Private Async Sub LoadPreview(path As String, version As Integer)
         Try
+            ' 表示の時間を測る（01 §7.1。始点は読み込みの前。選択後の待ちは M2-29）
+            Dim started As Long = Stopwatch.GetTimestamp()
             Dim reader As New FileAttributesReader()
             Dim result As GateResult(Of DocumentRead) =
                 Await AppServices.PreviewReads.RunAsync(path, Function() DocumentReader.Read(path, reader, PreviewMaxBytes, allowCloudDownload:=False))
+            Dim readMilliseconds As Double = RenderTiming.Since(started)
             If IsDisposed OrElse version <> _previewVersion Then Return
             Select Case result.Outcome
                 Case GateOutcome.TimedOut, GateOutcome.Busy
@@ -226,12 +231,14 @@ Partial Class ExplorerForm
                     Return
             End Select
             Dim hardLineBreaks As Boolean = AppServices.Settings.Viewer.HardLineBreaks
+            Dim converting As Long = Stopwatch.GetTimestamp()
             Dim html As String = Await Task.Run(Function() MarkdownConverter.ToSafeHtml(read.Text, path, allowExternalImages:=False, hardLineBreaks:=hardLineBreaks))
+            Dim convertMilliseconds As Double = RenderTiming.Since(converting)
             If IsDisposed OrElse version <> _previewVersion Then Return
             ' 本文が参照する画像の判定（UNC の共有）に使うので、ページに出す前に設定する
             _previewFiles.DocumentPath = path
             _previewGuard.ResetFailures()
-            _previewPage.Show(html)
+            _previewPage.Show(html, New RenderTiming(path, started, readMilliseconds, convertMilliseconds))
         Catch ex As DocumentTooComplexException
             ShowPreviewNotice(version, "入れ子が深すぎるので、表示できません。")
         Catch ex As Exception When LocationChecker.IsExpected(ex)

@@ -96,6 +96,16 @@ body {
   line-height: normal;
 }
 
+/* 空打ちの見本（M2-19a）。レイアウトはさせるが、見せない・触らせない・スクロールの範囲を広げない */
+.warmup {
+  position: absolute;
+  top: 0;
+  left: -10000px;
+  width: 800px;
+  visibility: hidden;
+  pointer-events: none;
+}
+
 /* タスクリストのチェックボックスは押せない（サニタイズで disabled にしている） */
 .markdown-body input[type="checkbox"] {
   pointer-events: none;

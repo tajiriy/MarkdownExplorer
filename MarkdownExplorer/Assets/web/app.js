@@ -104,7 +104,8 @@
     return mermaidLoading;
   }
 
-  function renderDiagrams(root) {
+  // onDrawn は、図を描き終えたときに描いた数で呼ぶ（打ち切った・図がない・読み込めなかったときは呼ばない）
+  function renderDiagrams(root, onDrawn) {
     const elements = root.querySelectorAll('pre.mermaid, div.mermaid');
     if (elements.length === 0) return;
     // 描き直し（配色の変更）でも元の文字を使えるように、描く前に覚えておく
@@ -112,12 +113,17 @@
     const generation = renderGeneration;
     loadMermaid().then(function (api) {
       if (generation === renderGeneration) return drawDiagrams(api, elements, generation);
+      return -1;
+    }).then(function (drawn) {
+      if (drawn >= 0 && onDrawn) onDrawn(drawn);
     }).catch(function () {
       // 図は元の文字のまま出す
     });
   }
 
+  // 描いた図の数を返す（打ち切ったときは -1）
   async function drawDiagrams(api, elements, generation) {
+    let drawn = 0;
     api.initialize({
       startOnLoad: false,
       securityLevel: 'strict',
@@ -134,9 +140,10 @@
         // 書き間違いの図は描かない（元の文字のまま）
         if (!(await api.parse(source, { suppressErrors: true }))) continue;
         const result = await api.render(id, source);
-        if (generation !== renderGeneration) return;
+        if (generation !== renderGeneration) return -1;
         element.innerHTML = result.svg;
         element.classList.add('mermaid-diagram');
+        drawn++;
       } catch (e) {
         // 描けない図は、そのまま出す
       } finally {
@@ -144,8 +151,22 @@
         const leftover = document.getElementById('d' + id);
         if (leftover) leftover.remove();
       }
-      if (generation !== renderGeneration) return;
+      if (generation !== renderGeneration) return -1;
     }
+    return drawn;
+  }
+
+  // 描いた後の次のフレーム（requestAnimationFrame の後の setTimeout）で callback を 1 回だけ呼ぶ。ページが見えないとき（最小化など）はフレームが
+  // 来ないので、100 ms で呼ぶ（図を描き始められるように）
+  function afterNextPaint(callback) {
+    let done = false;
+    function run() {
+      if (done) return;
+      done = true;
+      callback();
+    }
+    window.requestAnimationFrame(function () { setTimeout(run, 0); });
+    setTimeout(run, 100);
   }
 
   function languageOf(element) {
@@ -164,16 +185,35 @@
     // 前の本文の図の描画（非同期）は、ここで打ち切る
     renderGeneration++;
     switch (message.type) {
-      case 'render':
+      case 'render': {
         // 本文はホストでサニタイズ済み（04 §7.1）
+        const started = performance.now();
         violationReports = 0;
         content.className = 'markdown-body';
         content.innerHTML = String(message.html || '');
         highlightCode(content);
+        const bodyDone = performance.now();
         renderMath(content);
-        renderDiagrams(content);
+        const mathDone = performance.now();
+        const sequence = message.sequence;
+        const numbered = typeof sequence === 'number';
+        const generation = renderGeneration;
+        rendered = true;
         window.scrollTo(0, 0);
+        // 本文を描いた後の次のフレームで、表示の時間をホストへ知らせ（01 §7.1。M2-19a）、それから図を描く（図は本文の表示を待たせない）
+        afterNextPaint(function () {
+          if (numbered) {
+            window.chrome.webview.postMessage({
+              type: 'painted', sequence: sequence, pageMs: performance.now() - started, bodyMs: bodyDone - started, mathMs: mathDone - bodyDone
+            });
+          }
+          if (generation !== renderGeneration) return;
+          renderDiagrams(content, numbered ? function (count) {
+            window.chrome.webview.postMessage({ type: 'diagrams', sequence: sequence, count: count, pageMs: performance.now() - started });
+          } : null);
+        });
         break;
+      }
       case 'notice':
         // 表示できないときの知らせ（文字だけ。HTML として解釈しない）
         content.className = 'notice';
@@ -196,6 +236,45 @@
     renderGeneration++;
     drawDiagrams(mermaidApi, elements, renderGeneration).catch(function () { });
   });
+
+  // 空打ち（M2-19a）。読み込んだ後のアイドルのときに、見本を見えない入れ物に描いて捨てる（最初の本文の表示で、レイアウト・字体の読み込み・
+  // 強調表示・数式の初回の分を待たせないため。技術検証 T1 の M0-08）。本文（#content）には触れない。図（Mermaid）は大きいので読み込まない
+  const WarmUpHtml =
+    '<h1>見出し</h1><h2>小見出し</h2>' +
+    '<p>本文の <strong>強調</strong> と <em>斜体</em> と <code>code</code> と <a href="#a">リンク</a>。English text 123.</p>' +
+    '<table><thead><tr><th style="text-align: left">名前</th><th style="text-align: right">数</th></tr></thead>' +
+    '<tbody><tr><td style="text-align: left">りんご</td><td style="text-align: right">3</td></tr></tbody></table>' +
+    '<ul class="contains-task-list"><li class="task-list-item"><input type="checkbox" disabled checked> 済み</li><li>項目</li></ul>' +
+    '<ol><li>番号</li></ol>' +
+    '<blockquote><p>引用</p></blockquote>' +
+    '<div class="markdown-alert markdown-alert-note"><p class="markdown-alert-title">Note</p><p>メモ</p></div>' +
+    '<pre><code class="language-vb">Dim a As Integer = 1 \' コメント</code></pre>' +
+    '<p>式 <span class="math">\\(a^2 + b^2 = c^2\\)</span></p><div class="math">\\[x = \\frac{1}{2}\\]</div>' +
+    '<details class="front-matter"><summary>メタ情報</summary><pre><code>title: 見本</code></pre></details>' +
+    '<hr>';
+  // 本文をもう出したか（出した後の空打ちは、効き目がなく操作を止めるだけなので行わない）
+  let rendered = false;
+  function warmUp() {
+    if (rendered) return;
+    try {
+      const box = document.createElement('div');
+      box.className = 'markdown-body warmup';
+      box.setAttribute('aria-hidden', 'true');
+      box.innerHTML = WarmUpHtml;   // アプリの中の固定の見本
+      document.body.appendChild(box);
+      highlightCode(box);
+      renderMath(box);
+      void box.offsetHeight;   // レイアウトさせる
+      window.requestAnimationFrame(function () { setTimeout(function () { box.remove(); }, 0); });
+    } catch (e) {
+      // 空打ちの失敗は表示に響かない
+    }
+  }
+  if (typeof window.requestIdleCallback === 'function') {
+    window.requestIdleCallback(warmUp, { timeout: 3000 });
+  } else {
+    setTimeout(warmUp, 500);
+  }
 
   // 準備ができたことを知らせる（ホストは、これを受けてから本文を送る。描画のプロセスを読み直した後も届く）
   window.chrome.webview.postMessage({ type: 'ready' });

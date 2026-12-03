@@ -123,6 +123,55 @@ Namespace Documents
         End Function
 
         ''' <summary>
+        ''' 空打ちの見本（M2-19a）。変換・書き換え・サニタイズの主な経路（フロントマター・見出し・強調・リンク・絵文字・表・タスクリスト・アラート・数式・図・
+        ''' コード・脚注・生の HTML）を通る小さな文書。
+        ''' </summary>
+        Public Shared ReadOnly WarmUpSample As String = String.Join(vbLf, {
+            "---",
+            "title: 見本",
+            "---",
+            "# 見出し",
+            "",
+            "本文の **強調** と *斜体* と ~~取り消し~~ と `code` と [リンク](other.md#見出し) と https://example.com/ と :smile: と脚注[^1]。",
+            "",
+            "| 名前 | 数 |",
+            "|:--|--:|",
+            "| りんご | 3 |",
+            "",
+            "- [x] 済み",
+            "- [ ] まだ",
+            "",
+            "> [!NOTE]",
+            "> メモ",
+            "",
+            "式 $a^2 + b^2 = c^2$",
+            "",
+            "$$",
+            "x = \frac{1}{2}",
+            "$$",
+            "",
+            "```mermaid",
+            "flowchart LR",
+            "  A --> B",
+            "```",
+            "",
+            "```vb",
+            "Dim a As Integer = 1",
+            "```",
+            "",
+            "<details><summary>折りたたみ</summary><p style=""text-align: center"">中身</p></details>",
+            "",
+            "[^1]: 脚注の本文"})
+
+        ''' <summary>
+        ''' 見本の文書を変換して捨てる（M2-19a）。起動後の最初の変換は JIT のために遅い（技術検証 T1 の M0-08。100KB の初回で約 200ms。2 回目からは数 ms）ので、
+        ''' 起動後のアイドルのときに、作業のスレッドで呼んでおく（UI スレッドからは呼ばない）。
+        ''' </summary>
+        Public Shared Sub WarmUp()
+            ToSafeHtml(WarmUpSample, Nothing, allowExternalImages:=False)
+        End Sub
+
+        ''' <summary>
         ''' 先頭の YAML フロントマターを、折りたためるメタ情報として出す（02 §7.5、M2-13）。中身は YAML のコードとして、エスケープして出す
         ''' （区切りの <c>---</c> は含めない）。閉じた状態で出す。中身が空なら何も出さない。
         ''' </summary>

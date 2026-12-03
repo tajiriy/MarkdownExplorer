@@ -311,6 +311,8 @@ WebView2 の構成:
 | キー操作 | Esc は常にアクセラレータとして WebView2 からホストへ回ってくる。`AcceleratorKeyPressed` はウィンドウ表示のモードでは同期で呼ばれ、その間はプロセスをまたぐ COM の呼び出し（ダイアログ・シェル）が失敗するので、ホストは `Handled` を立てるだけにし、処理は `BeginInvoke` で後に回す。`AreBrowserAcceleratorKeysEnabled = False` にして、ブラウザ既定のキー（Ctrl+F、Ctrl+P の印刷、F5・Ctrl+R の再読み込み、Ctrl+± のズーム、開発者ツールなど）を止める。アプリのショートカットは、WinForms の WebView2 コントロールが `AcceleratorKeyPressed` を `KeyDown` として回してくるので、そこで受け取ってホスト側の処理に回し、WebView2 にフォーカスがあってもアプリのキー操作が効くようにする（フォームの `ProcessCmdKey` には来ない。ショートカットの処理は 1 か所にまとめ、`ProcessCmdKey` と `WebView.KeyDown` の両方から呼ぶ。技術検証 T1）。回すのは 03 §5 の規則で「ウィンドウのどこでも効く」キーだけで、文字の選択・コピー・スクロールなどは WebView2 の中の動作のままにする。マウスのサイドボタンもホストの戻る／進むに回す（ページのスクリプトで受ける。WebView2 の上のサイドボタンは、ホストの `WM_APPCOMMAND` には来ない。M2-04）。ズームはホストが `ZoomFactor` を設定して行う（Ctrl + ホイールは `IsZoomControlEnabled` を無効にし、JavaScript で受けてホストへ送る） |
 
 - テーマ: ページの CSS は `prefers-color-scheme` でライト／ダークを切り替える（本文は github-markdown-css のライトとダークを持つ版、本文の外〔背景・知らせ・スクロールバー〕は app.css の CSS 変数）。ホストは設定（ライト／ダーク／OS の設定に従う）を、WebView2 のプロファイルの `PreferredColorScheme`（Light／Dark／Auto）として渡す（`WebViewGuard.ApplyTheme`。プロファイルの設定なので、プレビュー・ビューワのすべての WebView2 に効く。M2-20）。Mermaid のテーマも `prefers-color-scheme` に連動させる。
+- 空打ち（M2-19a）: 起動後の最初の表示を待たせないように、プレビューの WebView2 を用意したら、変換（`MarkdownConverter.WarmUp`。見本の文書を変換して捨てる）を作業のスレッドで 1 回だけ行う（アプリで 1 回）。ページは読み込んだ後のアイドルのときに、見本を見えない入れ物に描いて捨てる（レイアウト・字体・強調表示・数式）。図（Mermaid）は大きいので空打ちでは読み込まない。
+- 表示の時間（M2-19a）: 本文のメッセージに番号を付け、ページは描いた後の次のフレームで時間（本文・数式）を返す。ホストは、読み込み・変換・ページの時間と合計を Debug の記録に残す（01 §7.1 の測り方。図は本文を描いた後の次のフレーム〔ページが見えないときは 100 ms〕で描き始め、描き終えた時間を別に記録する）。
 
 ### 7.1 リンク・資源の許可規則
 

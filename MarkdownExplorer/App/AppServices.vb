@@ -58,6 +58,26 @@ Friend NotInheritable Class AppServices
 
     Private Shared ReadOnly PreviewReadsHolder As New Lazy(Of ReadGate)(Function() New ReadGate(LocationProbe.OpenTimeout))
 
+    Private Shared _converterWarmedUp As Integer
+
+    ''' <summary>
+    ''' Markdown の変換を空打ちする（M2-19a。起動後の最初の変換の JIT を、最初の表示の前に済ませる。技術検証 T1 の M0-08）。アプリで 1 回だけ、作業のスレッドで行う
+    ''' （待たない）。失敗しても表示には響かないので、記録だけにする。
+    ''' </summary>
+    Friend Shared Sub WarmUpConverter()
+        If Threading.Interlocked.Exchange(_converterWarmedUp, 1) <> 0 Then Return
+        Task.Run(Sub()
+                     Try
+                         Dim started As Long = Stopwatch.GetTimestamp()
+                         Core.Documents.MarkdownConverter.WarmUp()
+                         Log.Write(LogLevel.Debug, "変換を空打ちした（" & Math.Round(RenderTiming.Since(started)).ToString(Globalization.CultureInfo.InvariantCulture) & " ms）")
+                     Catch ex As Exception
+                         ' 想定外（見本の変換は失敗しないはず）。記録して続ける（作業のスレッドの外へ出さない）
+                         Log.Write(LogLevel.Error, "変換を空打ちできなかった", ex)
+                     End Try
+                 End Sub)
+    End Sub
+
     ''' <summary>名前索引のサービス（<see cref="StartIndex"/> の前は Nothing。索引は、読み込みが済むまで <see cref="IndexService.Store"/> が Nothing）。</summary>
     Friend Shared ReadOnly Property Index As IndexService
         Get

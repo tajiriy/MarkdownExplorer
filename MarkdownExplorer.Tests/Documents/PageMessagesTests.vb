@@ -30,6 +30,46 @@ Public Class PageMessagesTests
         Next
     End Sub
 
+    ''' <summary>本文に番号を付けられる（M2-19a）。付けないとき（0 以下）は番号の項目を書かない。</summary>
+    <TestMethod>
+    Public Sub NumbersRenderMessages()
+        Dim numbered As JObject = JObject.Parse(PageMessages.Render("<p>a</p>", 7))
+        Assert.AreEqual(7, CInt(numbered("sequence")))
+        Assert.AreEqual("<p>a</p>", CStr(numbered("html")))
+        Assert.IsNull(JObject.Parse(PageMessages.Render("<p>a</p>"))("sequence"))
+        Assert.IsNull(JObject.Parse(PageMessages.Render("<p>a</p>", 0))("sequence"))
+    End Sub
+
+    ''' <summary>ページからの表示の時間の報告を読む（M2-19a）。番号のないもの・種類の違うものは Nothing。時間・数の型の違い・負の値は 0。</summary>
+    <TestMethod>
+    Public Sub ReadsPageReports()
+        Dim painted As PageReport = PageMessages.ReadReport("{""type"":""painted"",""sequence"":3,""pageMs"":12.5,""bodyMs"":4,""mathMs"":1.25}")
+        Assert.AreEqual("painted", painted.Kind)
+        Assert.AreEqual(3, painted.Sequence)
+        Assert.AreEqual(12.5, painted.PageMilliseconds)
+        Assert.AreEqual(4.0, painted.BodyMilliseconds)
+        Assert.AreEqual(1.25, painted.MathMilliseconds)
+        Assert.AreEqual(0, painted.Count)
+        Dim diagrams As PageReport = PageMessages.ReadReport("{""type"":""diagrams"",""sequence"":3,""pageMs"":300,""count"":2}")
+        Assert.AreEqual("diagrams", diagrams.Kind)
+        Assert.AreEqual(2, diagrams.Count)
+        ' 型の違い・負の値・大きすぎる数は 0
+        Dim odd As PageReport = PageMessages.ReadReport("{""type"":""painted"",""sequence"":1,""pageMs"":""9"",""bodyMs"":-1,""mathMs"":null,""count"":99999999999}")
+        Assert.AreEqual(0.0, odd.PageMilliseconds)
+        Assert.AreEqual(0.0, odd.BodyMilliseconds)
+        Assert.AreEqual(0.0, odd.MathMilliseconds)
+        Assert.AreEqual(0, odd.Count)
+        ' 有限でない数（JSON の読み取りが受けるなら 0、受けないなら報告ごと捨てる。どちらでも例外にしない）
+        Dim huge As PageReport = PageMessages.ReadReport("{""type"":""painted"",""sequence"":1,""pageMs"":1e400}")
+        If huge IsNot Nothing Then Assert.AreEqual(0.0, huge.PageMilliseconds)
+        ' 番号がない・正でない・整数でない・大きすぎる、種類が違う、形が崩れている
+        For Each json As String In {"{""type"":""painted""}", "{""type"":""painted"",""sequence"":0}", "{""type"":""painted"",""sequence"":1.5}",
+                                    "{""type"":""painted"",""sequence"":""1""}", "{""type"":""painted"",""sequence"":4294967296}",
+                                    "{""type"":""ready"",""sequence"":1}", "{type:", Nothing}
+            Assert.IsNull(PageMessages.ReadReport(json), If(json, "(Nothing)"))
+        Next
+    End Sub
+
     ''' <summary>CSP の違反の報告を、記録の 1 行にする（M2-21）。ページは信頼しないので、長さを区切り、制御文字を除き、型の違う項目は使わない。</summary>
     <TestMethod>
     Public Sub DescribesCspViolations()

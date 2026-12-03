@@ -1,11 +1,13 @@
-﻿Imports MarkdownExplorer.Core.Documents
+﻿Imports System.Globalization
+Imports MarkdownExplorer.Core.Documents
 Imports MarkdownExplorer.Core.Logging
 Imports Microsoft.Web.WebView2.Core
 
 ''' <summary>
 ''' プレビュー・ビューワのページ（<c>Assets/web/template.html</c>・<c>app.js</c>）とのやり取り（04 §7、M2-19）。本文・知らせをページへ送る。
 ''' ページの準備ができた（<c>ready</c>）ときは、最後に送った内容を送り直す（最初の読み込みと、描画のプロセスが止まって読み直した後。M2-03）。
-''' ページからのメッセージは、送り元がアプリの資産のときだけ受け付ける（04 §7）。UI スレッドで使う。
+''' ページからのメッセージは、送り元がアプリの資産のときだけ受け付ける（04 §7）。本文の表示にかかった時間を Debug の記録に残す（01 §7.1。M2-19a）。
+''' UI スレッドで使う。
 ''' </summary>
 Friend NotInheritable Class MarkdownPage
 
@@ -14,6 +16,15 @@ Friend NotInheritable Class MarkdownPage
 
     ''' <summary>最後に送った内容（ページの準備ができたときに送り直す）。</summary>
     Private _current As String
+
+    ''' <summary>最後に送った本文の番号（ページの時間の報告と突き合わせる）。</summary>
+    Private _sequence As Integer
+
+    ''' <summary>最後に送った本文の時間の記録（まだ描き終えていない分）。</summary>
+    Private _timing As RenderTiming
+
+    ''' <summary>ページの準備ができた（ready）ことが、一度でもあったか。</summary>
+    Private _readyReceived As Boolean
 
     ''' <param name="core">ページを表示する WebView2（守り〔<see cref="WebViewGuard"/>〕を付けたもの）。</param>
     ''' <param name="name">記録に書く名前（「プレビュー」など）。</param>
@@ -24,18 +35,22 @@ Friend NotInheritable Class MarkdownPage
         AddHandler core.WebMessageReceived, AddressOf OnWebMessageReceived
     End Sub
 
-    ''' <summary>本文（サニタイズ済みの HTML）を出す。</summary>
-    Friend Sub Show(html As String)
-        Post(PageMessages.Render(html))
+    ''' <summary>本文（サニタイズ済みの HTML）を出す。timing を渡すと、描き終えたときに時間を Debug の記録に残す。</summary>
+    Friend Sub Show(html As String, Optional timing As RenderTiming = Nothing)
+        _sequence = If(_sequence = Integer.MaxValue, 1, _sequence + 1)
+        _timing = timing
+        Post(PageMessages.Render(html, _sequence))
     End Sub
 
     ''' <summary>表示できないときの知らせを出す（文字だけ）。</summary>
     Friend Sub ShowNotice(text As String)
+        _timing = Nothing
         Post(PageMessages.Notice(text))
     End Sub
 
     ''' <summary>何も出さない。</summary>
     Friend Sub Clear()
+        _timing = Nothing
         Post(PageMessages.Clear())
     End Sub
 
@@ -59,16 +74,78 @@ Friend NotInheritable Class MarkdownPage
     Private Sub OnWebMessageReceived(sender As Object, e As CoreWebView2WebMessageReceivedEventArgs)
         ' アプリの資産のページからのメッセージだけを受け付ける（表示中の PDF など、ほかのページからは受けない。04 §7）
         If e.Source Is Nothing OrElse Not e.Source.StartsWith(VirtualHosts.AppOrigin, StringComparison.OrdinalIgnoreCase) Then Return
-        Select Case PageMessages.KindOf(e.WebMessageAsJson)
+        Dim json As String = e.WebMessageAsJson
+        Select Case PageMessages.KindOf(json)
             Case "ready"
+                ' 2 回目からの ready は、描画のプロセスを読み直した後（送り直した本文の時間は、読み直しを含むので記録しない）
+                If _readyReceived Then _timing = Nothing
+                _readyReceived = True
                 If _current IsNot Nothing Then Send(_current)
             Case "csp"
                 ' CSP で止めたもの（同梱のライブラリが CSP に触れていないかを確かめるため。ページが本文 1 つにつき 10 件までに区切る。M2-21）
-                Dim violation As String = PageMessages.DescribeCspViolation(e.WebMessageAsJson)
+                Dim violation As String = PageMessages.DescribeCspViolation(json)
                 If violation IsNot Nothing Then AppServices.Log.Write(LogLevel.Warning, _name & ": CSP で止めた: " & violation)
+            Case "painted", "diagrams"
+                RecordTiming(PageMessages.ReadReport(json))
             Case Else
                 ' リンクのクリックなどは M2-26
         End Select
     End Sub
+
+    ''' <summary>
+    ''' 表示の時間を Debug の記録に残す（01 §7.1 の「Markdown プレビュー」。始点は読み込みの前、終点はページが本文を描いた後の次のフレーム。数式は内訳に、
+    ''' 図は別に書く）。今の本文の報告だけを使い、同じ本文は 1 回だけ書く（描画のプロセスを読み直した後の送り直しでは書かない。ready で時間の記録を捨てる）。
+    ''' </summary>
+    Private Sub RecordTiming(report As PageReport)
+        Dim timing As RenderTiming = _timing
+        If report Is Nothing OrElse timing Is Nothing OrElse report.Sequence <> _sequence Then Return
+        If report.Kind = "painted" Then
+            If timing.PaintedRecorded Then Return
+            timing.PaintedRecorded = True
+            Dim total As Double = timing.ElapsedMilliseconds()
+            AppServices.Log.Write(LogLevel.Debug, String.Format(CultureInfo.InvariantCulture,
+                "{0}: 表示した（合計 {1:0} ms。読み込み {2:0}、変換 {3:0}、ページ {4:0}〔本文 {5:0}・数式 {6:0}〕）: {7}",
+                _name, total, timing.ReadMilliseconds, timing.ConvertMilliseconds, report.PageMilliseconds, report.BodyMilliseconds, report.MathMilliseconds, timing.Label))
+        Else
+            If timing.DiagramsRecorded Then Return
+            timing.DiagramsRecorded = True
+            AppServices.Log.Write(LogLevel.Debug, String.Format(CultureInfo.InvariantCulture,
+                "{0}: 図を描いた（{1} 個。本文を受け取ってから {2:0} ms）: {3}", _name, report.Count, report.PageMilliseconds, timing.Label))
+        End If
+    End Sub
+
+End Class
+
+''' <summary>本文の表示の時間の記録（<see cref="MarkdownPage.Show"/> に渡す。M2-19a）。</summary>
+Friend NotInheritable Class RenderTiming
+
+    Private ReadOnly _started As Long
+
+    ''' <param name="label">記録に書く名前（文書のパス）。</param>
+    ''' <param name="started">始めた時刻（<see cref="Stopwatch.GetTimestamp"/>）。</param>
+    ''' <param name="readMilliseconds">読み込みの時間。</param>
+    ''' <param name="convertMilliseconds">変換・書き換え・サニタイズの時間。</param>
+    Friend Sub New(label As String, started As Long, readMilliseconds As Double, convertMilliseconds As Double)
+        Me.Label = label
+        _started = started
+        Me.ReadMilliseconds = readMilliseconds
+        Me.ConvertMilliseconds = convertMilliseconds
+    End Sub
+
+    Friend ReadOnly Property Label As String
+    Friend ReadOnly Property ReadMilliseconds As Double
+    Friend ReadOnly Property ConvertMilliseconds As Double
+    Friend Property PaintedRecorded As Boolean
+    Friend Property DiagramsRecorded As Boolean
+
+    ''' <summary>始めてからの時間（ミリ秒）。</summary>
+    Friend Function ElapsedMilliseconds() As Double
+        Return (Stopwatch.GetTimestamp() - _started) * 1000.0 / Stopwatch.Frequency
+    End Function
+
+    ''' <summary>start から今までの時間（ミリ秒）。</summary>
+    Friend Shared Function Since(start As Long) As Double
+        Return (Stopwatch.GetTimestamp() - start) * 1000.0 / Stopwatch.Frequency
+    End Function
 
 End Class

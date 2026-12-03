@@ -5,17 +5,63 @@ Namespace Documents
 
     ''' <summary>
     ''' プレビュー・ビューワのページ（<c>Assets/web/app.js</c>）とホストの間のメッセージ（JSON。04 §7、M2-19）。ホストからは <c>render</c>（本文の HTML）・
-    ''' <c>notice</c>（知らせの文字）・<c>clear</c>、ページからは <c>ready</c>（準備ができた）・<c>csp</c>（CSP で止めたもの。M2-21）を送る。
+    ''' <c>notice</c>（知らせの文字）・<c>clear</c>、ページからは <c>ready</c>（準備ができた）・<c>csp</c>（CSP で止めたもの。M2-21）・<c>painted</c>・
+    ''' <c>diagrams</c>（表示の時間。M2-19a）を送る。
     ''' </summary>
     Public NotInheritable Class PageMessages
 
         Private Sub New()
         End Sub
 
-        ''' <summary>本文（サニタイズ済みの HTML）を出す。</summary>
-        Public Shared Function Render(html As String) As String
+        ''' <summary>
+        ''' 本文（サニタイズ済みの HTML）を出す。sequence（1 以上）を付けると、ページは描いた後に同じ番号で <c>painted</c>（図を描き終えたら <c>diagrams</c>）を
+        ''' 返す（表示の時間を測るため。M2-19a）。
+        ''' </summary>
+        Public Shared Function Render(html As String, Optional sequence As Integer = 0) As String
             If html Is Nothing Then Throw New ArgumentNullException(NameOf(html))
-            Return Serialize(New JObject From {{"type", "render"}, {"html", html}})
+            Dim message As New JObject From {{"type", "render"}, {"html", html}}
+            If sequence > 0 Then message("sequence") = sequence
+            Return Serialize(message)
+        End Function
+
+        ''' <summary>
+        ''' ページからの表示の時間の報告（<c>painted</c>・<c>diagrams</c>。M2-19a）を読む。種類が違う・形が崩れている・番号がないときは Nothing。
+        ''' ページは信頼しないので、時間は有限の 0 以上の数だけを受け（ほかは 0）、数は 0 以上の整数だけを受ける。
+        ''' </summary>
+        Public Shared Function ReadReport(json As String) As PageReport
+            Dim kind As String = KindOf(json)
+            If kind <> "painted" AndAlso kind <> "diagrams" Then Return Nothing
+            Dim message As JObject = DirectCast(JToken.Parse(json), JObject)
+            Dim sequence As JValue = TryCast(message("sequence"), JValue)
+            If sequence Is Nothing OrElse Not TypeOf sequence.Value Is Long Then Return Nothing
+            Dim number As Long = DirectCast(sequence.Value, Long)
+            If number < 1 OrElse number > Integer.MaxValue Then Return Nothing
+            Return New PageReport(kind, CInt(number), Milliseconds(message, "pageMs"), Milliseconds(message, "bodyMs"), Milliseconds(message, "mathMs"), Count(message, "count"))
+        End Function
+
+        ''' <summary>時間の項目（ミリ秒）。数でない・有限でない・負のときは 0。</summary>
+        Private Shared Function Milliseconds(message As JObject, name As String) As Double
+            Dim value As JValue = TryCast(message(name), JValue)
+            If value Is Nothing Then Return 0
+            Dim result As Double
+            If TypeOf value.Value Is Double Then
+                result = DirectCast(value.Value, Double)
+            ElseIf TypeOf value.Value Is Long Then
+                result = DirectCast(value.Value, Long)
+            Else
+                Return 0
+            End If
+            If Double.IsNaN(result) OrElse Double.IsInfinity(result) OrElse result < 0 Then Return 0
+            Return result
+        End Function
+
+        ''' <summary>数の項目。0 以上の整数（Integer に収まるもの）でないときは 0。</summary>
+        Private Shared Function Count(message As JObject, name As String) As Integer
+            Dim value As JValue = TryCast(message(name), JValue)
+            If value Is Nothing OrElse Not TypeOf value.Value Is Long Then Return 0
+            Dim number As Long = DirectCast(value.Value, Long)
+            If number < 0 OrElse number > Integer.MaxValue Then Return 0
+            Return CInt(number)
         End Function
 
         ''' <summary>表示できないときの知らせ（文字だけ。ページは HTML として解釈しない）を出す。</summary>
@@ -82,6 +128,38 @@ Namespace Documents
         Private Shared Function Serialize(message As JObject) As String
             Return message.ToString(Formatting.None)
         End Function
+
+    End Class
+
+    ''' <summary>ページからの表示の時間の報告（<see cref="PageMessages.ReadReport"/>。M2-19a）。</summary>
+    Public NotInheritable Class PageReport
+
+        Friend Sub New(kind As String, sequence As Integer, pageMilliseconds As Double, bodyMilliseconds As Double, mathMilliseconds As Double, count As Integer)
+            Me.Kind = kind
+            Me.Sequence = sequence
+            Me.PageMilliseconds = pageMilliseconds
+            Me.BodyMilliseconds = bodyMilliseconds
+            Me.MathMilliseconds = mathMilliseconds
+            Me.Count = count
+        End Sub
+
+        ''' <summary><c>painted</c>（本文を描いた後の次のフレーム）か <c>diagrams</c>（図を描き終えた）。</summary>
+        Public ReadOnly Property Kind As String
+
+        ''' <summary>本文の番号（<see cref="PageMessages.Render"/> で付けたもの）。</summary>
+        Public ReadOnly Property Sequence As Integer
+
+        ''' <summary>ページが本文を受け取ってからの時間（painted は描いた後の次のフレームまで、diagrams は図を描き終えるまで）。</summary>
+        Public ReadOnly Property PageMilliseconds As Double
+
+        ''' <summary>本文の差し込みと、コードの強調表示の時間（painted だけ）。</summary>
+        Public ReadOnly Property BodyMilliseconds As Double
+
+        ''' <summary>数式の描画の時間（painted だけ）。</summary>
+        Public ReadOnly Property MathMilliseconds As Double
+
+        ''' <summary>描いた図の数（diagrams だけ）。</summary>
+        Public ReadOnly Property Count As Integer
 
     End Class
 

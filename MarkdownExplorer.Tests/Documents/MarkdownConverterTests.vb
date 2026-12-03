@@ -312,4 +312,16 @@ Public Class MarkdownConverterTests
         Assert.ThrowsExactly(Of ArgumentNullException)(Function() MarkdownConverter.Render(Nothing))
     End Sub
 
+    ''' <summary>空打ち（M2-19a）。見本は変換・書き換え・サニタイズの主な経路を通り、例外にならない。</summary>
+    <TestMethod>
+    Public Sub WarmUpSampleCoversMainPaths()
+        MarkdownConverter.WarmUp()
+        Dim html As String = MarkdownConverter.ToSafeHtml(MarkdownConverter.WarmUpSample, Nothing, allowExternalImages:=False)
+        For Each expected As String In {"front-matter", "<h1", "<strong>", "<del>", "<code>", "https://example.com/", Char.ConvertFromUtf32(&H1F604), "footnote-ref",
+                                        "<table", "type=""checkbox""", "markdown-alert-note", "<span class=""math""", "<div class=""math""", "<pre class=""mermaid""",
+                                        "language-vb", "<details>", "text-align: center"}
+            StringAssert.Contains(html, expected)
+        Next
+    End Sub
+
 End Class
