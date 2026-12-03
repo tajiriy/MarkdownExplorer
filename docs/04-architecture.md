@@ -350,6 +350,7 @@ WebView2 の構成:
 | URL（URL の書き換えの後に判定する） | `href`: `#`、`https://file.mdexplorer.example/`、`http:`、`https:`、`mailto:`／`src`: `https://file.mdexplorer.example/`、`https://app.mdexplorer.example/`、`data:image/…`、それ以外の `https:`（外部画像の設定で許可したとき） |
 
 - 上記以外のタグ・属性（`script`、`style` 要素、`iframe`、`object`、`embed`、`form`、`on` で始まるイベント属性など）は除去する。
+- 本文の `id`（見出し ID を含む）には、GitHub と同じく接頭辞 `user-content-` を付ける（テンプレートの要素の `id` とぶつかって目次などが壊れること、`window.名前` で要素を引くコードが本文の要素で差し替えられること〔DOM clobbering〕を防ぐ）。`#見出し` へのリンクは、テンプレートのスクリプトが接頭辞付きの `id` に読み替える。テンプレートのスクリプトは、名前付きのグローバル（`window.名前`）に頼らない。
 - SVG ファイルのプレビューは `<img>` で表示し、文書として直接開かない（SVG 内のスクリプトを動かさないため）。
 - Mermaid は `securityLevel: 'strict'`（既定）で使う。
 
