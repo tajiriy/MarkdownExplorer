@@ -456,27 +456,72 @@ Public Class HostForm
 
     ''' <summary>
     ''' 保存してからホストを閉じる。保存は UI スレッドの外で行い、その間もメッセージのループを回す（2 つ目の起動の要求を受けられるように）。
-    ''' 保存の間に新しいウィンドウが開いたら、閉じるのを取りやめる。ログオフ・シャットダウンのときは、待たずに同期で保存する（04 §10）。
+    ''' 保存の間に新しいウィンドウが開いたら、閉じるのを取りやめる（M2-58）。保存を終えたら、すでに届いている起動要求を先に受けてから閉じる
+    ''' （<see cref="CloseAfterSave"/>）。ログオフ・シャットダウンのときは、待たずに同期で保存して閉じる（04 §10）。
     ''' </summary>
     Private Async Sub SaveAndClose(shuttingDown As Boolean)
         If shuttingDown Then
             AppServices.SaveSettings()
             AppServices.SaveIndex()
-        Else
-            Try
-                Await Task.WhenAll(AppServices.SaveSettingsAsync(), AppServices.SaveIndexAsync())
-            Catch ex As Exception
-                AppServices.Log.Write(LogLevel.Error, "終了時の保存の途中で想定外のエラー", ex)
-            End Try
-            If _windows.Count > 0 OrElse _launchesInProgress > 0 Then
-                ' 起動の引数を確かめている途中なら、開き終えたところで（開けなければ、もう一度保存して）終える
-                AppServices.Log.Write(LogLevel.Info, "保存の間にウィンドウが開いたので、終了を取りやめる")
-                Return
-            End If
+            If Not IsDisposed Then Close()
+            Return
         End If
+        Try
+#If DEBUG Then
+            Await DebugSaveDelay()
+#End If
+            Dim saving As Task = Task.WhenAll(AppServices.SaveSettingsAsync(), AppServices.SaveIndexAsync())
+            _pendingSave = saving
+            Await saving
+        Catch ex As Exception
+            AppServices.Log.Write(LogLevel.Error, "終了時の保存の途中で想定外のエラー", ex)
+        End Try
         ' 保存の間に、ほかの経路（2 本目の保存）で閉じていることがある
-        If Not IsDisposed Then Close()
+        If IsDisposed Then Return
+        If _windows.Count > 0 OrElse _launchesInProgress > 0 Then
+            ' 起動の引数を確かめている途中なら、開き終えたところで（開けなければ、もう一度保存して）終える
+            AppServices.Log.Write(LogLevel.Info, "保存の間にウィンドウが開いたので、終了を取りやめる")
+            Return
+        End If
+        ' すでに届いている起動要求（メッセージの列で、この後に回したものより前にある）を先に受けてから閉じる
+        BeginInvoke(New Action(AddressOf CloseAfterSave))
     End Sub
+
+    ''' <summary>終了時の保存（<see cref="SaveAndClose"/>）。待っている間に外から閉じる要求が届いたら、終わるのを待ってから閉じる（保存を途中で打ち切らない）。</summary>
+    Private _pendingSave As Task
+
+    ''' <summary>外から閉じる要求で、終了時の保存の終わりを待つ時間の上限（保存は UI スレッドの外で進むので、ここで待っても固まらない）。</summary>
+    Private Shared ReadOnly PendingSaveTimeout As TimeSpan = TimeSpan.FromSeconds(10)
+
+    ''' <summary>
+    ''' 保存を終えた後に閉じる（M2-58）。保存を終えるまでに届いて、まだ受けていなかった起動要求でウィンドウが開いた（開こうとしている）なら、取りやめる。
+    ''' これより後に届いた起動要求は、受け取れずに失われることがある（04 §10。技術検証 T8 の M0-34）。
+    ''' </summary>
+    Private Sub CloseAfterSave()
+        If IsDisposed Then Return
+        If _windows.Count > 0 OrElse _launchesInProgress > 0 Then
+            AppServices.Log.Write(LogLevel.Info, "保存の後に届いた起動要求でウィンドウが開いたので、終了を取りやめる")
+            Return
+        End If
+        Close()
+    End Sub
+
+#If DEBUG Then
+    ''' <summary>
+    ''' 動作確認用（Debug ビルドだけ）: 環境変数 MDEXPLORER_DEBUG_SAVE_DELAY（ミリ秒）の間、終了時の保存を遅らせる（保存の間に届いた起動要求で、終了を
+    ''' 取りやめることを確かめる。M2-58）。
+    ''' </summary>
+    Private Shared Function DebugSaveDelay() As Task
+        Dim text As String = Environment.GetEnvironmentVariable("MDEXPLORER_DEBUG_SAVE_DELAY")
+        Dim milliseconds As Integer
+        If String.IsNullOrEmpty(text) OrElse Not Integer.TryParse(text, Globalization.NumberStyles.Integer, Globalization.CultureInfo.InvariantCulture, milliseconds) OrElse
+           milliseconds <= 0 Then
+            Return Task.CompletedTask
+        End If
+        AppServices.Log.Write(LogLevel.Debug, "動作確認用: 終了時の保存を " & milliseconds.ToString(Globalization.CultureInfo.InvariantCulture) & " ms 遅らせる")
+        Return Task.Delay(milliseconds)
+    End Function
+#End If
 
     ''' <summary>
     ''' 外からホストへ直接閉じる要求が届いたとき（タスク マネージャーの「タスクの終了」など）は、見えるウィンドウを先に閉じる
@@ -484,6 +529,16 @@ Public Class HostForm
     ''' ログオフ・シャットダウンでは、各ウィンドウにも OS から閉じる要求が届くので、ここでは閉じない。
     ''' </summary>
     Protected Overrides Sub OnFormClosing(e As FormClosingEventArgs)
+        ' 終了時の保存を待っている間に外から閉じる要求が届いた（タスク マネージャーの「タスクの終了」など）。保存を途中で打ち切らないよう、終わるのを待つ
+        ' （保存のスレッドは UI スレッドを待たないので、ここで待ってよい。失敗は SaveAndClose が記録する）
+        Dim saving As Task = _pendingSave
+        If saving IsNot Nothing AndAlso Not saving.IsCompleted Then
+            Try
+                If Not saving.Wait(PendingSaveTimeout) Then AppServices.Log.Write(LogLevel.Warning, "終了時の保存が時間内に終わらないまま閉じる")
+            Catch ex As AggregateException
+                ' SaveAndClose が記録する
+            End Try
+        End If
         If _windows.Count > 0 AndAlso e.CloseReason <> CloseReason.WindowsShutDown Then
             _closingWindows = True
             Try
