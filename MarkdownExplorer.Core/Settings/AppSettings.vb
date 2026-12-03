@@ -286,6 +286,15 @@ Namespace Settings
         ''' </summary>
         Public Property CustomCss As String
 
+        ''' <summary>
+        ''' ビューワの本文のフォント（名前を 1 つ。02 §10・03 §4。M2-46a）。空なら既定（ページの CSS のまま）。名前のフォントがないときは、ゴシック体になる。
+        ''' プレビューには効かない。設定の画面は M3-39。
+        ''' </summary>
+        Public Property FontFamily As String
+
+        ''' <summary>ビューワの本文の文字サイズ（px。8〜72 に収める。M2-46a）。Nothing なら既定（16px）。プレビューには効かない。</summary>
+        Public Property FontSize As Integer?
+
         ''' <summary>この版が知らない項目（そのまま書き戻す）。</summary>
         <JsonExtensionData>
         Public Property Unknown As IDictionary(Of String, JToken)

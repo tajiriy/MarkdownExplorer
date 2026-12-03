@@ -42,6 +42,14 @@ Public Class SettingsTests
         Assert.IsNull(New AppSettings().Viewer.CustomCss)
         settings.Viewer.CustomCss = "C:\styles\a.css"
         Assert.AreEqual("C:\styles\a.css", SettingsSerializer.Deserialize(SettingsSerializer.Serialize(settings)).Viewer.CustomCss)
+        ' フォント・文字サイズ（M2-46a）。既定は使わない
+        Assert.IsNull(New AppSettings().Viewer.FontFamily)
+        Assert.IsFalse(New AppSettings().Viewer.FontSize.HasValue)
+        settings.Viewer.FontFamily = "BIZ UDPゴシック"
+        settings.Viewer.FontSize = 18
+        Dim fonts As AppSettings = SettingsSerializer.Deserialize(SettingsSerializer.Serialize(settings))
+        Assert.AreEqual("BIZ UDPゴシック", fonts.Viewer.FontFamily)
+        Assert.AreEqual(18, fonts.Viewer.FontSize.Value)
     End Sub
 
     ''' <summary>外部の画像の読み込み（M2-28。05 §3 の Q8）。既定はビューワでは読み込み、プレビューでは読み込まない。書いて読み戻せる。</summary>

@@ -208,12 +208,17 @@ Public Class ViewerForm
         End Try
     End Sub
 
-    ''' <summary>独自 CSS（設定のファイル）を読んで、本文のページに差し込む（M2-46。読めなければ、ステータスバーに出す）。</summary>
+    ''' <summary>
+    ''' 本文のフォント・文字サイズ（設定。M2-46a）と、独自 CSS（設定のファイル。M2-46）を、本文のページに差し込む。フォント・文字サイズはすぐに当て、独自 CSS は
+    ''' 読めたら後ろに足す（独自 CSS で上書きできる）。独自 CSS を読めなければ、ステータスバーに出す。
+    ''' </summary>
     Private Async Sub ApplyUserStyle()
         Try
+            Dim fontCss As String = ViewerFont.ToCss(AppServices.Settings.Viewer.FontFamily, AppServices.Settings.Viewer.FontSize)
+            If fontCss.Length > 0 Then _page.SetStyle(fontCss)
             Dim style As UserStyleRead = Await UserStyles.LoadAsync("ビューワ")
             If style Is Nothing OrElse IsDisposed OrElse _page Is Nothing Then Return
-            If style.Css IsNot Nothing Then _page.SetStyle(style.Css)
+            If style.Css IsNot Nothing Then _page.SetStyle(If(fontCss.Length > 0, fontCss & vbLf, "") & style.Css)
             If style.Problem IsNot Nothing Then MessageLabel.Text = "独自 CSS を読めませんでした（" & style.Problem & "）"
         Catch ex As Exception
             ' 想定外（記録して、独自 CSS なしで続ける。Async Sub の外へ出さない）
