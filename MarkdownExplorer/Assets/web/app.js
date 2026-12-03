@@ -225,6 +225,51 @@
     scrollKeeper = null;
   }
 
+  // ファイル情報（02 §6.1。M2-30）。大きいアイコン・名前・種類・大きさ・更新日時・場所と、添える文、「開く」ボタン。すべて DOM で作り、文字は textContent で
+  // 入れる。アイコンは PNG の data: URL の形のときだけ出す。「開く」はホストへ送り、何を開くかはホストが決める
+  const IconPattern = /^data:image\/png;base64,[A-Za-z0-9+/=]+$/;
+  function renderFileInfo(message) {
+    const text = function (value) { return typeof value === 'string' ? value : ''; };
+    const icon = text(message.icon);
+    if (IconPattern.test(icon)) {
+      const image = document.createElement('img');
+      image.className = 'file-info-icon';
+      image.alt = '';
+      image.src = icon;
+      content.appendChild(image);
+    }
+    const name = document.createElement('div');
+    name.className = 'file-info-name';
+    name.textContent = text(message.name);
+    content.appendChild(name);
+    const list = document.createElement('dl');
+    const rows = [['種類', text(message.typeName)], ['大きさ', text(message.size)], ['更新日時', text(message.modified)], ['場所', text(message.location)]];
+    for (let i = 0; i < rows.length; i++) {
+      if (!rows[i][1]) continue;
+      const term = document.createElement('dt');
+      term.textContent = rows[i][0];
+      const value = document.createElement('dd');
+      value.textContent = rows[i][1];
+      list.appendChild(term);
+      list.appendChild(value);
+    }
+    content.appendChild(list);
+    if (text(message.note)) {
+      const note = document.createElement('p');
+      note.className = 'file-info-note';
+      note.textContent = text(message.note);
+      content.appendChild(note);
+    }
+    if (message.canOpen === true) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'file-info-open';
+      button.textContent = '開く';
+      button.addEventListener('click', function () { window.chrome.webview.postMessage({ type: 'open' }); });
+      content.appendChild(button);
+    }
+  }
+
   // 描いた後の次のフレーム（requestAnimationFrame の後の setTimeout）で callback を 1 回だけ呼ぶ。ページが見えないとき（最小化など）はフレームが
   // 来ないので、100 ms で呼ぶ（図を描き始められるように）
   function afterNextPaint(callback) {
@@ -331,6 +376,13 @@
         });
         break;
       }
+      case 'fileinfo':
+        // ファイル情報（02 §6.1。M2-30）。項目は文字として出す（HTML として解釈しない）
+        content.className = 'file-info';
+        content.textContent = '';
+        renderFileInfo(message);
+        window.scrollTo(0, 0);
+        break;
       case 'notice':
         // 表示できないときの知らせ（文字だけ。HTML として解釈しない）
         content.className = 'notice';

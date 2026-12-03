@@ -1,6 +1,7 @@
 ﻿Imports System.Globalization
 Imports MarkdownExplorer.Core.Documents
 Imports MarkdownExplorer.Core.Logging
+Imports MarkdownExplorer.Core.Preview
 Imports Microsoft.Web.WebView2.Core
 
 ''' <summary>
@@ -51,6 +52,12 @@ Friend NotInheritable Class MarkdownPage
         Post(PageMessages.Notice(text))
     End Sub
 
+    ''' <summary>ファイル情報を出す（02 §6.1。M2-30）。</summary>
+    Friend Sub ShowFileInfo(view As FileInfoView)
+        _timing = Nothing
+        Post(PageMessages.FileInfo(view))
+    End Sub
+
     ''' <summary>何も出さない。</summary>
     Friend Sub Clear()
         _timing = Nothing
@@ -94,6 +101,9 @@ Friend NotInheritable Class MarkdownPage
                 ' 本文のリンクのクリック（ページが横取りした。判定と処理は呼び出し側。04 §7.1。M2-26）
                 Dim link As PageLink = PageMessages.ReadLink(json)
                 If link IsNot Nothing AndAlso LinkRequested IsNot Nothing Then LinkRequested.Invoke(link)
+            Case "open"
+                ' ファイル情報の「開く」（M2-30。何を開くかは呼び出し側が、今出しているものから決める）
+                If OpenRequested IsNot Nothing Then OpenRequested.Invoke()
             Case "navigate"
                 ' マウスのサイドボタン（ページの上では、ホストの WM_APPCOMMAND に来ない。M2-04・M2-26）
                 Dim back As Boolean? = PageMessages.ReadNavigate(json)
@@ -105,6 +115,9 @@ Friend NotInheritable Class MarkdownPage
 
     ''' <summary>本文のリンクがクリックされた（UI スレッドで呼ぶ。中で重い処理・ダイアログを出さず、後に回すこと）。</summary>
     Friend Property LinkRequested As Action(Of PageLink)
+
+    ''' <summary>ファイル情報の「開く」が押された（UI スレッドで呼ぶ。中でシェル・ダイアログを出さず、後に回すこと）。</summary>
+    Friend Property OpenRequested As Action
 
     ''' <summary>マウスのサイドボタンが押された（True は戻る、False は進む。UI スレッドで呼ぶ）。</summary>
     Friend Property NavigateRequested As Action(Of Boolean)

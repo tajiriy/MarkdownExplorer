@@ -87,6 +87,7 @@ Partial Class ExplorerForm
             _previewPage = New MarkdownPage(PreviewView.CoreWebView2, "プレビュー")
             _previewPage.LinkRequested = Sub(link) FollowPreviewLinkLater(link.Href, link.NewWindow)
             _previewPage.NavigateRequested = AddressOf GoHistoryLater
+            _previewPage.OpenRequested = AddressOf OpenFromPreviewLater
             ' 本文を差し込む入れ物を読み込んでおく（本文はページの準備ができてから届く）。外部の画像を読み込むかは、ここで決めた値を、テンプレート（CSP）と
             ' サニタイズの両方に使う（設定を変えたときの読み直しは、設定のプレビューのページ〔M3-38〕で行う。M2-28）
             _previewExternalImages = AppServices.Settings.Preview.LoadExternalImages
@@ -320,22 +321,91 @@ Partial Class ExplorerForm
     End Sub
 
     ''' <summary>
-    ''' 出すものの種類ごとに、提供者へ渡す（02 §6.2。今は Markdown と、読まない項目の知らせ。ほかの種類〔テキスト・画像・PDF・ファイル情報・フォルダ・複数〕は
-    ''' M2-30〜M2-36 で足し、それまでは何も出さない）。
+    ''' 出すものの種類ごとに、提供者へ渡す（02 §6.2。今は Markdown、読まない項目とそのほかのファイルのファイル情報。ほかの種類〔テキスト・画像・PDF・
+    ''' フォルダ・複数〕は M2-30b〜M2-36 で足し、それまでは何も出さない）。
     ''' </summary>
     Private Sub ShowPreviewTarget(target As PreviewTarget, version As Integer, Optional keepScroll As Boolean = False)
         If IsDisposed OrElse version <> _previewVersion OrElse _previewPage Is Nothing Then Return
         _shownTarget = target
+        _openableTarget = Nothing
         Select Case target.Kind
             Case PreviewKind.Markdown
-                LoadPreview(target.Path, version, keepScroll)
+                LoadPreview(target, version, keepScroll)
             Case PreviewKind.Unreachable
-                ' 未接続のルートの中・つながらない・見つからない項目は読まず、索引の情報を出す（02 §6.1）
-                ShowPreviewNotice(version, target.DescribeUnreachable())
+                ' 未接続のルートの中・つながらない・見つからない項目は読まず、索引の情報を出す（02 §6.1。開けないので「開く」は出さない）
+                ShowFileInfo(target, version, target.Reason, canOpen:=False)
+            Case PreviewKind.Other
+                ' 表示できない種類は、ファイル情報と「開く」（02 §6.1。M2-30）
+                ShowFileInfo(target, version, Nothing, canOpen:=True)
             Case Else
                 _previewFiles.DocumentPath = Nothing
                 _previewPage.Clear()
         End Select
+    End Sub
+
+    ''' <summary>種類ごとの大きいアイコン（PNG の data: URL）と種類の名前（キーは拡張子の種類。UI スレッドで使う）。</summary>
+    Private ReadOnly _fileInfoIcons As New Dictionary(Of String, Tuple(Of String, String))(StringComparer.OrdinalIgnoreCase)
+
+    ''' <summary>「開く」を出しているファイル情報の対象（ほかを出したら Nothing）。</summary>
+    Private _openableTarget As PreviewTarget
+
+    ''' <summary>
+    ''' ファイル情報を出す（02 §6.1。M2-30）。値は一覧・索引のもので、ファイルは読まない。アイコンと種類の名前は、拡張子の種類ごとに OS から取る
+    ''' （ファイルに触れない。STA スレッドで取り、ウィンドウの中で覚えておく）。note はプレビューしない理由など。
+    ''' </summary>
+    Private Async Sub ShowFileInfo(target As PreviewTarget, version As Integer, note As String, canOpen As Boolean)
+        Try
+            Dim key As String = IconKey.ForName(If(FolderPath.GetName(target.Path), target.Path), False, False)
+            Dim typeAndIcon As Tuple(Of String, String) = Nothing
+            If Not _fileInfoIcons.TryGetValue(key, typeAndIcon) Then
+                typeAndIcon = Await StaWorker.RunAsync("PreviewFileInfo", Function() LoadFileInfoIcon(key))
+                _fileInfoIcons(key) = typeAndIcon
+            End If
+            If IsDisposed OrElse version <> _previewVersion OrElse _previewPage Is Nothing Then Return
+            _previewFiles.DocumentPath = Nothing
+            _openableTarget = If(canOpen, target, Nothing)
+            _previewPage.ShowFileInfo(FileInfoView.For(target, typeAndIcon.Item1, typeAndIcon.Item2, note, canOpen))
+        Catch ex As Exception
+            ' 想定外（記録して、文字だけで知らせる。Async Sub の外へ出さない）
+            AppServices.Log.Write(LogLevel.Error, "プレビューのファイル情報を出せなかった: " & target.Path, ex)
+            ShowPreviewNotice(version, If(target.Kind = PreviewKind.Unreachable, target.DescribeUnreachable(), If(note, "プレビューできない種類です。")))
+        End Try
+    End Sub
+
+    ''' <summary>STA スレッドで呼ぶ。種類の名前と大きいアイコン（PNG の data: URL。取れなければ Nothing）。</summary>
+    Private Shared Function LoadFileInfoIcon(key As String) As Tuple(Of String, String)
+        Dim typeName As String = ShellIcons.ForKey(key).TypeName
+        Using image As Bitmap = ShellIcons.LargeImageForKey(key)
+            If image Is Nothing Then Return Tuple.Create(typeName, CStr(Nothing))
+            Using stream As New IO.MemoryStream()
+                image.Save(stream, Imaging.ImageFormat.Png)
+                Return Tuple.Create(typeName, "data:image/png;base64," & Convert.ToBase64String(stream.ToArray()))
+            End Using
+        End Using
+    End Function
+
+    ''' <summary>ファイル情報の「開く」（ページから。後で行う）。</summary>
+    Private Sub OpenFromPreviewLater()
+        If IsDisposed OrElse Not IsHandleCreated Then Return
+        Try
+            BeginInvoke(New MethodInvoker(AddressOf OpenFromPreview))
+        Catch ex As InvalidOperationException
+            ' 閉じる途中でハンドルがなくなった
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' ファイル情報の「開く」で、選んでいる項目を一覧で Enter を押したときと同じく開く（関連付けられたアプリ。02 §5.3）。ファイル情報を出している項目を
+    ''' 選んだままのときだけ（ページを信頼しない。選択が変わった後の古い押下では開かない）。
+    ''' </summary>
+    Private Sub OpenFromPreview()
+        Dim target As PreviewTarget = _openableTarget
+        If IsDisposed OrElse target Is Nothing OrElse Not SelectedPreviewTarget().SameAs(target) Then Return
+        If IsShowingResults Then
+            OpenSelectedResult()
+        ElseIf _contents IsNot Nothing AndAlso ItemList.SelectedIndices.Count = 1 AndAlso ItemList.SelectedIndices(0) < _contents.Entries.Count Then
+            OpenEntry(_contents.Entries(ItemList.SelectedIndices(0)))
+        End If
     End Sub
 
     ''' <summary>選択からプレビューに出すものを決める（1 件だけのとき。見出しの行・選択なしは何も出さない。複数は件数と合計）。</summary>
@@ -373,7 +443,8 @@ Partial Class ExplorerForm
     ''' 文書を読み（場所ごとの関所を通して、UI スレッドの外で）、変換・URL の書き換え・サニタイズ（UI スレッドの外で）をして、ページに出す（04 §7）。
     ''' 外部の画像は、設定（プレビュー。既定は読み込まない。05 §3 の Q8。M2-28）のときだけ読み込む。読み込みの途中で選択が変わったら、結果は出さない。
     ''' </summary>
-    Private Async Sub LoadPreview(path As String, version As Integer, Optional keepScroll As Boolean = False)
+    Private Async Sub LoadPreview(target As PreviewTarget, version As Integer, Optional keepScroll As Boolean = False)
+        Dim path As String = target.Path
         Try
             ' 表示の時間を測る（01 §7.1。始点は読み込みの前〔選択後の待ちが終わった時点〕）
             Dim started As Long = Stopwatch.GetTimestamp()
@@ -392,15 +463,16 @@ Partial Class ExplorerForm
                     Return
             End Select
             Dim read As DocumentRead = result.Value
+            ' プレビューしないものは、理由を添えてファイル情報を出す（02 §6.1。ビューワで開く・ダウンロードして表示するボタンは M2-39・M2-37）
             Select Case read.Kind
                 Case DocumentReadKind.TooLarge
-                    ShowPreviewNotice(version, "大きいので、プレビューしません（" & SizeText.FormatTotal(read.Size) & "。プレビューは 1 MB まで）。")
+                    ShowFileInfo(target, version, "大きいので、プレビューしません（" & SizeText.FormatTotal(read.Size) & "。プレビューは 1 MB まで）。", canOpen:=True)
                     Return
                 Case DocumentReadKind.CloudOnly
-                    ShowPreviewNotice(version, "クラウドのみのファイルです。プレビューではダウンロードしません。")
+                    ShowFileInfo(target, version, "クラウドのみのファイルです。プレビューではダウンロードしません。", canOpen:=True)
                     Return
                 Case DocumentReadKind.NotText
-                    ShowPreviewNotice(version, "文字のファイルではないので、プレビューしません。")
+                    ShowFileInfo(target, version, "文字のファイルではないので、プレビューしません。", canOpen:=True)
                     Return
                 Case DocumentReadKind.NotFile
                     ShowPreviewNotice(version, "ファイルではないので、プレビューしません。")
