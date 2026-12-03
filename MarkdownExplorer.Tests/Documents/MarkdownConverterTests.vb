@@ -124,6 +124,29 @@ Public Class MarkdownConverterTests
         StringAssert.Contains(MarkdownConverter.ToHtml("$<script>x</script>$"), "\(&lt;script&gt;x&lt;/script&gt;\)")
     End Sub
 
+    ''' <summary>
+    ''' Mermaid の図（M2-12）。<c>```mermaid</c> は、テンプレートの Mermaid が描く <c>&lt;pre class="mermaid"&gt;</c> にする（中身はエスケープする）。
+    ''' nomnoml（Markdig の図の拡張のもう 1 つ）とほかの言語は、普通のコードのまま。
+    ''' </summary>
+    <TestMethod>
+    Public Sub ConvertsMermaidDiagrams()
+        Dim html As String = MarkdownConverter.ToHtml("```mermaid" & vbLf & "graph TD" & vbLf & "  A[開始]-->B<script>" & vbLf & "```")
+        StringAssert.StartsWith(html, "<pre class=""mermaid"">graph TD" & vbLf & "  A[開始]--")
+        StringAssert.Contains(html, "&lt;script")
+        Assert.IsFalse(html.Contains("<script"))
+        Assert.AreEqual("<pre><code class=""language-nomnoml"">[a]-&gt;[b]" & vbLf & "</code></pre>" & vbLf, MarkdownConverter.ToHtml("```nomnoml" & vbLf & "[a]->[b]" & vbLf & "```"))
+        StringAssert.Contains(MarkdownConverter.ToHtml("```vb" & vbLf & "Dim a As Integer" & vbLf & "```"), "<pre><code class=""language-vb"">")
+        ' 続けて変換しても、前の変換の設定が残らない（nomnoml → mermaid → nomnoml。同じ文書に両方があるときも）
+        Dim nomnoml As String = "```nomnoml" & vbLf & "[a]" & vbLf & "```"
+        Dim mermaid As String = "```mermaid" & vbLf & "graph TD" & vbLf & "```"
+        For Each source As String In {nomnoml, mermaid, nomnoml, nomnoml & vbLf & vbLf & mermaid}
+            Dim result As String = MarkdownConverter.ToHtml(source)
+            If source.Contains("mermaid") Then StringAssert.Contains(result, "<pre class=""mermaid"">")
+            If source.Contains("nomnoml") Then StringAssert.Contains(result, "<code class=""language-nomnoml"">")
+            Assert.IsFalse(result.Contains("<div class=""nomnoml"">"))
+        Next
+    End Sub
+
     ''' <summary>生の HTML はそのまま出す（変換では消さない。表示の前のサニタイズ〔M2-17〕で除く）。</summary>
     <TestMethod>
     Public Sub KeepsRawHtmlForTheSanitizer()
