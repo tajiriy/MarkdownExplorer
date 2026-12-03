@@ -101,12 +101,13 @@ Public Class HostForm
     ''' 新しいエクスプローラウィンドウで folder を開く（M1-24。Ctrl+N・中クリック）。開けなかったら記録して知らせる
     ''' （ほかのウィンドウは開いたままなので、アプリは止めない）。
     ''' </summary>
-    Friend Sub OpenExplorerWindow(folder As String, Optional opener As Form = Nothing, Optional source As NavigationSource = NavigationSource.None)
+    Friend Sub OpenExplorerWindow(folder As String, Optional opener As Form = Nothing, Optional source As NavigationSource = NavigationSource.None,
+                                  Optional selectName As String = Nothing)
         ' ホストが閉じる途中（見えるウィンドウを閉じている間）は開かない
         If _closingWindows OrElse IsDisposed Then Return
         Try
-            ' 最初のフォルダは、開いた元の種類で利用として数える（M1-91。Ctrl+N は数えない）
-            OpenWindow(New ExplorerForm() With {.InitialFolder = folder, .PlacementSource = opener, .InitialSource = source})
+            ' 最初のフォルダは、開いた元の種類で利用として数える（M1-91。Ctrl+N は数えない）。selectName は、そのフォルダで選ぶ項目（M2-49）
+            OpenWindow(New ExplorerForm() With {.InitialFolder = folder, .PlacementSource = opener, .InitialSource = source, .InitialSelection = selectName})
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Error, "新しいウィンドウを開けなかった: " & folder, ex)
             Dim logFolder As String = If(AppServices.Paths Is Nothing, Nothing, AppServices.Paths.LogsFolder)
@@ -172,14 +173,14 @@ Public Class HostForm
 
     ''' <summary>
     ''' ビューワからエクスプローラウィンドウを開く（フォルダ・その他のファイルへのリンク、「ファイルの場所を開く」。02 §7.3。M2-40）。最後にアクティブだった
-    ''' エクスプローラウィンドウを folder へ移し（selectName があれば、その項目を選ぶ）、前に出す。なければ・newWindow なら新しく開く（新しいウィンドウでは
-    ''' 場所を開くだけ）。
+    ''' エクスプローラウィンドウを folder へ移し（selectName があれば、その項目を選ぶ）、前に出す。なければ新しく開き、その項目を選ぶ（M2-49）。newWindow
+    ''' （リンクの中クリックなど）なら、新しいウィンドウで場所を開くだけ。
     ''' </summary>
     Friend Sub ShowInExplorer(folder As String, Optional selectName As String = Nothing, Optional newWindow As Boolean = False)
         If _closingWindows OrElse IsDisposed OrElse String.IsNullOrEmpty(folder) Then Return
         Dim explorer As ExplorerForm = If(newWindow, Nothing, LastActive(Of ExplorerForm)(Function(candidate) True))
         If explorer Is Nothing Then
-            OpenExplorerWindow(folder, Nothing, NavigationSource.List)
+            OpenExplorerWindow(folder, Nothing, NavigationSource.List, If(newWindow, Nothing, selectName))
             Return
         End If
         ShowInFront(explorer)

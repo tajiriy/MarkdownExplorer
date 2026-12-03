@@ -548,6 +548,8 @@ Public Class ViewerForm
                 Return AddressOf ZoomOut
             Case Keys.Control Or Keys.D0, Keys.Control Or Keys.NumPad0
                 Return AddressOf ResetZoom
+            Case Keys.Control Or Keys.Shift Or Keys.O
+                Return AddressOf LocateDocument
             Case Keys.Control Or Keys.B
                 Return AddressOf ToggleFilePanel
             Case Keys.Control Or Keys.Shift Or Keys.B
@@ -567,6 +569,24 @@ Public Class ViewerForm
         End Select
         Return Nothing
     End Function
+
+    ' ---- ファイルの場所を開く（03 §2 の [Locate]・03 §5.2。M2-49） ----
+
+    Private Sub LocateButton_Click(sender As Object, e As EventArgs) Handles LocateButton.Click
+        LocateDocument()
+    End Sub
+
+    ''' <summary>
+    ''' 表示中の文書の場所を、エクスプローラウィンドウで開いて、その文書を選ぶ（Ctrl+Shift+O）。最後にアクティブだったエクスプローラウィンドウを使い、なければ新しく開く。
+    ''' </summary>
+    Private Sub LocateDocument()
+        Dim path As String = _history.Current
+        If IsDisposed OrElse path Is Nothing Then Return
+        Dim folder As String = FolderPath.GetParent(path)
+        Dim host As HostForm = My.Application.Host
+        If folder Is Nothing OrElse host Is Nothing Then Return
+        host.ShowInExplorer(folder, FolderPath.GetName(path))
+    End Sub
 
     ' ---- パネルの表示（03 §2 の [Panels]・03 §5.2。M2-48） ----
 

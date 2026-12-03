@@ -64,6 +64,9 @@ Public Class ExplorerForm
     ''' <summary>最初に開くフォルダ（Nothing なら %USERPROFILE%）。表示する前にホストが設定する。</summary>
     Friend Property InitialFolder As String
 
+    ''' <summary>最初に開くフォルダで選ぶ項目の名前（Nothing なら選ばない。ビューワの「ファイルの場所を開く」。M2-49）。表示する前にホストが設定する。</summary>
+    Friend Property InitialSelection As String
+
     ''' <summary>
     ''' 開いたときに、検索ボックスにフォーカスを置いて候補を出すか（02 §3.1、05 §3 の Q15。M1-87）。表示するフォルダの指定がない起動（引数なし）では True、
     ''' 指定がある起動・Ctrl+N・中クリックなどでは False（一覧にフォーカスを置く）。表示する前にホストが設定する。
@@ -124,7 +127,7 @@ Public Class ExplorerForm
         InitializeSidebar()
         StartIndexStatus()
         StartSearch()
-        NavigateTo(If(InitialFolder, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)), InitialSource)
+        LoadFolder(If(InitialFolder, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)), -1, If(InitialFolder Is Nothing, Nothing, InitialSelection), usage:=InitialSource)
         ' 開いたときのフォーカス（02 §3.1）。検索ボックスなら、フォーカスが来たときに候補を出す（SearchBox_Enter）。フォルダは読み込んだ後も、Esc で見られる
         ActiveControl = If(FocusSearchOnStart, DirectCast(SearchBox, Control), ItemList)
     End Sub
