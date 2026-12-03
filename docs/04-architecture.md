@@ -348,6 +348,7 @@ WebView2 の構成:
 - プレビューの提供者を拡張子で選ぶ（`IPreviewProvider`: `CanPreview`、`ShowAsync(path, CancellationToken)`）。
 - 優先順位: Markdown > テキスト・コード > 画像 > PDF > OS プレビューハンドラ > ファイル情報。
 - Markdown・テキスト・画像・PDF は 1 つの WebView2 を使い回す（PDF は `view.mdexplorer.example` の URL へ遷移させて、WebView2 内蔵のビューアで表示する。画像は同じ URL を `<img>` で表示する。§7）。
+  - `WebResourceRequested` で返した `application/pdf` が内蔵のビューアで表示されるか（ダウンロードにならないか）は、技術検証（T1）で確かめていない。M2-07a の最初に確かめる。表示できなければ、(a) pdf.js（Apache-2.0）を同梱してテンプレートの中で描く（推奨。外部への通信がなく、遷移の守りを変えずに済む）、(b) PDF だけ `file:` の URL への遷移を許す（長いパス・UNC の扱いを決める必要がある）、の順に考え、ここに書く。
 - OS プレビューハンドラ（v1.1）:
   1. `HKCR\<拡張子>\ShellEx\{8895b1c6-b41f-4c1c-a562-0d564250836f}` からハンドラの CLSID を取得する
   2. ハンドラを生成する（多くはプロセス外の `prevhost.exe` で動く）
