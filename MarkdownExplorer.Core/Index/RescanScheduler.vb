@@ -73,7 +73,7 @@
             End SyncLock
         End Function
 
-        ''' <summary>root の再スキャンの期限が来ているか（起動時・定期の確認・接続に戻ったとき。02 §2.6、§2.7）。</summary>
+        ''' <summary>root の再スキャンの期限が来ているか（起動時・定期の確認・接続に戻ったとき。02 §2.5、§2.7）。</summary>
         Public Function IsDue(root As IndexRoot) As Boolean
             Dim key As String = KeyOf(root)
             Dim now As DateTime = CurrentTime()

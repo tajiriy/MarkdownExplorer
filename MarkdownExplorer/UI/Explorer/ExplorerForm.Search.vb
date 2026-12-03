@@ -245,7 +245,12 @@ Partial Public Class ExplorerForm
     Private Sub IndexService_Loaded(sender As Object, e As EventArgs)
         PostToUi(
             Sub()
-                If _searchWaitingForIndex Then RunSearch()
+                If _searchWaitingForIndex Then
+                    RunSearch()
+                ElseIf _showingCandidates AndAlso _candidatesWithoutIndex AndAlso String.IsNullOrWhiteSpace(SearchBox.Text) Then
+                    ' 索引の読み込みの前に作った候補は、すべて索引の外として確かめていたので、索引の情報で作り直す（選んでいた項目は選び直す。07 §1 #83）
+                    ShowCandidates(SelectedResultPath())
+                End If
             End Sub)
     End Sub
 
@@ -747,6 +752,15 @@ Partial Public Class ExplorerForm
         If view.ScopeIndex >= 0 AndAlso view.ScopeIndex < ScopeComboBox.Items.Count Then ScopeComboBox.SelectedIndex = view.ScopeIndex
         _resultSortColumn = view.SortColumn
         _resultSortDescending = view.SortDescending
+        If view.Rows Is Nothing OrElse (view.Candidates AndAlso view.Rows.Any(Function(row) row.Status = SearchRowStatus.NotIndexed)) Then
+            ' 古い履歴の表示は、行を手放している（メモリを抑えるため。07 §1 #83）。確かめ終える前に離れた候補表示も「確認中」が残っている。同じ条件で作り直す
+            If view.Candidates Then
+                ShowCandidates()
+            Else
+                RunSearch()
+            End If
+            Return
+        End If
         If Not IsShowingResults Then EnterResults()
         _showingCandidates = view.Candidates
         _shownQuery = If(view.Candidates, Nothing, view.Query)
@@ -786,8 +800,9 @@ Partial Public Class ExplorerForm
     ''' 検索結果の行の「場所を開く」（Ctrl+Enter。02 §3.8、03 §5.1、M1-89）: 親フォルダへ移り、その項目を選ぶ。親のない項目（ドライブの直下・共有）は、
     ''' それ自体を開く。見出しの行は何もしない。
     ''' </summary>
-    Private Sub OpenResultLocation(row As SearchResultRow)
+    Private Async Sub OpenResultLocation(row As SearchResultRow)
         If row.Kind = SearchRowKind.Header Then Return
+        If Not Await EnsureReachableAsync(row) Then Return
         Dim parent As String = FolderPath.GetParent(row.FullPath)
         If parent Is Nothing Then
             If row.IsFolder Then NavigateTo(row.FullPath, NavigationSource.SearchResult)
@@ -859,6 +874,9 @@ Partial Public Class ExplorerForm
         Dim item As New ListViewItem(row.Name) With {.ImageIndex = ResultIconIndex(row, typeName)}
         ' 見つからない・つながらない場所は、更新日時の列（分からないので空く）にその旨を出し、行を薄く出す（候補表示。M1-86。場所の列に添えると、長いパスでは省略されて見えない）
         Select Case row.Status
+            Case SearchRowStatus.NotIndexed
+                ' 候補表示で、有無を確かめている途中（07 §1 #83）
+                item.SubItems.Add("確認中…")
             Case SearchRowStatus.Missing
                 item.SubItems.Add("見つかりません")
             Case SearchRowStatus.Unavailable
@@ -887,10 +905,86 @@ Partial Public Class ExplorerForm
     End Function
 
     ''' <summary>検索結果の行を開く（フォルダの一覧と同じ開き方。02 §3.8・§5.3）。</summary>
-    Private Sub OpenResult(row As SearchResultRow)
+    Private Async Sub OpenResult(row As SearchResultRow)
         If row.Kind = SearchRowKind.Header Then Return
+        If Not Await EnsureReachableAsync(row) Then Return
         Dim attributes As IO.FileAttributes = If(row.IsFolder, IO.FileAttributes.Directory, IO.FileAttributes.Normal)
         OpenItem(row.FullPath, New FileEntry(row.Name, attributes, row.Size, row.LastWriteTimeUtc), fromSearch:=True)
+    End Sub
+
+    ''' <summary>グレーの項目を開く前に、つながるかを確かめるのを待つ上限（02 §2.7 の接続確認と同じ 5 秒）。</summary>
+    Private Shared ReadOnly ReachCheckTimeout As TimeSpan = TimeSpan.FromSeconds(5)
+
+    ''' <summary>
+    ''' 未接続のルートの項目（グレー。M1-90）は、開く前に UI スレッドの外で、つながるかを確かめる（属性だけを読む。待つのは 5 秒まで）。つながらなければ
+    ''' 開かずに、検索結果のまま知らせて False を返す（開いてから、OS の時間切れまで待たせない。07 §1 #83）。ほかの項目はすぐ True。
+    ''' </summary>
+    Private Async Function EnsureReachableAsync(row As SearchResultRow) As Task(Of Boolean)
+        If row.Status <> SearchRowStatus.RootUnavailable Then Return True
+        ' 確かめている間（最大 5 秒）に、また開こうとしても重ねない（二重に開かない）
+        If _checkingReach Then Return False
+        Dim path As String = row.FullPath
+        MessageLabel.Text = "つながるか確かめています: " & path
+        Dim status As LocationStatus = LocationStatus.Unavailable
+        _checkingReach = True
+        Try
+            ' スレッドを塞がずに待つ（確かめはピンと共有。返らなければ、時間切れでつながらないとする）
+            Dim check As Task(Of LocationStatus) = PendingLocationChecks.GetOrAdd(path, Function(key) StartLocationCheck(New FileAttributesReader(), key))
+            Dim finished As Task = Await Task.WhenAny(check, Task.Delay(ReachCheckTimeout))
+            If finished Is check Then
+                If check.Status = TaskStatus.RanToCompletion Then
+                    status = check.Result
+                Else
+                    ' Check は失敗を状態にして返すので、ここに来るのは想定外のとき。記録して、つながらないとする
+                    AppServices.Log.Write(LogLevel.Warning, "つながるか確かめられなかった: " & path, check.Exception)
+                End If
+            End If
+        Finally
+            _checkingReach = False
+        End Try
+        If IsDisposed Then Return False
+        ' 待っている間に、表示が替わった（別の検索・フォルダへ移ったなど）なら開かない
+        If _resultRows Is Nothing OrElse Not _resultRows.Contains(row) Then Return False
+        If status = LocationStatus.Unavailable Then
+            MessageLabel.Text = "場所にアクセスできません（未接続）: " & path
+            Return False
+        End If
+        MessageLabel.Text = ""
+        Return True
+    End Function
+
+    ''' <summary>グレーの項目がつながるかを確かめている（その間は、ほかの項目も開かない）。</summary>
+    Private _checkingReach As Boolean
+
+    ''' <summary>
+    ''' 検索結果・候補の表示中の「戻る」（07 §1 #78・#83）: 表示を閉じて、下のフォルダ（検索の前に表示していたフォルダ）を出す。表示は、そのフォルダの後ろの
+    ''' 履歴の項目にする（「進む」で出し直せる。それより先の履歴は、新しい移動と同じく切り捨てる）。
+    ''' </summary>
+    Private Sub CloseSearchViewForBack()
+        Dim view As SearchView = CaptureSearchView()
+        If view IsNot Nothing Then
+            _history.Visit(New HistoryEntry(_history.Current.Path, Nothing, view))
+            _history.MoveTo(_history.Index - 1)
+            TrimSearchViews()
+        End If
+        Dim hadFocus As Boolean = SearchBox.Focused
+        LeaveCandidatesToFolder()
+        If hadFocus Then ItemList.Focus()
+        UpdateNavigationButtons()
+    End Sub
+
+    ''' <summary>履歴の中で、行を持っておく検索結果・候補の表示の数（新しいものから。古いものは行を手放し、出し直すときに作り直す）。</summary>
+    Private Const MaxSearchViewsWithRows As Integer = 10
+
+    ''' <summary>履歴の古い検索結果・候補の表示の行を手放す（1 つで最大 1,000 行。07 §1 #83）。</summary>
+    Private Sub TrimSearchViews()
+        Dim kept As Integer = 0
+        For i As Integer = _history.Count - 1 To 0 Step -1
+            Dim view As SearchView = _history(i).SearchView
+            If view Is Nothing OrElse view.Rows Is Nothing Then Continue For
+            kept += 1
+            If kept > MaxSearchViewsWithRows Then view.DropRows()
+        Next
     End Sub
 
     ''' <summary>
@@ -1098,7 +1192,7 @@ Partial Public Class ExplorerForm
     ''' 候補表示にする（02 §3.1・§4.3・§4.4、03 §1.3、M1-86）。「よく使う」「最近使った」の場所を、UI スレッドの外で選び、索引にない場所は有無を確かめてから、
     ''' 欄の見出しを付けて一覧に出す。作っている間に入力が始まったら出さない。候補がなければ、入力を促す案内を出す（02 §3.1）。
     ''' </summary>
-    Private Async Sub ShowCandidates()
+    Private Async Sub ShowCandidates(Optional selectPath As String = Nothing)
         If _searchStopped OrElse IsDisposed Then Return
         _candidatesVersion += 1
         Dim version As Integer = _candidatesVersion
@@ -1111,6 +1205,7 @@ Partial Public Class ExplorerForm
             _searchRunner.Reset()
         End If
         Dim service As IndexService = AppServices.Index
+        Dim withoutIndex As Boolean = service Is Nothing OrElse service.Store Is Nothing
         Dim rows As List(Of SearchResultRow)
         Dim failed As Boolean = False
         Try
@@ -1133,6 +1228,7 @@ Partial Public Class ExplorerForm
         End If
         If Not IsShowingResults Then EnterResults()
         _showingCandidates = True
+        _candidatesWithoutIndex = withoutIndex
         _shownQuery = Nothing
         _shownWithoutQuickAccess = False
         ItemList.BeginUpdate()
@@ -1141,13 +1237,15 @@ Partial Public Class ExplorerForm
             ItemList.VirtualListSize = 0
             _resultRows = rows
             ItemList.VirtualListSize = rows.Count
-            ' 最初の項目を選ぶ（02 §3.1: 候補の先頭を選んだ状態にする。見出しは飛ばす）
-            Dim first As Integer = rows.FindIndex(Function(row) row.Kind = SearchRowKind.Item)
+            ' 最初の項目を選ぶ（02 §3.1: 候補の先頭を選んだ状態にする。見出しは飛ばす）。作り直したときは、選んでいた項目を選び直す
+            Dim first As Integer = If(selectPath Is Nothing, -1,
+                                      rows.FindIndex(Function(row) row.Kind = SearchRowKind.Item AndAlso String.Equals(row.FullPath, selectPath, StringComparison.OrdinalIgnoreCase)))
+            If first < 0 Then first = rows.FindIndex(Function(row) row.Kind = SearchRowKind.Item)
             If first >= 0 Then
                 ItemList.SelectedIndices.Add(first)
                 ItemList.Items(first).Focused = True
             End If
-            If rows.Count > 0 Then ItemList.EnsureVisible(0)
+            If first >= 0 Then ItemList.EnsureVisible(first) Else If rows.Count > 0 Then ItemList.EnsureVisible(0)
         Finally
             ItemList.EndUpdate()
         End Try
@@ -1155,11 +1253,50 @@ Partial Public Class ExplorerForm
         ItemList.Invalidate()
         ItemCountLabel.Text = String.Format(Globalization.CultureInfo.CurrentCulture, "候補 {0:N0} 件", rows.Where(Function(row) row.Kind = SearchRowKind.Item).Count())
         ScheduleSelectionUpdate()
+        ' 索引にない場所の有無を確かめ、確かめ終えたら行を直す（一覧は先に出しておく。待つのは 2 秒まで。07 §1 #83）
+        Dim pending As List(Of SearchResultRow) = rows.Where(Function(row) row.Kind = SearchRowKind.Item AndAlso row.Status = SearchRowStatus.NotIndexed).ToList()
+        If pending.Count = 0 Then Return
+        Dim resolved As Dictionary(Of String, SearchResultRow)
+        Try
+            resolved = Await Task.Run(Function() ResolveCandidateRows(pending))
+        Catch ex As Exception
+            ' 想定外。確かめられなかった行は「つながらない」にする（「確認中」のまま残さない）
+            AppServices.Log.Write(LogLevel.Warning, "候補の場所を確かめられなかった", ex)
+            resolved = pending.GroupBy(Function(row) row.FullPath, StringComparer.OrdinalIgnoreCase).
+                ToDictionary(Function(group) group.Key, Function(group) SearchResultRow.ForPath(group.Key, group.First().IsFolder, SearchRowStatus.Unavailable), StringComparer.OrdinalIgnoreCase)
+        End Try
+        ' 確かめている間に、別の候補表示・入力・ほかの表示に替わったなら出さない（作り直した候補は、それ自身が確かめる）
+        If IsDisposed OrElse version <> _candidatesVersion OrElse Not _showingCandidates Then Return
+        ' 今の行（開けなかった行を消したなど、行が替わっていても）に、パスで当てる。行の数と並びは変えないので、選択はそのまま
+        Dim current As List(Of SearchResultRow) = _resultRows
+        Dim updated As New List(Of SearchResultRow)(current.Count)
+        For Each row As SearchResultRow In current
+            Dim replacement As SearchResultRow = Nothing
+            If row.Kind = SearchRowKind.Item AndAlso row.Status = SearchRowStatus.NotIndexed AndAlso resolved.TryGetValue(row.FullPath, replacement) Then
+                updated.Add(replacement)
+            Else
+                updated.Add(row)
+            End If
+        Next
+        _resultRows = updated
+        ItemList.Invalidate()
+        ScheduleSelectionUpdate()
     End Sub
+
+    ''' <summary>候補表示を、索引を読み込む前に作った（読み込みが終わったら作り直す）。</summary>
+    Private _candidatesWithoutIndex As Boolean
+
+    ''' <summary>検索結果・候補で選んでいる項目のパス（なければ Nothing）。</summary>
+    Private Function SelectedResultPath() As String
+        If Not IsShowingResults OrElse ItemList.SelectedIndices.Count = 0 Then Return Nothing
+        Dim index As Integer = ItemList.SelectedIndices(0)
+        If index < 0 OrElse index >= _resultRows.Count OrElse _resultRows(index).Kind <> SearchRowKind.Item Then Return Nothing
+        Return _resultRows(index).FullPath
+    End Function
 
     ''' <summary>
     ''' 候補の行を作る（UI スレッドの外で呼ぶ）。データベースから場所を選び（<see cref="QuickAccessCandidates"/>）、索引にある場所は索引の情報で、
-    ''' ない場所は属性を読んで有無を確かめる（中身は読まないので、クラウドのみのファイルもダウンロードしない。待つのは <see cref="CandidateCheckTimeout"/> まで）。
+    ''' ない場所は「確かめている途中」（<see cref="SearchRowStatus.NotIndexed"/>）の行にする（有無は、出した後で <see cref="ResolveCandidateRows"/> で確かめる）。
     ''' </summary>
     Private Shared Function BuildCandidateRows(service As IndexService) As List(Of SearchResultRow)
         Dim startup As AppServices.QuickAccessStartup = AppServices.QuickAccess.Result
@@ -1170,19 +1307,6 @@ Partial Public Class ExplorerForm
         Dim unavailableRoots As HashSet(Of UShort) = If(service Is Nothing, Nothing, service.GetUnavailableRootIds())
         Dim rows As List(Of SearchResultRow) = If(store Is Nothing, SearchResultRows.FromCandidates(Nothing, candidates),
                                                   store.Read(Function(index As NameIndex) SearchResultRows.FromCandidates(index, candidates, unavailableRoots)))
-        ' 索引にない場所の有無を、並べて確かめる（時間切れのものは「つながらない」）
-        Dim reader As New FileAttributesReader()
-        Dim checks As New Dictionary(Of Integer, Task(Of SearchResultRow))()
-        For i As Integer = 0 To rows.Count - 1
-            If rows(i).Status <> SearchRowStatus.NotIndexed Then Continue For
-            Dim candidate As CandidatePath = candidates(i)
-            checks(i) = Task.Run(Function() CheckCandidate(reader, candidate))
-        Next
-        If checks.Count > 0 Then Task.WaitAll(checks.Values.ToArray(), CandidateCheckTimeout)
-        For Each check As KeyValuePair(Of Integer, Task(Of SearchResultRow)) In checks
-            rows(check.Key) = If(check.Value.Status = TaskStatus.RanToCompletion, check.Value.Result,
-                                 SearchResultRow.ForPath(candidates(check.Key).Path, candidates(check.Key).IsFolder, SearchRowStatus.Unavailable))
-        Next
         ' 欄の見出しを付けて並べる（空の欄は出さない）
         Dim result As New List(Of SearchResultRow)()
         For Each section As CandidateSection In {CandidateSection.Frequent, CandidateSection.Recent}
@@ -1199,21 +1323,62 @@ Partial Public Class ExplorerForm
         Return result
     End Function
 
-    ''' <summary>索引にない候補の場所の有無を、属性を読んで確かめる（ある・見つからない・つながらない）。</summary>
-    Private Shared Function CheckCandidate(reader As FileAttributesReader, candidate As CandidatePath) As SearchResultRow
+    ''' <summary>
+    ''' 候補の行のうち、索引にない場所（確かめている途中の行）の有無を、並べて確かめた行に替えて返す（UI スレッドの外で呼ぶ。行の数と並びは同じ）。
+    ''' 中身は読まないので、クラウドのみのファイルもダウンロードしない。待つのは <see cref="CandidateCheckTimeout"/> まで（時間切れは「つながらない」）。
+    ''' 確かめている途中の場所は、重ねて確かめずに前の確かめを待つ（止まった場所で、塞がれるスレッドを積み上げない）。
+    ''' </summary>
+    Private Shared Function ResolveCandidateRows(rows As List(Of SearchResultRow)) As Dictionary(Of String, SearchResultRow)
+        Dim reader As New FileAttributesReader()
+        Dim checks As New Dictionary(Of String, Tuple(Of Task(Of SearchResultRow), Boolean))(StringComparer.OrdinalIgnoreCase)
+        For Each row As SearchResultRow In rows
+            If checks.ContainsKey(row.FullPath) Then Continue For
+            Dim isFolder As Boolean = row.IsFolder
+            checks(row.FullPath) = Tuple.Create(PendingCandidateChecks.GetOrAdd(row.FullPath, Function(path) StartCandidateCheck(reader, path, isFolder)), isFolder)
+        Next
+        Dim result As New Dictionary(Of String, SearchResultRow)(StringComparer.OrdinalIgnoreCase)
+        If checks.Count = 0 Then Return result
         Try
-            Dim entry As FileEntry = reader.GetEntry(candidate.Path)
-            Return SearchResultRow.ForPath(candidate.Path, entry.IsDirectory, SearchRowStatus.Normal, entry.Size, entry.LastWriteTimeUtc)
+            Task.WaitAll(checks.Values.Select(Function(check) DirectCast(check.Item1, Task)).ToArray(), CandidateCheckTimeout)
+        Catch ex As AggregateException
+            ' CheckCandidate は失敗を状態にして返すので、ここに来るのは想定外のとき。記録して、その行は「つながらない」にする
+            AppServices.Log.Write(LogLevel.Warning, "候補の場所を確かめる途中で想定外のエラー", ex)
+        End Try
+        For Each check As KeyValuePair(Of String, Tuple(Of Task(Of SearchResultRow), Boolean)) In checks
+            Dim task As Task(Of SearchResultRow) = check.Value.Item1
+            result(check.Key) = If(task.Status = TaskStatus.RanToCompletion, task.Result, SearchResultRow.ForPath(check.Key, check.Value.Item2, SearchRowStatus.Unavailable))
+        Next
+        Return result
+    End Function
+
+    ''' <summary>確かめている途中の候補の場所（パス → 確かめのタスク。アプリで共通）。</summary>
+    Private Shared ReadOnly PendingCandidateChecks As New Concurrent.ConcurrentDictionary(Of String, Task(Of SearchResultRow))(StringComparer.OrdinalIgnoreCase)
+
+    ''' <summary>候補の場所の確かめを始める（終わったら、確かめている途中の場所から外す）。</summary>
+    Private Shared Function StartCandidateCheck(reader As FileAttributesReader, path As String, isFolder As Boolean) As Task(Of SearchResultRow)
+        Dim check As Task(Of SearchResultRow) = Task.Run(Function() CheckCandidate(reader, path, isFolder))
+        check.ContinueWith(
+            Sub(done)
+                DirectCast(PendingCandidateChecks, ICollection(Of KeyValuePair(Of String, Task(Of SearchResultRow)))).Remove(New KeyValuePair(Of String, Task(Of SearchResultRow))(path, check))
+            End Sub, TaskScheduler.Default)
+        Return check
+    End Function
+
+    ''' <summary>索引にない候補の場所の有無を、属性を読んで確かめる（ある・見つからない・つながらない）。</summary>
+    Private Shared Function CheckCandidate(reader As FileAttributesReader, path As String, isFolder As Boolean) As SearchResultRow
+        Try
+            Dim entry As FileEntry = reader.GetEntry(path)
+            Return SearchResultRow.ForPath(path, entry.IsDirectory, SearchRowStatus.Normal, entry.Size, entry.LastWriteTimeUtc)
         Catch ex As Exception When TypeOf ex Is IO.FileNotFoundException OrElse TypeOf ex Is IO.DirectoryNotFoundException
-            Return SearchResultRow.ForPath(candidate.Path, candidate.IsFolder, SearchRowStatus.Missing)
+            Return SearchResultRow.ForPath(path, isFolder, SearchRowStatus.Missing)
         Catch ex As Exception When TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException OrElse TypeOf ex Is ArgumentException
             ' 切断・アクセス拒否・パスの形が不正など
-            Return SearchResultRow.ForPath(candidate.Path, candidate.IsFolder, SearchRowStatus.Unavailable)
+            Return SearchResultRow.ForPath(path, isFolder, SearchRowStatus.Unavailable)
         Catch ex As Exception
             ' 想定外（記録に残った形の悪いパスで NotSupportedException など）。記録して「つながらない」にし、ほかの候補は出す
             ' （ここで投げると、待っている Task.WaitAll が例外になり、候補がすべて出なくなる）
-            AppServices.Log.Write(LogLevel.Warning, "候補の場所を確かめられなかった: " & candidate.Path, ex)
-            Return SearchResultRow.ForPath(candidate.Path, candidate.IsFolder, SearchRowStatus.Unavailable)
+            AppServices.Log.Write(LogLevel.Warning, "候補の場所を確かめられなかった: " & path, ex)
+            Return SearchResultRow.ForPath(path, isFolder, SearchRowStatus.Unavailable)
         End Try
     End Function
 
@@ -1326,7 +1491,7 @@ Partial Public Class ExplorerForm
             Me.SortColumn = sortColumn
             Me.SortDescending = sortDescending
             Me.Candidates = candidates
-            Me.Rows = rows
+            _rows = rows
             Me.FocusedIndex = focusedIndex
             Me.CountText = countText
         End Sub
@@ -1340,7 +1505,19 @@ Partial Public Class ExplorerForm
         ''' <summary>候補表示か（検索結果なら False）。</summary>
         Public ReadOnly Property Candidates As Boolean
 
+        Private _rows As List(Of SearchResultRow)
+
+        ''' <summary>表示していた行（手放した後は Nothing。出し直すときに作り直す）。</summary>
         Public ReadOnly Property Rows As List(Of SearchResultRow)
+            Get
+                Return _rows
+            End Get
+        End Property
+
+        ''' <summary>行を手放す（履歴の古い表示。<see cref="TrimSearchViews"/>）。</summary>
+        Public Sub DropRows()
+            _rows = Nothing
+        End Sub
 
         ''' <summary>フォーカスのあった行（なければ -1）。</summary>
         Public ReadOnly Property FocusedIndex As Integer

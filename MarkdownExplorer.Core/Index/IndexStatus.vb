@@ -3,7 +3,7 @@
 Namespace Index
 
     ''' <summary>
-    ''' 名前索引の状態（ステータスバーに出す。02 §2.6、03 §1、M1-61）。<see cref="IndexService.GetStatus"/> がその時点の写しを作る。
+    ''' 名前索引の状態（ステータスバーに出す。02 §2.5、03 §1、M1-61）。<see cref="IndexService.GetStatus"/> がその時点の写しを作る。
     ''' 表示の文字列（<see cref="IndexText"/>・<see cref="WatchText"/>・<see cref="ScanText"/>）もここで作る。
     ''' 例: 「索引 1,234,567 件」「監視中・未接続 1」「C:\ スキャン中 45%」。
     ''' </summary>

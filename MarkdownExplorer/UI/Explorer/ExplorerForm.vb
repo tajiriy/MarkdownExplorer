@@ -113,7 +113,7 @@ Public Class ExplorerForm
     ''' <summary>ステータスバーの索引の状態の更新を、まとめて待っているなら 1。</summary>
     Private _indexStatusPending As Integer
 
-    ''' <summary>ステータスバーに索引の状態（件数・監視・未接続・スキャンの進捗）を出し始める（02 §2.6、03 §1 の (6)、M1-61）。</summary>
+    ''' <summary>ステータスバーに索引の状態（件数・監視・未接続・スキャンの進捗）を出し始める（02 §2.5、03 §1 の (6)、M1-61）。</summary>
     Private Sub StartIndexStatus()
         Dim service As IndexService = AppServices.Index
         If service Is Nothing Then Return
@@ -405,7 +405,8 @@ Public Class ExplorerForm
             ' 利用として数える（移った操作の種類による。02 §4.3、M1-91）
             If Not refresh Then NoteNavigation(path, usage)
             If keepResults Then
-                ' 一覧は検索結果のまま
+                ' 一覧は検索結果のまま。範囲が「このフォルダ以下」の検索結果なら、下のフォルダが替わったので検索し直す（07 §1 #83）
+                If Not samePath AndAlso ScopeComboBox.SelectedIndex = 1 AndAlso Not _showingCandidates AndAlso _shownQuery IsNot Nothing Then RunSearch()
             ElseIf restoreView IsNot Nothing Then
                 ' 履歴の検索結果・候補の表示へ戻った。そのときの行をそのまま出し直す
                 RestoreSearchView(restoreView)
@@ -416,7 +417,7 @@ Public Class ExplorerForm
                 SelectEntry(If(selectName, If(samePath, leavingName, Nothing)))
             End If
             UpdateNavigationButtons()
-            ' 表示したフォルダの直下を、索引にも反映する（閲覧時補正。02 §2.6、M1-59。サービスが裏で列挙し直して当てるので、待たない）
+            ' 表示したフォルダの直下を、索引にも反映する（閲覧時補正。02 §2.5、M1-59。サービスが裏で列挙し直して当てるので、待たない）
             Dim service As IndexService = AppServices.Index
             If service IsNot Nothing Then
                 ' 結果は待たない（補正は例外を投げず、失敗はサービスが記録する）
@@ -484,7 +485,10 @@ Public Class ExplorerForm
             _history.MoveTo(historyIndex)
             Return
         End If
-        If insertView Then _history.Visit(New HistoryEntry(_history.Current.Path, Nothing, leavingView))
+        If insertView Then
+            _history.Visit(New HistoryEntry(_history.Current.Path, Nothing, leavingView))
+            TrimSearchViews()
+        End If
         If leavingView IsNot Nothing OrElse _history.Index < 0 OrElse Not String.Equals(_history.Current.Path, path, StringComparison.OrdinalIgnoreCase) Then
             _history.Visit(New HistoryEntry(path, Nothing))
         End If
@@ -492,6 +496,11 @@ Public Class ExplorerForm
 
     ''' <summary>戻る（Alt+←、一覧での Backspace、マウスの戻るボタン）。読み込み中なら、その先から数える。</summary>
     Private Sub GoBack()
+        ' 検索結果・候補の表示中は、表示を閉じて検索の前のフォルダを出す（表示は「進む」で出し直せる。07 §1 #83）
+        If IsShowingResults AndAlso _pendingHistoryIndex < 0 AndAlso _history.Index >= 0 AndAlso _history.Current.SearchView Is Nothing Then
+            CloseSearchViewForBack()
+            Return
+        End If
         Dim from As Integer = If(_pendingHistoryIndex >= 0, _pendingHistoryIndex, _history.Index)
         If from > 0 Then GoToHistory(from - 1)
     End Sub
@@ -553,7 +562,7 @@ Public Class ExplorerForm
                 OpenNewWindow(If(String.IsNullOrEmpty(CurrentFolder), Nothing, CurrentFolder))
                 Return True
             Case Keys.F5
-                ' 検索結果なら検索し直し、候補なら作り直す（M1-85・M1-86）。フォルダなら一覧を読み直し、索引にも反映する（読み直した後の閲覧時補正。02 §2.6、M1-59）
+                ' 検索結果なら検索し直し、候補なら作り直す（M1-85・M1-86）。フォルダなら一覧を読み直し、索引にも反映する（読み直した後の閲覧時補正。02 §2.5、M1-59）
                 If IsShowingResults Then
                     RunSearch()
                 ElseIf Not String.IsNullOrEmpty(CurrentFolder) Then
@@ -1478,7 +1487,7 @@ Public Class ExplorerForm
 
     ''' <summary>
     ''' fullPath の項目 entry を開く（<see cref="OpenEntry"/>。検索結果の行からも。M1-85）。fromSearch（検索結果・候補から開いた）なら、開けなかったときに
-    ''' 見つからなければ索引から消して知らせる（02 §2.6 の「開けなかったとき」、M1-89a）。
+    ''' 見つからなければ索引から消して知らせる（02 §2.5 の「開けなかったとき」、M1-89a）。
     ''' 利用として数える（02 §4.3、M1-91）: ファイルは開けたらすぐ。フォルダは、検索結果からならすぐ、一覧からなら 3 秒表示してから。
     ''' </summary>
     Private Async Sub OpenItem(fullPath As String, entry As FileEntry, Optional fromSearch As Boolean = False)

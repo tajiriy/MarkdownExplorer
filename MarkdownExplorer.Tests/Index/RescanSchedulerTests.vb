@@ -13,7 +13,7 @@ Public Class RescanSchedulerTests
 
     ''' <summary>
     ''' 起動時: 一度もスキャンしていないルートは方針によらず期限が来ている。「起動時」は、この起動でまだスキャンしていなければ期限が来ている。
-    ''' 「N 時間ごと」は、最後のスキャンから N 時間たっていれば。「手動」は来ない（02 §2.6、M1-55）。
+    ''' 「N 時間ごと」は、最後のスキャンから N 時間たっていれば。「手動」は来ない（02 §2.5、M1-55）。
     ''' </summary>
     <TestMethod>
     Public Sub DecidesDueRootsAtStartup()

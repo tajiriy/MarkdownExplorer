@@ -57,15 +57,22 @@
         ''' <summary>
         ''' 利用を記録するパスの表記を決める（07 §1 #71）。割り当てたドライブ（<c>Z:\</c>）とその共有（<c>\\server\share</c>）の両方の表記で使う場所を
         ''' 同じ場所として数えるため、path が索引のルートの中になく、ほかの表記（alternatives）のどれかがルートの中にあれば、その表記にそろえる
-        ''' （検索の並びと別名は、索引の表記で引くため）。どれもルートの中になければ path のまま。isInsideRoot・alternatives が Nothing なら path のまま。
+        ''' （検索の並びと別名は、索引の表記で引くため）。どれもルートの中になければ、共有（UNC）の表記があればそれに、なければ path のまま
+        ''' （同じ場所を 2 行に分けない）。isInsideRoot・alternatives が Nothing なら path のまま。
         ''' alternatives はネットワークを引くことがあるので、UI スレッドからは呼ばない。
         ''' </summary>
         Public Shared Function ResolvePath(path As String, alternatives As Func(Of String, IEnumerable(Of String)), isInsideRoot As Func(Of String, Boolean)) As String
             If String.IsNullOrEmpty(path) Then Throw New ArgumentException("パスが空です。", NameOf(path))
             If alternatives Is Nothing OrElse isInsideRoot Is Nothing OrElse isInsideRoot(path) Then Return path
-            For Each alternative As String In alternatives(path)
-                If Not String.IsNullOrEmpty(alternative) AndAlso isInsideRoot(alternative) Then Return alternative
+            Dim others As List(Of String) = alternatives(path).Where(Function(alternative) Not String.IsNullOrEmpty(alternative)).ToList()
+            For Each alternative As String In others
+                If isInsideRoot(alternative) Then Return alternative
             Next
+            ' どの表記もルートの中になければ、共有（UNC）の表記にそろえる（ドライブの文字は割り当て直しで変わりうるため。07 §1 #83）
+            If Not path.StartsWith("\\", StringComparison.Ordinal) Then
+                Dim unc As String = others.FirstOrDefault(Function(alternative) alternative.StartsWith("\\", StringComparison.Ordinal))
+                If unc IsNot Nothing Then Return unc
+            End If
             Return path
         End Function
 

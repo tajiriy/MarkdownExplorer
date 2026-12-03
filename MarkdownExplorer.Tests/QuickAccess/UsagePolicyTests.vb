@@ -37,7 +37,8 @@ Public Class UsagePolicyTests
 
         Assert.AreEqual("\\nas\share\docs\a.md", UsagePolicy.ResolvePath("Z:\docs\a.md", alternatives, isInside), "ルートの表記（UNC）にそろえる")
         Assert.AreEqual("\\nas\share\docs", UsagePolicy.ResolvePath("\\nas\share\docs", alternatives, isInside))
-        Assert.AreEqual("Z:\other", UsagePolicy.ResolvePath("Z:\other", alternatives, isInside), "どちらの表記もルートの外なら、そのまま")
+        Assert.AreEqual("\\nas\share\other", UsagePolicy.ResolvePath("Z:\other", alternatives, isInside), "どちらの表記もルートの外なら、共有の表記にそろえる")
+        Assert.AreEqual("\\nas\share\other", UsagePolicy.ResolvePath("\\nas\share\other", alternatives, isInside), "共有の表記はそのまま")
         Assert.AreEqual("D:\x", UsagePolicy.ResolvePath("D:\x", alternatives, isInside), "ほかの表記がなければ、そのまま")
         asked.Clear()
         Assert.AreEqual("C:\work\b.md", UsagePolicy.ResolvePath("C:\work\b.md", alternatives, isInside))
