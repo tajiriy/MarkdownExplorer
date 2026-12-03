@@ -204,6 +204,23 @@
             Return New AssociationState(command, listed.AsReadOnly(), defaults.AsReadOnly())
         End Function
 
+        ''' <summary>
+        ''' 設定画面に出す状態の文（M2-60）。exePath は実行中の exe。登録していない・この exe を登録している（既定のアプリになっている拡張子）・別の exe を
+        ''' 登録している、のどれか。
+        ''' </summary>
+        Public Shared Function Describe(state As AssociationState, exePath As String) As String
+            If state Is Nothing Then Throw New ArgumentNullException(NameOf(state))
+            If Not state.IsRegistered Then Return "登録していません。"
+            If Not state.IsRegisteredFor(exePath) Then
+                Return "別の場所の MarkdownExplorer を登録しています: " & If(state.RegisteredExePath, state.Command) & vbCrLf &
+                       "「登録する」で、このアプリに登録し直せます。"
+            End If
+            If state.DefaultExtensions.Count = 0 Then Return "登録しています。既定のアプリにはなっていません（Windows の「既定のアプリ」の設定で選んでください）。"
+            If state.DefaultExtensions.Count = Extensions.Count Then Return "登録しています。" & String.Join("・", Extensions) & " の既定のアプリになっています。"
+            Return "登録しています。" & String.Join("・", state.DefaultExtensions) & " の既定のアプリになっています（" &
+                   String.Join("・", Extensions.Except(state.DefaultExtensions, StringComparer.OrdinalIgnoreCase)) & " はなっていません）。"
+        End Function
+
         ''' <summary>key が、値（既定値を含む）も子のキーも持たなければ消す。</summary>
         Private Shared Sub DeleteKeyIfEmpty(registry As IUserRegistry, key As String)
             Dim names As IReadOnlyList(Of String) = registry.GetValueNames(key)

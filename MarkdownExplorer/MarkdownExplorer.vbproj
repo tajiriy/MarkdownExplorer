@@ -172,6 +172,13 @@
       <DependentUpon>IndexSettingsPage.vb</DependentUpon>
       <SubType>UserControl</SubType>
     </Compile>
+    <Compile Include="UI\Settings\AssociationSettingsPage.vb">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Include="UI\Settings\AssociationSettingsPage.Designer.vb">
+      <DependentUpon>AssociationSettingsPage.vb</DependentUpon>
+      <SubType>UserControl</SubType>
+    </Compile>
     <Compile Include="UI\Settings\SetupForm.vb">
       <SubType>Form</SubType>
     </Compile>
@@ -219,6 +226,9 @@
     </EmbeddedResource>
     <EmbeddedResource Include="UI\Settings\IndexSettingsPage.resx">
       <DependentUpon>IndexSettingsPage.vb</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="UI\Settings\AssociationSettingsPage.resx">
+      <DependentUpon>AssociationSettingsPage.vb</DependentUpon>
     </EmbeddedResource>
     <EmbeddedResource Include="UI\Settings\SetupForm.resx">
       <DependentUpon>SetupForm.vb</DependentUpon>

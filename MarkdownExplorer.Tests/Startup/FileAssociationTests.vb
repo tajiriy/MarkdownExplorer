@@ -95,6 +95,20 @@ Public Class FileAssociationTests
         CollectionAssert.AreEqual({".md"}, FileAssociation.GetState(registry).DefaultExtensions.ToArray())
     End Sub
 
+    ''' <summary>設定画面に出す状態の文（M2-60）。</summary>
+    <TestMethod>
+    Public Sub DescribesState()
+        Dim registry As FakeUserRegistry = NewRegistry()
+        Assert.AreEqual("登録していません。", FileAssociation.Describe(FileAssociation.GetState(registry), Exe))
+        FileAssociation.Register(registry, Exe)
+        StringAssert.StartsWith(FileAssociation.Describe(FileAssociation.GetState(registry), Exe), "登録しています。既定のアプリにはなっていません")
+        StringAssert.StartsWith(FileAssociation.Describe(FileAssociation.GetState(registry), "D:\New\MarkdownExplorer.exe"), "別の場所の MarkdownExplorer を登録しています: " & Exe)
+        registry.Put("Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.md\UserChoice", "ProgId", "MarkdownExplorer.Markdown")
+        Assert.AreEqual("登録しています。.md の既定のアプリになっています（.markdown はなっていません）。", FileAssociation.Describe(FileAssociation.GetState(registry), Exe))
+        registry.Put("Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.markdown\UserChoice", "ProgId", "MarkdownExplorer.Markdown")
+        Assert.AreEqual("登録しています。.md・.markdown の既定のアプリになっています。", FileAssociation.Describe(FileAssociation.GetState(registry), Exe))
+    End Sub
+
     ''' <summary>開くコマンドと exe の取り出し。登録できない exe（フルパスでない・exe でない・% を含む）は、何も書かずに断る。</summary>
     <TestMethod>
     Public Sub ChecksExePathAndCommand()

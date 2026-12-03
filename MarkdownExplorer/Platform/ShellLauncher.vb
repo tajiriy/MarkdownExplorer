@@ -63,6 +63,16 @@ Namespace Platform
             Return StaWorker.RunAsync("ShellLauncher", Function() Execute(url, Nothing, owner))
         End Function
 
+        ''' <summary>
+        ''' Windows の設定画面（<c>ms-settings:</c> の URI）を開く（利用者がボタンを押したときだけ。「既定のアプリ」の設定。02 §9、M2-60）。
+        ''' </summary>
+        Friend Shared Function OpenSystemSettingsAsync(uri As String, owner As IntPtr) As Task
+            If String.IsNullOrEmpty(uri) OrElse Not uri.StartsWith("ms-settings:", StringComparison.OrdinalIgnoreCase) Then
+                Throw New ArgumentException("Windows の設定画面の URI ではありません: " & uri, NameOf(uri))
+            End If
+            Return StaWorker.RunAsync("ShellLauncher", Function() Execute(uri, Nothing, owner))
+        End Function
+
         ''' <summary>STA スレッドで呼ぶ。開いたら True、利用者が取り消したら False。</summary>
         Private Shared Function Open(path As String, owner As IntPtr) As Boolean
             Return Execute(path, WorkingDirectoryFor(path), owner)
