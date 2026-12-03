@@ -418,6 +418,25 @@ Public Class IndexServiceTests
         End Using
     End Sub
 
+    ''' <summary>パスが未接続のルートの中か（02 §2.7 の「場所の状態」、M1-98a）。ルートの外・つながっているルートの中は False。</summary>
+    <TestMethod>
+    Public Sub TellsWhetherPathIsInUnavailableRoot()
+        Using fixture As New Fixture()
+            Dim service As IndexService = fixture.Restart()
+            Assert.IsFalse(service.IsInUnavailableRoot("\\nas\share\docs"))
+            service.Connections.MarkUnavailable(fixture.Nas, RootConnectionState.Disconnected)
+            Assert.IsTrue(service.IsInUnavailableRoot("\\nas\share\docs\a.md"))
+            Assert.IsTrue(service.IsInUnavailableRoot("\\NAS\share"), "ルートそのものも。大文字小文字は区別しない")
+            Assert.IsFalse(service.IsInUnavailableRoot("C:\data\docs"), "つながっているルート")
+            Assert.IsFalse(service.IsInUnavailableRoot("E:\elsewhere"), "ルートの外")
+            Assert.IsFalse(service.IsInUnavailableRoot("relative\path"))
+            service.Connections.MarkUnavailable(fixture.Data, RootConnectionState.Missing)
+            Assert.IsTrue(service.IsInUnavailableRoot("C:\data\docs"), "ルートのフォルダがないときも")
+            service.Connections.MarkConnected(fixture.Nas)
+            Assert.IsFalse(service.IsInUnavailableRoot("\\nas\share\docs\a.md"))
+        End Using
+    End Sub
+
     ''' <summary>補正が走っている間に同じフォルダを頼まれたら、すぐに戻り、走っている補正が終わった後にもう一度列挙して当てる。</summary>
     <TestMethod>
     Public Sub RepeatsCorrectionRequestedWhileRunning()

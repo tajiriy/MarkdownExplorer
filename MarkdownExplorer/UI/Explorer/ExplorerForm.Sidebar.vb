@@ -281,20 +281,29 @@ Partial Public Class ExplorerForm
         End Try
     End Sub
 
-    ''' <summary>場所の有無を並べて確かめる（UI スレッドの外で呼ぶ）。時間内に終わらなかった場所は未接続。</summary>
+    ''' <summary>
+    ''' 場所の有無を並べて確かめる（UI スレッドの外で呼ぶ）。未接続の索引のルートの中の場所は、属性を読まずに未接続にする（02 §2.7 の「場所の状態」。
+    ''' ピンもリンク切れにしない。M1-98a）。時間内に終わらなかった場所は未接続。
+    ''' </summary>
     Private Shared Function CheckLocations(paths As List(Of String)) As Dictionary(Of String, LocationStatus)
+        Dim result As New Dictionary(Of String, LocationStatus)(StringComparer.OrdinalIgnoreCase)
+        Dim service As IndexService = AppServices.Index
+        Dim toCheck As New List(Of String)()
+        For Each path As String In paths
+            If service IsNot Nothing AndAlso service.IsInUnavailableRoot(path) Then result(path) = LocationStatus.Unavailable Else toCheck.Add(path)
+        Next
+        If toCheck.Count = 0 Then Return result
         Dim reader As New FileAttributesReader()
         ' 確かめている途中の場所は、その確かめを待つ（止まった場所で、塞がれるスレッドを積み上げない）
-        Dim checks As List(Of Task(Of LocationStatus)) = paths.Select(Function(path) PendingLocationChecks.GetOrAdd(path, Function(key) StartLocationCheck(reader, key))).ToList()
+        Dim checks As List(Of Task(Of LocationStatus)) = toCheck.Select(Function(path) PendingLocationChecks.GetOrAdd(path, Function(key) StartLocationCheck(reader, key))).ToList()
         Try
             Task.WaitAll(checks.ToArray(), PinCheckTimeout)
         Catch ex As AggregateException
             ' 個々の失敗は、下で状態を見て未接続にする（Check は想定内の失敗を状態にして返すので、ここに来るのは想定外のとき。記録する）
             AppServices.Log.Write(LogLevel.Warning, "サイドバーの場所を確かめる途中で想定外のエラー", ex)
         End Try
-        Dim result As New Dictionary(Of String, LocationStatus)(StringComparer.OrdinalIgnoreCase)
-        For i As Integer = 0 To paths.Count - 1
-            result(paths(i)) = If(checks(i).Status = TaskStatus.RanToCompletion, checks(i).Result, LocationStatus.Unavailable)
+        For i As Integer = 0 To toCheck.Count - 1
+            result(toCheck(i)) = If(checks(i).Status = TaskStatus.RanToCompletion, checks(i).Result, LocationStatus.Unavailable)
         Next
         Return result
     End Function
@@ -324,7 +333,7 @@ Partial Public Class ExplorerForm
             Case LocationStatus.Unavailable
                 node.Text = label & "（未接続）"
                 node.ForeColor = SystemColors.GrayText
-                node.ToolTipText = entry.Path & vbCrLf & "つながりません（未接続）"
+                node.ToolTipText = entry.Path & vbCrLf & "未接続です（場所につながりません）"
             Case Else
                 node.Text = label
                 node.ForeColor = Color.Empty

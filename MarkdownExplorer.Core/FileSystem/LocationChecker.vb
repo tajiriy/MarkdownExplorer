@@ -29,16 +29,31 @@ Namespace FileSystem
             Try
                 reader.GetAttributes(path)
                 Return LocationStatus.Available
-            Catch ex As UnauthorizedAccessException
-                Return LocationStatus.Available
-            Catch ex As Exception When TypeOf ex Is FileNotFoundException OrElse TypeOf ex Is DirectoryNotFoundException
-                ' 見つからない。下でドライブ・共有を確かめる
-            Catch ex As IOException
-                Return LocationStatus.Unavailable
-            Catch ex As Exception When TypeOf ex Is ArgumentException OrElse TypeOf ex Is NotSupportedException
+            Catch ex As Exception When IsExpected(ex)
+                Return Classify(reader, path, ex)
+            End Try
+        End Function
+
+        ''' <summary>path を読んだときの失敗が、場所の有無を見分けられる種類か（アクセス拒否・I/O・パスの形）。</summary>
+        Public Shared Function IsExpected(failure As Exception) As Boolean
+            Return TypeOf failure Is UnauthorizedAccessException OrElse TypeOf failure Is IOException OrElse TypeOf failure Is ArgumentException OrElse
+                   TypeOf failure Is NotSupportedException
+        End Function
+
+        ''' <summary>
+        ''' path を読んで失敗したときの有無を、その失敗から見分ける（path は読み直さない。見つからないときだけ、ドライブ・共有を確かめる。
+        ''' 呼び出し側がすでに path を読んで失敗したときに使い、往復を増やさない。M1-98a）。
+        ''' </summary>
+        Public Shared Function Classify(reader As IFileAttributesReader, path As String, failure As Exception) As LocationStatus
+            If reader Is Nothing Then Throw New ArgumentNullException(NameOf(reader))
+            If failure Is Nothing Then Throw New ArgumentNullException(NameOf(failure))
+            If TypeOf failure Is UnauthorizedAccessException Then Return LocationStatus.Available
+            If TypeOf failure Is ArgumentException OrElse TypeOf failure Is NotSupportedException Then
                 ' パスの形が正しくない（記録に残った古い形など）。もう開けないので、リンク切れとして扱う
                 Return LocationStatus.Missing
-            End Try
+            End If
+            If Not (TypeOf failure Is FileNotFoundException OrElse TypeOf failure Is DirectoryNotFoundException) Then Return LocationStatus.Unavailable
+            ' 見つからない。ドライブ・共有を確かめる
             Dim root As String = VolumeRoot(path)
             ' ドライブの直下・共有そのものが見つからないなら、つながっていない
             If root Is Nothing OrElse String.Equals(root.TrimEnd("\"c), path.TrimEnd("\"c), StringComparison.OrdinalIgnoreCase) Then Return LocationStatus.Unavailable

@@ -229,6 +229,25 @@ Namespace Index
         End Function
 
         ''' <summary>
+        ''' path が、未接続（ルートのフォルダがないときも）のルートの中（ルートそのものも）か（02 §2.7 の「場所の状態」。サイドバー・候補表示で、その場所の
+        ''' 属性を読まずに「未接続」とする。M1-98a）。ルートの外・起動の途中（ルートを決める前・接続を確かめる前）は False。
+        ''' どのスレッドから呼んでもよい（このサービスのロックを短く取るだけ。I/O はしない）。
+        ''' </summary>
+        Public Function IsInUnavailableRoot(path As String) As Boolean
+            Dim normalized As String = FolderPath.Normalize(path)
+            Dim monitor As RootConnectionMonitor = Connections
+            If normalized Is Nothing OrElse monitor Is Nothing Then Return False
+            Dim owner As IndexRoot
+            SyncLock _gate
+                If _layout Is Nothing Then Return False
+                owner = _layout.OwnerOf(normalized)
+                If owner Is Nothing OrElse Not _layout.Roots.Contains(owner) Then Return False
+            End SyncLock
+            ' 接続の状態はパスで引く（ロックは重ねない）
+            Return monitor.StateOf(owner) <> RootConnectionState.Connected
+        End Function
+
+        ''' <summary>
         ''' 未接続（フォルダがないときも）のルートの、索引でのルートの番号（<see cref="NameIndex.GetRootId"/>）。検索結果で、そのルートの項目をグレー表示する
         ''' （02 §2.7、M1-90）。起動の途中（ルートを決める前）は空。どのスレッドから呼んでもよい（索引〔IndexStore〕の読み取りのロックは取らず、
         ''' このサービスのロックを短く取るだけ。I/O はしない）。

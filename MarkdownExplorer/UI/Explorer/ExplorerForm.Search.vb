@@ -74,7 +74,7 @@ Partial Public Class ExplorerForm
     ''' <summary>候補を作り始めた回数（作っている間に入力が始まったら、古い候補を出さない）。</summary>
     Private _candidatesVersion As Integer
 
-    ''' <summary>候補の場所の有無を確かめるのを待つ上限（ネットワークの場所で長く待たない。超えたら「つながらない」とする）。</summary>
+    ''' <summary>候補の場所の有無を確かめるのを待つ上限（ネットワークの場所で長く待たない。超えたら「未接続」とする）。</summary>
     Private Shared ReadOnly CandidateCheckTimeout As TimeSpan = TimeSpan.FromSeconds(2)
 
     ''' <summary>一覧に出している検索結果を作った入力（検索ボックスの文字。検索結果を出していなければ Nothing。M1-87）。</summary>
@@ -878,7 +878,8 @@ Partial Public Class ExplorerForm
         End If
         Dim typeName As String = Nothing
         Dim item As New ListViewItem(row.Name) With {.ImageIndex = ResultIconIndex(row, typeName)}
-        ' 見つからない・つながらない場所は、更新日時の列（分からないので空く）にその旨を出し、行を薄く出す（候補表示。M1-86。場所の列に添えると、長いパスでは省略されて見えない）
+        ' 見つからない・未接続の場所は、更新日時の列（分からないので空く）にその旨を出し、行を薄く出す（候補表示。M1-86。場所の列に添えると、長いパスでは省略されて見えない。
+        ' 言葉は 02 §2.7 の「場所の状態」。M1-98a）。検索結果の未接続のルートの項目は、薄く出すだけ（状態は検索したときのもの）
         Select Case row.Status
             Case SearchRowStatus.NotIndexed
                 ' 候補表示で、有無を確かめている途中（07 §1 #83）
@@ -886,14 +887,17 @@ Partial Public Class ExplorerForm
             Case SearchRowStatus.Missing
                 item.SubItems.Add("見つかりません")
             Case SearchRowStatus.Unavailable
-                item.SubItems.Add("つながりません")
+                item.SubItems.Add("未接続")
+            Case SearchRowStatus.RootUnavailable
+                ' 候補表示では「未接続」と出す。検索結果では、索引の更新日時のまま薄く出す
+                item.SubItems.Add(If(_showingCandidates, "未接続", FormatResultTime(row)))
             Case Else
-                item.SubItems.Add(If(row.LastWriteTimeUtc = DateTime.MinValue, "", row.LastWriteTimeUtc.ToLocalTime().ToString("yyyy/MM/dd HH:mm")))
+                item.SubItems.Add(FormatResultTime(row))
         End Select
         item.SubItems.Add(typeName)
         item.SubItems.Add(FolderContents.FormatSize(row.Size, row.IsFolder))
         item.SubItems.Add(row.Location)
-        ' 隠し・システム、見つからない・つながらない場所、未接続のルートの項目（02 §2.7、M1-90）は薄く出す
+        ' 隠し・システム、見つからない・未接続の場所、未接続のルートの項目（02 §2.7、M1-90）は薄く出す
         If (row.Flags And (EntryFlags.Hidden Or EntryFlags.System)) <> 0 OrElse row.Status = SearchRowStatus.Missing OrElse row.Status = SearchRowStatus.Unavailable OrElse
            row.Status = SearchRowStatus.RootUnavailable Then
             item.ForeColor = SystemColors.GrayText
@@ -934,14 +938,14 @@ Partial Public Class ExplorerForm
         Dim status As LocationStatus = LocationStatus.Unavailable
         _checkingReach = True
         Try
-            ' スレッドを塞がずに待つ（確かめはピンと共有。返らなければ、時間切れでつながらないとする）
+            ' スレッドを塞がずに待つ（確かめはピンと共有。返らなければ、時間切れで未接続とする）
             Dim check As Task(Of LocationStatus) = PendingLocationChecks.GetOrAdd(path, Function(key) StartLocationCheck(New FileAttributesReader(), key))
             Dim finished As Task = Await Task.WhenAny(check, Task.Delay(ReachCheckTimeout))
             If finished Is check Then
                 If check.Status = TaskStatus.RanToCompletion Then
                     status = check.Result
                 Else
-                    ' Check は失敗を状態にして返すので、ここに来るのは想定外のとき。記録して、つながらないとする
+                    ' Check は失敗を状態にして返すので、ここに来るのは想定外のとき。記録して、未接続とする
                     AppServices.Log.Write(LogLevel.Warning, "つながるか確かめられなかった: " & path, check.Exception)
                 End If
             End If
@@ -1259,16 +1263,18 @@ Partial Public Class ExplorerForm
         ItemList.Invalidate()
         ItemCountLabel.Text = String.Format(Globalization.CultureInfo.CurrentCulture, "候補 {0:N0} 件", rows.Where(Function(row) row.Kind = SearchRowKind.Item).Count())
         ScheduleSelectionUpdate()
-        ' 索引にない場所の有無を確かめ、確かめ終えたら行を直す（一覧は先に出しておく。待つのは 2 秒まで。07 §1 #83）
-        Dim pending As List(Of SearchResultRow) = rows.Where(Function(row) row.Kind = SearchRowKind.Item AndAlso row.Status = SearchRowStatus.NotIndexed).ToList()
+        ' 場所の有無を確かめ、確かめ終えたら行を直す（一覧は先に出しておく。待つのは 2 秒まで。07 §1 #83）。索引にある場所も確かめる（索引から消えていない
+        ' 削除済みの場所も「見つかりません」にする。02 §2.7 の「場所の状態」。M1-98a）。未接続のルートの項目は、確かめずに「未接続」のまま
+        Dim pending As List(Of SearchResultRow) = rows.Where(Function(row) row.Kind = SearchRowKind.Item AndAlso
+                                                                     (row.Status = SearchRowStatus.NotIndexed OrElse row.Status = SearchRowStatus.Normal)).ToList()
         If pending.Count = 0 Then Return
         Dim resolved As Dictionary(Of String, SearchResultRow)
         Try
             resolved = Await Task.Run(Function() ResolveCandidateRows(pending))
         Catch ex As Exception
-            ' 想定外。確かめられなかった行は「つながらない」にする（「確認中」のまま残さない）
+            ' 想定外。確かめていた索引にない行は「未接続」にする（「確認中」のまま残さない）。索引にある行は、索引の情報のまま
             AppServices.Log.Write(LogLevel.Warning, "候補の場所を確かめられなかった", ex)
-            resolved = pending.GroupBy(Function(row) row.FullPath, StringComparer.OrdinalIgnoreCase).
+            resolved = pending.Where(Function(row) row.Status = SearchRowStatus.NotIndexed).GroupBy(Function(row) row.FullPath, StringComparer.OrdinalIgnoreCase).
                 ToDictionary(Function(group) group.Key, Function(group) SearchResultRow.ForPath(group.Key, group.First().IsFolder, SearchRowStatus.Unavailable), StringComparer.OrdinalIgnoreCase)
         End Try
         ' 確かめている間に、別の候補表示・入力・ほかの表示に替わったなら出さない（作り直した候補は、それ自身が確かめる）
@@ -1278,7 +1284,10 @@ Partial Public Class ExplorerForm
         Dim updated As New List(Of SearchResultRow)(current.Count)
         For Each row As SearchResultRow In current
             Dim replacement As SearchResultRow = Nothing
-            If row.Kind = SearchRowKind.Item AndAlso row.Status = SearchRowStatus.NotIndexed AndAlso resolved.TryGetValue(row.FullPath, replacement) Then
+            If row.Kind = SearchRowKind.Item AndAlso resolved.TryGetValue(row.FullPath, replacement) AndAlso
+               (row.Status = SearchRowStatus.NotIndexed OrElse
+                (row.Status = SearchRowStatus.Normal AndAlso (replacement.Status = SearchRowStatus.Missing OrElse replacement.Status = SearchRowStatus.Unavailable))) Then
+                ' 索引にない行は確かめた行に替える。索引にある行は、見つからない・未接続のときだけ替える（あれば、索引の情報〔隠し属性など〕のまま）
                 updated.Add(replacement)
             Else
                 updated.Add(row)
@@ -1330,14 +1339,17 @@ Partial Public Class ExplorerForm
     End Function
 
     ''' <summary>
-    ''' 候補の行のうち、索引にない場所（確かめている途中の行）の有無を、並べて確かめた行に替えて返す（UI スレッドの外で呼ぶ。行の数と並びは同じ）。
-    ''' 中身は読まないので、クラウドのみのファイルもダウンロードしない。待つのは <see cref="CandidateCheckTimeout"/> まで（時間切れは「つながらない」）。
+    ''' 候補の行の場所の有無を、並べて確かめた行にしてパスで返す（UI スレッドの外で呼ぶ）。
+    ''' 中身は読まないので、クラウドのみのファイルもダウンロードしない。待つのは <see cref="CandidateCheckTimeout"/> まで（時間切れは「未接続」）。
     ''' 確かめている途中の場所は、重ねて確かめずに前の確かめを待つ（止まった場所で、塞がれるスレッドを積み上げない）。
     ''' </summary>
     Private Shared Function ResolveCandidateRows(rows As List(Of SearchResultRow)) As Dictionary(Of String, SearchResultRow)
         Dim reader As New FileAttributesReader()
         Dim checks As New Dictionary(Of String, Tuple(Of Task(Of SearchResultRow), Boolean))(StringComparer.OrdinalIgnoreCase)
+        ' 索引にない行（確認中）のパス。索引にある行は、時間切れなら索引の情報のまま残す（確かめを足したことで、あるのに「未接続」に替えない）
+        Dim notIndexed As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
         For Each row As SearchResultRow In rows
+            If row.Status = SearchRowStatus.NotIndexed Then notIndexed.Add(row.FullPath)
             If checks.ContainsKey(row.FullPath) Then Continue For
             Dim isFolder As Boolean = row.IsFolder
             checks(row.FullPath) = Tuple.Create(PendingCandidateChecks.GetOrAdd(row.FullPath, Function(path) StartCandidateCheck(reader, path, isFolder)), isFolder)
@@ -1347,12 +1359,16 @@ Partial Public Class ExplorerForm
         Try
             Task.WaitAll(checks.Values.Select(Function(check) DirectCast(check.Item1, Task)).ToArray(), CandidateCheckTimeout)
         Catch ex As AggregateException
-            ' CheckCandidate は失敗を状態にして返すので、ここに来るのは想定外のとき。記録して、その行は「つながらない」にする
+            ' CheckCandidate は失敗を状態にして返すので、ここに来るのは想定外のとき。記録して、その行は「未接続」にする
             AppServices.Log.Write(LogLevel.Warning, "候補の場所を確かめる途中で想定外のエラー", ex)
         End Try
         For Each check As KeyValuePair(Of String, Tuple(Of Task(Of SearchResultRow), Boolean)) In checks
             Dim task As Task(Of SearchResultRow) = check.Value.Item1
-            result(check.Key) = If(task.Status = TaskStatus.RanToCompletion, task.Result, SearchResultRow.ForPath(check.Key, check.Value.Item2, SearchRowStatus.Unavailable))
+            If task.Status = TaskStatus.RanToCompletion Then
+                result(check.Key) = task.Result
+            ElseIf notIndexed.Contains(check.Key) Then
+                result(check.Key) = SearchResultRow.ForPath(check.Key, check.Value.Item2, SearchRowStatus.Unavailable)
+            End If
         Next
         Return result
     End Function
@@ -1370,19 +1386,37 @@ Partial Public Class ExplorerForm
         Return check
     End Function
 
-    ''' <summary>索引にない候補の場所の有無を、属性を読んで確かめる（ある・見つからない・つながらない）。</summary>
+    ''' <summary>検索結果・候補の行の更新日時の表示（分からなければ空）。</summary>
+    Private Shared Function FormatResultTime(row As SearchResultRow) As String
+        Return If(row.LastWriteTimeUtc = DateTime.MinValue, "", row.LastWriteTimeUtc.ToLocalTime().ToString("yyyy/MM/dd HH:mm"))
+    End Function
+
+    ''' <summary>
+    ''' 候補の場所の有無を確かめる（02 §2.7 の「場所の状態」。M1-98a）。未接続のルートの中なら、属性を読まずに未接続。それ以外は属性を読み、
+    ''' 読めたら大きさ・更新日時も入れる。読めなければ、見分けはピンと同じ <see cref="LocationChecker"/> に寄せる（アクセスを拒否されたら、ある）。
+    ''' </summary>
     Private Shared Function CheckCandidate(reader As FileAttributesReader, path As String, isFolder As Boolean) As SearchResultRow
         Try
-            Dim entry As FileEntry = reader.GetEntry(path)
-            Return SearchResultRow.ForPath(path, entry.IsDirectory, SearchRowStatus.Normal, entry.Size, entry.LastWriteTimeUtc)
-        Catch ex As Exception When TypeOf ex Is IO.FileNotFoundException OrElse TypeOf ex Is IO.DirectoryNotFoundException
-            Return SearchResultRow.ForPath(path, isFolder, SearchRowStatus.Missing)
-        Catch ex As Exception When TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException OrElse TypeOf ex Is ArgumentException
-            ' 切断・アクセス拒否・パスの形が不正など
-            Return SearchResultRow.ForPath(path, isFolder, SearchRowStatus.Unavailable)
+            Dim service As IndexService = AppServices.Index
+            If service IsNot Nothing AndAlso service.IsInUnavailableRoot(path) Then Return SearchResultRow.ForPath(path, isFolder, SearchRowStatus.Unavailable)
+            Dim failure As Exception
+            Try
+                Dim entry As FileEntry = reader.GetEntry(path)
+                Return SearchResultRow.ForPath(path, entry.IsDirectory, SearchRowStatus.Normal, entry.Size, entry.LastWriteTimeUtc)
+            Catch ex As Exception When LocationChecker.IsExpected(ex)
+                ' 見つからない・切断・アクセス拒否・パスの形が不正など。その失敗から見分ける（パスは読み直さない）
+                failure = ex
+            End Try
+            Select Case LocationChecker.Classify(reader, path, failure)
+                Case LocationStatus.Available
+                    Return SearchResultRow.ForPath(path, isFolder, SearchRowStatus.Normal)
+                Case LocationStatus.Missing
+                    Return SearchResultRow.ForPath(path, isFolder, SearchRowStatus.Missing)
+                Case Else
+                    Return SearchResultRow.ForPath(path, isFolder, SearchRowStatus.Unavailable)
+            End Select
         Catch ex As Exception
-            ' 想定外（記録に残った形の悪いパスで NotSupportedException など）。記録して「つながらない」にし、ほかの候補は出す
-            ' （ここで投げると、待っている Task.WaitAll が例外になり、候補がすべて出なくなる）
+            ' 想定外。記録して「未接続」にし、ほかの候補は出す（ここで投げると、待っている Task.WaitAll が例外になり、候補がすべて出なくなる）
             AppServices.Log.Write(LogLevel.Warning, "候補の場所を確かめられなかった: " & path, ex)
             Return SearchResultRow.ForPath(path, isFolder, SearchRowStatus.Unavailable)
         End Try
