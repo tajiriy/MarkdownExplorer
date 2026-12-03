@@ -1,0 +1,193 @@
+﻿Imports System.Collections.Concurrent
+Imports System.Globalization
+Imports System.IO
+Imports System.Text
+Imports System.Threading
+
+Namespace Logging
+
+    ''' <summary>ログの重要度（04 §12。既定は Info 以上を出す）。</summary>
+    Public Enum LogLevel
+        Debug = 0
+        Info = 1
+        Warning = 2
+        [Error] = 3
+    End Enum
+
+    ''' <summary>ログの出力先。</summary>
+    Public Interface ILog
+
+        ''' <summary>出力する最も低い重要度。これより低いものは捨てる。</summary>
+        Property MinimumLevel As LogLevel
+
+        ''' <summary>1 件書く。呼び出し側を待たせない（実際の書き込みは別のスレッドで行う）。</summary>
+        Sub Write(level As LogLevel, message As String, Optional exception As Exception = Nothing)
+
+    End Interface
+
+    ''' <summary>
+    ''' 日ごとのファイル（<c>logs\yyyy-MM-dd.log</c>）に書くログ（04 §12）。
+    ''' 書き込みは専用のスレッドで行い、呼び出し側（UI スレッドを含む）でファイル I/O をしない。
+    ''' 7 日間（今日と、その前の 6 日）より古いファイルは <see cref="DeleteOldFiles"/> で消す。
+    ''' </summary>
+    Public NotInheritable Class FileLog
+        Implements ILog, IDisposable
+
+        ''' <summary>残す日数（今日を含む）。</summary>
+        Public Const RetentionDays As Integer = 7
+
+        Private Const FileDateFormat As String = "yyyy-MM-dd"
+        Private Const FileExtension As String = ".log"
+
+        Private ReadOnly _folder As String
+        Private ReadOnly _clock As Func(Of DateTime)
+        Private ReadOnly _queue As New BlockingCollection(Of String)()
+        Private ReadOnly _writer As Thread
+        Private _pending As Integer
+        ''' <summary>Dispose が呼ばれたら 1（Interlocked で 1 回だけ入る）。</summary>
+        Private _disposed As Integer
+        ''' <summary>書けずに捨てた件数（書くスレッドだけが使う）。次に書けたときに 1 行で知らせる。</summary>
+        Private _dropped As Integer
+
+        ''' <summary>folder（ログのフォルダ）に書く。clock はテストで時刻を差し替えるため（省略時は現在時刻）。</summary>
+        Public Sub New(folder As String, Optional minimumLevel As LogLevel = LogLevel.Info, Optional clock As Func(Of DateTime) = Nothing)
+            If String.IsNullOrWhiteSpace(folder) Then Throw New ArgumentException("ログのフォルダが空です。", NameOf(folder))
+            _folder = folder
+            Me.MinimumLevel = minimumLevel
+            _clock = If(clock, Function() DateTime.Now)
+            _writer = New Thread(AddressOf WriteLoop) With {.IsBackground = True, .Name = "FileLog", .Priority = ThreadPriority.BelowNormal}
+            _writer.Start()
+        End Sub
+
+        Public Property MinimumLevel As LogLevel Implements ILog.MinimumLevel
+
+        ''' <summary>ログのフォルダ。</summary>
+        Public ReadOnly Property Folder As String
+            Get
+                Return _folder
+            End Get
+        End Property
+
+        Public Sub Write(level As LogLevel, message As String, Optional exception As Exception = Nothing) Implements ILog.Write
+            If level < MinimumLevel OrElse Volatile.Read(_disposed) <> 0 Then Return
+            Dim now As DateTime = _clock()
+            Dim line As New StringBuilder()
+            line.Append(now.ToString("yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture))
+            line.Append(" [").Append(LevelLabel(level)).Append("] [").Append(Thread.CurrentThread.ManagedThreadId.ToString(CultureInfo.InvariantCulture)).Append("] ")
+            line.Append(message)
+            If exception IsNot Nothing Then line.AppendLine().Append(exception.ToString())
+            ' 日付はファイルを選ぶために先頭に付けて渡す（書くスレッドが時刻を取り直すと、日付の境目で別のファイルに入るため）
+            Interlocked.Increment(_pending)
+            Try
+                _queue.Add(now.ToString(FileDateFormat, CultureInfo.InvariantCulture) & ChrW(0) & line.ToString())
+            Catch ex As InvalidOperationException
+                ' 終了処理（CompleteAdding）の後に届いたものは捨てる
+                Interlocked.Decrement(_pending)
+            End Try
+        End Sub
+
+        ''' <summary>
+        ''' 今日（時計の日付）と、その前の <see cref="RetentionDays"/> - 1 日より古いログのファイルを消す。消した数を返す。
+        ''' 名前が <c>yyyy-MM-dd.log</c> の形のものだけを対象にする（ほかのファイルには触れない）。消せなかったものは残す。
+        ''' </summary>
+        Public Function DeleteOldFiles() As Integer
+            If Not Directory.Exists(_folder) Then Return 0
+            Dim oldest As DateTime = _clock().Date.AddDays(-(RetentionDays - 1))
+            Dim deleted As Integer = 0
+            For Each file As String In Directory.EnumerateFiles(_folder, "*" & FileExtension)
+                Dim fileDate As DateTime
+                If Not DateTime.TryParseExact(Path.GetFileNameWithoutExtension(file), FileDateFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, fileDate) Then Continue For
+                If fileDate >= oldest Then Continue For
+                Try
+                    IO.File.Delete(file)
+                    deleted += 1
+                Catch ex As IOException
+                    Write(LogLevel.Warning, "古いログを消せなかった: " & file, ex)
+                Catch ex As UnauthorizedAccessException
+                    Write(LogLevel.Warning, "古いログを消せなかった: " & file, ex)
+                End Try
+            Next
+            Return deleted
+        End Function
+
+        ''' <summary>それまでに書いたものがファイルに出るまで待つ（テストと終了処理のため。timeout を過ぎたら False）。</summary>
+        Public Function Flush(Optional timeout As TimeSpan = Nothing) As Boolean
+            Dim limit As TimeSpan = If(timeout = TimeSpan.Zero, TimeSpan.FromSeconds(5), timeout)
+            Dim watch As Diagnostics.Stopwatch = Diagnostics.Stopwatch.StartNew()
+            While Volatile.Read(_pending) > 0
+                ' 書くスレッドが終わっていれば、待っても書かれない
+                If watch.Elapsed > limit OrElse Not _writer.IsAlive Then Return False
+                Thread.Sleep(5)
+            End While
+            Return True
+        End Function
+
+        Private Shared Function LevelLabel(level As LogLevel) As String
+            Select Case level
+                Case LogLevel.Debug : Return "DEBUG"
+                Case LogLevel.Info : Return "INFO "
+                Case LogLevel.Warning : Return "WARN "
+                Case Else : Return "ERROR"
+            End Select
+        End Function
+
+        ''' <summary>書くスレッド。日付が変わったらファイルを開き直す。ほかのプロセスからも読めるように共有して開く。</summary>
+        Private Sub WriteLoop()
+            Dim currentDate As String = Nothing
+            Dim stream As StreamWriter = Nothing
+            Try
+                For Each item As String In _queue.GetConsumingEnumerable()
+                    Dim separator As Integer = item.IndexOf(ChrW(0))
+                    Dim fileDate As String = item.Substring(0, separator)
+                    Try
+                        If fileDate <> currentDate Then
+                            If stream IsNot Nothing Then stream.Dispose()
+                            stream = Nothing
+                            Directory.CreateDirectory(_folder)
+                            Dim fileStream As New FileStream(Path.Combine(_folder, fileDate & FileExtension), FileMode.Append, FileAccess.Write, FileShare.ReadWrite Or FileShare.Delete)
+                            stream = New StreamWriter(fileStream, New UTF8Encoding(False))
+                            currentDate = fileDate
+                        End If
+                        If _dropped > 0 Then
+                            stream.WriteLine(String.Format(CultureInfo.InvariantCulture, "（ログを {0} 件書けなかった）", _dropped))
+                            _dropped = 0
+                        End If
+                        stream.WriteLine(item.Substring(separator + 1))
+                        If _queue.Count = 0 Then stream.Flush()
+                    Catch ex As Exception
+                        ' ログが書けなくても、アプリは止めない（どんな例外でも、書くスレッドを終わらせない）。
+                        ' ログ自身の失敗はログに書けないので、件数を数えて次に書けたときに知らせ、デバッグ出力にも出す。次の行で開き直す
+                        _dropped += 1
+                        Diagnostics.Debug.WriteLine("FileLog: 書けなかった: " & ex.ToString())
+                        If stream IsNot Nothing Then
+                            Try
+                                stream.Dispose()
+                            Catch disposeError As Exception
+                                Diagnostics.Debug.WriteLine("FileLog: 閉じられなかった: " & disposeError.Message)
+                            End Try
+                        End If
+                        stream = Nothing
+                        currentDate = Nothing
+                    Finally
+                        Interlocked.Decrement(_pending)
+                    End Try
+                Next
+            Finally
+                If stream IsNot Nothing Then stream.Dispose()
+            End Try
+        End Sub
+
+        ''' <summary>
+        ''' 書き終えるまで待って（最大 5 秒）、書くスレッドを止める。何度呼んでもよい（2 回目以降は何もしない）。
+        ''' 時間内に終わらなかったとき（ディスクが詰まっているなど）は、キューを破棄しない
+        ''' （書くスレッドが破棄したキューを使って落ちないように。スレッドはバックグラウンドなので、プロセスの終了とともに消える）。
+        ''' </summary>
+        Public Sub Dispose() Implements IDisposable.Dispose
+            If Interlocked.Exchange(_disposed, 1) <> 0 Then Return
+            _queue.CompleteAdding()
+            If _writer.Join(TimeSpan.FromSeconds(5)) Then _queue.Dispose()
+        End Sub
+
+    End Class
+
+End Namespace

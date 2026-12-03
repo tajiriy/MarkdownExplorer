@@ -8,11 +8,13 @@
 #   .\build.ps1               # Debug でビルドし、単体テストを実行
 #   .\build.ps1 Release       # Release でビルドし、単体テストを実行
 #   .\build.ps1 -SkipTests    # 単体テストを省略
+#   .\build.ps1 -Detailed     # 単体テストの出力を詳しくする（性能テストが測った値を表示する）
 
 param(
     [ValidateSet("Debug", "Release")]
     [string]$Config = "Debug",
-    [switch]$SkipTests
+    [switch]$SkipTests,
+    [switch]$Detailed
 )
 
 $ErrorActionPreference = "Stop"
@@ -94,6 +96,31 @@ Write-Host "=== 単体テスト ($Config) ===" -ForegroundColor Cyan
 Write-Host "対象: $testDll"
 
 # /Platform:x64 : アプリは 64bit で動かすため、テストも 64bit のプロセスで実行する（大量データの性能テストを含む）
-& $vstest $testDll /Platform:x64
-if ($LASTEXITCODE -ne 0) { Fail "単体テストに失敗しました（終了コード $LASTEXITCODE）" }
+# 出力は画面に出しながら受け取り、テストが 1 件も実行されなかったとき（アダプターが読み込めないなど）も失敗にする。
+# vstest は、テストが見つからなくても終了コード 0 を返すため
+# -Detailed: 各テストの出力（性能テストが TestContext に書いた測定値など）も表示する
+# 実行した件数は、画面の出力（言語と文字コードが環境で変わる。出力をリダイレクトすると文字化けする）ではなく、TRX の集計から読む
+$resultsDir = Join-Path ([IO.Path]::GetTempPath()) ("mdx-vstest-" + [Guid]::NewGuid().ToString('N'))
+$vstestArgs = @($testDll, '/Platform:x64', '/logger:trx;LogFileName=results.trx', "/ResultsDirectory:$resultsDir")
+if ($Detailed) { $vstestArgs += '/logger:console;verbosity=detailed' }
+try {
+    & $vstest @vstestArgs | Tee-Object -Variable vstestLines | Out-Host
+    $vstestExit = $LASTEXITCODE
+    $total = 0
+    $trx = Join-Path $resultsDir 'results.trx'
+    if (Test-Path $trx) {
+        $counters = ([xml](Get-Content $trx -Raw -Encoding UTF8)).TestRun.ResultSummary.Counters
+        if ($counters) { $total = [int]$counters.total }
+    }
+} finally {
+    if (Test-Path $resultsDir) { Remove-Item $resultsDir -Recurse -Force }
+}
+if ($vstestExit -ne 0) { Fail "単体テストに失敗しました（終了コード $vstestExit）" }
+if ($total -lt 1) { Fail "単体テストが 1 件も実行されませんでした（テストのアダプターが読み込めていない可能性があります）" }
+# スキップ（結論を出さなかった性能テストなど）は失敗にしないが、見落とさないよう知らせる
+$skipped = $vstestLines | Where-Object { $_ -match '^\s*(スキップ|Skipped):\s*[1-9]' }
+if ($skipped) {
+    Write-Host ""
+    Write-Host "警告: スキップしたテストがあります（MarkdownExplorer が起動中だと、メモリの性能テストは測りません）。" -ForegroundColor Yellow
+}
 exit 0

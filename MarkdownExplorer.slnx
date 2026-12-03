@@ -1,3 +1,5 @@
 <Solution>
   <Project Path="MarkdownExplorer/MarkdownExplorer.vbproj" />
+  <Project Path="MarkdownExplorer.Core/MarkdownExplorer.Core.vbproj" />
+  <Project Path="MarkdownExplorer.Tests/MarkdownExplorer.Tests.vbproj" />
 </Solution>

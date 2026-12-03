@@ -1,0 +1,730 @@
+﻿<Global.Microsoft.VisualBasic.CompilerServices.DesignerGenerated()>
+Partial Class ExplorerForm
+    Inherits System.Windows.Forms.Form
+
+    'フォームがコンポーネントの一覧をクリーンアップするために dispose をオーバーライドします。
+    <System.Diagnostics.DebuggerNonUserCode()>
+    Protected Overrides Sub Dispose(ByVal disposing As Boolean)
+        Try
+            If disposing AndAlso components IsNot Nothing Then
+                components.Dispose()
+            End If
+        Finally
+            MyBase.Dispose(disposing)
+        End Try
+    End Sub
+
+    'Windows フォーム デザイナーで必要です。
+    Private components As System.ComponentModel.IContainer
+
+    'メモ: 以下のプロシージャは Windows フォーム デザイナーで必要です。
+    'Windows フォーム デザイナーを使用して変更できます。
+    'コード エディターを使って変更しないでください。
+    <System.Diagnostics.DebuggerStepThrough()>
+    Private Sub InitializeComponent()
+        Me.components = New System.ComponentModel.Container()
+        Me.ToolbarPanel = New System.Windows.Forms.Panel()
+        Me.AddressBarPanel = New System.Windows.Forms.Panel()
+        Me.BreadcrumbToolStrip = New System.Windows.Forms.ToolStrip()
+        Me.AddressTextBox = New System.Windows.Forms.TextBox()
+        Me.CommandToolStrip = New System.Windows.Forms.ToolStrip()
+        Me.RefreshButton = New System.Windows.Forms.ToolStripButton()
+        Me.SettingsButton = New System.Windows.Forms.ToolStripButton()
+        Me.NavigationToolStrip = New System.Windows.Forms.ToolStrip()
+        Me.BackButton = New System.Windows.Forms.ToolStripButton()
+        Me.ForwardButton = New System.Windows.Forms.ToolStripButton()
+        Me.UpButton = New System.Windows.Forms.ToolStripButton()
+        Me.SearchBarPanel = New System.Windows.Forms.Panel()
+        Me.SearchBox = New System.Windows.Forms.TextBox()
+        Me.SearchOptionsToolStrip = New System.Windows.Forms.ToolStrip()
+        Me.ScopeComboBox = New System.Windows.Forms.ToolStripComboBox()
+        Me.RegexButton = New System.Windows.Forms.ToolStripButton()
+        Me.FullPathButton = New System.Windows.Forms.ToolStripButton()
+        Me.SearchModeToolStrip = New System.Windows.Forms.ToolStrip()
+        Me.AllModeButton = New System.Windows.Forms.ToolStripButton()
+        Me.FolderModeButton = New System.Windows.Forms.ToolStripButton()
+        Me.FileModeButton = New System.Windows.Forms.ToolStripButton()
+        Me.MarkdownModeButton = New System.Windows.Forms.ToolStripButton()
+        Me.ContentModeButton = New System.Windows.Forms.ToolStripButton()
+        Me.MainSplit = New System.Windows.Forms.SplitContainer()
+        Me.SidebarTree = New System.Windows.Forms.TreeView()
+        Me.ContentSplit = New System.Windows.Forms.SplitContainer()
+        Me.ItemList = New System.Windows.Forms.ListView()
+        Me.NameColumn = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
+        Me.ModifiedColumn = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
+        Me.TypeColumn = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
+        Me.SizeColumn = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
+        Me.LocationColumn = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
+        Me.PreviewPanel = New System.Windows.Forms.Panel()
+        Me.StatusBar = New System.Windows.Forms.StatusStrip()
+        Me.ItemCountLabel = New System.Windows.Forms.ToolStripStatusLabel()
+        Me.SelectionLabel = New System.Windows.Forms.ToolStripStatusLabel()
+        Me.MessageLabel = New System.Windows.Forms.ToolStripStatusLabel()
+        Me.IndexStatusLabel = New System.Windows.Forms.ToolStripStatusLabel()
+        Me.WatchStatusLabel = New System.Windows.Forms.ToolStripStatusLabel()
+        Me.FolderWatchLabel = New System.Windows.Forms.ToolStripStatusLabel()
+        Me.ScanStatusLabel = New System.Windows.Forms.ToolStripStatusLabel()
+        Me.WatchRefreshTimer = New System.Windows.Forms.Timer(Me.components)
+        Me.SearchDelayTimer = New System.Windows.Forms.Timer(Me.components)
+        Me.AddressCompletionList = New System.Windows.Forms.ListBox()
+        Me.AddressCompletionTimer = New System.Windows.Forms.Timer(Me.components)
+        Me.SidebarImageList = New System.Windows.Forms.ImageList(Me.components)
+        Me.SidebarMenu = New System.Windows.Forms.ContextMenuStrip(Me.components)
+        Me.NewGroupMenuItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.RenameGroupMenuItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.AliasMenuItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.RelinkMenuItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.DeleteGroupMenuItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.UnpinMenuItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.FrequentAllMenuItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.FrequentFoldersMenuItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.FrequentFilesMenuItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.FrequentMenuSeparator = New System.Windows.Forms.ToolStripSeparator()
+        Me.HideFrequentMenuItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.RemoveRecentMenuItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.ClearRecentMenuItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.MoveToGroupMenuItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.PinEntryMenuItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.ToolbarPanel.SuspendLayout()
+        Me.AddressBarPanel.SuspendLayout()
+        Me.BreadcrumbToolStrip.SuspendLayout()
+        Me.CommandToolStrip.SuspendLayout()
+        Me.NavigationToolStrip.SuspendLayout()
+        Me.SearchBarPanel.SuspendLayout()
+        Me.SearchOptionsToolStrip.SuspendLayout()
+        Me.SearchModeToolStrip.SuspendLayout()
+        CType(Me.MainSplit, System.ComponentModel.ISupportInitialize).BeginInit()
+        Me.MainSplit.Panel1.SuspendLayout()
+        Me.MainSplit.Panel2.SuspendLayout()
+        Me.MainSplit.SuspendLayout()
+        CType(Me.ContentSplit, System.ComponentModel.ISupportInitialize).BeginInit()
+        Me.ContentSplit.Panel1.SuspendLayout()
+        Me.ContentSplit.Panel2.SuspendLayout()
+        Me.ContentSplit.SuspendLayout()
+        Me.StatusBar.SuspendLayout()
+        Me.SidebarMenu.SuspendLayout()
+        Me.SuspendLayout()
+        '
+        'ToolbarPanel
+        '
+        Me.ToolbarPanel.Controls.Add(Me.AddressBarPanel)
+        Me.ToolbarPanel.Controls.Add(Me.CommandToolStrip)
+        Me.ToolbarPanel.Controls.Add(Me.NavigationToolStrip)
+        Me.ToolbarPanel.Dock = System.Windows.Forms.DockStyle.Top
+        Me.ToolbarPanel.Location = New System.Drawing.Point(0, 0)
+        Me.ToolbarPanel.Name = "ToolbarPanel"
+        Me.ToolbarPanel.Padding = New System.Windows.Forms.Padding(2)
+        Me.ToolbarPanel.Size = New System.Drawing.Size(1184, 32)
+        Me.ToolbarPanel.TabIndex = 0
+        '
+        'AddressBarPanel
+        '
+        Me.AddressBarPanel.BorderStyle = System.Windows.Forms.BorderStyle.FixedSingle
+        Me.AddressBarPanel.Controls.Add(Me.BreadcrumbToolStrip)
+        Me.AddressBarPanel.Controls.Add(Me.AddressTextBox)
+        Me.AddressBarPanel.Dock = System.Windows.Forms.DockStyle.Fill
+        Me.AddressBarPanel.Location = New System.Drawing.Point(86, 2)
+        Me.AddressBarPanel.Name = "AddressBarPanel"
+        Me.AddressBarPanel.Size = New System.Drawing.Size(1038, 28)
+        Me.AddressBarPanel.TabIndex = 1
+        '
+        'BreadcrumbToolStrip
+        '
+        Me.BreadcrumbToolStrip.AccessibleName = "アドレスバー"
+        Me.BreadcrumbToolStrip.BackColor = System.Drawing.SystemColors.Window
+        Me.BreadcrumbToolStrip.CanOverflow = False
+        Me.BreadcrumbToolStrip.Dock = System.Windows.Forms.DockStyle.Fill
+        Me.BreadcrumbToolStrip.GripStyle = System.Windows.Forms.ToolStripGripStyle.Hidden
+        Me.BreadcrumbToolStrip.Location = New System.Drawing.Point(0, 0)
+        Me.BreadcrumbToolStrip.Name = "BreadcrumbToolStrip"
+        Me.BreadcrumbToolStrip.RenderMode = System.Windows.Forms.ToolStripRenderMode.System
+        Me.BreadcrumbToolStrip.Size = New System.Drawing.Size(1036, 26)
+        Me.BreadcrumbToolStrip.TabIndex = 0
+        '
+        'AddressTextBox
+        '
+        Me.AddressTextBox.AccessibleName = "アドレス"
+        Me.AddressTextBox.Anchor = CType(((System.Windows.Forms.AnchorStyles.Top Or System.Windows.Forms.AnchorStyles.Left) _
+            Or System.Windows.Forms.AnchorStyles.Right), System.Windows.Forms.AnchorStyles)
+        Me.AddressTextBox.BorderStyle = System.Windows.Forms.BorderStyle.None
+        Me.AddressTextBox.Location = New System.Drawing.Point(4, 5)
+        Me.AddressTextBox.Name = "AddressTextBox"
+        Me.AddressTextBox.Size = New System.Drawing.Size(1028, 16)
+        Me.AddressTextBox.TabIndex = 1
+        Me.AddressTextBox.Visible = False
+        '
+        'CommandToolStrip
+        '
+        Me.CommandToolStrip.Dock = System.Windows.Forms.DockStyle.Right
+        Me.CommandToolStrip.GripStyle = System.Windows.Forms.ToolStripGripStyle.Hidden
+        Me.CommandToolStrip.LayoutStyle = System.Windows.Forms.ToolStripLayoutStyle.HorizontalStackWithOverflow
+        Me.CommandToolStrip.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.RefreshButton, Me.SettingsButton})
+        Me.CommandToolStrip.Location = New System.Drawing.Point(1124, 2)
+        Me.CommandToolStrip.Name = "CommandToolStrip"
+        Me.CommandToolStrip.Size = New System.Drawing.Size(58, 28)
+        Me.CommandToolStrip.TabIndex = 2
+        '
+        'RefreshButton
+        '
+        Me.RefreshButton.AccessibleName = "再読み込み"
+        Me.RefreshButton.DisplayStyle = System.Windows.Forms.ToolStripItemDisplayStyle.Text
+        Me.RefreshButton.Name = "RefreshButton"
+        Me.RefreshButton.Size = New System.Drawing.Size(23, 25)
+        Me.RefreshButton.Text = "⟳"
+        Me.RefreshButton.ToolTipText = "再読み込み（F5）"
+        '
+        'SettingsButton
+        '
+        Me.SettingsButton.AccessibleName = "設定"
+        Me.SettingsButton.DisplayStyle = System.Windows.Forms.ToolStripItemDisplayStyle.Text
+        Me.SettingsButton.Name = "SettingsButton"
+        Me.SettingsButton.Size = New System.Drawing.Size(23, 25)
+        Me.SettingsButton.Text = "⚙"
+        Me.SettingsButton.ToolTipText = "設定（Ctrl+,）"
+        '
+        'NavigationToolStrip
+        '
+        Me.NavigationToolStrip.Dock = System.Windows.Forms.DockStyle.Left
+        Me.NavigationToolStrip.GripStyle = System.Windows.Forms.ToolStripGripStyle.Hidden
+        Me.NavigationToolStrip.LayoutStyle = System.Windows.Forms.ToolStripLayoutStyle.HorizontalStackWithOverflow
+        Me.NavigationToolStrip.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.BackButton, Me.ForwardButton, Me.UpButton})
+        Me.NavigationToolStrip.Location = New System.Drawing.Point(2, 2)
+        Me.NavigationToolStrip.Name = "NavigationToolStrip"
+        Me.NavigationToolStrip.Size = New System.Drawing.Size(84, 28)
+        Me.NavigationToolStrip.TabIndex = 0
+        '
+        'BackButton
+        '
+        Me.BackButton.AccessibleName = "戻る"
+        Me.BackButton.DisplayStyle = System.Windows.Forms.ToolStripItemDisplayStyle.Text
+        Me.BackButton.Name = "BackButton"
+        Me.BackButton.Size = New System.Drawing.Size(23, 25)
+        Me.BackButton.Text = "←"
+        Me.BackButton.ToolTipText = "戻る（Alt+←）"
+        '
+        'ForwardButton
+        '
+        Me.ForwardButton.AccessibleName = "進む"
+        Me.ForwardButton.DisplayStyle = System.Windows.Forms.ToolStripItemDisplayStyle.Text
+        Me.ForwardButton.Name = "ForwardButton"
+        Me.ForwardButton.Size = New System.Drawing.Size(23, 25)
+        Me.ForwardButton.Text = "→"
+        Me.ForwardButton.ToolTipText = "進む（Alt+→）"
+        '
+        'UpButton
+        '
+        Me.UpButton.AccessibleName = "上へ"
+        Me.UpButton.DisplayStyle = System.Windows.Forms.ToolStripItemDisplayStyle.Text
+        Me.UpButton.Name = "UpButton"
+        Me.UpButton.Size = New System.Drawing.Size(23, 25)
+        Me.UpButton.Text = "↑"
+        Me.UpButton.ToolTipText = "上へ（Alt+↑）"
+        '
+        'SearchBarPanel
+        '
+        Me.SearchBarPanel.Controls.Add(Me.SearchBox)
+        Me.SearchBarPanel.Controls.Add(Me.SearchOptionsToolStrip)
+        Me.SearchBarPanel.Controls.Add(Me.SearchModeToolStrip)
+        Me.SearchBarPanel.Dock = System.Windows.Forms.DockStyle.Top
+        Me.SearchBarPanel.Location = New System.Drawing.Point(0, 32)
+        Me.SearchBarPanel.Name = "SearchBarPanel"
+        Me.SearchBarPanel.Padding = New System.Windows.Forms.Padding(2)
+        Me.SearchBarPanel.Size = New System.Drawing.Size(1184, 32)
+        Me.SearchBarPanel.TabIndex = 1
+        '
+        'SearchBox
+        '
+        Me.SearchBox.Dock = System.Windows.Forms.DockStyle.Fill
+        Me.SearchBox.Location = New System.Drawing.Point(274, 2)
+        Me.SearchBox.Name = "SearchBox"
+        Me.SearchBox.Size = New System.Drawing.Size(694, 23)
+        Me.SearchBox.TabIndex = 1
+        '
+        'SearchOptionsToolStrip
+        '
+        Me.SearchOptionsToolStrip.Dock = System.Windows.Forms.DockStyle.Right
+        Me.SearchOptionsToolStrip.GripStyle = System.Windows.Forms.ToolStripGripStyle.Hidden
+        Me.SearchOptionsToolStrip.LayoutStyle = System.Windows.Forms.ToolStripLayoutStyle.HorizontalStackWithOverflow
+        Me.SearchOptionsToolStrip.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.ScopeComboBox, Me.RegexButton, Me.FullPathButton})
+        Me.SearchOptionsToolStrip.Location = New System.Drawing.Point(968, 2)
+        Me.SearchOptionsToolStrip.Name = "SearchOptionsToolStrip"
+        Me.SearchOptionsToolStrip.Size = New System.Drawing.Size(214, 28)
+        Me.SearchOptionsToolStrip.TabIndex = 2
+        '
+        'ScopeComboBox
+        '
+        Me.ScopeComboBox.DropDownStyle = System.Windows.Forms.ComboBoxStyle.DropDownList
+        Me.ScopeComboBox.Items.AddRange(New Object() {"全体", "このフォルダ以下"})
+        Me.ScopeComboBox.Name = "ScopeComboBox"
+        Me.ScopeComboBox.Size = New System.Drawing.Size(121, 28)
+        Me.ScopeComboBox.ToolTipText = "検索の範囲"
+        '
+        'RegexButton
+        '
+        Me.RegexButton.CheckOnClick = True
+        Me.RegexButton.AccessibleName = "正規表現"
+        Me.RegexButton.DisplayStyle = System.Windows.Forms.ToolStripItemDisplayStyle.Text
+        Me.RegexButton.Enabled = False
+        Me.RegexButton.Name = "RegexButton"
+        Me.RegexButton.Size = New System.Drawing.Size(23, 25)
+        Me.RegexButton.Text = ".*"
+        Me.RegexButton.ToolTipText = "正規表現（まだ使えません）"
+        '
+        'FullPathButton
+        '
+        Me.FullPathButton.CheckOnClick = True
+        Me.FullPathButton.AccessibleName = "フルパスで照合"
+        Me.FullPathButton.DisplayStyle = System.Windows.Forms.ToolStripItemDisplayStyle.Text
+        Me.FullPathButton.Enabled = False
+        Me.FullPathButton.Name = "FullPathButton"
+        Me.FullPathButton.Size = New System.Drawing.Size(36, 25)
+        Me.FullPathButton.Text = "パス"
+        Me.FullPathButton.ToolTipText = "フルパスで照合する（まだ使えません）"
+        '
+        'SearchModeToolStrip
+        '
+        Me.SearchModeToolStrip.Dock = System.Windows.Forms.DockStyle.Left
+        Me.SearchModeToolStrip.GripStyle = System.Windows.Forms.ToolStripGripStyle.Hidden
+        Me.SearchModeToolStrip.LayoutStyle = System.Windows.Forms.ToolStripLayoutStyle.HorizontalStackWithOverflow
+        Me.SearchModeToolStrip.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.AllModeButton, Me.FolderModeButton, Me.FileModeButton, Me.MarkdownModeButton, Me.ContentModeButton})
+        Me.SearchModeToolStrip.Location = New System.Drawing.Point(2, 2)
+        Me.SearchModeToolStrip.Name = "SearchModeToolStrip"
+        Me.SearchModeToolStrip.Size = New System.Drawing.Size(272, 28)
+        Me.SearchModeToolStrip.TabIndex = 0
+        '
+        'AllModeButton
+        '
+        Me.AllModeButton.Checked = True
+        Me.AllModeButton.CheckState = System.Windows.Forms.CheckState.Checked
+        Me.AllModeButton.DisplayStyle = System.Windows.Forms.ToolStripItemDisplayStyle.Text
+        Me.AllModeButton.Name = "AllModeButton"
+        Me.AllModeButton.Size = New System.Drawing.Size(48, 25)
+        Me.AllModeButton.Text = "すべて"
+        Me.AllModeButton.ToolTipText = "フォルダとファイルを探す"
+        '
+        'FolderModeButton
+        '
+        Me.FolderModeButton.DisplayStyle = System.Windows.Forms.ToolStripItemDisplayStyle.Text
+        Me.FolderModeButton.Name = "FolderModeButton"
+        Me.FolderModeButton.Size = New System.Drawing.Size(48, 25)
+        Me.FolderModeButton.Text = "フォルダ"
+        Me.FolderModeButton.ToolTipText = "フォルダだけを探す"
+        '
+        'FileModeButton
+        '
+        Me.FileModeButton.DisplayStyle = System.Windows.Forms.ToolStripItemDisplayStyle.Text
+        Me.FileModeButton.Name = "FileModeButton"
+        Me.FileModeButton.Size = New System.Drawing.Size(48, 25)
+        Me.FileModeButton.Text = "ファイル"
+        Me.FileModeButton.ToolTipText = "ファイルだけを探す"
+        '
+        'MarkdownModeButton
+        '
+        Me.MarkdownModeButton.DisplayStyle = System.Windows.Forms.ToolStripItemDisplayStyle.Text
+        Me.MarkdownModeButton.Name = "MarkdownModeButton"
+        Me.MarkdownModeButton.Size = New System.Drawing.Size(62, 25)
+        Me.MarkdownModeButton.Text = "Markdown"
+        Me.MarkdownModeButton.ToolTipText = "Markdown のファイルだけを探す"
+        '
+        'ContentModeButton
+        '
+        Me.ContentModeButton.DisplayStyle = System.Windows.Forms.ToolStripItemDisplayStyle.Text
+        Me.ContentModeButton.Enabled = False
+        Me.ContentModeButton.Name = "ContentModeButton"
+        Me.ContentModeButton.Size = New System.Drawing.Size(36, 25)
+        Me.ContentModeButton.Text = "本文"
+        Me.ContentModeButton.ToolTipText = "Markdown の本文を探す（まだ使えません）"
+        '
+        'MainSplit
+        '
+        Me.MainSplit.Dock = System.Windows.Forms.DockStyle.Fill
+        Me.MainSplit.FixedPanel = System.Windows.Forms.FixedPanel.Panel1
+        Me.MainSplit.Location = New System.Drawing.Point(0, 64)
+        Me.MainSplit.Name = "MainSplit"
+        '
+        'MainSplit.Panel1
+        '
+        Me.MainSplit.Panel1.Controls.Add(Me.SidebarTree)
+        '
+        'MainSplit.Panel2
+        '
+        Me.MainSplit.Panel2.Controls.Add(Me.ContentSplit)
+        Me.MainSplit.Size = New System.Drawing.Size(1184, 653)
+        Me.MainSplit.SplitterDistance = 220
+        Me.MainSplit.TabIndex = 2
+        '
+        'SidebarTree
+        '
+        Me.SidebarTree.AllowDrop = True
+        Me.SidebarTree.BorderStyle = System.Windows.Forms.BorderStyle.None
+        Me.SidebarTree.ContextMenuStrip = Me.SidebarMenu
+        Me.SidebarTree.Dock = System.Windows.Forms.DockStyle.Fill
+        Me.SidebarTree.HideSelection = False
+        Me.SidebarTree.ImageIndex = 0
+        Me.SidebarTree.ImageList = Me.SidebarImageList
+        Me.SidebarTree.Location = New System.Drawing.Point(0, 0)
+        Me.SidebarTree.Name = "SidebarTree"
+        Me.SidebarTree.SelectedImageIndex = 0
+        Me.SidebarTree.ShowLines = False
+        Me.SidebarTree.ShowNodeToolTips = True
+        Me.SidebarTree.Size = New System.Drawing.Size(220, 653)
+        Me.SidebarTree.TabIndex = 0
+        '
+        'ContentSplit
+        '
+        Me.ContentSplit.Dock = System.Windows.Forms.DockStyle.Fill
+        Me.ContentSplit.FixedPanel = System.Windows.Forms.FixedPanel.Panel2
+        Me.ContentSplit.Location = New System.Drawing.Point(0, 0)
+        Me.ContentSplit.Name = "ContentSplit"
+        '
+        'ContentSplit.Panel1
+        '
+        Me.ContentSplit.Panel1.Controls.Add(Me.ItemList)
+        '
+        'ContentSplit.Panel2
+        '
+        Me.ContentSplit.Panel2.Controls.Add(Me.PreviewPanel)
+        Me.ContentSplit.Size = New System.Drawing.Size(960, 653)
+        Me.ContentSplit.SplitterDistance = 600
+        Me.ContentSplit.TabIndex = 0
+        '
+        'ItemList
+        '
+        Me.ItemList.BorderStyle = System.Windows.Forms.BorderStyle.None
+        Me.ItemList.Columns.AddRange(New System.Windows.Forms.ColumnHeader() {Me.NameColumn, Me.ModifiedColumn, Me.TypeColumn, Me.SizeColumn, Me.LocationColumn})
+        Me.ItemList.Dock = System.Windows.Forms.DockStyle.Fill
+        Me.ItemList.FullRowSelect = True
+        Me.ItemList.HideSelection = False
+        Me.ItemList.Location = New System.Drawing.Point(0, 0)
+        Me.ItemList.Name = "ItemList"
+        Me.ItemList.OwnerDraw = True
+        Me.ItemList.Size = New System.Drawing.Size(600, 653)
+        Me.ItemList.TabIndex = 0
+        Me.ItemList.UseCompatibleStateImageBehavior = False
+        Me.ItemList.View = System.Windows.Forms.View.Details
+        Me.ItemList.VirtualMode = True
+        '
+        'NameColumn
+        '
+        Me.NameColumn.Text = "名前"
+        Me.NameColumn.Width = 220
+        '
+        'ModifiedColumn
+        '
+        Me.ModifiedColumn.Text = "更新日時"
+        Me.ModifiedColumn.Width = 160
+        '
+        'TypeColumn
+        '
+        Me.TypeColumn.Text = "種類"
+        Me.TypeColumn.Width = 120
+        '
+        'SizeColumn
+        '
+        Me.SizeColumn.Text = "サイズ"
+        Me.SizeColumn.TextAlign = System.Windows.Forms.HorizontalAlignment.Right
+        Me.SizeColumn.Width = 80
+        '
+        'LocationColumn
+        '
+        Me.LocationColumn.Text = "場所"
+        Me.LocationColumn.Width = 260
+        '
+        'PreviewPanel
+        '
+        Me.PreviewPanel.BackColor = System.Drawing.SystemColors.Window
+        Me.PreviewPanel.Dock = System.Windows.Forms.DockStyle.Fill
+        Me.PreviewPanel.Location = New System.Drawing.Point(0, 0)
+        Me.PreviewPanel.Name = "PreviewPanel"
+        Me.PreviewPanel.Size = New System.Drawing.Size(356, 653)
+        Me.PreviewPanel.TabIndex = 0
+        '
+        'StatusBar
+        '
+        Me.StatusBar.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.ItemCountLabel, Me.SelectionLabel, Me.MessageLabel, Me.IndexStatusLabel, Me.WatchStatusLabel, Me.FolderWatchLabel, Me.ScanStatusLabel})
+        Me.StatusBar.Location = New System.Drawing.Point(0, 717)
+        Me.StatusBar.Name = "StatusBar"
+        Me.StatusBar.Size = New System.Drawing.Size(1184, 24)
+        Me.StatusBar.TabIndex = 3
+        '
+        'ItemCountLabel
+        '
+        Me.ItemCountLabel.Name = "ItemCountLabel"
+        Me.ItemCountLabel.Size = New System.Drawing.Size(0, 19)
+        '
+        'SelectionLabel
+        '
+        Me.SelectionLabel.Name = "SelectionLabel"
+        Me.SelectionLabel.Size = New System.Drawing.Size(0, 19)
+        '
+        'MessageLabel
+        '
+        Me.MessageLabel.Name = "MessageLabel"
+        Me.MessageLabel.Size = New System.Drawing.Size(1169, 19)
+        Me.MessageLabel.Spring = True
+        Me.MessageLabel.TextAlign = System.Drawing.ContentAlignment.MiddleLeft
+        '
+        'IndexStatusLabel
+        '
+        Me.IndexStatusLabel.Name = "IndexStatusLabel"
+        Me.IndexStatusLabel.Size = New System.Drawing.Size(0, 19)
+        '
+        'WatchStatusLabel
+        '
+        Me.WatchStatusLabel.Name = "WatchStatusLabel"
+        Me.WatchStatusLabel.Size = New System.Drawing.Size(0, 19)
+        '
+        'FolderWatchLabel
+        '
+        Me.FolderWatchLabel.Name = "FolderWatchLabel"
+        Me.FolderWatchLabel.Size = New System.Drawing.Size(0, 19)
+        '
+        'ScanStatusLabel
+        '
+        Me.ScanStatusLabel.Name = "ScanStatusLabel"
+        Me.ScanStatusLabel.Size = New System.Drawing.Size(0, 19)
+        '
+        'WatchRefreshTimer
+        '
+        Me.WatchRefreshTimer.Interval = 500
+        '
+        'SearchDelayTimer
+        '
+        Me.SearchDelayTimer.Interval = 30
+        '
+        'AddressCompletionList
+        '
+        Me.AddressCompletionList.AccessibleName = "アドレスの候補"
+        Me.AddressCompletionList.FormattingEnabled = True
+        Me.AddressCompletionList.IntegralHeight = False
+        Me.AddressCompletionList.ItemHeight = 15
+        Me.AddressCompletionList.Location = New System.Drawing.Point(8, 36)
+        Me.AddressCompletionList.Name = "AddressCompletionList"
+        Me.AddressCompletionList.Size = New System.Drawing.Size(600, 184)
+        Me.AddressCompletionList.TabIndex = 4
+        Me.AddressCompletionList.TabStop = False
+        Me.AddressCompletionList.Visible = False
+        '
+        'AddressCompletionTimer
+        '
+        Me.AddressCompletionTimer.Interval = 120
+        '
+        'SidebarImageList
+        '
+        Me.SidebarImageList.ColorDepth = System.Windows.Forms.ColorDepth.Depth32Bit
+        Me.SidebarImageList.ImageSize = New System.Drawing.Size(16, 16)
+        Me.SidebarImageList.TransparentColor = System.Drawing.Color.Transparent
+        '
+        'SidebarMenu
+        '
+        Me.SidebarMenu.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.NewGroupMenuItem, Me.RenameGroupMenuItem, Me.AliasMenuItem, Me.MoveToGroupMenuItem, Me.RelinkMenuItem, Me.DeleteGroupMenuItem, Me.UnpinMenuItem, Me.FrequentAllMenuItem, Me.FrequentFoldersMenuItem, Me.FrequentFilesMenuItem, Me.FrequentMenuSeparator, Me.PinEntryMenuItem, Me.HideFrequentMenuItem, Me.RemoveRecentMenuItem, Me.ClearRecentMenuItem})
+        Me.SidebarMenu.Name = "SidebarMenu"
+        Me.SidebarMenu.Size = New System.Drawing.Size(221, 280)
+        '
+        'NewGroupMenuItem
+        '
+        Me.NewGroupMenuItem.Name = "NewGroupMenuItem"
+        Me.NewGroupMenuItem.Size = New System.Drawing.Size(200, 22)
+        Me.NewGroupMenuItem.Text = "新しいグループ"
+        '
+        'RenameGroupMenuItem
+        '
+        Me.RenameGroupMenuItem.Name = "RenameGroupMenuItem"
+        Me.RenameGroupMenuItem.ShortcutKeyDisplayString = "F2"
+        Me.RenameGroupMenuItem.Size = New System.Drawing.Size(200, 22)
+        Me.RenameGroupMenuItem.Text = "名前を変える"
+        '
+        'AliasMenuItem
+        '
+        Me.AliasMenuItem.Name = "AliasMenuItem"
+        Me.AliasMenuItem.ShortcutKeyDisplayString = "F2"
+        Me.AliasMenuItem.Size = New System.Drawing.Size(200, 22)
+        Me.AliasMenuItem.Text = "別名を付ける"
+        '
+        'RelinkMenuItem
+        '
+        Me.RelinkMenuItem.Name = "RelinkMenuItem"
+        Me.RelinkMenuItem.Size = New System.Drawing.Size(200, 22)
+        Me.RelinkMenuItem.Text = "付け替える..."
+        '
+        'DeleteGroupMenuItem
+        '
+        Me.DeleteGroupMenuItem.Name = "DeleteGroupMenuItem"
+        Me.DeleteGroupMenuItem.ShortcutKeyDisplayString = "Delete"
+        Me.DeleteGroupMenuItem.Size = New System.Drawing.Size(200, 22)
+        Me.DeleteGroupMenuItem.Text = "グループを消す"
+        '
+        'UnpinMenuItem
+        '
+        Me.UnpinMenuItem.Name = "UnpinMenuItem"
+        Me.UnpinMenuItem.ShortcutKeyDisplayString = "Delete"
+        Me.UnpinMenuItem.Size = New System.Drawing.Size(200, 22)
+        Me.UnpinMenuItem.Text = "ピン留めを外す"
+        '
+        'FrequentAllMenuItem
+        '
+        Me.FrequentAllMenuItem.Name = "FrequentAllMenuItem"
+        Me.FrequentAllMenuItem.Size = New System.Drawing.Size(200, 22)
+        Me.FrequentAllMenuItem.Text = "すべて表示"
+        '
+        'FrequentFoldersMenuItem
+        '
+        Me.FrequentFoldersMenuItem.Name = "FrequentFoldersMenuItem"
+        Me.FrequentFoldersMenuItem.Size = New System.Drawing.Size(200, 22)
+        Me.FrequentFoldersMenuItem.Text = "フォルダだけ表示"
+        '
+        'FrequentFilesMenuItem
+        '
+        Me.FrequentFilesMenuItem.Name = "FrequentFilesMenuItem"
+        Me.FrequentFilesMenuItem.Size = New System.Drawing.Size(200, 22)
+        Me.FrequentFilesMenuItem.Text = "ファイルだけ表示"
+        '
+        'FrequentMenuSeparator
+        '
+        Me.FrequentMenuSeparator.Name = "FrequentMenuSeparator"
+        Me.FrequentMenuSeparator.Size = New System.Drawing.Size(197, 6)
+        '
+        'HideFrequentMenuItem
+        '
+        Me.HideFrequentMenuItem.Name = "HideFrequentMenuItem"
+        Me.HideFrequentMenuItem.ShortcutKeyDisplayString = "Delete"
+        Me.HideFrequentMenuItem.Size = New System.Drawing.Size(200, 22)
+        Me.HideFrequentMenuItem.Text = "よく使うから外す"
+        '
+        'RemoveRecentMenuItem
+        '
+        Me.RemoveRecentMenuItem.Name = "RemoveRecentMenuItem"
+        Me.RemoveRecentMenuItem.ShortcutKeyDisplayString = "Delete"
+        Me.RemoveRecentMenuItem.Size = New System.Drawing.Size(220, 22)
+        Me.RemoveRecentMenuItem.Text = "履歴から削除"
+        '
+        'ClearRecentMenuItem
+        '
+        Me.ClearRecentMenuItem.Name = "ClearRecentMenuItem"
+        Me.ClearRecentMenuItem.Size = New System.Drawing.Size(220, 22)
+        Me.ClearRecentMenuItem.Text = "最近使った履歴を消去..."
+        '
+        'MoveToGroupMenuItem
+        '
+        Me.MoveToGroupMenuItem.Name = "MoveToGroupMenuItem"
+        Me.MoveToGroupMenuItem.Size = New System.Drawing.Size(220, 22)
+        Me.MoveToGroupMenuItem.Text = "グループへ移動"
+        '
+        'PinEntryMenuItem
+        '
+        Me.PinEntryMenuItem.Name = "PinEntryMenuItem"
+        Me.PinEntryMenuItem.ShortcutKeyDisplayString = "Ctrl+Shift+P"
+        Me.PinEntryMenuItem.Size = New System.Drawing.Size(220, 22)
+        Me.PinEntryMenuItem.Text = "ピン留めする"
+        '
+        'ExplorerForm
+        '
+        Me.AutoScaleDimensions = New System.Drawing.SizeF(96.0!, 96.0!)
+        Me.AutoScaleMode = System.Windows.Forms.AutoScaleMode.Dpi
+        Me.ClientSize = New System.Drawing.Size(1184, 741)
+        Me.Controls.Add(Me.AddressCompletionList)
+        Me.Controls.Add(Me.MainSplit)
+        Me.Controls.Add(Me.SearchBarPanel)
+        Me.Controls.Add(Me.ToolbarPanel)
+        Me.Controls.Add(Me.StatusBar)
+        Me.Font = New System.Drawing.Font("Yu Gothic UI", 9.0!, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
+        Me.KeyPreview = True
+        Me.MinimumSize = New System.Drawing.Size(640, 400)
+        Me.Name = "ExplorerForm"
+        Me.StartPosition = System.Windows.Forms.FormStartPosition.WindowsDefaultLocation
+        Me.Text = "MarkdownExplorer"
+        Me.ToolbarPanel.ResumeLayout(False)
+        Me.ToolbarPanel.PerformLayout()
+        Me.AddressBarPanel.ResumeLayout(False)
+        Me.AddressBarPanel.PerformLayout()
+        Me.BreadcrumbToolStrip.ResumeLayout(False)
+        Me.BreadcrumbToolStrip.PerformLayout()
+        Me.CommandToolStrip.ResumeLayout(False)
+        Me.CommandToolStrip.PerformLayout()
+        Me.NavigationToolStrip.ResumeLayout(False)
+        Me.NavigationToolStrip.PerformLayout()
+        Me.SearchBarPanel.ResumeLayout(False)
+        Me.SearchBarPanel.PerformLayout()
+        Me.SearchOptionsToolStrip.ResumeLayout(False)
+        Me.SearchOptionsToolStrip.PerformLayout()
+        Me.SearchModeToolStrip.ResumeLayout(False)
+        Me.SearchModeToolStrip.PerformLayout()
+        Me.MainSplit.Panel1.ResumeLayout(False)
+        Me.MainSplit.Panel2.ResumeLayout(False)
+        CType(Me.MainSplit, System.ComponentModel.ISupportInitialize).EndInit()
+        Me.MainSplit.ResumeLayout(False)
+        Me.ContentSplit.Panel1.ResumeLayout(False)
+        Me.ContentSplit.Panel2.ResumeLayout(False)
+        CType(Me.ContentSplit, System.ComponentModel.ISupportInitialize).EndInit()
+        Me.ContentSplit.ResumeLayout(False)
+        Me.StatusBar.ResumeLayout(False)
+        Me.StatusBar.PerformLayout()
+        Me.SidebarMenu.ResumeLayout(False)
+        Me.ResumeLayout(False)
+        Me.PerformLayout()
+
+    End Sub
+
+    Friend WithEvents ToolbarPanel As System.Windows.Forms.Panel
+    Friend WithEvents AddressBarPanel As System.Windows.Forms.Panel
+    Friend WithEvents BreadcrumbToolStrip As System.Windows.Forms.ToolStrip
+    Friend WithEvents AddressTextBox As System.Windows.Forms.TextBox
+    Friend WithEvents CommandToolStrip As System.Windows.Forms.ToolStrip
+    Friend WithEvents RefreshButton As System.Windows.Forms.ToolStripButton
+    Friend WithEvents SettingsButton As System.Windows.Forms.ToolStripButton
+    Friend WithEvents NavigationToolStrip As System.Windows.Forms.ToolStrip
+    Friend WithEvents BackButton As System.Windows.Forms.ToolStripButton
+    Friend WithEvents ForwardButton As System.Windows.Forms.ToolStripButton
+    Friend WithEvents UpButton As System.Windows.Forms.ToolStripButton
+    Friend WithEvents SearchBarPanel As System.Windows.Forms.Panel
+    Friend WithEvents SearchBox As System.Windows.Forms.TextBox
+    Friend WithEvents SearchOptionsToolStrip As System.Windows.Forms.ToolStrip
+    Friend WithEvents ScopeComboBox As System.Windows.Forms.ToolStripComboBox
+    Friend WithEvents RegexButton As System.Windows.Forms.ToolStripButton
+    Friend WithEvents FullPathButton As System.Windows.Forms.ToolStripButton
+    Friend WithEvents SearchModeToolStrip As System.Windows.Forms.ToolStrip
+    Friend WithEvents AllModeButton As System.Windows.Forms.ToolStripButton
+    Friend WithEvents FolderModeButton As System.Windows.Forms.ToolStripButton
+    Friend WithEvents FileModeButton As System.Windows.Forms.ToolStripButton
+    Friend WithEvents MarkdownModeButton As System.Windows.Forms.ToolStripButton
+    Friend WithEvents ContentModeButton As System.Windows.Forms.ToolStripButton
+    Friend WithEvents MainSplit As System.Windows.Forms.SplitContainer
+    Friend WithEvents SidebarTree As System.Windows.Forms.TreeView
+    Friend WithEvents ContentSplit As System.Windows.Forms.SplitContainer
+    Friend WithEvents ItemList As System.Windows.Forms.ListView
+    Friend WithEvents NameColumn As System.Windows.Forms.ColumnHeader
+    Friend WithEvents ModifiedColumn As System.Windows.Forms.ColumnHeader
+    Friend WithEvents TypeColumn As System.Windows.Forms.ColumnHeader
+    Friend WithEvents SizeColumn As System.Windows.Forms.ColumnHeader
+    Friend WithEvents LocationColumn As System.Windows.Forms.ColumnHeader
+    Friend WithEvents PreviewPanel As System.Windows.Forms.Panel
+    Friend WithEvents StatusBar As System.Windows.Forms.StatusStrip
+    Friend WithEvents ItemCountLabel As System.Windows.Forms.ToolStripStatusLabel
+    Friend WithEvents SelectionLabel As System.Windows.Forms.ToolStripStatusLabel
+    Friend WithEvents MessageLabel As System.Windows.Forms.ToolStripStatusLabel
+    Friend WithEvents IndexStatusLabel As System.Windows.Forms.ToolStripStatusLabel
+    Friend WithEvents WatchStatusLabel As System.Windows.Forms.ToolStripStatusLabel
+    Friend WithEvents FolderWatchLabel As System.Windows.Forms.ToolStripStatusLabel
+    Friend WithEvents ScanStatusLabel As System.Windows.Forms.ToolStripStatusLabel
+    Friend WithEvents WatchRefreshTimer As System.Windows.Forms.Timer
+    Friend WithEvents SearchDelayTimer As System.Windows.Forms.Timer
+    Friend WithEvents AddressCompletionList As System.Windows.Forms.ListBox
+    Friend WithEvents AddressCompletionTimer As System.Windows.Forms.Timer
+    Friend WithEvents SidebarImageList As System.Windows.Forms.ImageList
+    Friend WithEvents SidebarMenu As System.Windows.Forms.ContextMenuStrip
+    Friend WithEvents NewGroupMenuItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents RenameGroupMenuItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents AliasMenuItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents RelinkMenuItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents DeleteGroupMenuItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents UnpinMenuItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents FrequentAllMenuItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents FrequentFoldersMenuItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents FrequentFilesMenuItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents FrequentMenuSeparator As System.Windows.Forms.ToolStripSeparator
+    Friend WithEvents HideFrequentMenuItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents RemoveRecentMenuItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents ClearRecentMenuItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents MoveToGroupMenuItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents PinEntryMenuItem As System.Windows.Forms.ToolStripMenuItem
+End Class

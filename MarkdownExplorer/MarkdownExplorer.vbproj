@@ -14,6 +14,9 @@
     <TargetFrameworkVersion>v4.8</TargetFrameworkVersion>
     <AutoGenerateBindingRedirects>true</AutoGenerateBindingRedirects>
     <Deterministic>true</Deterministic>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- Core が使う NuGet パッケージ（Newtonsoft.Json など）の DLL を、本体の出力にも推移的にコピーさせる -->
+    <RestoreProjectStyle>PackageReference</RestoreProjectStyle>
   </PropertyGroup>
   <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Debug|AnyCPU' ">
     <PlatformTarget>AnyCPU</PlatformTarget>
@@ -75,14 +78,90 @@
     <Import Include="System.Threading.Tasks" />
   </ItemGroup>
   <ItemGroup>
-    <Compile Include="Form1.vb">
+    <Compile Include="App\AppServices.vb" />
+    <Compile Include="App\MemoryDiagnostics.vb" />
+    <Compile Include="App\ScanDiagnostics.vb" />
+    <Compile Include="App\SyntheticTree.vb" />
+    <Compile Include="App\HostForm.vb">
       <SubType>Form</SubType>
     </Compile>
-    <Compile Include="Form1.Designer.vb">
-      <DependentUpon>Form1.vb</DependentUpon>
+    <Compile Include="App\HostForm.Designer.vb">
+      <DependentUpon>HostForm.vb</DependentUpon>
       <SubType>Form</SubType>
     </Compile>
+    <Compile Include="ApplicationEvents.vb" />
     <Compile Include="My Project\AssemblyInfo.vb" />
+    <Compile Include="Platform\FileAttributesReader.vb" />
+    <Compile Include="Platform\FileWatcherFactory.vb" />
+    <Compile Include="Platform\ListViewSortArrow.vb" />
+    <Compile Include="Platform\NativeMethods.vb" />
+    <Compile Include="Platform\NetworkDriveNotation.vb" />
+    <Compile Include="Platform\ShellIcons.vb" />
+    <Compile Include="Platform\ShellLauncher.vb" />
+    <Compile Include="Platform\ShellLinkResolver.vb" />
+    <Compile Include="Platform\StaWorker.vb" />
+    <Compile Include="Platform\StorageVolumes.vb" />
+    <Compile Include="Platform\Win32DirectoryEnumerator.vb" />
+    <Compile Include="UI\Explorer\ExplorerForm.vb">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="UI\Explorer\ExplorerForm.AddressCompletion.vb">
+      <DependentUpon>ExplorerForm.vb</DependentUpon>
+    </Compile>
+    <Compile Include="UI\Explorer\ExplorerForm.Designer.vb">
+      <DependentUpon>ExplorerForm.vb</DependentUpon>
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="UI\Explorer\ExplorerForm.Search.vb">
+      <DependentUpon>ExplorerForm.vb</DependentUpon>
+    </Compile>
+    <Compile Include="UI\Explorer\ExplorerForm.Shortcuts.vb">
+      <DependentUpon>ExplorerForm.vb</DependentUpon>
+    </Compile>
+    <Compile Include="UI\Explorer\ExplorerForm.Sidebar.vb">
+      <DependentUpon>ExplorerForm.vb</DependentUpon>
+    </Compile>
+    <Compile Include="UI\Explorer\ExplorerForm.SidebarUsage.vb">
+      <DependentUpon>ExplorerForm.vb</DependentUpon>
+    </Compile>
+    <Compile Include="UI\Explorer\RelinkPinForm.vb">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="UI\Explorer\RelinkPinForm.Designer.vb">
+      <DependentUpon>RelinkPinForm.vb</DependentUpon>
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="UI\Controls\CheckTreeView.vb">
+      <SubType>Component</SubType>
+    </Compile>
+    <Compile Include="UI\Settings\ISettingsPage.vb" />
+    <Compile Include="Platform\FolderPicker.vb" />
+    <Compile Include="Platform\RootKinds.vb" />
+    <Compile Include="Platform\SetupDrives.vb" />
+    <Compile Include="UI\Settings\IndexSettingsPage.vb">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Include="UI\Settings\IndexSettingsPage.Rules.vb">
+      <DependentUpon>IndexSettingsPage.vb</DependentUpon>
+    </Compile>
+    <Compile Include="UI\Settings\IndexSettingsPage.Designer.vb">
+      <DependentUpon>IndexSettingsPage.vb</DependentUpon>
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Include="UI\Settings\SetupForm.vb">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="UI\Settings\SetupForm.Designer.vb">
+      <DependentUpon>SetupForm.vb</DependentUpon>
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="UI\Settings\SettingsForm.vb">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="UI\Settings\SettingsForm.Designer.vb">
+      <DependentUpon>SettingsForm.vb</DependentUpon>
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="My Project\Application.Designer.vb">
       <AutoGen>True</AutoGen>
       <DependentUpon>Application.myapp</DependentUpon>
@@ -99,6 +178,24 @@
     </Compile>
   </ItemGroup>
   <ItemGroup>
+    <EmbeddedResource Include="App\HostForm.resx">
+      <DependentUpon>HostForm.vb</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="UI\Explorer\ExplorerForm.resx">
+      <DependentUpon>ExplorerForm.vb</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="UI\Explorer\RelinkPinForm.resx">
+      <DependentUpon>RelinkPinForm.vb</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="UI\Settings\IndexSettingsPage.resx">
+      <DependentUpon>IndexSettingsPage.vb</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="UI\Settings\SetupForm.resx">
+      <DependentUpon>SetupForm.vb</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="UI\Settings\SettingsForm.resx">
+      <DependentUpon>SettingsForm.vb</DependentUpon>
+    </EmbeddedResource>
     <EmbeddedResource Include="My Project\Resources.resx">
       <Generator>VbMyResourcesResXFileCodeGenerator</Generator>
       <LastGenOutput>Resources.Designer.vb</LastGenOutput>
@@ -117,6 +214,21 @@
       <LastGenOutput>Settings.Designer.vb</LastGenOutput>
     </None>
     <None Include="App.config" />
+    <None Include="app.manifest" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\MarkdownExplorer.Core\MarkdownExplorer.Core.vbproj">
+      <Name>MarkdownExplorer.Core</Name>
+    </ProjectReference>
   </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.VisualBasic.targets" />
+  <!--
+    SQLite のネイティブ DLL（SQLitePCLRaw.lib.e_sqlite3。Core 経由）は、32bit 用（runtimes\win-x86）も出力に入る。
+    本体は常に 64bit で動く（Prefer32Bit=false）ので、32bit 用は出力しない（配布 zip に不要なものを入れない。CLAUDE.md）。
+  -->
+  <Target Name="ExcludeX86NativeSqlite" BeforeTargets="AssignTargetPaths">
+    <ItemGroup>
+      <Content Remove="@(Content)" Condition="'%(Content.Link)' == 'runtimes\win-x86\native\e_sqlite3.dll'" />
+    </ItemGroup>
+  </Target>
 </Project>

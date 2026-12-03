@@ -1,0 +1,1641 @@
+﻿Imports System.Threading
+Imports MarkdownExplorer.Core.FileSystem
+Imports MarkdownExplorer.Core.Index
+Imports MarkdownExplorer.Core.Logging
+Imports MarkdownExplorer.Core.QuickAccess
+Imports MarkdownExplorer.Core.Settings
+Imports MarkdownExplorer.Platform
+
+''' <summary>
+''' エクスプローラウィンドウ（03 §1）。配置はデザイナ（ExplorerForm.Designer.vb）にあり、ここにはイベントの処理と表示のロジックだけを書く。
+''' 中身（検索、サイドバーなど）は、M1 の各タスクで足していく。
+''' </summary>
+Public Class ExplorerForm
+
+    Private ReadOnly _enumerator As IDirectoryEnumerator = New Win32DirectoryEnumerator()
+    Private _contents As New FolderContents("", New List(Of FileEntry)())
+    Private _loadCancellation As CancellationTokenSource
+    ''' <summary>フォルダの移動のたびに上げる。待っている間に利用者が別のフォルダへ移ったら、古い操作の結果で移動しないために使う。</summary>
+    Private _navigationVersion As Integer
+
+    ' 履歴（M1-16）。ウィンドウごとに持つ。履歴は移動に成功したときだけ進める。
+    ' _pendingHistoryIndex は、戻る／進むで読み込んでいる先の位置（続けて押したときに、その先から数えるため。読み込んでいなければ -1）
+    Private ReadOnly _history As New NavigationHistory(Of HistoryEntry)()
+    Private _pendingHistoryIndex As Integer = -1
+    ''' <summary>次にフォルダを表示し終えたときにステータスバーに出す知らせ（最初のフォルダを開けなかった理由。M1-25a）。</summary>
+    Private _pendingNotice As String
+    ''' <summary>選択の表示を更新する予約があるか（続けて届く選択の変化を、1 回の数え直しにまとめる。M1-26）。</summary>
+    Private _selectionUpdatePending As Boolean
+
+    ' パンくず（M1-17）。表示中のフォルダの階層
+    Private _breadcrumbSegments As New List(Of BreadcrumbSegment)()
+    ' 区切りのドロップダウン（M1-18）で、中のフォルダを読んでいる途中のものと、その区切り（開いたまま並べ直した・閉じたら取り消す）
+    Private _breadcrumbMenuCancellation As CancellationTokenSource
+    Private _breadcrumbMenuOwner As ToolStripDropDownButton
+    ''' <summary>区切りのドロップダウンに並べるフォルダの数の上限（07 §1 #14）。</summary>
+    Private Const MaxBreadcrumbMenuItems As Integer = 500
+
+    ' 表示中のフォルダの変更の監視（M1-22）。_watchedPath は監視しているフォルダ（張れなかったら Nothing）
+    Private _folderWatcher As IO.FileSystemWatcher
+    Private _watchedPath As String
+
+    ' サイドバー（M1-23）。_driveQueries は、表示名とアイコンを問い合わせ中のドライブ（同じドライブに重ねて問い合わせないため）
+    Private _drivesNode As TreeNode
+    Private ReadOnly _driveQueries As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+
+    ' アイコン（M1-12）: 拡張子ごとのキャッシュと、ファイルごとに取ったもの
+    Private ReadOnly _keyIcons As New Dictionary(Of String, ShellIconInfo)(StringComparer.Ordinal)
+    Private ReadOnly _fileIcons As New Dictionary(Of String, Integer)(StringComparer.OrdinalIgnoreCase)
+    Private ReadOnly _pendingFileIcons As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+    Private _fileIconLoader As PerFileIconLoader
+
+    ' 並べ替え（M1-13）。_sortVersion は、列見出しを続けてクリックしたときに古い並べ替えの結果を捨てるためのもの
+    Private _sortColumn As SortColumn = SortColumn.Name
+    Private _sortDescending As Boolean
+    Private _sortVersion As Integer
+
+    ' DPI に合わせる配置（M1-01b）。WinForms（.NET Framework 4.8）は、一覧の列の幅と分割の位置を DPI に合わせて広げないので、
+    ' 96 DPI での値（デザイナの値と、利用者が変えた後の値）を持っておき、起動時と DPI が変わったときに合わせ直す
+    Private _logicalColumnWidths As Integer()
+    Private _logicalSidebarWidth As Integer
+    Private _logicalPreviewWidth As Integer
+    Private _applyingDpiLayout As Boolean
+
+    ''' <summary>最初に開くフォルダ（Nothing なら %USERPROFILE%）。表示する前にホストが設定する。</summary>
+    Friend Property InitialFolder As String
+
+    ''' <summary>
+    ''' 開いたときに、検索ボックスにフォーカスを置いて候補を出すか（02 §3.1、05 §3 の Q15。M1-87）。表示するフォルダの指定がない起動（引数なし）では True、
+    ''' 指定がある起動・Ctrl+N・中クリックなどでは False（一覧にフォーカスを置く）。表示する前にホストが設定する。
+    ''' </summary>
+    Friend Property FocusSearchOnStart As Boolean
+
+    ''' <summary>
+    ''' 最初のフォルダへ移った操作の種類（利用として数えるか。02 §4.3、M1-91）。起動時のフォルダ・Ctrl+N は None（数えない）、中クリックで開いたときは、
+    ''' 開いた元の種類（検索結果・一覧など）。表示する前にホストが設定する。
+    ''' </summary>
+    Friend Property InitialSource As NavigationSource
+
+    ''' <summary>
+    ''' このウィンドウを開いたウィンドウ（Ctrl+N・中クリック。M1-24）。あれば、その大きさと最大化を引き継いで少しずらして出す（M1-25）。
+    ''' なければ、最後に閉じたウィンドウの位置と大きさ（設定）で出す。
+    ''' </summary>
+    Friend Property PlacementSource As Form
+
+    ''' <summary>表示中のフォルダ。</summary>
+    Friend ReadOnly Property CurrentFolder As String
+        Get
+            Return _contents.Path
+        End Get
+    End Property
+
+    ''' <summary>初回セットアップ（02 §2.2、M1-103）: 最初のエクスプローラウィンドウを出した後に、その上にモーダルで出す（.md だけの起動では出さない）。</summary>
+    Private Sub ExplorerForm_Shown(sender As Object, e As EventArgs) Handles MyBase.Shown
+        If AppServices.TakeSetupPending() Then BeginInvoke(New MethodInvoker(AddressOf ShowFirstRunSetup))
+    End Sub
+
+    Private Sub ShowFirstRunSetup()
+        If IsDisposed Then Return
+        Using setup As New SetupForm()
+            setup.ShowDialog(Me)
+        End Using
+        If IsDisposed Then Return
+        ' ルートを決めた（または「後で」）。候補表示・検索結果の「ルートがありません」の知らせを直す
+        If IsShowingResults Then
+            If _showingCandidates Then ShowCandidates() Else If Not String.IsNullOrWhiteSpace(SearchBox.Text) Then RunSearch()
+        End If
+    End Sub
+
+    Private Sub ExplorerForm_Load(sender As Object, e As EventArgs) Handles MyBase.Load
+        ' 検索の範囲は「全体」から始める（03 §1.1 の (2)）
+        ScopeComboBox.SelectedIndex = 0
+        ShellIcons.AttachSmallImageList(ItemList)
+        _fileIconLoader = New PerFileIconLoader(AddressOf FileIconLoaded)
+        UpdateSortArrow()
+        ' デザイナの列の幅と分割の位置は 96 DPI での値。フォームの自動拡大（AutoScaleMode.Dpi）はこれらを広げないので、ここで合わせる
+        _logicalColumnWidths = ItemList.Columns.Cast(Of ColumnHeader)().Select(Function(column) column.Width).ToArray()
+        _logicalSidebarWidth = MainSplit.SplitterDistance
+        _logicalPreviewWidth = ContentSplit.Panel2.Width
+        RestoreWindowState()
+        ApplyDpiLayout()
+        UpdateNavigationButtons()
+        InitializeSidebar()
+        StartIndexStatus()
+        StartSearch()
+        NavigateTo(If(InitialFolder, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)), InitialSource)
+        ' 開いたときのフォーカス（02 §3.1）。検索ボックスなら、フォーカスが来たときに候補を出す（SearchBox_Enter）。フォルダは読み込んだ後も、Esc で見られる
+        ActiveControl = If(FocusSearchOnStart, DirectCast(SearchBox, Control), ItemList)
+    End Sub
+
+    ''' <summary>ステータスバーの索引の状態の更新を、まとめて待っているなら 1。</summary>
+    Private _indexStatusPending As Integer
+
+    ''' <summary>ステータスバーに索引の状態（件数・監視・未接続・スキャンの進捗）を出し始める（02 §2.5、03 §1 の (6)、M1-61）。</summary>
+    Private Sub StartIndexStatus()
+        Dim service As IndexService = AppServices.Index
+        If service Is Nothing Then Return
+        AddHandler service.StatusChanged, AddressOf IndexService_StatusChanged
+        RequestIndexStatus(service)
+    End Sub
+
+    ''' <summary>索引の状態が変わったかもしれない（いろいろなスレッドから、続けて届く）。</summary>
+    Private Sub IndexService_StatusChanged(sender As Object, e As EventArgs)
+        RequestIndexStatus(DirectCast(sender, IndexService))
+    End Sub
+
+    ''' <summary>
+    ''' 少し待って（続けて届く知らせを 1 回にまとめる）、UI スレッドの外で状態を取り、UI スレッドで表示する（件数は索引のロックの中で取るので、
+    ''' UI スレッドでは取らない）。
+    ''' </summary>
+    Private Sub RequestIndexStatus(service As IndexService)
+        If Interlocked.Exchange(_indexStatusPending, 1) <> 0 Then Return
+        Task.Run(
+            Async Function()
+                Await Task.Delay(IndexStatusInterval)
+                Interlocked.Exchange(_indexStatusPending, 0)
+                Dim status As IndexStatus
+                Try
+                    status = service.GetStatus()
+                Catch ex As ObjectDisposedException
+                    ' 終了中
+                    Return
+                Catch ex As Exception
+                    ' 想定外（表示が古いままになるだけなので、記録して続ける）
+                    AppServices.Log.Write(LogLevel.Error, "索引の状態を取れなかった", ex)
+                    Return
+                End Try
+                Try
+                    If IsHandleCreated AndAlso Not IsDisposed Then BeginInvoke(New Action(Sub() ShowIndexStatus(status)))
+                Catch ex As Exception When TypeOf ex Is ObjectDisposedException OrElse TypeOf ex Is InvalidOperationException
+                    ' ウィンドウを閉じた
+                End Try
+            End Function)
+    End Sub
+
+    ''' <summary>索引の状態の表示を更新する間隔（スキャンの進捗が続けて届いても、これより多くは描き直さない）。</summary>
+    Private Shared ReadOnly IndexStatusInterval As TimeSpan = TimeSpan.FromMilliseconds(250)
+
+    Private Sub ShowIndexStatus(status As IndexStatus)
+        If IsDisposed Then Return
+        IndexStatusLabel.Text = status.IndexText
+        WatchStatusLabel.Text = status.WatchText
+        ScanStatusLabel.Text = status.ScanText
+    End Sub
+
+    ''' <summary>
+    ''' DPI が変わった（拡大率の違うモニターへ移った）。フォームの拡大は WinForms が行うので、その後で列の幅と分割の位置を合わせる。
+    ''' このイベントは WinForms が拡大する前に来るので、拡大の途中の幅を利用者の変更として覚えないように、合わせ終わるまで止める。
+    ''' </summary>
+    Private Sub ExplorerForm_DpiChanged(sender As Object, e As DpiChangedEventArgs) Handles MyBase.DpiChanged
+        If _logicalColumnWidths Is Nothing Then Return
+        _applyingDpiLayout = True
+        BeginInvoke(New MethodInvoker(AddressOf ApplyDpiLayout))
+    End Sub
+
+    ''' <summary>列の幅と分割の位置を、今の DPI に合わせる。</summary>
+    Private Sub ApplyDpiLayout()
+        _applyingDpiLayout = True
+        Try
+            ' 列は今は固定。実行時に列を足すとき（列の表示の切り替えなど）は、_logicalColumnWidths も作り直す
+            For index As Integer = 0 To Math.Min(ItemList.Columns.Count, _logicalColumnWidths.Length) - 1
+                ItemList.Columns(index).Width = ToDevice(_logicalColumnWidths(index))
+            Next
+            SetSplitterDistance(MainSplit, ToDevice(_logicalSidebarWidth))
+            SetSplitterDistance(ContentSplit, ContentSplit.Width - ContentSplit.SplitterWidth - ToDevice(_logicalPreviewWidth))
+        Finally
+            _applyingDpiLayout = False
+        End Try
+    End Sub
+
+    ''' <summary>分割の位置を、両側の最小の幅に収めて設定する（収まらないほど狭ければ変えない）。</summary>
+    Private Shared Sub SetSplitterDistance(split As SplitContainer, distance As Integer)
+        Dim maximum As Integer = split.Width - split.SplitterWidth - split.Panel2MinSize
+        If maximum < split.Panel1MinSize Then Return
+        split.SplitterDistance = Math.Max(split.Panel1MinSize, Math.Min(distance, maximum))
+    End Sub
+
+    Private Function ToDevice(logical As Integer) As Integer
+        Return CInt(Math.Round(logical * DeviceDpi / 96.0))
+    End Function
+
+    Private Function ToLogical(device As Integer) As Integer
+        Return CInt(Math.Round(device * 96.0 / DeviceDpi))
+    End Function
+
+    ' 利用者が列の幅や分割の位置を変えたら、96 DPI での値として覚える（DPI が変わったときと、M1-25 で保存するときに使う）
+    Private Sub ItemList_ColumnWidthChanged(sender As Object, e As ColumnWidthChangedEventArgs) Handles ItemList.ColumnWidthChanged
+        If _applyingDpiLayout OrElse _logicalColumnWidths Is Nothing OrElse e.ColumnIndex >= _logicalColumnWidths.Length Then Return
+        _logicalColumnWidths(e.ColumnIndex) = ToLogical(ItemList.Columns(e.ColumnIndex).Width)
+    End Sub
+
+    Private Sub MainSplit_SplitterMoved(sender As Object, e As SplitterEventArgs) Handles MainSplit.SplitterMoved
+        If _applyingDpiLayout OrElse _logicalColumnWidths Is Nothing Then Return
+        _logicalSidebarWidth = ToLogical(MainSplit.SplitterDistance)
+    End Sub
+
+    Private Sub ContentSplit_SplitterMoved(sender As Object, e As SplitterEventArgs) Handles ContentSplit.SplitterMoved
+        If _applyingDpiLayout OrElse _logicalColumnWidths Is Nothing Then Return
+        _logicalPreviewWidth = ToLogical(ContentSplit.Panel2.Width)
+    End Sub
+
+    ''' <summary>フォルダを開く（M1-11）。履歴に足す（M1-16）。</summary>
+    Friend Sub NavigateTo(path As String)
+        LoadFolder(path, -1, Nothing)
+    End Sub
+
+    ''' <summary>フォルダを開く（source は移った操作の種類。利用として数えるかを決める。02 §4.3、M1-91）。</summary>
+    Friend Sub NavigateTo(path As String, source As NavigationSource)
+        LoadFolder(path, -1, Nothing, usage:=source)
+    End Sub
+
+    ''' <summary>
+    ''' フォルダへ移り終えた（M1-91）。source によって、すぐ、または <see cref="UsagePolicy.DwellTime"/> 表示し続けたら、利用として記録する
+    ''' （その間に別のフォルダへ移ったら数えない。ウィンドウを閉じたときも数えない）。
+    ''' </summary>
+    Private Sub NoteNavigation(path As String, source As NavigationSource)
+        Select Case UsagePolicy.TimingOf(source)
+            Case UsageTiming.Immediately
+                AppServices.RecordUsage(path, True)
+            Case UsageTiming.AfterDwell
+                ' 表示し続けたかは、別のフォルダを表示したか（_folderShownVersion）で見る（同じフォルダの読み直し〔Ctrl+H など〕・開けなかった移動では途切れない）
+                Dim version As Integer = _folderShownVersion
+                Task.Delay(UsagePolicy.DwellTime).ContinueWith(
+                    Sub(done) PostToUi(
+                        Sub()
+                            If IsDisposed OrElse version <> _folderShownVersion OrElse Not String.Equals(CurrentFolder, path, StringComparison.OrdinalIgnoreCase) Then Return
+                            AppServices.RecordUsage(path, True)
+                        End Sub))
+        End Select
+    End Sub
+
+    ''' <summary>別のフォルダを表示した回数（利用の 3 秒の判定に使う。M1-91）。</summary>
+    Private _folderShownVersion As Integer
+
+    ''' <summary>
+    ''' サイドバーを用意する（02 §4.1）。ドライブの節を置き、その上にピン留め・よく使う・最近使ったの節を足す（M1-92〜）。
+    ''' アイコンは OS の小さいアイコンの大きさにする。0 番は節の見出し用の空の絵。
+    ''' </summary>
+    Private Sub InitializeSidebar()
+        SidebarImageList.ImageSize = SystemInformation.SmallIconSize
+        SidebarImageList.Images.Add(New Bitmap(SidebarImageList.ImageSize.Width, SidebarImageList.ImageSize.Height))
+        _drivesNode = New TreeNode("ドライブ／ネットワーク") With {.ImageIndex = 0, .SelectedImageIndex = 0}
+        SidebarTree.Nodes.Add(_drivesNode)
+        LoadDrives()
+        ' ピン留めの節（M1-92）を一番上に、その下によく使う・最近使った（M1-96・M1-96a）を足す
+        StartPins()
+    End Sub
+
+    ''' <summary>
+    ''' ドライブの節を並べ直す（M1-23）。割り当てたネットワークドライブもここに並ぶ。ドライブの文字はすぐに並べ（問い合わせない）、
+    ''' 表示名とアイコンは、ドライブごとに UI スレッドの外で取って入れ替える（切断したネットワークドライブで画面を止めない）。
+    ''' ドライブの後に、索引のルートにした UNC の場所（<c>\\nas\share</c>。M1-34）を並べる。こちらは表示名を取らず、パスのまま出す
+    ''' （シェルの表示名は共有の名前だけで、どのサーバーか分からないため）。
+    ''' </summary>
+    Private Sub LoadDrives()
+        ' 閉じる途中に、ドライブの抜き差しの知らせから呼ばれたとき
+        If IsDisposed Then Return
+        SidebarTree.BeginUpdate()
+        Try
+            _drivesNode.Nodes.Clear()
+            For Each root As String In Environment.GetLogicalDrives()
+                _drivesNode.Nodes.Add(New TreeNode(root.TrimEnd("\"c)) With {.Tag = root, .ToolTipText = root, .ImageIndex = 0, .SelectedImageIndex = 0})
+                LoadDriveInfo(root)
+            Next
+            For Each share As String In RootLayout.Create(AppServices.Settings.Indexing.Roots).UncPaths()
+                _drivesNode.Nodes.Add(New TreeNode(share) With {.Tag = share, .ToolTipText = share, .ImageIndex = 0, .SelectedImageIndex = 0})
+                LoadDriveInfo(share)
+            Next
+            _drivesNode.Expand()
+        Finally
+            SidebarTree.EndUpdate()
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' ドライブの表示名とアイコンを問い合わせて、その時点で並んでいる同じドライブの項目に入れる。問い合わせ中なら重ねて問い合わせない
+    ''' （切断したネットワークドライブは数十秒返らないことがあり、抜き差しのたびに待つスレッドが増えないように）。
+    ''' アイコンの大きさはシステムの DPI のもの（モニターを移っても変えない）。
+    ''' </summary>
+    Private Async Sub LoadDriveInfo(root As String)
+        If Not _driveQueries.Add(root) Then Return
+        Dim info As ShellDriveInfo
+        Try
+            info = Await StaWorker.RunAsync("DriveInfo", Function() ShellIcons.ForDrive(root))
+        Catch ex As Exception
+            ' 表示名とアイコンは飾りなので、取れなければドライブの文字のまま続ける
+            AppServices.Log.Write(LogLevel.Warning, "ドライブの表示名とアイコンを取れなかった: " & root, ex)
+            Return
+        Finally
+            _driveQueries.Remove(root)
+        End Try
+        If info Is Nothing Then Return
+        Try
+            If IsDisposed Then Return
+            ' 待っている間に並べ直したら、今の項目に入れる。ドライブが外されていたら捨てる
+            Dim node As TreeNode = _drivesNode.Nodes.Cast(Of TreeNode)().FirstOrDefault(Function(candidate) String.Equals(TryCast(candidate.Tag, String), root, StringComparison.OrdinalIgnoreCase))
+            If node Is Nothing Then Return
+            If info.Image IsNot Nothing Then
+                If SidebarImageList.Images.ContainsKey(root) Then SidebarImageList.Images.RemoveByKey(root)
+                SidebarImageList.Images.Add(root, info.Image)
+                node.ImageKey = root
+                node.SelectedImageKey = root
+            End If
+            If Not String.IsNullOrEmpty(info.DisplayName) AndAlso Not RootPath.IsUnc(root) Then node.Text = info.DisplayName
+        Catch ex As Exception
+            ' 想定外。飾りなので、記録してドライブの文字のまま続ける
+            AppServices.Log.Write(LogLevel.Error, "ドライブの表示名とアイコンを入れる途中で想定外のエラー: " & root, ex)
+        Finally
+            If info.Image IsNot Nothing Then info.Image.Dispose()
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' サイドバーの項目のクリックで、そこへ移る（節・グループの見出しは何もしない）。ドライブ／ネットワークの項目は Tag がパス、ピンなどは
+    ''' <see cref="SidebarEntry"/>（移った操作の種類も持つ。M1-91・M1-92）。中クリックはフォルダを新しいウィンドウで開く。
+    ''' </summary>
+    Private Sub SidebarTree_NodeMouseClick(sender As Object, e As TreeNodeMouseClickEventArgs) Handles SidebarTree.NodeMouseClick
+        Dim entry As SidebarEntry = SidebarEntryOf(e.Node)
+        If entry Is Nothing Then Return
+        If e.Button = MouseButtons.Left Then OpenSidebarEntry(entry)
+        If e.Button = MouseButtons.Middle AndAlso entry.IsFolder Then OpenNewWindow(entry.Path, entry.Source)
+    End Sub
+
+    ''' <summary>サイドバーの Enter で開く（Ctrl+Enter は ProcessCmdKey で受ける。M1-98b。Shift+Enter も、前どおり開く）。</summary>
+    Private Sub SidebarTree_KeyDown(sender As Object, e As KeyEventArgs) Handles SidebarTree.KeyDown
+        If e.KeyCode <> Keys.Enter OrElse e.Control OrElse e.Alt OrElse SidebarTree.SelectedNode Is Nothing Then Return
+        Dim entry As SidebarEntry = SidebarEntryOf(SidebarTree.SelectedNode)
+        If entry Is Nothing Then Return
+        e.SuppressKeyPress = True
+        OpenSidebarEntry(entry)
+    End Sub
+
+    ''' <summary>サイドバーで選んでいるフォルダを、新しいウィンドウで開く（Ctrl+Enter。中クリックと同じ。ファイル・見出しには何もしない）。</summary>
+    Private Sub OpenSidebarSelectionInNewWindow()
+        If SidebarTree.SelectedNode Is Nothing Then Return
+        Dim entry As SidebarEntry = SidebarEntryOf(SidebarTree.SelectedNode)
+        If entry IsNot Nothing AndAlso entry.IsFolder Then OpenNewWindow(entry.Path, entry.Source)
+    End Sub
+
+    ''' <summary>サイドバーの項目の行き先（見出しなら Nothing）。ドライブ／ネットワークの項目は、Tag のパスから作る。</summary>
+    Private Shared Function SidebarEntryOf(node As TreeNode) As SidebarEntry
+        Dim entry As SidebarEntry = TryCast(node.Tag, SidebarEntry)
+        If entry IsNot Nothing Then Return entry
+        Dim path As String = TryCast(node.Tag, String)
+        Return If(path Is Nothing, Nothing, New SidebarEntry(path, True, NavigationSource.Drive))
+    End Function
+
+    ''' <summary>
+    ''' フォルダを読み込んで表示する。列挙は UI スレッドの外で行い、前の読み込みは取り消す。
+    ''' 開けない（アクセス拒否・ない・切断）ときは、記録してステータスバーに出し、表示も履歴も前のままにする。
+    ''' historyIndex は、戻る／進むで履歴の中へ移るときの位置（-1 なら新しい場所として履歴に足す）。
+    ''' selectName は、表示した後で選ぶ項目の名前（上へ・戻るで、元いたフォルダを選ぶため）。
+    ''' refresh は、変更の監視による読み直し（M1-22）。利用者の移動ではないので移動の版を上げず、「読み込み中」も出さず、
+    ''' 選択（複数でも）・フォーカス・一番上の行を保つ。
+    ''' </summary>
+    Private Async Sub LoadFolder(path As String, historyIndex As Integer, selectName As String, Optional refresh As Boolean = False,
+                                 Optional restoreView As SearchView = Nothing, Optional failed As Action(Of Exception) = Nothing,
+                                 Optional usage As NavigationSource = NavigationSource.None)
+        If Not refresh Then _navigationVersion += 1
+        _pendingHistoryIndex = historyIndex
+        If _loadCancellation IsNot Nothing Then _loadCancellation.Cancel()
+        Dim source As New CancellationTokenSource()
+        _loadCancellation = source
+        Dim watch As Stopwatch = Stopwatch.StartNew()
+        Dim showHidden As Boolean = AppServices.Settings.Explorer.ShowHidden
+        ' 検索結果を出しているときに始めた移動（検索結果から開いた、戻る・サイドバーなど）か（終わったら検索結果をやめる。M1-85）
+        Dim resultsAtStart As Boolean = IsShowingResults
+        Dim resultsGenerationAtStart As Integer = _resultsGeneration
+        If Not refresh AndAlso Not resultsAtStart Then ItemCountLabel.Text = "読み込み中…"
+        Try
+            Dim contents As FolderContents = Await Task.Run(Function() FolderContents.Load(_enumerator, path, showHidden, source.Token))
+            If source.IsCancellationRequested Then Return
+            ' 読んだ直後は名前の昇順。ほかの順で表示しているなら、その順に並べ替える
+            Dim column As SortColumn = _sortColumn
+            Dim descending As Boolean = _sortDescending
+            If column <> SortColumn.Name OrElse descending Then
+                contents = Await SortAsync(contents, column, descending)
+                If source.IsCancellationRequested Then Return
+            End If
+            Dim leavingName As String = FocusedEntryName()
+            Dim samePath As Boolean = String.Equals(path, _contents.Path, StringComparison.OrdinalIgnoreCase)
+            ' 検索結果を出している間に終わった読み込みのうち、検索の前に始めたもの（起動時の最初のフォルダなど）と読み直しは、
+            ' 一覧を検索結果のまま、表示中のフォルダだけを替える（利用者の入力の後に、裏の読み込みで検索結果を消さない。M1-85）
+            Dim keepResults As Boolean = IsShowingResults AndAlso (refresh OrElse Not resultsAtStart OrElse resultsGenerationAtStart <> _resultsGeneration)
+            Dim view As ListViewState = If(refresh AndAlso samePath AndAlso Not keepResults, CaptureListViewState(), Nothing)
+            ' 検索結果・候補から移るなら、その表示を履歴に残す（「戻る」で出し直す。02 §3.8、M1-89）
+            Dim leavingView As SearchView = If(Not refresh AndAlso Not keepResults, CaptureSearchView(), Nothing)
+            ShowContents(contents, updateList:=Not keepResults)
+            If Not samePath Then _folderShownVersion += 1
+            UpdateHistory(path, historyIndex, leavingName, leavingView, keepResults)
+            ' 利用として数える（移った操作の種類による。02 §4.3、M1-91）
+            If Not refresh Then NoteNavigation(path, usage)
+            If keepResults Then
+                ' 一覧は検索結果のまま。範囲が「このフォルダ以下」の検索結果なら、下のフォルダが替わったので検索し直す（07 §1 #83）
+                If Not samePath AndAlso ScopeComboBox.SelectedIndex = 1 AndAlso Not _showingCandidates AndAlso _shownQuery IsNot Nothing Then RunSearch()
+            ElseIf restoreView IsNot Nothing Then
+                ' 履歴の検索結果・候補の表示へ戻った。そのときの行をそのまま出し直す
+                RestoreSearchView(restoreView)
+            ElseIf view IsNot Nothing Then
+                RestoreListViewState(view)
+            Else
+                ' 同じフォルダを開き直したときは、フォーカスのあった項目を選び直す
+                SelectEntry(If(selectName, If(samePath, leavingName, Nothing)))
+            End If
+            UpdateNavigationButtons()
+            ' 表示したフォルダの直下を、索引にも反映する（閲覧時補正。02 §2.5、M1-59。サービスが裏で列挙し直して当てるので、待たない）
+            Dim service As IndexService = AppServices.Index
+            If service IsNot Nothing Then
+                ' 結果は待たない（補正は例外を投げず、失敗はサービスが記録する）
+                Dim ignored As Task = service.CorrectFolderAsync(path)
+            End If
+            If Not String.Equals(path, _watchedPath, StringComparison.OrdinalIgnoreCase) Then StartWatching(path)
+            If _pendingNotice IsNot Nothing Then
+                MessageLabel.Text = _pendingNotice
+                _pendingNotice = Nothing
+            End If
+            ' 並べ替えている間に列見出しがクリックされていたら、その順に並べ直す
+            If column <> _sortColumn OrElse descending <> _sortDescending Then ResortCurrent()
+            ' 01 §7.1 の「フォルダ表示」の測り方（移動の操作 → 一覧に全項目が並ぶ）に合わせて、描き終えるまでを測る
+            ItemList.Update()
+            AppServices.Log.Write(LogLevel.Debug, String.Format("フォルダを表示した: {0}、{1:N0} 件、{2:F0} ms", path, contents.Entries.Count, watch.Elapsed.TotalMilliseconds))
+        Catch ex As OperationCanceledException
+            ' 新しい移動に取って代わられた
+        Catch ex As Exception When TypeOf ex Is UnauthorizedAccessException OrElse TypeOf ex Is IO.IOException OrElse TypeOf ex Is ArgumentException
+            ' 想定内（アクセス拒否・ない・切断・パスの形が不正）。標準エクスプローラと同じく、前のフォルダの表示のまま知らせる
+            If source.IsCancellationRequested Then Return
+            AppServices.Log.Write(LogLevel.Warning, "フォルダを開けなかった: " & path, ex)
+            ShowError(path, ex)
+            ' 検索結果から開こうとしたときは、見つからなければ索引から消す（M1-89a）
+            If failed IsNot Nothing Then failed(ex)
+            ' まだ何も表示していない（最初のフォルダ〔前回のフォルダ・引数〕が見つからない・つながらない）ときは、%USERPROFILE% を開く（02 §3.1、M1-25a）
+            If Not refresh AndAlso String.IsNullOrEmpty(_contents.Path) Then OpenFallbackFolder(path, ex)
+            ' 表示中のフォルダが消えた（読み直しで見つからない）ときは、標準エクスプローラと同じく、残っている上のフォルダへ移る
+            If refresh AndAlso TypeOf ex Is IO.DirectoryNotFoundException Then NavigateToExistingAncestor(path)
+        Catch ex As Exception
+            ' 想定外。記録して知らせ、「読み込み中」のままにしない（利用者の操作なので、アプリは止めない）
+            If source.IsCancellationRequested Then Return
+            AppServices.Log.Write(LogLevel.Error, "フォルダを開く途中で想定外のエラー: " & path, ex)
+            ShowError(path, ex)
+        Finally
+            If _loadCancellation Is source Then
+                _loadCancellation = Nothing
+                _pendingHistoryIndex = -1
+            End If
+            source.Dispose()
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' 移動に成功したら履歴を進める。離れるフォルダの項目には、フォーカスのあった項目の名前を覚えておく（戻ったときに選ぶ）。
+    ''' 同じフォルダを開き直したときは、履歴に足さない。
+    ''' 検索結果・候補から移ったとき（leavingView）は、その表示の項目を履歴に挟む（「戻る」で出し直す。02 §3.8、M1-89。今の項目が履歴から出し直した
+    ''' 表示なら、その項目を離れるときの表示に置き換える）。このときは、同じフォルダへ移っても履歴に足す。
+    ''' 出し直した表示を閉じて（Esc など）フォルダ表示から移ったときは、その項目をフォルダの項目にする（閉じた表示を「戻る」で出さない）。
+    ''' keepResults（一覧は検索結果のまま、表示中のフォルダだけを替えた）のときは、今の項目の表示はそのまま。
+    ''' </summary>
+    Private Sub UpdateHistory(path As String, historyIndex As Integer, leavingName As String, leavingView As SearchView, keepResults As Boolean)
+        Dim insertView As Boolean = False
+        If _history.Index >= 0 Then
+            Dim current As HistoryEntry = _history.Current
+            If leavingView Is Nothing Then
+                _history.ReplaceCurrent(New HistoryEntry(current.Path, leavingName, If(keepResults, current.SearchView, Nothing)))
+            ElseIf current.SearchView IsNot Nothing Then
+                _history.ReplaceCurrent(New HistoryEntry(current.Path, current.FocusedName, leavingView))
+            Else
+                ' フォルダの項目の上に検索結果を出していた（フォルダの項目は、フォーカスのあった項目を含めてそのまま）
+                insertView = historyIndex < 0
+            End If
+        End If
+        If historyIndex >= 0 Then
+            _history.MoveTo(historyIndex)
+            Return
+        End If
+        If insertView Then
+            _history.Visit(New HistoryEntry(_history.Current.Path, Nothing, leavingView))
+            TrimSearchViews()
+        End If
+        If leavingView IsNot Nothing OrElse _history.Index < 0 OrElse Not String.Equals(_history.Current.Path, path, StringComparison.OrdinalIgnoreCase) Then
+            _history.Visit(New HistoryEntry(path, Nothing))
+        End If
+    End Sub
+
+    ''' <summary>戻る（Alt+←、一覧での Backspace、マウスの戻るボタン）。読み込み中なら、その先から数える。</summary>
+    Private Sub GoBack()
+        ' 検索結果・候補の表示中は、表示を閉じて検索の前のフォルダを出す（表示は「進む」で出し直せる。07 §1 #83）
+        If IsShowingResults AndAlso _pendingHistoryIndex < 0 AndAlso _history.Index >= 0 AndAlso _history.Current.SearchView Is Nothing Then
+            CloseSearchViewForBack()
+            Return
+        End If
+        Dim from As Integer = If(_pendingHistoryIndex >= 0, _pendingHistoryIndex, _history.Index)
+        If from > 0 Then GoToHistory(from - 1)
+    End Sub
+
+    ''' <summary>進む（Alt+→、マウスの進むボタン）。</summary>
+    Private Sub GoForward()
+        Dim from As Integer = If(_pendingHistoryIndex >= 0, _pendingHistoryIndex, _history.Index)
+        If from >= 0 AndAlso from < _history.Count - 1 Then GoToHistory(from + 1)
+    End Sub
+
+    Private Sub GoToHistory(position As Integer)
+        Dim entry As HistoryEntry = _history(position)
+        LoadFolder(entry.Path, position, entry.FocusedName, restoreView:=entry.SearchView)
+    End Sub
+
+    ''' <summary>上のフォルダへ（Alt+↑）。いたフォルダを選んだ状態にする。ドライブの直下と UNC の共有より上には行かない。</summary>
+    Private Sub GoUp()
+        Dim parent As String = FolderPath.GetParent(CurrentFolder)
+        If parent IsNot Nothing Then LoadFolder(parent, -1, FolderPath.GetName(CurrentFolder))
+    End Sub
+
+    Private Sub UpdateNavigationButtons()
+        BackButton.Enabled = _history.CanGoBack
+        ForwardButton.Enabled = _history.CanGoForward
+        UpButton.Enabled = FolderPath.GetParent(CurrentFolder) IsNot Nothing
+    End Sub
+
+    Private Sub BackButton_Click(sender As Object, e As EventArgs) Handles BackButton.Click
+        GoBack()
+    End Sub
+
+    Private Sub ForwardButton_Click(sender As Object, e As EventArgs) Handles ForwardButton.Click
+        GoForward()
+    End Sub
+
+    Private Sub UpButton_Click(sender As Object, e As EventArgs) Handles UpButton.Click
+        GoUp()
+    End Sub
+
+    ''' <summary>戻る・進む・上へのキー（03 §5.2）。Backspace は一覧にフォーカスがあるときだけ（検索ボックスなどでは文字を消す）。</summary>
+    Protected Overrides Function ProcessCmdKey(ByRef msg As Message, keyData As Keys) As Boolean
+        ' 検索ボックスの ↑／↓・Enter・Tab・Esc と、一覧の Esc（02 §3.1 の表。M1-87）
+        If ProcessSearchKey(keyData) Then Return True
+        ' アドレスバーの候補の ↑／↓・Tab・Enter・Esc（02 §5.1、M1-97）
+        If ProcessAddressCompletionKey(keyData) Then Return True
+        ' M1 の範囲のショートカット（03 §5.1、M1-98）
+        If ProcessShortcutKey(keyData) Then Return True
+        ' サイドバーの Ctrl+Enter: フォルダを新しいウィンドウで開く（中クリックと同じ。03 §5、M1-98b。一覧の Ctrl+Enter と同じく、フォームで先に受ける）
+        If keyData = (Keys.Control Or Keys.Enter) AndAlso msg.HWnd = SidebarTree.Handle Then
+            OpenSidebarSelectionInNewWindow()
+            Return True
+        End If
+        Select Case keyData
+            Case Keys.Alt Or Keys.Left
+                GoBack()
+                Return True
+            Case Keys.Alt Or Keys.Right
+                GoForward()
+                Return True
+            Case Keys.Alt Or Keys.Up
+                GoUp()
+                Return True
+            Case Keys.Control Or Keys.H
+                ToggleHidden()
+                Return True
+            Case Keys.Control Or Keys.Shift Or Keys.P
+                ' ピン留め・解除（02 §4.2、M1-93。どこにフォーカスがあっても効く。03 §5）
+                TogglePinForSelection()
+                Return True
+            Case Keys.Control Or Keys.N
+                ' 標準エクスプローラと同じく、今のフォルダを新しいウィンドウで開く
+                OpenNewWindow(If(String.IsNullOrEmpty(CurrentFolder), Nothing, CurrentFolder))
+                Return True
+            Case Keys.F5
+                ' 検索結果なら検索し直し、候補なら作り直す（M1-85・M1-86）。フォルダなら一覧を読み直し、索引にも反映する（読み直した後の閲覧時補正。02 §2.5、M1-59）
+                If IsShowingResults Then
+                    RunSearch()
+                ElseIf Not String.IsNullOrEmpty(CurrentFolder) Then
+                    LoadFolder(CurrentFolder, -1, Nothing, refresh:=True)
+                End If
+                Return True
+            Case Keys.Back
+                If ItemList.Focused Then
+                    GoBack()
+                    Return True
+                End If
+        End Select
+        Return MyBase.ProcessCmdKey(msg, keyData)
+    End Function
+
+    ''' <summary>
+    ''' マウスの戻る／進むボタン（03 §4）。ボタンは押した場所のコントロールに届き、OS が WM_APPCOMMAND にして親へ送るので、フォームで受ける。
+    ''' </summary>
+    Protected Overrides Sub WndProc(ByRef m As Message)
+        ' ドライブの抜き差し（USB メモリなど）で、サイドバーのドライブを並べ直す（M1-23）
+        If m.Msg = NativeMethods.WM_DEVICECHANGE AndAlso (m.WParam.ToInt64() = NativeMethods.DBT_DEVICEARRIVAL OrElse m.WParam.ToInt64() = NativeMethods.DBT_DEVICEREMOVECOMPLETE) Then
+            If _drivesNode IsNot Nothing Then BeginInvoke(New MethodInvoker(AddressOf LoadDrives))
+        End If
+        If m.Msg = NativeMethods.WM_APPCOMMAND Then
+            Select Case NativeMethods.GetAppCommand(m.LParam)
+                Case NativeMethods.APPCOMMAND_BROWSER_BACKWARD
+                    GoBack()
+                    m.Result = New IntPtr(1)
+                    Return
+                Case NativeMethods.APPCOMMAND_BROWSER_FORWARD
+                    GoForward()
+                    m.Result = New IntPtr(1)
+                    Return
+            End Select
+        End If
+        MyBase.WndProc(m)
+    End Sub
+
+    ''' <summary>
+    ''' 隠し・システムの項目を出すかを切り替え（Ctrl+H。02 §5.2、M1-21）、表示中のフォルダを読み直す（フォーカスのあった項目は選び直す）。
+    ''' 設定はすべてのウィンドウで共通（ほかのウィンドウには、次にフォルダを読んだときに効く）。保存は設定の保存（M1-25）で行う。07 §1 #15。
+    ''' </summary>
+    Private Sub ToggleHidden()
+        ' 検索結果には効かせない（検索では隠し属性で絞らない。07 §1 #51・#73）
+        If IsShowingResults Then Return
+        AppServices.Settings.Explorer.ShowHidden = Not AppServices.Settings.Explorer.ShowHidden
+        If Not String.IsNullOrEmpty(CurrentFolder) Then LoadFolder(CurrentFolder, -1, Nothing)
+    End Sub
+
+    ''' <summary>
+    ''' 新しいエクスプローラウィンドウで folder を開く（02 §5.3、M1-24）。ウィンドウはホストが開いて数える（04 §10）ので、ホストに頼む。
+    ''' folder が Nothing なら既定のフォルダ（%USERPROFILE%）。
+    ''' </summary>
+    Private Sub OpenNewWindow(folder As String, Optional source As NavigationSource = NavigationSource.None)
+        Dim host As HostForm = My.Application.Host
+        ' 新しいウィンドウの最初のフォルダも、開いた元の種類で利用として数える（M1-91）
+        If host IsNot Nothing Then host.OpenExplorerWindow(folder, Me, source)
+    End Sub
+
+    ''' <summary>一覧のフォルダの中クリックで、そのフォルダを新しいウィンドウで開く（M1-24）。ファイルの中クリック（ビューワ）は M2-50。</summary>
+    Private Sub ItemList_MouseUp(sender As Object, e As MouseEventArgs) Handles ItemList.MouseUp
+        If e.Button <> MouseButtons.Middle Then Return
+        Dim hit As ListViewHitTestInfo = ItemList.HitTest(e.Location)
+        If hit.Item Is Nothing Then Return
+        If IsShowingResults Then
+            If hit.Item.Index < _resultRows.Count AndAlso _resultRows(hit.Item.Index).Kind = Core.Search.SearchRowKind.Item AndAlso _resultRows(hit.Item.Index).IsFolder Then
+                OpenNewWindow(_resultRows(hit.Item.Index).FullPath, NavigationSource.SearchResult)
+            End If
+            Return
+        End If
+        If hit.Item.Index >= _contents.Entries.Count Then Return
+        Dim entry As FileEntry = _contents.Entries(hit.Item.Index)
+        If OpenAction.For(entry) = OpenActionKind.Navigate Then OpenNewWindow(IO.Path.Combine(_contents.Path, entry.Name), NavigationSource.List)
+    End Sub
+
+    ''' <summary>
+    ''' ウィンドウの位置・大きさ、サイドバーとプレビューの幅、列の幅を戻す（03 §4、M1-25）。幅は 96 DPI での値（M1-01b）。
+    ''' 開いたウィンドウがあれば、その大きさと最大化を引き継いで少しずらす（M1-24 の新しいウィンドウ）。
+    ''' 保存した位置が今の画面に見えない（モニターを外したなど）ときは、OS の既定の位置のままにする。
+    ''' </summary>
+    Private Sub RestoreWindowState()
+        Dim settings As ExplorerSettings = AppServices.Settings.Explorer
+        If settings.SidebarWidth > 0 Then _logicalSidebarWidth = settings.SidebarWidth
+        If settings.PreviewWidth > 0 Then _logicalPreviewWidth = settings.PreviewWidth
+        ' 列を足す前（M1-85 の場所の列より前）に保存した幅も、ある分だけ使う（足りない列はデザイナの幅のまま）
+        If settings.ColumnWidths.Count > 0 AndAlso settings.ColumnWidths.Count <= _logicalColumnWidths.Length Then
+            For index As Integer = 0 To settings.ColumnWidths.Count - 1
+                _logicalColumnWidths(index) = settings.ColumnWidths(index)
+            Next
+        End If
+        Dim placement As WindowPlacement = Nothing
+        If PlacementSource IsNot Nothing AndAlso Not PlacementSource.IsDisposed Then
+            Dim offset As Integer = LogicalToDeviceUnits(NewWindowOffset)
+            Dim source As Rectangle = If(PlacementSource.WindowState = FormWindowState.Normal, PlacementSource.Bounds, PlacementSource.RestoreBounds)
+            source.Offset(offset, offset)
+            placement = WindowPlacement.FromRectangle(source, PlacementSource.WindowState = FormWindowState.Maximized)
+        ElseIf settings.Window IsNot Nothing Then
+            placement = settings.Window
+        End If
+        ' 開いたウィンドウは、この後は使わない（閉じた後まで参照を持ち続けない）
+        PlacementSource = Nothing
+        If placement Is Nothing OrElse Not placement.IsUsable(Screen.AllScreens.Select(Function(screen) screen.WorkingArea)) Then Return
+        ' 大きさを変えると分割の位置が動くが、まだ DPI に合わせる前なので、利用者が変えた幅として覚えない
+        _applyingDpiLayout = True
+        Try
+            StartPosition = FormStartPosition.Manual
+            Bounds = placement.ToRectangle()
+            If placement.Maximized Then WindowState = FormWindowState.Maximized
+        Finally
+            _applyingDpiLayout = False
+        End Try
+    End Sub
+
+    ''' <summary>新しいウィンドウを、開いたウィンドウからずらす量（96 DPI での値）。</summary>
+    Private Const NewWindowOffset As Integer = 30
+
+    ''' <summary>閉じるときに、ウィンドウの状態を設定に覚える（最後に閉じたウィンドウのものが残る。保存はホストが終了時に行う）。</summary>
+    Private Sub SaveWindowState()
+        Dim settings As ExplorerSettings = AppServices.Settings.Explorer
+        Dim normalBounds As Rectangle = If(WindowState = FormWindowState.Normal, Bounds, RestoreBounds)
+        settings.Window = WindowPlacement.FromRectangle(normalBounds, WindowState = FormWindowState.Maximized)
+        settings.SidebarWidth = _logicalSidebarWidth
+        settings.PreviewWidth = _logicalPreviewWidth
+        settings.ColumnWidths = If(_logicalColumnWidths Is Nothing, New List(Of Integer)(), _logicalColumnWidths.ToList())
+        If Not String.IsNullOrEmpty(CurrentFolder) Then settings.LastFolder = CurrentFolder
+    End Sub
+
+    ''' <summary>
+    ''' 選択が変わった（M1-26）。仮想リストでは、Shift での範囲の選択は VirtualItemsSelectionRangeChanged だけで届くので、両方を受ける。
+    ''' 1 回の操作で何度も届くので、まとめて 1 回だけ数え直す。
+    ''' </summary>
+    Private Sub ItemList_SelectedIndexChanged(sender As Object, e As EventArgs) Handles ItemList.SelectedIndexChanged
+        ScheduleSelectionUpdate()
+    End Sub
+
+    Private Sub ItemList_VirtualItemsSelectionRangeChanged(sender As Object, e As ListViewVirtualItemsSelectionRangeChangedEventArgs) Handles ItemList.VirtualItemsSelectionRangeChanged
+        ' Shift+クリック・全選択の範囲に入った見出しの行（候補表示・範囲の知らせ）は選ばない（M1-98）
+        If e.IsSelected Then DeselectHeaderRows(e.StartIndex, e.EndIndex)
+        ScheduleSelectionUpdate()
+    End Sub
+
+    Private Sub ScheduleSelectionUpdate()
+        If _selectionUpdatePending OrElse Not IsHandleCreated Then Return
+        _selectionUpdatePending = True
+        Try
+            BeginInvoke(New MethodInvoker(AddressOf UpdateSelectionLabel))
+        Catch ex As InvalidOperationException
+            ' 閉じる途中でハンドルがなくなった
+            _selectionUpdatePending = False
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' ステータスバーに選択の数と、選んだファイルの大きさの合計を出す（標準エクスプローラと同じく「3 個の項目を選択  1.17 MB」。フォルダの大きさは数えない）。
+    ''' </summary>
+    Private Sub UpdateSelectionLabel()
+        ' SelectedIndices の列挙は LVM_GETNEXTITEM を順に送る（1 万件の全選択で約 9 ms。M1-26 で測った）
+        _selectionUpdatePending = False
+        If IsDisposed Then Return
+        If ItemList.SelectedIndices.Count = 0 Then
+            SelectionLabel.Text = ""
+            Return
+        End If
+        Dim count As Integer = 0
+        Dim total As Long = 0
+        Dim hasFile As Boolean = False
+        For Each index As Integer In ItemList.SelectedIndices
+            If IsShowingResults Then
+                ' 欄の見出しの行（候補表示）は項目ではないので数えない
+                If index >= _resultRows.Count OrElse _resultRows(index).Kind = Core.Search.SearchRowKind.Header Then Continue For
+                count += 1
+                If _resultRows(index).IsFolder Then Continue For
+                total += _resultRows(index).Size
+            Else
+                count += 1
+                If index >= _contents.Entries.Count OrElse _contents.Entries(index).IsDirectory Then Continue For
+                total += _contents.Entries(index).Size
+            End If
+            hasFile = True
+        Next
+        SelectionLabel.Text = If(count = 0, "", String.Format("{0:N0} 個の項目を選択", count) & If(hasFile, "  " & SizeText.FormatTotal(total), ""))
+    End Sub
+
+    ''' <summary>フォーカスのある項目の名前（なければ Nothing）。</summary>
+    Private Function FocusedEntryName() As String
+        ' 検索結果の行は、表示中のフォルダの項目ではない
+        If IsShowingResults Then Return Nothing
+        Dim focusedItem As ListViewItem = ItemList.FocusedItem
+        If focusedItem Is Nothing OrElse focusedItem.Index >= _contents.Entries.Count Then Return Nothing
+        Return _contents.Entries(focusedItem.Index).Name
+    End Function
+
+    ''' <summary>名前の項目を選び、フォーカスを置いて見える位置へ動かす。ない（消えた）ときは何もしない。</summary>
+    Private Sub SelectEntry(name As String)
+        If name Is Nothing OrElse IsShowingResults Then Return
+        For index As Integer = 0 To _contents.Entries.Count - 1
+            If String.Equals(_contents.Entries(index).Name, name, StringComparison.OrdinalIgnoreCase) Then
+                ItemList.SelectedIndices.Clear()
+                ItemList.SelectedIndices.Add(index)
+                ItemList.Items(index).Focused = True
+                ItemList.EnsureVisible(index)
+                Return
+            End If
+        Next
+    End Sub
+
+    ''' <summary>
+    ''' 履歴の 1 項目。フォルダと、そこを離れたときにフォーカスのあった項目の名前。検索結果・候補の表示の項目（M1-89）は、その表示（searchView）と、
+    ''' その表示を出していたときの表示中のフォルダ（path）。
+    ''' </summary>
+    Private NotInheritable Class HistoryEntry
+
+        Friend Sub New(path As String, focusedName As String, Optional searchView As SearchView = Nothing)
+            Me.Path = path
+            Me.FocusedName = focusedName
+            Me.SearchView = searchView
+        End Sub
+
+        Friend ReadOnly Property Path As String
+        Friend ReadOnly Property FocusedName As String
+
+        ''' <summary>検索結果・候補の表示（フォルダの項目なら Nothing）。</summary>
+        Friend ReadOnly Property SearchView As SearchView
+
+    End Class
+
+    ''' <summary>
+    ''' 表示中のフォルダの変更を監視する（02 §5.2、M1-22）。直下の項目の作成・削除・名前の変更・大きさ・更新日時・属性の変化で読み直す。
+    ''' 監視を張るときはフォルダを開くので、UI スレッドの外で張る（切断した NAS で画面を止めない）。張れなかったら記録して、監視なしで続ける。
+    ''' 一覧を読んでから監視を張るまでの間の変更は、次の変更まで反映されない（毎回読み直すと、移動のたびに列挙が 2 回になるため）。
+    ''' </summary>
+    Private Async Sub StartWatching(path As String)
+        StopWatching()
+        _watchedPath = path
+        Dim watcher As IO.FileSystemWatcher = Nothing
+        Try
+            watcher = Await Task.Run(Function() CreateWatcher(path))
+        Catch ex As Exception
+            ' 想定内（長すぎるパス・切断・アクセス拒否・監視に対応しないファイルシステム）は Warning、それ以外は Error で記録する。
+            ' どちらでも一覧は表示できているので、監視なしで続ける（監視は付随の機能なので、アプリは止めない）
+            Dim expected As Boolean = TypeOf ex Is ArgumentException OrElse TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException OrElse TypeOf ex Is PlatformNotSupportedException
+            AppServices.Log.Write(If(expected, LogLevel.Warning, LogLevel.Error), "フォルダの変更を監視できない: " & path, ex)
+            If Not IsDisposed AndAlso String.Equals(path, _watchedPath, StringComparison.OrdinalIgnoreCase) Then
+                _watchedPath = Nothing
+                ' 索引の状態（WatchStatusLabel。M1-61）とは別の欄に出す（フォルダを移るたびに、索引の監視・未接続の表示を消さないように）
+                FolderWatchLabel.Text = "このフォルダの変更を監視していません"
+            End If
+            Return
+        End Try
+        ' 張っている間に別のフォルダへ移った・ウィンドウを閉じたら捨てる
+        If IsDisposed OrElse Not String.Equals(path, _watchedPath, StringComparison.OrdinalIgnoreCase) OrElse _folderWatcher IsNot Nothing Then
+            watcher.Dispose()
+            Return
+        End If
+        _folderWatcher = watcher
+        FolderWatchLabel.Text = ""
+    End Sub
+
+    ''' <summary>監視を作って有効にする（フォルダを開く。UI スレッドから呼ばない）。イベントはスレッドプールで起きる。</summary>
+    Private Function CreateWatcher(path As String) As IO.FileSystemWatcher
+        Dim watcher As New IO.FileSystemWatcher(path) With {
+            .IncludeSubdirectories = False,
+            .NotifyFilter = IO.NotifyFilters.FileName Or IO.NotifyFilters.DirectoryName Or IO.NotifyFilters.Size Or IO.NotifyFilters.LastWrite Or IO.NotifyFilters.Attributes,
+            .InternalBufferSize = 64 * 1024}
+        Try
+            AddHandler watcher.Created, AddressOf FolderWatcher_Changed
+            AddHandler watcher.Deleted, AddressOf FolderWatcher_Changed
+            AddHandler watcher.Changed, AddressOf FolderWatcher_Changed
+            AddHandler watcher.Renamed, AddressOf FolderWatcher_Changed
+            AddHandler watcher.Error, AddressOf FolderWatcher_Error
+            watcher.EnableRaisingEvents = True
+            Return watcher
+        Catch
+            watcher.Dispose()
+            Throw
+        End Try
+    End Function
+
+    ''' <summary>監視をやめる。予約した読み直し（タイマー）は止めない（張り直すときにも呼ぶため。Tick は表示中のフォルダを読み直す）。</summary>
+    Private Sub StopWatching()
+        If _folderWatcher IsNot Nothing Then
+            _folderWatcher.Dispose()
+            _folderWatcher = Nothing
+        End If
+        _watchedPath = Nothing
+    End Sub
+
+    ''' <summary>変更を受けた（スレッドプール）。UI スレッドで読み直しを予約する。</summary>
+    Private Sub FolderWatcher_Changed(sender As Object, e As IO.FileSystemEventArgs)
+        PostToUi(Sub() ScheduleRefresh(sender))
+    End Sub
+
+    ''' <summary>
+    ''' 監視が続けられなくなった（変更が多すぎて取りこぼした・切断）。読み直して、監視を張り直す。
+    ''' </summary>
+    Private Sub FolderWatcher_Error(sender As Object, e As IO.ErrorEventArgs)
+        AppServices.Log.Write(LogLevel.Warning, "フォルダの変更の監視でエラー: " & _watchedPath, e.GetException())
+        PostToUi(
+            Sub()
+                If sender IsNot _folderWatcher Then Return
+                Dim path As String = _watchedPath
+                StopWatching()
+                If path IsNot Nothing Then StartWatching(path)
+                ScheduleRefresh(Nothing)
+            End Sub)
+    End Sub
+
+    ''' <summary>最初のフォルダを開けなかったときに、%USERPROFILE% を開く（それも開けなかったなら、何もしない）。</summary>
+    Private Sub OpenFallbackFolder(failedPath As String, reason As Exception)
+        Dim profile As String = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)
+        If String.IsNullOrEmpty(profile) OrElse String.Equals(profile.TrimEnd("\"c), failedPath.TrimEnd("\"c), StringComparison.OrdinalIgnoreCase) Then Return
+        AppServices.Log.Write(LogLevel.Info, "最初のフォルダを開けなかったので、ユーザーのフォルダを開く: " & failedPath)
+        ' 開き直すとステータスバーのエラーが消えるので、開き終えてから理由を出す（いつの間にか別のフォルダが開いたように見えないように）
+        _pendingNotice = "開けなかったので、ユーザーのフォルダを開きました: " & failedPath & "（" & reason.Message & "）"
+        NavigateTo(profile)
+    End Sub
+
+    ''' <summary>
+    ''' path の上のフォルダのうち、今もある一番近いものへ移る（表示中のフォルダが消えたとき。M1-22）。あるかどうかは UI スレッドの外で見る。
+    ''' 見ている間に利用者が別のフォルダへ移ったら何もしない。どこも見つからなければ、今の表示とエラーの表示のままにする。
+    ''' </summary>
+    Private Async Sub NavigateToExistingAncestor(path As String)
+        Dim version As Integer = _navigationVersion
+        Dim ancestor As String
+        Try
+            ancestor = Await Task.Run(Function() FindExistingAncestor(path))
+        Catch ex As Exception
+            AppServices.Log.Write(LogLevel.Error, "上のフォルダを探す途中で想定外のエラー: " & path, ex)
+            Return
+        End Try
+        If ancestor Is Nothing OrElse IsDisposed OrElse version <> _navigationVersion Then Return
+        AppServices.Log.Write(LogLevel.Info, "表示中のフォルダが見つからないので、上のフォルダへ移る: " & path & " → " & ancestor)
+        NavigateTo(ancestor)
+    End Sub
+
+    ''' <summary>上のフォルダを順に見て、あるものを返す（なければ Nothing）。UI スレッドから呼ばない。</summary>
+    Private Shared Function FindExistingAncestor(path As String) As String
+        Dim current As String = FolderPath.GetParent(path)
+        While current IsNot Nothing
+            If IO.Directory.Exists(LongPath.ToExtended(current)) Then Return current
+            current = FolderPath.GetParent(current)
+        End While
+        Return Nothing
+    End Function
+
+    ''' <summary>ほかのスレッドから UI スレッドへ処理を渡す。ウィンドウが閉じていく途中なら捨てる。</summary>
+    Private Sub PostToUi(action As Action)
+        Try
+            If IsHandleCreated AndAlso Not IsDisposed Then BeginInvoke(action)
+        Catch ex As Exception When TypeOf ex Is InvalidOperationException OrElse TypeOf ex Is ObjectDisposedException
+            ' 閉じる途中でハンドルがなくなった。読み直す必要もない
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' 読み直しを予約する。続けて変更が来ても、最初の変更から <see cref="WatchRefreshTimer"/> の間隔の後に 1 回だけ読み直す
+    ''' （ログを書き続けるファイルなどがあっても、読み直しは間隔に 1 回に収まる）。古い監視からの知らせは捨てる。
+    ''' </summary>
+    Private Sub ScheduleRefresh(sender As Object)
+        If sender IsNot Nothing AndAlso sender IsNot _folderWatcher Then Return
+        If Not WatchRefreshTimer.Enabled Then WatchRefreshTimer.Start()
+    End Sub
+
+    Private Sub WatchRefreshTimer_Tick(sender As Object, e As EventArgs) Handles WatchRefreshTimer.Tick
+        WatchRefreshTimer.Stop()
+        ' 検索結果を出している間は読み直さず、フォルダ表示に戻ったときに読み直す（一覧を検索結果から替えないため。M1-85）
+        If IsShowingResults Then
+            _folderRefreshPending = True
+            Return
+        End If
+        ' 利用者の移動で読み込み中なら読み直さない（移動を取り消さないため。移動した先は新しく読まれる）
+        If _loadCancellation IsNot Nothing OrElse String.IsNullOrEmpty(CurrentFolder) Then Return
+        LoadFolder(CurrentFolder, -1, Nothing, refresh:=True)
+    End Sub
+
+    ''' <summary>読み直しの前の一覧の状態（選ばれていた項目の名前、フォーカスのある項目、一番上に見えていた項目）。</summary>
+    Private NotInheritable Class ListViewState
+        Friend ReadOnly Property SelectedNames As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+        Friend Property FocusedName As String
+        Friend Property TopName As String
+    End Class
+
+    Private Function CaptureListViewState() As ListViewState
+        Dim state As New ListViewState() With {.FocusedName = FocusedEntryName()}
+        ' 検索結果の行は、表示中のフォルダの項目ではない
+        If IsShowingResults Then Return state
+        For Each index As Integer In ItemList.SelectedIndices
+            If index < _contents.Entries.Count Then state.SelectedNames.Add(_contents.Entries(index).Name)
+        Next
+        Dim top As ListViewItem = If(_contents.Entries.Count > 0, ItemList.TopItem, Nothing)
+        If top IsNot Nothing AndAlso top.Index < _contents.Entries.Count Then state.TopName = _contents.Entries(top.Index).Name
+        Return state
+    End Function
+
+    ''' <summary>読み直した一覧に、前の状態を戻す（消えた項目は飛ばす）。</summary>
+    Private Sub RestoreListViewState(state As ListViewState)
+        If IsShowingResults Then Return
+        Dim topIndex As Integer = -1
+        Dim focusedIndex As Integer = -1
+        ItemList.BeginUpdate()
+        Try
+            For index As Integer = 0 To _contents.Entries.Count - 1
+                Dim name As String = _contents.Entries(index).Name
+                If state.SelectedNames.Contains(name) Then ItemList.SelectedIndices.Add(index)
+                If String.Equals(name, state.FocusedName, StringComparison.OrdinalIgnoreCase) Then focusedIndex = index
+                If String.Equals(name, state.TopName, StringComparison.OrdinalIgnoreCase) Then topIndex = index
+            Next
+            If focusedIndex >= 0 Then ItemList.Items(focusedIndex).Focused = True
+        Finally
+            ItemList.EndUpdate()
+        End Try
+        If topIndex >= 0 Then ItemList.TopItem = ItemList.Items(topIndex)
+    End Sub
+
+    ''' <summary>開けなかったことをステータスバーに出す。一覧と表示中のフォルダ（CurrentFolder）は前のままにする。</summary>
+    Private Sub ShowError(path As String, ex As Exception)
+        ' 検索結果から開けなかったときは、一覧は検索結果のままなので、件数も検索結果のまま（M1-89a）
+        If Not IsShowingResults Then ItemCountLabel.Text = String.Format("{0:N0} 個の項目", _contents.Entries.Count)
+        MessageLabel.Text = "開けません: " & path & "（" & ex.Message & "）"
+    End Sub
+
+    ''' <summary>
+    ''' 表示中のフォルダを contents にする。updateList が False なら、一覧（検索結果を出している）は替えず、表示中のフォルダ・題・パンくずだけを替える
+    ''' （検索結果に戻る前に終わった読み込み。M1-85）。
+    ''' </summary>
+    Private Sub ShowContents(contents As FolderContents, Optional updateList As Boolean = True)
+        ' 検索結果からフォルダへ移った（項目を開いた、戻る・上へ、サイドバーなど）。検索結果をやめてフォルダ表示にする（02 §3.1 の表）
+        If updateList AndAlso IsShowingResults Then LeaveResultsForFolder()
+        ' 仮想リストは、項目の数が変わっても選択の番号を残すので、別のフォルダの項目が選ばれたままにならないように消す
+        If updateList Then
+            ItemList.SelectedIndices.Clear()
+            MessageLabel.Text = ""
+        End If
+        ' ファイルごとのアイコンは、フォルダを移るたびに取り直す（前のフォルダの要求を捨て、失敗した結果も残さない）
+        _fileIcons.Clear()
+        _pendingFileIcons.Clear()
+        If _fileIconLoader IsNot Nothing Then _fileIconLoader.Reset()
+        _contents = contents
+        Text = If(String.IsNullOrEmpty(contents.Path), "MarkdownExplorer", IO.Path.GetFileName(contents.Path.TrimEnd("\"c)) & " - MarkdownExplorer")
+        If Text.StartsWith(" - ", StringComparison.Ordinal) Then Text = contents.Path & Text
+        If updateList Then
+            ItemList.VirtualListSize = contents.Entries.Count
+            ItemList.Invalidate()
+            ItemCountLabel.Text = String.Format("{0:N0} 個の項目", contents.Entries.Count)
+        End If
+        _breadcrumbSegments = Breadcrumb.Split(contents.Path)
+        LayoutBreadcrumb()
+        ' 読み直しで選択を戻しても、同じ項目の大きさが変わっただけでは選択の知らせが来ないことがあるので、数え直す
+        If updateList Then ScheduleSelectionUpdate()
+    End Sub
+
+    ''' <summary>
+    ''' アドレスバーにパンくずを並べる（03 §1.1、M1-17）。各階層のボタンのクリックでそこへ移動し、後ろの区切り（▸）で
+    ''' その階層の中のフォルダを選べる（M1-18。今のフォルダの後ろにも付ける）。
+    ''' 入りきらないときは、根元の側の階層から「«」のメニューにまとめる（今のフォルダはいつも見せる）。
+    ''' 階層の数はフォルダによって変わるので、項目は実行時に作る。
+    ''' </summary>
+    Private Sub LayoutBreadcrumb()
+        If _breadcrumbMenuCancellation IsNot Nothing Then _breadcrumbMenuCancellation.Cancel()
+        BreadcrumbToolStrip.SuspendLayout()
+        Try
+            For Each item As ToolStripItem In BreadcrumbToolStrip.Items.Cast(Of ToolStripItem)().ToList()
+                item.Dispose()
+            Next
+            BreadcrumbToolStrip.Items.Clear()
+            If _breadcrumbSegments.Count = 0 Then Return
+            ' 階層ごとに、ボタンと後ろの区切りを 1 組にして並べる。幅は ToolStrip に入れてから測る（ToolStrip のフォントで測るため）
+            Dim groups As New List(Of ToolStripItem())()
+            For index As Integer = 0 To _breadcrumbSegments.Count - 1
+                Dim nextName As String = If(index + 1 < _breadcrumbSegments.Count, _breadcrumbSegments(index + 1).Name, Nothing)
+                Dim group As ToolStripItem() = {CreateBreadcrumbButton(_breadcrumbSegments(index)), CreateBreadcrumbSeparator(_breadcrumbSegments(index), nextName)}
+                BreadcrumbToolStrip.Items.AddRange(group)
+                groups.Add(group)
+            Next
+            Dim available As Integer = BreadcrumbToolStrip.DisplayRectangle.Width
+            Dim widths As List(Of Integer) = groups.Select(Function(group) group.Sum(Function(item) ItemWidth(item))).ToList()
+            If widths.Sum() <= available Then Return
+            ' 入りきらない。根元から隠して「«」のメニューにまとめる。今のフォルダ（最後の階層）は残す
+            Dim overflow As New ToolStripDropDownButton("«") With {.AccessibleName = "上の階層", .ShowDropDownArrow = False, .ToolTipText = "上の階層"}
+            BreadcrumbToolStrip.Items.Insert(0, overflow)
+            Dim overflowWidth As Integer = ItemWidth(overflow)
+            Dim hidden As Integer = 0
+            While hidden < groups.Count - 1 AndAlso widths.Skip(hidden).Sum() + overflowWidth > available
+                hidden += 1
+            End While
+            If hidden = 0 Then
+                ' 階層が 1 つだけで狭いときなど。隠すものがなければ「«」は出さない
+                overflow.Dispose()
+                Return
+            End If
+            ' 隠した階層は、近いものを上にしてメニューに並べ、ボタンと区切りは捨てる
+            For index As Integer = hidden - 1 To 0 Step -1
+                Dim segment As BreadcrumbSegment = _breadcrumbSegments(index)
+                Dim menuItem As New ToolStripMenuItem(segment.Name) With {.Tag = segment.Path, .ToolTipText = segment.Path}
+                AddHandler menuItem.Click, AddressOf BreadcrumbItem_Click
+                overflow.DropDownItems.Add(menuItem)
+                For Each item As ToolStripItem In groups(index)
+                    item.Dispose()
+                Next
+            Next
+        Finally
+            BreadcrumbToolStrip.ResumeLayout()
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' 階層の後ろの区切り（▸）。開くと、その階層の中のフォルダを並べる（M1-18）。nextName は、表示中のフォルダへ続く次の階層の名前
+    ''' （チェックの印を付ける。今のフォルダの後ろなら Nothing）。中身は開くたびに読み直す。
+    ''' </summary>
+    Private Function CreateBreadcrumbSeparator(segment As BreadcrumbSegment, nextName As String) As ToolStripDropDownButton
+        Dim separator As New ToolStripDropDownButton("▸") With {
+            .AccessibleName = segment.Name & " の中のフォルダ",
+            .ShowDropDownArrow = False,
+            .ToolTipText = segment.Name & " の中のフォルダ"}
+        ' 項目がないとドロップダウンが開かないので、読み込み中の表示を入れておく
+        separator.DropDownItems.Add(New ToolStripMenuItem("読み込み中…") With {.Enabled = False})
+        AddHandler separator.DropDownOpening, Sub(sender, e) LoadBreadcrumbMenu(separator, segment.Path, nextName)
+        AddHandler separator.DropDownClosed,
+            Sub(sender, e)
+                ' 隣の区切りを続けて開いたとき、新しい読み込みを取り消さないように、自分のものだけを取り消す
+                If _breadcrumbMenuOwner Is separator AndAlso _breadcrumbMenuCancellation IsNot Nothing Then _breadcrumbMenuCancellation.Cancel()
+            End Sub
+        Return separator
+    End Function
+
+    ''' <summary>
+    ''' 区切りのドロップダウンに、path の中のフォルダを並べる。列挙は UI スレッドの外で行う（遅い NAS でも画面を止めない）。
+    ''' 隠し・システムのフォルダは、一覧と同じく出さない。多いときは <see cref="MaxBreadcrumbMenuItems"/> 個までにする。
+    ''' </summary>
+    Private Async Sub LoadBreadcrumbMenu(separator As ToolStripDropDownButton, path As String, nextName As String)
+        If _breadcrumbMenuCancellation IsNot Nothing Then _breadcrumbMenuCancellation.Cancel()
+        Dim source As New CancellationTokenSource()
+        _breadcrumbMenuCancellation = source
+        _breadcrumbMenuOwner = separator
+        Dim showHidden As Boolean = AppServices.Settings.Explorer.ShowHidden
+        SetBreadcrumbMenuMessage(separator, "読み込み中…")
+        Try
+            Dim contents As FolderContents = Await Task.Run(Function() FolderContents.Load(_enumerator, path, showHidden, source.Token))
+            If source.IsCancellationRequested OrElse separator.IsDisposed Then Return
+            Dim folders As List(Of FileEntry) = contents.Entries.Where(Function(entry) entry.IsDirectory).ToList()
+            If folders.Count = 0 Then
+                SetBreadcrumbMenuMessage(separator, "（フォルダはありません）")
+                Return
+            End If
+            Dim items As New List(Of ToolStripItem)()
+            For Each folder As FileEntry In folders.Take(MaxBreadcrumbMenuItems)
+                Dim folderPath As String = IO.Path.Combine(path, folder.Name)
+                Dim menuItem As New ToolStripMenuItem(folder.Name) With {.Tag = folderPath, .ToolTipText = folderPath}
+                ' 表示中のフォルダへ続く階層に印を付ける（標準エクスプローラは太字。フォントを作らずに済む印にした）
+                menuItem.Checked = String.Equals(folder.Name, nextName, StringComparison.OrdinalIgnoreCase)
+                AddHandler menuItem.Click, AddressOf BreadcrumbItem_Click
+                items.Add(menuItem)
+            Next
+            If folders.Count > MaxBreadcrumbMenuItems Then
+                items.Add(New ToolStripMenuItem(String.Format("ほか {0:N0} 個（フォルダを開いて見てください）", folders.Count - MaxBreadcrumbMenuItems)) With {.Enabled = False})
+            End If
+            ReplaceBreadcrumbMenuItems(separator, items)
+        Catch ex As OperationCanceledException
+            ' 閉じた・並べ直した
+        Catch ex As Exception When TypeOf ex Is UnauthorizedAccessException OrElse TypeOf ex Is IO.IOException OrElse TypeOf ex Is ArgumentException
+            ' 想定内（アクセス拒否・ない・切断）。メニューに出す
+            AppServices.Log.Write(LogLevel.Warning, "区切りのメニューでフォルダを読めなかった: " & path, ex)
+            If Not source.IsCancellationRequested AndAlso Not separator.IsDisposed Then SetBreadcrumbMenuMessage(separator, "開けません（" & ex.Message & "）")
+        Catch ex As Exception
+            ' 想定外。記録してメニューに出す（利用者の操作なので、アプリは止めない）
+            AppServices.Log.Write(LogLevel.Error, "区切りのメニューを作る途中で想定外のエラー: " & path, ex)
+            If Not source.IsCancellationRequested AndAlso Not separator.IsDisposed Then SetBreadcrumbMenuMessage(separator, "開けません（" & ex.Message & "）")
+        Finally
+            If _breadcrumbMenuCancellation Is source Then
+                _breadcrumbMenuCancellation = Nothing
+                _breadcrumbMenuOwner = Nothing
+            End If
+            source.Dispose()
+        End Try
+    End Sub
+
+    ''' <summary>ドロップダウンの中身を、押せない 1 行の知らせにする。</summary>
+    Private Shared Sub SetBreadcrumbMenuMessage(separator As ToolStripDropDownButton, message As String)
+        ReplaceBreadcrumbMenuItems(separator, {New ToolStripMenuItem(message) With {.Enabled = False}})
+    End Sub
+
+    Private Shared Sub ReplaceBreadcrumbMenuItems(separator As ToolStripDropDownButton, items As IEnumerable(Of ToolStripItem))
+        Dim oldItems As List(Of ToolStripItem) = separator.DropDownItems.Cast(Of ToolStripItem)().ToList()
+        separator.DropDown.SuspendLayout()
+        Try
+            separator.DropDownItems.Clear()
+            separator.DropDownItems.AddRange(items.ToArray())
+        Finally
+            separator.DropDown.ResumeLayout()
+        End Try
+        For Each item As ToolStripItem In oldItems
+            item.Dispose()
+        Next
+    End Sub
+
+    Private Function CreateBreadcrumbButton(segment As BreadcrumbSegment) As ToolStripButton
+        Dim button As New ToolStripButton(segment.Name) With {
+            .DisplayStyle = ToolStripItemDisplayStyle.Text,
+            .AccessibleName = segment.Name,
+            .Tag = segment.Path,
+            .ToolTipText = segment.Path}
+        AddHandler button.Click, AddressOf BreadcrumbItem_Click
+        AddHandler button.MouseUp, AddressOf BreadcrumbItem_MouseUp
+        Return button
+    End Function
+
+    ''' <summary>パンくずの階層の中クリックで、その階層を新しいウィンドウで開く（M1-24）。</summary>
+    Private Sub BreadcrumbItem_MouseUp(sender As Object, e As MouseEventArgs)
+        Dim path As String = TryCast(DirectCast(sender, ToolStripItem).Tag, String)
+        If e.Button = MouseButtons.Middle AndAlso path IsNot Nothing Then OpenNewWindow(path)
+    End Sub
+
+    Private Shared Function ItemWidth(item As ToolStripItem) As Integer
+        Return item.GetPreferredSize(Size.Empty).Width + item.Margin.Horizontal
+    End Function
+
+    ''' <summary>
+    ''' パンくずの階層・メニューの項目のクリック。移動するとパンくずを作り直す（開いているメニューも捨てる）ので、
+    ''' クリックの処理とメニューが閉じ終わってから移動する。
+    ''' </summary>
+    Private Sub BreadcrumbItem_Click(sender As Object, e As EventArgs)
+        Dim path As String = TryCast(DirectCast(sender, ToolStripItem).Tag, String)
+        If path IsNot Nothing Then BeginInvoke(New Action(Of String)(AddressOf NavigateTo), path)
+    End Sub
+
+    ''' <summary>パンくずの空いた所（階層のボタンや区切りのない所）をクリックしたら、テキストで入力できるようにする（M1-19）。</summary>
+    Private Sub BreadcrumbToolStrip_MouseDown(sender As Object, e As MouseEventArgs) Handles BreadcrumbToolStrip.MouseDown
+        If e.Button = MouseButtons.Left AndAlso BreadcrumbToolStrip.GetItemAt(e.Location) Is Nothing Then BeginAddressEdit()
+    End Sub
+
+    ''' <summary>
+    ''' アドレスバーをテキストの入力に切り替える（M1-19。Alt+D・Ctrl+L・F4 は M1-98）。表示中のフォルダのパスを入れて全体を選ぶ。
+    ''' もう入力しているなら、打った文字は残して全体を選ぶ（標準エクスプローラと同じ）。
+    ''' </summary>
+    Friend Sub BeginAddressEdit()
+        If AddressTextBox.Visible Then
+            AddressTextBox.Focus()
+            AddressTextBox.SelectAll()
+            Return
+        End If
+        AddressTextBox.Text = CurrentFolder
+        BreadcrumbToolStrip.Visible = False
+        AddressTextBox.Visible = True
+        AddressTextBox.Focus()
+        AddressTextBox.SelectAll()
+    End Sub
+
+    ''' <summary>テキストの入力をやめて、パンくずに戻す（候補も閉じる）。</summary>
+    Private Sub EndAddressEdit()
+        HideAddressCompletions()
+        If Not AddressTextBox.Visible Then Return
+        ' フォーカスのある入力欄を隠すと、次のコントロール（検索ボックス）へ移って候補表示が出るので、先に一覧へ移す
+        If AddressTextBox.Focused Then ItemList.Focus()
+        AddressTextBox.Visible = False
+        BreadcrumbToolStrip.Visible = True
+    End Sub
+
+    Private Sub AddressTextBox_KeyDown(sender As Object, e As KeyEventArgs) Handles AddressTextBox.KeyDown
+        Select Case e.KeyCode
+            Case Keys.Enter
+                e.SuppressKeyPress = True
+                CommitAddress()
+            Case Keys.Escape
+                e.SuppressKeyPress = True
+                EndAddressEdit()
+                ItemList.Focus()
+        End Select
+    End Sub
+
+    ''' <summary>ほかの所をクリックしたら、入力をやめる（標準エクスプローラと同じ。候補を押したときは続ける。M1-97）。</summary>
+    Private Sub AddressTextBox_Leave(sender As Object, e As EventArgs) Handles AddressTextBox.Leave
+        If AddressCompletionList.Focused Then Return
+        EndAddressEdit()
+    End Sub
+
+    ''' <summary>
+    ''' 入力したパスへ移る。環境変数を展開し、相対パスは表示中のフォルダから数える（Core の AddressInput）。パスとして読めないときは、入力を続けられるようにする。
+    ''' </summary>
+    Private Sub CommitAddress()
+        HideAddressCompletions()
+        Dim text As String = AddressTextBox.Text
+        Dim path As String = AddressInput.Resolve(text, If(String.IsNullOrEmpty(CurrentFolder), Nothing, CurrentFolder))
+        If path Is Nothing Then
+            MessageLabel.Text = "パスとして読めません: " & text
+            Return
+        End If
+        EndAddressEdit()
+        ItemList.Focus()
+        OpenAddress(path)
+    End Sub
+
+    ''' <summary>
+    ''' 入力したパスを開く。フォルダならそこへ移り、ファイルならそのフォルダを開いてファイルを選ぶ。あるかどうかは UI スレッドの外で確かめる
+    ''' （属性を見るだけなので、クラウドのみのファイルもダウンロードされない）。どちらでもなければステータスバーに出す。
+    ''' </summary>
+    Private Async Sub OpenAddress(path As String)
+        Dim version As Integer = _navigationVersion
+        Dim kind As AddressTarget
+        Try
+            kind = Await Task.Run(Function() PathKind(path))
+        Catch ex As Exception
+            AppServices.Log.Write(LogLevel.Error, "アドレスを確かめる途中で想定外のエラー: " & path, ex)
+            If Not IsDisposed Then MessageLabel.Text = "開けません: " & path & "（" & ex.Message & "）"
+            Return
+        End Try
+        ' 確かめている間に、利用者が別のフォルダへ移ったら何もしない
+        If IsDisposed OrElse version <> _navigationVersion Then Return
+        ' アドレスバーへの入力から移ったフォルダは、利用として数える（02 §4.3、M1-91。ファイルを入れたときは、そのファイルのあるフォルダ）
+        Select Case kind
+            Case AddressTarget.Folder
+                NavigateTo(path, NavigationSource.AddressBar)
+            Case AddressTarget.File
+                Dim parent As String = FolderPath.GetParent(path)
+                If parent IsNot Nothing Then LoadFolder(parent, -1, IO.Path.GetFileName(path), usage:=NavigationSource.AddressBar)
+            Case Else
+                ' ない・切断・アクセス拒否のときも、フォルダとして開いてみて、その結果（理由）をステータスバーに出す
+                NavigateTo(path, NavigationSource.AddressBar)
+        End Select
+    End Sub
+
+    Private Enum AddressTarget
+        ''' <summary>ない・読めない。</summary>
+        Missing
+        Folder
+        File
+    End Enum
+
+    Private Shared Function PathKind(path As String) As AddressTarget
+        Dim extended As String = LongPath.ToExtended(path)
+        If IO.Directory.Exists(extended) Then Return AddressTarget.Folder
+        If IO.File.Exists(extended) Then Return AddressTarget.File
+        Return AddressTarget.Missing
+    End Function
+
+    ''' <summary>アドレスバーの幅が変わったら、入りきる階層を並べ直す。</summary>
+    Private Sub BreadcrumbToolStrip_Resize(sender As Object, e As EventArgs) Handles BreadcrumbToolStrip.Resize
+        LayoutBreadcrumb()
+    End Sub
+
+    ''' <summary>仮想リストの 1 行を作る（見えている行だけが呼ばれる）。</summary>
+    Private Sub ItemList_RetrieveVirtualItem(sender As Object, e As RetrieveVirtualItemEventArgs) Handles ItemList.RetrieveVirtualItem
+        If IsShowingResults Then
+            RetrieveResultItem(e)
+            Return
+        End If
+        If e.ItemIndex >= _contents.Entries.Count Then
+            ' 表示を替えている途中の問い合わせ（来ないはずだが、来ても落とさない）
+            e.Item = New ListViewItem("")
+            Return
+        End If
+        Dim entry As FileEntry = _contents.Entries(e.ItemIndex)
+        Dim key As String = IconKey.ForEntry(entry)
+        Dim keyInfo As ShellIconInfo = KeyInfoFor(entry, key)
+        Dim item As New ListViewItem(entry.Name) With {.ImageIndex = If(key IsNot Nothing, keyInfo.Index, PerFileIconIndex(entry, keyInfo))}
+        item.SubItems.Add(If(entry.LastWriteTimeUtc = DateTime.MinValue, "", entry.LastWriteTimeUtc.ToLocalTime().ToString("yyyy/MM/dd HH:mm")))
+        item.SubItems.Add(keyInfo.TypeName)
+        item.SubItems.Add(FolderContents.FormatSize(entry))
+        ' 隠し・システムの項目は、標準エクスプローラと同じく薄く出す（表示するのは Ctrl+H で切り替えたときだけ。M1-21）
+        If entry.IsHidden OrElse entry.IsSystem Then item.ForeColor = SystemColors.GrayText
+        e.Item = item
+    End Sub
+
+    ''' <summary>
+    ''' 項目の、拡張子ごとのアイコンと種類の名前。key は <see cref="IconKey.ForEntry"/> の結果で、Nothing（ファイルごとに違う種類）なら
+    ''' 拡張子のものを返す（種類の名前は、ファイルごとに違う種類でも拡張子のものを出す）。
+    ''' </summary>
+    Private Function KeyInfoFor(entry As FileEntry, key As String) As ShellIconInfo
+        Return IconForKey(If(key, IO.Path.GetExtension(entry.Name).ToLowerInvariant()))
+    End Function
+
+    ''' <summary>
+    ''' 拡張子ごとのアイコンと種類の名前（キャッシュ。ファイルに触れずに OS から取るので、UI スレッドで呼んでよい）。
+    ''' </summary>
+    Private Function IconForKey(key As String) As ShellIconInfo
+        Dim info As ShellIconInfo = Nothing
+        If Not _keyIcons.TryGetValue(key, info) Then
+            info = ShellIcons.ForKey(key)
+            _keyIcons(key) = info
+        End If
+        Return info
+    End Function
+
+    ''' <summary>
+    ''' ファイルごとに違う種類（実行ファイル・ショートカットなど）のアイコンの番号。取れるまで拡張子のアイコンを出し、
+    ''' 別のスレッドで取ったら描き直す（04 §9。クラウドのみのファイルは IconKey が拡張子のキーを返すので、ここには来ない）。
+    ''' </summary>
+    Private Function PerFileIconIndex(entry As FileEntry, keyInfo As ShellIconInfo) As Integer
+        Return PerFileIconIndex(IO.Path.Combine(_contents.Path, entry.Name), keyInfo)
+    End Function
+
+    Private Function PerFileIconIndex(fullPath As String, keyInfo As ShellIconInfo) As Integer
+        Dim index As Integer
+        If _fileIcons.TryGetValue(fullPath, index) Then Return If(index >= 0, index, keyInfo.Index)
+        If _pendingFileIcons.Add(fullPath) Then _fileIconLoader.Request(fullPath)
+        Return keyInfo.Index
+    End Function
+
+    Private Sub FileIconLoaded(path As String, index As Integer)
+        _pendingFileIcons.Remove(path)
+        _fileIcons(path) = index
+        ItemList.Invalidate()
+    End Sub
+
+    ''' <summary>
+    ''' 列見出しのクリックで並べ替える（M1-13）。同じ列なら向きを変える。別の列は昇順から（更新日時だけは、新しいものを探すことが多いので新しい順から）。
+    ''' フォルダは、どの順でもファイルより前に置く（<see cref="FolderSort"/>）。
+    ''' </summary>
+    Private Sub ItemList_ColumnClick(sender As Object, e As ColumnClickEventArgs) Handles ItemList.ColumnClick
+        ' 検索結果は、すべての一致から列の順で選び直す（M1-85a）
+        If IsShowingResults Then
+            SortResultsBy(ItemList.Columns(e.Column))
+            Return
+        End If
+        Dim column As SortColumn = SortColumnOf(ItemList.Columns(e.Column))
+        If column = _sortColumn Then
+            _sortDescending = Not _sortDescending
+        Else
+            _sortColumn = column
+            _sortDescending = column = SortColumn.Modified
+        End If
+        UpdateSortArrow()
+        ResortCurrent()
+    End Sub
+
+    Private Function SortColumnOf(header As ColumnHeader) As SortColumn
+        If header Is ModifiedColumn Then Return SortColumn.Modified
+        If header Is TypeColumn Then Return SortColumn.Type
+        If header Is SizeColumn Then Return SortColumn.Size
+        Return SortColumn.Name
+    End Function
+
+    Private Function HeaderOf(column As SortColumn) As ColumnHeader
+        Select Case column
+            Case SortColumn.Modified
+                Return ModifiedColumn
+            Case SortColumn.Type
+                Return TypeColumn
+            Case SortColumn.Size
+                Return SizeColumn
+            Case Else
+                Return NameColumn
+        End Select
+    End Function
+
+    Private Sub UpdateSortArrow()
+        ListViewSortArrow.Apply(ItemList, HeaderOf(_sortColumn), _sortDescending)
+    End Sub
+
+    ''' <summary>
+    ''' contents を並べ替える。並べ替えは UI スレッドの外で行う（項目の多いフォルダでも画面を止めない）。
+    ''' 種類の名前は OS から取るので、先に UI スレッドで項目ごとに引いておく（キャッシュは UI スレッドだけで使う）。
+    ''' </summary>
+    Private Async Function SortAsync(contents As FolderContents, column As SortColumn, descending As Boolean) As Task(Of FolderContents)
+        Dim typeName As Func(Of FileEntry, String) = Nothing
+        If column = SortColumn.Type Then
+            ' FileEntry は参照で比べる（同じ中身の項目でも別のもの）
+            Dim names As New Dictionary(Of FileEntry, String)(contents.Entries.Count)
+            For Each entry As FileEntry In contents.Entries
+                names(entry) = KeyInfoFor(entry, IconKey.ForEntry(entry)).TypeName
+            Next
+            typeName = Function(entry) names(entry)
+        End If
+        Return Await Task.Run(Function() contents.Sorted(column, descending, typeName))
+    End Function
+
+    ''' <summary>表示中の中身を、今の並べ替えの順に並べ直す。選択とフォーカスは同じ項目に残す。</summary>
+    Private Async Sub ResortCurrent()
+        ' 検索結果の列での並べ替えは M1-85a（ここはフォルダの一覧だけ）
+        If IsShowingResults Then Return
+        _sortVersion += 1
+        Dim version As Integer = _sortVersion
+        Dim contents As FolderContents = _contents
+        Dim sorted As FolderContents
+        Try
+            sorted = Await SortAsync(contents, _sortColumn, _sortDescending)
+        Catch ex As Exception
+            ' 想定外。記録して知らせ、一覧は前の順のままにする（利用者の操作なので、アプリは止めない）
+            AppServices.Log.Write(LogLevel.Error, "並べ替えの途中で想定外のエラー: " & contents.Path, ex)
+            If version = _sortVersion Then MessageLabel.Text = "並べ替えられません（" & ex.Message & "）"
+            Return
+        End Try
+        ' 並べ替えている間に、別の並べ替えやフォルダの移動、検索結果への切り替えがあったら捨てる
+        If version <> _sortVersion OrElse contents IsNot _contents OrElse IsShowingResults Then Return
+        Dim selected As New List(Of FileEntry)()
+        For Each index As Integer In ItemList.SelectedIndices
+            selected.Add(contents.Entries(index))
+        Next
+        Dim focusedItem As ListViewItem = ItemList.FocusedItem
+        Dim focused As FileEntry = If(focusedItem IsNot Nothing, contents.Entries(focusedItem.Index), Nothing)
+        _contents = sorted
+        Dim positions As New Dictionary(Of FileEntry, Integer)(sorted.Entries.Count)
+        For index As Integer = 0 To sorted.Entries.Count - 1
+            positions(sorted.Entries(index)) = index
+        Next
+        ItemList.BeginUpdate()
+        Try
+            If selected.Count > 0 AndAlso selected.Count = sorted.Entries.Count Then
+                ' すべて選んでいたら、1 回で選び直す（10 万件で 1 件ずつ送って固まらないように。M1-98）
+                NativeMethods.SetListViewSelection(ItemList.Handle, -1, True)
+            Else
+                ItemList.SelectedIndices.Clear()
+                For Each entry As FileEntry In selected
+                    ItemList.SelectedIndices.Add(positions(entry))
+                Next
+            End If
+            If focused IsNot Nothing Then
+                Dim focusedIndex As Integer = positions(focused)
+                ItemList.Items(focusedIndex).Focused = True
+                ItemList.EnsureVisible(focusedIndex)
+            End If
+        Finally
+            ItemList.EndUpdate()
+        End Try
+        ItemList.Invalidate()
+    End Sub
+
+    ''' <summary>
+    ''' ダブルクリック／Enter で開く（02 §5.3、M1-14）。フォーカスのある項目（選ばれているもの）を 1 つだけ開く
+    ''' （複数を選んでいても、アプリをまとめて起こさない。07 §1 #12）。Ctrl・Shift・Alt を押しているときは何もしない
+    ''' （検索結果の Ctrl+Enter〔場所を開く〕は ProcessCmdKey で受ける〔M1-89〕。Shift+Enter は M3-20、Alt+Enter は M3-22 で割り当てる。03 §5.2）。
+    ''' </summary>
+    Private Sub ItemList_ItemActivate(sender As Object, e As EventArgs) Handles ItemList.ItemActivate
+        If ModifierKeys <> Keys.None Then Return
+        Dim focusedItem As ListViewItem = ItemList.FocusedItem
+        If focusedItem Is Nothing OrElse Not focusedItem.Selected Then Return
+        If IsShowingResults Then
+            ' 検索結果・候補の行（見出しの行は開かない）
+            If focusedItem.Index < _resultRows.Count Then OpenResult(_resultRows(focusedItem.Index))
+            Return
+        End If
+        OpenEntry(_contents.Entries(focusedItem.Index))
+    End Sub
+
+    ''' <summary>
+    ''' 項目を開く。フォルダならそこへ移動し、ファイルは関連付けられたアプリで開く（呼び出しは UI スレッドの外。Platform の ShellLauncher）。
+    ''' クラウドのみのファイルも、利用者が開いたのでそのまま渡す（ダウンロードは OS に任せる）。
+    ''' </summary>
+    Private Sub OpenEntry(entry As FileEntry)
+        OpenItem(IO.Path.Combine(_contents.Path, entry.Name), entry)
+    End Sub
+
+    ''' <summary>
+    ''' fullPath の項目 entry を開く（<see cref="OpenEntry"/>。検索結果の行からも。M1-85）。fromSearch（検索結果・候補から開いた）なら、開けなかったときに
+    ''' 見つからなければ索引から消して知らせる（02 §2.5 の「開けなかったとき」、M1-89a）。
+    ''' 利用として数える（02 §4.3、M1-91）: ファイルは開けたらすぐ。フォルダは、検索結果からならすぐ、一覧からなら 3 秒表示してから。
+    ''' </summary>
+    Private Async Sub OpenItem(fullPath As String, entry As FileEntry, Optional fromSearch As Boolean = False)
+        Dim action As OpenActionKind = OpenAction.For(entry)
+        Dim source As NavigationSource = If(fromSearch, NavigationSource.SearchResult, NavigationSource.List)
+        If action = OpenActionKind.Navigate Then
+            If fromSearch Then
+                LoadFolder(fullPath, -1, Nothing, failed:=Sub(ex) HandleSearchOpenFailure(fullPath, ex), usage:=source)
+            Else
+                NavigateTo(fullPath, source)
+            End If
+            Return
+        End If
+        Try
+            If action = OpenActionKind.OpenShortcut AndAlso Await NavigateToShortcutTargetAsync(fullPath, source) Then Return
+            Await ShellLauncher.OpenAsync(fullPath, Handle)
+            AppServices.RecordUsage(fullPath, False)
+        Catch ex As Exception
+            ' Win32Exception は想定内（ない・アクセス拒否・関連付けの失敗など）。OS がダイアログを出すこともあるが、記録とステータスバーにも残す
+            If TypeOf ex Is ComponentModel.Win32Exception Then
+                AppServices.Log.Write(LogLevel.Warning, "開けなかった: " & fullPath, ex)
+            Else
+                AppServices.Log.Write(LogLevel.Error, "開く途中で想定外のエラー: " & fullPath, ex)
+            End If
+            If Not IsDisposed Then MessageLabel.Text = "開けません: " & entry.Name & "（" & ex.Message & "）"
+            If fromSearch AndAlso Not IsDisposed AndAlso TypeOf ex Is ComponentModel.Win32Exception Then HandleSearchOpenFailure(fullPath, ex)
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' ショートカットのリンク先がフォルダなら、そこへ移動して True を返す（02 §5.3、M1-15）。フォルダでない・読めないときは False
+    ''' （呼び出し側が .lnk を OS に開かせる。壊れた .lnk やなくなったリンク先は、OS が知らせる）。
+    ''' 解決している間（切断した NAS で数秒かかることがある）に利用者が別のフォルダへ移ったら、移動せずに True を返す。
+    ''' </summary>
+    Private Async Function NavigateToShortcutTargetAsync(linkPath As String, source As NavigationSource) As Task(Of Boolean)
+        Dim version As Integer = _navigationVersion
+        Dim target As ShortcutTarget
+        Try
+            target = Await ShellLinkResolver.ResolveAsync(linkPath)
+        Catch ex As Exception
+            ' 壊れている・アクセス拒否・ないなど（COM の HRESULT はいろいろな例外になる）。記録して、OS に .lnk を開かせ、OS の表示に任せる
+            AppServices.Log.Write(LogLevel.Warning, "ショートカットを読めなかった: " & linkPath, ex)
+            Return IsDisposed
+        End Try
+        ' 待っている間にウィンドウが閉じたら何もしない
+        If IsDisposed Then Return True
+        If target Is Nothing OrElse Not target.IsDirectory Then Return False
+        ' 待っている間に利用者が別のフォルダへ移ったら、リンク先へは移らない（ファイルを指すものは、上で開かせている）
+        ' リンク先のフォルダは、ショートカットを開いた元の種類で利用として数える（M1-91）
+        If version = _navigationVersion Then NavigateTo(target.Path, source)
+        Return True
+    End Function
+
+    ''' <summary>
+    ''' 一覧で文字を打つと、その文字で始まる項目へ飛ぶ（02 §5.2、M1-20）。打った文字の受け取りと選び直しは ListView が行い、
+    ''' 仮想リストでは探す先だけをここで答える（続けて打った文字は前の文字とつなげて、同じ文字を繰り返すと次の項目から探して渡してくる）。
+    ''' </summary>
+    Private Sub ItemList_SearchForVirtualItem(sender As Object, e As SearchForVirtualItemEventArgs) Handles ItemList.SearchForVirtualItem
+        ' 文字の検索には、いつも前方一致で答える。ListView の文字入力による検索は、IsPrefixSearch が False で届く（アプリで確かめた）。
+        ' 完全一致の検索（FindItemWithText）は使っていない
+        If Not e.IsTextSearch OrElse String.IsNullOrEmpty(e.Text) Then Return
+        If IsShowingResults Then
+            ' 欄の見出しの行（候補表示）には飛ばない
+            e.Index = TypeAhead.FindIndex(_resultRows, Function(row) If(row.Kind = Core.Search.SearchRowKind.Header, "", row.Name), e.Text, e.StartIndex)
+            Return
+        End If
+        e.Index = TypeAhead.FindIndex(_contents.Entries, Function(entry) entry.Name, e.Text, e.StartIndex)
+    End Sub
+
+    ''' <summary>一覧のハンドルが作り直されたら、システムのイメージリストと並べ替えの矢印を付け直す。</summary>
+    Private Sub ItemList_HandleCreated(sender As Object, e As EventArgs) Handles ItemList.HandleCreated
+        ShellIcons.AttachSmallImageList(ItemList)
+        If IsShowingResults Then
+            UpdateResultSortArrow()
+        Else
+            UpdateSortArrow()
+        End If
+    End Sub
+
+    Private Sub ExplorerForm_FormClosed(sender As Object, e As FormClosedEventArgs) Handles MyBase.FormClosed
+        Dim service As IndexService = AppServices.Index
+        If service IsNot Nothing Then RemoveHandler service.StatusChanged, AddressOf IndexService_StatusChanged
+        StopSearch()
+        StopPins()
+        StopUsageSections()
+        SaveWindowState()
+        If _loadCancellation IsNot Nothing Then _loadCancellation.Cancel()
+        WatchRefreshTimer.Stop()
+        StopWatching()
+        If _breadcrumbMenuCancellation IsNot Nothing Then _breadcrumbMenuCancellation.Cancel()
+        If _fileIconLoader IsNot Nothing Then _fileIconLoader.Dispose()
+    End Sub
+
+End Class

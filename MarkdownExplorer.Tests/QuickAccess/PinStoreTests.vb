@@ -1,0 +1,135 @@
+﻿Imports MarkdownExplorer.Core.QuickAccess
+Imports Microsoft.VisualStudio.TestTools.UnitTesting
+
+<TestClass>
+Public Class PinStoreTests
+
+    Private _folder As String
+    Private _store As PinStore
+
+    <TestInitialize>
+    Public Sub CreateStore()
+        _folder = IO.Path.Combine(IO.Path.GetTempPath(), "mdexplorer-tests-" & Guid.NewGuid().ToString("N"))
+        IO.Directory.CreateDirectory(_folder)
+        Dim database As New AppDatabase(IO.Path.Combine(_folder, "app.db"))
+        database.Initialize()
+        _store = New PinStore(database, Function() New DateTime(2026, 12, 3, 0, 0, 0, DateTimeKind.Utc))
+    End Sub
+
+    <TestCleanup>
+    Public Sub DeleteFolder()
+        If IO.Directory.Exists(_folder) Then IO.Directory.Delete(_folder, True)
+    End Sub
+
+    ''' <summary>グループの名前とピン（「名前:別名か、パス」）を並べた順に。</summary>
+    Private Function Layout() As String()
+        Return _store.GetGroups().Select(Function(group) group.Name & ":" & String.Join(",", group.Pins.Select(Function(pin) pin.ToString()))).ToArray()
+    End Function
+
+    ''' <summary>
+    ''' ピン留め（02 §4.2、M1-76）: グループを指定しなければ「未分類」へ（なければ作る）。同じパス（大文字小文字だけが違うものも）は 1 つだけ。
+    ''' 別名、外す、パスの付け替え。
+    ''' </summary>
+    <TestMethod>
+    Public Sub PinsIntoGroups()
+        Dim work As Long = _store.AddGroup(" 仕事 ")
+        Dim a As Pin = _store.AddPin("D:\docs", True)
+        Dim b As Pin = _store.AddPin("D:\spec.md", False, work)
+        _store.AddPin("D:\notes", True)
+        CollectionAssert.AreEqual({"仕事:D:\spec.md", "未分類:D:\docs,D:\notes"}, Layout())
+        Assert.AreEqual(a.Id, _store.AddPin("d:\DOCS", True).Id, "同じパスは 1 つだけ（今のピンを返す）")
+        Assert.AreEqual(a.Id, _store.FindPin("D:\Docs").Id)
+        Assert.IsNull(_store.FindPin("D:\none"))
+        Assert.AreEqual(New DateTime(2026, 12, 3, 0, 0, 0, DateTimeKind.Utc), b.CreatedAt)
+        Assert.IsFalse(b.IsFolder)
+
+        Assert.IsTrue(_store.SetAlias(a.Id, "  資料  "))
+        Assert.AreEqual("資料", _store.FindPin("D:\docs").Alias)
+        Assert.IsTrue(_store.SetAlias(a.Id, " "))
+        Assert.IsNull(_store.FindPin("D:\docs").Alias, "空なら別名を外す")
+        Assert.IsTrue(_store.ChangePinPath(b.Id, "E:\spec.md", False))
+        Assert.AreEqual("E:\spec.md", _store.FindPin("e:\SPEC.md").Path)
+        Assert.ThrowsExactly(Of PinAlreadyExistsException)(Function() _store.ChangePinPath(b.Id, "D:\notes", True), "もうほかのピンになっているパス")
+        Assert.IsTrue(_store.RemovePin(b.Id))
+        Assert.IsFalse(_store.RemovePin(b.Id))
+        CollectionAssert.AreEqual({"仕事:", "未分類:D:\docs,D:\notes"}, Layout())
+        Assert.ThrowsExactly(Of ArgumentException)(Function() _store.AddPin("D:\x", True, 999))
+        Assert.ThrowsExactly(Of ArgumentException)(Function() _store.AddGroup("  "))
+    End Sub
+
+    ''' <summary>グループの名前の変更・折りたたみ・並べ替えと、ピンの移動・並べ替え（グループの間も）。並びは 0 からの連番に振り直す。</summary>
+    <TestMethod>
+    Public Sub ReordersGroupsAndPins()
+        Dim first As Long = _store.AddGroup("1")
+        Dim second As Long = _store.AddGroup("2")
+        Dim third As Long = _store.AddGroup("3")
+        _store.MoveGroup(third, 0)
+        CollectionAssert.AreEqual({"3:", "1:", "2:"}, Layout())
+        _store.MoveGroup(third, 99)
+        CollectionAssert.AreEqual({"1:", "2:", "3:"}, Layout(), "範囲の外なら端")
+        Assert.IsTrue(_store.RenameGroup(second, "二"))
+        Assert.IsFalse(_store.RenameGroup(999, "x"))
+        Assert.IsTrue(_store.SetGroupCollapsed(first, True))
+        Assert.IsTrue(_store.GetGroups()(0).Collapsed)
+        Assert.ThrowsExactly(Of ArgumentException)(Sub() _store.MoveGroup(999, 0))
+
+        Dim p1 As Pin = _store.AddPin("D:\p1", True, first)
+        Dim p2 As Pin = _store.AddPin("D:\p2", True, first)
+        Dim p3 As Pin = _store.AddPin("D:\p3", True, first)
+        _store.MovePin(p3.Id, first, 0)
+        CollectionAssert.AreEqual({"1:D:\p3,D:\p1,D:\p2", "二:", "3:"}, Layout(), "同じグループの中の並べ替え")
+        _store.MovePin(p1.Id, second, 0)
+        _store.MovePin(p2.Id, second, 0)
+        CollectionAssert.AreEqual({"1:D:\p3", "二:D:\p2,D:\p1", "3:"}, Layout(), "グループの間の移動")
+        _store.MovePin(p3.Id, second, 1)
+        CollectionAssert.AreEqual({"1:", "二:D:\p2,D:\p3,D:\p1", "3:"}, Layout())
+        Assert.ThrowsExactly(Of ArgumentException)(Sub() _store.MovePin(999, second, 0))
+        Assert.ThrowsExactly(Of ArgumentException)(Sub() _store.MovePin(p1.Id, 999, 0))
+    End Sub
+
+    ''' <summary>
+    ''' グループを消す: ピンを「未分類」の最後へ移すか（なければ作る）、一緒に消すかを選ぶ（07 §1 #58）。「未分類」は、ほかに「未分類」がなければ、
+    ''' ピンを残したまま消せない。
+    ''' </summary>
+    <TestMethod>
+    Public Sub DeletesGroupsKeepingOrDroppingPins()
+        Dim work As Long = _store.AddGroup("仕事")
+        Dim home As Long = _store.AddGroup("家")
+        _store.AddPin("D:\a", True, work)
+        _store.AddPin("D:\b", True, work)
+        _store.AddPin("D:\c", True, home)
+        Assert.IsTrue(_store.DeleteGroup(work, deletePins:=False))
+        CollectionAssert.AreEqual({"家:D:\c", "未分類:D:\a,D:\b"}, Layout(), "ピンは「未分類」へ（なければ作る）")
+        Assert.IsTrue(_store.DeleteGroup(home, deletePins:=True))
+        CollectionAssert.AreEqual({"未分類:D:\a,D:\b"}, Layout(), "ピンも一緒に消す")
+        Assert.IsNull(_store.FindPin("D:\c"))
+        Dim uncategorized As Long = _store.GetGroups().Single().Id
+        Assert.ThrowsExactly(Of InvalidOperationException)(Function() _store.DeleteGroup(uncategorized, deletePins:=False))
+        CollectionAssert.AreEqual({"未分類:D:\a,D:\b"}, Layout(), "何も変えない")
+        Assert.IsTrue(_store.DeleteGroup(uncategorized, deletePins:=True))
+        Assert.AreEqual(0, _store.GetGroups().Count)
+        Assert.IsFalse(_store.DeleteGroup(uncategorized, deletePins:=True), "ないグループ")
+        Dim empty As Long = _store.AddGroup("空")
+        Assert.IsTrue(_store.DeleteGroup(empty, deletePins:=False), "ピンのないグループは、そのまま消す")
+        Assert.AreEqual(0, _store.GetGroups().Count, "移す先の「未分類」は作らない")
+    End Sub
+
+    ''' <summary>
+    ''' 移したピンは、移す先の「未分類」の今のピンの後ろに付く。「未分類」が 2 つあれば、消すのが「未分類」でも、もう一方へ移せる。
+    ''' </summary>
+    <TestMethod>
+    Public Sub MovesPinsIntoAnotherUncategorized()
+        Dim first As Long = _store.AddGroup(PinStore.UncategorizedName)
+        _store.AddPin("D:\x", True)
+        Dim work As Long = _store.AddGroup("仕事")
+        _store.AddPin("D:\a", True, work)
+        _store.AddPin("D:\b", True, work)
+        _store.DeleteGroup(work, deletePins:=False)
+        CollectionAssert.AreEqual({"未分類:D:\x,D:\a,D:\b"}, Layout(), "今のピンの後ろへ")
+        Dim second As Long = _store.AddGroup(PinStore.UncategorizedName)
+        _store.AddPin("D:\y", True, second)
+        Assert.IsTrue(_store.DeleteGroup(first, deletePins:=False))
+        CollectionAssert.AreEqual({"未分類:D:\y,D:\x,D:\a,D:\b"}, Layout(), "もう一方の「未分類」へ")
+    End Sub
+
+End Class

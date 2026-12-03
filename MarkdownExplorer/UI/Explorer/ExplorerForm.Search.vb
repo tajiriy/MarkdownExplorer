@@ -1,0 +1,1614 @@
+﻿Imports System.Threading
+Imports MarkdownExplorer.Core.FileSystem
+Imports MarkdownExplorer.Core.Index
+Imports MarkdownExplorer.Core.Logging
+Imports MarkdownExplorer.Core.QuickAccess
+Imports MarkdownExplorer.Core.Search
+Imports MarkdownExplorer.Platform
+
+' エクスプローラウィンドウの検索（02 §3、03 §1.2。M1-84〜）。検索ボックスの入力から名前検索を走らせ、結果を受け取る。
+' 検索は NameSearchRunner がバックグラウンドで索引の読み取りのロックの中で行い、ここでは UI スレッドで始め・受け取る
+' （受け取ったら、今の検索かを確かめてから使う）。XML コメントは ExplorerForm.vb の側にだけ書く（部分クラスでは 1 つだけ）。
+Partial Public Class ExplorerForm
+
+    ''' <summary>名前検索を走らせるもの（索引の置き場所ごと。置き場所が替わったら作り直す）と、その置き場所。</summary>
+    Private _searchRunner As NameSearchRunner
+    Private _searchStore As IndexStore
+
+    ''' <summary>索引の読み込みを待っている入力があるか（読み込みが終わったら同じクエリで検索する。02 §3.1）。</summary>
+    Private _searchWaitingForIndex As Boolean
+
+    ''' <summary>
+    ''' 利用実績・ピンの写し（02 §3.7 のグループ 1。<see cref="QuickAccessRanking.GetSnapshot"/>）。作るときにデータベースを読むので、
+    ''' UI スレッドの外で作っておき、検索ではそのときある写しを使う（Volatile で読み書きする）。
+    ''' </summary>
+    Private _quickAccessSnapshot As QuickAccessSnapshot
+
+    ''' <summary>写しを作り直している最中なら 1。</summary>
+    Private _quickAccessRefreshing As Integer
+
+    ''' <summary>
+    ''' 写しを作れなかった時刻（Stopwatch の Ticks。0 なら失敗していない）。失敗が続くときは、しばらく頼み直さず、記録も最初の 1 回だけにする
+    ''' （入力のたびにデータベースを読み直し、ログを膨らませないため）。
+    ''' </summary>
+    Private _quickAccessFailedAt As Long
+
+    ''' <summary>写しを作れなかった後、頼み直すまで待つ時間。</summary>
+    Private Shared ReadOnly QuickAccessRetryInterval As TimeSpan = TimeSpan.FromSeconds(5)
+
+    ''' <summary>検索をやめた（ウィンドウを閉じた）。閉じた後に届いた呼び出しでは検索しない。</summary>
+    Private _searchStopped As Boolean
+
+    ''' <summary>ステータスバーの知らせが、検索のもの（件数・読み込み中など）か。クエリを消したときに、検索のものだけを消すため。</summary>
+    Private _showingSearchMessage As Boolean
+
+    ''' <summary>検索モード（02 §3.2。M1-84a）。本文（全文検索）は M3 で足す。</summary>
+    Private _searchMode As SearchMode = SearchMode.All
+
+    ''' <summary>一覧に出している検索結果の行（フォルダ表示のときは Nothing。M1-85）。</summary>
+    Private _resultRows As List(Of SearchResultRow)
+
+    ''' <summary>検索ボックスの入力をコードで変えている間は True（その変化では検索しない）。</summary>
+    Private _suppressSearch As Boolean
+
+    ''' <summary>検索結果を出している間に、表示中のフォルダが変わった（フォルダ表示に戻ったら読み直す。M1-85）。</summary>
+    Private _folderRefreshPending As Boolean
+
+    ''' <summary>場所の列の、列の幅の表（_logicalColumnWidths）での位置（デザイナで最後に置いた列。フォルダ表示では一覧から外す）。</summary>
+    Private _locationColumnIndex As Integer = -1
+
+    ''' <summary>一致箇所を強調する太字（一覧のフォントから作る。DPI が変わってフォントが替わったら作り直す）。</summary>
+    Private _boldListFont As Font
+    Private _boldListFontBase As Font
+
+    ''' <summary>検索結果の並べ方（関連度順か、列の順。M1-85a）。検索結果の表示をやめたら関連度順に戻す。</summary>
+    Private _resultSortColumn As SearchSortColumn = SearchSortColumn.Relevance
+    Private _resultSortDescending As Boolean
+
+    ''' <summary>検索結果に入った回数（検索結果に入る前に始めたフォルダの読み込みを見分ける。M1-85）。</summary>
+    Private _resultsGeneration As Integer
+
+    ''' <summary>一覧に出しているのが、検索結果ではなく候補（「よく使う」「最近使った」）か（M1-86。行の扱いは検索結果と同じ）。</summary>
+    Private _showingCandidates As Boolean
+
+    ''' <summary>候補を作り始めた回数（作っている間に入力が始まったら、古い候補を出さない）。</summary>
+    Private _candidatesVersion As Integer
+
+    ''' <summary>候補の場所の有無を確かめるのを待つ上限（ネットワークの場所で長く待たない。超えたら「未接続」とする）。</summary>
+    Private Shared ReadOnly CandidateCheckTimeout As TimeSpan = TimeSpan.FromSeconds(2)
+
+    ''' <summary>一覧に出している検索結果を作った入力（検索ボックスの文字。検索結果を出していなければ Nothing。M1-87）。</summary>
+    Private _shownQuery As String
+
+    ''' <summary>一覧に出している検索結果を、利用実績・ピンの写しなしで作ったか（写しが用意できたら検索し直す。04 §5、M1-87）。</summary>
+    Private _shownWithoutQuickAccess As Boolean
+
+    ''' <summary>検索を始め、まだ結果を受け取っていない（M1-87。検索ボックスの Enter で、今の入力の結果を待つため）。</summary>
+    Private _searchPending As Boolean
+
+    ''' <summary>検索ボックスで Enter を押したが、今の入力の結果がまだない。結果が出たら、選んだ項目（先頭）を開く（M1-87）。</summary>
+    Private _openWhenReady As Boolean
+
+    ''' <summary>利用実績・ピンの写しを初めて作り終えた（作れなかったときも。M1-87）。</summary>
+    Private _quickAccessSettled As Boolean
+
+    ''' <summary>写しを作る最初の試みを終えたら 1（そのとき 1 回だけ UI スレッドへ知らせる）。</summary>
+    Private _quickAccessFirstAttemptDone As Integer
+
+    ''' <summary>結果を待って開く Enter を押した時刻（Stopwatch のタイムスタンプ）。</summary>
+    Private _openRequestedAt As Long
+
+    ''' <summary>結果を待って開くのが「場所を開く」（Ctrl+Enter。M1-89）か。</summary>
+    Private _openLocationWhenReady As Boolean
+
+    ''' <summary>一覧に出している検索結果の、一致した項目の総数（索引から消した項目を一覧から消したときに減らす。M1-89a）。</summary>
+    Private _shownTotalCount As Integer
+
+    ''' <summary>開けなかったので、索引から消すかを確かめ直している項目のパス（同じ項目を重ねて確かめない。M1-89a）。</summary>
+    Private ReadOnly _checkingMissing As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+
+    ''' <summary>Enter の後、利用実績・ピンの写しの用意を待つ上限（超えたら、写しなしの結果で開く）。</summary>
+    Private Shared ReadOnly QuickAccessWaitLimit As TimeSpan = TimeSpan.FromSeconds(2)
+
+    ''' <summary>検索結果を出しているか（M1-85。候補表示も含む）。</summary>
+    Private ReadOnly Property IsShowingResults As Boolean
+        Get
+            Return _resultRows IsNot Nothing
+        End Get
+    End Property
+
+    ''' <summary>検索を使い始める（ウィンドウを開いたとき）。</summary>
+    Private Sub StartSearch()
+        Dim service As IndexService = AppServices.Index
+        If service IsNot Nothing Then
+            AddHandler service.Loaded, AddressOf IndexService_Loaded
+            AddHandler service.ConfigurationChanged, AddressOf IndexService_ConfigurationChanged
+        End If
+        ' 最後に使ったモードで始める（02 §3.2 の「前回のモード」。M1-84b）
+        ShowSearchMode(AppServices.Settings.Search.LastMode)
+        ' 場所の列は、検索結果のときだけ出す（列の幅の表での位置は、デザイナの並びのまま覚えておく）
+        _locationColumnIndex = ItemList.Columns.IndexOf(LocationColumn)
+        ItemList.Columns.Remove(LocationColumn)
+        RefreshQuickAccessSnapshot()
+    End Sub
+
+    ''' <summary>検索をやめる（ウィンドウを閉じたとき）。</summary>
+    Private Sub StopSearch()
+        _searchStopped = True
+        SearchDelayTimer.Stop()
+        Dim service As IndexService = AppServices.Index
+        If service IsNot Nothing Then
+            RemoveHandler service.Loaded, AddressOf IndexService_Loaded
+            RemoveHandler service.ConfigurationChanged, AddressOf IndexService_ConfigurationChanged
+        End If
+        If _searchRunner IsNot Nothing Then _searchRunner.Dispose()
+        _searchRunner = Nothing
+        _searchStore = Nothing
+        If _boldListFont IsNot Nothing Then _boldListFont.Dispose()
+        _boldListFont = Nothing
+    End Sub
+
+    Private Sub AllModeButton_Click(sender As Object, e As EventArgs) Handles AllModeButton.Click
+        SetSearchMode(SearchMode.All)
+    End Sub
+
+    Private Sub FolderModeButton_Click(sender As Object, e As EventArgs) Handles FolderModeButton.Click
+        SetSearchMode(SearchMode.Folders)
+    End Sub
+
+    Private Sub FileModeButton_Click(sender As Object, e As EventArgs) Handles FileModeButton.Click
+        SetSearchMode(SearchMode.Files)
+    End Sub
+
+    Private Sub MarkdownModeButton_Click(sender As Object, e As EventArgs) Handles MarkdownModeButton.Click
+        SetSearchMode(SearchMode.Markdown)
+    End Sub
+
+    ''' <summary>
+    ''' 検索モードを切り替える（02 §3.2）。最後に使ったモードとして設定に覚え（すべてのウィンドウで共通。保存は設定の保存で行う。M1-84b）、
+    ''' 入力があれば待たずに検索し直す。入力が空なら、表示は変えない（候補表示はモードによらない。フォルダ表示のまま候補表示にもしない。M1-98）。
+    ''' </summary>
+    Private Sub SetSearchMode(mode As SearchMode)
+        ' 条件を変えたら、Enter で待っていた項目は開かない
+        _openWhenReady = False
+        ShowSearchMode(mode)
+        AppServices.Settings.Search.LastMode = mode
+        If String.IsNullOrWhiteSpace(SearchBox.Text) Then Return
+        SearchDelayTimer.Stop()
+        ' 変換中なら、確定を待ってから検索する（入力の待ちと同じ）。空の入力も RunSearch が後始末する
+        If NativeMethods.IsComposing(SearchBox.Handle) Then
+            SearchDelayTimer.Start()
+            Return
+        End If
+        RunSearch()
+    End Sub
+
+    ''' <summary>モードを、検索し直さずにボタンへ映す。</summary>
+    Private Sub ShowSearchMode(mode As SearchMode)
+        _searchMode = mode
+        AllModeButton.Checked = mode = SearchMode.All
+        FolderModeButton.Checked = mode = SearchMode.Folders
+        FileModeButton.Checked = mode = SearchMode.Files
+        MarkdownModeButton.Checked = mode = SearchMode.Markdown
+    End Sub
+
+    ''' <summary>
+    ''' 検索の範囲（全体／このフォルダ以下。02 §3.3、M1-88）を切り替えた。検索結果を出していれば、待たずに検索し直す（候補表示は範囲によらない）。
+    ''' 範囲はウィンドウごとに持ち、ウィンドウを開いたときは「全体」から始める。
+    ''' </summary>
+    Private Sub ScopeComboBox_SelectedIndexChanged(sender As Object, e As EventArgs) Handles ScopeComboBox.SelectedIndexChanged
+        ' 条件を変えたら、Enter で待っていた項目は開かない
+        _openWhenReady = False
+        If Not IsShowingResults OrElse _showingCandidates OrElse String.IsNullOrWhiteSpace(SearchBox.Text) Then Return
+        SearchDelayTimer.Stop()
+        If NativeMethods.IsComposing(SearchBox.Handle) Then
+            SearchDelayTimer.Start()
+            Return
+        End If
+        RunSearch()
+    End Sub
+
+    ''' <summary>
+    ''' 範囲が「このフォルダ以下」なら、表示中のフォルダ（検索結果を出す前に表示していたフォルダ）。「全体」なら Nothing。
+    ''' 表示中のフォルダが空なのは、ウィンドウを開いて最初のフォルダを読み終えるまでの間だけ（親のない表示〔PC など〕は持たない）。その間は全体を探す。
+    ''' </summary>
+    Private Function SearchScopePath() As String
+        If ScopeComboBox.SelectedIndex <> 1 OrElse String.IsNullOrEmpty(CurrentFolder) Then Return Nothing
+        Return CurrentFolder
+    End Function
+
+    ''' <summary>索引のルートがないときの知らせ（02 §2.2、M1-103。ルートがあれば Nothing）。</summary>
+    Private Shared Function NoRootsNotice() As String
+        Return If(AppServices.HasNoRoots, "索引のルートがありません。設定（Ctrl+,）で追加してください。", Nothing)
+    End Function
+
+    ''' <summary>範囲の索引の状況を、結果の上に出す知らせにする（対象なら Nothing。02 §3.3、07 §1 #77）。</summary>
+    Private Shared Function ScopeNotice(coverage As ScopeCoverage) As String
+        Select Case coverage
+            Case ScopeCoverage.NotIndexed
+                Return "このフォルダは索引の対象外です。範囲を「全体」にすると、索引の中を探せます。"
+            Case ScopeCoverage.Partial
+                Return "このフォルダは一部だけが索引の対象です（中にあるルートの中だけを探しました）。"
+            Case Else
+                Return Nothing
+        End Select
+    End Function
+
+    ''' <summary>入力が変わった。入力が止まってから（約 30 ms。02 §3.1）検索する。</summary>
+    Private Sub SearchBox_TextChanged(sender As Object, e As EventArgs) Handles SearchBox.TextChanged
+        If _suppressSearch Then Return
+        ' Enter の後に打ち足したら、前の入力の結果は開かない
+        _openWhenReady = False
+        SearchDelayTimer.Stop()
+        SearchDelayTimer.Start()
+    End Sub
+
+    Private Sub SearchDelayTimer_Tick(sender As Object, e As EventArgs) Handles SearchDelayTimer.Tick
+        SearchDelayTimer.Stop()
+        ' 日本語入力の変換中は検索しない。確定したときに入力の変化が届かない IME もあるので、変換が終わるまで同じ間隔で確かめ直す
+        If NativeMethods.IsComposing(SearchBox.Handle) Then
+            SearchDelayTimer.Start()
+            Return
+        End If
+        RunSearch()
+    End Sub
+
+    ''' <summary>
+    ''' 索引の設定を差し替えた（設定ウィンドウの適用。04 §4.6、M1-100a。作業のスレッドから届く）。UNC のルートが変わったら、サイドバーの
+    ''' ドライブ／ネットワークを並べ直す（変わらなければ、選んでいる項目を保つため作り直さない）。検索結果を出していれば検索し直し、候補表示なら作り直す
+    ''' （ステータスバーは StatusChanged で直る）。
+    ''' </summary>
+    Private Sub IndexService_ConfigurationChanged(sender As Object, e As EventArgs)
+        PostToUi(
+            Sub()
+                If IsDisposed Then Return
+                If _drivesNode IsNot Nothing Then
+                    Dim shares As IReadOnlyList(Of String) = RootLayout.Create(AppServices.Settings.Indexing.Roots).UncPaths()
+                    Dim shown As List(Of String) = _drivesNode.Nodes.Cast(Of TreeNode)().Select(Function(node) TryCast(node.Tag, String)).
+                        Where(Function(tag) tag IsNot Nothing AndAlso tag.StartsWith("\\", StringComparison.Ordinal)).ToList()
+                    If Not shares.SequenceEqual(shown, StringComparer.OrdinalIgnoreCase) Then LoadDrives()
+                End If
+                If Not IsShowingResults Then Return
+                If _showingCandidates Then
+                    ' 候補表示も作り直す（「索引のルートがありません」の知らせ・未接続の印を、新しいルートに合わせる。選んでいた項目は選び直す）
+                    ShowCandidates(SelectedResultPath())
+                ElseIf Not String.IsNullOrWhiteSpace(SearchBox.Text) Then
+                    RunSearch()
+                End If
+            End Sub)
+    End Sub
+
+    ''' <summary>索引を読み込み終えた（作業のスレッドから）。読み込みを待っている入力があれば、同じクエリで検索する（02 §3.1）。</summary>
+    Private Sub IndexService_Loaded(sender As Object, e As EventArgs)
+        PostToUi(
+            Sub()
+                If _searchWaitingForIndex Then
+                    RunSearch()
+                ElseIf _showingCandidates AndAlso _candidatesWithoutIndex AndAlso String.IsNullOrWhiteSpace(SearchBox.Text) Then
+                    ' 索引の読み込みの前に作った候補は、すべて索引の外として確かめていたので、索引の情報で作り直す（選んでいた項目は選び直す。07 §1 #83）
+                    ShowCandidates(SelectedResultPath())
+                End If
+            End Sub)
+    End Sub
+
+    ''' <summary>検索ボックスの入力で検索する（UI スレッド）。結果は、今の検索のものだけを表示する。</summary>
+    Private Async Sub RunSearch()
+        If _searchStopped OrElse IsDisposed Then Return
+        Dim text As String = SearchBox.Text
+        _searchWaitingForIndex = False
+        If String.IsNullOrWhiteSpace(text) Then
+            ' クエリを消した。候補表示にする（02 §3.1 の表。検索の知らせも消す）
+            If _searchRunner IsNot Nothing Then _searchRunner.Cancel()
+            _searchPending = False
+            _openWhenReady = False
+            If _showingSearchMessage Then ShowSearchMessage("")
+            ShowCandidates()
+            Return
+        End If
+        ' 入力が始まったら、作っている途中の候補は出さない
+        _candidatesVersion += 1
+        Dim query As SearchQuery = SearchQuery.Parse(text)
+        ' 語が残らない入力（`!`・`ext:` だけなど）は、直前の表示を残し、検索し直さない（02 §3.1、07 §1 #55）
+        If query.IsEmpty Then Return
+        Dim service As IndexService = AppServices.Index
+        Dim store As IndexStore = If(service Is Nothing, Nothing, service.Store)
+        If store Is Nothing Then
+            ' 索引の読み込みを待つ（02 §3.1: 入力は受け付け、一覧に「索引を読み込み中」と出す。読み込みが終わったら同じクエリで検索し、それまでは Enter で何も開かない）
+            If _searchRunner IsNot Nothing Then _searchRunner.Cancel()
+            _searchPending = False
+            _openWhenReady = False
+            _searchWaitingForIndex = service IsNot Nothing
+            ShowListMessage(If(service Is Nothing, "名前索引を使えません（ログを確認してください）", "索引を読み込み中…（読み込みが終わったら検索します）"))
+            Return
+        End If
+        If store IsNot _searchStore Then
+            ' 索引を作り直した（壊れたなど）。新しい置き場所で検索する
+            If _searchRunner IsNot Nothing Then _searchRunner.Dispose()
+            _searchRunner = New NameSearchRunner(store)
+            _searchStore = store
+        End If
+        Dim runner As NameSearchRunner = _searchRunner
+        ' Markdown の拡張子は、検索の途中で設定が変わっても影響しないよう写して渡す
+        Dim options As New SearchOptions With {.Mode = _searchMode, .MarkdownExtensions = AppServices.Settings.General.MarkdownExtensions.ToArray(),
+                                               .QuickAccess = Volatile.Read(_quickAccessSnapshot),
+                                               .SortColumn = _resultSortColumn, .SortDescending = _resultSortDescending,
+                                               .ScopePath = SearchScopePath()}
+        ' 次の検索のために、写しを新しくしておく（変わっていなければ、作り直さずに今の写しが返る）
+        RefreshQuickAccessSnapshot()
+        ' 未接続のルートの項目は、グレー表示する（02 §2.7、M1-90。接続の状態は検索したときのもの。変わったら F5 か次の入力で映る）
+        Dim unavailableRoots As HashSet(Of UShort) = service.GetUnavailableRootIds()
+        Dim watch As Stopwatch = Stopwatch.StartNew()
+        Dim started As Task(Of SearchPresentation) = Nothing
+        _searchPending = True
+        Try
+            ' 始めるところも Try の中に置く（Async Sub の例外は、受け取り手がなくアプリを落とすため）。表示用の行は、検索と同じ読み取りのロックの中で作る
+            started = runner.Start(query, options,
+                                   Function(index As NameIndex, result As NameSearchResult)
+                                       ' 範囲の索引の状況も、同じ読み取りのロックの中で求める（対象外・一部だけが対象を、結果の上に出す。02 §3.3）
+                                       Dim coverage As ScopeCoverage = If(options.ScopePath Is Nothing, ScopeCoverage.Indexed, service.GetScopeCoverage(index, options.ScopePath))
+                                       Return New SearchPresentation(SearchResultRows.Create(index, result, query, options.QuickAccess, unavailableRoots:=unavailableRoots),
+                                                                     result.TotalCount, coverage)
+                                   End Function)
+            Dim presentation As SearchPresentation = Await started
+            If IsDisposed OrElse Not runner.IsCurrent(started) Then Return
+            _searchPending = False
+            ShowResults(presentation, watch, text, options.QuickAccess Is Nothing)
+        Catch ex As OperationCanceledException
+            ' 次の入力で取り消した（次の検索が待ちの印を引き継ぐ）
+        Catch ex As ObjectDisposedException When _searchStopped OrElse IsDisposed
+            ' ウィンドウを閉じた
+        Catch ex As NotSupportedException
+            ' まだ扱えない種類の語。今は re: だけ（M3-32 で正規表現を足したら、この知らせは要らなくなる）
+            If Not IsDisposed AndAlso started IsNot Nothing AndAlso runner.IsCurrent(started) Then
+                SearchFailed()
+                ShowSearchMessage("正規表現（re:）はまだ使えません")
+            End If
+        Catch ex As Exception
+            ' 索引が使えなくなった（作り直しを待つ）など。記録して知らせ、入力は続けられるようにする
+            AppServices.Log.Write(LogLevel.Error, "名前検索に失敗した: " & text, ex)
+            If Not IsDisposed AndAlso (started Is Nothing OrElse runner.IsCurrent(started)) Then
+                SearchFailed()
+                ShowSearchMessage("検索できません（" & ex.Message & "）")
+            End If
+        End Try
+    End Sub
+
+    ''' <summary>今の検索が結果を出せなかった。Enter で待っていた項目は開かない（表示は前のまま）。</summary>
+    Private Sub SearchFailed()
+        _searchPending = False
+        _openWhenReady = False
+    End Sub
+
+    ''' <summary>
+    ''' 検索の結果を一覧に出す（02 §3.1・§3.8、03 §1.2、M1-85）。先頭を選び、件数と所要時間（検索を始めてから一覧を描き終えるまで。01 §7.1）を
+    ''' ステータスバーに出す。フォーカスは検索ボックスのまま（続けて入力できる）。
+    ''' </summary>
+    Private Sub ShowResults(presentation As SearchPresentation, watch As Stopwatch, query As String, withoutQuickAccess As Boolean)
+        If Not IsShowingResults Then EnterResults()
+        _showingCandidates = False
+        _shownQuery = query
+        _shownWithoutQuickAccess = withoutQuickAccess
+        _shownTotalCount = presentation.TotalCount
+        If _showingSearchMessage Then ShowSearchMessage("")
+        Dim rows As List(Of SearchResultRow) = presentation.Rows
+        Dim itemCount As Integer = rows.Count
+        Dim notice As String = If(NoRootsNotice(), ScopeNotice(presentation.Coverage))
+        If notice IsNot Nothing Then
+            ' 範囲が索引の対象外・一部だけが対象なら、結果の上に知らせの行を出す（「該当なし」と区別できるように。02 §3.3）
+            rows = New List(Of SearchResultRow)(rows.Count + 1) From {SearchResultRow.Header(notice)}
+            rows.AddRange(presentation.Rows)
+        End If
+        ItemList.BeginUpdate()
+        Try
+            ' 行の数を 0 にしてから行を替える（前の行の数のまま新しい行を引かれて、範囲の外を読まないように）
+            ItemList.SelectedIndices.Clear()
+            ItemList.VirtualListSize = 0
+            _resultRows = rows
+            ItemList.VirtualListSize = _resultRows.Count
+            ' 先頭の項目を選ぶ（知らせの行は飛ばす）
+            Dim first As Integer = _resultRows.FindIndex(Function(row) row.Kind = SearchRowKind.Item)
+            If first >= 0 Then
+                ItemList.SelectedIndices.Add(first)
+                ItemList.Items(first).Focused = True
+            End If
+            If _resultRows.Count > 0 Then ItemList.EnsureVisible(0)
+        Finally
+            ItemList.EndUpdate()
+        End Try
+        UpdateResultSortArrow()
+        ItemList.Invalidate()
+        ItemList.Update()
+        ItemCountLabel.Text = String.Format(Globalization.CultureInfo.CurrentCulture, "{0:N0} / {1:N0} 件（{2:N0} ms）{3}",
+                                            itemCount, presentation.TotalCount, watch.Elapsed.TotalMilliseconds, ResultSortText())
+        ScheduleSelectionUpdate()
+        If withoutQuickAccess AndAlso Volatile.Read(_quickAccessSnapshot) IsNot Nothing Then
+            ' 利用実績・ピンの写しが用意できる前に始めた検索だった。写しを使って検索し直す（並びのグループ 1 と別名。起動直後に別名で打って
+            ' Enter で開くときに、別の項目を開かないように。04 §5）。Enter で待っている項目は、検索し直した結果で開く
+            RunSearch()
+            Return
+        End If
+        OpenWhenReadyIfFinal()
+    End Sub
+
+    ''' <summary>
+    ''' 一覧に出している検索結果が、今の入力の最終の結果か（M1-87）。入力の待ち・検索の途中・索引の読み込み待ちのときと、利用実績・ピンの写しが
+    ''' 用意できる前に作った結果（用意できたら検索し直す）は、まだ最終ではない。
+    ''' </summary>
+    Private Function ResultsAreFinal() As Boolean
+        If SearchDelayTimer.Enabled OrElse _searchPending OrElse _searchWaitingForIndex Then Return False
+        If _showingCandidates OrElse _shownQuery Is Nothing OrElse Not String.Equals(_shownQuery, SearchBox.Text, StringComparison.Ordinal) Then Return False
+        ' 写しなしで作った結果は、写しを作り終えて、写しがない（データベースを使えない）と分かったときだけ最終。
+        ' 写しを作り終えないまま Enter から上限の時間が過ぎたら、写しを待たずに最終とする
+        Return Not _shownWithoutQuickAccess OrElse (_quickAccessSettled AndAlso Volatile.Read(_quickAccessSnapshot) Is Nothing) OrElse
+               (_openWhenReady AndAlso Not _quickAccessSettled AndAlso
+                Stopwatch.GetTimestamp() - _openRequestedAt >= QuickAccessWaitLimit.TotalSeconds * Stopwatch.Frequency)
+    End Function
+
+    ''' <summary>Enter で待っていた項目を、今の入力の最終の結果が出ていれば開く。</summary>
+    Private Sub OpenWhenReadyIfFinal()
+        If Not _openWhenReady OrElse Not ResultsAreFinal() Then Return
+        _openWhenReady = False
+        OpenSelectedResult(_openLocationWhenReady)
+    End Sub
+
+    ''' <summary>
+    ''' 検索結果・候補で選んでいる項目（フォーカスのある項目。なければ選んだうちの最初）を開く。location なら「場所を開く」（M1-89）。見出しの行は開かない。
+    ''' </summary>
+    Private Sub OpenSelectedResult(Optional location As Boolean = False)
+        If Not IsShowingResults OrElse ItemList.SelectedIndices.Count = 0 Then Return
+        Dim focusedItem As ListViewItem = ItemList.FocusedItem
+        Dim index As Integer = If(focusedItem IsNot Nothing AndAlso focusedItem.Selected, focusedItem.Index, ItemList.SelectedIndices(0))
+        If index < 0 OrElse index >= _resultRows.Count Then Return
+        If location Then
+            OpenResultLocation(_resultRows(index))
+        Else
+            OpenResult(_resultRows(index))
+        End If
+    End Sub
+
+    ''' <summary>
+    ''' 利用実績・ピンの写しを初めて作り終えた（作れなかったときも。UI スレッド）。写しなしで出した検索結果があれば、写しを使って検索し直す
+    ''' （04 §5、M1-87）。そうでなければ、Enter で待っていた項目を開く。
+    ''' </summary>
+    Private Sub QuickAccessSettled()
+        If IsDisposed OrElse _searchStopped Then Return
+        _quickAccessSettled = True
+        If _shownWithoutQuickAccess AndAlso _shownQuery IsNot Nothing AndAlso Not _showingCandidates AndAlso Volatile.Read(_quickAccessSnapshot) IsNot Nothing AndAlso
+           Not SearchDelayTimer.Enabled AndAlso Not _searchPending AndAlso Not _searchWaitingForIndex Then
+            RunSearch()
+            Return
+        End If
+        OpenWhenReadyIfFinal()
+    End Sub
+
+    ''' <summary>
+    ''' 一覧に知らせを 1 行だけ出す（索引の読み込み中など。M1-87）。検索結果の形のまま、見出しの行として出す（選べず、開けない）。
+    ''' </summary>
+    Private Sub ShowListMessage(message As String)
+        If Not IsShowingResults Then EnterResults()
+        _showingCandidates = False
+        _shownQuery = Nothing
+        _shownWithoutQuickAccess = False
+        If _showingSearchMessage Then ShowSearchMessage("")
+        ItemList.BeginUpdate()
+        Try
+            ItemList.SelectedIndices.Clear()
+            ItemList.VirtualListSize = 0
+            _resultRows = New List(Of SearchResultRow) From {SearchResultRow.Header(message)}
+            ItemList.VirtualListSize = _resultRows.Count
+        Finally
+            ItemList.EndUpdate()
+        End Try
+        ListViewSortArrow.Apply(ItemList, Nothing, False)
+        ItemList.Invalidate()
+        ItemCountLabel.Text = ""
+        ScheduleSelectionUpdate()
+    End Sub
+
+    ''' <summary>一覧を検索結果の形にする（場所の列を名前の次に出し、並べ替えの矢印を消す。関連度順。並べ替えは M1-85a）。</summary>
+    Private Sub EnterResults()
+        _resultsGeneration += 1
+        ' 進めているフォルダの一覧の並べ替えは捨てる（終わっても検索結果の一覧に当てない）
+        _sortVersion += 1
+        ItemList.SelectedIndices.Clear()
+        ItemList.Columns.Add(LocationColumn)
+        LocationColumn.Width = ToDevice(_logicalColumnWidths(_locationColumnIndex))
+        LocationColumn.DisplayIndex = 1
+        ListViewSortArrow.Apply(ItemList, Nothing, False)
+    End Sub
+
+    ''' <summary>
+    ''' 検索結果の列見出しのクリック（02 §3.7、M1-85a）。名前・場所・更新日時・サイズの列で、すべての一致からその列の順で上位を選び直す（検索し直す）。
+    ''' 同じ列をもう一度押すと向きを変え、3 回目で関連度順に戻す（「関連度順に戻す」。07 §1 #74）。最初の向きはフォルダの一覧と同じく昇順
+    ''' （更新日時だけは新しい順）。種類の列では並べ替えない。
+    ''' </summary>
+    Private Sub SortResultsBy(header As ColumnHeader)
+        ' 候補表示は欄ごとの並び（よく使う・最近使った）なので、列では並べ替えない
+        If _showingCandidates Then Return
+        _openWhenReady = False
+        Dim column As SearchSortColumn
+        If header Is NameColumn Then
+            column = SearchSortColumn.Name
+        ElseIf header Is LocationColumn Then
+            column = SearchSortColumn.Location
+        ElseIf header Is ModifiedColumn Then
+            column = SearchSortColumn.Modified
+        ElseIf header Is SizeColumn Then
+            column = SearchSortColumn.Size
+        Else
+            Return
+        End If
+        Dim firstDescending As Boolean = column = SearchSortColumn.Modified
+        If column <> _resultSortColumn Then
+            _resultSortColumn = column
+            _resultSortDescending = firstDescending
+        ElseIf _resultSortDescending = firstDescending Then
+            _resultSortDescending = Not firstDescending
+        Else
+            _resultSortColumn = SearchSortColumn.Relevance
+            _resultSortDescending = False
+        End If
+        UpdateResultSortArrow()
+        SearchDelayTimer.Stop()
+        RunSearch()
+    End Sub
+
+    ''' <summary>検索結果の並べ方を、列見出しの矢印に映す（関連度順なら矢印なし）。</summary>
+    Private Sub UpdateResultSortArrow()
+        Dim header As ColumnHeader = Nothing
+        Select Case _resultSortColumn
+            Case SearchSortColumn.Name
+                header = NameColumn
+            Case SearchSortColumn.Location
+                header = LocationColumn
+            Case SearchSortColumn.Modified
+                header = ModifiedColumn
+            Case SearchSortColumn.Size
+                header = SizeColumn
+        End Select
+        ListViewSortArrow.Apply(ItemList, header, _resultSortDescending)
+    End Sub
+
+    ''' <summary>ステータスバーの件数の後ろに添える並べ方（関連度順なら空）。</summary>
+    Private Function ResultSortText() As String
+        Select Case _resultSortColumn
+            Case SearchSortColumn.Name
+                Return "・名前順"
+            Case SearchSortColumn.Location
+                Return "・場所順"
+            Case SearchSortColumn.Modified
+                Return "・更新日時順"
+            Case SearchSortColumn.Size
+                Return "・サイズ順"
+            Case Else
+                Return ""
+        End Select
+    End Function
+
+    ''' <summary>
+    ''' 検索結果をやめて、表示中のフォルダの一覧に戻す（M1-85。候補表示は M1-86）。結果を出している間に表示中のフォルダが変わっていたら読み直す。
+    ''' 検索結果の並べ方は関連度順に戻す（M1-85a）。
+    ''' </summary>
+    Private Sub LeaveResults()
+        _resultSortColumn = SearchSortColumn.Relevance
+        _resultSortDescending = False
+        _showingCandidates = False
+        _candidatesVersion += 1
+        _shownQuery = Nothing
+        _shownWithoutQuickAccess = False
+        _openWhenReady = False
+        ' 前回の検索のヒットを放す（04 §5）
+        If _searchRunner IsNot Nothing Then _searchRunner.Reset()
+        ItemList.BeginUpdate()
+        Try
+            ' 行の数を 0 にしてからフォルダの項目に替える（検索結果の行の数のままフォルダの項目を引かれて、範囲の外を読まないように）
+            ItemList.SelectedIndices.Clear()
+            ItemList.VirtualListSize = 0
+            _resultRows = Nothing
+            ItemList.Columns.Remove(LocationColumn)
+            ItemList.VirtualListSize = _contents.Entries.Count
+        Finally
+            ItemList.EndUpdate()
+        End Try
+        ItemList.Invalidate()
+        UpdateSortArrow()
+        ItemCountLabel.Text = String.Format("{0:N0} 個の項目", _contents.Entries.Count)
+        ScheduleSelectionUpdate()
+        If _folderRefreshPending Then
+            _folderRefreshPending = False
+            ScheduleRefresh(Nothing)
+        End If
+    End Sub
+
+    ''' <summary>
+    ''' 検索結果から別のフォルダの表示へ移る（項目を開いてフォルダへ移動したなど。02 §3.1 の表）。クエリを消し、検索結果をやめる
+    ''' （フォルダは移った先を読むので、前のフォルダは読み直さない）。
+    ''' </summary>
+    Private Sub LeaveResultsForFolder()
+        _suppressSearch = True
+        Try
+            SearchBox.Text = ""
+        Finally
+            _suppressSearch = False
+        End Try
+        SearchDelayTimer.Stop()
+        If _searchRunner IsNot Nothing Then _searchRunner.Cancel()
+        _searchPending = False
+        _searchWaitingForIndex = False
+        If _showingSearchMessage Then ShowSearchMessage("")
+        _folderRefreshPending = False
+        LeaveResults()
+        ' 検索ボックスから飛んだなら、移った先のフォルダを続けて見られるよう、一覧へフォーカスを移す（07 §1 #76）
+        If SearchBox.Focused Then ItemList.Focus()
+    End Sub
+
+    ''' <summary>
+    ''' 検索ボックス・一覧のキー（02 §3.1 の表、03 §5。M1-87）。処理したら True。フォームの ProcessCmdKey から、ほかのキーより先に呼ぶ
+    ''' （TextBox・ListView の既定の動作より先に受けるため）。日本語入力の変換中のキーは、変換に使うので受けない。
+    ''' </summary>
+    Private Function ProcessSearchKey(keyData As Keys) As Boolean
+        If SearchBox.Focused Then
+            Select Case keyData
+                Case Keys.Up, Keys.Down
+                    ' 一覧の選択を動かす（フォーカスは検索ボックスのまま。続けて入力できる）
+                    If Not IsShowingResults OrElse NativeMethods.IsComposing(SearchBox.Handle) Then Return False
+                    _openWhenReady = False
+                    MoveResultSelection(If(keyData = Keys.Up, -1, 1))
+                    Return True
+                Case Keys.Enter, Keys.Control Or Keys.Enter
+                    ' IME の変換を確定する Enter では開かない。Ctrl+Enter は「場所を開く」（M1-89）
+                    If NativeMethods.IsComposing(SearchBox.Handle) Then Return False
+                    OpenFromSearchBox(location:=keyData <> Keys.Enter)
+                    Return True
+                Case Keys.Tab
+                    ' 一覧へフォーカスを移す（ファイル操作・複数選択のため。表示はそのまま）。変換中の Tab は IME に任せる
+                    If NativeMethods.IsComposing(SearchBox.Handle) Then Return False
+                    _openWhenReady = False
+                    ItemList.Focus()
+                    Return True
+                Case Keys.Escape
+                    If NativeMethods.IsComposing(SearchBox.Handle) Then Return False
+                    EscapeFromSearchBox()
+                    Return True
+            End Select
+            Return False
+        End If
+        If ItemList.Focused AndAlso keyData = (Keys.Control Or Keys.Enter) Then
+            If IsShowingResults Then
+                ' 一覧の Ctrl+Enter: 選んでいる項目の「場所を開く」（M1-89）
+                OpenSelectedResult(location:=True)
+            Else
+                ' フォルダ表示の Ctrl+Enter: 選んでいるフォルダを新しいウィンドウで開く（標準エクスプローラと同じ。M1-98）
+                OpenFocusedFolderInNewWindow()
+            End If
+            Return True
+        End If
+        If ItemList.Focused AndAlso keyData = Keys.Escape AndAlso IsShowingResults Then
+            If _showingCandidates Then
+                ' 候補表示: フォルダ表示に戻る（フォーカスは一覧のまま）
+                LeaveCandidatesToFolder()
+            Else
+                ' 検索結果: 検索ボックスへ戻る（クエリはそのまま。続けて打てるよう、カーソルは末尾に）
+                SearchBox.Focus()
+                SearchBox.Select(SearchBox.TextLength, 0)
+            End If
+            Return True
+        End If
+        Return False
+    End Function
+
+    ''' <summary>
+    ''' 検索ボックスの Enter（02 §3.1 の表）。選んでいる項目を開く。今の入力の結果がまだ出ていなければ（入力の待ち・検索の途中、利用実績・ピンの写しの
+    ''' 用意を待っているとき）、出てから開く。索引の読み込みを待っている間は何も開かない。
+    ''' </summary>
+    Private Sub OpenFromSearchBox(location As Boolean)
+        _openWhenReady = False
+        Dim text As String = SearchBox.Text
+        If String.IsNullOrWhiteSpace(text) Then
+            ' 候補表示（作っている途中で、前の検索結果が残っているときは開かない）
+            If _showingCandidates Then OpenSelectedResult(location)
+            Return
+        End If
+        If SearchQuery.Parse(text).IsEmpty Then
+            ' 語が残らない入力は、直前の表示（候補表示か前回の検索結果）の行に従う（07 §1 #55）
+            OpenSelectedResult(location)
+            Return
+        End If
+        If _searchWaitingForIndex Then Return
+        ' 一覧がまだ検索結果の形でなくても（起動直後に候補を作っている途中など）、今の入力の結果が出るのを待って開く
+        If ResultsAreFinal() Then
+            OpenSelectedResult(location)
+            Return
+        End If
+        _openWhenReady = True
+        _openLocationWhenReady = location
+        _openRequestedAt = Stopwatch.GetTimestamp()
+        ' 利用実績・ピンの写しの用意が長くかかっても（app.db が応答しないなど）待ち続けないよう、上限が来たら確かめ直す
+        Task.Delay(QuickAccessWaitLimit).ContinueWith(Sub(done) PostToUi(AddressOf OpenWhenReadyIfFinal))
+    End Sub
+
+    ''' <summary>
+    ''' 検索ボックスの Esc（02 §3.1 の表）。検索結果ならクエリを消して候補表示に、候補表示（とフォルダ表示）ならクエリを消してフォルダ表示に戻り、
+    ''' 一覧へフォーカスを移す。
+    ''' </summary>
+    Private Sub EscapeFromSearchBox()
+        _openWhenReady = False
+        If IsShowingResults AndAlso Not _showingCandidates Then
+            ClearSearchQuery()
+            RunSearch()
+            Return
+        End If
+        LeaveCandidatesToFolder()
+        ItemList.Focus()
+    End Sub
+
+    ''' <summary>候補表示（または候補を作っている途中）をやめて、表示中のフォルダの一覧に戻る。クエリも消す。</summary>
+    Private Sub LeaveCandidatesToFolder()
+        ClearSearchQuery()
+        If _searchRunner IsNot Nothing Then _searchRunner.Cancel()
+        _searchPending = False
+        _searchWaitingForIndex = False
+        _openWhenReady = False
+        If _showingSearchMessage Then ShowSearchMessage("")
+        If IsShowingResults Then
+            LeaveResults()
+        Else
+            ' 作っている途中の候補は出さない
+            _candidatesVersion += 1
+        End If
+    End Sub
+
+    ''' <summary>
+    ''' 一覧に出している検索結果・候補の表示を写す（フォルダへ移るときに履歴に残す。M1-89）。検索結果・候補を出していないとき、索引の読み込み中などの
+    ''' 知らせだけの表示のときは Nothing。
+    ''' </summary>
+    Private Function CaptureSearchView() As SearchView
+        If Not IsShowingResults Then Return Nothing
+        If Not _showingCandidates AndAlso _shownQuery Is Nothing Then Return Nothing
+        Dim focusedItem As ListViewItem = If(ItemList.VirtualListSize > 0, ItemList.FocusedItem, Nothing)
+        Return New SearchView(If(_showingCandidates, "", _shownQuery), _searchMode, ScopeComboBox.SelectedIndex, _resultSortColumn, _resultSortDescending,
+                              _showingCandidates, _resultRows, If(focusedItem Is Nothing, -1, focusedItem.Index), ItemCountLabel.Text,
+                              If(_showingCandidates, 0, _shownTotalCount))
+    End Function
+
+    ''' <summary>
+    ''' 履歴の検索結果・候補の表示を出し直す（「戻る」「進む」。02 §3.8、M1-89）。入力・モード・範囲・並べ方も、そのときのものに戻す
+    ''' （モードは、最後に使ったモードとしては覚え直さない）。行は残していたものをそのまま出す（検索し直さない。新しくするときは F5）。
+    ''' </summary>
+    Private Sub RestoreSearchView(view As SearchView)
+        SearchDelayTimer.Stop()
+        If _searchRunner IsNot Nothing Then _searchRunner.Cancel()
+        _searchPending = False
+        _searchWaitingForIndex = False
+        _openWhenReady = False
+        ' 作っている途中の候補は出さない
+        _candidatesVersion += 1
+        _suppressSearch = True
+        Try
+            SearchBox.Text = view.Query
+        Finally
+            _suppressSearch = False
+        End Try
+        ShowSearchMode(view.Mode)
+        ' 範囲を先に戻す（検索結果を出す前なので、切り替えても検索し直さない）
+        If view.ScopeIndex >= 0 AndAlso view.ScopeIndex < ScopeComboBox.Items.Count Then ScopeComboBox.SelectedIndex = view.ScopeIndex
+        _resultSortColumn = view.SortColumn
+        _resultSortDescending = view.SortDescending
+        If view.Rows Is Nothing OrElse (view.Candidates AndAlso view.Rows.Any(Function(row) row.Status = SearchRowStatus.NotIndexed)) Then
+            ' 古い履歴の表示は、行を手放している（メモリを抑えるため。07 §1 #83）。確かめ終える前に離れた候補表示も「確認中」が残っている。同じ条件で作り直す
+            If view.Candidates Then
+                ShowCandidates()
+            Else
+                RunSearch()
+            End If
+            Return
+        End If
+        If Not IsShowingResults Then EnterResults()
+        _showingCandidates = view.Candidates
+        _shownQuery = If(view.Candidates, Nothing, view.Query)
+        _shownWithoutQuickAccess = False
+        _shownTotalCount = view.TotalCount
+        If _showingSearchMessage Then ShowSearchMessage("")
+        ItemList.BeginUpdate()
+        Try
+            ItemList.SelectedIndices.Clear()
+            ItemList.VirtualListSize = 0
+            ' 写して出す（一覧の行を後で書き換えても、履歴の表示は変えない）
+            _resultRows = New List(Of SearchResultRow)(view.Rows)
+            ItemList.VirtualListSize = _resultRows.Count
+            Dim focused As Integer = view.FocusedIndex
+            If focused < 0 OrElse focused >= _resultRows.Count OrElse _resultRows(focused).Kind = SearchRowKind.Header Then
+                focused = _resultRows.FindIndex(Function(row) row.Kind = SearchRowKind.Item)
+            End If
+            If focused >= 0 Then
+                ItemList.SelectedIndices.Add(focused)
+                ItemList.Items(focused).Focused = True
+                ItemList.EnsureVisible(focused)
+            End If
+        Finally
+            ItemList.EndUpdate()
+        End Try
+        If view.Candidates Then
+            ListViewSortArrow.Apply(ItemList, Nothing, False)
+        Else
+            UpdateResultSortArrow()
+        End If
+        ItemList.Invalidate()
+        ItemCountLabel.Text = view.CountText
+        ScheduleSelectionUpdate()
+    End Sub
+
+    ''' <summary>
+    ''' 検索結果の行の「場所を開く」（Ctrl+Enter。02 §3.8、03 §5.1、M1-89）: 親フォルダへ移り、その項目を選ぶ。親のない項目（ドライブの直下・共有）は、
+    ''' それ自体を開く。見出しの行は何もしない。
+    ''' </summary>
+    Private Async Sub OpenResultLocation(row As SearchResultRow)
+        If row.Kind = SearchRowKind.Header Then Return
+        If Not Await EnsureReachableAsync(row) Then Return
+        Dim parent As String = FolderPath.GetParent(row.FullPath)
+        If parent Is Nothing Then
+            If row.IsFolder Then NavigateTo(row.FullPath, NavigationSource.SearchResult)
+            Return
+        End If
+        ' 親フォルダを開けなかったら、見つからなければ索引から消す（M1-89a）
+        ' 検索結果から移ったフォルダとして、利用として数える（M1-91）
+        LoadFolder(parent, -1, FolderPath.GetName(row.FullPath), failed:=Sub(ex) HandleSearchOpenFailure(parent, ex), usage:=NavigationSource.SearchResult)
+    End Sub
+
+    ''' <summary>検索ボックスの入力を、検索せずに消す。</summary>
+    Private Sub ClearSearchQuery()
+        SearchDelayTimer.Stop()
+        If SearchBox.TextLength = 0 Then Return
+        _suppressSearch = True
+        Try
+            SearchBox.Text = ""
+        Finally
+            _suppressSearch = False
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' 検索結果・候補の選択を、見出しの行を飛ばして 1 つ上か下の項目へ移す（検索ボックスの ↑／↓）。端では動かさない。選んでいなければ先頭の項目を選ぶ。
+    ''' </summary>
+    Private Sub MoveResultSelection(direction As Integer)
+        Dim current As Integer = -1
+        If ItemList.SelectedIndices.Count > 0 Then
+            Dim focusedItem As ListViewItem = ItemList.FocusedItem
+            current = If(focusedItem IsNot Nothing AndAlso focusedItem.Selected, focusedItem.Index, ItemList.SelectedIndices(0))
+        End If
+        Dim target As Integer
+        If current < 0 Then
+            target = _resultRows.FindIndex(Function(row) row.Kind = SearchRowKind.Item)
+        Else
+            target = current
+            Do
+                target += direction
+                If target < 0 OrElse target >= _resultRows.Count Then Return
+            Loop While _resultRows(target).Kind = SearchRowKind.Header
+        End If
+        If target < 0 Then Return
+        ItemList.SelectedIndices.Clear()
+        ItemList.SelectedIndices.Add(target)
+        ItemList.Items(target).Focused = True
+        ' すぐ上が欄の見出しなら、見出しも見えるようにする
+        If target > 0 AndAlso _resultRows(target - 1).Kind = SearchRowKind.Header Then ItemList.EnsureVisible(target - 1)
+        ItemList.EnsureVisible(target)
+    End Sub
+
+    ''' <summary>検索結果の 1 行を作る（仮想リスト。列の並びは一覧の列の順: 名前、更新日時、種類、サイズ、場所）。</summary>
+    Private Sub RetrieveResultItem(e As RetrieveVirtualItemEventArgs)
+        If e.ItemIndex >= _resultRows.Count Then
+            ' 行を替えている途中の問い合わせ（行の数を先に 0 にしているので来ないはずだが、来ても落とさない）
+            e.Item = New ListViewItem("")
+            Return
+        End If
+        Dim row As SearchResultRow = _resultRows(e.ItemIndex)
+        If row.Kind = SearchRowKind.Header Then
+            ' 欄の見出し（名前の列に自分で描く。アイコンも、ほかの列もなし）
+            Dim header As New ListViewItem(row.Name) With {.ImageIndex = -1}
+            For column As Integer = 1 To 4
+                header.SubItems.Add("")
+            Next
+            e.Item = header
+            Return
+        End If
+        Dim typeName As String = Nothing
+        Dim item As New ListViewItem(row.Name) With {.ImageIndex = ResultIconIndex(row, typeName)}
+        ' 見つからない・未接続の場所は、更新日時の列（分からないので空く）にその旨を出し、行を薄く出す（候補表示。M1-86。場所の列に添えると、長いパスでは省略されて見えない。
+        ' 言葉は 02 §2.7 の「場所の状態」。M1-98a）。検索結果の未接続のルートの項目は、薄く出すだけ（状態は検索したときのもの）
+        Select Case row.Status
+            Case SearchRowStatus.NotIndexed
+                ' 候補表示で、有無を確かめている途中（07 §1 #83）
+                item.SubItems.Add("確認中…")
+            Case SearchRowStatus.Missing
+                item.SubItems.Add("見つかりません")
+            Case SearchRowStatus.Unavailable
+                item.SubItems.Add("未接続")
+            Case SearchRowStatus.RootUnavailable
+                ' 候補表示では「未接続」と出す。検索結果では、索引の更新日時のまま薄く出す
+                item.SubItems.Add(If(_showingCandidates, "未接続", FormatResultTime(row)))
+            Case Else
+                item.SubItems.Add(FormatResultTime(row))
+        End Select
+        item.SubItems.Add(typeName)
+        item.SubItems.Add(FolderContents.FormatSize(row.Size, row.IsFolder))
+        item.SubItems.Add(row.Location)
+        ' 隠し・システム、見つからない・未接続の場所、未接続のルートの項目（02 §2.7、M1-90）は薄く出す
+        If (row.Flags And (EntryFlags.Hidden Or EntryFlags.System)) <> 0 OrElse row.Status = SearchRowStatus.Missing OrElse row.Status = SearchRowStatus.Unavailable OrElse
+           row.Status = SearchRowStatus.RootUnavailable Then
+            item.ForeColor = SystemColors.GrayText
+        End If
+        e.Item = item
+    End Sub
+
+    ''' <summary>検索結果の行のアイコンの番号と種類の名前（フォルダの一覧と同じく、拡張子ごとのキャッシュか、ファイルごとに取ったもの）。</summary>
+    Private Function ResultIconIndex(row As SearchResultRow, ByRef typeName As String) As Integer
+        ' 確かめていない・見つからない・つながらない場所と、クラウドのみの項目は、ファイルに触れずに拡張子のアイコンにする（04 §9）
+        Dim key As String = row.ShellIconKey
+        Dim info As ShellIconInfo = IconForKey(If(key, IO.Path.GetExtension(row.Name).ToLowerInvariant()))
+        typeName = info.TypeName
+        If key IsNot Nothing Then Return info.Index
+        Return PerFileIconIndex(row.FullPath, info)
+    End Function
+
+    ''' <summary>検索結果の行を開く（フォルダの一覧と同じ開き方。02 §3.8・§5.3）。</summary>
+    Private Async Sub OpenResult(row As SearchResultRow)
+        If row.Kind = SearchRowKind.Header Then Return
+        If Not Await EnsureReachableAsync(row) Then Return
+        Dim attributes As IO.FileAttributes = If(row.IsFolder, IO.FileAttributes.Directory, IO.FileAttributes.Normal)
+        OpenItem(row.FullPath, New FileEntry(row.Name, attributes, row.Size, row.LastWriteTimeUtc), fromSearch:=True)
+    End Sub
+
+    ''' <summary>グレーの項目を開く前に、つながるかを確かめるのを待つ上限（02 §2.7 の接続確認と同じ 5 秒）。</summary>
+    Private Shared ReadOnly ReachCheckTimeout As TimeSpan = TimeSpan.FromSeconds(5)
+
+    ''' <summary>
+    ''' 未接続のルートの項目（グレー。M1-90）は、開く前に UI スレッドの外で、つながるかを確かめる（属性だけを読む。待つのは 5 秒まで）。つながらなければ
+    ''' 開かずに、検索結果のまま知らせて False を返す（開いてから、OS の時間切れまで待たせない。07 §1 #83）。ほかの項目はすぐ True。
+    ''' </summary>
+    Private Async Function EnsureReachableAsync(row As SearchResultRow) As Task(Of Boolean)
+        If row.Status <> SearchRowStatus.RootUnavailable Then Return True
+        ' 確かめている間（最大 5 秒）に、また開こうとしても重ねない（二重に開かない）
+        If _checkingReach Then Return False
+        Dim path As String = row.FullPath
+        MessageLabel.Text = "つながるか確かめています: " & path
+        Dim status As LocationStatus = LocationStatus.Unavailable
+        _checkingReach = True
+        Try
+            ' スレッドを塞がずに待つ（確かめはピンと共有。返らなければ、時間切れで未接続とする）
+            Dim check As Task(Of LocationStatus) = PendingLocationChecks.GetOrAdd(path, Function(key) StartLocationCheck(New FileAttributesReader(), key))
+            Dim finished As Task = Await Task.WhenAny(check, Task.Delay(ReachCheckTimeout))
+            If finished Is check Then
+                If check.Status = TaskStatus.RanToCompletion Then
+                    status = check.Result
+                Else
+                    ' Check は失敗を状態にして返すので、ここに来るのは想定外のとき。記録して、未接続とする
+                    AppServices.Log.Write(LogLevel.Warning, "つながるか確かめられなかった: " & path, check.Exception)
+                End If
+            End If
+        Finally
+            _checkingReach = False
+        End Try
+        If IsDisposed Then Return False
+        ' 待っている間に、表示が替わった（別の検索・フォルダへ移ったなど）なら開かない
+        If _resultRows Is Nothing OrElse Not _resultRows.Contains(row) Then Return False
+        If status = LocationStatus.Unavailable Then
+            MessageLabel.Text = "場所にアクセスできません（未接続）: " & path
+            Return False
+        End If
+        MessageLabel.Text = ""
+        Return True
+    End Function
+
+    ''' <summary>グレーの項目がつながるかを確かめている（その間は、ほかの項目も開かない）。</summary>
+    Private _checkingReach As Boolean
+
+    ''' <summary>
+    ''' 検索結果・候補の表示中の「戻る」（07 §1 #78・#83）: 表示を閉じて、下のフォルダ（検索の前に表示していたフォルダ）を出す。表示は、そのフォルダの後ろの
+    ''' 履歴の項目にする（「進む」で出し直せる。それより先の履歴は、新しい移動と同じく切り捨てる）。
+    ''' </summary>
+    Private Sub CloseSearchViewForBack()
+        Dim view As SearchView = CaptureSearchView()
+        If view IsNot Nothing Then
+            _history.Visit(New HistoryEntry(_history.Current.Path, Nothing, view))
+            _history.MoveTo(_history.Index - 1)
+            TrimSearchViews()
+        End If
+        Dim hadFocus As Boolean = SearchBox.Focused
+        LeaveCandidatesToFolder()
+        If hadFocus Then ItemList.Focus()
+        UpdateNavigationButtons()
+    End Sub
+
+    ''' <summary>履歴の中で、行を持っておく検索結果・候補の表示の数（新しいものから。古いものは行を手放し、出し直すときに作り直す）。</summary>
+    Private Const MaxSearchViewsWithRows As Integer = 10
+
+    ''' <summary>履歴の古い検索結果・候補の表示の行を手放す（1 つで最大 1,000 行。07 §1 #83）。</summary>
+    Private Sub TrimSearchViews()
+        Dim kept As Integer = 0
+        For i As Integer = _history.Count - 1 To 0 Step -1
+            Dim view As SearchView = _history(i).SearchView
+            If view Is Nothing OrElse view.Rows Is Nothing Then Continue For
+            kept += 1
+            If kept > MaxSearchViewsWithRows Then view.DropRows()
+        Next
+    End Sub
+
+    ''' <summary>
+    ''' 検索結果・候補から開けなかった（M1-89a）。見つからなければ索引から消し（条件は 02 §2.7。UI スレッドの外で確かめ直す）、検索結果の一覧からも消して
+    ''' 知らせる。親フォルダにアクセスできない（未接続など）ときは、その旨を知らせる。ほかの理由（アクセス拒否など）・索引にない項目は、開けなかったときの
+    ''' 知らせのまま。同じ項目を確かめ直している間は、重ねて確かめない（止まった NAS では、確かめ直しが返るまで最大で接続確認の時間かかるため）。
+    ''' </summary>
+    Private Async Sub HandleSearchOpenFailure(path As String, failure As Exception)
+        Dim service As IndexService = AppServices.Index
+        If service Is Nothing OrElse Not _checkingMissing.Add(path) Then Return
+        Try
+            Dim outcome As MissingItemOutcome
+            Try
+                outcome = Await service.RemoveIfMissingAsync(path, failure)
+            Finally
+                _checkingMissing.Remove(path)
+            End Try
+            If IsDisposed Then Return
+            AppServices.Log.Write(LogLevel.Info, "検索結果から開けなかった項目を確かめた: " & path & "（" & outcome.ToString() & "）")
+            Select Case outcome
+                Case MissingItemOutcome.Removed
+                    MessageLabel.Text = "見つからないので、索引から消しました: " & path
+                    RemoveResultRows(path)
+                Case MissingItemOutcome.ParentUnavailable
+                    MessageLabel.Text = "場所にアクセスできません（未接続など）: " & path
+            End Select
+        Catch ex As Exception
+            ' 想定外（確かめ直しは例外を投げないので、一覧の更新などで）。記録して、知らせは開けなかったときのまま（Async Sub の例外でアプリを落とさない）
+            AppServices.Log.Write(LogLevel.Error, "開けなかった項目を確かめた後の処理で想定外のエラー: " & path, ex)
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' 索引から消した項目 path（フォルダなら配下も）を、出している検索結果・候補の一覧から消す（M1-89a）。行は新しい一覧に作り直す（履歴に残した表示は
+    ''' 変えない）。選んでいた項目が残れば、それを選んだまま。消えたら、その後ろ（なければ最後）の項目を選ぶ。候補表示では、項目がなくなった欄の見出しも消す。
+    ''' </summary>
+    Private Sub RemoveResultRows(path As String)
+        If Not IsShowingResults Then Return
+        ' 末尾の区切りをそろえて比べる（ドライブの直下 C:\ はそのまま）
+        Dim target As String = If(path.Length > 3, path.TrimEnd("\"c), path)
+        Dim prefix As String = If(target.EndsWith("\", StringComparison.Ordinal), target, target & "\")
+        Dim selectedIndex As Integer = If(ItemList.SelectedIndices.Count > 0, ItemList.SelectedIndices(0), -1)
+        Dim kept As New List(Of SearchResultRow)(_resultRows.Count)
+        Dim removedItems As Integer = 0
+        Dim selectRow As SearchResultRow = Nothing
+        For i As Integer = 0 To _resultRows.Count - 1
+            Dim row As SearchResultRow = _resultRows(i)
+            If row.Kind = SearchRowKind.Item Then
+                Dim fullPath As String = If(row.FullPath.Length > 3, row.FullPath.TrimEnd("\"c), row.FullPath)
+                If String.Equals(fullPath, target, StringComparison.OrdinalIgnoreCase) OrElse fullPath.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) Then
+                    removedItems += 1
+                    Continue For
+                End If
+                ' 選んでいた項目、それが消えたなら、その後ろで最初に残る項目
+                If selectRow Is Nothing AndAlso selectedIndex >= 0 AndAlso i >= selectedIndex Then selectRow = row
+            End If
+            kept.Add(row)
+        Next
+        If removedItems = 0 Then Return
+        If _showingCandidates Then
+            Dim sections As List(Of SearchResultRow) = kept
+            kept = sections.Where(Function(row As SearchResultRow, i As Integer) row.Kind = SearchRowKind.Item OrElse
+                                                                                (i + 1 < sections.Count AndAlso sections(i + 1).Kind = SearchRowKind.Item)).ToList()
+        End If
+        ItemList.BeginUpdate()
+        Try
+            ItemList.SelectedIndices.Clear()
+            ItemList.VirtualListSize = 0
+            _resultRows = kept
+            ItemList.VirtualListSize = kept.Count
+            Dim position As Integer = If(selectRow Is Nothing, kept.FindLastIndex(Function(row) row.Kind = SearchRowKind.Item), kept.IndexOf(selectRow))
+            If position >= 0 Then
+                ItemList.SelectedIndices.Add(position)
+                ItemList.Items(position).Focused = True
+                ItemList.EnsureVisible(position)
+            End If
+        Finally
+            ItemList.EndUpdate()
+        End Try
+        ItemList.Invalidate()
+        Dim items As Integer = kept.Where(Function(row) row.Kind = SearchRowKind.Item).Count()
+        If _showingCandidates Then
+            ItemCountLabel.Text = String.Format(Globalization.CultureInfo.CurrentCulture, "候補 {0:N0} 件", items)
+        Else
+            _shownTotalCount = Math.Max(items, _shownTotalCount - removedItems)
+            ItemCountLabel.Text = String.Format(Globalization.CultureInfo.CurrentCulture, "{0:N0} / {1:N0} 件{2}", items, _shownTotalCount, ResultSortText())
+        End If
+        ScheduleSelectionUpdate()
+    End Sub
+
+    ''' <summary>一覧の行を描く（自分で描くのは、検索結果の名前の列だけ。ほかは OS に任せる）。</summary>
+    Private Sub ItemList_DrawColumnHeader(sender As Object, e As DrawListViewColumnHeaderEventArgs) Handles ItemList.DrawColumnHeader
+        e.DrawDefault = True
+    End Sub
+
+    Private Sub ItemList_DrawItem(sender As Object, e As DrawListViewItemEventArgs) Handles ItemList.DrawItem
+        ' フォルダ表示は OS に描かせる（列ごとの知らせも来ない）。検索結果は列ごとに描く
+        e.DrawDefault = Not IsShowingResults
+    End Sub
+
+    Private Sub ItemList_DrawSubItem(sender As Object, e As DrawListViewSubItemEventArgs) Handles ItemList.DrawSubItem
+        If Not IsShowingResults OrElse e.ItemIndex >= _resultRows.Count Then
+            e.DrawDefault = True
+            Return
+        End If
+        Dim row As SearchResultRow = _resultRows(e.ItemIndex)
+        If row.Kind = SearchRowKind.Header Then
+            DrawHeaderRow(e, row)
+            Return
+        End If
+        If e.ColumnIndex <> 0 Then
+            e.DrawDefault = True
+            Return
+        End If
+        DrawResultName(e, row)
+    End Sub
+
+    ''' <summary>
+    ''' 検索結果の名前の列を描く: アイコン、名前（一致箇所を太字・強調の色に。02 §3.8、03 §1.2）、ピンの別名に一致した語があれば別名を添える
+    ''' （「名前 — 別名」。別名の中の一致箇所も強調する）。選んだ行は、OS が描くほかの列と同じ色にする。
+    ''' </summary>
+    Private Sub DrawResultName(e As DrawListViewSubItemEventArgs, row As SearchResultRow)
+        Dim graphics As Graphics = e.Graphics
+        Dim bounds As Rectangle = e.Bounds
+        Dim selected As Boolean = e.Item.Selected
+        Dim active As Boolean = selected AndAlso ItemList.Focused
+        Dim background As Color = If(selected, If(active, SystemColors.Highlight, SystemColors.Control), ItemList.BackColor)
+        Using brush As New SolidBrush(background)
+            graphics.FillRectangle(brush, bounds)
+        End Using
+        Dim iconSize As Size = SystemInformation.SmallIconSize
+        Dim x As Integer = bounds.X + LogicalToDeviceUnits(4)
+        ShellIcons.DrawSmallIcon(graphics, e.Item.ImageIndex, x, bounds.Y + (bounds.Height - iconSize.Height) \ 2, active)
+        x += iconSize.Width + LogicalToDeviceUnits(4)
+        Dim normal As Color = If(active, SystemColors.HighlightText, e.Item.ForeColor)
+        Dim emphasis As Color = If(active, SystemColors.HighlightText, SystemColors.HotTrack)
+        Dim muted As Color = If(active, SystemColors.HighlightText, SystemColors.GrayText)
+        Dim state As Drawing2D.GraphicsState = graphics.Save()
+        Try
+            graphics.SetClip(bounds)
+            x = DrawSegments(graphics, row.Name, row.NameHighlights, x, bounds, normal, emphasis)
+            If row.Alias IsNot Nothing Then
+                x = DrawSegments(graphics, " — ", Array.Empty(Of TextRange)(), x, bounds, muted, muted)
+                DrawSegments(graphics, row.Alias, row.AliasHighlights, x, bounds, muted, emphasis)
+            End If
+        Finally
+            graphics.Restore(state)
+        End Try
+        ' 名前の列は自分で描くので、フォーカスの枠も描く（一覧にフォーカスがあるときだけ）
+        If e.Item.Focused AndAlso ItemList.Focused Then ControlPaint.DrawFocusRectangle(graphics, bounds)
+    End Sub
+
+    ''' <summary>欄の見出しの行を描く（名前の列に太字・薄い色で見出しを出し、ほかの列は背景だけ。選んでも色を付けない）。</summary>
+    Private Sub DrawHeaderRow(e As DrawListViewSubItemEventArgs, row As SearchResultRow)
+        Using brush As New SolidBrush(ItemList.BackColor)
+            e.Graphics.FillRectangle(brush, e.Bounds)
+        End Using
+        ' 文字は列の境に関わらず行の幅いっぱいに描く（範囲の知らせなどの長い文も読めるように。M1-88）。列ごとに呼ばれるので、どの順で描かれても
+        ' 重ならないよう、行全体に置いた文字のうち、その列の範囲だけを描く
+        Dim rowBounds As Rectangle = e.Item.Bounds
+        Dim left As Integer = rowBounds.X + LogicalToDeviceUnits(4)
+        Dim area As New Rectangle(left, e.Bounds.Y, Math.Max(0, rowBounds.Right - left), e.Bounds.Height)
+        Dim state As Drawing2D.GraphicsState = e.Graphics.Save()
+        Try
+            e.Graphics.SetClip(e.Bounds)
+            TextRenderer.DrawText(e.Graphics, row.Name, BoldListFont(), area, SystemColors.GrayText,
+                                  TextFormatFlags.NoPadding Or TextFormatFlags.SingleLine Or TextFormatFlags.VerticalCenter Or TextFormatFlags.NoPrefix Or
+                                  TextFormatFlags.EndEllipsis Or TextFormatFlags.PreserveGraphicsClipping)
+        Finally
+            e.Graphics.Restore(state)
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' 検索ボックスにフォーカスが来た（02 §3.1 の表）。クエリが空で、検索結果・候補を出していなければ、候補表示にする。
+    ''' </summary>
+    Private Sub SearchBox_Enter(sender As Object, e As EventArgs) Handles SearchBox.Enter
+        If String.IsNullOrWhiteSpace(SearchBox.Text) AndAlso Not IsShowingResults Then ShowCandidates()
+    End Sub
+
+    ''' <summary>検索ボックス・一覧からフォーカスが離れた。候補表示のまま、ほかの所（サイドバー・アドレスバーなど）を操作したら、フォルダ表示に戻る（02 §3.1 の表）。</summary>
+    Private Sub SearchOrList_Leave(sender As Object, e As EventArgs) Handles SearchBox.Leave, ItemList.Leave
+        ' 検索ボックスを離れたら（一覧で別の項目を選ぶなど）、Enter で待っていた項目は開かない
+        If sender Is SearchBox Then _openWhenReady = False
+        ' フォーカスの移り先は、この後で決まる
+        If _showingCandidates Then BeginInvoke(New MethodInvoker(AddressOf LeaveCandidatesIfFocusMovedAway))
+    End Sub
+
+    Private Sub LeaveCandidatesIfFocusMovedAway()
+        If IsDisposed OrElse Not _showingCandidates Then Return
+        ' ウィンドウごと離れた（ほかのアプリへ切り替えた）ときは、戻ってきたときのために候補のままにする
+        If Not ContainsFocus OrElse FocusKeepsCandidates() Then Return
+        LeaveResults()
+    End Sub
+
+    ''' <summary>
+    ''' フォーカスが、候補表示を続ける所にあるか。検索ボックスと一覧のほか、検索バー（範囲の切替など）と、選んだ候補を見るプレビューペインでは候補のままにする
+    ''' （02 §3.1 の表の「検索ボックスと一覧以外（サイドバー、アドレスバーなど）」をこう読む。07 §1 #75）。
+    ''' </summary>
+    Private Function FocusKeepsCandidates() As Boolean
+        Return SearchBarPanel.ContainsFocus OrElse ItemList.Focused OrElse PreviewPanel.ContainsFocus
+    End Function
+
+    ''' <summary>
+    ''' 候補表示にする（02 §3.1・§4.3・§4.4、03 §1.3、M1-86）。「よく使う」「最近使った」の場所を、UI スレッドの外で選び、索引にない場所は有無を確かめてから、
+    ''' 欄の見出しを付けて一覧に出す。作っている間に入力が始まったら出さない。候補がなければ、入力を促す案内を出す（02 §3.1）。
+    ''' </summary>
+    Private Async Sub ShowCandidates(Optional selectPath As String = Nothing)
+        If _searchStopped OrElse IsDisposed Then Return
+        _candidatesVersion += 1
+        Dim version As Integer = _candidatesVersion
+        ' 次に打つ検索は関連度順から始める（列での並べ替えは、その検索結果の間だけ。07 §1 #75）
+        _resultSortColumn = SearchSortColumn.Relevance
+        _resultSortDescending = False
+        If _searchRunner IsNot Nothing Then
+            _searchRunner.Cancel()
+            ' 前回の検索のヒットを放す（04 §5）
+            _searchRunner.Reset()
+        End If
+        Dim service As IndexService = AppServices.Index
+        Dim withoutIndex As Boolean = service Is Nothing OrElse service.Store Is Nothing
+        Dim rows As List(Of SearchResultRow)
+        Dim failed As Boolean = False
+        Try
+            rows = Await Task.Run(Function() BuildCandidateRows(service))
+        Catch ex As Exception
+            ' データベース・索引を読めなかった。記録して、その旨を一覧に出す
+            AppServices.Log.Write(LogLevel.Warning, "候補（よく使う・最近使った）を作れなかった", ex)
+            rows = New List(Of SearchResultRow)()
+            failed = True
+        End Try
+        If IsDisposed OrElse _searchStopped OrElse version <> _candidatesVersion OrElse Not String.IsNullOrWhiteSpace(SearchBox.Text) Then Return
+        If ContainsFocus AndAlso Not FocusKeepsCandidates() Then
+            ' 作っている間に、サイドバー・アドレスバーなどへ移った（候補表示をやめる操作）。出さない。検索結果を出していたなら、フォルダ表示に戻る
+            If IsShowingResults Then LeaveResults()
+            Return
+        End If
+        If Not rows.Any(Function(row) row.Kind = SearchRowKind.Item) Then
+            rows = New List(Of SearchResultRow) From {SearchResultRow.Header(If(failed, "「よく使う」「最近使った」を読み込めませんでした（ログを確認してください）。名前の一部を入力すると、索引から探せます。",
+                                                                                  "「よく使う」「最近使った」はまだありません。名前の一部を入力すると、索引から探せます。"))}
+        End If
+        ' 索引のルートがなければ、先頭で知らせる（02 §2.2）
+        Dim noRoots As String = NoRootsNotice()
+        If noRoots IsNot Nothing Then rows.Insert(0, SearchResultRow.Header(noRoots))
+        If Not IsShowingResults Then EnterResults()
+        _showingCandidates = True
+        _candidatesWithoutIndex = withoutIndex
+        _shownQuery = Nothing
+        _shownWithoutQuickAccess = False
+        ItemList.BeginUpdate()
+        Try
+            ItemList.SelectedIndices.Clear()
+            ItemList.VirtualListSize = 0
+            _resultRows = rows
+            ItemList.VirtualListSize = rows.Count
+            ' 最初の項目を選ぶ（02 §3.1: 候補の先頭を選んだ状態にする。見出しは飛ばす）。作り直したときは、選んでいた項目を選び直す
+            Dim first As Integer = If(selectPath Is Nothing, -1,
+                                      rows.FindIndex(Function(row) row.Kind = SearchRowKind.Item AndAlso String.Equals(row.FullPath, selectPath, StringComparison.OrdinalIgnoreCase)))
+            If first < 0 Then first = rows.FindIndex(Function(row) row.Kind = SearchRowKind.Item)
+            If first >= 0 Then
+                ItemList.SelectedIndices.Add(first)
+                ItemList.Items(first).Focused = True
+            End If
+            If first >= 0 Then ItemList.EnsureVisible(first) Else If rows.Count > 0 Then ItemList.EnsureVisible(0)
+        Finally
+            ItemList.EndUpdate()
+        End Try
+        ListViewSortArrow.Apply(ItemList, Nothing, False)
+        ItemList.Invalidate()
+        ItemCountLabel.Text = String.Format(Globalization.CultureInfo.CurrentCulture, "候補 {0:N0} 件", rows.Where(Function(row) row.Kind = SearchRowKind.Item).Count())
+        ScheduleSelectionUpdate()
+        ' 場所の有無を確かめ、確かめ終えたら行を直す（一覧は先に出しておく。待つのは 2 秒まで。07 §1 #83）。索引にある場所も確かめる（索引から消えていない
+        ' 削除済みの場所も「見つかりません」にする。02 §2.7 の「場所の状態」。M1-98a）。未接続のルートの項目は、確かめずに「未接続」のまま
+        Dim pending As List(Of SearchResultRow) = rows.Where(Function(row) row.Kind = SearchRowKind.Item AndAlso
+                                                                     (row.Status = SearchRowStatus.NotIndexed OrElse row.Status = SearchRowStatus.Normal)).ToList()
+        If pending.Count = 0 Then Return
+        Dim resolved As Dictionary(Of String, SearchResultRow)
+        Try
+            resolved = Await Task.Run(Function() ResolveCandidateRows(pending))
+        Catch ex As Exception
+            ' 想定外。確かめていた索引にない行は「未接続」にする（「確認中」のまま残さない）。索引にある行は、索引の情報のまま
+            AppServices.Log.Write(LogLevel.Warning, "候補の場所を確かめられなかった", ex)
+            resolved = pending.Where(Function(row) row.Status = SearchRowStatus.NotIndexed).GroupBy(Function(row) row.FullPath, StringComparer.OrdinalIgnoreCase).
+                ToDictionary(Function(group) group.Key, Function(group) SearchResultRow.ForPath(group.Key, group.First().IsFolder, SearchRowStatus.Unavailable), StringComparer.OrdinalIgnoreCase)
+        End Try
+        ' 確かめている間に、別の候補表示・入力・ほかの表示に替わったなら出さない（作り直した候補は、それ自身が確かめる）
+        If IsDisposed OrElse version <> _candidatesVersion OrElse Not _showingCandidates Then Return
+        ' 今の行（開けなかった行を消したなど、行が替わっていても）に、パスで当てる。行の数と並びは変えないので、選択はそのまま
+        Dim current As List(Of SearchResultRow) = _resultRows
+        Dim updated As New List(Of SearchResultRow)(current.Count)
+        For Each row As SearchResultRow In current
+            Dim replacement As SearchResultRow = Nothing
+            If row.Kind = SearchRowKind.Item AndAlso resolved.TryGetValue(row.FullPath, replacement) AndAlso
+               (row.Status = SearchRowStatus.NotIndexed OrElse
+                (row.Status = SearchRowStatus.Normal AndAlso (replacement.Status = SearchRowStatus.Missing OrElse replacement.Status = SearchRowStatus.Unavailable))) Then
+                ' 索引にない行は確かめた行に替える。索引にある行は、見つからない・未接続のときだけ替える（あれば、索引の情報〔隠し属性など〕のまま）
+                updated.Add(replacement)
+            Else
+                updated.Add(row)
+            End If
+        Next
+        _resultRows = updated
+        ItemList.Invalidate()
+        ScheduleSelectionUpdate()
+    End Sub
+
+    ''' <summary>候補表示を、索引を読み込む前に作った（読み込みが終わったら作り直す）。</summary>
+    Private _candidatesWithoutIndex As Boolean
+
+    ''' <summary>検索結果・候補で選んでいる項目のパス（なければ Nothing）。</summary>
+    Private Function SelectedResultPath() As String
+        If Not IsShowingResults OrElse ItemList.SelectedIndices.Count = 0 Then Return Nothing
+        Dim index As Integer = ItemList.SelectedIndices(0)
+        If index < 0 OrElse index >= _resultRows.Count OrElse _resultRows(index).Kind <> SearchRowKind.Item Then Return Nothing
+        Return _resultRows(index).FullPath
+    End Function
+
+    ''' <summary>
+    ''' 候補の行を作る（UI スレッドの外で呼ぶ）。データベースから場所を選び（<see cref="QuickAccessCandidates"/>）、索引にある場所は索引の情報で、
+    ''' ない場所は「確かめている途中」（<see cref="SearchRowStatus.NotIndexed"/>）の行にする（有無は、出した後で <see cref="ResolveCandidateRows"/> で確かめる）。
+    ''' </summary>
+    Private Shared Function BuildCandidateRows(service As IndexService) As List(Of SearchResultRow)
+        Dim startup As AppServices.QuickAccessStartup = AppServices.QuickAccess.Result
+        If startup.Usage Is Nothing OrElse startup.Recent Is Nothing Then Return New List(Of SearchResultRow)()
+        Dim candidates As List(Of CandidatePath) = QuickAccessCandidates.Select(startup.Usage, startup.Recent, startup.Pins)
+        Dim store As IndexStore = If(service Is Nothing, Nothing, service.Store)
+        ' 未接続のルートの項目は、グレー表示する（M1-90）
+        Dim unavailableRoots As HashSet(Of UShort) = If(service Is Nothing, Nothing, service.GetUnavailableRootIds())
+        Dim rows As List(Of SearchResultRow) = If(store Is Nothing, SearchResultRows.FromCandidates(Nothing, candidates),
+                                                  store.Read(Function(index As NameIndex) SearchResultRows.FromCandidates(index, candidates, unavailableRoots)))
+        ' 欄の見出しを付けて並べる（空の欄は出さない）
+        Dim result As New List(Of SearchResultRow)()
+        For Each section As CandidateSection In {CandidateSection.Frequent, CandidateSection.Recent}
+            Dim added As Boolean = False
+            For i As Integer = 0 To rows.Count - 1
+                If candidates(i).Section <> section Then Continue For
+                If Not added Then
+                    result.Add(SearchResultRow.Header(If(section = CandidateSection.Frequent, "よく使う", "最近使った")))
+                    added = True
+                End If
+                result.Add(rows(i))
+            Next
+        Next
+        Return result
+    End Function
+
+    ''' <summary>
+    ''' 候補の行の場所の有無を、並べて確かめた行にしてパスで返す（UI スレッドの外で呼ぶ）。
+    ''' 中身は読まないので、クラウドのみのファイルもダウンロードしない。待つのは <see cref="CandidateCheckTimeout"/> まで（時間切れは「未接続」）。
+    ''' 確かめている途中の場所は、重ねて確かめずに前の確かめを待つ（止まった場所で、塞がれるスレッドを積み上げない）。
+    ''' </summary>
+    Private Shared Function ResolveCandidateRows(rows As List(Of SearchResultRow)) As Dictionary(Of String, SearchResultRow)
+        Dim reader As New FileAttributesReader()
+        Dim checks As New Dictionary(Of String, Tuple(Of Task(Of SearchResultRow), Boolean))(StringComparer.OrdinalIgnoreCase)
+        ' 索引にない行（確認中）のパス。索引にある行は、時間切れなら索引の情報のまま残す（確かめを足したことで、あるのに「未接続」に替えない）
+        Dim notIndexed As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+        For Each row As SearchResultRow In rows
+            If row.Status = SearchRowStatus.NotIndexed Then notIndexed.Add(row.FullPath)
+            If checks.ContainsKey(row.FullPath) Then Continue For
+            Dim isFolder As Boolean = row.IsFolder
+            checks(row.FullPath) = Tuple.Create(PendingCandidateChecks.GetOrAdd(row.FullPath, Function(path) StartCandidateCheck(reader, path, isFolder)), isFolder)
+        Next
+        Dim result As New Dictionary(Of String, SearchResultRow)(StringComparer.OrdinalIgnoreCase)
+        If checks.Count = 0 Then Return result
+        Try
+            Task.WaitAll(checks.Values.Select(Function(check) DirectCast(check.Item1, Task)).ToArray(), CandidateCheckTimeout)
+        Catch ex As AggregateException
+            ' CheckCandidate は失敗を状態にして返すので、ここに来るのは想定外のとき。記録して、その行は「未接続」にする
+            AppServices.Log.Write(LogLevel.Warning, "候補の場所を確かめる途中で想定外のエラー", ex)
+        End Try
+        For Each check As KeyValuePair(Of String, Tuple(Of Task(Of SearchResultRow), Boolean)) In checks
+            Dim task As Task(Of SearchResultRow) = check.Value.Item1
+            If task.Status = TaskStatus.RanToCompletion Then
+                result(check.Key) = task.Result
+            ElseIf notIndexed.Contains(check.Key) Then
+                result(check.Key) = SearchResultRow.ForPath(check.Key, check.Value.Item2, SearchRowStatus.Unavailable)
+            End If
+        Next
+        Return result
+    End Function
+
+    ''' <summary>確かめている途中の候補の場所（パス → 確かめのタスク。アプリで共通）。</summary>
+    Private Shared ReadOnly PendingCandidateChecks As New Concurrent.ConcurrentDictionary(Of String, Task(Of SearchResultRow))(StringComparer.OrdinalIgnoreCase)
+
+    ''' <summary>候補の場所の確かめを始める（終わったら、確かめている途中の場所から外す）。</summary>
+    Private Shared Function StartCandidateCheck(reader As FileAttributesReader, path As String, isFolder As Boolean) As Task(Of SearchResultRow)
+        Dim check As Task(Of SearchResultRow) = Task.Run(Function() CheckCandidate(reader, path, isFolder))
+        check.ContinueWith(
+            Sub(done)
+                DirectCast(PendingCandidateChecks, ICollection(Of KeyValuePair(Of String, Task(Of SearchResultRow)))).Remove(New KeyValuePair(Of String, Task(Of SearchResultRow))(path, check))
+            End Sub, TaskScheduler.Default)
+        Return check
+    End Function
+
+    ''' <summary>検索結果・候補の行の更新日時の表示（分からなければ空）。</summary>
+    Private Shared Function FormatResultTime(row As SearchResultRow) As String
+        Return If(row.LastWriteTimeUtc = DateTime.MinValue, "", row.LastWriteTimeUtc.ToLocalTime().ToString("yyyy/MM/dd HH:mm"))
+    End Function
+
+    ''' <summary>
+    ''' 候補の場所の有無を確かめる（02 §2.7 の「場所の状態」。M1-98a）。未接続のルートの中なら、属性を読まずに未接続。それ以外は属性を読み、
+    ''' 読めたら大きさ・更新日時も入れる。読めなければ、見分けはピンと同じ <see cref="LocationChecker"/> に寄せる（アクセスを拒否されたら、ある）。
+    ''' </summary>
+    Private Shared Function CheckCandidate(reader As FileAttributesReader, path As String, isFolder As Boolean) As SearchResultRow
+        Try
+            Dim service As IndexService = AppServices.Index
+            If service IsNot Nothing AndAlso service.IsInUnavailableRoot(path) Then Return SearchResultRow.ForPath(path, isFolder, SearchRowStatus.Unavailable)
+            Dim failure As Exception
+            Try
+                Dim entry As FileEntry = reader.GetEntry(path)
+                ' 読んだ属性（クラウドのみなど）を行に持たせる（アイコンを取るときに、クラウドのみのファイルに触れないように）
+                Return SearchResultRow.ForEntry(path, entry)
+            Catch ex As Exception When LocationChecker.IsExpected(ex)
+                ' 見つからない・切断・アクセス拒否・パスの形が不正など。その失敗から見分ける（パスは読み直さない）
+                failure = ex
+            End Try
+            Select Case LocationChecker.Classify(reader, path, failure)
+                Case LocationStatus.Available
+                    Return SearchResultRow.ForPath(path, isFolder, SearchRowStatus.Normal)
+                Case LocationStatus.Missing
+                    Return SearchResultRow.ForPath(path, isFolder, SearchRowStatus.Missing)
+                Case Else
+                    Return SearchResultRow.ForPath(path, isFolder, SearchRowStatus.Unavailable)
+            End Select
+        Catch ex As Exception
+            ' 想定外。記録して「未接続」にし、ほかの候補は出す（ここで投げると、待っている Task.WaitAll が例外になり、候補がすべて出なくなる）
+            AppServices.Log.Write(LogLevel.Warning, "候補の場所を確かめられなかった: " & path, ex)
+            Return SearchResultRow.ForPath(path, isFolder, SearchRowStatus.Unavailable)
+        End Try
+    End Function
+
+    ''' <summary>text を、強調する範囲だけ太字・強調の色で、x から左詰めに描く。描き終えた右端を返す。</summary>
+    Private Function DrawSegments(graphics As Graphics, text As String, highlights As IReadOnlyList(Of TextRange), x As Integer, bounds As Rectangle,
+                                  normal As Color, emphasis As Color) As Integer
+        Const flags As TextFormatFlags = TextFormatFlags.NoPadding Or TextFormatFlags.SingleLine Or TextFormatFlags.VerticalCenter Or TextFormatFlags.NoPrefix
+        Dim bold As Font = BoldListFont()
+        Dim position As Integer = 0
+        Dim index As Integer = 0
+        While position < text.Length AndAlso x < bounds.Right
+            Dim isHighlight As Boolean = index < highlights.Count AndAlso highlights(index).Start <= position
+            Dim [end] As Integer = If(isHighlight, Math.Min(text.Length, highlights(index).Start + highlights(index).Length),
+                                     If(index < highlights.Count, Math.Min(text.Length, highlights(index).Start), text.Length))
+            If [end] <= position Then
+                index += 1
+                Continue While
+            End If
+            Dim segment As String = text.Substring(position, [end] - position)
+            Dim font As Font = If(isHighlight, bold, ItemList.Font)
+            Dim area As New Rectangle(x, bounds.Y, Math.Max(0, bounds.Right - x), bounds.Height)
+            TextRenderer.DrawText(graphics, segment, font, area, If(isHighlight, emphasis, normal), flags)
+            x += TextRenderer.MeasureText(graphics, segment, font, New Size(Integer.MaxValue, bounds.Height), flags).Width
+            position = [end]
+            If isHighlight Then index += 1
+        End While
+        Return x
+    End Function
+
+    ''' <summary>一致箇所を強調する太字（一覧のフォントが替わったら作り直す）。</summary>
+    Private Function BoldListFont() As Font
+        If _boldListFont Is Nothing OrElse _boldListFontBase IsNot ItemList.Font Then
+            If _boldListFont IsNot Nothing Then _boldListFont.Dispose()
+            _boldListFont = New Font(ItemList.Font, FontStyle.Bold)
+            _boldListFontBase = ItemList.Font
+        End If
+        Return _boldListFont
+    End Function
+
+    ''' <summary>ステータスバーに検索の知らせを出す（空なら消す）。</summary>
+    Private Sub ShowSearchMessage(message As String)
+        MessageLabel.Text = message
+        _showingSearchMessage = message.Length > 0
+    End Sub
+
+    ''' <summary>
+    ''' 利用実績・ピンの写しを、UI スレッドの外で新しくする（データベースを読むことがあるため）。作り直している最中なら何もしない。
+    ''' クイックアクセスのデータベースを開けなかったときは、写しなし（並びは一致の質だけで決める）。
+    ''' </summary>
+    Private Sub RefreshQuickAccessSnapshot()
+        Dim failedAt As Long = Interlocked.Read(_quickAccessFailedAt)
+        If failedAt <> 0 AndAlso Stopwatch.GetTimestamp() - failedAt < QuickAccessRetryInterval.TotalSeconds * Stopwatch.Frequency Then Return
+        If Interlocked.Exchange(_quickAccessRefreshing, 1) <> 0 Then Return
+        Task.Run(
+            Async Function()
+                Dim firstSnapshot As Boolean = False
+                Try
+                    Dim startup As AppServices.QuickAccessStartup = Await AppServices.QuickAccess
+                    If startup.Ranking IsNot Nothing Then
+                        Dim snapshot As QuickAccessSnapshot = startup.Ranking.GetSnapshot()
+                        firstSnapshot = Interlocked.Exchange(_quickAccessSnapshot, snapshot) Is Nothing
+                    End If
+                    Interlocked.Exchange(_quickAccessFailedAt, 0)
+                Catch ex As Exception
+                    ' データベースを読めなかった（使用中など）。前の写しのまま検索し、しばらくしてからもう一度作る（続けて失敗したら記録しない）
+                    If Interlocked.Exchange(_quickAccessFailedAt, Stopwatch.GetTimestamp()) = 0 Then
+                        AppServices.Log.Write(LogLevel.Warning, "検索の並びに使う利用実績・ピンを読めなかった", ex)
+                    End If
+                Finally
+                    Interlocked.Exchange(_quickAccessRefreshing, 0)
+                    ' 最初の試みを終えたとき（作れなかったときも）と、写しが初めてできたときに知らせる（写しなしで出した検索結果を検索し直す。M1-87）
+                    Dim firstAttempt As Boolean = Interlocked.Exchange(_quickAccessFirstAttemptDone, 1) = 0
+                    If firstAttempt OrElse firstSnapshot Then PostToUi(AddressOf QuickAccessSettled)
+                End Try
+            End Function)
+    End Sub
+
+    ''' <summary>検索の結果のうち、表示に使うもの（索引の読み取りのロックの中で作る。項目の番号はロックの外へ持ち越さない）。</summary>
+    Private NotInheritable Class SearchPresentation
+
+        Public Sub New(rows As List(Of SearchResultRow), totalCount As Integer, coverage As ScopeCoverage)
+            Me.Rows = rows
+            Me.TotalCount = totalCount
+            Me.Coverage = coverage
+        End Sub
+
+        ''' <summary>表示する行（並べた順。表示の上限まで）。</summary>
+        Public ReadOnly Property Rows As List(Of SearchResultRow)
+
+        ''' <summary>一致した項目の総数。</summary>
+        Public ReadOnly Property TotalCount As Integer
+
+        ''' <summary>範囲（「このフォルダ以下」）の索引の状況（範囲が「全体」なら Indexed。M1-88）。</summary>
+        Public ReadOnly Property Coverage As ScopeCoverage
+
+    End Class
+
+    ''' <summary>
+    ''' 履歴に残す、検索結果・候補の表示（「戻る」で出し直す。02 §3.8、M1-89）。行は表示していたもの（上限 1,000 件まで）をそのまま持つ
+    ''' （検索し直さない。見ていた表示に戻る）。
+    ''' </summary>
+    Private NotInheritable Class SearchView
+
+        Public Sub New(query As String, mode As SearchMode, scopeIndex As Integer, sortColumn As SearchSortColumn, sortDescending As Boolean,
+                       candidates As Boolean, rows As List(Of SearchResultRow), focusedIndex As Integer, countText As String, totalCount As Integer)
+            Me.TotalCount = totalCount
+            Me.Query = query
+            Me.Mode = mode
+            Me.ScopeIndex = scopeIndex
+            Me.SortColumn = sortColumn
+            Me.SortDescending = sortDescending
+            Me.Candidates = candidates
+            _rows = rows
+            Me.FocusedIndex = focusedIndex
+            Me.CountText = countText
+        End Sub
+
+        Public ReadOnly Property Query As String
+        Public ReadOnly Property Mode As SearchMode
+        Public ReadOnly Property ScopeIndex As Integer
+        Public ReadOnly Property SortColumn As SearchSortColumn
+        Public ReadOnly Property SortDescending As Boolean
+
+        ''' <summary>候補表示か（検索結果なら False）。</summary>
+        Public ReadOnly Property Candidates As Boolean
+
+        Private _rows As List(Of SearchResultRow)
+
+        ''' <summary>表示していた行（手放した後は Nothing。出し直すときに作り直す）。</summary>
+        Public ReadOnly Property Rows As List(Of SearchResultRow)
+            Get
+                Return _rows
+            End Get
+        End Property
+
+        ''' <summary>行を手放す（履歴の古い表示。<see cref="TrimSearchViews"/>）。</summary>
+        Public Sub DropRows()
+            _rows = Nothing
+        End Sub
+
+        ''' <summary>フォーカスのあった行（なければ -1）。</summary>
+        Public ReadOnly Property FocusedIndex As Integer
+
+        ''' <summary>ステータスバーの件数の表示。</summary>
+        Public ReadOnly Property CountText As String
+
+        ''' <summary>一致した項目の総数（候補表示では 0）。</summary>
+        Public ReadOnly Property TotalCount As Integer
+
+    End Class
+
+End Class

@@ -1,0 +1,138 @@
+﻿Imports MarkdownExplorer.Core.Logging
+Imports MarkdownExplorer.Core.Storage
+Imports Microsoft.VisualBasic.ApplicationServices
+
+Namespace My
+
+    ''' <summary>
+    ''' VB のアプリケーションフレームワークのイベント。
+    ''' 単一インスタンス・終了の条件などの設定は Application.myapp にある（CLAUDE.md の Q14）。
+    ''' </summary>
+    Partial Friend Class MyApplication
+
+        ''' <summary>常に非表示のホスト（メインフォーム。04 §10）。見えるウィンドウを開くときに使う（M1-24）。</summary>
+        Friend ReadOnly Property Host As HostForm
+            Get
+                Return TryCast(MainForm, HostForm)
+            End Get
+        End Property
+
+        Private Sub MyApplication_Startup(sender As Object, e As StartupEventArgs) Handles Me.Startup
+            ' 診断用のコマンド（初回フルスキャンの測定 M1-83a、名前索引のメモリの測定 M1-83b）なら、アプリの保存先を使わずに測って終わる
+            If ScanDiagnostics.TryRun(e.CommandLine) OrElse MemoryDiagnostics.TryRun(e.CommandLine) Then
+                e.Cancel = True
+                Return
+            End If
+            ' バックグラウンドのスレッドと Task の未処理の例外も記録する（UI スレッドの分は UnhandledException で受ける）
+            AddHandler AppDomain.CurrentDomain.UnhandledException, AddressOf OnBackgroundUnhandledException
+            AddHandler TaskScheduler.UnobservedTaskException, AddressOf OnUnobservedTaskException
+
+            AppServices.Initialize(AppDataPaths.CreateDefault())
+            AppServices.Log.Write(LogLevel.Info, String.Format("起動: バージョン {0}、{1}、引数「{2}」",
+                                                              Info.Version, If(Environment.Is64BitProcess, "64bit", "32bit"), String.Join(" ", e.CommandLine)))
+            AppServices.LoadSettings(AddressOf AskUseSettingsBackup, AddressOf NotifySettings)
+            ' 名前索引は、裏で読み込み・確認・スキャンを進める（最初のウィンドウを待たせない。04 §4、M1-57）
+            AppServices.StartIndex()
+            ' クイックアクセスのデータベースも、裏で開いて整合性を確かめる（04 §11、M1-73a）
+            AppServices.StartQuickAccess()
+#If DEBUG Then
+            StartDebugFault()
+#End If
+        End Sub
+
+        ''' <summary>
+        ''' 2 つ目の起動（M1-08b）。2 つ目のプロセスは引数を渡してすぐに終わる。隠しのホストを前面に出そうとしないようにし、
+        ''' ホストが見えるウィンドウを前面に出す。引数の解釈（Markdown → ビューワなど）は M2-55・M2-56。
+        ''' </summary>
+        Private Sub MyApplication_StartupNextInstance(sender As Object, e As StartupNextInstanceEventArgs) Handles Me.StartupNextInstance
+            e.BringToForeground = False
+            AppServices.Log.Write(LogLevel.Info, "2 つ目の起動を受け取った: 引数「" & String.Join(" ", e.CommandLine) & "」")
+            Dim host As HostForm = TryCast(MainForm, HostForm)
+            If host IsNot Nothing Then host.ActivateWindow()
+        End Sub
+
+        Private Sub MyApplication_Shutdown(sender As Object, e As EventArgs) Handles Me.Shutdown
+            AppServices.Log.Write(LogLevel.Info, "終了")
+            AppServices.Shutdown()
+        End Sub
+
+        ''' <summary>
+        ''' UI スレッドの未処理の例外（M1-06。04 §12）。ログに残して知らせ、アプリは続ける（作業中のウィンドウを失わないため）。
+        ''' このイベントは、デバッガーが付いていないときだけ起きる。
+        ''' </summary>
+        Private Sub MyApplication_UnhandledException(sender As Object, e As UnhandledExceptionEventArgs) Handles Me.UnhandledException
+            AppServices.Log.Write(LogLevel.Error, "UI スレッドの未処理の例外", e.Exception)
+            e.ExitApplication = False
+            ShowError(e.Exception, False)
+        End Sub
+
+        ''' <summary>バックグラウンドのスレッドの未処理の例外。.NET はこの後プロセスを終えるので、ログを書き終えてから知らせる。</summary>
+        Private Sub OnBackgroundUnhandledException(sender As Object, e As System.UnhandledExceptionEventArgs)
+            Dim exception As Exception = TryCast(e.ExceptionObject, Exception)
+            ' Exception でないもの（ほかの言語からの throw）も、中身が分かるように書く
+            Dim description As String = If(exception Is Nothing AndAlso e.ExceptionObject IsNot Nothing, "：" & e.ExceptionObject.ToString(), "")
+            AppServices.Log.Write(LogLevel.Error, "バックグラウンドの未処理の例外（終了する: " & e.IsTerminating.ToString() & "）" & description, exception)
+            If e.IsTerminating Then AppServices.Shutdown()
+            If exception IsNot Nothing Then ShowError(exception, e.IsTerminating)
+        End Sub
+
+        ''' <summary>待たれなかった Task の例外。プロセスは終えずに、記録だけする（GC のときに届くので、利用者には知らせない）。</summary>
+        Private Sub OnUnobservedTaskException(sender As Object, e As UnobservedTaskExceptionEventArgs)
+            AppServices.Log.Write(LogLevel.Error, "待たれなかった Task の例外", e.Exception)
+            e.SetObserved()
+        End Sub
+
+        ''' <summary>設定のファイルが壊れていたとき、前回正常に読めた設定（.bak）で起動するかを確かめる（04 §11）。</summary>
+        Private Shared Function AskUseSettingsBackup(result As Core.Settings.SettingsLoadResult) As Boolean
+            Dim answer As DialogResult = MessageBox.Show(
+                "設定のファイルが壊れていました。前回正常に読めた設定で起動しますか？" & vbCrLf & vbCrLf &
+                "［いいえ］を選ぶと、既定の設定で起動します。壊れたファイルは次の名前で残しています。" & vbCrLf & result.BrokenCopyPath,
+                "MarkdownExplorer", MessageBoxButtons.YesNo, MessageBoxIcon.Warning)
+            Return answer = DialogResult.Yes
+        End Function
+
+        Private Shared Sub NotifySettings(message As String)
+            MessageBox.Show(message, "MarkdownExplorer", MessageBoxButtons.OK, MessageBoxIcon.Warning)
+        End Sub
+
+        ''' <summary>エラーのダイアログを出している間は 1（同じ例外がくり返し起きても、ダイアログを重ねて出さない。ログには毎回残す）。</summary>
+        Private Shared _showingError As Integer
+
+        Private Shared Sub ShowError(exception As Exception, willExit As Boolean)
+            If Threading.Interlocked.Exchange(_showingError, 1) <> 0 Then Return
+            Try
+                Dim logFolder As String = If(AppServices.Paths Is Nothing, Nothing, AppServices.Paths.LogsFolder)
+                MessageBox.Show(ErrorReport.UserMessage(exception, willExit, logFolder), "MarkdownExplorer",
+                                MessageBoxButtons.OK, MessageBoxIcon.Error)
+            Finally
+                Threading.Interlocked.Exchange(_showingError, 0)
+            End Try
+        End Sub
+
+#If DEBUG Then
+        ''' <summary>
+        ''' 動作確認用（Debug ビルドだけ）: 環境変数 MDEXPLORER_DEBUG_FAULT が ui なら UI スレッドで、thread ならバックグラウンドのスレッドで、
+        ''' 起動の 1 秒後に例外を起こす（M1-06 の「例外を起こして確認」）。
+        ''' </summary>
+        Private Shared Sub StartDebugFault()
+            Dim fault As String = Environment.GetEnvironmentVariable("MDEXPLORER_DEBUG_FAULT")
+            If String.IsNullOrEmpty(fault) Then Return
+            Dim timer As New Timer With {.Interval = 1000}
+            AddHandler timer.Tick,
+                Sub()
+                    timer.Stop()
+                    timer.Dispose()
+                    If fault = "thread" Then
+                        Dim worker As New Threading.Thread(Sub() Throw New InvalidOperationException("動作確認用の例外（バックグラウンド）"))
+                        worker.Start()
+                    Else
+                        Throw New InvalidOperationException("動作確認用の例外（UI スレッド）")
+                    End If
+                End Sub
+            timer.Start()
+        End Sub
+#End If
+
+    End Class
+
+End Namespace

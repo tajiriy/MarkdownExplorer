@@ -41,14 +41,14 @@
 ### 1.2 検索中
 
 ```text
-| [All|Dir|File|MD|Text] [ proj docs_                           ] [All v] [.*] [P] |
+| [All|Dir|File|MD|Text] [ docs_                                ] [All v] [.*] [P] |
 +-------------------+---------------------------------------------+----------------+
 | PINNED            | Name             Location          Modified |                |
 |  ...              | [D] docs         D:\Dev\ProjectA\   12-02   |                |
 |                   | [D] docs         D:\Dev\ProjectB\   11-28   |                |
 |                   | [F] proj-docs.md C:\Users\me\Notes\ 11-15   |                |
 |                   | --- fuzzy matches ------------------------- |                |
-|                   | [D] project_docs \\nas\share\       10-01   |                |
+|                   | [D] documents    \\nas\share\       10-01   |                |
 |                   |                                             |                |
 |                   | 1,000 / 3,214 hits (32 ms)                  |                |
 +-------------------+---------------------------------------------+----------------+
@@ -56,6 +56,7 @@
 
 - 一致した箇所を太字・色で強調する。
 - 部分一致の後に、区切り線を挟んで「あいまい一致」を表示する。
+- 件数（表示数／総ヒット数）と所要時間は、ステータスバーの左に出す（上の図の一覧の中ではない。07 §1 の 73）。
 - 本文モードでは「抜粋」列を加える（名前／抜粋／場所／更新日時。同じ名前の Markdown が多いため場所も残す。02 §3.9）。
 
 ### 1.3 検索ボックスが空のとき（フォーカス時）
@@ -121,23 +122,30 @@
 
 ```text
 +----------------------------------------------------------------------------------+
-| General      | Roots                                                    [+] [-]  |
-| Index      < |  [x] C:\           Drive    depth: -  rescan: startup  watch: on  |
-| Search       |  [x] D:\           Drive    depth: -  rescan: startup  watch: on  |
-| QuickAccess  |  [x] \\nas\share   Network  depth: 4  rescan: 24h      watch: off |
-| Preview      |  [x] %OneDrive%    Sync     depth: -  rescan: startup  watch: on  |
-| Viewer       |                                                                   |
-| External     | Exclusion presets                              [Reset to default] |
-| Association  |  [x] Windows system  [x] Applications  [x] User profile           |
-| Shortcuts    |  [x] Development     [x] Temp / OS metadata                       |
-|              |  Custom: [Exclude] D:\Archive\old   [Depth 2] \\nas\share\photo   |
-|              |                                                                   |
-|              | Statistics                                                        |
-|              |  1,234,567 entries | 180 MB | last full scan 2026-12-02 09:15     |
-|              |  Largest: C:\Users\me\AppData\Local\...  120,345   [Exclude v]    |
-|              |  [Rebuild all] [Rescan root] [Rebuild full-text index]            |
+| General      | [Roots] [Exclusion rules]                                         |
+| Index      < |  [path or %VAR% ...........................] [Browse...] [Add]    |
+| Search       |  On Path          Kind     Status        Depth Rescan  Watch Hid  |
+| QuickAccess  |  [x] C:\          Drive    1,234 items   -     startup on    -    |
+| Preview      |  [x] \\nas\share  Network  Disconnected  4     24h     off   -    |
+| Viewer       |  [x] %OneDrive%   Sync     Scanning      -     startup on    -    |
+| External     |  [Remove selected] [Rescan selected]          [Rebuild all...]    |
+| Association  |  Selected root: depth / rescan / watch / hidden / full-text       |
+| Shortcuts    | ----------------------------------------------------------------- |
+|              |  (Exclusion rules tab)                                            |
+|              |  Presets: [x] Windows system > items ...   [Reset to default]    |
+|              |  Custom:  Kind | Target | Depth                                  |
+|              |  [Exclude v] [target .............] [depth] [ ] unlimited         |
+|              |  [Add] [Replace] [Delete]                                         |
+|              |  (Statistics: M3-43)                                              |
 +--------------+-------------------------------------------------------------------+
+|                                                    [OK] [Cancel] [Apply]        |
 ```
+
+- M1 では索引のページだけを作り、ほかのページは一覧に出すが選べない（02 §10）。下に OK／キャンセル／適用を置く。
+- ルートの一覧には状態の列を出す（02 §2.7 の「設定画面で知らせる」）。言葉は「N 件」「スキャン中」「次の起動でスキャン」「未スキャン」「未接続」「フォルダがない」「無効」「止めています」「適用後に確かめます」（02 §2.2）。統計の欄は M3-43。
+- 「選んだルートを外す」「選んだルートを再スキャン」「すべて再構築...」は、ルートの一覧の下に置く（02 §2.6）。
+- [+] はパスの入力欄（環境変数を書ける）と「参照...」で追加する（02 §2.2）。
+- 索引のページは「ルート」と「除外ルール」のタブに分ける（縦に並べると、どちらの一覧も狭くなるため。07 §1 #97）。推奨プリセットはカテゴリ → 項目のチェック付きの木、独自のルールは一覧と、種類・対象・深さの入力欄（追加・変更・削除）。
 
 ## 4. 表示・操作の共通方針
 
@@ -160,36 +168,42 @@
 | キーの種類 | 効く場所 |
 |---|---|
 | ファイル操作（Delete、Ctrl+D、Shift+Delete、F2、Ctrl+C／Ctrl+X／Ctrl+V、Ctrl+A、Alt+Enter、Shift+F10） | 一覧にフォーカスがあるときだけ |
+| 開く操作（Enter、Ctrl+Enter、Shift+Enter） | 一覧と検索ボックス（検索ボックスでは 02 §3.1 の表のとおり）。アドレスバーなどのテキスト入力では、その場の動作（アドレスバーの Enter は入力したパスへ移る）。サイドバーは下の行 |
+| サイドバーのキー | Enter で開く、Ctrl+Enter でフォルダを新しいウィンドウで開く（中クリックと同じ）、Shift+F10／アプリケーションキーでその節の右クリックメニュー、F2・Delete はその節の操作（02 §4.2〜§4.4）。Esc は何もしない。名前・別名の編集中はテキスト入力として扱う。グループ・節の見出しを選んでいるときの Ctrl+Shift+P は、何もせずにステータスバーにその旨を出す |
 | 文字の編集・選択・スクロール（Ctrl+C、Ctrl+X、Ctrl+V、Ctrl+A、矢印、Home／End、PageUp／PageDown、Space、Delete、Backspace） | 検索ボックス・アドレスバーなどのテキスト入力と、WebView2（プレビュー・ビューワの本文）では、その場の動作にする |
 | 上記以外の、表にあるキー | ウィンドウのどこにフォーカスがあっても効く。WebView2 にフォーカスがあるときは、ホストへ回して処理する（04 §7） |
 
-- 例外: 検索ボックスでの ↑／↓・Enter・Tab・Esc は、02 §3.1 の表のとおり（一覧の選択を動かす、開く、など）。
+- 例外: 検索ボックスでの ↑／↓・Enter・Tab・Esc は、02 §3.1 の表のとおり（一覧の選択を動かす、開く、など）。アドレスバーで候補を出している間の ↑／↓・Tab・Enter・Esc は、候補の操作（02 §5.1、07 §1 の 91）。
 - たとえば、検索ボックスで Ctrl+D を押しても先頭の結果は削除されず、プレビューの本文で選んだ文字は Ctrl+C でコピーできる。
+- 検索結果の表示中は、F5 で検索し直し（候補表示では作り直す）、Ctrl+H は効かない（07 §1 の 73）。
+- サイドバーのピン留めの節では、F2 はグループの名前変更（ピンなら別名の編集。M1-94b）、Delete はグループを消す・ピン留めを外す（ファイル操作ではない）。右クリックで、新しいグループ・名前を変える・別名を付ける・付け替える（リンク切れのピン）・グループを消す・ピン留めを外すのメニューを出す（ファイルの右クリックメニューとは別。02 §4.2、07 §1 の 86）。
+- サイドバーのよく使うの節では、Delete は「よく使うから外す」（ファイル操作ではない）。右クリックで、すべて／フォルダだけ／ファイルだけ表示の切替と、よく使うから外すのメニューを出す（02 §4.3、07 §1 の 89）。
+- サイドバーの最近使ったの節では、Delete は「履歴から削除」（ファイル操作ではない）。右クリックで、履歴から削除と、最近使った履歴を消去...のメニューを出す（02 §4.4、07 §1 の 90）。
 
 ### 5.1 エクスプローラウィンドウ
 
 | キー | 動作 |
 |---|---|
-| Ctrl+F／Ctrl+E／F3 | 検索ボックスへ移動 |
-| Ctrl+1〜Ctrl+5 | 検索モード: すべて／フォルダ／ファイル／Markdown／本文 |
+| Ctrl+F／Ctrl+E／F3 | 検索ボックスへ移動（文字を全選択する。標準エクスプローラと同じ） |
+| Ctrl+1〜Ctrl+5 | 検索モード: すべて／フォルダ／ファイル／Markdown／本文（本文は M3。入力が空なら表示は変えない。候補表示はモードによらない） |
 | Ctrl+Shift+F | 検索範囲の切替（全体 ⇔ このフォルダ以下） |
 | ↑／↓（検索ボックス内） | 一覧の選択を移動（フォーカスは検索ボックスのまま） |
 | Enter（検索ボックス内） | 選択中の項目を開く |
 | Tab（検索ボックス内） | 一覧へフォーカスを移す |
 | Esc | 検索クエリを消去 → もう一度でフォルダ表示へ戻る（詳細は 02 §3.1 の表） |
-| Alt+D／Ctrl+L／F4 | アドレスバーを編集 |
-| Alt+←／Backspace | 戻る（Backspace は一覧にフォーカスがあるときのみ） |
+| Alt+D／Ctrl+L／F4 | アドレスバーを編集（編集中なら、打った文字を残して全体を選ぶ。範囲のコンボボックスにフォーカスがあるときの F4 は、その一覧を開く） |
+| Alt+←／Backspace | 戻る（Backspace は一覧にフォーカスがあるときのみ）。検索結果・候補の表示中は、表示を閉じて検索の前のフォルダを出す（02 §3.1） |
 | Alt+→ | 進む |
 | Alt+↑ | 上のフォルダへ |
 | Enter | 開く（02 §5.3 の動作） |
-| Ctrl+Enter | 場所を開く（親フォルダでその項目を選択） |
+| Ctrl+Enter | 場所を開く（親フォルダでその項目を選択。検索結果・候補で、検索ボックスと一覧で効く）。フォルダ表示では、選んだフォルダを新しいウィンドウで開く（標準エクスプローラと同じ） |
 | Shift+Enter | 標準エクスプローラで開く（ファイルは選択した状態） |
 | Alt+Enter | プロパティ |
 | F2 | 名前の変更 |
 | Delete／Ctrl+D | ごみ箱へ移動（Ctrl+D は標準エクスプローラと同じ） |
 | Shift+Delete | 完全に削除 |
 | Ctrl+C／Ctrl+X／Ctrl+V | コピー／切り取り／貼り付け |
-| Ctrl+A | すべて選択 |
+| Ctrl+A | すべて選択（一覧で。候補表示・範囲の知らせの見出しの行は選ばない。クリック・Shift+クリック・Shift+↑／↓でも同じ） |
 | Ctrl+Shift+C | パスのコピー |
 | Ctrl+Shift+N | 新しいフォルダ |
 | Ctrl+Shift+P | ピン留め／解除 |
@@ -221,3 +235,4 @@
 | F5 | 再読み込み |
 | Esc | 集中モード・ポップアップを閉じる |
 | Ctrl+W | ウィンドウを閉じる |
+| Ctrl+, | 設定（エクスプローラと同じ。関連付けからビューワだけを開いたときも、外部エディタやテーマの設定にたどり着けるように） |

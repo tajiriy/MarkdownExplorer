@@ -1,0 +1,291 @@
+﻿Imports MarkdownExplorer.Core.Index
+Imports MarkdownExplorer.Core.Rules
+Imports MarkdownExplorer.Core.Logging
+Imports Newtonsoft.Json
+Imports Newtonsoft.Json.Linq
+
+Namespace Settings
+
+    ''' <summary>
+    ''' アプリの設定（02 §10）。<c>settings.json</c> に保存する。項目は、使う機能のタスクで足していく。
+    ''' 知らない項目（新しい版で足された項目など）は <see cref="Unknown"/> に入れて、保存するときにそのまま書き戻す
+    ''' （古い版で開いて保存しても、新しい版の設定を失わないため）。
+    ''' </summary>
+    Public NotInheritable Class AppSettings
+
+        ''' <summary>設定のファイルの形の版。形を変えたら上げ、読み込み時に移し替える。</summary>
+        Public Const CurrentVersion As Integer = 1
+
+        ''' <summary>
+        ''' このファイルの形の版。新しい版で書かれたファイル（この版より大きい）を読んだときは、その値と知らない項目をそのまま書き戻す
+        ''' （古い版で開いて保存しても、新しい版で開き直せるようにするため）。
+        ''' </summary>
+        Public Property Version As Integer = CurrentVersion
+
+        ''' <summary>全般（02 §10）。</summary>
+        Public Property General As New GeneralSettings()
+
+        ''' <summary>エクスプローラウィンドウ（02 §5）。</summary>
+        Public Property Explorer As New ExplorerSettings()
+
+        ''' <summary>検索（02 §3、§10）。</summary>
+        Public Property Search As New SearchSettings()
+
+        ''' <summary>索引（02 §2。ルートと除外ルール）。</summary>
+        Public Property Indexing As New IndexingSettings()
+
+        ''' <summary>この版が知らない項目（そのまま書き戻す）。</summary>
+        <JsonExtensionData>
+        Public Property Unknown As IDictionary(Of String, JToken)
+
+        ''' <summary>
+        ''' 読み込んだ後に、値を使える形にそろえる（null と書かれた項目を既定値に戻す、リストの空の要素を除くなど）。
+        ''' 手で編集されたファイルでも、使う所で NullReferenceException にならないようにするため。項目を足したら、ここでそろえる。
+        ''' </summary>
+        Public Sub Normalize()
+            If General Is Nothing Then General = New GeneralSettings()
+            General.Normalize()
+            If Explorer Is Nothing Then Explorer = New ExplorerSettings()
+            Explorer.Normalize()
+            If Search Is Nothing Then Search = New SearchSettings()
+            If Indexing Is Nothing Then Indexing = New IndexingSettings()
+            Indexing.Normalize()
+        End Sub
+
+    End Class
+
+    ''' <summary>全般の設定（02 §10）。</summary>
+    Public NotInheritable Class GeneralSettings
+
+        ''' <summary>Markdown として扱う拡張子（02 §1。小文字、先頭に「.」）。</summary>
+        Public Property MarkdownExtensions As New List(Of String) From {".md", ".markdown", ".mdown", ".mkd"}
+
+        ''' <summary>ログの詳細度（04 §12。Info か Debug）。</summary>
+        Public Property LogLevel As LogLevel = LogLevel.Info
+
+        ''' <summary>この版が知らない項目（そのまま書き戻す）。</summary>
+        <JsonExtensionData>
+        Public Property Unknown As IDictionary(Of String, JToken)
+
+        ''' <summary>
+        ''' 拡張子を小文字・先頭に「.」の形にそろえ、空の要素と重複を除く。すべて空なら既定値に戻す。
+        ''' ログの詳細度は Info と Debug だけを使う（それ以外なら Info）。
+        ''' </summary>
+        Public Sub Normalize()
+            Dim extensions As New List(Of String)()
+            If MarkdownExtensions IsNot Nothing Then
+                For Each extension As String In MarkdownExtensions
+                    If String.IsNullOrWhiteSpace(extension) Then Continue For
+                    Dim normalized As String = extension.Trim().ToLowerInvariant()
+                    If Not normalized.StartsWith(".", StringComparison.Ordinal) Then normalized = "." & normalized
+                    If Not extensions.Contains(normalized) Then extensions.Add(normalized)
+                Next
+            End If
+            MarkdownExtensions = If(extensions.Count = 0, New GeneralSettings().MarkdownExtensions, extensions)
+            If LogLevel <> LogLevel.Info AndAlso LogLevel <> LogLevel.Debug Then LogLevel = LogLevel.Info
+        End Sub
+
+    End Class
+
+    ''' <summary>索引の設定（02 §2）。</summary>
+    Public NotInheritable Class IndexingSettings
+
+        ''' <summary>索引のルート（02 §2.2。M1-34）。包含関係にあるものは、内側がサブルートになる（<see cref="RootLayout"/>）。</summary>
+        Public Property Roots As New List(Of IndexRoot)()
+
+        ''' <summary>利用者が足した除外ルール（02 §2.3。推奨プリセットは <see cref="RulePresets"/> に持ち、ここには入れない）。</summary>
+        Public Property Rules As New List(Of ExclusionRule)()
+
+        ''' <summary>推奨プリセットのうち、OFF にしたカテゴリの ID（<see cref="PresetCategory.Id"/>。M1-33）。</summary>
+        Public Property DisabledPresetCategories As New List(Of String)()
+
+        ''' <summary>
+        ''' 推奨プリセットのうち、OFF にした項目の ID（<see cref="PresetRule.Id"/>）。ここにない項目は ON（アプリの更新で足された項目も ON になる）。
+        ''' 知らない ID（なくなった項目や、新しい版の項目）も、そのまま残す。
+        ''' </summary>
+        Public Property DisabledPresets As New List(Of String)()
+
+        ''' <summary>
+        ''' 初回セットアップを終えた（「後で」で閉じたときも。02 §2.2、M1-103）。設定ウィンドウでルートを足したときも終えたものとする（M1-100）。
+        ''' </summary>
+        Public Property SetupCompleted As Boolean
+
+        ''' <summary>
+        ''' 初回セットアップの前（終えた印がなく、ルートが 0 件）。この間は、索引のサービスがルートの項目を消さない（04 §4.6、M1-99a。ルートが 0 件の
+        ''' 既定値で、残っている索引を消さないため。設定が壊れていた起動の後に既定値を保存したときも、次の起動でここに当たる）。
+        ''' </summary>
+        <JsonIgnore>
+        Public ReadOnly Property NeedsSetup As Boolean
+            Get
+                Return Not SetupCompleted AndAlso (Roots Is Nothing OrElse Roots.Count = 0)
+            End Get
+        End Property
+
+        ''' <summary>この版が知らない項目（そのまま書き戻す）。</summary>
+        <JsonExtensionData>
+        Public Property Unknown As IDictionary(Of String, JToken)
+
+        Public Function IsPresetCategoryEnabled(categoryId As String) As Boolean
+            Return DisabledPresetCategories Is Nothing OrElse Not DisabledPresetCategories.Contains(categoryId)
+        End Function
+
+        ''' <summary>カテゴリを ON／OFF する。カテゴリの中の項目ごとの ON／OFF はそのまま残る（カテゴリを ON に戻すと、元の状態に戻る）。</summary>
+        Public Sub SetPresetCategoryEnabled(categoryId As String, enabled As Boolean)
+            If DisabledPresetCategories Is Nothing Then DisabledPresetCategories = New List(Of String)()
+            SetDisabled(DisabledPresetCategories, categoryId, Not enabled)
+        End Sub
+
+        ''' <summary>項目そのものが ON か（カテゴリの ON／OFF は見ない）。</summary>
+        Public Function IsPresetEnabled(presetId As String) As Boolean
+            Return DisabledPresets Is Nothing OrElse Not DisabledPresets.Contains(presetId)
+        End Function
+
+        Public Sub SetPresetEnabled(presetId As String, enabled As Boolean)
+            If DisabledPresets Is Nothing Then DisabledPresets = New List(Of String)()
+            SetDisabled(DisabledPresets, presetId, Not enabled)
+        End Sub
+
+        ''' <summary>推奨設定に戻す（プリセットをすべて ON にする。利用者が足したルールはそのまま。02 §2.3）。</summary>
+        Public Sub ResetPresets()
+            DisabledPresetCategories = New List(Of String)()
+            DisabledPresets = New List(Of String)()
+        End Sub
+
+        ''' <summary>
+        ''' 空の要素（null）を除く。使えないルール（書き方が正しくない・名前で指定した例外・知らない種類など。<see cref="ExclusionRule.IsValid"/>）は
+        ''' 捨てずに残す（手で書いたルールを、次の保存で消さないため）。判定のとき（M1-30）に記録して飛ばす。
+        ''' OFF にしたプリセットの ID は、空の要素と重複を除き、前後の空白を取る。
+        ''' ルートは空の要素を除き、パスをそろえた形にする（使えないパスは、手で書いたものを消さないよう、そのまま残す）。
+        ''' </summary>
+        Public Sub Normalize()
+            If Roots Is Nothing Then Roots = New List(Of IndexRoot)()
+            Roots.RemoveAll(Function(root) root Is Nothing)
+            For Each root As IndexRoot In Roots
+                root.Normalize()
+                Dim path As String = RootPath.Normalize(root.Path)
+                If path IsNot Nothing Then root.Path = path
+            Next
+            If Rules Is Nothing Then Rules = New List(Of ExclusionRule)()
+            Rules.RemoveAll(Function(rule) rule Is Nothing)
+            DisabledPresetCategories = CleanIds(DisabledPresetCategories)
+            DisabledPresets = CleanIds(DisabledPresets)
+        End Sub
+
+        Private Shared Sub SetDisabled(ids As List(Of String), id As String, disabled As Boolean)
+            If String.IsNullOrWhiteSpace(id) Then Throw New ArgumentException("ID が空です。", NameOf(id))
+            Dim trimmed As String = id.Trim()
+            ids.RemoveAll(Function(item) item = trimmed)
+            If disabled Then ids.Add(trimmed)
+        End Sub
+
+        Private Shared Function CleanIds(ids As List(Of String)) As List(Of String)
+            Dim result As New List(Of String)()
+            If ids Is Nothing Then Return result
+            For Each id As String In ids
+                If String.IsNullOrWhiteSpace(id) Then Continue For
+                Dim trimmed As String = id.Trim()
+                If Not result.Contains(trimmed) Then result.Add(trimmed)
+            Next
+            Return result
+        End Function
+
+    End Class
+
+    ''' <summary>検索の設定（02 §3、§10）。</summary>
+    Public NotInheritable Class SearchSettings
+
+        ''' <summary>ひらがなとカタカナを区別しない（02 §3.5。既定 ON）。変えたら名前の索引を作り直す（04 §4.2）。</summary>
+        Public Property UnifyKana As Boolean = True
+
+        ''' <summary>
+        ''' 最後に使った検索モード（02 §3.2 の「前回のモード」。M1-84b）。すべてのウィンドウで共通。設定ファイルには名前で書き、知らない名前
+        ''' （新しい版で足したモードなど）は「すべて」として扱う（名前はそのまま書き戻す）。起動時のモードを固定にする設定は M3-35 で足す。
+        ''' </summary>
+        <JsonIgnore>
+        Public Property LastMode As Search.SearchMode
+            Get
+                If String.IsNullOrWhiteSpace(LastModeName) Then Return Search.SearchMode.All
+                For Each candidate As String In [Enum].GetNames(GetType(Search.SearchMode))
+                    If String.Equals(candidate, LastModeName.Trim(), StringComparison.OrdinalIgnoreCase) Then
+                        Return DirectCast([Enum].Parse(GetType(Search.SearchMode), candidate), Search.SearchMode)
+                    End If
+                Next
+                Return Search.SearchMode.All
+            End Get
+            Set(value As Search.SearchMode)
+                LastModeName = value.ToString()
+            End Set
+        End Property
+
+        <JsonProperty("LastMode", NullValueHandling:=NullValueHandling.Ignore)>
+        Private Property LastModeName As String
+
+        ''' <summary>この版が知らない項目（そのまま書き戻す）。</summary>
+        <JsonExtensionData>
+        Public Property Unknown As IDictionary(Of String, JToken)
+
+    End Class
+
+    ''' <summary>エクスプローラウィンドウの設定（02 §5）。すべてのウィンドウで共通。</summary>
+    Public NotInheritable Class ExplorerSettings
+
+        ''' <summary>隠し・システムの項目を一覧に出す（02 §5.2、Ctrl+H。M1-21）。既定は出さない（標準エクスプローラと同じ）。</summary>
+        Public Property ShowHidden As Boolean
+
+        ''' <summary>
+        ''' サイドバーの「よく使う」に出す種類（02 §4.3 の「すべて／フォルダ／ファイル」。M1-96）。設定ファイルには名前で書き、知らない名前は「すべて」として扱って、
+        ''' 名前はそのまま書き戻す。
+        ''' </summary>
+        <JsonIgnore>
+        Public Property FrequentKind As QuickAccess.UsageKind
+            Get
+                If String.IsNullOrWhiteSpace(FrequentKindName) Then Return QuickAccess.UsageKind.All
+                For Each candidate As String In [Enum].GetNames(GetType(QuickAccess.UsageKind))
+                    If String.Equals(candidate, FrequentKindName.Trim(), StringComparison.OrdinalIgnoreCase) Then
+                        Return DirectCast([Enum].Parse(GetType(QuickAccess.UsageKind), candidate), QuickAccess.UsageKind)
+                    End If
+                Next
+                Return QuickAccess.UsageKind.All
+            End Get
+            Set(value As QuickAccess.UsageKind)
+                FrequentKindName = value.ToString()
+            End Set
+        End Property
+
+        <JsonProperty("FrequentKind", NullValueHandling:=NullValueHandling.Ignore)>
+        Private Property FrequentKindName As String
+
+        ''' <summary>最後に閉じたウィンドウの位置と大きさ（M1-25。次に最初のウィンドウを開くときに使う）。Nothing なら OS の既定の位置。</summary>
+        Public Property Window As WindowPlacement
+
+        ''' <summary>サイドバーの幅（96 DPI での値。M1-01b・M1-25）。0 ならデザイナの既定。</summary>
+        Public Property SidebarWidth As Integer
+
+        ''' <summary>プレビューの幅（96 DPI での値）。0 ならデザイナの既定。</summary>
+        Public Property PreviewWidth As Integer
+
+        ''' <summary>一覧の列の幅（96 DPI での値。名前・更新日時・種類・サイズの順）。空ならデザイナの既定。</summary>
+        Public Property ColumnWidths As New List(Of Integer)()
+
+        ''' <summary>最後に閉じたウィンドウで表示していたフォルダ（M1-25a。引数なしで起動したときに開く。02 §1）。Nothing なら %USERPROFILE%。</summary>
+        Public Property LastFolder As String
+
+        ''' <summary>この版が知らない項目（そのまま書き戻す）。</summary>
+        <JsonExtensionData>
+        Public Property Unknown As IDictionary(Of String, JToken)
+
+        ''' <summary>
+        ''' 使えない値を既定に戻す（手で編集されたファイルでも、画面が壊れないように）。小さすぎる配置は捨て、幅は負なら既定、
+        ''' 列の幅は 1 つでも正でなければ全体を既定に戻す（列の数が合わないときは、使う側で既定にする）。
+        ''' </summary>
+        Public Sub Normalize()
+            If Window IsNot Nothing AndAlso (Window.Width < WindowPlacement.MinimumWidth OrElse Window.Height < WindowPlacement.MinimumHeight) Then Window = Nothing
+            If SidebarWidth < 0 Then SidebarWidth = 0
+            If PreviewWidth < 0 Then PreviewWidth = 0
+            If ColumnWidths Is Nothing OrElse ColumnWidths.Any(Function(width) width <= 0) Then ColumnWidths = New List(Of Integer)()
+            If String.IsNullOrWhiteSpace(LastFolder) Then LastFolder = Nothing
+        End Sub
+
+    End Class
+
+End Namespace

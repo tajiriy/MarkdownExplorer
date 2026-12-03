@@ -1,0 +1,372 @@
+﻿Imports System.Threading
+Imports MarkdownExplorer.Core.FileSystem
+Imports MarkdownExplorer.Core.Index
+Imports MarkdownExplorer.Core.QuickAccess
+
+Namespace Search
+
+    ''' <summary>一覧の行の種類（M1-86）。</summary>
+    Public Enum SearchRowKind
+        ''' <summary>項目（開ける行）。</summary>
+        Item
+        ''' <summary>欄の見出し（候補表示の「よく使う」「最近使った」など。開けない）。</summary>
+        Header
+    End Enum
+
+    ''' <summary>行の場所の状態（M1-86。候補表示では、索引にない場所の有無を UI スレッドの外で確かめる）。</summary>
+    Public Enum SearchRowStatus
+        ''' <summary>ある（索引にある、または確かめてあった）。</summary>
+        Normal
+        ''' <summary>索引になく、まだ確かめていない。</summary>
+        NotIndexed
+        ''' <summary>見つからない（移動・削除された。リンク切れ）。</summary>
+        Missing
+        ''' <summary>つながらない（ネットワークの切断・時間切れ・アクセス拒否など）。</summary>
+        Unavailable
+        ''' <summary>索引にあるが、そのルートが未接続（グレー表示する。大きさ・更新日時は索引のもの。02 §2.7、M1-90）。</summary>
+        RootUnavailable
+    End Enum
+
+    ''' <summary>
+    ''' 検索結果の 1 行（表示用。02 §3.8、M1-85）。索引の読み取りのロックの中で作り、ロックの外では索引の番号を使わずにこれだけで表示する。
+    ''' </summary>
+    Public NotInheritable Class SearchResultRow
+
+        Friend Sub New(fullPath As String, name As String, location As String, flags As EntryFlags, rootId As UShort, size As Long, lastWriteTimeUtc As DateTime,
+                       quality As MatchQuality, nameHighlights As IReadOnlyList(Of TextRange), [alias] As String, aliasHighlights As IReadOnlyList(Of TextRange),
+                       Optional kind As SearchRowKind = SearchRowKind.Item, Optional status As SearchRowStatus = SearchRowStatus.Normal)
+            Me.Kind = kind
+            Me.Status = status
+            Me.FullPath = fullPath
+            Me.Name = name
+            Me.Location = location
+            Me.Flags = flags
+            Me.RootId = rootId
+            Me.Size = size
+            Me.LastWriteTimeUtc = lastWriteTimeUtc
+            Me.Quality = quality
+            Me.NameHighlights = nameHighlights
+            Me.Alias = [alias]
+            Me.AliasHighlights = aliasHighlights
+        End Sub
+
+        ''' <summary>欄の見出し（name に見出しの文字。開けない）。</summary>
+        Public Shared Function Header(title As String) As SearchResultRow
+            If title Is Nothing Then Throw New ArgumentNullException(NameOf(title))
+            Return New SearchResultRow("", title, "", EntryFlags.None, 0US, 0, DateTime.MinValue, MatchQuality.None,
+                                       Array.Empty(Of TextRange)(), Nothing, Array.Empty(Of TextRange)(), SearchRowKind.Header)
+        End Function
+
+        ''' <summary>
+        ''' 索引にない場所の行（候補表示で、索引の外の場所や、索引から消えた場所。M1-86）。名前と場所はパスから作る。大きさ・更新日時は、
+        ''' 確かめたときに分かったもの（分からなければ 0・<see cref="DateTime.MinValue"/>）。
+        ''' </summary>
+        Public Shared Function ForPath(fullPath As String, isFolder As Boolean, status As SearchRowStatus, Optional size As Long = 0,
+                                       Optional lastWriteTimeUtc As DateTime = Nothing) As SearchResultRow
+            If String.IsNullOrEmpty(fullPath) Then Throw New ArgumentException("パスが空です。", NameOf(fullPath))
+            Dim trimmed As String = If(fullPath.Length > 3, fullPath.TrimEnd("\"c), fullPath)
+            Dim cut As Integer = trimmed.LastIndexOf("\"c)
+            Dim name As String = trimmed
+            Dim location As String = ""
+            ' ドライブの直下（C:\）と共有（\\server\share）は、それ自体が名前
+            If cut > 0 AndAlso Not (trimmed.StartsWith("\\", StringComparison.Ordinal) AndAlso trimmed.IndexOf("\"c, 2) = cut) AndAlso cut < trimmed.Length - 1 Then
+                name = trimmed.Substring(cut + 1)
+                location = trimmed.Substring(0, cut)
+                If location.Length = 2 AndAlso location(1) = ":"c Then location &= "\"
+            End If
+            Return New SearchResultRow(fullPath, name, location, If(isFolder, EntryFlags.Directory, EntryFlags.None), 0US, size,
+                                       If(lastWriteTimeUtc = Nothing, DateTime.MinValue, lastWriteTimeUtc), MatchQuality.None,
+                                       Array.Empty(Of TextRange)(), Nothing, Array.Empty(Of TextRange)(), SearchRowKind.Item, status)
+        End Function
+
+        ''' <summary>
+        ''' 確かめて見つかった場所の行（候補表示で、索引にない場所の有無を確かめたとき。M1 のレビュー）。属性（クラウドのみ・隠しなど）・大きさ・
+        ''' 更新日時は、読んだ項目のもの。名前と場所はパスから作る（<see cref="ForPath"/> と同じ）。
+        ''' </summary>
+        Public Shared Function ForEntry(fullPath As String, entry As FileEntry) As SearchResultRow
+            If entry Is Nothing Then Throw New ArgumentNullException(NameOf(entry))
+            Dim row As SearchResultRow = ForPath(fullPath, entry.IsDirectory, SearchRowStatus.Normal, entry.Size, entry.LastWriteTimeUtc)
+            Return New SearchResultRow(row.FullPath, row.Name, row.Location, RootScanner.FlagsOf(entry), 0US, row.Size, row.LastWriteTimeUtc, MatchQuality.None,
+                                       Array.Empty(Of TextRange)(), Nothing, Array.Empty(Of TextRange)(), SearchRowKind.Item, SearchRowStatus.Normal)
+        End Function
+
+        ''' <summary>
+        ''' アイコンのキー（<see cref="IconKey.ForName"/>。Nothing なら、ファイルごとのアイコンを取る）。ファイルごとのアイコンは、ファイルに触れるので、
+        ''' 状態を確かめた行（<see cref="SearchRowStatus.Normal"/>）で、クラウドのみでないものに限る（04 §9。確かめていない・見つからない・
+        ''' つながらない場所は拡張子のアイコンにする。止まった NAS でアイコンのスレッドを待たせず、クラウドのみかの判定を通らない場所に触れない）。
+        ''' </summary>
+        Public ReadOnly Property ShellIconKey As String
+            Get
+                Dim avoidFile As Boolean = (Flags And EntryFlags.CloudOnly) <> 0 OrElse Status <> SearchRowStatus.Normal
+                Return IconKey.ForName(Name, IsFolder, avoidFile)
+            End Get
+        End Property
+
+        ''' <summary>行の種類（項目か、欄の見出しか）。</summary>
+        Public ReadOnly Property Kind As SearchRowKind
+
+        ''' <summary>場所の状態（索引にある・ない、見つからない、つながらない）。</summary>
+        Public ReadOnly Property Status As SearchRowStatus
+
+        ''' <summary>表示用のフルパス（開くときに使う）。</summary>
+        Public ReadOnly Property FullPath As String
+
+        ''' <summary>
+        ''' 名前。ルートのフォルダは、ルートのパスの最後の部分（ドライブの直下・共有はパス全体。<see cref="RootName"/>。07 §1 #47）。
+        ''' </summary>
+        Public ReadOnly Property Name As String
+
+        ''' <summary>場所（親のフォルダの表示用のフルパス。ルートのフォルダは、ルートのパスの名前より前の部分。ドライブの直下・共有は空）。</summary>
+        Public ReadOnly Property Location As String
+
+        Public ReadOnly Property Flags As EntryFlags
+        Public ReadOnly Property RootId As UShort
+
+        ''' <summary>フォルダか。</summary>
+        Public ReadOnly Property IsFolder As Boolean
+            Get
+                Return (Flags And EntryFlags.Directory) <> 0
+            End Get
+        End Property
+
+        ''' <summary>大きさ（バイト。フォルダは 0）。</summary>
+        Public ReadOnly Property Size As Long
+
+        ''' <summary>更新日時（UTC。分からなければ <see cref="DateTime.MinValue"/>）。</summary>
+        Public ReadOnly Property LastWriteTimeUtc As DateTime
+
+        ''' <summary>一致の質。</summary>
+        Public ReadOnly Property Quality As MatchQuality
+
+        ''' <summary>名前の中の、強調する範囲（<see cref="Name"/> の中の位置。始まりの順で、重ならない）。</summary>
+        Public ReadOnly Property NameHighlights As IReadOnlyList(Of TextRange)
+
+        ''' <summary>ピンの別名に一致した語があれば、その別名（名前の後ろに添える。02 §3.8。なければ Nothing）。</summary>
+        Public ReadOnly Property [Alias] As String
+
+        ''' <summary>別名の中の、強調する範囲（別名がなければ空）。</summary>
+        Public ReadOnly Property AliasHighlights As IReadOnlyList(Of TextRange)
+
+    End Class
+
+    ''' <summary>検索結果を表示用の行にする（02 §3.8、M1-85）。</summary>
+    Public NotInheritable Class SearchResultRows
+
+        Private Sub New()
+        End Sub
+
+        ''' <summary>DateTime で表せる最後の FILETIME（これより後の値は、壊れた更新日時として「分からない」にする）。</summary>
+        Private Shared ReadOnly MaxFileTime As Long = DateTime.MaxValue.ToFileTimeUtc()
+
+        ''' <summary>
+        ''' result の上位（<see cref="NameSearchResult.Top"/>。並べた順）を、表示用の行にする。検索したのと同じ読み取りのロックの中で呼ぶ。
+        ''' 一致箇所の強調は <see cref="MatchHighlighter"/>。quickAccess（検索に使った利用実績・ピンの写し）があれば、ピンの別名に語が一致した行に別名を添える。
+        ''' unavailableRoots（未接続のルートの番号。<see cref="IndexService.GetUnavailableRootIds"/>）のルートの項目は <see cref="SearchRowStatus.RootUnavailable"/>（M1-90）。
+        ''' </summary>
+        Public Shared Function Create(index As NameIndex, result As NameSearchResult, query As SearchQuery, Optional quickAccess As QuickAccessSnapshot = Nothing,
+                                      Optional cancellationToken As CancellationToken = Nothing,
+                                      Optional unavailableRoots As ICollection(Of UShort) = Nothing) As List(Of SearchResultRow)
+            If index Is Nothing Then Throw New ArgumentNullException(NameOf(index))
+            If result Is Nothing Then Throw New ArgumentNullException(NameOf(result))
+            If query Is Nothing Then Throw New ArgumentNullException(NameOf(query))
+            Dim highlighter As New MatchHighlighter(query, index.Normalizer)
+            Dim aliases As Dictionary(Of Integer, List(Of String)) = If(highlighter.HasNameTerms, AliasesOf(index, quickAccess), Nothing)
+            Dim rows As New List(Of SearchResultRow)(result.Top.Count)
+            For i As Integer = 0 To result.Top.Count - 1
+                If (i And 255) = 0 Then cancellationToken.ThrowIfCancellationRequested()
+                Dim hit As SearchHit = result.Top(i)
+                Dim entry As Integer = hit.EntryIndex
+                Dim fullPath As String = index.GetFullPath(entry)
+                Dim name As String = Nothing
+                Dim location As String = Nothing
+                ' ルートは、索引の名前（ルートのパス）の最後の部分を名前、その前を場所にする。ほかは、フルパスから名前（と区切り）を除いたものが場所
+                SplitName(index, entry, fullPath, name, location)
+                Dim flags As EntryFlags = index.GetFlags(entry)
+                Dim isFile As Boolean = (flags And EntryFlags.Directory) = 0
+                Dim lastWrite As Long = index.GetLastWriteTime(entry)
+                Dim [alias] As String = Nothing
+                Dim aliasHighlights As IReadOnlyList(Of TextRange) = Array.Empty(Of TextRange)()
+                Dim candidates As List(Of String) = Nothing
+                If aliases IsNot Nothing AndAlso aliases.TryGetValue(entry, candidates) Then
+                    For Each candidate As String In candidates
+                        Dim found As IReadOnlyList(Of TextRange) = highlighter.HighlightTerms(candidate)
+                        If found.Count > 0 Then
+                            [alias] = candidate
+                            aliasHighlights = found
+                            Exit For
+                        End If
+                    Next
+                End If
+                Dim rootId As UShort = index.GetRootId(entry)
+                rows.Add(New SearchResultRow(fullPath, name, location, flags, rootId, index.GetSize(entry),
+                                             If(lastWrite > 0 AndAlso lastWrite <= MaxFileTime, DateTime.FromFileTimeUtc(lastWrite), DateTime.MinValue), hit.Quality,
+                                             highlighter.Highlight(name, isFile), [alias], aliasHighlights, SearchRowKind.Item, StatusOf(rootId, unavailableRoots)))
+            Next
+            Return rows
+        End Function
+
+        ''' <summary>
+        ''' 候補表示の場所（M1-86）を、表示用の行にする（読み取りのロックの中で呼ぶ）。索引にある場所は索引の大きさ・更新日時で、ない場所は
+        ''' <see cref="SearchRowStatus.NotIndexed"/> の行にする（有無は、呼び出し側が UI スレッドの外で確かめる）。並びは candidates のまま。
+        ''' unavailableRoots のルートの項目は <see cref="SearchRowStatus.RootUnavailable"/>（M1-90）。
+        ''' </summary>
+        Public Shared Function FromCandidates(index As NameIndex, candidates As IEnumerable(Of CandidatePath),
+                                              Optional unavailableRoots As ICollection(Of UShort) = Nothing) As List(Of SearchResultRow)
+            If candidates Is Nothing Then Throw New ArgumentNullException(NameOf(candidates))
+            Dim rows As New List(Of SearchResultRow)()
+            For Each candidate As CandidatePath In candidates
+                Dim found As Integer = If(index Is Nothing, -1, index.FindPath(candidate.Path))
+                If found < 0 OrElse index.IsDeleted(found) Then
+                    rows.Add(SearchResultRow.ForPath(candidate.Path, candidate.IsFolder, SearchRowStatus.NotIndexed))
+                    Continue For
+                End If
+                Dim fullPath As String = index.GetFullPath(found)
+                Dim name As String = Nothing
+                Dim location As String = Nothing
+                SplitName(index, found, fullPath, name, location)
+                Dim lastWrite As Long = index.GetLastWriteTime(found)
+                Dim rootId As UShort = index.GetRootId(found)
+                rows.Add(New SearchResultRow(fullPath, name, location, index.GetFlags(found), rootId, index.GetSize(found),
+                                             If(lastWrite > 0 AndAlso lastWrite <= MaxFileTime, DateTime.FromFileTimeUtc(lastWrite), DateTime.MinValue),
+                                             MatchQuality.None, Array.Empty(Of TextRange)(), Nothing, Array.Empty(Of TextRange)(), SearchRowKind.Item,
+                                             StatusOf(rootId, unavailableRoots)))
+            Next
+            Return rows
+        End Function
+
+        ''' <summary>索引にある項目の状態（ルートが未接続なら RootUnavailable）。</summary>
+        Private Shared Function StatusOf(rootId As UShort, unavailableRoots As ICollection(Of UShort)) As SearchRowStatus
+            Return If(unavailableRoots IsNot Nothing AndAlso unavailableRoots.Contains(rootId), SearchRowStatus.RootUnavailable, SearchRowStatus.Normal)
+        End Function
+
+        ''' <summary>項目の名前と場所（ルートのフォルダは、ルートのパスの最後の部分と、その前。表示と同じ規則）。</summary>
+        Private Shared Sub SplitName(index As NameIndex, entry As Integer, fullPath As String, ByRef name As String, ByRef location As String)
+            Dim parent As Integer = index.GetParent(entry)
+            If parent < 0 Then
+                Dim chars As Char() = fullPath.ToCharArray()
+                Dim nameStart As Integer = RootName.NameStart(chars, 0, chars.Length)
+                name = fullPath.Substring(nameStart)
+                location = If(nameStart = 0, "", fullPath.Substring(0, nameStart).TrimEnd("\"c))
+                If location.Length = 2 AndAlso location(1) = ":"c Then location &= "\"
+            Else
+                name = index.GetName(entry)
+                Dim cut As Integer = fullPath.Length - name.Length - If(index.EndsWithSeparator(parent), 0, 1)
+                location = If(cut > 0, fullPath.Substring(0, cut), index.GetFullPath(parent))
+            End If
+        End Sub
+
+        ''' <summary>ピンの別名（表示用の元の表記）を、項目の番号ごとに引く（別名つきのピンだけ。索引にない・削除済みは除く）。</summary>
+        Private Shared Function AliasesOf(index As NameIndex, quickAccess As QuickAccessSnapshot) As Dictionary(Of Integer, List(Of String))
+            Dim aliases As New Dictionary(Of Integer, List(Of String))()
+            If quickAccess Is Nothing Then Return aliases
+            For Each pin As QuickAccessEntry In quickAccess.Entries.Values
+                If Not pin.IsPinned OrElse String.IsNullOrWhiteSpace(pin.Alias) Then Continue For
+                Dim found As Integer = index.FindPath(pin.Path)
+                If found < 0 OrElse index.IsDeleted(found) Then Continue For
+                Dim list As List(Of String) = Nothing
+                If Not aliases.TryGetValue(found, list) Then
+                    list = New List(Of String)()
+                    aliases(found) = list
+                End If
+                list.Add(pin.Alias)
+            Next
+            Return aliases
+        End Function
+
+    End Class
+
+    ''' <summary>
+    ''' 一致箇所の強調（02 §3.8、03 §1.2、M1-85。07 §1 #73）。名前に当てる語（除外でない名前の語。OR の中のものも）の現れる所をすべてと、
+    ''' <c>ext:</c> の拡張子（ファイルの名前の末尾の「. + 拡張子」）を強調する。パスを含む語・ワイルドカード・除外の語は強調しない
+    ''' （一致した場所が名前の中にあるとは限らないため）。照合と同じ正規化をかけて探し、元の表記の位置に戻す（<see cref="TextNormalizer.NormalizeWithMap"/>）。
+    ''' 作った後は状態を変えないので、複数のスレッドから使ってよい。
+    ''' </summary>
+    Public NotInheritable Class MatchHighlighter
+
+        Private ReadOnly _normalizer As TextNormalizer
+        Private ReadOnly _terms As String()
+        Private ReadOnly _extensions As String()
+
+        Public Sub New(query As SearchQuery, normalizer As TextNormalizer)
+            If query Is Nothing Then Throw New ArgumentNullException(NameOf(query))
+            If normalizer Is Nothing Then Throw New ArgumentNullException(NameOf(normalizer))
+            _normalizer = normalizer
+            Dim terms As New List(Of String)()
+            Dim extensions As New List(Of String)()
+            For Each term As QueryTerm In query.Terms
+                If term.Negated Then Continue For
+                Select Case term.Kind
+                    Case TermKind.Name
+                        Dim normalized As String = normalizer.Normalize(term.Argument)
+                        If normalized.Length > 0 AndAlso Not terms.Contains(normalized) Then terms.Add(normalized)
+                    Case TermKind.Extension
+                        For Each extension As String In term.Extensions
+                            Dim normalized As String = normalizer.Normalize(extension).TrimStart("."c)
+                            If normalized.Length > 0 AndAlso Not extensions.Contains(normalized) Then extensions.Add(normalized)
+                        Next
+                End Select
+            Next
+            _terms = terms.ToArray()
+            _extensions = extensions.ToArray()
+        End Sub
+
+        ''' <summary>名前に当てる語があるか（なければ、別名を添えることもない）。</summary>
+        Public ReadOnly Property HasNameTerms As Boolean
+            Get
+                Return _terms.Length > 0
+            End Get
+        End Property
+
+        ''' <summary>名前の中の強調する範囲（名前の語と、ファイルなら <c>ext:</c> の拡張子）。</summary>
+        Public Function Highlight(name As String, isFile As Boolean) As IReadOnlyList(Of TextRange)
+            Return Find(name, If(isFile, _extensions, Array.Empty(Of String)()))
+        End Function
+
+        ''' <summary>text（ピンの別名など）の中の、名前の語の現れる範囲。</summary>
+        Public Function HighlightTerms(text As String) As IReadOnlyList(Of TextRange)
+            Return Find(text, Array.Empty(Of String)())
+        End Function
+
+        Private Function Find(text As String, extensions As String()) As IReadOnlyList(Of TextRange)
+            If String.IsNullOrEmpty(text) OrElse (_terms.Length = 0 AndAlso extensions.Length = 0) Then Return Array.Empty(Of TextRange)()
+            Dim normalized As NormalizedText = _normalizer.NormalizeWithMap(text)
+            Dim ranges As New List(Of TextRange)()
+            For Each term As String In _terms
+                Dim position As Integer = normalized.Text.IndexOf(term, StringComparison.Ordinal)
+                While position >= 0
+                    ranges.Add(normalized.ToOriginalRange(position, term.Length))
+                    position = normalized.Text.IndexOf(term, position + term.Length, StringComparison.Ordinal)
+                End While
+            Next
+            For Each extension As String In extensions
+                Dim suffix As String = "." & extension
+                If normalized.Text.Length > suffix.Length AndAlso normalized.Text.EndsWith(suffix, StringComparison.Ordinal) Then
+                    ranges.Add(normalized.ToOriginalRange(normalized.Text.Length - suffix.Length, suffix.Length))
+                End If
+            Next
+            Return Merge(ranges)
+        End Function
+
+        ''' <summary>範囲を始まりの順に並べ、重なる・接するものをつなぐ。</summary>
+        Private Shared Function Merge(ranges As List(Of TextRange)) As IReadOnlyList(Of TextRange)
+            If ranges.Count = 0 Then Return Array.Empty(Of TextRange)()
+            ranges.Sort(Function(x, y) x.Start.CompareTo(y.Start))
+            Dim merged As New List(Of TextRange)()
+            Dim start As Integer = ranges(0).Start
+            Dim [end] As Integer = ranges(0).Start + ranges(0).Length
+            For i As Integer = 1 To ranges.Count - 1
+                If ranges(i).Start <= [end] Then
+                    [end] = Math.Max([end], ranges(i).Start + ranges(i).Length)
+                Else
+                    merged.Add(New TextRange(start, [end] - start))
+                    start = ranges(i).Start
+                    [end] = ranges(i).Start + ranges(i).Length
+                End If
+            Next
+            merged.Add(New TextRange(start, [end] - start))
+            Return merged
+        End Function
+
+    End Class
+
+End Namespace

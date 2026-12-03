@@ -1,0 +1,57 @@
+﻿Imports System.Globalization
+Imports System.Threading
+
+Namespace FileSystem
+
+    ''' <summary>フォルダの中身（一覧に出す順に並べたもの）。</summary>
+    Public NotInheritable Class FolderContents
+
+        Public Sub New(path As String, entries As IReadOnlyList(Of FileEntry))
+            Me.Path = path
+            Me.Entries = entries
+        End Sub
+
+        ''' <summary>フォルダのパス。</summary>
+        Public ReadOnly Property Path As String
+
+        ''' <summary>項目（一覧に出す順。<see cref="Load"/> の直後は、フォルダが先で、それぞれ名前の順）。</summary>
+        Public ReadOnly Property Entries As IReadOnlyList(Of FileEntry)
+
+        ''' <summary>
+        ''' path の中身を読んで並べる（M1-11）。UI スレッドから呼ばない（列挙は止まることがある）。
+        ''' includeHidden が False なら、隠し・システムの項目を除く（標準エクスプローラの既定と同じ。切り替えは M1-21）。
+        ''' 並び順は、フォルダが先で、名前の順（数字は数として比べる。<see cref="FolderSort"/>）。
+        ''' </summary>
+        Public Shared Function Load(enumerator As IDirectoryEnumerator, path As String, includeHidden As Boolean, cancellationToken As CancellationToken) As FolderContents
+            If enumerator Is Nothing Then Throw New ArgumentNullException(NameOf(enumerator))
+            Dim entries As New List(Of FileEntry)()
+            For Each entry As FileEntry In enumerator.Enumerate(path, cancellationToken)
+                If Not includeHidden AndAlso (entry.IsHidden OrElse entry.IsSystem) Then Continue For
+                entries.Add(entry)
+            Next
+            cancellationToken.ThrowIfCancellationRequested()
+            entries.Sort(FolderSort.CreateComparison(SortColumn.Name, False))
+            Return New FolderContents(path, entries)
+        End Function
+
+        ''' <summary>並べ替えた中身を返す（M1-13。同じフォルダの、項目の順だけが違うもの）。typeName は <see cref="FolderSort.CreateComparison"/> と同じ。</summary>
+        Public Function Sorted(column As SortColumn, descending As Boolean, Optional typeName As Func(Of FileEntry, String) = Nothing) As FolderContents
+            Return New FolderContents(Path, FolderSort.Sort(Entries, column, descending, typeName))
+        End Function
+
+        ''' <summary>ファイルの大きさを、標準エクスプローラと同じく KB 単位（切り上げ、桁区切り付き）で表す。フォルダは空にする。</summary>
+        Public Shared Function FormatSize(entry As FileEntry) As String
+            If entry Is Nothing Then Throw New ArgumentNullException(NameOf(entry))
+            Return FormatSize(entry.Size, entry.IsDirectory)
+        End Function
+
+        ''' <summary>大きさの表示（<see cref="FormatSize(FileEntry)"/> と同じ。検索結果の行など。M1-85）。</summary>
+        Public Shared Function FormatSize(size As Long, isDirectory As Boolean) As String
+            If isDirectory Then Return ""
+            Dim kilobytes As Long = (size + 1023) \ 1024
+            Return kilobytes.ToString("#,0", CultureInfo.InvariantCulture) & " KB"
+        End Function
+
+    End Class
+
+End Namespace

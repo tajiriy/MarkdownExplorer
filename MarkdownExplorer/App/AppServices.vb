@@ -1,0 +1,461 @@
+﻿Imports MarkdownExplorer.Core.Index
+Imports MarkdownExplorer.Core.Logging
+Imports MarkdownExplorer.Core.QuickAccess
+Imports MarkdownExplorer.Core.Search
+Imports MarkdownExplorer.Core.Settings
+Imports MarkdownExplorer.Core.Storage
+Imports MarkdownExplorer.Platform
+
+''' <summary>
+''' アプリ全体で 1 つずつ使うもの（保存先、ログ、設定、名前索引、クイックアクセスのデータベース）。起動時に <see cref="Initialize"/>・
+''' <see cref="LoadSettings"/>・<see cref="StartIndex"/>・<see cref="StartQuickAccess"/>、終了時に <see cref="Shutdown"/> を呼ぶ。
+''' </summary>
+Friend NotInheritable Class AppServices
+
+    Private Shared _paths As AppDataPaths
+    Private Shared _log As FileLog
+    Private Shared _settingsStore As SettingsStore
+    Private Shared _settings As New AppSettings()
+    Private Shared _canSaveSettings As Boolean
+    Private Shared _index As IndexService
+
+    ''' <summary>
+    ''' 索引の更新を止めるわけ（ルートの設定が不確かなとき。04 §4.6、M1-99a）。設定ファイルを読めなかった・壊れていて既定値で起動した、設定ファイルが
+    ''' なくルートが 0 件（初回セットアップの前）のとき。それ以外は Nothing。
+    ''' </summary>
+    Private Shared _indexHoldReason As String
+
+    ''' <summary>初回セットアップをまだ出していない（02 §2.2。設定を読めて、終えた印がなく、ルートが 0 件の起動。M1-103）。</summary>
+    Private Shared _setupPending As Boolean
+
+    ''' <summary>設定が壊れていた・読めなかったので、既定値で起動した（ルートの設定が不確か。04 §4.6）。</summary>
+    Private Shared _settingsUncertain As Boolean
+
+    ''' <summary>名前索引のサービス（<see cref="StartIndex"/> の前は Nothing。索引は、読み込みが済むまで <see cref="IndexService.Store"/> が Nothing）。</summary>
+    Friend Shared ReadOnly Property Index As IndexService
+        Get
+            Return _index
+        End Get
+    End Property
+
+    ''' <summary>
+    ''' 名前索引のサービスを始める（04 §4、M1-57）。スナップショットの読み込み・接続の確認・スキャンは、サービスの作業のスレッドで行う
+    ''' （UI スレッドを待たせない）。OS に依存する部分は Platform の実装を渡す。
+    ''' </summary>
+    Friend Shared Sub StartIndex()
+        Try
+            Dim volumes As New StorageVolumes(Log)
+            Dim reader As New FileAttributesReader()
+            Dim service As New IndexService(New IndexServiceOptions With {
+                .Enumerator = New Win32DirectoryEnumerator(),
+                .EntryReader = reader,
+                .AttributesReader = reader,
+                .WatcherFactory = New FileWatcherFactory(),
+                .SnapshotPath = _paths.IndexSnapshotFile,
+                .VolumeOf = AddressOf volumes.VolumeOf,
+                .ParallelismOf = AddressOf volumes.ParallelismOf,
+                .Log = Log})
+            ' 起動 → 検索可能（01 §7.1 の 2 秒。M1-83）を、プロセスの開始から測って記録する（01 §7.1 の始点はプロセスの起動なので、
+            ' このプロセスの中で測り始めた時刻ではなく、OS が記録したプロセスの開始時刻を使う。Loaded は作業のスレッドから 1 回だけ起きる）
+            Dim processStart As DateTime
+            Using current As Process = Process.GetCurrentProcess()
+                processStart = current.StartTime.ToUniversalTime()
+            End Using
+            AddHandler service.Loaded,
+                Sub(sender, e)
+                    Log.Write(LogLevel.Info, String.Format(Globalization.CultureInfo.InvariantCulture, "起動から検索できるまで: {0:F0} ms",
+                                                           (DateTime.UtcNow - processStart).TotalMilliseconds))
+                    WarmUpSearch(service)
+                End Sub
+            service.Start(_settings, _indexHoldReason)
+            _index = service
+        Catch ex As Exception
+            ' 索引がなくても、エクスプローラとビューワは使える。記録して続ける
+            Log.Write(LogLevel.Error, "名前索引のサービスを始められなかった", ex)
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' 索引を読み込んだ後に、検索の処理を裏で 1 回通しておく（最初の検索が JIT の分だけ遅くならないように。01 §7.1 の名前検索の応答。M1-85。
+    ''' 07 §1 #73）。失敗しても、最初の検索が遅くなるだけなので、記録して続ける。
+    ''' </summary>
+    Private Shared Sub WarmUpSearch(service As IndexService)
+        Task.Run(
+            Sub()
+                Try
+                    Dim store As IndexStore = service.Store
+                    If store Is Nothing Then Return
+                    Dim query As SearchQuery = SearchQuery.Parse("a")
+                    store.Read(Function(index As NameIndex) SearchResultRows.Create(index, NameSearcher.Search(index, query, New SearchOptions With {.Limit = 20}), query).Count)
+                Catch ex As Exception
+                    Log.Write(LogLevel.Warning, "検索の処理を前もって通せなかった（最初の検索が少し遅くなるだけ）", ex)
+                End Try
+            End Sub)
+    End Sub
+
+    ''' <summary>クイックアクセスのデータベースを開いた結果（<see cref="StartQuickAccess"/>。M1-73a）。</summary>
+    Friend NotInheritable Class QuickAccessStartup
+
+        Friend Sub New(database As AppDatabase, openResult As AppDatabaseOpenResult, Optional pins As PinStore = Nothing, Optional backups As PinBackups = Nothing,
+                       Optional usage As UsageStore = Nothing, Optional recent As RecentStore = Nothing, Optional ranking As QuickAccessRanking = Nothing)
+            Me.Database = database
+            Me.OpenResult = openResult
+            Me.Pins = pins
+            Me.Backups = backups
+            Me.Usage = usage
+            Me.Recent = recent
+            Me.Ranking = ranking
+        End Sub
+
+        ''' <summary>app.db（開けなかったときは Nothing。その起動ではクイックアクセスを使わない）。</summary>
+        Friend ReadOnly Property Database As AppDatabase
+
+        ''' <summary>
+        ''' 開いた結果（開けなかったときは Nothing）。壊れていて退避して作り直したとき（Recovered）は、バックアップのピンから復元するかを確かめる（M1-77a）。
+        ''' </summary>
+        Friend ReadOnly Property OpenResult As AppDatabaseOpenResult
+
+        ''' <summary>ピンとグループ（開けなかったときは Nothing）。変わるたびに、自動でバックアップする（04 §11、M1-77）。</summary>
+        Friend ReadOnly Property Pins As PinStore
+
+        ''' <summary>ピン・グループの自動バックアップ（開けなかったときは Nothing）。壊れた app.db を作り直したときの復元に使う（M1-77a）。</summary>
+        Friend ReadOnly Property Backups As PinBackups
+
+        ''' <summary>よく使う（開けなかったときは Nothing。M1-74）。</summary>
+        Friend ReadOnly Property Usage As UsageStore
+
+        ''' <summary>最近使った（開けなかったときは Nothing。M1-75）。</summary>
+        Friend ReadOnly Property Recent As RecentStore
+
+        ''' <summary>検索の並びに使う「パス → 利用実績・ピン」の辞書（開けなかったときは Nothing。M1-78）。</summary>
+        Friend ReadOnly Property Ranking As QuickAccessRanking
+
+    End Class
+
+    Private Shared ReadOnly NotStarted As Task(Of QuickAccessStartup) = Task.FromResult(New QuickAccessStartup(Nothing, Nothing))
+    Private Shared _quickAccess As Task(Of QuickAccessStartup) = NotStarted
+
+    ''' <summary>
+    ''' クイックアクセスのデータベースを開き終えたら、その結果を返す Task（<see cref="StartQuickAccess"/> の前は、データベースのない結果）。
+    ''' データベースと、開いた結果（壊れていたかどうか）は、この Task の結果として一緒に受け取る。
+    ''' </summary>
+    Friend Shared ReadOnly Property QuickAccess As Task(Of QuickAccessStartup)
+        Get
+            Return Threading.Volatile.Read(_quickAccess)
+        End Get
+    End Property
+
+    ''' <summary>
+    ''' クイックアクセスのデータベース（app.db）を、UI スレッドの外で開く（04 §11、M1-73a）。なければ作り、壊れていれば退避して空で作り直す。
+    ''' 開けない（使用中・権限がない・新しい版で作られた）ときは記録して、その起動ではクイックアクセスを使わない（ファイルには触らない）。
+    ''' 起動時に 1 回だけ呼ぶ（2 回目以降は何もしない）。
+    ''' </summary>
+    Friend Shared Sub StartQuickAccess()
+        If Threading.Interlocked.Exchange(_quickAccessStarted, 1) <> 0 Then
+            Log.Write(LogLevel.Warning, "クイックアクセスのデータベースを 2 回開こうとした（2 回目は何もしない）")
+            Return
+        End If
+        Dim path As String = _paths.AppDatabaseFile
+        Dim backupsFolder As String = _paths.BackupsFolder
+        Threading.Volatile.Write(_quickAccess, Task.Run(Function() OpenAppDatabase(path, backupsFolder)))
+    End Sub
+
+    Private Shared _quickAccessStarted As Integer
+
+    Private Shared Function OpenAppDatabase(path As String, backupsFolder As String) As QuickAccessStartup
+        Try
+            IO.Directory.CreateDirectory(IO.Path.GetDirectoryName(path))
+            Dim database As New AppDatabase(path)
+            Dim result As AppDatabaseOpenResult = database.InitializeOrRecover()
+            Select Case result.Status
+                Case AppDatabaseOpenStatus.Opened
+                    Log.Write(LogLevel.Info, "app.db を開いた: " & path)
+                Case AppDatabaseOpenStatus.Created
+                    Log.Write(LogLevel.Info, "app.db を作った: " & path)
+                    If result.BrokenCopyPath IsNot Nothing Then Log.Write(LogLevel.Warning, "app.db がないのに残っていた -wal・-shm を退避した: " & result.BrokenCopyPath)
+                Case AppDatabaseOpenStatus.Recovered
+                    Log.Write(LogLevel.Warning, "app.db が壊れていたので退避し、空で作り直した: " & result.BrokenCopyPath, result.Error)
+            End Select
+            ' 使わなくなった「よく使う」の行を消す（04 §11、M1-74。半減期の設定は 02 §10 の設定の画面で足す。今は既定の 14 日）。
+            ' 消せなくても、クイックアクセスは使える（記録して続ける）
+            Dim usage As New UsageStore(database)
+            Try
+                Dim pruned As Integer = usage.Prune()
+                If pruned > 0 Then Log.Write(LogLevel.Info, "使わなくなった「よく使う」の行を消した: " & pruned.ToString(Globalization.CultureInfo.InvariantCulture) & " 件")
+            Catch ex As Data.Common.DbException
+                Log.Write(LogLevel.Warning, "使わなくなった「よく使う」の行を消せなかった", ex)
+            End Try
+            Dim backups As New PinBackups(backupsFolder, log:=Log)
+            Dim pins As New PinStore(database)
+            AddHandler pins.Changed, Sub(sender, e) BackUpPins(pins, backups)
+            Return New QuickAccessStartup(database, result, pins, backups, usage, New RecentStore(database), New QuickAccessRanking(usage, pins))
+        Catch ex As Exception When TypeOf ex Is NotSupportedException OrElse TypeOf ex Is Data.Common.DbException OrElse TypeOf ex Is AppDatabaseRecoveryException OrElse
+                                   TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException
+            Log.Write(LogLevel.Error, "app.db を開けなかった。この起動ではクイックアクセスを使わない: " & path, ex)
+            Return New QuickAccessStartup(Nothing, Nothing)
+        Catch ex As Exception
+            Log.Write(LogLevel.Error, "app.db を開く途中で想定外のエラー。この起動ではクイックアクセスを使わない: " & path, ex)
+            Return New QuickAccessStartup(Nothing, Nothing)
+        End Try
+    End Function
+
+    ''' <summary>
+    ''' 利用の記録・ピン留めに使うパスの表記（07 §1 #71・#83）: 割り当てたドライブと共有のうち、索引のルートの中にある表記にそろえる（どれもルートの外なら
+    ''' 共有の表記）。ネットワークを引くことがあるので、UI スレッドからは呼ばない。読み替えに失敗したら、記録してそのままの表記を返す
+    ''' （読み替えは補助なので、利用者の操作は止めない）。
+    ''' </summary>
+    Friend Shared Function ResolveNotation(path As String) As String
+        Dim service As IndexService = Index
+        Dim isInsideRoot As Func(Of String, Boolean) = If(service Is Nothing, Nothing, New Func(Of String, Boolean)(AddressOf service.IsInsideRoot))
+        Try
+            Return UsagePolicy.ResolvePath(path, AddressOf NetworkDriveNotation.Alternatives, isInsideRoot)
+        Catch ex As Exception When TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException OrElse TypeOf ex Is ComponentModel.Win32Exception
+            Log.Write(LogLevel.Warning, "割り当てたドライブと共有の表記を読み替えられなかった（そのままの表記を使う）: " & path, ex)
+            Return path
+        End Try
+    End Function
+
+    ''' <summary>利用の記録を 1 本ずつ書く（データベースへの書き込みを重ねない）。</summary>
+    Private Shared ReadOnly UsageGate As New Threading.SemaphoreSlim(1, 1)
+
+    ''' <summary>
+    ''' 利用（「よく使う」「最近使った」）を記録する（02 §4.3・§4.4、M1-91）。数えるかどうかは呼び出し側が決める（<see cref="UsagePolicy"/>）。
+    ''' UI スレッドの外で、1 本ずつ書く（すぐ戻る）。パスの表記は、割り当てたドライブと共有のうち索引のルートの表記にそろえる（07 §1 #71）。
+    ''' データベースを開けなかったときは記録しない。書けなかったら記録して続ける（利用者の操作は止めない）。
+    ''' </summary>
+    Friend Shared Sub RecordUsage(path As String, isFolder As Boolean)
+        If String.IsNullOrEmpty(path) Then Return
+        Task.Run(
+            Async Function()
+                Await UsageGate.WaitAsync().ConfigureAwait(False)
+                Try
+                    Dim startup As QuickAccessStartup = Await QuickAccess.ConfigureAwait(False)
+                    If startup.Usage Is Nothing OrElse startup.Recent Is Nothing Then Return
+                    Dim recorded As String = ResolveNotation(path)
+                    startup.Usage.RecordUse(recorded, isFolder)
+                    startup.Recent.RecordUse(recorded, isFolder)
+                Catch ex As Exception
+                    Log.Write(LogLevel.Warning, "利用を記録できなかった: " & path, ex)
+                Finally
+                    UsageGate.Release()
+                End Try
+            End Function)
+    End Sub
+
+    ''' <summary>
+    ''' ピン・グループを自動でバックアップする（変わったときに、変えたスレッド〔UI スレッドの外〕で呼ぶ。04 §11、M1-77）。書けなくても、ピンの変更は
+    ''' 済んでいるので、記録して続ける。
+    ''' </summary>
+    Private Shared Sub BackUpPins(pins As PinStore, backups As PinBackups)
+        Try
+            ' 書き出しもバックアップのロックの中で取る（後から変えた状態が、新しい名前で書かれるように）
+            backups.Save(AddressOf pins.Export)
+        Catch ex As Exception When TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException OrElse TypeOf ex Is Data.Common.DbException
+            Log.Write(LogLevel.Warning, "ピン・グループをバックアップできなかった: " & backups.Folder, ex)
+        Catch ex As Exception
+            ' ピンの変更はもう済んでいるので、変えた側へ例外を返さない（記録して続ける）
+            Log.Write(LogLevel.Error, "ピン・グループをバックアップする途中で想定外のエラー: " & backups.Folder, ex)
+        End Try
+    End Sub
+
+    Private Sub New()
+    End Sub
+
+    ''' <summary>保存データの置き場所（04 §11）。</summary>
+    Friend Shared ReadOnly Property Paths As AppDataPaths
+        Get
+            Return _paths
+        End Get
+    End Property
+
+    ''' <summary>ログ（04 §12）。用意する前（起動の途中で失敗した場合など）は、何も書かないログを返す。</summary>
+    Friend Shared ReadOnly Property Log As ILog
+        Get
+            If _log Is Nothing Then Return NullLog.Instance
+            Return _log
+        End Get
+    End Property
+
+    ''' <summary>設定（02 §10）。読む前は既定値。</summary>
+    Friend Shared ReadOnly Property Settings As AppSettings
+        Get
+            Return _settings
+        End Get
+    End Property
+
+    ''' <summary>
+    ''' 設定を保存してよいか。設定のファイルを読めなかった（使用中・権限がない）ときは False にして、
+    ''' 既定値で元のファイルを上書きしないようにする。
+    ''' </summary>
+    Friend Shared ReadOnly Property CanSaveSettings As Boolean
+        Get
+            Return _canSaveSettings
+        End Get
+    End Property
+
+    ''' <summary>保存先とログを用意する。古いログの削除はファイル I/O なので、UI スレッドの外で行う。</summary>
+    Friend Shared Sub Initialize(paths As AppDataPaths)
+        _paths = paths
+        _log = New FileLog(paths.LogsFolder, LogLevel.Info)
+        Dim log As FileLog = _log
+        Task.Run(
+            Sub()
+                Try
+                    log.DeleteOldFiles()
+                Catch ex As IO.IOException
+                    log.Write(LogLevel.Warning, "古いログを消せなかった: " & log.Folder, ex)
+                Catch ex As UnauthorizedAccessException
+                    log.Write(LogLevel.Warning, "古いログを消せなかった: " & log.Folder, ex)
+                End Try
+            End Sub)
+    End Sub
+
+    ''' <summary>
+    ''' 起動時に設定を読む（04 §11。ローカルの小さなファイルなので、起動時のこの 1 回だけ UI を出す前に読む）。
+    ''' 壊れていたら、<c>.bak</c> があれば askUseBackup で利用者に確かめ、なければ既定値で起動して notify で知らせる。
+    ''' </summary>
+    Friend Shared Sub LoadSettings(askUseBackup As Func(Of SettingsLoadResult, Boolean), notify As Action(Of String))
+        _settingsStore = New SettingsStore(_paths.SettingsFile)
+        Dim result As SettingsLoadResult
+        Try
+            result = _settingsStore.Load()
+        Catch ex As Exception When TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException
+            Log.Write(LogLevel.Error, "設定のファイルを読めなかった: " & _settingsStore.Path, ex)
+            _canSaveSettings = False
+            _indexHoldReason = "索引の更新を止めています（設定を読めなかったため）"
+            _settingsUncertain = True
+            notify("設定のファイルを読めませんでした。既定の設定で起動します。" & vbCrLf &
+                   "元のファイルを守るため、今回の起動では設定を保存しません。" & vbCrLf & vbCrLf & _settingsStore.Path)
+            Return
+        End Try
+
+        _canSaveSettings = True
+        _settings = result.Settings
+        Select Case result.Status
+            Case SettingsLoadStatus.Loaded
+                Log.Write(LogLevel.Info, "設定を読んだ: " & _settingsStore.Path)
+                If result.BackupError IsNot Nothing Then Log.Write(LogLevel.Warning, "設定の .bak を作れなかった: " & _settingsStore.BackupPath, result.BackupError)
+            Case SettingsLoadStatus.NotFound
+                Log.Write(LogLevel.Info, "設定のファイルがないので、既定の設定で起動する")
+            Case SettingsLoadStatus.Broken
+                Log.Write(LogLevel.Warning, "設定のファイルが壊れていたので退避した: " & result.BrokenCopyPath, result.Error)
+                ' 既定値で起動するなら、索引の更新を止める（.bak で起動できたら、下で外す）
+                _indexHoldReason = "索引の更新を止めています（設定が壊れていたため）"
+                If result.BackupAvailable AndAlso askUseBackup(result) Then
+                    Try
+                        _settings = _settingsStore.LoadBackup()
+                        _indexHoldReason = Nothing
+                        Log.Write(LogLevel.Info, "前回の設定（.bak）で起動する: " & _settingsStore.BackupPath)
+                    Catch ex As Exception When TypeOf ex Is SettingsFormatException OrElse TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException
+                        Log.Write(LogLevel.Error, "前回の設定（.bak）で起動できなかった: " & _settingsStore.BackupPath, ex)
+                        notify("前回の設定（.bak）で起動できませんでした。既定の設定で起動します。" & vbCrLf & vbCrLf & ex.Message)
+                    End Try
+                ElseIf Not result.BackupAvailable Then
+                    notify("設定のファイルが壊れていたため、既定の設定で起動します。" & vbCrLf &
+                           "壊れたファイルは次の名前で残しています。" & vbCrLf & vbCrLf & result.BrokenCopyPath)
+                End If
+        End Select
+        ' 初回セットアップの前（終えた印がなく、ルートが 0 件）なら、残っている索引を消さない（設定が壊れていた起動の後に既定値を保存したときも、
+        ' 次の起動でここに当たる。04 §4.6、M1-99a）
+        _settingsUncertain = _indexHoldReason IsNot Nothing
+        If _indexHoldReason Is Nothing AndAlso _settings.Indexing.NeedsSetup Then
+            _indexHoldReason = "索引のルートがまだありません（初回セットアップの前）"
+            ' 初回セットアップは、設定を読めた（ファイルがなかった）ときだけ出す（壊れていた・読めなかった起動では出さない。02 §2.2）
+            _setupPending = True
+        End If
+        If _log IsNot Nothing Then _log.MinimumLevel = _settings.General.LogLevel
+    End Sub
+
+    ''' <summary>
+    ''' 初回セットアップを出すか（02 §2.2、M1-103）。出すなら True を返し、印を外す（最初に聞いたエクスプローラウィンドウだけが出す。UI スレッドで呼ぶ）。
+    ''' </summary>
+    Friend Shared Function TakeSetupPending() As Boolean
+        If Not _setupPending Then Return False
+        _setupPending = False
+        Return True
+    End Function
+
+    ''' <summary>
+    ''' 索引のルートがない（有効なルートが 0 件）ので、候補表示と検索結果に知らせる（02 §2.2）。設定が壊れていた・読めなかった起動（ルートの設定が
+    ''' 不確かで、索引の更新を止めている間）は、残っている索引を使えるので知らせない。
+    ''' </summary>
+    Friend Shared ReadOnly Property HasNoRoots As Boolean
+        Get
+            If _settings Is Nothing OrElse _settings.Indexing.Roots.Any(Function(root) root IsNot Nothing AndAlso root.Enabled) Then Return False
+            Return Not _settingsUncertain
+        End Get
+    End Property
+
+    ''' <summary>保存を 1 本ずつにする（保存中に開いたウィンドウがすぐ閉じても、2 本が同時に書かないように）。</summary>
+    Private Shared ReadOnly SaveLock As New Object()
+
+    ''' <summary>
+    ''' 設定を保存する（M1-25。最後のウィンドウが閉じたときにホストが呼ぶ。設定ウィンドウの OK・適用でも呼ぶ。M1-99）。今の設定の写しを呼んだスレッド
+    ''' （UI スレッド）で取り、書き込みは UI スレッドの外で行う（書いている間に UI スレッドが設定を変えても、写しには影響しない）。
+    ''' 保存できたら True（保存しない起動〔<see cref="CanSaveSettings"/> が False〕・保存できなかったときは False。失敗は記録してある）。
+    ''' </summary>
+    Friend Shared Function SaveSettingsAsync() As Task(Of Boolean)
+        If Not _canSaveSettings OrElse _settingsStore Is Nothing Then Return Task.FromResult(False)
+        Dim snapshot As AppSettings = SettingsSerializer.Deserialize(SettingsSerializer.Serialize(_settings))
+        Return Task.Run(Function() SaveSettings(snapshot))
+    End Function
+
+    ''' <summary>設定を、呼んだスレッドで保存する（ログオフ・シャットダウンのときなど、待たずに終えたいとき）。</summary>
+    Friend Shared Sub SaveSettings()
+        SaveSettings(_settings)
+    End Sub
+
+    ''' <summary>
+    ''' 読めなかった設定（<see cref="CanSaveSettings"/> が False）は、元のファイルを守るため保存しない。保存できなかったら記録して False を返す
+    ''' （終了の途中では知らせない。設定ウィンドウは戻り値で知らせる。想定外の例外も記録して戻る）。
+    ''' </summary>
+    Private Shared Function SaveSettings(settings As AppSettings) As Boolean
+        If Not _canSaveSettings OrElse _settingsStore Is Nothing Then Return False
+        SyncLock SaveLock
+            Try
+                _settingsStore.Save(settings)
+                Log.Write(LogLevel.Info, "設定を保存した: " & _settingsStore.Path)
+                Return True
+            Catch ex As Exception When TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException
+                Log.Write(LogLevel.Error, "設定を保存できなかった: " & _settingsStore.Path, ex)
+            Catch ex As Exception
+                Log.Write(LogLevel.Error, "設定を保存する途中で想定外のエラー: " & _settingsStore.Path, ex)
+            End Try
+            Return False
+        End SyncLock
+    End Function
+
+    ''' <summary>
+    ''' 名前索引のスナップショットを、変わっていれば呼んだスレッドで保存する（終了時。M1-58。ログオフ・シャットダウンのときは同期で）。
+    ''' 保存できなかったら記録して戻る（終了の途中なので、知らせない）。
+    ''' </summary>
+    Friend Shared Sub SaveIndex()
+        Dim index As IndexService = _index
+        If index Is Nothing Then Return
+        Try
+            index.SaveSnapshotIfChanged()
+        Catch ex As Exception
+            Log.Write(LogLevel.Error, "終了時に索引を保存する途中で想定外のエラー", ex)
+        End Try
+    End Sub
+
+    ''' <summary>名前索引のスナップショットを、変わっていれば UI スレッドの外で保存する（最後のウィンドウが閉じたとき。M1-58）。</summary>
+    Friend Shared Function SaveIndexAsync() As Task
+        If _index Is Nothing Then Return Task.CompletedTask
+        Return Task.Run(AddressOf SaveIndex)
+    End Function
+
+    ''' <summary>名前索引のサービスを止めてから、ログを書き終えて閉じる（スナップショットは、その前にホストが保存している）。</summary>
+    Friend Shared Sub Shutdown()
+        Dim index As IndexService = Threading.Interlocked.Exchange(_index, Nothing)
+        If index IsNot Nothing Then
+            Try
+                index.Dispose()
+            Catch ex As Exception
+                Log.Write(LogLevel.Error, "名前索引のサービスを止める途中で想定外のエラー", ex)
+            End Try
+        End If
+        If _log IsNot Nothing Then _log.Dispose()
+    End Sub
+
+End Class

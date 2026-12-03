@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    UI に依存しないロジック（04 §3）: 索引、除外ルール、検索、本文索引、クイックアクセス、Markdown 変換、設定。
+    netstandard2.0 にして、本体（net48）とテスト（net48）から参照し、将来 .NET へ移る場合もそのまま使えるようにする。
+  -->
+  <PropertyGroup>
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <RootNamespace>MarkdownExplorer.Core</RootNamespace>
+    <AssemblyName>MarkdownExplorer.Core</AssemblyName>
+    <MyType>Empty</MyType>
+    <OptionStrict>On</OptionStrict>
+    <OptionExplicit>On</OptionExplicit>
+    <OptionInfer>Off</OptionInfer>
+    <OptionCompare>Binary</OptionCompare>
+    <Deterministic>true</Deterministic>
+    <!-- バージョンは本体（My Project\AssemblyInfo.vb）とそろえる（CLAUDE.md） -->
+    <Version>1.0.0</Version>
+    <AssemblyVersion>1.0.0.0</AssemblyVersion>
+    <FileVersion>1.0.0.0</FileVersion>
+    <Product>MarkdownExplorer</Product>
+    <Copyright>Copyright ©  2026</Copyright>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- 単体テストから Friend のメンバー（壊れた状態を作るなど）を使う -->
+    <InternalsVisibleTo Include="MarkdownExplorer.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- 設定の JSON（MIT、netstandard2.0、依存なし。07 §2） -->
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
+    <!-- app.db・fulltext.db（MIT。依存の SQLitePCLRaw は Apache-2.0、ネイティブの SQLite はパブリックドメイン。11.0 以降は net48 で使えないので 10.x。07 §2・技術検証 T4） -->
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.15" />
+  </ItemGroup>
+
+</Project>

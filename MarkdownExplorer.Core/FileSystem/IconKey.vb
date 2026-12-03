@@ -1,0 +1,39 @@
+﻿Imports System.IO
+
+Namespace FileSystem
+
+    ''' <summary>
+    ''' アイコンの取り方を決める（04 §9、M1-12）。ほとんどの項目は拡張子ごとに同じアイコンなので、拡張子をキーにしてキャッシュする。
+    ''' 実行ファイル・ショートカット・アイコンのファイルなど、ファイルごとにアイコンが違う種類だけは、ファイルから個別に取る（非同期）。
+    ''' クラウドのみのファイルは、ファイルに触れない（ダウンロードを起こさない）ように、個別の種類でも拡張子のアイコンにする。
+    ''' </summary>
+    Public NotInheritable Class IconKey
+
+        Private Sub New()
+        End Sub
+
+        ''' <summary>フォルダのキー（拡張子と重ならない）。</summary>
+        Public Const Folder As String = "<folder>"
+
+        ''' <summary>ファイルごとにアイコンが違う拡張子。</summary>
+        Private Shared ReadOnly PerFileExtensions As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase) From {
+            ".exe", ".lnk", ".ico", ".url", ".cur", ".ani", ".scr", ".msc", ".appref-ms"}
+
+        ''' <summary>拡張子ごとのキャッシュのキー（拡張子は小文字。拡張子がなければ空）。個別に取る項目は Nothing。</summary>
+        Public Shared Function ForEntry(entry As FileEntry) As String
+            If entry Is Nothing Then Throw New ArgumentNullException(NameOf(entry))
+            Return ForName(entry.Name, entry.IsDirectory, entry.IsCloudOnly)
+        End Function
+
+        ''' <summary>名前と種類から、<see cref="ForEntry"/> と同じキーを返す（検索結果の行など、<see cref="FileEntry"/> のないとき。M1-85）。</summary>
+        Public Shared Function ForName(name As String, isDirectory As Boolean, isCloudOnly As Boolean) As String
+            If name Is Nothing Then Throw New ArgumentNullException(NameOf(name))
+            If isDirectory Then Return Folder
+            Dim extension As String = Path.GetExtension(name).ToLowerInvariant()
+            If PerFileExtensions.Contains(extension) AndAlso Not isCloudOnly Then Return Nothing
+            Return extension
+        End Function
+
+    End Class
+
+End Namespace

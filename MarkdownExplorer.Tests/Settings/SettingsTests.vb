@@ -1,0 +1,168 @@
+﻿Imports System.IO
+Imports MarkdownExplorer.Core.Logging
+Imports MarkdownExplorer.Core.Settings
+Imports Microsoft.VisualStudio.TestTools.UnitTesting
+
+<TestClass>
+Public Class SettingsTests
+
+    ''' <summary>書いて読むと同じ値に戻る（M1-07 の完了条件）。</summary>
+    <TestMethod>
+    Public Sub RoundTripKeepsValues()
+        Dim settings As New AppSettings()
+        settings.General.MarkdownExtensions = New List(Of String) From {".md", ".txt"}
+        settings.General.LogLevel = LogLevel.Debug
+        settings.Explorer.ShowHidden = True
+        settings.Search.UnifyKana = False
+
+        Dim restored As AppSettings = SettingsSerializer.Deserialize(SettingsSerializer.Serialize(settings))
+
+        Assert.AreEqual(AppSettings.CurrentVersion, restored.Version)
+        CollectionAssert.AreEqual(New List(Of String) From {".md", ".txt"}, restored.General.MarkdownExtensions)
+        Assert.AreEqual(LogLevel.Debug, restored.General.LogLevel)
+        Assert.IsTrue(restored.Explorer.ShowHidden)
+        Assert.IsFalse(restored.Search.UnifyKana)
+    End Sub
+
+    ''' <summary>最後に使った検索モード（M1-84b）。既定は「すべて」。名前で書いて読み戻す。知らない名前は「すべて」として扱い、名前はそのまま書き戻す。</summary>
+    <TestMethod>
+    Public Sub LastSearchModeRoundTripsAndToleratesUnknownNames()
+        Dim settings As New AppSettings()
+        Assert.AreEqual(Core.Search.SearchMode.All, settings.Search.LastMode)
+        settings.Search.LastMode = Core.Search.SearchMode.Markdown
+        Dim json As String = SettingsSerializer.Serialize(settings)
+        StringAssert.Contains(json, """LastMode"": ""Markdown""")
+        Assert.AreEqual(Core.Search.SearchMode.Markdown, SettingsSerializer.Deserialize(json).Search.LastMode)
+        Assert.AreEqual(Core.Search.SearchMode.Folders, SettingsSerializer.Deserialize("{ ""Search"": { ""LastMode"": ""folders"" } }").Search.LastMode, "大文字小文字は区別しない")
+        Dim unknown As AppSettings = SettingsSerializer.Deserialize("{ ""Search"": { ""LastMode"": ""Content"" } }")
+        Assert.AreEqual(Core.Search.SearchMode.All, unknown.Search.LastMode)
+        StringAssert.Contains(SettingsSerializer.Serialize(unknown), """LastMode"": ""Content""", "知らない名前は書き戻す")
+        Assert.AreEqual(Core.Search.SearchMode.All, SettingsSerializer.Deserialize("{ ""Search"": { ""LastMode"": ""2"" } }").Search.LastMode, "数は名前として扱わない")
+    End Sub
+
+    ''' <summary>サイドバーの「よく使う」の種類（M1-96）。既定は「すべて」。名前で書いて読み戻す。知らない名前は「すべて」として扱い、名前はそのまま書き戻す。</summary>
+    <TestMethod>
+    Public Sub FrequentKindRoundTripsAndToleratesUnknownNames()
+        Dim settings As New AppSettings()
+        Assert.AreEqual(Core.QuickAccess.UsageKind.All, settings.Explorer.FrequentKind)
+        settings.Explorer.FrequentKind = Core.QuickAccess.UsageKind.Folders
+        Dim json As String = SettingsSerializer.Serialize(settings)
+        StringAssert.Contains(json, """FrequentKind"": ""Folders""")
+        Assert.AreEqual(Core.QuickAccess.UsageKind.Folders, SettingsSerializer.Deserialize(json).Explorer.FrequentKind)
+        Dim unknown As AppSettings = SettingsSerializer.Deserialize("{ ""Explorer"": { ""FrequentKind"": ""Markdown"" } }")
+        Assert.AreEqual(Core.QuickAccess.UsageKind.All, unknown.Explorer.FrequentKind)
+        StringAssert.Contains(SettingsSerializer.Serialize(unknown), """FrequentKind"": ""Markdown""", "知らない名前は書き戻す")
+    End Sub
+
+    ''' <summary>
+    ''' 初回セットアップの前（終えた印がなく、ルートが 0 件。M1-99a）。印は書いて読み戻せる。ルートがあれば、印がなくてもセットアップの前ではない
+    ''' （この印がなかった版の設定）。
+    ''' </summary>
+    <TestMethod>
+    Public Sub TellsWhetherSetupIsNeeded()
+        Dim settings As New AppSettings()
+        Assert.IsTrue(settings.Indexing.NeedsSetup)
+        settings.Indexing.Roots.Add(Core.Index.IndexRoot.Create("D:\work", Core.Index.RootKind.Folder))
+        Assert.IsFalse(settings.Indexing.NeedsSetup, "ルートがある")
+        settings.Indexing.Roots.Clear()
+        settings.Indexing.SetupCompleted = True
+        Assert.IsFalse(settings.Indexing.NeedsSetup, "ルートを外しても、終えた印があれば")
+        Dim json As String = SettingsSerializer.Serialize(settings)
+        StringAssert.Contains(json, """SetupCompleted"": true")
+        Assert.IsFalse(json.Contains("NeedsSetup"), "求めた値は書かない")
+        Assert.IsTrue(SettingsSerializer.Deserialize(json).Indexing.SetupCompleted)
+        Assert.IsTrue(SettingsSerializer.Deserialize("{ ""Version"": 1 }").Indexing.NeedsSetup)
+    End Sub
+
+    ''' <summary>列挙は名前で書く（人が読み書きしやすく、値の並びを変えても壊れない）。</summary>
+    <TestMethod>
+    Public Sub WritesEnumAsName()
+        Dim settings As New AppSettings()
+        settings.General.LogLevel = LogLevel.Debug
+        StringAssert.Contains(SettingsSerializer.Serialize(settings), """LogLevel"": ""Debug""")
+    End Sub
+
+    ''' <summary>ない項目は既定値になる。</summary>
+    <TestMethod>
+    Public Sub MissingValuesUseDefaults()
+        Dim restored As AppSettings = SettingsSerializer.Deserialize("{ ""Version"": 1 }")
+        CollectionAssert.AreEqual(New List(Of String) From {".md", ".markdown", ".mdown", ".mkd"}, restored.General.MarkdownExtensions)
+        Assert.AreEqual(LogLevel.Info, restored.General.LogLevel)
+        Assert.IsFalse(restored.Explorer.ShowHidden)
+        Assert.IsTrue(restored.Search.UnifyKana, "かなの統一は既定 ON（02 §3.5）")
+    End Sub
+
+    ''' <summary>null と書かれた項目も既定値に戻す。</summary>
+    <TestMethod>
+    Public Sub NullSectionsUseDefaults()
+        Dim restored As AppSettings = SettingsSerializer.Deserialize("{ ""General"": null, ""Explorer"": null, ""Search"": null }")
+        Assert.IsNotNull(restored.General)
+        Assert.IsNotNull(restored.Explorer)
+        Assert.IsTrue(restored.Search.UnifyKana)
+        Assert.AreEqual(4, restored.General.MarkdownExtensions.Count)
+        restored = SettingsSerializer.Deserialize("{ ""General"": { ""MarkdownExtensions"": null } }")
+        Assert.AreEqual(4, restored.General.MarkdownExtensions.Count)
+    End Sub
+
+    ''' <summary>リストは既定値に足さずに置き換える（Json.NET の既定は足してしまう）。</summary>
+    <TestMethod>
+    Public Sub ListsReplaceDefaults()
+        Dim restored As AppSettings = SettingsSerializer.Deserialize("{ ""General"": { ""MarkdownExtensions"": ["".md""] } }")
+        CollectionAssert.AreEqual(New List(Of String) From {".md"}, restored.General.MarkdownExtensions)
+    End Sub
+
+    ''' <summary>手で編集された拡張子を、小文字・先頭に「.」の形にそろえ、空の要素と重複を除く。</summary>
+    <TestMethod>
+    Public Sub NormalizesExtensions()
+        Dim restored As AppSettings = SettingsSerializer.Deserialize("{ ""General"": { ""MarkdownExtensions"": ["".MD"", null, "" "", ""markdown"", "".md""] } }")
+        CollectionAssert.AreEqual(New List(Of String) From {".md", ".markdown"}, restored.General.MarkdownExtensions)
+        restored = SettingsSerializer.Deserialize("{ ""General"": { ""MarkdownExtensions"": [null, """"] } }")
+        Assert.AreEqual(4, restored.General.MarkdownExtensions.Count, "すべて空なら既定値")
+    End Sub
+
+    ''' <summary>ログの詳細度は Info と Debug だけを使う（ほかの値なら Info）。</summary>
+    <TestMethod>
+    Public Sub LogLevelLimitedToInfoOrDebug()
+        Assert.AreEqual(LogLevel.Info, SettingsSerializer.Deserialize("{ ""General"": { ""LogLevel"": ""Warning"" } }").General.LogLevel)
+    End Sub
+
+    ''' <summary>知らない項目（新しい版の設定）は、読んで書き戻しても失わない。</summary>
+    <TestMethod>
+    Public Sub UnknownValuesSurviveRoundTrip()
+        Dim json As String = "{ ""Version"": 1, ""FutureSection"": { ""A"": 1 }, ""General"": { ""FutureFlag"": true } }"
+        Dim written As String = SettingsSerializer.Serialize(SettingsSerializer.Deserialize(json))
+        StringAssert.Contains(written, """FutureSection""")
+        StringAssert.Contains(written, """FutureFlag"": true")
+    End Sub
+
+    <TestMethod>
+    Public Sub BrokenJsonThrowsSettingsFormatException()
+        ' 列挙は名前だけを受け付ける（数値だと、定義にない値も通ってしまうため）
+        For Each json As String In {"{ ""General"": ", "not json", "", "{ ""General"": { ""LogLevel"": ""Verbose"" } }", "{ ""General"": { ""LogLevel"": 99 } }", "{ ""Version"": ""abc"" }", "{ ""General"": [1, 2] }", "{ ""General"": { ""MarkdownExtensions"": {} } }"}
+            Assert.ThrowsExactly(Of SettingsFormatException)(
+                Sub()
+                    SettingsSerializer.Deserialize(json)
+                End Sub, "JSON: " & json)
+        Next
+    End Sub
+
+    ''' <summary>ファイルへの書き込みと読み込み（一時フォルダで。実際の保存先には触れない）。</summary>
+    <TestMethod>
+    Public Sub StoreSavesAndLoads()
+        Dim folder As String = Path.Combine(Path.GetTempPath(), "mdexplorer-tests-" & Guid.NewGuid().ToString("N"))
+        Try
+            Dim store As New SettingsStore(Path.Combine(folder, "settings.json"))
+            Assert.AreEqual(LogLevel.Info, store.Load().Settings.General.LogLevel, "ファイルがなければ既定値")
+            Dim settings As New AppSettings()
+            settings.General.LogLevel = LogLevel.Debug
+            store.Save(settings)
+            Assert.AreEqual(LogLevel.Debug, store.Load().Settings.General.LogLevel)
+            ' BOM なしの UTF-8
+            Dim bytes As Byte() = File.ReadAllBytes(store.Path)
+            Assert.AreNotEqual(&HEF, CInt(bytes(0)))
+        Finally
+            If Directory.Exists(folder) Then Directory.Delete(folder, True)
+        End Try
+    End Sub
+
+End Class
