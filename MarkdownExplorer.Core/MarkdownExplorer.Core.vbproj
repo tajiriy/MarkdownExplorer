@@ -33,6 +33,8 @@
     <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
     <!-- app.db・fulltext.db（MIT。依存の SQLitePCLRaw は Apache-2.0、ネイティブの SQLite はパブリックドメイン。11.0 以降は net48 で使えないので 10.x。07 §2・技術検証 T4） -->
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.15" />
+    <!-- Markdown の変換（BSD-2-Clause、netstandard2.0。依存の System.Memory は MIT。07 §2・技術検証 T1） -->
+    <PackageReference Include="Markdig" Version="1.6.0" />
   </ItemGroup>
 
 </Project>

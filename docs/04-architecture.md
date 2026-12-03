@@ -92,8 +92,7 @@ MarkdownExplorer.slnx
 │   ├─ Search/                  検索用の正規化、クエリ解析、マッチング、スコアリング
 │   ├─ FullText/                本文索引（SQLite FTS5）
 │   ├─ QuickAccess/             ピン、履歴、frecency
-│   ├─ Markdown/                Markdig パイプライン、HTML 生成
-│   ├─ Documents/               文字コード判定、リンク・資源の許可規則、仮想 URL（M2-06・M2-08）
+│   ├─ Documents/               文字コード判定、Markdig のパイプライン・HTML 生成、リンク・資源の許可規則、仮想 URL（M2-06〜M2-09。Markdig の `Markdown` クラスとぶつからないように、名前空間を `Markdown` にしない）
 │   ├─ Logging/                 ログ（§12。日ごとのファイル、別のスレッドで書く）
 │   ├─ Settings/                設定モデル、読み書き
 │   └─ Storage/                 保存データの置き場所（§11。テストでは一時フォルダに向ける）
