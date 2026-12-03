@@ -2,67 +2,101 @@
 Imports MarkdownExplorer.Core.Logging
 Imports MarkdownExplorer.Core.QuickAccess
 
-' エクスプローラウィンドウのサイドバーの「よく使う」の節（02 §4.3、03 §1 の (3)。M1-96）。利用の記録（app.db）から UI スレッドの外で読み、変わったら読み直す
-' （ほかのウィンドウで使ったときも）。場所の有無の確かめとアイコンは、ピンと同じもの（ExplorerForm.Sidebar.vb）を使う。
+' エクスプローラウィンドウのサイドバーの「よく使う」「最近使った」の節（02 §4.3・§4.4、03 §1 の (3)。M1-96・M1-96a）。利用の記録（app.db）から
+' UI スレッドの外で読み、変わったら読み直す（ほかのウィンドウで使ったときも）。場所の有無の確かめとアイコンは、ピンと同じもの（ExplorerForm.Sidebar.vb）を使う。
 Partial Public Class ExplorerForm
 
     ''' <summary>サイドバーの「よく使う」の節。</summary>
     Private _frequentNode As TreeNode
 
+    ''' <summary>サイドバーの「最近使った」の節。</summary>
+    Private _recentNode As TreeNode
+
     ''' <summary>変わったら読み直すために見ている、よく使うの置き場所（ウィンドウを閉じたら外す）。</summary>
     Private _watchedUsage As UsageStore
 
-    ''' <summary>よく使うを読み直した回数（読み直している間に、また変わったら、古い結果を出さない）。</summary>
+    ''' <summary>変わったら読み直すために見ている、最近使ったの置き場所（ウィンドウを閉じたら外す）。</summary>
+    Private _watchedRecent As RecentStore
+
+    ''' <summary>よく使う・最近使ったを読み直した回数（読み直している間に、また変わったら、古い結果を出さない）。</summary>
     Private _frequentVersion As Integer
+    Private _recentVersion As Integer
 
-    ''' <summary>名前の編集の間に、よく使うの読み直しを頼まれた。</summary>
+    ''' <summary>名前の編集の間に、よく使う・最近使ったの読み直しを頼まれた。</summary>
     Private _frequentReloadPending As Boolean
+    Private _recentReloadPending As Boolean
 
-    ''' <summary>利用者が「よく使う」の節を閉じている（読み直しても開かない）。</summary>
+    ''' <summary>利用者が「よく使う」「最近使った」の節を閉じている（読み直しても開かない）。</summary>
     Private _frequentCollapsed As Boolean
+    Private _recentCollapsed As Boolean
 
     ''' <summary>よく使う・最近使ったの節を組み立てている間は True（そのときの開閉は、利用者の操作として覚えない）。</summary>
     Private _buildingUsageSections As Boolean
 
-    ''' <summary>今出している、よく使うの並び（種類と場所。同じなら作り直さない。使うたびに読み直すので、ちらつかせない）。</summary>
+    ''' <summary>今出している、よく使う・最近使ったの並び（同じなら作り直さない。使うたびに読み直すので、ちらつかせない）。</summary>
     Private _shownFrequent As String
+    Private _shownRecent As String
 
-    ''' <summary>よく使うの場所の有無を最後に確かめ始めた時刻（並びが同じなら、間を空けて確かめ直す）。</summary>
+    ''' <summary>よく使う・最近使ったの場所の有無を最後に確かめ始めた時刻（並びが同じなら、間を空けて確かめ直す）。</summary>
     Private _frequentCheckedAt As DateTime = DateTime.MinValue
+    Private _recentCheckedAt As DateTime = DateTime.MinValue
 
     ''' <summary>
     ''' 並びが変わらないとき、場所の有無を確かめ直すまでの間隔（使うたびに読み直すので、そのたびに止まった NAS を待たない。変わった並びは、すぐ確かめる）。
     ''' </summary>
     Private Shared ReadOnly UsageRecheckInterval As TimeSpan = TimeSpan.FromSeconds(30)
 
-    ''' <summary>サイドバーに「よく使う」の節を足す（ピン留めの節の下）。</summary>
-    Private Sub AddFrequentSection()
+    ''' <summary>よく使う・最近使ったが空のときのヒント。</summary>
+    Private Const UsageEmptyTip As String = "フォルダへ移ったり、ファイルを開いたりすると、ここに上がります"
+
+    ''' <summary>サイドバーに「よく使う」「最近使った」の節を足す（ピン留めの節の下）。</summary>
+    Private Sub AddUsageSections()
         _frequentNode = New TreeNode(FrequentHeader(AppServices.Settings.Explorer.FrequentKind)) With {.ImageIndex = 0, .SelectedImageIndex = 0}
-        SidebarTree.Nodes.Insert(SidebarTree.Nodes.IndexOf(_pinsNode) + 1, _frequentNode)
+        _recentNode = New TreeNode("最近使った") With {.ImageIndex = 0, .SelectedImageIndex = 0}
+        Dim index As Integer = SidebarTree.Nodes.IndexOf(_pinsNode) + 1
+        SidebarTree.Nodes.Insert(index, _frequentNode)
+        SidebarTree.Nodes.Insert(index + 1, _recentNode)
     End Sub
 
-    ''' <summary>app.db を開き終えたら、よく使うを出し、変わったら読み直す（usage が Nothing なら、読み込めなかった旨を出す）。</summary>
-    Private Sub StartFrequent(usage As UsageStore)
+    ''' <summary>
+    ''' app.db を開き終えたら、よく使う・最近使ったを出し、変わったら読み直す（Nothing なら、読み込めなかった旨を出す）。
+    ''' </summary>
+    Private Sub StartUsageSections(usage As UsageStore, recent As RecentStore)
         If usage Is Nothing Then
             ShowSectionMessage(_frequentNode, "読み込めませんでした（ログを確認してください）")
-            Return
+        Else
+            _watchedUsage = usage
+            AddHandler _watchedUsage.Changed, AddressOf Usage_Changed
+            LoadFrequent()
         End If
-        _watchedUsage = usage
-        AddHandler _watchedUsage.Changed, AddressOf Usage_Changed
-        LoadFrequent()
+        If recent Is Nothing Then
+            ShowSectionMessage(_recentNode, "読み込めませんでした（ログを確認してください）")
+        Else
+            _watchedRecent = recent
+            AddHandler _watchedRecent.Changed, AddressOf Recent_Changed
+            LoadRecent()
+        End If
     End Sub
 
-    ''' <summary>よく使うの変更を見るのをやめる（ウィンドウを閉じたとき）。</summary>
-    Private Sub StopFrequent()
+    ''' <summary>よく使う・最近使ったの変更を見るのをやめる（ウィンドウを閉じたとき）。</summary>
+    Private Sub StopUsageSections()
         If _watchedUsage IsNot Nothing Then RemoveHandler _watchedUsage.Changed, AddressOf Usage_Changed
+        If _watchedRecent IsNot Nothing Then RemoveHandler _watchedRecent.Changed, AddressOf Recent_Changed
         _watchedUsage = Nothing
+        _watchedRecent = Nothing
         ' 読み直し・確かめの途中の結果を捨てる
         _frequentVersion += 1
+        _recentVersion += 1
     End Sub
 
     ''' <summary>よく使うが変わった（使ったとき・外したとき。変えたスレッドから届く）。</summary>
     Private Sub Usage_Changed(sender As Object, e As EventArgs)
         PostToUi(AddressOf LoadFrequent)
+    End Sub
+
+    ''' <summary>最近使ったが変わった（使ったとき・消したとき。変えたスレッドから届く）。</summary>
+    Private Sub Recent_Changed(sender As Object, e As EventArgs)
+        PostToUi(AddressOf LoadRecent)
     End Sub
 
     ''' <summary>
@@ -91,50 +125,80 @@ Partial Public Class ExplorerForm
             Return
         End Try
         If IsDisposed OrElse version <> _frequentVersion Then Return
-        Dim rebuilt As Boolean = ShowFrequent(kind, entries)
+        _frequentNode.Text = FrequentHeader(kind)
+        Dim items As List(Of Tuple(Of String, Boolean)) = entries.Select(Function(entry) Tuple.Create(entry.Path, entry.IsFolder)).ToList()
+        Dim rebuilt As Boolean = ShowUsageSection(_frequentNode, _shownFrequent, items, NavigationSource.Frequent, FrequentEmptyText(kind), _frequentCollapsed)
         If Not rebuilt AndAlso DateTime.UtcNow - _frequentCheckedAt < UsageRecheckInterval Then Return
         _frequentCheckedAt = DateTime.UtcNow
-        CheckSidebarLocations(entries.Select(Function(entry) entry.Path).ToList(), Function() version = _frequentVersion)
+        CheckSidebarLocations(items.Select(Function(item) item.Item1).ToList(), Function() version = _frequentVersion)
     End Sub
 
     ''' <summary>
-    ''' 「よく使う」の節を作り直す（02 §4.3）。スコアの高い順に、名前（同じ名前が並ぶときは親のフォルダの名前を添える）で出し、ヒントにパスを出す。
-    ''' 並びが前と同じなら作り直さない（False を返す）。選んでいた項目は選び直す（なくなっていたら、同じ位置の項目を選ぶ）。
+    ''' 最近使ったを UI スレッドの外で読み（使った順に最新 20 件。02 §4.4。よく使う・ピンに出した場所も除かない。07 §1 #90）、節を作り直してから、
+    ''' 場所の有無を確かめる。
     ''' </summary>
-    Private Function ShowFrequent(kind As UsageKind, entries As List(Of UsageEntry)) As Boolean
-        _frequentNode.Text = FrequentHeader(kind)
-        Dim shown As String = kind.ToString() & vbLf & String.Join(vbLf, entries.Select(Function(entry) If(entry.IsFolder, "d", "f") & entry.Path))
-        If shown = _shownFrequent Then Return False
-        _shownFrequent = shown
+    Private Async Sub LoadRecent()
+        Dim recent As RecentStore = _watchedRecent
+        If recent Is Nothing OrElse IsDisposed Then Return
+        If _editingSidebar Then
+            _recentReloadPending = True
+            Return
+        End If
+        _recentReloadPending = False
+        _recentVersion += 1
+        Dim version As Integer = _recentVersion
+        Dim entries As List(Of RecentEntry)
+        Try
+            entries = Await Task.Run(Function() recent.GetLatest(QuickAccessCandidates.RecentCount))
+        Catch ex As Exception
+            AppServices.Log.Write(LogLevel.Warning, "最近使ったを読めなかった", ex)
+            Return
+        End Try
+        If IsDisposed OrElse version <> _recentVersion Then Return
+        Dim items As List(Of Tuple(Of String, Boolean)) = entries.Select(Function(entry) Tuple.Create(entry.Path, entry.IsFolder)).ToList()
+        Dim rebuilt As Boolean = ShowUsageSection(_recentNode, _shownRecent, items, NavigationSource.Recent, "（まだありません）", _recentCollapsed)
+        If Not rebuilt AndAlso DateTime.UtcNow - _recentCheckedAt < UsageRecheckInterval Then Return
+        _recentCheckedAt = DateTime.UtcNow
+        CheckSidebarLocations(items.Select(Function(item) item.Item1).ToList(), Function() version = _recentVersion)
+    End Sub
+
+    ''' <summary>
+    ''' 「よく使う」「最近使った」の節を作り直す（items は場所とフォルダか）。名前（同じ名前が並ぶときは親のフォルダの名前を添える）で出し、ヒントにパスを出す。
+    ''' 並びが前と同じなら作り直さない（False を返す。shown に今の並びを覚える）。選んでいた項目は選び直す（なくなっていたら、同じ位置の項目を選ぶ）。
+    ''' </summary>
+    Private Function ShowUsageSection(section As TreeNode, ByRef shown As String, items As List(Of Tuple(Of String, Boolean)), source As NavigationSource,
+                                      emptyText As String, collapsed As Boolean) As Boolean
+        Dim key As String = emptyText & vbLf & String.Join(vbLf, items.Select(Function(item) If(item.Item2, "d", "f") & item.Item1))
+        If key = shown Then Return False
+        shown = key
         Dim selected As TreeNode = SidebarTree.SelectedNode
-        Dim selectedIndex As Integer = If(selected IsNot Nothing AndAlso selected.Parent Is _frequentNode, selected.Index, -1)
+        Dim selectedIndex As Integer = If(selected IsNot Nothing AndAlso selected.Parent Is section, selected.Index, -1)
         Dim selectedPath As String = If(selectedIndex >= 0, SidebarEntryPath(selected), Nothing)
-        Dim names As Dictionary(Of String, Integer) = entries.GroupBy(Function(entry) LocationName(entry.Path), StringComparer.OrdinalIgnoreCase).
+        Dim names As Dictionary(Of String, Integer) = items.GroupBy(Function(item) LocationName(item.Item1), StringComparer.OrdinalIgnoreCase).
             ToDictionary(Function(group) group.Key, Function(group) group.Count(), StringComparer.OrdinalIgnoreCase)
         SidebarTree.BeginUpdate()
         _buildingUsageSections = True
         Try
-            _frequentNode.Nodes.Clear()
-            If entries.Count = 0 Then
-                _frequentNode.Nodes.Add(New TreeNode(FrequentEmptyText(kind)) With {
-                    .ForeColor = SystemColors.GrayText, .ImageIndex = 0, .SelectedImageIndex = 0,
-                    .ToolTipText = "フォルダへ移ったり、ファイルを開いたりすると、よく使う場所がここに上がります"})
+            section.Nodes.Clear()
+            If items.Count = 0 Then
+                section.Nodes.Add(New TreeNode(emptyText) With {
+                    .ForeColor = SystemColors.GrayText, .ImageIndex = 0, .SelectedImageIndex = 0, .ToolTipText = UsageEmptyTip})
             End If
             Dim reselected As TreeNode = Nothing
-            For Each entry As UsageEntry In entries
-                Dim name As String = LocationName(entry.Path)
-                Dim label As String = If(names(name) > 1, name & "（" & ParentName(entry.Path) & "）", name)
-                Dim node As New TreeNode(label) With {.Tag = New SidebarEntry(entry.Path, entry.IsFolder, NavigationSource.Frequent, label)}
+            For Each item As Tuple(Of String, Boolean) In items
+                Dim name As String = LocationName(item.Item1)
+                Dim label As String = If(names(name) > 1, name & "（" & ParentName(item.Item1) & "）", name)
+                Dim node As New TreeNode(label) With {.Tag = New SidebarEntry(item.Item1, item.Item2, source, label)}
                 Dim status As LocationStatus
-                ApplyLocationStatus(node, If(_locationStatuses.TryGetValue(entry.Path, status), status, LocationStatus.Available))
-                SetSidebarIcon(node, IconKeyOf(entry.Path, entry.IsFolder))
-                _frequentNode.Nodes.Add(node)
-                If selectedPath IsNot Nothing AndAlso String.Equals(entry.Path, selectedPath, StringComparison.OrdinalIgnoreCase) Then reselected = node
+                ApplyLocationStatus(node, If(_locationStatuses.TryGetValue(item.Item1, status), status, LocationStatus.Available))
+                SetSidebarIcon(node, IconKeyOf(item.Item1, item.Item2))
+                section.Nodes.Add(node)
+                If selectedPath IsNot Nothing AndAlso String.Equals(item.Item1, selectedPath, StringComparison.OrdinalIgnoreCase) Then reselected = node
             Next
-            If _frequentCollapsed Then _frequentNode.Collapse() Else _frequentNode.Expand()
-            If reselected Is Nothing AndAlso selectedIndex >= 0 AndAlso _frequentNode.Nodes.Count > 0 Then
-                ' 選んでいた項目が消えた（外した・ピン留めした）。同じ位置の項目を選ぶ（続けて外せるように）
-                reselected = _frequentNode.Nodes(Math.Min(selectedIndex, _frequentNode.Nodes.Count - 1))
+            If collapsed Then section.Collapse() Else section.Expand()
+            If reselected Is Nothing AndAlso selectedIndex >= 0 AndAlso section.Nodes.Count > 0 Then
+                ' 選んでいた項目が消えた（外した・消した・ピン留めした）。同じ位置の項目を選ぶ（続けて外せるように）
+                reselected = section.Nodes(Math.Min(selectedIndex, section.Nodes.Count - 1))
             End If
             If reselected IsNot Nothing Then SidebarTree.SelectedNode = reselected
         Finally
@@ -186,8 +250,17 @@ Partial Public Class ExplorerForm
         Return _watchedUsage IsNot Nothing AndAlso entry IsNot Nothing AndAlso entry.Source = NavigationSource.Frequent
     End Function
 
-    ''' <summary>右クリックメニューの、よく使うの項目（種類の切替・外す）を出すか隠す（よく使うの節で開いたときだけ出す）。</summary>
-    Private Sub ShowFrequentMenuItems(inFrequent As Boolean, node As TreeNode)
+    ''' <summary>node が「最近使った」の項目か。</summary>
+    Private Function IsRecentNode(node As TreeNode) As Boolean
+        Dim entry As SidebarEntry = TryCast(node.Tag, SidebarEntry)
+        Return _watchedRecent IsNot Nothing AndAlso entry IsNot Nothing AndAlso entry.Source = NavigationSource.Recent
+    End Function
+
+    ''' <summary>
+    ''' 右クリックメニューの、よく使う・最近使ったの項目を出すか隠す。よく使うの節では種類の切替（と、項目なら外す）、最近使ったの節では履歴の消去
+    ''' （と、項目なら 1 件の削除）を出す。
+    ''' </summary>
+    Private Sub ShowUsageMenuItems(inFrequent As Boolean, inRecent As Boolean, node As TreeNode)
         Dim kind As UsageKind = AppServices.Settings.Explorer.FrequentKind
         FrequentAllMenuItem.Visible = inFrequent
         FrequentFoldersMenuItem.Visible = inFrequent
@@ -198,6 +271,8 @@ Partial Public Class ExplorerForm
         Dim canHide As Boolean = inFrequent AndAlso IsFrequentNode(node)
         FrequentMenuSeparator.Visible = canHide
         HideFrequentMenuItem.Visible = canHide
+        RemoveRecentMenuItem.Visible = inRecent AndAlso IsRecentNode(node)
+        ClearRecentMenuItem.Visible = inRecent
     End Sub
 
     ''' <summary>
@@ -215,6 +290,15 @@ Partial Public Class ExplorerForm
 
     Private Sub HideFrequentMenuItem_Click(sender As Object, e As EventArgs) Handles HideFrequentMenuItem.Click
         If SidebarTree.SelectedNode IsNot Nothing Then HideFrequent(SidebarTree.SelectedNode)
+    End Sub
+
+    Private Sub RemoveRecentMenuItem_Click(sender As Object, e As EventArgs) Handles RemoveRecentMenuItem.Click
+        If SidebarTree.SelectedNode IsNot Nothing Then RemoveRecent(SidebarTree.SelectedNode)
+    End Sub
+
+    Private Sub ClearRecentMenuItem_Click(sender As Object, e As EventArgs) Handles ClearRecentMenuItem.Click
+        ' メニューが閉じてから確かめる（メニューのクリックの処理の中で、確かめの画面を出したまま待たない）
+        BeginInvoke(New MethodInvoker(AddressOf ClearRecent))
     End Sub
 
     ''' <summary>
@@ -241,10 +325,53 @@ Partial Public Class ExplorerForm
         End Try
     End Sub
 
-    ''' <summary>「よく使う」の節を開閉した（利用者の操作のときだけ覚え、読み直しても、その開閉を保つ。ウィンドウを閉じたら忘れる）。</summary>
+    ''' <summary>
+    ''' 最近使ったから 1 件を消す（02 §4.4、07 §1 #57。右クリック・Delete。確かめない。よく使うの記録はそのまま）。節は変更の知らせで読み直す。
+    ''' </summary>
+    Private Async Sub RemoveRecent(node As TreeNode)
+        Dim entry As SidebarEntry = TryCast(node.Tag, SidebarEntry)
+        Dim recent As RecentStore = _watchedRecent
+        If entry Is Nothing OrElse entry.Source <> NavigationSource.Recent OrElse recent Is Nothing Then Return
+        Try
+            Dim removed As Boolean = Await Task.Run(Function() recent.Remove(entry.Path))
+            If IsDisposed Then Return
+            If removed Then
+                MessageLabel.Text = "最近使ったから削除しました: " & entry.Path
+            Else
+                ' ほかのウィンドウで消していた。今の並びに戻す
+                MessageLabel.Text = "最近使ったに見つからないので、削除しませんでした: " & entry.Path
+                LoadRecent()
+            End If
+        Catch ex As Exception
+            AppServices.Log.Write(LogLevel.Warning, "最近使ったから削除できなかった: " & entry.Path, ex)
+            If Not IsDisposed Then MessageLabel.Text = "最近使ったから削除できませんでした（" & ex.Message & "）"
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' 最近使った履歴をすべて消す（02 §4.4 の「履歴を消去」。確かめてから。よく使う・ピンはそのまま）。節は変更の知らせで読み直す。
+    ''' </summary>
+    Private Async Sub ClearRecent()
+        Dim recent As RecentStore = _watchedRecent
+        If recent Is Nothing Then Return
+        If MessageBox.Show(Me, "最近使った履歴をすべて消去しますか？" & vbCrLf & "（よく使う・ピン留めはそのままです）", "最近使った履歴の消去",
+                           MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) <> DialogResult.Yes Then
+            Return
+        End If
+        Try
+            Await Task.Run(Sub() recent.Clear())
+            If Not IsDisposed Then MessageLabel.Text = "最近使った履歴を消去しました"
+        Catch ex As Exception
+            AppServices.Log.Write(LogLevel.Warning, "最近使った履歴を消去できなかった", ex)
+            If Not IsDisposed Then MessageLabel.Text = "最近使った履歴を消去できませんでした（" & ex.Message & "）"
+        End Try
+    End Sub
+
+    ''' <summary>「よく使う」「最近使った」の節を開閉した（利用者の操作のときだけ覚え、読み直しても、その開閉を保つ。ウィンドウを閉じたら忘れる）。</summary>
     Private Sub SidebarTree_SectionExpandOrCollapse(sender As Object, e As TreeViewEventArgs) Handles SidebarTree.AfterExpand, SidebarTree.AfterCollapse
-        If _buildingUsageSections OrElse e.Node IsNot _frequentNode Then Return
-        _frequentCollapsed = Not e.Node.IsExpanded
+        If _buildingUsageSections Then Return
+        If e.Node Is _frequentNode Then _frequentCollapsed = Not e.Node.IsExpanded
+        If e.Node Is _recentNode Then _recentCollapsed = Not e.Node.IsExpanded
     End Sub
 
 End Class

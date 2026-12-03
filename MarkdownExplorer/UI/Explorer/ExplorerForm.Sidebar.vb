@@ -91,8 +91,8 @@ Partial Public Class ExplorerForm
     Private Async Sub StartPins()
         _pinsNode = New TreeNode("ピン留め") With {.ImageIndex = 0, .SelectedImageIndex = 0}
         SidebarTree.Nodes.Insert(0, _pinsNode)
-        ' よく使う（M1-96）はピン留めの下
-        AddFrequentSection()
+        ' よく使う・最近使った（M1-96・M1-96a）はピン留めの下
+        AddUsageSections()
         Dim startup As AppServices.QuickAccessStartup
         Try
             startup = Await AppServices.QuickAccess
@@ -110,13 +110,14 @@ Partial Public Class ExplorerForm
         _watchedPins = startup.Pins
         AddHandler _watchedPins.Changed, AddressOf Pins_Changed
         LoadPins()
-        StartFrequent(startup.Usage)
+        StartUsageSections(startup.Usage, startup.Recent)
     End Sub
 
-    ''' <summary>app.db を開けなかったので、ピン留め・よく使うの節に、その旨を出す。</summary>
+    ''' <summary>app.db を開けなかったので、ピン留め・よく使う・最近使ったの節に、その旨を出す。</summary>
     Private Sub ShowQuickAccessUnavailable()
         ShowSectionMessage(_pinsNode, "ピンを読み込めませんでした（ログを確認してください）")
         ShowSectionMessage(_frequentNode, "読み込めませんでした（ログを確認してください）")
+        ShowSectionMessage(_recentNode, "読み込めませんでした（ログを確認してください）")
     End Sub
 
     ''' <summary>ピンの変更を見るのをやめる（ウィンドウを閉じたとき）。</summary>
@@ -239,7 +240,7 @@ Partial Public Class ExplorerForm
 
     ''' <summary>サイドバーのピン・よく使う・最近使ったの項目（グループの中も）。</summary>
     Private Iterator Function QuickAccessEntryNodes() As IEnumerable(Of TreeNode)
-        For Each section As TreeNode In {_pinsNode, _frequentNode}
+        For Each section As TreeNode In {_pinsNode, _frequentNode, _recentNode}
             If section Is Nothing Then Continue For
             For Each node As TreeNode In section.Nodes
                 If TypeOf node.Tag Is SidebarEntry Then Yield node
@@ -370,7 +371,7 @@ Partial Public Class ExplorerForm
             _sidebarIcons(key) = 0
             Return
         End If
-        If IsDisposed OrElse Disposing OrElse (_watchedPins Is Nothing AndAlso _watchedUsage Is Nothing) Then
+        If IsDisposed OrElse Disposing OrElse (_watchedPins Is Nothing AndAlso _watchedUsage Is Nothing AndAlso _watchedRecent Is Nothing) Then
             image.Dispose()
             Return
         End If
@@ -651,9 +652,9 @@ Partial Public Class ExplorerForm
     Private Const NewGroupName As String = "新しいグループ"
 
     ''' <summary>
-    ''' サイドバーの右クリックメニューを開く（02 §4.2・§4.3、M1-94a・M1-96）。ピン留め・よく使うの節の上だけで開き、押した項目を選ぶ。
+    ''' サイドバーの右クリックメニューを開く（02 §4.2・§4.3・§4.4、M1-94a・M1-96・M1-96a）。ピン留め・よく使う・最近使ったの節の上だけで開き、押した項目を選ぶ。
     ''' ピン留めの節では、グループの見出しなら名前を変える・消す、ピンなら外す、を出す（「新しいグループ」はどこでも）。よく使うの節では、出す種類の切替
-    ''' （どこでも）と、項目なら「よく使うから外す」を出す。
+    ''' （どこでも）と、項目なら「よく使うから外す」を出す。最近使ったの節では、履歴の消去（どこでも）と、項目なら「履歴から削除」を出す。
     ''' </summary>
     Private Sub SidebarMenu_Opening(sender As Object, e As ComponentModel.CancelEventArgs) Handles SidebarMenu.Opening
         ' 右ボタンで押した項目。キーボード（アプリケーションキー・Shift+F10）で開いたときは、選んでいる項目
@@ -661,7 +662,8 @@ Partial Public Class ExplorerForm
         _menuNode = Nothing
         Dim inPins As Boolean = _watchedPins IsNot Nothing AndAlso IsPinDropTarget(node)
         Dim inFrequent As Boolean = _watchedUsage IsNot Nothing AndAlso IsInSection(node, _frequentNode)
-        If Not inPins AndAlso Not inFrequent Then
+        Dim inRecent As Boolean = _watchedRecent IsNot Nothing AndAlso IsInSection(node, _recentNode)
+        If Not inPins AndAlso Not inFrequent AndAlso Not inRecent Then
             e.Cancel = True
             Return
         End If
@@ -675,7 +677,7 @@ Partial Public Class ExplorerForm
         Dim status As LocationStatus
         RelinkMenuItem.Visible = IsPinNode(node) AndAlso _locationStatuses.TryGetValue(DirectCast(node.Tag, SidebarEntry).Path, status) AndAlso status = LocationStatus.Missing
         UnpinMenuItem.Visible = IsPinNode(node)
-        ShowFrequentMenuItems(inFrequent, node)
+        ShowUsageMenuItems(inFrequent, inRecent, node)
     End Sub
 
     ''' <summary>右ボタンで押したサイドバーの項目（右クリックメニューの対象。開いたら消す）。</summary>
@@ -787,18 +789,25 @@ Partial Public Class ExplorerForm
         If SidebarTree.SelectedNode IsNot Nothing Then UnpinNode(SidebarTree.SelectedNode)
     End Sub
 
-    ''' <summary>サイドバーの F2（名前を変える）と Delete（グループを消す・ピン留めを外す・よく使うから外す）。M1-94a・M1-96。</summary>
+    ''' <summary>サイドバーの F2（名前を変える）と Delete（グループを消す・ピン留めを外す・よく使うから外す・履歴から削除）。M1-94a・M1-96・M1-96a。</summary>
     Private Sub SidebarTree_PinKeys(sender As Object, e As KeyEventArgs) Handles SidebarTree.KeyDown
         Dim node As TreeNode = SidebarTree.SelectedNode
-        If node Is Nothing OrElse _watchedPins Is Nothing OrElse e.Modifiers <> Keys.None Then Return
+        If node Is Nothing OrElse e.Modifiers <> Keys.None Then Return
         Select Case e.KeyCode
             Case Keys.F2
-                If BeginSidebarEdit(node) Then e.Handled = True
+                If _watchedPins IsNot Nothing AndAlso BeginSidebarEdit(node) Then e.Handled = True
             Case Keys.Delete
+                ' 節ごとに、その置き場所を読めているときだけ（ピンを読めなくても、よく使う・最近使ったは扱う）
                 If IsFrequentNode(node) Then
                     ' よく使うの項目は、よく使うから外す（M1-96）
                     e.Handled = True
                     HideFrequent(node)
+                ElseIf IsRecentNode(node) Then
+                    ' 最近使ったの項目は、履歴から削除（M1-96a）
+                    e.Handled = True
+                    RemoveRecent(node)
+                ElseIf _watchedPins Is Nothing Then
+                    Return
                 ElseIf TryCast(node.Tag, SidebarGroup) IsNot Nothing Then
                     e.Handled = True
                     DeletePinGroup(node)
@@ -846,6 +855,7 @@ Partial Public Class ExplorerForm
     Private Sub RunPendingSidebarReloads()
         If _pinsReloadPending Then LoadPins()
         If _frequentReloadPending Then LoadFrequent()
+        If _recentReloadPending Then LoadRecent()
     End Sub
 
     Private Sub SidebarTree_BeforeLabelEdit(sender As Object, e As NodeLabelEditEventArgs) Handles SidebarTree.BeforeLabelEdit

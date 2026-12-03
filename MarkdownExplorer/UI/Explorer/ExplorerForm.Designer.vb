@@ -78,6 +78,8 @@ Partial Class ExplorerForm
         Me.FrequentFilesMenuItem = New System.Windows.Forms.ToolStripMenuItem()
         Me.FrequentMenuSeparator = New System.Windows.Forms.ToolStripSeparator()
         Me.HideFrequentMenuItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.RemoveRecentMenuItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.ClearRecentMenuItem = New System.Windows.Forms.ToolStripMenuItem()
         Me.ToolbarPanel.SuspendLayout()
         Me.AddressBarPanel.SuspendLayout()
         Me.BreadcrumbToolStrip.SuspendLayout()
@@ -488,9 +490,9 @@ Partial Class ExplorerForm
         '
         'SidebarMenu
         '
-        Me.SidebarMenu.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.NewGroupMenuItem, Me.RenameGroupMenuItem, Me.AliasMenuItem, Me.RelinkMenuItem, Me.DeleteGroupMenuItem, Me.UnpinMenuItem, Me.FrequentAllMenuItem, Me.FrequentFoldersMenuItem, Me.FrequentFilesMenuItem, Me.FrequentMenuSeparator, Me.HideFrequentMenuItem})
+        Me.SidebarMenu.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.NewGroupMenuItem, Me.RenameGroupMenuItem, Me.AliasMenuItem, Me.RelinkMenuItem, Me.DeleteGroupMenuItem, Me.UnpinMenuItem, Me.FrequentAllMenuItem, Me.FrequentFoldersMenuItem, Me.FrequentFilesMenuItem, Me.FrequentMenuSeparator, Me.HideFrequentMenuItem, Me.RemoveRecentMenuItem, Me.ClearRecentMenuItem})
         Me.SidebarMenu.Name = "SidebarMenu"
-        Me.SidebarMenu.Size = New System.Drawing.Size(201, 236)
+        Me.SidebarMenu.Size = New System.Drawing.Size(221, 280)
         '
         'NewGroupMenuItem
         '
@@ -561,6 +563,19 @@ Partial Class ExplorerForm
         Me.HideFrequentMenuItem.ShortcutKeyDisplayString = "Delete"
         Me.HideFrequentMenuItem.Size = New System.Drawing.Size(200, 22)
         Me.HideFrequentMenuItem.Text = "よく使うから外す"
+        '
+        'RemoveRecentMenuItem
+        '
+        Me.RemoveRecentMenuItem.Name = "RemoveRecentMenuItem"
+        Me.RemoveRecentMenuItem.ShortcutKeyDisplayString = "Delete"
+        Me.RemoveRecentMenuItem.Size = New System.Drawing.Size(220, 22)
+        Me.RemoveRecentMenuItem.Text = "履歴から削除"
+        '
+        'ClearRecentMenuItem
+        '
+        Me.ClearRecentMenuItem.Name = "ClearRecentMenuItem"
+        Me.ClearRecentMenuItem.Size = New System.Drawing.Size(220, 22)
+        Me.ClearRecentMenuItem.Text = "最近使った履歴を消去..."
         '
         'ExplorerForm
         '
@@ -664,4 +679,6 @@ Partial Class ExplorerForm
     Friend WithEvents FrequentFilesMenuItem As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents FrequentMenuSeparator As System.Windows.Forms.ToolStripSeparator
     Friend WithEvents HideFrequentMenuItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents RemoveRecentMenuItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents ClearRecentMenuItem As System.Windows.Forms.ToolStripMenuItem
 End Class

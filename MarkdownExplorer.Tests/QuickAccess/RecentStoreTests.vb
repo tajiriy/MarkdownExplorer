@@ -77,4 +77,19 @@ Public Class RecentStoreTests
         Assert.ThrowsExactly(Of ArgumentOutOfRangeException)(Function() _store.GetLatest(-1))
     End Sub
 
+    ''' <summary>記録・1 件の削除・全消去のたびに、変更を知らせる（消すものがなかった削除では知らせない。M1-96a）。</summary>
+    <TestMethod>
+    Public Sub RaisesChanged()
+        Dim count As Integer = 0
+        AddHandler _store.Changed, Sub(sender, e) count += 1
+        _store.RecordUse("D:.md", False)
+        Assert.AreEqual(1, count)
+        Assert.IsTrue(_store.Remove("D:.md"))
+        Assert.AreEqual(2, count)
+        Assert.IsFalse(_store.Remove("D:.md"))
+        Assert.AreEqual(2, count, "消すものがなければ知らせない")
+        _store.Clear()
+        Assert.AreEqual(3, count)
+    End Sub
+
 End Class

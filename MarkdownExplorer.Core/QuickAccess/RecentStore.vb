@@ -36,6 +36,9 @@ Namespace QuickAccess
         Private ReadOnly _database As AppDatabase
         Private ReadOnly _clock As Func(Of DateTime)
 
+        ''' <summary>最近使ったが変わった（書き込みをコミットした後に、書いたスレッドで起きる。サイドバーを読み直す合図。M1-96a）。</summary>
+        Public Event Changed As EventHandler
+
         ''' <param name="clock">今の日時（テストで差し替える。既定は <see cref="DateTime.UtcNow"/>）。</param>
         Public Sub New(database As AppDatabase, Optional clock As Func(Of DateTime) = Nothing)
             If database Is Nothing Then Throw New ArgumentNullException(NameOf(database))
@@ -83,6 +86,7 @@ Namespace QuickAccess
                 End Using
                 transaction.Commit()
             End Using
+            RaiseEvent Changed(Me, EventArgs.Empty)
         End Sub
 
         ''' <summary>新しい順に count 件（02 §4.4。同じ日時なら後に記録したものが先）。</summary>
@@ -107,7 +111,9 @@ Namespace QuickAccess
             Using connection As SqliteConnection = _database.OpenConnection(), command As SqliteCommand = connection.CreateCommand()
                 command.CommandText = "DELETE FROM recent WHERE path_key = $key;"
                 command.Parameters.AddWithValue("$key", AppDatabase.PathKey(path))
-                Return command.ExecuteNonQuery() > 0
+                Dim removed As Boolean = command.ExecuteNonQuery() > 0
+                If removed Then RaiseEvent Changed(Me, EventArgs.Empty)
+                Return removed
             End Using
         End Function
 
@@ -117,6 +123,7 @@ Namespace QuickAccess
                 command.CommandText = "DELETE FROM recent;"
                 command.ExecuteNonQuery()
             End Using
+            RaiseEvent Changed(Me, EventArgs.Empty)
         End Sub
 
     End Class
