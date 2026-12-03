@@ -17,7 +17,12 @@ Friend NotInheritable Class FakeFileWatcherFactory
     ''' <summary>True なら、作った監視を返す前に止める（作ってから登録するまでに切断した場合の再現）。</summary>
     Public Property StopOnCreate As Boolean
 
+    ''' <summary>監視を作るときに呼ぶ（監視を始めている間に起きることを、テストで差し込む）。</summary>
+    Public Property OnWatch As Action(Of String)
+
     Public Function Watch(path As String, queue As FileChangeQueue) As IFileWatcher Implements IFileWatcherFactory.Watch
+        Dim onWatchHook As Action(Of String) = OnWatch
+        If onWatchHook IsNot Nothing Then onWatchHook(path)
         Dim failure As Exception = Nothing
         If FailFor.TryGetValue(path, failure) Then Throw failure
         Dim watcher As New FakeFileWatcher(path, queue)
