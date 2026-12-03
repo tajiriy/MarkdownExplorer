@@ -205,6 +205,16 @@
         End Function
 
         ''' <summary>
+        ''' 起動のときに、登録を更新するかを確かめるか（02 §9。M2-61）。登録していて、その exe が実行中の exe（exePath）と違い、この exe を登録でき、
+        ''' 「この exe では今後確認しない」を選んでいない（ignoredExePaths。大文字小文字は区別しない）とき。
+        ''' </summary>
+        Public Shared Function NeedsConfirmation(state As AssociationState, exePath As String, ignoredExePaths As IEnumerable(Of String)) As Boolean
+            If state Is Nothing OrElse Not state.IsRegistered OrElse state.IsRegisteredFor(exePath) Then Return False
+            If CheckExePath(exePath) IsNot Nothing Then Return False
+            Return ignoredExePaths Is Nothing OrElse Not ignoredExePaths.Contains(exePath, StringComparer.OrdinalIgnoreCase)
+        End Function
+
+        ''' <summary>
         ''' 設定画面に出す状態の文（M2-60）。exePath は実行中の exe。登録していない・この exe を登録している（既定のアプリになっている拡張子）・別の exe を
         ''' 登録している、のどれか。
         ''' </summary>

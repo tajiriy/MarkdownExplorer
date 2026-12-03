@@ -98,6 +98,21 @@ Public Class SettingsTests
         Assert.IsNull(nullSection.ExternalApps.EditorPath)
     End Sub
 
+    ''' <summary>関連付けの「今後確認しない」exe（M2-61）。既定は空。書いて読み戻せる。空の要素と重複は除く。区分が null なら既定。</summary>
+    <TestMethod>
+    Public Sub AssociationSettingsRoundTrip()
+        Assert.AreEqual(0, New AppSettings().Association.IgnoredExePaths.Count)
+        Dim settings As New AppSettings()
+        settings.Association.IgnoredExePaths.Add("C:\Dev\MarkdownExplorer.exe")
+        Dim loaded As AppSettings = SettingsSerializer.Deserialize(SettingsSerializer.Serialize(settings))
+        CollectionAssert.AreEqual({"C:\Dev\MarkdownExplorer.exe"}, loaded.Association.IgnoredExePaths.ToArray())
+        Dim messy As AppSettings = SettingsSerializer.Deserialize("{ ""Association"": { ""IgnoredExePaths"": [ ""C:\\A\\ME.exe"", """", null, ""c:\\a\\me.exe"", "" C:\\B\\ME.exe "" ] } }")
+        CollectionAssert.AreEqual({"C:\A\ME.exe", "C:\B\ME.exe"}, messy.Association.IgnoredExePaths.ToArray())
+        Dim nullSection As AppSettings = SettingsSerializer.Deserialize("{ ""Association"": null }")
+        Assert.IsNotNull(nullSection.Association)
+        Assert.AreEqual(0, nullSection.Association.IgnoredExePaths.Count)
+    End Sub
+
     ''' <summary>ビューワのウィンドウの使い回し（M2-50a）。既定は使い回す。書いて読み戻せる。項目がなければ既定。</summary>
     <TestMethod>
     Public Sub ReuseViewerWindowRoundTrip()

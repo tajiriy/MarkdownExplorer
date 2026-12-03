@@ -172,6 +172,12 @@
       <DependentUpon>IndexSettingsPage.vb</DependentUpon>
       <SubType>UserControl</SubType>
     </Compile>
+    <Compile Include="UI\Settings\AssociationMismatchForm.vb">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="UI\Settings\AssociationMismatchForm.Designer.vb">
+      <DependentUpon>AssociationMismatchForm.vb</DependentUpon>
+    </Compile>
     <Compile Include="UI\Settings\AssociationSettingsPage.vb">
       <SubType>UserControl</SubType>
     </Compile>
@@ -226,6 +232,9 @@
     </EmbeddedResource>
     <EmbeddedResource Include="UI\Settings\IndexSettingsPage.resx">
       <DependentUpon>IndexSettingsPage.vb</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="UI\Settings\AssociationMismatchForm.resx">
+      <DependentUpon>AssociationMismatchForm.vb</DependentUpon>
     </EmbeddedResource>
     <EmbeddedResource Include="UI\Settings\AssociationSettingsPage.resx">
       <DependentUpon>AssociationSettingsPage.vb</DependentUpon>

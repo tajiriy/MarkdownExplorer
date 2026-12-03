@@ -1,0 +1,30 @@
+﻿''' <summary>
+''' 起動のときに、関連付けに登録されている exe と実行中の exe が違う（zip を別の場所に展開し直したときなど）ことを知らせ、登録し直すかを確かめる
+''' （02 §9。M2-61）。「登録し直す」は Yes。それ以外（「そのままにする」・Esc・右上の閉じる）は登録し直さない（そのとき「この exe では今後確認しない」に
+''' チェックがあれば、呼び出し側が覚える。<see cref="DontAskAgain"/>）。
+''' 配置と表示文字列はデザイナにあり、ここにはパスの表示だけを書く（登録し直すのと、設定に覚えるのは呼び出し側）。
+''' </summary>
+Public Class AssociationMismatchForm
+
+    ''' <summary>関連付けに登録されている exe（開く前に設定する）。</summary>
+    Friend Property RegisteredExePath As String
+
+    ''' <summary>実行中の exe（開く前に設定する）。</summary>
+    Friend Property CurrentExePath As String
+
+    ''' <summary>「この exe では今後確認しない」を選んだ。</summary>
+    Friend ReadOnly Property DontAskAgain As Boolean
+        Get
+            Return DontAskCheckBox.Checked
+        End Get
+    End Property
+
+    Private Sub AssociationMismatchForm_Load(sender As Object, e As EventArgs) Handles MyBase.Load
+        RegisteredPathLabel.Text = RegisteredExePath
+        CurrentPathLabel.Text = CurrentExePath
+        ' 長いパスは末尾を省いて出すので、読み上げ用の名前に全体を持たせる
+        RegisteredPathLabel.AccessibleName = RegisteredExePath
+        CurrentPathLabel.AccessibleName = CurrentExePath
+    End Sub
+
+End Class

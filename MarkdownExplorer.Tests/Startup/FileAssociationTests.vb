@@ -95,6 +95,24 @@ Public Class FileAssociationTests
         CollectionAssert.AreEqual({".md"}, FileAssociation.GetState(registry).DefaultExtensions.ToArray())
     End Sub
 
+    ''' <summary>
+    ''' 起動のときに登録の更新を確かめるのは、別の exe を登録していて、この exe を登録でき、「今後確認しない」を選んでいないときだけ（M2-61）。
+    ''' </summary>
+    <TestMethod>
+    Public Sub ConfirmsOnlyForOtherExe()
+        Dim registry As FakeUserRegistry = NewRegistry()
+        Dim none As String() = {}
+        Assert.IsFalse(FileAssociation.NeedsConfirmation(FileAssociation.GetState(registry), Exe, none), "登録していない")
+        FileAssociation.Register(registry, Exe)
+        Dim state As AssociationState = FileAssociation.GetState(registry)
+        Assert.IsFalse(FileAssociation.NeedsConfirmation(state, Exe.ToLowerInvariant(), none), "同じ exe")
+        Assert.IsTrue(FileAssociation.NeedsConfirmation(state, "D:\New\MarkdownExplorer.exe", none))
+        Assert.IsTrue(FileAssociation.NeedsConfirmation(state, "D:\New\MarkdownExplorer.exe", Nothing))
+        Assert.IsFalse(FileAssociation.NeedsConfirmation(state, "D:\New\MarkdownExplorer.exe", {"d:\new\markdownexplorer.exe"}), "今後確認しない")
+        Assert.IsFalse(FileAssociation.NeedsConfirmation(state, "D:\100%\MarkdownExplorer.exe", none), "この exe を登録できない")
+        Assert.IsFalse(FileAssociation.NeedsConfirmation(Nothing, Exe, none))
+    End Sub
+
     ''' <summary>設定画面に出す状態の文（M2-60）。</summary>
     <TestMethod>
     Public Sub DescribesState()
