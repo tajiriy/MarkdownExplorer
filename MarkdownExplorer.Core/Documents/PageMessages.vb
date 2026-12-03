@@ -7,7 +7,7 @@ Namespace Documents
     ''' プレビュー・ビューワのページ（<c>Assets/web/app.js</c>）とホストの間のメッセージ（JSON。04 §7、M2-19）。ホストからは <c>render</c>（本文の HTML）・
     ''' <c>notice</c>（知らせの文字）・<c>clear</c>、ページからは <c>ready</c>（準備ができた）・<c>csp</c>（CSP で止めたもの。M2-21）・<c>painted</c>・
     ''' <c>diagrams</c>（表示の時間。M2-19a）・<c>link</c>（リンクのクリック）・<c>navigate</c>（マウスのサイドボタン。M2-26）・<c>open</c>（ファイル情報の
-    ''' 「開く」。M2-30）・<c>download</c>（ファイル情報の「表示する〔ダウンロードされます〕」。M2-37）・<c>viewer</c>（ファイル情報の「ビューワで開く」。M2-39）を送る。ホストからは、ほかに <c>fileinfo</c>（ファイル情報。M2-30）・<c>text</c>（テキスト・コード。M2-32）・<c>image</c>（画像。M2-33）・<c>folder</c>（フォルダの中身。M2-36）を送る。
+    ''' 「開く」。M2-30）・<c>download</c>（ファイル情報の「表示する〔ダウンロードされます〕」。M2-37）・<c>viewer</c>（ファイル情報の「ビューワで開く」。M2-39）を送る。ホストからは、ほかに <c>fileinfo</c>（ファイル情報。M2-30）・<c>text</c>（テキスト・コード。M2-32）・<c>image</c>（画像。M2-33）・<c>folder</c>（フォルダの中身。M2-36）・<c>scrollto</c>（見出しへのスクロール。M2-41）を送る。
     ''' </summary>
     Public NotInheritable Class PageMessages
 
@@ -128,6 +128,15 @@ Namespace Documents
             If sequence > 0 Then message("sequence") = sequence
             If keepScroll Then message("keepScroll") = True
             Return Serialize(message)
+        End Function
+
+        ''' <summary>
+        ''' 出している本文の見出しへスクロールする（目次パネルのクリック。M2-41）。id は見出しの <c>id</c>（接頭辞 <see cref="MarkdownConverter.IdPrefix"/> 付き。
+        ''' 本文の外の要素には飛ばない）。本文は変えない。
+        ''' </summary>
+        Public Shared Function ScrollTo(id As String) As String
+            If String.IsNullOrEmpty(id) Then Throw New ArgumentException("見出しの id が空です。", NameOf(id))
+            Return Serialize(New JObject From {{"type", "scrollto"}, {"id", id}})
         End Function
 
         ''' <summary>何も出さない。</summary>

@@ -185,7 +185,19 @@ Namespace Documents
         ''' （<c>https:</c>）を読み込むか、hardLineBreaks は改行をそのまま改行にするか（どちらも設定）。プレビュー・ビューワはこれを使う。
         ''' </summary>
         Public Shared Function ToSafeHtml(source As String, documentPath As String, allowExternalImages As Boolean, Optional hardLineBreaks As Boolean = False) As String
+            Return ToSafeDocument(source, documentPath, allowExternalImages, hardLineBreaks).Html
+        End Function
+
+        ''' <summary>
+        ''' <see cref="ToSafeHtml"/> と同じく表示してよい HTML の本文にし、目次（<see cref="Outline"/>。H1〜H4）も一緒に返す（ビューワ。M2-41。構文木を 1 回だけ作る）。
+        ''' </summary>
+        Public Shared Function ToSafeDocument(source As String, documentPath As String, allowExternalImages As Boolean, Optional hardLineBreaks As Boolean = False) As SafeDocument
             Dim document As MarkdownDocument = Parse(source)
+            Return New SafeDocument(SanitizeDocument(document, documentPath, allowExternalImages, hardLineBreaks), Outline(document))
+        End Function
+
+        ''' <summary>構文木の URL を書き換え、まとまりごとに描いてサニタイズする（<see cref="ToSafeHtml"/>・<see cref="ToSafeDocument"/>）。</summary>
+        Private Shared Function SanitizeDocument(document As MarkdownDocument, documentPath As String, allowExternalImages As Boolean, hardLineBreaks As Boolean) As String
             UrlRewriter.Rewrite(document, documentPath)
             ' トップレベルのブロックのまとまりごとにサニタイズしてつなぐ（大きい文書で、サニタイズの時間が 2 乗で増えないように。M2-39）。サニタイズした
             ' 断片は、それぞれ閉じた HTML なので、つないでも、前の断片が後の断片の解釈を変えることはない
@@ -282,6 +294,24 @@ Namespace Documents
             Next
         End Sub
 
+        ''' <summary>構文木の見出しに付ける、見出しの文字のキー（<see cref="AssignHeadingIds"/> が付け、<see cref="Outline"/> が読む。M2-41）。</summary>
+        Private Shared ReadOnly HeadingTextKey As New Object()
+
+        ''' <summary>
+        ''' 文書の目次（02 §7.2 の目次パネル。M2-41）。maxLevel までの見出しを、文書の順に返す（引用・リストの中の見出しも含む）。見出しの文字は、HTML の
+        ''' タグ・エスケープのない文字（前後の空白は除く）、ID は本文の見出しの <c>id</c>（接頭辞付き）、行はソースの行（1 から）。<see cref="Parse"/> の結果に使う。
+        ''' </summary>
+        Public Shared Function Outline(document As MarkdownDocument, Optional maxLevel As Integer = 4) As List(Of OutlineItem)
+            If document Is Nothing Then Throw New ArgumentNullException(NameOf(document))
+            Dim items As New List(Of OutlineItem)()
+            For Each heading As HeadingBlock In document.Descendants(Of HeadingBlock)()
+                If heading.Level > maxLevel Then Continue For
+                Dim text As String = If(TryCast(heading.GetData(HeadingTextKey), String), "").Trim()
+                items.Add(New OutlineItem(heading.Level, text, heading.GetAttributes().Id, heading.Line + 1))
+            Next
+            Return items
+        End Function
+
         ''' <summary>
         ''' 見出しに ID を付ける（M2-14）。GitHub（github-slugger）と同じく、見出しの文字から <see cref="Slugify"/> で作り、文書の中で重複したら
         ''' <c>-1</c>・<c>-2</c>…を付ける（作った結果が既にあれば、番号を進める）。接頭辞 <see cref="IdPrefix"/> を付けるので、<see cref="Parse"/> の後の
@@ -298,6 +328,8 @@ Namespace Documents
                     writer.GetStringBuilder().Clear()
                     If heading.Inline IsNot Nothing Then renderer.WriteLeafInline(heading)
                     writer.Flush()
+                    ' 見出しの文字は、目次にも使う（M2-41）
+                    heading.SetData(HeadingTextKey, writer.ToString())
                     Dim original As String = Slugify(writer.ToString())
                     Dim slug As String = original
                     While occurrences.ContainsKey(slug)

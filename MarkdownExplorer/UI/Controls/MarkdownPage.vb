@@ -122,6 +122,15 @@ Friend NotInheritable Class MarkdownPage
         Post(PageMessages.Folder(view, _sequence, keepScroll))
     End Sub
 
+    ''' <summary>
+    ''' 出している本文の見出し（id）へスクロールする（目次パネル。M2-41）。本文を変えないので、最後に送った内容（準備ができたときに送り直すもの）は
+    ''' 変えない。文書（PDF）を出しているときは送らない。
+    ''' </summary>
+    Friend Sub ScrollToHeading(id As String)
+        If Not _onTemplate OrElse String.IsNullOrEmpty(id) Then Return
+        Send(PageMessages.ScrollTo(id))
+    End Sub
+
     ''' <summary>表示できないときの知らせを出す（文字だけ）。</summary>
     Friend Sub ShowNotice(text As String)
         _timing = Nothing

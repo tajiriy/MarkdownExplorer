@@ -88,6 +88,16 @@ Public Class PageMessagesTests
         Assert.ThrowsExactly(Of ArgumentNullException)(Function() PageMessages.Folder(Nothing))
     End Sub
 
+    ''' <summary>目次のクリックで、見出しへスクロールする（M2-41）。id が空なら作らない。</summary>
+    <TestMethod>
+    Public Sub BuildsScrollToMessages()
+        Dim message As JObject = JObject.Parse(PageMessages.ScrollTo("user-content-節-1"))
+        Assert.AreEqual("scrollto", CStr(message("type")))
+        Assert.AreEqual("user-content-節-1", CStr(message("id")))
+        Assert.ThrowsExactly(Of ArgumentException)(Function() PageMessages.ScrollTo(""))
+        Assert.ThrowsExactly(Of ArgumentException)(Function() PageMessages.ScrollTo(Nothing))
+    End Sub
+
     ''' <summary>他の文書の見出しへのリンクで開いたときは、描いた後にスクロールする見出しを送る（M2-40）。位置を保つ描き直しでは送らない。</summary>
     <TestMethod>
     Public Sub CarriesFragmentForLinkedDocuments()

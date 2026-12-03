@@ -10,7 +10,7 @@ Imports Microsoft.Web.WebView2.Core
 ''' ビューワウィンドウ（02 §7、03 §2。M2-38・M2-39）。ツールバー（戻る・進む・パス・編集・場所を開く・配色・パネル）、ファイルパネル、本文（WebView2）、
 ''' 目次パネル、ステータスバー（文字コード・大きさ・更新日時・自動リロード）。配置と表示文字列はデザイナにあり、ここには表示のロジックだけを書く。
 ''' 文書を開くと履歴に積み、戻る・進むで行き来する（02 §7.3。M2-39）。ステータスバーは M2-39a、リンクは M2-40（Markdown はこのビューワで、フォルダ・
-''' その他のファイルはエクスプローラウィンドウで開く）、目次は M2-41、ファイルパネルは M2-43、自動リロードは M2-44。
+''' その他のファイルはエクスプローラウィンドウで開く）、目次は M2-41（H1〜H4。クリックでその見出しへ）、ファイルパネルは M2-43、自動リロードは M2-44。
 ''' </summary>
 Public Class ViewerForm
 
@@ -274,12 +274,13 @@ Public Class ViewerForm
             Dim externalImages As Boolean = _externalImages
             Dim converting As Long = Stopwatch.GetTimestamp()
             Dim text As String = read.Text
-            Dim html As String = Await Task.Run(Function() MarkdownConverter.ToSafeHtml(text, path, allowExternalImages:=externalImages, hardLineBreaks:=hardLineBreaks), token)
+            Dim converted As SafeDocument = Await Task.Run(Function() MarkdownConverter.ToSafeDocument(text, path, allowExternalImages:=externalImages, hardLineBreaks:=hardLineBreaks), token)
             Dim convertMilliseconds As Double = RenderTiming.Since(converting)
             If IsDisposed OrElse version <> _loadVersion Then Return
             ' 本文が参照する画像の判定（UNC の共有）に使うので、ページに出す前に設定する
             _files.DocumentPath = path
-            _page.Show(html, New RenderTiming(path, started, readMilliseconds, convertMilliseconds), keepScroll, fragment)
+            _page.Show(converted.Html, New RenderTiming(path, started, readMilliseconds, convertMilliseconds), keepScroll, fragment)
+            ShowOutline(converted.Outline)
             ShowStatus(ViewerStatus.For(read.EncodingName, read.Size, read.LastWriteTimeUtc))
         Catch ex As OperationCanceledException
             ' 別の文書を開いた・案内を出した（この読み込みの結果は出さない）
@@ -302,6 +303,62 @@ Public Class ViewerForm
         _files.DocumentPath = Nothing
         _page.ShowNotice(text)
         ShowStatus(ViewerStatus.Empty)
+        ShowOutline(Nothing)
+    End Sub
+
+    ''' <summary>
+    ''' 目次パネルに、文書の見出し（H1〜H4）を階層で出す（02 §7.2。M2-41。段が飛んでいても、手前の浅い見出しの下に置く）。items が Nothing なら空にする。
+    ''' </summary>
+    Private Sub ShowOutline(items As IReadOnlyList(Of OutlineItem))
+        TocTree.BeginUpdate()
+        Try
+            TocTree.Nodes.Clear()
+            If items Is Nothing Then Return
+            Dim parents As New List(Of Tuple(Of Integer, TreeNode))()
+            For Each item As OutlineItem In items
+                While parents.Count > 0 AndAlso parents(parents.Count - 1).Item1 >= item.Level
+                    parents.RemoveAt(parents.Count - 1)
+                End While
+                Dim text As String = If(item.Text.Length = 0, "（見出し）", item.Text)
+                Dim node As New TreeNode(text) With {.Tag = item.Id, .ToolTipText = text}
+                If parents.Count = 0 Then
+                    TocTree.Nodes.Add(node)
+                Else
+                    parents(parents.Count - 1).Item2.Nodes.Add(node)
+                End If
+                parents.Add(Tuple.Create(item.Level, node))
+            Next
+            TocTree.ExpandAll()
+            If TocTree.Nodes.Count > 0 Then TocTree.Nodes(0).EnsureVisible()
+        Finally
+            TocTree.EndUpdate()
+        End Try
+    End Sub
+
+    ''' <summary>目次の見出しをクリックした（＋・－の所は除く）。本文のその見出しへスクロールする（M2-41）。</summary>
+    Private Sub TocTree_NodeMouseClick(sender As Object, e As TreeNodeMouseClickEventArgs) Handles TocTree.NodeMouseClick
+        If e.Button <> MouseButtons.Left Then Return
+        Dim hit As TreeViewHitTestInfo = TocTree.HitTest(e.Location)
+        If hit.Location = TreeViewHitTestLocations.PlusMinus Then Return
+        ScrollToHeading(e.Node)
+    End Sub
+
+    ''' <summary>目次をキーで選んだ（↑↓）・Enter を押した。本文のその見出しへスクロールする。</summary>
+    Private Sub TocTree_AfterSelect(sender As Object, e As TreeViewEventArgs) Handles TocTree.AfterSelect
+        If e.Action = TreeViewAction.ByKeyboard Then ScrollToHeading(e.Node)
+    End Sub
+
+    Private Sub TocTree_KeyDown(sender As Object, e As KeyEventArgs) Handles TocTree.KeyDown
+        If e.KeyCode <> Keys.Enter OrElse TocTree.SelectedNode Is Nothing Then Return
+        e.Handled = True
+        e.SuppressKeyPress = True
+        ScrollToHeading(TocTree.SelectedNode)
+    End Sub
+
+    Private Sub ScrollToHeading(node As TreeNode)
+        Dim id As String = If(node Is Nothing, Nothing, TryCast(node.Tag, String))
+        If String.IsNullOrEmpty(id) OrElse _page Is Nothing OrElse Not _viewerReady Then Return
+        _page.ScrollToHeading(id)
     End Sub
 
     ''' <summary>ステータスバーに、文字コード・大きさ・更新日時を出す（03 §2 の (5)。M2-39a。空の欄は隠し、区切り線だけが残らないようにする）。</summary>

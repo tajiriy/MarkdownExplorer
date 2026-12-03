@@ -325,6 +325,40 @@ Public Class MarkdownConverterTests
     End Sub
 
     ''' <summary>
+    ''' 目次（M2-41）。H1〜H4 を文書の順に、見出しの文字（書式を除いたもの）・本文の id・行で返す。引用の中の見出しも含む。H5 以下は含めない。
+    ''' </summary>
+    <TestMethod>
+    Public Sub ExtractsOutline()
+        Dim source As String = String.Join(vbLf, {"# 文書", "", "## **太字** と `code`", "", "#### 深い", "", "##### 外す", "", "> ## 引用の中", "", "## 文書"})
+        Dim outline As List(Of OutlineItem) = MarkdownConverter.Outline(MarkdownConverter.Parse(source))
+        Assert.AreEqual(5, outline.Count)
+        Assert.AreEqual(1, outline(0).Level)
+        Assert.AreEqual("文書", outline(0).Text)
+        Assert.AreEqual(MarkdownConverter.IdPrefix & "文書", outline(0).Id)
+        Assert.AreEqual(1, outline(0).Line)
+        Assert.AreEqual("太字 と code", outline(1).Text)
+        Assert.AreEqual(3, outline(1).Line)
+        Assert.AreEqual(4, outline(2).Level)
+        Assert.AreEqual("引用の中", outline(3).Text)
+        Assert.AreEqual(MarkdownConverter.IdPrefix & "文書-1", outline(4).Id, "同じ見出しは本文と同じく -1 を付ける")
+        Assert.AreEqual(4, MarkdownConverter.Outline(MarkdownConverter.Parse(source), maxLevel:=2).Count, "段の上限（H3 以下を外す）")
+        ' ToSafeDocument は、ToSafeHtml と同じ本文と、目次を返す
+        Dim safe As SafeDocument = MarkdownConverter.ToSafeDocument(source, "C:\docs\a.md", allowExternalImages:=False)
+        Assert.AreEqual(MarkdownConverter.ToSafeHtml(source, "C:\docs\a.md", allowExternalImages:=False), safe.Html)
+        Assert.AreEqual(5, safe.Outline.Count)
+        StringAssert.Contains(safe.Html, "id=""" & outline(1).Id & """")
+        ' 見出しのない文書は空。Setext 形式の見出しも含む。文字のない見出しは空の文字
+        Assert.AreEqual(0, MarkdownConverter.Outline(MarkdownConverter.Parse("本文だけ")).Count)
+        Dim setext As List(Of OutlineItem) = MarkdownConverter.Outline(MarkdownConverter.Parse("題名" & vbLf & "===" & vbLf & vbLf & "副題" & vbLf & "---" & vbLf & vbLf & "#"))
+        Assert.AreEqual(3, setext.Count)
+        Assert.AreEqual(1, setext(0).Level)
+        Assert.AreEqual("題名", setext(0).Text)
+        Assert.AreEqual(2, setext(1).Level)
+        Assert.AreEqual("", setext(2).Text)
+        Assert.ThrowsExactly(Of ArgumentNullException)(Function() MarkdownConverter.Outline(Nothing))
+    End Sub
+
+    ''' <summary>
     ''' トップレベルのブロックのまとまりごとの HTML（M2-39）。決めた数を超えたところで区切り、つなぐと全体を一度に描いたものと同じになる。
     ''' </summary>
     <TestMethod>

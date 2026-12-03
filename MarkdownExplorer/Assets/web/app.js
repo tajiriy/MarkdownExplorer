@@ -543,6 +543,13 @@
   window.chrome.webview.addEventListener('message', function (event) {
     const message = event.data;
     if (!message || typeof message !== 'object') return;
+    if (message.type === 'scrollto') {
+      // 目次パネルのクリック（M2-41）。本文は変えないので、図の描画などは止めない。飛んだ後に図・画像の描画で高さが変わっても、見出しが同じ位置に
+      // 残るように保ち直す（リンクの見出しと同じ）
+      stopScrollKeeper();
+      if (typeof message.id === 'string' && scrollToFragment(message.id)) keepScrollWhileSettling(captureScroll());
+      return;
+    }
     // 前の本文の図の描画（非同期）と、位置の保ち直しは、ここで打ち切る
     renderGeneration++;
     stopScrollKeeper();
