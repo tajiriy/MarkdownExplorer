@@ -11,7 +11,7 @@ Imports Microsoft.Web.WebView2.Core
 ''' ビューワウィンドウ（02 §7、03 §2。M2-38・M2-39）。ツールバー（戻る・進む・パス・編集・場所を開く・配色・パネル）、ファイルパネル、本文（WebView2）、
 ''' 目次パネル、ステータスバー（文字コード・大きさ・更新日時・自動リロード）。配置と表示文字列はデザイナにあり、ここには表示のロジックだけを書く。
 ''' 文書を開くと履歴に積み、戻る・進むで行き来する（02 §7.3。M2-39）。ステータスバーは M2-39a、リンクは M2-40（Markdown はこのビューワで、フォルダ・
-''' その他のファイルはエクスプローラウィンドウで開く）、目次は M2-41（H1〜H4。クリックでその見出しへ）、ファイルパネルは M2-43、自動リロードは M2-44。
+''' その他のファイルはエクスプローラウィンドウで開く）、目次は M2-41（H1〜H4。クリックでその見出しへ）、ファイルパネルは M2-43（文書のフォルダの Markdown とサブフォルダ）、自動リロードは M2-44（文書のフォルダを監視し、保存されたら見えている位置を保って描き直す）。
 ''' </summary>
 Public Class ViewerForm
 
@@ -214,6 +214,7 @@ Public Class ViewerForm
         _viewerReady = False
         _guideShown = True
         If _loadCancellation IsNot Nothing Then _loadCancellation.Cancel()
+        StopWatchingDocument()
         ViewerView.Visible = False
         ViewerGuidePanel.Visible = True
     End Sub
@@ -236,11 +237,14 @@ Public Class ViewerForm
     ''' <summary>
     ''' 文書を読み（場所ごとの関所を通して、UI スレッドの外で）、変換・URL の書き換え・サニタイズ（UI スレッドの外で）をして、本文に出す（04 §7）。
     ''' ビューワは、利用者が開いたので、クラウドのみの文書も読む（04 §9）。大きさは 256MB まで（10MB を超えるものは、開く前に確かめている）。
-    ''' 読み込みの途中で別の文書を開いたら、結果は出さない。
+    ''' 読み込みの途中で別の文書を開いたら、結果は出さない。出したら、文書のフォルダの監視を始める（自動リロード。M2-44）。
+    ''' reloading は自動リロードの読み込み（クラウドのみになっていたら読まない。読めなくても前の表示を残す。<see cref="LoadFailed"/>）。
     ''' </summary>
-    Private Async Sub LoadDocument(path As String, Optional keepScroll As Boolean = False, Optional fragment As String = Nothing)
+    Private Async Sub LoadDocument(path As String, Optional keepScroll As Boolean = False, Optional fragment As String = Nothing, Optional reloading As Boolean = False)
         _loadVersion += 1
         Dim version As Integer = _loadVersion
+        ' 利用者の読み込み（開く・F5）の間は、自動リロードを待たせる（F5 でクラウドのみのファイルを読んでいる途中に、読まない読み込みで取り消さないように）
+        If Not reloading Then _userLoadVersion = version
         ' 前の読み込みの変換は、まだ始めていなければ始めない（読み込み〔関所の中〕は止められないので、終わった後に版を確かめて捨てる）
         If _loadCancellation IsNot Nothing Then _loadCancellation.Cancel()
         Dim cancellation As New Threading.CancellationTokenSource()
@@ -250,28 +254,32 @@ Public Class ViewerForm
             Dim started As Long = Stopwatch.GetTimestamp()
             Dim reader As New FileAttributesReader()
             Dim result As GateResult(Of DocumentRead) =
-                Await AppServices.PreviewReads.RunAsync(path, Function() DocumentReader.Read(path, reader, ViewerDocument.MaxBytes, allowCloudDownload:=True))
+                Await AppServices.PreviewReads.RunAsync(path, Function() DocumentReader.Read(path, reader, ViewerDocument.MaxBytes, allowCloudDownload:=Not reloading))
             Dim readMilliseconds As Double = RenderTiming.Since(started)
             If IsDisposed OrElse version <> _loadVersion Then Return
             Select Case result.Outcome
                 Case GateOutcome.TimedOut
-                    ShowNotice(version, "時間内に読めませんでした（ネットワークの場所が応答しません）。")
+                    LoadFailed(version, path, reloading, "時間内に読めませんでした（ネットワークの場所が応答しません）。", Nothing)
                     Return
                 Case GateOutcome.Busy
-                    ShowNotice(version, "確認中です（この場所への前の読み込みが、まだ終わっていません）。")
+                    LoadFailed(version, path, reloading, "確認中です（この場所への前の読み込みが、まだ終わっていません）。", ReloadFailureKind.Retry)
                     Return
             End Select
             Dim read As DocumentRead = result.Value
             token.ThrowIfCancellationRequested()
             Select Case read.Kind
                 Case DocumentReadKind.TooLarge
-                    ShowNotice(version, ViewerDocument.TooLargeText(read.Size))
+                    LoadFailed(version, path, reloading, ViewerDocument.TooLargeText(read.Size), ReloadFailureKind.Keep)
                     Return
                 Case DocumentReadKind.NotText
-                    ShowNotice(version, "文字のファイルではないので、表示できません。")
+                    LoadFailed(version, path, reloading, "文字のファイルではないので、表示できません。", ReloadFailureKind.Keep)
                     Return
-                Case DocumentReadKind.NotFile, DocumentReadKind.CloudOnly
-                    ShowNotice(version, "ファイルではないので、表示できません。")
+                Case DocumentReadKind.NotFile
+                    LoadFailed(version, path, reloading, "ファイルではないので、表示できません。", ReloadFailureKind.Gone)
+                    Return
+                Case DocumentReadKind.CloudOnly
+                    ' 自動リロードでだけ起きる（利用者が開いたときは、クラウドのみでも読む）。勝手にダウンロードさせない（04 §9）
+                    LoadFailed(version, path, reloading, "クラウドのみのファイルです。F5 で読み込みます。", ReloadFailureKind.Keep)
                     Return
             End Select
             Dim hardLineBreaks As Boolean = AppServices.Settings.Viewer.HardLineBreaks
@@ -287,28 +295,60 @@ Public Class ViewerForm
             ShowOutline(converted.Outline)
             ShowFilePanelFor(path)
             ShowStatus(ViewerStatus.For(read.EncodingName, read.Size, read.LastWriteTimeUtc))
+            ClearReloadNotice()
+            WatchDocument(path)
         Catch ex As OperationCanceledException
             ' 別の文書を開いた・案内を出した（この読み込みの結果は出さない）
         Catch ex As DocumentTooComplexException
-            ShowNotice(version, "入れ子が深すぎるので、表示できません。")
+            LoadFailed(version, path, reloading, "入れ子が深すぎるので、表示できません。", ReloadFailureKind.Keep)
         Catch ex As Exception When LocationChecker.IsExpected(ex)
             ' 見つからない・アクセス拒否・切断など（想定内）
-            AppServices.Log.Write(LogLevel.Info, "ビューワで読めなかった: " & path & "（" & ex.GetType().Name & "）")
-            ShowNotice(version, "読めませんでした。" & DocumentReader.FailureText(ex, path))
+            AppServices.Log.Write(LogLevel.Info, If(reloading, "ビューワの自動リロードで読めなかった: ", "ビューワで読めなかった: ") & path & "（" & ex.GetType().Name & "）")
+            LoadFailed(version, path, reloading, "読めませんでした。" & DocumentReader.FailureText(ex, path), AutoReload.Classify(ex))
         Catch ex As Exception
             ' 想定外（記録して知らせる。Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Error, "ビューワで表示できなかった: " & path, ex)
-            ShowNotice(version, "表示できませんでした（ログを確認してください）。")
+            LoadFailed(version, path, reloading, "表示できませんでした（ログを確認してください）。", ReloadFailureKind.Keep)
+        Finally
+            If _userLoadVersion = version Then _userLoadVersion = 0
         End Try
     End Sub
 
-    ''' <summary>今の読み込みのときだけ、知らせを出す（本文の画像の判定の基準は外す）。</summary>
+    ''' <summary>
+    ''' 読み込みに失敗した（今の読み込みのときだけ扱う）。利用者が開いた読み込みなら、本文の代わりに知らせを出し、自動リロードをやめる。自動リロードの読み込みなら、
+    ''' 前の表示を残す（02 §7.4）。kind が Gone（削除・移動された）ならその旨を、Keep ならステータスバーに理由を出し、Retry（共有違反など）なら間を置いてやり直す。
+    ''' Nothing なら何も出さない（応答しない場所。次の保存の知らせで読み直す）。
+    ''' </summary>
+    Private Sub LoadFailed(version As Integer, path As String, reloading As Boolean, text As String, kind As ReloadFailureKind?)
+        If IsDisposed OrElse version <> _loadVersion Then Return
+        If Not reloading Then
+            ShowNotice(version, text)
+            Return
+        End If
+        If Not kind.HasValue Then
+            AppServices.Log.Write(LogLevel.Info, "ビューワの自動リロードで読めなかったので、前の表示を残す: " & path & "（" & text & "）")
+            Return
+        End If
+        Select Case kind.Value
+            Case ReloadFailureKind.Gone
+                AppServices.Log.Write(LogLevel.Info, "ビューワ: 表示中のファイルがなくなった（前の表示を残す）: " & path)
+                ShowReloadNotice("このファイルは削除されたか、移動されました（前の表示のままです）。")
+            Case ReloadFailureKind.Retry
+                RetryAutoReload(version, path)
+            Case Else
+                ShowReloadNotice("更新を表示できませんでした（前の表示のままです）: " & text)
+        End Select
+    End Sub
+
+    ''' <summary>今の読み込みのときだけ、知らせを出す（本文の画像の判定の基準は外す）。自動リロードはやめる（次に文書を出したら始め直す）。</summary>
     Private Sub ShowNotice(version As Integer, text As String)
         If IsDisposed OrElse version <> _loadVersion OrElse _page Is Nothing Then Return
         _files.DocumentPath = Nothing
         _page.ShowNotice(text)
         ShowStatus(ViewerStatus.Empty)
         ShowOutline(Nothing)
+        ClearReloadNotice()
+        StopWatchingDocument()
     End Sub
 
     ''' <summary>
@@ -770,17 +810,13 @@ Public Class ViewerForm
 
     ''' <summary>索引を読み込み終えた（索引の作業のスレッドから）。待っていたなら、ファイルパネルを出し直して、サブフォルダを絞る。</summary>
     Private Sub IndexService_Loaded(sender As Object, e As EventArgs)
-        If Not _panelWaitingForIndex OrElse IsDisposed OrElse Not IsHandleCreated Then Return
-        Try
-            BeginInvoke(New MethodInvoker(
-                Sub()
-                    If IsDisposed OrElse Not _panelWaitingForIndex OrElse _panelFolder Is Nothing Then Return
-                    _panelWaitingForIndex = False
-                    ShowFilePanelFolder(_panelFolder)
-                End Sub))
-        Catch ex As InvalidOperationException
-            ' 閉じる途中でハンドルがなくなった
-        End Try
+        If Not _panelWaitingForIndex Then Return
+        PostToUi(
+            Sub()
+                If IsDisposed OrElse Not _panelWaitingForIndex OrElse _panelFolder Is Nothing Then Return
+                _panelWaitingForIndex = False
+                ShowFilePanelFolder(_panelFolder)
+            End Sub)
     End Sub
 
     ''' <summary>ファイルパネルで、今の文書の節を選ぶ（読み込んだ節の中にあれば）。</summary>
@@ -831,9 +867,216 @@ Public Class ViewerForm
         End Select
     End Sub
 
+    ' ---- 自動リロード（02 §7.4、04 §4.4。M2-44） ----
+
+    ''' <summary>表示中の文書のフォルダの監視（張っていなければ Nothing）。</summary>
+    Private _reloadWatcher As IO.FileSystemWatcher
+
+    ''' <summary>監視しているフォルダ（張っている途中・張れなかったときも、張ろうとしたフォルダ）。</summary>
+    Private _watchedFolder As String
+
+    ''' <summary>自動リロードする文書（UI スレッドで書き、監視のスレッドが知らせを絞るのに読む。Volatile で読み書きする）。</summary>
+    Private _watchedDocument As String
+
+    ''' <summary>監視を張り直した回数（張っている間に文書を替えた・やめた・閉じたら、張り終えた監視を捨てる）。</summary>
+    Private _watchVersion As Integer
+
+    ''' <summary>知らせのまとめ（最後の知らせから 200ms 待つ）。</summary>
+    Private ReadOnly _reloadDebounce As New ReloadDebounce()
+
+    ''' <summary>読めなかったのでやり直した回数（知らせをまとめて読み始めるたびに 0 に戻す）。</summary>
+    Private _reloadRetries As Integer
+
+    ''' <summary>ステータスバーに出している自動リロードの知らせ（削除された・表示できなかった。読み込めたら消す。出していなければ Nothing）。</summary>
+    Private _reloadNotice As String
+
+    ''' <summary>利用者が始めた読み込み（開く・F5）の版（読み込み中でなければ 0。その間は自動リロードを待たせる）。</summary>
+    Private _userLoadVersion As Integer
+
+    ''' <summary>
+    ''' 表示した文書の自動リロードを始める（02 §7.4）。文書のフォルダを監視する（監視を始めるときはフォルダを開くので、UI スレッドの外で張る）。同じフォルダを
+    ''' 監視していれば、監視はそのままで文書だけを替える。張れなかった場所（NAS・長いパスなど）では、ステータスバーを「自動リロード: 無効（監視できません）」にする。
+    ''' </summary>
+    Private Async Sub WatchDocument(path As String)
+        If String.Equals(path, _watchedDocument, StringComparison.OrdinalIgnoreCase) Then Return
+        Dim folder As String = FolderPath.GetParent(path)
+        If folder Is Nothing Then
+            StopWatchingDocument()
+            Return
+        End If
+        If _reloadWatcher IsNot Nothing AndAlso String.Equals(folder, _watchedFolder, StringComparison.OrdinalIgnoreCase) Then
+            SetWatchedDocument(path)
+            Return
+        End If
+        StopWatchingDocument()
+        SetWatchedDocument(path)
+        _watchedFolder = folder
+        Dim version As Integer = _watchVersion
+        Dim watcher As IO.FileSystemWatcher
+        Try
+            watcher = Await Task.Run(Function() CreateReloadWatcher(folder))
+        Catch ex As Exception
+            ' 想定内（長すぎるパス・切断・アクセス拒否・監視に対応しないファイルシステム）は Warning、それ以外は Error。どちらでも表示は続ける
+            Dim expected As Boolean = LocationChecker.IsExpected(ex) OrElse TypeOf ex Is PlatformNotSupportedException
+            AppServices.Log.Write(If(expected, LogLevel.Warning, LogLevel.Error), "ビューワの自動リロードで、フォルダを監視できない: " & folder, ex)
+            If Not IsDisposed AndAlso version = _watchVersion Then SetStatusLabel(AutoReloadLabel, "自動リロード: 無効（監視できません）")
+            Return
+        End Try
+        If IsDisposed OrElse version <> _watchVersion Then
+            watcher.Dispose()
+            Return
+        End If
+        _reloadWatcher = watcher
+        SetStatusLabel(AutoReloadLabel, "自動リロード: 有効")
+    End Sub
+
+    ''' <summary>
+    ''' 監視を作って有効にする（フォルダを開く。UI スレッドから呼ばない）。直下だけを、名前・大きさ・更新日時の変化で見る（属性は見ない。クラウドのみ⇔ローカルの
+    ''' 切り替わりでは読み直さない）。イベントはスレッドプールで起きる。
+    ''' </summary>
+    Private Function CreateReloadWatcher(folder As String) As IO.FileSystemWatcher
+        Dim watcher As New IO.FileSystemWatcher(folder) With {
+            .IncludeSubdirectories = False,
+            .NotifyFilter = IO.NotifyFilters.FileName Or IO.NotifyFilters.LastWrite Or IO.NotifyFilters.Size,
+            .InternalBufferSize = 64 * 1024}
+        Try
+            AddHandler watcher.Created, AddressOf ReloadWatcher_Changed
+            AddHandler watcher.Deleted, AddressOf ReloadWatcher_Changed
+            AddHandler watcher.Changed, AddressOf ReloadWatcher_Changed
+            AddHandler watcher.Renamed, AddressOf ReloadWatcher_Changed
+            AddHandler watcher.Error, AddressOf ReloadWatcher_Error
+            watcher.EnableRaisingEvents = True
+            Return watcher
+        Catch
+            watcher.Dispose()
+            Throw
+        End Try
+    End Function
+
+    ''' <summary>自動リロードをやめる（監視を外し、待っている知らせを捨てる）。ステータスバーの状態も消す。</summary>
+    Private Sub StopWatchingDocument()
+        _watchVersion += 1
+        If _reloadWatcher IsNot Nothing Then
+            _reloadWatcher.Dispose()
+            _reloadWatcher = Nothing
+        End If
+        _watchedFolder = Nothing
+        SetWatchedDocument(Nothing)
+        SetStatusLabel(AutoReloadLabel, "")
+    End Sub
+
+    ''' <summary>自動リロードする文書を替える（前の文書の待っている知らせは捨てる）。</summary>
+    Private Sub SetWatchedDocument(path As String)
+        Threading.Volatile.Write(_watchedDocument, path)
+        _reloadDebounce.Clear()
+        ReloadTimer.Stop()
+    End Sub
+
+    ''' <summary>フォルダの変更を受けた（スレッドプール）。文書に関わるものだけを、UI スレッドでまとめる。</summary>
+    Private Sub ReloadWatcher_Changed(sender As Object, e As IO.FileSystemEventArgs)
+        Dim renamed As IO.RenamedEventArgs = TryCast(e, IO.RenamedEventArgs)
+        If Not AutoReload.Touches(Threading.Volatile.Read(_watchedDocument), e.FullPath, If(renamed Is Nothing, Nothing, renamed.OldFullPath)) Then Return
+        PostToUi(Sub() ScheduleAutoReload(sender))
+    End Sub
+
+    ''' <summary>監視が続けられなくなった（取りこぼした・切断・フォルダが消えた。スレッドプール）。監視を張り直し、文書を読み直す（取りこぼした保存・削除を拾う）。</summary>
+    Private Sub ReloadWatcher_Error(sender As Object, e As IO.ErrorEventArgs)
+        Dim watcher As IO.FileSystemWatcher = TryCast(sender, IO.FileSystemWatcher)
+        AppServices.Log.Write(LogLevel.Warning, "ビューワの自動リロードの監視でエラー: " & If(watcher Is Nothing, "", watcher.Path), e.GetException())
+        PostToUi(
+            Sub()
+                ' 張り終える前（監視を作ってから、UI スレッドで受け取るまで）に起きたエラーは、張ろうとしているフォルダで見分ける
+                Dim current As Boolean = sender Is _reloadWatcher OrElse
+                    (_reloadWatcher Is Nothing AndAlso watcher IsNot Nothing AndAlso String.Equals(watcher.Path, _watchedFolder, StringComparison.OrdinalIgnoreCase))
+                If IsDisposed OrElse Not current Then Return
+                Dim path As String = _watchedDocument
+                StopWatchingDocument()
+                If path Is Nothing Then Return
+                WatchDocument(path)
+                ScheduleAutoReload(Nothing)
+            End Sub)
+    End Sub
+
+    ''' <summary>
+    ''' 読み直しを予約する（最後の知らせから 200ms 後。知らせが続いても、最初の知らせから 2 秒で読む。<see cref="ReloadDebounce"/>）。古い監視からの知らせは捨てる。
+    ''' </summary>
+    Private Sub ScheduleAutoReload(sender As Object)
+        If IsDisposed OrElse (sender IsNot Nothing AndAlso sender IsNot _reloadWatcher) Then Return
+        Dim now As Long = NowMilliseconds()
+        _reloadDebounce.Notify(now)
+        ReloadTimer.Stop()
+        ReloadTimer.Interval = Math.Max(1, _reloadDebounce.DelayUntilDue(now))
+        ReloadTimer.Start()
+    End Sub
+
+    Private Sub ReloadTimer_Tick(sender As Object, e As EventArgs) Handles ReloadTimer.Tick
+        ReloadTimer.Stop()
+        Dim wait As Integer = _reloadDebounce.DelayUntilDue(NowMilliseconds())
+        If wait < 0 Then Return
+        If wait > 0 Then
+            ReloadTimer.Interval = wait
+            ReloadTimer.Start()
+            Return
+        End If
+        ' 利用者の読み込みの間は、終わるまで待つ（その読み込みが新しい内容を読む。終わった後に、もう一度確かめる）
+        If _userLoadVersion <> 0 Then
+            ReloadTimer.Interval = AutoReload.QuietMilliseconds
+            ReloadTimer.Start()
+            Return
+        End If
+        _reloadDebounce.Clear()
+        _reloadRetries = 0
+        Dim path As String = _history.Current
+        If IsDisposed OrElse path Is Nothing OrElse Not _viewerReady OrElse Not String.Equals(path, _watchedDocument, StringComparison.OrdinalIgnoreCase) Then Return
+        LoadDocument(path, keepScroll:=True, reloading:=True)
+    End Sub
+
+    ''' <summary>
+    ''' 自動リロードで読めなかった（共有違反・書いている途中）。間を置いて、<see cref="AutoReload.RetryCount"/> 回までやり直す。だめなら前の表示を残す（知らせは出さない）。
+    ''' 待つ間に別の読み込みが始まったら（新しい知らせ・利用者の操作）、やり直さない。
+    ''' </summary>
+    Private Async Sub RetryAutoReload(version As Integer, path As String)
+        If _reloadRetries >= AutoReload.RetryCount Then
+            AppServices.Log.Write(LogLevel.Info, "ビューワの自動リロードで、やり直しても読めなかったので、前の表示を残す: " & path)
+            Return
+        End If
+        _reloadRetries += 1
+        Await Task.Delay(AutoReload.RetryDelayMilliseconds)
+        If IsDisposed OrElse version <> _loadVersion OrElse Not _viewerReady OrElse Not String.Equals(path, _watchedDocument, StringComparison.OrdinalIgnoreCase) Then Return
+        LoadDocument(path, keepScroll:=True, reloading:=True)
+    End Sub
+
+    ''' <summary>自動リロードの知らせを、ステータスバーに出す（読み込めたら消す）。</summary>
+    Private Sub ShowReloadNotice(text As String)
+        MessageLabel.Text = text
+        _reloadNotice = text
+    End Sub
+
+    ''' <summary>自動リロードの知らせを消す（その後にほかの知らせ〔リンクなど〕を出していたら、そちらは残す）。</summary>
+    Private Sub ClearReloadNotice()
+        If _reloadNotice Is Nothing Then Return
+        If MessageLabel.Text = _reloadNotice Then MessageLabel.Text = ""
+        _reloadNotice = Nothing
+    End Sub
+
+    ''' <summary>単調に増える時計の値（ミリ秒）。</summary>
+    Private Shared Function NowMilliseconds() As Long
+        Return Stopwatch.GetTimestamp() \ (Stopwatch.Frequency \ 1000)
+    End Function
+
+    ''' <summary>ほかのスレッドから UI スレッドへ処理を渡す。ウィンドウが閉じていく途中なら捨てる。</summary>
+    Private Sub PostToUi(action As Action)
+        Try
+            If IsHandleCreated AndAlso Not IsDisposed Then BeginInvoke(action)
+        Catch ex As Exception When TypeOf ex Is InvalidOperationException OrElse TypeOf ex Is ObjectDisposedException
+            ' 閉じる途中でハンドルがなくなった
+        End Try
+    End Sub
+
     Private Sub ViewerForm_FormClosed(sender As Object, e As FormClosedEventArgs) Handles MyBase.FormClosed
         Dim service As IndexService = AppServices.Index
         If service IsNot Nothing Then RemoveHandler service.Loaded, AddressOf IndexService_Loaded
+        StopWatchingDocument()
     End Sub
 
     ''' <summary>DPI が変わった（拡大率の違うモニターへ移った）。WinForms がフォームを拡大した後で、分割の位置を合わせる。</summary>

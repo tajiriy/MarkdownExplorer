@@ -22,6 +22,7 @@ Partial Class ViewerForm
     'コード エディターを使って変更しないでください。
     <System.Diagnostics.DebuggerStepThrough()>
     Private Sub InitializeComponent()
+        Me.components = New System.ComponentModel.Container()
         Me.ViewerToolStrip = New System.Windows.Forms.ToolStrip()
         Me.BackButton = New System.Windows.Forms.ToolStripButton()
         Me.ForwardButton = New System.Windows.Forms.ToolStripButton()
@@ -48,6 +49,7 @@ Partial Class ViewerForm
         Me.ModifiedLabel = New System.Windows.Forms.ToolStripStatusLabel()
         Me.AutoReloadLabel = New System.Windows.Forms.ToolStripStatusLabel()
         Me.MessageLabel = New System.Windows.Forms.ToolStripStatusLabel()
+        Me.ReloadTimer = New System.Windows.Forms.Timer(Me.components)
         Me.ViewerToolStrip.SuspendLayout()
         CType(Me.MainSplit, System.ComponentModel.ISupportInitialize).BeginInit()
         Me.MainSplit.Panel1.SuspendLayout()
@@ -314,6 +316,7 @@ Partial Class ViewerForm
         '
         'AutoReloadLabel
         '
+        Me.AutoReloadLabel.BorderSides = System.Windows.Forms.ToolStripStatusLabelBorderSides.Right
         Me.AutoReloadLabel.Name = "AutoReloadLabel"
         Me.AutoReloadLabel.Size = New System.Drawing.Size(0, 19)
         Me.AutoReloadLabel.Visible = False
@@ -324,6 +327,10 @@ Partial Class ViewerForm
         Me.MessageLabel.Size = New System.Drawing.Size(1085, 19)
         Me.MessageLabel.Spring = True
         Me.MessageLabel.TextAlign = System.Drawing.ContentAlignment.MiddleLeft
+        '
+        'ReloadTimer
+        '
+        Me.ReloadTimer.Interval = 200
         '
         'ViewerForm
         '
@@ -386,4 +393,5 @@ Partial Class ViewerForm
     Friend WithEvents ModifiedLabel As System.Windows.Forms.ToolStripStatusLabel
     Friend WithEvents AutoReloadLabel As System.Windows.Forms.ToolStripStatusLabel
     Friend WithEvents MessageLabel As System.Windows.Forms.ToolStripStatusLabel
+    Friend WithEvents ReloadTimer As System.Windows.Forms.Timer
 End Class
