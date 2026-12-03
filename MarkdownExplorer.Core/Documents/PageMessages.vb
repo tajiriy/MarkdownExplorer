@@ -7,7 +7,7 @@ Namespace Documents
     ''' プレビュー・ビューワのページ（<c>Assets/web/app.js</c>）とホストの間のメッセージ（JSON。04 §7、M2-19）。ホストからは <c>render</c>（本文の HTML）・
     ''' <c>notice</c>（知らせの文字）・<c>clear</c>、ページからは <c>ready</c>（準備ができた）・<c>csp</c>（CSP で止めたもの。M2-21）・<c>painted</c>・
     ''' <c>diagrams</c>（表示の時間。M2-19a）・<c>link</c>（リンクのクリック）・<c>navigate</c>（マウスのサイドボタン。M2-26）・<c>open</c>（ファイル情報の
-    ''' 「開く」。M2-30）を送る。ホストからは、ほかに <c>fileinfo</c>（ファイル情報。M2-30）・<c>text</c>（テキスト・コード。M2-32）を送る。
+    ''' 「開く」。M2-30）を送る。ホストからは、ほかに <c>fileinfo</c>（ファイル情報。M2-30）・<c>text</c>（テキスト・コード。M2-32）・<c>image</c>（画像。M2-33）を送る。
     ''' </summary>
     Public NotInheritable Class PageMessages
 
@@ -27,12 +27,12 @@ Namespace Documents
         End Function
 
         ''' <summary>
-        ''' ページからの表示の時間の報告（<c>painted</c>・<c>diagrams</c>。M2-19a）を読む。種類が違う・形が崩れている・番号がないときは Nothing。
+        ''' ページからの表示の時間の報告（<c>painted</c>・<c>diagrams</c>。M2-19a）と、画像を読み込めなかった知らせ（<c>imagefailed</c>。M2-33）を読む。種類が違う・形が崩れている・番号がないときは Nothing。
         ''' ページは信頼しないので、時間は有限の 0 以上の数だけを受け（ほかは 0）、数は 0 以上の整数だけを受ける。
         ''' </summary>
         Public Shared Function ReadReport(json As String) As PageReport
             Dim kind As String = KindOf(json)
-            If kind <> "painted" AndAlso kind <> "diagrams" Then Return Nothing
+            If kind <> "painted" AndAlso kind <> "diagrams" AndAlso kind <> "imagefailed" Then Return Nothing
             Dim message As JObject = DirectCast(JToken.Parse(json), JObject)
             Dim sequence As JValue = TryCast(message("sequence"), JValue)
             If sequence Is Nothing OrElse Not TypeOf sequence.Value Is Long Then Return Nothing
@@ -95,6 +95,20 @@ Namespace Documents
                 {"type", "text"}, {"text", content}, {"language", If(language, "")}, {"info", If(info, "")}, {"note", If(note, "")}}
             If sequence > 0 Then message("sequence") = sequence
             If keepScroll Then message("keepScroll") = True
+            Return Serialize(message)
+        End Function
+
+        ''' <summary>
+        ''' 画像を出す（02 §6.2。M2-33）。url は表示中のファイル自体の URL（<see cref="ViewTarget.Issue"/>。それ以外は受けない）、info は見出しの文
+        ''' （種類と大きさ）。pixelSize が True なら、ページが読み込んだ後に幅と高さを足す（SVG は False）。sequence は <see cref="Render"/> と同じ。
+        ''' 読み込めなかったとき、ページは <c>imagefailed</c> を返す。
+        ''' </summary>
+        Public Shared Function Image(url As String, info As String, pixelSize As Boolean, Optional sequence As Integer = 0) As String
+            If url Is Nothing OrElse Not url.StartsWith(VirtualHosts.ViewOrigin, StringComparison.OrdinalIgnoreCase) Then
+                Throw New ArgumentException("表示中のファイル自体の URL ではありません。", NameOf(url))
+            End If
+            Dim message As New JObject From {{"type", "image"}, {"url", url}, {"info", If(info, "")}, {"pixelSize", pixelSize}}
+            If sequence > 0 Then message("sequence") = sequence
             Return Serialize(message)
         End Function
 
@@ -223,7 +237,7 @@ Namespace Documents
             Me.Count = count
         End Sub
 
-        ''' <summary><c>painted</c>（本文を描いた後の次のフレーム）か <c>diagrams</c>（図を描き終えた）。</summary>
+        ''' <summary><c>painted</c>（本文を描いた後の次のフレーム）、<c>diagrams</c>（図を描き終えた）か <c>imagefailed</c>（画像を読み込めなかった。M2-33）。</summary>
         Public ReadOnly Property Kind As String
 
         ''' <summary>本文の番号（<see cref="PageMessages.Render"/> で付けたもの）。</summary>

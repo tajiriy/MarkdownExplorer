@@ -383,6 +383,7 @@ Markdown・テキストのプレビュー、ビューワ、本文索引（§6）
 - Markdown・テキスト・画像・PDF は 1 つの WebView2 を使い回す（PDF は `view.mdexplorer.example` の URL へ遷移させて、WebView2 内蔵のビューアで表示する。画像は同じ URL を `<img>` で表示する。§7）。
   - `WebResourceRequested` で返した `application/pdf` が、内蔵のビューアで表示される（ダウンロードにならない）ことを確かめた（M2-07a。`spikes/T1-WebView2/RESULTS.md`。CSP の `sandbox` を付けても表示される）。pdf.js の同梱などの代案は要らない。
 - テキスト・コード（M2-32。07 §1 #133）: ホストが先頭 1MB を読み（`DocumentReader.ReadHead`）、改行を LF にそろえて、言語（拡張子で決める。256KB を超えたら付けない）・見出し・添える文と一緒にページへ送る（`text`）。ページは、本文の文字をエスケープしたもの（色を付けるときは highlight.js の結果を行に分けたもの）から、500 行ずつのまとまり（行番号の列と本文の列）を作る。行の高さを px で決めて本文を 1 行ずつその高さの要素にし（ほかの字体で描く文字のある行で、行番号とずれないように）、見えていないまとまりは `content-visibility: auto` で描かない（1MB のログでも、ページの時間を数十 ms にする）。
+- 画像（M2-33。07 §1 #134）: 表示対象を変えるたびに表示中のファイル自体の URL を取り消し、画像のときだけ発行し直して（`LocalFileServer.View`）、ページが `<img>` で読む（SVG も画像として読むので、中のスクリプトは動かない）。応える要求の規則（画像は画像としての読み込みだけ、遷移は PDF だけ）は Core の `ContentPolicy.AllowsViewRequest`・`AllowsViewNavigation`。ページは読み込めなかったら `imagefailed` を返し、ホストは次の選択の通知・F5 で出し直す。
 - OS プレビューハンドラ（v1.1）:
   1. `HKCR\<拡張子>\ShellEx\{8895b1c6-b41f-4c1c-a562-0d564250836f}` からハンドラの CLSID を取得する
   2. ハンドラを生成する（多くはプロセス外の `prevhost.exe` で動く）

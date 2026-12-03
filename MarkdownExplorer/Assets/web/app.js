@@ -323,6 +323,59 @@
     content.appendChild(body);
   }
 
+  // 画像（02 §6.2。M2-33）。見出し（種類と大きさ。読み込んだら幅と高さを足す。SVG は足さない〔ホストが pixelSize で決める〕）と、ペインに合わせて
+  // 縮小した画像（大きくはしない）。URL は表示中のファイル自体の URL（view.）だけを受ける。SVG も <img> で読むので、中のスクリプトは動かない。
+  // 読み込めなかったら、その旨を出してホストへ知らせる
+  const ViewOrigin = 'https://view.mdexplorer.example/';
+  function renderImage(message, started) {
+    const sequence = message.sequence;
+    const numbered = typeof sequence === 'number';
+    const generation = renderGeneration;
+    const baseInfo = typeof message.info === 'string' ? message.info : '';
+    const info = document.createElement('div');
+    info.className = 'image-info';
+    info.textContent = baseInfo;
+    content.appendChild(info);
+    const frame = document.createElement('div');
+    frame.className = 'image-frame';
+    content.appendChild(frame);
+    const failed = function () {
+      if (generation !== renderGeneration) return;
+      frame.textContent = '';
+      const note = document.createElement('p');
+      note.className = 'image-error';
+      note.textContent = '画像を表示できませんでした（壊れている、読めない、場所が応答しない、など）。F5 で読み直します。';
+      frame.appendChild(note);
+      if (numbered) window.chrome.webview.postMessage({ type: 'imagefailed', sequence: sequence });
+    };
+    const url = typeof message.url === 'string' ? message.url : '';
+    if (url.indexOf(ViewOrigin) !== 0) {
+      failed();
+      return;
+    }
+    const image = document.createElement('img');
+    image.alt = '';
+    image.addEventListener('load', function () {
+      if (generation !== renderGeneration) return;
+      if (image.naturalWidth > 0 && image.naturalHeight > 0) {
+        if (message.pixelSize === true) {
+          info.textContent = (baseInfo ? baseInfo + '・' : '') + image.naturalWidth.toLocaleString('en-US') + ' × ' + image.naturalHeight.toLocaleString('en-US') + ' ピクセル';
+        }
+      } else {
+        // 大きさを決められない画像は、ペインに合わせて広げる
+        image.classList.add('image-fill');
+      }
+      if (numbered) {
+        afterNextPaint(function () {
+          window.chrome.webview.postMessage({ type: 'painted', sequence: sequence, pageMs: performance.now() - started, bodyMs: 0, mathMs: 0 });
+        });
+      }
+    });
+    image.addEventListener('error', failed);
+    image.src = url;
+    frame.appendChild(image);
+  }
+
   function escapeHtml(text) {
     return text.replace(/[&<>]/g, function (c) { return c === '&' ? '&amp;' : (c === '<' ? '&lt;' : '&gt;'); });
   }
@@ -482,6 +535,15 @@
         }
         break;
       }
+      case 'image':
+        // 画像（M2-33）。表示の時間は、画像を読み込んで描いた後に知らせる
+        violationReports = 0;
+        content.className = 'image-view';
+        content.textContent = '';
+        renderImage(message, performance.now());
+        rendered = true;
+        window.scrollTo(0, 0);
+        break;
       case 'fileinfo':
         // ファイル情報（02 §6.1。M2-30）。項目は文字として出す（HTML として解釈しない）
         content.className = 'file-info';

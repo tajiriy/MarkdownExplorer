@@ -280,6 +280,21 @@
         ''' <summary>PDF の MIME 型。</summary>
         Public Const PdfMimeType As String = "application/pdf"
 
+        ''' <summary>
+        ''' 表示中のファイル自体（<see cref="ViewTarget"/> の URL）の要求に応えるか（04 §7。M2-07a・M2-33）。mimeType は <see cref="ViewMimeType"/> の値、
+        ''' isImageRequest は画像としての読み込み（<c>&lt;img&gt;</c>）か。画像は画像としての読み込みにだけ応える（SVG を文書として開くと、中のスクリプトが
+        ''' 動きうるため）。PDF は、内蔵のビューアが文書として・ほかの形で読む要求にも応える。返さない種類（Nothing）には応えない。
+        ''' </summary>
+        Public Shared Function AllowsViewRequest(mimeType As String, isImageRequest As Boolean) As Boolean
+            If mimeType Is Nothing Then Return False
+            Return isImageRequest OrElse mimeType = PdfMimeType
+        End Function
+
+        ''' <summary>表示中のファイル自体の URL への遷移を許すか（PDF だけ。画像〔SVG を含む〕は文書として開かせない。M2-07a・M2-33）。</summary>
+        Public Shared Function AllowsViewNavigation(mimeType As String) As Boolean
+            Return mimeType = PdfMimeType
+        End Function
+
         ''' <summary>表示中のファイル自体として返す MIME 型（04 §7。画像と PDF。拡張子から）。返さない種類は Nothing。</summary>
         Public Shared Function ViewMimeType(path As String) As String
             Dim image As String = ImageMimeType(path)

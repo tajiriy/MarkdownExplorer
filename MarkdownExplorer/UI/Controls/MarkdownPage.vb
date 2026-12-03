@@ -56,6 +56,16 @@ Friend NotInheritable Class MarkdownPage
         Post(PageMessages.Text(text, language, info, note, _sequence, keepScroll))
     End Sub
 
+    ''' <summary>
+    ''' 画像を出す（02 §6.2。M2-33）。url は表示中のファイル自体の URL、info は見出しの文、pixelSize は幅と高さを足すか。timing は <see cref="Show"/> と
+    ''' 同じ（ページが画像を読み込んで描いた後に記録する）。読み込めなかったときは <see cref="ImageFailed"/> を呼ぶ。
+    ''' </summary>
+    Friend Sub ShowImage(url As String, info As String, pixelSize As Boolean, Optional timing As RenderTiming = Nothing)
+        _sequence = If(_sequence = Integer.MaxValue, 1, _sequence + 1)
+        _timing = timing
+        Post(PageMessages.Image(url, info, pixelSize, _sequence))
+    End Sub
+
     ''' <summary>表示できないときの知らせを出す（文字だけ）。</summary>
     Friend Sub ShowNotice(text As String)
         _timing = Nothing
@@ -107,6 +117,12 @@ Friend NotInheritable Class MarkdownPage
                 If violation IsNot Nothing Then AppServices.Log.Write(LogLevel.Warning, _name & ": CSP で止めた: " & violation)
             Case "painted", "diagrams"
                 RecordTiming(PageMessages.ReadReport(json))
+            Case "imagefailed"
+                ' 今の画像を読み込めなかった（壊れている・読めない・場所が応答しないなど。M2-33）。前の画像の知らせは受けない
+                Dim report As PageReport = PageMessages.ReadReport(json)
+                If report Is Nothing OrElse report.Sequence <> _sequence Then Return
+                _timing = Nothing
+                If ImageFailed IsNot Nothing Then ImageFailed.Invoke()
             Case "link"
                 ' 本文のリンクのクリック（ページが横取りした。判定と処理は呼び出し側。04 §7.1。M2-26）
                 Dim link As PageLink = PageMessages.ReadLink(json)
@@ -128,6 +144,9 @@ Friend NotInheritable Class MarkdownPage
 
     ''' <summary>ファイル情報の「開く」が押された（UI スレッドで呼ぶ。中でシェル・ダイアログを出さず、後に回すこと）。</summary>
     Friend Property OpenRequested As Action
+
+    ''' <summary>今出している画像を、ページが読み込めなかった（UI スレッドで呼ぶ。M2-33）。</summary>
+    Friend Property ImageFailed As Action
 
     ''' <summary>マウスのサイドボタンが押された（True は戻る、False は進む。UI スレッドで呼ぶ）。</summary>
     Friend Property NavigateRequested As Action(Of Boolean)

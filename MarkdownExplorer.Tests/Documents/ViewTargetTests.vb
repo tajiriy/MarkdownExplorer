@@ -82,4 +82,25 @@ Public Class ViewTargetTests
         Next
     End Sub
 
+    ''' <summary>
+    ''' 表示中のファイル自体の要求に応えるか（M2-07a・M2-33）。画像（SVG を含む）は画像としての読み込みにだけ応え、文書として開く要求・遷移は断る。
+    ''' PDF は内蔵のビューアのどの要求にも応え、遷移も許す。返さない種類には応えない。
+    ''' </summary>
+    <TestMethod>
+    Public Sub AllowsViewRequestsByKind()
+        Dim svg As String = ContentPolicy.ViewMimeType("C:\a.svg")
+        Assert.IsTrue(ContentPolicy.AllowsViewRequest(svg, isImageRequest:=True))
+        Assert.IsFalse(ContentPolicy.AllowsViewRequest(svg, isImageRequest:=False), "SVG を文書として開く要求は断る")
+        Assert.IsFalse(ContentPolicy.AllowsViewNavigation(svg), "SVG への遷移は断る")
+        Dim png As String = ContentPolicy.ViewMimeType("C:\a.png")
+        Assert.IsTrue(ContentPolicy.AllowsViewRequest(png, isImageRequest:=True))
+        Assert.IsFalse(ContentPolicy.AllowsViewRequest(png, isImageRequest:=False))
+        Assert.IsFalse(ContentPolicy.AllowsViewNavigation(png))
+        Dim pdf As String = ContentPolicy.ViewMimeType("C:\a.pdf")
+        Assert.IsTrue(ContentPolicy.AllowsViewRequest(pdf, isImageRequest:=False))
+        Assert.IsTrue(ContentPolicy.AllowsViewNavigation(pdf))
+        Assert.IsFalse(ContentPolicy.AllowsViewRequest(ContentPolicy.ViewMimeType("C:\a.html"), isImageRequest:=True))
+        Assert.IsFalse(ContentPolicy.AllowsViewNavigation(Nothing))
+    End Sub
+
 End Class

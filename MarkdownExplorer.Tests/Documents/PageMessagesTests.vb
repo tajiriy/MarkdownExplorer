@@ -40,6 +40,30 @@ Public Class PageMessagesTests
         Assert.ThrowsExactly(Of ArgumentNullException)(Function() PageMessages.Text(Nothing, Nothing, Nothing, Nothing))
     End Sub
 
+    ''' <summary>
+    ''' 画像（M2-33）。URL は表示中のファイル自体の URL だけを受ける。ページの「読み込めなかった」の知らせは、番号付きの報告として読む。
+    ''' </summary>
+    <TestMethod>
+    Public Sub BuildsImageMessages()
+        Dim image As JObject = JObject.Parse(PageMessages.Image("https://view.mdexplorer.example/abc/a.png", "PNG・1 KB", True, 4))
+        Assert.AreEqual("image", CStr(image("type")))
+        Assert.AreEqual("https://view.mdexplorer.example/abc/a.png", CStr(image("url")))
+        Assert.AreEqual("PNG・1 KB", CStr(image("info")))
+        Assert.AreEqual(4, CInt(image("sequence")))
+        Assert.IsTrue(CBool(image("pixelSize")))
+        Dim svg As JObject = JObject.Parse(PageMessages.Image("https://view.mdexplorer.example/abc/a.svg", Nothing, False))
+        Assert.AreEqual("", CStr(svg("info")))
+        Assert.IsFalse(CBool(svg("pixelSize")))
+        Assert.IsNull(svg("sequence"))
+        For Each url As String In {Nothing, "", "https://file.mdexplorer.example/C:/a.png", "https://example.com/a.png", "javascript:alert(1)"}
+            Assert.ThrowsExactly(Of ArgumentException)(Function() PageMessages.Image(url, "x", True), If(url, "(Nothing)"))
+        Next
+        Dim failed As PageReport = PageMessages.ReadReport("{""type"":""imagefailed"",""sequence"":4}")
+        Assert.AreEqual("imagefailed", failed.Kind)
+        Assert.AreEqual(4, failed.Sequence)
+        Assert.IsNull(PageMessages.ReadReport("{""type"":""imagefailed""}"), "番号がなければ読まない")
+    End Sub
+
     ''' <summary>ページからのメッセージの種類を読む。形の崩れたもの・種類が文字列でないものは Nothing（ページは信頼しない）。</summary>
     <TestMethod>
     Public Sub ReadsPageMessageKinds()

@@ -36,6 +36,18 @@ Public Class PreviewTargetTests
         Assert.IsTrue(PreviewTarget.ForItem("C:\logs\a.log", False, 10, Modified, Extensions, isCloudOnly:=True, textExtensions:=texts).IsCloudOnly)
     End Sub
 
+    ''' <summary>画像の拡張子は画像（大文字小文字は区別しない）。Markdown・テキストの拡張子が先。フォルダ・フォルダの名前の拡張子は画像にしない（M2-33）。</summary>
+    <TestMethod>
+    Public Sub ClassifiesImageItems()
+        For Each name As String In {"C:\img\a.png", "C:\img\B.JPG", "C:\img\c.jpeg", "C:\img\d.gif", "C:\img\e.bmp", "C:\img\f.webp", "C:\img\g.svg", "C:\img\h.ico"}
+            Assert.AreEqual(PreviewKind.Image, PreviewTarget.ForItem(name, False, 10, Modified, Extensions).Kind, name)
+        Next
+        Assert.AreEqual(PreviewKind.Text, PreviewTarget.ForItem("C:\img\a.svg", False, 10, Modified, Extensions, textExtensions:={".svg"}).Kind, "テキストの拡張子が先")
+        Assert.AreEqual(PreviewKind.Folder, PreviewTarget.ForItem("C:\img\photos.png", True, 0, Modified, Extensions).Kind)
+        Assert.AreEqual(PreviewKind.Other, PreviewTarget.ForItem("C:\img.png\readme", False, 10, Modified, Extensions).Kind)
+        Assert.AreEqual(PreviewKind.Other, PreviewTarget.ForItem("C:\img\a.tiff", False, 10, Modified, Extensions).Kind)
+    End Sub
+
     ''' <summary>ショートカット（.lnk。大文字小文字は区別しない。フォルダは違う）とクラウドのみの印（M2-30a）。</summary>
     <TestMethod>
     Public Sub MarksShortcutsAndCloudOnlyItems()

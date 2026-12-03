@@ -182,6 +182,56 @@ body {
   background: transparent;
 }
 
+/* 画像（02 §6.2。M2-33）。見出しと、ペインに合わせて縮小した画像（大きくはしない。中央に置く）。透明な部分は市松模様で見せる */
+.image-view {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  height: 100vh;
+  padding: 8px 12px 12px;
+  color: var(--app-fgColor-default);
+  font-family: "Segoe UI", "Yu Gothic UI", Meiryo, sans-serif;
+  font-size: 12px;
+  --app-checker: #e8e8e8;
+}
+@media (prefers-color-scheme: dark) {
+  .image-view {
+    --app-checker: #2a2f37;
+  }
+}
+.image-info {
+  flex: none;
+  padding: 0 4px 8px;
+  color: var(--app-fgColor-muted);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.image-frame {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+}
+.image-frame img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  background-color: var(--app-bgColor);
+  background-image: conic-gradient(var(--app-checker) 25%, transparent 0 50%, var(--app-checker) 0 75%, transparent 0);
+  background-size: 16px 16px;
+}
+.image-frame img.image-fill {
+  width: 100%;
+  height: 100%;
+}
+.image-error {
+  margin: 0;
+  color: var(--app-fgColor-muted);
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
+
 /* アラートのアイコン（題名は文字だけで出すので、CSS で付ける。M2-10a） */
 .markdown-body .markdown-alert .markdown-alert-title::before {
   display: inline-block;

@@ -88,6 +88,7 @@ Partial Class ExplorerForm
             _previewPage.LinkRequested = Sub(link) FollowPreviewLinkLater(link.Href, link.NewWindow)
             _previewPage.NavigateRequested = AddressOf GoHistoryLater
             _previewPage.OpenRequested = AddressOf OpenFromPreviewLater
+            _previewPage.ImageFailed = AddressOf OnPreviewImageFailed
             ' 本文を差し込む入れ物を読み込んでおく（本文はページの準備ができてから届く）。外部の画像を読み込むかは、ここで決めた値を、テンプレート（CSP）と
             ' サニタイズの両方に使う（設定を変えたときの読み直しは、設定のプレビューのページ〔M3-38〕で行う。M2-28）
             _previewExternalImages = AppServices.Settings.Preview.LoadExternalImages
@@ -321,18 +322,22 @@ Partial Class ExplorerForm
     End Sub
 
     ''' <summary>
-    ''' 出すものの種類ごとに、提供者へ渡す（02 §6.2。今は Markdown、テキスト・コード〔M2-32〕、読まない項目とそのほかのファイルのファイル情報〔M2-30〕、
-    ''' 複数の件数と合計〔M2-30b〕。ほかの種類〔画像・PDF・フォルダ〕は M2-33〜M2-36 で足し、それまでは何も出さない）。
+    ''' 出すものの種類ごとに、提供者へ渡す（02 §6.2。今は Markdown、テキスト・コード〔M2-32〕、画像〔M2-33〕、読まない項目とそのほかのファイルの
+    ''' ファイル情報〔M2-30〕、複数の件数と合計〔M2-30b〕。ほかの種類〔PDF・フォルダ〕は M2-34〜M2-36 で足し、それまでは何も出さない）。
+    ''' 表示中のファイル自体の URL は、ここで取り消す（前の表示対象の URL に応えない。画像は新しく発行する。M2-07a）。
     ''' </summary>
     Private Sub ShowPreviewTarget(target As PreviewTarget, version As Integer, Optional keepScroll As Boolean = False)
         If IsDisposed OrElse version <> _previewVersion OrElse _previewPage Is Nothing Then Return
         _shownTarget = target
         _openableTarget = Nothing
+        _previewFiles.View.Revoke()
         Select Case target.Kind
             Case PreviewKind.Markdown
                 LoadPreview(target, version, keepScroll)
             Case PreviewKind.Text
                 LoadTextPreview(target, version, keepScroll)
+            Case PreviewKind.Image
+                ShowImagePreview(target, version)
             Case PreviewKind.Unreachable
                 ' 未接続のルートの中・つながらない・見つからない項目は読まず、索引の情報を出す（02 §6.1。開けないので「開く」は出さない）
                 ShowFileInfo(target, version, target.Reason, canOpen:=False)
@@ -612,6 +617,45 @@ Partial Class ExplorerForm
             AppServices.Log.Write(LogLevel.Error, "プレビューを出せなかった: " & path, ex)
             ShowPreviewNotice(version, "プレビューを出せませんでした（ログを確認してください）。")
         End Try
+    End Sub
+
+    ''' <summary>
+    ''' 画像を出す（02 §6.2。M2-33）。表示中のファイル自体の URL を発行し、ページが <c>&lt;img&gt;</c> で読む（配信は場所ごとの関所を通して、UI スレッドの
+    ''' 外で読む。<see cref="LocalFileServer"/>）。クラウドのみ（一覧・索引の属性）・64MB を超える画像は読まず、理由を添えてファイル情報を出す
+    ''' （配信の側でも、読む前に属性を見直して断る）。
+    ''' </summary>
+    Private Sub ShowImagePreview(target As PreviewTarget, version As Integer)
+        If target.IsCloudOnly Then
+            ShowFileInfo(target, version, "クラウドのみのファイルです。プレビューではダウンロードしません。", canOpen:=True)
+            Return
+        End If
+        If target.Size > ImagePreview.MaxBytes Then
+            ShowFileInfo(target, version, ImagePreview.TooLargeNote(target.Size), canOpen:=True)
+            Return
+        End If
+        _previewFiles.DocumentPath = Nothing
+        If Not String.Equals(_failedImage, target.Path, StringComparison.OrdinalIgnoreCase) Then _failedImage = Nothing
+        Dim url As String = _previewFiles.View.Issue(target.Path)
+        _previewPage.ShowImage(url, ImagePreview.Describe(target.Path, target.Size), ImagePreview.HasPixelSize(target.Path),
+                               New RenderTiming(target.Path, Stopwatch.GetTimestamp(), 0, 0))
+    End Sub
+
+    ''' <summary>続けて読み込めなかったかを見るための、最後に読み込めなかった画像のパス（M2-33）。</summary>
+    Private _failedImage As String
+
+    ''' <summary>
+    ''' 出している画像を、ページが読み込めなかった（M2-33）。一時的な理由（場所が応答しない・前の読み込みが返っていない）もありうるので、同じ項目を
+    ''' 選んだままでも、次の選択の通知で出し直す（M2-29 の Markdown と同じ）。同じ画像が続けて読み込めなかったとき（壊れているなど）は、選択の通知では
+    ''' 出し直さない（フォルダの変更の監視の通知のたびに、読み直してちらつかないように）。F5 では、いつでも出し直す。
+    ''' </summary>
+    Private Sub OnPreviewImageFailed()
+        If IsDisposed OrElse _shownTarget Is Nothing OrElse _shownTarget.Kind <> PreviewKind.Image OrElse Not _previewTarget.SameAs(_shownTarget) Then Return
+        Dim path As String = _shownTarget.Path
+        AppServices.Log.Write(LogLevel.Info, "プレビューで画像を読み込めなかった: " & path)
+        If String.Equals(_failedImage, path, StringComparison.OrdinalIgnoreCase) Then Return
+        _failedImage = path
+        _previewRetry = True
+        _shownTarget = Nothing
     End Sub
 
     ''' <summary>

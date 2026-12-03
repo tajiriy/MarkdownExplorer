@@ -23,7 +23,7 @@ Imports Microsoft.Web.WebView2.Core
 Friend NotInheritable Class LocalFileServer
 
     ''' <summary>返す画像の大きさの上限（メモリに読み込んでから返すので、これより大きい画像は読まない）。</summary>
-    Friend Const MaxImageBytes As Long = 64L * 1024 * 1024
+    Friend Const MaxImageBytes As Long = Core.Preview.ImagePreview.MaxBytes
 
     ''' <summary>返す PDF の大きさの上限（画像と同じく、メモリに読み込んでから返す）。</summary>
     Friend Const MaxPdfBytes As Long = 256L * 1024 * 1024
@@ -107,7 +107,7 @@ Friend NotInheritable Class LocalFileServer
     Friend Function IsViewDocument(url As String) As Boolean
         Dim path As String = Nothing
         Dim allowCloudDownload As Boolean
-        Return View.TryResolve(url, path, allowCloudDownload) AndAlso ContentPolicy.ViewMimeType(path) = ContentPolicy.PdfMimeType
+        Return View.TryResolve(url, path, allowCloudDownload) AndAlso ContentPolicy.AllowsViewNavigation(ContentPolicy.ViewMimeType(path))
     End Function
 
     ''' <summary>
@@ -219,11 +219,11 @@ Friend NotInheritable Class LocalFileServer
             Respond(e, 415, "Unsupported Media Type", "返さない種類", path)
             Return Nothing
         End If
-        Dim isPdf As Boolean = mimeType = ContentPolicy.PdfMimeType
-        If Not isPdf AndAlso e.ResourceContext <> CoreWebView2WebResourceContext.Image Then
+        If Not ContentPolicy.AllowsViewRequest(mimeType, e.ResourceContext = CoreWebView2WebResourceContext.Image) Then
             Respond(e, 403, "Forbidden", "画像を画像以外として読む要求（" & e.ResourceContext.ToString() & "）", path)
             Return Nothing
         End If
+        Dim isPdf As Boolean = mimeType = ContentPolicy.PdfMimeType
         Return New ServePlan(path, mimeType, If(isPdf, MaxPdfBytes, MaxImageBytes), allowCloudDownload, cloudPlaceholder:=False)
     End Function
 
