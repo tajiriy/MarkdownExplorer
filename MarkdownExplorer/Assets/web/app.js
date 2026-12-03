@@ -376,6 +376,56 @@
     frame.appendChild(image);
   }
 
+  // フォルダの中身の一覧（02 §6.1。M2-36）。名前・見出し（数）と、項目の表（名前・更新日時・大きさ）と、出さなかった数。文字はすべて textContent で入れる
+  const MaxFolderItems = 100;
+  function renderFolder(message) {
+    const text = function (value) { return typeof value === 'string' ? value : ''; };
+    const name = document.createElement('div');
+    name.className = 'folder-name';
+    name.textContent = text(message.name);
+    content.appendChild(name);
+    const info = document.createElement('div');
+    info.className = 'folder-info';
+    info.textContent = text(message.info);
+    content.appendChild(info);
+    const items = Array.isArray(message.items) ? message.items : [];
+    if (items.length > 0) {
+      const table = document.createElement('table');
+      table.className = 'folder-items';
+      const body = document.createElement('tbody');
+      for (let i = 0; i < items.length && i < MaxFolderItems; i++) {
+        const item = items[i] || {};
+        const row = document.createElement('tr');
+        const nameCell = document.createElement('td');
+        nameCell.className = 'folder-item-name';
+        const mark = document.createElement('span');
+        mark.className = item.folder === true ? 'folder-mark folder-mark-folder' : 'folder-mark folder-mark-file';
+        mark.setAttribute('aria-hidden', 'true');
+        nameCell.appendChild(mark);
+        nameCell.appendChild(document.createTextNode(text(item.name)));
+        nameCell.title = text(item.name);
+        const modified = document.createElement('td');
+        modified.className = 'folder-item-modified';
+        modified.textContent = text(item.modified);
+        const size = document.createElement('td');
+        size.className = 'folder-item-size';
+        size.textContent = text(item.size);
+        row.appendChild(nameCell);
+        row.appendChild(modified);
+        row.appendChild(size);
+        body.appendChild(row);
+      }
+      table.appendChild(body);
+      content.appendChild(table);
+    }
+    if (text(message.more)) {
+      const more = document.createElement('div');
+      more.className = 'folder-more';
+      more.textContent = text(message.more);
+      content.appendChild(more);
+    }
+  }
+
   function escapeHtml(text) {
     return text.replace(/[&<>]/g, function (c) { return c === '&' ? '&amp;' : (c === '<' ? '&lt;' : '&gt;'); });
   }
@@ -544,6 +594,24 @@
         rendered = true;
         window.scrollTo(0, 0);
         break;
+      case 'folder': {
+        // フォルダの中身の一覧（M2-36）。同じフォルダの描き直し（F5）なら、見えている位置を保つ
+        const started = performance.now();
+        const savedY = (message.keepScroll === true && content.className === 'folder-view') ? window.scrollY : 0;
+        content.className = 'folder-view';
+        content.textContent = '';
+        renderFolder(message);
+        const bodyDone = performance.now();
+        rendered = true;
+        window.scrollTo(0, savedY);
+        const sequence = message.sequence;
+        if (typeof sequence === 'number') {
+          afterNextPaint(function () {
+            window.chrome.webview.postMessage({ type: 'painted', sequence: sequence, pageMs: performance.now() - started, bodyMs: bodyDone - started, mathMs: 0 });
+          });
+        }
+        break;
+      }
       case 'fileinfo':
         // ファイル情報（02 §6.1。M2-30）。項目は文字として出す（HTML として解釈しない）
         content.className = 'file-info';

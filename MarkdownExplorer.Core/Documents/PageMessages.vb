@@ -7,7 +7,7 @@ Namespace Documents
     ''' プレビュー・ビューワのページ（<c>Assets/web/app.js</c>）とホストの間のメッセージ（JSON。04 §7、M2-19）。ホストからは <c>render</c>（本文の HTML）・
     ''' <c>notice</c>（知らせの文字）・<c>clear</c>、ページからは <c>ready</c>（準備ができた）・<c>csp</c>（CSP で止めたもの。M2-21）・<c>painted</c>・
     ''' <c>diagrams</c>（表示の時間。M2-19a）・<c>link</c>（リンクのクリック）・<c>navigate</c>（マウスのサイドボタン。M2-26）・<c>open</c>（ファイル情報の
-    ''' 「開く」。M2-30）を送る。ホストからは、ほかに <c>fileinfo</c>（ファイル情報。M2-30）・<c>text</c>（テキスト・コード。M2-32）・<c>image</c>（画像。M2-33）を送る。
+    ''' 「開く」。M2-30）を送る。ホストからは、ほかに <c>fileinfo</c>（ファイル情報。M2-30）・<c>text</c>（テキスト・コード。M2-32）・<c>image</c>（画像。M2-33）・<c>folder</c>（フォルダの中身。M2-36）を送る。
     ''' </summary>
     Public NotInheritable Class PageMessages
 
@@ -109,6 +109,21 @@ Namespace Documents
             End If
             Dim message As New JObject From {{"type", "image"}, {"url", url}, {"info", If(info, "")}, {"pixelSize", pixelSize}}
             If sequence > 0 Then message("sequence") = sequence
+            Return Serialize(message)
+        End Function
+
+        ''' <summary>
+        ''' フォルダの中身の一覧を出す（02 §6.1。M2-36）。ページは項目を文字として出す。sequence・keepScroll は <see cref="Render"/> と同じ。
+        ''' </summary>
+        Public Shared Function Folder(view As Preview.FolderPreview, Optional sequence As Integer = 0, Optional keepScroll As Boolean = False) As String
+            If view Is Nothing Then Throw New ArgumentNullException(NameOf(view))
+            Dim items As New JArray()
+            For Each item As Preview.FolderPreviewItem In view.Items
+                items.Add(New JObject From {{"name", item.Name}, {"folder", item.IsFolder}, {"size", item.SizeLabel}, {"modified", item.Modified}})
+            Next
+            Dim message As New JObject From {{"type", "folder"}, {"name", view.Name}, {"info", view.Info}, {"items", items}, {"more", view.More}}
+            If sequence > 0 Then message("sequence") = sequence
+            If keepScroll Then message("keepScroll") = True
             Return Serialize(message)
         End Function
 

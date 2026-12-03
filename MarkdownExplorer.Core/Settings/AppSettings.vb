@@ -71,6 +71,9 @@ Namespace Settings
         ''' </summary>
         Public Property LoadExternalImages As Boolean
 
+        ''' <summary>フォルダを選んだとき、中の README.md をプレビューする（02 §6.1。OFF なら中身の一覧。M2-36）。</summary>
+        Public Property ShowFolderReadme As Boolean = True
+
         ''' <summary>
         ''' テキスト・コードとしてプレビューする拡張子（02 §6.2 の「テキスト・コード」。小文字、先頭に「.」。M2-32）。Markdown の拡張子は Markdown として出す。
         ''' </summary>

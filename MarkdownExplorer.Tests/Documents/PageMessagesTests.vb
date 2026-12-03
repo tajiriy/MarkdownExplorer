@@ -64,6 +64,30 @@ Public Class PageMessagesTests
         Assert.IsNull(PageMessages.ReadReport("{""type"":""imagefailed""}"), "番号がなければ読まない")
     End Sub
 
+    ''' <summary>フォルダの中身の一覧（M2-36）。項目は文字列のまま入る。</summary>
+    <TestMethod>
+    Public Sub BuildsFolderMessages()
+        Dim entries As New List(Of Core.FileSystem.FileEntry) From {
+            New Core.FileSystem.FileEntry("<sub>", IO.FileAttributes.Directory, 0, DateTime.MinValue),
+            New Core.FileSystem.FileEntry("a.md", IO.FileAttributes.Archive, 2048, DateTime.MinValue)}
+        Dim folder As JObject = JObject.Parse(PageMessages.Folder(Core.Preview.FolderPreview.ListFor("C:\docs", entries), 6))
+        Assert.AreEqual("folder", CStr(folder("type")))
+        Assert.AreEqual("docs", CStr(folder("name")))
+        Assert.AreEqual("2 個の項目（フォルダ 1、ファイル 1）", CStr(folder("info")))
+        Assert.AreEqual(6, CInt(folder("sequence")))
+        Assert.AreEqual("", CStr(folder("more")))
+        Dim items As JArray = DirectCast(folder("items"), JArray)
+        Assert.AreEqual(2, items.Count)
+        Assert.AreEqual("<sub>", CStr(items(0)("name")))
+        Assert.IsTrue(CBool(items(0)("folder")))
+        Assert.AreEqual("a.md", CStr(items(1)("name")))
+        Assert.IsFalse(CBool(items(1)("folder")))
+        Assert.AreEqual("2 KB", CStr(items(1)("size")))
+        Assert.IsNull(folder("keepScroll"))
+        Assert.IsTrue(CBool(JObject.Parse(PageMessages.Folder(Core.Preview.FolderPreview.ListFor("C:\docs", entries), 7, keepScroll:=True))("keepScroll")))
+        Assert.ThrowsExactly(Of ArgumentNullException)(Function() PageMessages.Folder(Nothing))
+    End Sub
+
     ''' <summary>ページからのメッセージの種類を読む。形の崩れたもの・種類が文字列でないものは Nothing（ページは信頼しない）。</summary>
     <TestMethod>
     Public Sub ReadsPageMessageKinds()

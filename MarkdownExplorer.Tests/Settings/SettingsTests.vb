@@ -171,6 +171,15 @@ Public Class SettingsTests
         Assert.AreEqual(4, restored.General.MarkdownExtensions.Count, "すべて空なら既定値")
     End Sub
 
+    ''' <summary>フォルダの README のプレビュー（M2-36）は既定で ON。OFF にしたものは書いて読める。</summary>
+    <TestMethod>
+    Public Sub FolderReadmeSettingRoundTrips()
+        Assert.IsTrue(SettingsSerializer.Deserialize("{ ""Version"": 1 }").Preview.ShowFolderReadme)
+        Dim settings As New AppSettings()
+        settings.Preview.ShowFolderReadme = False
+        Assert.IsFalse(SettingsSerializer.Deserialize(SettingsSerializer.Serialize(settings)).Preview.ShowFolderReadme)
+    End Sub
+
     ''' <summary>プレビューのテキスト・コードの拡張子（M2-32）。既定値があり、手で編集されたものはそろえる（すべて空・null なら既定値）。</summary>
     <TestMethod>
     Public Sub NormalizesTextExtensions()

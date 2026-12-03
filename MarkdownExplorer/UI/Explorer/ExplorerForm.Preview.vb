@@ -325,7 +325,7 @@ Partial Class ExplorerForm
 
     ''' <summary>
     ''' 出すものの種類ごとに、提供者へ渡す（02 §6.2。今は Markdown、テキスト・コード〔M2-32〕、画像〔M2-33〕、PDF〔M2-34〕、読まない項目とそのほかの
-    ''' ファイルのファイル情報〔M2-30〕、複数の件数と合計〔M2-30b〕。フォルダは M2-36 で足し、それまでは何も出さない）。
+    ''' ファイルのファイル情報〔M2-30〕、複数の件数と合計〔M2-30b〕、フォルダの README・中身の一覧〔M2-36〕）。
     ''' 表示中のファイル自体の URL は、ここで取り消す（前の表示対象の URL に応えない。画像は新しく発行する。M2-07a）。
     ''' </summary>
     Private Sub ShowPreviewTarget(target As PreviewTarget, version As Integer, Optional keepScroll As Boolean = False)
@@ -342,6 +342,8 @@ Partial Class ExplorerForm
                 ShowImagePreview(target, version)
             Case PreviewKind.Pdf
                 ShowPdfPreview(target, version)
+            Case PreviewKind.Folder
+                LoadFolderPreview(target, version, keepScroll)
             Case PreviewKind.Unreachable
                 ' 未接続のルートの中・つながらない・見つからない項目は読まず、索引の情報を出す（02 §6.1。開けないので「開く」は出さない）
                 ShowFileInfo(target, version, target.Reason, canOpen:=False)
@@ -622,6 +624,87 @@ Partial Class ExplorerForm
             ShowPreviewNotice(version, "プレビューを出せませんでした（ログを確認してください）。")
         End Try
     End Sub
+
+    ''' <summary>
+    ''' フォルダを選んだときのプレビュー（02 §6.1。M2-36）。中身を読み（場所ごとの関所を通して、UI スレッドの外で）、README.md があれば（設定で OFF に
+    ''' できる）Markdown として出す（本文の画像・リンクは README の場所から解く）。README がない・クラウドのみ・読めない（大きい・文字でない・時間切れなど）
+    ''' ときは、中身の一覧（一覧と同じ順の先頭 100 件）を出す（04 §9）。中身を読めなかったときは知らせを出す。
+    ''' </summary>
+    Private Async Sub LoadFolderPreview(target As PreviewTarget, version As Integer, Optional keepScroll As Boolean = False)
+        Dim path As String = target.Path
+        Try
+            Dim started As Long = Stopwatch.GetTimestamp()
+            Dim showHidden As Boolean = AppServices.Settings.Explorer.ShowHidden
+            Dim enumerator As IDirectoryEnumerator = _enumerator
+            Dim listing As GateResult(Of FolderContents) =
+                Await AppServices.PreviewReads.RunAsync(path, Function() FolderContents.Load(enumerator, path, showHidden, Threading.CancellationToken.None))
+            If IsDisposed OrElse version <> _previewVersion Then Return
+            Select Case listing.Outcome
+                Case GateOutcome.TimedOut
+                    ShowPreviewNotice(version, "時間内にフォルダを読めませんでした（ネットワークの場所が応答しません）。", retry:=True)
+                    Return
+                Case GateOutcome.Busy
+                    ShowPreviewNotice(version, "確認中です（この場所への前の読み込みが、まだ終わっていません）。", retry:=True)
+                    Return
+            End Select
+            Dim entries As IReadOnlyList(Of FileEntry) = listing.Value.Entries
+            Dim readme As FileEntry = If(AppServices.Settings.Preview.ShowFolderReadme, FolderPreview.FindReadme(entries), Nothing)
+            ' クラウドのみの README は読まない（ダウンロードさせない。04 §9）
+            If readme IsNot Nothing AndAlso Not readme.IsCloudOnly Then
+                Dim readmePath As String = IO.Path.Combine(path, readme.Name)
+                Dim read As DocumentRead = Await ReadReadmeAsync(readmePath)
+                If IsDisposed OrElse version <> _previewVersion Then Return
+                If read IsNot Nothing Then
+                    Dim readMilliseconds As Double = RenderTiming.Since(started)
+                    Dim hardLineBreaks As Boolean = AppServices.Settings.Viewer.HardLineBreaks
+                    Dim externalImages As Boolean = _previewExternalImages
+                    Dim converting As Long = Stopwatch.GetTimestamp()
+                    Dim html As String = Nothing
+                    Try
+                        html = Await Task.Run(Function() MarkdownConverter.ToSafeHtml(read.Text, readmePath, allowExternalImages:=externalImages, hardLineBreaks:=hardLineBreaks))
+                    Catch ex As DocumentTooComplexException
+                        ' 入れ子が深すぎる README は、中身の一覧にする
+                        AppServices.Log.Write(LogLevel.Info, "プレビューで README を変換できなかった（入れ子が深すぎる）: " & readmePath)
+                    End Try
+                    If IsDisposed OrElse version <> _previewVersion Then Return
+                    If html IsNot Nothing Then
+                        _previewFiles.DocumentPath = readmePath
+                        _previewPage.Show(html, New RenderTiming(readmePath, started, readMilliseconds, RenderTiming.Since(converting)), keepScroll)
+                        Return
+                    End If
+                End If
+            End If
+            _previewFiles.DocumentPath = Nothing
+            _previewPage.ShowFolder(FolderPreview.ListFor(path, entries), New RenderTiming(path, started, RenderTiming.Since(started), 0), keepScroll)
+        Catch ex As Exception When LocationChecker.IsExpected(ex)
+            ' 見つからない・アクセス拒否・切断など（想定内）
+            AppServices.Log.Write(LogLevel.Info, "プレビューでフォルダを読めなかった: " & path & "（" & ex.GetType().Name & "）")
+            ShowPreviewNotice(version, "フォルダを読めませんでした。" & DocumentReader.FailureText(ex, path), retry:=True)
+        Catch ex As Exception
+            ' 想定外（記録して知らせる。Async Sub の外へ出さない）
+            AppServices.Log.Write(LogLevel.Error, "プレビューを出せなかった: " & path, ex)
+            ShowPreviewNotice(version, "プレビューを出せませんでした（ログを確認してください）。")
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' フォルダの README を読む（場所ごとの関所を通して）。読めない（時間切れ・前の読み込みが返っていない・大きい・文字でない・見つからない・アクセス拒否など）
+    ''' ・空のときは Nothing（呼び出し側は中身の一覧を出す）。
+    ''' </summary>
+    Private Shared Async Function ReadReadmeAsync(readmePath As String) As Task(Of DocumentRead)
+        Try
+            Dim reader As New FileAttributesReader()
+            Dim result As GateResult(Of DocumentRead) =
+                Await AppServices.PreviewReads.RunAsync(readmePath, Function() DocumentReader.Read(readmePath, reader, PreviewMaxBytes, allowCloudDownload:=False))
+            If result.Outcome <> GateOutcome.Completed OrElse result.Value.Kind <> DocumentReadKind.Read Then Return Nothing
+            ' 空・空白だけの README は出さない（中身の一覧にする）
+            If Not FolderPreview.ShowsReadme(result.Value.Text) Then Return Nothing
+            Return result.Value
+        Catch ex As Exception When LocationChecker.IsExpected(ex)
+            AppServices.Log.Write(LogLevel.Info, "プレビューで README を読めなかった: " & readmePath & "（" & ex.GetType().Name & "）")
+            Return Nothing
+        End Try
+    End Function
 
     ''' <summary>
     ''' 画像を出す（02 §6.2。M2-33）。表示中のファイル自体の URL を発行し、ページが <c>&lt;img&gt;</c> で読む（配信は場所ごとの関所を通して、UI スレッドの

@@ -232,6 +232,69 @@ body {
   white-space: pre-wrap;
 }
 
+/* フォルダの中身の一覧（02 §6.1。M2-36）。名前・数と、項目の表（名前・更新日時・大きさ。名前は幅に合わせて省略する） */
+.folder-view {
+  padding: 12px 16px 24px;
+  color: var(--app-fgColor-default);
+  font-family: "Segoe UI", "Yu Gothic UI", Meiryo, sans-serif;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.folder-name {
+  font-size: 15px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.folder-info,
+.folder-more {
+  color: var(--app-fgColor-muted);
+}
+.folder-info {
+  margin-bottom: 8px;
+}
+.folder-more {
+  margin-top: 8px;
+}
+.folder-items {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+.folder-items td {
+  padding: 2px 6px;
+  border-bottom: 1px solid var(--app-borderColor);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.folder-items td.folder-item-modified {
+  width: 9.5em;
+  color: var(--app-fgColor-muted);
+}
+.folder-items td.folder-item-size {
+  width: 5.5em;
+  color: var(--app-fgColor-muted);
+  text-align: right;
+}
+/* フォルダとファイルの印（CSS で描く小さな図形。フォルダは塗り、ファイルは枠） */
+.folder-mark {
+  display: inline-block;
+  box-sizing: border-box;
+  width: 10px;
+  height: 12px;
+  margin-right: 6px;
+  vertical-align: -1px;
+  border-radius: 1px;
+}
+.folder-mark-folder {
+  width: 12px;
+  height: 10px;
+  background-color: #d9a520;
+}
+.folder-mark-file {
+  border: 1px solid var(--app-fgColor-muted);
+}
+
 /* アラートのアイコン（題名は文字だけで出すので、CSS で付ける。M2-10a） */
 .markdown-body .markdown-alert .markdown-alert-title::before {
   display: inline-block;

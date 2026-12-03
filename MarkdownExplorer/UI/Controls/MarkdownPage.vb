@@ -115,6 +115,13 @@ Friend NotInheritable Class MarkdownPage
         Post(PageMessages.Image(url, info, pixelSize, _sequence))
     End Sub
 
+    ''' <summary>フォルダの中身の一覧を出す（02 §6.1。M2-36）。timing・keepScroll は <see cref="Show"/> と同じ。</summary>
+    Friend Sub ShowFolder(view As FolderPreview, Optional timing As RenderTiming = Nothing, Optional keepScroll As Boolean = False)
+        _sequence = If(_sequence = Integer.MaxValue, 1, _sequence + 1)
+        _timing = timing
+        Post(PageMessages.Folder(view, _sequence, keepScroll))
+    End Sub
+
     ''' <summary>表示できないときの知らせを出す（文字だけ）。</summary>
     Friend Sub ShowNotice(text As String)
         _timing = Nothing
