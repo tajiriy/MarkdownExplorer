@@ -11,7 +11,7 @@ Public Class MarkdownConverterTests
         Dim html As String = MarkdownConverter.ToHtml("# 見出し" & vbLf & vbLf & "*強調* と **太字** と `code`" & vbLf & vbLf &
                                                      "> 引用" & vbLf & vbLf & "1. 一" & vbLf & "2. 二" & vbLf & vbLf &
                                                      "```vb" & vbLf & "Dim a As Integer" & vbLf & "```" & vbLf & vbLf & "[リンク](https://example.com/)")
-        StringAssert.Contains(html, "<h1>見出し</h1>")
+        StringAssert.Contains(html, "<h1 id=""user-content-見出し"">見出し</h1>")
         StringAssert.Contains(html, "<em>強調</em>")
         StringAssert.Contains(html, "<strong>太字</strong>")
         StringAssert.Contains(html, "<code>code</code>")
@@ -156,7 +156,7 @@ Public Class MarkdownConverterTests
         Dim html As String = MarkdownConverter.ToHtml("---" & vbLf & "title: 題名 <b>" & vbLf & "tags: [a, b]" & vbLf & "---" & vbLf & vbLf & "# 本文")
         Assert.AreEqual("<details class=""front-matter"">" & vbLf & "<summary>メタ情報</summary>" & vbLf &
                         "<pre><code class=""language-yaml"">title: 題名 &lt;b&gt;" & vbLf & "tags: [a, b]" & vbLf & "</code></pre>" & vbLf & "</details>" & vbLf &
-                        "<h1>本文</h1>" & vbLf, html)
+                        "<h1 id=""user-content-本文"">本文</h1>" & vbLf, html)
         ' 先頭でないものは、区切り線と見出しのまま
         Dim later As String = MarkdownConverter.ToHtml("本文" & vbLf & vbLf & "---" & vbLf & "a: 1" & vbLf & "---")
         Assert.IsFalse(later.Contains("front-matter"))
@@ -174,6 +174,51 @@ Public Class MarkdownConverterTests
         StringAssert.StartsWith(MarkdownConverter.ToHtml("本文" & vbLf & vbLf & "---" & vbLf & "---"), "<p>本文</p>")
         StringAssert.Contains(MarkdownConverter.ToHtml("本文" & vbLf & vbLf & "---" & vbLf & "---"), "<hr />")
         Assert.AreEqual(html, MarkdownConverter.ToHtml("---" & vbLf & "title: 題名 <b>" & vbLf & "tags: [a, b]" & vbLf & "---" & vbLf & vbLf & "# 本文"))
+    End Sub
+
+    ''' <summary>
+    ''' 見出し ID（M2-14）は GitHub と同じ規則（小文字、記号を除く、空白は「-」、日本語はそのまま、重複には -1・-2）で作り、接頭辞 user-content- を付ける
+    ''' （「toc」「content」などの見出しでも、テンプレートの要素の id とぶつからない）。引用・リストの中の見出しにも付ける。
+    ''' </summary>
+    <TestMethod>
+    Public Sub CreatesGitHubCompatibleHeadingIds()
+        Dim expected As New Dictionary(Of String, String) From {
+            {"# 日本語の見出し！", "日本語の見出し"}, {"## Hello, World", "hello-world"}, {"## C# 入門", "c-入門"}, {"## API (v2)", "api-v2"},
+            {"## 1. はじめに", "1-はじめに"}, {"## a_b-c d", "a_b-c-d"}, {"## <b>強調</b> と *斜体*", "強調-と-斜体"}, {"## [リンク](https://x)", "リンク"},
+            {"## `code`", "code"}, {"## toc", "toc"}, {"## content", "content"}}
+        For Each pair As KeyValuePair(Of String, String) In expected
+            StringAssert.Contains(MarkdownConverter.ToHtml(pair.Key), " id=""" & MarkdownConverter.IdPrefix & pair.Value & """", pair.Key)
+        Next
+        Dim duplicated As String = MarkdownConverter.ToHtml("## toc" & vbLf & "## toc" & vbLf & "## toc")
+        StringAssert.Contains(duplicated, "id=""user-content-toc""")
+        StringAssert.Contains(duplicated, "id=""user-content-toc-1""")
+        StringAssert.Contains(duplicated, "id=""user-content-toc-2""")
+        StringAssert.Contains(MarkdownConverter.ToHtml("見出し" & vbLf & "===" & vbLf & vbLf & "> ## 引用の中" & vbLf & vbLf & "- ## リストの中"), "id=""user-content-リストの中""")
+        StringAssert.Contains(MarkdownConverter.ToHtml("> ## 引用の中"), "id=""user-content-引用の中""")
+        StringAssert.Contains(MarkdownConverter.ToHtml("見出し" & vbLf & "==="), "<h1 id=""user-content-見出し"">")
+        ' github-slugger と同じ結果になる境界: 結合文字（結合文字の濁点・タイ語の母音記号）と数字（Ⅻ・①）は残す、連続する空白は「-」を重ねる、
+        ' 絵文字・全角の空白は除く、数式は中身の文字を使う、記号だけの見出しは空（重複は -1）
+        Dim nfd As String = "か" & ChrW(&H3099) & "ぎ"
+        Dim thai As String = ChrW(&HE01) & ChrW(&HE34) & "x"
+        Dim edges As New Dictionary(Of String, String) From {
+            {"## " & nfd, nfd}, {"## " & thai, thai}, {"## Ⅻ ①", "ⅻ-①"}, {"## a  b", "a--b"}, {"## a -- b", "a----b"}, {"## :smile: 笑", "-笑"},
+            {"## ＡＢＣ　全角", "ａｂｃ全角"}, {"## 式 $x^2$", "式-x2"}, {"## A.B/C\D", "abcd"}, {"## !!!", ""}}
+        For Each pair As KeyValuePair(Of String, String) In edges
+            StringAssert.Contains(MarkdownConverter.ToHtml(pair.Key), " id=""" & MarkdownConverter.IdPrefix & pair.Value & """", pair.Key)
+        Next
+        Dim empties As String = MarkdownConverter.ToHtml("## !!!" & vbLf & "## ???" & vbLf & "#")
+        StringAssert.Contains(empties, "<h2 id=""user-content-"">!!!</h2>")
+        StringAssert.Contains(empties, "<h2 id=""user-content--1"">???</h2>")
+        StringAssert.Contains(empties, "<h1 id=""user-content--2""></h1>")
+        ' 重複の番号は、作った結果が既にあれば進める（github-slugger と同じ）
+        Dim numbered As String = MarkdownConverter.ToHtml("## a-1" & vbLf & "## a" & vbLf & "## a")
+        StringAssert.Contains(numbered, "<h2 id=""user-content-a-1"">a-1</h2>")
+        StringAssert.Contains(numbered, "<h2 id=""user-content-a"">a</h2>")
+        StringAssert.Contains(numbered, "<h2 id=""user-content-a-2"">a</h2>")
+        ' 接頭辞のない id は出さない。GitHub にない「[見出し]」の自動リンク（Markdig の見出し ID の拡張の AutoLink）は作らない
+        Dim html As String = MarkdownConverter.ToHtml("## Hello" & vbLf & vbLf & "[Hello] を見る")
+        Assert.IsFalse(html.Contains("id=""hello"""))
+        StringAssert.Contains(html, "<p>[Hello] を見る</p>")
     End Sub
 
     ''' <summary>生の HTML はそのまま出す（変換では消さない。表示の前のサニタイズ〔M2-17〕で除く）。</summary>

@@ -1,5 +1,6 @@
 ﻿Imports System.Globalization
 Imports System.IO
+Imports System.Text
 Imports Markdig
 Imports Markdig.Extensions.Alerts
 Imports Markdig.Extensions.EmphasisExtras
@@ -17,14 +18,22 @@ Namespace Documents
     ''' 絵文字のショートコード（<c>:smile:</c>。顔文字〔<c>:)</c>〕は変換しない。GitHub と同じ。M2-10）、GitHub 形式のアラート（M2-10a）、
     ''' 数式（<c>$...$</c>・<c>$$...$$</c> を、テンプレートの KaTeX が描く <c>class="math"</c> の要素にする。インラインは <c>span</c>、別行は <c>div</c> で、
     ''' 中身は <c>\(…\)</c>・<c>\[…\]</c>。M2-11）、<c>```mermaid</c> の図（テンプレートの Mermaid が描く <c>&lt;pre class="mermaid"&gt;</c>。M2-12）、
-    ''' 先頭の YAML フロントマター（本文から分け、折りたためるメタ情報〔<c>&lt;details class="front-matter"&gt;</c>〕として出す。M2-13）。
+    ''' 先頭の YAML フロントマター（本文から分け、折りたためるメタ情報〔<c>&lt;details class="front-matter"&gt;</c>〕として出す。M2-13）、
+    ''' GitHub 互換の見出し ID（github-slugger と同じ規則。接頭辞 <see cref="IdPrefix"/> を付ける。M2-14）。
     ''' 出力は本文だけ（スタイルとスクリプトはテンプレートが持つ）。生の HTML はそのまま出すので、表示の前に必ずサニタイズする（04 §7.1。M2-17）。
-    ''' 見出し ID・行番号・URL の書き換えは、M2-14〜M2-16 で足す。どのスレッドから使ってもよい。
+    ''' 行番号・URL の書き換えは、M2-15・M2-16 で足す。どのスレッドから使ってもよい。
     ''' </summary>
     Public NotInheritable Class MarkdownConverter
 
         Private Sub New()
         End Sub
+
+        ''' <summary>
+        ''' 本文の <c>id</c> に付ける接頭辞（04 §7.1。GitHub と同じ）。テンプレートの要素の <c>id</c>（<c>toc</c>・<c>content</c> など）とぶつからないように、
+        ''' また <c>window.名前</c> で要素を引くコードを本文の要素で差し替えられないようにする。<c>#見出し</c> へのリンクは、テンプレートのスクリプトが
+        ''' 接頭辞付きの <c>id</c> に読み替える。見出しには変換で付け、ほかの <c>id</c>（脚注・生の HTML）にはサニタイズ（M2-17）で付ける。
+        ''' </summary>
+        Public Const IdPrefix As String = "user-content-"
 
         ''' <summary>
         ''' GitHub のアラートの種類と題名（大文字・小文字は区別しない。題名は GitHub と同じ英語）。ほかの種類（<c>[!CUSTOM]</c> など）は、GitHub と同じく
@@ -54,6 +63,7 @@ Namespace Documents
             Dim document As MarkdownDocument = Markdig.Markdown.Parse(source, Pipeline)
             RestoreUnknownAlerts(document)
             RemoveEmptyFrontMatter(document, source)
+            AssignHeadingIds(document)
             Return document
         End Function
 
@@ -99,6 +109,66 @@ Namespace Documents
             End Sub
 
         End Class
+
+        ''' <summary>
+        ''' 見出しに ID を付ける（M2-14）。GitHub（github-slugger）と同じく、見出しの文字から <see cref="Slugify"/> で作り、文書の中で重複したら
+        ''' <c>-1</c>・<c>-2</c>…を付ける（作った結果が既にあれば、番号を進める）。接頭辞 <see cref="IdPrefix"/> を付けるので、<see cref="Parse"/> の後の
+        ''' 構文木の見出しの id は接頭辞付き。Markdig の見出し ID の拡張は、結合文字（濁点の結合文字・タイ語の母音記号など）や一部の数字（Ⅻ・①）を
+        ''' 落とし、記号だけの見出しを <c>section</c> にするなど GitHub と違うので使わない。
+        ''' </summary>
+        Private Shared Sub AssignHeadingIds(document As MarkdownDocument)
+            Dim occurrences As New Dictionary(Of String, Integer)(StringComparer.Ordinal)
+            ' 見出しの文字（HTML のタグ・エスケープなし。絵文字・数式・コードは、その文字）を、文書ごとに 1 つの描き手で取り出す
+            Using writer As New StringWriter(CultureInfo.InvariantCulture)
+                Dim renderer As New HtmlRenderer(writer) With {.EnableHtmlForBlock = False, .EnableHtmlForInline = False, .EnableHtmlEscape = False}
+                Pipeline.Setup(renderer)
+                For Each heading As HeadingBlock In document.Descendants(Of HeadingBlock)()
+                    writer.GetStringBuilder().Clear()
+                    If heading.Inline IsNot Nothing Then renderer.WriteLeafInline(heading)
+                    writer.Flush()
+                    Dim original As String = Slugify(writer.ToString())
+                    Dim slug As String = original
+                    While occurrences.ContainsKey(slug)
+                        occurrences(original) += 1
+                        slug = original & "-" & occurrences(original).ToString(CultureInfo.InvariantCulture)
+                    End While
+                    occurrences(slug) = 0
+                    heading.GetAttributes().Id = IdPrefix & slug
+                Next
+            End Using
+        End Sub
+
+        ''' <summary>
+        ''' github-slugger と同じ規則で、見出しの文字を ID にする: 小文字にし、文字・数字・結合文字・連結の記号（<c>_</c>）・<c>-</c>・半角の空白のほかを除き、
+        ''' 半角の空白を <c>-</c> にする（全角の空白・記号・絵文字は除く）。
+        ''' </summary>
+        Friend Shared Function Slugify(text As String) As String
+            Dim lower As String = text.ToLowerInvariant()
+            Dim builder As New StringBuilder(lower.Length)
+            Dim index As Integer = 0
+            While index < lower.Length
+                Dim length As Integer = If(Char.IsSurrogatePair(lower, index), 2, 1)
+                Dim c As Char = lower(index)
+                If c = " "c Then
+                    builder.Append("-"c)
+                ElseIf c = "-"c OrElse IsSlugCategory(CharUnicodeInfo.GetUnicodeCategory(lower, index)) Then
+                    builder.Append(lower, index, length)
+                End If
+                index += length
+            End While
+            Return builder.ToString()
+        End Function
+
+        Private Shared Function IsSlugCategory(category As UnicodeCategory) As Boolean
+            Select Case category
+                Case UnicodeCategory.UppercaseLetter, UnicodeCategory.LowercaseLetter, UnicodeCategory.TitlecaseLetter, UnicodeCategory.ModifierLetter,
+                     UnicodeCategory.OtherLetter, UnicodeCategory.NonSpacingMark, UnicodeCategory.SpacingCombiningMark, UnicodeCategory.EnclosingMark,
+                     UnicodeCategory.DecimalDigitNumber, UnicodeCategory.LetterNumber, UnicodeCategory.OtherNumber, UnicodeCategory.ConnectorPunctuation
+                    Return True
+                Case Else
+                    Return False
+            End Select
+        End Function
 
         ''' <summary>
         ''' 中身が空のフロントマター（先頭の 2 行がちょうど <c>---</c> と <c>---</c>。Jekyll などで使う）を除く（M2-13）。Markdig はフロントマターに
