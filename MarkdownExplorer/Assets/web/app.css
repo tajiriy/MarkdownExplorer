@@ -87,6 +87,15 @@ body {
   overflow-y: hidden;
 }
 
+/* 図（Mermaid。M2-23）。描いた図は、コードの枠を外して中央に置く（描く前・描けなかった図は、コードのまま出す） */
+.markdown-body pre.mermaid-diagram {
+  padding: 0;
+  background: transparent;
+  text-align: center;
+  white-space: normal;
+  line-height: normal;
+}
+
 /* タスクリストのチェックボックスは押せない（サニタイズで disabled にしている） */
 .markdown-body input[type="checkbox"] {
   pointer-events: none;
