@@ -3,6 +3,9 @@
 'use strict';
 (function () {
   const content = document.getElementById('content');
+
+  // コンパクト表示（プレビュー。02 §6.2。M2-31）。テンプレートの URL の ?compact で決める（ビューワは付けない）。最初の表示から効く
+  if (/(^\?|&)compact(=|&|$)/.test(window.location.search)) document.documentElement.classList.add('compact');
   const highlighter = (typeof hljs === 'object' && hljs) ? hljs : null;
   const mathRenderer = (typeof katex === 'object' && katex) ? katex : null;
 

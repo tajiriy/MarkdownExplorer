@@ -19,9 +19,15 @@
         ''' <summary>外部の画像を読み込むときに、CSP の img-src に足す値。</summary>
         Public Const ExternalImageSource As String = "https:"
 
-        ''' <summary>読み込むテンプレートの URI。allowExternalImages は外部の画像を読み込むか（サニタイズの判定と同じ値を使うこと）。</summary>
-        Public Shared Function UriFor(allowExternalImages As Boolean) As String
-            Return VirtualHosts.AppOrigin & If(allowExternalImages, ExternalImagesName, StrictName)
+        ''' <summary>コンパクト表示（プレビュー。02 §6.2。M2-31）の印（テンプレートの URL のクエリ。ページのスクリプトが見る）。</summary>
+        Public Const CompactQuery As String = "?compact"
+
+        ''' <summary>
+        ''' 読み込むテンプレートの URI。allowExternalImages は外部の画像を読み込むか（サニタイズの判定と同じ値を使うこと）。compact はコンパクト表示か
+        ''' （プレビューは True、ビューワは False）。
+        ''' </summary>
+        Public Shared Function UriFor(allowExternalImages As Boolean, Optional compact As Boolean = False) As String
+            Return VirtualHosts.AppOrigin & If(allowExternalImages, ExternalImagesName, StrictName) & If(compact, CompactQuery, "")
         End Function
 
     End Class

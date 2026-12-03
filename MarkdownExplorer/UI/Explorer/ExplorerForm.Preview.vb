@@ -91,7 +91,7 @@ Partial Class ExplorerForm
             ' 本文を差し込む入れ物を読み込んでおく（本文はページの準備ができてから届く）。外部の画像を読み込むかは、ここで決めた値を、テンプレート（CSP）と
             ' サニタイズの両方に使う（設定を変えたときの読み直しは、設定のプレビューのページ〔M3-38〕で行う。M2-28）
             _previewExternalImages = AppServices.Settings.Preview.LoadExternalImages
-            PreviewView.CoreWebView2.Navigate(PageTemplates.UriFor(_previewExternalImages))
+            PreviewView.CoreWebView2.Navigate(PageTemplates.UriFor(_previewExternalImages, compact:=True))
             _previewReady = True
             AppServices.Log.Write(LogLevel.Info, "プレビューの WebView2 を用意した（ランタイム " & environment.BrowserVersionString & "）")
             ' 最初の表示を待たせないように、変換を空打ちしておく（作業のスレッドで。アプリで 1 回だけ。ページ側の空打ちは app.js。M2-19a）

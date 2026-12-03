@@ -12,6 +12,9 @@ Public Class PageTemplatesTests
     Public Sub ChoosesTemplateByExternalImages()
         Assert.AreEqual("https://app.mdexplorer.example/template.html", PageTemplates.UriFor(False))
         Assert.AreEqual("https://app.mdexplorer.example/template-external.html", PageTemplates.UriFor(True))
+        ' コンパクト表示（プレビュー。M2-31）
+        Assert.AreEqual("https://app.mdexplorer.example/template.html?compact", PageTemplates.UriFor(False, compact:=True))
+        Assert.AreEqual("https://app.mdexplorer.example/template-external.html?compact", PageTemplates.UriFor(True, compact:=True))
     End Sub
 
     ''' <summary>
