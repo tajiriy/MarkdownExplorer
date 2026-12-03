@@ -69,6 +69,7 @@ Partial Class ExplorerForm
         Me.SidebarMenu = New System.Windows.Forms.ContextMenuStrip(Me.components)
         Me.NewGroupMenuItem = New System.Windows.Forms.ToolStripMenuItem()
         Me.RenameGroupMenuItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.AliasMenuItem = New System.Windows.Forms.ToolStripMenuItem()
         Me.DeleteGroupMenuItem = New System.Windows.Forms.ToolStripMenuItem()
         Me.UnpinMenuItem = New System.Windows.Forms.ToolStripMenuItem()
         Me.ToolbarPanel.SuspendLayout()
@@ -481,9 +482,9 @@ Partial Class ExplorerForm
         '
         'SidebarMenu
         '
-        Me.SidebarMenu.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.NewGroupMenuItem, Me.RenameGroupMenuItem, Me.DeleteGroupMenuItem, Me.UnpinMenuItem})
+        Me.SidebarMenu.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.NewGroupMenuItem, Me.RenameGroupMenuItem, Me.AliasMenuItem, Me.DeleteGroupMenuItem, Me.UnpinMenuItem})
         Me.SidebarMenu.Name = "SidebarMenu"
-        Me.SidebarMenu.Size = New System.Drawing.Size(201, 92)
+        Me.SidebarMenu.Size = New System.Drawing.Size(201, 114)
         '
         'NewGroupMenuItem
         '
@@ -497,6 +498,13 @@ Partial Class ExplorerForm
         Me.RenameGroupMenuItem.ShortcutKeyDisplayString = "F2"
         Me.RenameGroupMenuItem.Size = New System.Drawing.Size(200, 22)
         Me.RenameGroupMenuItem.Text = "名前を変える"
+        '
+        'AliasMenuItem
+        '
+        Me.AliasMenuItem.Name = "AliasMenuItem"
+        Me.AliasMenuItem.ShortcutKeyDisplayString = "F2"
+        Me.AliasMenuItem.Size = New System.Drawing.Size(200, 22)
+        Me.AliasMenuItem.Text = "別名を付ける"
         '
         'DeleteGroupMenuItem
         '
@@ -605,6 +613,7 @@ Partial Class ExplorerForm
     Friend WithEvents SidebarMenu As System.Windows.Forms.ContextMenuStrip
     Friend WithEvents NewGroupMenuItem As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents RenameGroupMenuItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents AliasMenuItem As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents DeleteGroupMenuItem As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents UnpinMenuItem As System.Windows.Forms.ToolStripMenuItem
 End Class

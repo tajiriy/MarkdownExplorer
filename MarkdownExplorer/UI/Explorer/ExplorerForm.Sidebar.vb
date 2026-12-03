@@ -1,5 +1,6 @@
 ﻿Imports System.Collections.Concurrent
 Imports MarkdownExplorer.Core.FileSystem
+Imports MarkdownExplorer.Core.Index
 Imports MarkdownExplorer.Core.Logging
 Imports MarkdownExplorer.Core.QuickAccess
 Imports MarkdownExplorer.Platform
@@ -49,13 +50,18 @@ Partial Public Class ExplorerForm
     ''' <summary>サイドバーの項目（ピン・よく使う・最近使った）の行き先と、移った操作の種類（利用として数える。M1-91）。</summary>
     Private NotInheritable Class SidebarEntry
 
-        Public Sub New(path As String, isFolder As Boolean, source As NavigationSource, Optional label As String = Nothing, Optional pinId As Long = 0)
+        Public Sub New(path As String, isFolder As Boolean, source As NavigationSource, Optional label As String = Nothing, Optional pinId As Long = 0,
+                       Optional [alias] As String = Nothing)
             Me.Path = path
             Me.IsFolder = isFolder
             Me.Source = source
             Me.Label = label
             Me.PinId = pinId
+            Me.Alias = [alias]
         End Sub
+
+        ''' <summary>ピンの別名（なければ Nothing。M1-94b）。</summary>
+        Public ReadOnly Property [Alias] As String
 
         ''' <summary>ピンの番号（ピンでなければ 0）。</summary>
         Public ReadOnly Property PinId As Long
@@ -164,7 +170,7 @@ Partial Public Class ExplorerForm
                 Dim groupNode As New TreeNode(group.Name) With {.Tag = New SidebarGroup(group.Id), .ImageIndex = 0, .SelectedImageIndex = 0}
                 For Each pin As Pin In group.Pins
                     Dim label As String = If(pin.Alias, LocationName(pin.Path))
-                    Dim node As New TreeNode(label) With {.Tag = New SidebarEntry(pin.Path, pin.IsFolder, NavigationSource.Pin, label, pin.Id)}
+                    Dim node As New TreeNode(label) With {.Tag = New SidebarEntry(pin.Path, pin.IsFolder, NavigationSource.Pin, label, pin.Id, pin.Alias)}
                     Dim status As LocationStatus
                     ApplyPinStatus(node, If(_pinStatuses.TryGetValue(pin.Path, status), status, LocationStatus.Available))
                     SetSidebarIcon(node, IconKeyOf(pin.Path, pin.IsFolder))
@@ -624,6 +630,7 @@ Partial Public Class ExplorerForm
         Dim isGroup As Boolean = TryCast(node.Tag, SidebarGroup) IsNot Nothing
         RenameGroupMenuItem.Visible = isGroup
         DeleteGroupMenuItem.Visible = isGroup
+        AliasMenuItem.Visible = IsPinNode(node)
         UnpinMenuItem.Visible = IsPinNode(node)
     End Sub
 
@@ -641,6 +648,11 @@ Partial Public Class ExplorerForm
     Private Sub RenameGroupMenuItem_Click(sender As Object, e As EventArgs) Handles RenameGroupMenuItem.Click
         Dim node As TreeNode = SidebarTree.SelectedNode
         ' メニューが閉じて、フォーカスがサイドバーに戻ってから始める（すぐ確定・取り消しにならないように）
+        If node IsNot Nothing Then BeginInvoke(New MethodInvoker(Sub() BeginSidebarEdit(node)))
+    End Sub
+
+    Private Sub AliasMenuItem_Click(sender As Object, e As EventArgs) Handles AliasMenuItem.Click
+        Dim node As TreeNode = SidebarTree.SelectedNode
         If node IsNot Nothing Then BeginInvoke(New MethodInvoker(Sub() BeginSidebarEdit(node)))
     End Sub
 
@@ -670,10 +682,17 @@ Partial Public Class ExplorerForm
         End Select
     End Sub
 
-    ''' <summary>グループの見出しの名前を、その場で編集し始める（グループでなければ False）。</summary>
+    ''' <summary>
+    ''' グループの見出しの名前か、ピンの別名（M1-94b）を、その場で編集し始める（どちらでもなければ False）。ピンは、別名があれば別名、なければ名前から編集する
+    ''' （状態の添え書きは外す）。
+    ''' </summary>
     Private Function BeginSidebarEdit(node As TreeNode) As Boolean
-        If TryCast(node.Tag, SidebarGroup) Is Nothing Then Return False
+        If TryCast(node.Tag, SidebarGroup) Is Nothing AndAlso Not IsPinNode(node) Then Return False
         If node.TreeView Is Nothing Then Return False
+        If IsPinNode(node) Then
+            Dim entry As SidebarEntry = DirectCast(node.Tag, SidebarEntry)
+            node.Text = If(entry.Alias, LocationName(entry.Path))
+        End If
         ' 編集は、この操作で始めたときだけ（選んだ項目をもう一度押して、思わず編集にならないように）
         SidebarTree.LabelEdit = True
         SidebarTree.SelectedNode = node
@@ -683,6 +702,7 @@ Partial Public Class ExplorerForm
             ' 始められなかった（項目が見えないなど）。元に戻す
             _editingSidebar = False
             SidebarTree.LabelEdit = False
+            RestorePinLabel(node)
             If _pinsReloadPending Then LoadPins()
             Return False
         End If
@@ -696,7 +716,16 @@ Partial Public Class ExplorerForm
     Private _pinsReloadPending As Boolean
 
     Private Sub SidebarTree_BeforeLabelEdit(sender As Object, e As NodeLabelEditEventArgs) Handles SidebarTree.BeforeLabelEdit
-        If TryCast(e.Node.Tag, SidebarGroup) Is Nothing Then e.CancelEdit = True
+        If TryCast(e.Node.Tag, SidebarGroup) Is Nothing AndAlso Not IsPinNode(e.Node) Then e.CancelEdit = True
+    End Sub
+
+    ''' <summary>ピンの項目の表示（名前と状態の添え書き）を、編集の前に戻す。</summary>
+    Private Sub RestorePinLabel(node As TreeNode)
+        If Not IsPinNode(node) Then Return
+        Dim entry As SidebarEntry = DirectCast(node.Tag, SidebarEntry)
+        node.Text = entry.Label
+        Dim status As LocationStatus
+        ApplyPinStatus(node, If(_pinStatuses.TryGetValue(entry.Path, status), status, LocationStatus.Available))
     End Sub
 
     ''' <summary>名前の編集を終えた（Enter・ほかへ移った。Esc なら e.Label が Nothing）。空なら元に戻す。app.db には UI スレッドの外で書く。</summary>
@@ -708,6 +737,10 @@ Partial Public Class ExplorerForm
                 SidebarTree.LabelEdit = False
                 If _pinsReloadPending Then LoadPins()
             End Sub))
+        If IsPinNode(e.Node) Then
+            EndPinAliasEdit(e)
+            Return
+        End If
         Dim group As SidebarGroup = TryCast(e.Node.Tag, SidebarGroup)
         Dim pins As PinStore = _watchedPins
         If e.Label Is Nothing OrElse group Is Nothing OrElse pins Is Nothing Then Return
@@ -730,6 +763,67 @@ Partial Public Class ExplorerForm
             If Not IsDisposed Then MessageLabel.Text = "グループの名前を変えられませんでした（" & ex.Message & "）"
             LoadPins()
         End Try
+    End Sub
+
+    ''' <summary>
+    ''' ピンの別名の編集を終えた（02 §4.2、M1-94b）。空なら別名を外す。名前のまま変えなければ何もしない。別名を付けた場所が索引になければ、別名では検索に
+    ''' 出ないことを知らせる（spec-reviewer からの申し送り）。app.db・索引は UI スレッドの外で読み書きする。
+    ''' </summary>
+    Private Async Sub EndPinAliasEdit(e As NodeLabelEditEventArgs)
+        Dim node As TreeNode = e.Node
+        Dim entry As SidebarEntry = DirectCast(node.Tag, SidebarEntry)
+        Dim pins As PinStore = _watchedPins
+        Dim text As String = If(e.Label Is Nothing, Nothing, e.Label.Trim())
+        If pins Is Nothing OrElse text Is Nothing OrElse (entry.Alias Is Nothing AndAlso (text = LocationName(entry.Path) OrElse text.Length = 0)) OrElse
+           (entry.Alias IsNot Nothing AndAlso text = entry.Alias) Then
+            ' 取り消した・変えていない。表示を元に戻す（編集を終えてから）
+            e.CancelEdit = True
+            BeginInvoke(New MethodInvoker(Sub() RestorePinLabel(node)))
+            Return
+        End If
+        Dim changed As Boolean
+        Try
+            changed = Await Task.Run(Function() pins.SetAlias(entry.PinId, text))
+        Catch ex As Exception
+            AppServices.Log.Write(LogLevel.Warning, "ピンの別名を変えられなかった", ex)
+            If Not IsDisposed Then MessageLabel.Text = "別名を変えられませんでした（" & ex.Message & "）"
+            LoadPins()
+            Return
+        End Try
+        If IsDisposed Then Return
+        If Not changed Then
+            ' ほかのウィンドウで外していた。今の並びに戻す
+            MessageLabel.Text = "ピンが見つからないので、別名を変えませんでした"
+            LoadPins()
+            Return
+        End If
+        ' 別名を付けた場所が索引にあるかを確かめる（確かめられなければ、知らせを添えない）
+        Dim inIndex As Boolean = True
+        If text.Length > 0 Then
+            Dim service As IndexService = AppServices.Index
+            Dim store As IndexStore = If(service Is Nothing, Nothing, service.Store)
+            If store IsNot Nothing Then
+                Try
+                    inIndex = Await Task.Run(
+                        Function() store.Read(
+                            Function(index As NameIndex)
+                                Dim found As Integer = index.FindPath(entry.Path)
+                                Return found >= 0 AndAlso Not index.IsDeleted(found)
+                            End Function))
+                Catch ex As Exception When TypeOf ex Is InvalidOperationException OrElse TypeOf ex Is ObjectDisposedException
+                    ' 索引が使えない（壊れて作り直しを待っている・閉じる途中）。別名は付けてあるので、知らせだけ添えない
+                    AppServices.Log.Write(LogLevel.Info, "別名を付けた場所が索引にあるかを確かめられなかった: " & entry.Path, ex)
+                End Try
+            End If
+        End If
+        If IsDisposed Then Return
+        If text.Length = 0 Then
+            MessageLabel.Text = "別名を外しました: " & entry.Path
+        ElseIf inIndex Then
+            MessageLabel.Text = "別名を付けました: " & text
+        Else
+            MessageLabel.Text = "別名を付けました（この場所は索引にないので、別名では検索に出ません）: " & text
+        End If
     End Sub
 
     ''' <summary>グループを作り（最後に足す）、読み直したら名前を打てるようにする（02 §4.2、M1-94a）。</summary>
