@@ -201,8 +201,42 @@ Partial Public Class ExplorerForm
             ' 行の番号は、実行するときに引き直す（メニューを出している間に並びが替わっても、選んでいる項目を開く）
             items.Add(New AppMenuItem("新しいウィンドウで開く" & If(IsShowingResults, "", vbTab & "Ctrl+Enter"), Sub() OpenIndexInNewWindow(FocusedSelectedIndex())))
         End If
+        ' 索引のルートの中のフォルダ 1 つ（M3-26a）
+        Dim service As Core.Index.IndexService = AppServices.Index
+        If one AndAlso isFolder AndAlso service IsNot Nothing AndAlso service.IsInsideRoot(target.Item1) Then
+            Dim folder As String = target.Item1
+            items.Add(New AppMenuItem("このフォルダ以下を再スキャン", Sub() RescanFolderInIndex(folder)))
+        End If
         Return items
     End Function
+
+    ''' <summary>
+    ''' フォルダ folder の配下を、索引で再スキャンする（右クリックの「このフォルダ以下を再スキャン」。02 §2.5。M3-26a）。索引のサービスの作業のスレッドで行い、
+    ''' 終わったら結果をステータスバーに出し、本文索引に突き合わせを頼む（ルートのスキャンの後と同じ）。ルートそのものなら、ルートの再スキャンを予約する。
+    ''' </summary>
+    Private Async Sub RescanFolderInIndex(folder As String)
+        Dim service As Core.Index.IndexService = AppServices.Index
+        If service Is Nothing OrElse IsDisposed Then Return
+        MessageLabel.Text = "このフォルダ以下を再スキャンしています: " & folder
+        Try
+            Dim result As Core.Index.FolderRescanResult = Await service.RescanFolderAsync(folder)
+            If IsDisposed Then Return
+            Select Case result.Outcome
+                Case Core.Index.FolderRescanOutcome.Rescanned
+                    MessageLabel.Text = String.Format(Globalization.CultureInfo.CurrentCulture, "再スキャンしました（追加 {0:N0}・更新 {1:N0}・削除 {2:N0}）: {3}",
+                                                      result.Scan.EntryCount, result.Scan.UpdatedCount, result.Scan.RemovedCount, folder)
+                    If result.Scan.EntryCount + result.Scan.UpdatedCount + result.Scan.RemovedCount > 0 AndAlso AppServices.FullText IsNot Nothing Then AppServices.FullText.RequestReconcile()
+                Case Core.Index.FolderRescanOutcome.RootQueued
+                    MessageLabel.Text = "ルートの再スキャンを予約しました: " & folder
+                Case Else
+                    MessageLabel.Text = "再スキャンできませんでした（索引の外・未接続・列挙できないなど）: " & folder
+            End Select
+        Catch ex As Exception
+            ' 想定外（記録して知らせる。Async Sub の外へ出さない）
+            AppServices.Log.Write(LogLevel.Error, "このフォルダ以下を再スキャンできなかった: " & folder, ex)
+            If Not IsDisposed Then MessageLabel.Text = "再スキャンできませんでした（ログを確認してください）"
+        End Try
+    End Sub
 
     ''' <summary>
     ''' paths がすべてピン留めされているか（サイドバーに出しているピンで見る。ファイルには触れない）。割り当てたドライブ・共有の項目は、ピンの表記が索引の

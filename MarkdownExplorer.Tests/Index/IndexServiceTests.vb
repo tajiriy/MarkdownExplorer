@@ -365,6 +365,64 @@ Public Class IndexServiceTests
     End Sub
 
     ''' <summary>
+    ''' このフォルダ以下を再スキャン（M3-26a）: 配下の差分を当て、配下で見なかった項目を消す（フォルダの外は、なくなっていても消さない。フォルダ自身は残す）。
+    ''' ルートそのものはルートの再スキャンに回し、索引の外・索引にないフォルダでは行わない。
+    ''' </summary>
+    <TestMethod>
+    Public Sub RescansFolderSubtree()
+        Using fixture As New Fixture()
+            fixture.Tree.AddFile("C:\data\docs\sub\e.md", 4)
+            Dim service As IndexService = fixture.Restart()
+            fixture.Tree.Remove("C:\data\docs\b.md").Remove("C:\data\docs\sub\e.md").AddFile("C:\data\docs\sub\new.md", 5).SetFile("C:\data\docs\sub\new.md", 6)
+            fixture.Tree.Remove("C:\data\a.md")
+            Dim result As FolderRescanResult = service.RescanFolderAsync("C:\data\docs\").Result
+            Assert.AreEqual(FolderRescanOutcome.Rescanned, result.Outcome, fixture.LogText())
+            Assert.AreEqual(2, result.Scan.RemovedCount, "b.md と sub\e.md")
+            Assert.IsFalse(fixture.Has("C:\data\docs\b.md"))
+            Assert.IsFalse(fixture.Has("C:\data\docs\sub\e.md"))
+            Assert.IsTrue(fixture.Has("C:\data\docs\sub\new.md"))
+            Assert.IsTrue(fixture.Has("C:\data\docs"), "フォルダ自身は残す")
+            Assert.IsTrue(fixture.Has("C:\data\a.md"), "フォルダの外は消さない")
+            Assert.AreEqual(FolderRescanOutcome.RootQueued, service.RescanFolderAsync("C:\data").Result.Outcome, "ルートはルートの再スキャンに回す")
+            Assert.AreEqual(FolderRescanOutcome.NotRescanned, service.RescanFolderAsync("D:\elsewhere").Result.Outcome)
+            Assert.AreEqual(FolderRescanOutcome.NotRescanned, service.RescanFolderAsync("C:\data\missing").Result.Outcome, "索引にないフォルダ")
+        End Using
+    End Sub
+
+    ''' <summary>
+    ''' このフォルダ以下を再スキャンの掃除の範囲（M3-26a）: 列挙できなかった配下のフォルダの項目は残す。スキャンの間に、対象のフォルダが索引から消えたら
+    ''' 何も消さない（ルート全体の掃除にしない）。
+    ''' </summary>
+    <TestMethod>
+    Public Sub FolderRescanKeepsUnreadableAndMissingScope()
+        Using fixture As New Fixture()
+            fixture.Tree.AddFile("C:\data\docs\locked\x.md", 4).AddFile("C:\data\docs\open\y.md", 5)
+            Dim service As IndexService = fixture.Restart()
+            ' 列挙できないフォルダの配下は、なくなったように見えても消さない
+            fixture.Tree.FailAt("C:\data\docs\locked", 0, New UnauthorizedAccessException("拒否"))
+            fixture.Tree.Remove("C:\data\docs\open\y.md")
+            Dim result As FolderRescanResult = service.RescanFolderAsync("C:\data\docs").Result
+            Assert.AreEqual(FolderRescanOutcome.Rescanned, result.Outcome, fixture.LogText())
+            Assert.IsTrue(fixture.Has("C:\data\docs\locked\x.md"), "列挙できなかった配下は残す")
+            Assert.IsFalse(fixture.Has("C:\data\docs\open\y.md"))
+            fixture.Tree.FailAt("C:\data\docs\locked", 0, Nothing)
+
+            ' スキャンの間に、対象のフォルダがほかの経路で索引から消えた。ルート全体を掃除しない（なくなった a.md も、掃除では消さない）
+            fixture.Tree.Remove("C:\data\a.md")
+            fixture.Tree.OnEnumerate =
+                Sub(path)
+                    If path = "C:\data\docs\open" Then
+                        service.Store.Submit(Sub(index) index.Delete(index.FindPath("C:\data\docs"))).Wait()
+                    End If
+                End Sub
+            result = service.RescanFolderAsync("C:\data\docs").Result
+            fixture.Tree.OnEnumerate = Nothing
+            Assert.IsFalse(fixture.Has("C:\data\docs"))
+            Assert.IsTrue(fixture.Has("C:\data\a.md"), "対象のフォルダが消えたら、何も消さない")
+        End Using
+    End Sub
+
+    ''' <summary>
     ''' 閲覧時補正の細部: フォルダとファイルの入れ替わりは消して足し直す。大文字小文字だけの変更は名前を書き換える（配下は残る）。隠しになった項目は消す。
     ''' 再解析ポイントのフォルダは足すが、配下はスキャンしない（表示しても補正しない）。除外ルールで中に降りないフォルダ・列挙できないフォルダでは何もしない。
     ''' </summary>

@@ -150,6 +150,21 @@ Namespace Index
             Return Run(store, root, rootFolder, 0US, ScanMode.Folder, normalized, children, cancellationToken, Nothing)
         End Function
 
+        ''' <summary>
+        ''' ルートの中のフォルダ folder（索引にあること）の配下を再スキャンする（右クリックの「このフォルダ以下を再スキャン」。02 §2.5。M3-26a）。
+        ''' <see cref="ScanFolder"/> と同じく差分を当て、最後に、folder の配下の項目のうち今回見なかったものを削除済みにする（列挙できなかったフォルダの配下と、
+        ''' スキャンの間にほかの経路が変えた項目は残す。<see cref="Rescan"/> の掃除をフォルダの配下に限ったもの）。folder 自身は消さない。
+        ''' 戻り値・例外は <see cref="ScanFolder"/> と同じ。
+        ''' </summary>
+        Public Function RescanFolder(store As IndexStore, root As IndexRoot, rootFolder As String, folder As String, children As ChildPolicy,
+                                     cancellationToken As CancellationToken) As RootScanResult
+            Dim normalized As String = FileSystem.FolderPath.Normalize(folder)
+            If normalized Is Nothing OrElse rootFolder Is Nothing OrElse Not RootPath.IsSameOrInside(normalized, rootFolder) OrElse normalized.Length = rootFolder.Length Then
+                Throw New ArgumentException("ルートの中のフォルダを渡します: " & folder, NameOf(folder))
+            End If
+            Return Run(store, root, rootFolder, 0US, ScanMode.FolderRescan, normalized, children, cancellationToken, Nothing)
+        End Function
+
         ''' <summary>スキャンの進め方。</summary>
         Private Enum ScanMode
             ''' <summary>初回スキャン（足すだけ）。</summary>
@@ -158,6 +173,8 @@ Namespace Index
             Rescan
             ''' <summary>ルートの中のフォルダ 1 つの配下（差分を当てるが、消さない）。</summary>
             Folder
+            ''' <summary>ルートの中のフォルダ 1 つの配下の再スキャン（差分を当て、最後に配下の見なかった項目を消す。M3-26a）。</summary>
+            FolderRescan
         End Enum
 
         Private Function Run(store As IndexStore, root As IndexRoot, rootFolder As String, rootId As UShort, mode As ScanMode, startFolder As String, startPolicy As ChildPolicy,
@@ -173,7 +190,7 @@ Namespace Index
             End If
             Dim started As DateTime = DateTime.UtcNow
             Dim rescan As Boolean = mode <> ScanMode.Initial
-            If mode = ScanMode.Folder Then
+            If mode = ScanMode.Folder OrElse mode = ScanMode.FolderRescan Then
                 ' フォルダが索引になければ（消えた・まだ足していない）、何もしない。ルートの番号はフォルダのエントリのもの
                 Dim folderEntry As Integer = store.Read(Function(index) FindUnderRoot(index, rootFolder, startFolder))
                 If folderEntry < 0 Then Return New RootScanResult(False, New DirectoryNotFoundException("フォルダが索引にありません: " & startFolder), 0, 0, 0, 0, 0, Nothing, DateTime.UtcNow - started)
@@ -262,8 +279,17 @@ Namespace Index
                         If progress IsNot Nothing Then progress(folderCount, listed)
                         last = SubmitChildren(store, state, session, journal, since, rootFolder, folder.Path, children, rootId, cancellationToken, last)
                     End While
-                    ' 最後の削除は、ルートの再スキャンだけ（フォルダ 1 つの配下では、ルート全体の掃除はできない）
-                    If mode = ScanMode.Rescan AndAlso Not timedOut Then last = SubmitBatch(store, state, Sub(index) Sweep(index, state, session, journal, scanStart, rootId), cancellationToken)
+                    ' 最後の削除は、ルートの再スキャン（ルート全体）と、フォルダの配下の再スキャン（その配下だけ）。現れたフォルダの配下のスキャンでは消さない
+                    If mode = ScanMode.Rescan AndAlso Not timedOut Then last = SubmitBatch(store, state, Sub(index) Sweep(index, state, session, journal, scanStart, rootId, -1), cancellationToken)
+                    If mode = ScanMode.FolderRescan AndAlso Not timedOut Then
+                        Dim scopeFolder As String = startFolder
+                        ' フォルダがスキャンの間に消されていたら、何も消さない（ルート全体の掃除にしない）
+                        last = SubmitBatch(store, state,
+                            Sub(index)
+                                Dim scope As Integer = FindUnderRoot(index, rootFolder, scopeFolder)
+                                If scope >= 0 Then Sweep(index, state, session, journal, scanStart, rootId, scope)
+                            End Sub, cancellationToken)
+                    End If
                     ' まとまりは入れた順に適用されるので、最後のものを待てばすべて適用されている（適用した側の失敗は state に入っている）
                     Try
                         last.GetAwaiter().GetResult()
@@ -414,15 +440,26 @@ Namespace Index
         ''' <summary>
         ''' 再スキャンの最後に、このルートの項目のうち今回見なかったものを、まとめて削除済みにする（列挙できなかったフォルダの配下は残す）。
         ''' 途中のまとまりが失敗していたら消さない（見た印が欠けているかもしれないため）。親は子より前なので、前から 1 回なめれば、残す範囲が決まる。
+        ''' scope が 0 以上なら、その項目（フォルダ）の配下だけを掃除する（その項目自身は消さない。フォルダの配下の再スキャン。M3-26a）。-1 ならルート全体。
         ''' </summary>
-        Private Shared Sub Sweep(index As NameIndex, state As ScanState, session As RescanSession, journal As ChangeJournal, scanStart As Long, rootId As UShort)
+        Private Shared Sub Sweep(index As NameIndex, state As ScanState, session As RescanSession, journal As ChangeJournal, scanStart As Long, rootId As UShort,
+                                 scope As Integer)
             If state.Failure IsNot Nothing Then Return
             Dim count As Integer = index.Count
             Dim keepTree As New BitArray(count)
+            Dim inScope As BitArray = If(scope >= 0, New BitArray(count), Nothing)
             Dim doomed As New List(Of Integer)()
             For i As Integer = 0 To count - 1
                 If index.GetRootId(i) <> rootId OrElse index.IsDeleted(i) Then Continue For
                 Dim parent As Integer = index.GetParent(i)
+                If inScope IsNot Nothing Then
+                    If i = scope Then
+                        inScope(i) = True
+                        Continue For
+                    End If
+                    If parent < 0 OrElse Not inScope(parent) Then Continue For
+                    inScope(i) = True
+                End If
                 Dim underKept As Boolean = parent >= 0 AndAlso keepTree(parent)
                 ' スキャンを始めた後に、ほかの経路が変えた（足した）項目は、その配下ごと残す
                 Dim touched As Boolean = Not underKept AndAlso Not session.IsSeen(i) AndAlso journal.Count > 0 AndAlso journal.TouchedAfter(index.GetFullPath(i), scanStart)

@@ -6,6 +6,33 @@ Imports MarkdownExplorer.Core.Rules
 
 Namespace Index
 
+    ''' <summary>このフォルダ以下の再スキャンの結果の種類（<see cref="IndexService.RescanFolderAsync"/>）。</summary>
+    Public Enum FolderRescanOutcome
+        ''' <summary>配下を再スキャンした。</summary>
+        Rescanned
+        ''' <summary>ルートそのものだったので、ルートの再スキャンを予約した。</summary>
+        RootQueued
+        ''' <summary>行わなかった（索引の外・除外・未接続・起動の途中・更新を止めている間・列挙できなかった）。</summary>
+        NotRescanned
+    End Enum
+
+    ''' <summary>このフォルダ以下の再スキャンの結果（M3-26a）。</summary>
+    Public NotInheritable Class FolderRescanResult
+
+        Public Shared ReadOnly NotRescanned As New FolderRescanResult(FolderRescanOutcome.NotRescanned, Nothing)
+
+        Public Sub New(outcome As FolderRescanOutcome, scan As RootScanResult)
+            Me.Outcome = outcome
+            Me.Scan = scan
+        End Sub
+
+        Public ReadOnly Property Outcome As FolderRescanOutcome
+
+        ''' <summary>スキャンの結果（配下を再スキャンしたとき・列挙できなかったとき。ほかは Nothing）。</summary>
+        Public ReadOnly Property Scan As RootScanResult
+
+    End Class
+
     ' 索引のサービスのうち、表示したフォルダの閲覧時補正（02 §2.5）と、開けなかった項目の削除（02 §2.7）。差分を当てる処理は CorrectionApplier、
     ' 範囲の判定は IndexScope（M2-00b で IndexService.vb から分けた）。
     Partial Public NotInheritable Class IndexService
@@ -54,6 +81,79 @@ Namespace Index
                         CorrectFolder(folder)
                     Next
                 End Sub)
+        End Function
+
+        ''' <summary>
+        ''' フォルダ folder の配下を再スキャンする（右クリックの「このフォルダ以下を再スキャン」。02 §2.5。M3-26a）。ルートの再スキャンと同じく、差分を当てて、
+        ''' 今回見なかった配下の項目を消す（列挙できなかったフォルダの配下と、スキャンの間にほかの経路が変えた項目は残す。<see cref="RootScanner.RescanFolder"/>）。
+        ''' 作業のスレッドで（走っているスキャンの後に）行い、終わったら結果で終わる Task を返す。ルートそのものなら、ルートの再スキャンを予約する
+        ''' （<see cref="FolderRescanOutcome.RootQueued"/>）。索引の外・除外したフォルダ・未接続のルート・起動の途中・更新を止めている間は行わない
+        ''' （<see cref="FolderRescanOutcome.NotRescanned"/>）。例外は投げない（失敗は記録して、行わなかったとして返す）。
+        ''' </summary>
+        Public Function RescanFolderAsync(folder As String) As Task(Of FolderRescanResult)
+            Dim completion As New TaskCompletionSource(Of FolderRescanResult)()
+            Dim normalized As String = FolderPath.Normalize(folder)
+            If normalized Is Nothing OrElse HoldReason IsNot Nothing OrElse Volatile.Read(_disposed) <> 0 Then
+                completion.SetResult(FolderRescanResult.NotRescanned)
+                Return completion.Task
+            End If
+            Enqueue(New WorkItem(
+                Sub()
+                    Try
+                        completion.TrySetResult(RescanFolder(normalized))
+                    Catch ex As Exception When Not TypeOf ex Is OperationCanceledException
+                        _log.Write(LogLevel.Error, "フォルダの配下を再スキャンする途中で想定外のエラー: " & normalized, ex)
+                        completion.TrySetResult(FolderRescanResult.NotRescanned)
+                    Finally
+                        ' どの経路でも完了させる（取り消された〔終了中〕ときも）
+                        completion.TrySetResult(FolderRescanResult.NotRescanned)
+                    End Try
+                End Sub))
+            ' 列に入れる前後に破棄された（終了中）なら、項目は走らないので、ここで完了させる
+            If Volatile.Read(_disposed) <> 0 Then completion.TrySetResult(FolderRescanResult.NotRescanned)
+            Return completion.Task
+        End Function
+
+        ''' <summary><see cref="RescanFolderAsync"/> の本体（作業のスレッドで行う。テストからも呼ぶ）。</summary>
+        Friend Function RescanFolder(folder As String) As FolderRescanResult
+            Dim store As IndexStore = Me.Store
+            Dim monitor As RootConnectionMonitor = Connections
+            Dim normalized As String = FolderPath.Normalize(folder)
+            If store Is Nothing OrElse monitor Is Nothing OrElse normalized Is Nothing OrElse HoldReason IsNot Nothing Then Return FolderRescanResult.NotRescanned
+            Dim layout As RootLayout
+            Dim rules As RuleSet
+            Dim root As IndexRoot
+            Dim rootFolder As String
+            SyncLock _gate
+                layout = _layout
+                rules = _rules
+                If layout Is Nothing Then Return FolderRescanResult.NotRescanned
+                root = layout.OwnerOf(normalized)
+                If root Is Nothing Then Return FolderRescanResult.NotRescanned
+                rootFolder = layout.PathOf(root)
+                If Not _rootIds.ContainsKey(rootFolder) Then Return FolderRescanResult.NotRescanned
+            End SyncLock
+            If monitor.StateOf(root) <> RootConnectionState.Connected Then Return FolderRescanResult.NotRescanned
+            If String.Equals(rootFolder, normalized, StringComparison.OrdinalIgnoreCase) Then
+                RescanNow(root)
+                Return New FolderRescanResult(FolderRescanOutcome.RootQueued, Nothing)
+            End If
+            ' 除外したフォルダ・中に降りないフォルダ・索引にないフォルダは行わない
+            Dim policy As ChildPolicy? = store.Read(Function(index) IndexScope.PolicyOf(index, layout, rules, root, rootFolder, normalized))
+            If Not policy.HasValue Then Return FolderRescanResult.NotRescanned
+            Dim result As RootScanResult = New RootScanner(_enumerator, rules, layout, _log).RescanFolder(store, root, rootFolder, normalized, policy.Value, _cancel.Token)
+            If result.TimedOut Then
+                _monitor.MarkUnavailable(root, RootConnectionState.Disconnected, result.RootError)
+            ElseIf result.BatchError IsNot Nothing Then
+                ' 索引に当てる途中で失敗した（消すのはやめている）。行えなかったとして返す
+                _log.Write(LogLevel.Warning, "フォルダの配下を再スキャンする途中で、索引に当てられなかった: " & normalized, result.BatchError)
+                Return New FolderRescanResult(FolderRescanOutcome.NotRescanned, result)
+            ElseIf result.RootAvailable Then
+                _log.Write(LogLevel.Info, String.Format(Globalization.CultureInfo.InvariantCulture, "フォルダの配下を再スキャンした: {0}（追加 {1}・更新 {2}・削除 {3}、{4:F1} 秒）",
+                                                        normalized, result.EntryCount, result.UpdatedCount, result.RemovedCount, result.Duration.TotalSeconds))
+                If result.EntryCount + result.UpdatedCount + result.RemovedCount > 0 Then RaiseStatusChanged()
+            End If
+            Return New FolderRescanResult(If(result.RootAvailable, FolderRescanOutcome.Rescanned, FolderRescanOutcome.NotRescanned), result)
         End Function
 
         ''' <summary>
