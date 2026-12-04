@@ -300,13 +300,7 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private Sub BeginRename()
         If _fileOperationRunning OrElse IsRenaming() OrElse IsDisposed Then Return
-        Dim index As Integer = -1
-        Dim focused As ListViewItem = ItemList.FocusedItem
-        If focused IsNot Nothing AndAlso ItemList.SelectedIndices.Contains(focused.Index) Then
-            index = focused.Index
-        ElseIf ItemList.SelectedIndices.Count > 0 Then
-            index = ItemList.SelectedIndices(0)
-        End If
+        Dim index As Integer = FocusedSelectedIndex()
         If index < 0 Then Return
         Dim path As String
         Dim isFolder As Boolean
@@ -542,6 +536,116 @@ Partial Public Class ExplorerForm
                 Return
             End Try
         Next
+    End Sub
+
+    ''' <summary>一覧で選んでいる項目のうち、フォーカスのある項目の行（フォーカスのある項目を選んでいなければ、選んでいる最初の行。選んでいなければ -1）。</summary>
+    Private Function FocusedSelectedIndex() As Integer
+        Dim focused As ListViewItem = ItemList.FocusedItem
+        If focused IsNot Nothing AndAlso ItemList.SelectedIndices.Contains(focused.Index) Then Return focused.Index
+        If ItemList.SelectedIndices.Count > 0 Then Return ItemList.SelectedIndices(0)
+        Return -1
+    End Function
+
+    ''' <summary>ターミナルを開こうとしている（場所を確かめて起こすまで。続けて押されても重ねない）。</summary>
+    Private _openingTerminal As Boolean
+
+    ''' <summary>
+    ''' ターミナルで開く項目（パスとフォルダか。02 §5.4）。サイドバーにフォーカスがあればサイドバーで選んでいる項目（見出しなら Nothing）、ほかの場所では一覧で
+    ''' 選んでいる項目のうちフォーカスのある項目、何も選んでいなければ表示中のフォルダ（候補表示・検索結果では、その下のフォルダ）。
+    ''' </summary>
+    Private Function TerminalTarget() As Tuple(Of String, Boolean)
+        If SidebarTree.Focused Then
+            Dim entry As SidebarEntry = If(SidebarTree.SelectedNode Is Nothing, Nothing, SidebarEntryOf(SidebarTree.SelectedNode))
+            Return If(entry Is Nothing, Nothing, Tuple.Create(entry.Path, entry.IsFolder))
+        End If
+        Dim index As Integer = FocusedSelectedIndex()
+        If index >= 0 Then
+            If IsShowingResults Then
+                If index < _resultRows.Count AndAlso _resultRows(index).Kind = SearchRowKind.Item Then Return Tuple.Create(_resultRows(index).FullPath, _resultRows(index).IsFolder)
+            ElseIf index < _contents.Entries.Count Then
+                Return Tuple.Create(IO.Path.Combine(_contents.Path, _contents.Entries(index).Name), _contents.Entries(index).IsDirectory)
+            End If
+        End If
+        Return If(String.IsNullOrEmpty(CurrentFolder), Nothing, Tuple.Create(CurrentFolder, True))
+    End Function
+
+    ''' <summary>
+    ''' ターミナルで開く（Ctrl+Shift+T。02 §5.4・07 §1 の 183。M3-21）。開くフォルダは、フォルダならそのフォルダ、ファイルなら親。開く前にフォルダがあるかを
+    ''' 場所ごとの関所を通して UI スレッドの外で確かめ、未接続・見つからない・応答しないときは開かずに知らせる。設定の実行ファイルがあればそれを、なければ既定の
+    ''' 候補を順に、開くフォルダを作業フォルダにしてシェルを通さずに起こす（既定は失敗したら次の候補へ。探すのも起こすのも UI スレッドの外で）。
+    ''' </summary>
+    Private Async Sub OpenTerminal()
+        If _openingTerminal OrElse IsDisposed Then Return
+        Dim target As Tuple(Of String, Boolean) = TerminalTarget()
+        If target Is Nothing Then Return
+        Dim folder As String = FolderPath.Normalize(If(target.Item2, target.Item1, FolderPath.GetParent(target.Item1)))
+        If folder Is Nothing Then Return
+        _openingTerminal = True
+        Try
+            Dim status As LocationStatus = (Await AppServices.Locations.CheckAsync(folder, LocationProbe.OpenTimeout, readInsideUnavailableRoot:=True)).Status
+            If IsDisposed Then Return
+            If status = LocationStatus.Missing Then
+                AppServices.Log.Write(LogLevel.Info, "ターミナルで開くフォルダが見つからないので開かなかった: " & folder)
+                MessageLabel.Text = "フォルダが見つかりません: " & folder
+                Return
+            ElseIf status = LocationStatus.Unavailable Then
+                AppServices.Log.Write(LogLevel.Info, "ターミナルで開くフォルダにアクセスできないので開かなかった: " & folder)
+                MessageLabel.Text = "場所にアクセスできません（未接続）: " & folder
+                Return
+            End If
+            Dim settings As Core.Settings.ExternalAppsSettings = AppServices.Settings.ExternalApps
+            ' 空白・引用符だけの値は、設定していないものとして既定の候補を使う
+            Dim configured As Boolean = TerminalCommand.CleanFileName(settings.TerminalPath).Length > 0
+            Dim candidates As List(Of TerminalLaunch)
+            If configured Then
+                candidates = New List(Of TerminalLaunch) From {New TerminalLaunch(settings.TerminalPath, settings.TerminalArguments)}
+            Else
+                candidates = Await Task.Run(Function() TerminalCommand.DefaultCandidates(AddressOf IO.File.Exists, AddressOf Environment.GetEnvironmentVariable,
+                                                                                         AddressOf Environment.ExpandEnvironmentVariables))
+                If IsDisposed Then Return
+                If candidates.Count = 0 Then
+                    MessageLabel.Text = "ターミナルが見つかりません（設定でターミナルを指定してください）"
+                    Return
+                End If
+            End If
+            For Each candidate As TerminalLaunch In candidates
+                Dim problem As TerminalProblem
+                Dim launch As TerminalLaunch = TerminalCommand.Prepare(candidate.FileName, candidate.Arguments, folder, problem)
+                If problem = TerminalProblem.TooLong Then
+                    MessageLabel.Text = "パスが長すぎるので、ターミナルで開けません: " & folder
+                    Return
+                ElseIf problem = TerminalProblem.UnsafePath Then
+                    ' .cmd・.bat などには、cmd.exe が解釈する文字を含むパスを安全に渡せない（02 §5.4・§8）
+                    AppServices.Log.Write(LogLevel.Info, "ターミナルに渡せないパスなので開かなかった: " & folder)
+                    MessageLabel.Text = "このパスはターミナルに渡せません"
+                    Return
+                End If
+                Try
+                    Await Task.Run(
+                        Sub()
+                            Dim info As New ProcessStartInfo(launch.FileName, launch.Arguments) With {.UseShellExecute = False, .WorkingDirectory = launch.WorkingDirectory}
+                            Using process As Process = Process.Start(info)
+                            End Using
+                        End Sub)
+                    AppServices.Log.Write(LogLevel.Info, "ターミナルで開いた: " & folder & "（" & launch.FileName & "）")
+                    Return
+                Catch ex As Exception When Not TypeOf ex Is OperationCanceledException
+                    ' 実行ファイルがない・起動できない・使えないパス（想定内。型は起動の失敗のしかたで変わる）。既定なら次の候補へ
+                    AppServices.Log.Write(LogLevel.Warning, "ターミナルを起動できなかった: " & launch.FileName, ex)
+                    If configured Then
+                        If Not IsDisposed Then MessageLabel.Text = "ターミナルを起動できませんでした（設定を確かめてください）"
+                        Return
+                    End If
+                End Try
+            Next
+            If Not IsDisposed Then MessageLabel.Text = "ターミナルを起動できませんでした"
+        Catch ex As Exception
+            ' 想定外（候補を探せない・場所を確かめられないなど）。記録して知らせる（Async Sub の外へ出さない）
+            AppServices.Log.Write(LogLevel.Error, "ターミナルで開く途中で想定外のエラー: " & folder, ex)
+            If Not IsDisposed Then MessageLabel.Text = "ターミナルを開けませんでした（ログを確認してください）"
+        Finally
+            _openingTerminal = False
+        End Try
     End Sub
 
     ''' <summary>ステータスバーに出す項目の呼び方（1 つなら名前、複数なら「n 個の項目」）。</summary>

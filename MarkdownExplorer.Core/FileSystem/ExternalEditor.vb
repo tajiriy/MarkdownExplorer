@@ -73,6 +73,11 @@ Namespace FileSystem
             Return Not (fileName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) OrElse fileName.EndsWith(".com", StringComparison.OrdinalIgnoreCase))
         End Function
 
+        ''' <summary>text に、cmd.exe に渡すと危ない文字（cmd.exe が解釈する文字・改行・NUL）があるか（ターミナルでも同じ規則を当てる。M3-21）。</summary>
+        Public Shared Function HasUnsafeCharacters(text As String) As Boolean
+            Return text IsNot Nothing AndAlso text.IndexOfAny(UnsafeCharacters) >= 0
+        End Function
+
         ''' <summary>前後の空白と引用符を外した実行ファイル。</summary>
         Private Shared Function CleanFileName(editorPath As String) As String
             If editorPath Is Nothing Then Return ""

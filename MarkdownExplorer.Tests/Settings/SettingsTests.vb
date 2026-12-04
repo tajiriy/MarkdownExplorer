@@ -98,6 +98,19 @@ Public Class SettingsTests
         Assert.IsNull(nullSection.ExternalApps.EditorPath)
     End Sub
 
+    ''' <summary>ターミナルの設定（M3-21）。既定は空（既定のターミナルを探す）。書いて読み戻せる。</summary>
+    <TestMethod>
+    Public Sub TerminalSettingsRoundTrip()
+        Assert.IsNull(New AppSettings().ExternalApps.TerminalPath)
+        Assert.IsNull(New AppSettings().ExternalApps.TerminalArguments)
+        Dim settings As New AppSettings()
+        settings.ExternalApps.TerminalPath = "C:\Tools\term.exe"
+        settings.ExternalApps.TerminalArguments = "--cwd ""{path}"""
+        Dim loaded As AppSettings = SettingsSerializer.Deserialize(SettingsSerializer.Serialize(settings))
+        Assert.AreEqual("C:\Tools\term.exe", loaded.ExternalApps.TerminalPath)
+        Assert.AreEqual("--cwd ""{path}""", loaded.ExternalApps.TerminalArguments)
+    End Sub
+
     ''' <summary>プレビューペインの表示（M2-29a）。既定は出す。書いて読み戻せる。項目がなければ既定。</summary>
     <TestMethod>
     Public Sub ShowPreviewRoundTrip()
