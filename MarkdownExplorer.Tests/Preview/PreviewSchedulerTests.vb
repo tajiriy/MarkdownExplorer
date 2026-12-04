@@ -80,6 +80,11 @@ Public Class PreviewSchedulerTests
         Assert.IsFalse(first.Result)
         Assert.IsTrue(second.Result)
         Assert.ThrowsExactly(Of ArgumentOutOfRangeException)(Function() New PreviewScheduler(TimeSpan.FromMilliseconds(-1)))
+        ' 待ち時間は設定で変えられる（M3-38）
+        Dim changed As New PreviewScheduler(TimeSpan.FromMilliseconds(150))
+        changed.Delay = TimeSpan.Zero
+        Assert.AreEqual(TimeSpan.Zero, changed.Delay)
+        Assert.ThrowsExactly(Of ArgumentOutOfRangeException)(Sub() changed.Delay = TimeSpan.FromMilliseconds(-1))
     End Sub
 
 End Class

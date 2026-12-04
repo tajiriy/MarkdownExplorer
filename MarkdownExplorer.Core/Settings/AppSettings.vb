@@ -95,6 +95,62 @@ Namespace Settings
             ".txt", ".log", ".csv", ".tsv", ".json", ".xml", ".yaml", ".yml", ".ini", ".toml", ".config", ".vb", ".cs", ".js", ".mjs", ".ts",
             ".py", ".ps1", ".psm1", ".psd1", ".bat", ".cmd", ".sql", ".html", ".htm", ".css", ".sh", ".java", ".c", ".h", ".cpp", ".go", ".rs", ".rb", ".php"}
 
+        ''' <summary>Markdown・テキストの表示の上限（KB）の下限・上限・既定（02 §6.1・§10。M3-38）。</summary>
+        Public Const MinDisplayLimitKilobytes As Integer = 256
+        Public Const MaxDisplayLimitKilobytes As Integer = 10 * 1024
+        Public Const DefaultDisplayLimitKilobytes As Integer = 1024
+
+        ''' <summary>
+        ''' Markdown・テキストの表示の上限（KB。02 §6.1。既定 1 MB、256 KB〜10 MB）。Markdown はこれを超えるとプレビューせず、テキスト・コードは先頭のこの大きさまでを出す。
+        ''' 範囲の外の値は、読むときに範囲に収める。
+        ''' </summary>
+        Public Property DisplayLimitKilobytes As Integer
+            Get
+                Return _displayLimitKilobytes
+            End Get
+            Set(value As Integer)
+                _displayLimitKilobytes = Math.Max(MinDisplayLimitKilobytes, Math.Min(MaxDisplayLimitKilobytes, value))
+            End Set
+        End Property
+
+        Private _displayLimitKilobytes As Integer = DefaultDisplayLimitKilobytes
+
+        ''' <summary>表示の上限（バイト。<see cref="DisplayLimitKilobytes"/> から）。</summary>
+        <JsonIgnore>
+        Public ReadOnly Property DisplayLimitBytes As Long
+            Get
+                Return DisplayLimitKilobytes * 1024L
+            End Get
+        End Property
+
+        ''' <summary>選んでから読み込むまでの待ち時間（ミリ秒）の下限・上限・既定（02 §6.1・§10。M3-38）。</summary>
+        Public Const MinDelayMilliseconds As Integer = 0
+        Public Const MaxDelayMilliseconds As Integer = 1000
+        Public Const DefaultDelayMilliseconds As Integer = 150
+
+        ''' <summary>
+        ''' 選んでから読み込むまでの待ち時間（ミリ秒。02 §6.1。既定 150、0〜1,000）。↑↓ で素早く移ったときに、途中の項目を読み込まないため。範囲の外の値は、
+        ''' 読むときに範囲に収める。
+        ''' </summary>
+        Public Property DelayMilliseconds As Integer
+            Get
+                Return _delayMilliseconds
+            End Get
+            Set(value As Integer)
+                _delayMilliseconds = Math.Max(MinDelayMilliseconds, Math.Min(MaxDelayMilliseconds, value))
+            End Set
+        End Property
+
+        Private _delayMilliseconds As Integer = DefaultDelayMilliseconds
+
+        ''' <summary>待ち時間（<see cref="DelayMilliseconds"/> から）。</summary>
+        <JsonIgnore>
+        Public ReadOnly Property Delay As TimeSpan
+            Get
+                Return TimeSpan.FromMilliseconds(DelayMilliseconds)
+            End Get
+        End Property
+
         ''' <summary>この版が知らない項目（そのまま書き戻す）。</summary>
         <JsonExtensionData>
         Public Property Unknown As IDictionary(Of String, JToken)
@@ -138,10 +194,32 @@ Namespace Settings
     End Class
 
     ''' <summary>拡張子の一覧のそろえ方（Markdown の拡張子・プレビューの対象の拡張子で共通）。</summary>
-    Friend NotInheritable Class ExtensionLists
+    Public NotInheritable Class ExtensionLists
 
         Private Sub New()
         End Sub
+
+        ''' <summary>
+        ''' 設定の画面に入力した拡張子の並び（空白・「,」「;」「、」で区切る）を、小文字・先頭に「.」の形にそろえて返す（重複は除く。M3-38）。
+        ''' 拡張子にできない語（「.」が 2 つ以上・ファイル名に使えない文字・「.」だけ）は invalid に入れ、返す一覧には入れない。
+        ''' </summary>
+        Public Shared Function Parse(text As String, invalid As List(Of String)) As List(Of String)
+            If invalid Is Nothing Then Throw New ArgumentNullException(NameOf(invalid))
+            Dim extensions As New List(Of String)()
+            If String.IsNullOrWhiteSpace(text) Then Return extensions
+            Dim separators As Char() = {" "c, ChrW(&H3000), ChrW(9), ChrW(13), ChrW(10), ","c, ";"c, "、"c, "，"c, "；"c}
+            For Each token As String In text.Split(separators, StringSplitOptions.RemoveEmptyEntries)
+                Dim normalized As String = token.Trim().ToLowerInvariant()
+                If Not normalized.StartsWith(".", StringComparison.Ordinal) Then normalized = "." & normalized
+                Dim body As String = normalized.Substring(1)
+                If body.Length = 0 OrElse body.Contains(".") OrElse body.IndexOfAny(IO.Path.GetInvalidFileNameChars()) >= 0 Then
+                    If Not invalid.Contains(token) Then invalid.Add(token)
+                    Continue For
+                End If
+                If Not extensions.Contains(normalized) Then extensions.Add(normalized)
+            Next
+            Return extensions
+        End Function
 
         ''' <summary>小文字・先頭に「.」の形にそろえ、空の要素と重複を除く。すべて空なら defaults に戻す。</summary>
         Friend Shared Function Normalize(list As IEnumerable(Of String), defaults As List(Of String)) As List(Of String)

@@ -148,6 +148,43 @@ Public Class SettingsTests
         Assert.AreEqual(20, SettingsSerializer.Deserialize("{}").QuickAccess.RecentCount)
     End Sub
 
+    ''' <summary>
+    ''' プレビューの設定（02 §6.1・§10。M3-38）: 表示の上限は既定 1,024 KB（256〜10,240）、待ち時間は既定 150 ミリ秒（0〜1,000）。書いて読み戻せ、範囲の外の値は
+    ''' 範囲に収める。
+    ''' </summary>
+    <TestMethod>
+    Public Sub PreviewLimitsRoundTrip()
+        Dim settings As New AppSettings()
+        Assert.AreEqual(1024, settings.Preview.DisplayLimitKilobytes)
+        Assert.AreEqual(1024L * 1024, settings.Preview.DisplayLimitBytes)
+        Assert.AreEqual(150, settings.Preview.DelayMilliseconds)
+        Assert.AreEqual(TimeSpan.FromMilliseconds(150), settings.Preview.Delay)
+        settings.Preview.DisplayLimitKilobytes = 2048
+        settings.Preview.DelayMilliseconds = 0
+        Dim loaded As AppSettings = SettingsSerializer.Deserialize(SettingsSerializer.Serialize(settings))
+        Assert.AreEqual(2048, loaded.Preview.DisplayLimitKilobytes)
+        Assert.AreEqual(0, loaded.Preview.DelayMilliseconds)
+        Dim outside As AppSettings = SettingsSerializer.Deserialize("{""Preview"": {""DisplayLimitKilobytes"": 1, ""DelayMilliseconds"": 99999}}")
+        Assert.AreEqual(256, outside.Preview.DisplayLimitKilobytes, "範囲に収める")
+        Assert.AreEqual(1000, outside.Preview.DelayMilliseconds)
+        Assert.AreEqual(10240, SettingsSerializer.Deserialize("{""Preview"": {""DisplayLimitKilobytes"": 99999}}").Preview.DisplayLimitKilobytes)
+        Assert.AreEqual(0, SettingsSerializer.Deserialize("{""Preview"": {""DelayMilliseconds"": -5}}").Preview.DelayMilliseconds)
+    End Sub
+
+    ''' <summary>
+    ''' 設定の画面に入力した拡張子の並び（M3-38）: 空白・「,」「;」「、」で区切り、小文字・先頭に「.」にそろえ、重複を除く。拡張子にできない語は分けて返す。
+    ''' </summary>
+    <TestMethod>
+    Public Sub ParsesExtensionList()
+        Dim invalid As New List(Of String)()
+        CollectionAssert.AreEqual({".txt", ".log", ".csv", ".json"}, ExtensionLists.Parse(" .TXT log,csv;.txt、json" & vbCrLf, invalid))
+        Assert.AreEqual(0, invalid.Count)
+        CollectionAssert.AreEqual({".md"}, ExtensionLists.Parse("tar.gz . md a*b c/d", invalid))
+        CollectionAssert.AreEqual({"tar.gz", ".", "a*b", "c/d"}, invalid)
+        Assert.AreEqual(0, ExtensionLists.Parse("  ", New List(Of String)()).Count)
+        Assert.ThrowsExactly(Of ArgumentNullException)(Function() ExtensionLists.Parse("x", Nothing))
+    End Sub
+
     ''' <summary>記録しない場所（02 §4.5。M3-37）: 既定は空。書いて読み戻せ、null は空のリストに、空の要素は除く。</summary>
     <TestMethod>
     Public Sub ExcludedLocationsRoundTrip()

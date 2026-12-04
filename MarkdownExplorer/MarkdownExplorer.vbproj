@@ -205,6 +205,13 @@
       <DependentUpon>AssociationSettingsPage.vb</DependentUpon>
       <SubType>UserControl</SubType>
     </Compile>
+    <Compile Include="UI\Settings\PreviewSettingsPage.vb">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Include="UI\Settings\PreviewSettingsPage.Designer.vb">
+      <DependentUpon>PreviewSettingsPage.vb</DependentUpon>
+      <SubType>UserControl</SubType>
+    </Compile>
     <Compile Include="UI\Settings\QuickAccessSettingsPage.vb">
       <SubType>UserControl</SubType>
     </Compile>
@@ -272,6 +279,9 @@
     </EmbeddedResource>
     <EmbeddedResource Include="UI\Settings\AssociationSettingsPage.resx">
       <DependentUpon>AssociationSettingsPage.vb</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="UI\Settings\PreviewSettingsPage.resx">
+      <DependentUpon>PreviewSettingsPage.vb</DependentUpon>
     </EmbeddedResource>
     <EmbeddedResource Include="UI\Settings\QuickAccessSettingsPage.resx">
       <DependentUpon>QuickAccessSettingsPage.vb</DependentUpon>

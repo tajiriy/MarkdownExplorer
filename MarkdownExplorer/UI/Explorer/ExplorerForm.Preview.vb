@@ -34,8 +34,8 @@ Partial Class ExplorerForm
     ''' </summary>
     Private _shownTarget As PreviewTarget = PreviewTarget.None
 
-    ''' <summary>選択してから読み込むまでの待ち（02 §6.1 の 150ms。途中の項目は読み込まない。M2-29）。</summary>
-    Private ReadOnly _previewScheduler As New PreviewScheduler(PreviewScheduler.DefaultDelay)
+    ''' <summary>選択してから読み込むまでの待ち（02 §6.1。設定の値。既定 150ms。途中の項目は読み込まない。M2-29・M3-38）。</summary>
+    Private ReadOnly _previewScheduler As New PreviewScheduler(AppServices.Settings.Preview.Delay)
 
     ''' <summary>
     ''' 今の文書を一時的な理由（時間切れ・ロック・アクセス拒否・切断など）で読めなかった。同じ項目を選んだままでも、次の選択の通知（一覧の読み直し・F5）で
@@ -45,9 +45,6 @@ Partial Class ExplorerForm
 
     ''' <summary>プレビューの読み込みの番号（選択が変わったら進める。古い読み込みの結果は出さない）。</summary>
     Private _previewVersion As Integer
-
-    ''' <summary>プレビューする Markdown の大きさの上限（02 §6.1。設定〔M3-38〕は後で足す）。</summary>
-    Private Const PreviewMaxBytes As Long = 1024L * 1024
 
     ''' <summary>プレビューの代わりに出す案内（Load で作る。M3-00f）。</summary>
     Private _previewGuide As WebViewGuide
@@ -170,7 +167,7 @@ Partial Class ExplorerForm
             ' 本文検索の結果をプレビューするときの強調に使う、本文の文字（M3-09a）
             _previewPage.FindTextReceived = AddressOf PreviewFindTextLater
             ' 本文を差し込む入れ物を読み込んでおく（本文はページの準備ができてから届く）。外部の画像を読み込むかは、ここで決めた値を、テンプレート（CSP）と
-            ' サニタイズの両方に使う（設定を変えたときの読み直しは、設定のプレビューのページ〔M3-38〕で行う。M2-28）。PDF を出した後は、同じ入れ物へ戻る（M2-34）
+            ' サニタイズの両方に使う（設定を変えたときは、入れ物を替えて出し直す〔PreviewSettingsChanged。M3-38〕。M2-28）。PDF を出した後は、同じ入れ物へ戻る（M2-34）
             _previewExternalImages = AppServices.Settings.Preview.LoadExternalImages
             _previewPage.TemplateUri = PageTemplates.UriFor(_previewExternalImages, compact:=True)
             PreviewView.CoreWebView2.Navigate(_previewPage.TemplateUri)
@@ -353,6 +350,27 @@ Partial Class ExplorerForm
         Dim text As String = If(ZoomLevels.IsNormal(_previewZoom), "", "プレビュー " & ZoomLevels.Describe(_previewZoom))
         PreviewZoomLabel.Text = text
         PreviewZoomLabel.Visible = text.Length > 0
+    End Sub
+
+    ''' <summary>
+    ''' プレビューの設定（02 §10。M3-38）を適用した: 待ち時間を替え、外部画像の読み込みが変わったら入れ物（テンプレート。CSP は読み込んだ後に変えられない。
+    ''' 07 §1 #127）を替え、今の選択を新しい設定（表示の上限・README・テキスト・コードの拡張子・外部画像）で出し直す。プレビューを用意する前なら、用意するときに
+    ''' 設定を読むので、待ち時間だけを替える。
+    ''' </summary>
+    Friend Sub PreviewSettingsChanged()
+        If IsDisposed Then Return
+        Dim preview As Core.Settings.PreviewSettings = AppServices.Settings.Preview
+        _previewScheduler.Delay = preview.Delay
+        If Not _previewReady OrElse _previewPage Is Nothing Then Return
+        If preview.LoadExternalImages <> _previewExternalImages Then
+            _previewExternalImages = preview.LoadExternalImages
+            _previewPage.ChangeTemplate(PageTemplates.UriFor(_previewExternalImages, compact:=True))
+            AppServices.Log.Write(LogLevel.Info, "プレビュー: 外部の画像の設定を変えたので、入れ物を替えた（外部の画像を" & If(_previewExternalImages, "読み込む", "読み込まない") & "）")
+        End If
+        ' 同じ項目でも出し直す（待ち時間の後で）
+        _previewRetry = True
+        _shownTarget = Nothing
+        UpdatePreviewForSelection()
     End Sub
 
     ''' <summary>
@@ -678,7 +696,9 @@ Partial Class ExplorerForm
             Dim reader As New FileAttributesReader()
             ' クラウドのみのファイルは、利用者が「表示する（ダウンロードされます）」を押したときだけ読む（M2-37）
             Dim allowCloud As Boolean = AllowsCloudDownload(target)
-            Dim work As Func(Of DocumentRead) = Function() DocumentReader.Read(path, reader, PreviewMaxBytes, allowCloudDownload:=allowCloud)
+            ' 表示の上限（設定。02 §6.1。M3-38）
+            Dim limit As Long = AppServices.Settings.Preview.DisplayLimitBytes
+            Dim work As Func(Of DocumentRead) = Function() DocumentReader.Read(path, reader, limit, allowCloudDownload:=allowCloud)
             ' 押して始めたダウンロードは、プレビューの 5 秒で打ち切らず、同じ場所のほかの読み込みも塞がない（M2 のレビュー）
             Dim result As GateResult(Of DocumentRead) =
                 Await If(allowCloud, AppServices.PreviewReads.RunLongAsync(path, work, ReadGate.LongReadTimeout), AppServices.PreviewReads.RunAsync(path, work))
@@ -699,7 +719,7 @@ Partial Class ExplorerForm
             ' プレビューしないものは、理由を添えてファイル情報を出す（02 §6.1。クラウドのみなら「表示する〔ダウンロードされます〕」も。M2-37。ビューワで開くボタンは M2-39）
             Select Case read.Kind
                 Case DocumentReadKind.TooLarge
-                    ShowFileInfo(target, version, "大きいので、プレビューしません（" & SizeText.FormatTotal(read.Size) & "。プレビューは 1 MB まで）。", canOpen:=True, canOpenInViewer:=True)
+                    ShowFileInfo(target, version, "大きいので、プレビューしません（" & SizeText.FormatTotal(read.Size) & "。プレビューは " & TextPreview.LimitText(limit) & " まで）。", canOpen:=True, canOpenInViewer:=True)
                     Return
                 Case DocumentReadKind.CloudOnly
                     ShowFileInfo(target, version, FileInfoView.CloudOnlyNote, canOpen:=True, canDownload:=target.CanShowCloudOnly)
@@ -751,7 +771,9 @@ Partial Class ExplorerForm
             Dim started As Long = Stopwatch.GetTimestamp()
             Dim reader As New FileAttributesReader()
             Dim allowCloud As Boolean = AllowsCloudDownload(target)
-            Dim work As Func(Of DocumentRead) = Function() DocumentReader.ReadHead(path, reader, TextPreview.MaxBytes, allowCloudDownload:=allowCloud)
+            ' 表示の上限（設定。02 §6.1。M3-38）。先頭からこの大きさまでを出す
+            Dim limit As Integer = CInt(AppServices.Settings.Preview.DisplayLimitBytes)
+            Dim work As Func(Of DocumentRead) = Function() DocumentReader.ReadHead(path, reader, limit, allowCloudDownload:=allowCloud)
             ' 押して始めたダウンロードは、プレビューの 5 秒で打ち切らず、同じ場所のほかの読み込みも塞がない（M2 のレビュー）
             Dim result As GateResult(Of DocumentRead) =
                 Await If(allowCloud, AppServices.PreviewReads.RunLongAsync(path, work, ReadGate.LongReadTimeout), AppServices.PreviewReads.RunAsync(path, work))
@@ -791,7 +813,7 @@ Partial Class ExplorerForm
             Dim language As String = TextPreview.HighlightLanguage(path, text.Length)
             Dim highlightSkipped As Boolean = language Is Nothing AndAlso TextPreview.LanguageFor(path) IsNot Nothing
             _previewFiles.DocumentPath = Nothing
-            _previewPage.ShowText(text, language, TextPreview.Describe(read.EncodingName, prepared.Item2), TextPreview.NoteFor(read.Truncated, read.Size, highlightSkipped),
+            _previewPage.ShowText(text, language, TextPreview.Describe(read.EncodingName, prepared.Item2), TextPreview.NoteFor(read.Truncated, read.Size, highlightSkipped, limit),
                                   New RenderTiming(path, started, readMilliseconds, prepareMilliseconds), keepScroll)
             _previewStamp = New FileStamp(read.Size, read.LastWriteTimeUtc)
         Catch ex As Exception When LocationChecker.IsExpected(ex)
@@ -877,8 +899,10 @@ Partial Class ExplorerForm
     Private Shared Async Function ReadReadmeAsync(readmePath As String) As Task(Of DocumentRead)
         Try
             Dim reader As New FileAttributesReader()
+            ' 表示の上限（設定。UI スレッドで読む〔最初の Await の前〕。M3-38）
+            Dim limit As Long = AppServices.Settings.Preview.DisplayLimitBytes
             Dim result As GateResult(Of DocumentRead) =
-                Await AppServices.PreviewReads.RunAsync(readmePath, Function() DocumentReader.Read(readmePath, reader, PreviewMaxBytes, allowCloudDownload:=False))
+                Await AppServices.PreviewReads.RunAsync(readmePath, Function() DocumentReader.Read(readmePath, reader, limit, allowCloudDownload:=False))
             If result.Outcome <> GateOutcome.Completed OrElse result.Value.Kind <> DocumentReadKind.Read Then Return Nothing
             ' 空・空白だけの README は出さない（中身の一覧にする）
             If Not FolderPreview.ShowsReadme(result.Value.Text) Then Return Nothing

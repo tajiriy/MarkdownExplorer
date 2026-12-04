@@ -12,7 +12,7 @@ Namespace Preview
         ''' <summary>選択してから読み込むまでの待ち（02 §6.1 の 150ms）。</summary>
         Public Shared ReadOnly DefaultDelay As TimeSpan = TimeSpan.FromMilliseconds(150)
 
-        Private ReadOnly _delay As TimeSpan
+        Private _delay As TimeSpan
         Private ReadOnly _wait As Func(Of TimeSpan, CancellationToken, Task)
         Private _current As CancellationTokenSource
 
@@ -27,6 +27,17 @@ Namespace Preview
         Private Shared Function DelayAsync(delay As TimeSpan, token As CancellationToken) As Task
             Return Task.Delay(delay, token)
         End Function
+
+        ''' <summary>待つ時間（設定のプレビューのページで変えられる。次の <see cref="WaitAsync"/> から効く。M3-38）。UI スレッドで読み書きする。</summary>
+        Public Property Delay As TimeSpan
+            Get
+                Return _delay
+            End Get
+            Set(value As TimeSpan)
+                If value < TimeSpan.Zero Then Throw New ArgumentOutOfRangeException(NameOf(value))
+                _delay = value
+            End Set
+        End Property
 
         ''' <summary>
         ''' 待つ。待ちが終わるまでに次の <see cref="WaitAsync"/>・<see cref="Cancel"/> が呼ばれたら False（読み込まない）、呼ばれなければ True（読み込む）。
