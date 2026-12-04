@@ -98,6 +98,7 @@
     <Compile Include="Platform\NativeMethods.vb" />
     <Compile Include="Platform\NetworkDriveNotation.vb" />
     <Compile Include="Platform\ShellIcons.vb" />
+    <Compile Include="Platform\ShellFileOperation.vb" />
     <Compile Include="Platform\ShellLauncher.vb" />
     <Compile Include="Platform\ShellLinkResolver.vb" />
     <Compile Include="Platform\StaWorker.vb" />

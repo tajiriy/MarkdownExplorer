@@ -420,7 +420,7 @@ Markdown・テキストのプレビュー、ビューワ、本文索引（§6）
 | アイコン | `SHGetFileInfo`。拡張子単位でキャッシュする。`.exe`・`.lnk`・`.ico` などは個別に非同期で取得する |
 | 開く | `ShellExecuteEx`（既定の動詞） |
 | 右クリックメニュー | `IShellFolder.GetUIObjectOf` → `IContextMenu` → `QueryContextMenu` → `TrackPopupMenuEx` → `InvokeCommand`。サブメニューの描画のため `IContextMenu2/3` へウィンドウメッセージを転送する |
-| コピー・移動・削除 | `IFileOperation`（複数ファイルを 1 つの進捗ダイアログで処理。ごみ箱・競合確認は OS 標準） |
+| コピー・移動・削除 | `IFileOperation`（複数ファイルを 1 つの進捗ダイアログで処理。ごみ箱・競合確認は OS 標準）。`Platform.ShellFileOperation.RunAsync`（M3-12）: 呼ぶたびにバックグラウンドの STA スレッド（`StaWorker`）で、`SetOwnerWindow` に呼び出し元のウィンドウを渡し、積んだ操作（コピー・移動・削除・名前の変更・新しいフォルダ）を 1 回の `PerformOperations` で行う。`IFileOperationProgressSink` をつないで項目ごとの結果の HRESULT を受け取り、結果は、終えた・取り消した（`COPYENGINE_E_USER_CANCELLED`・`E_ABORT`・`ERROR_CANCELLED`、または項目の失敗がなく `GetAnyOperationsAborted` が True）・失敗した（項目の結果の取り消しでない失敗〔エラーの画面を出さないとき、全体の結果は成功になることがある〕か、全体の失敗の HRESULT と理由）に分けて返し、ログに残す（取り消しは情報、失敗は警告）。積む途中で項目を作れなければ（見つからないなど）、その例外で終わる |
 | クリップボード | `CF_HDROP` + `Preferred DropEffect`（コピー／切り取りの区別）。標準エクスプローラと相互に使える |
 | ドラッグ | `DoDragDrop`（ファイルドロップ形式） |
 | ショートカットの解決 | `IShellLink`。`IPersistFile.Load` は `STGM_READ` で読み、リンク先のパスは `GetIDList` → `SHGetPathFromIDListEx` で得る（`GetPath` は MAX_PATH までしか返さないので、ID リストがないときだけ使う。M1-15）。`Resolve` は `SLR_NO_UI` `SLR_NOUPDATE` `SLR_NOSEARCH` `SLR_NOTRACK` `SLR_NOLINKINFO` を付けて呼ぶ（UI を出さず、`.lnk` を書き換えず、移動したリンク先を探さない。切断した NAS で待たされないため。技術検証 T5 の `CloudProbe`）。`.lnk` 自身がクラウドのみなら読み込まない（読み込むとダウンロードされる）。リンク先がクラウドのみかは、`GetPath` で得たパスの属性で見る |
