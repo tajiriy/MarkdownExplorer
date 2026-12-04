@@ -653,6 +653,8 @@ Public Class ExplorerForm
     ''' マウスの戻る／進むボタン（03 §4）。ボタンは押した場所のコントロールに届き、OS が WM_APPCOMMAND にして親へ送るので、フォームで受ける。
     ''' </summary>
     Protected Overrides Sub WndProc(ByRef m As Message)
+        ' 右クリックメニューを出している間は、サブメニュー・アイコンの描画のメッセージをシェル拡張へ渡す（M3-25）
+        If _activeContextMenu IsNot Nothing AndAlso _activeContextMenu.HandleMenuMessage(m) Then Return
         ' ドライブの抜き差し（USB メモリなど）で、サイドバーのドライブを並べ直す（M1-23）
         If m.Msg = NativeMethods.WM_DEVICECHANGE AndAlso (m.WParam.ToInt64() = NativeMethods.DBT_DEVICEARRIVAL OrElse m.WParam.ToInt64() = NativeMethods.DBT_DEVICEREMOVECOMPLETE) Then
             If _drivesNode IsNot Nothing Then BeginInvoke(New MethodInvoker(AddressOf LoadDrives))

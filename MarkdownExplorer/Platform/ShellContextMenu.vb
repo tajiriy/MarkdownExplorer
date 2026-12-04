@@ -17,6 +17,8 @@ Namespace Platform
         Friend Const LastCommandId As UInteger = &H7FFFUI
 
         Private _contextMenu As IContextMenu
+        Private _contextMenu2 As IContextMenu2
+        Private _contextMenu3 As IContextMenu3
         Private _menu As IntPtr
         Private ReadOnly _pidls As New List(Of IntPtr)()
 
@@ -29,6 +31,9 @@ Namespace Platform
             Try
                 Dim watch As Stopwatch = Stopwatch.StartNew()
                 _contextMenu = CreateContextMenu(owner, paths, _pidls)
+                ' サブメニューの中身とアイコンの描画（M3-25）のため、IContextMenu2/3 も取っておく（同じオブジェクトの別のインターフェイス）
+                _contextMenu2 = TryCast(_contextMenu, IContextMenu2)
+                _contextMenu3 = TryCast(_contextMenu, IContextMenu3)
                 CreateMilliseconds = watch.Elapsed.TotalMilliseconds
                 _menu = CreatePopupMenu()
                 If _menu = IntPtr.Zero Then Throw New ComponentModel.Win32Exception()
@@ -98,6 +103,43 @@ Namespace Platform
             Return TrackPopupMenuEx(_menu, TPM_RETURNCMD Or TPM_RIGHTBUTTON, screenX, screenY, owner, IntPtr.Zero)
         End Function
 
+        Private Const WM_INITMENUPOPUP As Integer = &H117
+        Private Const WM_DRAWITEM As Integer = &H2B
+        Private Const WM_MEASUREITEM As Integer = &H2C
+        Private Const WM_MENUCHAR As Integer = &H120
+        Private Const ODT_MENU As Integer = 1
+
+        ''' <summary>
+        ''' メニューを出している間に、持ち主のウィンドウに届くメッセージをシェル拡張へ渡す（M3-25。技術検証 T5 の M0-22）。サブメニューの中身（「送る」
+        ''' 「アクセスを許可する」「プログラムから開く」など）は WM_INITMENUPOPUP で入り、アイコン付きの項目は WM_MEASUREITEM・WM_DRAWITEM で描かれる。
+        ''' 渡して処理されたら True を返し、m.Result に結果を入れる（WM_DRAWITEM・WM_MEASUREITEM は、処理したら TRUE を返す決まり）。
+        ''' </summary>
+        Friend Function HandleMenuMessage(ByRef m As Message) As Boolean
+            Select Case m.Msg
+                Case WM_DRAWITEM, WM_MEASUREITEM
+                    ' 子のコントロールのオーナー描画にも使われるので、メニューのもの（構造体の先頭の CtlType が ODT_MENU）だけを渡す
+                    If m.LParam = IntPtr.Zero OrElse Marshal.ReadInt32(m.LParam) <> ODT_MENU Then Return False
+            End Select
+            Select Case m.Msg
+                Case WM_INITMENUPOPUP, WM_DRAWITEM, WM_MEASUREITEM, WM_MENUCHAR
+                    Dim result As IntPtr = IntPtr.Zero
+                    If ForwardMenuMessage(m.Msg, m.WParam, m.LParam, result) Then
+                        If (m.Msg = WM_DRAWITEM OrElse m.Msg = WM_MEASUREITEM) AndAlso result = IntPtr.Zero Then result = New IntPtr(1)
+                        m.Result = result
+                        Return True
+                    End If
+            End Select
+            Return False
+        End Function
+
+        ''' <summary>IContextMenu3（なければ IContextMenu2）にメッセージを渡す。どちらもなければ False。</summary>
+        Private Function ForwardMenuMessage(message As Integer, wParam As IntPtr, lParam As IntPtr, ByRef result As IntPtr) As Boolean
+            If _contextMenu3 IsNot Nothing Then Return _contextMenu3.HandleMenuMsg2(CUInt(message), wParam, lParam, result) >= 0
+            ' WM_MENUCHAR は IContextMenu3 の役割なので、IContextMenu2 には渡さない
+            If _contextMenu2 IsNot Nothing AndAlso message <> WM_MENUCHAR Then Return _contextMenu2.HandleMenuMsg(CUInt(message), wParam, lParam) >= 0
+            Return False
+        End Function
+
         ''' <summary>シェルの項目の番号から、言語に依らない動詞（open・delete・rename・copy など）を得る。シェルの項目でない・動詞のない項目は空。</summary>
         Friend Function VerbOf(commandId As Integer) As String
             If commandId < FirstCommandId OrElse commandId > LastCommandId Then Return ""
@@ -126,8 +168,11 @@ Namespace Platform
                 _menu = IntPtr.Zero
             End If
             If _contextMenu IsNot Nothing Then
+                ' 2 と 3 は同じ RCW を別のインターフェイスで見ているだけなので、解放は 1 回でよい
                 Marshal.ReleaseComObject(_contextMenu)
                 _contextMenu = Nothing
+                _contextMenu2 = Nothing
+                _contextMenu3 = Nothing
             End If
             For Each pidl As IntPtr In _pidls
                 ShellItemIds.Free(pidl)
@@ -169,6 +214,23 @@ Namespace Platform
             <PreserveSig> Function QueryContextMenu(hmenu As IntPtr, indexMenu As UInteger, idCmdFirst As UInteger, idCmdLast As UInteger, uFlags As UInteger) As Integer
             <PreserveSig> Function InvokeCommand(ByRef pici As CMINVOKECOMMANDINFOEX) As Integer
             <PreserveSig> Function GetCommandString(idCmd As UIntPtr, uType As UInteger, pReserved As IntPtr, pszName As StringBuilder, cchMax As UInteger) As Integer
+        End Interface
+
+        <ComImport, Guid("000214F4-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)>
+        Private Interface IContextMenu2
+            <PreserveSig> Function QueryContextMenu(hmenu As IntPtr, indexMenu As UInteger, idCmdFirst As UInteger, idCmdLast As UInteger, uFlags As UInteger) As Integer
+            <PreserveSig> Function InvokeCommand(ByRef pici As CMINVOKECOMMANDINFOEX) As Integer
+            <PreserveSig> Function GetCommandString(idCmd As UIntPtr, uType As UInteger, pReserved As IntPtr, pszName As StringBuilder, cchMax As UInteger) As Integer
+            <PreserveSig> Function HandleMenuMsg(uMsg As UInteger, wParam As IntPtr, lParam As IntPtr) As Integer
+        End Interface
+
+        <ComImport, Guid("BCFCE0A0-EC17-11D0-8D10-00A0C90F2719"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)>
+        Private Interface IContextMenu3
+            <PreserveSig> Function QueryContextMenu(hmenu As IntPtr, indexMenu As UInteger, idCmdFirst As UInteger, idCmdLast As UInteger, uFlags As UInteger) As Integer
+            <PreserveSig> Function InvokeCommand(ByRef pici As CMINVOKECOMMANDINFOEX) As Integer
+            <PreserveSig> Function GetCommandString(idCmd As UIntPtr, uType As UInteger, pReserved As IntPtr, pszName As StringBuilder, cchMax As UInteger) As Integer
+            <PreserveSig> Function HandleMenuMsg(uMsg As UInteger, wParam As IntPtr, lParam As IntPtr) As Integer
+            <PreserveSig> Function HandleMenuMsg2(uMsg As UInteger, wParam As IntPtr, lParam As IntPtr, ByRef plResult As IntPtr) As Integer
         End Interface
 
         ''' <summary>CMINVOKECOMMANDINFOEX。ANSI の文字列の欄は使わないので IntPtr にしておく（Unicode の欄に渡す）。</summary>

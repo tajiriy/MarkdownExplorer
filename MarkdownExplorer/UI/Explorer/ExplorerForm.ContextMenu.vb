@@ -10,7 +10,7 @@ Partial Public Class ExplorerForm
 
     Private Const WM_CONTEXTMENU As Integer = &H7B
 
-    ''' <summary>出している OS 標準のメニュー（出している間だけ。M3-25 でメッセージを転送する）。</summary>
+    ''' <summary>出している OS 標準のメニュー（出している間だけ。フォームの WndProc から、サブメニューのメッセージを渡す。M3-25）。</summary>
     Private _activeContextMenu As ShellContextMenu
 
     ''' <summary>一覧の WM_CONTEXTMENU を受ける差し込み（一覧の窓を作り直したら、差し込み直す）。</summary>
