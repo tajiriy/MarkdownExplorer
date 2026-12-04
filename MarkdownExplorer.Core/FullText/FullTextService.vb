@@ -212,6 +212,22 @@ Namespace FullText
         ''' <summary>作り直しを頼まれている（作業のスレッドで行う）。</summary>
         Private _rebuildRequested As Boolean
 
+        ''' <summary>この起動で、壊れていたので作り直しを頼んだ（1 回だけ。作り直しても壊れているときに、繰り返さない）。</summary>
+        Private _corruptionHandled As Integer
+
+        ''' <summary>
+        ''' 本文索引を使っている間（検索・抜粋・取り込み・突き合わせ）の失敗を知らせる（M3-51）。SQLite が「壊れている」「データベースでない」と返した
+        ''' （<see cref="FullTextDatabase.IsCorruption"/>）なら、その起動で 1 回だけ作り直しを頼み、True を返す（画面はその旨を知らせる。起動時の確かめ
+        ''' 〔quick_check〕は FTS5 の中身を見ないので、使っている間に見つかることがある）。壊れていたのでない・2 回目以降・止めた後なら False。どのスレッドから呼んでもよい。
+        ''' </summary>
+        Public Function ReportFailure(ex As Exception) As Boolean
+            If ex Is Nothing OrElse Volatile.Read(_disposed) <> 0 OrElse Not FullTextDatabase.IsCorruption(ex) Then Return False
+            If Interlocked.Exchange(_corruptionHandled, 1) <> 0 Then Return False
+            _log.Write(LogLevel.Warning, "本文索引が壊れていたので、作り直す（この起動で 1 回だけ）", ex)
+            RequestRebuild()
+            Return True
+        End Function
+
         ''' <summary>本文索引を作り直した（作業のスレッドで起きる。テストと記録に使う。Recreated は、ファイルを作り直せたか〔False なら表を空にした〕）。</summary>
         Public Event Rebuilt As EventHandler(Of FullTextRebuiltEventArgs)
 
@@ -380,8 +396,9 @@ Namespace FullText
                     FullTextChangePlanner.Apply(connection, plan)
                 End Using
             Catch ex As Exception When TypeOf ex Is Data.Common.DbException OrElse TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException
-                ' 読めない・書けない（使用中・壊れているなど）。次の依頼で突き合わせ直す（壊れていたら作り直す経路は M3-11）
+                ' 読めない・書けない（使用中・壊れているなど）。次の依頼で突き合わせ直す。壊れていたら作り直す（M3-51）
                 _log.Write(LogLevel.Warning, "本文索引を名前索引と突き合わせられなかった", ex)
+                ReportFailure(ex)
                 Return
             End Try
             ' 待ち行列のうち、今の写しで取り込む対象でないもの（本文索引を OFF にした・ルートを外した。まだ取り込んでいなくても）は外す
@@ -500,8 +517,9 @@ Namespace FullText
                 End Using
                 Return True
             Catch ex As Exception When TypeOf ex Is Data.Common.DbException OrElse TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException
-                ' 書けない（使用中・壊れているなど）。このまとまりは捨てる（次の突き合わせで拾い直す。壊れていたら作り直す経路は M3-11）
+                ' 書けない（使用中・壊れているなど）。このまとまりは捨てる（次の突き合わせで拾い直す。壊れていたら作り直す。M3-51）
                 _log.Write(LogLevel.Warning, "本文索引に取り込めなかった（" & (contents.Count + removed.Count).ToString(Globalization.CultureInfo.InvariantCulture) & " 件を捨てる）", ex)
+                ReportFailure(ex)
                 Return False
             End Try
         End Function
@@ -524,8 +542,9 @@ Namespace FullText
                     FullTextChangePlanner.Apply(connection, plan)
                 End Using
             Catch ex As Exception When TypeOf ex Is Data.Common.DbException OrElse TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException
-                ' 読めない・書けない（使用中・壊れているなど）。この知らせは捨てる（次の突き合わせで拾い直す。壊れていたら作り直す経路は M3-11）
+                ' 読めない・書けない（使用中・壊れているなど）。この知らせは捨てる（次の突き合わせで拾い直す。壊れていたら作り直す。M3-51）
                 _log.Write(LogLevel.Warning, "本文索引に変更を当てられなかった（" & paths.Count.ToString(Globalization.CultureInfo.InvariantCulture) & " 件の知らせを捨てる）", ex)
+                ReportFailure(ex)
                 Return
             End Try
             ' 取り込む対象から外れたもの（まだ取り込んでいない文書も）は、取り込みの待ち行列から外す

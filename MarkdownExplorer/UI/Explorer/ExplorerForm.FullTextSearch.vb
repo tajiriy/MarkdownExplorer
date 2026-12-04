@@ -204,11 +204,21 @@ Partial Public Class ExplorerForm
         Catch ex As ObjectDisposedException When _searchStopped OrElse IsDisposed
             ' ウィンドウを閉じた
         Catch ex As Exception
-            ' 本文索引を読めなかった（使用中・壊れたなど）。記録して知らせ、入力は続けられるようにする
+            ' 本文索引を読めなかった（使用中・壊れたなど）。記録して知らせ、入力は続けられるようにする。壊れていたら、その起動で 1 回だけ作り直す（M3-51）
             AppServices.Log.Write(LogLevel.Error, "本文検索に失敗した: " & text, ex)
+            Dim rebuilding As Boolean = fullText.ReportFailure(ex)
             If Not IsDisposed AndAlso (started Is Nothing OrElse _fullTextRunner.IsCurrent(started)) Then
                 SearchFailed()
-                ShowSearchMessage("本文検索できません（" & ex.Message & "）")
+                Dim message As String
+                If rebuilding Then
+                    message = "本文索引が壊れていたので、作り直しています（作り終えるまで、本文検索の結果は欠けます）"
+                ElseIf FullTextDatabase.IsCorruption(ex) Then
+                    ' 作り直しの途中か、作り直しても直らなかった（作り直すのは起動ごとに 1 回だけ）
+                    message = "本文索引が壊れています（作り直しの途中でなければ、設定の索引で「本文索引の再構築...」を押してください）"
+                Else
+                    message = "本文検索できません（" & ex.Message & "）"
+                End If
+                ShowSearchMessage(message)
             End If
         End Try
     End Sub
@@ -328,6 +338,8 @@ Partial Public Class ExplorerForm
         Catch ex As Exception
             ' 本文索引を読めなかった。記録して、抜粋は空欄のまま（同じ失敗を繰り返さないよう、これらの行は空の抜粋にする）
             AppServices.Log.Write(LogLevel.Warning, "本文検索の抜粋を作れなかった", ex)
+            ' 壊れていたら、その起動で 1 回だけ作り直す（M3-51）
+            fullText.ReportFailure(ex)
             If Not IsDisposed AndAlso _resultRows Is rows Then
                 For Each row As SearchResultRow In targets
                     If row.SnippetText Is Nothing Then row.SetSnippet("", Array.Empty(Of TextRange)())

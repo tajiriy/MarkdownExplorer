@@ -136,11 +136,20 @@ Namespace FullText
             End Using
         End Function
 
-        ''' <summary>SQLite が「壊れている」（SQLITE_CORRUPT）か「データベースでない」（SQLITE_NOTADB）と返した。</summary>
-        Private Shared Function IsCorruption(ex As SqliteException) As Boolean
+        ''' <summary>
+        ''' SQLite が「壊れている」（SQLITE_CORRUPT。拡張コードの SQLITE_CORRUPT_VTAB なども、主のコードは同じ）か「データベースでない」（SQLITE_NOTADB）と返した
+        ''' （ex か、その内側の例外が。M3-51）。
+        ''' </summary>
+        Public Shared Function IsCorruption(ex As Exception) As Boolean
             Const SqliteCorrupt As Integer = 11
             Const SqliteNotADatabase As Integer = 26
-            Return ex.SqliteErrorCode = SqliteCorrupt OrElse ex.SqliteErrorCode = SqliteNotADatabase
+            Dim current As Exception = ex
+            While current IsNot Nothing
+                Dim sqlite As SqliteException = TryCast(current, SqliteException)
+                If sqlite IsNot Nothing AndAlso (sqlite.SqliteErrorCode = SqliteCorrupt OrElse sqlite.SqliteErrorCode = SqliteNotADatabase) Then Return True
+                current = current.InnerException
+            End While
+            Return False
         End Function
 
         ''' <summary>

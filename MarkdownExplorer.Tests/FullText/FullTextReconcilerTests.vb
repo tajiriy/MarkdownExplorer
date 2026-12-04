@@ -188,6 +188,31 @@ Public Class FullTextReconcilerTests
     End Sub
 
     ''' <summary>
+    ''' 使っている間に本文索引が壊れていると分かったら（SQLITE_CORRUPT・SQLITE_NOTADB。内側の例外でも。M3-51）、その起動で 1 回だけ作り直す。壊れていたのでない
+    ''' 失敗（使用中など）では作り直さない。
+    ''' </summary>
+    <TestMethod>
+    Public Sub RebuildsOnceWhenCorruptionIsReported()
+        AddDocument("D:\docs\gone.md", 1, 1)
+        Using store As New IndexStore(NewIndex())
+            Using service As New FullTextService(_database, store, AddressOf Target, Nothing, reconcileDelay:=TimeSpan.FromMilliseconds(50))
+                Dim rebuilt As New SemaphoreSlim(0)
+                AddHandler service.Rebuilt, Sub(sender, e) rebuilt.Release()
+                Assert.IsFalse(service.ReportFailure(New SqliteException("使用中", 5)), "壊れていたのでない")
+                Assert.IsFalse(service.ReportFailure(New InvalidOperationException("ほか")))
+                Assert.IsFalse(rebuilt.Wait(TimeSpan.FromMilliseconds(300)))
+                Assert.IsTrue(service.ReportFailure(New InvalidOperationException("包んだ", New SqliteException("壊れている", 11))))
+                Assert.IsTrue(rebuilt.Wait(TimeSpan.FromSeconds(10)), "作り直す")
+                Assert.IsFalse(DocumentPaths().Contains("D:\docs\gone.md"), "作り直した（前の文書はない）")
+                Assert.IsFalse(service.ReportFailure(New SqliteException("データベースでない", 26)), "この起動では 1 回だけ")
+                Assert.IsFalse(rebuilt.Wait(TimeSpan.FromMilliseconds(300)))
+            End Using
+        End Using
+        Assert.IsTrue(FullTextDatabase.IsCorruption(New SqliteException("x", 26)))
+        Assert.IsFalse(FullTextDatabase.IsCorruption(Nothing))
+    End Sub
+
+    ''' <summary>
     ''' フォルダの知らせ（現れたフォルダの配下をスキャンし終えた。M3-50）: 知らせたときの配下を写して当てる。最初の知らせの後に配下へ足された文書も、
     ''' スキャンし終えたときの知らせで取り込む。
     ''' </summary>
