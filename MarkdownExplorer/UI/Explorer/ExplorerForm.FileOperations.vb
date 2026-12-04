@@ -678,6 +678,30 @@ Partial Public Class ExplorerForm
         End Try
     End Sub
 
+    ''' <summary>
+    ''' 一覧の項目をドラッグし始めた（02 §5.4 の「アプリ外へのドラッグ」・§4.2 のサイドバーへのピン留め。M1-93・M3-23）。選んだ項目をファイルの一覧
+    ''' （<c>CF_HDROP</c>）として渡す。操作できる項目（見出し・未接続の行を含まない）だけなら、コピー・移動・リンクを許す（落とした先のアプリが決める。
+    ''' 標準エクスプローラと同じ）。未接続の行を含むなら、リンクだけ（サイドバーへのピン留めはできる）。落とした先が移したら、索引と表示を直す。
+    ''' アプリへのドロップ（外からのコピー・移動）は v1.1 以降（一覧は受けない）。
+    ''' </summary>
+    Private Sub ItemList_ItemDrag(sender As Object, e As ItemDragEventArgs) Handles ItemList.ItemDrag
+        If e.Button <> MouseButtons.Left OrElse ItemList.SelectedIndices.Count = 0 OrElse IsRenaming() Then Return
+        ' フォルダとその中の項目を一緒に選んだときは、フォルダだけを渡す（受け取った側が、フォルダを移した後に中の項目を見つけられないため）
+        Dim paths As List(Of String) = FolderPath.RemoveNested(SelectedItemsForPin().Select(Function(item) item.Item1))
+        If paths.Count = 0 Then Return
+        Dim operable As List(Of String) = SelectedItemsForOperation()
+        Dim allowed As DragDropEffects = DragDropEffects.Link
+        If Not _fileOperationRunning AndAlso operable.Count > 0 AndAlso operable.Count = paths.Count Then
+            allowed = allowed Or DragDropEffects.Copy Or DragDropEffects.Move
+        End If
+        Dim effect As DragDropEffects = ItemList.DoDragDrop(New DataObject(DataFormats.FileDrop, paths.ToArray()), allowed)
+        ' 移動を許していて、結果がコピーでなければ、移ったかもしれない（標準エクスプローラは、同じボリュームの移動を自分で済ませて「なし」を返すことがあり、
+        ' 取り消しと見分けられない）。元のフォルダを索引に反映し（親の直下を列挙し直すだけなので、移っていなければ何も変わらない）、表示を直す
+        If (allowed And DragDropEffects.Move) = 0 OrElse effect = DragDropEffects.Copy OrElse effect = DragDropEffects.Link OrElse IsDisposed Then Return
+        ReflectInIndex(operable.Select(Function(path) FolderPath.GetParent(path)))
+        AfterFileOperation(operable)
+    End Sub
+
     ''' <summary>ステータスバーに出す項目の呼び方（1 つなら名前、複数なら「n 個の項目」）。</summary>
     Private Shared Function ItemsText(paths As List(Of String)) As String
         If paths.Count = 1 Then
