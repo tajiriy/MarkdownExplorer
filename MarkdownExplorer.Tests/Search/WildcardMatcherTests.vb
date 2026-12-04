@@ -75,4 +75,31 @@ Public Class WildcardMatcherTests
         Assert.ThrowsExactly(Of ArgumentNullException)(Function() New WildcardMatcher(Nothing))
     End Sub
 
+    ''' <summary>
+    ''' フルパス照合（M3-32a）の、区切り文字を含まないパターン: 区切り文字の直後から末尾までの部分のどれか（またはフルパス全体）に、* と ? が区切り文字にも一致する形で
+    ''' 当てる。最適化（* で始まるなら全体だけ、最初の文字で候補を絞る）の結果が、すべての部分に当てる素朴な照合と同じになること。
+    ''' </summary>
+    <TestMethod>
+    Public Sub AnySuffixMatchesSameAsNaive()
+        Dim paths As String() = {"d:\docs\readme-files\a.png", "d:\", "x", "\\nas\share\a\b.md", "d:\a\\b", "d:\docs\readme.md", "c:\~$spec.docx", "d:\work\report\2026.xlsx"}
+        Dim patterns As String() = {"readme*", "*.md", "?eport*", "*", "?", "a*", "*\*", "docs*.png", "~$*", "b.md", "*a*b*", "d:*", "share*b.md", "2026.xlsx", "x", "?:*", "readme-files*a.png"}
+        For Each path As String In paths
+            Dim chars As Char() = ("\x" & path & "\y").ToCharArray()
+            For Each pattern As String In patterns
+                Dim matcher As New WildcardMatcher(pattern)
+                Dim naive As Boolean = False
+                For start As Integer = 0 To path.Length
+                    If start > 0 AndAlso path(start - 1) <> "\"c Then Continue For
+                    If matcher.IsMatch(chars, 2 + start, path.Length - start) Then
+                        naive = True
+                        Exit For
+                    End If
+                Next
+                Assert.AreEqual(naive, matcher.IsAnySuffixMatch(chars, 2, path.Length), pattern & " / " & path)
+            Next
+        Next
+        Assert.IsTrue(New WildcardMatcher("readme*").IsAnySuffixMatch("d:\docs\readme-files\a.png".ToCharArray(), 0, 26), "* は区切り文字にも一致する")
+        Assert.IsFalse(New WildcardMatcher("eadme*").IsAnySuffixMatch("d:\docs\readme-files\a.png".ToCharArray(), 0, 26), "区切り文字の直後から")
+    End Sub
+
 End Class

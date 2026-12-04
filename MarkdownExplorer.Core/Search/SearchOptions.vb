@@ -70,6 +70,12 @@ Namespace Search
         ''' </summary>
         Public Property Fuzzy As Boolean
 
+        ''' <summary>
+        ''' フルパス照合（02 §3.4 の「フルパス」ボタン。M3-32a）: すべての語を、ワイルドカード・正規表現も含めてフルパスに当てる（<see cref="QueryMatcher"/>）。
+        ''' ピンの別名とあいまい一致は使わない。インクリメンタル最適化の条件に入る（<see cref="PreviousSearch.CanRefine"/>）。
+        ''' </summary>
+        Public Property FullPath As Boolean
+
         ''' <summary>並べて返す件数の上限（<see cref="NameSearchResult.Top"/>。02 §3.1 の表示の上限 1,000 件）。0 以上。</summary>
         Public Property Limit As Integer = 1000
 

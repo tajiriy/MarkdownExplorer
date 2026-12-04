@@ -1,5 +1,7 @@
 ﻿Imports System.Text
 Imports System.Text.RegularExpressions
+Imports System.Threading
+Imports MarkdownExplorer.Core.Index
 
 Namespace Search
 
@@ -109,6 +111,22 @@ Namespace Search
                 If Char.ToLowerInvariant(chars(s)) <> first Then Continue For
                 Dim k As Integer = 1
                 While k < m AndAlso Char.ToLowerInvariant(chars(s + k)) = literal(k)
+                    k += 1
+                End While
+                If k = m Then Return True
+            Next
+            Return False
+        End Function
+
+        ''' <summary>text に literal（不変カルチャで小文字にしたもの）が含まれるか（<see cref="ContainsIgnoreCase(Char(), Integer, Integer, String)"/> と同じ比べ方。配列を作らない）。</summary>
+        Public Shared Function ContainsIgnoreCase(text As String, literal As String) As Boolean
+            Dim m As Integer = literal.Length
+            If m = 0 Then Return True
+            Dim first As Char = literal(0)
+            For s As Integer = 0 To text.Length - m
+                If Char.ToLowerInvariant(text(s)) <> first Then Continue For
+                Dim k As Integer = 1
+                While k < m AndAlso Char.ToLowerInvariant(text(s + k)) = literal(k)
                     k += 1
                 End While
                 If k = m Then Return True
@@ -265,20 +283,88 @@ Namespace Search
     ''' 正規表現の語（<c>re:</c>。02 §3.4、04 §5。M3-32）。表示用の名前（ルートのフォルダは、ルートのパスの最後の部分）に当てる。一致の質は部分一致と同じ
     ''' （02 §3.7）。ピンの別名は見ない（07 §1 #63）。必ず含まれる文字列で絞ってから、正規表現を当てる（<see cref="RegexPattern"/>）。
     ''' <see cref="Regex"/> は照合を複数のスレッドから同時に行ってよい。
+    '''
+    ''' フルパス照合（M3-32a）では、表示用のフルパスに当てる。<see cref="Prepare"/> でフォルダごとに表示用のフルパスと、必ず含まれる文字列のうち区切り文字を
+    ''' 含まないもの（フルパスの中では、親のパスか名前のどちらかに収まる）のどれを含むかを 1 回だけ求め（親が先なので、親の結果と名前から）、各項目では
+    ''' 親の結果と名前だけで絞ってから、フルパスを組み立てて当てる。
     ''' </summary>
     Friend NotInheritable Class RegexTermMatcher
         Inherits TermMatcher
 
+        ''' <summary>フルパス照合で、絞り込みに使う文字列の数の上限（ビットで持つ）。</summary>
+        Private Const MaxMaskedLiterals As Integer = 32
+
         Private ReadOnly _regex As Regex
         Private ReadOnly _literals As String()
+        Private ReadOnly _fullPath As Boolean
+
+        ''' <summary>フルパス照合で、ビットで絞る文字列（区切り文字を含まないもの。<see cref="MaxMaskedLiterals"/> 個まで）と、すべてのビット。</summary>
+        Private ReadOnly _maskedLiterals As String()
+        Private ReadOnly _requiredMask As UInteger
+
+        ''' <summary>フルパス照合で、フォルダの番号（パスのキャッシュの中の位置）ごとの表示用のフルパスと、含む文字列のビット（<see cref="Prepare"/> で作る）。</summary>
+        Private _folderPaths As String()
+        Private _folderMasks As UInteger()
+        Private _index As NameIndex
 
         ''' <exception cref="SearchPatternException">パターンが正しくない。</exception>
-        Public Sub New(pattern As String)
+        Public Sub New(pattern As String, Optional fullPath As Boolean = False)
             _regex = RegexPattern.Create(pattern)
             _literals = RegexPattern.ExtractLiterals(pattern)
+            _fullPath = fullPath
+            If fullPath Then
+                _maskedLiterals = _literals.Where(Function(literal) literal.IndexOf("\"c) < 0).Take(MaxMaskedLiterals).ToArray()
+                _requiredMask = If(_maskedLiterals.Length = 32, UInteger.MaxValue, (1UI << _maskedLiterals.Length) - 1UI)
+            End If
         End Sub
 
+        Public Overrides Sub Prepare(index As NameIndex, cancellationToken As CancellationToken)
+            If Not _fullPath Then Return
+            _index = index
+            Dim paths As String() = New String(index.FolderCount - 1) {}
+            Dim masks As UInteger() = New UInteger(index.FolderCount - 1) {}
+            Dim chars As Char() = Nothing
+            Dim start As Integer
+            Dim length As Integer
+            For slot As Integer = 0 To index.FolderCount - 1
+                If (slot And 4095) = 0 Then cancellationToken.ThrowIfCancellationRequested()
+                Dim entry As Integer = index.GetFolderPath(slot, chars, start, length)
+                If index.IsDeleted(entry) Then Continue For
+                Dim name As String = index.GetName(entry)
+                Dim parent As Integer = index.GetParent(entry)
+                Dim mask As UInteger = NameMask(name.ToCharArray(), 0, name.Length)
+                If parent < 0 Then
+                    ' ルートの名前はルートのパス
+                    paths(slot) = name
+                Else
+                    Dim parentSlot As Integer = index.GetFolderSlot(parent)
+                    paths(slot) = Join(paths(parentSlot), name)
+                    mask = mask Or masks(parentSlot)
+                End If
+                masks(slot) = mask
+            Next
+            _folderPaths = paths
+            _folderMasks = masks
+        End Sub
+
+        ''' <summary>親の表示用のパスと名前をつなぐ（親が <c>\</c> で終わるなら〔ドライブの直下〕<c>\</c> を足さない。<see cref="NameIndex.GetFullPath"/> と同じ）。</summary>
+        Private Shared Function Join(parentPath As String, name As String) As String
+            If parentPath Is Nothing Then Return name
+            If parentPath.Length > 0 AndAlso parentPath(parentPath.Length - 1) = "\"c Then Return parentPath & name
+            Return parentPath & "\" & name
+        End Function
+
+        ''' <summary>chars の start から length 文字が含む、ビットで絞る文字列のビット。</summary>
+        Private Function NameMask(chars As Char(), start As Integer, length As Integer) As UInteger
+            Dim mask As UInteger = 0UI
+            For i As Integer = 0 To _maskedLiterals.Length - 1
+                If RegexPattern.ContainsIgnoreCase(chars, start, length, _maskedLiterals(i)) Then mask = mask Or (1UI << i)
+            Next
+            Return mask
+        End Function
+
         Public Overrides Function Match(entry As EntryCursor) As MatchQuality
+            If _fullPath Then Return MatchFullPath(entry)
             Dim chars As Char() = entry.DisplayChars
             Dim start As Integer = entry.DisplayStart
             Dim length As Integer = entry.DisplayLength
@@ -286,6 +372,31 @@ Namespace Search
                 If Not RegexPattern.ContainsIgnoreCase(chars, start, length, literal) Then Return MatchQuality.None
             Next
             Return If(_regex.IsMatch(New String(chars, start, length)), MatchQuality.Substring, MatchQuality.None)
+        End Function
+
+        Private Function MatchFullPath(entry As EntryCursor) As MatchQuality
+            If _folderPaths Is Nothing Then Throw New InvalidOperationException("Prepare を呼んでから使います。")
+            Dim path As String
+            If (entry.Flags And EntryFlags.Directory) <> 0 Then
+                Dim slot As Integer = _index.GetFolderSlot(entry.EntryIndex)
+                If (_folderMasks(slot) And _requiredMask) <> _requiredMask Then Return MatchQuality.None
+                path = _folderPaths(slot)
+            Else
+                Dim parentSlot As Integer = entry.LoadParentPath()
+                ' 親のないファイルはない（ルートはフォルダ）が、あれば名前だけ
+                Dim parentPath As String = If(parentSlot < 0, Nothing, _folderPaths(parentSlot))
+                Dim mask As UInteger = If(parentSlot < 0, 0UI, _folderMasks(parentSlot))
+                If (mask And _requiredMask) <> _requiredMask Then
+                    mask = mask Or NameMask(entry.DisplayChars, entry.DisplayStart, entry.DisplayLength)
+                    If (mask And _requiredMask) <> _requiredMask Then Return MatchQuality.None
+                End If
+                path = Join(parentPath, New String(entry.DisplayChars, entry.DisplayStart, entry.DisplayLength))
+            End If
+            ' 区切り文字を含む文字列（ビットで絞っていないもの）は、組み立てたフルパスで確かめる
+            For Each literal As String In _literals
+                If literal.IndexOf("\"c) >= 0 AndAlso Not RegexPattern.ContainsIgnoreCase(path, literal) Then Return MatchQuality.None
+            Next
+            Return If(_regex.IsMatch(path), MatchQuality.Substring, MatchQuality.None)
         End Function
 
     End Class

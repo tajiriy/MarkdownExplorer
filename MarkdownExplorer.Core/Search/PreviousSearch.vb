@@ -19,6 +19,7 @@ Namespace Search
     ''' - あいまい検索を使うかが同じで、使うなら、前回の名前の語が短く（<see cref="FuzzyMatcher.MinimumLength"/> 未満）あいまい一致が働かなかったのに、それを
     '''   含む今回の語では働く、ということがない（語が 2 文字から 3 文字になると、あいまい一致が新たに加わるため。M3-30）。前回の語があいまい一致したなら、
     '''   それを含む今回の語のあいまい一致の文字は、前回の語の文字も順番どおりに含むので、前回のヒットに入っている。
+    ''' - フルパス照合（M3-32a）の ON／OFF が同じ（名前の語の照合の対象が、名前かフルパスかで変わるため）。
     ''' </summary>
     Friend NotInheritable Class PreviousSearch
 
@@ -33,6 +34,7 @@ Namespace Search
         Private ReadOnly _hasQuickAccess As Boolean
         Private ReadOnly _pinsVersion As Long
         Private ReadOnly _fuzzy As Boolean
+        Private ReadOnly _fullPath As Boolean
 
         Private Sub New(store As IndexStore, version As Long, index As NameIndex, terms As NormalizedTerm(), options As SearchOptions, hits As IReadOnlyList(Of SearchHit))
             _store = store
@@ -45,7 +47,9 @@ Namespace Search
             _markdownExtensions = CopyExtensions(options)
             _hasQuickAccess = options.QuickAccess IsNot Nothing
             _pinsVersion = If(options.QuickAccess Is Nothing, 0L, options.QuickAccess.PinsVersion)
-            _fuzzy = options.Fuzzy
+            ' あいまい一致が実際に働くか（フルパス照合では使わない）
+            _fuzzy = options.Fuzzy AndAlso Not options.FullPath
+            _fullPath = options.FullPath
             Me.Hits = hits
         End Sub
 
@@ -83,7 +87,9 @@ Namespace Search
             If _mode = SearchMode.Markdown AndAlso Not CopyExtensions(options).SequenceEqual(_markdownExtensions, StringComparer.OrdinalIgnoreCase) Then Return False
             If (options.QuickAccess IsNot Nothing) <> _hasQuickAccess Then Return False
             If options.QuickAccess IsNot Nothing AndAlso options.QuickAccess.PinsVersion <> _pinsVersion Then Return False
-            If options.Fuzzy <> _fuzzy Then Return False
+            If (options.Fuzzy AndAlso Not options.FullPath) <> _fuzzy Then Return False
+            ' フルパス照合の ON／OFF で、名前の語の照合の対象（名前かフルパスか）が変わる（M3-32a）
+            If options.FullPath <> _fullPath Then Return False
             Dim terms As NormalizedTerm() = NormalizeTerms(query, index.Normalizer)
             If terms Is Nothing Then Return False
             ' 前回の語のそれぞれを、今回の同じ種類の語のどれかが含む（あいまい検索を使うなら、前回の名前の語であいまい一致が働かなかったのに、今回の語では

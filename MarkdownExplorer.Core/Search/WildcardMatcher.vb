@@ -129,6 +129,29 @@
         End Function
 
         ''' <summary>
+        ''' フルパス照合（02 §3.4 の「フルパス」ボタン。07 §1 #49。M3-32a）の、区切り文字を含まないパターン: フルパス（chars の start から length 文字）の、
+        ''' 区切り文字の直後から末尾までの部分のどれか（またはフルパス全体）が、パターン全体に一致するか。<c>*</c>・<c>?</c> は区切り文字にも一致する
+        ''' （<c>readme*</c> は、名前が readme で始まる項目と、readme で始まるフォルダの中のすべてに一致する）。パターンが <c>*</c> で始まるなら、どこかの部分に
+        ''' 一致すればフルパス全体にも一致するので、全体だけに当てる。
+        ''' </summary>
+        Public Function IsAnySuffixMatch(chars As Char(), start As Integer, length As Integer) As Boolean
+            If _pattern.Length > 0 AndAlso _pattern(0) = "*"c Then Return MatchSegment(chars, start, length, _pattern, 0, _pattern.Length)
+            Dim first As Char = If(_pattern.Length > 0, _pattern(0), ChrW(0))
+            Dim textEnd As Integer = start + length
+            Dim position As Integer = start
+            While position <= textEnd
+                If _pattern.Length = 0 OrElse first = "?"c OrElse (position < textEnd AndAlso chars(position) = first) Then
+                    If MatchSegment(chars, position, textEnd - position, _pattern, 0, _pattern.Length) Then Return True
+                End If
+                ' 次の区切り文字の直後へ
+                Dim separator As Integer = Array.IndexOf(chars, "\"c, position, textEnd - position)
+                If separator < 0 Then Exit While
+                position = separator + 1
+            End While
+            Return False
+        End Function
+
+        ''' <summary>
         ''' text の textStart から textLength 文字の全体が、pattern の patternStart から patternLength 文字に一致するか。<c>*</c> の後戻りは最後の 1 か所だけ
         ''' 覚える方法（技術検証 T2 の M0-13。<c>*</c> と <c>?</c> だけなら、これで漏れなく判定できる）。
         ''' </summary>

@@ -77,7 +77,7 @@ Namespace Search
             If options.Limit < 0 Then Throw New ArgumentOutOfRangeException(NameOf(options), "Limit は 0 以上にします。")
             Dim hits As New List(Of SearchHit)()
             If query.IsEmpty Then Return New NameSearchResult(hits, New List(Of SearchHit)(), False)
-            Dim matcher As New QueryMatcher(query, index.Normalizer, PinAliases.Resolve(index, options.QuickAccess), options.Fuzzy)
+            Dim matcher As New QueryMatcher(query, index.Normalizer, PinAliases.Resolve(index, options.QuickAccess), options.Fuzzy, options.FullPath)
             ' 範囲のフォルダが索引になくても、その中にある別のルートの木は探す（「一部だけが索引の対象」。07 §1 #77）
             Dim scope As Integer = -1
             Dim scopePath As String = Nothing
