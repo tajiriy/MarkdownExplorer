@@ -678,6 +678,11 @@ Friend NotInheritable Class AppServices
         If _log IsNot Nothing Then _log.MinimumLevel = _settings.General.LogLevel
     End Sub
 
+    ''' <summary>ログの詳細度（設定。02 §10）を、記録にすぐ効かせる（設定の全般のページで適用したとき。M3-41）。</summary>
+    Friend Shared Sub ApplyLogLevel()
+        If _log IsNot Nothing Then _log.MinimumLevel = _settings.General.LogLevel
+    End Sub
+
     ''' <summary>
     ''' 初回セットアップを出すか（02 §2.2、M1-103）。出すなら True を返し、印を外す（最初に聞いたエクスプローラウィンドウだけが出す。UI スレッドで呼ぶ）。
     ''' </summary>

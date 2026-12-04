@@ -1,0 +1,202 @@
+﻿Imports System.Runtime.InteropServices
+Imports MarkdownExplorer.Core.Logging
+Imports MarkdownExplorer.Core.Settings
+Imports MarkdownExplorer.Platform
+
+''' <summary>
+''' 設定ウィンドウの「全般」ページ（02 §1・§7.3・§10。M3-41）。起動時のフォルダ（前回のフォルダか固定のフォルダ）、ビューワのウィンドウの使い回し、
+''' Markdown の拡張子（変えたら本文索引を突き合わせ直す。M3-03a）、ログの詳細度（適用したらすぐ記録に効く。07 §1 #184）。配置と表示文字列はデザイナにあり、
+''' ここには設定の読み書きと表示のロジックだけを書く。
+''' </summary>
+Public Class GeneralSettingsPage
+    Implements ISettingsPage
+
+    ''' <summary>ログの詳細度の一覧の並び（デザイナの Items と同じ順）。</summary>
+    Private Shared ReadOnly LogLevelChoices As LogLevel() = {LogLevel.Info, LogLevel.Debug}
+
+    ''' <summary>設定から読み込んでいる途中（変更として数えない）。</summary>
+    Private _loading As Boolean
+
+    ''' <summary>読み込んだときの値（変更があるかを比べる。起動時のフォルダは、前回のフォルダなら空）。</summary>
+    Private _loadedStartupFolder As String = ""
+    Private _loadedReuse As Boolean
+    Private _loadedExtensions As New List(Of String)()
+    Private _loadedLogLevel As LogLevel
+
+    ''' <summary>適用したときに変わったもの（適用の後で、動いている部品に効かせる）。</summary>
+    Private _extensionsChanged As Boolean
+    Private _logLevelChanged As Boolean
+
+    Public Sub New()
+        InitializeComponent()
+    End Sub
+
+    Public Event DirtyChanged As EventHandler Implements ISettingsPage.DirtyChanged
+
+    Public ReadOnly Property IsDirty As Boolean Implements ISettingsPage.IsDirty
+        Get
+            Return StartupFolderKey() <> _loadedStartupFolder OrElse ReuseViewerCheckBox.Checked <> _loadedReuse OrElse ExtensionsChanged() OrElse
+                   SelectedLogLevel() <> _loadedLogLevel
+        End Get
+    End Property
+
+    ''' <summary>起動時のフォルダを比べるための形（前回のフォルダなら空。固定のフォルダは、そろえた形。使えない形なら入力のまま）。</summary>
+    Private Function StartupFolderKey() As String
+        If Not FixedFolderRadioButton.Checked Then Return ""
+        Return If(GeneralSettings.NormalizeStartupFolder(StartupFolderTextBox.Text), StartupFolderTextBox.Text.Trim())
+    End Function
+
+    ''' <summary>拡張子の入力が、読み込んだときと違う（拡張子にできない語があれば、違うとみなす）。</summary>
+    Private Function ExtensionsChanged() As Boolean
+        Dim invalid As New List(Of String)()
+        Dim parsed As List(Of String) = ExtensionLists.Parse(ExtensionsTextBox.Text, invalid)
+        Return invalid.Count > 0 OrElse Not parsed.SequenceEqual(_loadedExtensions, StringComparer.Ordinal)
+    End Function
+
+    Friend Sub LoadFrom(settings As AppSettings) Implements ISettingsPage.LoadFrom
+        _loading = True
+        Try
+            Dim general As GeneralSettings = settings.General
+            ' 手で書き換えた設定（末尾の区切り・引用符など）でも、開いただけで変更ありにならないよう、比べる形にそろえる
+            Dim startup As String = If(general.StartupFolder, "")
+            _loadedStartupFolder = If(GeneralSettings.NormalizeStartupFolder(startup), startup.Trim())
+            _loadedReuse = general.ReuseViewerWindow
+            _loadedExtensions = New List(Of String)(general.MarkdownExtensions)
+            _loadedLogLevel = general.LogLevel
+            FixedFolderRadioButton.Checked = _loadedStartupFolder.Length > 0
+            LastFolderRadioButton.Checked = _loadedStartupFolder.Length = 0
+            StartupFolderTextBox.Text = _loadedStartupFolder
+            UpdateStartupControls()
+            ReuseViewerCheckBox.Checked = _loadedReuse
+            ExtensionsTextBox.Text = String.Join(" ", _loadedExtensions)
+            LogLevelComboBox.SelectedIndex = Math.Max(0, Array.IndexOf(LogLevelChoices, _loadedLogLevel))
+        Finally
+            _loading = False
+        End Try
+        RaiseEvent DirtyChanged(Me, EventArgs.Empty)
+    End Sub
+
+    ''' <summary>起動時のフォルダと拡張子の入力を確かめる（使えなければ、知らせて入力欄へ戻る）。</summary>
+    Friend Function ValidateChanges() As Boolean Implements ISettingsPage.ValidateChanges
+        If FixedFolderRadioButton.Checked Then
+            Dim folder As String = GeneralSettings.NormalizeStartupFolder(StartupFolderTextBox.Text)
+            If String.IsNullOrEmpty(folder) Then
+                ShowError("起動時のフォルダは、絶対パス（例: D:\work・\\server\share\docs）で指定してください。", StartupFolderTextBox)
+                Return False
+            End If
+        End If
+        Dim invalid As New List(Of String)()
+        Dim parsed As List(Of String) = ExtensionLists.Parse(ExtensionsTextBox.Text, invalid)
+        If invalid.Count > 0 Then
+            ShowError("拡張子にできない語があります: " & String.Join("、", invalid) & vbCrLf & "（「.md」や「markdown」のように、空白で区切って入力してください）", ExtensionsTextBox)
+            Return False
+        End If
+        If parsed.Count = 0 Then
+            ShowError("Markdown の拡張子を 1 つ以上入力してください（「既定に戻す」で既定の一覧に戻せます）。", ExtensionsTextBox)
+            Return False
+        End If
+        Return True
+    End Function
+
+    Friend Sub ApplyTo(settings As AppSettings) Implements ISettingsPage.ApplyTo
+        Dim general As GeneralSettings = settings.General
+        ' 入力は ValidateChanges で確かめた後（使えない入力なら、今の値を残す）
+        If StartupFolderKey() <> _loadedStartupFolder Then
+            Dim folder As String = If(FixedFolderRadioButton.Checked, GeneralSettings.NormalizeStartupFolder(StartupFolderTextBox.Text), "")
+            If folder IsNot Nothing Then general.StartupFolder = If(folder.Length = 0, Nothing, folder)
+        End If
+        general.ReuseViewerWindow = ReuseViewerCheckBox.Checked
+        _extensionsChanged = ExtensionsChanged()
+        If _extensionsChanged Then
+            Dim parsed As List(Of String) = ExtensionLists.Parse(ExtensionsTextBox.Text, New List(Of String)())
+            ' リストは入れ替える（ほかのスレッドが読んでいる間に、中身を変えない）
+            If parsed.Count > 0 Then general.MarkdownExtensions = parsed
+        End If
+        Dim level As LogLevel = SelectedLogLevel()
+        _logLevelChanged = level <> general.LogLevel
+        general.LogLevel = level
+    End Sub
+
+    ''' <summary>
+    ''' 動いている部品に効かせる: ログの詳細度はすぐ記録に、Markdown の拡張子は本文索引の突き合わせ（足した拡張子のファイルを取り込み、外した拡張子のファイルを
+    ''' 除く。M3-03a）と、開いているプレビューの出し直しに。起動時のフォルダ・ビューワの使い回しは、次に開くときに設定を読む。
+    ''' </summary>
+    Friend Sub AfterApplied() Implements ISettingsPage.AfterApplied
+        Dim extensions As Boolean = _extensionsChanged
+        Dim levelChanged As Boolean = _logLevelChanged
+        _extensionsChanged = False
+        _logLevelChanged = False
+        If levelChanged Then
+            AppServices.ApplyLogLevel()
+            AppServices.Log.Write(LogLevel.Info, "ログの詳細度を変えた: " & AppServices.Settings.General.LogLevel.ToString())
+        End If
+        If Not extensions Then Return
+        AppServices.Log.Write(LogLevel.Info, "Markdown の拡張子を変えた: " & String.Join(" ", AppServices.Settings.General.MarkdownExtensions))
+        If AppServices.FullText IsNot Nothing Then AppServices.FullText.RequestReconcile()
+        For Each window As ExplorerForm In Application.OpenForms.OfType(Of ExplorerForm)().ToList()
+            Try
+                window.PreviewSettingsChanged()
+            Catch ex As Exception
+                ' 想定外（記録して、ほかのウィンドウには効かせる）
+                AppServices.Log.Write(LogLevel.Error, "Markdown の拡張子を、開いているウィンドウへ渡せなかった", ex)
+            End Try
+        Next
+    End Sub
+
+    ''' <summary>一覧で選んでいるログの詳細度。</summary>
+    Private Function SelectedLogLevel() As LogLevel
+        Dim index As Integer = LogLevelComboBox.SelectedIndex
+        Return If(index >= 0 AndAlso index < LogLevelChoices.Length, LogLevelChoices(index), LogLevel.Info)
+    End Function
+
+    ''' <summary>固定のフォルダを選んでいるときだけ、入力欄と「参照...」を使えるようにする。</summary>
+    Private Sub UpdateStartupControls()
+        StartupFolderTextBox.Enabled = FixedFolderRadioButton.Checked
+        BrowseStartupButton.Enabled = FixedFolderRadioButton.Checked
+    End Sub
+
+    ''' <summary>使えない入力を知らせ、その入力欄へ戻る。</summary>
+    Private Sub ShowError(message As String, target As Control)
+        MessageBox.Show(FindForm(), message, "設定 - MarkdownExplorer", MessageBoxButtons.OK, MessageBoxIcon.Warning)
+        If Not IsDisposed AndAlso target.CanFocus Then target.Focus()
+    End Sub
+
+    ''' <summary>2 つの選択肢は別の入れ物にあるので、片方を選んだら、もう片方を外す。</summary>
+    Private Sub LastFolderRadioButton_CheckedChanged(sender As Object, e As EventArgs) Handles LastFolderRadioButton.CheckedChanged
+        If LastFolderRadioButton.Checked Then FixedFolderRadioButton.Checked = False
+        UpdateStartupControls()
+        Changed(sender, e)
+    End Sub
+
+    Private Sub FixedFolderRadioButton_CheckedChanged(sender As Object, e As EventArgs) Handles FixedFolderRadioButton.CheckedChanged
+        If FixedFolderRadioButton.Checked Then LastFolderRadioButton.Checked = False
+        UpdateStartupControls()
+        Changed(sender, e)
+    End Sub
+
+    ''' <summary>「参照...」: フォルダを選ぶ画面で選んだフォルダを入れる（適用したときに効く）。</summary>
+    Private Sub BrowseStartupButton_Click(sender As Object, e As EventArgs) Handles BrowseStartupButton.Click
+        Dim picked As String
+        Try
+            ' 最初に開くフォルダは渡さない（ネットワークの場所を、開く前に UI スレッドで待たないように）
+            picked = FolderPicker.Pick(FindForm(), "起動時のフォルダを選ぶ", Nothing)
+        Catch ex As Exception When TypeOf ex Is COMException OrElse TypeOf ex Is InvalidCastException
+            AppServices.Log.Write(LogLevel.Warning, "フォルダを選ぶ画面を出せなかった", ex)
+            ShowError("フォルダを選ぶ画面を出せませんでした。パスを入力してください。", StartupFolderTextBox)
+            Return
+        End Try
+        If picked IsNot Nothing Then StartupFolderTextBox.Text = picked
+    End Sub
+
+    ''' <summary>Markdown の拡張子を、既定の一覧に戻す（適用したときに効く）。</summary>
+    Private Sub ResetExtensionsButton_Click(sender As Object, e As EventArgs) Handles ResetExtensionsButton.Click
+        ExtensionsTextBox.Text = String.Join(" ", New GeneralSettings().MarkdownExtensions)
+    End Sub
+
+    Private Sub Changed(sender As Object, e As EventArgs) Handles StartupFolderTextBox.TextChanged, ReuseViewerCheckBox.CheckedChanged, ExtensionsTextBox.TextChanged,
+                                                                  LogLevelComboBox.SelectedIndexChanged
+        If _loading Then Return
+        RaiseEvent DirtyChanged(Me, EventArgs.Empty)
+    End Sub
+
+End Class

@@ -54,6 +54,18 @@ Namespace Settings
         Public Property Unknown As IDictionary(Of String, JToken)
 
         ''' <summary>
+        ''' 引数なしで起動したとき・新しいウィンドウ（<c>--new-window</c>）で開くフォルダ（02 §1・§10 の起動時のフォルダ。M3-41）。固定のフォルダ
+        ''' （<see cref="GeneralSettings.StartupFolder"/>）があればそれ、なければ前回のフォルダ（<see cref="ExplorerSettings.LastFolder"/>）。どちらもなければ Nothing
+        ''' （%USERPROFILE%）。
+        ''' </summary>
+        <JsonIgnore>
+        Public ReadOnly Property InitialFolder As String
+            Get
+                Return If(General.StartupFolder, Explorer.LastFolder)
+            End Get
+        End Property
+
+        ''' <summary>
         ''' 読み込んだ後に、値を使える形にそろえる（null と書かれた項目を既定値に戻す、リストの空の要素を除くなど）。
         ''' 手で編集されたファイルでも、使う所で NullReferenceException にならないようにするため。項目を足したら、ここでそろえる。
         ''' </summary>
@@ -178,15 +190,32 @@ Namespace Settings
         ''' </summary>
         Public Property ReuseViewerWindow As Boolean = True
 
+        ''' <summary>
+        ''' 起動時のフォルダ（固定。02 §10。M3-41）。Nothing なら前回のフォルダ（既定）。端末ごとの値（設定のインポートでは今の値を残す。02 §10）。
+        ''' </summary>
+        Public Property StartupFolder As String
+
+        ''' <summary>
+        ''' 設定の画面に入力した起動時のフォルダをそろえる（M3-41）。前後の空白と引用符を除き、区切りを「\」に、末尾の区切りを除いた形にする。空なら空の文字列。
+        ''' 絶対パスでない・<c>\\?\</c>・<c>\\.\</c> の形なら Nothing。フォルダがあるかは確かめない（起動のときに確かめる。つながっていない NAS の場所も指定できる）。
+        ''' </summary>
+        Public Shared Function NormalizeStartupFolder(text As String) As String
+            Dim path As String = If(text, "").Trim().Trim(""""c).Trim()
+            If path.Length = 0 Then Return ""
+            If path.StartsWith("\\?\", StringComparison.Ordinal) OrElse path.StartsWith("\\.\", StringComparison.Ordinal) Then Return Nothing
+            Return FileSystem.FolderPath.Normalize(path)
+        End Function
+
         ''' <summary>この版が知らない項目（そのまま書き戻す）。</summary>
         <JsonExtensionData>
         Public Property Unknown As IDictionary(Of String, JToken)
 
         ''' <summary>
         ''' 拡張子を小文字・先頭に「.」の形にそろえ、空の要素と重複を除く。すべて空なら既定値に戻す。
-        ''' ログの詳細度は Info と Debug だけを使う（それ以外なら Info）。
+        ''' ログの詳細度は Info と Debug だけを使う（それ以外なら Info）。起動時のフォルダは、空なら前回のフォルダ（Nothing）。
         ''' </summary>
         Public Sub Normalize()
+            If String.IsNullOrWhiteSpace(StartupFolder) Then StartupFolder = Nothing
             MarkdownExtensions = ExtensionLists.Normalize(MarkdownExtensions, New GeneralSettings().MarkdownExtensions)
             If LogLevel <> LogLevel.Info AndAlso LogLevel <> LogLevel.Debug Then LogLevel = LogLevel.Info
         End Sub

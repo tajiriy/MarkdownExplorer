@@ -445,11 +445,14 @@ Public Class HostForm
         End Select
     End Sub
 
-    ''' <summary>起動時のフォルダ（前回のフォルダ）のエクスプローラを開き、検索ボックスにフォーカスを置いて候補を出す（02 §1・§3.1、M1-25a・M1-87）。</summary>
+    ''' <summary>
+    ''' 起動時のフォルダ（固定のフォルダか前回のフォルダ。02 §10、M3-41）のエクスプローラを開き、検索ボックスにフォーカスを置いて候補を出す
+    ''' （02 §1・§3.1、M1-25a・M1-87）。
+    ''' </summary>
     Private Sub OpenStartupExplorer()
         If _closingWindows OrElse IsDisposed Then Return
         Try
-            OpenWindow(New ExplorerForm() With {.InitialFolder = AppServices.Settings.Explorer.LastFolder, .FocusSearchOnStart = True})
+            OpenWindow(New ExplorerForm() With {.InitialFolder = AppServices.Settings.InitialFolder, .FocusSearchOnStart = True})
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Error, "エクスプローラウィンドウを開けなかった", ex)
             Dim logFolder As String = If(AppServices.Paths Is Nothing, Nothing, AppServices.Paths.LogsFolder)

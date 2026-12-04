@@ -212,6 +212,13 @@
       <DependentUpon>ExternalAppsSettingsPage.vb</DependentUpon>
       <SubType>UserControl</SubType>
     </Compile>
+    <Compile Include="UI\Settings\GeneralSettingsPage.vb">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Include="UI\Settings\GeneralSettingsPage.Designer.vb">
+      <DependentUpon>GeneralSettingsPage.vb</DependentUpon>
+      <SubType>UserControl</SubType>
+    </Compile>
     <Compile Include="UI\Settings\PreviewSettingsPage.vb">
       <SubType>UserControl</SubType>
     </Compile>
@@ -296,6 +303,9 @@
     </EmbeddedResource>
     <EmbeddedResource Include="UI\Settings\ExternalAppsSettingsPage.resx">
       <DependentUpon>ExternalAppsSettingsPage.vb</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="UI\Settings\GeneralSettingsPage.resx">
+      <DependentUpon>GeneralSettingsPage.vb</DependentUpon>
     </EmbeddedResource>
     <EmbeddedResource Include="UI\Settings\PreviewSettingsPage.resx">
       <DependentUpon>PreviewSettingsPage.vb</DependentUpon>

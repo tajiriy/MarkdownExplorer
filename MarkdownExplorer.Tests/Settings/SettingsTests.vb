@@ -185,6 +185,30 @@ Public Class SettingsTests
         Assert.ThrowsExactly(Of ArgumentNullException)(Function() ExtensionLists.Parse("x", Nothing))
     End Sub
 
+    ''' <summary>
+    ''' 起動時のフォルダ（02 §10。M3-41）: 既定は前回のフォルダ（StartupFolder は Nothing）。固定のフォルダがあればそれを開く。空・空白は前回のフォルダ。
+    ''' 設定の画面の入力は、前後の空白と引用符を除き、末尾の区切りを除いた形にそろえ、絶対パスでない・\\?\ の形は使えない。
+    ''' </summary>
+    <TestMethod>
+    Public Sub StartupFolderRoundTrip()
+        Dim settings As New AppSettings()
+        Assert.IsNull(settings.General.StartupFolder)
+        Assert.IsNull(settings.InitialFolder)
+        settings.Explorer.LastFolder = "D:\last"
+        Assert.AreEqual("D:\last", settings.InitialFolder, "前回のフォルダ")
+        settings.General.StartupFolder = "D:\fixed"
+        Assert.AreEqual("D:\fixed", settings.InitialFolder, "固定のフォルダ")
+        Dim loaded As AppSettings = SettingsSerializer.Deserialize(SettingsSerializer.Serialize(settings))
+        Assert.AreEqual("D:\fixed", loaded.General.StartupFolder)
+        Assert.IsNull(SettingsSerializer.Deserialize("{""General"": {""StartupFolder"": ""  ""}}").General.StartupFolder, "空白は前回のフォルダ")
+        Assert.AreEqual("", GeneralSettings.NormalizeStartupFolder(" "))
+        Assert.AreEqual("D:\work", GeneralSettings.NormalizeStartupFolder(" ""D:\work\"" "))
+        Assert.AreEqual("C:\", GeneralSettings.NormalizeStartupFolder("C:"))
+        Assert.AreEqual("\\server\share\docs", GeneralSettings.NormalizeStartupFolder("\\server\share\docs\"))
+        Assert.IsNull(GeneralSettings.NormalizeStartupFolder("work"))
+        Assert.IsNull(GeneralSettings.NormalizeStartupFolder("\\?\D:\work"))
+    End Sub
+
     ''' <summary>記録しない場所（02 §4.5。M3-37）: 既定は空。書いて読み戻せ、null は空のリストに、空の要素は除く。</summary>
     <TestMethod>
     Public Sub ExcludedLocationsRoundTrip()
