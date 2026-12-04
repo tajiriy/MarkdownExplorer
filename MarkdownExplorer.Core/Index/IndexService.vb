@@ -181,6 +181,12 @@ Namespace Index
         Public Event RootsConfigured As EventHandler
 
         ''' <summary>
+        ''' 現れたフォルダの配下をスキャンし終えた（引数はそのフォルダのパス。索引の表記。作業のスレッドから起こす）。配下の項目は、変更の知らせ（<see cref="ChangeJournal.Touched"/>）
+        ''' では届かないので、本文索引はこれでそのフォルダの配下を当て直す（M3-50）。
+        ''' </summary>
+        Public Event FolderScanned As Action(Of String)
+
+        ''' <summary>
         ''' 索引の設定を差し替えた（<see cref="ApplySettings"/>。作業のスレッドから起こす）。ウィンドウはサイドバー・ステータスバーを作り直し、検索結果を
         ''' 出していれば検索し直す（04 §4.6）。
         ''' </summary>
@@ -1268,6 +1274,13 @@ Namespace Index
             End SyncLock
             Dim result As RootScanResult = NewScanner().ScanFolder(Store, root, rootFolder, folder.Path, folder.Children, _cancel.Token)
             If result.TimedOut Then _monitor.MarkUnavailable(root, RootConnectionState.Disconnected, result.RootError)
+            ' 配下で足した・消した項目は、変更の知らせにならない。本文索引などに、そのフォルダの配下を当て直してもらう（途中で終わったときも、足した分はある）
+            Try
+                ' 変更の知らせ（ChangeJournal.Touched）と同じ表記にそろえる
+                RaiseEvent FolderScanned(If(FolderPath.Normalize(folder.Path), folder.Path))
+            Catch ex As Exception
+                _log.Write(LogLevel.Error, "フォルダをスキャンし終えた知らせを受けた側が失敗した: " & folder.Path, ex)
+            End Try
         End Sub
 
         Private Function NewScanner() As RootScanner

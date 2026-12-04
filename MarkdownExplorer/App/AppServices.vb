@@ -307,6 +307,8 @@ Friend NotInheritable Class AppServices
                     ' ルートを決める前（起動の途中・読み込むだけの起動・索引の更新を止めた起動）は、突き合わせない（取り込み済みの文書を消さないように）。
                     ' ルートを決めたら突き合わせる（M3-49）。決めた後に始めたときは、下の依頼で突き合わせる
                     AddHandler service.RootsConfigured, Sub(sender, e) fullText.RequestReconcile()
+                    ' 現れたフォルダの配下（変更の知らせが来ない）は、スキャンし終えたら、そのフォルダを当て直す（M3-50）
+                    AddHandler service.FolderScanned, Sub(folder) fullText.NotifyChanged(folder)
                     fullText.RequestReconcile()
                     ' 本文検索を待っているウィンドウに知らせる
                     OnFullTextProgressChanged(Nothing, EventArgs.Empty)

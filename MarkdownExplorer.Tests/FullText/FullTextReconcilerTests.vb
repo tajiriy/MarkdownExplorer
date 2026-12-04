@@ -188,6 +188,36 @@ Public Class FullTextReconcilerTests
     End Sub
 
     ''' <summary>
+    ''' フォルダの知らせ（現れたフォルダの配下をスキャンし終えた。M3-50）: 知らせたときの配下を写して当てる。最初の知らせの後に配下へ足された文書も、
+    ''' スキャンし終えたときの知らせで取り込む。
+    ''' </summary>
+    <TestMethod>
+    Public Sub FolderNotificationPicksUpItemsAddedLater()
+        Using store As New IndexStore(NewIndex())
+            Using service As New FullTextService(_database, store, AddressOf Target, Nothing, reconcileDelay:=TimeSpan.FromMilliseconds(50))
+                Dim applied As New SemaphoreSlim(0)
+                AddHandler service.Applied, Sub(sender, e) applied.Release()
+                ' フォルダが現れた（配下はまだ）
+                store.Submit(Sub(index)
+                                 Dim docs As Integer = index.FindPath("D:\docs")
+                                 index.Add(docs, "fresh", EntryFlags.Directory, OnRoot, 0, 0)
+                             End Sub).Wait()
+                service.NotifyChanged("D:\docs\fresh")
+                Assert.IsTrue(applied.Wait(TimeSpan.FromSeconds(10)))
+                Assert.AreEqual(0, service.Ingests.Count, "配下がまだないので、取り込むものはない")
+                ' 反映の後で、配下のスキャンが文書を足した（変更の知らせは来ない）。スキャンし終えたときのフォルダの知らせで取り込む
+                store.Submit(Sub(index)
+                                 Dim fresh As Integer = index.FindPath("D:\docs\fresh")
+                                 index.Add(fresh, "late.md", EntryFlags.None, OnRoot, 70, 700)
+                             End Sub).Wait()
+                service.NotifyChanged("D:\docs\fresh")
+                Assert.IsTrue(applied.Wait(TimeSpan.FromSeconds(10)))
+                CollectionAssert.AreEqual({"D:\docs\fresh\late.md"}, service.Ingests.Take(10).Select(Function(request) request.Path).ToArray())
+            End Using
+        End Using
+    End Sub
+
+    ''' <summary>
     ''' 本文索引が ON のルートが決まる前（起動の途中・読み込むだけの起動・索引の更新を止めた起動）は、突き合わせ・変更の当てをしない（写しが空になり、
     ''' 取り込み済みの文書をすべて消してしまうため。M3-49）。ルートが決まった後の依頼で突き合わせる。決まっていない対象は、検索ではすべての文書を対象にし、
     ''' 写し・当て方の計画には使えない。

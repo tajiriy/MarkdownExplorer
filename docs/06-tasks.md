@@ -574,7 +574,7 @@ M3 の区切りのレビュー（06 §1.2。milestone-reviewer・spec-reviewer�
 | ID | 作業（コミットの目的） | 完了条件 | 依存 | 状態 |
 |---|---|---|---|---|
 | M3-49 | 本文索引の突き合わせ・変更の当てを、名前索引がルートを決めた後に限る（milestone-reviewer の重大。ルートを決める前は本文索引のルートの集まりが空になり、.md から起動して Ctrl+P を押したとき・索引の更新を止めた起動で、取り込み済みの文書をすべて消していた） | テスト。アプリで、.md から起動して Ctrl+P を押しても本文索引の文書が消えず、エクスプローラウィンドウを開いてルートを決めたら突き合わせる（確かめた: `FullTextReconcilerTests.WaitsForRootsBeforeReconciling`、`IndexServiceTests` の読み込むだけ・止めた起動・止めた状態を外すとき。アプリで、Ctrl+P の後 5 秒待っても突き合わせず本文索引の 3 件が残り、Ctrl+Shift+O でルートを決めてから突き合わせ、消すは 0。07 §1 #246） | M3-03a | 2026-12-05 |
-| M3-50 | フォルダ単位のスキャン（新しく現れたフォルダの配下。`ScanFolder`）で足した項目を、本文索引に知らせる（milestone-reviewer の中。反映の待ち時間より配下のスキャンが遅いと、次にルートをスキャンするまで取り込まれなかった） | テスト（配下のスキャンが反映の待ち時間より遅くても、すべて取り込む） | M3-03 | |
+| M3-50 | フォルダ単位のスキャン（新しく現れたフォルダの配下。`ScanFolder`）で足した項目を、本文索引に知らせる（milestone-reviewer の中。反映の待ち時間より配下のスキャンが遅いと、次にルートをスキャンするまで取り込まれなかった） | テスト（配下のスキャンが反映の待ち時間より遅くても、すべて取り込む）（確かめた: `IndexServiceTests.AppliesChangesWhileRunning` で、現れたフォルダの配下をスキャンし終えたら `FolderScanned` でそのフォルダを知らせる。`FullTextReconcilerTests.FolderNotificationPicksUpItemsAddedLater` で、最初の知らせの後に配下へ足された文書も、スキャンし終えたときのフォルダの知らせで取り込む） | M3-03 | 2026-12-05 |
 | M3-51 | 使っている間に本文索引が壊れている（SQLITE_CORRUPT・SQLITE_NOTADB）と分かったら、その起動で 1 回だけ作り直す（milestone-reviewer・spec-reviewer の中。M3-02 に書いた経路がなかった） | テスト | M3-11 | |
 | M3-52 | Markdown の右クリックに「関連付けられたアプリで開く」を足す（milestone-reviewer の中。02 §5.3 にあるのに、OS のメニューの「開く」はビューワに回していて、既定のアプリで開く手段がなかった） | アプリで項目が出る（押すとユーザーのアプリが開くので、押す確認は 07 §3） | M3-26 | |
 | M3-53 | 正規表現の名前検索で、選択（`a\|b`）の枝ごとの文字列でも候補を絞る（milestone-reviewer の中。Release の `NameSearchMeetsTarget` が `re:report_(notes\|data)_\d+` で 71〜76 ms と目標の 70 ms を超え、`.\build.ps1 Release` と release.ps1 が通らない） | `.\build.ps1 Release` が通る | M3-34 | |

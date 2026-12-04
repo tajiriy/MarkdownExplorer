@@ -187,9 +187,12 @@ Public Class IndexServiceTests
             watcher.RaiseCreated("C:\data\live.md")
             Assert.IsTrue(Fixture.Eventually(Function() fixture.Has("C:\data\live.md")))
 
+            Dim scanned As New Concurrent.ConcurrentQueue(Of String)()
+            AddHandler fixture.Service.FolderScanned, Sub(path) scanned.Enqueue(path)
             fixture.Tree.AddFile("C:\data\fresh\inner\x.md", 9)
             watcher.RaiseCreated("C:\data\fresh")
             Assert.IsTrue(Fixture.Eventually(Function() fixture.Has("C:\data\fresh\inner\x.md")), "現れたフォルダの配下をスキャンする")
+            Assert.IsTrue(Fixture.Eventually(Function() scanned.Contains("C:\data\fresh")), "スキャンし終えたフォルダを知らせる（本文索引が配下を当て直す。M3-50）")
 
             fixture.Tree.AddFile("C:\data\silent.md", 10)
             watcher.RaiseOverflow()
