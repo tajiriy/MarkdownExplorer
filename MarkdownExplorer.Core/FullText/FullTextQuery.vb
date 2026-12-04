@@ -1,0 +1,128 @@
+﻿Imports System.Text
+Imports MarkdownExplorer.Core.Search
+
+Namespace FullText
+
+    ''' <summary>
+    ''' 本文検索のクエリ（02 §3.4・§3.9。M3-04）。名前検索と同じ解析（<see cref="SearchQuery"/>。AND・OR・除外・<c>"語句"</c>）を、本文索引の検索の形にする。
+    '''
+    ''' - 語はすべて文字として扱う（ワイルドカード・正規表現は非対応なので、<c>*</c>・<c>?</c>・<c>ext:</c>・<c>re:</c> も文字）。NFKC 正規化だけをかける
+    '''   （本文と同じ。英字の大文字小文字は trigram が区別しない）。
+    ''' - 3 文字以上の語は FTS5 の <c>MATCH</c>（語は引用し、<c>"</c> は 2 つにする）。1〜2 文字の語は <see cref="ShortTerms"/> に分け、M3-05 で <c>LIKE</c> にする。
+    ''' - 除外の語は本文に当てる（<c>NOT</c>）。区切り文字を含む除外の語だけは、パスに当てる（<see cref="ExcludedPaths"/>。04 §6）。OR の中の除外は扱わない
+    '''   （本文検索では使い道が少なく、FTS5 の式にしにくいため。<see cref="DroppedTerms"/> に入れる）。
+    ''' - 区切り文字だけの除外の語（<c>!\</c>・<c>!/</c>）は扱わない（すべての文書を除いてしまい、入力の途中で結果が消えるため。<see cref="DroppedTerms"/>）。
+    ''' - 語の長さは Unicode の文字（コードポイント）で数える（trigram と同じ。サロゲートペアの絵文字は 1 文字）。
+    ''' - 除外でない語が 1 つもなければ（除外の語だけ・語が空）、語が残らないとき（02 §3.1）と同じに扱う（<see cref="IsVacuous"/>）。
+    ''' </summary>
+    Public NotInheritable Class FullTextQuery
+
+        ''' <summary>trigram の索引で探せる語の長さの下限。</summary>
+        Public Const MinMatchLength As Integer = 3
+
+        Private Sub New()
+        End Sub
+
+        ''' <summary>
+        ''' AND でつなぐまとまり（それぞれ、OR でつなぐ語。除外でない語だけ）。
+        ''' </summary>
+        Public ReadOnly Property Groups As New List(Of List(Of String))()
+
+        ''' <summary>本文に当てる除外の語（NFKC 済み）。</summary>
+        Public ReadOnly Property ExcludedTerms As New List(Of String)()
+
+        ''' <summary>パスに当てる除外の語（区切り文字を含む。NFKC 済み）。</summary>
+        Public ReadOnly Property ExcludedPaths As New List(Of String)()
+
+        ''' <summary>扱わなかった語（OR の中の除外など）。</summary>
+        Public ReadOnly Property DroppedTerms As New List(Of String)()
+
+        ''' <summary>除外でない語がない（検索しない）。</summary>
+        Public ReadOnly Property IsVacuous As Boolean
+            Get
+                Return Groups.Count = 0
+            End Get
+        End Property
+
+        ''' <summary>1〜2 文字の語（M3-05 で LIKE にする）。</summary>
+        Public ReadOnly Property ShortTerms As IEnumerable(Of String)
+            Get
+                Return Groups.SelectMany(Function(group) group).Concat(ExcludedTerms).Where(Function(term) CharCount(term) < MinMatchLength)
+            End Get
+        End Property
+
+        ''' <summary>強調する語（除外でない語。開いたときの強調・抜粋の強調に使う。02 §3.9）。</summary>
+        Public ReadOnly Property HighlightTerms As IEnumerable(Of String)
+            Get
+                Return Groups.SelectMany(Function(group) group).Distinct(StringComparer.OrdinalIgnoreCase)
+            End Get
+        End Property
+
+        ''' <summary>text を本文検索のクエリにする。</summary>
+        Public Shared Function Parse(text As String) As FullTextQuery
+            Dim result As New FullTextQuery()
+            Dim query As SearchQuery = SearchQuery.Parse(text)
+            For Each group As QueryGroup In query.Groups
+                Dim alternatives As New List(Of String)()
+                For Each term As QueryTerm In group.Alternatives
+                    Dim normalized As String = term.Text.Normalize(NormalizationForm.FormKC)
+                    If normalized.Length = 0 Then Continue For
+                    If term.Negated Then
+                        If group.Alternatives.Count > 1 Then
+                            result.DroppedTerms.Add(normalized)
+                        ElseIf term.Kind = TermKind.Path OrElse (term.Kind = TermKind.Wildcard AndAlso term.AgainstPath) Then
+                            If normalized.Trim("\"c, "/"c).Length = 0 Then
+                                result.DroppedTerms.Add(normalized)
+                            Else
+                                result.ExcludedPaths.Add(normalized)
+                            End If
+                        Else
+                            result.ExcludedTerms.Add(normalized)
+                        End If
+                    Else
+                        alternatives.Add(normalized)
+                    End If
+                Next
+                If alternatives.Count > 0 Then result.Groups.Add(alternatives)
+            Next
+            Return result
+        End Function
+
+        ''' <summary>
+        ''' FTS5 の MATCH の式（3 文字以上の語だけ。なければ Nothing）。まとまりのうち、どれかの語が 2 文字以下のまとまりは入れない（M3-05 で LIKE にする）。
+        ''' </summary>
+        Public Function MatchExpression() As String
+            Dim parts As New List(Of String)()
+            For Each group As List(Of String) In Groups
+                If group.Any(Function(term) CharCount(term) < MinMatchLength) Then Continue For
+                If group.Count = 1 Then
+                    parts.Add(Phrase(group(0)))
+                Else
+                    parts.Add("(" & String.Join(" OR ", group.Select(AddressOf Phrase)) & ")")
+                End If
+            Next
+            If parts.Count = 0 Then Return Nothing
+            Dim expression As String = String.Join(" AND ", parts)
+            For Each term As String In ExcludedTerms.Where(Function(value) CharCount(value) >= MinMatchLength)
+                expression = "(" & expression & ") NOT " & Phrase(term)
+            Next
+            Return expression
+        End Function
+
+        ''' <summary>文字の数（コードポイント。サロゲートペアは 1 文字。trigram の数え方に合わせる）。</summary>
+        Friend Shared Function CharCount(term As String) As Integer
+            Dim count As Integer = term.Length
+            For i As Integer = 0 To term.Length - 2
+                If Char.IsSurrogatePair(term(i), term(i + 1)) Then count -= 1
+            Next
+            Return count
+        End Function
+
+        ''' <summary>語を FTS5 の語句にする（引用し、<c>"</c> は 2 つにする。対象の列は title と body）。</summary>
+        Private Shared Function Phrase(term As String) As String
+            Return """" & term.Replace("""", """""") & """"
+        End Function
+
+    End Class
+
+End Namespace
