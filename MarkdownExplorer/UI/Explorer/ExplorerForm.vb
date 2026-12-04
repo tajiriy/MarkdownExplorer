@@ -1615,7 +1615,8 @@ Public Class ExplorerForm
     ''' 見つからなければ索引から消して知らせる（02 §2.5 の「開けなかったとき」、M1-89a）。
     ''' 利用として数える（02 §4.3、M1-91）: ファイルは開けたらすぐ。フォルダは、検索結果からならすぐ、一覧からなら 3 秒表示してから。
     ''' </summary>
-    Private Async Sub OpenItem(fullPath As String, entry As FileEntry, Optional fromSearch As Boolean = False)
+    Private Async Sub OpenItem(fullPath As String, entry As FileEntry, Optional fromSearch As Boolean = False,
+                               Optional highlightTerms As IReadOnlyList(Of String) = Nothing)
         Dim action As OpenActionKind = OpenAction.For(entry, AppServices.Settings.General.MarkdownExtensions)
         Dim source As NavigationSource = If(fromSearch, NavigationSource.SearchResult, NavigationSource.List)
         If action = OpenActionKind.Navigate Then
@@ -1628,7 +1629,7 @@ Public Class ExplorerForm
         End If
         If action = OpenActionKind.OpenInViewer Then
             ' Markdown はビューワで開く（02 §5.3・§7。M2-39。見つからない・読めないときは、ビューワが知らせる）
-            OpenInViewer(fullPath, entry.Size)
+            OpenInViewer(fullPath, entry.Size, highlightTerms:=highlightTerms)
             Return
         End If
         Try
@@ -1651,12 +1652,13 @@ Public Class ExplorerForm
     ''' Markdown をビューワで開く（02 §7.3。M2-39。最後にアクティブだったビューワで開き、なければ新しく開く）。size（一覧・索引の大きさ）が 10MB を
     ''' 超えるときは、開く前に確かめる（02 §6.1）。開いたら利用として数える。
     ''' </summary>
-    Friend Sub OpenInViewer(path As String, size As Long, Optional newWindow As Boolean = False, Optional fragment As String = Nothing)
+    Friend Sub OpenInViewer(path As String, size As Long, Optional newWindow As Boolean = False, Optional fragment As String = Nothing,
+                            Optional highlightTerms As IReadOnlyList(Of String) = Nothing)
         If IsDisposed OrElse String.IsNullOrEmpty(path) Then Return
         If Not HostForm.ConfirmLargeDocument(Me, path, size) OrElse IsDisposed Then Return
         Dim host As HostForm = My.Application.Host
         If host Is Nothing Then Return
-        host.OpenViewer(path, newWindow, fragment)
+        host.OpenViewer(path, newWindow, fragment, highlightTerms)
         AppServices.RecordUsage(path, False)
     End Sub
 

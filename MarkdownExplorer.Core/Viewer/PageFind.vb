@@ -50,6 +50,19 @@ Namespace Viewer
             Return matches
         End Function
 
+        ''' <summary>
+        ''' 本文検索の語（02 §3.9 の「開いたとき」。M3-09）のどれかに一致する範囲（元の文字の位置）。語ごとの一致を位置の順に並べ、重なる・接する範囲を
+        ''' 1 つにまとめる（<c>仕様</c> と <c>仕様書</c> など。<c>&lt;mark&gt;</c> を入れ子にしないため）。件数はまとめた後に数え、<see cref="MaxMatches"/> まで。
+        ''' </summary>
+        Public Function FindAll(terms As IEnumerable(Of String)) As List(Of TextRange)
+            If terms Is Nothing Then Throw New ArgumentNullException(NameOf(terms))
+            Dim ranges As New List(Of TextRange)()
+            For Each term As String In terms.Distinct(StringComparer.Ordinal)
+                ranges.AddRange(Find(term))
+            Next
+            Return TermHighlighter.Merge(ranges, MaxMatches)
+        End Function
+
         ''' <summary>件数の表示（「3 / 12」。一致がなければ「見つかりません」。上限に達したら「3 / 5000+」）。index は 0 から。</summary>
         Public Shared Function Describe(index As Integer, count As Integer) As String
             If count <= 0 Then Return "見つかりません"

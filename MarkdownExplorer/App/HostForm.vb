@@ -160,19 +160,21 @@ Public Class HostForm
     ''' ビューワがない・newWindow のとき・ウィンドウを使い回さない設定（M2-50a）のときは、新しいビューワを開く。fragment は文書の中の見出し（リンクの <c>#</c> の後。M2-40）。開けなかったら記録して
     ''' 知らせる。大きい文書の確かめ（<see cref="ConfirmLargeDocument"/>）は、呼び出し側が行う。
     ''' </summary>
-    Friend Sub OpenViewer(path As String, Optional newWindow As Boolean = False, Optional fragment As String = Nothing)
+    Friend Sub OpenViewer(path As String, Optional newWindow As Boolean = False, Optional fragment As String = Nothing,
+                          Optional highlightTerms As IReadOnlyList(Of String) = Nothing)
         If _closingWindows OrElse IsDisposed OrElse String.IsNullOrEmpty(path) Then Return
         If Not AppServices.Settings.General.ReuseViewerWindow Then newWindow = True
         Dim viewer As ViewerForm = If(newWindow, Nothing, LastActive(Of ViewerForm)(Function(candidate) candidate.CanShowDocuments))
         If viewer IsNot Nothing Then
-            viewer.OpenDocument(path, fragment)
+            viewer.OpenDocument(path, fragment, highlightTerms)
             ShowInFront(viewer)
             Return
         End If
         Try
             ' ほかのビューワを開いていれば、その大きさを引き継いで少しずらして出す（重ならないように。M2-51）
             Dim placementSource As ViewerForm = LastActive(Of ViewerForm)(Function(candidate) True)
-            OpenWindow(New ViewerForm() With {.InitialDocument = path, .InitialFragment = fragment, .PlacementSource = placementSource})
+            OpenWindow(New ViewerForm() With {.InitialDocument = path, .InitialFragment = fragment, .InitialHighlightTerms = highlightTerms,
+                                              .PlacementSource = placementSource})
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Error, "ビューワを開けなかった: " & path, ex)
             Dim logFolder As String = If(AppServices.Paths Is Nothing, Nothing, AppServices.Paths.LogsFolder)

@@ -1053,7 +1053,9 @@ Partial Public Class ExplorerForm
         If row.Kind = SearchRowKind.Header Then Return
         If Not Await EnsureReachableAsync(row) Then Return
         Dim attributes As IO.FileAttributes = If(row.IsFolder, IO.FileAttributes.Directory, IO.FileAttributes.Normal)
-        OpenItem(row.FullPath, New FileEntry(row.Name, attributes, row.Size, row.LastWriteTimeUtc), fromSearch:=True)
+        ' 本文検索の結果から開いたら、ビューワで語を強調して最初の一致へ移る（02 §3.9。M3-09）
+        Dim terms As IReadOnlyList(Of String) = If(row.DocumentId > 0 AndAlso _shownFullTextQuery IsNot Nothing, _shownFullTextQuery.HighlightTerms.ToList(), Nothing)
+        OpenItem(row.FullPath, New FileEntry(row.Name, attributes, row.Size, row.LastWriteTimeUtc), fromSearch:=True, highlightTerms:=terms)
     End Sub
 
     ''' <summary>

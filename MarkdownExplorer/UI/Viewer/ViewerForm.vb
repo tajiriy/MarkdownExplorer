@@ -22,6 +22,9 @@ Public Class ViewerForm
     ''' <summary>最初に出す文書の中の見出し（リンクの # の後。開く前に設定する。M2-40）。</summary>
     Friend Property InitialFragment As String
 
+    ''' <summary>最初に出す文書で強調する本文検索の語（本文検索の結果から開いたとき。開く前に設定する。M3-09）。</summary>
+    Friend Property InitialHighlightTerms As IReadOnlyList(Of String)
+
     ''' <summary>このビューワを開いたときにアクティブだったビューワ（あれば、その大きさを引き継いで少しずらして出す。M2-51）。開く前にホストが設定する。</summary>
     Friend Property PlacementSource As Form
 
@@ -104,6 +107,7 @@ Public Class ViewerForm
         If Not String.IsNullOrEmpty(InitialDocument) Then
             _history.Navigate(InitialDocument)
             _pendingFragment = InitialFragment
+            _pendingBodyTerms = InitialHighlightTerms
             ' 本文の WebView2 を用意している間に、読み込みと変換を進めておく（04 §10、M2-57）
             _prefetchPath = InitialDocument
             _prefetch = PrepareAsync(InitialDocument, reloading:=False, Threading.CancellationToken.None)
@@ -116,10 +120,12 @@ Public Class ViewerForm
     ''' 文書を開く（02 §7.3。M2-39）。履歴に積み（今の文書と同じなら積まずに読み直す）、本文に出す。本文の WebView2 を用意する前なら、用意できたときに出す。
     ''' fragment は、描いた後にスクロールする見出し（リンクの # の後。M2-40）。UI スレッドで呼ぶ。
     ''' </summary>
-    Friend Sub OpenDocument(path As String, Optional fragment As String = Nothing)
+    Friend Sub OpenDocument(path As String, Optional fragment As String = Nothing, Optional highlightTerms As IReadOnlyList(Of String) = Nothing)
         If String.IsNullOrEmpty(path) OrElse IsDisposed Then Return
         _history.Navigate(path)
         _pendingFragment = fragment
+        ' 本文検索の結果から開いたなら、その語を強調する。ほかの開き方（リンク・ファイルパネル・Ctrl+P）では強調を消す（02 §3.9。M3-09）
+        _pendingBodyTerms = highlightTerms
         ShowCurrent()
     End Sub
 
@@ -130,6 +136,9 @@ Public Class ViewerForm
         If path Is Nothing OrElse Not _viewerReady Then Return
         Dim fragment As String = _pendingFragment
         _pendingFragment = Nothing
+        ' 本文検索の強調は、その語で開いた文書のときだけ（戻る・進むで別の文書を出したら消し、戻っても出し直さない。02 §3.9）
+        SetBodyTerms(_pendingBodyTerms)
+        _pendingBodyTerms = Nothing
         LoadDocument(path, fragment:=fragment)
     End Sub
 
@@ -315,6 +324,8 @@ Public Class ViewerForm
             ' 出せたので、時間切れの後の読み直しの印を外す（次に時間切れになったら、また 1 回読み直す）
             _recoveredPath = Nothing
             RefreshFind(reloading OrElse keepScroll)
+            ' 本文検索の語で強調する（開いたときは最初の一致へ。自動リロード・F5 で描き直したときは、同じ語で強調し直してスクロールは保つ。M3-09）
+            RefreshBodyHighlight(scroll:=Not (reloading OrElse keepScroll))
         Catch ex As OperationCanceledException
             ' 別の文書を開いた・案内を出した（この読み込みの結果は出さない）
         Catch ex As DocumentTooComplexException
@@ -470,6 +481,7 @@ Public Class ViewerForm
         StopWatchingDocument()
         _showingDocument = False
         RefreshFind(False)
+        RefreshBodyHighlight(scroll:=False)
     End Sub
 
     ''' <summary>
@@ -662,8 +674,9 @@ Public Class ViewerForm
             Case Keys.F11
                 Return AddressOf ToggleFocusMode
             Case Keys.Escape
-                ' ページ内検索を開いていれば閉じ、集中モードなら抜ける（どちらでもなければ何もしない）
+                ' 検索バー → 本文検索の強調 → 集中モードの順に、1 つずつ閉じる（どれでもなければ何もしない。02 §3.9）
                 If FindStrip.Visible Then Return AddressOf HideFind
+                If _bodyTerms IsNot Nothing AndAlso _bodyMatches.Count > 0 Then Return AddressOf ClearBodyHighlight
                 If _focusMode Then Return AddressOf ExitFocusMode
         End Select
         Return Nothing
@@ -909,7 +922,8 @@ Public Class ViewerForm
         _findMatches = New List(Of TextRange)()
         FindCountLabel.Text = ""
         FindStrip.Visible = False
-        If _page IsNot Nothing Then _page.ClearFind()
+        ' バーで照合していなければ、本文検索の強調が出ているので残す（M3-09）
+        If _page IsNot Nothing AndAlso _bodyTerms Is Nothing Then _page.ClearFind()
         If ViewerView.Visible Then ViewerView.Focus()
     End Sub
 
@@ -963,6 +977,12 @@ Public Class ViewerForm
     ''' </summary>
     Private Sub MoveFind(forward As Boolean)
         If IsDisposed OrElse Not _viewerReady Then Return
+        ' 本文検索の強調があり、検索バーでまだ照合していなければ、バーを出さずに本文検索の一致を巡る（02 §3.9。バーに打って照合を待っている間は、バーの検索。
+        ' 一致がない〔語が見つからない・本文がない〕ときは、いつもどおりバーを出す）
+        If _bodyTerms IsNot Nothing AndAlso _bodyMatches.Count > 0 AndAlso Not (FindStrip.Visible AndAlso FindTimer.Enabled) Then
+            MoveBodyMatch(forward)
+            Return
+        End If
         If Not FindStrip.Visible Then
             ShowFind()
             Return
@@ -991,10 +1011,13 @@ Public Class ViewerForm
             Dim query As String = FindBox.Text
             If String.IsNullOrWhiteSpace(query) Then
                 _findMatches = New List(Of TextRange)()
-                _page.ClearFind()
+                ' 空白だけの語は照合しない（本文検索の強調が出ていれば残す）
+                If _bodyTerms Is Nothing Then _page.ClearFind()
                 FindCountLabel.Text = ""
                 Return
             End If
+            ' バーで 1 文字以上を照合したら、本文検索の強調はやめてバーの検索に替える（02 §3.9）
+            If _bodyTerms IsNot Nothing Then ClearBodyHighlight()
             If Not _showingDocument Then
                 ' 知らせを出している（本文がない）
                 _findMatches = New List(Of TextRange)()
@@ -1043,7 +1066,9 @@ Public Class ViewerForm
             Dim find As PageFind = Await Task.Run(Function() New PageFind(text.Text, text.Sequence, normalizer))
             If IsDisposed OrElse _page Is Nothing OrElse find.Sequence <> _page.Sequence Then Return
             _find = find
-            If FindStrip.Visible Then RunFind(_findPendingScroll, _findPendingKeep)
+            ' 検索バーに語があれば照合し直す（空のバーで照合し直すと、本文検索の強調を消してしまう）。本文検索の強調を待っていれば付ける（M3-09）
+            If FindStrip.Visible AndAlso FindBox.Text.Trim().Length > 0 Then RunFind(_findPendingScroll, _findPendingKeep)
+            If _bodyPending AndAlso _bodyTerms IsNot Nothing Then ApplyBodyHighlight()
         Catch ex As Exception
             ' 想定外（記録する。Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Error, "ビューワ: ページ内検索の本文を用意できなかった", ex)
@@ -1061,6 +1086,134 @@ Public Class ViewerForm
         If Not FindStrip.Visible OrElse FindBox.Text.Trim().Length = 0 Then Return
         FindCountLabel.Text = ""
         RunFind(scroll:=False, keepIndex:=sameDocument)
+    End Sub
+
+    ' ---- 本文検索から開いたときの強調（02 §3.9 の「開いたとき」。M3-09） ----
+
+    ''' <summary>次に出す文書で強調する本文検索の語（OpenDocument で受け、ShowCurrent で今の語にする）。</summary>
+    Private _pendingBodyTerms As IReadOnlyList(Of String)
+
+    ''' <summary>今の文書で強調している本文検索の語（強調していなければ Nothing）。</summary>
+    Private _bodyTerms As String()
+
+    ''' <summary>本文検索の語の一致の範囲（重なる・接するものはまとめた後）と、今の一致の番号（0 から）。</summary>
+    Private _bodyMatches As New List(Of TextRange)()
+    Private _bodyIndex As Integer
+
+    ''' <summary>本文の文字を待って、本文検索の強調を付けようとしている（届いたら付ける）と、そのときに最初の一致へスクロールするか。</summary>
+    Private _bodyPending As Boolean
+    Private _bodyPendingScroll As Boolean
+
+    ''' <summary>強調を付け始めた回数（古い照合の結果は出さない）。</summary>
+    Private _bodyVersion As Integer
+
+    ''' <summary>ステータスバーの本文検索の知らせの頭（この知らせのときだけ、消すときに消す）。</summary>
+    Private Const BodyNoticePrefix As String = "本文検索の"
+
+    ''' <summary>今の文書で強調する本文検索の語を決める（Nothing・空なら強調しない）。語が替わったら、前の強調の知らせを消す。</summary>
+    Private Sub SetBodyTerms(terms As IReadOnlyList(Of String))
+        Dim cleaned As String() = If(terms Is Nothing, Array.Empty(Of String)(), terms.Where(Function(term) Not String.IsNullOrWhiteSpace(term)).ToArray())
+        _bodyVersion += 1
+        _bodyMatches = New List(Of TextRange)()
+        _bodyIndex = 0
+        _bodyPending = False
+        _bodyTerms = If(cleaned.Length = 0, Nothing, cleaned)
+        If _bodyTerms IsNot Nothing Then
+            ' 本文検索から開いたときは、検索バーを閉じて本文検索の強調にする（02 §3.9）。前に打った語も消す（Ctrl+F でバーを出しただけで、本文検索の
+            ' 強調がバーの検索に替わらないように）
+            If FindStrip.Visible Then
+                _findVersion += 1
+                _findMatches = New List(Of TextRange)()
+                FindCountLabel.Text = ""
+                FindStrip.Visible = False
+            End If
+            FindBox.Text = ""
+            FindTimer.Stop()
+        End If
+        ClearBodyNotice()
+    End Sub
+
+    ''' <summary>
+    ''' 描いた文書に、本文検索の語の強調を付け直す（本文の文字がまだなら頼み、届いたら付ける）。scroll は、最初の一致へスクロールするか（開いたとき）。
+    ''' </summary>
+    Private Sub RefreshBodyHighlight(scroll As Boolean)
+        _bodyMatches = New List(Of TextRange)()
+        If _bodyTerms Is Nothing Then Return
+        If Not _showingDocument Then
+            ' 知らせを出している（本文がない）。語は残し、次に描いたときに付ける（前の一致の知らせは消す）
+            _bodyPending = False
+            ClearBodyNotice()
+            Return
+        End If
+        _bodyPending = True
+        _bodyPendingScroll = scroll
+        ApplyBodyHighlight()
+    End Sub
+
+    ''' <summary>本文検索の語の一致を、UI スレッドの外で集めてまとめ、ページで強調する（一致がなければ知らせる）。</summary>
+    Private Async Sub ApplyBodyHighlight()
+        _bodyVersion += 1
+        Dim version As Integer = _bodyVersion
+        Try
+            If IsDisposed OrElse _page Is Nothing OrElse Not _viewerReady OrElse _bodyTerms Is Nothing Then Return
+            Dim terms As String() = _bodyTerms
+            Dim find As PageFind = _find
+            If find Is Nothing OrElse find.Sequence <> _page.Sequence Then
+                ' 本文の文字を頼む（届いたら OnFindText から付け直す）
+                _find = Nothing
+                _findWaiting = _page.Sequence
+                _page.RequestFindText()
+                Return
+            End If
+            _bodyPending = False
+            Dim scroll As Boolean = _bodyPendingScroll
+            Dim matches As List(Of TextRange) = Await Task.Run(Function() find.FindAll(terms))
+            If IsDisposed OrElse version <> _bodyVersion OrElse _find IsNot find OrElse _bodyTerms IsNot terms Then Return
+            ' 描き直し（scroll しない）なら、今の一致の番号を保つ
+            _bodyIndex = If(scroll, 0, Math.Max(0, Math.Min(_bodyIndex, matches.Count - 1)))
+            _bodyMatches = matches
+            If matches.Count = 0 Then
+                ' 取り込んだ後に書き換わった・表示されない所にだけある（リンクの URL など）。先頭のまま知らせる
+                _page.ClearFind()
+                MessageLabel.Text = BodyNoticePrefix & "語が、表示した文書に見つかりません"
+                Return
+            End If
+            _page.ShowFindHits(find.Sequence, find.TextLength, matches, _bodyIndex, scroll)
+            MessageLabel.Text = BodyMatchText()
+        Catch ex As Exception
+            ' 想定外（記録する。Async Sub の外へ出さない）
+            AppServices.Log.Write(LogLevel.Error, "ビューワ: 本文検索の語を強調できなかった", ex)
+        End Try
+    End Sub
+
+    ''' <summary>本文検索の次（forward が False なら前）の一致へ移る（F3・Shift+F3。最後の次は最初に戻る）。</summary>
+    Private Sub MoveBodyMatch(forward As Boolean)
+        Dim count As Integer = _bodyMatches.Count
+        If count = 0 OrElse _find Is Nothing OrElse _page Is Nothing Then Return
+        _bodyIndex = (_bodyIndex + If(forward, 1, -1) + count) Mod count
+        _page.MoveFind(_find.Sequence, _bodyIndex)
+        MessageLabel.Text = BodyMatchText()
+    End Sub
+
+    ''' <summary>「本文検索の一致: m / n」（5,000 件を超えたら「m / 5000+」）。</summary>
+    Private Function BodyMatchText() As String
+        Return BodyNoticePrefix & "一致: " & PageFind.Describe(_bodyIndex, _bodyMatches.Count)
+    End Function
+
+    ''' <summary>本文検索の強調をやめる（Esc・検索バーで照合したとき）。</summary>
+    Private Sub ClearBodyHighlight()
+        If _bodyTerms Is Nothing Then Return
+        _bodyTerms = Nothing
+        _bodyVersion += 1
+        _bodyMatches = New List(Of TextRange)()
+        _bodyPending = False
+        If _page IsNot Nothing Then _page.ClearFind()
+        ClearBodyNotice()
+    End Sub
+
+    ''' <summary>ステータスバーの知らせが本文検索のものなら消す。</summary>
+    Private Sub ClearBodyNotice()
+        If MessageLabel.Text.StartsWith(BodyNoticePrefix, StringComparison.Ordinal) Then MessageLabel.Text = ""
     End Sub
 
     ' ---- 配色（03 §2 の [Theme]。M2-46b） ----
