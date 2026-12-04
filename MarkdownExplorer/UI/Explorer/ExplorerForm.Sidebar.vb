@@ -485,17 +485,6 @@ Partial Public Class ExplorerForm
         End If
     End Sub
 
-    ''' <summary>
-    ''' 一覧の項目をドラッグし始めた（サイドバーへドラッグしてピン留めする。02 §4.2、M1-93）。ファイルの一覧として渡し、許す操作はリンクだけにする
-    ''' （ほかのアプリへ落としても、コピー・移動はしない。ファイル操作は M3）。
-    ''' </summary>
-    Private Sub ItemList_ItemDrag(sender As Object, e As ItemDragEventArgs) Handles ItemList.ItemDrag
-        If e.Button <> MouseButtons.Left OrElse ItemList.SelectedIndices.Count = 0 Then Return
-        Dim paths As String() = SelectedItemsForPin().Select(Function(item) item.Item1).ToArray()
-        If paths.Length = 0 Then Return
-        ItemList.DoDragDrop(New DataObject(DataFormats.FileDrop, paths), DragDropEffects.Link)
-    End Sub
-
     ''' <summary>サイドバーの上をドラッグしている（ピン留めの節の上なら受ける）。</summary>
     Private Sub SidebarTree_DragOver(sender As Object, e As DragEventArgs) Handles SidebarTree.DragEnter, SidebarTree.DragOver
         e.Effect = DragDropEffects.None
@@ -688,6 +677,10 @@ Partial Public Class ExplorerForm
         Dim status As LocationStatus
         RelinkMenuItem.Visible = IsPinNode(node) AndAlso _locationStatuses.TryGetValue(DirectCast(node.Tag, SidebarEntry).Path, status) AndAlso status = LocationStatus.Missing
         UnpinMenuItem.Visible = IsPinNode(node)
+        ' ピンのエクスポート／インポートは、ピン留めの節のどこでも（02 §4.2。M3-46）
+        PinTransferMenuSeparator.Visible = inPins
+        ExportPinsMenuItem.Visible = inPins
+        ImportPinsMenuItem.Visible = inPins
         ShowMoveToGroupItems(node)
         ShowUsageMenuItems(inFrequent, inRecent, node)
     End Sub

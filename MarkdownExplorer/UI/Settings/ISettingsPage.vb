@@ -15,6 +15,12 @@ Friend Interface ISettingsPage
     ''' <summary>設定の今の値を、ページに入れる（開いたとき・適用した後。変更は捨てる）。</summary>
     Sub LoadFrom(settings As AppSettings)
 
+    ''' <summary>
+    ''' 取り込んだ設定（今の設定に、取り込む項目を重ねたもの。<see cref="Core.Settings.SettingsTransfer.Merge"/>）の値を、変更としてページに入れる（設定のインポート。
+    ''' まだ適用しない。読み込んだときの値は変えないので、変更ありになる。02 §10。M3-45）。取り込まない項目（端末ごとの値など）の入力は触らない。
+    ''' </summary>
+    Sub ImportFrom(settings As AppSettings)
+
     ''' <summary>変更を確かめる（入力の誤りがあれば知らせて False。設定には書かない）。</summary>
     Function ValidateChanges() As Boolean
 

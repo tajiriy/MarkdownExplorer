@@ -548,6 +548,24 @@ Namespace Index
         End Sub
 
         ''' <summary>
+        ''' 項目の表示用の名前が suffix で終わるか（大文字小文字は区別しない。文字列を作らずに名前プールを読む。本文索引の突き合わせで、Markdown の拡張子かを
+        ''' すべての項目について見るため。M3-03a）。
+        ''' </summary>
+        Public Function NameEndsWith(index As Integer, suffix As String) As Boolean
+            Check(index)
+            If String.IsNullOrEmpty(suffix) Then Return True
+            Dim length As Integer = _nameLength(index)
+            If length < suffix.Length Then Return False
+            Dim offset As Integer = _nameOffset(index) + length - suffix.Length
+            For i As Integer = 0 To suffix.Length - 1
+                Dim position As Integer = offset + i
+                Dim c As Char = _names.GetChunk(position >> NamePool.ChunkShift)(position And (NamePool.ChunkSize - 1))
+                If Char.ToUpperInvariant(c) <> Char.ToUpperInvariant(suffix(i)) Then Return False
+            Next
+            Return True
+        End Function
+
+        ''' <summary>
         ''' 項目の表示用の名前が「\」で終わるか（ドライブの直下 <c>C:\</c> のルート）。そうなら、子のパスとの間に「\」を足さない（<see cref="GetFullPath"/> と
         ''' 同じ規則）。名前に「\」は入らないので、ルートだけが当たる。検索用の名前では決めない（全角の <c>／</c>・<c>＼</c> が正規化で「\」になり、
         ''' <c>b／</c> というフォルダの子のパスから区切りが抜けるため。M1-66）。

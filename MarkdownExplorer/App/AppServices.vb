@@ -1,4 +1,5 @@
 ﻿Imports MarkdownExplorer.Core.FileSystem
+Imports MarkdownExplorer.Core.FullText
 Imports MarkdownExplorer.Core.Index
 Imports MarkdownExplorer.Core.Logging
 Imports MarkdownExplorer.Core.QuickAccess
@@ -19,6 +20,9 @@ Friend NotInheritable Class AppServices
     Private Shared _settingsStore As SettingsStore
     Private Shared _settings As New AppSettings()
     Private Shared _canSaveSettings As Boolean
+
+    ''' <summary>その起動で設定をどう保存してよいか（04 §11、M3-00c）。起動時の読み込みの結果で決める。</summary>
+    Private Shared _saveMode As SettingsSaveMode = SettingsSaveMode.Always
     Private Shared _index As IndexService
 
     ''' <summary>名前索引の始め方（04 §10、M2-57）。UI スレッドだけが読み書きする。</summary>
@@ -67,6 +71,12 @@ Friend NotInheritable Class AppServices
             Return LocationsHolder.Value
         End Get
     End Property
+
+    ''' <summary>
+    ''' フォルダに直近にバックグラウンドで届いたかの記録（右クリックメニューで、OS 標準のメニューを出してよいか。04 §14。M3-28）。アプリで 1 つを共有する
+    ''' （ほかのウィンドウで読み込んだフォルダも使う）。
+    ''' </summary>
+    Friend Shared ReadOnly Property Reachability As New Core.FileSystem.ReachabilityCache()
 
     ''' <summary>
     ''' プレビュー・ビューワの読み込みの関所（04 §14、M2-07）。場所（共有・ドライブ）ごとに 1 本ずつ、時間を区切って読む。アプリで 1 つを共有する
@@ -142,6 +152,8 @@ Friend NotInheritable Class AppServices
                                                                (DateTime.UtcNow - processStart).TotalMilliseconds))
                     End If
                     WarmUpSearch(service)
+                    ' 名前索引を読み込んだら、本文索引のサービスを始める（変更の知らせを受けるのに、名前索引が要る。M3-02）
+                    StartFullText(service)
                 End Sub
             If deferLoading Then
                 _index = service
@@ -230,6 +242,99 @@ Friend NotInheritable Class AppServices
             End Sub)
     End Sub
 
+    Private Shared _fullText As FullTextService
+
+    ''' <summary>本文索引のサービスを始められなかった（fulltext.db を開けない・作れない。この起動では本文索引を使わない。M3-08）。</summary>
+    Friend Shared ReadOnly Property FullTextFailed As Boolean
+        Get
+            Return Threading.Volatile.Read(_fullTextFailed) <> 0
+        End Get
+    End Property
+
+    Private Shared _fullTextFailed As Integer
+
+    ''' <summary>
+    ''' 本文索引のサービスを始めた・始められなかった・取り込みの進み具合が変わったかもしれない（作業のスレッドで起きる。ウィンドウは UI スレッドへ移して、
+    ''' ステータスバーの進捗と、本文検索の「作成中」の知らせを直す。M3-08）。
+    ''' </summary>
+    Friend Shared Event FullTextProgressChanged As EventHandler
+
+    Private Shared Sub OnFullTextProgressChanged(sender As Object, e As EventArgs)
+        RaiseEvent FullTextProgressChanged(Nothing, EventArgs.Empty)
+    End Sub
+
+    ''' <summary>本文索引のサービス（始める前・始められなかったときは Nothing。M3-02）。</summary>
+    Friend Shared ReadOnly Property FullText As FullTextService
+        Get
+            Return Threading.Volatile.Read(_fullText)
+        End Get
+    End Property
+
+    ''' <summary>
+    ''' 本文索引のサービスを始める（02 §3.9、04 §6。M3-02）。名前索引を読み込んだ後に 1 回だけ呼ぶ。fulltext.db を UI スレッドの外で開き（壊れている・版が違う
+    ''' ときは作り直す）、開けない・作れないときは記録して、その起動では本文索引を使わない。取り込む対象は、当てるたびに今の設定（Markdown の拡張子）と
+    ''' ルート（本文索引が ON のもの）で決める。
+    ''' </summary>
+    Private Shared Sub StartFullText(service As IndexService)
+        If Threading.Interlocked.Exchange(_fullTextStarted, 1) <> 0 Then Return
+        Dim store As IndexStore = service.Store
+        If store Is Nothing Then Return
+        Dim path As String = _paths.FullTextDatabaseFile
+        Task.Run(
+            Sub()
+                Try
+                    IO.Directory.CreateDirectory(IO.Path.GetDirectoryName(path))
+                    Dim database As New FullTextDatabase(path)
+                    Dim result As FullTextOpenResult = database.OpenOrRecreate()
+                    Select Case result.Status
+                        Case FullTextOpenStatus.Created
+                            Log.Write(LogLevel.Info, "fulltext.db を作った: " & path)
+                        Case FullTextOpenStatus.Opened
+                            Log.Write(LogLevel.Info, "fulltext.db を開いた: " & path)
+                        Case FullTextOpenStatus.Recreated
+                            Log.Write(LogLevel.Warning, "fulltext.db を使えなかったので作り直した（" & result.Reason & "）: " & path)
+                    End Select
+                    ' 取り込みで読むのは、プレビューとは別の関所を通す（取り込みで場所の順番を取って、プレビューを待たせないように。M3-03）
+                    Dim fullText As New FullTextService(database, store,
+                                                        Function() New FullTextTarget(Settings.General.MarkdownExtensions.ToArray(), service.GetFullTextRootIds()), Log,
+                                                        New FileAttributesReader(), New ReadGate(TimeSpan.FromSeconds(5)))
+                    Threading.Volatile.Write(_fullText, fullText)
+                    AddHandler fullText.ProgressChanged, AddressOf OnFullTextProgressChanged
+                    ' 名前索引と突き合わせる（起動時。fulltext.db を作り直したときも）。スキャンを終えたとき（スキャンで変わった項目は、変更の知らせが来ない）と、
+                    ' ルートの設定を変えたとき（本文索引の ON／OFF など）にも突き合わせる（M3-03a）
+                    AddHandler service.Progress, Sub(sender, e) If e.IsCompleted AndAlso e.Succeeded Then fullText.RequestReconcile()
+                    AddHandler service.ConfigurationChanged, Sub(sender, e) fullText.RequestReconcile()
+                    ' ルートを決める前（起動の途中・読み込むだけの起動・索引の更新を止めた起動）は、突き合わせない（取り込み済みの文書を消さないように）。
+                    ' ルートを決めたら突き合わせる（M3-49）。決めた後に始めたときは、下の依頼で突き合わせる
+                    AddHandler service.RootsConfigured, Sub(sender, e) fullText.RequestReconcile()
+                    ' 現れたフォルダの配下（変更の知らせが来ない）は、スキャンし終えたら、そのフォルダを当て直す（M3-50）
+                    AddHandler service.FolderScanned, Sub(folder) fullText.NotifyChanged(folder)
+                    fullText.RequestReconcile()
+                    ' 本文検索を待っているウィンドウに知らせる
+                    OnFullTextProgressChanged(Nothing, EventArgs.Empty)
+                    ' 開いている間に終わり始めていたら、ここで止める（Shutdown は、まだ書いていない _fullText を止められないため）
+                    If Threading.Volatile.Read(_shuttingDown) <> 0 Then
+                        Dim late As FullTextService = Threading.Interlocked.Exchange(_fullText, Nothing)
+                        If late IsNot Nothing Then late.Dispose()
+                    End If
+                Catch ex As Exception When TypeOf ex Is Data.Common.DbException OrElse TypeOf ex Is IO.IOException OrElse
+                                           TypeOf ex Is UnauthorizedAccessException OrElse TypeOf ex Is NotSupportedException
+                    Log.Write(LogLevel.Error, "fulltext.db を開けなかった。この起動では本文索引を使わない: " & path, ex)
+                    Threading.Volatile.Write(_fullTextFailed, 1)
+                    OnFullTextProgressChanged(Nothing, EventArgs.Empty)
+                Catch ex As Exception
+                    Log.Write(LogLevel.Error, "本文索引のサービスを始める途中で想定外のエラー。この起動では本文索引を使わない: " & path, ex)
+                    Threading.Volatile.Write(_fullTextFailed, 1)
+                    OnFullTextProgressChanged(Nothing, EventArgs.Empty)
+                End Try
+            End Sub)
+    End Sub
+
+    Private Shared _fullTextStarted As Integer
+
+    ''' <summary>終わり始めた（<see cref="Shutdown"/> を呼んだ）。</summary>
+    Private Shared _shuttingDown As Integer
+
     ''' <summary>クイックアクセスのデータベースを開いた結果（<see cref="StartQuickAccess"/>。M1-73a）。</summary>
     Friend NotInheritable Class QuickAccessStartup
 
@@ -294,12 +399,14 @@ Friend NotInheritable Class AppServices
         End If
         Dim path As String = _paths.AppDatabaseFile
         Dim backupsFolder As String = _paths.BackupsFolder
-        Threading.Volatile.Write(_quickAccess, Task.Run(Function() OpenAppDatabase(path, backupsFolder)))
+        ' 半減期は設定の値（02 §10。設定を読んだ後に呼ぶ。設定の画面で変えたら、動いている UsageStore に渡す。M3-36）
+        Dim halfLife As TimeSpan = Settings.QuickAccess.HalfLife
+        Threading.Volatile.Write(_quickAccess, Task.Run(Function() OpenAppDatabase(path, backupsFolder, halfLife)))
     End Sub
 
     Private Shared _quickAccessStarted As Integer
 
-    Private Shared Function OpenAppDatabase(path As String, backupsFolder As String) As QuickAccessStartup
+    Private Shared Function OpenAppDatabase(path As String, backupsFolder As String, halfLife As TimeSpan) As QuickAccessStartup
         Try
             IO.Directory.CreateDirectory(IO.Path.GetDirectoryName(path))
             Dim database As New AppDatabase(path)
@@ -313,9 +420,9 @@ Friend NotInheritable Class AppServices
                 Case AppDatabaseOpenStatus.Recovered
                     Log.Write(LogLevel.Warning, "app.db が壊れていたので退避し、空で作り直した: " & result.BrokenCopyPath, result.Error)
             End Select
-            ' 使わなくなった「よく使う」の行を消す（04 §11、M1-74。半減期の設定は 02 §10 の設定の画面で足す。今は既定の 14 日）。
+            ' 使わなくなった「よく使う」の行を消す（04 §11、M1-74。半減期は設定の値。短くしたら、古い記録はここで消える。02 §10）。
             ' 消せなくても、クイックアクセスは使える（記録して続ける）
-            Dim usage As New UsageStore(database)
+            Dim usage As New UsageStore(database, halfLife)
             Try
                 Dim pruned As Integer = usage.Prune()
                 If pruned > 0 Then Log.Write(LogLevel.Info, "使わなくなった「よく使う」の行を消した: " & pruned.ToString(Globalization.CultureInfo.InvariantCulture) & " 件")
@@ -352,22 +459,43 @@ Friend NotInheritable Class AppServices
         End Try
     End Function
 
+    ''' <summary>
+    ''' 本文の配色を、設定ウィンドウの外（ビューワの［配色］）で変えた（UI スレッドで起きる）。設定ウィンドウのビューワのページが、表示の値を合わせる
+    ''' （古い配色を書き戻さない。07 §1 #152。M3-39）。購読した側は、閉じるときに外す。
+    ''' </summary>
+    Friend Shared Event ViewerThemeChanged As EventHandler
+
+    ''' <summary>本文の配色を変えたことを知らせる（<see cref="ViewerThemeChanged"/>）。</summary>
+    Friend Shared Sub NotifyViewerThemeChanged()
+        RaiseEvent ViewerThemeChanged(Nothing, EventArgs.Empty)
+    End Sub
+
     ''' <summary>利用の記録を 1 本ずつ書く（データベースへの書き込みを重ねない）。</summary>
     Private Shared ReadOnly UsageGate As New Threading.SemaphoreSlim(1, 1)
 
     ''' <summary>
     ''' 利用（「よく使う」「最近使った」）を記録する（02 §4.3・§4.4、M1-91）。数えるかどうかは呼び出し側が決める（<see cref="UsagePolicy"/>）。
     ''' UI スレッドの外で、1 本ずつ書く（すぐ戻る）。パスの表記は、割り当てたドライブと共有のうち索引のルートの表記にそろえる（07 §1 #71）。
+    ''' 記録しない場所（02 §4.5。M3-37）とその配下は記録しない（割り当てたドライブと共有の表記は同じ場所として扱う）。
     ''' データベースを開けなかったときは記録しない。書けなかったら記録して続ける（利用者の操作は止めない）。
     ''' </summary>
     Friend Shared Sub RecordUsage(path As String, isFolder As Boolean)
         If String.IsNullOrEmpty(path) Then Return
+        ' 呼んだときの記録しない場所（設定の画面はリストごと入れ替えるので、この写しは変わらない）
+        Dim excluded As List(Of String) = Settings.QuickAccess.ExcludedLocations
         Task.Run(
             Async Function()
                 Await UsageGate.WaitAsync().ConfigureAwait(False)
                 Try
                     Dim startup As QuickAccessStartup = Await QuickAccess.ConfigureAwait(False)
                     If startup.Usage Is Nothing OrElse startup.Recent Is Nothing Then Return
+                    If excluded.Count > 0 Then
+                        Dim exclusion As UsageExclusion = CreateExclusion(excluded)
+                        If exclusion.Covers(path) Then
+                            Log.Write(LogLevel.Debug, "記録しない場所なので、利用を記録しない: " & path)
+                            Return
+                        End If
+                    End If
                     Dim recorded As String = ResolveNotation(path)
                     startup.Usage.RecordUse(recorded, isFolder)
                     startup.Recent.RecordUse(recorded, isFolder)
@@ -378,6 +506,50 @@ Friend NotInheritable Class AppServices
                 End Try
             End Function)
     End Sub
+
+    ''' <summary>
+    ''' 記録しない場所の判定（02 §4.5。M3-37）を作る。割り当てたドライブと共有のほかの表記も並べる（ネットワークを引くことがあるので、UI スレッドからは
+    ''' 呼ばない）。ほかの表記を引けなかったら、記録して、書いた表記だけで判定する。
+    ''' </summary>
+    Friend Shared Function CreateExclusion(locations As IEnumerable(Of String)) As UsageExclusion
+        Return New UsageExclusion(locations, AddressOf SafeAlternatives)
+    End Function
+
+    ''' <summary>割り当てたドライブと共有のほかの表記（引けなければ、記録して空）。</summary>
+    Private Shared Function SafeAlternatives(path As String) As IEnumerable(Of String)
+        Try
+            Return NetworkDriveNotation.Alternatives(path).ToList()
+        Catch ex As Exception When TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException OrElse TypeOf ex Is ComponentModel.Win32Exception
+            Log.Write(LogLevel.Warning, "割り当てたドライブと共有の表記を読み替えられなかった（書いた表記だけで判定する）: " & path, ex)
+            Return New List(Of String)()
+        End Try
+    End Function
+
+    ''' <summary>
+    ''' 記録しない場所を足して適用したときに、その場所と配下の既存の記録（よく使うのスコアと「よく使うから外す」の印、最近使った）を消す（02 §4.5。M3-37）。
+    ''' 利用の記録と同じ順番待ちで、UI スレッドの外で消す（消している間に記録が入り直さないように）。消せなかったら記録して続ける。
+    ''' </summary>
+    Friend Shared Function RemoveUsageUnderAsync(locations As IEnumerable(Of String)) As Task
+        Dim added As List(Of String) = locations.ToList()
+        If added.Count = 0 Then Return Task.CompletedTask
+        Return Task.Run(
+            Async Function()
+                Await UsageGate.WaitAsync().ConfigureAwait(False)
+                Try
+                    Dim startup As QuickAccessStartup = Await QuickAccess.ConfigureAwait(False)
+                    If startup.Usage Is Nothing OrElse startup.Recent Is Nothing Then Return
+                    Dim exclusion As UsageExclusion = CreateExclusion(added)
+                    Dim usage As Integer = startup.Usage.RemoveUnder(exclusion.Locations)
+                    Dim recent As Integer = startup.Recent.RemoveUnder(exclusion.Locations)
+                    Log.Write(LogLevel.Info, String.Format(Globalization.CultureInfo.InvariantCulture, "記録しない場所の既存の記録を消した: よく使う {0} 行、最近使った {1} 行（{2}）",
+                                                           usage, recent, String.Join("、", exclusion.Locations)))
+                Catch ex As Exception
+                    Log.Write(LogLevel.Warning, "記録しない場所の既存の記録を消せなかった: " & String.Join("、", added), ex)
+                Finally
+                    UsageGate.Release()
+                End Try
+            End Function)
+    End Function
 
     ''' <summary>
     ''' ピン・グループを自動でバックアップする（変わったときに、変えたスレッド〔UI スレッドの外〕で呼ぶ。04 §11、M1-77）。書けなくても、ピンの変更は
@@ -459,6 +631,7 @@ Friend NotInheritable Class AppServices
         Catch ex As Exception When TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException
             Log.Write(LogLevel.Error, "設定のファイルを読めなかった: " & _settingsStore.Path, ex)
             _canSaveSettings = False
+            _saveMode = SettingsSavePolicy.Decide(readFailed:=True, status:=SettingsLoadStatus.Loaded, usedBackup:=False)
             _indexHoldReason = "索引の更新を止めています（設定を読めなかったため）"
             _settingsUncertain = True
             notify("設定のファイルを読めませんでした。既定の設定で起動します。" & vbCrLf &
@@ -468,6 +641,7 @@ Friend NotInheritable Class AppServices
 
         _canSaveSettings = True
         _settings = result.Settings
+        Dim usedBackup As Boolean = False
         Select Case result.Status
             Case SettingsLoadStatus.Loaded
                 Log.Write(LogLevel.Info, "設定を読んだ: " & _settingsStore.Path)
@@ -482,16 +656,22 @@ Friend NotInheritable Class AppServices
                     Try
                         _settings = _settingsStore.LoadBackup()
                         _indexHoldReason = Nothing
+                        usedBackup = True
                         Log.Write(LogLevel.Info, "前回の設定（.bak）で起動する: " & _settingsStore.BackupPath)
                     Catch ex As Exception When TypeOf ex Is SettingsFormatException OrElse TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException
                         Log.Write(LogLevel.Error, "前回の設定（.bak）で起動できなかった: " & _settingsStore.BackupPath, ex)
-                        notify("前回の設定（.bak）で起動できませんでした。既定の設定で起動します。" & vbCrLf & vbCrLf & ex.Message)
+                        notify("前回の設定（.bak）で起動できませんでした。既定の設定で起動します。" & vbCrLf & "この回は、設定ウィンドウで適用するまで、設定を自動では保存しません（前回のよい設定を既定値で上書きしないため）。" & vbCrLf & vbCrLf & ex.Message)
                     End Try
                 ElseIf Not result.BackupAvailable Then
-                    notify("設定のファイルが壊れていたため、既定の設定で起動します。" & vbCrLf &
+                    notify("設定のファイルが壊れていたため、既定の設定で起動します。" & vbCrLf & "この回は、設定ウィンドウで適用するまで、設定を自動では保存しません（前回のよい設定を既定値で上書きしないため）。" & vbCrLf &
                            "壊れたファイルは次の名前で残しています。" & vbCrLf & vbCrLf & result.BrokenCopyPath)
                 End If
         End Select
+        ' 壊れていて既定値で起動した回は、自動では保存しない（利用者が設定ウィンドウで適用したときだけ。.bak を既定値で上書きしない。M3-00c）
+        _saveMode = SettingsSavePolicy.Decide(readFailed:=False, status:=result.Status, usedBackup:=usedBackup)
+        If _saveMode = SettingsSaveMode.OnlyByUser Then
+            Log.Write(LogLevel.Warning, "設定が壊れていて既定値で起動したので、終了時などの自動の保存はしない（設定ウィンドウで適用したときだけ保存する）")
+        End If
         ' 初回セットアップの前（終えた印がなく、ルートが 0 件）なら、残っている索引を消さない（設定が壊れていた起動の後に既定値を保存したときも、
         ' 次の起動でここに当たる。04 §4.6、M1-99a）
         _settingsUncertain = _indexHoldReason IsNot Nothing
@@ -500,6 +680,11 @@ Friend NotInheritable Class AppServices
             ' 初回セットアップは、設定を読めた（ファイルがなかった）ときだけ出す（壊れていた・読めなかった起動では出さない。02 §2.2）
             _setupPending = True
         End If
+        If _log IsNot Nothing Then _log.MinimumLevel = _settings.General.LogLevel
+    End Sub
+
+    ''' <summary>ログの詳細度（設定。02 §10）を、記録にすぐ効かせる（設定の全般のページで適用したとき。M3-41）。</summary>
+    Friend Shared Sub ApplyLogLevel()
         If _log IsNot Nothing Then _log.MinimumLevel = _settings.General.LogLevel
     End Sub
 
@@ -529,18 +714,48 @@ Friend NotInheritable Class AppServices
     ''' <summary>
     ''' 設定を保存する（M1-25。最後のウィンドウが閉じたときにホストが呼ぶ。設定ウィンドウの OK・適用でも呼ぶ。M1-99）。今の設定の写しを呼んだスレッド
     ''' （UI スレッド）で取り、書き込みは UI スレッドの外で行う（書いている間に UI スレッドが設定を変えても、写しには影響しない）。
-    ''' 保存できたら True（保存しない起動〔<see cref="CanSaveSettings"/> が False〕・保存できなかったときは False。失敗は記録してある）。
+    ''' byUser は、利用者が設定ウィンドウで適用した保存か（設定が壊れていて既定値で起動した回は、これだけを保存する。M3-00c）。
+    ''' 保存できたら True（保存しない起動・この保存をしない起動〔<see cref="SettingsSavePolicy"/>〕・保存できなかったときは False。失敗は記録してある）。
     ''' </summary>
-    Friend Shared Function SaveSettingsAsync() As Task(Of Boolean)
-        If Not _canSaveSettings OrElse _settingsStore Is Nothing Then Return Task.FromResult(False)
+    Friend Shared Function SaveSettingsAsync(Optional byUser As Boolean = False) As Task(Of Boolean)
+        If Not _canSaveSettings OrElse _settingsStore Is Nothing OrElse Not AllowsSave(byUser) Then Return Task.FromResult(False)
         Dim snapshot As AppSettings = SettingsSerializer.Deserialize(SettingsSerializer.Serialize(_settings))
-        Return Task.Run(Function() SaveSettings(snapshot))
+        Dim saving As Task(Of Boolean) = Task.Run(Function() SaveSettings(snapshot))
+        If byUser AndAlso _saveMode = SettingsSaveMode.OnlyByUser Then
+            ' 利用者が適用した設定を書けたら、その回も通常の保存に戻す（.bak を守るという目的は、利用者が決めた設定を書いたことで果たした。M3-00c）
+            Return saving.ContinueWith(
+                Function(done)
+                    If done.Status = TaskStatus.RanToCompletion AndAlso done.Result Then
+                        _saveMode = SettingsSaveMode.Always
+                        Log.Write(LogLevel.Info, "設定ウィンドウで適用した設定を保存したので、この回も通常の保存に戻す")
+                    End If
+                    Return done.Result
+                End Function, TaskScheduler.Default)
+        End If
+        Return saving
     End Function
 
-    ''' <summary>設定を、呼んだスレッドで保存する（ログオフ・シャットダウンのときなど、待たずに終えたいとき）。</summary>
+    ''' <summary>設定を、呼んだスレッドで保存する（ログオフ・シャットダウンのときなど、待たずに終えたいとき。自動の保存として扱う）。</summary>
     Friend Shared Sub SaveSettings()
+        If Not AllowsSave(byUser:=False) Then Return
         SaveSettings(_settings)
     End Sub
+
+    ''' <summary>
+    ''' 設定が壊れていて既定値で起動した回で、まだ設定ウィンドウで適用していない（自動の保存をしていない。画面の知らせの出し分けに使う。M3-00c）。
+    ''' </summary>
+    Friend Shared ReadOnly Property AutoSaveSuppressed As Boolean
+        Get
+            Return _saveMode = SettingsSaveMode.OnlyByUser
+        End Get
+    End Property
+
+    ''' <summary>この起動で、この保存をしてよいか（しないなら記録する。M3-00c）。</summary>
+    Private Shared Function AllowsSave(byUser As Boolean) As Boolean
+        If SettingsSavePolicy.Allows(_saveMode, byUser) Then Return True
+        If _saveMode = SettingsSaveMode.OnlyByUser Then Log.Write(LogLevel.Info, "設定が壊れていて既定値で起動した回なので、自動では保存しない")
+        Return False
+    End Function
 
     ''' <summary>
     ''' 読めなかった設定（<see cref="CanSaveSettings"/> が False）は、元のファイルを守るため保存しない。保存できなかったら記録して False を返す
@@ -642,6 +857,16 @@ Friend NotInheritable Class AppServices
 
     ''' <summary>名前索引のサービスを止めてから、ログを書き終えて閉じる（スナップショットは、その前にホストが保存している）。</summary>
     Friend Shared Sub Shutdown()
+        Threading.Volatile.Write(_shuttingDown, 1)
+        ' 本文索引は、名前索引より先に止める（名前索引の変更の知らせを受けるのをやめる）
+        Dim fullText As FullTextService = Threading.Interlocked.Exchange(_fullText, Nothing)
+        If fullText IsNot Nothing Then
+            Try
+                fullText.Dispose()
+            Catch ex As Exception
+                Log.Write(LogLevel.Error, "本文索引のサービスを止める途中で想定外のエラー", ex)
+            End Try
+        End If
         Dim index As IndexService = Threading.Interlocked.Exchange(_index, Nothing)
         If index IsNot Nothing Then
             Try

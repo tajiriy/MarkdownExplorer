@@ -6,10 +6,11 @@ Imports MarkdownExplorer.Core.QuickAccess
 Namespace Search
 
     ''' <summary>
-    ''' 検索結果の並び（02 §3.7、M1-72・M1-79）。あいまい一致（グループ 3）は M3 で足す。
+    ''' 検索結果の並び（02 §3.7、M1-72・M1-79・M3-30）。
     ''' - グループ 1: 利用実績がある（現在のスコアが <see cref="UsageThreshold"/> 以上）か、ピン留めした項目。スコアの高い順、同点は一致の質の順。
     ''' - グループ 2: そのほかの項目。一致の質（完全一致 &gt; 前方一致 &gt; 単語の先頭 &gt; 部分一致）の順。
-    ''' - どちらも、それでも同じならパスが浅い順、次に名前順（フォルダの一覧と同じ、数を数として比べる順。<see cref="NaturalStringComparer"/>）、
+    ''' - グループ 3: あいまい一致（<see cref="MatchQuality.Fuzzy"/>。利用実績・ピンがあっても）。あいまい一致のスコアの高い順。
+    ''' - どれも、それでも同じならパスが浅い順、次に名前順（フォルダの一覧と同じ、数を数として比べる順。<see cref="NaturalStringComparer"/>）、
     '''   最後に番号の順（並びを 1 つに決めるため）。
     '''
     ''' パスの深さは、いちばん外側のルートからの深さ（07 §1 #52）。ルートの項目自身は 0、その直下は 1。サブルート（外側のルートの中にあるルート）は、
@@ -141,6 +142,14 @@ Namespace Search
         ''' <summary>x が y より前なら負、後なら正（同じ項目でなければ 0 にならない）。</summary>
         Public Function Compare(x As SearchHit, y As SearchHit) As Integer Implements IComparer(Of SearchHit).Compare
             If x.EntryIndex = y.EntryIndex Then Return 0
+            ' あいまい一致（グループ 3）は、利用実績・ピンによらず最後。あいまい一致どうしはスコアの高い順（02 §3.7。M3-30）
+            Dim fuzzyX As Boolean = x.Quality = MatchQuality.Fuzzy
+            Dim fuzzyY As Boolean = y.Quality = MatchQuality.Fuzzy
+            If fuzzyX <> fuzzyY Then Return If(fuzzyX, 1, -1)
+            If fuzzyX Then
+                If x.FuzzyScore <> y.FuzzyScore Then Return If(x.FuzzyScore > y.FuzzyScore, -1, 1)
+                Return CompareTail(x, y)
+            End If
             If _boostBits IsNot Nothing Then
                 Dim boostedX As Boolean = IsBoosted(x.EntryIndex)
                 Dim boostedY As Boolean = IsBoosted(y.EntryIndex)
@@ -153,6 +162,11 @@ Namespace Search
                 End If
             End If
             If x.Quality <> y.Quality Then Return If(x.Quality > y.Quality, -1, 1)
+            Return CompareTail(x, y)
+        End Function
+
+        ''' <summary>グループと質（あいまい一致ならスコア）が同じ項目どうしの並び: パスが浅い順、名前順、番号の順。</summary>
+        Private Function CompareTail(x As SearchHit, y As SearchHit) As Integer
             Dim depthX As Integer = DepthOf(x.EntryIndex)
             Dim depthY As Integer = DepthOf(y.EntryIndex)
             If depthX <> depthY Then Return depthX.CompareTo(depthY)
@@ -200,7 +214,7 @@ Namespace Search
     End Class
 
     ''' <summary>
-    ''' 一致した項目から、並びの先頭の limit 件を選んで並べる（04 §5: 全件は並べず、limit 件のヒープで選んでから並べる。M1-72・M1-85a）。
+    ''' 一致した項目から、並びの先頭の limit 件を選んで並べる（04 §5: 全件は並べず、limit 件のヒープで選んでから並べる。M1-72・M1-85a。本文検索〔M3-07〕も使う）。
     ''' hits は書き換えない。比べ方（comparer）は、同じ項目でなければ 0 を返さないこと（並びを 1 つに決める）。
     ''' </summary>
     Friend NotInheritable Class TopSelector
@@ -208,20 +222,20 @@ Namespace Search
         Private Sub New()
         End Sub
 
-        Public Shared Function SelectTop(hits As IReadOnlyList(Of SearchHit), limit As Integer, comparer As IComparer(Of SearchHit),
-                                         cancellationToken As CancellationToken) As List(Of SearchHit)
-            If limit <= 0 OrElse hits.Count = 0 Then Return New List(Of SearchHit)()
+        Public Shared Function SelectTop(Of T)(hits As IReadOnlyList(Of T), limit As Integer, comparer As IComparer(Of T),
+                                               cancellationToken As CancellationToken) As List(Of T)
+            If limit <= 0 OrElse hits.Count = 0 Then Return New List(Of T)()
             If hits.Count <= limit Then
-                Dim all As New List(Of SearchHit)(hits)
+                Dim all As New List(Of T)(hits)
                 all.Sort(comparer)
                 Return all
             End If
             ' 並びの後ろのものが根に来るヒープ（limit 件）。根より前のものが来たら入れ替える
-            Dim heap As SearchHit() = New SearchHit(limit - 1) {}
+            Dim heap As T() = New T(limit - 1) {}
             Dim count As Integer = 0
             For i As Integer = 0 To hits.Count - 1
                 If (i And &HFFFF) = 0 Then cancellationToken.ThrowIfCancellationRequested()
-                Dim hit As SearchHit = hits(i)
+                Dim hit As T = hits(i)
                 If count < limit Then
                     heap(count) = hit
                     SiftUp(heap, count, comparer)
@@ -231,13 +245,13 @@ Namespace Search
                     SiftDown(heap, count, comparer)
                 End If
             Next
-            Dim top As New List(Of SearchHit)(heap)
+            Dim top As New List(Of T)(heap)
             top.Sort(comparer)
             Return top
         End Function
 
-        Private Shared Sub SiftUp(heap As SearchHit(), position As Integer, comparer As IComparer(Of SearchHit))
-            Dim item As SearchHit = heap(position)
+        Private Shared Sub SiftUp(Of T)(heap As T(), position As Integer, comparer As IComparer(Of T))
+            Dim item As T = heap(position)
             While position > 0
                 Dim parent As Integer = (position - 1) \ 2
                 If comparer.Compare(heap(parent), item) >= 0 Then Exit While
@@ -247,8 +261,8 @@ Namespace Search
             heap(position) = item
         End Sub
 
-        Private Shared Sub SiftDown(heap As SearchHit(), count As Integer, comparer As IComparer(Of SearchHit))
-            Dim item As SearchHit = heap(0)
+        Private Shared Sub SiftDown(Of T)(heap As T(), count As Integer, comparer As IComparer(Of T))
+            Dim item As T = heap(0)
             Dim position As Integer = 0
             While True
                 Dim child As Integer = position * 2 + 1
@@ -265,7 +279,8 @@ Namespace Search
 
     ''' <summary>
     ''' 列の順の並び（02 §3.7 の「列見出しのクリックで、名前・場所・更新日時・サイズの順にも並べ替えられる」。M1-85a）。すべての一致から、その列の順で
-    ''' 上位を選ぶ（<see cref="TopSelector"/>）。フォルダの一覧と同じく、フォルダはどの順でもファイルより前に置く。同じ値なら名前順（昇順）、
+    ''' 上位を選ぶ（<see cref="TopSelector"/>）。あいまい一致（02 §3.6）は、区切り線の下に出すので、どの順でもほかの一致の後ろに置く（M3-30）。
+    ''' フォルダの一覧と同じく、フォルダはどの順でもファイルより前に置く。同じ値なら名前順（昇順）、
     ''' それでも同じなら番号の順（並びを 1 つに決める）。名前は、数を数として比べる順（<see cref="NaturalStringComparer"/>）。
     ''' 場所（親のフォルダ）は、フォルダの木の順（ルートはパスの順、同じ親の中は名前順で、深さ優先の行きがけ順）で比べる。並べる前にフォルダごとの順位を
     ''' 1 回だけ求め、比べるときは親の順位の数を比べるだけにする（長いパスどうしを比べると、数十万件の一致で目標の時間を超えるため。07 §1 #74）。
@@ -298,7 +313,7 @@ Namespace Search
         ''' 場所の順の順位（木の形が変わっていなければ、前に求めたものを使う。<see cref="NameIndex.StructureVersion"/>）。読み取りのロックの中で呼ぶので、
         ''' その間に木の形は変わらない。複数の検索が同時に求めても、どれも同じ結果になる。
         ''' </summary>
-        Private Shared Function FolderRanksOf(index As NameIndex, cancellationToken As CancellationToken) As ChunkedArray(Of Integer)
+        Friend Shared Function FolderRanksOf(index As NameIndex, cancellationToken As CancellationToken) As ChunkedArray(Of Integer)
             Dim version As Integer = index.StructureVersion
             Dim cached As Tuple(Of Integer, ChunkedArray(Of Integer)) = Nothing
             SyncLock RankCacheGate
@@ -400,6 +415,9 @@ Namespace Search
 
         Public Function Compare(x As SearchHit, y As SearchHit) As Integer Implements IComparer(Of SearchHit).Compare
             If x.EntryIndex = y.EntryIndex Then Return 0
+            Dim fuzzyX As Boolean = x.Quality = MatchQuality.Fuzzy
+            Dim fuzzyY As Boolean = y.Quality = MatchQuality.Fuzzy
+            If fuzzyX <> fuzzyY Then Return If(fuzzyX, 1, -1)
             Dim folderX As Boolean = _index.IsDirectory(x.EntryIndex)
             Dim folderY As Boolean = _index.IsDirectory(y.EntryIndex)
             If folderX <> folderY Then Return If(folderX, -1, 1)

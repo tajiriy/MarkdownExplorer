@@ -5,12 +5,13 @@ Imports MarkdownExplorer.Core.Index
 
 Namespace Search
 
-    ''' <summary>検索で一致した項目（M1-65）。</summary>
+    ''' <summary>検索で一致した項目（M1-65）。8 バイトに収める（前回のヒットとして索引の件数だけ持つことがあるため。04 §5）。</summary>
     Public Structure SearchHit
 
-        Public Sub New(entryIndex As Integer, quality As MatchQuality)
+        Public Sub New(entryIndex As Integer, quality As MatchQuality, Optional fuzzyScore As Integer = 0)
             Me.EntryIndex = entryIndex
             Me.Quality = quality
+            Me.FuzzyScore = CShort(Math.Max(Short.MinValue, Math.Min(Short.MaxValue, fuzzyScore)))
         End Sub
 
         ''' <summary>
@@ -20,6 +21,9 @@ Namespace Search
 
         ''' <summary>一致の質。</summary>
         Public ReadOnly Property Quality As MatchQuality
+
+        ''' <summary>あいまい一致のスコア（<see cref="MatchQuality.Fuzzy"/> のときだけ。大きいほど良い。16 ビットに収めたもの）。</summary>
+        Public ReadOnly Property FuzzyScore As Short
 
         Public Overrides Function ToString() As String
             Return EntryIndex.ToString(Globalization.CultureInfo.InvariantCulture) & ":" & Quality.ToString()
@@ -43,7 +47,8 @@ Namespace Search
         ''' 空のクエリ（<see cref="SearchQuery.IsEmpty"/>）なら空。options が Nothing なら、モードは「すべて」、範囲は全体、上限は 1,000 件。
         ''' cancellationToken は塊ごとに見る。
         ''' </summary>
-        ''' <exception cref="NotSupportedException">まだ扱えない種類の語がある。</exception>
+        ''' <exception cref="SearchPatternException">正規表現の語のパターンが正しくない。</exception>
+        ''' <exception cref="System.Text.RegularExpressions.RegexMatchTimeoutException">正規表現の照合が時間の上限を超えた。</exception>
         ''' <exception cref="OperationCanceledException">取り消された。</exception>
         Public Shared Function Search(index As NameIndex, query As SearchQuery, Optional options As SearchOptions = Nothing,
                                       Optional cancellationToken As CancellationToken = Nothing) As NameSearchResult
@@ -72,7 +77,7 @@ Namespace Search
             If options.Limit < 0 Then Throw New ArgumentOutOfRangeException(NameOf(options), "Limit は 0 以上にします。")
             Dim hits As New List(Of SearchHit)()
             If query.IsEmpty Then Return New NameSearchResult(hits, New List(Of SearchHit)(), False)
-            Dim matcher As New QueryMatcher(query, index.Normalizer, PinAliases.Resolve(index, options.QuickAccess))
+            Dim matcher As New QueryMatcher(query, index.Normalizer, PinAliases.Resolve(index, options.QuickAccess), options.Fuzzy, options.FullPath)
             ' 範囲のフォルダが索引になくても、その中にある別のルートの木は探す（「一部だけが索引の対象」。07 §1 #77）
             Dim scope As Integer = -1
             Dim scopePath As String = Nothing
@@ -91,8 +96,8 @@ Namespace Search
             preparations.Add(Sub() filter.Prepare(index, cancellationToken))
             Try
                 Parallel.Invoke(parallelOptions, preparations.ToArray())
-            Catch ex As AggregateException When ex.InnerExceptions.Count = 1
-                Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex.InnerExceptions(0)).Throw()
+            Catch ex As AggregateException When IsUniform(ex)
+                Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex.Flatten().InnerExceptions(0)).Throw()
                 Throw
             End Try
             ' 塊ごとに並列に走査する（04 §5）。カーソルはスレッドごとに持ち、結果は塊ごとに分けて、最後に塊の順につなぐ（番号の小さい順を保つ）
@@ -139,6 +144,15 @@ Namespace Search
         End Function
 
         ''' <summary>
+        ''' 並列の処理の例外が、すべて同じ型か（1 つだけのときも。複数のスレッドが同じ理由〔正規表現の時間の上限など。M3-32〕で同時に失敗したときも、
+        ''' 包まずに 1 つとして投げ直すため）。
+        ''' </summary>
+        Private Shared Function IsUniform(ex As AggregateException) As Boolean
+            Dim inner As IReadOnlyList(Of Exception) = ex.Flatten().InnerExceptions
+            Return inner.Count > 0 AndAlso inner.All(Function(item) item.GetType() Is inner(0).GetType())
+        End Function
+
+        ''' <summary>
         ''' 0 から count - 1 までの区間を並列に scan し、区間ごとの結果を返す。カーソルはスレッドごとに作る。取り消されたら残りの区間は見ない
         ''' （呼び出し側が取り消しを確かめる）。走査の中の例外は、包まずにそのまま投げる。
         ''' </summary>
@@ -159,8 +173,8 @@ Namespace Search
                              End Function,
                              Sub(cursor As EntryCursor)
                              End Sub)
-            Catch ex As AggregateException When ex.InnerExceptions.Count = 1
-                Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex.InnerExceptions(0)).Throw()
+            Catch ex As AggregateException When IsUniform(ex)
+                Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex.Flatten().InnerExceptions(0)).Throw()
                 Throw
             End Try
             Return parts
@@ -180,10 +194,11 @@ Namespace Search
                 If (flags(position) And EntryFlags.Deleted) <> 0 Then Continue For
                 cursor.MoveTo(position)
                 If Not filter.Accepts(cursor) Then Continue For
-                Dim quality As MatchQuality = matcher.Match(cursor)
+                Dim fuzzyScore As Integer
+                Dim quality As MatchQuality = matcher.Match(cursor, fuzzyScore)
                 If quality = MatchQuality.None Then Continue For
                 If hits Is Nothing Then hits = New List(Of SearchHit)()
-                hits.Add(New SearchHit(entries.Start + position, quality))
+                hits.Add(New SearchHit(entries.Start + position, quality, fuzzyScore))
             Next
             Return hits
         End Function
@@ -199,10 +214,11 @@ Namespace Search
                 If (flags(position) And EntryFlags.Deleted) <> 0 Then Continue For
                 cursor.MoveTo(position)
                 If Not filter.Accepts(cursor) Then Continue For
-                Dim quality As MatchQuality = matcher.Match(cursor)
+                Dim fuzzyScore As Integer
+                Dim quality As MatchQuality = matcher.Match(cursor, fuzzyScore)
                 If quality = MatchQuality.None Then Continue For
                 If hits Is Nothing Then hits = New List(Of SearchHit)()
-                hits.Add(New SearchHit(entries.Start + position, quality))
+                hits.Add(New SearchHit(entries.Start + position, quality, fuzzyScore))
             Next
             Return hits
         End Function

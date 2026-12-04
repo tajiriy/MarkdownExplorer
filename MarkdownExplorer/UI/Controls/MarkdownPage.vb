@@ -68,6 +68,24 @@ Friend NotInheritable Class MarkdownPage
     Friend Property TemplateUri As String
 
     ''' <summary>
+    ''' 入れ物（テンプレート）を替える（外部の画像の設定を変えたとき。CSP は読み込んだ後に変えられないので、読み直す。M3-38・07 §1 #127）。
+    ''' 入れ物を出していれば、すぐ新しい入れ物へ移る（準備ができたら、今の独自 CSS と本文を送り直す。文書〔PDF〕から戻るときと同じ流れ。移る間に送った
+    ''' ものも、送り直しで届く）。文書を出していれば、戻るときに新しい入れ物へ戻る。
+    ''' </summary>
+    Friend Sub ChangeTemplate(uri As String)
+        If String.IsNullOrEmpty(uri) Then Throw New ArgumentException("入れ物の URL が空です。", NameOf(uri))
+        If String.Equals(uri, TemplateUri, StringComparison.Ordinal) Then Return
+        TemplateUri = uri
+        If Not _onTemplate Then Return
+        _returningToTemplate = True
+        Try
+            _core.Navigate(TemplateUri)
+        Catch ex As Exception When TypeOf ex Is InvalidOperationException OrElse TypeOf ex Is Runtime.InteropServices.COMException OrElse TypeOf ex Is ObjectDisposedException
+            AppServices.Log.Write(LogLevel.Debug, _name & ": 新しい入れ物へ移れなかった（" & ex.GetType().Name & "）")
+        End Try
+    End Sub
+
+    ''' <summary>
     ''' 文書（PDF）を出す（02 §6.2。M2-34）。url は表示中のファイル自体の URL（遷移を守りが許すもの）。WebView2 をその URL へ遷移させ、内蔵のビューアで出す。
     ''' 読み込めたら timing の時間を記録し、読み込めなかったら <see cref="DocumentFailed"/> を呼ぶ。この後にほかのものを出すと、入れ物へ戻る。
     ''' </summary>

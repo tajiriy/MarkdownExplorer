@@ -35,6 +35,24 @@ Namespace Viewer
             Return ".markdown-body { " & String.Join(" ", declarations) & " }"
         End Function
 
+        ''' <summary>
+        ''' 設定の画面に入力したフォントの名前を確かめる（M3-39）。使えれば前後の空白を除いた名前（空なら空の文字列）を返し、problem は Nothing。
+        ''' 使えなければ Nothing を返し、problem に理由を入れる（長すぎる・2 つ以上を並べた〔「,」〕・制御文字を含む）。
+        ''' </summary>
+        Public Shared Function ValidateFamily(text As String, ByRef problem As String) As String
+            problem = Nothing
+            Dim name As String = If(text, "").Trim()
+            If name.Length = 0 Then Return ""
+            If name.Length > MaxFamilyLength Then
+                problem = "フォントの名前が長すぎます（" & MaxFamilyLength.ToString(CultureInfo.InvariantCulture) & " 文字まで）。"
+            ElseIf name.IndexOf(","c) >= 0 Then
+                problem = "フォントの名前は 1 つだけ書いてください（「,」で区切って並べることはできません）。"
+            ElseIf name.Any(Function(c) Char.IsControl(c)) Then
+                problem = "フォントの名前に使えない文字があります。"
+            End If
+            Return If(problem Is Nothing, name, Nothing)
+        End Function
+
         ''' <summary>前後の空白・制御文字を除いた名前（空・長すぎるときは Nothing）。</summary>
         Private Shared Function CleanFamily(family As String) As String
             If family Is Nothing Then Return Nothing

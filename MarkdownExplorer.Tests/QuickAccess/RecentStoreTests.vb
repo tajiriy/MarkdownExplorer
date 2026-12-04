@@ -82,11 +82,11 @@ Public Class RecentStoreTests
     Public Sub RaisesChanged()
         Dim count As Integer = 0
         AddHandler _store.Changed, Sub(sender, e) count += 1
-        _store.RecordUse("D:.md", False)
+        _store.RecordUse("D:\a.md", False)
         Assert.AreEqual(1, count)
-        Assert.IsTrue(_store.Remove("D:.md"))
+        Assert.IsTrue(_store.Remove("D:\a.md"))
         Assert.AreEqual(2, count)
-        Assert.IsFalse(_store.Remove("D:.md"))
+        Assert.IsFalse(_store.Remove("D:\a.md"))
         Assert.AreEqual(2, count, "消すものがなければ知らせない")
         _store.Clear()
         Assert.AreEqual(3, count)

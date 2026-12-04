@@ -1,0 +1,127 @@
+﻿Imports MarkdownExplorer.Core.Logging
+Imports MarkdownExplorer.Core.Settings
+
+''' <summary>
+''' 設定ウィンドウの「プレビュー」ページ（02 §6・§10。M3-38）。Markdown・テキストの表示の上限、表示までの待ち時間、フォルダの README のプレビュー、
+''' 外部の画像の読み込み（プレビュー）、テキスト・コードとして出す拡張子。適用したら、開いているエクスプローラウィンドウのプレビューに効かせる
+''' （外部の画像を変えたら入れ物〔テンプレート〕を替える。07 §1 #127）。配置と表示文字列はデザイナにあり、ここには設定の読み書きと表示のロジックだけを書く。
+''' </summary>
+Public Class PreviewSettingsPage
+    Implements ISettingsPage
+
+    ''' <summary>設定から読み込んでいる途中（変更として数えない）。</summary>
+    Private _loading As Boolean
+
+    ''' <summary>読み込んだときの値（変更があるかを比べる）。</summary>
+    Private _loadedLimit As Integer
+    Private _loadedDelay As Integer
+    Private _loadedReadme As Boolean
+    Private _loadedImages As Boolean
+    Private _loadedExtensions As New List(Of String)()
+
+    Public Sub New()
+        InitializeComponent()
+    End Sub
+
+    Public Event DirtyChanged As EventHandler Implements ISettingsPage.DirtyChanged
+
+    Public ReadOnly Property IsDirty As Boolean Implements ISettingsPage.IsDirty
+        Get
+            Return CInt(LimitUpDown.Value) <> _loadedLimit OrElse CInt(DelayUpDown.Value) <> _loadedDelay OrElse ReadmeCheckBox.Checked <> _loadedReadme OrElse
+                   ImagesCheckBox.Checked <> _loadedImages OrElse ExtensionsChanged()
+        End Get
+    End Property
+
+    ''' <summary>拡張子の入力が、読み込んだときと違う（拡張子にできない語があれば、違うとみなす）。</summary>
+    Private Function ExtensionsChanged() As Boolean
+        Dim invalid As New List(Of String)()
+        Dim parsed As List(Of String) = ExtensionLists.Parse(ExtensionsTextBox.Text, invalid)
+        Return invalid.Count > 0 OrElse Not parsed.SequenceEqual(_loadedExtensions, StringComparer.Ordinal)
+    End Function
+
+    Friend Sub LoadFrom(settings As AppSettings) Implements ISettingsPage.LoadFrom
+        _loading = True
+        Try
+            Dim preview As PreviewSettings = settings.Preview
+            _loadedLimit = preview.DisplayLimitKilobytes
+            _loadedDelay = preview.DelayMilliseconds
+            _loadedReadme = preview.ShowFolderReadme
+            _loadedImages = preview.LoadExternalImages
+            _loadedExtensions = New List(Of String)(preview.TextExtensions)
+            LimitUpDown.Value = Clamp(LimitUpDown, _loadedLimit)
+            DelayUpDown.Value = Clamp(DelayUpDown, _loadedDelay)
+            ReadmeCheckBox.Checked = _loadedReadme
+            ImagesCheckBox.Checked = _loadedImages
+            ExtensionsTextBox.Text = String.Join(" ", _loadedExtensions)
+        Finally
+            _loading = False
+        End Try
+        RaiseEvent DirtyChanged(Me, EventArgs.Empty)
+    End Sub
+
+    ''' <summary>拡張子の入力を確かめる（拡張子にできない語がある・1 つもないときは、知らせて入力欄へ戻る）。</summary>
+    Friend Function ValidateChanges() As Boolean Implements ISettingsPage.ValidateChanges
+        Dim invalid As New List(Of String)()
+        Dim parsed As List(Of String) = ExtensionLists.Parse(ExtensionsTextBox.Text, invalid)
+        Dim message As String = Nothing
+        If invalid.Count > 0 Then
+            message = "拡張子にできない語があります: " & String.Join("、", invalid) & vbCrLf & "（「.txt」や「log」のように、空白で区切って入力してください）"
+        ElseIf parsed.Count = 0 Then
+            message = "テキスト・コードとして出す拡張子を 1 つ以上入力してください（「既定に戻す」で既定の一覧に戻せます）。"
+        End If
+        If message Is Nothing Then Return True
+        MessageBox.Show(FindForm(), message, "設定 - MarkdownExplorer", MessageBoxButtons.OK, MessageBoxIcon.Warning)
+        If ExtensionsTextBox.CanFocus Then ExtensionsTextBox.Focus()
+        Return False
+    End Function
+
+    Friend Sub ApplyTo(settings As AppSettings) Implements ISettingsPage.ApplyTo
+        Dim preview As PreviewSettings = settings.Preview
+        preview.DisplayLimitKilobytes = CInt(LimitUpDown.Value)
+        preview.DelayMilliseconds = CInt(DelayUpDown.Value)
+        preview.ShowFolderReadme = ReadmeCheckBox.Checked
+        preview.LoadExternalImages = ImagesCheckBox.Checked
+        ' 確かめた後なので、拡張子にできない語はない。リストは入れ替える（ほかの所が読んでいる間に、中身を変えない）
+        preview.TextExtensions = ExtensionLists.Parse(ExtensionsTextBox.Text, New List(Of String)())
+    End Sub
+
+    ''' <summary>取り込んだ設定の値を、変更として入れる（設定のインポート。M3-45）。</summary>
+    Friend Sub ImportFrom(settings As AppSettings) Implements ISettingsPage.ImportFrom
+        Dim preview As PreviewSettings = settings.Preview
+        LimitUpDown.Value = Clamp(LimitUpDown, preview.DisplayLimitKilobytes)
+        DelayUpDown.Value = Clamp(DelayUpDown, preview.DelayMilliseconds)
+        ReadmeCheckBox.Checked = preview.ShowFolderReadme
+        ImagesCheckBox.Checked = preview.LoadExternalImages
+        ExtensionsTextBox.Text = String.Join(" ", preview.TextExtensions)
+        RaiseEvent DirtyChanged(Me, EventArgs.Empty)
+    End Sub
+
+    ''' <summary>開いているエクスプローラウィンドウのプレビューに、新しい設定を効かせる。</summary>
+    Friend Sub AfterApplied() Implements ISettingsPage.AfterApplied
+        For Each window As ExplorerForm In Application.OpenForms.OfType(Of ExplorerForm)().ToList()
+            Try
+                window.PreviewSettingsChanged()
+            Catch ex As Exception
+                ' 想定外（記録して、ほかのウィンドウには効かせる。設定は保存済みで、ウィンドウを開き直せば効く）
+                AppServices.Log.Write(LogLevel.Error, "プレビューの設定を、開いているウィンドウへ渡せなかった", ex)
+            End Try
+        Next
+    End Sub
+
+    ''' <summary>テキスト・コードとして出す拡張子を、既定の一覧に戻す（適用したときに効く）。</summary>
+    Private Sub ResetExtensionsButton_Click(sender As Object, e As EventArgs) Handles ResetExtensionsButton.Click
+        ExtensionsTextBox.Text = String.Join(" ", New PreviewSettings().TextExtensions)
+    End Sub
+
+    ''' <summary>value を、上下の範囲に収める（設定ファイルで範囲に収めているが、念のため）。</summary>
+    Private Shared Function Clamp(upDown As NumericUpDown, value As Integer) As Decimal
+        Return Math.Max(upDown.Minimum, Math.Min(upDown.Maximum, CDec(value)))
+    End Function
+
+    Private Sub Changed(sender As Object, e As EventArgs) Handles LimitUpDown.ValueChanged, DelayUpDown.ValueChanged, ReadmeCheckBox.CheckedChanged,
+                                                                  ImagesCheckBox.CheckedChanged, ExtensionsTextBox.TextChanged
+        If _loading Then Return
+        RaiseEvent DirtyChanged(Me, EventArgs.Empty)
+    End Sub
+
+End Class

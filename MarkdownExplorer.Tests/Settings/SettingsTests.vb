@@ -98,6 +98,150 @@ Public Class SettingsTests
         Assert.IsNull(nullSection.ExternalApps.EditorPath)
     End Sub
 
+    ''' <summary>ターミナルの設定（M3-21）。既定は空（既定のターミナルを探す）。書いて読み戻せる。</summary>
+    <TestMethod>
+    Public Sub TerminalSettingsRoundTrip()
+        Assert.IsNull(New AppSettings().ExternalApps.TerminalPath)
+        Assert.IsNull(New AppSettings().ExternalApps.TerminalArguments)
+        Dim settings As New AppSettings()
+        settings.ExternalApps.TerminalPath = "C:\Tools\term.exe"
+        settings.ExternalApps.TerminalArguments = "--cwd ""{path}"""
+        Dim loaded As AppSettings = SettingsSerializer.Deserialize(SettingsSerializer.Serialize(settings))
+        Assert.AreEqual("C:\Tools\term.exe", loaded.ExternalApps.TerminalPath)
+        Assert.AreEqual("--cwd ""{path}""", loaded.ExternalApps.TerminalArguments)
+    End Sub
+
+    ''' <summary>あいまい検索（02 §3.6。M3-31）。既定は使う。書いて読み戻せる。項目がなければ既定。</summary>
+    <TestMethod>
+    Public Sub FuzzySearchRoundTrip()
+        Assert.IsTrue(New AppSettings().Search.FuzzySearch)
+        Dim settings As New AppSettings()
+        settings.Search.FuzzySearch = False
+        Assert.IsFalse(SettingsSerializer.Deserialize(SettingsSerializer.Serialize(settings)).Search.FuzzySearch)
+        Assert.IsTrue(SettingsSerializer.Deserialize("{""Search"": {""UnifyKana"": true}}").Search.FuzzySearch, "項目がなければ既定")
+    End Sub
+
+    ''' <summary>
+    ''' クイックアクセスの設定（02 §10。M3-36）: 既定はよく使う 15 件・最近使った 20 件・半減期 14 日。書いて読み戻せ、範囲の外の値は範囲に収める
+    ''' （件数は 5〜50、半減期は 1〜90 日）。項目がない・null なら既定値。
+    ''' </summary>
+    <TestMethod>
+    Public Sub QuickAccessRoundTrip()
+        Dim settings As New AppSettings()
+        Assert.AreEqual(15, settings.QuickAccess.FrequentCount)
+        Assert.AreEqual(20, settings.QuickAccess.RecentCount)
+        Assert.AreEqual(14, settings.QuickAccess.HalfLifeDays)
+        Assert.AreEqual(TimeSpan.FromDays(14), settings.QuickAccess.HalfLife)
+        settings.QuickAccess.FrequentCount = 30
+        settings.QuickAccess.RecentCount = 5
+        settings.QuickAccess.HalfLifeDays = 90
+        Dim loaded As AppSettings = SettingsSerializer.Deserialize(SettingsSerializer.Serialize(settings))
+        Assert.AreEqual(30, loaded.QuickAccess.FrequentCount)
+        Assert.AreEqual(5, loaded.QuickAccess.RecentCount)
+        Assert.AreEqual(90, loaded.QuickAccess.HalfLifeDays)
+        Dim outside As AppSettings = SettingsSerializer.Deserialize("{""QuickAccess"": {""FrequentCount"": 0, ""RecentCount"": 999, ""HalfLifeDays"": -3}}")
+        Assert.AreEqual(5, outside.QuickAccess.FrequentCount, "範囲に収める")
+        Assert.AreEqual(50, outside.QuickAccess.RecentCount)
+        Assert.AreEqual(1, outside.QuickAccess.HalfLifeDays)
+        Assert.AreEqual(90, SettingsSerializer.Deserialize("{""QuickAccess"": {""HalfLifeDays"": 365}}").QuickAccess.HalfLifeDays)
+        Assert.AreEqual(15, SettingsSerializer.Deserialize("{""QuickAccess"": null}").QuickAccess.FrequentCount, "null なら既定値")
+        Assert.AreEqual(20, SettingsSerializer.Deserialize("{}").QuickAccess.RecentCount)
+    End Sub
+
+    ''' <summary>
+    ''' プレビューの設定（02 §6.1・§10。M3-38）: 表示の上限は既定 1,024 KB（256〜10,240）、待ち時間は既定 150 ミリ秒（0〜1,000）。書いて読み戻せ、範囲の外の値は
+    ''' 範囲に収める。
+    ''' </summary>
+    <TestMethod>
+    Public Sub PreviewLimitsRoundTrip()
+        Dim settings As New AppSettings()
+        Assert.AreEqual(1024, settings.Preview.DisplayLimitKilobytes)
+        Assert.AreEqual(1024L * 1024, settings.Preview.DisplayLimitBytes)
+        Assert.AreEqual(150, settings.Preview.DelayMilliseconds)
+        Assert.AreEqual(TimeSpan.FromMilliseconds(150), settings.Preview.Delay)
+        settings.Preview.DisplayLimitKilobytes = 2048
+        settings.Preview.DelayMilliseconds = 0
+        Dim loaded As AppSettings = SettingsSerializer.Deserialize(SettingsSerializer.Serialize(settings))
+        Assert.AreEqual(2048, loaded.Preview.DisplayLimitKilobytes)
+        Assert.AreEqual(0, loaded.Preview.DelayMilliseconds)
+        Dim outside As AppSettings = SettingsSerializer.Deserialize("{""Preview"": {""DisplayLimitKilobytes"": 1, ""DelayMilliseconds"": 99999}}")
+        Assert.AreEqual(256, outside.Preview.DisplayLimitKilobytes, "範囲に収める")
+        Assert.AreEqual(1000, outside.Preview.DelayMilliseconds)
+        Assert.AreEqual(10240, SettingsSerializer.Deserialize("{""Preview"": {""DisplayLimitKilobytes"": 99999}}").Preview.DisplayLimitKilobytes)
+        Assert.AreEqual(0, SettingsSerializer.Deserialize("{""Preview"": {""DelayMilliseconds"": -5}}").Preview.DelayMilliseconds)
+    End Sub
+
+    ''' <summary>
+    ''' 設定の画面に入力した拡張子の並び（M3-38）: 空白・「,」「;」「、」で区切り、小文字・先頭に「.」にそろえ、重複を除く。拡張子にできない語は分けて返す。
+    ''' </summary>
+    <TestMethod>
+    Public Sub ParsesExtensionList()
+        Dim invalid As New List(Of String)()
+        CollectionAssert.AreEqual({".txt", ".log", ".csv", ".json"}, ExtensionLists.Parse(" .TXT log,csv;.txt、json" & vbCrLf, invalid))
+        Assert.AreEqual(0, invalid.Count)
+        CollectionAssert.AreEqual({".md"}, ExtensionLists.Parse("tar.gz . md a*b c/d", invalid))
+        CollectionAssert.AreEqual({"tar.gz", ".", "a*b", "c/d"}, invalid)
+        Assert.AreEqual(0, ExtensionLists.Parse("  ", New List(Of String)()).Count)
+        Assert.ThrowsExactly(Of ArgumentNullException)(Function() ExtensionLists.Parse("x", Nothing))
+    End Sub
+
+    ''' <summary>
+    ''' 起動時のフォルダ（02 §10。M3-41）: 既定は前回のフォルダ（StartupFolder は Nothing）。固定のフォルダがあればそれを開く。空・空白は前回のフォルダ。
+    ''' 設定の画面の入力は、前後の空白と引用符を除き、末尾の区切りを除いた形にそろえ、絶対パスでない・\\?\ の形は使えない。
+    ''' </summary>
+    <TestMethod>
+    Public Sub StartupFolderRoundTrip()
+        Dim settings As New AppSettings()
+        Assert.IsNull(settings.General.StartupFolder)
+        Assert.IsNull(settings.InitialFolder)
+        settings.Explorer.LastFolder = "D:\last"
+        Assert.AreEqual("D:\last", settings.InitialFolder, "前回のフォルダ")
+        settings.General.StartupFolder = "D:\fixed"
+        Assert.AreEqual("D:\fixed", settings.InitialFolder, "固定のフォルダ")
+        Dim loaded As AppSettings = SettingsSerializer.Deserialize(SettingsSerializer.Serialize(settings))
+        Assert.AreEqual("D:\fixed", loaded.General.StartupFolder)
+        Assert.IsNull(SettingsSerializer.Deserialize("{""General"": {""StartupFolder"": ""  ""}}").General.StartupFolder, "空白は前回のフォルダ")
+        Assert.AreEqual("", GeneralSettings.NormalizeStartupFolder(" "))
+        Assert.AreEqual("D:\work", GeneralSettings.NormalizeStartupFolder(" ""D:\work\"" "))
+        Assert.AreEqual("C:\", GeneralSettings.NormalizeStartupFolder("C:"))
+        Assert.AreEqual("\\server\share\docs", GeneralSettings.NormalizeStartupFolder("\\server\share\docs\"))
+        Assert.IsNull(GeneralSettings.NormalizeStartupFolder("work"))
+        Assert.IsNull(GeneralSettings.NormalizeStartupFolder("\\?\D:\work"))
+    End Sub
+
+    ''' <summary>記録しない場所（02 §4.5。M3-37）: 既定は空。書いて読み戻せ、null は空のリストに、空の要素は除く。</summary>
+    <TestMethod>
+    Public Sub ExcludedLocationsRoundTrip()
+        Dim settings As New AppSettings()
+        Assert.AreEqual(0, settings.QuickAccess.ExcludedLocations.Count)
+        settings.QuickAccess.ExcludedLocations = New List(Of String) From {"D:\private", "\\nas\share\x"}
+        CollectionAssert.AreEqual({"D:\private", "\\nas\share\x"}, SettingsSerializer.Deserialize(SettingsSerializer.Serialize(settings)).QuickAccess.ExcludedLocations)
+        Assert.AreEqual(0, SettingsSerializer.Deserialize("{""QuickAccess"": {""ExcludedLocations"": null}}").QuickAccess.ExcludedLocations.Count, "null は空")
+        CollectionAssert.AreEqual({"D:\a"}, SettingsSerializer.Deserialize("{""QuickAccess"": {""ExcludedLocations"": [""D:\\a"", """", null, ""  ""]}}").QuickAccess.ExcludedLocations, "空の要素は除く")
+    End Sub
+
+    ''' <summary>
+    ''' 起動時のモード（02 §3.2。M3-35）: 既定は前回のモード（Nothing）。固定のモードは名前で書いて読み戻せ、新しく開くウィンドウのモード（InitialMode）になる。
+    ''' 知らない名前は前回のモード。最大表示件数（02 §10）: 既定 1,000 件、100〜10,000 に収める。
+    ''' </summary>
+    <TestMethod>
+    Public Sub StartupModeAndResultLimitRoundTrip()
+        Dim settings As New AppSettings()
+        Assert.IsFalse(settings.Search.StartupMode.HasValue)
+        settings.Search.LastMode = MarkdownExplorer.Core.Search.SearchMode.Files
+        Assert.AreEqual(MarkdownExplorer.Core.Search.SearchMode.Files, settings.Search.InitialMode, "前回のモード")
+        settings.Search.StartupMode = MarkdownExplorer.Core.Search.SearchMode.Markdown
+        Assert.AreEqual(MarkdownExplorer.Core.Search.SearchMode.Markdown, settings.Search.InitialMode, "固定のモード")
+        Dim loaded As AppSettings = SettingsSerializer.Deserialize(SettingsSerializer.Serialize(settings))
+        Assert.AreEqual(MarkdownExplorer.Core.Search.SearchMode.Markdown, loaded.Search.StartupMode.Value)
+        Assert.IsFalse(SettingsSerializer.Deserialize("{""Search"": {""StartupMode"": ""Future""}}").Search.StartupMode.HasValue, "知らない名前は前回のモード")
+        Assert.AreEqual(1000, New AppSettings().Search.ResultLimit)
+        settings.Search.ResultLimit = 5000
+        Assert.AreEqual(5000, SettingsSerializer.Deserialize(SettingsSerializer.Serialize(settings)).Search.ResultLimit)
+        Assert.AreEqual(100, SettingsSerializer.Deserialize("{""Search"": {""ResultLimit"": 3}}").Search.ResultLimit, "範囲に収める")
+        Assert.AreEqual(10000, SettingsSerializer.Deserialize("{""Search"": {""ResultLimit"": 99999}}").Search.ResultLimit)
+    End Sub
+
     ''' <summary>プレビューペインの表示（M2-29a）。既定は出す。書いて読み戻せる。項目がなければ既定。</summary>
     <TestMethod>
     Public Sub ShowPreviewRoundTrip()

@@ -55,6 +55,7 @@ Partial Class ExplorerForm
         Me.TypeColumn = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
         Me.SizeColumn = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
         Me.LocationColumn = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
+        Me.SnippetColumn = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
         Me.PreviewPanel = New System.Windows.Forms.Panel()
         Me.PreviewView = New Microsoft.Web.WebView2.WinForms.WebView2()
         Me.PreviewGuidePanel = New System.Windows.Forms.Panel()
@@ -71,8 +72,10 @@ Partial Class ExplorerForm
         Me.WatchStatusLabel = New System.Windows.Forms.ToolStripStatusLabel()
         Me.FolderWatchLabel = New System.Windows.Forms.ToolStripStatusLabel()
         Me.ScanStatusLabel = New System.Windows.Forms.ToolStripStatusLabel()
+        Me.FullTextStatusLabel = New System.Windows.Forms.ToolStripStatusLabel()
         Me.WatchRefreshTimer = New System.Windows.Forms.Timer(Me.components)
         Me.SearchDelayTimer = New System.Windows.Forms.Timer(Me.components)
+        Me.SnippetTimer = New System.Windows.Forms.Timer(Me.components)
         Me.AddressCompletionList = New System.Windows.Forms.ListBox()
         Me.AddressCompletionTimer = New System.Windows.Forms.Timer(Me.components)
         Me.PreviewReloadTimer = New System.Windows.Forms.Timer(Me.components)
@@ -93,6 +96,9 @@ Partial Class ExplorerForm
         Me.ClearRecentMenuItem = New System.Windows.Forms.ToolStripMenuItem()
         Me.MoveToGroupMenuItem = New System.Windows.Forms.ToolStripMenuItem()
         Me.PinEntryMenuItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.PinTransferMenuSeparator = New System.Windows.Forms.ToolStripSeparator()
+        Me.ExportPinsMenuItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.ImportPinsMenuItem = New System.Windows.Forms.ToolStripMenuItem()
         Me.ToolbarPanel.SuspendLayout()
         Me.AddressBarPanel.SuspendLayout()
         Me.BreadcrumbToolStrip.SuspendLayout()
@@ -275,22 +281,20 @@ Partial Class ExplorerForm
         Me.RegexButton.CheckOnClick = True
         Me.RegexButton.AccessibleName = "正規表現"
         Me.RegexButton.DisplayStyle = System.Windows.Forms.ToolStripItemDisplayStyle.Text
-        Me.RegexButton.Enabled = False
         Me.RegexButton.Name = "RegexButton"
         Me.RegexButton.Size = New System.Drawing.Size(23, 25)
         Me.RegexButton.Text = ".*"
-        Me.RegexButton.ToolTipText = "正規表現（まだ使えません）"
+        Me.RegexButton.ToolTipText = "正規表現（ext: 以外の語を正規表現として照合する）"
         '
         'FullPathButton
         '
         Me.FullPathButton.CheckOnClick = True
         Me.FullPathButton.AccessibleName = "フルパスで照合"
         Me.FullPathButton.DisplayStyle = System.Windows.Forms.ToolStripItemDisplayStyle.Text
-        Me.FullPathButton.Enabled = False
         Me.FullPathButton.Name = "FullPathButton"
         Me.FullPathButton.Size = New System.Drawing.Size(36, 25)
         Me.FullPathButton.Text = "パス"
-        Me.FullPathButton.ToolTipText = "フルパスで照合する（まだ使えません）"
+        Me.FullPathButton.ToolTipText = "フルパスで照合する（すべての語をフルパスに当てる）"
         '
         'SearchModeToolStrip
         '
@@ -340,11 +344,10 @@ Partial Class ExplorerForm
         'ContentModeButton
         '
         Me.ContentModeButton.DisplayStyle = System.Windows.Forms.ToolStripItemDisplayStyle.Text
-        Me.ContentModeButton.Enabled = False
         Me.ContentModeButton.Name = "ContentModeButton"
         Me.ContentModeButton.Size = New System.Drawing.Size(36, 25)
         Me.ContentModeButton.Text = "本文"
-        Me.ContentModeButton.ToolTipText = "Markdown の本文を探す（まだ使えません）"
+        Me.ContentModeButton.ToolTipText = "Markdown の本文を探す"
         '
         'MainSplit
         '
@@ -402,7 +405,7 @@ Partial Class ExplorerForm
         'ItemList
         '
         Me.ItemList.BorderStyle = System.Windows.Forms.BorderStyle.None
-        Me.ItemList.Columns.AddRange(New System.Windows.Forms.ColumnHeader() {Me.NameColumn, Me.ModifiedColumn, Me.TypeColumn, Me.SizeColumn, Me.LocationColumn})
+        Me.ItemList.Columns.AddRange(New System.Windows.Forms.ColumnHeader() {Me.NameColumn, Me.ModifiedColumn, Me.TypeColumn, Me.SizeColumn, Me.LocationColumn, Me.SnippetColumn})
         Me.ItemList.Dock = System.Windows.Forms.DockStyle.Fill
         Me.ItemList.FullRowSelect = True
         Me.ItemList.HideSelection = False
@@ -440,6 +443,11 @@ Partial Class ExplorerForm
         '
         Me.LocationColumn.Text = "場所"
         Me.LocationColumn.Width = 260
+        '
+        'SnippetColumn
+        '
+        Me.SnippetColumn.Text = "抜粋"
+        Me.SnippetColumn.Width = 360
         '
         'PreviewPanel
         '
@@ -521,7 +529,7 @@ Partial Class ExplorerForm
         '
         'StatusBar
         '
-        Me.StatusBar.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.ItemCountLabel, Me.SelectionLabel, Me.PreviewZoomLabel, Me.MessageLabel, Me.IndexStatusLabel, Me.WatchStatusLabel, Me.FolderWatchLabel, Me.ScanStatusLabel})
+        Me.StatusBar.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.ItemCountLabel, Me.SelectionLabel, Me.PreviewZoomLabel, Me.MessageLabel, Me.IndexStatusLabel, Me.WatchStatusLabel, Me.FolderWatchLabel, Me.ScanStatusLabel, Me.FullTextStatusLabel})
         Me.StatusBar.Location = New System.Drawing.Point(0, 717)
         Me.StatusBar.Name = "StatusBar"
         Me.StatusBar.Size = New System.Drawing.Size(1184, 24)
@@ -571,6 +579,11 @@ Partial Class ExplorerForm
         Me.ScanStatusLabel.Name = "ScanStatusLabel"
         Me.ScanStatusLabel.Size = New System.Drawing.Size(0, 19)
         '
+        'FullTextStatusLabel
+        '
+        Me.FullTextStatusLabel.Name = "FullTextStatusLabel"
+        Me.FullTextStatusLabel.Size = New System.Drawing.Size(0, 19)
+        '
         'WatchRefreshTimer
         '
         Me.WatchRefreshTimer.Interval = 500
@@ -578,6 +591,10 @@ Partial Class ExplorerForm
         'SearchDelayTimer
         '
         Me.SearchDelayTimer.Interval = 30
+        '
+        'SnippetTimer
+        '
+        Me.SnippetTimer.Interval = 30
         '
         'AddressCompletionList
         '
@@ -608,7 +625,7 @@ Partial Class ExplorerForm
         '
         'SidebarMenu
         '
-        Me.SidebarMenu.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.NewGroupMenuItem, Me.RenameGroupMenuItem, Me.AliasMenuItem, Me.MoveToGroupMenuItem, Me.RelinkMenuItem, Me.DeleteGroupMenuItem, Me.UnpinMenuItem, Me.FrequentAllMenuItem, Me.FrequentFoldersMenuItem, Me.FrequentFilesMenuItem, Me.FrequentMenuSeparator, Me.PinEntryMenuItem, Me.HideFrequentMenuItem, Me.RemoveRecentMenuItem, Me.ClearRecentMenuItem})
+        Me.SidebarMenu.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.NewGroupMenuItem, Me.RenameGroupMenuItem, Me.AliasMenuItem, Me.MoveToGroupMenuItem, Me.RelinkMenuItem, Me.DeleteGroupMenuItem, Me.UnpinMenuItem, Me.PinTransferMenuSeparator, Me.ExportPinsMenuItem, Me.ImportPinsMenuItem, Me.FrequentAllMenuItem, Me.FrequentFoldersMenuItem, Me.FrequentFilesMenuItem, Me.FrequentMenuSeparator, Me.PinEntryMenuItem, Me.HideFrequentMenuItem, Me.RemoveRecentMenuItem, Me.ClearRecentMenuItem})
         Me.SidebarMenu.Name = "SidebarMenu"
         Me.SidebarMenu.Size = New System.Drawing.Size(221, 280)
         '
@@ -708,6 +725,23 @@ Partial Class ExplorerForm
         Me.PinEntryMenuItem.Size = New System.Drawing.Size(220, 22)
         Me.PinEntryMenuItem.Text = "ピン留めする"
         '
+        'PinTransferMenuSeparator
+        '
+        Me.PinTransferMenuSeparator.Name = "PinTransferMenuSeparator"
+        Me.PinTransferMenuSeparator.Size = New System.Drawing.Size(217, 6)
+        '
+        'ExportPinsMenuItem
+        '
+        Me.ExportPinsMenuItem.Name = "ExportPinsMenuItem"
+        Me.ExportPinsMenuItem.Size = New System.Drawing.Size(220, 22)
+        Me.ExportPinsMenuItem.Text = "ピンをエクスポート..."
+        '
+        'ImportPinsMenuItem
+        '
+        Me.ImportPinsMenuItem.Name = "ImportPinsMenuItem"
+        Me.ImportPinsMenuItem.Size = New System.Drawing.Size(220, 22)
+        Me.ImportPinsMenuItem.Text = "ピンをインポート..."
+        '
         'ExplorerForm
         '
         Me.AutoScaleDimensions = New System.Drawing.SizeF(96.0!, 96.0!)
@@ -792,6 +826,7 @@ Partial Class ExplorerForm
     Friend WithEvents TypeColumn As System.Windows.Forms.ColumnHeader
     Friend WithEvents SizeColumn As System.Windows.Forms.ColumnHeader
     Friend WithEvents LocationColumn As System.Windows.Forms.ColumnHeader
+    Friend WithEvents SnippetColumn As System.Windows.Forms.ColumnHeader
     Friend WithEvents PreviewPanel As System.Windows.Forms.Panel
     Friend WithEvents PreviewView As Microsoft.Web.WebView2.WinForms.WebView2
     Friend WithEvents PreviewGuidePanel As System.Windows.Forms.Panel
@@ -808,8 +843,10 @@ Partial Class ExplorerForm
     Friend WithEvents WatchStatusLabel As System.Windows.Forms.ToolStripStatusLabel
     Friend WithEvents FolderWatchLabel As System.Windows.Forms.ToolStripStatusLabel
     Friend WithEvents ScanStatusLabel As System.Windows.Forms.ToolStripStatusLabel
+    Friend WithEvents FullTextStatusLabel As System.Windows.Forms.ToolStripStatusLabel
     Friend WithEvents WatchRefreshTimer As System.Windows.Forms.Timer
     Friend WithEvents SearchDelayTimer As System.Windows.Forms.Timer
+    Friend WithEvents SnippetTimer As System.Windows.Forms.Timer
     Friend WithEvents AddressCompletionList As System.Windows.Forms.ListBox
     Friend WithEvents AddressCompletionTimer As System.Windows.Forms.Timer
     Friend WithEvents SidebarImageList As System.Windows.Forms.ImageList
@@ -829,5 +866,8 @@ Partial Class ExplorerForm
     Friend WithEvents ClearRecentMenuItem As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents MoveToGroupMenuItem As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents PinEntryMenuItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents PinTransferMenuSeparator As System.Windows.Forms.ToolStripSeparator
+    Friend WithEvents ExportPinsMenuItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents ImportPinsMenuItem As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents PreviewReloadTimer As System.Windows.Forms.Timer
 End Class

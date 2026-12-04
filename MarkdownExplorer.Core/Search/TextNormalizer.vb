@@ -127,6 +127,22 @@ Namespace Search
             Return If(chars Is Nothing, text, New String(chars))
         End Function
 
+        ''' <summary>
+        ''' ひらがな（ぁ〜ゖ、踊り字のゝ・ゞ）を、対応するカタカナに替える（<see cref="ToHiragana"/> の逆。本文検索で、語をカタカナの表記にも展開する
+        ''' のに使う。M3-06）。
+        ''' </summary>
+        Friend Shared Function ToKatakana(text As String) As String
+            Dim chars As Char() = Nothing
+            For index As Integer = 0 To text.Length - 1
+                Dim code As Integer = AscW(text(index))
+                If (code >= &H3041 AndAlso code <= &H3096) OrElse code = &H309D OrElse code = &H309E Then
+                    If chars Is Nothing Then chars = text.ToCharArray()
+                    chars(index) = ChrW(code + &H60)
+                End If
+            Next
+            Return If(chars Is Nothing, text, New String(chars))
+        End Function
+
         Private Shared Function IsAscii(text As String) As Boolean
             For Each c As Char In text
                 If AscW(c) > &H7F Then Return False

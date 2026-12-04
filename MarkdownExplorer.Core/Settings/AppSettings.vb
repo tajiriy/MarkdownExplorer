@@ -31,6 +31,9 @@ Namespace Settings
         ''' <summary>検索（02 §3、§10）。</summary>
         Public Property Search As New SearchSettings()
 
+        ''' <summary>クイックアクセス（02 §4、§10 の「クイックアクセス」。M3-36）。</summary>
+        Public Property QuickAccess As New QuickAccessSettings()
+
         ''' <summary>索引（02 §2。ルートと除外ルール）。</summary>
         Public Property Indexing As New IndexingSettings()
 
@@ -51,6 +54,18 @@ Namespace Settings
         Public Property Unknown As IDictionary(Of String, JToken)
 
         ''' <summary>
+        ''' 引数なしで起動したとき・新しいウィンドウ（<c>--new-window</c>）で開くフォルダ（02 §1・§10 の起動時のフォルダ。M3-41）。固定のフォルダ
+        ''' （<see cref="GeneralSettings.StartupFolder"/>）があればそれ、なければ前回のフォルダ（<see cref="ExplorerSettings.LastFolder"/>）。どちらもなければ Nothing
+        ''' （%USERPROFILE%）。
+        ''' </summary>
+        <JsonIgnore>
+        Public ReadOnly Property InitialFolder As String
+            Get
+                Return If(General.StartupFolder, Explorer.LastFolder)
+            End Get
+        End Property
+
+        ''' <summary>
         ''' 読み込んだ後に、値を使える形にそろえる（null と書かれた項目を既定値に戻す、リストの空の要素を除くなど）。
         ''' 手で編集されたファイルでも、使う所で NullReferenceException にならないようにするため。項目を足したら、ここでそろえる。
         ''' </summary>
@@ -60,6 +75,8 @@ Namespace Settings
             If Explorer Is Nothing Then Explorer = New ExplorerSettings()
             Explorer.Normalize()
             If Search Is Nothing Then Search = New SearchSettings()
+            If QuickAccess Is Nothing Then QuickAccess = New QuickAccessSettings()
+            QuickAccess.Normalize()
             If Indexing Is Nothing Then Indexing = New IndexingSettings()
             Indexing.Normalize()
             If Viewer Is Nothing Then Viewer = New ViewerSettings()
@@ -90,6 +107,62 @@ Namespace Settings
             ".txt", ".log", ".csv", ".tsv", ".json", ".xml", ".yaml", ".yml", ".ini", ".toml", ".config", ".vb", ".cs", ".js", ".mjs", ".ts",
             ".py", ".ps1", ".psm1", ".psd1", ".bat", ".cmd", ".sql", ".html", ".htm", ".css", ".sh", ".java", ".c", ".h", ".cpp", ".go", ".rs", ".rb", ".php"}
 
+        ''' <summary>Markdown・テキストの表示の上限（KB）の下限・上限・既定（02 §6.1・§10。M3-38）。</summary>
+        Public Const MinDisplayLimitKilobytes As Integer = 256
+        Public Const MaxDisplayLimitKilobytes As Integer = 10 * 1024
+        Public Const DefaultDisplayLimitKilobytes As Integer = 1024
+
+        ''' <summary>
+        ''' Markdown・テキストの表示の上限（KB。02 §6.1。既定 1 MB、256 KB〜10 MB）。Markdown はこれを超えるとプレビューせず、テキスト・コードは先頭のこの大きさまでを出す。
+        ''' 範囲の外の値は、読むときに範囲に収める。
+        ''' </summary>
+        Public Property DisplayLimitKilobytes As Integer
+            Get
+                Return _displayLimitKilobytes
+            End Get
+            Set(value As Integer)
+                _displayLimitKilobytes = Math.Max(MinDisplayLimitKilobytes, Math.Min(MaxDisplayLimitKilobytes, value))
+            End Set
+        End Property
+
+        Private _displayLimitKilobytes As Integer = DefaultDisplayLimitKilobytes
+
+        ''' <summary>表示の上限（バイト。<see cref="DisplayLimitKilobytes"/> から）。</summary>
+        <JsonIgnore>
+        Public ReadOnly Property DisplayLimitBytes As Long
+            Get
+                Return DisplayLimitKilobytes * 1024L
+            End Get
+        End Property
+
+        ''' <summary>選んでから読み込むまでの待ち時間（ミリ秒）の下限・上限・既定（02 §6.1・§10。M3-38）。</summary>
+        Public Const MinDelayMilliseconds As Integer = 0
+        Public Const MaxDelayMilliseconds As Integer = 1000
+        Public Const DefaultDelayMilliseconds As Integer = 150
+
+        ''' <summary>
+        ''' 選んでから読み込むまでの待ち時間（ミリ秒。02 §6.1。既定 150、0〜1,000）。↑↓ で素早く移ったときに、途中の項目を読み込まないため。範囲の外の値は、
+        ''' 読むときに範囲に収める。
+        ''' </summary>
+        Public Property DelayMilliseconds As Integer
+            Get
+                Return _delayMilliseconds
+            End Get
+            Set(value As Integer)
+                _delayMilliseconds = Math.Max(MinDelayMilliseconds, Math.Min(MaxDelayMilliseconds, value))
+            End Set
+        End Property
+
+        Private _delayMilliseconds As Integer = DefaultDelayMilliseconds
+
+        ''' <summary>待ち時間（<see cref="DelayMilliseconds"/> から）。</summary>
+        <JsonIgnore>
+        Public ReadOnly Property Delay As TimeSpan
+            Get
+                Return TimeSpan.FromMilliseconds(DelayMilliseconds)
+            End Get
+        End Property
+
         ''' <summary>この版が知らない項目（そのまま書き戻す）。</summary>
         <JsonExtensionData>
         Public Property Unknown As IDictionary(Of String, JToken)
@@ -117,15 +190,32 @@ Namespace Settings
         ''' </summary>
         Public Property ReuseViewerWindow As Boolean = True
 
+        ''' <summary>
+        ''' 起動時のフォルダ（固定。02 §10。M3-41）。Nothing なら前回のフォルダ（既定）。端末ごとの値（設定のインポートでは今の値を残す。02 §10）。
+        ''' </summary>
+        Public Property StartupFolder As String
+
+        ''' <summary>
+        ''' 設定の画面に入力した起動時のフォルダをそろえる（M3-41）。前後の空白と引用符を除き、区切りを「\」に、末尾の区切りを除いた形にする。空なら空の文字列。
+        ''' 絶対パスでない・<c>\\?\</c>・<c>\\.\</c> の形なら Nothing。フォルダがあるかは確かめない（起動のときに確かめる。つながっていない NAS の場所も指定できる）。
+        ''' </summary>
+        Public Shared Function NormalizeStartupFolder(text As String) As String
+            Dim path As String = If(text, "").Trim().Trim(""""c).Trim()
+            If path.Length = 0 Then Return ""
+            If path.StartsWith("\\?\", StringComparison.Ordinal) OrElse path.StartsWith("\\.\", StringComparison.Ordinal) Then Return Nothing
+            Return FileSystem.FolderPath.Normalize(path)
+        End Function
+
         ''' <summary>この版が知らない項目（そのまま書き戻す）。</summary>
         <JsonExtensionData>
         Public Property Unknown As IDictionary(Of String, JToken)
 
         ''' <summary>
         ''' 拡張子を小文字・先頭に「.」の形にそろえ、空の要素と重複を除く。すべて空なら既定値に戻す。
-        ''' ログの詳細度は Info と Debug だけを使う（それ以外なら Info）。
+        ''' ログの詳細度は Info と Debug だけを使う（それ以外なら Info）。起動時のフォルダは、空なら前回のフォルダ（Nothing）。
         ''' </summary>
         Public Sub Normalize()
+            If String.IsNullOrWhiteSpace(StartupFolder) Then StartupFolder = Nothing
             MarkdownExtensions = ExtensionLists.Normalize(MarkdownExtensions, New GeneralSettings().MarkdownExtensions)
             If LogLevel <> LogLevel.Info AndAlso LogLevel <> LogLevel.Debug Then LogLevel = LogLevel.Info
         End Sub
@@ -133,10 +223,32 @@ Namespace Settings
     End Class
 
     ''' <summary>拡張子の一覧のそろえ方（Markdown の拡張子・プレビューの対象の拡張子で共通）。</summary>
-    Friend NotInheritable Class ExtensionLists
+    Public NotInheritable Class ExtensionLists
 
         Private Sub New()
         End Sub
+
+        ''' <summary>
+        ''' 設定の画面に入力した拡張子の並び（空白・「,」「;」「、」で区切る）を、小文字・先頭に「.」の形にそろえて返す（重複は除く。M3-38）。
+        ''' 拡張子にできない語（「.」が 2 つ以上・ファイル名に使えない文字・「.」だけ）は invalid に入れ、返す一覧には入れない。
+        ''' </summary>
+        Public Shared Function Parse(text As String, invalid As List(Of String)) As List(Of String)
+            If invalid Is Nothing Then Throw New ArgumentNullException(NameOf(invalid))
+            Dim extensions As New List(Of String)()
+            If String.IsNullOrWhiteSpace(text) Then Return extensions
+            Dim separators As Char() = {" "c, ChrW(&H3000), ChrW(9), ChrW(13), ChrW(10), ","c, ";"c, "、"c, "，"c, "；"c}
+            For Each token As String In text.Split(separators, StringSplitOptions.RemoveEmptyEntries)
+                Dim normalized As String = token.Trim().ToLowerInvariant()
+                If Not normalized.StartsWith(".", StringComparison.Ordinal) Then normalized = "." & normalized
+                Dim body As String = normalized.Substring(1)
+                If body.Length = 0 OrElse body.Contains(".") OrElse body.IndexOfAny(IO.Path.GetInvalidFileNameChars()) >= 0 Then
+                    If Not invalid.Contains(token) Then invalid.Add(token)
+                    Continue For
+                End If
+                If Not extensions.Contains(normalized) Then extensions.Add(normalized)
+            Next
+            Return extensions
+        End Function
 
         ''' <summary>小文字・先頭に「.」の形にそろえ、空の要素と重複を除く。すべて空なら defaults に戻す。</summary>
         Friend Shared Function Normalize(list As IEnumerable(Of String), defaults As List(Of String)) As List(Of String)
@@ -347,6 +459,15 @@ Namespace Settings
         ''' <summary>外部エディタの引数のテンプレート（<c>{path}</c>・<c>{line}</c> を置き換える。空なら <c>"{path}"</c>）。</summary>
         Public Property EditorArguments As String
 
+        ''' <summary>
+        ''' ターミナルの実行ファイル（02 §5.4・§10。M3-21）。空なら既定（Windows Terminal → PowerShell 7 → Windows PowerShell を、決まった場所で探す。
+        ''' <see cref="FileSystem.TerminalCommand.DefaultCandidates"/>。探した結果は設定に残さない）。
+        ''' </summary>
+        Public Property TerminalPath As String
+
+        ''' <summary>ターミナルの引数のテンプレート（<c>{path}</c> を開くフォルダのパスに置き換える。空なら引数なし。いつも開くフォルダを作業フォルダにする）。</summary>
+        Public Property TerminalArguments As String
+
         ''' <summary>この版が知らない項目（そのまま書き戻す）。</summary>
         <JsonExtensionData>
         Public Property Unknown As IDictionary(Of String, JToken)
@@ -383,6 +504,12 @@ Namespace Settings
         Public Property UnifyKana As Boolean = True
 
         ''' <summary>
+        ''' あいまい検索を使う（02 §3.6。既定 ON。名前の語が 3 文字以上のとき、部分一致の下に、区切り線で分けてあいまい一致を出す。M3-31）。
+        ''' 設定画面の項目は M3-35。
+        ''' </summary>
+        Public Property FuzzySearch As Boolean = True
+
+        ''' <summary>
         ''' 最後に使った検索モード（02 §3.2 の「前回のモード」。M1-84b）。すべてのウィンドウで共通。設定ファイルには名前で書き、知らない名前
         ''' （新しい版で足したモードなど）は「すべて」として扱う（名前はそのまま書き戻す）。起動時のモードを固定にする設定は M3-35 で足す。
         ''' </summary>
@@ -405,9 +532,150 @@ Namespace Settings
         <JsonProperty("LastMode", NullValueHandling:=NullValueHandling.Ignore)>
         Private Property LastModeName As String
 
+        ''' <summary>
+        ''' 起動時のモード（02 §3.2 の「前回のモード」か「固定のモード」。M3-35）。Nothing なら前回のモード（<see cref="LastMode"/>）。設定ファイルには名前で書き
+        ''' （前回のモードなら項目を書かない）、知らない名前（新しい版で足したモードなど）は前回のモードとして扱う（名前はそのまま書き戻す）。
+        ''' </summary>
+        <JsonIgnore>
+        Public Property StartupMode As Search.SearchMode?
+            Get
+                If String.IsNullOrWhiteSpace(StartupModeName) Then Return Nothing
+                For Each candidate As String In [Enum].GetNames(GetType(Search.SearchMode))
+                    If String.Equals(candidate, StartupModeName.Trim(), StringComparison.OrdinalIgnoreCase) Then
+                        Return DirectCast([Enum].Parse(GetType(Search.SearchMode), candidate), Search.SearchMode)
+                    End If
+                Next
+                Return Nothing
+            End Get
+            Set(value As Search.SearchMode?)
+                StartupModeName = If(value.HasValue, value.Value.ToString(), Nothing)
+            End Set
+        End Property
+
+        <JsonProperty("StartupMode", NullValueHandling:=NullValueHandling.Ignore)>
+        Private Property StartupModeName As String
+
+        ''' <summary>新しく開くエクスプローラウィンドウの検索モード（固定のモードがあればそれ、なければ前回のモード）。</summary>
+        <JsonIgnore>
+        Public ReadOnly Property InitialMode As Search.SearchMode
+            Get
+                Dim fixedMode As Search.SearchMode? = StartupMode
+                Return If(fixedMode.HasValue, fixedMode.Value, LastMode)
+            End Get
+        End Property
+
+        ''' <summary>最大表示件数の下限・上限・既定（02 §10。M3-35）。</summary>
+        Public Const MinResultLimit As Integer = 100
+        Public Const MaxResultLimit As Integer = 10000
+        Public Const DefaultResultLimit As Integer = 1000
+
+        ''' <summary>
+        ''' 検索結果の最大表示件数（02 §3.1・§3.9・§10。名前検索と本文検索の両方。既定 1,000 件、<see cref="MinResultLimit"/>〜<see cref="MaxResultLimit"/>。
+        ''' 範囲の外の値は、読むときに範囲に収める）。
+        ''' </summary>
+        Public Property ResultLimit As Integer
+            Get
+                Return _resultLimit
+            End Get
+            Set(value As Integer)
+                _resultLimit = Math.Max(MinResultLimit, Math.Min(MaxResultLimit, value))
+            End Set
+        End Property
+
+        Private _resultLimit As Integer = DefaultResultLimit
+
         ''' <summary>この版が知らない項目（そのまま書き戻す）。</summary>
         <JsonExtensionData>
         Public Property Unknown As IDictionary(Of String, JToken)
+
+    End Class
+
+    ''' <summary>
+    ''' クイックアクセスの設定（02 §4.3・§4.4・§10 の「クイックアクセス」。M3-36）。表示件数はサイドバーと候補表示（02 §3.1）の両方に効く（07 §1 #184）。
+    ''' 範囲の外の値は、読むときに範囲に収める。
+    ''' </summary>
+    Public NotInheritable Class QuickAccessSettings
+
+        ''' <summary>表示件数の下限・上限（02 §10）。</summary>
+        Public Const MinCount As Integer = 5
+        Public Const MaxCount As Integer = 50
+
+        ''' <summary>「よく使う」の表示件数の既定（02 §4.3 の上位 15 件）。</summary>
+        Public Const DefaultFrequentCount As Integer = 15
+
+        ''' <summary>「最近使った」の表示件数の既定（02 §4.4 の最新 20 件）。</summary>
+        Public Const DefaultRecentCount As Integer = 20
+
+        ''' <summary>半減期（日）の下限・上限・既定（02 §4.3）。</summary>
+        Public Const MinHalfLifeDays As Integer = 1
+        Public Const MaxHalfLifeDays As Integer = 90
+        Public Const DefaultHalfLifeDays As Integer = 14
+
+        ''' <summary>「よく使う」の表示件数（<see cref="MinCount"/>〜<see cref="MaxCount"/>）。</summary>
+        Public Property FrequentCount As Integer
+            Get
+                Return _frequentCount
+            End Get
+            Set(value As Integer)
+                _frequentCount = Clamp(value, MinCount, MaxCount)
+            End Set
+        End Property
+
+        Private _frequentCount As Integer = DefaultFrequentCount
+
+        ''' <summary>「最近使った」の表示件数（<see cref="MinCount"/>〜<see cref="MaxCount"/>）。</summary>
+        Public Property RecentCount As Integer
+            Get
+                Return _recentCount
+            End Get
+            Set(value As Integer)
+                _recentCount = Clamp(value, MinCount, MaxCount)
+            End Set
+        End Property
+
+        Private _recentCount As Integer = DefaultRecentCount
+
+        ''' <summary>
+        ''' 「よく使う」のスコアの半減期（日。<see cref="MinHalfLifeDays"/>〜<see cref="MaxHalfLifeDays"/>）。変えると、それまでのスコアも新しい半減期で減っていく
+        ''' （<see cref="QuickAccess.UsageStore.HalfLife"/>）。
+        ''' </summary>
+        Public Property HalfLifeDays As Integer
+            Get
+                Return _halfLifeDays
+            End Get
+            Set(value As Integer)
+                _halfLifeDays = Clamp(value, MinHalfLifeDays, MaxHalfLifeDays)
+            End Set
+        End Property
+
+        Private _halfLifeDays As Integer = DefaultHalfLifeDays
+
+        ''' <summary>半減期（<see cref="HalfLifeDays"/> の日数）。</summary>
+        <JsonIgnore>
+        Public ReadOnly Property HalfLife As TimeSpan
+            Get
+                Return TimeSpan.FromDays(HalfLifeDays)
+            End Get
+        End Property
+
+        ''' <summary>
+        ''' この場所の履歴を記録しない（02 §4.5。M3-37）: この場所と配下を使っても、よく使う・最近使ったに記録しない。端末ごとの値（設定のインポートでは
+        ''' 今の値を残す。02 §10）。読むときに空の要素を除く。書き換えるときは、新しいリストを入れる（ほかのスレッドが読んでいる間に、中身を変えない）。
+        ''' </summary>
+        Public Property ExcludedLocations As New List(Of String)()
+
+        ''' <summary>読み込んだ後に、値を使える形にそろえる（null を空のリストに、空の要素を除く）。</summary>
+        Public Sub Normalize()
+            ExcludedLocations = If(ExcludedLocations, New List(Of String)()).Where(Function(location) Not String.IsNullOrWhiteSpace(location)).ToList()
+        End Sub
+
+        ''' <summary>この版が知らない項目（そのまま書き戻す）。</summary>
+        <JsonExtensionData>
+        Public Property Unknown As IDictionary(Of String, JToken)
+
+        Private Shared Function Clamp(value As Integer, minimum As Integer, maximum As Integer) As Integer
+            Return Math.Max(minimum, Math.Min(maximum, value))
+        End Function
 
     End Class
 

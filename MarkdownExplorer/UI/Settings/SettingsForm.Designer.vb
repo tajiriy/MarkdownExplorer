@@ -27,6 +27,13 @@ Partial Class SettingsForm
         Me.PageHost = New System.Windows.Forms.Panel()
         Me.IndexPage = New MarkdownExplorer.IndexSettingsPage()
         Me.AssociationPage = New MarkdownExplorer.AssociationSettingsPage()
+        Me.SearchPage = New MarkdownExplorer.SearchSettingsPage()
+        Me.QuickAccessPage = New MarkdownExplorer.QuickAccessSettingsPage()
+        Me.PreviewPage = New MarkdownExplorer.PreviewSettingsPage()
+        Me.ViewerPage = New MarkdownExplorer.ViewerSettingsPage()
+        Me.ExternalAppsPage = New MarkdownExplorer.ExternalAppsSettingsPage()
+        Me.GeneralPage = New MarkdownExplorer.GeneralSettingsPage()
+        Me.ShortcutsPage = New MarkdownExplorer.ShortcutsSettingsPage()
         Me.ReadOnlyLabel = New System.Windows.Forms.Label()
         Me.PageTitleLabel = New System.Windows.Forms.Label()
         Me.ButtonPanel = New System.Windows.Forms.FlowLayoutPanel()
@@ -68,6 +75,13 @@ Partial Class SettingsForm
         '
         Me.PageHost.Controls.Add(Me.IndexPage)
         Me.PageHost.Controls.Add(Me.AssociationPage)
+        Me.PageHost.Controls.Add(Me.SearchPage)
+        Me.PageHost.Controls.Add(Me.QuickAccessPage)
+        Me.PageHost.Controls.Add(Me.PreviewPage)
+        Me.PageHost.Controls.Add(Me.ViewerPage)
+        Me.PageHost.Controls.Add(Me.ExternalAppsPage)
+        Me.PageHost.Controls.Add(Me.GeneralPage)
+        Me.PageHost.Controls.Add(Me.ShortcutsPage)
         Me.PageHost.Dock = System.Windows.Forms.DockStyle.Fill
         Me.PageHost.Location = New System.Drawing.Point(12, 76)
         Me.PageHost.Name = "PageHost"
@@ -90,6 +104,69 @@ Partial Class SettingsForm
         Me.AssociationPage.Size = New System.Drawing.Size(606, 439)
         Me.AssociationPage.TabIndex = 1
         Me.AssociationPage.Visible = False
+        '
+        'SearchPage
+        '
+        Me.SearchPage.Dock = System.Windows.Forms.DockStyle.Fill
+        Me.SearchPage.Location = New System.Drawing.Point(0, 0)
+        Me.SearchPage.Name = "SearchPage"
+        Me.SearchPage.Size = New System.Drawing.Size(606, 439)
+        Me.SearchPage.TabIndex = 2
+        Me.SearchPage.Visible = False
+        '
+        'QuickAccessPage
+        '
+        Me.QuickAccessPage.Dock = System.Windows.Forms.DockStyle.Fill
+        Me.QuickAccessPage.Location = New System.Drawing.Point(0, 0)
+        Me.QuickAccessPage.Name = "QuickAccessPage"
+        Me.QuickAccessPage.Size = New System.Drawing.Size(606, 439)
+        Me.QuickAccessPage.TabIndex = 3
+        Me.QuickAccessPage.Visible = False
+        '
+        'PreviewPage
+        '
+        Me.PreviewPage.Dock = System.Windows.Forms.DockStyle.Fill
+        Me.PreviewPage.Location = New System.Drawing.Point(0, 0)
+        Me.PreviewPage.Name = "PreviewPage"
+        Me.PreviewPage.Size = New System.Drawing.Size(606, 439)
+        Me.PreviewPage.TabIndex = 4
+        Me.PreviewPage.Visible = False
+        '
+        'ViewerPage
+        '
+        Me.ViewerPage.Dock = System.Windows.Forms.DockStyle.Fill
+        Me.ViewerPage.Location = New System.Drawing.Point(0, 0)
+        Me.ViewerPage.Name = "ViewerPage"
+        Me.ViewerPage.Size = New System.Drawing.Size(606, 439)
+        Me.ViewerPage.TabIndex = 5
+        Me.ViewerPage.Visible = False
+        '
+        'ExternalAppsPage
+        '
+        Me.ExternalAppsPage.Dock = System.Windows.Forms.DockStyle.Fill
+        Me.ExternalAppsPage.Location = New System.Drawing.Point(0, 0)
+        Me.ExternalAppsPage.Name = "ExternalAppsPage"
+        Me.ExternalAppsPage.Size = New System.Drawing.Size(606, 439)
+        Me.ExternalAppsPage.TabIndex = 6
+        Me.ExternalAppsPage.Visible = False
+        '
+        'GeneralPage
+        '
+        Me.GeneralPage.Dock = System.Windows.Forms.DockStyle.Fill
+        Me.GeneralPage.Location = New System.Drawing.Point(0, 0)
+        Me.GeneralPage.Name = "GeneralPage"
+        Me.GeneralPage.Size = New System.Drawing.Size(606, 439)
+        Me.GeneralPage.TabIndex = 7
+        Me.GeneralPage.Visible = False
+        '
+        'ShortcutsPage
+        '
+        Me.ShortcutsPage.Dock = System.Windows.Forms.DockStyle.Fill
+        Me.ShortcutsPage.Location = New System.Drawing.Point(0, 0)
+        Me.ShortcutsPage.Name = "ShortcutsPage"
+        Me.ShortcutsPage.Size = New System.Drawing.Size(606, 439)
+        Me.ShortcutsPage.TabIndex = 8
+        Me.ShortcutsPage.Visible = False
         '
         'ReadOnlyLabel
         '
@@ -184,6 +261,13 @@ Partial Class SettingsForm
     Friend WithEvents PageHost As System.Windows.Forms.Panel
     Friend WithEvents IndexPage As MarkdownExplorer.IndexSettingsPage
     Friend WithEvents AssociationPage As MarkdownExplorer.AssociationSettingsPage
+    Friend WithEvents SearchPage As MarkdownExplorer.SearchSettingsPage
+    Friend WithEvents QuickAccessPage As MarkdownExplorer.QuickAccessSettingsPage
+    Friend WithEvents PreviewPage As MarkdownExplorer.PreviewSettingsPage
+    Friend WithEvents ViewerPage As MarkdownExplorer.ViewerSettingsPage
+    Friend WithEvents ExternalAppsPage As MarkdownExplorer.ExternalAppsSettingsPage
+    Friend WithEvents GeneralPage As MarkdownExplorer.GeneralSettingsPage
+    Friend WithEvents ShortcutsPage As MarkdownExplorer.ShortcutsSettingsPage
     Friend WithEvents ReadOnlyLabel As System.Windows.Forms.Label
     Friend WithEvents PageTitleLabel As System.Windows.Forms.Label
     Friend WithEvents ButtonPanel As System.Windows.Forms.FlowLayoutPanel

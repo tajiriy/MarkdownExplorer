@@ -28,13 +28,15 @@ Public Class SettingsForm
         ' 索引の統計と設定の差し替えに使うので、名前索引の読み込みを遅らせていたら始める（04 §10、M2-57）
         AppServices.EnsureIndexStarted()
         ' 一覧の並び（デザイナの Items と同じ順）: 全般・索引・検索・クイックアクセス・プレビュー・ビューワ・外部アプリ・関連付け・ショートカット
-        _pages = {Nothing, IndexPage, Nothing, Nothing, Nothing, Nothing, Nothing, AssociationPage, Nothing}
+        _pages = {GeneralPage, IndexPage, SearchPage, QuickAccessPage, PreviewPage, ViewerPage, ExternalAppsPage, AssociationPage, ShortcutsPage}
         ' 行の高さは DPI に合わせる（オーナー描画の ItemHeight は、WinForms が合わせない）
         PageList.ItemHeight = PageList.Font.Height + LogicalToDeviceUnits(10)
         For Each page As ISettingsPage In SettingsPages()
             page.LoadFrom(AppServices.Settings)
             AddHandler page.DirtyChanged, AddressOf Page_DirtyChanged
         Next
+        ' 全般のページの「エクスポート...」「インポート...」（M3-45）
+        HookTransferButtons()
         If Not AppServices.CanSaveSettings Then
             ' 設定ファイルを読めなかった起動。元のファイルを守るため保存しないので、変えられないようにする（04 §11）
             ReadOnlyLabel.Visible = True
@@ -52,6 +54,15 @@ Public Class SettingsForm
     ''' </summary>
     Private Sub SettingsForm_DpiChanged(sender As Object, e As DpiChangedEventArgs) Handles MyBase.DpiChanged
         BeginInvoke(New MethodInvoker(Sub() If Not IsDisposed Then PageList.ItemHeight = PageList.Font.Height + LogicalToDeviceUnits(10)))
+    End Sub
+
+    ''' <summary>索引のページの「除外ルール」タブに、target を完全除外のルールとして入力した状態にする（右クリックの「索引から除外...」。M3-26b）。</summary>
+    Friend Sub ShowRuleDraft(target As String)
+        ' 適用している間・設定を保存できない起動（読み取りだけ）では入れない
+        If String.IsNullOrEmpty(target) OrElse _applying OrElse Not AppServices.CanSaveSettings Then Return
+        PageList.SelectedIndex = Array.IndexOf(_pages, IndexPage)
+        If PageList.SelectedIndex <> Array.IndexOf(_pages, IndexPage) Then Return
+        IndexPage.DraftRule(target, Core.Rules.ExclusionKind.Exclude)
     End Sub
 
     ''' <summary>作ってあるページ。</summary>
@@ -116,7 +127,8 @@ Public Class SettingsForm
             For Each page As ISettingsPage In dirty
                 page.ApplyTo(AppServices.Settings)
             Next
-            Dim saved As Boolean = Await AppServices.SaveSettingsAsync()
+            ' 利用者が適用した保存（設定が壊れていて既定値で起動した回も、これは保存する。M3-00c）
+            Dim saved As Boolean = Await AppServices.SaveSettingsAsync(byUser:=True)
             If IsDisposed Then Return saved
             If saved Then AppServices.Log.Write(LogLevel.Info, "設定を適用して保存した")
             ' 保存できなくても、実行中の設定には書いたので、動いている部品へも反映する（今回の起動の間だけ有効。ページは書いた設定で読み直す）

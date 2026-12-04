@@ -7,7 +7,8 @@ Imports MarkdownExplorer.Platform
 ''' 設定ウィンドウの「関連付け」ページ（02 §9・§10、M2-60）。<c>.md</c>・<c>.markdown</c> の関連付けの状態を出し、登録・解除と、Windows の「既定のアプリ」の
 ''' 設定画面を開く。登録・解除はボタンを押したときにすぐ行う（設定ファイルには書かないので、OK・適用を待たない）。レジストリの読み書きは UI スレッドの外で行う。
 ''' 状態は、ページが見えたとき・設定ウィンドウがアクティブになったとき・書いた後に読み直す（新しい読み直しの結果だけを出す。書いている間の読み直しは、
-''' 書き終えてから 1 回行う）。配置と表示文字列はデザイナにあり、ここには状態の表示と操作のロジックだけを書く（状態の文と登録の中身は Core の
+''' 書き終えてから 1 回行う）。起動のときに確かめない exe（「この exe では今後確認しない」。M2-61）の一覧も出し、外せるようにする（これだけは設定の値なので、
+''' OK・適用で書く。M3-00g）。配置と表示文字列はデザイナにあり、ここには状態の表示と操作のロジックだけを書く（状態の文と登録の中身は Core の
 ''' <see cref="FileAssociation"/>）。
 ''' </summary>
 Public Class AssociationSettingsPage
@@ -35,20 +36,37 @@ Public Class AssociationSettingsPage
         End Get
     End Property
 
-    ''' <summary>このページは設定の値を持たない（いつも False）。</summary>
+    ''' <summary>起動のときに確かめない exe から外したもの（まだ適用していない。大文字と小文字は区別しない）。</summary>
+    Private ReadOnly _removedIgnored As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+
+    ''' <summary>起動のときに確かめない exe から、外したものがある（まだ適用していない）。</summary>
     Public ReadOnly Property IsDirty As Boolean Implements ISettingsPage.IsDirty
         Get
-            Return False
+            Return _removedIgnored.Count > 0
         End Get
     End Property
 
-    ''' <summary>このページは設定の値を持たないので、起きない。</summary>
+    ''' <summary>確かめない exe を外した・適用して読み直した。</summary>
     Public Event DirtyChanged As EventHandler Implements ISettingsPage.DirtyChanged
 
-    ''' <summary>開いたとき（適用した後も）に呼ばれる。見えていれば、関連付けの状態を読み直す（見えていなければ、見えたときに読む）。</summary>
+    ''' <summary>
+    ''' 開いたとき（適用した後も）に呼ばれる。確かめない exe の一覧を入れ直し、見えていれば、関連付けの状態を読み直す（見えていなければ、見えたときに読む）。
+    ''' </summary>
     Public Sub LoadFrom(settings As AppSettings) Implements ISettingsPage.LoadFrom
         If _exeCaption Is Nothing Then _exeCaption = ExeLabel.Text
         ExeLabel.Text = _exeCaption & " " & ExePath
+        _removedIgnored.Clear()
+        IgnoredList.BeginUpdate()
+        Try
+            IgnoredList.Items.Clear()
+            For Each path As String In settings.Association.IgnoredExePaths
+                IgnoredList.Items.Add(path)
+            Next
+        Finally
+            IgnoredList.EndUpdate()
+        End Try
+        RemoveIgnoredButton.Enabled = False
+        RaiseEvent DirtyChanged(Me, EventArgs.Empty)
         If Visible Then RefreshState()
     End Sub
 
@@ -56,7 +74,30 @@ Public Class AssociationSettingsPage
         Return True
     End Function
 
+    ''' <summary>
+    ''' 外した exe を、設定の一覧から除く（外したものだけを除き、開いている間に足されたものは残す。戻したものは、次の起動から確かめる）。
+    ''' </summary>
     Public Sub ApplyTo(settings As AppSettings) Implements ISettingsPage.ApplyTo
+        settings.Association.IgnoredExePaths.RemoveAll(Function(path) _removedIgnored.Contains(path))
+    End Sub
+
+    Private Sub IgnoredList_SelectedIndexChanged(sender As Object, e As EventArgs) Handles IgnoredList.SelectedIndexChanged
+        RemoveIgnoredButton.Enabled = IgnoredList.SelectedIndex >= 0
+    End Sub
+
+    ''' <summary>選んだ exe を、確かめない一覧から外す（OK・適用で書く。M3-00g）。</summary>
+    Private Sub RemoveIgnoredButton_Click(sender As Object, e As EventArgs) Handles RemoveIgnoredButton.Click
+        Dim index As Integer = IgnoredList.SelectedIndex
+        If index < 0 Then Return
+        _removedIgnored.Add(CStr(IgnoredList.Items(index)))
+        IgnoredList.Items.RemoveAt(index)
+        If IgnoredList.Items.Count > 0 Then IgnoredList.SelectedIndex = Math.Min(index, IgnoredList.Items.Count - 1)
+        RemoveIgnoredButton.Enabled = IgnoredList.SelectedIndex >= 0
+        RaiseEvent DirtyChanged(Me, EventArgs.Empty)
+    End Sub
+
+    ''' <summary>取り込んだ設定の値を、変更として入れる（設定のインポート。M3-45）。起動のときに確かめない exe は端末ごとの値なので、何もしない。</summary>
+    Friend Sub ImportFrom(settings As AppSettings) Implements ISettingsPage.ImportFrom
     End Sub
 
     Public Sub AfterApplied() Implements ISettingsPage.AfterApplied

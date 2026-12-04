@@ -16,7 +16,10 @@ Namespace Search
     ''' - 利用実績・ピンの写しの有無が同じで、ピン・別名が変わった回数（<see cref="QuickAccess.QuickAccessSnapshot.PinsVersion"/>）が同じ
     '''   （別名も名前の語で探すため。M1-80。利用実績の変化は並びだけを変えるので、照合し直した後で並べ直せばよい）。
     ''' - 前回のヒットはすべて持っている（<see cref="NameSearchResult.Hits"/> は表示の上限で切らない）。範囲が索引の対象外だった検索は使わない。
-    ''' あいまい検索（M3）を足すときは、あいまい検索が働くか（語が 3 文字以上か）が前回と同じことも条件に加える。
+    ''' - あいまい検索を使うかが同じで、使うなら、前回の名前の語が短く（<see cref="FuzzyMatcher.MinimumLength"/> 未満）あいまい一致が働かなかったのに、それを
+    '''   含む今回の語では働く、ということがない（語が 2 文字から 3 文字になると、あいまい一致が新たに加わるため。M3-30）。前回の語があいまい一致したなら、
+    '''   それを含む今回の語のあいまい一致の文字は、前回の語の文字も順番どおりに含むので、前回のヒットに入っている。
+    ''' - フルパス照合（M3-32a）の ON／OFF が同じ（名前の語の照合の対象が、名前かフルパスかで変わるため）。
     ''' </summary>
     Friend NotInheritable Class PreviousSearch
 
@@ -30,6 +33,8 @@ Namespace Search
         Private ReadOnly _markdownExtensions As String()
         Private ReadOnly _hasQuickAccess As Boolean
         Private ReadOnly _pinsVersion As Long
+        Private ReadOnly _fuzzy As Boolean
+        Private ReadOnly _fullPath As Boolean
 
         Private Sub New(store As IndexStore, version As Long, index As NameIndex, terms As NormalizedTerm(), options As SearchOptions, hits As IReadOnlyList(Of SearchHit))
             _store = store
@@ -42,6 +47,9 @@ Namespace Search
             _markdownExtensions = CopyExtensions(options)
             _hasQuickAccess = options.QuickAccess IsNot Nothing
             _pinsVersion = If(options.QuickAccess Is Nothing, 0L, options.QuickAccess.PinsVersion)
+            ' あいまい一致が実際に働くか（フルパス照合では使わない）
+            _fuzzy = options.Fuzzy AndAlso Not options.FullPath
+            _fullPath = options.FullPath
             Me.Hits = hits
         End Sub
 
@@ -79,12 +87,18 @@ Namespace Search
             If _mode = SearchMode.Markdown AndAlso Not CopyExtensions(options).SequenceEqual(_markdownExtensions, StringComparer.OrdinalIgnoreCase) Then Return False
             If (options.QuickAccess IsNot Nothing) <> _hasQuickAccess Then Return False
             If options.QuickAccess IsNot Nothing AndAlso options.QuickAccess.PinsVersion <> _pinsVersion Then Return False
+            If (options.Fuzzy AndAlso Not options.FullPath) <> _fuzzy Then Return False
+            ' フルパス照合の ON／OFF で、名前の語の照合の対象（名前かフルパスか）が変わる（M3-32a）
+            If options.FullPath <> _fullPath Then Return False
             Dim terms As NormalizedTerm() = NormalizeTerms(query, index.Normalizer)
             If terms Is Nothing Then Return False
-            ' 前回の語のそれぞれを、今回の同じ種類の語のどれかが含む
+            ' 前回の語のそれぞれを、今回の同じ種類の語のどれかが含む（あいまい検索を使うなら、前回の名前の語であいまい一致が働かなかったのに、今回の語では
+            ' 働くものは含むとみなさない）
             For Each previous As NormalizedTerm In _terms
                 Dim covered As Boolean = False
                 For Each current As NormalizedTerm In terms
+                    If _fuzzy AndAlso current.Kind = TermKind.Name AndAlso previous.Text.Length < FuzzyMatcher.MinimumLength AndAlso
+                       current.Text.Length >= FuzzyMatcher.MinimumLength Then Continue For
                     If current.Kind = previous.Kind AndAlso current.Text.IndexOf(previous.Text, StringComparison.Ordinal) >= 0 Then
                         covered = True
                         Exit For

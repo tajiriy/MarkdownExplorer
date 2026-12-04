@@ -3,7 +3,7 @@
 Namespace Search
 
     ''' <summary>
-    ''' 名前検索のモード（02 §3.2、M1-70）。本文検索（Markdown の本文の全文検索）は名前索引ではなく本文索引で行うので、ここには含めない。
+    ''' 検索のモード（02 §3.2、M1-70）。<see cref="Body"/>（Markdown の本文の全文検索。M3-08）は名前索引ではなく本文索引で探す（名前検索には渡さない）。
     ''' </summary>
     Public Enum SearchMode
         ''' <summary>フォルダとファイル。</summary>
@@ -14,6 +14,8 @@ Namespace Search
         Files
         ''' <summary>Markdown の拡張子（02 §1）のファイルだけ。</summary>
         Markdown
+        ''' <summary>本文（Markdown の本文の全文検索。本文索引で探す。02 §3.9、M3-08）。</summary>
+        Body
     End Enum
 
     ''' <summary>検索結果の並べ方（02 §3.7、M1-85a）。</summary>
@@ -61,6 +63,18 @@ Namespace Search
 
         ''' <summary>列の順を逆（降順）にする（関連度順では使わない）。</summary>
         Public Property SortDescending As Boolean
+
+        ''' <summary>
+        ''' あいまい検索を使う（02 §3.6。名前の語が 3 文字以上のとき、部分一致しない項目にもあいまい一致を試し、並びのグループ 3 に入れる。M3-30）。
+        ''' 既定は使わない（画面は設定の値を渡す）。インクリメンタル最適化の条件に入る（<see cref="PreviousSearch.CanRefine"/>）。
+        ''' </summary>
+        Public Property Fuzzy As Boolean
+
+        ''' <summary>
+        ''' フルパス照合（02 §3.4 の「フルパス」ボタン。M3-32a）: すべての語を、ワイルドカード・正規表現も含めてフルパスに当てる（<see cref="QueryMatcher"/>）。
+        ''' ピンの別名とあいまい一致は使わない。インクリメンタル最適化の条件に入る（<see cref="PreviousSearch.CanRefine"/>）。
+        ''' </summary>
+        Public Property FullPath As Boolean
 
         ''' <summary>並べて返す件数の上限（<see cref="NameSearchResult.Top"/>。02 §3.1 の表示の上限 1,000 件）。0 以上。</summary>
         Public Property Limit As Integer = 1000

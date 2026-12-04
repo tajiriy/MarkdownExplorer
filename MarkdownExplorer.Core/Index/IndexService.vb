@@ -114,9 +114,14 @@ Namespace Index
         Private ReadOnly _runningRescans As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
         ' スキャンが失敗した日時（方針の期限で回し直さない間）
         Private ReadOnly _failedAt As New Dictionary(Of String, DateTime)(StringComparer.OrdinalIgnoreCase)
+
+        ''' <summary>最後のスキャンで飛ばしたフォルダの数（ルートのパス → 数。統計に出す。この起動でスキャンしたルートだけ。M3-43）。</summary>
+        Private ReadOnly _skippedFolders As New Dictionary(Of String, Integer)(StringComparer.OrdinalIgnoreCase)
         ' スナップショットに書くルートの情報・ルートの番号・設定のハッシュ
         Private ReadOnly _snapshotRoots As New Dictionary(Of String, SnapshotRoot)(StringComparer.OrdinalIgnoreCase)
         Private ReadOnly _rootIds As New Dictionary(Of String, UShort)(StringComparer.OrdinalIgnoreCase)
+        ''' <summary>ルートを決めた（起動の流れの 2 で、並びと番号をそろえた。_gate の中で読み書きする。M3-49）。</summary>
+        Private _rootsConfigured As Boolean
         Private ReadOnly _hashes As New Dictionary(Of String, String)(StringComparer.OrdinalIgnoreCase)
         Private _store As IndexStore
         Private _layout As RootLayout
@@ -168,6 +173,18 @@ Namespace Index
 
         ''' <summary>スナップショットを読み込んで、検索できるようになった（作業のスレッドから起こす）。</summary>
         Public Event Loaded As EventHandler
+
+        ''' <summary>
+        ''' ルートを決めた（起動の流れの 2 で、設定のルートと索引のルートの番号をそろえた。作業のスレッドから 1 回だけ起こす。読み込むだけの起動・索引の更新を
+        ''' 止めた起動では、続けたとき・止めた状態を外したときに起こす）。これより前は <see cref="GetFullTextRootIds"/> が Nothing。M3-49。
+        ''' </summary>
+        Public Event RootsConfigured As EventHandler
+
+        ''' <summary>
+        ''' 現れたフォルダの配下をスキャンし終えた（引数はそのフォルダのパス。索引の表記。作業のスレッドから起こす）。配下の項目は、変更の知らせ（<see cref="ChangeJournal.Touched"/>）
+        ''' では届かないので、本文索引はこれでそのフォルダの配下を当て直す（M3-50）。
+        ''' </summary>
+        Public Event FolderScanned As Action(Of String)
 
         ''' <summary>
         ''' 索引の設定を差し替えた（<see cref="ApplySettings"/>。作業のスレッドから起こす）。ウィンドウはサイドバー・ステータスバーを作り直し、検索結果を
@@ -272,6 +289,24 @@ Namespace Index
         End Function
 
         ''' <summary>
+        ''' 本文索引が ON の、有効なルートの、索引でのルートの番号（<see cref="NameIndex.GetRootId"/>。02 §2.2・§3.9。本文索引の取り込みの対象を決めるのに
+        ''' 使う。M3-02）。ルートを決める前（起動の途中・読み込むだけの起動・索引の更新を止めた起動）は Nothing（決まっていない。空の集まりと区別する。
+        ''' 空なら「ON のルートがない」で、取り込み済みの文書をすべて消すことになるため。M3-49）。どのスレッドから呼んでもよい（このサービスのロックを短く
+        ''' 取るだけ。I/O はしない）。
+        ''' </summary>
+        Public Function GetFullTextRootIds() As HashSet(Of UShort)
+            Dim result As New HashSet(Of UShort)()
+            SyncLock _gate
+                If _layout Is Nothing OrElse Not _rootsConfigured Then Return Nothing
+                For Each root As IndexRoot In _layout.Roots
+                    Dim rootId As UShort
+                    If root.Enabled AndAlso root.FullText AndAlso _rootIds.TryGetValue(_layout.PathOf(root), rootId) Then result.Add(rootId)
+                Next
+            End SyncLock
+            Return result
+        End Function
+
+        ''' <summary>
         ''' 未接続（フォルダがないときも）のルートの、索引でのルートの番号（<see cref="NameIndex.GetRootId"/>）。検索結果で、そのルートの項目をグレー表示する
         ''' （02 §2.7、M1-90）。起動の途中（ルートを決める前）は空。どのスレッドから呼んでもよい（索引〔IndexStore〕の読み取りのロックは取らず、
         ''' このサービスのロックを短く取るだけ。I/O はしない）。
@@ -334,6 +369,53 @@ Namespace Index
             Return result
         End Function
 
+        ''' <summary>
+        ''' ルートごとの統計（設定ウィンドウの索引のページの「統計」。02 §2.6。M3-43）: フォルダ・ファイルの数、最終スキャン、所要時間、飛ばしたフォルダの数、状態。
+        ''' ルートの並びは設定のまま。数は索引の読み取りのロックの中で全項目をなめて数えるので、UI スレッドからは呼ばない。起動の途中は空。
+        ''' </summary>
+        Public Function GetRootStatistics() As List(Of RootStatistics)
+            Dim result As New List(Of RootStatistics)()
+            Dim summaries As Dictionary(Of String, RootSummary) = GetRootSummaries()
+            Dim store As IndexStore
+            Dim roots As New List(Of Tuple(Of String, UShort?, SnapshotRoot, Integer?, Boolean))()
+            SyncLock _gate
+                If _layout Is Nothing Then Return result
+                ' ルートの番号と索引の置き場所の組をそろえる（作り直しの途中で、新しい番号と古い置き場所を突き合わせないように）
+                store = Me.Store
+                For Each root As IndexRoot In _roots
+                    Dim key As String = _layout.PathOf(root)
+                    Dim rootId As UShort
+                    Dim id As UShort? = If(_rootIds.TryGetValue(key, rootId), rootId, CType(Nothing, UShort?))
+                    Dim snapshot As SnapshotRoot = Nothing
+                    _snapshotRoots.TryGetValue(key, snapshot)
+                    Dim skipped As Integer
+                    roots.Add(Tuple.Create(key, id, snapshot, If(_skippedFolders.TryGetValue(key, skipped), skipped, CType(Nothing, Integer?)), root.Watch))
+                Next
+            End SyncLock
+            Dim counts As Dictionary(Of UShort, Integer()) = If(store Is Nothing, New Dictionary(Of UShort, Integer())(), store.Read(Function(index) IndexStatistics.CountByRoot(index)))
+            For Each item As Tuple(Of String, UShort?, SnapshotRoot, Integer?, Boolean) In roots
+                Dim pair As Integer() = Nothing
+                If Not item.Item2.HasValue OrElse Not counts.TryGetValue(item.Item2.Value, pair) Then pair = New Integer(1) {}
+                Dim snapshot As SnapshotRoot = item.Item3
+                Dim scanned As Boolean = snapshot IsNot Nothing AndAlso snapshot.LastScanUtc > DateTime.MinValue
+                Dim summary As RootSummary = Nothing
+                summaries.TryGetValue(item.Item1, summary)
+                result.Add(New RootStatistics(item.Item1, pair(0), pair(1), If(scanned, snapshot.LastScanUtc, CType(Nothing, DateTime?)),
+                                              If(scanned, snapshot.ScanDuration, CType(Nothing, TimeSpan?)), item.Item4, summary, item.Item5))
+            Next
+            Return result
+        End Function
+
+        ''' <summary>
+        ''' 配下の項目が多いフォルダの上位 count 件（設定ウィンドウの索引のページの「統計」。02 §2.6 の TOP 20。M3-44）。索引の読み取りのロックの中で全項目を
+        ''' なめるので、UI スレッドからは呼ばない。索引がまだなければ空。
+        ''' </summary>
+        Public Function GetTopFolders(count As Integer) As List(Of FolderWeight)
+            Dim store As IndexStore = Me.Store
+            If store Is Nothing Then Return New List(Of FolderWeight)()
+            Return store.Read(Function(index) IndexStatistics.TopFolders(index, count))
+        End Function
+
         ''' <summary>読み込んだスナップショットの状態（読み込むまでは Nothing）。</summary>
         Public ReadOnly Property SnapshotStatus As SnapshotLoadStatus?
             Get
@@ -387,6 +469,50 @@ Namespace Index
         ''' <summary>テスト用: 作業の列が空になり、走っている作業もなくなるまで待つ。</summary>
         Friend Function WaitForIdle(timeout As TimeSpan) As Boolean
             Return SpinWait.SpinUntil(Function() Volatile.Read(_busy) = 0, timeout)
+        End Function
+
+        ''' <summary>
+        ''' ひらがなとカタカナの同一視（02 §3.5）を切り替えて、名前の索引の検索用の名前を作り直す（設定ウィンドウの検索のページ。M1-41a の申し送り、M3-35）。
+        ''' 書き込みのスレッドで <see cref="NameIndex.RebuildNormalizedNames"/> を呼ぶ。作り直せなければ（検索用の名前・パスが長すぎる。
+        ''' <see cref="ArgumentException"/>）、索引は元の正規化のまま、その例外で終わる Task を返す。索引を読み込んでいる途中なら、作業の列に積み、起動の流れ
+        ''' （読み込み）の後で確かめて作り直す（起動の流れは、始めたときの設定の写しの値で索引を作るため）。まだ始めていなければ何もしない（始めるときに、
+        ''' 設定の値で作る）。スナップショットは読み込むときに正規化を作り直すので、書き直さない。
+        ''' </summary>
+        Public Function ChangeKanaUnificationAsync(unifyKana As Boolean) As Task
+            Dim store As IndexStore = Me.Store
+            If store IsNot Nothing Then Return RebuildForKana(store, unifyKana)
+            If _worker Is Nothing OrElse Volatile.Read(_disposed) <> 0 Then Return Task.CompletedTask
+            Dim done As New TaskCompletionSource(Of Boolean)()
+            Enqueue(New WorkItem(
+                Sub()
+                    Dim loaded As IndexStore = Me.Store
+                    If loaded Is Nothing Then
+                        ' 読み込めなかった（次に読み込むときに、設定の値で作る）
+                        done.TrySetResult(True)
+                        Return
+                    End If
+                    RebuildForKana(loaded, unifyKana).ContinueWith(
+                        Sub(rebuilt)
+                            If rebuilt.IsFaulted Then
+                                done.TrySetException(rebuilt.Exception.InnerExceptions)
+                            ElseIf rebuilt.IsCanceled Then
+                                done.TrySetCanceled()
+                            Else
+                                done.TrySetResult(True)
+                            End If
+                        End Sub, TaskContinuationOptions.ExecuteSynchronously)
+                End Sub))
+            Return done.Task
+        End Function
+
+        ''' <summary>store の索引の検索用の名前を、同一視の設定で作り直す（書き込みのスレッドで。同じ設定なら何もしない）。</summary>
+        Private Function RebuildForKana(store As IndexStore, unifyKana As Boolean) As Task
+            Return store.Submit(
+                Sub(index)
+                    If index.Normalizer.UnifyKana = unifyKana Then Return
+                    index.RebuildNormalizedNames(New TextNormalizer(unifyKana))
+                    _log.Write(LogLevel.Info, "名前の索引の検索用の名前を作り直した（ひらがなとカタカナの同一視: " & If(unifyKana, "する", "しない") & "）")
+                End Sub)
         End Function
 
         ''' <summary>
@@ -630,9 +756,11 @@ Namespace Index
                     End If
                 Next
                 _roots = states.Select(Function(state) state.Root).ToList()
+                _rootsConfigured = True
             End SyncLock
             ' ルートの情報がそろったので、読み込むだけにしていたなら、保存してよい（空から作ったなら、5 で書き直す。M2-57）
             Volatile.Write(_rootsWaiting, 0)
+            RaiseRootsConfigured()
 
             ' 3. 変更監視・接続の確認の部品を組み立て、接続を確かめて監視を始める
             _applier = New ChangeApplier(store, _options.EntryReader, _log)
@@ -762,6 +890,8 @@ Namespace Index
                         Dim before As SnapshotRoot = state.Previous
                         _snapshotRoots(key) = New SnapshotRoot(state.RootId, key, String.Empty, If(before Is Nothing, DateTime.MinValue, before.LastScanUtc),
                                                                If(before Is Nothing, TimeSpan.Zero, before.ScanDuration), If(before Is Nothing, 0, before.EntryCount))
+                        ' 設定が変わった・足したルートの飛ばした数は、次にスキャンするまで出さない（統計。M3-43）
+                        _skippedFolders.Remove(key)
                     End If
                 Next
                 For Each key As String In _rootIds.Keys.ToList()
@@ -771,6 +901,7 @@ Namespace Index
                     _snapshotRoots.Remove(key)
                     _failedAt.Remove(key)
                     _deferred.Remove(key)
+                    _skippedFolders.Remove(key)
                 Next
                 ' 「次の起動時」なら、設定が変わった・新しいルートを、この起動の間はスキャンしない（方針の期限・接続に戻ったときも）。「今すぐ」なら外す
                 For Each state As RootState In changes.Roots.Where(Function(item) item.Change <> RootChangeKind.Unchanged)
@@ -841,6 +972,14 @@ Namespace Index
                     Dim entry As Integer = index.FindPath(path)
                     If entry >= 0 AndAlso index.GetParent(entry) >= 0 AndAlso index.GetRootId(entry) <> rootId Then index.Delete(entry)
                 End Sub).GetAwaiter().GetResult()
+        End Sub
+
+        Private Sub RaiseRootsConfigured()
+            Try
+                RaiseEvent RootsConfigured(Me, EventArgs.Empty)
+            Catch ex As Exception
+                _log.Write(LogLevel.Error, "ルートを決めた知らせを受けた側が失敗した", ex)
+            End Try
         End Sub
 
         Private Sub RaiseConfigurationChanged()
@@ -919,8 +1058,17 @@ Namespace Index
                 Dim target As FolderToScan = folder
                 Enqueue(New WorkItem(Sub() ScanFolder(target)))
             Next
-            If result.Errors.Count > 0 Then
-                Dim outcome As WatchErrorOutcome = _watchers.HandleErrors(result.Errors, token)
+            ' アプリ内のファイル操作の取りこぼし（キューのあふれ・反映の失敗）は、監視を作り直さず、そのルートを再スキャンして取り直す（監視しない
+            ' ルートでも。監視の再スキャンの予約は、監視しているルートでしか取り出されないため。M3-18）
+            Dim operationErrors As List(Of PendingChange) = result.Errors.Where(Function(change) ChangeBatcher.IsOperationSource(change.Source)).ToList()
+            If operationErrors.Count > 0 Then
+                _log.Write(LogLevel.Info, "アプリ内のファイル操作の反映で取りこぼしがあったので、再スキャンする: " &
+                                          String.Join(", ", operationErrors.Select(Function(change) change.Path).Distinct(StringComparer.OrdinalIgnoreCase)))
+                QueueRescans(operationErrors.Select(Function(change) change.Root), ignoreBackoff:=True)
+            End If
+            Dim watchErrors As List(Of PendingChange) = result.Errors.Where(Function(change) Not ChangeBatcher.IsOperationSource(change.Source)).ToList()
+            If watchErrors.Count > 0 Then
+                Dim outcome As WatchErrorOutcome = _watchers.HandleErrors(watchErrors, token)
                 For Each root As IndexRoot In outcome.Stopped
                     _monitor.MarkUnavailable(root, RootConnectionState.Disconnected)
                 Next
@@ -1095,6 +1243,7 @@ Namespace Index
                 _failedAt.Remove(key)
                 ' 外したルートの結果は書かない。書く設定のハッシュは、スキャンを始めたときのもの
                 If Not _rootIds.ContainsKey(key) Then Return
+                _skippedFolders(key) = scan.SkippedFolders
                 Dim hash As String = Nothing
                 If Not startHashes.TryGetValue(key, hash) Then hash = String.Empty
                 _snapshotRoots(key) = New SnapshotRoot(rootId, key, hash, _scheduler.LastScan(root).Value, scan.Duration, count)
@@ -1125,6 +1274,13 @@ Namespace Index
             End SyncLock
             Dim result As RootScanResult = NewScanner().ScanFolder(Store, root, rootFolder, folder.Path, folder.Children, _cancel.Token)
             If result.TimedOut Then _monitor.MarkUnavailable(root, RootConnectionState.Disconnected, result.RootError)
+            ' 配下で足した・消した項目は、変更の知らせにならない。本文索引などに、そのフォルダの配下を当て直してもらう（途中で終わったときも、足した分はある）
+            Try
+                ' 変更の知らせ（ChangeJournal.Touched）と同じ表記にそろえる
+                RaiseEvent FolderScanned(If(FolderPath.Normalize(folder.Path), folder.Path))
+            Catch ex As Exception
+                _log.Write(LogLevel.Error, "フォルダをスキャンし終えた知らせを受けた側が失敗した: " & folder.Path, ex)
+            End Try
         End Sub
 
         Private Function NewScanner() As RootScanner

@@ -1,0 +1,243 @@
+﻿Imports MarkdownExplorer.Core.Index
+Imports Newtonsoft.Json
+Imports Newtonsoft.Json.Linq
+
+Namespace Settings
+
+    ''' <summary>設定のファイルを取り込めなかったわけ（M3-45）。</summary>
+    Public Enum SettingsImportProblem
+        ''' <summary>取り込める。</summary>
+        None
+        ''' <summary>JSON として読めない（壊れている・ほかの形式）。</summary>
+        Unreadable
+        ''' <summary>設定のファイルではない（<c>General</c> も <c>Indexing</c> もない。ピンの書き出しなど）。</summary>
+        NotSettings
+    End Enum
+
+    ''' <summary>設定のファイルを読んだ結果（M3-45）。</summary>
+    Public NotInheritable Class SettingsImportResult
+
+        Public Sub New(settings As AppSettings, problem As SettingsImportProblem, Optional hasIndexing As Boolean = False)
+            Me.Settings = settings
+            Me.Problem = problem
+            Me.HasIndexing = hasIndexing
+        End Sub
+
+        ''' <summary>読んだ設定（取り込めなければ Nothing）。</summary>
+        Public ReadOnly Property Settings As AppSettings
+
+        Public ReadOnly Property Problem As SettingsImportProblem
+
+        ''' <summary>ファイルに索引の項目（<c>Indexing</c>）がある（なければ、索引は比べず、取り込まない）。</summary>
+        Public ReadOnly Property HasIndexing As Boolean
+
+    End Class
+
+    ''' <summary>設定を取り込むときの、索引のルート・除外ルールの差分（1 つの確かめで出す。02 §10。M3-45）。パスはそろえた形。</summary>
+    Public NotInheritable Class IndexingImportChanges
+
+        Public Sub New(added As IReadOnlyList(Of String), removed As IReadOnlyList(Of String), disabled As IReadOnlyList(Of String), changed As IReadOnlyList(Of String),
+                       rulesChanged As Boolean)
+            AddedRoots = added
+            RemovedRoots = removed
+            DisabledRoots = disabled
+            ChangedRoots = changed
+            Me.RulesChanged = rulesChanged
+        End Sub
+
+        ''' <summary>足すルート（今の設定にない）。</summary>
+        Public ReadOnly Property AddedRoots As IReadOnlyList(Of String)
+
+        ''' <summary>外すルート（取り込む設定にない。索引から消える）。</summary>
+        Public ReadOnly Property RemovedRoots As IReadOnlyList(Of String)
+
+        ''' <summary>無効にするルート（今は有効で、取り込む設定では無効）。</summary>
+        Public ReadOnly Property DisabledRoots As IReadOnlyList(Of String)
+
+        ''' <summary>そのほかの設定（深さ・再スキャン・監視など）が変わるルート。</summary>
+        Public ReadOnly Property ChangedRoots As IReadOnlyList(Of String)
+
+        ''' <summary>除外ルール（独自のルール・推奨プリセットの ON／OFF）が変わる。</summary>
+        Public ReadOnly Property RulesChanged As Boolean
+
+        ''' <summary>変わるものがない。</summary>
+        Public ReadOnly Property IsEmpty As Boolean
+            Get
+                Return AddedRoots.Count = 0 AndAlso RemovedRoots.Count = 0 AndAlso DisabledRoots.Count = 0 AndAlso ChangedRoots.Count = 0 AndAlso Not RulesChanged
+            End Get
+        End Property
+
+    End Class
+
+    ''' <summary>
+    ''' 設定のエクスポート／インポート（02 §10。07 §1 #182。M3-45）。書き出すのは適用済みの設定そのもの。取り込むのは、設定ウィンドウのページに出る項目だけで
+    ''' （置き換えで取り込み、項目ごとには選ばない）、ページに出ない値・端末ごとの値・ファイルの中の知らない項目は、今の値を残す。
+    ''' </summary>
+    Public NotInheritable Class SettingsTransfer
+
+        Private Sub New()
+        End Sub
+
+        ''' <summary>書き出す文（適用済みの設定の JSON。設定のファイルと同じ形）。</summary>
+        Public Shared Function Export(settings As AppSettings) As String
+            If settings Is Nothing Then Throw New ArgumentNullException(NameOf(settings))
+            Return SettingsSerializer.Serialize(settings)
+        End Function
+
+        ''' <summary>
+        ''' 取り込むファイルの中身を読む。JSON のオブジェクトとして読めなければ <see cref="SettingsImportProblem.Unreadable"/>、<c>General</c> も <c>Indexing</c> も
+        ''' なければ <see cref="SettingsImportProblem.NotSettings"/>（ピンの書き出しなど、形式の違うファイル）。
+        ''' </summary>
+        Public Shared Function Parse(json As String) As SettingsImportResult
+            If String.IsNullOrWhiteSpace(json) Then Return New SettingsImportResult(Nothing, SettingsImportProblem.Unreadable)
+            Dim root As JObject
+            Try
+                root = TryCast(JToken.Parse(json), JObject)
+            Catch ex As JsonException
+                Return New SettingsImportResult(Nothing, SettingsImportProblem.Unreadable)
+            End Try
+            If root Is Nothing Then Return New SettingsImportResult(Nothing, SettingsImportProblem.Unreadable)
+            If root.Property("General", StringComparison.OrdinalIgnoreCase) Is Nothing AndAlso root.Property("Indexing", StringComparison.OrdinalIgnoreCase) Is Nothing Then
+                Return New SettingsImportResult(Nothing, SettingsImportProblem.NotSettings)
+            End If
+            Dim hasIndexing As Boolean = root.Property("Indexing", StringComparison.OrdinalIgnoreCase) IsNot Nothing
+            Try
+                Return New SettingsImportResult(SettingsSerializer.Deserialize(json), SettingsImportProblem.None, hasIndexing)
+            Catch ex As Exception When TypeOf ex Is JsonException OrElse TypeOf ex Is SettingsFormatException
+                ' 型・値の形が違う（{"General": 5} など。読み込みは SettingsFormatException に包んで投げる）
+                Return New SettingsImportResult(Nothing, SettingsImportProblem.Unreadable)
+            End Try
+        End Function
+
+        ''' <summary>
+        ''' 今の設定（current）の写しに、取り込む設定（imported）のページに出る項目を重ねた設定を返す（current は変えない）。includeIndexing が False なら、
+        ''' 索引のルート・除外ルールも今のまま。今のまま残すもの:
+        ''' - 端末ごとの値: 起動時のフォルダ、外部エディタ・ターミナル、起動のときに確かめない exe、独自 CSS のパス、記録しない場所、ウィンドウの位置・大きさ・分割・
+        '''   列の幅・倍率・パネルの表示、前回のフォルダ
+        ''' - ページに出ない値: 隠しファイルの表示、よく使うの表示の切り替え、前回の検索モード、初回セットアップを終えたか、知らない項目
+        ''' </summary>
+        Public Shared Function Merge(current As AppSettings, imported As AppSettings, includeIndexing As Boolean) As AppSettings
+            If current Is Nothing Then Throw New ArgumentNullException(NameOf(current))
+            If imported Is Nothing Then Throw New ArgumentNullException(NameOf(imported))
+            Dim merged As AppSettings = SettingsSerializer.Deserialize(SettingsSerializer.Serialize(current))
+            Dim source As AppSettings = SettingsSerializer.Deserialize(SettingsSerializer.Serialize(imported))
+            ' 全般（起動時のフォルダは端末ごと）
+            merged.General.MarkdownExtensions = source.General.MarkdownExtensions
+            merged.General.LogLevel = source.General.LogLevel
+            merged.General.ReuseViewerWindow = source.General.ReuseViewerWindow
+            ' 検索（前回のモードはページに出ない）
+            merged.Search.StartupMode = source.Search.StartupMode
+            merged.Search.ResultLimit = source.Search.ResultLimit
+            merged.Search.FuzzySearch = source.Search.FuzzySearch
+            merged.Search.UnifyKana = source.Search.UnifyKana
+            ' クイックアクセス（記録しない場所は端末ごと）
+            merged.QuickAccess.FrequentCount = source.QuickAccess.FrequentCount
+            merged.QuickAccess.RecentCount = source.QuickAccess.RecentCount
+            merged.QuickAccess.HalfLifeDays = source.QuickAccess.HalfLifeDays
+            ' プレビュー
+            merged.Preview.DisplayLimitKilobytes = source.Preview.DisplayLimitKilobytes
+            merged.Preview.DelayMilliseconds = source.Preview.DelayMilliseconds
+            merged.Preview.ShowFolderReadme = source.Preview.ShowFolderReadme
+            merged.Preview.LoadExternalImages = source.Preview.LoadExternalImages
+            merged.Preview.TextExtensions = source.Preview.TextExtensions
+            ' ビューワ（独自 CSS のパスは端末ごと。ウィンドウの位置・パネル・倍率はページに出ない）
+            merged.Viewer.Theme = source.Viewer.Theme
+            merged.Viewer.FontFamily = source.Viewer.FontFamily
+            merged.Viewer.FontSize = source.Viewer.FontSize
+            merged.Viewer.HardLineBreaks = source.Viewer.HardLineBreaks
+            merged.Viewer.LoadExternalImages = source.Viewer.LoadExternalImages
+            ' 外部アプリ・関連付けのページの項目は、すべて端末ごと（今のまま）
+            ' 索引（初回セットアップを終えたかはページに出ない）
+            If includeIndexing Then
+                merged.Indexing.Roots = source.Indexing.Roots
+                merged.Indexing.Rules = source.Indexing.Rules
+                merged.Indexing.DisabledPresetCategories = source.Indexing.DisabledPresetCategories
+                merged.Indexing.DisabledPresets = source.Indexing.DisabledPresets
+            End If
+            Return merged
+        End Function
+
+        ''' <summary>
+        ''' 今の索引の設定（current）から、取り込む設定（imported）へ変えたときの差分（確かめに出す）。ルートはそろえたパス（<see cref="RootPath.Normalize"/>）で
+        ''' 突き合わせる（大文字小文字は区別しない）。
+        ''' </summary>
+        Public Shared Function CompareIndexing(current As IndexingSettings, imported As IndexingSettings) As IndexingImportChanges
+            If current Is Nothing Then Throw New ArgumentNullException(NameOf(current))
+            If imported Is Nothing Then Throw New ArgumentNullException(NameOf(imported))
+            Dim before As Dictionary(Of String, IndexRoot) = RootsByPath(current)
+            Dim after As Dictionary(Of String, IndexRoot) = RootsByPath(imported)
+            Dim added As New List(Of String)()
+            Dim removed As New List(Of String)()
+            Dim disabled As New List(Of String)()
+            Dim changed As New List(Of String)()
+            For Each pair As KeyValuePair(Of String, IndexRoot) In after
+                Dim old As IndexRoot = Nothing
+                If Not before.TryGetValue(pair.Key, old) Then
+                    added.Add(pair.Key)
+                ElseIf old.Enabled AndAlso Not pair.Value.Enabled Then
+                    disabled.Add(pair.Key)
+                ElseIf RootText(old) <> RootText(pair.Value) Then
+                    changed.Add(pair.Key)
+                End If
+            Next
+            For Each key As String In before.Keys
+                If Not after.ContainsKey(key) Then removed.Add(key)
+            Next
+            Dim rulesChanged As Boolean = RulesText(current) <> RulesText(imported)
+            Return New IndexingImportChanges(added, removed, disabled, changed, rulesChanged)
+        End Function
+
+        ''' <summary>
+        ''' 取り込む設定の索引のルートのうち、追加の検査（02 §2.2）を当てるものを選ぶ（M3-45）: 今の設定にない（そろえたパスで比べる）ルートと、そろえられない
+        ''' ルート（相対パス・<c>\\?\</c> の形など。検査で拒む）。同じルート（そろえたパスが同じ）の 2 つ目は duplicates に入れる（取り込まない）。どれも、
+        ''' 取り込む設定の中のルートそのもの（参照）を返すので、呼び出し側は拒んだものを参照で除く。
+        ''' </summary>
+        Public Shared Function RootsToCheck(current As IndexingSettings, imported As IndexingSettings, duplicates As List(Of IndexRoot)) As List(Of IndexRoot)
+            If current Is Nothing Then Throw New ArgumentNullException(NameOf(current))
+            If imported Is Nothing Then Throw New ArgumentNullException(NameOf(imported))
+            If duplicates Is Nothing Then Throw New ArgumentNullException(NameOf(duplicates))
+            Dim existing As Dictionary(Of String, IndexRoot) = RootsByPath(current)
+            Dim seen As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+            Dim result As New List(Of IndexRoot)()
+            For Each root As IndexRoot In If(imported.Roots, New List(Of IndexRoot)())
+                If root Is Nothing Then Continue For
+                Dim path As String = If(root.Path, "").Trim()
+                Dim key As String = If(path.StartsWith("\\?\", StringComparison.Ordinal) OrElse path.StartsWith("\\.\", StringComparison.Ordinal),
+                                       Nothing, RootPath.Normalize(path))
+                If key Is Nothing Then
+                    result.Add(root)
+                ElseIf Not seen.Add(key) Then
+                    duplicates.Add(root)
+                ElseIf Not existing.ContainsKey(key) Then
+                    result.Add(root)
+                End If
+            Next
+            Return result
+        End Function
+
+        ''' <summary>そろえたパス → ルート（設定の順。同じパスの 2 つ目と、ルートにできないパスは飛ばす）。</summary>
+        Private Shared Function RootsByPath(settings As IndexingSettings) As Dictionary(Of String, IndexRoot)
+            Dim result As New Dictionary(Of String, IndexRoot)(StringComparer.OrdinalIgnoreCase)
+            For Each root As IndexRoot In If(settings.Roots, New List(Of IndexRoot)())
+                If root Is Nothing Then Continue For
+                Dim key As String = RootPath.Normalize(root.Path)
+                If key IsNot Nothing AndAlso Not result.ContainsKey(key) Then result.Add(key, root)
+            Next
+            Return result
+        End Function
+
+        ''' <summary>ルートの設定を比べるための文（パスの書き方の違いは比べない）。</summary>
+        Private Shared Function RootText(root As IndexRoot) As String
+            Dim token As JObject = JObject.FromObject(root, JsonSerializer.CreateDefault())
+            token.Remove("Path")
+            Return token.ToString(Formatting.None)
+        End Function
+
+        ''' <summary>除外ルールを比べるための文（独自のルールと、推奨プリセットの ON／OFF）。</summary>
+        Private Shared Function RulesText(settings As IndexingSettings) As String
+            Return JsonConvert.SerializeObject(New Object() {settings.Rules, settings.DisabledPresetCategories, settings.DisabledPresets}, Formatting.None)
+        End Function
+
+    End Class
+
+End Namespace

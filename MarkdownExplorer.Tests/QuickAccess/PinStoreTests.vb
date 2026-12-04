@@ -5,15 +5,16 @@ Imports Microsoft.VisualStudio.TestTools.UnitTesting
 Public Class PinStoreTests
 
     Private _folder As String
+    Private _database As AppDatabase
     Private _store As PinStore
 
     <TestInitialize>
     Public Sub CreateStore()
         _folder = IO.Path.Combine(IO.Path.GetTempPath(), "mdexplorer-tests-" & Guid.NewGuid().ToString("N"))
         IO.Directory.CreateDirectory(_folder)
-        Dim database As New AppDatabase(IO.Path.Combine(_folder, "app.db"))
-        database.Initialize()
-        _store = New PinStore(database, Function() New DateTime(2026, 12, 3, 0, 0, 0, DateTimeKind.Utc))
+        _database = New AppDatabase(IO.Path.Combine(_folder, "app.db"))
+        _database.Initialize()
+        _store = New PinStore(_database, Function() New DateTime(2026, 12, 3, 0, 0, 0, DateTimeKind.Utc))
     End Sub
 
     <TestCleanup>
@@ -119,17 +120,50 @@ Public Class PinStoreTests
     ''' </summary>
     <TestMethod>
     Public Sub MovesPinsIntoAnotherUncategorized()
-        Dim first As Long = _store.AddGroup(PinStore.UncategorizedName)
+        Dim first As Long = _store.EnsureUncategorized()
         _store.AddPin("D:\x", True)
         Dim work As Long = _store.AddGroup("仕事")
         _store.AddPin("D:\a", True, work)
         _store.AddPin("D:\b", True, work)
         _store.DeleteGroup(work, deletePins:=False)
         CollectionAssert.AreEqual({"未分類:D:\x,D:\a,D:\b"}, Layout(), "今のピンの後ろへ")
-        Dim second As Long = _store.AddGroup(PinStore.UncategorizedName)
+        ' 「未分類」が 2 つある（前の版で作った・手で直した app.db など。今は作れない）
+        Dim second As Long = InsertGroupDirectly(PinStore.UncategorizedName)
         _store.AddPin("D:\y", True, second)
         Assert.IsTrue(_store.DeleteGroup(first, deletePins:=False))
         CollectionAssert.AreEqual({"未分類:D:\y,D:\x,D:\a,D:\b"}, Layout(), "もう一方の「未分類」へ")
+    End Sub
+
+    ''' <summary>グループを、PinStore を通さずに最後に足す（PinStore では作れない状態を作る）。</summary>
+    Private Function InsertGroupDirectly(name As String) As Long
+        Using connection As Microsoft.Data.Sqlite.SqliteConnection = _database.OpenConnection(), command As Microsoft.Data.Sqlite.SqliteCommand = connection.CreateCommand()
+            command.CommandText = "INSERT INTO pin_group (name, sort_order) VALUES ($name, (SELECT coalesce(max(sort_order), -1) + 1 FROM pin_group)); SELECT last_insert_rowid();"
+            command.Parameters.AddWithValue("$name", name)
+            Return Convert.ToInt64(command.ExecuteScalar(), Globalization.CultureInfo.InvariantCulture)
+        End Using
+    End Function
+
+    ''' <summary>
+    ''' 「未分類」はアプリが使う名前（02 §4.2、M1-98b・M3-46）: ほかのグループを作る・名前を変えるときには付けられない（前後の空白も除いて比べる）。
+    ''' 「未分類」は EnsureUncategorized で作る（あれば、並びの最初のものを返す）。「未分類」を「未分類」にするのは、何も変えない。
+    ''' </summary>
+    <TestMethod>
+    Public Sub ReservesUncategorizedName()
+        Dim changed As Integer = 0
+        AddHandler _store.Changed, Sub(sender, e) changed += 1
+        Assert.ThrowsExactly(Of ArgumentException)(Function() _store.AddGroup(PinStore.UncategorizedName))
+        Assert.ThrowsExactly(Of ArgumentException)(Function() _store.AddGroup(" " & PinStore.UncategorizedName & " "))
+        Assert.AreEqual(0, _store.GetGroups().Count)
+        Dim work As Long = _store.AddGroup("仕事")
+        Dim uncategorized As Long = _store.EnsureUncategorized()
+        Assert.AreEqual(uncategorized, _store.EnsureUncategorized(), "あれば作らない")
+        Assert.AreEqual(2, changed, "作ったときだけ知らせる")
+        Assert.ThrowsExactly(Of ArgumentException)(Function() _store.RenameGroup(work, PinStore.UncategorizedName))
+        Assert.IsTrue(_store.RenameGroup(uncategorized, PinStore.UncategorizedName), "「未分類」を「未分類」にするのは、そのまま")
+        Assert.IsFalse(_store.RenameGroup(999, PinStore.UncategorizedName), "ないグループ")
+        Assert.AreEqual(2, changed)
+        CollectionAssert.AreEqual({"仕事:", "未分類:"}, Layout())
+        Assert.AreEqual(uncategorized, _store.AddPin("D:\x", True).GroupId, "グループを指定しないピン留めは、その「未分類」へ")
     End Sub
 
 End Class

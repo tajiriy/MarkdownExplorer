@@ -73,8 +73,22 @@ Public Class TextPreviewTests
         Assert.AreEqual("空のファイルです。", TextPreview.Describe("UTF-8", 0))
         Assert.IsNull(TextPreview.NoteFor(False, 100, False))
         Assert.AreEqual("先頭 1 MB だけを表示しています（全体は 5.00 MB）。続きは開いて確認してください。", TextPreview.NoteFor(True, 5L * 1024 * 1024, False))
+        Assert.AreEqual("先頭 256 KB だけを表示しています（全体は 5.00 MB）。続きは開いて確認してください。", TextPreview.NoteFor(True, 5L * 1024 * 1024, False, 256L * 1024), "表示の上限は設定の値")
         Assert.AreEqual("大きいので、色を付けていません（色を付けるのは 256 KB まで）。", TextPreview.NoteFor(False, 300000, True))
         Assert.AreEqual(2, TextPreview.NoteFor(True, 5L * 1024 * 1024, True).Split(ChrW(10)).Length)
+    End Sub
+
+    ''' <summary>表示の上限の文（02 §6.1・§10。M3-38）: KB で割り切れて 1 MB 未満は KB、MB で割り切れれば MB、それ以外は MB で小数 2 桁まで。</summary>
+    <TestMethod>
+    Public Sub DescribesDisplayLimit()
+        Assert.AreEqual("256 KB", TextPreview.LimitText(256L * 1024))
+        Assert.AreEqual("768 KB", TextPreview.LimitText(768L * 1024))
+        Assert.AreEqual("1 MB", TextPreview.LimitText(1024L * 1024))
+        Assert.AreEqual("1.25 MB", TextPreview.LimitText(1280L * 1024))
+        Assert.AreEqual("1.5 MB", TextPreview.LimitText(1536L * 1024))
+        Assert.AreEqual("10 MB", TextPreview.LimitText(10L * 1024 * 1024))
+        Assert.AreEqual("0 KB", TextPreview.LimitText(0))
+        Assert.ThrowsExactly(Of ArgumentOutOfRangeException)(Function() TextPreview.LimitText(-1))
     End Sub
 
 End Class

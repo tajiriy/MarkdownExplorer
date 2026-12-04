@@ -108,10 +108,7 @@
             If pins Is Nothing Then Throw New ArgumentNullException(NameOf(pins))
             If Not pins.GetPins().Any(Function(pin) pin.Id = pinId) Then Return False
             Dim target As Long? = ExistingGroup(pins, groupId)
-            If Not target.HasValue Then
-                Dim uncategorized As PinGroup = pins.GetGroups().FirstOrDefault(Function(group) group.Name = PinStore.UncategorizedName)
-                target = If(uncategorized IsNot Nothing, uncategorized.Id, pins.AddGroup(PinStore.UncategorizedName))
-            End If
+            If Not target.HasValue Then target = pins.EnsureUncategorized()
             pins.MovePin(pinId, target.Value, Integer.MaxValue)
             Return True
         End Function

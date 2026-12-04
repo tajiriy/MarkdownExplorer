@@ -12,46 +12,74 @@ Namespace Search
     ''' 名前の一致の質で判定できない一致は、部分一致と同じ質にする（02 §3.7）。
     '''
     ''' 除外の語（02 §3.4、M1-69）は、除外でない語と同じ照合の結果を否定する。照合の対象は <see cref="QueryTerm.MatchesFullPath"/> で決める
-    ''' （除外の名前の語はフルパスへの部分一致。除外のワイルドカード・<c>ext:</c> は、除外でないときと同じ対象）。<c>re:</c> は M3-32 で足す。
+    ''' （除外の名前の語はフルパスへの部分一致。除外のワイルドカード・<c>ext:</c>・<c>re:</c> は、除外でないときと同じ対象）。
     '''
     ''' ピンの別名（02 §4.2、M1-80）は、除外でない名前の語（区切り文字・ワイルドカードを含まない語）だけが、名前と同じく部分一致で当てる。
     ''' 名前に一致しなくても別名に一致すれば、部分一致の質で満たす（02 §3.7）。除外の語・パスを含む語・ワイルドカード・<c>ext:</c> は、別名を見ない
     ''' （07 §1 #63）。
+    '''
+    ''' あいまい一致（02 §3.6、M3-30）は、あいまい検索を使うとき、除外でない名前の語（区切り文字・ワイルドカードを含まない語）で、正規化した後の長さが
+    ''' <see cref="FuzzyMatcher.MinimumLength"/> 以上のものだけが、名前（別名は見ない）に当てる。まとまり（AND）ごとに、ふつうの照合で満たさなければ、
+    ''' あいまい一致を試す。どれかのまとまりをあいまい一致で満たした項目は、あいまい一致（<see cref="MatchQuality.Fuzzy"/>）とし、あいまい一致で満たした
+    ''' まとまりのスコア（OR なら最も良いもの）の和をスコアにする。
+    '''
+    ''' フルパス照合（02 §3.4 の「フルパス」ボタン。M3-32a）では、すべての語をフルパスに当てる: 名前の語はフルパスへの部分一致（パスを含む語と同じ）、区切り文字を
+    ''' 含まないワイルドカードは区切り文字の直後から末尾までの部分のどれか（またはフルパス全体）に <c>*</c>・<c>?</c> が区切り文字にも一致する形で
+    ''' （07 §1 #49）、正規表現は表示用のフルパスに当てる。区切り文字を含むワイルドカード・<c>ext:</c>・除外の語は、ふだんと同じ。ピンの別名とあいまい一致は
+    ''' 使わない（どちらも名前に当てるもの。07 §1 #63）。
     ''' </summary>
     Friend NotInheritable Class QueryMatcher
 
         ''' <summary>まとまり（AND）ごとの、語（OR）の照合。</summary>
         Private ReadOnly _groups As TermMatcher()()
 
+        ''' <summary>あいまい一致を試す語があるか（なければ、ふつうの照合だけ）。</summary>
+        Private ReadOnly _fuzzy As Boolean
+
         ''' <param name="aliases">ピンの別名（<see cref="PinAliases.Resolve"/>。同じ索引の項目の番号で引いたもの）。Nothing なら別名は見ない。</param>
-        ''' <exception cref="NotSupportedException">まだ扱えない種類の語がある。</exception>
-        Public Sub New(query As SearchQuery, normalizer As TextNormalizer, Optional aliases As IReadOnlyList(Of PinAlias) = Nothing)
+        ''' <param name="fuzzy">あいまい検索を使うか（02 §3.6。設定で無効にできる）。</param>
+        ''' <param name="fullPath">フルパス照合（すべての語をフルパスに当てる。02 §3.4。M3-32a）。</param>
+        ''' <exception cref="SearchPatternException">正規表現の語のパターンが正しくない。</exception>
+        Public Sub New(query As SearchQuery, normalizer As TextNormalizer, Optional aliases As IReadOnlyList(Of PinAlias) = Nothing, Optional fuzzy As Boolean = False,
+                       Optional fullPath As Boolean = False)
             If query Is Nothing Then Throw New ArgumentNullException(NameOf(query))
             If normalizer Is Nothing Then Throw New ArgumentNullException(NameOf(normalizer))
-            _groups = query.Groups.Select(Function(group) group.Alternatives.Select(Function(term) Compile(term, normalizer, aliases)).ToArray()).ToArray()
+            ' フルパス照合では、別名とあいまい一致を使わない（どちらも名前に当てるもの）
+            If fullPath Then
+                aliases = Nothing
+                fuzzy = False
+            End If
+            _groups = query.Groups.Select(Function(group) group.Alternatives.Select(Function(term) Compile(term, normalizer, aliases, fuzzy, fullPath)).ToArray()).ToArray()
+            _fuzzy = _groups.Any(Function(group) group.Any(Function(alternative) alternative.CanMatchFuzzy))
         End Sub
 
-        Private Shared Function Compile(term As QueryTerm, normalizer As TextNormalizer, aliases As IReadOnlyList(Of PinAlias)) As TermMatcher
-            ' 除外の語は別名を見ない（除外の名前の語はフルパスに当てるので、そもそも別名の照合にならないが、念のため渡さない）
-            Dim matcher As TermMatcher = CompileTarget(term, normalizer, If(term.Negated, Nothing, aliases))
+        Private Shared Function Compile(term As QueryTerm, normalizer As TextNormalizer, aliases As IReadOnlyList(Of PinAlias), fuzzy As Boolean,
+                                        fullPath As Boolean) As TermMatcher
+            ' 除外の語は別名を見ない（除外の名前の語はフルパスに当てるので、そもそも別名の照合にならないが、念のため渡さない）。あいまい一致も試さない
+            Dim matcher As TermMatcher = CompileTarget(term, normalizer, If(term.Negated, Nothing, aliases), fuzzy AndAlso Not term.Negated, fullPath)
             If term.Negated Then Return New NegatedTermMatcher(matcher)
             Return matcher
         End Function
 
-        ''' <summary>語の照合（除外なら、否定する前のもの）。</summary>
-        Private Shared Function CompileTarget(term As QueryTerm, normalizer As TextNormalizer, aliases As IReadOnlyList(Of PinAlias)) As TermMatcher
+        ''' <summary>語の照合（除外なら、否定する前のもの）。fuzzy なら、名前の語にあいまい一致も試させる（3 文字以上のとき）。</summary>
+        Private Shared Function CompileTarget(term As QueryTerm, normalizer As TextNormalizer, aliases As IReadOnlyList(Of PinAlias), fuzzy As Boolean,
+                                              fullPath As Boolean) As TermMatcher
             Select Case term.Kind
                 Case TermKind.Name, TermKind.Path
                     Dim normalized As String = normalizer.Normalize(term.Argument)
-                    ' フルパスに当てる語（パスを含む語と、除外の名前の語）。正規化した語に \ が残らなくても、フルパスへの部分一致として扱える
-                    If term.MatchesFullPath Then Return New PathTermMatcher(New SubstringMatcher(normalized))
-                    Return New NameTermMatcher(New SubstringMatcher(normalized), aliases)
+                    ' フルパスに当てる語（パスを含む語と、除外の名前の語。フルパス照合ではすべて）。正規化した語に \ が残らなくても、フルパスへの部分一致として扱える
+                    If term.MatchesFullPath OrElse fullPath Then Return New PathTermMatcher(New SubstringMatcher(normalized))
+                    Dim fuzzyMatcher As FuzzyMatcher = If(fuzzy AndAlso normalized.Length >= FuzzyMatcher.MinimumLength, New FuzzyMatcher(normalized), Nothing)
+                    Return New NameTermMatcher(New SubstringMatcher(normalized), aliases, fuzzyMatcher)
                 Case TermKind.Wildcard
                     ' 区切り文字を含むか（フルパスに当てるか）は、正規化した後のパターンで決める（区切り文字の判定と正規化がずれても、例外にしない）
-                    Return New WildcardTermMatcher(New WildcardMatcher(normalizer.Normalize(term.Argument)))
+                    Return New WildcardTermMatcher(New WildcardMatcher(normalizer.Normalize(term.Argument)), fullPath)
                 Case TermKind.Extension
                     ' 頭の点は正規化の前に外してあるが、正規化で点になる文字が残っていれば、ここでも外す（拡張子が空になれば、その拡張子は使わない）
                     Return New ExtensionTermMatcher(term.Extensions.Select(Function(extension) normalizer.Normalize(extension).TrimStart("."c)))
+                Case TermKind.Regex
+                    ' 正規化せず、表示用の名前に大文字小文字を区別せずに当てる（02 §3.4。M3-32）。別名は見ない
+                    Return New RegexTermMatcher(term.Argument, fullPath)
             End Select
             Throw New NotSupportedException("まだ扱えない語です: " & term.ToString())
         End Function
@@ -74,7 +102,19 @@ Namespace Search
 
         ''' <summary>カーソルの項目がクエリを満たせば、その一致の質。満たさなければ <see cref="MatchQuality.None"/>。</summary>
         Public Function Match(entry As EntryCursor) As MatchQuality
+            Dim fuzzyScore As Integer
+            Return Match(entry, fuzzyScore)
+        End Function
+
+        ''' <summary>
+        ''' カーソルの項目がクエリを満たせば、その一致の質。満たさなければ <see cref="MatchQuality.None"/>。あいまい一致（<see cref="MatchQuality.Fuzzy"/>）なら、
+        ''' fuzzyScore にスコアを入れる（ほかは 0）。
+        ''' </summary>
+        Public Function Match(entry As EntryCursor, ByRef fuzzyScore As Integer) As MatchQuality
+            fuzzyScore = 0
             Dim best As MatchQuality = MatchQuality.Substring
+            Dim fuzzy As Boolean = False
+            Dim fuzzyTotal As Integer = 0
             For Each group As TermMatcher() In _groups
                 Dim groupQuality As MatchQuality = MatchQuality.None
                 ' OR のまとまりは、満たした語のうち最も良い質を取るので、すべての語を見る（完全一致なら打ち切る）
@@ -85,9 +125,29 @@ Namespace Search
                         If quality = MatchQuality.Exact Then Exit For
                     End If
                 Next
-                If groupQuality = MatchQuality.None Then Return MatchQuality.None
-                If groupQuality > best Then best = groupQuality
+                If groupQuality = MatchQuality.None Then
+                    ' ふつうの照合で満たさなければ、あいまい一致を試す（OR なら、最も良いスコア）
+                    If Not _fuzzy Then Return MatchQuality.None
+                    Dim found As Boolean = False
+                    Dim groupScore As Integer = 0
+                    For Each alternative As TermMatcher In group
+                        Dim score As Integer
+                        If alternative.CanMatchFuzzy AndAlso alternative.MatchFuzzy(entry, score) AndAlso (Not found OrElse score > groupScore) Then
+                            found = True
+                            groupScore = score
+                        End If
+                    Next
+                    If Not found Then Return MatchQuality.None
+                    fuzzy = True
+                    fuzzyTotal += groupScore
+                ElseIf groupQuality > best Then
+                    best = groupQuality
+                End If
             Next
+            If fuzzy Then
+                fuzzyScore = fuzzyTotal
+                Return MatchQuality.Fuzzy
+            End If
             Return best
         End Function
 
@@ -108,6 +168,19 @@ Namespace Search
         ''' <summary>カーソルの項目が語を満たせば、その一致の質。満たさなければ <see cref="MatchQuality.None"/>。</summary>
         Public MustOverride Function Match(entry As EntryCursor) As MatchQuality
 
+        ''' <summary>あいまい一致を試せる語か（既定では試せない）。</summary>
+        Public Overridable ReadOnly Property CanMatchFuzzy As Boolean
+            Get
+                Return False
+            End Get
+        End Property
+
+        ''' <summary>カーソルの項目の名前に、語があいまい一致すれば True を返し、score にスコアを入れる（<see cref="CanMatchFuzzy"/> のときだけ呼ぶ）。</summary>
+        Public Overridable Function MatchFuzzy(entry As EntryCursor, ByRef score As Integer) As Boolean
+            score = 0
+            Return False
+        End Function
+
         ''' <summary>検索用の名前などに区切り文字 \ があるか（全角の ／ などが正規化でなる）。</summary>
         Protected Shared Function ContainsSeparator(chars As Char(), start As Integer, length As Integer) As Boolean
             For i As Integer = start To start + length - 1
@@ -127,16 +200,33 @@ Namespace Search
 
         Private ReadOnly _matcher As SubstringMatcher
 
+        ''' <summary>あいまい一致（試さないなら Nothing。別名には当てない。02 §4.2・07 §1 #63）。</summary>
+        Private ReadOnly _fuzzy As FuzzyMatcher
+
         ''' <summary>ピンの別名（なければ Nothing）。</summary>
         Private ReadOnly _aliases As IReadOnlyList(Of PinAlias)
 
         ''' <summary>別名に語を含む項目の印（項目の番号のビット。<see cref="Prepare"/> で作る。そういう項目がなければ Nothing）。</summary>
         Private _aliasBits As Long()
 
-        Public Sub New(matcher As SubstringMatcher, Optional aliases As IReadOnlyList(Of PinAlias) = Nothing)
+        Public Sub New(matcher As SubstringMatcher, Optional aliases As IReadOnlyList(Of PinAlias) = Nothing, Optional fuzzy As FuzzyMatcher = Nothing)
             _matcher = matcher
             _aliases = aliases
+            _fuzzy = fuzzy
         End Sub
+
+        Public Overrides ReadOnly Property CanMatchFuzzy As Boolean
+            Get
+                Return _fuzzy IsNot Nothing
+            End Get
+        End Property
+
+        Public Overrides Function MatchFuzzy(entry As EntryCursor, ByRef score As Integer) As Boolean
+            score = 0
+            If _fuzzy Is Nothing Then Return False
+            Return _fuzzy.Match(entry.NormalizedChars, entry.NormalizedStart, entry.NormalizedLength,
+                                entry.DisplayChars, entry.DisplayStart, entry.DisplayLength, score)
+        End Function
 
         Public Overrides Sub Prepare(index As NameIndex, cancellationToken As CancellationToken)
             Dim bits As Long() = Nothing
@@ -305,6 +395,9 @@ Namespace Search
     ''' （頭が空、つまりパターンが <c>\</c> + 最後の部分なら、親は問わない）。そこで先にフォルダごとに「自分のパスがパターンに一致するか」「頭に一致するか」を
     ''' 1 回だけ求め（フォルダのパスのキャッシュ）、各ファイルでは名前と親の結果だけを見る。名前に区切り文字（全角の <c>／</c> がなった <c>\</c>）がある
     ''' ファイルだけ、フルパスを組み立てて当てる。
+    '''
+    ''' フルパス照合（M3-32a）の、区切り文字を含まないパターンは、項目のフルパスを組み立てて、区切り文字の直後から末尾までの部分のどれか（またはフルパス全体）に
+    ''' 当てる（<see cref="WildcardMatcher.IsAnySuffixMatch"/>。<c>*</c>・<c>?</c> は区切り文字にも一致する。07 §1 #49）。
     ''' </summary>
     Friend NotInheritable Class WildcardTermMatcher
         Inherits TermMatcher
@@ -321,8 +414,12 @@ Namespace Search
         ''' <summary>フォルダの項目の番号ごとの、<see cref="SelfBit"/>・<see cref="HeadBit"/>（<see cref="Prepare"/> で作る）。</summary>
         Private _folderBits As Byte()
 
-        Public Sub New(matcher As WildcardMatcher)
+        ''' <summary>フルパス照合で、区切り文字を含まないパターン（フルパスの末尾の部分のどれかに当てる）。</summary>
+        Private ReadOnly _anySuffix As Boolean
+
+        Public Sub New(matcher As WildcardMatcher, Optional fullPath As Boolean = False)
             _matcher = matcher
+            _anySuffix = fullPath AndAlso Not matcher.HasSeparator
             If matcher.HasSeparator Then
                 Dim head As String = matcher.Head
                 If head.Length > 0 Then _head = New WildcardMatcher(head)
@@ -351,6 +448,13 @@ Namespace Search
         End Sub
 
         Public Overrides Function Match(entry As EntryCursor) As MatchQuality
+            If _anySuffix Then
+                Dim pathChars As Char() = Nothing
+                Dim pathStart As Integer
+                Dim pathLength As Integer
+                entry.LoadFullPath(pathChars, pathStart, pathLength)
+                Return If(_matcher.IsAnySuffixMatch(pathChars, pathStart, pathLength), MatchQuality.Substring, MatchQuality.None)
+            End If
             If Not _matcher.HasSeparator Then
                 Return If(_matcher.IsMatch(entry.NormalizedChars, entry.NormalizedStart, entry.NormalizedLength), MatchQuality.Substring, MatchQuality.None)
             End If

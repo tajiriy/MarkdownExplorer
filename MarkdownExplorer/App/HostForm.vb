@@ -135,16 +135,20 @@ Public Class HostForm
     ''' 設定ウィンドウを開く（02 §10、M1-99。Ctrl+,・⚙）。1 つだけ開き、開いていれば前に出す。見えるウィンドウとして数える（設定ウィンドウだけが
     ''' 残っているときは終了しない。04 §10）。開けなかったら記録して知らせる。
     ''' </summary>
-    Friend Sub OpenSettingsWindow()
+    Friend Sub OpenSettingsWindow(Optional ruleTarget As String = Nothing)
         If _closingWindows OrElse IsDisposed Then Return
         Dim existing As SettingsForm = _windows.OfType(Of SettingsForm)().FirstOrDefault(Function(window) Not window.IsDisposed)
         If existing IsNot Nothing Then
             If existing.WindowState = FormWindowState.Minimized Then Platform.NativeMethods.ShowWindow(existing.Handle, Platform.NativeMethods.SW_RESTORE)
             existing.Activate()
+            ' 右クリックの「索引から除外...」なら、ルールの入力欄に入れる（M3-26b）
+            If ruleTarget IsNot Nothing Then existing.ShowRuleDraft(ruleTarget)
             Return
         End If
         Try
-            OpenWindow(New SettingsForm())
+            Dim window As New SettingsForm()
+            OpenWindow(window)
+            If ruleTarget IsNot Nothing AndAlso Not window.IsDisposed Then window.ShowRuleDraft(ruleTarget)
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Error, "設定ウィンドウを開けなかった", ex)
             Dim logFolder As String = If(AppServices.Paths Is Nothing, Nothing, AppServices.Paths.LogsFolder)
@@ -160,19 +164,21 @@ Public Class HostForm
     ''' ビューワがない・newWindow のとき・ウィンドウを使い回さない設定（M2-50a）のときは、新しいビューワを開く。fragment は文書の中の見出し（リンクの <c>#</c> の後。M2-40）。開けなかったら記録して
     ''' 知らせる。大きい文書の確かめ（<see cref="ConfirmLargeDocument"/>）は、呼び出し側が行う。
     ''' </summary>
-    Friend Sub OpenViewer(path As String, Optional newWindow As Boolean = False, Optional fragment As String = Nothing)
+    Friend Sub OpenViewer(path As String, Optional newWindow As Boolean = False, Optional fragment As String = Nothing,
+                          Optional highlightTerms As IReadOnlyList(Of String) = Nothing)
         If _closingWindows OrElse IsDisposed OrElse String.IsNullOrEmpty(path) Then Return
         If Not AppServices.Settings.General.ReuseViewerWindow Then newWindow = True
         Dim viewer As ViewerForm = If(newWindow, Nothing, LastActive(Of ViewerForm)(Function(candidate) candidate.CanShowDocuments))
         If viewer IsNot Nothing Then
-            viewer.OpenDocument(path, fragment)
+            viewer.OpenDocument(path, fragment, highlightTerms)
             ShowInFront(viewer)
             Return
         End If
         Try
             ' ほかのビューワを開いていれば、その大きさを引き継いで少しずらして出す（重ならないように。M2-51）
             Dim placementSource As ViewerForm = LastActive(Of ViewerForm)(Function(candidate) True)
-            OpenWindow(New ViewerForm() With {.InitialDocument = path, .InitialFragment = fragment, .PlacementSource = placementSource})
+            OpenWindow(New ViewerForm() With {.InitialDocument = path, .InitialFragment = fragment, .InitialHighlightTerms = highlightTerms,
+                                              .PlacementSource = placementSource})
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Error, "ビューワを開けなかった: " & path, ex)
             Dim logFolder As String = If(AppServices.Paths Is Nothing, Nothing, AppServices.Paths.LogsFolder)
@@ -439,11 +445,14 @@ Public Class HostForm
         End Select
     End Sub
 
-    ''' <summary>起動時のフォルダ（前回のフォルダ）のエクスプローラを開き、検索ボックスにフォーカスを置いて候補を出す（02 §1・§3.1、M1-25a・M1-87）。</summary>
+    ''' <summary>
+    ''' 起動時のフォルダ（固定のフォルダか前回のフォルダ。02 §10、M3-41）のエクスプローラを開き、検索ボックスにフォーカスを置いて候補を出す
+    ''' （02 §1・§3.1、M1-25a・M1-87）。
+    ''' </summary>
     Private Sub OpenStartupExplorer()
         If _closingWindows OrElse IsDisposed Then Return
         Try
-            OpenWindow(New ExplorerForm() With {.InitialFolder = AppServices.Settings.Explorer.LastFolder, .FocusSearchOnStart = True})
+            OpenWindow(New ExplorerForm() With {.InitialFolder = AppServices.Settings.InitialFolder, .FocusSearchOnStart = True})
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Error, "エクスプローラウィンドウを開けなかった", ex)
             Dim logFolder As String = If(AppServices.Paths Is Nothing, Nothing, AppServices.Paths.LogsFolder)

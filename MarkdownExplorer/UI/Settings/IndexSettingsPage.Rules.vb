@@ -4,6 +4,22 @@
 ' 変更は、ルートと同じく OK・適用のときにまとめて確かめる（影響を受けるルートの再スキャンを、今すぐか次の起動時か。ValidateChanges）。
 Partial Class IndexSettingsPage
 
+    ''' <summary>
+    ''' 「除外ルール」タブを出し、入力欄に、target を kind のルールとして入れる（エクスプローラの右クリックの「索引から除外...」。M3-26b）。足すのは利用者が
+    ''' 「追加」を押したとき（その場で確かめる）、当てるのは OK・適用のとき（影響を受けるルートの再スキャンを確かめる）で、ふだんのルールの追加と同じ。
+    ''' </summary>
+    Friend Sub DraftRule(target As String, kind As ExclusionKind)
+        IndexTabs.SelectedTab = RulesTab
+        ' 一覧の選択を外す（選んだままだと「変更」で、選んでいた別のルールを置き換えてしまう）。前の階層制限の深さも持ち越さない
+        RuleList.SelectedItems.Clear()
+        RuleDepthUnlimitedCheckBox.Checked = True
+        RuleKindComboBox.SelectedIndex = CInt(kind)
+        RuleTargetTextBox.Text = target
+        RuleTargetTextBox.Focus()
+        RuleTargetTextBox.SelectAll()
+        UpdateRuleButtons()
+    End Sub
+
     ''' <summary>推奨プリセットの木を出し直す（開いていたカテゴリは開いたまま）。</summary>
     Private Sub ShowPresets()
         Dim expanded As New HashSet(Of String)(PresetTree.Nodes.Cast(Of TreeNode)().Where(Function(node) node.IsExpanded).Select(Function(node) CStr(node.Tag)))

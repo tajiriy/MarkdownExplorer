@@ -154,6 +154,48 @@ Friend NotInheritable Class FullTextBench
         Return line.TrimStart("#"c, " "c).Trim()
     End Function
 
+    ''' <summary>
+    ''' 本体の本文検索（M3-04・M3-05。MarkdownExplorer.Core の FullTextSearcher）と同じ形の SQL で、一致したすべての文書の番号・パス・関連度を読む
+    ''' （M3-06 のかなの展開の測定）。matchQuery は MATCH の式（Nothing なら関連度は 0）、likeGroups はまとまりごとの LIKE の語（まとまりの中は OR）。
+    ''' 読んだ件数を返す。
+    ''' </summary>
+    Friend Shared Function SearchAllHits(connection As SqliteConnection, matchQuery As String, likeGroups As String()(), Optional useInstr As Boolean = False) As Integer
+        Using command As SqliteCommand = connection.CreateCommand()
+            Dim conditions As New List(Of String)()
+            If matchQuery IsNot Nothing Then
+                conditions.Add("md_fts MATCH $match")
+                command.Parameters.AddWithValue("$match", matchQuery)
+            End If
+            Dim number As Integer = 0
+            For Each group As String() In likeGroups
+                Dim alternatives As New List(Of String)()
+                For Each term As String In group
+                    number += 1
+                    Dim name As String = "$like" & number.ToString(Globalization.CultureInfo.InvariantCulture)
+                    If useInstr Then
+                        ' 英字を含まない語は、大文字小文字を気にしなくてよいので instr（バイトの照合）で探す（M3-08 の比較）
+                        alternatives.Add("(instr(md_fts.title, " & name & ") > 0 OR instr(md_fts.body, " & name & ") > 0)")
+                        command.Parameters.AddWithValue(name, term)
+                    Else
+                        alternatives.Add("(md_fts.title LIKE " & name & " ESCAPE '\' OR md_fts.body LIKE " & name & " ESCAPE '\')")
+                        command.Parameters.AddWithValue(name, "%" & term & "%")
+                    End If
+                Next
+                conditions.Add("(" & String.Join(" OR ", alternatives) & ")")
+            Next
+            command.CommandText = "SELECT d.id, d.path, d.size, d.mtime, " & If(matchQuery IsNot Nothing, "bm25(md_fts, 10.0, 1.0)", "0.0") &
+                                  " FROM md_fts JOIN md_doc d ON d.id = md_fts.rowid WHERE " & String.Join(" AND ", conditions) & ";"
+            Dim rows As Integer = 0
+            Using reader As SqliteDataReader = command.ExecuteReader()
+                While reader.Read()
+                    ' 本体と同じく、番号・パス・関連度を読む（読まずに数えるだけだと、読み出しの分が測れないため）
+                    If reader.GetInt64(0) >= 0 AndAlso reader.GetString(1).Length > 0 AndAlso reader.GetDouble(4) <= 0 Then rows += 1
+                End While
+            End Using
+            Return rows
+        End Using
+    End Function
+
     Friend Shared Sub Execute(connection As SqliteConnection, sql As String)
         Using command As SqliteCommand = connection.CreateCommand()
             command.CommandText = sql

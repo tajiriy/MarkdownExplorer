@@ -102,9 +102,9 @@ Public Class NameSearchRunnerTests
             Assert.IsTrue(blocked.IsCanceled)
             runner.Cancel()
 
-            Dim failed As Task(Of Integer) = runner.Start(SearchQuery.Parse("re:^a"), Nothing, Function(index, result) result.Hits.Count)
+            Dim failed As Task(Of Integer) = runner.Start(SearchQuery.Parse("re:(a"), Nothing, Function(index, result) result.Hits.Count)
             Dim caught As AggregateException = Assert.ThrowsExactly(Of AggregateException)(Sub() failed.Wait(WaitMilliseconds))
-            Assert.IsInstanceOfType(Of NotSupportedException)(caught.InnerException)
+            Assert.IsInstanceOfType(Of SearchPatternException)(caught.InnerException, "正しくない正規表現")
 
             release.Reset()
             Dim running As Task(Of Integer) = runner.Start(SearchQuery.Parse("md"), Nothing,

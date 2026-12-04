@@ -154,4 +154,47 @@ Public Class UsageStoreTests
         Assert.ThrowsExactly(Of ArgumentOutOfRangeException)(Function() store.GetTop(-1))
     End Sub
 
+    ''' <summary>
+    ''' 半減期を変えると（設定のクイックアクセスのページ。M3-36）、それまでのスコアも新しい半減期で減る。値が変わったときだけ変更を知らせる。
+    ''' 短くして 0.05 を下回った行は、次の Prune で消える。
+    ''' </summary>
+    <TestMethod>
+    Public Sub ChangesHalfLife()
+        Dim changes As Integer = 0
+        AddHandler _store.Changed, Sub(sender, e) changes += 1
+        _store.RecordUse("D:\x", True)
+        changes = 0
+        _now = _now.AddDays(7)
+        Assert.AreEqual(Math.Pow(0.5, 0.5), ScoreOf("D:\x"), 0.000001, "既定の 14 日で 7 日")
+        _store.HalfLife = TimeSpan.FromDays(7)
+        Assert.AreEqual(1, changes)
+        Assert.AreEqual(TimeSpan.FromDays(7), _store.HalfLife)
+        Assert.AreEqual(0.5, ScoreOf("D:\x"), 0.000001, "新しい半減期で減る")
+        _store.HalfLife = TimeSpan.FromDays(7)
+        Assert.AreEqual(1, changes, "同じ値なら知らせない")
+        _store.RecordUse("D:\x", True)
+        Assert.AreEqual(1.5, ScoreOf("D:\x"), 0.000001, "使うときも新しい半減期で減らしてから足す")
+        ' 1.5 × 0.5 ^ (日数 ÷ 1) < 0.05 になるのは 5 日目（1.5 / 32 ≒ 0.047）
+        _store.HalfLife = TimeSpan.FromDays(1)
+        _now = _now.AddDays(5)
+        Assert.AreEqual(1, _store.Prune(), "短くすると、古い記録は Prune で消える")
+        Assert.ThrowsExactly(Of ArgumentOutOfRangeException)(Sub() _store.HalfLife = TimeSpan.Zero)
+        Assert.AreEqual(TimeSpan.FromDays(1), _store.HalfLife, "誤った値では変えない")
+    End Sub
+
+    ''' <summary>「よく使うから外す」とした行の一覧（02 §4.5。M3-36）: 外した行だけを、パスの順（大文字小文字は区別しない）で返す。</summary>
+    <TestMethod>
+    Public Sub ListsHiddenEntries()
+        _store.RecordUse("D:\b", True)
+        _store.RecordUse("D:\A.md", False)
+        _store.RecordUse("D:\c", True)
+        Assert.AreEqual(0, _store.GetHidden().Count)
+        _store.SetHidden("D:\b", True)
+        _store.SetHidden("d:\a.md", True)
+        CollectionAssert.AreEqual({"D:\A.md", "D:\b"}, _store.GetHidden().Select(Function(entry) entry.Path).ToArray())
+        Assert.IsTrue(_store.GetHidden().All(Function(entry) entry.Hidden))
+        _store.SetHidden("D:\b", False)
+        CollectionAssert.AreEqual({"D:\A.md"}, _store.GetHidden().Select(Function(entry) entry.Path).ToArray(), "戻したものは出さない")
+    End Sub
+
 End Class

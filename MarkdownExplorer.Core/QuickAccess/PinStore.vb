@@ -72,7 +72,8 @@ Namespace QuickAccess
     ''' ピンとグループ（02 §4.2、04 §11、M1-76）: グループの作成・名前の変更・削除・並べ替え・折りたたみ、ピンの追加・削除・移動・並べ替え・別名。
     '''
     ''' - 同じパス（大文字小文字だけが違うものも）は 1 つだけピン留めする（もう一度ピン留めしても、今のピンを返すだけ）。
-    ''' - グループを指定せずにピン留めすると「未分類」に入れる（なければ作る）。
+    ''' - グループを指定せずにピン留めすると「未分類」に入れる（なければ作る）。「未分類」はアプリが使う名前なので、ほかのグループには付けない
+    '''   （作る・名前を変える・インポートで拒む。02 §4.2、M1-98b・M3-46）。
     ''' - グループを消すときは、ピンを「未分類」へ移すか、一緒に消すかを呼び出し側が選ぶ（07 §1 #58。「未分類」自体を、ピンを残したまま消すことはできない）。
     ''' - 並びは、グループ・ピンとも 0 からの連番（並べ替えのたびに振り直す）。
     ''' - ファイルの I/O なので、UI スレッドから呼ばない。
@@ -105,35 +106,41 @@ Namespace QuickAccess
         ''' <summary>すべてのグループと、その中のピンを、並べた順に返す。</summary>
         Public Function GetGroups() As List(Of PinGroup)
             Using connection As SqliteConnection = _database.OpenConnection()
-                Dim pins As New Dictionary(Of Long, List(Of Pin))()
-                Using command As SqliteCommand = connection.CreateCommand()
-                    command.CommandText = "SELECT id, group_id, path, alias, is_folder, created_at FROM pin ORDER BY group_id, sort_order, id;"
-                    Using reader As SqliteDataReader = command.ExecuteReader()
-                        While reader.Read()
-                            Dim pin As Pin = ReadPin(reader)
-                            Dim list As List(Of Pin) = Nothing
-                            If Not pins.TryGetValue(pin.GroupId, list) Then
-                                list = New List(Of Pin)()
-                                pins.Add(pin.GroupId, list)
-                            End If
-                            list.Add(pin)
-                        End While
-                    End Using
-                End Using
-                Dim groups As New List(Of PinGroup)()
-                Using command As SqliteCommand = connection.CreateCommand()
-                    command.CommandText = "SELECT id, name, collapsed FROM pin_group ORDER BY sort_order, id;"
-                    Using reader As SqliteDataReader = command.ExecuteReader()
-                        While reader.Read()
-                            Dim id As Long = reader.GetInt64(0)
-                            Dim list As List(Of Pin) = Nothing
-                            If Not pins.TryGetValue(id, list) Then list = New List(Of Pin)()
-                            groups.Add(New PinGroup(id, reader.GetString(1), reader.GetInt64(2) <> 0, list))
-                        End While
-                    End Using
-                End Using
-                Return groups
+                Return ReadGroups(connection, Nothing)
             End Using
+        End Function
+
+        Private Shared Function ReadGroups(connection As SqliteConnection, transaction As SqliteTransaction) As List(Of PinGroup)
+            Dim pins As New Dictionary(Of Long, List(Of Pin))()
+            Using command As SqliteCommand = connection.CreateCommand()
+                command.Transaction = transaction
+                command.CommandText = "SELECT id, group_id, path, alias, is_folder, created_at FROM pin ORDER BY group_id, sort_order, id;"
+                Using reader As SqliteDataReader = command.ExecuteReader()
+                    While reader.Read()
+                        Dim pin As Pin = ReadPin(reader)
+                        Dim list As List(Of Pin) = Nothing
+                        If Not pins.TryGetValue(pin.GroupId, list) Then
+                            list = New List(Of Pin)()
+                            pins.Add(pin.GroupId, list)
+                        End If
+                        list.Add(pin)
+                    End While
+                End Using
+            End Using
+            Dim groups As New List(Of PinGroup)()
+            Using command As SqliteCommand = connection.CreateCommand()
+                command.Transaction = transaction
+                command.CommandText = "SELECT id, name, collapsed FROM pin_group ORDER BY sort_order, id;"
+                Using reader As SqliteDataReader = command.ExecuteReader()
+                    While reader.Read()
+                        Dim id As Long = reader.GetInt64(0)
+                        Dim list As List(Of Pin) = Nothing
+                        If Not pins.TryGetValue(id, list) Then list = New List(Of Pin)()
+                        groups.Add(New PinGroup(id, reader.GetString(1), reader.GetInt64(2) <> 0, list))
+                    End While
+                End Using
+            End Using
+            Return groups
         End Function
 
         ''' <summary>すべてのピン（グループの順、グループの中の順）。</summary>
@@ -162,8 +169,10 @@ Namespace QuickAccess
         End Function
 
         ''' <summary>グループを最後に足し、その番号を返す。</summary>
+        ''' <exception cref="ArgumentException">名前が空か、「未分類」（アプリが使う名前。「未分類」は <see cref="EnsureUncategorized"/> で作る）。</exception>
         Public Function AddGroup(name As String) As Long
             Dim trimmed As String = CheckName(name)
+            If trimmed = UncategorizedName Then Throw ReservedNameException(NameOf(name))
             Using connection As SqliteConnection = _database.OpenConnection(), transaction As SqliteTransaction = connection.BeginTransaction(deferred:=False)
                 Dim id As Long = InsertGroup(connection, transaction, trimmed)
                 transaction.Commit()
@@ -172,10 +181,38 @@ Namespace QuickAccess
             End Using
         End Function
 
+        ''' <summary>
+        ''' 「未分類」のグループ（並びの最初のもの）の番号を返す。なければ最後に作る（確かめると作るを、書き込みのロックを取った 1 つのトランザクションで行う）。
+        ''' </summary>
+        Public Function EnsureUncategorized() As Long
+            Using connection As SqliteConnection = _database.OpenConnection(), transaction As SqliteTransaction = connection.BeginTransaction(deferred:=False)
+                Dim found As Long? = FindUncategorized(connection, transaction, Nothing)
+                If found.HasValue Then Return found.Value
+                Dim id As Long = InsertGroup(connection, transaction, UncategorizedName)
+                transaction.Commit()
+                OnChanged()
+                Return id
+            End Using
+        End Function
+
         ''' <summary>グループの名前を変える。グループがなければ False。</summary>
+        ''' <exception cref="ArgumentException">名前が空か、ほかのグループを「未分類」（アプリが使う名前。02 §4.2、M1-98b・M3-46）にしようとした。</exception>
         Public Function RenameGroup(groupId As Long, name As String) As Boolean
             Dim trimmed As String = CheckName(name)
+            If trimmed = UncategorizedName Then
+                ' 「未分類」を「未分類」にするのは、何も変えない
+                Using connection As SqliteConnection = _database.OpenConnection()
+                    Dim current As String = GroupName(connection, Nothing, groupId)
+                    If current Is Nothing Then Return False
+                    If current <> UncategorizedName Then Throw ReservedNameException(NameOf(name))
+                    Return True
+                End Using
+            End If
             Return ExecuteUpdate("UPDATE pin_group SET name = $value WHERE id = $id;", groupId, trimmed)
+        End Function
+
+        Private Shared Function ReservedNameException(paramName As String) As ArgumentException
+            Return New ArgumentException("「" & UncategorizedName & "」はアプリが使う名前なので、グループの名前にできません。", paramName)
         End Function
 
         ''' <summary>グループを折りたたむ・開く（サイドバーの表示。02 §4.2）。グループがなければ False。</summary>
@@ -354,13 +391,16 @@ Namespace QuickAccess
         End Function
 
         ''' <summary>
-        ''' 書き出したものを入れる（02 §4.2 のインポート、バックアップからの復元。M1-77）。1 つのトランザクションで行い、途中で失敗したら何も変えない。
-        ''' replace が True なら、今のグループとピンをすべて消してから入れる。False なら、同じ名前のグループ（並びの最初のもの）へ足し、なければ最後に作る。
-        ''' どちらも、もうピン留めしてある場所（大文字小文字だけが違うものも）は飛ばす。入れたピンの数を返す。
+        ''' 書き出したものを入れる（02 §4.2 のインポート、バックアップからの復元。M1-77・M3-46）。1 つのトランザクションで行い、途中で失敗したら何も変えない。
+        ''' replace が True なら、今のグループとピンをすべて消してから入れる。どちらも、足し方は <see cref="PinImportPlan"/> の決まりに従う（同じ名前の
+        ''' グループ〔大文字小文字を区別しない〕へ足し、ないグループは最後に作る。ファイルの「未分類」は今の「未分類」へ。もうピン留めしてある場所は飛ばす）。
+        ''' パスはそのまま入れるので、表記は呼び出し側でそろえておく（<see cref="PinTransfer.Prepare"/>）。書き込みのロックを取った後の状態で決めた、
+        ''' 実際に足したものを返す。
         ''' </summary>
-        Public Function Import(export As PinExport, replace As Boolean) As Integer
+        ''' <exception cref="ArgumentException">名前のないグループがある。</exception>
+        Public Function Import(export As PinExport, replace As Boolean) As PinImportPlan
             If export Is Nothing Then Throw New ArgumentNullException(NameOf(export))
-            Dim added As Integer = 0
+            Dim plan As PinImportPlan
             Using connection As SqliteConnection = _database.OpenConnection(), transaction As SqliteTransaction = connection.BeginTransaction(deferred:=False)
                 If replace Then
                     Using command As SqliteCommand = connection.CreateCommand()
@@ -369,52 +409,45 @@ Namespace QuickAccess
                         command.ExecuteNonQuery()
                     End Using
                 End If
-                For Each group As PinExportGroup In If(export.Groups, New List(Of PinExportGroup)())
-                    Dim name As String = CheckName(group.Name)
-                    Dim groupId As Long? = Nothing
-                    If Not replace Then
-                        Using command As SqliteCommand = connection.CreateCommand()
-                            command.Transaction = transaction
-                            command.CommandText = "SELECT id FROM pin_group WHERE name = $name ORDER BY sort_order, id LIMIT 1;"
-                            command.Parameters.AddWithValue("$name", name)
-                            Dim value As Object = command.ExecuteScalar()
-                            If value IsNot Nothing Then groupId = Convert.ToInt64(value, Globalization.CultureInfo.InvariantCulture)
-                        End Using
-                    End If
-                    If Not groupId.HasValue Then
-                        groupId = InsertGroup(connection, transaction, name)
+                plan = PinImportPlan.Create(ReadGroups(connection, transaction), export)
+                Dim now As DateTime = _clock()
+                For Each group As PinImportGroupPlan In plan.Groups
+                    Dim groupId As Long
+                    If group.ExistingGroupId.HasValue Then
+                        groupId = group.ExistingGroupId.Value
+                    Else
+                        groupId = InsertGroup(connection, transaction, group.Name)
                         Using command As SqliteCommand = connection.CreateCommand()
                             command.Transaction = transaction
                             command.CommandText = "UPDATE pin_group SET collapsed = $collapsed WHERE id = $id;"
                             command.Parameters.AddWithValue("$collapsed", If(group.Collapsed, 1, 0))
-                            command.Parameters.AddWithValue("$id", groupId.Value)
+                            command.Parameters.AddWithValue("$id", groupId)
                             command.ExecuteNonQuery()
                         End Using
                     End If
-                    For Each item As PinExportItem In If(group.Pins, New List(Of PinExportItem)())
-                        If item Is Nothing OrElse String.IsNullOrEmpty(item.Path) Then Continue For
-                        If FindPin(connection, transaction, item.Path) IsNot Nothing Then Continue For
+                    For Each item As PinExportItem In group.Pins
                         Dim [alias] As String = If(item.Alias, "").Trim()
+                        ' ピン留めした日時がない（手で書いたファイルなど）なら、今
+                        Dim createdAt As DateTime = If(item.CreatedAt = Nothing, now, item.CreatedAt)
                         Using command As SqliteCommand = connection.CreateCommand()
                             command.Transaction = transaction
                             command.CommandText =
                                 "INSERT INTO pin (group_id, path_key, path, alias, is_folder, sort_order, created_at) " &
                                 "VALUES ($group, $key, $path, $alias, $folder, (SELECT coalesce(max(sort_order), -1) + 1 FROM pin WHERE group_id = $group), $created);"
-                            command.Parameters.AddWithValue("$group", groupId.Value)
+                            command.Parameters.AddWithValue("$group", groupId)
                             command.Parameters.AddWithValue("$key", AppDatabase.PathKey(item.Path))
                             command.Parameters.AddWithValue("$path", item.Path)
                             command.Parameters.AddWithValue("$alias", If([alias].Length = 0, CObj(DBNull.Value), [alias]))
                             command.Parameters.AddWithValue("$folder", If(item.IsFolder, 1, 0))
-                            command.Parameters.AddWithValue("$created", UsageStore.ToUnixMilliseconds(item.CreatedAt))
+                            command.Parameters.AddWithValue("$created", UsageStore.ToUnixMilliseconds(createdAt))
                             command.ExecuteNonQuery()
                         End Using
-                        added += 1
                     Next
                 Next
                 transaction.Commit()
             End Using
-            OnChanged()
-            Return added
+            If replace OrElse Not plan.IsEmpty Then OnChanged()
+            Return plan
         End Function
 
         Private Shared Function CheckName(name As String) As String

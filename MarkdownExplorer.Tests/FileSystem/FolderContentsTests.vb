@@ -6,6 +6,19 @@ Imports Microsoft.VisualStudio.TestTools.UnitTesting
 <TestClass>
 Public Class FolderContentsTests
 
+    ''' <summary>右クリックメニューの空打ちの対象（M3-54）: 最初の、クラウドのみでないファイル。フォルダとクラウドのみのファイルは飛ばし、なければ Nothing。</summary>
+    <TestMethod>
+    Public Sub FindsFirstLocalFile()
+        Dim cloud As FileAttributes = FileAttributes.Archive Or CType(&H400000, FileAttributes)
+        Dim contents As New FolderContents("D:\docs", {
+            New FileEntry("sub", FileAttributes.Directory, 0, DateTime.UtcNow),
+            New FileEntry("cloud.md", cloud, 10, DateTime.UtcNow),
+            New FileEntry("local.md", FileAttributes.Archive, 10, DateTime.UtcNow)})
+        Assert.AreEqual("local.md", contents.FirstLocalFile().Name)
+        Assert.IsNull(New FolderContents("D:\docs", {New FileEntry("cloud.md", cloud, 10, DateTime.UtcNow)}).FirstLocalFile())
+        Assert.IsNull(New FolderContents("D:\docs", Array.Empty(Of FileEntry)()).FirstLocalFile())
+    End Sub
+
     <TestMethod>
     Public Sub FoldersFirstThenNameIgnoringCase()
         Dim enumerator As New FakeDirectoryEnumerator()

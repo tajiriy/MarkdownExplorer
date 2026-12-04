@@ -50,18 +50,58 @@
   // 結果だけを入れる（innerHTML で読み書きしない。生の HTML で書いた class="math" の要素もサニタイズを通るため。M2-11）。\href などの外へつながる
   // コマンドは使わせない（trust: false）。書き間違いは、例外にせずに赤い文字で出す（throwOnError: false）。極端な大きさ・展開は区切る
   const MathOptions = { throwOnError: false, trust: false, strict: 'ignore', maxSize: 50, maxExpand: 1000 };
-  function renderMath(root) {
+  // 数式の多い本文は、見えている所とその上下の数式だけを描き、残りは近づいたときに描く（M3-00o。数式 2,000 個ほどの文書で、すべてを先に描くと、
+  // KaTeX の変換と出力の配置で 2〜3 秒かかり、本文が出るのを待たせるため）。描く前の数式は文字を透明にしておく（TeX の文字を見せない）。
+  // 見出しの中の数式は、目次の文字に使うので先に描く。数が少ない本文は、今までどおりすべて先に描く
+  const EagerMathLimit = 50;
+  const LazyMathMargin = '150% 0px';
+  let mathObserver = null;
+  function renderMath(root, lazy) {
     if (!mathRenderer) return;
     const elements = root.querySelectorAll('span.math, div.math');
+    if (!lazy || elements.length <= EagerMathLimit || typeof IntersectionObserver !== 'function') {
+      for (let i = 0; i < elements.length; i++) renderMathElement(elements[i]);
+      return;
+    }
+    const observer = new IntersectionObserver(function (entries) {
+      // 本文を替えた後に届いた、前の本文の知らせは使わない
+      if (observer !== mathObserver) return;
+      for (let i = 0; i < entries.length; i++) {
+        const target = entries[i].target;
+        // 同じ数式の知らせが続けて届いても、2 回は描かない（描いた後の文字を TeX として描き直さない）
+        if (!entries[i].isIntersecting || !target.classList.contains('math-pending')) continue;
+        observer.unobserve(target);
+        renderMathElement(target);
+      }
+    }, { rootMargin: LazyMathMargin });
+    mathObserver = observer;
     for (let i = 0; i < elements.length; i++) {
       const element = elements[i];
-      const display = element.tagName === 'DIV';
-      const source = stripMathDelimiters(element.textContent);
-      try {
-        mathRenderer.render(source, element, Object.assign({ displayMode: display }, MathOptions));
-      } catch (e) {
-        // 描けない数式は、そのまま出す
+      if (element.closest('h1, h2, h3, h4, h5, h6')) {
+        renderMathElement(element);
+        continue;
       }
+      element.classList.add('math-pending');
+      observer.observe(element);
+    }
+  }
+
+  // 近づいたときに描く数式の見張りをやめる（本文を替えるとき）
+  function stopLazyMath() {
+    if (mathObserver) {
+      mathObserver.disconnect();
+      mathObserver = null;
+    }
+  }
+
+  function renderMathElement(element) {
+    element.classList.remove('math-pending');
+    const display = element.tagName === 'DIV';
+    const source = stripMathDelimiters(element.textContent);
+    try {
+      mathRenderer.render(source, element, Object.assign({ displayMode: display }, MathOptions));
+    } catch (e) {
+      // 描けない数式は、そのまま出す
     }
   }
 
@@ -601,7 +641,8 @@
   let findSegments = [];
   let findHits = [];
   let findCurrent = -1;
-  const FindSkip = '.katex, .mermaid, svg, button, script, style';
+  // 数式（描く前の TeX の文字も。M3-00o）・図・ボタンなどの中は探さない
+  const FindSkip = '.math, .katex, .mermaid, svg, button, script, style';
   const FindBlocks = 'p, li, h1, h2, h3, h4, h5, h6, pre, td, th, blockquote, dt, dd, summary, div, table, tr, details';
 
   // 本文の文字と、文字の位置から文字のノードへの対応を作る
@@ -783,6 +824,7 @@
     // 前の本文の図の描画（非同期）と、位置の保ち直しは、ここで打ち切る。目次の今の位置も、前の本文のものは送らない
     renderGeneration++;
     stopScrollKeeper();
+    stopLazyMath();
     collectHeadings(null);
     // 本文を替えるので、ページ内検索の強調は捨てる（Markdown の本文なら、描いた後に番号を覚え直す）
     findSequence = null;
@@ -801,7 +843,8 @@
         highlightCode(content);
         addCopyButtons(content);
         const bodyDone = performance.now();
-        renderMath(content);
+        // 数式の多い本文は、見えている所の数式だけを描く（M3-00o。時間には、先に描いた分だけが入る）
+        renderMath(content, true);
         const mathDone = performance.now();
         const sequence = message.sequence;
         const numbered = typeof sequence === 'number';

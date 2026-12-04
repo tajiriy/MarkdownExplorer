@@ -4,7 +4,7 @@ Imports MarkdownExplorer.Core.FileSystem
 Namespace Preview
 
     ''' <summary>
-    ''' テキスト・コードのプレビュー（02 §6.1・§6.2。M2-32）。先頭 1MB まで出し、強調表示は 256KB まで（超えたら色を付けない）。言語は拡張子で決める
+    ''' テキスト・コードのプレビュー（02 §6.1・§6.2。M2-32）。先頭の表示の上限〔設定。既定 1MB〕まで出し、強調表示は 256KB まで（超えたら色を付けない）。言語は拡張子で決める
     ''' （中身からの自動判定はしない。大きなファイルで描画が詰まり、次の選択の表示が遅れるため）。
     ''' </summary>
     Public NotInheritable Class TextPreview
@@ -12,8 +12,8 @@ Namespace Preview
         Private Sub New()
         End Sub
 
-        ''' <summary>読んで出す大きさの上限（先頭から。02 §6.1）。</summary>
-        Public Const MaxBytes As Integer = 1024 * 1024
+        ''' <summary>読んで出す大きさの上限の既定（先頭から。02 §6.1。設定の「表示の上限」。M3-38）。</summary>
+        Public Const DefaultMaxBytes As Integer = 1024 * 1024
 
         ''' <summary>強調表示する大きさの上限（文字数。02 §6.1 の 256KB。超えたら色を付けない）。</summary>
         Public Const MaxHighlightLength As Integer = 256 * 1024
@@ -67,6 +67,17 @@ Namespace Preview
             Return If(text(text.Length - 1) = ChrW(10), count, count + 1)
         End Function
 
+        ''' <summary>
+        ''' 表示の上限（バイト）を文にする（KB で割り切れて 1 MB 未満なら「256 KB」、MB で割り切れれば「1 MB」、それ以外は「1.25 MB」のように MB で小数 2 桁まで。M3-38）。
+        ''' </summary>
+        Public Shared Function LimitText(bytes As Long) As String
+            If bytes < 0 Then Throw New ArgumentOutOfRangeException(NameOf(bytes))
+            If bytes Mod (1024L * 1024) = 0 AndAlso bytes > 0 Then Return (bytes \ (1024L * 1024)).ToString("#,0", CultureInfo.InvariantCulture) & " MB"
+            If bytes < 1024L * 1024 AndAlso bytes Mod 1024 = 0 Then Return (bytes \ 1024).ToString("#,0", CultureInfo.InvariantCulture) & " KB"
+            If bytes < 1024L * 1024 Then Return SizeText.FormatTotal(bytes)
+            Return (bytes / (1024.0 * 1024)).ToString("0.##", CultureInfo.InvariantCulture) & " MB"
+        End Function
+
         ''' <summary>見出しに出す文（文字コードと行の数。空のファイルはその旨）。</summary>
         Public Shared Function Describe(encodingName As String, lineCount As Integer) As String
             If lineCount = 0 Then Return "空のファイルです。"
@@ -75,12 +86,12 @@ Namespace Preview
         End Function
 
         ''' <summary>
-        ''' 添える文（先頭だけを出した〔totalSize はファイル全体の大きさ〕・大きいので色を付けなかった）。どちらでもなければ Nothing。
+        ''' 添える文（先頭だけを出した〔totalSize はファイル全体の大きさ、limitBytes は表示の上限〕・大きいので色を付けなかった）。どちらでもなければ Nothing。
         ''' </summary>
-        Public Shared Function NoteFor(truncated As Boolean, totalSize As Long, highlightSkipped As Boolean) As String
+        Public Shared Function NoteFor(truncated As Boolean, totalSize As Long, highlightSkipped As Boolean, Optional limitBytes As Long = DefaultMaxBytes) As String
             Dim notes As New List(Of String)
-            ' 上限は MaxBytes・MaxHighlightLength（「1.00 MB」にしないように、文で書く）
-            If truncated Then notes.Add("先頭 1 MB だけを表示しています（全体は " & SizeText.FormatTotal(totalSize) & "）。続きは開いて確認してください。")
+            ' 上限は「1.00 MB」にしないように、LimitText で書く
+            If truncated Then notes.Add("先頭 " & LimitText(limitBytes) & " だけを表示しています（全体は " & SizeText.FormatTotal(totalSize) & "）。続きは開いて確認してください。")
             If highlightSkipped Then notes.Add("大きいので、色を付けていません（色を付けるのは 256 KB まで）。")
             Return If(notes.Count = 0, Nothing, String.Join(vbLf, notes))
         End Function

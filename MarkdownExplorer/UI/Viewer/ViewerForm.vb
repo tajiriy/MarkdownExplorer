@@ -1,5 +1,4 @@
-﻿Imports System.ComponentModel
-Imports MarkdownExplorer.Core.Documents
+﻿Imports MarkdownExplorer.Core.Documents
 Imports MarkdownExplorer.Core.FileSystem
 Imports MarkdownExplorer.Core.Index
 Imports MarkdownExplorer.Core.Logging
@@ -7,7 +6,6 @@ Imports MarkdownExplorer.Core.Search
 Imports MarkdownExplorer.Core.Settings
 Imports MarkdownExplorer.Core.Viewer
 Imports MarkdownExplorer.Platform
-Imports Microsoft.Web.WebView2.Core
 
 ''' <summary>
 ''' ビューワウィンドウ（02 §7、03 §2。M2-38・M2-39）。ツールバー（戻る・進む・パス・編集・場所を開く・配色・パネル）、ファイルパネル、本文（WebView2）、
@@ -23,6 +21,9 @@ Public Class ViewerForm
 
     ''' <summary>最初に出す文書の中の見出し（リンクの # の後。開く前に設定する。M2-40）。</summary>
     Friend Property InitialFragment As String
+
+    ''' <summary>最初に出す文書で強調する本文検索の語（本文検索の結果から開いたとき。開く前に設定する。M3-09）。</summary>
+    Friend Property InitialHighlightTerms As IReadOnlyList(Of String)
 
     ''' <summary>このビューワを開いたときにアクティブだったビューワ（あれば、その大きさを引き継いで少しずらして出す。M2-51）。開く前にホストが設定する。</summary>
     Friend Property PlacementSource As Form
@@ -70,15 +71,11 @@ Public Class ViewerForm
         End Get
     End Property
 
-    ''' <summary>本文の代わりに出す案内の種類（プレビューと同じ。M2-02・M2-03。文言はデザイナの Label に置く）。</summary>
-    Private Enum GuideKind
-        ''' <summary>WebView2 ランタイムがない（入手方法とリンクを出す）。</summary>
-        RuntimeMissing
-        ''' <summary>ランタイムがない以外の理由で、用意できなかった。</summary>
-        Failed
-        ''' <summary>描画のプロセスが続けて止まった・ブラウザのプロセスが止まった。</summary>
-        Stopped
-    End Enum
+    ''' <summary>本文の代わりに出す案内（Load で作る。M3-00f）。</summary>
+    Private _webViewGuide As WebViewGuide
+
+    ''' <summary>本文のリンクの振り分け（Load で作る。M3-00f）。</summary>
+    Private _links As DocumentLinkRouter
 
     ''' <summary>ファイルパネルと目次パネルの幅（96 DPI での値。DPI が変わったときに合わせ直す）。</summary>
     Private _logicalFilePanelWidth As Integer
@@ -98,6 +95,11 @@ Public Class ViewerForm
         _layoutReady = True
         ApplyDpiLayout()
         ShowStatus(ViewerStatus.Empty)
+        CreateReloadWatcher()
+        _webViewGuide = New WebViewGuide(ViewerGuidePanel, ViewerView, ViewerRuntimeLabel, ViewerRuntimeLink, ViewerFailedLabel, ViewerStoppedLabel,
+                                         Sub(text) MessageLabel.Text = text)
+        _links = New DocumentLinkRouter(Me, "ビューワ", Function() If(_files Is Nothing, Nothing, _files.DocumentPath), Sub(text) MessageLabel.Text = text,
+                                        AddressOf OpenLink)
         Dim service As IndexService = AppServices.Index
         If service IsNot Nothing Then AddHandler service.Loaded, AddressOf IndexService_Loaded
         ' 外部の画像を読み込むかは、ここで決めた値を、テンプレート（CSP）とサニタイズの両方に使う（M2-28。最初の文書の変換を先に始めるので、ここで決める）
@@ -105,6 +107,7 @@ Public Class ViewerForm
         If Not String.IsNullOrEmpty(InitialDocument) Then
             _history.Navigate(InitialDocument)
             _pendingFragment = InitialFragment
+            _pendingBodyTerms = InitialHighlightTerms
             ' 本文の WebView2 を用意している間に、読み込みと変換を進めておく（04 §10、M2-57）
             _prefetchPath = InitialDocument
             _prefetch = PrepareAsync(InitialDocument, reloading:=False, Threading.CancellationToken.None)
@@ -117,10 +120,12 @@ Public Class ViewerForm
     ''' 文書を開く（02 §7.3。M2-39）。履歴に積み（今の文書と同じなら積まずに読み直す）、本文に出す。本文の WebView2 を用意する前なら、用意できたときに出す。
     ''' fragment は、描いた後にスクロールする見出し（リンクの # の後。M2-40）。UI スレッドで呼ぶ。
     ''' </summary>
-    Friend Sub OpenDocument(path As String, Optional fragment As String = Nothing)
+    Friend Sub OpenDocument(path As String, Optional fragment As String = Nothing, Optional highlightTerms As IReadOnlyList(Of String) = Nothing)
         If String.IsNullOrEmpty(path) OrElse IsDisposed Then Return
         _history.Navigate(path)
         _pendingFragment = fragment
+        ' 本文検索の結果から開いたなら、その語を強調する。ほかの開き方（リンク・ファイルパネル・Ctrl+P）では強調を消す（02 §3.9。M3-09）
+        _pendingBodyTerms = highlightTerms
         ShowCurrent()
     End Sub
 
@@ -131,6 +136,9 @@ Public Class ViewerForm
         If path Is Nothing OrElse Not _viewerReady Then Return
         Dim fragment As String = _pendingFragment
         _pendingFragment = Nothing
+        ' 本文検索の強調は、その語で開いた文書のときだけ（戻る・進むで別の文書を出したら消し、戻っても出し直さない。02 §3.9）
+        SetBodyTerms(_pendingBodyTerms)
+        _pendingBodyTerms = Nothing
         LoadDocument(path, fragment:=fragment)
     End Sub
 
@@ -141,26 +149,28 @@ Public Class ViewerForm
         ForwardButton.Enabled = _history.CanGoForward
         If path Is Nothing Then
             Text = "MarkdownExplorer ビューワ"
-            PathLabel.Text = ""
-            Return
+        Else
+            Text = If(FolderPath.GetName(path), path) & " - MarkdownExplorer"
+            PathLabel.ToolTipText = path & vbCrLf & "クリックでパスをコピー（Ctrl+Shift+C）"
         End If
-        Text = If(FolderPath.GetName(path), path) & " - MarkdownExplorer"
-        PathLabel.ToolTipText = path & vbCrLf & "クリックでパスをコピー（Ctrl+Shift+C）"
         FitPathLabel()
     End Sub
 
     ''' <summary>
-    ''' ツールバーのパスを、空いている幅に合わせて先頭を省略して出す（長いパスで右寄せのボタンを隠さない。M2-38 のレビュー）。全体はツールチップに出す。
+    ''' ツールバーのパスの欄を、ほかの項目の残りの幅いっぱいにし（後ろの編集・場所を開く・配色・パネルを右端へ寄せる）、パスは幅に合わせて先頭を省略して出す
+    ''' （長いパスで右のボタンを隠さない。M2-38 のレビュー）。全体はツールチップに出す。右のボタンを右寄せ（Alignment.Right）にしないのは、.NET Framework の
+    ''' ToolStrip では、右寄せの 2 つ目からが UI Automation の木で辿れず、画面の読み上げで届かないため（M3-00m）。
     ''' </summary>
     Private Sub FitPathLabel()
-        Dim path As String = _history.Current
-        If path Is Nothing Then Return
         Dim others As Integer = 0
         For Each item As ToolStripItem In ViewerToolStrip.Items
             If item IsNot PathLabel AndAlso item.Available Then others += item.Width + item.Margin.Horizontal
         Next
-        Dim available As Integer = ViewerToolStrip.DisplayRectangle.Width - others - PathLabel.Margin.Horizontal - LogicalToDeviceUnits(16)
-        PathLabel.Text = FitText(path, available, PathLabel.Font)
+        ' 少しだけ余らせる（幅がちょうどのときに、最後の項目があふれの一覧へ移らないように）
+        Dim width As Integer = Math.Max(0, ViewerToolStrip.DisplayRectangle.Width - others - PathLabel.Margin.Horizontal - LogicalToDeviceUnits(2))
+        If PathLabel.Width <> width Then PathLabel.Width = width
+        Dim path As String = _history.Current
+        PathLabel.Text = If(path Is Nothing, "", FitText(path, width - LogicalToDeviceUnits(8), PathLabel.Font))
     End Sub
 
     ''' <summary>text が width に収まらなければ、先頭を「…」にして、収まるだけの末尾を残す（末尾のファイル名を優先して見せる）。</summary>
@@ -188,16 +198,14 @@ Public Class ViewerForm
     ''' <summary>共有の環境で本文の WebView2 を作る（失敗は記録して、本文の代わりに案内を出す）。</summary>
     Private Async Sub InitializeViewer()
         Try
-            Dim environment As CoreWebView2Environment = Await WebViewEnvironment.GetAsync()
-            If IsDisposed Then Return
-            Await ViewerView.EnsureCoreWebView2Async(environment)
-            If IsDisposed Then Return
-            _guard = New WebViewGuard(ViewerView, "ビューワ", AddressOf OnLinkRequested, AddressOf OnViewerUnusable)
             ' ビューワは、利用者が文書を開いたので、クラウドのみの画像も読む（04 §9）
-            _files = New LocalFileServer(ViewerView.CoreWebView2, "ビューワ", AppServices.PreviewReads, New FileAttributesReader(), allowCloudDownload:=True)
-            _guard.ViewNavigationAllowed = AddressOf _files.IsViewDocument
-            _page = New MarkdownPage(ViewerView.CoreWebView2, "ビューワ")
-            _page.LinkRequested = Sub(link) FollowLinkLater(link.Href, link.NewWindow)
+            Dim view As DocumentWebView = Await DocumentWebView.CreateAsync(ViewerView, "ビューワ", allowCloudDownload:=True, AddressOf _links.OnNavigationRequested,
+                                                                            AddressOf OnViewerUnusable)
+            If view Is Nothing OrElse IsDisposed Then Return
+            _guard = view.Guard
+            _files = view.Files
+            _page = view.Page
+            _page.LinkRequested = Sub(link) _links.FollowLater(link.Href, link.NewWindow)
             _page.NavigateRequested = AddressOf GoHistoryLater
             _page.HeadingChanged = AddressOf OnHeadingChanged
             _page.ZoomRequested = AddressOf ZoomLater
@@ -212,17 +220,10 @@ Public Class ViewerForm
             If _prefetch Is Nothing Then AppServices.WarmUpConverter()
             ' 用意する前に開いた文書を出す
             ShowCurrent()
-        Catch ex As WebView2RuntimeNotFoundException
-            ' ランタイムがない（02 §1、M2-02）。本文の代わりに入手方法を案内する
-            AppServices.Log.Write(LogLevel.Warning, "WebView2 ランタイムが見つからないので、ビューワで表示できない", ex)
-            If Not IsDisposed Then ShowGuide(GuideKind.RuntimeMissing)
-        Catch ex As Exception When TypeOf ex Is InvalidOperationException OrElse TypeOf ex Is ObjectDisposedException
-            ' ウィンドウを閉じた・作っている途中で破棄された
-            If Not IsDisposed Then AppServices.Log.Write(LogLevel.Warning, "ビューワの WebView2 を用意できなかった", ex)
         Catch ex As Exception
-            ' 想定外。記録して、その旨を出す（Async Sub の外へ出さない）
-            AppServices.Log.Write(LogLevel.Error, "ビューワの WebView2 を用意できなかった", ex)
-            If Not IsDisposed Then ShowGuide(GuideKind.Failed)
+            ' ランタイムがない・想定外なら、本文の代わりに案内を出す（閉じた・破棄された途中なら出さない。Async Sub の外へ出さない）
+            Dim kind As WebViewGuideKind? = DocumentWebView.NoteFailure(ex, "ビューワ", IsDisposed)
+            If kind.HasValue Then ShowGuide(kind.Value)
         End Try
     End Sub
 
@@ -231,11 +232,15 @@ Public Class ViewerForm
     ''' 読めたら後ろに足す（独自 CSS で上書きできる）。独自 CSS を読めなければ、ステータスバーに出す。
     ''' </summary>
     Private Async Sub ApplyUserStyle()
+        _styleVersion += 1
+        Dim version As Integer = _styleVersion
         Try
             Dim fontCss As String = ViewerFont.ToCss(AppServices.Settings.Viewer.FontFamily, AppServices.Settings.Viewer.FontSize)
-            If fontCss.Length > 0 Then _page.SetStyle(fontCss)
+            ' フォントだけをすぐ当てる（空なら外す。設定で外したときに、前のフォント・独自 CSS を残さない。M3-39）
+            _page.SetStyle(fontCss)
             Dim style As UserStyleRead = Await UserStyles.LoadAsync("ビューワ")
-            If style Is Nothing OrElse IsDisposed OrElse _page Is Nothing Then Return
+            ' 読む間に、また設定を変えた（新しい読み込みが出す）
+            If style Is Nothing OrElse IsDisposed OrElse _page Is Nothing OrElse version <> _styleVersion Then Return
             If style.Css IsNot Nothing Then _page.SetStyle(If(fontCss.Length > 0, fontCss & vbLf, "") & style.Css)
             If style.Problem IsNot Nothing Then MessageLabel.Text = "独自 CSS を読めませんでした（" & style.Problem & "）"
         Catch ex As Exception
@@ -244,36 +249,43 @@ Public Class ViewerForm
         End Try
     End Sub
 
+    ''' <summary>独自 CSS・フォントを当て直した回数（設定を続けて変えたときに、古い読み込みの結果を出さない。M3-39）。</summary>
+    Private _styleVersion As Integer
+
+    ''' <summary>
+    ''' ビューワの設定（02 §10 の「ビューワ」。M3-39）を適用した: 配色は WebView2 のプロファイルに渡し（07 §1 #119）、独自 CSS・フォント・文字サイズは当て直し
+    ''' （07 §1 #150・#151）、外部の画像を変えたら入れ物（テンプレート。CSP は読み込んだ後に変えられない。07 §1 #127）を替え、改行の扱い・外部の画像が
+    ''' 変わったら今の文書を読み直す（見えている位置は保つ）。本文を用意する前なら、用意するときに設定を読む。
+    ''' </summary>
+    Friend Sub ViewerSettingsChanged(themeChanged As Boolean, styleChanged As Boolean, lineBreaksChanged As Boolean, externalImagesChanged As Boolean)
+        If IsDisposed OrElse Not _viewerReady OrElse _page Is Nothing Then Return
+        If themeChanged AndAlso ViewerView.CoreWebView2 IsNot Nothing Then WebViewGuard.ApplyTheme(ViewerView.CoreWebView2, AppServices.Settings.Viewer.Theme)
+        If styleChanged Then ApplyUserStyle()
+        Dim externalImages As Boolean = AppServices.Settings.Viewer.LoadExternalImages
+        Dim templateChanged As Boolean = externalImagesChanged AndAlso externalImages <> _externalImages
+        If templateChanged Then
+            _externalImages = externalImages
+            _page.ChangeTemplate(PageTemplates.UriFor(_externalImages))
+            AppServices.Log.Write(LogLevel.Info, "ビューワ: 外部の画像の設定を変えたので、入れ物を替えた（外部の画像を" & If(_externalImages, "読み込む", "読み込まない") & "）")
+        End If
+        If lineBreaksChanged OrElse templateChanged Then ReloadDocument()
+    End Sub
+
     ''' <summary>本文の代わりに案内を出す（02 §1、M2-02・M2-03）。このウィンドウの本文は、もう使わない。</summary>
-    Private Sub ShowGuide(kind As GuideKind)
+    Private Sub ShowGuide(kind As WebViewGuideKind)
         ' 先に進めていた最初の文書の読み込みは、もう出さない（変換の結果を持ち続けない）
         DiscardPrefetch(_prefetch)
         _prefetch = Nothing
-        ViewerRuntimeLabel.Visible = (kind = GuideKind.RuntimeMissing)
-        ViewerRuntimeLink.Visible = (kind = GuideKind.RuntimeMissing)
-        ViewerFailedLabel.Visible = (kind = GuideKind.Failed)
-        ViewerStoppedLabel.Visible = (kind = GuideKind.Stopped)
         _viewerReady = False
         _guideShown = True
         If _loadCancellation IsNot Nothing Then _loadCancellation.Cancel()
         StopWatchingDocument()
-        ViewerView.Visible = False
-        ViewerGuidePanel.Visible = True
+        _webViewGuide.Show(kind)
     End Sub
 
     ''' <summary>本文の描画のプロセスが続けて止まった・ブラウザのプロセスが止まった（M2-03）。</summary>
     Private Sub OnViewerUnusable()
-        ShowGuide(GuideKind.Stopped)
-    End Sub
-
-    ''' <summary>WebView2 ランタイムの入手方法のページを、既定のブラウザで開く（利用者が押したときだけ。アプリ自身は通信しない）。</summary>
-    Private Async Sub ViewerRuntimeLink_LinkClicked(sender As Object, e As LinkLabelLinkClickedEventArgs) Handles ViewerRuntimeLink.LinkClicked
-        Try
-            Await ShellLauncher.OpenUrlAsync(WebViewEnvironment.RuntimeDownloadUrl, Handle)
-        Catch ex As Exception
-            AppServices.Log.Write(LogLevel.Warning, "WebView2 ランタイムのページを開けなかった", ex)
-            If Not IsDisposed Then MessageLabel.Text = "ブラウザを開けませんでした: " & WebViewEnvironment.RuntimeDownloadUrl
-        End Try
+        ShowGuide(WebViewGuideKind.Stopped)
     End Sub
 
     ''' <summary>
@@ -299,6 +311,10 @@ Public Class ViewerForm
             Select Case result.Outcome
                 Case GateOutcome.TimedOut
                     LoadFailed(version, path, reloading, "時間内に読めませんでした（ネットワークの場所が応答しない、ダウンロードに時間がかかっているなど）。F5 で読み直せます。", Nothing)
+                    ' 利用者が開いた文書は、場所が止まっていなくなったら、1 回だけ読み直す（M3-00a。その読み直しも時間切れなら、もう待たない）
+                    If Not reloading AndAlso Not String.Equals(path, _recoveredPath, StringComparison.OrdinalIgnoreCase) Then
+                        ReloadWhenPlaceRecovers(version, path, fragment)
+                    End If
                     Return
                 Case GateOutcome.Busy
                     LoadFailed(version, path, reloading, "確認中です（この場所への前の読み込みが、まだ終わっていません）。", ReloadFailureKind.Retry)
@@ -331,7 +347,11 @@ Public Class ViewerForm
             ClearReloadNotice()
             WatchDocument(path)
             _showingDocument = True
+            ' 出せたので、時間切れの後の読み直しの印を外す（次に時間切れになったら、また 1 回読み直す）
+            _recoveredPath = Nothing
             RefreshFind(reloading OrElse keepScroll)
+            ' 本文検索の語で強調する（開いたときは最初の一致へ。自動リロード・F5 で描き直したときは、同じ語で強調し直してスクロールは保つ。M3-09）
+            RefreshBodyHighlight(scroll:=Not (reloading OrElse keepScroll))
         Catch ex As OperationCanceledException
             ' 別の文書を開いた・案内を出した（この読み込みの結果は出さない）
         Catch ex As DocumentTooComplexException
@@ -419,6 +439,37 @@ Public Class ViewerForm
             Threading.CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted Or TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default)
     End Sub
 
+    ''' <summary>時間切れの後に、場所が止まっていなくなるのを待つ間（確かめる間隔と、待つ上限）。</summary>
+    Private Shared ReadOnly RecoverCheckInterval As TimeSpan = TimeSpan.FromSeconds(2)
+    Private Shared ReadOnly RecoverWaitLimit As TimeSpan = TimeSpan.FromMinutes(5)
+
+    ''' <summary>時間切れの後に読み直した文書（その読み直しも時間切れなら、もう読み直さない。出せたら Nothing に戻す）。</summary>
+    Private _recoveredPath As String
+
+    ''' <summary>
+    ''' 利用者が開いた文書の読み込みが時間切れになったら、関所の場所が止まっていなくなる（時間切れの読み込みが返る。順番待ちの時間切れなら、すぐ）のを待ち、
+    ''' 同じ文書を出したままなら 1 回だけ読み直す（M3-00a。ダウンロードが 2 分を超えて終わったときなど）。見出しの位置（fragment）も引き継ぐ。別の文書を開いた・
+    ''' ほかの読み込みが始まった・閉じた・5 分たったら、やめる。
+    ''' </summary>
+    Private Async Sub ReloadWhenPlaceRecovers(version As Integer, path As String, fragment As String)
+        Try
+            Dim waited As TimeSpan = TimeSpan.Zero
+            Do
+                Await Task.Delay(RecoverCheckInterval)
+                waited += RecoverCheckInterval
+                If IsDisposed OrElse version <> _loadVersion Then Return
+                If Not AppServices.PreviewReads.IsStalled(path) Then Exit Do
+                If waited >= RecoverWaitLimit Then Return
+            Loop
+            AppServices.Log.Write(LogLevel.Info, "ビューワ: 時間切れの読み込みが返ったので、読み直す: " & path)
+            _recoveredPath = path
+            LoadDocument(path, keepScroll:=False, fragment:=fragment)
+        Catch ex As Exception
+            ' 想定外（記録する。Async Sub の外へ出さない）
+            AppServices.Log.Write(LogLevel.Error, "ビューワ: 時間切れの後の読み直しの途中で想定外のエラー", ex)
+        End Try
+    End Sub
+
     ''' <summary>
     ''' 読み込みに失敗した（今の読み込みのときだけ扱う）。利用者が開いた読み込みなら、本文の代わりに知らせを出し、自動リロードをやめる。自動リロードの読み込みなら、
     ''' 前の表示を残す（02 §7.4）。kind が Gone（削除・移動された）ならその旨を、Keep ならステータスバーに理由を出し、Retry（共有違反など）なら間を置いてやり直す。
@@ -456,6 +507,7 @@ Public Class ViewerForm
         StopWatchingDocument()
         _showingDocument = False
         RefreshFind(False)
+        RefreshBodyHighlight(scroll:=False)
     End Sub
 
     ''' <summary>
@@ -648,8 +700,9 @@ Public Class ViewerForm
             Case Keys.F11
                 Return AddressOf ToggleFocusMode
             Case Keys.Escape
-                ' ページ内検索を開いていれば閉じ、集中モードなら抜ける（どちらでもなければ何もしない）
+                ' 検索バー → 本文検索の強調 → 集中モードの順に、1 つずつ閉じる（どれでもなければ何もしない。02 §3.9）
                 If FindStrip.Visible Then Return AddressOf HideFind
+                If _bodyTerms IsNot Nothing AndAlso _bodyMatches.Count > 0 Then Return AddressOf ClearBodyHighlight
                 If _focusMode Then Return AddressOf ExitFocusMode
         End Select
         Return Nothing
@@ -895,7 +948,8 @@ Public Class ViewerForm
         _findMatches = New List(Of TextRange)()
         FindCountLabel.Text = ""
         FindStrip.Visible = False
-        If _page IsNot Nothing Then _page.ClearFind()
+        ' バーで照合していなければ、本文検索の強調が出ているので残す（M3-09）
+        If _page IsNot Nothing AndAlso _bodyTerms Is Nothing Then _page.ClearFind()
         If ViewerView.Visible Then ViewerView.Focus()
     End Sub
 
@@ -949,6 +1003,12 @@ Public Class ViewerForm
     ''' </summary>
     Private Sub MoveFind(forward As Boolean)
         If IsDisposed OrElse Not _viewerReady Then Return
+        ' 本文検索の強調があり、検索バーでまだ照合していなければ、バーを出さずに本文検索の一致を巡る（02 §3.9。バーに打って照合を待っている間は、バーの検索。
+        ' 一致がない〔語が見つからない・本文がない〕ときは、いつもどおりバーを出す）
+        If _bodyTerms IsNot Nothing AndAlso _bodyMatches.Count > 0 AndAlso Not (FindStrip.Visible AndAlso FindTimer.Enabled) Then
+            MoveBodyMatch(forward)
+            Return
+        End If
         If Not FindStrip.Visible Then
             ShowFind()
             Return
@@ -977,10 +1037,13 @@ Public Class ViewerForm
             Dim query As String = FindBox.Text
             If String.IsNullOrWhiteSpace(query) Then
                 _findMatches = New List(Of TextRange)()
-                _page.ClearFind()
+                ' 空白だけの語は照合しない（本文検索の強調が出ていれば残す）
+                If _bodyTerms Is Nothing Then _page.ClearFind()
                 FindCountLabel.Text = ""
                 Return
             End If
+            ' バーで 1 文字以上を照合したら、本文検索の強調はやめてバーの検索に替える（02 §3.9）
+            If _bodyTerms IsNot Nothing Then ClearBodyHighlight()
             If Not _showingDocument Then
                 ' 知らせを出している（本文がない）
                 _findMatches = New List(Of TextRange)()
@@ -1029,7 +1092,9 @@ Public Class ViewerForm
             Dim find As PageFind = Await Task.Run(Function() New PageFind(text.Text, text.Sequence, normalizer))
             If IsDisposed OrElse _page Is Nothing OrElse find.Sequence <> _page.Sequence Then Return
             _find = find
-            If FindStrip.Visible Then RunFind(_findPendingScroll, _findPendingKeep)
+            ' 検索バーに語があれば照合し直す（空のバーで照合し直すと、本文検索の強調を消してしまう）。本文検索の強調を待っていれば付ける（M3-09）
+            If FindStrip.Visible AndAlso FindBox.Text.Trim().Length > 0 Then RunFind(_findPendingScroll, _findPendingKeep)
+            If _bodyPending AndAlso _bodyTerms IsNot Nothing Then ApplyBodyHighlight()
         Catch ex As Exception
             ' 想定外（記録する。Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Error, "ビューワ: ページ内検索の本文を用意できなかった", ex)
@@ -1047,6 +1112,134 @@ Public Class ViewerForm
         If Not FindStrip.Visible OrElse FindBox.Text.Trim().Length = 0 Then Return
         FindCountLabel.Text = ""
         RunFind(scroll:=False, keepIndex:=sameDocument)
+    End Sub
+
+    ' ---- 本文検索から開いたときの強調（02 §3.9 の「開いたとき」。M3-09） ----
+
+    ''' <summary>次に出す文書で強調する本文検索の語（OpenDocument で受け、ShowCurrent で今の語にする）。</summary>
+    Private _pendingBodyTerms As IReadOnlyList(Of String)
+
+    ''' <summary>今の文書で強調している本文検索の語（強調していなければ Nothing）。</summary>
+    Private _bodyTerms As String()
+
+    ''' <summary>本文検索の語の一致の範囲（重なる・接するものはまとめた後）と、今の一致の番号（0 から）。</summary>
+    Private _bodyMatches As New List(Of TextRange)()
+    Private _bodyIndex As Integer
+
+    ''' <summary>本文の文字を待って、本文検索の強調を付けようとしている（届いたら付ける）と、そのときに最初の一致へスクロールするか。</summary>
+    Private _bodyPending As Boolean
+    Private _bodyPendingScroll As Boolean
+
+    ''' <summary>強調を付け始めた回数（古い照合の結果は出さない）。</summary>
+    Private _bodyVersion As Integer
+
+    ''' <summary>ステータスバーの本文検索の知らせの頭（この知らせのときだけ、消すときに消す）。</summary>
+    Private Const BodyNoticePrefix As String = "本文検索の"
+
+    ''' <summary>今の文書で強調する本文検索の語を決める（Nothing・空なら強調しない）。語が替わったら、前の強調の知らせを消す。</summary>
+    Private Sub SetBodyTerms(terms As IReadOnlyList(Of String))
+        Dim cleaned As String() = If(terms Is Nothing, Array.Empty(Of String)(), terms.Where(Function(term) Not String.IsNullOrWhiteSpace(term)).ToArray())
+        _bodyVersion += 1
+        _bodyMatches = New List(Of TextRange)()
+        _bodyIndex = 0
+        _bodyPending = False
+        _bodyTerms = If(cleaned.Length = 0, Nothing, cleaned)
+        If _bodyTerms IsNot Nothing Then
+            ' 本文検索から開いたときは、検索バーを閉じて本文検索の強調にする（02 §3.9）。前に打った語も消す（Ctrl+F でバーを出しただけで、本文検索の
+            ' 強調がバーの検索に替わらないように）
+            If FindStrip.Visible Then
+                _findVersion += 1
+                _findMatches = New List(Of TextRange)()
+                FindCountLabel.Text = ""
+                FindStrip.Visible = False
+            End If
+            FindBox.Text = ""
+            FindTimer.Stop()
+        End If
+        ClearBodyNotice()
+    End Sub
+
+    ''' <summary>
+    ''' 描いた文書に、本文検索の語の強調を付け直す（本文の文字がまだなら頼み、届いたら付ける）。scroll は、最初の一致へスクロールするか（開いたとき）。
+    ''' </summary>
+    Private Sub RefreshBodyHighlight(scroll As Boolean)
+        _bodyMatches = New List(Of TextRange)()
+        If _bodyTerms Is Nothing Then Return
+        If Not _showingDocument Then
+            ' 知らせを出している（本文がない）。語は残し、次に描いたときに付ける（前の一致の知らせは消す）
+            _bodyPending = False
+            ClearBodyNotice()
+            Return
+        End If
+        _bodyPending = True
+        _bodyPendingScroll = scroll
+        ApplyBodyHighlight()
+    End Sub
+
+    ''' <summary>本文検索の語の一致を、UI スレッドの外で集めてまとめ、ページで強調する（一致がなければ知らせる）。</summary>
+    Private Async Sub ApplyBodyHighlight()
+        _bodyVersion += 1
+        Dim version As Integer = _bodyVersion
+        Try
+            If IsDisposed OrElse _page Is Nothing OrElse Not _viewerReady OrElse _bodyTerms Is Nothing Then Return
+            Dim terms As String() = _bodyTerms
+            Dim find As PageFind = _find
+            If find Is Nothing OrElse find.Sequence <> _page.Sequence Then
+                ' 本文の文字を頼む（届いたら OnFindText から付け直す）
+                _find = Nothing
+                _findWaiting = _page.Sequence
+                _page.RequestFindText()
+                Return
+            End If
+            _bodyPending = False
+            Dim scroll As Boolean = _bodyPendingScroll
+            Dim matches As List(Of TextRange) = Await Task.Run(Function() find.FindAll(terms))
+            If IsDisposed OrElse version <> _bodyVersion OrElse _find IsNot find OrElse _bodyTerms IsNot terms Then Return
+            ' 描き直し（scroll しない）なら、今の一致の番号を保つ
+            _bodyIndex = If(scroll, 0, Math.Max(0, Math.Min(_bodyIndex, matches.Count - 1)))
+            _bodyMatches = matches
+            If matches.Count = 0 Then
+                ' 取り込んだ後に書き換わった・表示されない所にだけある（リンクの URL など）。先頭のまま知らせる
+                _page.ClearFind()
+                MessageLabel.Text = BodyNoticePrefix & "語が、表示した文書に見つかりません"
+                Return
+            End If
+            _page.ShowFindHits(find.Sequence, find.TextLength, matches, _bodyIndex, scroll)
+            MessageLabel.Text = BodyMatchText()
+        Catch ex As Exception
+            ' 想定外（記録する。Async Sub の外へ出さない）
+            AppServices.Log.Write(LogLevel.Error, "ビューワ: 本文検索の語を強調できなかった", ex)
+        End Try
+    End Sub
+
+    ''' <summary>本文検索の次（forward が False なら前）の一致へ移る（F3・Shift+F3。最後の次は最初に戻る）。</summary>
+    Private Sub MoveBodyMatch(forward As Boolean)
+        Dim count As Integer = _bodyMatches.Count
+        If count = 0 OrElse _find Is Nothing OrElse _page Is Nothing Then Return
+        _bodyIndex = (_bodyIndex + If(forward, 1, -1) + count) Mod count
+        _page.MoveFind(_find.Sequence, _bodyIndex)
+        MessageLabel.Text = BodyMatchText()
+    End Sub
+
+    ''' <summary>「本文検索の一致: m / n」（5,000 件を超えたら「m / 5000+」）。</summary>
+    Private Function BodyMatchText() As String
+        Return BodyNoticePrefix & "一致: " & PageFind.Describe(_bodyIndex, _bodyMatches.Count)
+    End Function
+
+    ''' <summary>本文検索の強調をやめる（Esc・検索バーで照合したとき）。</summary>
+    Private Sub ClearBodyHighlight()
+        If _bodyTerms Is Nothing Then Return
+        _bodyTerms = Nothing
+        _bodyVersion += 1
+        _bodyMatches = New List(Of TextRange)()
+        _bodyPending = False
+        If _page IsNot Nothing Then _page.ClearFind()
+        ClearBodyNotice()
+    End Sub
+
+    ''' <summary>ステータスバーの知らせが本文検索のものなら消す。</summary>
+    Private Sub ClearBodyNotice()
+        If MessageLabel.Text.StartsWith(BodyNoticePrefix, StringComparison.Ordinal) Then MessageLabel.Text = ""
     End Sub
 
     ' ---- 配色（03 §2 の [Theme]。M2-46b） ----
@@ -1080,9 +1273,16 @@ Public Class ViewerForm
             If IsDisposed OrElse AppServices.Settings.Viewer.Theme = theme Then Return
             AppServices.Settings.Viewer.Theme = theme
             If _viewerReady AndAlso ViewerView.CoreWebView2 IsNot Nothing Then WebViewGuard.ApplyTheme(ViewerView.CoreWebView2, theme)
+            ' 設定ウィンドウのビューワのページが開いていれば、表示を合わせる（古い配色を書き戻さない。07 §1 #152）
+            AppServices.NotifyViewerThemeChanged()
             AppServices.Log.Write(LogLevel.Info, "ビューワ: 配色を変えた: " & theme.ToString())
             Dim saved As Boolean = Await AppServices.SaveSettingsAsync()
-            If Not saved AndAlso Not IsDisposed Then MessageLabel.Text = "配色を保存できませんでした（次に起動したときは、元の配色に戻ります）"
+            If Not saved AndAlso Not IsDisposed Then
+                ' 設定が壊れていた回は、仕様どおり自動では保存しない（M3-00c）。そう伝える
+                MessageLabel.Text = If(AppServices.AutoSaveSuppressed,
+                                       "設定が壊れていたため、この回は配色を保存しません（設定ウィンドウで適用すると保存されます）",
+                                       "配色を保存できませんでした（次に起動したときは、元の配色に戻ります）")
+            End If
         Catch ex As Exception
             ' 想定外（記録して知らせる。Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Error, "ビューワ: 配色を変えられなかった", ex)
@@ -1168,92 +1368,29 @@ Public Class ViewerForm
         BeginInvoke(action)
     End Sub
 
-    ''' <summary>守りが横取りした遷移・新しいウィンドウ（ページのスクリプトが横取りしなかったもの）。本文のリンクと同じ規則で開く。</summary>
-    Private Sub OnLinkRequested(uri As String)
-        FollowLinkLater(uri, newWindow:=False)
-    End Sub
-
-    ''' <summary>本文のリンクを、後で開く（WebView2 のイベントの中では、ダイアログ・シェルを始めない）。</summary>
-    Private Sub FollowLinkLater(href As String, newWindow As Boolean)
-        If IsDisposed OrElse Not IsHandleCreated Then Return
-        Try
-            BeginInvoke(New MethodInvoker(Sub() FollowLink(href, newWindow)))
-        Catch ex As InvalidOperationException
-            ' 閉じる途中でハンドルがなくなった
-        End Try
-    End Sub
-
     ''' <summary>
-    ''' 本文のリンクを開く（04 §7.1、02 §7.3。M2-39・M2-40）。http(s)・mailto は既定のアプリで開く。開かない種類のリンクは、開かなかったことをステータスバーに
-    ''' 出す。Markdown はこのビューワで開いて履歴に積む（newWindow なら新しいビューワで。# の後は、その見出しへ。10MB を超えるものは確かめる）。
-    ''' フォルダ・その他のファイルは、最後にアクティブだったエクスプローラウィンドウを、その場所へ移す（その他のファイルは選ぶ。newWindow なら新しい
-    ''' ウィンドウで開く）。表示中の文書と別の共有を指すものは、開く前に確かめる。フォルダかどうかの確かめは、場所ごとの関所を通して UI スレッドの外で行う。
+    ''' 本文のローカルのリンクを開く（04 §7.1、02 §7.3。M2-39・M2-40。確かめと振り分けは <see cref="DocumentLinkRouter"/>）。Markdown はこのビューワで開いて
+    ''' 履歴に積む（newWindow なら新しいビューワで。# の後は、その見出しへ。10MB を超えるものは確かめる）。フォルダ・その他のファイルは、最後にアクティブだった
+    ''' エクスプローラウィンドウを、その場所へ移す（その他のファイルは選ぶ。newWindow なら新しいウィンドウで開く）。
     ''' </summary>
-    Private Async Sub FollowLink(href As String, newWindow As Boolean)
-        Try
-            If IsDisposed Then Return
-            Dim target As LinkTarget = ContentPolicy.ClassifyLink(href, If(_files Is Nothing, Nothing, _files.DocumentPath))
-            Select Case target.Kind
-                Case LinkKind.Anchor
-                    Return
-                Case LinkKind.Ignored
-                    AppServices.Log.Write(LogLevel.Info, "ビューワのリンクを開かなかった（" & target.Reason & "）: " & ShortenLink(href))
-                    MessageLabel.Text = "このリンクは開きません（安全のため、開かない種類のリンクです）"
-                    Return
-                Case LinkKind.External
-                    Await ShellLauncher.OpenUrlAsync(target.Uri, Handle)
-                    Return
-            End Select
-            ' フォルダへのリンク（sub/）の末尾の区切りは除く（履歴・利用の記録で、同じ場所を別の表記にしない）
-            Dim path As String = If(FolderPath.Normalize(target.Path), target.Path)
-            If target.RequiresConfirmation Then
-                Dim answer As DialogResult = MessageBox.Show(Me, "表示中の文書と別の共有にある場所を開きます。" & vbCrLf & vbCrLf & path & vbCrLf & vbCrLf & "開きますか？",
-                                                             "リンクを開く", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2)
-                If answer <> DialogResult.Yes OrElse IsDisposed Then Return
-            End If
-            Dim reader As New FileAttributesReader()
-            Dim result As GateResult(Of FileEntry) = Await AppServices.PreviewReads.RunAsync(path, Function() reader.GetEntry(path))
-            If IsDisposed Then Return
-            If result.Outcome <> GateOutcome.Completed Then
-                MessageLabel.Text = "リンク先を確かめられませんでした（ネットワークの場所が応答しません）: " & path
-                Return
-            End If
-            Dim host As HostForm = My.Application.Host
-            If host Is Nothing Then Return
-            Select Case ContentPolicy.DecideLocalLink(path, result.Value.IsDirectory, AppServices.Settings.General.MarkdownExtensions)
-                Case LocalLinkAction.OpenMarkdown
-                    If Not HostForm.ConfirmLargeDocument(Me, path, result.Value.Size) OrElse IsDisposed Then Return
-                    If newWindow Then
-                        host.OpenViewer(path, newWindow:=True, fragment:=target.Fragment)
-                    Else
-                        OpenDocument(path, target.Fragment)
-                    End If
-                    AppServices.RecordUsage(path, False)
-                Case LocalLinkAction.OpenFolder
-                    host.ShowInExplorer(path, Nothing, newWindow)
-                Case Else
-                    host.ShowInExplorer(FolderPath.GetParent(path), FolderPath.GetName(path), newWindow)
-            End Select
-        Catch ex As Win32Exception
-            ' 既定のアプリがない・開けない
-            AppServices.Log.Write(LogLevel.Warning, "ビューワのリンクを既定のアプリで開けなかった: " & ShortenLink(href), ex)
-            If Not IsDisposed Then MessageLabel.Text = "リンクを開けませんでした（" & ex.Message & "）"
-        Catch ex As Exception When LocationChecker.IsExpected(ex)
-            ' リンク先がない・アクセス拒否・切断など（想定内）
-            AppServices.Log.Write(LogLevel.Info, "ビューワのリンク先を開けなかった: " & ShortenLink(href) & "（" & ex.GetType().Name & "）")
-            If Not IsDisposed Then MessageLabel.Text = "リンク先を開けませんでした。" & DocumentReader.FailureText(ex, Nothing)
-        Catch ex As Exception
-            ' 想定外（記録して知らせる。Async Sub の外へ出さない）
-            AppServices.Log.Write(LogLevel.Error, "ビューワのリンクを開けなかった: " & ShortenLink(href), ex)
-            If Not IsDisposed Then MessageLabel.Text = "リンクを開けませんでした（ログを確認してください）"
-        End Try
+    Private Sub OpenLink(link As LocalLinkRequest)
+        Dim host As HostForm = My.Application.Host
+        If host Is Nothing Then Return
+        Select Case link.Action
+            Case LocalLinkAction.OpenMarkdown
+                If Not HostForm.ConfirmLargeDocument(Me, link.Path, link.Size) OrElse IsDisposed Then Return
+                If link.NewWindow Then
+                    host.OpenViewer(link.Path, newWindow:=True, fragment:=link.Fragment)
+                Else
+                    OpenDocument(link.Path, link.Fragment)
+                End If
+                AppServices.RecordUsage(link.Path, False)
+            Case LocalLinkAction.OpenFolder
+                host.ShowInExplorer(link.Path, Nothing, link.NewWindow)
+            Case Else
+                host.ShowInExplorer(FolderPath.GetParent(link.Path), FolderPath.GetName(link.Path), link.NewWindow)
+        End Select
     End Sub
-
-    ''' <summary>記録に書くリンク（長いものは切る）。</summary>
-    Private Shared Function ShortenLink(href As String) As String
-        If href Is Nothing Then Return "(なし)"
-        Return If(href.Length > 300, href.Substring(0, 300) & "…", href)
-    End Function
 
     ' ---- ファイルパネル（02 §7.2。M2-43） ----
 
@@ -1265,6 +1402,8 @@ Public Class ViewerForm
         End Sub
         Public ReadOnly Property Path As String
         Public ReadOnly Property Kind As PanelNodeKind
+        ''' <summary>ファイルの大きさ（バイト。開く前の大きさの確かめに使う。M3-00e）。</summary>
+        Public Property Size As Long
         ''' <summary>中身を読み込んだ・読み込んでいる（フォルダ）。</summary>
         Public Property Loaded As Boolean
         Public Property Loading As Boolean
@@ -1375,7 +1514,7 @@ Public Class ViewerForm
                     If item.IsFolder Then
                         node.Nodes.Add(NewFolderNode(path, item.Name))
                     Else
-                        node.Nodes.Add(New TreeNode(item.Name) With {.Tag = New PanelNode(path, PanelNodeKind.File), .ToolTipText = path})
+                        node.Nodes.Add(New TreeNode(item.Name) With {.Tag = New PanelNode(path, PanelNodeKind.File) With {.Size = item.Size}, .ToolTipText = path})
                     End If
                 Next
                 If items.Count = 0 Then node.Nodes.Add(NewPlaceholder("（Markdown はありません）"))
@@ -1485,6 +1624,8 @@ Public Class ViewerForm
         If info Is Nothing OrElse info.Kind <> PanelNodeKind.File Then Return
         Dim host As HostForm = My.Application.Host
         If host Is Nothing Then Return
+        ' 大きい文書（10MB を超える）は、開く前に確かめる（02 §6.1。ほかの開き方と同じ。M3-00e）
+        If Not HostForm.ConfirmLargeDocument(Me, info.Path, info.Size) OrElse IsDisposed Then Return
         host.OpenViewer(info.Path, newWindow:=True)
         AppServices.RecordUsage(info.Path, False)
     End Sub
@@ -1495,6 +1636,12 @@ Public Class ViewerForm
         Select Case info.Kind
             Case PanelNodeKind.File
                 If String.Equals(info.Path, _history.Current, StringComparison.OrdinalIgnoreCase) Then Return
+                ' 大きい文書（10MB を超える）は、開く前に確かめる（02 §6.1。ほかの開き方と同じ。M3-00e）。開かなかったら、パネルの選択を表示中の文書に戻す
+                If Not HostForm.ConfirmLargeDocument(Me, info.Path, info.Size) Then
+                    If Not IsDisposed Then SelectPanelDocument()
+                    Return
+                End If
+                If IsDisposed Then Return
                 OpenDocument(info.Path)
                 AppServices.RecordUsage(info.Path, False)
             Case PanelNodeKind.Up
@@ -1502,25 +1649,10 @@ Public Class ViewerForm
         End Select
     End Sub
 
-    ' ---- 自動リロード（02 §7.4、04 §4.4。M2-44） ----
+    ' ---- 自動リロード（02 §7.4、04 §4.4。M2-44。監視と知らせのまとめは DocumentReloadWatcher。M3-00f） ----
 
-    ''' <summary>表示中の文書のフォルダの監視（張っていなければ Nothing）。</summary>
-    Private _reloadWatcher As IO.FileSystemWatcher
-
-    ''' <summary>監視しているフォルダ（張っている途中・張れなかったときも、張ろうとしたフォルダ）。</summary>
-    Private _watchedFolder As String
-
-    ''' <summary>自動リロードする文書（UI スレッドで書き、監視のスレッドが知らせを絞るのに読む。Volatile で読み書きする）。</summary>
-    Private _watchedDocument As String
-
-    ''' <summary>監視を張り直した回数（張っている間に文書を替えた・やめた・閉じたら、張り終えた監視を捨てる）。</summary>
-    Private _watchVersion As Integer
-
-    ''' <summary>知らせのまとめ（最後の知らせから 200ms 待つ）。</summary>
-    Private ReadOnly _reloadDebounce As New ReloadDebounce()
-
-    ''' <summary>読めなかったのでやり直した回数（知らせをまとめて読み始めるたびに 0 に戻す）。</summary>
-    Private _reloadRetries As Integer
+    ''' <summary>表示中の文書のフォルダの監視と、知らせのまとめ（Load で作る）。</summary>
+    Private _reload As DocumentReloadWatcher
 
     ''' <summary>ステータスバーに出している自動リロードの知らせ（削除された・表示できなかった。読み込めたら消す。出していなければ Nothing）。</summary>
     Private _reloadNotice As String
@@ -1528,141 +1660,51 @@ Public Class ViewerForm
     ''' <summary>利用者が始めた読み込み（開く・F5）の版（読み込み中でなければ 0。その間は自動リロードを待たせる）。</summary>
     Private _userLoadVersion As Integer
 
+    ''' <summary>自動リロードの監視を作る（Load で 1 回。利用者の読み込みの間は、読み直しを待たせる）。</summary>
+    Private Sub CreateReloadWatcher()
+        _reload = New DocumentReloadWatcher(Me, ReloadTimer, "ビューワ", Function() _userLoadVersion <> 0)
+        AddHandler _reload.ReloadDue, AddressOf Reload_ReloadDue
+        AddHandler _reload.StateChanged, AddressOf Reload_StateChanged
+    End Sub
+
     ''' <summary>
-    ''' 表示した文書の自動リロードを始める（02 §7.4）。文書のフォルダを監視する（監視を始めるときはフォルダを開くので、UI スレッドの外で張る）。同じフォルダを
-    ''' 監視していれば、監視はそのままで文書だけを替える。張れなかった場所（NAS・長いパスなど）では、ステータスバーを「自動リロード: 無効（監視できません）」にする。
+    ''' 表示した文書の自動リロードを始める（02 §7.4）。文書のフォルダを監視する。同じフォルダを監視していれば、監視はそのままで文書だけを替える。
+    ''' 張れなかった場所（NAS・長いパス・エラーが続いたなど）と応答しない場所では、ステータスバーの自動リロードを「無効」にする。
     ''' </summary>
-    Private Async Sub WatchDocument(path As String)
-        If String.Equals(path, _watchedDocument, StringComparison.OrdinalIgnoreCase) Then Return
+    Private Sub WatchDocument(path As String)
         Dim folder As String = FolderPath.GetParent(path)
         If folder Is Nothing Then
             StopWatchingDocument()
             Return
         End If
-        If _reloadWatcher IsNot Nothing AndAlso String.Equals(folder, _watchedFolder, StringComparison.OrdinalIgnoreCase) Then
-            SetWatchedDocument(path)
-            Return
-        End If
-        StopWatchingDocument()
-        SetWatchedDocument(path)
-        _watchedFolder = folder
-        Dim version As Integer = _watchVersion
-        Dim watcher As IO.FileSystemWatcher
-        Try
-            watcher = Await Task.Run(Function() CreateReloadWatcher(folder))
-        Catch ex As Exception
-            ' 想定内（長すぎるパス・切断・アクセス拒否・監視に対応しないファイルシステム）は Warning、それ以外は Error。どちらでも表示は続ける
-            Dim expected As Boolean = LocationChecker.IsExpected(ex) OrElse TypeOf ex Is PlatformNotSupportedException
-            AppServices.Log.Write(If(expected, LogLevel.Warning, LogLevel.Error), "ビューワの自動リロードで、フォルダを監視できない: " & folder, ex)
-            If Not IsDisposed AndAlso version = _watchVersion Then SetStatusLabel(AutoReloadLabel, "自動リロード: 無効（監視できません）")
-            Return
-        End Try
-        If IsDisposed OrElse version <> _watchVersion Then
-            watcher.Dispose()
-            Return
-        End If
-        _reloadWatcher = watcher
-        SetStatusLabel(AutoReloadLabel, "自動リロード: 有効")
+        _reload.SetDocument(path)
+        _reload.Watch(folder)
     End Sub
-
-    ''' <summary>
-    ''' 監視を作って有効にする（フォルダを開く。UI スレッドから呼ばない）。直下だけを、名前・大きさ・更新日時の変化で見る（属性は見ない。クラウドのみ⇔ローカルの
-    ''' 切り替わりでは読み直さない）。イベントはスレッドプールで起きる。
-    ''' </summary>
-    Private Function CreateReloadWatcher(folder As String) As IO.FileSystemWatcher
-        Dim watcher As New IO.FileSystemWatcher(folder) With {
-            .IncludeSubdirectories = False,
-            .NotifyFilter = IO.NotifyFilters.FileName Or IO.NotifyFilters.LastWrite Or IO.NotifyFilters.Size,
-            .InternalBufferSize = 64 * 1024}
-        Try
-            AddHandler watcher.Created, AddressOf ReloadWatcher_Changed
-            AddHandler watcher.Deleted, AddressOf ReloadWatcher_Changed
-            AddHandler watcher.Changed, AddressOf ReloadWatcher_Changed
-            AddHandler watcher.Renamed, AddressOf ReloadWatcher_Changed
-            AddHandler watcher.Error, AddressOf ReloadWatcher_Error
-            watcher.EnableRaisingEvents = True
-            Return watcher
-        Catch
-            watcher.Dispose()
-            Throw
-        End Try
-    End Function
 
     ''' <summary>自動リロードをやめる（監視を外し、待っている知らせを捨てる）。ステータスバーの状態も消す。</summary>
     Private Sub StopWatchingDocument()
-        _watchVersion += 1
-        If _reloadWatcher IsNot Nothing Then
-            _reloadWatcher.Dispose()
-            _reloadWatcher = Nothing
-        End If
-        _watchedFolder = Nothing
-        SetWatchedDocument(Nothing)
-        SetStatusLabel(AutoReloadLabel, "")
+        _reload.StopWatching()
+        _reload.SetDocument(Nothing)
     End Sub
 
-    ''' <summary>自動リロードする文書を替える（前の文書の待っている知らせは捨てる）。</summary>
-    Private Sub SetWatchedDocument(path As String)
-        Threading.Volatile.Write(_watchedDocument, path)
-        _reloadDebounce.Clear()
-        ReloadTimer.Stop()
+    ''' <summary>監視の状態を、ステータスバーに出す。</summary>
+    Private Sub Reload_StateChanged(sender As Object, e As EventArgs)
+        Select Case _reload.State
+            Case DocumentReloadWatcher.WatchState.Watching
+                SetStatusLabel(AutoReloadLabel, "自動リロード: 有効")
+            Case DocumentReloadWatcher.WatchState.Failed
+                SetStatusLabel(AutoReloadLabel, "自動リロード: 無効（監視できません）")
+            Case DocumentReloadWatcher.WatchState.Stalled
+                SetStatusLabel(AutoReloadLabel, "自動リロード: 無効（場所が応答しません）")
+            Case Else
+                SetStatusLabel(AutoReloadLabel, "")
+        End Select
     End Sub
 
-    ''' <summary>フォルダの変更を受けた（スレッドプール）。文書に関わるものだけを、UI スレッドでまとめる。</summary>
-    Private Sub ReloadWatcher_Changed(sender As Object, e As IO.FileSystemEventArgs)
-        Dim renamed As IO.RenamedEventArgs = TryCast(e, IO.RenamedEventArgs)
-        If Not AutoReload.Touches(Threading.Volatile.Read(_watchedDocument), e.FullPath, If(renamed Is Nothing, Nothing, renamed.OldFullPath)) Then Return
-        PostToUi(Sub() ScheduleAutoReload(sender))
-    End Sub
-
-    ''' <summary>監視が続けられなくなった（取りこぼした・切断・フォルダが消えた。スレッドプール）。監視を張り直し、文書を読み直す（取りこぼした保存・削除を拾う）。</summary>
-    Private Sub ReloadWatcher_Error(sender As Object, e As IO.ErrorEventArgs)
-        Dim watcher As IO.FileSystemWatcher = TryCast(sender, IO.FileSystemWatcher)
-        AppServices.Log.Write(LogLevel.Warning, "ビューワの自動リロードの監視でエラー: " & If(watcher Is Nothing, "", watcher.Path), e.GetException())
-        PostToUi(
-            Sub()
-                ' 張り終える前（監視を作ってから、UI スレッドで受け取るまで）に起きたエラーは、張ろうとしているフォルダで見分ける
-                Dim current As Boolean = sender Is _reloadWatcher OrElse
-                    (_reloadWatcher Is Nothing AndAlso watcher IsNot Nothing AndAlso String.Equals(watcher.Path, _watchedFolder, StringComparison.OrdinalIgnoreCase))
-                If IsDisposed OrElse Not current Then Return
-                Dim path As String = _watchedDocument
-                StopWatchingDocument()
-                If path Is Nothing Then Return
-                WatchDocument(path)
-                ScheduleAutoReload(Nothing)
-            End Sub)
-    End Sub
-
-    ''' <summary>
-    ''' 読み直しを予約する（最後の知らせから 200ms 後。知らせが続いても、最初の知らせから 2 秒で読む。<see cref="ReloadDebounce"/>）。古い監視からの知らせは捨てる。
-    ''' </summary>
-    Private Sub ScheduleAutoReload(sender As Object)
-        If IsDisposed OrElse (sender IsNot Nothing AndAlso sender IsNot _reloadWatcher) Then Return
-        Dim now As Long = NowMilliseconds()
-        _reloadDebounce.Notify(now)
-        ReloadTimer.Stop()
-        ReloadTimer.Interval = Math.Max(1, _reloadDebounce.DelayUntilDue(now))
-        ReloadTimer.Start()
-    End Sub
-
-    Private Sub ReloadTimer_Tick(sender As Object, e As EventArgs) Handles ReloadTimer.Tick
-        ReloadTimer.Stop()
-        Dim wait As Integer = _reloadDebounce.DelayUntilDue(NowMilliseconds())
-        If wait < 0 Then Return
-        If wait > 0 Then
-            ReloadTimer.Interval = wait
-            ReloadTimer.Start()
-            Return
-        End If
-        ' 利用者の読み込みの間は、終わるまで待つ（その読み込みが新しい内容を読む。終わった後に、もう一度確かめる）
-        If _userLoadVersion <> 0 Then
-            ReloadTimer.Interval = AutoReload.QuietMilliseconds
-            ReloadTimer.Start()
-            Return
-        End If
-        _reloadDebounce.Clear()
-        _reloadRetries = 0
+    ''' <summary>読み直す時になった（知らせをまとめた後）。出している文書の知らせなら、見えている位置を保って読み直す。</summary>
+    Private Sub Reload_ReloadDue(sender As Object, e As EventArgs)
         Dim path As String = _history.Current
-        If IsDisposed OrElse path Is Nothing OrElse Not _viewerReady OrElse Not String.Equals(path, _watchedDocument, StringComparison.OrdinalIgnoreCase) Then Return
+        If IsDisposed OrElse path Is Nothing OrElse Not _viewerReady OrElse Not String.Equals(path, _reload.Document, StringComparison.OrdinalIgnoreCase) Then Return
         LoadDocument(path, keepScroll:=True, reloading:=True)
     End Sub
 
@@ -1671,13 +1713,13 @@ Public Class ViewerForm
     ''' 待つ間に別の読み込みが始まったら（新しい知らせ・利用者の操作）、やり直さない。
     ''' </summary>
     Private Async Sub RetryAutoReload(version As Integer, path As String)
-        If _reloadRetries >= AutoReload.RetryCount Then
+        Dim retry As Boolean = Await _reload.WaitForRetryAsync()
+        If IsDisposed Then Return
+        If Not retry Then
             AppServices.Log.Write(LogLevel.Info, "ビューワの自動リロードで、やり直しても読めなかったので、前の表示を残す: " & path)
             Return
         End If
-        _reloadRetries += 1
-        Await Task.Delay(AutoReload.RetryDelayMilliseconds)
-        If IsDisposed OrElse version <> _loadVersion OrElse Not _viewerReady OrElse Not String.Equals(path, _watchedDocument, StringComparison.OrdinalIgnoreCase) Then Return
+        If version <> _loadVersion OrElse Not _viewerReady OrElse Not String.Equals(path, _reload.Document, StringComparison.OrdinalIgnoreCase) Then Return
         LoadDocument(path, keepScroll:=True, reloading:=True)
     End Sub
 
@@ -1693,11 +1735,6 @@ Public Class ViewerForm
         If MessageLabel.Text = _reloadNotice Then MessageLabel.Text = ""
         _reloadNotice = Nothing
     End Sub
-
-    ''' <summary>単調に増える時計の値（ミリ秒）。</summary>
-    Private Shared Function NowMilliseconds() As Long
-        Return Stopwatch.GetTimestamp() \ (Stopwatch.Frequency \ 1000)
-    End Function
 
     ''' <summary>ほかのスレッドから UI スレッドへ処理を渡す。ウィンドウが閉じていく途中なら捨てる。</summary>
     Private Sub PostToUi(action As Action)
@@ -1768,7 +1805,7 @@ Public Class ViewerForm
         _prefetch = Nothing
         Dim service As IndexService = AppServices.Index
         If service IsNot Nothing Then RemoveHandler service.Loaded, AddressOf IndexService_Loaded
-        StopWatchingDocument()
+        If _reload IsNot Nothing Then _reload.Dispose()
     End Sub
 
     ''' <summary>DPI が変わった（拡大率の違うモニターへ移った）。WinForms がフォームを拡大した後で、分割の位置を合わせる。</summary>
@@ -1788,6 +1825,13 @@ Public Class ViewerForm
         Finally
             _applyingDpiLayout = False
         End Try
+        ' ツールバーのボタンの幅も DPI に合わせて変わるので、パスの欄の幅を合わせ直す（M3-00m）
+        FitPathLabel()
+    End Sub
+
+    ''' <summary>最初に出した後に、ボタンの幅が決まった状態で、ツールバーのパスの欄の幅を合わせ直す（M3-00m）。</summary>
+    Private Sub ViewerForm_Shown(sender As Object, e As EventArgs) Handles MyBase.Shown
+        FitPathLabel()
     End Sub
 
     ''' <summary>分割の位置を、両側の最小の幅に収めて設定する（収まらないほど狭ければ変えない）。</summary>

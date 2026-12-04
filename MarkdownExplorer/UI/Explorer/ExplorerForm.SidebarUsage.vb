@@ -100,7 +100,8 @@ Partial Public Class ExplorerForm
     End Sub
 
     ''' <summary>
-    ''' よく使うを UI スレッドの外で読み（設定の種類で絞り、ピン留め済みと「よく使うから外す」とした場所を除いて上位 15 件。02 §4.3）、節を作り直してから、
+    ''' よく使うを UI スレッドの外で読み（設定の種類で絞り、ピン留め済みと「よく使うから外す」とした場所を除いて、設定の件数〔既定 15 件〕。02 §4.3）、
+    ''' 節を作り直してから、
     ''' 場所の有無を確かめる。
     ''' </summary>
     Private Async Sub LoadFrequent()
@@ -115,10 +116,11 @@ Partial Public Class ExplorerForm
         _frequentVersion += 1
         Dim version As Integer = _frequentVersion
         Dim kind As UsageKind = AppServices.Settings.Explorer.FrequentKind
+        Dim count As Integer = AppServices.Settings.QuickAccess.FrequentCount
         Dim pins As PinStore = _watchedPins
         Dim entries As List(Of UsageEntry)
         Try
-            entries = Await Task.Run(Function() QuickAccessCandidates.SelectFrequent(usage, kind, pins))
+            entries = Await Task.Run(Function() QuickAccessCandidates.SelectFrequent(usage, kind, pins, count))
         Catch ex As Exception
             ' データベースを読めなかった（使用中など）。前の表示のまま
             AppServices.Log.Write(LogLevel.Warning, "よく使うを読めなかった", ex)
@@ -134,7 +136,8 @@ Partial Public Class ExplorerForm
     End Sub
 
     ''' <summary>
-    ''' 最近使ったを UI スレッドの外で読み（使った順に最新 20 件。02 §4.4。よく使う・ピンに出した場所も除かない。07 §1 #90）、節を作り直してから、
+    ''' 最近使ったを UI スレッドの外で読み（使った順に、設定の件数〔既定 20 件〕。02 §4.4。よく使う・ピンに出した場所も除かない。07 §1 #90）、
+    ''' 節を作り直してから、
     ''' 場所の有無を確かめる。
     ''' </summary>
     Private Async Sub LoadRecent()
@@ -147,9 +150,10 @@ Partial Public Class ExplorerForm
         _recentReloadPending = False
         _recentVersion += 1
         Dim version As Integer = _recentVersion
+        Dim count As Integer = AppServices.Settings.QuickAccess.RecentCount
         Dim entries As List(Of RecentEntry)
         Try
-            entries = Await Task.Run(Function() recent.GetLatest(QuickAccessCandidates.RecentCount))
+            entries = Await Task.Run(Function() recent.GetLatest(count))
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Warning, "最近使ったを読めなかった", ex)
             Return
@@ -288,6 +292,16 @@ Partial Public Class ExplorerForm
         For Each window As ExplorerForm In Application.OpenForms.OfType(Of ExplorerForm)().ToList()
             window.LoadFrequent()
         Next
+    End Sub
+
+    ''' <summary>
+    ''' クイックアクセスの設定（表示件数・半減期。02 §10）を適用した: よく使う・最近使ったの節と、出していれば候補表示を、新しい件数で出し直す（M3-36）。
+    ''' </summary>
+    Friend Sub QuickAccessSettingsChanged()
+        If IsDisposed Then Return
+        LoadFrequent()
+        LoadRecent()
+        If _showingCandidates AndAlso String.IsNullOrWhiteSpace(SearchBox.Text) Then ShowCandidates(SelectedResultPath())
     End Sub
 
     ''' <summary>よく使う・最近使ったの項目をピン留めする（「未分類」の最後へ）。</summary>

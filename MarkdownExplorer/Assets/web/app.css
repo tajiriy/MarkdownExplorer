@@ -371,6 +371,11 @@ body {
   overflow-y: hidden;
 }
 
+/* 数式の多い本文で、まだ描いていない数式（M3-00o）。近づいたときに描くので、それまで TeX の文字を見せない */
+.markdown-body .math-pending {
+  color: transparent;
+}
+
 /* 図（Mermaid。M2-23）。描いた図は、コードの枠を外して中央に置く（描く前・描けなかった図は、コードのまま出す） */
 .markdown-body pre.mermaid-diagram {
   padding: 0;

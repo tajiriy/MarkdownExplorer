@@ -1,8 +1,10 @@
 ﻿Imports System.IO
 Imports System.Threading
+Imports System.Threading.Tasks
 Imports MarkdownExplorer.Core.FileSystem
 Imports MarkdownExplorer.Core.Index
 Imports MarkdownExplorer.Core.Rules
+Imports MarkdownExplorer.Core.Search
 Imports MarkdownExplorer.Core.Settings
 Imports Microsoft.VisualStudio.TestTools.UnitTesting
 
@@ -185,9 +187,12 @@ Public Class IndexServiceTests
             watcher.RaiseCreated("C:\data\live.md")
             Assert.IsTrue(Fixture.Eventually(Function() fixture.Has("C:\data\live.md")))
 
+            Dim scanned As New Concurrent.ConcurrentQueue(Of String)()
+            AddHandler fixture.Service.FolderScanned, Sub(path) scanned.Enqueue(path)
             fixture.Tree.AddFile("C:\data\fresh\inner\x.md", 9)
             watcher.RaiseCreated("C:\data\fresh")
             Assert.IsTrue(Fixture.Eventually(Function() fixture.Has("C:\data\fresh\inner\x.md")), "現れたフォルダの配下をスキャンする")
+            Assert.IsTrue(Fixture.Eventually(Function() scanned.Contains("C:\data\fresh")), "スキャンし終えたフォルダを知らせる（本文索引が配下を当て直す。M3-50）")
 
             fixture.Tree.AddFile("C:\data\silent.md", 10)
             watcher.RaiseOverflow()
@@ -319,6 +324,106 @@ Public Class IndexServiceTests
             fixture.Tree.FailEntry("\\nas\share", New IOException("切断"))
             Assert.AreEqual(0, service.CorrectFolder("\\nas\share").Added)
             Assert.IsFalse(fixture.Has("\\nas\share\late.md"))
+        End Using
+    End Sub
+
+    ''' <summary>
+    ''' アプリ内のファイル操作の反映（M3-18）: 名前の変更は、変更監視の知らせなしに（監視しないルートでも）配下を保って差し替える（配下を列挙し直さない）。
+    ''' 受け持つルートが替わる名前の変更は、消して、移った先で配下ごと足す。足した・消したフォルダは直下を列挙し直す（現れたフォルダは配下もスキャンする）。
+    ''' 索引の外では何もしない。
+    ''' </summary>
+    <TestMethod>
+    Public Sub ReflectsFileOperations()
+        Using fixture As New Fixture()
+            fixture.Tree.AddFile("C:\data\docs\sub\e.md", 4)
+            Dim service As IndexService = fixture.Restart()
+            Assert.IsTrue(fixture.Has("C:\data\docs\sub\e.md"))
+
+            ' 名前の変更（フォルダ）。配下は列挙し直さない
+            Dim enumerations As Func(Of Integer) = fixture.CountEnumerations("C:\data\notes\sub")
+            fixture.Tree.Rename("C:\data\docs", "C:\data\notes")
+            service.ReflectFileOperation(New String() {}, {New KeyValuePair(Of String, String)("C:\data\docs", "C:\data\notes")}).Wait()
+            Assert.IsTrue(Fixture.Eventually(Function() fixture.Has("C:\data\notes\sub\e.md")), fixture.LogText())
+            Assert.IsFalse(fixture.Has("C:\data\docs"))
+            Assert.AreEqual(0, enumerations(), "名前の差し替えで済ませる")
+            fixture.Tree.OnEnumerate = Nothing
+
+            ' 監視しないルートの名前の変更（ファイル）
+            fixture.Tree.Rename("\\nas\share\c.md", "\\nas\share\c2.md")
+            service.ReflectFileOperation(New String() {}, {New KeyValuePair(Of String, String)("\\nas\share\c.md", "\\nas\share\c2.md")}).Wait()
+            Assert.IsTrue(Fixture.Eventually(Function() fixture.Has("\\nas\share\c2.md") AndAlso Not fixture.Has("\\nas\share\c.md")))
+
+            ' ルートをまたぐ名前の変更（移動）は、消して、移った先で配下ごと足す
+            fixture.Tree.Rename("C:\data\notes\sub", "\\nas\share\sub")
+            service.ReflectFileOperation(New String() {}, {New KeyValuePair(Of String, String)("C:\data\notes\sub", "\\nas\share\sub")}).Wait()
+            Assert.IsTrue(Fixture.Eventually(Function() fixture.Has("\\nas\share\sub\e.md") AndAlso Not fixture.Has("C:\data\notes\sub")))
+
+            ' 消した・足した（コピー・新しいフォルダ）フォルダは、直下を列挙し直す
+            fixture.Tree.Remove("C:\data\a.md").AddFile("C:\data\copied\x.md", 5)
+            service.ReflectFileOperation({"C:\data", "c:\DATA\"}).Wait()
+            Assert.IsFalse(fixture.Has("C:\data\a.md"))
+            Assert.IsTrue(Fixture.Eventually(Function() fixture.Has("C:\data\copied\x.md")), "現れたフォルダの配下をスキャンする")
+
+            ' 索引の外では何もしない（例外にしない）
+            service.ReflectFileOperation({"D:\elsewhere"}, {New KeyValuePair(Of String, String)("D:\x", "D:\y")}).Wait()
+        End Using
+    End Sub
+
+    ''' <summary>
+    ''' このフォルダ以下を再スキャン（M3-26a）: 配下の差分を当て、配下で見なかった項目を消す（フォルダの外は、なくなっていても消さない。フォルダ自身は残す）。
+    ''' ルートそのものはルートの再スキャンに回し、索引の外・索引にないフォルダでは行わない。
+    ''' </summary>
+    <TestMethod>
+    Public Sub RescansFolderSubtree()
+        Using fixture As New Fixture()
+            fixture.Tree.AddFile("C:\data\docs\sub\e.md", 4)
+            Dim service As IndexService = fixture.Restart()
+            fixture.Tree.Remove("C:\data\docs\b.md").Remove("C:\data\docs\sub\e.md").AddFile("C:\data\docs\sub\new.md", 5).SetFile("C:\data\docs\sub\new.md", 6)
+            fixture.Tree.Remove("C:\data\a.md")
+            Dim result As FolderRescanResult = service.RescanFolderAsync("C:\data\docs\").Result
+            Assert.AreEqual(FolderRescanOutcome.Rescanned, result.Outcome, fixture.LogText())
+            Assert.AreEqual(2, result.Scan.RemovedCount, "b.md と sub\e.md")
+            Assert.IsFalse(fixture.Has("C:\data\docs\b.md"))
+            Assert.IsFalse(fixture.Has("C:\data\docs\sub\e.md"))
+            Assert.IsTrue(fixture.Has("C:\data\docs\sub\new.md"))
+            Assert.IsTrue(fixture.Has("C:\data\docs"), "フォルダ自身は残す")
+            Assert.IsTrue(fixture.Has("C:\data\a.md"), "フォルダの外は消さない")
+            Assert.AreEqual(FolderRescanOutcome.RootQueued, service.RescanFolderAsync("C:\data").Result.Outcome, "ルートはルートの再スキャンに回す")
+            Assert.AreEqual(FolderRescanOutcome.NotRescanned, service.RescanFolderAsync("D:\elsewhere").Result.Outcome)
+            Assert.AreEqual(FolderRescanOutcome.NotRescanned, service.RescanFolderAsync("C:\data\missing").Result.Outcome, "索引にないフォルダ")
+        End Using
+    End Sub
+
+    ''' <summary>
+    ''' このフォルダ以下を再スキャンの掃除の範囲（M3-26a）: 列挙できなかった配下のフォルダの項目は残す。スキャンの間に、対象のフォルダが索引から消えたら
+    ''' 何も消さない（ルート全体の掃除にしない）。
+    ''' </summary>
+    <TestMethod>
+    Public Sub FolderRescanKeepsUnreadableAndMissingScope()
+        Using fixture As New Fixture()
+            fixture.Tree.AddFile("C:\data\docs\locked\x.md", 4).AddFile("C:\data\docs\open\y.md", 5)
+            Dim service As IndexService = fixture.Restart()
+            ' 列挙できないフォルダの配下は、なくなったように見えても消さない
+            fixture.Tree.FailAt("C:\data\docs\locked", 0, New UnauthorizedAccessException("拒否"))
+            fixture.Tree.Remove("C:\data\docs\open\y.md")
+            Dim result As FolderRescanResult = service.RescanFolderAsync("C:\data\docs").Result
+            Assert.AreEqual(FolderRescanOutcome.Rescanned, result.Outcome, fixture.LogText())
+            Assert.IsTrue(fixture.Has("C:\data\docs\locked\x.md"), "列挙できなかった配下は残す")
+            Assert.IsFalse(fixture.Has("C:\data\docs\open\y.md"))
+            fixture.Tree.FailAt("C:\data\docs\locked", 0, Nothing)
+
+            ' スキャンの間に、対象のフォルダがほかの経路で索引から消えた。ルート全体を掃除しない（なくなった a.md も、掃除では消さない）
+            fixture.Tree.Remove("C:\data\a.md")
+            fixture.Tree.OnEnumerate =
+                Sub(path)
+                    If path = "C:\data\docs\open" Then
+                        service.Store.Submit(Sub(index) index.Delete(index.FindPath("C:\data\docs"))).Wait()
+                    End If
+                End Sub
+            result = service.RescanFolderAsync("C:\data\docs").Result
+            fixture.Tree.OnEnumerate = Nothing
+            Assert.IsFalse(fixture.Has("C:\data\docs"))
+            Assert.IsTrue(fixture.Has("C:\data\a.md"), "対象のフォルダが消えたら、何も消さない")
         End Using
     End Sub
 
@@ -463,6 +568,7 @@ Public Class IndexServiceTests
             Assert.AreEqual(0, listings(), "スキャンしない")
             Assert.AreEqual(fixture.HoldReason, service.HoldReason)
             Assert.AreEqual(fixture.HoldReason, service.GetStatus().WatchText, "ステータスバーにわけを出す")
+            Assert.IsNull(service.GetFullTextRootIds(), "止めている間は、本文索引のルートも決めない（本文索引の文書を消さない。M3-49）")
             Assert.IsFalse(service.SaveSnapshot(), "スナップショットを上書きしない")
             fixture.Tree.Remove("C:\data\a.md")
             Assert.AreEqual(MissingItemOutcome.NotIndexed, service.RemoveIfMissing("C:\data\a.md", New IO.FileNotFoundException()))
@@ -479,6 +585,7 @@ Public Class IndexServiceTests
             fixture.HoldReason = Nothing
             service = fixture.Restart()
             Assert.IsNull(service.HoldReason)
+            Assert.IsNotNull(service.GetFullTextRootIds(), "ふつうの起動では、ルートを決める")
             Assert.IsTrue(fixture.Has("C:\data\docs\b.md"))
         End Using
     End Sub
@@ -669,6 +776,9 @@ Public Class IndexServiceTests
             fixture.HoldReason = "止めている"
             Dim service As IndexService = fixture.Restart()
             Assert.AreEqual("止めている", service.HoldReason)
+            Assert.IsNull(service.GetFullTextRootIds())
+            Dim configured As Integer = 0
+            AddHandler service.RootsConfigured, Sub(sender, e) Interlocked.Increment(configured)
             fixture.Tree.AddFile("C:\other\x.md", 5)
             For Each root As IndexRoot In roots
                 fixture.Settings.Indexing.Roots.Add(root)
@@ -677,6 +787,8 @@ Public Class IndexServiceTests
             service.ApplySettings(fixture.Settings)
             Assert.IsTrue(service.WaitForIdle(TimeSpan.FromSeconds(20)))
             Assert.IsNull(service.HoldReason)
+            Assert.AreEqual(1, Volatile.Read(configured), "止めた状態を外したら、ルートを決めたことを知らせる（本文索引が突き合わせる。M3-49）")
+            Assert.IsNotNull(service.GetFullTextRootIds())
             Assert.IsTrue(fixture.Has("C:\other\x.md"), "新しいルートをスキャンした")
             Assert.IsTrue(fixture.Has("C:\data\docs\b.md"), "前からのルートの項目は残る")
             Assert.AreNotEqual(String.Empty, service.GetStatus().WatchText, "監視を始めた")
@@ -863,8 +975,13 @@ Public Class IndexServiceTests
             Assert.IsNull(service.Connections, "接続を確かめない")
             Assert.IsFalse(service.SaveSnapshot(), "ルートの情報がないので保存しない")
             StringAssert.Contains(fixture.LogText(), "読み込むだけにする")
+            Assert.IsNull(service.GetFullTextRootIds(), "ルートを決める前は、本文索引のルートは決まっていない（空ではない。M3-49）")
+            Dim configured As Integer = 0
+            AddHandler service.RootsConfigured, Sub(sender, e) Interlocked.Increment(configured)
             service.ContinueStartup()
             Assert.IsTrue(service.WaitForIdle(TimeSpan.FromSeconds(20)))
+            Assert.AreEqual(1, Volatile.Read(configured), "続けると、ルートを決めたことを知らせる")
+            Assert.IsNotNull(service.GetFullTextRootIds())
             Assert.IsTrue(Fixture.Eventually(Function() listings() = 1), "続けると、起動時の再スキャンをする")
             Assert.IsNotNull(fixture.Factory.Find("C:\data"), "続けると監視する")
             Assert.IsTrue(service.SaveSnapshot())
@@ -912,6 +1029,88 @@ Public Class IndexServiceTests
                 Assert.IsTrue(fixture.Has("C:\data\a.md"), "空の索引から、スキャンして作る")
             End Using
             CollectionAssert.AreEqual(before, File.ReadAllBytes(fixture.SnapshotPath), "読めなかったファイルは上書きしない")
+        End Using
+    End Sub
+
+    ''' <summary>
+    ''' ルートごとの統計（設定ウィンドウの索引のページ。02 §2.6。M3-43）: スキャンした後は、フォルダ・ファイルの数、最終スキャン、所要時間、飛ばしたフォルダの数、
+    ''' 状態が取れる。ルートの並びは設定のまま。
+    ''' </summary>
+    <TestMethod>
+    Public Sub ReportsRootStatistics()
+        Using fixture As New Fixture()
+            Dim service As IndexService = fixture.Restart()
+            Dim statistics As List(Of RootStatistics) = service.GetRootStatistics()
+            CollectionAssert.AreEqual({"C:\data", "\\nas\share"}, statistics.Select(Function(item) item.Path).ToArray())
+            Dim data As RootStatistics = statistics(0)
+            Assert.AreEqual(1, data.FolderCount, "docs（ルート自体は数えない）")
+            Assert.AreEqual(2, data.FileCount, "a.md・b.md")
+            Assert.AreEqual(fixture.Now, data.LastScanUtc.Value)
+            Assert.IsTrue(data.ScanDuration.HasValue)
+            Assert.AreEqual(0, data.SkippedFolders.Value)
+            Assert.IsNotNull(data.Summary)
+            Assert.AreEqual("監視中", data.StateText, "監視するルート")
+            Assert.AreEqual("つながっている", statistics(1).StateText, "監視しないルート")
+            Assert.AreEqual(0, statistics(1).FolderCount)
+            Assert.AreEqual(1, statistics(1).FileCount, "c.md")
+        End Using
+    End Sub
+
+    ''' <summary>
+    ''' 入れ子のルート（M3-43）: 内側のルートの項目は内側だけで数え、内側のルートの一番上のフォルダは、どちらのフォルダとしても数えない。
+    ''' </summary>
+    <TestMethod>
+    Public Sub CountsNestedRootsSeparately()
+        Using fixture As New Fixture()
+            fixture.Tree.AddFile("C:\data\docs\sub\c.md", 4)
+            fixture.Settings.Indexing.Roots.Add(IndexRoot.Create("C:\data\docs", RootKind.Folder))
+            Dim service As IndexService = fixture.Restart()
+            Dim statistics As List(Of RootStatistics) = service.GetRootStatistics()
+            Dim outer As RootStatistics = statistics.Single(Function(item) item.Path = "C:\data")
+            Dim inner As RootStatistics = statistics.Single(Function(item) item.Path = "C:\data\docs")
+            Assert.AreEqual(0, outer.FolderCount, "docs は内側のルート")
+            Assert.AreEqual(1, outer.FileCount, "a.md")
+            Assert.AreEqual(1, inner.FolderCount, "sub（docs 自体は数えない）")
+            Assert.AreEqual(2, inner.FileCount, "b.md・sub\c.md")
+        End Using
+    End Sub
+
+    ''' <summary>
+    ''' ひらがなとカタカナの同一視の切り替え（設定ウィンドウの検索のページ。M3-35）: 動いている索引の検索用の名前を作り直し、検索にすぐ効く。同じ値なら何もしない。
+    ''' </summary>
+    <TestMethod>
+    Public Sub ChangesKanaUnification()
+        Using fixture As New Fixture()
+            fixture.Tree.AddFile("C:\data\カタログ.md", 9)
+            Dim service As IndexService = fixture.Restart()
+            Dim found As Func(Of String, Integer) =
+                Function(text) service.Store.Read(Function(index) NameSearcher.Search(index, SearchQuery.Parse(text)).TotalCount)
+            Assert.AreEqual(1, found("かたろぐ"), "既定は同一視する")
+            service.ChangeKanaUnificationAsync(False).Wait()
+            Assert.AreEqual(0, found("かたろぐ"), "同一視しない")
+            Assert.AreEqual(1, found("カタログ"))
+            Assert.IsFalse(service.Store.Read(Function(index) index.Normalizer.UnifyKana))
+            service.ChangeKanaUnificationAsync(False).Wait()
+            service.ChangeKanaUnificationAsync(True).Wait()
+            Assert.AreEqual(1, found("かたろぐ"), "戻す")
+        End Using
+    End Sub
+
+    ''' <summary>
+    ''' 索引を読み込んでいる途中（始めた直後）に同一視を切り替えても、読み込みの後で作り直す（起動の流れは、始めたときの設定の値で索引を作るため。M3-35）。
+    ''' </summary>
+    <TestMethod>
+    Public Sub ChangesKanaUnificationWhileLoading()
+        Using fixture As New Fixture()
+            fixture.Tree.AddFile("C:\data\カタログ.md", 9)
+            fixture.Restart()
+            ' 2 回目の起動（スナップショットから読む）の直後に切り替える
+            Dim service As IndexService = fixture.StartOnly()
+            Dim change As Task = service.ChangeKanaUnificationAsync(False)
+            Assert.IsTrue(change.Wait(TimeSpan.FromSeconds(20)), "読み込みの後で作り直し終える")
+            Assert.IsTrue(service.WaitForIdle(TimeSpan.FromSeconds(20)))
+            Assert.IsFalse(service.Store.Read(Function(index) index.Normalizer.UnifyKana), "設定の値（同一視しない）の正規化になる")
+            Assert.AreEqual(0, service.Store.Read(Function(index) NameSearcher.Search(index, SearchQuery.Parse("かたろぐ")).TotalCount))
         End Using
     End Sub
 

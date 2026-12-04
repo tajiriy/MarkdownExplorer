@@ -44,4 +44,21 @@ Public Class PageFindTests
         Assert.AreEqual("3 / 5000+", PageFind.Describe(2, PageFind.MaxMatches))
     End Sub
 
+    ''' <summary>
+    ''' 本文検索の語の強調（M3-09）: 語ごとの一致を位置の順に並べ、重なる・接する範囲を 1 つにまとめる（仕様 と 仕様書）。照合はページ内検索と同じ正規化で、
+    ''' 件数はまとめた後に数えて上限まで。
+    ''' </summary>
+    <TestMethod>
+    Public Sub FindsAllTermsMerged()
+        Dim find As New PageFind("仕様書の仕様。スケジュールと MEETING notes", 1, New TextNormalizer(True))
+        CollectionAssert.AreEqual({"0:3", "4:2", "7:6", "15:13"},
+                                  find.FindAll({"仕様", "仕様書", "すけじゅーる", "meeting", "notes", "g n", "仕様"}).Select(Function(range) range.Start & ":" & range.Length).ToArray(),
+                                  "仕様書と仕様は 1 つ、meeting・g n・notes は重なって 1 つ。かな・大文字小文字はそろえる")
+        Assert.AreEqual(0, find.FindAll(Array.Empty(Of String)()).Count)
+        Assert.AreEqual(0, find.FindAll({"", " ", vbTab}).Count, "空・空白だけの語は使わない")
+        Assert.ThrowsExactly(Of ArgumentNullException)(Function() find.FindAll(Nothing))
+        Dim many As New PageFind(String.Join(" ", Enumerable.Repeat("ab", PageFind.MaxMatches + 10)), 2, New TextNormalizer(True))
+        Assert.AreEqual(PageFind.MaxMatches, many.FindAll({"ab"}).Count, "上限まで")
+    End Sub
+
 End Class

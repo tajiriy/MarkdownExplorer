@@ -117,6 +117,28 @@ Namespace QuickAccess
             End Using
         End Function
 
+        ''' <summary>
+        ''' 記録しない場所（02 §4.5。M3-37）を足したときに、その場所と配下の行を消す。locations は <see cref="UsageExclusion.Locations"/> の形。
+        ''' 消した数を返す。
+        ''' </summary>
+        Public Function RemoveUnder(locations As IEnumerable(Of String)) As Integer
+            If locations Is Nothing Then Throw New ArgumentNullException(NameOf(locations))
+            Dim removed As Integer = 0
+            Using connection As SqliteConnection = _database.OpenConnection(), transaction As SqliteTransaction = connection.BeginTransaction(deferred:=False)
+                For Each location As String In locations
+                    Using command As SqliteCommand = connection.CreateCommand()
+                        command.Transaction = transaction
+                        command.CommandText = "DELETE FROM recent WHERE " & UsageExclusion.UnderCondition & ";"
+                        UsageExclusion.AddUnderParameters(command, location)
+                        removed += command.ExecuteNonQuery()
+                    End Using
+                Next
+                transaction.Commit()
+            End Using
+            If removed > 0 Then RaiseEvent Changed(Me, EventArgs.Empty)
+            Return removed
+        End Function
+
         ''' <summary>すべて消す（02 §4.4 の「履歴を消去」）。</summary>
         Public Sub Clear()
             Using connection As SqliteConnection = _database.OpenConnection(), command As SqliteCommand = connection.CreateCommand()

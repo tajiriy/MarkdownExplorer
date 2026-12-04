@@ -370,4 +370,49 @@ Public Class ChangeBatcherTests
         Assert.AreEqual(before, Volatile.Read(calls), "破棄した後は渡さない")
     End Sub
 
+    ''' <summary>
+    ''' アプリ内のファイル操作の変更（M3-18）: 監視を登録していないルートでも、受け持つルート（いちばん内側）の変更として同じ規則で絞る。ルートをまたぐ
+    ''' 名前の変更は、変更前と変更後の合わせ直しにする。どのルートにも入らないパスは捨てる。出どころは、監視でなくアプリ内の操作と分かる。
+    ''' </summary>
+    <TestMethod>
+    Public Sub PostsAppOperations()
+        Dim data As IndexRoot = Root("C:\data")
+        Dim inner As IndexRoot = Root("C:\data\inner")
+        Dim nas As IndexRoot = Root("\\nas\share")
+        Using fixture As New Fixture({data, inner, nas})
+            fixture.Folder("C:\data\docs")
+            fixture.Batcher.PostOperation(FileChangeKind.Renamed, "C:\data\docs\b.md", "C:\data\docs\a.md")
+            fixture.Batcher.PostOperation(FileChangeKind.Created, "C:\data\inner\x.md")
+            fixture.Batcher.PostOperation(FileChangeKind.Renamed, "\\nas\share\moved.md", "C:\data\docs\b.md")
+            fixture.Batcher.PostOperation(FileChangeKind.Deleted, "D:\elsewhere\x.md")
+            Dim changes As List(Of PendingChange) = fixture.Batcher.ProcessPending()
+            CollectionAssert.AreEqual({
+                "Rename C:\data\docs\a.md -> C:\data\docs\b.md",
+                "Refresh C:\data\docs\b.md",
+                "Refresh C:\data\inner\x.md",
+                "Refresh \\nas\share\moved.md"}, changes.Select(Function(change) change.ToString()).ToArray())
+            Assert.AreSame(inner, changes(2).Root, "内側のルートが受け持つ")
+            Assert.AreSame(nas, changes(3).Root)
+            Assert.IsTrue(changes.All(Function(change) ChangeBatcher.IsOperationSource(change.Source)))
+            Assert.IsFalse(ChangeBatcher.IsOperationSource(fixture.Watch(data)))
+        End Using
+    End Sub
+
+    ''' <summary>アプリ内のファイル操作の変更でキューがあふれたら、その出どころのエラーにする（反映する側が、そのルートを再スキャンする。M3-18）。</summary>
+    <TestMethod>
+    Public Sub ReportsOverflowOfAppOperations()
+        Dim data As IndexRoot = Root("C:\data")
+        Dim queue As New FileChangeQueue(capacity:=1)
+        Using batcher As New ChangeBatcher(queue, RootLayout.Create({data}), RuleSet.Compile(New ExclusionRule() {}), Function(path) CType(EntryFlags.Directory, EntryFlags?),
+                                           Sub(batch)
+                                           End Sub)
+            batcher.PostOperation(FileChangeKind.Created, "C:\data\a.md")
+            batcher.PostOperation(FileChangeKind.Created, "C:\data\b.md")
+            Dim changes As List(Of PendingChange) = batcher.ProcessPending()
+            CollectionAssert.AreEqual({"Refresh C:\data\a.md", "WatchError C:\data"}, changes.Select(Function(change) change.ToString()).ToArray())
+            Assert.IsTrue(ChangeBatcher.IsOperationSource(changes(1).Source))
+            Assert.AreSame(data, changes(1).Root)
+        End Using
+    End Sub
+
 End Class

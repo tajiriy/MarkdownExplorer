@@ -78,11 +78,21 @@ Namespace Platform
             Return Execute(path, WorkingDirectoryFor(path), owner)
         End Function
 
-        ''' <summary>STA スレッドで呼ぶ。target を既定の動詞で開く。開いたら True、利用者が取り消したら False。</summary>
-        Private Shared Function Execute(target As String, directory As String, owner As IntPtr) As Boolean
+        ''' <summary>
+        ''' フォルダ folder を、標準エクスプローラで開く（<c>explore</c> の動詞。フォルダの既定の動詞〔<c>open</c>〕は、ほかのファイル管理のアプリに
+        ''' 差し替えられていることがあるため。M3-20）。開けなかったら <see cref="Win32Exception"/> で終わる Task を返す。
+        ''' </summary>
+        Friend Shared Function ExploreAsync(folder As String, owner As IntPtr) As Task
+            If String.IsNullOrEmpty(folder) Then Throw New ArgumentException("パスが空です。", NameOf(folder))
+            Return StaWorker.RunAsync("ShellLauncher", Function() Execute(folder, Nothing, owner, "explore"))
+        End Function
+
+        ''' <summary>STA スレッドで呼ぶ。target を verb（Nothing なら既定）の動詞で開く。開いたら True、利用者が取り消したら False。</summary>
+        Private Shared Function Execute(target As String, directory As String, owner As IntPtr, Optional verb As String = Nothing) As Boolean
             Dim info As New SHELLEXECUTEINFO With {
                 .cbSize = Marshal.SizeOf(GetType(SHELLEXECUTEINFO)),
                 .fMask = SEE_MASK_NOASYNC,
+                .lpVerb = verb,
                 .hwnd = owner,
                 .lpFile = target,
                 .lpDirectory = directory,

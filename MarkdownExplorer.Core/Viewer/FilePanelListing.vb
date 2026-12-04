@@ -5,13 +5,17 @@ Namespace Viewer
     ''' <summary>ファイルパネルの 1 項目（M2-43）。</summary>
     Public NotInheritable Class FilePanelItem
 
-        Public Sub New(name As String, isFolder As Boolean)
+        Public Sub New(name As String, isFolder As Boolean, Optional size As Long = 0)
             Me.Name = name
             Me.IsFolder = isFolder
+            Me.Size = size
         End Sub
 
         Public ReadOnly Property Name As String
         Public ReadOnly Property IsFolder As Boolean
+
+        ''' <summary>ファイルの大きさ（バイト。フォルダの中身のもの）。ビューワで開く前の大きさの確かめに使う（02 §6.1。M3-00e）。フォルダは 0。</summary>
+        Public ReadOnly Property Size As Long
 
     End Class
 
@@ -37,7 +41,7 @@ Namespace Viewer
                 If entry.IsDirectory Then
                     If folders Is Nothing OrElse folders.Contains(entry.Name) Then items.Add(New FilePanelItem(entry.Name, True))
                 ElseIf extensions.Any(Function(extension) entry.Name.EndsWith(extension, StringComparison.OrdinalIgnoreCase)) Then
-                    items.Add(New FilePanelItem(entry.Name, False))
+                    items.Add(New FilePanelItem(entry.Name, False, entry.Size))
                 End If
             Next
             Return items

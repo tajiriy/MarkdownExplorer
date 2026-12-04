@@ -25,4 +25,21 @@ Public Class ViewerFontTests
         Assert.AreEqual("", ViewerFont.ToCss(New String("x"c, ViewerFont.MaxFamilyLength + 1), Nothing))
     End Sub
 
+    ''' <summary>設定の画面のフォントの名前（M3-39）: 空は既定、前後の空白は除く。長すぎる・「,」で並べた・制御文字は理由を返す。</summary>
+    <TestMethod>
+    Public Sub ValidatesFamily()
+        Dim problem As String = Nothing
+        Assert.AreEqual("", ViewerFont.ValidateFamily("  ", problem))
+        Assert.IsNull(problem)
+        Assert.AreEqual("", ViewerFont.ValidateFamily(Nothing, problem))
+        Assert.AreEqual("Meiryo UI", ViewerFont.ValidateFamily(" Meiryo UI ", problem))
+        Assert.IsNull(problem)
+        Assert.IsNull(ViewerFont.ValidateFamily("Meiryo, Arial", problem))
+        StringAssert.Contains(problem, "1 つだけ")
+        Assert.IsNull(ViewerFont.ValidateFamily(New String("a"c, ViewerFont.MaxFamilyLength + 1), problem))
+        StringAssert.Contains(problem, "長すぎ")
+        Assert.IsNull(ViewerFont.ValidateFamily("a" & ChrW(7) & "b", problem))
+        Assert.IsNotNull(problem)
+    End Sub
+
 End Class

@@ -93,13 +93,21 @@
     <Compile Include="ApplicationEvents.vb" />
     <Compile Include="My Project\AssemblyInfo.vb" />
     <Compile Include="Platform\FileAttributesReader.vb" />
+    <Compile Include="Platform\FileClipboard.vb" />
     <Compile Include="Platform\FileWatcherFactory.vb" />
     <Compile Include="Platform\ListViewSortArrow.vb" />
+    <Compile Include="Platform\LongPathSetting.vb" />
     <Compile Include="Platform\NativeMethods.vb" />
     <Compile Include="Platform\NetworkDriveNotation.vb" />
     <Compile Include="Platform\ShellIcons.vb" />
+    <Compile Include="Platform\ShellItemIds.vb" />
+    <Compile Include="Platform\PopupMenu.vb" />
+    <Compile Include="Platform\ShellContextMenu.vb" />
+    <Compile Include="Platform\ShellFileOperation.vb" />
     <Compile Include="Platform\ShellLauncher.vb" />
     <Compile Include="Platform\ShellLinkResolver.vb" />
+    <Compile Include="Platform\ShellProperties.vb" />
+    <Compile Include="Platform\ShellReveal.vb" />
     <Compile Include="Platform\StaWorker.vb" />
     <Compile Include="Platform\StorageVolumes.vb" />
     <Compile Include="Platform\UserRegistry.vb" />
@@ -115,6 +123,18 @@
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="UI\Explorer\ExplorerForm.Preview.vb">
+      <DependentUpon>ExplorerForm.vb</DependentUpon>
+    </Compile>
+    <Compile Include="UI\Explorer\ExplorerForm.ContextMenu.vb">
+      <DependentUpon>ExplorerForm.vb</DependentUpon>
+    </Compile>
+    <Compile Include="UI\Explorer\ExplorerForm.FileOperations.vb">
+      <DependentUpon>ExplorerForm.vb</DependentUpon>
+    </Compile>
+    <Compile Include="UI\Explorer\ExplorerForm.FullTextSearch.vb">
+      <DependentUpon>ExplorerForm.vb</DependentUpon>
+    </Compile>
+    <Compile Include="UI\Explorer\ExplorerForm.PinTransfer.vb">
       <DependentUpon>ExplorerForm.vb</DependentUpon>
     </Compile>
     <Compile Include="UI\Explorer\ExplorerForm.Search.vb">
@@ -153,6 +173,9 @@
     <Compile Include="UI\Controls\CheckTreeView.vb">
       <SubType>Component</SubType>
     </Compile>
+    <Compile Include="UI\Controls\DocumentLinkRouter.vb" />
+    <Compile Include="UI\Controls\DocumentReloadWatcher.vb" />
+    <Compile Include="UI\Controls\DocumentWebView.vb" />
     <Compile Include="UI\Controls\EditorLauncher.vb" />
     <Compile Include="UI\Controls\LocalFileServer.vb" />
     <Compile Include="UI\Controls\MarkdownPage.vb" />
@@ -166,6 +189,9 @@
       <SubType>UserControl</SubType>
     </Compile>
     <Compile Include="UI\Settings\IndexSettingsPage.Rules.vb">
+      <DependentUpon>IndexSettingsPage.vb</DependentUpon>
+    </Compile>
+    <Compile Include="UI\Settings\IndexSettingsPage.Stats.vb">
       <DependentUpon>IndexSettingsPage.vb</DependentUpon>
     </Compile>
     <Compile Include="UI\Settings\IndexSettingsPage.Designer.vb">
@@ -185,6 +211,55 @@
       <DependentUpon>AssociationSettingsPage.vb</DependentUpon>
       <SubType>UserControl</SubType>
     </Compile>
+    <Compile Include="UI\Settings\ExternalAppsSettingsPage.vb">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Include="UI\Settings\ExternalAppsSettingsPage.Designer.vb">
+      <DependentUpon>ExternalAppsSettingsPage.vb</DependentUpon>
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Include="UI\Settings\GeneralSettingsPage.vb">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Include="UI\Settings\GeneralSettingsPage.Designer.vb">
+      <DependentUpon>GeneralSettingsPage.vb</DependentUpon>
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Include="UI\Settings\PreviewSettingsPage.vb">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Include="UI\Settings\PreviewSettingsPage.Designer.vb">
+      <DependentUpon>PreviewSettingsPage.vb</DependentUpon>
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Include="UI\Settings\QuickAccessSettingsPage.vb">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Include="UI\Settings\QuickAccessSettingsPage.Designer.vb">
+      <DependentUpon>QuickAccessSettingsPage.vb</DependentUpon>
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Include="UI\Settings\SearchSettingsPage.vb">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Include="UI\Settings\SearchSettingsPage.Designer.vb">
+      <DependentUpon>SearchSettingsPage.vb</DependentUpon>
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Include="UI\Settings\ViewerSettingsPage.vb">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Include="UI\Settings\ViewerSettingsPage.Designer.vb">
+      <DependentUpon>ViewerSettingsPage.vb</DependentUpon>
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Include="UI\Settings\ShortcutsSettingsPage.vb">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Include="UI\Settings\ShortcutsSettingsPage.Designer.vb">
+      <DependentUpon>ShortcutsSettingsPage.vb</DependentUpon>
+      <SubType>UserControl</SubType>
+    </Compile>
     <Compile Include="UI\Settings\SetupForm.vb">
       <SubType>Form</SubType>
     </Compile>
@@ -194,6 +269,9 @@
     </Compile>
     <Compile Include="UI\Settings\SettingsForm.vb">
       <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="UI\Settings\SettingsForm.Transfer.vb">
+      <DependentUpon>SettingsForm.vb</DependentUpon>
     </Compile>
     <Compile Include="UI\Settings\SettingsForm.Designer.vb">
       <DependentUpon>SettingsForm.vb</DependentUpon>
@@ -238,6 +316,27 @@
     </EmbeddedResource>
     <EmbeddedResource Include="UI\Settings\AssociationSettingsPage.resx">
       <DependentUpon>AssociationSettingsPage.vb</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="UI\Settings\ExternalAppsSettingsPage.resx">
+      <DependentUpon>ExternalAppsSettingsPage.vb</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="UI\Settings\GeneralSettingsPage.resx">
+      <DependentUpon>GeneralSettingsPage.vb</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="UI\Settings\PreviewSettingsPage.resx">
+      <DependentUpon>PreviewSettingsPage.vb</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="UI\Settings\QuickAccessSettingsPage.resx">
+      <DependentUpon>QuickAccessSettingsPage.vb</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="UI\Settings\SearchSettingsPage.resx">
+      <DependentUpon>SearchSettingsPage.vb</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="UI\Settings\ViewerSettingsPage.resx">
+      <DependentUpon>ViewerSettingsPage.vb</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="UI\Settings\ShortcutsSettingsPage.resx">
+      <DependentUpon>ShortcutsSettingsPage.vb</DependentUpon>
     </EmbeddedResource>
     <EmbeddedResource Include="UI\Settings\SetupForm.resx">
       <DependentUpon>SetupForm.vb</DependentUpon>

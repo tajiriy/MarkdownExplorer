@@ -13,7 +13,7 @@ Partial Public Class ExplorerForm
     ''' Ctrl+F／Ctrl+E／F3: 検索ボックスへ（文字を全選択）。Ctrl+1〜4: 検索モード。Ctrl+Shift+F: 検索範囲の切替。Alt+D／Ctrl+L／F4: アドレスバーを編集。
     ''' Ctrl+W: ウィンドウを閉じる。Ctrl+A: 一覧ですべて選ぶ（一覧にフォーカスがあるときだけ。テキスト入力・プレビューでは、その場の動作）。Ctrl+,: 設定（M1-99）。
     ''' Alt+←／→／↑: 戻る・進む・上へ。Ctrl+H: 隠しの表示の切替。Ctrl+Shift+P: ピン留め・解除。Ctrl+N: 新しいウィンドウ。F5: 読み直す。
-    ''' Alt+P: プレビューペインの表示の切替（M2-29a）。
+    ''' Alt+P: プレビューペインの表示の切替（M2-29a）。Ctrl+Shift+N: 新しいフォルダ（M3-17）。Ctrl+Shift+C: パスのコピー（M3-19）。Ctrl+Shift+T: ターミナルで開く（M3-21）。
     ''' </summary>
     Private Function WindowKeyAction(keyData As Keys) As MethodInvoker
         Select Case keyData
@@ -27,6 +27,8 @@ Partial Public Class ExplorerForm
                 Return Sub() SetSearchMode(SearchMode.Files)
             Case Keys.Control Or Keys.D4
                 Return Sub() SetSearchMode(SearchMode.Markdown)
+            Case Keys.Control Or Keys.D5
+                Return Sub() SetSearchMode(SearchMode.Body)
             Case Keys.Control Or Keys.Shift Or Keys.F
                 ' 全体 ⇔ このフォルダ以下（範囲が変わったときの検索し直しは、選択の変更の通知で行う）
                 Return Sub() ScopeComboBox.SelectedIndex = If(ScopeComboBox.SelectedIndex = 1, 0, 1)
@@ -59,6 +61,15 @@ Partial Public Class ExplorerForm
             Case Keys.Control Or Keys.N
                 ' 標準エクスプローラと同じく、今のフォルダを新しいウィンドウで開く
                 Return Sub() OpenNewWindow(If(String.IsNullOrEmpty(CurrentFolder), Nothing, CurrentFolder))
+            Case Keys.Control Or Keys.Shift Or Keys.C
+                ' パスのコピー（02 §5.4。ファイル操作のキーではないので、どこでも効く。対象の決め方はピン留めと同じ。M3-19）
+                Return AddressOf CopySelectionPaths
+            Case Keys.Control Or Keys.Shift Or Keys.T
+                ' ターミナルで開く（02 §5.4。ファイル操作のキーではないので、どこでも効く。M3-21）
+                Return AddressOf OpenTerminal
+            Case Keys.Control Or Keys.Shift Or Keys.N
+                ' 新しいフォルダ（02 §5.4。ファイル操作のキーではないので、どこでも効く。03 §5。M3-17）
+                Return AddressOf CreateNewFolder
             Case Keys.F5
                 Return AddressOf Reload
             Case Keys.Alt Or Keys.P
@@ -119,12 +130,21 @@ Partial Public Class ExplorerForm
         Next
     End Sub
 
-    ''' <summary>フォルダ表示で、フォーカスのあるフォルダ（フォルダへのショートカットを除く）を新しいウィンドウで開く（Ctrl+Enter。中クリックと同じ）。</summary>
-    Private Sub OpenFocusedFolderInNewWindow()
+    ''' <summary>
+    ''' フォルダ表示で、フォーカスのある項目を新しいウィンドウで開く（Ctrl+Enter。中クリックと同じ）。フォルダは新しいエクスプローラウィンドウ、Markdown は
+    ''' 新しいビューワで開く（M3-00h。10MB を超えるものは確かめる）。フォルダへのショートカット・ほかのファイルには何もしない。
+    ''' </summary>
+    Private Sub OpenFocusedItemInNewWindow()
         Dim focused As ListViewItem = ItemList.FocusedItem
         If focused Is Nothing OrElse Not focused.Selected OrElse focused.Index >= _contents.Entries.Count Then Return
         Dim entry As FileEntry = _contents.Entries(focused.Index)
-        If OpenAction.For(entry) = OpenActionKind.Navigate Then OpenNewWindow(IO.Path.Combine(_contents.Path, entry.Name), NavigationSource.List)
+        Dim path As String = IO.Path.Combine(_contents.Path, entry.Name)
+        Select Case OpenAction.For(entry, AppServices.Settings.General.MarkdownExtensions)
+            Case OpenActionKind.Navigate
+                OpenNewWindow(path, NavigationSource.List)
+            Case OpenActionKind.OpenInViewer
+                OpenInViewer(path, entry.Size, newWindow:=True)
+        End Select
     End Sub
 
 End Class
