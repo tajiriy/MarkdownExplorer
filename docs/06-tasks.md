@@ -580,7 +580,7 @@ M3 の区切りのレビュー（06 §1.2。milestone-reviewer・spec-reviewer�
 | M3-53 | 正規表現の名前検索で、選択（`a\|b`）の枝ごとの文字列でも候補を絞る（milestone-reviewer の中。Release の `NameSearchMeetsTarget` が `re:report_(notes\|data)_\d+` で 71〜76 ms と目標の 70 ms を超え、`.\build.ps1 Release` と release.ps1 が通らない） | `.\build.ps1 Release` が通る（確かめた: `RegexSearchTests.ExtractsAlternativesFromBranches`、`PrefilterKeepsSameMatches` に選択のパターンを足した。Release で `re:report_(notes\|data)_\d+` は 44.5 ms、830 件すべて成功。07 §1 #248） | M3-34 | 2026-12-05 |
 | M3-54 | 右クリックメニューの空打ちで、クラウドのみのファイルを使わない（milestone-reviewer の軽微。利用者の操作でないのにシェル拡張がファイルを読むおそれ） | テスト（確かめた: `FolderContentsTests.FindsFirstLocalFile`。空打ちは、最初のクラウドのみでないファイル〔なければフォルダ自身〕を使う。07 §1 #249） | M3-24 | 2026-12-05 |
 | M3-55 | 書き出しの一時ファイルの名前を、利用者のファイルと重ならないものにする（milestone-reviewer の軽微。書き出し先に同じ名前の `.tmp` があると上書きして消していた） | テスト（確かめた: `TransferFileTests.KeepsUserFileNamedLikeTemporary`。一時ファイルは「名前.ランダムな 8 文字.tmp」） | M3-45 | 2026-12-05 |
-| M3-56 | OS 標準のメニューの項目（貼り付け・送るなど）を実行した後に、対象のフォルダを索引に反映する（milestone-reviewer の軽微。02 §5.4 の「操作の結果は索引に即時反映する」） | — | M3-23 | |
+| M3-56 | OS 標準のメニューの項目（貼り付け・送るなど）を実行した後に、対象のフォルダを索引に反映する（milestone-reviewer の軽微。02 §5.4 の「操作の結果は索引に即時反映する」） | —（確かめた: シェルの項目を実行したら、項目の親と選んだフォルダを `ReflectFileOperation` で反映し、表示を新しくし、3 秒後にもう一度反映する。何も変えない項目では反映しない。シェルの項目はユーザーのアプリ・シェル拡張を動かすので、アプリでは実行しない〔07 §3 #47〕。07 §1 #250） | M3-23 | 実機確認待ち（2026-12-05。07 §3 #47） |
 | M3-57 | M3 の最後の状態で起動 → 検索可能を測り、05 §1 に M3 の性能の表を足す（spec-reviewer の中・milestone-reviewer の軽微。07 §4 の 3 の期限の目安） | 05 §1 に M3 の表がある | — | |
 | M3-58 | M3 の途中で、アプリでの確認で見つけてタスクの外で直したもの: ステータスバーのスキャンの欄で長いルートのパスを縮める（b46aff1。M3-29a の確認で見つけた）、長いパスのフォルダでも表示中のフォルダと自動リロードの変更を監視する（2e0eb0c） | — | M3-29a | 2026-12-04 |
 

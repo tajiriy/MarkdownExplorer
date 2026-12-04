@@ -71,7 +71,10 @@ Partial Public Class ExplorerForm
         ' paths はファイル操作の対象（見出し・未接続の行を除き、入れ子はフォルダだけ）、selected はピン留め・パスのコピーの対象（見出しを除いた、選んだ行の
         ' すべて）
         Dim paths As List(Of String) = SelectedItemsForOperation()
-        Dim selected As List(Of String) = SelectedItemsForPin().Select(Function(item) item.Item1).ToList()
+        Dim pinItems As List(Of Tuple(Of String, Boolean)) = SelectedItemsForPin()
+        Dim selected As List(Of String) = pinItems.Select(Function(item) item.Item1).ToList()
+        ' シェルの項目を実行した後に索引へ反映するフォルダ（選んだフォルダ。中身が変わることがある。M3-56）
+        Dim selectedFolders As List(Of String) = pinItems.Where(Function(item) item.Item2).Select(Function(item) item.Item1).ToList()
         ' OS 標準のメニューを出せない選択（親フォルダの違う複数。フォルダとその中の項目、未接続の行を含むときも、選んだ行がそのまま対象にならないので
         ' 同じ扱い）では、アプリの項目だけのメニューを出す（02 §5.5。M3-27）
         If paths.Count = 0 OrElse selected.Count <> paths.Count OrElse
@@ -134,7 +137,7 @@ Partial Public Class ExplorerForm
                     appItems(command - AppCommandBase).Action.Invoke()
                     Return
                 End If
-                RunShellMenuCommand(menu, command, position, paths, folder)
+                RunShellMenuCommand(menu, command, position, paths, folder, selectedFolders)
             Catch ex As Exception
                 AppServices.Log.Write(LogLevel.Warning, "右クリックメニューの項目を実行できなかった: " & String.Join(", ", paths), ex)
                 If Not IsDisposed Then MessageLabel.Text = "項目を実行できませんでした（" & If(ShellPathLimit.Describe(ex, paths), ex.Message) & "）"
@@ -151,9 +154,11 @@ Partial Public Class ExplorerForm
     ''' <summary>
     ''' OS 標準のメニューで選ばれた項目を実行する。アプリで受け持つ動詞はアプリの処理に回し、ほかはシェルで実行する（利用者が取り消したときは何もしない）。
     ''' アプリの処理は今の選択に効くので、メニューを出している間に選択・表示中のフォルダが替わっていたら（変更の監視による読み直しなど）、実行せずに知らせる
-    ''' （メニューを出した項目と違うものを消さないため）。シェルの項目は、メニューを作った項目に効く。
+    ''' （メニューを出した項目と違うものを消さないため）。シェルの項目は、メニューを作った項目に効く。実行したら、変わったかもしれないフォルダを索引に
+    ''' 反映する（<see cref="ReflectShellCommand"/>）。
     ''' </summary>
-    Private Sub RunShellMenuCommand(menu As ShellContextMenu, command As Integer, position As Point, paths As List(Of String), folder As String)
+    Private Sub RunShellMenuCommand(menu As ShellContextMenu, command As Integer, position As Point, paths As List(Of String), folder As String,
+                                    selectedFolders As List(Of String))
         Dim verb As String = menu.VerbOf(command)
         Dim appVerbs As String() = {"open", "rename", "delete", "cut", "copy"}
         If appVerbs.Contains(verb.ToLowerInvariant()) AndAlso Not SelectionUnchanged(paths, folder) Then Return
@@ -174,11 +179,28 @@ Partial Public Class ExplorerForm
                 Try
                     menu.Invoke(Handle, command, position.X, position.Y)
                     AppServices.Log.Write(LogLevel.Info, "右クリックメニューの項目を実行した: " & name)
+                    ' 何も変えない項目（プロパティ・プログラムから開く）では、フォルダを列挙し直さない
+                    If Not {"properties", "openas"}.Contains(verb.ToLowerInvariant()) Then ReflectShellCommand(paths, selectedFolders)
                 Catch ex As Exception When IsUserCancel(ex)
                     ' 利用者が取り消した（シェルの確かめで「いいえ」など）
                     AppServices.Log.Write(LogLevel.Info, "右クリックメニューの項目を取り消した: " & name)
                 End Try
         End Select
+    End Sub
+
+    ''' <summary>
+    ''' OS 標準のメニューの項目（貼り付け・送る・圧縮・展開・シェル拡張など）を実行した後に、変わったかもしれないフォルダ（項目の親と、選んだフォルダ）を
+    ''' 索引に反映し、表示を新しくする（02 §5.4 の「操作の結果は索引に即時反映する」。監視していないルートでも。M3-56）。シェルが裏で続ける項目（圧縮・
+    ''' 展開など）は終わるのが後になるので、3 秒待ってもう一度反映する（それより遅いもの、ほかで切り取った項目を貼り付けたときの移動元のフォルダは、変更の
+    ''' 監視・閲覧時補正・スキャンで拾う。07 §1 #250）。
+    ''' </summary>
+    Private Sub ReflectShellCommand(paths As List(Of String), selectedFolders As List(Of String))
+        If paths.Count = 0 Then Return
+        Dim folders As New List(Of String) From {If(FolderPath.GetParent(paths(0)), paths(0))}
+        folders.AddRange(selectedFolders)
+        ReflectInIndex(folders)
+        AfterFileOperation(paths)
+        Dim later As Task = Task.Delay(TimeSpan.FromSeconds(3)).ContinueWith(Sub(previous) ReflectInIndex(folders), TaskScheduler.Default)
     End Sub
 
     ''' <summary>
