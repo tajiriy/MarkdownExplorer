@@ -200,14 +200,38 @@ Partial Public Class ExplorerForm
         ContentModeButton.Checked = mode = SearchMode.Body
         ' 入力が止まってから検索するまでの待ち（名前検索は約 30 ms〔02 §3.1〕、本文検索は 200 ms〔02 §3.9。M3-08〕）
         SearchDelayTimer.Interval = If(mode = SearchMode.Body, 200, 30)
+        ' 本文検索は正規表現に対応しない（02 §3.9）ので、正規表現のボタンは押せないようにする（押した状態は覚えておき、名前検索に戻したら効く）
+        RegexButton.Enabled = mode <> SearchMode.Body
     End Sub
+
+    ''' <summary>
+    ''' 正規表現のボタン（02 §3.4。M3-33）を切り替えた。ON なら ext: 以外の語を正規表現として照合する。ウィンドウごとに持ち、ウィンドウを開いたときは OFF から
+    ''' 始める。検索結果を出していれば、待たずに検索し直す（範囲を切り替えたときと同じ）。
+    ''' </summary>
+    Private Sub RegexButton_CheckedChanged(sender As Object, e As EventArgs) Handles RegexButton.CheckedChanged
+        RerunSearchAfterConditionChanged()
+    End Sub
+
+    ''' <summary>正規表現のボタンが効いているか（名前検索で ON のとき）。</summary>
+    Private ReadOnly Property RegexMode As Boolean
+        Get
+            Return RegexButton.Checked AndAlso _searchMode <> SearchMode.Body
+        End Get
+    End Property
 
     ''' <summary>
     ''' 検索の範囲（全体／このフォルダ以下。02 §3.3、M1-88）を切り替えた。検索結果を出していれば、待たずに検索し直す（候補表示は範囲によらない）。
     ''' 範囲はウィンドウごとに持ち、ウィンドウを開いたときは「全体」から始める。
     ''' </summary>
     Private Sub ScopeComboBox_SelectedIndexChanged(sender As Object, e As EventArgs) Handles ScopeComboBox.SelectedIndexChanged
-        ' 条件を変えたら、Enter で待っていた項目は開かない
+        RerunSearchAfterConditionChanged()
+    End Sub
+
+    ''' <summary>
+    ''' 検索の条件（範囲・正規表現・フルパス照合）を変えた。Enter で待っていた項目は開かず、検索結果を出していれば待たずに検索し直す（候補表示・空の入力では
+    ''' 何もしない。変換中なら、確定を待ってから）。
+    ''' </summary>
+    Private Sub RerunSearchAfterConditionChanged()
         _openWhenReady = False
         If Not IsShowingResults OrElse _showingCandidates OrElse String.IsNullOrWhiteSpace(SearchBox.Text) Then Return
         SearchDelayTimer.Stop()
@@ -389,7 +413,7 @@ Partial Public Class ExplorerForm
             Return
         End If
         _searchWaitingForFullText = False
-        Dim query As SearchQuery = SearchQuery.Parse(text)
+        Dim query As SearchQuery = SearchQuery.Parse(text, RegexMode)
         ' 語が残らない入力（`!`・`ext:` だけなど）は、直前の表示を残し、検索し直さない（02 §3.1、07 §1 #55）
         If query.IsEmpty Then Return
         Dim service As IndexService = AppServices.Index
@@ -832,7 +856,7 @@ Partial Public Class ExplorerForm
             If _showingCandidates Then OpenSelectedResult(location)
             Return
         End If
-        If SearchQuery.Parse(text).IsEmpty Then
+        If SearchQuery.Parse(text, RegexMode).IsEmpty Then
             ' 語が残らない入力は、直前の表示（候補表示か前回の検索結果）の行に従う（07 §1 #55）
             OpenSelectedResult(location)
             Return

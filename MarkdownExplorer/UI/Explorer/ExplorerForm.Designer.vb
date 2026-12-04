@@ -278,11 +278,10 @@ Partial Class ExplorerForm
         Me.RegexButton.CheckOnClick = True
         Me.RegexButton.AccessibleName = "正規表現"
         Me.RegexButton.DisplayStyle = System.Windows.Forms.ToolStripItemDisplayStyle.Text
-        Me.RegexButton.Enabled = False
         Me.RegexButton.Name = "RegexButton"
         Me.RegexButton.Size = New System.Drawing.Size(23, 25)
         Me.RegexButton.Text = ".*"
-        Me.RegexButton.ToolTipText = "正規表現（まだ使えません）"
+        Me.RegexButton.ToolTipText = "正規表現（ext: 以外の語を正規表現として照合する）"
         '
         'FullPathButton
         '

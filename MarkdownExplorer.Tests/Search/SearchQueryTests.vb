@@ -161,4 +161,47 @@ Public Class SearchQueryTests
         Assert.AreEqual("ab", SearchQuery.Parse("""a""b").Terms.Single().Text)
     End Sub
 
+    ''' <summary>
+    ''' 正規表現のボタン（02 §3.4。M3-33）が ON: <c>ext:</c> 以外の語をすべて正規表現の語にする（<c>re:</c> を付けたのと同じ。<c>re:</c> を付けた語はそのまま）。
+    ''' <c>|</c> は語を切らずに正規表現の選択になり、空白は語の区切り、語の頭の <c>!</c> は除外のまま。ワイルドカード・区切り文字も正規表現の文字として扱う。
+    ''' </summary>
+    <TestMethod>
+    Public Sub ParsesAllTermsAsRegexInRegexMode()
+        Dim query As SearchQuery = SearchQuery.Parse("^spec.*\.md$ a|b !old ext:md re:x\d docs\*.md ""c d""", regexMode:=True)
+        CollectionAssert.AreEqual({TermKind.Regex, TermKind.Regex, TermKind.Regex, TermKind.Extension, TermKind.Regex, TermKind.Regex, TermKind.Regex},
+                                  query.Terms.Select(Function(term) term.Kind).ToArray())
+        CollectionAssert.AreEqual({"^spec.*\.md$", "a|b", "old", "md", "x\d", "docs\*.md", "c d"}, query.Terms.Select(Function(term) term.Argument).ToArray())
+        Assert.AreEqual(7, query.Groups.Count, "| は OR にしない")
+        Assert.IsTrue(query.Terms(2).Negated)
+        Assert.IsFalse(query.Terms(5).MatchesFullPath, "区切り文字を含んでも、正規表現は名前に当てる（02 §3.4）")
+        Assert.AreEqual(TermKind.Wildcard, SearchQuery.Parse("docs\*.md").Terms.Single().Kind, "OFF ならふだんどおり")
+        Assert.AreEqual(2, SearchQuery.Parse("a|b c").Groups.Count)
+        Assert.IsTrue(SearchQuery.Parse("re: !", regexMode:=True).IsEmpty, "中身のない語は捨てる")
+    End Sub
+
+    ''' <summary>
+    ''' 正規表現のボタンの境界（M3-33）: <c>ext:</c> の語の後ろの <c>|</c> は OR のまま。先頭・末尾・続けた <c>|</c>、<c>!</c> だけ、引用した語、大文字の
+    ''' <c>RE:</c>・<c>EXT:</c>。OFF の解析は変わらない（同じ入力を OFF で解析した結果と、前からの規則が同じ）。
+    ''' </summary>
+    <TestMethod>
+    Public Sub HandlesRegexModeEdges()
+        Dim describe As Func(Of SearchQuery, String) =
+            Function(query) String.Join(" & ", query.Groups.Select(Function(group) String.Join(" | ", group.Alternatives.Select(Function(term) term.Kind.ToString() & ":" & term.Argument))))
+        Assert.AreEqual("Extension:md | Extension:txt", describe(SearchQuery.Parse("ext:md|ext:txt", regexMode:=True)), "ext: の後ろの | は OR")
+        Assert.AreEqual("Extension:md | Regex:readme", describe(SearchQuery.Parse("EXT:md|readme", regexMode:=True)))
+        Assert.AreEqual("Regex:foo|ext:md", describe(SearchQuery.Parse("foo|ext:md", regexMode:=True)), "正規表現の語の中の | は選択")
+        Assert.AreEqual("Regex:a|", describe(SearchQuery.Parse("a|", regexMode:=True)))
+        Assert.AreEqual("Regex:|a", describe(SearchQuery.Parse("|a", regexMode:=True)))
+        Assert.AreEqual("Regex:^a", describe(SearchQuery.Parse("RE:^a", regexMode:=True)), "re: を付けた語はそのまま")
+        Assert.IsTrue(SearchQuery.Parse("""re:""", regexMode:=True).IsEmpty, "引用した re: だけは中身がない")
+        Assert.IsTrue(SearchQuery.Parse("!", regexMode:=True).IsEmpty)
+        Assert.AreEqual("Regex:a b", describe(SearchQuery.Parse("""a b""", regexMode:=True)), "引用した語")
+        ' OFF はふだんどおり
+        Assert.AreEqual("Extension:md | Extension:txt", describe(SearchQuery.Parse("ext:md|ext:txt")))
+        Assert.AreEqual("Name:foo | Extension:md", describe(SearchQuery.Parse("foo|ext:md")))
+        Assert.AreEqual("Name:a", describe(SearchQuery.Parse("a|")))
+        Assert.AreEqual("Name:a", describe(SearchQuery.Parse("|a")))
+        Assert.AreEqual("Regex:^a", describe(SearchQuery.Parse("RE:^a")))
+    End Sub
+
 End Class
