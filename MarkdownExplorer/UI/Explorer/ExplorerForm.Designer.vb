@@ -288,11 +288,10 @@ Partial Class ExplorerForm
         Me.FullPathButton.CheckOnClick = True
         Me.FullPathButton.AccessibleName = "フルパスで照合"
         Me.FullPathButton.DisplayStyle = System.Windows.Forms.ToolStripItemDisplayStyle.Text
-        Me.FullPathButton.Enabled = False
         Me.FullPathButton.Name = "FullPathButton"
         Me.FullPathButton.Size = New System.Drawing.Size(36, 25)
         Me.FullPathButton.Text = "パス"
-        Me.FullPathButton.ToolTipText = "フルパスで照合する（まだ使えません）"
+        Me.FullPathButton.ToolTipText = "フルパスで照合する（すべての語をフルパスに当てる）"
         '
         'SearchModeToolStrip
         '

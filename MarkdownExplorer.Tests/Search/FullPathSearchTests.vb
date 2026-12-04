@@ -180,4 +180,22 @@ Public Class FullPathSearchTests
         Assert.AreEqual(0, FoundIn(index, """re:" & many & "!""").Length)
     End Sub
 
+    ''' <summary>フルパス照合の結果の行には、ピンの別名を添えない（別名は照合に使っていないため。M3-33a）。</summary>
+    <TestMethod>
+    Public Sub RowsDoNotShowAliasesInFullPathMode()
+        Dim pin As Pin = _pins.AddPin("D:\work\memo.md", False)
+        Assert.IsTrue(_pins.SetAlias(pin.Id, "memo-alias"))
+        Dim query As SearchQuery = SearchQuery.Parse("memo")
+        Dim options As SearchOptions = Me.Options()
+        Dim aliases As String() = _store.Read(
+            Function(index As NameIndex)
+                Dim result As NameSearchResult = NameSearcher.Search(index, query, options)
+                Dim withFlag As SearchResultRow = SearchResultRows.Create(index, result, query, options.QuickAccess, fullPathMode:=True).Single()
+                Dim withoutFlag As SearchResultRow = SearchResultRows.Create(index, result, query, options.QuickAccess).Single()
+                Return {withFlag.Alias, withoutFlag.Alias}
+            End Function)
+        Assert.IsNull(aliases(0), "フルパス照合では別名を添えない")
+        Assert.AreEqual("memo-alias", aliases(1), "ふだんは、語が一致した別名を添える")
+    End Sub
+
 End Class

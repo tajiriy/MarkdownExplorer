@@ -200,8 +200,9 @@ Partial Public Class ExplorerForm
         ContentModeButton.Checked = mode = SearchMode.Body
         ' 入力が止まってから検索するまでの待ち（名前検索は約 30 ms〔02 §3.1〕、本文検索は 200 ms〔02 §3.9。M3-08〕）
         SearchDelayTimer.Interval = If(mode = SearchMode.Body, 200, 30)
-        ' 本文検索は正規表現に対応しない（02 §3.9）ので、正規表現のボタンは押せないようにする（押した状態は覚えておき、名前検索に戻したら効く）
+        ' 本文検索は正規表現・フルパス照合に対応しない（02 §3.9）ので、ボタンは押せないようにする（押した状態は覚えておき、名前検索に戻したら効く）
         RegexButton.Enabled = mode <> SearchMode.Body
+        FullPathButton.Enabled = mode <> SearchMode.Body
     End Sub
 
     ''' <summary>
@@ -211,6 +212,21 @@ Partial Public Class ExplorerForm
     Private Sub RegexButton_CheckedChanged(sender As Object, e As EventArgs) Handles RegexButton.CheckedChanged
         RerunSearchAfterConditionChanged()
     End Sub
+
+    ''' <summary>
+    ''' フルパス照合のボタン（02 §3.4。M3-33a）を切り替えた。ON ならすべての語をフルパスに当てる。正規表現のボタンと同じく、ウィンドウごとに持ち、ウィンドウを
+    ''' 開いたときは OFF から始め、検索結果を出していれば待たずに検索し直す。
+    ''' </summary>
+    Private Sub FullPathButton_CheckedChanged(sender As Object, e As EventArgs) Handles FullPathButton.CheckedChanged
+        RerunSearchAfterConditionChanged()
+    End Sub
+
+    ''' <summary>フルパス照合のボタンが効いているか（名前検索で ON のとき）。</summary>
+    Private ReadOnly Property FullPathMode As Boolean
+        Get
+            Return FullPathButton.Checked AndAlso _searchMode <> SearchMode.Body
+        End Get
+    End Property
 
     ''' <summary>正規表現のボタンが効いているか（名前検索で ON のとき）。</summary>
     Private ReadOnly Property RegexMode As Boolean
@@ -441,7 +457,7 @@ Partial Public Class ExplorerForm
         Dim options As New SearchOptions With {.Mode = _searchMode, .MarkdownExtensions = AppServices.Settings.General.MarkdownExtensions.ToArray(),
                                                .QuickAccess = Volatile.Read(_quickAccessSnapshot),
                                                .SortColumn = _resultSortColumn, .SortDescending = _resultSortDescending,
-                                               .ScopePath = SearchScopePath(), .Fuzzy = AppServices.Settings.Search.FuzzySearch}
+                                               .ScopePath = SearchScopePath(), .Fuzzy = AppServices.Settings.Search.FuzzySearch, .FullPath = FullPathMode}
         ' 次の検索のために、写しを新しくしておく（変わっていなければ、作り直さずに今の写しが返る）
         RefreshQuickAccessSnapshot()
         ' 未接続のルートの項目は、グレー表示する（02 §2.7、M1-90。接続の状態は検索したときのもの。変わったら F5 か次の入力で映る）
@@ -455,7 +471,8 @@ Partial Public Class ExplorerForm
                                    Function(index As NameIndex, result As NameSearchResult)
                                        ' 範囲の索引の状況も、同じ読み取りのロックの中で求める（対象外・一部だけが対象を、結果の上に出す。02 §3.3）
                                        Dim coverage As ScopeCoverage = If(options.ScopePath Is Nothing, ScopeCoverage.Indexed, service.GetScopeCoverage(index, options.ScopePath))
-                                       Return New SearchPresentation(SearchResultRows.Create(index, result, query, options.QuickAccess, unavailableRoots:=unavailableRoots),
+                                       Return New SearchPresentation(SearchResultRows.Create(index, result, query, options.QuickAccess, unavailableRoots:=unavailableRoots,
+                                                                                             fullPathMode:=options.FullPath),
                                                                      result.TotalCount, coverage)
                                    End Function)
             Dim presentation As SearchPresentation = Await started

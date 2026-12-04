@@ -257,15 +257,17 @@ Namespace Search
         ''' 一致箇所の強調は <see cref="MatchHighlighter"/>（あいまい一致の項目は、一致した文字も）。quickAccess（検索に使った利用実績・ピンの写し）があれば、
         ''' ピンの別名に語が一致した行に別名を添える。あいまい一致の項目（並びの最後にまとまる）の上には、区切りの見出し（<see cref="SearchResultRow.FuzzyDivider"/>）を置く。
         ''' unavailableRoots（未接続のルートの番号。<see cref="IndexService.GetUnavailableRootIds"/>）のルートの項目は <see cref="SearchRowStatus.RootUnavailable"/>（M1-90）。
+        ''' fullPathMode（フルパス照合で検索した。M3-33a）なら、ピンの別名は照合に使っていないので、別名を添えない。
         ''' </summary>
         Public Shared Function Create(index As NameIndex, result As NameSearchResult, query As SearchQuery, Optional quickAccess As QuickAccessSnapshot = Nothing,
                                       Optional cancellationToken As CancellationToken = Nothing,
-                                      Optional unavailableRoots As ICollection(Of UShort) = Nothing) As List(Of SearchResultRow)
+                                      Optional unavailableRoots As ICollection(Of UShort) = Nothing,
+                                      Optional fullPathMode As Boolean = False) As List(Of SearchResultRow)
             If index Is Nothing Then Throw New ArgumentNullException(NameOf(index))
             If result Is Nothing Then Throw New ArgumentNullException(NameOf(result))
             If query Is Nothing Then Throw New ArgumentNullException(NameOf(query))
             Dim highlighter As New MatchHighlighter(query, index.Normalizer)
-            Dim aliases As Dictionary(Of Integer, List(Of String)) = If(highlighter.HasNameTerms, AliasesOf(index, quickAccess), Nothing)
+            Dim aliases As Dictionary(Of Integer, List(Of String)) = If(highlighter.HasNameTerms AndAlso Not fullPathMode, AliasesOf(index, quickAccess), Nothing)
             Dim rows As New List(Of SearchResultRow)(result.Top.Count)
             For i As Integer = 0 To result.Top.Count - 1
                 If (i And 255) = 0 Then cancellationToken.ThrowIfCancellationRequested()
