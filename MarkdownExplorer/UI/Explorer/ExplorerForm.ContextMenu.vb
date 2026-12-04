@@ -46,8 +46,8 @@ Partial Public Class ExplorerForm
         Dim value As Long = m.LParam.ToInt64()
         Dim position As Point
         If value = -1 OrElse value = &HFFFFFFFFL Then
-            ' キーボードから（M3-29 で、フォーカスのある項目の位置に出す）
-            position = Cursor.Position
+            ' キーボードから（Shift+F10・アプリケーションキー。03 §5.1。M3-29）。フォーカスのある項目（選んでいる項目の中の）の位置に出す
+            position = KeyboardMenuPosition()
         Else
             ' 座標は符号付きの 16 ビット（左・上のモニターでは負になる）
             position = New Point(SignedWord(value And &HFFFFL), SignedWord((value >> 16) And &HFFFFL))
@@ -419,6 +419,18 @@ Partial Public Class ExplorerForm
                         End If
                     End Sub), TaskScheduler.Default)
     End Sub
+
+    ''' <summary>
+    ''' キーボードから右クリックメニューを出す位置（スクリーン座標）。フォーカスのある項目（選んでいる項目の中の。なければ選んでいる最初の項目）の名前の
+    ''' 少し右下（標準エクスプローラと同じ）。見えていなければ見える位置へ動かす。選んでいなければ一覧の左上。
+    ''' </summary>
+    Private Function KeyboardMenuPosition() As Point
+        Dim index As Integer = FocusedSelectedIndex()
+        If index < 0 Then Return ItemList.PointToScreen(New Point(LogicalToDeviceUnits(8), LogicalToDeviceUnits(8)))
+        ItemList.EnsureVisible(index)
+        Dim bounds As Rectangle = ItemList.GetItemRect(index, ItemBoundsPortion.Label)
+        Return ItemList.PointToScreen(New Point(bounds.Left + LogicalToDeviceUnits(16), bounds.Bottom))
+    End Function
 
     ''' <summary>16 ビットの値を、符号付きとして読む。</summary>
     Private Shared Function SignedWord(word As Long) As Integer
