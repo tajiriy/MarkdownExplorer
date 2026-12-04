@@ -120,6 +120,8 @@ Namespace Index
         ' スナップショットに書くルートの情報・ルートの番号・設定のハッシュ
         Private ReadOnly _snapshotRoots As New Dictionary(Of String, SnapshotRoot)(StringComparer.OrdinalIgnoreCase)
         Private ReadOnly _rootIds As New Dictionary(Of String, UShort)(StringComparer.OrdinalIgnoreCase)
+        ''' <summary>ルートを決めた（起動の流れの 2 で、並びと番号をそろえた。_gate の中で読み書きする。M3-49）。</summary>
+        Private _rootsConfigured As Boolean
         Private ReadOnly _hashes As New Dictionary(Of String, String)(StringComparer.OrdinalIgnoreCase)
         Private _store As IndexStore
         Private _layout As RootLayout
@@ -171,6 +173,12 @@ Namespace Index
 
         ''' <summary>スナップショットを読み込んで、検索できるようになった（作業のスレッドから起こす）。</summary>
         Public Event Loaded As EventHandler
+
+        ''' <summary>
+        ''' ルートを決めた（起動の流れの 2 で、設定のルートと索引のルートの番号をそろえた。作業のスレッドから 1 回だけ起こす。読み込むだけの起動・索引の更新を
+        ''' 止めた起動では、続けたとき・止めた状態を外したときに起こす）。これより前は <see cref="GetFullTextRootIds"/> が Nothing。M3-49。
+        ''' </summary>
+        Public Event RootsConfigured As EventHandler
 
         ''' <summary>
         ''' 索引の設定を差し替えた（<see cref="ApplySettings"/>。作業のスレッドから起こす）。ウィンドウはサイドバー・ステータスバーを作り直し、検索結果を
@@ -276,12 +284,14 @@ Namespace Index
 
         ''' <summary>
         ''' 本文索引が ON の、有効なルートの、索引でのルートの番号（<see cref="NameIndex.GetRootId"/>。02 §2.2・§3.9。本文索引の取り込みの対象を決めるのに
-        ''' 使う。M3-02）。起動の途中（ルートを決める前）は空。どのスレッドから呼んでもよい（このサービスのロックを短く取るだけ。I/O はしない）。
+        ''' 使う。M3-02）。ルートを決める前（起動の途中・読み込むだけの起動・索引の更新を止めた起動）は Nothing（決まっていない。空の集まりと区別する。
+        ''' 空なら「ON のルートがない」で、取り込み済みの文書をすべて消すことになるため。M3-49）。どのスレッドから呼んでもよい（このサービスのロックを短く
+        ''' 取るだけ。I/O はしない）。
         ''' </summary>
         Public Function GetFullTextRootIds() As HashSet(Of UShort)
             Dim result As New HashSet(Of UShort)()
             SyncLock _gate
-                If _layout Is Nothing Then Return result
+                If _layout Is Nothing OrElse Not _rootsConfigured Then Return Nothing
                 For Each root As IndexRoot In _layout.Roots
                     Dim rootId As UShort
                     If root.Enabled AndAlso root.FullText AndAlso _rootIds.TryGetValue(_layout.PathOf(root), rootId) Then result.Add(rootId)
@@ -740,9 +750,11 @@ Namespace Index
                     End If
                 Next
                 _roots = states.Select(Function(state) state.Root).ToList()
+                _rootsConfigured = True
             End SyncLock
             ' ルートの情報がそろったので、読み込むだけにしていたなら、保存してよい（空から作ったなら、5 で書き直す。M2-57）
             Volatile.Write(_rootsWaiting, 0)
+            RaiseRootsConfigured()
 
             ' 3. 変更監視・接続の確認の部品を組み立て、接続を確かめて監視を始める
             _applier = New ChangeApplier(store, _options.EntryReader, _log)
@@ -954,6 +966,14 @@ Namespace Index
                     Dim entry As Integer = index.FindPath(path)
                     If entry >= 0 AndAlso index.GetParent(entry) >= 0 AndAlso index.GetRootId(entry) <> rootId Then index.Delete(entry)
                 End Sub).GetAwaiter().GetResult()
+        End Sub
+
+        Private Sub RaiseRootsConfigured()
+            Try
+                RaiseEvent RootsConfigured(Me, EventArgs.Empty)
+            Catch ex As Exception
+                _log.Write(LogLevel.Error, "ルートを決めた知らせを受けた側が失敗した", ex)
+            End Try
         End Sub
 
         Private Sub RaiseConfigurationChanged()

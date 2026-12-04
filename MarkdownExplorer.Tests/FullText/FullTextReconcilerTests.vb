@@ -187,4 +187,45 @@ Public Class FullTextReconcilerTests
         End Using
     End Sub
 
+    ''' <summary>
+    ''' 本文索引が ON のルートが決まる前（起動の途中・読み込むだけの起動・索引の更新を止めた起動）は、突き合わせ・変更の当てをしない（写しが空になり、
+    ''' 取り込み済みの文書をすべて消してしまうため。M3-49）。ルートが決まった後の依頼で突き合わせる。決まっていない対象は、検索ではすべての文書を対象にし、
+    ''' 写し・当て方の計画には使えない。
+    ''' </summary>
+    <TestMethod>
+    Public Sub WaitsForRootsBeforeReconciling()
+        AddDocument("D:\docs\a.md", 10, 100)
+        AddDocument("E:\off\o.md", 50, 500)
+        Dim determined As Integer = 0
+        Dim current As Func(Of FullTextTarget) = Function() If(Volatile.Read(determined) <> 0, Target(), New FullTextTarget({".md"}, Nothing))
+        Using store As New IndexStore(NewIndex())
+            Using service As New FullTextService(_database, store, current, Nothing, reconcileDelay:=TimeSpan.FromMilliseconds(50))
+                Dim reconciled As New ManualResetEventSlim(False)
+                Dim applied As New ManualResetEventSlim(False)
+                AddHandler service.Reconciled, Sub(sender, e) reconciled.Set()
+                AddHandler service.Applied, Sub(sender, e) applied.Set()
+                service.RequestReconcile()
+                service.NotifyChanged("E:\off")
+                Assert.IsFalse(reconciled.Wait(TimeSpan.FromMilliseconds(800)), "ルートが決まる前は突き合わせない")
+                Assert.IsFalse(applied.Wait(TimeSpan.FromMilliseconds(800)), "変更の知らせも当てない（捨てて、決まった後の突き合わせで拾う）")
+                CollectionAssert.AreEquivalent({"D:\docs\a.md", "E:\off\o.md"}, DocumentPaths(), "取り込み済みの文書を消さない")
+                Assert.AreEqual(0, service.Ingests.Count)
+                Volatile.Write(determined, 1)
+                service.RequestReconcile()
+                Assert.IsTrue(reconciled.Wait(TimeSpan.FromSeconds(10)), "決まった後の依頼で突き合わせる")
+                CollectionAssert.AreEquivalent({"D:\docs\a.md"}, DocumentPaths(), "OFF のルートの文書は、決まってから消す")
+            End Using
+        End Using
+        Dim unknown As New FullTextTarget({".md"}, Nothing)
+        Assert.IsFalse(unknown.IsDetermined)
+        Assert.IsTrue(unknown.HasRoots, "検索で「ON のルートがない」と知らせない")
+        Assert.IsTrue(unknown.IncludesRoot(OffRoot), "検索では、取り込み済みの文書をすべて対象にする")
+        Assert.IsTrue(Target().IsDetermined)
+        Assert.ThrowsExactly(Of InvalidOperationException)(Function() FullTextReconciler.Gather(NewIndex(), unknown))
+        Assert.ThrowsExactly(Of InvalidOperationException)(Function() FullTextChangePlanner.Gather(NewIndex(), {"D:\docs"}, unknown))
+        Using connection As SqliteConnection = _database.OpenConnection()
+            Assert.ThrowsExactly(Of InvalidOperationException)(Function() FullTextChangePlanner.Plan(connection, New List(Of FullTextChangeFacts)(), unknown))
+        End Using
+    End Sub
+
 End Class

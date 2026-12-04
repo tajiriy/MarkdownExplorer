@@ -23,6 +23,7 @@ Namespace FullText
         Public Shared Function Gather(index As NameIndex, target As FullTextTarget) As List(Of FullTextChangeFacts)
             If index Is Nothing Then Throw New ArgumentNullException(NameOf(index))
             If target Is Nothing Then Throw New ArgumentNullException(NameOf(target))
+            If Not target.IsDetermined Then Throw New InvalidOperationException("本文索引が ON のルートが、まだ決まっていません（M3-49）。")
             Dim files As New List(Of FullTextIndexItem)()
             If target.HasRoots Then
                 ' 名前の文字列は Markdown の拡張子のものだけ作り、パスは親のフォルダのパスを使い回して作る（100 万件をなめる間、名前索引の書き換えを待たせる

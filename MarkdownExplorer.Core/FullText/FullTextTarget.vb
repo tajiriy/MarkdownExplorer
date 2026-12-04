@@ -16,18 +16,28 @@ Namespace FullText
         Private ReadOnly _rootIds As HashSet(Of UShort)
 
         ''' <param name="markdownExtensions">Markdown の拡張子（「.md」の形。大文字小文字は区別しない）。</param>
-        ''' <param name="rootIds">本文索引が ON のルートの、名前索引でのルートの番号（<see cref="IndexService.GetFullTextRootIds"/>）。</param>
+        ''' <param name="rootIds">
+        ''' 本文索引が ON のルートの、名前索引でのルートの番号（<see cref="IndexService.GetFullTextRootIds"/>）。Nothing なら、ルートがまだ決まっていない
+        ''' （起動の途中・索引の更新を止めた起動。<see cref="IsDetermined"/>）。
+        ''' </param>
         Public Sub New(markdownExtensions As IEnumerable(Of String), rootIds As IEnumerable(Of UShort))
             If markdownExtensions Is Nothing Then Throw New ArgumentNullException(NameOf(markdownExtensions))
-            If rootIds Is Nothing Then Throw New ArgumentNullException(NameOf(rootIds))
             _extensions = New HashSet(Of String)(markdownExtensions.Where(Function(extension) Not String.IsNullOrEmpty(extension)), StringComparer.OrdinalIgnoreCase)
-            _rootIds = New HashSet(Of UShort)(rootIds)
+            IsDetermined = rootIds IsNot Nothing
+            _rootIds = If(rootIds Is Nothing, New HashSet(Of UShort)(), New HashSet(Of UShort)(rootIds))
         End Sub
 
-        ''' <summary>本文索引が ON のルートがあるか（なければ、何も取り込まない）。</summary>
+        ''' <summary>
+        ''' 本文索引が ON のルートが決まっている（M3-49）。決まっていない間は、名前索引と突き合わせない・変更を当てない（写しが空になり、取り込み済みの
+        ''' 文書をすべて消してしまうため。<see cref="FullTextReconciler.Gather"/>・<see cref="FullTextChangePlanner.Plan"/> は受け付けない）。検索は、
+        ''' 取り込み済みの文書をすべて対象として行う（<see cref="HasRoots"/>・<see cref="IncludesRoot"/> は True）。
+        ''' </summary>
+        Public ReadOnly Property IsDetermined As Boolean
+
+        ''' <summary>本文索引が ON のルートがあるか（なければ、何も取り込まない）。ルートがまだ決まっていなければ True（検索で「ON のルートがない」と知らせない）。</summary>
         Public ReadOnly Property HasRoots As Boolean
             Get
-                Return _rootIds.Count > 0
+                Return Not IsDetermined OrElse _rootIds.Count > 0
             End Get
         End Property
 
@@ -48,9 +58,9 @@ Namespace FullText
             Return False
         End Function
 
-        ''' <summary>rootId のルートの本文索引が ON か。</summary>
+        ''' <summary>rootId のルートの本文索引が ON か（ルートがまだ決まっていなければ True。検索の範囲の判定のため）。</summary>
         Public Function IncludesRoot(rootId As UShort) As Boolean
-            Return _rootIds.Contains(rootId)
+            Return Not IsDetermined OrElse _rootIds.Contains(rootId)
         End Function
 
         ''' <summary>

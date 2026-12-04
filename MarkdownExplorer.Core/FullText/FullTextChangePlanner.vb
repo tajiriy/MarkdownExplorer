@@ -151,6 +151,7 @@ Namespace FullText
             If index Is Nothing Then Throw New ArgumentNullException(NameOf(index))
             If paths Is Nothing Then Throw New ArgumentNullException(NameOf(paths))
             If target Is Nothing Then Throw New ArgumentNullException(NameOf(target))
+            If Not target.IsDetermined Then Throw New InvalidOperationException("本文索引が ON のルートが、まだ決まっていません（M3-49）。")
             Dim result As New List(Of FullTextChangeFacts)()
             Dim seen As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
             ' 短いパスから見て、写したフォルダの配下のパスは飛ばす（スキャン中の移動・追加では、配下のすべてのパスが知らされる。フォルダごとに配下を
@@ -215,6 +216,7 @@ Namespace FullText
             If connection Is Nothing Then Throw New ArgumentNullException(NameOf(connection))
             If facts Is Nothing Then Throw New ArgumentNullException(NameOf(facts))
             If target Is Nothing Then Throw New ArgumentNullException(NameOf(target))
+            If Not target.IsDetermined Then Throw New InvalidOperationException("本文索引が ON のルートが、まだ決まっていません（M3-49）。")
             ' 消す文書（番号で重ねない）と、取り込む候補（パスで重ねない。ある文書が違うなら、その文書も持つ）
             Dim removed As New Dictionary(Of Long, FullTextDocument)()
             Dim candidates As New Dictionary(Of String, Tuple(Of FullTextIndexItem, FullTextDocument))(StringComparer.OrdinalIgnoreCase)

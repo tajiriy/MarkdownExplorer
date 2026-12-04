@@ -361,9 +361,16 @@ Namespace FullText
             Reconcile()
         End Sub
 
-        ''' <summary>名前索引と突き合わせて当てる（作業のスレッドで。M3-03a）。</summary>
+        ''' <summary>
+        ''' 名前索引と突き合わせて当てる（作業のスレッドで。M3-03a）。本文索引が ON のルートがまだ決まっていなければ、何もしない（写しが空になり、取り込み済みの
+        ''' 文書をすべて消してしまうため。ルートが決まったら、呼び出し側が突き合わせを頼み直す。M3-49）。
+        ''' </summary>
         Private Sub Reconcile()
             Dim target As FullTextTarget = _target()
+            If Not target.IsDetermined Then
+                _log.Write(LogLevel.Debug, "本文索引: ルートがまだ決まっていないので、名前索引との突き合わせを後に回す")
+                Return
+            End If
             Dim watch As Stopwatch = Stopwatch.StartNew()
             Dim facts As List(Of FullTextChangeFacts) = _store.Read(Function(index) FullTextReconciler.Gather(index, target))
             Dim plan As FullTextPlan
@@ -499,9 +506,16 @@ Namespace FullText
             End Try
         End Function
 
-        ''' <summary>変わったパスを、本文索引に当てる（作業のスレッドで）。</summary>
+        ''' <summary>
+        ''' 変わったパスを、本文索引に当てる（作業のスレッドで）。本文索引が ON のルートがまだ決まっていなければ、知らせを捨てる（ルートが決まったときの
+        ''' 突き合わせで拾う。M3-49）。
+        ''' </summary>
         Private Sub ApplyChanges(paths As HashSet(Of String))
             Dim target As FullTextTarget = _target()
+            If Not target.IsDetermined Then
+                _log.Write(LogLevel.Debug, "本文索引: ルートがまだ決まっていないので、" & paths.Count.ToString(Globalization.CultureInfo.InvariantCulture) & " 件の知らせを捨てる（ルートが決まったら突き合わせる）")
+                Return
+            End If
             Dim facts As List(Of FullTextChangeFacts) = _store.Read(Function(index) FullTextChangePlanner.Gather(index, paths, target))
             Dim plan As FullTextPlan
             Try

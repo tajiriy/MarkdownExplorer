@@ -565,6 +565,7 @@ Public Class IndexServiceTests
             Assert.AreEqual(0, listings(), "スキャンしない")
             Assert.AreEqual(fixture.HoldReason, service.HoldReason)
             Assert.AreEqual(fixture.HoldReason, service.GetStatus().WatchText, "ステータスバーにわけを出す")
+            Assert.IsNull(service.GetFullTextRootIds(), "止めている間は、本文索引のルートも決めない（本文索引の文書を消さない。M3-49）")
             Assert.IsFalse(service.SaveSnapshot(), "スナップショットを上書きしない")
             fixture.Tree.Remove("C:\data\a.md")
             Assert.AreEqual(MissingItemOutcome.NotIndexed, service.RemoveIfMissing("C:\data\a.md", New IO.FileNotFoundException()))
@@ -581,6 +582,7 @@ Public Class IndexServiceTests
             fixture.HoldReason = Nothing
             service = fixture.Restart()
             Assert.IsNull(service.HoldReason)
+            Assert.IsNotNull(service.GetFullTextRootIds(), "ふつうの起動では、ルートを決める")
             Assert.IsTrue(fixture.Has("C:\data\docs\b.md"))
         End Using
     End Sub
@@ -771,6 +773,9 @@ Public Class IndexServiceTests
             fixture.HoldReason = "止めている"
             Dim service As IndexService = fixture.Restart()
             Assert.AreEqual("止めている", service.HoldReason)
+            Assert.IsNull(service.GetFullTextRootIds())
+            Dim configured As Integer = 0
+            AddHandler service.RootsConfigured, Sub(sender, e) Interlocked.Increment(configured)
             fixture.Tree.AddFile("C:\other\x.md", 5)
             For Each root As IndexRoot In roots
                 fixture.Settings.Indexing.Roots.Add(root)
@@ -779,6 +784,8 @@ Public Class IndexServiceTests
             service.ApplySettings(fixture.Settings)
             Assert.IsTrue(service.WaitForIdle(TimeSpan.FromSeconds(20)))
             Assert.IsNull(service.HoldReason)
+            Assert.AreEqual(1, Volatile.Read(configured), "止めた状態を外したら、ルートを決めたことを知らせる（本文索引が突き合わせる。M3-49）")
+            Assert.IsNotNull(service.GetFullTextRootIds())
             Assert.IsTrue(fixture.Has("C:\other\x.md"), "新しいルートをスキャンした")
             Assert.IsTrue(fixture.Has("C:\data\docs\b.md"), "前からのルートの項目は残る")
             Assert.AreNotEqual(String.Empty, service.GetStatus().WatchText, "監視を始めた")
@@ -965,8 +972,13 @@ Public Class IndexServiceTests
             Assert.IsNull(service.Connections, "接続を確かめない")
             Assert.IsFalse(service.SaveSnapshot(), "ルートの情報がないので保存しない")
             StringAssert.Contains(fixture.LogText(), "読み込むだけにする")
+            Assert.IsNull(service.GetFullTextRootIds(), "ルートを決める前は、本文索引のルートは決まっていない（空ではない。M3-49）")
+            Dim configured As Integer = 0
+            AddHandler service.RootsConfigured, Sub(sender, e) Interlocked.Increment(configured)
             service.ContinueStartup()
             Assert.IsTrue(service.WaitForIdle(TimeSpan.FromSeconds(20)))
+            Assert.AreEqual(1, Volatile.Read(configured), "続けると、ルートを決めたことを知らせる")
+            Assert.IsNotNull(service.GetFullTextRootIds())
             Assert.IsTrue(Fixture.Eventually(Function() listings() = 1), "続けると、起動時の再スキャンをする")
             Assert.IsNotNull(fixture.Factory.Find("C:\data"), "続けると監視する")
             Assert.IsTrue(service.SaveSnapshot())
