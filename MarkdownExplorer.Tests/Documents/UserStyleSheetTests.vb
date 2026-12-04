@@ -66,4 +66,16 @@ Public Class UserStyleSheetTests
         Assert.ThrowsExactly(Of ArgumentException)(Function() UserStyleSheet.Read(" ", entries))
     End Sub
 
+    ''' <summary>設定の画面の独自 CSS のパス（M3-39）: 前後の空白と引用符を除く。空は使わない。絶対パスでない・\\?\ の形は使えない。</summary>
+    <TestMethod>
+    Public Sub NormalizesSettingPath()
+        Assert.AreEqual("", UserStyleSheet.NormalizeSettingPath(Nothing))
+        Assert.AreEqual("", UserStyleSheet.NormalizeSettingPath("  "))
+        Assert.AreEqual("C:\styles\my.css", UserStyleSheet.NormalizeSettingPath(" ""C:\styles\my.css"" "))
+        Assert.AreEqual("\\nas\share\a.css", UserStyleSheet.NormalizeSettingPath("\\nas\share\a.css"))
+        Assert.IsNull(UserStyleSheet.NormalizeSettingPath("my.css"))
+        Assert.IsNull(UserStyleSheet.NormalizeSettingPath("\\?\C:\a.css"))
+        Assert.IsNull(UserStyleSheet.NormalizeSettingPath("\\.\pipe\x"))
+    End Sub
+
 End Class

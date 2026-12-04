@@ -30,6 +30,7 @@ Partial Class SettingsForm
         Me.SearchPage = New MarkdownExplorer.SearchSettingsPage()
         Me.QuickAccessPage = New MarkdownExplorer.QuickAccessSettingsPage()
         Me.PreviewPage = New MarkdownExplorer.PreviewSettingsPage()
+        Me.ViewerPage = New MarkdownExplorer.ViewerSettingsPage()
         Me.ReadOnlyLabel = New System.Windows.Forms.Label()
         Me.PageTitleLabel = New System.Windows.Forms.Label()
         Me.ButtonPanel = New System.Windows.Forms.FlowLayoutPanel()
@@ -74,6 +75,7 @@ Partial Class SettingsForm
         Me.PageHost.Controls.Add(Me.SearchPage)
         Me.PageHost.Controls.Add(Me.QuickAccessPage)
         Me.PageHost.Controls.Add(Me.PreviewPage)
+        Me.PageHost.Controls.Add(Me.ViewerPage)
         Me.PageHost.Dock = System.Windows.Forms.DockStyle.Fill
         Me.PageHost.Location = New System.Drawing.Point(12, 76)
         Me.PageHost.Name = "PageHost"
@@ -123,6 +125,15 @@ Partial Class SettingsForm
         Me.PreviewPage.Size = New System.Drawing.Size(606, 439)
         Me.PreviewPage.TabIndex = 4
         Me.PreviewPage.Visible = False
+        '
+        'ViewerPage
+        '
+        Me.ViewerPage.Dock = System.Windows.Forms.DockStyle.Fill
+        Me.ViewerPage.Location = New System.Drawing.Point(0, 0)
+        Me.ViewerPage.Name = "ViewerPage"
+        Me.ViewerPage.Size = New System.Drawing.Size(606, 439)
+        Me.ViewerPage.TabIndex = 5
+        Me.ViewerPage.Visible = False
         '
         'ReadOnlyLabel
         '
@@ -220,6 +231,7 @@ Partial Class SettingsForm
     Friend WithEvents SearchPage As MarkdownExplorer.SearchSettingsPage
     Friend WithEvents QuickAccessPage As MarkdownExplorer.QuickAccessSettingsPage
     Friend WithEvents PreviewPage As MarkdownExplorer.PreviewSettingsPage
+    Friend WithEvents ViewerPage As MarkdownExplorer.ViewerSettingsPage
     Friend WithEvents ReadOnlyLabel As System.Windows.Forms.Label
     Friend WithEvents PageTitleLabel As System.Windows.Forms.Label
     Friend WithEvents ButtonPanel As System.Windows.Forms.FlowLayoutPanel

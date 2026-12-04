@@ -42,6 +42,17 @@ Namespace Documents
         Public Const MaxBytes As Long = 1024L * 1024
 
         ''' <summary>
+        ''' 設定の画面に入力した独自 CSS のパスをそろえる（M3-39）。前後の空白と引用符（"）を除く。空なら空の文字列。絶対パスでない・<c>\\?\</c>・
+        ''' <c>\\.\</c> の形なら Nothing（ふつうの形で入力してもらう）。ファイルがあるかは確かめない（読むときに確かめ、読めなければ知らせる）。
+        ''' </summary>
+        Public Shared Function NormalizeSettingPath(text As String) As String
+            Dim path As String = If(text, "").Trim().Trim(""""c).Trim()
+            If path.Length = 0 Then Return ""
+            If path.StartsWith("\\?\", StringComparison.Ordinal) OrElse path.StartsWith("\\.\", StringComparison.Ordinal) Then Return Nothing
+            Return If(FolderPath.Normalize(path) Is Nothing, Nothing, path)
+        End Function
+
+        ''' <summary>
         ''' path を読む。絶対パスでない・大きすぎる・文字でない・ファイルでないときは、理由を返す。見つからない・アクセス拒否・切断などは、その例外を投げる。
         ''' </summary>
         Public Shared Function Read(path As String, entries As IFileEntryReader, Optional maxBytes As Long = MaxBytes) As UserStyleRead

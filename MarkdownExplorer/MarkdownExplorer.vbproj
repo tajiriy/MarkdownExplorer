@@ -226,6 +226,13 @@
       <DependentUpon>SearchSettingsPage.vb</DependentUpon>
       <SubType>UserControl</SubType>
     </Compile>
+    <Compile Include="UI\Settings\ViewerSettingsPage.vb">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Include="UI\Settings\ViewerSettingsPage.Designer.vb">
+      <DependentUpon>ViewerSettingsPage.vb</DependentUpon>
+      <SubType>UserControl</SubType>
+    </Compile>
     <Compile Include="UI\Settings\SetupForm.vb">
       <SubType>Form</SubType>
     </Compile>
@@ -288,6 +295,9 @@
     </EmbeddedResource>
     <EmbeddedResource Include="UI\Settings\SearchSettingsPage.resx">
       <DependentUpon>SearchSettingsPage.vb</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="UI\Settings\ViewerSettingsPage.resx">
+      <DependentUpon>ViewerSettingsPage.vb</DependentUpon>
     </EmbeddedResource>
     <EmbeddedResource Include="UI\Settings\SetupForm.resx">
       <DependentUpon>SetupForm.vb</DependentUpon>

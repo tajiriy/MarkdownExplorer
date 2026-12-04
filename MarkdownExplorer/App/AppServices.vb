@@ -454,6 +454,17 @@ Friend NotInheritable Class AppServices
         End Try
     End Function
 
+    ''' <summary>
+    ''' 本文の配色を、設定ウィンドウの外（ビューワの［配色］）で変えた（UI スレッドで起きる）。設定ウィンドウのビューワのページが、表示の値を合わせる
+    ''' （古い配色を書き戻さない。07 §1 #152。M3-39）。購読した側は、閉じるときに外す。
+    ''' </summary>
+    Friend Shared Event ViewerThemeChanged As EventHandler
+
+    ''' <summary>本文の配色を変えたことを知らせる（<see cref="ViewerThemeChanged"/>）。</summary>
+    Friend Shared Sub NotifyViewerThemeChanged()
+        RaiseEvent ViewerThemeChanged(Nothing, EventArgs.Empty)
+    End Sub
+
     ''' <summary>利用の記録を 1 本ずつ書く（データベースへの書き込みを重ねない）。</summary>
     Private Shared ReadOnly UsageGate As New Threading.SemaphoreSlim(1, 1)
 

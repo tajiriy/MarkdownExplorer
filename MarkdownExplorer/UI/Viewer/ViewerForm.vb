@@ -232,17 +232,43 @@ Public Class ViewerForm
     ''' 読めたら後ろに足す（独自 CSS で上書きできる）。独自 CSS を読めなければ、ステータスバーに出す。
     ''' </summary>
     Private Async Sub ApplyUserStyle()
+        _styleVersion += 1
+        Dim version As Integer = _styleVersion
         Try
             Dim fontCss As String = ViewerFont.ToCss(AppServices.Settings.Viewer.FontFamily, AppServices.Settings.Viewer.FontSize)
-            If fontCss.Length > 0 Then _page.SetStyle(fontCss)
+            ' フォントだけをすぐ当てる（空なら外す。設定で外したときに、前のフォント・独自 CSS を残さない。M3-39）
+            _page.SetStyle(fontCss)
             Dim style As UserStyleRead = Await UserStyles.LoadAsync("ビューワ")
-            If style Is Nothing OrElse IsDisposed OrElse _page Is Nothing Then Return
+            ' 読む間に、また設定を変えた（新しい読み込みが出す）
+            If style Is Nothing OrElse IsDisposed OrElse _page Is Nothing OrElse version <> _styleVersion Then Return
             If style.Css IsNot Nothing Then _page.SetStyle(If(fontCss.Length > 0, fontCss & vbLf, "") & style.Css)
             If style.Problem IsNot Nothing Then MessageLabel.Text = "独自 CSS を読めませんでした（" & style.Problem & "）"
         Catch ex As Exception
             ' 想定外（記録して、独自 CSS なしで続ける。Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Error, "ビューワ: 独自 CSS を差し込めなかった", ex)
         End Try
+    End Sub
+
+    ''' <summary>独自 CSS・フォントを当て直した回数（設定を続けて変えたときに、古い読み込みの結果を出さない。M3-39）。</summary>
+    Private _styleVersion As Integer
+
+    ''' <summary>
+    ''' ビューワの設定（02 §10 の「ビューワ」。M3-39）を適用した: 配色は WebView2 のプロファイルに渡し（07 §1 #119）、独自 CSS・フォント・文字サイズは当て直し
+    ''' （07 §1 #150・#151）、外部の画像を変えたら入れ物（テンプレート。CSP は読み込んだ後に変えられない。07 §1 #127）を替え、改行の扱い・外部の画像が
+    ''' 変わったら今の文書を読み直す（見えている位置は保つ）。本文を用意する前なら、用意するときに設定を読む。
+    ''' </summary>
+    Friend Sub ViewerSettingsChanged(themeChanged As Boolean, styleChanged As Boolean, lineBreaksChanged As Boolean, externalImagesChanged As Boolean)
+        If IsDisposed OrElse Not _viewerReady OrElse _page Is Nothing Then Return
+        If themeChanged AndAlso ViewerView.CoreWebView2 IsNot Nothing Then WebViewGuard.ApplyTheme(ViewerView.CoreWebView2, AppServices.Settings.Viewer.Theme)
+        If styleChanged Then ApplyUserStyle()
+        Dim externalImages As Boolean = AppServices.Settings.Viewer.LoadExternalImages
+        Dim templateChanged As Boolean = externalImagesChanged AndAlso externalImages <> _externalImages
+        If templateChanged Then
+            _externalImages = externalImages
+            _page.ChangeTemplate(PageTemplates.UriFor(_externalImages))
+            AppServices.Log.Write(LogLevel.Info, "ビューワ: 外部の画像の設定を変えたので、入れ物を替えた（外部の画像を" & If(_externalImages, "読み込む", "読み込まない") & "）")
+        End If
+        If lineBreaksChanged OrElse templateChanged Then ReloadDocument()
     End Sub
 
     ''' <summary>本文の代わりに案内を出す（02 §1、M2-02・M2-03）。このウィンドウの本文は、もう使わない。</summary>
@@ -1247,6 +1273,8 @@ Public Class ViewerForm
             If IsDisposed OrElse AppServices.Settings.Viewer.Theme = theme Then Return
             AppServices.Settings.Viewer.Theme = theme
             If _viewerReady AndAlso ViewerView.CoreWebView2 IsNot Nothing Then WebViewGuard.ApplyTheme(ViewerView.CoreWebView2, theme)
+            ' 設定ウィンドウのビューワのページが開いていれば、表示を合わせる（古い配色を書き戻さない。07 §1 #152）
+            AppServices.NotifyViewerThemeChanged()
             AppServices.Log.Write(LogLevel.Info, "ビューワ: 配色を変えた: " & theme.ToString())
             Dim saved As Boolean = Await AppServices.SaveSettingsAsync()
             If Not saved AndAlso Not IsDisposed Then

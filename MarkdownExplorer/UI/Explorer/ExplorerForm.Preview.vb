@@ -186,12 +186,19 @@ Partial Class ExplorerForm
         End Try
     End Sub
 
+    ''' <summary>独自 CSS を読み直した回数（設定を続けて変えたときに、古い読み込みの結果を出さない。M3-39）。</summary>
+    Private _previewStyleVersion As Integer
+
     ''' <summary>独自 CSS（設定のファイル）を読んで、プレビューのページに差し込む（M2-46。読めなければ記録だけ。ビューワと同じ CSS）。</summary>
     Private Async Sub ApplyPreviewUserStyle()
+        _previewStyleVersion += 1
+        Dim version As Integer = _previewStyleVersion
         Try
             Dim style As UserStyleRead = Await UserStyles.LoadAsync("プレビュー")
-            If style Is Nothing OrElse style.Css Is Nothing OrElse IsDisposed OrElse _previewPage Is Nothing Then Return
-            _previewPage.SetStyle(style.Css)
+            ' 読む間に、また設定を変えた（新しい読み込みが出す）
+            If IsDisposed OrElse _previewPage Is Nothing OrElse version <> _previewStyleVersion Then Return
+            ' 設定がない・読めないときは外す（設定で外したとき・ほかのファイルに替えて読めなかったときに、前の CSS を残さない。M3-39）
+            _previewPage.SetStyle(If(style Is Nothing, Nothing, style.Css))
         Catch ex As Exception
             ' 想定外（記録して、独自 CSS なしで続ける。Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Error, "プレビュー: 独自 CSS を差し込めなかった", ex)
@@ -350,6 +357,22 @@ Partial Class ExplorerForm
         Dim text As String = If(ZoomLevels.IsNormal(_previewZoom), "", "プレビュー " & ZoomLevels.Describe(_previewZoom))
         PreviewZoomLabel.Text = text
         PreviewZoomLabel.Visible = text.Length > 0
+    End Sub
+
+    ''' <summary>
+    ''' ビューワの設定（02 §10 の「ビューワ」。M3-39）を適用した: プレビューに効くもの（配色・独自 CSS・改行の扱い。07 §1 #117・#119・#150）を効かせる。
+    ''' 配色は WebView2 のプロファイルに渡し（開いているページにすぐ効く）、独自 CSS は読み直して送り直し、改行の扱いが変わったら今の選択を出し直す。
+    ''' プレビューを用意する前なら、用意するときに設定を読む。
+    ''' </summary>
+    Friend Sub ViewerSettingsChanged(themeChanged As Boolean, styleChanged As Boolean, lineBreaksChanged As Boolean)
+        If IsDisposed OrElse Not _previewReady OrElse _previewPage Is Nothing Then Return
+        If themeChanged AndAlso PreviewView.CoreWebView2 IsNot Nothing Then WebViewGuard.ApplyTheme(PreviewView.CoreWebView2, AppServices.Settings.Viewer.Theme)
+        If styleChanged Then ApplyPreviewUserStyle()
+        If lineBreaksChanged Then
+            _previewRetry = True
+            _shownTarget = Nothing
+            UpdatePreviewForSelection()
+        End If
     End Sub
 
     ''' <summary>
