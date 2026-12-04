@@ -393,11 +393,19 @@ Public Class ExplorerForm
         OpenSidebarEntry(entry)
     End Sub
 
-    ''' <summary>サイドバーで選んでいるフォルダを、新しいウィンドウで開く（Ctrl+Enter。中クリックと同じ。ファイル・見出しには何もしない）。</summary>
+    ''' <summary>
+    ''' サイドバーで選んでいる項目を、新しいウィンドウで開く（Ctrl+Enter。中クリックと同じ）。フォルダは新しいエクスプローラウィンドウ、Markdown は新しい
+    ''' ビューワで開く（M3-00h）。ほかのファイル・見出しには何もしない。
+    ''' </summary>
     Private Sub OpenSidebarSelectionInNewWindow()
         If SidebarTree.SelectedNode Is Nothing Then Return
         Dim entry As SidebarEntry = SidebarEntryOf(SidebarTree.SelectedNode)
-        If entry IsNot Nothing AndAlso entry.IsFolder Then OpenNewWindow(entry.Path, entry.Source)
+        If entry Is Nothing Then Return
+        If entry.IsFolder Then
+            OpenNewWindow(entry.Path, entry.Source)
+        ElseIf IsMarkdownName(LocationName(entry.Path)) Then
+            OpenInViewer(entry.Path, 0, newWindow:=True)
+        End If
     End Sub
 
     ''' <summary>サイドバーの項目の行き先（見出しなら Nothing）。ドライブ／ネットワークの項目は、Tag のパスから作る。</summary>
@@ -598,7 +606,8 @@ Public Class ExplorerForm
         If ProcessSearchKey(keyData) Then Return True
         ' アドレスバーの候補の ↑／↓・Tab・Enter・Esc（02 §5.1、M1-97）
         If ProcessAddressCompletionKey(keyData) Then Return True
-        ' サイドバーの Ctrl+Enter: フォルダを新しいウィンドウで開く（中クリックと同じ。03 §5、M1-98b。一覧の Ctrl+Enter と同じく、フォームで先に受ける）
+        ' サイドバーの Ctrl+Enter: フォルダを新しいウィンドウで、Markdown を新しいビューワで開く（中クリックと同じ。03 §5、M1-98b・M3-00h。一覧の Ctrl+Enter と
+        ' 同じく、フォームで先に受ける）
         If keyData = (Keys.Control Or Keys.Enter) AndAlso msg.HWnd = SidebarTree.Handle Then
             OpenSidebarSelectionInNewWindow()
             Return True

@@ -119,12 +119,21 @@ Partial Public Class ExplorerForm
         Next
     End Sub
 
-    ''' <summary>フォルダ表示で、フォーカスのあるフォルダ（フォルダへのショートカットを除く）を新しいウィンドウで開く（Ctrl+Enter。中クリックと同じ）。</summary>
-    Private Sub OpenFocusedFolderInNewWindow()
+    ''' <summary>
+    ''' フォルダ表示で、フォーカスのある項目を新しいウィンドウで開く（Ctrl+Enter。中クリックと同じ）。フォルダは新しいエクスプローラウィンドウ、Markdown は
+    ''' 新しいビューワで開く（M3-00h。10MB を超えるものは確かめる）。フォルダへのショートカット・ほかのファイルには何もしない。
+    ''' </summary>
+    Private Sub OpenFocusedItemInNewWindow()
         Dim focused As ListViewItem = ItemList.FocusedItem
         If focused Is Nothing OrElse Not focused.Selected OrElse focused.Index >= _contents.Entries.Count Then Return
         Dim entry As FileEntry = _contents.Entries(focused.Index)
-        If OpenAction.For(entry) = OpenActionKind.Navigate Then OpenNewWindow(IO.Path.Combine(_contents.Path, entry.Name), NavigationSource.List)
+        Dim path As String = IO.Path.Combine(_contents.Path, entry.Name)
+        Select Case OpenAction.For(entry, AppServices.Settings.General.MarkdownExtensions)
+            Case OpenActionKind.Navigate
+                OpenNewWindow(path, NavigationSource.List)
+            Case OpenActionKind.OpenInViewer
+                OpenInViewer(path, entry.Size, newWindow:=True)
+        End Select
     End Sub
 
 End Class
