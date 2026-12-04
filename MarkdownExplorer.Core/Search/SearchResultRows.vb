@@ -173,6 +173,17 @@ Namespace Search
         ''' <summary>別名の中の、強調する範囲（別名がなければ空）。</summary>
         Public ReadOnly Property AliasHighlights As IReadOnlyList(Of TextRange)
 
+        ''' <summary>
+        ''' 名前を変えた後の行（M3-16）。パス・名前・場所を newFullPath のものにし、属性・大きさ・更新日時・状態・一致の質・文書の番号は引き継ぐ（強調・別名・
+        ''' 抜粋は、新しい名前・場所に合わないので外す）。見出しの行なら InvalidOperationException。
+        ''' </summary>
+        Public Function WithPath(newFullPath As String) As SearchResultRow
+            If Kind <> SearchRowKind.Item Then Throw New InvalidOperationException("見出しの行にはパスがない")
+            Dim placed As SearchResultRow = ForPath(newFullPath, IsFolder, Status)
+            Return New SearchResultRow(newFullPath, placed.Name, placed.Location, Flags, RootId, Size, LastWriteTimeUtc, Quality,
+                                       Array.Empty(Of TextRange)(), Nothing, Array.Empty(Of TextRange)(), SearchRowKind.Item, Status) With {.DocumentId = DocumentId}
+        End Function
+
     End Class
 
     ''' <summary>検索結果を表示用の行にする（02 §3.8、M1-85）。</summary>
@@ -183,6 +194,43 @@ Namespace Search
 
         ''' <summary>DateTime で表せる最後の FILETIME（これより後の値は、壊れた更新日時として「分からない」にする）。</summary>
         Private Shared ReadOnly MaxFileTime As Long = DateTime.MaxValue.ToFileTimeUtc()
+
+        ''' <summary>
+        ''' rows のうち、oldPath の行と（フォルダなら）その配下の行を、newPath の下へ付け替えた新しい一覧（名前の変更の後。M3-16）。ほかの行・見出しはそのまま
+        ''' （同じものを使う）。当てはまる行がなければ Nothing。比べるときは、末尾の区切りと大文字小文字を区別しない。
+        ''' </summary>
+        Public Shared Function Relocate(rows As IEnumerable(Of SearchResultRow), oldPath As String, newPath As String) As List(Of SearchResultRow)
+            If rows Is Nothing Then Throw New ArgumentNullException(NameOf(rows))
+            If String.IsNullOrEmpty(oldPath) Then Throw New ArgumentException("元のパスが空です。", NameOf(oldPath))
+            If String.IsNullOrEmpty(newPath) Then Throw New ArgumentException("新しいパスが空です。", NameOf(newPath))
+            Dim source As String = TrimSeparator(oldPath)
+            Dim prefix As String = If(source.EndsWith("\", StringComparison.Ordinal), source, source & "\")
+            Dim target As String = TrimSeparator(newPath)
+            Dim result As New List(Of SearchResultRow)()
+            Dim changed As Boolean = False
+            For Each row As SearchResultRow In rows
+                If row.Kind = SearchRowKind.Item Then
+                    Dim fullPath As String = TrimSeparator(row.FullPath)
+                    If String.Equals(fullPath, source, StringComparison.OrdinalIgnoreCase) Then
+                        result.Add(row.WithPath(target))
+                        changed = True
+                        Continue For
+                    End If
+                    If fullPath.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) Then
+                        result.Add(row.WithPath(If(target.EndsWith("\", StringComparison.Ordinal), target, target & "\") & fullPath.Substring(prefix.Length)))
+                        changed = True
+                        Continue For
+                    End If
+                End If
+                result.Add(row)
+            Next
+            Return If(changed, result, Nothing)
+        End Function
+
+        ''' <summary>末尾の区切りを除く（ドライブの直下 <c>C:\</c> はそのまま）。</summary>
+        Private Shared Function TrimSeparator(path As String) As String
+            Return If(path.Length > 3, path.TrimEnd("\"c), path)
+        End Function
 
         ''' <summary>
         ''' result の上位（<see cref="NameSearchResult.Top"/>。並べた順）を、表示用の行にする。検索したのと同じ読み取りのロックの中で呼ぶ。

@@ -153,4 +153,32 @@ Public Class SearchResultRowsTests
         Assert.AreEqual(".md", SearchResultRow.ForPath("D:\a.md", False, SearchRowStatus.Normal).ShellIconKey)
     End Sub
 
+    ''' <summary>
+    ''' 名前を変えた項目の行と、その配下の行を付け替える（M3-16）。名前・場所は新しいパスから作り、属性・大きさ・文書の番号は引き継ぐ。名前が前方一致する
+    ''' だけの行・見出しは、同じものを残す。当てはまる行がなければ Nothing。
+    ''' </summary>
+    <TestMethod>
+    Public Sub RelocatesRenamedRowsAndDescendants()
+        Dim header As SearchResultRow = SearchResultRow.Header("よく使う")
+        Dim folder As SearchResultRow = SearchResultRow.ForPath("C:\docs\old", True, SearchRowStatus.Normal)
+        Dim child As SearchResultRow = SearchResultRow.ForPath("C:\docs\old\a.md", False, SearchRowStatus.Normal, 120)
+        child.DocumentId = 7
+        Dim similar As SearchResultRow = SearchResultRow.ForPath("C:\docs\older.md", False, SearchRowStatus.Normal)
+        Dim rows As New List(Of SearchResultRow) From {header, folder, child, similar}
+        Dim moved As List(Of SearchResultRow) = SearchResultRows.Relocate(rows, "c:\docs\OLD\", "C:\docs\new")
+        Assert.AreEqual(4, moved.Count)
+        Assert.AreSame(header, moved(0))
+        Assert.AreEqual("C:\docs\new", moved(1).FullPath)
+        Assert.AreEqual("new", moved(1).Name)
+        Assert.AreEqual("C:\docs", moved(1).Location)
+        Assert.IsTrue(moved(1).IsFolder)
+        Assert.AreEqual("C:\docs\new\a.md", moved(2).FullPath)
+        Assert.AreEqual("C:\docs\new", moved(2).Location)
+        Assert.AreEqual(120L, moved(2).Size)
+        Assert.AreEqual(7L, moved(2).DocumentId)
+        Assert.AreSame(similar, moved(3))
+        Assert.IsNull(SearchResultRows.Relocate(rows, "C:\docs\none", "C:\docs\x"))
+        Assert.ThrowsExactly(Of InvalidOperationException)(Function() header.WithPath("C:\x"))
+    End Sub
+
 End Class

@@ -98,6 +98,25 @@ Namespace Platform
         Private Shared Function SendMessage(hWnd As IntPtr, msg As Integer, wParam As IntPtr, ByRef lParam As LVITEM) As IntPtr
         End Function
 
+        Private Const LVM_GETEDITCONTROL As Integer = &H1000 + 24
+        Private Const EM_SETSEL As Integer = &HB1
+
+        <DllImport("user32.dll", EntryPoint:="SendMessageW")>
+        Private Shared Function SendMessage(hWnd As IntPtr, msg As Integer, wParam As IntPtr, lParam As IntPtr) As IntPtr
+        End Function
+
+        ''' <summary>リストビューの、名前を編集している窓（編集していなければ IntPtr.Zero。M3-16）。</summary>
+        Friend Shared Function GetListViewEditControl(listView As IntPtr) As IntPtr
+            Return SendMessage(listView, LVM_GETEDITCONTROL, IntPtr.Zero, IntPtr.Zero)
+        End Function
+
+        ''' <summary>リストビューの名前を編集している窓で、先頭から length 文字を選ぶ（編集していなければ何もしない。M3-16）。</summary>
+        Friend Shared Sub SelectListViewEditText(listView As IntPtr, length As Integer)
+            Dim editControl As IntPtr = GetListViewEditControl(listView)
+            If editControl = IntPtr.Zero Then Return
+            SendMessage(editControl, EM_SETSEL, IntPtr.Zero, New IntPtr(length))
+        End Sub
+
         ''' <summary>
         ''' リストビューの項目 index（-1 ならすべての項目）の選択を、1 回のメッセージで付ける・外す（LVM_SETITEMSTATE。仮想リストで 10 万件を全選択しても
         ''' 1 件ずつ送らない。M1-98）。

@@ -435,7 +435,11 @@ Public Class ExplorerForm
     Private Async Sub LoadFolder(path As String, historyIndex As Integer, selectName As String, Optional refresh As Boolean = False,
                                  Optional restoreView As SearchView = Nothing, Optional failed As Action(Of Exception) = Nothing,
                                  Optional usage As NavigationSource = NavigationSource.None)
-        If Not refresh Then _navigationVersion += 1
+        If Not refresh Then
+            _navigationVersion += 1
+            ' 名前を変えた項目を選ぶのは、そのフォルダの読み直しだけ（ほかへ移ったら捨てる。M3-16）
+            _selectAfterReloadName = Nothing
+        End If
         _pendingHistoryIndex = historyIndex
         If _loadCancellation IsNot Nothing Then _loadCancellation.Cancel()
         Dim source As New CancellationTokenSource()
@@ -477,6 +481,10 @@ Public Class ExplorerForm
                 RestoreSearchView(restoreView)
             ElseIf view IsNot Nothing Then
                 RestoreListViewState(view)
+                ' 名前を変えた項目を選ぶ（元の名前は消えている。変える前に始めた読み直しなら、まだないので次の読み直しで選ぶ。M3-16）
+                If _selectAfterReloadName IsNot Nothing AndAlso DateTime.UtcNow > _selectAfterReloadUntil Then _selectAfterReloadName = Nothing
+                If _selectAfterReloadName IsNot Nothing AndAlso String.Equals(path, _selectAfterReloadFolder, StringComparison.OrdinalIgnoreCase) AndAlso
+                   SelectEntry(_selectAfterReloadName) Then _selectAfterReloadName = Nothing
             Else
                 ' 同じフォルダを開き直したときは、フォーカスのあった項目を選び直す
                 SelectEntry(If(selectName, If(samePath, leavingName, Nothing)))
@@ -610,6 +618,8 @@ Public Class ExplorerForm
     ''' （<see cref="WindowKeyAction"/>。プレビューの WebView2 からも同じ処理を呼ぶ。M2-04）として受ける。
     ''' </summary>
     Protected Overrides Function ProcessCmdKey(ByRef msg As Message, keyData As Keys) As Boolean
+        ' 一覧の上で名前を編集している間は、キーをすべて編集の窓に渡す（F5・Alt+← などで、編集の途中に表示が替わらないように。M3-16）
+        If IsRenaming() Then Return False
         ' 検索ボックスの ↑／↓・Enter・Tab・Esc と、一覧の Esc（02 §3.1 の表。M1-87）
         If ProcessSearchKey(keyData) Then Return True
         ' アドレスバーの候補の ↑／↓・Tab・Enter・Esc（02 §5.1、M1-97）
@@ -865,19 +875,20 @@ Public Class ExplorerForm
         Return _contents.Entries(focusedItem.Index).Name
     End Function
 
-    ''' <summary>名前の項目を選び、フォーカスを置いて見える位置へ動かす。ない（消えた）ときは何もしない。</summary>
-    Private Sub SelectEntry(name As String)
-        If name Is Nothing OrElse IsShowingResults Then Return
+    ''' <summary>名前の項目を選び、フォーカスを置いて見える位置へ動かす（選んだら True）。ない（消えた）ときは何もしない。</summary>
+    Private Function SelectEntry(name As String) As Boolean
+        If name Is Nothing OrElse IsShowingResults Then Return False
         For index As Integer = 0 To _contents.Entries.Count - 1
             If String.Equals(_contents.Entries(index).Name, name, StringComparison.OrdinalIgnoreCase) Then
                 ItemList.SelectedIndices.Clear()
                 ItemList.SelectedIndices.Add(index)
                 ItemList.Items(index).Focused = True
                 ItemList.EnsureVisible(index)
-                Return
+                Return True
             End If
         Next
-    End Sub
+        Return False
+    End Function
 
     ''' <summary>
     ''' 履歴の 1 項目。フォルダと、そこを離れたときにフォーカスのあった項目の名前。検索結果・候補の表示の項目（M1-89）は、その表示（searchView）と、
@@ -1043,6 +1054,11 @@ Public Class ExplorerForm
         ' 検索結果を出している間は読み直さず、フォルダ表示に戻ったときに読み直す（一覧を検索結果から替えないため。M1-85）
         If IsShowingResults Then
             _folderRefreshPending = True
+            Return
+        End If
+        ' 一覧の上で名前を編集している間は読み直さない（読み直すと編集が消える。終わってから読み直す。M3-16）
+        If IsRenaming() Then
+            WatchRefreshTimer.Start()
             Return
         End If
         ' 利用者の移動で読み込み中なら読み直さない（移動を取り消さないため。移動した先は新しく読まれる）
