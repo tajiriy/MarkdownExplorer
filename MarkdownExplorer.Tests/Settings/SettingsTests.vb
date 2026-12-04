@@ -148,6 +148,17 @@ Public Class SettingsTests
         Assert.AreEqual(20, SettingsSerializer.Deserialize("{}").QuickAccess.RecentCount)
     End Sub
 
+    ''' <summary>記録しない場所（02 §4.5。M3-37）: 既定は空。書いて読み戻せ、null は空のリストに、空の要素は除く。</summary>
+    <TestMethod>
+    Public Sub ExcludedLocationsRoundTrip()
+        Dim settings As New AppSettings()
+        Assert.AreEqual(0, settings.QuickAccess.ExcludedLocations.Count)
+        settings.QuickAccess.ExcludedLocations = New List(Of String) From {"D:\private", "\\nas\share\x"}
+        CollectionAssert.AreEqual({"D:\private", "\\nas\share\x"}, SettingsSerializer.Deserialize(SettingsSerializer.Serialize(settings)).QuickAccess.ExcludedLocations)
+        Assert.AreEqual(0, SettingsSerializer.Deserialize("{""QuickAccess"": {""ExcludedLocations"": null}}").QuickAccess.ExcludedLocations.Count, "null は空")
+        CollectionAssert.AreEqual({"D:\a"}, SettingsSerializer.Deserialize("{""QuickAccess"": {""ExcludedLocations"": [""D:\\a"", """", null, ""  ""]}}").QuickAccess.ExcludedLocations, "空の要素は除く")
+    End Sub
+
     ''' <summary>
     ''' 起動時のモード（02 §3.2。M3-35）: 既定は前回のモード（Nothing）。固定のモードは名前で書いて読み戻せ、新しく開くウィンドウのモード（InitialMode）になる。
     ''' 知らない名前は前回のモード。最大表示件数（02 §10）: 既定 1,000 件、100〜10,000 に収める。

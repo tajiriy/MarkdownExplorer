@@ -2,11 +2,14 @@
 Imports MarkdownExplorer.Core.Logging
 Imports MarkdownExplorer.Core.QuickAccess
 Imports MarkdownExplorer.Core.Settings
+Imports MarkdownExplorer.Platform
+Imports System.Runtime.InteropServices
 
 ''' <summary>
 ''' 設定ウィンドウの「クイックアクセス」ページ（02 §4.3〜§4.5・§10。M3-36）。「よく使う」の表示件数と半減期、「最近使った」の表示件数（サイドバーと
 ''' 候補表示の両方に効き、適用したら開いているウィンドウと検索の並びの写しにすぐ効く。07 §1 #184）。「よく使うから外す」とした場所の一覧と戻す操作、
 ''' 履歴の全消去（よく使う・外した印・最近使った。ピンは残す）。戻す・消去は利用の記録（app.db）の操作なので、OK・適用を待たずにすぐ行う。
+''' 記録しない場所（02 §4.5。M3-37）の一覧と、足す・外す操作（こちらは設定なので、適用したときに効く。足した場所の既存の記録は、適用したときに消す）。
 ''' 配置と表示文字列はデザイナにあり、ここには設定の読み書きと表示のロジックだけを書く。
 ''' </summary>
 Public Class QuickAccessSettingsPage
@@ -19,6 +22,13 @@ Public Class QuickAccessSettingsPage
     Private _loadedFrequentCount As Integer
     Private _loadedRecentCount As Integer
     Private _loadedHalfLifeDays As Integer
+    Private _loadedExcluded As New List(Of String)()
+
+    ''' <summary>編集中の記録しない場所（一覧の行と同じ順）。</summary>
+    Private ReadOnly _editedExcluded As New List(Of String)()
+
+    ''' <summary>適用したときに足した記録しない場所（適用の後で、その場所と配下の既存の記録を消す）。</summary>
+    Private _excludedAddedOnApply As New List(Of String)()
 
     ''' <summary>クイックアクセスのデータベース（開き終えるまで・開けなかったときは Nothing）。</summary>
     Private _startup As AppServices.QuickAccessStartup
@@ -44,7 +54,7 @@ Public Class QuickAccessSettingsPage
     Public ReadOnly Property IsDirty As Boolean Implements ISettingsPage.IsDirty
         Get
             Return CInt(FrequentCountUpDown.Value) <> _loadedFrequentCount OrElse CInt(RecentCountUpDown.Value) <> _loadedRecentCount OrElse
-                   CInt(HalfLifeUpDown.Value) <> _loadedHalfLifeDays
+                   CInt(HalfLifeUpDown.Value) <> _loadedHalfLifeDays OrElse Not _editedExcluded.SequenceEqual(_loadedExcluded, StringComparer.OrdinalIgnoreCase)
         End Get
     End Property
 
@@ -58,6 +68,10 @@ Public Class QuickAccessSettingsPage
             FrequentCountUpDown.Value = Clamp(FrequentCountUpDown, _loadedFrequentCount)
             RecentCountUpDown.Value = Clamp(RecentCountUpDown, _loadedRecentCount)
             HalfLifeUpDown.Value = Clamp(HalfLifeUpDown, _loadedHalfLifeDays)
+            _loadedExcluded = New List(Of String)(quickAccess.ExcludedLocations)
+            _editedExcluded.Clear()
+            _editedExcluded.AddRange(_loadedExcluded)
+            ShowExcluded(New String() {})
         Finally
             _loading = False
         End Try
@@ -75,10 +89,18 @@ Public Class QuickAccessSettingsPage
         quickAccess.FrequentCount = CInt(FrequentCountUpDown.Value)
         quickAccess.RecentCount = CInt(RecentCountUpDown.Value)
         quickAccess.HalfLifeDays = CInt(HalfLifeUpDown.Value)
+        ' 足した場所（今の設定にない場所）を覚えておき、適用の後で既存の記録を消す。リストは入れ替える（記録するスレッドが読んでいる写しを変えない）
+        Dim before As List(Of String) = quickAccess.ExcludedLocations
+        _excludedAddedOnApply = _editedExcluded.Where(Function(location) Not before.Contains(location, StringComparer.OrdinalIgnoreCase)).ToList()
+        quickAccess.ExcludedLocations = New List(Of String)(_editedExcluded)
     End Sub
 
     Friend Sub AfterApplied() Implements ISettingsPage.AfterApplied
         ApplyToRunning()
+        Dim added As List(Of String) = _excludedAddedOnApply
+        _excludedAddedOnApply = New List(Of String)()
+        ' 待たない（消し終えたら、変更の知らせでサイドバー・一覧を読み直す。消せなかったら記録する）
+        If added.Count > 0 Then AppServices.RemoveUsageUnderAsync(added)
     End Sub
 
     ''' <summary>
@@ -269,6 +291,116 @@ Public Class QuickAccessSettingsPage
         End Try
         If IsDisposed Then Return
         LoadHidden()
+    End Sub
+
+    ''' <summary>記録しない場所の一覧の行を出し直す（選んでいた場所は選び直す）。</summary>
+    Private Sub ShowExcluded(Optional selectPaths As IEnumerable(Of String) = Nothing)
+        Dim selected As New HashSet(Of String)(If(selectPaths, ExcludedList.SelectedIndices.Cast(Of Integer)().Select(Function(index) _editedExcluded(index)).ToList()),
+                                               StringComparer.OrdinalIgnoreCase)
+        ExcludedList.BeginUpdate()
+        Try
+            ExcludedList.Items.Clear()
+            For Each location As String In _editedExcluded
+                ExcludedList.Items.Add(DisplayText(location))
+                If selected.Contains(location) Then ExcludedList.SetSelected(ExcludedList.Items.Count - 1, True)
+            Next
+        Finally
+            ExcludedList.EndUpdate()
+        End Try
+        RemoveExcludedButton.Enabled = ExcludedList.SelectedIndices.Count > 0
+    End Sub
+
+    ''' <summary>
+    ''' 入力したパスを記録しない場所に足す（02 §4.5。適用したときに効く）。環境変数を展開し、絶対パスでない形・<c>\\?\</c> の形と、同じ場所の 2 つ目は拒む。
+    ''' 場所があるかは確かめない（つながっていない NAS の場所も足せるように。UI スレッドで待たないため）。
+    ''' </summary>
+    Private Sub AddExcluded(text As String)
+        Dim input As String = Environment.ExpandEnvironmentVariables(If(text, "")).Trim().Trim(""""c)
+        If input.Length = 0 Then Return
+        Dim location As String = UsageExclusion.Normalize(input)
+        If location Is Nothing Then
+            ShowExcludedError("記録しない場所にできるパスではありません。ドライブ（D:\）・フォルダ（D:\work）・共有（\\server\share）の形で入力してください。")
+            Return
+        End If
+        If _editedExcluded.Any(Function(existing) String.Equals(existing, location, StringComparison.OrdinalIgnoreCase)) Then
+            ShowExcludedError("すでに足しています: " & location)
+            Return
+        End If
+        _editedExcluded.Add(location)
+        ExcludedPathTextBox.Clear()
+        ShowExcluded({location})
+        RaiseEvent DirtyChanged(Me, EventArgs.Empty)
+    End Sub
+
+    ''' <summary>選んだ記録しない場所を外す（適用したときに効く。消した記録は戻らない）。</summary>
+    Private Sub RemoveSelectedExcluded()
+        Dim indices As List(Of Integer) = ExcludedList.SelectedIndices.Cast(Of Integer)().OrderByDescending(Function(index) index).ToList()
+        If indices.Count = 0 Then Return
+        For Each index As Integer In indices
+            _editedExcluded.RemoveAt(index)
+        Next
+        ShowExcluded(New String() {})
+        RaiseEvent DirtyChanged(Me, EventArgs.Empty)
+    End Sub
+
+    ''' <summary>足せないわけを知らせ、入力欄へ戻る（入力を直して続けられるように）。</summary>
+    Private Sub ShowExcludedError(message As String)
+        MessageBox.Show(FindForm(), message, "設定 - MarkdownExplorer", MessageBoxButtons.OK, MessageBoxIcon.Warning)
+        If Not IsDisposed AndAlso ExcludedPathTextBox.CanFocus Then ExcludedPathTextBox.Focus()
+    End Sub
+
+    Private Sub AddExcludedButton_Click(sender As Object, e As EventArgs) Handles AddExcludedButton.Click
+        AddExcluded(ExcludedPathTextBox.Text)
+    End Sub
+
+    Private Sub RemoveExcludedButton_Click(sender As Object, e As EventArgs) Handles RemoveExcludedButton.Click
+        RemoveSelectedExcluded()
+    End Sub
+
+    Private Sub ExcludedList_SelectedIndexChanged(sender As Object, e As EventArgs) Handles ExcludedList.SelectedIndexChanged
+        RemoveExcludedButton.Enabled = ExcludedList.SelectedIndices.Count > 0
+    End Sub
+
+    Private Sub ExcludedList_KeyDown(sender As Object, e As KeyEventArgs) Handles ExcludedList.KeyDown
+        If e.KeyCode = Keys.Delete AndAlso e.Modifiers = Keys.None Then
+            e.Handled = True
+            RemoveSelectedExcluded()
+        End If
+    End Sub
+
+    Private Sub ExcludedPathTextBox_KeyDown(sender As Object, e As KeyEventArgs) Handles ExcludedPathTextBox.KeyDown
+        ' Enter は、設定ウィンドウの OK ではなく、追加にする
+        If e.KeyCode = Keys.Enter AndAlso e.Modifiers = Keys.None Then
+            e.SuppressKeyPress = True
+            e.Handled = True
+            AddExcluded(ExcludedPathTextBox.Text)
+        End If
+    End Sub
+
+    Private Sub ExcludedPathTextBox_Enter(sender As Object, e As EventArgs) Handles ExcludedPathTextBox.Enter
+        ' 入力している間は、Enter で設定ウィンドウを閉じない（Enter は追加にする）
+        Dim form As Form = FindForm()
+        If form IsNot Nothing Then form.AcceptButton = Nothing
+    End Sub
+
+    Private Sub ExcludedPathTextBox_Leave(sender As Object, e As EventArgs) Handles ExcludedPathTextBox.Leave
+        Dim form As SettingsForm = TryCast(FindForm(), SettingsForm)
+        If form IsNot Nothing Then form.AcceptButton = form.OkSettingsButton
+    End Sub
+
+    ''' <summary>「参照...」: フォルダを選ぶ画面で選んだフォルダを足す。</summary>
+    Private Sub BrowseExcludedButton_Click(sender As Object, e As EventArgs) Handles BrowseExcludedButton.Click
+        Dim picked As String
+        Try
+            ' 最初に開くフォルダは渡さない（ネットワークの場所を、開く前に UI スレッドで待たないように）
+            picked = FolderPicker.Pick(FindForm(), "記録しない場所を選ぶ", Nothing)
+        Catch ex As Exception When TypeOf ex Is COMException OrElse TypeOf ex Is InvalidCastException
+            AppServices.Log.Write(LogLevel.Warning, "フォルダを選ぶ画面を出せなかった", ex)
+            ShowExcludedError("フォルダを選ぶ画面を出せませんでした。パスを入力して「追加」を押してください。")
+            Return
+        End Try
+        If picked Is Nothing Then Return
+        AddExcluded(picked)
     End Sub
 
     ''' <summary>value を、上下の範囲に収める（設定ファイルで範囲に収めているが、念のため）。</summary>

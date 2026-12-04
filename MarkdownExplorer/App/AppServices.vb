@@ -460,16 +460,26 @@ Friend NotInheritable Class AppServices
     ''' <summary>
     ''' 利用（「よく使う」「最近使った」）を記録する（02 §4.3・§4.4、M1-91）。数えるかどうかは呼び出し側が決める（<see cref="UsagePolicy"/>）。
     ''' UI スレッドの外で、1 本ずつ書く（すぐ戻る）。パスの表記は、割り当てたドライブと共有のうち索引のルートの表記にそろえる（07 §1 #71）。
+    ''' 記録しない場所（02 §4.5。M3-37）とその配下は記録しない（割り当てたドライブと共有の表記は同じ場所として扱う）。
     ''' データベースを開けなかったときは記録しない。書けなかったら記録して続ける（利用者の操作は止めない）。
     ''' </summary>
     Friend Shared Sub RecordUsage(path As String, isFolder As Boolean)
         If String.IsNullOrEmpty(path) Then Return
+        ' 呼んだときの記録しない場所（設定の画面はリストごと入れ替えるので、この写しは変わらない）
+        Dim excluded As List(Of String) = Settings.QuickAccess.ExcludedLocations
         Task.Run(
             Async Function()
                 Await UsageGate.WaitAsync().ConfigureAwait(False)
                 Try
                     Dim startup As QuickAccessStartup = Await QuickAccess.ConfigureAwait(False)
                     If startup.Usage Is Nothing OrElse startup.Recent Is Nothing Then Return
+                    If excluded.Count > 0 Then
+                        Dim exclusion As UsageExclusion = CreateExclusion(excluded)
+                        If exclusion.Covers(path) Then
+                            Log.Write(LogLevel.Debug, "記録しない場所なので、利用を記録しない: " & path)
+                            Return
+                        End If
+                    End If
                     Dim recorded As String = ResolveNotation(path)
                     startup.Usage.RecordUse(recorded, isFolder)
                     startup.Recent.RecordUse(recorded, isFolder)
@@ -480,6 +490,50 @@ Friend NotInheritable Class AppServices
                 End Try
             End Function)
     End Sub
+
+    ''' <summary>
+    ''' 記録しない場所の判定（02 §4.5。M3-37）を作る。割り当てたドライブと共有のほかの表記も並べる（ネットワークを引くことがあるので、UI スレッドからは
+    ''' 呼ばない）。ほかの表記を引けなかったら、記録して、書いた表記だけで判定する。
+    ''' </summary>
+    Friend Shared Function CreateExclusion(locations As IEnumerable(Of String)) As UsageExclusion
+        Return New UsageExclusion(locations, AddressOf SafeAlternatives)
+    End Function
+
+    ''' <summary>割り当てたドライブと共有のほかの表記（引けなければ、記録して空）。</summary>
+    Private Shared Function SafeAlternatives(path As String) As IEnumerable(Of String)
+        Try
+            Return NetworkDriveNotation.Alternatives(path).ToList()
+        Catch ex As Exception When TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException OrElse TypeOf ex Is ComponentModel.Win32Exception
+            Log.Write(LogLevel.Warning, "割り当てたドライブと共有の表記を読み替えられなかった（書いた表記だけで判定する）: " & path, ex)
+            Return New List(Of String)()
+        End Try
+    End Function
+
+    ''' <summary>
+    ''' 記録しない場所を足して適用したときに、その場所と配下の既存の記録（よく使うのスコアと「よく使うから外す」の印、最近使った）を消す（02 §4.5。M3-37）。
+    ''' 利用の記録と同じ順番待ちで、UI スレッドの外で消す（消している間に記録が入り直さないように）。消せなかったら記録して続ける。
+    ''' </summary>
+    Friend Shared Function RemoveUsageUnderAsync(locations As IEnumerable(Of String)) As Task
+        Dim added As List(Of String) = locations.ToList()
+        If added.Count = 0 Then Return Task.CompletedTask
+        Return Task.Run(
+            Async Function()
+                Await UsageGate.WaitAsync().ConfigureAwait(False)
+                Try
+                    Dim startup As QuickAccessStartup = Await QuickAccess.ConfigureAwait(False)
+                    If startup.Usage Is Nothing OrElse startup.Recent Is Nothing Then Return
+                    Dim exclusion As UsageExclusion = CreateExclusion(added)
+                    Dim usage As Integer = startup.Usage.RemoveUnder(exclusion.Locations)
+                    Dim recent As Integer = startup.Recent.RemoveUnder(exclusion.Locations)
+                    Log.Write(LogLevel.Info, String.Format(Globalization.CultureInfo.InvariantCulture, "記録しない場所の既存の記録を消した: よく使う {0} 行、最近使った {1} 行（{2}）",
+                                                           usage, recent, String.Join("、", exclusion.Locations)))
+                Catch ex As Exception
+                    Log.Write(LogLevel.Warning, "記録しない場所の既存の記録を消せなかった: " & String.Join("、", added), ex)
+                Finally
+                    UsageGate.Release()
+                End Try
+            End Function)
+    End Function
 
     ''' <summary>
     ''' ピン・グループを自動でバックアップする（変わったときに、変えたスレッド〔UI スレッドの外〕で呼ぶ。04 §11、M1-77）。書けなくても、ピンの変更は

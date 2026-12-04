@@ -42,6 +42,14 @@ Partial Class QuickAccessSettingsPage
         Me.HiddenButtonPanel = New System.Windows.Forms.FlowLayoutPanel()
         Me.RestoreHiddenButton = New System.Windows.Forms.Button()
         Me.HiddenStatusLabel = New System.Windows.Forms.Label()
+        Me.ExcludedCaptionLabel = New System.Windows.Forms.Label()
+        Me.ExcludedNoteLabel = New System.Windows.Forms.Label()
+        Me.ExcludedList = New System.Windows.Forms.ListBox()
+        Me.ExcludedButtonPanel = New System.Windows.Forms.FlowLayoutPanel()
+        Me.ExcludedPathTextBox = New System.Windows.Forms.TextBox()
+        Me.BrowseExcludedButton = New System.Windows.Forms.Button()
+        Me.AddExcludedButton = New System.Windows.Forms.Button()
+        Me.RemoveExcludedButton = New System.Windows.Forms.Button()
         Me.HistoryCaptionLabel = New System.Windows.Forms.Label()
         Me.HistoryButtonPanel = New System.Windows.Forms.FlowLayoutPanel()
         Me.ClearHistoryButton = New System.Windows.Forms.Button()
@@ -52,6 +60,7 @@ Partial Class QuickAccessSettingsPage
         Me.RecentPanel.SuspendLayout()
         CType(Me.RecentCountUpDown, System.ComponentModel.ISupportInitialize).BeginInit()
         Me.HiddenButtonPanel.SuspendLayout()
+        Me.ExcludedButtonPanel.SuspendLayout()
         Me.HistoryButtonPanel.SuspendLayout()
         Me.SuspendLayout()
         '
@@ -288,14 +297,105 @@ Partial Class QuickAccessSettingsPage
         Me.HiddenStatusLabel.Text = "読み込んでいます..."
         Me.HiddenStatusLabel.TextAlign = System.Drawing.ContentAlignment.MiddleLeft
         '
+        'ExcludedCaptionLabel
+        '
+        Me.ExcludedCaptionLabel.Dock = System.Windows.Forms.DockStyle.Top
+        Me.ExcludedCaptionLabel.Font = New System.Drawing.Font("Yu Gothic UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
+        Me.ExcludedCaptionLabel.Location = New System.Drawing.Point(0, 327)
+        Me.ExcludedCaptionLabel.Name = "ExcludedCaptionLabel"
+        Me.ExcludedCaptionLabel.Size = New System.Drawing.Size(600, 24)
+        Me.ExcludedCaptionLabel.TabIndex = 9
+        Me.ExcludedCaptionLabel.Text = "記録しない場所"
+        '
+        'ExcludedNoteLabel
+        '
+        Me.ExcludedNoteLabel.Dock = System.Windows.Forms.DockStyle.Top
+        Me.ExcludedNoteLabel.ForeColor = System.Drawing.SystemColors.GrayText
+        Me.ExcludedNoteLabel.Location = New System.Drawing.Point(0, 351)
+        Me.ExcludedNoteLabel.Name = "ExcludedNoteLabel"
+        Me.ExcludedNoteLabel.Size = New System.Drawing.Size(600, 48)
+        Me.ExcludedNoteLabel.TabIndex = 10
+        Me.ExcludedNoteLabel.Text = "この場所と配下（フォルダ・ファイル）を使っても、よく使う・最近使ったに記録しません。足して適用すると、これまでの記録も消します（外しても、消した記録は戻りません）。前回のフォルダ・ログには効きません。"
+        '
+        'ExcludedList
+        '
+        Me.ExcludedList.AccessibleName = "記録しない場所の一覧"
+        Me.ExcludedList.Dock = System.Windows.Forms.DockStyle.Top
+        Me.ExcludedList.FormattingEnabled = True
+        Me.ExcludedList.HorizontalScrollbar = True
+        Me.ExcludedList.IntegralHeight = False
+        Me.ExcludedList.ItemHeight = 15
+        Me.ExcludedList.Location = New System.Drawing.Point(0, 399)
+        Me.ExcludedList.Name = "ExcludedList"
+        Me.ExcludedList.SelectionMode = System.Windows.Forms.SelectionMode.MultiExtended
+        Me.ExcludedList.Size = New System.Drawing.Size(600, 72)
+        Me.ExcludedList.TabIndex = 11
+        '
+        'ExcludedButtonPanel
+        '
+        Me.ExcludedButtonPanel.AutoSize = True
+        Me.ExcludedButtonPanel.Controls.Add(Me.ExcludedPathTextBox)
+        Me.ExcludedButtonPanel.Controls.Add(Me.BrowseExcludedButton)
+        Me.ExcludedButtonPanel.Controls.Add(Me.AddExcludedButton)
+        Me.ExcludedButtonPanel.Controls.Add(Me.RemoveExcludedButton)
+        Me.ExcludedButtonPanel.Dock = System.Windows.Forms.DockStyle.Top
+        Me.ExcludedButtonPanel.Location = New System.Drawing.Point(0, 471)
+        Me.ExcludedButtonPanel.Name = "ExcludedButtonPanel"
+        Me.ExcludedButtonPanel.Padding = New System.Windows.Forms.Padding(0, 2, 0, 12)
+        Me.ExcludedButtonPanel.Size = New System.Drawing.Size(600, 49)
+        Me.ExcludedButtonPanel.TabIndex = 12
+        '
+        'ExcludedPathTextBox
+        '
+        Me.ExcludedPathTextBox.AccessibleName = "記録しない場所のパス"
+        Me.ExcludedPathTextBox.Location = New System.Drawing.Point(3, 8)
+        Me.ExcludedPathTextBox.Margin = New System.Windows.Forms.Padding(3, 6, 3, 3)
+        Me.ExcludedPathTextBox.Name = "ExcludedPathTextBox"
+        Me.ExcludedPathTextBox.Size = New System.Drawing.Size(300, 23)
+        Me.ExcludedPathTextBox.TabIndex = 0
+        '
+        'BrowseExcludedButton
+        '
+        Me.BrowseExcludedButton.AutoSize = True
+        Me.BrowseExcludedButton.Location = New System.Drawing.Point(309, 5)
+        Me.BrowseExcludedButton.MinimumSize = New System.Drawing.Size(80, 29)
+        Me.BrowseExcludedButton.Name = "BrowseExcludedButton"
+        Me.BrowseExcludedButton.Size = New System.Drawing.Size(80, 29)
+        Me.BrowseExcludedButton.TabIndex = 1
+        Me.BrowseExcludedButton.Text = "参照..."
+        Me.BrowseExcludedButton.UseVisualStyleBackColor = True
+        '
+        'AddExcludedButton
+        '
+        Me.AddExcludedButton.AutoSize = True
+        Me.AddExcludedButton.Location = New System.Drawing.Point(395, 5)
+        Me.AddExcludedButton.MinimumSize = New System.Drawing.Size(80, 29)
+        Me.AddExcludedButton.Name = "AddExcludedButton"
+        Me.AddExcludedButton.Size = New System.Drawing.Size(80, 29)
+        Me.AddExcludedButton.TabIndex = 2
+        Me.AddExcludedButton.Text = "追加"
+        Me.AddExcludedButton.UseVisualStyleBackColor = True
+        '
+        'RemoveExcludedButton
+        '
+        Me.RemoveExcludedButton.AutoSize = True
+        Me.RemoveExcludedButton.Enabled = False
+        Me.RemoveExcludedButton.Location = New System.Drawing.Point(481, 5)
+        Me.RemoveExcludedButton.MinimumSize = New System.Drawing.Size(80, 29)
+        Me.RemoveExcludedButton.Name = "RemoveExcludedButton"
+        Me.RemoveExcludedButton.Size = New System.Drawing.Size(80, 29)
+        Me.RemoveExcludedButton.TabIndex = 3
+        Me.RemoveExcludedButton.Text = "削除"
+        Me.RemoveExcludedButton.UseVisualStyleBackColor = True
+        '
         'HistoryCaptionLabel
         '
         Me.HistoryCaptionLabel.Dock = System.Windows.Forms.DockStyle.Top
         Me.HistoryCaptionLabel.Font = New System.Drawing.Font("Yu Gothic UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
-        Me.HistoryCaptionLabel.Location = New System.Drawing.Point(0, 327)
+        Me.HistoryCaptionLabel.Location = New System.Drawing.Point(0, 520)
         Me.HistoryCaptionLabel.Name = "HistoryCaptionLabel"
         Me.HistoryCaptionLabel.Size = New System.Drawing.Size(600, 24)
-        Me.HistoryCaptionLabel.TabIndex = 9
+        Me.HistoryCaptionLabel.TabIndex = 13
         Me.HistoryCaptionLabel.Text = "履歴の消去"
         '
         'HistoryButtonPanel
@@ -303,10 +403,10 @@ Partial Class QuickAccessSettingsPage
         Me.HistoryButtonPanel.AutoSize = True
         Me.HistoryButtonPanel.Controls.Add(Me.ClearHistoryButton)
         Me.HistoryButtonPanel.Dock = System.Windows.Forms.DockStyle.Top
-        Me.HistoryButtonPanel.Location = New System.Drawing.Point(0, 351)
+        Me.HistoryButtonPanel.Location = New System.Drawing.Point(0, 544)
         Me.HistoryButtonPanel.Name = "HistoryButtonPanel"
         Me.HistoryButtonPanel.Size = New System.Drawing.Size(600, 35)
-        Me.HistoryButtonPanel.TabIndex = 10
+        Me.HistoryButtonPanel.TabIndex = 14
         '
         'ClearHistoryButton
         '
@@ -324,10 +424,10 @@ Partial Class QuickAccessSettingsPage
         '
         Me.HistoryNoteLabel.Dock = System.Windows.Forms.DockStyle.Top
         Me.HistoryNoteLabel.ForeColor = System.Drawing.SystemColors.GrayText
-        Me.HistoryNoteLabel.Location = New System.Drawing.Point(0, 386)
+        Me.HistoryNoteLabel.Location = New System.Drawing.Point(0, 579)
         Me.HistoryNoteLabel.Name = "HistoryNoteLabel"
         Me.HistoryNoteLabel.Size = New System.Drawing.Size(600, 44)
-        Me.HistoryNoteLabel.TabIndex = 11
+        Me.HistoryNoteLabel.TabIndex = 15
         Me.HistoryNoteLabel.Text = "よく使うのスコアと「よく使うから外す」の印、最近使ったをすべて消します（ピン留めはそのままです）。この画面の 2 つのボタンは、OK・適用を待たずにすぐ効きます。"
         '
         'QuickAccessSettingsPage
@@ -338,6 +438,10 @@ Partial Class QuickAccessSettingsPage
         Me.Controls.Add(Me.HistoryNoteLabel)
         Me.Controls.Add(Me.HistoryButtonPanel)
         Me.Controls.Add(Me.HistoryCaptionLabel)
+        Me.Controls.Add(Me.ExcludedButtonPanel)
+        Me.Controls.Add(Me.ExcludedList)
+        Me.Controls.Add(Me.ExcludedNoteLabel)
+        Me.Controls.Add(Me.ExcludedCaptionLabel)
         Me.Controls.Add(Me.HiddenButtonPanel)
         Me.Controls.Add(Me.HiddenList)
         Me.Controls.Add(Me.HiddenCaptionLabel)
@@ -349,7 +453,7 @@ Partial Class QuickAccessSettingsPage
         Me.Controls.Add(Me.FrequentCaptionLabel)
         Me.Font = New System.Drawing.Font("Yu Gothic UI", 9.0!, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
         Me.Name = "QuickAccessSettingsPage"
-        Me.Size = New System.Drawing.Size(600, 430)
+        Me.Size = New System.Drawing.Size(600, 623)
         Me.FrequentPanel.ResumeLayout(False)
         Me.FrequentPanel.PerformLayout()
         CType(Me.FrequentCountUpDown, System.ComponentModel.ISupportInitialize).EndInit()
@@ -359,6 +463,8 @@ Partial Class QuickAccessSettingsPage
         CType(Me.RecentCountUpDown, System.ComponentModel.ISupportInitialize).EndInit()
         Me.HiddenButtonPanel.ResumeLayout(False)
         Me.HiddenButtonPanel.PerformLayout()
+        Me.ExcludedButtonPanel.ResumeLayout(False)
+        Me.ExcludedButtonPanel.PerformLayout()
         Me.HistoryButtonPanel.ResumeLayout(False)
         Me.HistoryButtonPanel.PerformLayout()
         Me.ResumeLayout(False)
@@ -386,6 +492,14 @@ Partial Class QuickAccessSettingsPage
     Friend WithEvents HiddenButtonPanel As System.Windows.Forms.FlowLayoutPanel
     Friend WithEvents RestoreHiddenButton As System.Windows.Forms.Button
     Friend WithEvents HiddenStatusLabel As System.Windows.Forms.Label
+    Friend WithEvents ExcludedCaptionLabel As System.Windows.Forms.Label
+    Friend WithEvents ExcludedNoteLabel As System.Windows.Forms.Label
+    Friend WithEvents ExcludedList As System.Windows.Forms.ListBox
+    Friend WithEvents ExcludedButtonPanel As System.Windows.Forms.FlowLayoutPanel
+    Friend WithEvents ExcludedPathTextBox As System.Windows.Forms.TextBox
+    Friend WithEvents BrowseExcludedButton As System.Windows.Forms.Button
+    Friend WithEvents AddExcludedButton As System.Windows.Forms.Button
+    Friend WithEvents RemoveExcludedButton As System.Windows.Forms.Button
     Friend WithEvents HistoryCaptionLabel As System.Windows.Forms.Label
     Friend WithEvents HistoryButtonPanel As System.Windows.Forms.FlowLayoutPanel
     Friend WithEvents ClearHistoryButton As System.Windows.Forms.Button
