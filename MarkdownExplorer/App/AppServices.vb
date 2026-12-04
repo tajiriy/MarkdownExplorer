@@ -73,6 +73,12 @@ Friend NotInheritable Class AppServices
     End Property
 
     ''' <summary>
+    ''' フォルダに直近にバックグラウンドで届いたかの記録（右クリックメニューで、OS 標準のメニューを出してよいか。04 §14。M3-28）。アプリで 1 つを共有する
+    ''' （ほかのウィンドウで読み込んだフォルダも使う）。
+    ''' </summary>
+    Friend Shared ReadOnly Property Reachability As New Core.FileSystem.ReachabilityCache()
+
+    ''' <summary>
     ''' プレビュー・ビューワの読み込みの関所（04 §14、M2-07）。場所（共有・ドライブ）ごとに 1 本ずつ、時間を区切って読む。アプリで 1 つを共有する
     ''' （止まった共有を、ウィンドウをまたいで避ける）。どのスレッドから使ってもよい。
     ''' </summary>

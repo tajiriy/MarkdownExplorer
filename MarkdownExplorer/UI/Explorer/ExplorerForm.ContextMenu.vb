@@ -79,6 +79,16 @@ Partial Public Class ExplorerForm
             ShowAppOnlyMenu(position, selected, paths)
             Return
         End If
+        ' 親フォルダに直近に届いていなければ、OS 標準のメニューは出さない（UI スレッドで作るので、つながらない場所で画面が止まらないように）。アプリの項目
+        ' だけを出し、裏で確かめて、届いたら次の右クリックから OS 標準のメニューを出す（04 §14。M3-28）
+        ' 親のない項目（ドライブの直下・共有）は、項目そのものを確かめる
+        Dim parent As String = If(FolderPath.GetParent(paths(0)), paths(0))
+        If Not IsReachableNow(parent) Then
+            MessageLabel.Text = "場所を確かめています（確かめ終えたら、右クリックで OS のメニューを出します）"
+            CheckReachabilityLater(parent)
+            ShowAppOnlyMenu(position, selected, paths)
+            Return
+        End If
         Dim folder As String = CurrentFolder
         ' 作っている間（シェル拡張がメッセージを回すことがある）も、2 つ目を作らない
         _showingContextMenu = True
@@ -156,6 +166,36 @@ Partial Public Class ExplorerForm
                     AppServices.Log.Write(LogLevel.Info, "右クリックメニューの項目を取り消した: " & name)
                 End Try
         End Select
+    End Sub
+
+    ''' <summary>
+    ''' folder に今、UI スレッドから触れても止まらないとみなせるか（04 §14。M3-28）。固定ドライブ（ローカルのディスク）は止まらないので、いつもよい。
+    ''' ネットワーク・取り外せるドライブ・共有は、直近 30 秒以内にバックグラウンドで届いたときだけ（<see cref="AppServices.Reachability"/>。ドライブの種類を
+    ''' 見るだけで、ネットワークには触れない）。
+    ''' </summary>
+    Private Shared Function IsReachableNow(folder As String) As Boolean
+        If Not folder.StartsWith("\\", StringComparison.Ordinal) Then
+            Try
+                If New IO.DriveInfo(folder.Substring(0, 1)).DriveType = IO.DriveType.Fixed Then Return True
+            Catch ex As ArgumentException
+                Return False
+            End Try
+        End If
+        Return AppServices.Reachability.IsFresh(folder)
+    End Function
+
+    ''' <summary>folder に届くかを、場所ごとの関所を通して裏で確かめ、届けば記録する（次の右クリックから OS 標準のメニューを出す。M3-28）。</summary>
+    Private Async Sub CheckReachabilityLater(folder As String)
+        Try
+            Dim result As LocationProbeResult = Await AppServices.Locations.CheckAsync(folder, LocationProbe.OpenTimeout, readInsideUnavailableRoot:=True)
+            If result.Status = LocationStatus.Available Then AppServices.Reachability.Record(folder)
+            If Not IsDisposed AndAlso MessageLabel.Text.StartsWith("場所を確かめています", StringComparison.Ordinal) Then
+                MessageLabel.Text = If(result.Status = LocationStatus.Available, "場所を確かめました（右クリックで OS のメニューを出せます）", "場所にアクセスできません: " & folder)
+            End If
+        Catch ex As Exception
+            ' 想定外（記録する。Async Sub の外へ出さない）
+            AppServices.Log.Write(LogLevel.Warning, "右クリックメニューのために場所を確かめられなかった: " & folder, ex)
+        End Try
     End Sub
 
     ''' <summary>

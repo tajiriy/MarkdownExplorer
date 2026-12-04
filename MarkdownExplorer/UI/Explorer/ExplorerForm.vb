@@ -452,6 +452,8 @@ Public Class ExplorerForm
         If Not refresh AndAlso Not resultsAtStart Then ItemCountLabel.Text = "読み込み中…"
         Try
             Dim contents As FolderContents = Await Task.Run(Function() FolderContents.Load(_enumerator, path, showHidden, source.Token))
+            ' 読み込めた（届いた）ので記録する（右クリックで OS 標準のメニューを出してよいか。04 §14。M3-28）
+            AppServices.Reachability.Record(path)
             If source.IsCancellationRequested Then Return
             ' 読んだ直後は名前の昇順。ほかの順で表示しているなら、その順に並べ替える
             Dim column As SortColumn = _sortColumn

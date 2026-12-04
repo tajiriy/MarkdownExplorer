@@ -1,0 +1,40 @@
+﻿Imports System.Collections.Concurrent
+
+Namespace FileSystem
+
+    ''' <summary>
+    ''' フォルダに、直近にバックグラウンドで届いたか（04 §14 の右クリックメニュー。M3-28）。OS 標準の右クリックメニューは UI スレッドで作るしかないので、
+    ''' 対象の親フォルダに <see cref="FreshPeriod"/> 以内に届いていなければ出さない（つながらないネットワークの場所で画面が止まらないように）。
+    ''' 届いた時刻は、フォルダを読み込めたとき・場所を確かめて「ある」だったときに記録する。どのスレッドから使ってもよい。
+    ''' </summary>
+    Public NotInheritable Class ReachabilityCache
+
+        ''' <summary>届いたとみなす期間（04 §14 の「直近 30 秒以内」）。</summary>
+        Public Shared ReadOnly FreshPeriod As TimeSpan = TimeSpan.FromSeconds(30)
+
+        Private ReadOnly _clock As Func(Of DateTime)
+        Private ReadOnly _times As New ConcurrentDictionary(Of String, DateTime)(StringComparer.OrdinalIgnoreCase)
+
+        ''' <summary>clock は今の時刻（UTC。テストでは差し替える）。</summary>
+        Public Sub New(Optional clock As Func(Of DateTime) = Nothing)
+            _clock = If(clock, Function() DateTime.UtcNow)
+        End Sub
+
+        ''' <summary>folder に今届いたと記録する（絶対パスでなければ何もしない）。</summary>
+        Public Sub Record(folder As String)
+            Dim key As String = FolderPath.Normalize(folder)
+            If key Is Nothing Then Return
+            _times(key) = _clock.Invoke()
+        End Sub
+
+        ''' <summary>folder に <see cref="FreshPeriod"/> 以内に届いたか。</summary>
+        Public Function IsFresh(folder As String) As Boolean
+            Dim key As String = FolderPath.Normalize(folder)
+            If key Is Nothing Then Return False
+            Dim at As DateTime
+            Return _times.TryGetValue(key, at) AndAlso _clock.Invoke() - at <= FreshPeriod
+        End Function
+
+    End Class
+
+End Namespace
