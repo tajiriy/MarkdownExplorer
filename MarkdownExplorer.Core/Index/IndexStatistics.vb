@@ -65,6 +65,27 @@
 
     End Class
 
+    ''' <summary>件数の多いフォルダの 1 行（02 §2.6 の TOP 20。M3-44）。</summary>
+    Public NotInheritable Class FolderWeight
+
+        Public Sub New(path As String, descendantCount As Integer, childCount As Integer)
+            If String.IsNullOrEmpty(path) Then Throw New ArgumentException("パスが空です。", NameOf(path))
+            Me.Path = path
+            Me.DescendantCount = descendantCount
+            Me.ChildCount = childCount
+        End Sub
+
+        ''' <summary>フォルダのパス。</summary>
+        Public ReadOnly Property Path As String
+
+        ''' <summary>配下（孫以下も）の項目の数。</summary>
+        Public ReadOnly Property DescendantCount As Integer
+
+        ''' <summary>直下の項目の数。</summary>
+        Public ReadOnly Property ChildCount As Integer
+
+    End Class
+
     ''' <summary>索引の統計（02 §2.6。M3-43）。索引の読み取りのロックの中で呼ぶ。</summary>
     Public NotInheritable Class IndexStatistics
 
@@ -92,6 +113,56 @@
                 pair(If(index.IsDirectory(i), 0, 1)) += 1
             Next
             Return counts
+        End Function
+
+        ''' <summary>
+        ''' 配下の項目が多いフォルダの上位 count 件（02 §2.6 の TOP 20。索引のダイエットの手がかり。M3-44）。配下の数（孫以下も）の多い順に選ぶ（同じ数なら索引の
+        ''' 並び〔スキャンした順〕で選ぶ。パスを作るのは選んだ count 件だけ）。返す並びは、配下の多い順、同じならパスの順。
+        ''' ルートの項目自体（親のない項目と、入れ子のルートの一番上の項目）は除く（ルートそのものは除外のルールにできないため）。消した項目は数えない。
+        ''' 入れ子のルートの項目は、外側のルートのフォルダの数には入れない（外側のルートのルールは、内側のルートに効かないため）。
+        ''' 全項目について親をたどって数える（100 万件・深さ 10 で 1,000 万回ほど）。
+        ''' </summary>
+        Public Shared Function TopFolders(index As NameIndex, count As Integer) As List(Of FolderWeight)
+            If index Is Nothing Then Throw New ArgumentNullException(NameOf(index))
+            If count < 0 Then Throw New ArgumentOutOfRangeException(NameOf(count))
+            Dim total As Integer = index.Count
+            Dim descendants As Integer() = New Integer(Math.Max(0, total - 1)) {}
+            Dim children As Integer() = New Integer(Math.Max(0, total - 1)) {}
+            For i As Integer = 0 To total - 1
+                If index.IsDeleted(i) Then Continue For
+                Dim parent As Integer = index.GetParent(i)
+                If parent < 0 Then Continue For
+                Dim rootId As UShort = index.GetRootId(i)
+                If index.GetRootId(parent) <> rootId Then Continue For
+                children(parent) += 1
+                Dim ancestor As Integer = parent
+                While ancestor >= 0 AndAlso index.GetRootId(ancestor) = rootId
+                    descendants(ancestor) += 1
+                    ancestor = index.GetParent(ancestor)
+                End While
+            Next
+            Dim candidates As New List(Of Integer)()
+            For i As Integer = 0 To total - 1
+                If index.IsDeleted(i) OrElse Not index.IsDirectory(i) OrElse descendants(i) = 0 Then Continue For
+                Dim parent As Integer = index.GetParent(i)
+                If parent < 0 OrElse index.GetRootId(parent) <> index.GetRootId(i) Then Continue For
+                candidates.Add(i)
+            Next
+            ' 配下の多い順（同じなら索引の並び）に count 件を選んでから、パスを作る（同じ数のフォルダが何万あっても、パスを作るのは選んだものだけ）
+            candidates.Sort(Function(x, y)
+                                Dim byCount As Integer = descendants(y).CompareTo(descendants(x))
+                                Return If(byCount <> 0, byCount, x.CompareTo(y))
+                            End Function)
+            Dim result As New List(Of FolderWeight)()
+            For Each i As Integer In candidates.Take(count)
+                result.Add(New FolderWeight(index.GetFullPath(i), descendants(i), children(i)))
+            Next
+            ' 出す並び: 配下の多い順、同じならパスの順
+            result.Sort(Function(x, y)
+                            Dim compared As Integer = y.DescendantCount.CompareTo(x.DescendantCount)
+                            Return If(compared <> 0, compared, String.CompareOrdinal(x.Path, y.Path))
+                        End Function)
+            Return result
         End Function
 
         ''' <summary>所要時間の文（1 分未満は「12.3 秒」、それ以上は「3 分 5 秒」、1 時間以上は「1 時間 2 分」。負なら 0 秒）。</summary>

@@ -390,6 +390,16 @@ Namespace Index
             Return result
         End Function
 
+        ''' <summary>
+        ''' 配下の項目が多いフォルダの上位 count 件（設定ウィンドウの索引のページの「統計」。02 §2.6 の TOP 20。M3-44）。索引の読み取りのロックの中で全項目を
+        ''' なめるので、UI スレッドからは呼ばない。索引がまだなければ空。
+        ''' </summary>
+        Public Function GetTopFolders(count As Integer) As List(Of FolderWeight)
+            Dim store As IndexStore = Me.Store
+            If store Is Nothing Then Return New List(Of FolderWeight)()
+            Return store.Read(Function(index) IndexStatistics.TopFolders(index, count))
+        End Function
+
         ''' <summary>読み込んだスナップショットの状態（読み込むまでは Nothing）。</summary>
         Public ReadOnly Property SnapshotStatus As SnapshotLoadStatus?
             Get

@@ -70,6 +70,15 @@ Partial Class IndexSettingsPage
         Me.StatsButtonsPanel = New System.Windows.Forms.FlowLayoutPanel()
         Me.RefreshStatsButton = New System.Windows.Forms.Button()
         Me.StatsNoteLabel = New System.Windows.Forms.Label()
+        Me.TopFoldersLabel = New System.Windows.Forms.Label()
+        Me.TopFoldersList = New System.Windows.Forms.ListView()
+        Me.TopFolderPathColumn = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
+        Me.TopFolderCountColumn = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
+        Me.TopFolderChildrenColumn = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
+        Me.TopFoldersMenu = New System.Windows.Forms.ContextMenuStrip(Me.components)
+        Me.ExcludeTopFolderMenuItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.ExcludeContentsTopFolderMenuItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.LimitDepthTopFolderMenuItem = New System.Windows.Forms.ToolStripMenuItem()
         Me.PresetsLabel = New System.Windows.Forms.Label()
         Me.PresetTree = New MarkdownExplorer.CheckTreeView()
         Me.PresetButtonsPanel = New System.Windows.Forms.Panel()
@@ -97,6 +106,7 @@ Partial Class IndexSettingsPage
         Me.RulesTab.SuspendLayout()
         Me.StatsTab.SuspendLayout()
         Me.StatsButtonsPanel.SuspendLayout()
+        Me.TopFoldersMenu.SuspendLayout()
         Me.PresetButtonsPanel.SuspendLayout()
         Me.RuleEditPanel.SuspendLayout()
         CType(Me.RuleDepthUpDown, System.ComponentModel.ISupportInitialize).BeginInit()
@@ -423,6 +433,8 @@ Partial Class IndexSettingsPage
         '
         'StatsTab
         '
+        Me.StatsTab.Controls.Add(Me.TopFoldersList)
+        Me.StatsTab.Controls.Add(Me.TopFoldersLabel)
         Me.StatsTab.Controls.Add(Me.StatsButtonsPanel)
         Me.StatsTab.Controls.Add(Me.SizesLabel)
         Me.StatsTab.Controls.Add(Me.StatsList)
@@ -456,7 +468,8 @@ Partial Class IndexSettingsPage
         Me.StatsList.Location = New System.Drawing.Point(3, 27)
         Me.StatsList.MultiSelect = False
         Me.StatsList.Name = "StatsList"
-        Me.StatsList.Size = New System.Drawing.Size(586, 130)
+        Me.StatsList.ShowItemToolTips = True
+        Me.StatsList.Size = New System.Drawing.Size(586, 104)
         Me.StatsList.TabIndex = 1
         Me.StatsList.UseCompatibleStateImageBehavior = False
         Me.StatsList.View = System.Windows.Forms.View.Details
@@ -503,10 +516,10 @@ Partial Class IndexSettingsPage
         'SizesLabel
         '
         Me.SizesLabel.Dock = System.Windows.Forms.DockStyle.Top
-        Me.SizesLabel.Location = New System.Drawing.Point(3, 157)
+        Me.SizesLabel.Location = New System.Drawing.Point(3, 131)
         Me.SizesLabel.Name = "SizesLabel"
         Me.SizesLabel.Padding = New System.Windows.Forms.Padding(0, 6, 0, 0)
-        Me.SizesLabel.Size = New System.Drawing.Size(586, 46)
+        Me.SizesLabel.Size = New System.Drawing.Size(586, 42)
         Me.SizesLabel.TabIndex = 2
         Me.SizesLabel.Text = "（読み込んでいます...）"
         '
@@ -516,10 +529,10 @@ Partial Class IndexSettingsPage
         Me.StatsButtonsPanel.Controls.Add(Me.RefreshStatsButton)
         Me.StatsButtonsPanel.Controls.Add(Me.StatsNoteLabel)
         Me.StatsButtonsPanel.Dock = System.Windows.Forms.DockStyle.Top
-        Me.StatsButtonsPanel.Location = New System.Drawing.Point(3, 203)
+        Me.StatsButtonsPanel.Location = New System.Drawing.Point(3, 173)
         Me.StatsButtonsPanel.Name = "StatsButtonsPanel"
-        Me.StatsButtonsPanel.Padding = New System.Windows.Forms.Padding(0, 0, 0, 8)
-        Me.StatsButtonsPanel.Size = New System.Drawing.Size(586, 51)
+        Me.StatsButtonsPanel.Padding = New System.Windows.Forms.Padding(0, 0, 0, 4)
+        Me.StatsButtonsPanel.Size = New System.Drawing.Size(586, 47)
         Me.StatsButtonsPanel.TabIndex = 3
         '
         'RefreshStatsButton
@@ -543,6 +556,75 @@ Partial Class IndexSettingsPage
         Me.StatsNoteLabel.TabIndex = 1
         Me.StatsNoteLabel.Text = "スキップは、この起動でスキャンしたルートだけ出します（アクセス拒否・切断などで列挙できなかったフォルダの数）。"
         Me.StatsNoteLabel.TextAlign = System.Drawing.ContentAlignment.MiddleLeft
+        '
+        'TopFoldersLabel
+        '
+        Me.TopFoldersLabel.Dock = System.Windows.Forms.DockStyle.Top
+        Me.TopFoldersLabel.Font = New System.Drawing.Font("Yu Gothic UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
+        Me.TopFoldersLabel.Location = New System.Drawing.Point(3, 220)
+        Me.TopFoldersLabel.Name = "TopFoldersLabel"
+        Me.TopFoldersLabel.Size = New System.Drawing.Size(586, 24)
+        Me.TopFoldersLabel.TabIndex = 4
+        Me.TopFoldersLabel.Text = "件数の多いフォルダ TOP 20（右クリックで、除外のルールを作る）"
+        '
+        'TopFoldersList
+        '
+        Me.TopFoldersList.AccessibleName = "件数の多いフォルダ"
+        Me.TopFoldersList.Columns.AddRange(New System.Windows.Forms.ColumnHeader() {Me.TopFolderPathColumn, Me.TopFolderCountColumn, Me.TopFolderChildrenColumn})
+        Me.TopFoldersList.ContextMenuStrip = Me.TopFoldersMenu
+        Me.TopFoldersList.Dock = System.Windows.Forms.DockStyle.Fill
+        Me.TopFoldersList.FullRowSelect = True
+        Me.TopFoldersList.HeaderStyle = System.Windows.Forms.ColumnHeaderStyle.Nonclickable
+        Me.TopFoldersList.HideSelection = False
+        Me.TopFoldersList.Location = New System.Drawing.Point(3, 244)
+        Me.TopFoldersList.MultiSelect = False
+        Me.TopFoldersList.Name = "TopFoldersList"
+        Me.TopFoldersList.ShowItemToolTips = True
+        Me.TopFoldersList.Size = New System.Drawing.Size(586, 145)
+        Me.TopFoldersList.TabIndex = 5
+        Me.TopFoldersList.UseCompatibleStateImageBehavior = False
+        Me.TopFoldersList.View = System.Windows.Forms.View.Details
+        '
+        'TopFolderPathColumn
+        '
+        Me.TopFolderPathColumn.Text = "フォルダ"
+        Me.TopFolderPathColumn.Width = 380
+        '
+        'TopFolderCountColumn
+        '
+        Me.TopFolderCountColumn.Text = "配下の件数"
+        Me.TopFolderCountColumn.TextAlign = System.Windows.Forms.HorizontalAlignment.Right
+        Me.TopFolderCountColumn.Width = 90
+        '
+        'TopFolderChildrenColumn
+        '
+        Me.TopFolderChildrenColumn.Text = "直下"
+        Me.TopFolderChildrenColumn.TextAlign = System.Windows.Forms.HorizontalAlignment.Right
+        Me.TopFolderChildrenColumn.Width = 80
+        '
+        'TopFoldersMenu
+        '
+        Me.TopFoldersMenu.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.ExcludeTopFolderMenuItem, Me.ExcludeContentsTopFolderMenuItem, Me.LimitDepthTopFolderMenuItem})
+        Me.TopFoldersMenu.Name = "TopFoldersMenu"
+        Me.TopFoldersMenu.Size = New System.Drawing.Size(240, 70)
+        '
+        'ExcludeTopFolderMenuItem
+        '
+        Me.ExcludeTopFolderMenuItem.Name = "ExcludeTopFolderMenuItem"
+        Me.ExcludeTopFolderMenuItem.Size = New System.Drawing.Size(239, 22)
+        Me.ExcludeTopFolderMenuItem.Text = "完全除外のルールを作る..."
+        '
+        'ExcludeContentsTopFolderMenuItem
+        '
+        Me.ExcludeContentsTopFolderMenuItem.Name = "ExcludeContentsTopFolderMenuItem"
+        Me.ExcludeContentsTopFolderMenuItem.Size = New System.Drawing.Size(239, 22)
+        Me.ExcludeContentsTopFolderMenuItem.Text = "中身を除外のルールを作る..."
+        '
+        'LimitDepthTopFolderMenuItem
+        '
+        Me.LimitDepthTopFolderMenuItem.Name = "LimitDepthTopFolderMenuItem"
+        Me.LimitDepthTopFolderMenuItem.Size = New System.Drawing.Size(239, 22)
+        Me.LimitDepthTopFolderMenuItem.Text = "階層制限のルールを作る..."
         '
         'PresetsLabel
         '
@@ -737,6 +819,7 @@ Partial Class IndexSettingsPage
         Me.StatsTab.PerformLayout()
         Me.StatsButtonsPanel.ResumeLayout(False)
         Me.StatsButtonsPanel.PerformLayout()
+        Me.TopFoldersMenu.ResumeLayout(False)
         Me.PresetButtonsPanel.ResumeLayout(False)
         Me.RuleEditPanel.ResumeLayout(False)
         Me.RuleEditPanel.PerformLayout()
@@ -789,6 +872,15 @@ Partial Class IndexSettingsPage
     Friend WithEvents StatsButtonsPanel As System.Windows.Forms.FlowLayoutPanel
     Friend WithEvents RefreshStatsButton As System.Windows.Forms.Button
     Friend WithEvents StatsNoteLabel As System.Windows.Forms.Label
+    Friend WithEvents TopFoldersLabel As System.Windows.Forms.Label
+    Friend WithEvents TopFoldersList As System.Windows.Forms.ListView
+    Friend WithEvents TopFolderPathColumn As System.Windows.Forms.ColumnHeader
+    Friend WithEvents TopFolderCountColumn As System.Windows.Forms.ColumnHeader
+    Friend WithEvents TopFolderChildrenColumn As System.Windows.Forms.ColumnHeader
+    Friend WithEvents TopFoldersMenu As System.Windows.Forms.ContextMenuStrip
+    Friend WithEvents ExcludeTopFolderMenuItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents ExcludeContentsTopFolderMenuItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents LimitDepthTopFolderMenuItem As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents IndexTabs As System.Windows.Forms.TabControl
     Friend WithEvents RootsTab As System.Windows.Forms.TabPage
     Friend WithEvents RulesTab As System.Windows.Forms.TabPage
