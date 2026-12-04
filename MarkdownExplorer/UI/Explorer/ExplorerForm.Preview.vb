@@ -1160,6 +1160,11 @@ Partial Class ExplorerForm
     ''' <summary>folder の監視を張る（フォルダを開くので、UI スレッドの外で）。張れなかったら記録して、そのフォルダには、もう張りに行かない。</summary>
     Private Async Sub StartPreviewWatching(folder As String)
         StopPreviewWatching()
+        ' 読み込みが返っていない（止まった）場所では張らない（フォルダを開く処理は取り消せないので、塞がれるスレッドを積み上げない。次の選択で張り直す。M3-00a）
+        If AppServices.PreviewReads.IsStalled(folder) Then
+            AppServices.Log.Write(LogLevel.Info, "プレビューの自動リロード: 場所が応答しないので、監視を張らない: " & folder)
+            Return
+        End If
         _previewWatchFolder = folder
         Dim version As Integer = _previewWatchVersion
         Dim watcher As IO.FileSystemWatcher

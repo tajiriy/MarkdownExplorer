@@ -183,6 +183,17 @@ Namespace FileSystem
             Return New GateResult(Of T)(GateOutcome.TimedOut, Nothing)
         End Function
 
+        ''' <summary>
+        ''' path の場所で、時間内に返らなかった読み込み（ふつう・長いもの）が、まだ返っていないか（M3-00a）。場所を開く処理（変更の監視を張るなど）を、
+        ''' 止まった場所で始めて、塞がれるスレッドを積み上げないように使う。場所が分からないパスは False。
+        ''' </summary>
+        Public Function IsStalled(path As String) As Boolean
+            Dim key As String = PlaceOf(path)
+            Dim place As Place = Nothing
+            If key Is Nothing OrElse Not _places.TryGetValue(key, place) Then Return False
+            Return IsRunning(place.Stalled) OrElse IsRunning(place.LongStalled)
+        End Function
+
         ''' <summary>止まった読み込みの印（task）が、まだ返っていないか。</summary>
         Private Shared Function IsRunning(ByRef stalled As Task) As Boolean
             Dim current As Task = Volatile.Read(Of Task)(stalled)

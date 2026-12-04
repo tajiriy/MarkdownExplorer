@@ -250,6 +250,35 @@ Public Class ReadGateTests
         End Using
     End Sub
 
+    ''' <summary>止まっているか（M3-00a）: ふつう・長い読み込みのどちらかが時間切れで返っていない間だけ True。返ったら False。別の場所は False。</summary>
+    <TestMethod>
+    Public Sub TellsWhetherPlaceIsStalled()
+        Dim gate As New ReadGate(ShortTimeout)
+        Assert.IsFalse(gate.IsStalled("\\nas\share\a.md"))
+        Assert.IsFalse(gate.IsStalled("a.md"))
+        Using release As New ManualResetEventSlim(False)
+            gate.RunAsync("\\nas\share\slow.png",
+                Function()
+                    release.Wait(TimeSpan.FromSeconds(10))
+                    Return 1
+                End Function).GetAwaiter().GetResult()
+            Assert.IsTrue(gate.IsStalled("\\NAS\share\docs"))
+            Assert.IsFalse(gate.IsStalled("\\nas\other\docs"))
+            release.Set()
+            Assert.IsTrue(SpinWait.SpinUntil(Function() Not gate.IsStalled("\\nas\share\docs"), TimeSpan.FromSeconds(5)))
+        End Using
+        Using release As New ManualResetEventSlim(False)
+            gate.RunLongAsync("D:\big.md",
+                Function()
+                    release.Wait(TimeSpan.FromSeconds(10))
+                    Return 1
+                End Function, ShortTimeout).GetAwaiter().GetResult()
+            Assert.IsTrue(gate.IsStalled("D:\docs"))
+            release.Set()
+            Assert.IsTrue(SpinWait.SpinUntil(Function() Not gate.IsStalled("D:\docs"), TimeSpan.FromSeconds(5)))
+        End Using
+    End Sub
+
     ''' <summary>場所が止まっている（ふつうの読み込みが返っていない）ときは、長い読み込みも読みに行かない（Busy）。</summary>
     <TestMethod>
     Public Sub LongReadsSkipStalledPlaces()

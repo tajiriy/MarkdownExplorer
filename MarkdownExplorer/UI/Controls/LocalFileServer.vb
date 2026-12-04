@@ -107,9 +107,20 @@ Friend NotInheritable Class LocalFileServer
             Dim result As GateResult(Of ServedFile)
             Try
                 Dim work As Func(Of ServedFile) = Function() ServedFileReader.Read(plan.Path, _entries, plan.MaxBytes, plan.AllowCloudDownload)
-                ' 表示中のファイル（PDF・画像）を、利用者が「表示する（ダウンロードされます）」で読むときは、5 秒で打ち切らず、同じ場所のほかの読み込みも
-                ' 塞がない（M2 のレビュー）。本文が参照する画像は、今までどおり関所の順番で読む
-                result = Await If(Not isFile AndAlso plan.AllowCloudDownload, _gate.RunLongAsync(path, work, ReadGate.LongReadTimeout), _gate.RunAsync(path, work))
+                If Not isFile AndAlso plan.AllowCloudDownload Then
+                    ' 表示中のファイル（PDF・画像）を、利用者が「表示する（ダウンロードされます）」で読むときは、5 秒で打ち切らず、同じ場所のほかの読み込みも
+                    ' 塞がない（M2 のレビュー）
+                    result = Await _gate.RunLongAsync(path, work, ReadGate.LongReadTimeout)
+                ElseIf plan.AllowCloudDownload Then
+                    ' 本文が参照する画像で、ダウンロードを許すもの（ビューワ）: まずダウンロードせずに関所の順番で読み、クラウドのみと分かったものだけを、
+                    ' 長い読み込みでダウンロードする（プレビューの順番を長く塞がない。M3-00a）
+                    result = Await _gate.RunAsync(path, Function() ServedFileReader.Read(plan.Path, _entries, plan.MaxBytes, allowCloudDownload:=False))
+                    If result.Outcome = GateOutcome.Completed AndAlso result.Value IsNot Nothing AndAlso result.Value.Kind = ServedFileKind.CloudOnly Then
+                        result = Await _gate.RunLongAsync(path, work, ReadGate.LongReadTimeout)
+                    End If
+                Else
+                    result = Await _gate.RunAsync(path, work)
+                End If
             Catch ex As Exception When LocationChecker.IsExpected(ex)
                 ' ファイルがない・アクセス拒否・切断など（想定内）
                 Respond(e, 404, "Not Found", "読めなかった（" & ex.GetType().Name & "）", path)

@@ -299,6 +299,10 @@ Public Class ViewerForm
             Select Case result.Outcome
                 Case GateOutcome.TimedOut
                     LoadFailed(version, path, reloading, "時間内に読めませんでした（ネットワークの場所が応答しない、ダウンロードに時間がかかっているなど）。F5 で読み直せます。", Nothing)
+                    ' 利用者が開いた文書は、場所が止まっていなくなったら、1 回だけ読み直す（M3-00a。その読み直しも時間切れなら、もう待たない）
+                    If Not reloading AndAlso Not String.Equals(path, _recoveredPath, StringComparison.OrdinalIgnoreCase) Then
+                        ReloadWhenPlaceRecovers(version, path, fragment)
+                    End If
                     Return
                 Case GateOutcome.Busy
                     LoadFailed(version, path, reloading, "確認中です（この場所への前の読み込みが、まだ終わっていません）。", ReloadFailureKind.Retry)
@@ -331,6 +335,8 @@ Public Class ViewerForm
             ClearReloadNotice()
             WatchDocument(path)
             _showingDocument = True
+            ' 出せたので、時間切れの後の読み直しの印を外す（次に時間切れになったら、また 1 回読み直す）
+            _recoveredPath = Nothing
             RefreshFind(reloading OrElse keepScroll)
         Catch ex As OperationCanceledException
             ' 別の文書を開いた・案内を出した（この読み込みの結果は出さない）
@@ -417,6 +423,37 @@ Public Class ViewerForm
         prefetch.ContinueWith(
             Sub(done) AppServices.Log.Write(LogLevel.Debug, "ビューワ: 使わなかった先の読み込みが失敗していた", done.Exception),
             Threading.CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted Or TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default)
+    End Sub
+
+    ''' <summary>時間切れの後に、場所が止まっていなくなるのを待つ間（確かめる間隔と、待つ上限）。</summary>
+    Private Shared ReadOnly RecoverCheckInterval As TimeSpan = TimeSpan.FromSeconds(2)
+    Private Shared ReadOnly RecoverWaitLimit As TimeSpan = TimeSpan.FromMinutes(5)
+
+    ''' <summary>時間切れの後に読み直した文書（その読み直しも時間切れなら、もう読み直さない。出せたら Nothing に戻す）。</summary>
+    Private _recoveredPath As String
+
+    ''' <summary>
+    ''' 利用者が開いた文書の読み込みが時間切れになったら、関所の場所が止まっていなくなる（時間切れの読み込みが返る。順番待ちの時間切れなら、すぐ）のを待ち、
+    ''' 同じ文書を出したままなら 1 回だけ読み直す（M3-00a。ダウンロードが 2 分を超えて終わったときなど）。見出しの位置（fragment）も引き継ぐ。別の文書を開いた・
+    ''' ほかの読み込みが始まった・閉じた・5 分たったら、やめる。
+    ''' </summary>
+    Private Async Sub ReloadWhenPlaceRecovers(version As Integer, path As String, fragment As String)
+        Try
+            Dim waited As TimeSpan = TimeSpan.Zero
+            Do
+                Await Task.Delay(RecoverCheckInterval)
+                waited += RecoverCheckInterval
+                If IsDisposed OrElse version <> _loadVersion Then Return
+                If Not AppServices.PreviewReads.IsStalled(path) Then Exit Do
+                If waited >= RecoverWaitLimit Then Return
+            Loop
+            AppServices.Log.Write(LogLevel.Info, "ビューワ: 時間切れの読み込みが返ったので、読み直す: " & path)
+            _recoveredPath = path
+            LoadDocument(path, keepScroll:=False, fragment:=fragment)
+        Catch ex As Exception
+            ' 想定外（記録する。Async Sub の外へ出さない）
+            AppServices.Log.Write(LogLevel.Error, "ビューワ: 時間切れの後の読み直しの途中で想定外のエラー", ex)
+        End Try
     End Sub
 
     ''' <summary>
@@ -1544,6 +1581,13 @@ Public Class ViewerForm
             Return
         End If
         StopWatchingDocument()
+        ' 読み込みが返っていない（止まった）場所では張らない（フォルダを開く処理は取り消せないので、塞がれるスレッドを積み上げない。M3-00a）。見ている文書も
+        ' 覚えないので、同じ文書でも、次に出したとき（F5 など）に張り直す
+        If AppServices.PreviewReads.IsStalled(folder) Then
+            AppServices.Log.Write(LogLevel.Info, "ビューワの自動リロード: 場所が応答しないので、監視を張らない: " & folder)
+            SetStatusLabel(AutoReloadLabel, "自動リロード: 無効（場所が応答しません）")
+            Return
+        End If
         SetWatchedDocument(path)
         _watchedFolder = folder
         Dim version As Integer = _watchVersion
