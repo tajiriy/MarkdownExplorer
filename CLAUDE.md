@@ -11,7 +11,7 @@ MarkdownExplorer は、快適なファイルエクスプローラと Markdown �
 - Markdown は選ぶだけでプレビューし、ダブルクリックで専用のビューワで読む。`.md` を関連付けて、単体の Markdown ビューワとしても使う
 - 個人用のツール。常駐しない、管理者権限は不要、外部と通信しない、zip 展開で配布する
 
-**現状（2026-12-04）:** M0（技術検証）、M1（索引・検索・クイックアクセス・設定画面〔索引〕・初回セットアップ）、M2（プレビューペイン・ビューワ・外部エディタ・単一インスタンスとコマンドライン・`.md` の関連付け）が終わり、それぞれマイルストーンのレビューを経て main にマージした。結果は `docs/05-roadmap.md` §1、Claude の判断は `docs/07-decision-log.md` §1、ユーザーに頼む実機での確認は同 §3、ユーザーの判断を待つ論点は同 §4。M3（`docs/06-tasks.md` §6。ブランチ `m3-finish`）を進めている。最初に §6.0（M2 のレビューからの申し送り）を片付ける。進み具合は 06 の「状態」列。
+**現状（2026-12-05）:** M0（技術検証）、M1（索引・検索・クイックアクセス・設定画面〔索引〕・初回セットアップ）、M2（プレビューペイン・ビューワ・外部エディタ・単一インスタンスとコマンドライン・`.md` の関連付け）、M3（本文検索・ファイル操作・OS 標準の右クリックメニュー・検索の拡張・設定画面の完成・設定とピンのエクスポート／インポート）が終わり、それぞれマイルストーンのレビューを経て main にマージした（v1.0 の範囲の実装がそろった）。結果は `docs/05-roadmap.md` §1、Claude の判断は `docs/07-decision-log.md` §1、ユーザーに頼む実機での確認は同 §3（06 の「状態」が「実機確認待ち」のタスク）、ユーザーの判断を待つ論点は同 §4。判断待ちのタスクは M3-47（最初のリリースのバージョン番号。07 §4 の 7）。v1.0 の前に決めるとよい論点は 07 §4 の 3（メモリの目標）・5・12 など。次のマイルストーン（M4。06 §7）は着手するときに分解するので、新しいブランチはユーザーの指示を待って作る。リリースは頼まれたときに `release.ps1` で作る。
 
 ## 仕様書（実装の前に必ず読む）
 
@@ -84,7 +84,7 @@ MarkdownExplorer は、快適なファイルエクスプローラと Markdown �
 |---|---|
 | `MarkdownExplorer.slnx` | ソリューション |
 | `MarkdownExplorer/` | 本体（WinForms / 旧形式 vbproj / net48）。エントリポイントは `My.MyApplication` → `App\HostForm`（常に非表示のメインフォーム。04 §10。起動の引数で `UI\Explorer\ExplorerForm` か `UI\Viewer\ViewerForm` を開く）。`App/`（起動・サービスの組み立て・WebView2 の共有の環境）、`UI/Explorer|Viewer|Settings|Controls/`、`Platform/`（P/Invoke・COM・OS の実装）、`Assets/web/`（WebView2 のページ・CSS・同梱の JS） |
-| `MarkdownExplorer.Core/` | UI に依存しないロジック（VB / netstandard2.0 / SDK 形式）。`Index/`（名前索引・スキャン・変更監視・索引のサービス）、`Search/`、`QuickAccess/`、`Rules/`（除外ルール）、`Settings/`、`FileSystem/`（列挙・場所の確かめ・読み込みの関所など）、`Storage/`、`Logging/`、`Documents/`（文字コード・Markdown の変換・サニタイズ・ページとのやり取り）、`Preview/`、`Viewer/`、`Startup/`（起動の引数・関連付け） |
+| `MarkdownExplorer.Core/` | UI に依存しないロジック（VB / netstandard2.0 / SDK 形式）。`Index/`（名前索引・スキャン・変更監視・索引のサービス）、`Search/`、`FullText/`（本文索引。SQLite FTS5・`fulltext.db`）、`QuickAccess/`、`Rules/`（除外ルール）、`Settings/`、`FileSystem/`（列挙・場所の確かめ・読み込みの関所など）、`Storage/`、`Logging/`、`Documents/`（文字コード・Markdown の変換・サニタイズ・ページとのやり取り）、`Preview/`、`Viewer/`、`Startup/`（起動の引数・関連付け） |
 | `MarkdownExplorer.Tests/` | Core の単体テスト・性能テスト（VB / net48。MSTest）。ソリューションに入っている |
 | `docs/` | 仕様書 |
 | `spikes/` | 技術検証のコード（M0 で作る）。本体のソリューションに含めず、`build.ps1` の対象外 |
@@ -93,7 +93,6 @@ MarkdownExplorer は、快適なファイルエクスプローラと Markdown �
 
 構成の決まり（04 §3）:
 
-- M3 で足すもの: Core の本文索引（`FullText/`。SQLite FTS5）
 - `MarkdownExplorer.Tests/` の名前と場所は、`build.ps1` が前提にしている
 - ファイル列挙や変更監視などの OS に依存する部分は、Core にインターフェイスを置き、実装は本体の `Platform/` に置く（テストでは偽物を差し込む）
 - COM interop は C# のライブラリに分けず、VB で `Platform/` に書く（05 §3 の Q7。技術検証 T5・T6）
@@ -132,7 +131,7 @@ MarkdownExplorer は、快適なファイルエクスプローラと Markdown �
 ## バージョンとリリース
 
 - セマンティックバージョニング。バージョンの正は `MarkdownExplorer/My Project/AssemblyInfo.vb`。`AssemblyVersion` と `AssemblyFileVersion` を同じ `X.Y.Z.0` にそろえる（`release.ps1` が確認する）。Core などのプロジェクトを足したら、そちらも同時に上げる。
-- 今の `1.0.0.0` はテンプレートの既定値。v1.0 は M1〜M3 の完了時なので、最初のリリースの前に `0.x.0.0` に下げる（番号はユーザーに確認する）。
+- 今の `1.0.0.0` はテンプレートの既定値。v1.0 は M1〜M3 の完了時なので、最初のリリースの前に `0.x.0.0` に下げる（番号はユーザーに確認する。選択肢と推奨〔`0.9.0`〕は 07 §4 の 7）。
 - リリースはユーザーに頼まれたときに作る。`release.ps1` が、Release のビルドと単体テスト → exe の確認（バージョン、64bit）→ zip 化 → push → タグ `vX.Y.Z` → `gh release create` を行う。手順を手で再現しない。
 
 ```powershell
