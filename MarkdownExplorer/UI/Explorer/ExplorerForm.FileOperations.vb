@@ -21,6 +21,9 @@ Partial Public Class ExplorerForm
             Case Keys.Shift Or Keys.Delete
                 ' 完全に削除（OS の確かめを出す。M3-13a）
                 Return Sub() DeleteSelection(toRecycleBin:=False)
+            Case Keys.Control Or Keys.C, Keys.Control Or Keys.X
+                ' コピー・切り取り（クリップボードに入れる。M3-14）
+                Return Sub() CopySelection(cut:=keyData = (Keys.Control Or Keys.X))
         End Select
         Return Nothing
     End Function
@@ -65,8 +68,7 @@ Partial Public Class ExplorerForm
             If IsDisposed Then Return
             Select Case result.Outcome
                 Case FileOperationOutcome.Completed
-                    MessageLabel.Text = If(paths.Count = 1, IO.Path.GetFileName(paths(0).TrimEnd("\"c)), paths.Count.ToString(Globalization.CultureInfo.CurrentCulture) & " 個の項目") &
-                                        If(toRecycleBin, " をごみ箱へ移しました", " を完全に削除しました")
+                    MessageLabel.Text = ItemsText(paths) & If(toRecycleBin, " をごみ箱へ移しました", " を完全に削除しました")
                 Case FileOperationOutcome.Canceled
                     MessageLabel.Text = "削除を取り消しました"
                 Case Else
@@ -86,6 +88,31 @@ Partial Public Class ExplorerForm
             _fileOperationRunning = False
         End Try
     End Sub
+
+    ''' <summary>選んだ項目をクリップボードに入れる（cut なら切り取り。貼り付けた側が移す。02 §5.4）。標準エクスプローラにも貼り付けられる。</summary>
+    Private Sub CopySelection(cut As Boolean)
+        If IsDisposed Then Return
+        Dim paths As List(Of String) = SelectedItemsForOperation()
+        If paths.Count = 0 Then Return
+        Try
+            FileClipboard.SetFiles(paths, cut)
+            MessageLabel.Text = ItemsText(paths) & If(cut, " を切り取りました", " をコピーしました")
+        Catch ex As Runtime.InteropServices.ExternalException
+            ' ほかのアプリがクリップボードを開いたまま（想定内）
+            AppServices.Log.Write(LogLevel.Warning, "ファイルをクリップボードに入れられなかった", ex)
+            MessageLabel.Text = If(cut, "切り取れませんでした", "コピーできませんでした") & "（ほかのアプリがクリップボードを使っています）"
+        End Try
+    End Sub
+
+    ''' <summary>ステータスバーに出す項目の呼び方（1 つなら名前、複数なら「n 個の項目」）。</summary>
+    Private Shared Function ItemsText(paths As List(Of String)) As String
+        If paths.Count = 1 Then
+            Dim trimmed As String = paths(0).TrimEnd("\"c)
+            Dim name As String = IO.Path.GetFileName(trimmed)
+            Return If(String.IsNullOrEmpty(name), paths(0), name)
+        End If
+        Return paths.Count.ToString("N0", Globalization.CultureInfo.CurrentCulture) & " 個の項目"
+    End Function
 
     ''' <summary>
     ''' ファイル操作の後に、表示を新しくする。フォルダ表示は、変更を監視していれば監視の知らせで直る（読み直すと、選択とステータスバーの知らせが消える）ので、

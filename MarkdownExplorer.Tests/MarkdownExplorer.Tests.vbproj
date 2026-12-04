@@ -33,4 +33,9 @@
     <ProjectReference Include="..\MarkdownExplorer\MarkdownExplorer.vbproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- クリップボードに入れる形（WinForms の DataObject）を確かめるため（M3-14） -->
+    <Reference Include="System.Windows.Forms" />
+  </ItemGroup>
+
 </Project>
