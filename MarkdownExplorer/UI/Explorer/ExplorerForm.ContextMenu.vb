@@ -394,8 +394,8 @@ Partial Public Class ExplorerForm
 
     ''' <summary>
     ''' 最初の右クリックは、シェル拡張の読み込みで 0.6〜0.8 秒かかる（2 回目からは 0.15〜0.2 秒。技術検証 T5 の M0-21、M3-24 で測った）。起動して最初に
-    ''' フォルダを出したら、少し待ってから、そのフォルダの最初のファイル（なければフォルダ自身）の右クリックメニューを、呼ぶたびに作る STA スレッドで作って
-    ''' 捨てる（UI スレッドで行うと、その間画面が止まるため）。失敗は記録するだけ。
+    ''' フォルダを出したら、少し待ってから、そのフォルダの最初のファイル（クラウドのみのものは除く。なければフォルダ自身）の右クリックメニューを、呼ぶたびに
+    ''' 作る STA スレッドで作って捨てる（UI スレッドで行うと、その間画面が止まるため）。失敗は記録するだけ。
     ''' </summary>
     Private Sub WarmUpContextMenu(contents As FolderContents)
         If contents Is Nothing OrElse String.IsNullOrEmpty(contents.Path) Then Return
@@ -413,7 +413,8 @@ Partial Public Class ExplorerForm
         Catch ex As ArgumentException
             Return
         End Try
-        Dim file As FileEntry = contents.Entries.FirstOrDefault(Function(entry) Not entry.IsDirectory)
+        ' 利用者の操作でないので、クラウドのみのファイルは使わない（シェル拡張が中身を読んでダウンロードさせないように。M3-54）
+        Dim file As FileEntry = contents.FirstLocalFile()
         Dim target As String = If(file Is Nothing, contents.Path, IO.Path.Combine(contents.Path, file.Name))
         If FolderPath.GetParent(target) Is Nothing Then Return
         Task.Delay(1000).ContinueWith(

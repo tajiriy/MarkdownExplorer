@@ -578,7 +578,7 @@ M3 の区切りのレビュー（06 §1.2。milestone-reviewer・spec-reviewer�
 | M3-51 | 使っている間に本文索引が壊れている（SQLITE_CORRUPT・SQLITE_NOTADB）と分かったら、その起動で 1 回だけ作り直す（milestone-reviewer・spec-reviewer の中。M3-02 に書いた経路がなかった） | テスト（確かめた: `FullTextReconcilerTests.RebuildsOnceWhenCorruptionIsReported`。壊れていた〔内側の例外でも〕ら 1 回だけ作り直し、使用中などでは作り直さない。突き合わせ・変更の当て・取り込み・検索・抜粋の失敗から知らせる。07 §1 #247） | M3-11 | 2026-12-05 |
 | M3-52 | Markdown の右クリックに「関連付けられたアプリで開く」を足す（milestone-reviewer の中。02 §5.3 にあるのに、OS のメニューの「開く」はビューワに回していて、既定のアプリで開く手段がなかった） | アプリで項目が出る（押すとユーザーのアプリが開くので、押す確認は 07 §3） | M3-26 | |
 | M3-53 | 正規表現の名前検索で、選択（`a\|b`）の枝ごとの文字列でも候補を絞る（milestone-reviewer の中。Release の `NameSearchMeetsTarget` が `re:report_(notes\|data)_\d+` で 71〜76 ms と目標の 70 ms を超え、`.\build.ps1 Release` と release.ps1 が通らない） | `.\build.ps1 Release` が通る（確かめた: `RegexSearchTests.ExtractsAlternativesFromBranches`、`PrefilterKeepsSameMatches` に選択のパターンを足した。Release で `re:report_(notes\|data)_\d+` は 44.5 ms、830 件すべて成功。07 §1 #248） | M3-34 | 2026-12-05 |
-| M3-54 | 右クリックメニューの空打ちで、クラウドのみのファイルを使わない（milestone-reviewer の軽微。利用者の操作でないのにシェル拡張がファイルを読むおそれ） | テスト | M3-24 | |
+| M3-54 | 右クリックメニューの空打ちで、クラウドのみのファイルを使わない（milestone-reviewer の軽微。利用者の操作でないのにシェル拡張がファイルを読むおそれ） | テスト（確かめた: `FolderContentsTests.FindsFirstLocalFile`。空打ちは、最初のクラウドのみでないファイル〔なければフォルダ自身〕を使う。07 §1 #249） | M3-24 | 2026-12-05 |
 | M3-55 | 書き出しの一時ファイルの名前を、利用者のファイルと重ならないものにする（milestone-reviewer の軽微。書き出し先に同じ名前の `.tmp` があると上書きして消していた） | テスト | M3-45 | |
 | M3-56 | OS 標準のメニューの項目（貼り付け・送るなど）を実行した後に、対象のフォルダを索引に反映する（milestone-reviewer の軽微。02 §5.4 の「操作の結果は索引に即時反映する」） | — | M3-23 | |
 | M3-57 | M3 の最後の状態で起動 → 検索可能を測り、05 §1 に M3 の性能の表を足す（spec-reviewer の中・milestone-reviewer の軽微。07 §4 の 3 の期限の目安） | 05 §1 に M3 の表がある | — | |

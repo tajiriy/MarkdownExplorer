@@ -18,6 +18,14 @@ Namespace FileSystem
         Public ReadOnly Property Entries As IReadOnlyList(Of FileEntry)
 
         ''' <summary>
+        ''' 最初の、クラウドのみでないファイル（なければ Nothing）。右クリックメニューの空打ち（M3-24）の対象に使う（利用者の操作でないので、シェル拡張が
+        ''' クラウドのみのファイルを読んでダウンロードさせないように。01 §7.2・04 §9。M3-54）。
+        ''' </summary>
+        Public Function FirstLocalFile() As FileEntry
+            Return Entries.FirstOrDefault(Function(entry) Not entry.IsDirectory AndAlso Not entry.IsCloudOnly)
+        End Function
+
+        ''' <summary>
         ''' path の中身を読んで並べる（M1-11）。UI スレッドから呼ばない（列挙は止まることがある）。
         ''' includeHidden が False なら、隠し・システムの項目を除く（標準エクスプローラの既定と同じ。切り替えは M1-21）。
         ''' 並び順は、フォルダが先で、名前の順（数字は数として比べる。<see cref="FolderSort"/>）。
