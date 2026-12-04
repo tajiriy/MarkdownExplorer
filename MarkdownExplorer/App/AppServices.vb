@@ -1,4 +1,5 @@
 ﻿Imports MarkdownExplorer.Core.FileSystem
+Imports MarkdownExplorer.Core.FullText
 Imports MarkdownExplorer.Core.Index
 Imports MarkdownExplorer.Core.Logging
 Imports MarkdownExplorer.Core.QuickAccess
@@ -145,6 +146,8 @@ Friend NotInheritable Class AppServices
                                                                (DateTime.UtcNow - processStart).TotalMilliseconds))
                     End If
                     WarmUpSearch(service)
+                    ' 名前索引を読み込んだら、本文索引のサービスを始める（変更の知らせを受けるのに、名前索引が要る。M3-02）
+                    StartFullText(service)
                 End Sub
             If deferLoading Then
                 _index = service
@@ -232,6 +235,61 @@ Friend NotInheritable Class AppServices
                 End Try
             End Sub)
     End Sub
+
+    Private Shared _fullText As FullTextService
+
+    ''' <summary>本文索引のサービス（始める前・始められなかったときは Nothing。M3-02）。</summary>
+    Friend Shared ReadOnly Property FullText As FullTextService
+        Get
+            Return Threading.Volatile.Read(_fullText)
+        End Get
+    End Property
+
+    ''' <summary>
+    ''' 本文索引のサービスを始める（02 §3.9、04 §6。M3-02）。名前索引を読み込んだ後に 1 回だけ呼ぶ。fulltext.db を UI スレッドの外で開き（壊れている・版が違う
+    ''' ときは作り直す）、開けない・作れないときは記録して、その起動では本文索引を使わない。取り込む対象は、当てるたびに今の設定（Markdown の拡張子）と
+    ''' ルート（本文索引が ON のもの）で決める。
+    ''' </summary>
+    Private Shared Sub StartFullText(service As IndexService)
+        If Threading.Interlocked.Exchange(_fullTextStarted, 1) <> 0 Then Return
+        Dim store As IndexStore = service.Store
+        If store Is Nothing Then Return
+        Dim path As String = _paths.FullTextDatabaseFile
+        Task.Run(
+            Sub()
+                Try
+                    IO.Directory.CreateDirectory(IO.Path.GetDirectoryName(path))
+                    Dim database As New FullTextDatabase(path)
+                    Dim result As FullTextOpenResult = database.OpenOrRecreate()
+                    Select Case result.Status
+                        Case FullTextOpenStatus.Created
+                            Log.Write(LogLevel.Info, "fulltext.db を作った: " & path)
+                        Case FullTextOpenStatus.Opened
+                            Log.Write(LogLevel.Info, "fulltext.db を開いた: " & path)
+                        Case FullTextOpenStatus.Recreated
+                            Log.Write(LogLevel.Warning, "fulltext.db を使えなかったので作り直した（" & result.Reason & "）: " & path)
+                    End Select
+                    Dim fullText As New FullTextService(database, store,
+                                                        Function() New FullTextTarget(Settings.General.MarkdownExtensions.ToArray(), service.GetFullTextRootIds()), Log)
+                    Threading.Volatile.Write(_fullText, fullText)
+                    ' 開いている間に終わり始めていたら、ここで止める（Shutdown は、まだ書いていない _fullText を止められないため）
+                    If Threading.Volatile.Read(_shuttingDown) <> 0 Then
+                        Dim late As FullTextService = Threading.Interlocked.Exchange(_fullText, Nothing)
+                        If late IsNot Nothing Then late.Dispose()
+                    End If
+                Catch ex As Exception When TypeOf ex Is Data.Common.DbException OrElse TypeOf ex Is IO.IOException OrElse
+                                           TypeOf ex Is UnauthorizedAccessException OrElse TypeOf ex Is NotSupportedException
+                    Log.Write(LogLevel.Error, "fulltext.db を開けなかった。この起動では本文索引を使わない: " & path, ex)
+                Catch ex As Exception
+                    Log.Write(LogLevel.Error, "本文索引のサービスを始める途中で想定外のエラー。この起動では本文索引を使わない: " & path, ex)
+                End Try
+            End Sub)
+    End Sub
+
+    Private Shared _fullTextStarted As Integer
+
+    ''' <summary>終わり始めた（<see cref="Shutdown"/> を呼んだ）。</summary>
+    Private Shared _shuttingDown As Integer
 
     ''' <summary>クイックアクセスのデータベースを開いた結果（<see cref="StartQuickAccess"/>。M1-73a）。</summary>
     Friend NotInheritable Class QuickAccessStartup
@@ -683,6 +741,16 @@ Friend NotInheritable Class AppServices
 
     ''' <summary>名前索引のサービスを止めてから、ログを書き終えて閉じる（スナップショットは、その前にホストが保存している）。</summary>
     Friend Shared Sub Shutdown()
+        Threading.Volatile.Write(_shuttingDown, 1)
+        ' 本文索引は、名前索引より先に止める（名前索引の変更の知らせを受けるのをやめる）
+        Dim fullText As FullTextService = Threading.Interlocked.Exchange(_fullText, Nothing)
+        If fullText IsNot Nothing Then
+            Try
+                fullText.Dispose()
+            Catch ex As Exception
+                Log.Write(LogLevel.Error, "本文索引のサービスを止める途中で想定外のエラー", ex)
+            End Try
+        End If
         Dim index As IndexService = Threading.Interlocked.Exchange(_index, Nothing)
         If index IsNot Nothing Then
             Try

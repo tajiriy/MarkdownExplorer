@@ -46,6 +46,12 @@ Namespace Index
             End Get
         End Property
 
+        ''' <summary>
+        ''' 項目を変えた（<see cref="Touch"/>）知らせ（本文索引が、変わった Markdown を取り込み直すのに使う。M3-02）。索引を書き換えるまとまりの中から
+        ''' 起きるので、受ける側はパスを覚えるだけにする（索引を読まない・I/O をしない）。パスは索引の表記。
+        ''' </summary>
+        Public Event Touched As Action(Of String)
+
         ''' <summary>path の項目を変えた（足した・消した・書き換えた）と記録する。スキャンをしていなければ、時刻を進めるだけ。</summary>
         Public Sub Touch(path As String)
             Dim key As String = KeyOf(path)
@@ -56,6 +62,7 @@ Namespace Index
                     Volatile.Write(_count, _touched.Count)
                 End If
             End SyncLock
+            If key IsNot Nothing Then RaiseEvent Touched(key)
         End Sub
 
         ''' <summary>スキャンを始める（記録をため始める）。今の時刻を返す。</summary>

@@ -272,6 +272,22 @@ Namespace Index
         End Function
 
         ''' <summary>
+        ''' 本文索引が ON の、有効なルートの、索引でのルートの番号（<see cref="NameIndex.GetRootId"/>。02 §2.2・§3.9。本文索引の取り込みの対象を決めるのに
+        ''' 使う。M3-02）。起動の途中（ルートを決める前）は空。どのスレッドから呼んでもよい（このサービスのロックを短く取るだけ。I/O はしない）。
+        ''' </summary>
+        Public Function GetFullTextRootIds() As HashSet(Of UShort)
+            Dim result As New HashSet(Of UShort)()
+            SyncLock _gate
+                If _layout Is Nothing Then Return result
+                For Each root As IndexRoot In _layout.Roots
+                    Dim rootId As UShort
+                    If root.Enabled AndAlso root.FullText AndAlso _rootIds.TryGetValue(_layout.PathOf(root), rootId) Then result.Add(rootId)
+                Next
+            End SyncLock
+            Return result
+        End Function
+
+        ''' <summary>
         ''' 未接続（フォルダがないときも）のルートの、索引でのルートの番号（<see cref="NameIndex.GetRootId"/>）。検索結果で、そのルートの項目をグレー表示する
         ''' （02 §2.7、M1-90）。起動の途中（ルートを決める前）は空。どのスレッドから呼んでもよい（索引〔IndexStore〕の読み取りのロックは取らず、
         ''' このサービスのロックを短く取るだけ。I/O はしない）。

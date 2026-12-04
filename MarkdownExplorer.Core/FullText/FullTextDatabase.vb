@@ -174,6 +174,15 @@ Namespace FullText
             End Try
         End Function
 
+        ''' <summary>
+        ''' パスの照合用のキー（<c>md_doc.path_key</c>）: 大文字小文字だけが違うパスを同じにする（Windows のパスと同じ。<see cref="String.ToUpperInvariant"/>。
+        ''' app.db の <see cref="QuickAccess.AppDatabase.PathKey"/> と同じ）。<c>\</c> と <c>]</c> は変わらないので、フォルダの配下の範囲もキーで引ける。
+        ''' </summary>
+        Public Shared Function PathKey(path As String) As String
+            If path Is Nothing Then Throw New ArgumentNullException(NameOf(path))
+            Return path.ToUpperInvariant()
+        End Function
+
         ''' <summary>スキーマの版（<c>PRAGMA user_version</c>）。</summary>
         Private Shared Function GetUserVersion(connection As SqliteConnection) As Integer
             Using command As SqliteCommand = connection.CreateCommand()
@@ -191,14 +200,15 @@ Namespace FullText
         End Sub
 
         ''' <summary>
-        ''' 今の版の表（04 §6）。<c>md_doc</c> は取り込んだ文書（パスは名前索引の表記。大きさと更新日時〔FILETIME〕は、取り込み直すかの判定に使う）、
-        ''' <c>md_fts</c> は全文索引（rowid は <c>md_doc.id</c>。title はファイル名と最初の見出し、body は NFKC 正規化だけをかけた本文。抜粋を作るので
-        ''' 本文を持つ表にする）。
+        ''' 今の版の表（04 §6）。<c>md_doc</c> は取り込んだ文書（<c>path</c> は名前索引の表記。<c>path_key</c> は照合用のキーで、大文字小文字だけが違う
+        ''' パスを同じにする〔<see cref="PathKey"/>〕。大きさと更新日時〔FILETIME〕は、取り込み直すかの判定に使う）、<c>md_fts</c> は全文索引（rowid は
+        ''' <c>md_doc.id</c>。title はファイル名と最初の見出し、body は NFKC 正規化だけをかけた本文。抜粋を作るので本文を持つ表にする）。
         ''' </summary>
         Private Shared ReadOnly SchemaStatements As String() = {
             "CREATE TABLE IF NOT EXISTS md_doc (
                 id          INTEGER PRIMARY KEY,
-                path        TEXT    NOT NULL UNIQUE,
+                path_key    TEXT    NOT NULL UNIQUE,
+                path        TEXT    NOT NULL,
                 size        INTEGER NOT NULL,
                 mtime       INTEGER NOT NULL,
                 encoding    TEXT,

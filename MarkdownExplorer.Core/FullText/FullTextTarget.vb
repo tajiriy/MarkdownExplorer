@@ -1,0 +1,62 @@
+﻿Imports MarkdownExplorer.Core.Index
+
+Namespace FullText
+
+    ''' <summary>
+    ''' 本文索引に取り込む文書かの判定（02 §3.9。M3-02）: Markdown の拡張子（02 §1）のファイルで、2MB 以下、本文索引が ON のルートの中、クラウドのみでない。
+    ''' 名前索引の項目の値（名前・属性・大きさ・ルートの番号）だけで決める（ファイルは読まない）。設定やルートが変わったら作り直す。どのスレッドから使ってもよい
+    ''' （作った後は変えない）。
+    ''' </summary>
+    Public NotInheritable Class FullTextTarget
+
+        ''' <summary>取り込む文書の大きさの上限（02 §3.9 の 2MB）。</summary>
+        Public Const MaxBytes As Long = 2L * 1024 * 1024
+
+        Private ReadOnly _extensions As HashSet(Of String)
+        Private ReadOnly _rootIds As HashSet(Of UShort)
+
+        ''' <param name="markdownExtensions">Markdown の拡張子（「.md」の形。大文字小文字は区別しない）。</param>
+        ''' <param name="rootIds">本文索引が ON のルートの、名前索引でのルートの番号（<see cref="IndexService.GetFullTextRootIds"/>）。</param>
+        Public Sub New(markdownExtensions As IEnumerable(Of String), rootIds As IEnumerable(Of UShort))
+            If markdownExtensions Is Nothing Then Throw New ArgumentNullException(NameOf(markdownExtensions))
+            If rootIds Is Nothing Then Throw New ArgumentNullException(NameOf(rootIds))
+            _extensions = New HashSet(Of String)(markdownExtensions.Where(Function(extension) Not String.IsNullOrEmpty(extension)), StringComparer.OrdinalIgnoreCase)
+            _rootIds = New HashSet(Of UShort)(rootIds)
+        End Sub
+
+        ''' <summary>本文索引が ON のルートがあるか（なければ、何も取り込まない）。</summary>
+        Public ReadOnly Property HasRoots As Boolean
+            Get
+                Return _rootIds.Count > 0
+            End Get
+        End Property
+
+        ''' <summary>name が Markdown の拡張子か（名前だけで決める）。</summary>
+        Public Function IsMarkdownName(name As String) As Boolean
+            If String.IsNullOrEmpty(name) Then Return False
+            Dim dot As Integer = name.LastIndexOf("."c)
+            Return dot >= 0 AndAlso _extensions.Contains(name.Substring(dot))
+        End Function
+
+        ''' <summary>rootId のルートの本文索引が ON か。</summary>
+        Public Function IncludesRoot(rootId As UShort) As Boolean
+            Return _rootIds.Contains(rootId)
+        End Function
+
+        ''' <summary>
+        ''' 名前索引の項目を取り込むか（クラウドのみかは見ない。<see cref="Includes"/> の前段）: ファイルで、Markdown の拡張子、2MB 以下、本文索引が ON のルートの中。
+        ''' </summary>
+        Public Function IncludesIgnoringCloud(name As String, flags As EntryFlags, size As Long, rootId As UShort) As Boolean
+            If (flags And (EntryFlags.Directory Or EntryFlags.Deleted)) <> 0 Then Return False
+            If size > MaxBytes OrElse Not IncludesRoot(rootId) Then Return False
+            Return IsMarkdownName(name)
+        End Function
+
+        ''' <summary>名前索引の項目を取り込むか（<see cref="IncludesIgnoringCloud"/> に加えて、クラウドのみでない。勝手にダウンロードさせない。04 §9）。</summary>
+        Public Function Includes(name As String, flags As EntryFlags, size As Long, rootId As UShort) As Boolean
+            Return (flags And EntryFlags.CloudOnly) = 0 AndAlso IncludesIgnoringCloud(name, flags, size, rootId)
+        End Function
+
+    End Class
+
+End Namespace

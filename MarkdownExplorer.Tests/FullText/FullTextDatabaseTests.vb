@@ -49,13 +49,13 @@ Public Class FullTextDatabaseTests
         Using connection As SqliteConnection = database.OpenConnection()
             Assert.AreEqual("wal", CStr(Scalar(connection, "PRAGMA journal_mode;")))
             Assert.AreEqual(CLng(FullTextDatabase.SchemaVersion), CLng(Scalar(connection, "PRAGMA user_version;")))
-            Execute(connection, "INSERT INTO md_doc (id, path, size, mtime, encoding, indexed_at) VALUES (1, 'D:\docs\仕様.md', 10, 0, 'UTF-8', 0);")
+            Execute(connection, "INSERT INTO md_doc (id, path_key, path, size, mtime, encoding, indexed_at) VALUES (1, 'D:\DOCS\仕様.MD', 'D:\docs\仕様.md', 10, 0, 'UTF-8', 0);")
             Execute(connection, "INSERT INTO md_fts (rowid, title, body) VALUES (1, '仕様.md 仕様書', '検索の仕様書を書く。Markdown のプレビュー。');")
             Assert.AreEqual(1L, CLng(Scalar(connection, "SELECT count(*) FROM md_fts WHERE md_fts MATCH '仕様書';")), "日本語の 3 文字の語")
             Assert.AreEqual(1L, CLng(Scalar(connection, "SELECT count(*) FROM md_fts WHERE md_fts MATCH 'markdown';")), "英字は大文字小文字を区別しない")
             Assert.AreEqual(0L, CLng(Scalar(connection, "SELECT count(*) FROM md_fts WHERE md_fts MATCH 'ないもの';")))
-            Assert.ThrowsExactly(Of SqliteException)(Sub() Execute(connection, "INSERT INTO md_doc (path, size, mtime, indexed_at) VALUES ('D:\docs\仕様.md', 1, 0, 0);"),
-                                                     "同じパスは 1 行")
+            Assert.ThrowsExactly(Of SqliteException)(Sub() Execute(connection, "INSERT INTO md_doc (path_key, path, size, mtime, indexed_at) VALUES ('D:\DOCS\仕様.MD', 'd:\Docs\仕様.md', 1, 0, 0);"),
+                                                     "大文字小文字だけが違うパスは同じ行（照合用のキー）")
         End Using
         database.Initialize()
         Dim reopened As FullTextOpenResult = New FullTextDatabase(DatabasePath()).OpenOrRecreate()
@@ -89,7 +89,7 @@ Public Class FullTextDatabaseTests
             Dim database As New FullTextDatabase(DatabasePath())
             database.OpenOrRecreate()
             Using connection As SqliteConnection = database.OpenConnection()
-                Execute(connection, "INSERT INTO md_doc (path, size, mtime, indexed_at) VALUES ('D:\a.md', 1, 0, 0);")
+                Execute(connection, "INSERT INTO md_doc (path_key, path, size, mtime, indexed_at) VALUES ('D:\A.MD', 'D:\a.md', 1, 0, 0);")
                 Execute(connection, "PRAGMA user_version = " & version.ToString(Globalization.CultureInfo.InvariantCulture) & ";")
             End Using
             Dim result As FullTextOpenResult = database.OpenOrRecreate()
@@ -146,7 +146,7 @@ Public Class FullTextDatabaseTests
         Dim database As New FullTextDatabase(DatabasePath())
         database.OpenOrRecreate()
         Using connection As SqliteConnection = database.OpenConnection()
-            Execute(connection, "INSERT INTO md_doc (path, size, mtime, indexed_at) VALUES ('D:\a.md', 1, 0, 0);")
+            Execute(connection, "INSERT INTO md_doc (path_key, path, size, mtime, indexed_at) VALUES ('D:\A.MD', 'D:\a.md', 1, 0, 0);")
             Execute(connection, "PRAGMA wal_checkpoint(TRUNCATE);")
         End Using
         Using lockHolder As New IO.FileStream(DatabasePath(), IO.FileMode.Open, IO.FileAccess.ReadWrite, IO.FileShare.None)
