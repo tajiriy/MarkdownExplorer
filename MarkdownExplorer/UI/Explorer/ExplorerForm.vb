@@ -133,8 +133,9 @@ Public Class ExplorerForm
         StartIndexStatus()
         StartSearch()
         LoadFolder(If(InitialFolder, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)), -1, If(InitialFolder Is Nothing, Nothing, InitialSelection), usage:=InitialSource)
-        ' 開いたときのフォーカス（02 §3.1）。検索ボックスなら、フォーカスが来たときに候補を出す（SearchBox_Enter）。フォルダは読み込んだ後も、Esc で見られる
+        ' 開いたときのフォーカス（02 §3.1）。検索ボックスなら候補を出す（フォーカスしただけでは出さないので、ここで出す。M4-01）。フォルダは読み込んだ後も、Esc で見られる
         ActiveControl = If(FocusSearchOnStart, DirectCast(SearchBox, Control), ItemList)
+        If FocusSearchOnStart Then ShowCandidates()
         ' Markdown から起動して名前索引の読み込みを遅らせていたら、ここで始める（索引の知らせを受ける用意をした後。04 §10、M2-57）
         AppServices.EnsureIndexStarted()
     End Sub

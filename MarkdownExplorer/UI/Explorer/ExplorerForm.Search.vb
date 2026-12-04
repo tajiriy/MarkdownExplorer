@@ -412,13 +412,18 @@ Partial Public Class ExplorerForm
         Dim text As String = SearchBox.Text
         _searchWaitingForIndex = False
         If String.IsNullOrWhiteSpace(text) Then
-            ' クエリを消した。候補表示にする（02 §3.1 の表。検索の知らせも消す）
+            ' クエリを消した。検索結果ならフォルダ表示に戻る（フォーカスは検索ボックスのまま）。候補表示なら作り直す（F5 など）。フォルダ表示なら何もしない
+            ' （↓ で作っている途中の候補は、そのまま出す）（02 §3.1 の表、M4-01。検索の知らせも消す）
             CancelSearches()
             _searchWaitingForFullText = False
             _searchPending = False
             _openWhenReady = False
             If _showingSearchMessage Then ShowSearchMessage("")
-            ShowCandidates()
+            If _showingCandidates Then
+                ShowCandidates(SelectedResultPath())
+            ElseIf IsShowingResults Then
+                LeaveCandidatesToFolder()
+            End If
             Return
         End If
         ' 入力が始まったら、作っている途中の候補は出さない
@@ -805,8 +810,15 @@ Partial Public Class ExplorerForm
         If SearchBox.Focused Then
             Select Case keyData
                 Case Keys.Up, Keys.Down
+                    If NativeMethods.IsComposing(SearchBox.Handle) Then Return False
+                    If Not IsShowingResults Then
+                        ' フォルダ表示: 空の検索ボックスの ↓ で候補表示にする（フォーカスしただけでは出さない。02 §3.1 の表、M4-01）
+                        If keyData <> Keys.Down OrElse Not String.IsNullOrWhiteSpace(SearchBox.Text) Then Return False
+                        _openWhenReady = False
+                        ShowCandidates()
+                        Return True
+                    End If
                     ' 一覧の選択を動かす（フォーカスは検索ボックスのまま。続けて入力できる）
-                    If Not IsShowingResults OrElse NativeMethods.IsComposing(SearchBox.Handle) Then Return False
                     _openWhenReady = False
                     MoveResultSelection(If(keyData = Keys.Up, -1, 1))
                     Return True
@@ -893,8 +905,8 @@ Partial Public Class ExplorerForm
     End Sub
 
     ''' <summary>
-    ''' 検索ボックスの Esc（02 §3.1 の表）。検索結果ならクエリを消して候補表示に、候補表示（とフォルダ表示）ならクエリを消してフォルダ表示に戻り、
-    ''' 一覧へフォーカスを移す。
+    ''' 検索ボックスの Esc（02 §3.1 の表）。検索結果ならクエリを消してフォルダ表示に戻る（フォーカスは検索ボックスのまま。M4-01）。候補表示（とフォルダ表示）なら
+    ''' クエリを消してフォルダ表示に戻り、一覧へフォーカスを移す。
     ''' </summary>
     Private Sub EscapeFromSearchBox()
         _openWhenReady = False
@@ -1373,13 +1385,6 @@ Partial Public Class ExplorerForm
         Finally
             e.Graphics.Restore(state)
         End Try
-    End Sub
-
-    ''' <summary>
-    ''' 検索ボックスにフォーカスが来た（02 §3.1 の表）。クエリが空で、検索結果・候補を出していなければ、候補表示にする。
-    ''' </summary>
-    Private Sub SearchBox_Enter(sender As Object, e As EventArgs) Handles SearchBox.Enter
-        If String.IsNullOrWhiteSpace(SearchBox.Text) AndAlso Not IsShowingResults Then ShowCandidates()
     End Sub
 
     ''' <summary>検索ボックス・一覧からフォーカスが離れた。候補表示のまま、ほかの所（サイドバー・アドレスバーなど）を操作したら、フォルダ表示に戻る（02 §3.1 の表）。</summary>
