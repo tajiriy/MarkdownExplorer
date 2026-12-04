@@ -516,6 +516,34 @@ Partial Public Class ExplorerForm
         End Try
     End Sub
 
+    ''' <summary>
+    ''' 選んでいる項目を、標準エクスプローラで開く（Shift+Enter。ファイルは親を開いて選んだ状態で、フォルダを 1 つだけ選んでいればそのフォルダを開く。
+    ''' 02 §5.4・04 §9。M3-20）。対象は一覧で選んでいる項目（フォルダ表示で何も選んでいなければ表示中のフォルダ）。親の違う項目は、親ごとに 1 つの窓で
+    ''' 開く（<see cref="ExplorerReveal.MaxWindows"/> か所まで）。シェルの呼び出しは UI スレッドの外で行う。
+    ''' </summary>
+    Private Async Sub RevealSelectionInExplorer()
+        If IsDisposed Then Return
+        Dim targets As List(Of RevealTarget) = ExplorerReveal.Plan(SelectedItemsForPin())
+        If targets.Count = 0 Then Return
+        If targets.Count > ExplorerReveal.MaxWindows Then
+            MessageLabel.Text = "開くフォルダが多すぎます（" & ExplorerReveal.MaxWindows.ToString(Globalization.CultureInfo.InvariantCulture) & " か所まで）"
+            Return
+        End If
+        For Each target As RevealTarget In targets
+            ' 窓を順に開く間に閉じられたら、残りは開かない
+            If IsDisposed Then Return
+            Try
+                Await ShellReveal.OpenAsync(target, Handle)
+            Catch ex As Exception
+                ' 見つからない・つながらない・長すぎるパス・シェルの名前空間が対応しないなど（HRESULT によって例外の型が変わるので、すべて受ける。
+                ' Async Sub の外へ出さない）
+                AppServices.Log.Write(LogLevel.Warning, "標準エクスプローラで開けなかった: " & target.Folder, ex)
+                If Not IsDisposed Then MessageLabel.Text = "標準エクスプローラで開けませんでした（" & ex.Message & "）"
+                Return
+            End Try
+        Next
+    End Sub
+
     ''' <summary>ステータスバーに出す項目の呼び方（1 つなら名前、複数なら「n 個の項目」）。</summary>
     Private Shared Function ItemsText(paths As List(Of String)) As String
         If paths.Count = 1 Then

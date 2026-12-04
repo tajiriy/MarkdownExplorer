@@ -764,6 +764,11 @@ Partial Public Class ExplorerForm
                     If NativeMethods.IsComposing(SearchBox.Handle) Then Return False
                     OpenFromSearchBox(location:=keyData <> Keys.Enter)
                     Return True
+                Case Keys.Shift Or Keys.Enter
+                    ' 選んでいる結果を、標準エクスプローラで開く（03 §5 の「開く操作」は検索ボックスでも効く。M3-20）
+                    If NativeMethods.IsComposing(SearchBox.Handle) OrElse Not IsShowingResults Then Return False
+                    RevealSelectionInExplorer()
+                    Return True
                 Case Keys.Tab
                     ' 一覧へフォーカスを移す（ファイル操作・複数選択のため。表示はそのまま）。変換中の Tab は IME に任せる
                     If NativeMethods.IsComposing(SearchBox.Handle) Then Return False
@@ -785,6 +790,11 @@ Partial Public Class ExplorerForm
                 ' フォルダ表示の Ctrl+Enter: 選んでいるフォルダを新しいウィンドウで開く（標準エクスプローラと同じ。M1-98）。Markdown は新しいビューワで開く（M3-00h）
                 OpenFocusedItemInNewWindow()
             End If
+            Return True
+        End If
+        If ItemList.Focused AndAlso keyData = (Keys.Shift Or Keys.Enter) Then
+            ' 標準エクスプローラで開く（ファイルは選んだ状態で。03 §5.1。M3-20）
+            RevealSelectionInExplorer()
             Return True
         End If
         If ItemList.Focused AndAlso keyData = Keys.Escape AndAlso IsShowingResults Then
