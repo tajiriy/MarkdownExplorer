@@ -302,7 +302,7 @@ Partial Public Class ExplorerForm
         Try
             started = _snippetRunner.Start(
                 Function(token)
-                    Using connection As SqliteConnection = database.OpenConnection()
+                    Using connection As SqliteConnection = database.OpenReadConnection()
                         Return FullTextSnippets.Create(connection, query, ids, token)
                     End Using
                 End Function)

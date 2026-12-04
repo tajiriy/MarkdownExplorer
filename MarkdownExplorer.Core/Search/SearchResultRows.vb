@@ -251,10 +251,10 @@ Namespace Search
             Return rows
         End Function
 
-        '''
+        ''' <summary>
         ''' 索引の項目 entry の行（名前・場所・属性・大きさ・更新日時は索引のもの。強調なし）。読み取りのロックの中で呼ぶ。unavailableRoots のルートの項目は
         ''' <see cref="SearchRowStatus.RootUnavailable"/>。候補表示と本文検索の結果（M3-08）で使う。
-        '''
+        ''' </summary>
         Friend Shared Function ForEntry(index As NameIndex, entry As Integer, unavailableRoots As ICollection(Of UShort)) As SearchResultRow
             Dim fullPath As String = index.GetFullPath(entry)
             Dim name As String = Nothing

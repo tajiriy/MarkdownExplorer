@@ -247,10 +247,10 @@ Friend NotInheritable Class AppServices
 
     Private Shared _fullTextFailed As Integer
 
-    '''
+    ''' <summary>
     ''' 本文索引のサービスを始めた・始められなかった・取り込みの進み具合が変わったかもしれない（作業のスレッドで起きる。ウィンドウは UI スレッドへ移して、
     ''' ステータスバーの進捗と、本文検索の「作成中」の知らせを直す。M3-08）。
-    '''
+    ''' </summary>
     Friend Shared Event FullTextProgressChanged As EventHandler
 
     Private Shared Sub OnFullTextProgressChanged(sender As Object, e As EventArgs)

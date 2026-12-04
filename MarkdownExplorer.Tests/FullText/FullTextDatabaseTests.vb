@@ -170,4 +170,23 @@ Public Class FullTextDatabaseTests
         Assert.ThrowsExactly(Of ArgumentException)(Function() New FullTextDatabase(""))
     End Sub
 
+    ''' <summary>
+    ''' 検索で読むための接続（M3-10）: メモリマップで読み、閉じると使い回す。書く接続で書いた内容が見え、手放せば（作り直しの前など）ファイルを消せる。
+    ''' </summary>
+    <TestMethod>
+    Public Sub OpensPooledReadConnectionsWithMemoryMap()
+        Dim database As New FullTextDatabase(IO.Path.Combine(_folder, "fulltext.db"))
+        database.OpenOrRecreate()
+        Using writer As SqliteConnection = database.OpenConnection()
+            FullTextIngester.Write(writer, {New FullTextContent("D:\a.md", 1, 1, "UTF-8", "a.md", "本文")}, Nothing, 0)
+        End Using
+        Using reader As SqliteConnection = database.OpenReadConnection()
+            Assert.IsTrue(Convert.ToInt64(Scalar(reader, "PRAGMA mmap_size;"), Globalization.CultureInfo.InvariantCulture) > 0, "メモリマップで読む")
+            Assert.AreEqual(1L, Convert.ToInt64(Scalar(reader, "SELECT count(*) FROM md_doc;"), Globalization.CultureInfo.InvariantCulture))
+        End Using
+        database.ReleaseReadConnections()
+        database.DeleteFiles()
+        Assert.IsFalse(IO.File.Exists(database.Path), "使い回していた接続を手放したので消せる")
+    End Sub
+
 End Class

@@ -1138,10 +1138,10 @@ Partial Class ExplorerForm
     Private _previewBodyVersion As Integer
     Private _previewBodyScroll As Boolean
 
-    '''
+    ''' <summary>
     ''' プレビューに出した Markdown が、本文検索の結果の行（選んでいる行）なら、語の強調のために本文の文字を頼む（届いたら照合して強調する）。
     ''' そうでなければ、強調しない。
-    '''
+    ''' </summary>
     Private Sub RequestPreviewHighlight(path As String, version As Integer, scroll As Boolean)
         _previewBodyTerms = Nothing
         If _previewPage Is Nothing OrElse Not IsShowingResults OrElse _showingCandidates OrElse _shownFullTextQuery Is Nothing OrElse ItemList.SelectedIndices.Count <> 1 Then Return
@@ -1167,10 +1167,10 @@ Partial Class ExplorerForm
         End Try
     End Sub
 
-    '''
+    ''' <summary>
     ''' 本文の文字で、本文検索の語の一致を UI スレッドの外で集めてまとめ、プレビューで強調する（一致がなければ、知らせずに先頭のまま。02 §3.9）。
     ''' 待っている間に別の項目を出したら、強調しない。
-    '''
+    ''' </summary>
     Private Async Sub OnPreviewFindText(text As PageFindText)
         Try
             Dim terms As String() = _previewBodyTerms

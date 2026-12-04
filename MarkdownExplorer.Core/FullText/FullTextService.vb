@@ -143,10 +143,10 @@ Namespace FullText
         ''' <summary>待ち行列が空になってから処理した文書の数（取り込んだ・消した・読めなかったもの。待ち行列が空になったら 0 に戻す）。</summary>
         Private _processed As Integer
 
-        '''
+        ''' <summary>
         ''' 取り込みの進み具合（02 §3.9 の「本文索引を作成中（n／m 件）」。M3-08）。m は待ち行列が空になってから積んだ件数（処理した数 + 残り）、n は処理した件数
         ''' （取り込まなかったもの〔2MB を超える・クラウドのみ・読めない〕も数える）。待ち行列が空なら (0, 0)。どのスレッドから呼んでもよい。
-        '''
+        ''' </summary>
         Public Function GetProgress() As FullTextProgress
             ' 待ち行列から出して処理している最中のまとまりも、残りに数える（最後のまとまりを処理し終えるまで、終わったことにしない）
             Dim remaining As Integer = Ingests.Count + Volatile.Read(_inFlight)
@@ -452,6 +452,8 @@ Namespace FullText
             If Not _worker.Wait(TimeSpan.FromSeconds(5)) Then _log.Write(LogLevel.Warning, "本文索引の作業のスレッドが 5 秒で止まらなかった")
             _cancel.Dispose()
             _signal.Dispose()
+            ' 検索で使い回していた読む接続を閉じる（ファイルを開いたままにしない）
+            _database.ReleaseReadConnections()
         End Sub
 
     End Class

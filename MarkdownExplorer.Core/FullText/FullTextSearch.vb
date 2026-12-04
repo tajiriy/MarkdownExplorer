@@ -75,7 +75,8 @@ Namespace FullText
             If store Is Nothing Then Throw New ArgumentNullException(NameOf(store))
             If request Is Nothing Then Throw New ArgumentNullException(NameOf(request))
             Dim hits As List(Of FullTextHit)
-            Using connection As SqliteConnection = database.OpenConnection()
+            ' 読むための接続を使い回す（メモリマップで、全件の照合が速い。M3-10）
+            Using connection As SqliteConnection = database.OpenReadConnection()
                 hits = FullTextSearcher.Search(connection, request.Query, request.Scope, cancellation)
             End Using
             cancellation.ThrowIfCancellationRequested()

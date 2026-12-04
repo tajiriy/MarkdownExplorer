@@ -44,6 +44,15 @@ Namespace FullText
 
         Private ReadOnly _connectionString As String
 
+        ''' <summary>検索で読むための接続の文字列（プールして使い回す。<see cref="OpenReadConnection"/>）。</summary>
+        Private ReadOnly _readConnectionString As String
+
+        ''' <summary>
+        ''' 検索で読む接続のメモリマップの大きさ（バイト）。本文を全件の照合で読むとき（1〜2 文字の語の <c>LIKE</c>）、ページの写しをせずに OS のキャッシュを直接読むので、
+        ''' 1 万件（本文 80MB）で約 4 倍速くなる（M3-10。接続を使い回すときに効く）。64bit の仮想アドレスを使うだけで、その分のメモリを取るわけではない。
+        ''' </summary>
+        Public Const ReadMapSize As Long = 512L * 1024 * 1024
+
         ''' <param name="path">fulltext.db のパス（<see cref="Storage.AppDataPaths.FullTextDatabaseFile"/>）。</param>
         Public Sub New(path As String)
             If String.IsNullOrEmpty(path) Then Throw New ArgumentException("パスが空です。", NameOf(path))
@@ -52,6 +61,11 @@ Namespace FullText
                 .DataSource = path,
                 .Mode = SqliteOpenMode.ReadWriteCreate,
                 .Pooling = False
+            }.ToString()
+            _readConnectionString = New SqliteConnectionStringBuilder With {
+                .DataSource = path,
+                .Mode = SqliteOpenMode.ReadWrite,
+                .Pooling = True
             }.ToString()
         End Sub
 
@@ -134,6 +148,8 @@ Namespace FullText
         ''' 古い WAL が新しいファイルに読まれないように）。接続はすべて閉じておくこと。
         ''' </summary>
         Public Sub DeleteFiles()
+            ' 使い回している読む接続がファイルを開いたままにしないよう、先に閉じる
+            ReleaseReadConnections()
             For Each journal As String In {"-wal", "-shm"}
                 If IO.File.Exists(Path & journal) Then IO.File.Delete(Path & journal)
             Next
@@ -173,6 +189,30 @@ Namespace FullText
                 Throw
             End Try
         End Function
+
+        ''' <summary>
+        ''' 検索で読むための接続を開く（本文検索・抜粋。M3-10）。閉じると使い回すためにプールへ戻し、メモリマップ（<see cref="ReadMapSize"/>）で読む。書き込みには
+        ''' 使わない（書くのは <see cref="OpenConnection"/>）。ファイルを作らないので、<see cref="OpenOrRecreate"/> の後に使う。ファイルを消す・作り直す前、終わるときは
+        ''' <see cref="ReleaseReadConnections"/> で手放す（使っている最中の接続は閉じられないので、検索と抜粋の作成を止めてから）。
+        ''' </summary>
+        Public Function OpenReadConnection() As SqliteConnection
+            Dim connection As New SqliteConnection(_readConnectionString)
+            Try
+                connection.Open()
+                Execute(connection, "PRAGMA mmap_size = " & ReadMapSize.ToString(Globalization.CultureInfo.InvariantCulture) & ";")
+                Return connection
+            Catch
+                connection.Dispose()
+                Throw
+            End Try
+        End Function
+
+        ''' <summary>プールに戻した読むための接続を閉じる（ファイルを開いたままにしない）。</summary>
+        Public Sub ReleaseReadConnections()
+            Using connection As New SqliteConnection(_readConnectionString)
+                SqliteConnection.ClearPool(connection)
+            End Using
+        End Sub
 
         ''' <summary>
         ''' パスの照合用のキー（<c>md_doc.path_key</c>）: 大文字小文字だけが違うパスを同じにする（Windows のパスと同じ。<see cref="String.ToUpperInvariant"/>。

@@ -27,6 +27,8 @@ Public Class FullTextSearchTests
 
     <TestCleanup>
     Public Sub DeleteFolder()
+        ' 検索で使い回した読む接続を閉じてから消す（開いたままだと消せない）
+        _database.ReleaseReadConnections()
         If IO.Directory.Exists(_folder) Then IO.Directory.Delete(_folder, True)
     End Sub
 
