@@ -100,6 +100,7 @@
     <Compile Include="Platform\NetworkDriveNotation.vb" />
     <Compile Include="Platform\ShellIcons.vb" />
     <Compile Include="Platform\ShellItemIds.vb" />
+    <Compile Include="Platform\ShellContextMenu.vb" />
     <Compile Include="Platform\ShellFileOperation.vb" />
     <Compile Include="Platform\ShellLauncher.vb" />
     <Compile Include="Platform\ShellLinkResolver.vb" />
@@ -120,6 +121,9 @@
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="UI\Explorer\ExplorerForm.Preview.vb">
+      <DependentUpon>ExplorerForm.vb</DependentUpon>
+    </Compile>
+    <Compile Include="UI\Explorer\ExplorerForm.ContextMenu.vb">
       <DependentUpon>ExplorerForm.vb</DependentUpon>
     </Compile>
     <Compile Include="UI\Explorer\ExplorerForm.FileOperations.vb">

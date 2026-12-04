@@ -470,6 +470,8 @@ Public Class ExplorerForm
             Dim leavingView As SearchView = If(Not refresh AndAlso Not keepResults, CaptureSearchView(), Nothing)
             ShowContents(contents, updateList:=Not keepResults, keepMessage:=refresh AndAlso samePath)
             If Not samePath Then _folderShownVersion += 1
+            ' 最初の右クリックを速くするため、起動後に 1 回だけ、右クリックメニューを裏で作っておく（M3-24）
+            WarmUpContextMenu(contents)
             UpdateHistory(path, historyIndex, leavingName, leavingView, keepResults)
             ' 利用として数える（移った操作の種類による。02 §4.3、M1-91）
             If Not refresh Then NoteNavigation(path, usage)
@@ -1054,8 +1056,9 @@ Public Class ExplorerForm
             _folderRefreshPending = True
             Return
         End If
-        ' 一覧の上で名前を編集している間は読み直さない（読み直すと編集が消える。終わってから読み直す。M3-16）
-        If IsRenaming() Then
+        ' 一覧の上で名前を編集している間・右クリックメニューを出している間は読み直さない（読み直すと編集が消える・メニューの項目と選択がずれる。終わってから
+        ' 読み直す。M3-16・M3-24）
+        If IsRenaming() OrElse _showingContextMenu Then
             WatchRefreshTimer.Start()
             Return
         End If
@@ -1614,6 +1617,11 @@ Public Class ExplorerForm
     ''' </summary>
     Private Sub ItemList_ItemActivate(sender As Object, e As EventArgs) Handles ItemList.ItemActivate
         If ModifierKeys <> Keys.None Then Return
+        OpenFocusedSelection()
+    End Sub
+
+    ''' <summary>フォーカスのある項目（選ばれているもの）を開く（Enter・ダブルクリック・右クリックメニューの「開く」。M3-24）。</summary>
+    Private Sub OpenFocusedSelection()
         Dim focusedItem As ListViewItem = ItemList.FocusedItem
         If focusedItem Is Nothing OrElse Not focusedItem.Selected Then Return
         If IsShowingResults Then
