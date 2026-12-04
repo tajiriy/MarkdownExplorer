@@ -47,7 +47,8 @@ Namespace Search
         ''' 空のクエリ（<see cref="SearchQuery.IsEmpty"/>）なら空。options が Nothing なら、モードは「すべて」、範囲は全体、上限は 1,000 件。
         ''' cancellationToken は塊ごとに見る。
         ''' </summary>
-        ''' <exception cref="NotSupportedException">まだ扱えない種類の語がある。</exception>
+        ''' <exception cref="SearchPatternException">正規表現の語のパターンが正しくない。</exception>
+        ''' <exception cref="System.Text.RegularExpressions.RegexMatchTimeoutException">正規表現の照合が時間の上限を超えた。</exception>
         ''' <exception cref="OperationCanceledException">取り消された。</exception>
         Public Shared Function Search(index As NameIndex, query As SearchQuery, Optional options As SearchOptions = Nothing,
                                       Optional cancellationToken As CancellationToken = Nothing) As NameSearchResult
@@ -95,8 +96,8 @@ Namespace Search
             preparations.Add(Sub() filter.Prepare(index, cancellationToken))
             Try
                 Parallel.Invoke(parallelOptions, preparations.ToArray())
-            Catch ex As AggregateException When ex.InnerExceptions.Count = 1
-                Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex.InnerExceptions(0)).Throw()
+            Catch ex As AggregateException When IsUniform(ex)
+                Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex.Flatten().InnerExceptions(0)).Throw()
                 Throw
             End Try
             ' 塊ごとに並列に走査する（04 §5）。カーソルはスレッドごとに持ち、結果は塊ごとに分けて、最後に塊の順につなぐ（番号の小さい順を保つ）
@@ -143,6 +144,15 @@ Namespace Search
         End Function
 
         ''' <summary>
+        ''' 並列の処理の例外が、すべて同じ型か（1 つだけのときも。複数のスレッドが同じ理由〔正規表現の時間の上限など。M3-32〕で同時に失敗したときも、
+        ''' 包まずに 1 つとして投げ直すため）。
+        ''' </summary>
+        Private Shared Function IsUniform(ex As AggregateException) As Boolean
+            Dim inner As IReadOnlyList(Of Exception) = ex.Flatten().InnerExceptions
+            Return inner.Count > 0 AndAlso inner.All(Function(item) item.GetType() Is inner(0).GetType())
+        End Function
+
+        ''' <summary>
         ''' 0 から count - 1 までの区間を並列に scan し、区間ごとの結果を返す。カーソルはスレッドごとに作る。取り消されたら残りの区間は見ない
         ''' （呼び出し側が取り消しを確かめる）。走査の中の例外は、包まずにそのまま投げる。
         ''' </summary>
@@ -163,8 +173,8 @@ Namespace Search
                              End Function,
                              Sub(cursor As EntryCursor)
                              End Sub)
-            Catch ex As AggregateException When ex.InnerExceptions.Count = 1
-                Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex.InnerExceptions(0)).Throw()
+            Catch ex As AggregateException When IsUniform(ex)
+                Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex.Flatten().InnerExceptions(0)).Throw()
                 Throw
             End Try
             Return parts

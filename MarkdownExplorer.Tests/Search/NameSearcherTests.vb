@@ -561,12 +561,12 @@ Public Class NameSearcherTests
         Assert.IsTrue(total > ChunkedArray(Of Integer).ChunkSize, "塊をまたいで一致がある")
     End Sub
 
-    ''' <summary>まだ扱えない種類の語（re:。M3-32）は例外。取り消し。</summary>
+    ''' <summary>正しくない正規表現（M3-32）は例外。取り消し。</summary>
     <TestMethod>
-    Public Sub RejectsUnsupportedTermsAndHonorsCancellation()
+    Public Sub RejectsInvalidPatternsAndHonorsCancellation()
         Dim index As NameIndex = CreateIndex()
-        For Each query As String In {"re:^spec", "spec !re:old"}
-            Assert.ThrowsExactly(Of NotSupportedException)(Function() NameSearcher.Search(index, SearchQuery.Parse(query)), query)
+        For Each query As String In {"re:(spec", "spec !re:[a"}
+            Assert.ThrowsExactly(Of SearchPatternException)(Function() NameSearcher.Search(index, SearchQuery.Parse(query)), query)
         Next
         Using source As New CancellationTokenSource()
             source.Cancel()

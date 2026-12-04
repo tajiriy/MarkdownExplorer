@@ -137,8 +137,9 @@ Public Class QuickOpenForm
             _runnerStore = store
         End If
         Dim runner As NameSearchRunner = _runner
+        ' 照合・並びは名前検索と同じ（02 §7.4。あいまい一致は、部分一致の後ろに続ける。区切りの見出しは出さない）
         Dim options As New SearchOptions With {.Mode = SearchMode.Markdown, .MarkdownExtensions = AppServices.Settings.General.MarkdownExtensions.ToArray(),
-                                               .QuickAccess = _quickAccess}
+                                               .QuickAccess = _quickAccess, .Fuzzy = AppServices.Settings.Search.FuzzySearch}
         Dim unavailableRoots As HashSet(Of UShort) = service.GetUnavailableRootIds()
         Dim started As Task(Of Tuple(Of List(Of SearchResultRow), Integer)) = Nothing
         Try
@@ -165,9 +166,13 @@ Public Class QuickOpenForm
             ' 次の入力で取り消した
         Catch ex As ObjectDisposedException When IsDisposed
             ' 閉じた
-        Catch ex As NotSupportedException
-            ' まだ扱えない種類の語（re:）
-            If Not IsDisposed AndAlso version = _version Then ShowRows(New List(Of SearchResultRow)(), "正規表現（re:）はまだ使えません")
+        Catch ex As SearchPatternException
+            ' 正規表現（re:）が正しくない（打っている途中のことも多いので、記録しない。M3-32）
+            If Not IsDisposed AndAlso version = _version Then ShowRows(New List(Of SearchResultRow)(), "正規表現が正しくありません（" & If(ex.InnerException, CType(ex, Exception)).Message & "）")
+        Catch ex As Text.RegularExpressions.RegexMatchTimeoutException
+            ' 正規表現の照合が時間の上限を超えた（M3-32）
+            AppServices.Log.Write(LogLevel.Info, "クイックオープン: 正規表現の照合が時間の上限を超えたので、やめた: " & text)
+            If Not IsDisposed AndAlso version = _version Then ShowRows(New List(Of SearchResultRow)(), "正規表現の照合に時間がかかりすぎるので、やめました")
         Catch ex As Exception
             ' 索引が使えなくなったなど。記録して知らせ、入力は続けられるようにする
             AppServices.Log.Write(LogLevel.Error, "クイックオープン: 探せなかった: " & text, ex)

@@ -12,7 +12,7 @@ Namespace Search
     ''' 名前の一致の質で判定できない一致は、部分一致と同じ質にする（02 §3.7）。
     '''
     ''' 除外の語（02 §3.4、M1-69）は、除外でない語と同じ照合の結果を否定する。照合の対象は <see cref="QueryTerm.MatchesFullPath"/> で決める
-    ''' （除外の名前の語はフルパスへの部分一致。除外のワイルドカード・<c>ext:</c> は、除外でないときと同じ対象）。<c>re:</c> は M3-32 で足す。
+    ''' （除外の名前の語はフルパスへの部分一致。除外のワイルドカード・<c>ext:</c>・<c>re:</c> は、除外でないときと同じ対象）。
     '''
     ''' ピンの別名（02 §4.2、M1-80）は、除外でない名前の語（区切り文字・ワイルドカードを含まない語）だけが、名前と同じく部分一致で当てる。
     ''' 名前に一致しなくても別名に一致すれば、部分一致の質で満たす（02 §3.7）。除外の語・パスを含む語・ワイルドカード・<c>ext:</c> は、別名を見ない
@@ -33,7 +33,7 @@ Namespace Search
 
         ''' <param name="aliases">ピンの別名（<see cref="PinAliases.Resolve"/>。同じ索引の項目の番号で引いたもの）。Nothing なら別名は見ない。</param>
         ''' <param name="fuzzy">あいまい検索を使うか（02 §3.6。設定で無効にできる）。</param>
-        ''' <exception cref="NotSupportedException">まだ扱えない種類の語がある。</exception>
+        ''' <exception cref="SearchPatternException">正規表現の語のパターンが正しくない。</exception>
         Public Sub New(query As SearchQuery, normalizer As TextNormalizer, Optional aliases As IReadOnlyList(Of PinAlias) = Nothing, Optional fuzzy As Boolean = False)
             If query Is Nothing Then Throw New ArgumentNullException(NameOf(query))
             If normalizer Is Nothing Then Throw New ArgumentNullException(NameOf(normalizer))
@@ -63,6 +63,9 @@ Namespace Search
                 Case TermKind.Extension
                     ' 頭の点は正規化の前に外してあるが、正規化で点になる文字が残っていれば、ここでも外す（拡張子が空になれば、その拡張子は使わない）
                     Return New ExtensionTermMatcher(term.Extensions.Select(Function(extension) normalizer.Normalize(extension).TrimStart("."c)))
+                Case TermKind.Regex
+                    ' 正規化せず、表示用の名前に大文字小文字を区別せずに当てる（02 §3.4。M3-32）。別名は見ない
+                    Return New RegexTermMatcher(term.Argument)
             End Select
             Throw New NotSupportedException("まだ扱えない語です: " & term.ToString())
         End Function

@@ -2,6 +2,7 @@
 Imports MarkdownExplorer.Core.FileSystem
 Imports MarkdownExplorer.Core.Index
 Imports MarkdownExplorer.Core.QuickAccess
+Imports System.Text.RegularExpressions
 
 Namespace Search
 
@@ -381,8 +382,9 @@ Namespace Search
 
     ''' <summary>
     ''' 一致箇所の強調（02 §3.8、03 §1.2、M1-85。07 §1 #73）。名前に当てる語（除外でない名前の語。OR の中のものも）の現れる所をすべてと、
-    ''' <c>ext:</c> の拡張子（ファイルの名前の末尾の「. + 拡張子」）を強調する。パスを含む語・ワイルドカード・除外の語は強調しない
-    ''' （一致した場所が名前の中にあるとは限らないため）。照合と同じ正規化をかけて探し、元の表記の位置に戻す（<see cref="TextNormalizer.NormalizeWithMap"/>）。
+    ''' <c>ext:</c> の拡張子（ファイルの名前の末尾の「. + 拡張子」）と、正規表現の語（除外でないもの）が名前に一致した所を強調する。パスを含む語・
+    ''' ワイルドカード・除外の語は強調しない（一致した場所が名前の中にあるとは限らないため）。名前の語は、照合と同じ正規化をかけて探し、元の表記の位置に戻す
+    ''' （<see cref="TextNormalizer.NormalizeWithMap"/>）。正規表現は、照合と同じく元の表記に当てる（M3-32）。
     ''' 作った後は状態を変えないので、複数のスレッドから使ってよい。
     ''' </summary>
     Public NotInheritable Class MatchHighlighter
@@ -394,18 +396,28 @@ Namespace Search
         ''' <summary>名前の語ごとの、あいまい一致（<see cref="_terms"/> と同じ並び。短い語は Nothing）。</summary>
         Private ReadOnly _fuzzy As FuzzyMatcher()
 
+        ''' <summary>正規表現の語（除外でないもの。正しくないパターンは除く）。</summary>
+        Private ReadOnly _regexes As Regex()
+
         Public Sub New(query As SearchQuery, normalizer As TextNormalizer)
             If query Is Nothing Then Throw New ArgumentNullException(NameOf(query))
             If normalizer Is Nothing Then Throw New ArgumentNullException(NameOf(normalizer))
             _normalizer = normalizer
             Dim terms As New List(Of String)()
             Dim extensions As New List(Of String)()
+            Dim regexes As New List(Of Regex)()
             For Each term As QueryTerm In query.Terms
                 If term.Negated Then Continue For
                 Select Case term.Kind
                     Case TermKind.Name
                         Dim normalized As String = normalizer.Normalize(term.Argument)
                         If normalized.Length > 0 AndAlso Not terms.Contains(normalized) Then terms.Add(normalized)
+                    Case TermKind.Regex
+                        Try
+                            regexes.Add(RegexPattern.Create(term.Argument))
+                        Catch ex As SearchPatternException
+                            ' 検索で知らせている（強調しないだけ）
+                        End Try
                     Case TermKind.Extension
                         For Each extension As String In term.Extensions
                             Dim normalized As String = normalizer.Normalize(extension).TrimStart("."c)
@@ -415,6 +427,7 @@ Namespace Search
             Next
             _terms = terms.ToArray()
             _extensions = extensions.ToArray()
+            _regexes = regexes.ToArray()
             _fuzzy = _terms.Select(Function(term) If(term.Length >= FuzzyMatcher.MinimumLength, New FuzzyMatcher(term), Nothing)).ToArray()
         End Sub
 
@@ -427,7 +440,20 @@ Namespace Search
 
         ''' <summary>名前の中の強調する範囲（名前の語と、ファイルなら <c>ext:</c> の拡張子）。</summary>
         Public Function Highlight(name As String, isFile As Boolean) As IReadOnlyList(Of TextRange)
-            Return Find(name, If(isFile, _extensions, Array.Empty(Of String)()))
+            Dim ranges As IReadOnlyList(Of TextRange) = Find(name, If(isFile, _extensions, Array.Empty(Of String)()))
+            If _regexes.Length = 0 OrElse String.IsNullOrEmpty(name) Then Return ranges
+            ' 正規表現が名前に一致した所（M3-32。空の一致は強調しない。時間の上限を超えたら、その正規表現は強調しない）
+            Dim all As New List(Of TextRange)(ranges)
+            For Each regex As Regex In _regexes
+                Try
+                    For Each found As Match In regex.Matches(name)
+                        If found.Length > 0 Then all.Add(New TextRange(found.Index, found.Length))
+                    Next
+                Catch ex As RegexMatchTimeoutException
+                    ' 強調しないだけ
+                End Try
+            Next
+            Return Merge(all)
         End Function
 
         ''' <summary>

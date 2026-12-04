@@ -442,11 +442,18 @@ Partial Public Class ExplorerForm
             ' 次の入力で取り消した（次の検索が待ちの印を引き継ぐ）
         Catch ex As ObjectDisposedException When _searchStopped OrElse IsDisposed
             ' ウィンドウを閉じた
-        Catch ex As NotSupportedException
-            ' まだ扱えない種類の語。今は re: だけ（M3-32 で正規表現を足したら、この知らせは要らなくなる）
+        Catch ex As SearchPatternException
+            ' 正規表現（re:）が正しくない（打っている途中のことも多いので、記録しない。M3-32）
             If Not IsDisposed AndAlso started IsNot Nothing AndAlso runner.IsCurrent(started) Then
                 SearchFailed()
-                ShowSearchMessage("正規表現（re:）はまだ使えません")
+                ShowSearchMessage("正規表現が正しくありません（" & If(ex.InnerException, CType(ex, Exception)).Message & "）")
+            End If
+        Catch ex As Text.RegularExpressions.RegexMatchTimeoutException
+            ' 正規表現の照合が時間の上限を超えた（誤った入力で固まらないように、検索をやめる。M3-32）
+            AppServices.Log.Write(LogLevel.Info, "正規表現の照合が時間の上限を超えたので、検索をやめた: " & text)
+            If Not IsDisposed AndAlso started IsNot Nothing AndAlso runner.IsCurrent(started) Then
+                SearchFailed()
+                ShowSearchMessage("正規表現の照合に時間がかかりすぎるので、やめました（パターンを見直してください）")
             End If
         Catch ex As Exception
             ' 索引が使えなくなった（作り直しを待つ）など。記録して知らせ、入力は続けられるようにする
