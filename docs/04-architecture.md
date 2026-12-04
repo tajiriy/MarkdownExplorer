@@ -78,15 +78,15 @@ flowchart TB
 ```text
 MarkdownExplorer.slnx
 ├─ MarkdownExplorer/            VB / WinForms / net48   UI・起動・Windows 連携
-│   ├─ App/                     起動、単一インスタンス、コマンドライン
+│   ├─ App/                     起動、単一インスタンス、コマンドライン（非表示のホスト `HostForm`、サービスの組み立て `AppServices`、WebView2 の共有の環境）
 │   ├─ UI/Explorer/             エクスプローラウィンドウ
-│   ├─ UI/Viewer/               ビューワウィンドウ
-│   ├─ UI/Settings/             設定ウィンドウ
-│   ├─ UI/Controls/             共通コントロール（仮想リスト、アドレスバー等）
-│   ├─ Platform/                P/Invoke・COM interop（シェル、プレビューハンドラ、ファイル列挙）
+│   ├─ UI/Viewer/               ビューワウィンドウ、クイックオープン（Ctrl+P）
+│   ├─ UI/Settings/             設定ウィンドウ（索引・関連付けのページ）、初回セットアップ、関連付けの確かめ
+│   ├─ UI/Controls/             共通コントロール（仮想リスト、アドレスバー等）、WebView2 の守り（`WebViewGuard`）・ページとのやり取り（`MarkdownPage`）・ローカルファイルの配信（`LocalFileServer`）
+│   ├─ Platform/                P/Invoke・COM interop（シェル、プレビューハンドラ、ファイル列挙）、HKCU の読み書き（`UserRegistry`）
 │   └─ Assets/web/              template.html、CSS、highlight.js、Mermaid、KaTeX
 ├─ MarkdownExplorer.Core/       VB / netstandard2.0     UI に依存しないロジック
-│   ├─ FileSystem/              列挙のインターフェイス（実装は本体の Platform）、項目、長いパスの形
+│   ├─ FileSystem/              列挙のインターフェイス（実装は本体の Platform）、項目、長いパスの形、フォルダの中身（`FolderContents`）、場所の状態の確かめ（`LocationProbe`）、場所ごとの読み込みの関所（`ReadGate`）、外部エディタ（`ExternalEditor`）
 │   ├─ Index/                   名前索引（ルートのモデル、データ構造、スキャン、差分適用、スナップショット）
 │   ├─ Rules/                   除外ルール（モデル・評価）
 │   ├─ Search/                  検索用の正規化、クエリ解析、マッチング、スコアリング
@@ -94,8 +94,8 @@ MarkdownExplorer.slnx
 │   ├─ QuickAccess/             ピン、履歴、frecency
 │   ├─ Documents/               文字コード判定、Markdig のパイプライン・HTML 生成、リンク・資源の許可規則、仮想 URL（M2-06〜M2-09。Markdig の `Markdown` クラスとぶつからないように、名前空間を `Markdown` にしない）
 │   ├─ Preview/                 プレビューに出すものの種類の振り分け（`PreviewTarget`）、選択後の待ち（`PreviewScheduler`。M2-29）
-│   ├─ Viewer/                  ビューワの文書の履歴（`DocumentHistory`）、開く前の大きさの確かめ（`ViewerDocument`。M2-39）
-│   ├─ Startup/                 起動の引数の解釈（`LaunchArguments`。M2-56）
+│   ├─ Viewer/                  ビューワの文書の履歴（`DocumentHistory`）、開く前の大きさの確かめ（`ViewerDocument`。M2-39）、ファイルパネル（`FilePanelListing`）、自動リロード（`AutoReload`）、倍率（`ZoomLevels`）、フォント（`ViewerFont`）、ページ内検索（`PageFind`）、クイックオープンの候補（`QuickOpenCandidates`）
+│   ├─ Startup/                 起動の引数の解釈（`LaunchArguments`。M2-56）、.md の関連付け（`FileAssociation`。HKCU の読み書きは `IUserRegistry`。M2-59）
 │   ├─ Logging/                 ログ（§12。日ごとのファイル、別のスレッドで書く）
 │   ├─ Settings/                設定モデル、読み書き
 │   └─ Storage/                 保存データの置き場所（§11。テストでは一時フォルダに向ける）
