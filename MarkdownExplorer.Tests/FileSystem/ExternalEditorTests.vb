@@ -73,4 +73,18 @@ Public Class ExternalEditorTests
         Assert.IsTrue(notepad.IsFallback)
     End Sub
 
+    ''' <summary>
+    ''' 設定の画面の実行ファイル（M3-40）: 前後の空白と引用符を外す。空は既定。名前だけ・相対パス・\\?\ の形は使えない（名前だけで起こさない。02 §5.4）。
+    ''' </summary>
+    <TestMethod>
+    Public Sub NormalizesExecutablePath()
+        Assert.AreEqual("", ExternalEditor.NormalizeExecutablePath(Nothing))
+        Assert.AreEqual("", ExternalEditor.NormalizeExecutablePath("  "))
+        Assert.AreEqual("C:\Program Files\Editor\editor.exe", ExternalEditor.NormalizeExecutablePath(" ""C:\Program Files\Editor\editor.exe"" "))
+        Assert.AreEqual("\\nas\tools\wt.exe", ExternalEditor.NormalizeExecutablePath("\\nas\tools\wt.exe"))
+        Assert.IsNull(ExternalEditor.NormalizeExecutablePath("notepad.exe"), "名前だけ")
+        Assert.IsNull(ExternalEditor.NormalizeExecutablePath("tools\editor.exe"))
+        Assert.IsNull(ExternalEditor.NormalizeExecutablePath("\\?\C:\editor.exe"))
+    End Sub
+
 End Class

@@ -78,6 +78,18 @@ Namespace FileSystem
             Return text IsNot Nothing AndAlso text.IndexOfAny(UnsafeCharacters) >= 0
         End Function
 
+        ''' <summary>
+        ''' 設定の画面に入力した実行ファイル（外部エディタ・ターミナル。M3-40）をそろえる。前後の空白と引用符を外す。空なら空の文字列（既定を使う）。
+        ''' 絶対パスでない・<c>\\?\</c>・<c>\\.\</c> の形なら Nothing（名前だけで起こすと、今のフォルダなどにある同じ名前の exe が動きうるため。
+        ''' 02 §5.4）。ファイルがあるかは確かめない（起こすときに確かめ、起こせなければ知らせる）。
+        ''' </summary>
+        Public Shared Function NormalizeExecutablePath(text As String) As String
+            Dim path As String = CleanFileName(text)
+            If path.Length = 0 Then Return ""
+            If path.StartsWith("\\?\", StringComparison.Ordinal) OrElse path.StartsWith("\\.\", StringComparison.Ordinal) Then Return Nothing
+            Return If(FolderPath.Normalize(path) Is Nothing, Nothing, path)
+        End Function
+
         ''' <summary>前後の空白と引用符を外した実行ファイル。</summary>
         Private Shared Function CleanFileName(editorPath As String) As String
             If editorPath Is Nothing Then Return ""

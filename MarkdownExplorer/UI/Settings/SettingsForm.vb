@@ -28,7 +28,7 @@ Public Class SettingsForm
         ' 索引の統計と設定の差し替えに使うので、名前索引の読み込みを遅らせていたら始める（04 §10、M2-57）
         AppServices.EnsureIndexStarted()
         ' 一覧の並び（デザイナの Items と同じ順）: 全般・索引・検索・クイックアクセス・プレビュー・ビューワ・外部アプリ・関連付け・ショートカット
-        _pages = {Nothing, IndexPage, SearchPage, QuickAccessPage, PreviewPage, ViewerPage, Nothing, AssociationPage, Nothing}
+        _pages = {Nothing, IndexPage, SearchPage, QuickAccessPage, PreviewPage, ViewerPage, ExternalAppsPage, AssociationPage, Nothing}
         ' 行の高さは DPI に合わせる（オーナー描画の ItemHeight は、WinForms が合わせない）
         PageList.ItemHeight = PageList.Font.Height + LogicalToDeviceUnits(10)
         For Each page As ISettingsPage In SettingsPages()

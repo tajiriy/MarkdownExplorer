@@ -31,6 +31,7 @@ Partial Class SettingsForm
         Me.QuickAccessPage = New MarkdownExplorer.QuickAccessSettingsPage()
         Me.PreviewPage = New MarkdownExplorer.PreviewSettingsPage()
         Me.ViewerPage = New MarkdownExplorer.ViewerSettingsPage()
+        Me.ExternalAppsPage = New MarkdownExplorer.ExternalAppsSettingsPage()
         Me.ReadOnlyLabel = New System.Windows.Forms.Label()
         Me.PageTitleLabel = New System.Windows.Forms.Label()
         Me.ButtonPanel = New System.Windows.Forms.FlowLayoutPanel()
@@ -76,6 +77,7 @@ Partial Class SettingsForm
         Me.PageHost.Controls.Add(Me.QuickAccessPage)
         Me.PageHost.Controls.Add(Me.PreviewPage)
         Me.PageHost.Controls.Add(Me.ViewerPage)
+        Me.PageHost.Controls.Add(Me.ExternalAppsPage)
         Me.PageHost.Dock = System.Windows.Forms.DockStyle.Fill
         Me.PageHost.Location = New System.Drawing.Point(12, 76)
         Me.PageHost.Name = "PageHost"
@@ -134,6 +136,15 @@ Partial Class SettingsForm
         Me.ViewerPage.Size = New System.Drawing.Size(606, 439)
         Me.ViewerPage.TabIndex = 5
         Me.ViewerPage.Visible = False
+        '
+        'ExternalAppsPage
+        '
+        Me.ExternalAppsPage.Dock = System.Windows.Forms.DockStyle.Fill
+        Me.ExternalAppsPage.Location = New System.Drawing.Point(0, 0)
+        Me.ExternalAppsPage.Name = "ExternalAppsPage"
+        Me.ExternalAppsPage.Size = New System.Drawing.Size(606, 439)
+        Me.ExternalAppsPage.TabIndex = 6
+        Me.ExternalAppsPage.Visible = False
         '
         'ReadOnlyLabel
         '
@@ -232,6 +243,7 @@ Partial Class SettingsForm
     Friend WithEvents QuickAccessPage As MarkdownExplorer.QuickAccessSettingsPage
     Friend WithEvents PreviewPage As MarkdownExplorer.PreviewSettingsPage
     Friend WithEvents ViewerPage As MarkdownExplorer.ViewerSettingsPage
+    Friend WithEvents ExternalAppsPage As MarkdownExplorer.ExternalAppsSettingsPage
     Friend WithEvents ReadOnlyLabel As System.Windows.Forms.Label
     Friend WithEvents PageTitleLabel As System.Windows.Forms.Label
     Friend WithEvents ButtonPanel As System.Windows.Forms.FlowLayoutPanel
