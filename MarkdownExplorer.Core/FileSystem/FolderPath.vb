@@ -64,6 +64,33 @@
             Return result
         End Function
 
+        ''' <summary>
+        ''' 表示用に縮めたパス（ステータスバーなど、幅の限られた所に出すとき）。maxLength 文字以下なら、そのまま（区切りをそろえた形）。長ければ、上がれない部分
+        ''' （<c>C:\</c>・<c>\\server\share\</c>）と、末尾から入るだけのフォルダ名を残し、間を「…」にする（<c>C:\…\docs\notes</c>）。最後の名前だけでも入らなければ、
+        ''' 名前の頭を「…」にする。絶対パスでない・上がれない部分だけで入らないときは、末尾を残して頭を「…」にする。Nothing なら Nothing。
+        ''' </summary>
+        Public Shared Function ShortForDisplay(path As String, maxLength As Integer) As String
+            If path Is Nothing Then Return Nothing
+            If maxLength < 8 Then Throw New ArgumentOutOfRangeException(NameOf(maxLength), "8 文字以上にします。")
+            Dim rootLength As Integer
+            Dim normalized As String = Normalize(path, rootLength)
+            Dim text As String = If(normalized, path)
+            If text.Length <= maxLength Then Return text
+            If normalized Is Nothing OrElse rootLength >= normalized.Length Then Return "…" & text.Substring(text.Length - (maxLength - 1))
+            Dim root As String = normalized.Substring(0, rootLength).TrimEnd("\"c) & "\"
+            ' 「…\」の 2 文字を除いた、名前を入れられる長さ
+            Dim room As Integer = maxLength - root.Length - 2
+            If room < 2 Then Return "…" & text.Substring(text.Length - (maxLength - 1))
+            Dim names As String() = normalized.Substring(rootLength).TrimStart("\"c).Split("\"c)
+            Dim tail As String = names(names.Length - 1)
+            If tail.Length > room Then Return root & "…" & tail.Substring(tail.Length - (room + 1))
+            For index As Integer = names.Length - 2 To 0 Step -1
+                If tail.Length + 1 + names(index).Length > room Then Exit For
+                tail = names(index) & "\" & tail
+            Next
+            Return root & "…\" & tail
+        End Function
+
         ''' <summary>区切りを「\」にそろえ、<c>\\?\</c> と末尾の区切りを除いた形（ドライブの直下は <c>C:\</c>）。絶対パスでなければ Nothing。</summary>
         Public Shared Function Normalize(path As String) As String
             Dim rootLength As Integer

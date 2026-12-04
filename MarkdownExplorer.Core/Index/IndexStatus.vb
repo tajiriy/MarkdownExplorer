@@ -1,4 +1,5 @@
 ﻿Imports System.Globalization
+Imports MarkdownExplorer.Core.FileSystem
 
 Namespace Index
 
@@ -65,15 +66,19 @@ Namespace Index
             End Get
         End Property
 
+        ''' <summary>スキャンの表示に出すルートのパスの長さの上限（長いルートでステータスバーの知らせの欄がつぶれないように、縮めて出す）。</summary>
+        Public Const MaxRootText As Integer = 40
+
         ''' <summary>
         ''' スキャンの進捗（例: 「C:\ スキャン中 45%」。割合が分からなければ列挙した件数。ほかにも走っていれば「ほか 2」）。走っていなければ、
-        ''' 最後に終わったスキャンの結果（「C:\ スキャン完了」「失敗」「取り消し」）。どちらもなければ空。
+        ''' 最後に終わったスキャンの結果（「C:\ スキャン完了」「失敗」「取り消し」）。どちらもなければ空。ルートのパスは、<see cref="MaxRootText"/> 文字を
+        ''' 超えたら縮める（<c>C:\…\docs\notes</c>）。
         ''' </summary>
         Public ReadOnly Property ScanText As String
             Get
                 If Scans.Count > 0 Then
                     Dim first As ScanProgressEventArgs = Scans(0)
-                    Dim text As String = first.Job.RootFolder & " スキャン中 " &
+                    Dim text As String = FolderPath.ShortForDisplay(first.Job.RootFolder, MaxRootText) & " スキャン中 " &
                         If(first.Percent.HasValue, Math.Floor(first.Percent.Value).ToString("0", CultureInfo.CurrentCulture) & "%",
                            first.EntriesListed.ToString("N0", CultureInfo.CurrentCulture) & " 件")
                     If Scans.Count > 1 Then text &= "（ほか " & (Scans.Count - 1).ToString(CultureInfo.CurrentCulture) & "）"
@@ -81,7 +86,7 @@ Namespace Index
                 End If
                 If LastScan Is Nothing Then Return String.Empty
                 Dim outcome As String = If(LastScan.Cancelled, "スキャン取り消し", If(LastScan.Succeeded, "スキャン完了", "スキャン失敗"))
-                Return LastScan.Job.RootFolder & " " & outcome
+                Return FolderPath.ShortForDisplay(LastScan.Job.RootFolder, MaxRootText) & " " & outcome
             End Get
         End Property
 

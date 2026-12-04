@@ -121,4 +121,35 @@ Public Class FolderPathTests
         CollectionAssert.AreEqual({"C:\"}, FolderPath.RemoveNested({"C:\", "C:\a"}), "ドライブの直下の配下")
     End Sub
 
+    ''' <summary>
+    ''' 表示用に縮めたパス: 上限以下はそのまま（区切りはそろえる）。長ければ、上がれない部分と、末尾から入るだけの名前を残して間を「…」にする。最後の名前だけでも
+    ''' 入らなければ名前の頭を「…」にし、絶対パスでなければ末尾を残す。
+    ''' </summary>
+    <TestMethod>
+    Public Sub ShortForDisplayKeepsRootAndTail()
+        Assert.AreEqual("C:\data\docs", FolderPath.ShortForDisplay("C:/data/docs/", 40))
+        Assert.AreEqual("C:\…\scratchpad\uitree\docs", FolderPath.ShortForDisplay("C:\Users\someone\AppData\Local\Temp\scratchpad\uitree\docs", 30))
+        Assert.AreEqual("\\server\share\…\notes", FolderPath.ShortForDisplay("\\server\share\projects\2026\notes", 25))
+        Assert.AreEqual("C:\…" & New String("z"c, 16), FolderPath.ShortForDisplay("C:\data\" & New String("z"c, 40), 20), "最後の名前だけでも入らない")
+        Assert.AreEqual("…" & New String("r"c, 9), FolderPath.ShortForDisplay(New String("r"c, 30), 10), "絶対パスでない")
+        Dim text As String = FolderPath.ShortForDisplay("\\?\C:\" & String.Join("\", Enumerable.Repeat(New String("d"c, 60), 5)), 40)
+        Assert.IsTrue(text.Length <= 40, text)
+        StringAssert.StartsWith(text, "C:\…")
+        ' 境界: ちょうど上限ならそのまま、1 文字超えたら縮める。ルート（UNC）だけで入らなければ末尾を残す。区切りが重なっても上限を超えない
+        Dim exact As String = "C:\" & New String("a"c, 17)
+        Assert.AreEqual(exact, FolderPath.ShortForDisplay(exact, 20))
+        Assert.AreEqual("C:\…\" & New String("c"c, 15), FolderPath.ShortForDisplay("C:\ab\" & New String("c"c, 15), 20))
+        Dim unc As String = FolderPath.ShortForDisplay("\\verylongserver\verylongshare\a\b", 20)
+        Assert.AreEqual(20, unc.Length, unc)
+        StringAssert.StartsWith(unc, "…")
+        Dim doubled As String = FolderPath.ShortForDisplay("C:\a\\" & New String("b"c, 10) & "\\" & New String("c"c, 10), 20)
+        Assert.IsTrue(doubled.Length <= 20, doubled)
+        Try
+            FolderPath.ShortForDisplay("C:\a", 7)
+            Assert.Fail("8 文字より短い上限は受け付けない")
+        Catch ex As ArgumentOutOfRangeException
+        End Try
+        Assert.IsNull(FolderPath.ShortForDisplay(Nothing, 40))
+    End Sub
+
 End Class

@@ -36,4 +36,14 @@ Public Class IndexStatusTests
         Assert.AreEqual("C:\ スキャン取り消し", New IndexStatus(True, 1, 1, 1, 0, Nothing, Progress("C:\", 3, 10, completed:=True, cancelled:=True)).ScanText)
     End Sub
 
+    ''' <summary>長いルートのパスは縮めて出す（ステータスバーの知らせの欄がつぶれないように。40 文字まで）。</summary>
+    <TestMethod>
+    Public Sub ScanTextShortensLongRoot()
+        Dim root As String = "C:\Users\someone\AppData\Local\Temp\claude\scratchpad\uitree\docs"
+        Dim text As String = New IndexStatus(True, 1, 1, 1, 0, Nothing, Progress(root, 10, 10, completed:=True, succeeded:=True)).ScanText
+        Assert.AreEqual("C:\…\Temp\claude\scratchpad\uitree\docs スキャン完了", text)
+        text = New IndexStatus(True, 1, 1, 1, 0, {Progress(root, 450, 1000)}, Nothing).ScanText
+        Assert.AreEqual("C:\…\Temp\claude\scratchpad\uitree\docs スキャン中 45%", text)
+    End Sub
+
 End Class
