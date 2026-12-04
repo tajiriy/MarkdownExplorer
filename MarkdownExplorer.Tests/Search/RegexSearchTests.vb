@@ -57,6 +57,42 @@ Public Class RegexSearchTests
     End Sub
 
     ''' <summary>
+    ''' 選択の枝ごとの文字列（M3-53）: 外側の選択は枝ごとの最も長い文字列の組 1 つ、外側のグループ（量指定子なしか + だけ）の中の選択は、グループごとに組を作る。
+    ''' どれかの枝に文字列がない・なくてもよいグループ・先読みなどのグループ・インラインオプションでは作らない。
+    ''' </summary>
+    <TestMethod>
+    Public Sub ExtractsAlternativesFromBranches()
+        Dim sets As Func(Of String, String()) = Function(pattern) RegexPattern.ExtractAlternatives(pattern).Select(Function(item) String.Join("|", item)).ToArray()
+        CollectionAssert.AreEqual({"notes|data"}, sets("report_(notes|data)_\d+"))
+        CollectionAssert.AreEqual({"spec|readme"}, sets("^Spec|README\.md$"), "外側の選択（小文字にする）")
+        CollectionAssert.AreEqual({"仕様|設計"}, sets("(仕様|設計).*\.xlsx$"))
+        CollectionAssert.AreEqual({"x|y", "foo|bar"}, sets("a(?:x|y)b(foo|bar)+c"), "(?: と + のグループも")
+        CollectionAssert.AreEqual({"draft_v|final"}, sets("(draft_v\d|final)"), "枝の中の最も長い文字列")
+        CollectionAssert.AreEqual(Array.Empty(Of String)(), sets("report_(notes|data)?_x"), "なくてもよいグループ")
+        CollectionAssert.AreEqual(Array.Empty(Of String)(), sets("report_(notes|data)*"))
+        CollectionAssert.AreEqual(Array.Empty(Of String)(), sets("a(x|\d)b"), "文字列のない枝")
+        CollectionAssert.AreEqual(Array.Empty(Of String)(), sets("a(?=x|y)b"), "先読み")
+        CollectionAssert.AreEqual(Array.Empty(Of String)(), sets("a(?<n>x|y)b"), "名前付き")
+        CollectionAssert.AreEqual(Array.Empty(Of String)(), sets("(?i)(x|y)"), "インラインオプション")
+        CollectionAssert.AreEqual(Array.Empty(Of String)(), sets("spec|\d+"), "外側の選択で、文字列のない枝")
+        CollectionAssert.AreEqual({"x|y"}, sets("[(]x|y[)]"), "文字クラスの中の括弧はグループではない（外側の選択）")
+        CollectionAssert.AreEqual({"a|b"}, sets("\(a|b\)"), "エスケープした括弧はグループではない（外側の選択）")
+        CollectionAssert.AreEqual({"a|b"}, sets("x(a|b)+?y"), "+? も 1 回は要る")
+        CollectionAssert.AreEqual(Array.Empty(Of String)(), sets("x(a|b){2}y"), "量指定子の付いたグループは使わない（保守的に）")
+        CollectionAssert.AreEqual(Array.Empty(Of String)(), sets("x(a|b){0,}y"))
+        CollectionAssert.AreEqual(Array.Empty(Of String)(), sets("x(a|b)??y"))
+        CollectionAssert.AreEqual({"a|b"}, sets("x(a|b){,3}"), "量指定子にならない { は文字")
+        CollectionAssert.AreEqual(Array.Empty(Of String)(), sets("x(a|)y"), "空の枝")
+        CollectionAssert.AreEqual(Array.Empty(Of String)(), sets("((a|b)|c)"), "入れ子（中のグループは文字列にしない）")
+        CollectionAssert.AreEqual({"a|b"}, sets("(a|b)\1"), "後方参照")
+        CollectionAssert.AreEqual(Array.Empty(Of String)(), sets("(x)?(?(1)a|b)"), "条件")
+        CollectionAssert.AreEqual(Array.Empty(Of String)(), sets("a\|b"), "エスケープした | は選択ではない")
+        CollectionAssert.AreEqual({"foo|bar"}, sets("(x|y)?(foo|bar)"), "なくてもよいグループだけ使わない")
+        CollectionAssert.AreEqual(Array.Empty(Of String)(), sets("abc"))
+        CollectionAssert.AreEqual(Array.Empty(Of String)(), sets(""))
+    End Sub
+
+    ''' <summary>
     ''' 絞り込みの有無で一致は変わらない（06 の M3-32 の完了条件）: 索引の項目の表示用の名前に、同じ正規表現をそのまま当てた結果と、検索の結果が同じ。
     ''' カタカナ・全角、分解形の濁点（カ + U+3099）、半角の濁点（ｶﾞ）、大文字小文字（ケルビン記号を含む）を含む名前とパターンでも。
     ''' </summary>
@@ -66,7 +102,10 @@ Public Class RegexSearchTests
         Dim all As String() = {"D:\", "docs"}.Concat(Names).ToArray()
         Dim patterns As String() = {
             "^readme\.", "README", "ｶﾞ", "カ" & ChrW(&H3099), "ガ", "ガタ", "ＳＰＥＣ", "ｓｐｅｃ", "spec", "^spec.*\.md$", "report[-_]final", "(仕様|設計)",
-            "^[a-z]+\.md$", "\d{5,}", "見積.*final", "kelvin", "KELVIN" & ChrW(&H212A), "タ\.txt$", "\{braces\}", "a\{,3\}b", "a{,3}b", "^D", "doc", ChrW(&HD801) & ChrW(&HDC00), ChrW(&HD801) & ChrW(&HDC28) & "abc", "fo(?#c)*bar"}
+            "^[a-z]+\.md$", "\d{5,}", "見積.*final", "kelvin", "KELVIN" & ChrW(&H212A), "タ\.txt$", "\{braces\}", "a\{,3\}b", "a{,3}b", "^D", "doc", ChrW(&HD801) & ChrW(&HDC00), ChrW(&HD801) & ChrW(&HDC28) & "abc", "fo(?#c)*bar",
+            "readme|spec", "(readme|spec)\.", "(?:README|SPEC)", "(final|data)+", "(ｓｐｅｃ|kelvin)", "^(ガ|ｶﾞ)", "(仕様|設計)\.xlsx|readme",
+            "(spec|readme)+?", "(spec|readme){2}", "(readme|x){,3}", "(final|)", "((readme|spec)|doc)", "(e)(a|o)\1", "(r)?(?(1)eadme|spec)",
+            "a\|b", "(x|y)?(readme|spec)"}
         For Each pattern As String In patterns
             Dim regex As New Regex(pattern, RegexOptions.IgnoreCase Or RegexOptions.CultureInvariant)
             Dim expected As String() = all.Where(Function(name) regex.IsMatch(name)).OrderBy(Function(name) name, StringComparer.Ordinal).ToArray()

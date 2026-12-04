@@ -26,7 +26,7 @@ Namespace Search
     '''
     ''' 全件にそのまま当てると 100 万件で 120〜200 ms かかる（M0-14）ので、パターンに必ず含まれる文字列（<see cref="ExtractLiterals"/>）を取り出し、表示用の名前に
     ''' それらがすべて（大文字小文字だけを区別せずに）含まれる項目にだけ正規表現を当てる。取り出しは保守的にし、量指定子・選択・文字クラス・エスケープ・グループ・
-    ''' インラインオプションにかかる部分は使わない。比べるのは、正規表現と同じ表示用の名前で、正規表現の大文字小文字の扱いと同じく 1 文字ずつ不変カルチャで
+    ''' インラインオプションにかかる部分は使わない。選択は別に、枝ごとの文字列のどれか 1 つを必ず含む組（<see cref="ExtractAlternatives"/>。M3-53）として絞る。比べるのは、正規表現と同じ表示用の名前で、正規表現の大文字小文字の扱いと同じく 1 文字ずつ不変カルチャで
     ''' 小文字にして比べる（検索用の名前〔NFKC・かなの同一視〕で絞ると、正規化の前後で部分文字列の関係が崩れる名前を落とすため。M0 のレビュー）。
     ''' </summary>
     Public NotInheritable Class RegexPattern
@@ -97,6 +97,94 @@ Namespace Search
             End While
             Flush(run, literals)
             Return literals.Distinct(StringComparer.Ordinal).ToArray()
+        End Function
+
+        ''' <summary>
+        ''' pattern に一致する文字列が、それぞれ少なくとも 1 つを必ず含む文字列の組（どれも不変カルチャで小文字にしたもの。M3-53）。<see cref="ExtractLiterals"/>
+        ''' （どれも必ず含む）では使えない選択から、保守的に取り出す:
+        ''' - 外側の選択（<c>a|b</c>）: 枝ごとに、その枝が必ず含む文字列（<see cref="ExtractLiterals"/>）のうち最も長いものを並べた組を 1 つ返す（ほかの組は返さない）。
+        ''' - 外側に選択がなければ、外側のグループ（<c>(…)</c>・<c>(?:…)</c>。量指定子が付かないか、<c>+</c> だけのもの）の中の選択から、同じく組を作る。
+        '''   先読み・後読み・名前付き・アトミック・条件のグループと、量指定子の付いたグループ（なくてもよい）は使わない。
+        ''' - どれかの枝に必ず含む文字列がなければ、その選択から組は作らない。インラインオプション・コメントがあれば、何も返さない。
+        ''' </summary>
+        Public Shared Function ExtractAlternatives(pattern As String) As String()()
+            If String.IsNullOrEmpty(pattern) Then Return Array.Empty(Of String())()
+            If HasInlineOptions(pattern) OrElse pattern.Contains("(?#") Then Return Array.Empty(Of String())()
+            Dim branches As List(Of String) = SplitAlternation(pattern, 0, pattern.Length)
+            If branches.Count > 1 Then
+                Dim outer As String() = AlternativeSet(branches)
+                Return If(outer Is Nothing, Array.Empty(Of String())(), {outer})
+            End If
+            Dim result As New List(Of String())()
+            Dim n As Integer = pattern.Length
+            Dim i As Integer = 0
+            While i < n
+                Select Case pattern(i)
+                    Case "\"c
+                        i = SkipEscape(pattern, i)
+                    Case "["c
+                        i = SkipClass(pattern, i)
+                    Case "("c
+                        Dim close As Integer = SkipGroup(pattern, i)
+                        ' 中身の始まり（ふつうのグループと (?: だけ。ほかの (? の形は使わない）
+                        Dim start As Integer = -1
+                        If i + 1 < n AndAlso pattern(i + 1) <> "?"c Then
+                            start = i + 1
+                        ElseIf i + 2 < n AndAlso pattern(i + 1) = "?"c AndAlso pattern(i + 2) = ":"c Then
+                            start = i + 3
+                        End If
+                        ' 閉じていて、なくてもよいグループでないもの（量指定子なし、または + 。+? も 1 回は要る）
+                        Dim required As Boolean = close <= n AndAlso close > 0 AndAlso pattern(close - 1) = ")"c AndAlso
+                            (Not IsQuantifierAt(pattern, close) OrElse pattern(close) = "+"c)
+                        If start >= 0 AndAlso required AndAlso close - 1 > start Then
+                            Dim inner As List(Of String) = SplitAlternation(pattern, start, close - 1)
+                            If inner.Count > 1 Then
+                                Dim found As String() = AlternativeSet(inner)
+                                If found IsNot Nothing Then result.Add(found)
+                            End If
+                        End If
+                        i = close
+                    Case Else
+                        i += 1
+                End Select
+            End While
+            Return result.ToArray()
+        End Function
+
+        ''' <summary>枝ごとに、必ず含む文字列のうち最も長いものを並べる（どれかの枝になければ Nothing）。</summary>
+        Private Shared Function AlternativeSet(branches As List(Of String)) As String()
+            Dim chosen As New List(Of String)()
+            For Each branch As String In branches
+                Dim literals As String() = ExtractLiterals(branch)
+                If literals.Length = 0 Then Return Nothing
+                chosen.Add(literals.OrderByDescending(Function(literal) literal.Length).First())
+            Next
+            Return chosen.Distinct(StringComparer.Ordinal).ToArray()
+        End Function
+
+        ''' <summary>pattern の start から finish の手前までを、その深さの選択（<c>|</c>）で分ける（エスケープ・文字クラス・グループの中は分けない）。</summary>
+        Private Shared Function SplitAlternation(pattern As String, start As Integer, finish As Integer) As List(Of String)
+            Dim parts As New List(Of String)()
+            Dim begin As Integer = start
+            Dim i As Integer = start
+            While i < finish
+                Select Case pattern(i)
+                    Case "\"c
+                        i = SkipEscape(pattern, i)
+                    Case "["c
+                        i = SkipClass(pattern, i)
+                    Case "("c
+                        i = SkipGroup(pattern, i)
+                    Case "|"c
+                        parts.Add(pattern.Substring(begin, i - begin))
+                        i += 1
+                        begin = i
+                    Case Else
+                        i += 1
+                End Select
+            End While
+            parts.Add(pattern.Substring(begin, Math.Max(0, Math.Min(finish, pattern.Length) - begin)))
+            Return parts
         End Function
 
         ''' <summary>
@@ -296,6 +384,8 @@ Namespace Search
 
         Private ReadOnly _regex As Regex
         Private ReadOnly _literals As String()
+        ''' <summary>それぞれ少なくとも 1 つを含む文字列の組（選択の枝ごとの文字列。<see cref="RegexPattern.ExtractAlternatives"/>。M3-53）。</summary>
+        Private ReadOnly _alternatives As String()()
         Private ReadOnly _fullPath As Boolean
 
         ''' <summary>フルパス照合で、ビットで絞る文字列（区切り文字を含まないもの。<see cref="MaxMaskedLiterals"/> 個まで）と、すべてのビット。</summary>
@@ -311,6 +401,7 @@ Namespace Search
         Public Sub New(pattern As String, Optional fullPath As Boolean = False)
             _regex = RegexPattern.Create(pattern)
             _literals = RegexPattern.ExtractLiterals(pattern)
+            _alternatives = RegexPattern.ExtractAlternatives(pattern)
             _fullPath = fullPath
             If fullPath Then
                 _maskedLiterals = _literals.Where(Function(literal) literal.IndexOf("\"c) < 0).Take(MaxMaskedLiterals).ToArray()
@@ -371,6 +462,9 @@ Namespace Search
             For Each literal As String In _literals
                 If Not RegexPattern.ContainsIgnoreCase(chars, start, length, literal) Then Return MatchQuality.None
             Next
+            For Each alternative As String() In _alternatives
+                If Not ContainsAny(chars, start, length, alternative) Then Return MatchQuality.None
+            Next
             Return If(_regex.IsMatch(New String(chars, start, length)), MatchQuality.Substring, MatchQuality.None)
         End Function
 
@@ -396,7 +490,26 @@ Namespace Search
             For Each literal As String In _literals
                 If literal.IndexOf("\"c) >= 0 AndAlso Not RegexPattern.ContainsIgnoreCase(path, literal) Then Return MatchQuality.None
             Next
+            For Each alternative As String() In _alternatives
+                If Not ContainsAny(path, alternative) Then Return MatchQuality.None
+            Next
             Return If(_regex.IsMatch(path), MatchQuality.Substring, MatchQuality.None)
+        End Function
+
+        ''' <summary>text に、literals のどれかが含まれるか（1 件ごとに割り当てを起こさないよう、ループで見る）。</summary>
+        Private Shared Function ContainsAny(text As String, literals As String()) As Boolean
+            For Each literal As String In literals
+                If RegexPattern.ContainsIgnoreCase(text, literal) Then Return True
+            Next
+            Return False
+        End Function
+
+        ''' <summary>chars の start から length 文字に、literals のどれかが含まれるか。</summary>
+        Private Shared Function ContainsAny(chars As Char(), start As Integer, length As Integer, literals As String()) As Boolean
+            For Each literal As String In literals
+                If RegexPattern.ContainsIgnoreCase(chars, start, length, literal) Then Return True
+            Next
+            Return False
         End Function
 
     End Class
