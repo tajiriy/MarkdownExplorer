@@ -274,6 +274,11 @@ Friend NotInheritable Class AppServices
                                                         Function() New FullTextTarget(Settings.General.MarkdownExtensions.ToArray(), service.GetFullTextRootIds()), Log,
                                                         New FileAttributesReader(), New ReadGate(TimeSpan.FromSeconds(5)))
                     Threading.Volatile.Write(_fullText, fullText)
+                    ' 名前索引と突き合わせる（起動時。fulltext.db を作り直したときも）。スキャンを終えたとき（スキャンで変わった項目は、変更の知らせが来ない）と、
+                    ' ルートの設定を変えたとき（本文索引の ON／OFF など）にも突き合わせる（M3-03a）
+                    AddHandler service.Progress, Sub(sender, e) If e.IsCompleted AndAlso e.Succeeded Then fullText.RequestReconcile()
+                    AddHandler service.ConfigurationChanged, Sub(sender, e) fullText.RequestReconcile()
+                    fullText.RequestReconcile()
                     ' 開いている間に終わり始めていたら、ここで止める（Shutdown は、まだ書いていない _fullText を止められないため）
                     If Threading.Volatile.Read(_shuttingDown) <> 0 Then
                         Dim late As FullTextService = Threading.Interlocked.Exchange(_fullText, Nothing)

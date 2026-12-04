@@ -30,10 +30,11 @@ Namespace FullText
     ''' <summary>変わったパスの、名前索引での今の状態（<see cref="FullTextChangePlanner.Gather"/>）。</summary>
     Public NotInheritable Class FullTextChangeFacts
 
-        Private Sub New(path As String, item As FullTextIndexItem, files As List(Of FullTextIndexItem))
+        Private Sub New(path As String, item As FullTextIndexItem, files As List(Of FullTextIndexItem), Optional everything As Boolean = False)
             Me.Path = path
             Me.Item = item
             Me.Files = files
+            Me.IsEverything = everything
         End Sub
 
         ''' <summary>索引にない（消された・移された）。</summary>
@@ -51,7 +52,18 @@ Namespace FullText
             Return New FullTextChangeFacts(path, Nothing, files)
         End Function
 
-        ''' <summary>パス（索引にあれば索引の表記、なければ知らされた表記）。</summary>
+        ''' <summary>
+        ''' 名前索引の全体（突き合わせ。M3-03a。files は、本文索引が ON のルートの、Markdown の拡張子のすべてのファイル）。すべての取り込み済みの文書と比べ、
+        ''' files にない文書は消す。
+        ''' </summary>
+        Public Shared Function Everything(files As List(Of FullTextIndexItem)) As FullTextChangeFacts
+            Return New FullTextChangeFacts(Nothing, Nothing, files, everything:=True)
+        End Function
+
+        ''' <summary>名前索引の全体の写しか（<see cref="Everything"/>）。</summary>
+        Public ReadOnly Property IsEverything As Boolean
+
+        ''' <summary>パス（索引にあれば索引の表記、なければ知らされた表記。全体の写しでは Nothing）。</summary>
         Public ReadOnly Property Path As String
 
         ''' <summary>ファイルなら、その項目（ほかは Nothing）。</summary>
@@ -144,6 +156,7 @@ Namespace FullText
             ' 短いパスから見て、写したフォルダの配下のパスは飛ばす（スキャン中の移動・追加では、配下のすべてのパスが知らされる。フォルダごとに配下を
             ' なめると、索引の読み取りのロックの中で重くなるため。配下のファイルは、フォルダの写しに入っている）
             Dim folders As New List(Of String)()
+            Dim rootPaths As List(Of Tuple(Of Integer, String)) = Nothing
             For Each path As String In paths.Select(Function(value) FolderPath.Normalize(value)).Where(Function(value) value IsNot Nothing).
                                              OrderBy(Function(value) value.Length)
                 Dim normalized As String = path
@@ -153,12 +166,23 @@ Namespace FullText
                     result.Add(FullTextChangeFacts.Missing(normalized))
                 ElseIf index.IsDirectory(item) Then
                     Dim files As New List(Of FullTextIndexItem)()
-                    For Each descendant As Integer In index.GetDescendants(item)
-                        If index.IsDeleted(descendant) OrElse index.IsDirectory(descendant) Then Continue For
-                        Dim name As String = index.GetName(descendant)
-                        If target.IsMarkdownName(name) Then files.Add(ItemOf(index, descendant, name))
+                    AddMarkdownFiles(index, item, target, files)
+                    ' 入れ子のルート（このフォルダの中にある別のルート）の配下は、名前索引では別の木なので、配下として足す（足さないと、そのルートの文書を
+                    ' 「配下にもうない」として消してしまう）
+                    Dim folderPath As String = index.GetFullPath(item)
+                    If rootPaths Is Nothing Then
+                        rootPaths = New List(Of Tuple(Of Integer, String))()
+                        For Each root As Integer In index.Roots
+                            If Not index.IsDeleted(root) Then rootPaths.Add(Tuple.Create(root, index.GetFullPath(root)))
+                        Next
+                    End If
+                    For Each root As Tuple(Of Integer, String) In rootPaths
+                        If root.Item1 <> item AndAlso IsUnder(root.Item2, folderPath) Then AddMarkdownFiles(index, root.Item1, target, files)
                     Next
-                    result.Add(FullTextChangeFacts.Folder(index.GetFullPath(item), files))
+                    ' 同じパスを 2 回入れない（入れ子のルートの項目が外側の木にもあると、同じ文書を 2 回決めて、取り込み直してしまうため）
+                    Dim unique As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+                    files.RemoveAll(Function(file) Not unique.Add(file.Path))
+                    result.Add(FullTextChangeFacts.Folder(folderPath, files))
                     folders.Add(normalized)
                 Else
                     result.Add(FullTextChangeFacts.File(ItemOf(index, item, index.GetName(item))))
@@ -167,13 +191,22 @@ Namespace FullText
             Return result
         End Function
 
+        ''' <summary>folder の配下の、Markdown の拡張子のファイルを files に足す。</summary>
+        Private Shared Sub AddMarkdownFiles(index As NameIndex, folder As Integer, target As FullTextTarget, files As List(Of FullTextIndexItem))
+            For Each descendant As Integer In index.GetDescendants(folder)
+                If index.IsDeleted(descendant) OrElse index.IsDirectory(descendant) Then Continue For
+                Dim name As String = index.GetName(descendant)
+                If target.IsMarkdownName(name) Then files.Add(ItemOf(index, descendant, name))
+            Next
+        End Sub
+
         ''' <summary>path が folder の配下か（区切り文字まで含めて比べる。大文字小文字は区別しない）。</summary>
         Private Shared Function IsUnder(path As String, folder As String) As Boolean
             Dim prefix As String = If(folder.EndsWith("\", StringComparison.Ordinal), folder, folder & "\")
             Return path.Length > prefix.Length AndAlso path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
         End Function
 
-        Private Shared Function ItemOf(index As NameIndex, item As Integer, name As String) As FullTextIndexItem
+        Friend Shared Function ItemOf(index As NameIndex, item As Integer, name As String) As FullTextIndexItem
             Return New FullTextIndexItem(index.GetFullPath(item), name, index.GetFlags(item), index.GetSize(item), index.GetLastWriteTime(item), index.GetRootId(item))
         End Function
 
@@ -201,7 +234,7 @@ Namespace FullText
                     Decide(fact.Item, FullTextDocuments.Find(connection, fact.Item.Path), target, removed, candidates, kept, result)
                 Else
                     Dim documents As New Dictionary(Of String, FullTextDocument)(StringComparer.OrdinalIgnoreCase)
-                    For Each under As FullTextDocument In FullTextDocuments.FindUnder(connection, fact.Path)
+                    For Each under As FullTextDocument In If(fact.IsEverything, FullTextDocuments.FindAll(connection), FullTextDocuments.FindUnder(connection, fact.Path))
                         documents(under.Path) = under
                     Next
                     For Each file As FullTextIndexItem In fact.Files

@@ -38,6 +38,16 @@ Namespace FullText
             Return dot >= 0 AndAlso _extensions.Contains(name.Substring(dot))
         End Function
 
+        ''' <summary>
+        ''' 名前索引の項目 item の名前が Markdown の拡張子か（名前の文字列を作らずに見る。突き合わせで、すべての項目について見るため。M3-03a）。
+        ''' </summary>
+        Public Function IsMarkdownEntry(index As NameIndex, item As Integer) As Boolean
+            For Each extension As String In _extensions
+                If index.NameEndsWith(item, extension) Then Return True
+            Next
+            Return False
+        End Function
+
         ''' <summary>rootId のルートの本文索引が ON か。</summary>
         Public Function IncludesRoot(rootId As UShort) As Boolean
             Return _rootIds.Contains(rootId)

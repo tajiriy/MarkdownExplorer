@@ -49,6 +49,21 @@ Namespace FullText
             End Using
         End Function
 
+        ''' <summary>すべての文書（突き合わせ。M3-03a）。</summary>
+        Public Shared Function FindAll(connection As SqliteConnection, Optional transaction As SqliteTransaction = Nothing) As List(Of FullTextDocument)
+            Dim result As New List(Of FullTextDocument)()
+            Using command As SqliteCommand = connection.CreateCommand()
+                command.Transaction = transaction
+                command.CommandText = "SELECT id, path, size, mtime FROM md_doc ORDER BY path_key;"
+                Using reader As SqliteDataReader = command.ExecuteReader()
+                    While reader.Read()
+                        result.Add(Read(reader))
+                    End While
+                End Using
+            End Using
+            Return result
+        End Function
+
         ''' <summary>folder の配下（フォルダ自身は含めない。深さを問わない）の文書。</summary>
         Public Shared Function FindUnder(connection As SqliteConnection, folder As String, Optional transaction As SqliteTransaction = Nothing) As List(Of FullTextDocument)
             Dim range As Tuple(Of String, String) = RangeOf(FullTextDatabase.PathKey(folder))
