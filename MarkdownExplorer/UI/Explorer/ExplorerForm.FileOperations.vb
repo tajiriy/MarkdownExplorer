@@ -485,6 +485,37 @@ Partial Public Class ExplorerForm
         End Try
     End Sub
 
+    ''' <summary>
+    ''' 選んでいる項目のフルパスを、文字としてクリップボードに入れる（Ctrl+Shift+C。複数なら改行で区切る。02 §5.4。M3-19）。対象の決め方はピン留めと同じ
+    ''' （サイドバーにフォーカスがあればサイドバーで選んでいる項目、ほかの場所では一覧で選んでいる項目、フォルダ表示で何も選んでいなければ表示中のフォルダ）。
+    ''' パスはふだんの形（<c>\\?\</c> を付けない）。
+    ''' </summary>
+    Private Sub CopySelectionPaths()
+        If IsDisposed Then Return
+        Dim paths As New List(Of String)()
+        If SidebarTree.Focused Then
+            Dim entry As SidebarEntry = If(SidebarTree.SelectedNode Is Nothing, Nothing, SidebarEntryOf(SidebarTree.SelectedNode))
+            If entry IsNot Nothing Then paths.Add(entry.Path)
+        Else
+            paths.AddRange(SelectedItemsForPin().Select(Function(item) item.Item1))
+        End If
+        If paths.Count = 0 Then
+            ' サイドバーのグループ・節の見出し
+            If SidebarTree.Focused Then MessageLabel.Text = "パスをコピーする項目を選んでください"
+            Return
+        End If
+        Dim lines As List(Of String) = paths.Select(Function(path) LongPath.ToNormal(path)).ToList()
+        Try
+            Clipboard.SetDataObject(String.Join(vbCrLf, lines), True, 5, 100)
+            MessageLabel.Text = If(lines.Count = 1, "パスをコピーしました: " & lines(0),
+                                   lines.Count.ToString("N0", Globalization.CultureInfo.CurrentCulture) & " 個のパスをコピーしました")
+        Catch ex As Runtime.InteropServices.ExternalException
+            ' ほかのアプリがクリップボードを開いたまま（想定内）
+            AppServices.Log.Write(LogLevel.Warning, "パスをクリップボードに入れられなかった", ex)
+            MessageLabel.Text = "パスをコピーできませんでした（ほかのアプリがクリップボードを使っています）"
+        End Try
+    End Sub
+
     ''' <summary>ステータスバーに出す項目の呼び方（1 つなら名前、複数なら「n 個の項目」）。</summary>
     Private Shared Function ItemsText(paths As List(Of String)) As String
         If paths.Count = 1 Then

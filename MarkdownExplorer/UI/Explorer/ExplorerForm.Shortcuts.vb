@@ -13,7 +13,7 @@ Partial Public Class ExplorerForm
     ''' Ctrl+F／Ctrl+E／F3: 検索ボックスへ（文字を全選択）。Ctrl+1〜4: 検索モード。Ctrl+Shift+F: 検索範囲の切替。Alt+D／Ctrl+L／F4: アドレスバーを編集。
     ''' Ctrl+W: ウィンドウを閉じる。Ctrl+A: 一覧ですべて選ぶ（一覧にフォーカスがあるときだけ。テキスト入力・プレビューでは、その場の動作）。Ctrl+,: 設定（M1-99）。
     ''' Alt+←／→／↑: 戻る・進む・上へ。Ctrl+H: 隠しの表示の切替。Ctrl+Shift+P: ピン留め・解除。Ctrl+N: 新しいウィンドウ。F5: 読み直す。
-    ''' Alt+P: プレビューペインの表示の切替（M2-29a）。Ctrl+Shift+N: 新しいフォルダ（M3-17）。
+    ''' Alt+P: プレビューペインの表示の切替（M2-29a）。Ctrl+Shift+N: 新しいフォルダ（M3-17）。Ctrl+Shift+C: パスのコピー（M3-19）。
     ''' </summary>
     Private Function WindowKeyAction(keyData As Keys) As MethodInvoker
         Select Case keyData
@@ -61,6 +61,9 @@ Partial Public Class ExplorerForm
             Case Keys.Control Or Keys.N
                 ' 標準エクスプローラと同じく、今のフォルダを新しいウィンドウで開く
                 Return Sub() OpenNewWindow(If(String.IsNullOrEmpty(CurrentFolder), Nothing, CurrentFolder))
+            Case Keys.Control Or Keys.Shift Or Keys.C
+                ' パスのコピー（02 §5.4。ファイル操作のキーではないので、どこでも効く。対象の決め方はピン留めと同じ。M3-19）
+                Return AddressOf CopySelectionPaths
             Case Keys.Control Or Keys.Shift Or Keys.N
                 ' 新しいフォルダ（02 §5.4。ファイル操作のキーではないので、どこでも効く。03 §5。M3-17）
                 Return AddressOf CreateNewFolder
