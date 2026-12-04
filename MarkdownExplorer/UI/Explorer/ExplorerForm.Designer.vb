@@ -96,6 +96,9 @@ Partial Class ExplorerForm
         Me.ClearRecentMenuItem = New System.Windows.Forms.ToolStripMenuItem()
         Me.MoveToGroupMenuItem = New System.Windows.Forms.ToolStripMenuItem()
         Me.PinEntryMenuItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.PinTransferMenuSeparator = New System.Windows.Forms.ToolStripSeparator()
+        Me.ExportPinsMenuItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.ImportPinsMenuItem = New System.Windows.Forms.ToolStripMenuItem()
         Me.ToolbarPanel.SuspendLayout()
         Me.AddressBarPanel.SuspendLayout()
         Me.BreadcrumbToolStrip.SuspendLayout()
@@ -622,7 +625,7 @@ Partial Class ExplorerForm
         '
         'SidebarMenu
         '
-        Me.SidebarMenu.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.NewGroupMenuItem, Me.RenameGroupMenuItem, Me.AliasMenuItem, Me.MoveToGroupMenuItem, Me.RelinkMenuItem, Me.DeleteGroupMenuItem, Me.UnpinMenuItem, Me.FrequentAllMenuItem, Me.FrequentFoldersMenuItem, Me.FrequentFilesMenuItem, Me.FrequentMenuSeparator, Me.PinEntryMenuItem, Me.HideFrequentMenuItem, Me.RemoveRecentMenuItem, Me.ClearRecentMenuItem})
+        Me.SidebarMenu.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.NewGroupMenuItem, Me.RenameGroupMenuItem, Me.AliasMenuItem, Me.MoveToGroupMenuItem, Me.RelinkMenuItem, Me.DeleteGroupMenuItem, Me.UnpinMenuItem, Me.PinTransferMenuSeparator, Me.ExportPinsMenuItem, Me.ImportPinsMenuItem, Me.FrequentAllMenuItem, Me.FrequentFoldersMenuItem, Me.FrequentFilesMenuItem, Me.FrequentMenuSeparator, Me.PinEntryMenuItem, Me.HideFrequentMenuItem, Me.RemoveRecentMenuItem, Me.ClearRecentMenuItem})
         Me.SidebarMenu.Name = "SidebarMenu"
         Me.SidebarMenu.Size = New System.Drawing.Size(221, 280)
         '
@@ -721,6 +724,23 @@ Partial Class ExplorerForm
         Me.PinEntryMenuItem.ShortcutKeyDisplayString = "Ctrl+Shift+P"
         Me.PinEntryMenuItem.Size = New System.Drawing.Size(220, 22)
         Me.PinEntryMenuItem.Text = "ピン留めする"
+        '
+        'PinTransferMenuSeparator
+        '
+        Me.PinTransferMenuSeparator.Name = "PinTransferMenuSeparator"
+        Me.PinTransferMenuSeparator.Size = New System.Drawing.Size(217, 6)
+        '
+        'ExportPinsMenuItem
+        '
+        Me.ExportPinsMenuItem.Name = "ExportPinsMenuItem"
+        Me.ExportPinsMenuItem.Size = New System.Drawing.Size(220, 22)
+        Me.ExportPinsMenuItem.Text = "ピンをエクスポート..."
+        '
+        'ImportPinsMenuItem
+        '
+        Me.ImportPinsMenuItem.Name = "ImportPinsMenuItem"
+        Me.ImportPinsMenuItem.Size = New System.Drawing.Size(220, 22)
+        Me.ImportPinsMenuItem.Text = "ピンをインポート..."
         '
         'ExplorerForm
         '
@@ -846,5 +866,8 @@ Partial Class ExplorerForm
     Friend WithEvents ClearRecentMenuItem As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents MoveToGroupMenuItem As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents PinEntryMenuItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents PinTransferMenuSeparator As System.Windows.Forms.ToolStripSeparator
+    Friend WithEvents ExportPinsMenuItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents ImportPinsMenuItem As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents PreviewReloadTimer As System.Windows.Forms.Timer
 End Class

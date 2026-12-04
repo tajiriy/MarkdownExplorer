@@ -677,6 +677,10 @@ Partial Public Class ExplorerForm
         Dim status As LocationStatus
         RelinkMenuItem.Visible = IsPinNode(node) AndAlso _locationStatuses.TryGetValue(DirectCast(node.Tag, SidebarEntry).Path, status) AndAlso status = LocationStatus.Missing
         UnpinMenuItem.Visible = IsPinNode(node)
+        ' ピンのエクスポート／インポートは、ピン留めの節のどこでも（02 §4.2。M3-46）
+        PinTransferMenuSeparator.Visible = inPins
+        ExportPinsMenuItem.Visible = inPins
+        ImportPinsMenuItem.Visible = inPins
         ShowMoveToGroupItems(node)
         ShowUsageMenuItems(inFrequent, inRecent, node)
     End Sub

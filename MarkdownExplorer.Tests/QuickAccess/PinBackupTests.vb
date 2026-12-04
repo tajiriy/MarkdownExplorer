@@ -49,7 +49,7 @@ Public Class PinBackupTests
         Dim target As PinStore = CreateStore("b.db")
         target.AddPin("E:\old", True)
         _now = _now.AddDays(1)
-        Assert.AreEqual(3, target.Import(PinExportSerializer.Deserialize(json), replace:=True))
+        Assert.AreEqual(3, target.Import(PinExportSerializer.Deserialize(json), replace:=True).PinCount)
         CollectionAssert.AreEqual(Layout(source), Layout(target), "置き換えると同じになる")
         CollectionAssert.AreEqual({"仕事(閉):D:\docs=資料,D:\spec.md", "未分類:D:\notes"}, Layout(target))
         Assert.AreEqual(New DateTime(2026, 12, 3, 10, 15, 0, DateTimeKind.Utc), target.FindPin("D:\docs").CreatedAt, "ピン留めした日時も戻す")
@@ -71,7 +71,7 @@ Public Class PinBackupTests
                 New PinExportItem With {.Path = "D:\c", .IsFolder = False}}}}}
         Dim changed As Integer = 0
         AddHandler store.Changed, Sub(sender, e) changed += 1
-        Assert.AreEqual(2, store.Import(export, replace:=False))
+        Assert.AreEqual(2, store.Import(export, replace:=False).PinCount)
         CollectionAssert.AreEqual({"仕事:D:\a,D:\b=B", "家(閉):D:\c"}, Layout(store))
         Assert.AreEqual(1, changed)
 

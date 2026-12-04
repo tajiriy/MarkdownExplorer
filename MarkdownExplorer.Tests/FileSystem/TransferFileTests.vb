@@ -1,0 +1,61 @@
+﻿Imports System.Text
+Imports MarkdownExplorer.Core.FileSystem
+Imports Microsoft.VisualStudio.TestTools.UnitTesting
+
+''' <summary>エクスポート／インポートのファイルの読み書き（02 §4.2・§10。M3-45・M3-46）。</summary>
+<TestClass>
+Public Class TransferFileTests
+
+    Private _folder As String
+
+    <TestInitialize>
+    Public Sub CreateFolder()
+        _folder = IO.Path.Combine(IO.Path.GetTempPath(), "mdexplorer-tests-" & Guid.NewGuid().ToString("N"))
+        IO.Directory.CreateDirectory(_folder)
+    End Sub
+
+    <TestCleanup>
+    Public Sub DeleteFolder()
+        Dim extended As String = LongPath.ToExtended(_folder)
+        If IO.Directory.Exists(extended) Then IO.Directory.Delete(extended, True)
+    End Sub
+
+    ''' <summary>
+    ''' UTF-8（BOM なし）で書き、読み戻せる。上書きは一時ファイルを経て置き換え、一時ファイルを残さない。上限を超えるものは読まない。BOM 付きも読める。
+    ''' 長いパス（260 文字を超える）でも読み書きできる。ないファイルは例外。
+    ''' </summary>
+    <TestMethod>
+    Public Sub WritesAndReadsText()
+        Dim path As String = IO.Path.Combine(_folder, "pins.json")
+        TransferFile.WriteText(path, "{""名前"": 1}")
+        Assert.AreEqual("{""名前"": 1}", TransferFile.ReadText(path, TransferFile.DefaultMaxBytes))
+        Assert.AreEqual(AscW("{"c), CInt(IO.File.ReadAllBytes(path)(0)), "BOM なし")
+        TransferFile.WriteText(path, "2")
+        Assert.AreEqual("2", TransferFile.ReadText(path, TransferFile.DefaultMaxBytes), "上書き")
+        CollectionAssert.AreEqual({"pins.json"}, IO.Directory.GetFiles(_folder).Select(Function(file) IO.Path.GetFileName(file)).ToArray(), "一時ファイルを残さない")
+        Assert.IsNull(TransferFile.ReadText(path, 0), "上限を超えるものは読まない")
+        Assert.AreEqual("2", TransferFile.ReadText(path, 1), "上限ちょうどは読む")
+        IO.File.WriteAllText(path, "ピン", New UTF8Encoding(True))
+        Assert.AreEqual("ピン", TransferFile.ReadText(path, 100), "BOM 付き")
+
+        Dim deep As String = IO.Path.Combine(_folder, New String("a"c, 120), New String("b"c, 120), "settings.json")
+        Assert.IsTrue(deep.Length > 260)
+        IO.Directory.CreateDirectory(LongPath.ToExtended(IO.Path.GetDirectoryName(deep)))
+        TransferFile.WriteText(deep, "長い")
+        TransferFile.WriteText(deep, "長いパス")
+        Assert.AreEqual("長いパス", TransferFile.ReadText(deep, 100))
+
+        Assert.ThrowsExactly(Of IO.FileNotFoundException)(Function() TransferFile.ReadText(IO.Path.Combine(_folder, "none.json"), 100))
+    End Sub
+
+    ''' <summary>書けなかったら（同じ名前のフォルダがあるなど）例外を投げ、一時ファイルを残さない（利用者の選んだフォルダにごみを残さない）。</summary>
+    <TestMethod>
+    Public Sub RemovesTemporaryFileOnFailure()
+        Dim path As String = IO.Path.Combine(_folder, "taken.json")
+        IO.Directory.CreateDirectory(path)
+        Assert.ThrowsExactly(Of IO.IOException)(Sub() TransferFile.WriteText(path, "x"))
+        Assert.IsFalse(IO.File.Exists(path & ".tmp"), "一時ファイルを残さない")
+        Assert.IsTrue(IO.Directory.Exists(path), "同じ名前のフォルダは、そのまま")
+    End Sub
+
+End Class

@@ -7,9 +7,6 @@ Imports MarkdownExplorer.Core.Settings
 ' インポートは読んだ値を各ページに入れるだけ（OK・適用で、ふだんの確かめを通って適用する。キャンセルすれば何も変わらない）。
 Partial Class SettingsForm
 
-    ''' <summary>読む設定のファイルの大きさの上限（設定のファイルは数十 KB。大きすぎるものは、設定のファイルではない）。</summary>
-    Private Const MaxImportBytes As Long = 4L * 1024 * 1024
-
     ''' <summary>全般のページのボタンを受ける（Load で 1 回）。</summary>
     Private Sub HookTransferButtons()
         AddHandler GeneralPage.ExportRequested, AddressOf GeneralPage_ExportRequested
@@ -45,7 +42,8 @@ Partial Class SettingsForm
             Dim json As String = SettingsTransfer.Export(AppServices.Settings)
             SetApplying(True)
             Try
-                Await Task.Run(Sub() WriteExportFile(path, json))
+                ' 一時ファイルに書いてから置き換える（途中で失敗しても、前のファイルを壊さない）
+                Await Task.Run(Sub() TransferFile.WriteText(path, json, AppServices.Log))
             Finally
                 If Not IsDisposed Then SetApplying(False)
             End Try
@@ -149,32 +147,14 @@ Partial Class SettingsForm
     ''' <summary>取り込むファイルを読む（UI スレッドの外で）。読めない・大きすぎるときは Nothing（読めなかったわけは記録する）。</summary>
     Private Shared Function ReadImportFile(path As String) As String
         Try
-            Dim info As New IO.FileInfo(LongPath.ToExtended(path))
-            If info.Length > MaxImportBytes Then
-                AppServices.Log.Write(LogLevel.Warning, "取り込む設定のファイルが大きすぎる（" & info.Length.ToString(Globalization.CultureInfo.InvariantCulture) & " バイト）: " & path)
-                Return Nothing
-            End If
-            Return IO.File.ReadAllText(LongPath.ToExtended(path), System.Text.Encoding.UTF8)
+            Dim json As String = TransferFile.ReadText(path, TransferFile.DefaultMaxBytes)
+            If json Is Nothing Then AppServices.Log.Write(LogLevel.Warning, "取り込む設定のファイルが大きすぎる: " & path)
+            Return json
         Catch ex As Exception When TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException OrElse TypeOf ex Is Security.SecurityException
             AppServices.Log.Write(LogLevel.Warning, "取り込む設定のファイルを読めなかった: " & path, ex)
             Return Nothing
         End Try
     End Function
-
-    ''' <summary>
-    ''' 書き出すファイルを書く（UI スレッドの外で）。同じフォルダの一時ファイル（<c>.tmp</c>）に書いてから置き換える（途中で失敗しても、前のファイルを
-    ''' 壊さない。設定のファイルの保存と同じ）。
-    ''' </summary>
-    Private Shared Sub WriteExportFile(path As String, json As String)
-        Dim target As String = LongPath.ToExtended(path)
-        Dim temporary As String = target & ".tmp"
-        IO.File.WriteAllText(temporary, json, New System.Text.UTF8Encoding(False))
-        If IO.File.Exists(target) Then
-            IO.File.Replace(temporary, target, Nothing)
-        Else
-            IO.File.Move(temporary, target)
-        End If
-    End Sub
 
     ''' <summary>
     ''' 索引の差分を 1 つの確かめで出す（既定は「いいえ」。外すルートは索引から項目が消えるため）。「はい」なら True。足せないルートは、足さないと書く。

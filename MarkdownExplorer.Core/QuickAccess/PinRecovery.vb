@@ -27,7 +27,7 @@
         Public Shared Function Restore(pins As PinStore, backup As PinBackup) As Integer
             If pins Is Nothing Then Throw New ArgumentNullException(NameOf(pins))
             If backup Is Nothing Then Throw New ArgumentNullException(NameOf(backup))
-            Return pins.Import(backup.Export, replace:=False)
+            Return pins.Import(backup.Export, replace:=False).PinCount
         End Function
 
     End Class
