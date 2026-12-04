@@ -1307,6 +1307,8 @@ Public Class ViewerForm
         End Sub
         Public ReadOnly Property Path As String
         Public ReadOnly Property Kind As PanelNodeKind
+        ''' <summary>ファイルの大きさ（バイト。開く前の大きさの確かめに使う。M3-00e）。</summary>
+        Public Property Size As Long
         ''' <summary>中身を読み込んだ・読み込んでいる（フォルダ）。</summary>
         Public Property Loaded As Boolean
         Public Property Loading As Boolean
@@ -1417,7 +1419,7 @@ Public Class ViewerForm
                     If item.IsFolder Then
                         node.Nodes.Add(NewFolderNode(path, item.Name))
                     Else
-                        node.Nodes.Add(New TreeNode(item.Name) With {.Tag = New PanelNode(path, PanelNodeKind.File), .ToolTipText = path})
+                        node.Nodes.Add(New TreeNode(item.Name) With {.Tag = New PanelNode(path, PanelNodeKind.File) With {.Size = item.Size}, .ToolTipText = path})
                     End If
                 Next
                 If items.Count = 0 Then node.Nodes.Add(NewPlaceholder("（Markdown はありません）"))
@@ -1527,6 +1529,8 @@ Public Class ViewerForm
         If info Is Nothing OrElse info.Kind <> PanelNodeKind.File Then Return
         Dim host As HostForm = My.Application.Host
         If host Is Nothing Then Return
+        ' 大きい文書（10MB を超える）は、開く前に確かめる（02 §6.1。ほかの開き方と同じ。M3-00e）
+        If Not HostForm.ConfirmLargeDocument(Me, info.Path, info.Size) OrElse IsDisposed Then Return
         host.OpenViewer(info.Path, newWindow:=True)
         AppServices.RecordUsage(info.Path, False)
     End Sub
@@ -1537,6 +1541,12 @@ Public Class ViewerForm
         Select Case info.Kind
             Case PanelNodeKind.File
                 If String.Equals(info.Path, _history.Current, StringComparison.OrdinalIgnoreCase) Then Return
+                ' 大きい文書（10MB を超える）は、開く前に確かめる（02 §6.1。ほかの開き方と同じ。M3-00e）。開かなかったら、パネルの選択を表示中の文書に戻す
+                If Not HostForm.ConfirmLargeDocument(Me, info.Path, info.Size) Then
+                    If Not IsDisposed Then SelectPanelDocument()
+                    Return
+                End If
+                If IsDisposed Then Return
                 OpenDocument(info.Path)
                 AppServices.RecordUsage(info.Path, False)
             Case PanelNodeKind.Up

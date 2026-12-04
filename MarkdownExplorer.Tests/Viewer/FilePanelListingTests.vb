@@ -15,8 +15,8 @@ Public Class FilePanelListingTests
         Return New FileEntry(name, FileAttributes.Directory, 0, DateTime.MinValue)
     End Function
 
-    Private Shared Function File(name As String) As FileEntry
-        Return New FileEntry(name, FileAttributes.Archive, 1, DateTime.MinValue)
+    Private Shared Function File(name As String, Optional size As Long = 1) As FileEntry
+        Return New FileEntry(name, FileAttributes.Archive, size, DateTime.MinValue)
     End Function
 
     ''' <summary>サブフォルダと Markdown のファイルを、並びのまま出す（ほかのファイルは出さない）。絞り込みがなければ、サブフォルダはすべて。</summary>
@@ -30,6 +30,9 @@ Public Class FilePanelListingTests
         Dim filtered As List(Of FilePanelItem) = FilePanelListing.Build(entries, Extensions, New List(Of String) From {"NOTES"})
         CollectionAssert.AreEqual({"notes", "README.md", "spec.MARKDOWN"}, filtered.Select(Function(item) item.Name).ToArray())
         Assert.AreEqual(2, FilePanelListing.Build(entries, Nothing, Nothing).Count, "拡張子がなければフォルダだけ")
+        ' ファイルの大きさを持つ（ビューワで開く前の大きさの確かめ。M3-00e）。フォルダは 0
+        Dim sized As List(Of FilePanelItem) = FilePanelListing.Build({Folder("docs"), File("big.md", 20L * 1024 * 1024)}, Extensions, Nothing)
+        CollectionAssert.AreEqual({0L, 20L * 1024 * 1024}, sized.Select(Function(item) item.Size).ToArray())
         Assert.ThrowsExactly(Of ArgumentNullException)(Function() FilePanelListing.Build(Nothing, Extensions, Nothing))
     End Sub
 
