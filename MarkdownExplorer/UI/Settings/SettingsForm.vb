@@ -54,6 +54,15 @@ Public Class SettingsForm
         BeginInvoke(New MethodInvoker(Sub() If Not IsDisposed Then PageList.ItemHeight = PageList.Font.Height + LogicalToDeviceUnits(10)))
     End Sub
 
+    ''' <summary>索引のページの「除外ルール」タブに、target を完全除外のルールとして入力した状態にする（右クリックの「索引から除外...」。M3-26b）。</summary>
+    Friend Sub ShowRuleDraft(target As String)
+        ' 適用している間・設定を保存できない起動（読み取りだけ）では入れない
+        If String.IsNullOrEmpty(target) OrElse _applying OrElse Not AppServices.CanSaveSettings Then Return
+        PageList.SelectedIndex = Array.IndexOf(_pages, IndexPage)
+        If PageList.SelectedIndex <> Array.IndexOf(_pages, IndexPage) Then Return
+        IndexPage.DraftRule(target, Core.Rules.ExclusionKind.Exclude)
+    End Sub
+
     ''' <summary>作ってあるページ。</summary>
     Private Function SettingsPages() As IEnumerable(Of ISettingsPage)
         Return _pages.OfType(Of ISettingsPage)()

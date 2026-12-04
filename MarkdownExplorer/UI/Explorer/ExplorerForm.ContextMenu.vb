@@ -207,8 +207,26 @@ Partial Public Class ExplorerForm
             Dim folder As String = target.Item1
             items.Add(New AppMenuItem("このフォルダ以下を再スキャン", Sub() RescanFolderInIndex(folder)))
         End If
+        ' 索引のルートの中の項目 1 つ（ルートそのものは除く。ルートは設定の「ルート」で外す。設定を保存できない起動では出さない。M3-26b）
+        If one AndAlso target IsNot Nothing AndAlso service IsNot Nothing AndAlso AppServices.CanSaveSettings Then
+            Dim parent As String = FolderPath.GetParent(target.Item1)
+            If parent IsNot Nothing AndAlso service.IsInsideRoot(parent) Then
+                Dim path As String = target.Item1
+                items.Add(New AppMenuItem("索引から除外...", Sub() DraftExcludeRule(path)))
+            End If
+        End If
         Return items
     End Function
+
+    ''' <summary>
+    ''' 設定ウィンドウの索引のページの「除外ルール」タブを開き、path を完全除外のルールとして入力した状態にする（右クリックの「索引から除外...」。02 §5.5。
+    ''' M3-26b）。種類（中身を除外など）は利用者が選び直せる。足すのは「追加」、当てるのは OK・適用（ふだんのルールの追加と同じく、その場で確かめ、影響を
+    ''' 受けるルートの再スキャンを確かめる）。
+    ''' </summary>
+    Private Sub DraftExcludeRule(path As String)
+        Dim host As HostForm = My.Application.Host
+        If host IsNot Nothing Then host.OpenSettingsWindow(ruleTarget:=path)
+    End Sub
 
     ''' <summary>
     ''' フォルダ folder の配下を、索引で再スキャンする（右クリックの「このフォルダ以下を再スキャン」。02 §2.5。M3-26a）。索引のサービスの作業のスレッドで行い、
