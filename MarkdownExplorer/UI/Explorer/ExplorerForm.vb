@@ -1686,7 +1686,8 @@ Public Class ExplorerForm
             Else
                 AppServices.Log.Write(LogLevel.Error, "開く途中で想定外のエラー: " & fullPath, ex)
             End If
-            If Not IsDisposed Then MessageLabel.Text = "開けません: " & entry.Name & "（" & ex.Message & "）"
+            ' 長いパスを OS が扱えなかったときは、その旨を出す（01 §7.3。関連付けアプリが開けなかったときは成功が返るので、アプリ側の表示に任せる。M3-29a）
+            If Not IsDisposed Then MessageLabel.Text = "開けません: " & entry.Name & "（" & If(ShellPathLimit.Describe(ex, {fullPath}), ex.Message) & "）"
             If fromSearch AndAlso Not IsDisposed AndAlso TypeOf ex Is ComponentModel.Win32Exception Then HandleSearchOpenFailure(fullPath, ex)
         End Try
     End Sub

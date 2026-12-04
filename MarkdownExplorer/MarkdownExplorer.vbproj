@@ -96,6 +96,7 @@
     <Compile Include="Platform\FileClipboard.vb" />
     <Compile Include="Platform\FileWatcherFactory.vb" />
     <Compile Include="Platform\ListViewSortArrow.vb" />
+    <Compile Include="Platform\LongPathSetting.vb" />
     <Compile Include="Platform\NativeMethods.vb" />
     <Compile Include="Platform\NetworkDriveNotation.vb" />
     <Compile Include="Platform\ShellIcons.vb" />

@@ -95,6 +95,7 @@ Partial Public Class ExplorerForm
         Dim menu As ShellContextMenu = Nothing
         Dim command As Integer = 0
         Dim appItems As List(Of AppMenuItem) = AppMenuItems(paths)
+        Dim showAppOnly As Boolean = False
         Try
             Try
                 menu = New ShellContextMenu(Handle, paths, canRename:=paths.Count = 1)
@@ -106,13 +107,25 @@ Partial Public Class ExplorerForm
                 _activeContextMenu = menu
                 command = menu.Track(Handle, position.X, position.Y)
             Catch ex As Exception
-                ' 見つからない・つながらない・シェル拡張の失敗など（HRESULT によって例外の型が変わるので、すべて受ける）
+                ' 見つからない・つながらない・長いパスを扱えない・シェル拡張の失敗など（HRESULT によって例外の型が変わるので、すべて受ける）
                 AppServices.Log.Write(LogLevel.Warning, "右クリックメニューを出せなかった: " & String.Join(", ", paths), ex)
-                If Not IsDisposed Then MessageLabel.Text = "右クリックメニューを出せませんでした（" & ex.Message & "）"
-                Return
+                If IsDisposed Then Return
+                Dim longPathReason As String = ShellPathLimit.Describe(ex, paths)
+                If longPathReason IsNot Nothing AndAlso menu Is Nothing Then
+                    ' 長いパスで OS 標準のメニューを作れなかった。その旨を知らせて、アプリの項目だけを出す（01 §7.3。M3-29a）
+                    MessageLabel.Text = "OS の右クリックメニューを出せません（" & longPathReason & "）"
+                    showAppOnly = True
+                Else
+                    MessageLabel.Text = "右クリックメニューを出せませんでした（" & If(longPathReason, ex.Message) & "）"
+                    Return
+                End If
             Finally
                 _activeContextMenu = Nothing
             End Try
+            If showAppOnly Then
+                ShowAppOnlyMenu(position, selected, paths)
+                Return
+            End If
             If command <= 0 OrElse IsDisposed Then Return
             Try
                 If command >= AppCommandBase Then
@@ -124,7 +137,7 @@ Partial Public Class ExplorerForm
                 RunShellMenuCommand(menu, command, position, paths, folder)
             Catch ex As Exception
                 AppServices.Log.Write(LogLevel.Warning, "右クリックメニューの項目を実行できなかった: " & String.Join(", ", paths), ex)
-                If Not IsDisposed Then MessageLabel.Text = "項目を実行できませんでした（" & ex.Message & "）"
+                If Not IsDisposed Then MessageLabel.Text = "項目を実行できませんでした（" & If(ShellPathLimit.Describe(ex, paths), ex.Message) & "）"
             End Try
         Finally
             _showingContextMenu = False

@@ -136,7 +136,8 @@ Partial Public Class ExplorerForm
                     End If
                 Next
             End Sub,
-            ItemsText(sources) & If(plan.Move, " を移しました", " を貼り付けました"), "貼り付けを取り消しました", "貼り付けられませんでした")
+            ItemsText(sources) & If(plan.Move, " を移しました", " を貼り付けました"), "貼り付けを取り消しました", "貼り付けられませんでした",
+            created:=sources.Select(Function(source) FolderPath.GetName(source)).Where(Function(name) name IsNot Nothing).Select(Function(name) target.TrimEnd("\"c) & "\" & name))
         If result Is Nothing Then Return
         ' 貼り付け先と、移したなら元のフォルダ（取り消し・失敗でも、一部は済んでいることがある）
         ReflectInIndex(If(plan.Move, sources.Select(Function(source) FolderPath.GetParent(source)), Enumerable.Empty(Of String)()).Concat({target}))
@@ -252,15 +253,28 @@ Partial Public Class ExplorerForm
             MessageLabel.Text = "ここには新しいフォルダを作れません"
             Return
         End If
-        Dim name As String = Await Task.Run(Function() FileNameRules.UniqueName(NewFolderName, Function(candidate) ItemExists(IO.Path.Combine(folder, candidate))))
+        ' 名前と、OS の長いパスの設定（作れないと決めつけてよいか）を、UI スレッドの外で確かめる
+        Dim longPathsEnabled As Boolean = False
+        Dim name As String = Await Task.Run(
+            Function()
+                longPathsEnabled = LongPathSetting.IsEnabled()
+                Return FileNameRules.UniqueName(NewFolderName, Function(candidate) ItemExists(IO.Path.Combine(folder, candidate)))
+            End Function)
         ' 確かめている間に、ほかのフォルダへ移った・ほかのファイル操作を始めたなら作らない
         If IsDisposed OrElse _fileOperationRunning OrElse IsShowingResults OrElse Not String.Equals(CurrentFolder, folder, StringComparison.OrdinalIgnoreCase) Then Return
         If name Is Nothing Then
             MessageLabel.Text = "新しいフォルダの名前を決められませんでした"
             Return
         End If
+        ' OS が作れない長さなら、OS の画面（キャンセルだけ）を出さずに知らせて中止する（01 §7.3。OS の長いパスの設定が有効なら、OS に任せる。M3-29a）
+        Dim newPath As String = IO.Path.Combine(folder, name)
+        If ShellPathLimit.IsTooLongForNewFolder(newPath, longPathsEnabled) Then
+            AppServices.Log.Write(LogLevel.Info, "パスが長すぎるので、新しいフォルダを作らなかった: " & newPath)
+            MessageLabel.Text = "新しいフォルダを作れません（" & ShellPathLimit.DescribeNewFolder(newPath) & "）"
+            Return
+        End If
         Dim result As FileOperationResult = Await RunFileOperationAsync(
-            "新しいフォルダ", New List(Of String) From {IO.Path.Combine(folder, name)}, ShellFileOperation.FOF_ALLOWUNDO,
+            "新しいフォルダ", New List(Of String) From {newPath}, ShellFileOperation.FOF_ALLOWUNDO,
             Sub(operation) operation.QueueNewFolder(folder, name),
             "フォルダ「" & name & "」を作りました", "新しいフォルダを作るのを取り消しました", "新しいフォルダを作れませんでした")
         If result Is Nothing OrElse result.Outcome <> FileOperationOutcome.Completed Then Return
@@ -408,7 +422,7 @@ Partial Public Class ExplorerForm
         Dim result As FileOperationResult = Await RunFileOperationAsync(
             "名前の変更", New List(Of String) From {target.Path}, ShellFileOperation.FOF_ALLOWUNDO,
             Sub(operation) operation.QueueRename(target.Path, newName),
-            "名前を「" & newName & "」に変えました", "名前の変更を取り消しました", "名前を変えられませんでした")
+            "名前を「" & newName & "」に変えました", "名前の変更を取り消しました", "名前を変えられませんでした", created:={newPath})
         If result Is Nothing Then Return
         If result.Outcome = FileOperationOutcome.Completed Then ReflectInIndex(Enumerable.Empty(Of String)(), {New KeyValuePair(Of String, String)(target.Path, newPath)})
         If IsDisposed Then Return
@@ -435,10 +449,13 @@ Partial Public Class ExplorerForm
     ''' <summary>
     ''' ファイル操作を行い（name はログ・進捗の呼び名）、結果をステータスバーに出す（終えた: done、取り消した: canceled、失敗: 「failed（理由）」）。
     ''' 始められなかったとき（項目が見つからない・アクセスできないなど）も失敗として出し、Nothing を返す。行っている間は、次のファイル操作を始めない。
+    ''' 失敗が長いパスのため（paths と、操作で作られるパス created に長いパスがあり、HRESULT がパスの誤りなど）なら、理由にその旨を出す（01 §7.3。M3-29a）。
     ''' </summary>
     Private Async Function RunFileOperationAsync(name As String, paths As List(Of String), flags As UInteger, build As Action(Of ShellFileOperation),
-                                                 done As String, canceled As String, failed As String) As Task(Of FileOperationResult)
+                                                 done As String, canceled As String, failed As String,
+                                                 Optional created As IEnumerable(Of String) = Nothing) As Task(Of FileOperationResult)
         Dim label As String = name & "（" & paths.Count.ToString(Globalization.CultureInfo.InvariantCulture) & " 件）"
+        Dim involved As List(Of String) = paths.Concat(If(created, Enumerable.Empty(Of String)())).ToList()
         _fileOperationRunning = True
         Try
             Dim result As FileOperationResult = Await ShellFileOperation.RunAsync(label, Handle, flags, build, AppServices.Log)
@@ -449,15 +466,15 @@ Partial Public Class ExplorerForm
                     Case FileOperationOutcome.Canceled
                         MessageLabel.Text = canceled
                     Case Else
-                        MessageLabel.Text = failed & "（" & result.Message & "）"
+                        MessageLabel.Text = failed & "（" & If(ShellPathLimit.Describe(result.HResult, involved), result.Message) & "）"
                 End Select
             End If
             Return result
         Catch ex As Exception When TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException OrElse TypeOf ex Is ArgumentException OrElse
                                    TypeOf ex Is Runtime.InteropServices.COMException
-            ' 項目が見つからない・アクセスできないなど（操作を始める前）
+            ' 項目が見つからない・アクセスできない・長いパスを扱えないなど（操作を始める前）
             AppServices.Log.Write(LogLevel.Warning, label & "を始められなかった: " & String.Join(", ", paths), ex)
-            If Not IsDisposed Then MessageLabel.Text = failed & "（" & ex.Message & "）"
+            If Not IsDisposed Then MessageLabel.Text = failed & "（" & If(ShellPathLimit.Describe(ex, involved), ex.Message) & "）"
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Error, label & "の途中で想定外のエラー: " & String.Join(", ", paths), ex)
             If Not IsDisposed Then MessageLabel.Text = failed & "（ログを確認してください）"
@@ -535,7 +552,7 @@ Partial Public Class ExplorerForm
                 ' 見つからない・つながらない・長すぎるパス・シェルの名前空間が対応しないなど（HRESULT によって例外の型が変わるので、すべて受ける。
                 ' Async Sub の外へ出さない）
                 AppServices.Log.Write(LogLevel.Warning, "標準エクスプローラで開けなかった: " & target.Folder, ex)
-                If Not IsDisposed Then MessageLabel.Text = "標準エクスプローラで開けませんでした（" & ex.Message & "）"
+                If Not IsDisposed Then MessageLabel.Text = "標準エクスプローラで開けませんでした（" & If(ShellPathLimit.Describe(ex, target.Items.Concat({target.Folder})), ex.Message) & "）"
                 Return
             End Try
         Next
@@ -674,7 +691,7 @@ Partial Public Class ExplorerForm
         Catch ex As Exception
             ' 見つからない・つながらない・シェルが対応しないなど（HRESULT によって例外の型が変わるので、すべて受ける。Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Warning, "プロパティを出せなかった: " & String.Join(", ", paths), ex)
-            If Not IsDisposed Then MessageLabel.Text = "プロパティを出せませんでした（" & ex.Message & "）"
+            If Not IsDisposed Then MessageLabel.Text = "プロパティを出せませんでした（" & If(ShellPathLimit.Describe(ex, paths), ex.Message) & "）"
         End Try
     End Sub
 
