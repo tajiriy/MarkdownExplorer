@@ -48,13 +48,28 @@ Public Class TransferFileTests
         Assert.ThrowsExactly(Of IO.FileNotFoundException)(Function() TransferFile.ReadText(IO.Path.Combine(_folder, "none.json"), 100))
     End Sub
 
+    ''' <summary>
+    ''' 一時ファイルの名前は、利用者のファイルと重ならない（M3-55）: 書き出し先と同じフォルダに「名前.tmp」があっても、上書きも削除もしない。
+    ''' </summary>
+    <TestMethod>
+    Public Sub KeepsUserFileNamedLikeTemporary()
+        Dim path As String = IO.Path.Combine(_folder, "pins.json")
+        Dim userFile As String = path & ".tmp"
+        IO.File.WriteAllText(userFile, "利用者のファイル")
+        TransferFile.WriteText(path, "1")
+        TransferFile.WriteText(path, "2")
+        Assert.AreEqual("2", TransferFile.ReadText(path, 100))
+        Assert.AreEqual("利用者のファイル", IO.File.ReadAllText(userFile), "同じ名前の .tmp は、そのまま")
+        CollectionAssert.AreEquivalent({"pins.json", "pins.json.tmp"}, IO.Directory.GetFiles(_folder).Select(Function(file) IO.Path.GetFileName(file)).ToArray(), "一時ファイルを残さない")
+    End Sub
+
     ''' <summary>書けなかったら（同じ名前のフォルダがあるなど）例外を投げ、一時ファイルを残さない（利用者の選んだフォルダにごみを残さない）。</summary>
     <TestMethod>
     Public Sub RemovesTemporaryFileOnFailure()
         Dim path As String = IO.Path.Combine(_folder, "taken.json")
         IO.Directory.CreateDirectory(path)
         Assert.ThrowsExactly(Of IO.IOException)(Sub() TransferFile.WriteText(path, "x"))
-        Assert.IsFalse(IO.File.Exists(path & ".tmp"), "一時ファイルを残さない")
+        Assert.AreEqual(0, IO.Directory.GetFiles(_folder, "taken.json.*").Length, "一時ファイルを残さない")
         Assert.IsTrue(IO.Directory.Exists(path), "同じ名前のフォルダは、そのまま")
     End Sub
 

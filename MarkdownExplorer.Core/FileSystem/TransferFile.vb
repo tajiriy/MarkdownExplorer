@@ -26,8 +26,9 @@ Namespace FileSystem
         End Function
 
         ''' <summary>
-        ''' UTF-8（BOM なし）で書く。同じフォルダの一時ファイル（<c>.tmp</c>）に書いてから置き換える（途中で失敗しても、前のファイルを壊さない。
-        ''' 設定のファイルの保存と同じ）。失敗したら、一時ファイルを消してから例外を投げ直す（利用者の選んだフォルダに残さない）。
+        ''' UTF-8（BOM なし）で書く。同じフォルダの一時ファイル（<c>名前.ランダムな 8 文字.tmp</c>。利用者のファイルと重ならないように。M3-55）に書いてから
+        ''' 置き換える（途中で失敗しても、前のファイルを壊さない。設定のファイルの保存と同じ）。失敗したら、一時ファイルを消してから例外を投げ直す（利用者の
+        ''' 選んだフォルダに残さない）。
         ''' </summary>
         ''' <exception cref="IO.IOException">書けない。</exception>
         ''' <exception cref="UnauthorizedAccessException">書く権限がない。</exception>
@@ -36,7 +37,7 @@ Namespace FileSystem
             If String.IsNullOrEmpty(path) Then Throw New ArgumentException("パスが空です。", NameOf(path))
             If text Is Nothing Then Throw New ArgumentNullException(NameOf(text))
             Dim target As String = LongPath.ToExtended(path)
-            Dim temporary As String = target & ".tmp"
+            Dim temporary As String = target & "." & Guid.NewGuid().ToString("N").Substring(0, 8) & ".tmp"
             Try
                 IO.File.WriteAllText(temporary, text, New UTF8Encoding(False))
                 If IO.File.Exists(target) Then
