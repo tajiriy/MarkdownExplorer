@@ -1119,7 +1119,12 @@ Public Class ViewerForm
             If _viewerReady AndAlso ViewerView.CoreWebView2 IsNot Nothing Then WebViewGuard.ApplyTheme(ViewerView.CoreWebView2, theme)
             AppServices.Log.Write(LogLevel.Info, "ビューワ: 配色を変えた: " & theme.ToString())
             Dim saved As Boolean = Await AppServices.SaveSettingsAsync()
-            If Not saved AndAlso Not IsDisposed Then MessageLabel.Text = "配色を保存できませんでした（次に起動したときは、元の配色に戻ります）"
+            If Not saved AndAlso Not IsDisposed Then
+                ' 設定が壊れていた回は、仕様どおり自動では保存しない（M3-00c）。そう伝える
+                MessageLabel.Text = If(AppServices.AutoSaveSuppressed,
+                                       "設定が壊れていたため、この回は配色を保存しません（設定ウィンドウで適用すると保存されます）",
+                                       "配色を保存できませんでした（次に起動したときは、元の配色に戻ります）")
+            End If
         Catch ex As Exception
             ' 想定外（記録して知らせる。Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Error, "ビューワ: 配色を変えられなかった", ex)

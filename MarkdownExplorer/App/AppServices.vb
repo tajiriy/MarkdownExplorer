@@ -19,6 +19,9 @@ Friend NotInheritable Class AppServices
     Private Shared _settingsStore As SettingsStore
     Private Shared _settings As New AppSettings()
     Private Shared _canSaveSettings As Boolean
+
+    ''' <summary>その起動で設定をどう保存してよいか（04 §11、M3-00c）。起動時の読み込みの結果で決める。</summary>
+    Private Shared _saveMode As SettingsSaveMode = SettingsSaveMode.Always
     Private Shared _index As IndexService
 
     ''' <summary>名前索引の始め方（04 §10、M2-57）。UI スレッドだけが読み書きする。</summary>
@@ -459,6 +462,7 @@ Friend NotInheritable Class AppServices
         Catch ex As Exception When TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException
             Log.Write(LogLevel.Error, "設定のファイルを読めなかった: " & _settingsStore.Path, ex)
             _canSaveSettings = False
+            _saveMode = SettingsSavePolicy.Decide(readFailed:=True, status:=SettingsLoadStatus.Loaded, usedBackup:=False)
             _indexHoldReason = "索引の更新を止めています（設定を読めなかったため）"
             _settingsUncertain = True
             notify("設定のファイルを読めませんでした。既定の設定で起動します。" & vbCrLf &
@@ -468,6 +472,7 @@ Friend NotInheritable Class AppServices
 
         _canSaveSettings = True
         _settings = result.Settings
+        Dim usedBackup As Boolean = False
         Select Case result.Status
             Case SettingsLoadStatus.Loaded
                 Log.Write(LogLevel.Info, "設定を読んだ: " & _settingsStore.Path)
@@ -482,16 +487,22 @@ Friend NotInheritable Class AppServices
                     Try
                         _settings = _settingsStore.LoadBackup()
                         _indexHoldReason = Nothing
+                        usedBackup = True
                         Log.Write(LogLevel.Info, "前回の設定（.bak）で起動する: " & _settingsStore.BackupPath)
                     Catch ex As Exception When TypeOf ex Is SettingsFormatException OrElse TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException
                         Log.Write(LogLevel.Error, "前回の設定（.bak）で起動できなかった: " & _settingsStore.BackupPath, ex)
-                        notify("前回の設定（.bak）で起動できませんでした。既定の設定で起動します。" & vbCrLf & vbCrLf & ex.Message)
+                        notify("前回の設定（.bak）で起動できませんでした。既定の設定で起動します。" & vbCrLf & "この回は、設定ウィンドウで適用するまで、設定を自動では保存しません（前回のよい設定を既定値で上書きしないため）。" & vbCrLf & vbCrLf & ex.Message)
                     End Try
                 ElseIf Not result.BackupAvailable Then
-                    notify("設定のファイルが壊れていたため、既定の設定で起動します。" & vbCrLf &
+                    notify("設定のファイルが壊れていたため、既定の設定で起動します。" & vbCrLf & "この回は、設定ウィンドウで適用するまで、設定を自動では保存しません（前回のよい設定を既定値で上書きしないため）。" & vbCrLf &
                            "壊れたファイルは次の名前で残しています。" & vbCrLf & vbCrLf & result.BrokenCopyPath)
                 End If
         End Select
+        ' 壊れていて既定値で起動した回は、自動では保存しない（利用者が設定ウィンドウで適用したときだけ。.bak を既定値で上書きしない。M3-00c）
+        _saveMode = SettingsSavePolicy.Decide(readFailed:=False, status:=result.Status, usedBackup:=usedBackup)
+        If _saveMode = SettingsSaveMode.OnlyByUser Then
+            Log.Write(LogLevel.Warning, "設定が壊れていて既定値で起動したので、終了時などの自動の保存はしない（設定ウィンドウで適用したときだけ保存する）")
+        End If
         ' 初回セットアップの前（終えた印がなく、ルートが 0 件）なら、残っている索引を消さない（設定が壊れていた起動の後に既定値を保存したときも、
         ' 次の起動でここに当たる。04 §4.6、M1-99a）
         _settingsUncertain = _indexHoldReason IsNot Nothing
@@ -529,18 +540,48 @@ Friend NotInheritable Class AppServices
     ''' <summary>
     ''' 設定を保存する（M1-25。最後のウィンドウが閉じたときにホストが呼ぶ。設定ウィンドウの OK・適用でも呼ぶ。M1-99）。今の設定の写しを呼んだスレッド
     ''' （UI スレッド）で取り、書き込みは UI スレッドの外で行う（書いている間に UI スレッドが設定を変えても、写しには影響しない）。
-    ''' 保存できたら True（保存しない起動〔<see cref="CanSaveSettings"/> が False〕・保存できなかったときは False。失敗は記録してある）。
+    ''' byUser は、利用者が設定ウィンドウで適用した保存か（設定が壊れていて既定値で起動した回は、これだけを保存する。M3-00c）。
+    ''' 保存できたら True（保存しない起動・この保存をしない起動〔<see cref="SettingsSavePolicy"/>〕・保存できなかったときは False。失敗は記録してある）。
     ''' </summary>
-    Friend Shared Function SaveSettingsAsync() As Task(Of Boolean)
-        If Not _canSaveSettings OrElse _settingsStore Is Nothing Then Return Task.FromResult(False)
+    Friend Shared Function SaveSettingsAsync(Optional byUser As Boolean = False) As Task(Of Boolean)
+        If Not _canSaveSettings OrElse _settingsStore Is Nothing OrElse Not AllowsSave(byUser) Then Return Task.FromResult(False)
         Dim snapshot As AppSettings = SettingsSerializer.Deserialize(SettingsSerializer.Serialize(_settings))
-        Return Task.Run(Function() SaveSettings(snapshot))
+        Dim saving As Task(Of Boolean) = Task.Run(Function() SaveSettings(snapshot))
+        If byUser AndAlso _saveMode = SettingsSaveMode.OnlyByUser Then
+            ' 利用者が適用した設定を書けたら、その回も通常の保存に戻す（.bak を守るという目的は、利用者が決めた設定を書いたことで果たした。M3-00c）
+            Return saving.ContinueWith(
+                Function(done)
+                    If done.Status = TaskStatus.RanToCompletion AndAlso done.Result Then
+                        _saveMode = SettingsSaveMode.Always
+                        Log.Write(LogLevel.Info, "設定ウィンドウで適用した設定を保存したので、この回も通常の保存に戻す")
+                    End If
+                    Return done.Result
+                End Function, TaskScheduler.Default)
+        End If
+        Return saving
     End Function
 
-    ''' <summary>設定を、呼んだスレッドで保存する（ログオフ・シャットダウンのときなど、待たずに終えたいとき）。</summary>
+    ''' <summary>設定を、呼んだスレッドで保存する（ログオフ・シャットダウンのときなど、待たずに終えたいとき。自動の保存として扱う）。</summary>
     Friend Shared Sub SaveSettings()
+        If Not AllowsSave(byUser:=False) Then Return
         SaveSettings(_settings)
     End Sub
+
+    ''' <summary>
+    ''' 設定が壊れていて既定値で起動した回で、まだ設定ウィンドウで適用していない（自動の保存をしていない。画面の知らせの出し分けに使う。M3-00c）。
+    ''' </summary>
+    Friend Shared ReadOnly Property AutoSaveSuppressed As Boolean
+        Get
+            Return _saveMode = SettingsSaveMode.OnlyByUser
+        End Get
+    End Property
+
+    ''' <summary>この起動で、この保存をしてよいか（しないなら記録する。M3-00c）。</summary>
+    Private Shared Function AllowsSave(byUser As Boolean) As Boolean
+        If SettingsSavePolicy.Allows(_saveMode, byUser) Then Return True
+        If _saveMode = SettingsSaveMode.OnlyByUser Then Log.Write(LogLevel.Info, "設定が壊れていて既定値で起動した回なので、自動では保存しない")
+        Return False
+    End Function
 
     ''' <summary>
     ''' 読めなかった設定（<see cref="CanSaveSettings"/> が False）は、元のファイルを守るため保存しない。保存できなかったら記録して False を返す

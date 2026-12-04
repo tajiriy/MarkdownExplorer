@@ -116,7 +116,8 @@ Public Class SettingsForm
             For Each page As ISettingsPage In dirty
                 page.ApplyTo(AppServices.Settings)
             Next
-            Dim saved As Boolean = Await AppServices.SaveSettingsAsync()
+            ' 利用者が適用した保存（設定が壊れていて既定値で起動した回も、これは保存する。M3-00c）
+            Dim saved As Boolean = Await AppServices.SaveSettingsAsync(byUser:=True)
             If IsDisposed Then Return saved
             If saved Then AppServices.Log.Write(LogLevel.Info, "設定を適用して保存した")
             ' 保存できなくても、実行中の設定には書いたので、動いている部品へも反映する（今回の起動の間だけ有効。ページは書いた設定で読み直す）
