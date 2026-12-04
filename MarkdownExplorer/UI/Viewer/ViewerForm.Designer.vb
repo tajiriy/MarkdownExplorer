@@ -81,13 +81,15 @@ Partial Class ViewerForm
         '
         'ViewerToolStrip
         '
+        Me.ViewerToolStrip.AccessibleName = "ビューワのツールバー"
         Me.ViewerToolStrip.GripStyle = System.Windows.Forms.ToolStripGripStyle.Hidden
-        Me.ViewerToolStrip.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.BackButton, Me.ForwardButton, Me.NavigationSeparator, Me.PathLabel, Me.PanelsButton, Me.ThemeButton, Me.LocateButton, Me.EditButton})
+        Me.ViewerToolStrip.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.BackButton, Me.ForwardButton, Me.NavigationSeparator, Me.PathLabel, Me.EditButton, Me.LocateButton, Me.ThemeButton, Me.PanelsButton})
         Me.ViewerToolStrip.Location = New System.Drawing.Point(0, 0)
         Me.ViewerToolStrip.Name = "ViewerToolStrip"
         Me.ViewerToolStrip.Padding = New System.Windows.Forms.Padding(2, 0, 2, 0)
         Me.ViewerToolStrip.Size = New System.Drawing.Size(1100, 25)
         Me.ViewerToolStrip.TabIndex = 1
+        Me.ViewerToolStrip.TabStop = True
         '
         'BackButton
         '
@@ -117,15 +119,16 @@ Partial Class ViewerForm
         'PathLabel
         '
         Me.PathLabel.AccessibleName = "ファイルのパス"
+        Me.PathLabel.AutoSize = False
         Me.PathLabel.AutoToolTip = False
         Me.PathLabel.Name = "PathLabel"
         Me.PathLabel.Size = New System.Drawing.Size(0, 22)
+        Me.PathLabel.TextAlign = System.Drawing.ContentAlignment.MiddleLeft
         Me.PathLabel.ToolTipText = "クリックでパスをコピー（Ctrl+Shift+C）"
         '
         'PanelsButton
         '
         Me.PanelsButton.AccessibleName = "パネル"
-        Me.PanelsButton.Alignment = System.Windows.Forms.ToolStripItemAlignment.Right
         Me.PanelsButton.DisplayStyle = System.Windows.Forms.ToolStripItemDisplayStyle.Text
         Me.PanelsButton.DropDownItems.AddRange(New System.Windows.Forms.ToolStripItem() {Me.FilePanelItem, Me.TocPanelItem})
         Me.PanelsButton.Name = "PanelsButton"
@@ -150,7 +153,6 @@ Partial Class ViewerForm
         'ThemeButton
         '
         Me.ThemeButton.AccessibleName = "配色"
-        Me.ThemeButton.Alignment = System.Windows.Forms.ToolStripItemAlignment.Right
         Me.ThemeButton.DisplayStyle = System.Windows.Forms.ToolStripItemDisplayStyle.Text
         Me.ThemeButton.DropDownItems.AddRange(New System.Windows.Forms.ToolStripItem() {Me.ThemeSystemItem, Me.ThemeLightItem, Me.ThemeDarkItem})
         Me.ThemeButton.Name = "ThemeButton"
@@ -179,7 +181,6 @@ Partial Class ViewerForm
         'LocateButton
         '
         Me.LocateButton.AccessibleName = "場所を開く"
-        Me.LocateButton.Alignment = System.Windows.Forms.ToolStripItemAlignment.Right
         Me.LocateButton.DisplayStyle = System.Windows.Forms.ToolStripItemDisplayStyle.Text
         Me.LocateButton.Name = "LocateButton"
         Me.LocateButton.Size = New System.Drawing.Size(59, 22)
@@ -189,7 +190,6 @@ Partial Class ViewerForm
         'EditButton
         '
         Me.EditButton.AccessibleName = "編集"
-        Me.EditButton.Alignment = System.Windows.Forms.ToolStripItemAlignment.Right
         Me.EditButton.DisplayStyle = System.Windows.Forms.ToolStripItemDisplayStyle.Text
         Me.EditButton.Name = "EditButton"
         Me.EditButton.Size = New System.Drawing.Size(35, 22)

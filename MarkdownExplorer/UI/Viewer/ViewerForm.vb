@@ -140,26 +140,28 @@ Public Class ViewerForm
         ForwardButton.Enabled = _history.CanGoForward
         If path Is Nothing Then
             Text = "MarkdownExplorer ビューワ"
-            PathLabel.Text = ""
-            Return
+        Else
+            Text = If(FolderPath.GetName(path), path) & " - MarkdownExplorer"
+            PathLabel.ToolTipText = path & vbCrLf & "クリックでパスをコピー（Ctrl+Shift+C）"
         End If
-        Text = If(FolderPath.GetName(path), path) & " - MarkdownExplorer"
-        PathLabel.ToolTipText = path & vbCrLf & "クリックでパスをコピー（Ctrl+Shift+C）"
         FitPathLabel()
     End Sub
 
     ''' <summary>
-    ''' ツールバーのパスを、空いている幅に合わせて先頭を省略して出す（長いパスで右寄せのボタンを隠さない。M2-38 のレビュー）。全体はツールチップに出す。
+    ''' ツールバーのパスの欄を、ほかの項目の残りの幅いっぱいにし（後ろの編集・場所を開く・配色・パネルを右端へ寄せる）、パスは幅に合わせて先頭を省略して出す
+    ''' （長いパスで右のボタンを隠さない。M2-38 のレビュー）。全体はツールチップに出す。右のボタンを右寄せ（Alignment.Right）にしないのは、.NET Framework の
+    ''' ToolStrip では、右寄せの 2 つ目からが UI Automation の木で辿れず、画面の読み上げで届かないため（M3-00m）。
     ''' </summary>
     Private Sub FitPathLabel()
-        Dim path As String = _history.Current
-        If path Is Nothing Then Return
         Dim others As Integer = 0
         For Each item As ToolStripItem In ViewerToolStrip.Items
             If item IsNot PathLabel AndAlso item.Available Then others += item.Width + item.Margin.Horizontal
         Next
-        Dim available As Integer = ViewerToolStrip.DisplayRectangle.Width - others - PathLabel.Margin.Horizontal - LogicalToDeviceUnits(16)
-        PathLabel.Text = FitText(path, available, PathLabel.Font)
+        ' 少しだけ余らせる（幅がちょうどのときに、最後の項目があふれの一覧へ移らないように）
+        Dim width As Integer = Math.Max(0, ViewerToolStrip.DisplayRectangle.Width - others - PathLabel.Margin.Horizontal - LogicalToDeviceUnits(2))
+        If PathLabel.Width <> width Then PathLabel.Width = width
+        Dim path As String = _history.Current
+        PathLabel.Text = If(path Is Nothing, "", FitText(path, width - LogicalToDeviceUnits(8), PathLabel.Font))
     End Sub
 
     ''' <summary>text が width に収まらなければ、先頭を「…」にして、収まるだけの末尾を残す（末尾のファイル名を優先して見せる）。</summary>
@@ -1642,6 +1644,13 @@ Public Class ViewerForm
         Finally
             _applyingDpiLayout = False
         End Try
+        ' ツールバーのボタンの幅も DPI に合わせて変わるので、パスの欄の幅を合わせ直す（M3-00m）
+        FitPathLabel()
+    End Sub
+
+    ''' <summary>最初に出した後に、ボタンの幅が決まった状態で、ツールバーのパスの欄の幅を合わせ直す（M3-00m）。</summary>
+    Private Sub ViewerForm_Shown(sender As Object, e As EventArgs) Handles MyBase.Shown
+        FitPathLabel()
     End Sub
 
     ''' <summary>分割の位置を、両側の最小の幅に収めて設定する（収まらないほど狭ければ変えない）。</summary>
