@@ -85,6 +85,10 @@ Public Class FullTextSearchTests
             Dim scopedResult As FullTextSearchResult = FullTextSearch.Run(_database, store, scoped, CancellationToken.None)
             CollectionAssert.AreEqual({"b.md"}, scopedResult.Rows.Select(Function(row) row.Name).ToArray())
             Assert.AreEqual(ScopeCoverage.Indexed, scopedResult.Coverage)
+            ' 範囲「このフォルダ直下」（M4-02）: 要求の印が検索まで届く
+            Dim children As New FullTextSearchRequest(FullTextQuery.Parse("仕様書", True)) With {.Scope = "D:\docs", .ScopeChildrenOnly = True, .Target = Target(),
+                                                                                                   .NameCoverage = Function(index) ScopeCoverage.Indexed}
+            CollectionAssert.AreEqual({"a.md"}, FullTextSearch.Run(_database, store, children, CancellationToken.None).Rows.Select(Function(row) row.Name).ToArray())
         End Using
     End Sub
 

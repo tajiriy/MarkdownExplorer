@@ -19,6 +19,9 @@ Namespace FullText
         ''' <summary>範囲「このフォルダ以下」のフォルダ（名前索引の表記。「全体」なら Nothing）。</summary>
         Public Property Scope As String
 
+        ''' <summary>範囲を「このフォルダ直下」にする（<see cref="Scope"/> の直下の文書だけ。02 §3.3、M4-02）。</summary>
+        Public Property ScopeChildrenOnly As Boolean
+
         ''' <summary>並べ方（関連度順か、列の順）。</summary>
         Public Property SortColumn As SearchSortColumn = SearchSortColumn.Relevance
         Public Property SortDescending As Boolean
@@ -77,7 +80,7 @@ Namespace FullText
             Dim hits As List(Of FullTextHit)
             ' 読むための接続を使い回す（メモリマップで、全件の照合が速い。M3-10）
             Using connection As SqliteConnection = database.OpenReadConnection()
-                hits = FullTextSearcher.Search(connection, request.Query, request.Scope, cancellation)
+                hits = FullTextSearcher.Search(connection, request.Query, request.Scope, cancellation, request.ScopeChildrenOnly)
             End Using
             cancellation.ThrowIfCancellationRequested()
             Return store.Read(

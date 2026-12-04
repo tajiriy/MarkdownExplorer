@@ -532,6 +532,43 @@ Public Class NameSearcherTests
     End Sub
 
     ''' <summary>
+    ''' 範囲「このフォルダ直下」（02 §3.3、M4-02）: フォルダの直下の項目だけ（フォルダ自身と、孫より下は含めない）。直下にあるサブルートは、
+    ''' フォルダ自身だけを出し、中身は出さない。範囲のフォルダが索引になければ、直下のサブルートだけ（ScopeNotIndexed は True）。
+    ''' </summary>
+    <TestMethod>
+    Public Sub FiltersByChildrenOnly()
+        Dim tree As NameIndex = CreateTree()
+        Dim children As Func(Of String, SearchOptions) = Function(path) New SearchOptions With {.ScopePath = path, .ScopeChildrenOnly = True}
+        CollectionAssert.AreEqual({"D:\proj\docs", "D:\proj\docs2"}, FoundWith(tree, "!zzz", children("D:\proj")))
+        CollectionAssert.AreEqual({"D:\proj\docs\spec.md", "D:\proj\docs\sub"}, FoundWith(tree, "!zzz", children("d:\PROJ\docs\")))
+        CollectionAssert.AreEqual({"D:\proj\docs\spec.md"}, FoundWith(tree, "md", children("D:\proj\docs")), "孫（sub\deep.md）は出さない")
+        Assert.AreEqual(0, FoundWith(tree, "md", children("D:\proj")).Length)
+        Dim outside As NameSearchResult = NameSearcher.Search(tree, SearchQuery.Parse("spec"), children("E:\other"))
+        Assert.IsTrue(outside.ScopeNotIndexed)
+        Assert.AreEqual(0, outside.Hits.Count)
+
+        Dim index As New NameIndex(New TextNormalizer(True))
+        Dim proj As Integer = index.Add(-1, "D:\proj", EntryFlags.Directory, 0US, 0, 0)
+        index.Add(proj, "a.md", EntryFlags.None, 0US, 0, 0)
+        Dim subFolder As Integer = index.Add(proj, "sub", EntryFlags.Directory, 0US, 0, 0)
+        index.Add(subFolder, "b.md", EntryFlags.None, 0US, 0, 0)
+        Dim docs As Integer = index.Add(-1, "D:\proj\docs", EntryFlags.Directory, 1US, 0, 0)
+        index.Add(docs, "c.md", EntryFlags.None, 1US, 0, 0)
+        Dim deep As Integer = index.Add(-1, "D:\proj\x\deep", EntryFlags.Directory, 2US, 0, 0)
+        index.Add(deep, "d.md", EntryFlags.None, 2US, 0, 0)
+        Dim drive As Integer = index.Add(-1, "D:\", EntryFlags.Directory, 3US, 0, 0)
+        index.Add(drive, "e.md", EntryFlags.None, 3US, 0, 0)
+        CollectionAssert.AreEqual({"D:\proj\a.md", "D:\proj\sub", "D:\proj\docs"}, FoundWith(index, "!zzz", children("D:\proj")),
+                                  "直下のサブルートは自身だけ。孫のサブルート（x\deep）は出さない")
+        CollectionAssert.AreEqual({"D:\proj", "D:\e.md"}, FoundWith(index, "!zzz", children("D:\")), "サブルートが範囲より前の番号")
+        Dim notIndexed As NameSearchResult = NameSearcher.Search(index, SearchQuery.Parse("!zzz"), children("D:\proj\x"))
+        Assert.IsTrue(notIndexed.ScopeNotIndexed)
+        CollectionAssert.AreEqual({"D:\proj\x\deep"}, notIndexed.Hits.Select(Function(hit) index.GetFullPath(hit.EntryIndex)).ToArray(), "索引にない範囲の直下のサブルート")
+        CollectionAssert.AreEqual({"D:\proj\a.md", "D:\proj\sub", "D:\proj\sub\b.md", "D:\proj\docs", "D:\proj\docs\c.md", "D:\proj\x\deep", "D:\proj\x\deep\d.md"},
+                                  FoundWith(index, "!zzz", New SearchOptions With {.ScopePath = "D:\proj"}), "このフォルダ以下は今までどおり")
+    End Sub
+
+    ''' <summary>
     ''' 並列の走査（M1-71）の結果は、1 スレッドで走査したときと同じ（番号の小さい順。塊をまたぐ大きな木で、いろいろな語・範囲・モードを組み合わせる）。
     ''' </summary>
     <TestMethod>

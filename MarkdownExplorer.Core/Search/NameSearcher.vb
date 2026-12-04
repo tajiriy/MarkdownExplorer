@@ -241,6 +241,9 @@ Namespace Search
         ''' <summary>範囲のフォルダのパス（範囲がなければ Nothing）。</summary>
         Private ReadOnly _scopePath As String
 
+        ''' <summary>範囲が「このフォルダ直下」か（M4-02）。</summary>
+        Private ReadOnly _childrenOnly As Boolean
+
         ''' <summary>フォルダの項目の番号ごとの、範囲の配下か（<see cref="Prepare"/> で作る。範囲がなければ Nothing）。</summary>
         Private _inside As Boolean()
 
@@ -258,6 +261,7 @@ Namespace Search
             _mode = options.Mode
             _scope = scope
             _scopePath = scopePath
+            _childrenOnly = options.ScopeChildrenOnly
             If _mode = SearchMode.Markdown Then
                 Dim extensions As IEnumerable(Of String) = If(options.MarkdownExtensions, CType(Array.Empty(Of String)(), IReadOnlyList(Of String)))
                 _markdown = New ExtensionTermMatcher(extensions.Where(Function(extension) extension IsNot Nothing).
@@ -271,6 +275,8 @@ Namespace Search
         ''' - ほかのフォルダは、親が範囲か範囲の配下なら配下。フォルダのパスのキャッシュの順（番号の小さい順で、親が先）に求める。
         ''' 配下は、範囲より後の番号と、範囲の中のサブルート（範囲より前に足したこともある）以降にしかないので、走査はその最小の番号から始められる。
         ''' 範囲のフォルダが索引にないときは、範囲の中のサブルートの木だけが配下（なければ走査しない）。
+        ''' 「このフォルダ直下」（M4-02）では、直下にあるサブルート（ルートのパスの親が範囲のフォルダ）だけを印にし、フォルダの配下は求めない
+        ''' （<see cref="Accepts"/> は、親が範囲のフォルダかだけを見る）。
         ''' </summary>
         Public Sub Prepare(index As NameIndex, cancellationToken As CancellationToken)
             If _scopePath Is Nothing Then Return
@@ -280,11 +286,18 @@ Namespace Search
             For Each root As Integer In index.Roots
                 If root = _scope OrElse index.IsDeleted(root) Then Continue For
                 Dim rootName As String = index.GetName(root)
-                If RootPath.IsSameOrInside(rootName, scopePath) AndAlso Not String.Equals(rootName, scopePath, StringComparison.OrdinalIgnoreCase) Then
+                Dim included As Boolean = If(_childrenOnly,
+                                             String.Equals(FolderPath.GetParent(rootName), scopePath, StringComparison.OrdinalIgnoreCase),
+                                             RootPath.IsSameOrInside(rootName, scopePath) AndAlso Not String.Equals(rootName, scopePath, StringComparison.OrdinalIgnoreCase))
+                If included Then
                     inside(root) = True
                     If root < _first Then _first = root
                 End If
             Next
+            If _childrenOnly Then
+                _inside = inside
+                Return
+            End If
             Dim chars As Char() = Nothing
             Dim start As Integer
             Dim length As Integer
@@ -313,8 +326,10 @@ Namespace Search
             If _scopePath IsNot Nothing Then
                 Dim parent As Integer = entry.Parent
                 If parent < 0 Then
-                    ' ルート: 範囲の中のサブルートなら配下
+                    ' ルート: 範囲の中のサブルート（直下だけなら、直下のサブルート）なら配下
                     If Not _inside(entry.EntryIndex) Then Return False
+                ElseIf _childrenOnly Then
+                    If parent <> _scope Then Return False
                 ElseIf Not (parent = _scope OrElse _inside(parent)) Then
                     Return False
                 End If

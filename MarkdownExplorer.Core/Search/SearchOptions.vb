@@ -50,6 +50,12 @@ Namespace Search
         Public Property ScopePath As String
 
         ''' <summary>
+        ''' 範囲を「このフォルダ直下」にする（02 §3.3、M4-02）。True なら <see cref="ScopePath"/> の直下の項目だけを探す（直下にあるサブルートは、
+        ''' フォルダ自身だけを出し、中身は出さない）。<see cref="ScopePath"/> が Nothing なら効かない。
+        ''' </summary>
+        Public Property ScopeChildrenOnly As Boolean
+
+        ''' <summary>
         ''' 利用実績・ピン（<see cref="QuickAccess.QuickAccessRanking.GetSnapshot"/>）。あれば、利用実績のあるものとピン留めしたものを先に並べる
         ''' （02 §3.7 のグループ 1）。Nothing ならグループ 1 はない。
         ''' </summary>
