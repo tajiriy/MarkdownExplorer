@@ -419,6 +419,7 @@ Markdown・テキストのプレビュー、ビューワ、本文索引（§6）
 | ショートカットの解決 | `IShellLink`。`IPersistFile.Load` は `STGM_READ` で読み、リンク先のパスは `GetIDList` → `SHGetPathFromIDListEx` で得る（`GetPath` は MAX_PATH までしか返さないので、ID リストがないときだけ使う。M1-15）。`Resolve` は `SLR_NO_UI` `SLR_NOUPDATE` `SLR_NOSEARCH` `SLR_NOTRACK` `SLR_NOLINKINFO` を付けて呼ぶ（UI を出さず、`.lnk` を書き換えず、移動したリンク先を探さない。切断した NAS で待たされないため。技術検証 T5 の `CloudProbe`）。`.lnk` 自身がクラウドのみなら読み込まない（読み込むとダウンロードされる）。リンク先がクラウドのみかは、`GetPath` で得たパスの属性で見る |
 | 標準エクスプローラで開く | `SHOpenFolderAndSelectItems`（PIDL は `SHParseDisplayName` で作る。成否を HRESULT で受け取れる。`explorer.exe /select` は成否が分からないので使わない） |
 | プロパティ | `SHObjectProperties` |
+| ターミナルで開く | 実行ファイルを絶対パスで、開くフォルダを作業フォルダにして、シェルを通さずに起こす（`UseShellExecute` は False。既定の探し方は 02 §5.4。作業フォルダにできる長さは 258 文字まで〔`ShellLauncher.WorkingDirectoryFor` と同じ〕） |
 | .md の関連付け（02 §9） | HKCU の `Software\Classes\MarkdownExplorer.Markdown`（ProgID。開くコマンドは `"<exe>" "%1"`）、`.md`・`.markdown` の `OpenWithProgids`、`Software\MarkdownExplorer\Capabilities`、`Software\RegisteredApplications` に書く（技術検証 T8 の M0-35 の表）。書いた・消したら `SHChangeNotify(SHCNE_ASSOCCHANGED)`。解除は、このアプリが書いたものと、登録で作られて空になったキーだけを消す。Core の `FileAssociation`（読み書きは `IUserRegistry`。実装は `Platform\UserRegistry`、テストでは偽物。M2-59） |
 | クラウドのみの判定 | 属性 `FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS`／`FILE_ATTRIBUTE_RECALL_ON_OPEN`／`FILE_ATTRIBUTE_OFFLINE` |
 
@@ -484,7 +485,7 @@ sequenceDiagram
 
 | ファイル | 内容 | 形式 |
 |---|---|---|
-| `settings.json` | 設定、索引ルート、除外ルール、ウィンドウの状態 | JSON |
+| `settings.json` | 設定、索引ルート、除外ルール、ウィンドウの状態、クイックアクセスの設定（表示件数・半減期・記録しない場所。M3-36・M3-37） | JSON |
 | `index\index.bin` | 名前索引のスナップショット | 独自バイナリ |
 | `app.db` | ピン・グループ、利用履歴 | SQLite |
 | `fulltext.db` | 本文索引 | SQLite（FTS5） |
@@ -550,7 +551,7 @@ frecency の計算:
 利用したとき: score ← 現在のスコア + 1、last_used_at ← 現在時刻
 ```
 
-- 半減期は既定 14 日。1 回だけ使った項目は約 2 か月で削除対象（現在のスコア 0.05 未満）になり、自然に消える。
+- 半減期は既定 14 日（設定で 1〜90 日。02 §10）。1 回だけ使った項目は、既定の半減期では約 2 か月で削除対象（現在のスコア 0.05 未満）になり、自然に消える。
 - 「よく使うから外す」とした行（`hidden = 1`）は削除の対象外にする（印が消えて、1 回使っただけでまた表示されるのを防ぐため）。
 - `Core.QuickAccess.UsageStore`（M1-74）: 利用の記録（減衰させてから +1。表示用のパスは今回の表記）、上位の一覧（「よく使うから外す」とした行を除き、フォルダ・ファイルで絞る。ピン留め済みを除くのは呼び出し側）、外す印、削除（起動時に `app.db` を開いた後に行う）、全消去。時刻が戻っていたら減衰させない。外した行も、利用は数える（スコアは検索の並びにも使うため）。
 - `Core.QuickAccess.RecentStore`（M1-75）: 利用した順の一覧。同じパス（大文字小文字だけが違うものも）は 1 行にし、使うたびに消してから足し直して先頭へ上げる。表に残すのは新しいものから 200 件まで（表示は最新 20 件。件数は設定で変えられる）。1 件の削除と全消去。
