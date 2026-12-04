@@ -44,6 +44,15 @@ Public Class FileNameRulesTests
         Assert.AreEqual(10, FileNameRules.StemLength(".gitignore", isFolder:=False))
     End Sub
 
+    ''' <summary>新しいフォルダの名前は、重なれば「 (2)」「 (3)」…を付ける（大文字小文字の違いも重なりとみなすかは exists に任せる）。試しきれなければ Nothing。</summary>
+    <TestMethod>
+    Public Sub ChoosesUniqueName()
+        Dim taken As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase) From {"新しいフォルダー", "新しいフォルダー (2)"}
+        Assert.AreEqual("新しいフォルダー (3)", FileNameRules.UniqueName("新しいフォルダー", Function(name) taken.Contains(name)))
+        Assert.AreEqual("other", FileNameRules.UniqueName("other", Function(name) taken.Contains(name)))
+        Assert.IsNull(FileNameRules.UniqueName("x", Function(name) True, maxTries:=5))
+    End Sub
+
     ''' <summary>拡張子が替わるか（大文字小文字だけなら替わらない。フォルダは見ない）。</summary>
     <TestMethod>
     Public Sub DetectsExtensionChanges()

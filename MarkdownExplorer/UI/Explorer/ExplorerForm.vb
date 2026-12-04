@@ -437,8 +437,8 @@ Public Class ExplorerForm
                                  Optional usage As NavigationSource = NavigationSource.None)
         If Not refresh Then
             _navigationVersion += 1
-            ' 名前を変えた項目を選ぶのは、そのフォルダの読み直しだけ（ほかへ移ったら捨てる。M3-16）
-            _selectAfterReloadName = Nothing
+            ' 名前を変えた・作った項目を選ぶのは、そのフォルダの読み直しだけ（ほかへ移ったら捨てる。M3-16・M3-17）
+            _selectAfterReload = Nothing
         End If
         _pendingHistoryIndex = historyIndex
         If _loadCancellation IsNot Nothing Then _loadCancellation.Cancel()
@@ -481,10 +481,8 @@ Public Class ExplorerForm
                 RestoreSearchView(restoreView)
             ElseIf view IsNot Nothing Then
                 RestoreListViewState(view)
-                ' 名前を変えた項目を選ぶ（元の名前は消えている。変える前に始めた読み直しなら、まだないので次の読み直しで選ぶ。M3-16）
-                If _selectAfterReloadName IsNot Nothing AndAlso DateTime.UtcNow > _selectAfterReloadUntil Then _selectAfterReloadName = Nothing
-                If _selectAfterReloadName IsNot Nothing AndAlso String.Equals(path, _selectAfterReloadFolder, StringComparison.OrdinalIgnoreCase) AndAlso
-                   SelectEntry(_selectAfterReloadName) Then _selectAfterReloadName = Nothing
+                ' 名前を変えた・作った項目を選ぶ（M3-16・M3-17）
+                ApplyReloadSelection(path)
             Else
                 ' 同じフォルダを開き直したときは、フォーカスのあった項目を選び直す
                 SelectEntry(If(selectName, If(samePath, leavingName, Nothing)))

@@ -72,6 +72,21 @@
             Return Not String.Equals(ExtensionOf(oldName), ExtensionOf(newName), StringComparison.OrdinalIgnoreCase)
         End Function
 
+        ''' <summary>
+        ''' baseName と重ならない名前（新しいフォルダ。M3-17）。baseName があれば、標準エクスプローラと同じく「 (2)」「 (3)」…を付ける。exists は、その名前の
+        ''' 項目があるか（ファイルに触れるなら UI スレッドの外で呼ぶ）。maxTries まで試してもなければ Nothing。
+        ''' </summary>
+        Public Shared Function UniqueName(baseName As String, exists As Func(Of String, Boolean), Optional maxTries As Integer = 1000) As String
+            If String.IsNullOrEmpty(baseName) Then Throw New ArgumentException("名前が空です。", NameOf(baseName))
+            If exists Is Nothing Then Throw New ArgumentNullException(NameOf(exists))
+            If Not exists(baseName) Then Return baseName
+            For number As Integer = 2 To maxTries
+                Dim candidate As String = baseName & " (" & number.ToString(Globalization.CultureInfo.InvariantCulture) & ")"
+                If Not exists(candidate) Then Return candidate
+            Next
+            Return Nothing
+        End Function
+
         ''' <summary>拡張子（「.」から。「.」で始まるだけの名前・拡張子のない名前は空）。</summary>
         Private Shared Function ExtensionOf(name As String) As String
             If name Is Nothing Then Return ""

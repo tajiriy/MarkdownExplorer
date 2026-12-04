@@ -175,16 +175,92 @@ Partial Public Class ExplorerForm
         Return _renaming IsNot Nothing AndAlso ItemList.IsHandleCreated AndAlso NativeMethods.GetListViewEditControl(ItemList.Handle) <> IntPtr.Zero
     End Function
 
-    ''' <summary>
-    ''' 名前を変えた後の読み直しで選ぶ項目のフォルダと名前（読み直して見つかるまで残す。ほかへ移ったとき・<see cref="SelectAfterReloadSeconds"/> を過ぎたら
-    ''' 捨てる。一覧に出ない名前のまま残って、後の読み直しで利用者の選択を奪わないように）。
-    ''' </summary>
-    Private _selectAfterReloadFolder As String
-    Private _selectAfterReloadName As String
-    Private _selectAfterReloadUntil As DateTime
-
-    ''' <summary>名前を変えた項目を、読み直しの後で選ぶ期限（秒。変更の監視の読み直しは、ふつう 1 秒ほどで来る）。</summary>
+    ''' <summary>名前を変えた・作った項目を、読み直しの後で選ぶ期限（秒。変更の監視の読み直しは、ふつう 1 秒ほどで来る）。</summary>
     Private Const SelectAfterReloadSeconds As Integer = 10
+
+    ''' <summary>読み直しの後で選ぶ項目（名前を変えた・作った項目。M3-16・M3-17）。</summary>
+    Private NotInheritable Class ReloadSelection
+
+        Friend Sub New(folder As String, name As String, rename As Boolean)
+            Me.Folder = folder
+            Me.Name = name
+            Me.Rename = rename
+            Me.Expires = DateTime.UtcNow.AddSeconds(SelectAfterReloadSeconds)
+        End Sub
+
+        Friend ReadOnly Property Folder As String
+        Friend ReadOnly Property Name As String
+
+        ''' <summary>選んだら、続けて名前を編集する（新しいフォルダ）。</summary>
+        Friend ReadOnly Property Rename As Boolean
+
+        ''' <summary>これを過ぎたら捨てる（一覧に出ない名前のまま残って、後の読み直しで利用者の選択を奪わないように）。</summary>
+        Friend ReadOnly Property Expires As DateTime
+
+    End Class
+
+    ''' <summary>読み直しの後で選ぶ項目（読み直して見つかるまで残す。ほかへ移ったとき・期限を過ぎたら捨てる）。なければ Nothing。</summary>
+    Private _selectAfterReload As ReloadSelection
+
+    ''' <summary>
+    ''' 読み直した path に、名前を変えた・作った項目があれば選ぶ（同じフォルダの読み直しの後に呼ぶ。新しいフォルダなら、続けて名前を編集する）。変える前に
+    ''' 始めた読み直しなら、まだないので次の読み直しで選ぶ。
+    ''' </summary>
+    Private Sub ApplyReloadSelection(path As String)
+        Dim pending As ReloadSelection = _selectAfterReload
+        If pending Is Nothing Then Return
+        If DateTime.UtcNow > pending.Expires Then
+            _selectAfterReload = Nothing
+            Return
+        End If
+        If Not String.Equals(path, pending.Folder, StringComparison.OrdinalIgnoreCase) OrElse Not SelectEntry(pending.Name) Then Return
+        _selectAfterReload = Nothing
+        If pending.Rename Then
+            ' 待つ間に、ほかのフォルダへ移った・ほかの項目を選んだなら始めない
+            BeginInvoke(New MethodInvoker(
+                Sub()
+                    If String.Equals(CurrentFolder, pending.Folder, StringComparison.OrdinalIgnoreCase) AndAlso
+                       String.Equals(FocusedEntryName(), pending.Name, StringComparison.OrdinalIgnoreCase) Then BeginRename()
+                End Sub))
+        End If
+    End Sub
+
+    ''' <summary>新しいフォルダの名前（Windows の日本語の標準エクスプローラと同じ。同じ名前があれば「 (2)」…を付ける）。</summary>
+    Private Const NewFolderName As String = "新しいフォルダー"
+
+    ''' <summary>
+    ''' 表示中のフォルダに新しいフォルダを作り、選んで名前の編集を始める（Ctrl+Shift+N。02 §5.4、標準エクスプローラと同じ。M3-17）。検索結果・候補の表示では
+    ''' 作らない（どこに作るかが見えないため）。名前は、同じ名前の項目（隠しも）を UI スレッドの外で確かめて決める。
+    ''' </summary>
+    Private Async Sub CreateNewFolder()
+        If _fileOperationRunning OrElse IsDisposed Then Return
+        If IsShowingResults Then
+            MessageLabel.Text = "検索結果では、新しいフォルダを作れません"
+            Return
+        End If
+        Dim folder As String = CurrentFolder
+        If FolderPath.Normalize(folder) Is Nothing Then
+            MessageLabel.Text = "ここには新しいフォルダを作れません"
+            Return
+        End If
+        Dim name As String = Await Task.Run(Function() FileNameRules.UniqueName(NewFolderName, Function(candidate) ItemExists(IO.Path.Combine(folder, candidate))))
+        ' 確かめている間に、ほかのフォルダへ移った・ほかのファイル操作を始めたなら作らない
+        If IsDisposed OrElse _fileOperationRunning OrElse IsShowingResults OrElse Not String.Equals(CurrentFolder, folder, StringComparison.OrdinalIgnoreCase) Then Return
+        If name Is Nothing Then
+            MessageLabel.Text = "新しいフォルダの名前を決められませんでした"
+            Return
+        End If
+        Dim result As FileOperationResult = Await RunFileOperationAsync(
+            "新しいフォルダ", New List(Of String) From {IO.Path.Combine(folder, name)}, ShellFileOperation.FOF_ALLOWUNDO,
+            Sub(operation) operation.QueueNewFolder(folder, name),
+            "フォルダ「" & name & "」を作りました", "新しいフォルダを作るのを取り消しました", "新しいフォルダを作れませんでした")
+        If result Is Nothing OrElse IsDisposed OrElse result.Outcome <> FileOperationOutcome.Completed Then Return
+        If IsShowingResults OrElse Not String.Equals(CurrentFolder, folder, StringComparison.OrdinalIgnoreCase) Then Return
+        ' 読み直して選び、続けて名前を編集する（監視していても、知らせを待たずに読み直す）
+        _selectAfterReload = New ReloadSelection(folder, name, rename:=True)
+        ItemList.Focus()
+        LoadFolder(folder, -1, Nothing, refresh:=True)
+    End Sub
 
     ''' <summary>一覧の行 index の項目のパス（見出しの行・範囲の外なら Nothing）。</summary>
     Private Function ItemPathAt(index As Integer) As String
@@ -199,7 +275,14 @@ Partial Public Class ExplorerForm
 
     ''' <summary>項目（ファイルかフォルダ）があるか。長いパスでも確かめられるように <c>\\?\</c> を付けて調べる（04 §4.3）。UI スレッドの外で呼ぶ。</summary>
     Private Shared Function ItemExists(path As String) As Boolean
-        Dim extended As String = LongPath.ToExtended(path)
+        Dim extended As String
+        Try
+            extended = LongPath.ToExtended(path)
+        Catch ex As ArgumentException
+            ' 絶対パスでない（来ないはず）。記録して、あるものとして扱う（消えたとみなして行を消す・クリップボードを空にする・同じ名前で作る、をしない）
+            AppServices.Log.Write(LogLevel.Warning, "項目の有無を確かめられなかった: " & path, ex)
+            Return True
+        End Try
         Return IO.File.Exists(extended) OrElse IO.Directory.Exists(extended)
     End Function
 
@@ -327,11 +410,7 @@ Partial Public Class ExplorerForm
             ' 取り消し・失敗なら、元の項目が残っているので行はそのまま
             If result.Outcome = FileOperationOutcome.Completed Then RelocateResultRows(target.Path, newPath)
         Else
-            If result.Outcome = FileOperationOutcome.Completed Then
-                _selectAfterReloadFolder = parent
-                _selectAfterReloadName = newName
-                _selectAfterReloadUntil = DateTime.UtcNow.AddSeconds(SelectAfterReloadSeconds)
-            End If
+            If result.Outcome = FileOperationOutcome.Completed Then _selectAfterReload = New ReloadSelection(parent, newName, rename:=False)
             AfterFileOperation(New List(Of String)())
         End If
     End Sub
