@@ -64,6 +64,9 @@ Public Class ExplorerForm
     ''' <summary>最初に開くフォルダ（Nothing なら %USERPROFILE%）。表示する前にホストが設定する。</summary>
     Friend Property InitialFolder As String
 
+    ''' <summary>最初に開くフォルダで選ぶ項目の名前（Nothing なら選ばない。ビューワの「ファイルの場所を開く」。M2-49）。表示する前にホストが設定する。</summary>
+    Friend Property InitialSelection As String
+
     ''' <summary>
     ''' 開いたときに、検索ボックスにフォーカスを置いて候補を出すか（02 §3.1、05 §3 の Q15。M1-87）。表示するフォルダの指定がない起動（引数なし）では True、
     ''' 指定がある起動・Ctrl+N・中クリックなどでは False（一覧にフォーカスを置く）。表示する前にホストが設定する。
@@ -92,6 +95,8 @@ Public Class ExplorerForm
     ''' <summary>初回セットアップ（02 §2.2、M1-103）: 最初のエクスプローラウィンドウを出した後に、その上にモーダルで出す（.md だけの起動では出さない）。</summary>
     Private Sub ExplorerForm_Shown(sender As Object, e As EventArgs) Handles MyBase.Shown
         If AppServices.TakeSetupPending() Then BeginInvoke(New MethodInvoker(AddressOf ShowFirstRunSetup))
+        ' プレビューの WebView2 は、ウィンドウを出した後のアイドルのときに用意する（M2-01）。プレビューペインを隠していれば、出すときまで用意しない（M2-29a）
+        If Not _previewHidden Then SchedulePreviewInitialization()
     End Sub
 
     Private Sub ShowFirstRunSetup()
@@ -122,9 +127,11 @@ Public Class ExplorerForm
         InitializeSidebar()
         StartIndexStatus()
         StartSearch()
-        NavigateTo(If(InitialFolder, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)), InitialSource)
+        LoadFolder(If(InitialFolder, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)), -1, If(InitialFolder Is Nothing, Nothing, InitialSelection), usage:=InitialSource)
         ' 開いたときのフォーカス（02 §3.1）。検索ボックスなら、フォーカスが来たときに候補を出す（SearchBox_Enter）。フォルダは読み込んだ後も、Esc で見られる
         ActiveControl = If(FocusSearchOnStart, DirectCast(SearchBox, Control), ItemList)
+        ' Markdown から起動して名前索引の読み込みを遅らせていたら、ここで始める（索引の知らせを受ける用意をした後。04 §10、M2-57）
+        AppServices.EnsureIndexStarted()
     End Sub
 
     ''' <summary>ステータスバーの索引の状態の更新を、まとめて待っているなら 1。</summary>
@@ -234,7 +241,8 @@ Public Class ExplorerForm
     End Sub
 
     Private Sub ContentSplit_SplitterMoved(sender As Object, e As SplitterEventArgs) Handles ContentSplit.SplitterMoved
-        If _applyingDpiLayout OrElse _logicalColumnWidths Is Nothing Then Return
+        ' プレビューペインを隠している間（M2-29a）は、幅を覚え直さない
+        If _applyingDpiLayout OrElse _previewHidden OrElse _logicalColumnWidths Is Nothing Then Return
         _logicalPreviewWidth = ToLogical(ContentSplit.Panel2.Width)
     End Sub
 
@@ -351,13 +359,28 @@ Public Class ExplorerForm
 
     ''' <summary>
     ''' サイドバーの項目のクリックで、そこへ移る（節・グループの見出しは何もしない）。ドライブ／ネットワークの項目は Tag がパス、ピンなどは
-    ''' <see cref="SidebarEntry"/>（移った操作の種類も持つ。M1-91・M1-92）。中クリックはフォルダを新しいウィンドウで開く。
+    ''' <see cref="SidebarEntry"/>（移った操作の種類も持つ。M1-91・M1-92）。中クリックは <see cref="SidebarTree_MouseUp"/>。
     ''' </summary>
     Private Sub SidebarTree_NodeMouseClick(sender As Object, e As TreeNodeMouseClickEventArgs) Handles SidebarTree.NodeMouseClick
         Dim entry As SidebarEntry = SidebarEntryOf(e.Node)
         If entry Is Nothing Then Return
         If e.Button = MouseButtons.Left Then OpenSidebarEntry(entry)
-        If e.Button = MouseButtons.Middle AndAlso entry.IsFolder Then OpenNewWindow(entry.Path, entry.Source)
+    End Sub
+
+    ''' <summary>
+    ''' サイドバーの項目の中クリック。フォルダは新しいウィンドウ、Markdown は新しいビューワで開く（M1-24・M2-50）。TreeView の NodeMouseClick は
+    ''' 左・右のクリックでしか起きないので、マウスのボタンを離したときに、その位置の項目を見る。
+    ''' </summary>
+    Private Sub SidebarTree_MouseUp(sender As Object, e As MouseEventArgs) Handles SidebarTree.MouseUp
+        If e.Button <> MouseButtons.Middle Then Return
+        Dim node As TreeNode = SidebarTree.GetNodeAt(e.Location)
+        Dim entry As SidebarEntry = If(node Is Nothing, Nothing, SidebarEntryOf(node))
+        If entry Is Nothing Then Return
+        If entry.IsFolder Then
+            OpenNewWindow(entry.Path, entry.Source)
+        ElseIf IsMarkdownName(LocationName(entry.Path)) Then
+            OpenInViewer(entry.Path, 0, newWindow:=True)
+        End If
     End Sub
 
     ''' <summary>サイドバーの Enter で開く（Ctrl+Enter は ProcessCmdKey で受ける。M1-98b。Shift+Enter も、前どおり開く）。</summary>
@@ -565,54 +588,30 @@ Public Class ExplorerForm
         GoUp()
     End Sub
 
-    ''' <summary>戻る・進む・上へのキー（03 §5.2）。Backspace は一覧にフォーカスがあるときだけ（検索ボックスなどでは文字を消す）。</summary>
+    ''' <summary>
+    ''' フォームのキー（03 §5）。その場所でだけ効くキー（検索ボックス・一覧・アドレスバーの候補・サイドバー）を先に受け、残りはウィンドウのどこでも効くキー
+    ''' （<see cref="WindowKeyAction"/>。プレビューの WebView2 からも同じ処理を呼ぶ。M2-04）として受ける。
+    ''' </summary>
     Protected Overrides Function ProcessCmdKey(ByRef msg As Message, keyData As Keys) As Boolean
         ' 検索ボックスの ↑／↓・Enter・Tab・Esc と、一覧の Esc（02 §3.1 の表。M1-87）
         If ProcessSearchKey(keyData) Then Return True
         ' アドレスバーの候補の ↑／↓・Tab・Enter・Esc（02 §5.1、M1-97）
         If ProcessAddressCompletionKey(keyData) Then Return True
-        ' M1 の範囲のショートカット（03 §5.1、M1-98）
-        If ProcessShortcutKey(keyData) Then Return True
         ' サイドバーの Ctrl+Enter: フォルダを新しいウィンドウで開く（中クリックと同じ。03 §5、M1-98b。一覧の Ctrl+Enter と同じく、フォームで先に受ける）
         If keyData = (Keys.Control Or Keys.Enter) AndAlso msg.HWnd = SidebarTree.Handle Then
             OpenSidebarSelectionInNewWindow()
             Return True
         End If
-        Select Case keyData
-            Case Keys.Alt Or Keys.Left
-                GoBack()
-                Return True
-            Case Keys.Alt Or Keys.Right
-                GoForward()
-                Return True
-            Case Keys.Alt Or Keys.Up
-                GoUp()
-                Return True
-            Case Keys.Control Or Keys.H
-                ToggleHidden()
-                Return True
-            Case Keys.Control Or Keys.Shift Or Keys.P
-                ' ピン留め・解除（02 §4.2、M1-93。どこにフォーカスがあっても効く。03 §5）
-                TogglePinForSelection()
-                Return True
-            Case Keys.Control Or Keys.N
-                ' 標準エクスプローラと同じく、今のフォルダを新しいウィンドウで開く
-                OpenNewWindow(If(String.IsNullOrEmpty(CurrentFolder), Nothing, CurrentFolder))
-                Return True
-            Case Keys.F5
-                ' 検索結果なら検索し直し、候補なら作り直す（M1-85・M1-86）。フォルダなら一覧を読み直し、索引にも反映する（読み直した後の閲覧時補正。02 §2.5、M1-59）
-                If IsShowingResults Then
-                    RunSearch()
-                ElseIf Not String.IsNullOrEmpty(CurrentFolder) Then
-                    LoadFolder(CurrentFolder, -1, Nothing, refresh:=True)
-                End If
-                Return True
-            Case Keys.Back
-                If ItemList.Focused Then
-                    GoBack()
-                    Return True
-                End If
-        End Select
+        ' Backspace は一覧にフォーカスがあるときだけ戻る（検索ボックスなどでは文字を消す。03 §5.1）
+        If keyData = Keys.Back AndAlso ItemList.Focused Then
+            GoBack()
+            Return True
+        End If
+        Dim action As MethodInvoker = WindowKeyAction(keyData)
+        If action IsNot Nothing Then
+            action()
+            Return True
+        End If
         Return MyBase.ProcessCmdKey(msg, keyData)
     End Function
 
@@ -660,20 +659,49 @@ Public Class ExplorerForm
         If host IsNot Nothing Then host.OpenExplorerWindow(folder, Me, source)
     End Sub
 
-    ''' <summary>一覧のフォルダの中クリックで、そのフォルダを新しいウィンドウで開く（M1-24）。ファイルの中クリック（ビューワ）は M2-50。</summary>
+    ''' <summary>
+    ''' 一覧の中クリック。フォルダは新しいウィンドウで開き（M1-24）、Markdown は新しいビューワで開く（02 §5.3・§7.3。M2-50）。ほかのファイルには何もしない。
+    ''' </summary>
     Private Sub ItemList_MouseUp(sender As Object, e As MouseEventArgs) Handles ItemList.MouseUp
         If e.Button <> MouseButtons.Middle Then Return
         Dim hit As ListViewHitTestInfo = ItemList.HitTest(e.Location)
         If hit.Item Is Nothing Then Return
         If IsShowingResults Then
-            If hit.Item.Index < _resultRows.Count AndAlso _resultRows(hit.Item.Index).Kind = Core.Search.SearchRowKind.Item AndAlso _resultRows(hit.Item.Index).IsFolder Then
-                OpenNewWindow(_resultRows(hit.Item.Index).FullPath, NavigationSource.SearchResult)
+            If hit.Item.Index >= _resultRows.Count OrElse _resultRows(hit.Item.Index).Kind <> Core.Search.SearchRowKind.Item Then Return
+            Dim row As Core.Search.SearchResultRow = _resultRows(hit.Item.Index)
+            If row.IsFolder Then
+                OpenNewWindow(row.FullPath, NavigationSource.SearchResult)
+            ElseIf IsMarkdownName(row.Name) Then
+                OpenResultInNewViewer(row)
             End If
             Return
         End If
         If hit.Item.Index >= _contents.Entries.Count Then Return
         Dim entry As FileEntry = _contents.Entries(hit.Item.Index)
-        If OpenAction.For(entry) = OpenActionKind.Navigate Then OpenNewWindow(IO.Path.Combine(_contents.Path, entry.Name), NavigationSource.List)
+        Dim path As String = IO.Path.Combine(_contents.Path, entry.Name)
+        Select Case OpenAction.For(entry, AppServices.Settings.General.MarkdownExtensions)
+            Case OpenActionKind.Navigate
+                OpenNewWindow(path, NavigationSource.List)
+            Case OpenActionKind.OpenInViewer
+                OpenInViewer(path, entry.Size, newWindow:=True)
+        End Select
+    End Sub
+
+    ''' <summary>name が Markdown の拡張子（設定）か。</summary>
+    Private Shared Function IsMarkdownName(name As String) As Boolean
+        If String.IsNullOrEmpty(name) Then Return False
+        Return OpenAction.For(New FileEntry(name, IO.FileAttributes.Normal, 0, DateTime.MinValue), AppServices.Settings.General.MarkdownExtensions) = OpenActionKind.OpenInViewer
+    End Function
+
+    ''' <summary>検索結果の Markdown を、新しいビューワで開く（未接続のルートの項目は、開く前につながるかを確かめる。Enter と同じ。M2-50）。</summary>
+    Private Async Sub OpenResultInNewViewer(row As Core.Search.SearchResultRow)
+        Try
+            If Not Await EnsureReachableAsync(row) OrElse IsDisposed Then Return
+            OpenInViewer(row.FullPath, row.Size, newWindow:=True)
+        Catch ex As Exception
+            ' 想定外（記録する。Async Sub の外へ出さない）
+            AppServices.Log.Write(LogLevel.Error, "検索結果を新しいビューワで開けなかった: " & row.FullPath, ex)
+        End Try
     End Sub
 
     ''' <summary>
@@ -685,6 +713,8 @@ Public Class ExplorerForm
         Dim settings As ExplorerSettings = AppServices.Settings.Explorer
         If settings.SidebarWidth > 0 Then _logicalSidebarWidth = settings.SidebarWidth
         If settings.PreviewWidth > 0 Then _logicalPreviewWidth = settings.PreviewWidth
+        ' プレビューペインを隠していた（M2-29a）
+        If Not settings.ShowPreview Then SetPreviewHidden(True)
         ' 列を足す前（M1-85 の場所の列より前）に保存した幅も、ある分だけ使う（足りない列はデザイナの幅のまま）
         If settings.ColumnWidths.Count > 0 AndAlso settings.ColumnWidths.Count <= _logicalColumnWidths.Length Then
             For index As Integer = 0 To settings.ColumnWidths.Count - 1
@@ -724,6 +754,7 @@ Public Class ExplorerForm
         settings.Window = WindowPlacement.FromRectangle(normalBounds, WindowState = FormWindowState.Maximized)
         settings.SidebarWidth = _logicalSidebarWidth
         settings.PreviewWidth = _logicalPreviewWidth
+        settings.ShowPreview = Not _previewHidden
         settings.ColumnWidths = If(_logicalColumnWidths Is Nothing, New List(Of Integer)(), _logicalColumnWidths.ToList())
         If Not String.IsNullOrEmpty(CurrentFolder) Then settings.LastFolder = CurrentFolder
     End Sub
@@ -746,11 +777,17 @@ Public Class ExplorerForm
         If _selectionUpdatePending OrElse Not IsHandleCreated Then Return
         _selectionUpdatePending = True
         Try
-            BeginInvoke(New MethodInvoker(AddressOf UpdateSelectionLabel))
+            BeginInvoke(New MethodInvoker(AddressOf OnSelectionSettled))
         Catch ex As InvalidOperationException
             ' 閉じる途中でハンドルがなくなった
             _selectionUpdatePending = False
         End Try
+    End Sub
+
+    ''' <summary>選択が落ち着いた（1 回の操作でまとめて 1 回）。ステータスバーとプレビューを合わせる（M2-19）。</summary>
+    Private Sub OnSelectionSettled()
+        UpdateSelectionLabel()
+        UpdatePreviewForSelection()
     End Sub
 
     ''' <summary>
@@ -764,8 +801,18 @@ Public Class ExplorerForm
             SelectionLabel.Text = ""
             Return
         End If
-        Dim count As Integer = 0
-        Dim total As Long = 0
+        Dim count As Integer
+        Dim total As Long
+        Dim hasFile As Boolean = MeasureSelection(count, total)
+        SelectionLabel.Text = If(count = 0, "", String.Format("{0:N0} 個の項目を選択", count) & If(hasFile, "  " & SizeText.FormatTotal(total), ""))
+    End Sub
+
+    ''' <summary>
+    ''' 選んだ項目の数（欄の見出しの行は数えない）と、ファイルの大きさの合計（フォルダは数えない）。ファイルが 1 つでもあれば True。
+    ''' </summary>
+    Private Function MeasureSelection(ByRef count As Integer, ByRef total As Long) As Boolean
+        count = 0
+        total = 0
         Dim hasFile As Boolean = False
         For Each index As Integer In ItemList.SelectedIndices
             If IsShowingResults Then
@@ -775,14 +822,15 @@ Public Class ExplorerForm
                 If _resultRows(index).IsFolder Then Continue For
                 total += _resultRows(index).Size
             Else
+                If _contents Is Nothing OrElse index >= _contents.Entries.Count Then Continue For
                 count += 1
-                If index >= _contents.Entries.Count OrElse _contents.Entries(index).IsDirectory Then Continue For
+                If _contents.Entries(index).IsDirectory Then Continue For
                 total += _contents.Entries(index).Size
             End If
             hasFile = True
         Next
-        SelectionLabel.Text = If(count = 0, "", String.Format("{0:N0} 個の項目を選択", count) & If(hasFile, "  " & SizeText.FormatTotal(total), ""))
-    End Sub
+        Return hasFile
+    End Function
 
     ''' <summary>フォーカスのある項目の名前（なければ Nothing）。</summary>
     Private Function FocusedEntryName() As String
@@ -890,6 +938,8 @@ Public Class ExplorerForm
 
     ''' <summary>変更を受けた（スレッドプール）。UI スレッドで読み直しを予約する。</summary>
     Private Sub FolderWatcher_Changed(sender As Object, e As IO.FileSystemEventArgs)
+        ' プレビューに出しているファイルの変更なら、プレビューも読み直す（M2-44a）
+        NotePreviewChange(e)
         PostToUi(Sub() ScheduleRefresh(sender))
     End Sub
 
@@ -1548,7 +1598,7 @@ Public Class ExplorerForm
     ''' 利用として数える（02 §4.3、M1-91）: ファイルは開けたらすぐ。フォルダは、検索結果からならすぐ、一覧からなら 3 秒表示してから。
     ''' </summary>
     Private Async Sub OpenItem(fullPath As String, entry As FileEntry, Optional fromSearch As Boolean = False)
-        Dim action As OpenActionKind = OpenAction.For(entry)
+        Dim action As OpenActionKind = OpenAction.For(entry, AppServices.Settings.General.MarkdownExtensions)
         Dim source As NavigationSource = If(fromSearch, NavigationSource.SearchResult, NavigationSource.List)
         If action = OpenActionKind.Navigate Then
             If fromSearch Then
@@ -1556,6 +1606,11 @@ Public Class ExplorerForm
             Else
                 NavigateTo(fullPath, source)
             End If
+            Return
+        End If
+        If action = OpenActionKind.OpenInViewer Then
+            ' Markdown はビューワで開く（02 §5.3・§7。M2-39。見つからない・読めないときは、ビューワが知らせる）
+            OpenInViewer(fullPath, entry.Size)
             Return
         End If
         Try
@@ -1572,6 +1627,28 @@ Public Class ExplorerForm
             If Not IsDisposed Then MessageLabel.Text = "開けません: " & entry.Name & "（" & ex.Message & "）"
             If fromSearch AndAlso Not IsDisposed AndAlso TypeOf ex Is ComponentModel.Win32Exception Then HandleSearchOpenFailure(fullPath, ex)
         End Try
+    End Sub
+
+    ''' <summary>
+    ''' Markdown をビューワで開く（02 §7.3。M2-39。最後にアクティブだったビューワで開き、なければ新しく開く）。size（一覧・索引の大きさ）が 10MB を
+    ''' 超えるときは、開く前に確かめる（02 §6.1）。開いたら利用として数える。
+    ''' </summary>
+    Friend Sub OpenInViewer(path As String, size As Long, Optional newWindow As Boolean = False, Optional fragment As String = Nothing)
+        If IsDisposed OrElse String.IsNullOrEmpty(path) Then Return
+        If Not HostForm.ConfirmLargeDocument(Me, path, size) OrElse IsDisposed Then Return
+        Dim host As HostForm = My.Application.Host
+        If host Is Nothing Then Return
+        host.OpenViewer(path, newWindow, fragment)
+        AppServices.RecordUsage(path, False)
+    End Sub
+
+    ''' <summary>
+    ''' このウィンドウを folder へ移し、selectName があればその項目を選ぶ（ビューワのリンク・「ファイルの場所を開く」から。02 §7.3。M2-40）。
+    ''' 検索結果を出していれば、やめてフォルダを出す。一覧から開いたフォルダとして利用を数える。
+    ''' </summary>
+    Friend Sub ShowLocation(folder As String, Optional selectName As String = Nothing)
+        If IsDisposed OrElse String.IsNullOrEmpty(folder) Then Return
+        LoadFolder(folder, -1, selectName, usage:=NavigationSource.List)
     End Sub
 
     ''' <summary>
@@ -1625,6 +1702,7 @@ Public Class ExplorerForm
     End Sub
 
     Private Sub ExplorerForm_FormClosed(sender As Object, e As FormClosedEventArgs) Handles MyBase.FormClosed
+        CancelPreviewInitialization()
         Dim service As IndexService = AppServices.Index
         If service IsNot Nothing Then RemoveHandler service.StatusChanged, AddressOf IndexService_StatusChanged
         StopSearch()
@@ -1634,6 +1712,8 @@ Public Class ExplorerForm
         If _loadCancellation IsNot Nothing Then _loadCancellation.Cancel()
         WatchRefreshTimer.Stop()
         StopWatching()
+        PreviewReloadTimer.Stop()
+        StopPreviewWatching()
         If _breadcrumbMenuCancellation IsNot Nothing Then _breadcrumbMenuCancellation.Cancel()
         If _fileIconLoader IsNot Nothing Then _fileIconLoader.Dispose()
     End Sub

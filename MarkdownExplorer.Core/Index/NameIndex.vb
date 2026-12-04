@@ -744,6 +744,51 @@ Namespace Index
             Return result
         End Function
 
+        ''' <summary>
+        ''' folder（フォルダの行）の直下のフォルダのうち、配下（孫以下・入れ子のルートを含む）に、名前が extensions（「.md」の形。大文字小文字は区別しない）の
+        ''' どれかで終わるファイルがあるものの名前（M2-43。ビューワのファイルパネルで、Markdown を含むフォルダだけを出す）。削除済みの行は見ない。
+        ''' 親は子より前にあるので、前から 1 回たどり、直下のどのフォルダの配下かを伝える。入れ子のルートは、パスで直下のどのフォルダの中かを決める。
+        ''' </summary>
+        Public Function ChildFoldersContaining(folder As Integer, extensions As IEnumerable(Of String)) As HashSet(Of String)
+            Check(folder)
+            Dim result As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+            If (_flags(folder) And EntryFlags.Directory) = 0 OrElse (_flags(folder) And EntryFlags.Deleted) <> 0 OrElse extensions Is Nothing Then Return result
+            Dim suffixes As String() = extensions.Where(Function(extension) Not String.IsNullOrEmpty(extension)).ToArray()
+            If suffixes.Length = 0 Then Return result
+            ' 行 → 直下のどのフォルダの配下か（そのフォルダの名前）
+            Dim owner As New Dictionary(Of Integer, String)()
+            Dim start As Integer = folder + 1
+            Dim prefix As String = GetFullPath(folder).TrimEnd("\"c) & "\"
+            For Each root As Integer In _roots
+                If root = folder OrElse (_flags(root) And EntryFlags.Deleted) <> 0 Then Continue For
+                Dim rootPath As String = GetFullPath(root)
+                If Not rootPath.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) OrElse rootPath.Length <= prefix.Length Then Continue For
+                Dim rest As String = rootPath.Substring(prefix.Length)
+                Dim cut As Integer = rest.IndexOf("\"c)
+                owner(root) = If(cut < 0, rest, rest.Substring(0, cut))
+                start = Math.Min(start, root + 1)
+            Next
+            For j As Integer = start To _count - 1
+                Dim flags As EntryFlags = _flags(j)
+                If (flags And EntryFlags.Deleted) <> 0 Then Continue For
+                Dim parent As Integer = _parent(j)
+                If parent = folder Then
+                    ' 直下のフォルダ（直下のファイルは見ない）
+                    If (flags And EntryFlags.Directory) <> 0 Then owner(j) = GetName(j)
+                    Continue For
+                End If
+                Dim name As String = Nothing
+                If parent < 0 OrElse Not owner.TryGetValue(parent, name) OrElse result.Contains(name) Then Continue For
+                If (flags And EntryFlags.Directory) <> 0 Then
+                    owner(j) = name
+                Else
+                    Dim fileName As String = GetName(j)
+                    If suffixes.Any(Function(suffix) fileName.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)) Then result.Add(name)
+                End If
+            Next
+            Return result
+        End Function
+
         ''' <summary>フォルダ index の配下の項目の番号（削除済みを除く。番号の小さい順）。後ろへ 1 回なめる。</summary>
         Public Function GetDescendants(index As Integer) As List(Of Integer)
             Check(index)

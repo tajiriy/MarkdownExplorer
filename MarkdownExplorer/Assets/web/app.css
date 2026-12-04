@@ -1,0 +1,420 @@
+/* プレビュー・ビューワのページの、アプリ独自のスタイル（M2-19）。本文の見た目は github-markdown-css（css/github-markdown.css）。 */
+
+/* ページの配色（本文の外: 背景・知らせ・スクロールバー）。ライト・ダークは prefers-color-scheme で切り替わる（ホストが設定に合わせて決める。M2-20）。
+   色は github-markdown-css の本文と合わせる */
+:root {
+  color-scheme: light;
+  --app-bgColor: #ffffff;
+  --app-bgColor-muted: #f6f8fa;
+  --app-fgColor-default: #1f2328;
+  --app-fgColor-muted: #59636e;
+  --app-borderColor: #d1d9e0;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --app-bgColor: #0d1117;
+    --app-bgColor-muted: #151b23;
+    --app-fgColor-default: #f0f6fc;
+    --app-fgColor-muted: #9198a1;
+    --app-borderColor: #3d444d;
+  }
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background-color: var(--app-bgColor);
+}
+
+/* 本文の余白（プレビューは狭いので、GitHub より小さめ） */
+.markdown-body {
+  box-sizing: border-box;
+  min-width: 200px;
+  padding: 16px 20px 32px;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", "Yu Gothic UI", Meiryo, Helvetica, Arial, sans-serif;
+}
+
+/* コンパクト表示（プレビュー。02 §6.2。M2-31）。狭い領域で多く読めるように、文字を少し小さく（GitHub の 16px → 14px）、余白を詰める。
+   見出し・コードの大きさは、本文の大きさに比例して小さくなる */
+.compact .markdown-body {
+  padding: 12px 16px 24px;
+  font-size: 14px;
+}
+
+/* 表示できないときの知らせ */
+.notice {
+  padding: 16px 20px;
+  color: var(--app-fgColor-muted);
+  font-family: "Segoe UI", "Yu Gothic UI", Meiryo, sans-serif;
+  font-size: 13px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  /* 長いパスも折り返す */
+  overflow-wrap: anywhere;
+}
+
+/* ファイル情報（02 §6.1。M2-30）。大きいアイコン・名前・項目の表・添える文・「開く」ボタン */
+.file-info {
+  padding: 24px 20px;
+  color: var(--app-fgColor-default);
+  font-family: "Segoe UI", "Yu Gothic UI", Meiryo, sans-serif;
+  font-size: 13px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.file-info-icon {
+  display: block;
+  width: 48px;
+  height: 48px;
+  margin-bottom: 12px;
+}
+.file-info-name {
+  margin-bottom: 12px;
+  font-size: 16px;
+  font-weight: 600;
+}
+.file-info dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 16px;
+  margin: 0 0 12px;
+}
+.file-info dt {
+  color: var(--app-fgColor-muted);
+}
+.file-info dd {
+  margin: 0;
+}
+.file-info-note {
+  margin: 0 0 12px;
+  color: var(--app-fgColor-muted);
+  white-space: pre-wrap;
+}
+.file-info-viewer,
+.file-info-download,
+.file-info-open {
+  margin: 0 8px 8px 0;
+  padding: 4px 16px;
+  border: 1px solid var(--app-borderColor);
+  border-radius: 6px;
+  color: var(--app-fgColor-default);
+  background-color: var(--app-bgColor-muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+/* テキスト・コード（02 §6.1・§6.2。M2-32）。見出し・添える文（ページの幅で折り返す）と、行番号の列と本文の列。本文は折り返さず、ページごと横に
+   スクロールする（行番号の列は左に残す）。行の高さは px で決め、本文は 1 行ずつその高さの要素にする（日本語など、ほかの字体で描く文字のある行が
+   高くなって、行番号とずれないように） */
+.text-view {
+  --text-line-height: 20px;
+  padding: 8px 0 24px;
+  color: var(--app-fgColor-default);
+  font-family: "Segoe UI", "Yu Gothic UI", Meiryo, sans-serif;
+  font-size: 12px;
+}
+.compact .text-view {
+  --text-line-height: 18px;
+}
+.text-info,
+.text-note {
+  padding: 0 16px 4px;
+  color: var(--app-fgColor-muted);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.text-body {
+  box-sizing: border-box;
+  width: max-content;
+  min-width: 100%;
+  margin-top: 4px;
+  border-top: 1px solid var(--app-borderColor);
+}
+/* 500 行ずつのまとまり（行番号と本文の行）。見えていないまとまりは描かない。描かない間の高さは、行の数 × 行の高さ（行の高さは決まっているので正確） */
+.text-chunk {
+  display: flex;
+  align-items: flex-start;
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto calc(var(--text-lines) * var(--text-line-height));
+}
+.text-body pre {
+  flex: none;
+  margin: 0;
+  padding: 0 16px 0 12px;
+  /* 本文のコードブロック（github-markdown-css）と同じ字体 */
+  font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  font-size: 13px;
+  line-height: var(--text-line-height);
+  white-space: pre;
+  tab-size: 4;
+}
+.compact .text-body pre {
+  font-size: 12px;
+}
+.text-chunk:first-child > pre {
+  padding-top: 8px;
+}
+.text-chunk:last-child > pre {
+  padding-bottom: 8px;
+}
+.text-body .text-gutter {
+  position: sticky;
+  left: 0;
+  /* 桁の数に合わせた幅（まとまりごとに描くので、本文の列の位置をそろえる） */
+  width: calc(var(--text-digits) * 1ch);
+  padding-right: 12px;
+  border-right: 1px solid var(--app-borderColor);
+  color: var(--app-fgColor-muted);
+  background-color: var(--app-bgColor-muted);
+  text-align: right;
+  user-select: none;
+}
+.text-code code {
+  display: block;
+}
+.text-code .line {
+  display: block;
+  height: var(--text-line-height);
+}
+.text-code code.hljs {
+  padding: 0;
+  color: inherit;
+  background: transparent;
+}
+
+/* 画像（02 §6.2。M2-33）。見出しと、ペインに合わせて縮小した画像（大きくはしない。中央に置く）。透明な部分は市松模様で見せる */
+.image-view {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  height: 100vh;
+  padding: 8px 12px 12px;
+  color: var(--app-fgColor-default);
+  font-family: "Segoe UI", "Yu Gothic UI", Meiryo, sans-serif;
+  font-size: 12px;
+  --app-checker: #e8e8e8;
+}
+@media (prefers-color-scheme: dark) {
+  .image-view {
+    --app-checker: #2a2f37;
+  }
+}
+.image-info {
+  flex: none;
+  padding: 0 4px 8px;
+  color: var(--app-fgColor-muted);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.image-frame {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+}
+.image-frame img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  background-color: var(--app-bgColor);
+  background-image: conic-gradient(var(--app-checker) 25%, transparent 0 50%, var(--app-checker) 0 75%, transparent 0);
+  background-size: 16px 16px;
+}
+.image-frame img.image-fill {
+  width: 100%;
+  height: 100%;
+}
+.image-error {
+  margin: 0;
+  color: var(--app-fgColor-muted);
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
+
+/* フォルダの中身の一覧（02 §6.1。M2-36）。名前・数と、項目の表（名前・更新日時・大きさ。名前は幅に合わせて省略する） */
+.folder-view {
+  padding: 12px 16px 24px;
+  color: var(--app-fgColor-default);
+  font-family: "Segoe UI", "Yu Gothic UI", Meiryo, sans-serif;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.folder-name {
+  font-size: 15px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.folder-info,
+.folder-more {
+  color: var(--app-fgColor-muted);
+}
+.folder-info {
+  margin-bottom: 8px;
+}
+.folder-more {
+  margin-top: 8px;
+}
+.folder-items {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+.folder-items td {
+  padding: 2px 6px;
+  border-bottom: 1px solid var(--app-borderColor);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.folder-items td.folder-item-modified {
+  width: 9.5em;
+  color: var(--app-fgColor-muted);
+}
+.folder-items td.folder-item-size {
+  width: 5.5em;
+  color: var(--app-fgColor-muted);
+  text-align: right;
+}
+/* フォルダとファイルの印（CSS で描く小さな図形。フォルダは塗り、ファイルは枠） */
+.folder-mark {
+  display: inline-block;
+  box-sizing: border-box;
+  width: 10px;
+  height: 12px;
+  margin-right: 6px;
+  vertical-align: -1px;
+  border-radius: 1px;
+}
+.folder-mark-folder {
+  width: 12px;
+  height: 10px;
+  background-color: #d9a520;
+}
+.folder-mark-file {
+  border: 1px solid var(--app-fgColor-muted);
+}
+
+/* アラートのアイコン（題名は文字だけで出すので、CSS で付ける。M2-10a） */
+.markdown-body .markdown-alert .markdown-alert-title::before {
+  display: inline-block;
+  width: 1.2em;
+  margin-right: 6px;
+  text-align: center;
+  font-weight: normal;
+}
+.markdown-body .markdown-alert.markdown-alert-note .markdown-alert-title::before { content: "\24D8"; }
+.markdown-body .markdown-alert.markdown-alert-tip .markdown-alert-title::before { content: "\2726"; }
+.markdown-body .markdown-alert.markdown-alert-important .markdown-alert-title::before { content: "\2757"; }
+.markdown-body .markdown-alert.markdown-alert-warning .markdown-alert-title::before { content: "\26A0"; }
+.markdown-body .markdown-alert.markdown-alert-caution .markdown-alert-title::before { content: "\26D4"; }
+
+/* フロントマター（折りたためるメタ情報。M2-13） */
+.markdown-body details.front-matter {
+  margin-bottom: 16px;
+  padding: 4px 12px;
+  border: 1px solid var(--borderColor-default);
+  border-radius: 6px;
+  color: var(--fgColor-muted);
+  font-size: 85%;
+}
+.markdown-body details.front-matter > summary {
+  cursor: pointer;
+}
+.markdown-body details.front-matter pre {
+  margin: 8px 0 4px;
+}
+
+/* コードの強調表示（highlight.js。M2-21）。並び・スクロール・背景・余白・文字の色は本文の CSS（pre）に合わせ、highlight.js のスタイルは語の色だけを使う */
+.markdown-body pre code.hljs {
+  display: inline;
+  overflow: visible;
+  padding: 0;
+  color: inherit;
+  background: transparent;
+}
+
+/* コードのコピーボタン（M2-27）。コードブロックを包む入れ物の右上に置き（横にスクロールしても動かない）、ふだんは薄く、コードブロックにマウスを載せた・
+   ボタンにフォーカスがあるときに濃く出す。ボタンの文字は、本文を選んでコピーしたときに混ざらないようにする */
+.markdown-body .code-block {
+  position: relative;
+}
+/* 本文の最後のコードブロックの下の余白は 0 にする（GitHub の CSS は最後の要素の余白を 0 にするが、包んだ pre の余白は入れ物の外へ出るため） */
+.markdown-body .code-block:last-child > pre {
+  margin-bottom: 0;
+}
+.markdown-body .code-block > .code-copy {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  padding: 2px 8px;
+  border: 1px solid var(--borderColor-default);
+  border-radius: 6px;
+  color: var(--fgColor-muted);
+  background-color: var(--bgColor-default);
+  font: 12px "Segoe UI", "Yu Gothic UI", Meiryo, sans-serif;
+  cursor: pointer;
+  opacity: 0.35;
+  user-select: none;
+}
+.markdown-body .code-block:hover > .code-copy,
+.markdown-body .code-block > .code-copy:focus-visible {
+  opacity: 1;
+}
+
+/* 数式（KaTeX。M2-22）。長い別行の数式は、本文を広げずに横へスクロールする */
+.markdown-body div.math {
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+/* 図（Mermaid。M2-23）。描いた図は、コードの枠を外して中央に置く（描く前・描けなかった図は、コードのまま出す） */
+.markdown-body pre.mermaid-diagram {
+  padding: 0;
+  background: transparent;
+  text-align: center;
+  white-space: normal;
+  line-height: normal;
+}
+
+/* 空打ちの見本（M2-19a）。レイアウトはさせるが、見せない・触らせない・スクロールの範囲を広げない */
+.warmup {
+  position: absolute;
+  top: 0;
+  left: -10000px;
+  width: 800px;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/* タスクリストのチェックボックスは押せない（サニタイズで disabled にしている） */
+.markdown-body input[type="checkbox"] {
+  pointer-events: none;
+}
+
+/* ページ内検索の一致（M2-47）。今の一致は濃い色にする */
+mark.find-hit {
+  background-color: #fff2a8;
+  color: inherit;
+  border-radius: 2px;
+}
+
+mark.find-hit.find-current {
+  background-color: #ff9632;
+  color: #1f2328;
+}
+
+@media (prefers-color-scheme: dark) {
+  mark.find-hit {
+    background-color: #5c4d00;
+    color: inherit;
+  }
+
+  mark.find-hit.find-current {
+    background-color: #e5841f;
+    color: #0d1117;
+  }
+}

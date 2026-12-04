@@ -26,6 +26,7 @@ Partial Class SettingsForm
         Me.ContentPanel = New System.Windows.Forms.Panel()
         Me.PageHost = New System.Windows.Forms.Panel()
         Me.IndexPage = New MarkdownExplorer.IndexSettingsPage()
+        Me.AssociationPage = New MarkdownExplorer.AssociationSettingsPage()
         Me.ReadOnlyLabel = New System.Windows.Forms.Label()
         Me.PageTitleLabel = New System.Windows.Forms.Label()
         Me.ButtonPanel = New System.Windows.Forms.FlowLayoutPanel()
@@ -66,6 +67,7 @@ Partial Class SettingsForm
         'PageHost
         '
         Me.PageHost.Controls.Add(Me.IndexPage)
+        Me.PageHost.Controls.Add(Me.AssociationPage)
         Me.PageHost.Dock = System.Windows.Forms.DockStyle.Fill
         Me.PageHost.Location = New System.Drawing.Point(12, 76)
         Me.PageHost.Name = "PageHost"
@@ -79,6 +81,15 @@ Partial Class SettingsForm
         Me.IndexPage.Name = "IndexPage"
         Me.IndexPage.Size = New System.Drawing.Size(606, 439)
         Me.IndexPage.TabIndex = 0
+        '
+        'AssociationPage
+        '
+        Me.AssociationPage.Dock = System.Windows.Forms.DockStyle.Fill
+        Me.AssociationPage.Location = New System.Drawing.Point(0, 0)
+        Me.AssociationPage.Name = "AssociationPage"
+        Me.AssociationPage.Size = New System.Drawing.Size(606, 439)
+        Me.AssociationPage.TabIndex = 1
+        Me.AssociationPage.Visible = False
         '
         'ReadOnlyLabel
         '
@@ -172,6 +183,7 @@ Partial Class SettingsForm
     Friend WithEvents ContentPanel As System.Windows.Forms.Panel
     Friend WithEvents PageHost As System.Windows.Forms.Panel
     Friend WithEvents IndexPage As MarkdownExplorer.IndexSettingsPage
+    Friend WithEvents AssociationPage As MarkdownExplorer.AssociationSettingsPage
     Friend WithEvents ReadOnlyLabel As System.Windows.Forms.Label
     Friend WithEvents PageTitleLabel As System.Windows.Forms.Label
     Friend WithEvents ButtonPanel As System.Windows.Forms.FlowLayoutPanel

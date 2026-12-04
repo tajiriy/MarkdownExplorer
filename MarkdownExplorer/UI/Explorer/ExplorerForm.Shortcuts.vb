@@ -3,54 +3,82 @@ Imports MarkdownExplorer.Core.QuickAccess
 Imports MarkdownExplorer.Core.Search
 Imports MarkdownExplorer.Platform
 
-' エクスプローラウィンドウの M1 の範囲のショートカット（03 §5.1、M1-98）。キーが効く場所の規則（03 §5）に従い、フォームの ProcessCmdKey から呼ぶ。
+' エクスプローラウィンドウのショートカット（03 §5.1、M1-98）。キーが効く場所の規則（03 §5）に従い、フォームの ProcessCmdKey と、プレビューの WebView2 の
+' KeyDown（M2-04）から呼ぶ。
 Partial Public Class ExplorerForm
 
     ''' <summary>
-    ''' M1 の範囲のショートカット（03 §5.1）。処理したら True。
+    ''' ウィンドウのどこにフォーカスがあっても効くキー（03 §5 の「上記以外の、表にあるキー」）の処理。当てはまらなければ Nothing。判定はすぐ行い、
+    ''' 処理は返したものを呼んで行う（プレビューの WebView2 からは、後に回して呼ぶ。04 §7）。
     ''' Ctrl+F／Ctrl+E／F3: 検索ボックスへ（文字を全選択）。Ctrl+1〜4: 検索モード。Ctrl+Shift+F: 検索範囲の切替。Alt+D／Ctrl+L／F4: アドレスバーを編集。
-    ''' Ctrl+W: ウィンドウを閉じる。Ctrl+A: 一覧ですべて選ぶ（一覧にフォーカスがあるときだけ。テキスト入力では、その場の動作）。Ctrl+,: 設定（M1-99）。
+    ''' Ctrl+W: ウィンドウを閉じる。Ctrl+A: 一覧ですべて選ぶ（一覧にフォーカスがあるときだけ。テキスト入力・プレビューでは、その場の動作）。Ctrl+,: 設定（M1-99）。
+    ''' Alt+←／→／↑: 戻る・進む・上へ。Ctrl+H: 隠しの表示の切替。Ctrl+Shift+P: ピン留め・解除。Ctrl+N: 新しいウィンドウ。F5: 読み直す。
+    ''' Alt+P: プレビューペインの表示の切替（M2-29a）。
     ''' </summary>
-    Private Function ProcessShortcutKey(keyData As Keys) As Boolean
+    Private Function WindowKeyAction(keyData As Keys) As MethodInvoker
         Select Case keyData
             Case Keys.Control Or Keys.F, Keys.Control Or Keys.E, Keys.F3
-                FocusSearchBox()
-                Return True
+                Return AddressOf FocusSearchBox
             Case Keys.Control Or Keys.D1
-                SetSearchMode(SearchMode.All)
-                Return True
+                Return Sub() SetSearchMode(SearchMode.All)
             Case Keys.Control Or Keys.D2
-                SetSearchMode(SearchMode.Folders)
-                Return True
+                Return Sub() SetSearchMode(SearchMode.Folders)
             Case Keys.Control Or Keys.D3
-                SetSearchMode(SearchMode.Files)
-                Return True
+                Return Sub() SetSearchMode(SearchMode.Files)
             Case Keys.Control Or Keys.D4
-                SetSearchMode(SearchMode.Markdown)
-                Return True
+                Return Sub() SetSearchMode(SearchMode.Markdown)
             Case Keys.Control Or Keys.Shift Or Keys.F
                 ' 全体 ⇔ このフォルダ以下（範囲が変わったときの検索し直しは、選択の変更の通知で行う）
-                ScopeComboBox.SelectedIndex = If(ScopeComboBox.SelectedIndex = 1, 0, 1)
-                Return True
+                Return Sub() ScopeComboBox.SelectedIndex = If(ScopeComboBox.SelectedIndex = 1, 0, 1)
             Case Keys.Alt Or Keys.D, Keys.Control Or Keys.L, Keys.F4
                 ' F4 は、範囲のコンボボックスでは一覧を開くキーなので、そこでは任せる
-                If keyData = Keys.F4 AndAlso ScopeComboBox.Focused Then Return False
-                BeginAddressEdit()
-                Return True
+                If keyData = Keys.F4 AndAlso ScopeComboBox.Focused Then Return Nothing
+                Return AddressOf BeginAddressEdit
             Case Keys.Control Or Keys.W
-                Close()
-                Return True
+                Return AddressOf Close
             Case Keys.Control Or Keys.Oemcomma
                 ' 設定ウィンドウ（02 §10、M1-99）
-                OpenSettings()
-                Return True
+                Return AddressOf OpenSettings
             Case Keys.Control Or Keys.A
-                If Not ItemList.Focused Then Return False
-                SelectAllItems()
-                Return True
+                If Not ItemList.Focused Then Return Nothing
+                Return AddressOf SelectAllItems
+            Case Keys.Alt Or Keys.Left
+                Return AddressOf GoBack
+            Case Keys.Alt Or Keys.Right
+                Return AddressOf GoForward
+            Case Keys.Alt Or Keys.Up
+                Return AddressOf GoUp
+            Case Keys.Control Or Keys.H
+                Return AddressOf ToggleHidden
+            Case Keys.Control Or Keys.Shift Or Keys.P
+                ' ピン留め・解除（02 §4.2、M1-93）
+                Return AddressOf TogglePinForSelection
+            Case Keys.Control Or Keys.Shift Or Keys.E
+                ' 外部エディタで開く（02 §8、M2-54）
+                Return AddressOf OpenSelectionInEditor
+            Case Keys.Control Or Keys.N
+                ' 標準エクスプローラと同じく、今のフォルダを新しいウィンドウで開く
+                Return Sub() OpenNewWindow(If(String.IsNullOrEmpty(CurrentFolder), Nothing, CurrentFolder))
+            Case Keys.F5
+                Return AddressOf Reload
+            Case Keys.Alt Or Keys.P
+                ' プレビューペインの表示の切替（02 §6.1、03 §5.1。M2-29a）
+                Return AddressOf TogglePreviewPane
         End Select
-        Return False
+        Return Nothing
     End Function
+
+    ''' <summary>
+    ''' F5（03 §5.1）。検索結果なら検索し直し、候補なら作り直す（M1-85・M1-86）。フォルダなら一覧を読み直し、索引にも反映する（読み直した後の閲覧時補正。
+    ''' 02 §2.5、M1-59）。
+    ''' </summary>
+    Private Sub Reload()
+        If IsShowingResults Then
+            RunSearch()
+        ElseIf Not String.IsNullOrEmpty(CurrentFolder) Then
+            LoadFolder(CurrentFolder, -1, Nothing, refresh:=True)
+        End If
+    End Sub
 
     ''' <summary>設定ウィンドウを開く（1 つだけ。ホストが開いて数える）。</summary>
     Private Sub OpenSettings()

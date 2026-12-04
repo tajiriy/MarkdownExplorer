@@ -56,9 +56,16 @@ Partial Class ExplorerForm
         Me.SizeColumn = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
         Me.LocationColumn = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
         Me.PreviewPanel = New System.Windows.Forms.Panel()
+        Me.PreviewView = New Microsoft.Web.WebView2.WinForms.WebView2()
+        Me.PreviewGuidePanel = New System.Windows.Forms.Panel()
+        Me.PreviewRuntimeLabel = New System.Windows.Forms.Label()
+        Me.PreviewRuntimeLink = New System.Windows.Forms.LinkLabel()
+        Me.PreviewFailedLabel = New System.Windows.Forms.Label()
+        Me.PreviewStoppedLabel = New System.Windows.Forms.Label()
         Me.StatusBar = New System.Windows.Forms.StatusStrip()
         Me.ItemCountLabel = New System.Windows.Forms.ToolStripStatusLabel()
         Me.SelectionLabel = New System.Windows.Forms.ToolStripStatusLabel()
+        Me.PreviewZoomLabel = New System.Windows.Forms.ToolStripStatusLabel()
         Me.MessageLabel = New System.Windows.Forms.ToolStripStatusLabel()
         Me.IndexStatusLabel = New System.Windows.Forms.ToolStripStatusLabel()
         Me.WatchStatusLabel = New System.Windows.Forms.ToolStripStatusLabel()
@@ -68,6 +75,7 @@ Partial Class ExplorerForm
         Me.SearchDelayTimer = New System.Windows.Forms.Timer(Me.components)
         Me.AddressCompletionList = New System.Windows.Forms.ListBox()
         Me.AddressCompletionTimer = New System.Windows.Forms.Timer(Me.components)
+        Me.PreviewReloadTimer = New System.Windows.Forms.Timer(Me.components)
         Me.SidebarImageList = New System.Windows.Forms.ImageList(Me.components)
         Me.SidebarMenu = New System.Windows.Forms.ContextMenuStrip(Me.components)
         Me.NewGroupMenuItem = New System.Windows.Forms.ToolStripMenuItem()
@@ -98,11 +106,14 @@ Partial Class ExplorerForm
         Me.MainSplit.Panel2.SuspendLayout()
         Me.MainSplit.SuspendLayout()
         CType(Me.ContentSplit, System.ComponentModel.ISupportInitialize).BeginInit()
+        CType(Me.PreviewView, System.ComponentModel.ISupportInitialize).BeginInit()
         Me.ContentSplit.Panel1.SuspendLayout()
         Me.ContentSplit.Panel2.SuspendLayout()
         Me.ContentSplit.SuspendLayout()
         Me.StatusBar.SuspendLayout()
         Me.SidebarMenu.SuspendLayout()
+        Me.PreviewPanel.SuspendLayout()
+        Me.PreviewGuidePanel.SuspendLayout()
         Me.SuspendLayout()
         '
         'ToolbarPanel
@@ -433,15 +444,84 @@ Partial Class ExplorerForm
         'PreviewPanel
         '
         Me.PreviewPanel.BackColor = System.Drawing.SystemColors.Window
+        Me.PreviewPanel.Controls.Add(Me.PreviewView)
+        Me.PreviewPanel.Controls.Add(Me.PreviewGuidePanel)
         Me.PreviewPanel.Dock = System.Windows.Forms.DockStyle.Fill
         Me.PreviewPanel.Location = New System.Drawing.Point(0, 0)
         Me.PreviewPanel.Name = "PreviewPanel"
         Me.PreviewPanel.Size = New System.Drawing.Size(356, 653)
         Me.PreviewPanel.TabIndex = 0
         '
+        'PreviewView
+        '
+        Me.PreviewView.AccessibleName = "プレビュー"
+        Me.PreviewView.AllowExternalDrop = False
+        Me.PreviewView.CreationProperties = Nothing
+        Me.PreviewView.DefaultBackgroundColor = System.Drawing.Color.White
+        Me.PreviewView.Dock = System.Windows.Forms.DockStyle.Fill
+        Me.PreviewView.Location = New System.Drawing.Point(0, 0)
+        Me.PreviewView.Name = "PreviewView"
+        Me.PreviewView.Size = New System.Drawing.Size(356, 653)
+        Me.PreviewView.TabIndex = 0
+        Me.PreviewView.ZoomFactor = 1.0R
+        '
+        'PreviewGuidePanel
+        '
+        Me.PreviewGuidePanel.Controls.Add(Me.PreviewStoppedLabel)
+        Me.PreviewGuidePanel.Controls.Add(Me.PreviewFailedLabel)
+        Me.PreviewGuidePanel.Controls.Add(Me.PreviewRuntimeLink)
+        Me.PreviewGuidePanel.Controls.Add(Me.PreviewRuntimeLabel)
+        Me.PreviewGuidePanel.Dock = System.Windows.Forms.DockStyle.Fill
+        Me.PreviewGuidePanel.Location = New System.Drawing.Point(0, 0)
+        Me.PreviewGuidePanel.Name = "PreviewGuidePanel"
+        Me.PreviewGuidePanel.Padding = New System.Windows.Forms.Padding(12)
+        Me.PreviewGuidePanel.Size = New System.Drawing.Size(356, 653)
+        Me.PreviewGuidePanel.TabIndex = 1
+        Me.PreviewGuidePanel.Visible = False
+        '
+        'PreviewRuntimeLabel
+        '
+        Me.PreviewRuntimeLabel.Dock = System.Windows.Forms.DockStyle.Top
+        Me.PreviewRuntimeLabel.Location = New System.Drawing.Point(12, 12)
+        Me.PreviewRuntimeLabel.Name = "PreviewRuntimeLabel"
+        Me.PreviewRuntimeLabel.Size = New System.Drawing.Size(332, 96)
+        Me.PreviewRuntimeLabel.TabIndex = 0
+        Me.PreviewRuntimeLabel.Text = "プレビューを表示するには、Microsoft Edge WebView2 ランタイムが必要です。" & Global.Microsoft.VisualBasic.ChrW(13) & Global.Microsoft.VisualBasic.ChrW(10) & "ランタイムを入れてから、MarkdownExplorer を起動し直してください（フォルダの閲覧・検索・クイックアクセスは、このまま使えます）。"
+        '
+        'PreviewRuntimeLink
+        '
+        Me.PreviewRuntimeLink.AutoSize = True
+        Me.PreviewRuntimeLink.Dock = System.Windows.Forms.DockStyle.Top
+        Me.PreviewRuntimeLink.Location = New System.Drawing.Point(12, 108)
+        Me.PreviewRuntimeLink.Name = "PreviewRuntimeLink"
+        Me.PreviewRuntimeLink.Size = New System.Drawing.Size(240, 15)
+        Me.PreviewRuntimeLink.TabIndex = 1
+        Me.PreviewRuntimeLink.TabStop = True
+        Me.PreviewRuntimeLink.Text = "WebView2 ランタイムの入手方法（ブラウザで開く）"
+        '
+        'PreviewFailedLabel
+        '
+        Me.PreviewFailedLabel.Dock = System.Windows.Forms.DockStyle.Top
+        Me.PreviewFailedLabel.Location = New System.Drawing.Point(12, 123)
+        Me.PreviewFailedLabel.Name = "PreviewFailedLabel"
+        Me.PreviewFailedLabel.Size = New System.Drawing.Size(332, 96)
+        Me.PreviewFailedLabel.TabIndex = 2
+        Me.PreviewFailedLabel.Text = "プレビューを用意できませんでした（ログを確認してください）。フォルダの閲覧・検索・クイックアクセスは、このまま使えます。"
+        Me.PreviewFailedLabel.Visible = False
+        '
+        'PreviewStoppedLabel
+        '
+        Me.PreviewStoppedLabel.Dock = System.Windows.Forms.DockStyle.Top
+        Me.PreviewStoppedLabel.Location = New System.Drawing.Point(12, 219)
+        Me.PreviewStoppedLabel.Name = "PreviewStoppedLabel"
+        Me.PreviewStoppedLabel.Size = New System.Drawing.Size(332, 96)
+        Me.PreviewStoppedLabel.TabIndex = 3
+        Me.PreviewStoppedLabel.Text = "プレビューが止まりました。新しいウィンドウ（Ctrl+N）で開き直すと、また使えます（フォルダの閲覧・検索・クイックアクセスは、このウィンドウでもこのまま使えます）。"
+        Me.PreviewStoppedLabel.Visible = False
+        '
         'StatusBar
         '
-        Me.StatusBar.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.ItemCountLabel, Me.SelectionLabel, Me.MessageLabel, Me.IndexStatusLabel, Me.WatchStatusLabel, Me.FolderWatchLabel, Me.ScanStatusLabel})
+        Me.StatusBar.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.ItemCountLabel, Me.SelectionLabel, Me.PreviewZoomLabel, Me.MessageLabel, Me.IndexStatusLabel, Me.WatchStatusLabel, Me.FolderWatchLabel, Me.ScanStatusLabel})
         Me.StatusBar.Location = New System.Drawing.Point(0, 717)
         Me.StatusBar.Name = "StatusBar"
         Me.StatusBar.Size = New System.Drawing.Size(1184, 24)
@@ -456,6 +536,13 @@ Partial Class ExplorerForm
         '
         Me.SelectionLabel.Name = "SelectionLabel"
         Me.SelectionLabel.Size = New System.Drawing.Size(0, 19)
+        '
+        'PreviewZoomLabel
+        '
+        Me.PreviewZoomLabel.Name = "PreviewZoomLabel"
+        Me.PreviewZoomLabel.Size = New System.Drawing.Size(0, 19)
+        Me.PreviewZoomLabel.ToolTipText = "プレビューの表示の倍率（プレビューで Ctrl+0 を押すと 100% に戻す）"
+        Me.PreviewZoomLabel.Visible = False
         '
         'MessageLabel
         '
@@ -508,6 +595,10 @@ Partial Class ExplorerForm
         'AddressCompletionTimer
         '
         Me.AddressCompletionTimer.Interval = 120
+        '
+        'PreviewReloadTimer
+        '
+        Me.PreviewReloadTimer.Interval = 200
         '
         'SidebarImageList
         '
@@ -656,10 +747,14 @@ Partial Class ExplorerForm
         Me.ContentSplit.Panel1.ResumeLayout(False)
         Me.ContentSplit.Panel2.ResumeLayout(False)
         CType(Me.ContentSplit, System.ComponentModel.ISupportInitialize).EndInit()
+        CType(Me.PreviewView, System.ComponentModel.ISupportInitialize).EndInit()
         Me.ContentSplit.ResumeLayout(False)
         Me.StatusBar.ResumeLayout(False)
         Me.StatusBar.PerformLayout()
         Me.SidebarMenu.ResumeLayout(False)
+        Me.PreviewPanel.ResumeLayout(False)
+        Me.PreviewGuidePanel.ResumeLayout(False)
+        Me.PreviewGuidePanel.PerformLayout()
         Me.ResumeLayout(False)
         Me.PerformLayout()
 
@@ -698,9 +793,16 @@ Partial Class ExplorerForm
     Friend WithEvents SizeColumn As System.Windows.Forms.ColumnHeader
     Friend WithEvents LocationColumn As System.Windows.Forms.ColumnHeader
     Friend WithEvents PreviewPanel As System.Windows.Forms.Panel
+    Friend WithEvents PreviewView As Microsoft.Web.WebView2.WinForms.WebView2
+    Friend WithEvents PreviewGuidePanel As System.Windows.Forms.Panel
+    Friend WithEvents PreviewRuntimeLabel As System.Windows.Forms.Label
+    Friend WithEvents PreviewRuntimeLink As System.Windows.Forms.LinkLabel
+    Friend WithEvents PreviewFailedLabel As System.Windows.Forms.Label
+    Friend WithEvents PreviewStoppedLabel As System.Windows.Forms.Label
     Friend WithEvents StatusBar As System.Windows.Forms.StatusStrip
     Friend WithEvents ItemCountLabel As System.Windows.Forms.ToolStripStatusLabel
     Friend WithEvents SelectionLabel As System.Windows.Forms.ToolStripStatusLabel
+    Friend WithEvents PreviewZoomLabel As System.Windows.Forms.ToolStripStatusLabel
     Friend WithEvents MessageLabel As System.Windows.Forms.ToolStripStatusLabel
     Friend WithEvents IndexStatusLabel As System.Windows.Forms.ToolStripStatusLabel
     Friend WithEvents WatchStatusLabel As System.Windows.Forms.ToolStripStatusLabel
@@ -727,4 +829,5 @@ Partial Class ExplorerForm
     Friend WithEvents ClearRecentMenuItem As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents MoveToGroupMenuItem As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents PinEntryMenuItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents PreviewReloadTimer As System.Windows.Forms.Timer
 End Class

@@ -42,6 +42,21 @@ Namespace Storage
         ''' <summary>保存データの根。</summary>
         Public ReadOnly Property Root As String
 
+        ''' <summary>
+        ''' 保存データを使っている印の名前付きミューテックスの名前（04 §10、M2-00f。版・ビルドの違う exe が、同じ保存データを同時に使わないように）。
+        ''' 根のパス（大文字小文字・末尾の区切りの違いは同じとみなす）の SHA-256 の先頭 16 桁。Local\ なので、同じセッションの中だけで効く（同じユーザーが
+        ''' 別のセッション〔リモート デスクトップと手元の画面など〕で同時に起動したときは効かない。単一インスタンスの仕組みも同じ。個人用のツールなので受け入れる）。
+        ''' </summary>
+        Public ReadOnly Property DataLockName As String
+            Get
+                Dim key As String = Root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar).ToUpperInvariant()
+                Using sha As Security.Cryptography.SHA256 = Security.Cryptography.SHA256.Create()
+                    Dim hash As Byte() = sha.ComputeHash(Text.Encoding.UTF8.GetBytes(key))
+                    Return "Local\MarkdownExplorer.Data." & String.Concat(hash.Take(8).Select(Function(b) b.ToString("x2", Globalization.CultureInfo.InvariantCulture)))
+                End Using
+            End Get
+        End Property
+
         ''' <summary>設定、索引ルート、除外ルール、ウィンドウの状態（JSON）。</summary>
         Public ReadOnly Property SettingsFile As String
             Get
@@ -88,6 +103,16 @@ Namespace Storage
         Public ReadOnly Property LogsFolder As String
             Get
                 Return Path.Combine(Root, "logs")
+            End Get
+        End Property
+
+        ''' <summary>
+        ''' 起動の JIT の記録（.NET Framework の Multicore JIT のプロファイル。起動のしかた〔ビューワ・エクスプローラ〕ごとに 1 つ。消しても、次の起動が
+        ''' 少し遅くなるだけ。04 §10・§11、M2-57）。
+        ''' </summary>
+        Public ReadOnly Property JitProfileFolder As String
+            Get
+                Return Path.Combine(Root, "jit")
             End Get
         End Property
 

@@ -34,6 +34,18 @@ Namespace Settings
         ''' <summary>索引（02 §2。ルートと除外ルール）。</summary>
         Public Property Indexing As New IndexingSettings()
 
+        ''' <summary>Markdown の表示（プレビュー・ビューワ。02 §7.5、§10 の「ビューワ」）。</summary>
+        Public Property Viewer As New ViewerSettings()
+
+        ''' <summary>プレビューペイン（02 §6、§10 の「プレビュー」）。</summary>
+        Public Property Preview As New PreviewSettings()
+
+        ''' <summary>外部アプリ（外部エディタ。02 §8、§10 の「外部アプリ」。M2-53）。</summary>
+        Public Property ExternalApps As New ExternalAppsSettings()
+
+        ''' <summary>.md の関連付け（02 §9、§10 の「関連付け」。M2-61）。</summary>
+        Public Property Association As New AssociationSettings()
+
         ''' <summary>この版が知らない項目（そのまま書き戻す）。</summary>
         <JsonExtensionData>
         Public Property Unknown As IDictionary(Of String, JToken)
@@ -50,6 +62,41 @@ Namespace Settings
             If Search Is Nothing Then Search = New SearchSettings()
             If Indexing Is Nothing Then Indexing = New IndexingSettings()
             Indexing.Normalize()
+            If Viewer Is Nothing Then Viewer = New ViewerSettings()
+            If Preview Is Nothing Then Preview = New PreviewSettings()
+            If ExternalApps Is Nothing Then ExternalApps = New ExternalAppsSettings()
+            If Association Is Nothing Then Association = New AssociationSettings()
+            Association.Normalize()
+            Preview.Normalize()
+        End Sub
+
+    End Class
+
+    ''' <summary>プレビューペインの設定（02 §6、§10 の「プレビュー」）。</summary>
+    Public NotInheritable Class PreviewSettings
+
+        ''' <summary>
+        ''' Markdown の中の外部の画像（https）を読み込む（02 §7.5。05 §3 の Q8。M2-28）。既定は読み込まない（選んだだけで外部へ要求が出て、開封を追跡されうるため）。
+        ''' </summary>
+        Public Property LoadExternalImages As Boolean
+
+        ''' <summary>フォルダを選んだとき、中の README.md をプレビューする（02 §6.1。OFF なら中身の一覧。M2-36）。</summary>
+        Public Property ShowFolderReadme As Boolean = True
+
+        ''' <summary>
+        ''' テキスト・コードとしてプレビューする拡張子（02 §6.2 の「テキスト・コード」。小文字、先頭に「.」。M2-32）。Markdown の拡張子は Markdown として出す。
+        ''' </summary>
+        Public Property TextExtensions As New List(Of String) From {
+            ".txt", ".log", ".csv", ".tsv", ".json", ".xml", ".yaml", ".yml", ".ini", ".toml", ".config", ".vb", ".cs", ".js", ".mjs", ".ts",
+            ".py", ".ps1", ".psm1", ".psd1", ".bat", ".cmd", ".sql", ".html", ".htm", ".css", ".sh", ".java", ".c", ".h", ".cpp", ".go", ".rs", ".rb", ".php"}
+
+        ''' <summary>この版が知らない項目（そのまま書き戻す）。</summary>
+        <JsonExtensionData>
+        Public Property Unknown As IDictionary(Of String, JToken)
+
+        ''' <summary>拡張子を小文字・先頭に「.」の形にそろえ、空の要素と重複を除く。すべて空なら既定値に戻す。</summary>
+        Public Sub Normalize()
+            TextExtensions = ExtensionLists.Normalize(TextExtensions, New PreviewSettings().TextExtensions)
         End Sub
 
     End Class
@@ -63,6 +110,13 @@ Namespace Settings
         ''' <summary>ログの詳細度（04 §12。Info か Debug）。</summary>
         Public Property LogLevel As LogLevel = LogLevel.Info
 
+        ''' <summary>
+        ''' ビューワのウィンドウを使い回す（02 §7.3・§10。05 §3 の Q1。M2-50a）。既定は使い回す（最後にアクティブだったビューワで開く）。OFF なら、ビューワの外
+        ''' （エクスプローラの一覧・プレビュー・検索結果など）から開く Markdown を、毎回新しいビューワで開く（ビューワの中のリンク・ファイルパネルは、そのビューワで開く）。
+        ''' 設定の画面は M3。
+        ''' </summary>
+        Public Property ReuseViewerWindow As Boolean = True
+
         ''' <summary>この版が知らない項目（そのまま書き戻す）。</summary>
         <JsonExtensionData>
         Public Property Unknown As IDictionary(Of String, JToken)
@@ -72,18 +126,31 @@ Namespace Settings
         ''' ログの詳細度は Info と Debug だけを使う（それ以外なら Info）。
         ''' </summary>
         Public Sub Normalize()
+            MarkdownExtensions = ExtensionLists.Normalize(MarkdownExtensions, New GeneralSettings().MarkdownExtensions)
+            If LogLevel <> LogLevel.Info AndAlso LogLevel <> LogLevel.Debug Then LogLevel = LogLevel.Info
+        End Sub
+
+    End Class
+
+    ''' <summary>拡張子の一覧のそろえ方（Markdown の拡張子・プレビューの対象の拡張子で共通）。</summary>
+    Friend NotInheritable Class ExtensionLists
+
+        Private Sub New()
+        End Sub
+
+        ''' <summary>小文字・先頭に「.」の形にそろえ、空の要素と重複を除く。すべて空なら defaults に戻す。</summary>
+        Friend Shared Function Normalize(list As IEnumerable(Of String), defaults As List(Of String)) As List(Of String)
             Dim extensions As New List(Of String)()
-            If MarkdownExtensions IsNot Nothing Then
-                For Each extension As String In MarkdownExtensions
+            If list IsNot Nothing Then
+                For Each extension As String In list
                     If String.IsNullOrWhiteSpace(extension) Then Continue For
                     Dim normalized As String = extension.Trim().ToLowerInvariant()
                     If Not normalized.StartsWith(".", StringComparison.Ordinal) Then normalized = "." & normalized
                     If Not extensions.Contains(normalized) Then extensions.Add(normalized)
                 Next
             End If
-            MarkdownExtensions = If(extensions.Count = 0, New GeneralSettings().MarkdownExtensions, extensions)
-            If LogLevel <> LogLevel.Info AndAlso LogLevel <> LogLevel.Debug Then LogLevel = LogLevel.Info
-        End Sub
+            Return If(extensions.Count = 0, defaults, extensions)
+        End Function
 
     End Class
 
@@ -191,6 +258,124 @@ Namespace Settings
 
     End Class
 
+    ''' <summary>Markdown の表示の設定（プレビュー・ビューワで共通。02 §7.5、§10 の「ビューワ」）。項目は、使う機能のタスクで足していく。</summary>
+    Public NotInheritable Class ViewerSettings
+
+        ''' <summary>
+        ''' 改行をそのまま改行として表示する（02 §7.5。05 §3 の Q9。M2-18）。既定は CommonMark 準拠（行末の半角スペース 2 つ・バックスラッシュで改行し、
+        ''' ただの改行は空白として続ける）。
+        ''' </summary>
+        Public Property HardLineBreaks As Boolean
+
+        ''' <summary>
+        ''' ビューワで、Markdown の中の外部の画像（https）を読み込む（02 §7.5。05 §3 の Q8。M2-28）。既定は読み込む（開いて読むと決めた文書なので）。
+        ''' プレビューは <see cref="PreviewSettings.LoadExternalImages"/>。
+        ''' </summary>
+        Public Property LoadExternalImages As Boolean = True
+
+        ''' <summary>
+        ''' 本文の配色（02 §7.4。M2-20）。既定は OS の設定に従う。プレビューとビューワで共通。設定ファイルには名前で書き、知らない名前は「OS の設定に従う」
+        ''' として扱って、名前はそのまま書き戻す。
+        ''' </summary>
+        <JsonIgnore>
+        Public Property Theme As ViewerTheme
+            Get
+                If String.IsNullOrWhiteSpace(ThemeName) Then Return ViewerTheme.System
+                For Each candidate As String In [Enum].GetNames(GetType(ViewerTheme))
+                    If String.Equals(candidate, ThemeName.Trim(), StringComparison.OrdinalIgnoreCase) Then
+                        Return DirectCast([Enum].Parse(GetType(ViewerTheme), candidate), ViewerTheme)
+                    End If
+                Next
+                Return ViewerTheme.System
+            End Get
+            Set(value As ViewerTheme)
+                ThemeName = value.ToString()
+            End Set
+        End Property
+
+        <JsonProperty("Theme", NullValueHandling:=NullValueHandling.Ignore)>
+        Private Property ThemeName As String
+
+        ''' <summary>
+        ''' 独自 CSS のファイル（絶対パス。02 §7.4・§10。M2-46）。空なら使わない。プレビューとビューワで共通。ホストが読んで、本文のページに <c>&lt;style&gt;</c> として
+        ''' 差し込む（CSP の下で効く。外部の読み込みは CSP が止める）。設定の画面は M3-39。
+        ''' </summary>
+        Public Property CustomCss As String
+
+        ''' <summary>
+        ''' ビューワの本文のフォント（名前を 1 つ。02 §10・03 §4。M2-46a）。空なら既定（ページの CSS のまま）。名前のフォントがないときは、ゴシック体になる。
+        ''' プレビューには効かない。設定の画面は M3-39。
+        ''' </summary>
+        Public Property FontFamily As String
+
+        ''' <summary>ビューワの本文の文字サイズ（px。8〜72 に収める。M2-46a）。Nothing なら既定（16px）。プレビューには効かない。</summary>
+        Public Property FontSize As Integer?
+
+        ''' <summary>最後に閉じたビューワの位置と大きさ（02 §7.1。M2-51。次にビューワを開くときに使う）。Nothing なら OS の既定の位置。</summary>
+        Public Property Window As WindowPlacement
+
+        ''' <summary>ファイルパネルの幅（96 DPI での値。M2-51）。0 ならデザイナの既定。</summary>
+        Public Property FilePanelWidth As Integer
+
+        ''' <summary>目次パネルの幅（96 DPI での値。M2-51）。0 ならデザイナの既定。</summary>
+        Public Property TocWidth As Integer
+
+        ''' <summary>ファイルパネルを出す（M2-48・M2-51）。既定は出す。</summary>
+        Public Property ShowFilePanel As Boolean = True
+
+        ''' <summary>目次パネルを出す（M2-48・M2-51）。既定は出す。</summary>
+        Public Property ShowToc As Boolean = True
+
+        ''' <summary>本文の表示の倍率（1.0 が 100%。M2-45・M2-51。戻すときに 25〜500% に収める）。</summary>
+        Public Property Zoom As Double = 1.0
+
+        ''' <summary>この版が知らない項目（そのまま書き戻す）。</summary>
+        <JsonExtensionData>
+        Public Property Unknown As IDictionary(Of String, JToken)
+
+    End Class
+
+    ''' <summary>外部アプリの設定（02 §8・§10。M2-53）。設定の画面は M3。</summary>
+    Public NotInheritable Class ExternalAppsSettings
+
+        ''' <summary>
+        ''' 外部エディタの実行ファイル（02 §8）。空なら、初めて使うときに既定を探して入れる（VS Code の <c>Code.exe</c>。なければメモ帳。
+        ''' <see cref="FileSystem.ExternalEditor.Detect"/>）。
+        ''' </summary>
+        Public Property EditorPath As String
+
+        ''' <summary>外部エディタの引数のテンプレート（<c>{path}</c>・<c>{line}</c> を置き換える。空なら <c>"{path}"</c>）。</summary>
+        Public Property EditorArguments As String
+
+        ''' <summary>この版が知らない項目（そのまま書き戻す）。</summary>
+        <JsonExtensionData>
+        Public Property Unknown As IDictionary(Of String, JToken)
+
+    End Class
+
+    ''' <summary>.md の関連付けの設定（02 §9。M2-61）。</summary>
+    Public NotInheritable Class AssociationSettings
+
+        ''' <summary>
+        ''' 関連付けに別の exe が登録されていても、起動のときに確かめない exe（「この exe では今後確認しない」を選んだもの。フルパス。開発中のビルドとリリース版を
+        ''' 両方使うときに、毎回確かめが出ないように）。
+        ''' </summary>
+        Public Property IgnoredExePaths As New List(Of String)()
+
+        ''' <summary>この版が知らない項目（そのまま書き戻す）。</summary>
+        <JsonExtensionData>
+        Public Property Unknown As IDictionary(Of String, JToken)
+
+        ''' <summary>空の要素と重複（大文字小文字は区別しない）を除く。</summary>
+        Public Sub Normalize()
+            If IgnoredExePaths Is Nothing Then IgnoredExePaths = New List(Of String)()
+            IgnoredExePaths = IgnoredExePaths.Where(Function(path) Not String.IsNullOrWhiteSpace(path)).
+                                              Select(Function(path) path.Trim()).
+                                              Distinct(StringComparer.OrdinalIgnoreCase).ToList()
+        End Sub
+
+    End Class
+
     ''' <summary>検索の設定（02 §3、§10）。</summary>
     Public NotInheritable Class SearchSettings
 
@@ -263,6 +448,9 @@ Namespace Settings
 
         ''' <summary>プレビューの幅（96 DPI での値）。0 ならデザイナの既定。</summary>
         Public Property PreviewWidth As Integer
+
+        ''' <summary>プレビューペインを出す（Alt+P で切り替える。02 §6.1。M2-29a）。既定は出す。</summary>
+        Public Property ShowPreview As Boolean = True
 
         ''' <summary>一覧の列の幅（96 DPI での値。名前・更新日時・種類・サイズの順）。空ならデザイナの既定。</summary>
         Public Property ColumnWidths As New List(Of Integer)()

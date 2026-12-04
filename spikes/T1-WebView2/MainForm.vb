@@ -18,6 +18,12 @@ Public Class MainForm
     Private Const AppHostName As String = "app.mdexplorer.example"
     Private Const AppOrigin As String = "https://" & AppHostName & "/"
 
+    ''' <summary>表示中のファイル自体を返す仮想ホスト（04 §7。M2-07a の確かめ）。</summary>
+    Private Const ViewOrigin As String = "https://view.mdexplorer.example/"
+
+    ''' <summary>M2-07a の確かめで返す PDF（環境変数 T1_PDF）。</summary>
+    Private _pdfPath As String
+
     ''' <summary>スパイク用のユーザーデータフォルダ。本体の保存先（%LOCALAPPDATA%\MarkdownExplorer）とは分ける。</summary>
     Private Shared ReadOnly UserDataFolder As String =
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -125,6 +131,29 @@ Public Class MainForm
                                  environment.BrowserVersionString,
                                  If(System.Environment.Is64BitProcess, "64bit", "32bit"),
                                  UserDataFolder)
+            ' M2-07a の確かめ: 環境変数 T1_PDF があれば、その PDF を https://view.mdexplorer.example/ から WebResourceRequested で返し、
+            ' そこへ遷移する（内蔵の PDF ビューアで表示されるか、ダウンロードにならないかを見る）。T1_PDF_CSP があれば CSP のヘッダーも付ける
+            _pdfPath = System.Environment.GetEnvironmentVariable("T1_PDF")
+            If Not String.IsNullOrEmpty(_pdfPath) Then
+                ' T1_PDF_HIDE=1 なら、PDF ツールバーの保存・名前を付けて保存を隠す（保存は OS のダイアログになり、DownloadStarting を通らないため）
+                If System.Environment.GetEnvironmentVariable("T1_PDF_HIDE") = "1" Then
+                    WebView.CoreWebView2.Settings.HiddenPdfToolbarItems = CoreWebView2PdfToolbarItems.Save Or CoreWebView2PdfToolbarItems.SaveAs
+                    Log("PDF ツールバー: 保存・名前を付けて保存を隠した")
+                End If
+                WebView.CoreWebView2.AddWebResourceRequestedFilter(ViewOrigin & "*", CoreWebView2WebResourceContext.All)
+                AddHandler WebView.CoreWebView2.WebResourceRequested, AddressOf OnViewRequested
+                AddHandler WebView.CoreWebView2.DownloadStarting,
+                    Sub(s, args)
+                        Log("ダウンロードの開始（取り消した）: " & args.DownloadOperation.Uri)
+                        args.Cancel = True
+                    End Sub
+                AddHandler WebView.CoreWebView2.NavigationCompleted,
+                    Sub(s, args)
+                        Log("遷移の完了: 成功 " & args.IsSuccess.ToString() & " / " & args.WebErrorStatus.ToString() & " / HTTP " & args.HttpStatusCode.ToString())
+                    End Sub
+                WebView.CoreWebView2.Navigate(ViewOrigin & "t0ken")
+                Return
+            End If
             WebView.CoreWebView2.Navigate(AppOrigin & "template.html")
         Catch ex As WebView2RuntimeNotFoundException
             StatusLabel.Text = "WebView2 ランタイムが見つかりません: " & ex.Message
@@ -240,6 +269,17 @@ Public Class MainForm
         End Select
         Return MyBase.ProcessCmdKey(msg, keyData)
     End Function
+
+    ''' <summary>M2-07a の確かめ: view の要求に、T1_PDF の PDF を application/pdf で返す。</summary>
+    Private Sub OnViewRequested(sender As Object, e As CoreWebView2WebResourceRequestedEventArgs)
+        If Not e.Request.Uri.StartsWith(ViewOrigin, StringComparison.OrdinalIgnoreCase) Then Return
+        Dim range As String = If(e.Request.Headers.Contains("Range"), e.Request.Headers.GetHeader("Range"), "")
+        Log("view の要求: " & e.Request.Uri & "（" & e.ResourceContext.ToString() & If(range.Length > 0, "、Range " & range, "") & "）")
+        Dim headers As String = "Content-Type: application/pdf" & vbCrLf & "X-Content-Type-Options: nosniff" & vbCrLf & "Cache-Control: no-store"
+        Dim csp As String = System.Environment.GetEnvironmentVariable("T1_PDF_CSP")
+        If Not String.IsNullOrEmpty(csp) Then headers &= vbCrLf & "Content-Security-Policy: " & csp
+        e.Response = WebView.CoreWebView2.Environment.CreateWebResourceResponse(New MemoryStream(File.ReadAllBytes(_pdfPath)), 200, "OK", headers)
+    End Sub
 
     ''' <summary>ProcessCmdKey で受けなかったキーが、WebView2 コントロールの KeyDown に来るかを記録する。</summary>
     Private Sub WebView_KeyDown(sender As Object, e As KeyEventArgs) Handles WebView.KeyDown

@@ -79,6 +79,7 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="App\AppServices.vb" />
+    <Compile Include="App\WebViewEnvironment.vb" />
     <Compile Include="App\MemoryDiagnostics.vb" />
     <Compile Include="App\ScanDiagnostics.vb" />
     <Compile Include="App\SyntheticTree.vb" />
@@ -101,6 +102,7 @@
     <Compile Include="Platform\ShellLinkResolver.vb" />
     <Compile Include="Platform\StaWorker.vb" />
     <Compile Include="Platform\StorageVolumes.vb" />
+    <Compile Include="Platform\UserRegistry.vb" />
     <Compile Include="Platform\Win32DirectoryEnumerator.vb" />
     <Compile Include="UI\Explorer\ExplorerForm.vb">
       <SubType>Form</SubType>
@@ -111,6 +113,9 @@
     <Compile Include="UI\Explorer\ExplorerForm.Designer.vb">
       <DependentUpon>ExplorerForm.vb</DependentUpon>
       <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="UI\Explorer\ExplorerForm.Preview.vb">
+      <DependentUpon>ExplorerForm.vb</DependentUpon>
     </Compile>
     <Compile Include="UI\Explorer\ExplorerForm.Search.vb">
       <DependentUpon>ExplorerForm.vb</DependentUpon>
@@ -131,9 +136,28 @@
       <DependentUpon>RelinkPinForm.vb</DependentUpon>
       <SubType>Form</SubType>
     </Compile>
+    <Compile Include="UI\Viewer\QuickOpenForm.vb">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="UI\Viewer\QuickOpenForm.Designer.vb">
+      <DependentUpon>QuickOpenForm.vb</DependentUpon>
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="UI\Viewer\ViewerForm.vb">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="UI\Viewer\ViewerForm.Designer.vb">
+      <DependentUpon>ViewerForm.vb</DependentUpon>
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="UI\Controls\CheckTreeView.vb">
       <SubType>Component</SubType>
     </Compile>
+    <Compile Include="UI\Controls\EditorLauncher.vb" />
+    <Compile Include="UI\Controls\LocalFileServer.vb" />
+    <Compile Include="UI\Controls\MarkdownPage.vb" />
+    <Compile Include="UI\Controls\UserStyles.vb" />
+    <Compile Include="UI\Controls\WebViewGuard.vb" />
     <Compile Include="UI\Settings\ISettingsPage.vb" />
     <Compile Include="Platform\FolderPicker.vb" />
     <Compile Include="Platform\RootKinds.vb" />
@@ -146,6 +170,19 @@
     </Compile>
     <Compile Include="UI\Settings\IndexSettingsPage.Designer.vb">
       <DependentUpon>IndexSettingsPage.vb</DependentUpon>
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Include="UI\Settings\AssociationMismatchForm.vb">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="UI\Settings\AssociationMismatchForm.Designer.vb">
+      <DependentUpon>AssociationMismatchForm.vb</DependentUpon>
+    </Compile>
+    <Compile Include="UI\Settings\AssociationSettingsPage.vb">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Include="UI\Settings\AssociationSettingsPage.Designer.vb">
+      <DependentUpon>AssociationSettingsPage.vb</DependentUpon>
       <SubType>UserControl</SubType>
     </Compile>
     <Compile Include="UI\Settings\SetupForm.vb">
@@ -184,11 +221,23 @@
     <EmbeddedResource Include="UI\Explorer\ExplorerForm.resx">
       <DependentUpon>ExplorerForm.vb</DependentUpon>
     </EmbeddedResource>
+    <EmbeddedResource Include="UI\Viewer\QuickOpenForm.resx">
+      <DependentUpon>QuickOpenForm.vb</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="UI\Viewer\ViewerForm.resx">
+      <DependentUpon>ViewerForm.vb</DependentUpon>
+    </EmbeddedResource>
     <EmbeddedResource Include="UI\Explorer\RelinkPinForm.resx">
       <DependentUpon>RelinkPinForm.vb</DependentUpon>
     </EmbeddedResource>
     <EmbeddedResource Include="UI\Settings\IndexSettingsPage.resx">
       <DependentUpon>IndexSettingsPage.vb</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="UI\Settings\AssociationMismatchForm.resx">
+      <DependentUpon>AssociationMismatchForm.vb</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="UI\Settings\AssociationSettingsPage.resx">
+      <DependentUpon>AssociationSettingsPage.vb</DependentUpon>
     </EmbeddedResource>
     <EmbeddedResource Include="UI\Settings\SetupForm.resx">
       <DependentUpon>SetupForm.vb</DependentUpon>
@@ -215,20 +264,40 @@
     </None>
     <None Include="App.config" />
     <None Include="app.manifest" />
+    <Content Include="Assets\web\**\*">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\MarkdownExplorer.Core\MarkdownExplorer.Core.vbproj">
       <Name>MarkdownExplorer.Core</Name>
     </ProjectReference>
   </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2">
+      <Version>1.0.4370.26</Version>
+    </PackageReference>
+  </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.VisualBasic.targets" />
   <!--
     SQLite のネイティブ DLL（SQLitePCLRaw.lib.e_sqlite3。Core 経由）は、32bit 用（runtimes\win-x86）も出力に入る。
     本体は常に 64bit で動く（Prefer32Bit=false）ので、32bit 用は出力しない（配布 zip に不要なものを入れない。CLAUDE.md）。
   -->
+  <!--
+    WebView2 の WPF 用のアセンブリ（Microsoft.Web.WebView2.Wpf.dll）は WinForms では使わないので、参照にも出力にも入れない
+    （配布 zip に不要なものを入れない。CLAUDE.md。spikes/T1-WebView2/RESULTS.md の M0-02）。
+  -->
+  <Target Name="ExcludeWebView2Wpf" AfterTargets="ResolveAssemblyReferences">
+    <ItemGroup>
+      <ReferencePath Remove="@(ReferencePath)" Condition="'%(Filename)' == 'Microsoft.Web.WebView2.Wpf'" />
+      <ReferenceCopyLocalPaths Remove="@(ReferenceCopyLocalPaths)" Condition="'%(Filename)' == 'Microsoft.Web.WebView2.Wpf'" />
+    </ItemGroup>
+  </Target>
   <Target Name="ExcludeX86NativeSqlite" BeforeTargets="AssignTargetPaths">
     <ItemGroup>
       <Content Remove="@(Content)" Condition="'%(Content.Link)' == 'runtimes\win-x86\native\e_sqlite3.dll'" />
+      <!-- WebView2 のローダーも、64bit 用（runtimes\win-x64）だけを出力する（M2-01。ARM64 の Windows でも、64bit のプロセスは x64 用を使う） -->
+      <Content Remove="@(Content)" Condition="'%(Content.Link)' == 'runtimes\win-x86\native\WebView2Loader.dll' Or '%(Content.Link)' == 'runtimes\win-arm64\native\WebView2Loader.dll'" />
     </ItemGroup>
   </Target>
 </Project>

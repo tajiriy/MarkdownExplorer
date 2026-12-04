@@ -132,6 +132,67 @@ Public Class RootConnectionMonitorTests
         End Using
     End Sub
 
+    ''' <summary>
+    ''' 確かめている間に、設定の差し替えでルートが外されたら、確かめた後に何もしない（監視を始めない、未接続と記録し直さない）。覚え直されたら、
+    ''' 今のルートの設定で続ける（M2-00c）。
+    ''' </summary>
+    <TestMethod>
+    Public Sub IgnoresRootsForgottenOrReboundDuringCheck()
+        Using fixture As New Fixture()
+            ' つながった: 確かめている間に外された
+            fixture.Monitor.MarkUnavailable(fixture.Share, RootConnectionState.Disconnected)
+            fixture.Tree.OnGetAttributes = Sub(path) If path.StartsWith("\\nas\share", StringComparison.OrdinalIgnoreCase) Then fixture.Monitor.Forget(fixture.Share)
+            Assert.AreEqual(0, fixture.Monitor.CheckNow(CancellationToken.None).Count)
+            Assert.IsFalse(fixture.Watchers.IsWatching(fixture.Share), "外されたルートの監視を始めない")
+            Assert.AreEqual(0, fixture.Monitor.UnavailableRoots().Count)
+
+            ' つながらない: 確かめている間に外された
+            fixture.Monitor.MarkUnavailable(fixture.Share, RootConnectionState.Disconnected)
+            fixture.Disconnect(fixture.Share)
+            Assert.AreEqual(0, fixture.Monitor.CheckNow(CancellationToken.None).Count)
+            Assert.AreEqual(0, fixture.Monitor.UnavailableRoots().Count, "外されたルートを、未接続と記録し直さない")
+
+            ' つながった: 確かめている間に、変更監視を OFF にした設定で覚え直された
+            fixture.Reconnect(fixture.Share)
+            fixture.Monitor.MarkUnavailable(fixture.Share, RootConnectionState.Disconnected)
+            Dim rebound As IndexRoot = IndexRoot.Create("\\nas\share", RootKind.Network)
+            rebound.Watch = False
+            fixture.Tree.OnGetAttributes = Sub(path) If path.StartsWith("\\nas\share", StringComparison.OrdinalIgnoreCase) Then fixture.Monitor.Rebind(rebound)
+            Dim reconnected As ReconnectedRoot = fixture.Monitor.CheckNow(CancellationToken.None).Single()
+            Assert.AreSame(rebound, reconnected.Root)
+            Assert.IsFalse(reconnected.Watching)
+            Assert.IsFalse(fixture.Watchers.IsWatching(fixture.Share), "今の設定は変更監視が OFF")
+            fixture.Tree.OnGetAttributes = Nothing
+        End Using
+    End Sub
+
+    ''' <summary>監視を始めている間に、外された・覚え直されたら、始めた監視を止めて、つながったとしない（次の確認で今のルートで確かめ直す。M2-00c）。</summary>
+    <TestMethod>
+    Public Sub StopsWatchStartedWhileRootChanged()
+        Using fixture As New Fixture()
+            ' 外された（差し替えは、記録を外してから監視をやめる。ここでは記録を外すところまでを起こす）
+            fixture.Monitor.MarkUnavailable(fixture.Share, RootConnectionState.Disconnected)
+            fixture.Factory.OnWatch = Sub(path) fixture.Monitor.Forget(fixture.Share)
+            Assert.AreEqual(0, fixture.Monitor.CheckNow(CancellationToken.None).Count)
+            Assert.IsFalse(fixture.Watchers.IsWatching(fixture.Share), "始めた監視を止める")
+            Assert.AreEqual(0, fixture.Monitor.UnavailableRoots().Count)
+            fixture.TakeChanges()
+
+            ' 変更監視 ON のまま覚え直された: 始めた監視を止め、次の確認で今のルートで始める
+            fixture.Monitor.MarkUnavailable(fixture.Share, RootConnectionState.Disconnected)
+            Dim rebound As IndexRoot = IndexRoot.Create("\\nas\share", RootKind.Network)
+            rebound.Watch = True
+            fixture.Factory.OnWatch = Sub(path) fixture.Monitor.Rebind(rebound)
+            Assert.AreEqual(0, fixture.Monitor.CheckNow(CancellationToken.None).Count)
+            Assert.IsFalse(fixture.Watchers.IsWatching(fixture.Share))
+            Assert.AreEqual(RootConnectionState.Disconnected, fixture.Monitor.StateOf(rebound), "つながったとしない")
+            fixture.Factory.OnWatch = Nothing
+            Dim reconnected As ReconnectedRoot = fixture.Monitor.CheckNow(CancellationToken.None).Single()
+            Assert.AreSame(rebound, reconnected.Root)
+            Assert.IsTrue(fixture.Watchers.IsWatching(rebound))
+        End Using
+    End Sub
+
     ''' <summary>フォルダがないと分かったら状態を変える。確かめた直後に監視を始められなければ、未接続のまま。</summary>
     <TestMethod>
     Public Sub KeepsRootsThatCannotResume()

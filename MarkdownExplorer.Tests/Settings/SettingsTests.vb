@@ -24,6 +24,150 @@ Public Class SettingsTests
         Assert.IsFalse(restored.Search.UnifyKana)
     End Sub
 
+    ''' <summary>改行の扱い（M2-18）。既定は CommonMark 準拠（False）。書いて読み戻せる。項目がない・null の「ビューワ」は既定値になる。</summary>
+    <TestMethod>
+    Public Sub ViewerSettingsRoundTrip()
+        Assert.IsFalse(New AppSettings().Viewer.HardLineBreaks)
+        Dim settings As New AppSettings()
+        settings.Viewer.HardLineBreaks = True
+        Dim json As String = SettingsSerializer.Serialize(settings)
+        StringAssert.Contains(json, """HardLineBreaks"": true")
+        Assert.IsTrue(SettingsSerializer.Deserialize(json).Viewer.HardLineBreaks)
+        Assert.IsFalse(SettingsSerializer.Deserialize("{ ""General"": {} }").Viewer.HardLineBreaks)
+        Dim nullViewer As AppSettings = SettingsSerializer.Deserialize("{ ""Viewer"": null }")
+        Assert.IsNotNull(nullViewer.Viewer)
+        Assert.IsFalse(nullViewer.Viewer.HardLineBreaks)
+        StringAssert.Contains(SettingsSerializer.Serialize(SettingsSerializer.Deserialize("{ ""Viewer"": { ""FutureOption"": ""a"" } }")), """FutureOption"": ""a""", "知らない項目は書き戻す")
+        ' 独自 CSS（M2-46）。既定は使わない。書いて読み戻せる
+        Assert.IsNull(New AppSettings().Viewer.CustomCss)
+        settings.Viewer.CustomCss = "C:\styles\a.css"
+        Assert.AreEqual("C:\styles\a.css", SettingsSerializer.Deserialize(SettingsSerializer.Serialize(settings)).Viewer.CustomCss)
+        ' フォント・文字サイズ（M2-46a）。既定は使わない
+        Assert.IsNull(New AppSettings().Viewer.FontFamily)
+        Assert.IsFalse(New AppSettings().Viewer.FontSize.HasValue)
+        settings.Viewer.FontFamily = "BIZ UDPゴシック"
+        settings.Viewer.FontSize = 18
+        Dim fonts As AppSettings = SettingsSerializer.Deserialize(SettingsSerializer.Serialize(settings))
+        Assert.AreEqual("BIZ UDPゴシック", fonts.Viewer.FontFamily)
+        Assert.AreEqual(18, fonts.Viewer.FontSize.Value)
+    End Sub
+
+    ''' <summary>ビューワのウィンドウの状態（M2-51）。既定は位置なし・パネルを出す・100%。書いて読み戻せる。</summary>
+    <TestMethod>
+    Public Sub ViewerWindowStateRoundTrip()
+        Dim defaults As New AppSettings()
+        Assert.IsNull(defaults.Viewer.Window)
+        Assert.AreEqual(0, defaults.Viewer.FilePanelWidth)
+        Assert.IsTrue(defaults.Viewer.ShowFilePanel)
+        Assert.IsTrue(defaults.Viewer.ShowToc)
+        Assert.AreEqual(1.0, defaults.Viewer.Zoom)
+        Dim settings As New AppSettings()
+        settings.Viewer.Window = WindowPlacement.FromRectangle(New Drawing.Rectangle(10, 20, 800, 600), True)
+        settings.Viewer.FilePanelWidth = 180
+        settings.Viewer.TocWidth = 260
+        settings.Viewer.ShowFilePanel = False
+        settings.Viewer.Zoom = 1.25
+        Dim loaded As AppSettings = SettingsSerializer.Deserialize(SettingsSerializer.Serialize(settings))
+        Assert.AreEqual(800, loaded.Viewer.Window.Width)
+        Assert.IsTrue(loaded.Viewer.Window.Maximized)
+        Assert.AreEqual(180, loaded.Viewer.FilePanelWidth)
+        Assert.AreEqual(260, loaded.Viewer.TocWidth)
+        Assert.IsFalse(loaded.Viewer.ShowFilePanel)
+        Assert.IsTrue(loaded.Viewer.ShowToc)
+        Assert.AreEqual(1.25, loaded.Viewer.Zoom)
+        ' 項目がない（前の版の）設定は既定
+        Dim old As AppSettings = SettingsSerializer.Deserialize("{ ""Viewer"": { ""HardLineBreaks"": true } }")
+        Assert.IsNull(old.Viewer.Window)
+        Assert.IsTrue(old.Viewer.ShowFilePanel)
+        Assert.IsTrue(old.Viewer.ShowToc)
+        Assert.AreEqual(1.0, old.Viewer.Zoom)
+    End Sub
+
+    ''' <summary>外部エディタ（M2-53）。既定は空（初めて使うときに探す）。書いて読み戻せる。区分が null なら既定。</summary>
+    <TestMethod>
+    Public Sub ExternalEditorSettingsRoundTrip()
+        Assert.IsNull(New AppSettings().ExternalApps.EditorPath)
+        Dim settings As New AppSettings()
+        settings.ExternalApps.EditorPath = "C:\Code\Code.exe"
+        settings.ExternalApps.EditorArguments = MarkdownExplorer.Core.FileSystem.ExternalEditor.VsCodeArguments
+        Dim loaded As AppSettings = SettingsSerializer.Deserialize(SettingsSerializer.Serialize(settings))
+        Assert.AreEqual("C:\Code\Code.exe", loaded.ExternalApps.EditorPath)
+        Assert.AreEqual(MarkdownExplorer.Core.FileSystem.ExternalEditor.VsCodeArguments, loaded.ExternalApps.EditorArguments)
+        Dim nullSection As AppSettings = SettingsSerializer.Deserialize("{ ""ExternalApps"": null }")
+        Assert.IsNotNull(nullSection.ExternalApps)
+        Assert.IsNull(nullSection.ExternalApps.EditorPath)
+    End Sub
+
+    ''' <summary>プレビューペインの表示（M2-29a）。既定は出す。書いて読み戻せる。項目がなければ既定。</summary>
+    <TestMethod>
+    Public Sub ShowPreviewRoundTrip()
+        Assert.IsTrue(New AppSettings().Explorer.ShowPreview)
+        Dim settings As New AppSettings()
+        settings.Explorer.ShowPreview = False
+        Assert.IsFalse(SettingsSerializer.Deserialize(SettingsSerializer.Serialize(settings)).Explorer.ShowPreview)
+        Assert.IsTrue(SettingsSerializer.Deserialize("{ ""Explorer"": { ""PreviewWidth"": 300 } }").Explorer.ShowPreview)
+    End Sub
+
+    ''' <summary>関連付けの「今後確認しない」exe（M2-61）。既定は空。書いて読み戻せる。空の要素と重複は除く。区分が null なら既定。</summary>
+    <TestMethod>
+    Public Sub AssociationSettingsRoundTrip()
+        Assert.AreEqual(0, New AppSettings().Association.IgnoredExePaths.Count)
+        Dim settings As New AppSettings()
+        settings.Association.IgnoredExePaths.Add("C:\Dev\MarkdownExplorer.exe")
+        Dim loaded As AppSettings = SettingsSerializer.Deserialize(SettingsSerializer.Serialize(settings))
+        CollectionAssert.AreEqual({"C:\Dev\MarkdownExplorer.exe"}, loaded.Association.IgnoredExePaths.ToArray())
+        Dim messy As AppSettings = SettingsSerializer.Deserialize("{ ""Association"": { ""IgnoredExePaths"": [ ""C:\\A\\ME.exe"", """", null, ""c:\\a\\me.exe"", "" C:\\B\\ME.exe "" ] } }")
+        CollectionAssert.AreEqual({"C:\A\ME.exe", "C:\B\ME.exe"}, messy.Association.IgnoredExePaths.ToArray())
+        Dim nullSection As AppSettings = SettingsSerializer.Deserialize("{ ""Association"": null }")
+        Assert.IsNotNull(nullSection.Association)
+        Assert.AreEqual(0, nullSection.Association.IgnoredExePaths.Count)
+    End Sub
+
+    ''' <summary>ビューワのウィンドウの使い回し（M2-50a）。既定は使い回す。書いて読み戻せる。項目がなければ既定。</summary>
+    <TestMethod>
+    Public Sub ReuseViewerWindowRoundTrip()
+        Assert.IsTrue(New AppSettings().General.ReuseViewerWindow)
+        Dim settings As New AppSettings()
+        settings.General.ReuseViewerWindow = False
+        Assert.IsFalse(SettingsSerializer.Deserialize(SettingsSerializer.Serialize(settings)).General.ReuseViewerWindow)
+        Assert.IsTrue(SettingsSerializer.Deserialize("{ ""General"": { ""LogLevel"": ""Info"" } }").General.ReuseViewerWindow)
+    End Sub
+
+    ''' <summary>外部の画像の読み込み（M2-28。05 §3 の Q8）。既定はビューワでは読み込み、プレビューでは読み込まない。書いて読み戻せる。</summary>
+    <TestMethod>
+    Public Sub ExternalImageSettingsRoundTrip()
+        Dim settings As New AppSettings()
+        Assert.IsTrue(settings.Viewer.LoadExternalImages)
+        Assert.IsFalse(settings.Preview.LoadExternalImages)
+        settings.Viewer.LoadExternalImages = False
+        settings.Preview.LoadExternalImages = True
+        Dim loaded As AppSettings = SettingsSerializer.Deserialize(SettingsSerializer.Serialize(settings))
+        Assert.IsFalse(loaded.Viewer.LoadExternalImages)
+        Assert.IsTrue(loaded.Preview.LoadExternalImages)
+        ' 項目がない・区分が null のときは既定
+        Dim old As AppSettings = SettingsSerializer.Deserialize("{ ""Viewer"": { ""HardLineBreaks"": true }, ""Preview"": null }")
+        Assert.IsTrue(old.Viewer.LoadExternalImages)
+        Assert.IsNotNull(old.Preview)
+        Assert.IsFalse(old.Preview.LoadExternalImages)
+        StringAssert.Contains(SettingsSerializer.Serialize(SettingsSerializer.Deserialize("{ ""Preview"": { ""Delay"": 150 } }")), """Delay"": 150", "知らない項目は書き戻す")
+    End Sub
+
+    ''' <summary>本文の配色（M2-20）。既定は OS の設定に従う。名前で書いて読み戻す。知らない名前は OS の設定に従うとして扱い、名前はそのまま書き戻す。</summary>
+    <TestMethod>
+    Public Sub ViewerThemeRoundTripsAndToleratesUnknownNames()
+        Dim settings As New AppSettings()
+        Assert.AreEqual(ViewerTheme.System, settings.Viewer.Theme)
+        settings.Viewer.Theme = ViewerTheme.Dark
+        Dim json As String = SettingsSerializer.Serialize(settings)
+        StringAssert.Contains(json, """Theme"": ""Dark""")
+        Assert.AreEqual(ViewerTheme.Dark, SettingsSerializer.Deserialize(json).Viewer.Theme)
+        Assert.AreEqual(ViewerTheme.Light, SettingsSerializer.Deserialize("{ ""Viewer"": { ""Theme"": "" light "" } }").Viewer.Theme, "大文字小文字・前後の空白は区別しない")
+        Dim unknown As AppSettings = SettingsSerializer.Deserialize("{ ""Viewer"": { ""Theme"": ""Sepia"" } }")
+        Assert.AreEqual(ViewerTheme.System, unknown.Viewer.Theme)
+        StringAssert.Contains(SettingsSerializer.Serialize(unknown), """Theme"": ""Sepia""", "知らない名前は書き戻す")
+        Assert.AreEqual(ViewerTheme.System, SettingsSerializer.Deserialize("{ ""Viewer"": { ""Theme"": ""2"" } }").Viewer.Theme, "数は名前として扱わない")
+    End Sub
+
     ''' <summary>最後に使った検索モード（M1-84b）。既定は「すべて」。名前で書いて読み戻す。知らない名前は「すべて」として扱い、名前はそのまま書き戻す。</summary>
     <TestMethod>
     Public Sub LastSearchModeRoundTripsAndToleratesUnknownNames()
@@ -118,6 +262,33 @@ Public Class SettingsTests
         CollectionAssert.AreEqual(New List(Of String) From {".md", ".markdown"}, restored.General.MarkdownExtensions)
         restored = SettingsSerializer.Deserialize("{ ""General"": { ""MarkdownExtensions"": [null, """"] } }")
         Assert.AreEqual(4, restored.General.MarkdownExtensions.Count, "すべて空なら既定値")
+    End Sub
+
+    ''' <summary>フォルダの README のプレビュー（M2-36）は既定で ON。OFF にしたものは書いて読める。</summary>
+    <TestMethod>
+    Public Sub FolderReadmeSettingRoundTrips()
+        Assert.IsTrue(SettingsSerializer.Deserialize("{ ""Version"": 1 }").Preview.ShowFolderReadme)
+        Dim settings As New AppSettings()
+        settings.Preview.ShowFolderReadme = False
+        Assert.IsFalse(SettingsSerializer.Deserialize(SettingsSerializer.Serialize(settings)).Preview.ShowFolderReadme)
+    End Sub
+
+    ''' <summary>プレビューのテキスト・コードの拡張子（M2-32）。既定値があり、手で編集されたものはそろえる（すべて空・null なら既定値）。</summary>
+    <TestMethod>
+    Public Sub NormalizesTextExtensions()
+        Dim defaults As List(Of String) = SettingsSerializer.Deserialize("{ ""Version"": 1 }").Preview.TextExtensions
+        CollectionAssert.Contains(defaults, ".txt")
+        CollectionAssert.Contains(defaults, ".log")
+        CollectionAssert.Contains(defaults, ".vb")
+        CollectionAssert.DoesNotContain(defaults, ".md", "Markdown は Markdown として出す")
+        Dim restored As AppSettings = SettingsSerializer.Deserialize("{ ""Preview"": { ""TextExtensions"": ["".LOG"", ""txt"", null, "".log""] } }")
+        CollectionAssert.AreEqual(New List(Of String) From {".log", ".txt"}, restored.Preview.TextExtensions)
+        restored = SettingsSerializer.Deserialize("{ ""Preview"": { ""TextExtensions"": null } }")
+        Assert.AreEqual(defaults.Count, restored.Preview.TextExtensions.Count)
+        restored = SettingsSerializer.Deserialize("{ ""Preview"": { ""TextExtensions"": ["" ""] } }")
+        Assert.AreEqual(defaults.Count, restored.Preview.TextExtensions.Count, "すべて空なら既定値")
+        Dim roundTrip As AppSettings = SettingsSerializer.Deserialize(SettingsSerializer.Serialize(restored))
+        CollectionAssert.AreEqual(defaults, roundTrip.Preview.TextExtensions)
     End Sub
 
     ''' <summary>ログの詳細度は Info と Debug だけを使う（ほかの値なら Info）。</summary>

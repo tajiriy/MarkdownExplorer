@@ -1,8 +1,10 @@
-﻿Imports MarkdownExplorer.Core.Index
+﻿Imports MarkdownExplorer.Core.FileSystem
+Imports MarkdownExplorer.Core.Index
 Imports MarkdownExplorer.Core.Logging
 Imports MarkdownExplorer.Core.QuickAccess
 Imports MarkdownExplorer.Core.Search
 Imports MarkdownExplorer.Core.Settings
+Imports MarkdownExplorer.Core.Startup
 Imports MarkdownExplorer.Core.Storage
 Imports MarkdownExplorer.Platform
 
@@ -19,6 +21,27 @@ Friend NotInheritable Class AppServices
     Private Shared _canSaveSettings As Boolean
     Private Shared _index As IndexService
 
+    ''' <summary>名前索引の始め方（04 §10、M2-57）。UI スレッドだけが読み書きする。</summary>
+    Private Enum IndexStage
+        ''' <summary>作っただけ（Markdown から起動したので、読み込みを遅らせている）。</summary>
+        Waiting
+        ''' <summary>スナップショットを読み込むだけにした（クイックオープンを使った）。</summary>
+        LoadOnly
+        ''' <summary>起動の流れをすべて始めた。</summary>
+        Started
+    End Enum
+
+    Private Shared _indexStage As IndexStage = IndexStage.Started
+
+    ''' <summary>名前索引の読み込みを始めた時刻（遅らせたときに、読み込みの時間を記録する。Stopwatch の値）。</summary>
+    Private Shared _indexStartedAt As Long
+
+    ''' <summary>最初の起動の引数（02 §9。M2-56）。起動時に解釈して、ホストが最初のウィンドウを開くときに使う。</summary>
+    Friend Shared Property StartupLaunch As LaunchRequest
+
+    ''' <summary>Markdown から起動したので、最初の本文の表示までの時間を記録する（01 §7.1。M2-57）。UI スレッドだけが読み書きする。</summary>
+    Private Shared _measureFirstDocument As Boolean
+
     ''' <summary>
     ''' 索引の更新を止めるわけ（ルートの設定が不確かなとき。04 §4.6、M1-99a）。設定ファイルを読めなかった・壊れていて既定値で起動した、設定ファイルが
     ''' なくルートが 0 件（初回セットアップの前）のとき。それ以外は Nothing。
@@ -31,6 +54,52 @@ Friend NotInheritable Class AppServices
     ''' <summary>設定が壊れていた・読めなかったので、既定値で起動した（ルートの設定が不確か。04 §4.6）。</summary>
     Private Shared _settingsUncertain As Boolean
 
+    ''' <summary>場所の状態の確かめ（02 §2.7、M2-00a）。アプリで 1 つを共有する（確かめている途中の場所を、画面をまたいで重ねて確かめない）。</summary>
+    Private Shared ReadOnly LocationsHolder As New Lazy(Of LocationProbe)(
+        Function()
+            Dim reader As New FileAttributesReader()
+            Return New LocationProbe(reader, reader, Function(path) _index IsNot Nothing AndAlso _index.IsInUnavailableRoot(path), Log)
+        End Function)
+
+    ''' <summary>場所の状態の確かめ（サイドバー・候補表示・開く前の確かめ。どのスレッドから使ってもよい）。</summary>
+    Friend Shared ReadOnly Property Locations As LocationProbe
+        Get
+            Return LocationsHolder.Value
+        End Get
+    End Property
+
+    ''' <summary>
+    ''' プレビュー・ビューワの読み込みの関所（04 §14、M2-07）。場所（共有・ドライブ）ごとに 1 本ずつ、時間を区切って読む。アプリで 1 つを共有する
+    ''' （止まった共有を、ウィンドウをまたいで避ける）。どのスレッドから使ってもよい。
+    ''' </summary>
+    Friend Shared ReadOnly Property PreviewReads As ReadGate
+        Get
+            Return PreviewReadsHolder.Value
+        End Get
+    End Property
+
+    Private Shared ReadOnly PreviewReadsHolder As New Lazy(Of ReadGate)(Function() New ReadGate(LocationProbe.OpenTimeout))
+
+    Private Shared _converterWarmedUp As Integer
+
+    ''' <summary>
+    ''' Markdown の変換を空打ちする（M2-19a。起動後の最初の変換の JIT を、最初の表示の前に済ませる。技術検証 T1 の M0-08）。アプリで 1 回だけ、作業のスレッドで行う
+    ''' （待たない）。失敗しても表示には響かないので、記録だけにする。
+    ''' </summary>
+    Friend Shared Sub WarmUpConverter()
+        If Threading.Interlocked.Exchange(_converterWarmedUp, 1) <> 0 Then Return
+        Task.Run(Sub()
+                     Try
+                         Dim started As Long = Stopwatch.GetTimestamp()
+                         Core.Documents.MarkdownConverter.WarmUp()
+                         Log.Write(LogLevel.Debug, "変換を空打ちした（" & Math.Round(RenderTiming.Since(started)).ToString(Globalization.CultureInfo.InvariantCulture) & " ms）")
+                     Catch ex As Exception
+                         ' 想定外（見本の変換は失敗しないはず）。記録して続ける（作業のスレッドの外へ出さない）
+                         Log.Write(LogLevel.Error, "変換を空打ちできなかった", ex)
+                     End Try
+                 End Sub)
+    End Sub
+
     ''' <summary>名前索引のサービス（<see cref="StartIndex"/> の前は Nothing。索引は、読み込みが済むまで <see cref="IndexService.Store"/> が Nothing）。</summary>
     Friend Shared ReadOnly Property Index As IndexService
         Get
@@ -40,9 +109,10 @@ Friend NotInheritable Class AppServices
 
     ''' <summary>
     ''' 名前索引のサービスを始める（04 §4、M1-57）。スナップショットの読み込み・接続の確認・スキャンは、サービスの作業のスレッドで行う
-    ''' （UI スレッドを待たせない）。OS に依存する部分は Platform の実装を渡す。
+    ''' （UI スレッドを待たせない）。OS に依存する部分は Platform の実装を渡す。deferLoading なら、サービスを作るだけにし、読み込みは
+    ''' <see cref="EnsureIndexLoaded"/>・<see cref="EnsureIndexStarted"/> まで遅らせる（Markdown からビューワだけを開くとき。04 §10、M2-57）。
     ''' </summary>
-    Friend Shared Sub StartIndex()
+    Friend Shared Sub StartIndex(Optional deferLoading As Boolean = False)
         Try
             Dim volumes As New StorageVolumes(Log)
             Dim reader As New FileAttributesReader()
@@ -63,16 +133,83 @@ Friend NotInheritable Class AppServices
             End Using
             AddHandler service.Loaded,
                 Sub(sender, e)
-                    Log.Write(LogLevel.Info, String.Format(Globalization.CultureInfo.InvariantCulture, "起動から検索できるまで: {0:F0} ms",
-                                                           (DateTime.UtcNow - processStart).TotalMilliseconds))
+                    If deferLoading Then
+                        ' 遅らせて読み込んだ（起動からの時間は、01 §7.1 の「起動 → 検索可能」ではない）
+                        Log.Write(LogLevel.Info, String.Format(Globalization.CultureInfo.InvariantCulture, "名前索引の読み込みを始めてから検索できるまで: {0:F0} ms",
+                                                               RenderTiming.Since(Threading.Volatile.Read(_indexStartedAt))))
+                    Else
+                        Log.Write(LogLevel.Info, String.Format(Globalization.CultureInfo.InvariantCulture, "起動から検索できるまで: {0:F0} ms",
+                                                               (DateTime.UtcNow - processStart).TotalMilliseconds))
+                    End If
                     WarmUpSearch(service)
                 End Sub
+            If deferLoading Then
+                _index = service
+                _indexStage = IndexStage.Waiting
+                Log.Write(LogLevel.Info, "名前索引の読み込みを遅らせる（Markdown から起動した。クイックオープンかエクスプローラウィンドウを開いたときに読み込む）")
+                Return
+            End If
             service.Start(_settings, _indexHoldReason)
+            _indexStage = IndexStage.Started
             _index = service
         Catch ex As Exception
             ' 索引がなくても、エクスプローラとビューワは使える。記録して続ける
             Log.Write(LogLevel.Error, "名前索引のサービスを始められなかった", ex)
         End Try
+    End Sub
+
+    ''' <summary>
+    ''' 名前索引を検索に使えるようにする（クイックオープンを使うとき。04 §10、M2-57）。読み込みを遅らせていたら、スナップショットの読み込みだけを始める
+    ''' （ルートの確認・監視・起動時の再スキャンは、エクスプローラウィンドウを開くまで待つ）。UI スレッドで呼ぶ。
+    ''' </summary>
+    Friend Shared Sub EnsureIndexLoaded()
+        If _index Is Nothing OrElse _indexStage <> IndexStage.Waiting Then Return
+        BeginIndex(loadOnly:=True)
+    End Sub
+
+    ''' <summary>
+    ''' 名前索引の起動の流れをすべて行う（エクスプローラウィンドウ・設定ウィンドウを開くとき。04 §10、M2-57）。読み込みを遅らせていたら始め、
+    ''' 読み込むだけにしていたら続きを始める。UI スレッドで呼ぶ。
+    ''' </summary>
+    Friend Shared Sub EnsureIndexStarted()
+        If _index Is Nothing Then Return
+        Select Case _indexStage
+            Case IndexStage.Waiting
+                BeginIndex(loadOnly:=False)
+            Case IndexStage.LoadOnly
+                _index.ContinueStartup()
+                _indexStage = IndexStage.Started
+        End Select
+    End Sub
+
+    ''' <summary>遅らせていた名前索引の読み込みを始める（始められなければ記録する。索引がなくても、エクスプローラとビューワは使える）。</summary>
+    Private Shared Sub BeginIndex(loadOnly As Boolean)
+        Try
+            Threading.Volatile.Write(_indexStartedAt, Stopwatch.GetTimestamp())
+            _index.Start(_settings, _indexHoldReason, loadOnly)
+            _indexStage = If(loadOnly, IndexStage.LoadOnly, IndexStage.Started)
+            Log.Write(LogLevel.Info, If(loadOnly, "名前索引のスナップショットの読み込みを始める（クイックオープン）", "名前索引の読み込みを始める"))
+        Catch ex As Exception
+            Log.Write(LogLevel.Error, "名前索引の読み込みを始められなかった", ex)
+            _indexStage = IndexStage.Started
+        End Try
+    End Sub
+
+    ''' <summary>Markdown から起動した。最初の本文の表示までの時間を記録する（01 §7.1 の「.md からのビューワ起動」。M2-57）。UI スレッドで呼ぶ。</summary>
+    Friend Shared Sub MeasureFirstDocument()
+        _measureFirstDocument = True
+    End Sub
+
+    ''' <summary>ビューワが本文を描いた（Markdown から起動したなら、最初の 1 回だけ、プロセスの開始からの時間を記録する）。UI スレッドで呼ぶ。</summary>
+    Friend Shared Sub RecordDocumentShown()
+        If Not _measureFirstDocument Then Return
+        _measureFirstDocument = False
+        Dim processStart As DateTime
+        Using current As Process = Process.GetCurrentProcess()
+            processStart = current.StartTime.ToUniversalTime()
+        End Using
+        Log.Write(LogLevel.Info, String.Format(Globalization.CultureInfo.InvariantCulture, "起動から本文の表示まで: {0:F0} ms（Markdown から起動した）",
+                                               (DateTime.UtcNow - processStart).TotalMilliseconds))
     End Sub
 
     ''' <summary>
@@ -426,6 +563,31 @@ Friend NotInheritable Class AppServices
     End Function
 
     ''' <summary>
+    ''' 外部エディタの実行ファイルと引数のテンプレート（02 §8。M2-53）。設定が空なら、既定（VS Code の <c>Code.exe</c>。なければメモ帳）を UI スレッドの外で探す。
+    ''' VS Code が見つかったら設定に入れる（保存は、ほかの設定と同じく終了時。次からは探さない）。メモ帳は設定に入れない（後で VS Code を入れたら見つかるように）。
+    ''' 返すのは設定の値のまま（起動の前に、呼び出し側が <see cref="ExternalEditor.Prepare"/> にかける）。探すときの想定外の例外は、呼び出し側へそのまま伝える。
+    ''' UI スレッドで呼ぶ。
+    ''' </summary>
+    Friend Shared Async Function GetEditorAsync() As Task(Of EditorLaunch)
+        Dim apps As ExternalAppsSettings = Settings.ExternalApps
+        If Not String.IsNullOrWhiteSpace(apps.EditorPath) Then Return New EditorLaunch(apps.EditorPath, apps.EditorArguments)
+        ' PATH にネットワークの場所があっても画面を止めないよう、ファイルの有無は UI スレッドの外で見る（決まった場所を先に見る）
+        Dim detected As EditorLaunch = Await Task.Run(
+            Function() ExternalEditor.Detect(Function(path) IO.File.Exists(path), Function(name) Environment.GetEnvironmentVariable(name),
+                                             Function(text) Environment.ExpandEnvironmentVariables(text)))
+        ' 探している間に設定が入ったら、そちらを使う
+        If Not String.IsNullOrWhiteSpace(apps.EditorPath) Then Return New EditorLaunch(apps.EditorPath, apps.EditorArguments)
+        If Not detected.IsFallback Then
+            apps.EditorPath = detected.FileName
+            apps.EditorArguments = detected.Arguments
+            Log.Write(LogLevel.Info, "外部エディタを既定にした: " & detected.FileName & " " & detected.Arguments)
+        Else
+            Log.Write(LogLevel.Info, "VS Code が見つからないので、メモ帳で開く（設定には残さない）: " & detected.FileName)
+        End If
+        Return detected
+    End Function
+
+    ''' <summary>
     ''' 名前索引のスナップショットを、変わっていれば呼んだスレッドで保存する（終了時。M1-58。ログオフ・シャットダウンのときは同期で）。
     ''' 保存できなかったら記録して戻る（終了の途中なので、知らせない）。
     ''' </summary>
@@ -445,6 +607,39 @@ Friend NotInheritable Class AppServices
         Return Task.Run(AddressOf SaveIndex)
     End Function
 
+    ''' <summary>保存データを使っている印（04 §10、M2-00f）。持っている間は、ほかのプロセスが同じ保存データで起動しない。</summary>
+    Private Shared _dataLock As Threading.Mutex
+
+    ''' <summary>
+    ''' 保存データを使う印を取る（<see cref="Initialize"/> の後、設定を読む前に UI スレッドで呼ぶ）。ほかのプロセス（版・ビルドの違う exe）が持っていれば
+    ''' False。同じ exe の 2 つ目の起動は、単一インスタンスの仕組みで引数を渡して終わるので、ここには来ない。前のプロセスが異常終了して残した印は、
+    ''' 取れたものとする。印そのものを作れない（同じ名前の別の種類のオブジェクト・権限など）ときは、記録して印なしで起動する（守りは付け足しの機能なので、
+    ''' 起動を止めない）。
+    ''' </summary>
+    Friend Shared Function TryAcquireDataLock() As Boolean
+        Dim mutex As Threading.Mutex
+        Try
+            mutex = New Threading.Mutex(False, _paths.DataLockName)
+        Catch ex As Exception When TypeOf ex Is UnauthorizedAccessException OrElse TypeOf ex Is Threading.WaitHandleCannotBeOpenedException OrElse
+                                   TypeOf ex Is IO.IOException OrElse TypeOf ex Is ArgumentException
+            Log.Write(LogLevel.Warning, "保存データの印を作れないので、印なしで起動する", ex)
+            Return True
+        End Try
+        Dim acquired As Boolean
+        Try
+            acquired = mutex.WaitOne(0)
+        Catch ex As Threading.AbandonedMutexException
+            Log.Write(LogLevel.Warning, "前のプロセスが保存データの印を残して終わっていた（異常終了）。印を引き継ぐ", ex)
+            acquired = True
+        End Try
+        If Not acquired Then
+            mutex.Dispose()
+            Return False
+        End If
+        _dataLock = mutex
+        Return True
+    End Function
+
     ''' <summary>名前索引のサービスを止めてから、ログを書き終えて閉じる（スナップショットは、その前にホストが保存している）。</summary>
     Friend Shared Sub Shutdown()
         Dim index As IndexService = Threading.Interlocked.Exchange(_index, Nothing)
@@ -454,6 +649,16 @@ Friend NotInheritable Class AppServices
             Catch ex As Exception
                 Log.Write(LogLevel.Error, "名前索引のサービスを止める途中で想定外のエラー", ex)
             End Try
+        End If
+        ' 保存データの印を放す（印を取ったスレッド〔UI スレッド〕で呼ぶ。放さずに終わっても、プロセスの終了で放される）
+        Dim dataLock As Threading.Mutex = Threading.Interlocked.Exchange(_dataLock, Nothing)
+        If dataLock IsNot Nothing Then
+            Try
+                dataLock.ReleaseMutex()
+            Catch ex As ApplicationException
+                ' ほかのスレッドから呼ばれた（バックグラウンドの未処理の例外での終了など）。プロセスの終了で放される
+            End Try
+            dataLock.Dispose()
         End If
         If _log IsNot Nothing Then _log.Dispose()
     End Sub

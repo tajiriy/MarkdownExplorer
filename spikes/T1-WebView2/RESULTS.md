@@ -209,6 +209,32 @@ while ([Text.Encoding]::UTF8.GetByteCount($text.Substring(0, $cut)) -gt 102400) 
 - 測った後、このスパイクのユーザーデータを使う WebView2 のプロセス（msedgewebview2）は残っていなかった（ほかのアプリのものは残っていた）。
 - M0-08 のプレビューの時間（300ms の目標）も DPI に対応しない状態での値なので、M2-19a・M2-31 で、本体の PerMonitorV2 で測り直す。
 
+## M2-07a: `view.` の URL で返した PDF の表示（本体の M2-07a の最初の確かめ）
+
+### 作り
+
+- 環境変数 `T1_PDF` に PDF のパスを渡して起動すると、その PDF を `https://view.mdexplorer.example/t0ken` の要求に `WebResourceRequested` で `application/pdf`（`nosniff`・`no-store`）として返し、そこへ遷移する。`T1_PDF_CSP` で CSP のヘッダーを足し、`T1_PDF_HIDE=1` で PDF ツールバーの保存・名前を付けて保存を隠す（`Settings.HiddenPdfToolbarItems`）。
+- 検証用の PDF は、一時フォルダに作った 1 ページのもの（文字だけ）。
+
+### 確かめた結果
+
+- **内蔵の PDF ビューアで表示された（ダウンロードにならない）。** 要求は `Document` の 1 回と、ビューアの `favicon.ico`（`Other`。同じ `view.` のホスト）の 1 回。遷移は成功（HTTP 200）。
+- CSP に `sandbox; default-src 'none'` を付けても表示された（本体は、PDF の応答にも `sandbox` を付ける。本体の値は `default-src 'none'; style-src 'unsafe-inline'; sandbox` なので、M2-34 で本体の値のまま確かめる）。
+- **PDF ツールバーの保存ボタンは、`DownloadStarting` を通らない。** 押すと PDF をもう一度要求し（`Document`）、OS の「名前を付けて保存」のダイアログを、ブラウザのプロセスの子のプロセスで出した（スパイクのウィンドウは、ダイアログを閉じるまで閉じなくなった）。ダウンロードの取り消しでは止められないので、本体では `HiddenPdfToolbarItems` で保存・名前を付けて保存を隠す。隠すとボタンは消え、Ctrl+S もアクセラレータとしてホストの `KeyDown` に来るだけで、保存のダイアログは出なかった（`AreBrowserAcceleratorKeysEnabled = False`）。
+- 04 §8 の代案（pdf.js を同梱する、`file:` への遷移を許す）は要らない。
+
+## M2-24: CSP が、サニタイズを通らない HTML でも効くこと（本体の M2-24 の確かめ）
+
+本体はサニタイズでスクリプトなどを除くので、CSP が効くかは本体では確かめられない。サニタイズのないこのスパイク（テンプレートの CSP は本体と同じ）に、
+インラインのイベント（`<img onerror>`）・外部とインラインの `<script>`・`<iframe srcdoc>`・`<object>`・`<form>`・外部の CSS（`<link>`）・外部の画像
+（`<img>` と CSS の `background-image`）を含む Markdown（一時フォルダに置いたもの）を表示した。
+
+- CSP の違反が 5 件記録され（最初の 1 件は `script-src-attr`。インラインのイベント）、ページのスクリプトに、注入したスクリプトからのメッセージは届かなかった
+  （どれも動かなかった）。iframe は空の枠のまま。
+- DevTools の要求の記録（`Network.requestWillBeSent`）には外部の CSS・画像が出たが、CSP で止められた要求も記録されるもので、15 秒間の TCP 接続を調べると、
+  外への接続は WebView2 のランタイム自身の 1 本（M0-07）だけで、`example.com` へは接続しなかった。
+- 確かめたときの CSP は、このスパイクの `web/template.html` と本体の `Assets/web/template.html` で一字一句同じ（本体は `view.` を含む）。本体の CSP を変えたら、この確認をやり直すか、変えた点をここに書く。
+
 ## 後片付け
 
 - `%LOCALAPPDATA%\MarkdownExplorer.Spikes\` は、M0 が終わったら削除してよい（スパイクのユーザーデータだけが入っている）。

@@ -30,15 +30,6 @@ Partial Public Class ExplorerForm
     Private ReadOnly _sidebarIcons As New Dictionary(Of String, Integer)(StringComparer.OrdinalIgnoreCase)
     Private ReadOnly _sidebarIconQueries As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
 
-    ''' <summary>ピンの場所の有無を確かめるのを待つ上限（止まったネットワークの場所で長く待たない。超えたら「未接続」とする）。</summary>
-    Private Shared ReadOnly PinCheckTimeout As TimeSpan = TimeSpan.FromSeconds(2)
-
-    ''' <summary>
-    ''' 確かめている途中の場所（パス → 確かめのタスク。アプリで共通）。止まった場所の確かめは、返るまでスレッドを塞ぐので、読み直しのたびに重ねて始めず、
-    ''' 前の確かめを待つ（待つ時間は <see cref="PinCheckTimeout"/> まで）。
-    ''' </summary>
-    Private Shared ReadOnly PendingLocationChecks As New ConcurrentDictionary(Of String, Task(Of LocationStatus))(StringComparer.OrdinalIgnoreCase)
-
     ''' <summary>グループの開閉の保存（呼んだ順に 1 本ずつ書く）。</summary>
     Private _collapseSave As Task = Task.CompletedTask
 
@@ -253,7 +244,7 @@ Partial Public Class ExplorerForm
 
     ''' <summary>
     ''' サイドバーの場所（ピン・よく使う・最近使った）の有無を、UI スレッドの外で並べて確かめ（属性だけを読む）、リンク切れ・見つからない・未接続を表示に映す
-    ''' （02 §4.2・§2.7）。待つのは <see cref="PinCheckTimeout"/> まで（超えたら未接続）。確かめている間に読み直したら（isCurrent が False）、古い結果は出さない。
+    ''' （02 §4.2・§2.7）。待つのは <see cref="LocationProbe.ListTimeout"/> まで（超えたら未接続）。確かめている間に読み直したら（isCurrent が False）、古い結果は出さない。
     ''' </summary>
     Private Async Sub CheckSidebarLocations(locations As List(Of String), isCurrent As Func(Of Boolean))
         If locations.Count = 0 Then Return
@@ -286,36 +277,9 @@ Partial Public Class ExplorerForm
     ''' ピンもリンク切れにしない。M1-98a）。時間内に終わらなかった場所は未接続。
     ''' </summary>
     Private Shared Function CheckLocations(paths As List(Of String)) As Dictionary(Of String, LocationStatus)
-        Dim result As New Dictionary(Of String, LocationStatus)(StringComparer.OrdinalIgnoreCase)
-        Dim service As IndexService = AppServices.Index
-        Dim toCheck As New List(Of String)()
-        For Each path As String In paths
-            If service IsNot Nothing AndAlso service.IsInUnavailableRoot(path) Then result(path) = LocationStatus.Unavailable Else toCheck.Add(path)
-        Next
-        If toCheck.Count = 0 Then Return result
-        Dim reader As New FileAttributesReader()
-        ' 確かめている途中の場所は、その確かめを待つ（止まった場所で、塞がれるスレッドを積み上げない）
-        Dim checks As List(Of Task(Of LocationStatus)) = toCheck.Select(Function(path) PendingLocationChecks.GetOrAdd(path, Function(key) StartLocationCheck(reader, key))).ToList()
-        Try
-            Task.WaitAll(checks.ToArray(), PinCheckTimeout)
-        Catch ex As AggregateException
-            ' 個々の失敗は、下で状態を見て未接続にする（Check は想定内の失敗を状態にして返すので、ここに来るのは想定外のとき。記録する）
-            AppServices.Log.Write(LogLevel.Warning, "サイドバーの場所を確かめる途中で想定外のエラー", ex)
-        End Try
-        For i As Integer = 0 To toCheck.Count - 1
-            result(toCheck(i)) = If(checks(i).Status = TaskStatus.RanToCompletion, checks(i).Result, LocationStatus.Unavailable)
-        Next
-        Return result
-    End Function
-
-    ''' <summary>場所の確かめを始める（終わったら、確かめている途中の場所から外す）。</summary>
-    Private Shared Function StartLocationCheck(reader As FileAttributesReader, path As String) As Task(Of LocationStatus)
-        Dim check As Task(Of LocationStatus) = Task.Run(Function() LocationChecker.Check(reader, path))
-        check.ContinueWith(
-            Sub(done)
-                DirectCast(PendingLocationChecks, ICollection(Of KeyValuePair(Of String, Task(Of LocationStatus)))).Remove(New KeyValuePair(Of String, Task(Of LocationStatus))(path, check))
-            End Sub, TaskScheduler.Default)
-        Return check
+        ' 確かめは Core の部品にまとめてある（未接続のルートの中は読まない、確かめている途中の場所は待つ、時間切れは未接続。M2-00a）
+        Return AppServices.Locations.Check(paths, LocationProbe.ListTimeout).ToDictionary(
+            Function(pair) pair.Key, Function(pair) pair.Value.Status, StringComparer.OrdinalIgnoreCase)
     End Function
 
     ''' <summary>

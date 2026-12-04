@@ -13,7 +13,7 @@ Public Class AppDataPathsTests
 
         Assert.AreEqual(Path.GetFullPath(root), paths.Root)
         For Each target As String In {paths.SettingsFile, paths.IndexFolder, paths.IndexSnapshotFile, paths.AppDatabaseFile,
-                                      paths.FullTextDatabaseFile, paths.WebView2Folder, paths.LogsFolder, paths.BackupsFolder}
+                                      paths.FullTextDatabaseFile, paths.WebView2Folder, paths.LogsFolder, paths.BackupsFolder, paths.JitProfileFolder}
             StringAssert.StartsWith(target, root & Path.DirectorySeparatorChar)
         Next
         ' パスを組み立てるだけで、フォルダは作らない
@@ -31,6 +31,7 @@ Public Class AppDataPathsTests
         Assert.AreEqual("C:\data\WebView2", paths.WebView2Folder)
         Assert.AreEqual("C:\data\logs", paths.LogsFolder)
         Assert.AreEqual("C:\data\backups", paths.BackupsFolder)
+        Assert.AreEqual("C:\data\jit", paths.JitProfileFolder)
     End Sub
 
     ''' <summary>既定は %LOCALAPPDATA%\MarkdownExplorer（パスを組み立てるだけで、読み書きはしない）。</summary>
@@ -56,6 +57,16 @@ Public Class AppDataPathsTests
                     Dim unused As New AppDataPaths(root)
                 End Sub, "根: " & If(root, "Nothing"))
         Next
+    End Sub
+
+    ''' <summary>保存データの印の名前（M2-00f）: 同じ根なら同じ（大文字小文字・末尾の区切りの違いを含む）、違う根なら違う。セッションの中だけで効く。</summary>
+    <TestMethod>
+    Public Sub DataLockNameDependsOnRoot()
+        Dim a As String = New AppDataPaths("C:\Users\me\AppData\Local\MarkdownExplorer").DataLockName
+        Assert.AreEqual(a, New AppDataPaths("c:\users\ME\appdata\local\markdownexplorer\").DataLockName)
+        Assert.AreNotEqual(a, New AppDataPaths("C:\temp\MarkdownExplorer").DataLockName)
+        StringAssert.StartsWith(a, "Local\MarkdownExplorer.Data.")
+        Assert.AreEqual("Local\MarkdownExplorer.Data.".Length + 16, a.Length)
     End Sub
 
 End Class

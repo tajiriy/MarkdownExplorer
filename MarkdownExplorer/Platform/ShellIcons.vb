@@ -134,6 +134,44 @@ Namespace Platform
             End Try
         End Function
 
+        Private Const SHIL_EXTRALARGE As Integer = 2
+        Private Shared ReadOnly IID_IImageList As New Guid("46EB5926-582E-4017-9FDF-E8998DAA0950")
+
+        <DllImport("shell32.dll", EntryPoint:="SHGetImageList", ExactSpelling:=True)>
+        Private Shared Function SHGetImageList(iImageList As Integer, ByRef riid As Guid, ByRef ppv As IntPtr) As Integer
+        End Function
+
+        <DllImport("comctl32.dll", ExactSpelling:=True)>
+        Private Shared Function ImageList_GetIcon(himl As IntPtr, i As Integer, flags As UInteger) As IntPtr
+        End Function
+
+        ''' <summary>
+        ''' 種類（<see cref="Core.FileSystem.IconKey"/> のキー）の大きいアイコン（48px の「特大」のイメージリスト。プレビューのファイル情報。M2-30）。
+        ''' ファイルに触れない（SHGFI_USEFILEATTRIBUTES）が、種類のアイコンの処理を読み込むことがあるので、UI スレッドからは呼ばず、STA スレッドで呼ぶ。
+        ''' 取れなければ Nothing。絵は呼び出し側が Dispose する。
+        ''' </summary>
+        Friend Shared Function LargeImageForKey(key As String) As Bitmap
+            Dim info As ShellIconInfo = ForKey(key)
+            If info.Index < 0 Then Return Nothing
+            Dim iid As Guid = IID_IImageList
+            Dim imageList As IntPtr = IntPtr.Zero
+            If SHGetImageList(SHIL_EXTRALARGE, iid, imageList) <> 0 OrElse imageList = IntPtr.Zero Then Return Nothing
+            Try
+                ' IImageList は HIMAGELIST としても使える
+                Dim handle As IntPtr = ImageList_GetIcon(imageList, info.Index, ILD_TRANSPARENT)
+                If handle = IntPtr.Zero Then Return Nothing
+                Try
+                    Using icon As Icon = Icon.FromHandle(handle)
+                        Return icon.ToBitmap()
+                    End Using
+                Finally
+                    DestroyIcon(handle)
+                End Try
+            Finally
+                Marshal.Release(imageList)
+            End Try
+        End Function
+
         ''' <summary>
         ''' ドライブの表示名（「ローカル ディスク (C:)」など）と小さいアイコン（M1-23）。ドライブに問い合わせる（切断したネットワークドライブでは待たされる）ので、
         ''' UI スレッドから呼ばず、STA スレッドで呼ぶ。取れなければ Nothing。アイコンは呼び出し側が Dispose する。

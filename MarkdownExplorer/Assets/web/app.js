@@ -1,0 +1,1022 @@
+// プレビュー・ビューワのページのスクリプト（04 §7、M2-19）。ホスト（アプリ）から届いたメッセージで、本文（サニタイズ済みの HTML）を差し込む。
+// 名前付きのグローバル（window.名前）には頼らない（本文の要素の id で差し替えられないように。04 §7.1）。同梱のライブラリは、読み込んだ直後に受け取っておく。
+'use strict';
+(function () {
+  const content = document.getElementById('content');
+
+  // コンパクト表示（プレビュー。02 §6.2。M2-31）。テンプレートの URL の ?compact で決める（ビューワは付けない）。最初の表示から効く
+  if (/(^\?|&)compact(=|&|$)/.test(window.location.search)) document.documentElement.classList.add('compact');
+  const highlighter = (typeof hljs === 'object' && hljs) ? hljs : null;
+  const mathRenderer = (typeof katex === 'object' && katex) ? katex : null;
+
+  // CSP で止めたものを、ホストの記録に残す（04 §7。同梱のライブラリが CSP に触れていないかを確かめるため。M2-21）。本文 1 つにつき 10 件まで
+  const MaxViolationReports = 10;
+  let violationReports = 0;
+  document.addEventListener('securitypolicyviolation', function (event) {
+    if (violationReports >= MaxViolationReports) return;
+    violationReports++;
+    window.chrome.webview.postMessage({
+      type: 'csp',
+      directive: String(event.effectiveDirective || event.violatedDirective || ''),
+      blocked: String(event.blockedURI || ''),
+      source: String(event.sourceFile || ''),
+      line: Number(event.lineNumber) || 0
+    });
+  });
+
+  // コードの強調表示（highlight.js。M2-21）。言語を指定したコードブロックのうち、highlight.js が知っている言語だけを強調する（指定のないもの・
+  // 知らない言語は、推測せずにそのまま出す）。大きすぎるブロックは強調しない（表示を待たせないため）
+  const MaxHighlightLength = 256 * 1024;
+  function highlightCode(root) {
+    if (!highlighter) return;
+    const blocks = root.querySelectorAll('pre > code[class*="language-"]');
+    for (let i = 0; i < blocks.length; i++) {
+      const block = blocks[i];
+      const language = languageOf(block);
+      if (!language || !highlighter.getLanguage(language)) continue;
+      const text = block.textContent;
+      if (text.length > MaxHighlightLength) continue;
+      try {
+        // highlight.js は文字をエスケープし、色の span（class だけ）を付けた HTML を返す
+        block.innerHTML = highlighter.highlight(text, { language: language, ignoreIllegals: true }).value;
+        block.classList.add('hljs');
+      } catch (e) {
+        // 強調できないコードは、そのまま出す
+      }
+    }
+  }
+
+  // 数式（KaTeX。M2-22）。class="math" の span（文中）・div（別行）の文字を読み、区切り（\(…\)・\[…\]）を外して描く。要素には katex.render の
+  // 結果だけを入れる（innerHTML で読み書きしない。生の HTML で書いた class="math" の要素もサニタイズを通るため。M2-11）。\href などの外へつながる
+  // コマンドは使わせない（trust: false）。書き間違いは、例外にせずに赤い文字で出す（throwOnError: false）。極端な大きさ・展開は区切る
+  const MathOptions = { throwOnError: false, trust: false, strict: 'ignore', maxSize: 50, maxExpand: 1000 };
+  function renderMath(root) {
+    if (!mathRenderer) return;
+    const elements = root.querySelectorAll('span.math, div.math');
+    for (let i = 0; i < elements.length; i++) {
+      const element = elements[i];
+      const display = element.tagName === 'DIV';
+      const source = stripMathDelimiters(element.textContent);
+      try {
+        mathRenderer.render(source, element, Object.assign({ displayMode: display }, MathOptions));
+      } catch (e) {
+        // 描けない数式は、そのまま出す
+      }
+    }
+  }
+
+  function stripMathDelimiters(text) {
+    const source = text.trim();
+    if (source.length >= 4) {
+      const open = source.substring(0, 2);
+      const close = source.substring(source.length - 2);
+      if ((open === '\\(' && close === '\\)') || (open === '\\[' && close === '\\]')) return source.substring(2, source.length - 2);
+    }
+    return source;
+  }
+
+  // 図（Mermaid。M2-23）。約 3.6MB あるので、図のある本文を出すときに初めて読み込む（script 要素を足す。アプリの資産なので CSP の script-src で
+  // 許している）。描くのは class="mermaid" の pre・div で、文字は textContent で読む（生の HTML で書いた要素もサニタイズを通るので）。
+  // securityLevel: 'strict'（図の中の HTML のタグ・クリックの動作・リンクのスクリプトを使わせない）のまま描き、結果の SVG（Mermaid が DOMPurify で
+  // 整えたもの）を入れる。書き間違いの図は、元の文字のまま出す。配色は prefers-color-scheme に合わせる
+  const MermaidScript = 'lib/mermaid/mermaid.min.js';
+  const darkScheme = window.matchMedia('(prefers-color-scheme: dark)');
+  let mermaidApi = null;
+  let mermaidLoading = null;
+  let renderGeneration = 0;
+  let diagramCount = 0;
+
+  function loadMermaid() {
+    if (mermaidApi) return Promise.resolve(mermaidApi);
+    if (!mermaidLoading) {
+      mermaidLoading = new Promise(function (resolve, reject) {
+        const script = document.createElement('script');
+        script.src = MermaidScript;
+        script.onload = function () {
+          // 読み込んだ直後に受け取っておく（名前付きのグローバルには、後から頼らない。本文の要素の id には user-content- が付き、name 属性は
+          // サニタイズで落ちるので、この時点の mermaid が本文の要素に差し替えられることはない。04 §7.1）
+          mermaidApi = (typeof mermaid === 'object' && mermaid) ? mermaid : null;
+          if (mermaidApi) resolve(mermaidApi); else reject(new Error('Mermaid がない'));
+        };
+        script.onerror = function () { reject(new Error('Mermaid を読み込めない')); };
+        document.head.appendChild(script);
+      });
+      // 読み込めなかったときは、次の図のある本文で読み直す
+      mermaidLoading.catch(function () { mermaidLoading = null; });
+    }
+    return mermaidLoading;
+  }
+
+  // onDrawn は、図を描き終えたときに描いた数で呼ぶ（打ち切った・図がない・読み込めなかったときは呼ばない）
+  function renderDiagrams(root, onDrawn) {
+    const elements = root.querySelectorAll('pre.mermaid, div.mermaid');
+    if (elements.length === 0) return;
+    // 描き直し（配色の変更）でも元の文字を使えるように、描く前に覚えておく
+    for (let i = 0; i < elements.length; i++) elements[i].dataset.mermaidSource = elements[i].textContent;
+    const generation = renderGeneration;
+    loadMermaid().then(function (api) {
+      if (generation === renderGeneration) return drawDiagrams(api, elements, generation);
+      return -1;
+    }).then(function (drawn) {
+      if (drawn >= 0 && onDrawn) onDrawn(drawn);
+    }).catch(function () {
+      // 図は元の文字のまま出す
+    });
+  }
+
+  // 描いた図の数を返す（打ち切ったときは -1）
+  async function drawDiagrams(api, elements, generation) {
+    let drawn = 0;
+    api.initialize({
+      startOnLoad: false,
+      securityLevel: 'strict',
+      suppressErrorRendering: true,
+      theme: darkScheme.matches ? 'dark' : 'default',
+      fontFamily: '"Segoe UI", "Yu Gothic UI", Meiryo, sans-serif'
+    });
+    for (let i = 0; i < elements.length; i++) {
+      const element = elements[i];
+      const source = element.dataset.mermaidSource;
+      if (typeof source !== 'string') continue;
+      const id = 'mermaid-diagram-' + (++diagramCount);
+      try {
+        // 書き間違いの図は描かない（元の文字のまま）
+        if (!(await api.parse(source, { suppressErrors: true }))) continue;
+        const result = await api.render(id, source);
+        if (generation !== renderGeneration) return -1;
+        element.innerHTML = result.svg;
+        element.classList.add('mermaid-diagram');
+        drawn++;
+      } catch (e) {
+        // 描けない図は、そのまま出す
+      } finally {
+        // 描くときに Mermaid が body に作る一時の要素が残っていたら消す
+        const leftover = document.getElementById('d' + id);
+        if (leftover) leftover.remove();
+      }
+      if (generation !== renderGeneration) return -1;
+    }
+    return drawn;
+  }
+
+  // 再描画（M2-25。04 §7 の「再描画」）。同じ文書を描き直すときは、見えている位置を保つ。画面の上端にかかる、行番号（data-line）の付いた要素を
+  // 目印にして、描き直した後に同じ行の要素を同じ高さに戻す（同じ行がなければ、その前で最も近い行。目印がなければ、スクロールの位置をそのまま戻す）。
+  // 描き直した後に画像の読み込み・図・数式で高さが変わっても、利用者が操作する（ホイール・キー・クリック・タッチ）までの間（2 秒まで）は、目印の位置に戻し続ける
+  const ScrollSettleMilliseconds = 2000;
+  let scrollKeeper = null;
+
+  function captureScroll() {
+    const elements = content.querySelectorAll('[data-line]');
+    for (let i = 0; i < elements.length; i++) {
+      const rect = elements[i].getBoundingClientRect();
+      if (rect.bottom > 0 && rect.height > 0) {
+        const line = parseInt(elements[i].getAttribute('data-line'), 10);
+        if (line > 0) return { x: window.scrollX, y: window.scrollY, line: line, offset: rect.top };
+      }
+    }
+    return { x: window.scrollX, y: window.scrollY, line: 0, offset: 0 };
+  }
+
+  function restoreScroll(saved) {
+    const target = saved.line > 0 ? findLineElement(saved.line) : null;
+    if (target) {
+      window.scrollTo(saved.x, window.scrollY + target.getBoundingClientRect().top - saved.offset);
+    } else {
+      window.scrollTo(saved.x, saved.y);
+    }
+  }
+
+  function findLineElement(line) {
+    const elements = content.querySelectorAll('[data-line]');
+    let best = null;
+    let bestLine = 0;
+    for (let i = 0; i < elements.length; i++) {
+      const current = parseInt(elements[i].getAttribute('data-line'), 10);
+      if (current === line) return elements[i];
+      if (current < line && current > bestLine) {
+        best = elements[i];
+        bestLine = current;
+      }
+    }
+    return best;
+  }
+
+  // 利用者の操作（これがあったら、位置の保ち直しをやめる。ブラウザが位置を補正しただけのときは続ける）
+  const UserScrollEvents = ['wheel', 'keydown', 'pointerdown', 'touchstart'];
+
+  function keepScrollWhileSettling(saved) {
+    stopScrollKeeper();
+    restoreScroll(saved);
+    if (typeof ResizeObserver !== 'function') return;
+    const keeper = { saved: saved, observer: null, timer: 0 };
+    keeper.observer = new ResizeObserver(function () {
+      if (scrollKeeper === keeper) restoreScroll(keeper.saved);
+    });
+    keeper.timer = setTimeout(function () {
+      if (scrollKeeper === keeper) stopScrollKeeper();
+    }, ScrollSettleMilliseconds);
+    scrollKeeper = keeper;
+    for (let i = 0; i < UserScrollEvents.length; i++) window.addEventListener(UserScrollEvents[i], stopScrollKeeper, { capture: true, passive: true });
+    keeper.observer.observe(content);
+  }
+
+  function stopScrollKeeper() {
+    if (!scrollKeeper) return;
+    for (let i = 0; i < UserScrollEvents.length; i++) window.removeEventListener(UserScrollEvents[i], stopScrollKeeper, { capture: true });
+    scrollKeeper.observer.disconnect();
+    clearTimeout(scrollKeeper.timer);
+    scrollKeeper = null;
+  }
+
+  // ファイル情報（02 §6.1。M2-30）。大きいアイコン・名前・種類・大きさ・更新日時・場所と、添える文、「開く」ボタン。すべて DOM で作り、文字は textContent で
+  // 入れる。アイコンは PNG の data: URL の形のときだけ出す。「開く」はホストへ送り、何を開くかはホストが決める
+  const IconPattern = /^data:image\/png;base64,[A-Za-z0-9+/=]+$/;
+  function renderFileInfo(message) {
+    const text = function (value) { return typeof value === 'string' ? value : ''; };
+    const icon = text(message.icon);
+    if (IconPattern.test(icon)) {
+      const image = document.createElement('img');
+      image.className = 'file-info-icon';
+      image.alt = '';
+      image.src = icon;
+      content.appendChild(image);
+    }
+    const name = document.createElement('div');
+    name.className = 'file-info-name';
+    name.textContent = text(message.name);
+    content.appendChild(name);
+    const list = document.createElement('dl');
+    const rows = [['種類', text(message.typeName)], ['大きさ', text(message.size)], ['更新日時', text(message.modified)], ['場所', text(message.location)],
+      ['リンク先', text(message.linkTarget)]];
+    for (let i = 0; i < rows.length; i++) {
+      if (!rows[i][1]) continue;
+      const term = document.createElement('dt');
+      term.textContent = rows[i][0];
+      const value = document.createElement('dd');
+      value.textContent = rows[i][1];
+      list.appendChild(term);
+      list.appendChild(value);
+    }
+    content.appendChild(list);
+    if (text(message.note)) {
+      const note = document.createElement('p');
+      note.className = 'file-info-note';
+      note.textContent = text(message.note);
+      content.appendChild(note);
+    }
+    if (message.canView === true) {
+      // プレビューしない大きい Markdown を、ビューワで開く（M2-39。何を開くかはホストが決める）
+      const view = document.createElement('button');
+      view.type = 'button';
+      view.className = 'file-info-viewer';
+      view.textContent = 'ビューワで開く';
+      view.addEventListener('click', function () { window.chrome.webview.postMessage({ type: 'viewer' }); });
+      content.appendChild(view);
+    }
+    if (message.canDownload === true) {
+      // クラウドのみのファイルを、ダウンロードして表示する（M2-37。何を出すかはホストが決める）
+      const download = document.createElement('button');
+      download.type = 'button';
+      download.className = 'file-info-download';
+      download.textContent = '表示する（ダウンロードされます）';
+      download.addEventListener('click', function () { window.chrome.webview.postMessage({ type: 'download' }); });
+      content.appendChild(download);
+    }
+    if (message.canOpen === true) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'file-info-open';
+      button.textContent = '開く';
+      button.addEventListener('click', function () { window.chrome.webview.postMessage({ type: 'open' }); });
+      content.appendChild(button);
+    }
+  }
+
+  // テキスト・コード（02 §6.1・§6.2。M2-32）。見出し（文字コードと行の数）・添える文と、行番号の列と本文の列。本文は折り返さず、横にスクロールしても
+  // 行番号は左に残す。言語（拡張子でホストが決める）があり、highlight.js が知っていて、256KB までのときだけ色を付ける（推測はしない）。行番号は本文を
+  // 選んでコピーしたときに混ざらないようにする。本文は 1 行ずつ高さをそろえた要素にする（日本語など、ほかの字体で描く文字のある行は高くなり、行番号の
+  // 列とずれるため）。500 行ずつのまとまりにし、見えていないまとまりは描かない（content-visibility。1MB のログでも表示を待たせないため）。
+  // 本文の HTML は、文字をエスケープしたものと、highlight.js がエスケープして色の span（class だけ）を付けたものだけから作る
+  const LinesPerChunk = 500;
+  function renderText(message) {
+    const text = typeof message.text === 'string' ? message.text : '';
+    const info = document.createElement('div');
+    info.className = 'text-info';
+    info.textContent = typeof message.info === 'string' ? message.info : '';
+    content.appendChild(info);
+    if (typeof message.note === 'string' && message.note) {
+      const note = document.createElement('div');
+      note.className = 'text-note';
+      note.textContent = message.note;
+      content.appendChild(note);
+    }
+    if (!text) return;
+    const language = typeof message.language === 'string' ? message.language : '';
+    let lines = null;
+    if (language && highlighter && highlighter.getLanguage(language) && text.length <= MaxHighlightLength) {
+      try {
+        lines = splitHighlighted(highlighter.highlight(text, { language: language, ignoreIllegals: true }).value);
+      } catch (e) {
+        // 強調できないものは、そのまま出す
+        lines = null;
+      }
+    }
+    const codeTag = lines ? '<code class="hljs">' : '<code>';
+    if (!lines) lines = escapeHtml(text).split('\n');
+    // 最後の改行の後は行にしない（ホストの TextPreview.CountLines と同じ数え方）
+    if (text.charAt(text.length - 1) === '\n') lines.pop();
+    const body = document.createElement('div');
+    body.className = 'text-body';
+    // 行番号の列の幅（桁の数。まとまりごとに描くので、幅をそろえて本文の列の位置を合わせる）
+    body.style.setProperty('--text-digits', String(Math.max(2, String(lines.length).length)));
+    const parts = [];
+    for (let start = 0; start < lines.length; start += LinesPerChunk) {
+      const end = Math.min(start + LinesPerChunk, lines.length);
+      let numbers = String(start + 1);
+      for (let i = start + 2; i <= end; i++) numbers += '\n' + i;
+      parts.push('<div class="text-chunk" style="--text-lines:' + (end - start) + '"><pre class="text-gutter" aria-hidden="true">' + numbers +
+        '</pre><pre class="text-code">' + codeTag + '<span class="line">' + lines.slice(start, end).join('</span><span class="line">') + '</span></code></pre></div>');
+    }
+    body.innerHTML = parts.join('');
+    content.appendChild(body);
+  }
+
+  // 画像（02 §6.2。M2-33）。見出し（種類と大きさ。読み込んだら幅と高さを足す。SVG は足さない〔ホストが pixelSize で決める〕）と、ペインに合わせて
+  // 縮小した画像（大きくはしない）。URL は表示中のファイル自体の URL（view.）だけを受ける。SVG も <img> で読むので、中のスクリプトは動かない。
+  // 読み込めなかったら、その旨を出してホストへ知らせる
+  const ViewOrigin = 'https://view.mdexplorer.example/';
+  function renderImage(message, started) {
+    const sequence = message.sequence;
+    const numbered = typeof sequence === 'number';
+    const generation = renderGeneration;
+    const baseInfo = typeof message.info === 'string' ? message.info : '';
+    const info = document.createElement('div');
+    info.className = 'image-info';
+    info.textContent = baseInfo;
+    content.appendChild(info);
+    const frame = document.createElement('div');
+    frame.className = 'image-frame';
+    content.appendChild(frame);
+    const failed = function () {
+      if (generation !== renderGeneration) return;
+      frame.textContent = '';
+      const note = document.createElement('p');
+      note.className = 'image-error';
+      note.textContent = '画像を表示できませんでした（壊れている、読めない、場所が応答しない、など）。F5 で読み直します。';
+      frame.appendChild(note);
+      if (numbered) window.chrome.webview.postMessage({ type: 'imagefailed', sequence: sequence });
+    };
+    const url = typeof message.url === 'string' ? message.url : '';
+    if (url.indexOf(ViewOrigin) !== 0) {
+      failed();
+      return;
+    }
+    const image = document.createElement('img');
+    image.alt = '';
+    image.addEventListener('load', function () {
+      if (generation !== renderGeneration) return;
+      if (image.naturalWidth > 0 && image.naturalHeight > 0) {
+        if (message.pixelSize === true) {
+          info.textContent = (baseInfo ? baseInfo + '・' : '') + image.naturalWidth.toLocaleString('en-US') + ' × ' + image.naturalHeight.toLocaleString('en-US') + ' ピクセル';
+        }
+      } else {
+        // 大きさを決められない画像は、ペインに合わせて広げる
+        image.classList.add('image-fill');
+      }
+      if (numbered) {
+        afterNextPaint(function () {
+          window.chrome.webview.postMessage({ type: 'painted', sequence: sequence, pageMs: performance.now() - started, bodyMs: 0, mathMs: 0 });
+        });
+      }
+    });
+    image.addEventListener('error', failed);
+    image.src = url;
+    frame.appendChild(image);
+  }
+
+  // フォルダの中身の一覧（02 §6.1。M2-36）。名前・見出し（数）と、項目の表（名前・更新日時・大きさ）と、出さなかった数。文字はすべて textContent で入れる
+  const MaxFolderItems = 100;
+  function renderFolder(message) {
+    const text = function (value) { return typeof value === 'string' ? value : ''; };
+    const name = document.createElement('div');
+    name.className = 'folder-name';
+    name.textContent = text(message.name);
+    content.appendChild(name);
+    const info = document.createElement('div');
+    info.className = 'folder-info';
+    info.textContent = text(message.info);
+    content.appendChild(info);
+    const items = Array.isArray(message.items) ? message.items : [];
+    if (items.length > 0) {
+      const table = document.createElement('table');
+      table.className = 'folder-items';
+      const body = document.createElement('tbody');
+      for (let i = 0; i < items.length && i < MaxFolderItems; i++) {
+        const item = items[i] || {};
+        const row = document.createElement('tr');
+        const nameCell = document.createElement('td');
+        nameCell.className = 'folder-item-name';
+        const mark = document.createElement('span');
+        mark.className = item.folder === true ? 'folder-mark folder-mark-folder' : 'folder-mark folder-mark-file';
+        mark.setAttribute('aria-hidden', 'true');
+        nameCell.appendChild(mark);
+        nameCell.appendChild(document.createTextNode(text(item.name)));
+        nameCell.title = text(item.name);
+        const modified = document.createElement('td');
+        modified.className = 'folder-item-modified';
+        modified.textContent = text(item.modified);
+        const size = document.createElement('td');
+        size.className = 'folder-item-size';
+        size.textContent = text(item.size);
+        row.appendChild(nameCell);
+        row.appendChild(modified);
+        row.appendChild(size);
+        body.appendChild(row);
+      }
+      table.appendChild(body);
+      content.appendChild(table);
+    }
+    if (text(message.more)) {
+      const more = document.createElement('div');
+      more.className = 'folder-more';
+      more.textContent = text(message.more);
+      content.appendChild(more);
+    }
+  }
+
+  function escapeHtml(text) {
+    return text.replace(/[&<>]/g, function (c) { return c === '&' ? '&amp;' : (c === '<' ? '&lt;' : '&gt;'); });
+  }
+
+  // highlight.js の結果（エスケープした文字と、色の span〔<span class="…">・</span>〕だけ）を行に分ける。行をまたぐ span（複数行のコメント・文字列）は、
+  // 行の終わりで閉じ、次の行の始めで開き直す
+  const HighlightToken = /<span[^>]*>|<\/span>|\n/g;
+  function splitHighlighted(html) {
+    const lines = [];
+    const open = [];
+    let current = '';
+    let last = 0;
+    HighlightToken.lastIndex = 0;
+    let match;
+    while ((match = HighlightToken.exec(html)) !== null) {
+      current += html.substring(last, match.index);
+      last = HighlightToken.lastIndex;
+      const token = match[0];
+      if (token === '\n') {
+        lines.push(current + '</span>'.repeat(open.length));
+        current = open.join('');
+      } else if (token === '</span>') {
+        open.pop();
+        current += token;
+      } else {
+        open.push(token);
+        current += token;
+      }
+    }
+    lines.push(current + html.substring(last));
+    return lines;
+  }
+
+  // 描いた後の次のフレーム（requestAnimationFrame の後の setTimeout）で callback を 1 回だけ呼ぶ。ページが見えないとき（最小化など）はフレームが
+  // 来ないので、100 ms で呼ぶ（図を描き始められるように）
+  function afterNextPaint(callback) {
+    let done = false;
+    function run() {
+      if (done) return;
+      done = true;
+      callback();
+    }
+    window.requestAnimationFrame(function () { setTimeout(run, 0); });
+    setTimeout(run, 100);
+  }
+
+  // コードのコピーボタン（02 §7.4。M2-27）。本文のコードブロック（pre > code）ごとに右上に置く（図・フロントマターには付けない）。押すとコードの文字を
+  // クリップボードへ書く（ページの中の操作。ホストは通さない）。ボタンは DOM で作り、本文の HTML には混ぜない
+  const CopyLabel = 'コピー';
+  function addCopyButtons(root) {
+    const blocks = root.querySelectorAll('pre > code');
+    for (let i = 0; i < blocks.length; i++) {
+      const pre = blocks[i].parentElement;
+      if (pre.classList.contains('mermaid') || pre.closest('details.front-matter')) continue;
+      // コードブロックは横にスクロールするので、ボタンは pre の外（包む入れ物の右上）に置く
+      const wrapper = document.createElement('div');
+      wrapper.className = 'code-block';
+      pre.parentNode.insertBefore(wrapper, pre);
+      wrapper.appendChild(pre);
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'code-copy';
+      button.textContent = CopyLabel;
+      button.setAttribute('aria-label', 'コードをコピー');
+      button.addEventListener('click', onCopyClick);
+      wrapper.appendChild(button);
+    }
+  }
+
+  function onCopyClick(event) {
+    const button = event.currentTarget;
+    const code = button.parentElement ? button.parentElement.querySelector('pre > code') : null;
+    if (!code) return;
+    const done = function (text) {
+      button.textContent = text;
+      // 続けて押したときは、最後に押してから 1.5 秒で戻す
+      clearTimeout(button.resetTimer);
+      button.resetTimer = setTimeout(function () { button.textContent = CopyLabel; }, 1500);
+    };
+    if (!navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') {
+      done('コピーできません');
+      return;
+    }
+    navigator.clipboard.writeText(code.textContent).then(function () { done('コピーしました'); }, function () { done('コピーできません'); });
+  }
+
+  function languageOf(element) {
+    const prefix = 'language-';
+    for (let i = 0; i < element.classList.length; i++) {
+      const name = element.classList[i];
+      if (name.indexOf(prefix) === 0 && name.length > prefix.length) return name.substring(prefix.length);
+    }
+    return null;
+  }
+
+  // 目次の今の位置（02 §7.2。M2-42）。ビューワ（コンパクト表示でないページ）で、本文の見出し（h1〜h4。目次と同じ）のうち、上端が画面の上の方より上にある
+  // 最後のものを今の見出しとし、変わったときだけホストへ送る（本文の番号を添える）。スクロールのたびに 1 フレームに 1 回だけ、二分探索で決める
+  // （見出しの多い文書でも重くしない）。いちばん下までスクロールしたときは、画面に入っている最後の見出しにする（スクロールできない短い文書は除く）。
+  // 描かれていない見出し（閉じた details の中など）は、上端が 0 になって二分探索の前提（文書の順に上端が増える）を崩すので、集めるときに除き、
+  // 開閉したら集め直す
+  const tracksHeadings = !document.documentElement.classList.contains('compact');
+  let headingElements = [];
+  let headingSequence = null;
+  let currentHeading = null;
+  let headingPending = false;
+  function collectHeadings(sequence) {
+    headingElements = (tracksHeadings && typeof sequence === 'number')
+      ? Array.prototype.filter.call(content.querySelectorAll('h1[id], h2[id], h3[id], h4[id]'), function (element) { return element.getClientRects().length > 0; })
+      : [];
+    headingSequence = typeof sequence === 'number' ? sequence : null;
+    currentHeading = null;
+  }
+  function scheduleHeadingReport() {
+    if (headingPending || headingElements.length === 0) return;
+    headingPending = true;
+    window.requestAnimationFrame(reportHeading);
+  }
+  function reportHeading() {
+    headingPending = false;
+    if (headingElements.length === 0) return;
+    const scrollHeight = document.documentElement.scrollHeight;
+    const atBottom = scrollHeight > window.innerHeight + 2 && window.innerHeight + window.scrollY >= scrollHeight - 2;
+    const threshold = atBottom ? window.innerHeight : Math.min(80, window.innerHeight / 4);
+    let low = 0;
+    let high = headingElements.length - 1;
+    let found = -1;
+    while (low <= high) {
+      const middle = (low + high) >> 1;
+      if (headingElements[middle].getBoundingClientRect().top <= threshold) {
+        found = middle;
+        low = middle + 1;
+      } else {
+        high = middle - 1;
+      }
+    }
+    const id = found >= 0 ? headingElements[found].id : '';
+    if (id === currentHeading) return;
+    currentHeading = id;
+    window.chrome.webview.postMessage({ type: 'heading', sequence: headingSequence, id: id });
+  }
+  if (tracksHeadings) {
+    window.addEventListener('scroll', scheduleHeadingReport, { passive: true });
+    window.addEventListener('resize', scheduleHeadingReport);
+    // details の開閉（toggle は泡立たないので、捕捉で受ける）。本文の見出しを集め直す
+    content.addEventListener('toggle', function () {
+      if (headingSequence === null) return;
+      collectHeadings(headingSequence);
+      scheduleHeadingReport();
+    }, true);
+  }
+
+  // ページ内検索（M2-47）。照合はホストが行う（名前検索と同じ正規化。02 §7.4）。ページは本文の文字（数式・図・ボタンを除き、ブロックの境目に改行を
+  // 入れたもの）を返し、ホストが返した範囲を mark で囲んで強調する。WebView2 の検索の機能は使わない
+  let findSequence = null;
+  let findSegments = [];
+  let findHits = [];
+  let findCurrent = -1;
+  const FindSkip = '.katex, .mermaid, svg, button, script, style';
+  const FindBlocks = 'p, li, h1, h2, h3, h4, h5, h6, pre, td, th, blockquote, dt, dd, summary, div, table, tr, details';
+
+  // 本文の文字と、文字の位置から文字のノードへの対応を作る
+  function collectFindText() {
+    const segments = [];
+    const parts = [];
+    let length = 0;
+    let lastBlock = null;
+    const walker = document.createTreeWalker(content, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, {
+      acceptNode: function (node) {
+        if (node.nodeType === Node.ELEMENT_NODE) {
+          if (node.matches(FindSkip)) return NodeFilter.FILTER_REJECT;
+          return node.tagName === 'BR' ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
+        }
+        return NodeFilter.FILTER_ACCEPT;
+      }
+    });
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (node.nodeType === Node.ELEMENT_NODE) {
+        parts.push('\n');
+        length++;
+        continue;
+      }
+      // ブロックの境目には改行を入れる（段落をまたいで一致させない）
+      const block = node.parentElement ? node.parentElement.closest(FindBlocks) : null;
+      if (block !== lastBlock) {
+        if (length > 0) {
+          parts.push('\n');
+          length++;
+        }
+        lastBlock = block;
+      }
+      segments.push({ node: node, start: length, length: node.data.length });
+      parts.push(node.data);
+      length += node.data.length;
+    }
+    findSegments = segments;
+    return parts.join('');
+  }
+
+  function clearFindMarks() {
+    if (findHits.length === 0) return;
+    const parents = new Set();
+    for (let i = 0; i < findHits.length; i++) {
+      const marks = findHits[i];
+      for (let j = 0; j < marks.length; j++) {
+        const mark = marks[j];
+        const parent = mark.parentNode;
+        if (!parent) continue;
+        while (mark.firstChild) parent.insertBefore(mark.firstChild, mark);
+        parent.removeChild(mark);
+        parents.add(parent);
+      }
+    }
+    // 分けた文字のノードを元どおりにつなぐ（文字は変わらないので、次に集める文字の位置も変わらない）
+    parents.forEach(function (parent) { parent.normalize(); });
+    findHits = [];
+    findCurrent = -1;
+  }
+
+  // offset より前で始まる最後の文字のノードの番号
+  function lastSegmentBefore(offset) {
+    let low = 0;
+    let high = findSegments.length - 1;
+    let found = -1;
+    while (low <= high) {
+      const middle = (low + high) >> 1;
+      if (findSegments[middle].start < offset) {
+        found = middle;
+        low = middle + 1;
+      } else {
+        high = middle - 1;
+      }
+    }
+    return found;
+  }
+
+  // 一致の範囲（[開始, 長さ] の並び。前から順で重ならない）を mark で囲む。後ろの一致から囲む（前の一致の位置が、分けたノードでずれないように）
+  function showFindHits(ranges, length, index, scroll) {
+    clearFindMarks();
+    // ホストが照合した文字と、今の本文の文字が違えば（本文が変わった）、当てない
+    if (collectFindText().length !== length) return;
+    const hits = new Array(ranges.length);
+    for (let i = ranges.length - 1; i >= 0; i--) {
+      const range = ranges[i];
+      const marks = [];
+      hits[i] = marks;
+      if (!Array.isArray(range) || typeof range[0] !== 'number' || typeof range[1] !== 'number') continue;
+      const start = range[0];
+      const end = start + range[1];
+      for (let j = lastSegmentBefore(end); j >= 0; j--) {
+        const segment = findSegments[j];
+        const segmentEnd = segment.start + segment.length;
+        if (segmentEnd <= start) break;
+        const localStart = Math.max(start, segment.start) - segment.start;
+        const localEnd = Math.min(end, segmentEnd) - segment.start;
+        if (localEnd <= localStart) continue;
+        const node = segment.node;
+        if (localEnd < node.data.length) node.splitText(localEnd);
+        const target = localStart > 0 ? node.splitText(localStart) : node;
+        const mark = document.createElement('mark');
+        mark.className = 'find-hit';
+        target.parentNode.insertBefore(mark, target);
+        mark.appendChild(target);
+        marks.unshift(mark);
+      }
+    }
+    findHits = hits;
+    setFindCurrent(index, scroll);
+  }
+
+  // 今の一致を替える。閉じた details の中なら開く。scroll なら、そこへスクロールする
+  function setFindCurrent(index, scroll) {
+    if (findCurrent >= 0 && findHits[findCurrent]) {
+      findHits[findCurrent].forEach(function (mark) { mark.classList.remove('find-current'); });
+    }
+    findCurrent = (typeof index === 'number' && index >= 0 && index < findHits.length) ? index : -1;
+    if (findCurrent < 0) return;
+    const marks = findHits[findCurrent];
+    if (marks.length === 0) return;
+    marks.forEach(function (mark) { mark.classList.add('find-current'); });
+    for (let element = marks[0].parentElement; element && element !== content; element = element.parentElement) {
+      if (element.tagName === 'DETAILS' && !element.open) element.open = true;
+    }
+    if (scroll) {
+      stopScrollKeeper();
+      marks[0].scrollIntoView({ block: 'center', inline: 'nearest' });
+    }
+  }
+
+  // ホストからのメッセージ（PostWebMessageAsJson。ホストからしか届かない）
+  window.chrome.webview.addEventListener('message', function (event) {
+    const message = event.data;
+    if (!message || typeof message !== 'object') return;
+    if (message.type === 'scrollto') {
+      // 目次パネルのクリック（M2-41）。本文は変えないので、図の描画などは止めない。飛んだ後に図・画像の描画で高さが変わっても、見出しが同じ位置に
+      // 残るように保ち直す（リンクの見出しと同じ）
+      stopScrollKeeper();
+      if (typeof message.id === 'string' && scrollToFragment(message.id)) keepScrollWhileSettling(captureScroll());
+      return;
+    }
+    // 今見えている先頭の行（外部エディタで、表示中の位置の行で開く。M2-54）。Markdown の本文を出していなければ、番号なしで返す
+    if (message.type === 'topline') {
+      const top = findSequence === null ? null : captureScroll();
+      window.chrome.webview.postMessage({ type: 'topline', sequence: findSequence, line: top ? top.line : 0 });
+      return;
+    }
+    // ページ内検索（M2-47）。本文は変えないので、描画は止めない。Markdown の本文を出していないとき（番号がない）は、文字を返さない
+    if (message.type === 'findtext') {
+      window.chrome.webview.postMessage({ type: 'findtext', sequence: findSequence, text: findSequence === null ? '' : collectFindText() });
+      return;
+    }
+    if (message.type === 'find') {
+      if (findSequence === null || message.sequence !== findSequence || !Array.isArray(message.ranges)) return;
+      showFindHits(message.ranges, message.length, message.index, message.scroll === true);
+      return;
+    }
+    if (message.type === 'findmove') {
+      if (findSequence === null || message.sequence !== findSequence) return;
+      setFindCurrent(message.index, true);
+      return;
+    }
+    if (message.type === 'findclear') {
+      clearFindMarks();
+      return;
+    }
+    if (message.type === 'style') {
+      // 独自 CSS（M2-46。ホストが設定のファイルを読んで送る）。文字として入れる（HTML としては解釈しない）。CSP（style-src）の下で効き、外部の読み込み
+      // （@import・url() の https など）は CSP が止める。本文は変えないので、描画は止めない
+      let element = document.getElementById('user-style');
+      if (!element) {
+        element = document.createElement('style');
+        element.id = 'user-style';
+        document.head.appendChild(element);
+      }
+      element.textContent = typeof message.css === 'string' ? message.css : '';
+      return;
+    }
+    // 前の本文の図の描画（非同期）と、位置の保ち直しは、ここで打ち切る。目次の今の位置も、前の本文のものは送らない
+    renderGeneration++;
+    stopScrollKeeper();
+    collectHeadings(null);
+    // 本文を替えるので、ページ内検索の強調は捨てる（Markdown の本文なら、描いた後に番号を覚え直す）
+    findSequence = null;
+    findSegments = [];
+    findHits = [];
+    findCurrent = -1;
+    switch (message.type) {
+      case 'render': {
+        // 本文はホストでサニタイズ済み（04 §7.1）
+        const started = performance.now();
+        // 同じ文書の描き直しなら、見えている位置を覚えておく（知らせを出していたときは先頭から）
+        const saved = (message.keepScroll === true && content.className === 'markdown-body') ? captureScroll() : null;
+        violationReports = 0;
+        content.className = 'markdown-body';
+        content.innerHTML = String(message.html || '');
+        highlightCode(content);
+        addCopyButtons(content);
+        const bodyDone = performance.now();
+        renderMath(content);
+        const mathDone = performance.now();
+        const sequence = message.sequence;
+        const numbered = typeof sequence === 'number';
+        const generation = renderGeneration;
+        rendered = true;
+        collectHeadings(sequence);
+        findSequence = numbered ? sequence : null;
+        if (saved) {
+          keepScrollWhileSettling(saved);
+        } else if (typeof message.fragment === 'string' && message.fragment) {
+          // 他の文書の見出しへのリンクで開いた（M2-40）。その見出しへスクロールし（見つからなければ先頭）、画像・図・数式の描画で高さが変わっても、
+          // 見出しが同じ位置に残るように保ち直す（F5 の位置の保持と同じ仕組み）
+          window.scrollTo(0, 0);
+          if (scrollToFragment(message.fragment)) keepScrollWhileSettling(captureScroll());
+        } else {
+          window.scrollTo(0, 0);
+        }
+        // 本文を描いた後の次のフレームで、表示の時間をホストへ知らせ（01 §7.1。M2-19a）、それから図を描く（図は本文の表示を待たせない）
+        afterNextPaint(function () {
+          if (numbered) {
+            window.chrome.webview.postMessage({
+              type: 'painted', sequence: sequence, pageMs: performance.now() - started, bodyMs: bodyDone - started, mathMs: mathDone - bodyDone
+            });
+          }
+          if (generation === renderGeneration) scheduleHeadingReport();
+          if (generation !== renderGeneration) return;
+          renderDiagrams(content, numbered ? function (count) {
+            window.chrome.webview.postMessage({ type: 'diagrams', sequence: sequence, count: count, pageMs: performance.now() - started });
+          } : null);
+        });
+        break;
+      }
+      case 'text': {
+        // テキスト・コード（M2-32）。同じファイルの描き直し（F5）なら、見えている位置を保つ
+        const started = performance.now();
+        const savedY = (message.keepScroll === true && content.className === 'text-view') ? window.scrollY : null;
+        const savedX = savedY === null ? 0 : window.scrollX;
+        violationReports = 0;
+        content.className = 'text-view';
+        content.textContent = '';
+        renderText(message);
+        const bodyDone = performance.now();
+        rendered = true;
+        window.scrollTo(savedX, savedY === null ? 0 : savedY);
+        const sequence = message.sequence;
+        if (typeof sequence === 'number') {
+          afterNextPaint(function () {
+            window.chrome.webview.postMessage({ type: 'painted', sequence: sequence, pageMs: performance.now() - started, bodyMs: bodyDone - started, mathMs: 0 });
+          });
+        }
+        break;
+      }
+      case 'image':
+        // 画像（M2-33）。表示の時間は、画像を読み込んで描いた後に知らせる
+        violationReports = 0;
+        content.className = 'image-view';
+        content.textContent = '';
+        renderImage(message, performance.now());
+        rendered = true;
+        window.scrollTo(0, 0);
+        break;
+      case 'folder': {
+        // フォルダの中身の一覧（M2-36）。同じフォルダの描き直し（F5）なら、見えている位置を保つ
+        const started = performance.now();
+        const savedY = (message.keepScroll === true && content.className === 'folder-view') ? window.scrollY : 0;
+        content.className = 'folder-view';
+        content.textContent = '';
+        renderFolder(message);
+        const bodyDone = performance.now();
+        rendered = true;
+        window.scrollTo(0, savedY);
+        const sequence = message.sequence;
+        if (typeof sequence === 'number') {
+          afterNextPaint(function () {
+            window.chrome.webview.postMessage({ type: 'painted', sequence: sequence, pageMs: performance.now() - started, bodyMs: bodyDone - started, mathMs: 0 });
+          });
+        }
+        break;
+      }
+      case 'fileinfo':
+        // ファイル情報（02 §6.1。M2-30）。項目は文字として出す（HTML として解釈しない）
+        content.className = 'file-info';
+        content.textContent = '';
+        renderFileInfo(message);
+        window.scrollTo(0, 0);
+        break;
+      case 'notice':
+        // 表示できないときの知らせ（文字だけ。HTML として解釈しない）
+        content.className = 'notice';
+        content.textContent = String(message.text || '');
+        window.scrollTo(0, 0);
+        break;
+      case 'clear':
+        content.className = 'markdown-body';
+        content.textContent = '';
+        break;
+    }
+  });
+
+  // リンク（04 §7・§7.1。M2-26）。本文のリンクのクリック・中クリックを横取りして、ページは遷移しない。本文の中の見出し・脚注（#…）はここでスクロールし、
+  // それ以外はホストへ送る（ホストが規則で開く）。中クリック・Ctrl+クリック・Shift+クリックは「新しいウィンドウで」の印を付ける
+  function onLinkClick(event) {
+    if (event.type === 'auxclick' && event.button !== 1) return;
+    const target = event.target;
+    if (!target || typeof target.closest !== 'function') return;
+    const anchor = target.closest('a[href]');
+    if (!anchor || !content.contains(anchor)) return;
+    event.preventDefault();
+    const href = anchor.getAttribute('href') || '';
+    if (href.charAt(0) === '#') {
+      scrollToFragment(href.substring(1));
+      return;
+    }
+    window.chrome.webview.postMessage({ type: 'link', href: href, newWindow: event.type === 'auxclick' || event.ctrlKey || event.shiftKey });
+  }
+  document.addEventListener('click', onLinkClick, true);
+  document.addEventListener('auxclick', onLinkClick, true);
+
+  // 本文の中の見出し・脚注へスクロールする。本文の id には接頭辞（user-content-）が付いているので、読み替える（M2-14。本文の外の要素には飛ばない）。
+  // 見つけてスクロールしたら true
+  function scrollToFragment(fragment) {
+    let name = fragment;
+    try {
+      name = decodeURIComponent(fragment);
+    } catch (e) {
+      // 符号化の崩れたものは、そのまま探す
+    }
+    if (!name) {
+      window.scrollTo(0, 0);
+      return false;
+    }
+    const prefix = 'user-content-';
+    const element = document.getElementById(name.indexOf(prefix) === 0 ? name : prefix + name);
+    if (element && content.contains(element)) {
+      element.scrollIntoView();
+      return true;
+    }
+    return false;
+  }
+
+  // マウスのサイドボタン（戻る 3・進む 4）。ページの履歴の移動を止め、ホストの戻る・進むに回す（WebView2 の上では、ホストの WM_APPCOMMAND に来ない。M2-04）
+  document.addEventListener('mousedown', function (event) {
+    if (event.button === 3 || event.button === 4) event.preventDefault();
+  }, true);
+  document.addEventListener('mouseup', function (event) {
+    if (event.button !== 3 && event.button !== 4) return;
+    event.preventDefault();
+    window.chrome.webview.postMessage({ type: 'navigate', direction: event.button === 3 ? 'back' : 'forward' });
+  }, true);
+
+  // Ctrl + ホイール（タッチパッドのピンチも Ctrl 付きのホイールで来る）。WebView2 自身の拡大は止めてあるので、向きをホストへ送り、倍率はホストが
+  // 決める（M2-45）。ホイールの 1 目盛り（100 px）で 1 段階。ピンチの小さな動きは足し合わせ、半目盛りを超えたら 1 段階にする（続けて来ても段階を飛ばさない）
+  let zoomDelta = 0;
+  let zoomIdle = 0;
+  document.addEventListener('wheel', function (event) {
+    if (!event.ctrlKey) return;
+    event.preventDefault();
+    const scale = event.deltaMode === 1 ? 40 : event.deltaMode === 2 ? 800 : 1;
+    zoomDelta += event.deltaY * scale;
+    clearTimeout(zoomIdle);
+    zoomIdle = setTimeout(function () { zoomDelta = 0; }, 300);
+    if (Math.abs(zoomDelta) < 50) return;
+    window.chrome.webview.postMessage({ type: 'zoom', direction: zoomDelta < 0 ? 'in' : 'out' });
+    zoomDelta = 0;
+  }, { capture: true, passive: false });
+
+  // 配色（prefers-color-scheme。ホストが設定に合わせて決める。M2-20）が変わったら、図を描き直す（図の色は描くときに決まるため）
+  darkScheme.addEventListener('change', function () {
+    if (!mermaidApi) return;
+    const elements = content.querySelectorAll('pre.mermaid, div.mermaid');
+    if (elements.length === 0) return;
+    // 描いている途中の図は打ち切って、新しい配色で描き直す
+    renderGeneration++;
+    drawDiagrams(mermaidApi, elements, renderGeneration).catch(function () { });
+  });
+
+  // 空打ち（M2-19a）。読み込んだ後のアイドルのときに、見本を見えない入れ物に描いて捨てる（最初の本文の表示で、レイアウト・字体の読み込み・
+  // 強調表示・数式の初回の分を待たせないため。技術検証 T1 の M0-08）。本文（#content）には触れない。図（Mermaid）は大きいので読み込まない
+  const WarmUpHtml =
+    '<h1>見出し</h1><h2>小見出し</h2>' +
+    '<p>本文の <strong>強調</strong> と <em>斜体</em> と <code>code</code> と <a href="#a">リンク</a>。English text 123.</p>' +
+    '<table><thead><tr><th style="text-align: left">名前</th><th style="text-align: right">数</th></tr></thead>' +
+    '<tbody><tr><td style="text-align: left">りんご</td><td style="text-align: right">3</td></tr></tbody></table>' +
+    '<ul class="contains-task-list"><li class="task-list-item"><input type="checkbox" disabled checked> 済み</li><li>項目</li></ul>' +
+    '<ol><li>番号</li></ol>' +
+    '<blockquote><p>引用</p></blockquote>' +
+    '<div class="markdown-alert markdown-alert-note"><p class="markdown-alert-title">Note</p><p>メモ</p></div>' +
+    '<pre><code class="language-vb">Dim a As Integer = 1 \' コメント</code></pre>' +
+    '<p>式 <span class="math">\\(a^2 + b^2 = c^2\\)</span></p><div class="math">\\[x = \\frac{1}{2}\\]</div>' +
+    '<details class="front-matter"><summary>メタ情報</summary><pre><code>title: 見本</code></pre></details>' +
+    '<hr>';
+  // 本文をもう出したか（出した後の空打ちは、効き目がなく操作を止めるだけなので行わない）
+  let rendered = false;
+  function warmUp() {
+    if (rendered) return;
+    try {
+      const box = document.createElement('div');
+      box.className = 'markdown-body warmup';
+      box.setAttribute('aria-hidden', 'true');
+      box.innerHTML = WarmUpHtml;   // アプリの中の固定の見本
+      document.body.appendChild(box);
+      highlightCode(box);
+      renderMath(box);
+      void box.offsetHeight;   // レイアウトさせる
+      window.requestAnimationFrame(function () { setTimeout(function () { box.remove(); }, 0); });
+    } catch (e) {
+      // 空打ちの失敗は表示に響かない
+    }
+  }
+  if (typeof window.requestIdleCallback === 'function') {
+    window.requestIdleCallback(warmUp, { timeout: 3000 });
+  } else {
+    setTimeout(warmUp, 500);
+  }
+
+  // 準備ができたことを知らせる（ホストは、これを受けてから本文を送る。描画のプロセスを読み直した後も届く）
+  window.chrome.webview.postMessage({ type: 'ready' });
+})();

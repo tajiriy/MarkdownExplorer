@@ -96,7 +96,7 @@ Namespace Index
     ''' 接続に戻ったルート・方針の期限が来たルートを、作業のスレッドで順にスキャンする（同じルートのスキャンを重ねない）。
     ''' スキャンが失敗したルートは、<see cref="IndexServiceOptions.FailureBackoff"/> の間は方針の期限で回し直さない。
     ''' </summary>
-    Public NotInheritable Class IndexService
+    Partial Public NotInheritable Class IndexService
         Implements IDisposable
 
         Private ReadOnly _options As IndexServiceOptions
@@ -137,6 +137,13 @@ Namespace Index
         ' 更新を止めている間に読み込んだスナップショットのルートの情報と状態（止めた状態を外すときに使う。M1-100）
         Private _heldRoots As IReadOnlyList(Of SnapshotRoot)
         Private _heldStatus As SnapshotLoadStatus
+        ' 読み込むだけにする（1 なら、起動の流れの 2 以降を <see cref="ContinueStartup"/> まで待つ。04 §10、M2-57）
+        Private _loadOnly As Integer
+        ' 読み込むだけにして待っている、起動の流れの 2 以降の材料（作業のスレッドだけが読み書きする）。待っている間は 1（保存しない。ルートの情報がないため）
+        Private _waitingSettings As AppSettings
+        Private _waitingRoots As IReadOnlyList(Of SnapshotRoot)
+        Private _waitingStatus As SnapshotLoadStatus
+        Private _rootsWaiting As Integer
         ' 走っている再スキャンの取り消し（設定を差し替えるときに止める）と、差し替えのために取り消したルート（差し替えた後でやり直す）
         Private _rescanCancel As CancellationTokenSource
         Private ReadOnly _cancelledByApply As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
@@ -342,16 +349,39 @@ Namespace Index
         ''' 起動の流れを始める（作業のスレッドで行い、すぐに戻る）。settings はこの時点の写しを使う（索引の設定を変えたときの扱いは設定画面のタスク）。
         ''' holdReason を渡すと、ルートの設定が不確かとして、スナップショットを読み込むだけにし、索引の更新を止める（<see cref="HoldReason"/>。
         ''' 設定ファイルを読めず既定値で起動したときなど、ルートが 0 件の既定値で、索引の全ルートの項目を消さないため。04 §4.6、M1-99a）。
+        ''' loadOnly なら、スナップショットを読み込むだけにし、ルートの確認・監視・起動時の再スキャン（起動の流れの 2 以降）は <see cref="ContinueStartup"/>
+        ''' まで待つ（Markdown からビューワだけを開いたとき。04 §10、M2-57）。その間は保存しない。
         ''' </summary>
-        Public Sub Start(settings As AppSettings, Optional holdReason As String = Nothing)
+        Public Sub Start(settings As AppSettings, Optional holdReason As String = Nothing, Optional loadOnly As Boolean = False)
             If settings Is Nothing Then Throw New ArgumentNullException(NameOf(settings))
             If Volatile.Read(_disposed) <> 0 Then Throw New ObjectDisposedException(NameOf(IndexService))
             If _worker IsNot Nothing Then Throw New InvalidOperationException("すでに始めています。")
             Volatile.Write(_holdReason, holdReason)
+            Volatile.Write(_loadOnly, If(loadOnly, 1, 0))
             Dim copy As AppSettings = SettingsSerializer.Deserialize(SettingsSerializer.Serialize(settings))
             Enqueue(New WorkItem(Sub() Startup(copy)))
             _worker = New Thread(AddressOf WorkLoop) With {.IsBackground = True, .Name = "MarkdownExplorer.IndexService", .Priority = ThreadPriority.BelowNormal}
             _worker.Start()
+        End Sub
+
+        ''' <summary>
+        ''' <see cref="Start"/> で読み込むだけにしていたら、起動の流れの 2 以降（ルートの確認・監視・起動時の再スキャン）を始める（作業のスレッドで行い、
+        ''' すぐに戻る。エクスプローラウィンドウを開いたとき。04 §10、M2-57）。読み込むだけにしていない・もう始めたなら、何もしない。
+        ''' </summary>
+        Public Sub ContinueStartup()
+            If Interlocked.Exchange(_loadOnly, 0) = 0 Then Return
+            Enqueue(New WorkItem(AddressOf ContinueWaitingStartup))
+        End Sub
+
+        ''' <summary>待っていた起動の流れの 2 以降（作業のスレッド）。読み込みより先に続けるよう求められていたら、読み込みの続きで行っている。</summary>
+        Private Sub ContinueWaitingStartup()
+            Dim settings As AppSettings = _waitingSettings
+            If settings Is Nothing Then Return
+            _waitingSettings = Nothing
+            _log.Write(LogLevel.Info, "索引の起動の流れの続き（ルートの確認・監視・起動時の再スキャン）を始める")
+            ' 保存を止めている印は、ConfigureRoots がルートの情報を組み立て終えたところで外す（途中で失敗したら、外さずに保存しない）
+            ConfigureRoots(settings, _waitingRoots, _waitingStatus, _cancel.Token)
+            RaiseStatusChanged()
         End Sub
 
         ''' <summary>テスト用: 作業の列が空になり、走っている作業もなくなるまで待つ。</summary>
@@ -370,6 +400,8 @@ Namespace Index
             If settings Is Nothing Then Throw New ArgumentNullException(NameOf(settings))
             If Volatile.Read(_disposed) <> 0 Then Throw New ObjectDisposedException(NameOf(IndexService))
             If _worker Is Nothing Then Throw New InvalidOperationException("まだ始めていません。")
+            ' 読み込むだけにしていたら、先に起動の流れの 2 以降を行う（差し替えは、それを前提にする）
+            ContinueStartup()
             Dim copy As AppSettings = SettingsSerializer.Deserialize(SettingsSerializer.Serialize(settings))
             ' 走っている再スキャンを止める（古い設定のまま最後まで走らせない。止めたルートは、差し替えた後でやり直す）。列で待っている再スキャンは、
             ' 始まるときに差し替えを待っていることを見て、走らせずにやり直しに回る
@@ -542,6 +574,15 @@ Namespace Index
                 _heldStatus = loaded.Status
                 Return
             End If
+            If Volatile.Read(_loadOnly) <> 0 Then
+                ' 読み込むだけにする（Markdown から起動したとき。04 §10、M2-57）。2 以降は ContinueStartup で行う。それまでは保存しない
+                Volatile.Write(_rootsWaiting, 1)
+                _waitingSettings = settings
+                _waitingRoots = loaded.Roots
+                _waitingStatus = loaded.Status
+                _log.Write(LogLevel.Info, "索引はスナップショットを読み込むだけにする（ルートの確認・監視・起動時の再スキャンは、エクスプローラウィンドウを開いたときに行う）")
+                Return
+            End If
             ConfigureRoots(settings, loaded.Roots, loaded.Status, token)
         End Sub
 
@@ -590,6 +631,8 @@ Namespace Index
                 Next
                 _roots = states.Select(Function(state) state.Root).ToList()
             End SyncLock
+            ' ルートの情報がそろったので、読み込むだけにしていたなら、保存してよい（空から作ったなら、5 で書き直す。M2-57）
+            Volatile.Write(_rootsWaiting, 0)
 
             ' 3. 変更監視・接続の確認の部品を組み立て、接続を確かめて監視を始める
             _applier = New ChangeApplier(store, _options.EntryReader, _log)
@@ -690,9 +733,10 @@ Namespace Index
             For Each removed As SnapshotRoot In changes.Removed
                 Dim old As IndexRoot = Nothing
                 If oldByKey.TryGetValue(If(RootPath.Normalize(removed.Path), removed.Path), old) Then
+                    ' 未接続の記録を先に外してから、監視をやめる（確かめている途中のルートの監視を、確かめた側が外されたことに気づいて止めるため。M2-00c）
+                    monitor.Forget(old)
                     _watchers.Stop(old)
                     _scheduler.Forget(old)
-                    monitor.Forget(old)
                 End If
             Next
             _watchers.PruneRescans(changes.Roots.Select(Function(state) state.Root))
@@ -1088,276 +1132,6 @@ Namespace Index
         End Function
 
         ''' <summary>
-        ''' 閲覧時補正（02 §2.5、04 §4.3、M1-59）: 表示したフォルダ folder の直下を列挙し直して（隠し・システムも含めて）、除外ルールを当てて索引に
-        ''' 反映する（足す・書き換える・消す。消えたフォルダは配下ごと。新しいフォルダは配下をスキャンに回す）。UI スレッドの外で行い、すぐに戻る
-        ''' （結果は Task）。索引の外のフォルダ・未接続のルート・起動の途中・同じフォルダの補正が走っている間は何もしない。
-        ''' 列挙を始める前から変更の記録を始め、列挙の後にほかの経路（変更監視など）が変えた項目は、この列挙の結果で巻き戻さない。
-        ''' 失敗（アクセス拒否・切断など）は記録するだけで、例外にしない。
-        ''' </summary>
-        Public Function CorrectFolderAsync(folder As String) As Task(Of FolderCorrection)
-            Return Task.Run(Function() CorrectFolder(folder))
-        End Function
-
-        ''' <summary>
-        ''' 補正している（列挙から反映まで）フォルダと、その間にもう一度頼まれたか（頼まれたら、終わった後にもう一度行う。先の列挙は、後から起きた
-        ''' 変更より前の状態かもしれないため）。
-        ''' </summary>
-        Private ReadOnly _correcting As New Dictionary(Of String, Boolean)(StringComparer.OrdinalIgnoreCase)
-
-        ''' <summary>
-        ''' 開けなかった項目を、条件を満たすときだけ索引から消す（02 §2.7、M1-60。呼び出しは検索結果から開けなかったとき。M1-89a）。
-        ''' 消すのは、開けなかった理由（failure）が「ファイルまたはパスが見つからない」で、確かめ直しても見つからず、親フォルダにはアクセスできる
-        ''' ときだけ。切断・時間切れ・アクセス拒否では消さない。確かめ直しは UI スレッドの外で行い、時間を区切る（接続確認と同じ。止まったら消さない）。
-        ''' 消したら、フォルダなら配下も消し、変更の記録に残す。例外は投げない（想定外の失敗は記録して、消さなかったとして返す）。
-        ''' </summary>
-        Public Function RemoveIfMissingAsync(path As String, failure As Exception) As Task(Of MissingItemOutcome)
-            Return Task.Run(Function() RemoveIfMissing(path, failure))
-        End Function
-
-        ''' <summary><see cref="RemoveIfMissingAsync"/> の本体（呼んだスレッドで行う。テストからも呼ぶ）。</summary>
-        Friend Function RemoveIfMissing(path As String, failure As Exception) As MissingItemOutcome
-            Try
-                If Not IsNotFound(failure) Then Return MissingItemOutcome.NotMissing
-                ' 更新を止めている間は、索引から消さない（M1-99a）
-                If HoldReason IsNot Nothing Then Return MissingItemOutcome.NotIndexed
-                Dim store As IndexStore = Me.Store
-                Dim normalized As String = FolderPath.Normalize(path)
-                If store Is Nothing OrElse normalized Is Nothing Then Return MissingItemOutcome.NotIndexed
-                Dim indexed As Boolean = store.Read(Function(index) IsRemovable(index, normalized))
-                If Not indexed Then Return MissingItemOutcome.NotIndexed
-                ' 確かめ直す（項目がないこと、親フォルダにアクセスできること）。止まったら消さない
-                Dim parent As String = FolderPath.GetParent(normalized)
-                Dim probe As Task(Of MissingItemOutcome) = Task.Run(Function() ProbeMissing(normalized, parent))
-                If Not probe.Wait(CInt(Math.Min(Integer.MaxValue, _options.ConnectionTimeout.TotalMilliseconds)), _cancel.Token) Then
-                    _log.Write(LogLevel.Info, "開けなかった項目の親フォルダが応答しないので、索引から消さなかった: " & normalized)
-                    Return MissingItemOutcome.ParentUnavailable
-                End If
-                If probe.Result <> MissingItemOutcome.Removed Then Return probe.Result
-                Dim removed As Integer = 0
-                store.Submit(
-                    Sub(index)
-                        If Not IsRemovable(index, normalized) Then Return
-                        Dim item As Integer = index.FindPath(normalized)
-                        Dim paths As New List(Of String) From {index.GetFullPath(item)}
-                        If index.IsDirectory(item) Then paths.AddRange(index.GetDescendants(item).Select(Function(descendant) index.GetFullPath(descendant)))
-                        removed = index.Delete(item)
-                        For Each touched As String In paths
-                            store.Journal.Touch(touched)
-                        Next
-                    End Sub, _cancel.Token).GetAwaiter().GetResult()
-                If removed = 0 Then Return MissingItemOutcome.NotIndexed
-                _log.Write(LogLevel.Info, String.Format(Globalization.CultureInfo.InvariantCulture, "開けなかった項目が見つからないので、索引から消した: {0}（{1} 件）", normalized, removed))
-                RaiseStatusChanged()
-                Return MissingItemOutcome.Removed
-            Catch ex As OperationCanceledException
-                Return MissingItemOutcome.NotMissing
-            Catch ex As ObjectDisposedException
-                Return MissingItemOutcome.NotMissing
-            Catch ex As Exception
-                _log.Write(LogLevel.Error, "開けなかった項目を索引から消す途中で想定外のエラー: " & path, ex)
-                Return MissingItemOutcome.NotMissing
-            End Try
-        End Function
-
-        ''' <summary>「ファイルまたはパスが見つからない」か（.NET の例外と、Win32 のエラー番号 2・3）。</summary>
-        Private Shared Function IsNotFound(failure As Exception) As Boolean
-            If TypeOf failure Is FileNotFoundException OrElse TypeOf failure Is DirectoryNotFoundException Then Return True
-            Dim win32 As ComponentModel.Win32Exception = TryCast(failure, ComponentModel.Win32Exception)
-            Return win32 IsNot Nothing AndAlso (win32.NativeErrorCode = 2 OrElse win32.NativeErrorCode = 3)
-        End Function
-
-        ''' <summary>path が索引にあり、ルートそのものではないか（ルートがないときは、消さずに未接続として扱う。02 §2.7）。</summary>
-        Private Shared Function IsRemovable(index As NameIndex, path As String) As Boolean
-            Dim item As Integer = index.FindPath(path)
-            Return item >= 0 AndAlso index.GetParent(item) >= 0
-        End Function
-
-        ''' <summary>項目がなく、親フォルダにアクセスできれば Removed（消してよい）。項目があれば NotMissing、親にアクセスできなければ ParentUnavailable。</summary>
-        Private Function ProbeMissing(path As String, parent As String) As MissingItemOutcome
-            Try
-                _options.EntryReader.GetEntry(path)
-                Return MissingItemOutcome.NotMissing
-            Catch ex As Exception When TypeOf ex Is FileNotFoundException OrElse TypeOf ex Is DirectoryNotFoundException
-                ' 見つからない。親を確かめる
-            Catch ex As Exception When TypeOf ex Is IOException OrElse TypeOf ex Is UnauthorizedAccessException
-                ' 切断・アクセス拒否など（見つからないとは言えない）
-                Return MissingItemOutcome.NotMissing
-            End Try
-            If parent Is Nothing Then Return MissingItemOutcome.ParentUnavailable
-            Try
-                Dim attributes As FileAttributes = _options.AttributesReader.GetAttributes(parent)
-                Return If((attributes And FileAttributes.Directory) <> 0, MissingItemOutcome.Removed, MissingItemOutcome.ParentUnavailable)
-            Catch ex As Exception When TypeOf ex Is IOException OrElse TypeOf ex Is UnauthorizedAccessException
-                Return MissingItemOutcome.ParentUnavailable
-            End Try
-        End Function
-
-        ''' <summary><see cref="CorrectFolderAsync"/> の本体（呼んだスレッドで行う。テストからも呼ぶ）。</summary>
-        Friend Function CorrectFolder(folder As String) As FolderCorrection
-            Dim result As New FolderCorrection()
-            Try
-                Dim store As IndexStore = Me.Store
-                Dim monitor As RootConnectionMonitor = Connections
-                Dim normalized As String = FolderPath.Normalize(folder)
-                If store Is Nothing OrElse monitor Is Nothing OrElse normalized Is Nothing OrElse Volatile.Read(_disposed) <> 0 Then Return result
-                Dim layout As RootLayout
-                Dim rules As RuleSet
-                Dim root As IndexRoot
-                Dim rootFolder As String
-                Dim rootId As UShort
-                SyncLock _gate
-                    layout = _layout
-                    rules = _rules
-                    If layout Is Nothing Then Return result
-                    root = layout.OwnerOf(normalized)
-                    If root Is Nothing Then Return result
-                    rootFolder = layout.PathOf(root)
-                    If Not _rootIds.TryGetValue(rootFolder, rootId) Then Return result
-                    If _correcting.ContainsKey(normalized) Then
-                        ' 走っている補正が終わった後に、もう一度行う
-                        _correcting(normalized) = True
-                        Return result
-                    End If
-                    _correcting.Add(normalized, False)
-                End SyncLock
-                Try
-                    Do
-                        If monitor.StateOf(root) <> RootConnectionState.Connected Then Return result
-                        CorrectOnce(store, layout, rules, root, rootFolder, rootId, normalized, result)
-                        ' 走っている間に、もう一度頼まれていたら繰り返す
-                        SyncLock _gate
-                            If Not _correcting(normalized) Then Exit Do
-                            _correcting(normalized) = False
-                        End SyncLock
-                    Loop
-                Finally
-                    SyncLock _gate
-                        _correcting.Remove(normalized)
-                    End SyncLock
-                End Try
-            Catch ex As OperationCanceledException
-                ' 終了中
-            Catch ex As ObjectDisposedException
-                ' 終了中
-            Catch ex As Exception When TypeOf ex Is IOException OrElse TypeOf ex Is UnauthorizedAccessException OrElse TypeOf ex Is EnumerationTimeoutException
-                _log.Write(LogLevel.Info, "表示したフォルダを列挙し直せないので、索引に反映しなかった: " & folder, ex)
-            Catch ex As Exception
-                _log.Write(LogLevel.Error, "表示したフォルダを索引に反映する途中で想定外のエラー: " & folder, ex)
-            End Try
-            Return result
-        End Function
-
-        ''' <summary>1 回の補正（列挙し直して、書き込みのスレッドで当て、新しいフォルダをスキャンに回す）。結果は result に足していく。</summary>
-        Private Sub CorrectOnce(store As IndexStore, layout As RootLayout, rules As RuleSet, root As IndexRoot, rootFolder As String, rootId As UShort,
-                                folder As String, result As FolderCorrection)
-            Dim journal As ChangeJournal = store.Journal
-            Dim since As Long = journal.BeginSession()
-            Dim pass As New FolderCorrection()
-            Try
-                Dim entries As List(Of FileEntry) = _enumerator.Enumerate(folder, _cancel.Token).ToList()
-                ' 大文字小文字だけが違う兄弟（大文字小文字を区別するフォルダ）は、名前で突き合わせられないので補正しない（スキャンに任せる）
-                If entries.Select(Function(entry) entry.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() <> entries.Count Then
-                    _log.Write(LogLevel.Info, "大文字小文字だけが違う名前があるので、表示したフォルダを索引に反映しなかった: " & folder)
-                    Return
-                End If
-                store.Submit(Sub(index) ApplyCorrection(index, journal, since, layout, rules, root, rootFolder, rootId, folder, entries, pass), _cancel.Token).GetAwaiter().GetResult()
-            Finally
-                journal.EndSession()
-            End Try
-            For Each newFolder As FolderToScan In pass.NewFolders
-                Dim target As FolderToScan = newFolder
-                Enqueue(New WorkItem(Sub() ScanFolder(target)))
-                result.NewFolders.Add(newFolder)
-            Next
-            result.Added += pass.Added
-            result.Updated += pass.Updated
-            result.Removed += pass.Removed
-            If pass.Added + pass.Updated + pass.Removed > 0 Then
-                _log.Write(LogLevel.Info, String.Format(Globalization.CultureInfo.InvariantCulture, "表示したフォルダを索引に反映した: {0}（追加 {1}・更新 {2}・削除 {3}）",
-                                                        folder, pass.Added, pass.Updated, pass.Removed))
-                RaiseStatusChanged()
-            End If
-        End Sub
-
-        ''' <summary>書き込みのスレッドで、フォルダの直下の差分を当てる。</summary>
-        Private Shared Sub ApplyCorrection(index As NameIndex, journal As ChangeJournal, since As Long, layout As RootLayout, rules As RuleSet, root As IndexRoot,
-                                           rootFolder As String, rootId As UShort, folder As String, entries As List(Of FileEntry), result As FolderCorrection)
-            ' 補正を始めた後で、設定の差し替えがそのルートを外していたら、何もしない（外した項目を足し直さない。M1-100）
-            Dim rootEntry As Integer = index.Find(-1, rootFolder)
-            If rootEntry < 0 OrElse index.GetRootId(rootEntry) <> rootId Then Return
-            ' フォルダの子の扱いを、ルートから判定をつないで求める（途中のフォルダが索引にない・除外されている・降りないなら、索引の外なので何もしない）
-            Dim policy As ChildPolicy? = PolicyOf(index, layout, rules, root, rootFolder, folder)
-            If Not policy.HasValue Then Return
-            Dim parent As Integer = index.FindPath(folder)
-            If parent < 0 OrElse Not index.IsDirectory(parent) Then Return
-            ' 索引に入れる項目（名前は大文字小文字を区別せずに突き合わせる。大文字小文字だけが違う兄弟は、呼び出し側が除いている）
-            Dim listed As New Dictionary(Of String, Tuple(Of FileEntry, RuleDecision))(StringComparer.OrdinalIgnoreCase)
-            For Each entry As FileEntry In entries
-                Dim path As String = CombinePath(folder, entry.Name)
-                If entry.IsDirectory AndAlso layout.IsOtherRoot(root, path) Then Continue For
-                Dim hidden As Boolean = (entry.IsHidden OrElse entry.IsSystem) AndAlso Not root.IncludeHidden
-                Dim decision As RuleDecision = rules.Evaluate(policy.Value, path, entry.Name, hidden)
-                If decision.Included AndAlso Not listed.ContainsKey(entry.Name) Then listed.Add(entry.Name, Tuple.Create(entry, decision))
-            Next
-            ' 列挙を始めた後にほかの経路（変更監視など）が変えた名前は、当てる前に 1 回だけ調べる（この後、自分が記録する分と混ぜないため）
-            Dim children As List(Of Integer) = index.GetChildren(parent)
-            Dim changedByOthers As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
-            For Each name As String In children.Select(Function(child) index.GetName(child)).Concat(listed.Keys)
-                If journal.TouchedAfter(CombinePath(folder, name), since) Then changedByOthers.Add(name)
-            Next
-            ' 消すもの: 索引にあって、入れる項目にないもの（フォルダとファイルが入れ替わったものも）。消したフォルダの配下も記録する（スキャンが足し直さないように）
-            Dim deletions As New List(Of Integer)()
-            For Each child As Integer In children
-                Dim name As String = index.GetName(child)
-                If changedByOthers.Contains(name) Then Continue For
-                Dim wanted As Tuple(Of FileEntry, RuleDecision) = Nothing
-                If Not listed.TryGetValue(name, wanted) OrElse wanted.Item1.IsDirectory <> index.IsDirectory(child) Then deletions.Add(child)
-            Next
-            If deletions.Count > 0 Then
-                Dim paths As New List(Of String)()
-                For Each item As Integer In deletions
-                    paths.Add(index.GetFullPath(item))
-                    If index.IsDirectory(item) Then paths.AddRange(index.GetDescendants(item).Select(Function(descendant) index.GetFullPath(descendant)))
-                Next
-                result.Removed += index.Delete(deletions)
-                For Each path As String In paths
-                    journal.Touch(path)
-                Next
-            End If
-            ' 足す・書き換える
-            For Each pair As KeyValuePair(Of String, Tuple(Of FileEntry, RuleDecision)) In listed
-                Dim entry As FileEntry = pair.Value.Item1
-                Dim decision As RuleDecision = pair.Value.Item2
-                Dim path As String = CombinePath(folder, entry.Name)
-                If changedByOthers.Contains(entry.Name) Then Continue For
-                Dim flags As EntryFlags = RootScanner.FlagsOf(entry)
-                Dim time As Long = RootScanner.FileTimeOf(entry.LastWriteTimeUtc)
-                Try
-                    Dim existing As Integer = index.Find(parent, entry.Name)
-                    If existing >= 0 Then
-                        Dim changed As Boolean = False
-                        If Not String.Equals(index.GetName(existing), entry.Name, StringComparison.Ordinal) AndAlso index.ChangeCase(existing, entry.Name) Then changed = True
-                        If index.Update(existing, flags, entry.Size, time) Then changed = True
-                        If changed Then
-                            result.Updated += 1
-                            journal.Touch(path)
-                        End If
-                        Continue For
-                    End If
-                    index.Add(parent, entry.Name, flags, rootId, entry.Size, time)
-                Catch ex As ArgumentException
-                    ' 名前・パスが長すぎるなど（スキャンと同じく飛ばす）
-                    Continue For
-                End Try
-                result.Added += 1
-                journal.Touch(path)
-                If entry.IsDirectory AndAlso Not entry.IsReparsePoint AndAlso decision.Descend Then
-                    result.NewFolders.Add(New FolderToScan(root, path, decision.Children, rules))
-                End If
-            Next
-        End Sub
-
-        ''' <summary>
         ''' 検索の範囲（「このフォルダ以下」。02 §3.3、M1-88）にしたフォルダ folder の、索引の対象としての状況。索引の読み取りのロックの中で、その index を
         ''' 渡して呼ぶ（検索の結果を表示用の形にするときに。UI スレッドからは呼ばない）。判定は閲覧時補正と同じ（ルートから判定をつなぎ、途中のフォルダの
         ''' 属性は索引から引く）。中身が対象なら Indexed、対象でなくても中に別のルートがあれば Partial、どちらでもなければ NotIndexed
@@ -1377,44 +1151,7 @@ Namespace Index
                 usable = New HashSet(Of String)(_rootIds.Keys, StringComparer.OrdinalIgnoreCase)
             End SyncLock
             If layout Is Nothing OrElse rules Is Nothing Then Return ScopeCoverage.NotIndexed
-            Dim owner As IndexRoot = layout.OwnerOf(normalized)
-            If owner IsNot Nothing AndAlso layout.Roots.Contains(owner) AndAlso owner.Enabled AndAlso usable.Contains(layout.PathOf(owner)) AndAlso
-               PolicyOf(index, layout, rules, owner, layout.PathOf(owner), normalized).HasValue Then
-                Return ScopeCoverage.Indexed
-            End If
-            For Each root As IndexRoot In layout.Roots
-                If Not root.Enabled OrElse Not usable.Contains(layout.PathOf(root)) Then Continue For
-                Dim rootFolder As String = layout.PathOf(root)
-                If RootPath.IsSameOrInside(rootFolder, normalized) AndAlso Not String.Equals(rootFolder, normalized, StringComparison.OrdinalIgnoreCase) Then
-                    Return ScopeCoverage.Partial
-                End If
-            Next
-            Return ScopeCoverage.NotIndexed
-        End Function
-
-        ''' <summary>フォルダ folder の子の扱い（ルートから判定をつなぐ。途中のフォルダの属性は索引から引く）。索引の外なら Nothing。</summary>
-        Private Shared Function PolicyOf(index As NameIndex, layout As RootLayout, rules As RuleSet, root As IndexRoot, rootFolder As String, folder As String) As ChildPolicy?
-            Dim policy As ChildPolicy = root.TopPolicy()
-            If String.Equals(folder, rootFolder, StringComparison.OrdinalIgnoreCase) Then Return policy
-            Dim relative As String = folder.Substring(rootFolder.Length).TrimStart("\"c)
-            Dim current As String = rootFolder
-            For Each part As String In relative.Split("\"c)
-                current = CombinePath(current, part)
-                If layout.IsOtherRoot(root, current) Then Return Nothing
-                Dim entry As Integer = index.FindPath(current)
-                If entry < 0 OrElse Not index.IsDirectory(entry) Then Return Nothing
-                Dim flags As EntryFlags = index.GetFlags(entry)
-                If (flags And EntryFlags.ReparsePoint) <> 0 Then Return Nothing
-                Dim hidden As Boolean = (flags And (EntryFlags.Hidden Or EntryFlags.System)) <> 0 AndAlso Not root.IncludeHidden
-                Dim decision As RuleDecision = rules.Evaluate(policy, current, part, hidden)
-                If Not decision.Included OrElse Not decision.Descend Then Return Nothing
-                policy = decision.Children
-            Next
-            Return policy
-        End Function
-
-        Private Shared Function CombinePath(folder As String, name As String) As String
-            Return If(folder.EndsWith("\", StringComparison.Ordinal), folder & name, folder & "\" & name)
+            Return IndexScope.CoverageOf(index, layout, rules, usable, normalized)
         End Function
 
         ''' <summary>前に保存した後に、索引が変わったか（読み込んだスナップショットのままなら False）。</summary>
@@ -1435,6 +1172,8 @@ Namespace Index
             If store Is Nothing Then Return False
             ' 更新を止めている間は、読み込んだスナップショット（ルートの情報を含む）を上書きしない（M1-99a）
             If HoldReason IsNot Nothing Then Return False
+            ' 読み込むだけにしている間も上書きしない（ルートの情報をまだ持っていない。M2-57）
+            If Volatile.Read(_rootsWaiting) <> 0 Then Return False
             SyncLock _saveGate
                 Dim roots As List(Of SnapshotRoot)
                 SyncLock _gate
