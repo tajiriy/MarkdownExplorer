@@ -96,6 +96,64 @@ Namespace Index
             _watchers(watcher) = path
         End Sub
 
+        ''' <summary>アプリ内のファイル操作の変更の出どころ（ルートごとに 1 つ。監視ではないので止まらず、破棄しても何もしない。M3-18）。</summary>
+        Private NotInheritable Class OperationSource
+            Implements IFileWatcher
+
+            Public Sub New(path As String)
+                Me.Path = path
+            End Sub
+
+            Public ReadOnly Property Path As String Implements IFileWatcher.Path
+
+            Public ReadOnly Property IsActive As Boolean Implements IFileWatcher.IsActive
+                Get
+                    Return True
+                End Get
+            End Property
+
+            Public Sub Dispose() Implements IDisposable.Dispose
+            End Sub
+
+        End Class
+
+        ''' <summary>
+        ''' source が、アプリ内のファイル操作の変更の出どころか（<see cref="PostOperation"/>）。その取りこぼし（キューのあふれ・反映の失敗）のエラーは、
+        ''' 監視を作り直さず、そのルートを再スキャンして取り直す（監視しないルートでも。M3-18）。
+        ''' </summary>
+        Public Shared Function IsOperationSource(source As IFileWatcher) As Boolean
+            Return TypeOf source Is OperationSource
+        End Function
+
+        ''' <summary>ルートのパス → アプリ内のファイル操作の変更の出どころ。</summary>
+        Private ReadOnly _operationSources As New ConcurrentDictionary(Of String, OperationSource)(StringComparer.OrdinalIgnoreCase)
+
+        ''' <summary>
+        ''' アプリ内のファイル操作の変更を、変更監視の変更と同じく、次のまとまりで同じ規則で絞って反映する（02 §2.5 の表の「アプリ内のファイル操作」。
+        ''' M3-18）。path を受け持つルート（いちばん内側）の変更として扱う（そのルートの変更監視が OFF でも）。名前の変更（oldPath → path）で、変更前と
+        ''' 変更後を受け持つルートが違えば、変更前の合わせ直し（消える）と変更後の合わせ直し（現れる）にする。どのルートにも入らないパスは捨てる。
+        ''' 監視の変更と重なっても、反映する側が実物を確かめるので、同じ結果になる。
+        ''' </summary>
+        Public Sub PostOperation(kind As FileChangeKind, path As String, Optional oldPath As String = Nothing)
+            If path Is Nothing Then Throw New ArgumentNullException(NameOf(path))
+            If kind = FileChangeKind.Error Then Throw New ArgumentException("エラーは知らせられません。", NameOf(kind))
+            Dim layout As RootLayout = Volatile.Read(_config).Layout
+            Dim root As IndexRoot = layout.OwnerOf(path)
+            If kind = FileChangeKind.Renamed Then
+                If oldPath Is Nothing Then Throw New ArgumentNullException(NameOf(oldPath))
+                If layout.OwnerOf(oldPath) IsNot root Then
+                    PostOperation(FileChangeKind.Deleted, oldPath)
+                    PostOperation(FileChangeKind.Created, path)
+                    Return
+                End If
+            End If
+            If root Is Nothing Then Return
+            Dim rootPath As String = layout.PathOf(root)
+            Dim source As OperationSource = _operationSources.GetOrAdd(rootPath, Function(key) New OperationSource(key))
+            _watchers(source) = rootPath
+            _queue.Post(New FileChange(source, kind, path, If(kind = FileChangeKind.Renamed, oldPath, Nothing)))
+        End Sub
+
         ''' <summary>watcher の変更を、これ以降は捨てる（監視を破棄する前に呼ぶ）。</summary>
         Public Sub Unregister(watcher As IFileWatcher)
             If watcher Is Nothing Then Throw New ArgumentNullException(NameOf(watcher))

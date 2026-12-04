@@ -22,6 +22,41 @@ Namespace Index
         End Function
 
         ''' <summary>
+        ''' アプリ内のファイル操作の結果を、索引へすぐに反映する（02 §2.5 の表の「アプリ内のファイル操作」・§5.4。M3-18）。
+        ''' folders は、項目を足した・消したフォルダ（コピー・移動の先と元、消した項目の親、新しいフォルダを作った場所）で、直下を列挙し直して当てる
+        ''' （<see cref="CorrectFolderAsync"/> と同じ。現れたフォルダは配下をスキャンし、消えたフォルダは配下ごと消す）。renames は名前の変更（変更前 →
+        ''' 変更後）で、変更監視と同じ経路で当てる（フォルダの配下と本文索引の文書を、パスだけ書き換えて保つ。<see cref="ChangeBatcher.PostOperation"/>）。
+        ''' どちらも書き換えた項目を変更の記録（<see cref="IndexStore.Journal"/>）に残すので、走っているスキャンが遅れて届いた列挙の結果で巻き戻さない
+        ''' （M1-46）。UI スレッドの外で（folders は 1 本のスレッドで順に）行い、すぐに戻る（folders の反映が終わる Task を返す。名前の変更は次のまとまりで
+        ''' 当たる。取りこぼしたら、そのルートを再スキャンする）。索引の外・未接続の
+        ''' ルート・起動の途中・更新を止めている間は何もしない。例外は投げない（失敗は記録する）。
+        ''' </summary>
+        Public Function ReflectFileOperation(folders As IEnumerable(Of String), Optional renames As IEnumerable(Of KeyValuePair(Of String, String)) = Nothing) As Task
+            If folders Is Nothing Then Throw New ArgumentNullException(NameOf(folders))
+            If HoldReason IsNot Nothing OrElse Volatile.Read(_disposed) <> 0 Then Return Task.CompletedTask
+            Dim batcher As ChangeBatcher = _batcher
+            If renames IsNot Nothing AndAlso batcher IsNot Nothing Then
+                For Each pair As KeyValuePair(Of String, String) In renames
+                    Try
+                        If pair.Key IsNot Nothing AndAlso pair.Value IsNot Nothing Then batcher.PostOperation(FileChangeKind.Renamed, pair.Value, pair.Key)
+                    Catch ex As Exception When TypeOf ex Is ArgumentException OrElse TypeOf ex Is ObjectDisposedException
+                        _log.Write(LogLevel.Warning, "名前の変更を索引に反映できなかった: " & pair.Key & " → " & pair.Value, ex)
+                    End Try
+                Next
+            End If
+            ' 1 本のスレッドで順に補正する（検索結果で親の違う項目を大量に消しても、フォルダの数だけ同時に列挙しない）
+            Dim targets As List(Of String) = folders.Where(Function(path) path IsNot Nothing).Distinct(StringComparer.OrdinalIgnoreCase).ToList()
+            If targets.Count = 0 Then Return Task.CompletedTask
+            Return Task.Run(
+                Sub()
+                    For Each folder As String In targets
+                        If Volatile.Read(_disposed) <> 0 Then Exit For
+                        CorrectFolder(folder)
+                    Next
+                End Sub)
+        End Function
+
+        ''' <summary>
         ''' 補正している（列挙から反映まで）フォルダと、その間にもう一度頼まれたか（頼まれたら、終わった後にもう一度行う。先の列挙は、後から起きた
         ''' 変更より前の状態かもしれないため）。
         ''' </summary>

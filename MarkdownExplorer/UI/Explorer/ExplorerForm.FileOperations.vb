@@ -1,4 +1,5 @@
 ﻿Imports MarkdownExplorer.Core.FileSystem
+Imports MarkdownExplorer.Core.Index
 Imports MarkdownExplorer.Core.Logging
 Imports MarkdownExplorer.Core.Search
 Imports MarkdownExplorer.Platform
@@ -70,7 +71,9 @@ Partial Public Class ExplorerForm
             End Sub,
             ItemsText(paths) & If(toRecycleBin, " をごみ箱へ移しました", " を完全に削除しました"), "削除を取り消しました", "削除できませんでした")
         ' 取り消し・失敗でも直す（進捗の途中で取り消した・一部だけ失敗したときは、消えた項目がある）
-        If result IsNot Nothing AndAlso Not IsDisposed Then AfterFileOperation(paths)
+        If result Is Nothing Then Return
+        ReflectInIndex(paths.Select(Function(path) FolderPath.GetParent(path)))
+        If Not IsDisposed Then AfterFileOperation(paths)
     End Sub
 
     ''' <summary>
@@ -131,7 +134,10 @@ Partial Public Class ExplorerForm
                 Next
             End Sub,
             ItemsText(sources) & If(plan.Move, " を移しました", " を貼り付けました"), "貼り付けを取り消しました", "貼り付けられませんでした")
-        If result Is Nothing OrElse IsDisposed Then Return
+        If result Is Nothing Then Return
+        ' 貼り付け先と、移したなら元のフォルダ（取り消し・失敗でも、一部は済んでいることがある）
+        ReflectInIndex(If(plan.Move, sources.Select(Function(source) FolderPath.GetParent(source)), Enumerable.Empty(Of String)()).Concat({target}))
+        If IsDisposed Then Return
         AfterFileOperation(New List(Of String)())
         If plan.Move AndAlso result.Outcome = FileOperationOutcome.Completed Then
             ' 上書きの確かめで飛ばした項目は元の場所に残るので、すべて移ったときだけ空にする（UI スレッドの外で確かめる）
@@ -254,8 +260,9 @@ Partial Public Class ExplorerForm
             "新しいフォルダ", New List(Of String) From {IO.Path.Combine(folder, name)}, ShellFileOperation.FOF_ALLOWUNDO,
             Sub(operation) operation.QueueNewFolder(folder, name),
             "フォルダ「" & name & "」を作りました", "新しいフォルダを作るのを取り消しました", "新しいフォルダを作れませんでした")
-        If result Is Nothing OrElse IsDisposed OrElse result.Outcome <> FileOperationOutcome.Completed Then Return
-        If IsShowingResults OrElse Not String.Equals(CurrentFolder, folder, StringComparison.OrdinalIgnoreCase) Then Return
+        If result Is Nothing OrElse result.Outcome <> FileOperationOutcome.Completed Then Return
+        ReflectInIndex({folder})
+        If IsDisposed OrElse IsShowingResults OrElse Not String.Equals(CurrentFolder, folder, StringComparison.OrdinalIgnoreCase) Then Return
         ' 読み直して選び、続けて名前を編集する（監視していても、知らせを待たずに読み直す）
         _selectAfterReload = New ReloadSelection(folder, name, rename:=True)
         ItemList.Focus()
@@ -405,7 +412,9 @@ Partial Public Class ExplorerForm
             "名前の変更", New List(Of String) From {target.Path}, ShellFileOperation.FOF_ALLOWUNDO,
             Sub(operation) operation.QueueRename(target.Path, newName),
             "名前を「" & newName & "」に変えました", "名前の変更を取り消しました", "名前を変えられませんでした")
-        If result Is Nothing OrElse IsDisposed Then Return
+        If result Is Nothing Then Return
+        If result.Outcome = FileOperationOutcome.Completed Then ReflectInIndex(Enumerable.Empty(Of String)(), {New KeyValuePair(Of String, String)(target.Path, newPath)})
+        If IsDisposed Then Return
         If IsShowingResults Then
             ' 取り消し・失敗なら、元の項目が残っているので行はそのまま
             If result.Outcome = FileOperationOutcome.Completed Then RelocateResultRows(target.Path, newPath)
@@ -485,6 +494,16 @@ Partial Public Class ExplorerForm
         End If
         Return paths.Count.ToString("N0", Globalization.CultureInfo.CurrentCulture) & " 個の項目"
     End Function
+
+    ''' <summary>
+    ''' ファイル操作の結果を、索引へすぐに反映する（02 §2.5 の表の「アプリ内のファイル操作」。M3-18）。folders は項目を足した・消したフォルダ（直下を
+    ''' 列挙し直す）、renames は名前の変更（配下を保って差し替える）。待たない（反映は例外を投げず、失敗は索引のサービスが記録する）。
+    ''' </summary>
+    Private Shared Sub ReflectInIndex(folders As IEnumerable(Of String), Optional renames As IEnumerable(Of KeyValuePair(Of String, String)) = Nothing)
+        Dim service As IndexService = AppServices.Index
+        If service Is Nothing Then Return
+        Dim ignored As Task = service.ReflectFileOperation(folders.Where(Function(folder) folder IsNot Nothing), renames)
+    End Sub
 
     ''' <summary>
     ''' ファイル操作の後に、表示を新しくする。フォルダ表示は、変更を監視していれば監視の知らせで直る（読み直すと、選択とステータスバーの知らせが消える）ので、

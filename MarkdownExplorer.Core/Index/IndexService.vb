@@ -935,8 +935,17 @@ Namespace Index
                 Dim target As FolderToScan = folder
                 Enqueue(New WorkItem(Sub() ScanFolder(target)))
             Next
-            If result.Errors.Count > 0 Then
-                Dim outcome As WatchErrorOutcome = _watchers.HandleErrors(result.Errors, token)
+            ' アプリ内のファイル操作の取りこぼし（キューのあふれ・反映の失敗）は、監視を作り直さず、そのルートを再スキャンして取り直す（監視しない
+            ' ルートでも。監視の再スキャンの予約は、監視しているルートでしか取り出されないため。M3-18）
+            Dim operationErrors As List(Of PendingChange) = result.Errors.Where(Function(change) ChangeBatcher.IsOperationSource(change.Source)).ToList()
+            If operationErrors.Count > 0 Then
+                _log.Write(LogLevel.Info, "アプリ内のファイル操作の反映で取りこぼしがあったので、再スキャンする: " &
+                                          String.Join(", ", operationErrors.Select(Function(change) change.Path).Distinct(StringComparer.OrdinalIgnoreCase)))
+                QueueRescans(operationErrors.Select(Function(change) change.Root), ignoreBackoff:=True)
+            End If
+            Dim watchErrors As List(Of PendingChange) = result.Errors.Where(Function(change) Not ChangeBatcher.IsOperationSource(change.Source)).ToList()
+            If watchErrors.Count > 0 Then
+                Dim outcome As WatchErrorOutcome = _watchers.HandleErrors(watchErrors, token)
                 For Each root As IndexRoot In outcome.Stopped
                     _monitor.MarkUnavailable(root, RootConnectionState.Disconnected)
                 Next

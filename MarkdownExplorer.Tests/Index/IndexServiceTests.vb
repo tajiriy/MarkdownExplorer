@@ -323,6 +323,48 @@ Public Class IndexServiceTests
     End Sub
 
     ''' <summary>
+    ''' アプリ内のファイル操作の反映（M3-18）: 名前の変更は、変更監視の知らせなしに（監視しないルートでも）配下を保って差し替える（配下を列挙し直さない）。
+    ''' 受け持つルートが替わる名前の変更は、消して、移った先で配下ごと足す。足した・消したフォルダは直下を列挙し直す（現れたフォルダは配下もスキャンする）。
+    ''' 索引の外では何もしない。
+    ''' </summary>
+    <TestMethod>
+    Public Sub ReflectsFileOperations()
+        Using fixture As New Fixture()
+            fixture.Tree.AddFile("C:\data\docs\sub\e.md", 4)
+            Dim service As IndexService = fixture.Restart()
+            Assert.IsTrue(fixture.Has("C:\data\docs\sub\e.md"))
+
+            ' 名前の変更（フォルダ）。配下は列挙し直さない
+            Dim enumerations As Func(Of Integer) = fixture.CountEnumerations("C:\data\notes\sub")
+            fixture.Tree.Rename("C:\data\docs", "C:\data\notes")
+            service.ReflectFileOperation(New String() {}, {New KeyValuePair(Of String, String)("C:\data\docs", "C:\data\notes")}).Wait()
+            Assert.IsTrue(Fixture.Eventually(Function() fixture.Has("C:\data\notes\sub\e.md")), fixture.LogText())
+            Assert.IsFalse(fixture.Has("C:\data\docs"))
+            Assert.AreEqual(0, enumerations(), "名前の差し替えで済ませる")
+            fixture.Tree.OnEnumerate = Nothing
+
+            ' 監視しないルートの名前の変更（ファイル）
+            fixture.Tree.Rename("\\nas\share\c.md", "\\nas\share\c2.md")
+            service.ReflectFileOperation(New String() {}, {New KeyValuePair(Of String, String)("\\nas\share\c.md", "\\nas\share\c2.md")}).Wait()
+            Assert.IsTrue(Fixture.Eventually(Function() fixture.Has("\\nas\share\c2.md") AndAlso Not fixture.Has("\\nas\share\c.md")))
+
+            ' ルートをまたぐ名前の変更（移動）は、消して、移った先で配下ごと足す
+            fixture.Tree.Rename("C:\data\notes\sub", "\\nas\share\sub")
+            service.ReflectFileOperation(New String() {}, {New KeyValuePair(Of String, String)("C:\data\notes\sub", "\\nas\share\sub")}).Wait()
+            Assert.IsTrue(Fixture.Eventually(Function() fixture.Has("\\nas\share\sub\e.md") AndAlso Not fixture.Has("C:\data\notes\sub")))
+
+            ' 消した・足した（コピー・新しいフォルダ）フォルダは、直下を列挙し直す
+            fixture.Tree.Remove("C:\data\a.md").AddFile("C:\data\copied\x.md", 5)
+            service.ReflectFileOperation({"C:\data", "c:\DATA\"}).Wait()
+            Assert.IsFalse(fixture.Has("C:\data\a.md"))
+            Assert.IsTrue(Fixture.Eventually(Function() fixture.Has("C:\data\copied\x.md")), "現れたフォルダの配下をスキャンする")
+
+            ' 索引の外では何もしない（例外にしない）
+            service.ReflectFileOperation({"D:\elsewhere"}, {New KeyValuePair(Of String, String)("D:\x", "D:\y")}).Wait()
+        End Using
+    End Sub
+
+    ''' <summary>
     ''' 閲覧時補正の細部: フォルダとファイルの入れ替わりは消して足し直す。大文字小文字だけの変更は名前を書き換える（配下は残る）。隠しになった項目は消す。
     ''' 再解析ポイントのフォルダは足すが、配下はスキャンしない（表示しても補正しない）。除外ルールで中に降りないフォルダ・列挙できないフォルダでは何もしない。
     ''' </summary>
