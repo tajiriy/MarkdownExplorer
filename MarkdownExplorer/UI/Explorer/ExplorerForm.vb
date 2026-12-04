@@ -957,15 +957,23 @@ Public Class ExplorerForm
 
     ''' <summary>監視を作って有効にする（フォルダを開く。UI スレッドから呼ばない）。イベントはスレッドプールで起きる。</summary>
     Private Function CreateWatcher(path As String) As IO.FileSystemWatcher
-        Dim watcher As New IO.FileSystemWatcher(path) With {
-            .IncludeSubdirectories = False,
+        ' 長いパスのフォルダは、いちばん近い短い祖先に配下ごと張り、このフォルダに関わる知らせだけを受ける（FileSystemWatcher が長いパスに張れないため。04 §4.4）
+        Dim scope As FolderWatchScope = FolderWatchScope.Create(path)
+        If scope Is Nothing Then Throw New IO.PathTooLongException("パスが長く、監視を張れる短い祖先がドライブの直下・共有しかないので張らない: " & path)
+        Dim watcher As New IO.FileSystemWatcher(scope.WatchPath) With {
+            .IncludeSubdirectories = scope.IncludeSubdirectories,
             .NotifyFilter = IO.NotifyFilters.FileName Or IO.NotifyFilters.DirectoryName Or IO.NotifyFilters.Size Or IO.NotifyFilters.LastWrite Or IO.NotifyFilters.Attributes,
             .InternalBufferSize = 64 * 1024}
         Try
-            AddHandler watcher.Created, AddressOf FolderWatcher_Changed
-            AddHandler watcher.Deleted, AddressOf FolderWatcher_Changed
-            AddHandler watcher.Changed, AddressOf FolderWatcher_Changed
-            AddHandler watcher.Renamed, AddressOf FolderWatcher_Changed
+            Dim handler As IO.FileSystemEventHandler =
+                Sub(sender, e)
+                    Dim renamed As IO.RenamedEventArgs = TryCast(e, IO.RenamedEventArgs)
+                    If scope.Touches(e.ChangeType, e.FullPath, If(renamed Is Nothing, Nothing, renamed.OldFullPath)) Then FolderWatcher_Changed(sender, e)
+                End Sub
+            AddHandler watcher.Created, handler
+            AddHandler watcher.Deleted, handler
+            AddHandler watcher.Changed, handler
+            AddHandler watcher.Renamed, Sub(sender, e) handler(sender, e)
             AddHandler watcher.Error, AddressOf FolderWatcher_Error
             watcher.EnableRaisingEvents = True
             Return watcher

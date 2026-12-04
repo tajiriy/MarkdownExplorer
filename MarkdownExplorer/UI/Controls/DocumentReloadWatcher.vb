@@ -167,11 +167,14 @@ Friend NotInheritable Class DocumentReloadWatcher
 
     ''' <summary>
     ''' 監視を作って有効にする（フォルダを開く。UI スレッドから呼ばない）。直下だけを、名前・大きさ・更新日時の変化で見る（属性は見ない。クラウドのみ⇔ローカルの
-    ''' 切り替わりでは読み直さない）。イベントはスレッドプールで起きる。
+    ''' 切り替わりでは読み直さない）。イベントはスレッドプールで起きる。長いパスのフォルダは、いちばん近い短い祖先に配下ごと張る（FileSystemWatcher が長いパスに
+    ''' 張れないため。知らせは文書のパスで絞るので、配下の知らせは捨てられる。04 §4.4）。
     ''' </summary>
     Private Function CreateWatcher(folder As String) As IO.FileSystemWatcher
-        Dim watcher As New IO.FileSystemWatcher(folder) With {
-            .IncludeSubdirectories = False,
+        Dim scope As FolderWatchScope = FolderWatchScope.Create(folder)
+        If scope Is Nothing Then Throw New IO.PathTooLongException("パスが長く、監視を張れる短い祖先がドライブの直下・共有しかないので張らない: " & folder)
+        Dim watcher As New IO.FileSystemWatcher(scope.WatchPath) With {
+            .IncludeSubdirectories = scope.IncludeSubdirectories,
             .NotifyFilter = IO.NotifyFilters.FileName Or IO.NotifyFilters.LastWrite Or IO.NotifyFilters.Size,
             .InternalBufferSize = 64 * 1024}
         Try
@@ -248,8 +251,11 @@ Friend NotInheritable Class DocumentReloadWatcher
         PostToUi(
             Sub()
                 ' 張り終える前（監視を作ってから、UI スレッドで受け取るまで）に起きたエラーは、張ろうとしているフォルダで見分ける
+                ' （長いパスのフォルダは祖先に張っているので、張る先のフォルダと比べる）
+                Dim scope As FolderWatchScope = If(_folder Is Nothing, Nothing, FolderWatchScope.Create(_folder))
                 Dim current As Boolean = sender Is _watcher OrElse
-                    (_watcher Is Nothing AndAlso watcher IsNot Nothing AndAlso String.Equals(watcher.Path, _folder, StringComparison.OrdinalIgnoreCase))
+                    (_watcher Is Nothing AndAlso watcher IsNot Nothing AndAlso scope IsNot Nothing AndAlso
+                     String.Equals(watcher.Path, scope.WatchPath, StringComparison.OrdinalIgnoreCase))
                 If _disposed OrElse Not current Then Return
                 Dim folder As String = _folder
                 StopWatching()
