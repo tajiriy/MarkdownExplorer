@@ -60,6 +60,24 @@ Public Class ShellFileOperationTests
         Assert.IsFalse(File.Exists(Path.Combine(_root, "b", "y.txt")))
     End Sub
 
+    ''' <summary>
+    ''' 同じフォルダへのコピー（貼り付け。M3-15）は、<c>FOF_RENAMEONCOLLISION</c> を付けると、OS が名前を変えて作る（「x - コピー.txt」など。名前は
+    ''' OS の言語による）。元は残る。もう一度コピーしても、別の名前で作る。
+    ''' </summary>
+    <TestMethod>
+    Public Sub CopiesIntoSameFolderWithNewName()
+        Dim folder As String = Path.Combine(_root, "a")
+        Dim source As String = Path.Combine(folder, "x.txt")
+        For count As Integer = 1 To 2
+            Dim result As FileOperationResult = ShellFileOperation.RunAsync("テスト", IntPtr.Zero, ShellFileOperation.FOF_NO_UI Or ShellFileOperation.FOF_RENAMEONCOLLISION,
+                                                                            Sub(operation) operation.QueueCopy(source, folder), Nothing).GetAwaiter().GetResult()
+            Assert.AreEqual(FileOperationOutcome.Completed, result.Outcome)
+            Dim names As String() = Directory.GetFiles(folder).Select(Function(file) Path.GetFileName(file)).ToArray()
+            Assert.AreEqual(count + 1, names.Length, String.Join(", ", names))
+            Assert.IsTrue(names.All(Function(name) name.StartsWith("x", StringComparison.Ordinal) AndAlso name.EndsWith(".txt", StringComparison.Ordinal)), String.Join(", ", names))
+        Next
+    End Sub
+
     ''' <summary>進捗ダイアログの親に、ほかのスレッドのウィンドウを渡しても動く（UI スレッドのウィンドウを親にして、別のスレッドで行うため）。</summary>
     <TestMethod>
     Public Sub AcceptsOwnerWindowOfAnotherThread()

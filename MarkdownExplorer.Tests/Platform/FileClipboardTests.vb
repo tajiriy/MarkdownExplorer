@@ -25,6 +25,85 @@ Public Class FileClipboardTests
         Assert.AreEqual(3, ReadFileList(cut).Count)
     End Sub
 
+    ''' <summary>
+    ''' 貼り付けで読む（M3-15）: 入れた形をそのまま読める。ほかのアプリが入れたもの（COM の IDataObject だけを持つ。クリップボードから読むときと
+    ''' 同じく、WinForms が HGLOBAL から読み直す）も読める。切り取りだけが移動で、標準エクスプローラのコピー（コピー + リンク = 5）はコピー。
+    ''' </summary>
+    <TestMethod>
+    Public Sub ReadsFilesAndEffect()
+        Dim paths As String() = {"C:\work\a.md", "C:\work\フォルダ"}
+        Dim own As ClipboardFiles = FileClipboard.Read(FileClipboard.CreateDataObject(paths, cut:=True))
+        CollectionAssert.AreEqual(paths, own.Paths.ToList())
+        Assert.IsTrue(own.Move)
+        Dim foreign As New System.Windows.Forms.DataObject(New ComOnlyDataObject(FileClipboard.CreateDataObject(paths, cut:=True)))
+        Dim read As ClipboardFiles = FileClipboard.Read(foreign)
+        CollectionAssert.AreEqual(paths, read.Paths.ToList())
+        Assert.IsTrue(read.Move)
+        Assert.IsFalse(FileClipboard.Read(New System.Windows.Forms.DataObject(New ComOnlyDataObject(FileClipboard.CreateDataObject(paths, cut:=False)))).Move)
+        ' 標準エクスプローラのコピー（5）・効果なしはコピー
+        Assert.IsFalse(FileClipboard.Read(WithEffect(paths, BitConverter.GetBytes(5))).Move)
+        Assert.IsFalse(FileClipboard.Read(WithEffect(paths, Nothing)).Move)
+        Assert.IsTrue(FileClipboard.Read(WithEffect(paths, BitConverter.GetBytes(2))).Move)
+        ' ファイルがなければ Nothing
+        Assert.IsNull(FileClipboard.Read(New System.Windows.Forms.DataObject(System.Windows.Forms.DataFormats.UnicodeText, "text")))
+        Assert.IsNull(FileClipboard.Read(Nothing))
+    End Sub
+
+    Private Shared Function WithEffect(paths As String(), effect As Byte()) As System.Windows.Forms.DataObject
+        Dim data As New System.Windows.Forms.DataObject()
+        data.SetData(System.Windows.Forms.DataFormats.FileDrop, paths)
+        If effect IsNot Nothing Then data.SetData(FileClipboard.PreferredDropEffectFormat, New IO.MemoryStream(effect))
+        Return data
+    End Function
+
+    ''' <summary>COM の IDataObject だけを持つ入れ物（ほかのアプリがクリップボードに入れたものと同じく、WinForms が HGLOBAL から読む）。</summary>
+    Private NotInheritable Class ComOnlyDataObject
+        Implements IDataObject
+
+        Private ReadOnly _inner As IDataObject
+
+        Public Sub New(inner As IDataObject)
+            _inner = inner
+        End Sub
+
+        Public Function DAdvise(ByRef pFormatetc As FORMATETC, advf As ADVF, adviseSink As IAdviseSink, ByRef connection As Integer) As Integer Implements IDataObject.DAdvise
+            Return _inner.DAdvise(pFormatetc, advf, adviseSink, connection)
+        End Function
+
+        Public Sub DUnadvise(connection As Integer) Implements IDataObject.DUnadvise
+            _inner.DUnadvise(connection)
+        End Sub
+
+        Public Function EnumDAdvise(ByRef enumAdvise As IEnumSTATDATA) As Integer Implements IDataObject.EnumDAdvise
+            Return _inner.EnumDAdvise(enumAdvise)
+        End Function
+
+        Public Function EnumFormatEtc(direction As DATADIR) As IEnumFORMATETC Implements IDataObject.EnumFormatEtc
+            Return _inner.EnumFormatEtc(direction)
+        End Function
+
+        Public Function GetCanonicalFormatEtc(ByRef formatIn As FORMATETC, ByRef formatOut As FORMATETC) As Integer Implements IDataObject.GetCanonicalFormatEtc
+            Return _inner.GetCanonicalFormatEtc(formatIn, formatOut)
+        End Function
+
+        Public Sub GetData(ByRef format As FORMATETC, ByRef medium As STGMEDIUM) Implements IDataObject.GetData
+            _inner.GetData(format, medium)
+        End Sub
+
+        Public Sub GetDataHere(ByRef format As FORMATETC, ByRef medium As STGMEDIUM) Implements IDataObject.GetDataHere
+            _inner.GetDataHere(format, medium)
+        End Sub
+
+        Public Function QueryGetData(ByRef format As FORMATETC) As Integer Implements IDataObject.QueryGetData
+            Return _inner.QueryGetData(format)
+        End Function
+
+        Public Sub SetData(ByRef formatIn As FORMATETC, ByRef medium As STGMEDIUM, release As Boolean) Implements IDataObject.SetData
+            _inner.SetData(formatIn, medium, release)
+        End Sub
+
+    End Class
+
     ''' <summary>入れる項目がなければ例外（空のクリップボードを作らない）。</summary>
     <TestMethod>
     Public Sub RejectsEmptyList()

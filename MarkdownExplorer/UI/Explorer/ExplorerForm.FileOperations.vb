@@ -24,6 +24,9 @@ Partial Public Class ExplorerForm
             Case Keys.Control Or Keys.C, Keys.Control Or Keys.X
                 ' コピー・切り取り（クリップボードに入れる。M3-14）
                 Return Sub() CopySelection(cut:=keyData = (Keys.Control Or Keys.X))
+            Case Keys.Control Or Keys.V
+                ' 貼り付け（表示中のフォルダへ。M3-15）
+                Return Sub() PasteFiles()
         End Select
         Return Nothing
     End Function
@@ -55,39 +58,125 @@ Partial Public Class ExplorerForm
         If _fileOperationRunning OrElse IsDisposed Then Return
         Dim paths As List(Of String) = SelectedItemsForOperation()
         If paths.Count = 0 Then Return
-        Dim label As String = If(toRecycleBin, "ごみ箱へ移動", "完全に削除") & "（" & paths.Count.ToString(Globalization.CultureInfo.InvariantCulture) & " 件）"
-        Dim flags As UInteger = If(toRecycleBin, ShellFileOperation.FOF_ALLOWUNDO, 0UI)
+        Dim result As FileOperationResult = Await RunFileOperationAsync(
+            If(toRecycleBin, "ごみ箱へ移動", "完全に削除"), paths, If(toRecycleBin, ShellFileOperation.FOF_ALLOWUNDO, 0UI),
+            Sub(operation)
+                For Each path As String In paths
+                    operation.QueueDelete(path)
+                Next
+            End Sub,
+            ItemsText(paths) & If(toRecycleBin, " をごみ箱へ移しました", " を完全に削除しました"), "削除を取り消しました", "削除できませんでした")
+        ' 取り消し・失敗でも直す（進捗の途中で取り消した・一部だけ失敗したときは、消えた項目がある）
+        If result IsNot Nothing AndAlso Not IsDisposed Then AfterFileOperation(paths)
+    End Sub
+
+    ''' <summary>
+    ''' クリップボードのファイルを、表示中のフォルダへ貼り付ける（02 §5.4。切り取りなら移し、コピーならコピーする。M3-15）。標準エクスプローラと同じく、
+    ''' 選んでいる項目によらず表示中のフォルダへ貼り付け、同じフォルダへのコピーは名前を変えて作り、同じフォルダへの移動は何もしない。検索結果・候補の
+    ''' 表示には貼り付けない（どこへ貼り付けるかが見えないため）。切り取りを貼り付け終えたら、クリップボードを空にする（もう元の場所にないため）。
+    ''' </summary>
+    Private Async Sub PasteFiles()
+        If _fileOperationRunning OrElse IsDisposed Then Return
+        If IsShowingResults Then
+            MessageLabel.Text = "検索結果には貼り付けられません"
+            Return
+        End If
+        ' 貼り付け先は、ふだんのフォルダだけ（絶対パスでない表示には貼り付けない）
+        Dim target As String = CurrentFolder
+        If FolderPath.Normalize(target) Is Nothing Then
+            MessageLabel.Text = "ここには貼り付けられません"
+            Return
+        End If
+        Dim files As ClipboardFiles
+        Try
+            files = FileClipboard.GetFiles()
+        Catch ex As Runtime.InteropServices.ExternalException
+            ' ほかのアプリがクリップボードを開いたまま・入れたアプリが応えない（想定内）
+            AppServices.Log.Write(LogLevel.Warning, "クリップボードのファイルを読めなかった", ex)
+            MessageLabel.Text = "貼り付けられませんでした（クリップボードを読めません）"
+            Return
+        End Try
+        If files Is Nothing Then
+            MessageLabel.Text = "貼り付けるファイルがありません"
+            Return
+        End If
+        Dim plan As PastePlan = PastePlan.Create(files.Paths, target, files.Move)
+        Select Case plan.Problem
+            Case PasteProblem.NoItems
+                MessageLabel.Text = "貼り付けるファイルがありません"
+                Return
+            Case PasteProblem.AlreadyThere
+                ' 標準エクスプローラと同じく、何もしない
+                MessageLabel.Text = "同じフォルダなので移しませんでした"
+                Return
+            Case PasteProblem.IntoItself
+                MessageLabel.Text = "フォルダをその中には貼り付けられません"
+                Return
+        End Select
+        Dim sources As New List(Of String)(plan.Sources)
+        Dim flags As UInteger = ShellFileOperation.FOF_ALLOWUNDO Or ShellFileOperation.FOF_NOCONFIRMMKDIR Or
+                                If(plan.RenameOnCollision, ShellFileOperation.FOF_RENAMEONCOLLISION, 0UI)
+        Dim result As FileOperationResult = Await RunFileOperationAsync(
+            If(plan.Move, "移動", "コピー"), sources, flags,
+            Sub(operation)
+                For Each source As String In sources
+                    If plan.Move Then
+                        operation.QueueMove(source, target)
+                    Else
+                        operation.QueueCopy(source, target)
+                    End If
+                Next
+            End Sub,
+            ItemsText(sources) & If(plan.Move, " を移しました", " を貼り付けました"), "貼り付けを取り消しました", "貼り付けられませんでした")
+        If result Is Nothing OrElse IsDisposed Then Return
+        AfterFileOperation(New List(Of String)())
+        If plan.Move AndAlso result.Outcome = FileOperationOutcome.Completed Then
+            ' 上書きの確かめで飛ばした項目は元の場所に残るので、すべて移ったときだけ空にする（UI スレッドの外で確かめる）
+            Dim allMoved As Boolean = Await Task.Run(Function() sources.All(Function(source) Not IO.File.Exists(source) AndAlso Not IO.Directory.Exists(source)))
+            If Not allMoved OrElse IsDisposed Then Return
+            Try
+                FileClipboard.ClearIfSame(files)
+            Catch ex As Runtime.InteropServices.ExternalException
+                ' 空にできなくても、貼り付けは済んでいる（もう一度貼り付けると、見つからないと出るだけ）
+                AppServices.Log.Write(LogLevel.Warning, "切り取りを貼り付けた後に、クリップボードを空にできなかった", ex)
+            End Try
+        End If
+    End Sub
+
+    ''' <summary>
+    ''' ファイル操作を行い（name はログ・進捗の呼び名）、結果をステータスバーに出す（終えた: done、取り消した: canceled、失敗: 「failed（理由）」）。
+    ''' 始められなかったとき（項目が見つからない・アクセスできないなど）も失敗として出し、Nothing を返す。行っている間は、次のファイル操作を始めない。
+    ''' </summary>
+    Private Async Function RunFileOperationAsync(name As String, paths As List(Of String), flags As UInteger, build As Action(Of ShellFileOperation),
+                                                 done As String, canceled As String, failed As String) As Task(Of FileOperationResult)
+        Dim label As String = name & "（" & paths.Count.ToString(Globalization.CultureInfo.InvariantCulture) & " 件）"
         _fileOperationRunning = True
         Try
-            Dim result As FileOperationResult = Await ShellFileOperation.RunAsync(label, Handle, flags,
-                Sub(operation)
-                    For Each path As String In paths
-                        operation.QueueDelete(path)
-                    Next
-                End Sub, AppServices.Log)
-            If IsDisposed Then Return
-            Select Case result.Outcome
-                Case FileOperationOutcome.Completed
-                    MessageLabel.Text = ItemsText(paths) & If(toRecycleBin, " をごみ箱へ移しました", " を完全に削除しました")
-                Case FileOperationOutcome.Canceled
-                    MessageLabel.Text = "削除を取り消しました"
-                Case Else
-                    MessageLabel.Text = "削除できませんでした（" & result.Message & "）"
-            End Select
-            ' 取り消し・失敗でも直す（進捗の途中で取り消した・一部だけ失敗したときは、消えた項目がある）
-            AfterFileOperation(paths)
+            Dim result As FileOperationResult = Await ShellFileOperation.RunAsync(label, Handle, flags, build, AppServices.Log)
+            If Not IsDisposed Then
+                Select Case result.Outcome
+                    Case FileOperationOutcome.Completed
+                        MessageLabel.Text = done
+                    Case FileOperationOutcome.Canceled
+                        MessageLabel.Text = canceled
+                    Case Else
+                        MessageLabel.Text = failed & "（" & result.Message & "）"
+                End Select
+            End If
+            Return result
         Catch ex As Exception When TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException OrElse TypeOf ex Is ArgumentException OrElse
                                    TypeOf ex Is Runtime.InteropServices.COMException
             ' 項目が見つからない・アクセスできないなど（操作を始める前）
-            AppServices.Log.Write(LogLevel.Warning, "削除を始められなかった: " & String.Join(", ", paths), ex)
-            If Not IsDisposed Then MessageLabel.Text = "削除できませんでした（" & ex.Message & "）"
+            AppServices.Log.Write(LogLevel.Warning, label & "を始められなかった: " & String.Join(", ", paths), ex)
+            If Not IsDisposed Then MessageLabel.Text = failed & "（" & ex.Message & "）"
         Catch ex As Exception
-            AppServices.Log.Write(LogLevel.Error, "削除の途中で想定外のエラー: " & String.Join(", ", paths), ex)
-            If Not IsDisposed Then MessageLabel.Text = "削除できませんでした（ログを確認してください）"
+            AppServices.Log.Write(LogLevel.Error, label & "の途中で想定外のエラー: " & String.Join(", ", paths), ex)
+            If Not IsDisposed Then MessageLabel.Text = failed & "（ログを確認してください）"
         Finally
             _fileOperationRunning = False
         End Try
-    End Sub
+        Return Nothing
+    End Function
 
     ''' <summary>選んだ項目をクリップボードに入れる（cut なら切り取り。貼り付けた側が移す。02 §5.4）。標準エクスプローラにも貼り付けられる。</summary>
     Private Sub CopySelection(cut As Boolean)
