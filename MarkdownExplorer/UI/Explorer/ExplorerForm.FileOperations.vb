@@ -18,6 +18,9 @@ Partial Public Class ExplorerForm
             Case Keys.Delete, Keys.Control Or Keys.D
                 ' ごみ箱へ移動（確かめを出すかは OS の設定に従う。02 §5.4、05 §3 の Q16。M3-13）
                 Return Sub() DeleteSelection(toRecycleBin:=True)
+            Case Keys.Shift Or Keys.Delete
+                ' 完全に削除（OS の確かめを出す。M3-13a）
+                Return Sub() DeleteSelection(toRecycleBin:=False)
         End Select
         Return Nothing
     End Function
