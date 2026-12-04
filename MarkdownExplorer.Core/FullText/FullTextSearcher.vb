@@ -27,9 +27,16 @@ Namespace FullText
     End Class
 
     ''' <summary>
-    ''' 本文検索（02 §3.9、04 §6。M3-04）。3 文字以上の語を FTS5 の <c>MATCH</c> で探し、一致したすべての文書の番号・パス・関連度を返す（並べ替え・上位の
-    ''' 選び方・抜粋は M3-07）。区切り文字を含む除外の語は、パスに当てる（照合用のキーに、語を大文字にそろえて含まないもの）。読むだけなので、UI スレッドの
-    ''' 外で呼ぶ。
+    ''' 本文検索（02 §3.9、04 §6。M3-04・M3-05）。一致したすべての文書の番号・パス・関連度を返す（並べ替え・上位の選び方・抜粋は M3-07）。
+    '''
+    ''' - 3 文字以上の語だけのまとまりは FTS5 の <c>MATCH</c>（trigram の索引）で探す。
+    ''' - 1〜2 文字の語を含むまとまりは、title か本文に <c>LIKE '%語%'</c>（全件の走査）。<c>MATCH</c> もあれば、<c>MATCH</c> で絞ってから照合する
+    '''   （T4 の M0-18）。<c>LIKE</c> は ASCII の英字だけ大文字小文字を区別しない（全角は NFKC で半角になっている）。
+    ''' - 除外の語は、3 文字以上なら <c>MATCH</c> の <c>NOT</c>（<c>MATCH</c> がなければ <c>rowid NOT IN (… MATCH …)</c>）、1〜2 文字なら <c>NOT LIKE</c>。
+    '''   区切り文字を含む除外の語は、パスに当てる（照合用のキーに、語を大文字にそろえて含まないもの）。
+    ''' - 関連度は <c>MATCH</c> があるときだけ（<c>LIKE</c> だけなら 0）。
+    '''
+    ''' 読むだけなので、UI スレッドの外で呼ぶ。
     ''' </summary>
     Public NotInheritable Class FullTextSearcher
 
@@ -40,7 +47,7 @@ Namespace FullText
         Public Const TitleWeight As Double = 10.0
 
         ''' <summary>
-        ''' query で探す（3 文字以上の語がなければ空。1〜2 文字の語は M3-05）。cancellation で取り消せる（取り消したら OperationCanceledException）。
+        ''' query で探す（除外でない語がなければ空）。cancellation で取り消せる（取り消したら OperationCanceledException）。
         ''' 実行中の SQL は <c>sqlite3_interrupt</c> で止める（<c>SqliteCommand.Cancel</c> は何もしないため）。
         ''' </summary>
         Public Shared Function Search(connection As SqliteConnection, query As FullTextQuery, Optional cancellation As CancellationToken = Nothing) As List(Of FullTextHit)
@@ -48,22 +55,48 @@ Namespace FullText
             If query Is Nothing Then Throw New ArgumentNullException(NameOf(query))
             cancellation.ThrowIfCancellationRequested()
             Dim result As New List(Of FullTextHit)()
-            Dim expression As String = query.MatchExpression()
-            If expression Is Nothing Then Return result
+            If query.IsVacuous Then Return result
             Using command As SqliteCommand = connection.CreateCommand()
-                Dim sql As New Text.StringBuilder(
-                    "SELECT d.id, d.path, d.size, d.mtime, bm25(md_fts, " & TitleWeight.ToString("0.0", Globalization.CultureInfo.InvariantCulture) & ", 1.0) " &
-                    "FROM md_fts JOIN md_doc d ON d.id = md_fts.rowid WHERE md_fts MATCH $match")
-                command.Parameters.AddWithValue("$match", expression)
+                Dim conditions As New List(Of String)()
+                Dim expression As String = query.MatchExpression()
+                If expression IsNot Nothing Then
+                    conditions.Add("md_fts MATCH $match")
+                    command.Parameters.AddWithValue("$match", expression)
+                Else
+                    Dim exclusion As String = query.ExclusionExpression()
+                    If exclusion IsNot Nothing Then
+                        conditions.Add("md_fts.rowid NOT IN (SELECT rowid FROM md_fts WHERE md_fts MATCH $exclude)")
+                        command.Parameters.AddWithValue("$exclude", exclusion)
+                    End If
+                End If
                 Dim number As Integer = 0
+                Dim nextName As Func(Of String, String) = Function(prefix)
+                                                             number += 1
+                                                             Return prefix & number.ToString(Globalization.CultureInfo.InvariantCulture)
+                                                         End Function
+                For Each group As List(Of String) In query.LikeGroups
+                    Dim alternatives As New List(Of String)()
+                    For Each term As String In group
+                        Dim name As String = nextName("$like")
+                        alternatives.Add(LikeCondition(name))
+                        command.Parameters.AddWithValue(name, FullTextQuery.LikePattern(term))
+                    Next
+                    conditions.Add("(" & String.Join(" OR ", alternatives) & ")")
+                Next
+                For Each term As String In query.LikeExclusions
+                    Dim name As String = nextName("$like")
+                    conditions.Add("NOT " & LikeCondition(name))
+                    command.Parameters.AddWithValue(name, FullTextQuery.LikePattern(term))
+                Next
                 For Each excluded As String In query.ExcludedPaths
-                    number += 1
-                    Dim name As String = "$path" & number.ToString(Globalization.CultureInfo.InvariantCulture)
-                    sql.Append(" AND instr(d.path_key, ").Append(name).Append(") = 0")
+                    Dim name As String = nextName("$path")
+                    conditions.Add("instr(d.path_key, " & name & ") = 0")
                     command.Parameters.AddWithValue(name, PathTerm(excluded))
                 Next
-                sql.Append(";")
-                command.CommandText = sql.ToString()
+                Dim rank As String = If(expression IsNot Nothing,
+                                        "bm25(md_fts, " & TitleWeight.ToString("0.0", Globalization.CultureInfo.InvariantCulture) & ", 1.0)", "0.0")
+                command.CommandText = "SELECT d.id, d.path, d.size, d.mtime, " & rank & " FROM md_fts JOIN md_doc d ON d.id = md_fts.rowid WHERE " &
+                    String.Join(" AND ", conditions) & ";"
                 ' 止めたあとに始めた SQL は止まらない（実行中の SQL がないときの sqlite3_interrupt は何もしない）。登録の解除は、呼び出し中の止める処理の
                 ' 終わりを待つので、接続を閉じたあとに止めることはない。
                 Using registration As CancellationTokenRegistration = cancellation.Register(Sub() SQLitePCL.raw.sqlite3_interrupt(connection.Handle))
@@ -81,6 +114,11 @@ Namespace FullText
             End Using
             cancellation.ThrowIfCancellationRequested()
             Return result
+        End Function
+
+        ''' <summary>name の型（<see cref="FullTextQuery.LikePattern"/>）が、title か本文に当たる条件。</summary>
+        Private Shared Function LikeCondition(name As String) As String
+            Return "(md_fts.title LIKE " & name & " ESCAPE '\' OR md_fts.body LIKE " & name & " ESCAPE '\')"
         End Function
 
         ''' <summary>パスに当てる語を、照合用のキーと同じ形にする（<c>/</c> を <c>\</c> に、大文字に）。</summary>
