@@ -167,6 +167,8 @@ Partial Class ExplorerForm
             _previewPage.ImageFailed = AddressOf OnPreviewImageFailed
             _previewPage.DocumentFailed = AddressOf OnPreviewDocumentFailed
             _previewPage.ZoomRequested = AddressOf ZoomPreviewLater
+            ' 本文検索の結果をプレビューするときの強調に使う、本文の文字（M3-09a）
+            _previewPage.FindTextReceived = AddressOf PreviewFindTextLater
             ' 本文を差し込む入れ物を読み込んでおく（本文はページの準備ができてから届く）。外部の画像を読み込むかは、ここで決めた値を、テンプレート（CSP）と
             ' サニタイズの両方に使う（設定を変えたときの読み直しは、設定のプレビューのページ〔M3-38〕で行う。M2-28）。PDF を出した後は、同じ入れ物へ戻る（M2-34）
             _previewExternalImages = AppServices.Settings.Preview.LoadExternalImages
@@ -719,6 +721,8 @@ Partial Class ExplorerForm
             _previewFiles.DocumentPath = path
             _previewPage.Show(html, New RenderTiming(path, started, readMilliseconds, convertMilliseconds), keepScroll)
             _previewStamp = New FileStamp(read.Size, read.LastWriteTimeUtc)
+            ' 本文検索の結果なら、語を強調して最初の一致へ移る（自動リロード・F5 では強調し直してスクロールは保つ。02 §3.9。M3-09a）
+            RequestPreviewHighlight(path, version, scroll:=Not keepScroll)
         Catch ex As DocumentTooComplexException
             ShowPreviewNotice(version, "入れ子が深すぎるので、表示できません。")
         Catch ex As Exception When LocationChecker.IsExpected(ex)
@@ -1124,6 +1128,63 @@ Partial Class ExplorerForm
         End If
         If version <> _previewVersion OrElse _shownTarget Is Nothing OrElse Not _previewTarget.SameAs(_shownTarget) Then Return
         AutoReloadPreview(Nothing)
+    End Sub
+
+
+    ' ---- 本文検索の結果のプレビューの強調（02 §3.9 の「プレビューペイン」。M3-09a） ----
+
+    ''' <summary>プレビューで強調する本文検索の語（強調しなければ Nothing）と、その読み込みの番号・最初の一致へスクロールするか。</summary>
+    Private _previewBodyTerms As String()
+    Private _previewBodyVersion As Integer
+    Private _previewBodyScroll As Boolean
+
+    '''
+    ''' プレビューに出した Markdown が、本文検索の結果の行（選んでいる行）なら、語の強調のために本文の文字を頼む（届いたら照合して強調する）。
+    ''' そうでなければ、強調しない。
+    '''
+    Private Sub RequestPreviewHighlight(path As String, version As Integer, scroll As Boolean)
+        _previewBodyTerms = Nothing
+        If _previewPage Is Nothing OrElse Not IsShowingResults OrElse _showingCandidates OrElse _shownFullTextQuery Is Nothing OrElse ItemList.SelectedIndices.Count <> 1 Then Return
+        Dim index As Integer = ItemList.SelectedIndices(0)
+        If index < 0 OrElse index >= _resultRows.Count Then Return
+        Dim row As Core.Search.SearchResultRow = _resultRows(index)
+        If row.DocumentId <= 0 OrElse Not String.Equals(row.FullPath, path, StringComparison.OrdinalIgnoreCase) Then Return
+        Dim terms As String() = _shownFullTextQuery.HighlightTerms.Where(Function(term) Not String.IsNullOrWhiteSpace(term)).ToArray()
+        If terms.Length = 0 Then Return
+        _previewBodyTerms = terms
+        _previewBodyVersion = version
+        _previewBodyScroll = scroll
+        _previewPage.RequestFindText()
+    End Sub
+
+    ''' <summary>プレビューの本文の文字が届いた（ページから。WebView2 のイベントの中なので、後に回す）。</summary>
+    Private Sub PreviewFindTextLater(text As PageFindText)
+        If IsDisposed OrElse Not IsHandleCreated Then Return
+        Try
+            BeginInvoke(New MethodInvoker(Sub() OnPreviewFindText(text)))
+        Catch ex As InvalidOperationException
+            ' 閉じる途中でハンドルがなくなった
+        End Try
+    End Sub
+
+    '''
+    ''' 本文の文字で、本文検索の語の一致を UI スレッドの外で集めてまとめ、プレビューで強調する（一致がなければ、知らせずに先頭のまま。02 §3.9）。
+    ''' 待っている間に別の項目を出したら、強調しない。
+    '''
+    Private Async Sub OnPreviewFindText(text As PageFindText)
+        Try
+            Dim terms As String() = _previewBodyTerms
+            Dim version As Integer = _previewBodyVersion
+            If IsDisposed OrElse terms Is Nothing OrElse _previewPage Is Nothing OrElse text.Sequence <> _previewPage.Sequence OrElse version <> _previewVersion Then Return
+            Dim normalizer As New Core.Search.TextNormalizer(AppServices.Settings.Search.UnifyKana)
+            Dim matches As List(Of Core.Search.TextRange) = Await Task.Run(Function() New PageFind(text.Text, text.Sequence, normalizer).FindAll(terms))
+            If IsDisposed OrElse _previewBodyTerms IsNot terms OrElse version <> _previewVersion OrElse text.Sequence <> _previewPage.Sequence Then Return
+            If matches.Count = 0 Then Return
+            _previewPage.ShowFindHits(text.Sequence, text.Text.Length, matches, 0, _previewBodyScroll)
+        Catch ex As Exception
+            ' 想定外（記録する。Async Sub の外へ出さない）
+            AppServices.Log.Write(LogLevel.Error, "プレビューで本文検索の語を強調できなかった", ex)
+        End Try
     End Sub
 
 End Class
