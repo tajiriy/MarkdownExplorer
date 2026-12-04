@@ -61,17 +61,24 @@ Partial Public Class ExplorerForm
 
     ''' <summary>
     ''' 選んでいる項目の、OS 標準の右クリックメニューを出す（02 §5.5。M3-24）。対象は削除と同じ選び方（見出し・未接続の行は除く）で、同じフォルダの中の
-    ''' 項目だけ（親フォルダの違う複数は M3-27）。何も選んでいなければ出さない。選ばれた項目のうち、アプリで受け持つ動詞（開く・名前の変更・削除・切り取り・
+    ''' 項目だけ。親フォルダの違う複数など、OS 標準のメニューを出せない選択では、アプリの項目だけのメニュー（<see cref="ShowAppOnlyMenu"/>。M3-27）に回す。
+    ''' 何も選んでいなければ出さない。選ばれた項目のうち、アプリで受け持つ動詞（開く・名前の変更・削除・切り取り・
     ''' コピー）はアプリの処理に回し（Enter・F2・Delete・Ctrl+X・Ctrl+C と同じ。名前の変更はシェルのメニューからは働かないため）、ほかはシェルで実行する。
     ''' </summary>
     Private Sub ShowItemContextMenu(position As Point)
         If IsDisposed OrElse IsRenaming() OrElse _showingContextMenu Then Return
+        If ItemList.SelectedIndices.Count = 0 Then Return
+        ' paths はファイル操作の対象（見出し・未接続の行を除き、入れ子はフォルダだけ）、selected はピン留め・パスのコピーの対象（見出しを除いた、選んだ行の
+        ' すべて）
         Dim paths As List(Of String) = SelectedItemsForOperation()
-        If paths.Count = 0 Then Return
-        ' 選んだ行がそのまま対象にならない選択（フォルダとその中の項目、未接続の行を含む）では出さない（メニューの対象と、アプリの項目が見る選択がずれる
-        ' ため。親フォルダの違う複数は M3-27、未接続は M3-28）
-        If SelectedItemsForPin().Count <> paths.Count Then Return
-        If paths.Select(Function(path) If(FolderPath.GetParent(path), "")).Distinct(StringComparer.OrdinalIgnoreCase).Count() > 1 Then Return
+        Dim selected As List(Of String) = SelectedItemsForPin().Select(Function(item) item.Item1).ToList()
+        ' OS 標準のメニューを出せない選択（親フォルダの違う複数。フォルダとその中の項目、未接続の行を含むときも、選んだ行がそのまま対象にならないので
+        ' 同じ扱い）では、アプリの項目だけのメニューを出す（02 §5.5。M3-27）
+        If paths.Count = 0 OrElse selected.Count <> paths.Count OrElse
+           selected.Select(Function(path) If(FolderPath.GetParent(path), "")).Distinct(StringComparer.OrdinalIgnoreCase).Count() > 1 Then
+            ShowAppOnlyMenu(position, selected, paths)
+            Return
+        End If
         Dim folder As String = CurrentFolder
         ' 作っている間（シェル拡張がメッセージを回すことがある）も、2 つ目を作らない
         _showingContextMenu = True
@@ -149,6 +156,47 @@ Partial Public Class ExplorerForm
                     AppServices.Log.Write(LogLevel.Info, "右クリックメニューの項目を取り消した: " & name)
                 End Try
         End Select
+    End Sub
+
+    ''' <summary>
+    ''' アプリの項目だけの右クリックメニュー（親フォルダの違う複数など、OS 標準のメニューを出せない選択。02 §5.5。M3-27）。項目はコピー・切り取り・削除・
+    ''' パスのコピー・ピン留め／解除で、キーと同じ処理を呼ぶ（コピー・切り取り・削除は見出し・未接続の行を除き、フォルダとその中の項目ならフォルダだけ。
+    ''' 操作できる項目がなければ薄く出す）。選ばれたら、メニューを出したときから選択と表示中のフォルダが替わっていないことを確かめてから呼ぶ。
+    ''' </summary>
+    Private Sub ShowAppOnlyMenu(position As Point, selected As List(Of String), paths As List(Of String))
+        If selected.Count = 0 Then Return
+        Dim folder As String = CurrentFolder
+        Dim pinned As Boolean? = AllPinned(selected)
+        Dim actions As New List(Of MethodInvoker) From {
+            Sub() CopySelection(cut:=False), Sub() CopySelection(cut:=True), Sub() DeleteSelection(toRecycleBin:=True),
+            AddressOf CopySelectionPaths, AddressOf TogglePinForSelection}
+        Dim command As Integer
+        _showingContextMenu = True
+        Try
+            Using menu As New PopupMenu()
+                menu.Add(1, "コピー" & vbTab & "Ctrl+C", enabled:=paths.Count > 0)
+                menu.Add(2, "切り取り" & vbTab & "Ctrl+X", enabled:=paths.Count > 0)
+                menu.Add(3, "削除" & vbTab & "Delete", enabled:=paths.Count > 0)
+                menu.AddSeparator()
+                menu.Add(4, "パスのコピー" & vbTab & "Ctrl+Shift+C")
+                menu.Add(5, If(Not pinned.HasValue, "ピン留め／解除", If(pinned.Value, "ピン留めを外す", "ピン留め")) & vbTab & "Ctrl+Shift+P")
+                command = menu.Track(Handle, position.X, position.Y)
+            End Using
+            If command <= 0 OrElse IsDisposed Then Return
+            ' 選択が替わっていたら実行しない（キーと同じ処理は、今の選択に効く）
+            Dim current As List(Of String) = SelectedItemsForPin().Select(Function(item) item.Item1).ToList()
+            If Not String.Equals(CurrentFolder, folder, StringComparison.OrdinalIgnoreCase) OrElse current.Count <> selected.Count OrElse
+               current.Except(selected, StringComparer.OrdinalIgnoreCase).Any() Then
+                MessageLabel.Text = "選んでいる項目が替わったので、実行しませんでした"
+                Return
+            End If
+            actions(command - 1).Invoke()
+        Catch ex As Exception
+            AppServices.Log.Write(LogLevel.Warning, "右クリックメニュー（アプリの項目だけ）を出せなかった・実行できなかった", ex)
+            If Not IsDisposed Then MessageLabel.Text = "右クリックメニューの項目を実行できませんでした（" & ex.Message & "）"
+        Finally
+            _showingContextMenu = False
+        End Try
     End Sub
 
     ''' <summary>

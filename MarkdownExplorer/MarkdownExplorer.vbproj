@@ -100,6 +100,7 @@
     <Compile Include="Platform\NetworkDriveNotation.vb" />
     <Compile Include="Platform\ShellIcons.vb" />
     <Compile Include="Platform\ShellItemIds.vb" />
+    <Compile Include="Platform\PopupMenu.vb" />
     <Compile Include="Platform\ShellContextMenu.vb" />
     <Compile Include="Platform\ShellFileOperation.vb" />
     <Compile Include="Platform\ShellLauncher.vb" />

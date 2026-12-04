@@ -142,7 +142,10 @@ Namespace Platform
         ''' </summary>
         Friend Function Track(owner As IntPtr, screenX As Integer, screenY As Integer) As Integer
             SetForegroundWindow(owner)
-            Return TrackPopupMenuEx(_menu, TPM_RETURNCMD Or TPM_RIGHTBUTTON, screenX, screenY, owner, IntPtr.Zero)
+            ' 閉じた後に WM_NULL を送る（SetForegroundWindow の後の TrackPopupMenu の決まり。送らないと、まれに次のメニューがすぐ閉じる）
+            Dim command As Integer = TrackPopupMenuEx(_menu, TPM_RETURNCMD Or TPM_RIGHTBUTTON, screenX, screenY, owner, IntPtr.Zero)
+            PostMessage(owner, WM_NULL, IntPtr.Zero, IntPtr.Zero)
+            Return command
         End Function
 
         Private Const WM_INITMENUPOPUP As Integer = &H117
@@ -319,6 +322,12 @@ Namespace Platform
 
         <DllImport("user32.dll")>
         Private Shared Function SetForegroundWindow(hWnd As IntPtr) As <MarshalAs(UnmanagedType.Bool)> Boolean
+        End Function
+
+        Private Const WM_NULL As Integer = &H0
+
+        <DllImport("user32.dll")>
+        Private Shared Function PostMessage(hWnd As IntPtr, msg As Integer, wParam As IntPtr, lParam As IntPtr) As <MarshalAs(UnmanagedType.Bool)> Boolean
         End Function
 
         Private Const MF_BYPOSITION As UInteger = &H400UI
