@@ -18,6 +18,19 @@ Namespace FullText
 
     End Class
 
+    ''' <summary>本文索引を作り直した知らせ（<see cref="FullTextService.Rebuilt"/>。M3-11）。</summary>
+    Public NotInheritable Class FullTextRebuiltEventArgs
+        Inherits EventArgs
+
+        Public Sub New(recreated As Boolean)
+            Me.Recreated = recreated
+        End Sub
+
+        ''' <summary>ファイルを消して作り直せた（False なら、検索で使っていたので表を空にした）。</summary>
+        Public ReadOnly Property Recreated As Boolean
+
+    End Class
+
     ''' <summary>本文索引の取り込みの進み具合（<see cref="FullTextService.GetProgress"/>。M3-08）。</summary>
     Public Structure FullTextProgress
 
@@ -183,6 +196,25 @@ Namespace FullText
             WakeUp()
         End Sub
 
+        ''' <summary>
+        ''' 本文索引の作り直しを頼む（02 §2.6 の「本文索引の再構築」。M3-11）。作業のスレッドで、待っている知らせと取り込みの待ち行列を捨て、fulltext.db を消して
+        ''' 作り直し（検索が使っていて消せなければ、表を空にする）、名前索引と突き合わせて取り込み直す。終わるまで、本文検索の結果は欠ける。どのスレッドから
+        ''' 呼んでもよい。
+        ''' </summary>
+        Public Sub RequestRebuild()
+            If Volatile.Read(_disposed) <> 0 Then Return
+            SyncLock _gate
+                _rebuildRequested = True
+            End SyncLock
+            WakeUp()
+        End Sub
+
+        ''' <summary>作り直しを頼まれている（作業のスレッドで行う）。</summary>
+        Private _rebuildRequested As Boolean
+
+        ''' <summary>本文索引を作り直した（作業のスレッドで起きる。テストと記録に使う。Recreated は、ファイルを作り直せたか〔False なら表を空にした〕）。</summary>
+        Public Event Rebuilt As EventHandler(Of FullTextRebuiltEventArgs)
+
         ''' <summary>取り込む文書が増えた（作業のスレッドを起こす）。</summary>
         Private Sub OnIngestsAdded(sender As Object, e As EventArgs)
             WakeUp()
@@ -220,6 +252,21 @@ Namespace FullText
             Dim token As CancellationToken = _cancel.Token
             While Not token.IsCancellationRequested
                 Try
+                    ' 0. 作り直しを頼まれていれば、ほかより先に作り直す（M3-11）
+                    Dim rebuildNow As Boolean
+                    SyncLock _gate
+                        rebuildNow = _rebuildRequested
+                        _rebuildRequested = False
+                    End SyncLock
+                    If rebuildNow Then
+                        Try
+                            Rebuild()
+                        Catch ex As Exception When Not TypeOf ex Is OperationCanceledException
+                            ' 作れない・表を空にできない（使用中・壊れたなど）。記録する（依頼は黙って消さない。次の起動で fulltext.db を確かめ直す）
+                            _log.Write(LogLevel.Error, "本文索引を作り直せなかった", ex)
+                        End Try
+                        Continue While
+                    End If
                     ' 1. 待っている知らせが当てる時になっていれば、先に当てる
                     Dim due As TimeSpan? = TimeUntilChangesDue()
                     If due.HasValue AndAlso due.Value <= TimeSpan.Zero Then
@@ -278,6 +325,41 @@ Namespace FullText
                 Return _reconcileDue.Value - DateTime.UtcNow
             End SyncLock
         End Function
+
+        ''' <summary>
+        ''' 本文索引を作り直す（作業のスレッドで）。待っている知らせ・突き合わせの依頼・取り込みの待ち行列を捨て、検索で使い回している接続を閉じてからファイルを
+        ''' 消して作る。検索の最中で消せなければ、表を空にする（文書はすべて取り込み直すので、結果は同じ）。その後で名前索引と突き合わせ、すべて取り込み直す。
+        ''' </summary>
+        Private Sub Rebuild()
+            SyncLock _gate
+                _pending = New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+                _reconcileDue = Nothing
+            End SyncLock
+            Ingests.Clear()
+            Volatile.Write(_processed, 0)
+            _database.ReleaseReadConnections()
+            Dim recreated As Boolean = False
+            Try
+                _database.DeleteFiles()
+                _database.Initialize()
+                recreated = True
+            Catch ex As Exception When TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException
+                ' 検索・抜粋の最中で、ファイルを開いている。表を空にして作り直しに代える
+                _log.Write(LogLevel.Info, "本文索引: 検索で使っているので fulltext.db を消せなかった。表を空にして作り直す（" & ex.GetType().Name & "）")
+                If Not IO.File.Exists(_database.Path) Then _database.Initialize()
+                Using connection As Microsoft.Data.Sqlite.SqliteConnection = _database.OpenConnection(), transaction As Microsoft.Data.Sqlite.SqliteTransaction = connection.BeginTransaction()
+                    Using command As Microsoft.Data.Sqlite.SqliteCommand = connection.CreateCommand()
+                        command.Transaction = transaction
+                        command.CommandText = "DELETE FROM md_fts; DELETE FROM md_doc;"
+                        command.ExecuteNonQuery()
+                    End Using
+                    transaction.Commit()
+                End Using
+            End Try
+            _log.Write(LogLevel.Info, If(recreated, "本文索引: fulltext.db を作り直した", "本文索引: 表を空にした") & "。名前索引と突き合わせて取り込み直す")
+            RaiseEvent Rebuilt(Me, New FullTextRebuiltEventArgs(recreated))
+            Reconcile()
+        End Sub
 
         ''' <summary>名前索引と突き合わせて当てる（作業のスレッドで。M3-03a）。</summary>
         Private Sub Reconcile()

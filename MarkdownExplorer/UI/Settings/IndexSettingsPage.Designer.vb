@@ -40,6 +40,7 @@ Partial Class IndexSettingsPage
         Me.RemoveRootButton = New System.Windows.Forms.Button()
         Me.RescanRootButton = New System.Windows.Forms.Button()
         Me.RebuildAllButton = New System.Windows.Forms.Button()
+        Me.RebuildFullTextButton = New System.Windows.Forms.Button()
         Me.RootEditorGroup = New System.Windows.Forms.GroupBox()
         Me.DepthCheckBox = New System.Windows.Forms.CheckBox()
         Me.DepthUpDown = New System.Windows.Forms.NumericUpDown()
@@ -218,6 +219,7 @@ Partial Class IndexSettingsPage
         Me.RootButtonsPanel.Controls.Add(Me.RemoveRootButton)
         Me.RootButtonsPanel.Controls.Add(Me.RescanRootButton)
         Me.RootButtonsPanel.Controls.Add(Me.RebuildAllButton)
+        Me.RootButtonsPanel.Controls.Add(Me.RebuildFullTextButton)
         Me.RootButtonsPanel.Dock = System.Windows.Forms.DockStyle.Bottom
         Me.RootButtonsPanel.Location = New System.Drawing.Point(3, 193)
         Me.RootButtonsPanel.Name = "RootButtonsPanel"
@@ -248,12 +250,23 @@ Partial Class IndexSettingsPage
         '
         Me.RebuildAllButton.Anchor = CType((System.Windows.Forms.AnchorStyles.Top Or System.Windows.Forms.AnchorStyles.Right), System.Windows.Forms.AnchorStyles)
         Me.RebuildAllButton.Enabled = False
-        Me.RebuildAllButton.Location = New System.Drawing.Point(446, 4)
+        Me.RebuildAllButton.Location = New System.Drawing.Point(462, 4)
         Me.RebuildAllButton.Name = "RebuildAllButton"
-        Me.RebuildAllButton.Size = New System.Drawing.Size(140, 27)
-        Me.RebuildAllButton.TabIndex = 2
+        Me.RebuildAllButton.Size = New System.Drawing.Size(124, 27)
+        Me.RebuildAllButton.TabIndex = 3
         Me.RebuildAllButton.Text = "すべて再構築..."
         Me.RebuildAllButton.UseVisualStyleBackColor = True
+        '
+        'RebuildFullTextButton
+        '
+        Me.RebuildFullTextButton.Anchor = CType((System.Windows.Forms.AnchorStyles.Top Or System.Windows.Forms.AnchorStyles.Right), System.Windows.Forms.AnchorStyles)
+        Me.RebuildFullTextButton.Enabled = False
+        Me.RebuildFullTextButton.Location = New System.Drawing.Point(322, 4)
+        Me.RebuildFullTextButton.Name = "RebuildFullTextButton"
+        Me.RebuildFullTextButton.Size = New System.Drawing.Size(134, 27)
+        Me.RebuildFullTextButton.TabIndex = 2
+        Me.RebuildFullTextButton.Text = "本文索引の再構築..."
+        Me.RebuildFullTextButton.UseVisualStyleBackColor = True
         '
         'RootEditorGroup
         '
@@ -368,12 +381,11 @@ Partial Class IndexSettingsPage
         'FullTextCheckBox
         '
         Me.FullTextCheckBox.AutoSize = True
-        Me.FullTextCheckBox.Enabled = False
         Me.FullTextCheckBox.Location = New System.Drawing.Point(300, 92)
         Me.FullTextCheckBox.Name = "FullTextCheckBox"
         Me.FullTextCheckBox.Size = New System.Drawing.Size(210, 19)
         Me.FullTextCheckBox.TabIndex = 9
-        Me.FullTextCheckBox.Text = "Markdown の本文を索引する（まだ使えません）"
+        Me.FullTextCheckBox.Text = "Markdown の本文を索引する"
         Me.FullTextCheckBox.UseVisualStyleBackColor = True
         '
         'RulesTab
@@ -606,6 +618,7 @@ Partial Class IndexSettingsPage
     Friend WithEvents RemoveRootButton As System.Windows.Forms.Button
     Friend WithEvents RescanRootButton As System.Windows.Forms.Button
     Friend WithEvents RebuildAllButton As System.Windows.Forms.Button
+    Friend WithEvents RebuildFullTextButton As System.Windows.Forms.Button
     Friend WithEvents RootEditorGroup As System.Windows.Forms.GroupBox
     Friend WithEvents DepthCheckBox As System.Windows.Forms.CheckBox
     Friend WithEvents DepthUpDown As System.Windows.Forms.NumericUpDown

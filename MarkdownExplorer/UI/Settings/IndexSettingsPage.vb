@@ -277,6 +277,8 @@ Public Class IndexSettingsPage
         RescanRootButton.Enabled = running AndAlso root IsNot Nothing AndAlso root.Enabled AndAlso IsIndexed(root) AndAlso
                                    IsConnected(root)
         RebuildAllButton.Enabled = running AndAlso _before IsNot Nothing AndAlso _before.Roots.Any(Function(other) other.Enabled)
+        ' 本文索引の再構築は、本文索引のサービスが動いているときだけ（M3-11）
+        RebuildFullTextButton.Enabled = AppServices.FullText IsNot Nothing
     End Sub
 
     ''' <summary>索引のサービスから取った状態で、ルートがつながっているか（まだ取っていなければ False）。</summary>
@@ -330,6 +332,26 @@ Public Class IndexSettingsPage
         RefreshSummaries()
     End Sub
 
+    ''' <summary>
+    ''' 本文索引の再構築（02 §2.6。M3-11）。fulltext.db を作り直して、本文索引が ON のルートの Markdown を取り込み直すこと、終わるまで本文検索の結果が
+    ''' 欠けることを出して確かめる（既定は「いいえ」）。取り込む対象は、適用した設定で決まる。
+    ''' </summary>
+    Private Sub RebuildFullTextButton_Click(sender As Object, e As EventArgs) Handles RebuildFullTextButton.Click
+        Dim fullText As Core.FullText.FullTextService = AppServices.FullText
+        If fullText Is Nothing OrElse Not EnsureApplied() Then Return
+        Dim lines As New List(Of String) From {
+            "本文索引を作り直しますか？",
+            "本文索引（fulltext.db）を消して、本文索引が ON のルートの Markdown を取り込み直します。終わるまで、本文検索の結果が欠けます（進み具合はステータスバーに出ます）。",
+            "",
+            "本文検索の結果がおかしいとき（あるはずの文書が出ないなど）の回復用です。名前の索引はそのままです。"}
+        If MessageBox.Show(FindForm(), String.Join(vbCrLf, lines), "本文索引の再構築", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
+                           MessageBoxDefaultButton.Button2) <> DialogResult.Yes Then
+            Return
+        End If
+        AppServices.Log.Write(LogLevel.Info, "本文索引の再構築を始めた（設定ウィンドウから）")
+        fullText.RequestRebuild()
+    End Sub
+
     Private Sub RootList_SelectedIndexChanged(sender As Object, e As EventArgs) Handles RootList.SelectedIndexChanged
         ShowEditor()
     End Sub
@@ -358,7 +380,7 @@ Public Class IndexSettingsPage
 
     ''' <summary>下の欄の変更を、選んだルートに書く。</summary>
     Private Sub Editor_Changed(sender As Object, e As EventArgs) Handles DepthCheckBox.CheckedChanged, DepthUpDown.ValueChanged, RescanComboBox.SelectedIndexChanged,
-        IntervalUpDown.ValueChanged, WatchCheckBox.CheckedChanged, HiddenCheckBox.CheckedChanged
+        IntervalUpDown.ValueChanged, WatchCheckBox.CheckedChanged, HiddenCheckBox.CheckedChanged, FullTextCheckBox.CheckedChanged
         If _loading Then Return
         Dim root As IndexRoot = SelectedRoot()
         If root Is Nothing Then Return
@@ -369,6 +391,8 @@ Public Class IndexSettingsPage
         IntervalUpDown.Enabled = root.Rescan = RescanPolicy.Interval
         root.Watch = WatchCheckBox.Checked
         root.IncludeHidden = HiddenCheckBox.Checked
+        ' 本文索引の ON／OFF（02 §2.2。適用すると、本文索引の突き合わせで取り込む・消す。名前の索引はスキャンし直さない。M3-11）
+        root.FullText = FullTextCheckBox.Checked
         FillItem(RootList.SelectedItems(0))
         MarkChanged()
     End Sub

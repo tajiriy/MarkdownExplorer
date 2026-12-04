@@ -169,6 +169,48 @@ Public Class FullTextIngesterTests
         End Using
     End Sub
 
+    ''' <summary>
+    ''' 本文索引の作り直し（M3-11）: ファイルを消して作り直し、名前索引と突き合わせて取り込み直す。名前索引にない文書は戻らない。検索で読む接続を使っていて
+    ''' 消せないときは、表を空にして同じく取り込み直す。
+    ''' </summary>
+    <TestMethod>
+    Public Sub ServiceRebuildsDatabase()
+        Dim root As String = IO.Path.Combine(_folder, "docs")
+        Dim a As String = Write("a.md", "# 文書 A" & vbLf & "作り直す本文です")
+        Dim index As New NameIndex(New TextNormalizer(True))
+        Dim rootEntry As Integer = index.Add(-1, root, EntryFlags.Directory, 1US, 0, 0)
+        Dim info As New FileInfo(a)
+        index.Add(rootEntry, info.Name, EntryFlags.None, 1US, info.Length, info.LastWriteTimeUtc.ToFileTimeUtc())
+        Using connection As SqliteConnection = _database.OpenConnection()
+            FullTextIngester.Write(connection, {New FullTextContent(IO.Path.Combine(root, "gone.md"), 1, 1, "UTF-8", "gone.md", "消えた文書の本文")}, Nothing, 0)
+        End Using
+        Using store As New IndexStore(index)
+            Using service As New FullTextService(_database, store, Function() New FullTextTarget({".md"}, {1US}), Nothing, _entries, New ReadGate(TimeSpan.FromSeconds(5)))
+                Dim rebuilt As New Collections.Concurrent.ConcurrentQueue(Of Boolean)()
+                Dim done As New ManualResetEventSlim(False)
+                AddHandler service.Rebuilt, Sub(sender, e) rebuilt.Enqueue(e.Recreated)
+                AddHandler service.Ingested, Sub(sender, e) If e.Remaining = 0 AndAlso rebuilt.Count > 0 Then done.Set()
+                service.RequestRebuild()
+                Assert.IsTrue(done.Wait(TimeSpan.FromSeconds(20)), "作り直して取り込み終える")
+                CollectionAssert.AreEqual({True}, rebuilt.ToArray(), "ファイルを作り直した")
+                Assert.AreEqual(1L, Matches("作り直す本文"))
+                Assert.AreEqual(0L, Matches("消えた文書"), "名前索引にない文書は戻らない")
+
+                ' 検索で読む接続を使っている間は、表を空にして作り直す
+                done.Reset()
+                Using reader As SqliteConnection = _database.OpenReadConnection(), command As SqliteCommand = reader.CreateCommand()
+                    command.CommandText = "SELECT count(*) FROM md_doc;"
+                    command.ExecuteScalar()
+                    service.RequestRebuild()
+                    Assert.IsTrue(done.Wait(TimeSpan.FromSeconds(20)), "表を空にして取り込み終える")
+                End Using
+                CollectionAssert.AreEqual({True, False}, rebuilt.ToArray(), "消せないので表を空にした")
+                Assert.AreEqual(1L, Matches("作り直す本文"))
+            End Using
+        End Using
+        _database.ReleaseReadConnections()
+    End Sub
+
     <TestMethod>
     Public Sub ServiceIngestsTouchedDocuments()
         Dim root As String = IO.Path.Combine(_folder, "docs")
