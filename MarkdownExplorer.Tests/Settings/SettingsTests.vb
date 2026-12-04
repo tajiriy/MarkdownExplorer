@@ -121,6 +121,28 @@ Public Class SettingsTests
         Assert.IsTrue(SettingsSerializer.Deserialize("{""Search"": {""UnifyKana"": true}}").Search.FuzzySearch, "項目がなければ既定")
     End Sub
 
+    ''' <summary>
+    ''' 起動時のモード（02 §3.2。M3-35）: 既定は前回のモード（Nothing）。固定のモードは名前で書いて読み戻せ、新しく開くウィンドウのモード（InitialMode）になる。
+    ''' 知らない名前は前回のモード。最大表示件数（02 §10）: 既定 1,000 件、100〜10,000 に収める。
+    ''' </summary>
+    <TestMethod>
+    Public Sub StartupModeAndResultLimitRoundTrip()
+        Dim settings As New AppSettings()
+        Assert.IsFalse(settings.Search.StartupMode.HasValue)
+        settings.Search.LastMode = MarkdownExplorer.Core.Search.SearchMode.Files
+        Assert.AreEqual(MarkdownExplorer.Core.Search.SearchMode.Files, settings.Search.InitialMode, "前回のモード")
+        settings.Search.StartupMode = MarkdownExplorer.Core.Search.SearchMode.Markdown
+        Assert.AreEqual(MarkdownExplorer.Core.Search.SearchMode.Markdown, settings.Search.InitialMode, "固定のモード")
+        Dim loaded As AppSettings = SettingsSerializer.Deserialize(SettingsSerializer.Serialize(settings))
+        Assert.AreEqual(MarkdownExplorer.Core.Search.SearchMode.Markdown, loaded.Search.StartupMode.Value)
+        Assert.IsFalse(SettingsSerializer.Deserialize("{""Search"": {""StartupMode"": ""Future""}}").Search.StartupMode.HasValue, "知らない名前は前回のモード")
+        Assert.AreEqual(1000, New AppSettings().Search.ResultLimit)
+        settings.Search.ResultLimit = 5000
+        Assert.AreEqual(5000, SettingsSerializer.Deserialize(SettingsSerializer.Serialize(settings)).Search.ResultLimit)
+        Assert.AreEqual(100, SettingsSerializer.Deserialize("{""Search"": {""ResultLimit"": 3}}").Search.ResultLimit, "範囲に収める")
+        Assert.AreEqual(10000, SettingsSerializer.Deserialize("{""Search"": {""ResultLimit"": 99999}}").Search.ResultLimit)
+    End Sub
+
     ''' <summary>プレビューペインの表示（M2-29a）。既定は出す。書いて読み戻せる。項目がなければ既定。</summary>
     <TestMethod>
     Public Sub ShowPreviewRoundTrip()

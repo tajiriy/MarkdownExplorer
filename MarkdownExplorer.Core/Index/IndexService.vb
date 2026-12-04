@@ -406,6 +406,50 @@ Namespace Index
         End Function
 
         ''' <summary>
+        ''' ひらがなとカタカナの同一視（02 §3.5）を切り替えて、名前の索引の検索用の名前を作り直す（設定ウィンドウの検索のページ。M1-41a の申し送り、M3-35）。
+        ''' 書き込みのスレッドで <see cref="NameIndex.RebuildNormalizedNames"/> を呼ぶ。作り直せなければ（検索用の名前・パスが長すぎる。
+        ''' <see cref="ArgumentException"/>）、索引は元の正規化のまま、その例外で終わる Task を返す。索引を読み込んでいる途中なら、作業の列に積み、起動の流れ
+        ''' （読み込み）の後で確かめて作り直す（起動の流れは、始めたときの設定の写しの値で索引を作るため）。まだ始めていなければ何もしない（始めるときに、
+        ''' 設定の値で作る）。スナップショットは読み込むときに正規化を作り直すので、書き直さない。
+        ''' </summary>
+        Public Function ChangeKanaUnificationAsync(unifyKana As Boolean) As Task
+            Dim store As IndexStore = Me.Store
+            If store IsNot Nothing Then Return RebuildForKana(store, unifyKana)
+            If _worker Is Nothing OrElse Volatile.Read(_disposed) <> 0 Then Return Task.CompletedTask
+            Dim done As New TaskCompletionSource(Of Boolean)()
+            Enqueue(New WorkItem(
+                Sub()
+                    Dim loaded As IndexStore = Me.Store
+                    If loaded Is Nothing Then
+                        ' 読み込めなかった（次に読み込むときに、設定の値で作る）
+                        done.TrySetResult(True)
+                        Return
+                    End If
+                    RebuildForKana(loaded, unifyKana).ContinueWith(
+                        Sub(rebuilt)
+                            If rebuilt.IsFaulted Then
+                                done.TrySetException(rebuilt.Exception.InnerExceptions)
+                            ElseIf rebuilt.IsCanceled Then
+                                done.TrySetCanceled()
+                            Else
+                                done.TrySetResult(True)
+                            End If
+                        End Sub, TaskContinuationOptions.ExecuteSynchronously)
+                End Sub))
+            Return done.Task
+        End Function
+
+        ''' <summary>store の索引の検索用の名前を、同一視の設定で作り直す（書き込みのスレッドで。同じ設定なら何もしない）。</summary>
+        Private Function RebuildForKana(store As IndexStore, unifyKana As Boolean) As Task
+            Return store.Submit(
+                Sub(index)
+                    If index.Normalizer.UnifyKana = unifyKana Then Return
+                    index.RebuildNormalizedNames(New TextNormalizer(unifyKana))
+                    _log.Write(LogLevel.Info, "名前の索引の検索用の名前を作り直した（ひらがなとカタカナの同一視: " & If(unifyKana, "する", "しない") & "）")
+                End Sub)
+        End Function
+
+        ''' <summary>
         ''' 索引の設定（ルート・除外ルール）を差し替える（設定ウィンドウの適用。04 §4.6 の「設定の差し替え」、M1-100）。settings はこの時点の写しを使う。
         ''' 作業のスレッドで順に行い、終わったら <see cref="ConfigurationChanged"/> を起こす。走っている再スキャンは取り消し、差し替えた後でやり直す。
         ''' rescanNow が False（「次の起動時」）なら、設定が変わったルート・新しいルートをスキャンしない（設定のハッシュを空にしておくので、次の起動で

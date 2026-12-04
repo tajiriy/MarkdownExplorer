@@ -119,8 +119,8 @@ Partial Public Class ExplorerForm
             AddHandler service.Loaded, AddressOf IndexService_Loaded
             AddHandler service.ConfigurationChanged, AddressOf IndexService_ConfigurationChanged
         End If
-        ' 最後に使ったモードで始める（02 §3.2 の「前回のモード」。M1-84b）
-        ShowSearchMode(AppServices.Settings.Search.LastMode)
+        ' 起動時のモード（固定のモードがあればそれ、なければ最後に使ったモード。02 §3.2。M1-84b・M3-35）
+        ShowSearchMode(AppServices.Settings.Search.InitialMode)
         ' 場所の列は検索結果のとき、抜粋の列は本文検索の結果のときだけ出す（列の幅は、デザイナの並びでの位置で覚えておく。M3-08）
         ItemList.Columns.Remove(LocationColumn)
         ItemList.Columns.Remove(SnippetColumn)
@@ -457,7 +457,8 @@ Partial Public Class ExplorerForm
         Dim options As New SearchOptions With {.Mode = _searchMode, .MarkdownExtensions = AppServices.Settings.General.MarkdownExtensions.ToArray(),
                                                .QuickAccess = Volatile.Read(_quickAccessSnapshot),
                                                .SortColumn = _resultSortColumn, .SortDescending = _resultSortDescending,
-                                               .ScopePath = SearchScopePath(), .Fuzzy = AppServices.Settings.Search.FuzzySearch, .FullPath = FullPathMode}
+                                               .ScopePath = SearchScopePath(), .Fuzzy = AppServices.Settings.Search.FuzzySearch, .FullPath = FullPathMode,
+                                               .Limit = AppServices.Settings.Search.ResultLimit}
         ' 次の検索のために、写しを新しくしておく（変わっていなければ、作り直さずに今の写しが返る）
         RefreshQuickAccessSnapshot()
         ' 未接続のルートの項目は、グレー表示する（02 §2.7、M1-90。接続の状態は検索したときのもの。変わったら F5 か次の入力で映る）

@@ -420,6 +420,58 @@ Namespace Settings
         <JsonProperty("LastMode", NullValueHandling:=NullValueHandling.Ignore)>
         Private Property LastModeName As String
 
+        ''' <summary>
+        ''' 起動時のモード（02 §3.2 の「前回のモード」か「固定のモード」。M3-35）。Nothing なら前回のモード（<see cref="LastMode"/>）。設定ファイルには名前で書き
+        ''' （前回のモードなら項目を書かない）、知らない名前（新しい版で足したモードなど）は前回のモードとして扱う（名前はそのまま書き戻す）。
+        ''' </summary>
+        <JsonIgnore>
+        Public Property StartupMode As Search.SearchMode?
+            Get
+                If String.IsNullOrWhiteSpace(StartupModeName) Then Return Nothing
+                For Each candidate As String In [Enum].GetNames(GetType(Search.SearchMode))
+                    If String.Equals(candidate, StartupModeName.Trim(), StringComparison.OrdinalIgnoreCase) Then
+                        Return DirectCast([Enum].Parse(GetType(Search.SearchMode), candidate), Search.SearchMode)
+                    End If
+                Next
+                Return Nothing
+            End Get
+            Set(value As Search.SearchMode?)
+                StartupModeName = If(value.HasValue, value.Value.ToString(), Nothing)
+            End Set
+        End Property
+
+        <JsonProperty("StartupMode", NullValueHandling:=NullValueHandling.Ignore)>
+        Private Property StartupModeName As String
+
+        ''' <summary>新しく開くエクスプローラウィンドウの検索モード（固定のモードがあればそれ、なければ前回のモード）。</summary>
+        <JsonIgnore>
+        Public ReadOnly Property InitialMode As Search.SearchMode
+            Get
+                Dim fixedMode As Search.SearchMode? = StartupMode
+                Return If(fixedMode.HasValue, fixedMode.Value, LastMode)
+            End Get
+        End Property
+
+        ''' <summary>最大表示件数の下限・上限・既定（02 §10。M3-35）。</summary>
+        Public Const MinResultLimit As Integer = 100
+        Public Const MaxResultLimit As Integer = 10000
+        Public Const DefaultResultLimit As Integer = 1000
+
+        ''' <summary>
+        ''' 検索結果の最大表示件数（02 §3.1・§3.9・§10。名前検索と本文検索の両方。既定 1,000 件、<see cref="MinResultLimit"/>〜<see cref="MaxResultLimit"/>。
+        ''' 範囲の外の値は、読むときに範囲に収める）。
+        ''' </summary>
+        Public Property ResultLimit As Integer
+            Get
+                Return _resultLimit
+            End Get
+            Set(value As Integer)
+                _resultLimit = Math.Max(MinResultLimit, Math.Min(MaxResultLimit, value))
+            End Set
+        End Property
+
+        Private _resultLimit As Integer = DefaultResultLimit
+
         ''' <summary>この版が知らない項目（そのまま書き戻す）。</summary>
         <JsonExtensionData>
         Public Property Unknown As IDictionary(Of String, JToken)

@@ -1,8 +1,10 @@
 ﻿Imports System.IO
 Imports System.Threading
+Imports System.Threading.Tasks
 Imports MarkdownExplorer.Core.FileSystem
 Imports MarkdownExplorer.Core.Index
 Imports MarkdownExplorer.Core.Rules
+Imports MarkdownExplorer.Core.Search
 Imports MarkdownExplorer.Core.Settings
 Imports Microsoft.VisualStudio.TestTools.UnitTesting
 
@@ -1012,6 +1014,45 @@ Public Class IndexServiceTests
                 Assert.IsTrue(fixture.Has("C:\data\a.md"), "空の索引から、スキャンして作る")
             End Using
             CollectionAssert.AreEqual(before, File.ReadAllBytes(fixture.SnapshotPath), "読めなかったファイルは上書きしない")
+        End Using
+    End Sub
+
+    ''' <summary>
+    ''' ひらがなとカタカナの同一視の切り替え（設定ウィンドウの検索のページ。M3-35）: 動いている索引の検索用の名前を作り直し、検索にすぐ効く。同じ値なら何もしない。
+    ''' </summary>
+    <TestMethod>
+    Public Sub ChangesKanaUnification()
+        Using fixture As New Fixture()
+            fixture.Tree.AddFile("C:\data\カタログ.md", 9)
+            Dim service As IndexService = fixture.Restart()
+            Dim found As Func(Of String, Integer) =
+                Function(text) service.Store.Read(Function(index) NameSearcher.Search(index, SearchQuery.Parse(text)).TotalCount)
+            Assert.AreEqual(1, found("かたろぐ"), "既定は同一視する")
+            service.ChangeKanaUnificationAsync(False).Wait()
+            Assert.AreEqual(0, found("かたろぐ"), "同一視しない")
+            Assert.AreEqual(1, found("カタログ"))
+            Assert.IsFalse(service.Store.Read(Function(index) index.Normalizer.UnifyKana))
+            service.ChangeKanaUnificationAsync(False).Wait()
+            service.ChangeKanaUnificationAsync(True).Wait()
+            Assert.AreEqual(1, found("かたろぐ"), "戻す")
+        End Using
+    End Sub
+
+    ''' <summary>
+    ''' 索引を読み込んでいる途中（始めた直後）に同一視を切り替えても、読み込みの後で作り直す（起動の流れは、始めたときの設定の値で索引を作るため。M3-35）。
+    ''' </summary>
+    <TestMethod>
+    Public Sub ChangesKanaUnificationWhileLoading()
+        Using fixture As New Fixture()
+            fixture.Tree.AddFile("C:\data\カタログ.md", 9)
+            fixture.Restart()
+            ' 2 回目の起動（スナップショットから読む）の直後に切り替える
+            Dim service As IndexService = fixture.StartOnly()
+            Dim change As Task = service.ChangeKanaUnificationAsync(False)
+            Assert.IsTrue(change.Wait(TimeSpan.FromSeconds(20)), "読み込みの後で作り直し終える")
+            Assert.IsTrue(service.WaitForIdle(TimeSpan.FromSeconds(20)))
+            Assert.IsFalse(service.Store.Read(Function(index) index.Normalizer.UnifyKana), "設定の値（同一視しない）の正規化になる")
+            Assert.AreEqual(0, service.Store.Read(Function(index) NameSearcher.Search(index, SearchQuery.Parse("かたろぐ")).TotalCount))
         End Using
     End Sub
 
