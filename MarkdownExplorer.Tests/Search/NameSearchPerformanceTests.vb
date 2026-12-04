@@ -12,6 +12,8 @@ Imports Microsoft.VisualStudio.TestTools.UnitTesting
 ''' 見る（目標の 5 倍）。走査と下ごしらえの並列化に頼って目標を満たしているので、論理コアが 8 つ未満の PC では値を出すだけにする
 ''' （コードに問題がなくても超えうるため）。論理コアの少ない PC の参考として、走査に使うスレッドを 4 つにした値も出す（目標では確かめない）。
 ''' 測った値は TestContext に出す（<c>vstest.console.exe … /Tests:NameSearchPerformanceTests /logger:"console;verbosity=detailed"</c>）。
+''' あいまい検索（画面の既定は ON）・必ず含まれる文字列のある正規表現・フルパス照合の名前の語も目標で確かめ、必ず含まれる文字列のない正規表現（07 §1 #5）と、
+''' フルパス照合のワイルドカード・正規表現（07 §1 #230）は値を出すだけにする（M3-34）。
 ''' </summary>
 <TestClass>
 Public Class NameSearchPerformanceTests
@@ -79,9 +81,11 @@ Public Class NameSearchPerformanceTests
     ''' ヒットが minimumHits 件より少なければ失敗にする（合成データとクエリが、06 の完了条件の形〔数十万件ヒットなど〕になっているか）。ヒットの数も返す。
     ''' </summary>
     Private Function Measure(query As String, scope As String, mode As SearchMode, parallelism As Integer, minimumHits As Integer, ByRef hits As Integer,
-                             Optional sort As SearchSortColumn = SearchSortColumn.Relevance) As Double
+                             Optional sort As SearchSortColumn = SearchSortColumn.Relevance, Optional fuzzy As Boolean = False,
+                             Optional fullPath As Boolean = False) As Double
         Dim parsed As SearchQuery = SearchQuery.Parse(query)
-        Dim options As New SearchOptions With {.QuickAccess = _snapshot, .ScopePath = scope, .Mode = mode, .MaxDegreeOfParallelism = parallelism, .SortColumn = sort}
+        Dim options As New SearchOptions With {.QuickAccess = _snapshot, .ScopePath = scope, .Mode = mode, .MaxDegreeOfParallelism = parallelism, .SortColumn = sort,
+                                               .Fuzzy = fuzzy, .FullPath = fullPath}
         Dim times As New List(Of Double)()
         hits = 0
         GC.Collect()
@@ -95,8 +99,9 @@ Public Class NameSearchPerformanceTests
         Next
         times.Sort()
         Dim median As Double = times(times.Count \ 2)
-        TestContext.WriteLine(String.Format(Globalization.CultureInfo.InvariantCulture, "{0,-24} {1,-6} {2,-9} {3,-9} hits {4,9:N0}  median {5,6:N1} ms  max {6,6:N1} ms",
-                                            query, If(scope Is Nothing, "", "scope"), If(mode = SearchMode.All, "", mode.ToString()),
+        Dim flags As String = If(scope Is Nothing, "", "scope ") & If(fuzzy, "fuzzy ", "") & If(fullPath, "fullpath ", "")
+        TestContext.WriteLine(String.Format(Globalization.CultureInfo.InvariantCulture, "{0,-24} {1,-15} {2,-9} {3,-9} hits {4,9:N0}  median {5,6:N1} ms  max {6,6:N1} ms",
+                                            query, flags.Trim(), If(mode = SearchMode.All, "", mode.ToString()),
                                             If(sort = SearchSortColumn.Relevance, "", sort.ToString()), hits, median, times(times.Count - 1)))
         Assert.IsTrue(hits >= minimumHits, query & " のヒットが " & hits.ToString(Globalization.CultureInfo.InvariantCulture) & " 件で、" &
                       minimumHits.ToString(Globalization.CultureInfo.InvariantCulture) & " 件に足りない（合成データとクエリが合っていない）")
@@ -146,6 +151,44 @@ Public Class NameSearchPerformanceTests
             Tuple.Create("\spec \data", SearchSortColumn.Size)}
             Dim median As Double = Measure(item.Item1, Nothing, SearchMode.All, -1, 1, hits, item.Item2)
             If median > limit Then results.Add(item.Item1 & "（" & item.Item2.ToString() & " の順）: " & median.ToString("N1", Globalization.CultureInfo.InvariantCulture) & " ms")
+        Next
+        ' あいまい検索（M3-30・M3-34。画面の既定は ON なので、ふつうの名前の語も、部分一致しない項目にあいまい一致を試す）
+        For Each item As Tuple(Of String, Integer) In {
+            Tuple.Create("spec", 100000),
+            Tuple.Create("spcmd", 1000),
+            Tuple.Create("rptdsg", 1000),
+            Tuple.Create("仕様議", 1000),
+            Tuple.Create("spec 1 md", 1)}   ' 3 文字未満の語との AND（あいまい一致を試すのは spec だけ）を、あいまい検索を使う設定で
+            Dim median As Double = Measure(item.Item1, Nothing, SearchMode.All, -1, item.Item2, hits, fuzzy:=True)
+            If median > limit Then results.Add(item.Item1 & "（あいまい検索）: " & median.ToString("N1", Globalization.CultureInfo.InvariantCulture) & " ms")
+        Next
+        ' 正規表現（M3-32・M3-34）: 必ず含まれる文字列のあるパターンで目標を確かめる（07 §1 #5）
+        For Each item As Tuple(Of String, Integer) In {
+            Tuple.Create("re:^spec_.*\.md$", 1000),
+            Tuple.Create("re:report_(notes|data)_\d+", 1000),
+            Tuple.Create("re:^readme_[a-z]+_\d{3}\.", 10)}   ' 約 50 件（通し番号が 3 桁の 900 件 × ファイル 7/8 × 1 語目 1/12 × 2 語目が英字 9/12）
+            Dim median As Double = Measure(item.Item1, Nothing, SearchMode.All, -1, item.Item2, hits)
+            If median > limit Then results.Add(item.Item1 & ": " & median.ToString("N1", Globalization.CultureInfo.InvariantCulture) & " ms")
+        Next
+        ' 参考: 必ず含まれる文字列のない正規表現は、全件に正規表現を当てるので目標を満たせない（07 §1 #5 の例外）。目標では確かめない
+        TestContext.WriteLine("--- 必ず含まれる文字列のない正規表現（参考）")
+        Measure("re:\d{5,}", Nothing, SearchMode.All, -1, 1, hits)
+        ' フルパス照合（M3-32a・M3-34）: 名前の語・パスを含む語は、フォルダごとの下ごしらえで目標を満たすので確かめる
+        TestContext.WriteLine("--- フルパス照合")
+        For Each item As Tuple(Of String, Integer) In {
+            Tuple.Create("spec_report", 1000),
+            Tuple.Create("spec_report notes", 100)}
+            Dim median As Double = Measure(item.Item1, Nothing, SearchMode.All, -1, item.Item2, hits, fullPath:=True)
+            If median > limit Then results.Add(item.Item1 & "（フルパス照合）: " & median.ToString("N1", Globalization.CultureInfo.InvariantCulture) & " ms")
+        Next
+        ' 参考: フルパス照合のワイルドカード（区切り文字を含まないもの）・正規表現は、項目ごとにフルパスを組み立てて当てるので目標を満たせない
+        ' （07 §1 #230 の例外。正規表現の必ず含まれる文字列のないパターン〔07 §1 #5〕と同じ扱い）。目標では確かめない
+        TestContext.WriteLine("--- フルパス照合のワイルドカード・正規表現（参考）")
+        For Each item As Tuple(Of String, Integer) In {
+            Tuple.Create("readme_*", 10000),
+            Tuple.Create("*_data_*.md", 1000),
+            Tuple.Create("re:\\spec_[^\\]*\\.*\.md$", 1000)}
+            Measure(item.Item1, Nothing, SearchMode.All, -1, item.Item2, hits, fullPath:=True)
         Next
         ' 参考: 数十万件ヒットする語を場所の順に並べると重い（長いパスどうしを比べる。07 §1 #74）。目標では確かめない
         TestContext.WriteLine("--- 場所の順（参考）")
