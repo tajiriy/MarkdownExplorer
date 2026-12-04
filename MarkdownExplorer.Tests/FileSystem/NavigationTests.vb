@@ -112,4 +112,13 @@ Public Class FolderPathTests
         Assert.IsNull(FolderPath.GetName("\\server\share"))
     End Sub
 
+    ''' <summary>選んだフォルダの配下と、重なったパスを除く（元の順と形を保つ。区切りの位置まで見るので、名前が前方一致するだけのものは残す）。</summary>
+    <TestMethod>
+    Public Sub RemoveNestedKeepsOnlyOutermost()
+        Dim result As List(Of String) = FolderPath.RemoveNested({"C:\a\b\x.md", "C:\a", "C:\ab\y.md", "c:\A\", "\\server\share\d", "\\server\share\d\e", "rel\x"})
+        CollectionAssert.AreEqual({"C:\a", "C:\ab\y.md", "\\server\share\d", "rel\x"}, result)
+        CollectionAssert.AreEqual({"C:\a\b", "C:\a\c"}, FolderPath.RemoveNested({"C:\a\b", "C:\a\c"}), "兄弟はそのまま")
+        CollectionAssert.AreEqual({"C:\"}, FolderPath.RemoveNested({"C:\", "C:\a"}), "ドライブの直下の配下")
+    End Sub
+
 End Class

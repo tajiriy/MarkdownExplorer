@@ -464,7 +464,7 @@ Public Class ExplorerForm
             Dim view As ListViewState = If(refresh AndAlso samePath AndAlso Not keepResults, CaptureListViewState(), Nothing)
             ' 検索結果・候補から移るなら、その表示を履歴に残す（「戻る」で出し直す。02 §3.8、M1-89）
             Dim leavingView As SearchView = If(Not refresh AndAlso Not keepResults, CaptureSearchView(), Nothing)
-            ShowContents(contents, updateList:=Not keepResults)
+            ShowContents(contents, updateList:=Not keepResults, keepMessage:=refresh AndAlso samePath)
             If Not samePath Then _folderShownVersion += 1
             UpdateHistory(path, historyIndex, leavingName, leavingView, keepResults)
             ' 利用として数える（移った操作の種類による。02 §4.3、M1-91）
@@ -623,6 +623,12 @@ Public Class ExplorerForm
         ' Backspace は一覧にフォーカスがあるときだけ戻る（検索ボックスなどでは文字を消す。03 §5.1）
         If keyData = Keys.Back AndAlso ItemList.Focused Then
             GoBack()
+            Return True
+        End If
+        ' ファイル操作のキー（一覧にフォーカスがあるときだけ。03 §5。M3-13〜）
+        Dim fileAction As MethodInvoker = ListFileOperationKeyAction(keyData)
+        If fileAction IsNot Nothing Then
+            fileAction()
             Return True
         End If
         Dim action As MethodInvoker = WindowKeyAction(keyData)
@@ -1092,15 +1098,17 @@ Public Class ExplorerForm
 
     ''' <summary>
     ''' 表示中のフォルダを contents にする。updateList が False なら、一覧（検索結果を出している）は替えず、表示中のフォルダ・題・パンくずだけを替える
-    ''' （検索結果に戻る前に終わった読み込み。M1-85）。
+    ''' （検索結果に戻る前に終わった読み込み。M1-85）。keepMessage なら、ステータスバーの知らせを残す（同じフォルダの読み直し。M3-13）。
     ''' </summary>
-    Private Sub ShowContents(contents As FolderContents, Optional updateList As Boolean = True)
+    Private Sub ShowContents(contents As FolderContents, Optional updateList As Boolean = True, Optional keepMessage As Boolean = False)
         ' 検索結果からフォルダへ移った（項目を開いた、戻る・上へ、サイドバーなど）。検索結果をやめてフォルダ表示にする（02 §3.1 の表）
         If updateList AndAlso IsShowingResults Then LeaveResultsForFolder()
         ' 仮想リストは、項目の数が変わっても選択の番号を残すので、別のフォルダの項目が選ばれたままにならないように消す
         If updateList Then
             ItemList.SelectedIndices.Clear()
-            MessageLabel.Text = ""
+            ' 同じフォルダの読み直し（変更の監視・F5・ファイル操作の後）では、操作の結果の知らせを残す（M3-13）。移動したとき（検索結果から同じフォルダへ
+            ' 戻ったときも）は消す
+            If Not keepMessage Then MessageLabel.Text = ""
         End If
         ' ファイルごとのアイコンは、フォルダを移るたびに取り直す（前のフォルダの要求を捨て、失敗した結果も残さない）
         _fileIcons.Clear()

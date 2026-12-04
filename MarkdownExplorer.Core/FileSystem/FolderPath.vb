@@ -31,6 +31,39 @@
             Return trimmed.Substring(trimmed.LastIndexOf("\"c) + 1)
         End Function
 
+        ''' <summary>
+        ''' paths から、同じパスの重なりと、ほかの項目の配下にあるパスを除く（元の順と形を保つ。大文字小文字は区別しない）。フォルダとその中の項目を
+        ''' 一緒に選んで操作するとき、フォルダへの操作だけにする（中の項目も積むと、フォルダを先に消した後で見つからずに失敗するため。M3-13）。
+        ''' 絶対パスでないものは、比べずにそのまま残す。
+        ''' </summary>
+        Public Shared Function RemoveNested(paths As IEnumerable(Of String)) As List(Of String)
+            If paths Is Nothing Then Throw New ArgumentNullException(NameOf(paths))
+            Dim items As New List(Of String)(paths)
+            Dim selected As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+            For Each path As String In items
+                Dim normalized As String = Normalize(path)
+                If normalized IsNot Nothing Then selected.Add(normalized)
+            Next
+            Dim seen As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+            Dim result As New List(Of String)()
+            For Each path As String In items
+                Dim normalized As String = Normalize(path)
+                If normalized IsNot Nothing Then
+                    If Not seen.Add(normalized) Then Continue For
+                    ' 親をたどって、選んだ項目に当たれば配下（選んだ数ではなく、深さの分だけ調べる）
+                    Dim parent As String = GetParent(normalized)
+                    Dim nested As Boolean = False
+                    While parent IsNot Nothing AndAlso Not nested
+                        nested = selected.Contains(parent)
+                        parent = GetParent(parent)
+                    End While
+                    If nested Then Continue For
+                End If
+                result.Add(path)
+            Next
+            Return result
+        End Function
+
         ''' <summary>区切りを「\」にそろえ、<c>\\?\</c> と末尾の区切りを除いた形（ドライブの直下は <c>C:\</c>）。絶対パスでなければ Nothing。</summary>
         Public Shared Function Normalize(path As String) As String
             Dim rootLength As Integer

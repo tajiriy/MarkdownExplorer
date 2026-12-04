@@ -1,0 +1,109 @@
+﻿Imports MarkdownExplorer.Core.FileSystem
+Imports MarkdownExplorer.Core.Logging
+Imports MarkdownExplorer.Core.Search
+Imports MarkdownExplorer.Platform
+
+' エクスプローラウィンドウのファイル操作（02 §5.4、03 §5.1。M3-13〜）。操作は OS 標準の画面（進捗・競合・確かめ）を使い（IFileOperation。自前で実装しない）、
+' バックグラウンドの STA スレッドで行う（ShellFileOperation。M3-12）。一覧にフォーカスがあるときのキーだけで動く（03 §5）。XML コメントは ExplorerForm.vb の
+' 側にだけ書く（部分クラスでは 1 つだけ）。
+Partial Public Class ExplorerForm
+
+    ''' <summary>ファイル操作をしている（終わるまで、次のファイル操作を始めない。進捗ダイアログを重ねないため）。</summary>
+    Private _fileOperationRunning As Boolean
+
+    ''' <summary>一覧にフォーカスがあるときのファイル操作のキー（03 §5 の「一覧にフォーカスがあるときだけ」）。当てはまらなければ Nothing。</summary>
+    Private Function ListFileOperationKeyAction(keyData As Keys) As MethodInvoker
+        If Not ItemList.Focused Then Return Nothing
+        Select Case keyData
+            Case Keys.Delete, Keys.Control Or Keys.D
+                ' ごみ箱へ移動（確かめを出すかは OS の設定に従う。02 §5.4、05 §3 の Q16。M3-13）
+                Return Sub() DeleteSelection(toRecycleBin:=True)
+        End Select
+        Return Nothing
+    End Function
+
+    ''' <summary>
+    ''' 一覧で選んでいる項目のパス（見出しの行は除く）。表示中のフォルダは含めない（ファイル操作は選んだ項目だけに行う）。未接続のルートの
+    ''' 項目は含めない（つながらないので、操作しても止まるだけ。02 §2.7）。検索結果でフォルダとその中の項目を一緒に選んだときは、フォルダだけにする。
+    ''' </summary>
+    Private Function SelectedItemsForOperation() As List(Of String)
+        Dim paths As New List(Of String)()
+        For Each index As Integer In ItemList.SelectedIndices
+            If IsShowingResults Then
+                If index >= _resultRows.Count Then Continue For
+                Dim row As SearchResultRow = _resultRows(index)
+                If row.Kind <> SearchRowKind.Item OrElse row.Status <> SearchRowStatus.Normal Then Continue For
+                paths.Add(row.FullPath)
+            ElseIf index < _contents.Entries.Count Then
+                paths.Add(IO.Path.Combine(_contents.Path, _contents.Entries(index).Name))
+            End If
+        Next
+        Return FolderPath.RemoveNested(paths)
+    End Function
+
+    ''' <summary>
+    ''' 選んでいる項目を消す（02 §5.4）。toRecycleBin ならごみ箱へ（確かめを出すかは OS の設定に従う。ごみ箱に入らない項目は、OS が完全に削除する前に
+    ''' 確かめる）、そうでなければ完全に削除する（OS の確かめを出す）。終わったら、結果をステータスバーに出し、表示を新しくする（索引への反映は M3-18）。
+    ''' </summary>
+    Private Async Sub DeleteSelection(toRecycleBin As Boolean)
+        If _fileOperationRunning OrElse IsDisposed Then Return
+        Dim paths As List(Of String) = SelectedItemsForOperation()
+        If paths.Count = 0 Then Return
+        Dim label As String = If(toRecycleBin, "ごみ箱へ移動", "完全に削除") & "（" & paths.Count.ToString(Globalization.CultureInfo.InvariantCulture) & " 件）"
+        Dim flags As UInteger = If(toRecycleBin, ShellFileOperation.FOF_ALLOWUNDO, 0UI)
+        _fileOperationRunning = True
+        Try
+            Dim result As FileOperationResult = Await ShellFileOperation.RunAsync(label, Handle, flags,
+                Sub(operation)
+                    For Each path As String In paths
+                        operation.QueueDelete(path)
+                    Next
+                End Sub, AppServices.Log)
+            If IsDisposed Then Return
+            Select Case result.Outcome
+                Case FileOperationOutcome.Completed
+                    MessageLabel.Text = If(paths.Count = 1, IO.Path.GetFileName(paths(0).TrimEnd("\"c)), paths.Count.ToString(Globalization.CultureInfo.CurrentCulture) & " 個の項目") &
+                                        If(toRecycleBin, " をごみ箱へ移しました", " を完全に削除しました")
+                Case FileOperationOutcome.Canceled
+                    MessageLabel.Text = "削除を取り消しました"
+                Case Else
+                    MessageLabel.Text = "削除できませんでした（" & result.Message & "）"
+            End Select
+            ' 取り消し・失敗でも直す（進捗の途中で取り消した・一部だけ失敗したときは、消えた項目がある）
+            AfterFileOperation(paths)
+        Catch ex As Exception When TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException OrElse TypeOf ex Is ArgumentException OrElse
+                                   TypeOf ex Is Runtime.InteropServices.COMException
+            ' 項目が見つからない・アクセスできないなど（操作を始める前）
+            AppServices.Log.Write(LogLevel.Warning, "削除を始められなかった: " & String.Join(", ", paths), ex)
+            If Not IsDisposed Then MessageLabel.Text = "削除できませんでした（" & ex.Message & "）"
+        Catch ex As Exception
+            AppServices.Log.Write(LogLevel.Error, "削除の途中で想定外のエラー: " & String.Join(", ", paths), ex)
+            If Not IsDisposed Then MessageLabel.Text = "削除できませんでした（ログを確認してください）"
+        Finally
+            _fileOperationRunning = False
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' ファイル操作の後に、表示を新しくする。フォルダ表示は、変更を監視していれば監視の知らせで直る（読み直すと、選択とステータスバーの知らせが消える）ので、
+    ''' 監視していないときだけ読み直す。検索結果は、なくなった項目の行を消す（UI スレッドの外で有無を確かめる）。
+    ''' </summary>
+    Private Async Sub AfterFileOperation(paths As List(Of String))
+        Try
+            If IsShowingResults Then
+                Dim rows As List(Of SearchResultRow) = _resultRows
+                Dim gone As List(Of String) = Await Task.Run(Function() paths.Where(Function(path) Not IO.File.Exists(path) AndAlso Not IO.Directory.Exists(path)).ToList())
+                If IsDisposed OrElse _resultRows IsNot rows Then Return
+                For Each path As String In gone
+                    RemoveResultRows(path)
+                Next
+            ElseIf _folderWatcher Is Nothing AndAlso Not String.IsNullOrEmpty(CurrentFolder) Then
+                LoadFolder(CurrentFolder, -1, Nothing, refresh:=True)
+            End If
+        Catch ex As Exception
+            ' 表示を直せなかっただけ（記録する。Async Sub の外へ出さない）
+            AppServices.Log.Write(LogLevel.Warning, "ファイル操作の後に表示を直せなかった", ex)
+        End Try
+    End Sub
+
+End Class
