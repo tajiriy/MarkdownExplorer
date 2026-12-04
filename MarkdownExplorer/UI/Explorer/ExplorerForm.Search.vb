@@ -279,6 +279,8 @@ Partial Public Class ExplorerForm
     Private Sub IndexService_Loaded(sender As Object, e As EventArgs)
         PostToUi(
             Sub()
+                ' 最初の検索の画面の側の処理を、アイドルのときに一度通しておく（M3-00d）
+                ScheduleSearchWarmUp()
                 If _searchWaitingForIndex Then
                     RunSearch()
                 ElseIf _showingCandidates AndAlso _candidatesWithoutIndex AndAlso String.IsNullOrWhiteSpace(SearchBox.Text) Then
@@ -286,6 +288,68 @@ Partial Public Class ExplorerForm
                     ShowCandidates(SelectedResultPath())
                 End If
             End Sub)
+    End Sub
+
+    ' ---- 検索の空打ち（M3-00d。07 §4 の 6 の推奨 (b)） ----
+
+    ''' <summary>検索の画面の側の空打ちを始めた（アプリで 1 回だけ。JIT と描画の準備はプロセスで共有する）。</summary>
+    Private Shared _searchWarmUpStarted As Integer
+
+    ''' <summary>索引を読み込んだ後の最初のアイドルのときに、検索の画面の側の空打ちをする（まだしていなければ）。</summary>
+    Private Sub ScheduleSearchWarmUp()
+        If Volatile.Read(_searchWarmUpStarted) <> 0 OrElse IsDisposed Then Return
+        AddHandler Application.Idle, AddressOf WarmUpSearchOnIdle
+    End Sub
+
+    Private Sub WarmUpSearchOnIdle(sender As Object, e As EventArgs)
+        RemoveHandler Application.Idle, AddressOf WarmUpSearchOnIdle
+        WarmUpSearchUi()
+    End Sub
+
+    ''' <summary>
+    ''' 起動直後の最初の検索が、JIT と最初の描画の準備の分だけ遅くならないように（M1-85 の「画面を含めて 100 ms」。07 §4 の 6 の推奨 (b)。M3-00d）、
+    ''' 画面に出さずに、検索の流れ（別の検索の走らせ役で、読み取りのロックの中で行を作る）と、行の文字の整形・アイコンの引き当て・名前の強調の描画
+    ''' （画面の外のビットマップに描く）を一度通しておく。一覧や表示の状態には触れない。利用者がもう検索を始めていたら、しない。失敗しても、最初の検索が
+    ''' 少し遅くなるだけなので、記録だけにする。
+    ''' </summary>
+    Private Async Sub WarmUpSearchUi()
+        If IsDisposed OrElse Interlocked.Exchange(_searchWarmUpStarted, 1) <> 0 Then Return
+        Try
+            Dim service As IndexService = AppServices.Index
+            Dim store As IndexStore = If(service Is Nothing, Nothing, service.Store)
+            If store Is Nothing OrElse IsShowingResults Then Return
+            Dim watch As Stopwatch = Stopwatch.StartNew()
+            Dim query As SearchQuery = SearchQuery.Parse("s")
+            Dim options As New SearchOptions With {.Mode = SearchMode.All, .MarkdownExtensions = AppServices.Settings.General.MarkdownExtensions.ToArray(),
+                                                   .QuickAccess = Volatile.Read(_quickAccessSnapshot), .SortColumn = SearchSortColumn.Relevance}
+            Dim unavailableRoots As HashSet(Of UShort) = service.GetUnavailableRootIds()
+            Dim presentation As SearchPresentation
+            Using runner As New NameSearchRunner(store)
+                presentation = Await runner.Start(query, options,
+                                                  Function(index As NameIndex, result As NameSearchResult)
+                                                      Return New SearchPresentation(SearchResultRows.Create(index, result, query, options.QuickAccess, unavailableRoots:=unavailableRoots),
+                                                                                    result.TotalCount, ScopeCoverage.Indexed)
+                                                  End Function)
+            End Using
+            ' 待つ間に、利用者が検索を始めた（その検索の邪魔をしない）
+            If IsDisposed OrElse IsShowingResults Then Return
+            Dim height As Integer = LogicalToDeviceUnits(24)
+            Using canvas As New Bitmap(LogicalToDeviceUnits(400), height), graphics As Graphics = Graphics.FromImage(canvas)
+                Dim bounds As New Rectangle(0, 0, canvas.Width, height)
+                For Each row As SearchResultRow In presentation.Rows.Take(20)
+                    If row.Kind = SearchRowKind.Header Then Continue For
+                    ' 行の文字の整形と、拡張子のアイコン（結果は使わない。JIT と描画の準備を通すための呼び出し。ファイルごとのアイコンは読まない。ファイルに触れない）
+                    Dim text As String = FormatResultTime(row) & FolderContents.FormatSize(row.Size, row.IsFolder) & row.Location
+                    Dim info As ShellIconInfo = IconForKey(If(row.ShellIconKey, IO.Path.GetExtension(row.Name).ToLowerInvariant()))
+                    DrawSegments(graphics, row.Name, row.NameHighlights, 0, bounds, SystemColors.WindowText, SystemColors.HotTrack)
+                Next
+            End Using
+            AppServices.Log.Write(LogLevel.Debug, String.Format(Globalization.CultureInfo.InvariantCulture, "検索の画面の側を空打ちした（{0} 件、{1:F0} ms）",
+                                                                presentation.TotalCount, watch.Elapsed.TotalMilliseconds))
+        Catch ex As Exception
+            ' 最初の検索が少し遅くなるだけ（記録して続ける。Async Sub の外へ出さない）
+            AppServices.Log.Write(LogLevel.Warning, "検索の画面の側を空打ちできなかった（最初の検索が少し遅くなるだけ）", ex)
+        End Try
     End Sub
 
     ''' <summary>検索ボックスの入力で検索する（UI スレッド）。結果は、今の検索のものだけを表示する。</summary>

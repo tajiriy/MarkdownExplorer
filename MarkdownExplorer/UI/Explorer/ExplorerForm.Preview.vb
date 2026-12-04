@@ -1079,6 +1079,8 @@ Partial Class ExplorerForm
     ''' <summary>ウィンドウを閉じるときに、アイドルの待ちを外す（閉じた後に用意し始めないように）。</summary>
     Private Sub CancelPreviewInitialization()
         RemoveHandler Application.Idle, AddressOf InitializePreviewOnIdle
+        ' 検索の空打ちの待ちも外す（閉じたウィンドウを、次のアイドルまで持ち続けない。M3-00d）
+        RemoveHandler Application.Idle, AddressOf WarmUpSearchOnIdle
         ' 選択後の待ちも取り消す（閉じた後に出さない）
         _previewScheduler.Cancel()
     End Sub
