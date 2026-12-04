@@ -702,9 +702,18 @@ Public Class ExplorerForm
         If e.Button <> MouseButtons.Middle Then Return
         Dim hit As ListViewHitTestInfo = ItemList.HitTest(e.Location)
         If hit.Item Is Nothing Then Return
+        OpenIndexInNewWindow(hit.Item.Index)
+    End Sub
+
+    ''' <summary>
+    ''' 一覧の行 index の項目を、新しいウィンドウで開く（中クリック・右クリックメニューの「新しいウィンドウで開く」。M1-24・M2-50・M3-26）。フォルダは新しい
+    ''' エクスプローラウィンドウ、Markdown は新しいビューワ。ほかのファイルには何もしない。
+    ''' </summary>
+    Private Sub OpenIndexInNewWindow(index As Integer)
+        If index < 0 Then Return
         If IsShowingResults Then
-            If hit.Item.Index >= _resultRows.Count OrElse _resultRows(hit.Item.Index).Kind <> Core.Search.SearchRowKind.Item Then Return
-            Dim row As Core.Search.SearchResultRow = _resultRows(hit.Item.Index)
+            If index >= _resultRows.Count OrElse _resultRows(index).Kind <> Core.Search.SearchRowKind.Item Then Return
+            Dim row As Core.Search.SearchResultRow = _resultRows(index)
             If row.IsFolder Then
                 OpenNewWindow(row.FullPath, NavigationSource.SearchResult)
             ElseIf IsMarkdownName(row.Name) Then
@@ -712,8 +721,8 @@ Public Class ExplorerForm
             End If
             Return
         End If
-        If hit.Item.Index >= _contents.Entries.Count Then Return
-        Dim entry As FileEntry = _contents.Entries(hit.Item.Index)
+        If index >= _contents.Entries.Count Then Return
+        Dim entry As FileEntry = _contents.Entries(index)
         Dim path As String = IO.Path.Combine(_contents.Path, entry.Name)
         Select Case OpenAction.For(entry, AppServices.Settings.General.MarkdownExtensions)
             Case OpenActionKind.Navigate

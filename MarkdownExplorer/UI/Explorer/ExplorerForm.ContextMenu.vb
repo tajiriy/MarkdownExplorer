@@ -68,17 +68,24 @@ Partial Public Class ExplorerForm
         If IsDisposed OrElse IsRenaming() OrElse _showingContextMenu Then Return
         Dim paths As List(Of String) = SelectedItemsForOperation()
         If paths.Count = 0 Then Return
+        ' 選んだ行がそのまま対象にならない選択（フォルダとその中の項目、未接続の行を含む）では出さない（メニューの対象と、アプリの項目が見る選択がずれる
+        ' ため。親フォルダの違う複数は M3-27、未接続は M3-28）
+        If SelectedItemsForPin().Count <> paths.Count Then Return
         If paths.Select(Function(path) If(FolderPath.GetParent(path), "")).Distinct(StringComparer.OrdinalIgnoreCase).Count() > 1 Then Return
         Dim folder As String = CurrentFolder
         ' 作っている間（シェル拡張がメッセージを回すことがある）も、2 つ目を作らない
         _showingContextMenu = True
         Dim menu As ShellContextMenu = Nothing
         Dim command As Integer = 0
+        Dim appItems As List(Of AppMenuItem) = AppMenuItems(paths)
         Try
             Try
                 menu = New ShellContextMenu(Handle, paths, canRename:=paths.Count = 1)
                 AppServices.Log.Write(LogLevel.Debug, String.Format(Globalization.CultureInfo.InvariantCulture,
                     "右クリックメニューを作った（{0} 件。IContextMenu {1:F0} ms、QueryContextMenu {2:F0} ms）", paths.Count, menu.CreateMilliseconds, menu.QueryMilliseconds))
+                ' アプリの項目を先頭に足す（シェルの「パスのコピー」はアプリの項目と重なるので外す。M3-26）
+                menu.RemoveVerb("copyaspath")
+                menu.InsertTopItems(appItems.Select(Function(item, order) New KeyValuePair(Of Integer, String)(AppCommandBase + order, item.Text)).ToList())
                 _activeContextMenu = menu
                 command = menu.Track(Handle, position.X, position.Y)
             Catch ex As Exception
@@ -91,6 +98,12 @@ Partial Public Class ExplorerForm
             End Try
             If command <= 0 OrElse IsDisposed Then Return
             Try
+                If command >= AppCommandBase Then
+                    ' アプリの項目は、今の選択に効く
+                    If Not SelectionUnchanged(paths, folder) Then Return
+                    appItems(command - AppCommandBase).Action.Invoke()
+                    Return
+                End If
                 RunShellMenuCommand(menu, command, position, paths, folder)
             Catch ex As Exception
                 AppServices.Log.Write(LogLevel.Warning, "右クリックメニューの項目を実行できなかった: " & String.Join(", ", paths), ex)
@@ -113,14 +126,7 @@ Partial Public Class ExplorerForm
     Private Sub RunShellMenuCommand(menu As ShellContextMenu, command As Integer, position As Point, paths As List(Of String), folder As String)
         Dim verb As String = menu.VerbOf(command)
         Dim appVerbs As String() = {"open", "rename", "delete", "cut", "copy"}
-        If appVerbs.Contains(verb.ToLowerInvariant()) Then
-            Dim current As List(Of String) = SelectedItemsForOperation()
-            If Not String.Equals(CurrentFolder, folder, StringComparison.OrdinalIgnoreCase) OrElse current.Count <> paths.Count OrElse
-               current.Except(paths, StringComparer.OrdinalIgnoreCase).Any() Then
-                MessageLabel.Text = "選んでいる項目が替わったので、実行しませんでした"
-                Return
-            End If
-        End If
+        If appVerbs.Contains(verb.ToLowerInvariant()) AndAlso Not SelectionUnchanged(paths, folder) Then Return
         Select Case verb.ToLowerInvariant()
             Case "open"
                 OpenFocusedSelection()
@@ -143,6 +149,91 @@ Partial Public Class ExplorerForm
                     AppServices.Log.Write(LogLevel.Info, "右クリックメニューの項目を取り消した: " & name)
                 End Try
         End Select
+    End Sub
+
+    ''' <summary>
+    ''' メニューを出したときから、選択と表示中のフォルダが替わっていないか（替わっていたら、ステータスバーで知らせて False。アプリの処理は今の選択に効くので、
+    ''' メニューを出した項目と違うものに効かせない）。
+    ''' </summary>
+    Private Function SelectionUnchanged(paths As List(Of String), folder As String) As Boolean
+        Dim current As List(Of String) = SelectedItemsForOperation()
+        If String.Equals(CurrentFolder, folder, StringComparison.OrdinalIgnoreCase) AndAlso current.Count = paths.Count AndAlso
+           Not current.Except(paths, StringComparer.OrdinalIgnoreCase).Any() Then Return True
+        MessageLabel.Text = "選んでいる項目が替わったので、実行しませんでした"
+        Return False
+    End Function
+
+    ''' <summary>アプリの項目の番号の始まり（シェルの項目の範囲の後ろ。M3-26）。</summary>
+    Private Const AppCommandBase As Integer = CInt(ShellContextMenu.LastCommandId) + 1
+
+    ''' <summary>右クリックメニューのアプリの項目（表示の文字と、呼ぶ処理。M3-26）。</summary>
+    Private NotInheritable Class AppMenuItem
+
+        Friend Sub New(text As String, action As MethodInvoker)
+            Me.Text = text
+            Me.Action = action
+        End Sub
+
+        Friend ReadOnly Property Text As String
+        Friend ReadOnly Property Action As MethodInvoker
+
+    End Class
+
+    ''' <summary>
+    ''' 右クリックメニューの先頭に足すアプリの項目（02 §5.5。M3-26）。既にある処理（ショートカットキーと同じ）を呼ぶだけの項目: ピン留め／解除、パスのコピー、
+    ''' ビューワで開く（Markdown 1 つ）、外部エディタで開く（ファイル 1 つ）、ターミナルで開く、場所を開く（検索結果の 1 つ）、新しいウィンドウで開く（フォルダ・
+    ''' Markdown 1 つ）。キーがあるものは、表示の文字の後ろに出す。
+    ''' </summary>
+    Private Function AppMenuItems(paths As List(Of String)) As List(Of AppMenuItem)
+        Dim items As New List(Of AppMenuItem)()
+        Dim one As Boolean = paths.Count = 1
+        Dim target As Tuple(Of String, Boolean) = If(one, TerminalTarget(), Nothing)
+        Dim isFolder As Boolean = target IsNot Nothing AndAlso target.Item2
+        Dim isMarkdown As Boolean = target IsNot Nothing AndAlso Not target.Item2 AndAlso IsMarkdownName(IO.Path.GetFileName(target.Item1))
+        Dim pinned As Boolean? = AllPinned(paths)
+        items.Add(New AppMenuItem(If(Not pinned.HasValue, "ピン留め／解除", If(pinned.Value, "ピン留めを外す", "ピン留め")) & vbTab & "Ctrl+Shift+P", AddressOf TogglePinForSelection))
+        items.Add(New AppMenuItem("パスのコピー" & vbTab & "Ctrl+Shift+C", AddressOf CopySelectionPaths))
+        If one AndAlso isMarkdown Then items.Add(New AppMenuItem("ビューワで開く" & vbTab & "Enter", AddressOf OpenFocusedSelection))
+        If one AndAlso target IsNot Nothing AndAlso Not isFolder Then items.Add(New AppMenuItem("外部エディタで開く" & vbTab & "Ctrl+Shift+E", AddressOf OpenSelectionInEditor))
+        items.Add(New AppMenuItem("ターミナルで開く" & vbTab & "Ctrl+Shift+T", AddressOf OpenTerminal))
+        If one AndAlso IsShowingResults Then items.Add(New AppMenuItem("場所を開く" & vbTab & "Ctrl+Enter", Sub() OpenSelectedResult(location:=True)))
+        If one AndAlso (isFolder OrElse isMarkdown) Then
+            ' 行の番号は、実行するときに引き直す（メニューを出している間に並びが替わっても、選んでいる項目を開く）
+            items.Add(New AppMenuItem("新しいウィンドウで開く" & If(IsShowingResults, "", vbTab & "Ctrl+Enter"), Sub() OpenIndexInNewWindow(FocusedSelectedIndex())))
+        End If
+        Return items
+    End Function
+
+    ''' <summary>
+    ''' paths がすべてピン留めされているか（サイドバーに出しているピンで見る。ファイルには触れない）。割り当てたドライブ・共有の項目は、ピンの表記が索引の
+    ''' ルートの表記にそろえてあり（07 §1 #71）、そろえるにはネットワークを引くので UI スレッドでは比べられない。そのときは Nothing（「ピン留め／解除」と出す）。
+    ''' </summary>
+    Private Function AllPinned(paths As List(Of String)) As Boolean?
+        If _pinsNode Is Nothing OrElse paths.Count = 0 Then Return False
+        If paths.Any(AddressOf IsNetworkLocation) Then Return Nothing
+        Dim pinned As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+        CollectPinnedPaths(_pinsNode, pinned)
+        Return paths.All(Function(path) pinned.Contains(If(FolderPath.Normalize(path), path)))
+    End Function
+
+    ''' <summary>path が共有か、割り当てたネットワークのドライブにあるか（ドライブの種類だけを見る。ネットワークには触れない）。</summary>
+    Private Shared Function IsNetworkLocation(path As String) As Boolean
+        If path.StartsWith("\\", StringComparison.Ordinal) Then Return True
+        Try
+            Return New IO.DriveInfo(path.Substring(0, 1)).DriveType = IO.DriveType.Network
+        Catch ex As ArgumentException
+            Return True
+        End Try
+    End Function
+
+    Private Sub CollectPinnedPaths(node As TreeNode, pinned As HashSet(Of String))
+        For Each child As TreeNode In node.Nodes
+            If IsPinNode(child) Then
+                Dim entry As SidebarEntry = DirectCast(child.Tag, SidebarEntry)
+                pinned.Add(If(FolderPath.Normalize(entry.Path), entry.Path))
+            End If
+            CollectPinnedPaths(child, pinned)
+        Next
     End Sub
 
     ''' <summary>右クリックメニューの空打ちを始めた（プロセスで 1 回だけ。シェル拡張の DLL はプロセスで共有するため）。</summary>

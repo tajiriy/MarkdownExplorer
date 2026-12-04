@@ -95,6 +95,48 @@ Namespace Platform
         End Function
 
         ''' <summary>
+        ''' アプリの項目を、メニューの先頭に足す（番号と表示の文字。番号はシェルの項目の範囲〔<see cref="LastCommandId"/> まで〕の後ろにする。M3-26）。
+        ''' 足したら、シェルの項目との間に区切り線を入れる。
+        ''' </summary>
+        Friend Sub InsertTopItems(items As IReadOnlyList(Of KeyValuePair(Of Integer, String)))
+            If items Is Nothing OrElse items.Count = 0 Then Return
+            For position As Integer = 0 To items.Count - 1
+                If items(position).Key <= LastCommandId Then Throw New ArgumentException("アプリの項目の番号が、シェルの項目の範囲に入っています。", NameOf(items))
+                If Not InsertMenu(_menu, CUInt(position), MF_BYPOSITION Or MF_STRING, New UIntPtr(CUInt(items(position).Key)), items(position).Value) Then
+                    Throw New ComponentModel.Win32Exception()
+                End If
+            Next
+            InsertMenu(_menu, CUInt(items.Count), MF_BYPOSITION Or MF_SEPARATOR, UIntPtr.Zero, Nothing)
+            TidySeparators()
+        End Sub
+
+        ''' <summary>先頭・末尾の区切り線と、続けて並んだ区切り線を外す（項目を外した・足した後。TrackPopupMenu は自分では畳まない）。</summary>
+        Private Sub TidySeparators()
+            Dim previousWasSeparator As Boolean = True
+            Dim position As Integer = 0
+            While position < GetMenuItemCount(_menu)
+                Dim separator As Boolean = (GetMenuState(_menu, CUInt(position), MF_BYPOSITION) And MF_SEPARATOR) <> 0
+                If separator AndAlso previousWasSeparator Then
+                    DeleteMenu(_menu, CUInt(position), MF_BYPOSITION)
+                    Continue While
+                End If
+                previousWasSeparator = separator
+                position += 1
+            End While
+            Dim last As Integer = GetMenuItemCount(_menu) - 1
+            If last >= 0 AndAlso (GetMenuState(_menu, CUInt(last), MF_BYPOSITION) And MF_SEPARATOR) <> 0 Then DeleteMenu(_menu, CUInt(last), MF_BYPOSITION)
+        End Sub
+
+        ''' <summary>動詞が verb のシェルの項目を、メニューの一番上の階層から外す（アプリの項目と重なるもの。M3-26）。</summary>
+        Friend Sub RemoveVerb(verb As String)
+            For position As Integer = GetMenuItemCount(_menu) - 1 To 0 Step -1
+                Dim id As Integer = GetMenuItemID(_menu, position)
+                If id > 0 AndAlso String.Equals(VerbOf(id), verb, StringComparison.OrdinalIgnoreCase) Then DeleteMenu(_menu, CUInt(position), MF_BYPOSITION)
+            Next
+            TidySeparators()
+        End Sub
+
+        ''' <summary>
         ''' メニューを出し、選ばれた番号を返す（取り消しなら 0）。出す前に持ち主のウィンドウを前面に出す（前面にないと、メニューが出ない・閉じられないことが
         ''' ある。TrackPopupMenu の決まり）。
         ''' </summary>
@@ -277,6 +319,30 @@ Namespace Platform
 
         <DllImport("user32.dll")>
         Private Shared Function SetForegroundWindow(hWnd As IntPtr) As <MarshalAs(UnmanagedType.Bool)> Boolean
+        End Function
+
+        Private Const MF_BYPOSITION As UInteger = &H400UI
+        Private Const MF_STRING As UInteger = &H0UI
+        Private Const MF_SEPARATOR As UInteger = &H800UI
+
+        <DllImport("user32.dll", CharSet:=CharSet.Unicode, EntryPoint:="InsertMenuW", ExactSpelling:=True, SetLastError:=True)>
+        Private Shared Function InsertMenu(hMenu As IntPtr, position As UInteger, flags As UInteger, newItem As UIntPtr, text As String) As <MarshalAs(UnmanagedType.Bool)> Boolean
+        End Function
+
+        <DllImport("user32.dll", SetLastError:=True)>
+        Private Shared Function DeleteMenu(hMenu As IntPtr, position As UInteger, flags As UInteger) As <MarshalAs(UnmanagedType.Bool)> Boolean
+        End Function
+
+        <DllImport("user32.dll")>
+        Private Shared Function GetMenuItemCount(hMenu As IntPtr) As Integer
+        End Function
+
+        <DllImport("user32.dll")>
+        Private Shared Function GetMenuItemID(hMenu As IntPtr, position As Integer) As Integer
+        End Function
+
+        <DllImport("user32.dll")>
+        Private Shared Function GetMenuState(hMenu As IntPtr, id As UInteger, flags As UInteger) As UInteger
         End Function
 
     End Class
