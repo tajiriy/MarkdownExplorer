@@ -153,6 +153,9 @@
     <Compile Include="UI\Controls\CheckTreeView.vb">
       <SubType>Component</SubType>
     </Compile>
+    <Compile Include="UI\Controls\DocumentLinkRouter.vb" />
+    <Compile Include="UI\Controls\DocumentReloadWatcher.vb" />
+    <Compile Include="UI\Controls\DocumentWebView.vb" />
     <Compile Include="UI\Controls\EditorLauncher.vb" />
     <Compile Include="UI\Controls\LocalFileServer.vb" />
     <Compile Include="UI\Controls\MarkdownPage.vb" />

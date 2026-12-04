@@ -121,6 +121,7 @@ Public Class ExplorerForm
         _logicalColumnWidths = ItemList.Columns.Cast(Of ColumnHeader)().Select(Function(column) column.Width).ToArray()
         _logicalSidebarWidth = MainSplit.SplitterDistance
         _logicalPreviewWidth = ContentSplit.Panel2.Width
+        CreatePreviewParts()
         RestoreWindowState()
         ApplyDpiLayout()
         UpdateNavigationButtons()
@@ -939,7 +940,7 @@ Public Class ExplorerForm
     ''' <summary>変更を受けた（スレッドプール）。UI スレッドで読み直しを予約する。</summary>
     Private Sub FolderWatcher_Changed(sender As Object, e As IO.FileSystemEventArgs)
         ' プレビューに出しているファイルの変更なら、プレビューも読み直す（M2-44a）
-        NotePreviewChange(e)
+        _previewReload.Notify(e)
         PostToUi(Sub() ScheduleRefresh(sender))
     End Sub
 
@@ -1712,8 +1713,7 @@ Public Class ExplorerForm
         If _loadCancellation IsNot Nothing Then _loadCancellation.Cancel()
         WatchRefreshTimer.Stop()
         StopWatching()
-        PreviewReloadTimer.Stop()
-        StopPreviewWatching()
+        If _previewReload IsNot Nothing Then _previewReload.Dispose()
         If _breadcrumbMenuCancellation IsNot Nothing Then _breadcrumbMenuCancellation.Cancel()
         If _fileIconLoader IsNot Nothing Then _fileIconLoader.Dispose()
     End Sub

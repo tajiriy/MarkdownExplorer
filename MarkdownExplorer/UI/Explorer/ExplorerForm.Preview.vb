@@ -1,12 +1,10 @@
-﻿Imports System.ComponentModel
-Imports MarkdownExplorer.Core.Documents
+﻿Imports MarkdownExplorer.Core.Documents
 Imports MarkdownExplorer.Core.FileSystem
 Imports MarkdownExplorer.Core.Logging
 Imports MarkdownExplorer.Core.Preview
 Imports MarkdownExplorer.Core.QuickAccess
 Imports MarkdownExplorer.Core.Viewer
 Imports MarkdownExplorer.Platform
-Imports Microsoft.Web.WebView2.Core
 
 ' エクスプローラウィンドウのプレビュー領域（02 §6、04 §7・§8。M2-01 から）。表示の仕組み（出すものの種類の振り分け・選択後の待ち・中断）は M2-29、
 ' Markdown の表示は M2-19。ほかの種類の表示は M2-30〜M2-36。表示中のファイルの自動リロードは M2-44a、ズームは M2-45a。
@@ -51,15 +49,20 @@ Partial Class ExplorerForm
     ''' <summary>プレビューする Markdown の大きさの上限（02 §6.1。設定〔M3-38〕は後で足す）。</summary>
     Private Const PreviewMaxBytes As Long = 1024L * 1024
 
-    ''' <summary>プレビューの代わりに出す案内の種類（M2-02・M2-03。文言はデザイナの Label に置く）。</summary>
-    Private Enum PreviewGuideKind
-        ''' <summary>WebView2 ランタイムがない（入手方法とリンクを出す）。</summary>
-        RuntimeMissing
-        ''' <summary>ランタイムがない以外の理由で、用意できなかった。</summary>
-        Failed
-        ''' <summary>描画のプロセスが続けて止まった・ブラウザのプロセスが止まった。</summary>
-        Stopped
-    End Enum
+    ''' <summary>プレビューの代わりに出す案内（Load で作る。M3-00f）。</summary>
+    Private _previewGuide As WebViewGuide
+
+    ''' <summary>プレビューの本文のリンクの振り分け（Load で作る。M3-00f）。</summary>
+    Private _previewLinks As DocumentLinkRouter
+
+    ''' <summary>プレビューの案内とリンクの振り分けを作る（Load で 1 回）。</summary>
+    Private Sub CreatePreviewParts()
+        _previewGuide = New WebViewGuide(PreviewGuidePanel, PreviewView, PreviewRuntimeLabel, PreviewRuntimeLink, PreviewFailedLabel, PreviewStoppedLabel,
+                                         Sub(text) MessageLabel.Text = text)
+        _previewLinks = New DocumentLinkRouter(Me, "プレビュー", Function() If(_previewFiles Is Nothing, Nothing, _previewFiles.DocumentPath),
+                                               Sub(text) MessageLabel.Text = text, AddressOf OpenPreviewLink)
+        CreatePreviewReloadWatcher()
+    End Sub
 
     ''' <summary>
     ''' ウィンドウを出した後の最初のアイドルのときに、プレビューの WebView2 を用意する（起動 → 検索可能の時間〔01 §7.1〕に響かないように、
@@ -98,10 +101,8 @@ Partial Class ExplorerForm
             _previewScheduler.Cancel()
             _previewVersion += 1
             ' 自動リロード（M2-44a）をやめる（表示中のファイルの知らせも受けない）
-            PreviewReloadTimer.Stop()
-            StopPreviewWatching()
-            Threading.Volatile.Write(_previewReloadPath, Nothing)
-            _previewReloadDebounce.Clear()
+            _previewReload.StopWatching()
+            _previewReload.SetDocument(Nothing)
             _previewStamp = Nothing
             _previewTarget = PreviewTarget.None
             _shownTarget = PreviewTarget.None
@@ -151,15 +152,14 @@ Partial Class ExplorerForm
     ''' <summary>共有の環境でプレビューの WebView2 を作る（失敗は記録して、プレビューなしで続ける。ランタイムがないときの案内は M2-02）。</summary>
     Private Async Sub InitializePreview()
         Try
-            Dim environment As CoreWebView2Environment = Await WebViewEnvironment.GetAsync()
-            If IsDisposed Then Return
-            Await PreviewView.EnsureCoreWebView2Async(environment)
-            If IsDisposed Then Return
-            _previewGuard = New WebViewGuard(PreviewView, "プレビュー", AddressOf OnPreviewLinkRequested, AddressOf OnPreviewUnusable)
-            _previewFiles = New LocalFileServer(PreviewView.CoreWebView2, "プレビュー", AppServices.PreviewReads, New FileAttributesReader(), allowCloudDownload:=False)
-            _previewGuard.ViewNavigationAllowed = AddressOf _previewFiles.IsViewDocument
-            _previewPage = New MarkdownPage(PreviewView.CoreWebView2, "プレビュー")
-            _previewPage.LinkRequested = Sub(link) FollowPreviewLinkLater(link.Href, link.NewWindow)
+            ' プレビューは、クラウドのみの画像をダウンロードさせない（04 §9）
+            Dim view As DocumentWebView = Await DocumentWebView.CreateAsync(PreviewView, "プレビュー", allowCloudDownload:=False, AddressOf _previewLinks.OnNavigationRequested,
+                                                                            AddressOf OnPreviewUnusable)
+            If view Is Nothing OrElse IsDisposed Then Return
+            _previewGuard = view.Guard
+            _previewFiles = view.Files
+            _previewPage = view.Page
+            _previewPage.LinkRequested = Sub(link) _previewLinks.FollowLater(link.Href, link.NewWindow)
             _previewPage.NavigateRequested = AddressOf GoHistoryLater
             _previewPage.OpenRequested = AddressOf OpenFromPreviewLater
             _previewPage.DownloadRequested = AddressOf DownloadFromPreviewLater
@@ -174,23 +174,16 @@ Partial Class ExplorerForm
             PreviewView.CoreWebView2.Navigate(_previewPage.TemplateUri)
             ApplyPreviewUserStyle()
             _previewReady = True
-            AppServices.Log.Write(LogLevel.Info, "プレビューの WebView2 を用意した（ランタイム " & environment.BrowserVersionString & "）")
+            AppServices.Log.Write(LogLevel.Info, "プレビューの WebView2 を用意した（ランタイム " & view.Environment.BrowserVersionString & "）")
             ' 最初の表示を待たせないように、変換を空打ちしておく（作業のスレッドで。アプリで 1 回だけ。ページ側の空打ちは app.js。M2-19a）
             AppServices.WarmUpConverter()
             ' 用意する前に選んでいた項目を出す
             UpdatePreviewForSelection()
-        Catch ex As WebView2RuntimeNotFoundException
-            ' ランタイムがない（02 §1、M2-02）。プレビューの代わりに入手方法を案内する（ほかの機能はそのまま使える）
-            AppServices.Log.Write(LogLevel.Warning, "WebView2 ランタイムが見つからないので、プレビューを使えない", ex)
-            If Not IsDisposed Then ShowPreviewGuide(PreviewGuideKind.RuntimeMissing)
-        Catch ex As Exception When TypeOf ex Is InvalidOperationException OrElse TypeOf ex Is ObjectDisposedException
-            ' ウィンドウを閉じた・作っている途中で破棄された
-            If Not IsDisposed Then AppServices.Log.Write(LogLevel.Warning, "プレビューの WebView2 を用意できなかった", ex)
         Catch ex As Exception
-            ' 想定外（ユーザーデータのフォルダに書けない、ランタイムの場所の指定が正しくないなど）。記録して、その旨を出し、プレビューなしで続ける
-            ' （Async Sub の外へ出さない）
-            AppServices.Log.Write(LogLevel.Error, "プレビューの WebView2 を用意できなかった", ex)
-            If Not IsDisposed Then ShowPreviewGuide(PreviewGuideKind.Failed)
+            ' ランタイムがない・想定外なら、プレビューの代わりに案内を出し、プレビューなしで続ける（ほかの機能はそのまま使える。閉じた・破棄された途中なら
+            ' 出さない。Async Sub の外へ出さない）
+            Dim kind As WebViewGuideKind? = DocumentWebView.NoteFailure(ex, "プレビュー", IsDisposed)
+            If kind.HasValue Then ShowPreviewGuide(kind.Value)
         End Try
     End Sub
 
@@ -209,105 +202,36 @@ Partial Class ExplorerForm
     ''' <summary>
     ''' プレビューの代わりに案内を出す（02 §1、M2-02・M2-03）。このウィンドウのプレビューは、もう使わない（新しいウィンドウでは、また用意する）。
     ''' </summary>
-    Private Sub ShowPreviewGuide(kind As PreviewGuideKind)
-        PreviewRuntimeLabel.Visible = (kind = PreviewGuideKind.RuntimeMissing)
-        PreviewRuntimeLink.Visible = (kind = PreviewGuideKind.RuntimeMissing)
-        PreviewFailedLabel.Visible = (kind = PreviewGuideKind.Failed)
-        PreviewStoppedLabel.Visible = (kind = PreviewGuideKind.Stopped)
+    Private Sub ShowPreviewGuide(kind As WebViewGuideKind)
         _previewReady = False
-        PreviewView.Visible = False
-        PreviewGuidePanel.Visible = True
+        _previewGuide.Show(kind)
         ' 倍率は、もう変えられないので出さない（M2-45a）
         PreviewZoomLabel.Visible = False
     End Sub
 
     ''' <summary>プレビューの描画のプロセスが続けて止まった・ブラウザのプロセスが止まった（M2-03）。</summary>
     Private Sub OnPreviewUnusable()
-        ShowPreviewGuide(PreviewGuideKind.Stopped)
+        ShowPreviewGuide(WebViewGuideKind.Stopped)
     End Sub
 
     ''' <summary>
-    ''' プレビューで守りが横取りした遷移・新しいウィンドウ（ページのスクリプトが横取りしなかったもの。04 §7）。本文のリンクと同じ規則で開く。
+    ''' 本文のローカルのリンクを開く（04 §7.1。M2-26。確かめと振り分けは <see cref="DocumentLinkRouter"/>）。フォルダはこのウィンドウ（newWindow なら新しい
+    ''' ウィンドウ）で開く。Markdown はビューワで開く（newWindow なら新しいビューワで。M2-40。リンクの # の後は、その見出しへ）。その他のファイルは、実行も
+    ''' 関連付けアプリでの起動もせず、場所を開いてそのファイルを選ぶ。
     ''' </summary>
-    Private Sub OnPreviewLinkRequested(uri As String)
-        FollowPreviewLinkLater(uri, newWindow:=False)
-    End Sub
-
-    ''' <summary>
-    ''' 本文のリンクを、後で開く（04 §7.1。WebView2 のイベントの中では、ダイアログ・シェル・フォルダの読み込みを始めない）。
-    ''' </summary>
-    Private Sub FollowPreviewLinkLater(href As String, newWindow As Boolean)
-        If IsDisposed OrElse Not IsHandleCreated Then Return
-        Try
-            BeginInvoke(New MethodInvoker(Sub() FollowPreviewLink(href, newWindow)))
-        Catch ex As InvalidOperationException
-            ' 閉じる途中でハンドルがなくなった
-        End Try
-    End Sub
-
-    ''' <summary>
-    ''' 本文のリンクを、04 §7.1 の規則で開く（M2-26）。http(s)・mailto は既定のアプリで開く。フォルダはこのウィンドウ（newWindow なら新しいウィンドウ）で開く。
-    ''' Markdown はビューワで開く（newWindow なら新しいビューワで。M2-40）。その他のファイルは、実行も関連付けアプリでの起動もせず、場所を開いてその
-    ''' ファイルを選ぶ。表示中の文書と別の共有を指すものは、開く前に確かめる。開かない種類のリンクは、開かなかったことをステータスバーに出す。
-    ''' フォルダかどうかの確かめは、場所ごとの関所を通して UI スレッドの外で行う（NAS が応答しないときに固めない）。
-    ''' </summary>
-    Private Async Sub FollowPreviewLink(href As String, newWindow As Boolean)
-        Try
-            If IsDisposed Then Return
-            Dim documentPath As String = If(_previewFiles Is Nothing, Nothing, _previewFiles.DocumentPath)
-            Dim target As LinkTarget = ContentPolicy.ClassifyLink(href, documentPath)
-            Select Case target.Kind
-                Case LinkKind.Anchor
-                    ' 本文の中の見出しは、ページがスクロールする（ここには来ない）
-                    Return
-                Case LinkKind.Ignored
-                    AppServices.Log.Write(LogLevel.Info, "プレビューのリンクを開かなかった（" & target.Reason & "）: " & ShortenLink(href))
-                    MessageLabel.Text = "このリンクは開きません（安全のため、開かない種類のリンクです）"
-                    Return
-                Case LinkKind.External
-                    Await ShellLauncher.OpenUrlAsync(target.Uri, Handle)
-                    Return
-            End Select
-            ' フォルダへのリンク（sub/）の末尾の区切りは除く（履歴・利用の記録で、同じ場所を別の表記にしない）
-            Dim path As String = If(FolderPath.Normalize(target.Path), target.Path)
-            If target.RequiresConfirmation Then
-                Dim answer As DialogResult = MessageBox.Show(Me, "表示中の文書と別の共有にある場所を開きます。" & vbCrLf & vbCrLf & path & vbCrLf & vbCrLf & "開きますか？",
-                                                             "リンクを開く", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2)
-                If answer <> DialogResult.Yes OrElse IsDisposed Then Return
-            End If
-            Dim reader As New FileAttributesReader()
-            Dim result As GateResult(Of FileEntry) = Await AppServices.PreviewReads.RunAsync(path, Function() reader.GetEntry(path))
-            If IsDisposed Then Return
-            If result.Outcome <> GateOutcome.Completed Then
-                MessageLabel.Text = "リンク先を確かめられませんでした（ネットワークの場所が応答しません）: " & path
-                Return
-            End If
-            Select Case ContentPolicy.DecideLocalLink(path, result.Value.IsDirectory, AppServices.Settings.General.MarkdownExtensions)
-                Case LocalLinkAction.OpenFolder
-                    If newWindow Then
-                        OpenNewWindow(path, NavigationSource.List)
-                    Else
-                        NavigateTo(path, NavigationSource.List)
-                    End If
-                Case LocalLinkAction.OpenMarkdown
-                    ' Markdown はビューワで開く（02 §7.3。M2-40。新しいウィンドウの指定なら新しいビューワで。リンクの # の後は、その見出しへ）
-                    OpenInViewer(path, result.Value.Size, newWindow, target.Fragment)
-                Case Else
-                    RevealFromPreview(path, newWindow)
-            End Select
-        Catch ex As Win32Exception
-            ' 既定のアプリがない・開けない（mailto でメールのアプリがないなど）
-            AppServices.Log.Write(LogLevel.Warning, "プレビューのリンクを既定のアプリで開けなかった: " & ShortenLink(href), ex)
-            If Not IsDisposed Then MessageLabel.Text = "リンクを開けませんでした（" & ex.Message & "）"
-        Catch ex As Exception When LocationChecker.IsExpected(ex)
-            ' リンク先がない・アクセス拒否・切断など（想定内）
-            AppServices.Log.Write(LogLevel.Info, "プレビューのリンク先を開けなかった: " & ShortenLink(href) & "（" & ex.GetType().Name & "）")
-            If Not IsDisposed Then MessageLabel.Text = "リンク先を開けませんでした。" & DocumentReader.FailureText(ex, Nothing)
-        Catch ex As Exception
-            ' 想定外（記録して知らせる。Async Sub の外へ出さない）
-            AppServices.Log.Write(LogLevel.Error, "プレビューのリンクを開けなかった: " & ShortenLink(href), ex)
-            If Not IsDisposed Then MessageLabel.Text = "リンクを開けませんでした（ログを確認してください）"
-        End Try
+    Private Sub OpenPreviewLink(link As LocalLinkRequest)
+        Select Case link.Action
+            Case LocalLinkAction.OpenFolder
+                If link.NewWindow Then
+                    OpenNewWindow(link.Path, NavigationSource.List)
+                Else
+                    NavigateTo(link.Path, NavigationSource.List)
+                End If
+            Case LocalLinkAction.OpenMarkdown
+                OpenInViewer(link.Path, link.Size, link.NewWindow, link.Fragment)
+            Case Else
+                RevealFromPreview(link.Path, link.NewWindow)
+        End Select
     End Sub
 
     ''' <summary>プレビューの上のマウスのサイドボタン（back が True なら戻る）。後で行う（閉じる途中なら何もしない）。</summary>
@@ -330,12 +254,6 @@ Partial Class ExplorerForm
             LoadFolder(folder, -1, FolderPath.GetName(path), usage:=NavigationSource.List)
         End If
     End Sub
-
-    ''' <summary>記録に書くリンク（長いものは切る）。</summary>
-    Private Shared Function ShortenLink(href As String) As String
-        If href Is Nothing Then Return "(なし)"
-        Return If(href.Length > 300, href.Substring(0, 300) & "…", href)
-    End Function
 
     ''' <summary>
     ''' プレビューの WebView2 にフォーカスがあるときのキー（04 §7、M2-04）。WinForms の WebView2 は、アクセラレータキー（Ctrl・Alt との組、F キー、Esc など）を
@@ -1066,16 +984,6 @@ Partial Class ExplorerForm
         _previewPage.ShowNotice(text)
     End Sub
 
-    ''' <summary>WebView2 ランタイムの入手方法のページを、既定のブラウザで開く（利用者が押したときだけ。アプリ自身は通信しない）。</summary>
-    Private Async Sub PreviewRuntimeLink_LinkClicked(sender As Object, e As LinkLabelLinkClickedEventArgs) Handles PreviewRuntimeLink.LinkClicked
-        Try
-            Await ShellLauncher.OpenUrlAsync(WebViewEnvironment.RuntimeDownloadUrl, Handle)
-        Catch ex As Exception
-            AppServices.Log.Write(LogLevel.Warning, "WebView2 ランタイムのページを開けなかった", ex)
-            If Not IsDisposed Then MessageLabel.Text = "ブラウザを開けませんでした: " & WebViewEnvironment.RuntimeDownloadUrl
-        End Try
-    End Sub
-
     ''' <summary>ウィンドウを閉じるときに、アイドルの待ちを外す（閉じた後に用意し始めないように）。</summary>
     Private Sub CancelPreviewInitialization()
         RemoveHandler Application.Idle, AddressOf InitializePreviewOnIdle
@@ -1085,10 +993,13 @@ Partial Class ExplorerForm
         _previewScheduler.Cancel()
     End Sub
 
-    ' ---- 表示中のファイルの自動リロード（02 §7.4・§8、04 §4.4。M2-44a） ----
+    ' ---- 表示中のファイルの自動リロード（02 §7.4・§8、04 §4.4。M2-44a。監視と知らせのまとめは DocumentReloadWatcher。M3-00f） ----
 
-    ''' <summary>自動リロードするファイル（中身を出す種類のとき。UI スレッドで書き、監視のスレッドが知らせを絞るのに読む。Volatile で読み書きする）。</summary>
-    Private _previewReloadPath As String
+    ''' <summary>
+    ''' 表示中のファイル（中身を出す種類のとき）の知らせのまとめと、検索結果で表示した項目のフォルダの監視（Load で作る）。フォルダ表示では、表示中のフォルダの
+    ''' 監視の知らせを渡す（<see cref="DocumentReloadWatcher.Notify"/>）。
+    ''' </summary>
+    Private _previewReload As DocumentReloadWatcher
 
     ''' <summary>
     ''' 出している中身の版（大きさと更新日時。中身を出していない〔ファイル情報・知らせ・読み込み中〕なら Nothing）。知らせを受けたら、版が変わったときだけ
@@ -1102,30 +1013,11 @@ Partial Class ExplorerForm
     ''' <summary>Markdown・テキストを読み込んでいる版（読み込み中でなければ 0。その間は自動リロードを待たせる）。</summary>
     Private _previewLoadingVersion As Integer
 
-    ''' <summary>知らせのまとめ（最後の知らせから 200ms 待つ）。</summary>
-    Private ReadOnly _previewReloadDebounce As New ReloadDebounce()
-
-    ''' <summary>読めなかったのでやり直した回数（知らせをまとめて読み始めるたびに 0 に戻す）。</summary>
-    Private _previewReloadRetries As Integer
-
-    ''' <summary>検索結果で表示した項目のフォルダの監視（1 つだけ。表示中のフォルダの監視で足りるときは張らない）。</summary>
-    Private _previewWatcher As IO.FileSystemWatcher
-
-    ''' <summary>プレビューの監視を張っている・張っている途中のフォルダ。</summary>
-    Private _previewWatchFolder As String
-
-    ''' <summary>プレビューの監視を張り直した回数（張っている間に替えた・やめたら、張り終えた監視を捨てる）。</summary>
-    Private _previewWatchVersion As Integer
-
-    ''' <summary>監視を張れなかったフォルダ（もう張りに行かない。多くなったら忘れる）。</summary>
-    Private ReadOnly _previewWatchFailed As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
-
-    ''' <summary>監視のエラーで張り直したフォルダと回数（続けば、張れなかった場所として扱う）。</summary>
-    Private _previewWatchErrorFolder As String
-    Private _previewWatchErrors As Integer
-
-    ''' <summary>監視のエラーで張り直す回数の上限（同じフォルダで、これを超えたら張りに行かない）。</summary>
-    Private Const MaxPreviewWatchErrors As Integer = 3
+    ''' <summary>自動リロードの監視を作る（Load で 1 回。Markdown・テキストの読み込みの間は、読み直しを待たせる）。</summary>
+    Private Sub CreatePreviewReloadWatcher()
+        _previewReload = New DocumentReloadWatcher(Me, PreviewReloadTimer, "プレビュー", Function() _previewLoadingVersion <> 0)
+        AddHandler _previewReload.ReloadDue, AddressOf PreviewReload_ReloadDue
+    End Sub
 
     ''' <summary>中身を出して自動リロードする種類（Markdown・テキスト・画像・PDF）。</summary>
     Private Shared Function IsReloadable(target As PreviewTarget) As Boolean
@@ -1139,160 +1031,29 @@ Partial Class ExplorerForm
     ''' <summary>
     ''' 出すものに合わせて、知らせを受けるファイルを替える（04 §4.4）。フォルダ表示では、表示中のフォルダの監視の知らせを使い、新たに監視を張らない。検索結果では、
     ''' 表示した項目のフォルダが表示中のフォルダでなければ、そのフォルダの監視を 1 つだけ張る（選択後の待ちの後に呼ばれるので、↑↓ のたびには張り直さない。
-    ''' 未接続のルートの中の項目〔読まない〕と、張れなかった場所では張らない）。
+    ''' 未接続のルートの中の項目〔読まない〕と、張れなかった場所・応答しない場所では張らない）。
     ''' </summary>
     Private Sub WatchPreview(target As PreviewTarget)
         Dim path As String = If(IsReloadable(target), target.Path, Nothing)
-        If Not String.Equals(path, _previewReloadPath, StringComparison.OrdinalIgnoreCase) Then
-            Threading.Volatile.Write(_previewReloadPath, path)
-            _previewReloadDebounce.Clear()
-            PreviewReloadTimer.Stop()
-        End If
+        _previewReload.SetDocument(path)
         If path Is Nothing Then Return
         Dim folder As String = FolderPath.GetParent(path)
         If folder Is Nothing Then Return
         If Not IsShowingResults OrElse String.Equals(folder, _watchedPath, StringComparison.OrdinalIgnoreCase) Then
-            StopPreviewWatching()
+            _previewReload.StopWatching()
             Return
         End If
-        If String.Equals(folder, _previewWatchFolder, StringComparison.OrdinalIgnoreCase) OrElse _previewWatchFailed.Contains(folder) Then Return
-        StartPreviewWatching(folder)
-    End Sub
-
-    ''' <summary>folder の監視を張る（フォルダを開くので、UI スレッドの外で）。張れなかったら記録して、そのフォルダには、もう張りに行かない。</summary>
-    Private Async Sub StartPreviewWatching(folder As String)
-        StopPreviewWatching()
-        ' 読み込みが返っていない（止まった）場所では張らない（フォルダを開く処理は取り消せないので、塞がれるスレッドを積み上げない。次の選択で張り直す。M3-00a）
-        If AppServices.PreviewReads.IsStalled(folder) Then
-            AppServices.Log.Write(LogLevel.Info, "プレビューの自動リロード: 場所が応答しないので、監視を張らない: " & folder)
-            Return
-        End If
-        _previewWatchFolder = folder
-        Dim version As Integer = _previewWatchVersion
-        Dim watcher As IO.FileSystemWatcher
-        Try
-            watcher = Await Task.Run(Function() CreatePreviewWatcher(folder))
-        Catch ex As Exception
-            Dim expected As Boolean = LocationChecker.IsExpected(ex) OrElse TypeOf ex Is PlatformNotSupportedException
-            AppServices.Log.Write(If(expected, LogLevel.Warning, LogLevel.Error), "プレビューの自動リロードで、フォルダを監視できない: " & folder, ex)
-            If Not IsDisposed AndAlso version = _previewWatchVersion Then
-                If _previewWatchFailed.Count >= 100 Then _previewWatchFailed.Clear()
-                _previewWatchFailed.Add(folder)
-                _previewWatchFolder = Nothing
-            End If
-            Return
-        End Try
-        If IsDisposed OrElse version <> _previewWatchVersion Then
-            watcher.Dispose()
-            Return
-        End If
-        _previewWatcher = watcher
-        AppServices.Log.Write(LogLevel.Debug, "プレビュー: 変更の監視を張った: " & folder)
-    End Sub
-
-    ''' <summary>監視を作って有効にする（フォルダを開く。UI スレッドから呼ばない）。直下だけを、名前・大きさ・更新日時の変化で見る。</summary>
-    Private Function CreatePreviewWatcher(folder As String) As IO.FileSystemWatcher
-        Dim watcher As New IO.FileSystemWatcher(folder) With {
-            .IncludeSubdirectories = False,
-            .NotifyFilter = IO.NotifyFilters.FileName Or IO.NotifyFilters.LastWrite Or IO.NotifyFilters.Size,
-            .InternalBufferSize = 64 * 1024}
-        Try
-            AddHandler watcher.Created, AddressOf PreviewWatcher_Changed
-            AddHandler watcher.Deleted, AddressOf PreviewWatcher_Changed
-            AddHandler watcher.Changed, AddressOf PreviewWatcher_Changed
-            AddHandler watcher.Renamed, AddressOf PreviewWatcher_Changed
-            AddHandler watcher.Error, AddressOf PreviewWatcher_Error
-            watcher.EnableRaisingEvents = True
-            Return watcher
-        Catch
-            watcher.Dispose()
-            Throw
-        End Try
-    End Function
-
-    ''' <summary>プレビューの監視をやめる。</summary>
-    Private Sub StopPreviewWatching()
-        _previewWatchVersion += 1
-        If _previewWatcher IsNot Nothing Then
-            _previewWatcher.Dispose()
-            _previewWatcher = Nothing
-        End If
-        _previewWatchFolder = Nothing
-    End Sub
-
-    Private Sub PreviewWatcher_Changed(sender As Object, e As IO.FileSystemEventArgs)
-        NotePreviewChange(e)
-    End Sub
-
-    ''' <summary>プレビューの監視が続けられなくなった（スレッドプール）。張り直し、表示中のファイルを確かめる（取りこぼした保存を拾う）。</summary>
-    Private Sub PreviewWatcher_Error(sender As Object, e As IO.ErrorEventArgs)
-        Dim watcher As IO.FileSystemWatcher = TryCast(sender, IO.FileSystemWatcher)
-        AppServices.Log.Write(LogLevel.Warning, "プレビューの自動リロードの監視でエラー: " & If(watcher Is Nothing, "", watcher.Path), e.GetException())
-        PostToUi(
-            Sub()
-                ' 張り終える前に起きたエラーは、張ろうとしているフォルダで見分ける
-                Dim current As Boolean = sender Is _previewWatcher OrElse
-                    (_previewWatcher Is Nothing AndAlso watcher IsNot Nothing AndAlso String.Equals(watcher.Path, _previewWatchFolder, StringComparison.OrdinalIgnoreCase))
-                If IsDisposed OrElse Not current Then Return
-                Dim folder As String = _previewWatchFolder
-                StopPreviewWatching()
-                If folder IsNot Nothing Then
-                    If Not String.Equals(folder, _previewWatchErrorFolder, StringComparison.OrdinalIgnoreCase) Then
-                        _previewWatchErrorFolder = folder
-                        _previewWatchErrors = 0
-                    End If
-                    _previewWatchErrors += 1
-                    If _previewWatchErrors > MaxPreviewWatchErrors Then
-                        AppServices.Log.Write(LogLevel.Warning, "プレビューの自動リロードの監視でエラーが続くので、このフォルダは監視しない: " & folder)
-                        _previewWatchFailed.Add(folder)
-                    Else
-                        StartPreviewWatching(folder)
-                    End If
-                End If
-                SchedulePreviewReload()
-            End Sub)
-    End Sub
-
-    ''' <summary>フォルダの変更の知らせ（スレッドプール。表示中のフォルダの監視・プレビューの監視から）。表示中のファイルに関わるものだけを、UI スレッドでまとめる。</summary>
-    Private Sub NotePreviewChange(e As IO.FileSystemEventArgs)
-        Dim renamed As IO.RenamedEventArgs = TryCast(e, IO.RenamedEventArgs)
-        If Not AutoReload.Touches(Threading.Volatile.Read(_previewReloadPath), e.FullPath, If(renamed Is Nothing, Nothing, renamed.OldFullPath)) Then Return
-        PostToUi(AddressOf SchedulePreviewReload)
-    End Sub
-
-    ''' <summary>読み直しを予約する（最後の知らせから 200ms 後。知らせが続いても、最初の知らせから 2 秒で読む）。</summary>
-    Private Sub SchedulePreviewReload()
-        If IsDisposed OrElse _previewReloadPath Is Nothing Then Return
-        Dim now As Long = ReloadClock()
-        _previewReloadDebounce.Notify(now)
-        PreviewReloadTimer.Stop()
-        PreviewReloadTimer.Interval = Math.Max(1, _previewReloadDebounce.DelayUntilDue(now))
-        PreviewReloadTimer.Start()
+        _previewReload.Watch(folder)
     End Sub
 
     ''' <summary>
-    ''' まとめた知らせを読む。中身を出しているとき（版を覚えている）だけ、版を確かめ（場所ごとの関所を通して、UI スレッドの外で）、変わっていたら見えている位置を
-    ''' 保って読み直す。読み込み中なら、終わるまで待つ。選択後の待ちの間（別の項目へ移る途中）なら読まない。
+    ''' まとめた知らせを読む（読み込み中なら、部品が終わるまで待たせている）。中身を出しているとき（版を覚えている）だけ、版を確かめ（場所ごとの関所を通して、
+    ''' UI スレッドの外で）、変わっていたら見えている位置を保って読み直す。選択後の待ちの間（別の項目へ移る途中）なら読まない。
     ''' </summary>
-    Private Async Sub PreviewReloadTimer_Tick(sender As Object, e As EventArgs) Handles PreviewReloadTimer.Tick
+    Private Async Sub PreviewReload_ReloadDue(sender As Object, e As EventArgs)
         Try
-            PreviewReloadTimer.Stop()
-            Dim wait As Integer = _previewReloadDebounce.DelayUntilDue(ReloadClock())
-            If wait < 0 Then Return
-            If wait > 0 Then
-                PreviewReloadTimer.Interval = wait
-                PreviewReloadTimer.Start()
-                Return
-            End If
-            If _previewLoadingVersion <> 0 Then
-                PreviewReloadTimer.Interval = AutoReload.QuietMilliseconds
-                PreviewReloadTimer.Start()
-                Return
-            End If
-            _previewReloadDebounce.Clear()
-            _previewReloadRetries = 0
             Dim target As PreviewTarget = _shownTarget
-            Dim path As String = _previewReloadPath
+            Dim path As String = _previewReload.Document
             Dim shown As FileStamp = _previewStamp
             If IsDisposed OrElse Not _previewReady OrElse target Is Nothing OrElse path Is Nothing OrElse shown Is Nothing OrElse
                Not String.Equals(target.Path, path, StringComparison.OrdinalIgnoreCase) OrElse Not _previewTarget.SameAs(target) Then Return
@@ -1355,19 +1116,14 @@ Partial Class ExplorerForm
 
     ''' <summary>間を置いて、<see cref="AutoReload.RetryCount"/> 回までやり直す。だめなら前の表示を残す。待つ間に別の読み込みが始まったら、やり直さない。</summary>
     Private Async Sub RetryPreviewReload(version As Integer, path As String)
-        If _previewReloadRetries >= AutoReload.RetryCount Then
+        Dim retry As Boolean = Await _previewReload.WaitForRetryAsync()
+        If IsDisposed Then Return
+        If Not retry Then
             AppServices.Log.Write(LogLevel.Info, "プレビューの自動リロードで、やり直しても読めなかったので、前の表示を残す: " & path)
             Return
         End If
-        _previewReloadRetries += 1
-        Await Task.Delay(AutoReload.RetryDelayMilliseconds)
-        If IsDisposed OrElse version <> _previewVersion OrElse _shownTarget Is Nothing OrElse Not _previewTarget.SameAs(_shownTarget) Then Return
+        If version <> _previewVersion OrElse _shownTarget Is Nothing OrElse Not _previewTarget.SameAs(_shownTarget) Then Return
         AutoReloadPreview(Nothing)
     End Sub
-
-    ''' <summary>単調に増える時計の値（ミリ秒）。</summary>
-    Private Shared Function ReloadClock() As Long
-        Return Stopwatch.GetTimestamp() \ (Stopwatch.Frequency \ 1000)
-    End Function
 
 End Class
