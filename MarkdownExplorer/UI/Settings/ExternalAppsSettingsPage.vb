@@ -74,6 +74,10 @@ Public Class ExternalAppsSettingsPage
         If TerminalArgumentsChanged() Then apps.TerminalArguments = EmptyToNothing(TerminalArgumentsTextBox.Text)
     End Sub
 
+    ''' <summary>取り込んだ設定の値を、変更として入れる（設定のインポート。M3-45）。このページの項目はすべて端末ごとの値なので、何もしない。</summary>
+    Friend Sub ImportFrom(settings As AppSettings) Implements ISettingsPage.ImportFrom
+    End Sub
+
     Friend Sub AfterApplied() Implements ISettingsPage.AfterApplied
         ' 使うたびに設定を読むので、ここで渡すものはない
     End Sub

@@ -267,6 +267,9 @@
     <Compile Include="UI\Settings\SettingsForm.vb">
       <SubType>Form</SubType>
     </Compile>
+    <Compile Include="UI\Settings\SettingsForm.Transfer.vb">
+      <DependentUpon>SettingsForm.vb</DependentUpon>
+    </Compile>
     <Compile Include="UI\Settings\SettingsForm.Designer.vb">
       <DependentUpon>SettingsForm.vb</DependentUpon>
       <SubType>Form</SubType>

@@ -41,9 +41,15 @@ Partial Class GeneralSettingsPage
         Me.LogPanel = New System.Windows.Forms.FlowLayoutPanel()
         Me.LogLevelComboBox = New System.Windows.Forms.ComboBox()
         Me.LogNoteLabel = New System.Windows.Forms.Label()
+        Me.TransferCaptionLabel = New System.Windows.Forms.Label()
+        Me.TransferPanel = New System.Windows.Forms.FlowLayoutPanel()
+        Me.ExportSettingsButton = New System.Windows.Forms.Button()
+        Me.ImportSettingsButton = New System.Windows.Forms.Button()
+        Me.TransferNoteLabel = New System.Windows.Forms.Label()
         Me.FixedFolderPanel.SuspendLayout()
         Me.ExtensionsButtonPanel.SuspendLayout()
         Me.LogPanel.SuspendLayout()
+        Me.TransferPanel.SuspendLayout()
         Me.SuspendLayout()
         '
         'StartupCaptionLabel
@@ -251,11 +257,67 @@ Partial Class GeneralSettingsPage
         Me.LogNoteLabel.TabIndex = 12
         Me.LogNoteLabel.Text = "Debug は、困ったことを調べるときだけ使います（ログが大きくなります）。適用したら、すぐ記録に効きます。ログは %LOCALAPPDATA%\MarkdownExplorer\logs にあります。"
         '
+        'TransferCaptionLabel
+        '
+        Me.TransferCaptionLabel.Dock = System.Windows.Forms.DockStyle.Top
+        Me.TransferCaptionLabel.Font = New System.Drawing.Font("Yu Gothic UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
+        Me.TransferCaptionLabel.Location = New System.Drawing.Point(0, 380)
+        Me.TransferCaptionLabel.Name = "TransferCaptionLabel"
+        Me.TransferCaptionLabel.Size = New System.Drawing.Size(600, 24)
+        Me.TransferCaptionLabel.TabIndex = 13
+        Me.TransferCaptionLabel.Text = "設定のエクスポート／インポート"
+        '
+        'TransferPanel
+        '
+        Me.TransferPanel.AutoSize = True
+        Me.TransferPanel.Controls.Add(Me.ExportSettingsButton)
+        Me.TransferPanel.Controls.Add(Me.ImportSettingsButton)
+        Me.TransferPanel.Dock = System.Windows.Forms.DockStyle.Top
+        Me.TransferPanel.Location = New System.Drawing.Point(0, 404)
+        Me.TransferPanel.Name = "TransferPanel"
+        Me.TransferPanel.Size = New System.Drawing.Size(600, 35)
+        Me.TransferPanel.TabIndex = 14
+        '
+        'ExportSettingsButton
+        '
+        Me.ExportSettingsButton.AutoSize = True
+        Me.ExportSettingsButton.Location = New System.Drawing.Point(3, 3)
+        Me.ExportSettingsButton.MinimumSize = New System.Drawing.Size(110, 29)
+        Me.ExportSettingsButton.Name = "ExportSettingsButton"
+        Me.ExportSettingsButton.Size = New System.Drawing.Size(110, 29)
+        Me.ExportSettingsButton.TabIndex = 0
+        Me.ExportSettingsButton.Text = "エクスポート..."
+        Me.ExportSettingsButton.UseVisualStyleBackColor = True
+        '
+        'ImportSettingsButton
+        '
+        Me.ImportSettingsButton.AutoSize = True
+        Me.ImportSettingsButton.Location = New System.Drawing.Point(119, 3)
+        Me.ImportSettingsButton.MinimumSize = New System.Drawing.Size(110, 29)
+        Me.ImportSettingsButton.Name = "ImportSettingsButton"
+        Me.ImportSettingsButton.Size = New System.Drawing.Size(110, 29)
+        Me.ImportSettingsButton.TabIndex = 1
+        Me.ImportSettingsButton.Text = "インポート..."
+        Me.ImportSettingsButton.UseVisualStyleBackColor = True
+        '
+        'TransferNoteLabel
+        '
+        Me.TransferNoteLabel.Dock = System.Windows.Forms.DockStyle.Top
+        Me.TransferNoteLabel.ForeColor = System.Drawing.SystemColors.GrayText
+        Me.TransferNoteLabel.Location = New System.Drawing.Point(0, 439)
+        Me.TransferNoteLabel.Name = "TransferNoteLabel"
+        Me.TransferNoteLabel.Size = New System.Drawing.Size(600, 60)
+        Me.TransferNoteLabel.TabIndex = 15
+        Me.TransferNoteLabel.Text = "インポートした値は各ページに入るだけで、OK・適用を押すまで適用しません。ピン・利用の記録と、端末ごとの値（起動時のフォルダ・外部アプリ・独自 CSS のパス・記録しない場所・確かめない exe など）は取り込みません。"
+        '
         'GeneralSettingsPage
         '
         Me.AutoScaleDimensions = New System.Drawing.SizeF(96.0!, 96.0!)
         Me.AutoScaleMode = System.Windows.Forms.AutoScaleMode.Dpi
         Me.AutoScroll = True
+        Me.Controls.Add(Me.TransferNoteLabel)
+        Me.Controls.Add(Me.TransferPanel)
+        Me.Controls.Add(Me.TransferCaptionLabel)
         Me.Controls.Add(Me.LogNoteLabel)
         Me.Controls.Add(Me.LogPanel)
         Me.Controls.Add(Me.LogCaptionLabel)
@@ -271,12 +333,14 @@ Partial Class GeneralSettingsPage
         Me.Controls.Add(Me.StartupCaptionLabel)
         Me.Font = New System.Drawing.Font("Yu Gothic UI", 9.0!, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
         Me.Name = "GeneralSettingsPage"
-        Me.Size = New System.Drawing.Size(600, 420)
+        Me.Size = New System.Drawing.Size(600, 500)
         Me.FixedFolderPanel.ResumeLayout(False)
         Me.FixedFolderPanel.PerformLayout()
         Me.ExtensionsButtonPanel.ResumeLayout(False)
         Me.ExtensionsButtonPanel.PerformLayout()
         Me.LogPanel.ResumeLayout(False)
+        Me.TransferPanel.ResumeLayout(False)
+        Me.TransferPanel.PerformLayout()
         Me.ResumeLayout(False)
         Me.PerformLayout()
 
@@ -301,4 +365,9 @@ Partial Class GeneralSettingsPage
     Friend WithEvents LogPanel As System.Windows.Forms.FlowLayoutPanel
     Friend WithEvents LogLevelComboBox As System.Windows.Forms.ComboBox
     Friend WithEvents LogNoteLabel As System.Windows.Forms.Label
+    Friend WithEvents TransferCaptionLabel As System.Windows.Forms.Label
+    Friend WithEvents TransferPanel As System.Windows.Forms.FlowLayoutPanel
+    Friend WithEvents ExportSettingsButton As System.Windows.Forms.Button
+    Friend WithEvents ImportSettingsButton As System.Windows.Forms.Button
+    Friend WithEvents TransferNoteLabel As System.Windows.Forms.Label
 End Class

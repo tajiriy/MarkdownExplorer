@@ -33,6 +33,12 @@ Public Class GeneralSettingsPage
 
     Public Event DirtyChanged As EventHandler Implements ISettingsPage.DirtyChanged
 
+    ''' <summary>「エクスポート...」を押した（設定ウィンドウが、適用していない変更を確かめてから書き出す。M3-45）。</summary>
+    Friend Event ExportRequested As EventHandler
+
+    ''' <summary>「インポート...」を押した（設定ウィンドウが、ファイルを読んで各ページに入れる。M3-45）。</summary>
+    Friend Event ImportRequested As EventHandler
+
     Public ReadOnly Property IsDirty As Boolean Implements ISettingsPage.IsDirty
         Get
             Return StartupFolderKey() <> _loadedStartupFolder OrElse ReuseViewerCheckBox.Checked <> _loadedReuse OrElse ExtensionsChanged() OrElse
@@ -117,6 +123,15 @@ Public Class GeneralSettingsPage
         general.LogLevel = level
     End Sub
 
+    ''' <summary>取り込んだ設定の値を、変更として入れる（設定のインポート。M3-45）。起動時のフォルダは端末ごとの値なので、触らない。</summary>
+    Friend Sub ImportFrom(settings As AppSettings) Implements ISettingsPage.ImportFrom
+        Dim general As GeneralSettings = settings.General
+        ReuseViewerCheckBox.Checked = general.ReuseViewerWindow
+        ExtensionsTextBox.Text = String.Join(" ", general.MarkdownExtensions)
+        LogLevelComboBox.SelectedIndex = Math.Max(0, Array.IndexOf(LogLevelChoices, general.LogLevel))
+        RaiseEvent DirtyChanged(Me, EventArgs.Empty)
+    End Sub
+
     ''' <summary>
     ''' 動いている部品に効かせる: ログの詳細度はすぐ記録に、Markdown の拡張子は本文索引の突き合わせ（足した拡張子のファイルを取り込み、外した拡張子のファイルを
     ''' 除く。M3-03a）と、開いているプレビューの出し直しに。起動時のフォルダ・ビューワの使い回しは、次に開くときに設定を読む。
@@ -186,6 +201,14 @@ Public Class GeneralSettingsPage
             Return
         End Try
         If picked IsNot Nothing Then StartupFolderTextBox.Text = picked
+    End Sub
+
+    Private Sub ExportSettingsButton_Click(sender As Object, e As EventArgs) Handles ExportSettingsButton.Click
+        RaiseEvent ExportRequested(Me, EventArgs.Empty)
+    End Sub
+
+    Private Sub ImportSettingsButton_Click(sender As Object, e As EventArgs) Handles ImportSettingsButton.Click
+        RaiseEvent ImportRequested(Me, EventArgs.Empty)
     End Sub
 
     ''' <summary>Markdown の拡張子を、既定の一覧に戻す（適用したときに効く）。</summary>

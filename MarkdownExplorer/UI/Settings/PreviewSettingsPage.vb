@@ -85,6 +85,17 @@ Public Class PreviewSettingsPage
         preview.TextExtensions = ExtensionLists.Parse(ExtensionsTextBox.Text, New List(Of String)())
     End Sub
 
+    ''' <summary>取り込んだ設定の値を、変更として入れる（設定のインポート。M3-45）。</summary>
+    Friend Sub ImportFrom(settings As AppSettings) Implements ISettingsPage.ImportFrom
+        Dim preview As PreviewSettings = settings.Preview
+        LimitUpDown.Value = Clamp(LimitUpDown, preview.DisplayLimitKilobytes)
+        DelayUpDown.Value = Clamp(DelayUpDown, preview.DelayMilliseconds)
+        ReadmeCheckBox.Checked = preview.ShowFolderReadme
+        ImagesCheckBox.Checked = preview.LoadExternalImages
+        ExtensionsTextBox.Text = String.Join(" ", preview.TextExtensions)
+        RaiseEvent DirtyChanged(Me, EventArgs.Empty)
+    End Sub
+
     ''' <summary>開いているエクスプローラウィンドウのプレビューに、新しい設定を効かせる。</summary>
     Friend Sub AfterApplied() Implements ISettingsPage.AfterApplied
         For Each window As ExplorerForm In Application.OpenForms.OfType(Of ExplorerForm)().ToList()

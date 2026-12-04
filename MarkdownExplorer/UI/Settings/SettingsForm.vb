@@ -35,6 +35,8 @@ Public Class SettingsForm
             page.LoadFrom(AppServices.Settings)
             AddHandler page.DirtyChanged, AddressOf Page_DirtyChanged
         Next
+        ' 全般のページの「エクスポート...」「インポート...」（M3-45）
+        HookTransferButtons()
         If Not AppServices.CanSaveSettings Then
             ' 設定ファイルを読めなかった起動。元のファイルを守るため保存しないので、変えられないようにする（04 §11）
             ReadOnlyLabel.Visible = True

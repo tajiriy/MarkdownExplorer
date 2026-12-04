@@ -145,6 +145,19 @@ Public Class IndexSettingsPage
         If settings.Indexing.Roots.Count > 0 Then settings.Indexing.SetupCompleted = True
     End Sub
 
+    ''' <summary>
+    ''' 取り込んだ索引のルート・除外ルールを、変更として入れる（設定のインポート。M3-45）。設定ウィンドウが、索引の差分を確かめて「はい」のときだけ呼ぶ
+    ''' （足すルートの検査も、そこで済ませる）。当てるのは OK・適用で、ふだんの確かめを通す。
+    ''' </summary>
+    Friend Sub ImportFrom(settings As AppSettings) Implements ISettingsPage.ImportFrom
+        Dim copy As AppSettings = SettingsSerializer.Deserialize(SettingsSerializer.Serialize(settings))
+        _edited = CloneIndexing(copy.Indexing)
+        ShowRoots(Nothing)
+        ShowPresets()
+        ShowRules(Nothing)
+        MarkChanged()
+    End Sub
+
     ''' <summary>索引のサービスへ差し替える（作業のスレッドで行うので、待たずに戻る。止めていれば、止めた状態を外す。04 §4.6）。</summary>
     Friend Sub AfterApplied() Implements ISettingsPage.AfterApplied
         Dim service As IndexService = AppServices.Index
@@ -574,6 +587,32 @@ Public Class IndexSettingsPage
         AddPathTextBox.Clear()
         ShowRoots(added)
         MarkChanged()
+    End Function
+
+    ''' <summary>
+    ''' 設定のインポートで足すルートを確かめる（02 §2.2 の追加の検査。02 §10・M3-45）。足せれば Nothing、足せなければ理由。<c>\\?\</c> の形・ルートに
+    ''' できない形、リムーバブル・光学・種類の分からないドライブ、ローカルで見つからないフォルダは拒む（ネットワークでつながらない場所は、未接続のまま足す）。
+    ''' 種類とあるかは UI スレッドの外で確かめる（5 秒まで。応答しなければ、共有は足し、ローカルは拒む）。
+    ''' </summary>
+    Friend Shared Async Function CheckImportedRootAsync(path As String) As Task(Of String)
+        Dim input As String = Environment.ExpandEnvironmentVariables(If(path, "")).Trim()
+        If input.StartsWith("\\?\", StringComparison.Ordinal) OrElse input.StartsWith("\\.\", StringComparison.Ordinal) Then Return "使えない形のパス"
+        Dim normalized As String = RootPath.Normalize(input)
+        If normalized Is Nothing Then Return "ルートにできないパス"
+        Dim check As Task(Of Tuple(Of RootKind?, Boolean)) = Task.Run(Function() Tuple.Create(RootKinds.Classify(normalized), IsFolder(normalized)))
+        If Await Task.WhenAny(check, Task.Delay(TimeSpan.FromSeconds(5))) IsNot check Then
+            Return If(RootPath.IsUnc(normalized), Nothing, "応答しません")
+        End If
+        Dim result As Tuple(Of RootKind?, Boolean)
+        Try
+            result = Await check
+        Catch ex As Exception
+            AppServices.Log.Write(LogLevel.Warning, "取り込むルートを確かめられなかった: " & normalized, ex)
+            Return "確かめられません"
+        End Try
+        If Not result.Item1.HasValue Then Return "リムーバブル・光学・種類の分からないドライブ"
+        If Not result.Item2 AndAlso result.Item1.Value <> RootKind.Network Then Return "フォルダが見つかりません"
+        Return Nothing
     End Function
 
     ''' <summary>path がフォルダとしてあるか（属性だけを読む。UI スレッドの外で呼ぶ）。</summary>

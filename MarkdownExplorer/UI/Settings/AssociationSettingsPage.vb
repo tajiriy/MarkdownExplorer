@@ -96,6 +96,10 @@ Public Class AssociationSettingsPage
         RaiseEvent DirtyChanged(Me, EventArgs.Empty)
     End Sub
 
+    ''' <summary>取り込んだ設定の値を、変更として入れる（設定のインポート。M3-45）。起動のときに確かめない exe は端末ごとの値なので、何もしない。</summary>
+    Friend Sub ImportFrom(settings As AppSettings) Implements ISettingsPage.ImportFrom
+    End Sub
+
     Public Sub AfterApplied() Implements ISettingsPage.AfterApplied
     End Sub
 

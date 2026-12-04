@@ -72,6 +72,16 @@ Public Class SearchSettingsPage
         search.UnifyKana = KanaCheckBox.Checked
     End Sub
 
+    ''' <summary>取り込んだ設定の値を、変更として入れる（設定のインポート。M3-45）。</summary>
+    Friend Sub ImportFrom(settings As AppSettings) Implements ISettingsPage.ImportFrom
+        Dim search As SearchSettings = settings.Search
+        ModeComboBox.SelectedIndex = Math.Max(0, Array.IndexOf(ModeChoices, search.StartupMode))
+        LimitUpDown.Value = Math.Max(LimitUpDown.Minimum, Math.Min(LimitUpDown.Maximum, search.ResultLimit))
+        FuzzyCheckBox.Checked = search.FuzzySearch
+        KanaCheckBox.Checked = search.UnifyKana
+        RaiseEvent DirtyChanged(Me, EventArgs.Empty)
+    End Sub
+
     Friend Sub AfterApplied() Implements ISettingsPage.AfterApplied
         Dim before As Boolean? = _kanaBeforeApply
         _kanaBeforeApply = Nothing

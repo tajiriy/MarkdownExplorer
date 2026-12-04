@@ -109,6 +109,18 @@ Public Class ViewerSettingsPage
         viewer.LoadExternalImages = ImagesCheckBox.Checked
     End Sub
 
+    ''' <summary>取り込んだ設定の値を、変更として入れる（設定のインポート。M3-45）。独自 CSS のパスは端末ごとの値なので、触らない。</summary>
+    Friend Sub ImportFrom(settings As AppSettings) Implements ISettingsPage.ImportFrom
+        Dim viewer As ViewerSettings = settings.Viewer
+        ThemeComboBox.SelectedIndex = Math.Max(0, Array.IndexOf(ThemeChoices, viewer.Theme))
+        FontTextBox.Text = If(viewer.FontFamily, "").Trim()
+        SizeCheckBox.Checked = viewer.FontSize.HasValue
+        If viewer.FontSize.HasValue Then SizeUpDown.Value = Math.Max(ViewerFont.MinSize, Math.Min(ViewerFont.MaxSize, viewer.FontSize.Value))
+        LineBreaksCheckBox.Checked = viewer.HardLineBreaks
+        ImagesCheckBox.Checked = viewer.LoadExternalImages
+        RaiseEvent DirtyChanged(Me, EventArgs.Empty)
+    End Sub
+
     ''' <summary>開いているプレビュー・ビューワに、変わった設定を効かせる。独自 CSS を替えたら、読めるかを確かめて、読めなければ知らせる。</summary>
     Friend Sub AfterApplied() Implements ISettingsPage.AfterApplied
         Dim theme As Boolean = _themeChanged

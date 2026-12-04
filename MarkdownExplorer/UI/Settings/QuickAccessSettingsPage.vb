@@ -95,6 +95,15 @@ Public Class QuickAccessSettingsPage
         quickAccess.ExcludedLocations = New List(Of String)(_editedExcluded)
     End Sub
 
+    ''' <summary>取り込んだ設定の値を、変更として入れる（設定のインポート。M3-45）。記録しない場所は端末ごとの値なので、触らない。</summary>
+    Friend Sub ImportFrom(settings As AppSettings) Implements ISettingsPage.ImportFrom
+        Dim quickAccess As QuickAccessSettings = settings.QuickAccess
+        FrequentCountUpDown.Value = Clamp(FrequentCountUpDown, quickAccess.FrequentCount)
+        RecentCountUpDown.Value = Clamp(RecentCountUpDown, quickAccess.RecentCount)
+        HalfLifeUpDown.Value = Clamp(HalfLifeUpDown, quickAccess.HalfLifeDays)
+        RaiseEvent DirtyChanged(Me, EventArgs.Empty)
+    End Sub
+
     Friend Sub AfterApplied() Implements ISettingsPage.AfterApplied
         ApplyToRunning()
         Dim added As List(Of String) = _excludedAddedOnApply

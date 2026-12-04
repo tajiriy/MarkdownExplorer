@@ -51,6 +51,10 @@ Public Class ShortcutsSettingsPage
     Friend Sub ApplyTo(settings As AppSettings) Implements ISettingsPage.ApplyTo
     End Sub
 
+    ''' <summary>取り込んだ設定の値を、変更として入れる（設定のインポート。M3-45）。変えられる項目がないので、何もしない。</summary>
+    Friend Sub ImportFrom(settings As AppSettings) Implements ISettingsPage.ImportFrom
+    End Sub
+
     Friend Sub AfterApplied() Implements ISettingsPage.AfterApplied
     End Sub
 
