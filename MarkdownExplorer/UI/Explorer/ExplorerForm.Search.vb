@@ -285,9 +285,23 @@ Partial Public Class ExplorerForm
     ''' 範囲が「このフォルダ以下」「このフォルダ直下」なら、表示中のフォルダ（検索結果を出す前に表示していたフォルダ）。「全体」なら Nothing。
     ''' 表示中のフォルダが空なのは、ウィンドウを開いて最初のフォルダを読み終えるまでの間だけ（親のない表示〔PC など〕は持たない）。その間は全体を探す。
     ''' </summary>
-    Private Function SearchScopePath() As String
-        If SelectedScope = SearchScope.All OrElse String.IsNullOrEmpty(CurrentFolder) Then Return Nothing
+    Private Function SearchScopePath(scope As SearchScope) As String
+        If scope = SearchScope.All OrElse String.IsNullOrEmpty(CurrentFolder) Then Return Nothing
         Return CurrentFolder
+    End Function
+
+    ''' <summary>
+    ''' 入力の範囲（02 §3.4、M4-05）。先頭の <c>./</c> があれば、そのクエリだけ「このフォルダ直下」（範囲の選択は変えない）。なければ範囲の選択のとおり。
+    ''' </summary>
+    Private Function QueryScope(text As String) As SearchScope
+        Return If(ScopePrefix.HasPrefix(text), SearchScope.Children, SelectedScope)
+    End Function
+
+    ''' <summary>入力から先頭の <c>./</c> を外したもの（クエリの解析に渡す。M4-05）。</summary>
+    Private Shared Function QueryText(text As String) As String
+        Dim rest As String = Nothing
+        ScopePrefix.TryStrip(text, rest)
+        Return rest
     End Function
 
     ''' <summary>索引のルートがないときの知らせ（02 §2.2、M1-103。ルートがあれば Nothing）。</summary>
@@ -457,7 +471,9 @@ Partial Public Class ExplorerForm
             Return
         End If
         _searchWaitingForFullText = False
-        Dim query As SearchQuery = SearchQuery.Parse(text, RegexMode)
+        ' 先頭の ./ は、ほかの解析より先に外す（そのクエリだけ範囲を「このフォルダ直下」にする。02 §3.4、M4-05）
+        Dim scope As SearchScope = QueryScope(text)
+        Dim query As SearchQuery = SearchQuery.Parse(QueryText(text), RegexMode)
         ' 語が残らない入力（`!`・`ext:` だけなど）は、直前の表示を残し、検索し直さない（02 §3.1、07 §1 #55）
         If query.IsEmpty Then Return
         Dim service As IndexService = AppServices.Index
@@ -485,7 +501,7 @@ Partial Public Class ExplorerForm
         Dim options As New SearchOptions With {.Mode = _searchMode, .MarkdownExtensions = AppServices.Settings.General.MarkdownExtensions.ToArray(),
                                                .QuickAccess = Volatile.Read(_quickAccessSnapshot),
                                                .SortColumn = _resultSortColumn, .SortDescending = _resultSortDescending,
-                                               .ScopePath = SearchScopePath(), .ScopeChildrenOnly = SelectedScope = SearchScope.Children,
+                                               .ScopePath = SearchScopePath(scope), .ScopeChildrenOnly = scope = SearchScope.Children,
                                                .Fuzzy = AppServices.Settings.Search.FuzzySearch, .FullPath = FullPathMode,
                                                .Limit = AppServices.Settings.Search.ResultLimit}
         ' 次の検索のために、写しを新しくしておく（変わっていなければ、作り直さずに今の写しが返る）
@@ -936,7 +952,7 @@ Partial Public Class ExplorerForm
             If _showingCandidates Then OpenSelectedResult(location)
             Return
         End If
-        If SearchQuery.Parse(text, RegexMode).IsEmpty Then
+        If SearchQuery.Parse(QueryText(text), RegexMode).IsEmpty Then
             ' 語が残らない入力は、直前の表示（候補表示か前回の検索結果）の行に従う（07 §1 #55）
             OpenSelectedResult(location)
             Return
@@ -1035,7 +1051,7 @@ Partial Public Class ExplorerForm
         Dim body As Boolean = Not view.Candidates AndAlso view.Mode = SearchMode.Body
         ApplyListColumns(If(body, ListColumns.Body, ListColumns.NameResults))
         ' 本文検索の結果なら、まだ抜粋のない行の抜粋を作れるようにクエリを戻す（作成中の知らせの行は、出した後で持ち直す）
-        _shownFullTextQuery = If(body, FullTextQuery.Parse(view.Query, AppServices.Settings.Search.UnifyKana), Nothing)
+        _shownFullTextQuery = If(body, FullTextQuery.Parse(QueryText(view.Query), AppServices.Settings.Search.UnifyKana), Nothing)
         _fullTextProgressRow = Nothing
         _showingCandidates = view.Candidates
         _shownQuery = If(view.Candidates, Nothing, view.Query)

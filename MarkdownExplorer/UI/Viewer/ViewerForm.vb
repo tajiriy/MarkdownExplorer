@@ -720,7 +720,7 @@ Public Class ViewerForm
             _quickOpen.Activate()
             Return
         End If
-        Dim form As New QuickOpenForm() With {.Chosen = AddressOf OpenFromQuickOpen}
+        Dim form As New QuickOpenForm() With {.Chosen = AddressOf OpenFromQuickOpen, .DocumentFolder = If(_history.Current Is Nothing, Nothing, FolderPath.GetParent(_history.Current))}
         AddHandler form.FormClosed, Sub(sender, e) _quickOpen = Nothing
         _quickOpen = form
         form.Show(Me)

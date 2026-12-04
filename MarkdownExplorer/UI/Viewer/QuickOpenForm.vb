@@ -17,6 +17,12 @@ Public Class QuickOpenForm
     ''' <summary>選んだ文書を開く（パスと大きさ。開く前に呼ぶ側が大きい文書を確かめる）。開く前にビューワが設定する。</summary>
     Friend Property Chosen As Action(Of String, Long)
 
+    ''' <summary>
+    ''' 表示中の文書のフォルダ（先頭の <c>./</c> で、このフォルダの直下を探す。02 §3.4、M4-05）。文書がなければ Nothing（<c>./</c> は外して全体を探す）。
+    ''' 開く前にビューワが設定する。
+    ''' </summary>
+    Friend Property DocumentFolder As String
+
     ''' <summary>一覧に出している行（一覧の行と同じ順）。</summary>
     Private _rows As New List(Of SearchResultRow)()
 
@@ -115,7 +121,10 @@ Public Class QuickOpenForm
         _version += 1
         Dim version As Integer = _version
         _pending = True
-        Dim query As SearchQuery = SearchQuery.Parse(text)
+        ' 先頭の ./ は、表示中の文書のフォルダの直下を探す（ほかの解析より先に外す。02 §3.4、M4-05）
+        Dim queryText As String = Nothing
+        Dim childrenOnly As Boolean = ScopePrefix.TryStrip(text, queryText) AndAlso DocumentFolder IsNot Nothing
+        Dim query As SearchQuery = SearchQuery.Parse(queryText)
         ' 語が残らない入力（`!` だけなど）は、直前の表示を残す（名前検索と同じ）
         If query.IsEmpty Then
             _pending = False
@@ -139,7 +148,8 @@ Public Class QuickOpenForm
         Dim runner As NameSearchRunner = _runner
         ' 照合・並びは名前検索と同じ（02 §7.4。あいまい一致は、部分一致の後ろに続ける。区切りの見出しは出さない）
         Dim options As New SearchOptions With {.Mode = SearchMode.Markdown, .MarkdownExtensions = AppServices.Settings.General.MarkdownExtensions.ToArray(),
-                                               .QuickAccess = _quickAccess, .Fuzzy = AppServices.Settings.Search.FuzzySearch}
+                                               .QuickAccess = _quickAccess, .Fuzzy = AppServices.Settings.Search.FuzzySearch,
+                                               .ScopePath = If(childrenOnly, DocumentFolder, Nothing), .ScopeChildrenOnly = childrenOnly}
         Dim unavailableRoots As HashSet(Of UShort) = service.GetUnavailableRootIds()
         Dim started As Task(Of Tuple(Of List(Of SearchResultRow), Integer)) = Nothing
         Try

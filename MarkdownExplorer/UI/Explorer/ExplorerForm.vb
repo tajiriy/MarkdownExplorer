@@ -481,7 +481,7 @@ Public Class ExplorerForm
             If Not refresh Then NoteNavigation(path, usage)
             If keepResults Then
                 ' 一覧は検索結果のまま。範囲が「このフォルダ以下」の検索結果なら、下のフォルダが替わったので検索し直す（07 §1 #83）
-                If Not samePath AndAlso SelectedScope <> SearchScope.All AndAlso Not _showingCandidates AndAlso _shownQuery IsNot Nothing Then RunSearch()
+                If Not samePath AndAlso Not _showingCandidates AndAlso _shownQuery IsNot Nothing AndAlso QueryScope(_shownQuery) <> SearchScope.All Then RunSearch()
             ElseIf restoreView IsNot Nothing Then
                 ' 履歴の検索結果・候補の表示へ戻った。そのときの行をそのまま出し直す
                 RestoreSearchView(restoreView)
