@@ -316,7 +316,12 @@ Partial Public Class ExplorerForm
         Dim pinned As Boolean? = AllPinned(paths)
         items.Add(New AppMenuItem(If(Not pinned.HasValue, "ピン留め／解除", If(pinned.Value, "ピン留めを外す", "ピン留め")) & vbTab & "Ctrl+Shift+P", AddressOf TogglePinForSelection))
         items.Add(New AppMenuItem("パスのコピー" & vbTab & "Ctrl+Shift+C", AddressOf CopySelectionPaths))
-        If one AndAlso isMarkdown Then items.Add(New AppMenuItem("ビューワで開く" & vbTab & "Enter", AddressOf OpenFocusedSelection))
+        If one AndAlso isMarkdown Then
+            items.Add(New AppMenuItem("ビューワで開く" & vbTab & "Enter", AddressOf OpenFocusedSelection))
+            ' OS のメニューの「開く」はビューワに回すので、関連付けたアプリで開く項目を別に置く（02 §5.3・§5.5。M3-52）
+            Dim markdown As String = target.Item1
+            items.Add(New AppMenuItem("関連付けられたアプリで開く", Sub() OpenWithAssociatedApp(markdown)))
+        End If
         If one AndAlso target IsNot Nothing AndAlso Not isFolder Then items.Add(New AppMenuItem("外部エディタで開く" & vbTab & "Ctrl+Shift+E", AddressOf OpenSelectionInEditor))
         items.Add(New AppMenuItem("ターミナルで開く" & vbTab & "Ctrl+Shift+T", AddressOf OpenTerminal))
         If one AndAlso IsShowingResults Then items.Add(New AppMenuItem("場所を開く" & vbTab & "Ctrl+Enter", Sub() OpenSelectedResult(location:=True)))
@@ -340,6 +345,21 @@ Partial Public Class ExplorerForm
         End If
         Return items
     End Function
+
+    ''' <summary>
+    ''' Markdown を、Windows でその拡張子に関連付けたアプリで開く（右クリックの「関連付けられたアプリで開く」。02 §5.3・§5.5。M3-52）。開いたら利用として
+    ''' 数える。関連付けがこのアプリなら、2 つ目の起動が動いているこのアプリに渡し、ビューワで開く。開けなければ、その旨をステータスバーに出す。
+    ''' </summary>
+    Private Async Sub OpenWithAssociatedApp(path As String)
+        Try
+            Await ShellLauncher.OpenAsync(path, Handle)
+            AppServices.RecordUsage(path, False)
+        Catch ex As Exception
+            ' Win32Exception は想定内（ない・アクセス拒否・関連付けの失敗など）
+            AppServices.Log.Write(If(TypeOf ex Is ComponentModel.Win32Exception, LogLevel.Warning, LogLevel.Error), "関連付けられたアプリで開けなかった: " & path, ex)
+            If Not IsDisposed Then MessageLabel.Text = "開けません: " & IO.Path.GetFileName(path) & "（" & If(ShellPathLimit.Describe(ex, {path}), ex.Message) & "）"
+        End Try
+    End Sub
 
     ''' <summary>
     ''' 設定ウィンドウの索引のページの「除外ルール」タブを開き、path を完全除外のルールとして入力した状態にする（右クリックの「索引から除外...」。02 §5.5。
