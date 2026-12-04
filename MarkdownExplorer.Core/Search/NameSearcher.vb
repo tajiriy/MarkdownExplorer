@@ -5,12 +5,13 @@ Imports MarkdownExplorer.Core.Index
 
 Namespace Search
 
-    ''' <summary>検索で一致した項目（M1-65）。</summary>
+    ''' <summary>検索で一致した項目（M1-65）。8 バイトに収める（前回のヒットとして索引の件数だけ持つことがあるため。04 §5）。</summary>
     Public Structure SearchHit
 
-        Public Sub New(entryIndex As Integer, quality As MatchQuality)
+        Public Sub New(entryIndex As Integer, quality As MatchQuality, Optional fuzzyScore As Integer = 0)
             Me.EntryIndex = entryIndex
             Me.Quality = quality
+            Me.FuzzyScore = CShort(Math.Max(Short.MinValue, Math.Min(Short.MaxValue, fuzzyScore)))
         End Sub
 
         ''' <summary>
@@ -20,6 +21,9 @@ Namespace Search
 
         ''' <summary>一致の質。</summary>
         Public ReadOnly Property Quality As MatchQuality
+
+        ''' <summary>あいまい一致のスコア（<see cref="MatchQuality.Fuzzy"/> のときだけ。大きいほど良い。16 ビットに収めたもの）。</summary>
+        Public ReadOnly Property FuzzyScore As Short
 
         Public Overrides Function ToString() As String
             Return EntryIndex.ToString(Globalization.CultureInfo.InvariantCulture) & ":" & Quality.ToString()
@@ -72,7 +76,7 @@ Namespace Search
             If options.Limit < 0 Then Throw New ArgumentOutOfRangeException(NameOf(options), "Limit は 0 以上にします。")
             Dim hits As New List(Of SearchHit)()
             If query.IsEmpty Then Return New NameSearchResult(hits, New List(Of SearchHit)(), False)
-            Dim matcher As New QueryMatcher(query, index.Normalizer, PinAliases.Resolve(index, options.QuickAccess))
+            Dim matcher As New QueryMatcher(query, index.Normalizer, PinAliases.Resolve(index, options.QuickAccess), options.Fuzzy)
             ' 範囲のフォルダが索引になくても、その中にある別のルートの木は探す（「一部だけが索引の対象」。07 §1 #77）
             Dim scope As Integer = -1
             Dim scopePath As String = Nothing
@@ -180,10 +184,11 @@ Namespace Search
                 If (flags(position) And EntryFlags.Deleted) <> 0 Then Continue For
                 cursor.MoveTo(position)
                 If Not filter.Accepts(cursor) Then Continue For
-                Dim quality As MatchQuality = matcher.Match(cursor)
+                Dim fuzzyScore As Integer
+                Dim quality As MatchQuality = matcher.Match(cursor, fuzzyScore)
                 If quality = MatchQuality.None Then Continue For
                 If hits Is Nothing Then hits = New List(Of SearchHit)()
-                hits.Add(New SearchHit(entries.Start + position, quality))
+                hits.Add(New SearchHit(entries.Start + position, quality, fuzzyScore))
             Next
             Return hits
         End Function
@@ -199,10 +204,11 @@ Namespace Search
                 If (flags(position) And EntryFlags.Deleted) <> 0 Then Continue For
                 cursor.MoveTo(position)
                 If Not filter.Accepts(cursor) Then Continue For
-                Dim quality As MatchQuality = matcher.Match(cursor)
+                Dim fuzzyScore As Integer
+                Dim quality As MatchQuality = matcher.Match(cursor, fuzzyScore)
                 If quality = MatchQuality.None Then Continue For
                 If hits Is Nothing Then hits = New List(Of SearchHit)()
-                hits.Add(New SearchHit(entries.Start + position, quality))
+                hits.Add(New SearchHit(entries.Start + position, quality, fuzzyScore))
             Next
             Return hits
         End Function
