@@ -492,6 +492,8 @@ Partial Public Class ExplorerForm
         RefreshQuickAccessSnapshot()
         ' 未接続のルートの項目は、グレー表示する（02 §2.7、M1-90。接続の状態は検索したときのもの。変わったら F5 か次の入力で映る）
         Dim unavailableRoots As HashSet(Of UShort) = service.GetUnavailableRootIds()
+        ' 範囲が「このフォルダ直下」なら、フォルダが索引の対象外のときに絞る、読み込み済みの一覧（表示中の項目。02 §3.3、M4-04）
+        Dim listing As FolderContents = If(options.ScopeChildrenOnly AndAlso options.ScopePath IsNot Nothing, _contents, Nothing)
         Dim watch As Stopwatch = Stopwatch.StartNew()
         Dim started As Task(Of SearchPresentation) = Nothing
         _searchPending = True
@@ -501,6 +503,15 @@ Partial Public Class ExplorerForm
                                    Function(index As NameIndex, result As NameSearchResult)
                                        ' 範囲の索引の状況も、同じ読み取りのロックの中で求める（対象外・一部だけが対象を、結果の上に出す。02 §3.3）
                                        Dim coverage As ScopeCoverage = If(options.ScopePath Is Nothing, ScopeCoverage.Indexed, service.GetScopeCoverage(index, options.ScopePath))
+                                       If listing IsNot Nothing AndAlso coverage <> ScopeCoverage.Indexed Then
+                                           ' 直下で、フォルダが索引の対象外: 読み込み済みの一覧から作った一時の名前索引で、同じ検索をする（「対象外」とは知らせない。M4-04）
+                                           Dim local As NameIndex = ListingIndexFor(listing, index.Normalizer)
+                                           If local IsNot Nothing Then
+                                               Dim localResult As NameSearchResult = NameSearcher.Search(local, query, options)
+                                               Return New SearchPresentation(SearchResultRows.Create(local, localResult, query, options.QuickAccess, fullPathMode:=options.FullPath),
+                                                                             localResult.TotalCount, ScopeCoverage.Indexed)
+                                           End If
+                                       End If
                                        Return New SearchPresentation(SearchResultRows.Create(index, result, query, options.QuickAccess, unavailableRoots:=unavailableRoots,
                                                                                              fullPathMode:=options.FullPath),
                                                                      result.TotalCount, coverage)
@@ -535,6 +546,21 @@ Partial Public Class ExplorerForm
             End If
         End Try
     End Sub
+
+    ''' <summary>
+    ''' 読み込み済みの一覧から作った一時の名前索引（範囲「このフォルダ直下」で、フォルダが索引の対象外のとき。M4-04）。同じ一覧・正規化の間は使い回す
+    ''' （打つたびに作り直して、本体の索引の読み取りのロックを長く持たないように）。
+    ''' </summary>
+    Private _listingIndex As Tuple(Of FolderContents, TextNormalizer, NameIndex)
+
+    ''' <summary>listing の一時の名前索引（作業のスレッドから呼ぶ）。同じ一覧・正規化なら、前に作ったものを返す。ルートの形にできないパスなら Nothing。</summary>
+    Private Function ListingIndexFor(listing As FolderContents, normalizer As TextNormalizer) As NameIndex
+        Dim cached As Tuple(Of FolderContents, TextNormalizer, NameIndex) = Volatile.Read(_listingIndex)
+        If cached IsNot Nothing AndAlso cached.Item1 Is listing AndAlso cached.Item2 Is normalizer Then Return cached.Item3
+        Dim created As NameIndex = ListingIndex.Create(listing, normalizer)
+        Volatile.Write(_listingIndex, Tuple.Create(listing, normalizer, created))
+        Return created
+    End Function
 
     ''' <summary>今の検索が結果を出せなかった。Enter で待っていた項目は開かない（表示は前のまま）。</summary>
     Private Sub SearchFailed()
