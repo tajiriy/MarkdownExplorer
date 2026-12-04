@@ -99,9 +99,11 @@
     <Compile Include="Platform\NativeMethods.vb" />
     <Compile Include="Platform\NetworkDriveNotation.vb" />
     <Compile Include="Platform\ShellIcons.vb" />
+    <Compile Include="Platform\ShellItemIds.vb" />
     <Compile Include="Platform\ShellFileOperation.vb" />
     <Compile Include="Platform\ShellLauncher.vb" />
     <Compile Include="Platform\ShellLinkResolver.vb" />
+    <Compile Include="Platform\ShellProperties.vb" />
     <Compile Include="Platform\ShellReveal.vb" />
     <Compile Include="Platform\StaWorker.vb" />
     <Compile Include="Platform\StorageVolumes.vb" />

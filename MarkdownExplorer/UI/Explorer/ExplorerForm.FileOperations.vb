@@ -31,6 +31,9 @@ Partial Public Class ExplorerForm
             Case Keys.F2
                 ' 名前の変更（一覧の上で編集する。M3-16）
                 Return Sub() BeginRename()
+            Case Keys.Alt Or Keys.Enter
+                ' プロパティ（OS 標準の画面。M3-22）
+                Return Sub() ShowProperties()
         End Select
         Return Nothing
     End Function
@@ -645,6 +648,33 @@ Partial Public Class ExplorerForm
             If Not IsDisposed Then MessageLabel.Text = "ターミナルを開けませんでした（ログを確認してください）"
         Finally
             _openingTerminal = False
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' 選んでいる項目の、OS 標準のプロパティ画面を出す（Alt+Enter。02 §5.4。M3-22）。選んでいなければ、フォルダ表示では表示中のフォルダのプロパティ（標準
+    ''' エクスプローラと同じ）。同じフォルダの複数の項目は、まとめたプロパティを出す。親フォルダの違う項目は、まとめて出せないので知らせる。
+    ''' シェルの呼び出しは UI スレッドの外で行う。
+    ''' </summary>
+    Private Async Sub ShowProperties()
+        If IsDisposed Then Return
+        Dim paths As List(Of String) = SelectedItemsForOperation()
+        If paths.Count = 0 Then
+            If IsShowingResults OrElse String.IsNullOrEmpty(CurrentFolder) Then Return
+            paths.Add(CurrentFolder)
+        End If
+        ' ドライブの直下・共有（親がない）を含む複数も、まとめて出せない
+        If paths.Count > 1 AndAlso (paths.Any(Function(path) FolderPath.GetParent(path) Is Nothing) OrElse
+                                    paths.Select(Function(path) FolderPath.GetParent(path)).Distinct(StringComparer.OrdinalIgnoreCase).Count() > 1) Then
+            MessageLabel.Text = "親フォルダの違う項目のプロパティは、まとめて出せません"
+            Return
+        End If
+        Try
+            Await ShellProperties.ShowAsync(paths, Handle)
+        Catch ex As Exception
+            ' 見つからない・つながらない・シェルが対応しないなど（HRESULT によって例外の型が変わるので、すべて受ける。Async Sub の外へ出さない）
+            AppServices.Log.Write(LogLevel.Warning, "プロパティを出せなかった: " & String.Join(", ", paths), ex)
+            If Not IsDisposed Then MessageLabel.Text = "プロパティを出せませんでした（" & ex.Message & "）"
         End Try
     End Sub
 

@@ -425,7 +425,7 @@ Markdown・テキストのプレビュー、ビューワ、本文索引（§6）
 | ドラッグ | `DoDragDrop`（ファイルドロップ形式） |
 | ショートカットの解決 | `IShellLink`。`IPersistFile.Load` は `STGM_READ` で読み、リンク先のパスは `GetIDList` → `SHGetPathFromIDListEx` で得る（`GetPath` は MAX_PATH までしか返さないので、ID リストがないときだけ使う。M1-15）。`Resolve` は `SLR_NO_UI` `SLR_NOUPDATE` `SLR_NOSEARCH` `SLR_NOTRACK` `SLR_NOLINKINFO` を付けて呼ぶ（UI を出さず、`.lnk` を書き換えず、移動したリンク先を探さない。切断した NAS で待たされないため。技術検証 T5 の `CloudProbe`）。`.lnk` 自身がクラウドのみなら読み込まない（読み込むとダウンロードされる）。リンク先がクラウドのみかは、`GetPath` で得たパスの属性で見る |
 | 標準エクスプローラで開く | `SHOpenFolderAndSelectItems`（PIDL は `SHParseDisplayName` で作る。成否を HRESULT で受け取れる。`explorer.exe /select` は成否が分からないので使わない）。フォルダそのものを開くときは `ShellExecuteEx` の `explore` の動詞（`SHOpenFolderAndSelectItems` は、選ぶ項目なしではフォルダを親の中で選ぶため。`explore` が使えなければ、親を開いてそのフォルダを選ぶ。M3-20） |
-| プロパティ | `SHObjectProperties` |
+| プロパティ | 1 つは `SHObjectProperties`（呼ぶたびに作る STA スレッドで）。同じフォルダの複数は `SHCreateDataObject` + `SHMultiFileProperties`（PIDL は STA の作業スレッドで作り、データオブジェクトの作成と呼び出しは UI スレッドで行う。すぐ終わる STA で作ると、OS がプロパティ画面のスレッドから読めない。M3-22） |
 | ターミナルで開く | 実行ファイルを絶対パスで、開くフォルダを作業フォルダにして、シェルを通さずに起こす（`UseShellExecute` は False。既定の探し方は 02 §5.4。作業フォルダにできる長さは 258 文字まで〔`ShellLauncher.WorkingDirectoryFor` と同じ〕） |
 | .md の関連付け（02 §9） | HKCU の `Software\Classes\MarkdownExplorer.Markdown`（ProgID。開くコマンドは `"<exe>" "%1"`）、`.md`・`.markdown` の `OpenWithProgids`、`Software\MarkdownExplorer\Capabilities`、`Software\RegisteredApplications` に書く（技術検証 T8 の M0-35 の表）。書いた・消したら `SHChangeNotify(SHCNE_ASSOCCHANGED)`。解除は、このアプリが書いたものと、登録で作られて空になったキーだけを消す。Core の `FileAssociation`（読み書きは `IUserRegistry`。実装は `Platform\UserRegistry`、テストでは偽物。M2-59） |
 | クラウドのみの判定 | 属性 `FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS`／`FILE_ATTRIBUTE_RECALL_ON_OPEN`／`FILE_ATTRIBUTE_OFFLINE` |

@@ -41,45 +41,25 @@ Namespace Platform
             Dim folder As IntPtr = IntPtr.Zero
             Dim items As New List(Of IntPtr)()
             Try
-                folder = Parse(target.Folder)
+                folder = ShellItemIds.Parse(target.Folder)
                 For Each item As String In target.Items
-                    items.Add(Parse(item))
+                    items.Add(ShellItemIds.Parse(item))
                 Next
                 ' 選ぶ項目は、フォルダからの相対（最後の 1 つ）で渡す
-                Dim relative As IntPtr() = items.Select(Function(pidl) ILFindLastID(pidl)).ToArray()
+                Dim relative As IntPtr() = items.Select(Function(pidl) ShellItemIds.LastId(pidl)).ToArray()
                 Marshal.ThrowExceptionForHR(SHOpenFolderAndSelectItems(folder, CUInt(relative.Length), relative, 0UI))
             Finally
                 For Each pidl As IntPtr In items
-                    ILFree(pidl)
+                    ShellItemIds.Free(pidl)
                 Next
-                If folder <> IntPtr.Zero Then ILFree(folder)
+                ShellItemIds.Free(folder)
             End Try
             Return True
-        End Function
-
-        ''' <summary>path の PIDL（呼び出し側が <c>ILFree</c> で解放する）。作れなければ COMException（見つからない・つながらないなど）。</summary>
-        Private Shared Function Parse(path As String) As IntPtr
-            Dim pidl As IntPtr = IntPtr.Zero
-            Dim attributes As UInteger
-            Marshal.ThrowExceptionForHR(SHParseDisplayName(LongPath.ToNormal(path), IntPtr.Zero, pidl, 0UI, attributes))
-            Return pidl
-        End Function
-
-        <DllImport("shell32.dll", CharSet:=CharSet.Unicode, ExactSpelling:=True)>
-        Private Shared Function SHParseDisplayName(name As String, bindingContext As IntPtr, ByRef pidl As IntPtr, attributesIn As UInteger, ByRef attributesOut As UInteger) As Integer
         End Function
 
         <DllImport("shell32.dll", ExactSpelling:=True)>
         Private Shared Function SHOpenFolderAndSelectItems(folder As IntPtr, count As UInteger, <MarshalAs(UnmanagedType.LPArray)> items As IntPtr(), flags As UInteger) As Integer
         End Function
-
-        <DllImport("shell32.dll", ExactSpelling:=True)>
-        Private Shared Function ILFindLastID(pidl As IntPtr) As IntPtr
-        End Function
-
-        <DllImport("shell32.dll", ExactSpelling:=True)>
-        Private Shared Sub ILFree(pidl As IntPtr)
-        End Sub
 
     End Class
 
