@@ -269,8 +269,10 @@ Friend NotInheritable Class AppServices
                         Case FullTextOpenStatus.Recreated
                             Log.Write(LogLevel.Warning, "fulltext.db を使えなかったので作り直した（" & result.Reason & "）: " & path)
                     End Select
+                    ' 取り込みで読むのは、プレビューとは別の関所を通す（取り込みで場所の順番を取って、プレビューを待たせないように。M3-03）
                     Dim fullText As New FullTextService(database, store,
-                                                        Function() New FullTextTarget(Settings.General.MarkdownExtensions.ToArray(), service.GetFullTextRootIds()), Log)
+                                                        Function() New FullTextTarget(Settings.General.MarkdownExtensions.ToArray(), service.GetFullTextRootIds()), Log,
+                                                        New FileAttributesReader(), New ReadGate(TimeSpan.FromSeconds(5)))
                     Threading.Volatile.Write(_fullText, fullText)
                     ' 開いている間に終わり始めていたら、ここで止める（Shutdown は、まだ書いていない _fullText を止められないため）
                     If Threading.Volatile.Read(_shuttingDown) <> 0 Then

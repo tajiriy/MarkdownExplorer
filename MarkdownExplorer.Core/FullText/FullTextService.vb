@@ -1,4 +1,5 @@
 ﻿Imports System.Threading
+Imports MarkdownExplorer.Core.FileSystem
 Imports MarkdownExplorer.Core.Index
 Imports MarkdownExplorer.Core.Logging
 
@@ -17,12 +18,36 @@ Namespace FullText
 
     End Class
 
+    ''' <summary>本文を 1 まとまり取り込んだ知らせ（<see cref="FullTextService.Ingested"/>）。</summary>
+    Public NotInheritable Class FullTextIngestedEventArgs
+        Inherits EventArgs
+
+        Public Sub New(ingested As Integer, removed As Integer, failed As Integer, remaining As Integer)
+            Me.Ingested = ingested
+            Me.Removed = removed
+            Me.Failed = failed
+            Me.Remaining = remaining
+        End Sub
+
+        ''' <summary>取り込んだ（取り込み直した）文書の数。</summary>
+        Public ReadOnly Property Ingested As Integer
+        ''' <summary>取り込む対象でない・なかったので消した（消そうとした）文書の数。</summary>
+        Public ReadOnly Property Removed As Integer
+        ''' <summary>読めなかった（使用中・時間切れなど）文書の数。</summary>
+        Public ReadOnly Property Failed As Integer
+        ''' <summary>まだ待っている文書の数。</summary>
+        Public ReadOnly Property Remaining As Integer
+
+    End Class
+
     ''' <summary>
     ''' 本文索引のサービス（02 §3.9、04 §6。M3-02）。名前索引で変わったパス（<see cref="ChangeJournal.Touched"/>。変更監視・閲覧時補正・アプリ内のファイル操作）
     ''' を集め、知らせが止んでから（<see cref="QuietPeriod"/>。続いても <see cref="MaxDelay"/> で）作業のスレッドで、名前索引と取り込み済みの文書を突き合わせ
-    ''' （<see cref="FullTextChangePlanner"/>）、消す・パスを書き換えるを当て、取り込む文書を <see cref="Ingests"/> に入れる（取り込むのは M3-03）。
+    ''' （<see cref="FullTextChangePlanner"/>）、消す・パスを書き換えるを当て、取り込む文書を <see cref="Ingests"/> に入れる。待ち行列の文書は、同じ作業のスレッドで
+    ''' <see cref="FullTextIngester.BatchSize"/> 件ずつ取り込む（M3-03。読むのは場所ごとの関所を通して。当てる時になった知らせがあれば、まとまりの間に先に当てる。
+    ''' 変更の当て方と取り込みの書き込みを 1 本のスレッドで行い、前後しないようにする）。
     ''' スキャンで変わった項目は知らせが来ないので、スキャンの後の突き合わせ（M3-03a）で拾う。
-    ''' 失敗（ファイルを読めない・書けないなど）は記録して、その知らせを捨てる（次の突き合わせで拾い直す）。
+    ''' 失敗（ファイルを読めない・書けないなど）は記録して、その知らせ・文書を捨てる（次の知らせ・突き合わせで拾い直す）。
     ''' </summary>
     Public NotInheritable Class FullTextService
         Implements IDisposable
@@ -35,6 +60,8 @@ Namespace FullText
 
         Private ReadOnly _database As FullTextDatabase
         Private ReadOnly _store As IndexStore
+        Private ReadOnly _entries As IFileEntryReader
+        Private ReadOnly _reads As ReadGate
         Private ReadOnly _target As Func(Of FullTextTarget)
         Private ReadOnly _log As ILog
         Private ReadOnly _quiet As TimeSpan
@@ -51,27 +78,51 @@ Namespace FullText
         ''' <param name="database">開いた本文索引（<see cref="FullTextDatabase.OpenOrRecreate"/> の後）。</param>
         ''' <param name="store">名前索引（変わったパスの知らせを受け、今の状態を読む）。</param>
         ''' <param name="target">取り込む対象の判定（当てるたびに呼ぶ。設定・ルートが変わっても、今の判定で決める）。</param>
+        ''' <param name="entries">ファイルの属性を読むもの（取り込むときに使う。Nothing なら取り込まない〔待ち行列に入れるだけ。テスト〕）。</param>
+        ''' <param name="reads">取り込みで読むときの、場所ごとの関所（entries があるときは要る）。</param>
         ''' <param name="quietPeriod">知らせが止んでから当てるまでの待ち（テストで短くする。既定は <see cref="QuietPeriod"/>）。</param>
         Public Sub New(database As FullTextDatabase, store As IndexStore, target As Func(Of FullTextTarget), log As ILog,
+                       Optional entries As IFileEntryReader = Nothing, Optional reads As ReadGate = Nothing,
                        Optional quietPeriod As TimeSpan? = Nothing, Optional maxDelay As TimeSpan? = Nothing)
             If database Is Nothing Then Throw New ArgumentNullException(NameOf(database))
             If store Is Nothing Then Throw New ArgumentNullException(NameOf(store))
             If target Is Nothing Then Throw New ArgumentNullException(NameOf(target))
+            If entries IsNot Nothing AndAlso reads Is Nothing Then Throw New ArgumentNullException(NameOf(reads))
             _database = database
             _store = store
+            _entries = entries
+            _reads = reads
             _target = target
             _log = If(log, CType(NullLog.Instance, ILog))
             _quiet = If(quietPeriod, FullTextService.QuietPeriod)
             _maxDelay = If(maxDelay, FullTextService.MaxDelay)
             AddHandler _store.Journal.Touched, AddressOf OnTouched
+            AddHandler Ingests.Added, AddressOf OnIngestsAdded
             _worker = Task.Run(AddressOf RunAsync)
         End Sub
 
-        ''' <summary>取り込む文書の待ち行列（取り込むのは M3-03）。</summary>
+        ''' <summary>取り込む文書の待ち行列。</summary>
         Public ReadOnly Property Ingests As New FullTextIngestQueue()
 
         ''' <summary>本文索引の変更を当て終えた（作業のスレッドで起きる。テストと記録に使う）。</summary>
         Public Event Applied As EventHandler(Of FullTextAppliedEventArgs)
+
+        ''' <summary>本文を 1 まとまり取り込んだ（作業のスレッドで起きる。テストと、作成中の知らせ〔M3-08〕に使う）。</summary>
+        Public Event Ingested As EventHandler(Of FullTextIngestedEventArgs)
+
+        ''' <summary>取り込む文書が増えた（作業のスレッドを起こす）。</summary>
+        Private Sub OnIngestsAdded(sender As Object, e As EventArgs)
+            WakeUp()
+        End Sub
+
+        ''' <summary>作業のスレッドを起こす（止めた後なら何もしない）。</summary>
+        Private Sub WakeUp()
+            Try
+                _signal.Release()
+            Catch ex As ObjectDisposedException
+                ' 止めている途中に届いた（索引を書き換えるまとまりの中から呼ばれることがあるので、例外を外へ出さない。止めた後の知らせは要らない）
+            End Try
+        End Sub
 
         ''' <summary>名前索引で path の項目が変わった（索引を書き換えるまとまりの中から呼ばれるので、覚えるだけにする）。</summary>
         Private Sub OnTouched(path As String)
@@ -89,45 +140,126 @@ Namespace FullText
                 _lastPending = now
                 _pending.Add(path)
             End SyncLock
-            If Not first Then Return
-            Try
-                _signal.Release()
-            Catch ex As ObjectDisposedException
-                ' 止めている途中に届いた（索引を書き換えるまとまりの中から呼ばれるので、例外を外へ出さない。止めた後の知らせは要らない）
-            End Try
+            If first Then WakeUp()
         End Sub
 
         Private Async Function RunAsync() As Task
             Dim token As CancellationToken = _cancel.Token
             While Not token.IsCancellationRequested
                 Try
-                    Await _signal.WaitAsync(token).ConfigureAwait(False)
-                    ' 知らせが止むまで待つ（続いても、最初の知らせから上限まで）
-                    Do
-                        Dim wait As TimeSpan
+                    ' 1. 待っている知らせが当てる時になっていれば、先に当てる
+                    Dim due As TimeSpan? = TimeUntilChangesDue()
+                    If due.HasValue AndAlso due.Value <= TimeSpan.Zero Then
+                        Dim paths As HashSet(Of String)
                         SyncLock _gate
-                            Dim now As DateTime = DateTime.UtcNow
-                            Dim quietUntil As DateTime = _lastPending + _quiet
-                            Dim limit As DateTime = _firstPending + _maxDelay
-                            Dim due As DateTime = If(quietUntil < limit, quietUntil, limit)
-                            wait = due - now
+                            paths = _pending
+                            _pending = New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
                         End SyncLock
-                        If wait <= TimeSpan.Zero Then Exit Do
-                        Await Task.Delay(wait, token).ConfigureAwait(False)
-                    Loop
-                    Dim paths As HashSet(Of String)
-                    SyncLock _gate
-                        paths = _pending
-                        _pending = New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
-                    End SyncLock
-                    If paths.Count > 0 Then ApplyChanges(paths)
+                        If paths.Count > 0 Then ApplyChanges(paths)
+                        Continue While
+                    End If
+                    ' 2. 取り込む文書があれば、1 まとまり取り込む（知らせが止むのを待つ間も進める）
+                    If _entries IsNot Nothing AndAlso Ingests.Count > 0 Then
+                        Await IngestBatchAsync(token).ConfigureAwait(False)
+                        Continue While
+                    End If
+                    ' 3. 知らせ・取り込む文書が来るか、当てる時になるまで待つ
+                    If due.HasValue Then
+                        Await _signal.WaitAsync(due.Value, token).ConfigureAwait(False)
+                    Else
+                        Await _signal.WaitAsync(token).ConfigureAwait(False)
+                    End If
                 Catch ex As OperationCanceledException When token.IsCancellationRequested
                     Exit While
                 Catch ex As Exception
                     ' 想定外（記録して続ける。作業のスレッドを止めない）
-                    _log.Write(LogLevel.Error, "本文索引の変更を当てる途中で想定外のエラー", ex)
+                    _log.Write(LogLevel.Error, "本文索引の変更を当てる・取り込む途中で想定外のエラー", ex)
                 End Try
             End While
+        End Function
+
+        ''' <summary>待っている知らせを当てる時までの時間（知らせが止んでから。続いても最初の知らせから上限まで）。待っている知らせがなければ Nothing。</summary>
+        Private Function TimeUntilChangesDue() As TimeSpan?
+            SyncLock _gate
+                If _pending.Count = 0 Then Return Nothing
+                Dim quietUntil As DateTime = _lastPending + _quiet
+                Dim limit As DateTime = _firstPending + _maxDelay
+                Return If(quietUntil < limit, quietUntil, limit) - DateTime.UtcNow
+            End SyncLock
+        End Function
+
+        ''' <summary>
+        ''' 待ち行列から 1 まとまり取り出して取り込む（作業のスレッドで）。読むのは場所ごとの関所を通して（止まった場所・時間切れの文書は捨てる）。読んだ中身と、
+        ''' 対象でない・なかった文書の消去を、1 つのトランザクションで書く。
+        ''' </summary>
+        Private Async Function IngestBatchAsync(token As CancellationToken) As Task
+            Dim batch As List(Of FullTextIngestRequest) = Ingests.Take(FullTextIngester.BatchSize)
+            If batch.Count = 0 Then Return
+            Dim contents As New List(Of FullTextContent)()
+            Dim removed As New List(Of String)()
+            Dim chars As Long = 0
+            Dim ingested As Integer = 0
+            Dim removedCount As Integer = 0
+            Dim failed As Integer = 0
+            For Each request As FullTextIngestRequest In batch
+                token.ThrowIfCancellationRequested()
+                Dim path As String = request.Path
+                Try
+                    Dim result As GateResult(Of FullTextPrepared) = Await _reads.RunAsync(path, Function() FullTextIngester.Prepare(path, _entries), token).ConfigureAwait(False)
+                    If result.Outcome <> GateOutcome.Completed Then
+                        ' 場所が応答しない（止まった・時間切れ）。捨てる（次の知らせ・突き合わせで拾い直す）
+                        failed += 1
+                        Continue For
+                    End If
+                    If result.Value.Outcome = FullTextIngestOutcome.Ingested Then
+                        contents.Add(result.Value.Content)
+                        chars += result.Value.Content.Body.Length
+                    Else
+                        removed.Add(path)
+                    End If
+                Catch ex As OperationCanceledException When token.IsCancellationRequested
+                    Throw
+                Catch ex As Exception When LocationChecker.IsExpected(ex) AndAlso Not TypeOf ex Is ArgumentException
+                    ' アクセス拒否・使用中・切断・ドライブが外れているなど（想定内）。捨てる
+                    failed += 1
+                    _log.Write(LogLevel.Debug, "本文索引: 読めなかったので取り込まなかった: " & path & "（" & ex.GetType().Name & "）")
+                Catch ex As Exception
+                    ' 想定外（正規化できない文字など）。この文書だけを捨てて、まとまりの残りは続ける
+                    failed += 1
+                    _log.Write(LogLevel.Warning, "本文索引: 取り込めなかった文書を飛ばした: " & path, ex)
+                End Try
+                ' ためた本文が大きくなったら、まとまりの途中でも書く（メモリを膨らませない）
+                If chars >= FullTextIngester.MaxBatchChars Then
+                    If Not WriteBatch(contents, removed) Then Return
+                    ingested += contents.Count
+                    removedCount += removed.Count
+                    contents.Clear()
+                    removed.Clear()
+                    chars = 0
+                End If
+            Next
+            If Not WriteBatch(contents, removed) Then Return
+            ingested += contents.Count
+            removedCount += removed.Count
+            Dim remaining As Integer = Ingests.Count
+            _log.Write(LogLevel.Debug, String.Format(Globalization.CultureInfo.InvariantCulture, "本文索引: 取り込んだ（取り込む {0}、消す {1}、読めない {2}、残り {3}）",
+                                                     ingested, removedCount, failed, remaining))
+            RaiseEvent Ingested(Me, New FullTextIngestedEventArgs(ingested, removedCount, failed, remaining))
+        End Function
+
+        ''' <summary>読んだ中身と消す文書を書く。書けなければ記録して False（そのまとまりは捨てる）。</summary>
+        Private Function WriteBatch(contents As List(Of FullTextContent), removed As List(Of String)) As Boolean
+            If contents.Count = 0 AndAlso removed.Count = 0 Then Return True
+            Try
+                Using connection As Microsoft.Data.Sqlite.SqliteConnection = _database.OpenConnection()
+                    FullTextIngester.Write(connection, contents, removed, DateTime.UtcNow.ToFileTimeUtc())
+                End Using
+                Return True
+            Catch ex As Exception When TypeOf ex Is Data.Common.DbException OrElse TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException
+                ' 書けない（使用中・壊れているなど）。このまとまりは捨てる（次の突き合わせで拾い直す。壊れていたら作り直す経路は M3-11）
+                _log.Write(LogLevel.Warning, "本文索引に取り込めなかった（" & (contents.Count + removed.Count).ToString(Globalization.CultureInfo.InvariantCulture) & " 件を捨てる）", ex)
+                Return False
+            End Try
         End Function
 
         ''' <summary>変わったパスを、本文索引に当てる（作業のスレッドで）。</summary>
@@ -167,6 +299,7 @@ Namespace FullText
         Public Sub Dispose() Implements IDisposable.Dispose
             If Interlocked.Exchange(_disposed, 1) <> 0 Then Return
             RemoveHandler _store.Journal.Touched, AddressOf OnTouched
+            RemoveHandler Ingests.Added, AddressOf OnIngestsAdded
             _cancel.Cancel()
             ' 作業のスレッドは、取り消しを受けて終わる（例外は中で記録している）。当てている途中なら、終わるまで少し待つ
             If Not _worker.Wait(TimeSpan.FromSeconds(5)) Then _log.Write(LogLevel.Warning, "本文索引の作業のスレッドが 5 秒で止まらなかった")
