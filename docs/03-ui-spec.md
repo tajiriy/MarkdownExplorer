@@ -184,7 +184,7 @@
 
 | キーの種類 | 効く場所 |
 |---|---|
-| ファイル操作（Delete、Ctrl+D、Shift+Delete、F2、Ctrl+C／Ctrl+X／Ctrl+V、Ctrl+A、Alt+Enter、Shift+F10） | 一覧にフォーカスがあるときだけ |
+| ファイル操作（Delete、Ctrl+D、Shift+Delete、F2、Ctrl+C／Ctrl+X／Ctrl+V、Ctrl+A、Alt+Enter）と一覧の右クリックメニュー（Shift+F10／アプリケーションキー） | 一覧にフォーカスがあるときだけ（07 §1 の 220） |
 | 開く操作（Enter、Ctrl+Enter、Shift+Enter） | 一覧と検索ボックス（検索ボックスでは 02 §3.1 の表のとおり）。アドレスバーなどのテキスト入力では、その場の動作（アドレスバーの Enter は入力したパスへ移る）。サイドバーは下の行 |
 | サイドバーのキー | Enter で開く、Ctrl+Enter でフォルダを新しいウィンドウで、Markdown を新しいビューワで開く（中クリックと同じ）、Shift+F10／アプリケーションキーでその節の右クリックメニュー、F2・Delete はその節の操作（02 §4.2〜§4.4）。Esc は何もしない。名前・別名の編集中はテキスト入力として扱う。グループ・節の見出しを選んでいるときの Ctrl+Shift+P は、何もせずにステータスバーにその旨を出す |
 | 文字の編集・選択・スクロール（Ctrl+C、Ctrl+X、Ctrl+V、Ctrl+A、矢印、Home／End、PageUp／PageDown、Space、Delete、Backspace） | 検索ボックス・アドレスバーなどのテキスト入力と、WebView2（プレビュー・ビューワの本文）では、その場の動作にする |
@@ -221,7 +221,7 @@
 | Delete／Ctrl+D | ごみ箱へ移動（Ctrl+D は標準エクスプローラと同じ） |
 | Shift+Delete | 完全に削除 |
 | Ctrl+C／Ctrl+X／Ctrl+V | コピー／切り取り／貼り付け |
-| Ctrl+A | すべて選択（一覧で。候補表示・範囲の知らせの見出しの行は選ばない。クリック・Shift+クリック・Shift+↑／↓でも同じ） |
+| Ctrl+A | すべて選択（一覧で。候補表示・範囲の知らせの見出しの行、あいまい一致の区切りの行〔M3-31〕、本文検索の知らせの行〔作成中・対象外〕は選ばない。クリック・Shift+クリック・Shift+↑／↓でも同じ） |
 | Ctrl+Shift+C | パスのコピー |
 | Ctrl+Shift+N | 新しいフォルダ |
 | Ctrl+Shift+P | ピン留め／解除 |
