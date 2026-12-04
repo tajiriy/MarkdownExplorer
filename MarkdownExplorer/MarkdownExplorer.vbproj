@@ -117,6 +117,7 @@
     </Compile>
     <Compile Include="UI\Explorer\ExplorerForm.AddressCompletion.vb">
       <DependentUpon>ExplorerForm.vb</DependentUpon>
+      <SubType>Form</SubType>
     </Compile>
     <Compile Include="UI\Explorer\ExplorerForm.Designer.vb">
       <DependentUpon>ExplorerForm.vb</DependentUpon>
@@ -124,30 +125,39 @@
     </Compile>
     <Compile Include="UI\Explorer\ExplorerForm.Preview.vb">
       <DependentUpon>ExplorerForm.vb</DependentUpon>
+      <SubType>Form</SubType>
     </Compile>
     <Compile Include="UI\Explorer\ExplorerForm.ContextMenu.vb">
       <DependentUpon>ExplorerForm.vb</DependentUpon>
+      <SubType>Form</SubType>
     </Compile>
     <Compile Include="UI\Explorer\ExplorerForm.FileOperations.vb">
       <DependentUpon>ExplorerForm.vb</DependentUpon>
+      <SubType>Form</SubType>
     </Compile>
     <Compile Include="UI\Explorer\ExplorerForm.FullTextSearch.vb">
       <DependentUpon>ExplorerForm.vb</DependentUpon>
+      <SubType>Form</SubType>
     </Compile>
     <Compile Include="UI\Explorer\ExplorerForm.PinTransfer.vb">
       <DependentUpon>ExplorerForm.vb</DependentUpon>
+      <SubType>Form</SubType>
     </Compile>
     <Compile Include="UI\Explorer\ExplorerForm.Search.vb">
       <DependentUpon>ExplorerForm.vb</DependentUpon>
+      <SubType>Form</SubType>
     </Compile>
     <Compile Include="UI\Explorer\ExplorerForm.Shortcuts.vb">
       <DependentUpon>ExplorerForm.vb</DependentUpon>
+      <SubType>Form</SubType>
     </Compile>
     <Compile Include="UI\Explorer\ExplorerForm.Sidebar.vb">
       <DependentUpon>ExplorerForm.vb</DependentUpon>
+      <SubType>Form</SubType>
     </Compile>
     <Compile Include="UI\Explorer\ExplorerForm.SidebarUsage.vb">
       <DependentUpon>ExplorerForm.vb</DependentUpon>
+      <SubType>Form</SubType>
     </Compile>
     <Compile Include="UI\Explorer\RelinkPinForm.vb">
       <SubType>Form</SubType>
@@ -190,9 +200,11 @@
     </Compile>
     <Compile Include="UI\Settings\IndexSettingsPage.Rules.vb">
       <DependentUpon>IndexSettingsPage.vb</DependentUpon>
+      <SubType>UserControl</SubType>
     </Compile>
     <Compile Include="UI\Settings\IndexSettingsPage.Stats.vb">
       <DependentUpon>IndexSettingsPage.vb</DependentUpon>
+      <SubType>UserControl</SubType>
     </Compile>
     <Compile Include="UI\Settings\IndexSettingsPage.Designer.vb">
       <DependentUpon>IndexSettingsPage.vb</DependentUpon>
@@ -272,6 +284,7 @@
     </Compile>
     <Compile Include="UI\Settings\SettingsForm.Transfer.vb">
       <DependentUpon>SettingsForm.vb</DependentUpon>
+      <SubType>Form</SubType>
     </Compile>
     <Compile Include="UI\Settings\SettingsForm.Designer.vb">
       <DependentUpon>SettingsForm.vb</DependentUpon>
