@@ -1,0 +1,393 @@
+﻿<Global.Microsoft.VisualBasic.CompilerServices.DesignerGenerated()>
+Partial Class QuickAccessSettingsPage
+    Inherits System.Windows.Forms.UserControl
+
+    'UserControl はコンポーネント一覧をクリーンアップするために dispose をオーバーライドします。
+    <System.Diagnostics.DebuggerNonUserCode()>
+    Protected Overrides Sub Dispose(ByVal disposing As Boolean)
+        Try
+            If disposing AndAlso components IsNot Nothing Then
+                components.Dispose()
+            End If
+        Finally
+            MyBase.Dispose(disposing)
+        End Try
+    End Sub
+
+    'Windows フォーム デザイナーで必要です。
+    Private components As System.ComponentModel.IContainer
+
+    'メモ: 以下のプロシージャは Windows フォーム デザイナーで必要です。
+    'Windows フォーム デザイナーを使用して変更できます。
+    'コード エディターを使って変更しないでください。
+    <System.Diagnostics.DebuggerStepThrough()>
+    Private Sub InitializeComponent()
+        Me.FrequentCaptionLabel = New System.Windows.Forms.Label()
+        Me.FrequentPanel = New System.Windows.Forms.FlowLayoutPanel()
+        Me.FrequentCountLabel = New System.Windows.Forms.Label()
+        Me.FrequentCountUpDown = New System.Windows.Forms.NumericUpDown()
+        Me.FrequentCountUnitLabel = New System.Windows.Forms.Label()
+        Me.HalfLifeLabel = New System.Windows.Forms.Label()
+        Me.HalfLifeUpDown = New System.Windows.Forms.NumericUpDown()
+        Me.HalfLifeUnitLabel = New System.Windows.Forms.Label()
+        Me.FrequentNoteLabel = New System.Windows.Forms.Label()
+        Me.RecentCaptionLabel = New System.Windows.Forms.Label()
+        Me.RecentPanel = New System.Windows.Forms.FlowLayoutPanel()
+        Me.RecentCountLabel = New System.Windows.Forms.Label()
+        Me.RecentCountUpDown = New System.Windows.Forms.NumericUpDown()
+        Me.RecentCountUnitLabel = New System.Windows.Forms.Label()
+        Me.CountNoteLabel = New System.Windows.Forms.Label()
+        Me.HiddenCaptionLabel = New System.Windows.Forms.Label()
+        Me.HiddenList = New System.Windows.Forms.ListBox()
+        Me.HiddenButtonPanel = New System.Windows.Forms.FlowLayoutPanel()
+        Me.RestoreHiddenButton = New System.Windows.Forms.Button()
+        Me.HiddenStatusLabel = New System.Windows.Forms.Label()
+        Me.HistoryCaptionLabel = New System.Windows.Forms.Label()
+        Me.HistoryButtonPanel = New System.Windows.Forms.FlowLayoutPanel()
+        Me.ClearHistoryButton = New System.Windows.Forms.Button()
+        Me.HistoryNoteLabel = New System.Windows.Forms.Label()
+        Me.FrequentPanel.SuspendLayout()
+        CType(Me.FrequentCountUpDown, System.ComponentModel.ISupportInitialize).BeginInit()
+        CType(Me.HalfLifeUpDown, System.ComponentModel.ISupportInitialize).BeginInit()
+        Me.RecentPanel.SuspendLayout()
+        CType(Me.RecentCountUpDown, System.ComponentModel.ISupportInitialize).BeginInit()
+        Me.HiddenButtonPanel.SuspendLayout()
+        Me.HistoryButtonPanel.SuspendLayout()
+        Me.SuspendLayout()
+        '
+        'FrequentCaptionLabel
+        '
+        Me.FrequentCaptionLabel.Dock = System.Windows.Forms.DockStyle.Top
+        Me.FrequentCaptionLabel.Font = New System.Drawing.Font("Yu Gothic UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
+        Me.FrequentCaptionLabel.Location = New System.Drawing.Point(0, 0)
+        Me.FrequentCaptionLabel.Name = "FrequentCaptionLabel"
+        Me.FrequentCaptionLabel.Size = New System.Drawing.Size(600, 24)
+        Me.FrequentCaptionLabel.TabIndex = 0
+        Me.FrequentCaptionLabel.Text = "よく使う"
+        '
+        'FrequentPanel
+        '
+        Me.FrequentPanel.AutoSize = True
+        Me.FrequentPanel.Controls.Add(Me.FrequentCountLabel)
+        Me.FrequentPanel.Controls.Add(Me.FrequentCountUpDown)
+        Me.FrequentPanel.Controls.Add(Me.FrequentCountUnitLabel)
+        Me.FrequentPanel.Controls.Add(Me.HalfLifeLabel)
+        Me.FrequentPanel.Controls.Add(Me.HalfLifeUpDown)
+        Me.FrequentPanel.Controls.Add(Me.HalfLifeUnitLabel)
+        Me.FrequentPanel.Dock = System.Windows.Forms.DockStyle.Top
+        Me.FrequentPanel.Location = New System.Drawing.Point(0, 24)
+        Me.FrequentPanel.Name = "FrequentPanel"
+        Me.FrequentPanel.Size = New System.Drawing.Size(600, 29)
+        Me.FrequentPanel.TabIndex = 1
+        '
+        'FrequentCountLabel
+        '
+        Me.FrequentCountLabel.AutoSize = True
+        Me.FrequentCountLabel.Location = New System.Drawing.Point(3, 0)
+        Me.FrequentCountLabel.Margin = New System.Windows.Forms.Padding(3, 0, 3, 0)
+        Me.FrequentCountLabel.MinimumSize = New System.Drawing.Size(0, 29)
+        Me.FrequentCountLabel.Name = "FrequentCountLabel"
+        Me.FrequentCountLabel.Size = New System.Drawing.Size(55, 29)
+        Me.FrequentCountLabel.TabIndex = 0
+        Me.FrequentCountLabel.Text = "表示件数"
+        Me.FrequentCountLabel.TextAlign = System.Drawing.ContentAlignment.MiddleLeft
+        '
+        'FrequentCountUpDown
+        '
+        Me.FrequentCountUpDown.AccessibleName = "よく使うの表示件数"
+        Me.FrequentCountUpDown.Location = New System.Drawing.Point(64, 3)
+        Me.FrequentCountUpDown.Maximum = New Decimal(New Integer() {50, 0, 0, 0})
+        Me.FrequentCountUpDown.Minimum = New Decimal(New Integer() {5, 0, 0, 0})
+        Me.FrequentCountUpDown.Name = "FrequentCountUpDown"
+        Me.FrequentCountUpDown.Size = New System.Drawing.Size(60, 23)
+        Me.FrequentCountUpDown.TabIndex = 1
+        Me.FrequentCountUpDown.Value = New Decimal(New Integer() {15, 0, 0, 0})
+        '
+        'FrequentCountUnitLabel
+        '
+        Me.FrequentCountUnitLabel.AutoSize = True
+        Me.FrequentCountUnitLabel.Location = New System.Drawing.Point(130, 0)
+        Me.FrequentCountUnitLabel.Margin = New System.Windows.Forms.Padding(3, 0, 3, 0)
+        Me.FrequentCountUnitLabel.MinimumSize = New System.Drawing.Size(0, 29)
+        Me.FrequentCountUnitLabel.Name = "FrequentCountUnitLabel"
+        Me.FrequentCountUnitLabel.Size = New System.Drawing.Size(67, 29)
+        Me.FrequentCountUnitLabel.TabIndex = 2
+        Me.FrequentCountUnitLabel.Text = "件（5〜50）"
+        Me.FrequentCountUnitLabel.TextAlign = System.Drawing.ContentAlignment.MiddleLeft
+        '
+        'HalfLifeLabel
+        '
+        Me.HalfLifeLabel.AutoSize = True
+        Me.HalfLifeLabel.Location = New System.Drawing.Point(224, 0)
+        Me.HalfLifeLabel.Margin = New System.Windows.Forms.Padding(24, 0, 3, 0)
+        Me.HalfLifeLabel.MinimumSize = New System.Drawing.Size(0, 29)
+        Me.HalfLifeLabel.Name = "HalfLifeLabel"
+        Me.HalfLifeLabel.Size = New System.Drawing.Size(43, 29)
+        Me.HalfLifeLabel.TabIndex = 3
+        Me.HalfLifeLabel.Text = "半減期"
+        Me.HalfLifeLabel.TextAlign = System.Drawing.ContentAlignment.MiddleLeft
+        '
+        'HalfLifeUpDown
+        '
+        Me.HalfLifeUpDown.AccessibleName = "よく使うの半減期（日）"
+        Me.HalfLifeUpDown.Location = New System.Drawing.Point(273, 3)
+        Me.HalfLifeUpDown.Maximum = New Decimal(New Integer() {90, 0, 0, 0})
+        Me.HalfLifeUpDown.Minimum = New Decimal(New Integer() {1, 0, 0, 0})
+        Me.HalfLifeUpDown.Name = "HalfLifeUpDown"
+        Me.HalfLifeUpDown.Size = New System.Drawing.Size(60, 23)
+        Me.HalfLifeUpDown.TabIndex = 4
+        Me.HalfLifeUpDown.Value = New Decimal(New Integer() {14, 0, 0, 0})
+        '
+        'HalfLifeUnitLabel
+        '
+        Me.HalfLifeUnitLabel.AutoSize = True
+        Me.HalfLifeUnitLabel.Location = New System.Drawing.Point(339, 0)
+        Me.HalfLifeUnitLabel.Margin = New System.Windows.Forms.Padding(3, 0, 3, 0)
+        Me.HalfLifeUnitLabel.MinimumSize = New System.Drawing.Size(0, 29)
+        Me.HalfLifeUnitLabel.Name = "HalfLifeUnitLabel"
+        Me.HalfLifeUnitLabel.Size = New System.Drawing.Size(67, 29)
+        Me.HalfLifeUnitLabel.TabIndex = 5
+        Me.HalfLifeUnitLabel.Text = "日（1〜90）"
+        Me.HalfLifeUnitLabel.TextAlign = System.Drawing.ContentAlignment.MiddleLeft
+        '
+        'FrequentNoteLabel
+        '
+        Me.FrequentNoteLabel.Dock = System.Windows.Forms.DockStyle.Top
+        Me.FrequentNoteLabel.ForeColor = System.Drawing.SystemColors.GrayText
+        Me.FrequentNoteLabel.Location = New System.Drawing.Point(0, 53)
+        Me.FrequentNoteLabel.Name = "FrequentNoteLabel"
+        Me.FrequentNoteLabel.Size = New System.Drawing.Size(600, 44)
+        Me.FrequentNoteLabel.TabIndex = 2
+        Me.FrequentNoteLabel.Text = "スコアは使うたびに上がり、半減期ごとに半分に減ります。変えると、これまでのスコアも新しい半減期で減っていきます。短くすると、古い記録は次の起動で消えます（長くしても戻りません）。"
+        '
+        'RecentCaptionLabel
+        '
+        Me.RecentCaptionLabel.Dock = System.Windows.Forms.DockStyle.Top
+        Me.RecentCaptionLabel.Font = New System.Drawing.Font("Yu Gothic UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
+        Me.RecentCaptionLabel.Location = New System.Drawing.Point(0, 97)
+        Me.RecentCaptionLabel.Name = "RecentCaptionLabel"
+        Me.RecentCaptionLabel.Size = New System.Drawing.Size(600, 24)
+        Me.RecentCaptionLabel.TabIndex = 3
+        Me.RecentCaptionLabel.Text = "最近使った"
+        '
+        'RecentPanel
+        '
+        Me.RecentPanel.AutoSize = True
+        Me.RecentPanel.Controls.Add(Me.RecentCountLabel)
+        Me.RecentPanel.Controls.Add(Me.RecentCountUpDown)
+        Me.RecentPanel.Controls.Add(Me.RecentCountUnitLabel)
+        Me.RecentPanel.Dock = System.Windows.Forms.DockStyle.Top
+        Me.RecentPanel.Location = New System.Drawing.Point(0, 121)
+        Me.RecentPanel.Name = "RecentPanel"
+        Me.RecentPanel.Size = New System.Drawing.Size(600, 29)
+        Me.RecentPanel.TabIndex = 4
+        '
+        'RecentCountLabel
+        '
+        Me.RecentCountLabel.AutoSize = True
+        Me.RecentCountLabel.Location = New System.Drawing.Point(3, 0)
+        Me.RecentCountLabel.Margin = New System.Windows.Forms.Padding(3, 0, 3, 0)
+        Me.RecentCountLabel.MinimumSize = New System.Drawing.Size(0, 29)
+        Me.RecentCountLabel.Name = "RecentCountLabel"
+        Me.RecentCountLabel.Size = New System.Drawing.Size(55, 29)
+        Me.RecentCountLabel.TabIndex = 0
+        Me.RecentCountLabel.Text = "表示件数"
+        Me.RecentCountLabel.TextAlign = System.Drawing.ContentAlignment.MiddleLeft
+        '
+        'RecentCountUpDown
+        '
+        Me.RecentCountUpDown.AccessibleName = "最近使ったの表示件数"
+        Me.RecentCountUpDown.Location = New System.Drawing.Point(64, 3)
+        Me.RecentCountUpDown.Maximum = New Decimal(New Integer() {50, 0, 0, 0})
+        Me.RecentCountUpDown.Minimum = New Decimal(New Integer() {5, 0, 0, 0})
+        Me.RecentCountUpDown.Name = "RecentCountUpDown"
+        Me.RecentCountUpDown.Size = New System.Drawing.Size(60, 23)
+        Me.RecentCountUpDown.TabIndex = 1
+        Me.RecentCountUpDown.Value = New Decimal(New Integer() {20, 0, 0, 0})
+        '
+        'RecentCountUnitLabel
+        '
+        Me.RecentCountUnitLabel.AutoSize = True
+        Me.RecentCountUnitLabel.Location = New System.Drawing.Point(130, 0)
+        Me.RecentCountUnitLabel.Margin = New System.Windows.Forms.Padding(3, 0, 3, 0)
+        Me.RecentCountUnitLabel.MinimumSize = New System.Drawing.Size(0, 29)
+        Me.RecentCountUnitLabel.Name = "RecentCountUnitLabel"
+        Me.RecentCountUnitLabel.Size = New System.Drawing.Size(67, 29)
+        Me.RecentCountUnitLabel.TabIndex = 2
+        Me.RecentCountUnitLabel.Text = "件（5〜50）"
+        Me.RecentCountUnitLabel.TextAlign = System.Drawing.ContentAlignment.MiddleLeft
+        '
+        'CountNoteLabel
+        '
+        Me.CountNoteLabel.Dock = System.Windows.Forms.DockStyle.Top
+        Me.CountNoteLabel.ForeColor = System.Drawing.SystemColors.GrayText
+        Me.CountNoteLabel.Location = New System.Drawing.Point(0, 150)
+        Me.CountNoteLabel.Name = "CountNoteLabel"
+        Me.CountNoteLabel.Size = New System.Drawing.Size(600, 32)
+        Me.CountNoteLabel.TabIndex = 5
+        Me.CountNoteLabel.Text = "表示件数は、サイドバーと、検索ボックスが空のときに出す候補の両方に効きます。"
+        '
+        'HiddenCaptionLabel
+        '
+        Me.HiddenCaptionLabel.Dock = System.Windows.Forms.DockStyle.Top
+        Me.HiddenCaptionLabel.Font = New System.Drawing.Font("Yu Gothic UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
+        Me.HiddenCaptionLabel.Location = New System.Drawing.Point(0, 182)
+        Me.HiddenCaptionLabel.Name = "HiddenCaptionLabel"
+        Me.HiddenCaptionLabel.Size = New System.Drawing.Size(600, 24)
+        Me.HiddenCaptionLabel.TabIndex = 6
+        Me.HiddenCaptionLabel.Text = "「よく使うから外す」とした場所"
+        '
+        'HiddenList
+        '
+        Me.HiddenList.AccessibleName = "「よく使うから外す」とした場所"
+        Me.HiddenList.Dock = System.Windows.Forms.DockStyle.Top
+        Me.HiddenList.FormattingEnabled = True
+        Me.HiddenList.HorizontalScrollbar = True
+        Me.HiddenList.IntegralHeight = False
+        Me.HiddenList.ItemHeight = 15
+        Me.HiddenList.Location = New System.Drawing.Point(0, 206)
+        Me.HiddenList.Name = "HiddenList"
+        Me.HiddenList.SelectionMode = System.Windows.Forms.SelectionMode.MultiExtended
+        Me.HiddenList.Size = New System.Drawing.Size(600, 72)
+        Me.HiddenList.TabIndex = 7
+        '
+        'HiddenButtonPanel
+        '
+        Me.HiddenButtonPanel.AutoSize = True
+        Me.HiddenButtonPanel.Controls.Add(Me.RestoreHiddenButton)
+        Me.HiddenButtonPanel.Controls.Add(Me.HiddenStatusLabel)
+        Me.HiddenButtonPanel.Dock = System.Windows.Forms.DockStyle.Top
+        Me.HiddenButtonPanel.Location = New System.Drawing.Point(0, 278)
+        Me.HiddenButtonPanel.Name = "HiddenButtonPanel"
+        Me.HiddenButtonPanel.Padding = New System.Windows.Forms.Padding(0, 2, 0, 12)
+        Me.HiddenButtonPanel.Size = New System.Drawing.Size(600, 49)
+        Me.HiddenButtonPanel.TabIndex = 8
+        '
+        'RestoreHiddenButton
+        '
+        Me.RestoreHiddenButton.AutoSize = True
+        Me.RestoreHiddenButton.Enabled = False
+        Me.RestoreHiddenButton.Location = New System.Drawing.Point(3, 5)
+        Me.RestoreHiddenButton.MinimumSize = New System.Drawing.Size(100, 29)
+        Me.RestoreHiddenButton.Name = "RestoreHiddenButton"
+        Me.RestoreHiddenButton.Size = New System.Drawing.Size(105, 29)
+        Me.RestoreHiddenButton.TabIndex = 0
+        Me.RestoreHiddenButton.Text = "よく使うに戻す"
+        Me.RestoreHiddenButton.UseVisualStyleBackColor = True
+        '
+        'HiddenStatusLabel
+        '
+        Me.HiddenStatusLabel.AutoSize = True
+        Me.HiddenStatusLabel.ForeColor = System.Drawing.SystemColors.GrayText
+        Me.HiddenStatusLabel.Location = New System.Drawing.Point(114, 2)
+        Me.HiddenStatusLabel.Margin = New System.Windows.Forms.Padding(3, 0, 3, 0)
+        Me.HiddenStatusLabel.MinimumSize = New System.Drawing.Size(0, 35)
+        Me.HiddenStatusLabel.Name = "HiddenStatusLabel"
+        Me.HiddenStatusLabel.Size = New System.Drawing.Size(94, 35)
+        Me.HiddenStatusLabel.TabIndex = 1
+        Me.HiddenStatusLabel.Text = "読み込んでいます..."
+        Me.HiddenStatusLabel.TextAlign = System.Drawing.ContentAlignment.MiddleLeft
+        '
+        'HistoryCaptionLabel
+        '
+        Me.HistoryCaptionLabel.Dock = System.Windows.Forms.DockStyle.Top
+        Me.HistoryCaptionLabel.Font = New System.Drawing.Font("Yu Gothic UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
+        Me.HistoryCaptionLabel.Location = New System.Drawing.Point(0, 327)
+        Me.HistoryCaptionLabel.Name = "HistoryCaptionLabel"
+        Me.HistoryCaptionLabel.Size = New System.Drawing.Size(600, 24)
+        Me.HistoryCaptionLabel.TabIndex = 9
+        Me.HistoryCaptionLabel.Text = "履歴の消去"
+        '
+        'HistoryButtonPanel
+        '
+        Me.HistoryButtonPanel.AutoSize = True
+        Me.HistoryButtonPanel.Controls.Add(Me.ClearHistoryButton)
+        Me.HistoryButtonPanel.Dock = System.Windows.Forms.DockStyle.Top
+        Me.HistoryButtonPanel.Location = New System.Drawing.Point(0, 351)
+        Me.HistoryButtonPanel.Name = "HistoryButtonPanel"
+        Me.HistoryButtonPanel.Size = New System.Drawing.Size(600, 35)
+        Me.HistoryButtonPanel.TabIndex = 10
+        '
+        'ClearHistoryButton
+        '
+        Me.ClearHistoryButton.AutoSize = True
+        Me.ClearHistoryButton.Enabled = False
+        Me.ClearHistoryButton.Location = New System.Drawing.Point(3, 3)
+        Me.ClearHistoryButton.MinimumSize = New System.Drawing.Size(100, 29)
+        Me.ClearHistoryButton.Name = "ClearHistoryButton"
+        Me.ClearHistoryButton.Size = New System.Drawing.Size(100, 29)
+        Me.ClearHistoryButton.TabIndex = 0
+        Me.ClearHistoryButton.Text = "履歴を消去..."
+        Me.ClearHistoryButton.UseVisualStyleBackColor = True
+        '
+        'HistoryNoteLabel
+        '
+        Me.HistoryNoteLabel.Dock = System.Windows.Forms.DockStyle.Top
+        Me.HistoryNoteLabel.ForeColor = System.Drawing.SystemColors.GrayText
+        Me.HistoryNoteLabel.Location = New System.Drawing.Point(0, 386)
+        Me.HistoryNoteLabel.Name = "HistoryNoteLabel"
+        Me.HistoryNoteLabel.Size = New System.Drawing.Size(600, 44)
+        Me.HistoryNoteLabel.TabIndex = 11
+        Me.HistoryNoteLabel.Text = "よく使うのスコアと「よく使うから外す」の印、最近使ったをすべて消します（ピン留めはそのままです）。この画面の 2 つのボタンは、OK・適用を待たずにすぐ効きます。"
+        '
+        'QuickAccessSettingsPage
+        '
+        Me.AutoScaleDimensions = New System.Drawing.SizeF(96.0!, 96.0!)
+        Me.AutoScaleMode = System.Windows.Forms.AutoScaleMode.Dpi
+        Me.AutoScroll = True
+        Me.Controls.Add(Me.HistoryNoteLabel)
+        Me.Controls.Add(Me.HistoryButtonPanel)
+        Me.Controls.Add(Me.HistoryCaptionLabel)
+        Me.Controls.Add(Me.HiddenButtonPanel)
+        Me.Controls.Add(Me.HiddenList)
+        Me.Controls.Add(Me.HiddenCaptionLabel)
+        Me.Controls.Add(Me.CountNoteLabel)
+        Me.Controls.Add(Me.RecentPanel)
+        Me.Controls.Add(Me.RecentCaptionLabel)
+        Me.Controls.Add(Me.FrequentNoteLabel)
+        Me.Controls.Add(Me.FrequentPanel)
+        Me.Controls.Add(Me.FrequentCaptionLabel)
+        Me.Font = New System.Drawing.Font("Yu Gothic UI", 9.0!, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
+        Me.Name = "QuickAccessSettingsPage"
+        Me.Size = New System.Drawing.Size(600, 430)
+        Me.FrequentPanel.ResumeLayout(False)
+        Me.FrequentPanel.PerformLayout()
+        CType(Me.FrequentCountUpDown, System.ComponentModel.ISupportInitialize).EndInit()
+        CType(Me.HalfLifeUpDown, System.ComponentModel.ISupportInitialize).EndInit()
+        Me.RecentPanel.ResumeLayout(False)
+        Me.RecentPanel.PerformLayout()
+        CType(Me.RecentCountUpDown, System.ComponentModel.ISupportInitialize).EndInit()
+        Me.HiddenButtonPanel.ResumeLayout(False)
+        Me.HiddenButtonPanel.PerformLayout()
+        Me.HistoryButtonPanel.ResumeLayout(False)
+        Me.HistoryButtonPanel.PerformLayout()
+        Me.ResumeLayout(False)
+        Me.PerformLayout()
+
+    End Sub
+
+    Friend WithEvents FrequentCaptionLabel As System.Windows.Forms.Label
+    Friend WithEvents FrequentPanel As System.Windows.Forms.FlowLayoutPanel
+    Friend WithEvents FrequentCountLabel As System.Windows.Forms.Label
+    Friend WithEvents FrequentCountUpDown As System.Windows.Forms.NumericUpDown
+    Friend WithEvents FrequentCountUnitLabel As System.Windows.Forms.Label
+    Friend WithEvents HalfLifeLabel As System.Windows.Forms.Label
+    Friend WithEvents HalfLifeUpDown As System.Windows.Forms.NumericUpDown
+    Friend WithEvents HalfLifeUnitLabel As System.Windows.Forms.Label
+    Friend WithEvents FrequentNoteLabel As System.Windows.Forms.Label
+    Friend WithEvents RecentCaptionLabel As System.Windows.Forms.Label
+    Friend WithEvents RecentPanel As System.Windows.Forms.FlowLayoutPanel
+    Friend WithEvents RecentCountLabel As System.Windows.Forms.Label
+    Friend WithEvents RecentCountUpDown As System.Windows.Forms.NumericUpDown
+    Friend WithEvents RecentCountUnitLabel As System.Windows.Forms.Label
+    Friend WithEvents CountNoteLabel As System.Windows.Forms.Label
+    Friend WithEvents HiddenCaptionLabel As System.Windows.Forms.Label
+    Friend WithEvents HiddenList As System.Windows.Forms.ListBox
+    Friend WithEvents HiddenButtonPanel As System.Windows.Forms.FlowLayoutPanel
+    Friend WithEvents RestoreHiddenButton As System.Windows.Forms.Button
+    Friend WithEvents HiddenStatusLabel As System.Windows.Forms.Label
+    Friend WithEvents HistoryCaptionLabel As System.Windows.Forms.Label
+    Friend WithEvents HistoryButtonPanel As System.Windows.Forms.FlowLayoutPanel
+    Friend WithEvents ClearHistoryButton As System.Windows.Forms.Button
+    Friend WithEvents HistoryNoteLabel As System.Windows.Forms.Label
+End Class

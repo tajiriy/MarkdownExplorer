@@ -122,6 +122,33 @@ Public Class SettingsTests
     End Sub
 
     ''' <summary>
+    ''' クイックアクセスの設定（02 §10。M3-36）: 既定はよく使う 15 件・最近使った 20 件・半減期 14 日。書いて読み戻せ、範囲の外の値は範囲に収める
+    ''' （件数は 5〜50、半減期は 1〜90 日）。項目がない・null なら既定値。
+    ''' </summary>
+    <TestMethod>
+    Public Sub QuickAccessRoundTrip()
+        Dim settings As New AppSettings()
+        Assert.AreEqual(15, settings.QuickAccess.FrequentCount)
+        Assert.AreEqual(20, settings.QuickAccess.RecentCount)
+        Assert.AreEqual(14, settings.QuickAccess.HalfLifeDays)
+        Assert.AreEqual(TimeSpan.FromDays(14), settings.QuickAccess.HalfLife)
+        settings.QuickAccess.FrequentCount = 30
+        settings.QuickAccess.RecentCount = 5
+        settings.QuickAccess.HalfLifeDays = 90
+        Dim loaded As AppSettings = SettingsSerializer.Deserialize(SettingsSerializer.Serialize(settings))
+        Assert.AreEqual(30, loaded.QuickAccess.FrequentCount)
+        Assert.AreEqual(5, loaded.QuickAccess.RecentCount)
+        Assert.AreEqual(90, loaded.QuickAccess.HalfLifeDays)
+        Dim outside As AppSettings = SettingsSerializer.Deserialize("{""QuickAccess"": {""FrequentCount"": 0, ""RecentCount"": 999, ""HalfLifeDays"": -3}}")
+        Assert.AreEqual(5, outside.QuickAccess.FrequentCount, "範囲に収める")
+        Assert.AreEqual(50, outside.QuickAccess.RecentCount)
+        Assert.AreEqual(1, outside.QuickAccess.HalfLifeDays)
+        Assert.AreEqual(90, SettingsSerializer.Deserialize("{""QuickAccess"": {""HalfLifeDays"": 365}}").QuickAccess.HalfLifeDays)
+        Assert.AreEqual(15, SettingsSerializer.Deserialize("{""QuickAccess"": null}").QuickAccess.FrequentCount, "null なら既定値")
+        Assert.AreEqual(20, SettingsSerializer.Deserialize("{}").QuickAccess.RecentCount)
+    End Sub
+
+    ''' <summary>
     ''' 起動時のモード（02 §3.2。M3-35）: 既定は前回のモード（Nothing）。固定のモードは名前で書いて読み戻せ、新しく開くウィンドウのモード（InitialMode）になる。
     ''' 知らない名前は前回のモード。最大表示件数（02 §10）: 既定 1,000 件、100〜10,000 に収める。
     ''' </summary>

@@ -72,16 +72,23 @@ Public Class QuickAccessCandidatesTests
         Assert.AreEqual(1, QuickAccessCandidates.SelectFrequent(_usage, UsageKind.All, _pins, count:=1).Count)
     End Sub
 
-    ''' <summary>よく使うは 15 件、最近使ったは 20 件まで。</summary>
+    ''' <summary>よく使うは 15 件、最近使ったは 20 件まで（既定）。件数は設定の値を渡せる（02 §10、07 §1 #184。M3-36）。</summary>
     <TestMethod>
     Public Sub LimitsCounts()
         For i As Integer = 1 To 40
             Use("D:\f" & i.ToString("D2", Globalization.CultureInfo.InvariantCulture), If(i <= 20, 3, 1), isFolder:=False)
         Next
         Dim candidates As List(Of CandidatePath) = QuickAccessCandidates.Select(_usage, _recent, _pins)
-        Assert.AreEqual(QuickAccessCandidates.FrequentCount, candidates.Where(Function(candidate) candidate.Section = CandidateSection.Frequent).Count())
-        Assert.AreEqual(QuickAccessCandidates.RecentCount, candidates.Where(Function(candidate) candidate.Section = CandidateSection.Recent).Count())
+        Assert.AreEqual(15, candidates.Where(Function(candidate) candidate.Section = CandidateSection.Frequent).Count())
+        Assert.AreEqual(20, candidates.Where(Function(candidate) candidate.Section = CandidateSection.Recent).Count())
         Assert.IsFalse(candidates(0).IsFolder)
+        candidates = QuickAccessCandidates.Select(_usage, _recent, _pins, frequentCount:=5, recentCount:=7)
+        Assert.AreEqual(5, candidates.Where(Function(candidate) candidate.Section = CandidateSection.Frequent).Count())
+        Assert.AreEqual(7, candidates.Where(Function(candidate) candidate.Section = CandidateSection.Recent).Count())
+        Assert.AreEqual(0, QuickAccessCandidates.Select(_usage, _recent, _pins, frequentCount:=0, recentCount:=0).Count)
+        Assert.AreEqual(0, QuickAccessCandidates.SelectFrequent(_usage, UsageKind.All, _pins, count:=0).Count)
+        Assert.ThrowsExactly(Of ArgumentOutOfRangeException)(Function() QuickAccessCandidates.Select(_usage, _recent, _pins, frequentCount:=-1))
+        Assert.ThrowsExactly(Of ArgumentOutOfRangeException)(Function() QuickAccessCandidates.SelectFrequent(_usage, UsageKind.All, _pins, count:=-1))
     End Sub
 
     ''' <summary>

@@ -53,16 +53,20 @@ Namespace QuickAccess
     Public NotInheritable Class UsageStore
 
         ''' <summary>半減期の既定値（02 §4.3）。</summary>
-        Public Shared ReadOnly DefaultHalfLife As TimeSpan = TimeSpan.FromDays(14)
+        Public Shared ReadOnly DefaultHalfLife As TimeSpan = TimeSpan.FromDays(Settings.QuickAccessSettings.DefaultHalfLifeDays)
 
         ''' <summary>これより現在のスコアが小さい行を消す（04 §11）。</summary>
         Public Const PruneThreshold As Double = 0.05
 
         Private ReadOnly _database As AppDatabase
-        Private ReadOnly _halfLife As TimeSpan
+        ''' <summary>半減期（タイマーの刻み。設定の画面で変えられるので、どのスレッドからも読めるよう Interlocked で読み書きする）。</summary>
+        Private _halfLifeTicks As Long
         Private ReadOnly _clock As Func(Of DateTime)
 
-        ''' <summary>よく使うが変わった（書き込みをコミットした後に、書いたスレッドで起きる。検索の並びの辞書〔M1-78〕を作り直す合図）。</summary>
+        ''' <summary>
+        ''' よく使うが変わった（書き込みをコミットした後に、書いたスレッドで起きる。半減期を変えたときは、変えたスレッドで起きる。検索の並びの辞書〔M1-78〕を
+        ''' 作り直す合図）。
+        ''' </summary>
         Public Event Changed As EventHandler
 
         ''' <param name="halfLife">半減期（設定。既定は 14 日）。</param>
@@ -72,9 +76,25 @@ Namespace QuickAccess
             Dim life As TimeSpan = If(halfLife, DefaultHalfLife)
             If life <= TimeSpan.Zero Then Throw New ArgumentOutOfRangeException(NameOf(halfLife), "半減期は正の長さにします。")
             _database = database
-            _halfLife = life
+            _halfLifeTicks = life.Ticks
             _clock = If(clock, Function() DateTime.UtcNow)
         End Sub
+
+        ''' <summary>
+        ''' 半減期（02 §4.3・§10。M3-36）。変えると、それまでのスコアも新しい半減期で減っていく（記録しているのは最後に使ったときのスコアと日時なので、
+        ''' 読むときに新しい半減期で減衰させる）。値が変わったら <see cref="Changed"/> を起こす（検索の並びの写しとサイドバーを作り直す）。
+        ''' 短くして現在のスコアが <see cref="PruneThreshold"/> を下回った行は、次に <see cref="Prune"/> を呼んだとき（次の起動）に消える。
+        ''' </summary>
+        Public Property HalfLife As TimeSpan
+            Get
+                Return TimeSpan.FromTicks(Threading.Interlocked.Read(_halfLifeTicks))
+            End Get
+            Set(value As TimeSpan)
+                If value <= TimeSpan.Zero Then Throw New ArgumentOutOfRangeException(NameOf(value), "半減期は正の長さにします。")
+                If Threading.Interlocked.Exchange(_halfLifeTicks, value.Ticks) = value.Ticks Then Return
+                RaiseEvent Changed(Me, EventArgs.Empty)
+            End Set
+        End Property
 
         ''' <summary>score を、lastUsedAt から now まで（どちらも Unix 時間のミリ秒）減衰させる。時刻が戻っていたら（now が前）減衰させない。</summary>
         Public Shared Function Decay(score As Double, lastUsedAt As Long, now As Long, halfLife As TimeSpan) As Double
@@ -92,10 +112,6 @@ Namespace QuickAccess
             Return ToUnixMilliseconds(_clock())
         End Function
 
-        Private Function CurrentScore(score As Double, lastUsedAt As Long, nowMilliseconds As Long) As Double
-            Return Decay(score, lastUsedAt, nowMilliseconds, _halfLife)
-        End Function
-
         ''' <summary>
         ''' 利用を記録する（02 §4.3 の「利用として数える操作」のとき、呼び出し側が呼ぶ）。スコアを減衰させてから +1 し、使った日時と回数を更新する。
         ''' 表示用のパスは今回の表記にする。「よく使うから外す」の印はそのまま（スコアは検索の並びにも使うので、外していても数える）。
@@ -104,6 +120,7 @@ Namespace QuickAccess
             If String.IsNullOrEmpty(path) Then Throw New ArgumentException("パスが空です。", NameOf(path))
             Dim key As String = AppDatabase.PathKey(path)
             Dim nowMilliseconds As Long = Now()
+            Dim life As TimeSpan = HalfLife
             ' BeginTransaction の既定は BEGIN IMMEDIATE（書き込みのロックを先に取る）なので、読んでから書く間にほかの接続が書くことはない
             ' （ほかの接続が書いている間は、接続の既定の待ち時間まで待つ）
             Using connection As SqliteConnection = _database.OpenConnection(), transaction As SqliteTransaction = connection.BeginTransaction(deferred:=False)
@@ -116,7 +133,7 @@ Namespace QuickAccess
                     command.Parameters.AddWithValue("$key", key)
                     Using reader As SqliteDataReader = command.ExecuteReader()
                         If reader.Read() Then
-                            score = CurrentScore(reader.GetDouble(0), reader.GetInt64(1), nowMilliseconds)
+                            score = Decay(reader.GetDouble(0), reader.GetInt64(1), nowMilliseconds, life)
                             useCount = reader.GetInt32(2)
                             ' 時刻が戻っていたら、最後に使った日時は戻さない（時計が直った後に、余分に減衰させないため）
                             lastUsedAt = Math.Max(reader.GetInt64(1), nowMilliseconds)
@@ -148,13 +165,14 @@ Namespace QuickAccess
         ''' </summary>
         Public Function GetAll() As List(Of UsageEntry)
             Dim nowMilliseconds As Long = Now()
+            Dim life As TimeSpan = HalfLife
             Dim entries As New List(Of UsageEntry)()
             Using connection As SqliteConnection = _database.OpenConnection(), command As SqliteCommand = connection.CreateCommand()
                 command.CommandText = "SELECT path, is_folder, score, use_count, last_used_at, hidden FROM usage;"
                 Using reader As SqliteDataReader = command.ExecuteReader()
                     While reader.Read()
                         Dim lastUsedAt As Long = reader.GetInt64(4)
-                        entries.Add(New UsageEntry(reader.GetString(0), reader.GetInt64(1) <> 0, CurrentScore(reader.GetDouble(2), lastUsedAt, nowMilliseconds),
+                        entries.Add(New UsageEntry(reader.GetString(0), reader.GetInt64(1) <> 0, Decay(reader.GetDouble(2), lastUsedAt, nowMilliseconds, life),
                                                    reader.GetInt32(3), DateTimeOffset.FromUnixTimeMilliseconds(lastUsedAt).UtcDateTime, reader.GetInt64(5) <> 0))
                     End While
                 End Using
@@ -178,6 +196,13 @@ Namespace QuickAccess
                                       (kind = UsageKind.All OrElse (kind = UsageKind.Folders) = entry.IsFolder)).Take(count).ToList()
         End Function
 
+        ''' <summary>
+        ''' 「よく使うから外す」とした行（設定のクイックアクセスのページの一覧。02 §4.5、M3-36）。パスの順（大文字小文字は区別しない）。
+        ''' </summary>
+        Public Function GetHidden() As List(Of UsageEntry)
+            Return GetAll().Where(Function(entry) entry.Hidden).OrderBy(Function(entry) entry.Path, StringComparer.OrdinalIgnoreCase).ToList()
+        End Function
+
         ''' <summary>「よく使うから外す」の印を付ける・外す（02 §4.3）。行がなければ False（何もしない）。</summary>
         Public Function SetHidden(path As String, hidden As Boolean) As Boolean
             If String.IsNullOrEmpty(path) Then Throw New ArgumentException("パスが空です。", NameOf(path))
@@ -196,6 +221,7 @@ Namespace QuickAccess
         ''' </summary>
         Public Function Prune() As Integer
             Dim nowMilliseconds As Long = Now()
+            Dim life As TimeSpan = HalfLife
             Dim stale As New List(Of String)()
             Using connection As SqliteConnection = _database.OpenConnection(), transaction As SqliteTransaction = connection.BeginTransaction(deferred:=False)
                 Using command As SqliteCommand = connection.CreateCommand()
@@ -203,7 +229,7 @@ Namespace QuickAccess
                     command.CommandText = "SELECT path_key, score, last_used_at FROM usage WHERE hidden = 0;"
                     Using reader As SqliteDataReader = command.ExecuteReader()
                         While reader.Read()
-                            If CurrentScore(reader.GetDouble(1), reader.GetInt64(2), nowMilliseconds) < PruneThreshold Then stale.Add(reader.GetString(0))
+                            If Decay(reader.GetDouble(1), reader.GetInt64(2), nowMilliseconds, life) < PruneThreshold Then stale.Add(reader.GetString(0))
                         End While
                     End Using
                 End Using

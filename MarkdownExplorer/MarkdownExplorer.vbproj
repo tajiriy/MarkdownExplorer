@@ -205,6 +205,13 @@
       <DependentUpon>AssociationSettingsPage.vb</DependentUpon>
       <SubType>UserControl</SubType>
     </Compile>
+    <Compile Include="UI\Settings\QuickAccessSettingsPage.vb">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Include="UI\Settings\QuickAccessSettingsPage.Designer.vb">
+      <DependentUpon>QuickAccessSettingsPage.vb</DependentUpon>
+      <SubType>UserControl</SubType>
+    </Compile>
     <Compile Include="UI\Settings\SearchSettingsPage.vb">
       <SubType>UserControl</SubType>
     </Compile>
@@ -265,6 +272,9 @@
     </EmbeddedResource>
     <EmbeddedResource Include="UI\Settings\AssociationSettingsPage.resx">
       <DependentUpon>AssociationSettingsPage.vb</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="UI\Settings\QuickAccessSettingsPage.resx">
+      <DependentUpon>QuickAccessSettingsPage.vb</DependentUpon>
     </EmbeddedResource>
     <EmbeddedResource Include="UI\Settings\SearchSettingsPage.resx">
       <DependentUpon>SearchSettingsPage.vb</DependentUpon>

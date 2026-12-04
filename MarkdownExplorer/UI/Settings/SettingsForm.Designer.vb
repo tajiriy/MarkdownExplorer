@@ -28,6 +28,7 @@ Partial Class SettingsForm
         Me.IndexPage = New MarkdownExplorer.IndexSettingsPage()
         Me.AssociationPage = New MarkdownExplorer.AssociationSettingsPage()
         Me.SearchPage = New MarkdownExplorer.SearchSettingsPage()
+        Me.QuickAccessPage = New MarkdownExplorer.QuickAccessSettingsPage()
         Me.ReadOnlyLabel = New System.Windows.Forms.Label()
         Me.PageTitleLabel = New System.Windows.Forms.Label()
         Me.ButtonPanel = New System.Windows.Forms.FlowLayoutPanel()
@@ -70,6 +71,7 @@ Partial Class SettingsForm
         Me.PageHost.Controls.Add(Me.IndexPage)
         Me.PageHost.Controls.Add(Me.AssociationPage)
         Me.PageHost.Controls.Add(Me.SearchPage)
+        Me.PageHost.Controls.Add(Me.QuickAccessPage)
         Me.PageHost.Dock = System.Windows.Forms.DockStyle.Fill
         Me.PageHost.Location = New System.Drawing.Point(12, 76)
         Me.PageHost.Name = "PageHost"
@@ -101,6 +103,15 @@ Partial Class SettingsForm
         Me.SearchPage.Size = New System.Drawing.Size(606, 439)
         Me.SearchPage.TabIndex = 2
         Me.SearchPage.Visible = False
+        '
+        'QuickAccessPage
+        '
+        Me.QuickAccessPage.Dock = System.Windows.Forms.DockStyle.Fill
+        Me.QuickAccessPage.Location = New System.Drawing.Point(0, 0)
+        Me.QuickAccessPage.Name = "QuickAccessPage"
+        Me.QuickAccessPage.Size = New System.Drawing.Size(606, 439)
+        Me.QuickAccessPage.TabIndex = 3
+        Me.QuickAccessPage.Visible = False
         '
         'ReadOnlyLabel
         '
@@ -196,6 +207,7 @@ Partial Class SettingsForm
     Friend WithEvents IndexPage As MarkdownExplorer.IndexSettingsPage
     Friend WithEvents AssociationPage As MarkdownExplorer.AssociationSettingsPage
     Friend WithEvents SearchPage As MarkdownExplorer.SearchSettingsPage
+    Friend WithEvents QuickAccessPage As MarkdownExplorer.QuickAccessSettingsPage
     Friend WithEvents ReadOnlyLabel As System.Windows.Forms.Label
     Friend WithEvents PageTitleLabel As System.Windows.Forms.Label
     Friend WithEvents ButtonPanel As System.Windows.Forms.FlowLayoutPanel

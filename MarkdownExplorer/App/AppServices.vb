@@ -394,12 +394,14 @@ Friend NotInheritable Class AppServices
         End If
         Dim path As String = _paths.AppDatabaseFile
         Dim backupsFolder As String = _paths.BackupsFolder
-        Threading.Volatile.Write(_quickAccess, Task.Run(Function() OpenAppDatabase(path, backupsFolder)))
+        ' 半減期は設定の値（02 §10。設定を読んだ後に呼ぶ。設定の画面で変えたら、動いている UsageStore に渡す。M3-36）
+        Dim halfLife As TimeSpan = Settings.QuickAccess.HalfLife
+        Threading.Volatile.Write(_quickAccess, Task.Run(Function() OpenAppDatabase(path, backupsFolder, halfLife)))
     End Sub
 
     Private Shared _quickAccessStarted As Integer
 
-    Private Shared Function OpenAppDatabase(path As String, backupsFolder As String) As QuickAccessStartup
+    Private Shared Function OpenAppDatabase(path As String, backupsFolder As String, halfLife As TimeSpan) As QuickAccessStartup
         Try
             IO.Directory.CreateDirectory(IO.Path.GetDirectoryName(path))
             Dim database As New AppDatabase(path)
@@ -413,9 +415,9 @@ Friend NotInheritable Class AppServices
                 Case AppDatabaseOpenStatus.Recovered
                     Log.Write(LogLevel.Warning, "app.db が壊れていたので退避し、空で作り直した: " & result.BrokenCopyPath, result.Error)
             End Select
-            ' 使わなくなった「よく使う」の行を消す（04 §11、M1-74。半減期の設定は 02 §10 の設定の画面で足す。今は既定の 14 日）。
+            ' 使わなくなった「よく使う」の行を消す（04 §11、M1-74。半減期は設定の値。短くしたら、古い記録はここで消える。02 §10）。
             ' 消せなくても、クイックアクセスは使える（記録して続ける）
-            Dim usage As New UsageStore(database)
+            Dim usage As New UsageStore(database, halfLife)
             Try
                 Dim pruned As Integer = usage.Prune()
                 If pruned > 0 Then Log.Write(LogLevel.Info, "使わなくなった「よく使う」の行を消した: " & pruned.ToString(Globalization.CultureInfo.InvariantCulture) & " 件")

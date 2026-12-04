@@ -1422,10 +1422,13 @@ Partial Public Class ExplorerForm
         If _searchRunner IsNot Nothing Then _searchRunner.Reset()
         Dim service As IndexService = AppServices.Index
         Dim withoutIndex As Boolean = service Is Nothing OrElse service.Store Is Nothing
+        ' 件数はサイドバーと同じ設定の値（02 §10、07 §1 #184。M3-36）
+        Dim frequentCount As Integer = AppServices.Settings.QuickAccess.FrequentCount
+        Dim recentCount As Integer = AppServices.Settings.QuickAccess.RecentCount
         Dim rows As List(Of SearchResultRow)
         Dim failed As Boolean = False
         Try
-            rows = Await Task.Run(Function() BuildCandidateRows(service))
+            rows = Await Task.Run(Function() BuildCandidateRows(service, frequentCount, recentCount))
         Catch ex As Exception
             ' データベース・索引を読めなかった。記録して、その旨を一覧に出す
             AppServices.Log.Write(LogLevel.Warning, "候補（よく使う・最近使った）を作れなかった", ex)
@@ -1525,10 +1528,10 @@ Partial Public Class ExplorerForm
     ''' 候補の行を作る（UI スレッドの外で呼ぶ）。データベースから場所を選び（<see cref="QuickAccessCandidates"/>）、索引にある場所は索引の情報で、
     ''' ない場所は「確かめている途中」（<see cref="SearchRowStatus.NotIndexed"/>）の行にする（有無は、出した後で <see cref="ResolveCandidateRows"/> で確かめる）。
     ''' </summary>
-    Private Shared Function BuildCandidateRows(service As IndexService) As List(Of SearchResultRow)
+    Private Shared Function BuildCandidateRows(service As IndexService, frequentCount As Integer, recentCount As Integer) As List(Of SearchResultRow)
         Dim startup As AppServices.QuickAccessStartup = AppServices.QuickAccess.Result
         If startup.Usage Is Nothing OrElse startup.Recent Is Nothing Then Return New List(Of SearchResultRow)()
-        Dim candidates As List(Of CandidatePath) = QuickAccessCandidates.Select(startup.Usage, startup.Recent, startup.Pins)
+        Dim candidates As List(Of CandidatePath) = QuickAccessCandidates.Select(startup.Usage, startup.Recent, startup.Pins, frequentCount, recentCount)
         Dim store As IndexStore = If(service Is Nothing, Nothing, service.Store)
         ' 未接続のルートの項目は、グレー表示する（M1-90）
         Dim unavailableRoots As HashSet(Of UShort) = If(service Is Nothing, Nothing, service.GetUnavailableRootIds())
