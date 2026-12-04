@@ -18,6 +18,28 @@ Namespace FullText
 
     End Class
 
+    ''' <summary>本文索引の取り込みの進み具合（<see cref="FullTextService.GetProgress"/>。M3-08）。</summary>
+    Public Structure FullTextProgress
+
+        Public Sub New(done As Integer, total As Integer)
+            Me.Done = done
+            Me.Total = total
+        End Sub
+
+        ''' <summary>処理した件数。</summary>
+        Public ReadOnly Property Done As Integer
+        ''' <summary>積んだ件数（待ち行列が空なら 0）。</summary>
+        Public ReadOnly Property Total As Integer
+
+        ''' <summary>取り込みの途中か（積んだものが残っている）。</summary>
+        Public ReadOnly Property IsBusy As Boolean
+            Get
+                Return Total > 0
+            End Get
+        End Property
+
+    End Structure
+
     ''' <summary>本文を 1 まとまり取り込んだ知らせ（<see cref="FullTextService.Ingested"/>）。</summary>
     Public NotInheritable Class FullTextIngestedEventArgs
         Inherits EventArgs
@@ -110,6 +132,34 @@ Namespace FullText
 
         ''' <summary>取り込む文書の待ち行列。</summary>
         Public ReadOnly Property Ingests As New FullTextIngestQueue()
+
+        ''' <summary>本文索引（検索で、別の接続を開いて読むのに使う。M3-08）。</summary>
+        Public ReadOnly Property Database As FullTextDatabase
+            Get
+                Return _database
+            End Get
+        End Property
+
+        ''' <summary>待ち行列が空になってから処理した文書の数（取り込んだ・消した・読めなかったもの。待ち行列が空になったら 0 に戻す）。</summary>
+        Private _processed As Integer
+
+        '''
+        ''' 取り込みの進み具合（02 §3.9 の「本文索引を作成中（n／m 件）」。M3-08）。m は待ち行列が空になってから積んだ件数（処理した数 + 残り）、n は処理した件数
+        ''' （取り込まなかったもの〔2MB を超える・クラウドのみ・読めない〕も数える）。待ち行列が空なら (0, 0)。どのスレッドから呼んでもよい。
+        '''
+        Public Function GetProgress() As FullTextProgress
+            ' 待ち行列から出して処理している最中のまとまりも、残りに数える（最後のまとまりを処理し終えるまで、終わったことにしない）
+            Dim remaining As Integer = Ingests.Count + Volatile.Read(_inFlight)
+            If remaining = 0 Then Return New FullTextProgress(0, 0)
+            Dim done As Integer = Volatile.Read(_processed)
+            Return New FullTextProgress(done, done + remaining)
+        End Function
+
+        ''' <summary>待ち行列から出して、いま処理しているまとまりの件数。</summary>
+        Private _inFlight As Integer
+
+        ''' <summary>取り込みの進み具合が変わったかもしれない（待ち行列に入れた・取り込んだ。作業のスレッドで起きる。M3-08）。</summary>
+        Public Event ProgressChanged As EventHandler
 
         ''' <summary>本文索引の変更を当て終えた（作業のスレッドで起きる。テストと記録に使う）。</summary>
         Public Event Applied As EventHandler(Of FullTextAppliedEventArgs)
@@ -260,6 +310,7 @@ Namespace FullText
                                                     facts.Sum(Function(fact) fact.Files.Count), plan.Deletions.Count, plan.Renames.Count, plan.Ingests.Count,
                                                     watch.Elapsed.TotalMilliseconds))
             RaiseEvent Reconciled(Me, New FullTextAppliedEventArgs(plan))
+            RaiseEvent ProgressChanged(Me, EventArgs.Empty)
         End Sub
 
         ''' <summary>当て方に合わせて、取り込みの待ち行列を直す（外れたものを外し、取り込むものを入れる）。</summary>
@@ -283,6 +334,22 @@ Namespace FullText
         Private Async Function IngestBatchAsync(token As CancellationToken) As Task
             Dim batch As List(Of FullTextIngestRequest) = Ingests.Take(FullTextIngester.BatchSize)
             If batch.Count = 0 Then Return
+            Volatile.Write(_inFlight, batch.Count)
+            Try
+                Await IngestAsync(batch, token).ConfigureAwait(False)
+            Finally
+                ' 書けなかった・取り消したまとまりも、処理したものとして数える（待ち行列からは出している）。処理した数を先に直してから、処理中の数を外す
+                If Ingests.Count = 0 Then
+                    Volatile.Write(_processed, 0)
+                Else
+                    Interlocked.Add(_processed, batch.Count)
+                End If
+                Volatile.Write(_inFlight, 0)
+                RaiseEvent ProgressChanged(Me, EventArgs.Empty)
+            End Try
+        End Function
+
+        Private Async Function IngestAsync(batch As List(Of FullTextIngestRequest), token As CancellationToken) As Task
             Dim contents As New List(Of FullTextContent)()
             Dim removed As New List(Of String)()
             Dim chars As Long = 0
@@ -372,6 +439,7 @@ Namespace FullText
                                                          plan.Deletions.Count, plan.Renames.Count, plan.Ingests.Count))
             End If
             RaiseEvent Applied(Me, New FullTextAppliedEventArgs(plan))
+            RaiseEvent ProgressChanged(Me, EventArgs.Empty)
         End Sub
 
         ''' <summary>知らせを受けるのをやめ、作業のスレッドを止める（待っている知らせは捨てる）。</summary>

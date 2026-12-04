@@ -238,6 +238,25 @@ Friend NotInheritable Class AppServices
 
     Private Shared _fullText As FullTextService
 
+    ''' <summary>本文索引のサービスを始められなかった（fulltext.db を開けない・作れない。この起動では本文索引を使わない。M3-08）。</summary>
+    Friend Shared ReadOnly Property FullTextFailed As Boolean
+        Get
+            Return Threading.Volatile.Read(_fullTextFailed) <> 0
+        End Get
+    End Property
+
+    Private Shared _fullTextFailed As Integer
+
+    '''
+    ''' 本文索引のサービスを始めた・始められなかった・取り込みの進み具合が変わったかもしれない（作業のスレッドで起きる。ウィンドウは UI スレッドへ移して、
+    ''' ステータスバーの進捗と、本文検索の「作成中」の知らせを直す。M3-08）。
+    '''
+    Friend Shared Event FullTextProgressChanged As EventHandler
+
+    Private Shared Sub OnFullTextProgressChanged(sender As Object, e As EventArgs)
+        RaiseEvent FullTextProgressChanged(Nothing, EventArgs.Empty)
+    End Sub
+
     ''' <summary>本文索引のサービス（始める前・始められなかったときは Nothing。M3-02）。</summary>
     Friend Shared ReadOnly Property FullText As FullTextService
         Get
@@ -274,11 +293,14 @@ Friend NotInheritable Class AppServices
                                                         Function() New FullTextTarget(Settings.General.MarkdownExtensions.ToArray(), service.GetFullTextRootIds()), Log,
                                                         New FileAttributesReader(), New ReadGate(TimeSpan.FromSeconds(5)))
                     Threading.Volatile.Write(_fullText, fullText)
+                    AddHandler fullText.ProgressChanged, AddressOf OnFullTextProgressChanged
                     ' 名前索引と突き合わせる（起動時。fulltext.db を作り直したときも）。スキャンを終えたとき（スキャンで変わった項目は、変更の知らせが来ない）と、
                     ' ルートの設定を変えたとき（本文索引の ON／OFF など）にも突き合わせる（M3-03a）
                     AddHandler service.Progress, Sub(sender, e) If e.IsCompleted AndAlso e.Succeeded Then fullText.RequestReconcile()
                     AddHandler service.ConfigurationChanged, Sub(sender, e) fullText.RequestReconcile()
                     fullText.RequestReconcile()
+                    ' 本文検索を待っているウィンドウに知らせる
+                    OnFullTextProgressChanged(Nothing, EventArgs.Empty)
                     ' 開いている間に終わり始めていたら、ここで止める（Shutdown は、まだ書いていない _fullText を止められないため）
                     If Threading.Volatile.Read(_shuttingDown) <> 0 Then
                         Dim late As FullTextService = Threading.Interlocked.Exchange(_fullText, Nothing)
@@ -287,8 +309,12 @@ Friend NotInheritable Class AppServices
                 Catch ex As Exception When TypeOf ex Is Data.Common.DbException OrElse TypeOf ex Is IO.IOException OrElse
                                            TypeOf ex Is UnauthorizedAccessException OrElse TypeOf ex Is NotSupportedException
                     Log.Write(LogLevel.Error, "fulltext.db を開けなかった。この起動では本文索引を使わない: " & path, ex)
+                    Threading.Volatile.Write(_fullTextFailed, 1)
+                    OnFullTextProgressChanged(Nothing, EventArgs.Empty)
                 Catch ex As Exception
                     Log.Write(LogLevel.Error, "本文索引のサービスを始める途中で想定外のエラー。この起動では本文索引を使わない: " & path, ex)
+                    Threading.Volatile.Write(_fullTextFailed, 1)
+                    OnFullTextProgressChanged(Nothing, EventArgs.Empty)
                 End Try
             End Sub)
     End Sub

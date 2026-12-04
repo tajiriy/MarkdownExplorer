@@ -159,7 +159,7 @@ Friend NotInheritable Class FullTextBench
     ''' （M3-06 のかなの展開の測定）。matchQuery は MATCH の式（Nothing なら関連度は 0）、likeGroups はまとまりごとの LIKE の語（まとまりの中は OR）。
     ''' 読んだ件数を返す。
     ''' </summary>
-    Friend Shared Function SearchAllHits(connection As SqliteConnection, matchQuery As String, likeGroups As String()()) As Integer
+    Friend Shared Function SearchAllHits(connection As SqliteConnection, matchQuery As String, likeGroups As String()(), Optional useInstr As Boolean = False) As Integer
         Using command As SqliteCommand = connection.CreateCommand()
             Dim conditions As New List(Of String)()
             If matchQuery IsNot Nothing Then
@@ -172,8 +172,14 @@ Friend NotInheritable Class FullTextBench
                 For Each term As String In group
                     number += 1
                     Dim name As String = "$like" & number.ToString(Globalization.CultureInfo.InvariantCulture)
-                    alternatives.Add("(md_fts.title LIKE " & name & " ESCAPE '\' OR md_fts.body LIKE " & name & " ESCAPE '\')")
-                    command.Parameters.AddWithValue(name, "%" & term & "%")
+                    If useInstr Then
+                        ' 英字を含まない語は、大文字小文字を気にしなくてよいので instr（バイトの照合）で探す（M3-08 の比較）
+                        alternatives.Add("(instr(md_fts.title, " & name & ") > 0 OR instr(md_fts.body, " & name & ") > 0)")
+                        command.Parameters.AddWithValue(name, term)
+                    Else
+                        alternatives.Add("(md_fts.title LIKE " & name & " ESCAPE '\' OR md_fts.body LIKE " & name & " ESCAPE '\')")
+                        command.Parameters.AddWithValue(name, "%" & term & "%")
+                    End If
                 Next
                 conditions.Add("(" & String.Join(" OR ", alternatives) & ")")
             Next

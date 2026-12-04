@@ -141,6 +141,32 @@ Namespace Search
         ''' <summary>名前の中の、強調する範囲（<see cref="Name"/> の中の位置。始まりの順で、重ならない）。</summary>
         Public ReadOnly Property NameHighlights As IReadOnlyList(Of TextRange)
 
+        ''' <summary>本文検索の結果の文書の番号（<c>md_doc.id</c>。抜粋を作るのに使う。名前検索・候補の行は 0。M3-08）。</summary>
+        Public Property DocumentId As Long
+
+        ''' <summary>本文検索の結果の抜粋（後から作る。まだなければ Nothing。UI スレッドで書き、読む。M3-08）。</summary>
+        Public ReadOnly Property SnippetText As String
+            Get
+                Return _snippetText
+            End Get
+        End Property
+
+        ''' <summary>抜粋の中の、強調する範囲（抜粋がなければ空）。</summary>
+        Public ReadOnly Property SnippetHighlights As IReadOnlyList(Of TextRange)
+            Get
+                Return If(_snippetHighlights, CType(Array.Empty(Of TextRange)(), IReadOnlyList(Of TextRange)))
+            End Get
+        End Property
+
+        Private _snippetText As String
+        Private _snippetHighlights As IReadOnlyList(Of TextRange)
+
+        ''' <summary>抜粋を付ける（本文検索の結果の行。一覧に見えている行の分だけ、後から作って付ける。M3-08）。</summary>
+        Public Sub SetSnippet(text As String, highlights As IReadOnlyList(Of TextRange))
+            _snippetText = If(text, "")
+            _snippetHighlights = highlights
+        End Sub
+
         ''' <summary>ピンの別名に一致した語があれば、その別名（名前の後ろに添える。02 §3.8。なければ Nothing）。</summary>
         Public ReadOnly Property [Alias] As String
 
@@ -220,18 +246,26 @@ Namespace Search
                     rows.Add(SearchResultRow.ForPath(candidate.Path, candidate.IsFolder, SearchRowStatus.NotIndexed))
                     Continue For
                 End If
-                Dim fullPath As String = index.GetFullPath(found)
-                Dim name As String = Nothing
-                Dim location As String = Nothing
-                SplitName(index, found, fullPath, name, location)
-                Dim lastWrite As Long = index.GetLastWriteTime(found)
-                Dim rootId As UShort = index.GetRootId(found)
-                rows.Add(New SearchResultRow(fullPath, name, location, index.GetFlags(found), rootId, index.GetSize(found),
-                                             If(lastWrite > 0 AndAlso lastWrite <= MaxFileTime, DateTime.FromFileTimeUtc(lastWrite), DateTime.MinValue),
-                                             MatchQuality.None, Array.Empty(Of TextRange)(), Nothing, Array.Empty(Of TextRange)(), SearchRowKind.Item,
-                                             StatusOf(rootId, unavailableRoots)))
+                rows.Add(ForEntry(index, found, unavailableRoots))
             Next
             Return rows
+        End Function
+
+        '''
+        ''' 索引の項目 entry の行（名前・場所・属性・大きさ・更新日時は索引のもの。強調なし）。読み取りのロックの中で呼ぶ。unavailableRoots のルートの項目は
+        ''' <see cref="SearchRowStatus.RootUnavailable"/>。候補表示と本文検索の結果（M3-08）で使う。
+        '''
+        Friend Shared Function ForEntry(index As NameIndex, entry As Integer, unavailableRoots As ICollection(Of UShort)) As SearchResultRow
+            Dim fullPath As String = index.GetFullPath(entry)
+            Dim name As String = Nothing
+            Dim location As String = Nothing
+            SplitName(index, entry, fullPath, name, location)
+            Dim lastWrite As Long = index.GetLastWriteTime(entry)
+            Dim rootId As UShort = index.GetRootId(entry)
+            Return New SearchResultRow(fullPath, name, location, index.GetFlags(entry), rootId, index.GetSize(entry),
+                                       If(lastWrite > 0 AndAlso lastWrite <= MaxFileTime, DateTime.FromFileTimeUtc(lastWrite), DateTime.MinValue),
+                                       MatchQuality.None, Array.Empty(Of TextRange)(), Nothing, Array.Empty(Of TextRange)(), SearchRowKind.Item,
+                                       StatusOf(rootId, unavailableRoots))
         End Function
 
         ''' <summary>索引にある項目の状態（ルートが未接続なら RootUnavailable）。</summary>

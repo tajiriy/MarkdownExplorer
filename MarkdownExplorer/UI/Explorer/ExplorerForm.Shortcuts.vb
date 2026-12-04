@@ -27,6 +27,8 @@ Partial Public Class ExplorerForm
                 Return Sub() SetSearchMode(SearchMode.Files)
             Case Keys.Control Or Keys.D4
                 Return Sub() SetSearchMode(SearchMode.Markdown)
+            Case Keys.Control Or Keys.D5
+                Return Sub() SetSearchMode(SearchMode.Body)
             Case Keys.Control Or Keys.Shift Or Keys.F
                 ' 全体 ⇔ このフォルダ以下（範囲が変わったときの検索し直しは、選択の変更の通知で行う）
                 Return Sub() ScopeComboBox.SelectedIndex = If(ScopeComboBox.SelectedIndex = 1, 0, 1)

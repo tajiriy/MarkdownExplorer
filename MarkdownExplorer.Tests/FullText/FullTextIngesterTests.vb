@@ -139,6 +139,37 @@ Public Class FullTextIngesterTests
     ''' サービス（M3-02・M3-03）: 名前索引の変更の知らせ → 当て方を決めて待ち行列へ → 同じ作業のスレッドで読んで書く。読んだ後は探せ、消すと消える。
     ''' </summary>
     <TestMethod>
+    Public Sub ServiceReportsIngestProgress()
+        Dim requests As New List(Of FullTextIngestRequest)()
+        For n As Integer = 1 To FullTextIngester.BatchSize + 10
+            Dim path As String = Write("p" & n.ToString("D3", Globalization.CultureInfo.InvariantCulture) & ".md", "# 文書" & vbLf & "本文 " & n.ToString(Globalization.CultureInfo.InvariantCulture))
+            requests.Add(New FullTextIngestRequest(path, 1, 1))
+        Next
+        Using store As New IndexStore(New NameIndex(New TextNormalizer(True)))
+            Using service As New FullTextService(_database, store, Function() New FullTextTarget({".md"}, {1US}), Nothing, _entries, New ReadGate(TimeSpan.FromSeconds(5)))
+                Dim atIngested As New Collections.Concurrent.ConcurrentQueue(Of FullTextProgress)()
+                Dim atChanged As New Collections.Concurrent.ConcurrentQueue(Of FullTextProgress)()
+                Dim finished As New ManualResetEventSlim(False)
+                AddHandler service.Ingested, Sub(sender, e) atIngested.Enqueue(service.GetProgress())
+                AddHandler service.ProgressChanged, Sub(sender, e)
+                                                        Dim progress As FullTextProgress = service.GetProgress()
+                                                        atChanged.Enqueue(progress)
+                                                        If Not progress.IsBusy AndAlso atIngested.Count >= 2 Then finished.Set()
+                                                    End Sub
+                service.Ingests.AddRange(requests)
+                Assert.IsTrue(finished.Wait(TimeSpan.FromSeconds(20)), "取り込み終える")
+                Dim total As Integer = requests.Count
+                CollectionAssert.AreEqual({String.Format("0/{0}", total), String.Format("{0}/{1}", FullTextIngester.BatchSize, total)},
+                                          atIngested.Select(Function(p) p.Done.ToString(Globalization.CultureInfo.InvariantCulture) & "/" & p.Total.ToString(Globalization.CultureInfo.InvariantCulture)).ToArray(),
+                                          "処理している最中のまとまりも残りに数える（最後のまとまりを書き終えるまで、終わったことにしない）")
+                Dim afterBatches As String() = atChanged.Select(Function(p) p.Done.ToString(Globalization.CultureInfo.InvariantCulture) & "/" & p.Total.ToString(Globalization.CultureInfo.InvariantCulture)).ToArray()
+                CollectionAssert.Contains(afterBatches, String.Format("{0}/{1}", FullTextIngester.BatchSize, total), "1 まとまり目の後")
+                Assert.AreEqual("0/0", afterBatches.Last(), "待ち行列が空になったら (0, 0) に戻る")
+            End Using
+        End Using
+    End Sub
+
+    <TestMethod>
     Public Sub ServiceIngestsTouchedDocuments()
         Dim root As String = IO.Path.Combine(_folder, "docs")
         Dim a As String = Write("a.md", "# 文書 A" & vbLf & "取り込む本文です")

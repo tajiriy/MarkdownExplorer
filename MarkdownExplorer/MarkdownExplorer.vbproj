@@ -117,6 +117,9 @@
     <Compile Include="UI\Explorer\ExplorerForm.Preview.vb">
       <DependentUpon>ExplorerForm.vb</DependentUpon>
     </Compile>
+    <Compile Include="UI\Explorer\ExplorerForm.FullTextSearch.vb">
+      <DependentUpon>ExplorerForm.vb</DependentUpon>
+    </Compile>
     <Compile Include="UI\Explorer\ExplorerForm.Search.vb">
       <DependentUpon>ExplorerForm.vb</DependentUpon>
     </Compile>

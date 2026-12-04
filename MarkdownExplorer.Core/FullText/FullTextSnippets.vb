@@ -36,8 +36,8 @@ Namespace FullText
     ''' </summary>
     Public NotInheritable Class FullTextSnippets
 
-        ''' <summary>最初の一致の前に含める文字の数。</summary>
-        Public Const ContextBefore As Integer = 30
+        ''' <summary>最初の一致の前に含める文字の数（日本語では 1 文字の幅が広いので、語が列の右端で切れないよう短くする。M3-08）。</summary>
+        Public Const ContextBefore As Integer = 12
 
         ''' <summary>抜粋の長さ（文字。前後の <c>…</c> を除く）。</summary>
         Public Const MaxLength As Integer = 160

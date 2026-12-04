@@ -16,11 +16,13 @@ Friend Module Program
         If args.Length >= 1 AndAlso args(0) = "search" Then Return RunSearch(args)
         If args.Length >= 1 AndAlso args(0) = "search-short" Then Return RunSearchShort()
         If args.Length >= 1 AndAlso args(0) = "search-kana" Then Return RunSearchKana()
+        If args.Length >= 1 AndAlso args(0) = "search-instr" Then Return RunSearchInstr()
         Console.WriteLine("使い方: T4-FullText.exe probe")
         Console.WriteLine("        T4-FullText.exe ingest [件数（既定 10000）] [平均バイト数（既定 8192）] [kana]   一時フォルダの fulltext.db に取り込む")
         Console.WriteLine("        T4-FullText.exe search                                                  3 文字以上の語の検索時間を測る")
         Console.WriteLine("        T4-FullText.exe search-short                                            1〜2 文字の語の検索時間を測る")
         Console.WriteLine("        T4-FullText.exe search-kana                                             かなを展開した検索の時間を測る（M3-06）")
+        Console.WriteLine("        T4-FullText.exe search-instr                                            1〜2 文字の語の LIKE と instr を比べる（M3-08）")
         Return 2
     End Function
 
@@ -150,6 +152,32 @@ Friend Module Program
                 Dim expandedRows As Integer = FullTextBench.SearchAllHits(connection, item.Item4, item.Item5)
                 Console.WriteLine("{0,-20} 展開しない {1,6:N0} 件 {2,7:F1} ms   展開する {3,6:N0} 件 {4,7:F1} ms（中央値）",
                                   item.Item1, plainRows, plain, expandedRows, expanded)
+            Next
+        End Using
+        Return 0
+    End Function
+
+    ''' <summary>
+    ''' 1〜2 文字の語の照合を、LIKE と instr で比べる（M3-08）。英字を含まない語は大文字小文字を気にしなくてよいので、instr（バイトの照合）で同じ結果になる。
+    ''' </summary>
+    Private Function RunSearchInstr() As Integer
+        If Not File.Exists(DatabasePath) Then
+            Console.WriteLine("データベースがありません。先に ingest を実行してください: {0}", DatabasePath)
+            Return 2
+        End If
+        Dim cases As New List(Of Tuple(Of String, String, String()())) From {
+            Tuple.Create("仕様", CStr(Nothing), New String()() {New String() {"仕様"}}),
+            Tuple.Create("ぬね（一致が少ない）", CStr(Nothing), New String()() {New String() {"ぬね", "ヌネ"}}),
+            Tuple.Create("仕様 スケジュール", "(""スケジュール"" OR ""すけじゅーる"")", New String()() {New String() {"仕様"}}),
+            Tuple.Create("仕様 メモ", CStr(Nothing), New String()() {New String() {"仕様"}, New String() {"メモ", "めも"}})}
+        Using connection As New Microsoft.Data.Sqlite.SqliteConnection("Data Source=" & DatabasePath & ";Mode=ReadOnly")
+            connection.Open()
+            For Each item As Tuple(Of String, String, String()()) In cases
+                Dim likeTime As Double = Median(Function() FullTextBench.SearchAllHits(connection, item.Item2, item.Item3))
+                Dim likeRows As Integer = FullTextBench.SearchAllHits(connection, item.Item2, item.Item3)
+                Dim instrTime As Double = Median(Function() FullTextBench.SearchAllHits(connection, item.Item2, item.Item3, True))
+                Dim instrRows As Integer = FullTextBench.SearchAllHits(connection, item.Item2, item.Item3, True)
+                Console.WriteLine("{0,-20} LIKE {1,6:N0} 件 {2,7:F1} ms   instr {3,6:N0} 件 {4,7:F1} ms（中央値）", item.Item1, likeRows, likeTime, instrRows, instrTime)
             Next
         End Using
         Return 0

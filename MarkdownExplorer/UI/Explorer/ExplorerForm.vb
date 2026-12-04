@@ -57,6 +57,9 @@ Public Class ExplorerForm
     ' DPI に合わせる配置（M1-01b）。WinForms（.NET Framework 4.8）は、一覧の列の幅と分割の位置を DPI に合わせて広げないので、
     ' 96 DPI での値（デザイナの値と、利用者が変えた後の値）を持っておき、起動時と DPI が変わったときに合わせ直す
     Private _logicalColumnWidths As Integer()
+
+    ' デザイナの並びの列（_logicalColumnWidths の位置。一覧の列は、表示〔フォルダ・名前検索・本文検索〕によって足し外しする。M3-08）
+    Private _designerColumns As ColumnHeader()
     Private _logicalSidebarWidth As Integer
     Private _logicalPreviewWidth As Integer
     Private _applyingDpiLayout As Boolean
@@ -118,7 +121,8 @@ Public Class ExplorerForm
         _fileIconLoader = New PerFileIconLoader(AddressOf FileIconLoaded)
         UpdateSortArrow()
         ' デザイナの列の幅と分割の位置は 96 DPI での値。フォームの自動拡大（AutoScaleMode.Dpi）はこれらを広げないので、ここで合わせる
-        _logicalColumnWidths = ItemList.Columns.Cast(Of ColumnHeader)().Select(Function(column) column.Width).ToArray()
+        _designerColumns = ItemList.Columns.Cast(Of ColumnHeader)().ToArray()
+        _logicalColumnWidths = _designerColumns.Select(Function(column) column.Width).ToArray()
         _logicalSidebarWidth = MainSplit.SplitterDistance
         _logicalPreviewWidth = ContentSplit.Panel2.Width
         CreatePreviewParts()
@@ -204,9 +208,10 @@ Public Class ExplorerForm
     Private Sub ApplyDpiLayout()
         _applyingDpiLayout = True
         Try
-            ' 列は今は固定。実行時に列を足すとき（列の表示の切り替えなど）は、_logicalColumnWidths も作り直す
-            For index As Integer = 0 To Math.Min(ItemList.Columns.Count, _logicalColumnWidths.Length) - 1
-                ItemList.Columns(index).Width = ToDevice(_logicalColumnWidths(index))
+            ' 一覧に出している列の幅（列は表示によって足し外しするので、デザイナの並びでの位置で引く）
+            For Each column As ColumnHeader In ItemList.Columns
+                Dim slot As Integer = Array.IndexOf(_designerColumns, column)
+                If slot >= 0 AndAlso slot < _logicalColumnWidths.Length Then column.Width = ToDevice(_logicalColumnWidths(slot))
             Next
             SetSplitterDistance(MainSplit, ToDevice(_logicalSidebarWidth))
             SetSplitterDistance(ContentSplit, ContentSplit.Width - ContentSplit.SplitterWidth - ToDevice(_logicalPreviewWidth))
@@ -232,8 +237,11 @@ Public Class ExplorerForm
 
     ' 利用者が列の幅や分割の位置を変えたら、96 DPI での値として覚える（DPI が変わったときと、M1-25 で保存するときに使う）
     Private Sub ItemList_ColumnWidthChanged(sender As Object, e As ColumnWidthChangedEventArgs) Handles ItemList.ColumnWidthChanged
-        If _applyingDpiLayout OrElse _logicalColumnWidths Is Nothing OrElse e.ColumnIndex >= _logicalColumnWidths.Length Then Return
-        _logicalColumnWidths(e.ColumnIndex) = ToLogical(ItemList.Columns(e.ColumnIndex).Width)
+        If _applyingDpiLayout OrElse _logicalColumnWidths Is Nothing OrElse e.ColumnIndex >= ItemList.Columns.Count Then Return
+        ' 列は表示によって足し外しするので、デザイナの並びでの位置に覚える（M3-08）
+        Dim slot As Integer = Array.IndexOf(_designerColumns, ItemList.Columns(e.ColumnIndex))
+        If slot < 0 OrElse slot >= _logicalColumnWidths.Length Then Return
+        _logicalColumnWidths(slot) = ToLogical(ItemList.Columns(e.ColumnIndex).Width)
     End Sub
 
     Private Sub MainSplit_SplitterMoved(sender As Object, e As SplitterEventArgs) Handles MainSplit.SplitterMoved

@@ -3,7 +3,7 @@
 Namespace Search
 
     ''' <summary>
-    ''' 名前検索のモード（02 §3.2、M1-70）。本文検索（Markdown の本文の全文検索）は名前索引ではなく本文索引で行うので、ここには含めない。
+    ''' 検索のモード（02 §3.2、M1-70）。<see cref="Body"/>（Markdown の本文の全文検索。M3-08）は名前索引ではなく本文索引で探す（名前検索には渡さない）。
     ''' </summary>
     Public Enum SearchMode
         ''' <summary>フォルダとファイル。</summary>
@@ -14,6 +14,8 @@ Namespace Search
         Files
         ''' <summary>Markdown の拡張子（02 §1）のファイルだけ。</summary>
         Markdown
+        ''' <summary>本文（Markdown の本文の全文検索。本文索引で探す。02 §3.9、M3-08）。</summary>
+        Body
     End Enum
 
     ''' <summary>検索結果の並べ方（02 §3.7、M1-85a）。</summary>
