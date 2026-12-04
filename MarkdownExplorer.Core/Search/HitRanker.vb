@@ -200,7 +200,7 @@ Namespace Search
     End Class
 
     ''' <summary>
-    ''' 一致した項目から、並びの先頭の limit 件を選んで並べる（04 §5: 全件は並べず、limit 件のヒープで選んでから並べる。M1-72・M1-85a）。
+    ''' 一致した項目から、並びの先頭の limit 件を選んで並べる（04 §5: 全件は並べず、limit 件のヒープで選んでから並べる。M1-72・M1-85a。本文検索〔M3-07〕も使う）。
     ''' hits は書き換えない。比べ方（comparer）は、同じ項目でなければ 0 を返さないこと（並びを 1 つに決める）。
     ''' </summary>
     Friend NotInheritable Class TopSelector
@@ -208,20 +208,20 @@ Namespace Search
         Private Sub New()
         End Sub
 
-        Public Shared Function SelectTop(hits As IReadOnlyList(Of SearchHit), limit As Integer, comparer As IComparer(Of SearchHit),
-                                         cancellationToken As CancellationToken) As List(Of SearchHit)
-            If limit <= 0 OrElse hits.Count = 0 Then Return New List(Of SearchHit)()
+        Public Shared Function SelectTop(Of T)(hits As IReadOnlyList(Of T), limit As Integer, comparer As IComparer(Of T),
+                                               cancellationToken As CancellationToken) As List(Of T)
+            If limit <= 0 OrElse hits.Count = 0 Then Return New List(Of T)()
             If hits.Count <= limit Then
-                Dim all As New List(Of SearchHit)(hits)
+                Dim all As New List(Of T)(hits)
                 all.Sort(comparer)
                 Return all
             End If
             ' 並びの後ろのものが根に来るヒープ（limit 件）。根より前のものが来たら入れ替える
-            Dim heap As SearchHit() = New SearchHit(limit - 1) {}
+            Dim heap As T() = New T(limit - 1) {}
             Dim count As Integer = 0
             For i As Integer = 0 To hits.Count - 1
                 If (i And &HFFFF) = 0 Then cancellationToken.ThrowIfCancellationRequested()
-                Dim hit As SearchHit = hits(i)
+                Dim hit As T = hits(i)
                 If count < limit Then
                     heap(count) = hit
                     SiftUp(heap, count, comparer)
@@ -231,13 +231,13 @@ Namespace Search
                     SiftDown(heap, count, comparer)
                 End If
             Next
-            Dim top As New List(Of SearchHit)(heap)
+            Dim top As New List(Of T)(heap)
             top.Sort(comparer)
             Return top
         End Function
 
-        Private Shared Sub SiftUp(heap As SearchHit(), position As Integer, comparer As IComparer(Of SearchHit))
-            Dim item As SearchHit = heap(position)
+        Private Shared Sub SiftUp(Of T)(heap As T(), position As Integer, comparer As IComparer(Of T))
+            Dim item As T = heap(position)
             While position > 0
                 Dim parent As Integer = (position - 1) \ 2
                 If comparer.Compare(heap(parent), item) >= 0 Then Exit While
@@ -247,8 +247,8 @@ Namespace Search
             heap(position) = item
         End Sub
 
-        Private Shared Sub SiftDown(heap As SearchHit(), count As Integer, comparer As IComparer(Of SearchHit))
-            Dim item As SearchHit = heap(0)
+        Private Shared Sub SiftDown(Of T)(heap As T(), count As Integer, comparer As IComparer(Of T))
+            Dim item As T = heap(0)
             Dim position As Integer = 0
             While True
                 Dim child As Integer = position * 2 + 1
@@ -298,7 +298,7 @@ Namespace Search
         ''' 場所の順の順位（木の形が変わっていなければ、前に求めたものを使う。<see cref="NameIndex.StructureVersion"/>）。読み取りのロックの中で呼ぶので、
         ''' その間に木の形は変わらない。複数の検索が同時に求めても、どれも同じ結果になる。
         ''' </summary>
-        Private Shared Function FolderRanksOf(index As NameIndex, cancellationToken As CancellationToken) As ChunkedArray(Of Integer)
+        Friend Shared Function FolderRanksOf(index As NameIndex, cancellationToken As CancellationToken) As ChunkedArray(Of Integer)
             Dim version As Integer = index.StructureVersion
             Dim cached As Tuple(Of Integer, ChunkedArray(Of Integer)) = Nothing
             SyncLock RankCacheGate

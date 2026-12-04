@@ -176,7 +176,7 @@ Public Class FullTextSearcherTests
         Using source As New Threading.CancellationTokenSource()
             source.Cancel()
             Using connection As SqliteConnection = _database.OpenConnection()
-                Assert.ThrowsExactly(Of OperationCanceledException)(Function() FullTextSearcher.Search(connection, FullTextQuery.Parse("仕様書", False), source.Token))
+                Assert.ThrowsExactly(Of OperationCanceledException)(Function() FullTextSearcher.Search(connection, FullTextQuery.Parse("仕様書", False), cancellation:=source.Token))
                 Assert.AreEqual(4, FullTextSearcher.Search(connection, FullTextQuery.Parse("仕様書", False)).Count, "同じ接続で、続けて検索できる")
             End Using
         End Using
@@ -196,7 +196,7 @@ Public Class FullTextSearcherTests
                                                                                     Return False
                                                                                 End Function)
             Dim thrown As OperationCanceledException = Assert.ThrowsExactly(Of OperationCanceledException)(
-                Function() FullTextSearcher.Search(connection, FullTextQuery.Parse("仕様", False), source.Token))
+                Function() FullTextSearcher.Search(connection, FullTextQuery.Parse("仕様", False), cancellation:=source.Token))
             Assert.IsInstanceOfType(thrown.InnerException, GetType(SqliteException), "実行中の SQL を止めた")
             Assert.IsTrue(calls <= 2, "最初の文書で走査を止めた（like を " & calls.ToString(Globalization.CultureInfo.InvariantCulture) & " 回呼んだ）")
         End Using
@@ -209,6 +209,26 @@ Public Class FullTextSearcherTests
         Dim titleHit As FullTextHit = hits.Single(Function(hit) hit.Path = "D:\docs\spec.md")
         Dim bodyHit As FullTextHit = hits.Single(Function(hit) hit.Path = "D:\docs\body.md")
         Assert.IsTrue(titleHit.Rank < bodyHit.Rank, "title で一致した文書のほうが関連が高い")
+    End Sub
+
+    ''' <summary>
+    ''' 範囲「このフォルダ以下」（M3-07）: そのフォルダの中の文書だけ。照合用のキー（大文字）の範囲で比べるので、大文字小文字は区別せず、D:\doc は D:\docs に
+    ''' 当たらない。ドライブの直下も範囲にできる。
+    ''' </summary>
+    <TestMethod>
+    Public Sub LimitsToScopeFolder()
+        Dim scoped As Func(Of String, String, String()) =
+            Function(text, scope)
+                Using connection As SqliteConnection = _database.OpenConnection()
+                    Return FullTextSearcher.Search(connection, FullTextQuery.Parse(text, False), scope).Select(Function(hit) hit.Path).
+                        OrderBy(Function(path) path, StringComparer.Ordinal).ToArray()
+                End Using
+            End Function
+        CollectionAssert.AreEqual({"D:\docs\body.md", "D:\docs\minutes.md", "D:\docs\spec.md"}, scoped("仕様書", "D:\docs"))
+        CollectionAssert.AreEqual({"D:\docs\body.md", "D:\docs\minutes.md", "D:\docs\spec.md"}, scoped("仕様書", "d:\DOCS\"), "大文字小文字・末尾の \ は問わない")
+        Assert.AreEqual(0, scoped("仕様書", "D:\doc").Length, "D:\doc は D:\docs に当たらない")
+        Assert.AreEqual(4, scoped("仕様", "D:\").Length, "ドライブの直下（LIKE でも）")
+        CollectionAssert.AreEqual({"D:\archive\old.md"}, scoped("仕様", "D:\archive"))
     End Sub
 
     ''' <summary>かなの同一視（M3-06）を試す文書を足す。D:\カナ に カタカナの文書とひらがなの文書、D:\kana に 語の中でかなが混ざった文書。</summary>

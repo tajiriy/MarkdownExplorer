@@ -47,10 +47,13 @@ Namespace FullText
         Public Const TitleWeight As Double = 10.0
 
         ''' <summary>
-        ''' query で探す（除外でない語がなければ空）。cancellation で取り消せる（取り消したら OperationCanceledException）。
+        ''' query で探す（除外でない語がなければ空）。scope を渡すと、そのフォルダの中の文書だけ（範囲「このフォルダ以下」。名前索引の表記のパス。
+        ''' 照合用のキーの範囲 <c>path_key &gt;= P\ AND path_key &lt; P]</c> で比べるので、<c>D:\a</c> は <c>D:\ab</c> に当たらない。M3-07）。
+        ''' cancellation で取り消せる（取り消したら OperationCanceledException）。
         ''' 実行中の SQL は <c>sqlite3_interrupt</c> で止める（<c>SqliteCommand.Cancel</c> は何もしないため）。
         ''' </summary>
-        Public Shared Function Search(connection As SqliteConnection, query As FullTextQuery, Optional cancellation As CancellationToken = Nothing) As List(Of FullTextHit)
+        Public Shared Function Search(connection As SqliteConnection, query As FullTextQuery, Optional scope As String = Nothing,
+                                      Optional cancellation As CancellationToken = Nothing) As List(Of FullTextHit)
             If connection Is Nothing Then Throw New ArgumentNullException(NameOf(connection))
             If query Is Nothing Then Throw New ArgumentNullException(NameOf(query))
             cancellation.ThrowIfCancellationRequested()
@@ -88,6 +91,12 @@ Namespace FullText
                     conditions.Add("NOT " & LikeCondition(name))
                     command.Parameters.AddWithValue(name, FullTextQuery.LikePattern(term))
                 Next
+                If Not String.IsNullOrEmpty(scope) Then
+                    Dim range As Tuple(Of String, String) = FullTextDocuments.RangeOf(FullTextDatabase.PathKey(scope))
+                    conditions.Add("d.path_key >= $scopeLow AND d.path_key < $scopeHigh")
+                    command.Parameters.AddWithValue("$scopeLow", range.Item1)
+                    command.Parameters.AddWithValue("$scopeHigh", range.Item2)
+                End If
                 For Each excluded As String In query.PathExclusions
                     Dim name As String = nextName("$path")
                     conditions.Add("instr(d.path_key, " & name & ") = 0")
