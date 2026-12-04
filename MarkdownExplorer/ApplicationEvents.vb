@@ -28,7 +28,7 @@ Namespace My
             AddHandler AppDomain.CurrentDomain.UnhandledException, AddressOf OnBackgroundUnhandledException
             AddHandler TaskScheduler.UnobservedTaskException, AddressOf OnUnobservedTaskException
 
-            AppServices.Initialize(AppDataPaths.CreateDefault())
+            AppServices.Initialize(DataPaths())
             AppServices.Log.Write(LogLevel.Info, String.Format("起動: バージョン {0}、{1}、引数「{2}」",
                                                               Info.Version, If(Environment.Is64BitProcess, "64bit", "32bit"), String.Join(" ", e.CommandLine)))
             StartJitProfile(e.CommandLine)
@@ -179,6 +179,18 @@ Namespace My
             timer.Start()
         End Sub
 #End If
+
+        ''' <summary>
+        ''' 保存データの置き場所（04 §11）。動作確認用（Debug ビルドだけ）: 環境変数 MDEXPLORER_DEBUG_DATA_DIR（絶対パス）があれば、そこを根にする
+        ''' （利用者が使っている %LOCALAPPDATA%\MarkdownExplorer の設定・索引・利用の記録を、動作確認で書き換えないように。M4-00）。
+        ''' </summary>
+        Private Shared Function DataPaths() As AppDataPaths
+#If DEBUG Then
+            Dim debugRoot As String = Environment.GetEnvironmentVariable("MDEXPLORER_DEBUG_DATA_DIR")
+            If Not String.IsNullOrEmpty(debugRoot) Then Return New AppDataPaths(debugRoot)
+#End If
+            Return AppDataPaths.CreateDefault()
+        End Function
 
     End Class
 
