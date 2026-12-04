@@ -81,12 +81,12 @@ MarkdownExplorer.slnx
 │   ├─ App/                     起動、単一インスタンス、コマンドライン（非表示のホスト `HostForm`、サービスの組み立て `AppServices`、WebView2 の共有の環境）
 │   ├─ UI/Explorer/             エクスプローラウィンドウ
 │   ├─ UI/Viewer/               ビューワウィンドウ、クイックオープン（Ctrl+P）
-│   ├─ UI/Settings/             設定ウィンドウ（索引・関連付けのページ）、初回セットアップ、関連付けの確かめ
+│   ├─ UI/Settings/             設定ウィンドウ（全般・索引・検索・クイックアクセス・プレビュー・ビューワ・外部アプリ・関連付け・ショートカットの 9 ページ。各ページは `ISettingsPage`）、初回セットアップ、関連付けの確かめ
 │   ├─ UI/Controls/             共通コントロール（仮想リスト、アドレスバー等）、WebView2 の守り（`WebViewGuard`）・ページとのやり取り（`MarkdownPage`）・ローカルファイルの配信（`LocalFileServer`）、プレビューとビューワで共有する部品（WebView2 の用意と案内〔`DocumentWebView`・`WebViewGuide`〕、リンクの振り分け〔`DocumentLinkRouter`〕、自動リロードの監視〔`DocumentReloadWatcher`〕。M3-00f）
 │   ├─ Platform/                P/Invoke・COM interop（シェル、プレビューハンドラ、ファイル列挙）、HKCU の読み書き（`UserRegistry`）
 │   └─ Assets/web/              template.html、CSS、highlight.js、Mermaid、KaTeX
 ├─ MarkdownExplorer.Core/       VB / netstandard2.0     UI に依存しないロジック
-│   ├─ FileSystem/              列挙のインターフェイス（実装は本体の Platform）、項目、長いパスの形、フォルダの中身（`FolderContents`）、場所の状態の確かめ（`LocationProbe`）、場所ごとの読み込みの関所（`ReadGate`）、外部エディタ（`ExternalEditor`）
+│   ├─ FileSystem/              列挙のインターフェイス（実装は本体の Platform）、項目、長いパスの形、フォルダの中身（`FolderContents`）、場所の状態の確かめ（`LocationProbe`）、場所ごとの読み込みの関所（`ReadGate`）、外部エディタ（`ExternalEditor`）、ターミナルの起こし方（`TerminalCommand`）、貼り付けの段取り（`PastePlan`）、届いた時刻の記録（`ReachabilityCache`）、長いパスの失敗の見分け（`ShellPathLimit`）、エクスポート／インポートのファイル（`TransferFile`）
 │   ├─ Index/                   名前索引（ルートのモデル、データ構造、スキャン、差分適用、スナップショット）
 │   ├─ Rules/                   除外ルール（モデル・評価）
 │   ├─ Search/                  検索用の正規化、クエリ解析、マッチング、スコアリング
@@ -218,6 +218,8 @@ MarkdownExplorer.slnx
 開けなかった項目の削除（02 §2.7）: 検索結果などから開けなかったとき、呼び出し側は開いたときの例外を渡す。サービスは、それが「ファイルまたはパスが見つからない」（`FileNotFoundException`・`DirectoryNotFoundException`・Win32 のエラー 2・3）で、裏で確かめ直しても見つからず、親フォルダの属性を取れる（フォルダである）ときだけ、索引から消す（フォルダなら配下も。変更の記録に残す）。切断・アクセス拒否・確かめ直したらあった・親にアクセスできない（ない・切断・拒否）・確かめ直しが接続確認の時間（5 秒）で返らないときは消さない。ルートそのものは消さない（`IndexService.RemoveIfMissingAsync`・`MissingItemOutcome`。M1-60）。
 
 状態の表示（02 §2.5、03 §1 の (6)）: サービスは、読み込み・接続状態・スキャンの進捗・索引の変更のたびに `StatusChanged` を起こし、`GetStatus` で件数・監視しているルート・未接続のルート・走っているスキャンの進捗・最後に終わったスキャン（成功・失敗・取り消し）の写しを返す（`IndexStatus`。表示の文字列もここで作る）。エクスプローラは知らせを 250 ms にまとめ、状態は UI スレッドの外で取り（件数は索引のロックの中で取るため）、表示だけを UI スレッドで行う（M1-61）。
+
+索引の統計（02 §2.6。M3-43・M3-44。07 §1 の 239・240）: ルートごとの件数・最終スキャン・所要時間・スキップしたフォルダ数は `IndexService.GetRootStatistics`（ロックの中で写すだけ）、件数の多いフォルダは `GetTopFolders`（Core の `IndexStatistics.TopFolders`。名前索引を 1 回なめて、ルートの境目まで親へたどって配下の件数を数え、上位だけパスを組み立てる。100 万件で Release 141 ms）。どちらも UI スレッドの外で呼ぶ。
 
 ## 5. 検索エンジン
 
@@ -423,12 +425,12 @@ Markdown・テキストのプレビュー、ビューワ、本文索引（§6）
 | 開く | `ShellExecuteEx`（既定の動詞） |
 | 右クリックメニュー | `IShellFolder.GetUIObjectOf` → `IContextMenu` → `QueryContextMenu` → `TrackPopupMenuEx` → `InvokeCommand`。サブメニューの描画のため `IContextMenu2/3` へウィンドウメッセージを転送する |
 | コピー・移動・削除 | `IFileOperation`（複数ファイルを 1 つの進捗ダイアログで処理。ごみ箱・競合確認は OS 標準）。`Platform.ShellFileOperation.RunAsync`（M3-12）: 呼ぶたびにバックグラウンドの STA スレッド（`StaWorker`）で、`SetOwnerWindow` に呼び出し元のウィンドウを渡し、積んだ操作（コピー・移動・削除・名前の変更・新しいフォルダ）を 1 回の `PerformOperations` で行う。`IFileOperationProgressSink` をつないで項目ごとの結果の HRESULT を受け取り、結果は、終えた・取り消した（`COPYENGINE_E_USER_CANCELLED`・`E_ABORT`・`ERROR_CANCELLED`、または項目の失敗がなく `GetAnyOperationsAborted` が True）・失敗した（項目の結果の取り消しでない失敗〔エラーの画面を出さないとき、全体の結果は成功になることがある〕か、全体の失敗の HRESULT と理由）に分けて返し、ログに残す（取り消しは情報、失敗は警告）。積む途中で項目を作れなければ（見つからないなど）、その例外で終わる |
-| クリップボード | `CF_HDROP` + `Preferred DropEffect`（コピー／切り取りの区別）。標準エクスプローラと相互に使える |
+| クリップボード | `CF_HDROP` + `Preferred DropEffect`（コピー／切り取りの区別）。標準エクスプローラと相互に使える（入れる形は本体の `Platform.FileClipboard`。貼り付けの段取り〔同じフォルダへのコピーは OS が名前を変え、同じフォルダへの移動は何もしない、自分の中への貼り付けは知らせて止める〕は Core の `PastePlan`。M3-14・M3-15） |
 | ドラッグ | `DoDragDrop`（ファイルドロップ形式） |
 | ショートカットの解決 | `IShellLink`。`IPersistFile.Load` は `STGM_READ` で読み、リンク先のパスは `GetIDList` → `SHGetPathFromIDListEx` で得る（`GetPath` は MAX_PATH までしか返さないので、ID リストがないときだけ使う。M1-15）。`Resolve` は `SLR_NO_UI` `SLR_NOUPDATE` `SLR_NOSEARCH` `SLR_NOTRACK` `SLR_NOLINKINFO` を付けて呼ぶ（UI を出さず、`.lnk` を書き換えず、移動したリンク先を探さない。切断した NAS で待たされないため。技術検証 T5 の `CloudProbe`）。`.lnk` 自身がクラウドのみなら読み込まない（読み込むとダウンロードされる）。リンク先がクラウドのみかは、`GetPath` で得たパスの属性で見る |
 | 標準エクスプローラで開く | `SHOpenFolderAndSelectItems`（PIDL は `SHParseDisplayName` で作る。成否を HRESULT で受け取れる。`explorer.exe /select` は成否が分からないので使わない）。フォルダそのものを開くときは `ShellExecuteEx` の `explore` の動詞（`SHOpenFolderAndSelectItems` は、選ぶ項目なしではフォルダを親の中で選ぶため。`explore` が使えなければ、親を開いてそのフォルダを選ぶ。M3-20） |
 | プロパティ | 1 つは `SHObjectProperties`（呼ぶたびに作る STA スレッドで）。同じフォルダの複数は `SHCreateDataObject` + `SHMultiFileProperties`（PIDL は STA の作業スレッドで作り、データオブジェクトの作成と呼び出しは UI スレッドで行う。すぐ終わる STA で作ると、OS がプロパティ画面のスレッドから読めない。M3-22） |
-| ターミナルで開く | 実行ファイルを絶対パスで、開くフォルダを作業フォルダにして、シェルを通さずに起こす（`UseShellExecute` は False。既定の探し方は 02 §5.4。作業フォルダにできる長さは 258 文字まで〔`ShellLauncher.WorkingDirectoryFor` と同じ〕） |
+| ターミナルで開く | 実行ファイルを絶対パスで、開くフォルダを作業フォルダにして、シェルを通さずに起こす（`UseShellExecute` は False。既定の探し方は 02 §5.4。作業フォルダにできるのは 258 文字未満〔257 文字まで〕。`ShellLauncher.WorkingDirectoryFor` と同じ。02 §5.4） |
 | .md の関連付け（02 §9） | HKCU の `Software\Classes\MarkdownExplorer.Markdown`（ProgID。開くコマンドは `"<exe>" "%1"`）、`.md`・`.markdown` の `OpenWithProgids`、`Software\MarkdownExplorer\Capabilities`、`Software\RegisteredApplications` に書く（技術検証 T8 の M0-35 の表）。書いた・消したら `SHChangeNotify(SHCNE_ASSOCCHANGED)`。解除は、このアプリが書いたものと、登録で作られて空になったキーだけを消す。Core の `FileAssociation`（読み書きは `IUserRegistry`。実装は `Platform\UserRegistry`、テストでは偽物。M2-59） |
 | クラウドのみの判定 | 属性 `FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS`／`FILE_ATTRIBUTE_RECALL_ON_OPEN`／`FILE_ATTRIBUTE_OFFLINE` |
 
@@ -494,7 +496,7 @@ sequenceDiagram
 
 | ファイル | 内容 | 形式 |
 |---|---|---|
-| `settings.json` | 設定、索引ルート、除外ルール、ウィンドウの状態、クイックアクセスの設定（表示件数・半減期・記録しない場所。M3-36・M3-37） | JSON |
+| `settings.json` | 設定、索引ルート、除外ルール、ウィンドウの状態、クイックアクセスの設定（表示件数・半減期・記録しない場所。M3-36・M3-37）。この版の知らない項目（新しい版の設定）は、読んだまま書き戻す（`JsonExtensionData`。古い版で開いて保存しても消えない。02 §10）。エクスポート／インポートは Core の `SettingsTransfer`（M3-45。07 §1 の 241） | JSON |
 | `index\index.bin` | 名前索引のスナップショット | 独自バイナリ |
 | `app.db` | ピン・グループ、利用履歴 | SQLite |
 | `fulltext.db` | 本文索引 | SQLite（FTS5） |
@@ -591,7 +593,7 @@ frecency の計算:
 | WebView2 の `WebResourceRequested`（ローカルファイル配信） | イベントは UI スレッドで発生する。`GetDeferral()` で応答を保留し、ファイルはバックグラウンドで読んでから応答する |
 | WebView2 のその他のイベント・メソッド | UI スレッドで扱う。重い処理はバックグラウンドへ回す |
 | `ShellExecuteEx`、`SHGetFileInfo`、`IFileOperation`、`IShellLink` | バックグラウンドの STA スレッドで呼ぶ（`IFileOperation` は `SetOwnerWindow` で進捗ダイアログの親を指定する） |
-| 右クリックメニュー（`IContextMenu`） | メニューの表示とコマンドの実行は UI スレッドで行うしかない。対象の親フォルダ（親のない項目〔ドライブの直下・共有〕は項目そのもの）の属性を、直近 30 秒以内にバックグラウンドで取得できていれば OS のメニューを出す。そうでなければバックグラウンドで確かめ、確認中と失敗したときはアプリ独自の項目だけを出す（ルートの外のパスにも同じ規則を使う）。固定ドライブ（ローカルのディスク）は、UI スレッドで触れても止まらないので、この規則の対象外とし、いつも OS のメニューを出す（M3-28。07 §1 の 219） |
+| 右クリックメニュー（`IContextMenu`） | メニューの表示とコマンドの実行は UI スレッドで行うしかない。対象の親フォルダ（親のない項目〔ドライブの直下・共有〕は項目そのもの）の属性を、直近 30 秒以内にバックグラウンドで取得できていれば OS のメニューを出す（届いた時刻は Core の `ReachabilityCache`。フォルダを読み込めたとき・場所を確かめて「ある」だったときに記録する。M3-28。07 §1 の 219）。そうでなければバックグラウンドで確かめ、確認中と失敗したときはアプリ独自の項目だけを出す（ルートの外のパスにも同じ規則を使う）。固定ドライブ（ローカルのディスク）は、UI スレッドで触れても止まらないので、この規則の対象外とし、いつも OS のメニューを出す（M3-28。07 §1 の 219） |
 | OS プレビューハンドラ（`IPreviewHandler`） | `SetWindow`・`DoPreview` は UI スレッドで呼ぶ。呼ぶ前に、右クリックメニューと同じ規則で接続を確かめ、タイムアウトを設ける（§8） |
 | プレビューの読み込み（Markdown・テキスト・画像・README） | バックグラウンドで読む。未接続のルートの中の項目は読まない（02 §6.1）。それ以外は、右クリックメニューと同じ規則で接続を確かめてから読み、読み込みに時間の上限を設ける。止まった SMB の読み込みは取り消せないので、同じ共有（UNC の共有・ネットワークドライブ）への読み込みは 1 本までにし、返っていなければ次の選択では読みに行かない（M2-00a の確かめの部品と、場所ごとの読み込みの関所 `ReadGate` を使う。関所は、同じ場所への読み込みを 1 本ずつにし、時間内に返らなかった読み込みが返るまでは、その場所へ読みに行かない。M2-07）。時間の上限は、順番を待つ時間と読む時間を合わせて 5 秒（`LocationProbe.OpenTimeout`）。ただし、利用者が始めた、長くかかりうる読み込み（ビューワで開く文書の本文、「表示する（ダウンロードされます）」で読むクラウドのみのファイル）は、別の順番（`ReadGate.RunLongAsync`。場所ごとに 1 本ずつ、上限 2 分）で読み、時間切れになっても、同じ場所のプレビューの読み込みは止めない（返るまで、次の長い読み込みだけを読みに行かせない）。プレビューの読み込みが止まっている場所へは、長い読み込みも読みに行かない（M2 のレビュー。07 §1 の 173）。本文が参照する画像のうち、ダウンロードを許すもの（ビューワ）は、まずダウンロードせずにふつうの順番で読み、クラウドのみと分かったものだけを長い読み込みでダウンロードする。自動リロードの監視を張る処理（フォルダを開く）も、読み込みが止まっている場所（`ReadGate.IsStalled`）では行わない。ビューワは、利用者が開いた文書の読み込みが時間切れになったら、その場所が止まっていなくなったときに 1 回だけ読み直す（M3-00a。07 §1 の 174） |
 | `FileSystemWatcher` のイベント | スレッドプールで発生する。画面に反映するときは UI スレッドへ渡す |
