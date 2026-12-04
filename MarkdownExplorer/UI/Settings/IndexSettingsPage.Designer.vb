@@ -56,6 +56,20 @@ Partial Class IndexSettingsPage
         Me.IndexTabs = New System.Windows.Forms.TabControl()
         Me.RootsTab = New System.Windows.Forms.TabPage()
         Me.RulesTab = New System.Windows.Forms.TabPage()
+        Me.StatsTab = New System.Windows.Forms.TabPage()
+        Me.StatsLabel = New System.Windows.Forms.Label()
+        Me.StatsList = New System.Windows.Forms.ListView()
+        Me.StatsRootColumn = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
+        Me.StatsFoldersColumn = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
+        Me.StatsFilesColumn = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
+        Me.StatsLastScanColumn = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
+        Me.StatsDurationColumn = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
+        Me.StatsSkippedColumn = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
+        Me.StatsStateColumn = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
+        Me.SizesLabel = New System.Windows.Forms.Label()
+        Me.StatsButtonsPanel = New System.Windows.Forms.FlowLayoutPanel()
+        Me.RefreshStatsButton = New System.Windows.Forms.Button()
+        Me.StatsNoteLabel = New System.Windows.Forms.Label()
         Me.PresetsLabel = New System.Windows.Forms.Label()
         Me.PresetTree = New MarkdownExplorer.CheckTreeView()
         Me.PresetButtonsPanel = New System.Windows.Forms.Panel()
@@ -81,6 +95,8 @@ Partial Class IndexSettingsPage
         Me.IndexTabs.SuspendLayout()
         Me.RootsTab.SuspendLayout()
         Me.RulesTab.SuspendLayout()
+        Me.StatsTab.SuspendLayout()
+        Me.StatsButtonsPanel.SuspendLayout()
         Me.PresetButtonsPanel.SuspendLayout()
         Me.RuleEditPanel.SuspendLayout()
         CType(Me.RuleDepthUpDown, System.ComponentModel.ISupportInitialize).BeginInit()
@@ -90,6 +106,7 @@ Partial Class IndexSettingsPage
         '
         Me.IndexTabs.Controls.Add(Me.RootsTab)
         Me.IndexTabs.Controls.Add(Me.RulesTab)
+        Me.IndexTabs.Controls.Add(Me.StatsTab)
         Me.IndexTabs.Dock = System.Windows.Forms.DockStyle.Fill
         Me.IndexTabs.Location = New System.Drawing.Point(0, 0)
         Me.IndexTabs.Name = "IndexTabs"
@@ -404,6 +421,129 @@ Partial Class IndexSettingsPage
         Me.RulesTab.Text = "除外ルール"
         Me.RulesTab.UseVisualStyleBackColor = True
         '
+        'StatsTab
+        '
+        Me.StatsTab.Controls.Add(Me.StatsButtonsPanel)
+        Me.StatsTab.Controls.Add(Me.SizesLabel)
+        Me.StatsTab.Controls.Add(Me.StatsList)
+        Me.StatsTab.Controls.Add(Me.StatsLabel)
+        Me.StatsTab.Location = New System.Drawing.Point(4, 24)
+        Me.StatsTab.Name = "StatsTab"
+        Me.StatsTab.Padding = New System.Windows.Forms.Padding(3)
+        Me.StatsTab.Size = New System.Drawing.Size(592, 392)
+        Me.StatsTab.TabIndex = 2
+        Me.StatsTab.Text = "統計"
+        Me.StatsTab.UseVisualStyleBackColor = True
+        '
+        'StatsLabel
+        '
+        Me.StatsLabel.Dock = System.Windows.Forms.DockStyle.Top
+        Me.StatsLabel.Font = New System.Drawing.Font("Yu Gothic UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
+        Me.StatsLabel.Location = New System.Drawing.Point(3, 3)
+        Me.StatsLabel.Name = "StatsLabel"
+        Me.StatsLabel.Size = New System.Drawing.Size(586, 24)
+        Me.StatsLabel.TabIndex = 0
+        Me.StatsLabel.Text = "ルートごとの統計（適用したルート）"
+        '
+        'StatsList
+        '
+        Me.StatsList.AccessibleName = "ルートごとの統計"
+        Me.StatsList.Columns.AddRange(New System.Windows.Forms.ColumnHeader() {Me.StatsRootColumn, Me.StatsFoldersColumn, Me.StatsFilesColumn, Me.StatsLastScanColumn, Me.StatsDurationColumn, Me.StatsSkippedColumn, Me.StatsStateColumn})
+        Me.StatsList.Dock = System.Windows.Forms.DockStyle.Top
+        Me.StatsList.FullRowSelect = True
+        Me.StatsList.HeaderStyle = System.Windows.Forms.ColumnHeaderStyle.Nonclickable
+        Me.StatsList.HideSelection = False
+        Me.StatsList.Location = New System.Drawing.Point(3, 27)
+        Me.StatsList.MultiSelect = False
+        Me.StatsList.Name = "StatsList"
+        Me.StatsList.Size = New System.Drawing.Size(586, 130)
+        Me.StatsList.TabIndex = 1
+        Me.StatsList.UseCompatibleStateImageBehavior = False
+        Me.StatsList.View = System.Windows.Forms.View.Details
+        '
+        'StatsRootColumn
+        '
+        Me.StatsRootColumn.Text = "ルート"
+        Me.StatsRootColumn.Width = 160
+        '
+        'StatsFoldersColumn
+        '
+        Me.StatsFoldersColumn.Text = "フォルダ"
+        Me.StatsFoldersColumn.TextAlign = System.Windows.Forms.HorizontalAlignment.Right
+        Me.StatsFoldersColumn.Width = 64
+        '
+        'StatsFilesColumn
+        '
+        Me.StatsFilesColumn.Text = "ファイル"
+        Me.StatsFilesColumn.TextAlign = System.Windows.Forms.HorizontalAlignment.Right
+        Me.StatsFilesColumn.Width = 72
+        '
+        'StatsLastScanColumn
+        '
+        Me.StatsLastScanColumn.Text = "最終スキャン"
+        Me.StatsLastScanColumn.Width = 110
+        '
+        'StatsDurationColumn
+        '
+        Me.StatsDurationColumn.Text = "所要時間"
+        Me.StatsDurationColumn.TextAlign = System.Windows.Forms.HorizontalAlignment.Right
+        Me.StatsDurationColumn.Width = 70
+        '
+        'StatsSkippedColumn
+        '
+        Me.StatsSkippedColumn.Text = "スキップ"
+        Me.StatsSkippedColumn.TextAlign = System.Windows.Forms.HorizontalAlignment.Right
+        Me.StatsSkippedColumn.Width = 56
+        '
+        'StatsStateColumn
+        '
+        Me.StatsStateColumn.Text = "状態"
+        Me.StatsStateColumn.Width = 90
+        '
+        'SizesLabel
+        '
+        Me.SizesLabel.Dock = System.Windows.Forms.DockStyle.Top
+        Me.SizesLabel.Location = New System.Drawing.Point(3, 157)
+        Me.SizesLabel.Name = "SizesLabel"
+        Me.SizesLabel.Padding = New System.Windows.Forms.Padding(0, 6, 0, 0)
+        Me.SizesLabel.Size = New System.Drawing.Size(586, 46)
+        Me.SizesLabel.TabIndex = 2
+        Me.SizesLabel.Text = "（読み込んでいます...）"
+        '
+        'StatsButtonsPanel
+        '
+        Me.StatsButtonsPanel.AutoSize = True
+        Me.StatsButtonsPanel.Controls.Add(Me.RefreshStatsButton)
+        Me.StatsButtonsPanel.Controls.Add(Me.StatsNoteLabel)
+        Me.StatsButtonsPanel.Dock = System.Windows.Forms.DockStyle.Top
+        Me.StatsButtonsPanel.Location = New System.Drawing.Point(3, 203)
+        Me.StatsButtonsPanel.Name = "StatsButtonsPanel"
+        Me.StatsButtonsPanel.Padding = New System.Windows.Forms.Padding(0, 0, 0, 8)
+        Me.StatsButtonsPanel.Size = New System.Drawing.Size(586, 51)
+        Me.StatsButtonsPanel.TabIndex = 3
+        '
+        'RefreshStatsButton
+        '
+        Me.RefreshStatsButton.AutoSize = True
+        Me.RefreshStatsButton.Location = New System.Drawing.Point(3, 3)
+        Me.RefreshStatsButton.MinimumSize = New System.Drawing.Size(100, 29)
+        Me.RefreshStatsButton.Name = "RefreshStatsButton"
+        Me.RefreshStatsButton.Size = New System.Drawing.Size(100, 29)
+        Me.RefreshStatsButton.TabIndex = 0
+        Me.RefreshStatsButton.Text = "最新にする"
+        Me.RefreshStatsButton.UseVisualStyleBackColor = True
+        '
+        'StatsNoteLabel
+        '
+        Me.StatsNoteLabel.ForeColor = System.Drawing.SystemColors.GrayText
+        Me.StatsNoteLabel.Location = New System.Drawing.Point(109, 0)
+        Me.StatsNoteLabel.Margin = New System.Windows.Forms.Padding(3, 0, 3, 0)
+        Me.StatsNoteLabel.Name = "StatsNoteLabel"
+        Me.StatsNoteLabel.Size = New System.Drawing.Size(470, 43)
+        Me.StatsNoteLabel.TabIndex = 1
+        Me.StatsNoteLabel.Text = "スキップは、この起動でスキャンしたルートだけ出します（アクセス拒否・切断などで列挙できなかったフォルダの数）。"
+        Me.StatsNoteLabel.TextAlign = System.Drawing.ContentAlignment.MiddleLeft
+        '
         'PresetsLabel
         '
         Me.PresetsLabel.Dock = System.Windows.Forms.DockStyle.Top
@@ -593,6 +733,10 @@ Partial Class IndexSettingsPage
         Me.IndexTabs.ResumeLayout(False)
         Me.RootsTab.ResumeLayout(False)
         Me.RulesTab.ResumeLayout(False)
+        Me.StatsTab.ResumeLayout(False)
+        Me.StatsTab.PerformLayout()
+        Me.StatsButtonsPanel.ResumeLayout(False)
+        Me.StatsButtonsPanel.PerformLayout()
         Me.PresetButtonsPanel.ResumeLayout(False)
         Me.RuleEditPanel.ResumeLayout(False)
         Me.RuleEditPanel.PerformLayout()
@@ -631,6 +775,20 @@ Partial Class IndexSettingsPage
     Friend WithEvents HiddenCheckBox As System.Windows.Forms.CheckBox
     Friend WithEvents FullTextCheckBox As System.Windows.Forms.CheckBox
     Friend WithEvents StatusTimer As System.Windows.Forms.Timer
+    Friend WithEvents StatsTab As System.Windows.Forms.TabPage
+    Friend WithEvents StatsLabel As System.Windows.Forms.Label
+    Friend WithEvents StatsList As System.Windows.Forms.ListView
+    Friend WithEvents StatsRootColumn As System.Windows.Forms.ColumnHeader
+    Friend WithEvents StatsFoldersColumn As System.Windows.Forms.ColumnHeader
+    Friend WithEvents StatsFilesColumn As System.Windows.Forms.ColumnHeader
+    Friend WithEvents StatsLastScanColumn As System.Windows.Forms.ColumnHeader
+    Friend WithEvents StatsDurationColumn As System.Windows.Forms.ColumnHeader
+    Friend WithEvents StatsSkippedColumn As System.Windows.Forms.ColumnHeader
+    Friend WithEvents StatsStateColumn As System.Windows.Forms.ColumnHeader
+    Friend WithEvents SizesLabel As System.Windows.Forms.Label
+    Friend WithEvents StatsButtonsPanel As System.Windows.Forms.FlowLayoutPanel
+    Friend WithEvents RefreshStatsButton As System.Windows.Forms.Button
+    Friend WithEvents StatsNoteLabel As System.Windows.Forms.Label
     Friend WithEvents IndexTabs As System.Windows.Forms.TabControl
     Friend WithEvents RootsTab As System.Windows.Forms.TabPage
     Friend WithEvents RulesTab As System.Windows.Forms.TabPage

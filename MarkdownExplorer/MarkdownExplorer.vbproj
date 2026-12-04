@@ -188,6 +188,9 @@
     <Compile Include="UI\Settings\IndexSettingsPage.Rules.vb">
       <DependentUpon>IndexSettingsPage.vb</DependentUpon>
     </Compile>
+    <Compile Include="UI\Settings\IndexSettingsPage.Stats.vb">
+      <DependentUpon>IndexSettingsPage.vb</DependentUpon>
+    </Compile>
     <Compile Include="UI\Settings\IndexSettingsPage.Designer.vb">
       <DependentUpon>IndexSettingsPage.vb</DependentUpon>
       <SubType>UserControl</SubType>

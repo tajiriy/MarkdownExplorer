@@ -114,6 +114,9 @@ Namespace Index
         Private ReadOnly _runningRescans As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
         ' スキャンが失敗した日時（方針の期限で回し直さない間）
         Private ReadOnly _failedAt As New Dictionary(Of String, DateTime)(StringComparer.OrdinalIgnoreCase)
+
+        ''' <summary>最後のスキャンで飛ばしたフォルダの数（ルートのパス → 数。統計に出す。この起動でスキャンしたルートだけ。M3-43）。</summary>
+        Private ReadOnly _skippedFolders As New Dictionary(Of String, Integer)(StringComparer.OrdinalIgnoreCase)
         ' スナップショットに書くルートの情報・ルートの番号・設定のハッシュ
         Private ReadOnly _snapshotRoots As New Dictionary(Of String, SnapshotRoot)(StringComparer.OrdinalIgnoreCase)
         Private ReadOnly _rootIds As New Dictionary(Of String, UShort)(StringComparer.OrdinalIgnoreCase)
@@ -346,6 +349,43 @@ Namespace Index
             For Each item As Tuple(Of IndexRoot, String, SnapshotRoot, Boolean, Boolean) In roots
                 Dim scanned As Boolean = item.Item3 IsNot Nothing AndAlso Not String.IsNullOrEmpty(item.Item3.ConfigHash)
                 result(item.Item2) = New RootSummary(item.Item2, monitor.StateOf(item.Item1), If(item.Item3 Is Nothing, 0, item.Item3.EntryCount), scanned, item.Item4, item.Item5)
+            Next
+            Return result
+        End Function
+
+        ''' <summary>
+        ''' ルートごとの統計（設定ウィンドウの索引のページの「統計」。02 §2.6。M3-43）: フォルダ・ファイルの数、最終スキャン、所要時間、飛ばしたフォルダの数、状態。
+        ''' ルートの並びは設定のまま。数は索引の読み取りのロックの中で全項目をなめて数えるので、UI スレッドからは呼ばない。起動の途中は空。
+        ''' </summary>
+        Public Function GetRootStatistics() As List(Of RootStatistics)
+            Dim result As New List(Of RootStatistics)()
+            Dim summaries As Dictionary(Of String, RootSummary) = GetRootSummaries()
+            Dim store As IndexStore
+            Dim roots As New List(Of Tuple(Of String, UShort?, SnapshotRoot, Integer?, Boolean))()
+            SyncLock _gate
+                If _layout Is Nothing Then Return result
+                ' ルートの番号と索引の置き場所の組をそろえる（作り直しの途中で、新しい番号と古い置き場所を突き合わせないように）
+                store = Me.Store
+                For Each root As IndexRoot In _roots
+                    Dim key As String = _layout.PathOf(root)
+                    Dim rootId As UShort
+                    Dim id As UShort? = If(_rootIds.TryGetValue(key, rootId), rootId, CType(Nothing, UShort?))
+                    Dim snapshot As SnapshotRoot = Nothing
+                    _snapshotRoots.TryGetValue(key, snapshot)
+                    Dim skipped As Integer
+                    roots.Add(Tuple.Create(key, id, snapshot, If(_skippedFolders.TryGetValue(key, skipped), skipped, CType(Nothing, Integer?)), root.Watch))
+                Next
+            End SyncLock
+            Dim counts As Dictionary(Of UShort, Integer()) = If(store Is Nothing, New Dictionary(Of UShort, Integer())(), store.Read(Function(index) IndexStatistics.CountByRoot(index)))
+            For Each item As Tuple(Of String, UShort?, SnapshotRoot, Integer?, Boolean) In roots
+                Dim pair As Integer() = Nothing
+                If Not item.Item2.HasValue OrElse Not counts.TryGetValue(item.Item2.Value, pair) Then pair = New Integer(1) {}
+                Dim snapshot As SnapshotRoot = item.Item3
+                Dim scanned As Boolean = snapshot IsNot Nothing AndAlso snapshot.LastScanUtc > DateTime.MinValue
+                Dim summary As RootSummary = Nothing
+                summaries.TryGetValue(item.Item1, summary)
+                result.Add(New RootStatistics(item.Item1, pair(0), pair(1), If(scanned, snapshot.LastScanUtc, CType(Nothing, DateTime?)),
+                                              If(scanned, snapshot.ScanDuration, CType(Nothing, TimeSpan?)), item.Item4, summary, item.Item5))
             Next
             Return result
         End Function
@@ -822,6 +862,8 @@ Namespace Index
                         Dim before As SnapshotRoot = state.Previous
                         _snapshotRoots(key) = New SnapshotRoot(state.RootId, key, String.Empty, If(before Is Nothing, DateTime.MinValue, before.LastScanUtc),
                                                                If(before Is Nothing, TimeSpan.Zero, before.ScanDuration), If(before Is Nothing, 0, before.EntryCount))
+                        ' 設定が変わった・足したルートの飛ばした数は、次にスキャンするまで出さない（統計。M3-43）
+                        _skippedFolders.Remove(key)
                     End If
                 Next
                 For Each key As String In _rootIds.Keys.ToList()
@@ -831,6 +873,7 @@ Namespace Index
                     _snapshotRoots.Remove(key)
                     _failedAt.Remove(key)
                     _deferred.Remove(key)
+                    _skippedFolders.Remove(key)
                 Next
                 ' 「次の起動時」なら、設定が変わった・新しいルートを、この起動の間はスキャンしない（方針の期限・接続に戻ったときも）。「今すぐ」なら外す
                 For Each state As RootState In changes.Roots.Where(Function(item) item.Change <> RootChangeKind.Unchanged)
@@ -1164,6 +1207,7 @@ Namespace Index
                 _failedAt.Remove(key)
                 ' 外したルートの結果は書かない。書く設定のハッシュは、スキャンを始めたときのもの
                 If Not _rootIds.ContainsKey(key) Then Return
+                _skippedFolders(key) = scan.SkippedFolders
                 Dim hash As String = Nothing
                 If Not startHashes.TryGetValue(key, hash) Then hash = String.Empty
                 _snapshotRoots(key) = New SnapshotRoot(rootId, key, hash, _scheduler.LastScan(root).Value, scan.Duration, count)

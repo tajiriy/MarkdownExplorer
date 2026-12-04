@@ -1018,6 +1018,49 @@ Public Class IndexServiceTests
     End Sub
 
     ''' <summary>
+    ''' ルートごとの統計（設定ウィンドウの索引のページ。02 §2.6。M3-43）: スキャンした後は、フォルダ・ファイルの数、最終スキャン、所要時間、飛ばしたフォルダの数、
+    ''' 状態が取れる。ルートの並びは設定のまま。
+    ''' </summary>
+    <TestMethod>
+    Public Sub ReportsRootStatistics()
+        Using fixture As New Fixture()
+            Dim service As IndexService = fixture.Restart()
+            Dim statistics As List(Of RootStatistics) = service.GetRootStatistics()
+            CollectionAssert.AreEqual({"C:\data", "\\nas\share"}, statistics.Select(Function(item) item.Path).ToArray())
+            Dim data As RootStatistics = statistics(0)
+            Assert.AreEqual(1, data.FolderCount, "docs（ルート自体は数えない）")
+            Assert.AreEqual(2, data.FileCount, "a.md・b.md")
+            Assert.AreEqual(fixture.Now, data.LastScanUtc.Value)
+            Assert.IsTrue(data.ScanDuration.HasValue)
+            Assert.AreEqual(0, data.SkippedFolders.Value)
+            Assert.IsNotNull(data.Summary)
+            Assert.AreEqual("監視中", data.StateText, "監視するルート")
+            Assert.AreEqual("つながっている", statistics(1).StateText, "監視しないルート")
+            Assert.AreEqual(0, statistics(1).FolderCount)
+            Assert.AreEqual(1, statistics(1).FileCount, "c.md")
+        End Using
+    End Sub
+
+    ''' <summary>
+    ''' 入れ子のルート（M3-43）: 内側のルートの項目は内側だけで数え、内側のルートの一番上のフォルダは、どちらのフォルダとしても数えない。
+    ''' </summary>
+    <TestMethod>
+    Public Sub CountsNestedRootsSeparately()
+        Using fixture As New Fixture()
+            fixture.Tree.AddFile("C:\data\docs\sub\c.md", 4)
+            fixture.Settings.Indexing.Roots.Add(IndexRoot.Create("C:\data\docs", RootKind.Folder))
+            Dim service As IndexService = fixture.Restart()
+            Dim statistics As List(Of RootStatistics) = service.GetRootStatistics()
+            Dim outer As RootStatistics = statistics.Single(Function(item) item.Path = "C:\data")
+            Dim inner As RootStatistics = statistics.Single(Function(item) item.Path = "C:\data\docs")
+            Assert.AreEqual(0, outer.FolderCount, "docs は内側のルート")
+            Assert.AreEqual(1, outer.FileCount, "a.md")
+            Assert.AreEqual(1, inner.FolderCount, "sub（docs 自体は数えない）")
+            Assert.AreEqual(2, inner.FileCount, "b.md・sub\c.md")
+        End Using
+    End Sub
+
+    ''' <summary>
     ''' ひらがなとカタカナの同一視の切り替え（設定ウィンドウの検索のページ。M3-35）: 動いている索引の検索用の名前を作り直し、検索にすぐ効く。同じ値なら何もしない。
     ''' </summary>
     <TestMethod>

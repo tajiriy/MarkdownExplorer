@@ -49,7 +49,7 @@ Public Class IndexSettingsPage
 
     Public Sub New()
         InitializeComponent()
-        For Each column As ColumnHeader In RootList.Columns.Cast(Of ColumnHeader)().Concat(RuleList.Columns.Cast(Of ColumnHeader)())
+        For Each column As ColumnHeader In RootList.Columns.Cast(Of ColumnHeader)().Concat(RuleList.Columns.Cast(Of ColumnHeader)()).Concat(StatsList.Columns.Cast(Of ColumnHeader)())
             _logicalColumnWidths(column) = column.Width
         Next
         RuleKindComboBox.SelectedIndex = 0
