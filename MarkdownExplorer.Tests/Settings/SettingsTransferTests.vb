@@ -43,6 +43,7 @@ Public Class SettingsTransferTests
         current.QuickAccess.ExcludedLocations = New List(Of String) From {"D:\private"}
         current.Explorer.LastFolder = "D:\last"
         current.Search.LastMode = SearchMode.Files
+        current.Search.LastScope = SearchScope.Subtree
         current.Indexing.SetupCompleted = True
         current.Indexing.Roots.Add(IndexRoot.Create("D:\docs", RootKind.Folder))
 
@@ -52,6 +53,7 @@ Public Class SettingsTransferTests
         imported.Search.ResultLimit = 5000
         imported.Search.FuzzySearch = False
         imported.Search.StartupMode = SearchMode.Markdown
+        imported.Search.LastScope = SearchScope.Children
         imported.QuickAccess.FrequentCount = 30
         imported.QuickAccess.ExcludedLocations = New List(Of String) From {"E:\secret"}
         imported.Preview.DisplayLimitKilobytes = 2048
@@ -83,6 +85,7 @@ Public Class SettingsTransferTests
         CollectionAssert.AreEqual({"D:\private"}, merged.QuickAccess.ExcludedLocations)
         Assert.AreEqual("D:\last", merged.Explorer.LastFolder)
         Assert.AreEqual(SearchMode.Files, merged.Search.LastMode)
+        Assert.AreEqual(SearchScope.Subtree, merged.Search.LastScope, "前回の範囲はページに出ないので今のまま")
         Assert.IsTrue(merged.Indexing.SetupCompleted)
         ' 知らない項目: 今の設定のものは残し、ファイルのものは取り込まない
         Assert.IsTrue(merged.Unknown.ContainsKey("Future"))

@@ -271,7 +271,7 @@ Partial Class ExplorerForm
         'ScopeComboBox
         '
         Me.ScopeComboBox.DropDownStyle = System.Windows.Forms.ComboBoxStyle.DropDownList
-        Me.ScopeComboBox.Items.AddRange(New Object() {"全体", "このフォルダ以下"})
+        Me.ScopeComboBox.Items.AddRange(New Object() {"全体", "このフォルダ以下", "このフォルダ直下"})
         Me.ScopeComboBox.Name = "ScopeComboBox"
         Me.ScopeComboBox.Size = New System.Drawing.Size(121, 28)
         Me.ScopeComboBox.ToolTipText = "検索の範囲"

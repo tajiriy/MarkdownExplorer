@@ -182,6 +182,7 @@ Partial Public Class ExplorerForm
         Dim target As New FullTextTarget(AppServices.Settings.General.MarkdownExtensions.ToArray(), service.GetFullTextRootIds())
         Dim request As New FullTextSearchRequest(query) With {
             .Scope = scope,
+            .ScopeChildrenOnly = SelectedScope = SearchScope.Children,
             .Limit = AppServices.Settings.Search.ResultLimit,
             .SortColumn = _resultSortColumn,
             .SortDescending = _resultSortDescending,

@@ -3,6 +3,7 @@ Imports MarkdownExplorer.Core.FileSystem
 Imports MarkdownExplorer.Core.Index
 Imports MarkdownExplorer.Core.Logging
 Imports MarkdownExplorer.Core.QuickAccess
+Imports MarkdownExplorer.Core.Search
 Imports MarkdownExplorer.Core.Settings
 Imports MarkdownExplorer.Platform
 
@@ -115,8 +116,8 @@ Public Class ExplorerForm
     End Sub
 
     Private Sub ExplorerForm_Load(sender As Object, e As EventArgs) Handles MyBase.Load
-        ' 検索の範囲は「全体」から始める（03 §1.1 の (2)）
-        ScopeComboBox.SelectedIndex = 0
+        ' 検索の範囲は、最後に選んだ範囲から始める（02 §3.3、M4-03）
+        SetScopeWithoutRemembering(AppServices.Settings.Search.LastScope)
         ShellIcons.AttachSmallImageList(ItemList)
         _fileIconLoader = New PerFileIconLoader(AddressOf FileIconLoaded)
         UpdateSortArrow()
@@ -480,7 +481,7 @@ Public Class ExplorerForm
             If Not refresh Then NoteNavigation(path, usage)
             If keepResults Then
                 ' 一覧は検索結果のまま。範囲が「このフォルダ以下」の検索結果なら、下のフォルダが替わったので検索し直す（07 §1 #83）
-                If Not samePath AndAlso ScopeComboBox.SelectedIndex = 1 AndAlso Not _showingCandidates AndAlso _shownQuery IsNot Nothing Then RunSearch()
+                If Not samePath AndAlso SelectedScope <> SearchScope.All AndAlso Not _showingCandidates AndAlso _shownQuery IsNot Nothing Then RunSearch()
             ElseIf restoreView IsNot Nothing Then
                 ' 履歴の検索結果・候補の表示へ戻った。そのときの行をそのまま出し直す
                 RestoreSearchView(restoreView)

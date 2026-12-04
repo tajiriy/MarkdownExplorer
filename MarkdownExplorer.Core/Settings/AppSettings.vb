@@ -533,6 +533,29 @@ Namespace Settings
         Private Property LastModeName As String
 
         ''' <summary>
+        ''' 最後に選んだ検索の範囲（02 §3.3 の「前回の範囲」。M4-03）。新しいエクスプローラウィンドウ・タブはこの範囲から始める。設定のページには出さない
+        ''' （設定のインポートでは今の値を残す）。設定ファイルには名前で書き、知らない名前は「全体」として扱う（名前はそのまま書き戻す）。
+        ''' </summary>
+        <JsonIgnore>
+        Public Property LastScope As Search.SearchScope
+            Get
+                If String.IsNullOrWhiteSpace(LastScopeName) Then Return Search.SearchScope.All
+                For Each candidate As String In [Enum].GetNames(GetType(Search.SearchScope))
+                    If String.Equals(candidate, LastScopeName.Trim(), StringComparison.OrdinalIgnoreCase) Then
+                        Return DirectCast([Enum].Parse(GetType(Search.SearchScope), candidate), Search.SearchScope)
+                    End If
+                Next
+                Return Search.SearchScope.All
+            End Get
+            Set(value As Search.SearchScope)
+                LastScopeName = value.ToString()
+            End Set
+        End Property
+
+        <JsonProperty("LastScope", NullValueHandling:=NullValueHandling.Ignore)>
+        Private Property LastScopeName As String
+
+        ''' <summary>
         ''' 起動時のモード（02 §3.2 の「前回のモード」か「固定のモード」。M3-35）。Nothing なら前回のモード（<see cref="LastMode"/>）。設定ファイルには名前で書き
         ''' （前回のモードなら項目を書かない）、知らない名前（新しい版で足したモードなど）は前回のモードとして扱う（名前はそのまま書き戻す）。
         ''' </summary>

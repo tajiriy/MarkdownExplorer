@@ -31,7 +31,7 @@
         Public Shared ReadOnly Explorer As IReadOnlyList(Of ShortcutEntry) = New List(Of ShortcutEntry) From {
             New ShortcutEntry("Ctrl+F／Ctrl+E／F3", "検索ボックスへ移動"),
             New ShortcutEntry("Ctrl+1〜Ctrl+5", "検索モード（すべて／フォルダ／ファイル／Markdown／本文）"),
-            New ShortcutEntry("Ctrl+Shift+F", "検索範囲の切替（全体 ⇔ このフォルダ以下）"),
+            New ShortcutEntry("Ctrl+Shift+F", "検索範囲の切替（全体 → このフォルダ以下 → このフォルダ直下）"),
             New ShortcutEntry("↑／↓（検索ボックス内）", "一覧の選択を移動（空の検索ボックスの ↓ で候補表示）"),
             New ShortcutEntry("Enter（検索ボックス内）", "選択中の項目を開く"),
             New ShortcutEntry("Tab（検索ボックス内）", "一覧へフォーカスを移す"),

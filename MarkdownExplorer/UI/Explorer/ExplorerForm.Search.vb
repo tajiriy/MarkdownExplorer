@@ -236,12 +236,35 @@ Partial Public Class ExplorerForm
     End Property
 
     ''' <summary>
-    ''' 検索の範囲（全体／このフォルダ以下。02 §3.3、M1-88）を切り替えた。検索結果を出していれば、待たずに検索し直す（候補表示は範囲によらない）。
-    ''' 範囲はウィンドウごとに持ち、ウィンドウを開いたときは「全体」から始める。
+    ''' 検索の範囲（全体／このフォルダ以下／このフォルダ直下。02 §3.3、M1-88・M4-03）を切り替えた。検索結果を出していれば、待たずに検索し直す
+    ''' （候補表示は範囲によらない）。利用者が選んだ範囲は、前回の範囲として設定に覚える（新しいウィンドウはその範囲から始める。履歴から戻したときは覚えない）。
     ''' </summary>
     Private Sub ScopeComboBox_SelectedIndexChanged(sender As Object, e As EventArgs) Handles ScopeComboBox.SelectedIndexChanged
+        If Not _settingScope AndAlso ScopeComboBox.SelectedIndex >= 0 Then AppServices.Settings.Search.LastScope = CType(ScopeComboBox.SelectedIndex, SearchScope)
         RerunSearchAfterConditionChanged()
     End Sub
+
+    ''' <summary>範囲の選択を、覚えずに替える（ウィンドウを開いたとき・履歴から戻したとき）。</summary>
+    Private Sub SetScopeWithoutRemembering(scope As SearchScope)
+        Dim index As Integer = CInt(scope)
+        If index < 0 OrElse index >= ScopeComboBox.Items.Count Then index = 0
+        _settingScope = True
+        Try
+            ScopeComboBox.SelectedIndex = index
+        Finally
+            _settingScope = False
+        End Try
+    End Sub
+
+    ''' <summary>範囲の選択を、覚えずに替えている間 True。</summary>
+    Private _settingScope As Boolean
+
+    ''' <summary>今の範囲の選択（02 §3.3）。</summary>
+    Private ReadOnly Property SelectedScope As SearchScope
+        Get
+            Return If(ScopeComboBox.SelectedIndex < 0, SearchScope.All, CType(ScopeComboBox.SelectedIndex, SearchScope))
+        End Get
+    End Property
 
     ''' <summary>
     ''' 検索の条件（範囲・正規表現・フルパス照合）を変えた。Enter で待っていた項目は開かず、検索結果を出していれば待たずに検索し直す（候補表示・空の入力では
@@ -259,11 +282,11 @@ Partial Public Class ExplorerForm
     End Sub
 
     ''' <summary>
-    ''' 範囲が「このフォルダ以下」なら、表示中のフォルダ（検索結果を出す前に表示していたフォルダ）。「全体」なら Nothing。
+    ''' 範囲が「このフォルダ以下」「このフォルダ直下」なら、表示中のフォルダ（検索結果を出す前に表示していたフォルダ）。「全体」なら Nothing。
     ''' 表示中のフォルダが空なのは、ウィンドウを開いて最初のフォルダを読み終えるまでの間だけ（親のない表示〔PC など〕は持たない）。その間は全体を探す。
     ''' </summary>
     Private Function SearchScopePath() As String
-        If ScopeComboBox.SelectedIndex <> 1 OrElse String.IsNullOrEmpty(CurrentFolder) Then Return Nothing
+        If SelectedScope = SearchScope.All OrElse String.IsNullOrEmpty(CurrentFolder) Then Return Nothing
         Return CurrentFolder
     End Function
 
@@ -462,7 +485,8 @@ Partial Public Class ExplorerForm
         Dim options As New SearchOptions With {.Mode = _searchMode, .MarkdownExtensions = AppServices.Settings.General.MarkdownExtensions.ToArray(),
                                                .QuickAccess = Volatile.Read(_quickAccessSnapshot),
                                                .SortColumn = _resultSortColumn, .SortDescending = _resultSortDescending,
-                                               .ScopePath = SearchScopePath(), .Fuzzy = AppServices.Settings.Search.FuzzySearch, .FullPath = FullPathMode,
+                                               .ScopePath = SearchScopePath(), .ScopeChildrenOnly = SelectedScope = SearchScope.Children,
+                                               .Fuzzy = AppServices.Settings.Search.FuzzySearch, .FullPath = FullPathMode,
                                                .Limit = AppServices.Settings.Search.ResultLimit}
         ' 次の検索のために、写しを新しくしておく（変わっていなければ、作り直さずに今の写しが返る）
         RefreshQuickAccessSnapshot()
@@ -969,7 +993,7 @@ Partial Public Class ExplorerForm
         End Try
         ShowSearchMode(view.Mode)
         ' 範囲を先に戻す（検索結果を出す前なので、切り替えても検索し直さない）
-        If view.ScopeIndex >= 0 AndAlso view.ScopeIndex < ScopeComboBox.Items.Count Then ScopeComboBox.SelectedIndex = view.ScopeIndex
+        If view.ScopeIndex >= 0 AndAlso view.ScopeIndex < ScopeComboBox.Items.Count Then SetScopeWithoutRemembering(CType(view.ScopeIndex, SearchScope))
         _resultSortColumn = view.SortColumn
         _resultSortDescending = view.SortDescending
         If view.Rows Is Nothing OrElse (view.Candidates AndAlso view.Rows.Any(Function(row) row.Status = SearchRowStatus.NotIndexed)) Then

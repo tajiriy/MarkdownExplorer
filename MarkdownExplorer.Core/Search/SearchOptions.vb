@@ -3,6 +3,19 @@
 Namespace Search
 
     ''' <summary>
+    ''' 検索の範囲（02 §3.3）。数はエクスプローラウィンドウの範囲の選択肢の順（全体・このフォルダ以下・このフォルダ直下。M4-03）。
+    ''' 設定（前回の範囲）には名前で書く。
+    ''' </summary>
+    Public Enum SearchScope
+        ''' <summary>全体（全ルート）。</summary>
+        All = 0
+        ''' <summary>このフォルダ以下（表示中のフォルダの配下）。</summary>
+        Subtree = 1
+        ''' <summary>このフォルダ直下（表示中のフォルダの直下の項目だけ。M4-02）。</summary>
+        Children = 2
+    End Enum
+
+    ''' <summary>
     ''' 検索のモード（02 §3.2、M1-70）。<see cref="Body"/>（Markdown の本文の全文検索。M3-08）は名前索引ではなく本文索引で探す（名前検索には渡さない）。
     ''' </summary>
     Public Enum SearchMode

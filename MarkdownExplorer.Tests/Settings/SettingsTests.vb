@@ -328,6 +328,22 @@ Public Class SettingsTests
         Assert.AreEqual(Core.Search.SearchMode.All, SettingsSerializer.Deserialize("{ ""Search"": { ""LastMode"": ""2"" } }").Search.LastMode, "数は名前として扱わない")
     End Sub
 
+    ''' <summary>最後に選んだ検索の範囲（M4-03）。既定は「全体」。名前で書いて読み戻す。知らない名前は「全体」として扱い、名前はそのまま書き戻す。</summary>
+    <TestMethod>
+    Public Sub LastSearchScopeRoundTripsAndToleratesUnknownNames()
+        Dim settings As New AppSettings()
+        Assert.AreEqual(Core.Search.SearchScope.All, settings.Search.LastScope)
+        settings.Search.LastScope = Core.Search.SearchScope.Children
+        Dim json As String = SettingsSerializer.Serialize(settings)
+        StringAssert.Contains(json, """LastScope"": ""Children""")
+        Assert.AreEqual(Core.Search.SearchScope.Children, SettingsSerializer.Deserialize(json).Search.LastScope)
+        Assert.AreEqual(Core.Search.SearchScope.Subtree, SettingsSerializer.Deserialize("{ ""Search"": { ""LastScope"": ""subtree"" } }").Search.LastScope, "大文字小文字は区別しない")
+        Dim unknown As AppSettings = SettingsSerializer.Deserialize("{ ""Search"": { ""LastScope"": ""Drive"" } }")
+        Assert.AreEqual(Core.Search.SearchScope.All, unknown.Search.LastScope)
+        StringAssert.Contains(SettingsSerializer.Serialize(unknown), """LastScope"": ""Drive""", "知らない名前は書き戻す")
+        Assert.AreEqual(Core.Search.SearchScope.All, SettingsSerializer.Deserialize("{ ""Search"": { ""LastScope"": ""2"" } }").Search.LastScope, "数は名前として扱わない")
+    End Sub
+
     ''' <summary>サイドバーの「よく使う」の種類（M1-96）。既定は「すべて」。名前で書いて読み戻す。知らない名前は「すべて」として扱い、名前はそのまま書き戻す。</summary>
     <TestMethod>
     Public Sub FrequentKindRoundTripsAndToleratesUnknownNames()

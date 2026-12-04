@@ -114,7 +114,7 @@ Namespace Settings
         ''' 索引のルート・除外ルールも今のまま。今のまま残すもの:
         ''' - 端末ごとの値: 起動時のフォルダ、外部エディタ・ターミナル、起動のときに確かめない exe、独自 CSS のパス、記録しない場所、ウィンドウの位置・大きさ・分割・
         '''   列の幅・倍率・パネルの表示、前回のフォルダ
-        ''' - ページに出ない値: 隠しファイルの表示、よく使うの表示の切り替え、前回の検索モード、初回セットアップを終えたか、知らない項目
+        ''' - ページに出ない値: 隠しファイルの表示、よく使うの表示の切り替え、前回の検索モード、前回の検索範囲、初回セットアップを終えたか、知らない項目
         ''' </summary>
         Public Shared Function Merge(current As AppSettings, imported As AppSettings, includeIndexing As Boolean) As AppSettings
             If current Is Nothing Then Throw New ArgumentNullException(NameOf(current))
@@ -125,7 +125,7 @@ Namespace Settings
             merged.General.MarkdownExtensions = source.General.MarkdownExtensions
             merged.General.LogLevel = source.General.LogLevel
             merged.General.ReuseViewerWindow = source.General.ReuseViewerWindow
-            ' 検索（前回のモードはページに出ない）
+            ' 検索（前回のモード・範囲はページに出ない）
             merged.Search.StartupMode = source.Search.StartupMode
             merged.Search.ResultLimit = source.Search.ResultLimit
             merged.Search.FuzzySearch = source.Search.FuzzySearch
