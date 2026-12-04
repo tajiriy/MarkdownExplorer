@@ -247,6 +247,13 @@
       <DependentUpon>ViewerSettingsPage.vb</DependentUpon>
       <SubType>UserControl</SubType>
     </Compile>
+    <Compile Include="UI\Settings\ShortcutsSettingsPage.vb">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Include="UI\Settings\ShortcutsSettingsPage.Designer.vb">
+      <DependentUpon>ShortcutsSettingsPage.vb</DependentUpon>
+      <SubType>UserControl</SubType>
+    </Compile>
     <Compile Include="UI\Settings\SetupForm.vb">
       <SubType>Form</SubType>
     </Compile>
@@ -318,6 +325,9 @@
     </EmbeddedResource>
     <EmbeddedResource Include="UI\Settings\ViewerSettingsPage.resx">
       <DependentUpon>ViewerSettingsPage.vb</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="UI\Settings\ShortcutsSettingsPage.resx">
+      <DependentUpon>ShortcutsSettingsPage.vb</DependentUpon>
     </EmbeddedResource>
     <EmbeddedResource Include="UI\Settings\SetupForm.resx">
       <DependentUpon>SetupForm.vb</DependentUpon>

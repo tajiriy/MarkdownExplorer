@@ -1,0 +1,86 @@
+﻿Namespace Settings
+
+    ''' <summary>キーボードショートカットの一覧の 1 行（キーと動作）。</summary>
+    Public NotInheritable Class ShortcutEntry
+
+        Public Sub New(keys As String, action As String)
+            If String.IsNullOrWhiteSpace(keys) Then Throw New ArgumentException("キーが空です。", NameOf(keys))
+            If String.IsNullOrWhiteSpace(action) Then Throw New ArgumentException("動作が空です。", NameOf(action))
+            Me.Keys = keys
+            Me.Action = action
+        End Sub
+
+        ''' <summary>キー（「Ctrl+F／Ctrl+E／F3」のように、同じ動作のキーは「／」で並べる）。</summary>
+        Public ReadOnly Property Keys As String
+
+        ''' <summary>動作。</summary>
+        Public ReadOnly Property Action As String
+
+    End Class
+
+    ''' <summary>
+    ''' 設定ウィンドウのショートカットのページに出す一覧（03 §5.1・§5.2。M3-42）。v1.0 ではキーを変えられないので、表示するだけ（02 §10）。
+    ''' 動作の文は、03 の表の文を画面に収まるよう要約したもの。キーを足したり変えたりしたら、03 §5 とこの一覧の両方を直す。
+    ''' </summary>
+    Public NotInheritable Class ShortcutCatalog
+
+        Private Sub New()
+        End Sub
+
+        ''' <summary>エクスプローラウィンドウ（03 §5.1）。</summary>
+        Public Shared ReadOnly Explorer As IReadOnlyList(Of ShortcutEntry) = New List(Of ShortcutEntry) From {
+            New ShortcutEntry("Ctrl+F／Ctrl+E／F3", "検索ボックスへ移動"),
+            New ShortcutEntry("Ctrl+1〜Ctrl+5", "検索モード（すべて／フォルダ／ファイル／Markdown／本文）"),
+            New ShortcutEntry("Ctrl+Shift+F", "検索範囲の切替（全体 ⇔ このフォルダ以下）"),
+            New ShortcutEntry("↑／↓（検索ボックス内）", "一覧の選択を移動"),
+            New ShortcutEntry("Enter（検索ボックス内）", "選択中の項目を開く"),
+            New ShortcutEntry("Tab（検索ボックス内）", "一覧へフォーカスを移す"),
+            New ShortcutEntry("Esc", "検索クエリを消去 → もう一度でフォルダ表示へ戻る"),
+            New ShortcutEntry("Alt+D／Ctrl+L／F4", "アドレスバーを編集"),
+            New ShortcutEntry("Alt+←／Backspace", "戻る（Backspace は一覧にフォーカスがあるとき）"),
+            New ShortcutEntry("Alt+→", "進む"),
+            New ShortcutEntry("Alt+↑", "上のフォルダへ"),
+            New ShortcutEntry("Enter", "開く"),
+            New ShortcutEntry("Ctrl+Enter", "場所を開く（検索結果・候補）／新しいウィンドウ・新しいビューワで開く（フォルダ表示）"),
+            New ShortcutEntry("Shift+Enter", "標準エクスプローラで開く"),
+            New ShortcutEntry("Alt+Enter", "プロパティ"),
+            New ShortcutEntry("F2", "名前の変更"),
+            New ShortcutEntry("Delete／Ctrl+D", "ごみ箱へ移動"),
+            New ShortcutEntry("Shift+Delete", "完全に削除"),
+            New ShortcutEntry("Ctrl+C／Ctrl+X／Ctrl+V", "コピー／切り取り／貼り付け"),
+            New ShortcutEntry("Ctrl+A", "すべて選択"),
+            New ShortcutEntry("Ctrl+Shift+C", "パスのコピー"),
+            New ShortcutEntry("Ctrl+Shift+N", "新しいフォルダ"),
+            New ShortcutEntry("Ctrl+Shift+P", "ピン留め／解除"),
+            New ShortcutEntry("Ctrl+Shift+E", "外部エディタで開く"),
+            New ShortcutEntry("Ctrl+Shift+T", "ターミナルで開く"),
+            New ShortcutEntry("Ctrl+H", "隠しファイルの表示切替"),
+            New ShortcutEntry("Alt+P", "プレビューペインの表示切替"),
+            New ShortcutEntry("Ctrl++／Ctrl+-／Ctrl+0", "プレビューの拡大／縮小／100% に戻す（プレビューにフォーカスがあるとき）"),
+            New ShortcutEntry("F5", "再読み込み（このフォルダの索引も補正）"),
+            New ShortcutEntry("Ctrl+N", "新しいウィンドウ"),
+            New ShortcutEntry("Ctrl+W", "ウィンドウを閉じる"),
+            New ShortcutEntry("Ctrl+,", "設定"),
+            New ShortcutEntry("Shift+F10／アプリケーションキー", "右クリックメニュー")}
+
+        ''' <summary>ビューワウィンドウ（03 §5.2）。</summary>
+        Public Shared ReadOnly Viewer As IReadOnlyList(Of ShortcutEntry) = New List(Of ShortcutEntry) From {
+            New ShortcutEntry("Alt+←／Alt+→", "戻る／進む（リンク遷移の履歴）"),
+            New ShortcutEntry("Ctrl+P", "Markdown クイックオープン"),
+            New ShortcutEntry("Ctrl+F", "ページ内検索"),
+            New ShortcutEntry("F3／Shift+F3", "次／前の一致（ページ内検索、本文検索から開いたとき）"),
+            New ShortcutEntry("Ctrl+Shift+E", "外部エディタで開く（表示中の位置の行）"),
+            New ShortcutEntry("Ctrl+Shift+O", "ファイルの場所をエクスプローラウィンドウで開く"),
+            New ShortcutEntry("Ctrl+Shift+C", "ファイルパスのコピー"),
+            New ShortcutEntry("Ctrl+B", "ファイルパネルの表示切替"),
+            New ShortcutEntry("Ctrl+Shift+B", "目次パネルの表示切替"),
+            New ShortcutEntry("F11", "集中モード"),
+            New ShortcutEntry("Ctrl++／Ctrl+-／Ctrl+0", "拡大／縮小／100% に戻す"),
+            New ShortcutEntry("F5", "再読み込み"),
+            New ShortcutEntry("Esc", "検索バー → 本文検索の強調 → 集中モードの順に閉じる。クイックオープンを閉じる"),
+            New ShortcutEntry("Ctrl+W", "ウィンドウを閉じる"),
+            New ShortcutEntry("Ctrl+,", "設定")}
+
+    End Class
+
+End Namespace

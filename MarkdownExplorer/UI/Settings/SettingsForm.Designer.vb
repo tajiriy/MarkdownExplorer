@@ -33,6 +33,7 @@ Partial Class SettingsForm
         Me.ViewerPage = New MarkdownExplorer.ViewerSettingsPage()
         Me.ExternalAppsPage = New MarkdownExplorer.ExternalAppsSettingsPage()
         Me.GeneralPage = New MarkdownExplorer.GeneralSettingsPage()
+        Me.ShortcutsPage = New MarkdownExplorer.ShortcutsSettingsPage()
         Me.ReadOnlyLabel = New System.Windows.Forms.Label()
         Me.PageTitleLabel = New System.Windows.Forms.Label()
         Me.ButtonPanel = New System.Windows.Forms.FlowLayoutPanel()
@@ -80,6 +81,7 @@ Partial Class SettingsForm
         Me.PageHost.Controls.Add(Me.ViewerPage)
         Me.PageHost.Controls.Add(Me.ExternalAppsPage)
         Me.PageHost.Controls.Add(Me.GeneralPage)
+        Me.PageHost.Controls.Add(Me.ShortcutsPage)
         Me.PageHost.Dock = System.Windows.Forms.DockStyle.Fill
         Me.PageHost.Location = New System.Drawing.Point(12, 76)
         Me.PageHost.Name = "PageHost"
@@ -156,6 +158,15 @@ Partial Class SettingsForm
         Me.GeneralPage.Size = New System.Drawing.Size(606, 439)
         Me.GeneralPage.TabIndex = 7
         Me.GeneralPage.Visible = False
+        '
+        'ShortcutsPage
+        '
+        Me.ShortcutsPage.Dock = System.Windows.Forms.DockStyle.Fill
+        Me.ShortcutsPage.Location = New System.Drawing.Point(0, 0)
+        Me.ShortcutsPage.Name = "ShortcutsPage"
+        Me.ShortcutsPage.Size = New System.Drawing.Size(606, 439)
+        Me.ShortcutsPage.TabIndex = 8
+        Me.ShortcutsPage.Visible = False
         '
         'ReadOnlyLabel
         '
@@ -256,6 +267,7 @@ Partial Class SettingsForm
     Friend WithEvents ViewerPage As MarkdownExplorer.ViewerSettingsPage
     Friend WithEvents ExternalAppsPage As MarkdownExplorer.ExternalAppsSettingsPage
     Friend WithEvents GeneralPage As MarkdownExplorer.GeneralSettingsPage
+    Friend WithEvents ShortcutsPage As MarkdownExplorer.ShortcutsSettingsPage
     Friend WithEvents ReadOnlyLabel As System.Windows.Forms.Label
     Friend WithEvents PageTitleLabel As System.Windows.Forms.Label
     Friend WithEvents ButtonPanel As System.Windows.Forms.FlowLayoutPanel
