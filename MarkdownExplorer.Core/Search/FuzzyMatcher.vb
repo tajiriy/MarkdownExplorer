@@ -43,11 +43,44 @@ Namespace Search
         Public Function Match(normalized As Char(), normalizedStart As Integer, normalizedLength As Integer,
                               display As Char(), displayStart As Integer, displayLength As Integer, ByRef score As Integer) As Boolean
             score = 0
+            Dim first As Integer
+            Dim last As Integer
+            If Not FindWindow(normalized, normalizedStart, normalizedLength, first, last) Then Return False
+            Dim useDisplay As Boolean = display IsNot Nothing AndAlso displayLength = normalizedLength
+            score = Calculate(normalized, normalizedStart, display, displayStart, useDisplay, first, last)
+            Return True
+        End Function
+
+        ''' <summary>
+        ''' 一致した文字の位置（normalizedStart からの数。スコアを付けるときと同じく、一致の区間を前から見て語の文字に当てたもの。一覧で強調する。M3-31）。
+        ''' 一致しなければ Nothing。
+        ''' </summary>
+        Public Function Positions(normalized As Char(), normalizedStart As Integer, normalizedLength As Integer) As Integer()
+            Dim first As Integer
+            Dim last As Integer
+            If Not FindWindow(normalized, normalizedStart, normalizedLength, first, last) Then Return Nothing
+            Dim result As Integer() = New Integer(_pattern.Length - 1) {}
+            Dim p As Integer = 0
+            For i As Integer = first To last
+                If p < _pattern.Length AndAlso normalized(normalizedStart + i) = _pattern(p) Then
+                    result(p) = i
+                    p += 1
+                End If
+            Next
+            Return result
+        End Function
+
+        ''' <summary>
+        ''' 一致の区間（名前の中の位置 first〜last）を探す。前から貪欲に語の文字を探して一致の終わりを決め、そこから後ろ向きに探して始まりを詰める（fzf の v1）。
+        ''' 語の文字が順番どおりに含まれなければ False。
+        ''' </summary>
+        Private Function FindWindow(normalized As Char(), normalizedStart As Integer, normalizedLength As Integer, ByRef first As Integer, ByRef last As Integer) As Boolean
+            first = 0
+            last = -1
             Dim m As Integer = _pattern.Length
             If m > normalizedLength Then Return False
-            ' 前から: 語の最後の文字が一致した位置の次（一致の終わり）
+            ' 前から: 語の最後の文字が一致した位置（一致の終わり）
             Dim p As Integer = 0
-            Dim last As Integer = -1
             For i As Integer = 0 To normalizedLength - 1
                 If normalized(normalizedStart + i) = _pattern(p) Then
                     p += 1
@@ -60,7 +93,6 @@ Namespace Search
             If last < 0 Then Return False
             ' 後ろから: 一致の始まりを詰める
             p = m - 1
-            Dim first As Integer = 0
             For i As Integer = last To 0 Step -1
                 If normalized(normalizedStart + i) = _pattern(p) Then
                     p -= 1
@@ -70,8 +102,6 @@ Namespace Search
                     End If
                 End If
             Next
-            Dim useDisplay As Boolean = display IsNot Nothing AndAlso displayLength = normalizedLength
-            score = Calculate(normalized, normalizedStart, display, displayStart, useDisplay, first, last)
             Return True
         End Function
 

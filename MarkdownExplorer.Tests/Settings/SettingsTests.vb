@@ -111,6 +111,16 @@ Public Class SettingsTests
         Assert.AreEqual("--cwd ""{path}""", loaded.ExternalApps.TerminalArguments)
     End Sub
 
+    ''' <summary>あいまい検索（02 §3.6。M3-31）。既定は使う。書いて読み戻せる。項目がなければ既定。</summary>
+    <TestMethod>
+    Public Sub FuzzySearchRoundTrip()
+        Assert.IsTrue(New AppSettings().Search.FuzzySearch)
+        Dim settings As New AppSettings()
+        settings.Search.FuzzySearch = False
+        Assert.IsFalse(SettingsSerializer.Deserialize(SettingsSerializer.Serialize(settings)).Search.FuzzySearch)
+        Assert.IsTrue(SettingsSerializer.Deserialize("{""Search"": {""UnifyKana"": true}}").Search.FuzzySearch, "項目がなければ既定")
+    End Sub
+
     ''' <summary>プレビューペインの表示（M2-29a）。既定は出す。書いて読み戻せる。項目がなければ既定。</summary>
     <TestMethod>
     Public Sub ShowPreviewRoundTrip()

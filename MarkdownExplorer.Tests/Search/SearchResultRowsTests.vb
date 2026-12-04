@@ -181,4 +181,67 @@ Public Class SearchResultRowsTests
         Assert.ThrowsExactly(Of InvalidOperationException)(Function() header.WithPath("C:\x"))
     End Sub
 
+    ''' <summary>
+    ''' あいまい一致の項目の強調（M3-31）: ふつうの強調に、名前に部分一致しない 3 文字以上の名前の語の、あいまい一致した文字を加える（02 §3.6 の例:
+    ''' mdexp → <b>M</b>ark<b>d</b>own<b>Exp</b>lorer）。部分一致する語は、ふつうの強調だけ。
+    ''' </summary>
+    <TestMethod>
+    Public Sub HighlightsFuzzyCharacters()
+        Dim highlighter As New MatchHighlighter(SearchQuery.Parse("mdexp"), Normalizer)
+        CollectionAssert.AreEqual({"0:1", "4:1", "8:3"}, highlighter.HighlightFuzzy("MarkdownExplorer.exe", True).
+            Select(Function(range) range.Start.ToString(Globalization.CultureInfo.InvariantCulture) & ":" & range.Length.ToString(Globalization.CultureInfo.InvariantCulture)).ToArray())
+        Dim both As New MatchHighlighter(SearchQuery.Parse("spec cmd ext:md"), Normalizer)
+        CollectionAssert.AreEqual({"0:7"}, both.HighlightFuzzy("spec.md", True).
+            Select(Function(range) range.Start.ToString(Globalization.CultureInfo.InvariantCulture) & ":" & range.Length.ToString(Globalization.CultureInfo.InvariantCulture)).ToArray(),
+            "spec は部分一致、cmd の c・m・d はあいまい一致、.md は ext:（接する範囲はつなぐ）")
+        CollectionAssert.AreEqual(Array.Empty(Of TextRange)(), New MatchHighlighter(SearchQuery.Parse("xyz"), Normalizer).HighlightFuzzy("spec.md", True).ToArray(), "一致しない")
+    End Sub
+
+    ''' <summary>
+    ''' あいまい一致の項目（並びの最後にまとまる）の上に、区切りの見出しを 1 つだけ置く（02 §3.6 の「区切り線で区別する」。M3-31）。区切りの見出しは開けない行で、
+    ''' ほかの見出しと見分けられる。あいまい一致がなければ置かない。
+    ''' </summary>
+    <TestMethod>
+    Public Sub PutsDividerAboveFuzzyRows()
+        Dim index As New NameIndex(Normalizer)
+        Dim drive As Integer = index.Add(-1, "D:\", EntryFlags.Directory, 0US, 0, 0)
+        For Each name As String In {"spec.md", "specs_command.txt", "sample_piece.txt", "s_p_e_c.txt"}
+            index.Add(drive, name, EntryFlags.None, 0US, 1, 0)
+        Next
+        Dim query As SearchQuery = SearchQuery.Parse("spec")
+        Dim result As NameSearchResult = NameSearcher.Search(index, query, New SearchOptions With {.Fuzzy = True})
+        Dim rows As List(Of SearchResultRow) = SearchResultRows.Create(index, result, query)
+        CollectionAssert.AreEqual({"spec.md", "specs_command.txt", SearchResultRow.FuzzyDividerTitle, "s_p_e_c.txt", "sample_piece.txt"}, rows.Select(Function(row) row.Name).ToArray())
+        Assert.IsTrue(rows(2).IsFuzzyDivider)
+        Assert.AreEqual(SearchRowKind.Header, rows(2).Kind)
+        Assert.AreEqual(1, rows.Where(Function(row) row.IsFuzzyDivider).Count())
+        Assert.IsFalse(SearchResultRow.Header("よく使う").IsFuzzyDivider, "ほかの見出し")
+        Assert.IsFalse(rows(0).IsFuzzyDivider)
+        Dim strictOnly As NameSearchResult = NameSearcher.Search(index, query, New SearchOptions With {.Fuzzy = False})
+        Assert.IsFalse(SearchResultRows.Create(index, strictOnly, query).Any(Function(row) row.IsFuzzyDivider), "あいまい一致がなければ置かない")
+        Dim fuzzyOnly As SearchQuery = SearchQuery.Parse("spcmd")
+        Dim onlyRows As List(Of SearchResultRow) = SearchResultRows.Create(index, NameSearcher.Search(index, fuzzyOnly, New SearchOptions With {.Fuzzy = True}), fuzzyOnly)
+        Assert.IsTrue(onlyRows(0).IsFuzzyDivider, "あいまい一致だけなら、先頭に区切り")
+    End Sub
+
+    ''' <summary>
+    ''' あいまい一致の強調は、正規化で長さが変わる名前（半角カナの濁点 2 文字が 1 文字になる）でも、元の表記の位置に戻す。別名に部分一致した語は、別名で満たした
+    ''' ので、名前のあいまい一致の文字を強調しない（M3-31）。
+    ''' </summary>
+    <TestMethod>
+    Public Sub HighlightsFuzzyCharactersInOriginalText()
+        ' ﾏ ｰ ｸ ﾀ ﾞ ｳ ﾝ → マ ー ク ダ ウ ン（ﾀﾞ の 2 文字が ダ の 1 文字）。まだう は マ・ダ・ウ にあいまい一致する
+        Dim ranges As String() = New MatchHighlighter(SearchQuery.Parse("まだう"), Normalizer).HighlightFuzzy("ﾏｰｸﾀﾞｳﾝ.md", True).
+            Select(Function(range) range.Start.ToString(Globalization.CultureInfo.InvariantCulture) & ":" & range.Length.ToString(Globalization.CultureInfo.InvariantCulture)).ToArray()
+        CollectionAssert.AreEqual({"0:1", "3:3"}, ranges, "ﾀﾞ の 2 文字と、接する ｳ をつなぐ")
+        Dim withAlias As New MatchHighlighter(SearchQuery.Parse("spcmd notes"), Normalizer)
+        CollectionAssert.AreEqual({"0:2", "3:1", "5:2"}, withAlias.HighlightFuzzy("spec.md", True).
+            Select(Function(range) range.Start.ToString(Globalization.CultureInfo.InvariantCulture) & ":" & range.Length.ToString(Globalization.CultureInfo.InvariantCulture)).ToArray(),
+            "notes は名前にあいまい一致しない")
+        Assert.AreEqual(0, withAlias.HighlightFuzzy("spec.md", True, "spcmd notes").Count, "別名に部分一致した語（spcmd・notes）は、名前で強調しない")
+        CollectionAssert.AreEqual({"0:2", "3:1", "5:2"}, withAlias.HighlightFuzzy("spec.md", True, "my notes").
+            Select(Function(range) range.Start.ToString(Globalization.CultureInfo.InvariantCulture) & ":" & range.Length.ToString(Globalization.CultureInfo.InvariantCulture)).ToArray(),
+            "別名で満たしたのは notes だけ。spcmd は名前のあいまい一致を強調する")
+    End Sub
+
 End Class

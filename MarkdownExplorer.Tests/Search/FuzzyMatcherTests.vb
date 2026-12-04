@@ -82,4 +82,31 @@ Public Class FuzzyMatcherTests
         Assert.AreEqual(CShort(0), New SearchHit(1, MatchQuality.Exact).FuzzyScore)
     End Sub
 
+    ''' <summary>
+    ''' 一致した文字の位置（M3-31。一覧で強調する）: Match と同じ区間を前から見て当てたもの。昇順で、各位置の文字は語の文字。一致しなければ Nothing。
+    ''' 名前の先頭・末尾・名前全体の一致でも同じ。
+    ''' </summary>
+    <TestMethod>
+    Public Sub PositionsFollowMatch()
+        CollectionAssert.AreEqual({0, 4, 8, 9, 10}, Positions("mdexp", "MarkdownExplorer"))
+        CollectionAssert.AreEqual({0, 1, 2}, Positions("abc", "abc"), "名前全体")
+        CollectionAssert.AreEqual({2, 4, 6}, Positions("ace", "xxabcde"), "末尾まで")
+        CollectionAssert.AreEqual({3, 5, 6}, Positions("cmd", "spec.md"))
+        Assert.IsNull(Positions("mdx", "markdown"))
+        For Each pair As String() In {New String() {"spcmd", "specs_command.txt"}, New String() {"rep", "pre-release-p.txt"}, New String() {"議録ま", "議事録まとめ"}}
+            Dim found As Integer() = Positions(pair(0), pair(1))
+            Assert.IsTrue(Score(pair(0), pair(1)).HasValue)
+            Assert.AreEqual(pair(0).Length, found.Length)
+            For i As Integer = 0 To found.Length - 1
+                Assert.AreEqual(pair(0)(i), pair(1).ToLowerInvariant()(found(i)), pair(1))
+                If i > 0 Then Assert.IsTrue(found(i) > found(i - 1), "昇順")
+            Next
+        Next
+    End Sub
+
+    Private Shared Function Positions(term As String, name As String) As Integer()
+        Dim normalized As Char() = ("##" & name.ToLowerInvariant() & "##").ToCharArray()
+        Return New FuzzyMatcher(term).Positions(normalized, 2, name.Length)
+    End Function
+
 End Class

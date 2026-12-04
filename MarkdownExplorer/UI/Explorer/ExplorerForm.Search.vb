@@ -334,7 +334,8 @@ Partial Public Class ExplorerForm
             Dim watch As Stopwatch = Stopwatch.StartNew()
             Dim query As SearchQuery = SearchQuery.Parse("s")
             Dim options As New SearchOptions With {.Mode = SearchMode.All, .MarkdownExtensions = AppServices.Settings.General.MarkdownExtensions.ToArray(),
-                                                   .QuickAccess = Volatile.Read(_quickAccessSnapshot), .SortColumn = SearchSortColumn.Relevance}
+                                                   .QuickAccess = Volatile.Read(_quickAccessSnapshot), .SortColumn = SearchSortColumn.Relevance,
+                                                   .Fuzzy = AppServices.Settings.Search.FuzzySearch}
             Dim unavailableRoots As HashSet(Of UShort) = service.GetUnavailableRootIds()
             Dim presentation As SearchPresentation
             Using runner As New NameSearchRunner(store)
@@ -416,7 +417,7 @@ Partial Public Class ExplorerForm
         Dim options As New SearchOptions With {.Mode = _searchMode, .MarkdownExtensions = AppServices.Settings.General.MarkdownExtensions.ToArray(),
                                                .QuickAccess = Volatile.Read(_quickAccessSnapshot),
                                                .SortColumn = _resultSortColumn, .SortDescending = _resultSortDescending,
-                                               .ScopePath = SearchScopePath()}
+                                               .ScopePath = SearchScopePath(), .Fuzzy = AppServices.Settings.Search.FuzzySearch}
         ' 次の検索のために、写しを新しくしておく（変わっていなければ、作り直さずに今の写しが返る）
         RefreshQuickAccessSnapshot()
         ' 未接続のルートの項目は、グレー表示する（02 §2.7、M1-90。接続の状態は検索したときのもの。変わったら F5 か次の入力で映る）
@@ -491,7 +492,8 @@ Partial Public Class ExplorerForm
         _shownTotalCount = totalCount
         If _showingSearchMessage Then ShowSearchMessage("")
         Dim rows As List(Of SearchResultRow) = items
-        Dim itemCount As Integer = rows.Count
+        ' 件数は項目の行だけ（あいまい一致の区切りの見出しは数えない。M3-31）
+        Dim itemCount As Integer = rows.Where(Function(row) row.Kind = SearchRowKind.Item).Count()
         If notices.Count > 0 Then
             rows = New List(Of SearchResultRow)(rows.Count + notices.Count)
             rows.AddRange(notices)
@@ -1193,6 +1195,11 @@ Partial Public Class ExplorerForm
             Dim sections As List(Of SearchResultRow) = kept
             kept = sections.Where(Function(row As SearchResultRow, i As Integer) row.Kind = SearchRowKind.Item OrElse
                                                                                 (i + 1 < sections.Count AndAlso sections(i + 1).Kind = SearchRowKind.Item)).ToList()
+        Else
+            ' あいまい一致の項目がなくなったら、区切りの見出しも外す（M3-31）
+            Dim withDivider As List(Of SearchResultRow) = kept
+            kept = withDivider.Where(Function(row As SearchResultRow, i As Integer) Not row.IsFuzzyDivider OrElse
+                                                                                    (i + 1 < withDivider.Count AndAlso withDivider(i + 1).Kind = SearchRowKind.Item)).ToList()
         End If
         ItemList.BeginUpdate()
         Try
@@ -1300,9 +1307,20 @@ Partial Public Class ExplorerForm
         Dim state As Drawing2D.GraphicsState = e.Graphics.Save()
         Try
             e.Graphics.SetClip(e.Bounds)
-            TextRenderer.DrawText(e.Graphics, row.Name, BoldListFont(), area, SystemColors.GrayText,
-                                  TextFormatFlags.NoPadding Or TextFormatFlags.SingleLine Or TextFormatFlags.VerticalCenter Or TextFormatFlags.NoPrefix Or
-                                  TextFormatFlags.EndEllipsis Or TextFormatFlags.PreserveGraphicsClipping)
+            Dim flags As TextFormatFlags = TextFormatFlags.NoPadding Or TextFormatFlags.SingleLine Or TextFormatFlags.VerticalCenter Or TextFormatFlags.NoPrefix Or
+                                           TextFormatFlags.EndEllipsis Or TextFormatFlags.PreserveGraphicsClipping
+            TextRenderer.DrawText(e.Graphics, row.Name, BoldListFont(), area, SystemColors.GrayText, flags)
+            If row.IsFuzzyDivider Then
+                ' あいまい一致の区切り（02 §3.6 の「区切り線で区別する」。M3-31）: 文字の後ろから行の右端まで線を引く
+                Dim textWidth As Integer = TextRenderer.MeasureText(e.Graphics, row.Name, BoldListFont(), area.Size, flags).Width
+                Dim lineLeft As Integer = area.X + textWidth + LogicalToDeviceUnits(8)
+                Dim lineY As Integer = area.Y + area.Height \ 2
+                If lineLeft < rowBounds.Right - LogicalToDeviceUnits(4) Then
+                    Using pen As New Pen(SystemColors.ControlDark, Math.Max(1, LogicalToDeviceUnits(1)))
+                        e.Graphics.DrawLine(pen, lineLeft, lineY, rowBounds.Right - LogicalToDeviceUnits(4), lineY)
+                    End Using
+                End If
+            End If
         Finally
             e.Graphics.Restore(state)
         End Try

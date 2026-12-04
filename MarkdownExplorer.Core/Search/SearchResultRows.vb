@@ -57,6 +57,25 @@ Namespace Search
                                        Array.Empty(Of TextRange)(), Nothing, Array.Empty(Of TextRange)(), SearchRowKind.Header)
         End Function
 
+        ''' <summary>あいまい一致の区切りの見出しの文字（02 §3.6）。</summary>
+        Public Const FuzzyDividerTitle As String = "あいまい一致"
+
+        ''' <summary>
+        ''' あいまい一致の項目の上に置く区切りの見出し（02 §3.6 の「区切り線で区別する」。M3-31）。見出しの行（開けない）で、一致の質をあいまい一致にして、
+        ''' ほかの見出しと見分ける（<see cref="IsFuzzyDivider"/>。画面は文字の後ろに線を引く）。
+        ''' </summary>
+        Public Shared Function FuzzyDivider() As SearchResultRow
+            Return New SearchResultRow("", FuzzyDividerTitle, "", EntryFlags.None, 0US, 0, DateTime.MinValue, MatchQuality.Fuzzy,
+                                       Array.Empty(Of TextRange)(), Nothing, Array.Empty(Of TextRange)(), SearchRowKind.Header)
+        End Function
+
+        ''' <summary>あいまい一致の区切りの見出しか（<see cref="FuzzyDivider"/>）。</summary>
+        Public ReadOnly Property IsFuzzyDivider As Boolean
+            Get
+                Return Kind = SearchRowKind.Header AndAlso Quality = MatchQuality.Fuzzy
+            End Get
+        End Property
+
         ''' <summary>
         ''' 索引にない場所の行（候補表示で、索引の外の場所や、索引から消えた場所。M1-86）。名前と場所はパスから作る。大きさ・更新日時は、
         ''' 確かめたときに分かったもの（分からなければ 0・<see cref="DateTime.MinValue"/>）。
@@ -234,7 +253,8 @@ Namespace Search
 
         ''' <summary>
         ''' result の上位（<see cref="NameSearchResult.Top"/>。並べた順）を、表示用の行にする。検索したのと同じ読み取りのロックの中で呼ぶ。
-        ''' 一致箇所の強調は <see cref="MatchHighlighter"/>。quickAccess（検索に使った利用実績・ピンの写し）があれば、ピンの別名に語が一致した行に別名を添える。
+        ''' 一致箇所の強調は <see cref="MatchHighlighter"/>（あいまい一致の項目は、一致した文字も）。quickAccess（検索に使った利用実績・ピンの写し）があれば、
+        ''' ピンの別名に語が一致した行に別名を添える。あいまい一致の項目（並びの最後にまとまる）の上には、区切りの見出し（<see cref="SearchResultRow.FuzzyDivider"/>）を置く。
         ''' unavailableRoots（未接続のルートの番号。<see cref="IndexService.GetUnavailableRootIds"/>）のルートの項目は <see cref="SearchRowStatus.RootUnavailable"/>（M1-90）。
         ''' </summary>
         Public Shared Function Create(index As NameIndex, result As NameSearchResult, query As SearchQuery, Optional quickAccess As QuickAccessSnapshot = Nothing,
@@ -249,6 +269,7 @@ Namespace Search
             For i As Integer = 0 To result.Top.Count - 1
                 If (i And 255) = 0 Then cancellationToken.ThrowIfCancellationRequested()
                 Dim hit As SearchHit = result.Top(i)
+                If hit.Quality = MatchQuality.Fuzzy AndAlso (i = 0 OrElse result.Top(i - 1).Quality <> MatchQuality.Fuzzy) Then rows.Add(SearchResultRow.FuzzyDivider())
                 Dim entry As Integer = hit.EntryIndex
                 Dim fullPath As String = index.GetFullPath(entry)
                 Dim name As String = Nothing
@@ -274,7 +295,8 @@ Namespace Search
                 Dim rootId As UShort = index.GetRootId(entry)
                 rows.Add(New SearchResultRow(fullPath, name, location, flags, rootId, index.GetSize(entry),
                                              If(lastWrite > 0 AndAlso lastWrite <= MaxFileTime, DateTime.FromFileTimeUtc(lastWrite), DateTime.MinValue), hit.Quality,
-                                             highlighter.Highlight(name, isFile), [alias], aliasHighlights, SearchRowKind.Item, StatusOf(rootId, unavailableRoots)))
+                                             If(hit.Quality = MatchQuality.Fuzzy, highlighter.HighlightFuzzy(name, isFile, [alias]), highlighter.Highlight(name, isFile)),
+                                             [alias], aliasHighlights, SearchRowKind.Item, StatusOf(rootId, unavailableRoots)))
             Next
             Return rows
         End Function
@@ -369,6 +391,9 @@ Namespace Search
         Private ReadOnly _terms As String()
         Private ReadOnly _extensions As String()
 
+        ''' <summary>名前の語ごとの、あいまい一致（<see cref="_terms"/> と同じ並び。短い語は Nothing）。</summary>
+        Private ReadOnly _fuzzy As FuzzyMatcher()
+
         Public Sub New(query As SearchQuery, normalizer As TextNormalizer)
             If query Is Nothing Then Throw New ArgumentNullException(NameOf(query))
             If normalizer Is Nothing Then Throw New ArgumentNullException(NameOf(normalizer))
@@ -390,6 +415,7 @@ Namespace Search
             Next
             _terms = terms.ToArray()
             _extensions = extensions.ToArray()
+            _fuzzy = _terms.Select(Function(term) If(term.Length >= FuzzyMatcher.MinimumLength, New FuzzyMatcher(term), Nothing)).ToArray()
         End Sub
 
         ''' <summary>名前に当てる語があるか（なければ、別名を添えることもない）。</summary>
@@ -402,6 +428,29 @@ Namespace Search
         ''' <summary>名前の中の強調する範囲（名前の語と、ファイルなら <c>ext:</c> の拡張子）。</summary>
         Public Function Highlight(name As String, isFile As Boolean) As IReadOnlyList(Of TextRange)
             Return Find(name, If(isFile, _extensions, Array.Empty(Of String)()))
+        End Function
+
+        ''' <summary>
+        ''' あいまい一致の項目の名前の強調する範囲（M3-31）。ふつうの強調（<see cref="Highlight"/>）に、名前に部分一致しない名前の語（3 文字以上）の、あいまい一致した
+        ''' 文字を加える（02 §3.6 の例: <c>mdexp</c> → <b>M</b>ark<b>d</b>own<b>Exp</b>lorer）。alias（行に添えるピンの別名）に部分一致する語は、別名で満たしたので加えない。
+        ''' </summary>
+        Public Function HighlightFuzzy(name As String, isFile As Boolean, Optional [alias] As String = Nothing) As IReadOnlyList(Of TextRange)
+            Dim ranges As New List(Of TextRange)(Highlight(name, isFile))
+            If String.IsNullOrEmpty(name) Then Return ranges
+            Dim normalized As NormalizedText = _normalizer.NormalizeWithMap(name)
+            Dim chars As Char() = normalized.Text.ToCharArray()
+            ' 別名に部分一致した語は、別名で満たしたので、名前のあいまい一致は強調しない
+            Dim aliasText As String = If(String.IsNullOrEmpty([alias]), Nothing, _normalizer.Normalize([alias]))
+            For i As Integer = 0 To _terms.Length - 1
+                If _fuzzy(i) Is Nothing OrElse normalized.Text.IndexOf(_terms(i), StringComparison.Ordinal) >= 0 Then Continue For
+                If aliasText IsNot Nothing AndAlso aliasText.IndexOf(_terms(i), StringComparison.Ordinal) >= 0 Then Continue For
+                Dim positions As Integer() = _fuzzy(i).Positions(chars, 0, chars.Length)
+                If positions Is Nothing Then Continue For
+                For Each position As Integer In positions
+                    ranges.Add(normalized.ToOriginalRange(position, 1))
+                Next
+            Next
+            Return Merge(ranges)
         End Function
 
         ''' <summary>text（ピンの別名など）の中の、名前の語の現れる範囲。</summary>

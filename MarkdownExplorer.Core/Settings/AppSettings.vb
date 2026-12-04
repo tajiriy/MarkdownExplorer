@@ -392,6 +392,12 @@ Namespace Settings
         Public Property UnifyKana As Boolean = True
 
         ''' <summary>
+        ''' あいまい検索を使う（02 §3.6。既定 ON。名前の語が 3 文字以上のとき、部分一致の下に、区切り線で分けてあいまい一致を出す。M3-31）。
+        ''' 設定画面の項目は M3-35。
+        ''' </summary>
+        Public Property FuzzySearch As Boolean = True
+
+        ''' <summary>
         ''' 最後に使った検索モード（02 §3.2 の「前回のモード」。M1-84b）。すべてのウィンドウで共通。設定ファイルには名前で書き、知らない名前
         ''' （新しい版で足したモードなど）は「すべて」として扱う（名前はそのまま書き戻す）。起動時のモードを固定にする設定は M3-35 で足す。
         ''' </summary>
