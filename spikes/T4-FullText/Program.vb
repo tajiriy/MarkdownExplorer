@@ -15,9 +15,12 @@ Friend Module Program
         If args.Length >= 1 AndAlso args(0) = "ingest" Then Return RunIngest(args)
         If args.Length >= 1 AndAlso args(0) = "search" Then Return RunSearch(args)
         If args.Length >= 1 AndAlso args(0) = "search-short" Then Return RunSearchShort()
+        If args.Length >= 1 AndAlso args(0) = "search-kana" Then Return RunSearchKana()
         Console.WriteLine("使い方: T4-FullText.exe probe")
         Console.WriteLine("        T4-FullText.exe ingest [件数（既定 10000）] [平均バイト数（既定 8192）] [kana]   一時フォルダの fulltext.db に取り込む")
         Console.WriteLine("        T4-FullText.exe search                                                  3 文字以上の語の検索時間を測る")
+        Console.WriteLine("        T4-FullText.exe search-short                                            1〜2 文字の語の検索時間を測る")
+        Console.WriteLine("        T4-FullText.exe search-kana                                             かなを展開した検索の時間を測る（M3-06）")
         Return 2
     End Function
 
@@ -114,6 +117,55 @@ Friend Module Program
             Next
         End Using
         Return 0
+    End Function
+
+    ''' <summary>
+    ''' ひらがな／カタカナの同一視（M3-06）で、クエリ側で両方の表記を OR に展開したときの検索の時間を、展開しないときと比べる（07 §1 の 6）。
+    ''' 本体と同じ形の SQL で、一致したすべての文書を読む（上位の選び方・抜粋は含まない）。各クエリを 1 回空打ちしてから 5 回測り、中央値を出す。
+    ''' </summary>
+    Private Function RunSearchKana() As Integer
+        If Not File.Exists(DatabasePath) Then
+            Console.WriteLine("データベースがありません。先に ingest を実行してください: {0}", DatabasePath)
+            Return 2
+        End If
+        Dim none As String()() = Array.Empty(Of String())()
+        ' 名前・展開しない MATCH・展開しない LIKE・展開した MATCH・展開した LIKE
+        Dim cases As New List(Of Tuple(Of String, String, String()(), String, String()())) From {
+            Tuple.Create("スケジュール", """スケジュール""", none, "(""スケジュール"" OR ""すけじゅーる"")", none),
+            Tuple.Create("テスト", """テスト""", none, "(""テスト"" OR ""てすと"")", none),
+            Tuple.Create("マニュアル", """マニュアル""", none, "(""マニュアル"" OR ""まにゅある"")", none),
+            Tuple.Create("打ち合わせ", """打ち合わせ""", none, "(""打ち合わせ"" OR ""打チ合ワセ"")", none),
+            Tuple.Create("かきくけ（無作為）", """かきくけ""", none, "(""かきくけ"" OR ""カキクケ"")", none),
+            Tuple.Create("仕様書 スケジュール", """仕様書"" AND ""スケジュール""", none, """仕様書"" AND (""スケジュール"" OR ""すけじゅーる"")", none),
+            Tuple.Create("仕様 スケジュール", """スケジュール""", New String()() {New String() {"仕様"}}, "(""スケジュール"" OR ""すけじゅーる"")", New String()() {New String() {"仕様"}}),
+            Tuple.Create("メモ", CStr(Nothing), New String()() {New String() {"メモ"}}, CStr(Nothing), New String()() {New String() {"メモ", "めも"}}),
+            Tuple.Create("ぬね（一致が少ない）", CStr(Nothing), New String()() {New String() {"ぬね"}}, CStr(Nothing), New String()() {New String() {"ぬね", "ヌネ"}}),
+            Tuple.Create("仕様 メモ", CStr(Nothing), New String()() {New String() {"仕様"}, New String() {"メモ"}}, CStr(Nothing), New String()() {New String() {"仕様"}, New String() {"メモ", "めも"}})}
+        Using connection As New Microsoft.Data.Sqlite.SqliteConnection("Data Source=" & DatabasePath & ";Mode=ReadOnly")
+            connection.Open()
+            For Each item As Tuple(Of String, String, String()(), String, String()()) In cases
+                Dim plain As Double = Median(Function() FullTextBench.SearchAllHits(connection, item.Item2, item.Item3))
+                Dim plainRows As Integer = FullTextBench.SearchAllHits(connection, item.Item2, item.Item3)
+                Dim expanded As Double = Median(Function() FullTextBench.SearchAllHits(connection, item.Item4, item.Item5))
+                Dim expandedRows As Integer = FullTextBench.SearchAllHits(connection, item.Item4, item.Item5)
+                Console.WriteLine("{0,-20} 展開しない {1,6:N0} 件 {2,7:F1} ms   展開する {3,6:N0} 件 {4,7:F1} ms（中央値）",
+                                  item.Item1, plainRows, plain, expandedRows, expanded)
+            Next
+        End Using
+        Return 0
+    End Function
+
+    ''' <summary>1 回空打ちしてから 5 回測り、中央値（ms）を返す。</summary>
+    Private Function Median(run As Func(Of Integer)) As Double
+        run()
+        Dim times As New List(Of Double)()
+        For i As Integer = 1 To 5
+            Dim watch As Stopwatch = Stopwatch.StartNew()
+            run()
+            times.Add(watch.Elapsed.TotalMilliseconds)
+        Next
+        times.Sort()
+        Return times(2)
     End Function
 
     ''' <summary>採用したパッケージで確認する。</summary>

@@ -36,7 +36,7 @@ Public Class FullTextSearcherTests
 
     Private Function Search(text As String) As List(Of FullTextHit)
         Using connection As SqliteConnection = _database.OpenConnection()
-            Return FullTextSearcher.Search(connection, FullTextQuery.Parse(text))
+            Return FullTextSearcher.Search(connection, FullTextQuery.Parse(text, False))
         End Using
     End Function
 
@@ -60,17 +60,17 @@ Public Class FullTextSearcherTests
         CollectionAssert.AreEqual({"D:\archive\old.md", "D:\docs\body.md", "D:\docs\spec.md"}, Paths("仕様書 !議事録"))
         CollectionAssert.AreEqual({"D:\docs\body.md", "D:\docs\minutes.md", "D:\docs\spec.md"}, Paths("仕様書 !\archive\"), "パスに当てる（区切り文字を含む）")
         CollectionAssert.AreEqual({"D:\docs\body.md", "D:\docs\minutes.md", "D:\docs\spec.md"}, Paths("仕様書 !ARCHIVE/"), "/ と大文字小文字は同じに扱う")
-        Assert.IsTrue(FullTextQuery.Parse("!仕様書").IsVacuous, "除外の語だけ")
-        Assert.IsTrue(FullTextQuery.Parse("").IsVacuous)
+        Assert.IsTrue(FullTextQuery.Parse("!仕様書", False).IsVacuous, "除外の語だけ")
+        Assert.IsTrue(FullTextQuery.Parse("", False).IsVacuous)
         Assert.AreEqual(0, Search("!仕様書").Count)
-        Dim query As FullTextQuery = FullTextQuery.Parse("仕様書|!議事録")
+        Dim query As FullTextQuery = FullTextQuery.Parse("仕様書|!議事録", False)
         CollectionAssert.AreEqual({"議事録"}, query.DroppedTerms.ToArray(), "OR の中の除外は扱わない")
     End Sub
 
     ''' <summary>1〜2 文字の語を含むまとまり・1〜2 文字の除外は MATCH に入れない（LIKE にする）。強調する語は、除外でない語。</summary>
     <TestMethod>
     Public Sub SeparatesShortTerms()
-        Dim query As FullTextQuery = FullTextQuery.Parse("仕様 markdown !古い ab|cde")
+        Dim query As FullTextQuery = FullTextQuery.Parse("仕様 markdown !古い ab|cde", False)
         CollectionAssert.AreEquivalent({"仕様", "ab", "cde"}, query.LikeGroups.SelectMany(Function(group) group).ToArray())
         Assert.AreEqual("""markdown""", query.MatchExpression(), "1〜2 文字の語を含むまとまり（OR を含む）は MATCH に入れない。2 文字の除外も入れない")
         CollectionAssert.AreEquivalent({"仕様", "markdown", "ab", "cde"}, query.HighlightTerms.ToArray())
@@ -106,7 +106,7 @@ Public Class FullTextSearcherTests
     Public Sub ExcludesWithLikeAndMatch()
         CollectionAssert.AreEqual({"D:\docs\body.md", "D:\docs\minutes.md", "D:\docs\spec.md"}, Paths("仕様書 !古い"), "MATCH と NOT LIKE")
         CollectionAssert.AreEqual({"D:\archive\old.md", "D:\docs\body.md", "D:\docs\spec.md"}, Paths("仕様 !議事録"), "LIKE と、MATCH で外す")
-        Assert.AreEqual("""議事録"" OR ""古い仕様書""", FullTextQuery.Parse("仕様 !議事録 !古い仕様書").ExclusionExpression())
+        Assert.AreEqual("""議事録"" OR ""古い仕様書""", FullTextQuery.Parse("仕様 !議事録 !古い仕様書", False).ExclusionExpression())
         CollectionAssert.AreEqual({"D:\docs\body.md", "D:\docs\spec.md"}, Paths("仕様 !議事録 !古い仕様書"))
         CollectionAssert.AreEqual({"D:\docs\spec.md"}, Paths("仕様 !議事 !\archive\ !本文だけ"), "NOT LIKE・パスの除外・MATCH で外す、を混ぜる")
     End Sub
@@ -131,12 +131,12 @@ Public Class FullTextSearcherTests
     ''' </summary>
     <TestMethod>
     Public Sub NestsExclusions()
-        Dim query As FullTextQuery = FullTextQuery.Parse("仕様書 !議事録 !古い仕様書")
+        Dim query As FullTextQuery = FullTextQuery.Parse("仕様書 !議事録 !古い仕様書", False)
         Assert.AreEqual("((""仕様書"") NOT ""議事録"") NOT ""古い仕様書""", query.MatchExpression())
         CollectionAssert.AreEqual({"D:\docs\body.md", "D:\docs\spec.md"}, Paths("仕様書 !議事録 !古い仕様書"))
         CollectionAssert.AreEqual({"D:\docs\minutes.md", "D:\docs\spec.md"}, Paths("仕様書 !\archive\ !docs\body"), "パスの除外が複数")
         CollectionAssert.AreEqual({"D:\docs\spec.md"}, Paths("仕様書 !\archive\ !議事録 !docs\body"), "パスの除外と本文の除外が混ざる")
-        Dim separators As FullTextQuery = FullTextQuery.Parse("仕様書 !\ !／")
+        Dim separators As FullTextQuery = FullTextQuery.Parse("仕様書 !\ !／", False)
         CollectionAssert.AreEqual({"\", "/"}, separators.DroppedTerms.ToArray(), "区切り文字だけの除外は扱わない")
         Assert.AreEqual(0, separators.ExcludedPaths.Count)
         Assert.AreEqual(4, Search("仕様書 !\").Count)
@@ -155,7 +155,7 @@ Public Class FullTextSearcherTests
         For Each term As String In {"ab*cd", "^abc", "a:bcd", "(abc)", "NEAR(", "AND", "a" & fullQuote & "b" & fullQuote & "c"}
             CollectionAssert.AreEqual({"D:\docs\symbols.md"}, Paths(term), term)
         Next
-        Assert.AreEqual("""a""""b""""c""", FullTextQuery.Parse("ａ" & fullQuote & "ｂ" & fullQuote & "ｃ").MatchExpression(), "全角の引用符は NFKC で "" になり、2 つにして引用する")
+        Assert.AreEqual("""a""""b""""c""", FullTextQuery.Parse("ａ" & fullQuote & "ｂ" & fullQuote & "ｃ", False).MatchExpression(), "全角の引用符は NFKC で "" になり、2 つにして引用する")
         CollectionAssert.AreEqual({"D:\docs\symbols.md"}, Paths("abc AND"), "AND は演算子でなく語")
         Assert.AreEqual(0, Search("ab*xd").Count, "* はワイルドカードでない")
     End Sub
@@ -165,9 +165,9 @@ Public Class FullTextSearcherTests
     Public Sub CountsSurrogatePairsAsOneCharacter()
         Dim emoji As String = Char.ConvertFromUtf32(&H1F600)
         Assert.AreEqual(2, FullTextQuery.CharCount(emoji & "a"))
-        Assert.IsNull(FullTextQuery.Parse(emoji & "a").MatchExpression())
-        CollectionAssert.AreEqual({emoji & "a"}, FullTextQuery.Parse(emoji & "a").LikeGroups.Single().ToArray())
-        Assert.AreEqual("""" & emoji & "ab""", FullTextQuery.Parse(emoji & "ab").MatchExpression())
+        Assert.IsNull(FullTextQuery.Parse(emoji & "a", False).MatchExpression())
+        CollectionAssert.AreEqual({emoji & "a"}, FullTextQuery.Parse(emoji & "a", False).LikeGroups.Single().ToArray())
+        Assert.AreEqual("""" & emoji & "ab""", FullTextQuery.Parse(emoji & "ab", False).MatchExpression())
     End Sub
 
     ''' <summary>取り消したら OperationCanceledException（始める前に取り消してあっても）。</summary>
@@ -176,8 +176,8 @@ Public Class FullTextSearcherTests
         Using source As New Threading.CancellationTokenSource()
             source.Cancel()
             Using connection As SqliteConnection = _database.OpenConnection()
-                Assert.ThrowsExactly(Of OperationCanceledException)(Function() FullTextSearcher.Search(connection, FullTextQuery.Parse("仕様書"), source.Token))
-                Assert.AreEqual(4, FullTextSearcher.Search(connection, FullTextQuery.Parse("仕様書")).Count, "同じ接続で、続けて検索できる")
+                Assert.ThrowsExactly(Of OperationCanceledException)(Function() FullTextSearcher.Search(connection, FullTextQuery.Parse("仕様書", False), source.Token))
+                Assert.AreEqual(4, FullTextSearcher.Search(connection, FullTextQuery.Parse("仕様書", False)).Count, "同じ接続で、続けて検索できる")
             End Using
         End Using
     End Sub
@@ -196,7 +196,7 @@ Public Class FullTextSearcherTests
                                                                                     Return False
                                                                                 End Function)
             Dim thrown As OperationCanceledException = Assert.ThrowsExactly(Of OperationCanceledException)(
-                Function() FullTextSearcher.Search(connection, FullTextQuery.Parse("仕様"), source.Token))
+                Function() FullTextSearcher.Search(connection, FullTextQuery.Parse("仕様", False), source.Token))
             Assert.IsInstanceOfType(thrown.InnerException, GetType(SqliteException), "実行中の SQL を止めた")
             Assert.IsTrue(calls <= 2, "最初の文書で走査を止めた（like を " & calls.ToString(Globalization.CultureInfo.InvariantCulture) & " 回呼んだ）")
         End Using
@@ -209,6 +209,66 @@ Public Class FullTextSearcherTests
         Dim titleHit As FullTextHit = hits.Single(Function(hit) hit.Path = "D:\docs\spec.md")
         Dim bodyHit As FullTextHit = hits.Single(Function(hit) hit.Path = "D:\docs\body.md")
         Assert.IsTrue(titleHit.Rank < bodyHit.Rank, "title で一致した文書のほうが関連が高い")
+    End Sub
+
+    ''' <summary>かなの同一視（M3-06）を試す文書を足す。D:\カナ に カタカナの文書とひらがなの文書、D:\kana に 語の中でかなが混ざった文書。</summary>
+    Private Sub AddKanaDocuments()
+        Using connection As SqliteConnection = _database.OpenConnection()
+            FullTextIngester.Write(connection, {Content("D:\カナ\katakana.md", "katakana.md", "ファイルを開く。スケジュールの確認。"),
+                                                Content("D:\カナ\hiragana.md", "hiragana.md", "すけじゅーるを決める。めもを残す。"),
+                                                Content("D:\kana\mixed.md", "mixed.md", "てすトの結果。")}, Nothing, 0)
+        End Using
+    End Sub
+
+    Private Function KanaPaths(text As String) As String()
+        Using connection As SqliteConnection = _database.OpenConnection()
+            Return FullTextSearcher.Search(connection, FullTextQuery.Parse(text, True)).Select(Function(hit) hit.Path).
+                OrderBy(Function(path) path, StringComparer.Ordinal).ToArray()
+        End Using
+    End Function
+
+    ''' <summary>
+    ''' かなの同一視（M3-06）: 語を、そのまま・すべてひらがな・すべてカタカナの表記に展開する（重なりは除く）。同一視しないとき・かなを含まない語は
+    ''' そのまま。強調する語は展開する前の形。
+    ''' </summary>
+    <TestMethod>
+    Public Sub ExpandsKanaForms()
+        Dim query As FullTextQuery = FullTextQuery.Parse("スケジュール", True)
+        CollectionAssert.AreEqual({"ファイルを", "ふぁいるを", "ファイルヲ"}, query.Forms("ファイルを").ToArray())
+        CollectionAssert.AreEqual({"仕様書"}, query.Forms("仕様書").ToArray())
+        CollectionAssert.AreEqual({"ゔゕゖゝゞー", "ヴヵヶヽヾー"}, query.Forms("ゔゕゖゝゞー").ToArray(), "ゔ・小さいゕゖ・踊り字も。長音符はそのまま")
+        CollectionAssert.AreEqual({"ヷヺ"}, query.Forms("ヷヺ").ToArray(), "ひらがなのないカタカナはそのまま")
+        Assert.AreEqual("(""スケジュール"" OR ""すけじゅーる"")", query.MatchExpression())
+        CollectionAssert.AreEqual({"スケジュール"}, query.HighlightTerms.ToArray())
+        CollectionAssert.AreEqual({"スケジュール"}, FullTextQuery.Parse("スケジュール", False).Forms("スケジュール").ToArray(), "同一視しない")
+        Assert.AreEqual("""スケジュール""", FullTextQuery.Parse("スケジュール", False).MatchExpression())
+        Dim excluded As FullTextQuery = FullTextQuery.Parse("仕様書 !テスト !メモ !\かな\", True)
+        Assert.AreEqual("((""仕様書"") NOT ""テスト"") NOT ""てすと""", excluded.MatchExpression(), "除外も展開する")
+        CollectionAssert.AreEqual({"メモ", "めも"}, excluded.LikeExclusions.ToArray())
+        CollectionAssert.AreEqual({"\かな\", "\カナ\"}, excluded.PathExclusions.ToArray())
+        Dim alternatives As FullTextQuery = FullTextQuery.Parse("スケジュール|すけじゅーる 仕様書 スケジュール|メモ", True)
+        Assert.AreEqual("(""スケジュール"" OR ""すけじゅーる"") AND ""仕様書""", alternatives.MatchExpression(), "OR の中で重なる表記は 1 つにする")
+        CollectionAssert.AreEqual({"スケジュール", "すけじゅーる", "メモ", "めも"}, alternatives.LikeGroups.Single().ToArray(),
+                                  "1〜2 文字の語を含む OR は、まとまりの語をすべて展開して LIKE にする")
+    End Sub
+
+    ''' <summary>
+    ''' かなの同一視（M3-06）で探す: ひらがなでもカタカナでも、両方の表記の文書が見つかる（MATCH・LIKE・除外・パスの除外）。語の中でかなが混ざった本文は、
+    ''' 同じ混ざり方で打ったときだけ見つかる（02 §3.9 の制約）。
+    ''' </summary>
+    <TestMethod>
+    Public Sub FindsBothKanaForms()
+        AddKanaDocuments()
+        CollectionAssert.AreEqual({"D:\カナ\hiragana.md", "D:\カナ\katakana.md"}, KanaPaths("スケジュール"))
+        CollectionAssert.AreEqual({"D:\カナ\hiragana.md", "D:\カナ\katakana.md"}, KanaPaths("すけじゅーる"))
+        CollectionAssert.AreEqual({"D:\カナ\katakana.md"}, Paths("スケジュール"), "同一視しなければ、同じ表記だけ")
+        CollectionAssert.AreEqual({"D:\docs\notes.md", "D:\カナ\hiragana.md"}, KanaPaths("めも"), "1〜2 文字の語（LIKE）も展開する")
+        CollectionAssert.AreEqual({"D:\docs\minutes.md"}, KanaPaths("を !すけじゅーる"), "除外も両方の表記で外す")
+        CollectionAssert.AreEqual({"D:\docs\minutes.md"}, KanaPaths("を !\かな\"), "パスの除外も両方の表記で外す")
+        CollectionAssert.AreEqual({"D:\カナ\katakana.md"}, KanaPaths("ファイルを"), "混ざった語は、そのままの表記で見つかる")
+        Assert.AreEqual(0, KanaPaths("ふぁいるを").Length, "混ざった本文は、そろえた表記では見つからない")
+        CollectionAssert.AreEqual({"D:\kana\mixed.md"}, KanaPaths("てすト"))
+        Assert.AreEqual(0, KanaPaths("テスト").Length, "本文の「てすト」は、そろえた表記では見つからない")
     End Sub
 
 End Class

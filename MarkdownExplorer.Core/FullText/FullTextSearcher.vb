@@ -88,7 +88,7 @@ Namespace FullText
                     conditions.Add("NOT " & LikeCondition(name))
                     command.Parameters.AddWithValue(name, FullTextQuery.LikePattern(term))
                 Next
-                For Each excluded As String In query.ExcludedPaths
+                For Each excluded As String In query.PathExclusions
                     Dim name As String = nextName("$path")
                     conditions.Add("instr(d.path_key, " & name & ") = 0")
                     command.Parameters.AddWithValue(name, PathTerm(excluded))

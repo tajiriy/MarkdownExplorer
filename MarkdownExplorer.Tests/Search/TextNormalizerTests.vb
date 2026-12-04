@@ -85,4 +85,25 @@ Public Class TextNormalizerTests
         Assert.AreEqual(New TextRange(3, 0), mapped.ToOriginalRange(3, 0))
     End Sub
 
+    ''' <summary>
+    ''' ToKatakana（本文検索のかなの展開。M3-06）は ToHiragana の逆: ぁ〜ゖ・ゝゞ をカタカナにし、ToHiragana で戻すと元に戻る。範囲の外（ゟ・ー・ヷ〜ヺ・
+    ''' 漢字・サロゲートペア）は動かさず、文字数は変わらない。
+    ''' </summary>
+    <TestMethod>
+    Public Sub ConvertsHiraganaToKatakanaAndBack()
+        Dim hiragana As New Text.StringBuilder()
+        For code As Integer = &H3041 To &H3096
+            hiragana.Append(ChrW(code))
+        Next
+        hiragana.Append(ChrW(&H309D)).Append(ChrW(&H309E))
+        Dim katakana As String = TextNormalizer.ToKatakana(hiragana.ToString())
+        Assert.AreEqual(hiragana.Length, katakana.Length)
+        Assert.IsTrue(katakana.All(Function(c) (AscW(c) >= &H30A1 AndAlso AscW(c) <= &H30F6) OrElse AscW(c) = &H30FD OrElse AscW(c) = &H30FE))
+        Assert.AreEqual(hiragana.ToString(), TextNormalizer.ToHiragana(katakana), "往復で元に戻る")
+        Assert.AreEqual("ァヶヽヾ", TextNormalizer.ToKatakana("ぁゖゝゞ"), "範囲の端")
+        Dim untouched As String = ChrW(&H309F) & "ーヷヺ漢字" & Char.ConvertFromUtf32(&H1F600) & "abc"
+        Assert.AreEqual(untouched, TextNormalizer.ToKatakana(untouched), "範囲の外は動かさない")
+        Assert.AreEqual("", TextNormalizer.ToKatakana(""))
+    End Sub
+
 End Class
