@@ -11,7 +11,7 @@ Imports MarkdownExplorer.Platform
 ' 場所の有無（リンク切れ・未接続）は、UI スレッドの外で属性だけを読んで確かめる。XML コメントは ExplorerForm.vb の側にだけ書く（部分クラスでは 1 つだけ）。
 Partial Public Class ExplorerForm
 
-    ''' <summary>サイドバーの「ピン留め」の節。</summary>
+    ''' <summary>サイドバーの「クイックアクセス」の節（ピン留めした場所。M4-31 までは「ピン留め」）。</summary>
     Private _pinsNode As TreeNode
 
     ''' <summary>変わったら読み直すために見ているピンの置き場所（ウィンドウを閉じたら外す）。</summary>
@@ -78,9 +78,9 @@ Partial Public Class ExplorerForm
 
     End Class
 
-    ''' <summary>サイドバーに「ピン留め」の節を足し、app.db を開き終えたらピンを出す（M1-92）。</summary>
+    ''' <summary>サイドバーに「クイックアクセス」の節（ピン）を足し、app.db を開き終えたらピンを出す（M1-92）。</summary>
     Private Async Sub StartPins()
-        _pinsNode = New TreeNode("ピン留め") With {.ImageIndex = 0, .SelectedImageIndex = 0}
+        _pinsNode = New TreeNode("クイックアクセス") With {.ImageIndex = 0, .SelectedImageIndex = 0}
         SidebarTree.Nodes.Insert(0, _pinsNode)
         ' よく使う・最近使った（M1-96・M1-96a）はピン留めの下
         AddUsageSections()
@@ -457,7 +457,7 @@ Partial Public Class ExplorerForm
     Private Function ConfirmUnpinAliased(aliases As IEnumerable(Of String)) As Boolean
         Dim names As String = String.Join("、", aliases.Select(Function(name) "「" & name & "」"))
         Return MessageBox.Show(Me, "別名のあるピンのピン留めを外しますか？" & vbCrLf & "別名（" & names & "）も消えます（もう一度ピン留めしても戻りません）。",
-                               "ピン留めを外す", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) = DialogResult.Yes
+                               "クイックアクセスからピン留めを外す", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) = DialogResult.Yes
     End Function
 
     ''' <summary>一覧で選んでいる項目（パス、フォルダか）。何も選んでいなければ、フォルダ表示では表示中のフォルダ。</summary>

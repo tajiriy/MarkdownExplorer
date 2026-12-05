@@ -677,7 +677,7 @@ Partial Class ExplorerForm
         Me.UnpinMenuItem.Name = "UnpinMenuItem"
         Me.UnpinMenuItem.ShortcutKeyDisplayString = "Delete"
         Me.UnpinMenuItem.Size = New System.Drawing.Size(200, 22)
-        Me.UnpinMenuItem.Text = "ピン留めを外す"
+        Me.UnpinMenuItem.Text = "クイックアクセスからピン留めを外す"
         '
         'FrequentAllMenuItem
         '
@@ -733,7 +733,7 @@ Partial Class ExplorerForm
         Me.PinEntryMenuItem.Name = "PinEntryMenuItem"
         Me.PinEntryMenuItem.ShortcutKeyDisplayString = "Ctrl+Shift+P"
         Me.PinEntryMenuItem.Size = New System.Drawing.Size(220, 22)
-        Me.PinEntryMenuItem.Text = "ピン留めする"
+        Me.PinEntryMenuItem.Text = "クイックアクセスにピン留めする"
         '
         'PinTransferMenuSeparator
         '

@@ -51,7 +51,7 @@
             New ShortcutEntry("Ctrl+A", "すべて選択"),
             New ShortcutEntry("Ctrl+Shift+C", "パスのコピー"),
             New ShortcutEntry("Ctrl+Shift+N", "新しいフォルダ"),
-            New ShortcutEntry("Ctrl+Shift+P", "ピン留め／解除"),
+            New ShortcutEntry("Ctrl+Shift+P", "クイックアクセスにピン留め／外す"),
             New ShortcutEntry("Ctrl+Shift+E", "外部エディタで開く"),
             New ShortcutEntry("Ctrl+Shift+T", "ターミナルで開く"),
             New ShortcutEntry("Ctrl+H", "隠しファイルの表示切替"),

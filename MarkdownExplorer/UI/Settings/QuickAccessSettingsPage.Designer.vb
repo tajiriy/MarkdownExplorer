@@ -22,6 +22,7 @@ Partial Class QuickAccessSettingsPage
     'コード エディターを使って変更しないでください。
     <System.Diagnostics.DebuggerStepThrough()>
     Private Sub InitializeComponent()
+        Me.PageNoteLabel = New System.Windows.Forms.Label()
         Me.FrequentCaptionLabel = New System.Windows.Forms.Label()
         Me.FrequentPanel = New System.Windows.Forms.FlowLayoutPanel()
         Me.FrequentCountLabel = New System.Windows.Forms.Label()
@@ -64,11 +65,21 @@ Partial Class QuickAccessSettingsPage
         Me.HistoryButtonPanel.SuspendLayout()
         Me.SuspendLayout()
         '
+        'PageNoteLabel
+        '
+        Me.PageNoteLabel.Dock = System.Windows.Forms.DockStyle.Top
+        Me.PageNoteLabel.ForeColor = System.Drawing.SystemColors.GrayText
+        Me.PageNoteLabel.Location = New System.Drawing.Point(0, 0)
+        Me.PageNoteLabel.Name = "PageNoteLabel"
+        Me.PageNoteLabel.Size = New System.Drawing.Size(600, 44)
+        Me.PageNoteLabel.TabIndex = 16
+        Me.PageNoteLabel.Text = "サイドバーの「よく使う」「最近使った」の設定です（クイックアクセスの節のピンは、サイドバーの右クリックで扱います）。"
+        '
         'FrequentCaptionLabel
         '
         Me.FrequentCaptionLabel.Dock = System.Windows.Forms.DockStyle.Top
         Me.FrequentCaptionLabel.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
-        Me.FrequentCaptionLabel.Location = New System.Drawing.Point(0, 0)
+        Me.FrequentCaptionLabel.Location = New System.Drawing.Point(0, 44)
         Me.FrequentCaptionLabel.Name = "FrequentCaptionLabel"
         Me.FrequentCaptionLabel.Size = New System.Drawing.Size(600, 24)
         Me.FrequentCaptionLabel.TabIndex = 0
@@ -84,7 +95,7 @@ Partial Class QuickAccessSettingsPage
         Me.FrequentPanel.Controls.Add(Me.HalfLifeUpDown)
         Me.FrequentPanel.Controls.Add(Me.HalfLifeUnitLabel)
         Me.FrequentPanel.Dock = System.Windows.Forms.DockStyle.Top
-        Me.FrequentPanel.Location = New System.Drawing.Point(0, 24)
+        Me.FrequentPanel.Location = New System.Drawing.Point(0, 68)
         Me.FrequentPanel.Name = "FrequentPanel"
         Me.FrequentPanel.Size = New System.Drawing.Size(600, 29)
         Me.FrequentPanel.TabIndex = 1
@@ -163,7 +174,7 @@ Partial Class QuickAccessSettingsPage
         '
         Me.FrequentNoteLabel.Dock = System.Windows.Forms.DockStyle.Top
         Me.FrequentNoteLabel.ForeColor = System.Drawing.SystemColors.GrayText
-        Me.FrequentNoteLabel.Location = New System.Drawing.Point(0, 53)
+        Me.FrequentNoteLabel.Location = New System.Drawing.Point(0, 97)
         Me.FrequentNoteLabel.Name = "FrequentNoteLabel"
         Me.FrequentNoteLabel.Size = New System.Drawing.Size(600, 44)
         Me.FrequentNoteLabel.TabIndex = 2
@@ -173,7 +184,7 @@ Partial Class QuickAccessSettingsPage
         '
         Me.RecentCaptionLabel.Dock = System.Windows.Forms.DockStyle.Top
         Me.RecentCaptionLabel.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
-        Me.RecentCaptionLabel.Location = New System.Drawing.Point(0, 97)
+        Me.RecentCaptionLabel.Location = New System.Drawing.Point(0, 141)
         Me.RecentCaptionLabel.Name = "RecentCaptionLabel"
         Me.RecentCaptionLabel.Size = New System.Drawing.Size(600, 24)
         Me.RecentCaptionLabel.TabIndex = 3
@@ -186,7 +197,7 @@ Partial Class QuickAccessSettingsPage
         Me.RecentPanel.Controls.Add(Me.RecentCountUpDown)
         Me.RecentPanel.Controls.Add(Me.RecentCountUnitLabel)
         Me.RecentPanel.Dock = System.Windows.Forms.DockStyle.Top
-        Me.RecentPanel.Location = New System.Drawing.Point(0, 121)
+        Me.RecentPanel.Location = New System.Drawing.Point(0, 165)
         Me.RecentPanel.Name = "RecentPanel"
         Me.RecentPanel.Size = New System.Drawing.Size(600, 29)
         Me.RecentPanel.TabIndex = 4
@@ -230,7 +241,7 @@ Partial Class QuickAccessSettingsPage
         '
         Me.CountNoteLabel.Dock = System.Windows.Forms.DockStyle.Top
         Me.CountNoteLabel.ForeColor = System.Drawing.SystemColors.GrayText
-        Me.CountNoteLabel.Location = New System.Drawing.Point(0, 150)
+        Me.CountNoteLabel.Location = New System.Drawing.Point(0, 194)
         Me.CountNoteLabel.Name = "CountNoteLabel"
         Me.CountNoteLabel.Size = New System.Drawing.Size(600, 32)
         Me.CountNoteLabel.TabIndex = 5
@@ -240,7 +251,7 @@ Partial Class QuickAccessSettingsPage
         '
         Me.HiddenCaptionLabel.Dock = System.Windows.Forms.DockStyle.Top
         Me.HiddenCaptionLabel.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
-        Me.HiddenCaptionLabel.Location = New System.Drawing.Point(0, 182)
+        Me.HiddenCaptionLabel.Location = New System.Drawing.Point(0, 226)
         Me.HiddenCaptionLabel.Name = "HiddenCaptionLabel"
         Me.HiddenCaptionLabel.Size = New System.Drawing.Size(600, 24)
         Me.HiddenCaptionLabel.TabIndex = 6
@@ -254,7 +265,7 @@ Partial Class QuickAccessSettingsPage
         Me.HiddenList.HorizontalScrollbar = True
         Me.HiddenList.IntegralHeight = False
         Me.HiddenList.ItemHeight = 15
-        Me.HiddenList.Location = New System.Drawing.Point(0, 206)
+        Me.HiddenList.Location = New System.Drawing.Point(0, 250)
         Me.HiddenList.Name = "HiddenList"
         Me.HiddenList.SelectionMode = System.Windows.Forms.SelectionMode.MultiExtended
         Me.HiddenList.Size = New System.Drawing.Size(600, 72)
@@ -266,7 +277,7 @@ Partial Class QuickAccessSettingsPage
         Me.HiddenButtonPanel.Controls.Add(Me.RestoreHiddenButton)
         Me.HiddenButtonPanel.Controls.Add(Me.HiddenStatusLabel)
         Me.HiddenButtonPanel.Dock = System.Windows.Forms.DockStyle.Top
-        Me.HiddenButtonPanel.Location = New System.Drawing.Point(0, 278)
+        Me.HiddenButtonPanel.Location = New System.Drawing.Point(0, 322)
         Me.HiddenButtonPanel.Name = "HiddenButtonPanel"
         Me.HiddenButtonPanel.Padding = New System.Windows.Forms.Padding(0, 2, 0, 12)
         Me.HiddenButtonPanel.Size = New System.Drawing.Size(600, 49)
@@ -301,7 +312,7 @@ Partial Class QuickAccessSettingsPage
         '
         Me.ExcludedCaptionLabel.Dock = System.Windows.Forms.DockStyle.Top
         Me.ExcludedCaptionLabel.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
-        Me.ExcludedCaptionLabel.Location = New System.Drawing.Point(0, 327)
+        Me.ExcludedCaptionLabel.Location = New System.Drawing.Point(0, 371)
         Me.ExcludedCaptionLabel.Name = "ExcludedCaptionLabel"
         Me.ExcludedCaptionLabel.Size = New System.Drawing.Size(600, 24)
         Me.ExcludedCaptionLabel.TabIndex = 9
@@ -311,7 +322,7 @@ Partial Class QuickAccessSettingsPage
         '
         Me.ExcludedNoteLabel.Dock = System.Windows.Forms.DockStyle.Top
         Me.ExcludedNoteLabel.ForeColor = System.Drawing.SystemColors.GrayText
-        Me.ExcludedNoteLabel.Location = New System.Drawing.Point(0, 351)
+        Me.ExcludedNoteLabel.Location = New System.Drawing.Point(0, 395)
         Me.ExcludedNoteLabel.Name = "ExcludedNoteLabel"
         Me.ExcludedNoteLabel.Size = New System.Drawing.Size(600, 48)
         Me.ExcludedNoteLabel.TabIndex = 10
@@ -325,7 +336,7 @@ Partial Class QuickAccessSettingsPage
         Me.ExcludedList.HorizontalScrollbar = True
         Me.ExcludedList.IntegralHeight = False
         Me.ExcludedList.ItemHeight = 15
-        Me.ExcludedList.Location = New System.Drawing.Point(0, 399)
+        Me.ExcludedList.Location = New System.Drawing.Point(0, 443)
         Me.ExcludedList.Name = "ExcludedList"
         Me.ExcludedList.SelectionMode = System.Windows.Forms.SelectionMode.MultiExtended
         Me.ExcludedList.Size = New System.Drawing.Size(600, 72)
@@ -339,7 +350,7 @@ Partial Class QuickAccessSettingsPage
         Me.ExcludedButtonPanel.Controls.Add(Me.AddExcludedButton)
         Me.ExcludedButtonPanel.Controls.Add(Me.RemoveExcludedButton)
         Me.ExcludedButtonPanel.Dock = System.Windows.Forms.DockStyle.Top
-        Me.ExcludedButtonPanel.Location = New System.Drawing.Point(0, 471)
+        Me.ExcludedButtonPanel.Location = New System.Drawing.Point(0, 515)
         Me.ExcludedButtonPanel.Name = "ExcludedButtonPanel"
         Me.ExcludedButtonPanel.Padding = New System.Windows.Forms.Padding(0, 2, 0, 12)
         Me.ExcludedButtonPanel.Size = New System.Drawing.Size(600, 49)
@@ -392,7 +403,7 @@ Partial Class QuickAccessSettingsPage
         '
         Me.HistoryCaptionLabel.Dock = System.Windows.Forms.DockStyle.Top
         Me.HistoryCaptionLabel.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
-        Me.HistoryCaptionLabel.Location = New System.Drawing.Point(0, 520)
+        Me.HistoryCaptionLabel.Location = New System.Drawing.Point(0, 564)
         Me.HistoryCaptionLabel.Name = "HistoryCaptionLabel"
         Me.HistoryCaptionLabel.Size = New System.Drawing.Size(600, 24)
         Me.HistoryCaptionLabel.TabIndex = 13
@@ -403,7 +414,7 @@ Partial Class QuickAccessSettingsPage
         Me.HistoryButtonPanel.AutoSize = True
         Me.HistoryButtonPanel.Controls.Add(Me.ClearHistoryButton)
         Me.HistoryButtonPanel.Dock = System.Windows.Forms.DockStyle.Top
-        Me.HistoryButtonPanel.Location = New System.Drawing.Point(0, 544)
+        Me.HistoryButtonPanel.Location = New System.Drawing.Point(0, 588)
         Me.HistoryButtonPanel.Name = "HistoryButtonPanel"
         Me.HistoryButtonPanel.Size = New System.Drawing.Size(600, 35)
         Me.HistoryButtonPanel.TabIndex = 14
@@ -424,7 +435,7 @@ Partial Class QuickAccessSettingsPage
         '
         Me.HistoryNoteLabel.Dock = System.Windows.Forms.DockStyle.Top
         Me.HistoryNoteLabel.ForeColor = System.Drawing.SystemColors.GrayText
-        Me.HistoryNoteLabel.Location = New System.Drawing.Point(0, 579)
+        Me.HistoryNoteLabel.Location = New System.Drawing.Point(0, 623)
         Me.HistoryNoteLabel.Name = "HistoryNoteLabel"
         Me.HistoryNoteLabel.Size = New System.Drawing.Size(600, 44)
         Me.HistoryNoteLabel.TabIndex = 15
@@ -451,9 +462,10 @@ Partial Class QuickAccessSettingsPage
         Me.Controls.Add(Me.FrequentNoteLabel)
         Me.Controls.Add(Me.FrequentPanel)
         Me.Controls.Add(Me.FrequentCaptionLabel)
+        Me.Controls.Add(Me.PageNoteLabel)
         Me.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
         Me.Name = "QuickAccessSettingsPage"
-        Me.Size = New System.Drawing.Size(600, 623)
+        Me.Size = New System.Drawing.Size(600, 667)
         Me.FrequentPanel.ResumeLayout(False)
         Me.FrequentPanel.PerformLayout()
         CType(Me.FrequentCountUpDown, System.ComponentModel.ISupportInitialize).EndInit()
@@ -504,4 +516,5 @@ Partial Class QuickAccessSettingsPage
     Friend WithEvents HistoryButtonPanel As System.Windows.Forms.FlowLayoutPanel
     Friend WithEvents ClearHistoryButton As System.Windows.Forms.Button
     Friend WithEvents HistoryNoteLabel As System.Windows.Forms.Label
+    Friend WithEvents PageNoteLabel As System.Windows.Forms.Label
 End Class

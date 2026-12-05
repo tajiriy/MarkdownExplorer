@@ -254,7 +254,7 @@ Partial Public Class ExplorerForm
                 menu.Add(3, "削除" & vbTab & "Delete", enabled:=paths.Count > 0)
                 menu.AddSeparator()
                 menu.Add(4, "パスのコピー" & vbTab & "Ctrl+Shift+C")
-                menu.Add(5, If(Not pinned.HasValue, "ピン留め／解除", If(pinned.Value, "ピン留めを外す", "ピン留め")) & vbTab & "Ctrl+Shift+P")
+                menu.Add(5, If(Not pinned.HasValue, "クイックアクセスにピン留め／外す", If(pinned.Value, "クイックアクセスからピン留めを外す", "クイックアクセスにピン留めする")) & vbTab & "Ctrl+Shift+P")
                 command = menu.Track(Handle, position.X, position.Y)
             End Using
             If command <= 0 OrElse IsDisposed Then Return
@@ -314,7 +314,7 @@ Partial Public Class ExplorerForm
         Dim isFolder As Boolean = target IsNot Nothing AndAlso target.Item2
         Dim isMarkdown As Boolean = target IsNot Nothing AndAlso Not target.Item2 AndAlso IsMarkdownName(IO.Path.GetFileName(target.Item1))
         Dim pinned As Boolean? = AllPinned(paths)
-        items.Add(New AppMenuItem(If(Not pinned.HasValue, "ピン留め／解除", If(pinned.Value, "ピン留めを外す", "ピン留め")) & vbTab & "Ctrl+Shift+P", AddressOf TogglePinForSelection))
+        items.Add(New AppMenuItem(If(Not pinned.HasValue, "クイックアクセスにピン留め／外す", If(pinned.Value, "クイックアクセスからピン留めを外す", "クイックアクセスにピン留めする")) & vbTab & "Ctrl+Shift+P", AddressOf TogglePinForSelection))
         items.Add(New AppMenuItem("パスのコピー" & vbTab & "Ctrl+Shift+C", AddressOf CopySelectionPaths))
         If one AndAlso isMarkdown Then
             items.Add(New AppMenuItem("ビューワで開く" & vbTab & "Enter", AddressOf OpenFocusedSelection))
