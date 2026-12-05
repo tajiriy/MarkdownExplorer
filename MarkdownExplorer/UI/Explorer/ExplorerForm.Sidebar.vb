@@ -82,6 +82,7 @@ Partial Public Class ExplorerForm
     Private Async Sub StartPins()
         _pinsNode = New TreeNode("クイックアクセス") With {.ImageIndex = 0, .SelectedImageIndex = 0}
         SidebarTree.Nodes.Insert(0, _pinsNode)
+        SetSectionIcon(_pinsNode, PinsShellName)
         ' よく使う・最近使った（M1-96・M1-96a）はピン留めの下
         AddUsageSections()
         Dim startup As AppServices.QuickAccessStartup
@@ -197,8 +198,6 @@ Partial Public Class ExplorerForm
             _buildingPins = False
             SidebarTree.EndUpdate()
         End Try
-        ' グループの開閉の矢印を、今の開閉に合わせる（畳んだまま足したグループは、開閉の知らせが来ないため。M4-08）
-        RefreshSidebarGlyphs()
         ' 作ったばかりのグループは、名前をすぐ打てるようにする（M1-94a）
         If _editGroupAfterLoad <> 0 Then
             Dim created As TreeNode = FindGroupNode(_editGroupAfterLoad)

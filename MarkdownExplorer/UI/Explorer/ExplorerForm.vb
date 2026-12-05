@@ -306,28 +306,24 @@ Public Class ExplorerForm
 
     ''' <summary>
     ''' サイドバーを用意する（02 §4.1）。ドライブの節を置き、その上にピン留め・よく使う・最近使ったの節を足す（M1-92〜）。
-    ''' アイコンは OS の小さいアイコンの大きさにする。0 番は空の絵（アイコンを取るまでと、知らせの行）、1・2 番は節・グループの見出しの開閉の矢印
-    ''' （± の箱の代わり。見出しの前の空きをなくす。03 §4、M4-08）。
+    ''' アイコンは OS の小さいアイコンの大きさにする。0 番は空の絵（アイコンを取るまでと、知らせの行）。節の見出しも、ほかの項目と同じくツリーの
+    ''' 開閉の印で開閉し、アイコンを付ける（子が見出しより一段右に下がる。03 §4。M4-37）。
     ''' </summary>
     Private Sub InitializeSidebar()
         SidebarImageList.ImageSize = SystemInformation.SmallIconSize
         ' ImageList は絵を写して持つので、渡した絵は捨てる
-        Using blank As New Bitmap(SidebarImageList.ImageSize.Width, SidebarImageList.ImageSize.Height),
-              collapsed As Bitmap = TreeViewStyle.DrawChevron(SidebarImageList.ImageSize, expanded:=False),
-              expanded As Bitmap = TreeViewStyle.DrawChevron(SidebarImageList.ImageSize, expanded:=True)
+        Using blank As New Bitmap(SidebarImageList.ImageSize.Width, SidebarImageList.ImageSize.Height)
             SidebarImageList.Images.Add(blank)
-            SidebarImageList.Images.Add(collapsed)
-            SidebarImageList.Images.Add(expanded)
         End Using
         ' 字下げを詰める（96 DPI で 12px。デザイナの値は DPI に合わせて広がらないので、ここで決める。03 §4、M4-08）
         SidebarTree.Indent = LogicalToDeviceUnits(SidebarIndent)
         TreeViewStyle.Apply(SidebarTree)
         _drivesNode = New TreeNode("ドライブ／ネットワーク") With {.ImageIndex = 0, .SelectedImageIndex = 0}
         SidebarTree.Nodes.Add(_drivesNode)
+        SetSectionIcon(_drivesNode, ThisPcShellName)
         LoadDrives()
         ' ピン留めの節（M1-92）を一番上に、その下によく使う・最近使った（M1-96・M1-96a）を足す
         StartPins()
-        RefreshSidebarGlyphs()
         TreeViewStyle.SetRowSpacing(SidebarTree, LogicalToDeviceUnits(RowSpacing))
     End Sub
 
@@ -381,46 +377,58 @@ Public Class ExplorerForm
     ''' <summary>サイドバーの字下げ（96 DPI での値。03 §4、M4-08）。</summary>
     Private Const SidebarIndent As Integer = 12
 
-    ''' <summary>サイドバーの開閉の矢印の絵の番号（<see cref="InitializeSidebar"/>）。</summary>
-    Private Const CollapsedGlyph As Integer = 1
-    Private Const ExpandedGlyph As Integer = 2
-
     ''' <summary>ハンドルを作り直したら（DPI の変更など）、テーマを当て直す。</summary>
     Private Sub SidebarTree_HandleCreated(sender As Object, e As EventArgs) Handles SidebarTree.HandleCreated
         TreeViewStyle.Apply(SidebarTree)
         TreeViewStyle.SetRowSpacing(SidebarTree, LogicalToDeviceUnits(RowSpacing))
     End Sub
 
-    ''' <summary>節の見出し（いちばん上の項目）とピンのグループか（開閉の矢印を出す項目）。</summary>
-    Private Shared Function IsSidebarHeader(node As TreeNode) As Boolean
-        Return node IsNot Nothing AndAlso (node.Parent Is Nothing OrElse TypeOf node.Tag Is SidebarGroup)
+    ' 節の見出しのアイコン（シェルの名前。標準エクスプローラと同じ絵を、その Windows から取る。03 §4。M4-37）
+    ''' <summary>クイックアクセス: お気に入りの星。</summary>
+    Private Const PinsShellName As String = "shell:::{323CA680-C24D-4099-B94D-446DD2D7249E}"
+    ''' <summary>よく使う: よく使うフォルダー。</summary>
+    Private Const FrequentShellName As String = "shell:::{3936E9E4-D92C-4EEE-A85A-BC16D5EA0819}"
+    ''' <summary>ドライブ／ネットワーク: PC。</summary>
+    Private Const ThisPcShellName As String = "shell:::{20D04FE0-3AEA-1069-A2D8-08002B30309D}"
+
+    ''' <summary>最近使った: 最近使った項目のフォルダ（そのフォルダのアイコン）。</summary>
+    Private Shared Function RecentShellName() As String
+        Return Environment.GetFolderPath(Environment.SpecialFolder.Recent)
     End Function
 
     ''' <summary>
-    ''' 節の見出しの画像を、開閉の状態の矢印にする（子のない見出しは開閉できないので、矢印を出さない）。ピンのグループ・ドライブ・フォルダは、
-    ''' ツリーの開閉の印（Explorer のテーマの ▸）で開くので、絵の矢印は出さない（ツリーはルートの項目に開閉の印を出さない。M4-35）。
+    ''' 節の見出しに、シェルの項目 shellName のアイコンを付ける（STA スレッドで取って、サイドバーのイメージリストに名前で足す。取れなければ空の絵のまま。
+    ''' 03 §4。M4-37）。
     ''' </summary>
-    Private Shared Sub SetHeaderGlyph(node As TreeNode)
-        If node Is Nothing OrElse node.Parent IsNot Nothing Then Return
-        Dim glyph As Integer = If(node.Nodes.Count = 0, 0, If(node.IsExpanded, ExpandedGlyph, CollapsedGlyph))
-        If node.ImageIndex = glyph AndAlso node.SelectedImageIndex = glyph Then Return
-        node.ImageIndex = glyph
-        node.SelectedImageIndex = glyph
-    End Sub
-
-    ''' <summary>すべての見出し（節とピンのグループ）の矢印を、今の開閉に合わせる（節を作ったとき・ピンを並べ直したとき）。</summary>
-    Private Sub RefreshSidebarGlyphs()
-        For Each section As TreeNode In SidebarTree.Nodes
-            SetHeaderGlyph(section)
-            For Each child As TreeNode In section.Nodes
-                SetHeaderGlyph(child)
-            Next
-        Next
-    End Sub
-
-    ''' <summary>見出しを開閉したら、矢印を替える（03 §4、M4-08）。</summary>
-    Private Sub SidebarTree_GlyphExpandOrCollapse(sender As Object, e As TreeViewEventArgs) Handles SidebarTree.AfterExpand, SidebarTree.AfterCollapse
-        SetHeaderGlyph(e.Node)
+    Private Async Sub SetSectionIcon(node As TreeNode, shellName As String)
+        If String.IsNullOrEmpty(shellName) Then Return
+        Dim key As String = "section:" & shellName
+        If SidebarImageList.Images.ContainsKey(key) Then
+            node.ImageKey = key
+            node.SelectedImageKey = key
+            Return
+        End If
+        Dim image As Bitmap
+        Try
+            image = Await StaWorker.RunAsync("SectionIcon", Function() ShellIcons.SmallImageForShellName(shellName))
+        Catch ex As Exception
+            ' アイコンは飾りなので、取れなければ空の絵のまま続ける（その Windows にない項目など）
+            AppServices.Log.Write(LogLevel.Warning, "サイドバーの見出しのアイコンを取れなかった: " & shellName, ex)
+            Return
+        End Try
+        If image Is Nothing Then Return
+        Try
+            If IsDisposed Then Return
+            ' 番号ではなく名前で付ける（ほかの絵を足しても、ずれない）
+            If Not SidebarImageList.Images.ContainsKey(key) Then SidebarImageList.Images.Add(key, image)
+            node.ImageKey = key
+            node.SelectedImageKey = key
+        Catch ex As Exception
+            ' 想定外。飾りなので、記録して空の絵のまま続ける（Async Sub の外へ出さない）
+            AppServices.Log.Write(LogLevel.Error, "サイドバーの見出しのアイコンを付ける途中で想定外のエラー: " & shellName, ex)
+        Finally
+            image.Dispose()
+        End Try
     End Sub
 
     ''' <summary>
@@ -526,12 +534,6 @@ Public Class ExplorerForm
         ' 開閉の印（▸。ピンのグループ・ドライブ・フォルダ）のクリックは、TreeView が開閉するだけにする（そこへ移らない。NodeMouseClick は印の
         ' クリックでも起きる。M4-35a）
         If SidebarTree.HitTest(e.Location).Location = TreeViewHitTestLocations.PlusMinus Then Return
-        ' 見出しの矢印（文字より左）のクリックで開閉する（± の箱の代わり。03 §4、M4-08）。畳むときは子の開閉を保つ（Toggle・Collapse() は
-        ' 子もすべて畳むので、ピンのグループの「畳んだ」を覚え、ドライブの下で開いたフォルダも畳んでしまう。M4-35）
-        If e.Button = MouseButtons.Left AndAlso IsSidebarHeader(e.Node) AndAlso e.X < e.Node.Bounds.Left Then
-            If e.Node.IsExpanded Then e.Node.Collapse(True) Else e.Node.Expand()
-            Return
-        End If
         Dim entry As SidebarEntry = SidebarEntryOf(e.Node)
         If entry Is Nothing Then Return
         If e.Button = MouseButtons.Left Then PerformSidebarAction(entry, SidebarGesture.Click)
