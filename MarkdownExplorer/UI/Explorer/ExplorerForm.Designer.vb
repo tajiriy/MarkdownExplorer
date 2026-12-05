@@ -89,6 +89,7 @@ Partial Class ExplorerForm
         Me.AddressCompletionTimer = New System.Windows.Forms.Timer(Me.components)
         Me.PreviewReloadTimer = New System.Windows.Forms.Timer(Me.components)
         Me.SidebarImageList = New System.Windows.Forms.ImageList(Me.components)
+        Me.ListIconImageList = New System.Windows.Forms.ImageList(Me.components)
         Me.SidebarMenu = New System.Windows.Forms.ContextMenuStrip(Me.components)
         Me.NewGroupMenuItem = New System.Windows.Forms.ToolStripMenuItem()
         Me.RenameGroupMenuItem = New System.Windows.Forms.ToolStripMenuItem()
@@ -452,6 +453,7 @@ Partial Class ExplorerForm
         Me.ItemList.Name = "ItemList"
         Me.ItemList.OwnerDraw = True
         Me.ItemList.Size = New System.Drawing.Size(600, 653)
+        Me.ItemList.SmallImageList = Me.ListIconImageList
         Me.ItemList.TabIndex = 0
         Me.ItemList.UseCompatibleStateImageBehavior = False
         Me.ItemList.View = System.Windows.Forms.View.Details
@@ -661,6 +663,12 @@ Partial Class ExplorerForm
         Me.SidebarImageList.ColorDepth = System.Windows.Forms.ColorDepth.Depth32Bit
         Me.SidebarImageList.ImageSize = New System.Drawing.Size(16, 16)
         Me.SidebarImageList.TransparentColor = System.Drawing.Color.Transparent
+        '
+        'ListIconImageList
+        '
+        Me.ListIconImageList.ColorDepth = System.Windows.Forms.ColorDepth.Depth32Bit
+        Me.ListIconImageList.ImageSize = New System.Drawing.Size(1, 16)
+        Me.ListIconImageList.TransparentColor = System.Drawing.Color.Transparent
         '
         'SidebarMenu
         '
@@ -969,4 +977,5 @@ Partial Class ExplorerForm
     Friend WithEvents PreviewReloadTimer As System.Windows.Forms.Timer
     Friend WithEvents PreviewButton As System.Windows.Forms.ToolStripButton
     Friend WithEvents SearchBoxFrame As System.Windows.Forms.Panel
+    Friend WithEvents ListIconImageList As System.Windows.Forms.ImageList
 End Class
