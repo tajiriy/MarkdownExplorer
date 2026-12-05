@@ -69,26 +69,10 @@ Namespace Platform
         End Sub
 
         ''' <summary>
-        ''' システムのイメージリストの小さいアイコン index の絵（アルファ付き。一覧の行の高さに合わせて余白を足すため。<see cref="PaddedIconList"/>。M4-34）。
-        ''' 取れなければ Nothing。絵は呼び出し側が Dispose する。UI スレッドで呼ぶ。
+        ''' システムのイメージリスト（小さいアイコン）。取れなければ IntPtr.Zero。最初の 1 回は、ほかのスレッドがアイコンを問い合わせる前に UI スレッドで
+        ''' 呼んでおく（シェルがイメージリストを用意している間に、ほかのスレッドが SHGetFileInfo でアイコンを取ると、アイコンが返らないことがある。M4-34a）。
         ''' </summary>
-        Friend Shared Function SmallIconBitmap(index As Integer) As Bitmap
-            If index < 0 Then Return Nothing
-            Dim list As IntPtr = SmallImageList()
-            If list = IntPtr.Zero Then Return Nothing
-            Dim handle As IntPtr = ImageList_GetIcon(list, index, ILD_TRANSPARENT)
-            If handle = IntPtr.Zero Then Return Nothing
-            Try
-                Using icon As Icon = Icon.FromHandle(handle)
-                    Return icon.ToBitmap()
-                End Using
-            Finally
-                DestroyIcon(handle)
-            End Try
-        End Function
-
-        ''' <summary>システムのイメージリスト（小さいアイコン）。取れなければ IntPtr.Zero。</summary>
-        Private Shared Function SmallImageList() As IntPtr
+        Friend Shared Function SmallImageList() As IntPtr
             If _smallImageList = IntPtr.Zero Then
                 Dim info As New SHFILEINFO()
                 _smallImageList = SHGetFileInfo("file", FILE_ATTRIBUTE_NORMAL, info, InfoSize, SHGFI_SYSICONINDEX Or SHGFI_SMALLICON Or SHGFI_USEFILEATTRIBUTES)

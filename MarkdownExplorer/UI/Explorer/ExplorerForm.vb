@@ -123,6 +123,8 @@ Public Class ExplorerForm
         Text = Core.Startup.AppTitle.Format(Nothing, My.Application.Info.Version)
         ' 検索の範囲は、最後に選んだ範囲から始める（02 §3.3、M4-03）
         SetScopeWithoutRemembering(AppServices.Settings.Search.LastScope)
+        ' システムのイメージリストを、ドライブなどのアイコンを問い合わせる前に用意しておく（ShellIcons.SmallImageList の説明。M4-34a）
+        ShellIcons.SmallImageList()
         ApplyListRowSpacing()
         _fileIconLoader = New PerFileIconLoader(AddressOf FileIconLoaded)
         UpdateSortArrow()
@@ -333,38 +335,39 @@ Public Class ExplorerForm
     Private Const RowSpacing As Integer = 4
 
     ''' <summary>
-    ''' 一覧の行の間を空ける（M4-34）。詳細表示の行の高さは、小さいアイコンの絵の高さと文字の高さで決まり、OS はアイコンを行の上端に描くので、
-    ''' 一覧には、システムのイメージリストのアイコンに上下の余白を足した絵（<see cref="PaddedIconList"/>）を使う。OS が決める行の高さは、絵が
-    ''' 文字より高いかどうかで足し方が変わるので、余白なしの絵で既定の行の高さを読み、それに <see cref="RowSpacing"/> を足した高さになるよう、
-    ''' 絵の高さを読み直して合わせる（サイドバーと同じだけ空ける）。画面のフォント・DPI が変わったら呼び直す（作った絵を捨てて作り直す）。
+    ''' 一覧の行の間を空ける（M4-34・M4-34a）。詳細表示の行の高さは、小さいアイコンのイメージリストの絵の高さと文字の高さで決まるので、一覧には、
+    ''' 行の高さにしたい高さの空白の絵のイメージリスト（<see cref="ListRowSpacer"/>）を貼り、名前の列のアイコンは自分で縦の中央に描く
+    ''' （<see cref="DrawEntryName"/>・<see cref="DrawResultName"/>）。OS が決める行の高さは、絵が文字より高いかどうかで足し方が変わるので、
+    ''' アイコンの高さの絵で既定の行の高さを読み、それに <see cref="RowSpacing"/> を足した高さになるよう、絵の高さを読み直して合わせる
+    ''' （サイドバーと同じだけ空ける）。画面のフォント・DPI が変わったら呼び直す。
     ''' </summary>
     Private Sub ApplyListRowSpacing()
-        If _listIcons Is Nothing Then _listIcons = New PaddedIconList(ListIconImageList)
+        If _listRows Is Nothing Then _listRows = New ListRowSpacer(ListIconImageList)
         Dim iconSize As Size = SystemInformation.SmallIconSize
         Dim key As String = iconSize.ToString() & "/" & ItemList.Font.Height.ToString(Globalization.CultureInfo.InvariantCulture)
         If key = _listIconKey Then Return
         _listIconKey = key
-        _listIcons.Reset(iconSize, iconSize.Height)
-        Dim natural As Integer = PaddedIconList.RowHeight(ItemList)
+        _listRows.Reset(iconSize.Width, iconSize.Height)
+        Dim natural As Integer = ListRowSpacer.RowHeight(ItemList)
         Dim height As Integer = Math.Max(iconSize.Height, ItemList.Font.Height) + LogicalToDeviceUnits(RowSpacing)
-        _listIcons.Reset(iconSize, height)
+        _listRows.Reset(iconSize.Width, height)
         If natural > 0 Then
-            Dim actual As Integer = PaddedIconList.RowHeight(ItemList)
+            Dim actual As Integer = ListRowSpacer.RowHeight(ItemList)
             Dim target As Integer = natural + LogicalToDeviceUnits(RowSpacing)
-            If actual > 0 AndAlso actual <> target Then _listIcons.Reset(iconSize, height + target - actual)
+            If actual > 0 AndAlso actual <> target Then _listRows.Reset(iconSize.Width, height + target - actual)
         End If
         ItemList.Invalidate()
     End Sub
 
-    ''' <summary>一覧のアイコン（余白を足した絵。M4-34）。</summary>
-    Private _listIcons As PaddedIconList
+    ''' <summary>一覧の行の高さを決める空白の絵のイメージリスト（M4-34a）。</summary>
+    Private _listRows As ListRowSpacer
 
     ''' <summary>今の一覧のアイコンの絵を作ったときの、アイコンの大きさと文字の高さ（同じなら作り直さない）。</summary>
     Private _listIconKey As String
 
-    ''' <summary>システムのイメージリストの番号を、一覧のアイコンの番号にする（M4-34）。</summary>
-    Private Function ListIconIndex(systemIndex As Integer) As Integer
-        Return If(_listIcons Is Nothing, -1, _listIcons.Map(systemIndex))
+    ''' <summary>一覧の項目の、システムのイメージリストのアイコンの番号（項目の Tag に持つ。なければ -1。M4-34a）。</summary>
+    Private Shared Function SystemIconIndexOf(item As ListViewItem) As Integer
+        Return If(TypeOf item.Tag Is Integer, CInt(item.Tag), -1)
     End Function
 
     Private Sub ItemList_FontChanged(sender As Object, e As EventArgs) Handles ItemList.FontChanged
@@ -393,9 +396,12 @@ Public Class ExplorerForm
         Return node IsNot Nothing AndAlso (node.Parent Is Nothing OrElse TypeOf node.Tag Is SidebarGroup)
     End Function
 
-    ''' <summary>見出しの画像を、開閉の状態の矢印にする（子のない見出しは開閉できないので、矢印を出さない）。</summary>
+    ''' <summary>
+    ''' 節の見出しの画像を、開閉の状態の矢印にする（子のない見出しは開閉できないので、矢印を出さない）。ピンのグループ・ドライブ・フォルダは、
+    ''' ツリーの開閉の印（Explorer のテーマの ▸）で開くので、絵の矢印は出さない（ツリーはルートの項目に開閉の印を出さない。M4-35）。
+    ''' </summary>
     Private Shared Sub SetHeaderGlyph(node As TreeNode)
-        If Not IsSidebarHeader(node) Then Return
+        If node Is Nothing OrElse node.Parent IsNot Nothing Then Return
         Dim glyph As Integer = If(node.Nodes.Count = 0, 0, If(node.IsExpanded, ExpandedGlyph, CollapsedGlyph))
         If node.ImageIndex = glyph AndAlso node.SelectedImageIndex = glyph Then Return
         node.ImageIndex = glyph
@@ -421,21 +427,44 @@ Public Class ExplorerForm
     ''' ドライブの節を並べ直す（M1-23）。割り当てたネットワークドライブもここに並ぶ。ドライブの文字はすぐに並べ（問い合わせない）、
     ''' 表示名とアイコンは、ドライブごとに UI スレッドの外で取って入れ替える（切断したネットワークドライブで画面を止めない）。
     ''' ドライブの後に、索引のルートにした UNC の場所（<c>\\nas\share</c>。M1-34）を並べる。こちらは表示名を取らず、パスのまま出す
-    ''' （シェルの表示名は共有の名前だけで、どのサーバーか分からないため）。
+    ''' （シェルの表示名は共有の名前だけで、どのサーバーか分からないため）。並べ直しても残ったドライブ・共有の項目は作り直さない（開いた
+    ''' フォルダのツリーを保つ。M4-35a）。
     ''' </summary>
     Private Sub LoadDrives()
         ' 閉じる途中に、ドライブの抜き差しの知らせから呼ばれたとき
         If IsDisposed Then Return
+        Dim roots As List(Of String) = Environment.GetLogicalDrives().
+            Concat(RootLayout.Create(AppServices.Settings.Indexing.Roots).UncPaths()).Distinct(StringComparer.OrdinalIgnoreCase).ToList()
+        Dim wanted As New HashSet(Of String)(roots, StringComparer.OrdinalIgnoreCase)
         SidebarTree.BeginUpdate()
         Try
-            _drivesNode.Nodes.Clear()
-            For Each root As String In Environment.GetLogicalDrives()
-                _drivesNode.Nodes.Add(New TreeNode(root.TrimEnd("\"c)) With {.Tag = root, .ToolTipText = root, .ImageIndex = 0, .SelectedImageIndex = 0})
-                LoadDriveInfo(root)
+            ' 外れたドライブ・共有の項目を除く
+            For i As Integer = _drivesNode.Nodes.Count - 1 To 0 Step -1
+                Dim path As String = TryCast(_drivesNode.Nodes(i).Tag, String)
+                If path Is Nothing OrElse Not wanted.Contains(path) Then _drivesNode.Nodes.RemoveAt(i)
             Next
-            For Each share As String In RootLayout.Create(AppServices.Settings.Indexing.Roots).UncPaths()
-                _drivesNode.Nodes.Add(New TreeNode(share) With {.Tag = share, .ToolTipText = share, .ImageIndex = 0, .SelectedImageIndex = 0})
-                LoadDriveInfo(share)
+            ' 並べる順にそろえる（残った項目を使い、なければ作る）。表示名とアイコンは、残った項目も取り直す（メディアの出し入れで替わるため）
+            For k As Integer = 0 To roots.Count - 1
+                Dim root As String = roots(k)
+                Dim at As Integer = -1
+                For j As Integer = k To _drivesNode.Nodes.Count - 1
+                    If String.Equals(TryCast(_drivesNode.Nodes(j).Tag, String), root, StringComparison.OrdinalIgnoreCase) Then
+                        at = j
+                        Exit For
+                    End If
+                Next
+                If at < 0 Then
+                    _drivesNode.Nodes.Insert(k, NewSidebarFolderNode(root, If(RootPath.IsUnc(root), root, root.TrimEnd("\"c))))
+                Else
+                    If at <> k Then
+                        Dim moved As TreeNode = _drivesNode.Nodes(at)
+                        moved.Remove()
+                        _drivesNode.Nodes.Insert(k, moved)
+                    End If
+                    ' メディアを入れ替えうるドライブは、前のメディアのツリーを残さない（畳んで、次に開いたときに読み直す）
+                    If RootKinds.IsRemovableMedia(root) Then ResetSidebarFolder(_drivesNode.Nodes(k))
+                End If
+                LoadDriveInfo(root)
             Next
             _drivesNode.Expand()
         Finally
@@ -467,8 +496,16 @@ Public Class ExplorerForm
             Dim node As TreeNode = _drivesNode.Nodes.Cast(Of TreeNode)().FirstOrDefault(Function(candidate) String.Equals(TryCast(candidate.Tag, String), root, StringComparison.OrdinalIgnoreCase))
             If node Is Nothing Then Return
             If info.Image IsNot Nothing Then
-                If SidebarImageList.Images.ContainsKey(root) Then SidebarImageList.Images.RemoveByKey(root)
-                SidebarImageList.Images.Add(root, info.Image)
+                Dim at As Integer = SidebarImageList.Images.IndexOfKey(root)
+                If at >= 0 Then
+                    ' 同じ番号のまま差し替える（外して足し直すと後ろの絵の番号がずれ、番号で絵を持つほかの項目〔クイックアクセス・フォルダのツリー〕が
+                    ' 別の絵になる。M4-35a）。差し替えは大きさをそろえない（足すときはそろえる）ので、イメージリストの大きさにする
+                    Using sized As New Bitmap(info.Image, SidebarImageList.ImageSize)
+                        SidebarImageList.Images(at) = sized
+                    End Using
+                Else
+                    SidebarImageList.Images.Add(root, info.Image)
+                End If
                 node.ImageKey = root
                 node.SelectedImageKey = root
             End If
@@ -486,9 +523,13 @@ Public Class ExplorerForm
     ''' <see cref="SidebarEntry"/>（移った操作の種類も持つ。M1-91・M1-92）。中クリックは <see cref="SidebarTree_MouseUp"/>。
     ''' </summary>
     Private Sub SidebarTree_NodeMouseClick(sender As Object, e As TreeNodeMouseClickEventArgs) Handles SidebarTree.NodeMouseClick
-        ' 見出しの矢印（文字より左）のクリックで開閉する（± の箱の代わり。03 §4、M4-08）
+        ' 開閉の印（▸。ピンのグループ・ドライブ・フォルダ）のクリックは、TreeView が開閉するだけにする（そこへ移らない。NodeMouseClick は印の
+        ' クリックでも起きる。M4-35a）
+        If SidebarTree.HitTest(e.Location).Location = TreeViewHitTestLocations.PlusMinus Then Return
+        ' 見出しの矢印（文字より左）のクリックで開閉する（± の箱の代わり。03 §4、M4-08）。畳むときは子の開閉を保つ（Toggle・Collapse() は
+        ' 子もすべて畳むので、ピンのグループの「畳んだ」を覚え、ドライブの下で開いたフォルダも畳んでしまう。M4-35）
         If e.Button = MouseButtons.Left AndAlso IsSidebarHeader(e.Node) AndAlso e.X < e.Node.Bounds.Left Then
-            e.Node.Toggle()
+            If e.Node.IsExpanded Then e.Node.Collapse(True) Else e.Node.Expand()
             Return
         End If
         Dim entry As SidebarEntry = SidebarEntryOf(e.Node)
@@ -1602,7 +1643,8 @@ Public Class ExplorerForm
         Dim entry As FileEntry = _contents.Entries(e.ItemIndex)
         Dim key As String = IconKey.ForEntry(entry)
         Dim keyInfo As ShellIconInfo = KeyInfoFor(entry, key)
-        Dim item As New ListViewItem(entry.Name) With {.ImageIndex = ListIconIndex(If(key IsNot Nothing, keyInfo.Index, PerFileIconIndex(entry, keyInfo)))}
+        ' アイコンは名前の列を描くときに描く（行の高さを決める空白の絵を指し、システムのイメージリストの番号は Tag に持つ。M4-34a）
+        Dim item As New ListViewItem(entry.Name) With {.ImageIndex = 0, .Tag = If(key IsNot Nothing, keyInfo.Index, PerFileIconIndex(entry, keyInfo))}
         item.SubItems.Add(If(entry.LastWriteTimeUtc = DateTime.MinValue, "", entry.LastWriteTimeUtc.ToLocalTime().ToString("yyyy/MM/dd HH:mm")))
         item.SubItems.Add(keyInfo.TypeName)
         item.SubItems.Add(FolderContents.FormatSize(entry))
