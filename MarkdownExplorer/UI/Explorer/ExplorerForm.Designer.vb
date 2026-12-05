@@ -27,6 +27,7 @@ Partial Class ExplorerForm
         Me.AddressBarPanel = New System.Windows.Forms.Panel()
         Me.BreadcrumbToolStrip = New System.Windows.Forms.ToolStrip()
         Me.AddressTextBox = New System.Windows.Forms.TextBox()
+        Me.TabBar = New MarkdownExplorer.TabStripBar()
         Me.CommandToolStrip = New System.Windows.Forms.ToolStrip()
         Me.RefreshButton = New System.Windows.Forms.ToolStripButton()
         Me.SettingsButton = New System.Windows.Forms.ToolStripButton()
@@ -744,6 +745,16 @@ Partial Class ExplorerForm
         Me.ImportPinsMenuItem.Size = New System.Drawing.Size(220, 22)
         Me.ImportPinsMenuItem.Text = "ピンをインポート..."
         '
+        'TabBar
+        '
+        Me.TabBar.AccessibleName = "タブ"
+        Me.TabBar.Dock = System.Windows.Forms.DockStyle.Top
+        Me.TabBar.Location = New System.Drawing.Point(0, 0)
+        Me.TabBar.Name = "TabBar"
+        Me.TabBar.Size = New System.Drawing.Size(1184, 32)
+        Me.TabBar.TabIndex = 5
+        Me.TabBar.TabStop = False
+        '
         'ExplorerForm
         '
         Me.AutoScaleDimensions = New System.Drawing.SizeF(96.0!, 96.0!)
@@ -753,6 +764,7 @@ Partial Class ExplorerForm
         Me.Controls.Add(Me.MainSplit)
         Me.Controls.Add(Me.SearchBarPanel)
         Me.Controls.Add(Me.ToolbarPanel)
+        Me.Controls.Add(Me.TabBar)
         Me.Controls.Add(Me.StatusBar)
         Me.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
         Me.KeyPreview = True
@@ -797,6 +809,7 @@ Partial Class ExplorerForm
     End Sub
 
     Friend WithEvents ToolbarPanel As System.Windows.Forms.Panel
+    Friend WithEvents TabBar As MarkdownExplorer.TabStripBar
     Friend WithEvents AddressBarPanel As System.Windows.Forms.Panel
     Friend WithEvents BreadcrumbToolStrip As System.Windows.Forms.ToolStrip
     Friend WithEvents AddressTextBox As System.Windows.Forms.TextBox

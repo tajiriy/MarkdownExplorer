@@ -594,13 +594,24 @@ Public Class TabStripBar
         Return New TabStripBarAccessibleObject(Me)
     End Function
 
-    ''' <summary>読み上げなどから、タブを選ぶ（クリックと同じく、持ち主に知らせる）。</summary>
+    ''' <summary>
+    ''' 読み上げなどから、タブを選ぶ（クリックと同じく、持ち主に知らせる）。読み上げの呼び出しの中では働かせず、メッセージの順に回す（ほかのプロセスからの
+    ''' 呼び出しの中で、フォーカスを動かしたり、表示を読み込んだりしないように）。
+    ''' </summary>
     Private Sub RequestSelect(index As Integer)
-        If index >= 0 AndAlso index < _tabs.Count AndAlso index <> _selected Then RaiseEvent SelectRequested(Me, New TabStripEventArgs(index, Point.Empty))
+        If Not IsHandleCreated OrElse index < 0 OrElse index >= _tabs.Count Then Return
+        ' 回している間に閉じた・並べ替えたタブを取り違えないように、タブそのものを覚えて、後で位置を引き直す
+        Dim item As TabStripItem = _tabs(index)
+        BeginInvoke(New MethodInvoker(
+            Sub()
+                Dim current As Integer = _tabs.IndexOf(item)
+                If current >= 0 AndAlso current <> _selected Then RaiseEvent SelectRequested(Me, New TabStripEventArgs(current, Point.Empty))
+            End Sub))
     End Sub
 
     Private Sub RequestNewTab()
-        RaiseEvent NewTabRequested(Me, EventArgs.Empty)
+        If Not IsHandleCreated Then Return
+        BeginInvoke(New MethodInvoker(Sub() RaiseEvent NewTabRequested(Me, EventArgs.Empty)))
     End Sub
 
     Private NotInheritable Class TabStripBarAccessibleObject

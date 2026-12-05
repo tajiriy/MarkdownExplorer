@@ -1,5 +1,6 @@
 ﻿Imports MarkdownExplorer.Core.FileSystem
 Imports MarkdownExplorer.Core.Search
+Imports MarkdownExplorer.Core.Tabs
 
 ' エクスプローラウィンドウのタブ（02 §5.1。04 §3。07 §1 #252。M4-18〜）。一覧・検索バー・プレビューなどのコントロールはウィンドウに 1 組だけ持ち、
 ' タブ（ExplorerTab）は状態だけを持つ（戻る／進むの履歴と、後ろにある間の検索の条件・最後にフォーカスがあった場所）。今の表示は、今のタブの履歴の
@@ -45,6 +46,270 @@ Partial Public Class ExplorerForm
             Next
         Next
     End Sub
+
+    ' ---- タブの帯と、開く・切り替える・閉じる（M4-19） ----
+
+    ''' <summary>最初のタブを帯に出す（Load で）。</summary>
+    Private Sub InitializeTabs()
+        TabBar.InsertTab(0, New TabStripItem("", Nothing, CurrentTab))
+        TabBar.SelectedIndex = 0
+        UpdateTabTitle()
+    End Sub
+
+    ''' <summary>
+    ''' 今のタブの見出しとヒントを、今の表示に合わせる（フォルダを出した・検索結果・候補表示に入った・出た）。searchText は、検索結果の行がまだない
+    ''' 知らせの表示（索引の読み込み中など）のときの入力。
+    ''' </summary>
+    Private Sub UpdateTabTitle(Optional searchText As String = Nothing)
+        If _currentTab Is Nothing Then Return
+        Dim index As Integer = _tabs.IndexOf(_currentTab)
+        If index < 0 OrElse index >= TabBar.Tabs.Count Then Return
+        Dim title As String
+        Dim tip As String
+        If _showingCandidates Then
+            title = TabTitles.Candidates
+            tip = TabTitles.Candidates
+        ElseIf _shownQuery IsNot Nothing OrElse Not String.IsNullOrWhiteSpace(searchText) Then
+            ' 検索結果（_shownQuery は、検索結果を出している間だけある）
+            Dim query As String = If(_shownQuery, searchText)
+            title = TabTitles.ForSearch(query)
+            tip = title & "（範囲: " & ScopeComboBox.Text & "）"
+        Else
+            title = TabTitles.ForFolder(CurrentFolder)
+            tip = CurrentFolder
+        End If
+        TabBar.UpdateTab(index, title, tip)
+    End Sub
+
+    ''' <summary>新しいタブ（Ctrl+T・＋）。今のタブのフォルダを出し、検索ボックスにフォーカスを置く（候補は出さない。02 §5.1）。</summary>
+    Private Sub OpenNewTab()
+        Dim path As String = CurrentFolder
+        If String.IsNullOrEmpty(path) OrElse IsRenaming() Then Return
+        SaveCurrentTab()
+        Dim tab As New ExplorerTab()
+        tab.History.Visit(New HistoryEntry(path, Nothing))
+        tab.SavedSearch = NewTabSearch()
+        tab.LastFocus = TabFocus.SearchBox
+        Dim index As Integer = _tabs.IndexOf(_currentTab) + 1
+        _tabs.Insert(index, tab)
+        TabBar.InsertTab(index, New TabStripItem(TabTitles.ForFolder(path), path, tab))
+        ShowTab(tab)
+    End Sub
+
+    ''' <summary>新しいタブの検索の条件（モードは新しいウィンドウと同じ、範囲は前回の範囲、正規表現・フルパスは OFF、クエリは空。02 §5.1）。</summary>
+    Private Shared Function NewTabSearch() As TabSearchState
+        Dim search As Core.Settings.SearchSettings = AppServices.Settings.Search
+        Return New TabSearchState("", search.InitialMode, search.LastScope, False, False)
+    End Function
+
+    ''' <summary>次（forward）・前のタブへ（Ctrl+Tab・Ctrl+PageDown／Ctrl+Shift+Tab・Ctrl+PageUp。端では反対の端へ）。</summary>
+    Private Sub SwitchToAdjacentTab(forward As Boolean)
+        If _tabs.Count < 2 Then Return
+        Dim index As Integer = TabStripLayout.NextIndex(_tabs.Count, _tabs.IndexOf(CurrentTab), forward)
+        If index >= 0 Then SwitchToTab(_tabs(index))
+    End Sub
+
+    ''' <summary>tab へ切り替える。今のタブで進んでいる処理を取り消し、今の表示・検索の条件・フォーカスの場所を残してから出す。</summary>
+    Private Sub SwitchToTab(tab As ExplorerTab)
+        If tab Is Nothing OrElse tab Is CurrentTab OrElse Not _tabs.Contains(tab) Then Return
+        ' 一覧で名前を変えている間は切り替えない（一覧が替わると、編集の結果を別の項目に当ててしまう）
+        If IsRenaming() Then Return
+        SaveCurrentTab()
+        ShowTab(tab)
+    End Sub
+
+    ''' <summary>tab を閉じる（Ctrl+W・×・中クリック）。最後のタブならウィンドウを閉じる（確かめない）。今のタブなら、右（なければ左）のタブを出す。</summary>
+    Private Sub CloseTab(tab As ExplorerTab)
+        If tab Is Nothing OrElse Not _tabs.Contains(tab) OrElse IsRenaming() Then Return
+        If _tabs.Count <= 1 Then
+            Close()
+            Return
+        End If
+        If tab Is CurrentTab Then
+            Dim index As Integer = _tabs.IndexOf(tab)
+            Dim neighbor As ExplorerTab = _tabs(If(index + 1 < _tabs.Count, index + 1, index - 1))
+            SaveCurrentTab()
+            RemoveTab(tab)
+            ShowTab(neighbor)
+        Else
+            RemoveTab(tab)
+            TabBar.SelectedIndex = _tabs.IndexOf(CurrentTab)
+        End If
+    End Sub
+
+    Private Sub RemoveTab(tab As ExplorerTab)
+        Dim index As Integer = _tabs.IndexOf(tab)
+        If index < 0 Then Return
+        _tabs.RemoveAt(index)
+        TabBar.RemoveTabAt(index)
+    End Sub
+
+    ''' <summary>
+    ''' 今のタブで進んでいる処理（入力の待ち・検索・打ってすぐ Enter の待ち・フォルダの読み込み・アドレスの入力）を取り消し、今の表示を履歴の今の項目に、
+    ''' 検索の条件とフォーカスの場所をタブに残す（02 §5.1。04 §3）。
+    ''' </summary>
+    Private Sub SaveCurrentTab()
+        Dim tab As ExplorerTab = CurrentTab
+        tab.LastFocus = FocusedPlace()
+        CancelTabWork()
+        Dim history As NavigationHistory(Of HistoryEntry) = tab.History
+        If history.Index >= 0 AndAlso _tabShown Then
+            Dim current As HistoryEntry = history.Current
+            Dim view As SearchView = CaptureSearchView()
+            If view Is Nothing Then
+                history.ReplaceCurrent(New HistoryEntry(current.Path, If(IsShowingResults, current.FocusedName, FocusedEntryName()), Nothing))
+            ElseIf current.SearchView IsNot Nothing Then
+                history.ReplaceCurrent(New HistoryEntry(current.Path, current.FocusedName, view))
+            Else
+                ' フォルダの項目の上に検索結果を出していた（フォルダの項目はそのまま、表示をすぐ後ろに入れる。「戻る」でフォルダへ戻れ、進む履歴も残る）
+                history.InsertAfterCurrent(New HistoryEntry(current.Path, Nothing, view))
+            End If
+        End If
+        tab.SavedSearch = New TabSearchState(SearchBox.Text, _searchMode, SelectedScope, RegexButton.Checked, FullPathButton.Checked)
+        TrimSearchViews()
+    End Sub
+
+    ''' <summary>今のタブで進んでいる処理を取り消す（版の番号を進め、待ちをやめる）。</summary>
+    Private Sub CancelTabWork()
+        SearchDelayTimer.Stop()
+        CancelSearches()
+        _searchPending = False
+        _searchWaitingForIndex = False
+        _searchWaitingForFullText = False
+        _openWhenReady = False
+        _candidatesVersion += 1
+        _navigationVersion += 1
+        If _loadCancellation IsNot Nothing Then _loadCancellation.Cancel()
+        _pendingHistoryIndex = -1
+        EndAddressEdit()
+    End Sub
+
+    ''' <summary>tab を今のタブにして出す（検索の条件を戻し、履歴の今の項目を、戻ると同じ経路で出し直し、最後にフォーカスがあった場所へ戻す）。</summary>
+    Private Sub ShowTab(tab As ExplorerTab)
+        _currentTab = tab
+        TabBar.SelectedIndex = _tabs.IndexOf(tab)
+        Dim saved As TabSearchState = If(tab.SavedSearch, NewTabSearch())
+        tab.SavedSearch = Nothing
+        ApplyTabSearch(saved)
+        Dim entry As HistoryEntry = tab.History.Current
+        ' 検索の入力はあるが、表示を残していない（結果を待っていた・索引の読み込み中の知らせ）なら、フォルダを出した後で検索し直す
+        Dim searchAgain As Boolean = entry.SearchView Is Nothing AndAlso Not String.IsNullOrWhiteSpace(saved.Query)
+        Dim query As String = saved.Query
+        Dim place As TabFocus = tab.LastFocus
+        ' フォーカスは、出し終えた後にも戻す（前のタブの検索結果をやめるときに、検索ボックスから一覧へ移るため）
+        _tabShown = False
+        LoadFolder(entry.Path, tab.History.Index, entry.FocusedName, restoreView:=entry.SearchView, tabSwitch:=True,
+                   loaded:=Sub()
+                               If tab IsNot _currentTab Then Return
+                               If searchAgain Then SearchQueryAgain(query)
+                               RestoreFocus(place)
+                           End Sub,
+                   failed:=Sub(ex) If tab Is _currentTab Then ShowUnreachableTab(entry, searchAgain, query, place))
+        RestoreFocus(place)
+        UpdateNavigationButtons()
+    End Sub
+
+    ''' <summary>検索の条件をコントロールに戻す（検索し直さない。モード・範囲は、最後に使ったものとしては覚えない）。</summary>
+    Private Sub ApplyTabSearch(search As TabSearchState)
+        _restoringTab = True
+        Try
+            _suppressSearch = True
+            Try
+                SearchBox.Text = search.Query
+            Finally
+                _suppressSearch = False
+            End Try
+            ShowSearchMode(search.Mode)
+            SetScopeWithoutRemembering(search.Scope)
+            RegexButton.Checked = search.Regex
+            FullPathButton.Checked = search.FullPath
+        Finally
+            _restoringTab = False
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' 切り替えたタブのフォルダを読み込めなかった（消えた・切断・アクセス拒否。知らせは LoadFolder がステータスバーに出す）。前のタブの表示を残さず、
+    ''' そのタブの場所の空の一覧を出す（検索結果の表示を残していれば、それを出す。戻る・上へ・F5 で続けられる）。履歴はそのまま。
+    ''' </summary>
+    Private Sub ShowUnreachableTab(entry As HistoryEntry, searchAgain As Boolean, query As String, place As TabFocus)
+        StopWatching()
+        ShowContents(New FolderContents(entry.Path, New List(Of FileEntry)()), keepMessage:=True)
+        _tabShown = True
+        If entry.SearchView IsNot Nothing Then
+            RestoreSearchView(entry.SearchView)
+        ElseIf searchAgain Then
+            SearchQueryAgain(query)
+        End If
+        UpdateNavigationButtons()
+        RestoreFocus(place)
+    End Sub
+
+    ''' <summary>タブに残していた入力で、検索し直す（フォルダを出した後。検索結果をやめたときに入力が消えるので、入れ直す）。</summary>
+    Private Sub SearchQueryAgain(query As String)
+        _suppressSearch = True
+        Try
+            SearchBox.Text = query
+        Finally
+            _suppressSearch = False
+        End Try
+        RunSearch()
+    End Sub
+
+    ''' <summary>
+    ''' 今のタブの表示を出し終えたか（タブを切り替えて、そのタブの表示を読み込んでいる間は False。その間の一覧・検索結果は前のタブのものなので、
+    ''' 離れるときに今のタブの履歴へ書かない）。
+    ''' </summary>
+    Private _tabShown As Boolean = True
+
+    ''' <summary>タブの検索の条件をコントロールに戻している間 True（条件の変更で検索し直さない）。</summary>
+    Private _restoringTab As Boolean
+
+    ''' <summary>今フォーカスのある場所。</summary>
+    Private Function FocusedPlace() As TabFocus
+        If SearchBox.Focused Then Return TabFocus.SearchBox
+        If SidebarTree.Focused Then Return TabFocus.Sidebar
+        If AddressTextBox.Focused OrElse AddressCompletionList.Focused Then Return TabFocus.AddressBar
+        If PreviewView.ContainsFocus Then Return TabFocus.Preview
+        Return TabFocus.List
+    End Function
+
+    ''' <summary>タブで最後にフォーカスがあった場所へ戻す（アドレスの入力は続けないので一覧。プレビューを出していなければ一覧）。</summary>
+    Private Sub RestoreFocus(place As TabFocus)
+        Select Case place
+            Case TabFocus.SearchBox
+                SearchBox.Focus()
+            Case TabFocus.Sidebar
+                SidebarTree.Focus()
+            Case TabFocus.Preview
+                If PreviewView.Visible AndAlso _previewReady Then PreviewView.Focus() Else ItemList.Focus()
+            Case Else
+                ItemList.Focus()
+        End Select
+    End Sub
+
+    Private Sub TabBar_SelectRequested(sender As Object, e As TabStripEventArgs) Handles TabBar.SelectRequested
+        SwitchToTab(TabAt(e.Index))
+    End Sub
+
+    Private Sub TabBar_CloseRequested(sender As Object, e As TabStripEventArgs) Handles TabBar.CloseRequested
+        CloseTab(TabAt(e.Index))
+    End Sub
+
+    Private Sub TabBar_NewTabRequested(sender As Object, e As EventArgs) Handles TabBar.NewTabRequested
+        OpenNewTab()
+    End Sub
+
+    ''' <summary>帯の中のドラッグで並べ替えた。タブの並びを帯に合わせる。</summary>
+    Private Sub TabBar_TabMoved(sender As Object, e As TabMovedEventArgs) Handles TabBar.TabMoved
+        _tabs.Clear()
+        _tabs.AddRange(TabBar.Tabs.Select(Function(item) DirectCast(item.Tag, ExplorerTab)))
+    End Sub
+
+    Private Function TabAt(index As Integer) As ExplorerTab
+        If index < 0 OrElse index >= TabBar.Tabs.Count Then Return Nothing
+        Return TryCast(TabBar.Tabs(index).Tag, ExplorerTab)
+    End Function
 
     ''' <summary>タブで最後にフォーカスがあった場所（切り替えたら、そこへ戻す。初めて表示するタブは一覧）。</summary>
     Private Enum TabFocus

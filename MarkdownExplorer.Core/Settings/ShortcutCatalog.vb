@@ -59,7 +59,10 @@
             New ShortcutEntry("Ctrl++／Ctrl+-／Ctrl+0", "プレビューの拡大／縮小／100% に戻す（プレビューにフォーカスがあるとき）"),
             New ShortcutEntry("F5", "再読み込み（このフォルダの索引も補正）"),
             New ShortcutEntry("Ctrl+N", "新しいウィンドウ"),
-            New ShortcutEntry("Ctrl+W", "ウィンドウを閉じる"),
+            New ShortcutEntry("Ctrl+T", "新しいタブ"),
+            New ShortcutEntry("Ctrl+W", "タブを閉じる（最後のタブならウィンドウを閉じる）"),
+            New ShortcutEntry("Ctrl+Tab／Ctrl+PageDown", "次のタブ"),
+            New ShortcutEntry("Ctrl+Shift+Tab／Ctrl+PageUp", "前のタブ"),
             New ShortcutEntry("Ctrl+,", "設定"),
             New ShortcutEntry("Shift+F10／アプリケーションキー", "右クリックメニュー")}
 

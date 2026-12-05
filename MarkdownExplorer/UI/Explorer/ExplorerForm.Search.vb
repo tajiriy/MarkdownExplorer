@@ -271,6 +271,8 @@ Partial Public Class ExplorerForm
     ''' 何もしない。変換中なら、確定を待ってから）。
     ''' </summary>
     Private Sub RerunSearchAfterConditionChanged()
+        ' タブを切り替えて、そのタブの条件を戻している間は、検索し直さない（M4-19）
+        If _restoringTab Then Return
         _openWhenReady = False
         If Not IsShowingResults OrElse _showingCandidates OrElse String.IsNullOrWhiteSpace(SearchBox.Text) Then Return
         SearchDelayTimer.Stop()
@@ -609,6 +611,7 @@ Partial Public Class ExplorerForm
         _showingCandidates = False
         _shownQuery = query
         _shownWithoutQuickAccess = withoutQuickAccess
+        UpdateTabTitle()
         _shownTotalCount = totalCount
         If _showingSearchMessage Then ShowSearchMessage("")
         Dim rows As List(Of SearchResultRow) = items
@@ -712,6 +715,7 @@ Partial Public Class ExplorerForm
         _shownQuery = Nothing
         _shownWithoutQuickAccess = False
         _shownFullTextQuery = Nothing
+        UpdateTabTitle(SearchBox.Text)
         _fullTextProgressRow = Nothing
         If _showingSearchMessage Then ShowSearchMessage("")
         ItemList.BeginUpdate()
@@ -820,6 +824,7 @@ Partial Public Class ExplorerForm
         _shownQuery = Nothing
         _shownWithoutQuickAccess = False
         _openWhenReady = False
+        UpdateTabTitle()
         ' 前回の検索のヒットを放す（04 §5）
         If _searchRunner IsNot Nothing Then _searchRunner.Reset()
         CancelSnippets()
@@ -1055,6 +1060,7 @@ Partial Public Class ExplorerForm
         _fullTextProgressRow = Nothing
         _showingCandidates = view.Candidates
         _shownQuery = If(view.Candidates, Nothing, view.Query)
+        UpdateTabTitle()
         _shownWithoutQuickAccess = False
         _shownTotalCount = view.TotalCount
         If _showingSearchMessage Then ShowSearchMessage("")
@@ -1513,6 +1519,7 @@ Partial Public Class ExplorerForm
         _candidatesWithoutIndex = withoutIndex
         _shownQuery = Nothing
         _shownWithoutQuickAccess = False
+        UpdateTabTitle()
         ItemList.BeginUpdate()
         Try
             ItemList.SelectedIndices.Clear()

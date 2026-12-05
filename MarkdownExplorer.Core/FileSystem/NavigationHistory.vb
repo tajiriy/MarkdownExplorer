@@ -63,6 +63,20 @@
             _index = _entries.Count - 1
         End Sub
 
+        ''' <summary>
+        ''' 今の項目のすぐ後ろに入れて、そこへ移る（今より先の項目は捨てない。エクスプローラのタブを切り替えるときに、フォルダの上に出していた検索結果を
+        ''' 履歴に残す。M4-19）。上限を超えたら古いものから捨てる。
+        ''' </summary>
+        Public Sub InsertAfterCurrent(entry As T)
+            _entries.Insert(_index + 1, entry)
+            _index += 1
+            If _entries.Count > _maxCount Then
+                Dim excess As Integer = _entries.Count - _maxCount
+                _entries.RemoveRange(0, excess)
+                _index = Math.Max(0, _index - excess)
+            End If
+        End Sub
+
         ''' <summary>履歴の中の位置へ移った（戻る・進む）。</summary>
         Public Sub MoveTo(position As Integer)
             If position < 0 OrElse position >= _entries.Count Then Throw New ArgumentOutOfRangeException(NameOf(position))

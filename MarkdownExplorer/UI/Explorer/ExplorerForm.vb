@@ -136,6 +136,8 @@ Public Class ExplorerForm
         InitializeSidebar()
         StartIndexStatus()
         StartSearch()
+        ' タブの帯（02 §5.1、M4-19）
+        InitializeTabs()
         LoadFolder(If(InitialFolder, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)), -1, If(InitialFolder Is Nothing, Nothing, InitialSelection), usage:=InitialSource)
         ' 開いたときのフォーカス（02 §3.1）。検索ボックスなら候補を出す（フォーカスしただけでは出さないので、ここで出す。M4-01）。フォルダは読み込んだ後も、Esc で見られる
         ActiveControl = If(FocusSearchOnStart, DirectCast(SearchBox, Control), ItemList)
@@ -496,10 +498,13 @@ Public Class ExplorerForm
     ''' selectName は、表示した後で選ぶ項目の名前（上へ・戻るで、元いたフォルダを選ぶため）。
     ''' refresh は、変更の監視による読み直し（M1-22）。利用者の移動ではないので移動の版を上げず、「読み込み中」も出さず、
     ''' 選択（複数でも）・フォーカス・一番上の行を保つ。
+    ''' tabSwitch は、タブを切り替えて、そのタブの履歴の今の項目を出す（履歴を動かさず、前のタブの表示を履歴に書かず、利用として数えない。M4-19）。
+    ''' loaded は、表示し終えたときに呼ぶ。
     ''' </summary>
     Private Async Sub LoadFolder(path As String, historyIndex As Integer, selectName As String, Optional refresh As Boolean = False,
                                  Optional restoreView As SearchView = Nothing, Optional failed As Action(Of Exception) = Nothing,
-                                 Optional usage As NavigationSource = NavigationSource.None)
+                                 Optional usage As NavigationSource = NavigationSource.None, Optional tabSwitch As Boolean = False,
+                                 Optional loaded As Action = Nothing)
         If Not refresh Then
             _navigationVersion += 1
             ' 名前を変えた・作った項目を選ぶのは、そのフォルダの読み直しだけ（ほかへ移ったら捨てる。M3-16・M3-17）
@@ -534,14 +539,22 @@ Public Class ExplorerForm
             Dim keepResults As Boolean = IsShowingResults AndAlso (refresh OrElse Not resultsAtStart OrElse resultsGenerationAtStart <> _resultsGeneration)
             Dim view As ListViewState = If(refresh AndAlso samePath AndAlso Not keepResults, CaptureListViewState(), Nothing)
             ' 検索結果・候補から移るなら、その表示を履歴に残す（「戻る」で出し直す。02 §3.8、M1-89）
-            Dim leavingView As SearchView = If(Not refresh AndAlso Not keepResults, CaptureSearchView(), Nothing)
+            Dim leavingView As SearchView = If(Not refresh AndAlso Not keepResults AndAlso Not tabSwitch, CaptureSearchView(), Nothing)
             ShowContents(contents, updateList:=Not keepResults, keepMessage:=refresh AndAlso samePath)
             If Not samePath Then _folderShownVersion += 1
             ' 最初の右クリックを速くするため、起動後に 1 回だけ、右クリックメニューを裏で作っておく（M3-24）
             WarmUpContextMenu(contents)
-            UpdateHistory(path, historyIndex, leavingName, leavingView, keepResults)
-            ' 利用として数える（移った操作の種類による。02 §4.3、M1-91）
-            If Not refresh Then NoteNavigation(path, usage)
+            If Not tabSwitch Then
+                If _tabShown Then
+                    UpdateHistory(path, historyIndex, leavingName, leavingView, keepResults)
+                Else
+                    ' タブを切り替えて、そのタブの表示を出す前に移った（一覧は前のタブのもの）。今の項目はそのままにして移る
+                    UpdateHistory(path, historyIndex, CurrentTab.History.Current.FocusedName, Nothing, keepResults:=True)
+                End If
+            End If
+            If Not refresh Then _tabShown = True
+            ' 利用として数える（移った操作の種類による。02 §4.3、M1-91。タブの切り替えは数えない）
+            If Not refresh AndAlso Not tabSwitch Then NoteNavigation(path, usage)
             If keepResults Then
                 ' 一覧は検索結果のまま。範囲が「このフォルダ以下」の検索結果なら、下のフォルダが替わったので検索し直す（07 §1 #83）
                 If Not samePath AndAlso Not _showingCandidates AndAlso _shownQuery IsNot Nothing AndAlso QueryScope(_shownQuery) <> SearchScope.All Then RunSearch()
@@ -554,7 +567,7 @@ Public Class ExplorerForm
                 ApplyReloadSelection(path)
             Else
                 ' 同じフォルダを開き直したときは、フォーカスのあった項目を選び直す
-                SelectEntry(If(selectName, If(samePath, leavingName, Nothing)))
+                SelectEntry(If(selectName, If(samePath AndAlso Not tabSwitch, leavingName, Nothing)))
             End If
             UpdateNavigationButtons()
             ' 表示したフォルダの直下を、索引にも反映する（閲覧時補正。02 §2.5、M1-59。サービスが裏で列挙し直して当てるので、待たない）
@@ -573,6 +586,7 @@ Public Class ExplorerForm
             ' 01 §7.1 の「フォルダ表示」の測り方（移動の操作 → 一覧に全項目が並ぶ）に合わせて、描き終えるまでを測る
             ItemList.Update()
             AppServices.Log.Write(LogLevel.Debug, String.Format("フォルダを表示した: {0}、{1:N0} 件、{2:F0} ms", path, contents.Entries.Count, watch.Elapsed.TotalMilliseconds))
+            If loaded IsNot Nothing Then loaded()
         Catch ex As OperationCanceledException
             ' 新しい移動に取って代わられた
         Catch ex As Exception When TypeOf ex Is UnauthorizedAccessException OrElse TypeOf ex Is IO.IOException OrElse TypeOf ex Is ArgumentException
@@ -1219,6 +1233,7 @@ Public Class ExplorerForm
         _contents = contents
         Text = If(String.IsNullOrEmpty(contents.Path), "MarkdownExplorer", IO.Path.GetFileName(contents.Path.TrimEnd("\"c)) & " - MarkdownExplorer")
         If Text.StartsWith(" - ", StringComparison.Ordinal) Then Text = contents.Path & Text
+        UpdateTabTitle()
         If updateList Then
             ItemList.VirtualListSize = contents.Entries.Count
             ItemList.Invalidate()

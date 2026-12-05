@@ -152,4 +152,33 @@ Public Class FolderPathTests
         Assert.IsNull(FolderPath.ShortForDisplay(Nothing, 40))
     End Sub
 
+    ''' <summary>今の項目の後ろに入れても、進む履歴は残る（M4-19）。上限を超えたら古いものから捨てる。</summary>
+    <TestMethod>
+    Public Sub InsertAfterCurrentKeepsForward()
+        Dim history As New NavigationHistory(Of String)()
+        history.Visit("A")
+        history.Visit("B")
+        history.Visit("C")
+        history.MoveTo(1)
+        history.InsertAfterCurrent("B+")
+        Assert.AreEqual(4, history.Count)
+        Assert.AreEqual(2, history.Index)
+        Assert.AreEqual("B+", history.Current)
+        Assert.AreEqual("C", history(3))
+        Assert.IsTrue(history.CanGoForward)
+        Dim small As New NavigationHistory(Of Integer)(3)
+        small.Visit(1)
+        small.Visit(2)
+        small.Visit(3)
+        small.MoveTo(1)
+        small.InsertAfterCurrent(9)
+        Assert.AreEqual(3, small.Count)
+        Assert.AreEqual(9, small.Current)
+        Assert.AreEqual(2, small(0))
+        Assert.AreEqual(3, small(2))
+        Dim empty As New NavigationHistory(Of String)()
+        empty.InsertAfterCurrent("X")
+        Assert.AreEqual("X", empty.Current)
+    End Sub
+
 End Class
