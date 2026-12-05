@@ -11,7 +11,7 @@ Partial Public Class ExplorerForm
     ''' ウィンドウのどこにフォーカスがあっても効くキー（03 §5 の「上記以外の、表にあるキー」）の処理。当てはまらなければ Nothing。判定はすぐ行い、
     ''' 処理は返したものを呼んで行う（プレビューの WebView2 からは、後に回して呼ぶ。04 §7）。
     ''' Ctrl+F／Ctrl+E／F3: 検索ボックスへ（文字を全選択）。Ctrl+1〜4: 検索モード。Ctrl+Shift+F: 検索範囲の切替。Alt+D／Ctrl+L／F4: アドレスバーを編集。
-    ''' Ctrl+W: ウィンドウを閉じる。Ctrl+A: 一覧ですべて選ぶ（一覧にフォーカスがあるときだけ。テキスト入力・プレビューでは、その場の動作）。Ctrl+,: 設定（M1-99）。
+    ''' Ctrl+W: タブを閉じる（最後のタブならウィンドウを閉じる）。Ctrl+T: 新しいタブ。Ctrl+Tab／Ctrl+PageDown・Ctrl+Shift+Tab／Ctrl+PageUp: 次・前のタブ（M4-19）。Ctrl+A: 一覧ですべて選ぶ（一覧にフォーカスがあるときだけ。テキスト入力・プレビューでは、その場の動作）。Ctrl+,: 設定（M1-99）。
     ''' Alt+←／→／↑: 戻る・進む・上へ。Ctrl+H: 隠しの表示の切替。Ctrl+Shift+P: ピン留め・解除。Ctrl+N: 新しいウィンドウ。F5: 読み直す。
     ''' Alt+P: プレビューペインの表示の切替（M2-29a）。Ctrl+Shift+N: 新しいフォルダ（M3-17）。Ctrl+Shift+C: パスのコピー（M3-19）。Ctrl+Shift+T: ターミナルで開く（M3-21）。
     ''' </summary>
@@ -30,14 +30,21 @@ Partial Public Class ExplorerForm
             Case Keys.Control Or Keys.D5
                 Return Sub() SetSearchMode(SearchMode.Body)
             Case Keys.Control Or Keys.Shift Or Keys.F
-                ' 全体 ⇔ このフォルダ以下（範囲が変わったときの検索し直しは、選択の変更の通知で行う）
-                Return Sub() ScopeComboBox.SelectedIndex = If(ScopeComboBox.SelectedIndex = 1, 0, 1)
+                ' 全体 → このフォルダ以下 → このフォルダ直下 → 全体の順に回す（範囲が変わったときの検索し直しと、前回の範囲を覚えるのは、選択の変更の通知で行う）
+                Return Sub() ScopeComboBox.SelectedIndex = (Math.Max(0, ScopeComboBox.SelectedIndex) + 1) Mod ScopeComboBox.Items.Count
             Case Keys.Alt Or Keys.D, Keys.Control Or Keys.L, Keys.F4
                 ' F4 は、範囲のコンボボックスでは一覧を開くキーなので、そこでは任せる
                 If keyData = Keys.F4 AndAlso ScopeComboBox.Focused Then Return Nothing
                 Return AddressOf BeginAddressEdit
             Case Keys.Control Or Keys.W
-                Return AddressOf Close
+                ' タブを閉じる（最後のタブならウィンドウを閉じる。02 §5.1、M4-19）
+                Return Sub() CloseTab(CurrentTab)
+            Case Keys.Control Or Keys.T
+                Return AddressOf OpenNewTab
+            Case Keys.Control Or Keys.Tab, Keys.Control Or Keys.PageDown
+                Return Sub() SwitchToAdjacentTab(True)
+            Case Keys.Control Or Keys.Shift Or Keys.Tab, Keys.Control Or Keys.PageUp
+                Return Sub() SwitchToAdjacentTab(False)
             Case Keys.Control Or Keys.Oemcomma
                 ' 設定ウィンドウ（02 §10、M1-99）
                 Return AddressOf OpenSettings
@@ -59,8 +66,11 @@ Partial Public Class ExplorerForm
                 ' 外部エディタで開く（02 §8、M2-54）
                 Return AddressOf OpenSelectionInEditor
             Case Keys.Control Or Keys.N
-                ' 標準エクスプローラと同じく、今のフォルダを新しいウィンドウで開く
-                Return Sub() OpenNewWindow(If(String.IsNullOrEmpty(CurrentFolder), Nothing, CurrentFolder))
+                ' 標準エクスプローラと同じく、今のフォルダを新しいウィンドウで開く（タブを切り替えて読み込んでいる間は、切り替え先のタブのフォルダ）
+                Return Sub()
+                           Dim folder As String = TabFolder()
+                           OpenNewWindow(If(String.IsNullOrEmpty(folder), Nothing, folder))
+                       End Sub
             Case Keys.Control Or Keys.Shift Or Keys.C
                 ' パスのコピー（02 §5.4。ファイル操作のキーではないので、どこでも効く。対象の決め方はピン留めと同じ。M3-19）
                 Return AddressOf CopySelectionPaths
@@ -131,17 +141,17 @@ Partial Public Class ExplorerForm
     End Sub
 
     ''' <summary>
-    ''' フォルダ表示で、フォーカスのある項目を新しいウィンドウで開く（Ctrl+Enter。中クリックと同じ）。フォルダは新しいエクスプローラウィンドウ、Markdown は
+    ''' フォルダ表示で、フォーカスのある項目を新しいタブ・ビューワで開く（Ctrl+Enter。中クリックと同じ）。フォルダは新しいタブ（後ろ。M4-20）、Markdown は
     ''' 新しいビューワで開く（M3-00h。10MB を超えるものは確かめる）。フォルダへのショートカット・ほかのファイルには何もしない。
     ''' </summary>
-    Private Sub OpenFocusedItemInNewWindow()
+    Private Sub OpenFocusedItemInNewTab()
         Dim focused As ListViewItem = ItemList.FocusedItem
         If focused Is Nothing OrElse Not focused.Selected OrElse focused.Index >= _contents.Entries.Count Then Return
         Dim entry As FileEntry = _contents.Entries(focused.Index)
         Dim path As String = IO.Path.Combine(_contents.Path, entry.Name)
         Select Case OpenAction.For(entry, AppServices.Settings.General.MarkdownExtensions)
             Case OpenActionKind.Navigate
-                OpenNewWindow(path, NavigationSource.List)
+                OpenFolderInNewTab(path, NavigationSource.List)
             Case OpenActionKind.OpenInViewer
                 OpenInViewer(path, entry.Size, newWindow:=True)
         End Select

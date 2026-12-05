@@ -46,7 +46,7 @@ Partial Class ShortcutsSettingsPage
         'ExplorerCaptionLabel
         '
         Me.ExplorerCaptionLabel.Dock = System.Windows.Forms.DockStyle.Top
-        Me.ExplorerCaptionLabel.Font = New System.Drawing.Font("Yu Gothic UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
+        Me.ExplorerCaptionLabel.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
         Me.ExplorerCaptionLabel.Location = New System.Drawing.Point(0, 44)
         Me.ExplorerCaptionLabel.Name = "ExplorerCaptionLabel"
         Me.ExplorerCaptionLabel.Size = New System.Drawing.Size(600, 24)
@@ -82,7 +82,7 @@ Partial Class ShortcutsSettingsPage
         'ViewerCaptionLabel
         '
         Me.ViewerCaptionLabel.Dock = System.Windows.Forms.DockStyle.Bottom
-        Me.ViewerCaptionLabel.Font = New System.Drawing.Font("Yu Gothic UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
+        Me.ViewerCaptionLabel.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
         Me.ViewerCaptionLabel.Location = New System.Drawing.Point(0, 240)
         Me.ViewerCaptionLabel.Name = "ViewerCaptionLabel"
         Me.ViewerCaptionLabel.Padding = New System.Windows.Forms.Padding(0, 8, 0, 0)
@@ -125,7 +125,7 @@ Partial Class ShortcutsSettingsPage
         Me.Controls.Add(Me.ViewerCaptionLabel)
         Me.Controls.Add(Me.ViewerList)
         Me.Controls.Add(Me.NoteLabel)
-        Me.Font = New System.Drawing.Font("Yu Gothic UI", 9.0!, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
+        Me.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
         Me.Name = "ShortcutsSettingsPage"
         Me.Size = New System.Drawing.Size(600, 420)
         Me.ResumeLayout(False)

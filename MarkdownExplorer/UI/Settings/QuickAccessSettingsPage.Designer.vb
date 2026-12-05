@@ -67,7 +67,7 @@ Partial Class QuickAccessSettingsPage
         'FrequentCaptionLabel
         '
         Me.FrequentCaptionLabel.Dock = System.Windows.Forms.DockStyle.Top
-        Me.FrequentCaptionLabel.Font = New System.Drawing.Font("Yu Gothic UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
+        Me.FrequentCaptionLabel.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
         Me.FrequentCaptionLabel.Location = New System.Drawing.Point(0, 0)
         Me.FrequentCaptionLabel.Name = "FrequentCaptionLabel"
         Me.FrequentCaptionLabel.Size = New System.Drawing.Size(600, 24)
@@ -172,7 +172,7 @@ Partial Class QuickAccessSettingsPage
         'RecentCaptionLabel
         '
         Me.RecentCaptionLabel.Dock = System.Windows.Forms.DockStyle.Top
-        Me.RecentCaptionLabel.Font = New System.Drawing.Font("Yu Gothic UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
+        Me.RecentCaptionLabel.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
         Me.RecentCaptionLabel.Location = New System.Drawing.Point(0, 97)
         Me.RecentCaptionLabel.Name = "RecentCaptionLabel"
         Me.RecentCaptionLabel.Size = New System.Drawing.Size(600, 24)
@@ -239,7 +239,7 @@ Partial Class QuickAccessSettingsPage
         'HiddenCaptionLabel
         '
         Me.HiddenCaptionLabel.Dock = System.Windows.Forms.DockStyle.Top
-        Me.HiddenCaptionLabel.Font = New System.Drawing.Font("Yu Gothic UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
+        Me.HiddenCaptionLabel.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
         Me.HiddenCaptionLabel.Location = New System.Drawing.Point(0, 182)
         Me.HiddenCaptionLabel.Name = "HiddenCaptionLabel"
         Me.HiddenCaptionLabel.Size = New System.Drawing.Size(600, 24)
@@ -300,7 +300,7 @@ Partial Class QuickAccessSettingsPage
         'ExcludedCaptionLabel
         '
         Me.ExcludedCaptionLabel.Dock = System.Windows.Forms.DockStyle.Top
-        Me.ExcludedCaptionLabel.Font = New System.Drawing.Font("Yu Gothic UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
+        Me.ExcludedCaptionLabel.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
         Me.ExcludedCaptionLabel.Location = New System.Drawing.Point(0, 327)
         Me.ExcludedCaptionLabel.Name = "ExcludedCaptionLabel"
         Me.ExcludedCaptionLabel.Size = New System.Drawing.Size(600, 24)
@@ -391,7 +391,7 @@ Partial Class QuickAccessSettingsPage
         'HistoryCaptionLabel
         '
         Me.HistoryCaptionLabel.Dock = System.Windows.Forms.DockStyle.Top
-        Me.HistoryCaptionLabel.Font = New System.Drawing.Font("Yu Gothic UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
+        Me.HistoryCaptionLabel.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
         Me.HistoryCaptionLabel.Location = New System.Drawing.Point(0, 520)
         Me.HistoryCaptionLabel.Name = "HistoryCaptionLabel"
         Me.HistoryCaptionLabel.Size = New System.Drawing.Size(600, 24)
@@ -451,7 +451,7 @@ Partial Class QuickAccessSettingsPage
         Me.Controls.Add(Me.FrequentNoteLabel)
         Me.Controls.Add(Me.FrequentPanel)
         Me.Controls.Add(Me.FrequentCaptionLabel)
-        Me.Font = New System.Drawing.Font("Yu Gothic UI", 9.0!, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
+        Me.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
         Me.Name = "QuickAccessSettingsPage"
         Me.Size = New System.Drawing.Size(600, 623)
         Me.FrequentPanel.ResumeLayout(False)

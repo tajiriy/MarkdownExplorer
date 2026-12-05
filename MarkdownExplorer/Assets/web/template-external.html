@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ja">
+<html lang="ja" class="look-readable">
 <head>
 <meta charset="utf-8">
 <!-- プレビュー・ビューワのページ（04 §7）。アプリの資産として https://app.mdexplorer.example/ から読み込む（M2-05）。本文はホストからのメッセージで差し込む（M2-19）。
@@ -18,6 +18,9 @@
 <!-- 数式（KaTeX。M2-22）。フォントは woff2 だけを同梱する -->
 <link rel="stylesheet" href="lib/katex/katex.min.css">
 <link rel="stylesheet" href="app.css">
+<!-- 読みやすさ重視のスタイル（M4-14）。<html> の look-readable のときだけ効く（既定のスタイルなので初めから付けておき、ホストが look の
+     メッセージで付け外しする）。app.css の後に置く（同じ詳細度の規則で、app.css の本文のフォント・余白を上書きするため） -->
+<link rel="stylesheet" href="css/readable.css">
 <script src="lib/highlight/highlight.min.js" defer></script>
 <script src="lib/highlight/languages/powershell.min.js" defer></script>
 <script src="lib/highlight/languages/dos.min.js" defer></script>

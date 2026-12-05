@@ -809,6 +809,12 @@
       clearFindMarks();
       return;
     }
+    if (message.type === 'look') {
+      // 本文のスタイル（02 §7.4。M4-14）。読みやすさ重視なら <html> に look-readable を付ける（css/readable.css が効く）。GitHub なら外す。
+      // 本文は変えないので、描画は止めない
+      document.documentElement.classList.toggle('look-readable', message.look !== 'github');
+      return;
+    }
     if (message.type === 'style') {
       // 独自 CSS（M2-46。ホストが設定のファイルを読んで送る）。文字として入れる（HTML としては解釈しない）。CSP（style-src）の下で効き、外部の読み込み
       // （@import・url() の https など）は CSP が止める。本文は変えないので、描画は止めない

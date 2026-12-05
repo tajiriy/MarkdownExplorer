@@ -1,4 +1,5 @@
-﻿Imports MarkdownExplorer.Core.Viewer
+﻿Imports MarkdownExplorer.Core.Settings
+Imports MarkdownExplorer.Core.Viewer
 Imports Microsoft.VisualStudio.TestTools.UnitTesting
 
 ''' <summary>ビューワの本文のフォント・文字サイズ（M2-46a）。</summary>
@@ -40,6 +41,13 @@ Public Class ViewerFontTests
         StringAssert.Contains(problem, "長すぎ")
         Assert.IsNull(ViewerFont.ValidateFamily("a" & ChrW(7) & "b", problem))
         Assert.IsNotNull(problem)
+    End Sub
+
+    ''' <summary>スタイルの既定のフォント（設定の画面の見本に使う。M4-14）。読みやすさ重視は BIZ UDPゴシックから、GitHub は Segoe UI。</summary>
+    <TestMethod>
+    Public Sub DefaultFamiliesFollowStyle()
+        CollectionAssert.AreEqual(New String() {"BIZ UDPGothic", "Meiryo", "Yu Gothic UI"}, ViewerFont.DefaultFamilies(MarkdownStyle.Readable).ToArray())
+        CollectionAssert.AreEqual(New String() {"Segoe UI"}, ViewerFont.DefaultFamilies(MarkdownStyle.GitHub).ToArray())
     End Sub
 
 End Class

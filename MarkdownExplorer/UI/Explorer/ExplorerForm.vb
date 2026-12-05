@@ -3,6 +3,7 @@ Imports MarkdownExplorer.Core.FileSystem
 Imports MarkdownExplorer.Core.Index
 Imports MarkdownExplorer.Core.Logging
 Imports MarkdownExplorer.Core.QuickAccess
+Imports MarkdownExplorer.Core.Search
 Imports MarkdownExplorer.Core.Settings
 Imports MarkdownExplorer.Platform
 
@@ -18,9 +19,8 @@ Public Class ExplorerForm
     ''' <summary>フォルダの移動のたびに上げる。待っている間に利用者が別のフォルダへ移ったら、古い操作の結果で移動しないために使う。</summary>
     Private _navigationVersion As Integer
 
-    ' 履歴（M1-16）。ウィンドウごとに持つ。履歴は移動に成功したときだけ進める。
+    ' 履歴（M1-16）は、タブごとに持つ（CurrentTab.History。M4-18）。
     ' _pendingHistoryIndex は、戻る／進むで読み込んでいる先の位置（続けて押したときに、その先から数えるため。読み込んでいなければ -1）
-    Private ReadOnly _history As New NavigationHistory(Of HistoryEntry)()
     Private _pendingHistoryIndex As Integer = -1
     ''' <summary>次にフォルダを表示し終えたときにステータスバーに出す知らせ（最初のフォルダを開けなかった理由。M1-25a）。</summary>
     Private _pendingNotice As String
@@ -115,8 +115,12 @@ Public Class ExplorerForm
     End Sub
 
     Private Sub ExplorerForm_Load(sender As Object, e As EventArgs) Handles MyBase.Load
-        ' 検索の範囲は「全体」から始める（03 §1.1 の (2)）
-        ScopeComboBox.SelectedIndex = 0
+        ' 画面のフォント（02 §10、M4-12）
+        UiFonts.Apply(Me)
+        ' アプリのアイコン（03 §4、M4-15）
+        Icon = AppIcons.Application
+        ' 検索の範囲は、最後に選んだ範囲から始める（02 §3.3、M4-03）
+        SetScopeWithoutRemembering(AppServices.Settings.Search.LastScope)
         ShellIcons.AttachSmallImageList(ItemList)
         _fileIconLoader = New PerFileIconLoader(AddressOf FileIconLoaded)
         UpdateSortArrow()
@@ -132,9 +136,12 @@ Public Class ExplorerForm
         InitializeSidebar()
         StartIndexStatus()
         StartSearch()
+        ' タブの帯（02 §5.1、M4-19）
+        InitializeTabs()
         LoadFolder(If(InitialFolder, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)), -1, If(InitialFolder Is Nothing, Nothing, InitialSelection), usage:=InitialSource)
-        ' 開いたときのフォーカス（02 §3.1）。検索ボックスなら、フォーカスが来たときに候補を出す（SearchBox_Enter）。フォルダは読み込んだ後も、Esc で見られる
+        ' 開いたときのフォーカス（02 §3.1）。検索ボックスなら候補を出す（フォーカスしただけでは出さないので、ここで出す。M4-01）。フォルダは読み込んだ後も、Esc で見られる
         ActiveControl = If(FocusSearchOnStart, DirectCast(SearchBox, Control), ItemList)
+        If FocusSearchOnStart Then ShowCandidates()
         ' Markdown から起動して名前索引の読み込みを遅らせていたら、ここで始める（索引の知らせを受ける用意をした後。04 §10、M2-57）
         AppServices.EnsureIndexStarted()
     End Sub
@@ -215,6 +222,8 @@ Public Class ExplorerForm
             Next
             SetSplitterDistance(MainSplit, ToDevice(_logicalSidebarWidth))
             SetSplitterDistance(ContentSplit, ContentSplit.Width - ContentSplit.SplitterWidth - ToDevice(_logicalPreviewWidth))
+            ' サイドバーの字下げ（TreeView.Indent も WinForms が DPI に合わせない。M4-08）
+            SidebarTree.Indent = LogicalToDeviceUnits(SidebarIndent)
         Finally
             _applyingDpiLayout = False
         End Try
@@ -290,16 +299,69 @@ Public Class ExplorerForm
 
     ''' <summary>
     ''' サイドバーを用意する（02 §4.1）。ドライブの節を置き、その上にピン留め・よく使う・最近使ったの節を足す（M1-92〜）。
-    ''' アイコンは OS の小さいアイコンの大きさにする。0 番は節の見出し用の空の絵。
+    ''' アイコンは OS の小さいアイコンの大きさにする。0 番は空の絵（アイコンを取るまでと、知らせの行）、1・2 番は節・グループの見出しの開閉の矢印
+    ''' （± の箱の代わり。見出しの前の空きをなくす。03 §4、M4-08）。
     ''' </summary>
     Private Sub InitializeSidebar()
         SidebarImageList.ImageSize = SystemInformation.SmallIconSize
-        SidebarImageList.Images.Add(New Bitmap(SidebarImageList.ImageSize.Width, SidebarImageList.ImageSize.Height))
+        ' ImageList は絵を写して持つので、渡した絵は捨てる
+        Using blank As New Bitmap(SidebarImageList.ImageSize.Width, SidebarImageList.ImageSize.Height),
+              collapsed As Bitmap = TreeViewStyle.DrawChevron(SidebarImageList.ImageSize, expanded:=False),
+              expanded As Bitmap = TreeViewStyle.DrawChevron(SidebarImageList.ImageSize, expanded:=True)
+            SidebarImageList.Images.Add(blank)
+            SidebarImageList.Images.Add(collapsed)
+            SidebarImageList.Images.Add(expanded)
+        End Using
+        ' 字下げを詰める（96 DPI で 12px。デザイナの値は DPI に合わせて広がらないので、ここで決める。03 §4、M4-08）
+        SidebarTree.Indent = LogicalToDeviceUnits(SidebarIndent)
+        TreeViewStyle.Apply(SidebarTree)
         _drivesNode = New TreeNode("ドライブ／ネットワーク") With {.ImageIndex = 0, .SelectedImageIndex = 0}
         SidebarTree.Nodes.Add(_drivesNode)
         LoadDrives()
         ' ピン留めの節（M1-92）を一番上に、その下によく使う・最近使った（M1-96・M1-96a）を足す
         StartPins()
+        RefreshSidebarGlyphs()
+    End Sub
+
+    ''' <summary>サイドバーの字下げ（96 DPI での値。03 §4、M4-08）。</summary>
+    Private Const SidebarIndent As Integer = 12
+
+    ''' <summary>サイドバーの開閉の矢印の絵の番号（<see cref="InitializeSidebar"/>）。</summary>
+    Private Const CollapsedGlyph As Integer = 1
+    Private Const ExpandedGlyph As Integer = 2
+
+    ''' <summary>ハンドルを作り直したら（DPI の変更など）、テーマを当て直す。</summary>
+    Private Sub SidebarTree_HandleCreated(sender As Object, e As EventArgs) Handles SidebarTree.HandleCreated
+        TreeViewStyle.Apply(SidebarTree)
+    End Sub
+
+    ''' <summary>節の見出し（いちばん上の項目）とピンのグループか（開閉の矢印を出す項目）。</summary>
+    Private Shared Function IsSidebarHeader(node As TreeNode) As Boolean
+        Return node IsNot Nothing AndAlso (node.Parent Is Nothing OrElse TypeOf node.Tag Is SidebarGroup)
+    End Function
+
+    ''' <summary>見出しの画像を、開閉の状態の矢印にする（子のない見出しは開閉できないので、矢印を出さない）。</summary>
+    Private Shared Sub SetHeaderGlyph(node As TreeNode)
+        If Not IsSidebarHeader(node) Then Return
+        Dim glyph As Integer = If(node.Nodes.Count = 0, 0, If(node.IsExpanded, ExpandedGlyph, CollapsedGlyph))
+        If node.ImageIndex = glyph AndAlso node.SelectedImageIndex = glyph Then Return
+        node.ImageIndex = glyph
+        node.SelectedImageIndex = glyph
+    End Sub
+
+    ''' <summary>すべての見出し（節とピンのグループ）の矢印を、今の開閉に合わせる（節を作ったとき・ピンを並べ直したとき）。</summary>
+    Private Sub RefreshSidebarGlyphs()
+        For Each section As TreeNode In SidebarTree.Nodes
+            SetHeaderGlyph(section)
+            For Each child As TreeNode In section.Nodes
+                SetHeaderGlyph(child)
+            Next
+        Next
+    End Sub
+
+    ''' <summary>見出しを開閉したら、矢印を替える（03 §4、M4-08）。</summary>
+    Private Sub SidebarTree_GlyphExpandOrCollapse(sender As Object, e As TreeViewEventArgs) Handles SidebarTree.AfterExpand, SidebarTree.AfterCollapse
+        SetHeaderGlyph(e.Node)
     End Sub
 
     ''' <summary>
@@ -371,13 +433,18 @@ Public Class ExplorerForm
     ''' <see cref="SidebarEntry"/>（移った操作の種類も持つ。M1-91・M1-92）。中クリックは <see cref="SidebarTree_MouseUp"/>。
     ''' </summary>
     Private Sub SidebarTree_NodeMouseClick(sender As Object, e As TreeNodeMouseClickEventArgs) Handles SidebarTree.NodeMouseClick
+        ' 見出しの矢印（文字より左）のクリックで開閉する（± の箱の代わり。03 §4、M4-08）
+        If e.Button = MouseButtons.Left AndAlso IsSidebarHeader(e.Node) AndAlso e.X < e.Node.Bounds.Left Then
+            e.Node.Toggle()
+            Return
+        End If
         Dim entry As SidebarEntry = SidebarEntryOf(e.Node)
         If entry Is Nothing Then Return
         If e.Button = MouseButtons.Left Then OpenSidebarEntry(entry)
     End Sub
 
     ''' <summary>
-    ''' サイドバーの項目の中クリック。フォルダは新しいウィンドウ、Markdown は新しいビューワで開く（M1-24・M2-50）。TreeView の NodeMouseClick は
+    ''' サイドバーの項目の中クリック。フォルダは新しいタブ（後ろ。M4-20）、Markdown は新しいビューワで開く（M1-24・M2-50）。TreeView の NodeMouseClick は
     ''' 左・右のクリックでしか起きないので、マウスのボタンを離したときに、その位置の項目を見る。
     ''' </summary>
     Private Sub SidebarTree_MouseUp(sender As Object, e As MouseEventArgs) Handles SidebarTree.MouseUp
@@ -386,7 +453,7 @@ Public Class ExplorerForm
         Dim entry As SidebarEntry = If(node Is Nothing, Nothing, SidebarEntryOf(node))
         If entry Is Nothing Then Return
         If entry.IsFolder Then
-            OpenNewWindow(entry.Path, entry.Source)
+            OpenFolderInNewTab(entry.Path, entry.Source)
         ElseIf IsMarkdownName(LocationName(entry.Path)) Then
             OpenInViewer(entry.Path, 0, newWindow:=True)
         End If
@@ -402,15 +469,15 @@ Public Class ExplorerForm
     End Sub
 
     ''' <summary>
-    ''' サイドバーで選んでいる項目を、新しいウィンドウで開く（Ctrl+Enter。中クリックと同じ）。フォルダは新しいエクスプローラウィンドウ、Markdown は新しい
+    ''' サイドバーで選んでいる項目を、新しいタブ・ビューワで開く（Ctrl+Enter。中クリックと同じ）。フォルダは新しいタブ（後ろ。M4-20）、Markdown は新しい
     ''' ビューワで開く（M3-00h）。ほかのファイル・見出しには何もしない。
     ''' </summary>
-    Private Sub OpenSidebarSelectionInNewWindow()
+    Private Sub OpenSidebarSelectionInNewTab()
         If SidebarTree.SelectedNode Is Nothing Then Return
         Dim entry As SidebarEntry = SidebarEntryOf(SidebarTree.SelectedNode)
         If entry Is Nothing Then Return
         If entry.IsFolder Then
-            OpenNewWindow(entry.Path, entry.Source)
+            OpenFolderInNewTab(entry.Path, entry.Source)
         ElseIf IsMarkdownName(LocationName(entry.Path)) Then
             OpenInViewer(entry.Path, 0, newWindow:=True)
         End If
@@ -431,10 +498,13 @@ Public Class ExplorerForm
     ''' selectName は、表示した後で選ぶ項目の名前（上へ・戻るで、元いたフォルダを選ぶため）。
     ''' refresh は、変更の監視による読み直し（M1-22）。利用者の移動ではないので移動の版を上げず、「読み込み中」も出さず、
     ''' 選択（複数でも）・フォーカス・一番上の行を保つ。
+    ''' tabSwitch は、タブを切り替えて、そのタブの履歴の今の項目を出す（履歴を動かさず、前のタブの表示を履歴に書かず、利用として数えない。M4-19）。
+    ''' loaded は、表示し終えたときに呼ぶ。
     ''' </summary>
     Private Async Sub LoadFolder(path As String, historyIndex As Integer, selectName As String, Optional refresh As Boolean = False,
                                  Optional restoreView As SearchView = Nothing, Optional failed As Action(Of Exception) = Nothing,
-                                 Optional usage As NavigationSource = NavigationSource.None)
+                                 Optional usage As NavigationSource = NavigationSource.None, Optional tabSwitch As Boolean = False,
+                                 Optional loaded As Action = Nothing)
         If Not refresh Then
             _navigationVersion += 1
             ' 名前を変えた・作った項目を選ぶのは、そのフォルダの読み直しだけ（ほかへ移ったら捨てる。M3-16・M3-17）
@@ -469,17 +539,25 @@ Public Class ExplorerForm
             Dim keepResults As Boolean = IsShowingResults AndAlso (refresh OrElse Not resultsAtStart OrElse resultsGenerationAtStart <> _resultsGeneration)
             Dim view As ListViewState = If(refresh AndAlso samePath AndAlso Not keepResults, CaptureListViewState(), Nothing)
             ' 検索結果・候補から移るなら、その表示を履歴に残す（「戻る」で出し直す。02 §3.8、M1-89）
-            Dim leavingView As SearchView = If(Not refresh AndAlso Not keepResults, CaptureSearchView(), Nothing)
+            Dim leavingView As SearchView = If(Not refresh AndAlso Not keepResults AndAlso Not tabSwitch, CaptureSearchView(), Nothing)
             ShowContents(contents, updateList:=Not keepResults, keepMessage:=refresh AndAlso samePath)
             If Not samePath Then _folderShownVersion += 1
             ' 最初の右クリックを速くするため、起動後に 1 回だけ、右クリックメニューを裏で作っておく（M3-24）
             WarmUpContextMenu(contents)
-            UpdateHistory(path, historyIndex, leavingName, leavingView, keepResults)
-            ' 利用として数える（移った操作の種類による。02 §4.3、M1-91）
-            If Not refresh Then NoteNavigation(path, usage)
+            If Not tabSwitch Then
+                If _tabShown Then
+                    UpdateHistory(path, historyIndex, leavingName, leavingView, keepResults)
+                Else
+                    ' タブを切り替えて、そのタブの表示を出す前に移った（一覧は前のタブのもの）。今の項目はそのままにして移る
+                    UpdateHistory(path, historyIndex, CurrentTab.History.Current.FocusedName, Nothing, keepResults:=True)
+                End If
+            End If
+            If Not refresh Then _tabShown = True
+            ' 利用として数える（移った操作の種類による。02 §4.3、M1-91。タブの切り替えは数えない）
+            If Not refresh AndAlso Not tabSwitch Then NoteNavigation(path, usage)
             If keepResults Then
                 ' 一覧は検索結果のまま。範囲が「このフォルダ以下」の検索結果なら、下のフォルダが替わったので検索し直す（07 §1 #83）
-                If Not samePath AndAlso ScopeComboBox.SelectedIndex = 1 AndAlso Not _showingCandidates AndAlso _shownQuery IsNot Nothing Then RunSearch()
+                If Not samePath AndAlso Not _showingCandidates AndAlso _shownQuery IsNot Nothing AndAlso QueryScope(_shownQuery) <> SearchScope.All Then RunSearch()
             ElseIf restoreView IsNot Nothing Then
                 ' 履歴の検索結果・候補の表示へ戻った。そのときの行をそのまま出し直す
                 RestoreSearchView(restoreView)
@@ -489,7 +567,7 @@ Public Class ExplorerForm
                 ApplyReloadSelection(path)
             Else
                 ' 同じフォルダを開き直したときは、フォーカスのあった項目を選び直す
-                SelectEntry(If(selectName, If(samePath, leavingName, Nothing)))
+                SelectEntry(If(selectName, If(samePath AndAlso Not tabSwitch, leavingName, Nothing)))
             End If
             UpdateNavigationButtons()
             ' 表示したフォルダの直下を、索引にも反映する（閲覧時補正。02 §2.5、M1-59。サービスが裏で列挙し直して当てるので、待たない）
@@ -508,6 +586,7 @@ Public Class ExplorerForm
             ' 01 §7.1 の「フォルダ表示」の測り方（移動の操作 → 一覧に全項目が並ぶ）に合わせて、描き終えるまでを測る
             ItemList.Update()
             AppServices.Log.Write(LogLevel.Debug, String.Format("フォルダを表示した: {0}、{1:N0} 件、{2:F0} ms", path, contents.Entries.Count, watch.Elapsed.TotalMilliseconds))
+            If loaded IsNot Nothing Then loaded()
         Catch ex As OperationCanceledException
             ' 新しい移動に取って代わられた
         Catch ex As Exception When TypeOf ex Is UnauthorizedAccessException OrElse TypeOf ex Is IO.IOException OrElse TypeOf ex Is ArgumentException
@@ -545,49 +624,48 @@ Public Class ExplorerForm
     ''' </summary>
     Private Sub UpdateHistory(path As String, historyIndex As Integer, leavingName As String, leavingView As SearchView, keepResults As Boolean)
         Dim insertView As Boolean = False
-        If _history.Index >= 0 Then
-            Dim current As HistoryEntry = _history.Current
+        If CurrentTab.History.Index >= 0 Then
+            Dim current As HistoryEntry = CurrentTab.History.Current
             If leavingView Is Nothing Then
-                _history.ReplaceCurrent(New HistoryEntry(current.Path, leavingName, If(keepResults, current.SearchView, Nothing)))
+                CurrentTab.History.ReplaceCurrent(New HistoryEntry(current.Path, leavingName, If(keepResults, current.SearchView, Nothing)))
             ElseIf current.SearchView IsNot Nothing Then
-                _history.ReplaceCurrent(New HistoryEntry(current.Path, current.FocusedName, leavingView))
+                CurrentTab.History.ReplaceCurrent(New HistoryEntry(current.Path, current.FocusedName, leavingView))
             Else
                 ' フォルダの項目の上に検索結果を出していた（フォルダの項目は、フォーカスのあった項目を含めてそのまま）
                 insertView = historyIndex < 0
             End If
         End If
         If historyIndex >= 0 Then
-            _history.MoveTo(historyIndex)
+            CurrentTab.History.MoveTo(historyIndex)
             Return
         End If
-        If insertView Then
-            _history.Visit(New HistoryEntry(_history.Current.Path, Nothing, leavingView))
-            TrimSearchViews()
+        If insertView Then CurrentTab.History.Visit(New HistoryEntry(CurrentTab.History.Current.Path, Nothing, leavingView))
+        If leavingView IsNot Nothing OrElse CurrentTab.History.Index < 0 OrElse Not String.Equals(CurrentTab.History.Current.Path, path, StringComparison.OrdinalIgnoreCase) Then
+            CurrentTab.History.Visit(New HistoryEntry(path, Nothing))
         End If
-        If leavingView IsNot Nothing OrElse _history.Index < 0 OrElse Not String.Equals(_history.Current.Path, path, StringComparison.OrdinalIgnoreCase) Then
-            _history.Visit(New HistoryEntry(path, Nothing))
-        End If
+        ' 挟んだ表示は、今の項目を移した後で数える（各タブの今の項目は数えないため）
+        If insertView Then TrimSearchViews()
     End Sub
 
     ''' <summary>戻る（Alt+←、一覧での Backspace、マウスの戻るボタン）。読み込み中なら、その先から数える。</summary>
     Private Sub GoBack()
         ' 検索結果・候補の表示中は、表示を閉じて検索の前のフォルダを出す（表示は「進む」で出し直せる。07 §1 #83）
-        If IsShowingResults AndAlso _pendingHistoryIndex < 0 AndAlso _history.Index >= 0 AndAlso _history.Current.SearchView Is Nothing Then
+        If IsShowingResults AndAlso _pendingHistoryIndex < 0 AndAlso CurrentTab.History.Index >= 0 AndAlso CurrentTab.History.Current.SearchView Is Nothing Then
             CloseSearchViewForBack()
             Return
         End If
-        Dim from As Integer = If(_pendingHistoryIndex >= 0, _pendingHistoryIndex, _history.Index)
+        Dim from As Integer = If(_pendingHistoryIndex >= 0, _pendingHistoryIndex, CurrentTab.History.Index)
         If from > 0 Then GoToHistory(from - 1)
     End Sub
 
     ''' <summary>進む（Alt+→、マウスの進むボタン）。</summary>
     Private Sub GoForward()
-        Dim from As Integer = If(_pendingHistoryIndex >= 0, _pendingHistoryIndex, _history.Index)
-        If from >= 0 AndAlso from < _history.Count - 1 Then GoToHistory(from + 1)
+        Dim from As Integer = If(_pendingHistoryIndex >= 0, _pendingHistoryIndex, CurrentTab.History.Index)
+        If from >= 0 AndAlso from < CurrentTab.History.Count - 1 Then GoToHistory(from + 1)
     End Sub
 
     Private Sub GoToHistory(position As Integer)
-        Dim entry As HistoryEntry = _history(position)
+        Dim entry As HistoryEntry = CurrentTab.History(position)
         LoadFolder(entry.Path, position, entry.FocusedName, restoreView:=entry.SearchView)
     End Sub
 
@@ -598,8 +676,8 @@ Public Class ExplorerForm
     End Sub
 
     Private Sub UpdateNavigationButtons()
-        BackButton.Enabled = _history.CanGoBack
-        ForwardButton.Enabled = _history.CanGoForward
+        BackButton.Enabled = CurrentTab.History.CanGoBack
+        ForwardButton.Enabled = CurrentTab.History.CanGoForward
         UpButton.Enabled = FolderPath.GetParent(CurrentFolder) IsNot Nothing
     End Sub
 
@@ -626,10 +704,10 @@ Public Class ExplorerForm
         If ProcessSearchKey(keyData) Then Return True
         ' アドレスバーの候補の ↑／↓・Tab・Enter・Esc（02 §5.1、M1-97）
         If ProcessAddressCompletionKey(keyData) Then Return True
-        ' サイドバーの Ctrl+Enter: フォルダを新しいウィンドウで、Markdown を新しいビューワで開く（中クリックと同じ。03 §5、M1-98b・M3-00h。一覧の Ctrl+Enter と
+        ' サイドバーの Ctrl+Enter: フォルダを新しいタブ（後ろ。M4-20）で、Markdown を新しいビューワで開く（中クリックと同じ。03 §5、M1-98b・M3-00h。一覧の Ctrl+Enter と
         ' 同じく、フォームで先に受ける）
         If keyData = (Keys.Control Or Keys.Enter) AndAlso msg.HWnd = SidebarTree.Handle Then
-            OpenSidebarSelectionInNewWindow()
+            OpenSidebarSelectionInNewTab()
             Return True
         End If
         ' Backspace は一覧にフォーカスがあるときだけ戻る（検索ボックスなどでは文字を消す。03 §5.1）
@@ -698,26 +776,26 @@ Public Class ExplorerForm
     End Sub
 
     ''' <summary>
-    ''' 一覧の中クリック。フォルダは新しいウィンドウで開き（M1-24）、Markdown は新しいビューワで開く（02 §5.3・§7.3。M2-50）。ほかのファイルには何もしない。
+    ''' 一覧の中クリック。フォルダは新しいタブ（後ろ。M4-20）で開き、Markdown は新しいビューワで開く（02 §5.3・§7.3。M2-50）。ほかのファイルには何もしない。
     ''' </summary>
     Private Sub ItemList_MouseUp(sender As Object, e As MouseEventArgs) Handles ItemList.MouseUp
         If e.Button <> MouseButtons.Middle Then Return
         Dim hit As ListViewHitTestInfo = ItemList.HitTest(e.Location)
         If hit.Item Is Nothing Then Return
-        OpenIndexInNewWindow(hit.Item.Index)
+        OpenIndexElsewhere(hit.Item.Index, newTab:=True)
     End Sub
 
     ''' <summary>
-    ''' 一覧の行 index の項目を、新しいウィンドウで開く（中クリック・右クリックメニューの「新しいウィンドウで開く」。M1-24・M2-50・M3-26）。フォルダは新しい
-    ''' エクスプローラウィンドウ、Markdown は新しいビューワ。ほかのファイルには何もしない。
+    ''' 一覧の行 index の項目を、ほかの場所で開く（中クリック・右クリックメニューの「新しいタブで開く」「新しいウィンドウで開く」。M1-24・M2-50・M3-26・
+    ''' M4-20）。フォルダは newTab なら新しいタブ（後ろ）、そうでなければ新しいエクスプローラウィンドウ。Markdown は新しいビューワ。ほかのファイルには何もしない。
     ''' </summary>
-    Private Sub OpenIndexInNewWindow(index As Integer)
+    Private Sub OpenIndexElsewhere(index As Integer, newTab As Boolean)
         If index < 0 Then Return
         If IsShowingResults Then
             If index >= _resultRows.Count OrElse _resultRows(index).Kind <> Core.Search.SearchRowKind.Item Then Return
             Dim row As Core.Search.SearchResultRow = _resultRows(index)
             If row.IsFolder Then
-                OpenNewWindow(row.FullPath, NavigationSource.SearchResult)
+                If newTab Then OpenFolderInNewTab(row.FullPath, NavigationSource.SearchResult) Else OpenNewWindow(row.FullPath, NavigationSource.SearchResult)
             ElseIf IsMarkdownName(row.Name) Then
                 OpenResultInNewViewer(row)
             End If
@@ -728,7 +806,7 @@ Public Class ExplorerForm
         Dim path As String = IO.Path.Combine(_contents.Path, entry.Name)
         Select Case OpenAction.For(entry, AppServices.Settings.General.MarkdownExtensions)
             Case OpenActionKind.Navigate
-                OpenNewWindow(path, NavigationSource.List)
+                If newTab Then OpenFolderInNewTab(path, NavigationSource.List) Else OpenNewWindow(path, NavigationSource.List)
             Case OpenActionKind.OpenInViewer
                 OpenInViewer(path, entry.Size, newWindow:=True)
         End Select
@@ -1155,6 +1233,7 @@ Public Class ExplorerForm
         _contents = contents
         Text = If(String.IsNullOrEmpty(contents.Path), "MarkdownExplorer", IO.Path.GetFileName(contents.Path.TrimEnd("\"c)) & " - MarkdownExplorer")
         If Text.StartsWith(" - ", StringComparison.Ordinal) Then Text = contents.Path & Text
+        UpdateTabTitle()
         If updateList Then
             ItemList.VirtualListSize = contents.Entries.Count
             ItemList.Invalidate()
@@ -1321,10 +1400,10 @@ Public Class ExplorerForm
         Return button
     End Function
 
-    ''' <summary>パンくずの階層の中クリックで、その階層を新しいウィンドウで開く（M1-24）。</summary>
+    ''' <summary>パンくずの階層の中クリックで、その階層を新しいタブ（後ろ）で開く（M1-24・M4-20）。</summary>
     Private Sub BreadcrumbItem_MouseUp(sender As Object, e As MouseEventArgs)
         Dim path As String = TryCast(DirectCast(sender, ToolStripItem).Tag, String)
-        If e.Button = MouseButtons.Middle AndAlso path IsNot Nothing Then OpenNewWindow(path)
+        If e.Button = MouseButtons.Middle AndAlso path IsNot Nothing Then OpenFolderInNewTab(path, NavigationSource.None)
     End Sub
 
     Private Shared Function ItemWidth(item As ToolStripItem) As Integer

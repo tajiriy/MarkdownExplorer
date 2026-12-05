@@ -183,6 +183,12 @@ Namespace Settings
         ''' <summary>ログの詳細度（04 §12。Info か Debug）。</summary>
         Public Property LogLevel As LogLevel = LogLevel.Info
 
+        ''' <summary>画面のフォントの名前（02 §10、M4-12。既定は Meiryo UI。<see cref="UiFont"/>）。設定のエクスポート・インポートに含める。</summary>
+        Public Property UiFontFamily As String = UiFont.DefaultFamily
+
+        ''' <summary>画面のフォントの大きさ（pt。8〜12。既定 9。M4-12）。</summary>
+        Public Property UiFontSize As Single = UiFont.DefaultSize
+
         ''' <summary>
         ''' ビューワのウィンドウを使い回す（02 §7.3・§10。05 §3 の Q1。M2-50a）。既定は使い回す（最後にアクティブだったビューワで開く）。OFF なら、ビューワの外
         ''' （エクスプローラの一覧・プレビュー・検索結果など）から開く Markdown を、毎回新しいビューワで開く（ビューワの中のリンク・ファイルパネルは、そのビューワで開く）。
@@ -218,6 +224,8 @@ Namespace Settings
             If String.IsNullOrWhiteSpace(StartupFolder) Then StartupFolder = Nothing
             MarkdownExtensions = ExtensionLists.Normalize(MarkdownExtensions, New GeneralSettings().MarkdownExtensions)
             If LogLevel <> LogLevel.Info AndAlso LogLevel <> LogLevel.Debug Then LogLevel = LogLevel.Info
+            UiFontFamily = UiFont.NormalizeFamily(UiFontFamily)
+            UiFontSize = UiFont.ClampSize(UiFontSize)
         End Sub
 
     End Class
@@ -409,6 +417,29 @@ Namespace Settings
         Private Property ThemeName As String
 
         ''' <summary>
+        ''' 本文のスタイル（02 §7.4。07 §1 #260。M4-14）。既定は読みやすさ重視。プレビューとビューワで共通。設定ファイルには名前で書き、知らない名前は
+        ''' 読みやすさ重視として扱って、名前はそのまま書き戻す。
+        ''' </summary>
+        <JsonIgnore>
+        Public Property Style As MarkdownStyle
+            Get
+                If String.IsNullOrWhiteSpace(StyleName) Then Return MarkdownStyle.Readable
+                For Each candidate As String In [Enum].GetNames(GetType(MarkdownStyle))
+                    If String.Equals(candidate, StyleName.Trim(), StringComparison.OrdinalIgnoreCase) Then
+                        Return DirectCast([Enum].Parse(GetType(MarkdownStyle), candidate), MarkdownStyle)
+                    End If
+                Next
+                Return MarkdownStyle.Readable
+            End Get
+            Set(value As MarkdownStyle)
+                StyleName = value.ToString()
+            End Set
+        End Property
+
+        <JsonProperty("Style", NullValueHandling:=NullValueHandling.Ignore)>
+        Private Property StyleName As String
+
+        ''' <summary>
         ''' 独自 CSS のファイル（絶対パス。02 §7.4・§10。M2-46）。空なら使わない。プレビューとビューワで共通。ホストが読んで、本文のページに <c>&lt;style&gt;</c> として
         ''' 差し込む（CSP の下で効く。外部の読み込みは CSP が止める）。設定の画面は M3-39。
         ''' </summary>
@@ -531,6 +562,29 @@ Namespace Settings
 
         <JsonProperty("LastMode", NullValueHandling:=NullValueHandling.Ignore)>
         Private Property LastModeName As String
+
+        ''' <summary>
+        ''' 最後に選んだ検索の範囲（02 §3.3 の「前回の範囲」。M4-03）。新しいエクスプローラウィンドウ・タブはこの範囲から始める。設定のページには出さない
+        ''' （設定のインポートでは今の値を残す）。設定ファイルには名前で書き、知らない名前は「全体」として扱う（名前はそのまま書き戻す）。
+        ''' </summary>
+        <JsonIgnore>
+        Public Property LastScope As Search.SearchScope
+            Get
+                If String.IsNullOrWhiteSpace(LastScopeName) Then Return Search.SearchScope.All
+                For Each candidate As String In [Enum].GetNames(GetType(Search.SearchScope))
+                    If String.Equals(candidate, LastScopeName.Trim(), StringComparison.OrdinalIgnoreCase) Then
+                        Return DirectCast([Enum].Parse(GetType(Search.SearchScope), candidate), Search.SearchScope)
+                    End If
+                Next
+                Return Search.SearchScope.All
+            End Get
+            Set(value As Search.SearchScope)
+                LastScopeName = value.ToString()
+            End Set
+        End Property
+
+        <JsonProperty("LastScope", NullValueHandling:=NullValueHandling.Ignore)>
+        Private Property LastScopeName As String
 
         ''' <summary>
         ''' 起動時のモード（02 §3.2 の「前回のモード」か「固定のモード」。M3-35）。Nothing なら前回のモード（<see cref="LastMode"/>）。設定ファイルには名前で書き

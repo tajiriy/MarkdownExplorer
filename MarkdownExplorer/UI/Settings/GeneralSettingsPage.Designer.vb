@@ -22,6 +22,13 @@ Partial Class GeneralSettingsPage
     'コード エディターを使って変更しないでください。
     <System.Diagnostics.DebuggerStepThrough()>
     Private Sub InitializeComponent()
+        Me.UiFontCaptionLabel = New System.Windows.Forms.Label()
+        Me.UiFontPanel = New System.Windows.Forms.FlowLayoutPanel()
+        Me.UiFontComboBox = New System.Windows.Forms.ComboBox()
+        Me.UiFontSizeUpDown = New System.Windows.Forms.NumericUpDown()
+        Me.UiFontSizeLabel = New System.Windows.Forms.Label()
+        Me.UiFontSampleLabel = New System.Windows.Forms.Label()
+        Me.UiFontNoteLabel = New System.Windows.Forms.Label()
         Me.StartupCaptionLabel = New System.Windows.Forms.Label()
         Me.LastFolderRadioButton = New System.Windows.Forms.RadioButton()
         Me.FixedFolderPanel = New System.Windows.Forms.FlowLayoutPanel()
@@ -46,20 +53,101 @@ Partial Class GeneralSettingsPage
         Me.ExportSettingsButton = New System.Windows.Forms.Button()
         Me.ImportSettingsButton = New System.Windows.Forms.Button()
         Me.TransferNoteLabel = New System.Windows.Forms.Label()
+        Me.UiFontPanel.SuspendLayout()
+        CType(Me.UiFontSizeUpDown, System.ComponentModel.ISupportInitialize).BeginInit()
         Me.FixedFolderPanel.SuspendLayout()
         Me.ExtensionsButtonPanel.SuspendLayout()
         Me.LogPanel.SuspendLayout()
         Me.TransferPanel.SuspendLayout()
         Me.SuspendLayout()
         '
+        'UiFontCaptionLabel
+        '
+        Me.UiFontCaptionLabel.Dock = System.Windows.Forms.DockStyle.Top
+        Me.UiFontCaptionLabel.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
+        Me.UiFontCaptionLabel.Location = New System.Drawing.Point(0, 0)
+        Me.UiFontCaptionLabel.Name = "UiFontCaptionLabel"
+        Me.UiFontCaptionLabel.Size = New System.Drawing.Size(600, 24)
+        Me.UiFontCaptionLabel.TabIndex = 0
+        Me.UiFontCaptionLabel.Text = "画面のフォント"
+        '
+        'UiFontPanel
+        '
+        Me.UiFontPanel.AutoSize = True
+        Me.UiFontPanel.Controls.Add(Me.UiFontComboBox)
+        Me.UiFontPanel.Controls.Add(Me.UiFontSizeUpDown)
+        Me.UiFontPanel.Controls.Add(Me.UiFontSizeLabel)
+        Me.UiFontPanel.Dock = System.Windows.Forms.DockStyle.Top
+        Me.UiFontPanel.Location = New System.Drawing.Point(0, 24)
+        Me.UiFontPanel.Name = "UiFontPanel"
+        Me.UiFontPanel.Size = New System.Drawing.Size(600, 29)
+        Me.UiFontPanel.TabIndex = 1
+        '
+        'UiFontComboBox
+        '
+        Me.UiFontComboBox.AccessibleName = "画面のフォント"
+        Me.UiFontComboBox.AutoCompleteMode = System.Windows.Forms.AutoCompleteMode.SuggestAppend
+        Me.UiFontComboBox.AutoCompleteSource = System.Windows.Forms.AutoCompleteSource.ListItems
+        Me.UiFontComboBox.FormattingEnabled = True
+        Me.UiFontComboBox.Location = New System.Drawing.Point(3, 3)
+        Me.UiFontComboBox.Name = "UiFontComboBox"
+        Me.UiFontComboBox.Size = New System.Drawing.Size(240, 23)
+        Me.UiFontComboBox.TabIndex = 0
+        '
+        'UiFontSizeUpDown
+        '
+        Me.UiFontSizeUpDown.AccessibleName = "画面の文字の大きさ"
+        Me.UiFontSizeUpDown.DecimalPlaces = 1
+        Me.UiFontSizeUpDown.Increment = New Decimal(New Integer() {5, 0, 0, 65536})
+        Me.UiFontSizeUpDown.Location = New System.Drawing.Point(249, 3)
+        Me.UiFontSizeUpDown.Maximum = New Decimal(New Integer() {12, 0, 0, 0})
+        Me.UiFontSizeUpDown.Minimum = New Decimal(New Integer() {8, 0, 0, 0})
+        Me.UiFontSizeUpDown.Name = "UiFontSizeUpDown"
+        Me.UiFontSizeUpDown.Size = New System.Drawing.Size(60, 23)
+        Me.UiFontSizeUpDown.TabIndex = 1
+        Me.UiFontSizeUpDown.Value = New Decimal(New Integer() {9, 0, 0, 0})
+        '
+        'UiFontSizeLabel
+        '
+        Me.UiFontSizeLabel.AutoSize = True
+        Me.UiFontSizeLabel.Location = New System.Drawing.Point(315, 0)
+        Me.UiFontSizeLabel.Margin = New System.Windows.Forms.Padding(3, 0, 3, 0)
+        Me.UiFontSizeLabel.MinimumSize = New System.Drawing.Size(0, 29)
+        Me.UiFontSizeLabel.Name = "UiFontSizeLabel"
+        Me.UiFontSizeLabel.Size = New System.Drawing.Size(120, 29)
+        Me.UiFontSizeLabel.TabIndex = 2
+        Me.UiFontSizeLabel.Text = "pt（8〜12。既定 9）"
+        Me.UiFontSizeLabel.TextAlign = System.Drawing.ContentAlignment.MiddleLeft
+        '
+        'UiFontSampleLabel
+        '
+        Me.UiFontSampleLabel.AutoSize = True
+        Me.UiFontSampleLabel.Dock = System.Windows.Forms.DockStyle.Top
+        Me.UiFontSampleLabel.Location = New System.Drawing.Point(0, 53)
+        Me.UiFontSampleLabel.Name = "UiFontSampleLabel"
+        Me.UiFontSampleLabel.Padding = New System.Windows.Forms.Padding(3, 4, 3, 6)
+        Me.UiFontSampleLabel.Size = New System.Drawing.Size(600, 25)
+        Me.UiFontSampleLabel.TabIndex = 2
+        Me.UiFontSampleLabel.Text = "あいうえお 漢字 ABC abc 123"
+        '
+        'UiFontNoteLabel
+        '
+        Me.UiFontNoteLabel.Dock = System.Windows.Forms.DockStyle.Top
+        Me.UiFontNoteLabel.ForeColor = System.Drawing.SystemColors.GrayText
+        Me.UiFontNoteLabel.Location = New System.Drawing.Point(0, 78)
+        Me.UiFontNoteLabel.Name = "UiFontNoteLabel"
+        Me.UiFontNoteLabel.Size = New System.Drawing.Size(600, 56)
+        Me.UiFontNoteLabel.TabIndex = 3
+        Me.UiFontNoteLabel.Text = "アプリのウィンドウの文字です（既定は Meiryo UI の 9pt）。適用したら、開いているエクスプローラ・ビューワにすぐ効きます（設定ウィンドウは次に開いたときから）。メッセージ・OS のダイアログ・シェルの右クリックメニューには効きません。"
+        '
         'StartupCaptionLabel
         '
         Me.StartupCaptionLabel.Dock = System.Windows.Forms.DockStyle.Top
-        Me.StartupCaptionLabel.Font = New System.Drawing.Font("Yu Gothic UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
+        Me.StartupCaptionLabel.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
         Me.StartupCaptionLabel.Location = New System.Drawing.Point(0, 0)
         Me.StartupCaptionLabel.Name = "StartupCaptionLabel"
         Me.StartupCaptionLabel.Size = New System.Drawing.Size(600, 24)
-        Me.StartupCaptionLabel.TabIndex = 0
+        Me.StartupCaptionLabel.TabIndex = 4
         Me.StartupCaptionLabel.Text = "起動時のフォルダ"
         '
         'LastFolderRadioButton
@@ -69,7 +157,7 @@ Partial Class GeneralSettingsPage
         Me.LastFolderRadioButton.Name = "LastFolderRadioButton"
         Me.LastFolderRadioButton.Padding = New System.Windows.Forms.Padding(3, 0, 0, 0)
         Me.LastFolderRadioButton.Size = New System.Drawing.Size(600, 24)
-        Me.LastFolderRadioButton.TabIndex = 1
+        Me.LastFolderRadioButton.TabIndex = 5
         Me.LastFolderRadioButton.TabStop = True
         Me.LastFolderRadioButton.Text = "前回のフォルダ（最後に閉じたウィンドウで出していたフォルダ）"
         Me.LastFolderRadioButton.UseVisualStyleBackColor = True
@@ -84,7 +172,7 @@ Partial Class GeneralSettingsPage
         Me.FixedFolderPanel.Location = New System.Drawing.Point(0, 48)
         Me.FixedFolderPanel.Name = "FixedFolderPanel"
         Me.FixedFolderPanel.Size = New System.Drawing.Size(600, 35)
-        Me.FixedFolderPanel.TabIndex = 2
+        Me.FixedFolderPanel.TabIndex = 6
         '
         'FixedFolderRadioButton
         '
@@ -129,17 +217,17 @@ Partial Class GeneralSettingsPage
         Me.StartupNoteLabel.Location = New System.Drawing.Point(0, 83)
         Me.StartupNoteLabel.Name = "StartupNoteLabel"
         Me.StartupNoteLabel.Size = New System.Drawing.Size(600, 28)
-        Me.StartupNoteLabel.TabIndex = 3
+        Me.StartupNoteLabel.TabIndex = 7
         Me.StartupNoteLabel.Text = "引数なしで起動したとき（スタートメニューなど）と、新しいウィンドウ（--new-window）で開くフォルダです。"
         '
         'ViewerCaptionLabel
         '
         Me.ViewerCaptionLabel.Dock = System.Windows.Forms.DockStyle.Top
-        Me.ViewerCaptionLabel.Font = New System.Drawing.Font("Yu Gothic UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
+        Me.ViewerCaptionLabel.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
         Me.ViewerCaptionLabel.Location = New System.Drawing.Point(0, 111)
         Me.ViewerCaptionLabel.Name = "ViewerCaptionLabel"
         Me.ViewerCaptionLabel.Size = New System.Drawing.Size(600, 24)
-        Me.ViewerCaptionLabel.TabIndex = 4
+        Me.ViewerCaptionLabel.TabIndex = 8
         Me.ViewerCaptionLabel.Text = "ビューワのウィンドウ"
         '
         'ReuseViewerCheckBox
@@ -149,7 +237,7 @@ Partial Class GeneralSettingsPage
         Me.ReuseViewerCheckBox.Name = "ReuseViewerCheckBox"
         Me.ReuseViewerCheckBox.Padding = New System.Windows.Forms.Padding(3, 0, 0, 0)
         Me.ReuseViewerCheckBox.Size = New System.Drawing.Size(600, 24)
-        Me.ReuseViewerCheckBox.TabIndex = 5
+        Me.ReuseViewerCheckBox.TabIndex = 9
         Me.ReuseViewerCheckBox.Text = "Markdown を、最後に使ったビューワのウィンドウで開く（オフなら毎回新しいウィンドウ）"
         Me.ReuseViewerCheckBox.UseVisualStyleBackColor = True
         '
@@ -160,17 +248,17 @@ Partial Class GeneralSettingsPage
         Me.ViewerNoteLabel.Location = New System.Drawing.Point(0, 159)
         Me.ViewerNoteLabel.Name = "ViewerNoteLabel"
         Me.ViewerNoteLabel.Size = New System.Drawing.Size(600, 28)
-        Me.ViewerNoteLabel.TabIndex = 6
+        Me.ViewerNoteLabel.TabIndex = 10
         Me.ViewerNoteLabel.Text = "ビューワの中のリンク・ファイルパネルから開くときは、いつもそのビューワで開きます。"
         '
         'ExtensionsCaptionLabel
         '
         Me.ExtensionsCaptionLabel.Dock = System.Windows.Forms.DockStyle.Top
-        Me.ExtensionsCaptionLabel.Font = New System.Drawing.Font("Yu Gothic UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
+        Me.ExtensionsCaptionLabel.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
         Me.ExtensionsCaptionLabel.Location = New System.Drawing.Point(0, 187)
         Me.ExtensionsCaptionLabel.Name = "ExtensionsCaptionLabel"
         Me.ExtensionsCaptionLabel.Size = New System.Drawing.Size(600, 24)
-        Me.ExtensionsCaptionLabel.TabIndex = 7
+        Me.ExtensionsCaptionLabel.TabIndex = 11
         Me.ExtensionsCaptionLabel.Text = "Markdown の拡張子"
         '
         'ExtensionsTextBox
@@ -180,7 +268,7 @@ Partial Class GeneralSettingsPage
         Me.ExtensionsTextBox.Location = New System.Drawing.Point(0, 211)
         Me.ExtensionsTextBox.Name = "ExtensionsTextBox"
         Me.ExtensionsTextBox.Size = New System.Drawing.Size(600, 23)
-        Me.ExtensionsTextBox.TabIndex = 8
+        Me.ExtensionsTextBox.TabIndex = 12
         '
         'ExtensionsButtonPanel
         '
@@ -192,7 +280,7 @@ Partial Class GeneralSettingsPage
         Me.ExtensionsButtonPanel.Name = "ExtensionsButtonPanel"
         Me.ExtensionsButtonPanel.Padding = New System.Windows.Forms.Padding(0, 2, 0, 8)
         Me.ExtensionsButtonPanel.Size = New System.Drawing.Size(600, 53)
-        Me.ExtensionsButtonPanel.TabIndex = 9
+        Me.ExtensionsButtonPanel.TabIndex = 13
         '
         'ResetExtensionsButton
         '
@@ -219,11 +307,11 @@ Partial Class GeneralSettingsPage
         'LogCaptionLabel
         '
         Me.LogCaptionLabel.Dock = System.Windows.Forms.DockStyle.Top
-        Me.LogCaptionLabel.Font = New System.Drawing.Font("Yu Gothic UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
+        Me.LogCaptionLabel.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
         Me.LogCaptionLabel.Location = New System.Drawing.Point(0, 287)
         Me.LogCaptionLabel.Name = "LogCaptionLabel"
         Me.LogCaptionLabel.Size = New System.Drawing.Size(600, 24)
-        Me.LogCaptionLabel.TabIndex = 10
+        Me.LogCaptionLabel.TabIndex = 14
         Me.LogCaptionLabel.Text = "ログの詳細度"
         '
         'LogPanel
@@ -234,7 +322,7 @@ Partial Class GeneralSettingsPage
         Me.LogPanel.Location = New System.Drawing.Point(0, 311)
         Me.LogPanel.Name = "LogPanel"
         Me.LogPanel.Size = New System.Drawing.Size(600, 29)
-        Me.LogPanel.TabIndex = 11
+        Me.LogPanel.TabIndex = 15
         '
         'LogLevelComboBox
         '
@@ -254,17 +342,17 @@ Partial Class GeneralSettingsPage
         Me.LogNoteLabel.Location = New System.Drawing.Point(0, 340)
         Me.LogNoteLabel.Name = "LogNoteLabel"
         Me.LogNoteLabel.Size = New System.Drawing.Size(600, 40)
-        Me.LogNoteLabel.TabIndex = 12
+        Me.LogNoteLabel.TabIndex = 16
         Me.LogNoteLabel.Text = "Debug は、困ったことを調べるときだけ使います（ログが大きくなります）。適用したら、すぐ記録に効きます。ログは %LOCALAPPDATA%\MarkdownExplorer\logs にあります。"
         '
         'TransferCaptionLabel
         '
         Me.TransferCaptionLabel.Dock = System.Windows.Forms.DockStyle.Top
-        Me.TransferCaptionLabel.Font = New System.Drawing.Font("Yu Gothic UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
+        Me.TransferCaptionLabel.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
         Me.TransferCaptionLabel.Location = New System.Drawing.Point(0, 380)
         Me.TransferCaptionLabel.Name = "TransferCaptionLabel"
         Me.TransferCaptionLabel.Size = New System.Drawing.Size(600, 24)
-        Me.TransferCaptionLabel.TabIndex = 13
+        Me.TransferCaptionLabel.TabIndex = 17
         Me.TransferCaptionLabel.Text = "設定のエクスポート／インポート"
         '
         'TransferPanel
@@ -276,7 +364,7 @@ Partial Class GeneralSettingsPage
         Me.TransferPanel.Location = New System.Drawing.Point(0, 404)
         Me.TransferPanel.Name = "TransferPanel"
         Me.TransferPanel.Size = New System.Drawing.Size(600, 35)
-        Me.TransferPanel.TabIndex = 14
+        Me.TransferPanel.TabIndex = 18
         '
         'ExportSettingsButton
         '
@@ -307,7 +395,7 @@ Partial Class GeneralSettingsPage
         Me.TransferNoteLabel.Location = New System.Drawing.Point(0, 439)
         Me.TransferNoteLabel.Name = "TransferNoteLabel"
         Me.TransferNoteLabel.Size = New System.Drawing.Size(600, 60)
-        Me.TransferNoteLabel.TabIndex = 15
+        Me.TransferNoteLabel.TabIndex = 19
         Me.TransferNoteLabel.Text = "インポートした値は各ページに入るだけで、OK・適用を押すまで適用しません。ピン・利用の記録と、端末ごとの値（起動時のフォルダ・外部アプリ・独自 CSS のパス・記録しない場所・確かめない exe など）は取り込みません。"
         '
         'GeneralSettingsPage
@@ -331,9 +419,16 @@ Partial Class GeneralSettingsPage
         Me.Controls.Add(Me.FixedFolderPanel)
         Me.Controls.Add(Me.LastFolderRadioButton)
         Me.Controls.Add(Me.StartupCaptionLabel)
-        Me.Font = New System.Drawing.Font("Yu Gothic UI", 9.0!, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
+        Me.Controls.Add(Me.UiFontNoteLabel)
+        Me.Controls.Add(Me.UiFontSampleLabel)
+        Me.Controls.Add(Me.UiFontPanel)
+        Me.Controls.Add(Me.UiFontCaptionLabel)
+        Me.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
         Me.Name = "GeneralSettingsPage"
         Me.Size = New System.Drawing.Size(600, 500)
+        Me.UiFontPanel.ResumeLayout(False)
+        Me.UiFontPanel.PerformLayout()
+        CType(Me.UiFontSizeUpDown, System.ComponentModel.ISupportInitialize).EndInit()
         Me.FixedFolderPanel.ResumeLayout(False)
         Me.FixedFolderPanel.PerformLayout()
         Me.ExtensionsButtonPanel.ResumeLayout(False)
@@ -370,4 +465,11 @@ Partial Class GeneralSettingsPage
     Friend WithEvents ExportSettingsButton As System.Windows.Forms.Button
     Friend WithEvents ImportSettingsButton As System.Windows.Forms.Button
     Friend WithEvents TransferNoteLabel As System.Windows.Forms.Label
+    Friend WithEvents UiFontCaptionLabel As System.Windows.Forms.Label
+    Friend WithEvents UiFontPanel As System.Windows.Forms.FlowLayoutPanel
+    Friend WithEvents UiFontComboBox As System.Windows.Forms.ComboBox
+    Friend WithEvents UiFontSizeUpDown As System.Windows.Forms.NumericUpDown
+    Friend WithEvents UiFontSizeLabel As System.Windows.Forms.Label
+    Friend WithEvents UiFontSampleLabel As System.Windows.Forms.Label
+    Friend WithEvents UiFontNoteLabel As System.Windows.Forms.Label
 End Class

@@ -22,10 +22,16 @@ Public Class GeneralSettingsPage
     Private _loadedReuse As Boolean
     Private _loadedExtensions As New List(Of String)()
     Private _loadedLogLevel As LogLevel
+    Private _loadedUiFontFamily As String = UiFont.DefaultFamily
+    Private _loadedUiFontSize As Single = UiFont.DefaultSize
 
     ''' <summary>適用したときに変わったもの（適用の後で、動いている部品に効かせる）。</summary>
     Private _extensionsChanged As Boolean
     Private _logLevelChanged As Boolean
+    Private _uiFontChanged As Boolean
+
+    ''' <summary>画面のフォントの見本に作ったフォント（替えたら・閉じたら解放する）。</summary>
+    Private _uiFontSample As Font
 
     Public Sub New()
         InitializeComponent()
@@ -42,7 +48,9 @@ Public Class GeneralSettingsPage
     Public ReadOnly Property IsDirty As Boolean Implements ISettingsPage.IsDirty
         Get
             Return StartupFolderKey() <> _loadedStartupFolder OrElse ReuseViewerCheckBox.Checked <> _loadedReuse OrElse ExtensionsChanged() OrElse
-                   SelectedLogLevel() <> _loadedLogLevel
+                   SelectedLogLevel() <> _loadedLogLevel OrElse
+                   Not String.Equals(UiFont.NormalizeFamily(UiFontComboBox.Text), _loadedUiFontFamily, StringComparison.Ordinal) OrElse
+                   CSng(UiFontSizeUpDown.Value) <> _loadedUiFontSize
         End Get
     End Property
 
@@ -69,6 +77,8 @@ Public Class GeneralSettingsPage
             _loadedReuse = general.ReuseViewerWindow
             _loadedExtensions = New List(Of String)(general.MarkdownExtensions)
             _loadedLogLevel = general.LogLevel
+            _loadedUiFontFamily = UiFont.NormalizeFamily(general.UiFontFamily)
+            _loadedUiFontSize = UiFont.ClampSize(general.UiFontSize)
             FixedFolderRadioButton.Checked = _loadedStartupFolder.Length > 0
             LastFolderRadioButton.Checked = _loadedStartupFolder.Length = 0
             StartupFolderTextBox.Text = _loadedStartupFolder
@@ -76,6 +86,8 @@ Public Class GeneralSettingsPage
             ReuseViewerCheckBox.Checked = _loadedReuse
             ExtensionsTextBox.Text = String.Join(" ", _loadedExtensions)
             LogLevelComboBox.SelectedIndex = Math.Max(0, Array.IndexOf(LogLevelChoices, _loadedLogLevel))
+            UiFontComboBox.Text = _loadedUiFontFamily
+            UiFontSizeUpDown.Value = CDec(_loadedUiFontSize)
         Finally
             _loading = False
         End Try
@@ -121,6 +133,11 @@ Public Class GeneralSettingsPage
         Dim level As LogLevel = SelectedLogLevel()
         _logLevelChanged = level <> general.LogLevel
         general.LogLevel = level
+        Dim family As String = UiFont.NormalizeFamily(UiFontComboBox.Text)
+        Dim size As Single = UiFont.ClampSize(CSng(UiFontSizeUpDown.Value))
+        _uiFontChanged = Not String.Equals(family, general.UiFontFamily, StringComparison.Ordinal) OrElse size <> general.UiFontSize
+        general.UiFontFamily = family
+        general.UiFontSize = size
     End Sub
 
     ''' <summary>取り込んだ設定の値を、変更として入れる（設定のインポート。M3-45）。起動時のフォルダは端末ごとの値なので、触らない。</summary>
@@ -129,6 +146,8 @@ Public Class GeneralSettingsPage
         ReuseViewerCheckBox.Checked = general.ReuseViewerWindow
         ExtensionsTextBox.Text = String.Join(" ", general.MarkdownExtensions)
         LogLevelComboBox.SelectedIndex = Math.Max(0, Array.IndexOf(LogLevelChoices, general.LogLevel))
+        UiFontComboBox.Text = UiFont.NormalizeFamily(general.UiFontFamily)
+        UiFontSizeUpDown.Value = CDec(UiFont.ClampSize(general.UiFontSize))
         RaiseEvent DirtyChanged(Me, EventArgs.Empty)
     End Sub
 
@@ -139,8 +158,11 @@ Public Class GeneralSettingsPage
     Friend Sub AfterApplied() Implements ISettingsPage.AfterApplied
         Dim extensions As Boolean = _extensionsChanged
         Dim levelChanged As Boolean = _logLevelChanged
+        Dim fontChanged As Boolean = _uiFontChanged
         _extensionsChanged = False
         _logLevelChanged = False
+        _uiFontChanged = False
+        If fontChanged Then ApplyUiFontToWindows()
         If levelChanged Then
             AppServices.ApplyLogLevel()
             AppServices.Log.Write(LogLevel.Info, "ログの詳細度を変えた: " & AppServices.Settings.General.LogLevel.ToString())
@@ -154,6 +176,24 @@ Public Class GeneralSettingsPage
             Catch ex As Exception
                 ' 想定外（記録して、ほかのウィンドウには効かせる）
                 AppServices.Log.Write(LogLevel.Error, "Markdown の拡張子を、開いているウィンドウへ渡せなかった", ex)
+            End Try
+        Next
+    End Sub
+
+    ''' <summary>
+    ''' 画面のフォントを、開いているエクスプローラ・ビューワ・クイックオープンに当てる（02 §10、M4-12）。設定ウィンドウは、適用の途中で配置が変わらない
+    ''' ように、次に開いたときから。
+    ''' </summary>
+    Private Shared Sub ApplyUiFontToWindows()
+        AppServices.Log.Write(LogLevel.Info, String.Format(Globalization.CultureInfo.InvariantCulture, "画面のフォントを変えた: {0} {1}pt",
+                                                           AppServices.Settings.General.UiFontFamily, AppServices.Settings.General.UiFontSize))
+        For Each window As Form In Application.OpenForms.Cast(Of Form)().ToList()
+            If Not (TypeOf window Is ExplorerForm OrElse TypeOf window Is ViewerForm OrElse TypeOf window Is QuickOpenForm) Then Continue For
+            Try
+                UiFonts.Apply(window, scaleLayout:=TypeOf window Is QuickOpenForm)
+            Catch ex As Exception
+                ' 想定外（記録して、ほかのウィンドウには効かせる）
+                AppServices.Log.Write(LogLevel.Error, "画面のフォントを、開いているウィンドウへ当てられなかった", ex)
             End Try
         Next
     End Sub
@@ -211,13 +251,49 @@ Public Class GeneralSettingsPage
         RaiseEvent ImportRequested(Me, EventArgs.Empty)
     End Sub
 
+    ''' <summary>フォントの一覧を作業のスレッドで作り（アプリで 1 度だけ）、欄に並べる（02 §10、M4-13）。</summary>
+    Private Async Sub GeneralSettingsPage_Load(sender As Object, e As EventArgs) Handles MyBase.Load
+        ShowUiFontSample()
+        Dim names As IReadOnlyList(Of String) = Nothing
+        Try
+            names = Await FontChoice.NamesAsync()
+        Catch ex As Exception
+            ' 想定外（記録して、一覧なしで続ける。欄に打って入れることはできる。Async Sub の外へ出さない）
+            AppServices.Log.Write(LogLevel.Error, "フォントの一覧を作れなかった", ex)
+            Return
+        End Try
+        If IsDisposed Then Return
+        Dim loading As Boolean = _loading
+        _loading = True
+        Try
+            FontChoice.Fill(UiFontComboBox, names)
+        Finally
+            _loading = loading
+        End Try
+    End Sub
+
+    Private Sub UiFontSample_Changed(sender As Object, e As EventArgs) Handles UiFontComboBox.TextChanged, UiFontSizeUpDown.ValueChanged,
+                                                                            Me.DpiChangedAfterParent
+        ShowUiFontSample()
+    End Sub
+
+    ''' <summary>画面のフォントの見本を、欄のフォントと大きさで出す（使えないフォントは、当てるときと同じ代わりの書体〔Meiryo UI など。M4-26〕で出す）。</summary>
+    Private Sub ShowUiFontSample()
+        FontChoice.ShowSample(UiFontSampleLabel, UiFont.NormalizeFamily(UiFontComboBox.Text), UiFonts.Resolve(Nothing), CSng(UiFontSizeUpDown.Value), _uiFontSample)
+    End Sub
+
+    Private Sub GeneralSettingsPage_Disposed(sender As Object, e As EventArgs) Handles Me.Disposed
+        If _uiFontSample IsNot Nothing Then _uiFontSample.Dispose()
+        _uiFontSample = Nothing
+    End Sub
+
     ''' <summary>Markdown の拡張子を、既定の一覧に戻す（適用したときに効く）。</summary>
     Private Sub ResetExtensionsButton_Click(sender As Object, e As EventArgs) Handles ResetExtensionsButton.Click
         ExtensionsTextBox.Text = String.Join(" ", New GeneralSettings().MarkdownExtensions)
     End Sub
 
     Private Sub Changed(sender As Object, e As EventArgs) Handles StartupFolderTextBox.TextChanged, ReuseViewerCheckBox.CheckedChanged, ExtensionsTextBox.TextChanged,
-                                                                  LogLevelComboBox.SelectedIndexChanged
+                                                                  LogLevelComboBox.SelectedIndexChanged, UiFontComboBox.TextChanged, UiFontSizeUpDown.ValueChanged
         If _loading Then Return
         RaiseEvent DirtyChanged(Me, EventArgs.Empty)
     End Sub

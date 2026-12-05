@@ -231,6 +231,36 @@ Public Class FullTextSearcherTests
         CollectionAssert.AreEqual({"D:\archive\old.md"}, scoped("仕様", "D:\archive"))
     End Sub
 
+    ''' <summary>
+    ''' 範囲「このフォルダ直下」（M4-02）: そのフォルダの直下の文書だけ（下のフォルダの文書は含めない）。区切りの位置は SQLite の文字数で数えるので、
+    ''' サロゲートペア（絵文字）のあるフォルダでもずれない。ドライブの直下も範囲にできる。
+    ''' </summary>
+    <TestMethod>
+    Public Sub LimitsToChildrenOfScopeFolder()
+        Using connection As SqliteConnection = _database.OpenConnection()
+            FullTextIngester.Write(connection, {Content("D:\docs\sub\nested.md", "nested.md", "仕様書の下書き"),
+                                                Content("D:\😀絵文字\top.md", "top.md", "仕様書の表"),
+                                                Content("D:\😀絵文字\inner\deep.md", "deep.md", "仕様書の奥"),
+                                                Content("D:\root.md", "root.md", "仕様書の根"),
+                                                Content("\\nas\share\n.md", "n.md", "仕様書の共有"),
+                                                Content("\\nas\share\sub\m.md", "m.md", "仕様書の共有の下")}, Nothing, 0)
+        End Using
+        Dim scoped As Func(Of String, String, Boolean, String()) =
+            Function(text, scope, childrenOnly)
+                Using connection As SqliteConnection = _database.OpenConnection()
+                    Return FullTextSearcher.Search(connection, FullTextQuery.Parse(text, False), scope, scopeChildrenOnly:=childrenOnly).Select(Function(hit) hit.Path).
+                        OrderBy(Function(path) path, StringComparer.Ordinal).ToArray()
+                End Using
+            End Function
+        CollectionAssert.AreEqual({"D:\docs\body.md", "D:\docs\minutes.md", "D:\docs\spec.md"}, scoped("仕様書", "D:\docs", True))
+        CollectionAssert.AreEqual({"D:\docs\body.md", "D:\docs\minutes.md", "D:\docs\spec.md"}, scoped("仕様書", "d:\DOCS\", True), "大文字小文字・末尾の \ は問わない")
+        CollectionAssert.AreEqual({"\\nas\share\n.md"}, scoped("仕様書", "\\NAS\share", True), "共有の直下")
+        CollectionAssert.AreEqual({"D:\docs\body.md", "D:\docs\minutes.md", "D:\docs\spec.md", "D:\docs\sub\nested.md"}, scoped("仕様書", "d:\DOCS\", False))
+        CollectionAssert.AreEqual({"D:\😀絵文字\top.md"}, scoped("仕様書", "D:\😀絵文字", True))
+        CollectionAssert.AreEqual({"D:\root.md"}, scoped("仕様書", "D:\", True), "ドライブの直下")
+        CollectionAssert.AreEqual({"D:\docs\sub\nested.md"}, scoped("仕様", "D:\docs\sub", True), "LIKE でも")
+    End Sub
+
     ''' <summary>かなの同一視（M3-06）を試す文書を足す。D:\カナ に カタカナの文書とひらがなの文書、D:\kana に 語の中でかなが混ざった文書。</summary>
     Private Sub AddKanaDocuments()
         Using connection As SqliteConnection = _database.OpenConnection()

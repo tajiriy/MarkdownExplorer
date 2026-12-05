@@ -4,13 +4,16 @@ Imports MarkdownExplorer.Core.Settings
 Imports MarkdownExplorer.Core.Viewer
 
 ''' <summary>
-''' 設定ウィンドウの「ビューワ」ページ（02 §7.4・§7.5・§10。M3-39）。配色・独自 CSS・改行の扱いはプレビューとビューワの両方に、フォント・文字サイズ・外部の
+''' 設定ウィンドウの「ビューワ」ページ（02 §7.4・§7.5・§10。M3-39）。スタイル（M4-14）・配色・独自 CSS・改行の扱いはプレビューとビューワの両方に、フォント・文字サイズ・外部の
 ''' 画像（ビューワ）はビューワだけに効く（07 §1 #117・#119・#150・#151）。適用したら、開いているプレビュー・ビューワにすぐ効かせる。設定ウィンドウを開いている
 ''' 間にビューワの［配色］で配色を変えたら、ページの値を合わせ、古い配色を書き戻さない（07 §1 #152）。配置と表示文字列はデザイナにあり、ここには設定の
 ''' 読み書きと表示のロジックだけを書く。
 ''' </summary>
 Public Class ViewerSettingsPage
     Implements ISettingsPage
+
+    ''' <summary>スタイルの一覧の並び（デザイナの Items と同じ順）。</summary>
+    Private Shared ReadOnly StyleChoices As MarkdownStyle() = {MarkdownStyle.Readable, MarkdownStyle.GitHub}
 
     ''' <summary>配色の一覧の並び（デザイナの Items と同じ順）。</summary>
     Private Shared ReadOnly ThemeChoices As ViewerTheme() = {ViewerTheme.System, ViewerTheme.Light, ViewerTheme.Dark}
@@ -19,6 +22,7 @@ Public Class ViewerSettingsPage
     Private _loading As Boolean
 
     ''' <summary>読み込んだときの値（変更があるかを比べる）。</summary>
+    Private _loadedStyle As MarkdownStyle
     Private _loadedTheme As ViewerTheme
     Private _loadedCss As String = ""
     Private _loadedFont As String = ""
@@ -36,6 +40,9 @@ Public Class ViewerSettingsPage
     ''' <summary>ビューワの［配色］の変更を見ている（ページのハンドルを作ってから、壊すまで）。</summary>
     Private _watchingTheme As Boolean
 
+    ''' <summary>ビューワのフォントの見本に作ったフォント（替えたら・閉じたら解放する）。</summary>
+    Private _fontSample As Font
+
     Public Sub New()
         InitializeComponent()
     End Sub
@@ -44,7 +51,7 @@ Public Class ViewerSettingsPage
 
     Public ReadOnly Property IsDirty As Boolean Implements ISettingsPage.IsDirty
         Get
-            Return SelectedTheme() <> _loadedTheme OrElse CssPathTextBox.Text.Trim() <> _loadedCss OrElse FontTextBox.Text.Trim() <> _loadedFont OrElse
+            Return SelectedStyle() <> _loadedStyle OrElse SelectedTheme() <> _loadedTheme OrElse CssPathTextBox.Text.Trim() <> _loadedCss OrElse FontComboBox.Text.Trim() <> _loadedFont OrElse
                    Not Nullable.Equals(SelectedSize(), _loadedSize) OrElse LineBreaksCheckBox.Checked <> _loadedLineBreaks OrElse ImagesCheckBox.Checked <> _loadedImages
         End Get
     End Property
@@ -53,17 +60,19 @@ Public Class ViewerSettingsPage
         _loading = True
         Try
             Dim viewer As ViewerSettings = settings.Viewer
+            _loadedStyle = viewer.Style
             _loadedTheme = viewer.Theme
             _loadedCss = If(viewer.CustomCss, "").Trim()
             _loadedFont = If(viewer.FontFamily, "").Trim()
             _loadedSize = If(viewer.FontSize.HasValue, Math.Max(ViewerFont.MinSize, Math.Min(ViewerFont.MaxSize, viewer.FontSize.Value)), CType(Nothing, Integer?))
             _loadedLineBreaks = viewer.HardLineBreaks
             _loadedImages = viewer.LoadExternalImages
+            StyleComboBox.SelectedIndex = Math.Max(0, Array.IndexOf(StyleChoices, _loadedStyle))
             ThemeComboBox.SelectedIndex = Math.Max(0, Array.IndexOf(ThemeChoices, _loadedTheme))
             CssPathTextBox.Text = _loadedCss
-            FontTextBox.Text = _loadedFont
+            FontComboBox.Text = _loadedFont
             SizeCheckBox.Checked = _loadedSize.HasValue
-            SizeUpDown.Value = If(_loadedSize, 16)
+            SizeUpDown.Value = If(_loadedSize, ViewerFont.DefaultSize)
             SizeUpDown.Enabled = _loadedSize.HasValue
             LineBreaksCheckBox.Checked = _loadedLineBreaks
             ImagesCheckBox.Checked = _loadedImages
@@ -80,8 +89,8 @@ Public Class ViewerSettingsPage
             Return False
         End If
         Dim problem As String = Nothing
-        If ViewerFont.ValidateFamily(FontTextBox.Text, problem) Is Nothing Then
-            ShowError(problem, FontTextBox)
+        If ViewerFont.ValidateFamily(FontComboBox.Text, problem) Is Nothing Then
+            ShowError(problem, FontComboBox)
             Return False
         End If
         Return True
@@ -89,6 +98,9 @@ Public Class ViewerSettingsPage
 
     Friend Sub ApplyTo(settings As AppSettings) Implements ISettingsPage.ApplyTo
         Dim viewer As ViewerSettings = settings.Viewer
+        ' スタイルは、このページで変えたときだけ書く（設定ファイルの知らない名前を、ほかの項目の適用で書き換えない）
+        Dim style As MarkdownStyle = SelectedStyle()
+        If style <> _loadedStyle Then viewer.Style = style
         ' 配色は、このページで変えたときだけ書く（開いている間にビューワの［配色］で変えた値を、古い値で上書きしない。07 §1 #152）
         Dim theme As ViewerTheme = SelectedTheme()
         _themeChanged = theme <> _loadedTheme AndAlso theme <> viewer.Theme
@@ -98,7 +110,7 @@ Public Class ViewerSettingsPage
         _cssChanged = css <> If(viewer.CustomCss, "").Trim()
         viewer.CustomCss = If(css.Length = 0, Nothing, css)
         Dim problem As String = Nothing
-        Dim font As String = If(ViewerFont.ValidateFamily(FontTextBox.Text, problem), If(viewer.FontFamily, "").Trim())
+        Dim font As String = If(ViewerFont.ValidateFamily(FontComboBox.Text, problem), If(viewer.FontFamily, "").Trim())
         Dim size As Integer? = SelectedSize()
         _fontChanged = font <> If(viewer.FontFamily, "").Trim() OrElse Not Nullable.Equals(size, viewer.FontSize)
         viewer.FontFamily = If(font.Length = 0, Nothing, font)
@@ -112,8 +124,9 @@ Public Class ViewerSettingsPage
     ''' <summary>取り込んだ設定の値を、変更として入れる（設定のインポート。M3-45）。独自 CSS のパスは端末ごとの値なので、触らない。</summary>
     Friend Sub ImportFrom(settings As AppSettings) Implements ISettingsPage.ImportFrom
         Dim viewer As ViewerSettings = settings.Viewer
+        StyleComboBox.SelectedIndex = Math.Max(0, Array.IndexOf(StyleChoices, viewer.Style))
         ThemeComboBox.SelectedIndex = Math.Max(0, Array.IndexOf(ThemeChoices, viewer.Theme))
-        FontTextBox.Text = If(viewer.FontFamily, "").Trim()
+        FontComboBox.Text = If(viewer.FontFamily, "").Trim()
         SizeCheckBox.Checked = viewer.FontSize.HasValue
         If viewer.FontSize.HasValue Then SizeUpDown.Value = Math.Max(ViewerFont.MinSize, Math.Min(ViewerFont.MaxSize, viewer.FontSize.Value))
         LineBreaksCheckBox.Checked = viewer.HardLineBreaks
@@ -164,6 +177,12 @@ Public Class ViewerSettingsPage
         End Try
     End Sub
 
+    ''' <summary>一覧で選んでいるスタイル。</summary>
+    Private Function SelectedStyle() As MarkdownStyle
+        Dim index As Integer = StyleComboBox.SelectedIndex
+        Return If(index >= 0 AndAlso index < StyleChoices.Length, StyleChoices(index), MarkdownStyle.Readable)
+    End Function
+
     ''' <summary>一覧で選んでいる配色。</summary>
     Private Function SelectedTheme() As ViewerTheme
         Dim index As Integer = ThemeComboBox.SelectedIndex
@@ -196,6 +215,50 @@ Public Class ViewerSettingsPage
         SizeUpDown.Enabled = SizeCheckBox.Checked
     End Sub
 
+    ''' <summary>フォントの一覧を作業のスレッドで作り（アプリで 1 度だけ）、欄に並べる（02 §10、M4-13）。</summary>
+    Private Async Sub ViewerSettingsPage_Load(sender As Object, e As EventArgs) Handles MyBase.Load
+        ShowFontSample()
+        Dim names As IReadOnlyList(Of String) = Nothing
+        Try
+            names = Await FontChoice.NamesAsync()
+        Catch ex As Exception
+            ' 想定外（記録して、一覧なしで続ける。欄に打って入れることはできる。Async Sub の外へ出さない）
+            AppServices.Log.Write(LogLevel.Error, "フォントの一覧を作れなかった", ex)
+            Return
+        End Try
+        If IsDisposed Then Return
+        Dim loading As Boolean = _loading
+        _loading = True
+        Try
+            FontChoice.Fill(FontComboBox, names)
+        Finally
+            _loading = loading
+        End Try
+    End Sub
+
+    Private Sub FontSample_Changed(sender As Object, e As EventArgs) Handles FontComboBox.TextChanged, SizeCheckBox.CheckedChanged, SizeUpDown.ValueChanged,
+                                                                          StyleComboBox.SelectedIndexChanged, Me.DpiChangedAfterParent
+        ShowFontSample()
+    End Sub
+
+    ''' <summary>
+    ''' ビューワのフォントの見本を、欄のフォントと文字サイズ（px を pt にする）で出す。空・入っていないフォント（CSS の総称名など）は、選んでいるスタイルの
+    ''' 既定のフォントで出す（ラベルで出すので、ページの描き方とはわずかに違う）。
+    ''' </summary>
+    Private Sub ShowFontSample()
+        Dim pixels As Integer = If(SizeCheckBox.Checked, CInt(SizeUpDown.Value), ViewerFont.DefaultSize)
+        FontChoice.ShowSample(FontSampleLabel, FontComboBox.Text, DefaultSampleFamily(SelectedStyle()), pixels * 0.75F, _fontSample)
+    End Sub
+
+    ''' <summary>スタイルの既定のフォントのうち、入っている最初のもの（見本に使う。どれもなければ最後のもの）。</summary>
+    Private Shared Function DefaultSampleFamily(style As MarkdownStyle) As String
+        Dim families As IReadOnlyList(Of String) = ViewerFont.DefaultFamilies(style)
+        For Each family As String In families
+            If FontChoice.Find(family) IsNot Nothing Then Return family
+        Next
+        Return families(families.Count - 1)
+    End Function
+
     ''' <summary>ページのハンドルを作った（初めてページを開いた）。ビューワの［配色］の変更を見始める。</summary>
     Private Sub ViewerSettingsPage_HandleCreated(sender As Object, e As EventArgs) Handles Me.HandleCreated
         If RecreatingHandle OrElse _watchingTheme Then Return
@@ -212,6 +275,8 @@ Public Class ViewerSettingsPage
 
     Private Sub ViewerSettingsPage_Disposed(sender As Object, e As EventArgs) Handles Me.Disposed
         StopWatchingTheme()
+        If _fontSample IsNot Nothing Then _fontSample.Dispose()
+        _fontSample = Nothing
     End Sub
 
     Private Sub StopWatchingTheme()
@@ -245,7 +310,7 @@ Public Class ViewerSettingsPage
         RaiseEvent DirtyChanged(Me, EventArgs.Empty)
     End Sub
 
-    Private Sub Changed(sender As Object, e As EventArgs) Handles ThemeComboBox.SelectedIndexChanged, CssPathTextBox.TextChanged, FontTextBox.TextChanged,
+    Private Sub Changed(sender As Object, e As EventArgs) Handles StyleComboBox.SelectedIndexChanged, ThemeComboBox.SelectedIndexChanged, CssPathTextBox.TextChanged, FontComboBox.TextChanged,
                                                                   SizeCheckBox.CheckedChanged, SizeUpDown.ValueChanged, LineBreaksCheckBox.CheckedChanged,
                                                                   ImagesCheckBox.CheckedChanged
         If _loading Then Return

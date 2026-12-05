@@ -1,4 +1,5 @@
 ﻿Imports MarkdownExplorer.Core.Documents
+Imports MarkdownExplorer.Core.Settings
 Imports Microsoft.VisualStudio.TestTools.UnitTesting
 Imports Newtonsoft.Json.Linq
 
@@ -258,6 +259,15 @@ Public Class PageMessagesTests
                                     "{""type"":""findtext"",""sequence"":1,""line"":1}", "{type:", Nothing}
             Assert.IsNull(PageMessages.ReadTopLine(json), If(json, "(Nothing)"))
         Next
+    End Sub
+
+    ''' <summary>本文のスタイルを送る（M4-14）。読みやすさ重視は readable、GitHub は github。</summary>
+    <TestMethod>
+    Public Sub BuildsLookMessages()
+        Dim message As JObject = JObject.Parse(PageMessages.Look(MarkdownStyle.Readable))
+        Assert.AreEqual("look", CStr(message("type")))
+        Assert.AreEqual("readable", CStr(message("look")))
+        Assert.AreEqual("github", CStr(JObject.Parse(PageMessages.Look(MarkdownStyle.GitHub))("look")))
     End Sub
 
     ''' <summary>独自 CSS を送る（M2-46）。文字のまま JSON に入れる（Nothing は空にして外す）。</summary>

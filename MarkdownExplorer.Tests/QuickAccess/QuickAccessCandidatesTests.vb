@@ -130,4 +130,97 @@ Public Class QuickAccessCandidatesTests
         Assert.AreEqual(1, SearchResultRows.FromCandidates(Nothing, {candidates(0)}).Count, "索引がまだなければ、すべて確かめていない行")
     End Sub
 
+    Private Shared Function Paths(Of T)(items As IEnumerable(Of T), pathOf As Func(Of T, String)) As String
+        Return String.Join(",", items.Select(Function(item) IO.Path.GetFileName(pathOf(item))))
+    End Function
+
+    ''' <summary>
+    ''' 起動している間の並び（M4-07）: 並びを保つ写しを渡すと、使って順位が入れ替わってもサイドバーのよく使う・最近使ったの並びを保ち、
+    ''' 新しく上位に入った場所は末尾に足す。
+    ''' </summary>
+    <TestMethod>
+    Public Sub KeepsSidebarOrderWithOrders()
+        Dim orders As New QuickAccessOrders()
+        Use("D:\a", 3)
+        Use("D:\b", 2)
+        Use("D:\c", 1)
+        Assert.AreEqual("a,b,c", Paths(QuickAccessCandidates.SelectFrequent(_usage, UsageKind.All, _pins, 3, orders), Function(entry) entry.Path))
+        Assert.AreEqual("c,b,a", Paths(QuickAccessCandidates.SelectRecent(_recent, 3, orders), Function(entry) entry.Path))
+        Use("D:\c", 5)
+        Use("D:\d", 10)
+        Assert.AreEqual("a,b,c,d", Paths(QuickAccessCandidates.SelectFrequent(_usage, UsageKind.All, _pins, 3, orders), Function(entry) entry.Path),
+                        "c が 1 位になっても動かさず、上位に入った d は末尾")
+        Assert.AreEqual("c,b,a,d", Paths(QuickAccessCandidates.SelectRecent(_recent, 3, orders), Function(entry) entry.Path), "最近使ったも、新しく使った d は末尾")
+        Assert.AreEqual("d,c,b", Paths(QuickAccessCandidates.SelectRecent(_recent, 3), Function(entry) entry.Path), "写しを渡さなければ今の順")
+        orders.Reset()
+        Assert.AreEqual("d,c,a", Paths(QuickAccessCandidates.SelectFrequent(_usage, UsageKind.All, _pins, 3, orders), Function(entry) entry.Path), "捨てたら今の順で並べ直す")
+    End Sub
+
+    ''' <summary>候補表示（M4-07）: よく使うの欄の並びを保ち、最近使ったの欄は、よく使うの欄に出した場所を除いてから並べる。サイドバーと同じ前後。</summary>
+    <TestMethod>
+    Public Sub KeepsCandidateOrderWithOrders()
+        Dim orders As New QuickAccessOrders()
+        Use("D:\a", 3)
+        Use("D:\b", 2)
+        Use("D:\r", 1)
+        Assert.AreEqual("a,b", Paths(QuickAccessCandidates.SelectFrequent(_usage, UsageKind.All, _pins, 2, orders), Function(entry) entry.Path))
+        Use("D:\b", 5)
+        Dim candidates As List(Of CandidatePath) = QuickAccessCandidates.Select(_usage, _recent, _pins, 2, 5, orders)
+        Assert.AreEqual("a,b", Paths(candidates.Where(Function(candidate) candidate.Section = CandidateSection.Frequent), Function(candidate) candidate.Path),
+                        "サイドバーで出した並びのまま")
+        Assert.AreEqual("r", Paths(candidates.Where(Function(candidate) candidate.Section = CandidateSection.Recent), Function(candidate) candidate.Path))
+    End Sub
+
+    ''' <summary>クイックオープンの候補（M4-07）: Markdown に絞ってから並べ、並びを保つ。</summary>
+    <TestMethod>
+    Public Sub KeepsQuickOpenOrderWithOrders()
+        Dim orders As New QuickAccessOrders()
+        Use("D:\a.md", 3, isFolder:=False)
+        Use("D:\b.md", 2, isFolder:=False)
+        Use("D:\x.txt", 9, isFolder:=False)
+        Dim extensions As String() = {".md"}
+        Assert.AreEqual("a.md,b.md", Paths(Core.Viewer.QuickOpenCandidates.SelectFrom(_usage, _recent, extensions, 10, orders).
+                                           Where(Function(candidate) candidate.Section = CandidateSection.Frequent), Function(candidate) candidate.Path))
+        Use("D:\b.md", 5, isFolder:=False)
+        Assert.AreEqual("a.md,b.md", Paths(Core.Viewer.QuickOpenCandidates.SelectFrom(_usage, _recent, extensions, 10, orders).
+                                           Where(Function(candidate) candidate.Section = CandidateSection.Frequent), Function(candidate) candidate.Path))
+        Assert.AreEqual("b.md,a.md", Paths(Core.Viewer.QuickOpenCandidates.SelectFrom(_usage, _recent, extensions, 10).
+                                           Where(Function(candidate) candidate.Section = CandidateSection.Frequent), Function(candidate) candidate.Path), "写しを渡さなければ今の順")
+    End Sub
+
+    ''' <summary>並びを保つときも、ピン留め・よく使うから外した場所は除き、ピンを外したら末尾に足す（M4-07）。最近使ったの件数の境界。</summary>
+    <TestMethod>
+    Public Sub OrdersExcludePinnedAndHidden()
+        Dim orders As New QuickAccessOrders()
+        Use("D:\a", 4)
+        Use("D:\b", 3)
+        Use("D:\c", 2)
+        Assert.AreEqual("a,b,c", Paths(QuickAccessCandidates.SelectFrequent(_usage, UsageKind.All, _pins, 5, orders), Function(entry) entry.Path))
+        Dim pinned As Pin = _pins.AddPin("D:\a", True)
+        Assert.IsTrue(_usage.SetHidden("D:\b", True))
+        Assert.AreEqual("c", Paths(QuickAccessCandidates.SelectFrequent(_usage, UsageKind.All, _pins, 5, orders), Function(entry) entry.Path), "ピン留め・外した場所は除く")
+        Assert.IsTrue(_pins.RemovePin(pinned.Id))
+        Assert.AreEqual("c,a", Paths(QuickAccessCandidates.SelectFrequent(_usage, UsageKind.All, _pins, 5, orders), Function(entry) entry.Path), "ピンを外したら末尾")
+        Assert.AreEqual(0, QuickAccessCandidates.SelectRecent(_recent, 0, orders).Count)
+        Assert.ThrowsExactly(Of ArgumentOutOfRangeException)(Function() QuickAccessCandidates.SelectRecent(_recent, -1, orders))
+    End Sub
+
+    ''' <summary>クイックオープンは件数で切るので、起動中に新しく上位に入った Markdown も、件数の中に出る（今の上位にない古いものから外す。M4-24）。</summary>
+    <TestMethod>
+    Public Sub QuickOpenShowsNewTopItemsBeyondLimit()
+        Dim orders As New QuickAccessOrders()
+        For i As Integer = 1 To 6
+            Use("D:\m" & i & ".md", 10 + i, isFolder:=False)
+        Next
+        Dim extensions As String() = {".md"}
+        Dim first As List(Of CandidatePath) = Core.Viewer.QuickOpenCandidates.SelectFrom(_usage, _recent, extensions, 4, orders)
+        Assert.AreEqual("m6.md,m5.md,m4.md,m3.md", Paths(first, Function(candidate) candidate.Path))
+        ' 新しい文書が、いちばん多く使われた
+        Use("D:\new.md", 50, isFolder:=False)
+        Dim second As List(Of CandidatePath) = Core.Viewer.QuickOpenCandidates.SelectFrom(_usage, _recent, extensions, 4, orders)
+        Assert.AreEqual(4, second.Count)
+        Assert.IsTrue(second.Any(Function(candidate) candidate.Path.EndsWith("new.md", StringComparison.Ordinal)), "新しく上位に入った文書が出る")
+        Assert.AreEqual("new.md", IO.Path.GetFileName(second.Last().Path), "末尾に足す")
+    End Sub
+
 End Class

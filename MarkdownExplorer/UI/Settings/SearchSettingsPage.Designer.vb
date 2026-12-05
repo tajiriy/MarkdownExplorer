@@ -44,7 +44,7 @@ Partial Class SearchSettingsPage
         'ModeCaptionLabel
         '
         Me.ModeCaptionLabel.Dock = System.Windows.Forms.DockStyle.Top
-        Me.ModeCaptionLabel.Font = New System.Drawing.Font("Yu Gothic UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
+        Me.ModeCaptionLabel.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
         Me.ModeCaptionLabel.Location = New System.Drawing.Point(0, 0)
         Me.ModeCaptionLabel.Name = "ModeCaptionLabel"
         Me.ModeCaptionLabel.Size = New System.Drawing.Size(600, 24)
@@ -85,7 +85,7 @@ Partial Class SearchSettingsPage
         'LimitCaptionLabel
         '
         Me.LimitCaptionLabel.Dock = System.Windows.Forms.DockStyle.Top
-        Me.LimitCaptionLabel.Font = New System.Drawing.Font("Yu Gothic UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
+        Me.LimitCaptionLabel.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
         Me.LimitCaptionLabel.Location = New System.Drawing.Point(0, 97)
         Me.LimitCaptionLabel.Name = "LimitCaptionLabel"
         Me.LimitCaptionLabel.Size = New System.Drawing.Size(600, 24)
@@ -132,7 +132,7 @@ Partial Class SearchSettingsPage
         'FuzzyCaptionLabel
         '
         Me.FuzzyCaptionLabel.Dock = System.Windows.Forms.DockStyle.Top
-        Me.FuzzyCaptionLabel.Font = New System.Drawing.Font("Yu Gothic UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
+        Me.FuzzyCaptionLabel.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
         Me.FuzzyCaptionLabel.Location = New System.Drawing.Point(0, 162)
         Me.FuzzyCaptionLabel.Name = "FuzzyCaptionLabel"
         Me.FuzzyCaptionLabel.Size = New System.Drawing.Size(600, 24)
@@ -163,7 +163,7 @@ Partial Class SearchSettingsPage
         'KanaCaptionLabel
         '
         Me.KanaCaptionLabel.Dock = System.Windows.Forms.DockStyle.Top
-        Me.KanaCaptionLabel.Font = New System.Drawing.Font("Yu Gothic UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
+        Me.KanaCaptionLabel.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
         Me.KanaCaptionLabel.Location = New System.Drawing.Point(0, 254)
         Me.KanaCaptionLabel.Name = "KanaCaptionLabel"
         Me.KanaCaptionLabel.Size = New System.Drawing.Size(600, 24)
@@ -207,7 +207,7 @@ Partial Class SearchSettingsPage
         Me.Controls.Add(Me.ModeNoteLabel)
         Me.Controls.Add(Me.ModePanel)
         Me.Controls.Add(Me.ModeCaptionLabel)
-        Me.Font = New System.Drawing.Font("Yu Gothic UI", 9.0!, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
+        Me.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
         Me.Name = "SearchSettingsPage"
         Me.Size = New System.Drawing.Size(600, 420)
         Me.ModePanel.ResumeLayout(False)

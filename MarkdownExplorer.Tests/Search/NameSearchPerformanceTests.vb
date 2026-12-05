@@ -13,7 +13,8 @@ Imports Microsoft.VisualStudio.TestTools.UnitTesting
 ''' （コードに問題がなくても超えうるため）。論理コアの少ない PC の参考として、走査に使うスレッドを 4 つにした値も出す（目標では確かめない）。
 ''' 測った値は TestContext に出す（<c>vstest.console.exe … /Tests:NameSearchPerformanceTests /logger:"console;verbosity=detailed"</c>）。
 ''' あいまい検索（画面の既定は ON）・必ず含まれる文字列のある正規表現・フルパス照合の名前の語も目標で確かめ、必ず含まれる文字列のない正規表現（07 §1 #5）と、
-''' フルパス照合のワイルドカード・正規表現（07 §1 #230）は値を出すだけにする（M3-34）。
+''' フルパス照合のワイルドカード・正規表現（07 §1 #230）は値を出すだけにする（M3-34）。範囲「このフォルダ直下」（ルートの直下と、配下の多いフォルダの直下）も
+''' 目標で確かめる（M4-28）。
 ''' </summary>
 <TestClass>
 Public Class NameSearchPerformanceTests
@@ -82,10 +83,10 @@ Public Class NameSearchPerformanceTests
     ''' </summary>
     Private Function Measure(query As String, scope As String, mode As SearchMode, parallelism As Integer, minimumHits As Integer, ByRef hits As Integer,
                              Optional sort As SearchSortColumn = SearchSortColumn.Relevance, Optional fuzzy As Boolean = False,
-                             Optional fullPath As Boolean = False) As Double
+                             Optional fullPath As Boolean = False, Optional childrenOnly As Boolean = False) As Double
         Dim parsed As SearchQuery = SearchQuery.Parse(query)
         Dim options As New SearchOptions With {.QuickAccess = _snapshot, .ScopePath = scope, .Mode = mode, .MaxDegreeOfParallelism = parallelism, .SortColumn = sort,
-                                               .Fuzzy = fuzzy, .FullPath = fullPath}
+                                               .Fuzzy = fuzzy, .FullPath = fullPath, .ScopeChildrenOnly = childrenOnly}
         Dim times As New List(Of Double)()
         hits = 0
         GC.Collect()
@@ -99,7 +100,7 @@ Public Class NameSearchPerformanceTests
         Next
         times.Sort()
         Dim median As Double = times(times.Count \ 2)
-        Dim flags As String = If(scope Is Nothing, "", "scope ") & If(fuzzy, "fuzzy ", "") & If(fullPath, "fullpath ", "")
+        Dim flags As String = If(scope Is Nothing, "", If(childrenOnly, "children ", "scope ")) & If(fuzzy, "fuzzy ", "") & If(fullPath, "fullpath ", "")
         TestContext.WriteLine(String.Format(Globalization.CultureInfo.InvariantCulture, "{0,-24} {1,-15} {2,-9} {3,-9} hits {4,9:N0}  median {5,6:N1} ms  max {6,6:N1} ms",
                                             query, flags.Trim(), If(mode = SearchMode.All, "", mode.ToString()),
                                             If(sort = SearchSortColumn.Relevance, "", sort.ToString()), hits, median, times(times.Count - 1)))
@@ -141,6 +142,12 @@ Public Class NameSearchPerformanceTests
                 Assert.IsTrue(hits < unscoped(item.Item1), item.Item1 & " で、範囲ありのヒットが範囲なしより少ない（範囲で絞っている）")
             End If
             If median > limit Then results.Add(item.Item1 & If(item.Item2 Is Nothing, "", "（範囲あり）") & ": " & median.ToString("N1", Globalization.CultureInfo.InvariantCulture) & " ms")
+        Next
+        ' 範囲「このフォルダ直下」（M4-28）。ルートの直下と、配下の多いフォルダの直下。範囲なしより少ない
+        For Each scope As String In {_index.GetFullPath(0), _scope}
+            Dim median As Double = Measure("s", scope, SearchMode.All, -1, 1, hits, childrenOnly:=True)
+            Assert.IsTrue(hits < unscoped("s"), "直下（" & scope & "）のヒットが範囲なしより少ない")
+            If median > limit Then results.Add("s（直下 " & scope & "）: " & median.ToString("N1", Globalization.CultureInfo.InvariantCulture) & " ms")
         Next
         ' 列の順の並べ替え（M1-85a）。すべての一致から、その列の順で上位を選ぶ
         For Each item As Tuple(Of String, SearchSortColumn) In {

@@ -30,6 +30,7 @@ Namespace Search
         Private ReadOnly _terms As NormalizedTerm()
         Private ReadOnly _mode As SearchMode
         Private ReadOnly _scopePath As String
+        Private ReadOnly _scopeChildrenOnly As Boolean
         Private ReadOnly _markdownExtensions As String()
         Private ReadOnly _hasQuickAccess As Boolean
         Private ReadOnly _pinsVersion As Long
@@ -44,6 +45,7 @@ Namespace Search
             _terms = terms
             _mode = options.Mode
             _scopePath = options.ScopePath
+            _scopeChildrenOnly = options.ScopeChildrenOnly
             _markdownExtensions = CopyExtensions(options)
             _hasQuickAccess = options.QuickAccess IsNot Nothing
             _pinsVersion = If(options.QuickAccess Is Nothing, 0L, options.QuickAccess.PinsVersion)
@@ -84,6 +86,7 @@ Namespace Search
             If store IsNot _store OrElse version <> _version OrElse index IsNot _index OrElse index.Normalizer IsNot _normalizer Then Return False
             If options.Mode <> _mode Then Return False
             If Not String.Equals(options.ScopePath, _scopePath, StringComparison.OrdinalIgnoreCase) Then Return False
+            If options.ScopePath IsNot Nothing AndAlso options.ScopeChildrenOnly <> _scopeChildrenOnly Then Return False
             If _mode = SearchMode.Markdown AndAlso Not CopyExtensions(options).SequenceEqual(_markdownExtensions, StringComparer.OrdinalIgnoreCase) Then Return False
             If (options.QuickAccess IsNot Nothing) <> _hasQuickAccess Then Return False
             If options.QuickAccess IsNot Nothing AndAlso options.QuickAccess.PinsVersion <> _pinsVersion Then Return False

@@ -22,7 +22,7 @@ Public Class FileAssociationTests
         Assert.IsFalse(FileAssociation.GetState(registry).IsRegistered)
         FileAssociation.Register(registry, Exe)
         Assert.AreEqual("""" & Exe & """ ""%1""", registry.GetString("Software\Classes\MarkdownExplorer.Markdown\shell\open\command", ""))
-        Assert.AreEqual("""" & Exe & """,0", registry.GetString("Software\Classes\MarkdownExplorer.Markdown\DefaultIcon", ""))
+        Assert.AreEqual("""C:\Tools\MarkdownExplorer\Assets\MarkdownDocument.ico"",0", registry.GetString("Software\Classes\MarkdownExplorer.Markdown\DefaultIcon", ""))
         Assert.AreEqual("MarkdownExplorer", registry.GetString("Software\Classes\MarkdownExplorer.Markdown\shell\open", "FriendlyAppName"))
         For Each extension As String In {".md", ".markdown"}
             Assert.AreEqual("", registry.GetString("Software\Classes\" & extension & "\OpenWithProgids", "MarkdownExplorer.Markdown"), extension)
@@ -112,6 +112,44 @@ Public Class FileAssociationTests
         Assert.IsFalse(FileAssociation.NeedsConfirmation(state, "D:\100%\MarkdownExplorer.exe", none), "この exe を登録できない")
         Assert.IsFalse(FileAssociation.NeedsConfirmation(Nothing, Exe, none))
     End Sub
+
+    ''' <summary>
+    ''' 起動のときに登録し直すかを確かめるわけ（M2-61・M4-16）。別の exe を登録している・この exe を前の版で登録した（DefaultIcon が exe のアイコン）なら
+    ''' 確かめ、文書のアイコンで登録していれば確かめない。「今後確認しない」と、この exe を登録できないときは、どちらのわけでも確かめない。
+    ''' </summary>
+    <TestMethod>
+    Public Sub FindsWhyToReregister()
+        Dim none As String() = {}
+        Dim registry As FakeUserRegistry = NewRegistry()
+        Assert.AreEqual(AssociationUpdate.None, FileAssociation.UpdateNeeded(FileAssociation.GetState(registry), Exe, none), "登録していない")
+        FileAssociation.Register(registry, Exe)
+        Dim state As AssociationState = FileAssociation.GetState(registry)
+        Assert.AreEqual(IconOf(Exe), state.Icon)
+        Assert.IsTrue(state.HasIconFor(Exe.ToUpperInvariant()))
+        Assert.AreEqual(AssociationUpdate.None, FileAssociation.UpdateNeeded(state, Exe, none), "この exe を文書のアイコンで登録している")
+        Assert.AreEqual(AssociationUpdate.OtherExe, FileAssociation.UpdateNeeded(state, "D:\New\MarkdownExplorer.exe", none))
+        ' 前の版（M2〜M3）の登録: アイコンは exe
+        registry.Put("Software\Classes\MarkdownExplorer.Markdown\DefaultIcon", "", """" & Exe & """,0")
+        state = FileAssociation.GetState(registry)
+        Assert.IsFalse(state.HasIconFor(Exe))
+        Assert.AreEqual(AssociationUpdate.OldIcon, FileAssociation.UpdateNeeded(state, Exe, none))
+        Assert.IsTrue(FileAssociation.NeedsConfirmation(state, Exe, none))
+        Assert.AreEqual(AssociationUpdate.OtherExe, FileAssociation.UpdateNeeded(state, "D:\New\MarkdownExplorer.exe", none), "exe の違いを先に知らせる")
+        Assert.AreEqual(AssociationUpdate.None, FileAssociation.UpdateNeeded(state, Exe, {Exe.ToLowerInvariant()}), "今後確認しない")
+        StringAssert.Contains(FileAssociation.Describe(state, Exe), "アイコンが前の版のもの")
+        ' アイコンの値がない（ほかのアプリが消したなど）も、前の版と同じに扱う
+        registry.DeleteKeyTree("Software\Classes\MarkdownExplorer.Markdown\DefaultIcon")
+        Assert.AreEqual(AssociationUpdate.OldIcon, FileAssociation.UpdateNeeded(FileAssociation.GetState(registry), Exe, none))
+        ' 登録し直すと、文書のアイコンになる
+        FileAssociation.Register(registry, Exe)
+        Assert.AreEqual(AssociationUpdate.None, FileAssociation.UpdateNeeded(FileAssociation.GetState(registry), Exe, none))
+        Assert.AreEqual(AssociationUpdate.None, FileAssociation.UpdateNeeded(Nothing, Exe, none))
+    End Sub
+
+    ''' <summary>文書のアイコンは exe のフォルダの Assets\MarkdownDocument.ico（DefaultIcon には引用符で囲んで「,0」を付ける）。</summary>
+    Private Shared Function IconOf(exePath As String) As String
+        Return """" & IO.Path.Combine(IO.Path.GetDirectoryName(exePath), "Assets", "MarkdownDocument.ico") & """,0"
+    End Function
 
     ''' <summary>設定画面に出す状態の文（M2-60）。</summary>
     <TestMethod>

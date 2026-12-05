@@ -49,11 +49,12 @@ Namespace FullText
         ''' <summary>
         ''' query で探す（除外でない語がなければ空）。scope を渡すと、そのフォルダの中の文書だけ（範囲「このフォルダ以下」。名前索引の表記のパス。
         ''' 照合用のキーの範囲 <c>path_key &gt;= P\ AND path_key &lt; P]</c> で比べるので、<c>D:\a</c> は <c>D:\ab</c> に当たらない。M3-07）。
+        ''' scopeChildrenOnly なら、scope の直下の文書だけ（範囲「このフォルダ直下」。範囲の後ろに区切りのない path_key。M4-02）。
         ''' cancellation で取り消せる（取り消したら OperationCanceledException）。
         ''' 実行中の SQL は <c>sqlite3_interrupt</c> で止める（<c>SqliteCommand.Cancel</c> は何もしないため）。
         ''' </summary>
         Public Shared Function Search(connection As SqliteConnection, query As FullTextQuery, Optional scope As String = Nothing,
-                                      Optional cancellation As CancellationToken = Nothing) As List(Of FullTextHit)
+                                      Optional cancellation As CancellationToken = Nothing, Optional scopeChildrenOnly As Boolean = False) As List(Of FullTextHit)
             If connection Is Nothing Then Throw New ArgumentNullException(NameOf(connection))
             If query Is Nothing Then Throw New ArgumentNullException(NameOf(query))
             cancellation.ThrowIfCancellationRequested()
@@ -96,6 +97,8 @@ Namespace FullText
                     conditions.Add("d.path_key >= $scopeLow AND d.path_key < $scopeHigh")
                     command.Parameters.AddWithValue("$scopeLow", range.Item1)
                     command.Parameters.AddWithValue("$scopeHigh", range.Item2)
+                    ' 直下だけ: 範囲の後ろに区切りがない（文字数は SQLite の length で数える。substr と同じ数え方）
+                    If scopeChildrenOnly Then conditions.Add("instr(substr(d.path_key, length($scopeLow) + 1), '\') = 0")
                 End If
                 For Each excluded As String In query.PathExclusions
                     Dim name As String = nextName("$path")

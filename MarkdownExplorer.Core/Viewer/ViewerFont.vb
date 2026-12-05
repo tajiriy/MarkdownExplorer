@@ -1,4 +1,5 @@
-﻿Imports System.Globalization
+﻿Imports MarkdownExplorer.Core.Settings
+Imports System.Globalization
 Imports System.Text
 
 Namespace Viewer
@@ -15,6 +16,18 @@ Namespace Viewer
         ''' <summary>文字サイズの下限・上限（px）。範囲の外は、範囲に収める。</summary>
         Public Const MinSize As Integer = 8
         Public Const MaxSize As Integer = 72
+
+        ''' <summary>既定の文字サイズ（px。ページの CSS の本文と同じ）。</summary>
+        Public Const DefaultSize As Integer = 16
+
+        ''' <summary>
+        ''' スタイルの既定のフォント（ページの CSS の本文の、Windows にある書体を前から順に。設定の画面の見本に、入っている最初のものを使う。M4-13・M4-14）。
+        ''' 読みやすさ重視は <c>css/readable.css</c>、GitHub は <c>app.css</c> の本文と同じ。
+        ''' </summary>
+        Public Shared Function DefaultFamilies(style As MarkdownStyle) As IReadOnlyList(Of String)
+            If style = MarkdownStyle.GitHub Then Return {"Segoe UI"}
+            Return {"BIZ UDPGothic", "Meiryo", "Yu Gothic UI"}
+        End Function
 
         ''' <summary>フォントの名前の長さの上限（それより長いものは使わない）。</summary>
         Public Const MaxFamilyLength As Integer = 100

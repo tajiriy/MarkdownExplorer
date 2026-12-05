@@ -109,7 +109,7 @@ Partial Class RelinkPinForm
         Me.Controls.Add(Me.ButtonPanel)
         Me.Controls.Add(Me.OriginalPathLabel)
         Me.Controls.Add(Me.PromptLabel)
-        Me.Font = New System.Drawing.Font("Yu Gothic UI", 9.0!, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
+        Me.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
         Me.MaximizeBox = False
         Me.MinimizeBox = False
         Me.MinimumSize = New System.Drawing.Size(400, 240)

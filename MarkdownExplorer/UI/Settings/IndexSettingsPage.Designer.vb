@@ -450,7 +450,7 @@ Partial Class IndexSettingsPage
         'StatsLabel
         '
         Me.StatsLabel.Dock = System.Windows.Forms.DockStyle.Top
-        Me.StatsLabel.Font = New System.Drawing.Font("Yu Gothic UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
+        Me.StatsLabel.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
         Me.StatsLabel.Location = New System.Drawing.Point(3, 3)
         Me.StatsLabel.Name = "StatsLabel"
         Me.StatsLabel.Size = New System.Drawing.Size(586, 24)
@@ -560,7 +560,7 @@ Partial Class IndexSettingsPage
         'TopFoldersLabel
         '
         Me.TopFoldersLabel.Dock = System.Windows.Forms.DockStyle.Top
-        Me.TopFoldersLabel.Font = New System.Drawing.Font("Yu Gothic UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
+        Me.TopFoldersLabel.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
         Me.TopFoldersLabel.Location = New System.Drawing.Point(3, 220)
         Me.TopFoldersLabel.Name = "TopFoldersLabel"
         Me.TopFoldersLabel.Size = New System.Drawing.Size(586, 24)
@@ -802,7 +802,7 @@ Partial Class IndexSettingsPage
         Me.AutoScaleDimensions = New System.Drawing.SizeF(96.0!, 96.0!)
         Me.AutoScaleMode = System.Windows.Forms.AutoScaleMode.Dpi
         Me.Controls.Add(Me.IndexTabs)
-        Me.Font = New System.Drawing.Font("Yu Gothic UI", 9.0!, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
+        Me.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
         Me.Name = "IndexSettingsPage"
         Me.Size = New System.Drawing.Size(600, 420)
         Me.AddPanel.ResumeLayout(False)

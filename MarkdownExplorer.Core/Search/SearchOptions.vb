@@ -3,6 +3,19 @@
 Namespace Search
 
     ''' <summary>
+    ''' 検索の範囲（02 §3.3）。数はエクスプローラウィンドウの範囲の選択肢の順（全体・このフォルダ以下・このフォルダ直下。M4-03）。
+    ''' 設定（前回の範囲）には名前で書く。
+    ''' </summary>
+    Public Enum SearchScope
+        ''' <summary>全体（全ルート）。</summary>
+        All = 0
+        ''' <summary>このフォルダ以下（表示中のフォルダの配下）。</summary>
+        Subtree = 1
+        ''' <summary>このフォルダ直下（表示中のフォルダの直下の項目だけ。M4-02）。</summary>
+        Children = 2
+    End Enum
+
+    ''' <summary>
     ''' 検索のモード（02 §3.2、M1-70）。<see cref="Body"/>（Markdown の本文の全文検索。M3-08）は名前索引ではなく本文索引で探す（名前検索には渡さない）。
     ''' </summary>
     Public Enum SearchMode
@@ -48,6 +61,12 @@ Namespace Search
         ''' 中身を索引しないフォルダ（中身を除外・階層制限の末端・再解析ポイント）かどうかは、除外ルールが要るので <see cref="Index.IndexService.GetScopeCoverage"/> で求める。
         ''' </summary>
         Public Property ScopePath As String
+
+        ''' <summary>
+        ''' 範囲を「このフォルダ直下」にする（02 §3.3、M4-02）。True なら <see cref="ScopePath"/> の直下の項目だけを探す（直下にあるサブルートは、
+        ''' フォルダ自身だけを出し、中身は出さない）。<see cref="ScopePath"/> が Nothing なら効かない。
+        ''' </summary>
+        Public Property ScopeChildrenOnly As Boolean
 
         ''' <summary>
         ''' 利用実績・ピン（<see cref="QuickAccess.QuickAccessRanking.GetSnapshot"/>）。あれば、利用実績のあるものとピン留めしたものを先に並べる

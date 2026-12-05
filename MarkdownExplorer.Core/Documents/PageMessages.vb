@@ -1,4 +1,5 @@
 ﻿Imports MarkdownExplorer.Core.Search
+Imports MarkdownExplorer.Core.Settings
 Imports Newtonsoft.Json
 Imports Newtonsoft.Json.Linq
 
@@ -138,6 +139,14 @@ Namespace Documents
         Public Shared Function ScrollTo(id As String) As String
             If String.IsNullOrEmpty(id) Then Throw New ArgumentException("見出しの id が空です。", NameOf(id))
             Return Serialize(New JObject From {{"type", "scrollto"}, {"id", id}})
+        End Function
+
+        ''' <summary>
+        ''' 本文のスタイル（02 §7.4。07 §1 #260。M4-14）。ページは、読みやすさ重視（<c>readable</c>）なら &lt;html&gt; に <c>look-readable</c> を付け、
+        ''' GitHub（<c>github</c>）なら外す。
+        ''' </summary>
+        Public Shared Function Look(style As MarkdownStyle) As String
+            Return Serialize(New JObject From {{"type", "look"}, {"look", If(style = MarkdownStyle.GitHub, "github", "readable")}})
         End Function
 
         ''' <summary>

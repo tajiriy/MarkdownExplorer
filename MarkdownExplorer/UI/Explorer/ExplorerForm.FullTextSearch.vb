@@ -143,7 +143,9 @@ Partial Public Class ExplorerForm
     ''' 準備ができたら同じクエリで検索する。結果は、今の検索のものだけを出す。
     ''' </summary>
     Private Async Sub RunFullTextSearch(text As String)
-        Dim query As FullTextQuery = FullTextQuery.Parse(text, AppServices.Settings.Search.UnifyKana)
+        ' 先頭の ./ は、ほかの解析より先に外す（02 §3.4、M4-05）
+        Dim rangeKind As SearchScope = QueryScope(text)
+        Dim query As FullTextQuery = FullTextQuery.Parse(QueryText(text), AppServices.Settings.Search.UnifyKana)
         ' 除外の語だけ・語が残らない入力は、直前の表示を残す（02 §3.1・§3.9。07 §1 #181）
         If query.IsVacuous Then Return
         If _searchRunner IsNot Nothing Then _searchRunner.Cancel()
@@ -178,10 +180,11 @@ Partial Public Class ExplorerForm
         End If
         Dim quickAccess As QuickAccessSnapshot = Volatile.Read(_quickAccessSnapshot)
         RefreshQuickAccessSnapshot()
-        Dim scope As String = SearchScopePath()
+        Dim scope As String = SearchScopePath(rangeKind)
         Dim target As New FullTextTarget(AppServices.Settings.General.MarkdownExtensions.ToArray(), service.GetFullTextRootIds())
         Dim request As New FullTextSearchRequest(query) With {
             .Scope = scope,
+            .ScopeChildrenOnly = rangeKind = SearchScope.Children,
             .Limit = AppServices.Settings.Search.ResultLimit,
             .SortColumn = _resultSortColumn,
             .SortDescending = _resultSortDescending,

@@ -87,13 +87,27 @@ Public Class ViewerForm
     ''' <summary>DPI の合わせを始めたか（Load の後）。</summary>
     Private _layoutReady As Boolean
 
+    ''' <summary>ファイルパネルの字下げ（96 DPI での値。03 §4、M4-09）。</summary>
+    Private Const FileTreeIndent As Integer = 12
+
+    ''' <summary>ハンドルを作り直したら（DPI の変更など）、テーマを当て直す。</summary>
+    Private Sub FileTree_HandleCreated(sender As Object, e As EventArgs) Handles FileTree.HandleCreated
+        TreeViewStyle.Apply(FileTree)
+    End Sub
+
     Private Sub ViewerForm_Load(sender As Object, e As EventArgs) Handles MyBase.Load
+        ' 画面のフォント（02 §10、M4-12）
+        UiFonts.Apply(Me)
+        ' アプリのアイコン（03 §4、M4-15）
+        Icon = AppIcons.Application
         ' デザイナの分割の位置は 96 DPI での値。フォームの自動拡大（AutoScaleMode.Dpi）はこれを広げないので、ここで合わせる（ExplorerForm と同じ。04 §1）
         _logicalFilePanelWidth = MainSplit.SplitterDistance
         _logicalTocWidth = ContentSplit.Panel2.Width
         RestoreWindowState()
         _layoutReady = True
         ApplyDpiLayout()
+        ' ファイルパネルのツリーを標準エクスプローラの見た目にする（字下げは ApplyDpiLayout で合わせる。03 §4、M4-09）
+        TreeViewStyle.Apply(FileTree)
         ShowStatus(ViewerStatus.Empty)
         CreateReloadWatcher()
         _webViewGuide = New WebViewGuide(ViewerGuidePanel, ViewerView, ViewerRuntimeLabel, ViewerRuntimeLink, ViewerFailedLabel, ViewerStoppedLabel,
@@ -213,6 +227,7 @@ Public Class ViewerForm
             _page.Painted = AddressOf AppServices.RecordDocumentShown
             _page.TemplateUri = PageTemplates.UriFor(_externalImages)
             ViewerView.CoreWebView2.Navigate(_page.TemplateUri)
+            _page.SetLook(AppServices.Settings.Viewer.Style)
             ApplyUserStyle()
             _viewerReady = True
             AppServices.Log.Write(LogLevel.Info, "ビューワの WebView2 を用意した")
@@ -253,13 +268,15 @@ Public Class ViewerForm
     Private _styleVersion As Integer
 
     ''' <summary>
-    ''' ビューワの設定（02 §10 の「ビューワ」。M3-39）を適用した: 配色は WebView2 のプロファイルに渡し（07 §1 #119）、独自 CSS・フォント・文字サイズは当て直し
+    ''' ビューワの設定（02 §10 の「ビューワ」。M3-39）を適用した: 配色は WebView2 のプロファイルに渡し（07 §1 #119）、スタイルはページへ送り（M4-14）、独自 CSS・フォント・文字サイズは当て直し
     ''' （07 §1 #150・#151）、外部の画像を変えたら入れ物（テンプレート。CSP は読み込んだ後に変えられない。07 §1 #127）を替え、改行の扱い・外部の画像が
     ''' 変わったら今の文書を読み直す（見えている位置は保つ）。本文を用意する前なら、用意するときに設定を読む。
     ''' </summary>
     Friend Sub ViewerSettingsChanged(themeChanged As Boolean, styleChanged As Boolean, lineBreaksChanged As Boolean, externalImagesChanged As Boolean)
         If IsDisposed OrElse Not _viewerReady OrElse _page Is Nothing Then Return
         If themeChanged AndAlso ViewerView.CoreWebView2 IsNot Nothing Then WebViewGuard.ApplyTheme(ViewerView.CoreWebView2, AppServices.Settings.Viewer.Theme)
+        ' 本文のスタイル（M4-14。前と同じなら送らない）
+        _page.SetLook(AppServices.Settings.Viewer.Style)
         If styleChanged Then ApplyUserStyle()
         Dim externalImages As Boolean = AppServices.Settings.Viewer.LoadExternalImages
         Dim templateChanged As Boolean = externalImagesChanged AndAlso externalImages <> _externalImages
@@ -720,7 +737,7 @@ Public Class ViewerForm
             _quickOpen.Activate()
             Return
         End If
-        Dim form As New QuickOpenForm() With {.Chosen = AddressOf OpenFromQuickOpen}
+        Dim form As New QuickOpenForm() With {.Chosen = AddressOf OpenFromQuickOpen, .DocumentFolder = If(_history.Current Is Nothing, Nothing, FolderPath.GetParent(_history.Current))}
         AddHandler form.FormClosed, Sub(sender, e) _quickOpen = Nothing
         _quickOpen = form
         form.Show(Me)
@@ -1431,22 +1448,108 @@ Public Class ViewerForm
     Private _panelWaitingForIndex As Boolean
 
     ''' <summary>
-    ''' 文書を出した後に、ファイルパネルをその文書のフォルダに合わせる（本文の表示を待たせないように、本文を出した後に読む。同じフォルダなら、今の文書を
-    ''' 選ぶだけ）。
+    ''' 文書を出した後に、ファイルパネルをその文書に合わせる（本文の表示を待たせないように、本文を出した後に読む）。文書のフォルダがツリーの根の配下なら、
+    ''' 根は替えず、その文書までのフォルダを開いて選ぶ。根の外なら、その文書のフォルダを根にする（02 §7.2、M4-10）。
     ''' </summary>
     Private Sub ShowFilePanelFor(documentPath As String)
         Dim folder As String = FolderPath.GetParent(documentPath)
         If folder Is Nothing Then Return
-        If String.Equals(folder, _panelFolder, StringComparison.OrdinalIgnoreCase) Then
-            SelectPanelDocument()
+        Dim reloaded As Boolean = String.Equals(documentPath, _panelDocument, StringComparison.OrdinalIgnoreCase)
+        _panelDocument = documentPath
+        If FilePanelRoot.Contains(_panelFolder, folder) Then
+            If reloaded Then
+                ' 同じ文書の出し直し（自動リロードなど）: 選ぶだけにする（利用者が閉じたフォルダを開き直さない）
+                SelectPanelDocument()
+                Return
+            End If
+            _revealPending = True
+            RevealPanelDocument()
             Return
         End If
         ShowFilePanelFolder(folder)
     End Sub
 
+    ''' <summary>ファイルパネルを最後に合わせた文書（同じ文書の出し直しかを見分ける。M4-10）。</summary>
+    Private _panelDocument As String
+
+    ''' <summary>
+    ''' 今の文書まで開いて選ぶ途中か（文書を表示したとき・根を替えたときだけ。利用者がフォルダを開いて読み込んだときは、選びを動かさない。M4-10）。
+    ''' </summary>
+    Private _revealPending As Boolean
+
+    ''' <summary>
+    ''' 今の文書までのフォルダを、根から順に開いて、文書を選ぶ（M4-10）。まだ読んでいないフォルダは開いて読み始め、読み終えたら（LoadPanelFolder から）
+    ''' 続きを開く。途中のフォルダがツリーにない（Markdown を含まないとして絞られた・読めなかった）ときは、その文書のフォルダを根にする。
+    ''' </summary>
+    Private Sub RevealPanelDocument()
+        Dim path As String = _history.Current
+        If path Is Nothing OrElse _panelFolder Is Nothing Then
+            _revealPending = False
+            Return
+        End If
+        Dim folder As String = FolderPath.GetParent(path)
+        Dim chain As List(Of String) = FilePanelRoot.FoldersBetween(_panelFolder, folder)
+        Dim node As TreeNode = If(chain Is Nothing, Nothing, FindPanelFolder(FileTree.Nodes, _panelFolder))
+        If node Is Nothing Then
+            _revealPending = False
+            Return
+        End If
+        For Each target As String In chain
+            Dim info As PanelNode = DirectCast(node.Tag, PanelNode)
+            ' まだ読んでいなければ開いて読む（読み終えたら、ここに戻って続きを開く）
+            If Not info.Loaded Then
+                ContinueRevealAfterLoad(node, info)
+                Return
+            End If
+            If Not node.IsExpanded Then node.Expand()
+            Dim child As TreeNode = FindPanelFolder(node.Nodes, target)
+            If child Is Nothing Then
+                ' ツリーにない（絞られた・読めなかった）。文書のフォルダを根にする
+                ShowFilePanelFolder(folder)
+                Return
+            End If
+            node = child
+        Next
+        Dim last As PanelNode = DirectCast(node.Tag, PanelNode)
+        If Not last.Loaded Then
+            ContinueRevealAfterLoad(node, last)
+            Return
+        End If
+        If Not node.IsExpanded Then node.Expand()
+        _revealPending = False
+        SelectPanelDocument()
+    End Sub
+
+    ''' <summary>
+    ''' まだ読んでいないフォルダの節を開いて読む（読み終えたら LoadPanelFolder から続きを開く）。読んでいる途中なら待つ。開いているのに読めていない
+    ''' （読めなかった）なら、開いても読み直さないので、文書まで開くのをやめる（M4-10）。
+    ''' </summary>
+    Private Sub ContinueRevealAfterLoad(node As TreeNode, info As PanelNode)
+        If info.Loading Then Return
+        If node.IsExpanded Then
+            _revealPending = False
+        Else
+            node.Expand()
+        End If
+    End Sub
+
+    ''' <summary>nodes の中の、path のフォルダの節（なければ Nothing）。</summary>
+    Private Shared Function FindPanelFolder(nodes As TreeNodeCollection, path As String) As TreeNode
+        Dim target As String = FolderPath.Normalize(path)
+        For Each node As TreeNode In nodes
+            Dim info As PanelNode = TryCast(node.Tag, PanelNode)
+            If info IsNot Nothing AndAlso info.Kind = PanelNodeKind.Folder AndAlso String.Equals(FolderPath.Normalize(info.Path), target, StringComparison.OrdinalIgnoreCase) Then
+                Return node
+            End If
+        Next
+        Return Nothing
+    End Function
+
     ''' <summary>ファイルパネルを folder で出し直す（いちばん上に「上のフォルダ」、その下に folder の節を開いて出す）。</summary>
     Private Sub ShowFilePanelFolder(folder As String)
         _panelFolder = folder
+        ' 根を替えたら、今の文書が配下にあれば、そこまで開いて選ぶ（M4-10）
+        _revealPending = True
         _panelVersion += 1
         FileTree.BeginUpdate()
         Try
@@ -1522,7 +1625,8 @@ Public Class ViewerForm
                 FileTree.EndUpdate()
             End Try
             info.Loaded = True
-            SelectPanelDocument()
+            ' 文書を表示したとき・根を替えたときは、今の文書まで開いて選ぶ（続きのフォルダも開く）。利用者が開いたフォルダなら、選びは動かさない（M4-10）
+            If _revealPending Then RevealPanelDocument()
         Catch ex As Exception When LocationChecker.IsExpected(ex)
             ' 見つからない・アクセス拒否・切断など（想定内）
             AppServices.Log.Write(LogLevel.Info, "ビューワのファイルパネルで読めなかった: " & folder & "（" & ex.GetType().Name & "）")
@@ -1536,8 +1640,9 @@ Public Class ViewerForm
         End Try
     End Sub
 
-    ''' <summary>読めなかったことを出す（まだ読み込んでいないことにして、もう一度開くと読み直す）。</summary>
+    ''' <summary>読めなかったことを出す（まだ読み込んでいないことにして、もう一度開くと読み直す）。文書まで開く途中なら、やめる（M4-10）。</summary>
     Private Sub ShowPanelPlaceholder(node As TreeNode, text As String)
+        _revealPending = False
         node.Nodes.Clear()
         node.Nodes.Add(NewPlaceholder(text))
     End Sub
@@ -1822,6 +1927,8 @@ Public Class ViewerForm
             ' 隠しているパネルの分割は、出したときに合わせる（M2-48）
             If Not MainSplit.Panel1Collapsed Then SetSplitterDistance(MainSplit, ToDevice(_logicalFilePanelWidth))
             If Not ContentSplit.Panel2Collapsed Then SetSplitterDistance(ContentSplit, ContentSplit.Width - ContentSplit.SplitterWidth - ToDevice(_logicalTocWidth))
+            ' ファイルパネルの字下げ（96 DPI で 12px。TreeView.Indent は WinForms が DPI に合わせない。03 §4、M4-09）
+            FileTree.Indent = LogicalToDeviceUnits(FileTreeIndent)
         Finally
             _applyingDpiLayout = False
         End Try

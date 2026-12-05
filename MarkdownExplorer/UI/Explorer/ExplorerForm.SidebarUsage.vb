@@ -120,7 +120,8 @@ Partial Public Class ExplorerForm
         Dim pins As PinStore = _watchedPins
         Dim entries As List(Of UsageEntry)
         Try
-            entries = Await Task.Run(Function() QuickAccessCandidates.SelectFrequent(usage, kind, pins, count))
+            ' 起動している間は並びを保つ（新しく上位に入った場所は末尾。02 §4.3、M4-07）
+            entries = Await Task.Run(Function() QuickAccessCandidates.SelectFrequent(usage, kind, pins, count, AppServices.QuickAccessOrders))
         Catch ex As Exception
             ' データベースを読めなかった（使用中など）。前の表示のまま
             AppServices.Log.Write(LogLevel.Warning, "よく使うを読めなかった", ex)
@@ -153,7 +154,8 @@ Partial Public Class ExplorerForm
         Dim count As Integer = AppServices.Settings.QuickAccess.RecentCount
         Dim entries As List(Of RecentEntry)
         Try
-            entries = Await Task.Run(Function() recent.GetLatest(count))
+            ' 起動している間は並びを保つ（新しく使った場所は末尾。02 §4.4、M4-07）
+            entries = Await Task.Run(Function() QuickAccessCandidates.SelectRecent(recent, count, AppServices.QuickAccessOrders))
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Warning, "最近使ったを読めなかった", ex)
             Return
@@ -386,6 +388,8 @@ Partial Public Class ExplorerForm
         End If
         Try
             Await Task.Run(Sub() recent.Clear())
+            ' 起動中の並び（04 §11・07 §1 #256）も捨てる（設定の画面の消去と同じ。M4-24）
+            AppServices.QuickAccessOrders.Reset()
             If Not IsDisposed Then MessageLabel.Text = "最近使った履歴を消去しました"
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Warning, "最近使った履歴を消去できなかった", ex)

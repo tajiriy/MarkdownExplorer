@@ -236,18 +236,43 @@ Partial Public Class ExplorerForm
     End Property
 
     ''' <summary>
-    ''' 検索の範囲（全体／このフォルダ以下。02 §3.3、M1-88）を切り替えた。検索結果を出していれば、待たずに検索し直す（候補表示は範囲によらない）。
-    ''' 範囲はウィンドウごとに持ち、ウィンドウを開いたときは「全体」から始める。
+    ''' 検索の範囲（全体／このフォルダ以下／このフォルダ直下。02 §3.3、M1-88・M4-03）を切り替えた。検索結果を出していれば、待たずに検索し直す
+    ''' （候補表示は範囲によらない）。利用者が選んだ範囲は、前回の範囲として設定に覚える（新しいウィンドウはその範囲から始める。履歴から戻したときは覚えない）。
     ''' </summary>
     Private Sub ScopeComboBox_SelectedIndexChanged(sender As Object, e As EventArgs) Handles ScopeComboBox.SelectedIndexChanged
+        If Not _settingScope AndAlso ScopeComboBox.SelectedIndex >= 0 Then AppServices.Settings.Search.LastScope = CType(ScopeComboBox.SelectedIndex, SearchScope)
         RerunSearchAfterConditionChanged()
     End Sub
+
+    ''' <summary>範囲の選択を、覚えずに替える（ウィンドウを開いたとき・履歴から戻したとき）。</summary>
+    Private Sub SetScopeWithoutRemembering(scope As SearchScope)
+        Dim index As Integer = CInt(scope)
+        If index < 0 OrElse index >= ScopeComboBox.Items.Count Then index = 0
+        _settingScope = True
+        Try
+            ScopeComboBox.SelectedIndex = index
+        Finally
+            _settingScope = False
+        End Try
+    End Sub
+
+    ''' <summary>範囲の選択を、覚えずに替えている間 True。</summary>
+    Private _settingScope As Boolean
+
+    ''' <summary>今の範囲の選択（02 §3.3）。</summary>
+    Private ReadOnly Property SelectedScope As SearchScope
+        Get
+            Return If(ScopeComboBox.SelectedIndex < 0, SearchScope.All, CType(ScopeComboBox.SelectedIndex, SearchScope))
+        End Get
+    End Property
 
     ''' <summary>
     ''' 検索の条件（範囲・正規表現・フルパス照合）を変えた。Enter で待っていた項目は開かず、検索結果を出していれば待たずに検索し直す（候補表示・空の入力では
     ''' 何もしない。変換中なら、確定を待ってから）。
     ''' </summary>
     Private Sub RerunSearchAfterConditionChanged()
+        ' タブを切り替えて、そのタブの条件を戻している間は、検索し直さない（M4-19）
+        If _restoringTab Then Return
         _openWhenReady = False
         If Not IsShowingResults OrElse _showingCandidates OrElse String.IsNullOrWhiteSpace(SearchBox.Text) Then Return
         SearchDelayTimer.Stop()
@@ -259,12 +284,26 @@ Partial Public Class ExplorerForm
     End Sub
 
     ''' <summary>
-    ''' 範囲が「このフォルダ以下」なら、表示中のフォルダ（検索結果を出す前に表示していたフォルダ）。「全体」なら Nothing。
+    ''' 範囲が「このフォルダ以下」「このフォルダ直下」なら、表示中のフォルダ（検索結果を出す前に表示していたフォルダ）。「全体」なら Nothing。
     ''' 表示中のフォルダが空なのは、ウィンドウを開いて最初のフォルダを読み終えるまでの間だけ（親のない表示〔PC など〕は持たない）。その間は全体を探す。
     ''' </summary>
-    Private Function SearchScopePath() As String
-        If ScopeComboBox.SelectedIndex <> 1 OrElse String.IsNullOrEmpty(CurrentFolder) Then Return Nothing
+    Private Function SearchScopePath(scope As SearchScope) As String
+        If scope = SearchScope.All OrElse String.IsNullOrEmpty(CurrentFolder) Then Return Nothing
         Return CurrentFolder
+    End Function
+
+    ''' <summary>
+    ''' 入力の範囲（02 §3.4、M4-05）。先頭の <c>./</c> があれば、そのクエリだけ「このフォルダ直下」（範囲の選択は変えない）。なければ範囲の選択のとおり。
+    ''' </summary>
+    Private Function QueryScope(text As String) As SearchScope
+        Return If(ScopePrefix.HasPrefix(text, RegexMode), SearchScope.Children, SelectedScope)
+    End Function
+
+    ''' <summary>入力から先頭の <c>./</c> を外したもの（クエリの解析に渡す。M4-05）。</summary>
+    Private Function QueryText(text As String) As String
+        Dim rest As String = Nothing
+        ScopePrefix.TryStrip(text, rest, RegexMode)
+        Return rest
     End Function
 
     ''' <summary>索引のルートがないときの知らせ（02 §2.2、M1-103。ルートがあれば Nothing）。</summary>
@@ -412,13 +451,18 @@ Partial Public Class ExplorerForm
         Dim text As String = SearchBox.Text
         _searchWaitingForIndex = False
         If String.IsNullOrWhiteSpace(text) Then
-            ' クエリを消した。候補表示にする（02 §3.1 の表。検索の知らせも消す）
+            ' クエリを消した。検索結果ならフォルダ表示に戻る（フォーカスは検索ボックスのまま）。候補表示なら作り直す（F5 など）。フォルダ表示なら何もしない
+            ' （↓ で作っている途中の候補は、そのまま出す）（02 §3.1 の表、M4-01。検索の知らせも消す）
             CancelSearches()
             _searchWaitingForFullText = False
             _searchPending = False
             _openWhenReady = False
             If _showingSearchMessage Then ShowSearchMessage("")
-            ShowCandidates()
+            If _showingCandidates Then
+                ShowCandidates(SelectedResultPath())
+            ElseIf IsShowingResults Then
+                LeaveCandidatesToFolder()
+            End If
             Return
         End If
         ' 入力が始まったら、作っている途中の候補は出さない
@@ -429,7 +473,9 @@ Partial Public Class ExplorerForm
             Return
         End If
         _searchWaitingForFullText = False
-        Dim query As SearchQuery = SearchQuery.Parse(text, RegexMode)
+        ' 先頭の ./ は、ほかの解析より先に外す（そのクエリだけ範囲を「このフォルダ直下」にする。02 §3.4、M4-05）
+        Dim scope As SearchScope = QueryScope(text)
+        Dim query As SearchQuery = SearchQuery.Parse(QueryText(text), RegexMode)
         ' 語が残らない入力（`!`・`ext:` だけなど）は、直前の表示を残し、検索し直さない（02 §3.1、07 §1 #55）
         If query.IsEmpty Then Return
         Dim service As IndexService = AppServices.Index
@@ -457,12 +503,15 @@ Partial Public Class ExplorerForm
         Dim options As New SearchOptions With {.Mode = _searchMode, .MarkdownExtensions = AppServices.Settings.General.MarkdownExtensions.ToArray(),
                                                .QuickAccess = Volatile.Read(_quickAccessSnapshot),
                                                .SortColumn = _resultSortColumn, .SortDescending = _resultSortDescending,
-                                               .ScopePath = SearchScopePath(), .Fuzzy = AppServices.Settings.Search.FuzzySearch, .FullPath = FullPathMode,
+                                               .ScopePath = SearchScopePath(scope), .ScopeChildrenOnly = scope = SearchScope.Children,
+                                               .Fuzzy = AppServices.Settings.Search.FuzzySearch, .FullPath = FullPathMode,
                                                .Limit = AppServices.Settings.Search.ResultLimit}
         ' 次の検索のために、写しを新しくしておく（変わっていなければ、作り直さずに今の写しが返る）
         RefreshQuickAccessSnapshot()
         ' 未接続のルートの項目は、グレー表示する（02 §2.7、M1-90。接続の状態は検索したときのもの。変わったら F5 か次の入力で映る）
         Dim unavailableRoots As HashSet(Of UShort) = service.GetUnavailableRootIds()
+        ' 範囲が「このフォルダ直下」なら、フォルダが索引の対象外のときに絞る、読み込み済みの一覧（表示中の項目。02 §3.3、M4-04）
+        Dim listing As FolderContents = If(options.ScopeChildrenOnly AndAlso options.ScopePath IsNot Nothing, _contents, Nothing)
         Dim watch As Stopwatch = Stopwatch.StartNew()
         Dim started As Task(Of SearchPresentation) = Nothing
         _searchPending = True
@@ -472,6 +521,15 @@ Partial Public Class ExplorerForm
                                    Function(index As NameIndex, result As NameSearchResult)
                                        ' 範囲の索引の状況も、同じ読み取りのロックの中で求める（対象外・一部だけが対象を、結果の上に出す。02 §3.3）
                                        Dim coverage As ScopeCoverage = If(options.ScopePath Is Nothing, ScopeCoverage.Indexed, service.GetScopeCoverage(index, options.ScopePath))
+                                       If listing IsNot Nothing AndAlso coverage <> ScopeCoverage.Indexed Then
+                                           ' 直下で、フォルダが索引の対象外: 読み込み済みの一覧から作った一時の名前索引で、同じ検索をする（「対象外」とは知らせない。M4-04）
+                                           Dim local As NameIndex = ListingIndexFor(listing, index.Normalizer)
+                                           If local IsNot Nothing Then
+                                               Dim localResult As NameSearchResult = NameSearcher.Search(local, query, options)
+                                               Return New SearchPresentation(SearchResultRows.Create(local, localResult, query, options.QuickAccess, fullPathMode:=options.FullPath),
+                                                                             localResult.TotalCount, ScopeCoverage.Indexed)
+                                           End If
+                                       End If
                                        Return New SearchPresentation(SearchResultRows.Create(index, result, query, options.QuickAccess, unavailableRoots:=unavailableRoots,
                                                                                              fullPathMode:=options.FullPath),
                                                                      result.TotalCount, coverage)
@@ -507,6 +565,21 @@ Partial Public Class ExplorerForm
         End Try
     End Sub
 
+    ''' <summary>
+    ''' 読み込み済みの一覧から作った一時の名前索引（範囲「このフォルダ直下」で、フォルダが索引の対象外のとき。M4-04）。同じ一覧・正規化の間は使い回す
+    ''' （打つたびに作り直して、本体の索引の読み取りのロックを長く持たないように）。
+    ''' </summary>
+    Private _listingIndex As Tuple(Of FolderContents, TextNormalizer, NameIndex)
+
+    ''' <summary>listing の一時の名前索引（作業のスレッドから呼ぶ）。同じ一覧・正規化なら、前に作ったものを返す。ルートの形にできないパスなら Nothing。</summary>
+    Private Function ListingIndexFor(listing As FolderContents, normalizer As TextNormalizer) As NameIndex
+        Dim cached As Tuple(Of FolderContents, TextNormalizer, NameIndex) = Volatile.Read(_listingIndex)
+        If cached IsNot Nothing AndAlso cached.Item1 Is listing AndAlso cached.Item2 Is normalizer Then Return cached.Item3
+        Dim created As NameIndex = ListingIndex.Create(listing, normalizer)
+        Volatile.Write(_listingIndex, Tuple.Create(listing, normalizer, created))
+        Return created
+    End Function
+
     ''' <summary>今の検索が結果を出せなかった。Enter で待っていた項目は開かない（表示は前のまま）。</summary>
     Private Sub SearchFailed()
         _searchPending = False
@@ -538,6 +611,7 @@ Partial Public Class ExplorerForm
         _showingCandidates = False
         _shownQuery = query
         _shownWithoutQuickAccess = withoutQuickAccess
+        UpdateTabTitle()
         _shownTotalCount = totalCount
         If _showingSearchMessage Then ShowSearchMessage("")
         Dim rows As List(Of SearchResultRow) = items
@@ -641,6 +715,7 @@ Partial Public Class ExplorerForm
         _shownQuery = Nothing
         _shownWithoutQuickAccess = False
         _shownFullTextQuery = Nothing
+        UpdateTabTitle(SearchBox.Text)
         _fullTextProgressRow = Nothing
         If _showingSearchMessage Then ShowSearchMessage("")
         ItemList.BeginUpdate()
@@ -749,6 +824,7 @@ Partial Public Class ExplorerForm
         _shownQuery = Nothing
         _shownWithoutQuickAccess = False
         _openWhenReady = False
+        UpdateTabTitle()
         ' 前回の検索のヒットを放す（04 §5）
         If _searchRunner IsNot Nothing Then _searchRunner.Reset()
         CancelSnippets()
@@ -805,8 +881,15 @@ Partial Public Class ExplorerForm
         If SearchBox.Focused Then
             Select Case keyData
                 Case Keys.Up, Keys.Down
+                    If NativeMethods.IsComposing(SearchBox.Handle) Then Return False
+                    If Not IsShowingResults Then
+                        ' フォルダ表示: 空の検索ボックスの ↓ で候補表示にする（フォーカスしただけでは出さない。02 §3.1 の表、M4-01）
+                        If keyData <> Keys.Down OrElse Not String.IsNullOrWhiteSpace(SearchBox.Text) Then Return False
+                        _openWhenReady = False
+                        ShowCandidates()
+                        Return True
+                    End If
                     ' 一覧の選択を動かす（フォーカスは検索ボックスのまま。続けて入力できる）
-                    If Not IsShowingResults OrElse NativeMethods.IsComposing(SearchBox.Handle) Then Return False
                     _openWhenReady = False
                     MoveResultSelection(If(keyData = Keys.Up, -1, 1))
                     Return True
@@ -838,8 +921,8 @@ Partial Public Class ExplorerForm
                 ' 一覧の Ctrl+Enter: 選んでいる項目の「場所を開く」（M1-89）
                 OpenSelectedResult(location:=True)
             Else
-                ' フォルダ表示の Ctrl+Enter: 選んでいるフォルダを新しいウィンドウで開く（標準エクスプローラと同じ。M1-98）。Markdown は新しいビューワで開く（M3-00h）
-                OpenFocusedItemInNewWindow()
+                ' フォルダ表示の Ctrl+Enter: 選んでいるフォルダを新しいタブ（後ろ）で開く（M1-98・M4-20）。Markdown は新しいビューワで開く（M3-00h）
+                OpenFocusedItemInNewTab()
             End If
             Return True
         End If
@@ -874,7 +957,7 @@ Partial Public Class ExplorerForm
             If _showingCandidates Then OpenSelectedResult(location)
             Return
         End If
-        If SearchQuery.Parse(text, RegexMode).IsEmpty Then
+        If SearchQuery.Parse(QueryText(text), RegexMode).IsEmpty Then
             ' 語が残らない入力は、直前の表示（候補表示か前回の検索結果）の行に従う（07 §1 #55）
             OpenSelectedResult(location)
             Return
@@ -893,8 +976,8 @@ Partial Public Class ExplorerForm
     End Sub
 
     ''' <summary>
-    ''' 検索ボックスの Esc（02 §3.1 の表）。検索結果ならクエリを消して候補表示に、候補表示（とフォルダ表示）ならクエリを消してフォルダ表示に戻り、
-    ''' 一覧へフォーカスを移す。
+    ''' 検索ボックスの Esc（02 §3.1 の表）。検索結果ならクエリを消してフォルダ表示に戻る（フォーカスは検索ボックスのまま。M4-01）。候補表示（とフォルダ表示）なら
+    ''' クエリを消してフォルダ表示に戻り、一覧へフォーカスを移す。
     ''' </summary>
     Private Sub EscapeFromSearchBox()
         _openWhenReady = False
@@ -957,7 +1040,7 @@ Partial Public Class ExplorerForm
         End Try
         ShowSearchMode(view.Mode)
         ' 範囲を先に戻す（検索結果を出す前なので、切り替えても検索し直さない）
-        If view.ScopeIndex >= 0 AndAlso view.ScopeIndex < ScopeComboBox.Items.Count Then ScopeComboBox.SelectedIndex = view.ScopeIndex
+        If view.ScopeIndex >= 0 AndAlso view.ScopeIndex < ScopeComboBox.Items.Count Then SetScopeWithoutRemembering(CType(view.ScopeIndex, SearchScope))
         _resultSortColumn = view.SortColumn
         _resultSortDescending = view.SortDescending
         If view.Rows Is Nothing OrElse (view.Candidates AndAlso view.Rows.Any(Function(row) row.Status = SearchRowStatus.NotIndexed)) Then
@@ -973,10 +1056,11 @@ Partial Public Class ExplorerForm
         Dim body As Boolean = Not view.Candidates AndAlso view.Mode = SearchMode.Body
         ApplyListColumns(If(body, ListColumns.Body, ListColumns.NameResults))
         ' 本文検索の結果なら、まだ抜粋のない行の抜粋を作れるようにクエリを戻す（作成中の知らせの行は、出した後で持ち直す）
-        _shownFullTextQuery = If(body, FullTextQuery.Parse(view.Query, AppServices.Settings.Search.UnifyKana), Nothing)
+        _shownFullTextQuery = If(body, FullTextQuery.Parse(QueryText(view.Query), AppServices.Settings.Search.UnifyKana), Nothing)
         _fullTextProgressRow = Nothing
         _showingCandidates = view.Candidates
         _shownQuery = If(view.Candidates, Nothing, view.Query)
+        UpdateTabTitle()
         _shownWithoutQuickAccess = False
         _shownTotalCount = view.TotalCount
         If _showingSearchMessage Then ShowSearchMessage("")
@@ -1159,28 +1243,14 @@ Partial Public Class ExplorerForm
     Private Sub CloseSearchViewForBack()
         Dim view As SearchView = CaptureSearchView()
         If view IsNot Nothing Then
-            _history.Visit(New HistoryEntry(_history.Current.Path, Nothing, view))
-            _history.MoveTo(_history.Index - 1)
+            CurrentTab.History.Visit(New HistoryEntry(CurrentTab.History.Current.Path, Nothing, view))
+            CurrentTab.History.MoveTo(CurrentTab.History.Index - 1)
             TrimSearchViews()
         End If
         Dim hadFocus As Boolean = SearchBox.Focused
         LeaveCandidatesToFolder()
         If hadFocus Then ItemList.Focus()
         UpdateNavigationButtons()
-    End Sub
-
-    ''' <summary>履歴の中で、行を持っておく検索結果・候補の表示の数（新しいものから。古いものは行を手放し、出し直すときに作り直す）。</summary>
-    Private Const MaxSearchViewsWithRows As Integer = 10
-
-    ''' <summary>履歴の古い検索結果・候補の表示の行を手放す（1 つで最大 1,000 行。07 §1 #83）。</summary>
-    Private Sub TrimSearchViews()
-        Dim kept As Integer = 0
-        For i As Integer = _history.Count - 1 To 0 Step -1
-            Dim view As SearchView = _history(i).SearchView
-            If view Is Nothing OrElse view.Rows Is Nothing Then Continue For
-            kept += 1
-            If kept > MaxSearchViewsWithRows Then view.DropRows()
-        Next
     End Sub
 
     ''' <summary>
@@ -1375,13 +1445,6 @@ Partial Public Class ExplorerForm
         End Try
     End Sub
 
-    ''' <summary>
-    ''' 検索ボックスにフォーカスが来た（02 §3.1 の表）。クエリが空で、検索結果・候補を出していなければ、候補表示にする。
-    ''' </summary>
-    Private Sub SearchBox_Enter(sender As Object, e As EventArgs) Handles SearchBox.Enter
-        If String.IsNullOrWhiteSpace(SearchBox.Text) AndAlso Not IsShowingResults Then ShowCandidates()
-    End Sub
-
     ''' <summary>検索ボックス・一覧からフォーカスが離れた。候補表示のまま、ほかの所（サイドバー・アドレスバーなど）を操作したら、フォルダ表示に戻る（02 §3.1 の表）。</summary>
     Private Sub SearchOrList_Leave(sender As Object, e As EventArgs) Handles SearchBox.Leave, ItemList.Leave
         ' 検索ボックスを離れたら（一覧で別の項目を選ぶなど）、Enter で待っていた項目は開かない
@@ -1456,6 +1519,7 @@ Partial Public Class ExplorerForm
         _candidatesWithoutIndex = withoutIndex
         _shownQuery = Nothing
         _shownWithoutQuickAccess = False
+        UpdateTabTitle()
         ItemList.BeginUpdate()
         Try
             ItemList.SelectedIndices.Clear()
@@ -1531,7 +1595,9 @@ Partial Public Class ExplorerForm
     Private Shared Function BuildCandidateRows(service As IndexService, frequentCount As Integer, recentCount As Integer) As List(Of SearchResultRow)
         Dim startup As AppServices.QuickAccessStartup = AppServices.QuickAccess.Result
         If startup.Usage Is Nothing OrElse startup.Recent Is Nothing Then Return New List(Of SearchResultRow)()
-        Dim candidates As List(Of CandidatePath) = QuickAccessCandidates.Select(startup.Usage, startup.Recent, startup.Pins, frequentCount, recentCount)
+        ' 起動している間は並びを保つ（サイドバーと同じ並び。02 §4.3、M4-07）
+        Dim candidates As List(Of CandidatePath) = QuickAccessCandidates.Select(startup.Usage, startup.Recent, startup.Pins, frequentCount, recentCount,
+                                                                               AppServices.QuickAccessOrders)
         Dim store As IndexStore = If(service Is Nothing, Nothing, service.Store)
         ' 未接続のルートの項目は、グレー表示する（M1-90）
         Dim unavailableRoots As HashSet(Of UShort) = If(service Is Nothing, Nothing, service.GetUnavailableRootIds())
@@ -1725,6 +1791,11 @@ Partial Public Class ExplorerForm
                 Return _rows
             End Get
         End Property
+
+        ''' <summary>写し（行の一覧は同じものを持つ。出し直すときに写して使うので、行は書き換えない。タブの複製。M4-21）。</summary>
+        Public Function Copy() As SearchView
+            Return New SearchView(Query, Mode, ScopeIndex, SortColumn, SortDescending, Candidates, _rows, FocusedIndex, CountText, TotalCount)
+        End Function
 
         ''' <summary>行を手放す（履歴の古い表示。<see cref="TrimSearchViews"/>）。</summary>
         Public Sub DropRows()

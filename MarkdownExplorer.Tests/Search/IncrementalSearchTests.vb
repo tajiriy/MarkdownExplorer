@@ -178,6 +178,10 @@ Public Class IncrementalSearchTests
         Check("md", Function() New SearchOptions With {.ScopePath = "D:\docs"}, "md", Plain(), False)
         Check("md", Function() New SearchOptions With {.ScopePath = "D:\docs"}, "md", Function() New SearchOptions With {.ScopePath = "d:\DOCS"}, True)
         Check("md", Function() New SearchOptions With {.Mode = SearchMode.Files}, "md", Plain(), False)
+        Check("md", Function() New SearchOptions With {.ScopePath = "D:\docs"}, "md", Function() New SearchOptions With {.ScopePath = "D:\docs", .ScopeChildrenOnly = True}, False,
+              differs:=False)
+        Check("m", Function() New SearchOptions With {.ScopePath = "D:\docs", .ScopeChildrenOnly = True},
+              "md", Function() New SearchOptions With {.ScopePath = "D:\docs", .ScopeChildrenOnly = True}, True)
         Check("a", Function() New SearchOptions With {.Mode = SearchMode.Markdown, .MarkdownExtensions = {".md"}},
               "a", Function() New SearchOptions With {.Mode = SearchMode.Markdown, .MarkdownExtensions = {".md", ".m"}}, False)
         Check("a", Function() New SearchOptions With {.Mode = SearchMode.Files, .MarkdownExtensions = {".md"}},
