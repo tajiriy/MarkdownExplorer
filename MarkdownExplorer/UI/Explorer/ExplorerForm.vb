@@ -1231,8 +1231,9 @@ Public Class ExplorerForm
         _pendingFileIcons.Clear()
         If _fileIconLoader IsNot Nothing Then _fileIconLoader.Reset()
         _contents = contents
-        Text = If(String.IsNullOrEmpty(contents.Path), "MarkdownExplorer", IO.Path.GetFileName(contents.Path.TrimEnd("\"c)) & " - MarkdownExplorer")
-        If Text.StartsWith(" - ", StringComparison.Ordinal) Then Text = contents.Path & Text
+        ' 題はフォルダの名前（ドライブの直下など名前がなければパス）とアプリの名前・版（03 §4。M4-29）
+        Dim folderName As String = If(String.IsNullOrEmpty(contents.Path), Nothing, IO.Path.GetFileName(contents.Path.TrimEnd("\"c)))
+        Text = Core.Startup.AppTitle.Format(If(String.IsNullOrEmpty(folderName), contents.Path, folderName), My.Application.Info.Version)
         UpdateTabTitle()
         If updateList Then
             ItemList.VirtualListSize = contents.Entries.Count

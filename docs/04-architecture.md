@@ -97,7 +97,7 @@ MarkdownExplorer.slnx
 │   ├─ Documents/               文字コード判定、Markdig のパイプライン・HTML 生成、リンク・資源の許可規則、仮想 URL（M2-06〜M2-09。Markdig の `Markdown` クラスとぶつからないように、名前空間を `Markdown` にしない）
 │   ├─ Preview/                 プレビューに出すものの種類の振り分け（`PreviewTarget`）、選択後の待ち（`PreviewScheduler`。M2-29）
 │   ├─ Viewer/                  ビューワの文書の履歴（`DocumentHistory`）、開く前の大きさの確かめ（`ViewerDocument`。M2-39）、ファイルパネル（`FilePanelListing`）、自動リロード（`AutoReload`）、倍率（`ZoomLevels`）、フォント（`ViewerFont`）、ページ内検索（`PageFind`）、クイックオープンの候補（`QuickOpenCandidates`）
-│   ├─ Startup/                 起動の引数の解釈（`LaunchArguments`。M2-56）、.md の関連付け（`FileAssociation`。HKCU の読み書きは `IUserRegistry`。M2-59）
+│   ├─ Startup/                 起動の引数の解釈（`LaunchArguments`。M2-56）、.md の関連付け（`FileAssociation`。HKCU の読み書きは `IUserRegistry`。M2-59）、ウィンドウの題（`AppTitle`。版を添える。M4-29）
 │   ├─ Tabs/                    エクスプローラのタブの帯の幅と位置の計算（`TabStripLayout`。M4-17）、見出し（`TabTitles`。M4-19）、タブの並び（`TabList`。入れる位置・閉じたときに出すタブ・まとめて閉じる対象。M4-25）
 │   ├─ Logging/                 ログ（§12。日ごとのファイル、別のスレッドで書く）
 │   ├─ Settings/                設定モデル、読み書き

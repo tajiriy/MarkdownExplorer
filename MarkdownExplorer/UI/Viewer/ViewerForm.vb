@@ -162,9 +162,10 @@ Public Class ViewerForm
         BackButton.Enabled = _history.CanGoBack
         ForwardButton.Enabled = _history.CanGoForward
         If path Is Nothing Then
-            Text = "MarkdownExplorer ビューワ"
+            Text = Core.Startup.AppTitle.Format("ビューワ", My.Application.Info.Version)
         Else
-            Text = If(FolderPath.GetName(path), path) & " - MarkdownExplorer"
+            ' 題は文書の名前とアプリの名前・版（03 §4。M4-29）
+            Text = Core.Startup.AppTitle.Format(If(FolderPath.GetName(path), path), My.Application.Info.Version)
             PathLabel.ToolTipText = path & vbCrLf & "クリックでパスをコピー（Ctrl+Shift+C）"
         End If
         FitPathLabel()
