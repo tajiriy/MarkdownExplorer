@@ -217,6 +217,8 @@ Public Class ExplorerForm
             Next
             SetSplitterDistance(MainSplit, ToDevice(_logicalSidebarWidth))
             SetSplitterDistance(ContentSplit, ContentSplit.Width - ContentSplit.SplitterWidth - ToDevice(_logicalPreviewWidth))
+            ' サイドバーの字下げ（TreeView.Indent も WinForms が DPI に合わせない。M4-08）
+            SidebarTree.Indent = LogicalToDeviceUnits(SidebarIndent)
         Finally
             _applyingDpiLayout = False
         End Try

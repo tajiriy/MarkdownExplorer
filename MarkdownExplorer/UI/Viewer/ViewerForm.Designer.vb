@@ -222,6 +222,7 @@ Partial Class ViewerForm
         Me.FileTree.HideSelection = False
         Me.FileTree.Location = New System.Drawing.Point(0, 0)
         Me.FileTree.Name = "FileTree"
+        Me.FileTree.ShowLines = False
         Me.FileTree.ShowNodeToolTips = True
         Me.FileTree.Size = New System.Drawing.Size(220, 711)
         Me.FileTree.TabIndex = 0

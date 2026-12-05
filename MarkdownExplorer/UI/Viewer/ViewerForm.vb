@@ -87,6 +87,14 @@ Public Class ViewerForm
     ''' <summary>DPI の合わせを始めたか（Load の後）。</summary>
     Private _layoutReady As Boolean
 
+    ''' <summary>ファイルパネルの字下げ（96 DPI での値。03 §4、M4-09）。</summary>
+    Private Const FileTreeIndent As Integer = 12
+
+    ''' <summary>ハンドルを作り直したら（DPI の変更など）、テーマを当て直す。</summary>
+    Private Sub FileTree_HandleCreated(sender As Object, e As EventArgs) Handles FileTree.HandleCreated
+        TreeViewStyle.Apply(FileTree)
+    End Sub
+
     Private Sub ViewerForm_Load(sender As Object, e As EventArgs) Handles MyBase.Load
         ' デザイナの分割の位置は 96 DPI での値。フォームの自動拡大（AutoScaleMode.Dpi）はこれを広げないので、ここで合わせる（ExplorerForm と同じ。04 §1）
         _logicalFilePanelWidth = MainSplit.SplitterDistance
@@ -94,6 +102,8 @@ Public Class ViewerForm
         RestoreWindowState()
         _layoutReady = True
         ApplyDpiLayout()
+        ' ファイルパネルのツリーを標準エクスプローラの見た目にする（字下げは ApplyDpiLayout で合わせる。03 §4、M4-09）
+        TreeViewStyle.Apply(FileTree)
         ShowStatus(ViewerStatus.Empty)
         CreateReloadWatcher()
         _webViewGuide = New WebViewGuide(ViewerGuidePanel, ViewerView, ViewerRuntimeLabel, ViewerRuntimeLink, ViewerFailedLabel, ViewerStoppedLabel,
@@ -1822,6 +1832,8 @@ Public Class ViewerForm
             ' 隠しているパネルの分割は、出したときに合わせる（M2-48）
             If Not MainSplit.Panel1Collapsed Then SetSplitterDistance(MainSplit, ToDevice(_logicalFilePanelWidth))
             If Not ContentSplit.Panel2Collapsed Then SetSplitterDistance(ContentSplit, ContentSplit.Width - ContentSplit.SplitterWidth - ToDevice(_logicalTocWidth))
+            ' ファイルパネルの字下げ（96 DPI で 12px。TreeView.Indent は WinForms が DPI に合わせない。03 §4、M4-09）
+            FileTree.Indent = LogicalToDeviceUnits(FileTreeIndent)
         Finally
             _applyingDpiLayout = False
         End Try
