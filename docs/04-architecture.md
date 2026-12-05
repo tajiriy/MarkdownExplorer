@@ -98,6 +98,7 @@ MarkdownExplorer.slnx
 │   ├─ Preview/                 プレビューに出すものの種類の振り分け（`PreviewTarget`）、選択後の待ち（`PreviewScheduler`。M2-29）
 │   ├─ Viewer/                  ビューワの文書の履歴（`DocumentHistory`）、開く前の大きさの確かめ（`ViewerDocument`。M2-39）、ファイルパネル（`FilePanelListing`）、自動リロード（`AutoReload`）、倍率（`ZoomLevels`）、フォント（`ViewerFont`）、ページ内検索（`PageFind`）、クイックオープンの候補（`QuickOpenCandidates`）
 │   ├─ Startup/                 起動の引数の解釈（`LaunchArguments`。M2-56）、.md の関連付け（`FileAssociation`。HKCU の読み書きは `IUserRegistry`。M2-59）
+│   ├─ Tabs/                    エクスプローラのタブの帯の幅と位置の計算（`TabStripLayout`。M4-17）
 │   ├─ Logging/                 ログ（§12。日ごとのファイル、別のスレッドで書く）
 │   ├─ Settings/                設定モデル、読み書き
 │   └─ Storage/                 保存データの置き場所（§11。テストでは一時フォルダに向ける）

@@ -115,6 +115,9 @@
     <Compile Include="Platform\TreeViewStyle.vb" />
     <Compile Include="UI\Controls\AppIcons.vb" />
     <Compile Include="UI\Controls\FontChoice.vb" />
+    <Compile Include="UI\Controls\TabStripBar.vb">
+      <SubType>Component</SubType>
+    </Compile>
     <Compile Include="UI\Controls\UiFonts.vb" />
     <Compile Include="Platform\UserRegistry.vb" />
     <Compile Include="Platform\Win32DirectoryEnumerator.vb" />
