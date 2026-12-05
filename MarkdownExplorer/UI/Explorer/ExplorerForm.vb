@@ -429,7 +429,7 @@ Public Class ExplorerForm
     End Sub
 
     ''' <summary>
-    ''' サイドバーの項目のクリックで、そこへ移る（節・グループの見出しは何もしない）。ドライブ／ネットワークの項目は Tag がパス、ピンなどは
+    ''' サイドバーの項目のクリック（フォルダはそこへ移り、ファイルは開かずに場所を出して選ぶ。02 §4.1。M4-30。節・グループの見出しは何もしない）。ドライブ／ネットワークの項目は Tag がパス、ピンなどは
     ''' <see cref="SidebarEntry"/>（移った操作の種類も持つ。M1-91・M1-92）。中クリックは <see cref="SidebarTree_MouseUp"/>。
     ''' </summary>
     Private Sub SidebarTree_NodeMouseClick(sender As Object, e As TreeNodeMouseClickEventArgs) Handles SidebarTree.NodeMouseClick
@@ -440,7 +440,16 @@ Public Class ExplorerForm
         End If
         Dim entry As SidebarEntry = SidebarEntryOf(e.Node)
         If entry Is Nothing Then Return
-        If e.Button = MouseButtons.Left Then OpenSidebarEntry(entry)
+        If e.Button = MouseButtons.Left Then PerformSidebarAction(entry, SidebarGesture.Click)
+    End Sub
+
+    ''' <summary>
+    ''' サイドバーの項目のダブルクリック（ファイルは開く。1 回目のクリックで場所を出した後。フォルダは何もしない。02 §4.1。M4-30）。見出しの開閉は TreeView に任せる。
+    ''' </summary>
+    Private Sub SidebarTree_NodeMouseDoubleClick(sender As Object, e As TreeNodeMouseClickEventArgs) Handles SidebarTree.NodeMouseDoubleClick
+        If e.Button <> MouseButtons.Left Then Return
+        Dim entry As SidebarEntry = SidebarEntryOf(e.Node)
+        If entry IsNot Nothing Then PerformSidebarAction(entry, SidebarGesture.DoubleClick)
     End Sub
 
     ''' <summary>
@@ -451,21 +460,19 @@ Public Class ExplorerForm
         If e.Button <> MouseButtons.Middle Then Return
         Dim node As TreeNode = SidebarTree.GetNodeAt(e.Location)
         Dim entry As SidebarEntry = If(node Is Nothing, Nothing, SidebarEntryOf(node))
-        If entry Is Nothing Then Return
-        If entry.IsFolder Then
-            OpenFolderInNewTab(entry.Path, entry.Source)
-        ElseIf IsMarkdownName(LocationName(entry.Path)) Then
-            OpenInViewer(entry.Path, 0, newWindow:=True)
-        End If
+        If entry IsNot Nothing Then PerformSidebarAction(entry, SidebarGesture.NewTab)
     End Sub
 
-    ''' <summary>サイドバーの Enter で開く（Ctrl+Enter は ProcessCmdKey で受ける。M1-98b。Shift+Enter も、前どおり開く）。</summary>
+    ''' <summary>
+    ''' サイドバーの Enter（クリックと同じ。フォルダはそこへ移り、ファイルはそのファイルのあるフォルダを出して選ぶ。M4-30。Ctrl+Enter は ProcessCmdKey で受ける。
+    ''' M1-98b。Shift+Enter も、前どおり同じ）。
+    ''' </summary>
     Private Sub SidebarTree_KeyDown(sender As Object, e As KeyEventArgs) Handles SidebarTree.KeyDown
         If e.KeyCode <> Keys.Enter OrElse e.Control OrElse e.Alt OrElse SidebarTree.SelectedNode Is Nothing Then Return
         Dim entry As SidebarEntry = SidebarEntryOf(SidebarTree.SelectedNode)
         If entry Is Nothing Then Return
         e.SuppressKeyPress = True
-        OpenSidebarEntry(entry)
+        PerformSidebarAction(entry, SidebarGesture.Click)
     End Sub
 
     ''' <summary>
@@ -475,12 +482,7 @@ Public Class ExplorerForm
     Private Sub OpenSidebarSelectionInNewTab()
         If SidebarTree.SelectedNode Is Nothing Then Return
         Dim entry As SidebarEntry = SidebarEntryOf(SidebarTree.SelectedNode)
-        If entry Is Nothing Then Return
-        If entry.IsFolder Then
-            OpenFolderInNewTab(entry.Path, entry.Source)
-        ElseIf IsMarkdownName(LocationName(entry.Path)) Then
-            OpenInViewer(entry.Path, 0, newWindow:=True)
-        End If
+        If entry IsNot Nothing Then PerformSidebarAction(entry, SidebarGesture.NewTab)
     End Sub
 
     ''' <summary>サイドバーの項目の行き先（見出しなら Nothing）。ドライブ／ネットワークの項目は、Tag のパスから作る。</summary>

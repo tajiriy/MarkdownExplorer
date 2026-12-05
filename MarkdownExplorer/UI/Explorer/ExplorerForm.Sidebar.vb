@@ -366,15 +366,39 @@ Partial Public Class ExplorerForm
     End Sub
 
     ''' <summary>
-    ''' サイドバーのピンなどを開く（02 §4.2）。フォルダならそこへ移り、ファイルなら関連付けで開く。どちらも利用として数える（ピンなどから移ったフォルダは
-    ''' すぐ。02 §4.3、M1-91）。
+    ''' サイドバーの項目への操作（クリック・Enter・ダブルクリック・中クリック・Ctrl+Enter）を行う。何をするかは Core の <see cref="SidebarActions"/>
+    ''' で決める（02 §4.1。07 §1 #265。M4-30）。フォルダへ移ったときは、節の種類で利用として数える（ピンなどから移ったフォルダはすぐ。02 §4.3、M1-91）。
+    ''' ファイルはクリックでは開かずに場所を出し（利用に数えない）、ダブルクリックで開く（開いたら数える）。
     ''' </summary>
-    Private Sub OpenSidebarEntry(entry As SidebarEntry)
-        If entry.IsFolder Then
-            NavigateTo(entry.Path, entry.Source)
-        Else
-            OpenItem(entry.Path, New FileEntry(LocationName(entry.Path), IO.FileAttributes.Normal, 0, DateTime.MinValue))
-        End If
+    Private Sub PerformSidebarAction(entry As SidebarEntry, gesture As SidebarGesture)
+        Select Case SidebarActions.ActionFor(entry.IsFolder, IsMarkdownName(LocationName(entry.Path)), gesture)
+            Case SidebarAction.Navigate
+                NavigateTo(entry.Path, entry.Source)
+            Case SidebarAction.Reveal
+                RevealSidebarFile(entry.Path)
+            Case SidebarAction.Open
+                OpenItem(entry.Path, New FileEntry(LocationName(entry.Path), IO.FileAttributes.Normal, 0, DateTime.MinValue))
+            Case SidebarAction.OpenInNewTab
+                OpenFolderInNewTab(entry.Path, entry.Source)
+            Case SidebarAction.OpenInNewViewer
+                OpenInViewer(entry.Path, 0, newWindow:=True)
+        End Select
+    End Sub
+
+    ''' <summary>
+    ''' サイドバーのファイルの、ファイルのあるフォルダを一覧に出して、そのファイルを選ぶ（開かない。利用に数えない。02 §4.1。M4-30）。親フォルダを開けなければ、
+    ''' フォルダへ移れなかったときと同じ知らせ（LoadFolder）。親は出せたがファイルが一覧にない（消えた・隠しファイルを表示していない）ときは、何も選ばずに
+    ''' 知らせる（索引からは消さない）。
+    ''' </summary>
+    Private Sub RevealSidebarFile(path As String)
+        Dim parent As String = FolderPath.GetParent(path)
+        If parent Is Nothing Then Return
+        Dim name As String = FolderPath.GetName(path)
+        LoadFolder(parent, -1, name,
+                   loaded:=Sub()
+                               If _contents.Entries.Any(Function(item) item IsNot Nothing AndAlso String.Equals(item.Name, name, StringComparison.OrdinalIgnoreCase)) Then Return
+                               MessageLabel.Text = "一覧にありません（消えたか、隠しファイルです）: " & path
+                           End Sub)
     End Sub
 
     ''' <summary>

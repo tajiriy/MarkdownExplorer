@@ -93,7 +93,7 @@ MarkdownExplorer.slnx
 │   ├─ Rules/                   除外ルール（モデル・評価）
 │   ├─ Search/                  検索用の正規化、クエリ解析、マッチング、スコアリング
 │   ├─ FullText/                本文索引（SQLite FTS5）
-│   ├─ QuickAccess/             ピン、履歴、frecency
+│   ├─ QuickAccess/             ピン、履歴、frecency、サイドバーの項目の種類と操作から何をするか（`SidebarActions`。M4-30）
 │   ├─ Documents/               文字コード判定、Markdig のパイプライン・HTML 生成、リンク・資源の許可規則、仮想 URL（M2-06〜M2-09。Markdig の `Markdown` クラスとぶつからないように、名前空間を `Markdown` にしない）
 │   ├─ Preview/                 プレビューに出すものの種類の振り分け（`PreviewTarget`）、選択後の待ち（`PreviewScheduler`。M2-29）
 │   ├─ Viewer/                  ビューワの文書の履歴（`DocumentHistory`）、開く前の大きさの確かめ（`ViewerDocument`。M2-39）、ファイルパネル（`FilePanelListing`）、自動リロード（`AutoReload`）、倍率（`ZoomLevels`）、フォント（`ViewerFont`）、ページ内検索（`PageFind`）、クイックオープンの候補（`QuickOpenCandidates`）
