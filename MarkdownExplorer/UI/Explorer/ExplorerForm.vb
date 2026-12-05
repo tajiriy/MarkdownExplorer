@@ -123,7 +123,7 @@ Public Class ExplorerForm
         Text = Core.Startup.AppTitle.Format(Nothing, My.Application.Info.Version)
         ' 検索の範囲は、最後に選んだ範囲から始める（02 §3.3、M4-03）
         SetScopeWithoutRemembering(AppServices.Settings.Search.LastScope)
-        ShellIcons.AttachSmallImageList(ItemList)
+        ApplyListRowSpacing()
         _fileIconLoader = New PerFileIconLoader(AddressOf FileIconLoaded)
         UpdateSortArrow()
         ' デザイナの列の幅と分割の位置は 96 DPI での値。フォームの自動拡大（AutoScaleMode.Dpi）はこれらを広げないので、ここで合わせる
@@ -226,6 +226,9 @@ Public Class ExplorerForm
             SetSplitterDistance(ContentSplit, ContentSplit.Width - ContentSplit.SplitterWidth - ToDevice(_logicalPreviewWidth))
             ' サイドバーの字下げ（TreeView.Indent も WinForms が DPI に合わせない。M4-08）
             SidebarTree.Indent = LogicalToDeviceUnits(SidebarIndent)
+            ' 行の間（M4-34。文字の高さが変わっていれば測り直す）
+            TreeViewStyle.SetRowSpacing(SidebarTree, LogicalToDeviceUnits(RowSpacing))
+            ApplyListRowSpacing()
         Finally
             _applyingDpiLayout = False
         End Try
@@ -323,6 +326,53 @@ Public Class ExplorerForm
         ' ピン留めの節（M1-92）を一番上に、その下によく使う・最近使った（M1-96・M1-96a）を足す
         StartPins()
         RefreshSidebarGlyphs()
+        TreeViewStyle.SetRowSpacing(SidebarTree, LogicalToDeviceUnits(RowSpacing))
+    End Sub
+
+    ''' <summary>サイドバー・一覧の行の間に足す高さ（96 DPI での値。行を少し空ける。03 §4。M4-34）。</summary>
+    Private Const RowSpacing As Integer = 4
+
+    ''' <summary>
+    ''' 一覧の行の間を空ける（M4-34）。詳細表示の行の高さは、小さいアイコンの絵の高さと文字の高さで決まり、OS はアイコンを行の上端に描くので、
+    ''' 一覧には、システムのイメージリストのアイコンに上下の余白を足した絵（<see cref="PaddedIconList"/>）を使う。OS が決める行の高さは、絵が
+    ''' 文字より高いかどうかで足し方が変わるので、余白なしの絵で既定の行の高さを読み、それに <see cref="RowSpacing"/> を足した高さになるよう、
+    ''' 絵の高さを読み直して合わせる（サイドバーと同じだけ空ける）。画面のフォント・DPI が変わったら呼び直す（作った絵を捨てて作り直す）。
+    ''' </summary>
+    Private Sub ApplyListRowSpacing()
+        If _listIcons Is Nothing Then _listIcons = New PaddedIconList(ListIconImageList)
+        Dim iconSize As Size = SystemInformation.SmallIconSize
+        Dim key As String = iconSize.ToString() & "/" & ItemList.Font.Height.ToString(Globalization.CultureInfo.InvariantCulture)
+        If key = _listIconKey Then Return
+        _listIconKey = key
+        _listIcons.Reset(iconSize, iconSize.Height)
+        Dim natural As Integer = PaddedIconList.RowHeight(ItemList)
+        Dim height As Integer = Math.Max(iconSize.Height, ItemList.Font.Height) + LogicalToDeviceUnits(RowSpacing)
+        _listIcons.Reset(iconSize, height)
+        If natural > 0 Then
+            Dim actual As Integer = PaddedIconList.RowHeight(ItemList)
+            Dim target As Integer = natural + LogicalToDeviceUnits(RowSpacing)
+            If actual > 0 AndAlso actual <> target Then _listIcons.Reset(iconSize, height + target - actual)
+        End If
+        ItemList.Invalidate()
+    End Sub
+
+    ''' <summary>一覧のアイコン（余白を足した絵。M4-34）。</summary>
+    Private _listIcons As PaddedIconList
+
+    ''' <summary>今の一覧のアイコンの絵を作ったときの、アイコンの大きさと文字の高さ（同じなら作り直さない）。</summary>
+    Private _listIconKey As String
+
+    ''' <summary>システムのイメージリストの番号を、一覧のアイコンの番号にする（M4-34）。</summary>
+    Private Function ListIconIndex(systemIndex As Integer) As Integer
+        Return If(_listIcons Is Nothing, -1, _listIcons.Map(systemIndex))
+    End Function
+
+    Private Sub ItemList_FontChanged(sender As Object, e As EventArgs) Handles ItemList.FontChanged
+        If IsHandleCreated Then BeginInvoke(New MethodInvoker(Sub() If Not IsDisposed Then ApplyListRowSpacing()))
+    End Sub
+
+    Private Sub SidebarTree_FontChanged(sender As Object, e As EventArgs) Handles SidebarTree.FontChanged
+        If IsHandleCreated Then BeginInvoke(New MethodInvoker(Sub() If Not IsDisposed Then TreeViewStyle.SetRowSpacing(SidebarTree, LogicalToDeviceUnits(RowSpacing))))
     End Sub
 
     ''' <summary>サイドバーの字下げ（96 DPI での値。03 §4、M4-08）。</summary>
@@ -335,6 +385,7 @@ Public Class ExplorerForm
     ''' <summary>ハンドルを作り直したら（DPI の変更など）、テーマを当て直す。</summary>
     Private Sub SidebarTree_HandleCreated(sender As Object, e As EventArgs) Handles SidebarTree.HandleCreated
         TreeViewStyle.Apply(SidebarTree)
+        TreeViewStyle.SetRowSpacing(SidebarTree, LogicalToDeviceUnits(RowSpacing))
     End Sub
 
     ''' <summary>節の見出し（いちばん上の項目）とピンのグループか（開閉の矢印を出す項目）。</summary>
@@ -1551,7 +1602,7 @@ Public Class ExplorerForm
         Dim entry As FileEntry = _contents.Entries(e.ItemIndex)
         Dim key As String = IconKey.ForEntry(entry)
         Dim keyInfo As ShellIconInfo = KeyInfoFor(entry, key)
-        Dim item As New ListViewItem(entry.Name) With {.ImageIndex = If(key IsNot Nothing, keyInfo.Index, PerFileIconIndex(entry, keyInfo))}
+        Dim item As New ListViewItem(entry.Name) With {.ImageIndex = ListIconIndex(If(key IsNot Nothing, keyInfo.Index, PerFileIconIndex(entry, keyInfo)))}
         item.SubItems.Add(If(entry.LastWriteTimeUtc = DateTime.MinValue, "", entry.LastWriteTimeUtc.ToLocalTime().ToString("yyyy/MM/dd HH:mm")))
         item.SubItems.Add(keyInfo.TypeName)
         item.SubItems.Add(FolderContents.FormatSize(entry))
@@ -1846,9 +1897,11 @@ Public Class ExplorerForm
         e.Index = TypeAhead.FindIndex(_contents.Entries, Function(entry) entry.Name, e.Text, e.StartIndex)
     End Sub
 
-    ''' <summary>一覧のハンドルが作り直されたら、システムのイメージリストと並べ替えの矢印を付け直す。</summary>
+    ''' <summary>一覧のハンドルが作り直されたら、並べ替えの矢印を付け直す（アイコンのイメージリストは WinForms が付け直す）。</summary>
     Private Sub ItemList_HandleCreated(sender As Object, e As EventArgs) Handles ItemList.HandleCreated
-        ShellIcons.AttachSmallImageList(ItemList)
+        ' 行の高さは OS から読んで合わせるので、ハンドルができ直したら測り直す（M4-34）
+        _listIconKey = Nothing
+        ApplyListRowSpacing()
         If IsShowingResults Then
             UpdateResultSortArrow()
         Else

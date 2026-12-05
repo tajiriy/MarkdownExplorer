@@ -1170,7 +1170,7 @@ Partial Public Class ExplorerForm
             Return
         End If
         Dim typeName As String = Nothing
-        Dim item As New ListViewItem(row.Name) With {.ImageIndex = ResultIconIndex(row, typeName)}
+        Dim item As New ListViewItem(row.Name) With {.ImageIndex = ListIconIndex(ResultIconIndex(row, typeName))}
         ' ほかの列は、一覧に出している列の並びで作る（名前検索と本文検索で列が違う。M3-08）。見つからない・未接続の場所は、更新日時の列にその旨を出す
         For column As Integer = 1 To ItemList.Columns.Count - 1
             item.SubItems.Add(ResultCellText(row, ItemList.Columns(column), typeName))
@@ -1393,7 +1393,9 @@ Partial Public Class ExplorerForm
         End Using
         Dim iconSize As Size = SystemInformation.SmallIconSize
         Dim x As Integer = bounds.X + LogicalToDeviceUnits(4)
-        ShellIcons.DrawSmallIcon(graphics, e.Item.ImageIndex, x, bounds.Y + (bounds.Height - iconSize.Height) \ 2, active)
+        ' 一覧のアイコンの番号は余白を足した絵のもの（M4-34）。自分で描くときは、システムのイメージリストの番号に戻して描く
+        Dim systemIndex As Integer = If(_listIcons Is Nothing, -1, _listIcons.SystemIndexOf(e.Item.ImageIndex))
+        ShellIcons.DrawSmallIcon(graphics, systemIndex, x, bounds.Y + (bounds.Height - iconSize.Height) \ 2, active)
         x += iconSize.Width + LogicalToDeviceUnits(4)
         Dim normal As Color = If(active, SystemColors.HighlightText, e.Item.ForeColor)
         Dim emphasis As Color = If(active, SystemColors.HighlightText, SystemColors.HotTrack)

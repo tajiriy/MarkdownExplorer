@@ -31,29 +31,13 @@ Namespace Platform
         Private Const SHGFI_SYSICONINDEX As UInteger = &H4000UI
         Private Const FILE_ATTRIBUTE_DIRECTORY As UInteger = &H10UI
         Private Const FILE_ATTRIBUTE_NORMAL As UInteger = &H80UI
-        Private Const LVM_SETIMAGELIST As Integer = &H1003
-        Private Const LVSIL_SMALL As Integer = 1
-        Private Const GWL_STYLE As Integer = -16
-        Private Const LVS_SHAREIMAGELISTS As Integer = &H40
 
         <DllImport("shell32.dll", CharSet:=CharSet.Unicode, EntryPoint:="SHGetFileInfoW", ExactSpelling:=True)>
         Private Shared Function SHGetFileInfo(pszPath As String, dwFileAttributes As UInteger, ByRef psfi As SHFILEINFO, cbFileInfo As UInteger, uFlags As UInteger) As IntPtr
         End Function
 
-        <DllImport("user32.dll", CharSet:=CharSet.Unicode, EntryPoint:="SendMessageW", ExactSpelling:=True)>
-        Private Shared Function SendMessage(hWnd As IntPtr, msg As Integer, wParam As IntPtr, lParam As IntPtr) As IntPtr
-        End Function
-
         <DllImport("user32.dll", ExactSpelling:=True)>
         Private Shared Function DestroyIcon(hIcon As IntPtr) As <MarshalAs(UnmanagedType.Bool)> Boolean
-        End Function
-
-        <DllImport("user32.dll", EntryPoint:="GetWindowLongW", ExactSpelling:=True)>
-        Private Shared Function GetWindowLong(hWnd As IntPtr, nIndex As Integer) As Integer
-        End Function
-
-        <DllImport("user32.dll", EntryPoint:="SetWindowLongW", ExactSpelling:=True)>
-        Private Shared Function SetWindowLong(hWnd As IntPtr, nIndex As Integer, dwNewLong As Integer) As Integer
         End Function
 
         Private Shared ReadOnly InfoSize As UInteger = CUInt(Marshal.SizeOf(GetType(SHFILEINFO)))
@@ -74,34 +58,43 @@ Namespace Platform
         ''' </summary>
         Friend Shared Sub DrawSmallIcon(graphics As Graphics, index As Integer, x As Integer, y As Integer, selected As Boolean)
             If index < 0 Then Return
-            If _smallImageList = IntPtr.Zero Then
-                Dim info As New SHFILEINFO()
-                _smallImageList = SHGetFileInfo("file", FILE_ATTRIBUTE_NORMAL, info, InfoSize, SHGFI_SYSICONINDEX Or SHGFI_SMALLICON Or SHGFI_USEFILEATTRIBUTES)
-                If _smallImageList = IntPtr.Zero Then Return
-            End If
+            Dim list As IntPtr = SmallImageList()
+            If list = IntPtr.Zero Then Return
             Dim hdc As IntPtr = graphics.GetHdc()
             Try
-                ImageList_Draw(_smallImageList, index, hdc, x, y, ILD_TRANSPARENT Or If(selected, ILD_SELECTED, 0UI))
+                ImageList_Draw(list, index, hdc, x, y, ILD_TRANSPARENT Or If(selected, ILD_SELECTED, 0UI))
             Finally
                 graphics.ReleaseHdc(hdc)
             End Try
         End Sub
 
         ''' <summary>
-        ''' 一覧に、システムのイメージリスト（小さいアイコン）を貼る。イメージリストはプロセスで共有なので、一覧が壊されたときに一緒に壊させない
-        ''' （LVS_SHAREIMAGELISTS）。ハンドルを作り直したときも呼ぶ。
-        ''' 一覧の SmallImageList（WinForms の ImageList）は意図して設定しない（設定すると共有のイメージリストが置き換わる）。
-        ''' ImageIndex は ImageList がなくても、そのまま OS に渡る。
-        ''' アイコンの大きさは主モニターの DPI のもの（システムのイメージリストは共有なので、ウィンドウごとには変えられない）。
+        ''' システムのイメージリストの小さいアイコン index の絵（アルファ付き。一覧の行の高さに合わせて余白を足すため。<see cref="PaddedIconList"/>。M4-34）。
+        ''' 取れなければ Nothing。絵は呼び出し側が Dispose する。UI スレッドで呼ぶ。
         ''' </summary>
-        Friend Shared Sub AttachSmallImageList(list As ListView)
-            Dim info As New SHFILEINFO()
-            ' イメージリストを得るだけなので、ファイルに触れない呼び方にする
-            Dim imageList As IntPtr = SHGetFileInfo("file", FILE_ATTRIBUTE_NORMAL, info, InfoSize, SHGFI_SYSICONINDEX Or SHGFI_SMALLICON Or SHGFI_USEFILEATTRIBUTES)
-            If imageList = IntPtr.Zero Then Return
-            SetWindowLong(list.Handle, GWL_STYLE, GetWindowLong(list.Handle, GWL_STYLE) Or LVS_SHAREIMAGELISTS)
-            SendMessage(list.Handle, LVM_SETIMAGELIST, New IntPtr(LVSIL_SMALL), imageList)
-        End Sub
+        Friend Shared Function SmallIconBitmap(index As Integer) As Bitmap
+            If index < 0 Then Return Nothing
+            Dim list As IntPtr = SmallImageList()
+            If list = IntPtr.Zero Then Return Nothing
+            Dim handle As IntPtr = ImageList_GetIcon(list, index, ILD_TRANSPARENT)
+            If handle = IntPtr.Zero Then Return Nothing
+            Try
+                Using icon As Icon = Icon.FromHandle(handle)
+                    Return icon.ToBitmap()
+                End Using
+            Finally
+                DestroyIcon(handle)
+            End Try
+        End Function
+
+        ''' <summary>システムのイメージリスト（小さいアイコン）。取れなければ IntPtr.Zero。</summary>
+        Private Shared Function SmallImageList() As IntPtr
+            If _smallImageList = IntPtr.Zero Then
+                Dim info As New SHFILEINFO()
+                _smallImageList = SHGetFileInfo("file", FILE_ATTRIBUTE_NORMAL, info, InfoSize, SHGFI_SYSICONINDEX Or SHGFI_SMALLICON Or SHGFI_USEFILEATTRIBUTES)
+            End If
+            Return _smallImageList
+        End Function
 
         ''' <summary>
         ''' 拡張子（<see cref="Core.FileSystem.IconKey"/> のキー）ごとのアイコンの番号と種類の名前。ファイルに触れない（SHGFI_USEFILEATTRIBUTES）。
