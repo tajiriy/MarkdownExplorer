@@ -30,6 +30,9 @@ Public Class GeneralSettingsPage
     Private _logLevelChanged As Boolean
     Private _uiFontChanged As Boolean
 
+    ''' <summary>画面のフォントの見本に作ったフォント（替えたら・閉じたら解放する）。</summary>
+    Private _uiFontSample As Font
+
     Public Sub New()
         InitializeComponent()
     End Sub
@@ -246,6 +249,42 @@ Public Class GeneralSettingsPage
 
     Private Sub ImportSettingsButton_Click(sender As Object, e As EventArgs) Handles ImportSettingsButton.Click
         RaiseEvent ImportRequested(Me, EventArgs.Empty)
+    End Sub
+
+    ''' <summary>フォントの一覧を作業のスレッドで作り（アプリで 1 度だけ）、欄に並べる（02 §10、M4-13）。</summary>
+    Private Async Sub GeneralSettingsPage_Load(sender As Object, e As EventArgs) Handles MyBase.Load
+        ShowUiFontSample()
+        Dim names As IReadOnlyList(Of String) = Nothing
+        Try
+            names = Await FontChoice.NamesAsync()
+        Catch ex As Exception
+            ' 想定外（記録して、一覧なしで続ける。欄に打って入れることはできる。Async Sub の外へ出さない）
+            AppServices.Log.Write(LogLevel.Error, "フォントの一覧を作れなかった", ex)
+            Return
+        End Try
+        If IsDisposed Then Return
+        Dim loading As Boolean = _loading
+        _loading = True
+        Try
+            FontChoice.Fill(UiFontComboBox, names)
+        Finally
+            _loading = loading
+        End Try
+    End Sub
+
+    Private Sub UiFontSample_Changed(sender As Object, e As EventArgs) Handles UiFontComboBox.TextChanged, UiFontSizeUpDown.ValueChanged,
+                                                                            Me.DpiChangedAfterParent
+        ShowUiFontSample()
+    End Sub
+
+    ''' <summary>画面のフォントの見本を、欄のフォントと大きさで出す（使えないフォントは、当てるときと同じく Meiryo UI で出す）。</summary>
+    Private Sub ShowUiFontSample()
+        FontChoice.ShowSample(UiFontSampleLabel, UiFont.NormalizeFamily(UiFontComboBox.Text), UiFont.DefaultFamily, CSng(UiFontSizeUpDown.Value), _uiFontSample)
+    End Sub
+
+    Private Sub GeneralSettingsPage_Disposed(sender As Object, e As EventArgs) Handles Me.Disposed
+        If _uiFontSample IsNot Nothing Then _uiFontSample.Dispose()
+        _uiFontSample = Nothing
     End Sub
 
     ''' <summary>Markdown の拡張子を、既定の一覧に戻す（適用したときに効く）。</summary>

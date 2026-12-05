@@ -36,6 +36,9 @@ Public Class ViewerSettingsPage
     ''' <summary>ビューワの［配色］の変更を見ている（ページのハンドルを作ってから、壊すまで）。</summary>
     Private _watchingTheme As Boolean
 
+    ''' <summary>ビューワのフォントの見本に作ったフォント（替えたら・閉じたら解放する）。</summary>
+    Private _fontSample As Font
+
     Public Sub New()
         InitializeComponent()
     End Sub
@@ -44,7 +47,7 @@ Public Class ViewerSettingsPage
 
     Public ReadOnly Property IsDirty As Boolean Implements ISettingsPage.IsDirty
         Get
-            Return SelectedTheme() <> _loadedTheme OrElse CssPathTextBox.Text.Trim() <> _loadedCss OrElse FontTextBox.Text.Trim() <> _loadedFont OrElse
+            Return SelectedTheme() <> _loadedTheme OrElse CssPathTextBox.Text.Trim() <> _loadedCss OrElse FontComboBox.Text.Trim() <> _loadedFont OrElse
                    Not Nullable.Equals(SelectedSize(), _loadedSize) OrElse LineBreaksCheckBox.Checked <> _loadedLineBreaks OrElse ImagesCheckBox.Checked <> _loadedImages
         End Get
     End Property
@@ -61,9 +64,9 @@ Public Class ViewerSettingsPage
             _loadedImages = viewer.LoadExternalImages
             ThemeComboBox.SelectedIndex = Math.Max(0, Array.IndexOf(ThemeChoices, _loadedTheme))
             CssPathTextBox.Text = _loadedCss
-            FontTextBox.Text = _loadedFont
+            FontComboBox.Text = _loadedFont
             SizeCheckBox.Checked = _loadedSize.HasValue
-            SizeUpDown.Value = If(_loadedSize, 16)
+            SizeUpDown.Value = If(_loadedSize, ViewerFont.DefaultSize)
             SizeUpDown.Enabled = _loadedSize.HasValue
             LineBreaksCheckBox.Checked = _loadedLineBreaks
             ImagesCheckBox.Checked = _loadedImages
@@ -80,8 +83,8 @@ Public Class ViewerSettingsPage
             Return False
         End If
         Dim problem As String = Nothing
-        If ViewerFont.ValidateFamily(FontTextBox.Text, problem) Is Nothing Then
-            ShowError(problem, FontTextBox)
+        If ViewerFont.ValidateFamily(FontComboBox.Text, problem) Is Nothing Then
+            ShowError(problem, FontComboBox)
             Return False
         End If
         Return True
@@ -98,7 +101,7 @@ Public Class ViewerSettingsPage
         _cssChanged = css <> If(viewer.CustomCss, "").Trim()
         viewer.CustomCss = If(css.Length = 0, Nothing, css)
         Dim problem As String = Nothing
-        Dim font As String = If(ViewerFont.ValidateFamily(FontTextBox.Text, problem), If(viewer.FontFamily, "").Trim())
+        Dim font As String = If(ViewerFont.ValidateFamily(FontComboBox.Text, problem), If(viewer.FontFamily, "").Trim())
         Dim size As Integer? = SelectedSize()
         _fontChanged = font <> If(viewer.FontFamily, "").Trim() OrElse Not Nullable.Equals(size, viewer.FontSize)
         viewer.FontFamily = If(font.Length = 0, Nothing, font)
@@ -113,7 +116,7 @@ Public Class ViewerSettingsPage
     Friend Sub ImportFrom(settings As AppSettings) Implements ISettingsPage.ImportFrom
         Dim viewer As ViewerSettings = settings.Viewer
         ThemeComboBox.SelectedIndex = Math.Max(0, Array.IndexOf(ThemeChoices, viewer.Theme))
-        FontTextBox.Text = If(viewer.FontFamily, "").Trim()
+        FontComboBox.Text = If(viewer.FontFamily, "").Trim()
         SizeCheckBox.Checked = viewer.FontSize.HasValue
         If viewer.FontSize.HasValue Then SizeUpDown.Value = Math.Max(ViewerFont.MinSize, Math.Min(ViewerFont.MaxSize, viewer.FontSize.Value))
         LineBreaksCheckBox.Checked = viewer.HardLineBreaks
@@ -196,6 +199,41 @@ Public Class ViewerSettingsPage
         SizeUpDown.Enabled = SizeCheckBox.Checked
     End Sub
 
+    ''' <summary>フォントの一覧を作業のスレッドで作り（アプリで 1 度だけ）、欄に並べる（02 §10、M4-13）。</summary>
+    Private Async Sub ViewerSettingsPage_Load(sender As Object, e As EventArgs) Handles MyBase.Load
+        ShowFontSample()
+        Dim names As IReadOnlyList(Of String) = Nothing
+        Try
+            names = Await FontChoice.NamesAsync()
+        Catch ex As Exception
+            ' 想定外（記録して、一覧なしで続ける。欄に打って入れることはできる。Async Sub の外へ出さない）
+            AppServices.Log.Write(LogLevel.Error, "フォントの一覧を作れなかった", ex)
+            Return
+        End Try
+        If IsDisposed Then Return
+        Dim loading As Boolean = _loading
+        _loading = True
+        Try
+            FontChoice.Fill(FontComboBox, names)
+        Finally
+            _loading = loading
+        End Try
+    End Sub
+
+    Private Sub FontSample_Changed(sender As Object, e As EventArgs) Handles FontComboBox.TextChanged, SizeCheckBox.CheckedChanged, SizeUpDown.ValueChanged,
+                                                                          Me.DpiChangedAfterParent
+        ShowFontSample()
+    End Sub
+
+    ''' <summary>
+    ''' ビューワのフォントの見本を、欄のフォントと文字サイズ（px を pt にする）で出す。空・入っていないフォント（CSS の総称名など）は、ページの既定のフォントで
+    ''' 出す（ラベルで出すので、ページの描き方とはわずかに違う）。
+    ''' </summary>
+    Private Sub ShowFontSample()
+        Dim pixels As Integer = If(SizeCheckBox.Checked, CInt(SizeUpDown.Value), ViewerFont.DefaultSize)
+        FontChoice.ShowSample(FontSampleLabel, FontComboBox.Text, ViewerFont.DefaultFamily, pixels * 0.75F, _fontSample)
+    End Sub
+
     ''' <summary>ページのハンドルを作った（初めてページを開いた）。ビューワの［配色］の変更を見始める。</summary>
     Private Sub ViewerSettingsPage_HandleCreated(sender As Object, e As EventArgs) Handles Me.HandleCreated
         If RecreatingHandle OrElse _watchingTheme Then Return
@@ -212,6 +250,8 @@ Public Class ViewerSettingsPage
 
     Private Sub ViewerSettingsPage_Disposed(sender As Object, e As EventArgs) Handles Me.Disposed
         StopWatchingTheme()
+        If _fontSample IsNot Nothing Then _fontSample.Dispose()
+        _fontSample = Nothing
     End Sub
 
     Private Sub StopWatchingTheme()
@@ -245,7 +285,7 @@ Public Class ViewerSettingsPage
         RaiseEvent DirtyChanged(Me, EventArgs.Empty)
     End Sub
 
-    Private Sub Changed(sender As Object, e As EventArgs) Handles ThemeComboBox.SelectedIndexChanged, CssPathTextBox.TextChanged, FontTextBox.TextChanged,
+    Private Sub Changed(sender As Object, e As EventArgs) Handles ThemeComboBox.SelectedIndexChanged, CssPathTextBox.TextChanged, FontComboBox.TextChanged,
                                                                   SizeCheckBox.CheckedChanged, SizeUpDown.ValueChanged, LineBreaksCheckBox.CheckedChanged,
                                                                   ImagesCheckBox.CheckedChanged
         If _loading Then Return

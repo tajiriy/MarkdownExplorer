@@ -30,8 +30,8 @@ Friend NotInheritable Class UiFonts
         Public Property LayoutScale As Single = 1.0F
     End Class
 
-    ''' <summary>一覧にあるかを確かめたフォントの名前（ないもの・標準のスタイルがないものは既定の名前を入れる）。</summary>
-    Private Shared ReadOnly Resolved As New Dictionary(Of String, String)(StringComparer.OrdinalIgnoreCase)
+    ''' <summary>使えないことを記録したフォントの名前（同じ名前は 1 度だけ記録する）。</summary>
+    Private Shared ReadOnly Unusable As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
 
     ''' <summary>初めて当てるときに画面のフォントとみなす書体（デザイナの既定と、ツールバー類・コントロールの既定）。</summary>
     Private Shared _defaultFamilies As HashSet(Of String)
@@ -101,6 +101,18 @@ Friend NotInheritable Class UiFonts
     End Function
 
     ''' <summary>
+    ''' control のフォームのフォントが、当てた大きさから何倍になっているか（拡大率の違うモニターで、WinForms が DPI に合わせて拡大した比。ふつうは 1）。
+    ''' 実行時に作るフォント（フォントの見本）の大きさを、ほかの文字とそろえるのに使う。
+    ''' </summary>
+    Friend Shared Function DpiScale(control As Control) As Single
+        Dim root As Form = control.FindForm()
+        If root Is Nothing Then Return 1.0F
+        Dim applied As AppliedFont = Nothing
+        Dim size As Single = If(AppliedFonts.TryGetValue(root, applied), applied.Size, UiFont.DefaultSize)
+        Return root.Font.SizeInPoints / size
+    End Function
+
+    ''' <summary>
     ''' parent の子のうち、親と違うフォントを持つもの（デザイナで指定したもの・ツールバー類）と、ToolStrip に載せたコントロール、右クリックのメニューを集める。
     ''' </summary>
     Private Shared Sub Collect(parent As Control, own As HashSet(Of Control), menus As HashSet(Of ContextMenuStrip))
@@ -135,28 +147,17 @@ Friend NotInheritable Class UiFonts
         Return New Font(font.FontFamily, size, font.Style, font.Unit, font.GdiCharSet)
     End Function
 
-    ''' <summary>一覧にあり標準のスタイルを持つフォントならその名前、なければ既定（Meiryo UI）。</summary>
+    ''' <summary>入っていて標準のスタイルを持つフォントならその書体の名前、なければ既定（Meiryo UI）。</summary>
     Private Shared Function Resolve(family As String) As String
         Dim name As String = UiFont.NormalizeFamily(family)
-        Dim found As String = Nothing
-        If Resolved.TryGetValue(name, found) Then Return found
-        Dim usable As Boolean = False
-        Try
-            Using fontFamily As New FontFamily(name)
-                ' 太字だけの書体などは、標準のスタイルのフォントを作れない
-                usable = fontFamily.IsStyleAvailable(FontStyle.Regular)
-                found = fontFamily.Name
-            End Using
-        Catch ex As ArgumentException
-            ' 入っていないフォント（ほかの PC で選んだものなど）
-        End Try
-        If Not usable Then
+        Dim found As String = FontChoice.Find(name)
+        If found IsNot Nothing Then Return found
+        ' 入っていない（ほかの PC で選んだものなど）か、太字だけの書体など
+        If Unusable.Add(name) Then
             AppServices.Log.Write(LogLevel.Warning, String.Format(Globalization.CultureInfo.InvariantCulture,
                                                                   "画面のフォント {0} を使えないので、{1} にした", name, UiFont.DefaultFamily))
-            found = UiFont.DefaultFamily
         End If
-        Resolved(name) = found
-        Return found
+        Return UiFont.DefaultFamily
     End Function
 
     Private Shared Function DefaultFamilies() As HashSet(Of String)

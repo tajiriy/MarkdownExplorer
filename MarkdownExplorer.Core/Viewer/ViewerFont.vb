@@ -16,6 +16,12 @@ Namespace Viewer
         Public Const MinSize As Integer = 8
         Public Const MaxSize As Integer = 72
 
+        ''' <summary>既定の文字サイズ（px。ページの CSS の本文と同じ）。</summary>
+        Public Const DefaultSize As Integer = 16
+
+        ''' <summary>既定のフォント（ページの CSS の本文の先頭の、Windows にある書体。設定の画面の見本に使う。M4-13）。</summary>
+        Public Const DefaultFamily As String = "Segoe UI"
+
         ''' <summary>フォントの名前の長さの上限（それより長いものは使わない）。</summary>
         Public Const MaxFamilyLength As Integer = 100
 

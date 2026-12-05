@@ -34,10 +34,11 @@ Partial Class ViewerSettingsPage
         Me.FontCaptionLabel = New System.Windows.Forms.Label()
         Me.FontPanel = New System.Windows.Forms.FlowLayoutPanel()
         Me.FontLabel = New System.Windows.Forms.Label()
-        Me.FontTextBox = New System.Windows.Forms.TextBox()
+        Me.FontComboBox = New System.Windows.Forms.ComboBox()
         Me.SizeCheckBox = New System.Windows.Forms.CheckBox()
         Me.SizeUpDown = New System.Windows.Forms.NumericUpDown()
         Me.SizeUnitLabel = New System.Windows.Forms.Label()
+        Me.FontSampleLabel = New System.Windows.Forms.Label()
         Me.FontNoteLabel = New System.Windows.Forms.Label()
         Me.LineBreaksCaptionLabel = New System.Windows.Forms.Label()
         Me.LineBreaksCheckBox = New System.Windows.Forms.CheckBox()
@@ -157,7 +158,7 @@ Partial Class ViewerSettingsPage
         '
         Me.FontPanel.AutoSize = True
         Me.FontPanel.Controls.Add(Me.FontLabel)
-        Me.FontPanel.Controls.Add(Me.FontTextBox)
+        Me.FontPanel.Controls.Add(Me.FontComboBox)
         Me.FontPanel.Controls.Add(Me.SizeCheckBox)
         Me.FontPanel.Controls.Add(Me.SizeUpDown)
         Me.FontPanel.Controls.Add(Me.SizeUnitLabel)
@@ -179,14 +180,18 @@ Partial Class ViewerSettingsPage
         Me.FontLabel.Text = "フォント"
         Me.FontLabel.TextAlign = System.Drawing.ContentAlignment.MiddleLeft
         '
-        'FontTextBox
+        'FontComboBox
         '
-        Me.FontTextBox.AccessibleName = "ビューワのフォントの名前"
-        Me.FontTextBox.Location = New System.Drawing.Point(57, 6)
-        Me.FontTextBox.Margin = New System.Windows.Forms.Padding(3, 6, 3, 3)
-        Me.FontTextBox.Name = "FontTextBox"
-        Me.FontTextBox.Size = New System.Drawing.Size(200, 23)
-        Me.FontTextBox.TabIndex = 1
+        Me.FontComboBox.AccessibleName = "ビューワのフォントの名前"
+        Me.FontComboBox.AutoCompleteMode = System.Windows.Forms.AutoCompleteMode.SuggestAppend
+        Me.FontComboBox.AutoCompleteSource = System.Windows.Forms.AutoCompleteSource.ListItems
+        Me.FontComboBox.DropDownWidth = 280
+        Me.FontComboBox.FormattingEnabled = True
+        Me.FontComboBox.Location = New System.Drawing.Point(57, 5)
+        Me.FontComboBox.Margin = New System.Windows.Forms.Padding(3, 5, 3, 3)
+        Me.FontComboBox.Name = "FontComboBox"
+        Me.FontComboBox.Size = New System.Drawing.Size(200, 23)
+        Me.FontComboBox.TabIndex = 1
         '
         'SizeCheckBox
         '
@@ -225,15 +230,26 @@ Partial Class ViewerSettingsPage
         Me.SizeUnitLabel.Text = "px（8〜72。既定 16）"
         Me.SizeUnitLabel.TextAlign = System.Drawing.ContentAlignment.MiddleLeft
         '
+        'FontSampleLabel
+        '
+        Me.FontSampleLabel.AutoSize = True
+        Me.FontSampleLabel.Dock = System.Windows.Forms.DockStyle.Top
+        Me.FontSampleLabel.Location = New System.Drawing.Point(0, 236)
+        Me.FontSampleLabel.Name = "FontSampleLabel"
+        Me.FontSampleLabel.Padding = New System.Windows.Forms.Padding(3, 4, 3, 6)
+        Me.FontSampleLabel.Size = New System.Drawing.Size(600, 25)
+        Me.FontSampleLabel.TabIndex = 8
+        Me.FontSampleLabel.Text = "あいうえお 漢字 ABC abc 123"
+        '
         'FontNoteLabel
         '
         Me.FontNoteLabel.Dock = System.Windows.Forms.DockStyle.Top
         Me.FontNoteLabel.ForeColor = System.Drawing.SystemColors.GrayText
-        Me.FontNoteLabel.Location = New System.Drawing.Point(0, 236)
+        Me.FontNoteLabel.Location = New System.Drawing.Point(0, 261)
         Me.FontNoteLabel.Name = "FontNoteLabel"
         Me.FontNoteLabel.Size = New System.Drawing.Size(600, 40)
-        Me.FontNoteLabel.TabIndex = 8
-        Me.FontNoteLabel.Text = "フォントの名前は 1 つだけ書きます（例: Meiryo UI）。空なら既定。ないフォントのときはゴシック体で出します。ビューワだけに効きます（プレビューは既定のまま）。"
+        Me.FontNoteLabel.TabIndex = 9
+        Me.FontNoteLabel.Text = "一覧から選ぶか、名前を 1 つ打ちます（例: Meiryo UI）。空なら既定。ないフォントのときはゴシック体で出します。ビューワだけに効きます（プレビューは既定のまま）。"
         '
         'LineBreaksCaptionLabel
         '
@@ -242,7 +258,7 @@ Partial Class ViewerSettingsPage
         Me.LineBreaksCaptionLabel.Location = New System.Drawing.Point(0, 276)
         Me.LineBreaksCaptionLabel.Name = "LineBreaksCaptionLabel"
         Me.LineBreaksCaptionLabel.Size = New System.Drawing.Size(600, 24)
-        Me.LineBreaksCaptionLabel.TabIndex = 9
+        Me.LineBreaksCaptionLabel.TabIndex = 10
         Me.LineBreaksCaptionLabel.Text = "改行の扱い"
         '
         'LineBreaksCheckBox
@@ -252,7 +268,7 @@ Partial Class ViewerSettingsPage
         Me.LineBreaksCheckBox.Name = "LineBreaksCheckBox"
         Me.LineBreaksCheckBox.Padding = New System.Windows.Forms.Padding(3, 0, 0, 0)
         Me.LineBreaksCheckBox.Size = New System.Drawing.Size(600, 24)
-        Me.LineBreaksCheckBox.TabIndex = 10
+        Me.LineBreaksCheckBox.TabIndex = 11
         Me.LineBreaksCheckBox.Text = "改行をそのまま改行として表示する"
         Me.LineBreaksCheckBox.UseVisualStyleBackColor = True
         '
@@ -263,7 +279,7 @@ Partial Class ViewerSettingsPage
         Me.LineBreaksNoteLabel.Location = New System.Drawing.Point(0, 324)
         Me.LineBreaksNoteLabel.Name = "LineBreaksNoteLabel"
         Me.LineBreaksNoteLabel.Size = New System.Drawing.Size(600, 40)
-        Me.LineBreaksNoteLabel.TabIndex = 11
+        Me.LineBreaksNoteLabel.TabIndex = 12
         Me.LineBreaksNoteLabel.Text = "オフなら CommonMark のとおり（行末の空白 2 つか「\」で改行し、ただの改行は続けて表示します）。プレビューにも効きます。"
         '
         'ImagesCaptionLabel
@@ -273,7 +289,7 @@ Partial Class ViewerSettingsPage
         Me.ImagesCaptionLabel.Location = New System.Drawing.Point(0, 364)
         Me.ImagesCaptionLabel.Name = "ImagesCaptionLabel"
         Me.ImagesCaptionLabel.Size = New System.Drawing.Size(600, 24)
-        Me.ImagesCaptionLabel.TabIndex = 12
+        Me.ImagesCaptionLabel.TabIndex = 13
         Me.ImagesCaptionLabel.Text = "外部の画像"
         '
         'ImagesCheckBox
@@ -283,7 +299,7 @@ Partial Class ViewerSettingsPage
         Me.ImagesCheckBox.Name = "ImagesCheckBox"
         Me.ImagesCheckBox.Padding = New System.Windows.Forms.Padding(3, 0, 0, 0)
         Me.ImagesCheckBox.Size = New System.Drawing.Size(600, 24)
-        Me.ImagesCheckBox.TabIndex = 13
+        Me.ImagesCheckBox.TabIndex = 14
         Me.ImagesCheckBox.Text = "ビューワで、Markdown の中の外部の画像（https）を読み込む"
         Me.ImagesCheckBox.UseVisualStyleBackColor = True
         '
@@ -294,7 +310,7 @@ Partial Class ViewerSettingsPage
         Me.ImagesNoteLabel.Location = New System.Drawing.Point(0, 412)
         Me.ImagesNoteLabel.Name = "ImagesNoteLabel"
         Me.ImagesNoteLabel.Size = New System.Drawing.Size(600, 28)
-        Me.ImagesNoteLabel.TabIndex = 14
+        Me.ImagesNoteLabel.TabIndex = 15
         Me.ImagesNoteLabel.Text = "プレビューで読み込むかは、プレビューのページで決めます。"
         '
         'ViewerSettingsPage
@@ -309,6 +325,7 @@ Partial Class ViewerSettingsPage
         Me.Controls.Add(Me.LineBreaksCheckBox)
         Me.Controls.Add(Me.LineBreaksCaptionLabel)
         Me.Controls.Add(Me.FontNoteLabel)
+        Me.Controls.Add(Me.FontSampleLabel)
         Me.Controls.Add(Me.FontPanel)
         Me.Controls.Add(Me.FontCaptionLabel)
         Me.Controls.Add(Me.CssNoteLabel)
@@ -343,10 +360,11 @@ Partial Class ViewerSettingsPage
     Friend WithEvents FontCaptionLabel As System.Windows.Forms.Label
     Friend WithEvents FontPanel As System.Windows.Forms.FlowLayoutPanel
     Friend WithEvents FontLabel As System.Windows.Forms.Label
-    Friend WithEvents FontTextBox As System.Windows.Forms.TextBox
+    Friend WithEvents FontComboBox As System.Windows.Forms.ComboBox
     Friend WithEvents SizeCheckBox As System.Windows.Forms.CheckBox
     Friend WithEvents SizeUpDown As System.Windows.Forms.NumericUpDown
     Friend WithEvents SizeUnitLabel As System.Windows.Forms.Label
+    Friend WithEvents FontSampleLabel As System.Windows.Forms.Label
     Friend WithEvents FontNoteLabel As System.Windows.Forms.Label
     Friend WithEvents LineBreaksCaptionLabel As System.Windows.Forms.Label
     Friend WithEvents LineBreaksCheckBox As System.Windows.Forms.CheckBox
