@@ -304,8 +304,8 @@ Partial Public Class ExplorerForm
 
     ''' <summary>
     ''' 右クリックメニューの先頭に足すアプリの項目（02 §5.5。M3-26）。既にある処理（ショートカットキーと同じ）を呼ぶだけの項目: ピン留め／解除、パスのコピー、
-    ''' ビューワで開く（Markdown 1 つ）、外部エディタで開く（ファイル 1 つ）、ターミナルで開く、場所を開く（検索結果の 1 つ）、新しいウィンドウで開く（フォルダ・
-    ''' Markdown 1 つ）。キーがあるものは、表示の文字の後ろに出す。
+    ''' ビューワで開く（Markdown 1 つ）、外部エディタで開く（ファイル 1 つ）、ターミナルで開く、場所を開く（検索結果の 1 つ）、新しいタブで開く（フォルダ 1 つ。
+    ''' M4-20）、新しいウィンドウで開く（フォルダ・Markdown 1 つ）。キーがあるものは、表示の文字の後ろに出す。
     ''' </summary>
     Private Function AppMenuItems(paths As List(Of String)) As List(Of AppMenuItem)
         Dim items As New List(Of AppMenuItem)()
@@ -325,9 +325,12 @@ Partial Public Class ExplorerForm
         If one AndAlso target IsNot Nothing AndAlso Not isFolder Then items.Add(New AppMenuItem("外部エディタで開く" & vbTab & "Ctrl+Shift+E", AddressOf OpenSelectionInEditor))
         items.Add(New AppMenuItem("ターミナルで開く" & vbTab & "Ctrl+Shift+T", AddressOf OpenTerminal))
         If one AndAlso IsShowingResults Then items.Add(New AppMenuItem("場所を開く" & vbTab & "Ctrl+Enter", Sub() OpenSelectedResult(location:=True)))
+        ' 行の番号は、実行するときに引き直す（メニューを出している間に並びが替わっても、選んでいる項目を開く）。フォルダ表示の Ctrl+Enter は、フォルダなら
+        ' 新しいタブ、Markdown なら新しいビューワ
+        Dim newPlaceKey As String = If(IsShowingResults, "", vbTab & "Ctrl+Enter")
+        If one AndAlso isFolder Then items.Add(New AppMenuItem("新しいタブで開く" & newPlaceKey, Sub() OpenIndexElsewhere(FocusedSelectedIndex(), newTab:=True)))
         If one AndAlso (isFolder OrElse isMarkdown) Then
-            ' 行の番号は、実行するときに引き直す（メニューを出している間に並びが替わっても、選んでいる項目を開く）
-            items.Add(New AppMenuItem("新しいウィンドウで開く" & If(IsShowingResults, "", vbTab & "Ctrl+Enter"), Sub() OpenIndexInNewWindow(FocusedSelectedIndex())))
+            items.Add(New AppMenuItem("新しいウィンドウで開く" & If(isMarkdown, newPlaceKey, ""), Sub() OpenIndexElsewhere(FocusedSelectedIndex(), newTab:=False)))
         End If
         ' 索引のルートの中のフォルダ 1 つ（M3-26a）
         Dim service As Core.Index.IndexService = AppServices.Index

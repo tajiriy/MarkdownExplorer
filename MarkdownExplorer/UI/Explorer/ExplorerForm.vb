@@ -444,7 +444,7 @@ Public Class ExplorerForm
     End Sub
 
     ''' <summary>
-    ''' サイドバーの項目の中クリック。フォルダは新しいウィンドウ、Markdown は新しいビューワで開く（M1-24・M2-50）。TreeView の NodeMouseClick は
+    ''' サイドバーの項目の中クリック。フォルダは新しいタブ（後ろ。M4-20）、Markdown は新しいビューワで開く（M1-24・M2-50）。TreeView の NodeMouseClick は
     ''' 左・右のクリックでしか起きないので、マウスのボタンを離したときに、その位置の項目を見る。
     ''' </summary>
     Private Sub SidebarTree_MouseUp(sender As Object, e As MouseEventArgs) Handles SidebarTree.MouseUp
@@ -453,7 +453,7 @@ Public Class ExplorerForm
         Dim entry As SidebarEntry = If(node Is Nothing, Nothing, SidebarEntryOf(node))
         If entry Is Nothing Then Return
         If entry.IsFolder Then
-            OpenNewWindow(entry.Path, entry.Source)
+            OpenFolderInNewTab(entry.Path, entry.Source)
         ElseIf IsMarkdownName(LocationName(entry.Path)) Then
             OpenInViewer(entry.Path, 0, newWindow:=True)
         End If
@@ -469,15 +469,15 @@ Public Class ExplorerForm
     End Sub
 
     ''' <summary>
-    ''' サイドバーで選んでいる項目を、新しいウィンドウで開く（Ctrl+Enter。中クリックと同じ）。フォルダは新しいエクスプローラウィンドウ、Markdown は新しい
+    ''' サイドバーで選んでいる項目を、新しいタブ・ビューワで開く（Ctrl+Enter。中クリックと同じ）。フォルダは新しいタブ（後ろ。M4-20）、Markdown は新しい
     ''' ビューワで開く（M3-00h）。ほかのファイル・見出しには何もしない。
     ''' </summary>
-    Private Sub OpenSidebarSelectionInNewWindow()
+    Private Sub OpenSidebarSelectionInNewTab()
         If SidebarTree.SelectedNode Is Nothing Then Return
         Dim entry As SidebarEntry = SidebarEntryOf(SidebarTree.SelectedNode)
         If entry Is Nothing Then Return
         If entry.IsFolder Then
-            OpenNewWindow(entry.Path, entry.Source)
+            OpenFolderInNewTab(entry.Path, entry.Source)
         ElseIf IsMarkdownName(LocationName(entry.Path)) Then
             OpenInViewer(entry.Path, 0, newWindow:=True)
         End If
@@ -704,10 +704,10 @@ Public Class ExplorerForm
         If ProcessSearchKey(keyData) Then Return True
         ' アドレスバーの候補の ↑／↓・Tab・Enter・Esc（02 §5.1、M1-97）
         If ProcessAddressCompletionKey(keyData) Then Return True
-        ' サイドバーの Ctrl+Enter: フォルダを新しいウィンドウで、Markdown を新しいビューワで開く（中クリックと同じ。03 §5、M1-98b・M3-00h。一覧の Ctrl+Enter と
+        ' サイドバーの Ctrl+Enter: フォルダを新しいタブ（後ろ。M4-20）で、Markdown を新しいビューワで開く（中クリックと同じ。03 §5、M1-98b・M3-00h。一覧の Ctrl+Enter と
         ' 同じく、フォームで先に受ける）
         If keyData = (Keys.Control Or Keys.Enter) AndAlso msg.HWnd = SidebarTree.Handle Then
-            OpenSidebarSelectionInNewWindow()
+            OpenSidebarSelectionInNewTab()
             Return True
         End If
         ' Backspace は一覧にフォーカスがあるときだけ戻る（検索ボックスなどでは文字を消す。03 §5.1）
@@ -776,26 +776,26 @@ Public Class ExplorerForm
     End Sub
 
     ''' <summary>
-    ''' 一覧の中クリック。フォルダは新しいウィンドウで開き（M1-24）、Markdown は新しいビューワで開く（02 §5.3・§7.3。M2-50）。ほかのファイルには何もしない。
+    ''' 一覧の中クリック。フォルダは新しいタブ（後ろ。M4-20）で開き、Markdown は新しいビューワで開く（02 §5.3・§7.3。M2-50）。ほかのファイルには何もしない。
     ''' </summary>
     Private Sub ItemList_MouseUp(sender As Object, e As MouseEventArgs) Handles ItemList.MouseUp
         If e.Button <> MouseButtons.Middle Then Return
         Dim hit As ListViewHitTestInfo = ItemList.HitTest(e.Location)
         If hit.Item Is Nothing Then Return
-        OpenIndexInNewWindow(hit.Item.Index)
+        OpenIndexElsewhere(hit.Item.Index, newTab:=True)
     End Sub
 
     ''' <summary>
-    ''' 一覧の行 index の項目を、新しいウィンドウで開く（中クリック・右クリックメニューの「新しいウィンドウで開く」。M1-24・M2-50・M3-26）。フォルダは新しい
-    ''' エクスプローラウィンドウ、Markdown は新しいビューワ。ほかのファイルには何もしない。
+    ''' 一覧の行 index の項目を、ほかの場所で開く（中クリック・右クリックメニューの「新しいタブで開く」「新しいウィンドウで開く」。M1-24・M2-50・M3-26・
+    ''' M4-20）。フォルダは newTab なら新しいタブ（後ろ）、そうでなければ新しいエクスプローラウィンドウ。Markdown は新しいビューワ。ほかのファイルには何もしない。
     ''' </summary>
-    Private Sub OpenIndexInNewWindow(index As Integer)
+    Private Sub OpenIndexElsewhere(index As Integer, newTab As Boolean)
         If index < 0 Then Return
         If IsShowingResults Then
             If index >= _resultRows.Count OrElse _resultRows(index).Kind <> Core.Search.SearchRowKind.Item Then Return
             Dim row As Core.Search.SearchResultRow = _resultRows(index)
             If row.IsFolder Then
-                OpenNewWindow(row.FullPath, NavigationSource.SearchResult)
+                If newTab Then OpenFolderInNewTab(row.FullPath, NavigationSource.SearchResult) Else OpenNewWindow(row.FullPath, NavigationSource.SearchResult)
             ElseIf IsMarkdownName(row.Name) Then
                 OpenResultInNewViewer(row)
             End If
@@ -806,7 +806,7 @@ Public Class ExplorerForm
         Dim path As String = IO.Path.Combine(_contents.Path, entry.Name)
         Select Case OpenAction.For(entry, AppServices.Settings.General.MarkdownExtensions)
             Case OpenActionKind.Navigate
-                OpenNewWindow(path, NavigationSource.List)
+                If newTab Then OpenFolderInNewTab(path, NavigationSource.List) Else OpenNewWindow(path, NavigationSource.List)
             Case OpenActionKind.OpenInViewer
                 OpenInViewer(path, entry.Size, newWindow:=True)
         End Select
@@ -1400,10 +1400,10 @@ Public Class ExplorerForm
         Return button
     End Function
 
-    ''' <summary>パンくずの階層の中クリックで、その階層を新しいウィンドウで開く（M1-24）。</summary>
+    ''' <summary>パンくずの階層の中クリックで、その階層を新しいタブ（後ろ）で開く（M1-24・M4-20）。</summary>
     Private Sub BreadcrumbItem_MouseUp(sender As Object, e As MouseEventArgs)
         Dim path As String = TryCast(DirectCast(sender, ToolStripItem).Tag, String)
-        If e.Button = MouseButtons.Middle AndAlso path IsNot Nothing Then OpenNewWindow(path)
+        If e.Button = MouseButtons.Middle AndAlso path IsNot Nothing Then OpenFolderInNewTab(path, NavigationSource.None)
     End Sub
 
     Private Shared Function ItemWidth(item As ToolStripItem) As Integer

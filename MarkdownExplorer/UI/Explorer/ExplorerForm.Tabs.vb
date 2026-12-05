@@ -1,4 +1,5 @@
 ﻿Imports MarkdownExplorer.Core.FileSystem
+Imports MarkdownExplorer.Core.QuickAccess
 Imports MarkdownExplorer.Core.Search
 Imports MarkdownExplorer.Core.Tabs
 
@@ -102,6 +103,32 @@ Partial Public Class ExplorerForm
         Return New TabSearchState("", search.InitialMode, search.LastScope, False, False)
     End Function
 
+    ''' <summary>今のタブから最後に後ろへ開いたタブ（続けて開いたタブを、開いた順に右へ並べる。タブを切り替えたら忘れる）。</summary>
+    Private _lastBackgroundTab As ExplorerTab
+
+    ''' <summary>
+    ''' フォルダを新しいタブに後ろで開く（フォルダの中クリック・Ctrl+Enter・右クリックの「新しいタブで開く」・プレビューのフォルダへのリンクの中クリック。
+    ''' 02 §5.1・§5.3。M4-20）。今のタブはそのまま。同じタブから続けて開いたタブは、前に開いたタブの右に入れる。後ろのタブは読み込まない（出したときに読む）。
+    ''' 利用は開いた元の種類で数える（すぐ数えるものは今、3 秒の決まりのものは、そのタブを出してから。07 §1 #81）。
+    ''' </summary>
+    Private Sub OpenFolderInNewTab(path As String, source As NavigationSource)
+        If String.IsNullOrEmpty(path) OrElse IsRenaming() Then Return
+        Dim tab As New ExplorerTab()
+        tab.History.Visit(New HistoryEntry(path, Nothing))
+        tab.SavedSearch = NewTabSearch()
+        Dim after As ExplorerTab = If(_lastBackgroundTab IsNot Nothing AndAlso _tabs.Contains(_lastBackgroundTab), _lastBackgroundTab, CurrentTab)
+        Dim index As Integer = _tabs.IndexOf(after) + 1
+        _tabs.Insert(index, tab)
+        TabBar.InsertTab(index, New TabStripItem(TabTitles.ForFolder(path), path, tab))
+        _lastBackgroundTab = tab
+        Select Case UsagePolicy.TimingOf(source)
+            Case UsageTiming.Immediately
+                AppServices.RecordUsage(path, True)
+            Case UsageTiming.AfterDwell
+                tab.PendingUsage = source
+        End Select
+    End Sub
+
     ''' <summary>次（forward）・前のタブへ（Ctrl+Tab・Ctrl+PageDown／Ctrl+Shift+Tab・Ctrl+PageUp。端では反対の端へ）。</summary>
     Private Sub SwitchToAdjacentTab(forward As Boolean)
         If _tabs.Count < 2 Then Return
@@ -140,6 +167,10 @@ Partial Public Class ExplorerForm
     Private Sub RemoveTab(tab As ExplorerTab)
         Dim index As Integer = _tabs.IndexOf(tab)
         If index < 0 Then Return
+        ' 続けて後ろに開いた最後のタブを閉じたら、その左のタブ（今のタブより右にあるもの）の右へ、次のタブを入れる
+        If tab Is _lastBackgroundTab Then
+            _lastBackgroundTab = If(index - 1 > _tabs.IndexOf(CurrentTab), _tabs(index - 1), Nothing)
+        End If
         _tabs.RemoveAt(index)
         TabBar.RemoveTabAt(index)
     End Sub
@@ -187,6 +218,7 @@ Partial Public Class ExplorerForm
     ''' <summary>tab を今のタブにして出す（検索の条件を戻し、履歴の今の項目を、戻ると同じ経路で出し直し、最後にフォーカスがあった場所へ戻す）。</summary>
     Private Sub ShowTab(tab As ExplorerTab)
         _currentTab = tab
+        _lastBackgroundTab = Nothing
         TabBar.SelectedIndex = _tabs.IndexOf(tab)
         Dim saved As TabSearchState = If(tab.SavedSearch, NewTabSearch())
         tab.SavedSearch = Nothing
@@ -201,6 +233,11 @@ Partial Public Class ExplorerForm
         LoadFolder(entry.Path, tab.History.Index, entry.FocusedName, restoreView:=entry.SearchView, tabSwitch:=True,
                    loaded:=Sub()
                                If tab IsNot _currentTab Then Return
+                               ' 後ろに開いたときの、3 秒の決まりの利用は、出してから数える（M4-20）
+                               If tab.PendingUsage <> NavigationSource.None Then
+                                   NoteNavigation(entry.Path, tab.PendingUsage)
+                                   tab.PendingUsage = NavigationSource.None
+                               End If
                                If searchAgain Then SearchQueryAgain(query)
                                RestoreFocus(place)
                            End Sub,
@@ -234,6 +271,8 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private Sub ShowUnreachableTab(entry As HistoryEntry, searchAgain As Boolean, query As String, place As TabFocus)
         StopWatching()
+        ' 後ろに開いたときの利用は、読み込めなかった表示では数えない
+        CurrentTab.PendingUsage = NavigationSource.None
         ShowContents(New FolderContents(entry.Path, New List(Of FileEntry)()), keepMessage:=True)
         _tabShown = True
         If entry.SearchView IsNot Nothing Then
@@ -352,6 +391,9 @@ Partial Public Class ExplorerForm
 
         ''' <summary>最後にフォーカスがあった場所。</summary>
         Friend Property LastFocus As TabFocus = TabFocus.List
+
+        ''' <summary>後ろに開いたタブの、出したときに数える利用（開いた元の種類。3 秒の決まりのもの。なければ None。M4-20）。</summary>
+        Friend Property PendingUsage As NavigationSource = NavigationSource.None
 
     End Class
 

@@ -41,7 +41,7 @@
             New ShortcutEntry("Alt+→", "進む"),
             New ShortcutEntry("Alt+↑", "上のフォルダへ"),
             New ShortcutEntry("Enter", "開く"),
-            New ShortcutEntry("Ctrl+Enter", "場所を開く（検索結果・候補）／新しいウィンドウ・新しいビューワで開く（フォルダ表示）"),
+            New ShortcutEntry("Ctrl+Enter", "場所を開く（検索結果・候補）／新しいタブ（フォルダ）・新しいビューワ（Markdown）で開く（フォルダ表示・サイドバー）"),
             New ShortcutEntry("Shift+Enter", "標準エクスプローラで開く"),
             New ShortcutEntry("Alt+Enter", "プロパティ"),
             New ShortcutEntry("F2", "名前の変更"),

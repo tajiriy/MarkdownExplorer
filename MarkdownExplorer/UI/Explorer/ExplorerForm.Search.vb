@@ -921,8 +921,8 @@ Partial Public Class ExplorerForm
                 ' 一覧の Ctrl+Enter: 選んでいる項目の「場所を開く」（M1-89）
                 OpenSelectedResult(location:=True)
             Else
-                ' フォルダ表示の Ctrl+Enter: 選んでいるフォルダを新しいウィンドウで開く（標準エクスプローラと同じ。M1-98）。Markdown は新しいビューワで開く（M3-00h）
-                OpenFocusedItemInNewWindow()
+                ' フォルダ表示の Ctrl+Enter: 選んでいるフォルダを新しいタブ（後ろ）で開く（M1-98・M4-20）。Markdown は新しいビューワで開く（M3-00h）
+                OpenFocusedItemInNewTab()
             End If
             Return True
         End If

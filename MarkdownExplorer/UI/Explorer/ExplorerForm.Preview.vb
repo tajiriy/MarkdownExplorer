@@ -230,7 +230,8 @@ Partial Class ExplorerForm
         Select Case link.Action
             Case LocalLinkAction.OpenFolder
                 If link.NewWindow Then
-                    OpenNewWindow(link.Path, NavigationSource.List)
+                    ' 中クリック・Ctrl+クリック: このウィンドウの新しいタブ（後ろ）に開く（04 §7。M4-20）
+                    OpenFolderInNewTab(link.Path, NavigationSource.List)
                 Else
                     NavigateTo(link.Path, NavigationSource.List)
                 End If
