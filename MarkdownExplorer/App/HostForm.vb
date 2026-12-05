@@ -267,7 +267,8 @@ Public Class HostForm
     Private Shared ReadOnly AssociationCheckDelay As TimeSpan = TimeSpan.FromSeconds(2)
 
     ''' <summary>
-    ''' 関連付けに登録されている exe が、実行中の exe と違えば（zip を別の場所に展開し直したときなど）、登録し直すかを確かめる（02 §9）。「この exe では
+    ''' 関連付けに登録されている exe が、実行中の exe と違えば（zip を別の場所に展開し直したときなど）、または同じでもアイコンが前の版のもの（M4-16）なら、
+    ''' 登録し直すかを確かめる（02 §9）。「この exe では
     ''' 今後確認しない」を選んだら、その exe を設定に覚えてすぐ保存する。レジストリの読み書きは UI スレッドの外で行い、読めなければ記録だけする。
     ''' </summary>
     Private Async Sub CheckAssociationLater()
@@ -285,13 +286,18 @@ Public Class HostForm
                 AppServices.Log.Write(LogLevel.Warning, "関連付けの状態を読めなかったので、exe の違いを確かめない", ex)
                 Return
             End Try
-            If Not FileAssociation.NeedsConfirmation(state, exe, AppServices.Settings.Association.IgnoredExePaths) Then Return
+            Dim reason As AssociationUpdate = FileAssociation.UpdateNeeded(state, exe, AppServices.Settings.Association.IgnoredExePaths)
+            If reason = AssociationUpdate.None Then Return
             Dim owner As Form = LastActive(Of Form)(Function(candidate) True)
             If owner Is Nothing OrElse _closingWindows OrElse IsDisposed Then Return
-            AppServices.Log.Write(LogLevel.Info, "関連付けに別の exe が登録されている: " & state.RegisteredExePath & "（このアプリ: " & exe & "）")
+            If reason = AssociationUpdate.OtherExe Then
+                AppServices.Log.Write(LogLevel.Info, "関連付けに別の exe が登録されている: " & state.RegisteredExePath & "（このアプリ: " & exe & "）")
+            Else
+                AppServices.Log.Write(LogLevel.Info, "関連付けのアイコンが前の版のもの: " & If(state.Icon, "（なし）"))
+            End If
             Dim answer As DialogResult
             Dim dontAsk As Boolean
-            Using dialog As New AssociationMismatchForm() With {.RegisteredExePath = If(state.RegisteredExePath, state.Command), .CurrentExePath = exe}
+            Using dialog As New AssociationMismatchForm() With {.Reason = reason, .RegisteredExePath = If(state.RegisteredExePath, state.Command), .CurrentExePath = exe}
                 answer = dialog.ShowDialog(owner)
                 dontAsk = dialog.DontAskAgain
             End Using
@@ -338,8 +344,9 @@ Public Class HostForm
     ''' <summary>関連付けの読み書きに使うレジストリ（HKCU）。</summary>
     Private Shared Function AssociationRegistry() As IUserRegistry
 #If DEBUG Then
-        ' 動作確認用（Debug ビルドだけ）: 環境変数 MDEXPLORER_DEBUG_ASSOCIATED_EXE があれば、その exe が登録されているものとして、メモリの中だけで読み書きする
-        ' （実際の HKCU を変えずに、確かめの画面を確かめる。M2-61）
+        ' 動作確認用（Debug ビルドだけ）: 環境変数 MDEXPLORER_DEBUG_ASSOCIATED_EXE があれば、その exe が前の版で登録されている（アイコンは exe）ものとして、
+        ' メモリの中だけで読み書きする（実際の HKCU を変えずに、確かめの画面を確かめる。実行中の exe なら前の版のアイコン、ほかの exe なら exe の違い。
+        ' M2-61・M4-16）
         Dim pretended As String = Environment.GetEnvironmentVariable("MDEXPLORER_DEBUG_ASSOCIATED_EXE")
         If Not String.IsNullOrEmpty(pretended) Then Return New DebugAssociationRegistry(pretended)
 #End If
@@ -347,18 +354,21 @@ Public Class HostForm
     End Function
 
 #If DEBUG Then
-    ''' <summary>動作確認用（Debug ビルドだけ）: 開くコマンドだけを持つ、メモリの中の HKCU（書き込みは捨てる）。</summary>
+    ''' <summary>動作確認用（Debug ビルドだけ）: 開くコマンドと前の版のアイコン（exe）だけを持つ、メモリの中の HKCU（書き込みは捨てる）。</summary>
     Private NotInheritable Class DebugAssociationRegistry
         Implements IUserRegistry
 
         Private ReadOnly _command As String
+        Private ReadOnly _icon As String
 
         Public Sub New(exePath As String)
             _command = FileAssociation.CommandFor(exePath)
+            _icon = """" & exePath & """,0"
         End Sub
 
         Public Function GetString(key As String, name As String) As String Implements IUserRegistry.GetString
             If name.Length = 0 AndAlso key.EndsWith("\shell\open\command", StringComparison.OrdinalIgnoreCase) Then Return _command
+            If name.Length = 0 AndAlso key.EndsWith("\DefaultIcon", StringComparison.OrdinalIgnoreCase) Then Return _icon
             Return Nothing
         End Function
 

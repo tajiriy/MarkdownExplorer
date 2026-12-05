@@ -15,11 +15,22 @@
 
     End Class
 
+    ''' <summary>起動のときに、関連付けを登録し直すかを確かめるわけ（02 §9。M2-61・M4-16。<see cref="FileAssociation.UpdateNeeded"/>）。</summary>
+    Public Enum AssociationUpdate
+        ''' <summary>確かめない。</summary>
+        None
+        ''' <summary>別の場所の exe を登録している（zip を別の場所に展開し直したときなど）。</summary>
+        OtherExe
+        ''' <summary>この exe を登録しているが、アイコンが文書のアイコンでない（前の版の登録は exe のアイコン。M4-16）。</summary>
+        OldIcon
+    End Enum
+
     ''' <summary>関連付けの今の状態（<see cref="FileAssociation.GetState"/>。読むだけ）。</summary>
     Public NotInheritable Class AssociationState
 
-        Friend Sub New(command As String, listedExtensions As IReadOnlyList(Of String), defaultExtensions As IReadOnlyList(Of String))
+        Friend Sub New(command As String, icon As String, listedExtensions As IReadOnlyList(Of String), defaultExtensions As IReadOnlyList(Of String))
             Me.Command = command
+            Me.Icon = icon
             RegisteredExePath = FileAssociation.ExePathFromCommand(command)
             Me.ListedExtensions = listedExtensions
             Me.DefaultExtensions = defaultExtensions
@@ -35,6 +46,9 @@
         ''' <summary>登録の開くコマンド（登録していなければ Nothing）。</summary>
         Public ReadOnly Property Command As String
 
+        ''' <summary>登録のアイコン（ProgID の DefaultIcon。なければ Nothing）。</summary>
+        Public ReadOnly Property Icon As String
+
         ''' <summary>登録の開くコマンドの exe（取り出せなければ Nothing）。</summary>
         Public ReadOnly Property RegisteredExePath As String
 
@@ -47,6 +61,11 @@
         ''' <summary>登録の exe が exePath か（大文字小文字は区別しない）。登録していなければ False。</summary>
         Public Function IsRegisteredFor(exePath As String) As Boolean
             Return RegisteredExePath IsNot Nothing AndAlso String.Equals(RegisteredExePath, exePath, StringComparison.OrdinalIgnoreCase)
+        End Function
+
+        ''' <summary>登録のアイコンが、exePath の文書のアイコン（<see cref="FileAssociation.IconValueFor"/>）か（大文字小文字は区別しない）。</summary>
+        Public Function HasIconFor(exePath As String) As Boolean
+            Return Icon IsNot Nothing AndAlso String.Equals(Icon, FileAssociation.IconValueFor(exePath), StringComparison.OrdinalIgnoreCase)
         End Function
 
     End Class
@@ -99,6 +118,16 @@
             Return Nothing
         End Function
 
+        ''' <summary>関連付けた文書のアイコンのファイル（exe のフォルダの <c>Assets\MarkdownDocument.ico</c>。ビルドで出力フォルダにコピーする。M4-15・M4-16）。</summary>
+        Public Shared Function DocumentIconPath(exePath As String) As String
+            Return IO.Path.Combine(IO.Path.GetDirectoryName(exePath), "Assets", "MarkdownDocument.ico")
+        End Function
+
+        ''' <summary>ProgID の DefaultIcon に書く値（文書のアイコン。<c>"&lt;ico&gt;",0</c>）。exePath は <see cref="CheckExePath"/> を通ったもの。</summary>
+        Public Shared Function IconValueFor(exePath As String) As String
+            Return """" & DocumentIconPath(exePath) & """,0"
+        End Function
+
         ''' <summary>開くコマンド（<c>"&lt;exe&gt;" "%1"</c>）。</summary>
         Public Shared Function CommandFor(exePath As String) As String
             Return """" & exePath & """ ""%1"""
@@ -130,7 +159,7 @@
             ' FriendlyAppName は「プログラムから開く」に出るアプリ名（書かないと exe のバージョン情報の説明が使われる）
             Dim writes As New List(Of RegistryWrite) From {
                 New RegistryWrite(ProgIdKey, "", "Markdown 文書"),
-                New RegistryWrite(ProgIdKey & "\DefaultIcon", "", """" & exePath & """,0"),
+                New RegistryWrite(ProgIdKey & "\DefaultIcon", "", IconValueFor(exePath)),
                 New RegistryWrite(ProgIdKey & "\shell\open", "FriendlyAppName", "MarkdownExplorer"),
                 New RegistryWrite(CommandKey, "", CommandFor(exePath))
             }
@@ -193,6 +222,7 @@
         Public Shared Function GetState(registry As IUserRegistry) As AssociationState
             If registry Is Nothing Then Throw New ArgumentNullException(NameOf(registry))
             Dim command As String = registry.GetString(CommandKey, "")
+            Dim icon As String = registry.GetString(ProgIdKey & "\DefaultIcon", "")
             Dim listed As New List(Of String)()
             Dim defaults As New List(Of String)()
             For Each extension As String In Extensions
@@ -201,17 +231,26 @@
                 Dim choice As String = registry.GetString("Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\" & extension & "\UserChoice", "ProgId")
                 If String.Equals(choice, ProgId, StringComparison.OrdinalIgnoreCase) Then defaults.Add(extension)
             Next
-            Return New AssociationState(command, listed.AsReadOnly(), defaults.AsReadOnly())
+            Return New AssociationState(command, icon, listed.AsReadOnly(), defaults.AsReadOnly())
         End Function
 
         ''' <summary>
-        ''' 起動のときに、登録を更新するかを確かめるか（02 §9。M2-61）。登録していて、その exe が実行中の exe（exePath）と違い、この exe を登録でき、
-        ''' 「この exe では今後確認しない」を選んでいない（ignoredExePaths。大文字小文字は区別しない）とき。
+        ''' 起動のときに、登録し直すかを確かめるわけ（02 §9。M2-61・M4-16）。登録していて、この exe（exePath。実行中の exe）を登録でき、「この exe では
+        ''' 今後確認しない」を選んでいない（ignoredExePaths。大文字小文字は区別しない）とき、登録の exe が違えば <see cref="AssociationUpdate.OtherExe"/>、
+        ''' 同じでもアイコンが文書のアイコンでなければ（前の版の登録） <see cref="AssociationUpdate.OldIcon"/>。
         ''' </summary>
+        Public Shared Function UpdateNeeded(state As AssociationState, exePath As String, ignoredExePaths As IEnumerable(Of String)) As AssociationUpdate
+            If state Is Nothing OrElse Not state.IsRegistered Then Return AssociationUpdate.None
+            If CheckExePath(exePath) IsNot Nothing Then Return AssociationUpdate.None
+            If ignoredExePaths IsNot Nothing AndAlso ignoredExePaths.Contains(exePath, StringComparer.OrdinalIgnoreCase) Then Return AssociationUpdate.None
+            If Not state.IsRegisteredFor(exePath) Then Return AssociationUpdate.OtherExe
+            If Not state.HasIconFor(exePath) Then Return AssociationUpdate.OldIcon
+            Return AssociationUpdate.None
+        End Function
+
+        ''' <summary>起動のときに、登録し直すかを確かめるか（<see cref="UpdateNeeded"/> がわけを返すか）。</summary>
         Public Shared Function NeedsConfirmation(state As AssociationState, exePath As String, ignoredExePaths As IEnumerable(Of String)) As Boolean
-            If state Is Nothing OrElse Not state.IsRegistered OrElse state.IsRegisteredFor(exePath) Then Return False
-            If CheckExePath(exePath) IsNot Nothing Then Return False
-            Return ignoredExePaths Is Nothing OrElse Not ignoredExePaths.Contains(exePath, StringComparer.OrdinalIgnoreCase)
+            Return UpdateNeeded(state, exePath, ignoredExePaths) <> AssociationUpdate.None
         End Function
 
         ''' <summary>
@@ -224,6 +263,9 @@
             If Not state.IsRegisteredFor(exePath) Then
                 Return "別の場所の MarkdownExplorer を登録しています: " & If(state.RegisteredExePath, state.Command) & vbCrLf &
                        "「登録する」で、このアプリに登録し直せます。"
+            End If
+            If Not state.HasIconFor(exePath) Then
+                Return "登録しています。関連付けのアイコンが前の版のものです（「登録する」で、文書のアイコンに登録し直せます）。"
             End If
             If state.DefaultExtensions.Count = 0 Then Return "登録しています。既定のアプリにはなっていません（Windows の「既定のアプリ」の設定で選んでください）。"
             If state.DefaultExtensions.Count = Extensions.Count Then Return "登録しています。" & String.Join("・", Extensions) & " の既定のアプリになっています。"
