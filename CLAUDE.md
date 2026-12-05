@@ -90,7 +90,7 @@ MarkdownExplorer は、快適なファイルエクスプローラと Markdown �
 | `spikes/` | 技術検証のコード（M0 で作る）。本体のソリューションに含めず、`build.ps1` の対象外 |
 | `build.ps1` | ビルドと単体テスト |
 | `release.ps1` | GitHub リリースの作成 |
-| `tools/icon/` | アプリのアイコン（`MarkdownExplorer/AppIcon.ico`）を描くスクリプト（M4。ソリューションの外） |
+| `tools/icon/` | アプリのアイコン（`MarkdownExplorer/AppIcon.ico`）と文書のアイコン（`MarkdownExplorer/Assets/MarkdownDocument.ico`）を描くスクリプト（`make-icon.ps1`。M4。ソリューションの外） |
 
 構成の決まり（04 §3）:
 

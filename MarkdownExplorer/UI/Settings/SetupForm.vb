@@ -23,6 +23,8 @@ Public Class SetupForm
         InitializeComponent()
         ' 画面のフォント（02 §10、M4-12。配置が固定の画面なので、配置もフォントの比で広げる）
         UiFonts.Apply(Me, scaleLayout:=True)
+        ' アプリのアイコン（03 §4、M4-15）
+        Icon = AppIcons.Application
         For Each column As ColumnHeader In CandidateList.Columns
             _logicalColumnWidths(column) = column.Width
         Next

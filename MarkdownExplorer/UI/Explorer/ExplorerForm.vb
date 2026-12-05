@@ -118,6 +118,8 @@ Public Class ExplorerForm
     Private Sub ExplorerForm_Load(sender As Object, e As EventArgs) Handles MyBase.Load
         ' 画面のフォント（02 §10、M4-12）
         UiFonts.Apply(Me)
+        ' アプリのアイコン（03 §4、M4-15）
+        Icon = AppIcons.Application
         ' 検索の範囲は、最後に選んだ範囲から始める（02 §3.3、M4-03）
         SetScopeWithoutRemembering(AppServices.Settings.Search.LastScope)
         ShellIcons.AttachSmallImageList(ItemList)

@@ -84,7 +84,7 @@ MarkdownExplorer.slnx
 │   ├─ UI/Settings/             設定ウィンドウ（全般・索引・検索・クイックアクセス・プレビュー・ビューワ・外部アプリ・関連付け・ショートカットの 9 ページ。各ページは `ISettingsPage`）、初回セットアップ、関連付けの確かめ
 │   ├─ UI/Controls/             共通コントロール（仮想リスト、アドレスバー等）、WebView2 の守り（`WebViewGuard`）・ページとのやり取り（`MarkdownPage`）・ローカルファイルの配信（`LocalFileServer`）、プレビューとビューワで共有する部品（WebView2 の用意と案内〔`DocumentWebView`・`WebViewGuide`〕、リンクの振り分け〔`DocumentLinkRouter`〕、自動リロードの監視〔`DocumentReloadWatcher`〕。M3-00f）
 │   ├─ Platform/                P/Invoke・COM interop（シェル、プレビューハンドラ、ファイル列挙）、HKCU の読み書き（`UserRegistry`）
-│   ├─ AppIcon.ico              アプリのアイコン（exe とウィンドウ。M4。`tools/icon/` で作る）
+│   ├─ AppIcon.ico              アプリのアイコン（exe の ApplicationIcon と、埋め込みのリソースから各ウィンドウの Icon へ〔`UI/Controls/AppIcons`〕。M4。`tools/icon/` で作る）
 │   ├─ Assets/MarkdownDocument.ico  関連付けた .md のアイコン（出力フォルダにコピーする。M4）
 │   └─ Assets/web/              template.html、CSS（github-markdown-css、読みやすさ重視の `css/readable.css`。M4）、highlight.js、Mermaid、KaTeX
 ├─ MarkdownExplorer.Core/       VB / netstandard2.0     UI に依存しないロジック
@@ -102,7 +102,7 @@ MarkdownExplorer.slnx
 │   ├─ Settings/                設定モデル、読み書き
 │   └─ Storage/                 保存データの置き場所（§11。テストでは一時フォルダに向ける）
 ├─ MarkdownExplorer.Tests/      VB / net48              Core の単体テスト・性能テスト
-└─ tools/icon/                  アプリと文書のアイコンを描くスクリプト（System.Drawing。ソリューションの外。M4）
+└─ tools/icon/                  アプリと文書のアイコンを描くスクリプト（`make-icon.ps1` が `IconGen.cs` を Add-Type して ICO を書く。System.Drawing。ソリューションの外。M4）
 ```
 
 - Core を .NET Standard 2.0 の別プロジェクトに分けることで、単体テストがしやすくなり、将来 .NET 10 へ移行する場合も UI 層以外はそのまま使える。
