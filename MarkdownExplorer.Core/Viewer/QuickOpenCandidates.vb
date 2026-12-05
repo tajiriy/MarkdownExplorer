@@ -26,7 +26,7 @@ Namespace Viewer
 
         ''' <summary>
         ''' 利用の記録から選ぶ（よく使うファイル → 最近使ったファイル。Markdown だけ）。orders を渡すと、起動している間の並びを保つ（02 §4.3、M4-07。
-        ''' Markdown に絞ってから並べる）。
+        ''' Markdown に絞ってから並べる。一覧は maxCount 件で切るので、並びを保つ件数も maxCount までにし、今の上位に入っていない古い項目から外す。M4-24）。
         ''' </summary>
         Public Shared Function SelectFrom(usage As UsageStore, recent As RecentStore, markdownExtensions As IEnumerable(Of String), maxCount As Integer,
                                           Optional orders As QuickAccessOrders = Nothing) As List(Of CandidatePath)
@@ -42,8 +42,10 @@ Namespace Viewer
                 frequentPaths = frequent.Select(Function(entry) entry.Path)
                 recentPaths = latest.Select(Function(entry) entry.Path)
             Else
-                frequentPaths = orders.Frequent.Arrange(FrequentList, frequent.Take(maxCount), frequent, Function(entry) entry.PathKey, maxCount).Select(Function(entry) entry.Path)
-                recentPaths = orders.Recent.Arrange(RecentList, latest.Take(maxCount), latest, Function(entry) AppDatabase.PathKey(entry.Path), maxCount).Select(Function(entry) entry.Path)
+                frequentPaths = orders.Frequent.Arrange(FrequentList, frequent.Take(maxCount), frequent, Function(entry) entry.PathKey, maxCount, limit:=maxCount).
+                    Select(Function(entry) entry.Path)
+                recentPaths = orders.Recent.Arrange(RecentList, latest.Take(maxCount), latest, Function(entry) AppDatabase.PathKey(entry.Path), maxCount, limit:=maxCount).
+                    Select(Function(entry) entry.Path)
             End If
             Return [Select](frequentPaths, recentPaths, extensions, maxCount)
         End Function

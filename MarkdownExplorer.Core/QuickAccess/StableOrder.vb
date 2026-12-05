@@ -28,9 +28,12 @@
 
         ''' <summary>
         ''' 一覧 list に出す項目を並べる。top は今の規則での上位（今の順。件数は設定の count 件まで）、eligible は今出せる項目すべて（top を含まなくてよい。
-        ''' 前に出した項目が、まだ出せるかを見るのに使う）、keyOf は項目のキー（同じ場所なら同じ値）。
+        ''' 前に出した項目が、まだ出せるかを見るのに使う）、keyOf は項目のキー（同じ場所なら同じ値）。limit は残す件数の上限（省くと count の 2 倍。
+        ''' 一覧が決まった件数で切られるクイックオープンでは count にして、新しく上位に入った項目が切られないようにする。M4-24）。上限を超えたら、今の上位に
+        ''' 入っていない項目から外す。
         ''' </summary>
-        Public Function Arrange(Of T)(list As String, top As IEnumerable(Of T), eligible As IEnumerable(Of T), keyOf As Func(Of T, String), count As Integer) As List(Of T)
+        Public Function Arrange(Of T)(list As String, top As IEnumerable(Of T), eligible As IEnumerable(Of T), keyOf As Func(Of T, String), count As Integer,
+                                      Optional limit As Integer = -1) As List(Of T)
             If list Is Nothing Then Throw New ArgumentNullException(NameOf(list))
             If top Is Nothing Then Throw New ArgumentNullException(NameOf(top))
             If keyOf Is Nothing Then Throw New ArgumentNullException(NameOf(keyOf))
@@ -71,10 +74,10 @@
                 Next
                 keys.Sort(Function(a, b) _numbers(a).CompareTo(_numbers(b)))
                 ' 件数の上限: 今の上位に入っていない項目を、番号の小さい順に外す
-                Dim limit As Integer = If(count > Integer.MaxValue \ 2, Integer.MaxValue, count * 2)
-                If keys.Count > limit Then
+                Dim keep As Integer = If(limit >= 0, limit, If(count > Integer.MaxValue \ 2, Integer.MaxValue, count * 2))
+                If keys.Count > keep Then
                     Dim inTop As New HashSet(Of String)(topKeys, StringComparer.Ordinal)
-                    Dim surplus As Integer = keys.Count - limit
+                    Dim surplus As Integer = keys.Count - keep
                     Dim dropped As New HashSet(Of String)(keys.Where(Function(key) Not inTop.Contains(key)).Take(surplus), StringComparer.Ordinal)
                     keys = keys.Where(Function(key) Not dropped.Contains(key)).ToList()
                 End If

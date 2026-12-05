@@ -205,4 +205,22 @@ Public Class QuickAccessCandidatesTests
         Assert.ThrowsExactly(Of ArgumentOutOfRangeException)(Function() QuickAccessCandidates.SelectRecent(_recent, -1, orders))
     End Sub
 
+    ''' <summary>クイックオープンは件数で切るので、起動中に新しく上位に入った Markdown も、件数の中に出る（今の上位にない古いものから外す。M4-24）。</summary>
+    <TestMethod>
+    Public Sub QuickOpenShowsNewTopItemsBeyondLimit()
+        Dim orders As New QuickAccessOrders()
+        For i As Integer = 1 To 6
+            Use("D:\m" & i & ".md", 10 + i, isFolder:=False)
+        Next
+        Dim extensions As String() = {".md"}
+        Dim first As List(Of CandidatePath) = Core.Viewer.QuickOpenCandidates.SelectFrom(_usage, _recent, extensions, 4, orders)
+        Assert.AreEqual("m6.md,m5.md,m4.md,m3.md", Paths(first, Function(candidate) candidate.Path))
+        ' 新しい文書が、いちばん多く使われた
+        Use("D:\new.md", 50, isFolder:=False)
+        Dim second As List(Of CandidatePath) = Core.Viewer.QuickOpenCandidates.SelectFrom(_usage, _recent, extensions, 4, orders)
+        Assert.AreEqual(4, second.Count)
+        Assert.IsTrue(second.Any(Function(candidate) candidate.Path.EndsWith("new.md", StringComparison.Ordinal)), "新しく上位に入った文書が出る")
+        Assert.AreEqual("new.md", IO.Path.GetFileName(second.Last().Path), "末尾に足す")
+    End Sub
+
 End Class

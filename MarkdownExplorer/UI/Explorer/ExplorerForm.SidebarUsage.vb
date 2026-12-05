@@ -388,6 +388,8 @@ Partial Public Class ExplorerForm
         End If
         Try
             Await Task.Run(Sub() recent.Clear())
+            ' 起動中の並び（04 §11・07 §1 #256）も捨てる（設定の画面の消去と同じ。M4-24）
+            AppServices.QuickAccessOrders.Reset()
             If Not IsDisposed Then MessageLabel.Text = "最近使った履歴を消去しました"
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Warning, "最近使った履歴を消去できなかった", ex)

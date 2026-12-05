@@ -98,4 +98,13 @@ Public Class StableOrderTests
         Assert.AreEqual("C,A,B", Arrange(order, "sidebar", "C,A,B"))
     End Sub
 
+    ''' <summary>残す件数の上限を渡すと、その件数で切る（今の上位は残す。M4-24）。</summary>
+    <TestMethod>
+    Public Sub LimitsToGivenCount()
+        Dim order As New StableOrder()
+        Assert.AreEqual("a,b,c", String.Join(",", order.Arrange("list", {"a", "b", "c"}, Nothing, Function(item) item, 3, limit:=3)))
+        Assert.AreEqual("b,c,d", String.Join(",", order.Arrange("list", {"d", "b", "c"}, {"a", "b", "c", "d"}, Function(item) item, 3, limit:=3)), "今の上位にない a から外す")
+        Assert.AreEqual("a,b,c,d", String.Join(",", New StableOrder().Arrange("list", {"a", "b", "c", "d"}, Nothing, Function(item) item, 3, limit:=3)), "今の上位は外さない")
+    End Sub
+
 End Class
