@@ -36,6 +36,7 @@ Partial Class ExplorerForm
         Me.DuplicateTabMenuItem = New System.Windows.Forms.ToolStripMenuItem()
         Me.CommandToolStrip = New System.Windows.Forms.ToolStrip()
         Me.RefreshButton = New System.Windows.Forms.ToolStripButton()
+        Me.PreviewButton = New System.Windows.Forms.ToolStripButton()
         Me.SettingsButton = New System.Windows.Forms.ToolStripButton()
         Me.NavigationToolStrip = New System.Windows.Forms.ToolStrip()
         Me.BackButton = New System.Windows.Forms.ToolStripButton()
@@ -183,10 +184,10 @@ Partial Class ExplorerForm
         Me.CommandToolStrip.Dock = System.Windows.Forms.DockStyle.Right
         Me.CommandToolStrip.GripStyle = System.Windows.Forms.ToolStripGripStyle.Hidden
         Me.CommandToolStrip.LayoutStyle = System.Windows.Forms.ToolStripLayoutStyle.HorizontalStackWithOverflow
-        Me.CommandToolStrip.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.RefreshButton, Me.SettingsButton})
-        Me.CommandToolStrip.Location = New System.Drawing.Point(1124, 2)
+        Me.CommandToolStrip.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.RefreshButton, Me.PreviewButton, Me.SettingsButton})
+        Me.CommandToolStrip.Location = New System.Drawing.Point(1101, 2)
         Me.CommandToolStrip.Name = "CommandToolStrip"
-        Me.CommandToolStrip.Size = New System.Drawing.Size(58, 28)
+        Me.CommandToolStrip.Size = New System.Drawing.Size(81, 28)
         Me.CommandToolStrip.TabIndex = 2
         '
         'RefreshButton
@@ -197,6 +198,17 @@ Partial Class ExplorerForm
         Me.RefreshButton.Size = New System.Drawing.Size(23, 25)
         Me.RefreshButton.Text = "⟳"
         Me.RefreshButton.ToolTipText = "再読み込み（F5）"
+        '
+        'PreviewButton
+        '
+        Me.PreviewButton.AccessibleName = "プレビューペイン"
+        Me.PreviewButton.Checked = True
+        Me.PreviewButton.CheckState = System.Windows.Forms.CheckState.Checked
+        Me.PreviewButton.DisplayStyle = System.Windows.Forms.ToolStripItemDisplayStyle.Text
+        Me.PreviewButton.Name = "PreviewButton"
+        Me.PreviewButton.Size = New System.Drawing.Size(23, 25)
+        Me.PreviewButton.Text = "◨"
+        Me.PreviewButton.ToolTipText = "プレビューペイン（Alt+P）"
         '
         'SettingsButton
         '
@@ -374,6 +386,7 @@ Partial Class ExplorerForm
         Me.MainSplit.Size = New System.Drawing.Size(1184, 653)
         Me.MainSplit.SplitterDistance = 220
         Me.MainSplit.TabIndex = 2
+        Me.MainSplit.TabStop = False
         '
         'SidebarTree
         '
@@ -411,6 +424,7 @@ Partial Class ExplorerForm
         Me.ContentSplit.Size = New System.Drawing.Size(960, 653)
         Me.ContentSplit.SplitterDistance = 600
         Me.ContentSplit.TabIndex = 0
+        Me.ContentSplit.TabStop = False
         '
         'ItemList
         '
@@ -677,7 +691,7 @@ Partial Class ExplorerForm
         Me.UnpinMenuItem.Name = "UnpinMenuItem"
         Me.UnpinMenuItem.ShortcutKeyDisplayString = "Delete"
         Me.UnpinMenuItem.Size = New System.Drawing.Size(200, 22)
-        Me.UnpinMenuItem.Text = "ピン留めを外す"
+        Me.UnpinMenuItem.Text = "クイックアクセスからピン留めを外す"
         '
         'FrequentAllMenuItem
         '
@@ -733,7 +747,7 @@ Partial Class ExplorerForm
         Me.PinEntryMenuItem.Name = "PinEntryMenuItem"
         Me.PinEntryMenuItem.ShortcutKeyDisplayString = "Ctrl+Shift+P"
         Me.PinEntryMenuItem.Size = New System.Drawing.Size(220, 22)
-        Me.PinEntryMenuItem.Text = "ピン留めする"
+        Me.PinEntryMenuItem.Text = "クイックアクセスにピン留めする"
         '
         'PinTransferMenuSeparator
         '
@@ -936,4 +950,5 @@ Partial Class ExplorerForm
     Friend WithEvents ExportPinsMenuItem As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents ImportPinsMenuItem As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents PreviewReloadTimer As System.Windows.Forms.Timer
+    Friend WithEvents PreviewButton As System.Windows.Forms.ToolStripButton
 End Class

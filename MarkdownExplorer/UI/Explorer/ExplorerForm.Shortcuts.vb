@@ -12,7 +12,7 @@ Partial Public Class ExplorerForm
     ''' 処理は返したものを呼んで行う（プレビューの WebView2 からは、後に回して呼ぶ。04 §7）。
     ''' Ctrl+F／Ctrl+E／F3: 検索ボックスへ（文字を全選択）。Ctrl+1〜4: 検索モード。Ctrl+Shift+F: 検索範囲の切替。Alt+D／Ctrl+L／F4: アドレスバーを編集。
     ''' Ctrl+W: タブを閉じる（最後のタブならウィンドウを閉じる）。Ctrl+T: 新しいタブ。Ctrl+Tab／Ctrl+PageDown・Ctrl+Shift+Tab／Ctrl+PageUp: 次・前のタブ（M4-19）。Ctrl+A: 一覧ですべて選ぶ（一覧にフォーカスがあるときだけ。テキスト入力・プレビューでは、その場の動作）。Ctrl+,: 設定（M1-99）。
-    ''' Alt+←／→／↑: 戻る・進む・上へ。Ctrl+H: 隠しの表示の切替。Ctrl+Shift+P: ピン留め・解除。Ctrl+N: 新しいウィンドウ。F5: 読み直す。
+    ''' Alt+←／→／↑: 戻る・進む・上へ。Ctrl+H: 隠しの表示の切替。Ctrl+Shift+P: クイックアクセスにピン留め・外す。Ctrl+N: 新しいウィンドウ。F5: 読み直す。
     ''' Alt+P: プレビューペインの表示の切替（M2-29a）。Ctrl+Shift+N: 新しいフォルダ（M3-17）。Ctrl+Shift+C: パスのコピー（M3-19）。Ctrl+Shift+T: ターミナルで開く（M3-21）。
     ''' </summary>
     Private Function WindowKeyAction(keyData As Keys) As MethodInvoker
@@ -109,6 +109,11 @@ Partial Public Class ExplorerForm
 
     Private Sub SettingsButton_Click(sender As Object, e As EventArgs) Handles SettingsButton.Click
         OpenSettings()
+    End Sub
+
+    ''' <summary>ツールバーの再読み込み（F5 と同じ。03 §1.1。M1-09 から処理がなく、押しても何も起きなかった。M4 の 2 回目の区切りのレビューの指摘）。</summary>
+    Private Sub RefreshButton_Click(sender As Object, e As EventArgs) Handles RefreshButton.Click
+        Reload()
     End Sub
 
     ''' <summary>検索ボックスへ移り、文字を全選択する（標準エクスプローラと同じ。続けて打つと置き換わる）。</summary>

@@ -11,7 +11,7 @@ Imports MarkdownExplorer.Platform
 ' 場所の有無（リンク切れ・未接続）は、UI スレッドの外で属性だけを読んで確かめる。XML コメントは ExplorerForm.vb の側にだけ書く（部分クラスでは 1 つだけ）。
 Partial Public Class ExplorerForm
 
-    ''' <summary>サイドバーの「ピン留め」の節。</summary>
+    ''' <summary>サイドバーの「クイックアクセス」の節（ピン留めした場所。M4-31 までは「ピン留め」）。</summary>
     Private _pinsNode As TreeNode
 
     ''' <summary>変わったら読み直すために見ているピンの置き場所（ウィンドウを閉じたら外す）。</summary>
@@ -78,9 +78,9 @@ Partial Public Class ExplorerForm
 
     End Class
 
-    ''' <summary>サイドバーに「ピン留め」の節を足し、app.db を開き終えたらピンを出す（M1-92）。</summary>
+    ''' <summary>サイドバーに「クイックアクセス」の節（ピン）を足し、app.db を開き終えたらピンを出す（M1-92）。</summary>
     Private Async Sub StartPins()
-        _pinsNode = New TreeNode("ピン留め") With {.ImageIndex = 0, .SelectedImageIndex = 0}
+        _pinsNode = New TreeNode("クイックアクセス") With {.ImageIndex = 0, .SelectedImageIndex = 0}
         SidebarTree.Nodes.Insert(0, _pinsNode)
         ' よく使う・最近使った（M1-96・M1-96a）はピン留めの下
         AddUsageSections()
@@ -366,15 +366,39 @@ Partial Public Class ExplorerForm
     End Sub
 
     ''' <summary>
-    ''' サイドバーのピンなどを開く（02 §4.2）。フォルダならそこへ移り、ファイルなら関連付けで開く。どちらも利用として数える（ピンなどから移ったフォルダは
-    ''' すぐ。02 §4.3、M1-91）。
+    ''' サイドバーの項目への操作（クリック・Enter・ダブルクリック・中クリック・Ctrl+Enter）を行う。何をするかは Core の <see cref="SidebarActions"/>
+    ''' で決める（02 §4.1。07 §1 #265。M4-30）。フォルダへ移ったときは、節の種類で利用として数える（ピンなどから移ったフォルダはすぐ。02 §4.3、M1-91）。
+    ''' ファイルはクリックでは開かずに場所を出し（利用に数えない）、ダブルクリックで開く（開いたら数える）。
     ''' </summary>
-    Private Sub OpenSidebarEntry(entry As SidebarEntry)
-        If entry.IsFolder Then
-            NavigateTo(entry.Path, entry.Source)
-        Else
-            OpenItem(entry.Path, New FileEntry(LocationName(entry.Path), IO.FileAttributes.Normal, 0, DateTime.MinValue))
-        End If
+    Private Sub PerformSidebarAction(entry As SidebarEntry, gesture As SidebarGesture)
+        Select Case SidebarActions.ActionFor(entry.IsFolder, IsMarkdownName(LocationName(entry.Path)), gesture)
+            Case SidebarAction.Navigate
+                NavigateTo(entry.Path, entry.Source)
+            Case SidebarAction.Reveal
+                RevealSidebarFile(entry.Path)
+            Case SidebarAction.Open
+                OpenItem(entry.Path, New FileEntry(LocationName(entry.Path), IO.FileAttributes.Normal, 0, DateTime.MinValue))
+            Case SidebarAction.OpenInNewTab
+                OpenFolderInNewTab(entry.Path, entry.Source)
+            Case SidebarAction.OpenInNewViewer
+                OpenInViewer(entry.Path, 0, newWindow:=True)
+        End Select
+    End Sub
+
+    ''' <summary>
+    ''' サイドバーのファイルの、ファイルのあるフォルダを一覧に出して、そのファイルを選ぶ（開かない。利用に数えない。02 §4.1。M4-30）。親フォルダを開けなければ、
+    ''' フォルダへ移れなかったときと同じ知らせ（LoadFolder）。親は出せたがファイルが一覧にない（消えた・隠しファイルを表示していない）ときは、何も選ばずに
+    ''' 知らせる（索引からは消さない）。
+    ''' </summary>
+    Private Sub RevealSidebarFile(path As String)
+        Dim parent As String = FolderPath.GetParent(path)
+        If parent Is Nothing Then Return
+        Dim name As String = FolderPath.GetName(path)
+        LoadFolder(parent, -1, name,
+                   loaded:=Sub()
+                               If _contents.Entries.Any(Function(item) item IsNot Nothing AndAlso String.Equals(item.Name, name, StringComparison.OrdinalIgnoreCase)) Then Return
+                               MessageLabel.Text = "一覧にありません（消えたか、隠しファイルです）: " & path
+                           End Sub)
     End Sub
 
     ''' <summary>
@@ -433,7 +457,7 @@ Partial Public Class ExplorerForm
     Private Function ConfirmUnpinAliased(aliases As IEnumerable(Of String)) As Boolean
         Dim names As String = String.Join("、", aliases.Select(Function(name) "「" & name & "」"))
         Return MessageBox.Show(Me, "別名のあるピンのピン留めを外しますか？" & vbCrLf & "別名（" & names & "）も消えます（もう一度ピン留めしても戻りません）。",
-                               "ピン留めを外す", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) = DialogResult.Yes
+                               "クイックアクセスからピン留めを外す", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) = DialogResult.Yes
     End Function
 
     ''' <summary>一覧で選んでいる項目（パス、フォルダか）。何も選んでいなければ、フォルダ表示では表示中のフォルダ。</summary>

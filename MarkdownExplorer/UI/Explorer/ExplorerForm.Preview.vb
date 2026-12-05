@@ -77,8 +77,13 @@ Partial Class ExplorerForm
     ''' <summary>プレビューペインを隠している（Alt+P。02 §6.1。M2-29a）。隠している間は読み込まず、監視もしない。</summary>
     Private _previewHidden As Boolean
 
+    ''' <summary>ツールバーのプレビューペインのボタン（Alt+P と同じ。02 §6.1、03 §1.1。M4-32）。</summary>
+    Private Sub PreviewButton_Click(sender As Object, e As EventArgs) Handles PreviewButton.Click
+        TogglePreviewPane()
+    End Sub
+
     ''' <summary>
-    ''' プレビューペインの表示を切り替える（Alt+P。02 §6.1、03 §5.1。M2-29a）。新しく開くウィンドウもこれに合わせるよう、設定にもすぐ書く（保存は終了時。
+    ''' プレビューペインの表示を切り替える（Alt+P・ツールバーのボタン。02 §6.1、03 §5.1。M2-29a・M4-32）。新しく開くウィンドウもこれに合わせるよう、設定にもすぐ書く（保存は終了時。
     ''' 閉じたときは、そのウィンドウの状態を書く）。
     ''' </summary>
     Private Sub TogglePreviewPane()
@@ -93,6 +98,8 @@ Partial Class ExplorerForm
     Private Sub SetPreviewHidden(hidden As Boolean)
         If hidden = _previewHidden Then Return
         _previewHidden = hidden
+        ' ツールバーのボタンは、表示している間は押した状態（Alt+P・起動時に隠して始めたときも合わせる。M4-32）
+        PreviewButton.Checked = Not hidden
         If hidden Then
             Dim hadFocus As Boolean = ContentSplit.Panel2.ContainsFocus
             _previewScheduler.Cancel()
