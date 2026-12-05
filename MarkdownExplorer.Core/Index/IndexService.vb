@@ -1310,6 +1310,18 @@ Namespace Index
             Return IndexScope.CoverageOf(index, layout, rules, usable, normalized)
         End Function
 
+        ''' <summary>
+        ''' ルート（並びと除外ルール）を決めたか。.md から起動して読み込むだけの間（04 §10）は False で、そのときの <see cref="GetScopeCoverage"/> は
+        ''' いつも NotIndexed になる（対象外かは分からない。M4-23）。
+        ''' </summary>
+        Public ReadOnly Property IsRootLayoutReady As Boolean
+            Get
+                SyncLock _gate
+                    Return _layout IsNot Nothing AndAlso _rules IsNot Nothing
+                End SyncLock
+            End Get
+        End Property
+
         ''' <summary>前に保存した後に、索引が変わったか（読み込んだスナップショットのままなら False）。</summary>
         Public ReadOnly Property HasUnsavedChanges As Boolean
             Get

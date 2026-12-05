@@ -166,15 +166,16 @@ Public Class QuickOpenForm
                                    Function(index As NameIndex, result As NameSearchResult)
                                        Dim items As List(Of SearchResultRow) = SearchResultRows.Create(index, result, query, options.QuickAccess, unavailableRoots:=unavailableRoots).
                                            Where(Function(row) row.Kind = SearchRowKind.Item AndAlso Not row.IsFolder).Take(MaxResults).ToList()
-                                       ' 先頭の ./ のとき、文書のフォルダが索引のどこまでにあるか（対象外なら、見つからないのではなく探せないと知らせる。M4-23）
-                                       Dim coverage As ScopeCoverage = If(childrenOnly, service.GetScopeCoverage(index, DocumentFolder), ScopeCoverage.Indexed)
+                                       ' 先頭の ./ のとき、文書のフォルダが索引のどこまでにあるか（対象外なら、見つからないのではなく探せないと知らせる。M4-23）。
+                                       ' .md から起動して、まだルートを決めていない間は判定できないので、知らせない
+                                       Dim coverage As ScopeCoverage = If(childrenOnly AndAlso service.IsRootLayoutReady, service.GetScopeCoverage(index, DocumentFolder), ScopeCoverage.Indexed)
                                        Return Tuple.Create(items, result.TotalCount, coverage)
                                    End Function)
             Dim found As Tuple(Of List(Of SearchResultRow), Integer, ScopeCoverage) = Await started
             If IsDisposed OrElse version <> _version OrElse Not runner.IsCurrent(started) Then Return
             Dim rows As List(Of SearchResultRow) = found.Item1
             Dim status As String
-            If found.Item3 = ScopeCoverage.NotIndexed Then
+            If rows.Count = 0 AndAlso found.Item3 = ScopeCoverage.NotIndexed Then
                 status = "この文書のフォルダは索引の対象外です（「./」は索引の中のフォルダを探します）"
             ElseIf rows.Count = 0 AndAlso found.Item3 = ScopeCoverage.Partial Then
                 status = "見つかりません（この文書のフォルダは、一部だけが索引の対象です）"
@@ -185,6 +186,7 @@ Public Class QuickOpenForm
             Else
                 status = rows.Count & " 件"
             End If
+            If rows.Count > 0 AndAlso found.Item3 = ScopeCoverage.Partial Then status &= "（この文書のフォルダは、一部だけが索引の対象です）"
             ShowRows(rows, status)
         Catch ex As OperationCanceledException
             ' 次の入力で取り消した
