@@ -3,6 +3,7 @@ Imports MarkdownExplorer.Core.Documents
 Imports MarkdownExplorer.Core.Logging
 Imports MarkdownExplorer.Core.Preview
 Imports MarkdownExplorer.Core.Search
+Imports MarkdownExplorer.Core.Settings
 Imports Microsoft.Web.WebView2.Core
 
 ''' <summary>
@@ -19,6 +20,9 @@ Friend NotInheritable Class MarkdownPage
 
     ''' <summary>最後に送った内容（ページの準備ができたときに送り直す）。</summary>
     Private _current As String
+
+    ''' <summary>本文のスタイル（ページの準備ができたときに、独自 CSS・本文より先に送り直す。M4-14）。</summary>
+    Private _look As String
 
     ''' <summary>独自 CSS（ページの準備ができたときに、本文より先に送り直す。M2-46）。</summary>
     Private _style As String
@@ -177,6 +181,17 @@ Friend NotInheritable Class MarkdownPage
         If _onTemplate AndAlso _readyReceived Then Send(_style)
     End Sub
 
+    ''' <summary>
+    ''' 本文のスタイル（02 §7.4。M4-14）を送る（前と同じなら送らない）。本文の入れ物を出していて準備ができていれば、すぐ送る。そうでなければ、準備ができたときに
+    ''' 独自 CSS・本文より先に送る（入れ物を読み直したとき・文書〔PDF〕から戻ったときも）。
+    ''' </summary>
+    Friend Sub SetLook(style As MarkdownStyle)
+        Dim message As String = PageMessages.Look(style)
+        If String.Equals(message, _look, StringComparison.Ordinal) Then Return
+        _look = message
+        If _onTemplate AndAlso _readyReceived Then Send(_look)
+    End Sub
+
     ''' <summary>最後に送った本文の番号（ページ内検索で、ページが返した本文の文字と突き合わせる。M2-47）。</summary>
     Friend ReadOnly Property Sequence As Integer
         Get
@@ -302,6 +317,7 @@ Friend NotInheritable Class MarkdownPage
                 If _readyReceived AndAlso Not _returningToTemplate Then _timing = Nothing
                 _readyReceived = True
                 _returningToTemplate = False
+                If _look IsNot Nothing Then Send(_look)
                 If _style IsNot Nothing Then Send(_style)
                 If _current IsNot Nothing Then Send(_current)
                 If _findTextRequested Then Send(PageMessages.FindTextRequest())

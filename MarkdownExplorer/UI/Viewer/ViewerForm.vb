@@ -225,6 +225,7 @@ Public Class ViewerForm
             _page.Painted = AddressOf AppServices.RecordDocumentShown
             _page.TemplateUri = PageTemplates.UriFor(_externalImages)
             ViewerView.CoreWebView2.Navigate(_page.TemplateUri)
+            _page.SetLook(AppServices.Settings.Viewer.Style)
             ApplyUserStyle()
             _viewerReady = True
             AppServices.Log.Write(LogLevel.Info, "ビューワの WebView2 を用意した")
@@ -265,13 +266,15 @@ Public Class ViewerForm
     Private _styleVersion As Integer
 
     ''' <summary>
-    ''' ビューワの設定（02 §10 の「ビューワ」。M3-39）を適用した: 配色は WebView2 のプロファイルに渡し（07 §1 #119）、独自 CSS・フォント・文字サイズは当て直し
+    ''' ビューワの設定（02 §10 の「ビューワ」。M3-39）を適用した: 配色は WebView2 のプロファイルに渡し（07 §1 #119）、スタイルはページへ送り（M4-14）、独自 CSS・フォント・文字サイズは当て直し
     ''' （07 §1 #150・#151）、外部の画像を変えたら入れ物（テンプレート。CSP は読み込んだ後に変えられない。07 §1 #127）を替え、改行の扱い・外部の画像が
     ''' 変わったら今の文書を読み直す（見えている位置は保つ）。本文を用意する前なら、用意するときに設定を読む。
     ''' </summary>
     Friend Sub ViewerSettingsChanged(themeChanged As Boolean, styleChanged As Boolean, lineBreaksChanged As Boolean, externalImagesChanged As Boolean)
         If IsDisposed OrElse Not _viewerReady OrElse _page Is Nothing Then Return
         If themeChanged AndAlso ViewerView.CoreWebView2 IsNot Nothing Then WebViewGuard.ApplyTheme(ViewerView.CoreWebView2, AppServices.Settings.Viewer.Theme)
+        ' 本文のスタイル（M4-14。前と同じなら送らない）
+        _page.SetLook(AppServices.Settings.Viewer.Style)
         If styleChanged Then ApplyUserStyle()
         Dim externalImages As Boolean = AppServices.Settings.Viewer.LoadExternalImages
         Dim templateChanged As Boolean = externalImagesChanged AndAlso externalImages <> _externalImages

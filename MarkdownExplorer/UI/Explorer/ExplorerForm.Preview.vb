@@ -171,6 +171,7 @@ Partial Class ExplorerForm
             _previewExternalImages = AppServices.Settings.Preview.LoadExternalImages
             _previewPage.TemplateUri = PageTemplates.UriFor(_previewExternalImages, compact:=True)
             PreviewView.CoreWebView2.Navigate(_previewPage.TemplateUri)
+            _previewPage.SetLook(AppServices.Settings.Viewer.Style)
             ApplyPreviewUserStyle()
             _previewReady = True
             AppServices.Log.Write(LogLevel.Info, "プレビューの WebView2 を用意した（ランタイム " & view.Environment.BrowserVersionString & "）")
@@ -360,13 +361,15 @@ Partial Class ExplorerForm
     End Sub
 
     ''' <summary>
-    ''' ビューワの設定（02 §10 の「ビューワ」。M3-39）を適用した: プレビューに効くもの（配色・独自 CSS・改行の扱い。07 §1 #117・#119・#150）を効かせる。
+    ''' ビューワの設定（02 §10 の「ビューワ」。M3-39）を適用した: プレビューに効くもの（配色・スタイル・独自 CSS・改行の扱い。07 §1 #117・#119・#150・#260）を効かせる。
     ''' 配色は WebView2 のプロファイルに渡し（開いているページにすぐ効く）、独自 CSS は読み直して送り直し、改行の扱いが変わったら今の選択を出し直す。
     ''' プレビューを用意する前なら、用意するときに設定を読む。
     ''' </summary>
     Friend Sub ViewerSettingsChanged(themeChanged As Boolean, styleChanged As Boolean, lineBreaksChanged As Boolean)
         If IsDisposed OrElse Not _previewReady OrElse _previewPage Is Nothing Then Return
         If themeChanged AndAlso PreviewView.CoreWebView2 IsNot Nothing Then WebViewGuard.ApplyTheme(PreviewView.CoreWebView2, AppServices.Settings.Viewer.Theme)
+        ' 本文のスタイル（M4-14。前と同じなら送らない）
+        _previewPage.SetLook(AppServices.Settings.Viewer.Style)
         If styleChanged Then ApplyPreviewUserStyle()
         If lineBreaksChanged Then
             _previewRetry = True

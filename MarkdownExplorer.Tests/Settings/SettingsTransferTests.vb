@@ -60,6 +60,7 @@ Public Class SettingsTransferTests
         imported.QuickAccess.ExcludedLocations = New List(Of String) From {"E:\secret"}
         imported.Preview.DisplayLimitKilobytes = 2048
         imported.Viewer.Theme = ViewerTheme.Dark
+        imported.Viewer.Style = MarkdownStyle.GitHub
         imported.Viewer.FontSize = 20
         imported.Viewer.CustomCss = "E:\other.css"
         imported.ExternalApps.EditorPath = "E:\editor.exe"
@@ -77,6 +78,7 @@ Public Class SettingsTransferTests
         Assert.AreEqual(30, merged.QuickAccess.FrequentCount)
         Assert.AreEqual(2048, merged.Preview.DisplayLimitKilobytes)
         Assert.AreEqual(ViewerTheme.Dark, merged.Viewer.Theme)
+        Assert.AreEqual(MarkdownStyle.GitHub, merged.Viewer.Style)
         Assert.AreEqual(20, merged.Viewer.FontSize.Value)
         ' 端末ごとの値・ページに出ない値は今のまま
         Assert.AreEqual("D:\here", merged.General.StartupFolder)

@@ -417,6 +417,29 @@ Namespace Settings
         Private Property ThemeName As String
 
         ''' <summary>
+        ''' 本文のスタイル（02 §7.4。07 §1 #260。M4-14）。既定は読みやすさ重視。プレビューとビューワで共通。設定ファイルには名前で書き、知らない名前は
+        ''' 読みやすさ重視として扱って、名前はそのまま書き戻す。
+        ''' </summary>
+        <JsonIgnore>
+        Public Property Style As MarkdownStyle
+            Get
+                If String.IsNullOrWhiteSpace(StyleName) Then Return MarkdownStyle.Readable
+                For Each candidate As String In [Enum].GetNames(GetType(MarkdownStyle))
+                    If String.Equals(candidate, StyleName.Trim(), StringComparison.OrdinalIgnoreCase) Then
+                        Return DirectCast([Enum].Parse(GetType(MarkdownStyle), candidate), MarkdownStyle)
+                    End If
+                Next
+                Return MarkdownStyle.Readable
+            End Get
+            Set(value As MarkdownStyle)
+                StyleName = value.ToString()
+            End Set
+        End Property
+
+        <JsonProperty("Style", NullValueHandling:=NullValueHandling.Ignore)>
+        Private Property StyleName As String
+
+        ''' <summary>
         ''' 独自 CSS のファイル（絶対パス。02 §7.4・§10。M2-46）。空なら使わない。プレビューとビューワで共通。ホストが読んで、本文のページに <c>&lt;style&gt;</c> として
         ''' 差し込む（CSP の下で効く。外部の読み込みは CSP が止める）。設定の画面は M3-39。
         ''' </summary>

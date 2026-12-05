@@ -40,6 +40,31 @@ Public Class PageTemplatesTests
         StringAssert.Contains(strictPolicy, "default-src 'none'")
     End Sub
 
+    ''' <summary>
+    ''' 読みやすさ重視のスタイル（M4-14）。既定のスタイルなので、テンプレートの &lt;html&gt; に初めから look-readable を付けておく（look のメッセージが届く前の
+    ''' 見た目を既定とそろえる）。css/readable.css は app.css の後に読み込む（同じ詳細度の規則で app.css の本文のフォント・余白を上書きするため。
+    ''' readable.css は :where() で詳細度を上げないので、後から差し込むビューワのフォント・独自 CSS のほうが強い）。
+    ''' </summary>
+    <TestMethod>
+    Public Sub TemplatesLoadReadableStyleAfterAppStyles()
+        Dim folder As String = AssetsFolder()
+        If folder Is Nothing Then Assert.Fail("リポジトリの MarkdownExplorer\Assets\web が見つからない")
+        For Each name As String In {PageTemplates.StrictName, PageTemplates.ExternalImagesName}
+            Dim html As String = File.ReadAllText(Path.Combine(folder, name))
+            StringAssert.Contains(html, "<html lang=""ja"" class=""look-readable"">", name)
+            Dim app As Integer = html.IndexOf("href=""app.css""", StringComparison.Ordinal)
+            Dim readable As Integer = html.IndexOf("href=""css/readable.css""", StringComparison.Ordinal)
+            Assert.IsTrue(app > 0 AndAlso readable > app, name)
+        Next
+        Dim css As String = File.ReadAllText(Path.Combine(folder, "css", "readable.css"))
+        ' 規則は :where(html.look-readable…) で始める（look-readable の外では効かず、詳細度も上げない）
+        For Each match As Match In Regex.Matches(css, "(?m)^[^\s/@}][^{]*\{")
+            For Each selector As String In match.Value.TrimEnd("{"c).Split(","c)
+                StringAssert.StartsWith(selector.Trim(), ":where(html.look-readable", selector)
+            Next
+        Next
+    End Sub
+
     Private Shared Function PolicyOf(html As String) As String
         Dim match As Match = Regex.Match(html, "<meta http-equiv=""Content-Security-Policy"" content=""([^""]*)"">")
         Assert.IsTrue(match.Success, "CSP の meta がない")

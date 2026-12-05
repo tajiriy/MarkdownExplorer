@@ -312,6 +312,23 @@ Public Class SettingsTests
         Assert.AreEqual(ViewerTheme.System, SettingsSerializer.Deserialize("{ ""Viewer"": { ""Theme"": ""2"" } }").Viewer.Theme, "数は名前として扱わない")
     End Sub
 
+    ''' <summary>本文のスタイル（M4-14）。既定は読みやすさ重視。名前で書いて読み戻す。知らない名前は読みやすさ重視として扱い、名前はそのまま書き戻す。</summary>
+    <TestMethod>
+    Public Sub MarkdownStyleRoundTripsAndToleratesUnknownNames()
+        Dim settings As New AppSettings()
+        Assert.AreEqual(MarkdownStyle.Readable, settings.Viewer.Style)
+        StringAssert.DoesNotMatch(SettingsSerializer.Serialize(settings), New Text.RegularExpressions.Regex("""Style"""), "既定のままなら書かない")
+        settings.Viewer.Style = MarkdownStyle.GitHub
+        Dim json As String = SettingsSerializer.Serialize(settings)
+        StringAssert.Contains(json, """Style"": ""GitHub""")
+        Assert.AreEqual(MarkdownStyle.GitHub, SettingsSerializer.Deserialize(json).Viewer.Style)
+        Assert.AreEqual(MarkdownStyle.GitHub, SettingsSerializer.Deserialize("{ ""Viewer"": { ""Style"": "" github "" } }").Viewer.Style, "大文字小文字・前後の空白は区別しない")
+        Dim unknown As AppSettings = SettingsSerializer.Deserialize("{ ""Viewer"": { ""Style"": ""Novel"" } }")
+        Assert.AreEqual(MarkdownStyle.Readable, unknown.Viewer.Style)
+        StringAssert.Contains(SettingsSerializer.Serialize(unknown), """Style"": ""Novel""", "知らない名前は書き戻す")
+        Assert.AreEqual(MarkdownStyle.Readable, SettingsSerializer.Deserialize("{ ""Viewer"": { ""Style"": ""1"" } }").Viewer.Style, "数は名前として扱わない")
+    End Sub
+
     ''' <summary>最後に使った検索モード（M1-84b）。既定は「すべて」。名前で書いて読み戻す。知らない名前は「すべて」として扱い、名前はそのまま書き戻す。</summary>
     <TestMethod>
     Public Sub LastSearchModeRoundTripsAndToleratesUnknownNames()

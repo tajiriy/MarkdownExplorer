@@ -144,6 +144,7 @@ Namespace Settings
             merged.Preview.TextExtensions = source.Preview.TextExtensions
             ' ビューワ（独自 CSS のパスは端末ごと。ウィンドウの位置・パネル・倍率はページに出ない）
             merged.Viewer.Theme = source.Viewer.Theme
+            merged.Viewer.Style = source.Viewer.Style
             merged.Viewer.FontFamily = source.Viewer.FontFamily
             merged.Viewer.FontSize = source.Viewer.FontSize
             merged.Viewer.HardLineBreaks = source.Viewer.HardLineBreaks

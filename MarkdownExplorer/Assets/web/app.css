@@ -47,7 +47,7 @@ body {
 .notice {
   padding: 16px 20px;
   color: var(--app-fgColor-muted);
-  font-family: "Segoe UI", "Yu Gothic UI", Meiryo, sans-serif;
+  font-family: "Meiryo UI", "Segoe UI", "Yu Gothic UI", Meiryo, sans-serif;
   font-size: 13px;
   line-height: 1.6;
   white-space: pre-wrap;
@@ -59,7 +59,7 @@ body {
 .file-info {
   padding: 24px 20px;
   color: var(--app-fgColor-default);
-  font-family: "Segoe UI", "Yu Gothic UI", Meiryo, sans-serif;
+  font-family: "Meiryo UI", "Segoe UI", "Yu Gothic UI", Meiryo, sans-serif;
   font-size: 13px;
   line-height: 1.6;
   overflow-wrap: anywhere;
@@ -112,7 +112,7 @@ body {
   --text-line-height: 20px;
   padding: 8px 0 24px;
   color: var(--app-fgColor-default);
-  font-family: "Segoe UI", "Yu Gothic UI", Meiryo, sans-serif;
+  font-family: "Meiryo UI", "Segoe UI", "Yu Gothic UI", Meiryo, sans-serif;
   font-size: 12px;
 }
 .compact .text-view {
@@ -193,7 +193,7 @@ body {
   height: 100vh;
   padding: 8px 12px 12px;
   color: var(--app-fgColor-default);
-  font-family: "Segoe UI", "Yu Gothic UI", Meiryo, sans-serif;
+  font-family: "Meiryo UI", "Segoe UI", "Yu Gothic UI", Meiryo, sans-serif;
   font-size: 12px;
   --app-checker: #e8e8e8;
 }
@@ -239,7 +239,7 @@ body {
 .folder-view {
   padding: 12px 16px 24px;
   color: var(--app-fgColor-default);
-  font-family: "Segoe UI", "Yu Gothic UI", Meiryo, sans-serif;
+  font-family: "Meiryo UI", "Segoe UI", "Yu Gothic UI", Meiryo, sans-serif;
   font-size: 12px;
   line-height: 1.5;
 }

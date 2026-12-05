@@ -1,0 +1,143 @@
+/* 読みやすさ重視のスタイル（02 §7.4。07 §1 #260。M4-14）。<html> に look-readable があるときだけ効く（GitHub のスタイルでは付けない）。
+   github-markdown-css の上に重ね、テンプレートでは app.css の後に読み込む。どの規則も :where() で始めて詳細度を上げない（後から差し込む
+   ビューワのフォント・文字サイズと独自 CSS〔user-style〕のほうが強い。プレビューの .compact .markdown-body の文字の大きさ・余白も保つ）。
+   色は github-markdown-css の変数を使うので、ライトとダークの両方で効く。 */
+
+/* 本文: 読むための字体（BIZ UDPゴシック → メイリオ → Yu Gothic UI）、広めの行間、少しの字間 */
+:where(html.look-readable) .markdown-body {
+  font-family: "BIZ UDPGothic", "BIZ UDPゴシック", Meiryo, "メイリオ", "Yu Gothic UI", sans-serif;
+  font-size: 16px;
+  line-height: 1.8;
+  letter-spacing: 0.02em;
+  font-kerning: normal;
+}
+
+/* 1 行の長さを抑える（ビューワだけ。プレビューは幅いっぱい） */
+:where(html.look-readable:not(.compact)) .markdown-body {
+  max-width: 46em;
+  margin: 0 auto;
+  padding: 28px 32px 64px;
+}
+
+/* プレビュー（狭い）は行間を少し詰める */
+:where(html.look-readable.compact) .markdown-body {
+  line-height: 1.7;
+}
+
+/* 段落・リストなどの間を広めに */
+:where(html.look-readable) .markdown-body p,
+:where(html.look-readable) .markdown-body blockquote,
+:where(html.look-readable) .markdown-body ul,
+:where(html.look-readable) .markdown-body ol,
+:where(html.look-readable) .markdown-body dl,
+:where(html.look-readable) .markdown-body table,
+:where(html.look-readable) .markdown-body pre,
+:where(html.look-readable) .markdown-body details {
+  margin-bottom: 1.2em;
+}
+:where(html.look-readable) .markdown-body li + li {
+  margin-top: 0.3em;
+}
+
+/* 見出し: 大きさと余白にメリハリ */
+:where(html.look-readable) .markdown-body h1,
+:where(html.look-readable) .markdown-body h2,
+:where(html.look-readable) .markdown-body h3,
+:where(html.look-readable) .markdown-body h4,
+:where(html.look-readable) .markdown-body h5,
+:where(html.look-readable) .markdown-body h6 {
+  margin-top: 2em;
+  margin-bottom: 0.8em;
+  font-weight: 700;
+  line-height: 1.45;
+  letter-spacing: 0.01em;
+}
+:where(html.look-readable) .markdown-body h1 {
+  font-size: 1.9em;
+  padding-bottom: 0.3em;
+  border-bottom: 2px solid var(--borderColor-default);
+}
+:where(html.look-readable) .markdown-body h2 {
+  font-size: 1.45em;
+  padding-bottom: 0.25em;
+  border-bottom: 1px solid var(--borderColor-default);
+}
+:where(html.look-readable) .markdown-body h3 {
+  font-size: 1.2em;
+}
+:where(html.look-readable) .markdown-body h4 {
+  font-size: 1.05em;
+}
+:where(html.look-readable) .markdown-body h5,
+:where(html.look-readable) .markdown-body h6 {
+  font-size: 0.95em;
+  color: var(--fgColor-muted);
+}
+
+/* 強調は太字をはっきり */
+:where(html.look-readable) .markdown-body strong,
+:where(html.look-readable) .markdown-body b {
+  font-weight: 700;
+}
+
+/* リンク: 下線を少し離す */
+:where(html.look-readable) .markdown-body a {
+  text-underline-offset: 0.2em;
+}
+
+/* 引用: 左の線と薄い文字、薄い背景 */
+:where(html.look-readable) .markdown-body blockquote {
+  padding: 0.5em 1em;
+  color: var(--fgColor-muted);
+  background-color: var(--bgColor-muted);
+  border-left: 0.25em solid var(--borderColor-default);
+  border-radius: 0 6px 6px 0;
+}
+
+/* コード: Consolas → BIZ UDゴシック。インラインは薄い背景 */
+:where(html.look-readable) .markdown-body code,
+:where(html.look-readable) .markdown-body kbd,
+:where(html.look-readable) .markdown-body pre,
+:where(html.look-readable) .markdown-body samp,
+:where(html.look-readable) .markdown-body tt {
+  font-family: Consolas, "BIZ UDGothic", "BIZ UDゴシック", monospace;
+  letter-spacing: 0;
+}
+:where(html.look-readable) .markdown-body code {
+  padding: 0.15em 0.4em;
+  font-size: 0.88em;
+  background-color: var(--bgColor-neutral-muted);
+  border-radius: 4px;
+}
+:where(html.look-readable) .markdown-body pre {
+  padding: 14px 16px;
+  font-size: 0.875em;
+  line-height: 1.6;
+  border-radius: 8px;
+}
+:where(html.look-readable) .markdown-body pre code {
+  padding: 0;
+  font-size: 100%;
+  background-color: transparent;
+}
+
+/* 表: 見出しの行に色、行ごとの薄い色、ゆったりしたセル */
+:where(html.look-readable) .markdown-body table {
+  line-height: 1.6;
+}
+:where(html.look-readable) .markdown-body table th,
+:where(html.look-readable) .markdown-body table td {
+  padding: 8px 14px;
+}
+:where(html.look-readable) .markdown-body table th {
+  font-weight: 700;
+  background-color: var(--bgColor-neutral-muted);
+}
+:where(html.look-readable) .markdown-body table tr:nth-child(2n) {
+  background-color: var(--bgColor-muted);
+}
+
+/* 水平線: 少し余白を広げる */
+:where(html.look-readable) .markdown-body hr {
+  margin: 2em 0;
+}
