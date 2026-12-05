@@ -1170,7 +1170,7 @@ Partial Public Class ExplorerForm
             Return
         End If
         Dim typeName As String = Nothing
-        Dim item As New ListViewItem(row.Name) With {.ImageIndex = ListIconIndex(ResultIconIndex(row, typeName))}
+        Dim item As New ListViewItem(row.Name) With {.ImageIndex = 0, .Tag = ResultIconIndex(row, typeName)}
         ' ほかの列は、一覧に出している列の並びで作る（名前検索と本文検索で列が違う。M3-08）。見つからない・未接続の場所は、更新日時の列にその旨を出す
         For column As Integer = 1 To ItemList.Columns.Count - 1
             item.SubItems.Add(ResultCellText(row, ItemList.Columns(column), typeName))
@@ -1346,18 +1346,23 @@ Partial Public Class ExplorerForm
         ScheduleSelectionUpdate()
     End Sub
 
-    ''' <summary>一覧の行を描く（自分で描くのは、検索結果の名前の列だけ。ほかは OS に任せる）。</summary>
+    ''' <summary>一覧の行を描く（列見出しは OS に任せ、行は列ごとに自分で描く。M4-34a）。</summary>
     Private Sub ItemList_DrawColumnHeader(sender As Object, e As DrawListViewColumnHeaderEventArgs) Handles ItemList.DrawColumnHeader
         e.DrawDefault = True
     End Sub
 
     Private Sub ItemList_DrawItem(sender As Object, e As DrawListViewItemEventArgs) Handles ItemList.DrawItem
-        ' フォルダ表示は OS に描かせる（列ごとの知らせも来ない）。検索結果は列ごとに描く
-        e.DrawDefault = Not IsShowingResults
+        ' 列ごとに描く（行の間を空けたので、名前の列のアイコンを縦の中央に描く。ほかの列も自分で描く: OS に描かせると、OS がフォーカスの枠を
+        ' OS が描いた列だけに描き、行全体の枠にならないため。M4-34a）
+        e.DrawDefault = False
     End Sub
 
     Private Sub ItemList_DrawSubItem(sender As Object, e As DrawListViewSubItemEventArgs) Handles ItemList.DrawSubItem
-        If Not IsShowingResults OrElse e.ItemIndex >= _resultRows.Count Then
+        If Not IsShowingResults Then
+            If e.ColumnIndex = 0 Then DrawEntryName(e) Else DrawPlainSubItem(e)
+            Return
+        End If
+        If e.ItemIndex >= _resultRows.Count Then
             e.DrawDefault = True
             Return
         End If
@@ -1372,15 +1377,39 @@ Partial Public Class ExplorerForm
             Return
         End If
         If e.ColumnIndex <> 0 Then
-            e.DrawDefault = True
+            DrawPlainSubItem(e)
             Return
         End If
         DrawResultName(e, row)
     End Sub
 
     ''' <summary>
+    ''' フォルダ表示の名前の列を描く: アイコン（行の縦の中央）と名前（入りきらなければ … で切る。隠し・システムの項目は薄く）。選んだ行は、
+    ''' ほかの列と同じ色にする（M4-34a）。
+    ''' </summary>
+    Private Sub DrawEntryName(e As DrawListViewSubItemEventArgs)
+        Dim graphics As Graphics = e.Graphics
+        Dim bounds As Rectangle = e.Bounds
+        Dim selected As Boolean = e.Item.Selected
+        Dim active As Boolean = selected AndAlso ItemList.Focused
+        Dim background As Color = If(selected, If(active, SystemColors.Highlight, SystemColors.Control), ItemList.BackColor)
+        Using brush As New SolidBrush(background)
+            graphics.FillRectangle(brush, bounds)
+        End Using
+        Dim iconSize As Size = SystemInformation.SmallIconSize
+        Dim x As Integer = bounds.X + LogicalToDeviceUnits(4)
+        ShellIcons.DrawSmallIcon(graphics, SystemIconIndexOf(e.Item), x, bounds.Y + (bounds.Height - iconSize.Height) \ 2, active)
+        x += iconSize.Width + LogicalToDeviceUnits(4)
+        Dim area As New Rectangle(x, bounds.Y, Math.Max(0, bounds.Right - x - LogicalToDeviceUnits(2)), bounds.Height)
+        Const flags As TextFormatFlags = TextFormatFlags.NoPadding Or TextFormatFlags.SingleLine Or TextFormatFlags.VerticalCenter Or TextFormatFlags.NoPrefix Or
+                                         TextFormatFlags.EndEllipsis
+        TextRenderer.DrawText(graphics, e.Item.Text, ItemList.Font, area, If(active, SystemColors.HighlightText, e.Item.ForeColor), flags)
+        DrawRowFocus(e)
+    End Sub
+
+    ''' <summary>
     ''' 検索結果の名前の列を描く: アイコン、名前（一致箇所を太字・強調の色に。02 §3.8、03 §1.2）、ピンの別名に一致した語があれば別名を添える
-    ''' （「名前 — 別名」。別名の中の一致箇所も強調する）。選んだ行は、OS が描くほかの列と同じ色にする。
+    ''' （「名前 — 別名」。別名の中の一致箇所も強調する）。選んだ行は、ほかの列と同じ色にする。
     ''' </summary>
     Private Sub DrawResultName(e As DrawListViewSubItemEventArgs, row As SearchResultRow)
         Dim graphics As Graphics = e.Graphics
@@ -1393,9 +1422,7 @@ Partial Public Class ExplorerForm
         End Using
         Dim iconSize As Size = SystemInformation.SmallIconSize
         Dim x As Integer = bounds.X + LogicalToDeviceUnits(4)
-        ' 一覧のアイコンの番号は余白を足した絵のもの（M4-34）。自分で描くときは、システムのイメージリストの番号に戻して描く
-        Dim systemIndex As Integer = If(_listIcons Is Nothing, -1, _listIcons.SystemIndexOf(e.Item.ImageIndex))
-        ShellIcons.DrawSmallIcon(graphics, systemIndex, x, bounds.Y + (bounds.Height - iconSize.Height) \ 2, active)
+        ShellIcons.DrawSmallIcon(graphics, SystemIconIndexOf(e.Item), x, bounds.Y + (bounds.Height - iconSize.Height) \ 2, active)
         x += iconSize.Width + LogicalToDeviceUnits(4)
         Dim normal As Color = If(active, SystemColors.HighlightText, e.Item.ForeColor)
         Dim emphasis As Color = If(active, SystemColors.HighlightText, SystemColors.HotTrack)
@@ -1411,8 +1438,51 @@ Partial Public Class ExplorerForm
         Finally
             graphics.Restore(state)
         End Try
-        ' 名前の列は自分で描くので、フォーカスの枠も描く（一覧にフォーカスがあるときだけ）
-        If e.Item.Focused AndAlso ItemList.Focused Then ControlPaint.DrawFocusRectangle(graphics, bounds)
+        DrawRowFocus(e)
+    End Sub
+
+    ''' <summary>
+    ''' 名前・抜粋のほかの列（更新日時・種類・サイズ・場所など）を描く（列見出しの寄せに合わせ、入りきらなければ … で切る。隠し・システムの項目は薄く）。
+    ''' 選んだ行の色は名前の列と同じ（M4-34a）。
+    ''' </summary>
+    Private Sub DrawPlainSubItem(e As DrawListViewSubItemEventArgs)
+        Dim graphics As Graphics = e.Graphics
+        Dim bounds As Rectangle = e.Bounds
+        Dim selected As Boolean = e.Item.Selected
+        Dim active As Boolean = selected AndAlso ItemList.Focused
+        Dim background As Color = If(selected, If(active, SystemColors.Highlight, SystemColors.Control), ItemList.BackColor)
+        Using brush As New SolidBrush(background)
+            graphics.FillRectangle(brush, bounds)
+        End Using
+        Dim margin As Integer = LogicalToDeviceUnits(4)
+        Dim area As New Rectangle(bounds.X + margin, bounds.Y, Math.Max(0, bounds.Width - margin * 2), bounds.Height)
+        Dim flags As TextFormatFlags = TextFormatFlags.NoPadding Or TextFormatFlags.SingleLine Or TextFormatFlags.VerticalCenter Or TextFormatFlags.NoPrefix Or
+                                       TextFormatFlags.EndEllipsis
+        If e.Header IsNot Nothing Then
+            If e.Header.TextAlign = HorizontalAlignment.Right Then
+                flags = flags Or TextFormatFlags.Right
+            ElseIf e.Header.TextAlign = HorizontalAlignment.Center Then
+                flags = flags Or TextFormatFlags.HorizontalCenter
+            End If
+        End If
+        Dim text As String = If(e.SubItem Is Nothing, String.Empty, e.SubItem.Text)
+        TextRenderer.DrawText(graphics, text, ItemList.Font, area, If(active, SystemColors.HighlightText, e.Item.ForeColor), flags)
+        DrawRowFocus(e)
+    End Sub
+
+    ''' <summary>
+    ''' フォーカスのある行の枠（点線。行全体を囲む）のうち、この列にかかる分を描く。一覧にフォーカスがあり、OS がフォーカスの枠を出す状態のとき
+    ''' だけ（マウスだけで操作している間は出さない）。列ごとに呼ばれるので、行全体の枠をその列の範囲で切って描く（M4-34a）。
+    ''' </summary>
+    Private Sub DrawRowFocus(e As DrawListViewSubItemEventArgs)
+        If Not e.Item.Focused OrElse Not ItemList.Focused OrElse Not NativeMethods.ShowsFocusCues(ItemList.Handle) Then Return
+        Dim state As Drawing2D.GraphicsState = e.Graphics.Save()
+        Try
+            e.Graphics.SetClip(e.Bounds)
+            ControlPaint.DrawFocusRectangle(e.Graphics, e.Item.Bounds)
+        Finally
+            e.Graphics.Restore(state)
+        End Try
     End Sub
 
     ''' <summary>欄の見出しの行を描く（名前の列に太字・薄い色で見出しを出し、ほかの列は背景だけ。選んでも色を付けない）。</summary>

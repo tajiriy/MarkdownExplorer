@@ -123,6 +123,8 @@ Public Class ExplorerForm
         Text = Core.Startup.AppTitle.Format(Nothing, My.Application.Info.Version)
         ' 検索の範囲は、最後に選んだ範囲から始める（02 §3.3、M4-03）
         SetScopeWithoutRemembering(AppServices.Settings.Search.LastScope)
+        ' システムのイメージリストを、ドライブなどのアイコンを問い合わせる前に用意しておく（ShellIcons.SmallImageList の説明。M4-34a）
+        ShellIcons.SmallImageList()
         ApplyListRowSpacing()
         _fileIconLoader = New PerFileIconLoader(AddressOf FileIconLoaded)
         UpdateSortArrow()
@@ -333,38 +335,39 @@ Public Class ExplorerForm
     Private Const RowSpacing As Integer = 4
 
     ''' <summary>
-    ''' 一覧の行の間を空ける（M4-34）。詳細表示の行の高さは、小さいアイコンの絵の高さと文字の高さで決まり、OS はアイコンを行の上端に描くので、
-    ''' 一覧には、システムのイメージリストのアイコンに上下の余白を足した絵（<see cref="PaddedIconList"/>）を使う。OS が決める行の高さは、絵が
-    ''' 文字より高いかどうかで足し方が変わるので、余白なしの絵で既定の行の高さを読み、それに <see cref="RowSpacing"/> を足した高さになるよう、
-    ''' 絵の高さを読み直して合わせる（サイドバーと同じだけ空ける）。画面のフォント・DPI が変わったら呼び直す（作った絵を捨てて作り直す）。
+    ''' 一覧の行の間を空ける（M4-34・M4-34a）。詳細表示の行の高さは、小さいアイコンのイメージリストの絵の高さと文字の高さで決まるので、一覧には、
+    ''' 行の高さにしたい高さの空白の絵のイメージリスト（<see cref="ListRowSpacer"/>）を貼り、名前の列のアイコンは自分で縦の中央に描く
+    ''' （<see cref="DrawEntryName"/>・<see cref="DrawResultName"/>）。OS が決める行の高さは、絵が文字より高いかどうかで足し方が変わるので、
+    ''' アイコンの高さの絵で既定の行の高さを読み、それに <see cref="RowSpacing"/> を足した高さになるよう、絵の高さを読み直して合わせる
+    ''' （サイドバーと同じだけ空ける）。画面のフォント・DPI が変わったら呼び直す。
     ''' </summary>
     Private Sub ApplyListRowSpacing()
-        If _listIcons Is Nothing Then _listIcons = New PaddedIconList(ListIconImageList)
+        If _listRows Is Nothing Then _listRows = New ListRowSpacer(ListIconImageList)
         Dim iconSize As Size = SystemInformation.SmallIconSize
         Dim key As String = iconSize.ToString() & "/" & ItemList.Font.Height.ToString(Globalization.CultureInfo.InvariantCulture)
         If key = _listIconKey Then Return
         _listIconKey = key
-        _listIcons.Reset(iconSize, iconSize.Height)
-        Dim natural As Integer = PaddedIconList.RowHeight(ItemList)
+        _listRows.Reset(iconSize.Width, iconSize.Height)
+        Dim natural As Integer = ListRowSpacer.RowHeight(ItemList)
         Dim height As Integer = Math.Max(iconSize.Height, ItemList.Font.Height) + LogicalToDeviceUnits(RowSpacing)
-        _listIcons.Reset(iconSize, height)
+        _listRows.Reset(iconSize.Width, height)
         If natural > 0 Then
-            Dim actual As Integer = PaddedIconList.RowHeight(ItemList)
+            Dim actual As Integer = ListRowSpacer.RowHeight(ItemList)
             Dim target As Integer = natural + LogicalToDeviceUnits(RowSpacing)
-            If actual > 0 AndAlso actual <> target Then _listIcons.Reset(iconSize, height + target - actual)
+            If actual > 0 AndAlso actual <> target Then _listRows.Reset(iconSize.Width, height + target - actual)
         End If
         ItemList.Invalidate()
     End Sub
 
-    ''' <summary>一覧のアイコン（余白を足した絵。M4-34）。</summary>
-    Private _listIcons As PaddedIconList
+    ''' <summary>一覧の行の高さを決める空白の絵のイメージリスト（M4-34a）。</summary>
+    Private _listRows As ListRowSpacer
 
     ''' <summary>今の一覧のアイコンの絵を作ったときの、アイコンの大きさと文字の高さ（同じなら作り直さない）。</summary>
     Private _listIconKey As String
 
-    ''' <summary>システムのイメージリストの番号を、一覧のアイコンの番号にする（M4-34）。</summary>
-    Private Function ListIconIndex(systemIndex As Integer) As Integer
-        Return If(_listIcons Is Nothing, -1, _listIcons.Map(systemIndex))
+    ''' <summary>一覧の項目の、システムのイメージリストのアイコンの番号（項目の Tag に持つ。なければ -1。M4-34a）。</summary>
+    Private Shared Function SystemIconIndexOf(item As ListViewItem) As Integer
+        Return If(TypeOf item.Tag Is Integer, CInt(item.Tag), -1)
     End Function
 
     Private Sub ItemList_FontChanged(sender As Object, e As EventArgs) Handles ItemList.FontChanged
@@ -1602,7 +1605,8 @@ Public Class ExplorerForm
         Dim entry As FileEntry = _contents.Entries(e.ItemIndex)
         Dim key As String = IconKey.ForEntry(entry)
         Dim keyInfo As ShellIconInfo = KeyInfoFor(entry, key)
-        Dim item As New ListViewItem(entry.Name) With {.ImageIndex = ListIconIndex(If(key IsNot Nothing, keyInfo.Index, PerFileIconIndex(entry, keyInfo)))}
+        ' アイコンは名前の列を描くときに描く（行の高さを決める空白の絵を指し、システムのイメージリストの番号は Tag に持つ。M4-34a）
+        Dim item As New ListViewItem(entry.Name) With {.ImageIndex = 0, .Tag = If(key IsNot Nothing, keyInfo.Index, PerFileIconIndex(entry, keyInfo))}
         item.SubItems.Add(If(entry.LastWriteTimeUtc = DateTime.MinValue, "", entry.LastWriteTimeUtc.ToLocalTime().ToString("yyyy/MM/dd HH:mm")))
         item.SubItems.Add(keyInfo.TypeName)
         item.SubItems.Add(FolderContents.FormatSize(entry))

@@ -117,6 +117,17 @@ Namespace Platform
             SendMessage(editControl, EM_SETSEL, IntPtr.Zero, New IntPtr(length))
         End Sub
 
+        Private Const WM_QUERYUISTATE As Integer = &H129
+        Private Const UISF_HIDEFOCUS As Integer = &H1
+
+        ''' <summary>
+        ''' 窓がフォーカスの枠（点線）を出す状態か（WM_QUERYUISTATE。マウスだけで操作している間は出さない。OS が描く枠と同じ決まりで、自分で描く枠を
+        ''' 出す。M4-34a）。
+        ''' </summary>
+        Friend Shared Function ShowsFocusCues(hWnd As IntPtr) As Boolean
+            Return (SendMessage(hWnd, WM_QUERYUISTATE, IntPtr.Zero, IntPtr.Zero).ToInt64() And UISF_HIDEFOCUS) = 0
+        End Function
+
         ''' <summary>
         ''' リストビューの項目 index（-1 ならすべての項目）の選択を、1 回のメッセージで付ける・外す（LVM_SETITEMSTATE。仮想リストで 10 万件を全選択しても
         ''' 1 件ずつ送らない。M1-98）。

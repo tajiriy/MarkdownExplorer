@@ -353,7 +353,7 @@ Partial Public Class ExplorerForm
     End Sub
 
     ''' <summary>
-    ''' 本文検索の結果の抜粋の列を描く（語を太字・強調の色に。まだ作っていなければ空欄にして、作るのを頼む）。選んだ行は、OS が描くほかの列と同じ色にする。
+    ''' 本文検索の結果の抜粋の列を描く（語を太字・強調の色に。まだ作っていなければ空欄にして、作るのを頼む）。選んだ行は、ほかの列と同じ色にする。
     ''' </summary>
     Private Sub DrawSnippet(e As DrawListViewSubItemEventArgs, row As SearchResultRow)
         Dim graphics As Graphics = e.Graphics
@@ -366,6 +366,7 @@ Partial Public Class ExplorerForm
         End Using
         If row.SnippetText Is Nothing Then
             RequestSnippet(row)
+            DrawRowFocus(e)
             Return
         End If
         Dim normal As Color = If(active, SystemColors.HighlightText, e.Item.ForeColor)
@@ -377,6 +378,7 @@ Partial Public Class ExplorerForm
         Finally
             graphics.Restore(state)
         End Try
+        DrawRowFocus(e)
     End Sub
 
     ' ---- 本文索引の進み具合 ----
