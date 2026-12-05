@@ -7,7 +7,9 @@ Imports MarkdownExplorer.Core.Settings
 ''' デザイナで別のフォントを指定したコントロール（太字の見出し・ページの題）と、フォームのフォントを引き継がないツールバー類（ToolStrip・StatusStrip・
 ''' 右クリックのメニュー）は、大きさを同じ比で替える。書体は、画面のフォント（前に当てた書体。初めはデザイナの既定と、ツールバー類・コントロールの既定）
 ''' のものだけを替え、別の書体（等幅など）を指定したものは書体を保つ。
-''' 大きさは、前に当てた設定の値との比で替える（WinForms が DPI に合わせて替えた大きさを保つ。デザイナのフォームのフォントは既定の 9pt である前提）。
+''' 大きさは、前に当てた設定の値との比で替える（WinForms が DPI に合わせて替えた大きさを保つ）。そのため、デザイナのフォームのフォントは既定の 9pt に
+''' しておく（違う大きさにしたフォームは、設定の大きさとずれる）。実行時に別のフォントを入れたコントロール（フォントの見本など）も、次に当てたときに
+''' 同じ比で替わる（入れ直すものは、入れ直す側で大きさを決める）。
 ''' メッセージボックス・OS のダイアログ・ヒントは OS が描くので当てない。メニューは、コントロールの ContextMenuStrip に結び付けたものに当てる
 ''' （メニューの項目とサブメニューはメニューのフォントを引き継ぐ。項目に個別のフォントを指定しない）。UI スレッドで呼ぶ。
 ''' </summary>
@@ -147,17 +149,26 @@ Friend NotInheritable Class UiFonts
         Return New Font(font.FontFamily, size, font.Style, font.Unit, font.GdiCharSet)
     End Function
 
-    ''' <summary>入っていて標準のスタイルを持つフォントならその書体の名前、なければ既定（Meiryo UI）。</summary>
-    Private Shared Function Resolve(family As String) As String
+    ''' <summary>
+    ''' 画面に当てる書体（入っていて標準のスタイルを持つならその書体、なければ Meiryo UI → Yu Gothic UI → OS のメッセージのフォント。02 §10。M4-26）。
+    ''' </summary>
+    Friend Shared Function Resolve(family As String) As String
         Dim name As String = UiFont.NormalizeFamily(family)
-        Dim found As String = FontChoice.Find(name)
-        If found IsNot Nothing Then Return found
-        ' 入っていない（ほかの PC で選んだものなど）か、太字だけの書体など
-        If Unusable.Add(name) Then
+        Dim chosen As String = UiFont.Choose(name, AddressOf FontChoice.Find, SystemFamily())
+        ' 入っていない（ほかの PC で選んだもの、Meiryo UI のない Windows など）か、太字だけの書体など
+        If FontChoice.Find(name) Is Nothing AndAlso Unusable.Add(name) Then
             AppServices.Log.Write(LogLevel.Warning, String.Format(Globalization.CultureInfo.InvariantCulture,
-                                                                  "画面のフォント {0} を使えないので、{1} にした", name, UiFont.DefaultFamily))
+                                                                  "画面のフォント {0} を使えないので、{1} にした", name, chosen))
         End If
-        Return UiFont.DefaultFamily
+        Return chosen
+    End Function
+
+    ''' <summary>OS のメッセージのフォントの書体（代わりの書体が 1 つもないときの受け皿）。</summary>
+    Private Shared Function SystemFamily() As String
+        ' SystemFonts は呼ぶたびに新しいフォントを返すので、名前を取ったら解放する
+        Using systemFont As Font = SystemFonts.MessageBoxFont
+            Return systemFont.Name
+        End Using
     End Function
 
     Private Shared Function DefaultFamilies() As HashSet(Of String)

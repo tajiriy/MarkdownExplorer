@@ -19,10 +19,31 @@
         Public Const MinSize As Single = 8.0F
         Public Const MaxSize As Single = 12.0F
 
-        ''' <summary>フォントの名前をそろえる（前後の空白を除く。空なら既定）。一覧にない名前もそのまま残す（表示のときに既定に落とす）。</summary>
+        ''' <summary>フォントの名前をそろえる（前後の空白を除く。空なら既定）。一覧にない名前もそのまま残す（表示のときに <see cref="Choose"/> で代わりの書体にする）。</summary>
         Public Shared Function NormalizeFamily(name As String) As String
             Dim trimmed As String = If(name, "").Trim()
             Return If(trimmed.Length = 0, DefaultFamily, trimmed)
+        End Function
+
+        ''' <summary>
+        ''' 設定の書体を使えない（入っていない・標準のスタイルがない）ときに、代わりに試す書体（この順。どれもなければ OS のメッセージのフォント。
+        ''' Meiryo UI のない Windows のため。02 §10。M4-26）。
+        ''' </summary>
+        Public Shared ReadOnly Property FallbackFamilies As IReadOnlyList(Of String) = Array.AsReadOnly({DefaultFamily, "Yu Gothic UI"})
+
+        ''' <summary>
+        ''' 画面に当てる書体を決める。family（そろえた名前）を使えればその書体、使えなければ <see cref="FallbackFamilies"/> の順に試し、どれも使えなければ
+        ''' systemFamily（OS のメッセージのフォント）。find は、名前が使えるならその書体の名前（OS の言語での名前）を、使えなければ Nothing を返す。
+        ''' </summary>
+        Public Shared Function Choose(family As String, find As Func(Of String, String), systemFamily As String) As String
+            If find Is Nothing Then Throw New ArgumentNullException(NameOf(find))
+            Dim found As String = find(NormalizeFamily(family))
+            If found IsNot Nothing Then Return found
+            For Each candidate As String In FallbackFamilies
+                found = find(candidate)
+                If found IsNot Nothing Then Return found
+            Next
+            Return systemFamily
         End Function
 
         ''' <summary>大きさを範囲に収める（数でない値は既定）。</summary>

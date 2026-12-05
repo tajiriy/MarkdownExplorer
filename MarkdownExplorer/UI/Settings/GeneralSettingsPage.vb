@@ -277,9 +277,9 @@ Public Class GeneralSettingsPage
         ShowUiFontSample()
     End Sub
 
-    ''' <summary>画面のフォントの見本を、欄のフォントと大きさで出す（使えないフォントは、当てるときと同じく Meiryo UI で出す）。</summary>
+    ''' <summary>画面のフォントの見本を、欄のフォントと大きさで出す（使えないフォントは、当てるときと同じ代わりの書体〔Meiryo UI など。M4-26〕で出す）。</summary>
     Private Sub ShowUiFontSample()
-        FontChoice.ShowSample(UiFontSampleLabel, UiFont.NormalizeFamily(UiFontComboBox.Text), UiFont.DefaultFamily, CSng(UiFontSizeUpDown.Value), _uiFontSample)
+        FontChoice.ShowSample(UiFontSampleLabel, UiFont.NormalizeFamily(UiFontComboBox.Text), UiFonts.Resolve(Nothing), CSng(UiFontSizeUpDown.Value), _uiFontSample)
     End Sub
 
     Private Sub GeneralSettingsPage_Disposed(sender As Object, e As EventArgs) Handles Me.Disposed
