@@ -7,6 +7,8 @@ Public Class RelinkPinForm
     ''' <summary>デザイナで開くため（候補は <see cref="ShowCandidates"/> で渡す）。</summary>
     Public Sub New()
         InitializeComponent()
+        ' 画面のフォント（02 §10、M4-12。配置が固定の画面なので、配置もフォントの比で広げる）
+        UiFonts.Apply(Me, scaleLayout:=True)
     End Sub
 
     ''' <summary>pinPath のピンの付け替え先の候補 candidates（近い順）を出す。</summary>

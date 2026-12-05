@@ -48,10 +48,16 @@ Public Class QuickOpenForm
     ''' <summary>結果を待つ間に Enter を押した（結果が出たら、選んだ行を開く）。</summary>
     Private _openWhenReady As Boolean
 
+    Public Sub New()
+        InitializeComponent()
+        ' 画面のフォント（02 §10、M4-12。配置が固定の画面なので、配置もフォントの比で広げる。子の Load より前に当てる）
+        UiFonts.Apply(Me, scaleLayout:=True)
+    End Sub
+
     Private Sub QuickOpenForm_Load(sender As Object, e As EventArgs) Handles MyBase.Load
-        ' 一覧の列の幅は、WinForms が DPI に合わせないので、ここで合わせる（04 §1）
-        NameColumn.Width = LogicalToDeviceUnits(200)
-        LocationColumn.Width = LogicalToDeviceUnits(330)
+        ' 一覧の列の幅は、WinForms が DPI にも画面のフォントで広げた配置にも合わせないので、ここで合わせる（04 §1）
+        NameColumn.Width = UiFonts.LayoutUnits(Me, 200)
+        LocationColumn.Width = UiFonts.LayoutUnits(Me, 330)
         ' 開いたビューワの本文の上の中ほどに出す
         If Owner IsNot Nothing Then
             Dim client As Rectangle = Owner.RectangleToScreen(Owner.ClientRectangle)

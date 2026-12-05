@@ -125,6 +125,8 @@ Namespace Settings
             merged.General.MarkdownExtensions = source.General.MarkdownExtensions
             merged.General.LogLevel = source.General.LogLevel
             merged.General.ReuseViewerWindow = source.General.ReuseViewerWindow
+            merged.General.UiFontFamily = source.General.UiFontFamily
+            merged.General.UiFontSize = source.General.UiFontSize
             ' 検索（前回のモード・範囲はページに出ない）
             merged.Search.StartupMode = source.Search.StartupMode
             merged.Search.ResultLimit = source.Search.ResultLimit

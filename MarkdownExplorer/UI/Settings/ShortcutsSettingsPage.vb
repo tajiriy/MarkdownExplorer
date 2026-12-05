@@ -58,10 +58,10 @@ Public Class ShortcutsSettingsPage
     Friend Sub AfterApplied() Implements ISettingsPage.AfterApplied
     End Sub
 
-    ''' <summary>列の幅を、今の DPI に合わせる（ハンドルを作ったとき・DPI が変わったとき）。</summary>
+    ''' <summary>列の幅を、今の DPI と画面のフォントで広げた配置に合わせる（ハンドルを作ったとき・DPI が変わったとき）。</summary>
     Private Sub ScaleColumns()
-        Dim keysWidth As Integer = LogicalToDeviceUnits(_logicalColumnWidths(0))
-        Dim actionWidth As Integer = LogicalToDeviceUnits(_logicalColumnWidths(1))
+        Dim keysWidth As Integer = UiFonts.LayoutUnits(Me, _logicalColumnWidths(0))
+        Dim actionWidth As Integer = UiFonts.LayoutUnits(Me, _logicalColumnWidths(1))
         ExplorerKeysColumn.Width = keysWidth
         ExplorerActionColumn.Width = actionWidth
         ViewerKeysColumn.Width = keysWidth

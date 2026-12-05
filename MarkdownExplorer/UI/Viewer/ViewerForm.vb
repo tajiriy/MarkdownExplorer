@@ -96,6 +96,8 @@ Public Class ViewerForm
     End Sub
 
     Private Sub ViewerForm_Load(sender As Object, e As EventArgs) Handles MyBase.Load
+        ' 画面のフォント（02 §10、M4-12）
+        UiFonts.Apply(Me)
         ' デザイナの分割の位置は 96 DPI での値。フォームの自動拡大（AutoScaleMode.Dpi）はこれを広げないので、ここで合わせる（ExplorerForm と同じ。04 §1）
         _logicalFilePanelWidth = MainSplit.SplitterDistance
         _logicalTocWidth = ContentSplit.Panel2.Width

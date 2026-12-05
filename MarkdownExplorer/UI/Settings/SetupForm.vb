@@ -21,6 +21,8 @@ Public Class SetupForm
 
     Public Sub New()
         InitializeComponent()
+        ' 画面のフォント（02 §10、M4-12。配置が固定の画面なので、配置もフォントの比で広げる）
+        UiFonts.Apply(Me, scaleLayout:=True)
         For Each column As ColumnHeader In CandidateList.Columns
             _logicalColumnWidths(column) = column.Width
         Next
@@ -28,7 +30,7 @@ Public Class SetupForm
 
     Private Sub ApplyColumnWidths()
         For Each pair As KeyValuePair(Of ColumnHeader, Integer) In _logicalColumnWidths
-            pair.Key.Width = LogicalToDeviceUnits(pair.Value)
+            pair.Key.Width = UiFonts.LayoutUnits(Me, pair.Value)
         Next
     End Sub
 

@@ -22,6 +22,8 @@ Public Class SettingsForm
 
     Public Sub New()
         InitializeComponent()
+        ' 画面のフォント（02 §10、M4-12。配置が固定の画面なので、配置もフォントの比で広げる。子の Load より前に当てる）
+        UiFonts.Apply(Me, scaleLayout:=True)
     End Sub
 
     Private Sub SettingsForm_Load(sender As Object, e As EventArgs) Handles MyBase.Load

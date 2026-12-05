@@ -54,6 +54,8 @@ Public Class SettingsTransferTests
         imported.Search.FuzzySearch = False
         imported.Search.StartupMode = SearchMode.Markdown
         imported.Search.LastScope = SearchScope.Children
+        imported.General.UiFontFamily = "BIZ UDPGothic"
+        imported.General.UiFontSize = 11.0F
         imported.QuickAccess.FrequentCount = 30
         imported.QuickAccess.ExcludedLocations = New List(Of String) From {"E:\secret"}
         imported.Preview.DisplayLimitKilobytes = 2048
@@ -86,6 +88,8 @@ Public Class SettingsTransferTests
         Assert.AreEqual("D:\last", merged.Explorer.LastFolder)
         Assert.AreEqual(SearchMode.Files, merged.Search.LastMode)
         Assert.AreEqual(SearchScope.Subtree, merged.Search.LastScope, "前回の範囲はページに出ないので今のまま")
+        Assert.AreEqual("BIZ UDPGothic", merged.General.UiFontFamily, "画面のフォントは取り込む（端末ごとの値ではない）")
+        Assert.AreEqual(11.0F, merged.General.UiFontSize)
         Assert.IsTrue(merged.Indexing.SetupCompleted)
         ' 知らない項目: 今の設定のものは残し、ファイルのものは取り込まない
         Assert.IsTrue(merged.Unknown.ContainsKey("Future"))

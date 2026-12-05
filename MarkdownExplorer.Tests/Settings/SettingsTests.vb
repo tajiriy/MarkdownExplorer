@@ -328,6 +328,23 @@ Public Class SettingsTests
         Assert.AreEqual(Core.Search.SearchMode.All, SettingsSerializer.Deserialize("{ ""Search"": { ""LastMode"": ""2"" } }").Search.LastMode, "数は名前として扱わない")
     End Sub
 
+    ''' <summary>画面のフォント（M4-12）。既定は Meiryo UI の 9pt。空の名前は既定、大きさは 8〜12 に収める。名前は一覧にないものも残す。</summary>
+    <TestMethod>
+    Public Sub UiFontDefaultsAndNormalizes()
+        Dim settings As New AppSettings()
+        Assert.AreEqual("Meiryo UI", settings.General.UiFontFamily)
+        Assert.AreEqual(9.0F, settings.General.UiFontSize)
+        Dim blank As AppSettings = SettingsSerializer.Deserialize("{ ""General"": { ""UiFontFamily"": ""  "", ""UiFontSize"": 30 } }")
+        Assert.AreEqual("Meiryo UI", blank.General.UiFontFamily)
+        Assert.AreEqual(12.0F, blank.General.UiFontSize)
+        Assert.AreEqual(8.0F, SettingsSerializer.Deserialize("{ ""General"": { ""UiFontSize"": 5 } }").General.UiFontSize)
+        settings.General.UiFontFamily = " ないフォント "
+        settings.General.UiFontSize = 10.5F
+        Dim restored As AppSettings = SettingsSerializer.Deserialize(SettingsSerializer.Serialize(settings))
+        Assert.AreEqual("ないフォント", restored.General.UiFontFamily, "一覧にない名前も残す（表示のときに既定に落とす）")
+        Assert.AreEqual(10.5F, restored.General.UiFontSize)
+    End Sub
+
     ''' <summary>最後に選んだ検索の範囲（M4-03）。既定は「全体」。名前で書いて読み戻す。知らない名前は「全体」として扱い、名前はそのまま書き戻す。</summary>
     <TestMethod>
     Public Sub LastSearchScopeRoundTripsAndToleratesUnknownNames()

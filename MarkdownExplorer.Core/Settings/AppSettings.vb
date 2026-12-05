@@ -183,6 +183,12 @@ Namespace Settings
         ''' <summary>ログの詳細度（04 §12。Info か Debug）。</summary>
         Public Property LogLevel As LogLevel = LogLevel.Info
 
+        ''' <summary>画面のフォントの名前（02 §10、M4-12。既定は Meiryo UI。<see cref="UiFont"/>）。設定のエクスポート・インポートに含める。</summary>
+        Public Property UiFontFamily As String = UiFont.DefaultFamily
+
+        ''' <summary>画面のフォントの大きさ（pt。8〜12。既定 9。M4-12）。</summary>
+        Public Property UiFontSize As Single = UiFont.DefaultSize
+
         ''' <summary>
         ''' ビューワのウィンドウを使い回す（02 §7.3・§10。05 §3 の Q1。M2-50a）。既定は使い回す（最後にアクティブだったビューワで開く）。OFF なら、ビューワの外
         ''' （エクスプローラの一覧・プレビュー・検索結果など）から開く Markdown を、毎回新しいビューワで開く（ビューワの中のリンク・ファイルパネルは、そのビューワで開く）。
@@ -218,6 +224,8 @@ Namespace Settings
             If String.IsNullOrWhiteSpace(StartupFolder) Then StartupFolder = Nothing
             MarkdownExtensions = ExtensionLists.Normalize(MarkdownExtensions, New GeneralSettings().MarkdownExtensions)
             If LogLevel <> LogLevel.Info AndAlso LogLevel <> LogLevel.Debug Then LogLevel = LogLevel.Info
+            UiFontFamily = UiFont.NormalizeFamily(UiFontFamily)
+            UiFontSize = UiFont.ClampSize(UiFontSize)
         End Sub
 
     End Class

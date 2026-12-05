@@ -67,7 +67,7 @@ Public Class IndexSettingsPage
 
     Private Sub ApplyColumnWidths()
         For Each pair As KeyValuePair(Of ColumnHeader, Integer) In _logicalColumnWidths
-            pair.Key.Width = LogicalToDeviceUnits(pair.Value)
+            pair.Key.Width = UiFonts.LayoutUnits(Me, pair.Value)
         Next
     End Sub
 
