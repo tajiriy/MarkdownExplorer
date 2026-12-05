@@ -30,6 +30,9 @@ Public Class QuickAccessSettingsPage
     ''' <summary>適用したときに足した記録しない場所（適用の後で、その場所と配下の既存の記録を消す）。</summary>
     Private _excludedAddedOnApply As New List(Of String)()
 
+    ''' <summary>適用で、件数・半減期・記録しない場所が変わったか（変わったら、起動している間の並びを捨てて並べ直す。02 §4.3、M4-07）。</summary>
+    Private _orderChangedOnApply As Boolean
+
     ''' <summary>クイックアクセスのデータベース（開き終えるまで・開けなかったときは Nothing）。</summary>
     Private _startup As AppServices.QuickAccessStartup
 
@@ -86,12 +89,15 @@ Public Class QuickAccessSettingsPage
 
     Friend Sub ApplyTo(settings As AppSettings) Implements ISettingsPage.ApplyTo
         Dim quickAccess As QuickAccessSettings = settings.QuickAccess
+        _orderChangedOnApply = quickAccess.FrequentCount <> CInt(FrequentCountUpDown.Value) OrElse quickAccess.RecentCount <> CInt(RecentCountUpDown.Value) OrElse
+                               quickAccess.HalfLifeDays <> CInt(HalfLifeUpDown.Value)
         quickAccess.FrequentCount = CInt(FrequentCountUpDown.Value)
         quickAccess.RecentCount = CInt(RecentCountUpDown.Value)
         quickAccess.HalfLifeDays = CInt(HalfLifeUpDown.Value)
         ' 足した場所（今の設定にない場所）を覚えておき、適用の後で既存の記録を消す。リストは入れ替える（記録するスレッドが読んでいる写しを変えない）
         Dim before As List(Of String) = quickAccess.ExcludedLocations
         _excludedAddedOnApply = _editedExcluded.Where(Function(location) Not before.Contains(location, StringComparer.OrdinalIgnoreCase)).ToList()
+        If _excludedAddedOnApply.Count > 0 Then _orderChangedOnApply = True
         quickAccess.ExcludedLocations = New List(Of String)(_editedExcluded)
     End Sub
 
@@ -105,7 +111,10 @@ Public Class QuickAccessSettingsPage
     End Sub
 
     Friend Sub AfterApplied() Implements ISettingsPage.AfterApplied
-        ApplyToRunning()
+        ' 件数・半減期・記録しない場所を変えたら、起動している間の並びを捨てる（利用者の操作なので、今の順で並べ直す。M4-07）
+        Dim resetOrder As Boolean = _orderChangedOnApply
+        _orderChangedOnApply = False
+        ApplyToRunning(resetOrder)
         Dim added As List(Of String) = _excludedAddedOnApply
         _excludedAddedOnApply = New List(Of String)()
         ' 待たない（消し終えたら、変更の知らせでサイドバー・一覧を読み直す。消せなかったら記録する）
@@ -115,15 +124,17 @@ Public Class QuickAccessSettingsPage
     ''' <summary>
     ''' 適用した値を、動いている部品へ渡す: 開いているエクスプローラウィンドウのサイドバー・候補表示を新しい件数で出し直し、半減期を利用の記録に渡す
     ''' （変わったら、検索の並びの写しとサイドバーを作り直す合図が出る）。データベースを開き終えていなければ、開き終えてから渡す。
+    ''' resetOrder なら、半減期を渡した後で、起動している間の並びを捨ててから出し直させる（新しい半減期のスコアの順で並べ直すように。M4-07）。
     ''' </summary>
-    Private Shared Async Sub ApplyToRunning()
+    Private Shared Async Sub ApplyToRunning(resetOrder As Boolean)
         Try
-            For Each window As ExplorerForm In Application.OpenForms.OfType(Of ExplorerForm)().ToList()
-                window.QuickAccessSettingsChanged()
-            Next
             ' 開けなかったときも、例外ではなくデータベースのない結果になる（AppServices.OpenAppDatabase）
             Dim startup As AppServices.QuickAccessStartup = Await AppServices.QuickAccess
             If startup.Usage IsNot Nothing Then startup.Usage.HalfLife = AppServices.Settings.QuickAccess.HalfLife
+            If resetOrder Then AppServices.QuickAccessOrders.Reset()
+            For Each window As ExplorerForm In Application.OpenForms.OfType(Of ExplorerForm)().ToList()
+                window.QuickAccessSettingsChanged()
+            Next
         Catch ex As Exception
             ' 想定外（変更の知らせを受けた側の失敗など）。設定は保存済みで、次の起動では効く。Async Sub の外へ出さない
             AppServices.Log.Write(LogLevel.Error, "クイックアクセスの設定を、動いているウィンドウへ渡せなかった", ex)
@@ -289,6 +300,8 @@ Public Class QuickAccessSettingsPage
                                usage.Clear()
                                recent.Clear()
                            End Sub)
+            ' 起動している間の並びも捨てる（M4-07）
+            AppServices.QuickAccessOrders.Reset()
             AppServices.Log.Write(LogLevel.Info, "よく使う・最近使った履歴を消去した")
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Warning, "よく使う・最近使った履歴を消去できなかった", ex)

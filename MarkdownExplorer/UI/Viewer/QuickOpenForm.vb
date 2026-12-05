@@ -215,9 +215,8 @@ Public Class QuickOpenForm
         If pending Is Nothing Then Return New List(Of SearchResultRow)()
         Dim startup As AppServices.QuickAccessStartup = pending.Result
         If startup.Usage Is Nothing OrElse startup.Recent Is Nothing Then Return New List(Of SearchResultRow)()
-        Dim frequent As IEnumerable(Of String) = startup.Usage.GetTop(MaxResults * 4, UsageKind.Files).Select(Function(entry) entry.Path)
-        Dim recent As IEnumerable(Of String) = startup.Recent.GetLatest(MaxResults * 4).Where(Function(entry) Not entry.IsFolder).Select(Function(entry) entry.Path)
-        Dim candidates As List(Of CandidatePath) = QuickOpenCandidates.Select(frequent, recent, extensions, MaxResults)
+        ' 起動している間は並びを保つ（02 §4.3、M4-07）
+        Dim candidates As List(Of CandidatePath) = QuickOpenCandidates.SelectFrom(startup.Usage, startup.Recent, extensions, MaxResults, AppServices.QuickAccessOrders)
         Dim service As IndexService = AppServices.Index
         Dim store As IndexStore = If(service Is Nothing, Nothing, service.Store)
         Dim unavailableRoots As HashSet(Of UShort) = If(service Is Nothing, Nothing, service.GetUnavailableRootIds())

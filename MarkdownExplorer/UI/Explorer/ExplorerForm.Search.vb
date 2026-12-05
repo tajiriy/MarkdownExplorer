@@ -1602,7 +1602,9 @@ Partial Public Class ExplorerForm
     Private Shared Function BuildCandidateRows(service As IndexService, frequentCount As Integer, recentCount As Integer) As List(Of SearchResultRow)
         Dim startup As AppServices.QuickAccessStartup = AppServices.QuickAccess.Result
         If startup.Usage Is Nothing OrElse startup.Recent Is Nothing Then Return New List(Of SearchResultRow)()
-        Dim candidates As List(Of CandidatePath) = QuickAccessCandidates.Select(startup.Usage, startup.Recent, startup.Pins, frequentCount, recentCount)
+        ' 起動している間は並びを保つ（サイドバーと同じ並び。02 §4.3、M4-07）
+        Dim candidates As List(Of CandidatePath) = QuickAccessCandidates.Select(startup.Usage, startup.Recent, startup.Pins, frequentCount, recentCount,
+                                                                               AppServices.QuickAccessOrders)
         Dim store As IndexStore = If(service Is Nothing, Nothing, service.Store)
         ' 未接続のルートの項目は、グレー表示する（M1-90）
         Dim unavailableRoots As HashSet(Of UShort) = If(service Is Nothing, Nothing, service.GetUnavailableRootIds())

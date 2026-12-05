@@ -24,6 +24,34 @@ Namespace Viewer
             Return candidates
         End Function
 
+        ''' <summary>
+        ''' 利用の記録から選ぶ（よく使うファイル → 最近使ったファイル。Markdown だけ）。orders を渡すと、起動している間の並びを保つ（02 §4.3、M4-07。
+        ''' Markdown に絞ってから並べる）。
+        ''' </summary>
+        Public Shared Function SelectFrom(usage As UsageStore, recent As RecentStore, markdownExtensions As IEnumerable(Of String), maxCount As Integer,
+                                          Optional orders As QuickAccessOrders = Nothing) As List(Of CandidatePath)
+            If usage Is Nothing Then Throw New ArgumentNullException(NameOf(usage))
+            If recent Is Nothing Then Throw New ArgumentNullException(NameOf(recent))
+            Dim extensions As String() = If(markdownExtensions, Enumerable.Empty(Of String)()).Where(Function(extension) Not String.IsNullOrEmpty(extension)).ToArray()
+            Dim isMarkdown As Func(Of String, Boolean) = Function(path) Not String.IsNullOrEmpty(path) AndAlso extensions.Any(Function(extension) path.EndsWith(extension, StringComparison.OrdinalIgnoreCase))
+            Dim frequent As List(Of UsageEntry) = usage.GetTop(Integer.MaxValue, UsageKind.Files).Where(Function(entry) isMarkdown(entry.Path)).ToList()
+            Dim latest As List(Of RecentEntry) = recent.GetLatest(Integer.MaxValue).Where(Function(entry) Not entry.IsFolder AndAlso isMarkdown(entry.Path)).ToList()
+            Dim frequentPaths As IEnumerable(Of String)
+            Dim recentPaths As IEnumerable(Of String)
+            If orders Is Nothing Then
+                frequentPaths = frequent.Select(Function(entry) entry.Path)
+                recentPaths = latest.Select(Function(entry) entry.Path)
+            Else
+                frequentPaths = orders.Frequent.Arrange(FrequentList, frequent.Take(maxCount), frequent, Function(entry) entry.PathKey, maxCount).Select(Function(entry) entry.Path)
+                recentPaths = orders.Recent.Arrange(RecentList, latest.Take(maxCount), latest, Function(entry) AppDatabase.PathKey(entry.Path), maxCount).Select(Function(entry) entry.Path)
+            End If
+            Return [Select](frequentPaths, recentPaths, extensions, maxCount)
+        End Function
+
+        ''' <summary>並びを保つ一覧の名前（<see cref="StableOrder"/>）。</summary>
+        Private Const FrequentList As String = "quickopen-frequent"
+        Private Const RecentList As String = "quickopen-recent"
+
         Private Shared Sub Add(candidates As List(Of CandidatePath), shown As HashSet(Of String), paths As IEnumerable(Of String), section As CandidateSection,
                                extensions As String(), maxCount As Integer)
             If paths Is Nothing Then Return

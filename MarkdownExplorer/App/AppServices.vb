@@ -378,6 +378,12 @@ Friend NotInheritable Class AppServices
     Private Shared _quickAccess As Task(Of QuickAccessStartup) = NotStarted
 
     ''' <summary>
+    ''' 起動している間の、よく使う・最近使ったの並び（02 §4.3、04 §11、M4-07）。サイドバー・候補表示・クイックオープンで共有する
+    ''' （同じ場所はどの一覧でも同じ前後になる）。履歴の消去・クイックアクセスの設定の適用で捨てる。
+    ''' </summary>
+    Friend Shared ReadOnly Property QuickAccessOrders As New QuickAccessOrders()
+
+    ''' <summary>
     ''' クイックアクセスのデータベースを開き終えたら、その結果を返す Task（<see cref="StartQuickAccess"/> の前は、データベースのない結果）。
     ''' データベースと、開いた結果（壊れていたかどうか）は、この Task の結果として一緒に受け取る。
     ''' </summary>

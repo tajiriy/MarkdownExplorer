@@ -120,7 +120,8 @@ Partial Public Class ExplorerForm
         Dim pins As PinStore = _watchedPins
         Dim entries As List(Of UsageEntry)
         Try
-            entries = Await Task.Run(Function() QuickAccessCandidates.SelectFrequent(usage, kind, pins, count))
+            ' 起動している間は並びを保つ（新しく上位に入った場所は末尾。02 §4.3、M4-07）
+            entries = Await Task.Run(Function() QuickAccessCandidates.SelectFrequent(usage, kind, pins, count, AppServices.QuickAccessOrders))
         Catch ex As Exception
             ' データベースを読めなかった（使用中など）。前の表示のまま
             AppServices.Log.Write(LogLevel.Warning, "よく使うを読めなかった", ex)
@@ -153,7 +154,8 @@ Partial Public Class ExplorerForm
         Dim count As Integer = AppServices.Settings.QuickAccess.RecentCount
         Dim entries As List(Of RecentEntry)
         Try
-            entries = Await Task.Run(Function() recent.GetLatest(count))
+            ' 起動している間は並びを保つ（新しく使った場所は末尾。02 §4.4、M4-07）
+            entries = Await Task.Run(Function() QuickAccessCandidates.SelectRecent(recent, count, AppServices.QuickAccessOrders))
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Warning, "最近使ったを読めなかった", ex)
             Return

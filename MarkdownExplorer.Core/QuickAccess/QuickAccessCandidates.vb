@@ -40,16 +40,39 @@ Namespace QuickAccess
 
         ''' <summary>
         ''' サイドバーの「よく使う」（02 §4.3、M1-96）: kind の種類の上位 count 件。「よく使うから外す」とした場所と、ピン留め済みの場所は除く（pins が Nothing なら、
-        ''' ピン留めでは除かない）。
+        ''' ピン留めでは除かない）。orders を渡すと、起動している間の並びを保つ（M4-07。上位から外れた項目も残り、件数が増えることがある）。
         ''' </summary>
         Public Shared Function SelectFrequent(usage As UsageStore, kind As UsageKind, Optional pins As PinStore = Nothing,
-                                              Optional count As Integer = QuickAccessSettings.DefaultFrequentCount) As List(Of UsageEntry)
+                                              Optional count As Integer = QuickAccessSettings.DefaultFrequentCount,
+                                              Optional orders As QuickAccessOrders = Nothing) As List(Of UsageEntry)
             If usage Is Nothing Then Throw New ArgumentNullException(NameOf(usage))
             If count < 0 Then Throw New ArgumentOutOfRangeException(NameOf(count))
             Dim pinned As HashSet(Of String) = PinnedKeys(pins)
+            If orders IsNot Nothing Then
+                Dim eligible As List(Of UsageEntry) = usage.GetTop(Integer.MaxValue, kind).Where(Function(entry) Not pinned.Contains(entry.PathKey)).ToList()
+                Return orders.Frequent.Arrange(SidebarFrequentList & kind.ToString(), eligible.Take(count), eligible, Function(entry) entry.PathKey, count)
+            End If
             ' ピン留め済みの分を除いても足りるよう、多めに読む
             Return usage.GetTop(count + pinned.Count, kind).Where(Function(entry) Not pinned.Contains(entry.PathKey)).Take(count).ToList()
         End Function
+
+        ''' <summary>
+        ''' サイドバーの「最近使った」（02 §4.4）: 新しい順に count 件（よく使う・ピンに出した場所も除かない）。orders を渡すと、起動している間の並びを保つ（M4-07）。
+        ''' </summary>
+        Public Shared Function SelectRecent(recent As RecentStore, Optional count As Integer = QuickAccessSettings.DefaultRecentCount,
+                                            Optional orders As QuickAccessOrders = Nothing) As List(Of RecentEntry)
+            If recent Is Nothing Then Throw New ArgumentNullException(NameOf(recent))
+            If count < 0 Then Throw New ArgumentOutOfRangeException(NameOf(count))
+            If orders Is Nothing Then Return recent.GetLatest(count)
+            Dim eligible As List(Of RecentEntry) = recent.GetLatest(Integer.MaxValue)
+            Return orders.Recent.Arrange(SidebarRecentList, eligible.Take(count), eligible, Function(entry) AppDatabase.PathKey(entry.Path), count)
+        End Function
+
+        ''' <summary>並びを保つ一覧の名前（<see cref="StableOrder"/>。サイドバーのよく使うは、表示の切り替えの種類を後ろに付ける）。</summary>
+        Private Const SidebarFrequentList As String = "sidebar-frequent-"
+        Private Const SidebarRecentList As String = "sidebar-recent"
+        Private Const CandidatesFrequentList As String = "candidates-frequent"
+        Private Const CandidatesRecentList As String = "candidates-recent"
 
         ''' <summary>ピン留め済みの場所のキー（pins が Nothing なら空）。</summary>
         Private Shared Function PinnedKeys(pins As PinStore) As HashSet(Of String)
@@ -64,10 +87,12 @@ Namespace QuickAccess
 
         ''' <summary>
         ''' 候補を、よく使う（上位 frequentCount 件）→ 最近使った（最新 recentCount 件）の順に返す。pins が Nothing なら、ピン留めでは除かない。
+        ''' orders を渡すと、起動している間の並びを保つ（M4-07。最近使ったは、よく使うの欄に出した場所を除いてから並べる）。
         ''' </summary>
         Public Shared Function [Select](usage As UsageStore, recent As RecentStore, Optional pins As PinStore = Nothing,
                                         Optional frequentCount As Integer = QuickAccessSettings.DefaultFrequentCount,
-                                        Optional recentCount As Integer = QuickAccessSettings.DefaultRecentCount) As List(Of CandidatePath)
+                                        Optional recentCount As Integer = QuickAccessSettings.DefaultRecentCount,
+                                        Optional orders As QuickAccessOrders = Nothing) As List(Of CandidatePath)
             If usage Is Nothing Then Throw New ArgumentNullException(NameOf(usage))
             If recent Is Nothing Then Throw New ArgumentNullException(NameOf(recent))
             If frequentCount < 0 Then Throw New ArgumentOutOfRangeException(NameOf(frequentCount))
@@ -75,6 +100,18 @@ Namespace QuickAccess
             Dim pinned As HashSet(Of String) = PinnedKeys(pins)
             Dim candidates As New List(Of CandidatePath)()
             Dim shown As New HashSet(Of String)(StringComparer.Ordinal)
+            If orders IsNot Nothing Then
+                Dim frequent As List(Of UsageEntry) = usage.GetTop(Integer.MaxValue).Where(Function(entry) Not pinned.Contains(entry.PathKey)).ToList()
+                For Each entry As UsageEntry In orders.Frequent.Arrange(CandidatesFrequentList, frequent.Take(frequentCount), frequent, Function(item) item.PathKey, frequentCount)
+                    shown.Add(entry.PathKey)
+                    candidates.Add(New CandidatePath(entry.Path, entry.IsFolder, CandidateSection.Frequent))
+                Next
+                Dim latest As List(Of RecentEntry) = recent.GetLatest(Integer.MaxValue).Where(Function(entry) Not shown.Contains(AppDatabase.PathKey(entry.Path))).ToList()
+                For Each entry As RecentEntry In orders.Recent.Arrange(CandidatesRecentList, latest.Take(recentCount), latest, Function(item) AppDatabase.PathKey(item.Path), recentCount)
+                    candidates.Add(New CandidatePath(entry.Path, entry.IsFolder, CandidateSection.Recent))
+                Next
+                Return candidates
+            End If
             ' ピン留め済みの分を除いても足りるよう、多めに読む
             For Each entry As UsageEntry In usage.GetTop(frequentCount + pinned.Count)
                 If shown.Count >= frequentCount Then Exit For
