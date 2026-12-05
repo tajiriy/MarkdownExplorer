@@ -36,6 +36,12 @@ Namespace Platform
         Private Shared Function SHGetFileInfo(pszPath As String, dwFileAttributes As UInteger, ByRef psfi As SHFILEINFO, cbFileInfo As UInteger, uFlags As UInteger) As IntPtr
         End Function
 
+        Private Const SHGFI_PIDL As UInteger = &H8UI
+
+        <DllImport("shell32.dll", CharSet:=CharSet.Unicode, EntryPoint:="SHGetFileInfoW", ExactSpelling:=True)>
+        Private Shared Function SHGetFileInfo(pidl As IntPtr, dwFileAttributes As UInteger, ByRef psfi As SHFILEINFO, cbFileInfo As UInteger, uFlags As UInteger) As IntPtr
+        End Function
+
         <DllImport("user32.dll", ExactSpelling:=True)>
         Private Shared Function DestroyIcon(hIcon As IntPtr) As <MarshalAs(UnmanagedType.Bool)> Boolean
         End Function
@@ -90,6 +96,29 @@ Namespace Platform
                                                  SHGFI_SYSICONINDEX Or SHGFI_SMALLICON Or SHGFI_TYPENAME Or SHGFI_USEFILEATTRIBUTES)
             If result = IntPtr.Zero Then Return New ShellIconInfo(-1, "")
             Return New ShellIconInfo(info.iIcon, info.szTypeName)
+        End Function
+
+        ''' <summary>
+        ''' シェルの項目（<c>shell:::{CLSID}</c> の名前や、フォルダのパス）の小さいアイコンの絵（サイドバーの節の見出し。03 §4。M4-37）。シェルの項目を
+        ''' 読み込むので、UI スレッドからは呼ばず、STA スレッドで呼ぶ。その Windows にない項目なら COMException など。アイコンがなければ Nothing。
+        ''' 絵は呼び出し側が Dispose する。
+        ''' </summary>
+        Friend Shared Function SmallImageForShellName(shellName As String) As Bitmap
+            Dim pidl As IntPtr = ShellItemIds.Parse(shellName)
+            Try
+                Dim info As New SHFILEINFO()
+                Dim result As IntPtr = SHGetFileInfo(pidl, 0UI, info, InfoSize, SHGFI_PIDL Or SHGFI_ICON Or SHGFI_SMALLICON)
+                If result = IntPtr.Zero OrElse info.hIcon = IntPtr.Zero Then Return Nothing
+                Try
+                    Using icon As Icon = Icon.FromHandle(info.hIcon)
+                        Return icon.ToBitmap()
+                    End Using
+                Finally
+                    DestroyIcon(info.hIcon)
+                End Try
+            Finally
+                ShellItemIds.Free(pidl)
+            End Try
         End Function
 
         ''' <summary>

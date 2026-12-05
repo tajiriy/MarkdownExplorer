@@ -56,6 +56,8 @@ Partial Public Class ExplorerForm
         Dim index As Integer = SidebarTree.Nodes.IndexOf(_pinsNode) + 1
         SidebarTree.Nodes.Insert(index, _frequentNode)
         SidebarTree.Nodes.Insert(index + 1, _recentNode)
+        SetSectionIcon(_frequentNode, FrequentShellName)
+        SetSectionIcon(_recentNode, RecentShellName())
     End Sub
 
     ''' <summary>
