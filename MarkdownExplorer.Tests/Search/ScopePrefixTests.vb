@@ -44,4 +44,18 @@ Public Class ScopePrefixTests
         Assert.IsFalse(ScopePrefix.HasPrefix("a"))
     End Sub
 
+    ''' <summary>正規表現のボタンが ON なら、/ の形だけを印にし、.\ で始まる入力は正規表現のまま残す（M4-23）。</summary>
+    <TestMethod>
+    Public Sub KeepsBackslashFormForRegex()
+        Dim rest As String = Nothing
+        Assert.IsTrue(ScopePrefix.TryStrip("./spec", rest, slashOnly:=True))
+        Assert.AreEqual("spec", rest)
+        Assert.IsTrue(ScopePrefix.TryStrip("．／spec", rest, slashOnly:=True))
+        Assert.AreEqual("spec", rest)
+        Assert.IsFalse(ScopePrefix.TryStrip(".\d+", rest, slashOnly:=True))
+        Assert.AreEqual(".\d+", rest)
+        Assert.IsFalse(ScopePrefix.HasPrefix("．＼w", slashOnly:=True))
+        Assert.IsTrue(ScopePrefix.HasPrefix(".\d+"), "ボタンが OFF なら \ の形も印")
+    End Sub
+
 End Class

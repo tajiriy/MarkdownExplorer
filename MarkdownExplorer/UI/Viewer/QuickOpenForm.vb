@@ -159,20 +159,26 @@ Public Class QuickOpenForm
                                                .QuickAccess = _quickAccess, .Fuzzy = AppServices.Settings.Search.FuzzySearch,
                                                .ScopePath = If(childrenOnly, DocumentFolder, Nothing), .ScopeChildrenOnly = childrenOnly}
         Dim unavailableRoots As HashSet(Of UShort) = service.GetUnavailableRootIds()
-        Dim started As Task(Of Tuple(Of List(Of SearchResultRow), Integer)) = Nothing
+        Dim started As Task(Of Tuple(Of List(Of SearchResultRow), Integer, ScopeCoverage)) = Nothing
         Try
             ' 表示用の行は、検索と同じ読み取りのロックの中で作る（項目の番号をロックの外へ持ち越さない）
             started = runner.Start(query, options,
                                    Function(index As NameIndex, result As NameSearchResult)
                                        Dim items As List(Of SearchResultRow) = SearchResultRows.Create(index, result, query, options.QuickAccess, unavailableRoots:=unavailableRoots).
                                            Where(Function(row) row.Kind = SearchRowKind.Item AndAlso Not row.IsFolder).Take(MaxResults).ToList()
-                                       Return Tuple.Create(items, result.TotalCount)
+                                       ' 先頭の ./ のとき、文書のフォルダが索引のどこまでにあるか（対象外なら、見つからないのではなく探せないと知らせる。M4-23）
+                                       Dim coverage As ScopeCoverage = If(childrenOnly, service.GetScopeCoverage(index, DocumentFolder), ScopeCoverage.Indexed)
+                                       Return Tuple.Create(items, result.TotalCount, coverage)
                                    End Function)
-            Dim found As Tuple(Of List(Of SearchResultRow), Integer) = Await started
+            Dim found As Tuple(Of List(Of SearchResultRow), Integer, ScopeCoverage) = Await started
             If IsDisposed OrElse version <> _version OrElse Not runner.IsCurrent(started) Then Return
             Dim rows As List(Of SearchResultRow) = found.Item1
             Dim status As String
-            If rows.Count = 0 Then
+            If found.Item3 = ScopeCoverage.NotIndexed Then
+                status = "この文書のフォルダは索引の対象外です（「./」は索引の中のフォルダを探します）"
+            ElseIf rows.Count = 0 AndAlso found.Item3 = ScopeCoverage.Partial Then
+                status = "見つかりません（この文書のフォルダは、一部だけが索引の対象です）"
+            ElseIf rows.Count = 0 Then
                 status = "見つかりません"
             ElseIf found.Item2 > rows.Count Then
                 status = "上位 " & rows.Count & " 件（全 " & found.Item2.ToString("N0") & " 件）"

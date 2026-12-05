@@ -296,13 +296,13 @@ Partial Public Class ExplorerForm
     ''' 入力の範囲（02 §3.4、M4-05）。先頭の <c>./</c> があれば、そのクエリだけ「このフォルダ直下」（範囲の選択は変えない）。なければ範囲の選択のとおり。
     ''' </summary>
     Private Function QueryScope(text As String) As SearchScope
-        Return If(ScopePrefix.HasPrefix(text), SearchScope.Children, SelectedScope)
+        Return If(ScopePrefix.HasPrefix(text, RegexMode), SearchScope.Children, SelectedScope)
     End Function
 
     ''' <summary>入力から先頭の <c>./</c> を外したもの（クエリの解析に渡す。M4-05）。</summary>
-    Private Shared Function QueryText(text As String) As String
+    Private Function QueryText(text As String) As String
         Dim rest As String = Nothing
-        ScopePrefix.TryStrip(text, rest)
+        ScopePrefix.TryStrip(text, rest, RegexMode)
         Return rest
     End Function
 

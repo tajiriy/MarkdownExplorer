@@ -74,7 +74,8 @@ Partial Public Class ExplorerForm
             ' 検索結果（_shownQuery は、検索結果を出している間だけある）
             Dim query As String = If(_shownQuery, searchText)
             title = TabTitles.ForSearch(query)
-            tip = title & "（範囲: " & ScopeComboBox.Text & "）"
+            Dim scope As Integer = CInt(QueryScope(query))
+            tip = title & "（範囲: " & If(scope >= 0 AndAlso scope < ScopeComboBox.Items.Count, ScopeComboBox.Items(scope).ToString(), ScopeComboBox.Text) & "）"
         Else
             title = TabTitles.ForFolder(CurrentFolder)
             tip = CurrentFolder
