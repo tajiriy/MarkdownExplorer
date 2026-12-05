@@ -292,16 +292,69 @@ Public Class ExplorerForm
 
     ''' <summary>
     ''' サイドバーを用意する（02 §4.1）。ドライブの節を置き、その上にピン留め・よく使う・最近使ったの節を足す（M1-92〜）。
-    ''' アイコンは OS の小さいアイコンの大きさにする。0 番は節の見出し用の空の絵。
+    ''' アイコンは OS の小さいアイコンの大きさにする。0 番は空の絵（アイコンを取るまでと、知らせの行）、1・2 番は節・グループの見出しの開閉の矢印
+    ''' （± の箱の代わり。見出しの前の空きをなくす。03 §4、M4-08）。
     ''' </summary>
     Private Sub InitializeSidebar()
         SidebarImageList.ImageSize = SystemInformation.SmallIconSize
-        SidebarImageList.Images.Add(New Bitmap(SidebarImageList.ImageSize.Width, SidebarImageList.ImageSize.Height))
+        ' ImageList は絵を写して持つので、渡した絵は捨てる
+        Using blank As New Bitmap(SidebarImageList.ImageSize.Width, SidebarImageList.ImageSize.Height),
+              collapsed As Bitmap = TreeViewStyle.DrawChevron(SidebarImageList.ImageSize, expanded:=False),
+              expanded As Bitmap = TreeViewStyle.DrawChevron(SidebarImageList.ImageSize, expanded:=True)
+            SidebarImageList.Images.Add(blank)
+            SidebarImageList.Images.Add(collapsed)
+            SidebarImageList.Images.Add(expanded)
+        End Using
+        ' 字下げを詰める（96 DPI で 12px。デザイナの値は DPI に合わせて広がらないので、ここで決める。03 §4、M4-08）
+        SidebarTree.Indent = LogicalToDeviceUnits(SidebarIndent)
+        TreeViewStyle.Apply(SidebarTree)
         _drivesNode = New TreeNode("ドライブ／ネットワーク") With {.ImageIndex = 0, .SelectedImageIndex = 0}
         SidebarTree.Nodes.Add(_drivesNode)
         LoadDrives()
         ' ピン留めの節（M1-92）を一番上に、その下によく使う・最近使った（M1-96・M1-96a）を足す
         StartPins()
+        RefreshSidebarGlyphs()
+    End Sub
+
+    ''' <summary>サイドバーの字下げ（96 DPI での値。03 §4、M4-08）。</summary>
+    Private Const SidebarIndent As Integer = 12
+
+    ''' <summary>サイドバーの開閉の矢印の絵の番号（<see cref="InitializeSidebar"/>）。</summary>
+    Private Const CollapsedGlyph As Integer = 1
+    Private Const ExpandedGlyph As Integer = 2
+
+    ''' <summary>ハンドルを作り直したら（DPI の変更など）、テーマを当て直す。</summary>
+    Private Sub SidebarTree_HandleCreated(sender As Object, e As EventArgs) Handles SidebarTree.HandleCreated
+        TreeViewStyle.Apply(SidebarTree)
+    End Sub
+
+    ''' <summary>節の見出し（いちばん上の項目）とピンのグループか（開閉の矢印を出す項目）。</summary>
+    Private Shared Function IsSidebarHeader(node As TreeNode) As Boolean
+        Return node IsNot Nothing AndAlso (node.Parent Is Nothing OrElse TypeOf node.Tag Is SidebarGroup)
+    End Function
+
+    ''' <summary>見出しの画像を、開閉の状態の矢印にする（子のない見出しは開閉できないので、矢印を出さない）。</summary>
+    Private Shared Sub SetHeaderGlyph(node As TreeNode)
+        If Not IsSidebarHeader(node) Then Return
+        Dim glyph As Integer = If(node.Nodes.Count = 0, 0, If(node.IsExpanded, ExpandedGlyph, CollapsedGlyph))
+        If node.ImageIndex = glyph AndAlso node.SelectedImageIndex = glyph Then Return
+        node.ImageIndex = glyph
+        node.SelectedImageIndex = glyph
+    End Sub
+
+    ''' <summary>すべての見出し（節とピンのグループ）の矢印を、今の開閉に合わせる（節を作ったとき・ピンを並べ直したとき）。</summary>
+    Private Sub RefreshSidebarGlyphs()
+        For Each section As TreeNode In SidebarTree.Nodes
+            SetHeaderGlyph(section)
+            For Each child As TreeNode In section.Nodes
+                SetHeaderGlyph(child)
+            Next
+        Next
+    End Sub
+
+    ''' <summary>見出しを開閉したら、矢印を替える（03 §4、M4-08）。</summary>
+    Private Sub SidebarTree_GlyphExpandOrCollapse(sender As Object, e As TreeViewEventArgs) Handles SidebarTree.AfterExpand, SidebarTree.AfterCollapse
+        SetHeaderGlyph(e.Node)
     End Sub
 
     ''' <summary>
@@ -373,6 +426,11 @@ Public Class ExplorerForm
     ''' <see cref="SidebarEntry"/>（移った操作の種類も持つ。M1-91・M1-92）。中クリックは <see cref="SidebarTree_MouseUp"/>。
     ''' </summary>
     Private Sub SidebarTree_NodeMouseClick(sender As Object, e As TreeNodeMouseClickEventArgs) Handles SidebarTree.NodeMouseClick
+        ' 見出しの矢印（文字より左）のクリックで開閉する（± の箱の代わり。03 §4、M4-08）
+        If e.Button = MouseButtons.Left AndAlso IsSidebarHeader(e.Node) AndAlso e.X < e.Node.Bounds.Left Then
+            e.Node.Toggle()
+            Return
+        End If
         Dim entry As SidebarEntry = SidebarEntryOf(e.Node)
         If entry Is Nothing Then Return
         If e.Button = MouseButtons.Left Then OpenSidebarEntry(entry)

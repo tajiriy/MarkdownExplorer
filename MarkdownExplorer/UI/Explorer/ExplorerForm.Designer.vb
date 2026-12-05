@@ -380,6 +380,8 @@ Partial Class ExplorerForm
         Me.SidebarTree.Name = "SidebarTree"
         Me.SidebarTree.SelectedImageIndex = 0
         Me.SidebarTree.ShowLines = False
+        Me.SidebarTree.ShowPlusMinus = False
+        Me.SidebarTree.ShowRootLines = False
         Me.SidebarTree.ShowNodeToolTips = True
         Me.SidebarTree.Size = New System.Drawing.Size(220, 653)
         Me.SidebarTree.TabIndex = 0

@@ -110,6 +110,7 @@
     <Compile Include="Platform\ShellReveal.vb" />
     <Compile Include="Platform\StaWorker.vb" />
     <Compile Include="Platform\StorageVolumes.vb" />
+    <Compile Include="Platform\TreeViewStyle.vb" />
     <Compile Include="Platform\UserRegistry.vb" />
     <Compile Include="Platform\Win32DirectoryEnumerator.vb" />
     <Compile Include="UI\Explorer\ExplorerForm.vb">
