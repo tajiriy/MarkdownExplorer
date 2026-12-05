@@ -34,6 +34,20 @@ Namespace Platform
             Return type
         End Function
 
+        ''' <summary>
+        ''' メディアを入れ替えうるドライブ（リムーバブル・CD など）の直下か（ドライブの種類だけを見る。メディアは読まない。サイドバーのツリーで、
+        ''' 前のメディアのフォルダを残さないため。M4-35a）。
+        ''' </summary>
+        Friend Shared Function IsRemovableMedia(root As String) As Boolean
+            If root Is Nothing OrElse RootPath.IsUnc(root) OrElse root.Length < 3 Then Return False
+            Try
+                Dim type As DriveType = New DriveInfo(root.Substring(0, 3)).DriveType
+                Return type = DriveType.Removable OrElse type = DriveType.CDRom
+            Catch ex As ArgumentException
+                Return False
+            End Try
+        End Function
+
         ''' <summary>ローカルの固定ドライブのパスか（ドライブの種類だけを見る。ネットワークには問い合わせない）。</summary>
         Friend Shared Function IsLocalFixed(normalizedPath As String) As Boolean
             If normalizedPath Is Nothing OrElse RootPath.IsUnc(normalizedPath) OrElse normalizedPath.Length < 3 Then Return False

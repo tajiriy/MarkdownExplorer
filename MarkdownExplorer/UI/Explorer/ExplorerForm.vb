@@ -427,21 +427,44 @@ Public Class ExplorerForm
     ''' ドライブの節を並べ直す（M1-23）。割り当てたネットワークドライブもここに並ぶ。ドライブの文字はすぐに並べ（問い合わせない）、
     ''' 表示名とアイコンは、ドライブごとに UI スレッドの外で取って入れ替える（切断したネットワークドライブで画面を止めない）。
     ''' ドライブの後に、索引のルートにした UNC の場所（<c>\\nas\share</c>。M1-34）を並べる。こちらは表示名を取らず、パスのまま出す
-    ''' （シェルの表示名は共有の名前だけで、どのサーバーか分からないため）。
+    ''' （シェルの表示名は共有の名前だけで、どのサーバーか分からないため）。並べ直しても残ったドライブ・共有の項目は作り直さない（開いた
+    ''' フォルダのツリーを保つ。M4-35a）。
     ''' </summary>
     Private Sub LoadDrives()
         ' 閉じる途中に、ドライブの抜き差しの知らせから呼ばれたとき
         If IsDisposed Then Return
+        Dim roots As List(Of String) = Environment.GetLogicalDrives().
+            Concat(RootLayout.Create(AppServices.Settings.Indexing.Roots).UncPaths()).Distinct(StringComparer.OrdinalIgnoreCase).ToList()
+        Dim wanted As New HashSet(Of String)(roots, StringComparer.OrdinalIgnoreCase)
         SidebarTree.BeginUpdate()
         Try
-            _drivesNode.Nodes.Clear()
-            For Each root As String In Environment.GetLogicalDrives()
-                _drivesNode.Nodes.Add(NewSidebarFolderNode(root, root.TrimEnd("\"c)))
-                LoadDriveInfo(root)
+            ' 外れたドライブ・共有の項目を除く
+            For i As Integer = _drivesNode.Nodes.Count - 1 To 0 Step -1
+                Dim path As String = TryCast(_drivesNode.Nodes(i).Tag, String)
+                If path Is Nothing OrElse Not wanted.Contains(path) Then _drivesNode.Nodes.RemoveAt(i)
             Next
-            For Each share As String In RootLayout.Create(AppServices.Settings.Indexing.Roots).UncPaths()
-                _drivesNode.Nodes.Add(NewSidebarFolderNode(share, share))
-                LoadDriveInfo(share)
+            ' 並べる順にそろえる（残った項目を使い、なければ作る）。表示名とアイコンは、残った項目も取り直す（メディアの出し入れで替わるため）
+            For k As Integer = 0 To roots.Count - 1
+                Dim root As String = roots(k)
+                Dim at As Integer = -1
+                For j As Integer = k To _drivesNode.Nodes.Count - 1
+                    If String.Equals(TryCast(_drivesNode.Nodes(j).Tag, String), root, StringComparison.OrdinalIgnoreCase) Then
+                        at = j
+                        Exit For
+                    End If
+                Next
+                If at < 0 Then
+                    _drivesNode.Nodes.Insert(k, NewSidebarFolderNode(root, If(RootPath.IsUnc(root), root, root.TrimEnd("\"c))))
+                Else
+                    If at <> k Then
+                        Dim moved As TreeNode = _drivesNode.Nodes(at)
+                        moved.Remove()
+                        _drivesNode.Nodes.Insert(k, moved)
+                    End If
+                    ' メディアを入れ替えうるドライブは、前のメディアのツリーを残さない（畳んで、次に開いたときに読み直す）
+                    If RootKinds.IsRemovableMedia(root) Then ResetSidebarFolder(_drivesNode.Nodes(k))
+                End If
+                LoadDriveInfo(root)
             Next
             _drivesNode.Expand()
         Finally
@@ -473,8 +496,16 @@ Public Class ExplorerForm
             Dim node As TreeNode = _drivesNode.Nodes.Cast(Of TreeNode)().FirstOrDefault(Function(candidate) String.Equals(TryCast(candidate.Tag, String), root, StringComparison.OrdinalIgnoreCase))
             If node Is Nothing Then Return
             If info.Image IsNot Nothing Then
-                If SidebarImageList.Images.ContainsKey(root) Then SidebarImageList.Images.RemoveByKey(root)
-                SidebarImageList.Images.Add(root, info.Image)
+                Dim at As Integer = SidebarImageList.Images.IndexOfKey(root)
+                If at >= 0 Then
+                    ' 同じ番号のまま差し替える（外して足し直すと後ろの絵の番号がずれ、番号で絵を持つほかの項目〔クイックアクセス・フォルダのツリー〕が
+                    ' 別の絵になる。M4-35a）。差し替えは大きさをそろえない（足すときはそろえる）ので、イメージリストの大きさにする
+                    Using sized As New Bitmap(info.Image, SidebarImageList.ImageSize)
+                        SidebarImageList.Images(at) = sized
+                    End Using
+                Else
+                    SidebarImageList.Images.Add(root, info.Image)
+                End If
                 node.ImageKey = root
                 node.SelectedImageKey = root
             End If
@@ -492,6 +523,9 @@ Public Class ExplorerForm
     ''' <see cref="SidebarEntry"/>（移った操作の種類も持つ。M1-91・M1-92）。中クリックは <see cref="SidebarTree_MouseUp"/>。
     ''' </summary>
     Private Sub SidebarTree_NodeMouseClick(sender As Object, e As TreeNodeMouseClickEventArgs) Handles SidebarTree.NodeMouseClick
+        ' 開閉の印（▸。ピンのグループ・ドライブ・フォルダ）のクリックは、TreeView が開閉するだけにする（そこへ移らない。NodeMouseClick は印の
+        ' クリックでも起きる。M4-35a）
+        If SidebarTree.HitTest(e.Location).Location = TreeViewHitTestLocations.PlusMinus Then Return
         ' 見出しの矢印（文字より左）のクリックで開閉する（± の箱の代わり。03 §4、M4-08）。畳むときは子の開閉を保つ（Toggle・Collapse() は
         ' 子もすべて畳むので、ピンのグループの「畳んだ」を覚え、ドライブの下で開いたフォルダも畳んでしまう。M4-35）
         If e.Button = MouseButtons.Left AndAlso IsSidebarHeader(e.Node) AndAlso e.X < e.Node.Bounds.Left Then

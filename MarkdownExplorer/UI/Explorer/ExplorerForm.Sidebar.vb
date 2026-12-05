@@ -1198,9 +1198,12 @@ Partial Public Class ExplorerForm
     ''' <summary>中身を読んでいるフォルダの項目（重ねて読まない）。</summary>
     Private ReadOnly _loadingFolderNodes As New HashSet(Of TreeNode)()
 
-    ''' <summary>フォルダ（ドライブ・共有を含む）の項目。中身は開いたときに読むので、仮の行を置いて開けるようにする。</summary>
-    Private Shared Function NewSidebarFolderNode(path As String, text As String) As TreeNode
-        Dim node As New TreeNode(text) With {.Tag = path, .ToolTipText = path, .ImageIndex = 0, .SelectedImageIndex = 0}
+    ''' <summary>
+    ''' フォルダ（ドライブ・共有を含む）の項目。中身は開いたときに読むので、仮の行を置いて開けるようにする。image はサイドバーのイメージリストの
+    ''' 絵の番号（ドライブ・共有は、取れたら <see cref="LoadDriveInfo"/> が替える）。
+    ''' </summary>
+    Private Shared Function NewSidebarFolderNode(path As String, text As String, Optional image As Integer = 0) As TreeNode
+        Dim node As New TreeNode(text) With {.Tag = path, .ToolTipText = path, .ImageIndex = image, .SelectedImageIndex = image}
         node.Nodes.Add(NewFolderPlaceholder("読み込み中…"))
         Return node
     End Function
@@ -1240,7 +1243,8 @@ Partial Public Class ExplorerForm
             ' 待っている間にドライブを並べ直した（項目がツリーから外れた）・ウィンドウを閉じた
             If IsDisposed OrElse node.TreeView Is Nothing Then Return
             If result.Outcome <> GateOutcome.Completed Then
-                ShowFolderPlaceholder(node, "（この場所が応答しません）")
+                ' 関所の時間（順番を待つ間を含めて 5 秒）に読み終わらなかった・前の読み込みがまだ返らない（応答しない NAS・遅い場所）
+                ShowFolderPlaceholder(node, "（時間内に読めませんでした）")
                 Return
             End If
             Dim names As List(Of String) = result.Value.Entries.Where(Function(entry) entry IsNot Nothing AndAlso entry.IsDirectory).Select(Function(entry) entry.Name).ToList()
@@ -1264,6 +1268,10 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private Sub MergeSidebarFolders(node As TreeNode, folder As String, names As List(Of String))
         Dim wanted As New HashSet(Of String)(names, StringComparer.OrdinalIgnoreCase)
+        ' フォルダのアイコン（まだ取っていなければ空の絵で並べ、取れたら SetSidebarIcon がツリーのフォルダの項目すべてに付ける）
+        Dim folderIcon As Integer = 0
+        Dim iconKnown As Boolean = _sidebarIcons.TryGetValue(IconKey.Folder, folderIcon)
+        Dim firstNew As TreeNode = Nothing
         SidebarTree.BeginUpdate()
         Try
             ' なくなったフォルダと仮の行を除く（残った項目は動かさないので、開いた下を保つ）
@@ -1271,6 +1279,16 @@ Partial Public Class ExplorerForm
                 Dim child As TreeNode = node.Nodes(i)
                 If TypeOf child.Tag IsNot String OrElse Not wanted.Contains(child.Text) Then node.Nodes.RemoveAt(i)
             Next
+            If node.Nodes.Count = 0 Then
+                ' 残った項目がない（初めて開いた・読めなかった後）: まとめて足す（1 つずつ足すより速い。数万のフォルダのため。M4-35a）
+                Dim children(names.Count - 1) As TreeNode
+                For k As Integer = 0 To names.Count - 1
+                    children(k) = NewSidebarFolderNode(IO.Path.Combine(folder, names(k)), names(k), folderIcon)
+                Next
+                node.Nodes.AddRange(children)
+                If children.Length > 0 Then firstNew = children(0)
+                Return
+            End If
             ' 残った項目を名前で引く（大文字小文字だけ違う名前が 2 つあれば、最初のもの）
             Dim existing As New Dictionary(Of String, TreeNode)(StringComparer.OrdinalIgnoreCase)
             For Each child As TreeNode In node.Nodes
@@ -1292,9 +1310,9 @@ Partial Public Class ExplorerForm
                     child.Remove()
                     node.Nodes.Insert(k, child)
                 Else
-                    child = NewSidebarFolderNode(path, names(k))
+                    child = NewSidebarFolderNode(path, names(k), folderIcon)
                     node.Nodes.Insert(k, child)
-                    SetSidebarIcon(child, IconKey.Folder)
+                    If firstNew Is Nothing Then firstNew = child
                 End If
             Next
             ' 読んだフォルダより後ろに残ったもの（大文字小文字だけ違う名前の、2 つ目の古い項目）を除く
@@ -1303,7 +1321,14 @@ Partial Public Class ExplorerForm
             Next
         Finally
             SidebarTree.EndUpdate()
+            If Not iconKnown AndAlso firstNew IsNot Nothing Then SetSidebarIcon(firstNew, IconKey.Folder)
         End Try
+    End Sub
+
+    ''' <summary>フォルダの項目を、まだ読んでいない状態に戻す（畳んで、仮の行だけにする。次に開いたときに読み直す。M4-35a）。</summary>
+    Private Shared Sub ResetSidebarFolder(node As TreeNode)
+        node.Collapse()
+        ShowFolderPlaceholder(node, "読み込み中…")
     End Sub
 
     ''' <summary>読めなかったことを出す（仮の行にしておくので、もう一度開くと読み直す）。</summary>
