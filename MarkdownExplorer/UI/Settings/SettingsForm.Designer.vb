@@ -182,7 +182,7 @@ Partial Class SettingsForm
         'PageTitleLabel
         '
         Me.PageTitleLabel.Dock = System.Windows.Forms.DockStyle.Top
-        Me.PageTitleLabel.Font = New System.Drawing.Font("Yu Gothic UI", 12.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
+        Me.PageTitleLabel.Font = New System.Drawing.Font("Meiryo UI", 12.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
         Me.PageTitleLabel.Location = New System.Drawing.Point(12, 8)
         Me.PageTitleLabel.Name = "PageTitleLabel"
         Me.PageTitleLabel.Size = New System.Drawing.Size(606, 32)
@@ -241,7 +241,7 @@ Partial Class SettingsForm
         Me.Controls.Add(Me.ContentPanel)
         Me.Controls.Add(Me.PageList)
         Me.Controls.Add(Me.ButtonPanel)
-        Me.Font = New System.Drawing.Font("Yu Gothic UI", 9.0!, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
+        Me.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
         Me.MinimizeBox = True
         Me.MinimumSize = New System.Drawing.Size(640, 420)
         Me.Name = "SettingsForm"

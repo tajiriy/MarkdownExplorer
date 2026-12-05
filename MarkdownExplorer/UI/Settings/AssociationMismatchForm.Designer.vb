@@ -121,7 +121,7 @@ Partial Class AssociationMismatchForm
         Me.Controls.Add(Me.RegisteredPathLabel)
         Me.Controls.Add(Me.RegisteredCaptionLabel)
         Me.Controls.Add(Me.MessageLabel)
-        Me.Font = New System.Drawing.Font("Yu Gothic UI", 9.0!, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
+        Me.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
         Me.FormBorderStyle = System.Windows.Forms.FormBorderStyle.FixedDialog
         Me.MaximizeBox = False
         Me.MinimizeBox = False

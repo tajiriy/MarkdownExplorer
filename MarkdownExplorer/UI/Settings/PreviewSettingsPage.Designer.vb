@@ -52,7 +52,7 @@ Partial Class PreviewSettingsPage
         'LimitCaptionLabel
         '
         Me.LimitCaptionLabel.Dock = System.Windows.Forms.DockStyle.Top
-        Me.LimitCaptionLabel.Font = New System.Drawing.Font("Yu Gothic UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
+        Me.LimitCaptionLabel.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
         Me.LimitCaptionLabel.Location = New System.Drawing.Point(0, 0)
         Me.LimitCaptionLabel.Name = "LimitCaptionLabel"
         Me.LimitCaptionLabel.Size = New System.Drawing.Size(600, 24)
@@ -108,7 +108,7 @@ Partial Class PreviewSettingsPage
         'DelayCaptionLabel
         '
         Me.DelayCaptionLabel.Dock = System.Windows.Forms.DockStyle.Top
-        Me.DelayCaptionLabel.Font = New System.Drawing.Font("Yu Gothic UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
+        Me.DelayCaptionLabel.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
         Me.DelayCaptionLabel.Location = New System.Drawing.Point(0, 93)
         Me.DelayCaptionLabel.Name = "DelayCaptionLabel"
         Me.DelayCaptionLabel.Size = New System.Drawing.Size(600, 24)
@@ -163,7 +163,7 @@ Partial Class PreviewSettingsPage
         'ReadmeCaptionLabel
         '
         Me.ReadmeCaptionLabel.Dock = System.Windows.Forms.DockStyle.Top
-        Me.ReadmeCaptionLabel.Font = New System.Drawing.Font("Yu Gothic UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
+        Me.ReadmeCaptionLabel.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
         Me.ReadmeCaptionLabel.Location = New System.Drawing.Point(0, 174)
         Me.ReadmeCaptionLabel.Name = "ReadmeCaptionLabel"
         Me.ReadmeCaptionLabel.Size = New System.Drawing.Size(600, 24)
@@ -184,7 +184,7 @@ Partial Class PreviewSettingsPage
         'ImagesCaptionLabel
         '
         Me.ImagesCaptionLabel.Dock = System.Windows.Forms.DockStyle.Top
-        Me.ImagesCaptionLabel.Font = New System.Drawing.Font("Yu Gothic UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
+        Me.ImagesCaptionLabel.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
         Me.ImagesCaptionLabel.Location = New System.Drawing.Point(0, 230)
         Me.ImagesCaptionLabel.Name = "ImagesCaptionLabel"
         Me.ImagesCaptionLabel.Size = New System.Drawing.Size(600, 24)
@@ -215,7 +215,7 @@ Partial Class PreviewSettingsPage
         'ExtensionsCaptionLabel
         '
         Me.ExtensionsCaptionLabel.Dock = System.Windows.Forms.DockStyle.Top
-        Me.ExtensionsCaptionLabel.Font = New System.Drawing.Font("Yu Gothic UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
+        Me.ExtensionsCaptionLabel.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
         Me.ExtensionsCaptionLabel.Location = New System.Drawing.Point(0, 318)
         Me.ExtensionsCaptionLabel.Name = "ExtensionsCaptionLabel"
         Me.ExtensionsCaptionLabel.Size = New System.Drawing.Size(600, 24)
@@ -288,7 +288,7 @@ Partial Class PreviewSettingsPage
         Me.Controls.Add(Me.LimitNoteLabel)
         Me.Controls.Add(Me.LimitPanel)
         Me.Controls.Add(Me.LimitCaptionLabel)
-        Me.Font = New System.Drawing.Font("Yu Gothic UI", 9.0!, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
+        Me.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
         Me.Name = "PreviewSettingsPage"
         Me.Size = New System.Drawing.Size(600, 435)
         Me.LimitPanel.ResumeLayout(False)

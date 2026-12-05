@@ -55,7 +55,7 @@ Partial Class GeneralSettingsPage
         'StartupCaptionLabel
         '
         Me.StartupCaptionLabel.Dock = System.Windows.Forms.DockStyle.Top
-        Me.StartupCaptionLabel.Font = New System.Drawing.Font("Yu Gothic UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
+        Me.StartupCaptionLabel.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
         Me.StartupCaptionLabel.Location = New System.Drawing.Point(0, 0)
         Me.StartupCaptionLabel.Name = "StartupCaptionLabel"
         Me.StartupCaptionLabel.Size = New System.Drawing.Size(600, 24)
@@ -135,7 +135,7 @@ Partial Class GeneralSettingsPage
         'ViewerCaptionLabel
         '
         Me.ViewerCaptionLabel.Dock = System.Windows.Forms.DockStyle.Top
-        Me.ViewerCaptionLabel.Font = New System.Drawing.Font("Yu Gothic UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
+        Me.ViewerCaptionLabel.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
         Me.ViewerCaptionLabel.Location = New System.Drawing.Point(0, 111)
         Me.ViewerCaptionLabel.Name = "ViewerCaptionLabel"
         Me.ViewerCaptionLabel.Size = New System.Drawing.Size(600, 24)
@@ -166,7 +166,7 @@ Partial Class GeneralSettingsPage
         'ExtensionsCaptionLabel
         '
         Me.ExtensionsCaptionLabel.Dock = System.Windows.Forms.DockStyle.Top
-        Me.ExtensionsCaptionLabel.Font = New System.Drawing.Font("Yu Gothic UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
+        Me.ExtensionsCaptionLabel.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
         Me.ExtensionsCaptionLabel.Location = New System.Drawing.Point(0, 187)
         Me.ExtensionsCaptionLabel.Name = "ExtensionsCaptionLabel"
         Me.ExtensionsCaptionLabel.Size = New System.Drawing.Size(600, 24)
@@ -219,7 +219,7 @@ Partial Class GeneralSettingsPage
         'LogCaptionLabel
         '
         Me.LogCaptionLabel.Dock = System.Windows.Forms.DockStyle.Top
-        Me.LogCaptionLabel.Font = New System.Drawing.Font("Yu Gothic UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
+        Me.LogCaptionLabel.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
         Me.LogCaptionLabel.Location = New System.Drawing.Point(0, 287)
         Me.LogCaptionLabel.Name = "LogCaptionLabel"
         Me.LogCaptionLabel.Size = New System.Drawing.Size(600, 24)
@@ -260,7 +260,7 @@ Partial Class GeneralSettingsPage
         'TransferCaptionLabel
         '
         Me.TransferCaptionLabel.Dock = System.Windows.Forms.DockStyle.Top
-        Me.TransferCaptionLabel.Font = New System.Drawing.Font("Yu Gothic UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
+        Me.TransferCaptionLabel.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
         Me.TransferCaptionLabel.Location = New System.Drawing.Point(0, 380)
         Me.TransferCaptionLabel.Name = "TransferCaptionLabel"
         Me.TransferCaptionLabel.Size = New System.Drawing.Size(600, 24)
@@ -331,7 +331,7 @@ Partial Class GeneralSettingsPage
         Me.Controls.Add(Me.FixedFolderPanel)
         Me.Controls.Add(Me.LastFolderRadioButton)
         Me.Controls.Add(Me.StartupCaptionLabel)
-        Me.Font = New System.Drawing.Font("Yu Gothic UI", 9.0!, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
+        Me.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
         Me.Name = "GeneralSettingsPage"
         Me.Size = New System.Drawing.Size(600, 500)
         Me.FixedFolderPanel.ResumeLayout(False)

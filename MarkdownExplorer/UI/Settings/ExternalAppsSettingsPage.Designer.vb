@@ -49,7 +49,7 @@ Partial Class ExternalAppsSettingsPage
         'EditorCaptionLabel
         '
         Me.EditorCaptionLabel.Dock = System.Windows.Forms.DockStyle.Top
-        Me.EditorCaptionLabel.Font = New System.Drawing.Font("Yu Gothic UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
+        Me.EditorCaptionLabel.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
         Me.EditorCaptionLabel.Location = New System.Drawing.Point(0, 0)
         Me.EditorCaptionLabel.Name = "EditorCaptionLabel"
         Me.EditorCaptionLabel.Size = New System.Drawing.Size(600, 24)
@@ -142,7 +142,7 @@ Partial Class ExternalAppsSettingsPage
         'TerminalCaptionLabel
         '
         Me.TerminalCaptionLabel.Dock = System.Windows.Forms.DockStyle.Top
-        Me.TerminalCaptionLabel.Font = New System.Drawing.Font("Yu Gothic UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
+        Me.TerminalCaptionLabel.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
         Me.TerminalCaptionLabel.Location = New System.Drawing.Point(0, 146)
         Me.TerminalCaptionLabel.Name = "TerminalCaptionLabel"
         Me.TerminalCaptionLabel.Size = New System.Drawing.Size(600, 24)
@@ -244,7 +244,7 @@ Partial Class ExternalAppsSettingsPage
         Me.Controls.Add(Me.EditorArgumentsPanel)
         Me.Controls.Add(Me.EditorPathPanel)
         Me.Controls.Add(Me.EditorCaptionLabel)
-        Me.Font = New System.Drawing.Font("Yu Gothic UI", 9.0!, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
+        Me.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
         Me.Name = "ExternalAppsSettingsPage"
         Me.Size = New System.Drawing.Size(600, 400)
         Me.EditorPathPanel.ResumeLayout(False)

@@ -128,7 +128,7 @@ Partial Class SetupForm
         Me.Controls.Add(Me.CandidateList)
         Me.Controls.Add(Me.SetupButtonPanel)
         Me.Controls.Add(Me.IntroLabel)
-        Me.Font = New System.Drawing.Font("Yu Gothic UI", 9.0!, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
+        Me.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
         Me.MaximizeBox = False
         Me.MinimizeBox = False
         Me.MinimumSize = New System.Drawing.Size(480, 320)

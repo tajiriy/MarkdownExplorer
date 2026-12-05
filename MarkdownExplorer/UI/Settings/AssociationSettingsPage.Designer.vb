@@ -62,7 +62,7 @@ Partial Class AssociationSettingsPage
         'StateCaptionLabel
         '
         Me.StateCaptionLabel.Dock = System.Windows.Forms.DockStyle.Top
-        Me.StateCaptionLabel.Font = New System.Drawing.Font("Yu Gothic UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
+        Me.StateCaptionLabel.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
         Me.StateCaptionLabel.Location = New System.Drawing.Point(0, 76)
         Me.StateCaptionLabel.Name = "StateCaptionLabel"
         Me.StateCaptionLabel.Size = New System.Drawing.Size(600, 24)
@@ -139,7 +139,7 @@ Partial Class AssociationSettingsPage
         'IgnoredCaptionLabel
         '
         Me.IgnoredCaptionLabel.Dock = System.Windows.Forms.DockStyle.Top
-        Me.IgnoredCaptionLabel.Font = New System.Drawing.Font("Yu Gothic UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
+        Me.IgnoredCaptionLabel.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
         Me.IgnoredCaptionLabel.Location = New System.Drawing.Point(0, 347)
         Me.IgnoredCaptionLabel.Name = "IgnoredCaptionLabel"
         Me.IgnoredCaptionLabel.Size = New System.Drawing.Size(600, 24)
@@ -196,7 +196,7 @@ Partial Class AssociationSettingsPage
         Me.Controls.Add(Me.StateCaptionLabel)
         Me.Controls.Add(Me.ExeLabel)
         Me.Controls.Add(Me.DescriptionLabel)
-        Me.Font = New System.Drawing.Font("Yu Gothic UI", 9.0!, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
+        Me.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
         Me.Name = "AssociationSettingsPage"
         Me.Size = New System.Drawing.Size(600, 420)
         Me.ButtonPanel.ResumeLayout(False)

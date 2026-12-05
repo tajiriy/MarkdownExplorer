@@ -54,7 +54,7 @@ Partial Class ViewerSettingsPage
         'ThemeCaptionLabel
         '
         Me.ThemeCaptionLabel.Dock = System.Windows.Forms.DockStyle.Top
-        Me.ThemeCaptionLabel.Font = New System.Drawing.Font("Yu Gothic UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
+        Me.ThemeCaptionLabel.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
         Me.ThemeCaptionLabel.Location = New System.Drawing.Point(0, 0)
         Me.ThemeCaptionLabel.Name = "ThemeCaptionLabel"
         Me.ThemeCaptionLabel.Size = New System.Drawing.Size(600, 24)
@@ -95,7 +95,7 @@ Partial Class ViewerSettingsPage
         'CssCaptionLabel
         '
         Me.CssCaptionLabel.Dock = System.Windows.Forms.DockStyle.Top
-        Me.CssCaptionLabel.Font = New System.Drawing.Font("Yu Gothic UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
+        Me.CssCaptionLabel.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
         Me.CssCaptionLabel.Location = New System.Drawing.Point(0, 81)
         Me.CssCaptionLabel.Name = "CssCaptionLabel"
         Me.CssCaptionLabel.Size = New System.Drawing.Size(600, 24)
@@ -146,7 +146,7 @@ Partial Class ViewerSettingsPage
         'FontCaptionLabel
         '
         Me.FontCaptionLabel.Dock = System.Windows.Forms.DockStyle.Top
-        Me.FontCaptionLabel.Font = New System.Drawing.Font("Yu Gothic UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
+        Me.FontCaptionLabel.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
         Me.FontCaptionLabel.Location = New System.Drawing.Point(0, 180)
         Me.FontCaptionLabel.Name = "FontCaptionLabel"
         Me.FontCaptionLabel.Size = New System.Drawing.Size(600, 24)
@@ -238,7 +238,7 @@ Partial Class ViewerSettingsPage
         'LineBreaksCaptionLabel
         '
         Me.LineBreaksCaptionLabel.Dock = System.Windows.Forms.DockStyle.Top
-        Me.LineBreaksCaptionLabel.Font = New System.Drawing.Font("Yu Gothic UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
+        Me.LineBreaksCaptionLabel.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
         Me.LineBreaksCaptionLabel.Location = New System.Drawing.Point(0, 276)
         Me.LineBreaksCaptionLabel.Name = "LineBreaksCaptionLabel"
         Me.LineBreaksCaptionLabel.Size = New System.Drawing.Size(600, 24)
@@ -269,7 +269,7 @@ Partial Class ViewerSettingsPage
         'ImagesCaptionLabel
         '
         Me.ImagesCaptionLabel.Dock = System.Windows.Forms.DockStyle.Top
-        Me.ImagesCaptionLabel.Font = New System.Drawing.Font("Yu Gothic UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
+        Me.ImagesCaptionLabel.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
         Me.ImagesCaptionLabel.Location = New System.Drawing.Point(0, 364)
         Me.ImagesCaptionLabel.Name = "ImagesCaptionLabel"
         Me.ImagesCaptionLabel.Size = New System.Drawing.Size(600, 24)
@@ -317,7 +317,7 @@ Partial Class ViewerSettingsPage
         Me.Controls.Add(Me.ThemeNoteLabel)
         Me.Controls.Add(Me.ThemePanel)
         Me.Controls.Add(Me.ThemeCaptionLabel)
-        Me.Font = New System.Drawing.Font("Yu Gothic UI", 9.0!, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
+        Me.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
         Me.Name = "ViewerSettingsPage"
         Me.Size = New System.Drawing.Size(600, 440)
         Me.ThemePanel.ResumeLayout(False)

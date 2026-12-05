@@ -754,7 +754,7 @@ Partial Class ExplorerForm
         Me.Controls.Add(Me.SearchBarPanel)
         Me.Controls.Add(Me.ToolbarPanel)
         Me.Controls.Add(Me.StatusBar)
-        Me.Font = New System.Drawing.Font("Yu Gothic UI", 9.0!, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
+        Me.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
         Me.KeyPreview = True
         Me.MinimumSize = New System.Drawing.Size(640, 400)
         Me.Name = "ExplorerForm"

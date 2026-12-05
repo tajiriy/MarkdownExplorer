@@ -454,7 +454,7 @@ Partial Class ViewerForm
         Me.Controls.Add(Me.MainSplit)
         Me.Controls.Add(Me.ViewerToolStrip)
         Me.Controls.Add(Me.StatusBar)
-        Me.Font = New System.Drawing.Font("Yu Gothic UI", 9.0!, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
+        Me.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
         Me.KeyPreview = True
         Me.MinimumSize = New System.Drawing.Size(480, 320)
         Me.Name = "ViewerForm"
