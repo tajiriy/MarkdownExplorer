@@ -28,6 +28,12 @@ Partial Class ExplorerForm
         Me.BreadcrumbToolStrip = New System.Windows.Forms.ToolStrip()
         Me.AddressTextBox = New System.Windows.Forms.TextBox()
         Me.TabBar = New MarkdownExplorer.TabStripBar()
+        Me.TabMenu = New System.Windows.Forms.ContextMenuStrip(Me.components)
+        Me.CloseTabMenuItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.CloseOtherTabsMenuItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.CloseTabsToRightMenuItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.TabMenuSeparator = New System.Windows.Forms.ToolStripSeparator()
+        Me.DuplicateTabMenuItem = New System.Windows.Forms.ToolStripMenuItem()
         Me.CommandToolStrip = New System.Windows.Forms.ToolStrip()
         Me.RefreshButton = New System.Windows.Forms.ToolStripButton()
         Me.SettingsButton = New System.Windows.Forms.ToolStripButton()
@@ -119,6 +125,7 @@ Partial Class ExplorerForm
         Me.ContentSplit.SuspendLayout()
         Me.StatusBar.SuspendLayout()
         Me.SidebarMenu.SuspendLayout()
+        Me.TabMenu.SuspendLayout()
         Me.PreviewPanel.SuspendLayout()
         Me.PreviewGuidePanel.SuspendLayout()
         Me.SuspendLayout()
@@ -748,12 +755,49 @@ Partial Class ExplorerForm
         'TabBar
         '
         Me.TabBar.AccessibleName = "タブ"
+        Me.TabBar.ContextMenuStrip = Me.TabMenu
         Me.TabBar.Dock = System.Windows.Forms.DockStyle.Top
         Me.TabBar.Location = New System.Drawing.Point(0, 0)
         Me.TabBar.Name = "TabBar"
         Me.TabBar.Size = New System.Drawing.Size(1184, 32)
         Me.TabBar.TabIndex = 5
         Me.TabBar.TabStop = False
+        '
+        'TabMenu
+        '
+        Me.TabMenu.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.CloseTabMenuItem, Me.CloseOtherTabsMenuItem, Me.CloseTabsToRightMenuItem, Me.TabMenuSeparator, Me.DuplicateTabMenuItem})
+        Me.TabMenu.Name = "TabMenu"
+        Me.TabMenu.Size = New System.Drawing.Size(221, 98)
+        '
+        'CloseTabMenuItem
+        '
+        Me.CloseTabMenuItem.Name = "CloseTabMenuItem"
+        Me.CloseTabMenuItem.ShortcutKeyDisplayString = "Ctrl+W"
+        Me.CloseTabMenuItem.Size = New System.Drawing.Size(220, 22)
+        Me.CloseTabMenuItem.Text = "タブを閉じる"
+        '
+        'CloseOtherTabsMenuItem
+        '
+        Me.CloseOtherTabsMenuItem.Name = "CloseOtherTabsMenuItem"
+        Me.CloseOtherTabsMenuItem.Size = New System.Drawing.Size(220, 22)
+        Me.CloseOtherTabsMenuItem.Text = "ほかのタブを閉じる"
+        '
+        'CloseTabsToRightMenuItem
+        '
+        Me.CloseTabsToRightMenuItem.Name = "CloseTabsToRightMenuItem"
+        Me.CloseTabsToRightMenuItem.Size = New System.Drawing.Size(220, 22)
+        Me.CloseTabsToRightMenuItem.Text = "右側のタブを閉じる"
+        '
+        'TabMenuSeparator
+        '
+        Me.TabMenuSeparator.Name = "TabMenuSeparator"
+        Me.TabMenuSeparator.Size = New System.Drawing.Size(217, 6)
+        '
+        'DuplicateTabMenuItem
+        '
+        Me.DuplicateTabMenuItem.Name = "DuplicateTabMenuItem"
+        Me.DuplicateTabMenuItem.Size = New System.Drawing.Size(220, 22)
+        Me.DuplicateTabMenuItem.Text = "タブを複製"
         '
         'ExplorerForm
         '
@@ -800,6 +844,7 @@ Partial Class ExplorerForm
         Me.StatusBar.ResumeLayout(False)
         Me.StatusBar.PerformLayout()
         Me.SidebarMenu.ResumeLayout(False)
+        Me.TabMenu.ResumeLayout(False)
         Me.PreviewPanel.ResumeLayout(False)
         Me.PreviewGuidePanel.ResumeLayout(False)
         Me.PreviewGuidePanel.PerformLayout()
@@ -810,6 +855,12 @@ Partial Class ExplorerForm
 
     Friend WithEvents ToolbarPanel As System.Windows.Forms.Panel
     Friend WithEvents TabBar As MarkdownExplorer.TabStripBar
+    Friend WithEvents TabMenu As System.Windows.Forms.ContextMenuStrip
+    Friend WithEvents CloseTabMenuItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents CloseOtherTabsMenuItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents CloseTabsToRightMenuItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents TabMenuSeparator As System.Windows.Forms.ToolStripSeparator
+    Friend WithEvents DuplicateTabMenuItem As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents AddressBarPanel As System.Windows.Forms.Panel
     Friend WithEvents BreadcrumbToolStrip As System.Windows.Forms.ToolStrip
     Friend WithEvents AddressTextBox As System.Windows.Forms.TextBox

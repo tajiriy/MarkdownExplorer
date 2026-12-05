@@ -47,7 +47,8 @@ End Class
 ''' <summary>
 ''' エクスプローラのタブの帯（02 §5.1。04 §3。07 §1 #252。M4-17）。タブ（名前・×）と「＋」を自前で描く。フォーカスを取らない（クリックしても、候補表示など
 ''' 今フォーカスのある場所を閉じない）。タブの選び替え・閉じる・新しいタブは、持ち主へ知らせるだけで、帯の選択は持ち主が <see cref="SelectedIndex"/> で
-''' 決める（切り替える前に、今のタブの処理を取り消すため）。ドラッグの並べ替えだけは帯が並べ替えてから知らせる。入りきらないときは、タブを縮め
+''' 決める（切り替える前に、今のタブの処理を取り消すため）。ドラッグの並べ替えだけは帯が並べ替えてから知らせる。右クリックのメニューは、帯の
+''' ContextMenuStrip（持ち主がデザイナで置く）が出し、どのタブかは <see cref="ContextTabIndex"/> で見る。入りきらないときは、タブを縮め
 ''' （幅の計算は Core の <see cref="TabStripLayout"/>）、それでも入らなければ左右の矢印・ホイールで送る。タブの名前と選んでいるかは、UI Automation に
 ''' 出す（PageTabList・PageTab）。
 ''' </summary>
@@ -101,9 +102,6 @@ Public Class TabStripBar
     ''' <summary>新しいタブを開きたい（＋）。</summary>
     Friend Event NewTabRequested As EventHandler
 
-    ''' <summary>タブを右クリックした（Location は帯の座標）。</summary>
-    Friend Event ContextMenuRequested As EventHandler(Of TabStripEventArgs)
-
     ''' <summary>ドラッグでタブを並べ替えた（帯の並びは替えた後。選んでいるタブも動いた先を指す）。</summary>
     Friend Event TabMoved As EventHandler(Of TabMovedEventArgs)
 
@@ -114,6 +112,19 @@ Public Class TabStripBar
             Return _tabs.AsReadOnly()
         End Get
     End Property
+
+    ''' <summary>
+    ''' 最後に右のボタンを押したタブ（タブの外なら -1）。右クリックのメニュー（帯の ContextMenuStrip）を出すときに、どのタブかを見る（キーでは帯に
+    ''' フォーカスが来ないので、メニューは右クリックでだけ出る）。
+    ''' </summary>
+    <Browsable(False), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)>
+    Friend ReadOnly Property ContextTabIndex As Integer
+        Get
+            Return _contextIndex
+        End Get
+    End Property
+
+    Private _contextIndex As Integer = -1
 
     ''' <summary>選んでいるタブ（なければ -1）。替えると、そのタブが見えるように送る。</summary>
     <Browsable(False), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)>
@@ -228,6 +239,8 @@ Public Class TabStripBar
     ' ---- 並べ方 ----
 
     Private Sub TabsChanged()
+        ' 右クリックしたタブの位置は、タブが替わったら使わない
+        _contextIndex = -1
         Relayout()
         If _selected >= 0 Then EnsureVisible(_selected)
         RefreshHover()
@@ -398,6 +411,7 @@ Public Class TabStripBar
             _selected += 1
         End If
         _pressIndex = target
+        _contextIndex = -1
         Relayout()
         RefreshHover()
         Invalidate()
@@ -421,6 +435,7 @@ Public Class TabStripBar
         _pressButton = e.Button
         _pressPoint = e.Location
         _dragging = False
+        If e.Button = MouseButtons.Right Then _contextIndex = If(hit = Part.Tab OrElse hit = Part.Close, index, -1)
         If e.Button <> MouseButtons.Left Then Return
         Select Case hit
             Case Part.Tab
@@ -456,10 +471,6 @@ Public Class TabStripBar
             Case MouseButtons.Middle
                 If (hit = Part.Tab OrElse hit = Part.Close) AndAlso index = pressedIndex AndAlso index >= 0 Then
                     RaiseEvent CloseRequested(Me, New TabStripEventArgs(index, e.Location))
-                End If
-            Case MouseButtons.Right
-                If (hit = Part.Tab OrElse hit = Part.Close) AndAlso index = pressedIndex AndAlso index >= 0 Then
-                    RaiseEvent ContextMenuRequested(Me, New TabStripEventArgs(index, e.Location))
                 End If
         End Select
     End Sub

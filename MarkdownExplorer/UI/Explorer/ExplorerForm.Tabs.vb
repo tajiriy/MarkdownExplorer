@@ -350,6 +350,85 @@ Partial Public Class ExplorerForm
         Return TryCast(TabBar.Tabs(index).Tag, ExplorerTab)
     End Function
 
+    ' ---- タブの右クリックメニュー（M4-21） ----
+
+    ''' <summary>右クリックしたタブ（メニューを出している間）。</summary>
+    Private _menuTab As ExplorerTab
+
+    ''' <summary>右クリックしたタブを覚え、使えない項目を淡くする。タブの外・名前を変えている間は出さない。</summary>
+    Private Sub TabMenu_Opening(sender As Object, e As ComponentModel.CancelEventArgs) Handles TabMenu.Opening
+        Dim index As Integer = TabBar.ContextTabIndex
+        _menuTab = TabAt(index)
+        If _menuTab Is Nothing OrElse IsRenaming() Then
+            e.Cancel = True
+            Return
+        End If
+        CloseOtherTabsMenuItem.Enabled = _tabs.Count > 1
+        CloseTabsToRightMenuItem.Enabled = index < _tabs.Count - 1
+    End Sub
+
+    ''' <summary>メニューを閉じたら、右クリックしたタブを放す（項目の Click は Closed の前後どちらでも来るので、後に回して放す）。</summary>
+    Private Sub TabMenu_Closed(sender As Object, e As ToolStripDropDownClosedEventArgs) Handles TabMenu.Closed
+        If IsHandleCreated Then BeginInvoke(New MethodInvoker(Sub() _menuTab = Nothing))
+    End Sub
+
+    Private Sub CloseTabMenuItem_Click(sender As Object, e As EventArgs) Handles CloseTabMenuItem.Click
+        CloseTab(_menuTab)
+    End Sub
+
+    Private Sub CloseOtherTabsMenuItem_Click(sender As Object, e As EventArgs) Handles CloseOtherTabsMenuItem.Click
+        CloseOtherTabs(_menuTab)
+    End Sub
+
+    Private Sub CloseTabsToRightMenuItem_Click(sender As Object, e As EventArgs) Handles CloseTabsToRightMenuItem.Click
+        CloseTabsToRight(_menuTab)
+    End Sub
+
+    Private Sub DuplicateTabMenuItem_Click(sender As Object, e As EventArgs) Handles DuplicateTabMenuItem.Click
+        DuplicateTab(_menuTab)
+    End Sub
+
+    ''' <summary>keep のほかのタブを閉じる（keep が今のタブでなければ、先に keep へ切り替える）。</summary>
+    Private Sub CloseOtherTabs(keep As ExplorerTab)
+        If keep Is Nothing OrElse Not _tabs.Contains(keep) OrElse IsRenaming() Then Return
+        If keep IsNot CurrentTab Then SwitchToTab(keep)
+        If keep IsNot CurrentTab Then Return
+        For Each tab As ExplorerTab In _tabs.Where(Function(candidate) candidate IsNot keep).ToList()
+            RemoveTab(tab)
+        Next
+        TabBar.SelectedIndex = _tabs.IndexOf(CurrentTab)
+    End Sub
+
+    ''' <summary>anchor より右のタブを閉じる（今のタブが右にあれば、先に anchor へ切り替える）。</summary>
+    Private Sub CloseTabsToRight(anchor As ExplorerTab)
+        Dim index As Integer = _tabs.IndexOf(anchor)
+        If index < 0 OrElse IsRenaming() Then Return
+        Dim closing As List(Of ExplorerTab) = _tabs.Skip(index + 1).ToList()
+        If closing.Count = 0 Then Return
+        If closing.Contains(CurrentTab) Then SwitchToTab(anchor)
+        If closing.Contains(CurrentTab) Then Return
+        For Each tab As ExplorerTab In closing
+            RemoveTab(tab)
+        Next
+        TabBar.SelectedIndex = _tabs.IndexOf(CurrentTab)
+    End Sub
+
+    ''' <summary>
+    ''' source を複製して、すぐ右に入れて出す（表示・戻る／進むの履歴・検索の条件をすべて写す。02 §5.1）。今のタブなら、今の表示と条件を先に残してから写す。
+    ''' </summary>
+    Private Sub DuplicateTab(source As ExplorerTab)
+        If source Is Nothing OrElse Not _tabs.Contains(source) OrElse IsRenaming() Then Return
+        If source Is CurrentTab Then SaveCurrentTab()
+        Dim copy As ExplorerTab = source.Duplicate()
+        Dim index As Integer = _tabs.IndexOf(source) + 1
+        _tabs.Insert(index, copy)
+        Dim item As TabStripItem = TabBar.Tabs(index - 1)
+        TabBar.InsertTab(index, New TabStripItem(item.Text, item.ToolTipText, copy))
+        ' 今のタブを複製したときは、表示と条件を残し終えているので、そのまま出す
+        If source Is CurrentTab Then ShowTab(copy) Else SwitchToTab(copy)
+        TrimSearchViews()
+    End Sub
+
     ''' <summary>タブで最後にフォーカスがあった場所（切り替えたら、そこへ戻す。初めて表示するタブは一覧）。</summary>
     Private Enum TabFocus
         List
@@ -394,6 +473,19 @@ Partial Public Class ExplorerForm
 
         ''' <summary>後ろに開いたタブの、出したときに数える利用（開いた元の種類。3 秒の決まりのもの。なければ None。M4-20）。</summary>
         Friend Property PendingUsage As NavigationSource = NavigationSource.None
+
+        ''' <summary>複製（履歴・検索の条件・最後のフォーカスの場所を写す。検索結果の表示は、行を手放しても互いに響かないよう別の入れ物にする。M4-21）。</summary>
+        Friend Function Duplicate() As ExplorerTab
+            Dim copy As New ExplorerTab()
+            For i As Integer = 0 To History.Count - 1
+                Dim entry As HistoryEntry = History(i)
+                copy.History.Visit(New HistoryEntry(entry.Path, entry.FocusedName, If(entry.SearchView Is Nothing, Nothing, entry.SearchView.Copy())))
+            Next
+            If History.Index >= 0 Then copy.History.MoveTo(History.Index)
+            copy.SavedSearch = SavedSearch
+            copy.LastFocus = LastFocus
+            Return copy
+        End Function
 
     End Class
 

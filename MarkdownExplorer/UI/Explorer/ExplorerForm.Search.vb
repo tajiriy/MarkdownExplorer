@@ -1792,6 +1792,11 @@ Partial Public Class ExplorerForm
             End Get
         End Property
 
+        ''' <summary>写し（行の一覧は同じものを持つ。出し直すときに写して使うので、行は書き換えない。タブの複製。M4-21）。</summary>
+        Public Function Copy() As SearchView
+            Return New SearchView(Query, Mode, ScopeIndex, SortColumn, SortDescending, Candidates, _rows, FocusedIndex, CountText, TotalCount)
+        End Function
+
         ''' <summary>行を手放す（履歴の古い表示。<see cref="TrimSearchViews"/>）。</summary>
         Public Sub DropRows()
             _rows = Nothing
