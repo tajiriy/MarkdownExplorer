@@ -43,6 +43,7 @@ Partial Class ExplorerForm
         Me.ForwardButton = New System.Windows.Forms.ToolStripButton()
         Me.UpButton = New System.Windows.Forms.ToolStripButton()
         Me.SearchBarPanel = New System.Windows.Forms.Panel()
+        Me.SearchBoxFrame = New System.Windows.Forms.Panel()
         Me.SearchBox = New System.Windows.Forms.TextBox()
         Me.SearchOptionsToolStrip = New System.Windows.Forms.ToolStrip()
         Me.ScopeComboBox = New System.Windows.Forms.ToolStripComboBox()
@@ -113,6 +114,7 @@ Partial Class ExplorerForm
         Me.CommandToolStrip.SuspendLayout()
         Me.NavigationToolStrip.SuspendLayout()
         Me.SearchBarPanel.SuspendLayout()
+        Me.SearchBoxFrame.SuspendLayout()
         Me.SearchOptionsToolStrip.SuspendLayout()
         Me.SearchModeToolStrip.SuspendLayout()
         CType(Me.MainSplit, System.ComponentModel.ISupportInitialize).BeginInit()
@@ -259,7 +261,7 @@ Partial Class ExplorerForm
         '
         'SearchBarPanel
         '
-        Me.SearchBarPanel.Controls.Add(Me.SearchBox)
+        Me.SearchBarPanel.Controls.Add(Me.SearchBoxFrame)
         Me.SearchBarPanel.Controls.Add(Me.SearchOptionsToolStrip)
         Me.SearchBarPanel.Controls.Add(Me.SearchModeToolStrip)
         Me.SearchBarPanel.Dock = System.Windows.Forms.DockStyle.Top
@@ -269,13 +271,26 @@ Partial Class ExplorerForm
         Me.SearchBarPanel.Size = New System.Drawing.Size(1184, 32)
         Me.SearchBarPanel.TabIndex = 1
         '
+        'SearchBoxFrame
+        '
+        Me.SearchBoxFrame.BackColor = System.Drawing.SystemColors.Window
+        Me.SearchBoxFrame.Controls.Add(Me.SearchBox)
+        Me.SearchBoxFrame.Cursor = System.Windows.Forms.Cursors.IBeam
+        Me.SearchBoxFrame.Dock = System.Windows.Forms.DockStyle.Fill
+        Me.SearchBoxFrame.Location = New System.Drawing.Point(274, 2)
+        Me.SearchBoxFrame.Name = "SearchBoxFrame"
+        Me.SearchBoxFrame.Padding = New System.Windows.Forms.Padding(6, 6, 6, 0)
+        Me.SearchBoxFrame.Size = New System.Drawing.Size(694, 28)
+        Me.SearchBoxFrame.TabIndex = 1
+        '
         'SearchBox
         '
+        Me.SearchBox.BorderStyle = System.Windows.Forms.BorderStyle.None
         Me.SearchBox.Dock = System.Windows.Forms.DockStyle.Fill
-        Me.SearchBox.Location = New System.Drawing.Point(274, 2)
+        Me.SearchBox.Location = New System.Drawing.Point(6, 6)
         Me.SearchBox.Name = "SearchBox"
-        Me.SearchBox.Size = New System.Drawing.Size(694, 23)
-        Me.SearchBox.TabIndex = 1
+        Me.SearchBox.Size = New System.Drawing.Size(682, 16)
+        Me.SearchBox.TabIndex = 0
         '
         'SearchOptionsToolStrip
         '
@@ -842,6 +857,8 @@ Partial Class ExplorerForm
         Me.NavigationToolStrip.PerformLayout()
         Me.SearchBarPanel.ResumeLayout(False)
         Me.SearchBarPanel.PerformLayout()
+        Me.SearchBoxFrame.ResumeLayout(False)
+        Me.SearchBoxFrame.PerformLayout()
         Me.SearchOptionsToolStrip.ResumeLayout(False)
         Me.SearchOptionsToolStrip.PerformLayout()
         Me.SearchModeToolStrip.ResumeLayout(False)
@@ -951,4 +968,5 @@ Partial Class ExplorerForm
     Friend WithEvents ImportPinsMenuItem As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents PreviewReloadTimer As System.Windows.Forms.Timer
     Friend WithEvents PreviewButton As System.Windows.Forms.ToolStripButton
+    Friend WithEvents SearchBoxFrame As System.Windows.Forms.Panel
 End Class

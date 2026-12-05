@@ -1734,6 +1734,50 @@ Partial Public Class ExplorerForm
             End Function)
     End Sub
 
+    ' ---- 検索ボックスの枠（03 §1.1。07 §1 #268。M4-33） ----
+    ' 1 行の TextBox は文字の高さより高くできないので、検索バーの高さの枠（SearchBoxFrame）を置き、枠なしの検索ボックスをその縦の中央に入れる。
+    ' 枠の線は自前で描き、フォーカスがあるときは Windows 11 のテキストボックスと同じく下に線を引く。
+
+    ''' <summary>検索ボックスを、枠の縦の中央に置く（枠の大きさ・画面のフォントが変わったとき）。</summary>
+    Private Sub CenterSearchBox()
+        Dim horizontal As Integer = LogicalToDeviceUnits(6)
+        Dim spare As Integer = Math.Max(0, SearchBoxFrame.ClientSize.Height - SearchBox.PreferredHeight)
+        Dim top As Integer = spare \ 2
+        Dim inset As New Padding(horizontal, top, horizontal, 0)
+        If SearchBoxFrame.Padding <> inset Then SearchBoxFrame.Padding = inset
+    End Sub
+
+    Private Sub SearchBoxFrame_Resize(sender As Object, e As EventArgs) Handles SearchBoxFrame.Resize
+        CenterSearchBox()
+        SearchBoxFrame.Invalidate()
+    End Sub
+
+    Private Sub SearchBox_FontChanged(sender As Object, e As EventArgs) Handles SearchBox.FontChanged
+        CenterSearchBox()
+    End Sub
+
+    ''' <summary>枠の線（ふだんは灰色の 1 本、フォーカスがあるときは下に強調の色の 2 本分の線）。</summary>
+    Private Sub SearchBoxFrame_Paint(sender As Object, e As PaintEventArgs) Handles SearchBoxFrame.Paint
+        Dim bounds As Rectangle = SearchBoxFrame.ClientRectangle
+        If bounds.Width <= 0 OrElse bounds.Height <= 0 Then Return
+        ControlPaint.DrawBorder(e.Graphics, bounds, SystemColors.ControlDark, ButtonBorderStyle.Solid)
+        If SearchBox.Focused Then
+            Dim thickness As Integer = Math.Max(2, LogicalToDeviceUnits(2))
+            Using brush As New SolidBrush(SystemColors.Highlight)
+                e.Graphics.FillRectangle(brush, bounds.Left, bounds.Bottom - thickness, bounds.Width, thickness)
+            End Using
+        End If
+    End Sub
+
+    Private Sub SearchBox_FocusChanged(sender As Object, e As EventArgs) Handles SearchBox.GotFocus, SearchBox.LostFocus
+        SearchBoxFrame.Invalidate()
+    End Sub
+
+    ''' <summary>枠の余白（検索ボックスの外）を押しても、検索ボックスにフォーカスを置く。</summary>
+    Private Sub SearchBoxFrame_MouseDown(sender As Object, e As MouseEventArgs) Handles SearchBoxFrame.MouseDown
+        If e.Button = MouseButtons.Left Then SearchBox.Focus()
+    End Sub
+
     ''' <summary>検索の結果のうち、表示に使うもの（索引の読み取りのロックの中で作る。項目の番号はロックの外へ持ち越さない）。</summary>
     Private NotInheritable Class SearchPresentation
 
