@@ -8,20 +8,16 @@ Imports MarkdownExplorer.Core.Tabs
 ' 今の項目（HistoryEntry。検索結果・候補表示は SearchView）として持つ。XML コメントは ExplorerForm.vb の側にだけ書く（部分クラスでは 1 つだけ）。
 Partial Public Class ExplorerForm
 
-    ''' <summary>このウィンドウのタブ（左から順）。</summary>
-    Private ReadOnly _tabs As New List(Of ExplorerTab)()
-
-    ''' <summary>今のタブ（初めて使うときに 1 つ目のタブを作る）。</summary>
-    Private _currentTab As ExplorerTab
+    ''' <summary>
+    ''' このウィンドウのタブの並び（左から順）と、今のタブ・続けて後ろに開いた最後のタブ（入れる位置・閉じたときに出すタブの規則は Core。M4-25）。
+    ''' 帯（TabBar）のタブの並びは、いつもこれと同じにする。
+    ''' </summary>
+    Private ReadOnly _tabList As New TabList(Of ExplorerTab)(New ExplorerTab())
 
     ''' <summary>今のタブ。</summary>
     Private ReadOnly Property CurrentTab As ExplorerTab
         Get
-            If _currentTab Is Nothing Then
-                _currentTab = New ExplorerTab()
-                _tabs.Add(_currentTab)
-            End If
-            Return _currentTab
+            Return _tabList.Current
         End Get
     End Property
 
@@ -35,7 +31,7 @@ Partial Public Class ExplorerForm
     Private Sub TrimSearchViews()
         Dim kept As Integer = 0
         Dim ordered As New List(Of ExplorerTab) From {CurrentTab}
-        ordered.AddRange(_tabs.Where(Function(tab) tab IsNot _currentTab))
+        ordered.AddRange(_tabList.OthersOf(CurrentTab))
         For Each tab As ExplorerTab In ordered
             Dim history As NavigationHistory(Of HistoryEntry) = tab.History
             For i As Integer = history.Count - 1 To 0 Step -1
@@ -62,8 +58,7 @@ Partial Public Class ExplorerForm
     ''' 知らせの表示（索引の読み込み中など）のときの入力。
     ''' </summary>
     Private Sub UpdateTabTitle(Optional searchText As String = Nothing)
-        If _currentTab Is Nothing Then Return
-        Dim index As Integer = _tabs.IndexOf(_currentTab)
+        Dim index As Integer = _tabList.IndexOf(CurrentTab)
         If index < 0 OrElse index >= TabBar.Tabs.Count Then Return
         Dim title As String
         Dim tip As String
@@ -92,8 +87,7 @@ Partial Public Class ExplorerForm
         tab.History.Visit(New HistoryEntry(path, Nothing))
         tab.SavedSearch = NewTabSearch()
         tab.LastFocus = TabFocus.SearchBox
-        Dim index As Integer = _tabs.IndexOf(_currentTab) + 1
-        _tabs.Insert(index, tab)
+        Dim index As Integer = _tabList.InsertAfterCurrent(tab)
         TabBar.InsertTab(index, New TabStripItem(TabTitles.ForFolder(path), path, tab))
         ShowTab(tab)
     End Sub
@@ -104,42 +98,32 @@ Partial Public Class ExplorerForm
         Return New TabSearchState("", search.InitialMode, search.LastScope, False, False)
     End Function
 
-    ''' <summary>今のタブから最後に後ろへ開いたタブ（続けて開いたタブを、開いた順に右へ並べる。タブを切り替えたら忘れる）。</summary>
-    Private _lastBackgroundTab As ExplorerTab
-
     ''' <summary>
     ''' フォルダを新しいタブに後ろで開く（フォルダの中クリック・Ctrl+Enter・右クリックの「新しいタブで開く」・プレビューのフォルダへのリンクの中クリック。
     ''' 02 §5.1・§5.3。M4-20）。今のタブはそのまま。同じタブから続けて開いたタブは、前に開いたタブの右に入れる。後ろのタブは読み込まない（出したときに読む）。
-    ''' 利用は開いた元の種類で数える（すぐ数えるものは今、3 秒の決まりのものは、そのタブを出してから。07 §1 #81）。
+    ''' 利用は、そのタブを出して読み込めたときに、開いた元の種類で数える（すぐ数えるものは読み込めたとき、3 秒の決まりのものはそこから。
+    ''' 開いただけで出さずに閉じたタブ・読み込めなかったタブは数えない。07 §1 #81・#252。M4-25）。
     ''' </summary>
     Private Sub OpenFolderInNewTab(path As String, source As NavigationSource)
         If String.IsNullOrEmpty(path) OrElse IsRenaming() Then Return
         Dim tab As New ExplorerTab()
         tab.History.Visit(New HistoryEntry(path, Nothing))
         tab.SavedSearch = NewTabSearch()
-        Dim after As ExplorerTab = If(_lastBackgroundTab IsNot Nothing AndAlso _tabs.Contains(_lastBackgroundTab), _lastBackgroundTab, CurrentTab)
-        Dim index As Integer = _tabs.IndexOf(after) + 1
-        _tabs.Insert(index, tab)
+        If UsagePolicy.TimingOf(source) <> UsageTiming.Never Then tab.PendingUsage = source
+        Dim index As Integer = _tabList.InsertBackground(tab)
         TabBar.InsertTab(index, New TabStripItem(TabTitles.ForFolder(path), path, tab))
-        _lastBackgroundTab = tab
-        Select Case UsagePolicy.TimingOf(source)
-            Case UsageTiming.Immediately
-                AppServices.RecordUsage(path, True)
-            Case UsageTiming.AfterDwell
-                tab.PendingUsage = source
-        End Select
     End Sub
 
     ''' <summary>次（forward）・前のタブへ（Ctrl+Tab・Ctrl+PageDown／Ctrl+Shift+Tab・Ctrl+PageUp。端では反対の端へ）。</summary>
     Private Sub SwitchToAdjacentTab(forward As Boolean)
-        If _tabs.Count < 2 Then Return
-        Dim index As Integer = TabStripLayout.NextIndex(_tabs.Count, _tabs.IndexOf(CurrentTab), forward)
-        If index >= 0 Then SwitchToTab(_tabs(index))
+        If _tabList.Count < 2 Then Return
+        Dim index As Integer = TabStripLayout.NextIndex(_tabList.Count, _tabList.IndexOf(CurrentTab), forward)
+        If index >= 0 Then SwitchToTab(_tabList.Items(index))
     End Sub
 
     ''' <summary>tab へ切り替える。今のタブで進んでいる処理を取り消し、今の表示・検索の条件・フォーカスの場所を残してから出す。</summary>
     Private Sub SwitchToTab(tab As ExplorerTab)
-        If tab Is Nothing OrElse tab Is CurrentTab OrElse Not _tabs.Contains(tab) Then Return
+        If tab Is Nothing OrElse tab Is CurrentTab OrElse Not _tabList.Contains(tab) Then Return
         ' 一覧で名前を変えている間は切り替えない（一覧が替わると、編集の結果を別の項目に当ててしまう）
         If IsRenaming() Then Return
         SaveCurrentTab()
@@ -148,32 +132,28 @@ Partial Public Class ExplorerForm
 
     ''' <summary>tab を閉じる（Ctrl+W・×・中クリック）。最後のタブならウィンドウを閉じる（確かめない）。今のタブなら、右（なければ左）のタブを出す。</summary>
     Private Sub CloseTab(tab As ExplorerTab)
-        If tab Is Nothing OrElse Not _tabs.Contains(tab) OrElse IsRenaming() Then Return
-        If _tabs.Count <= 1 Then
+        If tab Is Nothing OrElse Not _tabList.Contains(tab) OrElse IsRenaming() Then Return
+        If _tabList.Count <= 1 Then
             Close()
             Return
         End If
         If tab Is CurrentTab Then
-            Dim index As Integer = _tabs.IndexOf(tab)
-            Dim neighbor As ExplorerTab = _tabs(If(index + 1 < _tabs.Count, index + 1, index - 1))
+            Dim neighbor As ExplorerTab = _tabList.NextAfterClosing(tab)
             SaveCurrentTab()
+            ' 今のタブは並びから除けないので、先に出すタブを今のタブにしてから除く（帯の選択は、除くと外れるので ShowTab で付け直す）
+            _tabList.Select(neighbor)
             RemoveTab(tab)
             ShowTab(neighbor)
         Else
             RemoveTab(tab)
-            TabBar.SelectedIndex = _tabs.IndexOf(CurrentTab)
+            TabBar.SelectedIndex = _tabList.IndexOf(CurrentTab)
         End If
     End Sub
 
+    ''' <summary>tab を並びと帯から除く（今のタブでないこと）。</summary>
     Private Sub RemoveTab(tab As ExplorerTab)
-        Dim index As Integer = _tabs.IndexOf(tab)
-        If index < 0 Then Return
-        ' 続けて後ろに開いた最後のタブを閉じたら、その左のタブ（今のタブより右にあるもの）の右へ、次のタブを入れる
-        If tab Is _lastBackgroundTab Then
-            _lastBackgroundTab = If(index - 1 > _tabs.IndexOf(CurrentTab), _tabs(index - 1), Nothing)
-        End If
-        _tabs.RemoveAt(index)
-        TabBar.RemoveTabAt(index)
+        Dim index As Integer = _tabList.Remove(tab)
+        If index >= 0 Then TabBar.RemoveTabAt(index)
     End Sub
 
     ''' <summary>
@@ -218,9 +198,8 @@ Partial Public Class ExplorerForm
 
     ''' <summary>tab を今のタブにして出す（検索の条件を戻し、履歴の今の項目を、戻ると同じ経路で出し直し、最後にフォーカスがあった場所へ戻す）。</summary>
     Private Sub ShowTab(tab As ExplorerTab)
-        _currentTab = tab
-        _lastBackgroundTab = Nothing
-        TabBar.SelectedIndex = _tabs.IndexOf(tab)
+        _tabList.Select(tab)
+        TabBar.SelectedIndex = _tabList.IndexOf(tab)
         Dim saved As TabSearchState = If(tab.SavedSearch, NewTabSearch())
         tab.SavedSearch = Nothing
         ApplyTabSearch(saved)
@@ -233,8 +212,8 @@ Partial Public Class ExplorerForm
         _tabShown = False
         LoadFolder(entry.Path, tab.History.Index, entry.FocusedName, restoreView:=entry.SearchView, tabSwitch:=True,
                    loaded:=Sub()
-                               If tab IsNot _currentTab Then Return
-                               ' 後ろに開いたときの、3 秒の決まりの利用は、出してから数える（M4-20）
+                               If tab IsNot CurrentTab Then Return
+                               ' 後ろに開いたときの利用は、出して読み込めてから数える（M4-20・M4-25）
                                If tab.PendingUsage <> NavigationSource.None Then
                                    NoteNavigation(entry.Path, tab.PendingUsage)
                                    tab.PendingUsage = NavigationSource.None
@@ -242,7 +221,7 @@ Partial Public Class ExplorerForm
                                If searchAgain Then SearchQueryAgain(query)
                                RestoreFocus(place)
                            End Sub,
-                   failed:=Sub(ex) If tab Is _currentTab Then ShowUnreachableTab(entry, searchAgain, query, place))
+                   failed:=Sub(ex) If tab Is CurrentTab Then ShowUnreachableTab(entry, searchAgain, query, place))
         RestoreFocus(place)
         UpdateNavigationButtons()
     End Sub
@@ -342,8 +321,7 @@ Partial Public Class ExplorerForm
 
     ''' <summary>帯の中のドラッグで並べ替えた。タブの並びを帯に合わせる。</summary>
     Private Sub TabBar_TabMoved(sender As Object, e As TabMovedEventArgs) Handles TabBar.TabMoved
-        _tabs.Clear()
-        _tabs.AddRange(TabBar.Tabs.Select(Function(item) DirectCast(item.Tag, ExplorerTab)))
+        _tabList.Reorder(TabBar.Tabs.Select(Function(item) DirectCast(item.Tag, ExplorerTab)))
     End Sub
 
     Private Function TabAt(index As Integer) As ExplorerTab
@@ -364,8 +342,8 @@ Partial Public Class ExplorerForm
             e.Cancel = True
             Return
         End If
-        CloseOtherTabsMenuItem.Enabled = _tabs.Count > 1
-        CloseTabsToRightMenuItem.Enabled = index < _tabs.Count - 1
+        CloseOtherTabsMenuItem.Enabled = _tabList.Count > 1
+        CloseTabsToRightMenuItem.Enabled = _tabList.RightOf(_menuTab).Count > 0
     End Sub
 
     ''' <summary>メニューを閉じたら、右クリックしたタブを放す（項目の Click は Closed の前後どちらでも来るので、後に回して放す）。</summary>
@@ -391,38 +369,36 @@ Partial Public Class ExplorerForm
 
     ''' <summary>keep のほかのタブを閉じる（keep が今のタブでなければ、先に keep へ切り替える）。</summary>
     Private Sub CloseOtherTabs(keep As ExplorerTab)
-        If keep Is Nothing OrElse Not _tabs.Contains(keep) OrElse IsRenaming() Then Return
+        If keep Is Nothing OrElse Not _tabList.Contains(keep) OrElse IsRenaming() Then Return
         If keep IsNot CurrentTab Then SwitchToTab(keep)
         If keep IsNot CurrentTab Then Return
-        For Each tab As ExplorerTab In _tabs.Where(Function(candidate) candidate IsNot keep).ToList()
+        For Each tab As ExplorerTab In _tabList.OthersOf(keep)
             RemoveTab(tab)
         Next
-        TabBar.SelectedIndex = _tabs.IndexOf(CurrentTab)
+        TabBar.SelectedIndex = _tabList.IndexOf(CurrentTab)
     End Sub
 
     ''' <summary>anchor より右のタブを閉じる（今のタブが右にあれば、先に anchor へ切り替える）。</summary>
     Private Sub CloseTabsToRight(anchor As ExplorerTab)
-        Dim index As Integer = _tabs.IndexOf(anchor)
-        If index < 0 OrElse IsRenaming() Then Return
-        Dim closing As List(Of ExplorerTab) = _tabs.Skip(index + 1).ToList()
+        If Not _tabList.Contains(anchor) OrElse IsRenaming() Then Return
+        Dim closing As List(Of ExplorerTab) = _tabList.RightOf(anchor)
         If closing.Count = 0 Then Return
         If closing.Contains(CurrentTab) Then SwitchToTab(anchor)
         If closing.Contains(CurrentTab) Then Return
         For Each tab As ExplorerTab In closing
             RemoveTab(tab)
         Next
-        TabBar.SelectedIndex = _tabs.IndexOf(CurrentTab)
+        TabBar.SelectedIndex = _tabList.IndexOf(CurrentTab)
     End Sub
 
     ''' <summary>
     ''' source を複製して、すぐ右に入れて出す（表示・戻る／進むの履歴・検索の条件をすべて写す。02 §5.1）。今のタブなら、今の表示と条件を先に残してから写す。
     ''' </summary>
     Private Sub DuplicateTab(source As ExplorerTab)
-        If source Is Nothing OrElse Not _tabs.Contains(source) OrElse IsRenaming() Then Return
+        If source Is Nothing OrElse Not _tabList.Contains(source) OrElse IsRenaming() Then Return
         If source Is CurrentTab Then SaveCurrentTab()
         Dim copy As ExplorerTab = source.Duplicate()
-        Dim index As Integer = _tabs.IndexOf(source) + 1
-        _tabs.Insert(index, copy)
+        Dim index As Integer = _tabList.InsertAfter(source, copy)
         Dim item As TabStripItem = TabBar.Tabs(index - 1)
         TabBar.InsertTab(index, New TabStripItem(item.Text, item.ToolTipText, copy))
         ' 今のタブを複製したときは、表示と条件を残し終えているので、そのまま出す
