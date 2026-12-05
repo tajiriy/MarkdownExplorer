@@ -25,4 +25,20 @@ Public Class AppTitleTests
         Assert.AreEqual("docs - MarkdownExplorer", AppTitle.Format("docs", Nothing))
     End Sub
 
+    ''' <summary>本体と Core の版（AssemblyVersion・AssemblyFileVersion）がそろっている（release.ps1 は本体の版だけを確かめるため。07 §1 #264）。</summary>
+    <TestMethod>
+    Public Sub CoreVersionMatchesApp()
+        Dim app As Reflection.Assembly = Reflection.Assembly.Load("MarkdownExplorer")
+        Dim core As Reflection.Assembly = GetType(AppTitle).Assembly
+        Assert.AreEqual(app.GetName().Version, core.GetName().Version, "AssemblyVersion")
+        Assert.AreEqual(FileVersionOf(app), FileVersionOf(core), "AssemblyFileVersion")
+        Assert.AreEqual(app.GetName().Version.ToString(), FileVersionOf(app), "本体の AssemblyVersion と AssemblyFileVersion")
+    End Sub
+
+    Private Shared Function FileVersionOf(assembly As Reflection.Assembly) As String
+        Dim attribute As Reflection.AssemblyFileVersionAttribute =
+            assembly.GetCustomAttributes(GetType(Reflection.AssemblyFileVersionAttribute), False).OfType(Of Reflection.AssemblyFileVersionAttribute)().FirstOrDefault()
+        Return If(attribute Is Nothing, Nothing, attribute.Version)
+    End Function
+
 End Class
