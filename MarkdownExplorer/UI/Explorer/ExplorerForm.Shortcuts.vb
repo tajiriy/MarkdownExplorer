@@ -66,8 +66,11 @@ Partial Public Class ExplorerForm
                 ' 外部エディタで開く（02 §8、M2-54）
                 Return AddressOf OpenSelectionInEditor
             Case Keys.Control Or Keys.N
-                ' 標準エクスプローラと同じく、今のフォルダを新しいウィンドウで開く
-                Return Sub() OpenNewWindow(If(String.IsNullOrEmpty(CurrentFolder), Nothing, CurrentFolder))
+                ' 標準エクスプローラと同じく、今のフォルダを新しいウィンドウで開く（タブを切り替えて読み込んでいる間は、切り替え先のタブのフォルダ）
+                Return Sub()
+                           Dim folder As String = TabFolder()
+                           OpenNewWindow(If(String.IsNullOrEmpty(folder), Nothing, folder))
+                       End Sub
             Case Keys.Control Or Keys.Shift Or Keys.C
                 ' パスのコピー（02 §5.4。ファイル操作のキーではないので、どこでも効く。対象の決め方はピン留めと同じ。M3-19）
                 Return AddressOf CopySelectionPaths

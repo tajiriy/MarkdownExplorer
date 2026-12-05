@@ -78,9 +78,18 @@ Partial Public Class ExplorerForm
         TabBar.UpdateTab(index, title, tip)
     End Sub
 
+    ''' <summary>
+    ''' 今のタブのフォルダ（新しいタブ・新しいウィンドウで開くフォルダ。検索結果・候補表示のときは下のフォルダ）。タブを切り替えて読み込んでいる間は、
+    ''' 一覧はまだ前のタブのものなので、切り替え先のタブの履歴の今の項目のフォルダ（M4 の区切りの spec-reviewer の指摘）。
+    ''' </summary>
+    Private Function TabFolder() As String
+        If Not _tabShown AndAlso CurrentTab.History.Index >= 0 Then Return CurrentTab.History.Current.Path
+        Return CurrentFolder
+    End Function
+
     ''' <summary>新しいタブ（Ctrl+T・＋）。今のタブのフォルダを出し、検索ボックスにフォーカスを置く（候補は出さない。02 §5.1）。</summary>
     Private Sub OpenNewTab()
-        Dim path As String = CurrentFolder
+        Dim path As String = TabFolder()
         If String.IsNullOrEmpty(path) OrElse IsRenaming() Then Return
         SaveCurrentTab()
         Dim tab As New ExplorerTab()
