@@ -111,6 +111,11 @@ Partial Public Class ExplorerForm
         OpenSettings()
     End Sub
 
+    ''' <summary>ツールバーの再読み込み（F5 と同じ。03 §1.1。M1-09 から処理がなく、押しても何も起きなかった。M4 の 2 回目の区切りのレビューの指摘）。</summary>
+    Private Sub RefreshButton_Click(sender As Object, e As EventArgs) Handles RefreshButton.Click
+        Reload()
+    End Sub
+
     ''' <summary>検索ボックスへ移り、文字を全選択する（標準エクスプローラと同じ。続けて打つと置き換わる）。</summary>
     Private Sub FocusSearchBox()
         SearchBox.Focus()
