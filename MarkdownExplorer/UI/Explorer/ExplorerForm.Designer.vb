@@ -386,6 +386,7 @@ Partial Class ExplorerForm
         Me.MainSplit.Size = New System.Drawing.Size(1184, 653)
         Me.MainSplit.SplitterDistance = 220
         Me.MainSplit.TabIndex = 2
+        Me.MainSplit.TabStop = False
         '
         'SidebarTree
         '
@@ -423,6 +424,7 @@ Partial Class ExplorerForm
         Me.ContentSplit.Size = New System.Drawing.Size(960, 653)
         Me.ContentSplit.SplitterDistance = 600
         Me.ContentSplit.TabIndex = 0
+        Me.ContentSplit.TabStop = False
         '
         'ItemList
         '
