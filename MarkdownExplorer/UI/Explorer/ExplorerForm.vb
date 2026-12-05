@@ -119,6 +119,8 @@ Public Class ExplorerForm
         UiFonts.Apply(Me)
         ' アプリのアイコン（03 §4、M4-15）
         Icon = AppIcons.Application
+        ' 題は、最初のフォルダを読み終えるまでもアプリの名前と版（03 §4。M4-29）
+        Text = Core.Startup.AppTitle.Format(Nothing, My.Application.Info.Version)
         ' 検索の範囲は、最後に選んだ範囲から始める（02 §3.3、M4-03）
         SetScopeWithoutRemembering(AppServices.Settings.Search.LastScope)
         ShellIcons.AttachSmallImageList(ItemList)
@@ -1233,9 +1235,8 @@ Public Class ExplorerForm
         _pendingFileIcons.Clear()
         If _fileIconLoader IsNot Nothing Then _fileIconLoader.Reset()
         _contents = contents
-        ' 題はフォルダの名前（ドライブの直下など名前がなければパス）とアプリの名前・版（03 §4。M4-29）
-        Dim folderName As String = If(String.IsNullOrEmpty(contents.Path), Nothing, IO.Path.GetFileName(contents.Path.TrimEnd("\"c)))
-        Text = Core.Startup.AppTitle.Format(If(String.IsNullOrEmpty(folderName), contents.Path, folderName), My.Application.Info.Version)
+        ' 題はフォルダの名前（ドライブの直下・共有の根はパス）とアプリの名前・版（03 §4。M4-29）
+        Text = Core.Startup.AppTitle.ForFolder(contents.Path, My.Application.Info.Version)
         UpdateTabTitle()
         If updateList Then
             ItemList.VirtualListSize = contents.Entries.Count

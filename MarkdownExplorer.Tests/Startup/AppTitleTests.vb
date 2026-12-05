@@ -25,6 +25,20 @@ Public Class AppTitleTests
         Assert.AreEqual("docs - MarkdownExplorer", AppTitle.Format("docs", Nothing))
     End Sub
 
+    ''' <summary>エクスプローラの題は、フォルダの名前。ドライブの直下・共有の根はパス、空ならアプリの名前と版（03 §4）。</summary>
+    <TestMethod>
+    Public Sub FormatsFolderTitle()
+        Dim version As New Version(0, 9, 0, 0)
+        Assert.AreEqual("docs - MarkdownExplorer 0.9.0", AppTitle.ForFolder("C:\work\docs", version))
+        Assert.AreEqual("docs - MarkdownExplorer 0.9.0", AppTitle.ForFolder("C:\work\docs\", version))
+        Assert.AreEqual("C:\ - MarkdownExplorer 0.9.0", AppTitle.ForFolder("C:\", version))
+        Assert.AreEqual("\\server\share - MarkdownExplorer 0.9.0", AppTitle.ForFolder("\\server\share", version))
+        Assert.AreEqual("\\server\share\ - MarkdownExplorer 0.9.0", AppTitle.ForFolder("\\server\share\", version))
+        Assert.AreEqual("sub - MarkdownExplorer 0.9.0", AppTitle.ForFolder("\\server\share\sub", version))
+        Assert.AreEqual("MarkdownExplorer 0.9.0", AppTitle.ForFolder("", version))
+        Assert.AreEqual("MarkdownExplorer 0.9.0", AppTitle.ForFolder(Nothing, version))
+    End Sub
+
     ''' <summary>本体と Core の版（AssemblyVersion・AssemblyFileVersion）がそろっている（release.ps1 は本体の版だけを確かめるため。07 §1 #264）。</summary>
     <TestMethod>
     Public Sub CoreVersionMatchesApp()

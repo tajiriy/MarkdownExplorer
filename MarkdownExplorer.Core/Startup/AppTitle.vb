@@ -1,4 +1,5 @@
 ﻿Imports System.Globalization
+Imports MarkdownExplorer.Core.FileSystem
 
 Namespace Startup
 
@@ -28,6 +29,15 @@ Namespace Startup
             Dim text As String = VersionText(version)
             If text.Length > 0 Then app &= " " & text
             Return If(String.IsNullOrEmpty(subject), app, subject & " - " & app)
+        End Function
+
+        ''' <summary>
+        ''' エクスプローラの題（03 §4）。folder が空ならアプリの名前と版、ドライブの直下・UNC の共有の根はパス（共有の名前だけでは、どのサーバーか
+        ''' 分からないため）、それ以外はフォルダの名前。
+        ''' </summary>
+        Public Shared Function ForFolder(folder As String, version As Version) As String
+            If String.IsNullOrEmpty(folder) Then Return Format(Nothing, version)
+            Return Format(If(FolderPath.GetName(folder), folder), version)
         End Function
 
     End Class
