@@ -1199,6 +1199,37 @@ Partial Public Class ExplorerForm
     Private ReadOnly _loadingFolderNodes As New HashSet(Of TreeNode)()
 
     ''' <summary>
+    ''' リンク（ジャンクション・シンボリックリンク）のフォルダの項目。リンクの下は、ドライブの文字ではローカルに見えても、リンク先がネットワークのことが
+    ''' あるので、サブフォルダの有無を調べない（M4-36a）。
+    ''' </summary>
+    Private ReadOnly _linkFolderNodes As New HashSet(Of TreeNode)()
+
+    ''' <summary>フォルダのツリーの 1 段を読んだ結果（名前は一覧の名前順。リンクか・サブフォルダがあるか〔Nothing は分からない〕は同じ順。M4-36）。</summary>
+    Private NotInheritable Class SidebarFolderRead
+
+        Friend Sub New(names As List(Of String), links As Boolean(), hasSubfolders As Boolean?())
+            Me.Names = names
+            Me.Links = links
+            Me.HasSubfolders = hasSubfolders
+        End Sub
+
+        Friend ReadOnly Property Names As List(Of String)
+        Friend ReadOnly Property Links As Boolean()
+        Friend ReadOnly Property HasSubfolders As Boolean?()
+
+    End Class
+
+    ''' <summary>node がリンクのフォルダか、リンクの下にあるか。</summary>
+    Private Function IsUnderLink(node As TreeNode) As Boolean
+        Dim current As TreeNode = node
+        While current IsNot Nothing
+            If _linkFolderNodes.Contains(current) Then Return True
+            current = current.Parent
+        End While
+        Return False
+    End Function
+
+    ''' <summary>
     ''' サブフォルダがあるかを調べる時間（フォルダを読み始めてから。一覧が並ぶのと、同じ場所のプレビューを待たせ過ぎないよう短く。調べ切れなかった
     ''' 項目には印を出す。M4-36）。
     ''' </summary>
@@ -1257,8 +1288,9 @@ Partial Public Class ExplorerForm
         Try
             Dim showHidden As Boolean = AppServices.Settings.Explorer.ShowHidden
             Dim enumerator As IDirectoryEnumerator = _enumerator
-            Dim result As GateResult(Of Tuple(Of List(Of String), Boolean?())) =
-                Await AppServices.PreviewReads.RunAsync(folder, Function() ReadSidebarFolder(enumerator, folder, showHidden))
+            Dim probe As Boolean = Not IsUnderLink(node)
+            Dim result As GateResult(Of SidebarFolderRead) =
+                Await AppServices.PreviewReads.RunAsync(folder, Function() ReadSidebarFolder(enumerator, folder, showHidden, probe))
             ' 待っている間にドライブを並べ直した（項目がツリーから外れた）・ウィンドウを閉じた
             If IsDisposed OrElse node.TreeView Is Nothing Then Return
             If result.Outcome <> GateOutcome.Completed Then
@@ -1266,7 +1298,7 @@ Partial Public Class ExplorerForm
                 ShowFolderPlaceholder(node, "（時間内に読めませんでした）")
                 Return
             End If
-            MergeSidebarFolders(node, folder, result.Value.Item1, result.Value.Item2)
+            MergeSidebarFolders(node, folder, result.Value)
         Catch ex As Exception When LocationChecker.IsExpected(ex)
             ' 見つからない・アクセス拒否・切断・入っていないドライブなど（想定内）
             AppServices.Log.Write(LogLevel.Info, "サイドバーのフォルダのツリーで読めなかった: " & folder & "（" & ex.GetType().Name & "）")
@@ -1281,20 +1313,23 @@ Partial Public Class ExplorerForm
     End Sub
 
     ''' <summary>
-    ''' folder のサブフォルダの名前（一覧の名前順）と、それぞれにサブフォルダがあるか（Nothing は分からない。02 §4.1。M4-36）。調べるのはローカルの
-    ''' 固定ドライブの下だけで（ネットワーク・リムーバブルは、標準エクスプローラと同じく調べずに印を出す。止まった NAS で待たない）、読み始めて
-    ''' から <see cref="SubfolderProbeBudget"/> まで。UI スレッドの外で呼ぶ。
+    ''' folder のサブフォルダの名前（一覧の名前順）と、それぞれがリンクか、サブフォルダがあるか（Nothing は分からない。02 §4.1。M4-36）。サブフォルダの
+    ''' 有無を調べるのは、ローカルの固定ドライブの下で、リンクの下でないとき（probe）だけ（ネットワーク・リムーバブルは、標準エクスプローラと
+    ''' 同じく調べずに印を出す。止まった NAS で待たない）、読み始めてから <see cref="SubfolderProbeBudget"/> まで。UI スレッドの外で呼ぶ。
     ''' </summary>
-    Private Shared Function ReadSidebarFolder(enumerator As IDirectoryEnumerator, folder As String, showHidden As Boolean) As Tuple(Of List(Of String), Boolean?())
+    Private Shared Function ReadSidebarFolder(enumerator As IDirectoryEnumerator, folder As String, showHidden As Boolean, probe As Boolean) As SidebarFolderRead
         Dim watch As Diagnostics.Stopwatch = Diagnostics.Stopwatch.StartNew()
         Dim contents As FolderContents = FolderContents.Load(enumerator, folder, showHidden, Threading.CancellationToken.None)
         Dim folders As List(Of FileEntry) = contents.Entries.Where(Function(entry) entry IsNot Nothing AndAlso entry.IsDirectory).ToList()
         Dim names As List(Of String) = folders.Select(Function(entry) entry.Name).ToList()
+        Dim links As Boolean() = folders.Select(Function(entry) entry.IsReparsePoint).ToArray()
         ' 残りの時間で調べる（列挙の途中でも止める。ファイルの多いサブフォルダで待たない）
         Dim remaining As TimeSpan = SubfolderProbeBudget - watch.Elapsed
-        If remaining <= TimeSpan.Zero OrElse Not RootKinds.IsLocalFixed(folder) Then Return Tuple.Create(names, New Boolean?(names.Count - 1) {})
+        If Not probe OrElse remaining <= TimeSpan.Zero OrElse Not RootKinds.IsLocalFixed(folder) Then
+            Return New SidebarFolderRead(names, links, New Boolean?(names.Count - 1) {})
+        End If
         Using budget As New Threading.CancellationTokenSource(remaining)
-            Return Tuple.Create(names, SubfolderProbe.Probe(enumerator, folder, folders, showHidden, budget.Token))
+            Return New SidebarFolderRead(names, links, SubfolderProbe.Probe(enumerator, folder, folders, showHidden, budget.Token))
         End Using
     End Function
 
@@ -1303,7 +1338,9 @@ Partial Public Class ExplorerForm
     ''' フォルダの項目は、開いている下のフォルダごと保つ）。サブフォルダがなければ、子のない項目になる（開閉の印が消える）。hasSubfolders は names と
     ''' 同じ順の、それぞれにサブフォルダがあるか（Nothing は調べ切れなかった）で、開閉の印は、ある・分からない項目にだけ出す（M4-36）。
     ''' </summary>
-    Private Sub MergeSidebarFolders(node As TreeNode, folder As String, names As List(Of String), hasSubfolders As Boolean?())
+    Private Sub MergeSidebarFolders(node As TreeNode, folder As String, read As SidebarFolderRead)
+        Dim names As List(Of String) = read.Names
+        Dim hasSubfolders As Boolean?() = read.HasSubfolders
         Dim wanted As New HashSet(Of String)(names, StringComparer.OrdinalIgnoreCase)
         ' 開閉の印を出すか（サブフォルダがある・調べ切れなかった。M4-36）
         Dim expandable As Func(Of Integer, Boolean) = Function(k) Not hasSubfolders(k).HasValue OrElse hasSubfolders(k).Value
@@ -1316,13 +1353,17 @@ Partial Public Class ExplorerForm
             ' なくなったフォルダと仮の行を除く（残った項目は動かさないので、開いた下を保つ）
             For i As Integer = node.Nodes.Count - 1 To 0 Step -1
                 Dim child As TreeNode = node.Nodes(i)
-                If TypeOf child.Tag IsNot String OrElse Not wanted.Contains(child.Text) Then node.Nodes.RemoveAt(i)
+                If TypeOf child.Tag IsNot String OrElse Not wanted.Contains(child.Text) Then
+                    _linkFolderNodes.Remove(child)
+                    node.Nodes.RemoveAt(i)
+                End If
             Next
             If node.Nodes.Count = 0 Then
                 ' 残った項目がない（初めて開いた・読めなかった後）: まとめて足す（1 つずつ足すより速い。数万のフォルダのため。M4-35a）
                 Dim children(names.Count - 1) As TreeNode
                 For k As Integer = 0 To names.Count - 1
                     children(k) = NewSidebarFolderNode(IO.Path.Combine(folder, names(k)), names(k), folderIcon, expandable(k))
+                    If read.Links(k) Then _linkFolderNodes.Add(children(k))
                 Next
                 node.Nodes.AddRange(children)
                 If children.Length > 0 Then firstNew = children(0)
@@ -1350,19 +1391,24 @@ Partial Public Class ExplorerForm
                         node.Nodes.Insert(k, child)
                     End If
                     SetFolderExpandable(child, expandable(k))
+                    If read.Links(k) Then _linkFolderNodes.Add(child) Else _linkFolderNodes.Remove(child)
                 Else
                     child = NewSidebarFolderNode(path, names(k), folderIcon, expandable(k))
+                    If read.Links(k) Then _linkFolderNodes.Add(child)
                     node.Nodes.Insert(k, child)
                     If firstNew Is Nothing Then firstNew = child
                 End If
             Next
             ' 読んだフォルダより後ろに残ったもの（大文字小文字だけ違う名前の、2 つ目の古い項目）を除く
             For i As Integer = node.Nodes.Count - 1 To names.Count Step -1
+                _linkFolderNodes.Remove(node.Nodes(i))
                 node.Nodes.RemoveAt(i)
             Next
         Finally
             SidebarTree.EndUpdate()
             If Not iconKnown AndAlso firstNew IsNot Nothing Then SetSidebarIcon(firstNew, IconKey.Folder)
+            ' ツリーから外れたリンクの項目（外した項目の下・畳んで消した子など）の印を捨てる（参照を溜めない）
+            _linkFolderNodes.RemoveWhere(Function(linkNode) linkNode.TreeView Is Nothing)
         End Try
     End Sub
 
