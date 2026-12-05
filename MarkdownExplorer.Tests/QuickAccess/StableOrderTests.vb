@@ -105,6 +105,12 @@ Public Class StableOrderTests
         Assert.AreEqual("a,b,c", String.Join(",", order.Arrange("list", {"a", "b", "c"}, Nothing, Function(item) item, 3, limit:=3)))
         Assert.AreEqual("b,c,d", String.Join(",", order.Arrange("list", {"d", "b", "c"}, {"a", "b", "c", "d"}, Function(item) item, 3, limit:=3)), "今の上位にない a から外す")
         Assert.AreEqual("a,b,c,d", String.Join(",", New StableOrder().Arrange("list", {"a", "b", "c", "d"}, Nothing, Function(item) item, 3, limit:=3)), "今の上位は外さない")
+        Assert.AreEqual("a,b", String.Join(",", New StableOrder().Arrange("list", {"a", "b"}, Nothing, Function(item) item, 2, limit:=0)), "0 でも今の上位は外さない")
+        ' 2 つ溢れたら、今の上位にない項目を番号の小さい順に外す
+        Dim several As New StableOrder()
+        several.Arrange("list", {"a", "b", "c", "d"}, Nothing, Function(item) item, 4)
+        Assert.AreEqual("c,d,e,f", String.Join(",", several.Arrange("list", {"e", "f"}, {"a", "b", "c", "d", "e", "f"}, Function(item) item, 4, limit:=4)))
+        Assert.ThrowsExactly(Of ArgumentOutOfRangeException)(Function() New StableOrder().Arrange("list", {"a"}, Nothing, Function(item) item, 1, limit:=-1))
     End Sub
 
 End Class

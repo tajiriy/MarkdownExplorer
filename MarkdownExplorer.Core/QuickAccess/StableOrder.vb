@@ -7,7 +7,7 @@
     ''' <item>一覧に初めて出す項目に、その時の順に次の番号を振る（起動して最初に出した一覧の順が、そのまま起動時の並びになる）。番号はこの写し 1 つ
     ''' （よく使う・最近使ったのそれぞれでアプリに 1 つ）で共有するので、同じ場所はどの一覧でも同じ前後になる。</item>
     ''' <item>一覧（サイドバーの表示の切り替えごと・候補表示・クイックオープン）ごとに、出した項目を覚える。上位から外れても、出せる間は残す。</item>
-    ''' <item>件数は設定の 2 倍まで。超えたら、今の上位に入っていない項目を番号の小さい順に外す（残った項目の前後は変わらない）。</item>
+    ''' <item>件数は設定の 2 倍まで（一覧を件数で切るクイックオープンは、その件数まで。M4-24）。超えたら、今の上位に入っていない項目を番号の小さい順に外す（残った項目の前後は変わらない）。</item>
     ''' <item>どの一覧にも出ていない項目が、また上位に入ったら、新しい番号を振る（末尾に足す。ピンを外した・よく使うに戻したときなど）。</item>
     ''' <item><see cref="Reset"/>（履歴の消去・記録しない場所の追加・クイックアクセスの設定の適用）で番号と覚えた項目を捨てる。次の起動では初めから。</item>
     ''' </list>
@@ -33,11 +33,12 @@
         ''' 入っていない項目から外す。
         ''' </summary>
         Public Function Arrange(Of T)(list As String, top As IEnumerable(Of T), eligible As IEnumerable(Of T), keyOf As Func(Of T, String), count As Integer,
-                                      Optional limit As Integer = -1) As List(Of T)
+                                      Optional limit As Integer? = Nothing) As List(Of T)
             If list Is Nothing Then Throw New ArgumentNullException(NameOf(list))
             If top Is Nothing Then Throw New ArgumentNullException(NameOf(top))
             If keyOf Is Nothing Then Throw New ArgumentNullException(NameOf(keyOf))
             If count < 0 Then Throw New ArgumentOutOfRangeException(NameOf(count))
+            If limit.HasValue AndAlso limit.Value < 0 Then Throw New ArgumentOutOfRangeException(NameOf(limit))
             ' 出せる項目（キー → 項目。top の項目を優先する）
             Dim items As New Dictionary(Of String, T)(StringComparer.Ordinal)
             Dim topKeys As New List(Of String)()
@@ -74,7 +75,7 @@
                 Next
                 keys.Sort(Function(a, b) _numbers(a).CompareTo(_numbers(b)))
                 ' 件数の上限: 今の上位に入っていない項目を、番号の小さい順に外す
-                Dim keep As Integer = If(limit >= 0, limit, If(count > Integer.MaxValue \ 2, Integer.MaxValue, count * 2))
+                Dim keep As Integer = If(limit.HasValue, limit.Value, If(count > Integer.MaxValue \ 2, Integer.MaxValue, count * 2))
                 If keys.Count > keep Then
                     Dim inTop As New HashSet(Of String)(topKeys, StringComparer.Ordinal)
                     Dim surplus As Integer = keys.Count - keep
