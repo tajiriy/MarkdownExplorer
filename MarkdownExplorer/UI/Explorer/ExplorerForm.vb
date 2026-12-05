@@ -396,9 +396,12 @@ Public Class ExplorerForm
         Return node IsNot Nothing AndAlso (node.Parent Is Nothing OrElse TypeOf node.Tag Is SidebarGroup)
     End Function
 
-    ''' <summary>見出しの画像を、開閉の状態の矢印にする（子のない見出しは開閉できないので、矢印を出さない）。</summary>
+    ''' <summary>
+    ''' 節の見出しの画像を、開閉の状態の矢印にする（子のない見出しは開閉できないので、矢印を出さない）。ピンのグループ・ドライブ・フォルダは、
+    ''' ツリーの開閉の印（Explorer のテーマの ▸）で開くので、絵の矢印は出さない（ツリーはルートの項目に開閉の印を出さない。M4-35）。
+    ''' </summary>
     Private Shared Sub SetHeaderGlyph(node As TreeNode)
-        If Not IsSidebarHeader(node) Then Return
+        If node Is Nothing OrElse node.Parent IsNot Nothing Then Return
         Dim glyph As Integer = If(node.Nodes.Count = 0, 0, If(node.IsExpanded, ExpandedGlyph, CollapsedGlyph))
         If node.ImageIndex = glyph AndAlso node.SelectedImageIndex = glyph Then Return
         node.ImageIndex = glyph
@@ -433,11 +436,11 @@ Public Class ExplorerForm
         Try
             _drivesNode.Nodes.Clear()
             For Each root As String In Environment.GetLogicalDrives()
-                _drivesNode.Nodes.Add(New TreeNode(root.TrimEnd("\"c)) With {.Tag = root, .ToolTipText = root, .ImageIndex = 0, .SelectedImageIndex = 0})
+                _drivesNode.Nodes.Add(NewSidebarFolderNode(root, root.TrimEnd("\"c)))
                 LoadDriveInfo(root)
             Next
             For Each share As String In RootLayout.Create(AppServices.Settings.Indexing.Roots).UncPaths()
-                _drivesNode.Nodes.Add(New TreeNode(share) With {.Tag = share, .ToolTipText = share, .ImageIndex = 0, .SelectedImageIndex = 0})
+                _drivesNode.Nodes.Add(NewSidebarFolderNode(share, share))
                 LoadDriveInfo(share)
             Next
             _drivesNode.Expand()
@@ -489,9 +492,10 @@ Public Class ExplorerForm
     ''' <see cref="SidebarEntry"/>（移った操作の種類も持つ。M1-91・M1-92）。中クリックは <see cref="SidebarTree_MouseUp"/>。
     ''' </summary>
     Private Sub SidebarTree_NodeMouseClick(sender As Object, e As TreeNodeMouseClickEventArgs) Handles SidebarTree.NodeMouseClick
-        ' 見出しの矢印（文字より左）のクリックで開閉する（± の箱の代わり。03 §4、M4-08）
+        ' 見出しの矢印（文字より左）のクリックで開閉する（± の箱の代わり。03 §4、M4-08）。畳むときは子の開閉を保つ（Toggle・Collapse() は
+        ' 子もすべて畳むので、ピンのグループの「畳んだ」を覚え、ドライブの下で開いたフォルダも畳んでしまう。M4-35）
         If e.Button = MouseButtons.Left AndAlso IsSidebarHeader(e.Node) AndAlso e.X < e.Node.Bounds.Left Then
-            e.Node.Toggle()
+            If e.Node.IsExpanded Then e.Node.Collapse(True) Else e.Node.Expand()
             Return
         End If
         Dim entry As SidebarEntry = SidebarEntryOf(e.Node)
