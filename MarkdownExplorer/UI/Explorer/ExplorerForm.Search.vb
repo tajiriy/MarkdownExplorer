@@ -1237,28 +1237,14 @@ Partial Public Class ExplorerForm
     Private Sub CloseSearchViewForBack()
         Dim view As SearchView = CaptureSearchView()
         If view IsNot Nothing Then
-            _history.Visit(New HistoryEntry(_history.Current.Path, Nothing, view))
-            _history.MoveTo(_history.Index - 1)
+            CurrentTab.History.Visit(New HistoryEntry(CurrentTab.History.Current.Path, Nothing, view))
+            CurrentTab.History.MoveTo(CurrentTab.History.Index - 1)
             TrimSearchViews()
         End If
         Dim hadFocus As Boolean = SearchBox.Focused
         LeaveCandidatesToFolder()
         If hadFocus Then ItemList.Focus()
         UpdateNavigationButtons()
-    End Sub
-
-    ''' <summary>履歴の中で、行を持っておく検索結果・候補の表示の数（新しいものから。古いものは行を手放し、出し直すときに作り直す）。</summary>
-    Private Const MaxSearchViewsWithRows As Integer = 10
-
-    ''' <summary>履歴の古い検索結果・候補の表示の行を手放す（1 つで最大 1,000 行。07 §1 #83）。</summary>
-    Private Sub TrimSearchViews()
-        Dim kept As Integer = 0
-        For i As Integer = _history.Count - 1 To 0 Step -1
-            Dim view As SearchView = _history(i).SearchView
-            If view Is Nothing OrElse view.Rows Is Nothing Then Continue For
-            kept += 1
-            If kept > MaxSearchViewsWithRows Then view.DropRows()
-        Next
     End Sub
 
     ''' <summary>
