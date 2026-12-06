@@ -151,6 +151,7 @@ Namespace Editing
         ''' <summary>描いた（確かめた）対応にする。</summary>
         Public Sub SetMap(map As EditMap)
             _map = map
+            _needsCheck = False
         End Sub
 
         ''' <summary>対応を外す（描き直すまで、ランの書き戻しを受けない）。</summary>
@@ -239,15 +240,86 @@ Namespace Editing
                 If other IsNot run AndAlso other.Start > runStart Then other.Shift(delta)
             Next
             Dim runAfter As String = _text.Substring(runStart, run.Length)
-            ' 表示されない空白だけを打ったときなど、ソースが変わらなければ履歴に残さない（未保存にしない）
+            ' 表示されない空白だけを打ったときなど、ソースが変わらなければ履歴に残さない（未保存にしない。ランの見えている文字はソースから作り直したもの
+            ' なので、確かめの比べには響かない）
             If String.Equals(runBefore, runAfter, StringComparison.Ordinal) Then Return New RunEditResult(RunEditOutcome.NoChange)
             Record(New TextEdit(runStart, runBefore, runAfter), runIndex, group)
+            _needsCheck = True
             Return New RunEditResult(RunEditOutcome.Applied)
         End Function
 
         ''' <summary>ランの見えている文字 index の、ソースの文字数（\ を付けたものは 2）。</summary>
         Private Shared Function Width(run As EditRun, index As Integer) As Integer
             Return run.Offsets(index + 1) - run.Offsets(index)
+        End Function
+
+        ' ---- 文字の編集を終えたとき（M4-50b） ----
+
+        ''' <summary>ランを書き戻してから、まだ変換し直して確かめていないか（文字の編集を終えたときに確かめる）。</summary>
+        Public ReadOnly Property NeedsCheck As Boolean
+            Get
+                Return _needsCheck
+            End Get
+        End Property
+        Private _needsCheck As Boolean
+
+        ''' <summary>
+        ''' 文字の編集を終えた（ページが、ランからフォーカスが外れたと知らせた。04 §7.4）。打った分のまとめを終え、ランが空になっていて、ランだけを包む
+        ''' 強調・リンク・コードの記号があれば、その記号も消す（<c>**太字**</c> の中を消したら <c>****</c> を残さない。<c>****</c> だけの行は区切り線になるため）。
+        ''' 記号を消したら True（対応を外すので、呼び出し側が描き直す）。消した記号は、そのランを打った組とまとめる（1 回の元に戻すで、記号と文字が戻る）。
+        ''' </summary>
+        Public Function FinishRun(token As String, runIndex As Integer) As Boolean
+            Dim merging As Boolean = runIndex = _mergeRun
+            EndMerge()
+            If _map Is Nothing OrElse Not String.Equals(token, _map.Token, StringComparison.Ordinal) OrElse runIndex < 0 OrElse runIndex >= _map.Runs.Count Then Return False
+            Dim run As EditRun = _map.Runs(runIndex)
+            If run.Text.Length > 0 OrElse run.Length > 0 OrElse run.RemoveBefore + run.RemoveAfter = 0 Then Return False
+            Dim start As Integer = run.Start - run.RemoveBefore
+            If start < 0 OrElse run.Start + run.RemoveAfter > _text.Length Then Return False
+            Dim before As String = _text.Substring(start, run.RemoveBefore)
+            Dim after As String = _text.Substring(run.Start, run.RemoveAfter)
+            Dim edit As TextEdit = New TextEdit(start, before & after, "")
+            Dim last As TextEdit = If(_position > 0, _history(_position - 1).Edit, Nothing)
+            _text = _text.Remove(start, edit.Removed.Length)
+            If merging AndAlso last IsNot Nothing AndAlso _position = _history.Count AndAlso _position <> _savedPosition AndAlso last.Start = run.Start AndAlso
+                last.Inserted.Length = 0 Then
+                ' ランの文字を消した組とまとめる（描き直しの位置のずれも、まとめた置き換えで見る）
+                edit = New TextEdit(start, before & last.Removed & after, "")
+                _history(_position - 1) = New HistoryEntry(edit, Nothing, Nothing)
+            Else
+                Push(New HistoryEntry(edit, Nothing, Nothing))
+            End If
+            _version += 1
+            _LastChange = edit
+            _needsCheck = False
+            ClearMap()
+            Return True
+        End Function
+
+        ''' <summary>
+        ''' 確かめを始める（UI スレッドの外で <see cref="EditRendering.Check"/> に渡す中身と目印と番号）。対応がないときは Nothing。
+        ''' </summary>
+        Public Function BeginCheck() As CheckRequest
+            If _map Is Nothing Then Return Nothing
+            Return New CheckRequest(_text, _map.Token, _version)
+        End Function
+
+        ''' <summary>
+        ''' 確かめを終える。確かめの間にソースが替わっていれば <see cref="CheckOutcome.Stale"/>（結果を捨て、終えたときにもう一度確かめる）。形が同じなら、
+        ''' 新しい対応に替えて <see cref="CheckOutcome.Same"/>（目印は同じ）。違えば対応を外して <see cref="CheckOutcome.Different"/>（呼び出し側が今の
+        ''' ソースから描き直し、<see cref="SetMap"/> する）。
+        ''' </summary>
+        Public Function CompleteCheck(request As CheckRequest, map As EditMap) As CheckOutcome
+            If request Is Nothing Then Throw New ArgumentNullException(NameOf(request))
+            If _map Is Nothing OrElse request.Version <> _version OrElse Not String.Equals(request.Token, _map.Token, StringComparison.Ordinal) Then Return CheckOutcome.Stale
+            _needsCheck = False
+            If map IsNot Nothing AndAlso _map.SameShape(map) Then
+                _map = map
+                Return CheckOutcome.Same
+            End If
+            ' 描き直すまで、古い対応へのランの書き戻しを受けない（描き直しは今のソースから作る）
+            ClearMap()
+            Return CheckOutcome.Different
         End Function
 
         ''' <summary>
@@ -453,5 +525,35 @@ Namespace Editing
         Friend ReadOnly Property Dropped As Integer
 
     End Class
+
+
+    ''' <summary>確かめの変換に渡すもの（<see cref="EditSession.BeginCheck"/>）。</summary>
+    Public NotInheritable Class CheckRequest
+
+        Friend Sub New(text As String, token As String, version As Integer)
+            Me.Text = text
+            Me.Token = token
+            Me.Version = version
+        End Sub
+
+        ''' <summary>変換し直すソース。</summary>
+        Public ReadOnly Property Text As String
+
+        ''' <summary>今の目印（同じ形なら、この目印の対応にする）。</summary>
+        Public ReadOnly Property Token As String
+
+        Friend ReadOnly Property Version As Integer
+
+    End Class
+
+    ''' <summary>確かめの結果（<see cref="EditSession.CompleteCheck"/>）。</summary>
+    Public Enum CheckOutcome
+        ''' <summary>確かめの間にソースが替わった（結果を捨てる）。</summary>
+        Stale
+        ''' <summary>形が同じ（新しい対応に替えた。描き直さない）。</summary>
+        Same
+        ''' <summary>形が違う（描き直す）。</summary>
+        Different
+    End Enum
 
 End Namespace
