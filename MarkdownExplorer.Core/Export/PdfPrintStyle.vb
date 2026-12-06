@@ -84,8 +84,11 @@ Namespace Export
             rules.Append(Body).Append(" tr { break-inside: avoid; }").Append(vbLf)
             ' 表は用紙の幅に収まるように、セルの中で折り返す（画面では横にスクロールする〔github-markdown-css は表をブロックにしている〕が、印刷ではスクロール
             ' できず、はみ出した部分が消えるため。表に戻すと、ページをまたぐ表の見出しの行も各ページに出る）。それでも入らない表は切れる
-            rules.Append(Body).Append(" table { display: table; width: auto; max-width: 100%; }").Append(vbLf)
+            rules.Append(Body).Append(" table { display: table; width: auto; max-width: 100%; overflow: visible; }").Append(vbLf)
             rules.Append(Body).Append(" :is(td, th) { overflow-wrap: anywhere; }").Append(vbLf)
+            ' コードブロック（pre）・別行の数式（div.math。app.css）は、画面では横にスクロールする（overflow: auto）が、印刷ではスクロールバーが描かれて
+            ' しまうので、はみ出した部分を切るだけにする（clip はスクロールの入れ物を作らないので、長いコードもページの境目で分かれる。M4-46a）
+            rules.Append(Body).Append(" :is(pre, div.math) { overflow: clip; }").Append(vbLf)
             ' 見出しの前の改ページ（改ページする種類の見出しのうち、最初のものの前ではしない。その前の内容と同じページに続ける）
             Select Case settings.HeadingBreak
                 Case HeadingPageBreak.Level1

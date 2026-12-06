@@ -23,7 +23,8 @@ Public Class PdfPrintStyleTests
         StringAssert.Contains(css, "#content.markdown-body .code-copy { display: none; }")
         StringAssert.Contains(css, "#content.markdown-body :is(h1, h2, h3, h4, h5, h6) { break-after: avoid; break-inside: avoid; }")
         StringAssert.Contains(css, "#content.markdown-body tr { break-inside: avoid; }")
-        StringAssert.Contains(css, "#content.markdown-body table { display: table; width: auto; max-width: 100%; }")
+        StringAssert.Contains(css, "#content.markdown-body table { display: table; width: auto; max-width: 100%; overflow: visible; }")
+        StringAssert.Contains(css, "#content.markdown-body :is(pre, div.math) { overflow: clip; }", "印刷にスクロールバーを描かない")
         StringAssert.Contains(css, "#content.markdown-body :is(td, th) { overflow-wrap: anywhere; }")
         StringAssert.Contains(css, "#content.markdown-body pre:not(.mermaid), #content.markdown-body pre:not(.mermaid) > code { white-space: pre-wrap; overflow-wrap: anywhere; }")
         StringAssert.Contains(css, "#content.markdown-body img, #content.markdown-body .mermaid svg { max-height: 249.4mm; object-fit: contain; }")
@@ -77,8 +78,9 @@ Public Class PdfPrintStyleTests
         Dim settings As New PdfExportSettings() With {.KeepBlocksWhole = True, .WrapCode = False, .KeepImagesWhole = False}
         Dim css As String = CssOf(settings)
         StringAssert.Contains(css, "#content.markdown-body :is(pre:not(.mermaid), table, blockquote, .code-block, .markdown-alert) { break-inside: avoid; }", "図（pre.mermaid）は画像のページ送りに従う")
-        Assert.IsFalse(css.Contains(":is(pre,"))
+        Assert.IsFalse(css.Contains(":is(pre, table"), "図を含む書き方にしない")
         Assert.IsFalse(css.Contains("pre-wrap"))
+        StringAssert.Contains(css, ":is(pre, div.math) { overflow: clip; }", "折り返さないときも、スクロールバーを描かない")
         Assert.IsFalse(css.Contains("object-fit: contain"), "分けるときは縮めない")
         StringAssert.Contains(css, ".print-split > :is(img, svg) { position: absolute; inset: 0;")
     End Sub
