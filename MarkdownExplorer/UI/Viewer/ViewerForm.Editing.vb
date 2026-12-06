@@ -291,6 +291,11 @@ Partial Public Class ViewerForm
         Dim externalImages As Boolean = _externalImages
         Dim hardLineBreaks As Boolean = AppServices.Settings.Viewer.HardLineBreaks
         Try
+            ' ソースの編集の入力欄を出しているなら、描き直す前に確定してもらう（描き直しで、入力欄に打った文字を捨てない。確定で描き直したら、そちらを出す）
+            If _pageEditKind = PageEditStateKind.Source Then
+                Await SyncPageAsync()
+                If IsDisposed OrElse _edit IsNot session OrElse version <> _editRenderVersion Then Return
+            End If
             Do
                 Dim sourceVersion As Integer = session.Version
                 Dim source As String = session.Text

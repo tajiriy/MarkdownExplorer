@@ -1051,6 +1051,19 @@
     }
   }
 
+  // ランを直せるか（ソースの編集の入力欄を出している間は、ほかのランを直せないようにする。入力欄と、ランの文字の編集が同時に起きないように）
+  function setRunsEditable(editable) {
+    if (!editToken) return;
+    const prefix = editToken + ':';
+    const runs = content.querySelectorAll('[data-run]');
+    for (let i = 0; i < runs.length; i++) {
+      if ((runs[i].getAttribute('data-run') || '').indexOf(prefix) !== 0) continue;
+      runs[i].contentEditable = editable ? 'true' : 'false';
+      // 直せない間はフォーカスも入らないようにする（クリックで枠が出ないように）
+      if (editable) runs[i].tabIndex = -1; else runs[i].removeAttribute('tabindex');
+    }
+  }
+
   function postEditRun(run) {
     window.chrome.webview.postMessage({ type: 'editrun', token: editToken, run: editIndex(run, 'data-run'), text: run.textContent, group: editGroup });
   }
@@ -1220,6 +1233,14 @@
     window.chrome.webview.postMessage(message);
   });
 
+  // 入力欄を出している間の Esc は、フォーカスが入力欄の外（本文の別の所）にあっても入力欄を取り消す（03 §5.2。入力欄の中の Esc は、入力欄で扱う）
+  document.addEventListener('keydown', function (event) {
+    if (!sourceEditor || event.key !== 'Escape' || event.isComposing || event.keyCode === 229) return;
+    if (sourceEditor.box.contains(event.target)) return;
+    event.preventDefault();
+    closeSourceEditor(true);
+  });
+
   // 直せない所のダブルクリック（ホストがステータスバーに「ソースを編集」で直せることを出す）
   content.addEventListener('dblclick', function (event) {
     if (!editToken || editRunOf(event.target) || (sourceEditor && sourceEditor.box.contains(event.target))) return;
@@ -1273,6 +1294,7 @@
     cancel.addEventListener('click', function () { closeSourceEditor(true); });
     fit();
     area.focus();
+    setRunsEditable(false);
     postEditState('source', null);
   }
 
@@ -1291,6 +1313,7 @@
     sourceEditor = null;
     if (editor.box.parentNode) editor.box.parentNode.removeChild(editor.box);
     editor.block.classList.remove('edit-source-hidden');
+    setRunsEditable(true);
     if (notify) postEditState('none', null);
   }
 
