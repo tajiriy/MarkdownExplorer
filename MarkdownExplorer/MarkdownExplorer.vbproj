@@ -65,6 +65,19 @@
     <Reference Include="System.Xml.Linq" />
     <Reference Include="System.Data.DataSetExtensions" />
     <Reference Include="System.Net.Http" />
+    <!-- PDF 出力のプレビューの描画（WinRT の Windows.Data.Pdf。OS に付属する winmd を参照するだけで、出力にはコピーしない。04 §1・07 §1 #275。M4-43） -->
+    <Reference Include="Windows.Foundation">
+      <HintPath>$(WINDIR)\System32\WinMetadata\Windows.Foundation.winmd</HintPath>
+      <Private>False</Private>
+    </Reference>
+    <Reference Include="Windows.Data">
+      <HintPath>$(WINDIR)\System32\WinMetadata\Windows.Data.winmd</HintPath>
+      <Private>False</Private>
+    </Reference>
+    <Reference Include="Windows.Storage">
+      <HintPath>$(WINDIR)\System32\WinMetadata\Windows.Storage.winmd</HintPath>
+      <Private>False</Private>
+    </Reference>
   </ItemGroup>
   <ItemGroup>
     <Import Include="Microsoft.VisualBasic" />
@@ -101,6 +114,7 @@
     <Compile Include="Platform\LongPathSetting.vb" />
     <Compile Include="Platform\NativeMethods.vb" />
     <Compile Include="Platform\NetworkDriveNotation.vb" />
+    <Compile Include="Platform\PdfDocumentRenderer.vb" />
     <Compile Include="Platform\ShellIcons.vb" />
     <Compile Include="Platform\ShellItemIds.vb" />
     <Compile Include="Platform\PopupMenu.vb" />
