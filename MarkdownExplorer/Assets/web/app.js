@@ -997,6 +997,8 @@
   // 編集モードの描画にする（token が 8 桁の 16 進でなければ閲覧モード）
   function setupEditing(token) {
     editToken = (typeof token === 'string' && /^[0-9a-f]{8}$/.test(token)) ? token : null;
+    // 本文を差し替えたので、ソースの編集の入力欄はもうない（M4-53）
+    sourceEditor = null;
     document.documentElement.classList.toggle('editing', editToken !== null);
     if (!editToken) return;
     const prefix = editToken + ':';
@@ -1102,6 +1104,183 @@
     selection.addRange(range);
   }
 
+  // ---- 簡易編集: 右クリック・ソースの編集・同期・検索の後のカーソル（02 §7.7、04 §7.4。M4-53） ----
+  // ソースの編集の入力欄（出していなければ null。box・area・block・index）
+  let sourceEditor = null;
+
+  // element を含む、目印の合ういちばん内側のブロック（なければ null）
+  function editBlockOf(element) {
+    let node = element && element.nodeType === 1 ? element : (element ? element.parentElement : null);
+    while (node && node !== content && content.contains(node)) {
+      if (editIndex(node, 'data-block') >= 0) return node;
+      node = node.parentElement;
+    }
+    return null;
+  }
+
+  // 画面の上端にかかるブロック（キーで出したメニューで、文字のカーソルがないとき）
+  function topEditBlock() {
+    const rect = content.getBoundingClientRect();
+    const element = document.elementFromPoint(Math.max(rect.left + 8, 1), 8);
+    const block = element ? editBlockOf(element) : null;
+    if (block) return block;
+    const blocks = content.querySelectorAll('[data-block]');
+    for (let i = 0; i < blocks.length; i++) {
+      if (editIndex(blocks[i], 'data-block') < 0) continue;
+      const r = blocks[i].getBoundingClientRect();
+      if (r.bottom > 0 && r.height > 0) return blocks[i];
+    }
+    return null;
+  }
+
+  // 編集モードの右クリック・Shift+F10 は、WebView2 のメニューを止めて、対象をホストへ送る（ホストがアプリのメニューを出す）。キーで出したもの
+  // （button が -1。技術検証 T9）は、文字のカーソルのあるラン（なければ画面の上端にかかるブロック）を対象にする（M4-47a）。入力欄の中は、
+  // ふつうのメニューのまま。入力欄を出している間の、入力欄の外の右クリックは、メニューを出さずに入力欄へ戻す（先に確定か取り消しをしてもらう。
+  // 入力欄のブロックの番号と、メニューの操作で変わる行がずれないように）
+  document.addEventListener('contextmenu', function (event) {
+    if (!editToken || (sourceEditor && sourceEditor.box.contains(event.target))) return;
+    event.preventDefault();
+    if (sourceEditor) {
+      sourceEditor.area.focus();
+      return;
+    }
+    const keyboard = event.button === -1;
+    const activeRun = editRunOf(document.activeElement);
+    const target = keyboard ? activeRun : event.target;
+    let block = target ? editBlockOf(target) : null;
+    if (!block && keyboard) block = topEditBlock();
+    let x = event.clientX;
+    let y = event.clientY;
+    if (keyboard && !activeRun && block) {
+      const r = block.getBoundingClientRect();
+      x = r.left + 8;
+      y = Math.max(0, r.top) + 8;
+    }
+    const message = { type: 'editmenu', token: editToken, keyboard: keyboard, x: x, y: y };
+    if (block) message.block = editIndex(block, 'data-block');
+    const cell = target && typeof target.closest === 'function' ? target.closest('td, th') : (target && target.parentElement ? target.parentElement.closest('td, th') : null);
+    const table = cell ? cell.closest('table') : null;
+    if (table && content.contains(table) && editIndex(table, 'data-block') >= 0) {
+      message.table = editIndex(table, 'data-block');
+      message.row = cell.parentElement.rowIndex;
+      message.column = cell.cellIndex;
+    }
+    window.chrome.webview.postMessage(message);
+  });
+
+  // 直せない所のダブルクリック（ホストがステータスバーに「ソースを編集」で直せることを出す）
+  content.addEventListener('dblclick', function (event) {
+    if (!editToken || editRunOf(event.target) || (sourceEditor && sourceEditor.box.contains(event.target))) return;
+    window.chrome.webview.postMessage({ type: 'editdenied' });
+  });
+
+  // ソースの編集の入力欄を、ブロックの表示の代わりに出す（等幅の字。中身の行の数に合わせて高さを広げる）
+  function openSourceEditor(token, index, text) {
+    if (!editToken || token !== editToken || !Number.isInteger(index) || index < 0) return;
+    // ブロックが見つからなければ、今の入力欄（あれば）も状態もそのままにする
+    const block = content.querySelector('[data-block="' + editToken + ':' + index + '"]');
+    if (!block) return;
+    closeSourceEditor(false);
+    const box = document.createElement('div');
+    box.className = 'edit-source';
+    const area = document.createElement('textarea');
+    area.value = text;
+    area.spellcheck = false;
+    area.setAttribute('aria-label', 'ソースを編集');
+    const bar = document.createElement('div');
+    bar.className = 'edit-source-bar';
+    const commit = document.createElement('button');
+    commit.type = 'button';
+    commit.textContent = '確定（Ctrl+Enter）';
+    const cancel = document.createElement('button');
+    cancel.type = 'button';
+    cancel.textContent = '取り消し（Esc）';
+    bar.appendChild(commit);
+    bar.appendChild(cancel);
+    box.appendChild(area);
+    box.appendChild(bar);
+    block.parentNode.insertBefore(box, block);
+    block.classList.add('edit-source-hidden');
+    sourceEditor = { box: box, area: area, block: block, index: index };
+    const fit = function () {
+      area.style.height = 'auto';
+      area.style.height = (area.scrollHeight + 2) + 'px';
+    };
+    area.addEventListener('input', fit);
+    area.addEventListener('keydown', function (event) {
+      if (event.isComposing || event.keyCode === 229) return;
+      if (event.key === 'Enter' && event.ctrlKey) {
+        event.preventDefault();
+        commitSourceEditor();
+      } else if (event.key === 'Escape') {
+        event.preventDefault();
+        closeSourceEditor(true);
+      }
+    });
+    commit.addEventListener('click', commitSourceEditor);
+    cancel.addEventListener('click', function () { closeSourceEditor(true); });
+    fit();
+    area.focus();
+    postEditState('source', null);
+  }
+
+  // 入力欄の文字を確定してホストへ送る（ホストが置き換えて描き直す。変わらなければ描き直さないので、すぐ閉じる）
+  function commitSourceEditor() {
+    if (!sourceEditor) return;
+    const editor = sourceEditor;
+    window.chrome.webview.postMessage({ type: 'editsourcecommit', token: editToken, block: editor.index, text: editor.area.value });
+    closeSourceEditor(true);
+  }
+
+  // 入力欄を閉じて、ブロックの表示を戻す（notify なら、直していないことをホストへ知らせる）
+  function closeSourceEditor(notify) {
+    if (!sourceEditor) return;
+    const editor = sourceEditor;
+    sourceEditor = null;
+    if (editor.box.parentNode) editor.box.parentNode.removeChild(editor.box);
+    editor.block.classList.remove('edit-source-hidden');
+    if (notify) postEditState('none', null);
+  }
+
+  // ラン（run）の見えている文字の offset の位置に、文字のカーソルを置く
+  function placeCaret(run, offset) {
+    run.focus();
+    const walker = document.createTreeWalker(run, NodeFilter.SHOW_TEXT);
+    let remaining = offset;
+    let node = walker.nextNode();
+    const range = document.createRange();
+    range.selectNodeContents(run);
+    range.collapse(false);
+    while (node) {
+      if (remaining <= node.nodeValue.length) {
+        range.setStart(node, remaining);
+        range.collapse(true);
+        break;
+      }
+      remaining -= node.nodeValue.length;
+      node = walker.nextNode();
+    }
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+  }
+
+  // ページ内検索の今の一致がランの中なら、強調を消してから、その一致の始めに文字のカーソルを置く（検索のバーを閉じたとき。02 §7.7）
+  function caretToFindHit() {
+    const marks = findCurrent >= 0 && findHits[findCurrent] ? findHits[findCurrent] : null;
+    const mark = marks && marks.length ? marks[0] : null;
+    const run = mark ? editRunOf(mark) : null;
+    if (!run) return;
+    const before = document.createRange();
+    before.selectNodeContents(run);
+    before.setEndBefore(mark);
+    const offset = before.toString().length;
+    clearFindMarks();
+    findHits = [];
+    findCurrent = -1;
+    placeCaret(run, offset);
+  }
+
   // ホストからのメッセージ（PostWebMessageAsJson。ホストからしか届かない）
   window.chrome.webview.addEventListener('message', function (event) {
     const message = event.data;
@@ -1110,6 +1289,20 @@
     if (message.type === 'editrevert') {
       const run = findEditRun(message.token, message.run);
       if (run) revertEditRun(run, String(message.text || ''));
+      return;
+    }
+    if (message.type === 'editsource') {
+      openSourceEditor(message.token, message.block, String(message.text || ''));
+      return;
+    }
+    if (message.type === 'editsync') {
+      // 入力欄を出していれば確定してから返す（ページからのメッセージは順に届くので、ホストはそれまでの editrun をすべて受け取っている）
+      if (sourceEditor) commitSourceEditor();
+      window.chrome.webview.postMessage({ type: 'editsynced', id: message.id });
+      return;
+    }
+    if (message.type === 'editcaret') {
+      if (editToken) caretToFindHit();
       return;
     }
     if (message.type === 'scrollto') {
@@ -1193,9 +1386,11 @@
     findHits = [];
     findCurrent = -1;
     // 本文を替えるので、編集モードの描画をやめる（本文のメッセージに目印があれば、描いた後に編集モードにし直す）。直していたランがあれば、
-    // 編集を終えたことを先に知らせる（差し替えでフォーカスが外れても、目印を外した後なので知らせが出ないため）
+    // 編集を終えたことを先に知らせる（差し替えでフォーカスが外れても、目印を外した後なので知らせが出ないため）。ソースの編集の入力欄も
+    // 同じ（打ちかけの文字は捨てる。ホストは、自分の操作で描き直す前に editsync で確定させる）
     const activeRun = editRunOf(document.activeElement);
     if (activeRun) postEditState('none', activeRun);
+    else if (sourceEditor) postEditState('none', null);
     setupEditing(null);
     switch (message.type) {
       case 'render': {
