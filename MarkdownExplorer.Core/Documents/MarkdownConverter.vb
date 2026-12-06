@@ -101,7 +101,7 @@ Namespace Documents
         Public Shared Function Render(document As MarkdownDocument, Optional hardLineBreaks As Boolean = False) As String
             If document Is Nothing Then Throw New ArgumentNullException(NameOf(document))
             Using writer As New StringWriter(CultureInfo.InvariantCulture)
-                Dim renderer As HtmlRenderer = CreateRenderer(writer, hardLineBreaks)
+                Dim renderer As HtmlRenderer = CreateRenderer(writer, hardLineBreaks, Nothing)
                 renderer.Render(document)
                 writer.Flush()
                 Return writer.ToString()
@@ -109,7 +109,7 @@ Namespace Documents
         End Function
 
         ''' <summary>HTML を書く部品を、この変換の設定で作る（<see cref="Render"/>・<see cref="RenderChunks"/> で共通）。</summary>
-        Private Shared Function CreateRenderer(writer As TextWriter, hardLineBreaks As Boolean) As HtmlRenderer
+        Private Shared Function CreateRenderer(writer As TextWriter, hardLineBreaks As Boolean, customize As Action(Of HtmlRenderer)) As HtmlRenderer
             Dim renderer As New HtmlRenderer(writer)
             Pipeline.Setup(renderer)
             Dim lineBreaks As LineBreakInlineRenderer = renderer.ObjectRenderers.FindExact(Of LineBreakInlineRenderer)()
@@ -119,6 +119,8 @@ Namespace Documents
             If codeRenderer IsNot Nothing Then codeRenderer.BlocksAsDiv.Remove("nomnoml")
             ' フロントマターは、Markdig の既定では何も出さないので、折りたためるメタ情報として出す（02 §7.5）
             renderer.ObjectRenderers.ReplaceOrAdd(Of YamlFrontMatterHtmlRenderer)(New FrontMatterRenderer())
+            ' 簡易編集の描き方（ランを包む。M4-49a）
+            If customize IsNot Nothing Then customize(renderer)
             Return renderer
         End Function
 
@@ -133,11 +135,17 @@ Namespace Documents
         ''' </summary>
         Public Shared Function RenderChunks(document As MarkdownDocument, Optional hardLineBreaks As Boolean = False,
                                             Optional blocksPerChunk As Integer = BlocksPerChunk) As List(Of String)
+            Return RenderChunks(document, hardLineBreaks, blocksPerChunk, Nothing)
+        End Function
+
+        ''' <summary><see cref="RenderChunks(MarkdownDocument, Boolean, Integer)"/> の、描き方を足せるもの（customize。簡易編集。M4-49a）。</summary>
+        Friend Shared Function RenderChunks(document As MarkdownDocument, hardLineBreaks As Boolean, blocksPerChunk As Integer,
+                                            customize As Action(Of HtmlRenderer)) As List(Of String)
             If document Is Nothing Then Throw New ArgumentNullException(NameOf(document))
             If blocksPerChunk < 1 Then Throw New ArgumentOutOfRangeException(NameOf(blocksPerChunk))
             Dim chunks As New List(Of String)()
             Using writer As New StringWriter(CultureInfo.InvariantCulture)
-                Dim renderer As HtmlRenderer = CreateRenderer(writer, hardLineBreaks)
+                Dim renderer As HtmlRenderer = CreateRenderer(writer, hardLineBreaks, customize)
                 Dim output As StringBuilder = writer.GetStringBuilder()
                 Dim start As Integer = 0
                 Dim blocks As Integer = 0
@@ -210,15 +218,19 @@ Namespace Documents
         ''' </summary>
         Public Shared Function ToSafeDocument(source As String, documentPath As String, allowExternalImages As Boolean, Optional hardLineBreaks As Boolean = False) As SafeDocument
             Dim document As MarkdownDocument = Parse(source)
-            Return New SafeDocument(SanitizeDocument(document, documentPath, allowExternalImages, hardLineBreaks), Outline(document))
+            Return New SafeDocument(SanitizeDocument(document, documentPath, allowExternalImages, hardLineBreaks, Nothing), Outline(document))
         End Function
 
-        ''' <summary>構文木の URL を書き換え、まとまりごとに描いてサニタイズする（<see cref="ToSafeHtml"/>・<see cref="ToSafeDocument"/>）。</summary>
-        Private Shared Function SanitizeDocument(document As MarkdownDocument, documentPath As String, allowExternalImages As Boolean, hardLineBreaks As Boolean) As String
+        ''' <summary>
+        ''' 構文木の URL を書き換え、まとまりごとに描いてサニタイズする（<see cref="ToSafeHtml"/>・<see cref="ToSafeDocument"/>。簡易編集は customize で
+        ''' 描き方を足す。M4-49a）。
+        ''' </summary>
+        Friend Shared Function SanitizeDocument(document As MarkdownDocument, documentPath As String, allowExternalImages As Boolean, hardLineBreaks As Boolean,
+                                                customize As Action(Of HtmlRenderer)) As String
             UrlRewriter.Rewrite(document, documentPath)
             ' トップレベルのブロックのまとまりごとにサニタイズしてつなぐ（大きい文書で、サニタイズの時間が 2 乗で増えないように。M2-39）。サニタイズした
             ' 断片は、それぞれ閉じた HTML なので、つないでも、前の断片が後の断片の解釈を変えることはない
-            Dim chunks As List(Of String) = RenderChunks(document, hardLineBreaks)
+            Dim chunks As List(Of String) = RenderChunks(document, hardLineBreaks, BlocksPerChunk, customize)
             If chunks.Count = 1 Then Return ContentSanitizer.Sanitize(chunks(0), documentPath, allowExternalImages)
             Dim builder As New StringBuilder()
             For Each chunk As String In chunks
@@ -287,13 +299,29 @@ Namespace Documents
                 ' 中身が空なら何も出さない（GitHub と同じ）
                 If obj.Lines.Count = 0 OrElse obj.Lines.ToString().Trim().Length = 0 Then Return
                 renderer.EnsureLine()
-                renderer.WriteLine("<details class=""front-matter"">")
+                ' 簡易編集のブロックの目印（編集用の変換で付けたときだけ。M4-49a）
+                Dim block As String = BlockMark(obj)
+                If block Is Nothing Then
+                    renderer.WriteLine("<details class=""front-matter"">")
+                Else
+                    renderer.Write("<details class=""front-matter"" " & BlockAttribute & "=""").WriteEscape(block).WriteLine(""">")
+                End If
                 renderer.WriteLine("<summary>メタ情報</summary>")
                 renderer.Write("<pre><code class=""language-yaml"">")
                 renderer.WriteLeafRawLines(obj, True, True)
                 renderer.WriteLine("</code></pre>")
                 renderer.WriteLine("</details>")
             End Sub
+
+            ''' <summary>ブロックに付けた簡易編集の目印（<c>data-block</c>。なければ Nothing）。</summary>
+            Private Shared Function BlockMark(obj As YamlFrontMatterBlock) As String
+                Dim attributes As HtmlAttributes = obj.TryGetAttributes()
+                If attributes Is Nothing OrElse attributes.Properties Is Nothing Then Return Nothing
+                For Each pair As KeyValuePair(Of String, String) In attributes.Properties
+                    If pair.Key = BlockAttribute Then Return pair.Value
+                Next
+                Return Nothing
+            End Function
 
         End Class
 
