@@ -259,7 +259,10 @@ Namespace Documents
         ''' <summary>キー（Shift+F10・アプリケーションキー）で出した。</summary>
         Public ReadOnly Property Keyboard As Boolean
 
-        ''' <summary>メニューを出す位置（CSS の px。ページの左上から。キーなら文字のカーソルの位置）。</summary>
+        ''' <summary>
+        ''' メニューを出す位置（本文の WebView2 の左上からの物理的な px。ページが CSS の px に devicePixelRatio を掛けたもの。キーなら文字のカーソルの位置。
+        ''' マウスのときは、ホストはカーソルの位置に出す）。
+        ''' </summary>
         Public ReadOnly Property X As Double
         Public ReadOnly Property Y As Double
 

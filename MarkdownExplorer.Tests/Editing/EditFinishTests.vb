@@ -135,4 +135,27 @@ Public Class EditFinishTests
         Assert.IsNull(session.BeginCheck())
     End Sub
 
+    ''' <summary>
+    ''' 確かめで形が違ったときに、書式が変わったのか、見出しの文字だけが変わったのかを分ける（M4-54a。見出しだけなら黙って描き直す）: 見出しの文字を
+    ''' 変えたときは、ランは同じで目次だけが違う。自動リンクになったときは、ランが違う。
+    ''' </summary>
+    <TestMethod>
+    Public Sub TellsHeadingChangesFromFormatChanges()
+        Dim session As EditSession = Start("# 見出し" & vbLf & vbLf & "本文")
+        Dim before As EditMap = session.Map
+        session.ApplyRunText(Token, 0, "見だし", 1)
+        Dim heading As CheckRequest = session.BeginCheck()
+        Dim headingMap As EditMap = EditRendering.Check(heading.Text, heading.Token)
+        Assert.IsTrue(before.SameRuns(headingMap))
+        Assert.IsFalse(before.SameShape(headingMap))
+        Assert.AreEqual(CheckOutcome.Different, session.CompleteCheck(heading, headingMap))
+        session.SetMap(headingMap)
+        Dim linked As EditMap = session.Map
+        session.ApplyRunText(Token, 1, "www.example.com", 2)
+        Dim link As CheckRequest = session.BeginCheck()
+        Dim linkMap As EditMap = EditRendering.Check(link.Text, link.Token)
+        Assert.IsFalse(linked.SameRuns(linkMap))
+        Assert.IsFalse(linked.SameRuns(Nothing))
+    End Sub
+
 End Class

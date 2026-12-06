@@ -1149,14 +1149,28 @@
     const target = keyboard ? activeRun : event.target;
     let block = target ? editBlockOf(target) : null;
     if (!block && keyboard) block = topEditBlock();
+    // キーで出したメニューの位置: 文字のカーソルの右下（取れなければランの右下）、ランがなければブロックの左上の少し内側。マウスはホストがカーソルの位置に出す
     let x = event.clientX;
     let y = event.clientY;
-    if (keyboard && !activeRun && block) {
+    if (keyboard && activeRun) {
+      let r = null;
+      const selection = window.getSelection();
+      if (selection && selection.rangeCount > 0) {
+        const rects = selection.getRangeAt(0).getClientRects();
+        if (rects.length > 0) r = rects[rects.length - 1];
+      }
+      if (!r) r = activeRun.getBoundingClientRect();
+      x = r.right;
+      y = r.bottom;
+    } else if (keyboard && block) {
       const r = block.getBoundingClientRect();
       x = r.left + 8;
       y = Math.max(0, r.top) + 8;
     }
-    const message = { type: 'editmenu', token: editToken, keyboard: keyboard, x: x, y: y };
+    // 位置は WebView2 の中の物理的な px にして送る（CSS の px に devicePixelRatio〔倍率と DPI〕を掛ける。WebView2 の描く倍率は、モニターを移った直後などに
+    // フォームの DPI とずれることがあるので、ホストでは掛けない）
+    const scale = window.devicePixelRatio || 1;
+    const message = { type: 'editmenu', token: editToken, keyboard: keyboard, x: x * scale, y: y * scale };
     if (block) message.block = editIndex(block, 'data-block');
     const cell = target && typeof target.closest === 'function' ? target.closest('td, th') : (target && target.parentElement ? target.parentElement.closest('td, th') : null);
     const table = cell ? cell.closest('table') : null;

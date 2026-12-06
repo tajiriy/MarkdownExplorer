@@ -606,8 +606,23 @@ Namespace Editing
         ''' 目次（見出しの文字・id）が同じなら True。
         ''' </summary>
         Public Function SameShape(other As EditMap) As Boolean
+            If Not SameRuns(other) OrElse Outline.Count <> other.Outline.Count Then Return False
+            For i As Integer = 0 To Outline.Count - 1
+                Dim a As OutlineItem = Outline(i)
+                Dim b As OutlineItem = other.Outline(i)
+                If a.Level <> b.Level OrElse Not String.Equals(a.Text, b.Text, StringComparison.Ordinal) OrElse
+                    Not String.Equals(a.Id, b.Id, StringComparison.Ordinal) Then Return False
+            Next
+            Return True
+        End Function
+
+        ''' <summary>
+        ''' ブロックとランが同じか（<see cref="SameShape"/> から目次を除いたもの）。違えば、打った文字で書式が変わった（自動リンクになったなど）。同じで目次だけが
+        ''' 違えば、見出しの文字を変えただけ（描き直しの知らせを出し分ける。M4-54a）。
+        ''' </summary>
+        Public Function SameRuns(other As EditMap) As Boolean
             If other Is Nothing Then Return False
-            If Blocks.Count <> other.Blocks.Count OrElse Runs.Count <> other.Runs.Count OrElse Outline.Count <> other.Outline.Count Then Return False
+            If Blocks.Count <> other.Blocks.Count OrElse Runs.Count <> other.Runs.Count Then Return False
             For i As Integer = 0 To Blocks.Count - 1
                 Dim a As EditBlock = Blocks(i)
                 Dim b As EditBlock = other.Blocks(i)
@@ -618,12 +633,6 @@ Namespace Editing
                 Dim b As EditRun = other.Runs(i)
                 If a.Kind <> b.Kind OrElse a.Block <> b.Block OrElse a.Start <> b.Start OrElse a.Length <> b.Length OrElse
                     Not String.Equals(a.Text, b.Text, StringComparison.Ordinal) Then Return False
-            Next
-            For i As Integer = 0 To Outline.Count - 1
-                Dim a As OutlineItem = Outline(i)
-                Dim b As OutlineItem = other.Outline(i)
-                If a.Level <> b.Level OrElse Not String.Equals(a.Text, b.Text, StringComparison.Ordinal) OrElse
-                    Not String.Equals(a.Id, b.Id, StringComparison.Ordinal) Then Return False
             Next
             Return True
         End Function
