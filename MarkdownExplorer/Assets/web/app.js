@@ -958,10 +958,160 @@
     }
   }
 
+  // ---- 簡易編集（02 §7.7、04 §7.4。M4-52） ----
+  // 編集モードの目印（本文のメッセージの edit。null なら閲覧モード）。目印の合う data-run の span だけを、それぞれ編集の入れ物（contenteditable）にする
+  // （カーソルと選択はランの外へ出ない。生の HTML に書いた data-run は目印が合わないので直せない）
+  let editToken = null;
+  // ランのフォーカスごとの番号（同じ番号の続けての打鍵を、ホストが元に戻すの 1 組にまとめる）
+  let editGroup = 0;
+  // ランの文字の長さの上限（ホストが受ける上限と同じ。EditSession.MaxRunText）。超える打鍵・貼り付けは止める
+  const MaxEditRunText = 1024 * 1024;
+  // 改行・書式・ブラウザの元に戻す・ドロップ・候補の差し替えは止める（ランは 1 行の文字だけ。元に戻すはホストが扱う）
+  const BlockedEditInputs = /^(insertParagraph|insertLineBreak|format|history|insertFromDrop|deleteByDrag|insertFromYank|insertReplacementText)/;
+
+  // 目印の付いた属性（data-run・data-block）の番号。目印が今のものでなければ -1
+  function editIndex(element, attribute) {
+    if (!editToken || !element || typeof element.getAttribute !== 'function') return -1;
+    const value = element.getAttribute(attribute) || '';
+    const prefix = editToken + ':';
+    if (value.indexOf(prefix) !== 0) return -1;
+    const number = Number(value.substring(prefix.length));
+    return Number.isInteger(number) && number >= 0 ? number : -1;
+  }
+
+  // node を含む、直せるラン（ページが contenteditable にしたもの）。なければ null
+  function editRunOf(node) {
+    if (!editToken || !node) return null;
+    const element = node.nodeType === 1 ? node : node.parentElement;
+    if (!element || typeof element.closest !== 'function') return null;
+    const run = element.closest('[data-run]');
+    return run && run.isContentEditable && content.contains(run) && editIndex(run, 'data-run') >= 0 ? run : null;
+  }
+
+  // 目印の番号のラン（目印が今のものでなければ null）
+  function findEditRun(token, index) {
+    if (!editToken || token !== editToken || !Number.isInteger(index) || index < 0) return null;
+    return content.querySelector('[data-run="' + editToken + ':' + index + '"]');
+  }
+
+  // 編集モードの描画にする（token が 8 桁の 16 進でなければ閲覧モード）
+  function setupEditing(token) {
+    editToken = (typeof token === 'string' && /^[0-9a-f]{8}$/.test(token)) ? token : null;
+    document.documentElement.classList.toggle('editing', editToken !== null);
+    if (!editToken) return;
+    const prefix = editToken + ':';
+    const runs = content.querySelectorAll('[data-run]');
+    for (let i = 0; i < runs.length; i++) {
+      const run = runs[i];
+      if ((run.getAttribute('data-run') || '').indexOf(prefix) !== 0) continue;
+      run.contentEditable = 'true';
+      run.spellcheck = false;
+      // Tab で止まらない（本文からツールバーへ Tab 1 回で出られる）
+      run.tabIndex = -1;
+    }
+  }
+
+  function postEditRun(run) {
+    window.chrome.webview.postMessage({ type: 'editrun', token: editToken, run: editIndex(run, 'data-run'), text: run.textContent, group: editGroup });
+  }
+
+  // 直しているものをホストへ知らせる（kind: run・source・none。run があれば、そのランの番号とフォーカスの番号）
+  function postEditState(kind, run) {
+    if (!editToken) return;
+    const message = { type: 'editstate', kind: kind, token: editToken };
+    if (run) {
+      message.run = editIndex(run, 'data-run');
+      message.group = editGroup;
+    }
+    window.chrome.webview.postMessage(message);
+  }
+
+  // 置き換えで行がずれる分（ホストの lineShift）を、位置を保つ目印の行に当てる
+  function shiftedLine(line, shift) {
+    if (!shift || typeof shift !== 'object') return line;
+    const first = shift.first, last = shift.last, target = shift.target, delta = shift.delta;
+    if (![first, last, target, delta].every(Number.isInteger)) return line;
+    if (line > last) return line + delta;
+    if (line >= first) return target;
+    return line;
+  }
+
+  // 打った文字は、IME の変換中を除いて、打つたびに送る。確定の後は isComposing が false の input が来ないので、compositionend でも送る（M4-47a）
+  content.addEventListener('input', function (event) {
+    const run = editRunOf(event.target);
+    if (!run || event.isComposing) return;
+    postEditRun(run);
+  });
+  content.addEventListener('compositionend', function (event) {
+    const run = editRunOf(event.target);
+    if (run) postEditRun(run);
+  });
+  content.addEventListener('beforeinput', function (event) {
+    const run = editRunOf(event.target);
+    if (!run) return;
+    if (BlockedEditInputs.test(event.inputType) ||
+        (typeof event.data === 'string' && run.textContent.length + event.data.length > MaxEditRunText)) event.preventDefault();
+  });
+  content.addEventListener('focusin', function (event) {
+    const run = editRunOf(event.target);
+    if (!run) return;
+    editGroup++;
+    postEditState('run', run);
+  });
+  content.addEventListener('focusout', function (event) {
+    const run = editRunOf(event.target);
+    if (run) postEditState('none', run);
+  });
+  // Enter・Esc は、文字の編集を終える（改行しない）。IME の変換の確定・取り消しのキー（isComposing・keyCode 229）は除く（M4-47a）
+  content.addEventListener('keydown', function (event) {
+    const run = editRunOf(event.target);
+    if (!run || event.isComposing || event.keyCode === 229) return;
+    if (event.key === 'Enter' || event.key === 'Escape') {
+      event.preventDefault();
+      run.blur();
+    }
+  });
+  // 貼り付けは文字だけにし、改行は空白にする
+  content.addEventListener('paste', function (event) {
+    if (!editRunOf(event.target)) return;
+    event.preventDefault();
+    const data = event.clipboardData ? event.clipboardData.getData('text/plain') : '';
+    const text = (data || '').replace(/\r\n|\r|\n/g, ' ');
+    const run = editRunOf(event.target);
+    if (text && run.textContent.length + text.length <= MaxEditRunText) document.execCommand('insertText', false, text);
+  });
+  // ドラッグ・ドロップでは直さない
+  content.addEventListener('dragover', function (event) {
+    if (!editToken) return;
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'none';
+  });
+  content.addEventListener('drop', function (event) {
+    if (editToken) event.preventDefault();
+  });
+
+  // ランを text に戻し、直していればカーソルを終わりへ置く（書けない文字を打ったとき。ホストの editrevert）
+  function revertEditRun(run, text) {
+    run.textContent = text;
+    if (document.activeElement !== run) return;
+    const range = document.createRange();
+    range.selectNodeContents(run);
+    range.collapse(false);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+  }
+
   // ホストからのメッセージ（PostWebMessageAsJson。ホストからしか届かない）
   window.chrome.webview.addEventListener('message', function (event) {
     const message = event.data;
     if (!message || typeof message !== 'object') return;
+    // 簡易編集のメッセージは、本文を替えない（描画の世代を進めない・ページ内検索の状態を捨てない。04 §7.4）
+    if (message.type === 'editrevert') {
+      const run = findEditRun(message.token, message.run);
+      if (run) revertEditRun(run, String(message.text || ''));
+      return;
+    }
     if (message.type === 'scrollto') {
       // 目次パネルのクリック（M2-41）。本文は変えないので、図の描画などは止めない。飛んだ後に図・画像の描画で高さが変わっても、見出しが同じ位置に
       // 残るように保ち直す（リンクの見出しと同じ）
@@ -1042,15 +1192,23 @@
     findSegments = [];
     findHits = [];
     findCurrent = -1;
+    // 本文を替えるので、編集モードの描画をやめる（本文のメッセージに目印があれば、描いた後に編集モードにし直す）。直していたランがあれば、
+    // 編集を終えたことを先に知らせる（差し替えでフォーカスが外れても、目印を外した後なので知らせが出ないため）
+    const activeRun = editRunOf(document.activeElement);
+    if (activeRun) postEditState('none', activeRun);
+    setupEditing(null);
     switch (message.type) {
       case 'render': {
         // 本文はホストでサニタイズ済み（04 §7.1）
         const started = performance.now();
         // 同じ文書の描き直しなら、見えている位置を覚えておく（知らせを出していたときは先頭から）
         const saved = (message.keepScroll === true && content.className === 'markdown-body') ? captureScroll() : null;
+        // 簡易編集で行がずれたときは、目印の行をずらしてから戻す（M4-52）
+        if (saved && saved.line > 0) saved.line = shiftedLine(saved.line, message.lineShift);
         violationReports = 0;
         content.className = 'markdown-body';
         content.innerHTML = String(message.html || '');
+        setupEditing(message.edit);
         highlightCode(content);
         addCopyButtons(content);
         const bodyDone = performance.now();
@@ -1170,6 +1328,8 @@
     const anchor = target.closest('a[href]');
     if (!anchor || !content.contains(anchor)) return;
     event.preventDefault();
+    // 編集モードでは、リンクは開かない（リンクの中の文字にカーソルを置けるように。閲覧モードに戻すと開ける。02 §7.7）
+    if (editToken) return;
     const href = anchor.getAttribute('href') || '';
     if (href.charAt(0) === '#') {
       scrollToFragment(href.substring(1));

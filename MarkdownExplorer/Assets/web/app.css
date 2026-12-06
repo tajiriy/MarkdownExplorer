@@ -423,3 +423,33 @@ mark.find-hit.find-current {
     color: #0d1117;
   }
 }
+
+/* 簡易編集（02 §7.7。M4-52）。本文の見た目は閲覧モードと同じにし、その場で直せる文字（ページが contenteditable にしたラン）だけに、マウスを載せたら
+   薄い背景と文字のカーソルを、直している間は細い枠を出す。生の HTML に class="edit-run" と書いた要素は contenteditable にしないので、直せるように見えない */
+:root {
+  --edit-hover: rgba(9, 105, 218, 0.08);
+  --edit-focus: rgba(9, 105, 218, 0.55);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --edit-hover: rgba(56, 139, 253, 0.15);
+    --edit-focus: rgba(56, 139, 253, 0.7);
+  }
+}
+
+html.editing .markdown-body [contenteditable="true"] {
+  cursor: text;
+  border-radius: 2px;
+}
+
+html.editing .markdown-body [contenteditable="true"]:hover {
+  background-color: var(--edit-hover);
+}
+
+/* 直している間は、打った空白を NBSP にしないように pre-wrap にする（ランは改行を含まないので、見た目は変わらない） */
+html.editing .markdown-body [contenteditable="true"]:focus {
+  outline: 1px solid var(--edit-focus);
+  outline-offset: 1px;
+  background-color: var(--edit-hover);
+  white-space: pre-wrap;
+}
