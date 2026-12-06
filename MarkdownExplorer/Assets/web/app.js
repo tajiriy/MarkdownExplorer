@@ -127,6 +127,39 @@
   let diagramCount = 0;
   // 今の本文の図の描画が終わる（描き終えた・打ち切った・図がない）と解ける Promise（PDF 出力の準備が待つ。M4-42）
   let diagramsDone = Promise.resolve();
+  // 同じ文書の描き直し（位置を保つ描き直し。簡易編集・自動リロード・F5）では、前に描いた同じ図の SVG を、本文を出すときにそのまま使う（直すたびに図が
+  // 描き直されてちらつかないように。04 §7.4。M4-57）。キーは配色と図の文字。同じ図がいくつあっても、それぞれの SVG を順に使う。SVG は Mermaid が
+  // 描いたもの（securityLevel: 'strict'）だけで、ホストからは受け取らない
+  let shownDiagrams = new Map();
+  let reusableDiagrams = new Map();
+
+  function diagramKey(source) {
+    return (darkScheme.matches ? 'dark' : 'default') + '\n' + source;
+  }
+
+  function rememberDiagram(key, svg) {
+    const list = shownDiagrams.get(key);
+    if (list) list.push(svg); else shownDiagrams.set(key, [svg]);
+  }
+
+  // 前の本文で描いた同じ図があれば、その SVG を入れる（本文を出した直後に呼ぶ。入れた図は、後の描画で描かない）
+  function reuseDiagrams(root) {
+    if (reusableDiagrams.size === 0) return;
+    const elements = root.querySelectorAll('pre.mermaid, div.mermaid');
+    for (let i = 0; i < elements.length; i++) {
+      const element = elements[i];
+      const source = element.textContent;
+      const key = diagramKey(source);
+      const list = reusableDiagrams.get(key);
+      if (!list || list.length === 0) continue;
+      const svg = list.shift();
+      element.dataset.mermaidSource = source;
+      element.dataset.mermaidReused = '1';
+      element.innerHTML = svg;
+      element.classList.add('mermaid-diagram');
+      rememberDiagram(key, svg);
+    }
+  }
 
   function loadMermaid() {
     if (mermaidApi) return Promise.resolve(mermaidApi);
@@ -153,7 +186,10 @@
   // （描き終えた・打ち切った・図がない・読み込めなかった）に必ず呼ぶ（PDF 出力の準備が待つ。M4-42）
   function renderDiagrams(root, onDrawn, finished) {
     const done = typeof finished === 'function' ? finished : function () { };
-    const elements = root.querySelectorAll('pre.mermaid, div.mermaid');
+    // 前の本文の SVG を使った図（reuseDiagrams）は描かない
+    const elements = Array.prototype.filter.call(root.querySelectorAll('pre.mermaid, div.mermaid'), function (element) {
+      return element.dataset.mermaidReused !== '1';
+    });
     if (elements.length === 0) {
       done();
       return;
@@ -189,10 +225,12 @@
       try {
         // 書き間違いの図は描かない（元の文字のまま）
         if (!(await api.parse(source, { suppressErrors: true }))) continue;
+        const key = diagramKey(source);
         const result = await api.render(id, source);
         if (generation !== renderGeneration) return -1;
         element.innerHTML = result.svg;
         element.classList.add('mermaid-diagram');
+        rememberDiagram(key, result.svg);
         drawn++;
       } catch (e) {
         // 描けない図は、そのまま出す
@@ -1406,6 +1444,8 @@
     if (activeRun) postEditState('none', activeRun);
     else if (sourceEditor) postEditState('none', null);
     setupEditing(null);
+    // Markdown の本文でないものを出すなら、覚えた図は捨てる（次の本文は別の文書の描き直しではない）
+    if (message.type !== 'render') shownDiagrams = new Map();
     switch (message.type) {
       case 'render': {
         // 本文はホストでサニタイズ済み（04 §7.1）
@@ -1415,8 +1455,13 @@
         // 簡易編集で行がずれたときは、目印の行をずらしてから戻す（M4-52）
         if (saved && saved.line > 0) saved.line = shiftedLine(saved.line, message.lineShift);
         violationReports = 0;
+        // 同じ文書の描き直しなら、前に描いた図を使えるようにする（M4-57）
+        reusableDiagrams = saved ? shownDiagrams : new Map();
+        shownDiagrams = new Map();
         content.className = 'markdown-body';
         content.innerHTML = String(message.html || '');
+        reuseDiagrams(content);
+        reusableDiagrams = new Map();
         setupEditing(message.edit);
         highlightCode(content);
         addCopyButtons(content);
@@ -1606,6 +1651,8 @@
 
   // 配色（prefers-color-scheme。ホストが設定に合わせて決める。M2-20）が変わったら、図を描き直す（図の色は描くときに決まるため）
   darkScheme.addEventListener('change', function () {
+    // 前の配色で描いた図は、もう使わない（描き直した図を覚え直す）
+    shownDiagrams = new Map();
     if (!mermaidApi) return;
     const elements = content.querySelectorAll('pre.mermaid, div.mermaid');
     if (elements.length === 0) return;
