@@ -45,8 +45,17 @@ Namespace Documents
             {"NOTE", "Note"}, {"TIP", "Tip"}, {"IMPORTANT", "Important"}, {"WARNING", "Warning"}, {"CAUTION", "Caution"}}
 
         ''' <summary>変換の設定（作るのに時間がかかるので 1 つを使い回す。Markdig の MarkdownPipeline は、作った後は並べて使える）。</summary>
-        Private Shared ReadOnly Pipeline As MarkdownPipeline =
-            New MarkdownPipelineBuilder() _
+        Private Shared ReadOnly Pipeline As MarkdownPipeline = NewBuilder().Build()
+
+        ''' <summary>
+        ''' 簡易編集の変換の設定（02 §7.7、04 §7.4。M4-49）。<see cref="Pipeline"/> と同じ拡張に、行の中の要素にもソースの位置（<c>Span</c>）を付ける
+        ''' <c>UsePreciseSourceLocation</c> を足したもの（構文木の形は同じ）。
+        ''' </summary>
+        Private Shared ReadOnly EditPipeline As MarkdownPipeline = NewBuilder().UsePreciseSourceLocation().Build()
+
+        ''' <summary>拡張の並び（ふつうの変換と簡易編集の変換で同じにするため、1 か所に書く）。</summary>
+        Private Shared Function NewBuilder() As MarkdownPipelineBuilder
+            Return New MarkdownPipelineBuilder() _
                 .UsePipeTables() _
                 .UseTaskLists() _
                 .UseEmphasisExtras(EmphasisExtraOptions.Strikethrough) _
@@ -56,16 +65,24 @@ Namespace Documents
                 .UseAlertBlocks(AddressOf RenderAlertTitle) _
                 .UseMathematics() _
                 .UseDiagrams() _
-                .UseYamlFrontMatter() _
-                .Build()
+                .UseYamlFrontMatter()
+        End Function
 
         ''' <summary>Markdown を構文木にする（URL の書き換えなどで、HTML にする前に手を入れるため）。</summary>
         ''' <exception cref="DocumentTooComplexException">入れ子が深すぎる（Markdig の上限）。</exception>
         Public Shared Function Parse(source As String) As MarkdownDocument
+            Return Parse(source, forEditing:=False)
+        End Function
+
+        ''' <summary>
+        ''' Markdown を構文木にする。forEditing が True なら、行の中の要素にもソースの位置を付ける（簡易編集。<see cref="EditPipeline"/>。M4-49）。
+        ''' </summary>
+        ''' <exception cref="DocumentTooComplexException">入れ子が深すぎる（Markdig の上限）。</exception>
+        Public Shared Function Parse(source As String, forEditing As Boolean) As MarkdownDocument
             If source Is Nothing Then Throw New ArgumentNullException(NameOf(source))
             Dim document As MarkdownDocument
             Try
-                document = Markdig.Markdown.Parse(source, Pipeline)
+                document = Markdig.Markdown.Parse(source, If(forEditing, EditPipeline, Pipeline))
             Catch ex As ArgumentException
                 ' Markdig は、入れ子が深すぎる入力を ArgumentException で拒む（引数の Nothing は上で除いている）
                 Throw New DocumentTooComplexException("Markdown の入れ子が深すぎるので、表示できません。", ex)
@@ -279,6 +296,12 @@ Namespace Documents
             End Sub
 
         End Class
+
+        ''' <summary>簡易編集のブロックの目印の属性の名前（04 §7.4。M4-49）。</summary>
+        Public Const BlockAttribute As String = "data-block"
+
+        ''' <summary>簡易編集のランの目印の属性の名前（04 §7.4。M4-49）。</summary>
+        Public Const RunAttribute As String = "data-run"
 
         ''' <summary>ソースの行番号の属性の名前（04 §7。§7.1 の許可リストにある）。</summary>
         Public Const SourceLineAttribute As String = "data-line"

@@ -1,0 +1,689 @@
+﻿Imports System.Globalization
+Imports System.Text
+Imports Markdig.Extensions.Alerts
+Imports Markdig.Extensions.Emoji
+Imports Markdig.Extensions.Footnotes
+Imports Markdig.Extensions.Mathematics
+Imports Markdig.Extensions.Tables
+Imports Markdig.Extensions.Yaml
+Imports Markdig.Renderers.Html
+Imports Markdig.Syntax
+Imports Markdig.Syntax.Inlines
+Imports MarkdownExplorer.Core.Documents
+
+Namespace Editing
+
+    ''' <summary>簡易編集のブロックの種類（02 §7.7 の「&lt;種類&gt;を削除」）。</summary>
+    Public Enum EditBlockKind
+        Paragraph
+        Heading
+        ListItem
+        List
+        Quote
+        Alert
+        CodeBlock
+        Diagram
+        Math
+        Table
+        ThematicBreak
+        Footnote
+        FrontMatter
+        Other
+    End Enum
+
+    ''' <summary>表のソースの行（0 から数える。<see cref="EditBlock.Table"/>）。</summary>
+    Public NotInheritable Class EditTable
+
+        Friend Sub New(headerLine As Integer, bodyLines As IReadOnlyList(Of Integer))
+            Me.HeaderLine = headerLine
+            Me.BodyLines = bodyLines
+        End Sub
+
+        ''' <summary>見出しの行。</summary>
+        Public ReadOnly Property HeaderLine As Integer
+
+        ''' <summary>区切りの行（見出しの行の次）。</summary>
+        Public ReadOnly Property DelimiterLine As Integer
+            Get
+                Return HeaderLine + 1
+            End Get
+        End Property
+
+        ''' <summary>見出しを除く行（表の中の順）。</summary>
+        Public ReadOnly Property BodyLines As IReadOnlyList(Of Integer)
+
+    End Class
+
+    ''' <summary>簡易編集の対象になるブロック（04 §7.4。ページの <c>data-block</c> の番号が <see cref="Index"/>）。</summary>
+    Public NotInheritable Class EditBlock
+
+        Friend Sub New(index As Integer, kind As EditBlockKind, startLine As Integer, endLine As Integer)
+            Me.Index = index
+            Me.Kind = kind
+            Me.StartLine = startLine
+            Me.EndLine = endLine
+            Parent = -1
+            DeleteTarget = index
+        End Sub
+
+        Public ReadOnly Property Index As Integer
+        Public ReadOnly Property Kind As EditBlockKind
+
+        ''' <summary>ソースの始めの行（0 から）。</summary>
+        Public ReadOnly Property StartLine As Integer
+
+        ''' <summary>ソースの終わりの行（0 から。この行を含む。後ろの空行は含めない）。</summary>
+        Public ReadOnly Property EndLine As Integer
+
+        ''' <summary>いちばん近い外側の対象のブロック（なければ -1）。</summary>
+        Public Property Parent As Integer
+            Get
+                Return _parent
+            End Get
+            Friend Set(value As Integer)
+                _parent = value
+            End Set
+        End Property
+        Private _parent As Integer
+
+        ''' <summary>削除するときに消すブロック（リストの項目の最初の段落・ただ 1 つの中身なら外側。04 §7.4）。</summary>
+        Public Property DeleteTarget As Integer
+            Get
+                Return _deleteTarget
+            End Get
+            Friend Set(value As Integer)
+                _deleteTarget = value
+            End Set
+        End Property
+        Private _deleteTarget As Integer
+
+        ''' <summary>表の行（表のときだけ。区切りの行が読めない表は Nothing）。</summary>
+        Public Property Table As EditTable
+            Get
+                Return _table
+            End Get
+            Friend Set(value As EditTable)
+                _table = value
+            End Set
+        End Property
+        Private _table As EditTable
+
+        ''' <summary>種類の名前（「段落」など。メニューの「&lt;種類&gt;を削除」）。</summary>
+        Public ReadOnly Property Name As String
+            Get
+                Return KindName(Kind)
+            End Get
+        End Property
+
+        ''' <summary>種類の名前。</summary>
+        Public Shared Function KindName(kind As EditBlockKind) As String
+            Select Case kind
+                Case EditBlockKind.Paragraph : Return "段落"
+                Case EditBlockKind.Heading : Return "見出し"
+                Case EditBlockKind.ListItem : Return "リストの項目"
+                Case EditBlockKind.List : Return "リスト"
+                Case EditBlockKind.Quote : Return "引用"
+                Case EditBlockKind.Alert : Return "アラート"
+                Case EditBlockKind.CodeBlock : Return "コードブロック"
+                Case EditBlockKind.Diagram : Return "図"
+                Case EditBlockKind.Math : Return "数式"
+                Case EditBlockKind.Table : Return "表"
+                Case EditBlockKind.ThematicBreak : Return "区切り線"
+                Case EditBlockKind.Footnote : Return "脚注"
+                Case EditBlockKind.FrontMatter : Return "メタ情報"
+                Case Else : Return "ブロック"
+            End Select
+        End Function
+
+    End Class
+
+    ''' <summary>ランの種類。</summary>
+    Public Enum EditRunKind
+        ''' <summary>ふつうの文字（強調・リンクの中を含む）。</summary>
+        Text
+        ''' <summary>行の中のコードの中身。</summary>
+        Code
+    End Enum
+
+    ''' <summary>
+    ''' その場で直せる一続きの文字（ラン。04 §7.4。ページの <c>data-run</c> の番号が <see cref="Index"/>）。見えている文字と、そのソースの位置の対応を持つ。
+    ''' 打った文字を書き戻すと、<c>EditSession</c> が位置と文字を替える。
+    ''' </summary>
+    Public NotInheritable Class EditRun
+
+        Friend Sub New(index As Integer, kind As EditRunKind, block As Integer, start As Integer, length As Integer, text As String, offsets As Integer(),
+                       inTable As Boolean, inHeading As Boolean, atLineStart As Boolean, atLineEnd As Boolean, removeBefore As Integer, removeAfter As Integer)
+            Me.Index = index
+            Me.Kind = kind
+            Me.Block = block
+            _start = start
+            _length = length
+            _text = text
+            _offsets = offsets
+            Me.InTable = inTable
+            Me.InHeading = inHeading
+            Me.AtLineStart = atLineStart
+            Me.AtLineEnd = atLineEnd
+            Me.RemoveBefore = removeBefore
+            Me.RemoveAfter = removeAfter
+        End Sub
+
+        Public ReadOnly Property Index As Integer
+        Public ReadOnly Property Kind As EditRunKind
+
+        ''' <summary>含むブロック（<see cref="EditMap.Blocks"/> の番号。表のセルの中なら表）。</summary>
+        Public ReadOnly Property Block As Integer
+
+        ''' <summary>ソースの始め（文字の位置）。</summary>
+        Public ReadOnly Property Start As Integer
+            Get
+                Return _start
+            End Get
+        End Property
+        Private _start As Integer
+
+        ''' <summary>ソースの長さ（<c>\</c> を付けた文字は 2 文字）。</summary>
+        Public ReadOnly Property Length As Integer
+            Get
+                Return _length
+            End Get
+        End Property
+        Private _length As Integer
+
+        ''' <summary>見えている文字。</summary>
+        Public ReadOnly Property Text As String
+            Get
+                Return _text
+            End Get
+        End Property
+        Private _text As String
+
+        ''' <summary>見えている文字の位置（0〜<see cref="Text"/> の長さ）から、ソースの位置（<see cref="Start"/> からの差）への対応。</summary>
+        Friend ReadOnly Property Offsets As Integer()
+            Get
+                Return _offsets
+            End Get
+        End Property
+        Private _offsets As Integer()
+
+        ''' <summary>見えている文字の位置 index（0〜長さ）の、ソースの位置。</summary>
+        Public Function SourceIndex(index As Integer) As Integer
+            Return _start + _offsets(index)
+        End Function
+
+        ''' <summary>表のセルの中か。</summary>
+        Public ReadOnly Property InTable As Boolean
+
+        ''' <summary>見出しの中か。</summary>
+        Public ReadOnly Property InHeading As Boolean
+
+        ''' <summary>行の始めにあるか（ブロックの最初の葉か、改行の直後。強調の中の最初の葉も含む）。</summary>
+        Public ReadOnly Property AtLineStart As Boolean
+
+        ''' <summary>行の終わりにあるか（ブロックの最後の葉か、改行の直前）。</summary>
+        Public ReadOnly Property AtLineEnd As Boolean
+
+        ''' <summary>空になったときに一緒に消す、前の記号の文字数（ランだけを包む強調・リンク・コードの区切り）。</summary>
+        Public ReadOnly Property RemoveBefore As Integer
+
+        ''' <summary>空になったときに一緒に消す、後ろの記号の文字数。</summary>
+        Public ReadOnly Property RemoveAfter As Integer
+
+        ''' <summary>書き戻した後の位置・長さ・文字・対応にする（<c>EditSession</c>）。</summary>
+        Friend Sub Update(start As Integer, length As Integer, text As String, offsets As Integer())
+            _start = start
+            _length = length
+            _text = text
+            _offsets = offsets
+        End Sub
+
+        ''' <summary>ソースの始めをずらす（前のランを書き戻したとき）。</summary>
+        Friend Sub Shift(delta As Integer)
+            _start += delta
+        End Sub
+
+    End Class
+
+    ''' <summary>
+    ''' 簡易編集のブロックとランの対応（04 §7.4。M4-49）。編集用の変換（<see cref="EditRendering"/>）で、構文木のブロックに <c>data-block</c> を付け、
+    ''' ランの最初と最後の文字の要素に印を付けて作る。<see cref="Token"/> は描くたびに替える目印（ページからのメッセージは、目印が合うものだけを受ける）。
+    ''' </summary>
+    Public NotInheritable Class EditMap
+
+        Private Sub New(token As String, blocks As List(Of EditBlock), runs As List(Of EditRun), outline As List(Of OutlineItem))
+            Me.Token = token
+            Me.Blocks = blocks
+            Me.Runs = runs
+            Me.Outline = outline
+        End Sub
+
+        Public ReadOnly Property Token As String
+        Public ReadOnly Property Blocks As IReadOnlyList(Of EditBlock)
+        Public ReadOnly Property Runs As IReadOnlyList(Of EditRun)
+
+        ''' <summary>目次（見出しの文字と id。描き直すかの比べに使う）。</summary>
+        Public ReadOnly Property Outline As IReadOnlyList(Of OutlineItem)
+
+        ''' <summary>ランの最初の要素に付ける印（値は <c>data-run</c> の値）と、最後の要素に付ける印。</summary>
+        Friend Shared ReadOnly RunStartKey As New Object()
+        Friend Shared ReadOnly RunEndKey As New Object()
+
+        ''' <summary>
+        ''' 構文木（<see cref="MarkdownConverter.Parse(String, Boolean)"/> で forEditing を True にしたもの）とソースから対応を作り、構文木に目印を付ける。
+        ''' </summary>
+        Friend Shared Function Build(document As MarkdownDocument, source As String, token As String) As EditMap
+            If document Is Nothing Then Throw New ArgumentNullException(NameOf(document))
+            If source Is Nothing Then Throw New ArgumentNullException(NameOf(source))
+            Dim lines As New LineIndex(source)
+            Dim blocks As New List(Of EditBlock)()
+            Dim indexes As New Dictionary(Of Block, Integer)()
+            Dim nodes As New List(Of Block)()
+            For Each block As Block In document.Descendants(Of Block)()
+                If Not IsTarget(block) Then Continue For
+                Dim index As Integer = blocks.Count
+                indexes(block) = index
+                nodes.Add(block)
+                ' 始めの行: Line・Span の始め・中身の最初の行のうち、いちばん前（Setext の見出しは Line が下線の行になるため）。終わりの行: Span の終わり・
+                ' 中身の最後の行のうち、いちばん後ろ（閉じていないフェンスのコードは、Span が最初の行で止まることがあるため）
+                Dim startLine As Integer = Math.Max(0, block.Line)
+                If block.Span.Start >= 0 AndAlso block.Span.Start < source.Length Then startLine = Math.Min(startLine, lines.LineOf(block.Span.Start))
+                Dim endLine As Integer = If(block.Span.End >= block.Span.Start AndAlso block.Span.End >= 0, lines.LineOf(block.Span.End), startLine)
+                Dim leaf As LeafBlock = TryCast(block, LeafBlock)
+                If leaf IsNot Nothing AndAlso leaf.Lines.Count > 0 Then
+                    startLine = Math.Min(startLine, Math.Max(0, leaf.Lines.Lines(0).Line))
+                    endLine = Math.Max(endLine, leaf.Lines.Lines(leaf.Lines.Count - 1).Line)
+                End If
+                ' 後ろの空行を除く（コードの中の > だけの行は、中身なので除かない）
+                endLine = lines.TrimBlankEnd(startLine, Math.Max(startLine, endLine), quoteMarksAreBlank:=Not TypeOf block Is CodeBlock)
+                blocks.Add(New EditBlock(index, KindOf(block), startLine, endLine))
+                block.GetAttributes().AddPropertyIfNotExist(MarkdownConverter.BlockAttribute, token & ":" & index.ToString(CultureInfo.InvariantCulture))
+            Next
+            For i As Integer = 0 To nodes.Count - 1
+                blocks(i).Parent = NearestTarget(nodes(i).Parent, indexes)
+                blocks(i).DeleteTarget = indexes(DeleteTargetOf(nodes(i), indexes))
+                Dim table As Table = TryCast(nodes(i), Table)
+                If table IsNot Nothing Then blocks(i).Table = TableLines(table, lines)
+            Next
+            Dim runs As New List(Of EditRun)()
+            For Each leaf As LeafBlock In document.Descendants(Of LeafBlock)()
+                If leaf.Inline Is Nothing Then Continue For
+                If Not (TypeOf leaf Is ParagraphBlock OrElse TypeOf leaf Is HeadingBlock) Then Continue For
+                Dim owner As Integer = If(indexes.ContainsKey(leaf), indexes(leaf), NearestTarget(leaf.Parent, indexes))
+                AddRuns(leaf, owner, source, token, runs)
+            Next
+            Return New EditMap(token, blocks, runs, MarkdownConverter.Outline(document))
+        End Function
+
+        ''' <summary>番号を付けるブロック（表の行・セルとセルの中の段落、生の HTML、リンクの参照の定義、脚注のまとまり、空行は除く）。</summary>
+        Private Shared Function IsTarget(block As Block) As Boolean
+            If TypeOf block Is TableRow OrElse TypeOf block Is TableCell Then Return False
+            If TypeOf block Is ParagraphBlock AndAlso TypeOf block.Parent Is TableCell Then Return False
+            If TypeOf block Is HtmlBlock OrElse TypeOf block Is LinkReferenceDefinitionGroup OrElse TypeOf block Is LinkReferenceDefinition Then Return False
+            If TypeOf block Is FootnoteGroup OrElse TypeOf block Is BlankLineBlock Then Return False
+            Return block.Line >= 0
+        End Function
+
+        Private Shared Function KindOf(block As Block) As EditBlockKind
+            ' フロントマターは CodeBlock を継承するので、コードより先に見る
+            If TypeOf block Is YamlFrontMatterBlock Then Return EditBlockKind.FrontMatter
+            If TypeOf block Is HeadingBlock Then Return EditBlockKind.Heading
+            If TypeOf block Is ParagraphBlock Then Return EditBlockKind.Paragraph
+            If TypeOf block Is ListItemBlock Then Return EditBlockKind.ListItem
+            If TypeOf block Is ListBlock Then Return EditBlockKind.List
+            If TypeOf block Is AlertBlock Then Return EditBlockKind.Alert
+            If TypeOf block Is QuoteBlock Then Return EditBlockKind.Quote
+            If TypeOf block Is MathBlock Then Return EditBlockKind.Math
+            Dim fenced As FencedCodeBlock = TryCast(block, FencedCodeBlock)
+            If fenced IsNot Nothing AndAlso String.Equals(fenced.Info, "mermaid", StringComparison.OrdinalIgnoreCase) Then Return EditBlockKind.Diagram
+            If TypeOf block Is CodeBlock Then Return EditBlockKind.CodeBlock
+            If TypeOf block Is Table Then Return EditBlockKind.Table
+            If TypeOf block Is ThematicBreakBlock Then Return EditBlockKind.ThematicBreak
+            If TypeOf block Is Footnote Then Return EditBlockKind.Footnote
+            Return EditBlockKind.Other
+        End Function
+
+        ''' <summary>いちばん近い外側の番号のブロック（なければ -1）。</summary>
+        Private Shared Function NearestTarget(parent As Block, indexes As Dictionary(Of Block, Integer)) As Integer
+            Dim current As Block = parent
+            While current IsNot Nothing
+                Dim index As Integer
+                If indexes.TryGetValue(current, index) Then Return index
+                current = current.Parent
+            End While
+            Return -1
+        End Function
+
+        ''' <summary>
+        ''' 削除するときに消すブロック（04 §7.4）。外側のリストの項目・脚注・アラートと同じ行から始まるもの（印の <c>-</c>・<c>[^1]:</c>・<c>[!NOTE]</c> の行を
+        ''' 共有する。Markdig はアラートの最初の段落を <c>[!NOTE]</c> の行から始める）と、引用・アラート・リストの項目・脚注のただ 1 つの子は外側にし、リストの
+        ''' ただ 1 つの項目はリストにする（外側も同じ規則でたどる）。
+        ''' </summary>
+        Private Shared Function DeleteTargetOf(block As Block, indexes As Dictionary(Of Block, Integer)) As Block
+            Dim target As Block = block
+            Do
+                Dim parent As ContainerBlock = target.Parent
+                If parent Is Nothing OrElse Not indexes.ContainsKey(parent) Then Return target
+                Dim sole As Boolean = parent.Count = 1
+                Dim marked As Boolean = TypeOf parent Is ListItemBlock OrElse TypeOf parent Is Footnote OrElse TypeOf parent Is AlertBlock
+                If (marked AndAlso (sole OrElse target.Line = parent.Line)) OrElse
+                    (TypeOf parent Is QuoteBlock AndAlso sole) OrElse (TypeOf parent Is ListBlock AndAlso sole) Then
+                    target = parent
+                    Continue Do
+                End If
+                Return target
+            Loop
+        End Function
+
+        ''' <summary>表の見出しの行と本文の行（区切りの行が、見出しの行の次の行に読めないときは Nothing）。</summary>
+        Private Shared Function TableLines(table As Table, lines As LineIndex) As EditTable
+            Dim header As Integer = -1
+            Dim body As New List(Of Integer)()
+            For Each row As TableRow In table.OfType(Of TableRow)()
+                If row.IsHeader Then
+                    If header < 0 Then header = row.Line
+                Else
+                    body.Add(row.Line)
+                End If
+            Next
+            If header < 0 OrElse Not TableAlignment.IsDelimiterRow(lines.LineText(header + 1)) Then Return Nothing
+            Return New EditTable(header, body)
+        End Function
+
+        ' ---- ラン ----
+
+        ''' <summary>ランを作るときの、1 つの文字の要素（<c>LiteralInline</c>）の、ソースでの始め・終わりと対応。</summary>
+        Private NotInheritable Class Piece
+            Public Inline As Inline
+            Public Start As Integer
+            Public [End] As Integer
+            Public Text As String
+            ''' <summary>見えている文字の位置（0〜長さ）から、<see cref="Start"/> からの差への対応。</summary>
+            Public Offsets As Integer()
+        End Class
+
+        ''' <summary>葉の要素（入れ子をたどった順。画像・自動リンクはたどらず、1 つの葉として扱う）を集め、ランを作る。</summary>
+        Private Shared Sub AddRuns(leaf As LeafBlock, owner As Integer, source As String, token As String, runs As List(Of EditRun))
+            Dim atoms As New List(Of Inline)()
+            CollectAtoms(leaf.Inline, atoms)
+            Dim inTable As Boolean = TypeOf leaf.Parent Is TableCell
+            Dim inHeading As Boolean = TypeOf leaf Is HeadingBlock
+            Dim pieces As New List(Of Piece)()
+            Dim firstAtom As Integer = -1
+            Dim lastAtom As Integer = -1
+            Dim flush As Action =
+                Sub()
+                    If pieces.Count > 0 Then
+                        runs.Add(TextRun(runs.Count, owner, pieces, atoms, firstAtom, lastAtom, inTable, inHeading, token))
+                        pieces.Clear()
+                    End If
+                End Sub
+            For i As Integer = 0 To atoms.Count - 1
+                Dim atom As Inline = atoms(i)
+                Dim literal As LiteralInline = TryCast(atom, LiteralInline)
+                If literal IsNot Nothing AndAlso Not TypeOf literal Is EmojiInline Then
+                    If literal.Content.Length = 0 Then Continue For
+                    Dim piece As Piece = MapLiteral(literal, source)
+                    If piece Is Nothing Then
+                        flush()
+                        Continue For
+                    End If
+                    If pieces.Count > 0 AndAlso (pieces(pieces.Count - 1).End <> piece.Start OrElse pieces(pieces.Count - 1).Inline.Parent IsNot piece.Inline.Parent) Then flush()
+                    If pieces.Count = 0 Then firstAtom = i
+                    pieces.Add(piece)
+                    lastAtom = i
+                    Continue For
+                End If
+                flush()
+                Dim code As CodeInline = TryCast(atom, CodeInline)
+                If code IsNot Nothing Then
+                    Dim run As EditRun = CodeRun(runs.Count, owner, code, source, atoms, i, inTable, inHeading, token)
+                    If run IsNot Nothing Then runs.Add(run)
+                End If
+            Next
+            flush()
+        End Sub
+
+        Private Shared Sub CollectAtoms(container As ContainerInline, atoms As List(Of Inline))
+            Dim child As Inline = container.FirstChild
+            While child IsNot Nothing
+                Dim nested As ContainerInline = TryCast(child, ContainerInline)
+                Dim link As LinkInline = TryCast(child, LinkInline)
+                If nested IsNot Nothing AndAlso Not (link IsNot Nothing AndAlso (link.IsImage OrElse link.IsAutoLink)) Then
+                    CollectAtoms(nested, atoms)
+                Else
+                    atoms.Add(child)
+                End If
+                child = child.NextSibling
+            End While
+        End Sub
+
+        ''' <summary>
+        ''' 文字の要素のソースの位置を求める（04 §7.4）。<c>Span</c> の中のソースが、前後の空白（表のセル）を除いて中身と同じなら 1 文字ずつ対応させ、
+        ''' <c>\</c> で始まるもの（<c>IsFirstCharacterEscaped</c>）は最初の 1 文字をソースの 2 文字に対応させる。合わなければ Nothing。
+        ''' </summary>
+        Private Shared Function MapLiteral(literal As LiteralInline, source As String) As Piece
+            Dim span As SourceSpan = literal.Span
+            If span.Start < 0 OrElse span.End < span.Start OrElse span.End >= source.Length Then Return Nothing
+            Dim text As String = literal.Content.ToString()
+            Dim raw As String = source.Substring(span.Start, span.End - span.Start + 1)
+            Dim offsets(text.Length) As Integer
+            If literal.IsFirstCharacterEscaped Then
+                If raw.Length < text.Length + 1 OrElse raw(0) <> "\"c OrElse String.CompareOrdinal(raw, 1, text, 0, text.Length) <> 0 OrElse
+                    Not IsBlank(raw, text.Length + 1) Then Return Nothing
+                offsets(0) = 0
+                For i As Integer = 1 To text.Length
+                    offsets(i) = i + 1
+                Next
+                Return New Piece With {.Inline = literal, .Start = span.Start, .End = span.Start + text.Length + 1, .Text = text, .Offsets = offsets}
+            End If
+            For lead As Integer = 0 To raw.Length - text.Length
+                If lead > 0 AndAlso Not Char.IsWhiteSpace(raw(lead - 1)) Then Exit For
+                If String.CompareOrdinal(raw, lead, text, 0, text.Length) = 0 AndAlso IsBlank(raw, lead + text.Length) Then
+                    For i As Integer = 0 To text.Length
+                        offsets(i) = i
+                    Next
+                    Return New Piece With {.Inline = literal, .Start = span.Start + lead, .End = span.Start + lead + text.Length, .Text = text, .Offsets = offsets}
+                End If
+            Next
+            Return Nothing
+        End Function
+
+        ''' <summary>text の from から後ろが空白だけか。</summary>
+        Private Shared Function IsBlank(text As String, from As Integer) As Boolean
+            For i As Integer = from To text.Length - 1
+                If Not Char.IsWhiteSpace(text(i)) Then Return False
+            Next
+            Return True
+        End Function
+
+        Private Shared Function TextRun(index As Integer, owner As Integer, pieces As List(Of Piece), atoms As List(Of Inline), firstAtom As Integer, lastAtom As Integer,
+                                        inTable As Boolean, inHeading As Boolean, token As String) As EditRun
+            Dim start As Integer = pieces(0).Start
+            Dim builder As New StringBuilder()
+            Dim offsets As New List(Of Integer)()
+            For Each piece As Piece In pieces
+                For i As Integer = 0 To piece.Text.Length - 1
+                    offsets.Add(piece.Start - start + piece.Offsets(i))
+                Next
+                builder.Append(piece.Text)
+            Next
+            Dim [end] As Integer = pieces(pieces.Count - 1).End
+            offsets.Add([end] - start)
+            Dim before As Integer = 0
+            Dim after As Integer = 0
+            Wrapping(pieces(0).Inline, pieces(pieces.Count - 1).Inline, start, [end], before, after)
+            Dim mark As String = token & ":" & index.ToString(CultureInfo.InvariantCulture)
+            pieces(0).Inline.SetData(RunStartKey, mark)
+            pieces(pieces.Count - 1).Inline.SetData(RunEndKey, mark)
+            Return New EditRun(index, EditRunKind.Text, owner, start, [end] - start, builder.ToString(), offsets.ToArray(), inTable, inHeading,
+                               firstAtom = 0 OrElse TypeOf atoms(firstAtom - 1) Is LineBreakInline,
+                               lastAtom = atoms.Count - 1 OrElse TypeOf atoms(lastAtom + 1) Is LineBreakInline, before, after)
+        End Function
+
+        ''' <summary>
+        ''' 行の中のコードのラン（ソースが「区切り + 中身 + 区切り」か、中身の前後の空白を 1 つずつ除いたものなら。改行を含むものなどは Nothing）。
+        ''' </summary>
+        Private Shared Function CodeRun(index As Integer, owner As Integer, code As CodeInline, source As String, atoms As List(Of Inline), atom As Integer,
+                                        inTable As Boolean, inHeading As Boolean, token As String) As EditRun
+            Dim span As SourceSpan = code.Span
+            If span.Start < 0 OrElse span.End < span.Start OrElse span.End >= source.Length Then Return Nothing
+            Dim raw As String = source.Substring(span.Start, span.End - span.Start + 1)
+            Dim content As String = If(code.Content, "")
+            Dim count As Integer = code.DelimiterCount
+            If count <= 0 OrElse content.Length = 0 OrElse raw.Length < count * 2 Then Return Nothing
+            Dim lead As Integer
+            If raw.Length = count * 2 + content.Length AndAlso String.CompareOrdinal(raw, count, content, 0, content.Length) = 0 Then
+                lead = count
+            ElseIf raw.Length = count * 2 + content.Length + 2 AndAlso raw(count) = " "c AndAlso raw(raw.Length - count - 1) = " "c AndAlso
+                String.CompareOrdinal(raw, count + 1, content, 0, content.Length) = 0 Then
+                lead = count + 1
+            Else
+                Return Nothing
+            End If
+            Dim offsets(content.Length) As Integer
+            For i As Integer = 0 To content.Length
+                offsets(i) = i
+            Next
+            Dim start As Integer = span.Start + lead
+            Dim before As Integer = lead
+            Dim after As Integer = raw.Length - lead - content.Length
+            ' Wrapping には中身の範囲を渡す（区切りの分は before・after に入れてある）
+            Wrapping(code, code, start, start + content.Length, before, after)
+            Dim mark As String = token & ":" & index.ToString(CultureInfo.InvariantCulture)
+            code.SetData(RunStartKey, mark)
+            code.SetData(RunEndKey, mark)
+            Return New EditRun(index, EditRunKind.Code, owner, start, content.Length, content, offsets, inTable, inHeading,
+                               atom = 0 OrElse TypeOf atoms(atom - 1) Is LineBreakInline,
+                               atom = atoms.Count - 1 OrElse TypeOf atoms(atom + 1) Is LineBreakInline, before, after)
+        End Function
+
+        ''' <summary>
+        ''' ランだけを包む強調・取り消し線・リンク（画像を除く）をたどり、空になったときに一緒に消す前と後ろの文字数を足す。start・end は、今の範囲
+        ''' （ソースの始めと、終わりの次）。
+        ''' </summary>
+        Private Shared Sub Wrapping(first As Inline, last As Inline, start As Integer, [end] As Integer, ByRef before As Integer, ByRef after As Integer)
+            Dim innerStart As Integer = start - before
+            Dim innerEnd As Integer = [end] + after
+            Dim parent As ContainerInline = first.Parent
+            While parent IsNot Nothing AndAlso parent.FirstChild Is first AndAlso parent.LastChild Is last
+                Dim link As LinkInline = TryCast(parent, LinkInline)
+                If Not (TypeOf parent Is EmphasisInline OrElse (link IsNot Nothing AndAlso Not link.IsImage)) Then Exit While
+                Dim span As SourceSpan = parent.Span
+                If span.Start < 0 OrElse span.Start > innerStart OrElse span.End + 1 < innerEnd Then Exit While
+                before += innerStart - span.Start
+                after += span.End + 1 - innerEnd
+                innerStart = span.Start
+                innerEnd = span.End + 1
+                first = parent
+                last = parent
+                parent = parent.Parent
+            End While
+        End Sub
+
+        ' ---- 比べる ----
+
+        ''' <summary>
+        ''' 描き直さずに済むか（文字の編集を終えたときの確かめ。04 §7.4）。ブロックの数・種類・行、ランの数・種類・ブロック・見えている文字・ソースの位置、
+        ''' 目次（見出しの文字・id）が同じなら True。
+        ''' </summary>
+        Public Function SameShape(other As EditMap) As Boolean
+            If other Is Nothing Then Return False
+            If Blocks.Count <> other.Blocks.Count OrElse Runs.Count <> other.Runs.Count OrElse Outline.Count <> other.Outline.Count Then Return False
+            For i As Integer = 0 To Blocks.Count - 1
+                Dim a As EditBlock = Blocks(i)
+                Dim b As EditBlock = other.Blocks(i)
+                If a.Kind <> b.Kind OrElse a.StartLine <> b.StartLine OrElse a.EndLine <> b.EndLine Then Return False
+            Next
+            For i As Integer = 0 To Runs.Count - 1
+                Dim a As EditRun = Runs(i)
+                Dim b As EditRun = other.Runs(i)
+                If a.Kind <> b.Kind OrElse a.Block <> b.Block OrElse a.Start <> b.Start OrElse a.Length <> b.Length OrElse
+                    Not String.Equals(a.Text, b.Text, StringComparison.Ordinal) Then Return False
+            Next
+            For i As Integer = 0 To Outline.Count - 1
+                Dim a As OutlineItem = Outline(i)
+                Dim b As OutlineItem = other.Outline(i)
+                If a.Level <> b.Level OrElse Not String.Equals(a.Text, b.Text, StringComparison.Ordinal) OrElse
+                    Not String.Equals(a.Id, b.Id, StringComparison.Ordinal) Then Return False
+            Next
+            Return True
+        End Function
+
+    End Class
+
+    ''' <summary>ソースの行の始めの位置（行の番号は 0 から。改行は CRLF・LF・CR）。</summary>
+    Friend NotInheritable Class LineIndex
+
+        Private ReadOnly _source As String
+        Private ReadOnly _starts As New List(Of Integer)()
+
+        Public Sub New(source As String)
+            _source = source
+            _starts.Add(0)
+            Dim i As Integer = 0
+            While i < source.Length
+                Dim c As Char = source(i)
+                If c = vbCr Then
+                    If i + 1 < source.Length AndAlso source(i + 1) = vbLf Then i += 1
+                    _starts.Add(i + 1)
+                ElseIf c = vbLf Then
+                    _starts.Add(i + 1)
+                End If
+                i += 1
+            End While
+        End Sub
+
+        ''' <summary>行の数（最後が改行で終わるときは、その後の空の行も数える）。</summary>
+        Public ReadOnly Property Count As Integer
+            Get
+                Return _starts.Count
+            End Get
+        End Property
+
+        ''' <summary>文字の位置を含む行。</summary>
+        Public Function LineOf(position As Integer) As Integer
+            Dim index As Integer = _starts.BinarySearch(position)
+            If index >= 0 Then Return index
+            Return (Not index) - 1
+        End Function
+
+        ''' <summary>行の始めの位置。</summary>
+        Public Function StartOf(line As Integer) As Integer
+            Return _starts(line)
+        End Function
+
+        ''' <summary>行の終わり（改行の前）の位置。</summary>
+        Public Function ContentEndOf(line As Integer) As Integer
+            Dim [end] As Integer = If(line + 1 < _starts.Count, _starts(line + 1), _source.Length)
+            While [end] > _starts(line) AndAlso (_source([end] - 1) = vbLf OrElse _source([end] - 1) = vbCr)
+                [end] -= 1
+            End While
+            Return [end]
+        End Function
+
+        ''' <summary>行の文字（改行を除く。範囲の外は空）。</summary>
+        Public Function LineText(line As Integer) As String
+            If line < 0 OrElse line >= _starts.Count Then Return ""
+            Return _source.Substring(_starts(line), ContentEndOf(line) - _starts(line))
+        End Function
+
+        ''' <summary>空行か（quoteMarksAreBlank なら、空白と、引用の印 <c>&gt;</c> だけの行も空行とみなす）。</summary>
+        Public Function IsBlank(line As Integer, Optional quoteMarksAreBlank As Boolean = True) As Boolean
+            For Each c As Char In LineText(line)
+                If Not (Char.IsWhiteSpace(c) OrElse (quoteMarksAreBlank AndAlso c = ">"c)) Then Return False
+            Next
+            Return True
+        End Function
+
+        ''' <summary>終わりの行から、後ろの空行を除く（始めの行より前には戻らない）。</summary>
+        Public Function TrimBlankEnd(startLine As Integer, endLine As Integer, Optional quoteMarksAreBlank As Boolean = True) As Integer
+            Dim [end] As Integer = endLine
+            While [end] > startLine AndAlso IsBlank([end], quoteMarksAreBlank)
+                [end] -= 1
+            End While
+            Return [end]
+        End Function
+
+    End Class
+
+End Namespace
