@@ -1,9 +1,22 @@
-﻿Imports System.Text.RegularExpressions
+﻿Imports System.Text
+Imports System.Text.RegularExpressions
 
 Namespace Editing
 
+    ''' <summary>表の列の寄せ（02 §7.7 の「列の寄せ」）。</summary>
+    Public Enum ColumnAlignment
+        ''' <summary>指定なし（<c>---</c>）。</summary>
+        None
+        ''' <summary>左寄せ（<c>:--</c>）。</summary>
+        Left
+        ''' <summary>中央寄せ（<c>:-:</c>）。</summary>
+        Center
+        ''' <summary>右寄せ（<c>--:</c>）。</summary>
+        Right
+    End Enum
+
     ''' <summary>
-    ''' 表（パイプテーブル）のソースの扱い（02 §7.7 の「列の寄せ」「数値の列を右寄せ」、04 §7.4。M4-49・M4-51）。
+    ''' 表（パイプテーブル）のソースの扱い（02 §7.7 の「列の寄せ」「数値の列を右寄せ」「行を削除」、04 §7.4。M4-49・M4-51）。
     ''' </summary>
     Public NotInheritable Class TableAlignment
 
@@ -15,9 +28,154 @@ Namespace Editing
         ''' </summary>
         Private Shared ReadOnly DelimiterRow As New Regex("^(\s*>)*[\s|:\-]*-[\s|:\-]*$", RegexOptions.CultureInvariant)
 
+        ''' <summary>行頭の引用の印と字下げ（表の中身の前）。</summary>
+        Private Shared ReadOnly LinePrefix As New Regex("^(\s*>)*\s*", RegexOptions.CultureInvariant)
+
+        ''' <summary>数値のセル（NFKC で半角にし、− を - にしてから）。符号・通貨の記号・3 桁ごとの , ・小数・% を許す。</summary>
+        Private Shared ReadOnly NumericCell As New Regex("^[+-]?[¥$€£]?(\d{1,3}(,\d{3})+|\d+)(\.\d+)?%?$", RegexOptions.CultureInvariant)
+
         ''' <summary>line が表の区切りの行か（<c>|:--|--:|</c> など）。</summary>
         Public Shared Function IsDelimiterRow(line As String) As Boolean
             Return line IsNot Nothing AndAlso DelimiterRow.IsMatch(line)
+        End Function
+
+        ''' <summary>行のセル（行頭の印・前後の | を除き、エスケープしていない | で分けたもの。文字の位置は行の中の位置）。</summary>
+        Private NotInheritable Class Cell
+            Public Start As Integer
+            Public Length As Integer
+        End Class
+
+        Private Shared Function SplitCells(line As String) As List(Of Cell)
+            Dim result As New List(Of Cell)()
+            Dim position As Integer = LinePrefix.Match(line).Length
+            Dim [end] As Integer = line.Length
+            While [end] > position AndAlso Char.IsWhiteSpace(line([end] - 1))
+                [end] -= 1
+            End While
+            If position < [end] AndAlso line(position) = "|"c Then position += 1
+            If [end] > position AndAlso line([end] - 1) = "|"c AndAlso Not (([end] - 2) >= position AndAlso line([end] - 2) = "\"c) Then [end] -= 1
+            Dim start As Integer = position
+            Dim i As Integer = position
+            While i < [end]
+                If line(i) = "\"c Then
+                    i += 2
+                    Continue While
+                End If
+                If line(i) = "|"c Then
+                    result.Add(New Cell With {.Start = start, .Length = i - start})
+                    start = i + 1
+                End If
+                i += 1
+            End While
+            result.Add(New Cell With {.Start = start, .Length = Math.Min(i, [end]) - start})
+            Return result
+        End Function
+
+        ''' <summary>
+        ''' 列（0 から）の寄せを替える置き換え（区切りの行の 1 行を替える。<c>-</c> の数は保ち、<c>:</c> を足す分だけ減らす。1 つは残す）。区切りの行が
+        ''' 読めない・列がない・変わらないときは Nothing。
+        ''' </summary>
+        Public Shared Function SetAlignment(text As String, table As EditBlock, column As Integer, alignment As ColumnAlignment) As TextEdit
+            Return SetAlignments(text, table, New Dictionary(Of Integer, ColumnAlignment) From {{column, alignment}})
+        End Function
+
+        ''' <summary>
+        ''' 見出しの行を除くセルのうち、空でないセルが 1 つ以上あり、それがすべて数値の列（0 から）。
+        ''' </summary>
+        Public Shared Function NumericColumns(text As String, table As EditBlock) As List(Of Integer)
+            If text Is Nothing Then Throw New ArgumentNullException(NameOf(text))
+            If table Is Nothing Then Throw New ArgumentNullException(NameOf(table))
+            Dim result As New List(Of Integer)()
+            If table.Table Is Nothing Then Return result
+            Dim lines As New LineIndex(text)
+            Dim count As Integer = SplitCells(lines.LineText(table.Table.DelimiterLine)).Count
+            Dim numeric(count - 1) As Boolean
+            Dim filled(count - 1) As Boolean
+            For c As Integer = 0 To count - 1
+                numeric(c) = True
+            Next
+            For Each line As Integer In table.Table.BodyLines
+                Dim row As String = lines.LineText(line)
+                Dim cells As List(Of Cell) = SplitCells(row)
+                For c As Integer = 0 To Math.Min(count, cells.Count) - 1
+                    Dim value As String = row.Substring(cells(c).Start, cells(c).Length).Trim()
+                    If value.Length = 0 Then Continue For
+                    filled(c) = True
+                    If Not IsNumericCell(value) Then numeric(c) = False
+                Next
+            Next
+            For c As Integer = 0 To count - 1
+                If filled(c) AndAlso numeric(c) Then result.Add(c)
+            Next
+            Return result
+        End Function
+
+        ''' <summary>セルの文字が数値か（NFKC で全角を半角にし、− を - にしてから。正規化できない文字〔対のないサロゲート〕は数値でない）。</summary>
+        Private Shared Function IsNumericCell(value As String) As Boolean
+            Dim normalized As String
+            Try
+                normalized = value.Normalize(NormalizationForm.FormKC)
+            Catch ex As ArgumentException
+                Return False
+            End Try
+            Return NumericCell.IsMatch(normalized.Replace(ChrW(&H2212), "-"c))
+        End Function
+
+        ''' <summary>数値の列をすべて右寄せにする置き換え（数値の列がない・変わらないときは Nothing）。</summary>
+        Public Shared Function RightAlignNumericColumns(text As String, table As EditBlock) As TextEdit
+            Dim alignments As New Dictionary(Of Integer, ColumnAlignment)()
+            For Each column As Integer In NumericColumns(text, table)
+                alignments(column) = ColumnAlignment.Right
+            Next
+            If alignments.Count = 0 Then Return Nothing
+            Return SetAlignments(text, table, alignments)
+        End Function
+
+        ''' <summary>列ごとの寄せを替える置き換え（区切りの行の 1 行を替える）。</summary>
+        Private Shared Function SetAlignments(text As String, table As EditBlock, alignments As Dictionary(Of Integer, ColumnAlignment)) As TextEdit
+            If text Is Nothing Then Throw New ArgumentNullException(NameOf(text))
+            If table Is Nothing Then Throw New ArgumentNullException(NameOf(table))
+            If table.Table Is Nothing Then Return Nothing
+            Dim lines As New LineIndex(text)
+            Dim line As String = lines.LineText(table.Table.DelimiterLine)
+            If Not IsDelimiterRow(line) Then Return Nothing
+            Dim cells As List(Of Cell) = SplitCells(line)
+            Dim builder As New StringBuilder(line)
+            ' 後ろの列から替える（前の列の長さが変わっても、後ろの列の位置がずれないように）
+            For c As Integer = cells.Count - 1 To 0 Step -1
+                Dim alignment As ColumnAlignment
+                If Not alignments.TryGetValue(c, alignment) Then Continue For
+                Dim raw As String = line.Substring(cells(c).Start, cells(c).Length)
+                Dim lead As Integer = raw.Length - raw.TrimStart().Length
+                Dim body As String = raw.Trim()
+                If body.Length = 0 Then Continue For
+                Dim width As Integer = body.Length
+                Dim left As Boolean = alignment = ColumnAlignment.Left OrElse alignment = ColumnAlignment.Center
+                Dim right As Boolean = alignment = ColumnAlignment.Right OrElse alignment = ColumnAlignment.Center
+                Dim colons As Integer = If(left, 1, 0) + If(right, 1, 0)
+                Dim dashes As Integer = Math.Max(1, width - colons)
+                Dim replaced As String = If(left, ":", "") & New String("-"c, dashes) & If(right, ":", "")
+                builder.Remove(cells(c).Start + lead, body.Length).Insert(cells(c).Start + lead, replaced)
+            Next
+            Dim result As String = builder.ToString()
+            If String.Equals(result, line, StringComparison.Ordinal) Then Return Nothing
+            Return New TextEdit(lines.StartOf(table.Table.DelimiterLine), line, result)
+        End Function
+
+        ''' <summary>表の本文の行（bodyIndex。0 から）を消す置き換え（その 1 行と改行。最後の行なら前の改行）。</summary>
+        Public Shared Function DeleteRow(text As String, table As EditBlock, bodyIndex As Integer) As TextEdit
+            If text Is Nothing Then Throw New ArgumentNullException(NameOf(text))
+            If table Is Nothing Then Throw New ArgumentNullException(NameOf(table))
+            If table.Table Is Nothing OrElse bodyIndex < 0 OrElse bodyIndex >= table.Table.BodyLines.Count Then Return Nothing
+            Dim lines As New LineIndex(text)
+            Dim line As Integer = table.Table.BodyLines(bodyIndex)
+            Dim start As Integer = lines.StartOf(line)
+            Dim [end] As Integer = If(line + 1 < lines.Count, lines.StartOf(line + 1), text.Length)
+            If [end] = text.Length AndAlso start > 0 AndAlso lines.ContentEndOf(line) = text.Length Then
+                ' 文書の最後の行（改行がない）は、前の改行も消す
+                start = lines.ContentEndOf(line - 1)
+            End If
+            Return New TextEdit(start, text.Substring(start, [end] - start), "")
         End Function
 
     End Class

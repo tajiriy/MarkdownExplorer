@@ -322,6 +322,56 @@ Namespace Editing
             Return CheckOutcome.Different
         End Function
 
+        ' ---- ブロックの操作（M4-51。02 §7.7 の右クリックメニュー） ----
+
+        ''' <summary>目印が今のもので、ブロックの番号が範囲の中か。</summary>
+        Private Function ValidBlock(token As String, blockIndex As Integer) As Boolean
+            Return _map IsNot Nothing AndAlso String.Equals(token, _map.Token, StringComparison.Ordinal) AndAlso blockIndex >= 0 AndAlso blockIndex < _map.Blocks.Count
+        End Function
+
+        ''' <summary>置き換えがあれば当てる（当てたら True。呼び出し側が描き直す）。</summary>
+        Private Function ApplyIfAny(edit As TextEdit) As Boolean
+            If edit Is Nothing Then Return False
+            Apply(edit)
+            Return True
+        End Function
+
+        ''' <summary>ブロックのソースの行（ソースの編集の入力欄に出す）。目印・番号が合わなければ Nothing。</summary>
+        Public Function BlockSource(token As String, blockIndex As Integer) As String
+            If Not ValidBlock(token, blockIndex) Then Return Nothing
+            Return BlockRemoval.SourceOf(_text, _map.Blocks(blockIndex))
+        End Function
+
+        ''' <summary>ブロックを削除する（削除の対象は外側へたどる。<see cref="BlockRemoval.Delete"/>）。</summary>
+        Public Function DeleteBlock(token As String, blockIndex As Integer) As Boolean
+            If Not ValidBlock(token, blockIndex) Then Return False
+            Return ApplyIfAny(BlockRemoval.Delete(_text, _map, blockIndex))
+        End Function
+
+        ''' <summary>ソースの編集を確定する（空なら削除。変わらなければ何もしない）。</summary>
+        Public Function ReplaceBlockSource(token As String, blockIndex As Integer, edited As String) As Boolean
+            If Not ValidBlock(token, blockIndex) OrElse edited Is Nothing Then Return False
+            Return ApplyIfAny(BlockRemoval.ReplaceSource(_text, _map, blockIndex, edited))
+        End Function
+
+        ''' <summary>表の列（0 から）の寄せを替える。</summary>
+        Public Function SetColumnAlignment(token As String, tableIndex As Integer, column As Integer, alignment As ColumnAlignment) As Boolean
+            If Not ValidBlock(token, tableIndex) Then Return False
+            Return ApplyIfAny(TableAlignment.SetAlignment(_text, _map.Blocks(tableIndex), column, alignment))
+        End Function
+
+        ''' <summary>表の数値の列をすべて右寄せにする（数値の列がなければ False）。</summary>
+        Public Function RightAlignNumericColumns(token As String, tableIndex As Integer) As Boolean
+            If Not ValidBlock(token, tableIndex) Then Return False
+            Return ApplyIfAny(TableAlignment.RightAlignNumericColumns(_text, _map.Blocks(tableIndex)))
+        End Function
+
+        ''' <summary>表の本文の行（0 から。見出しの行は含めない）を削除する。</summary>
+        Public Function DeleteTableRow(token As String, tableIndex As Integer, bodyIndex As Integer) As Boolean
+            If Not ValidBlock(token, tableIndex) Then Return False
+            Return ApplyIfAny(TableAlignment.DeleteRow(_text, _map.Blocks(tableIndex), bodyIndex))
+        End Function
+
         ''' <summary>
         ''' 履歴に足す。同じランの同じ番号の続きなら、前の組とまとめる（前の組の始め・消した文字のまま、入れた文字を今のランのソースにする。まとめた結果が
         ''' 元の文字と同じなら、組を捨てる）。保存した位置の直後はまとめない（保存した中身と、未保存の判定を崩さない）。打った文字は改行を含まないので、
