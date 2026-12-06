@@ -27,6 +27,13 @@ Friend NotInheritable Class MarkdownPage
     ''' <summary>独自 CSS（ページの準備ができたときに、本文より先に送り直す。M2-46）。</summary>
     Private _style As String
 
+    ''' <summary>PDF 用の CSS（PDF 出力の印刷元だけ。ページの準備ができたときに、独自 CSS の後・本文の前に送り直す。M4-42）。</summary>
+    Private _printStyle As String
+
+    ''' <summary>最後に頼んだ PDF の準備（ページの準備ができたときに、本文の後に頼み直す。M4-42）と、その番号。</summary>
+    Private _printPrep As String
+    Private _printPrepId As Integer
+
     ''' <summary>ページ内検索の本文の文字を頼んで、まだ届いていない（ページの準備ができたときに、本文の後に頼み直す。M2-47）。</summary>
     Private _findTextRequested As Boolean
 
@@ -192,6 +199,27 @@ Friend NotInheritable Class MarkdownPage
         If _onTemplate AndAlso _readyReceived Then Send(_look)
     End Sub
 
+    ''' <summary>
+    ''' PDF 用の CSS を差し込む（PDF 出力の印刷元だけ。02 §7.6・04 §7.3。M4-42）。準備ができていればすぐ送り、そうでなければ準備ができたときに送る
+    ''' （独自 CSS の後・本文の前）。
+    ''' </summary>
+    Friend Sub SetPrintStyle(css As String)
+        _printStyle = PageMessages.PrintStyle(css)
+        If _onTemplate AndAlso _readyReceived Then Send(_printStyle)
+    End Sub
+
+    ''' <summary>
+    ''' PDF を作る前の準備を頼み、その番号を返す（M4-42）。本文を送った後に呼ぶ（本文がまだなければ、本文を送るまで頼まない）。ページが準備を終えたら
+    ''' <see cref="PrintReady"/> を呼ぶ（最後に頼んだ番号だけ）。準備ができていなければ、準備ができたときに本文の後に頼む（描画のプロセスを読み直したときも
+    ''' 頼み直す）。本文を出し直したときは、呼び出し側が頼み直す。
+    ''' </summary>
+    Friend Function RequestPrintPrep(expandDetails As Boolean, splitImages As Boolean, title As String) As Integer
+        _printPrepId = If(_printPrepId = Integer.MaxValue, 1, _printPrepId + 1)
+        _printPrep = PageMessages.PrintPrep(_printPrepId, expandDetails, splitImages, title)
+        If _onTemplate AndAlso _readyReceived AndAlso _current IsNot Nothing Then Send(_printPrep)
+        Return _printPrepId
+    End Function
+
     ''' <summary>最後に送った本文の番号（ページ内検索で、ページが返した本文の文字と突き合わせる。M2-47）。</summary>
     Friend ReadOnly Property Sequence As Integer
         Get
@@ -319,7 +347,9 @@ Friend NotInheritable Class MarkdownPage
                 _returningToTemplate = False
                 If _look IsNot Nothing Then Send(_look)
                 If _style IsNot Nothing Then Send(_style)
+                If _printStyle IsNot Nothing Then Send(_printStyle)
                 If _current IsNot Nothing Then Send(_current)
+                If _printPrep IsNot Nothing AndAlso _current IsNot Nothing Then Send(_printPrep)
                 If _findTextRequested Then Send(PageMessages.FindTextRequest())
             Case "csp"
                 ' CSP で止めたもの（同梱のライブラリが CSP に触れていないかを確かめるため。ページが本文 1 つにつき 10 件までに区切る。M2-21）
@@ -371,6 +401,10 @@ Friend NotInheritable Class MarkdownPage
                 ' Ctrl + ホイール（WebView2 自身の拡大は止めてあるので、ページが受けて送る。倍率はホストが決める。M2-45）
                 Dim zoomIn As Boolean? = PageMessages.ReadZoom(json)
                 If zoomIn.HasValue AndAlso ZoomRequested IsNot Nothing Then ZoomRequested.Invoke(zoomIn.Value)
+            Case "printready"
+                ' PDF を作る前の準備が終わった（M4-42）。最後に頼んだものだけを受ける
+                Dim id As Integer? = PageMessages.ReadPrintReady(json)
+                If id.HasValue AndAlso id.Value = _printPrepId AndAlso PrintReady IsNot Nothing Then PrintReady.Invoke(id.Value)
             Case Else
                 ' 知らない種類は無視する（ページは信頼しない）
         End Select
@@ -408,6 +442,9 @@ Friend NotInheritable Class MarkdownPage
 
     ''' <summary>本文を描いた（今の本文につき 1 回。UI スレッドで呼ぶ。起動から本文の表示までの記録に使う。M2-57）。</summary>
     Friend Property Painted As Action
+
+    ''' <summary>PDF を作る前の準備が終わった（引数は <see cref="RequestPrintPrep"/> の番号。最後に頼んだものだけ。UI スレッドで呼ぶ。M4-42）。</summary>
+    Friend Property PrintReady As Action(Of Integer)
 
     ''' <summary>
     ''' 表示の時間を Debug の記録に残す（01 §7.1 の「Markdown プレビュー」。始点は読み込みの前、終点はページが本文を描いた後の次のフレーム。数式は内訳に、

@@ -125,6 +125,8 @@
   let mermaidLoading = null;
   let renderGeneration = 0;
   let diagramCount = 0;
+  // 今の本文の図の描画が終わる（描き終えた・打ち切った・図がない）と解ける Promise（PDF 出力の準備が待つ。M4-42）
+  let diagramsDone = Promise.resolve();
 
   function loadMermaid() {
     if (mermaidApi) return Promise.resolve(mermaidApi);
@@ -147,10 +149,15 @@
     return mermaidLoading;
   }
 
-  // onDrawn は、図を描き終えたときに描いた数で呼ぶ（打ち切った・図がない・読み込めなかったときは呼ばない）
-  function renderDiagrams(root, onDrawn) {
+  // onDrawn は、図を描き終えたときに描いた数で呼ぶ（打ち切った・図がない・読み込めなかったときは呼ばない）。finished は、図の描画が終わったとき
+  // （描き終えた・打ち切った・図がない・読み込めなかった）に必ず呼ぶ（PDF 出力の準備が待つ。M4-42）
+  function renderDiagrams(root, onDrawn, finished) {
+    const done = typeof finished === 'function' ? finished : function () { };
     const elements = root.querySelectorAll('pre.mermaid, div.mermaid');
-    if (elements.length === 0) return;
+    if (elements.length === 0) {
+      done();
+      return;
+    }
     // 描き直し（配色の変更）でも元の文字を使えるように、描く前に覚えておく
     for (let i = 0; i < elements.length; i++) elements[i].dataset.mermaidSource = elements[i].textContent;
     const generation = renderGeneration;
@@ -161,7 +168,7 @@
       if (drawn >= 0 && onDrawn) onDrawn(drawn);
     }).catch(function () {
       // 図は元の文字のまま出す
-    });
+    }).then(done, done);
   }
 
   // 描いた図の数を返す（打ち切ったときは -1）
@@ -773,6 +780,184 @@
     }
   }
 
+  // PDF 出力の準備（PDF 出力の印刷元だけ。02 §7.6・04 §7.3。M4-42）。図を描き終え、画像を読み込み終えるのを待ってから、描いていない数式をすべて描き、
+  // 折りたたみを開く／戻す、画像・図を包む／戻す（画像のページ送りをしないとき）、アプリの中だけで意味を持つリンクを外し、題を替えて、次のフレームで
+  // printready（ホストが付けた番号）を返す。新しい準備・新しい本文が来たら、前の準備は返さない（ホストは最後の番号だけを待ち、本文を送り直したときは
+  // 準備も送り直す）。途中の段階が例外で失敗しても、残りの段階を行って printready は返す（ホストを待たせ続けない。失敗はコンソールに残す）
+  const PrintImageTimeout = 10000;
+  const PrintDiagramTimeout = 30000;
+  let printGeneration = 0;
+  async function preparePrint(message) {
+    const generation = ++printGeneration;
+    const contentGeneration = renderGeneration;
+    // 図は全体で 30 秒まで待つ（過ぎたら、描けた分で作る）。画像はすべて並べて待ち、全体で 10 秒まで
+    await Promise.race([diagramsDone.catch(function () { }), delay(PrintDiagramTimeout)]);
+    await waitForImages(content, PrintImageTimeout).catch(function () { });
+    if (generation !== printGeneration || contentGeneration !== renderGeneration) return;
+    printStep(renderPendingMath);
+    printStep(function () { setDetailsOpen(message.expandDetails === true); });
+    printStep(function () { setImageSplit(message.splitImages === true); });
+    printStep(removeAppLinks);
+    if (typeof message.title === 'string' && message.title) document.title = message.title;
+    afterNextPaint(function () {
+      if (generation !== printGeneration || contentGeneration !== renderGeneration) return;
+      window.chrome.webview.postMessage({ type: 'printready', id: message.id });
+    });
+  }
+
+  function printStep(step) {
+    try {
+      step();
+    } catch (e) {
+      console.error('PDF 出力の準備の途中で失敗した', e);
+    }
+  }
+
+  // 本文の画像の読み込みを待つ（すべてを並べて待ち、全体で timeout ミリ秒まで。読めなかった画像は待たない）
+  function waitForImages(root, timeout) {
+    const images = root.querySelectorAll('img');
+    const waits = [];
+    for (let i = 0; i < images.length; i++) {
+      const image = images[i];
+      if (image.complete) continue;
+      waits.push(new Promise(function (resolve) {
+        image.addEventListener('load', resolve, { once: true });
+        image.addEventListener('error', resolve, { once: true });
+      }));
+    }
+    if (waits.length === 0) return Promise.resolve();
+    return Promise.race([Promise.all(waits), delay(timeout)]);
+  }
+
+  function delay(milliseconds) {
+    return new Promise(function (resolve) { setTimeout(resolve, milliseconds); });
+  }
+
+  // 近づいたときに描く数式（M3-00o）の残りを、すべて描く
+  function renderPendingMath() {
+    stopLazyMath();
+    const pending = content.querySelectorAll('.math-pending');
+    for (let i = 0; i < pending.length; i++) renderMathElement(pending[i]);
+  }
+
+  // 閉じた折りたたみを開く（開いたものに印を付ける）。open が false なら、印を付けたものだけを閉じ直す。フロントマターは開かない
+  function setDetailsOpen(open) {
+    const all = content.querySelectorAll('details');
+    for (let i = 0; i < all.length; i++) {
+      const details = all[i];
+      if (details.classList.contains('front-matter')) continue;
+      if (open) {
+        if (!details.open) {
+          details.open = true;
+          details.dataset.printOpened = '1';
+        }
+      } else if (details.dataset.printOpened) {
+        details.open = false;
+        delete details.dataset.printOpened;
+      }
+    }
+  }
+
+  // 画像のページ送りをしない（07 §1 の 274）: 段落の中に画像だけがあるもの（リンクで包んだものを含む）と、描いた図を、本来の縦横比（aspect-ratio）を
+  // 持つ箱（.print-split。PDF 用の CSS で、中身を絶対配置にする）で包む。split が false なら、包んだものを戻す
+  function setImageSplit(split) {
+    if (!split) {
+      const boxes = content.querySelectorAll('.print-split');
+      for (let i = 0; i < boxes.length; i++) {
+        const box = boxes[i];
+        while (box.firstChild) box.parentNode.insertBefore(box.firstChild, box);
+        box.remove();
+      }
+      return;
+    }
+    const images = content.querySelectorAll('img');
+    for (let i = 0; i < images.length; i++) {
+      const image = images[i];
+      if (image.closest('.print-split') || !isLoneImage(image) || !(image.naturalWidth > 0 && image.naturalHeight > 0)) continue;
+      const width = positiveNumber(image.getAttribute('width'));
+      const height = positiveNumber(image.getAttribute('height'));
+      const ratioWidth = width && height ? width : image.naturalWidth;
+      const ratioHeight = width && height ? height : image.naturalHeight;
+      wrapForSplit(image, (width || image.naturalWidth) + 'px', ratioWidth, ratioHeight);
+    }
+    const diagrams = content.querySelectorAll('.mermaid-diagram > svg');
+    for (let i = 0; i < diagrams.length; i++) {
+      const svg = diagrams[i];
+      const box = svg.viewBox && svg.viewBox.baseVal;
+      if (svg.closest('.print-split') || !box || !(box.width > 0 && box.height > 0)) continue;
+      const maxWidth = positiveNumber(svg.style.maxWidth);
+      wrapForSplit(svg, (maxWidth || box.width) + 'px', box.width, box.height);
+    }
+  }
+
+  function wrapForSplit(element, width, ratioWidth, ratioHeight) {
+    const box = document.createElement('span');
+    box.className = 'print-split';
+    box.style.width = width;
+    box.style.maxWidth = '100%';
+    box.style.aspectRatio = ratioWidth + ' / ' + ratioHeight;
+    // 中央に寄せた段落・図の中なら、箱も中央に置く
+    const parent = element.parentElement;
+    if (parent && window.getComputedStyle(parent).textAlign === 'center') {
+      box.style.marginLeft = 'auto';
+      box.style.marginRight = 'auto';
+    }
+    element.parentNode.insertBefore(box, element);
+    box.appendChild(element);
+  }
+
+  // 段落の中に画像だけがある（前後は空白だけ。リンクで包んでいてもよい）
+  function isLoneImage(image) {
+    let node = image;
+    const link = node.parentElement;
+    if (link && link.tagName === 'A' && isOnlyChild(link, node)) node = link;
+    const paragraph = node.parentElement;
+    return !!paragraph && paragraph.tagName === 'P' && isOnlyChild(paragraph, node);
+  }
+
+  function isOnlyChild(parent, child) {
+    for (let node = parent.firstChild; node; node = node.nextSibling) {
+      if (node === child) continue;
+      if (node.nodeType === Node.TEXT_NODE && !node.textContent.trim()) continue;
+      return false;
+    }
+    return true;
+  }
+
+  // 数か px の大きさ（"640"・"640px"）だけを数にする。% や em などの単位が付いたもの・0 以下は 0（本来の大きさを使う）
+  function positiveNumber(text) {
+    const match = /^\s*(\d+(?:\.\d+)?)\s*(?:px)?\s*$/i.exec(String(text || ''));
+    if (!match) return 0;
+    const value = parseFloat(match[1]);
+    return value > 0 && isFinite(value) ? value : 0;
+  }
+
+  // PDF に残すリンクを 3 つに限る: http(s) のうち仮想ホスト（*.mdexplorer.example）でないもの、mailto、本文の中の見出し・脚注（#…）。それ以外
+  // （ローカルのファイル・Markdown の仮想 URL など。ローカルのパスを PDF に残さないため）は href を外す（文字は残す）。#… は、クリックではページの
+  // スクリプトが接頭辞（user-content-）付きの id に読み替えているが、印刷ではスクリプトが動かないので、行き先の id に書き換える（行き先がなければ外す）
+  function removeAppLinks() {
+    const links = content.querySelectorAll('a[href]');
+    for (let i = 0; i < links.length; i++) {
+      const link = links[i];
+      const href = link.getAttribute('href') || '';
+      if (href.charAt(0) === '#') {
+        const target = fragmentTarget(href.substring(1));
+        if (target) link.setAttribute('href', '#' + target.id); else link.removeAttribute('href');
+        continue;
+      }
+      let keep = false;
+      try {
+        const url = new URL(href, document.baseURI);
+        const host = url.hostname.toLowerCase().replace(/\.$/, '');
+        keep = (url.protocol === 'mailto:') ||
+          ((url.protocol === 'https:' || url.protocol === 'http:') && host !== 'mdexplorer.example' && !host.endsWith('.mdexplorer.example'));
+      } catch (e) {
+        keep = false;
+      }
+      if (!keep) link.removeAttribute('href');
+    }
+  }
+
   // ホストからのメッセージ（PostWebMessageAsJson。ホストからしか届かない）
   window.chrome.webview.addEventListener('message', function (event) {
     const message = event.data;
@@ -825,10 +1010,30 @@
         document.head.appendChild(element);
       }
       element.textContent = typeof message.css === 'string' ? message.css : '';
+      // PDF 用の CSS（M4-42）があれば、それを最後に保つ（独自 CSS より強くする）
+      const printStyle = document.getElementById('print-style');
+      if (printStyle) document.head.appendChild(printStyle);
+      return;
+    }
+    if (message.type === 'printstyle') {
+      // PDF 用の CSS（PDF 出力の印刷元だけ。02 §7.6・04 §7.3。M4-42）。文字として入れ、いつも head の最後（独自 CSS より後ろ）に置く。本文は変えない
+      let element = document.getElementById('print-style');
+      if (!element) {
+        element = document.createElement('style');
+        element.id = 'print-style';
+      }
+      element.textContent = typeof message.css === 'string' ? message.css : '';
+      document.head.appendChild(element);
+      return;
+    }
+    if (message.type === 'printprep') {
+      // PDF を作る前の準備（M4-42）。本文は描き直さない
+      preparePrint(message);
       return;
     }
     // 前の本文の図の描画（非同期）と、位置の保ち直しは、ここで打ち切る。目次の今の位置も、前の本文のものは送らない
     renderGeneration++;
+    diagramsDone = Promise.resolve();
     stopScrollKeeper();
     stopLazyMath();
     collectHeadings(null);
@@ -868,6 +1073,9 @@
         } else {
           window.scrollTo(0, 0);
         }
+        // 図の描画が終わったら解く（PDF 出力の準備が待つ。M4-42）
+        let diagramsFinished = null;
+        diagramsDone = new Promise(function (resolve) { diagramsFinished = resolve; });
         // 本文を描いた後の次のフレームで、表示の時間をホストへ知らせ（01 §7.1。M2-19a）、それから図を描く（図は本文の表示を待たせない）
         afterNextPaint(function () {
           if (numbered) {
@@ -876,10 +1084,13 @@
             });
           }
           if (generation === renderGeneration) scheduleHeadingReport();
-          if (generation !== renderGeneration) return;
+          if (generation !== renderGeneration) {
+            diagramsFinished();
+            return;
+          }
           renderDiagrams(content, numbered ? function (count) {
             window.chrome.webview.postMessage({ type: 'diagrams', sequence: sequence, count: count, pageMs: performance.now() - started });
-          } : null);
+          } : null, diagramsFinished);
         });
         break;
       }
@@ -972,23 +1183,30 @@
   // 本文の中の見出し・脚注へスクロールする。本文の id には接頭辞（user-content-）が付いているので、読み替える（M2-14。本文の外の要素には飛ばない）。
   // 見つけてスクロールしたら true
   function scrollToFragment(fragment) {
+    if (!fragment) {
+      window.scrollTo(0, 0);
+      return false;
+    }
+    const element = fragmentTarget(fragment);
+    if (element) {
+      element.scrollIntoView();
+      return true;
+    }
+    return false;
+  }
+
+  // リンクの # の後（符号化されたまま）が指す本文の要素（本文の id には user-content- が付く。04 §7.1）。なければ null
+  function fragmentTarget(fragment) {
     let name = fragment;
     try {
       name = decodeURIComponent(fragment);
     } catch (e) {
       // 符号化の崩れたものは、そのまま探す
     }
-    if (!name) {
-      window.scrollTo(0, 0);
-      return false;
-    }
+    if (!name) return null;
     const prefix = 'user-content-';
     const element = document.getElementById(name.indexOf(prefix) === 0 ? name : prefix + name);
-    if (element && content.contains(element)) {
-      element.scrollIntoView();
-      return true;
-    }
-    return false;
+    return element && content.contains(element) ? element : null;
   }
 
   // マウスのサイドボタン（戻る 3・進む 4）。ページの履歴の移動を止め、ホストの戻る・進むに回す（WebView2 の上では、ホストの WM_APPCOMMAND に来ない。M2-04）
