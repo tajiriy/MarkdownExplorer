@@ -36,6 +36,7 @@ Partial Class ViewerForm
         Me.ThemeLightItem = New System.Windows.Forms.ToolStripMenuItem()
         Me.ThemeDarkItem = New System.Windows.Forms.ToolStripMenuItem()
         Me.LocateButton = New System.Windows.Forms.ToolStripButton()
+        Me.PdfButton = New System.Windows.Forms.ToolStripButton()
         Me.EditButton = New System.Windows.Forms.ToolStripButton()
         Me.MainSplit = New System.Windows.Forms.SplitContainer()
         Me.FileTree = New System.Windows.Forms.TreeView()
@@ -83,7 +84,7 @@ Partial Class ViewerForm
         '
         Me.ViewerToolStrip.AccessibleName = "ビューワのツールバー"
         Me.ViewerToolStrip.GripStyle = System.Windows.Forms.ToolStripGripStyle.Hidden
-        Me.ViewerToolStrip.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.BackButton, Me.ForwardButton, Me.NavigationSeparator, Me.PathLabel, Me.EditButton, Me.LocateButton, Me.ThemeButton, Me.PanelsButton})
+        Me.ViewerToolStrip.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.BackButton, Me.ForwardButton, Me.NavigationSeparator, Me.PathLabel, Me.EditButton, Me.LocateButton, Me.PdfButton, Me.ThemeButton, Me.PanelsButton})
         Me.ViewerToolStrip.Location = New System.Drawing.Point(0, 0)
         Me.ViewerToolStrip.Name = "ViewerToolStrip"
         Me.ViewerToolStrip.Padding = New System.Windows.Forms.Padding(2, 0, 2, 0)
@@ -186,6 +187,16 @@ Partial Class ViewerForm
         Me.LocateButton.Size = New System.Drawing.Size(59, 22)
         Me.LocateButton.Text = "場所を開く"
         Me.LocateButton.ToolTipText = "ファイルの場所をエクスプローラウィンドウで開く（Ctrl+Shift+O）"
+        '
+        'PdfButton
+        '
+        Me.PdfButton.AccessibleName = "PDF に出力"
+        Me.PdfButton.DisplayStyle = System.Windows.Forms.ToolStripItemDisplayStyle.Text
+        Me.PdfButton.Enabled = False
+        Me.PdfButton.Name = "PdfButton"
+        Me.PdfButton.Size = New System.Drawing.Size(31, 22)
+        Me.PdfButton.Text = "PDF"
+        Me.PdfButton.ToolTipText = "PDF に出力（Ctrl+Shift+S）"
         '
         'EditButton
         '
@@ -492,6 +503,7 @@ Partial Class ViewerForm
     Friend WithEvents PanelsButton As System.Windows.Forms.ToolStripDropDownButton
     Friend WithEvents ThemeButton As System.Windows.Forms.ToolStripDropDownButton
     Friend WithEvents LocateButton As System.Windows.Forms.ToolStripButton
+    Friend WithEvents PdfButton As System.Windows.Forms.ToolStripButton
     Friend WithEvents EditButton As System.Windows.Forms.ToolStripButton
     Friend WithEvents MainSplit As System.Windows.Forms.SplitContainer
     Friend WithEvents FileTree As System.Windows.Forms.TreeView

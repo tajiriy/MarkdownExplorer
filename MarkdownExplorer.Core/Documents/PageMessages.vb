@@ -157,6 +157,37 @@ Namespace Documents
             Return Serialize(New JObject From {{"type", "style"}, {"css", If(css, "")}})
         End Function
 
+        ''' <summary>
+        ''' PDF 用の CSS（PDF 出力の印刷元だけ。02 §7.6・04 §7.3。M4-42）。ページは <c>&lt;style id="print-style"&gt;</c> の中身として差し込み、head の最後
+        ''' （独自 CSS より後ろ）に置く。空なら中身を空にする。
+        ''' </summary>
+        Public Shared Function PrintStyle(css As String) As String
+            Return Serialize(New JObject From {{"type", "printstyle"}, {"css", If(css, "")}})
+        End Function
+
+        ''' <summary>
+        ''' PDF を作る前の準備（M4-42）。ページは、図・画像を待ち、数式をすべて描き、expandDetails なら閉じた折りたたみを開き（でなければ開いたものを戻し）、
+        ''' splitImages なら画像・図を分けられる箱で包み（でなければ戻し）、アプリの中だけのリンクを外し、題を title（空なら替えない）にしてから、
+        ''' <c>printready</c> で id を返す。id は 1 以上。
+        ''' </summary>
+        Public Shared Function PrintPrep(id As Integer, expandDetails As Boolean, splitImages As Boolean, title As String) As String
+            If id < 1 Then Throw New ArgumentOutOfRangeException(NameOf(id), "番号は 1 以上です。")
+            Return Serialize(New JObject From {{"type", "printprep"}, {"id", id}, {"expandDetails", expandDetails}, {"splitImages", splitImages}, {"title", If(title, "")}})
+        End Function
+
+        ''' <summary>
+        ''' ページが返した PDF の準備の終わり（<c>printready</c>。M4-42）の番号を読む。1 以上の整数だけを受け、種類が違う・形が崩れているときは Nothing。
+        ''' </summary>
+        Public Shared Function ReadPrintReady(json As String) As Integer?
+            If KindOf(json) <> "printready" Then Return Nothing
+            Dim message As JObject = DirectCast(JToken.Parse(json), JObject)
+            Dim id As JValue = TryCast(message("id"), JValue)
+            If id Is Nothing OrElse Not TypeOf id.Value Is Long Then Return Nothing
+            Dim number As Long = DirectCast(id.Value, Long)
+            If number < 1 OrElse number > Integer.MaxValue Then Return Nothing
+            Return CInt(number)
+        End Function
+
         ''' <summary>ページ内検索（M2-47）。本文の文字（照合する文字。ブロックの境目に改行を入れたもの）を返してもらう（ページは <c>findtext</c> で返す）。</summary>
         Public Shared Function FindTextRequest() As String
             Return Serialize(New JObject From {{"type", "findtext"}})

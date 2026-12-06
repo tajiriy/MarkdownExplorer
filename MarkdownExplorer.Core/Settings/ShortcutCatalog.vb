@@ -75,6 +75,7 @@
             New ShortcutEntry("Ctrl+Shift+E", "外部エディタで開く（表示中の位置の行）"),
             New ShortcutEntry("Ctrl+Shift+O", "ファイルの場所をエクスプローラウィンドウで開く"),
             New ShortcutEntry("Ctrl+Shift+C", "ファイルパスのコピー"),
+            New ShortcutEntry("Ctrl+Shift+S", "PDF に出力"),
             New ShortcutEntry("Ctrl+B", "ファイルパネルの表示切替"),
             New ShortcutEntry("Ctrl+Shift+B", "目次パネルの表示切替"),
             New ShortcutEntry("F11", "集中モード"),

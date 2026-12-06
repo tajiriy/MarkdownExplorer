@@ -73,4 +73,25 @@ Public Class TransferFileTests
         Assert.IsTrue(IO.Directory.Exists(path), "同じ名前のフォルダは、そのまま")
     End Sub
 
+    ''' <summary>バイト列（PDF 出力。M4-46）も、一時ファイルを経て書き・置き換え、失敗したら一時ファイルを残さない。長いパスでも書ける。</summary>
+    <TestMethod>
+    Public Sub WritesBytes()
+        Dim path As String = IO.Path.Combine(_folder, "spec.pdf")
+        TransferFile.WriteBytes(path, New Byte() {&H25, &H50, &H44, &H46})
+        CollectionAssert.AreEqual(New Byte() {&H25, &H50, &H44, &H46}, IO.File.ReadAllBytes(path))
+        TransferFile.WriteBytes(path, New Byte() {1, 2})
+        CollectionAssert.AreEqual(New Byte() {1, 2}, IO.File.ReadAllBytes(path), "上書き")
+        CollectionAssert.AreEqual({"spec.pdf"}, IO.Directory.GetFiles(_folder).Select(Function(file) IO.Path.GetFileName(file)).ToArray(), "一時ファイルを残さない")
+        Dim deep As String = IO.Path.Combine(_folder, New String("a"c, 120), New String("b"c, 120), "spec.pdf")
+        IO.Directory.CreateDirectory(LongPath.ToExtended(IO.Path.GetDirectoryName(deep)))
+        TransferFile.WriteBytes(deep, New Byte() {7})
+        CollectionAssert.AreEqual(New Byte() {7}, IO.File.ReadAllBytes(LongPath.ToExtended(deep)))
+        Dim taken As String = IO.Path.Combine(_folder, "taken.pdf")
+        IO.Directory.CreateDirectory(taken)
+        Assert.ThrowsExactly(Of IO.IOException)(Sub() TransferFile.WriteBytes(taken, New Byte() {1}))
+        Assert.AreEqual(0, IO.Directory.GetFiles(_folder, "taken.pdf.*").Length, "一時ファイルを残さない")
+        Assert.ThrowsExactly(Of ArgumentNullException)(Sub() TransferFile.WriteBytes(path, Nothing))
+        Assert.ThrowsExactly(Of ArgumentException)(Sub() TransferFile.WriteBytes("", New Byte() {1}))
+    End Sub
+
 End Class

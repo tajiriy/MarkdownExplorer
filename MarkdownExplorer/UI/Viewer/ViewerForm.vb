@@ -254,10 +254,14 @@ Public Class ViewerForm
             Dim fontCss As String = ViewerFont.ToCss(AppServices.Settings.Viewer.FontFamily, AppServices.Settings.Viewer.FontSize)
             ' フォントだけをすぐ当てる（空なら外す。設定で外したときに、前のフォント・独自 CSS を残さない。M3-39）
             _page.SetStyle(fontCss)
+            _styleCss = fontCss
             Dim style As UserStyleRead = Await UserStyles.LoadAsync("ビューワ")
             ' 読む間に、また設定を変えた（新しい読み込みが出す）
             If style Is Nothing OrElse IsDisposed OrElse _page Is Nothing OrElse version <> _styleVersion Then Return
-            If style.Css IsNot Nothing Then _page.SetStyle(If(fontCss.Length > 0, fontCss & vbLf, "") & style.Css)
+            If style.Css IsNot Nothing Then
+                _styleCss = If(fontCss.Length > 0, fontCss & vbLf, "") & style.Css
+                _page.SetStyle(_styleCss)
+            End If
             If style.Problem IsNot Nothing Then MessageLabel.Text = "独自 CSS を読めませんでした（" & style.Problem & "）"
         Catch ex As Exception
             ' 想定外（記録して、独自 CSS なしで続ける。Async Sub の外へ出さない）
@@ -298,6 +302,7 @@ Public Class ViewerForm
         _guideShown = True
         If _loadCancellation IsNot Nothing Then _loadCancellation.Cancel()
         StopWatchingDocument()
+        UpdatePdfButton()
         _webViewGuide.Show(kind)
     End Sub
 
@@ -359,12 +364,16 @@ Public Class ViewerForm
             ' 本文が参照する画像の判定（UNC の共有）に使うので、ページに出す前に設定する
             _files.DocumentPath = path
             _page.Show(converted.Html, New RenderTiming(path, prepared.Started, prepared.ReadMilliseconds, prepared.ConvertMilliseconds), keepScroll, fragment)
+            ' PDF 出力の写しに使う（02 §7.6。M4-45）
+            _shownHtml = converted.Html
+            _shownPath = path
             ShowOutline(converted.Outline)
             ShowFilePanelFor(path)
             ShowStatus(ViewerStatus.For(read.EncodingName, read.Size, read.LastWriteTimeUtc))
             ClearReloadNotice()
             WatchDocument(path)
             _showingDocument = True
+            UpdatePdfButton()
             ' 出せたので、時間切れの後の読み直しの印を外す（次に時間切れになったら、また 1 回読み直す）
             _recoveredPath = Nothing
             RefreshFind(reloading OrElse keepScroll)
@@ -524,6 +533,8 @@ Public Class ViewerForm
         ClearReloadNotice()
         StopWatchingDocument()
         _showingDocument = False
+        _shownHtml = Nothing
+        UpdatePdfButton()
         RefreshFind(False)
         RefreshBodyHighlight(scroll:=False)
     End Sub
@@ -703,6 +714,8 @@ Public Class ViewerForm
                 Return AddressOf OpenInEditor
             Case Keys.Control Or Keys.Shift Or Keys.C
                 Return AddressOf CopyDocumentPath
+            Case Keys.Control Or Keys.Shift Or Keys.S
+                Return AddressOf ShowPdfExport
             Case Keys.Control Or Keys.B
                 Return AddressOf ToggleFilePanel
             Case Keys.Control Or Keys.Shift Or Keys.B
@@ -725,6 +738,79 @@ Public Class ViewerForm
         End Select
         Return Nothing
     End Function
+
+    ' ---- PDF に出力（02 §7.6・03 §2.2。M4-45） ----
+
+    ''' <summary>表示している本文の HTML（サニタイズ済み）と、その文書のパス（PDF 出力の写し。知らせを出したら Nothing）。</summary>
+    Private _shownHtml As String
+    Private _shownPath As String
+
+    ''' <summary>本文に当てているフォントと独自 CSS（PDF 出力の印刷元にも当てる）。</summary>
+    Private _styleCss As String = ""
+
+    ''' <summary>開いている「PDF に出力」ウィンドウ（なければ Nothing）。</summary>
+    Private _pdfExport As PdfExportForm
+
+    ''' <summary>今、PDF に出力できるか（Markdown の本文を出している）。</summary>
+    Private ReadOnly Property CanExportPdf As Boolean
+        Get
+            Return _viewerReady AndAlso _page IsNot Nothing AndAlso _showingDocument AndAlso _shownHtml IsNot Nothing
+        End Get
+    End Property
+
+    ''' <summary>[PDF] を押せるのは、PDF に出力できるときと、ウィンドウを開いているとき（前に出す）。</summary>
+    Private Sub UpdatePdfButton()
+        PdfButton.Enabled = CanExportPdf OrElse (_pdfExport IsNot Nothing AndAlso Not _pdfExport.IsDisposed)
+    End Sub
+
+    Private Sub PdfButton_Click(sender As Object, e As EventArgs) Handles PdfButton.Click
+        ShowPdfExport()
+    End Sub
+
+    ''' <summary>
+    ''' 「PDF に出力」ウィンドウを開く（Ctrl+Shift+S・[PDF]）。このビューワを持ち主にしたモードレスで、今表示している本文の写しを渡す。開いていれば前に出す。
+    ''' Markdown の本文を出していなければ何もしない。
+    ''' </summary>
+    Private Sub ShowPdfExport()
+        If _pdfExport IsNot Nothing AndAlso Not _pdfExport.IsDisposed Then
+            If _pdfExport.WindowState = FormWindowState.Minimized Then _pdfExport.WindowState = FormWindowState.Normal
+            _pdfExport.Activate()
+            Return
+        End If
+        If Not CanExportPdf Then Return
+        Dim form As PdfExportForm = Nothing
+        Try
+            form = New PdfExportForm() With {
+                .DocumentPath = _shownPath,
+                .DocumentHtml = _shownHtml,
+                .TemplateUri = _page.TemplateUri,
+                .Look = AppServices.Settings.Viewer.Style,
+                .StyleCss = _styleCss}
+            AddHandler form.FormClosed, AddressOf PdfExport_FormClosed
+            AddHandler form.PdfSaved, AddressOf PdfExport_Saved
+            _pdfExport = form
+            UpdatePdfButton()
+            form.Show(Me)
+        Catch ex As Exception
+            ' 想定外（記録して知らせる。64bit の WinForms では、ウィンドウを出す途中〔Load〕の例外が呼び出し元へ届かずに消えることがあるので、ここで受ける）
+            AppServices.Log.Write(LogLevel.Error, "PDF に出力のウィンドウを開けなかった", ex)
+            If form IsNot Nothing Then form.Dispose()
+            _pdfExport = Nothing
+            UpdatePdfButton()
+            MessageLabel.Text = "PDF に出力のウィンドウを開けませんでした（ログを確認してください）。"
+        End Try
+    End Sub
+
+    ''' <summary>PDF を書き出した（ステータスバーに知らせる。02 §7.6。M4-46）。</summary>
+    Private Sub PdfExport_Saved(path As String)
+        If IsDisposed Then Return
+        MessageLabel.Text = "PDF に出力しました: " & If(FolderPath.GetName(path), path)
+    End Sub
+
+    Private Sub PdfExport_FormClosed(sender As Object, e As FormClosedEventArgs)
+        If sender Is _pdfExport Then _pdfExport = Nothing
+        If Not IsDisposed Then UpdatePdfButton()
+    End Sub
 
     ' ---- Markdown クイックオープン（02 §7.4・03 §2.1。M2-52） ----
 

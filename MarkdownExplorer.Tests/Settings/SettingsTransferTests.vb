@@ -1,4 +1,5 @@
-﻿Imports MarkdownExplorer.Core.Index
+﻿Imports MarkdownExplorer.Core.Export
+Imports MarkdownExplorer.Core.Index
 Imports MarkdownExplorer.Core.Rules
 Imports MarkdownExplorer.Core.Search
 Imports MarkdownExplorer.Core.Settings
@@ -103,6 +104,20 @@ Public Class SettingsTransferTests
         Assert.IsTrue(withIndexing.Indexing.SetupCompleted)
         ' current は変えない
         Assert.AreEqual(1000, current.Search.ResultLimit)
+    End Sub
+
+    ''' <summary>PDF 出力の設定（02 §7.6。M4-39）は、書き出しには入るが、取り込まない（ウィンドウの位置と同じく今の値を残す）。</summary>
+    <TestMethod>
+    Public Sub KeepsCurrentPdfExportSettings()
+        Dim current As New AppSettings()
+        current.PdfExport.FontSize = 12
+        Dim imported As New AppSettings()
+        imported.PdfExport.FontSize = 9
+        imported.PdfExport.Paper = PaperKind.Letter
+        StringAssert.Contains(SettingsTransfer.Export(imported), """Paper"": ""Letter""", "書き出しには入る")
+        Dim merged As AppSettings = SettingsTransfer.Merge(current, imported, includeIndexing:=False)
+        Assert.AreEqual(12.0, merged.PdfExport.FontSize)
+        Assert.AreEqual(PaperKind.A4, merged.PdfExport.Paper)
     End Sub
 
     ''' <summary>

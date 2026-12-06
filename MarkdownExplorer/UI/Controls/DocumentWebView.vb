@@ -42,13 +42,21 @@ Friend NotInheritable Class DocumentWebView
     ''' <summary>
     ''' 共有の環境で view を用意し、守り・配信・ページを作る（UI スレッドで呼ぶ）。name は記録に書く名前、allowCloudDownload はクラウドのみの画像も読むか
     ''' （ビューワだけ。04 §9）、linkRequested は守りが横取りした遷移、unusable は描画のプロセスが止まったとき。用意している間に view が破棄されたら Nothing。
-    ''' 用意できなければ例外を返す（<see cref="NoteFailure"/> で、出す案内にする）。
+    ''' 用意できなければ例外を返す（<see cref="NoteFailure"/> で、出す案内にする）。privateProfile を渡すと、その名前のプロファイルを InPrivate（ディスクに
+    ''' データを残さない）で使う（PDF 出力の印刷元。配色をほかの WebView2 と別にするため。04 §7.3。M4-45）。
     ''' </summary>
     Friend Shared Async Function CreateAsync(view As WebView2, name As String, allowCloudDownload As Boolean, linkRequested As Action(Of String),
-                                            unusable As Action) As Task(Of DocumentWebView)
+                                            unusable As Action, Optional privateProfile As String = Nothing) As Task(Of DocumentWebView)
         Dim environment As CoreWebView2Environment = Await WebViewEnvironment.GetAsync()
         If view.IsDisposed Then Return Nothing
-        Await view.EnsureCoreWebView2Async(environment)
+        If privateProfile Is Nothing Then
+            Await view.EnsureCoreWebView2Async(environment)
+        Else
+            Dim options As CoreWebView2ControllerOptions = environment.CreateCoreWebView2ControllerOptions()
+            options.ProfileName = privateProfile
+            options.IsInPrivateModeEnabled = True
+            Await view.EnsureCoreWebView2Async(environment, options)
+        End If
         If view.IsDisposed Then Return Nothing
         Dim guard As New WebViewGuard(view, name, linkRequested, unusable)
         Dim files As New LocalFileServer(view.CoreWebView2, name, AppServices.PreviewReads, New FileAttributesReader(), allowCloudDownload)

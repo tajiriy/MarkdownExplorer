@@ -36,6 +36,8 @@
   <ItemGroup>
     <!-- クリップボードに入れる形（WinForms の DataObject）を確かめるため（M3-14） -->
     <Reference Include="System.Windows.Forms" />
+    <!-- PDF の描画の結果（Bitmap）を確かめるため（M4-43） -->
+    <Reference Include="System.Drawing" />
   </ItemGroup>
 
 </Project>

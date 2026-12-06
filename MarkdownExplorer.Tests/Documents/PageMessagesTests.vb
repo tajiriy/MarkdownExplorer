@@ -279,6 +279,31 @@ Public Class PageMessagesTests
         Assert.AreEqual("", CStr(JObject.Parse(PageMessages.Style(Nothing))("css")))
     End Sub
 
+    ''' <summary>PDF 用の CSS と、PDF を作る前の準備を送り、準備の終わりの番号を読む（M4-42）。</summary>
+    <TestMethod>
+    Public Sub BuildsAndReadsPrintMessages()
+        Dim style As JObject = JObject.Parse(PageMessages.PrintStyle("@page { size: 210mm 297mm; }"))
+        Assert.AreEqual("printstyle", CStr(style("type")))
+        Assert.AreEqual("@page { size: 210mm 297mm; }", CStr(style("css")))
+        Assert.AreEqual("", CStr(JObject.Parse(PageMessages.PrintStyle(Nothing))("css")))
+        Dim prep As JObject = JObject.Parse(PageMessages.PrintPrep(3, True, False, "仕様 ""v2"""))
+        Assert.AreEqual("printprep", CStr(prep("type")))
+        Assert.AreEqual(3, CInt(prep("id")))
+        Assert.IsTrue(CBool(prep("expandDetails")))
+        Assert.IsFalse(CBool(prep("splitImages")))
+        Assert.AreEqual("仕様 ""v2""", CStr(prep("title")))
+        Assert.AreEqual("", CStr(JObject.Parse(PageMessages.PrintPrep(1, False, True, Nothing))("title")))
+        Assert.ThrowsExactly(Of ArgumentOutOfRangeException)(Function() PageMessages.PrintPrep(0, False, False, ""))
+        Assert.AreEqual(7, PageMessages.ReadPrintReady("{""type"":""printready"",""id"":7}").Value)
+        Assert.IsFalse(PageMessages.ReadPrintReady("{""type"":""printready"",""id"":0}").HasValue, "0 は受けない")
+        Assert.IsFalse(PageMessages.ReadPrintReady("{""type"":""printready"",""id"":2.5}").HasValue, "整数でない")
+        Assert.IsFalse(PageMessages.ReadPrintReady("{""type"":""printready"",""id"":""7""}").HasValue, "文字列")
+        Assert.IsFalse(PageMessages.ReadPrintReady("{""type"":""printready"",""id"":3000000000}").HasValue, "大きすぎる")
+        Assert.IsFalse(PageMessages.ReadPrintReady("{""type"":""printready""}").HasValue, "番号がない")
+        Assert.IsFalse(PageMessages.ReadPrintReady("{""type"":""painted"",""id"":7}").HasValue, "種類が違う")
+        Assert.IsFalse(PageMessages.ReadPrintReady("not json").HasValue)
+    End Sub
+
     ''' <summary>CSP の違反の報告を、記録の 1 行にする（M2-21）。ページは信頼しないので、長さを区切り、制御文字を除き、型の違う項目は使わない。</summary>
     <TestMethod>
     Public Sub DescribesCspViolations()

@@ -65,6 +65,19 @@
     <Reference Include="System.Xml.Linq" />
     <Reference Include="System.Data.DataSetExtensions" />
     <Reference Include="System.Net.Http" />
+    <!-- PDF 出力のプレビューの描画（WinRT の Windows.Data.Pdf。OS に付属する winmd を参照するだけで、出力にはコピーしない。04 §1・07 §1 #275。M4-43） -->
+    <Reference Include="Windows.Foundation">
+      <HintPath>$(WINDIR)\System32\WinMetadata\Windows.Foundation.winmd</HintPath>
+      <Private>False</Private>
+    </Reference>
+    <Reference Include="Windows.Data">
+      <HintPath>$(WINDIR)\System32\WinMetadata\Windows.Data.winmd</HintPath>
+      <Private>False</Private>
+    </Reference>
+    <Reference Include="Windows.Storage">
+      <HintPath>$(WINDIR)\System32\WinMetadata\Windows.Storage.winmd</HintPath>
+      <Private>False</Private>
+    </Reference>
   </ItemGroup>
   <ItemGroup>
     <Import Include="Microsoft.VisualBasic" />
@@ -101,6 +114,7 @@
     <Compile Include="Platform\LongPathSetting.vb" />
     <Compile Include="Platform\NativeMethods.vb" />
     <Compile Include="Platform\NetworkDriveNotation.vb" />
+    <Compile Include="Platform\PdfDocumentRenderer.vb" />
     <Compile Include="Platform\ShellIcons.vb" />
     <Compile Include="Platform\ShellItemIds.vb" />
     <Compile Include="Platform\PopupMenu.vb" />
@@ -180,6 +194,13 @@
       <DependentUpon>RelinkPinForm.vb</DependentUpon>
       <SubType>Form</SubType>
     </Compile>
+    <Compile Include="UI\Viewer\PdfExportForm.vb">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="UI\Viewer\PdfExportForm.Designer.vb">
+      <DependentUpon>PdfExportForm.vb</DependentUpon>
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="UI\Viewer\QuickOpenForm.vb">
       <SubType>Form</SubType>
     </Compile>
@@ -203,6 +224,13 @@
     <Compile Include="UI\Controls\EditorLauncher.vb" />
     <Compile Include="UI\Controls\LocalFileServer.vb" />
     <Compile Include="UI\Controls\MarkdownPage.vb" />
+    <Compile Include="UI\Controls\PdfPagesView.vb">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Include="UI\Controls\PdfPagesView.Designer.vb">
+      <DependentUpon>PdfPagesView.vb</DependentUpon>
+      <SubType>UserControl</SubType>
+    </Compile>
     <Compile Include="UI\Controls\UserStyles.vb" />
     <Compile Include="UI\Controls\WebViewGuard.vb" />
     <Compile Include="UI\Settings\ISettingsPage.vb" />
@@ -328,6 +356,12 @@
     </EmbeddedResource>
     <EmbeddedResource Include="UI\Explorer\ExplorerForm.resx">
       <DependentUpon>ExplorerForm.vb</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="UI\Controls\PdfPagesView.resx">
+      <DependentUpon>PdfPagesView.vb</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="UI\Viewer\PdfExportForm.resx">
+      <DependentUpon>PdfExportForm.vb</DependentUpon>
     </EmbeddedResource>
     <EmbeddedResource Include="UI\Viewer\QuickOpenForm.resx">
       <DependentUpon>QuickOpenForm.vb</DependentUpon>
