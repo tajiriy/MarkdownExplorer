@@ -49,6 +49,9 @@ Namespace Settings
         ''' <summary>.md の関連付け（02 §9、§10 の「関連付け」。M2-61）。</summary>
         Public Property Association As New AssociationSettings()
 
+        ''' <summary>PDF 出力（02 §7.6。M4-39。「PDF に出力」ウィンドウで保存したときに覚える）。</summary>
+        Public Property PdfExport As New PdfExportSettings()
+
         ''' <summary>この版が知らない項目（そのまま書き戻す）。</summary>
         <JsonExtensionData>
         Public Property Unknown As IDictionary(Of String, JToken)
@@ -85,6 +88,8 @@ Namespace Settings
             If Association Is Nothing Then Association = New AssociationSettings()
             Association.Normalize()
             Preview.Normalize()
+            If PdfExport Is Nothing Then PdfExport = New PdfExportSettings()
+            PdfExport.Normalize()
         End Sub
 
     End Class

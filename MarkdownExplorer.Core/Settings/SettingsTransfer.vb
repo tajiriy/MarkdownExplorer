@@ -114,7 +114,8 @@ Namespace Settings
         ''' 索引のルート・除外ルールも今のまま。今のまま残すもの:
         ''' - 端末ごとの値: 起動時のフォルダ、外部エディタ・ターミナル、起動のときに確かめない exe、独自 CSS のパス、記録しない場所、ウィンドウの位置・大きさ・分割・
         '''   列の幅・倍率・パネルの表示、前回のフォルダ
-        ''' - ページに出ない値: 隠しファイルの表示、よく使うの表示の切り替え、前回の検索モード、前回の検索範囲、初回セットアップを終えたか、知らない項目
+        ''' - ページに出ない値: 隠しファイルの表示、よく使うの表示の切り替え、前回の検索モード、前回の検索範囲、PDF 出力の設定（02 §7.6）、初回セットアップを
+        '''   終えたか、知らない項目
         ''' </summary>
         Public Shared Function Merge(current As AppSettings, imported As AppSettings, includeIndexing As Boolean) As AppSettings
             If current Is Nothing Then Throw New ArgumentNullException(NameOf(current))
