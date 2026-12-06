@@ -19,14 +19,19 @@ Namespace Documents
         ''' <summary>
         ''' 本文（サニタイズ済みの HTML）を出す。sequence（1 以上）を付けると、ページは描いた後に同じ番号で <c>painted</c>（図を描き終えたら <c>diagrams</c>）を
         ''' 返す（表示の時間を測るため。M2-19a）。keepScroll は、同じ文書を描き直すとき True（ページは見えている位置を保つ。M2-25）。False なら先頭から出す。
+        ''' edit は簡易編集の目印（編集モードの描画。M4-52）、shift は置き換えで行がずれる分（keepScroll のときだけ送る）。
         ''' </summary>
-        Public Shared Function Render(html As String, Optional sequence As Integer = 0, Optional keepScroll As Boolean = False, Optional fragment As String = Nothing) As String
+        Public Shared Function Render(html As String, Optional sequence As Integer = 0, Optional keepScroll As Boolean = False, Optional fragment As String = Nothing,
+                                      Optional edit As String = Nothing, Optional shift As Editing.LineShift = Nothing) As String
             If html Is Nothing Then Throw New ArgumentNullException(NameOf(html))
             Dim message As New JObject From {{"type", "render"}, {"html", html}}
             If sequence > 0 Then message("sequence") = sequence
             If keepScroll Then message("keepScroll") = True
             ' リンクの # の後（他の文書の見出しへのリンク。ページは描いた後に、その見出しへスクロールする。M2-40）
             If Not keepScroll AndAlso Not String.IsNullOrEmpty(fragment) Then message("fragment") = fragment
+            ' 簡易編集の目印（ページは、目印の合うランを直せるようにする）と、置き換えで行がずれる分（位置を保つ目印の行を直す。04 §7.4。M4-52）
+            If Not String.IsNullOrEmpty(edit) Then message("edit") = edit
+            If keepScroll AndAlso shift IsNot Nothing Then message("lineShift") = PageEditMessages.ShiftObject(shift)
             Return Serialize(message)
         End Function
 

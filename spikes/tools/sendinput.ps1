@@ -2,6 +2,7 @@
 # Coordinates are window-relative physical pixels. The window is moved to (100,100) first.
 # Usage:
 #   -ProcessId 123 -Actions "click:600,400;keys:Ctrl+P;keys:F5;xbutton:1@600,400;wheel:1@600,400;wait:500"
+#   rclick:600,400 right-clicks. vk:19 sends one virtual key by its hex code (e.g. 19 = VK_KANJI, the IME on/off key).
 # Safety: aborts unless the target window is foreground and is the window under the cursor.
 param(
     [Parameter(Mandatory = $true)][int]$ProcessId,
@@ -88,12 +89,13 @@ function Move-To([string]$at) {
     if ($root -ne $h) { throw "window under cursor is not the target window at $($cp.X),$($cp.Y); input aborted" }
 }
 
-$vk = @{ Ctrl = 0x11; Alt = 0x12; Shift = 0x10; Left = 0x25; Right = 0x27; Up = 0x26; Down = 0x28; F5 = 0x74; F3 = 0x72; Escape = 0x1B; Enter = 0x0D; Tab = 0x09; Back = 0x08; Plus = 0xBB; Minus = 0xBD }
+$vk = @{ Ctrl = 0x11; Alt = 0x12; Shift = 0x10; Left = 0x25; Right = 0x27; Up = 0x26; Down = 0x28; F5 = 0x74; F3 = 0x72; F10 = 0x79; Escape = 0x1B; Enter = 0x0D; Tab = 0x09; Back = 0x08; Delete = 0x2E; Home = 0x24; End = 0x23; Plus = 0xBB; Minus = 0xBD }
 try {
     foreach ($action in ($Actions -split ';' | Where-Object { $_ })) {
         $kind, $arg = $action -split ':', 2
         switch ($kind) {
             "click" { Move-To $arg; [SendIn]::Mouse(0x0002, 0); [SendIn]::Mouse(0x0004, 0) }
+            "rclick" { Move-To $arg; [SendIn]::Mouse(0x0008, 0); [SendIn]::Mouse(0x0010, 0) }
             "keys" {
                 $codes = foreach ($k in ($arg -split '\+')) { if ($vk.ContainsKey($k)) { [uint16]$vk[$k] } elseif ($k.Length -eq 1) { [uint16][char]$k.ToUpperInvariant() } else { throw "unknown key $k" } }
                 foreach ($c in $codes) { [SendIn]::Key($c, $false) }
@@ -110,6 +112,7 @@ try {
                 [SendIn]::Mouse(0x0800, [BitConverter]::ToUInt32([BitConverter]::GetBytes([int](120 * [int]$n)), 0))
                 [SendIn]::Key(0x11, $true)
             }
+            "vk" { $c = [uint16][Convert]::ToInt32($arg, 16); [SendIn]::Key($c, $false); [SendIn]::Key($c, $true) }
             "wait" { Start-Sleep -Milliseconds ([int]$arg) }
             default { throw "unknown action $kind" }
         }

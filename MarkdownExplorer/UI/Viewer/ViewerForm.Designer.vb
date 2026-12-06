@@ -38,6 +38,8 @@ Partial Class ViewerForm
         Me.LocateButton = New System.Windows.Forms.ToolStripButton()
         Me.PdfButton = New System.Windows.Forms.ToolStripButton()
         Me.EditButton = New System.Windows.Forms.ToolStripButton()
+        Me.EditModeButton = New System.Windows.Forms.ToolStripButton()
+        Me.SaveButton = New System.Windows.Forms.ToolStripButton()
         Me.MainSplit = New System.Windows.Forms.SplitContainer()
         Me.FileTree = New System.Windows.Forms.TreeView()
         Me.ContentSplit = New System.Windows.Forms.SplitContainer()
@@ -56,6 +58,7 @@ Partial Class ViewerForm
         Me.ViewerRuntimeLabel = New System.Windows.Forms.Label()
         Me.TocTree = New System.Windows.Forms.TreeView()
         Me.StatusBar = New System.Windows.Forms.StatusStrip()
+        Me.EditModeLabel = New System.Windows.Forms.ToolStripStatusLabel()
         Me.EncodingLabel = New System.Windows.Forms.ToolStripStatusLabel()
         Me.FileSizeLabel = New System.Windows.Forms.ToolStripStatusLabel()
         Me.ModifiedLabel = New System.Windows.Forms.ToolStripStatusLabel()
@@ -64,6 +67,22 @@ Partial Class ViewerForm
         Me.MessageLabel = New System.Windows.Forms.ToolStripStatusLabel()
         Me.ReloadTimer = New System.Windows.Forms.Timer(Me.components)
         Me.FindTimer = New System.Windows.Forms.Timer(Me.components)
+        Me.EditMenu = New System.Windows.Forms.ContextMenuStrip(Me.components)
+        Me.EditUndoItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.EditRedoItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.EditMenuSeparator1 = New System.Windows.Forms.ToolStripSeparator()
+        Me.EditSourceItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.EditDeleteItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.EditDeleteRowItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.EditAlignItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.EditAlignLeftItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.EditAlignCenterItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.EditAlignRightItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.EditAlignNoneItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.EditNumericItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.EditMenuSeparator2 = New System.Windows.Forms.ToolStripSeparator()
+        Me.EditSaveItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.EditLeaveItem = New System.Windows.Forms.ToolStripMenuItem()
         Me.ViewerToolStrip.SuspendLayout()
         CType(Me.MainSplit, System.ComponentModel.ISupportInitialize).BeginInit()
         Me.MainSplit.Panel1.SuspendLayout()
@@ -78,13 +97,14 @@ Partial Class ViewerForm
         Me.FindStrip.SuspendLayout()
         Me.ViewerGuidePanel.SuspendLayout()
         Me.StatusBar.SuspendLayout()
+        Me.EditMenu.SuspendLayout()
         Me.SuspendLayout()
         '
         'ViewerToolStrip
         '
         Me.ViewerToolStrip.AccessibleName = "ビューワのツールバー"
         Me.ViewerToolStrip.GripStyle = System.Windows.Forms.ToolStripGripStyle.Hidden
-        Me.ViewerToolStrip.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.BackButton, Me.ForwardButton, Me.NavigationSeparator, Me.PathLabel, Me.EditButton, Me.LocateButton, Me.PdfButton, Me.ThemeButton, Me.PanelsButton})
+        Me.ViewerToolStrip.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.BackButton, Me.ForwardButton, Me.NavigationSeparator, Me.PathLabel, Me.EditModeButton, Me.SaveButton, Me.EditButton, Me.LocateButton, Me.PdfButton, Me.ThemeButton, Me.PanelsButton})
         Me.ViewerToolStrip.Location = New System.Drawing.Point(0, 0)
         Me.ViewerToolStrip.Name = "ViewerToolStrip"
         Me.ViewerToolStrip.Padding = New System.Windows.Forms.Padding(2, 0, 2, 0)
@@ -200,12 +220,33 @@ Partial Class ViewerForm
         '
         'EditButton
         '
-        Me.EditButton.AccessibleName = "編集"
+        Me.EditButton.AccessibleName = "外部エディタで開く"
         Me.EditButton.DisplayStyle = System.Windows.Forms.ToolStripItemDisplayStyle.Text
         Me.EditButton.Name = "EditButton"
-        Me.EditButton.Size = New System.Drawing.Size(35, 22)
-        Me.EditButton.Text = "編集"
+        Me.EditButton.Size = New System.Drawing.Size(47, 22)
+        Me.EditButton.Text = "エディタ"
         Me.EditButton.ToolTipText = "外部エディタで開く（Ctrl+Shift+E）"
+        '
+        'EditModeButton
+        '
+        Me.EditModeButton.AccessibleName = "編集モード"
+        Me.EditModeButton.DisplayStyle = System.Windows.Forms.ToolStripItemDisplayStyle.Text
+        Me.EditModeButton.Enabled = False
+        Me.EditModeButton.Name = "EditModeButton"
+        Me.EditModeButton.Size = New System.Drawing.Size(35, 22)
+        Me.EditModeButton.Text = "編集"
+        Me.EditModeButton.ToolTipText = "編集モードの切り替え（Ctrl+E）。表示のまま文字を直し、右クリックで段落の削除・表の列の寄せなどができる"
+        '
+        'SaveButton
+        '
+        Me.SaveButton.AccessibleName = "保存"
+        Me.SaveButton.DisplayStyle = System.Windows.Forms.ToolStripItemDisplayStyle.Text
+        Me.SaveButton.Enabled = False
+        Me.SaveButton.Name = "SaveButton"
+        Me.SaveButton.Size = New System.Drawing.Size(35, 22)
+        Me.SaveButton.Text = "保存"
+        Me.SaveButton.ToolTipText = "保存（Ctrl+S）"
+        Me.SaveButton.Visible = False
         '
         'MainSplit
         '
@@ -403,11 +444,19 @@ Partial Class ViewerForm
         '
         'StatusBar
         '
-        Me.StatusBar.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.EncodingLabel, Me.FileSizeLabel, Me.ModifiedLabel, Me.AutoReloadLabel, Me.ZoomLabel, Me.MessageLabel})
+        Me.StatusBar.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.EditModeLabel, Me.EncodingLabel, Me.FileSizeLabel, Me.ModifiedLabel, Me.AutoReloadLabel, Me.ZoomLabel, Me.MessageLabel})
         Me.StatusBar.Location = New System.Drawing.Point(0, 736)
         Me.StatusBar.Name = "StatusBar"
         Me.StatusBar.Size = New System.Drawing.Size(1100, 24)
         Me.StatusBar.TabIndex = 2
+        '
+        'EditModeLabel
+        '
+        Me.EditModeLabel.BorderSides = System.Windows.Forms.ToolStripStatusLabelBorderSides.Right
+        Me.EditModeLabel.Name = "EditModeLabel"
+        Me.EditModeLabel.Size = New System.Drawing.Size(70, 19)
+        Me.EditModeLabel.Text = "編集モード"
+        Me.EditModeLabel.Visible = False
         '
         'EncodingLabel
         '
@@ -457,6 +506,106 @@ Partial Class ViewerForm
         '
         Me.FindTimer.Interval = 150
         '
+        'EditMenu
+        '
+        Me.EditMenu.AccessibleName = "編集のメニュー"
+        Me.EditMenu.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.EditUndoItem, Me.EditRedoItem, Me.EditMenuSeparator1, Me.EditSourceItem, Me.EditDeleteItem, Me.EditDeleteRowItem, Me.EditAlignItem, Me.EditNumericItem, Me.EditMenuSeparator2, Me.EditSaveItem, Me.EditLeaveItem})
+        Me.EditMenu.Name = "EditMenu"
+        Me.EditMenu.Size = New System.Drawing.Size(221, 214)
+        '
+        'EditUndoItem
+        '
+        Me.EditUndoItem.Name = "EditUndoItem"
+        Me.EditUndoItem.ShortcutKeyDisplayString = "Ctrl+Z"
+        Me.EditUndoItem.Size = New System.Drawing.Size(220, 22)
+        Me.EditUndoItem.Text = "元に戻す(&U)"
+        '
+        'EditRedoItem
+        '
+        Me.EditRedoItem.Name = "EditRedoItem"
+        Me.EditRedoItem.ShortcutKeyDisplayString = "Ctrl+Y"
+        Me.EditRedoItem.Size = New System.Drawing.Size(220, 22)
+        Me.EditRedoItem.Text = "やり直す(&R)"
+        '
+        'EditMenuSeparator1
+        '
+        Me.EditMenuSeparator1.Name = "EditMenuSeparator1"
+        Me.EditMenuSeparator1.Size = New System.Drawing.Size(217, 6)
+        '
+        'EditSourceItem
+        '
+        Me.EditSourceItem.Name = "EditSourceItem"
+        Me.EditSourceItem.Size = New System.Drawing.Size(220, 22)
+        Me.EditSourceItem.Text = "ソースを編集(&E)"
+        '
+        'EditDeleteItem
+        '
+        Me.EditDeleteItem.Name = "EditDeleteItem"
+        Me.EditDeleteItem.Size = New System.Drawing.Size(220, 22)
+        Me.EditDeleteItem.Text = "段落を削除(&D)"
+        '
+        'EditDeleteRowItem
+        '
+        Me.EditDeleteRowItem.Name = "EditDeleteRowItem"
+        Me.EditDeleteRowItem.Size = New System.Drawing.Size(220, 22)
+        Me.EditDeleteRowItem.Text = "行を削除(&W)"
+        '
+        'EditAlignItem
+        '
+        Me.EditAlignItem.DropDownItems.AddRange(New System.Windows.Forms.ToolStripItem() {Me.EditAlignLeftItem, Me.EditAlignCenterItem, Me.EditAlignRightItem, Me.EditAlignNoneItem})
+        Me.EditAlignItem.Name = "EditAlignItem"
+        Me.EditAlignItem.Size = New System.Drawing.Size(220, 22)
+        Me.EditAlignItem.Text = "列の寄せ(&A)"
+        '
+        'EditAlignLeftItem
+        '
+        Me.EditAlignLeftItem.Name = "EditAlignLeftItem"
+        Me.EditAlignLeftItem.Size = New System.Drawing.Size(220, 22)
+        Me.EditAlignLeftItem.Text = "左寄せ(&L)"
+        '
+        'EditAlignCenterItem
+        '
+        Me.EditAlignCenterItem.Name = "EditAlignCenterItem"
+        Me.EditAlignCenterItem.Size = New System.Drawing.Size(220, 22)
+        Me.EditAlignCenterItem.Text = "中央寄せ(&C)"
+        '
+        'EditAlignRightItem
+        '
+        Me.EditAlignRightItem.Name = "EditAlignRightItem"
+        Me.EditAlignRightItem.Size = New System.Drawing.Size(220, 22)
+        Me.EditAlignRightItem.Text = "右寄せ(&R)"
+        '
+        'EditAlignNoneItem
+        '
+        Me.EditAlignNoneItem.Name = "EditAlignNoneItem"
+        Me.EditAlignNoneItem.Size = New System.Drawing.Size(220, 22)
+        Me.EditAlignNoneItem.Text = "指定なし(&N)"
+        '
+        'EditNumericItem
+        '
+        Me.EditNumericItem.Name = "EditNumericItem"
+        Me.EditNumericItem.Size = New System.Drawing.Size(220, 22)
+        Me.EditNumericItem.Text = "数値の列を右寄せ(&M)"
+        '
+        'EditMenuSeparator2
+        '
+        Me.EditMenuSeparator2.Name = "EditMenuSeparator2"
+        Me.EditMenuSeparator2.Size = New System.Drawing.Size(217, 6)
+        '
+        'EditSaveItem
+        '
+        Me.EditSaveItem.Name = "EditSaveItem"
+        Me.EditSaveItem.ShortcutKeyDisplayString = "Ctrl+S"
+        Me.EditSaveItem.Size = New System.Drawing.Size(220, 22)
+        Me.EditSaveItem.Text = "保存(&S)"
+        '
+        'EditLeaveItem
+        '
+        Me.EditLeaveItem.Name = "EditLeaveItem"
+        Me.EditLeaveItem.ShortcutKeyDisplayString = "Ctrl+E"
+        Me.EditLeaveItem.Size = New System.Drawing.Size(220, 22)
+        Me.EditLeaveItem.Text = "編集モードを終える(&Q)"
+        '
         'ViewerForm
         '
         Me.AutoScaleDimensions = New System.Drawing.SizeF(96.0!, 96.0!)
@@ -488,6 +637,7 @@ Partial Class ViewerForm
         Me.FindStrip.PerformLayout()
         Me.ViewerGuidePanel.ResumeLayout(False)
         Me.ViewerGuidePanel.PerformLayout()
+        Me.EditMenu.ResumeLayout(False)
         Me.StatusBar.ResumeLayout(False)
         Me.StatusBar.PerformLayout()
         Me.ResumeLayout(False)
@@ -536,4 +686,23 @@ Partial Class ViewerForm
     Friend WithEvents FindTimer As System.Windows.Forms.Timer
     Friend WithEvents FilePanelItem As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents TocPanelItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents EditModeButton As System.Windows.Forms.ToolStripButton
+    Friend WithEvents SaveButton As System.Windows.Forms.ToolStripButton
+    Friend WithEvents EditModeLabel As System.Windows.Forms.ToolStripStatusLabel
+    Friend WithEvents EditMenu As System.Windows.Forms.ContextMenuStrip
+    Friend WithEvents EditUndoItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents EditRedoItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents EditMenuSeparator1 As System.Windows.Forms.ToolStripSeparator
+    Friend WithEvents EditSourceItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents EditDeleteItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents EditDeleteRowItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents EditAlignItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents EditAlignLeftItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents EditAlignCenterItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents EditAlignRightItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents EditAlignNoneItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents EditNumericItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents EditMenuSeparator2 As System.Windows.Forms.ToolStripSeparator
+    Friend WithEvents EditSaveItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents EditLeaveItem As System.Windows.Forms.ToolStripMenuItem
 End Class

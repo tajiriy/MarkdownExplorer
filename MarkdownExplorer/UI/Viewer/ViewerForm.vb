@@ -64,10 +64,13 @@ Public Class ViewerForm
     ''' <summary>本文の代わりに案内を出した（このウィンドウでは、もう本文を出せない）。</summary>
     Private _guideShown As Boolean
 
-    ''' <summary>本文を出せる（案内を出していない）。使い回すビューワを選ぶときに見る（M2-39）。</summary>
+    ''' <summary>
+    ''' 本文を出せる（案内を出していない）。使い回すビューワを選ぶときに見る（M2-39）。未保存の変更がある・保存しているビューワは使い回さない（後ろのビューワから
+    ''' 確かめが出て、開こうとした文書の話と取り違えないように。02 §7.3・§7.7）。
+    ''' </summary>
     Friend ReadOnly Property CanShowDocuments As Boolean
         Get
-            Return Not _guideShown AndAlso Not IsDisposed
+            Return Not _guideShown AndAlso Not IsDisposed AndAlso Not IsEditDirty AndAlso _saveTask Is Nothing
         End Get
     End Property
 
@@ -136,6 +139,11 @@ Public Class ViewerForm
     ''' </summary>
     Friend Sub OpenDocument(path As String, Optional fragment As String = Nothing, Optional highlightTerms As IReadOnlyList(Of String) = Nothing)
         If String.IsNullOrEmpty(path) OrElse IsDisposed Then Return
+        ' 編集モードなら、未保存の変更を確かめ、編集モードを終えてから開く（02 §7.7）
+        If _edit IsNot Nothing Then
+            AfterLeavingEditMode(Sub() OpenDocument(path, fragment, highlightTerms))
+            Return
+        End If
         _history.Navigate(path)
         _pendingFragment = fragment
         ' 本文検索の結果から開いたなら、その語を強調する。ほかの開き方（リンク・ファイルパネル・Ctrl+P）では強調を消す（02 §3.9。M3-09）
@@ -161,14 +169,22 @@ Public Class ViewerForm
         Dim path As String = _history.Current
         BackButton.Enabled = _history.CanGoBack
         ForwardButton.Enabled = _history.CanGoForward
+        ShowTitle()
+        If path IsNot Nothing Then PathLabel.ToolTipText = path & vbCrLf & "クリックでパスをコピー（Ctrl+Shift+C）"
+        UpdateEditUi()
+        FitPathLabel()
+    End Sub
+
+    ''' <summary>
+    ''' 題は文書の名前とアプリの名前・版（03 §4。M4-29）。編集モードで未保存の変更がある間は、名前の前に「*」を付ける（02 §7.7）。
+    ''' </summary>
+    Private Sub ShowTitle()
+        Dim path As String = _history.Current
         If path Is Nothing Then
             Text = Core.Startup.AppTitle.Format("ビューワ", My.Application.Info.Version)
         Else
-            ' 題は文書の名前とアプリの名前・版（03 §4。M4-29）
-            Text = Core.Startup.AppTitle.Format(If(FolderPath.GetName(path), path), My.Application.Info.Version)
-            PathLabel.ToolTipText = path & vbCrLf & "クリックでパスをコピー（Ctrl+Shift+C）"
+            Text = Core.Startup.AppTitle.Format(If(IsEditDirty, "*", "") & If(FolderPath.GetName(path), path), My.Application.Info.Version)
         End If
-        FitPathLabel()
     End Sub
 
     ''' <summary>
@@ -226,6 +242,7 @@ Public Class ViewerForm
             _page.ZoomRequested = AddressOf ZoomLater
             _page.FindTextReceived = AddressOf FindTextLater
             _page.Painted = AddressOf AppServices.RecordDocumentShown
+            ConnectEditing()
             _page.TemplateUri = PageTemplates.UriFor(_externalImages)
             ViewerView.CoreWebView2.Navigate(_page.TemplateUri)
             _page.SetLook(AppServices.Settings.Viewer.Style)
@@ -290,7 +307,14 @@ Public Class ViewerForm
             _page.ChangeTemplate(PageTemplates.UriFor(_externalImages))
             AppServices.Log.Write(LogLevel.Info, "ビューワ: 外部の画像の設定を変えたので、入れ物を替えた（外部の画像を" & If(_externalImages, "読み込む", "読み込まない") & "）")
         End If
-        If lineBreaksChanged OrElse templateChanged Then ReloadDocument()
+        If lineBreaksChanged OrElse templateChanged Then
+            ' 編集モードでは、ファイルからは読まず、手元のソース（未保存の変更を含む）から描き直す（02 §7.7）
+            If _edit IsNot Nothing Then
+                RenderEdit()
+            Else
+                ReloadDocument()
+            End If
+        End If
     End Sub
 
     ''' <summary>本文の代わりに案内を出す（02 §1、M2-02・M2-03）。このウィンドウの本文は、もう使わない。</summary>
@@ -302,7 +326,8 @@ Public Class ViewerForm
         _guideShown = True
         If _loadCancellation IsNot Nothing Then _loadCancellation.Cancel()
         StopWatchingDocument()
-        UpdatePdfButton()
+        ' 編集モードなら、編集は残す（本文は出せないが、保存と閉じるときの確かめはできる）
+        UpdateEditUi()
         _webViewGuide.Show(kind)
     End Sub
 
@@ -329,7 +354,8 @@ Public Class ViewerForm
         Dim token As Threading.CancellationToken = cancellation.Token
         Try
             Dim prepared As PreparedDocument = Await TakePrepared(path, reloading, token)
-            If IsDisposed OrElse version <> _loadVersion Then Return
+            ' 読む間に編集モードに入った（編集の本文を、閲覧モードの本文・知らせで上書きしない。編集を始めるときに版も進める）
+            If IsDisposed OrElse version <> _loadVersion OrElse _edit IsNot Nothing Then Return
             Dim result As GateResult(Of DocumentRead) = prepared.Result
             Select Case result.Outcome
                 Case GateOutcome.TimedOut
@@ -373,7 +399,7 @@ Public Class ViewerForm
             ClearReloadNotice()
             WatchDocument(path)
             _showingDocument = True
-            UpdatePdfButton()
+            UpdateEditUi()
             ' 出せたので、時間切れの後の読み直しの印を外す（次に時間切れになったら、また 1 回読み直す）
             _recoveredPath = Nothing
             RefreshFind(reloading OrElse keepScroll)
@@ -534,7 +560,7 @@ Public Class ViewerForm
         StopWatchingDocument()
         _showingDocument = False
         _shownHtml = Nothing
-        UpdatePdfButton()
+        UpdateEditUi()
         RefreshFind(False)
         RefreshBodyHighlight(scroll:=False)
     End Sub
@@ -658,14 +684,25 @@ Public Class ViewerForm
 
     ''' <summary>戻る（Alt+←・ツールバー・マウスのサイドボタン）。</summary>
     Private Sub GoBack()
-        If IsDisposed OrElse _history.GoBack() Is Nothing Then Return
+        If IsDisposed OrElse Not _history.CanGoBack Then Return
+        ' 編集モードなら、未保存の変更を確かめ、編集モードを終えてから移る（02 §7.7）
+        If _edit IsNot Nothing Then
+            AfterLeavingEditMode(AddressOf GoBack)
+            Return
+        End If
+        If _history.GoBack() Is Nothing Then Return
         _pendingFragment = Nothing
         ShowCurrent()
     End Sub
 
     ''' <summary>進む（Alt+→・ツールバー・マウスのサイドボタン）。</summary>
     Private Sub GoForward()
-        If IsDisposed OrElse _history.GoForward() Is Nothing Then Return
+        If IsDisposed OrElse Not _history.CanGoForward Then Return
+        If _edit IsNot Nothing Then
+            AfterLeavingEditMode(AddressOf GoForward)
+            Return
+        End If
+        If _history.GoForward() Is Nothing Then Return
         _pendingFragment = Nothing
         ShowCurrent()
     End Sub
@@ -716,6 +753,11 @@ Public Class ViewerForm
                 Return AddressOf CopyDocumentPath
             Case Keys.Control Or Keys.Shift Or Keys.S
                 Return AddressOf ShowPdfExport
+            Case Keys.Control Or Keys.E
+                Return AddressOf ToggleEditMode
+            Case Keys.Control Or Keys.S
+                ' 閲覧モードでは何もしない（02 §7.7）
+                If _edit IsNot Nothing Then Return AddressOf SaveFromCommand
             Case Keys.Control Or Keys.B
                 Return AddressOf ToggleFilePanel
             Case Keys.Control Or Keys.Shift Or Keys.B
@@ -751,16 +793,17 @@ Public Class ViewerForm
     ''' <summary>開いている「PDF に出力」ウィンドウ（なければ Nothing）。</summary>
     Private _pdfExport As PdfExportForm
 
-    ''' <summary>今、PDF に出力できるか（Markdown の本文を出している）。</summary>
+    ''' <summary>今、PDF に出力できるか（Markdown の本文を出している。編集モードの間はできない。02 §7.7）。</summary>
     Private ReadOnly Property CanExportPdf As Boolean
         Get
-            Return _viewerReady AndAlso _page IsNot Nothing AndAlso _showingDocument AndAlso _shownHtml IsNot Nothing
+            Return _viewerReady AndAlso _page IsNot Nothing AndAlso _showingDocument AndAlso _shownHtml IsNot Nothing AndAlso _edit Is Nothing
         End Get
     End Property
 
-    ''' <summary>[PDF] を押せるのは、PDF に出力できるときと、ウィンドウを開いているとき（前に出す）。</summary>
+    ''' <summary>[PDF] を押せるのは、PDF に出力できるときと、ウィンドウを開いているとき（前に出す）。編集モードの間は押せない（03 §2.3）。</summary>
     Private Sub UpdatePdfButton()
-        PdfButton.Enabled = CanExportPdf OrElse (_pdfExport IsNot Nothing AndAlso Not _pdfExport.IsDisposed)
+        Dim enabled As Boolean = _edit Is Nothing AndAlso (CanExportPdf OrElse (_pdfExport IsNot Nothing AndAlso Not _pdfExport.IsDisposed))
+        If PdfButton.Enabled <> enabled Then PdfButton.Enabled = enabled
     End Sub
 
     Private Sub PdfButton_Click(sender As Object, e As EventArgs) Handles PdfButton.Click
@@ -772,6 +815,8 @@ Public Class ViewerForm
     ''' Markdown の本文を出していなければ何もしない。
     ''' </summary>
     Private Sub ShowPdfExport()
+        ' 編集モードの間は何もしない（閲覧モードに戻して、保存した中身から作る。03 §5.2）
+        If _edit IsNot Nothing Then Return
         If _pdfExport IsNot Nothing AndAlso Not _pdfExport.IsDisposed Then
             If _pdfExport.WindowState = FormWindowState.Minimized Then _pdfExport.WindowState = FormWindowState.Normal
             _pdfExport.Activate()
@@ -847,15 +892,23 @@ Public Class ViewerForm
 
     ''' <summary>
     ''' 表示中の文書を、外部エディタで、今見えている先頭の行で開く（Ctrl+Shift+E）。行はページに尋ね、わからなければ 1 行目。開けなければステータスバーに出す。
+    ''' 編集モードで未保存の変更があれば、先に保存するかを確かめる（保存せずに開くなら、行を保存した中身の行に直す。02 §7.7）。
     ''' </summary>
     Private Async Sub OpenInEditor()
         Try
             Dim path As String = _history.Current
             If IsDisposed OrElse path Is Nothing Then Return
+            Dim toSavedLines As Boolean = False
+            If _edit IsNot Nothing Then
+                Dim choice As Boolean? = Await ConfirmEditorAsync()
+                If Not choice.HasValue OrElse IsDisposed Then Return
+                toSavedLines = choice.Value
+            End If
             Dim line As Integer = 1
             If _viewerReady AndAlso _page IsNot Nothing AndAlso _showingDocument Then
                 Dim top As Integer = Await _page.RequestTopLineAsync(500)
                 If top > 0 Then line = top
+                If toSavedLines AndAlso _edit IsNot Nothing Then line = Math.Max(1, _edit.SavedLineOf(line))
             End If
             If IsDisposed Then Return
             Dim problem As String = Await EditorLauncher.OpenAsync(path, line)
@@ -1049,9 +1102,12 @@ Public Class ViewerForm
         If IsDisposed OrElse Not FindStrip.Visible Then Return
         FindTimer.Stop()
         _findVersion += 1
+        Dim matched As Boolean = _findMatches.Count > 0
         _findMatches = New List(Of TextRange)()
         FindCountLabel.Text = ""
         FindStrip.Visible = False
+        ' 編集モードでは、今の一致がその場で直せる文字の中なら、そこに文字のカーソルを置く（強調を消す前に送る。02 §7.7）
+        If _page IsNot Nothing AndAlso _edit IsNot Nothing AndAlso _bodyTerms Is Nothing AndAlso matched Then _page.SendEdit(PageEditMessages.EditCaret())
         ' バーで照合していなければ、本文検索の強調が出ているので残す（M3-09）
         If _page IsNot Nothing AndAlso _bodyTerms Is Nothing Then _page.ClearFind()
         If ViewerView.Visible Then ViewerView.Focus()
@@ -1438,10 +1494,17 @@ Public Class ViewerForm
         SetStatusLabel(ZoomLabel, If(ZoomLevels.IsNormal(_zoom), "", "倍率 " & ZoomLevels.Describe(_zoom)))
     End Sub
 
-    ''' <summary>今の文書を読み直して描き直す（F5。見えている位置を保つ。M2-39b）。</summary>
+    ''' <summary>
+    ''' 今の文書を読み直して描き直す（F5。見えている位置を保つ。M2-39b）。編集モードでは、未保存の変更を確かめてから、編集モードのままファイルを読み直す
+    ''' （02 §7.7）。
+    ''' </summary>
     Private Sub ReloadDocument()
         Dim path As String = _history.Current
         If IsDisposed OrElse path Is Nothing OrElse Not _viewerReady Then Return
+        If _edit IsNot Nothing Then
+            RestartEditing()
+            Return
+        End If
         LoadDocument(path, keepScroll:=True)
     End Sub
 
@@ -1466,6 +1529,17 @@ Public Class ViewerForm
     ''' 呼び出しが失敗するため）。
     ''' </summary>
     Private Sub ViewerView_KeyDown(sender As Object, e As KeyEventArgs) Handles ViewerView.KeyDown
+        ' 編集モード（04 §7.4）: Esc は、ページが文字を直している・ソースの編集の入力欄を出している間は、ページへ渡す（ページが編集を終える・入力欄を
+        ' 取り消す）。Ctrl+Z・Ctrl+Y・Ctrl+Shift+Z は、本文の WebView2 から来たときだけ扱う（入力欄の間はページへ渡す）
+        If _edit IsNot Nothing Then
+            If e.KeyData = Keys.Escape AndAlso _pageEditKind <> PageEditStateKind.None Then Return
+            Dim editAction As MethodInvoker = EditKeyAction(e.KeyData)
+            If editAction IsNot Nothing Then
+                e.Handled = True
+                BeginInvoke(editAction)
+                Return
+            End If
+        End If
         Dim action As MethodInvoker = WindowKeyAction(e.KeyData)
         If action Is Nothing Then Return
         e.Handled = True
@@ -1897,6 +1971,11 @@ Public Class ViewerForm
     Private Sub Reload_ReloadDue(sender As Object, e As EventArgs)
         Dim path As String = _history.Current
         If IsDisposed OrElse path Is Nothing OrElse Not _viewerReady OrElse Not String.Equals(path, _reload.Document, StringComparison.OrdinalIgnoreCase) Then Return
+        ' 編集モードでは、手元の印と比べてから読み直す（未保存の変更があれば読み直さない。02 §7.7）
+        If _edit IsNot Nothing Then
+            ReloadWhileEditing()
+            Return
+        End If
         LoadDocument(path, keepScroll:=True, reloading:=True)
     End Sub
 
@@ -1912,6 +1991,10 @@ Public Class ViewerForm
             Return
         End If
         If version <> _loadVersion OrElse Not _viewerReady OrElse Not String.Equals(path, _reload.Document, StringComparison.OrdinalIgnoreCase) Then Return
+        If _edit IsNot Nothing Then
+            ReloadWhileEditing()
+            Return
+        End If
         LoadDocument(path, keepScroll:=True, reloading:=True)
     End Sub
 

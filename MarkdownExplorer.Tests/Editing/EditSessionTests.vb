@@ -1,0 +1,301 @@
+﻿Imports System.Reflection
+Imports MarkdownExplorer.Core.Documents
+Imports MarkdownExplorer.Core.Editing
+Imports Microsoft.VisualStudio.TestTools.UnitTesting
+
+''' <summary>簡易編集の状態（書き戻し・元に戻す・未保存。02 §7.7、04 §7.4。M4-50a）。</summary>
+<TestClass>
+Public Class EditSessionTests
+
+    Private Const Token As String = "abcd0123"
+
+    ''' <summary>source で始め、対応を作って付けたもの。</summary>
+    Private Shared Function Start(source As String) As EditSession
+        Dim session As New EditSession(source, TextEncodingKind.Utf8, FileStamp.FromBytes(Text.Encoding.UTF8.GetBytes(source)))
+        session.SetMap(EditRendering.Check(source, Token))
+        Return session
+    End Function
+
+    ''' <summary>ランの今の文字を、ページが送る文字（打った後）として送る。</summary>
+    Private Shared Function Type(session As EditSession, run As Integer, text As String, Optional group As Integer = 1) As RunEditResult
+        Return session.ApplyRunText(Token, run, text, group)
+    End Function
+
+    ''' <summary>今のソースを変換し直したときの、ランの見えている文字。</summary>
+    Private Shared Function Reparsed(session As EditSession) As String()
+        Dim texts As New List(Of String)()
+        For Each run As EditRun In EditRendering.Check(session.Text, Token).Runs
+            texts.Add(run.Text)
+        Next
+        Return texts.ToArray()
+    End Function
+
+    ''' <summary>打った所だけを置き換え、記号には \ を付け、ランの文字・対応を作り直す。変換し直すと、打った文字になる。</summary>
+    <TestMethod>
+    Public Sub WritesTypedTextBack()
+        Dim session As EditSession = Start("合計は 1,280 件です。")
+        Assert.IsFalse(session.IsDirty)
+        Assert.AreEqual(RunEditOutcome.Applied, Type(session, 0, "合計は 1,281 件です。").Outcome)
+        Assert.AreEqual("合計は 1,281 件です。", session.Text)
+        Assert.IsTrue(session.IsDirty)
+        Assert.AreEqual(RunEditOutcome.Applied, Type(session, 0, "合計は *1,281* 件です。").Outcome)
+        Assert.AreEqual("合計は \*1,281\* 件です。", session.Text)
+        Assert.AreEqual("合計は *1,281* 件です。", session.Map.Runs(0).Text)
+        CollectionAssert.AreEqual({"合計は *1,281* 件です。"}, Reparsed(session))
+        ' \ の後ろの文字を消す（対応が \ の分ずれていても、正しい所を消す）
+        Assert.AreEqual(RunEditOutcome.Applied, Type(session, 0, "合計は *1,281 件です。").Outcome)
+        Assert.AreEqual("合計は \*1,281 件です。", session.Text)
+        ' 同じ文字は何もしない
+        Assert.AreEqual(RunEditOutcome.NoChange, Type(session, 0, "合計は *1,281 件です。").Outcome)
+    End Sub
+
+    ''' <summary>前のランを書き戻すと、後ろのランのソースの位置がずれ、続けて後ろのランも正しく書き戻せる。</summary>
+    <TestMethod>
+    Public Sub ShiftsFollowingRuns()
+        Dim session As EditSession = Start("a **b** c" & vbLf & vbLf & "| x | y |" & vbLf & "|---|---|" & vbLf & "| 1 | 2 |")
+        Assert.AreEqual(RunEditOutcome.Applied, Type(session, 0, "ab ").Outcome)
+        Assert.AreEqual(RunEditOutcome.Applied, Type(session, 2, " cd").Outcome)
+        Assert.AreEqual(RunEditOutcome.Applied, Type(session, 6, "22").Outcome)
+        Assert.AreEqual("ab **b** cd" & vbLf & vbLf & "| x | y |" & vbLf & "|---|---|" & vbLf & "| 1 | 22 |", session.Text)
+        Assert.AreEqual(RunEditOutcome.Applied, Type(session, 5, "1|0").Outcome)
+        StringAssert.Contains(session.Text, "| 1\|0 | 22 |")
+        CollectionAssert.AreEqual({"ab ", "b", " cd", "x", "y", "1|0", "22"}, Reparsed(session))
+    End Sub
+
+    ''' <summary>
+    ''' 行の始め・終わりの空白はソースに書かない（ページの文字と違ってよい）。差分はホストの文字と取るので、空白の後に打った文字も正しい所に入る。
+    ''' </summary>
+    <TestMethod>
+    Public Sub IgnoresBlanksAtLineEdges()
+        Dim session As EditSession = Start("abc")
+        ' 表示されない空白だけなら、ソースは変わらず、未保存にもしない
+        Assert.AreEqual(RunEditOutcome.NoChange, Type(session, 0, "abc ").Outcome)
+        Assert.AreEqual("abc", session.Text)
+        Assert.IsFalse(session.IsDirty)
+        Assert.AreEqual(RunEditOutcome.Applied, Type(session, 0, "abc d").Outcome)
+        Assert.AreEqual("abc d", session.Text)
+        Assert.AreEqual(RunEditOutcome.NoChange, Type(session, 0, " abc d").Outcome)
+        Assert.AreEqual("abc d", session.Text)
+        Assert.AreEqual(RunEditOutcome.Applied, Type(session, 0, " xabc d").Outcome)
+        Assert.AreEqual("xabc d", session.Text)
+    End Sub
+
+    ''' <summary>打っていない所の文字が、打った文字で記号になる（行の始めの - の前を消すなど）ときは、その文字まで書き直す。</summary>
+    <TestMethod>
+    Public Sub EscapesExposedMarks()
+        Dim session As EditSession = Start("x- 項目")
+        Assert.AreEqual(RunEditOutcome.Applied, Type(session, 0, "- 項目").Outcome)
+        Assert.AreEqual("\- 項目", session.Text)
+        CollectionAssert.AreEqual({"- 項目"}, Reparsed(session))
+        Dim entity As EditSession = Start("&am p;")
+        Assert.AreEqual(RunEditOutcome.Applied, Type(entity, 0, "&amp;").Outcome)
+        Assert.AreEqual("\&amp;", entity.Text)
+        ' 打っていない所の * はそのまま（ファイルの書き方を変えない）
+        Dim star As EditSession = Start("2 * 3 = 6")
+        Assert.AreEqual(RunEditOutcome.Applied, Type(star, 0, "2 * 3 = 7").Outcome)
+        Assert.AreEqual("2 * 3 = 7", star.Text)
+    End Sub
+
+    ''' <summary>コードのランには ` を入れられない（ランの今の文字を返す）。目印・番号が合わないものは捨てる。</summary>
+    <TestMethod>
+    Public Sub RejectsCodeAndStaleMessages()
+        Dim session As EditSession = Start("a `x` b")
+        Dim rejected As RunEditResult = Type(session, 1, "x`")
+        Assert.AreEqual(RunEditOutcome.Rejected, rejected.Outcome)
+        Assert.AreEqual("x", rejected.Text)
+        Assert.IsNotNull(rejected.Refusal)
+        Assert.AreEqual(RunEditOutcome.Applied, Type(session, 1, "x*y").Outcome)
+        Assert.AreEqual("a `x*y` b", session.Text)
+        Assert.AreEqual(RunEditOutcome.Stale, session.ApplyRunText("ffffffff", 0, "z", 1).Outcome)
+        Assert.AreEqual(RunEditOutcome.Stale, Type(session, 9, "z").Outcome)
+        session.ClearMap()
+        Assert.AreEqual(RunEditOutcome.Stale, Type(session, 0, "z").Outcome)
+        Assert.AreEqual("a `x*y` b", session.Text)
+    End Sub
+
+    ''' <summary>同じランを同じ番号で続けて打った分は 1 回で戻る。番号が替わる・別のランなら別の組。元に戻す・やり直すと対応を外す。</summary>
+    <TestMethod>
+    Public Sub UndoesTypingInGroups()
+        Dim session As EditSession = Start("abc" & vbLf & vbLf & "def")
+        Type(session, 0, "abcx", group:=1)
+        Type(session, 0, "abcxy", group:=1)
+        Type(session, 1, "defz", group:=2)
+        Type(session, 0, "abcxyw", group:=3)
+        Assert.AreEqual("abcxyw" & vbLf & vbLf & "defz", session.Text)
+        Assert.AreEqual(HistoryOutcome.Applied, session.Undo())
+        Assert.IsNull(session.Map)
+        Assert.AreEqual("abcxy" & vbLf & vbLf & "defz", session.Text)
+        Assert.AreEqual(HistoryOutcome.Applied, session.Undo())
+        Assert.AreEqual("abcxy" & vbLf & vbLf & "def", session.Text)
+        Assert.AreEqual(HistoryOutcome.Applied, session.Undo())
+        Assert.AreEqual("abc" & vbLf & vbLf & "def", session.Text)
+        Assert.IsFalse(session.IsDirty)
+        Assert.AreEqual(HistoryOutcome.Empty, session.Undo())
+        Assert.AreEqual(HistoryOutcome.Applied, session.Redo())
+        Assert.AreEqual("abcxy" & vbLf & vbLf & "def", session.Text)
+        ' 戻した置き換えは LastChange（描き直しの位置のずれに使う）
+        Assert.AreEqual("abcxy", session.LastChange.Inserted)
+        ' やり直した後に新しく打つと、残りのやり直しは捨てる
+        session.SetMap(EditRendering.Check(session.Text, Token))
+        Type(session, 1, "deff", group:=4)
+        Assert.IsFalse(session.CanRedo)
+    End Sub
+
+    ''' <summary>保存した位置まで戻すと未保存でなくなり、保存した後に打った分は、保存の前の組とまとめない。保存に失敗したら未保存のまま。</summary>
+    <TestMethod>
+    Public Sub TracksSavedPosition()
+        Dim session As EditSession = Start("abc")
+        Type(session, 0, "abcd", group:=1)
+        Dim point As SavePoint = session.BeginSave()
+        Assert.AreEqual("abcd", point.Text)
+        ' 書いている間に打った分は、未保存のまま残る
+        session.SetMap(EditRendering.Check(session.Text, Token))
+        Type(session, 0, "abcde", group:=1)
+        session.CompleteSave(point, saved:=True, stamp:=FileStamp.FromBytes(Text.Encoding.UTF8.GetBytes(point.Text)))
+        Assert.IsTrue(session.IsDirty)
+        Assert.AreEqual(FileStamp.FromBytes(Text.Encoding.UTF8.GetBytes("abcd")), session.Stamp)
+        Assert.AreEqual(HistoryOutcome.Applied, session.Undo())
+        Assert.AreEqual("abcd", session.Text)
+        Assert.IsFalse(session.IsDirty)
+        ' 保存に失敗したら、未保存のまま
+        session.SetMap(EditRendering.Check(session.Text, Token))
+        Type(session, 0, "abcdz", group:=2)
+        session.CompleteSave(session.BeginSave(), saved:=False, stamp:=Nothing)
+        Assert.IsTrue(session.IsDirty)
+    End Sub
+
+    ''' <summary>保存の間に、元に戻してから打ち直したら、保存した位置は失われる（書いた中身と今の中身が違うので、未保存のまま）。</summary>
+    <TestMethod>
+    Public Sub DoesNotMistakeEditsDuringSaving()
+        Dim session As EditSession = Start("abc")
+        Type(session, 0, "abcd", group:=1)
+        Type(session, 0, "abcde", group:=2)
+        Dim point As SavePoint = session.BeginSave()
+        Assert.AreEqual(HistoryOutcome.Applied, session.Undo())
+        session.SetMap(EditRendering.Check(session.Text, Token))
+        Type(session, 0, "abcdX", group:=3)
+        session.CompleteSave(point, True, FileStamp.FromBytes(Text.Encoding.UTF8.GetBytes(point.Text)))
+        ' 履歴の数と位置は保存を始めたときと同じだが、中身は違う
+        Assert.AreEqual("abcdX", session.Text)
+        Assert.IsTrue(session.IsDirty)
+        ' 戻しても保存した中身（abcde）にはならないので、未保存のまま
+        session.Undo()
+        Assert.IsTrue(session.IsDirty)
+    End Sub
+
+    ''' <summary>履歴が上限のときに保存を始め、保存の間に打って古い組を捨てても、保存した位置を取り違えない。</summary>
+    <TestMethod>
+    Public Sub KeepsSavedPositionAtTheLimit()
+        Dim session As EditSession = Start("a" & vbLf)
+        For i As Integer = 1 To EditSession.MaxHistory
+            session.Apply(New TextEdit(0, "", "x"))
+        Next
+        Dim point As SavePoint = session.BeginSave()
+        session.Apply(New TextEdit(0, "", "y"))
+        session.CompleteSave(point, True, FileStamp.FromBytes(Text.Encoding.UTF8.GetBytes(point.Text)))
+        Assert.IsTrue(session.IsDirty)
+        Assert.AreEqual(HistoryOutcome.Applied, session.Undo())
+        Assert.IsFalse(session.IsDirty)
+        ' 空の履歴で保存を始め、その間に上限を超えて捨てたら、保存した位置へはたどれない
+        Dim empty As EditSession = Start("b")
+        Dim first As SavePoint = empty.BeginSave()
+        For i As Integer = 1 To EditSession.MaxHistory + 1
+            empty.Apply(New TextEdit(0, "", "z"))
+        Next
+        empty.CompleteSave(first, True, FileStamp.FromBytes(Text.Encoding.UTF8.GetBytes(first.Text)))
+        While empty.Undo() = HistoryOutcome.Applied
+        End While
+        Assert.IsTrue(empty.IsDirty)
+    End Sub
+
+    ''' <summary>打って消して元の文字に戻ったら、組を捨てる（未保存にしない）。</summary>
+    <TestMethod>
+    Public Sub DropsTypingThatReturnsToTheOriginal()
+        Dim session As EditSession = Start("abc")
+        Type(session, 0, "abcd", group:=1)
+        Assert.IsTrue(session.IsDirty)
+        Type(session, 0, "abc", group:=1)
+        Assert.IsFalse(session.IsDirty)
+        Assert.IsFalse(session.CanUndo)
+    End Sub
+
+    ''' <summary>脚注（文書の順では最後、ソースでは途中）のランを書き戻すと、ソースで後ろにあるランだけがずれる。サロゲートペアの文字の差し替え。</summary>
+    <TestMethod>
+    Public Sub ShiftsRunsBySourceOrder()
+        Dim source As String = String.Join(vbLf, {"本文[^1]", "", "[^1]: 脚注", "", "後の段落 😀"})
+        Dim session As EditSession = Start(source)
+        Dim texts As String() = session.Map.Runs.Select(Function(r) r.Text).ToArray()
+        ' 脚注は文書の順では最後（ソースでは「後の段落」より前）
+        CollectionAssert.AreEqual({"本文", "後の段落 😀", "脚注"}, texts)
+        Assert.AreEqual(RunEditOutcome.Applied, Type(session, 2, "脚注の文").Outcome)
+        Assert.AreEqual(RunEditOutcome.Applied, Type(session, 1, "後の段落 😁").Outcome)
+        Assert.AreEqual(String.Join(vbLf, {"本文[^1]", "", "[^1]: 脚注の文", "", "後の段落 😁"}), session.Text)
+        CollectionAssert.AreEqual({"本文", "後の段落 😁", "脚注の文"}, Reparsed(session))
+    End Sub
+
+    ''' <summary>CRLF の文書でも、保存した中身の行に直せる。打った文字の組は行をずらさない。</summary>
+    <TestMethod>
+    Public Sub MapsLinesInCrLfDocuments()
+        Dim session As EditSession = Start(String.Join(vbCrLf, {"a", "b", "c", "d"}))
+        Type(session, 0, "aa")
+        session.Apply(New TextEdit(4, "b" & vbCrLf, ""))
+        Assert.AreEqual(1, session.SavedLineOf(1))
+        Assert.AreEqual(3, session.SavedLineOf(2))
+        Assert.AreEqual(4, session.SavedLineOf(3))
+    End Sub
+
+    ''' <summary>戻す所の中身が履歴と合わなければ、当てずに履歴を捨てる（未保存の印は残す）。</summary>
+    <TestMethod>
+    Public Sub DiscardsMismatchedHistory()
+        Dim session As EditSession = Start("abc")
+        Type(session, 0, "abcd")
+        GetType(EditSession).GetField("_text", BindingFlags.NonPublic Or BindingFlags.Instance).SetValue(session, "zzzz")
+        Assert.AreEqual(HistoryOutcome.Mismatch, session.Undo())
+        Assert.AreEqual("zzzz", session.Text)
+        Assert.IsFalse(session.CanUndo)
+        Assert.IsTrue(session.IsDirty)
+    End Sub
+
+    ''' <summary>ブロックの操作の置き換えを当てる（消す文字が合わなければ例外）。履歴の上限を超えたら古いものを捨てる。</summary>
+    <TestMethod>
+    Public Sub AppliesEditsWithinTheLimit()
+        Dim session As EditSession = Start("a" & vbLf & "b" & vbLf)
+        Assert.ThrowsExactly(Of ArgumentException)(Sub() session.Apply(New TextEdit(0, "x", "")))
+        session.Apply(New TextEdit(0, "a" & vbLf, ""))
+        Assert.AreEqual("b" & vbLf, session.Text)
+        Assert.IsNull(session.Map)
+        For i As Integer = 1 To EditSession.MaxHistory + 5
+            session.Apply(New TextEdit(0, "", "x"))
+        Next
+        Dim undone As Integer = 0
+        While session.Undo() = HistoryOutcome.Applied
+            undone += 1
+        End While
+        Assert.AreEqual(EditSession.MaxHistory, undone)
+        Assert.IsTrue(session.IsDirty)
+    End Sub
+
+    ''' <summary>今の行を、保存した中身の行に直す（ブロックを消した・行を足した分を戻す）。</summary>
+    <TestMethod>
+    Public Sub MapsLinesToTheSavedText()
+        Dim source As String = String.Join(vbLf, {"1", "2", "3", "4", "5", "6"})
+        Dim session As EditSession = Start(source)
+        ' 2〜3 行目を消す（今の 2 行目は、保存した中身の 4 行目）
+        session.Apply(New TextEdit(2, "2" & vbLf & "3" & vbLf, ""))
+        Assert.AreEqual(1, session.SavedLineOf(1))
+        Assert.AreEqual(4, session.SavedLineOf(2))
+        Assert.AreEqual(6, session.SavedLineOf(4))
+        ' 1 行目の前に 2 行足す（今の 1・2 行目は、足した行なので 1 行目へ）
+        session.Apply(New TextEdit(0, "", "a" & vbLf & "b" & vbLf))
+        Assert.AreEqual(1, session.SavedLineOf(1))
+        Assert.AreEqual(4, session.SavedLineOf(4))
+        ' 保存した位置なら、そのまま
+        Dim point As SavePoint = session.BeginSave()
+        session.CompleteSave(point, True, FileStamp.FromBytes(Text.Encoding.UTF8.GetBytes(point.Text)))
+        Assert.AreEqual(3, session.SavedLineOf(3))
+        ' 保存した後に戻した（保存した位置が先にある）
+        session.Undo()
+        Assert.AreEqual(3, session.SavedLineOf(1))
+    End Sub
+
+End Class

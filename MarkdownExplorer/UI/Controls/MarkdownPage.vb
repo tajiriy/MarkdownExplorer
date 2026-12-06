@@ -21,6 +21,12 @@ Friend NotInheritable Class MarkdownPage
     ''' <summary>最後に送った内容（ページの準備ができたときに送り直す）。</summary>
     Private _current As String
 
+    ''' <summary>
+    ''' 最後に送った本文が、簡易編集の描画か（M4-54a。ページの準備ができたときは送り直さず、<see cref="EditPageReloaded"/> でホストに描き直してもらう。
+    ''' 打った文字は描き直さないので、送った HTML と目印は打つ前のものになっているため。04 §7.4）。
+    ''' </summary>
+    Private _currentIsEdit As Boolean
+
     ''' <summary>本文のスタイル（ページの準備ができたときに、独自 CSS・本文より先に送り直す。M4-14）。</summary>
     Private _look As String
 
@@ -130,6 +136,27 @@ Friend NotInheritable Class MarkdownPage
         _timing = timing
         Post(PageMessages.Render(html, _sequence, keepScroll, fragment))
     End Sub
+
+    ''' <summary>
+    ''' 簡易編集の本文（編集用の変換の HTML）を出す（02 §7.7、04 §7.4。M4-54）。token は目印（ページは、目印の合うランを直せるようにする）、shift は
+    ''' 置き換えで行がずれる分（keepScroll のとき、ページが位置を保つ目印の行を直す）。
+    ''' </summary>
+    Friend Sub ShowEdit(html As String, token As String, Optional timing As RenderTiming = Nothing, Optional keepScroll As Boolean = False,
+                        Optional shift As Core.Editing.LineShift = Nothing)
+        _sequence = If(_sequence = Integer.MaxValue, 1, _sequence + 1)
+        _timing = timing
+        Post(PageMessages.Render(html, _sequence, keepScroll, Nothing, token, shift))
+        _currentIsEdit = True
+    End Sub
+
+    ''' <summary>
+    ''' 簡易編集のメッセージ（本文を替えないもの）を送る（入れ物を出していないとき・準備の前・入れ物へ戻る途中は送らない。送り直しもしない）。送ったら True。
+    ''' </summary>
+    Friend Function SendEdit(message As String) As Boolean
+        If Not _onTemplate OrElse Not _readyReceived OrElse _returningToTemplate Then Return False
+        Send(message)
+        Return True
+    End Function
 
     ''' <summary>
     ''' テキスト・コードを出す（02 §6.1。M2-32）。text は改行を LF にそろえたもの、language は強調表示の言語（Nothing なら色を付けない）、info は見出しの文、
@@ -283,6 +310,7 @@ Friend NotInheritable Class MarkdownPage
     ''' </summary>
     Private Sub Post(message As String)
         _current = message
+        _currentIsEdit = False
         If Not _onTemplate AndAlso TemplateUri IsNot Nothing Then
             _onTemplate = True
             _returningToTemplate = True
@@ -348,7 +376,12 @@ Friend NotInheritable Class MarkdownPage
                 If _look IsNot Nothing Then Send(_look)
                 If _style IsNot Nothing Then Send(_style)
                 If _printStyle IsNot Nothing Then Send(_printStyle)
-                If _current IsNot Nothing Then Send(_current)
+                If _current IsNot Nothing AndAlso _currentIsEdit AndAlso EditPageReloaded IsNot Nothing Then
+                    ' 簡易編集の本文は、ホストが今のソースから描き直す（04 §7.4。M4-54a）
+                    EditPageReloaded.Invoke()
+                ElseIf _current IsNot Nothing Then
+                    Send(_current)
+                End If
                 If _printPrep IsNot Nothing AndAlso _current IsNot Nothing Then Send(_printPrep)
                 If _findTextRequested Then Send(PageMessages.FindTextRequest())
             Case "csp"
@@ -401,6 +434,29 @@ Friend NotInheritable Class MarkdownPage
                 ' Ctrl + ホイール（WebView2 自身の拡大は止めてあるので、ページが受けて送る。倍率はホストが決める。M2-45）
                 Dim zoomIn As Boolean? = PageMessages.ReadZoom(json)
                 If zoomIn.HasValue AndAlso ZoomRequested IsNot Nothing Then ZoomRequested.Invoke(zoomIn.Value)
+            Case "editrun"
+                ' 簡易編集: ランの今の文字（M4-54a）
+                Dim run As PageEditRun = PageEditMessages.ReadRun(json)
+                If run IsNot Nothing AndAlso EditRunReceived IsNot Nothing Then EditRunReceived.Invoke(run)
+            Case "editstate"
+                ' 簡易編集: 直しているもの（M4-54a）
+                Dim state As PageEditState = PageEditMessages.ReadState(json)
+                If state IsNot Nothing AndAlso EditStateReceived IsNot Nothing Then EditStateReceived.Invoke(state)
+            Case "editmenu"
+                ' 簡易編集: 右クリック（M4-56）
+                Dim menu As PageEditMenu = PageEditMessages.ReadMenu(json)
+                If menu IsNot Nothing AndAlso EditMenuRequested IsNot Nothing Then EditMenuRequested.Invoke(menu)
+            Case "editsourcecommit"
+                ' 簡易編集: ソースの編集の確定（M4-56）
+                Dim source As PageEditSource = PageEditMessages.ReadSourceCommit(json)
+                If source IsNot Nothing AndAlso EditSourceCommitted IsNot Nothing Then EditSourceCommitted.Invoke(source)
+            Case "editsynced"
+                ' 簡易編集: 打った分を送り切った（M4-55）
+                Dim synced As Integer? = PageEditMessages.ReadSynced(json)
+                If synced.HasValue AndAlso EditSynced IsNot Nothing Then EditSynced.Invoke(synced.Value)
+            Case "editdenied"
+                ' 簡易編集: 直せない所のダブルクリック（M4-54a）
+                If EditDenied IsNot Nothing Then EditDenied.Invoke()
             Case "printready"
                 ' PDF を作る前の準備が終わった（M4-42）。最後に頼んだものだけを受ける
                 Dim id As Integer? = PageMessages.ReadPrintReady(json)
@@ -445,6 +501,27 @@ Friend NotInheritable Class MarkdownPage
 
     ''' <summary>PDF を作る前の準備が終わった（引数は <see cref="RequestPrintPrep"/> の番号。最後に頼んだものだけ。UI スレッドで呼ぶ。M4-42）。</summary>
     Friend Property PrintReady As Action(Of Integer)
+
+    ''' <summary>簡易編集: ランの今の文字が届いた（UI スレッドで呼ぶ。目印が今のものかは受け取った側が確かめる。M4-54a）。</summary>
+    Friend Property EditRunReceived As Action(Of PageEditRun)
+
+    ''' <summary>簡易編集: ページで直しているものが替わった（UI スレッドで呼ぶ。M4-54a）。</summary>
+    Friend Property EditStateReceived As Action(Of PageEditState)
+
+    ''' <summary>簡易編集: 本文の右クリック・Shift+F10（UI スレッドで呼ぶ。中でメニューを出さず、後に回すこと。M4-56）。</summary>
+    Friend Property EditMenuRequested As Action(Of PageEditMenu)
+
+    ''' <summary>簡易編集: ソースの編集の入力欄で確定した（UI スレッドで呼ぶ。M4-56）。</summary>
+    Friend Property EditSourceCommitted As Action(Of PageEditSource)
+
+    ''' <summary>簡易編集: 打った分を送り切った（引数は <c>editsync</c> の番号。UI スレッドで呼ぶ。M4-55）。</summary>
+    Friend Property EditSynced As Action(Of Integer)
+
+    ''' <summary>簡易編集: 直せない所をダブルクリックした（UI スレッドで呼ぶ。M4-54a）。</summary>
+    Friend Property EditDenied As Action
+
+    ''' <summary>簡易編集: 描画のプロセスを読み直したので、ホストが今のソースから編集の本文を描き直す（UI スレッドで呼ぶ。後に回すこと。M4-54a）。</summary>
+    Friend Property EditPageReloaded As Action
 
     ''' <summary>
     ''' 表示の時間を Debug の記録に残す（01 §7.1 の「Markdown プレビュー」。始点は読み込みの前、終点はページが本文を描いた後の次のフレーム。数式は内訳に、

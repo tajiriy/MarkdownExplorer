@@ -127,6 +127,39 @@
   let diagramCount = 0;
   // 今の本文の図の描画が終わる（描き終えた・打ち切った・図がない）と解ける Promise（PDF 出力の準備が待つ。M4-42）
   let diagramsDone = Promise.resolve();
+  // 同じ文書の描き直し（位置を保つ描き直し。簡易編集・自動リロード・F5）では、前に描いた同じ図の SVG を、本文を出すときにそのまま使う（直すたびに図が
+  // 描き直されてちらつかないように。04 §7.4。M4-57）。キーは配色と図の文字。同じ図がいくつあっても、それぞれの SVG を順に使う。SVG は Mermaid が
+  // 描いたもの（securityLevel: 'strict'）だけで、ホストからは受け取らない
+  let shownDiagrams = new Map();
+  let reusableDiagrams = new Map();
+
+  function diagramKey(source) {
+    return (darkScheme.matches ? 'dark' : 'default') + '\n' + source;
+  }
+
+  function rememberDiagram(key, svg) {
+    const list = shownDiagrams.get(key);
+    if (list) list.push(svg); else shownDiagrams.set(key, [svg]);
+  }
+
+  // 前の本文で描いた同じ図があれば、その SVG を入れる（本文を出した直後に呼ぶ。入れた図は、後の描画で描かない）
+  function reuseDiagrams(root) {
+    if (reusableDiagrams.size === 0) return;
+    const elements = root.querySelectorAll('pre.mermaid, div.mermaid');
+    for (let i = 0; i < elements.length; i++) {
+      const element = elements[i];
+      const source = element.textContent;
+      const key = diagramKey(source);
+      const list = reusableDiagrams.get(key);
+      if (!list || list.length === 0) continue;
+      const svg = list.shift();
+      element.dataset.mermaidSource = source;
+      element.dataset.mermaidReused = '1';
+      element.innerHTML = svg;
+      element.classList.add('mermaid-diagram');
+      rememberDiagram(key, svg);
+    }
+  }
 
   function loadMermaid() {
     if (mermaidApi) return Promise.resolve(mermaidApi);
@@ -153,7 +186,10 @@
   // （描き終えた・打ち切った・図がない・読み込めなかった）に必ず呼ぶ（PDF 出力の準備が待つ。M4-42）
   function renderDiagrams(root, onDrawn, finished) {
     const done = typeof finished === 'function' ? finished : function () { };
-    const elements = root.querySelectorAll('pre.mermaid, div.mermaid');
+    // 前の本文の SVG を使った図（reuseDiagrams）は描かない
+    const elements = Array.prototype.filter.call(root.querySelectorAll('pre.mermaid, div.mermaid'), function (element) {
+      return element.dataset.mermaidReused !== '1';
+    });
     if (elements.length === 0) {
       done();
       return;
@@ -189,10 +225,12 @@
       try {
         // 書き間違いの図は描かない（元の文字のまま）
         if (!(await api.parse(source, { suppressErrors: true }))) continue;
+        const key = diagramKey(source);
         const result = await api.render(id, source);
         if (generation !== renderGeneration) return -1;
         element.innerHTML = result.svg;
         element.classList.add('mermaid-diagram');
+        rememberDiagram(key, result.svg);
         drawn++;
       } catch (e) {
         // 描けない図は、そのまま出す
@@ -958,10 +996,390 @@
     }
   }
 
+  // ---- 簡易編集（02 §7.7、04 §7.4。M4-52） ----
+  // 編集モードの目印（本文のメッセージの edit。null なら閲覧モード）。目印の合う data-run の span だけを、それぞれ編集の入れ物（contenteditable）にする
+  // （カーソルと選択はランの外へ出ない。生の HTML に書いた data-run は目印が合わないので直せない）
+  let editToken = null;
+  // ランのフォーカスごとの番号（同じ番号の続けての打鍵を、ホストが元に戻すの 1 組にまとめる）
+  let editGroup = 0;
+  // ランの文字の長さの上限（ホストが受ける上限と同じ。EditSession.MaxRunText）。超える打鍵・貼り付けは止める
+  const MaxEditRunText = 1024 * 1024;
+  // 改行・書式・ブラウザの元に戻す・ドロップ・候補の差し替えは止める（ランは 1 行の文字だけ。元に戻すはホストが扱う）
+  const BlockedEditInputs = /^(insertParagraph|insertLineBreak|format|history|insertFromDrop|deleteByDrag|insertFromYank|insertReplacementText)/;
+
+  // 目印の付いた属性（data-run・data-block）の番号。目印が今のものでなければ -1
+  function editIndex(element, attribute) {
+    if (!editToken || !element || typeof element.getAttribute !== 'function') return -1;
+    const value = element.getAttribute(attribute) || '';
+    const prefix = editToken + ':';
+    if (value.indexOf(prefix) !== 0) return -1;
+    const number = Number(value.substring(prefix.length));
+    return Number.isInteger(number) && number >= 0 ? number : -1;
+  }
+
+  // node を含む、直せるラン（ページが contenteditable にしたもの）。なければ null
+  function editRunOf(node) {
+    if (!editToken || !node) return null;
+    const element = node.nodeType === 1 ? node : node.parentElement;
+    if (!element || typeof element.closest !== 'function') return null;
+    const run = element.closest('[data-run]');
+    return run && run.isContentEditable && content.contains(run) && editIndex(run, 'data-run') >= 0 ? run : null;
+  }
+
+  // 目印の番号のラン（目印が今のものでなければ null）
+  function findEditRun(token, index) {
+    if (!editToken || token !== editToken || !Number.isInteger(index) || index < 0) return null;
+    return content.querySelector('[data-run="' + editToken + ':' + index + '"]');
+  }
+
+  // 編集モードの描画にする（token が 8 桁の 16 進でなければ閲覧モード）
+  function setupEditing(token) {
+    editToken = (typeof token === 'string' && /^[0-9a-f]{8}$/.test(token)) ? token : null;
+    // 本文を差し替えたので、ソースの編集の入力欄はもうない（M4-53）
+    sourceEditor = null;
+    document.documentElement.classList.toggle('editing', editToken !== null);
+    if (!editToken) return;
+    const prefix = editToken + ':';
+    const runs = content.querySelectorAll('[data-run]');
+    for (let i = 0; i < runs.length; i++) {
+      const run = runs[i];
+      if ((run.getAttribute('data-run') || '').indexOf(prefix) !== 0) continue;
+      run.contentEditable = 'true';
+      run.spellcheck = false;
+      // Tab で止まらない（本文からツールバーへ Tab 1 回で出られる）
+      run.tabIndex = -1;
+    }
+  }
+
+  // ランを直せるか（ソースの編集の入力欄を出している間は、ほかのランを直せないようにする。入力欄と、ランの文字の編集が同時に起きないように）
+  function setRunsEditable(editable) {
+    if (!editToken) return;
+    const prefix = editToken + ':';
+    const runs = content.querySelectorAll('[data-run]');
+    for (let i = 0; i < runs.length; i++) {
+      if ((runs[i].getAttribute('data-run') || '').indexOf(prefix) !== 0) continue;
+      runs[i].contentEditable = editable ? 'true' : 'false';
+      // 直せない間はフォーカスも入らないようにする（クリックで枠が出ないように）
+      if (editable) runs[i].tabIndex = -1; else runs[i].removeAttribute('tabindex');
+    }
+  }
+
+  function postEditRun(run) {
+    window.chrome.webview.postMessage({ type: 'editrun', token: editToken, run: editIndex(run, 'data-run'), text: run.textContent, group: editGroup });
+  }
+
+  // 直しているものをホストへ知らせる（kind: run・source・none。run があれば、そのランの番号とフォーカスの番号）
+  function postEditState(kind, run) {
+    if (!editToken) return;
+    const message = { type: 'editstate', kind: kind, token: editToken };
+    if (run) {
+      message.run = editIndex(run, 'data-run');
+      message.group = editGroup;
+    }
+    window.chrome.webview.postMessage(message);
+  }
+
+  // 置き換えで行がずれる分（ホストの lineShift）を、位置を保つ目印の行に当てる
+  function shiftedLine(line, shift) {
+    if (!shift || typeof shift !== 'object') return line;
+    const first = shift.first, last = shift.last, target = shift.target, delta = shift.delta;
+    if (![first, last, target, delta].every(Number.isInteger)) return line;
+    if (line > last) return line + delta;
+    if (line >= first) return target;
+    return line;
+  }
+
+  // 打った文字は、IME の変換中を除いて、打つたびに送る。確定の後は isComposing が false の input が来ないので、compositionend でも送る（M4-47a）
+  content.addEventListener('input', function (event) {
+    const run = editRunOf(event.target);
+    if (!run || event.isComposing) return;
+    postEditRun(run);
+  });
+  content.addEventListener('compositionend', function (event) {
+    const run = editRunOf(event.target);
+    if (run) postEditRun(run);
+  });
+  content.addEventListener('beforeinput', function (event) {
+    const run = editRunOf(event.target);
+    if (!run) return;
+    if (BlockedEditInputs.test(event.inputType) ||
+        (typeof event.data === 'string' && run.textContent.length + event.data.length > MaxEditRunText)) event.preventDefault();
+  });
+  content.addEventListener('focusin', function (event) {
+    const run = editRunOf(event.target);
+    if (!run) return;
+    editGroup++;
+    postEditState('run', run);
+  });
+  content.addEventListener('focusout', function (event) {
+    const run = editRunOf(event.target);
+    if (run) postEditState('none', run);
+  });
+  // Enter・Esc は、文字の編集を終える（改行しない）。IME の変換の確定・取り消しのキー（isComposing・keyCode 229）は除く（M4-47a）
+  content.addEventListener('keydown', function (event) {
+    const run = editRunOf(event.target);
+    if (!run || event.isComposing || event.keyCode === 229) return;
+    if (event.key === 'Enter' || event.key === 'Escape') {
+      event.preventDefault();
+      run.blur();
+    }
+  });
+  // 貼り付けは文字だけにし、改行は空白にする
+  content.addEventListener('paste', function (event) {
+    if (!editRunOf(event.target)) return;
+    event.preventDefault();
+    const data = event.clipboardData ? event.clipboardData.getData('text/plain') : '';
+    const text = (data || '').replace(/\r\n|\r|\n/g, ' ');
+    const run = editRunOf(event.target);
+    if (text && run.textContent.length + text.length <= MaxEditRunText) document.execCommand('insertText', false, text);
+  });
+  // ドラッグ・ドロップでは直さない
+  content.addEventListener('dragover', function (event) {
+    if (!editToken) return;
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'none';
+  });
+  content.addEventListener('drop', function (event) {
+    if (editToken) event.preventDefault();
+  });
+
+  // ランを text に戻し、直していればカーソルを終わりへ置く（書けない文字を打ったとき。ホストの editrevert）
+  function revertEditRun(run, text) {
+    run.textContent = text;
+    if (document.activeElement !== run) return;
+    const range = document.createRange();
+    range.selectNodeContents(run);
+    range.collapse(false);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+  }
+
+  // ---- 簡易編集: 右クリック・ソースの編集・同期・検索の後のカーソル（02 §7.7、04 §7.4。M4-53） ----
+  // ソースの編集の入力欄（出していなければ null。box・area・block・index）
+  let sourceEditor = null;
+
+  // element を含む、目印の合ういちばん内側のブロック（なければ null）
+  function editBlockOf(element) {
+    let node = element && element.nodeType === 1 ? element : (element ? element.parentElement : null);
+    while (node && node !== content && content.contains(node)) {
+      if (editIndex(node, 'data-block') >= 0) return node;
+      node = node.parentElement;
+    }
+    return null;
+  }
+
+  // 画面の上端にかかるブロック（キーで出したメニューで、文字のカーソルがないとき）
+  function topEditBlock() {
+    const rect = content.getBoundingClientRect();
+    const element = document.elementFromPoint(Math.max(rect.left + 8, 1), 8);
+    const block = element ? editBlockOf(element) : null;
+    if (block) return block;
+    const blocks = content.querySelectorAll('[data-block]');
+    for (let i = 0; i < blocks.length; i++) {
+      if (editIndex(blocks[i], 'data-block') < 0) continue;
+      const r = blocks[i].getBoundingClientRect();
+      if (r.bottom > 0 && r.height > 0) return blocks[i];
+    }
+    return null;
+  }
+
+  // 編集モードの右クリック・Shift+F10 は、WebView2 のメニューを止めて、対象をホストへ送る（ホストがアプリのメニューを出す）。キーで出したもの
+  // （button が -1。技術検証 T9）は、文字のカーソルのあるラン（なければ画面の上端にかかるブロック）を対象にする（M4-47a）。入力欄の中は、
+  // ふつうのメニューのまま。入力欄を出している間の、入力欄の外の右クリックは、メニューを出さずに入力欄へ戻す（先に確定か取り消しをしてもらう。
+  // 入力欄のブロックの番号と、メニューの操作で変わる行がずれないように）
+  document.addEventListener('contextmenu', function (event) {
+    if (!editToken || (sourceEditor && sourceEditor.box.contains(event.target))) return;
+    event.preventDefault();
+    if (sourceEditor) {
+      sourceEditor.area.focus();
+      return;
+    }
+    const keyboard = event.button === -1;
+    const activeRun = editRunOf(document.activeElement);
+    const target = keyboard ? activeRun : event.target;
+    let block = target ? editBlockOf(target) : null;
+    if (!block && keyboard) block = topEditBlock();
+    // キーで出したメニューの位置: 文字のカーソルの右下（取れなければランの右下）、ランがなければブロックの左上の少し内側。マウスはホストがカーソルの位置に出す
+    let x = event.clientX;
+    let y = event.clientY;
+    if (keyboard && activeRun) {
+      let r = null;
+      const selection = window.getSelection();
+      if (selection && selection.rangeCount > 0) {
+        const rects = selection.getRangeAt(0).getClientRects();
+        if (rects.length > 0) r = rects[rects.length - 1];
+      }
+      if (!r) r = activeRun.getBoundingClientRect();
+      x = r.right;
+      y = r.bottom;
+    } else if (keyboard && block) {
+      const r = block.getBoundingClientRect();
+      x = r.left + 8;
+      y = Math.max(0, r.top) + 8;
+    }
+    // 位置は WebView2 の中の物理的な px にして送る（CSS の px に devicePixelRatio〔倍率と DPI〕を掛ける。WebView2 の描く倍率は、モニターを移った直後などに
+    // フォームの DPI とずれることがあるので、ホストでは掛けない）
+    const scale = window.devicePixelRatio || 1;
+    const message = { type: 'editmenu', token: editToken, keyboard: keyboard, x: x * scale, y: y * scale };
+    if (block) message.block = editIndex(block, 'data-block');
+    const cell = target && typeof target.closest === 'function' ? target.closest('td, th') : (target && target.parentElement ? target.parentElement.closest('td, th') : null);
+    const table = cell ? cell.closest('table') : null;
+    if (table && content.contains(table) && editIndex(table, 'data-block') >= 0) {
+      message.table = editIndex(table, 'data-block');
+      message.row = cell.parentElement.rowIndex;
+      message.column = cell.cellIndex;
+    }
+    window.chrome.webview.postMessage(message);
+  });
+
+  // 入力欄を出している間の Esc は、フォーカスが入力欄の外（本文の別の所）にあっても入力欄を取り消す（03 §5.2。入力欄の中の Esc は、入力欄で扱う）
+  document.addEventListener('keydown', function (event) {
+    if (!sourceEditor || event.key !== 'Escape' || event.isComposing || event.keyCode === 229) return;
+    if (sourceEditor.box.contains(event.target)) return;
+    event.preventDefault();
+    closeSourceEditor(true);
+  });
+
+  // 直せない所のダブルクリック（ホストがステータスバーに「ソースを編集」で直せることを出す）
+  content.addEventListener('dblclick', function (event) {
+    if (!editToken || editRunOf(event.target) || (sourceEditor && sourceEditor.box.contains(event.target))) return;
+    window.chrome.webview.postMessage({ type: 'editdenied' });
+  });
+
+  // ソースの編集の入力欄を、ブロックの表示の代わりに出す（等幅の字。中身の行の数に合わせて高さを広げる）
+  function openSourceEditor(token, index, text) {
+    if (!editToken || token !== editToken || !Number.isInteger(index) || index < 0) return;
+    // ブロックが見つからなければ、今の入力欄（あれば）も状態もそのままにする
+    const block = content.querySelector('[data-block="' + editToken + ':' + index + '"]');
+    if (!block) return;
+    closeSourceEditor(false);
+    const box = document.createElement('div');
+    box.className = 'edit-source';
+    const area = document.createElement('textarea');
+    area.value = text;
+    area.spellcheck = false;
+    area.setAttribute('aria-label', 'ソースを編集');
+    const bar = document.createElement('div');
+    bar.className = 'edit-source-bar';
+    const commit = document.createElement('button');
+    commit.type = 'button';
+    commit.textContent = '確定（Ctrl+Enter）';
+    const cancel = document.createElement('button');
+    cancel.type = 'button';
+    cancel.textContent = '取り消し（Esc）';
+    bar.appendChild(commit);
+    bar.appendChild(cancel);
+    box.appendChild(area);
+    box.appendChild(bar);
+    block.parentNode.insertBefore(box, block);
+    block.classList.add('edit-source-hidden');
+    sourceEditor = { box: box, area: area, block: block, index: index };
+    const fit = function () {
+      area.style.height = 'auto';
+      area.style.height = (area.scrollHeight + 2) + 'px';
+    };
+    area.addEventListener('input', fit);
+    area.addEventListener('keydown', function (event) {
+      if (event.isComposing || event.keyCode === 229) return;
+      if (event.key === 'Enter' && event.ctrlKey) {
+        event.preventDefault();
+        commitSourceEditor();
+      } else if (event.key === 'Escape') {
+        event.preventDefault();
+        closeSourceEditor(true);
+      }
+    });
+    commit.addEventListener('click', commitSourceEditor);
+    cancel.addEventListener('click', function () { closeSourceEditor(true); });
+    fit();
+    area.focus();
+    setRunsEditable(false);
+    postEditState('source', null);
+  }
+
+  // 入力欄の文字を確定してホストへ送る（ホストが置き換えて描き直す。変わらなければ描き直さないので、すぐ閉じる）
+  function commitSourceEditor() {
+    if (!sourceEditor) return;
+    const editor = sourceEditor;
+    window.chrome.webview.postMessage({ type: 'editsourcecommit', token: editToken, block: editor.index, text: editor.area.value });
+    closeSourceEditor(true);
+  }
+
+  // 入力欄を閉じて、ブロックの表示を戻す（notify なら、直していないことをホストへ知らせる）
+  function closeSourceEditor(notify) {
+    if (!sourceEditor) return;
+    const editor = sourceEditor;
+    sourceEditor = null;
+    if (editor.box.parentNode) editor.box.parentNode.removeChild(editor.box);
+    editor.block.classList.remove('edit-source-hidden');
+    setRunsEditable(true);
+    if (notify) postEditState('none', null);
+  }
+
+  // ラン（run）の見えている文字の offset の位置に、文字のカーソルを置く
+  function placeCaret(run, offset) {
+    run.focus();
+    const walker = document.createTreeWalker(run, NodeFilter.SHOW_TEXT);
+    let remaining = offset;
+    let node = walker.nextNode();
+    const range = document.createRange();
+    range.selectNodeContents(run);
+    range.collapse(false);
+    while (node) {
+      if (remaining <= node.nodeValue.length) {
+        range.setStart(node, remaining);
+        range.collapse(true);
+        break;
+      }
+      remaining -= node.nodeValue.length;
+      node = walker.nextNode();
+    }
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+  }
+
+  // ページ内検索の今の一致がランの中なら、強調を消してから、その一致の始めに文字のカーソルを置く（検索のバーを閉じたとき。02 §7.7）
+  function caretToFindHit() {
+    const marks = findCurrent >= 0 && findHits[findCurrent] ? findHits[findCurrent] : null;
+    const mark = marks && marks.length ? marks[0] : null;
+    const run = mark ? editRunOf(mark) : null;
+    if (!run) return;
+    const before = document.createRange();
+    before.selectNodeContents(run);
+    before.setEndBefore(mark);
+    const offset = before.toString().length;
+    clearFindMarks();
+    findHits = [];
+    findCurrent = -1;
+    placeCaret(run, offset);
+  }
+
   // ホストからのメッセージ（PostWebMessageAsJson。ホストからしか届かない）
   window.chrome.webview.addEventListener('message', function (event) {
     const message = event.data;
     if (!message || typeof message !== 'object') return;
+    // 簡易編集のメッセージは、本文を替えない（描画の世代を進めない・ページ内検索の状態を捨てない。04 §7.4）
+    if (message.type === 'editrevert') {
+      const run = findEditRun(message.token, message.run);
+      if (run) revertEditRun(run, String(message.text || ''));
+      return;
+    }
+    if (message.type === 'editsource') {
+      openSourceEditor(message.token, message.block, String(message.text || ''));
+      return;
+    }
+    if (message.type === 'editsync') {
+      // 入力欄を出していれば確定してから返す（ページからのメッセージは順に届くので、ホストはそれまでの editrun をすべて受け取っている）
+      if (sourceEditor) commitSourceEditor();
+      window.chrome.webview.postMessage({ type: 'editsynced', id: message.id });
+      return;
+    }
+    if (message.type === 'editcaret') {
+      if (editToken) caretToFindHit();
+      return;
+    }
     if (message.type === 'scrollto') {
       // 目次パネルのクリック（M2-41）。本文は変えないので、図の描画などは止めない。飛んだ後に図・画像の描画で高さが変わっても、見出しが同じ位置に
       // 残るように保ち直す（リンクの見出しと同じ）
@@ -1042,15 +1460,32 @@
     findSegments = [];
     findHits = [];
     findCurrent = -1;
+    // 本文を替えるので、編集モードの描画をやめる（本文のメッセージに目印があれば、描いた後に編集モードにし直す）。直していたランがあれば、
+    // 編集を終えたことを先に知らせる（差し替えでフォーカスが外れても、目印を外した後なので知らせが出ないため）。ソースの編集の入力欄も
+    // 同じ（打ちかけの文字は捨てる。ホストは、自分の操作で描き直す前に editsync で確定させる）
+    const activeRun = editRunOf(document.activeElement);
+    if (activeRun) postEditState('none', activeRun);
+    else if (sourceEditor) postEditState('none', null);
+    setupEditing(null);
+    // Markdown の本文でないものを出すなら、覚えた図は捨てる（次の本文は別の文書の描き直しではない）
+    if (message.type !== 'render') shownDiagrams = new Map();
     switch (message.type) {
       case 'render': {
         // 本文はホストでサニタイズ済み（04 §7.1）
         const started = performance.now();
         // 同じ文書の描き直しなら、見えている位置を覚えておく（知らせを出していたときは先頭から）
         const saved = (message.keepScroll === true && content.className === 'markdown-body') ? captureScroll() : null;
+        // 簡易編集で行がずれたときは、目印の行をずらしてから戻す（M4-52）
+        if (saved && saved.line > 0) saved.line = shiftedLine(saved.line, message.lineShift);
         violationReports = 0;
+        // 同じ文書の描き直しなら、前に描いた図を使えるようにする（M4-57）
+        reusableDiagrams = saved ? shownDiagrams : new Map();
+        shownDiagrams = new Map();
         content.className = 'markdown-body';
         content.innerHTML = String(message.html || '');
+        reuseDiagrams(content);
+        reusableDiagrams = new Map();
+        setupEditing(message.edit);
         highlightCode(content);
         addCopyButtons(content);
         const bodyDone = performance.now();
@@ -1170,6 +1605,8 @@
     const anchor = target.closest('a[href]');
     if (!anchor || !content.contains(anchor)) return;
     event.preventDefault();
+    // 編集モードでは、リンクは開かない（リンクの中の文字にカーソルを置けるように。閲覧モードに戻すと開ける。02 §7.7）
+    if (editToken) return;
     const href = anchor.getAttribute('href') || '';
     if (href.charAt(0) === '#') {
       scrollToFragment(href.substring(1));
@@ -1237,6 +1674,8 @@
 
   // 配色（prefers-color-scheme。ホストが設定に合わせて決める。M2-20）が変わったら、図を描き直す（図の色は描くときに決まるため）
   darkScheme.addEventListener('change', function () {
+    // 前の配色で描いた図は、もう使わない（描き直した図を覚え直す）
+    shownDiagrams = new Map();
     if (!mermaidApi) return;
     const elements = content.querySelectorAll('pre.mermaid, div.mermaid');
     if (elements.length === 0) return;

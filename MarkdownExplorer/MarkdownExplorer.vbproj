@@ -107,6 +107,7 @@
     </Compile>
     <Compile Include="ApplicationEvents.vb" />
     <Compile Include="My Project\AssemblyInfo.vb" />
+    <Compile Include="Platform\EditingNativeMethods.vb" />
     <Compile Include="Platform\FileAttributesReader.vb" />
     <Compile Include="Platform\FileClipboard.vb" />
     <Compile Include="Platform\FileWatcherFactory.vb" />
@@ -209,6 +210,10 @@
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="UI\Viewer\ViewerForm.vb">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="UI\Viewer\ViewerForm.Editing.vb">
+      <DependentUpon>ViewerForm.vb</DependentUpon>
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="UI\Viewer\ViewerForm.Designer.vb">
