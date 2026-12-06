@@ -417,8 +417,9 @@ Public Class PdfExportForm
         print.ShouldPrintSelectionOnly = False
         Using stream As IO.Stream = Await core.PrintToPdfStreamAsync(print)
             If stream Is Nothing Then Throw New InvalidOperationException("WebView2 が PDF を返しませんでした。")
+            ' WebView2 の COM のストリームなので、UI スレッドで同期に読み切る（CopyToAsync は、既定の作りではスレッドプールで読むことがある）
             Using buffer As New IO.MemoryStream()
-                Await stream.CopyToAsync(buffer)
+                stream.CopyTo(buffer)
                 Return buffer.ToArray()
             End Using
         End Using
@@ -565,9 +566,16 @@ Public Class PdfExportForm
         StatusLabel.Text = text
     End Sub
 
-    ''' <summary>書き出している間は閉じない（Esc・閉じるボタン・右上の ×）。</summary>
+    ''' <summary>
+    ''' 書き出している間は閉じない（Esc・閉じるボタン・右上の ×）。持ち主のビューワを閉じようとしたとき（FormOwnerClosing）も取り消す（所有された
+    ''' フォームが取り消すと、ビューワも閉じない。書き出しの途中で閉じて、一時ファイルを残したり、設定を覚えたかが分からなくなったりしないように）。
+    ''' OS のシャットダウン・アプリの終了は止めない。
+    ''' </summary>
     Private Sub PdfExportForm_FormClosing(sender As Object, e As FormClosingEventArgs) Handles MyBase.FormClosing
-        If _writing AndAlso e.CloseReason = CloseReason.UserClosing Then e.Cancel = True
+        If Not _writing OrElse (e.CloseReason <> CloseReason.UserClosing AndAlso e.CloseReason <> CloseReason.FormOwnerClosing) Then Return
+        e.Cancel = True
+        ' ビューワを閉じようとしたときは、このウィンドウを前に出して「保存しています…」を見せる（閉じられないわけが分かるように）
+        If e.CloseReason = CloseReason.FormOwnerClosing Then BeginInvoke(New MethodInvoker(AddressOf Activate))
     End Sub
 
     ' ---- 状態の表示 ----
