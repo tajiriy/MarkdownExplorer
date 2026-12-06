@@ -1,0 +1,8 @@
+body { font-family: "Meiryo UI", sans-serif; font-size: 16px; margin: 16px; }
+table { border-collapse: collapse; }
+th, td { border: 1px solid #999; padding: 4px 12px; }
+code { background: #eee; padding: 0 2px; }
+mark { background: #ff0; }
+.edit-run[contenteditable="true"] { cursor: text; }
+.edit-run[contenteditable="true"]:hover { background: rgba(0, 120, 215, 0.08); }
+.edit-run[contenteditable="true"]:focus { outline: 1px solid rgba(0, 120, 215, 0.6); white-space: pre-wrap; }
