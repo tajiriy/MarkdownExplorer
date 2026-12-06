@@ -152,7 +152,8 @@ Namespace Editing
     Public NotInheritable Class EditRun
 
         Friend Sub New(index As Integer, kind As EditRunKind, block As Integer, start As Integer, length As Integer, text As String, offsets As Integer(),
-                       inTable As Boolean, inHeading As Boolean, atLineStart As Boolean, atLineEnd As Boolean, removeBefore As Integer, removeAfter As Integer)
+                       inTable As Boolean, inHeading As Boolean, atContentStart As Boolean, atContentEnd As Boolean, atLineStart As Boolean, atLineEnd As Boolean,
+                       removeBefore As Integer, removeAfter As Integer)
             Me.Index = index
             Me.Kind = kind
             Me.Block = block
@@ -162,6 +163,8 @@ Namespace Editing
             _offsets = offsets
             Me.InTable = inTable
             Me.InHeading = inHeading
+            Me.AtContentStart = atContentStart
+            Me.AtContentEnd = atContentEnd
             Me.AtLineStart = atLineStart
             Me.AtLineEnd = atLineEnd
             Me.RemoveBefore = removeBefore
@@ -217,10 +220,19 @@ Namespace Editing
         ''' <summary>見出しの中か。</summary>
         Public ReadOnly Property InHeading As Boolean
 
-        ''' <summary>行の始めにあるか（ブロックの最初の葉か、改行の直後。強調の中の最初の葉も含む）。</summary>
+        ''' <summary>
+        ''' ブロックの中身の始めにあるか（ブロックの最初の葉か、改行の直後。強調の中の最初の葉も含む）。表のセル・見出しの中身の始めも含む。前の空白は
+        ''' 表示されない（パーサが除く）ので、書くときに除く。
+        ''' </summary>
+        Public ReadOnly Property AtContentStart As Boolean
+
+        ''' <summary>ブロックの中身の終わりにあるか（ブロックの最後の葉か、改行の直前）。後ろの空白は書くときに除く。</summary>
+        Public ReadOnly Property AtContentEnd As Boolean
+
+        ''' <summary>行の始めにあるか（ブロックの最初の葉か、改行の直後。強調の中の最初の葉も含む。表のセル・ATX の見出しの中は False）。</summary>
         Public ReadOnly Property AtLineStart As Boolean
 
-        ''' <summary>行の終わりにあるか（ブロックの最後の葉か、改行の直前）。</summary>
+        ''' <summary>行の終わりにあるか（ブロックの最後の葉か、改行の直前。表のセルの中は False）。</summary>
         Public ReadOnly Property AtLineEnd As Boolean
 
         ''' <summary>空になったときに一緒に消す、前の記号の文字数（ランだけを包む強調・リンク・コードの区切り）。</summary>
@@ -407,13 +419,18 @@ Namespace Editing
             CollectAtoms(leaf.Inline, atoms)
             Dim inTable As Boolean = TypeOf leaf.Parent Is TableCell
             Dim inHeading As Boolean = TypeOf leaf Is HeadingBlock
+            ' 表のセルと ATX の見出し（# 〜）の中は、行の始めの記号（リスト・引用など）が働かないので、行の始めとして扱わない。表のセルの終わりも、
+            ' 行の終わりとして扱わない（セルの前後の空白は表が除く）。Setext の見出しの行は、行の始め・終わりとして扱う
+            Dim atxHeading As Boolean = inHeading AndAlso Not DirectCast(leaf, HeadingBlock).IsSetext
+            Dim lineStarts As Boolean = Not inTable AndAlso Not atxHeading
+            Dim lineEnds As Boolean = Not inTable
             Dim pieces As New List(Of Piece)()
             Dim firstAtom As Integer = -1
             Dim lastAtom As Integer = -1
             Dim flush As Action =
                 Sub()
                     If pieces.Count > 0 Then
-                        runs.Add(TextRun(runs.Count, owner, pieces, atoms, firstAtom, lastAtom, inTable, inHeading, token))
+                        runs.Add(TextRun(runs.Count, owner, pieces, atoms, firstAtom, lastAtom, inTable, inHeading, lineStarts, lineEnds, token))
                         pieces.Clear()
                     End If
                 End Sub
@@ -436,7 +453,7 @@ Namespace Editing
                 flush()
                 Dim code As CodeInline = TryCast(atom, CodeInline)
                 If code IsNot Nothing Then
-                    Dim run As EditRun = CodeRun(runs.Count, owner, code, source, atoms, i, inTable, inHeading, token)
+                    Dim run As EditRun = CodeRun(runs.Count, owner, code, source, atoms, i, inTable, inHeading, lineStarts, lineEnds, token)
                     If run IsNot Nothing Then runs.Add(run)
                 End If
             Next
@@ -497,7 +514,7 @@ Namespace Editing
         End Function
 
         Private Shared Function TextRun(index As Integer, owner As Integer, pieces As List(Of Piece), atoms As List(Of Inline), firstAtom As Integer, lastAtom As Integer,
-                                        inTable As Boolean, inHeading As Boolean, token As String) As EditRun
+                                        inTable As Boolean, inHeading As Boolean, lineStarts As Boolean, lineEnds As Boolean, token As String) As EditRun
             Dim start As Integer = pieces(0).Start
             Dim builder As New StringBuilder()
             Dim offsets As New List(Of Integer)()
@@ -512,19 +529,20 @@ Namespace Editing
             Dim before As Integer = 0
             Dim after As Integer = 0
             Wrapping(pieces(0).Inline, pieces(pieces.Count - 1).Inline, start, [end], before, after)
+            Dim contentStart As Boolean = firstAtom = 0 OrElse TypeOf atoms(firstAtom - 1) Is LineBreakInline
+            Dim contentEnd As Boolean = lastAtom = atoms.Count - 1 OrElse TypeOf atoms(lastAtom + 1) Is LineBreakInline
             Dim mark As String = token & ":" & index.ToString(CultureInfo.InvariantCulture)
             pieces(0).Inline.SetData(RunStartKey, mark)
             pieces(pieces.Count - 1).Inline.SetData(RunEndKey, mark)
             Return New EditRun(index, EditRunKind.Text, owner, start, [end] - start, builder.ToString(), offsets.ToArray(), inTable, inHeading,
-                               firstAtom = 0 OrElse TypeOf atoms(firstAtom - 1) Is LineBreakInline,
-                               lastAtom = atoms.Count - 1 OrElse TypeOf atoms(lastAtom + 1) Is LineBreakInline, before, after)
+                               contentStart, contentEnd, lineStarts AndAlso contentStart, lineEnds AndAlso contentEnd, before, after)
         End Function
 
         ''' <summary>
         ''' 行の中のコードのラン（ソースが「区切り + 中身 + 区切り」か、中身の前後の空白を 1 つずつ除いたものなら。改行を含むものなどは Nothing）。
         ''' </summary>
         Private Shared Function CodeRun(index As Integer, owner As Integer, code As CodeInline, source As String, atoms As List(Of Inline), atom As Integer,
-                                        inTable As Boolean, inHeading As Boolean, token As String) As EditRun
+                                        inTable As Boolean, inHeading As Boolean, lineStarts As Boolean, lineEnds As Boolean, token As String) As EditRun
             Dim span As SourceSpan = code.Span
             If span.Start < 0 OrElse span.End < span.Start OrElse span.End >= source.Length Then Return Nothing
             Dim raw As String = source.Substring(span.Start, span.End - span.Start + 1)
@@ -552,9 +570,10 @@ Namespace Editing
             Dim mark As String = token & ":" & index.ToString(CultureInfo.InvariantCulture)
             code.SetData(RunStartKey, mark)
             code.SetData(RunEndKey, mark)
+            Dim contentStart As Boolean = atom = 0 OrElse TypeOf atoms(atom - 1) Is LineBreakInline
+            Dim contentEnd As Boolean = atom = atoms.Count - 1 OrElse TypeOf atoms(atom + 1) Is LineBreakInline
             Return New EditRun(index, EditRunKind.Code, owner, start, content.Length, content, offsets, inTable, inHeading,
-                               atom = 0 OrElse TypeOf atoms(atom - 1) Is LineBreakInline,
-                               atom = atoms.Count - 1 OrElse TypeOf atoms(atom + 1) Is LineBreakInline, before, after)
+                               contentStart, contentEnd, lineStarts AndAlso contentStart, lineEnds AndAlso contentEnd, before, after)
         End Function
 
         ''' <summary>

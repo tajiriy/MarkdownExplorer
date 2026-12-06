@@ -74,7 +74,8 @@ Public Class EditMapTests
     Public Sub MarksRunContexts()
         Dim runs As IReadOnlyList(Of EditRun) = MapOf(Sample).Runs
         ' 見出し
-        Assert.IsTrue(runs(0).InHeading AndAlso runs(0).AtLineStart AndAlso Not runs(0).AtLineEnd)
+        ' ATX の見出しの中は、行の始めとして扱わない（行の始めの記号が働かない）
+        Assert.IsTrue(runs(0).InHeading AndAlso Not runs(0).AtLineStart AndAlso Not runs(0).AtLineEnd)
         Assert.IsTrue(runs(1).InHeading AndAlso runs(1).AtLineEnd)
         Assert.AreEqual(2, runs(1).RemoveBefore)
         Assert.AreEqual(2, runs(1).RemoveAfter)
@@ -97,6 +98,11 @@ Public Class EditMapTests
             Assert.IsTrue(runs(i).InTable, i.ToString())
         Next
         Assert.IsFalse(runs(2).InTable)
+        ' 表のセルの中は、行の始め・終わりとして扱わない
+        Assert.IsFalse(runs(9).AtLineStart OrElse runs(9).AtLineEnd)
+        ' Setext の見出しの行は、行の始め・終わりとして扱う
+        Dim setext As EditRun = MapOf("見出し" & vbLf & "===").Runs(0)
+        Assert.IsTrue(setext.InHeading AndAlso setext.AtLineStart AndAlso setext.AtLineEnd)
         ' タスクリストの印の後は、行の始めではない
         Assert.IsFalse(runs(13).AtLineStart)
         Assert.IsTrue(runs(14).AtLineStart)
