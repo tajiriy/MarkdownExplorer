@@ -4,7 +4,7 @@ Imports MarkdownExplorer.Core.Logging
 Namespace FileSystem
 
     ''' <summary>
-    ''' エクスポート／インポートのファイル（設定・ピン。02 §4.2・§10。M3-45・M3-46）を読み書きする。長いパスでも使えるように <c>\\?\</c> を付けて開く。
+    ''' エクスポート／インポートのファイル（設定・ピン。02 §4.2・§10。M3-45・M3-46）と、PDF 出力のファイル（02 §7.6。M4-46）を読み書きする。長いパスでも使えるように <c>\\?\</c> を付けて開く。
     ''' ファイルの I/O なので、UI スレッドから呼ばない。
     ''' </summary>
     Public NotInheritable Class TransferFile
@@ -34,12 +34,24 @@ Namespace FileSystem
         ''' <exception cref="UnauthorizedAccessException">書く権限がない。</exception>
         ''' <param name="log">一時ファイルを消せなかったときに記録する（既定は記録しない）。</param>
         Public Shared Sub WriteText(path As String, text As String, Optional log As ILog = Nothing)
-            If String.IsNullOrEmpty(path) Then Throw New ArgumentException("パスが空です。", NameOf(path))
             If text Is Nothing Then Throw New ArgumentNullException(NameOf(text))
+            WriteBytes(path, New UTF8Encoding(False).GetBytes(text), log)
+        End Sub
+
+        ''' <summary>
+        ''' バイト列を書く（PDF 出力。M4-46）。<see cref="WriteText"/> と同じく、同じフォルダの一時ファイルに書いてから置き換え、失敗したら一時ファイルを消して
+        ''' 例外を投げ直す。
+        ''' </summary>
+        ''' <exception cref="IO.IOException">書けない。</exception>
+        ''' <exception cref="UnauthorizedAccessException">書く権限がない。</exception>
+        ''' <param name="log">一時ファイルを消せなかったときに記録する（既定は記録しない）。</param>
+        Public Shared Sub WriteBytes(path As String, bytes As Byte(), Optional log As ILog = Nothing)
+            If String.IsNullOrEmpty(path) Then Throw New ArgumentException("パスが空です。", NameOf(path))
+            If bytes Is Nothing Then Throw New ArgumentNullException(NameOf(bytes))
             Dim target As String = LongPath.ToExtended(path)
             Dim temporary As String = target & "." & Guid.NewGuid().ToString("N").Substring(0, 8) & ".tmp"
             Try
-                IO.File.WriteAllText(temporary, text, New UTF8Encoding(False))
+                IO.File.WriteAllBytes(temporary, bytes)
                 If IO.File.Exists(target) Then
                     IO.File.Replace(temporary, target, Nothing)
                 Else

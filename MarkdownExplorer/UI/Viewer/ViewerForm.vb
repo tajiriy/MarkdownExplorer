@@ -787,6 +787,7 @@ Public Class ViewerForm
                 .Look = AppServices.Settings.Viewer.Style,
                 .StyleCss = _styleCss}
             AddHandler form.FormClosed, AddressOf PdfExport_FormClosed
+            AddHandler form.PdfSaved, AddressOf PdfExport_Saved
             _pdfExport = form
             UpdatePdfButton()
             form.Show(Me)
@@ -798,6 +799,12 @@ Public Class ViewerForm
             UpdatePdfButton()
             MessageLabel.Text = "PDF に出力のウィンドウを開けませんでした（ログを確認してください）。"
         End Try
+    End Sub
+
+    ''' <summary>PDF を書き出した（ステータスバーに知らせる。02 §7.6。M4-46）。</summary>
+    Private Sub PdfExport_Saved(path As String)
+        If IsDisposed Then Return
+        MessageLabel.Text = "PDF に出力しました: " & If(FolderPath.GetName(path), path)
     End Sub
 
     Private Sub PdfExport_FormClosed(sender As Object, e As FormClosedEventArgs)

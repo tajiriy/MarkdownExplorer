@@ -412,7 +412,7 @@ Markdown・テキストのプレビュー、ビューワ、本文索引（§6）
 
 ### 7.3 PDF 出力（M4。02 §7.6）
 
-- 印刷元: 「PDF に出力」ウィンドウ（`PdfExportForm`。ビューワを持ち主にしたモードレス）が、自分の WebView2（印刷元）を持つ。ビューワの WebView2 は使わない（ビューワの表示とテーマを替えずに、配色をライトにし、PDF 用の CSS と DOM の変更を当てるため）。共有の環境で、名前付きのプロファイル（`PdfExport`）を InPrivate（`CoreWebView2ControllerOptions.IsInPrivateModeEnabled`。ディスクにデータを残さない）で作る。守り（`WebViewGuard`）・配信（`LocalFileServer`。ビューワと同じく、クラウドのみの画像も読む。§9）・ページ（`MarkdownPage`）は、プレビュー・ビューワと同じもの（`DocumentWebView`）を使う。組むときの注意:
+- 印刷元: 「PDF に出力」ウィンドウ（`PdfExportForm`。ビューワを持ち主にしたモードレス）が、自分の WebView2（印刷元）を持つ。ビューワの WebView2 は使わない（ビューワの表示とテーマを替えずに、配色をライトにし、PDF 用の CSS と DOM の変更を当てるため）。共有の環境で、名前付きのプロファイル（`PdfExport`）を InPrivate（`CoreWebView2ControllerOptions.IsInPrivateModeEnabled`。閉じた後に閲覧のデータ〔キャッシュ・クッキーなど〕を残さない。プロファイルのフォルダ `WebView2\EBWebView\WV2Profile_pdfexport` は作られ、ロックやログの小さなファイル〔1MB ほど〕が残る）で作る。守り（`WebViewGuard`）・配信（`LocalFileServer`。ビューワと同じく、クラウドのみの画像も読む。§9）・ページ（`MarkdownPage`）は、プレビュー・ビューワと同じもの（`DocumentWebView`）を使う。組むときの注意:
   - 守りは作るときに設定のテーマをプロファイルに当てるので、プロファイルの `PreferredColorScheme` を Light にするのは、守りを作った後にする（配色はプロファイルの設定なので、ビューワ・プレビューには効かない）。
   - 本文を送る前に、配信の `DocumentPath` に文書のパスを入れる（UNC の文書が参照する、同じ共有の画像を返すため。§7.1）。
   - 入れ物（テンプレート）はビューワと同じもの（外部の画像の設定で選んだもの）を読み込み、ビューワから受け取った本文の HTML（サニタイズ済み。開いたときの写し）・スタイル（`look`）・ビューワのフォントと独自 CSS（`style`）・PDF 用の CSS（`printstyle`）を送ってから、`printprep` を頼む。描画のプロセスが止まって読み直したときは、`MarkdownPage` が `look`・`style`・`printstyle`・本文・最後の `printprep` を、この順に送り直す（作っている途中の PDF は、`PrintToPdfStreamAsync` が失敗するので捨て、`printready` が届いたら作り直す）。
@@ -423,7 +423,7 @@ Markdown・テキストのプレビュー、ビューワ、本文索引（§6）
 - リンク: PDF に残すのは、http(s) のうち仮想ホスト（`*.mdexplorer.example`）でないもの、mailto、`#…` の 3 つ。`#…` は、クリックではページのスクリプトが接頭辞（`user-content-`）付きの id に読み替えているが、印刷ではスクリプトが動かないので、行き先の要素の id（`#user-content-…`）に書き換える（行き先がなければ `href` を外す）。それ以外（ローカルのファイル・Markdown の仮想 URL〔ローカルの絶対パスを含む〕、`about:invalid` など）は `href` を外す（文字は残す）。
 - 画像のページ送り（07 §1 の 274）: Chromium の印刷は、画像（置き換え要素）と図（インラインの SVG）を分けない（ページの残りに収まらなければ次のページへ送り、1 ページより大きいものだけを切る）。オンはこの動きに任せ、1 ページの本文の高さを超えるものを `max-height` で縮める。オフは、段落の中に画像が 1 つだけあり（リンクで包んだものを含む）、ほかに文字がなく、読み込めて本来の大きさが分かるもの（`naturalWidth`・`naturalHeight`）と、描いた図を、`aspect-ratio`（画像の `width`・`height` の属性か本来の幅と高さ、図の `viewBox`）を持つ箱（`.print-split`）で包み、中身を絶対配置にする。箱の幅は、画像の表示の幅（`width` の属性か本来の幅。本文の幅を超えない）、図は Mermaid が付ける最大の幅（なければ `viewBox` の幅）。箱は高さを持つふつうのブロックなので、Chromium はページの境目で分け、中身も分けて描く。中央に寄せた段落・図の中なら、箱も中央に置く。
 - PDF を作る: `CoreWebView2.PrintToPdfStreamAsync` に、`@page` と同じ用紙の大きさ（向きを当てたインチ。`Orientation` は縦のまま）と余白を渡す（Chromium は `@page` の大きさと余白を優先し、渡した用紙と大きさが違うと縮めて載せるので、同じ値にそろえる。07 §1 の 277）。背景の色は設定（`ShouldPrintBackgrounds`）、Chromium のヘッダーとフッター（`ShouldPrintHeaderAndFooter`。日付・題・URL・ページ番号が決まった形で出る）は使わない。作っている間に設定が変わったら、作り終えてから最新の設定で作り直す（同時には作らない）。結果のバイト列はメモリに持つ。ランタイムが 131 より古い（`BrowserVersionString` の先頭の数）ときは、ページ番号・ヘッダーの欄を押せなくする。
-- 保存: 押した時点の設定の PDF のバイト列を、Core の `TransferFile` で、同じフォルダの一時ファイルに書いてから置き換える（長いパスは `\\?\` を付ける）。書き込みは UI スレッドの外で、場所ごとの読み込みの関所（`PreviewReads`）の長い順番（`RunLongAsync`。2 分）を通す。保存のダイアログの初めの場所は文書のフォルダにするが、その場所が関所で止まっている（`IsStalled`）ときは指定しない（ダイアログは UI スレッドでフォルダを開くため）。
+- 保存: 押した時点の設定の PDF のバイト列を、Core の `TransferFile` で、同じフォルダの一時ファイルに書いてから置き換える（長いパスは `\\?\` を付ける）。書き込みは UI スレッドの外で、場所ごとの読み込みの関所（`PreviewReads`）の長い順番（`RunLongAsync`。2 分）を通す（時間切れでも書き込み自体は止められないので、知らせに「後で終わることがある」と添える）。保存のダイアログの初めの場所は文書のフォルダにするが、その場所が関所で止まっている（`IsStalled`）ときは指定しない（ダイアログは UI スレッドでフォルダを開くため）。
 - プレビュー（07 §1 の 275）: PDF のバイト列を Platform の `PdfDocumentRenderer`（WinRT の `Windows.Data.Pdf`）でメモリから読み、見えているページ（と前後 1 ページ）だけを、表示する幅（物理ピクセル。2,000 を上限にし、それより広い表示は拡大して描く）で PNG に描いて `Bitmap` にする（`PdfPagesView`。ハイコントラストの配色にしない〔`IsIgnoringHighContrast`〕）。ページの大きさは、WinRT から読まず（`PdfPage.Size` は .NET Framework では `System.Runtime.WindowsRuntime` の型になり、参照が増えるため）、設定の用紙と向きから求める（PDF 出力の PDF はどのページも同じ大きさ）。ページの並び・拡大率・見えているページ・今のページ（表示にかかる高さがいちばん大きいページ）・作り直したときに戻す位置（ページの番号と、その中の位置の割合）は Core の `PdfPreviewLayout` が計算する。作り直したときは、新しいページの絵ができるまで、前の絵を同じ位置に出しておく（ちらつかせない）。描いた絵は、見えなくなったら捨てる。表示の大きさ・DPI が変わったら、0.2 秒待ってから描き直す。
 
 ## 8. プレビュー
@@ -531,7 +531,7 @@ sequenceDiagram
 | `index\index.bin` | 名前索引のスナップショット | 独自バイナリ |
 | `app.db` | ピン・グループ、利用履歴 | SQLite |
 | `fulltext.db` | 本文索引 | SQLite（FTS5） |
-| `WebView2\` | WebView2 のユーザーデータ（PDF 出力の印刷元は InPrivate のプロファイルなので、ここに残さない。§7.3） | — |
+| `WebView2\` | WebView2 のユーザーデータ（PDF 出力の印刷元は InPrivate のプロファイルなので、閲覧のデータは残さない。プロファイルのフォルダ `EBWebView\WV2Profile_pdfexport` と、その中のロックやログの小さなファイルは残る。§7.3） | — |
 | `logs\` | ログ（日ごと、7 日間保持） | テキスト |
 | `backups\` | ピン・グループの自動バックアップ（直近 10 世代） | JSON |
 | `jit\` | 起動の JIT の記録（.NET Framework の Multicore JIT のプロファイル。`viewer.jitprofile`・`explorer.jitprofile`。消しても、次の起動が少し遅くなるだけ。§10、M2-57） | 独自バイナリ（.NET） |

@@ -277,10 +277,18 @@ Public Class PdfExportForm
         ShowFailure("PDF を作る WebView2 が止まりました。ウィンドウを閉じて、開き直してください。")
     End Sub
 
+    ''' <summary>最新の設定を頼んだ時刻（プレビューに出すまでの時間の記録。01 §7.1 の始点）。</summary>
+    Private _requestedAt As Long
+
+    ''' <summary>プレビューに出した PDF の、作り終えるまでの時間（見えているページを描き終えたときに、合わせて記録する）。</summary>
+    Private _shownPrintMilliseconds As Double = -1
+
     ''' <summary>今の設定の PDF を頼む（作っている途中なら、作り終えてから最新の設定で作る）。</summary>
     Private Sub RequestGeneration()
         If Not _sourceReady OrElse _sourceUnusable OrElse IsDisposed Then Return
-        _requestedKey = GenerationKey(EffectiveSettings())
+        Dim key As String = GenerationKey(EffectiveSettings())
+        If key <> _requestedKey Then _requestedAt = Stopwatch.GetTimestamp()
+        _requestedKey = key
         UpdateState()
         If Not _generating Then GenerateLoop()
     End Sub
@@ -322,6 +330,7 @@ Public Class PdfExportForm
                 _failedKey = Nothing
                 _failure = Nothing
                 Dim printed As Double = Elapsed(started)
+                _shownPrintMilliseconds = printed
                 Await ShowPreviewAsync(bytes, settings)
                 AppServices.Log.Write(LogLevel.Debug, String.Format(CultureInfo.InvariantCulture,
                     "PDF 出力: PDF を作った（{0:0} ms。プレビューまで {1:0} ms。{2} バイト、{3} ページ）", printed, Elapsed(started), bytes.Length, PagesView.PageCount))
@@ -444,11 +453,130 @@ Public Class PdfExportForm
         PagesView.ShowDocument(renderer, Enumerable.Repeat(extent, renderer.PageCount).ToList())
     End Function
 
+    ' ---- 保存（02 §7.6。M4-46） ----
+
+    ''' <summary>保存を押してから終わるまで（設定の欄・[保存]・[既定に戻す] を止める）。</summary>
+    Private _saving As Boolean
+
+    ''' <summary>書き出しが始まった（終わるまで閉じない）。</summary>
+    Private _writing As Boolean
+
+    ''' <summary>保存できたとき（引数は書き出したファイルのパス。持ち主のビューワがステータスバーに出す）。</summary>
+    Friend Event PdfSaved(path As String)
+
+    ''' <summary>
+    ''' 保存（02 §7.6）: 押した時点の設定の PDF を、選んだ場所へ書き出す（作っている途中なら作り終えるのを待つ）。書き出しは同じフォルダの一時ファイルを経て
+    ''' 置き換え（<see cref="TransferFile.WriteBytes"/>）、場所ごとの関所の長い順番（2 分）を通す。書き出せたら設定を覚えて閉じ、書き出せなければ理由を出して
+    ''' 設定の欄を戻す。
+    ''' </summary>
+    Private Async Sub SaveButton_Click(sender As Object, e As EventArgs) Handles SaveButton.Click
+        If _saving OrElse Not _sourceReady OrElse _sourceUnusable Then Return
+        ' 打っている途中の数値も、押した時点の設定に入れる
+        SettingsTimer.Stop()
+        ReadSettings()
+        RequestGeneration()
+        Dim key As String = _requestedKey
+        Dim remembered As PdfExportSettings = _settings.Clone()
+        SetSaving(True)
+        Try
+            Dim path As String = ChooseSavePath()
+            If path Is Nothing OrElse IsDisposed Then Return
+            StatusLabel.Text = "保存しています…"
+            ' 押した時点の設定の PDF を作り終えるのを待つ（閉じたら、やめる）
+            While Not IsDisposed AndAlso Not _sourceUnusable AndAlso _pdfKey <> key AndAlso _failedKey <> key
+                Await Task.Delay(100)
+            End While
+            If IsDisposed Then Return
+            If _pdfKey <> key OrElse _pdf Is Nothing Then
+                ShowSaveFailure("PDF を作れなかったため、保存できませんでした。")
+                Return
+            End If
+            Dim bytes As Byte() = _pdf
+            _writing = True
+            CloseButton.Enabled = False
+            Dim result As GateResult(Of Boolean)
+            Try
+                result = Await AppServices.PreviewReads.RunLongAsync(path,
+                    Function()
+                        TransferFile.WriteBytes(path, bytes, AppServices.Log)
+                        Return True
+                    End Function, ReadGate.LongReadTimeout)
+            Catch ex As Exception When TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException OrElse TypeOf ex Is Security.SecurityException
+                AppServices.Log.Write(LogLevel.Warning, "PDF 出力: 書き出せなかった: " & path, ex)
+                ShowSaveFailure("保存できませんでした（" & ex.Message & "）。")
+                Return
+            Finally
+                _writing = False
+                If Not IsDisposed Then CloseButton.Enabled = True
+            End Try
+            Select Case result.Outcome
+                Case GateOutcome.TimedOut
+                    ShowSaveFailure("保存できませんでした（時間内に書き込めませんでした。書き込みは止められないので、後で終わることがあります）。")
+                    Return
+                Case GateOutcome.Busy
+                    ShowSaveFailure("保存できませんでした（この場所への前の読み書きが、まだ終わっていません）。")
+                    Return
+            End Select
+            ' 保存したときだけ設定を覚える（ファイルへの保存は、ほかの値と同じ契機）
+            AppServices.Settings.PdfExport = remembered
+            AppServices.Log.Write(LogLevel.Info, "PDF 出力: 書き出した（" & bytes.Length.ToString(CultureInfo.InvariantCulture) & " バイト）: " & path)
+            RaiseEvent PdfSaved(path)
+            Close()
+        Catch ex As Exception
+            ' 想定外（記録して知らせる。Async Sub の外へ出さない）
+            AppServices.Log.Write(LogLevel.Error, "PDF 出力: 保存の途中で想定外のエラー", ex)
+            If Not IsDisposed Then ShowSaveFailure("保存できませんでした（ログを確認してください）。")
+        Finally
+            ' 失敗の知らせ（ShowSaveFailure）を出したときは、もう戻してある（ここで状態の表示をやり直すと、知らせが消える）
+            If Not IsDisposed AndAlso _saving AndAlso Not _writing Then SetSaving(False)
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' 保存先を選ぶ（初めの場所は文書のフォルダ。その場所が関所で止まっていれば指定しない〔ダイアログは UI スレッドでフォルダを開くため〕）。名前は文書の名前の
+    ''' 拡張子を .pdf にしたもの。同じ名前があれば上書きを確かめる。選ばなければ Nothing。
+    ''' </summary>
+    Private Function ChooseSavePath() As String
+        Using dialog As New SaveFileDialog() With {
+            .Title = "PDF に出力",
+            .Filter = "PDF (*.pdf)|*.pdf",
+            .DefaultExt = "pdf",
+            .AddExtension = True,
+            .OverwritePrompt = True,
+            .RestoreDirectory = True,
+            .FileName = IO.Path.GetFileNameWithoutExtension(DocumentName) & ".pdf"}
+            Dim folder As String = FolderPath.GetParent(DocumentPath)
+            If folder IsNot Nothing AndAlso Not AppServices.PreviewReads.IsStalled(folder) Then dialog.InitialDirectory = folder
+            If dialog.ShowDialog(Me) <> DialogResult.OK Then Return Nothing
+            Return dialog.FileName
+        End Using
+    End Function
+
+    ''' <summary>保存している間は、設定の欄・[保存]・[既定に戻す] を止める。</summary>
+    Private Sub SetSaving(saving As Boolean)
+        _saving = saving
+        SettingsPanel.Enabled = Not saving
+        UpdateState()
+    End Sub
+
+    Private Sub ShowSaveFailure(text As String)
+        If IsDisposed Then Return
+        SetSaving(False)
+        StatusLabel.Text = text
+    End Sub
+
+    ''' <summary>書き出している間は閉じない（Esc・閉じるボタン・右上の ×）。</summary>
+    Private Sub PdfExportForm_FormClosing(sender As Object, e As FormClosingEventArgs) Handles MyBase.FormClosing
+        If _writing AndAlso e.CloseReason = CloseReason.UserClosing Then e.Cancel = True
+    End Sub
+
     ' ---- 状態の表示 ----
 
     ''' <summary>下の帯の知らせ（作っている・作れなかった）を、今の状態に合わせる。</summary>
     Private Sub UpdateState()
-        If _sourceUnusable Then Return
+        ' [保存] は、今の設定の PDF を作れたときに押せる（プレビューだけを描けなかったときも。M4-46）
+        SaveButton.Enabled = Not _saving AndAlso Not _sourceUnusable AndAlso _pdf IsNot Nothing AndAlso _pdfKey IsNot Nothing AndAlso _pdfKey = _requestedKey
+        If _sourceUnusable OrElse _saving Then Return
         If _requestedKey IsNot Nothing AndAlso _requestedKey = _failedKey Then
             StatusLabel.Text = _failure
         ElseIf _generating OrElse (_requestedKey IsNot Nothing AndAlso _requestedKey <> _pdfKey) Then
@@ -489,6 +617,15 @@ Public Class PdfExportForm
     Private Sub UpdateZoomButtons()
         FitWidthButton.Checked = PagesView.Zoom = PreviewZoom.FitWidth
         FitPageButton.Checked = PagesView.Zoom = PreviewZoom.FitPage
+    End Sub
+
+    ''' <summary>見えているページを新しい PDF で描き終えた: 設定の変更（数値の欄は 0.3 秒の待ちの後）からの時間を Debug の記録に残す（01 §7.1）。</summary>
+    Private Sub PagesView_VisiblePagesRendered(sender As Object, e As EventArgs) Handles PagesView.VisiblePagesRendered
+        If _shownPrintMilliseconds < 0 OrElse _requestedAt = 0 Then Return
+        AppServices.Log.Write(LogLevel.Debug, String.Format(CultureInfo.InvariantCulture,
+            "PDF 出力: 設定を変えてから、プレビューの見えているページを描き終えるまで {0:0} ms（PDF を作るまで {1:0} ms。{2} ページ）",
+            Elapsed(_requestedAt), _shownPrintMilliseconds, PagesView.PageCount))
+        _shownPrintMilliseconds = -1
     End Sub
 
     Private Sub PagesView_CurrentPageChanged(sender As Object, e As EventArgs) Handles PagesView.CurrentPageChanged

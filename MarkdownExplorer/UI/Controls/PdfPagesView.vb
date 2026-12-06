@@ -59,6 +59,12 @@ Public Class PdfPagesView
     ''' <summary>今のページが替わった（ページの数が替わったときも）。</summary>
     Friend Event CurrentPageChanged As EventHandler
 
+    ''' <summary>新しい PDF（<see cref="ShowDocument"/>）の見えているページを、すべて描き終えた（文書ごとに 1 回。時間の記録に使う。01 §7.1）。</summary>
+    Friend Event VisiblePagesRendered As EventHandler
+
+    ''' <summary>新しい PDF の見えているページを描き終えたことを、まだ知らせていない。</summary>
+    Private _announceVisible As Boolean
+
     ''' <summary>ページがないときに中央に出す文（「PDF を作っています…」など）。</summary>
     Friend Property PlaceholderText As String
         Get
@@ -125,6 +131,7 @@ Public Class PdfPagesView
         _renderer = renderer
         _pages = pages
         _failureLogged = False
+        _announceVisible = True
         UpdateLayout(anchor)
         ScheduleRender(immediate:=True)
     End Sub
@@ -410,7 +417,13 @@ Public Class PdfPagesView
                     Dim bounds As PreviewPageBounds = layout.PageBounds(index)
                     Invalidate(New Rectangle(bounds.X, bounds.Y - _scrollY, bounds.Width + LogicalToDeviceUnits(2), bounds.Height + LogicalToDeviceUnits(2)))
                 Next
-                If renderer Is _renderer AndAlso Not IsDisposed Then PruneBitmaps(_layout.VisiblePages(_scrollY))
+                If renderer Is _renderer AndAlso Not IsDisposed Then
+                    PruneBitmaps(_layout.VisiblePages(_scrollY))
+                    If _announceVisible AndAlso AllVisibleDrawn() Then
+                        _announceVisible = False
+                        RaiseEvent VisiblePagesRendered(Me, EventArgs.Empty)
+                    End If
+                End If
             Loop While _renderAgain AndAlso Not IsDisposed
         Finally
             _rendering = False
@@ -418,6 +431,18 @@ Public Class PdfPagesView
             If IsDisposed Then ReleaseAll()
         End Try
     End Sub
+
+    ''' <summary>見えているページを、今の文書・今の幅で描き終えているか。</summary>
+    Private Function AllVisibleDrawn() As Boolean
+        If _layout Is Nothing Then Return False
+        Dim range As PreviewPageRange = _layout.VisiblePages(_scrollY)
+        If range.IsEmpty Then Return False
+        For i As Integer = range.First To range.Last
+            Dim width As Integer
+            If Not _bitmapWidths.TryGetValue(i, width) OrElse width <> Math.Min(_layout.PageBounds(i).Width, MaxRenderWidth) Then Return False
+        Next
+        Return True
+    End Function
 
     ''' <summary>見えている範囲（と前後 1 ページ）から離れた絵を捨てる（前の文書の絵も）。</summary>
     Private Sub PruneBitmaps(range As PreviewPageRange)
