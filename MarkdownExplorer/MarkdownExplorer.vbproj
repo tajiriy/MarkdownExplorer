@@ -217,6 +217,13 @@
     <Compile Include="UI\Controls\EditorLauncher.vb" />
     <Compile Include="UI\Controls\LocalFileServer.vb" />
     <Compile Include="UI\Controls\MarkdownPage.vb" />
+    <Compile Include="UI\Controls\PdfPagesView.vb">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Include="UI\Controls\PdfPagesView.Designer.vb">
+      <DependentUpon>PdfPagesView.vb</DependentUpon>
+      <SubType>UserControl</SubType>
+    </Compile>
     <Compile Include="UI\Controls\UserStyles.vb" />
     <Compile Include="UI\Controls\WebViewGuard.vb" />
     <Compile Include="UI\Settings\ISettingsPage.vb" />
@@ -342,6 +349,9 @@
     </EmbeddedResource>
     <EmbeddedResource Include="UI\Explorer\ExplorerForm.resx">
       <DependentUpon>ExplorerForm.vb</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="UI\Controls\PdfPagesView.resx">
+      <DependentUpon>PdfPagesView.vb</DependentUpon>
     </EmbeddedResource>
     <EmbeddedResource Include="UI\Viewer\QuickOpenForm.resx">
       <DependentUpon>QuickOpenForm.vb</DependentUpon>
