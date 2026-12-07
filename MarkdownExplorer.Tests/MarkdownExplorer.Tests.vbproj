@@ -38,6 +38,9 @@
     <Reference Include="System.Windows.Forms" />
     <!-- PDF の描画の結果（Bitmap）を確かめるため（M4-43） -->
     <Reference Include="System.Drawing" />
+    <!-- 更新の配布 zip を、release.ps1 と同じ作り方で作るため（M4-62） -->
+    <Reference Include="System.IO.Compression" />
+    <Reference Include="System.IO.Compression.FileSystem" />
   </ItemGroup>
 
 </Project>

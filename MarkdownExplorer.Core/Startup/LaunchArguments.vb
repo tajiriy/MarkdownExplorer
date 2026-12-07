@@ -18,14 +18,23 @@ Namespace Startup
     ''' <summary>起動の引数を解釈した結果。</summary>
     Public NotInheritable Class LaunchRequest
 
-        Friend Sub New(kind As LaunchTargetKind, path As String, newWindow As Boolean, problem As String, ignored As List(Of String), isDiagnostics As Boolean)
+        Friend Sub New(kind As LaunchTargetKind, path As String, newWindow As Boolean, problem As String, ignored As List(Of String), isDiagnostics As Boolean,
+                       Optional updatedFrom As String = Nothing, Optional updateFailed As Boolean = False)
             Me.Kind = kind
             Me.Path = path
             Me.NewWindow = newWindow
             Me.Problem = problem
             IgnoredArguments = ignored.AsReadOnly()
             Me.IsDiagnostics = isDiagnostics
+            Me.UpdatedFrom = updatedFrom
+            Me.UpdateFailed = updateFailed
         End Sub
+
+        ''' <summary><c>--updated-from=X.Y.Z</c>（更新用の exe が、更新した新しい版を起動するときに付ける。02 §11.3 の 10）の版。なければ Nothing。</summary>
+        Public ReadOnly Property UpdatedFrom As String
+
+        ''' <summary><c>--update-failed</c>（更新用の exe が、置き換えに失敗して元の版を起動するときに付ける。02 §11.3 の 11）。</summary>
+        Public ReadOnly Property UpdateFailed As Boolean
 
         Public ReadOnly Property Kind As LaunchTargetKind
 
@@ -63,6 +72,12 @@ Namespace Startup
         ''' <summary>診断用のコマンドの頭。</summary>
         Public Const DiagnosticsPrefix As String = "--diag-"
 
+        ''' <summary>更新した新しい版を起動するときのオプションの頭（<c>--updated-from=X.Y.Z</c>。1 語の形。02 §9・§11.3）。</summary>
+        Public Const UpdatedFromPrefix As String = "--updated-from="
+
+        ''' <summary>置き換えに失敗して元の版を起動するときのオプション（02 §9・§11.3）。</summary>
+        Public Const UpdateFailedOption As String = "--update-failed"
+
         Private Const ExtendedPrefix As String = "\\?\"
         Private Const DevicePrefix As String = "\\.\"
 
@@ -76,6 +91,8 @@ Namespace Startup
             Dim targetPosition As Integer = 0
             Dim ignored As New List(Of String)()
             Dim diagnostics As Boolean = False
+            Dim updatedFrom As String = Nothing
+            Dim updateFailed As Boolean = False
             For Each argument As String In If(arguments, Enumerable.Empty(Of String)())
                 If argument Is Nothing Then Continue For
                 Dim text As String = argument.Trim()
@@ -83,6 +100,12 @@ Namespace Startup
                 If text.StartsWith(DiagnosticsPrefix, StringComparison.OrdinalIgnoreCase) Then diagnostics = True
                 If String.Equals(text, NewWindowOption, StringComparison.OrdinalIgnoreCase) Then
                     newWindow = True
+                ElseIf text.StartsWith(UpdatedFromPrefix, StringComparison.OrdinalIgnoreCase) AndAlso
+                       Update.ReleaseInfo.ParseTag("v" & text.Substring(UpdatedFromPrefix.Length).Trim().Trim(""""c)) IsNot Nothing Then
+                    ' 版は X.Y.Z の形だけを受ける（画面に出すため。形の違うものは、知らないオプションとして記録だけする）
+                    updatedFrom = text.Substring(UpdatedFromPrefix.Length).Trim().Trim(""""c)
+                ElseIf String.Equals(text, UpdateFailedOption, StringComparison.OrdinalIgnoreCase) Then
+                    updateFailed = True
                 ElseIf text.StartsWith("--", StringComparison.Ordinal) OrElse target IsNot Nothing Then
                     ignored.Add(text)
                 Else
@@ -95,13 +118,13 @@ Namespace Startup
                 If target IsNot Nothing Then ignored.Insert(targetPosition, target)
                 Return New LaunchRequest(LaunchTargetKind.None, Nothing, newWindow, Nothing, ignored, isDiagnostics:=True)
             End If
-            If target Is Nothing Then Return New LaunchRequest(LaunchTargetKind.None, Nothing, newWindow, Nothing, ignored, isDiagnostics:=False)
+            If target Is Nothing Then Return New LaunchRequest(LaunchTargetKind.None, Nothing, newWindow, Nothing, ignored, False, updatedFrom, updateFailed)
             Dim unquoted As String = target.Trim(""""c).Trim()
             Dim full As String = Nothing
             Dim problem As String = Resolve(unquoted, currentFolder, full)
-            If problem IsNot Nothing Then Return New LaunchRequest(LaunchTargetKind.Rejected, unquoted, newWindow, problem, ignored, isDiagnostics:=False)
+            If problem IsNot Nothing Then Return New LaunchRequest(LaunchTargetKind.Rejected, unquoted, newWindow, problem, ignored, False, updatedFrom, updateFailed)
             Dim kind As LaunchTargetKind = If(IsMarkdown(full, markdownExtensions), LaunchTargetKind.Markdown, LaunchTargetKind.Location)
-            Return New LaunchRequest(kind, full, newWindow, Nothing, ignored, isDiagnostics:=False)
+            Return New LaunchRequest(kind, full, newWindow, Nothing, ignored, False, updatedFrom, updateFailed)
         End Function
 
         ''' <summary>path をフルパスにする（できなければ、理由を返す）。</summary>

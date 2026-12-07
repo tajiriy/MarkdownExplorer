@@ -35,6 +35,39 @@ Public Class LaunchArgumentsTests
         Assert.AreEqual("\\server\share\notes\x.md", unc.Path)
     End Sub
 
+    ''' <summary>
+    ''' 更新の結果のオプション（02 §9・§11.3。M4-62）: 1 語の形の --updated-from=X.Y.Z と --update-failed を受け、ほかの引数（開くパス）と一緒に使える。
+    ''' 値のない --updated-from= と 2 語の形は、知らないオプション・パスとして扱う。
+    ''' </summary>
+    <TestMethod>
+    Public Sub ParsesUpdateResultOptions()
+        Dim updated As LaunchRequest = Parse(Nothing, "--updated-from=0.9.0", "C:\docs\a.md")
+        Assert.AreEqual("0.9.0", updated.UpdatedFrom)
+        Assert.IsFalse(updated.UpdateFailed)
+        Assert.AreEqual(LaunchTargetKind.Markdown, updated.Kind)
+        Assert.AreEqual("C:\docs\a.md", updated.Path)
+        Assert.AreEqual(0, updated.IgnoredArguments.Count)
+        Dim failed As LaunchRequest = Parse(Nothing, "C:\docs", "--UPDATE-FAILED")
+        Assert.IsTrue(failed.UpdateFailed)
+        Assert.IsNull(failed.UpdatedFrom)
+        Assert.AreEqual(LaunchTargetKind.Location, failed.Kind)
+        Dim bare As LaunchRequest = Parse(Nothing, "--updated-from=0.9.0")
+        Assert.AreEqual(LaunchTargetKind.None, bare.Kind, "開くものがなければ、ふつうの起動")
+        Assert.AreEqual("0.9.0", bare.UpdatedFrom)
+        Dim empty As LaunchRequest = Parse(Nothing, "--updated-from=")
+        Assert.IsNull(empty.UpdatedFrom)
+        CollectionAssert.AreEqual({"--updated-from="}, empty.IgnoredArguments.ToArray())
+        Dim twoWords As LaunchRequest = Parse(Nothing, "--updated-from", "C:\docs\a.md")
+        Assert.IsNull(twoWords.UpdatedFrom)
+        Assert.AreEqual("C:\docs\a.md", twoWords.Path)
+        Assert.AreEqual("0.9.0", Parse(Nothing, "--updated-from=""0.9.0""").UpdatedFrom, "引用符は外す")
+        For Each bad As String In {"--updated-from=<b>x</b>", "--updated-from=0.9", "--updated-from=0.9.0.1"}
+            Dim request As LaunchRequest = Parse(Nothing, bad)
+            Assert.IsNull(request.UpdatedFrom, bad)
+            CollectionAssert.AreEqual({bad}, request.IgnoredArguments.ToArray(), "形の違う版は、知らないオプションとして記録だけ")
+        Next
+    End Sub
+
     ''' <summary>相対パスは、基準のフォルダ（1 つ目の起動）があれば解き、なければ（2 つ目の起動）開かない。今のドライブに依る形も同じ。</summary>
     <TestMethod>
     Public Sub ResolvesRelativePathsOnlyWithBase()
