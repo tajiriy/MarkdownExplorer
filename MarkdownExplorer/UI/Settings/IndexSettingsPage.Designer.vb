@@ -25,7 +25,7 @@ Partial Class IndexSettingsPage
         Me.components = New System.ComponentModel.Container()
         Me.RootsLabel = New System.Windows.Forms.Label()
         Me.AddPanel = New System.Windows.Forms.Panel()
-        Me.AddPathTextBox = New System.Windows.Forms.TextBox()
+        Me.AddPathTextBox = New MarkdownExplorer.CueTextBox()
         Me.BrowseButton = New System.Windows.Forms.Button()
         Me.AddRootButton = New System.Windows.Forms.Button()
         Me.RootList = New System.Windows.Forms.ListView()
@@ -164,6 +164,7 @@ Partial Class IndexSettingsPage
         Me.AddPathTextBox.AccessibleName = "追加するルートのパス"
         Me.AddPathTextBox.Anchor = CType(((System.Windows.Forms.AnchorStyles.Top Or System.Windows.Forms.AnchorStyles.Left) _
             Or System.Windows.Forms.AnchorStyles.Right), System.Windows.Forms.AnchorStyles)
+        Me.AddPathTextBox.CueBanner = "パスを入力して追加（例: D:\work、\\server\share）"
         Me.AddPathTextBox.Location = New System.Drawing.Point(0, 4)
         Me.AddPathTextBox.Name = "AddPathTextBox"
         Me.AddPathTextBox.Size = New System.Drawing.Size(386, 23)
@@ -182,6 +183,7 @@ Partial Class IndexSettingsPage
         'AddRootButton
         '
         Me.AddRootButton.Anchor = CType((System.Windows.Forms.AnchorStyles.Top Or System.Windows.Forms.AnchorStyles.Right), System.Windows.Forms.AnchorStyles)
+        Me.AddRootButton.Enabled = False
         Me.AddRootButton.Location = New System.Drawing.Point(490, 2)
         Me.AddRootButton.Name = "AddRootButton"
         Me.AddRootButton.Size = New System.Drawing.Size(92, 27)
@@ -830,7 +832,7 @@ Partial Class IndexSettingsPage
 
     Friend WithEvents RootsLabel As System.Windows.Forms.Label
     Friend WithEvents AddPanel As System.Windows.Forms.Panel
-    Friend WithEvents AddPathTextBox As System.Windows.Forms.TextBox
+    Friend WithEvents AddPathTextBox As MarkdownExplorer.CueTextBox
     Friend WithEvents BrowseButton As System.Windows.Forms.Button
     Friend WithEvents AddRootButton As System.Windows.Forms.Button
     Friend WithEvents RootList As System.Windows.Forms.ListView

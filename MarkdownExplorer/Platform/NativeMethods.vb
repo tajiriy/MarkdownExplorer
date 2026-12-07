@@ -117,6 +117,20 @@ Namespace Platform
             SendMessage(editControl, EM_SETSEL, IntPtr.Zero, New IntPtr(length))
         End Sub
 
+        Private Const EM_SETCUEBANNER As Integer = &H1501
+
+        <DllImport("user32.dll", EntryPoint:="SendMessageW", CharSet:=CharSet.Unicode)>
+        Private Shared Function SendMessage(hWnd As IntPtr, msg As Integer, wParam As IntPtr, lParam As String) As IntPtr
+        End Function
+
+        ''' <summary>
+        ''' 1 行の入力欄が空のときに薄い字で出す説明（EM_SETCUEBANNER。コモンコントロール 6 が要る）。showWhenFocused なら、フォーカスがあっても
+        ''' 打つまで出しておく。M4-77。
+        ''' </summary>
+        Friend Shared Sub SetCueBanner(editControl As IntPtr, text As String, showWhenFocused As Boolean)
+            SendMessage(editControl, EM_SETCUEBANNER, New IntPtr(If(showWhenFocused, 1, 0)), If(text, ""))
+        End Sub
+
         Private Const WM_QUERYUISTATE As Integer = &H129
         Private Const UISF_HIDEFOCUS As Integer = &H1
 
