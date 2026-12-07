@@ -98,6 +98,8 @@
     <Compile Include="App\MemoryDiagnostics.vb" />
     <Compile Include="App\ScanDiagnostics.vb" />
     <Compile Include="App\SyntheticTree.vb" />
+    <Compile Include="App\UpdatePreparer.vb" />
+    <Compile Include="Platform\UpdateClient.vb" />
     <Compile Include="App\HostForm.vb">
       <SubType>Form</SubType>
     </Compile>
