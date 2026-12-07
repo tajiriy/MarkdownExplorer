@@ -31,6 +31,7 @@ Namespace My
             AppServices.Initialize(DataPaths())
             AppServices.Log.Write(LogLevel.Info, String.Format("起動: バージョン {0}、{1}、引数「{2}」",
                                                               Info.Version, If(Environment.Is64BitProcess, "64bit", "32bit"), String.Join(" ", e.CommandLine)))
+            WatchGacAssemblies()
             StartJitProfile(e.CommandLine)
             ' 版・ビルドの違う exe が同じ保存データを使っていたら、起動しない（設定と索引を上書きし合わないように。04 §10、M2-00f）
             If Not AppServices.TryAcquireDataLock() Then
@@ -79,6 +80,51 @@ Namespace My
                 Global.System.Runtime.ProfileOptimization.StartProfile(If(launch.Kind = LaunchTargetKind.Markdown, "viewer.jitprofile", "explorer.jitprofile"))
             Catch ex As Exception When TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException OrElse TypeOf ex Is NotSupportedException
                 AppServices.Log.Write(LogLevel.Warning, "起動の JIT の記録を使えない（起動が少し遅くなるだけ）", ex)
+            End Try
+        End Sub
+
+        ''' <summary>同梱した DLL の名前（拡張子なし。大文字小文字を区別しない）。作った後は読むだけ（別のスレッドのアセンブリの読み込みからも読む）。</summary>
+        Private Shared _bundledAssemblies As HashSet(Of String)
+
+        ''' <summary>
+        ''' 同梱した DLL と同じ名前のアセンブリを GAC から読んだら記録する（07 §1 の 302）。.NET Framework は厳密な名前のアセンブリを GAC から先に探すので、
+        ''' 同じバージョン番号のものが GAC にあると、同梱の DLL の代わりにそちらを使う（Newtonsoft.Json は 13.x のどれもが 13.0.0.0）。中身の版が違うと
+        ''' MissingMethodException などで動かない所が出るので、そのときの手がかりにする。もう読んだものも、これから読むものも見る。
+        ''' </summary>
+        Private Shared Sub WatchGacAssemblies()
+            Dim bundled As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+            Try
+                For Each path As String In IO.Directory.EnumerateFiles(AppDomain.CurrentDomain.BaseDirectory, "*.dll")
+                    bundled.Add(IO.Path.GetFileNameWithoutExtension(path))
+                Next
+            Catch ex As Exception When TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException
+                AppServices.Log.Write(LogLevel.Warning, "同梱の DLL の一覧を読めなかった（GAC から読んだものを記録しない）", ex)
+                Return
+            End Try
+            _bundledAssemblies = bundled
+            AddHandler AppDomain.CurrentDomain.AssemblyLoad, AddressOf OnAssemblyLoad
+            For Each loaded As Reflection.Assembly In AppDomain.CurrentDomain.GetAssemblies()
+                NoteGacAssembly(loaded)
+            Next
+        End Sub
+
+        Private Shared Sub OnAssemblyLoad(sender As Object, e As AssemblyLoadEventArgs)
+            NoteGacAssembly(e.LoadedAssembly)
+        End Sub
+
+        ''' <summary>
+        ''' GAC から読んだ、同梱の DLL と同じ名前のアセンブリなら記録する。アセンブリの読み込み（AssemblyLoad。どのスレッドからも来る）の中で呼ばれるので、
+        ''' 例外は呼び出し元に返さず、記録して続ける（診断のためだけの記録で、読み込みを失敗させない）。
+        ''' </summary>
+        Private Shared Sub NoteGacAssembly(loaded As Reflection.Assembly)
+            Try
+                If Not loaded.GlobalAssemblyCache Then Return
+                Dim name As Reflection.AssemblyName = loaded.GetName()
+                If Not _bundledAssemblies.Contains(name.Name) Then Return
+                AppServices.Log.Write(LogLevel.Info, String.Format("同梱の {0}.dll ではなく、GAC のもの（{1}、ファイルの版 {2}）を使う: {3}",
+                                                                  name.Name, name.Version, FileVersionInfo.GetVersionInfo(loaded.Location).FileVersion, loaded.Location))
+            Catch ex As Exception
+                AppServices.Log.Write(LogLevel.Warning, "GAC から読んだアセンブリかを確かめられなかった: " & loaded.FullName, ex)
             End Try
         End Sub
 
