@@ -32,6 +32,27 @@
         End Function
 
         ''' <summary>
+        ''' ancestor の直下のうち、descendant へ向かう道にあるものの名前（<c>C:\a</c> と <c>C:\a\b\c</c> → <c>b</c>。名前の形は descendant のもの）。
+        ''' 上のフォルダ（祖先）へ移ったときに、来た道のフォルダを選ぶのに使う（標準エクスプローラと同じ。02 §5.1。M4-59）。descendant が ancestor の
+        ''' 配下でない（同じパス・別の場所・名前が前方一致するだけ・絶対パスでない）ときは Nothing。大文字小文字は区別しない。
+        ''' </summary>
+        Public Shared Function GetChildToward(ancestor As String, descendant As String) As String
+            Dim top As String = Normalize(ancestor)
+            Dim bottom As String = Normalize(descendant)
+            If top Is Nothing OrElse bottom Is Nothing OrElse bottom.Length <= top.Length Then Return Nothing
+            If Not bottom.StartsWith(top, StringComparison.OrdinalIgnoreCase) Then Return Nothing
+            ' 区切りの位置まで見る（C:\a と C:\ab は別の場所）。ドライブの直下（C:\）は区切りで終わっている
+            Dim start As Integer = top.Length
+            If Not top.EndsWith("\", StringComparison.Ordinal) Then
+                If bottom(start) <> "\"c Then Return Nothing
+                start += 1
+            End If
+            Dim separator As Integer = bottom.IndexOf("\"c, start)
+            Dim name As String = If(separator < 0, bottom.Substring(start), bottom.Substring(start, separator - start))
+            Return If(name.Length = 0, Nothing, name)
+        End Function
+
+        ''' <summary>
         ''' paths から、同じパスの重なりと、ほかの項目の配下にあるパスを除く（元の順と形を保つ。大文字小文字は区別しない）。フォルダとその中の項目を
         ''' 一緒に選んで操作するとき、フォルダへの操作だけにする（中の項目も積むと、フォルダを先に消した後で見つからずに失敗するため。M3-13）。
         ''' 絶対パスでないものは、比べずにそのまま残す。

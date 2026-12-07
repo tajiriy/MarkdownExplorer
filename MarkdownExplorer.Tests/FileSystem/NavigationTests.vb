@@ -112,6 +112,34 @@ Public Class FolderPathTests
         Assert.IsNull(FolderPath.GetName("\\server\share"))
     End Sub
 
+    ''' <summary>上のフォルダ（祖先）へ移ったときに選ぶ、来た道の祖先の直下の名前（02 §5.1。M4-59）。名前の形は来たフォルダのもの。</summary>
+    <TestMethod>
+    Public Sub ChildTowardIsNextSegmentOnTheWay()
+        Assert.AreEqual("b", FolderPath.GetChildToward("C:\a", "C:\a\b"))
+        Assert.AreEqual("b", FolderPath.GetChildToward("C:\a", "C:\a\b\c\d"))
+        Assert.AreEqual("a", FolderPath.GetChildToward("C:\", "C:\a\b"))
+        Assert.AreEqual("a", FolderPath.GetChildToward("C:", "C:\a"))
+        Assert.AreEqual("B", FolderPath.GetChildToward("c:\A\", "C:\a\B\c"), "大文字小文字は区別せず、来たフォルダの形で返す")
+        Assert.AreEqual("b", FolderPath.GetChildToward("C:/a", "\\?\C:\a\b\c"))
+        Assert.AreEqual("a", FolderPath.GetChildToward("\\server\share", "\\server\share\a\b"))
+        Assert.AreEqual("b", FolderPath.GetChildToward("\\server\share\a", "\\?\UNC\server\share\a\b"))
+    End Sub
+
+    ''' <summary>配下でなければ Nothing（同じパス、子孫が祖先より上、別の場所、名前が前方一致するだけ、絶対パスでない）。</summary>
+    <TestMethod>
+    Public Sub ChildTowardIsNothingWhenNotBelow()
+        Assert.IsNull(FolderPath.GetChildToward("C:\a", "C:\a"))
+        Assert.IsNull(FolderPath.GetChildToward("C:\a", "C:\A\"))
+        Assert.IsNull(FolderPath.GetChildToward("C:\a\b", "C:\a"))
+        Assert.IsNull(FolderPath.GetChildToward("C:\a", "D:\a\b"))
+        Assert.IsNull(FolderPath.GetChildToward("C:\a", "C:\ab\c"))
+        Assert.IsNull(FolderPath.GetChildToward("\\server\share", "\\server\share2\a"))
+        Assert.IsNull(FolderPath.GetChildToward("\\server\share", "\\other\share\a"))
+        Assert.IsNull(FolderPath.GetChildToward(Nothing, "C:\a"))
+        Assert.IsNull(FolderPath.GetChildToward("C:\a", Nothing))
+        Assert.IsNull(FolderPath.GetChildToward("a", "a\b"))
+    End Sub
+
     ''' <summary>選んだフォルダの配下と、重なったパスを除く（元の順と形を保つ。区切りの位置まで見るので、名前が前方一致するだけのものは残す）。</summary>
     <TestMethod>
     Public Sub RemoveNestedKeepsOnlyOutermost()

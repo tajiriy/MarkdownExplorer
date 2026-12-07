@@ -632,6 +632,10 @@ Public Class ExplorerForm
             End If
             Dim leavingName As String = FocusedEntryName()
             Dim samePath As Boolean = String.Equals(path, _contents.Path, StringComparison.OrdinalIgnoreCase)
+            ' 上のフォルダ（祖先）へ移るなら、来た道のフォルダの名前（パンくず・アドレスバー・サイドバーなどで移ったときに選ぶ。標準エクスプローラと同じ。
+            ' 02 §5.1。M4-59）。フォルダの一覧から移ったときだけ使う（タブの切り替えと、切り替えたタブの表示を出す前は、表示していたのが別のタブの
+            ' フォルダなので使わない。検索結果・候補から開いたのは、来た道を戻ったのではないので使わない）
+            Dim cameFrom As String = If(refresh OrElse tabSwitch OrElse Not _tabShown OrElse resultsAtStart, Nothing, FolderPath.GetChildToward(path, _contents.Path))
             ' 検索結果を出している間に終わった読み込みのうち、検索の前に始めたもの（起動時の最初のフォルダなど）と読み直しは、
             ' 一覧を検索結果のまま、表示中のフォルダだけを替える（利用者の入力の後に、裏の読み込みで検索結果を消さない。M1-85）
             Dim keepResults As Boolean = IsShowingResults AndAlso (refresh OrElse Not resultsAtStart OrElse resultsGenerationAtStart <> _resultsGeneration)
@@ -664,8 +668,9 @@ Public Class ExplorerForm
                 ' 名前を変えた・作った項目を選ぶ（M3-16・M3-17）
                 ApplyReloadSelection(path)
             Else
-                ' 同じフォルダを開き直したときは、フォーカスのあった項目を選び直す
-                SelectEntry(If(selectName, If(samePath AndAlso Not tabSwitch, leavingName, Nothing)))
+                ' 選ぶ項目を渡されなければ、同じフォルダを開き直したときはフォーカスのあった項目を、上のフォルダへ移ったときは来た道のフォルダを選んで、
+                ' 見える位置へ動かす（上へ・戻るは、呼び出し元が名前を渡す）
+                SelectEntry(If(selectName, If(samePath AndAlso Not tabSwitch, leavingName, cameFrom)))
             End If
             UpdateNavigationButtons()
             ' 表示したフォルダの直下を、索引にも反映する（閲覧時補正。02 §2.5、M1-59。サービスが裏で列挙し直して当てるので、待たない）
