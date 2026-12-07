@@ -64,7 +64,7 @@
             New ShortcutEntry("Ctrl+Tab／Ctrl+PageDown", "次のタブ"),
             New ShortcutEntry("Ctrl+Shift+Tab／Ctrl+PageUp", "前のタブ"),
             New ShortcutEntry("Ctrl+,", "設定"),
-            New ShortcutEntry("アプリケーションキー", "右クリックメニュー（アプリのメニュー）"),
+            New ShortcutEntry("アプリケーションキー", "右クリックメニュー（アプリのメニュー。何も選んでいなければ空いた所のメニュー）"),
             New ShortcutEntry("Shift+F10", "OS 標準の右クリックメニュー（選んでいる項目の）")}
 
         ''' <summary>ビューワウィンドウ（03 §5.2）。</summary>

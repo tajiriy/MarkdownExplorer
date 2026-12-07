@@ -53,6 +53,20 @@ Public Class FileNameRulesTests
         Assert.IsNull(FileNameRules.UniqueName("x", Function(name) True, maxTries:=5))
     End Sub
 
+    ''' <summary>新しいファイルの名前は、重なれば拡張子の前に「 (2)」…を付ける（拡張子を替えない。M4-71）。拡張子のない名前は末尾に付ける。</summary>
+    <TestMethod>
+    Public Sub ChoosesUniqueFileNameBeforeExtension()
+        Dim taken As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase) From {"新しいテキスト ドキュメント.txt", "新しいテキスト ドキュメント (2).TXT"}
+        Assert.AreEqual("新しいテキスト ドキュメント (3).txt", FileNameRules.UniqueFileName("新しいテキスト ドキュメント.txt", Function(name) taken.Contains(name)))
+        Assert.AreEqual("新しい Markdown ドキュメント.md", FileNameRules.UniqueFileName("新しい Markdown ドキュメント.md", Function(name) taken.Contains(name)))
+        Dim plain As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase) From {"memo", ".gitignore", "a.b.c"}
+        Assert.AreEqual("memo (2)", FileNameRules.UniqueFileName("memo", Function(name) plain.Contains(name)), "拡張子のない名前は末尾")
+        Assert.AreEqual(".gitignore (2)", FileNameRules.UniqueFileName(".gitignore", Function(name) plain.Contains(name)), "「.」で始まるだけの名前は拡張子とみなさない")
+        Assert.AreEqual("a.b (2).c", FileNameRules.UniqueFileName("a.b.c", Function(name) plain.Contains(name)), "最後の「.」からが拡張子")
+        Assert.IsNull(FileNameRules.UniqueFileName("x.txt", Function(name) True, maxTries:=5))
+        Assert.ThrowsExactly(Of ArgumentException)(Function() FileNameRules.UniqueFileName("", Function(name) False))
+    End Sub
+
     ''' <summary>拡張子が替わるか（大文字小文字だけなら替わらない。フォルダは見ない）。</summary>
     <TestMethod>
     Public Sub DetectsExtensionChanges()

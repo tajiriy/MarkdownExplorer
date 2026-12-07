@@ -28,6 +28,21 @@ Public Class ShellPathLimitTests
     End Sub
 
     ''' <summary>
+    ''' 新しいファイル（右クリックの「新規作成」。M4-71）は、ふだんのパスの上限（260 文字）以上なら作る前に断る。OS の長いパスの設定が有効なら、OS の
+    ''' 判断に任せる（断らない）。
+    ''' </summary>
+    <TestMethod>
+    Public Sub NewFileLimitIs260()
+        Assert.IsFalse(ShellPathLimit.IsTooLongForNewFile(PathOfLength(259), False))
+        Assert.IsTrue(ShellPathLimit.IsTooLongForNewFile(PathOfLength(260), False))
+        Assert.IsFalse(ShellPathLimit.IsTooLongForNewFile(PathOfLength(300), True), "長いパスの設定が有効なら断らない")
+        Assert.IsFalse(ShellPathLimit.IsTooLongForNewFile("\\?\" & PathOfLength(259), False), "\\?\ の 4 文字は数えない")
+        Assert.IsFalse(ShellPathLimit.IsTooLongForNewFile(Nothing, False))
+        StringAssert.StartsWith(ShellPathLimit.DescribeNewFile(PathOfLength(316)), "パスが長すぎます: 316 文字。")
+        StringAssert.Contains(ShellPathLimit.DescribeNewFile(PathOfLength(316)), "260 文字以上")
+    End Sub
+
+    ''' <summary>
     ''' 新しいフォルダは、パスが 248 文字以上なら作れない（CreateDirectory の決まり。アプリで、247 文字は作れ、248 文字は OS が断った）。OS の長いパスの設定が
     ''' 有効なら、OS の判断に任せる（断らない）。
     ''' </summary>

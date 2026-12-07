@@ -61,6 +61,21 @@ Namespace FileSystem
             Return Not longPathsEnabled AndAlso Not String.IsNullOrEmpty(path) AndAlso LongPath.ToNormal(path).Length >= MaxNewFolderPath
         End Function
 
+        ''' <summary>
+        ''' path（作ろうとしている新しいファイルのパス）に、OS がファイルを作れないか（<see cref="MaxPath"/> 文字以上。右クリックの「新規作成」。M4-71）。
+        ''' longPathsEnabled は OS の長いパスの設定が有効か（有効なら OS の判断に任せて False）。Nothing・空なら False。
+        ''' </summary>
+        Public Shared Function IsTooLongForNewFile(path As String, longPathsEnabled As Boolean) As Boolean
+            Return Not longPathsEnabled AndAlso Not String.IsNullOrEmpty(path) AndAlso LongPath.ToNormal(path).Length >= MaxPath
+        End Function
+
+        ''' <summary>新しいファイルを作れないときに知らせる文（「パスが長すぎます: …」。括弧の中に入れる）。</summary>
+        Public Shared Function DescribeNewFile(path As String) As String
+            If path Is Nothing Then Throw New ArgumentNullException(NameOf(path))
+            Return String.Format(CultureInfo.CurrentCulture, "パスが長すぎます: {0:N0} 文字。OS は {1} 文字以上のパスにファイルを作れません",
+                                 LongPath.ToNormal(path).Length, MaxPath)
+        End Function
+
         ''' <summary>新しいフォルダを作れないときに知らせる文（「パスが長すぎます: …」。括弧の中に入れる）。</summary>
         Public Shared Function DescribeNewFolder(path As String) As String
             If path Is Nothing Then Throw New ArgumentNullException(NameOf(path))

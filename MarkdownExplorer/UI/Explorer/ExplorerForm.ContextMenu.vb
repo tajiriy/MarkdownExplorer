@@ -49,17 +49,30 @@ Partial Public Class ExplorerForm
         Dim shellMenu As Boolean = (ModifierKeys And Keys.Shift) = Keys.Shift
         Dim value As Long = m.LParam.ToInt64()
         Dim position As Point
+        ' 空いた所（項目のない所の右クリック・何も選んでいないときのキー）なら、空いた所のメニュー（Shift でも同じ。02 §5.5。M4-71）
+        Dim blank As Boolean = False
         If value = -1 OrElse value = &HFFFFFFFFL Then
             ' キーボードから（Shift+F10・アプリケーションキー。03 §5.1。M3-29）。フォーカスのある項目（選んでいる項目の中の）の位置に出す
             position = KeyboardMenuPosition()
+            blank = ItemList.SelectedIndices.Count = 0
         Else
             ' 座標は符号付きの 16 ビット（左・上のモニターでは負になる）
             position = New Point(SignedWord(value And &HFFFFL), SignedWord((value >> 16) And &HFFFFL))
-            ' 右クリックした所が、選んでいる項目の上でなければ出さない（空いた所では、前に選んだ項目のメニューを出さない。一覧は右クリックした項目を選ぶ）
             Dim hit As ListViewHitTestInfo = ItemList.HitTest(ItemList.PointToClient(position))
-            If hit.Item Is Nothing OrElse Not ItemList.SelectedIndices.Contains(hit.Item.Index) Then Return True
+            If hit.Item Is Nothing Then
+                ' 空いた所: 検索結果・候補の表示では何も出さない。フォルダの表示では、選択を外してから出す（前に選んだ項目のメニューを、関係のない所に
+                ' 出さない。標準エクスプローラと同じ）
+                If IsShowingResults Then Return True
+                ItemList.SelectedIndices.Clear()
+                blank = True
+            ElseIf Not ItemList.SelectedIndices.Contains(hit.Item.Index) Then
+                ' 選んでいない項目の上（Ctrl+右クリックなど）では出さない（一覧は、ふだんは右クリックした項目を選ぶ）
+                Return True
+            End If
         End If
-        If shellMenu Then
+        If blank Then
+            ShowBackgroundMenu(position)
+        ElseIf shellMenu Then
             ShowItemContextMenu(position, extendedVerbs:=True, fromAppMenu:=False)
         Else
             ShowAppMenu(position, started)
@@ -330,6 +343,75 @@ Partial Public Class ExplorerForm
         End Try
         If showShellMenu AndAlso Not IsDisposed Then ShowItemContextMenu(position, extendedVerbs:=False, fromAppMenu:=True)
     End Sub
+
+    ''' <summary>
+    ''' 一覧の空いた所の右クリック（何も選んでいないときのアプリケーションキーも）で、アプリのメニューを出す（02 §5.5。07 §1 の 314。M4-71）: 新規作成 ▸
+    ''' （フォルダー・テキスト ドキュメント・Markdown）、貼り付け、最新の情報に更新、ターミナルで開く・ピン留め・パスのコピー・プロパティ（どれも表示中の
+    ''' フォルダ。キーと同じ処理で、何も選んでいないときは表示中のフォルダに効く）。検索結果・候補の表示（どこに作るかが見えない）と、ふだんのフォルダで
+    ''' ない表示では出さない。OS 標準の背景のメニューは出さない（07 §4 の 8）。選ばれたら、表示中のフォルダが替わっていない・項目を選んでいないことを
+    ''' 確かめてから呼ぶ。
+    ''' </summary>
+    Private Sub ShowBackgroundMenu(position As Point)
+        If IsDisposed OrElse IsRenaming() OrElse _showingContextMenu OrElse IsShowingResults Then Return
+        Dim folder As String = CurrentFolder
+        If FolderPath.Normalize(folder) Is Nothing Then Return
+        Dim pinned As Boolean? = AllPinned(New List(Of String) From {folder})
+        Dim pinText As String = If(Not pinned.HasValue, "クイックアクセスにピン留め／外す", If(pinned.Value, "クイックアクセスからピン留めを外す", "クイックアクセスにピン留めする"))
+        Dim actions As New Dictionary(Of Integer, MethodInvoker) From {
+            {1, Sub() CreateNewItem(NewItemKind.Folder)},
+            {2, Sub() CreateNewItem(NewItemKind.TextDocument)},
+            {3, Sub() CreateNewItem(NewItemKind.MarkdownDocument)},
+            {4, AddressOf PasteFiles},
+            {5, AddressOf Reload},
+            {6, AddressOf OpenTerminal},
+            {7, AddressOf TogglePinForSelection},
+            {8, AddressOf CopySelectionPaths},
+            {9, AddressOf ShowProperties}}
+        Dim command As Integer
+        _showingContextMenu = True
+        Try
+            Using menu As New PopupMenu()
+                Dim create As PopupMenu = menu.AddSubmenu("新規作成")
+                create.Add(1, "フォルダー" & vbTab & "Ctrl+Shift+N")
+                create.Add(2, "テキスト ドキュメント")
+                create.Add(3, "Markdown")
+                menu.AddSeparator()
+                menu.Add(4, "貼り付け" & vbTab & "Ctrl+V", ClipboardHasFiles())
+                menu.Add(5, "最新の情報に更新" & vbTab & "F5")
+                menu.AddSeparator()
+                menu.Add(6, "ターミナルで開く" & vbTab & "Ctrl+Shift+T")
+                menu.Add(7, pinText & vbTab & "Ctrl+Shift+P")
+                menu.Add(8, "パスのコピー" & vbTab & "Ctrl+Shift+C")
+                menu.AddSeparator()
+                menu.Add(9, "プロパティ" & vbTab & "Alt+Enter")
+                command = menu.Track(Handle, position.X, position.Y)
+            End Using
+            If command <= 0 OrElse IsDisposed OrElse Not actions.ContainsKey(command) Then Return
+            ' キーと同じ処理は、何も選んでいないときに表示中のフォルダに効く。替わっていたら実行しない
+            If IsShowingResults OrElse Not String.Equals(CurrentFolder, folder, StringComparison.OrdinalIgnoreCase) OrElse ItemList.SelectedIndices.Count > 0 Then
+                MessageLabel.Text = "表示中のフォルダか選んでいる項目が替わったので、実行しませんでした"
+                Return
+            End If
+            actions(command).Invoke()
+        Catch ex As Exception
+            AppServices.Log.Write(LogLevel.Warning, "空いた所の右クリックメニューを出せなかった・実行できなかった", ex)
+            If Not IsDisposed Then MessageLabel.Text = "右クリックメニューの項目を実行できませんでした（" & ex.Message & "）"
+        Finally
+            _showingContextMenu = False
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' クリップボードにファイルがあるか（空いた所のメニューの「貼り付け」を薄く出すか。M4-71）。ほかのアプリがクリップボードを開いたままで確かめられない
+    ''' ときは True（貼り付けの処理で改めて確かめ、知らせる）。
+    ''' </summary>
+    Private Shared Function ClipboardHasFiles() As Boolean
+        Try
+            Return Clipboard.ContainsFileDropList()
+        Catch ex As Runtime.InteropServices.ExternalException
+            Return True
+        End Try
+    End Function
 
     ''' <summary>アプリのメニューの「その他のオプションを確認」の番号（項目の番号と重ならない所）。</summary>
     Private Const MoreOptionsCommand As Integer = 10000

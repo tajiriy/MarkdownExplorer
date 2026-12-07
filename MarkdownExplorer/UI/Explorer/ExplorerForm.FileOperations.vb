@@ -247,45 +247,76 @@ Partial Public Class ExplorerForm
     ''' <summary>新しいフォルダの名前（Windows の日本語の標準エクスプローラと同じ。同じ名前があれば「 (2)」…を付ける）。</summary>
     Private Const NewFolderName As String = "新しいフォルダー"
 
+    ''' <summary>新しいテキスト ドキュメントの名前（標準エクスプローラと同じ。同じ名前があれば、拡張子の前に「 (2)」…を付ける。M4-71）。</summary>
+    Private Const NewTextName As String = "新しいテキスト ドキュメント.txt"
+
+    ''' <summary>新しい Markdown の名前（テキストに合わせた。07 §1 の 314。M4-71）。</summary>
+    Private Const NewMarkdownName As String = "新しい Markdown ドキュメント.md"
+
+    ''' <summary>新しく作る項目の種類（右クリックの「新規作成」。02 §5.5。M4-71）。</summary>
+    Private Enum NewItemKind
+        Folder
+        TextDocument
+        MarkdownDocument
+    End Enum
+
+    ''' <summary>表示中のフォルダに新しいフォルダを作り、選んで名前の編集を始める（Ctrl+Shift+N。02 §5.4。M3-17）。</summary>
+    Private Sub CreateNewFolder()
+        CreateNewItem(NewItemKind.Folder)
+    End Sub
+
     ''' <summary>
-    ''' 表示中のフォルダに新しいフォルダを作り、選んで名前の編集を始める（Ctrl+Shift+N。02 §5.4、標準エクスプローラと同じ。M3-17）。検索結果・候補の表示では
-    ''' 作らない（どこに作るかが見えないため）。名前は、同じ名前の項目（隠しも）を UI スレッドの外で確かめて決める。
+    ''' 表示中のフォルダに、新しいフォルダ・空のファイル（テキスト・Markdown）を作り、選んで名前の編集を始める（Ctrl+Shift+N と、空いた所の右クリックの
+    ''' 「新規作成」。02 §5.4・§5.5、標準エクスプローラと同じ。M3-17・M4-71）。検索結果・候補の表示では作らない（どこに作るかが見えないため）。名前は、
+    ''' 同じ名前の項目（隠しも）を UI スレッドの外で確かめて決める（ファイルは拡張子の前に「 (2)」…を付ける）。確かめている間にほかのフォルダへ移った・
+    ''' ほかのファイル操作を始めたなら作らない。
     ''' </summary>
-    Private Async Sub CreateNewFolder()
+    Private Async Sub CreateNewItem(kind As NewItemKind)
+        Dim isFolder As Boolean = kind = NewItemKind.Folder
+        Dim label As String = If(isFolder, "新しいフォルダ", "新しいファイル")
         If _fileOperationRunning OrElse IsDisposed Then Return
         If IsShowingResults Then
-            MessageLabel.Text = "検索結果では、新しいフォルダを作れません"
+            MessageLabel.Text = "検索結果では、" & label & "を作れません"
             Return
         End If
         Dim folder As String = CurrentFolder
         If FolderPath.Normalize(folder) Is Nothing Then
-            MessageLabel.Text = "ここには新しいフォルダを作れません"
+            MessageLabel.Text = "ここには" & label & "を作れません"
             Return
         End If
+        Dim baseName As String = If(isFolder, NewFolderName, If(kind = NewItemKind.TextDocument, NewTextName, NewMarkdownName))
         ' 名前と、OS の長いパスの設定（作れないと決めつけてよいか）を、UI スレッドの外で確かめる
         Dim longPathsEnabled As Boolean = False
         Dim name As String = Await Task.Run(
             Function()
                 longPathsEnabled = LongPathSetting.IsEnabled()
-                Return FileNameRules.UniqueName(NewFolderName, Function(candidate) ItemExists(IO.Path.Combine(folder, candidate)))
+                Dim exists As Func(Of String, Boolean) = Function(candidate) ItemExists(IO.Path.Combine(folder, candidate))
+                Return If(isFolder, FileNameRules.UniqueName(baseName, exists), FileNameRules.UniqueFileName(baseName, exists))
             End Function)
         ' 確かめている間に、ほかのフォルダへ移った・ほかのファイル操作を始めたなら作らない
         If IsDisposed OrElse _fileOperationRunning OrElse IsShowingResults OrElse Not String.Equals(CurrentFolder, folder, StringComparison.OrdinalIgnoreCase) Then Return
         If name Is Nothing Then
-            MessageLabel.Text = "新しいフォルダの名前を決められませんでした"
+            MessageLabel.Text = label & "の名前を決められませんでした"
             Return
         End If
         ' OS が作れない長さなら、OS の画面（キャンセルだけ）を出さずに知らせて中止する（01 §7.3。OS の長いパスの設定が有効なら、OS に任せる。M3-29a）
         Dim newPath As String = IO.Path.Combine(folder, name)
-        If ShellPathLimit.IsTooLongForNewFolder(newPath, longPathsEnabled) Then
-            AppServices.Log.Write(LogLevel.Info, "パスが長すぎるので、新しいフォルダを作らなかった: " & newPath)
-            MessageLabel.Text = "新しいフォルダを作れません（" & ShellPathLimit.DescribeNewFolder(newPath) & "）"
+        Dim tooLong As Boolean = If(isFolder, ShellPathLimit.IsTooLongForNewFolder(newPath, longPathsEnabled), ShellPathLimit.IsTooLongForNewFile(newPath, longPathsEnabled))
+        If tooLong Then
+            AppServices.Log.Write(LogLevel.Info, "パスが長すぎるので、" & label & "を作らなかった: " & newPath)
+            MessageLabel.Text = label & "を作れません（" & If(isFolder, ShellPathLimit.DescribeNewFolder(newPath), ShellPathLimit.DescribeNewFile(newPath)) & "）"
             Return
         End If
         Dim result As FileOperationResult = Await RunFileOperationAsync(
-            "新しいフォルダ", New List(Of String) From {newPath}, ShellFileOperation.FOF_ALLOWUNDO,
-            Sub(operation) operation.QueueNewFolder(folder, name),
-            "フォルダ「" & name & "」を作りました", "新しいフォルダを作るのを取り消しました", "新しいフォルダを作れませんでした")
+            label, New List(Of String) From {newPath}, ShellFileOperation.FOF_ALLOWUNDO,
+            Sub(operation)
+                If isFolder Then
+                    operation.QueueNewFolder(folder, name)
+                Else
+                    operation.QueueNewFile(folder, name)
+                End If
+            End Sub,
+            If(isFolder, "フォルダ「", "ファイル「") & name & "」を作りました", label & "を作るのを取り消しました", label & "を作れませんでした")
         If result Is Nothing OrElse result.Outcome <> FileOperationOutcome.Completed Then Return
         ReflectInIndex({folder})
         If IsDisposed OrElse IsShowingResults OrElse Not String.Equals(CurrentFolder, folder, StringComparison.OrdinalIgnoreCase) Then Return
