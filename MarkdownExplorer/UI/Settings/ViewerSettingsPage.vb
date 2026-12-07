@@ -151,7 +151,10 @@ Public Class ViewerSettingsPage
         RaiseEvent DirtyChanged(Me, EventArgs.Empty)
     End Sub
 
-    ''' <summary>開いているプレビュー・ビューワに、変わった設定を効かせる。独自 CSS を替えたら、読めるかを確かめて、読めなければ知らせる。</summary>
+    ''' <summary>
+    ''' 開いているプレビュー・ビューワに、変わった設定を効かせる。独自スタイルを替えたら、読み直させ（替わったら <see cref="UserStyleService"/> が開いている
+    ''' ウィンドウへ配る。M4-74）、読めなければ知らせる。
+    ''' </summary>
     Friend Sub AfterApplied() Implements ISettingsPage.AfterApplied
         Dim theme As Boolean = _themeChanged
         Dim css As Boolean = _cssChanged
@@ -166,23 +169,27 @@ Public Class ViewerSettingsPage
         For Each window As Form In Application.OpenForms.Cast(Of Form)().ToList()
             Try
                 Dim explorer As ExplorerForm = TryCast(window, ExplorerForm)
-                If explorer IsNot Nothing Then explorer.ViewerSettingsChanged(theme, css, lineBreaks)
+                If explorer IsNot Nothing Then explorer.ViewerSettingsChanged(theme, lineBreaks)
                 Dim viewerWindow As ViewerForm = TryCast(window, ViewerForm)
-                If viewerWindow IsNot Nothing Then viewerWindow.ViewerSettingsChanged(theme, css OrElse font, lineBreaks, images)
+                If viewerWindow IsNot Nothing Then viewerWindow.ViewerSettingsChanged(theme, font, lineBreaks, images)
             Catch ex As Exception
                 ' 想定外（記録して、ほかのウィンドウには効かせる。設定は保存済みで、ウィンドウを開き直せば効く）
                 AppServices.Log.Write(LogLevel.Error, "ビューワの設定を、開いているウィンドウへ渡せなかった", ex)
             End Try
         Next
-        If css AndAlso UserStyles.SelectedPath() IsNot Nothing Then CheckCustomCss()
+        If css Then CheckUserStyle()
     End Sub
 
-    ''' <summary>独自 CSS を読めるかを確かめ、読めなければ知らせる（UI スレッドの外で読む。設定ウィンドウを閉じた後でも知らせる）。</summary>
-    Private Async Sub CheckCustomCss()
+    ''' <summary>
+    ''' 独自スタイルを読み直させ（替わったら、開いているウィンドウへ配られる）、選んでいるものを読めなければ知らせる（UI スレッドの外で読む。設定ウィンドウを
+    ''' 閉じた後でも知らせる）。
+    ''' </summary>
+    Private Async Sub CheckUserStyle()
         Try
-            Dim style As UserStyleRead = Await UserStyles.LoadAsync("設定")
-            If style Is Nothing OrElse style.Problem Is Nothing Then Return
-            Dim message As String = "独自 CSS を読めませんでした（" & style.Problem & "）。" & vbCrLf & UserStyles.SelectedPath()
+            Dim snapshot As UserStyleService.Snapshot = Await AppServices.UserStyles.RefreshAsync()
+            Dim notice As String = snapshot.Notice
+            If notice Is Nothing Then Return
+            Dim message As String = notice & "。" & vbCrLf & UserStyleCatalog.PathFor(snapshot.Folder, snapshot.Name)
             If IsDisposed Then
                 MessageBox.Show(message, "設定 - MarkdownExplorer", MessageBoxButtons.OK, MessageBoxIcon.Warning)
             Else
@@ -190,7 +197,7 @@ Public Class ViewerSettingsPage
             End If
         Catch ex As Exception
             ' 想定外（記録する。Async Sub の外へ出さない）
-            AppServices.Log.Write(LogLevel.Error, "独自 CSS を確かめられなかった", ex)
+            AppServices.Log.Write(LogLevel.Error, "独自スタイルを確かめられなかった", ex)
         End Try
     End Sub
 

@@ -90,6 +90,11 @@ Friend NotInheritable Class AppServices
 
     Private Shared ReadOnly PreviewReadsHolder As New Lazy(Of ReadGate)(Function() New ReadGate(LocationProbe.OpenTimeout))
 
+    ''' <summary>
+    ''' 独自スタイル（02 §7.8・04 §7。M4-74）の一覧と、選んでいる独自スタイルの中身。アプリで 1 つを共有する（ウィンドウごとには読まない）。UI スレッドで使う。
+    ''' </summary>
+    Friend Shared ReadOnly Property UserStyles As New UserStyleService()
+
     Private Shared _converterWarmedUp As Integer
 
     ''' <summary>

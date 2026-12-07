@@ -261,45 +261,59 @@ Public Class ViewerForm
     End Sub
 
     ''' <summary>
-    ''' 本文のフォント・文字サイズ（設定。M2-46a）と、独自 CSS（設定のファイル。M2-46）を、本文のページに差し込む。フォント・文字サイズはすぐに当て、独自 CSS は
-    ''' 読めたら後ろに足す（独自 CSS で上書きできる）。独自 CSS を読めなければ、ステータスバーに出す。
+    ''' 本文のフォント・文字サイズ（設定。M2-46a）と、独自スタイル（02 §7.8。アプリで 1 つの <see cref="UserStyleService"/> が読んだもの）を、本文のページに
+    ''' 差し込む（独自スタイルを後ろに足し、フォントより強くする）。独自スタイルを読み終えていなければ、フォントだけを先に当てる。読めなければステータスバーに
+    ''' 出し、読めたら独自スタイルの知らせを消す（M4-74）。
     ''' </summary>
     Private Async Sub ApplyUserStyle()
         _styleVersion += 1
         Dim version As Integer = _styleVersion
         Try
             Dim fontCss As String = ViewerFont.ToCss(AppServices.Settings.Viewer.FontFamily, AppServices.Settings.Viewer.FontSize)
-            ' フォントだけをすぐ当てる（空なら外す。設定で外したときに、前のフォント・独自 CSS を残さない。M3-39）
-            _page.SetStyle(fontCss)
-            _styleCss = fontCss
-            Dim style As UserStyleRead = Await UserStyles.LoadAsync("ビューワ")
-            ' 読む間に、また設定を変えた（新しい読み込みが出す）
-            If style Is Nothing OrElse IsDisposed OrElse _page Is Nothing OrElse version <> _styleVersion Then Return
-            If style.Css IsNot Nothing Then
-                _styleCss = If(fontCss.Length > 0, fontCss & vbLf, "") & style.Css
-                _page.SetStyle(_styleCss)
+            Dim loading As Task(Of UserStyleService.Snapshot) = AppServices.UserStyles.GetAsync()
+            If Not loading.IsCompleted Then
+                ' フォントだけをすぐ当てる（空なら外す。設定で外したときに、前のフォント・独自スタイルを残さない。M3-39）
+                _page.SetStyle(fontCss)
+                _styleCss = fontCss
             End If
-            If style.Problem IsNot Nothing Then MessageLabel.Text = "独自 CSS を読めませんでした（" & style.Problem & "）"
+            Dim snapshot As UserStyleService.Snapshot = Await loading
+            ' 読む間に、また設定を変えた（新しい当て直しが出す）
+            If IsDisposed OrElse _page Is Nothing OrElse version <> _styleVersion Then Return
+            _styleCss = If(snapshot.Css Is Nothing, fontCss, If(fontCss.Length > 0, fontCss & vbLf, "") & snapshot.Css)
+            _page.SetStyle(_styleCss)
+            Dim notice As String = snapshot.Notice
+            If notice IsNot Nothing Then
+                MessageLabel.Text = notice
+            ElseIf MessageLabel.Text.StartsWith(UserStyleService.NoticePrefix, StringComparison.Ordinal) Then
+                MessageLabel.Text = ""
+            End If
         Catch ex As Exception
-            ' 想定外（記録して、独自 CSS なしで続ける。Async Sub の外へ出さない）
-            AppServices.Log.Write(LogLevel.Error, "ビューワ: 独自 CSS を差し込めなかった", ex)
+            ' 想定外（記録して、独自スタイルなしで続ける。Async Sub の外へ出さない）
+            AppServices.Log.Write(LogLevel.Error, "ビューワ: 独自スタイルを差し込めなかった", ex)
         End Try
+    End Sub
+
+    ''' <summary>独自スタイルの中身が替わった（<see cref="UserStyleService"/> が配る。M4-74）。本文を用意していれば当て直す。</summary>
+    Friend Sub UserStyleChanged()
+        If IsDisposed OrElse Not _viewerReady OrElse _page Is Nothing Then Return
+        ApplyUserStyle()
     End Sub
 
     ''' <summary>独自 CSS・フォントを当て直した回数（設定を続けて変えたときに、古い読み込みの結果を出さない。M3-39）。</summary>
     Private _styleVersion As Integer
 
     ''' <summary>
-    ''' ビューワの設定（02 §10 の「ビューワ」。M3-39）を適用した: 配色は WebView2 のプロファイルに渡し（07 §1 #119）、スタイルはページへ送り（M4-14）、独自 CSS・フォント・文字サイズは当て直し
-    ''' （07 §1 #150・#151）、外部の画像を変えたら入れ物（テンプレート。CSP は読み込んだ後に変えられない。07 §1 #127）を替え、改行の扱い・外部の画像が
-    ''' 変わったら今の文書を読み直す（見えている位置は保つ）。本文を用意する前なら、用意するときに設定を読む。
+    ''' ビューワの設定（02 §10 の「ビューワ」。M3-39）を適用した: 配色は WebView2 のプロファイルに渡し（07 §1 #119）、スタイルはページへ送り（M4-14）、フォント・文字サイズは当て直し
+    ''' （07 §1 #151）、外部の画像を変えたら入れ物（テンプレート。CSP は読み込んだ後に変えられない。07 §1 #127）を替え、改行の扱い・外部の画像が
+    ''' 変わったら今の文書を読み直す（見えている位置は保つ）。独自スタイルは、読み直して替わったら <see cref="UserStyleService"/> が配る（M4-74）。
+    ''' 本文を用意する前なら、用意するときに設定を読む。
     ''' </summary>
-    Friend Sub ViewerSettingsChanged(themeChanged As Boolean, styleChanged As Boolean, lineBreaksChanged As Boolean, externalImagesChanged As Boolean)
+    Friend Sub ViewerSettingsChanged(themeChanged As Boolean, fontChanged As Boolean, lineBreaksChanged As Boolean, externalImagesChanged As Boolean)
         If IsDisposed OrElse Not _viewerReady OrElse _page Is Nothing Then Return
         If themeChanged AndAlso ViewerView.CoreWebView2 IsNot Nothing Then WebViewGuard.ApplyTheme(ViewerView.CoreWebView2, AppServices.Settings.Viewer.Theme)
         ' 本文のスタイル（M4-14。前と同じなら送らない）
         _page.SetLook(AppServices.Settings.Viewer.Style)
-        If styleChanged Then ApplyUserStyle()
+        If fontChanged Then ApplyUserStyle()
         Dim externalImages As Boolean = AppServices.Settings.Viewer.LoadExternalImages
         Dim templateChanged As Boolean = externalImagesChanged AndAlso externalImages <> _externalImages
         If templateChanged Then

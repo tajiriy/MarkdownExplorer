@@ -105,6 +105,7 @@
       <Link>App\CommandLineText.vb</Link>
     </Compile>
     <Compile Include="App\UpdatePreparer.vb" />
+    <Compile Include="App\UserStyleService.vb" />
     <Compile Include="Platform\UpdateClient.vb" />
     <Compile Include="App\HostForm.vb">
       <SubType>Form</SubType>
@@ -245,7 +246,6 @@
       <DependentUpon>PdfPagesView.vb</DependentUpon>
       <SubType>UserControl</SubType>
     </Compile>
-    <Compile Include="UI\Controls\UserStyles.vb" />
     <Compile Include="UI\Controls\WebViewGuard.vb" />
     <Compile Include="UI\Settings\ISettingsPage.vb" />
     <Compile Include="Platform\FolderPicker.vb" />
