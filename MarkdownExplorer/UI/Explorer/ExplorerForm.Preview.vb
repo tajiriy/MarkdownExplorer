@@ -179,7 +179,7 @@ Partial Class ExplorerForm
             _previewPage.TemplateUri = PageTemplates.UriFor(_previewExternalImages, compact:=True)
             PreviewView.CoreWebView2.Navigate(_previewPage.TemplateUri)
             _previewPage.SetLook(AppServices.Settings.Viewer.Style)
-            ApplyPreviewUserStyle()
+            ApplyPreviewUserStyle(opening:=True)
             _previewReady = True
             AppServices.Log.Write(LogLevel.Info, "プレビューの WebView2 を用意した（ランタイム " & view.Environment.BrowserVersionString & "）")
             ' 最初の表示を待たせないように、変換を空打ちしておく（作業のスレッドで。アプリで 1 回だけ。ページ側の空打ちは app.js。M2-19a）
@@ -199,13 +199,13 @@ Partial Class ExplorerForm
 
     ''' <summary>
     ''' 独自スタイル（02 §7.8。アプリで 1 つの <see cref="UserStyleService"/> が読んだもの。ビューワと同じ）を、プレビューのページに差し込む（M2-46・M4-74。
-    ''' 読めなければ外す。知らせはサービスの記録だけ）。
+    ''' 読めなければ外す。知らせはサービスの記録だけ）。opening（プレビューを用意したとき）なら、スタイルのフォルダを見張れていないときは読み直す（M4-74a）。
     ''' </summary>
-    Private Async Sub ApplyPreviewUserStyle()
+    Private Async Sub ApplyPreviewUserStyle(Optional opening As Boolean = False)
         _previewStyleVersion += 1
         Dim version As Integer = _previewStyleVersion
         Try
-            Dim snapshot As UserStyleService.Snapshot = Await AppServices.UserStyles.GetAsync()
+            Dim snapshot As UserStyleService.Snapshot = Await AppServices.UserStyles.GetAsync(refreshIfUnwatched:=opening)
             ' 読む間に、また設定を変えた（新しい当て直しが出す）
             If IsDisposed OrElse _previewPage Is Nothing OrElse version <> _previewStyleVersion Then Return
             ' なし・読めないときは外す（設定で外したとき・ほかのスタイルに替えて読めなかったときに、前の CSS を残さない。M3-39）

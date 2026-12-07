@@ -907,6 +907,12 @@ Friend NotInheritable Class AppServices
     ''' <summary>名前索引のサービスを止めてから、ログを書き終えて閉じる（スナップショットは、その前にホストが保存している）。</summary>
     Friend Shared Sub Shutdown()
         Threading.Volatile.Write(_shuttingDown, 1)
+        ' 独自スタイルの見張りを止める（閉じる途中に届いた知らせで読み直さない。M4-74a）
+        Try
+            UserStyles.Shutdown()
+        Catch ex As Exception
+            Log.Write(LogLevel.Error, "独自スタイルの見張りを止める途中で想定外のエラー", ex)
+        End Try
         ' 本文索引は、名前索引より先に止める（名前索引の変更の知らせを受けるのをやめる）
         Dim fullText As FullTextService = Threading.Interlocked.Exchange(_fullText, Nothing)
         If fullText IsNot Nothing Then

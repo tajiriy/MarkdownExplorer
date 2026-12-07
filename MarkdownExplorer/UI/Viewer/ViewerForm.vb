@@ -246,7 +246,7 @@ Public Class ViewerForm
             _page.TemplateUri = PageTemplates.UriFor(_externalImages)
             ViewerView.CoreWebView2.Navigate(_page.TemplateUri)
             _page.SetLook(AppServices.Settings.Viewer.Style)
-            ApplyUserStyle()
+            ApplyUserStyle(opening:=True)
             _viewerReady = True
             AppServices.Log.Write(LogLevel.Info, "ビューワの WebView2 を用意した")
             ' 最初の文書を先に変換しているなら、それが空打ちの代わりになる（並べて走らせると、最初の表示が遅れる。M2-57）
@@ -263,14 +263,14 @@ Public Class ViewerForm
     ''' <summary>
     ''' 本文のフォント・文字サイズ（設定。M2-46a）と、独自スタイル（02 §7.8。アプリで 1 つの <see cref="UserStyleService"/> が読んだもの）を、本文のページに
     ''' 差し込む（独自スタイルを後ろに足し、フォントより強くする）。独自スタイルを読み終えていなければ、フォントだけを先に当てる。読めなければステータスバーに
-    ''' 出し、読めたら独自スタイルの知らせを消す（M4-74）。
+    ''' 出し、読めたら独自スタイルの知らせを消す（M4-74）。opening（本文を用意したとき）なら、スタイルのフォルダを見張れていないときは読み直す（M4-74a）。
     ''' </summary>
-    Private Async Sub ApplyUserStyle()
+    Private Async Sub ApplyUserStyle(Optional opening As Boolean = False)
         _styleVersion += 1
         Dim version As Integer = _styleVersion
         Try
             Dim fontCss As String = ViewerFont.ToCss(AppServices.Settings.Viewer.FontFamily, AppServices.Settings.Viewer.FontSize)
-            Dim loading As Task(Of UserStyleService.Snapshot) = AppServices.UserStyles.GetAsync()
+            Dim loading As Task(Of UserStyleService.Snapshot) = AppServices.UserStyles.GetAsync(refreshIfUnwatched:=opening)
             If Not loading.IsCompleted Then
                 ' フォントだけをすぐ当てる（空なら外す。設定で外したときに、前のフォント・独自スタイルを残さない。M3-39）
                 _page.SetStyle(fontCss)

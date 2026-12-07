@@ -186,7 +186,7 @@ Public Class ViewerSettingsPage
     ''' </summary>
     Private Async Sub CheckUserStyle()
         Try
-            Dim snapshot As UserStyleService.Snapshot = Await AppServices.UserStyles.RefreshAsync()
+            Dim snapshot As UserStyleService.Snapshot = Await AppServices.UserStyles.RefreshAsync(rewatch:=True)
             Dim notice As String = snapshot.Notice
             If notice Is Nothing Then Return
             Dim message As String = notice & "。" & vbCrLf & UserStyleCatalog.PathFor(snapshot.Folder, snapshot.Name)
