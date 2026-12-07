@@ -90,6 +90,11 @@ Friend NotInheritable Class AppServices
 
     Private Shared ReadOnly PreviewReadsHolder As New Lazy(Of ReadGate)(Function() New ReadGate(LocationProbe.OpenTimeout))
 
+    ''' <summary>
+    ''' 独自スタイル（02 §7.8・04 §7。M4-74）の一覧と、選んでいる独自スタイルの中身。アプリで 1 つを共有する（ウィンドウごとには読まない）。UI スレッドで使う。
+    ''' </summary>
+    Friend Shared ReadOnly Property UserStyles As New UserStyleService()
+
     Private Shared _converterWarmedUp As Integer
 
     ''' <summary>
@@ -494,8 +499,8 @@ Friend NotInheritable Class AppServices
     End Function
 
     ''' <summary>
-    ''' 本文の配色を、設定ウィンドウの外（ビューワの［配色］）で変えた（UI スレッドで起きる）。設定ウィンドウのビューワのページが、表示の値を合わせる
-    ''' （古い配色を書き戻さない。07 §1 #152。M3-39）。購読した側は、閉じるときに外す。
+    ''' 本文の配色・スタイル・独自スタイルを、設定ウィンドウの外（ビューワの［配色］［スタイル］）で変えた（UI スレッドで起きる）。設定ウィンドウのビューワの
+    ''' ページが、表示の値を合わせる（古い値を書き戻さない。07 §1 #152・#319。M3-39・M4-76）。購読した側は、閉じるときに外す。
     ''' </summary>
     Friend Shared Event ViewerThemeChanged As EventHandler
 
@@ -707,6 +712,10 @@ Friend NotInheritable Class AppServices
                            "壊れたファイルは次の名前で残しています。" & vbCrLf & vbCrLf & result.BrokenCopyPath)
                 End If
         End Select
+        ' M4 までの独自 CSS のパスを独自スタイルに移せなかった（読んだときに Core が移す。02 §7.8・07 §1 の 318）
+        If Not String.IsNullOrEmpty(_settings.Viewer.CustomCss) Then
+            Log.Write(LogLevel.Warning, "M4 までの独自 CSS を独自スタイルに移せなかったので使わない（.css のファイルでないか、名前に使えない）: " & _settings.Viewer.CustomCss)
+        End If
         ' 壊れていて既定値で起動した回は、自動では保存しない（利用者が設定ウィンドウで適用したときだけ。.bak を既定値で上書きしない。M3-00c）
         _saveMode = SettingsSavePolicy.Decide(readFailed:=False, status:=result.Status, usedBackup:=usedBackup)
         If _saveMode = SettingsSaveMode.OnlyByUser Then
@@ -898,6 +907,12 @@ Friend NotInheritable Class AppServices
     ''' <summary>名前索引のサービスを止めてから、ログを書き終えて閉じる（スナップショットは、その前にホストが保存している）。</summary>
     Friend Shared Sub Shutdown()
         Threading.Volatile.Write(_shuttingDown, 1)
+        ' 独自スタイルの見張りを止める（閉じる途中に届いた知らせで読み直さない。M4-74a）
+        Try
+            UserStyles.Shutdown()
+        Catch ex As Exception
+            Log.Write(LogLevel.Error, "独自スタイルの見張りを止める途中で想定外のエラー", ex)
+        End Try
         ' 本文索引は、名前索引より先に止める（名前索引の変更の知らせを受けるのをやめる）
         Dim fullText As FullTextService = Threading.Interlocked.Exchange(_fullText, Nothing)
         If fullText IsNot Nothing Then

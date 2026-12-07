@@ -4,8 +4,8 @@ Imports MarkdownExplorer.Core.Settings
 Imports MarkdownExplorer.Core.Viewer
 
 ''' <summary>
-''' 設定ウィンドウの「ビューワ」ページ（02 §7.4・§7.5・§10。M3-39）。スタイル（M4-14）・配色・独自 CSS・改行の扱いはプレビューとビューワの両方に、フォント・文字サイズ・外部の
-''' 画像（ビューワ）はビューワだけに効く（07 §1 #117・#119・#150・#151）。適用したら、開いているプレビュー・ビューワにすぐ効かせる。設定ウィンドウを開いている
+''' 設定ウィンドウの「ビューワ」ページ（02 §7.4・§7.5・§7.8・§10。M3-39）。スタイル（M4-14）・配色・独自スタイル（M4-75a。ViewerSettingsPage.UserStyles.vb）・
+''' 改行の扱いはプレビューとビューワの両方に、フォント・文字サイズ・外部の画像（ビューワ）はビューワだけに効く（07 §1 #117・#119・#150・#151）。適用したら、開いているプレビュー・ビューワにすぐ効かせる。設定ウィンドウを開いている
 ''' 間にビューワの［配色］で配色を変えたら、ページの値を合わせ、古い配色を書き戻さない（07 §1 #152）。配置と表示文字列はデザイナにあり、ここには設定の
 ''' 読み書きと表示のロジックだけを書く。
 ''' </summary>
@@ -24,7 +24,6 @@ Public Class ViewerSettingsPage
     ''' <summary>読み込んだときの値（変更があるかを比べる）。</summary>
     Private _loadedStyle As MarkdownStyle
     Private _loadedTheme As ViewerTheme
-    Private _loadedCss As String = ""
     Private _loadedFont As String = ""
     Private _loadedSize As Integer?
     Private _loadedLineBreaks As Boolean
@@ -32,7 +31,6 @@ Public Class ViewerSettingsPage
 
     ''' <summary>適用したときに変わったもの（適用の後で、開いているウィンドウに効かせる）。</summary>
     Private _themeChanged As Boolean
-    Private _cssChanged As Boolean
     Private _fontChanged As Boolean
     Private _lineBreaksChanged As Boolean
     Private _imagesChanged As Boolean
@@ -51,7 +49,7 @@ Public Class ViewerSettingsPage
 
     Public ReadOnly Property IsDirty As Boolean Implements ISettingsPage.IsDirty
         Get
-            Return SelectedStyle() <> _loadedStyle OrElse SelectedTheme() <> _loadedTheme OrElse CssPathTextBox.Text.Trim() <> _loadedCss OrElse FontComboBox.Text.Trim() <> _loadedFont OrElse
+            Return SelectedStyle() <> _loadedStyle OrElse SelectedTheme() <> _loadedTheme OrElse UserStyleDirty() OrElse FontComboBox.Text.Trim() <> _loadedFont OrElse
                    Not Nullable.Equals(SelectedSize(), _loadedSize) OrElse LineBreaksCheckBox.Checked <> _loadedLineBreaks OrElse ImagesCheckBox.Checked <> _loadedImages
         End Get
     End Property
@@ -62,14 +60,13 @@ Public Class ViewerSettingsPage
             Dim viewer As ViewerSettings = settings.Viewer
             _loadedStyle = viewer.Style
             _loadedTheme = viewer.Theme
-            _loadedCss = If(viewer.CustomCss, "").Trim()
             _loadedFont = If(viewer.FontFamily, "").Trim()
             _loadedSize = If(viewer.FontSize.HasValue, Math.Max(ViewerFont.MinSize, Math.Min(ViewerFont.MaxSize, viewer.FontSize.Value)), CType(Nothing, Integer?))
             _loadedLineBreaks = viewer.HardLineBreaks
             _loadedImages = viewer.LoadExternalImages
             StyleComboBox.SelectedIndex = Math.Max(0, Array.IndexOf(StyleChoices, _loadedStyle))
             ThemeComboBox.SelectedIndex = Math.Max(0, Array.IndexOf(ThemeChoices, _loadedTheme))
-            CssPathTextBox.Text = _loadedCss
+            LoadUserStyle(viewer)
             FontComboBox.Text = _loadedFont
             SizeCheckBox.Checked = _loadedSize.HasValue
             SizeUpDown.Value = If(_loadedSize, ViewerFont.DefaultSize)
@@ -82,12 +79,9 @@ Public Class ViewerSettingsPage
         RaiseEvent DirtyChanged(Me, EventArgs.Empty)
     End Sub
 
-    ''' <summary>独自 CSS のパスとフォントの名前を確かめる（使えなければ、知らせて入力欄へ戻る）。</summary>
+    ''' <summary>スタイルのフォルダとフォントの名前を確かめる（使えなければ、知らせて入力欄へ戻る）。</summary>
     Friend Function ValidateChanges() As Boolean Implements ISettingsPage.ValidateChanges
-        If UserStyleSheet.NormalizeSettingPath(CssPathTextBox.Text) Is Nothing Then
-            ShowError("独自 CSS のファイルは、絶対パス（例: C:\styles\my.css）で指定してください。", CssPathTextBox)
-            Return False
-        End If
+        If Not ValidateUserStyle() Then Return False
         Dim problem As String = Nothing
         If ViewerFont.ValidateFamily(FontComboBox.Text, problem) Is Nothing Then
             ShowError(problem, FontComboBox)
@@ -106,9 +100,7 @@ Public Class ViewerSettingsPage
         _themeChanged = theme <> _loadedTheme AndAlso theme <> viewer.Theme
         If theme <> _loadedTheme Then viewer.Theme = theme
         ' 入力は ValidateChanges で確かめた後（使えない入力なら、今の値を残す）
-        Dim css As String = If(UserStyleSheet.NormalizeSettingPath(CssPathTextBox.Text), If(viewer.CustomCss, "").Trim())
-        _cssChanged = css <> If(viewer.CustomCss, "").Trim()
-        viewer.CustomCss = If(css.Length = 0, Nothing, css)
+        ApplyUserStyle(viewer)
         Dim problem As String = Nothing
         Dim font As String = If(ViewerFont.ValidateFamily(FontComboBox.Text, problem), If(viewer.FontFamily, "").Trim())
         Dim size As Integer? = SelectedSize()
@@ -121,7 +113,7 @@ Public Class ViewerSettingsPage
         viewer.LoadExternalImages = ImagesCheckBox.Checked
     End Sub
 
-    ''' <summary>取り込んだ設定の値を、変更として入れる（設定のインポート。M3-45）。独自 CSS のパスは端末ごとの値なので、触らない。</summary>
+    ''' <summary>取り込んだ設定の値を、変更として入れる（設定のインポート。M3-45）。独自スタイルとスタイルのフォルダは端末ごとの値なので、触らない。</summary>
     Friend Sub ImportFrom(settings As AppSettings) Implements ISettingsPage.ImportFrom
         Dim viewer As ViewerSettings = settings.Viewer
         StyleComboBox.SelectedIndex = Math.Max(0, Array.IndexOf(StyleChoices, viewer.Style))
@@ -134,38 +126,45 @@ Public Class ViewerSettingsPage
         RaiseEvent DirtyChanged(Me, EventArgs.Empty)
     End Sub
 
-    ''' <summary>開いているプレビュー・ビューワに、変わった設定を効かせる。独自 CSS を替えたら、読めるかを確かめて、読めなければ知らせる。</summary>
+    ''' <summary>
+    ''' 開いているプレビュー・ビューワに、変わった設定を効かせる。独自スタイルを替えたら、読み直させ（替わったら <see cref="UserStyleService"/> が開いている
+    ''' ウィンドウへ配る。M4-74）、読めなければ知らせる。
+    ''' </summary>
     Friend Sub AfterApplied() Implements ISettingsPage.AfterApplied
         Dim theme As Boolean = _themeChanged
-        Dim css As Boolean = _cssChanged
+        Dim css As Boolean = _userStyleChanged
         Dim font As Boolean = _fontChanged
         Dim lineBreaks As Boolean = _lineBreaksChanged
         Dim images As Boolean = _imagesChanged
         _themeChanged = False
-        _cssChanged = False
+        _userStyleChanged = False
         _fontChanged = False
         _lineBreaksChanged = False
         _imagesChanged = False
         For Each window As Form In Application.OpenForms.Cast(Of Form)().ToList()
             Try
                 Dim explorer As ExplorerForm = TryCast(window, ExplorerForm)
-                If explorer IsNot Nothing Then explorer.ViewerSettingsChanged(theme, css, lineBreaks)
+                If explorer IsNot Nothing Then explorer.ViewerSettingsChanged(theme, lineBreaks)
                 Dim viewerWindow As ViewerForm = TryCast(window, ViewerForm)
-                If viewerWindow IsNot Nothing Then viewerWindow.ViewerSettingsChanged(theme, css OrElse font, lineBreaks, images)
+                If viewerWindow IsNot Nothing Then viewerWindow.ViewerSettingsChanged(theme, font, lineBreaks, images)
             Catch ex As Exception
                 ' 想定外（記録して、ほかのウィンドウには効かせる。設定は保存済みで、ウィンドウを開き直せば効く）
                 AppServices.Log.Write(LogLevel.Error, "ビューワの設定を、開いているウィンドウへ渡せなかった", ex)
             End Try
         Next
-        If css AndAlso Not String.IsNullOrEmpty(AppServices.Settings.Viewer.CustomCss) Then CheckCustomCss()
+        If css Then CheckUserStyle()
     End Sub
 
-    ''' <summary>独自 CSS を読めるかを確かめ、読めなければ知らせる（UI スレッドの外で読む。設定ウィンドウを閉じた後でも知らせる）。</summary>
-    Private Async Sub CheckCustomCss()
+    ''' <summary>
+    ''' 独自スタイルを読み直させ（替わったら、開いているウィンドウへ配られる）、選んでいるものを読めなければ知らせる（UI スレッドの外で読む。設定ウィンドウを
+    ''' 閉じた後でも知らせる）。
+    ''' </summary>
+    Private Async Sub CheckUserStyle()
         Try
-            Dim style As UserStyleRead = Await UserStyles.LoadAsync("設定")
-            If style Is Nothing OrElse style.Problem Is Nothing Then Return
-            Dim message As String = "独自 CSS を読めませんでした（" & style.Problem & "）。" & vbCrLf & AppServices.Settings.Viewer.CustomCss
+            Dim snapshot As UserStyleService.Snapshot = Await AppServices.UserStyles.RefreshAsync(rewatch:=True)
+            Dim notice As String = snapshot.Notice
+            If notice Is Nothing Then Return
+            Dim message As String = notice & "。" & vbCrLf & UserStyleCatalog.PathFor(snapshot.Folder, snapshot.Name)
             If IsDisposed Then
                 MessageBox.Show(message, "設定 - MarkdownExplorer", MessageBoxButtons.OK, MessageBoxIcon.Warning)
             Else
@@ -173,7 +172,7 @@ Public Class ViewerSettingsPage
             End If
         Catch ex As Exception
             ' 想定外（記録する。Async Sub の外へ出さない）
-            AppServices.Log.Write(LogLevel.Error, "独自 CSS を確かめられなかった", ex)
+            AppServices.Log.Write(LogLevel.Error, "独自スタイルを確かめられなかった", ex)
         End Try
     End Sub
 
@@ -198,17 +197,6 @@ Public Class ViewerSettingsPage
     Private Sub ShowError(message As String, target As Control)
         MessageBox.Show(FindForm(), message, "設定 - MarkdownExplorer", MessageBoxButtons.OK, MessageBoxIcon.Warning)
         If Not IsDisposed AndAlso target.CanFocus Then target.Focus()
-    End Sub
-
-    ''' <summary>「参照...」: CSS のファイルを選ぶ。</summary>
-    Private Sub BrowseCssButton_Click(sender As Object, e As EventArgs) Handles BrowseCssButton.Click
-        Using dialog As New OpenFileDialog() With {
-            .Title = "独自 CSS のファイルを選ぶ",
-            .Filter = "CSS ファイル (*.css)|*.css|すべてのファイル (*.*)|*.*",
-            .CheckFileExists = True,
-            .RestoreDirectory = True}
-            If dialog.ShowDialog(FindForm()) = DialogResult.OK Then CssPathTextBox.Text = dialog.FileName
-        End Using
     End Sub
 
     Private Sub SizeCheckBox_CheckedChanged(sender As Object, e As EventArgs) Handles SizeCheckBox.CheckedChanged
@@ -288,6 +276,29 @@ Public Class ViewerSettingsPage
     Private Sub AppServices_ViewerThemeChanged(sender As Object, e As EventArgs)
         If IsDisposed Then Return
         SyncTheme()
+        ' ビューワの [Style] で替えたスタイル・独自スタイル（M4-76。07 §1 の 319）
+        SyncStyle()
+        SyncUserStyle()
+    End Sub
+
+    ''' <summary>
+    ''' 設定のスタイル（ビューワの [Style] で変えたもの。M4-76）に合わせる。このページで変えていなければ、一覧も合わせる。変えていれば、その選択を残す
+    ''' （適用すれば、その値にする）。
+    ''' </summary>
+    Private Sub SyncStyle()
+        Dim current As MarkdownStyle = AppServices.Settings.Viewer.Style
+        If current = _loadedStyle Then Return
+        Dim edited As Boolean = SelectedStyle() <> _loadedStyle
+        _loadedStyle = current
+        If Not edited Then
+            _loading = True
+            Try
+                StyleComboBox.SelectedIndex = Math.Max(0, Array.IndexOf(StyleChoices, current))
+            Finally
+                _loading = False
+            End Try
+        End If
+        RaiseEvent DirtyChanged(Me, EventArgs.Empty)
     End Sub
 
     ''' <summary>
@@ -310,7 +321,7 @@ Public Class ViewerSettingsPage
         RaiseEvent DirtyChanged(Me, EventArgs.Empty)
     End Sub
 
-    Private Sub Changed(sender As Object, e As EventArgs) Handles StyleComboBox.SelectedIndexChanged, ThemeComboBox.SelectedIndexChanged, CssPathTextBox.TextChanged, FontComboBox.TextChanged,
+    Private Sub Changed(sender As Object, e As EventArgs) Handles StyleComboBox.SelectedIndexChanged, ThemeComboBox.SelectedIndexChanged, FontComboBox.TextChanged,
                                                                   SizeCheckBox.CheckedChanged, SizeUpDown.ValueChanged, LineBreaksCheckBox.CheckedChanged,
                                                                   ImagesCheckBox.CheckedChanged
         If _loading Then Return

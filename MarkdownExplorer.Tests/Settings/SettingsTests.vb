@@ -38,10 +38,15 @@ Public Class SettingsTests
         Assert.IsNotNull(nullViewer.Viewer)
         Assert.IsFalse(nullViewer.Viewer.HardLineBreaks)
         StringAssert.Contains(SettingsSerializer.Serialize(SettingsSerializer.Deserialize("{ ""Viewer"": { ""FutureOption"": ""a"" } }")), """FutureOption"": ""a""", "知らない項目は書き戻す")
-        ' 独自 CSS（M2-46）。既定は使わない。書いて読み戻せる
+        ' 独自スタイル（M4-73）。既定はなし・既定のフォルダ。書いて読み戻せる
+        Assert.IsNull(New AppSettings().Viewer.UserStyle)
+        Assert.IsNull(New AppSettings().Viewer.StylesFolder)
         Assert.IsNull(New AppSettings().Viewer.CustomCss)
-        settings.Viewer.CustomCss = "C:\styles\a.css"
-        Assert.AreEqual("C:\styles\a.css", SettingsSerializer.Deserialize(SettingsSerializer.Serialize(settings)).Viewer.CustomCss)
+        settings.Viewer.UserStyle = "会社用"
+        settings.Viewer.StylesFolder = "D:\styles"
+        Dim styles As AppSettings = SettingsSerializer.Deserialize(SettingsSerializer.Serialize(settings))
+        Assert.AreEqual("会社用", styles.Viewer.UserStyle)
+        Assert.AreEqual("D:\styles", styles.Viewer.StylesFolder)
         ' フォント・文字サイズ（M2-46a）。既定は使わない
         Assert.IsNull(New AppSettings().Viewer.FontFamily)
         Assert.IsFalse(New AppSettings().Viewer.FontSize.HasValue)
@@ -50,6 +55,30 @@ Public Class SettingsTests
         Dim fonts As AppSettings = SettingsSerializer.Deserialize(SettingsSerializer.Serialize(settings))
         Assert.AreEqual("BIZ UDPゴシック", fonts.Viewer.FontFamily)
         Assert.AreEqual(18, fonts.Viewer.FontSize.Value)
+    End Sub
+
+    ''' <summary>
+    ''' M4 までの独自 CSS のパスは、読むときに独自スタイルへ移して消す（02 §7.8。07 §1 の 318）。今の独自スタイルの値より優先する（古い版で選び直したもの）。
+    ''' .css でない・名前に使えないものは移さずに残す。空白だけなら消す。
+    ''' </summary>
+    <TestMethod>
+    Public Sub MovesLegacyCustomCss()
+        Dim moved As AppSettings = SettingsSerializer.Deserialize("{""Viewer"": {""UserStyle"": ""old"", ""StylesFolder"": ""E:\\old"", ""CustomCss"": ""C:\\Users\\me\\.crossnote\\markdown-custom.css""}}")
+        Assert.AreEqual("C:\Users\me\.crossnote", moved.Viewer.StylesFolder)
+        Assert.AreEqual("markdown-custom", moved.Viewer.UserStyle)
+        Assert.IsNull(moved.Viewer.CustomCss)
+        Dim json As String = SettingsSerializer.Serialize(moved)
+        Assert.IsFalse(json.Contains("CustomCss"), "移したら書かない")
+        ' 読み直しても同じ（移し直さない）
+        Dim again As AppSettings = SettingsSerializer.Deserialize(json)
+        Assert.AreEqual("markdown-custom", again.Viewer.UserStyle)
+        For Each legacy As String In {"C:\\styles\\a.txt", "C:\\styles\\con.css", "styles\\a.css"}
+            Dim kept As AppSettings = SettingsSerializer.Deserialize("{""Viewer"": {""CustomCss"": """ & legacy & """}}")
+            Assert.AreEqual(legacy.Replace("\\", "\"), kept.Viewer.CustomCss, legacy)
+            Assert.IsNull(kept.Viewer.UserStyle, legacy)
+            Assert.IsNull(kept.Viewer.StylesFolder, legacy)
+        Next
+        Assert.IsNull(SettingsSerializer.Deserialize("{""Viewer"": {""CustomCss"": ""  ""}}").Viewer.CustomCss)
     End Sub
 
     ''' <summary>ビューワのウィンドウの状態（M2-51）。既定は位置なし・パネルを出す・100%。書いて読み戻せる。</summary>

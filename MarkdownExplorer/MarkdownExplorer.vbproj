@@ -105,6 +105,8 @@
       <Link>App\CommandLineText.vb</Link>
     </Compile>
     <Compile Include="App\UpdatePreparer.vb" />
+    <Compile Include="App\UserStyleService.vb" />
+    <Compile Include="UI\Controls\UserStyleCommands.vb" />
     <Compile Include="Platform\UpdateClient.vb" />
     <Compile Include="App\HostForm.vb">
       <SubType>Form</SubType>
@@ -221,6 +223,10 @@
     <Compile Include="UI\Viewer\ViewerForm.vb">
       <SubType>Form</SubType>
     </Compile>
+    <Compile Include="UI\Viewer\ViewerForm.Styles.vb">
+      <DependentUpon>ViewerForm.vb</DependentUpon>
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="UI\Viewer\ViewerForm.Editing.vb">
       <DependentUpon>ViewerForm.vb</DependentUpon>
       <SubType>Form</SubType>
@@ -245,7 +251,6 @@
       <DependentUpon>PdfPagesView.vb</DependentUpon>
       <SubType>UserControl</SubType>
     </Compile>
-    <Compile Include="UI\Controls\UserStyles.vb" />
     <Compile Include="UI\Controls\WebViewGuard.vb" />
     <Compile Include="UI\Settings\ISettingsPage.vb" />
     <Compile Include="Platform\FolderPicker.vb" />
@@ -271,6 +276,16 @@
     </Compile>
     <Compile Include="UI\Settings\AssociationMismatchForm.Designer.vb">
       <DependentUpon>AssociationMismatchForm.vb</DependentUpon>
+    </Compile>
+    <Compile Include="UI\Settings\ViewerSettingsPage.UserStyles.vb">
+      <DependentUpon>ViewerSettingsPage.vb</DependentUpon>
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Include="UI\Settings\NewUserStyleForm.vb">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="UI\Settings\NewUserStyleForm.Designer.vb">
+      <DependentUpon>NewUserStyleForm.vb</DependentUpon>
     </Compile>
     <Compile Include="UI\Settings\AssociationSettingsPage.vb">
       <SubType>UserControl</SubType>
@@ -398,6 +413,9 @@
     </EmbeddedResource>
     <EmbeddedResource Include="UI\Settings\AssociationMismatchForm.resx">
       <DependentUpon>AssociationMismatchForm.vb</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="UI\Settings\NewUserStyleForm.resx">
+      <DependentUpon>NewUserStyleForm.vb</DependentUpon>
     </EmbeddedResource>
     <EmbeddedResource Include="UI\Settings\AssociationSettingsPage.resx">
       <DependentUpon>AssociationSettingsPage.vb</DependentUpon>
