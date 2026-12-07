@@ -29,8 +29,12 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- 設定の JSON（MIT、netstandard2.0、依存なし。07 §2） -->
-    <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
+    <!--
+      設定の JSON（MIT、netstandard2.0、依存なし。07 §2）。版は 13.x の最も古い 13.0.1 にし、上げない（07 §1 の 302）。13.x はどれもアセンブリの
+      バージョンが 13.0.0.0 で、.NET Framework は厳密な名前のアセンブリを GAC から先に探すので、GAC に古い 13.x がある PC では同梱の DLL ではなく
+      そちらが使われる。新しい版にしかないメソッド（13.0.4 の JToken.ToString(Formatting) など）を使うと、その PC で MissingMethodException になる
+    -->
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.1" />
     <!-- app.db・fulltext.db（MIT。依存の SQLitePCLRaw は Apache-2.0、ネイティブの SQLite はパブリックドメイン。11.0 以降は net48 で使えないので 10.x。07 §2・技術検証 T4） -->
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.15" />
     <!-- Markdown の変換（BSD-2-Clause、netstandard2.0。依存の System.Memory は MIT。07 §2・技術検証 T1） -->

@@ -11,7 +11,7 @@
 | Markdown → HTML | Markdig | .NET Standard 2.0 対応のため .NET Framework 4.8 で使える |
 | HTML サニタイズ | HtmlSanitizer | |
 | データベース | SQLite（FTS5 + trigram トークナイザが必須） | `Microsoft.Data.Sqlite` 10.x（依存の `SQLitePCLRaw` がネイティブの SQLite を持つ。11.0 以降は netstandard2.0 をやめたので 10.x に留める。技術検証 T4） |
-| 設定ファイル | JSON（`Newtonsoft.Json` 13.x） | 依存がなく 1 つの DLL で済むため（`System.Text.Json` は net48 で多くの DLL と binding redirect が要る。07 §2） |
+| 設定ファイル | JSON（`Newtonsoft.Json` 13.0.1） | 依存がなく 1 つの DLL で済むため（`System.Text.Json` は net48 で多くの DLL と binding redirect が要る。07 §2）。版は 13.x の最も古い 13.0.1 にし、上げない（13.x はどれもアセンブリのバージョンが 13.0.0.0 で、GAC に古い 13.x がある PC ではそちらが読まれるので、どの 13.x にもあるメソッドだけを使う。07 §1 の 302） |
 | 同梱 JS/CSS | highlight.js、Mermaid、KaTeX、GitHub 風 CSS | オフラインで動作させるため同梱 |
 | Windows API | P/Invoke: `FindFirstFileExW`、`SHGetFileInfo`、`ShellExecuteEx` など／COM: `IContextMenu`、`IPreviewHandler`、`IFileOperation`、`IShellLink` | |
 | PDF の描画（PDF 出力のプレビュー） | WinRT の `Windows.Data.Pdf`（OS に付属。M4） | 参照は OS の `%WINDIR%\System32\WinMetadata` の winmd（`Windows.Foundation`・`Windows.Data`・`Windows.Storage`。参照するだけで、配布物は増えない）。非同期の操作は、完了の知らせを `TaskCompletionSource` に渡す小さな橋渡しで `Task` にする（`System.Runtime.WindowsRuntime` の拡張メソッドは、Windows SDK の統合版の `Windows.winmd` を参照しないと使えないので使わない。`Windows.Foundation.Size` などもそのアセンブリの型として投影されるので、使わない〔ページの大きさは設定から求める。§7.3〕。NuGet の `Microsoft.Windows.SDK.Contracts` は許容的なライセンスではないので使わない。07 §1 の 275） |

@@ -70,12 +70,13 @@ MarkdownExplorer は、快適なファイルエクスプローラと Markdown �
 | ランタイム | .NET Framework 4.8。64bit で実行する |
 | プロジェクト形式 | 本体は旧形式の vbproj（ToolsVersion 15.0）、ソリューションは `.slnx`。NuGet は PackageReference で管理する |
 | Markdown | Markdig → HtmlSanitizer → WebView2。highlight.js・Mermaid・KaTeX・CSS は同梱し、オフラインで動かす |
-| データ | SQLite（FTS5 + trigram が必須。パッケージは `Microsoft.Data.Sqlite` 10.x。11.0 以降は net48 で使えない。技術検証 T4）、設定は JSON（`Newtonsoft.Json` 13.x。M1-07） |
+| データ | SQLite（FTS5 + trigram が必須。パッケージは `Microsoft.Data.Sqlite` 10.x。11.0 以降は net48 で使えない。技術検証 T4）、設定は JSON（`Newtonsoft.Json` 13.0.1。M1-07） |
 | Windows 連携 | P/Invoke（`FindFirstFileExW`、`SHGetFileInfo`、`ShellExecuteEx` など）、COM（`IContextMenu`、`IPreviewHandler`、`IFileOperation`、`IShellLink`） |
 
 - .NET Framework 4.8 は意図して選んだもの。.NET 10・C#・WPF への移行は、具体的な制約にぶつかるまで提案しない（05 §4）。
 - NuGet パッケージは net48 か netstandard2.0 に対応しているものを選ぶ。
 - .NET Framework の exe は、既定で「32bit 優先」になる。64bit で動かすため、vbproj の各構成に `<Prefer32Bit>false</Prefer32Bit>` を書いている。消さないこと（`release.ps1` が exe を確認し、32bit ならリリースを中止する）。
+- `Newtonsoft.Json` は 13.x の最も古い 13.0.1 を参照し、上げない。13.x はどれもアセンブリのバージョンが 13.0.0.0 で、.NET Framework は GAC から先に探すので、GAC に古い 13.x がある PC では同梱の DLL の代わりにそちらが読まれ、新しい版にしかないメソッドで落ちる（0.9.0 で、会社の PC のプレビューとビューワが動かなかった。07 §1 の 302）。単体テスト（`EnvironmentTests`）が版を見張る。ほかの NuGet パッケージも、版を上げてもアセンブリのバージョンが変わらないものは同じ注意が要る。
 - モニターごとの DPI（PerMonitorV2）は `App.config` の `DpiAwareness` で、Windows 10 との互換性（`supportedOS`）と長いパス（`longPathAware`）は `app.manifest` で有効にする（04 §1。M1-01・M1-01a）。
 - 単一インスタンスは VB のアプリケーションフレームワーク（`My.Application` の `IsSingleInstance`・`StartupNextInstance`）で実現する。
 
