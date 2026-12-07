@@ -48,4 +48,37 @@ Public Class UsagePolicyTests
         Assert.ThrowsExactly(Of ArgumentException)(Sub() UsagePolicy.ResolvePath("", alternatives, isInside))
     End Sub
 
+    ''' <summary>
+    ''' 表示用の表記で移る先（07 §1 #315）: 表示用の表記が今も照合用と同じ場所を指せばその表記、ドライブの割り当てを変えた・外したら照合用の表記。
+    ''' 同じ表記・空なら読み替えない。
+    ''' </summary>
+    <TestMethod>
+    Public Sub ChoosesDisplayPathOnlyWhileItPointsToSamePlace()
+        ' 偽の読み替え: 割り当てたドライブ（drives）を共有の表記にそろえる（UsagePolicy.ResolvePath と同じく、ルートの外は共有の表記）
+        Dim drives As New Dictionary(Of String, String)(StringComparer.OrdinalIgnoreCase) From {{"J:", "\\server\share"}}
+        Dim asked As New List(Of String)()
+        Dim resolve As Func(Of String, String) =
+            Function(path)
+                asked.Add(path)
+                Dim remote As String = Nothing
+                If path.Length >= 2 AndAlso drives.TryGetValue(path.Substring(0, 2), remote) Then Return remote & path.Substring(2)
+                Return path
+            End Function
+
+        Assert.AreEqual("J:\docs", UsagePolicy.ChooseOpenPath("J:\docs", "\\server\share\docs", resolve), "同じ場所を指す")
+        Assert.AreEqual("j:\DOCS\a.md", UsagePolicy.ChooseOpenPath("j:\DOCS\a.md", "\\SERVER\share\docs\A.md", resolve), "大文字小文字は区別しない")
+        drives("J:") = "\\other\share"
+        Assert.AreEqual("\\server\share\docs", UsagePolicy.ChooseOpenPath("J:\docs", "\\server\share\docs", resolve), "ほかの共有に割り当て直した")
+        drives.Remove("J:")
+        Assert.AreEqual("\\server\share\docs", UsagePolicy.ChooseOpenPath("J:\docs", "\\server\share\docs", resolve), "割り当てを外した")
+        asked.Clear()
+        Assert.AreEqual("\\server\share\docs", UsagePolicy.ChooseOpenPath(Nothing, "\\server\share\docs", resolve), "表示用の表記がない")
+        Assert.AreEqual("\\server\share\docs", UsagePolicy.ChooseOpenPath("", "\\server\share\docs", resolve), "表示用の表記が空")
+        Assert.AreEqual("D:\x", UsagePolicy.ChooseOpenPath("D:\x", "D:\x", resolve), "照合用と同じ表記")
+        Assert.AreEqual(0, asked.Count, "同じ表記・空なら読み替えない（ネットワークを引かない）")
+        Assert.AreEqual("\\server\share\docs", UsagePolicy.ChooseOpenPath("J:\docs", "\\server\share\docs", Function(path) CType(Nothing, String)), "読み替えの結果がない")
+        Assert.ThrowsExactly(Of ArgumentException)(Function() UsagePolicy.ChooseOpenPath("J:\docs", "", resolve))
+        Assert.ThrowsExactly(Of ArgumentNullException)(Function() UsagePolicy.ChooseOpenPath("J:\docs", "\\server\share\docs", Nothing))
+    End Sub
+
 End Class

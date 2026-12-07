@@ -115,7 +115,8 @@ Partial Public Class ExplorerForm
         ElseIf column Is SizeColumn Then
             Return FolderContents.FormatSize(row.Size, row.IsFolder)
         ElseIf column Is LocationColumn Then
-            Return row.Location
+            ' 候補の行に表示用の表記があれば、その親（07 §1 #315）
+            Return row.DisplayLocation
         ElseIf column Is SnippetColumn Then
             Return If(row.SnippetText, "")
         End If

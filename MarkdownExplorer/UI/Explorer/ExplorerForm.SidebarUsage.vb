@@ -131,7 +131,7 @@ Partial Public Class ExplorerForm
         End Try
         If IsDisposed OrElse version <> _frequentVersion Then Return
         _frequentNode.Text = FrequentHeader(kind)
-        Dim items As List(Of Tuple(Of String, Boolean)) = entries.Select(Function(entry) Tuple.Create(entry.Path, entry.IsFolder)).ToList()
+        Dim items As List(Of Tuple(Of String, Boolean, String)) = entries.Select(Function(entry) Tuple.Create(entry.Path, entry.IsFolder, entry.DisplayPath)).ToList()
         Dim rebuilt As Boolean = ShowUsageSection(_frequentNode, _shownFrequent, items, NavigationSource.Frequent, FrequentEmptyText(kind), _frequentCollapsed)
         If Not rebuilt AndAlso DateTime.UtcNow - _frequentCheckedAt < UsageRecheckInterval Then Return
         _frequentCheckedAt = DateTime.UtcNow
@@ -164,7 +164,7 @@ Partial Public Class ExplorerForm
         End Try
         If IsDisposed OrElse version <> _recentVersion Then Return
         _recentNode.Text = RecentHeader(kind)
-        Dim items As List(Of Tuple(Of String, Boolean)) = entries.Select(Function(entry) Tuple.Create(entry.Path, entry.IsFolder)).ToList()
+        Dim items As List(Of Tuple(Of String, Boolean, String)) = entries.Select(Function(entry) Tuple.Create(entry.Path, entry.IsFolder, entry.DisplayPath)).ToList()
         Dim rebuilt As Boolean = ShowUsageSection(_recentNode, _shownRecent, items, NavigationSource.Recent, RecentEmptyText(kind), _recentCollapsed)
         If Not rebuilt AndAlso DateTime.UtcNow - _recentCheckedAt < UsageRecheckInterval Then Return
         _recentCheckedAt = DateTime.UtcNow
@@ -172,18 +172,20 @@ Partial Public Class ExplorerForm
     End Sub
 
     ''' <summary>
-    ''' 「よく使う」「最近使った」の節を作り直す（items は場所とフォルダか）。名前（同じ名前が並ぶときは親のフォルダの名前を添える）で出し、ヒントにパスを出す。
+    ''' 「よく使う」「最近使った」の節を作り直す（items は場所〔照合用の表記〕とフォルダか、表示用の表記）。名前（同じ名前が並ぶときは親のフォルダの名前を
+    ''' 添える）で出し、ヒントにパスを出す（どちらも表示用の表記。07 §1 #315）。
     ''' 並びが前と同じなら作り直さない（False を返す。shown に今の並びを覚える）。選んでいた項目は選び直す（なくなっていたら、同じ位置の項目を選ぶ）。
     ''' </summary>
-    Private Function ShowUsageSection(section As TreeNode, ByRef shown As String, items As List(Of Tuple(Of String, Boolean)), source As NavigationSource,
+    Private Function ShowUsageSection(section As TreeNode, ByRef shown As String, items As List(Of Tuple(Of String, Boolean, String)), source As NavigationSource,
                                       emptyText As String, collapsed As Boolean) As Boolean
-        Dim key As String = emptyText & vbLf & String.Join(vbLf, items.Select(Function(item) If(item.Item2, "d", "f") & item.Item1))
+        ' 表示用の表記が替わったとき（ほかの表記で使った）も作り直す
+        Dim key As String = emptyText & vbLf & String.Join(vbLf, items.Select(Function(item) If(item.Item2, "d", "f") & item.Item1 & vbTab & item.Item3))
         If key = shown Then Return False
         shown = key
         Dim selected As TreeNode = SidebarTree.SelectedNode
         Dim selectedIndex As Integer = If(selected IsNot Nothing AndAlso selected.Parent Is section, selected.Index, -1)
         Dim selectedPath As String = If(selectedIndex >= 0, SidebarEntryPath(selected), Nothing)
-        Dim names As Dictionary(Of String, Integer) = items.GroupBy(Function(item) LocationName(item.Item1), StringComparer.OrdinalIgnoreCase).
+        Dim names As Dictionary(Of String, Integer) = items.GroupBy(Function(item) LocationName(item.Item3), StringComparer.OrdinalIgnoreCase).
             ToDictionary(Function(group) group.Key, Function(group) group.Count(), StringComparer.OrdinalIgnoreCase)
         SidebarTree.BeginUpdate()
         _buildingUsageSections = True
@@ -194,10 +196,10 @@ Partial Public Class ExplorerForm
                     .ForeColor = SystemColors.GrayText, .ImageIndex = 0, .SelectedImageIndex = 0, .ToolTipText = UsageEmptyTip})
             End If
             Dim reselected As TreeNode = Nothing
-            For Each item As Tuple(Of String, Boolean) In items
-                Dim name As String = LocationName(item.Item1)
-                Dim label As String = If(names(name) > 1, name & "（" & ParentName(item.Item1) & "）", name)
-                Dim node As New TreeNode(label) With {.Tag = New SidebarEntry(item.Item1, item.Item2, source, label)}
+            For Each item As Tuple(Of String, Boolean, String) In items
+                Dim name As String = LocationName(item.Item3)
+                Dim label As String = If(names(name) > 1, name & "（" & ParentName(item.Item3) & "）", name)
+                Dim node As New TreeNode(label) With {.Tag = New SidebarEntry(item.Item1, item.Item2, source, label, displayPath:=item.Item3)}
                 Dim status As LocationStatus
                 ApplyLocationStatus(node, If(_locationStatuses.TryGetValue(item.Item1, status), status, LocationStatus.Available))
                 SetSidebarIcon(node, IconKeyOf(item.Item1, item.Item2))
@@ -354,14 +356,20 @@ Partial Public Class ExplorerForm
         If _showingCandidates AndAlso String.IsNullOrWhiteSpace(SearchBox.Text) Then ShowCandidates(SelectedResultPath())
     End Sub
 
-    ''' <summary>よく使う・最近使ったの項目をピン留めする（「未分類」の最後へ）。</summary>
+    ''' <summary>
+    ''' よく使う・最近使ったの項目をピン留めする（「未分類」の最後へ）。表示用の表記が今も同じ場所を指せば、その表記でピン留めする（新しいピンがその表記で
+    ''' 出る。指さなければ照合用の表記で。07 §1 #315）。
+    ''' </summary>
     Private Sub PinEntryMenuItem_Click(sender As Object, e As EventArgs) Handles PinEntryMenuItem.Click
         Dim pins As PinStore = _watchedPins
         ' メニューを開いた項目（開いている間に作り直しても、その行き先をピン留めする）
         Dim entry As SidebarEntry = _menuEntry
         If pins Is Nothing OrElse entry Is Nothing Then Return
-        Dim items As New List(Of Tuple(Of String, Boolean)) From {Tuple.Create(entry.Path, entry.IsFolder)}
-        RunPinAction(Function(resolve) PinActions.Add(pins, items, Nothing, resolve))
+        RunPinAction(
+            Function(resolve)
+                Dim items As New List(Of Tuple(Of String, Boolean)) From {Tuple.Create(UsagePolicy.ChooseOpenPath(entry.DisplayPath, entry.Path, resolve), entry.IsFolder)}
+                Return PinActions.Add(pins, items, Nothing, resolve)
+            End Function)
     End Sub
 
     Private Sub HideFrequentMenuItem_Click(sender As Object, e As EventArgs) Handles HideFrequentMenuItem.Click
@@ -389,10 +397,10 @@ Partial Public Class ExplorerForm
             Dim hidden As Boolean = Await Task.Run(Function() usage.SetHidden(entry.Path, True))
             If IsDisposed Then Return
             If hidden Then
-                MessageLabel.Text = "よく使うから外しました: " & entry.Path
+                MessageLabel.Text = "よく使うから外しました: " & entry.DisplayPath
             Else
                 ' ほかのウィンドウで履歴を消していた。今の並びに戻す
-                MessageLabel.Text = "よく使うに見つからないので、外しませんでした: " & entry.Path
+                MessageLabel.Text = "よく使うに見つからないので、外しませんでした: " & entry.DisplayPath
                 LoadFrequent()
             End If
         Catch ex As Exception
@@ -412,10 +420,10 @@ Partial Public Class ExplorerForm
             Dim removed As Boolean = Await Task.Run(Function() recent.Remove(entry.Path))
             If IsDisposed Then Return
             If removed Then
-                MessageLabel.Text = "最近使ったから削除しました: " & entry.Path
+                MessageLabel.Text = "最近使ったから削除しました: " & entry.DisplayPath
             Else
                 ' ほかのウィンドウで消していた。今の並びに戻す
-                MessageLabel.Text = "最近使ったに見つからないので、削除しませんでした: " & entry.Path
+                MessageLabel.Text = "最近使ったに見つからないので、削除しませんでした: " & entry.DisplayPath
                 LoadRecent()
             End If
         Catch ex As Exception

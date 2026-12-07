@@ -553,14 +553,14 @@ Partial Public Class ExplorerForm
     ''' <summary>
     ''' 選んでいる項目のフルパスを、文字としてクリップボードに入れる（Ctrl+Shift+C。複数なら改行で区切る。02 §5.4。M3-19）。対象の決め方はピン留めと同じ
     ''' （サイドバーにフォーカスがあればサイドバーで選んでいる項目、ほかの場所では一覧で選んでいる項目、フォルダ表示で何も選んでいなければ表示中のフォルダ）。
-    ''' パスはふだんの形（<c>\\?\</c> を付けない）。
+    ''' パスはふだんの形（<c>\\?\</c> を付けない）。サイドバーのクイックアクセスの項目は、表示用の表記（02 §4.2、07 §1 #315）。
     ''' </summary>
     Private Sub CopySelectionPaths()
         If IsDisposed Then Return
         Dim paths As New List(Of String)()
         If SidebarTree.Focused Then
             Dim entry As SidebarEntry = If(SidebarTree.SelectedNode Is Nothing, Nothing, SidebarEntryOf(SidebarTree.SelectedNode))
-            If entry IsNot Nothing Then paths.Add(entry.Path)
+            If entry IsNot Nothing Then paths.Add(entry.DisplayPath)
         Else
             paths.AddRange(SelectedItemsForPin().Select(Function(item) item.Item1))
         End If
@@ -623,11 +623,16 @@ Partial Public Class ExplorerForm
     ''' <summary>
     ''' ターミナルで開く項目（パスとフォルダか。02 §5.4）。サイドバーにフォーカスがあればサイドバーで選んでいる項目（見出しなら Nothing）、ほかの場所では一覧で
     ''' 選んでいる項目のうちフォーカスのある項目、何も選んでいなければ表示中のフォルダ（候補表示・検索結果では、その下のフォルダ）。
+    ''' サイドバーのクイックアクセスの項目は表示用の表記で返し、照合用の表記と違えば、照合用の表記を matchingPath に入れる（開く側が、今も同じ場所を
+    ''' 指すかを確かめる。02 §4.2、07 §1 #315。ほかは Nothing）。
     ''' </summary>
-    Private Function TerminalTarget() As Tuple(Of String, Boolean)
+    Private Function TerminalTarget(Optional ByRef matchingPath As String = Nothing) As Tuple(Of String, Boolean)
+        matchingPath = Nothing
         If SidebarTree.Focused Then
             Dim entry As SidebarEntry = If(SidebarTree.SelectedNode Is Nothing, Nothing, SidebarEntryOf(SidebarTree.SelectedNode))
-            Return If(entry Is Nothing, Nothing, Tuple.Create(entry.Path, entry.IsFolder))
+            If entry Is Nothing Then Return Nothing
+            If Not String.Equals(entry.DisplayPath, entry.Path, StringComparison.Ordinal) Then matchingPath = entry.Path
+            Return Tuple.Create(entry.DisplayPath, entry.IsFolder)
         End If
         Dim index As Integer = FocusedSelectedIndex()
         If index >= 0 Then
@@ -647,12 +652,21 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private Async Sub OpenTerminal()
         If _openingTerminal OrElse IsDisposed Then Return
-        Dim target As Tuple(Of String, Boolean) = TerminalTarget()
+        Dim matchingPath As String = Nothing
+        Dim target As Tuple(Of String, Boolean) = TerminalTarget(matchingPath)
         If target Is Nothing Then Return
-        Dim folder As String = FolderPath.Normalize(If(target.Item2, target.Item1, FolderPath.GetParent(target.Item1)))
-        If folder Is Nothing Then Return
+        Dim folder As String = Nothing
         _openingTerminal = True
         Try
+            Dim path As String = target.Item1
+            If matchingPath IsNot Nothing Then
+                ' サイドバーのクイックアクセスの項目の表示用の表記が、今も同じ場所を指すかを確かめる（指さなければ照合用の表記で開いて知らせる。07 §1 #315）
+                path = Await AppServices.ChooseOpenPathAsync(path, matchingPath)
+                If IsDisposed Then Return
+                If Not String.Equals(path, target.Item1, StringComparison.Ordinal) Then MessageLabel.Text = AppServices.DisplayPathFallbackNotice(path)
+            End If
+            folder = FolderPath.Normalize(If(target.Item2, path, FolderPath.GetParent(path)))
+            If folder Is Nothing Then Return
             Dim status As LocationStatus = (Await AppServices.Locations.CheckAsync(folder, LocationProbe.OpenTimeout, readInsideUnavailableRoot:=True)).Status
             If IsDisposed Then Return
             If status = LocationStatus.Missing Then

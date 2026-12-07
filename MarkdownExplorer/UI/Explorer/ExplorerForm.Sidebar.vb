@@ -43,8 +43,9 @@ Partial Public Class ExplorerForm
     Private NotInheritable Class SidebarEntry
 
         Public Sub New(path As String, isFolder As Boolean, source As NavigationSource, Optional label As String = Nothing, Optional pinId As Long = 0,
-                       Optional [alias] As String = Nothing)
+                       Optional [alias] As String = Nothing, Optional displayPath As String = Nothing)
             Me.Path = path
+            Me.DisplayPath = If(String.IsNullOrEmpty(displayPath), path, displayPath)
             Me.IsFolder = isFolder
             Me.Source = source
             Me.Label = label
@@ -58,7 +59,18 @@ Partial Public Class ExplorerForm
         ''' <summary>ピンの番号（ピンでなければ 0）。</summary>
         Public ReadOnly Property PinId As Long
 
+        ''' <summary>
+        ''' 照合用の表記（ピン・利用の記録のパス。ドライブ／ネットワークの項目は、その場所）。場所の状態・外す・よく使うから外す・履歴から削除・付け替え・
+        ''' 別名の索引の確かめ・ピン留め済みかの判定に使う（02 §4.2、07 §1 #315）。
+        ''' </summary>
         Public ReadOnly Property Path As String
+
+        ''' <summary>
+        ''' 表示用の表記（使った人が使った表記。なければ <see cref="Path"/>）。出す名前・ヒント・知らせ・移る先（今も同じ場所を指すかを確かめてから）・
+        ''' パスのコピーに使う（02 §4.2、07 §1 #315）。
+        ''' </summary>
+        Public ReadOnly Property DisplayPath As String
+
         Public ReadOnly Property IsFolder As Boolean
         Public ReadOnly Property Source As NavigationSource
 
@@ -175,8 +187,9 @@ Partial Public Class ExplorerForm
                 If group.Pins.Count = 0 AndAlso group.Name = PinStore.UncategorizedName Then Continue For
                 Dim groupNode As New TreeNode(group.Name) With {.Tag = New SidebarGroup(group.Id), .ImageIndex = 0, .SelectedImageIndex = 0}
                 For Each pin As Pin In group.Pins
-                    Dim label As String = If(pin.Alias, LocationName(pin.Path))
-                    Dim node As New TreeNode(label) With {.Tag = New SidebarEntry(pin.Path, pin.IsFolder, NavigationSource.Pin, label, pin.Id, pin.Alias)}
+                    ' 名前・ヒントは表示用の表記（ピン留めしたときの表記。07 §1 #315）、場所の状態は照合用の表記で
+                    Dim label As String = If(pin.Alias, LocationName(pin.DisplayPath))
+                    Dim node As New TreeNode(label) With {.Tag = New SidebarEntry(pin.Path, pin.IsFolder, NavigationSource.Pin, label, pin.Id, pin.Alias, pin.DisplayPath)}
                     Dim status As LocationStatus
                     ApplyLocationStatus(node, If(_locationStatuses.TryGetValue(pin.Path, status), status, LocationStatus.Available))
                     SetSidebarIcon(node, IconKeyOf(pin.Path, pin.IsFolder))
@@ -285,7 +298,7 @@ Partial Public Class ExplorerForm
 
     ''' <summary>
     ''' サイドバーの項目に、場所の有無を映す（見つからない・未接続は薄い色で、名前の後ろとヒントに添える）。見つからないピンは「リンク切れ」（付け替えられる）、
-    ''' よく使う・最近使ったは「見つかりません」と添える。
+    ''' よく使う・最近使ったは「見つかりません」と添える。ヒントのパスは表示用の表記（07 §1 #315）。
     ''' </summary>
     Private Shared Sub ApplyLocationStatus(node As TreeNode, status As LocationStatus)
         Dim entry As SidebarEntry = DirectCast(node.Tag, SidebarEntry)
@@ -294,15 +307,15 @@ Partial Public Class ExplorerForm
             Case LocationStatus.Missing
                 node.Text = label & If(entry.PinId <> 0, "（リンク切れ）", "（見つかりません）")
                 node.ForeColor = SystemColors.GrayText
-                node.ToolTipText = entry.Path & vbCrLf & "見つかりません（移動・削除された）"
+                node.ToolTipText = entry.DisplayPath & vbCrLf & "見つかりません（移動・削除された）"
             Case LocationStatus.Unavailable
                 node.Text = label & "（未接続）"
                 node.ForeColor = SystemColors.GrayText
-                node.ToolTipText = entry.Path & vbCrLf & "未接続です（場所につながりません）"
+                node.ToolTipText = entry.DisplayPath & vbCrLf & "未接続です（場所につながりません）"
             Case Else
                 node.Text = label
                 node.ForeColor = Color.Empty
-                node.ToolTipText = entry.Path
+                node.ToolTipText = entry.DisplayPath
         End Select
     End Sub
 
@@ -377,34 +390,38 @@ Partial Public Class ExplorerForm
     ''' サイドバーの項目への操作（クリック・Enter・ダブルクリック・中クリック・Ctrl+Enter）を行う。何をするかは Core の <see cref="SidebarActions"/>
     ''' で決める（02 §4.1。07 §1 #265。M4-30）。フォルダへ移ったときは、節の種類で利用として数える（ピンなどから移ったフォルダはすぐ。02 §4.3、M1-91）。
     ''' ファイルはクリックでは開かずに場所を出し（利用に数えない）、ダブルクリックで開く（開いたら数える）。
+    ''' 移る先は表示用の表記（今も照合用と同じ場所を指すかを確かめてから。指さなければ照合用の表記で移って知らせる。02 §4.2、07 §1 #315）。
     ''' </summary>
     Private Sub PerformSidebarAction(entry As SidebarEntry, gesture As SidebarGesture)
         Select Case SidebarActions.ActionFor(entry.IsFolder, IsMarkdownName(LocationName(entry.Path)), gesture)
             Case SidebarAction.Navigate
-                NavigateTo(entry.Path, entry.Source)
+                OpenDisplayPath(entry.DisplayPath, entry.Path, Sub(target, notice) LoadFolder(target, -1, Nothing, usage:=entry.Source, loaded:=NoticeWhenLoaded(notice)))
             Case SidebarAction.Reveal
-                RevealSidebarFile(entry.Path)
+                OpenDisplayPath(entry.DisplayPath, entry.Path, Sub(target, notice) RevealSidebarFile(target, notice))
             Case SidebarAction.Open
-                OpenItem(entry.Path, New FileEntry(LocationName(entry.Path), IO.FileAttributes.Normal, 0, DateTime.MinValue))
+                OpenDisplayPath(entry.DisplayPath, entry.Path, Sub(target, notice) OpenItem(target, New FileEntry(LocationName(target), IO.FileAttributes.Normal, 0, DateTime.MinValue)))
             Case SidebarAction.OpenInNewTab
-                OpenFolderInNewTab(entry.Path, entry.Source)
+                OpenDisplayPath(entry.DisplayPath, entry.Path, (Sub(target, notice) OpenFolderInNewTab(target, entry.Source)), movesHere:=False)
             Case SidebarAction.OpenInNewViewer
-                OpenInViewer(entry.Path, 0, newWindow:=True)
+                OpenDisplayPath(entry.DisplayPath, entry.Path, (Sub(target, notice) OpenInViewer(target, 0, newWindow:=True)), movesHere:=False)
         End Select
     End Sub
 
     ''' <summary>
     ''' サイドバーのファイルの、ファイルのあるフォルダを一覧に出して、そのファイルを選ぶ（開かない。利用に数えない。02 §4.1。M4-30）。親フォルダを開けなければ、
     ''' フォルダへ移れなかったときと同じ知らせ（LoadFolder）。親は出せたがファイルが一覧にない（消えた・隠しファイルを表示していない）ときは、何も選ばずに
-    ''' 知らせる（索引からは消さない）。
+    ''' 知らせる（索引からは消さない）。notice があれば、出し終えたときにステータスバーに出す（表示用の表記で移れなかった。07 §1 #315）。
     ''' </summary>
-    Private Sub RevealSidebarFile(path As String)
+    Private Sub RevealSidebarFile(path As String, Optional notice As String = Nothing)
         Dim parent As String = FolderPath.GetParent(path)
         If parent Is Nothing Then Return
         Dim name As String = FolderPath.GetName(path)
         LoadFolder(parent, -1, name,
                    loaded:=Sub()
-                               If _contents.Entries.Any(Function(item) item IsNot Nothing AndAlso String.Equals(item.Name, name, StringComparison.OrdinalIgnoreCase)) Then Return
+                               If _contents.Entries.Any(Function(item) item IsNot Nothing AndAlso String.Equals(item.Name, name, StringComparison.OrdinalIgnoreCase)) Then
+                                   If notice IsNot Nothing Then MessageLabel.Text = notice
+                                   Return
+                               End If
                                MessageLabel.Text = "一覧にありません（消えたか、隠しファイルです）: " & path
                            End Sub)
     End Sub
@@ -423,9 +440,12 @@ Partial Public Class ExplorerForm
         ' 確かめている間に、また押されても重ねない（ダイアログが 2 つ出る・外した後に足し直す、を防ぐ）
         If _togglingPin Then Return
         Dim items As New List(Of Tuple(Of String, Boolean))()
+        ' よく使う・最近使ったの項目（新しいピンに、表示用の表記を覚えさせる。07 §1 #315）
+        Dim usageEntry As SidebarEntry = Nothing
         If SidebarTree.Focused Then
             Dim entry As SidebarEntry = If(SidebarTree.SelectedNode Is Nothing, Nothing, SidebarEntryOf(SidebarTree.SelectedNode))
             If entry IsNot Nothing Then items.Add(Tuple.Create(entry.Path, entry.IsFolder))
+            If entry IsNot Nothing AndAlso entry.PinId = 0 Then usageEntry = entry
         Else
             items.AddRange(SelectedItemsForPin())
         End If
@@ -440,6 +460,9 @@ Partial Public Class ExplorerForm
             ' 外すピンに別名があれば、先に確かめる（別名は、もう一度ピン留めしても戻らない。02 §4.2、M1-98b）
             Dim aliased As List(Of Pin)
             Try
+                ' よく使う・最近使ったの項目は、表示用の表記が今も同じ場所を指せば、その表記でピン留めする（新しいピンがその表記で出る。ピンの項目は
+                ' 照合用の表記のまま外す）
+                If usageEntry IsNot Nothing Then items(0) = Tuple.Create(Await AppServices.ChooseOpenPathAsync(usageEntry.DisplayPath, usageEntry.Path), usageEntry.IsFolder)
                 aliased = Await Task.Run(Function() PinActions.AliasedPinsToRemove(pins, items, AddressOf AppServices.ResolveNotation))
             Catch ex As Exception
                 AppServices.Log.Write(LogLevel.Warning, "ピン留め・解除の前に、ピンを読めなかった", ex)
@@ -847,11 +870,12 @@ Partial Public Class ExplorerForm
         End Try
         If IsDisposed Then Return
         If candidates.Count = 0 Then
-            MessageLabel.Text = If(pinnedCount > 0, "同じ名前の場所は、どれもピン留め済みです: ", "索引に同じ名前の場所が見つかりません: ") & LocationName(entry.Path)
+            MessageLabel.Text = If(pinnedCount > 0, "同じ名前の場所は、どれもピン留め済みです: ", "索引に同じ名前の場所が見つかりません: ") & LocationName(entry.DisplayPath)
             Return
         End If
         MessageLabel.Text = ""
         Dim target As String
+        ' 元の場所は、候補（索引の表記）と見比べられるように、照合用の表記で出す（付け替えると表示用の表記は消える。07 §1 #315）
         Using dialog As New RelinkPinForm(entry.Path, candidates)
             If dialog.ShowDialog(Me) <> DialogResult.OK Then Return
             target = dialog.SelectedPath
@@ -922,7 +946,7 @@ Partial Public Class ExplorerForm
         If node.TreeView Is Nothing Then Return False
         If IsPinNode(node) Then
             Dim entry As SidebarEntry = DirectCast(node.Tag, SidebarEntry)
-            node.Text = If(entry.Alias, LocationName(entry.Path))
+            node.Text = If(entry.Alias, LocationName(entry.DisplayPath))
         End If
         ' 編集は、この操作で始めたときだけ（選んだ項目をもう一度押して、思わず編集にならないように）
         SidebarTree.LabelEdit = True
@@ -1018,7 +1042,7 @@ Partial Public Class ExplorerForm
         Dim entry As SidebarEntry = DirectCast(node.Tag, SidebarEntry)
         Dim pins As PinStore = _watchedPins
         Dim text As String = If(e.Label Is Nothing, Nothing, e.Label.Trim())
-        If pins Is Nothing OrElse text Is Nothing OrElse (entry.Alias Is Nothing AndAlso (text = LocationName(entry.Path) OrElse text.Length = 0)) OrElse
+        If pins Is Nothing OrElse text Is Nothing OrElse (entry.Alias Is Nothing AndAlso (text = LocationName(entry.DisplayPath) OrElse text.Length = 0)) OrElse
            (entry.Alias IsNot Nothing AndAlso text = entry.Alias) Then
             ' 取り消した・変えていない。表示を元に戻す（編集を終えてから）
             e.CancelEdit = True
@@ -1062,7 +1086,7 @@ Partial Public Class ExplorerForm
         End If
         If IsDisposed Then Return
         If text.Length = 0 Then
-            MessageLabel.Text = "別名を外しました: " & entry.Path
+            MessageLabel.Text = "別名を外しました: " & entry.DisplayPath
         ElseIf inIndex Then
             MessageLabel.Text = "別名を付けました: " & text
         Else
@@ -1146,7 +1170,7 @@ Partial Public Class ExplorerForm
         If entry.Alias IsNot Nothing AndAlso Not ConfirmUnpinAliased({entry.Alias}) Then Return
         Try
             Await Task.Run(Function() pins.RemovePin(entry.PinId))
-            If Not IsDisposed Then MessageLabel.Text = "ピン留めを外しました: " & entry.Path
+            If Not IsDisposed Then MessageLabel.Text = "ピン留めを外しました: " & entry.DisplayPath
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Warning, "ピン留めを外せなかった", ex)
             If Not IsDisposed Then MessageLabel.Text = "ピン留めを外せませんでした（" & ex.Message & "）"

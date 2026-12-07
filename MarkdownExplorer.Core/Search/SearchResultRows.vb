@@ -35,12 +35,22 @@ Namespace Search
 
         Friend Sub New(fullPath As String, name As String, location As String, flags As EntryFlags, rootId As UShort, size As Long, lastWriteTimeUtc As DateTime,
                        quality As MatchQuality, nameHighlights As IReadOnlyList(Of TextRange), [alias] As String, aliasHighlights As IReadOnlyList(Of TextRange),
-                       Optional kind As SearchRowKind = SearchRowKind.Item, Optional status As SearchRowStatus = SearchRowStatus.Normal)
+                       Optional kind As SearchRowKind = SearchRowKind.Item, Optional status As SearchRowStatus = SearchRowStatus.Normal,
+                       Optional displayPath As String = Nothing)
             Me.Kind = kind
             Me.Status = status
             Me.FullPath = fullPath
             Me.Name = name
             Me.Location = location
+            If String.IsNullOrEmpty(displayPath) OrElse String.Equals(displayPath, fullPath, StringComparison.Ordinal) Then
+                Me.DisplayLocation = location
+            Else
+                Me.DisplayPath = displayPath
+                Dim displayName As String = Nothing
+                Dim parent As String = Nothing
+                SplitPath(displayPath, displayName, parent)
+                Me.DisplayLocation = parent
+            End If
             Me.Flags = flags
             Me.RootId = rootId
             Me.Size = size
@@ -84,20 +94,26 @@ Namespace Search
         Public Shared Function ForPath(fullPath As String, isFolder As Boolean, status As SearchRowStatus, Optional size As Long = 0,
                                        Optional lastWriteTimeUtc As DateTime = Nothing) As SearchResultRow
             If String.IsNullOrEmpty(fullPath) Then Throw New ArgumentException("パスが空です。", NameOf(fullPath))
+            Dim name As String = Nothing
+            Dim location As String = Nothing
+            SplitPath(fullPath, name, location)
+            Return New SearchResultRow(fullPath, name, location, If(isFolder, EntryFlags.Directory, EntryFlags.None), 0US, size,
+                                       If(lastWriteTimeUtc = Nothing, DateTime.MinValue, lastWriteTimeUtc), MatchQuality.None,
+                                       Array.Empty(Of TextRange)(), Nothing, Array.Empty(Of TextRange)(), SearchRowKind.Item, status)
+        End Function
+
+        ''' <summary>パスの名前と場所（親のフォルダ）。ドライブの直下（<c>C:\</c>）と共有（<c>\\server\share</c>）は、それ自体が名前で、場所は空。</summary>
+        Private Shared Sub SplitPath(fullPath As String, ByRef name As String, ByRef location As String)
             Dim trimmed As String = If(fullPath.Length > 3, fullPath.TrimEnd("\"c), fullPath)
             Dim cut As Integer = trimmed.LastIndexOf("\"c)
-            Dim name As String = trimmed
-            Dim location As String = ""
-            ' ドライブの直下（C:\）と共有（\\server\share）は、それ自体が名前
+            name = trimmed
+            location = ""
             If cut > 0 AndAlso Not (trimmed.StartsWith("\\", StringComparison.Ordinal) AndAlso trimmed.IndexOf("\"c, 2) = cut) AndAlso cut < trimmed.Length - 1 Then
                 name = trimmed.Substring(cut + 1)
                 location = trimmed.Substring(0, cut)
                 If location.Length = 2 AndAlso location(1) = ":"c Then location &= "\"
             End If
-            Return New SearchResultRow(fullPath, name, location, If(isFolder, EntryFlags.Directory, EntryFlags.None), 0US, size,
-                                       If(lastWriteTimeUtc = Nothing, DateTime.MinValue, lastWriteTimeUtc), MatchQuality.None,
-                                       Array.Empty(Of TextRange)(), Nothing, Array.Empty(Of TextRange)(), SearchRowKind.Item, status)
-        End Function
+        End Sub
 
         ''' <summary>
         ''' 確かめて見つかった場所の行（候補表示で、索引にない場所の有無を確かめたとき。M1 のレビュー）。属性（クラウドのみ・隠しなど）・大きさ・
@@ -138,6 +154,16 @@ Namespace Search
 
         ''' <summary>場所（親のフォルダの表示用のフルパス。ルートのフォルダは、ルートのパスの名前より前の部分。ドライブの直下・共有は空）。</summary>
         Public ReadOnly Property Location As String
+
+        ''' <summary>
+        ''' 表示用の表記（候補表示の行で、利用の記録に覚えた表示用の表記〔<see cref="CandidatePath.DisplayPath"/>〕が <see cref="FullPath"/> と違うとき。
+        ''' 02 §4.2、07 §1 #315）。場所の列の文字（<see cref="DisplayLocation"/>）と、開く先（呼び出し側が、今も同じ場所を指すかを確かめてから）に使う。
+        ''' ほかの操作（ファイル操作・パスのコピー・ドラッグ・索引への反映・開けなかったときの索引からの削除）は <see cref="FullPath"/>。なければ Nothing。
+        ''' </summary>
+        Public ReadOnly Property DisplayPath As String
+
+        ''' <summary>場所の列に出す文字（<see cref="DisplayPath"/> があれば、その親のフォルダ。なければ <see cref="Location"/>）。</summary>
+        Public ReadOnly Property DisplayLocation As String
 
         Public ReadOnly Property Flags As EntryFlags
         Public ReadOnly Property RootId As UShort
@@ -202,6 +228,18 @@ Namespace Search
             Dim placed As SearchResultRow = ForPath(newFullPath, IsFolder, Status)
             Return New SearchResultRow(newFullPath, placed.Name, placed.Location, Flags, RootId, Size, LastWriteTimeUtc, Quality,
                                        Array.Empty(Of TextRange)(), Nothing, Array.Empty(Of TextRange)(), SearchRowKind.Item, Status) With {.DocumentId = DocumentId}
+        End Function
+
+        ''' <summary>
+        ''' 表示用の表記を添えた行（<see cref="DisplayPath"/>。候補表示の行を、場所を確かめた行に替えるときに引き継ぐ。07 §1 #315）。ほかはそのまま
+        ''' （抜粋も）。displayPath が空か <see cref="FullPath"/> と同じなら、表示用の表記のない行。見出しの行なら InvalidOperationException。
+        ''' </summary>
+        Public Function WithDisplayPath(displayPath As String) As SearchResultRow
+            If Kind <> SearchRowKind.Item Then Throw New InvalidOperationException("見出しの行にはパスがない")
+            Dim row As New SearchResultRow(FullPath, Name, Location, Flags, RootId, Size, LastWriteTimeUtc, Quality, NameHighlights, [Alias], AliasHighlights,
+                                           Kind, Status, displayPath) With {.DocumentId = DocumentId}
+            If _snippetText IsNot Nothing Then row.SetSnippet(_snippetText, _snippetHighlights)
+            Return row
         End Function
 
     End Class
@@ -307,7 +345,8 @@ Namespace Search
         ''' <summary>
         ''' 候補表示の場所（M1-86）を、表示用の行にする（読み取りのロックの中で呼ぶ）。索引にある場所は索引の大きさ・更新日時で、ない場所は
         ''' <see cref="SearchRowStatus.NotIndexed"/> の行にする（有無は、呼び出し側が UI スレッドの外で確かめる）。並びは candidates のまま。
-        ''' unavailableRoots のルートの項目は <see cref="SearchRowStatus.RootUnavailable"/>（M1-90）。
+        ''' unavailableRoots のルートの項目は <see cref="SearchRowStatus.RootUnavailable"/>（M1-90）。索引は照合用の表記（<see cref="CandidatePath.Path"/>）で
+        ''' 引き、表示用の表記（<see cref="CandidatePath.DisplayPath"/>）が照合用と違えば、行に添える（<see cref="SearchResultRow.DisplayPath"/>。07 §1 #315）。
         ''' </summary>
         Public Shared Function FromCandidates(index As NameIndex, candidates As IEnumerable(Of CandidatePath),
                                               Optional unavailableRoots As ICollection(Of UShort) = Nothing) As List(Of SearchResultRow)
@@ -315,11 +354,10 @@ Namespace Search
             Dim rows As New List(Of SearchResultRow)()
             For Each candidate As CandidatePath In candidates
                 Dim found As Integer = If(index Is Nothing, -1, index.FindPath(candidate.Path))
-                If found < 0 OrElse index.IsDeleted(found) Then
-                    rows.Add(SearchResultRow.ForPath(candidate.Path, candidate.IsFolder, SearchRowStatus.NotIndexed))
-                    Continue For
-                End If
-                rows.Add(ForEntry(index, found, unavailableRoots))
+                Dim row As SearchResultRow = If(found < 0 OrElse index.IsDeleted(found),
+                                                SearchResultRow.ForPath(candidate.Path, candidate.IsFolder, SearchRowStatus.NotIndexed),
+                                                ForEntry(index, found, unavailableRoots))
+                rows.Add(If(String.Equals(candidate.DisplayPath, candidate.Path, StringComparison.Ordinal), row, row.WithDisplayPath(candidate.DisplayPath)))
             Next
             Return rows
         End Function

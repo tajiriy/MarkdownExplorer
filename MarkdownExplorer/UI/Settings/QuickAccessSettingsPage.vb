@@ -190,8 +190,9 @@ Public Class QuickAccessSettingsPage
             HiddenList.Items.Clear()
             _hiddenPaths.Clear()
             For Each entry As UsageEntry In entries
+                ' 戻すときは照合用の表記、一覧に出すのは表示用の表記（07 §1 #315）
                 _hiddenPaths.Add(entry.Path)
-                HiddenList.Items.Add(DisplayText(entry.Path))
+                HiddenList.Items.Add(DisplayText(entry.DisplayPath))
                 If selected.Contains(entry.Path) Then HiddenList.SetSelected(HiddenList.Items.Count - 1, True)
             Next
         Finally

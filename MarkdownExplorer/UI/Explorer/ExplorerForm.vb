@@ -891,6 +891,7 @@ Public Class ExplorerForm
     ''' <summary>
     ''' 一覧の行 index の項目を、ほかの場所で開く（中クリック・右クリックメニューの「新しいタブで開く」「新しいウィンドウで開く」。M1-24・M2-50・M3-26・
     ''' M4-20）。フォルダは newTab なら新しいタブ（後ろ）、そうでなければ新しいエクスプローラウィンドウ。Markdown は新しいビューワ。ほかのファイルには何もしない。
+    ''' 候補の行に表示用の表記があれば、その表記で開く（今も同じ場所を指すかを確かめてから。02 §4.2、07 §1 #315）。
     ''' </summary>
     Private Sub OpenIndexElsewhere(index As Integer, newTab As Boolean)
         If index < 0 Then Return
@@ -898,7 +899,10 @@ Public Class ExplorerForm
             If index >= _resultRows.Count OrElse _resultRows(index).Kind <> Core.Search.SearchRowKind.Item Then Return
             Dim row As Core.Search.SearchResultRow = _resultRows(index)
             If row.IsFolder Then
-                If newTab Then OpenFolderInNewTab(row.FullPath, NavigationSource.SearchResult) Else OpenNewWindow(row.FullPath, NavigationSource.SearchResult)
+                OpenDisplayPath(row.DisplayPath, row.FullPath,
+                                Sub(target, notice)
+                                    If newTab Then OpenFolderInNewTab(target, NavigationSource.SearchResult) Else OpenNewWindow(target, NavigationSource.SearchResult)
+                                End Sub, movesHere:=False)
             ElseIf IsMarkdownName(row.Name) Then
                 OpenResultInNewViewer(row)
             End If
@@ -921,11 +925,15 @@ Public Class ExplorerForm
         Return OpenAction.For(New FileEntry(name, IO.FileAttributes.Normal, 0, DateTime.MinValue), AppServices.Settings.General.MarkdownExtensions) = OpenActionKind.OpenInViewer
     End Function
 
-    ''' <summary>検索結果の Markdown を、新しいビューワで開く（未接続のルートの項目は、開く前につながるかを確かめる。Enter と同じ。M2-50）。</summary>
+    ''' <summary>
+    ''' 検索結果の Markdown を、新しいビューワで開く（未接続のルートの項目は、開く前につながるかを確かめる。Enter と同じ。M2-50）。候補の行に表示用の表記が
+    ''' あれば、その表記で開く（今も同じ場所を指すかを確かめてから。07 §1 #315）。
+    ''' </summary>
     Private Async Sub OpenResultInNewViewer(row As Core.Search.SearchResultRow)
         Try
             If Not Await EnsureReachableAsync(row) OrElse IsDisposed Then Return
-            OpenInViewer(row.FullPath, row.Size, newWindow:=True)
+            Dim size As Long = row.Size
+            OpenDisplayPath(row.DisplayPath, row.FullPath, (Sub(target, notice) OpenInViewer(target, size, newWindow:=True)), movesHere:=False)
         Catch ex As Exception
             ' 想定外（記録する。Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Error, "検索結果を新しいビューワで開けなかった: " & row.FullPath, ex)
@@ -1848,14 +1856,18 @@ Public Class ExplorerForm
     ''' fullPath の項目 entry を開く（<see cref="OpenEntry"/>。検索結果の行からも。M1-85）。fromSearch（検索結果・候補から開いた）なら、開けなかったときに
     ''' 見つからなければ索引から消して知らせる（02 §2.5 の「開けなかったとき」、M1-89a）。
     ''' 利用として数える（02 §4.3、M1-91）: ファイルは開けたらすぐ。フォルダは、検索結果からならすぐ、一覧からなら 3 秒表示してから。
+    ''' indexPath は、開けなかったときに索引から消す項目のパス（候補の行を表示用の表記で開くとき。照合用の表記。07 §1 #315。Nothing なら fullPath）。
+    ''' notice は、フォルダを出し終えたときにステータスバーに出す知らせ（表示用の表記で移れなかった。Nothing なら出さない）。
     ''' </summary>
     Private Async Sub OpenItem(fullPath As String, entry As FileEntry, Optional fromSearch As Boolean = False,
-                               Optional highlightTerms As IReadOnlyList(Of String) = Nothing)
+                               Optional highlightTerms As IReadOnlyList(Of String) = Nothing, Optional indexPath As String = Nothing,
+                               Optional notice As String = Nothing)
         Dim action As OpenActionKind = OpenAction.For(entry, AppServices.Settings.General.MarkdownExtensions)
         Dim source As NavigationSource = If(fromSearch, NavigationSource.SearchResult, NavigationSource.List)
+        Dim failurePath As String = If(indexPath, fullPath)
         If action = OpenActionKind.Navigate Then
             If fromSearch Then
-                LoadFolder(fullPath, -1, Nothing, failed:=Sub(ex) HandleSearchOpenFailure(fullPath, ex), usage:=source)
+                LoadFolder(fullPath, -1, Nothing, failed:=Sub(ex) HandleSearchOpenFailure(failurePath, ex), usage:=source, loaded:=NoticeWhenLoaded(notice))
             Else
                 NavigateTo(fullPath, source)
             End If
@@ -1879,9 +1891,56 @@ Public Class ExplorerForm
             End If
             ' 長いパスを OS が扱えなかったときは、その旨を出す（01 §7.3。関連付けアプリが開けなかったときは成功が返るので、アプリ側の表示に任せる。M3-29a）
             If Not IsDisposed Then MessageLabel.Text = "開けません: " & entry.Name & "（" & If(ShellPathLimit.Describe(ex, {fullPath}), ex.Message) & "）"
-            If fromSearch AndAlso Not IsDisposed AndAlso TypeOf ex Is ComponentModel.Win32Exception Then HandleSearchOpenFailure(fullPath, ex)
+            If fromSearch AndAlso Not IsDisposed AndAlso TypeOf ex Is ComponentModel.Win32Exception Then HandleSearchOpenFailure(failurePath, ex)
         End Try
     End Sub
+
+    ''' <summary>表示用の表記で開く操作の回数（確かめている間に、また開いたら、前の確かめの結果では開かない。07 §1 #315）。</summary>
+    Private _displayOpenVersion As Integer
+
+    ''' <summary>
+    ''' クイックアクセスの表示用の表記 displayPath で開く（サイドバー・候補表示。02 §4.2、07 §1 #315）。照合用の表記 path と違えば、UI スレッドの外で、
+    ''' 今も同じ場所を指すかを確かめてから、open に開く先を渡す（指さなければ path と知らせの文字を渡し、ステータスバーにも出す。フォルダを移る open は、
+    ''' 出し終えたときにも知らせを出す〔移るとステータスバーを消すため〕）。確かめている間は、ステータスバーに「場所を確かめています」と出す。確かめている
+    ''' 間に、また開いた・ウィンドウを閉じたなら開かない。movesHere（このウィンドウの表示を替える open）なら、ほかの場所へ移ったときも開かない（新しい
+    ''' タブ・ウィンドウ・ビューワで開く open は、移っても開く）。同じ表記（ドライブ／ネットワークの項目など）なら、確かめずにすぐ開く。
+    ''' </summary>
+    Private Async Sub OpenDisplayPath(displayPath As String, path As String, open As Action(Of String, String), Optional movesHere As Boolean = True)
+        _displayOpenVersion += 1
+        If String.IsNullOrEmpty(displayPath) OrElse String.Equals(displayPath, path, StringComparison.Ordinal) Then
+            open(path, Nothing)
+            Return
+        End If
+        Dim version As Integer = _displayOpenVersion
+        Dim navigation As Integer = _navigationVersion
+        ' ネットワークが遅いと確かめに時間がかかるので、その間は知らせる（開いたら消す）
+        Dim checking As String = "場所を確かめています: " & displayPath
+        MessageLabel.Text = checking
+        Try
+            Dim target As String = Await AppServices.ChooseOpenPathAsync(displayPath, path)
+            If IsDisposed Then Return
+            If MessageLabel.Text = checking Then MessageLabel.Text = ""
+            If version <> _displayOpenVersion OrElse (movesHere AndAlso navigation <> _navigationVersion) Then Return
+            If String.Equals(target, displayPath, StringComparison.Ordinal) Then
+                open(target, Nothing)
+                Return
+            End If
+            AppServices.Log.Write(LogLevel.Info, "表示用の表記が別の場所を指すので、照合用の表記で開く: " & displayPath & " → " & target)
+            Dim notice As String = AppServices.DisplayPathFallbackNotice(target)
+            open(target, notice)
+            If Not IsDisposed Then MessageLabel.Text = notice
+        Catch ex As Exception
+            ' 想定外（開く処理の途中など）。記録して知らせる（Async Sub の外へ出さない）
+            AppServices.Log.Write(LogLevel.Error, "表示用の表記で開く途中で想定外のエラー: " & displayPath, ex)
+            If Not IsDisposed Then MessageLabel.Text = "開けませんでした（ログを確認してください）: " & displayPath
+        End Try
+    End Sub
+
+    ''' <summary>フォルダを出し終えたときに、ステータスバーに notice を出す処理（LoadFolder の loaded に渡す。notice が Nothing なら Nothing）。</summary>
+    Private Function NoticeWhenLoaded(notice As String) As Action
+        If notice Is Nothing Then Return Nothing
+        Return Sub() MessageLabel.Text = notice
+    End Function
 
     ''' <summary>
     ''' Markdown をビューワで開く（02 §7.3。M2-39。最後にアクティブだったビューワで開き、なければ新しく開く）。size（一覧・索引の大きさ）が 10MB を

@@ -151,6 +151,45 @@ Public Class QuickAccessCandidatesTests
         Assert.AreEqual(SearchRowKind.Item, rows(0).Kind)
         Assert.AreEqual(SearchRowStatus.Missing, SearchResultRow.ForPath("D:\x", False, SearchRowStatus.Missing).Status)
         Assert.AreEqual(1, SearchResultRows.FromCandidates(Nothing, {candidates(0)}).Count, "索引がまだなければ、すべて確かめていない行")
+        Assert.IsTrue(rows.All(Function(row) row.DisplayPath Is Nothing AndAlso row.DisplayLocation = row.Location), "表示用の表記がなければ添えない")
+    End Sub
+
+    ''' <summary>
+    ''' 候補の行の表示用の表記（07 §1 #315）: 照合用の表記で索引を引き、表示用の表記が違えば行に添え、場所の列はその親にする（パス・名前・場所は照合用のまま）。
+    ''' 同じなら添えない。場所を確かめた行に替えるときは引き継ぐ。
+    ''' </summary>
+    <TestMethod>
+    Public Sub AddsDisplayPathToCandidateRows()
+        Dim index As New NameIndex(New TextNormalizer(True))
+        Dim root As Integer = index.Add(-1, "\\server\share", EntryFlags.Directory, 0US, 0, 0)
+        Dim docs As Integer = index.Add(root, "docs", EntryFlags.Directory, 0US, 0, 0)
+        index.Add(docs, "spec.md", EntryFlags.None, 0US, 2048, 0)
+        Dim candidates As CandidatePath() = {
+            New CandidatePath("\\server\share\docs\spec.md", False, CandidateSection.Frequent, "J:\docs\spec.md"),
+            New CandidatePath("\\server\share\other", True, CandidateSection.Recent, "J:\other"),
+            New CandidatePath("\\server\share", True, CandidateSection.Recent, "J:\"),
+            New CandidatePath("D:\work", True, CandidateSection.Recent, "D:\work")}
+        Dim rows As List(Of SearchResultRow) = SearchResultRows.FromCandidates(index, candidates)
+        Assert.AreEqual("\\server\share\docs\spec.md", rows(0).FullPath, "索引の表記のまま")
+        Assert.AreEqual(2048L, rows(0).Size, "索引は照合用の表記で引く")
+        Assert.AreEqual("\\server\share\docs", rows(0).Location)
+        Assert.AreEqual("J:\docs\spec.md", rows(0).DisplayPath)
+        Assert.AreEqual("J:\docs", rows(0).DisplayLocation)
+        Assert.AreEqual(SearchRowStatus.NotIndexed, rows(1).Status)
+        Assert.AreEqual("J:\other", rows(1).DisplayPath, "索引にない場所にも添える")
+        Assert.AreEqual("J:\", rows(1).DisplayLocation)
+        Assert.AreEqual("J:\", rows(2).DisplayPath)
+        Assert.AreEqual("", rows(2).DisplayLocation, "ドライブの直下は、それ自体が名前")
+        Assert.IsNull(rows(3).DisplayPath, "照合用と同じ表記なら添えない")
+        Assert.AreEqual("D:\", rows(3).DisplayLocation)
+
+        Dim checkedRow As SearchResultRow = SearchResultRow.ForPath(rows(1).FullPath, True, SearchRowStatus.Missing).WithDisplayPath(rows(1).DisplayPath)
+        Assert.AreEqual(SearchRowStatus.Missing, checkedRow.Status)
+        Assert.AreEqual("J:\other", checkedRow.DisplayPath, "確かめた行に替えても引き継ぐ")
+        Assert.AreEqual("\\server\share\other", checkedRow.FullPath)
+        Assert.IsNull(checkedRow.WithDisplayPath(checkedRow.FullPath).DisplayPath, "照合用と同じ表記を渡せば外す")
+        Assert.IsNull(rows(0).WithPath("\\server\share\docs\renamed.md").DisplayPath, "名前を変えた行は、表示用の表記を外す")
+        Assert.ThrowsExactly(Of InvalidOperationException)(Function() SearchResultRow.Header("よく使う").WithDisplayPath("J:\x"))
     End Sub
 
     Private Shared Function Paths(Of T)(items As IEnumerable(Of T), pathOf As Func(Of T, String)) As String

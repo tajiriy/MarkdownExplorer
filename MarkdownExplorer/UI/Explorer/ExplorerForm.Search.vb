@@ -1097,19 +1097,26 @@ Partial Public Class ExplorerForm
 
     ''' <summary>
     ''' 検索結果の行の「場所を開く」（Ctrl+Enter。02 §3.8、03 §5.1、M1-89）: 親フォルダへ移り、その項目を選ぶ。親のない項目（ドライブの直下・共有）は、
-    ''' それ自体を開く。見出しの行は何もしない。
+    ''' それ自体を開く。見出しの行は何もしない。候補の行に表示用の表記があれば、その表記で移る（今も同じ場所を指すかを確かめてから。開けなかったときに
+    ''' 索引から消すのは、照合用の表記の親。02 §4.2、07 §1 #315）。
     ''' </summary>
     Private Async Sub OpenResultLocation(row As SearchResultRow)
         If row.Kind = SearchRowKind.Header Then Return
         If Not Await EnsureReachableAsync(row) Then Return
-        Dim parent As String = FolderPath.GetParent(row.FullPath)
-        If parent Is Nothing Then
-            If row.IsFolder Then NavigateTo(row.FullPath, NavigationSource.SearchResult)
-            Return
-        End If
-        ' 親フォルダを開けなかったら、見つからなければ索引から消す（M1-89a）
-        ' 検索結果から移ったフォルダとして、利用として数える（M1-91）
-        LoadFolder(parent, -1, FolderPath.GetName(row.FullPath), failed:=Sub(ex) HandleSearchOpenFailure(parent, ex), usage:=NavigationSource.SearchResult)
+        Dim indexParent As String = FolderPath.GetParent(row.FullPath)
+        OpenDisplayPath(row.DisplayPath, row.FullPath,
+                        Sub(target, notice)
+                            Dim parent As String = FolderPath.GetParent(target)
+                            If parent Is Nothing Then
+                                If row.IsFolder Then LoadFolder(target, -1, Nothing, usage:=NavigationSource.SearchResult, loaded:=NoticeWhenLoaded(notice))
+                                Return
+                            End If
+                            ' 親フォルダを開けなかったら、見つからなければ索引から消す（M1-89a）
+                            ' 検索結果から移ったフォルダとして、利用として数える（M1-91）
+                            Dim failurePath As String = If(indexParent, parent)
+                            LoadFolder(parent, -1, FolderPath.GetName(target), failed:=Sub(ex) HandleSearchOpenFailure(failurePath, ex), usage:=NavigationSource.SearchResult,
+                                       loaded:=NoticeWhenLoaded(notice))
+                        End Sub)
     End Sub
 
     ''' <summary>検索ボックスの入力を、検索せずに消す。</summary>
@@ -1193,14 +1200,19 @@ Partial Public Class ExplorerForm
         Return PerFileIconIndex(row.FullPath, info)
     End Function
 
-    ''' <summary>検索結果の行を開く（フォルダの一覧と同じ開き方。02 §3.8・§5.3）。</summary>
+    ''' <summary>
+    ''' 検索結果の行を開く（フォルダの一覧と同じ開き方。02 §3.8・§5.3）。候補の行に表示用の表記があれば、その表記で開く（今も同じ場所を指すかを確かめて
+    ''' から。開けなかったときに索引から消すのは、照合用の表記。02 §4.2、07 §1 #315）。
+    ''' </summary>
     Private Async Sub OpenResult(row As SearchResultRow)
         If row.Kind = SearchRowKind.Header Then Return
         If Not Await EnsureReachableAsync(row) Then Return
         Dim attributes As IO.FileAttributes = If(row.IsFolder, IO.FileAttributes.Directory, IO.FileAttributes.Normal)
         ' 本文検索の結果から開いたら、ビューワで語を強調して最初の一致へ移る（02 §3.9。M3-09）
         Dim terms As IReadOnlyList(Of String) = If(row.DocumentId > 0 AndAlso _shownFullTextQuery IsNot Nothing, _shownFullTextQuery.HighlightTerms.ToList(), Nothing)
-        OpenItem(row.FullPath, New FileEntry(row.Name, attributes, row.Size, row.LastWriteTimeUtc), fromSearch:=True, highlightTerms:=terms)
+        OpenDisplayPath(row.DisplayPath, row.FullPath,
+                        Sub(target, notice) OpenItem(target, New FileEntry(row.Name, attributes, row.Size, row.LastWriteTimeUtc), fromSearch:=True, highlightTerms:=terms,
+                                                     indexPath:=row.FullPath, notice:=notice))
     End Sub
 
     ''' <summary>
@@ -1638,8 +1650,9 @@ Partial Public Class ExplorerForm
             If row.Kind = SearchRowKind.Item AndAlso resolved.TryGetValue(row.FullPath, replacement) AndAlso
                (row.Status = SearchRowStatus.NotIndexed OrElse
                 (row.Status = SearchRowStatus.Normal AndAlso (replacement.Status = SearchRowStatus.Missing OrElse replacement.Status = SearchRowStatus.Unavailable))) Then
-                ' 索引にない行は確かめた行に替える。索引にある行は、見つからない・未接続のときだけ替える（あれば、索引の情報〔隠し属性など〕のまま）
-                updated.Add(replacement)
+                ' 索引にない行は確かめた行に替える。索引にある行は、見つからない・未接続のときだけ替える（あれば、索引の情報〔隠し属性など〕のまま）。
+                ' 表示用の表記（07 §1 #315）は引き継ぐ
+                updated.Add(If(row.DisplayPath Is Nothing, replacement, replacement.WithDisplayPath(row.DisplayPath)))
             Else
                 updated.Add(row)
             End If
