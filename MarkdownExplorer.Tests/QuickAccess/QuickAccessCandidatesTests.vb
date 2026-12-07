@@ -72,6 +72,29 @@ Public Class QuickAccessCandidatesTests
         Assert.AreEqual(1, QuickAccessCandidates.SelectFrequent(_usage, UsageKind.All, _pins, count:=1).Count)
     End Sub
 
+    ''' <summary>
+    ''' サイドバーの「最近使った」（M4-60）: 種類で絞ってから新しい順に数える（フォルダだけでも、件数の分のフォルダを出す）。並びを保つ写しは種類ごとに別。
+    ''' </summary>
+    <TestMethod>
+    Public Sub SelectsRecentByKind()
+        Use("D:\f1", 1)
+        Use("D:\a.md", 1, isFolder:=False)
+        Use("D:\f2", 1)
+        Use("D:\b.md", 1, isFolder:=False)
+        Use("D:\c.md", 1, isFolder:=False)
+        CollectionAssert.AreEqual({"D:\c.md", "D:\b.md"}, QuickAccessCandidates.SelectRecent(_recent, UsageKind.All, 2).Select(Function(entry) entry.Path).ToArray())
+        CollectionAssert.AreEqual({"D:\f2", "D:\f1"}, QuickAccessCandidates.SelectRecent(_recent, UsageKind.Folders, 2).Select(Function(entry) entry.Path).ToArray(),
+                                  "ファイルを除いてから 2 件")
+        CollectionAssert.AreEqual({"D:\c.md", "D:\b.md", "D:\a.md"}, QuickAccessCandidates.SelectRecent(_recent, UsageKind.Files, 5).Select(Function(entry) entry.Path).ToArray())
+        Dim orders As New QuickAccessOrders()
+        CollectionAssert.AreEqual({"D:\f2", "D:\f1"}, QuickAccessCandidates.SelectRecent(_recent, UsageKind.Folders, 2, orders).Select(Function(entry) entry.Path).ToArray())
+        CollectionAssert.AreEqual({"D:\c.md", "D:\b.md"}, QuickAccessCandidates.SelectRecent(_recent, UsageKind.All, 2, orders).Select(Function(entry) entry.Path).ToArray(),
+                                  "すべての並びは、フォルダだけの並びとは別")
+        Use("D:\f1", 1)
+        CollectionAssert.AreEqual({"D:\f2", "D:\f1"}, QuickAccessCandidates.SelectRecent(_recent, UsageKind.Folders, 2, orders).Select(Function(entry) entry.Path).ToArray(),
+                                  "起動している間は並びを保つ")
+    End Sub
+
     ''' <summary>よく使うは 15 件、最近使ったは 20 件まで（既定）。件数は設定の値を渡せる（02 §10、07 §1 #184。M3-36）。</summary>
     <TestMethod>
     Public Sub LimitsCounts()
@@ -145,13 +168,13 @@ Public Class QuickAccessCandidatesTests
         Use("D:\b", 2)
         Use("D:\c", 1)
         Assert.AreEqual("a,b,c", Paths(QuickAccessCandidates.SelectFrequent(_usage, UsageKind.All, _pins, 3, orders), Function(entry) entry.Path))
-        Assert.AreEqual("c,b,a", Paths(QuickAccessCandidates.SelectRecent(_recent, 3, orders), Function(entry) entry.Path))
+        Assert.AreEqual("c,b,a", Paths(QuickAccessCandidates.SelectRecent(_recent, UsageKind.All, 3, orders), Function(entry) entry.Path))
         Use("D:\c", 5)
         Use("D:\d", 10)
         Assert.AreEqual("a,b,c,d", Paths(QuickAccessCandidates.SelectFrequent(_usage, UsageKind.All, _pins, 3, orders), Function(entry) entry.Path),
                         "c が 1 位になっても動かさず、上位に入った d は末尾")
-        Assert.AreEqual("c,b,a,d", Paths(QuickAccessCandidates.SelectRecent(_recent, 3, orders), Function(entry) entry.Path), "最近使ったも、新しく使った d は末尾")
-        Assert.AreEqual("d,c,b", Paths(QuickAccessCandidates.SelectRecent(_recent, 3), Function(entry) entry.Path), "写しを渡さなければ今の順")
+        Assert.AreEqual("c,b,a,d", Paths(QuickAccessCandidates.SelectRecent(_recent, UsageKind.All, 3, orders), Function(entry) entry.Path), "最近使ったも、新しく使った d は末尾")
+        Assert.AreEqual("d,c,b", Paths(QuickAccessCandidates.SelectRecent(_recent, UsageKind.All, 3), Function(entry) entry.Path), "写しを渡さなければ今の順")
         orders.Reset()
         Assert.AreEqual("d,c,a", Paths(QuickAccessCandidates.SelectFrequent(_usage, UsageKind.All, _pins, 3, orders), Function(entry) entry.Path), "捨てたら今の順で並べ直す")
     End Sub
@@ -201,8 +224,8 @@ Public Class QuickAccessCandidatesTests
         Assert.AreEqual("c", Paths(QuickAccessCandidates.SelectFrequent(_usage, UsageKind.All, _pins, 5, orders), Function(entry) entry.Path), "ピン留め・外した場所は除く")
         Assert.IsTrue(_pins.RemovePin(pinned.Id))
         Assert.AreEqual("c,a", Paths(QuickAccessCandidates.SelectFrequent(_usage, UsageKind.All, _pins, 5, orders), Function(entry) entry.Path), "ピンを外したら末尾")
-        Assert.AreEqual(0, QuickAccessCandidates.SelectRecent(_recent, 0, orders).Count)
-        Assert.ThrowsExactly(Of ArgumentOutOfRangeException)(Function() QuickAccessCandidates.SelectRecent(_recent, -1, orders))
+        Assert.AreEqual(0, QuickAccessCandidates.SelectRecent(_recent, UsageKind.All, 0, orders).Count)
+        Assert.ThrowsExactly(Of ArgumentOutOfRangeException)(Function() QuickAccessCandidates.SelectRecent(_recent, UsageKind.All, -1, orders))
     End Sub
 
     ''' <summary>クイックオープンは件数で切るので、起動中に新しく上位に入った Markdown も、件数の中に出る（今の上位にない古いものから外す。M4-24）。</summary>

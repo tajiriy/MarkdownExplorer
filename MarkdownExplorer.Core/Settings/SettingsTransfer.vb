@@ -137,6 +137,9 @@ Namespace Settings
             merged.QuickAccess.FrequentCount = source.QuickAccess.FrequentCount
             merged.QuickAccess.RecentCount = source.QuickAccess.RecentCount
             merged.QuickAccess.HalfLifeDays = source.QuickAccess.HalfLifeDays
+            ' サイドバーのよく使う・最近使ったに出す種類（クイックアクセスのページに出す。M4-60）
+            merged.Explorer.FrequentKind = source.Explorer.FrequentKind
+            merged.Explorer.RecentKind = source.Explorer.RecentKind
             ' プレビュー
             merged.Preview.DisplayLimitKilobytes = source.Preview.DisplayLimitKilobytes
             merged.Preview.DelayMilliseconds = source.Preview.DelayMilliseconds

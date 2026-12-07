@@ -52,7 +52,7 @@ Partial Public Class ExplorerForm
     ''' <summary>サイドバーに「よく使う」「最近使った」の節を足す（ピン留めの節の下）。</summary>
     Private Sub AddUsageSections()
         _frequentNode = New TreeNode(FrequentHeader(AppServices.Settings.Explorer.FrequentKind)) With {.ImageIndex = 0, .SelectedImageIndex = 0}
-        _recentNode = New TreeNode("最近使った") With {.ImageIndex = 0, .SelectedImageIndex = 0}
+        _recentNode = New TreeNode(RecentHeader(AppServices.Settings.Explorer.RecentKind)) With {.ImageIndex = 0, .SelectedImageIndex = 0}
         Dim index As Integer = SidebarTree.Nodes.IndexOf(_pinsNode) + 1
         SidebarTree.Nodes.Insert(index, _frequentNode)
         SidebarTree.Nodes.Insert(index + 1, _recentNode)
@@ -139,9 +139,8 @@ Partial Public Class ExplorerForm
     End Sub
 
     ''' <summary>
-    ''' 最近使ったを UI スレッドの外で読み（使った順に、設定の件数〔既定 20 件〕。02 §4.4。よく使う・ピンに出した場所も除かない。07 §1 #90）、
-    ''' 節を作り直してから、
-    ''' 場所の有無を確かめる。
+    ''' 最近使ったを UI スレッドの外で読み（設定の種類で絞り、使った順に、設定の件数〔既定 20 件〕。02 §4.4。よく使う・ピンに出した場所も除かない。
+    ''' 07 §1 #90）、節を作り直してから、場所の有無を確かめる。
     ''' </summary>
     Private Async Sub LoadRecent()
         Dim recent As RecentStore = _watchedRecent
@@ -153,18 +152,20 @@ Partial Public Class ExplorerForm
         _recentReloadPending = False
         _recentVersion += 1
         Dim version As Integer = _recentVersion
+        Dim kind As UsageKind = AppServices.Settings.Explorer.RecentKind
         Dim count As Integer = AppServices.Settings.QuickAccess.RecentCount
         Dim entries As List(Of RecentEntry)
         Try
             ' 起動している間は並びを保つ（新しく使った場所は末尾。02 §4.4、M4-07）
-            entries = Await Task.Run(Function() QuickAccessCandidates.SelectRecent(recent, count, AppServices.QuickAccessOrders))
+            entries = Await Task.Run(Function() QuickAccessCandidates.SelectRecent(recent, kind, count, AppServices.QuickAccessOrders))
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Warning, "最近使ったを読めなかった", ex)
             Return
         End Try
         If IsDisposed OrElse version <> _recentVersion Then Return
+        _recentNode.Text = RecentHeader(kind)
         Dim items As List(Of Tuple(Of String, Boolean)) = entries.Select(Function(entry) Tuple.Create(entry.Path, entry.IsFolder)).ToList()
-        Dim rebuilt As Boolean = ShowUsageSection(_recentNode, _shownRecent, items, NavigationSource.Recent, "（まだありません）", _recentCollapsed)
+        Dim rebuilt As Boolean = ShowUsageSection(_recentNode, _shownRecent, items, NavigationSource.Recent, RecentEmptyText(kind), _recentCollapsed)
         If Not rebuilt AndAlso DateTime.UtcNow - _recentCheckedAt < UsageRecheckInterval Then Return
         _recentCheckedAt = DateTime.UtcNow
         CheckSidebarLocations(items.Select(Function(item) item.Item1).ToList(), Function() version = _recentVersion)
@@ -252,6 +253,30 @@ Partial Public Class ExplorerForm
         End Select
     End Function
 
+    ''' <summary>「最近使った」の節の見出し（すべてでなければ、出している種類を添える。M4-60）。</summary>
+    Private Shared Function RecentHeader(kind As UsageKind) As String
+        Select Case kind
+            Case UsageKind.Folders
+                Return "最近使った（フォルダ）"
+            Case UsageKind.Files
+                Return "最近使った（ファイル）"
+            Case Else
+                Return "最近使った"
+        End Select
+    End Function
+
+    ''' <summary>「最近使った」に出すものがないときの行。</summary>
+    Private Shared Function RecentEmptyText(kind As UsageKind) As String
+        Select Case kind
+            Case UsageKind.Folders
+                Return "（最近使ったフォルダはまだありません）"
+            Case UsageKind.Files
+                Return "（最近使ったファイルはまだありません）"
+            Case Else
+                Return "（まだありません）"
+        End Select
+    End Function
+
     ''' <summary>node が「よく使う」の項目か。</summary>
     Private Function IsFrequentNode(node As TreeNode) As Boolean
         Dim entry As SidebarEntry = TryCast(node.Tag, SidebarEntry)
@@ -265,8 +290,8 @@ Partial Public Class ExplorerForm
     End Function
 
     ''' <summary>
-    ''' 右クリックメニューの、よく使う・最近使ったの項目を出すか隠す。よく使うの節では種類の切替（と、項目なら外す）、最近使ったの節では履歴の消去
-    ''' （と、項目なら 1 件の削除）を出す。
+    ''' 右クリックメニューの、よく使う・最近使ったの項目を出すか隠す。よく使うの節では種類の切替（と、項目なら外す）、最近使ったの節では種類の切替
+    ''' （M4-60）と履歴の消去（と、項目なら 1 件の削除）を出す。
     ''' </summary>
     Private Sub ShowUsageMenuItems(inFrequent As Boolean, inRecent As Boolean, node As TreeNode)
         Dim kind As UsageKind = AppServices.Settings.Explorer.FrequentKind
@@ -279,6 +304,14 @@ Partial Public Class ExplorerForm
         Dim canHide As Boolean = inFrequent AndAlso IsFrequentNode(node)
         FrequentMenuSeparator.Visible = canHide
         HideFrequentMenuItem.Visible = canHide
+        Dim recentKind As UsageKind = AppServices.Settings.Explorer.RecentKind
+        RecentAllMenuItem.Visible = inRecent
+        RecentFoldersMenuItem.Visible = inRecent
+        RecentFilesMenuItem.Visible = inRecent
+        RecentMenuSeparator.Visible = inRecent
+        RecentAllMenuItem.Checked = recentKind = UsageKind.All
+        RecentFoldersMenuItem.Checked = recentKind = UsageKind.Folders
+        RecentFilesMenuItem.Checked = recentKind = UsageKind.Files
         ' よく使う・最近使ったの項目は、ここからもピン留めできる（キーボードでも。02 §4.3、M1-98b）
         PinEntryMenuItem.Visible = _watchedPins IsNot Nothing AndAlso (canHide OrElse (inRecent AndAlso IsRecentNode(node)))
         RemoveRecentMenuItem.Visible = inRecent AndAlso IsRecentNode(node)
@@ -295,6 +328,19 @@ Partial Public Class ExplorerForm
         AppServices.Settings.Explorer.FrequentKind = kind
         For Each window As ExplorerForm In Application.OpenForms.OfType(Of ExplorerForm)().ToList()
             window.LoadFrequent()
+        Next
+    End Sub
+
+    ''' <summary>
+    ''' 「最近使った」に出す種類を切り替える（02 §4.4 の「すべて／フォルダ／ファイル」。M4-60）。よく使うと同じく設定に覚え、開いているウィンドウの節を
+    ''' すべて出し直す。候補表示には効かない。
+    ''' </summary>
+    Private Sub RecentKindMenuItem_Click(sender As Object, e As EventArgs) Handles RecentAllMenuItem.Click, RecentFoldersMenuItem.Click, RecentFilesMenuItem.Click
+        Dim kind As UsageKind = If(sender Is RecentFoldersMenuItem, UsageKind.Folders, If(sender Is RecentFilesMenuItem, UsageKind.Files, UsageKind.All))
+        If AppServices.Settings.Explorer.RecentKind = kind Then Return
+        AppServices.Settings.Explorer.RecentKind = kind
+        For Each window As ExplorerForm In Application.OpenForms.OfType(Of ExplorerForm)().ToList()
+            window.LoadRecent()
         Next
     End Sub
 

@@ -392,6 +392,22 @@ Public Class SettingsTests
         StringAssert.Contains(SettingsSerializer.Serialize(unknown), """FrequentKind"": ""Markdown""", "知らない名前は書き戻す")
     End Sub
 
+    ''' <summary>サイドバーの「最近使った」の種類（M4-60）。よく使うと同じ書き方で、よく使うとは別に覚える。</summary>
+    <TestMethod>
+    Public Sub RecentKindRoundTripsAndToleratesUnknownNames()
+        Dim settings As New AppSettings()
+        Assert.AreEqual(Core.QuickAccess.UsageKind.All, settings.Explorer.RecentKind)
+        settings.Explorer.RecentKind = Core.QuickAccess.UsageKind.Folders
+        Dim json As String = SettingsSerializer.Serialize(settings)
+        StringAssert.Contains(json, """RecentKind"": ""Folders""")
+        Dim restored As AppSettings = SettingsSerializer.Deserialize(json)
+        Assert.AreEqual(Core.QuickAccess.UsageKind.Folders, restored.Explorer.RecentKind)
+        Assert.AreEqual(Core.QuickAccess.UsageKind.All, restored.Explorer.FrequentKind, "よく使うとは別")
+        Dim unknown As AppSettings = SettingsSerializer.Deserialize("{ ""Explorer"": { ""RecentKind"": ""files"" } }")
+        Assert.AreEqual(Core.QuickAccess.UsageKind.Files, unknown.Explorer.RecentKind, "大文字小文字は区別しない")
+        Assert.AreEqual(Core.QuickAccess.UsageKind.All, SettingsSerializer.Deserialize("{ ""Explorer"": { ""RecentKind"": ""Markdown"" } }").Explorer.RecentKind)
+    End Sub
+
     ''' <summary>
     ''' 初回セットアップの前（終えた印がなく、ルートが 0 件。M1-99a）。印は書いて読み戻せる。ルートがあれば、印がなくてもセットアップの前ではない
     ''' （この印がなかった版の設定）。

@@ -58,6 +58,8 @@ Public Class SettingsTransferTests
         imported.General.UiFontFamily = "BIZ UDPGothic"
         imported.General.UiFontSize = 11.0F
         imported.QuickAccess.FrequentCount = 30
+        imported.Explorer.FrequentKind = Core.QuickAccess.UsageKind.Files
+        imported.Explorer.RecentKind = Core.QuickAccess.UsageKind.Folders
         imported.QuickAccess.ExcludedLocations = New List(Of String) From {"E:\secret"}
         imported.Preview.DisplayLimitKilobytes = 2048
         imported.Viewer.Theme = ViewerTheme.Dark
@@ -77,6 +79,8 @@ Public Class SettingsTransferTests
         Assert.IsFalse(merged.Search.FuzzySearch)
         Assert.AreEqual(SearchMode.Markdown, merged.Search.StartupMode.Value)
         Assert.AreEqual(30, merged.QuickAccess.FrequentCount)
+        Assert.AreEqual(Core.QuickAccess.UsageKind.Files, merged.Explorer.FrequentKind, "よく使う・最近使ったの種類はクイックアクセスのページに出るので取り込む（M4-60）")
+        Assert.AreEqual(Core.QuickAccess.UsageKind.Folders, merged.Explorer.RecentKind)
         Assert.AreEqual(2048, merged.Preview.DisplayLimitKilobytes)
         Assert.AreEqual(ViewerTheme.Dark, merged.Viewer.Theme)
         Assert.AreEqual(MarkdownStyle.GitHub, merged.Viewer.Style)
