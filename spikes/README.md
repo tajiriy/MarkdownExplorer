@@ -55,6 +55,7 @@ M0 の技術検証（[05-roadmap.md](../docs/05-roadmap.md) §1 の T1〜T8）�
 | T7 | `FileSystemWatcher` の負荷と取りこぼし | `T7-Watcher/` | M0-30〜M0-32 |
 | T8 | 単一インスタンスと `.md` の関連付け | `T8-SingleInstance/`（M0-36 の起動時間の測定だけは、06 §3 のとおり `T1-WebView2/` に組み込んで行う） | M0-33〜M0-36 |
 | T9 | 簡易編集のランごとの `contenteditable`（M4。06 §7.9 の M4-47a） | `T9-QuickEdit/`（結果は `RESULTS.md`） | M4-47a |
+| T10 | 自動更新（M4。06 §7.11 の M4-61a）: `File.Replace` の退避先、`HttpClient` の転送、アクティブにしない窓。`OnInitialize` と単一インスタンスはアプリで確かめる | `T10-Update/`（結果は `RESULTS.md`） | M4-61a |
 
 ## 後片付け（M0 の後に消してよいもの）
 

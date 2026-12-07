@@ -22,7 +22,7 @@ MarkdownExplorer は、快適なファイルエクスプローラと Markdown �
 | `docs/02-functional-spec.md` | 機能を実装するとき（索引、検索、クイックアクセス、エクスプローラ、プレビュー、ビューワ、関連付け、設定） |
 | `docs/03-ui-spec.md` | 画面構成とキー操作 |
 | `docs/04-architecture.md` | プロジェクト構成、内部設計（データ構造・SQL・WebView2 の構成・シェル連携）、保存データ、テスト方針 |
-| `docs/05-roadmap.md` | マイルストーン（M0〜M5）、技術検証（T1〜T8。M4 の簡易編集の T9 は §2 のリスクと `spikes/README.md`）、リスク、未決事項（Q1〜Q17）、見送った案 |
+| `docs/05-roadmap.md` | マイルストーン（M0〜M5）、技術検証（T1〜T8。M4 の簡易編集の T9 と自動更新の T10 は §2 のリスクと `spikes/README.md`）、リスク、未決事項（Q1〜Q17）、見送った案 |
 | `docs/06-tasks.md` | 作業に着手するとき。1 タスク = 1 コミットのタスク一覧、進め方（§1。タスクの流れ、マイルストーンの区切り、ユーザーがいない間の判断）、未決事項が必要になるタスク |
 | `docs/07-decision-log.md` | ユーザーがいない間に Claude が下した判断、追加したライブラリ、ユーザーに頼む確認の記録。判断をしたら追記する |
 
@@ -48,7 +48,7 @@ MarkdownExplorer は、快適なファイルエクスプローラと Markdown �
 - 本体は旧形式（非 SDK 形式）の vbproj なので、`dotnet build` ではなく Visual Studio の MSBuild でビルドする。`build.ps1` が vswhere で環境内の最新の MSBuild を見つける。MSBuild や vstest.console.exe を直接呼ばず、`build.ps1` を使う。
 - 単体テストは `MarkdownExplorer.Tests/MarkdownExplorer.Tests.vbproj` を `build.ps1` が実行する（Visual Studio 同梱の `vstest.console.exe`、64bit のプロセス。実行した件数は、画面の出力ではなく TRX の集計で確かめる）。
 - Windows PowerShell 5.1 と PowerShell 7 のどちらでも動く。
-- 技術検証のコード（`spikes/`。M0 などで作る検証用の小さなプログラム。M4 の T9 を含む）は本体とは別扱いにする。本体のソリューションに含めず、`build.ps1` の対象外とし、Visual Studio の MSBuild（`build.ps1` と同じく vswhere で見つける）で直接ビルドしてよい。ビルドの方法は `spikes/README.md` に書く。
+- 技術検証のコード（`spikes/`。M0 などで作る検証用の小さなプログラム。M4 の T9・T10 を含む）は本体とは別扱いにする。本体のソリューションに含めず、`build.ps1` の対象外とし、Visual Studio の MSBuild（`build.ps1` と同じく vswhere で見つける）で直接ビルドしてよい。ビルドの方法は `spikes/README.md` に書く。
 - ビルドが MSB3027 / MSB3021（exe がロックされてコピーできない）で失敗したら、起動中の `MarkdownExplorer.exe` が原因。コードの問題ではない。動作確認で自分が起動したものなら終了させ、そうでなければユーザーにアプリの終了を頼む。
 
 ## 開発の進め方
