@@ -2,7 +2,7 @@
 Imports MarkdownExplorer.Platform
 
 ''' <summary>
-''' 空のときに薄い字で説明（<see cref="CueBanner"/>）を出す 1 行の入力欄（設定の索引のルートのパス。M4-77）。.NET Framework の TextBox には
+''' 空のときに薄い字で説明（<see cref="CueBanner"/>）を出す 1 行の入力欄（設定の索引のルートのパス〔M4-77〕・除外ルールの対象・スタイルのフォルダ〔M4-78〕）。.NET Framework の TextBox には
 ''' PlaceholderText がないので、EM_SETCUEBANNER で出す。フォーカスがあっても、打つまで出しておく。説明の文字列はデザイナで設定する。
 ''' </summary>
 Public Class CueTextBox

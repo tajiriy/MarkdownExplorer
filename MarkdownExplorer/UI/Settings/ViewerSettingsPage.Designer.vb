@@ -37,7 +37,7 @@ Partial Class ViewerSettingsPage
         Me.EditStyleButton = New System.Windows.Forms.Button()
         Me.StylesFolderPanel = New System.Windows.Forms.FlowLayoutPanel()
         Me.StylesFolderLabel = New System.Windows.Forms.Label()
-        Me.StylesFolderTextBox = New System.Windows.Forms.TextBox()
+        Me.StylesFolderTextBox = New MarkdownExplorer.CueTextBox()
         Me.BrowseFolderButton = New System.Windows.Forms.Button()
         Me.OpenFolderButton = New System.Windows.Forms.Button()
         Me.UserStyleNoteLabel = New System.Windows.Forms.Label()
@@ -229,6 +229,7 @@ Partial Class ViewerSettingsPage
         'StylesFolderTextBox
         '
         Me.StylesFolderTextBox.AccessibleName = "スタイルのフォルダ"
+        Me.StylesFolderTextBox.CueBanner = "空なら既定（保存先の styles）"
         Me.StylesFolderTextBox.Location = New System.Drawing.Point(93, 6)
         Me.StylesFolderTextBox.Margin = New System.Windows.Forms.Padding(3, 6, 3, 3)
         Me.StylesFolderTextBox.Name = "StylesFolderTextBox"
@@ -493,7 +494,7 @@ Partial Class ViewerSettingsPage
     Friend WithEvents EditStyleButton As System.Windows.Forms.Button
     Friend WithEvents StylesFolderPanel As System.Windows.Forms.FlowLayoutPanel
     Friend WithEvents StylesFolderLabel As System.Windows.Forms.Label
-    Friend WithEvents StylesFolderTextBox As System.Windows.Forms.TextBox
+    Friend WithEvents StylesFolderTextBox As MarkdownExplorer.CueTextBox
     Friend WithEvents BrowseFolderButton As System.Windows.Forms.Button
     Friend WithEvents OpenFolderButton As System.Windows.Forms.Button
     Friend WithEvents UserStyleNoteLabel As System.Windows.Forms.Label
