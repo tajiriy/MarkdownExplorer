@@ -478,6 +478,16 @@ Public Class IndexSettingsPage
         AddRoot(AddPathTextBox.Text)
     End Sub
 
+    ''' <summary>入力欄が空（空白・引用符だけ・空に展開される環境変数だけ）の間は「追加」を押せなくする（欄とボタンの組を分かるようにする。M4-77）。</summary>
+    Private Sub AddPathTextBox_TextChanged(sender As Object, e As EventArgs) Handles AddPathTextBox.TextChanged
+        AddRootButton.Enabled = AddPathInput(AddPathTextBox.Text).Length > 0
+    End Sub
+
+    ''' <summary>入力欄の文字から、足すパスの文字を取り出す（環境変数を展開し、前後の空白と引用符を除く）。空なら何も足さない。</summary>
+    Private Shared Function AddPathInput(text As String) As String
+        Return Environment.ExpandEnvironmentVariables(If(text, "")).Trim().Trim(""""c).Trim()
+    End Function
+
     Private Sub AddPathTextBox_KeyDown(sender As Object, e As KeyEventArgs) Handles AddPathTextBox.KeyDown
         ' Enter は、設定ウィンドウの OK ではなく、追加にする
         If e.KeyCode = Keys.Enter AndAlso e.Modifiers = Keys.None Then
@@ -533,7 +543,7 @@ Public Class IndexSettingsPage
     ''' UI スレッドの外で確かめる（5 秒まで）。ローカルで見つからなければ拒み、ネットワークでつながらなければ、未接続のまま足すかを確かめる。
     ''' </summary>
     Private Async Function AddRootAsync(text As String) As Task
-        Dim input As String = Environment.ExpandEnvironmentVariables(If(text, "")).Trim().Trim(""""c)
+        Dim input As String = AddPathInput(text)
         If input.Length = 0 Then Return
         ' \\?\・\\.\ の形は受け付けない（02 §2.2。ふつうの形で入力してもらう）
         Dim path As String = If(input.StartsWith("\\?\", StringComparison.Ordinal) OrElse input.StartsWith("\\.\", StringComparison.Ordinal), Nothing, RootPath.Normalize(input))
