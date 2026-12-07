@@ -12,6 +12,15 @@ Partial Public Class ExplorerForm
     ''' <summary>ファイル操作をしている（終わるまで、次のファイル操作を始めない。進捗ダイアログを重ねないため）。</summary>
     Private _fileOperationRunning As Boolean
 
+    ''' <summary>
+    ''' [再起動して更新] で確かめなしに閉じてよいか（02 §11.3 の 7。M4-67）。ファイル操作はバックグラウンドの STA スレッドで動き、プロセスが終わると途中で止まるので、
+    ''' 途中なら閉じない（わけを返す。なければ Nothing）。
+    ''' </summary>
+    Friend Function UpdateCloseBlocker() As String
+        If _fileOperationRunning Then Return "ファイル操作（コピー・移動・削除など）の途中のエクスプローラがあります。終わってから、もう一度押してください。"
+        Return Nothing
+    End Function
+
     ''' <summary>一覧にフォーカスがあるときのファイル操作のキー（03 §5 の「一覧にフォーカスがあるときだけ」）。当てはまらなければ Nothing。</summary>
     Private Function ListFileOperationKeyAction(keyData As Keys) As MethodInvoker
         If Not ItemList.Focused Then Return Nothing

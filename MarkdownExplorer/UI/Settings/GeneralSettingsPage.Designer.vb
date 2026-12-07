@@ -48,6 +48,12 @@ Partial Class GeneralSettingsPage
         Me.LogPanel = New System.Windows.Forms.FlowLayoutPanel()
         Me.LogLevelComboBox = New System.Windows.Forms.ComboBox()
         Me.LogNoteLabel = New System.Windows.Forms.Label()
+        Me.UpdateCaptionLabel = New System.Windows.Forms.Label()
+        Me.CheckForUpdatesCheckBox = New System.Windows.Forms.CheckBox()
+        Me.UpdateNowPanel = New System.Windows.Forms.FlowLayoutPanel()
+        Me.CheckNowButton = New System.Windows.Forms.Button()
+        Me.CurrentVersionLabel = New System.Windows.Forms.Label()
+        Me.UpdateNoteLabel = New System.Windows.Forms.Label()
         Me.TransferCaptionLabel = New System.Windows.Forms.Label()
         Me.TransferPanel = New System.Windows.Forms.FlowLayoutPanel()
         Me.ExportSettingsButton = New System.Windows.Forms.Button()
@@ -58,6 +64,7 @@ Partial Class GeneralSettingsPage
         Me.FixedFolderPanel.SuspendLayout()
         Me.ExtensionsButtonPanel.SuspendLayout()
         Me.LogPanel.SuspendLayout()
+        Me.UpdateNowPanel.SuspendLayout()
         Me.TransferPanel.SuspendLayout()
         Me.SuspendLayout()
         '
@@ -345,14 +352,79 @@ Partial Class GeneralSettingsPage
         Me.LogNoteLabel.TabIndex = 16
         Me.LogNoteLabel.Text = "Debug は、困ったことを調べるときだけ使います（ログが大きくなります）。適用したら、すぐ記録に効きます。ログは %LOCALAPPDATA%\MarkdownExplorer\logs にあります。"
         '
+        'UpdateCaptionLabel
+        '
+        Me.UpdateCaptionLabel.Dock = System.Windows.Forms.DockStyle.Top
+        Me.UpdateCaptionLabel.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
+        Me.UpdateCaptionLabel.Location = New System.Drawing.Point(0, 380)
+        Me.UpdateCaptionLabel.Name = "UpdateCaptionLabel"
+        Me.UpdateCaptionLabel.Size = New System.Drawing.Size(600, 24)
+        Me.UpdateCaptionLabel.TabIndex = 17
+        Me.UpdateCaptionLabel.Text = "更新"
+        '
+        'CheckForUpdatesCheckBox
+        '
+        Me.CheckForUpdatesCheckBox.Dock = System.Windows.Forms.DockStyle.Top
+        Me.CheckForUpdatesCheckBox.Location = New System.Drawing.Point(0, 404)
+        Me.CheckForUpdatesCheckBox.Name = "CheckForUpdatesCheckBox"
+        Me.CheckForUpdatesCheckBox.Padding = New System.Windows.Forms.Padding(3, 0, 0, 0)
+        Me.CheckForUpdatesCheckBox.Size = New System.Drawing.Size(600, 26)
+        Me.CheckForUpdatesCheckBox.TabIndex = 18
+        Me.CheckForUpdatesCheckBox.Text = "起動時に新しい版を確かめる（GitHub に接続します）"
+        Me.CheckForUpdatesCheckBox.UseVisualStyleBackColor = True
+        '
+        'UpdateNowPanel
+        '
+        Me.UpdateNowPanel.AutoSize = True
+        Me.UpdateNowPanel.Controls.Add(Me.CheckNowButton)
+        Me.UpdateNowPanel.Controls.Add(Me.CurrentVersionLabel)
+        Me.UpdateNowPanel.Dock = System.Windows.Forms.DockStyle.Top
+        Me.UpdateNowPanel.Location = New System.Drawing.Point(0, 430)
+        Me.UpdateNowPanel.Name = "UpdateNowPanel"
+        Me.UpdateNowPanel.Size = New System.Drawing.Size(600, 35)
+        Me.UpdateNowPanel.TabIndex = 19
+        '
+        'CheckNowButton
+        '
+        Me.CheckNowButton.AutoSize = True
+        Me.CheckNowButton.Location = New System.Drawing.Point(3, 3)
+        Me.CheckNowButton.MinimumSize = New System.Drawing.Size(110, 29)
+        Me.CheckNowButton.Name = "CheckNowButton"
+        Me.CheckNowButton.Size = New System.Drawing.Size(110, 29)
+        Me.CheckNowButton.TabIndex = 0
+        Me.CheckNowButton.Text = "今すぐ確かめる"
+        Me.CheckNowButton.UseVisualStyleBackColor = True
+        '
+        'CurrentVersionLabel
+        '
+        Me.CurrentVersionLabel.AutoSize = True
+        Me.CurrentVersionLabel.Location = New System.Drawing.Point(119, 0)
+        Me.CurrentVersionLabel.Margin = New System.Windows.Forms.Padding(3, 0, 3, 0)
+        Me.CurrentVersionLabel.MinimumSize = New System.Drawing.Size(0, 35)
+        Me.CurrentVersionLabel.Name = "CurrentVersionLabel"
+        Me.CurrentVersionLabel.Size = New System.Drawing.Size(55, 35)
+        Me.CurrentVersionLabel.TabIndex = 1
+        Me.CurrentVersionLabel.Text = "今の版:"
+        Me.CurrentVersionLabel.TextAlign = System.Drawing.ContentAlignment.MiddleLeft
+        '
+        'UpdateNoteLabel
+        '
+        Me.UpdateNoteLabel.Dock = System.Windows.Forms.DockStyle.Top
+        Me.UpdateNoteLabel.ForeColor = System.Drawing.SystemColors.GrayText
+        Me.UpdateNoteLabel.Location = New System.Drawing.Point(0, 465)
+        Me.UpdateNoteLabel.Name = "UpdateNoteLabel"
+        Me.UpdateNoteLabel.Size = New System.Drawing.Size(600, 40)
+        Me.UpdateNoteLabel.TabIndex = 20
+        Me.UpdateNoteLabel.Text = "オンにすると、起動のたびに GitHub のリリースで新しい版を確かめ、あれば更新するかを聞きます（確かめられないときは何も出しません）。「今すぐ確かめる」は、OK・適用を待たずにすぐ確かめます。この設定は、設定のインポートで写しません。"
+        '
         'TransferCaptionLabel
         '
         Me.TransferCaptionLabel.Dock = System.Windows.Forms.DockStyle.Top
         Me.TransferCaptionLabel.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
-        Me.TransferCaptionLabel.Location = New System.Drawing.Point(0, 380)
+        Me.TransferCaptionLabel.Location = New System.Drawing.Point(0, 505)
         Me.TransferCaptionLabel.Name = "TransferCaptionLabel"
         Me.TransferCaptionLabel.Size = New System.Drawing.Size(600, 24)
-        Me.TransferCaptionLabel.TabIndex = 17
+        Me.TransferCaptionLabel.TabIndex = 21
         Me.TransferCaptionLabel.Text = "設定のエクスポート／インポート"
         '
         'TransferPanel
@@ -361,10 +433,10 @@ Partial Class GeneralSettingsPage
         Me.TransferPanel.Controls.Add(Me.ExportSettingsButton)
         Me.TransferPanel.Controls.Add(Me.ImportSettingsButton)
         Me.TransferPanel.Dock = System.Windows.Forms.DockStyle.Top
-        Me.TransferPanel.Location = New System.Drawing.Point(0, 404)
+        Me.TransferPanel.Location = New System.Drawing.Point(0, 529)
         Me.TransferPanel.Name = "TransferPanel"
         Me.TransferPanel.Size = New System.Drawing.Size(600, 35)
-        Me.TransferPanel.TabIndex = 18
+        Me.TransferPanel.TabIndex = 22
         '
         'ExportSettingsButton
         '
@@ -392,10 +464,10 @@ Partial Class GeneralSettingsPage
         '
         Me.TransferNoteLabel.Dock = System.Windows.Forms.DockStyle.Top
         Me.TransferNoteLabel.ForeColor = System.Drawing.SystemColors.GrayText
-        Me.TransferNoteLabel.Location = New System.Drawing.Point(0, 439)
+        Me.TransferNoteLabel.Location = New System.Drawing.Point(0, 564)
         Me.TransferNoteLabel.Name = "TransferNoteLabel"
         Me.TransferNoteLabel.Size = New System.Drawing.Size(600, 60)
-        Me.TransferNoteLabel.TabIndex = 19
+        Me.TransferNoteLabel.TabIndex = 23
         Me.TransferNoteLabel.Text = "インポートした値は各ページに入るだけで、OK・適用を押すまで適用しません。ピン・利用の記録と、端末ごとの値（起動時のフォルダ・外部アプリ・独自 CSS のパス・記録しない場所・確かめない exe など）は取り込みません。"
         '
         'GeneralSettingsPage
@@ -406,6 +478,10 @@ Partial Class GeneralSettingsPage
         Me.Controls.Add(Me.TransferNoteLabel)
         Me.Controls.Add(Me.TransferPanel)
         Me.Controls.Add(Me.TransferCaptionLabel)
+        Me.Controls.Add(Me.UpdateNoteLabel)
+        Me.Controls.Add(Me.UpdateNowPanel)
+        Me.Controls.Add(Me.CheckForUpdatesCheckBox)
+        Me.Controls.Add(Me.UpdateCaptionLabel)
         Me.Controls.Add(Me.LogNoteLabel)
         Me.Controls.Add(Me.LogPanel)
         Me.Controls.Add(Me.LogCaptionLabel)
@@ -425,7 +501,7 @@ Partial Class GeneralSettingsPage
         Me.Controls.Add(Me.UiFontCaptionLabel)
         Me.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
         Me.Name = "GeneralSettingsPage"
-        Me.Size = New System.Drawing.Size(600, 500)
+        Me.Size = New System.Drawing.Size(600, 625)
         Me.UiFontPanel.ResumeLayout(False)
         Me.UiFontPanel.PerformLayout()
         CType(Me.UiFontSizeUpDown, System.ComponentModel.ISupportInitialize).EndInit()
@@ -434,6 +510,8 @@ Partial Class GeneralSettingsPage
         Me.ExtensionsButtonPanel.ResumeLayout(False)
         Me.ExtensionsButtonPanel.PerformLayout()
         Me.LogPanel.ResumeLayout(False)
+        Me.UpdateNowPanel.ResumeLayout(False)
+        Me.UpdateNowPanel.PerformLayout()
         Me.TransferPanel.ResumeLayout(False)
         Me.TransferPanel.PerformLayout()
         Me.ResumeLayout(False)
@@ -460,6 +538,12 @@ Partial Class GeneralSettingsPage
     Friend WithEvents LogPanel As System.Windows.Forms.FlowLayoutPanel
     Friend WithEvents LogLevelComboBox As System.Windows.Forms.ComboBox
     Friend WithEvents LogNoteLabel As System.Windows.Forms.Label
+    Friend WithEvents UpdateCaptionLabel As System.Windows.Forms.Label
+    Friend WithEvents CheckForUpdatesCheckBox As System.Windows.Forms.CheckBox
+    Friend WithEvents UpdateNowPanel As System.Windows.Forms.FlowLayoutPanel
+    Friend WithEvents CheckNowButton As System.Windows.Forms.Button
+    Friend WithEvents CurrentVersionLabel As System.Windows.Forms.Label
+    Friend WithEvents UpdateNoteLabel As System.Windows.Forms.Label
     Friend WithEvents TransferCaptionLabel As System.Windows.Forms.Label
     Friend WithEvents TransferPanel As System.Windows.Forms.FlowLayoutPanel
     Friend WithEvents ExportSettingsButton As System.Windows.Forms.Button

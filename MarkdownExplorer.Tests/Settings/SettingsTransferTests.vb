@@ -60,6 +60,8 @@ Public Class SettingsTransferTests
         imported.QuickAccess.FrequentCount = 30
         imported.Explorer.FrequentKind = Core.QuickAccess.UsageKind.Files
         imported.Explorer.RecentKind = Core.QuickAccess.UsageKind.Folders
+        imported.General.CheckForUpdates = True
+        imported.General.SkippedUpdateVersion = "9.9.9"
         imported.QuickAccess.ExcludedLocations = New List(Of String) From {"E:\secret"}
         imported.Preview.DisplayLimitKilobytes = 2048
         imported.Viewer.Theme = ViewerTheme.Dark
@@ -93,6 +95,8 @@ Public Class SettingsTransferTests
         Assert.AreEqual(1.5, merged.Viewer.Zoom)
         CollectionAssert.AreEqual({"D:\private"}, merged.QuickAccess.ExcludedLocations)
         Assert.AreEqual("D:\last", merged.Explorer.LastFolder)
+        Assert.IsFalse(merged.General.CheckForUpdates, "更新の確認は端末ごと（M4-62。ユーザーが決めた）")
+        Assert.IsNull(merged.General.SkippedUpdateVersion)
         Assert.AreEqual(SearchMode.Files, merged.Search.LastMode)
         Assert.AreEqual(SearchScope.Subtree, merged.Search.LastScope, "前回の範囲はページに出ないので今のまま")
         Assert.AreEqual("BIZ UDPGothic", merged.General.UiFontFamily, "画面のフォントは取り込む（端末ごとの値ではない）")

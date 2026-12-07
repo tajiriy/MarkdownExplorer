@@ -84,6 +84,20 @@ Public Class FileLogTests
         CollectionAssert.AreEqual({"2026-11-01.txt", "2026-11-26.log", "2026-12-02.log", "notes.log"}, remaining)
     End Sub
 
+    ''' <summary>更新用の exe のログ（update-yyyy-MM-dd.log。04 §10.1。M4-62）も、同じ日数で消す。</summary>
+    <TestMethod>
+    Public Sub DeletesOldUpdateLogsToo()
+        Directory.CreateDirectory(_folder)
+        For Each name As String In {"update-2026-11-25.log", "update-2026-11-26.log", "update-x.log", "updates-2026-11-01.log"}
+            File.WriteAllText(Path.Combine(_folder, name), "x")
+        Next
+        Using log As New FileLog(_folder, LogLevel.Info, Function() New DateTime(2026, 12, 2, 9, 0, 0))
+            Assert.AreEqual(1, log.DeleteOldFiles())
+        End Using
+        Dim remaining As String() = Directory.GetFiles(_folder).Select(Function(file) Path.GetFileName(file)).OrderBy(Function(name) name, StringComparer.Ordinal).ToArray()
+        CollectionAssert.AreEqual({"update-2026-11-26.log", "update-x.log", "updates-2026-11-01.log"}, remaining)
+    End Sub
+
     <TestMethod>
     Public Sub DeleteOldFilesWithoutFolderDoesNothing()
         Using log As New FileLog(_folder, LogLevel.Info, Function() New DateTime(2026, 12, 2))

@@ -1,0 +1,180 @@
+﻿Imports System.Diagnostics
+Imports System.IO
+Imports System.Threading
+Imports System.Windows.Forms
+Imports MarkdownExplorer.Updater.Update
+
+''' <summary>
+''' 更新用の exe の流れ（02 §11.3 の 9〜11。04 §10.1）: 更新中の印を取る → 残った起動の引数のファイルを消す → 元のプロセスの終了を待つ（60 秒）→
+''' 置き換える → 残った起動の引数を読む → 印を放す → 次の版（新しい版か、失敗したら元の版）を起動する。
+''' </summary>
+Public Module Program
+
+    ''' <summary>元のプロセスの終了を待つ時間。</summary>
+    Private ReadOnly ExitTimeout As TimeSpan = TimeSpan.FromSeconds(60)
+
+    <STAThread>
+    Public Function Main(args As String()) As Integer
+        Dim options As UpdaterArguments = UpdaterArguments.Parse(args, Application.ExecutablePath)
+        ' 引数がない・形が違う（利用者がダブルクリックしたなど）なら、何もしない
+        If options Is Nothing Then Return 2
+        Dim log As New UpdateLog(options.DataFolder)
+        log.Write(String.Format("始める: {0} → {1}、置き換える先 {2}", options.FromVersion, options.ToVersion, options.Target))
+        Dim updateMark As Mutex
+        Try
+            updateMark = New Mutex(False, options.UpdateMutex)
+        Catch ex As Exception When TypeOf ex Is UnauthorizedAccessException OrElse TypeOf ex Is IOException OrElse TypeOf ex Is ArgumentException OrElse
+                                   TypeOf ex Is WaitHandleCannotBeOpenedException
+            log.Write("更新中の印を作れないので、何もしない: " & ex.Message)
+            Return 2
+        End Try
+        Using updateMark
+            If Not Acquire(updateMark, TimeSpan.Zero) Then
+                log.Write("ほかの更新用の exe が動いているので、何もしない")
+                Return 3
+            End If
+            ' 印は 1 回だけ放す（放してから次の版を起動する。起動した版が印を見て、何も開かずに終わらないように）
+            Dim held As Boolean = True
+            Dim release As Action = Sub()
+                                        If held Then
+                                            held = False
+                                            updateMark.ReleaseMutex()
+                                        End If
+                                    End Sub
+            Dim journal As String = Path.Combine(options.DataFolder, "update", "journal.txt")
+            Dim result As InstallResult
+            Dim pending As String = Nothing
+            Try
+                TryDelete(options.ArgsFile, log)
+                If Not WaitForExit(options, log) Then
+                    pending = ReadPendingArguments(options.ArgsFile, log)
+                    release()
+                    ' 元のプロセスがまだ動いている。残った起動の引数があれば、元の版で起動して渡す（動いている元のプロセスへ渡る）
+                    If pending IsNot Nothing Then Launch(options, pending, log)
+                    MessageBox.Show("MarkdownExplorer が終わらなかったので、更新しませんでした。" & vbCrLf & "MarkdownExplorer を終了してから、もう一度更新してください。",
+                                    "MarkdownExplorer の更新", MessageBoxButtons.OK, MessageBoxIcon.Warning)
+                    Return 4
+                End If
+                Dim installer As New UpdateInstaller(options.Source, options.Target, journal, AddressOf log.Write)
+                result = installer.Install()
+                pending = ReadPendingArguments(options.ArgsFile, log)
+            Catch ex As Exception
+                ' 想定外（置き換えの中の例外は UpdateInstaller が戻しに回すので、ここに来るのは置き換えの前後）。記録して知らせる
+                log.Write("想定外のエラー: " & ex.ToString())
+                release()
+                If Not File.Exists(journal) Then
+                    ' 置き換えていない（元の版のまま）。元の版を起動する
+                    Launch(options, "--update-failed " & If(pending, If(options.OpenPath Is Nothing, "", CommandLineText.Quote(options.OpenPath))), log)
+                Else
+                    MessageBox.Show("MarkdownExplorer の更新の途中で、想定外のエラーが起きました（" & ex.Message & "）。" & vbCrLf & vbCrLf &
+                                    "記録: " & Path.Combine(options.DataFolder, "logs"), "MarkdownExplorer の更新", MessageBoxButtons.OK, MessageBoxIcon.Error)
+                End If
+                Return 6
+            End Try
+            release()
+            Dim target As String = If(pending, If(options.OpenPath Is Nothing, "", CommandLineText.Quote(options.OpenPath)))
+            Select Case result
+                Case InstallResult.Succeeded
+                    log.Write("新しい版を起動する")
+                    Launch(options, "--updated-from=" & options.FromVersion & " " & target, log)
+                    Return 0
+                Case InstallResult.Restored
+                    log.Write("元の版に戻したので、元の版を起動する")
+                    Launch(options, "--update-failed " & target, log)
+                    Return 1
+                Case Else
+                    log.Write("戻せなかった")
+                    MessageBox.Show("MarkdownExplorer の更新に失敗し、元に戻せませんでした。" & vbCrLf & vbCrLf &
+                                    "次のページから zip をダウンロードして、展開し直してください。" & vbCrLf & "https://github.com/tajiriy/MarkdownExplorer/releases" & vbCrLf & vbCrLf &
+                                    "記録: " & Path.Combine(options.DataFolder, "logs"),
+                                    "MarkdownExplorer の更新", MessageBoxButtons.OK, MessageBoxIcon.Error)
+                    Return 5
+            End Select
+        End Using
+    End Function
+
+    ''' <summary>ミューテックスを取る（放棄されたもの〔持っていたプロセスが終わった〕も取れたとみなす）。</summary>
+    Private Function Acquire(mark As Mutex, timeout As TimeSpan) As Boolean
+        Try
+            Return mark.WaitOne(timeout)
+        Catch ex As AbandonedMutexException
+            Return True
+        End Try
+    End Function
+
+    ''' <summary>
+    ''' 元のプロセスの終了を待つ（04 §10.1）: 保存データのミューテックスが取れるまで（取れたらすぐ放す）、続けて、ID と開始時刻が合うプロセスが残っていれば、
+    ''' それが終わるまで。合わせて 60 秒で終わらなければ False。
+    ''' </summary>
+    Private Function WaitForExit(options As UpdaterArguments, log As UpdateLog) As Boolean
+        Dim watch As Stopwatch = Stopwatch.StartNew()
+        Using dataMark As New Mutex(False, options.DataMutex)
+            If Not Acquire(dataMark, ExitTimeout) Then
+                log.Write("保存データの印が 60 秒で放されなかった")
+                Return False
+            End If
+            dataMark.ReleaseMutex()
+        End Using
+        Dim original As Process = Nothing
+        Try
+            original = Process.GetProcessById(options.ProcessId)
+            If original.StartTime.ToUniversalTime().Ticks <> options.ProcessStartedTicks Then Return True
+            Dim remaining As TimeSpan = ExitTimeout - watch.Elapsed
+            If remaining < TimeSpan.Zero OrElse Not original.WaitForExit(CInt(remaining.TotalMilliseconds)) Then
+                log.Write("元のプロセスが 60 秒で終わらなかった")
+                Return False
+            End If
+            Return True
+        Catch ex As Exception When TypeOf ex Is ArgumentException OrElse TypeOf ex Is InvalidOperationException OrElse TypeOf ex Is System.ComponentModel.Win32Exception
+            ' もう終わっている（ID のプロセスがない・開始時刻を読めない）
+            Return True
+        Finally
+            If original IsNot Nothing Then original.Dispose()
+        End Try
+    End Function
+
+    ''' <summary>
+    ''' 更新中に起動されたときに残った引数を読む（最後の 1 回分。ほかは記録だけ）。読む間に足されたものを取りこぼさないよう、名前を替えてから読んで消す。
+    ''' なければ Nothing。
+    ''' </summary>
+    Friend Function ReadPendingArguments(argsFile As String, log As UpdateLog) As String
+        If Not File.Exists(argsFile) Then Return Nothing
+        Dim reading As String = argsFile & ".reading"
+        Try
+            If File.Exists(reading) Then File.Delete(reading)
+            File.Move(argsFile, reading)
+            Dim lines As List(Of String) = File.ReadAllLines(reading).Where(Function(line) Not String.IsNullOrWhiteSpace(line)).ToList()
+            File.Delete(reading)
+            For index As Integer = 0 To lines.Count - 2
+                log.Write("更新中の起動の引数（使わない）: " & lines(index))
+            Next
+            Return If(lines.Count = 0, Nothing, lines(lines.Count - 1))
+        Catch ex As Exception When TypeOf ex Is IOException OrElse TypeOf ex Is UnauthorizedAccessException
+            log.Write("更新中の起動の引数を読めなかった: " & ex.Message)
+            Return Nothing
+        End Try
+    End Function
+
+    ''' <summary>exe のあるフォルダの本体を起動する（環境変数は引き継ぐ）。</summary>
+    Private Sub Launch(options As UpdaterArguments, arguments As String, log As UpdateLog)
+        Dim exe As String = Path.Combine(options.Target, UpdaterArguments.MainExeName)
+        Try
+            Dim info As New ProcessStartInfo(exe, arguments.Trim()) With {.UseShellExecute = False, .WorkingDirectory = options.Target}
+            Using started As Process = Process.Start(info)
+            End Using
+            log.Write("起動した: " & exe & " " & arguments.Trim())
+        Catch ex As Exception When TypeOf ex Is System.ComponentModel.Win32Exception OrElse TypeOf ex Is IOException OrElse TypeOf ex Is InvalidOperationException
+            log.Write("起動できなかった: " & exe & "（" & ex.Message & "）")
+            MessageBox.Show("MarkdownExplorer を起動できませんでした（" & ex.Message & "）。" & vbCrLf & exe, "MarkdownExplorer の更新", MessageBoxButtons.OK, MessageBoxIcon.Warning)
+        End Try
+    End Sub
+
+    Private Sub TryDelete(path As String, log As UpdateLog)
+        Try
+            If File.Exists(path) Then File.Delete(path)
+        Catch ex As Exception When TypeOf ex Is IOException OrElse TypeOf ex Is UnauthorizedAccessException
+            log.Write("消せなかった: " & path & "（" & ex.Message & "）")
+        End Try
+    End Sub
+
+End Module

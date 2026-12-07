@@ -1,0 +1,47 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    更新用の exe（04 §10.1。M4-63）。元のプロセスの終了を待って、exe のあるフォルダのファイルを展開した新しい版で置き換え、新しい版を起動する。
+    展開したフォルダから単独で動くので、ほかの DLL（Core・NuGet）に依存しない。単一インスタンスの仕組み（VB のアプリケーションフレームワーク）も使わない。
+    本体の出力にコピーし（本体の vbproj の ProjectReference）、配布 zip に入る。
+  -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <RootNamespace>MarkdownExplorer.Updater</RootNamespace>
+    <AssemblyName>MarkdownExplorer.Updater</AssemblyName>
+    <MyType>Empty</MyType>
+    <OptionStrict>On</OptionStrict>
+    <OptionExplicit>On</OptionExplicit>
+    <OptionInfer>Off</OptionInfer>
+    <OptionCompare>Binary</OptionCompare>
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <Prefer32Bit>false</Prefer32Bit>
+    <Deterministic>true</Deterministic>
+    <StartupObject>MarkdownExplorer.Updater.Program</StartupObject>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- バージョンは本体（My Project\AssemblyInfo.vb）とそろえる（CLAUDE.md） -->
+    <Version>0.9.0</Version>
+    <AssemblyVersion>0.9.0.0</AssemblyVersion>
+    <FileVersion>0.9.0.0</FileVersion>
+    <Product>MarkdownExplorer</Product>
+    <Copyright>Copyright ©  2026</Copyright>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- 引数の文字列の組み立ては、本体と同じ規則にするため Core のファイルを共有する（Core の DLL には依存しない） -->
+    <Compile Include="..\MarkdownExplorer.Core\Update\CommandLineText.vb" Link="CommandLineText.vb" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- 戻せなかったとき・終わらなかったときの知らせ（メッセージボックス） -->
+    <Reference Include="System.Windows.Forms" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- 置き換えの処理を、単体テストから一時フォルダで確かめる -->
+    <InternalsVisibleTo Include="MarkdownExplorer.Tests" />
+  </ItemGroup>
+
+</Project>

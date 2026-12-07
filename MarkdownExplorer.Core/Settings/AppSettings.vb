@@ -207,6 +207,18 @@ Namespace Settings
         Public Property StartupFolder As String
 
         ''' <summary>
+        ''' 起動時に新しい版を確かめる（02 §11.1。M4-62）。既定は OFF（OFF のときは「今すぐ確かめる」を押したとき以外は接続しない）。端末ごとの値
+        ''' （設定の取り込みで写さない。2026-12-07 にユーザーが決めた）。
+        ''' </summary>
+        Public Property CheckForUpdates As Boolean
+
+        ''' <summary>
+        ''' 起動時の確認で知らせない版（「この版を飛ばす」。<c>X.Y.Z</c>。02 §11.2）。Nothing なら飛ばさない。端末ごとの値。設定ウィンドウの適用は書かない
+        ''' （更新のダイアログだけが書く）。
+        ''' </summary>
+        Public Property SkippedUpdateVersion As String
+
+        ''' <summary>
         ''' 設定の画面に入力した起動時のフォルダをそろえる（M3-41）。前後の空白と引用符を除き、区切りを「\」に、末尾の区切りを除いた形にする。空なら空の文字列。
         ''' 絶対パスでない・<c>\\?\</c>・<c>\\.\</c> の形なら Nothing。フォルダがあるかは確かめない（起動のときに確かめる。つながっていない NAS の場所も指定できる）。
         ''' </summary>
@@ -227,6 +239,7 @@ Namespace Settings
         ''' </summary>
         Public Sub Normalize()
             If String.IsNullOrWhiteSpace(StartupFolder) Then StartupFolder = Nothing
+            SkippedUpdateVersion = If(String.IsNullOrWhiteSpace(SkippedUpdateVersion), Nothing, SkippedUpdateVersion.Trim())
             MarkdownExtensions = ExtensionLists.Normalize(MarkdownExtensions, New GeneralSettings().MarkdownExtensions)
             If LogLevel <> LogLevel.Info AndAlso LogLevel <> LogLevel.Debug Then LogLevel = LogLevel.Info
             UiFontFamily = UiFont.NormalizeFamily(UiFontFamily)

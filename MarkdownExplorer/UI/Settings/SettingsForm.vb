@@ -106,6 +106,13 @@ Public Class SettingsForm
         UpdateApplyButton()
     End Sub
 
+    ''' <summary>[再起動して更新] で確かめなしに閉じてよいか（02 §11.3 の 7。M4-67）。適用の途中・適用していない変更があれば、わけを返す（なければ Nothing）。</summary>
+    Friend Function UpdateCloseBlocker() As String
+        If _applying Then Return "設定を適用している途中です。終わってから、もう一度押してください。"
+        If SettingsPages().Any(Function(page) page.IsDirty) Then Return "設定ウィンドウに適用していない変更があります。適用するか閉じてから、もう一度押してください。"
+        Return Nothing
+    End Function
+
     Private Sub UpdateApplyButton()
         ApplySettingsButton.Enabled = Not _applying AndAlso AppServices.CanSaveSettings AndAlso SettingsPages().Any(Function(page) page.IsDirty)
     End Sub

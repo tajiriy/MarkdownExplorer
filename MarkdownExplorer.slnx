@@ -1,5 +1,6 @@
 <Solution>
   <Project Path="MarkdownExplorer/MarkdownExplorer.vbproj" Id="9ce2f8c1-f923-454d-9b8c-a0bec34e8220" />
   <Project Path="MarkdownExplorer.Core/MarkdownExplorer.Core.vbproj" />
+  <Project Path="MarkdownExplorer.Updater/MarkdownExplorer.Updater.vbproj" />
   <Project Path="MarkdownExplorer.Tests/MarkdownExplorer.Tests.vbproj" />
 </Solution>

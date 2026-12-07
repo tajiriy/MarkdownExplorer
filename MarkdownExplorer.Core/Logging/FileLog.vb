@@ -39,6 +39,9 @@ Namespace Logging
         Private Const FileDateFormat As String = "yyyy-MM-dd"
         Private Const FileExtension As String = ".log"
 
+        ''' <summary>更新用の exe のログ（<c>logs\update-yyyy-MM-dd.log</c>。04 §10.1）の頭。古いものは、アプリのログと同じく消す。</summary>
+        Public Const UpdateLogPrefix As String = "update-"
+
         Private ReadOnly _folder As String
         Private ReadOnly _clock As Func(Of DateTime)
         Private ReadOnly _queue As New BlockingCollection(Of String)()
@@ -88,7 +91,8 @@ Namespace Logging
 
         ''' <summary>
         ''' 今日（時計の日付）と、その前の <see cref="RetentionDays"/> - 1 日より古いログのファイルを消す。消した数を返す。
-        ''' 名前が <c>yyyy-MM-dd.log</c> の形のものだけを対象にする（ほかのファイルには触れない）。消せなかったものは残す。
+        ''' 名前が <c>yyyy-MM-dd.log</c> か <c>update-yyyy-MM-dd.log</c>（更新用の exe のログ）の形のものだけを対象にする（ほかのファイルには触れない）。
+        ''' 消せなかったものは残す。
         ''' </summary>
         Public Function DeleteOldFiles() As Integer
             If Not Directory.Exists(_folder) Then Return 0
@@ -96,7 +100,9 @@ Namespace Logging
             Dim deleted As Integer = 0
             For Each file As String In Directory.EnumerateFiles(_folder, "*" & FileExtension)
                 Dim fileDate As DateTime
-                If Not DateTime.TryParseExact(Path.GetFileNameWithoutExtension(file), FileDateFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, fileDate) Then Continue For
+                Dim stem As String = Path.GetFileNameWithoutExtension(file)
+                If stem.StartsWith(UpdateLogPrefix, StringComparison.OrdinalIgnoreCase) Then stem = stem.Substring(UpdateLogPrefix.Length)
+                If Not DateTime.TryParseExact(stem, FileDateFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, fileDate) Then Continue For
                 If fileDate >= oldest Then Continue For
                 Try
                     IO.File.Delete(file)

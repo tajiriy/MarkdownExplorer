@@ -123,6 +123,20 @@ Namespace Storage
             End Get
         End Property
 
+        ''' <summary>更新のダウンロード・展開したもの・置き換えの記録（02 §11.3。04 §10.1・§11。M4-64）。</summary>
+        Public ReadOnly Property UpdateFolder As String
+            Get
+                Return Path.Combine(Root, "update")
+            End Get
+        End Property
+
+        ''' <summary>置き換えの記録（更新用の exe が書き、終えたら消す。残っていれば途中で止まった。02 §11.4）。</summary>
+        Public ReadOnly Property UpdateJournalFile As String
+            Get
+                Return Path.Combine(UpdateFolder, "journal.txt")
+            End Get
+        End Property
+
     End Class
 
 End Namespace

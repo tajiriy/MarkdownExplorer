@@ -24,6 +24,7 @@ Public Class GeneralSettingsPage
     Private _loadedLogLevel As LogLevel
     Private _loadedUiFontFamily As String = UiFont.DefaultFamily
     Private _loadedUiFontSize As Single = UiFont.DefaultSize
+    Private _loadedCheckForUpdates As Boolean
 
     ''' <summary>適用したときに変わったもの（適用の後で、動いている部品に効かせる）。</summary>
     Private _extensionsChanged As Boolean
@@ -50,7 +51,7 @@ Public Class GeneralSettingsPage
             Return StartupFolderKey() <> _loadedStartupFolder OrElse ReuseViewerCheckBox.Checked <> _loadedReuse OrElse ExtensionsChanged() OrElse
                    SelectedLogLevel() <> _loadedLogLevel OrElse
                    Not String.Equals(UiFont.NormalizeFamily(UiFontComboBox.Text), _loadedUiFontFamily, StringComparison.Ordinal) OrElse
-                   CSng(UiFontSizeUpDown.Value) <> _loadedUiFontSize
+                   CSng(UiFontSizeUpDown.Value) <> _loadedUiFontSize OrElse CheckForUpdatesCheckBox.Checked <> _loadedCheckForUpdates
         End Get
     End Property
 
@@ -79,6 +80,7 @@ Public Class GeneralSettingsPage
             _loadedLogLevel = general.LogLevel
             _loadedUiFontFamily = UiFont.NormalizeFamily(general.UiFontFamily)
             _loadedUiFontSize = UiFont.ClampSize(general.UiFontSize)
+            _loadedCheckForUpdates = general.CheckForUpdates
             FixedFolderRadioButton.Checked = _loadedStartupFolder.Length > 0
             LastFolderRadioButton.Checked = _loadedStartupFolder.Length = 0
             StartupFolderTextBox.Text = _loadedStartupFolder
@@ -88,6 +90,8 @@ Public Class GeneralSettingsPage
             LogLevelComboBox.SelectedIndex = Math.Max(0, Array.IndexOf(LogLevelChoices, _loadedLogLevel))
             UiFontComboBox.Text = _loadedUiFontFamily
             UiFontSizeUpDown.Value = CDec(_loadedUiFontSize)
+            CheckForUpdatesCheckBox.Checked = _loadedCheckForUpdates
+            CurrentVersionLabel.Text = "今の版: " & Core.Update.UpdateCheck.VersionText(UpdateCoordinator.CurrentVersion)
         Finally
             _loading = False
         End Try
@@ -138,6 +142,8 @@ Public Class GeneralSettingsPage
         _uiFontChanged = Not String.Equals(family, general.UiFontFamily, StringComparison.Ordinal) OrElse size <> general.UiFontSize
         general.UiFontFamily = family
         general.UiFontSize = size
+        ' 更新の確認（02 §11.1。M4-65）。欄を変えたときだけ書く。飛ばした版（SkippedUpdateVersion）は、更新のダイアログだけが書く
+        If CheckForUpdatesCheckBox.Checked <> _loadedCheckForUpdates Then general.CheckForUpdates = CheckForUpdatesCheckBox.Checked
     End Sub
 
     ''' <summary>取り込んだ設定の値を、変更として入れる（設定のインポート。M3-45）。起動時のフォルダは端末ごとの値なので、触らない。</summary>
@@ -292,8 +298,23 @@ Public Class GeneralSettingsPage
         ExtensionsTextBox.Text = String.Join(" ", New GeneralSettings().MarkdownExtensions)
     End Sub
 
+    ''' <summary>「今すぐ確かめる」（02 §11.1）: OK・適用を待たずに、すぐ確かめる（チェックボックスの ON/OFF によらない）。</summary>
+    Private Async Sub CheckNowButton_Click(sender As Object, e As EventArgs) Handles CheckNowButton.Click
+        CheckNowButton.Enabled = False
+        Try
+            Await UpdateCoordinator.CheckNowAsync(FindForm())
+        Catch ex As Exception
+            ' 想定外（記録して知らせる。Async Sub の外へ出さない）
+            AppServices.Log.Write(LogLevel.Error, "更新の確認の途中で想定外のエラー", ex)
+            If Not IsDisposed Then MessageBox.Show(FindForm(), "新しい版を確かめられませんでした（" & ex.Message & "）。", "MarkdownExplorer の更新", MessageBoxButtons.OK, MessageBoxIcon.Warning)
+        Finally
+            If Not IsDisposed Then CheckNowButton.Enabled = True
+        End Try
+    End Sub
+
     Private Sub Changed(sender As Object, e As EventArgs) Handles StartupFolderTextBox.TextChanged, ReuseViewerCheckBox.CheckedChanged, ExtensionsTextBox.TextChanged,
-                                                                  LogLevelComboBox.SelectedIndexChanged, UiFontComboBox.TextChanged, UiFontSizeUpDown.ValueChanged
+                                                                  LogLevelComboBox.SelectedIndexChanged, UiFontComboBox.TextChanged, UiFontSizeUpDown.ValueChanged,
+                                                                  CheckForUpdatesCheckBox.CheckedChanged
         If _loading Then Return
         RaiseEvent DirtyChanged(Me, EventArgs.Empty)
     End Sub

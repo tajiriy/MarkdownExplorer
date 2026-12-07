@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    技術検証 T10（M4-61a。06 §7.11）: 自動更新の作りのうち、実装の前に確かめておくこと。
+    replace（File.Replace の退避先がすでにあるとき・相手が開いているとき）、redirect（net48 の HttpClient で自動の転送を切ったときの答え）、
+    window（持ち主のないウィンドウをアクティブにせずに出したときの前後）。本体のソリューションには入れない（spikes/README.md）。
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <RootNamespace>T10Update</RootNamespace>
+    <AssemblyName>T10-Update</AssemblyName>
+    <MyType>Empty</MyType>
+    <OptionStrict>On</OptionStrict>
+    <OptionExplicit>On</OptionExplicit>
+    <OptionInfer>Off</OptionInfer>
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <Prefer32Bit>false</Prefer32Bit>
+    <StartupObject>T10Update.Program</StartupObject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="System.Net.Http" />
+    <Reference Include="System.Windows.Forms" />
+  </ItemGroup>
+
+</Project>

@@ -18,6 +18,34 @@ Namespace My
             End Get
         End Property
 
+        ''' <summary>
+        ''' 単一インスタンスの判定の後・<c>Startup</c> の前（Core を読む前）。更新用の exe が置き換えている間（更新中の印が持たれている）なら、起動の引数を残して
+        ''' 何も開かずに終わる（02 §11.3 の 9。04 §10.1。M4-66）。このメソッドでは Core の型を使わない（使うと、置き換えの途中の DLL を読んでしまう）。
+        ''' </summary>
+        Protected Overrides Function OnInitialize(commandLineArgs As ObjectModel.ReadOnlyCollection(Of String)) As Boolean
+#If DEBUG Then
+            RecordInitialAssemblies()
+#End If
+            If UpdateMark.ShouldDefer(commandLineArgs) Then Return False
+            Return MyBase.OnInitialize(commandLineArgs)
+        End Function
+
+#If DEBUG Then
+        ''' <summary>
+        ''' 動作確認用（Debug ビルドだけ）: 環境変数 MDEXPLORER_DEBUG_INIT_ASSEMBLIES（ファイルのパス）があれば、<c>OnInitialize</c> の時点で読んでいるアセンブリの名前を
+        ''' 書く（Core を読んでいないことを確かめる。技術検証 T10 の残り。M4-66）。
+        ''' </summary>
+        Private Shared Sub RecordInitialAssemblies()
+            Dim target As String = Environment.GetEnvironmentVariable("MDEXPLORER_DEBUG_INIT_ASSEMBLIES")
+            If String.IsNullOrEmpty(target) Then Return
+            Try
+                IO.File.WriteAllLines(target, AppDomain.CurrentDomain.GetAssemblies().Select(Function(assembly) assembly.GetName().Name).OrderBy(Function(name) name))
+            Catch ex As Exception When TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException
+                ' 動作確認用。書けなければ何もしない
+            End Try
+        End Sub
+#End If
+
         Private Sub MyApplication_Startup(sender As Object, e As StartupEventArgs) Handles Me.Startup
             ' 診断用のコマンド（初回フルスキャンの測定 M1-83a、名前索引のメモリの測定 M1-83b）なら、アプリの保存先を使わずに測って終わる
             If ScanDiagnostics.TryRun(e.CommandLine) OrElse MemoryDiagnostics.TryRun(e.CommandLine) Then

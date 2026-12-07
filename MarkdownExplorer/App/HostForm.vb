@@ -234,8 +234,11 @@ Public Class HostForm
         _activation.Add(window)
     End Sub
 
-    ''' <summary>見えるウィンドウを開いて数える。開けなかったら数えず、ウィンドウを破棄する（例外は呼び出し側へ）。</summary>
-    Friend Sub OpenWindow(window As Form)
+    ''' <summary>
+    ''' 見えるウィンドウを開いて数える。開けなかったら数えず、ウィンドウを破棄する（例外は呼び出し側へ）。activate が False なら、前に出すがアクティブにしない
+    ''' （起動時の更新の知らせ。ウィンドウの <c>ShowWithoutActivation</c> と合わせて使う。02 §11.2）。
+    ''' </summary>
+    Friend Sub OpenWindow(window As Form, Optional activate As Boolean = True)
         AddHandler window.FormClosed, AddressOf Window_FormClosed
         AddHandler window.Activated, AddressOf Window_Activated
         Try
@@ -249,14 +252,111 @@ Public Class HostForm
             Throw
         End Try
         _windows.Add(window)
-        If Not _activation.Contains(window) Then _activation.Add(window)
-        window.Activate()
-        ' 最初のウィンドウを開いたら、関連付けの exe の違いを確かめる（起動で 1 回。M2-61）
+        If activate Then
+            If Not _activation.Contains(window) Then _activation.Add(window)
+            window.Activate()
+        End If
+        ' 最初のウィンドウを開いたら、関連付けの exe の違いを確かめる（起動で 1 回。M2-61）。更新の確認（設定が ON のとき）も始める（02 §11.1。M4-65）
         If Not _associationChecked Then
             _associationChecked = True
             CheckAssociationLater()
+            UpdateCoordinator.StartStartupMaintenance()
+            UpdateCoordinator.StartStartupCheck()
         End If
     End Sub
+
+    ''' <summary>最後にアクティブだったエクスプローラかビューワのステータスバーに出す（更新の結果。02 §11.3 の 10）。</summary>
+    Friend Sub ShowStatusMessage(message As String)
+        Dim window As Form = LastActiveAppWindow()
+        If TypeOf window Is ExplorerForm Then DirectCast(window, ExplorerForm).MessageLabel.Text = message
+        If TypeOf window Is ViewerForm Then DirectCast(window, ViewerForm).MessageLabel.Text = message
+    End Sub
+
+    ' ---- 再起動して更新（02 §11.3 の 7・8。04 §10.1。M4-67） ----
+
+    ''' <summary>終了したら起動する更新用の exe とその引数（Nothing なら更新しない）。</summary>
+    Private _updateOnExit As Tuple(Of String, String)
+
+    ''' <summary>更新用の exe を起動できなかったときに開き直すフォルダか文書（なければエクスプローラ）。</summary>
+    Private _updateReopen As String
+
+    ''' <summary>確かめなしに閉じてよいか（開いているウィンドウのどれかが閉じられないなら、そのわけ。なければ Nothing）。</summary>
+    Friend Function UpdateCloseBlocker() As String
+        For Each window As Form In _windows
+            Dim problem As String = Nothing
+            If TypeOf window Is ViewerForm Then
+                problem = DirectCast(window, ViewerForm).UpdateCloseBlocker()
+            ElseIf TypeOf window Is ExplorerForm Then
+                problem = DirectCast(window, ExplorerForm).UpdateCloseBlocker()
+            ElseIf TypeOf window Is SettingsForm Then
+                problem = DirectCast(window, SettingsForm).UpdateCloseBlocker()
+            End If
+            If problem IsNot Nothing Then Return problem
+        Next
+        Return Nothing
+    End Function
+
+    ''' <summary>最後にアクティブだったエクスプローラのフォルダか、ビューワの文書（なければ Nothing。新しい版で開き直す）。</summary>
+    Friend Function LastActiveLocation() As String
+        Dim window As Form = LastActiveAppWindow()
+        Dim location As String = Nothing
+        If TypeOf window Is ViewerForm Then location = DirectCast(window, ViewerForm).CurrentDocument
+        If TypeOf window Is ExplorerForm Then location = DirectCast(window, ExplorerForm).CurrentFolder
+        Return If(String.IsNullOrEmpty(location), Nothing, location)
+    End Function
+
+    ''' <summary>
+    ''' 更新のために、開いているウィンドウを確かめなしにすべて閉じる（呼ぶ前に <see cref="UpdateCloseBlocker"/> で確かめておく）。最後のウィンドウが閉じて保存を終えたら、
+    ''' 更新用の exe を起動してから終える（<see cref="CloseAfterSave"/>）。閉じきれなかったら（想定外）、更新をやめて False。
+    ''' </summary>
+    Friend Function CloseForUpdate(updaterExe As String, arguments As String, reopen As String) As Boolean
+        _updateOnExit = Tuple.Create(updaterExe, arguments)
+        _updateReopen = reopen
+        AppServices.Log.Write(LogLevel.Info, "更新のためにウィンドウを閉じる")
+        ' 更新のダイアログは最後に閉じる（ほかが閉じきれなかったときに、ダイアログでわけを出せるように）
+        For Each window As Form In _windows.OrderBy(Function(candidate) TypeOf candidate Is UpdateForm).ToArray()
+            window.Close()
+        Next
+        If _windows.Count = 0 Then Return True
+        _updateOnExit = Nothing
+        AppServices.Log.Write(LogLevel.Warning, "更新のために閉じきれないウィンドウがあったので、更新をやめた")
+        Return False
+    End Function
+
+    ''' <summary>終了をやめたときに、更新もやめて知らせる（02 §11.3 の 8）。</summary>
+    Private Sub CancelUpdateOnExit()
+        If _updateOnExit Is Nothing Then Return
+        _updateOnExit = Nothing
+        AppServices.Log.Write(LogLevel.Info, "終了をやめたので、更新も取りやめた")
+        MessageBox.Show("起動の要求が来たので、更新を取りやめました。設定の「今すぐ確かめる」から、もう一度更新できます。", "MarkdownExplorer の更新",
+                        MessageBoxButtons.OK, MessageBoxIcon.Information)
+    End Sub
+
+    ''' <summary>
+    ''' 更新用の exe を起動する。起動できなければ（ポリシーで止められたなど）、更新をやめて覚えたフォルダか文書を開き直し、わけを出して False（閉じない）。
+    ''' </summary>
+    Private Function StartUpdater() As Boolean
+        Dim update As Tuple(Of String, String) = _updateOnExit
+        _updateOnExit = Nothing
+        Try
+            Dim info As New ProcessStartInfo(update.Item1, update.Item2) With {.UseShellExecute = False, .WorkingDirectory = IO.Path.GetDirectoryName(update.Item1)}
+            Using started As Process = Process.Start(info)
+            End Using
+            AppServices.Log.Write(LogLevel.Info, "更新用の exe を起動した: " & update.Item1)
+            Return True
+        Catch ex As Exception When TypeOf ex Is ComponentModel.Win32Exception OrElse TypeOf ex Is IO.IOException OrElse TypeOf ex Is InvalidOperationException
+            AppServices.Log.Write(LogLevel.Warning, "更新用の exe を起動できなかった: " & update.Item1, ex)
+            HandleNextInstance(If(_updateReopen Is Nothing, New String() {}, New String() {_updateReopen}))
+            MessageBox.Show("更新用の exe を起動できなかったので、更新しませんでした（" & ex.Message & "）。" & vbCrLf & vbCrLf &
+                            "リリースのページから zip をダウンロードして、展開し直してください。", "MarkdownExplorer の更新", MessageBoxButtons.OK, MessageBoxIcon.Warning)
+            Return False
+        End Try
+    End Function
+
+    ''' <summary>最後にアクティブだったエクスプローラかビューワ（なければ Nothing。更新の知らせを出す基準。02 §11.2）。</summary>
+    Friend Function LastActiveAppWindow() As Form
+        Return LastActive(Of Form)(Function(candidate) TypeOf candidate Is ExplorerForm OrElse TypeOf candidate Is ViewerForm)
+    End Function
 
     ' ---- 関連付けの exe の違い（02 §9。M2-61） ----
 
@@ -632,6 +732,7 @@ Public Class HostForm
         If _windows.Count > 0 OrElse _launchesInProgress > 0 Then
             ' 起動の引数を確かめている途中なら、開き終えたところで（開けなければ、もう一度保存して）終える
             AppServices.Log.Write(LogLevel.Info, "保存の間にウィンドウが開いたので、終了を取りやめる")
+            CancelUpdateOnExit()
             Return
         End If
         ' すでに届いている起動要求（メッセージの列で、この後に回したものより前にある）を先に受けてから閉じる
@@ -652,8 +753,11 @@ Public Class HostForm
         If IsDisposed Then Return
         If _windows.Count > 0 OrElse _launchesInProgress > 0 Then
             AppServices.Log.Write(LogLevel.Info, "保存の後に届いた起動要求でウィンドウが開いたので、終了を取りやめる")
+            CancelUpdateOnExit()
             Return
         End If
+        ' 再起動して更新: 更新用の exe を起動してから閉じる（起動できなければ閉じない。02 §11.3 の 8）
+        If _updateOnExit IsNot Nothing AndAlso Not StartUpdater() Then Return
         Close()
     End Sub
 

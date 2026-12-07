@@ -392,6 +392,24 @@ Public Class SettingsTests
         StringAssert.Contains(SettingsSerializer.Serialize(unknown), """FrequentKind"": ""Markdown""", "知らない名前は書き戻す")
     End Sub
 
+    ''' <summary>更新の確認（02 §11。M4-62）: 既定は OFF。飛ばした版は前後の空白を除き、空なら Nothing。読み書きで戻る。</summary>
+    <TestMethod>
+    Public Sub UpdateSettingsDefaultOffAndRoundTrip()
+        Dim settings As New AppSettings()
+        Assert.IsFalse(settings.General.CheckForUpdates)
+        Assert.IsNull(settings.General.SkippedUpdateVersion)
+        settings.General.CheckForUpdates = True
+        settings.General.SkippedUpdateVersion = " 0.9.1 "
+        settings.General.Normalize()
+        Assert.AreEqual("0.9.1", settings.General.SkippedUpdateVersion)
+        Dim restored As AppSettings = SettingsSerializer.Deserialize(SettingsSerializer.Serialize(settings))
+        Assert.IsTrue(restored.General.CheckForUpdates)
+        Assert.AreEqual("0.9.1", restored.General.SkippedUpdateVersion)
+        settings.General.SkippedUpdateVersion = "  "
+        settings.General.Normalize()
+        Assert.IsNull(settings.General.SkippedUpdateVersion)
+    End Sub
+
     ''' <summary>サイドバーの「最近使った」の種類（M4-60）。よく使うと同じ書き方で、よく使うとは別に覚える。</summary>
     <TestMethod>
     Public Sub RecentKindRoundTripsAndToleratesUnknownNames()

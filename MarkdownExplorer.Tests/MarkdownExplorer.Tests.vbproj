@@ -31,6 +31,8 @@
     <ProjectReference Include="..\MarkdownExplorer.Core\MarkdownExplorer.Core.vbproj" />
     <!-- 本体の Platform（Windows 連携）を一時フォルダで確かめるため（InternalsVisibleTo） -->
     <ProjectReference Include="..\MarkdownExplorer\MarkdownExplorer.vbproj" />
+    <!-- 更新用の exe の置き換えの処理を、一時フォルダで確かめるため（M4-63） -->
+    <ProjectReference Include="..\MarkdownExplorer.Updater\MarkdownExplorer.Updater.vbproj" />
   </ItemGroup>
 
   <ItemGroup>
@@ -38,6 +40,11 @@
     <Reference Include="System.Windows.Forms" />
     <!-- PDF の描画の結果（Bitmap）を確かめるため（M4-43） -->
     <Reference Include="System.Drawing" />
+    <!-- 更新の配布 zip を、release.ps1 と同じ作り方で作るため（M4-62） -->
+    <Reference Include="System.IO.Compression" />
+    <Reference Include="System.IO.Compression.FileSystem" />
+    <!-- 更新の確かめ・ダウンロードを、偽の接続で確かめるため（M4-64） -->
+    <Reference Include="System.Net.Http" />
   </ItemGroup>
 
 </Project>
