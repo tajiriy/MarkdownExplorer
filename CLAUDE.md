@@ -87,7 +87,8 @@ MarkdownExplorer は、快適なファイルエクスプローラと Markdown �
 | `MarkdownExplorer.slnx` | ソリューション |
 | `MarkdownExplorer/` | 本体（WinForms / 旧形式 vbproj / net48）。エントリポイントは `My.MyApplication` → `App\HostForm`（常に非表示のメインフォーム。04 §10。起動の引数で `UI\Explorer\ExplorerForm` か `UI\Viewer\ViewerForm` を開く）。`App/`（起動・サービスの組み立て・WebView2 の共有の環境）、`UI/Explorer|Viewer|Settings|Controls/`、`Platform/`（P/Invoke・COM・OS の実装）、`Assets/web/`（WebView2 のページ・CSS・同梱の JS） |
 | `MarkdownExplorer.Core/` | UI に依存しないロジック（VB / netstandard2.0 / SDK 形式）。`Index/`（名前索引・スキャン・変更監視・索引のサービス）、`Search/`、`FullText/`（本文索引。SQLite FTS5・`fulltext.db`）、`QuickAccess/`、`Rules/`（除外ルール）、`Settings/`、`FileSystem/`（列挙・場所の確かめ・読み込みの関所など）、`Storage/`、`Logging/`、`Documents/`（文字コード・Markdown の変換・サニタイズ・ページとのやり取り）、`Preview/`、`Viewer/`、`Startup/`（起動の引数・関連付け・ウィンドウの題）、`Tabs/`（タブの帯の幅の計算）、`Export/`（PDF 出力の CSS・用紙・プレビューの配置）、`Editing/`（簡易編集。ソースとの対応・打った文字の書き方・編集の状態と元に戻す・ブロックの削除・表の操作・読み書き） |
-| `MarkdownExplorer.Tests/` | Core の単体テスト・性能テスト（VB / net48。MSTest）。ソリューションに入っている |
+| `MarkdownExplorer.Updater/` | 自動更新の更新用の exe（VB / net48 / WinExe / SDK 形式。04 §10.1。M4-63）。ほかの DLL に依存しない（引数の組み立ては Core の `Update\CommandLineText.vb` をリンクして共有する）。本体の vbproj の `ProjectReference`（参照はしない）で本体の出力にコピーされ、配布 zip に入る |
+| `MarkdownExplorer.Tests/` | Core の単体テスト・性能テスト（VB / net48。MSTest）。ソリューションに入っている。更新用の exe の置き換えの処理も、プロジェクトを参照して確かめる |
 | `docs/` | 仕様書 |
 | `spikes/` | 技術検証のコード（M0 などで作る）。本体のソリューションに含めず、`build.ps1` の対象外 |
 | `build.ps1` | ビルドと単体テスト |
@@ -133,7 +134,7 @@ MarkdownExplorer は、快適なファイルエクスプローラと Markdown �
 
 ## バージョンとリリース
 
-- セマンティックバージョニング。バージョンの正は `MarkdownExplorer/My Project/AssemblyInfo.vb`。`AssemblyVersion` と `AssemblyFileVersion` を同じ `X.Y.Z.0` にそろえる（`release.ps1` が確認する）。Core などのプロジェクトを足したら、そちらも同時に上げる。
+- セマンティックバージョニング。バージョンの正は `MarkdownExplorer/My Project/AssemblyInfo.vb`。`AssemblyVersion` と `AssemblyFileVersion` を同じ `X.Y.Z.0` にそろえる（`release.ps1` が確認する）。Core などのプロジェクトを足したら、そちらも同時に上げる（Core と更新用の exe〔`MarkdownExplorer.Updater`〕の vbproj の `Version`・`AssemblyVersion`・`FileVersion`。`release.ps1` は更新用の exe の版も確かめる）。
 - 今の版は `0.9.0.0`（最初のリリースの版。2026-12-05 にユーザーが決めた。07 §4 の 7）。版はエクスプローラ・ビューワのウィンドウの題にも出る（先頭 3 つ。Core の `AppTitle`。03 §4）。次の版の番号はユーザーに確認する。
 - リリースはユーザーに頼まれたときに作る。`release.ps1` が、Release のビルドと単体テスト → exe の確認（バージョン、64bit）→ zip 化 → push → タグ `vX.Y.Z` → `gh release create` を行う。手順を手で再現しない。
 

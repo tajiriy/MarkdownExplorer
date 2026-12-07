@@ -444,6 +444,13 @@
     <ProjectReference Include="..\MarkdownExplorer.Core\MarkdownExplorer.Core.vbproj">
       <Name>MarkdownExplorer.Core</Name>
     </ProjectReference>
+    <!-- 更新用の exe（04 §10.1。M4-63）。参照はせず、出力フォルダにコピーする（配布 zip に入る） -->
+    <ProjectReference Include="..\MarkdownExplorer.Updater\MarkdownExplorer.Updater.vbproj">
+      <Name>MarkdownExplorer.Updater</Name>
+      <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
+      <OutputItemType>Content</OutputItemType>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </ProjectReference>
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.Web.WebView2">

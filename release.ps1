@@ -182,6 +182,17 @@ if ((Get-ClrHeaderFlags $exe) -band 0x20002) {
     FailOrWarn "exe が 32bit で動く設定です。vbproj の Release 構成を <PlatformTarget>AnyCPU</PlatformTarget> と <Prefer32Bit>false</Prefer32Bit> にしてください"
 }
 
+# 更新用の exe（docs/04 §10.1。自動更新で、展開した新しい版から動く）。出力にあり、版が本体と同じで、64bit で動くこと
+$updater = Join-Path $binDir "$appName.Updater.exe"
+if (-not (Test-Path $updater)) { Fail "更新用の exe が見つかりません: $updater" }
+$updaterVersion = (Get-Item $updater).VersionInfo.FileVersion
+if ($updaterVersion -ne $fileVersion) {
+    Fail "更新用の exe のバージョン（$updaterVersion）が AssemblyInfo.vb（$fileVersion）と一致しません。$appName.Updater.vbproj の版をそろえてください"
+}
+if ((Get-ClrHeaderFlags $updater) -band 0x20002) {
+    FailOrWarn "更新用の exe が 32bit で動く設定です。$appName.Updater.vbproj を <PlatformTarget>AnyCPU</PlatformTarget> と <Prefer32Bit>false</Prefer32Bit> にしてください"
+}
+
 # --- 6. 配布 zip ---
 $baseName = "$appName-$tag-win-x64"
 $dist = Join-Path $scriptDir "dist"

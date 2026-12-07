@@ -31,6 +31,8 @@
     <ProjectReference Include="..\MarkdownExplorer.Core\MarkdownExplorer.Core.vbproj" />
     <!-- 本体の Platform（Windows 連携）を一時フォルダで確かめるため（InternalsVisibleTo） -->
     <ProjectReference Include="..\MarkdownExplorer\MarkdownExplorer.vbproj" />
+    <!-- 更新用の exe の置き換えの処理を、一時フォルダで確かめるため（M4-63） -->
+    <ProjectReference Include="..\MarkdownExplorer.Updater\MarkdownExplorer.Updater.vbproj" />
   </ItemGroup>
 
   <ItemGroup>
