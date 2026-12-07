@@ -197,4 +197,61 @@ Public Class UsageStoreTests
         CollectionAssert.AreEqual({"D:\A.md"}, _store.GetHidden().Select(Function(entry) entry.Path).ToArray(), "戻したものは出さない")
     End Sub
 
+    ''' <summary>行の表示用の表記の列の値（NULL なら Nothing）。</summary>
+    Private Function StoredDisplayPath(path As String) As String
+        Using connection As Microsoft.Data.Sqlite.SqliteConnection = New AppDatabase(IO.Path.Combine(_folder, "app.db")).OpenConnection(),
+              command As Microsoft.Data.Sqlite.SqliteCommand = connection.CreateCommand()
+            command.CommandText = "SELECT display_path FROM usage WHERE path_key = $key;"
+            command.Parameters.AddWithValue("$key", AppDatabase.PathKey(path))
+            Return TryCast(command.ExecuteScalar(), String)
+        End Using
+    End Function
+
+    Private Function EntryOf(path As String) As UsageEntry
+        Return _store.GetAll().Single(Function(entry) entry.PathKey = AppDatabase.PathKey(path))
+    End Function
+
+    ''' <summary>
+    ''' 表示用の表記（02 §4.2、07 §1 #315、M4-69）: 照合用と違う表記で使ったらその表記を覚え、照合用の表記で使っても消さない。新しいほかの表記で使えば
+    ''' 替える。照合用と同じなら NULL。外す印・並びのキーは照合用の表記で効く。
+    ''' </summary>
+    <TestMethod>
+    Public Sub KeepsDisplayPaths()
+        _store.RecordUse("\\nas\share\docs", True, "J:\docs")
+        Dim entry As UsageEntry = EntryOf("\\nas\share\docs")
+        Assert.AreEqual("\\nas\share\docs", entry.Path, "照合用の表記")
+        Assert.AreEqual("J:\docs", entry.DisplayPath, "使った表記")
+        Assert.AreEqual(AppDatabase.PathKey("\\nas\share\docs"), entry.PathKey, "並びのキーは照合用")
+        _now = _now.AddMinutes(1)
+        _store.RecordUse("\\nas\share\docs", True)
+        Assert.AreEqual("J:\docs", EntryOf("\\nas\share\docs").DisplayPath, "照合用の表記で使っても消さない")
+        _store.RecordUse("\\NAS\share\docs", True, "\\NAS\share\docs")
+        entry = EntryOf("\\nas\share\docs")
+        Assert.AreEqual("J:\docs", entry.DisplayPath, "照合用と同じ表記を渡しても消さない")
+        Assert.AreEqual("\\NAS\share\docs", entry.Path, "照合用の表記の大文字小文字は今回のもの")
+        Assert.AreEqual(3, entry.UseCount, "同じ行に数える")
+        _store.RecordUse("\\nas\share\docs", True, "K:\docs")
+        Assert.AreEqual("K:\docs", EntryOf("\\nas\share\docs").DisplayPath, "新しいほかの表記に替える")
+        Assert.AreEqual(1, _store.GetAll().Count)
+
+        _store.RecordUse("D:\same", True, "D:\same")
+        _store.RecordUse("D:\plain", True)
+        Assert.IsNull(StoredDisplayPath("D:\same"), "照合用と同じなら NULL")
+        Assert.IsNull(StoredDisplayPath("D:\plain"))
+        Assert.AreEqual("D:\same", EntryOf("D:\same").DisplayPath, "表示用の表記がなければ照合用の表記")
+        Assert.AreEqual("K:\docs", StoredDisplayPath("\\nas\share\docs"))
+
+        ' 外す印は照合用の表記で効く。外した一覧は表示用の表記の順
+        Assert.IsFalse(_store.SetHidden("K:\docs", True), "表示用の表記では効かない")
+        Assert.IsTrue(_store.SetHidden("\\NAS\SHARE\DOCS", True))
+        _store.SetHidden("D:\same", True)
+        CollectionAssert.AreEqual({"D:\same", "K:\docs"}, _store.GetHidden().Select(Function(item) item.DisplayPath).ToArray())
+        CollectionAssert.AreEqual({"D:\plain"}, _store.GetTop(15).Select(Function(item) item.Path).ToArray())
+        _store.RecordUse("\\nas\share\docs", True)
+        Assert.IsTrue(EntryOf("\\nas\share\docs").Hidden, "使っても外した印はそのまま")
+        Assert.AreEqual("K:\docs", EntryOf("\\nas\share\docs").DisplayPath)
+        Assert.AreEqual(1, _store.RemoveUnder({"\\nas\share"}), "記録しない場所も照合用の表記で消す")
+        Assert.AreEqual(2, _store.GetAll().Count)
+    End Sub
+
 End Class

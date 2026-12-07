@@ -90,11 +90,19 @@ Namespace QuickAccess
 
         ''' <summary>
         ''' 足すピンのパスをそろえる（UI スレッドの外で）: 使えない形のパスのピンを除いて数え、ピンにできる形にそろえてから、resolvePath（割り当てたドライブと
-        ''' 共有のうち、索引のルートの表記に読み替える。07 §1 #71）を当てる。グループは、ピンがなくなっても残す（足すかは <see cref="PinImportPlan"/> が決める）。
-        ''' 別名の前後の空白は除き、空なら外す。export は変えない。
+        ''' 共有のうち、索引のルートの表記に読み替える。07 §1 #71）を当てて照合用の表記にする。グループは、ピンがなくなっても残す（足すかは
+        ''' <see cref="PinImportPlan"/> が決める）。別名の前後の空白は除き、空なら外す。export は変えない。
+        ''' 表示用の表記（07 §1 #315）: ファイルの <c>displayPath</c> は、そろえて読み替えると照合用の表記と同じ場所（<see cref="AppDatabase.PathKey"/>）に
+        ''' なるときだけ使う（ドライブの割り当てが書き出した PC と違えば使わない）。<c>displayPath</c> のないピン（0.9.1 までの書き出し・手で書いたファイル）は、
+        ''' ピン留めと同じく、ファイルの <c>path</c> の表記が照合用の表記と違えば、それを表示用にする。
         ''' </summary>
         Public Shared Function Prepare(export As PinExport, Optional resolvePath As Func(Of String, String) = Nothing) As PreparedPinImport
             If export Is Nothing Then Throw New ArgumentNullException(NameOf(export))
+            Dim resolve As Func(Of String, String) =
+                Function(value)
+                    Dim resolved As String = If(resolvePath Is Nothing, value, resolvePath(value))
+                    Return If(String.IsNullOrEmpty(resolved), value, resolved)
+                End Function
             Dim invalid As Integer = 0
             Dim groups As New List(Of PinExportGroup)()
             For Each group As PinExportGroup In If(export.Groups, New List(Of PinExportGroup)())
@@ -106,10 +114,20 @@ Namespace QuickAccess
                         invalid += 1
                         Continue For
                     End If
-                    Dim resolved As String = If(resolvePath Is Nothing, normalized, resolvePath(normalized))
+                    Dim path As String = resolve(normalized)
+                    Dim display As String
+                    If String.IsNullOrWhiteSpace(item.DisplayPath) Then
+                        display = normalized
+                    Else
+                        Dim normalizedDisplay As String = NormalizePinPath(item.DisplayPath)
+                        Dim samePlace As Boolean = normalizedDisplay IsNot Nothing AndAlso
+                            String.Equals(AppDatabase.PathKey(resolve(normalizedDisplay)), AppDatabase.PathKey(path), StringComparison.Ordinal)
+                        display = If(samePlace, normalizedDisplay, Nothing)
+                    End If
                     Dim [alias] As String = If(item.Alias, "").Trim()
                     pins.Add(New PinExportItem With {
-                        .Path = If(String.IsNullOrEmpty(resolved), normalized, resolved),
+                        .Path = path,
+                        .DisplayPath = AppDatabase.StoredDisplayPath(path, display),
                         .Alias = If([alias].Length = 0, Nothing, [alias]),
                         .IsFolder = item.IsFolder,
                         .CreatedAt = item.CreatedAt})

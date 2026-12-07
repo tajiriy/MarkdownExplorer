@@ -5,6 +5,8 @@ Namespace QuickAccess
 
     ''' <summary>
     ''' ピン・グループの書き出しの形（02 §4.2 のエクスポート・インポートと、自動バックアップ。04 §11、M1-77）。JSON にする。
+    ''' ピンの <c>path</c> は照合用の表記、表示用の表記が違えば <c>displayPath</c> を足す（07 §1 #315。0.9.1 までの読み込みは知らない項目を無視するので、
+    ''' 形の版は上げない）。
     ''' </summary>
     Public NotInheritable Class PinExport
 
@@ -29,6 +31,7 @@ Namespace QuickAccess
                     .Collapsed = group.Collapsed,
                     .Pins = group.Pins.Select(Function(pin) New PinExportItem With {
                         .Path = pin.Path,
+                        .DisplayPath = If(pin.HasDisplayPath, pin.DisplayPath, Nothing),
                         .Alias = pin.Alias,
                         .IsFolder = pin.IsFolder,
                         .CreatedAt = pin.CreatedAt}).ToList()}).ToList()}
@@ -46,7 +49,12 @@ Namespace QuickAccess
 
     ''' <summary>書き出したピン。</summary>
     Public NotInheritable Class PinExportItem
+        ''' <summary>照合用の表記（<see cref="Pin.Path"/>）。</summary>
         Public Property Path As String
+        ''' <summary>
+        ''' 表示用の表記（<see cref="Pin.DisplayPath"/>。照合用の表記と違うときだけ。なければ Nothing で、JSON には書かない。07 §1 #315）。
+        ''' </summary>
+        Public Property DisplayPath As String
         ''' <summary>別名（なければ Nothing）。</summary>
         Public Property [Alias] As String
         Public Property IsFolder As Boolean
@@ -84,7 +92,7 @@ Namespace QuickAccess
             Return JsonConvert.SerializeObject(export, Settings)
         End Function
 
-        ''' <summary>JSON を読む。グループの名前とピンのパスがあることを確かめ、別名の空は外す。</summary>
+        ''' <summary>JSON を読む。グループの名前とピンのパスがあることを確かめ、別名・表示用の表記の空は外す。</summary>
         ''' <exception cref="PinExportFormatException">読めない。</exception>
         Public Shared Function Deserialize(json As String) As PinExport
             If json Is Nothing Then Throw New ArgumentNullException(NameOf(json))
@@ -105,6 +113,7 @@ Namespace QuickAccess
                 For Each pin As PinExportItem In group.Pins
                     If pin Is Nothing OrElse String.IsNullOrEmpty(pin.Path) Then Throw New PinExportFormatException("パスのないピンがあります（グループ「" & group.Name & "」）。")
                     If String.IsNullOrWhiteSpace(pin.Alias) Then pin.Alias = Nothing
+                    If String.IsNullOrWhiteSpace(pin.DisplayPath) Then pin.DisplayPath = Nothing
                 Next
             Next
             Return export

@@ -8,15 +8,17 @@ Namespace QuickAccess
     '''
     ''' - スキーマの版は <c>PRAGMA user_version</c> に持つ。<see cref="Initialize"/> が、版が 0（新しいファイル）なら今の版の表を作り、古い版なら
     '''   版ごとの移行（<see cref="Migrations"/>）を順に当てる。この版より新しい版で作られたファイルは、何も書き換えずに例外にする
-    '''   （古い版で書き換えて壊さないため）。
+    '''   （古い版で書き換えて壊さないため。版 4 のファイルは 0.9.1 までの版では開けない。07 §1 #315）。
+    ''' - パスは、照合用の表記（<c>path</c>・<c>path_key</c>）と表示用の表記（<c>display_path</c>）を分けて持つ（07 §1 #315）。照合（ピン留め済みかの
+    '''   判定・外す・履歴から削除・並びのキーなど）は照合用だけを使う。
     ''' - 接続は使うたびに開いて閉じる（接続のプールは使わない。閉じたらファイルを放すので、壊れたファイルを退避する〔M1-73a〕ときや、
     '''   テストで一時フォルダを消すときに困らない）。外部キーの制約は接続ごとに有効にする。
     ''' - UI スレッドから呼ばない（ファイルの I/O。CLAUDE.md）。
     ''' </summary>
     Public NotInheritable Class AppDatabase
 
-        ''' <summary>この版が使うスキーマの版。</summary>
-        Public Const SchemaVersion As Integer = 3
+        ''' <summary>この版が使うスキーマの版（版 4: ピン・よく使う・最近使ったに表示用の表記の列 <c>display_path</c> を足した。M4-69）。</summary>
+        Public Const SchemaVersion As Integer = 4
 
         Private ReadOnly _connectionString As String
         Private ReadOnly _clock As Func(Of DateTime)
@@ -165,11 +167,15 @@ Namespace QuickAccess
         ''' <summary>
         ''' 版ごとの移行（キーは移行した後の版）。版 2: 最近使ったに照合用のキーを足し、同じパスを 1 行にする（M1-75。版 1 は開発中にだけ使った形なので、
         ''' 最近使ったの中身は捨てて作り直す）。版 3: ピンに照合用のキーを足し、同じパスは 1 つだけにする（M1-76。版 2 まではピンを書くコードが
-        ''' なかったので、作り直す）。
+        ''' なかったので、作り直す）。版 4: ピン・よく使う・最近使ったに表示用の表記の列を足す（07 §1 #315、M4-69。中身は消さない。足した列は NULL
+        ''' 〔照合用と同じ表記〕）。版 2・3 の移行は、その版の表の形で作り、版 4 の移行で列を足す。
         ''' </summary>
         Private Shared ReadOnly Migrations As New Dictionary(Of Integer, String()) From {
-            {2, {"DROP TABLE IF EXISTS recent;", RecentTable, RecentIndex}},
-            {3, {"DROP TABLE IF EXISTS pin;", PinTable, PinIndex}}
+            {2, {"DROP TABLE IF EXISTS recent;", RecentTableVersion2, RecentIndex}},
+            {3, {"DROP TABLE IF EXISTS pin;", PinTableVersion3, PinIndex}},
+            {4, {"ALTER TABLE pin ADD COLUMN display_path TEXT;",
+                 "ALTER TABLE usage ADD COLUMN display_path TEXT;",
+                 "ALTER TABLE recent ADD COLUMN display_path TEXT;"}}
         }
 
         ''' <summary>接続を開く（外部キーの制約を有効にして）。呼び出し側で閉じる。</summary>
@@ -195,6 +201,20 @@ Namespace QuickAccess
             Return path.ToUpperInvariant()
         End Function
 
+        ''' <summary>
+        ''' 表示用の表記の列（<c>display_path</c>。07 §1 #315）に書く値: 照合用の表記 path と同じ（序数で比べる）か空なら Nothing（NULL を書く。
+        ''' 読むときは照合用の表記を表示に使う）、違えば displayPath。
+        ''' </summary>
+        Friend Shared Function StoredDisplayPath(path As String, displayPath As String) As String
+            If String.IsNullOrEmpty(displayPath) OrElse String.Equals(displayPath, path, StringComparison.Ordinal) Then Return Nothing
+            Return displayPath
+        End Function
+
+        ''' <summary>SQL の引数の値（Nothing なら NULL）。</summary>
+        Friend Shared Function NullableValue(value As String) As Object
+            Return If(value Is Nothing, CObj(DBNull.Value), value)
+        End Function
+
         ''' <summary>スキーマの版（<c>PRAGMA user_version</c>）。</summary>
         Friend Shared Function GetUserVersion(connection As SqliteConnection) As Integer
             Using command As SqliteCommand = connection.CreateCommand()
@@ -211,8 +231,8 @@ Namespace QuickAccess
             End Using
         End Sub
 
-        ''' <summary>ピンの表（版 3。同じパスは 1 つだけピン留めする）。</summary>
-        Private Const PinTable As String =
+        ''' <summary>ピンの表の版 3 の形（版 3 への移行で作る。版 4 の移行で表示用の表記の列を足す）。</summary>
+        Private Const PinTableVersion3 As String =
             "CREATE TABLE IF NOT EXISTS pin (
                 id          INTEGER PRIMARY KEY,
                 group_id    INTEGER NOT NULL REFERENCES pin_group(id),
@@ -226,8 +246,8 @@ Namespace QuickAccess
 
         Private Const PinIndex As String = "CREATE INDEX IF NOT EXISTS pin_group_id ON pin(group_id);"
 
-        ''' <summary>最近使ったの表（版 2）。</summary>
-        Private Const RecentTable As String =
+        ''' <summary>最近使ったの表の版 2 の形（版 2 への移行で作る。版 4 の移行で表示用の表記の列を足す）。</summary>
+        Private Const RecentTableVersion2 As String =
             "CREATE TABLE IF NOT EXISTS recent (
                 id         INTEGER PRIMARY KEY,
                 path_key   TEXT    NOT NULL UNIQUE,
@@ -239,8 +259,9 @@ Namespace QuickAccess
         Private Const RecentIndex As String = "CREATE INDEX IF NOT EXISTS recent_used_at ON recent(used_at);"
 
         ''' <summary>
-        ''' 今の版の表（新しいファイルに作る。04 §11、07 §1 #53・#57）。時刻は UTC の Unix 時間（ミリ秒）。よく使う・最近使ったは、パスの照合用のキー
-        ''' （<see cref="PathKey"/>）で 1 つのパスを 1 行にし、表示用のパス（元の表記）を別に持つ。
+        ''' 今の版の表（新しいファイルに作る。04 §11、07 §1 #53・#57・#315）。時刻は UTC の Unix 時間（ミリ秒）。ピン・よく使う・最近使ったは、パスの
+        ''' 照合用のキー（<see cref="PathKey"/>）で 1 つの場所を 1 行にし、照合用の表記（<c>path</c>。索引のルートの表記。07 §1 #71・#83）と、
+        ''' 表示用の表記（<c>display_path</c>。使う人が使った表記。照合用と同じなら NULL）を別に持つ。
         ''' ピンのあるグループは消せない（グループを消すときにピンをどうするかは、呼び出し側で決めてから消す。M1-76）。
         ''' </summary>
         Private Shared ReadOnly SchemaStatements As String() = {
@@ -250,18 +271,36 @@ Namespace QuickAccess
                 sort_order  INTEGER NOT NULL,
                 collapsed   INTEGER NOT NULL DEFAULT 0
             );",
-            PinTable,
+            "CREATE TABLE IF NOT EXISTS pin (
+                id            INTEGER PRIMARY KEY,
+                group_id      INTEGER NOT NULL REFERENCES pin_group(id),
+                path_key      TEXT    NOT NULL UNIQUE,
+                path          TEXT    NOT NULL,
+                display_path  TEXT,
+                alias         TEXT,
+                is_folder     INTEGER NOT NULL,
+                sort_order    INTEGER NOT NULL,
+                created_at    INTEGER NOT NULL
+            );",
             PinIndex,
             "CREATE TABLE IF NOT EXISTS usage (
                 path_key      TEXT    PRIMARY KEY,
                 path          TEXT    NOT NULL,
+                display_path  TEXT,
                 is_folder     INTEGER NOT NULL,
                 score         REAL    NOT NULL,
                 use_count     INTEGER NOT NULL,
                 last_used_at  INTEGER NOT NULL,
                 hidden        INTEGER NOT NULL DEFAULT 0
             );",
-            RecentTable,
+            "CREATE TABLE IF NOT EXISTS recent (
+                id            INTEGER PRIMARY KEY,
+                path_key      TEXT    NOT NULL UNIQUE,
+                path          TEXT    NOT NULL,
+                display_path  TEXT,
+                is_folder     INTEGER NOT NULL,
+                used_at       INTEGER NOT NULL
+            );",
             RecentIndex
         }
 

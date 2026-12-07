@@ -45,8 +45,12 @@ Public Class AppDatabaseTests
             CollectionAssert.AreEquivalent({"pin_group", "pin", "usage", "recent"},
                                            CStr(Scalar(connection, "SELECT group_concat(name, '|') FROM sqlite_master WHERE type = 'table';")).Split("|"c))
             Assert.AreEqual("wal", CStr(Scalar(connection, "PRAGMA journal_mode;")))
+            Assert.AreEqual(4, AppDatabase.SchemaVersion, "版 4（表示用の表記。M4-69）")
             Assert.AreEqual(CLng(AppDatabase.SchemaVersion), CLng(Scalar(connection, "PRAGMA user_version;")))
             Assert.AreEqual(1L, CLng(Scalar(connection, "PRAGMA foreign_keys;")), "外部キーの制約は接続ごとに有効")
+            For Each table As String In {"pin", "usage", "recent"}
+                Assert.AreEqual(1L, CLng(Scalar(connection, "SELECT count(*) FROM pragma_table_info('" & table & "') WHERE name = 'display_path';")), table & " に表示用の表記")
+            Next
             Execute(connection, "INSERT INTO pin_group (id, name, sort_order) VALUES (1, 'よく見る', 0);")
             Execute(connection, "INSERT INTO pin (group_id, path_key, path, is_folder, sort_order, created_at) VALUES (1, 'D:\DOCS', 'D:\docs', 1, 0, 0);")
             Execute(connection, "INSERT INTO usage (path_key, path, is_folder, score, use_count, last_used_at) VALUES ('" & AppDatabase.PathKey("D:\ドキュメント\Ａ.md") &
@@ -237,12 +241,78 @@ Public Class AppDatabaseTests
             Assert.AreEqual(CLng(AppDatabase.SchemaVersion), CLng(Scalar(connection, "PRAGMA user_version;")))
             Assert.AreEqual(1L, CLng(Scalar(connection, "SELECT count(*) FROM pragma_table_info('recent') WHERE name = 'path_key';")), "最近使ったに照合用のキー")
             Assert.AreEqual(1L, CLng(Scalar(connection, "SELECT count(*) FROM pragma_table_info('pin') WHERE name = 'path_key';")), "ピンに照合用のキー（版 3）")
+            For Each table As String In {"pin", "usage", "recent"}
+                Assert.AreEqual(1L, CLng(Scalar(connection, "SELECT count(*) FROM pragma_table_info('" & table & "') WHERE name = 'display_path';")), table & " に表示用の表記（版 4）")
+            Next
             Assert.AreEqual(0L, CLng(Scalar(connection, "SELECT count(*) FROM recent;")), "最近使ったの中身は捨てる")
             Assert.AreEqual(2L, CLng(Scalar(connection, "SELECT use_count FROM usage WHERE path_key = 'D:\X';")), "よく使うの中身は残す")
         End Using
         Dim recent As New RecentStore(New AppDatabase(path))
         recent.RecordUse("D:\x", True)
         Assert.AreEqual("D:\x", recent.GetLatest(1).Single().Path)
+    End Sub
+
+    ''' <summary>
+    ''' 版 3 のファイル（0.9.1 が作ったもの）は、版 4 の移行で表示用の表記の列を足すだけで、中身（グループ・ピン・別名・よく使う・外した印・最近使った）は
+    ''' 残す（07 §1 #315、M4-69）。足した列は NULL（表示には照合用の表記を使う）。移行した後は、表示用の表記を書ける。
+    ''' </summary>
+    <TestMethod>
+    Public Sub MigratesFromVersion3KeepingData()
+        Dim path As String = IO.Path.Combine(_folder, "app.db")
+        Using connection As New SqliteConnection("Data Source=" & path & ";Pooling=False")
+            connection.Open()
+            ' 0.9.1（版 3）の表の形
+            For Each sql As String In {
+                    "PRAGMA journal_mode = WAL;",
+                    "CREATE TABLE pin_group (id INTEGER PRIMARY KEY, name TEXT NOT NULL, sort_order INTEGER NOT NULL, collapsed INTEGER NOT NULL DEFAULT 0);",
+                    "CREATE TABLE pin (id INTEGER PRIMARY KEY, group_id INTEGER NOT NULL REFERENCES pin_group(id), path_key TEXT NOT NULL UNIQUE, path TEXT NOT NULL, alias TEXT, is_folder INTEGER NOT NULL, sort_order INTEGER NOT NULL, created_at INTEGER NOT NULL);",
+                    "CREATE INDEX pin_group_id ON pin(group_id);",
+                    "CREATE TABLE usage (path_key TEXT PRIMARY KEY, path TEXT NOT NULL, is_folder INTEGER NOT NULL, score REAL NOT NULL, use_count INTEGER NOT NULL, last_used_at INTEGER NOT NULL, hidden INTEGER NOT NULL DEFAULT 0);",
+                    "CREATE TABLE recent (id INTEGER PRIMARY KEY, path_key TEXT NOT NULL UNIQUE, path TEXT NOT NULL, is_folder INTEGER NOT NULL, used_at INTEGER NOT NULL);",
+                    "CREATE INDEX recent_used_at ON recent(used_at);",
+                    "INSERT INTO pin_group (id, name, sort_order, collapsed) VALUES (1, '仕事', 0, 1);",
+                    "INSERT INTO pin (group_id, path_key, path, alias, is_folder, sort_order, created_at) VALUES (1, '\\NAS\SHARE\DOCS', '\\nas\share\docs', '資料', 1, 0, 0);",
+                    "INSERT INTO usage (path_key, path, is_folder, score, use_count, last_used_at, hidden) VALUES ('\\NAS\SHARE\A.MD', '\\nas\share\a.md', 0, 2.0, 2, 0, 0);",
+                    "INSERT INTO usage (path_key, path, is_folder, score, use_count, last_used_at, hidden) VALUES ('D:\HIDDEN', 'D:\hidden', 1, 1.0, 1, 0, 1);",
+                    "INSERT INTO recent (path_key, path, is_folder, used_at) VALUES ('\\NAS\SHARE\A.MD', '\\nas\share\a.md', 0, 0);",
+                    "PRAGMA user_version = 3;"}
+                Execute(connection, sql)
+            Next
+        End Using
+        Dim database As New AppDatabase(path)
+        Assert.AreEqual(AppDatabaseOpenStatus.Opened, database.InitializeOrRecover().Status, "0.9.1 の版 3 のファイルを開ける")
+        Using connection As SqliteConnection = database.OpenConnection()
+            Assert.AreEqual(4L, CLng(Scalar(connection, "PRAGMA user_version;")), "版 4 を書く")
+            For Each table As String In {"pin", "usage", "recent"}
+                Assert.AreEqual(1L, CLng(Scalar(connection, "SELECT count(*) FROM pragma_table_info('" & table & "') WHERE name = 'display_path';")), table & " に列を足した")
+                Assert.AreEqual(0L, CLng(Scalar(connection, "SELECT count(*) FROM " & table & " WHERE display_path IS NOT NULL;")), table & " の足した列は NULL")
+            Next
+            Assert.AreEqual("ok", CStr(Scalar(connection, "PRAGMA quick_check;")))
+        End Using
+        Dim pins As New PinStore(database)
+        Dim group As PinGroup = pins.GetGroups().Single()
+        Assert.AreEqual("仕事", group.Name)
+        Assert.IsTrue(group.Collapsed)
+        Dim pin As Pin = group.Pins.Single()
+        Assert.AreEqual("\\nas\share\docs", pin.Path)
+        Assert.AreEqual("\\nas\share\docs", pin.DisplayPath, "表示用の表記がなければ照合用の表記")
+        Assert.IsFalse(pin.HasDisplayPath)
+        Assert.AreEqual("資料", pin.Alias)
+        Dim usage As New UsageStore(database)
+        CollectionAssert.AreEquivalent({"\\nas\share\a.md", "D:\hidden"}, usage.GetAll().Select(Function(entry) entry.DisplayPath).ToArray())
+        Assert.AreEqual("D:\hidden", usage.GetHidden().Single().Path, "外した印も残す")
+        Dim recent As New RecentStore(database)
+        Assert.AreEqual("\\nas\share\a.md", recent.GetLatest(10).Single().DisplayPath)
+
+        ' 移行した後は表示用の表記を書ける
+        usage.RecordUse("\\nas\share\a.md", False, "J:\a.md")
+        recent.RecordUse("\\nas\share\a.md", False, "J:\a.md")
+        Assert.IsTrue(pins.SetDisplayPathIfMissing("\\nas\share\docs", "J:\docs"))
+        Assert.AreEqual("J:\a.md", usage.GetAll().Single(Function(entry) entry.PathKey = AppDatabase.PathKey("\\nas\share\a.md")).DisplayPath)
+        Assert.AreEqual(3, usage.GetAll().Single(Function(entry) entry.PathKey = AppDatabase.PathKey("\\nas\share\a.md")).UseCount)
+        Assert.AreEqual("J:\a.md", recent.GetLatest(10).Single().DisplayPath)
+        Assert.AreEqual("J:\docs", pins.FindPin("\\nas\share\docs").DisplayPath)
+        Assert.AreEqual(AppDatabaseOpenStatus.Opened, New AppDatabase(path).InitializeOrRecover().Status, "版 4 のファイルは、そのまま開ける")
     End Sub
 
     ''' <summary>この版より新しい版で作られたファイルは、書き換えずに例外にする。閉じたらファイルを放す（消せる）。</summary>

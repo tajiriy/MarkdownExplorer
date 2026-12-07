@@ -88,15 +88,51 @@ Public Class PinActionsTests
         Assert.IsFalse(PinActions.MoveToGroup(_pins, 9999, work))
     End Sub
 
-    ''' <summary>表記をそろえてから照らし合わせる（割り当てたドライブと共有を同じ場所にする。07 §1 #71）。</summary>
+    ''' <summary>
+    ''' 表記をそろえてから照らし合わせる（割り当てたドライブと共有を同じ場所にする。07 §1 #71）。そろえる前の表記は表示用に覚える（07 §1 #315）。
+    ''' </summary>
     <TestMethod>
     Public Sub ResolvesNotationBeforeMatching()
         Dim resolve As Func(Of String, String) = Function(path) If(path.StartsWith("Z:", StringComparison.OrdinalIgnoreCase), "\\nas\share" & path.Substring(2), path)
         PinActions.Toggle(_pins, Items("Z:\docs"), Nothing, resolve)
         CollectionAssert.AreEqual({"未分類:\\nas\share\docs"}, Pinned())
+        Assert.AreEqual("Z:\docs", _pins.FindPin("\\nas\share\docs").DisplayPath, "ピン留めに使った表記を表示用に")
         Dim result As PinActionResult = PinActions.Toggle(_pins, Items("\\nas\share\docs"), Nothing, resolve)
         Assert.AreEqual(1, result.Unpinned, "もう一方の表記で外せる")
         Assert.AreEqual(0, Pinned().Length)
+    End Sub
+
+    ''' <summary>
+    ''' 表示用の表記（07 §1 #315、M4-69）: 新しいピンは、そろえる前の表記を覚える（照合用と同じなら覚えない）。ピン留め済みの場所は、ほかの表記で
+    ''' もう一度ピン留め・ドラッグしても最初の表記のまま。表示用の表記のあるピンも、どちらの表記でも外せ、別名の確かめにも出る。
+    ''' </summary>
+    <TestMethod>
+    Public Sub KeepsDisplayPathOfFirstNotation()
+        Dim resolve As Func(Of String, String) = Function(path) If(path.StartsWith("Z:", StringComparison.OrdinalIgnoreCase), "\\nas\share" & path.Substring(2), path)
+        PinActions.Toggle(_pins, Items("\\nas\share\plain", "C:\local"), Nothing, resolve)
+        Assert.IsFalse(_pins.FindPin("\\nas\share\plain").HasDisplayPath, "照合用と同じ表記なら覚えない")
+        Assert.IsFalse(_pins.FindPin("C:\local").HasDisplayPath)
+        Dim result As PinActionResult = PinActions.Toggle(_pins, Items("Z:\plain", "Z:\new"), Nothing, resolve)
+        Assert.AreEqual(1, result.Pinned)
+        Assert.AreEqual("\\nas\share\plain", _pins.FindPin("\\nas\share\plain").DisplayPath, "ピン留め済みの場所は最初の表記のまま")
+        Assert.AreEqual("Z:\new", _pins.FindPin("\\nas\share\new").DisplayPath)
+        Dim work As Long = _pins.AddGroup("Work")
+        result = PinActions.Add(_pins, Items("Z:\dropped", "z:\NEW"), work, resolve)
+        Assert.AreEqual(1, result.Pinned)
+        Assert.AreEqual(1, result.Moved)
+        Assert.AreEqual("Z:\dropped", _pins.FindPin("\\nas\share\dropped").DisplayPath, "ドラッグでも、そろえる前の表記")
+        Assert.AreEqual("Z:\new", _pins.FindPin("\\nas\share\new").DisplayPath, "動かしても表記は最初のまま")
+        result = PinActions.Add(_pins, Items("Z:\dup", "\\nas\share\dup"), Nothing, resolve)
+        Assert.AreEqual(1, result.Pinned, "同じ場所は 1 つ")
+        Assert.AreEqual("Z:\dup", _pins.FindPin("\\nas\share\dup").DisplayPath, "最初の項目の表記")
+
+        _pins.SetAlias(_pins.FindPin("\\nas\share\new").Id, "新")
+        CollectionAssert.AreEqual({"新"}, PinActions.AliasedPinsToRemove(_pins, Items("\\nas\share\new"), resolve).Select(Function(pin) pin.Alias).ToArray(),
+                                  "照合用の表記で、別名のあるピンを探す")
+        Assert.AreEqual(1, PinActions.Unpin(_pins, Items("\\NAS\share\new"), resolve).Unpinned, "照合用の表記で外せる")
+        Assert.AreEqual(1, PinActions.Toggle(_pins, Items("Z:\dropped"), Nothing, resolve).Unpinned, "表示用の表記（そろえると同じ場所）でも外せる")
+        Assert.IsNull(_pins.FindPin("\\nas\share\new"))
+        Assert.IsNull(_pins.FindPin("\\nas\share\dropped"))
     End Sub
 
     ''' <summary>ドラッグ: まだのものを指定のグループに足し、別のグループにあるものはそこへ動かす。グループの指定がなければ動かさない。</summary>

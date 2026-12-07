@@ -66,6 +66,33 @@ Public Class PinRelinkTests
         Assert.AreEqual(0, PinRelink.FindCandidates(index, "\\nas", True).Count, "共有のない形は名前にしない")
     End Sub
 
+    ''' <summary>
+    ''' 表示用の表記のあるピン（07 §1 #315、M4-69）: 付け替えの候補はピンの照合用の表記（索引の表記）で探し、元の場所そのものを除く。付け替えると表示用の
+    ''' 表記を消し、付け替え先で出す。
+    ''' </summary>
+    <TestMethod>
+    Public Sub FindsCandidatesByMatchingPathOfPinWithDisplayPath()
+        Dim folder As String = IO.Path.Combine(IO.Path.GetTempPath(), "mdexplorer-tests-" & Guid.NewGuid().ToString("N"))
+        IO.Directory.CreateDirectory(folder)
+        Try
+            Dim database As New AppDatabase(IO.Path.Combine(folder, "app.db"))
+            database.Initialize()
+            Dim pins As New PinStore(database)
+            Dim pin As Pin = pins.AddPin("\\nas\share\docs", True, Nothing, "J:\docs")
+            Dim index As New NameIndex(New TextNormalizer(True))
+            Dim root As Integer = Add(index, -1, "\\nas\share", True)
+            Add(index, root, "docs", True)
+            Add(index, Add(index, root, "archive", True), "docs", True)
+            CollectionAssert.AreEqual({"\\nas\share\archive\docs"}, PinRelink.FindCandidates(index, pin.Path, True).ToArray(), "照合用の表記で、元の場所を除く")
+            Assert.IsTrue(pins.ChangePinPath(pin.Id, "\\nas\share\archive\docs", True))
+            Dim relinked As Pin = pins.FindPin("\\nas\share\archive\docs")
+            Assert.AreEqual("\\nas\share\archive\docs", relinked.DisplayPath)
+            Assert.IsFalse(relinked.HasDisplayPath)
+        Finally
+            IO.Directory.Delete(folder, True)
+        End Try
+    End Sub
+
     ''' <summary>100 万件の索引で、同じ名前が 5,000 件あっても、候補を探すのは目標（Release で 300 ms）以内（Debug は 5 倍まで）。</summary>
     <TestMethod>
     <TestCategory("Performance")>
