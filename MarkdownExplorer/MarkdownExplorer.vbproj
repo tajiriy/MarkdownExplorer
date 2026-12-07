@@ -273,6 +273,10 @@
     <Compile Include="UI\Settings\AssociationMismatchForm.Designer.vb">
       <DependentUpon>AssociationMismatchForm.vb</DependentUpon>
     </Compile>
+    <Compile Include="UI\Settings\ViewerSettingsPage.UserStyles.vb">
+      <DependentUpon>ViewerSettingsPage.vb</DependentUpon>
+      <SubType>UserControl</SubType>
+    </Compile>
     <Compile Include="UI\Settings\NewUserStyleForm.vb">
       <SubType>Form</SubType>
     </Compile>

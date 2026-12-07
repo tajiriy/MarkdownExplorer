@@ -30,11 +30,17 @@ Partial Class ViewerSettingsPage
         Me.ThemePanel = New System.Windows.Forms.FlowLayoutPanel()
         Me.ThemeComboBox = New System.Windows.Forms.ComboBox()
         Me.ThemeNoteLabel = New System.Windows.Forms.Label()
-        Me.CssCaptionLabel = New System.Windows.Forms.Label()
-        Me.CssPanel = New System.Windows.Forms.FlowLayoutPanel()
-        Me.CssPathTextBox = New System.Windows.Forms.TextBox()
-        Me.BrowseCssButton = New System.Windows.Forms.Button()
-        Me.CssNoteLabel = New System.Windows.Forms.Label()
+        Me.UserStyleCaptionLabel = New System.Windows.Forms.Label()
+        Me.UserStylePanel = New System.Windows.Forms.FlowLayoutPanel()
+        Me.UserStyleComboBox = New System.Windows.Forms.ComboBox()
+        Me.AddStyleButton = New System.Windows.Forms.Button()
+        Me.EditStyleButton = New System.Windows.Forms.Button()
+        Me.StylesFolderPanel = New System.Windows.Forms.FlowLayoutPanel()
+        Me.StylesFolderLabel = New System.Windows.Forms.Label()
+        Me.StylesFolderTextBox = New System.Windows.Forms.TextBox()
+        Me.BrowseFolderButton = New System.Windows.Forms.Button()
+        Me.OpenFolderButton = New System.Windows.Forms.Button()
+        Me.UserStyleNoteLabel = New System.Windows.Forms.Label()
         Me.FontCaptionLabel = New System.Windows.Forms.Label()
         Me.FontPanel = New System.Windows.Forms.FlowLayoutPanel()
         Me.FontLabel = New System.Windows.Forms.Label()
@@ -52,7 +58,8 @@ Partial Class ViewerSettingsPage
         Me.ImagesNoteLabel = New System.Windows.Forms.Label()
         Me.StylePanel.SuspendLayout()
         Me.ThemePanel.SuspendLayout()
-        Me.CssPanel.SuspendLayout()
+        Me.UserStylePanel.SuspendLayout()
+        Me.StylesFolderPanel.SuspendLayout()
         Me.FontPanel.SuspendLayout()
         CType(Me.SizeUpDown, System.ComponentModel.ISupportInitialize).BeginInit()
         Me.SuspendLayout()
@@ -139,56 +146,126 @@ Partial Class ViewerSettingsPage
         Me.ThemeNoteLabel.TabIndex = 5
         Me.ThemeNoteLabel.Text = "プレビューとビューワの本文の配色です（ビューワの［配色］でも変えられます）。"
         '
-        'CssCaptionLabel
+        'UserStyleCaptionLabel
         '
-        Me.CssCaptionLabel.Dock = System.Windows.Forms.DockStyle.Top
-        Me.CssCaptionLabel.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
-        Me.CssCaptionLabel.Location = New System.Drawing.Point(0, 174)
-        Me.CssCaptionLabel.Name = "CssCaptionLabel"
-        Me.CssCaptionLabel.Size = New System.Drawing.Size(600, 24)
-        Me.CssCaptionLabel.TabIndex = 6
-        Me.CssCaptionLabel.Text = "独自 CSS"
+        Me.UserStyleCaptionLabel.Dock = System.Windows.Forms.DockStyle.Top
+        Me.UserStyleCaptionLabel.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
+        Me.UserStyleCaptionLabel.Location = New System.Drawing.Point(0, 174)
+        Me.UserStyleCaptionLabel.Name = "UserStyleCaptionLabel"
+        Me.UserStyleCaptionLabel.Size = New System.Drawing.Size(600, 24)
+        Me.UserStyleCaptionLabel.TabIndex = 6
+        Me.UserStyleCaptionLabel.Text = "独自スタイル"
         '
-        'CssPanel
+        'UserStylePanel
         '
-        Me.CssPanel.AutoSize = True
-        Me.CssPanel.Controls.Add(Me.CssPathTextBox)
-        Me.CssPanel.Controls.Add(Me.BrowseCssButton)
-        Me.CssPanel.Dock = System.Windows.Forms.DockStyle.Top
-        Me.CssPanel.Location = New System.Drawing.Point(0, 198)
-        Me.CssPanel.Name = "CssPanel"
-        Me.CssPanel.Size = New System.Drawing.Size(600, 35)
-        Me.CssPanel.TabIndex = 7
+        Me.UserStylePanel.AutoSize = True
+        Me.UserStylePanel.Controls.Add(Me.UserStyleComboBox)
+        Me.UserStylePanel.Controls.Add(Me.AddStyleButton)
+        Me.UserStylePanel.Controls.Add(Me.EditStyleButton)
+        Me.UserStylePanel.Dock = System.Windows.Forms.DockStyle.Top
+        Me.UserStylePanel.Location = New System.Drawing.Point(0, 198)
+        Me.UserStylePanel.Name = "UserStylePanel"
+        Me.UserStylePanel.Size = New System.Drawing.Size(600, 35)
+        Me.UserStylePanel.TabIndex = 7
         '
-        'CssPathTextBox
+        'UserStyleComboBox
         '
-        Me.CssPathTextBox.AccessibleName = "独自 CSS のファイル"
-        Me.CssPathTextBox.Location = New System.Drawing.Point(3, 6)
-        Me.CssPathTextBox.Margin = New System.Windows.Forms.Padding(3, 6, 3, 3)
-        Me.CssPathTextBox.Name = "CssPathTextBox"
-        Me.CssPathTextBox.Size = New System.Drawing.Size(420, 23)
-        Me.CssPathTextBox.TabIndex = 0
+        Me.UserStyleComboBox.AccessibleName = "独自スタイル"
+        Me.UserStyleComboBox.DropDownStyle = System.Windows.Forms.ComboBoxStyle.DropDownList
+        Me.UserStyleComboBox.FormattingEnabled = True
+        Me.UserStyleComboBox.Location = New System.Drawing.Point(3, 6)
+        Me.UserStyleComboBox.Margin = New System.Windows.Forms.Padding(3, 6, 3, 3)
+        Me.UserStyleComboBox.Name = "UserStyleComboBox"
+        Me.UserStyleComboBox.Size = New System.Drawing.Size(260, 23)
+        Me.UserStyleComboBox.TabIndex = 0
         '
-        'BrowseCssButton
+        'AddStyleButton
         '
-        Me.BrowseCssButton.AutoSize = True
-        Me.BrowseCssButton.Location = New System.Drawing.Point(429, 3)
-        Me.BrowseCssButton.MinimumSize = New System.Drawing.Size(80, 29)
-        Me.BrowseCssButton.Name = "BrowseCssButton"
-        Me.BrowseCssButton.Size = New System.Drawing.Size(80, 29)
-        Me.BrowseCssButton.TabIndex = 1
-        Me.BrowseCssButton.Text = "参照..."
-        Me.BrowseCssButton.UseVisualStyleBackColor = True
+        Me.AddStyleButton.AutoSize = True
+        Me.AddStyleButton.Location = New System.Drawing.Point(269, 3)
+        Me.AddStyleButton.MinimumSize = New System.Drawing.Size(80, 29)
+        Me.AddStyleButton.Name = "AddStyleButton"
+        Me.AddStyleButton.Size = New System.Drawing.Size(80, 29)
+        Me.AddStyleButton.TabIndex = 1
+        Me.AddStyleButton.Text = "追加..."
+        Me.AddStyleButton.UseVisualStyleBackColor = True
         '
-        'CssNoteLabel
+        'EditStyleButton
         '
-        Me.CssNoteLabel.Dock = System.Windows.Forms.DockStyle.Top
-        Me.CssNoteLabel.ForeColor = System.Drawing.SystemColors.GrayText
-        Me.CssNoteLabel.Location = New System.Drawing.Point(0, 233)
-        Me.CssNoteLabel.Name = "CssNoteLabel"
-        Me.CssNoteLabel.Size = New System.Drawing.Size(600, 40)
-        Me.CssNoteLabel.TabIndex = 8
-        Me.CssNoteLabel.Text = "プレビューとビューワの本文に足す CSS のファイルです（ページの CSS の後に入れるので、上書きできます）。空なら使いません。外部の読み込みは止めます。"
+        Me.EditStyleButton.AutoSize = True
+        Me.EditStyleButton.Location = New System.Drawing.Point(355, 3)
+        Me.EditStyleButton.MinimumSize = New System.Drawing.Size(80, 29)
+        Me.EditStyleButton.Name = "EditStyleButton"
+        Me.EditStyleButton.Size = New System.Drawing.Size(80, 29)
+        Me.EditStyleButton.TabIndex = 2
+        Me.EditStyleButton.Text = "編集"
+        Me.EditStyleButton.UseVisualStyleBackColor = True
+        '
+        'StylesFolderPanel
+        '
+        Me.StylesFolderPanel.AutoSize = True
+        Me.StylesFolderPanel.Controls.Add(Me.StylesFolderLabel)
+        Me.StylesFolderPanel.Controls.Add(Me.StylesFolderTextBox)
+        Me.StylesFolderPanel.Controls.Add(Me.BrowseFolderButton)
+        Me.StylesFolderPanel.Controls.Add(Me.OpenFolderButton)
+        Me.StylesFolderPanel.Dock = System.Windows.Forms.DockStyle.Top
+        Me.StylesFolderPanel.Location = New System.Drawing.Point(0, 233)
+        Me.StylesFolderPanel.Name = "StylesFolderPanel"
+        Me.StylesFolderPanel.Size = New System.Drawing.Size(600, 35)
+        Me.StylesFolderPanel.TabIndex = 8
+        '
+        'StylesFolderLabel
+        '
+        Me.StylesFolderLabel.AutoSize = True
+        Me.StylesFolderLabel.Location = New System.Drawing.Point(3, 0)
+        Me.StylesFolderLabel.Margin = New System.Windows.Forms.Padding(3, 0, 3, 0)
+        Me.StylesFolderLabel.MinimumSize = New System.Drawing.Size(0, 35)
+        Me.StylesFolderLabel.Name = "StylesFolderLabel"
+        Me.StylesFolderLabel.Size = New System.Drawing.Size(84, 35)
+        Me.StylesFolderLabel.TabIndex = 0
+        Me.StylesFolderLabel.Text = "スタイルのフォルダ"
+        Me.StylesFolderLabel.TextAlign = System.Drawing.ContentAlignment.MiddleLeft
+        '
+        'StylesFolderTextBox
+        '
+        Me.StylesFolderTextBox.AccessibleName = "スタイルのフォルダ"
+        Me.StylesFolderTextBox.Location = New System.Drawing.Point(93, 6)
+        Me.StylesFolderTextBox.Margin = New System.Windows.Forms.Padding(3, 6, 3, 3)
+        Me.StylesFolderTextBox.Name = "StylesFolderTextBox"
+        Me.StylesFolderTextBox.Size = New System.Drawing.Size(240, 23)
+        Me.StylesFolderTextBox.TabIndex = 1
+        '
+        'BrowseFolderButton
+        '
+        Me.BrowseFolderButton.AutoSize = True
+        Me.BrowseFolderButton.Location = New System.Drawing.Point(339, 3)
+        Me.BrowseFolderButton.MinimumSize = New System.Drawing.Size(80, 29)
+        Me.BrowseFolderButton.Name = "BrowseFolderButton"
+        Me.BrowseFolderButton.Size = New System.Drawing.Size(80, 29)
+        Me.BrowseFolderButton.TabIndex = 2
+        Me.BrowseFolderButton.Text = "参照..."
+        Me.BrowseFolderButton.UseVisualStyleBackColor = True
+        '
+        'OpenFolderButton
+        '
+        Me.OpenFolderButton.AutoSize = True
+        Me.OpenFolderButton.Location = New System.Drawing.Point(425, 3)
+        Me.OpenFolderButton.MinimumSize = New System.Drawing.Size(80, 29)
+        Me.OpenFolderButton.Name = "OpenFolderButton"
+        Me.OpenFolderButton.Size = New System.Drawing.Size(80, 29)
+        Me.OpenFolderButton.TabIndex = 3
+        Me.OpenFolderButton.Text = "開く"
+        Me.OpenFolderButton.UseVisualStyleBackColor = True
+        '
+        'UserStyleNoteLabel
+        '
+        Me.UserStyleNoteLabel.Dock = System.Windows.Forms.DockStyle.Top
+        Me.UserStyleNoteLabel.ForeColor = System.Drawing.SystemColors.GrayText
+        Me.UserStyleNoteLabel.Location = New System.Drawing.Point(0, 268)
+        Me.UserStyleNoteLabel.Name = "UserStyleNoteLabel"
+        Me.UserStyleNoteLabel.Size = New System.Drawing.Size(600, 56)
+        Me.UserStyleNoteLabel.TabIndex = 9
+        Me.UserStyleNoteLabel.Text = "スタイルのフォルダの .css が独自スタイルになり、選んだスタイルの上に重なります（プレビューとビューワ）。フォルダの欄が空なら、既定のフォルダ（保存先の styles）を使います。ファイルを保存すると、すぐ反映されます。「追加...」「編集」「開く」は、適用を待たずにすぐ行います。"
         '
         'FontCaptionLabel
         '
@@ -197,7 +274,7 @@ Partial Class ViewerSettingsPage
         Me.FontCaptionLabel.Location = New System.Drawing.Point(0, 273)
         Me.FontCaptionLabel.Name = "FontCaptionLabel"
         Me.FontCaptionLabel.Size = New System.Drawing.Size(600, 24)
-        Me.FontCaptionLabel.TabIndex = 9
+        Me.FontCaptionLabel.TabIndex = 10
         Me.FontCaptionLabel.Text = "ビューワの文字"
         '
         'FontPanel
@@ -212,7 +289,7 @@ Partial Class ViewerSettingsPage
         Me.FontPanel.Location = New System.Drawing.Point(0, 297)
         Me.FontPanel.Name = "FontPanel"
         Me.FontPanel.Size = New System.Drawing.Size(600, 32)
-        Me.FontPanel.TabIndex = 10
+        Me.FontPanel.TabIndex = 11
         '
         'FontLabel
         '
@@ -284,7 +361,7 @@ Partial Class ViewerSettingsPage
         Me.FontSampleLabel.Name = "FontSampleLabel"
         Me.FontSampleLabel.Padding = New System.Windows.Forms.Padding(3, 4, 3, 6)
         Me.FontSampleLabel.Size = New System.Drawing.Size(600, 25)
-        Me.FontSampleLabel.TabIndex = 11
+        Me.FontSampleLabel.TabIndex = 12
         Me.FontSampleLabel.Text = "あいうえお 漢字 ABC abc 123"
         '
         'FontNoteLabel
@@ -294,7 +371,7 @@ Partial Class ViewerSettingsPage
         Me.FontNoteLabel.Location = New System.Drawing.Point(0, 354)
         Me.FontNoteLabel.Name = "FontNoteLabel"
         Me.FontNoteLabel.Size = New System.Drawing.Size(600, 40)
-        Me.FontNoteLabel.TabIndex = 12
+        Me.FontNoteLabel.TabIndex = 13
         Me.FontNoteLabel.Text = "一覧から選ぶか、名前を 1 つ打ちます（例: Meiryo UI）。空なら既定。ないフォントのときはゴシック体で出します。ビューワだけに効きます（プレビューは既定のまま）。"
         '
         'LineBreaksCaptionLabel
@@ -304,7 +381,7 @@ Partial Class ViewerSettingsPage
         Me.LineBreaksCaptionLabel.Location = New System.Drawing.Point(0, 369)
         Me.LineBreaksCaptionLabel.Name = "LineBreaksCaptionLabel"
         Me.LineBreaksCaptionLabel.Size = New System.Drawing.Size(600, 24)
-        Me.LineBreaksCaptionLabel.TabIndex = 13
+        Me.LineBreaksCaptionLabel.TabIndex = 14
         Me.LineBreaksCaptionLabel.Text = "改行の扱い"
         '
         'LineBreaksCheckBox
@@ -314,7 +391,7 @@ Partial Class ViewerSettingsPage
         Me.LineBreaksCheckBox.Name = "LineBreaksCheckBox"
         Me.LineBreaksCheckBox.Padding = New System.Windows.Forms.Padding(3, 0, 0, 0)
         Me.LineBreaksCheckBox.Size = New System.Drawing.Size(600, 24)
-        Me.LineBreaksCheckBox.TabIndex = 14
+        Me.LineBreaksCheckBox.TabIndex = 15
         Me.LineBreaksCheckBox.Text = "改行をそのまま改行として表示する"
         Me.LineBreaksCheckBox.UseVisualStyleBackColor = True
         '
@@ -325,7 +402,7 @@ Partial Class ViewerSettingsPage
         Me.LineBreaksNoteLabel.Location = New System.Drawing.Point(0, 417)
         Me.LineBreaksNoteLabel.Name = "LineBreaksNoteLabel"
         Me.LineBreaksNoteLabel.Size = New System.Drawing.Size(600, 40)
-        Me.LineBreaksNoteLabel.TabIndex = 15
+        Me.LineBreaksNoteLabel.TabIndex = 16
         Me.LineBreaksNoteLabel.Text = "オフなら CommonMark のとおり（行末の空白 2 つか「\」で改行し、ただの改行は続けて表示します）。プレビューにも効きます。"
         '
         'ImagesCaptionLabel
@@ -335,7 +412,7 @@ Partial Class ViewerSettingsPage
         Me.ImagesCaptionLabel.Location = New System.Drawing.Point(0, 457)
         Me.ImagesCaptionLabel.Name = "ImagesCaptionLabel"
         Me.ImagesCaptionLabel.Size = New System.Drawing.Size(600, 24)
-        Me.ImagesCaptionLabel.TabIndex = 16
+        Me.ImagesCaptionLabel.TabIndex = 17
         Me.ImagesCaptionLabel.Text = "外部の画像"
         '
         'ImagesCheckBox
@@ -345,7 +422,7 @@ Partial Class ViewerSettingsPage
         Me.ImagesCheckBox.Name = "ImagesCheckBox"
         Me.ImagesCheckBox.Padding = New System.Windows.Forms.Padding(3, 0, 0, 0)
         Me.ImagesCheckBox.Size = New System.Drawing.Size(600, 24)
-        Me.ImagesCheckBox.TabIndex = 17
+        Me.ImagesCheckBox.TabIndex = 18
         Me.ImagesCheckBox.Text = "ビューワで、Markdown の中の外部の画像（https）を読み込む"
         Me.ImagesCheckBox.UseVisualStyleBackColor = True
         '
@@ -356,7 +433,7 @@ Partial Class ViewerSettingsPage
         Me.ImagesNoteLabel.Location = New System.Drawing.Point(0, 505)
         Me.ImagesNoteLabel.Name = "ImagesNoteLabel"
         Me.ImagesNoteLabel.Size = New System.Drawing.Size(600, 28)
-        Me.ImagesNoteLabel.TabIndex = 18
+        Me.ImagesNoteLabel.TabIndex = 19
         Me.ImagesNoteLabel.Text = "プレビューで読み込むかは、プレビューのページで決めます。"
         '
         'ViewerSettingsPage
@@ -374,9 +451,10 @@ Partial Class ViewerSettingsPage
         Me.Controls.Add(Me.FontSampleLabel)
         Me.Controls.Add(Me.FontPanel)
         Me.Controls.Add(Me.FontCaptionLabel)
-        Me.Controls.Add(Me.CssNoteLabel)
-        Me.Controls.Add(Me.CssPanel)
-        Me.Controls.Add(Me.CssCaptionLabel)
+        Me.Controls.Add(Me.UserStyleNoteLabel)
+        Me.Controls.Add(Me.StylesFolderPanel)
+        Me.Controls.Add(Me.UserStylePanel)
+        Me.Controls.Add(Me.UserStyleCaptionLabel)
         Me.Controls.Add(Me.ThemeNoteLabel)
         Me.Controls.Add(Me.ThemePanel)
         Me.Controls.Add(Me.ThemeCaptionLabel)
@@ -385,11 +463,13 @@ Partial Class ViewerSettingsPage
         Me.Controls.Add(Me.StyleCaptionLabel)
         Me.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
         Me.Name = "ViewerSettingsPage"
-        Me.Size = New System.Drawing.Size(600, 558)
+        Me.Size = New System.Drawing.Size(600, 610)
         Me.StylePanel.ResumeLayout(False)
         Me.ThemePanel.ResumeLayout(False)
-        Me.CssPanel.ResumeLayout(False)
-        Me.CssPanel.PerformLayout()
+        Me.UserStylePanel.ResumeLayout(False)
+        Me.UserStylePanel.PerformLayout()
+        Me.StylesFolderPanel.ResumeLayout(False)
+        Me.StylesFolderPanel.PerformLayout()
         Me.FontPanel.ResumeLayout(False)
         Me.FontPanel.PerformLayout()
         CType(Me.SizeUpDown, System.ComponentModel.ISupportInitialize).EndInit()
@@ -406,11 +486,17 @@ Partial Class ViewerSettingsPage
     Friend WithEvents ThemePanel As System.Windows.Forms.FlowLayoutPanel
     Friend WithEvents ThemeComboBox As System.Windows.Forms.ComboBox
     Friend WithEvents ThemeNoteLabel As System.Windows.Forms.Label
-    Friend WithEvents CssCaptionLabel As System.Windows.Forms.Label
-    Friend WithEvents CssPanel As System.Windows.Forms.FlowLayoutPanel
-    Friend WithEvents CssPathTextBox As System.Windows.Forms.TextBox
-    Friend WithEvents BrowseCssButton As System.Windows.Forms.Button
-    Friend WithEvents CssNoteLabel As System.Windows.Forms.Label
+    Friend WithEvents UserStyleCaptionLabel As System.Windows.Forms.Label
+    Friend WithEvents UserStylePanel As System.Windows.Forms.FlowLayoutPanel
+    Friend WithEvents UserStyleComboBox As System.Windows.Forms.ComboBox
+    Friend WithEvents AddStyleButton As System.Windows.Forms.Button
+    Friend WithEvents EditStyleButton As System.Windows.Forms.Button
+    Friend WithEvents StylesFolderPanel As System.Windows.Forms.FlowLayoutPanel
+    Friend WithEvents StylesFolderLabel As System.Windows.Forms.Label
+    Friend WithEvents StylesFolderTextBox As System.Windows.Forms.TextBox
+    Friend WithEvents BrowseFolderButton As System.Windows.Forms.Button
+    Friend WithEvents OpenFolderButton As System.Windows.Forms.Button
+    Friend WithEvents UserStyleNoteLabel As System.Windows.Forms.Label
     Friend WithEvents FontCaptionLabel As System.Windows.Forms.Label
     Friend WithEvents FontPanel As System.Windows.Forms.FlowLayoutPanel
     Friend WithEvents FontLabel As System.Windows.Forms.Label
