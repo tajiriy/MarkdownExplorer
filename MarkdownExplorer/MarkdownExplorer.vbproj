@@ -223,6 +223,10 @@
     <Compile Include="UI\Viewer\ViewerForm.vb">
       <SubType>Form</SubType>
     </Compile>
+    <Compile Include="UI\Viewer\ViewerForm.Styles.vb">
+      <DependentUpon>ViewerForm.vb</DependentUpon>
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="UI\Viewer\ViewerForm.Editing.vb">
       <DependentUpon>ViewerForm.vb</DependentUpon>
       <SubType>Form</SubType>

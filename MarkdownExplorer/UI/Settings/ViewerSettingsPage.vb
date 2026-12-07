@@ -276,6 +276,29 @@ Public Class ViewerSettingsPage
     Private Sub AppServices_ViewerThemeChanged(sender As Object, e As EventArgs)
         If IsDisposed Then Return
         SyncTheme()
+        ' ビューワの [Style] で替えたスタイル・独自スタイル（M4-76。07 §1 の 319）
+        SyncStyle()
+        SyncUserStyle()
+    End Sub
+
+    ''' <summary>
+    ''' 設定のスタイル（ビューワの [Style] で変えたもの。M4-76）に合わせる。このページで変えていなければ、一覧も合わせる。変えていれば、その選択を残す
+    ''' （適用すれば、その値にする）。
+    ''' </summary>
+    Private Sub SyncStyle()
+        Dim current As MarkdownStyle = AppServices.Settings.Viewer.Style
+        If current = _loadedStyle Then Return
+        Dim edited As Boolean = SelectedStyle() <> _loadedStyle
+        _loadedStyle = current
+        If Not edited Then
+            _loading = True
+            Try
+                StyleComboBox.SelectedIndex = Math.Max(0, Array.IndexOf(StyleChoices, current))
+            Finally
+                _loading = False
+            End Try
+        End If
+        RaiseEvent DirtyChanged(Me, EventArgs.Empty)
     End Sub
 
     ''' <summary>

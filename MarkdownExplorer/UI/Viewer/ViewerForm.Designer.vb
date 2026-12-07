@@ -35,6 +35,15 @@ Partial Class ViewerForm
         Me.ThemeSystemItem = New System.Windows.Forms.ToolStripMenuItem()
         Me.ThemeLightItem = New System.Windows.Forms.ToolStripMenuItem()
         Me.ThemeDarkItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.StyleButton = New System.Windows.Forms.ToolStripDropDownButton()
+        Me.StyleReadableItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.StyleGitHubItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.StyleBaseSeparator = New System.Windows.Forms.ToolStripSeparator()
+        Me.UserStyleNoneItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.UserStyleCommandSeparator = New System.Windows.Forms.ToolStripSeparator()
+        Me.UserStyleEditItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.UserStyleAddItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.UserStyleFolderItem = New System.Windows.Forms.ToolStripMenuItem()
         Me.LocateButton = New System.Windows.Forms.ToolStripButton()
         Me.PdfButton = New System.Windows.Forms.ToolStripButton()
         Me.EditButton = New System.Windows.Forms.ToolStripButton()
@@ -104,7 +113,7 @@ Partial Class ViewerForm
         '
         Me.ViewerToolStrip.AccessibleName = "ビューワのツールバー"
         Me.ViewerToolStrip.GripStyle = System.Windows.Forms.ToolStripGripStyle.Hidden
-        Me.ViewerToolStrip.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.BackButton, Me.ForwardButton, Me.NavigationSeparator, Me.PathLabel, Me.EditModeButton, Me.SaveButton, Me.EditButton, Me.LocateButton, Me.PdfButton, Me.ThemeButton, Me.PanelsButton})
+        Me.ViewerToolStrip.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.BackButton, Me.ForwardButton, Me.NavigationSeparator, Me.PathLabel, Me.EditModeButton, Me.SaveButton, Me.EditButton, Me.LocateButton, Me.PdfButton, Me.StyleButton, Me.ThemeButton, Me.PanelsButton})
         Me.ViewerToolStrip.Location = New System.Drawing.Point(0, 0)
         Me.ViewerToolStrip.Name = "ViewerToolStrip"
         Me.ViewerToolStrip.Padding = New System.Windows.Forms.Padding(2, 0, 2, 0)
@@ -198,6 +207,62 @@ Partial Class ViewerForm
         Me.ThemeDarkItem.Name = "ThemeDarkItem"
         Me.ThemeDarkItem.Size = New System.Drawing.Size(180, 22)
         Me.ThemeDarkItem.Text = "ダーク"
+        '
+        'StyleButton
+        '
+        Me.StyleButton.AccessibleName = "スタイル"
+        Me.StyleButton.DisplayStyle = System.Windows.Forms.ToolStripItemDisplayStyle.Text
+        Me.StyleButton.DropDownItems.AddRange(New System.Windows.Forms.ToolStripItem() {Me.StyleReadableItem, Me.StyleGitHubItem, Me.StyleBaseSeparator, Me.UserStyleNoneItem, Me.UserStyleCommandSeparator, Me.UserStyleEditItem, Me.UserStyleAddItem, Me.UserStyleFolderItem})
+        Me.StyleButton.Name = "StyleButton"
+        Me.StyleButton.Size = New System.Drawing.Size(56, 22)
+        Me.StyleButton.Text = "スタイル"
+        Me.StyleButton.ToolTipText = "本文のスタイルと独自スタイルを切り替える（プレビューにも効く）"
+        '
+        'StyleReadableItem
+        '
+        Me.StyleReadableItem.Name = "StyleReadableItem"
+        Me.StyleReadableItem.Size = New System.Drawing.Size(220, 22)
+        Me.StyleReadableItem.Text = "読みやすさ重視"
+        '
+        'StyleGitHubItem
+        '
+        Me.StyleGitHubItem.Name = "StyleGitHubItem"
+        Me.StyleGitHubItem.Size = New System.Drawing.Size(220, 22)
+        Me.StyleGitHubItem.Text = "GitHub"
+        '
+        'StyleBaseSeparator
+        '
+        Me.StyleBaseSeparator.Name = "StyleBaseSeparator"
+        Me.StyleBaseSeparator.Size = New System.Drawing.Size(217, 6)
+        '
+        'UserStyleNoneItem
+        '
+        Me.UserStyleNoneItem.Name = "UserStyleNoneItem"
+        Me.UserStyleNoneItem.Size = New System.Drawing.Size(220, 22)
+        Me.UserStyleNoneItem.Text = "独自スタイルなし"
+        '
+        'UserStyleCommandSeparator
+        '
+        Me.UserStyleCommandSeparator.Name = "UserStyleCommandSeparator"
+        Me.UserStyleCommandSeparator.Size = New System.Drawing.Size(217, 6)
+        '
+        'UserStyleEditItem
+        '
+        Me.UserStyleEditItem.Name = "UserStyleEditItem"
+        Me.UserStyleEditItem.Size = New System.Drawing.Size(220, 22)
+        Me.UserStyleEditItem.Text = "独自スタイルを編集"
+        '
+        'UserStyleAddItem
+        '
+        Me.UserStyleAddItem.Name = "UserStyleAddItem"
+        Me.UserStyleAddItem.Size = New System.Drawing.Size(220, 22)
+        Me.UserStyleAddItem.Text = "独自スタイルを追加..."
+        '
+        'UserStyleFolderItem
+        '
+        Me.UserStyleFolderItem.Name = "UserStyleFolderItem"
+        Me.UserStyleFolderItem.Size = New System.Drawing.Size(220, 22)
+        Me.UserStyleFolderItem.Text = "スタイルのフォルダを開く"
         '
         'LocateButton
         '
@@ -677,6 +742,15 @@ Partial Class ViewerForm
     Friend WithEvents ThemeSystemItem As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents ThemeLightItem As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents ThemeDarkItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents StyleButton As System.Windows.Forms.ToolStripDropDownButton
+    Friend WithEvents StyleReadableItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents StyleGitHubItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents StyleBaseSeparator As System.Windows.Forms.ToolStripSeparator
+    Friend WithEvents UserStyleNoneItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents UserStyleCommandSeparator As System.Windows.Forms.ToolStripSeparator
+    Friend WithEvents UserStyleEditItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents UserStyleAddItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents UserStyleFolderItem As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents FindStrip As System.Windows.Forms.ToolStrip
     Friend WithEvents FindBox As System.Windows.Forms.ToolStripTextBox
     Friend WithEvents FindPrevButton As System.Windows.Forms.ToolStripButton

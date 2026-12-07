@@ -67,6 +67,32 @@ Partial Class ViewerSettingsPage
         ListUserStyles()
     End Sub
 
+    ''' <summary>
+    ''' 設定の独自スタイル・スタイルのフォルダ（ビューワの [Style] で変えたもの。M4-76）に合わせる。組として扱い、このページでどちらかを変えていれば両方とも
+    ''' 合わせない（その選択を残す。07 §1 の 319）。合わせるときは、一覧も読み直す（[Style] から追加したものが「（読めません）」と出ないように）。
+    ''' </summary>
+    Private Sub SyncUserStyle()
+        Dim viewer As ViewerSettings = AppServices.Settings.Viewer
+        Dim name As String = If(viewer.UserStyle, "").Trim()
+        If UserStyleCatalog.CheckName(name) <> UserStyleNameProblem.None Then name = ""
+        Dim folder As String = If(UserStyleCatalog.NormalizeFolderSetting(viewer.StylesFolder), "")
+        If String.Equals(name, _loadedUserStyle, StringComparison.Ordinal) AndAlso String.Equals(folder, _loadedStylesFolder, StringComparison.OrdinalIgnoreCase) Then Return
+        Dim edited As Boolean = UserStyleDirty()
+        _loadedUserStyle = name
+        _loadedStylesFolder = folder
+        If Not edited Then
+            _loading = True
+            Try
+                _selectedUserStyle = name
+                StylesFolderTextBox.Text = folder
+            Finally
+                _loading = False
+            End Try
+            ListUserStyles()
+        End If
+        RaiseEvent DirtyChanged(Me, EventArgs.Empty)
+    End Sub
+
     ''' <summary>独自スタイルの項目が、読み込んだときと違うか。</summary>
     Private Function UserStyleDirty() As Boolean
         Return Not String.Equals(_selectedUserStyle, _loadedUserStyle, StringComparison.Ordinal) OrElse
