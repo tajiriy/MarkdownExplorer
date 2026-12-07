@@ -3,18 +3,38 @@
 Namespace Platform
 
     ''' <summary>
-    ''' アプリの項目だけの右クリックメニュー（OS 標準のメニューを出せない選択のとき。親フォルダの違う複数など。02 §5.5。M3-27）。OS 標準のメニューと
-    ''' 同じ見た目・操作にするため、WinForms の ContextMenuStrip ではなく、Win32 のポップアップメニュー（<c>TrackPopupMenuEx</c>）で出す。UI スレッドで使う。
+    ''' アプリの右クリックメニュー（一覧の項目・空いた所。02 §5.5。M3-27・M4-70）。OS 標準のメニューと同じ見た目・操作にするため、WinForms の
+    ''' ContextMenuStrip ではなく、Win32 のポップアップメニュー（<c>TrackPopupMenuEx</c>）で出す。サブメニュー（<see cref="AddSubmenu"/>）も作れる。UI スレッドで使う。
     ''' </summary>
     Friend NotInheritable Class PopupMenu
         Implements IDisposable
 
         Private _menu As IntPtr
 
+        ''' <summary>このメニューに付けたサブメニュー（親のメニューを壊すと一緒に壊れるので、自分では壊さない）。</summary>
+        Private ReadOnly _submenus As New List(Of PopupMenu)()
+
+        ''' <summary>サブメニューとして親に付けたか（付けたら、親が壊す）。</summary>
+        Private _attached As Boolean
+
         Friend Sub New()
             _menu = CreatePopupMenu()
             If _menu = IntPtr.Zero Then Throw New ComponentModel.Win32Exception()
         End Sub
+
+        ''' <summary>
+        ''' サブメニューを末尾に足し、項目を足すためのメニューを返す（text はサブメニューの見出し）。返したメニューは、この親を Dispose すると一緒に壊れる。
+        ''' </summary>
+        Friend Function AddSubmenu(text As String) As PopupMenu
+            Dim child As New PopupMenu()
+            If Not AppendMenu(_menu, MF_POPUP, New UIntPtr(CUInt(child._menu.ToInt64())), text) Then
+                child.Dispose()
+                Throw New ComponentModel.Win32Exception()
+            End If
+            child._attached = True
+            _submenus.Add(child)
+            Return child
+        End Function
 
         ''' <summary>項目を末尾に足す（id は 1 以上。enabled が False なら薄く出して選べなくする）。</summary>
         Friend Sub Add(id As Integer, text As String, Optional enabled As Boolean = True)
@@ -37,13 +57,17 @@ Namespace Platform
         End Function
 
         Public Sub Dispose() Implements IDisposable.Dispose
-            If _menu <> IntPtr.Zero Then
-                DestroyMenu(_menu)
-                _menu = IntPtr.Zero
-            End If
+            ' 親に付けたサブメニューは、親の DestroyMenu で一緒に壊れる（二度壊さない）
+            If _menu <> IntPtr.Zero AndAlso Not _attached Then DestroyMenu(_menu)
+            _menu = IntPtr.Zero
+            For Each child As PopupMenu In _submenus
+                child._menu = IntPtr.Zero
+            Next
+            _submenus.Clear()
         End Sub
 
         Private Const MF_STRING As UInteger = &H0UI
+        Private Const MF_POPUP As UInteger = &H10UI
         Private Const MF_GRAYED As UInteger = &H1UI
         Private Const MF_SEPARATOR As UInteger = &H800UI
         Private Const TPM_RETURNCMD As UInteger = &H100UI

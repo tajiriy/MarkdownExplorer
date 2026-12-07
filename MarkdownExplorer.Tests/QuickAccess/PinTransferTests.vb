@@ -85,6 +85,8 @@ Public Class PinTransferTests
         CollectionAssert.AreEqual({"仕事", "空"}, prepared.Export.Groups.Select(Function(item) item.Name).ToArray(), "ピンがなくなったグループも残す")
         Dim pins As List(Of PinExportItem) = prepared.Export.Groups(0).Pins
         CollectionAssert.AreEqual({"\\nas\share\docs", "E:\notes.md"}, pins.Select(Function(pin) pin.Path).ToArray(), "そろえてから読み替える")
+        CollectionAssert.AreEqual({"Z:\docs", Nothing}, pins.Select(Function(pin) pin.DisplayPath).ToArray(),
+                                  "displayPath のないファイルは、読み替えた表記と違えば、そろえたファイルの表記を表示用に（07 §1 #315）")
         Assert.AreEqual("資料", pins(0).Alias)
         Assert.IsNull(pins(1).Alias)
         Assert.IsTrue(pins(0).IsFolder)
@@ -96,6 +98,53 @@ Public Class PinTransferTests
         Dim plan As PinImportPlan = PinImportPlan.Create(_store.GetGroups(), prepared.Export)
         Assert.AreEqual(1, plan.AlreadyPinnedCount, "読み替えた後の表記で、もうピン留めしている")
         Assert.AreEqual(1, plan.PinCount)
+    End Sub
+
+    ''' <summary>
+    ''' 表示用の表記（02 §4.2、07 §1 #315、M4-69）: ファイルの displayPath は、そろえて読み替えると照合用の表記と同じ場所になるときだけ使う（ドライブの
+    ''' 割り当てが違えば使わない。使えない形も使わないが、ピンは足す）。照合用と同じなら覚えない。displayPath のないピンは、ファイルの path が
+    ''' 読み替えた表記と違えば、それを表示用にする。取り込むと表示用の表記も入り、照合用の表記で照らし合わせる。
+    ''' </summary>
+    <TestMethod>
+    Public Sub PreparesDisplayPaths()
+        ' この PC では Z: が \\nas\share、Y: が \\other\share（書き出した PC では Y: が \\nas\share だった）
+        Dim resolve As Func(Of String, String) =
+            Function(path)
+                If path.StartsWith("Z:\", StringComparison.OrdinalIgnoreCase) Then Return "\\nas\share" & path.Substring(2)
+                If path.StartsWith("Y:\", StringComparison.OrdinalIgnoreCase) Then Return "\\other\share" & path.Substring(2)
+                Return path
+            End Function
+        Dim json As String = "{""groups"": [{""name"": ""仕事"", ""pins"": [" &
+            "{""path"": ""\\\\nas\\share\\a"", ""displayPath"": ""z:/a/""}," &
+            "{""path"": ""\\\\nas\\share\\b"", ""displayPath"": ""Y:\\b""}," &
+            "{""path"": ""\\\\nas\\share\\c"", ""displayPath"": ""relative""}," &
+            "{""path"": ""\\\\nas\\share\\d"", ""displayPath"": ""\\\\nas\\share\\d""}," &
+            "{""path"": ""z:\\e""}," &
+            "{""path"": ""D:\\f""}," &
+            "{""path"": ""\\\\nas\\share\\g"", ""displayPath"": ""Z:\\G""}," &
+            "{""path"": ""relative"", ""displayPath"": ""Z:\\h""}]}]}"
+        Dim parsed As PinImportFile = PinTransfer.Parse(json)
+        Assert.AreEqual(PinImportProblem.None, parsed.Problem)
+        Dim prepared As PreparedPinImport = PinTransfer.Prepare(parsed.Export, resolve)
+        Assert.AreEqual(1, prepared.InvalidCount, "path が使えない形のピンだけ除く")
+        Dim pins As List(Of PinExportItem) = prepared.Export.Groups.Single().Pins
+        CollectionAssert.AreEqual({"\\nas\share\a", "\\nas\share\b", "\\nas\share\c", "\\nas\share\d", "\\nas\share\e", "D:\f", "\\nas\share\g"},
+                                  pins.Select(Function(pin) pin.Path).ToArray(), "照合用の表記")
+        CollectionAssert.AreEqual({"Z:\a", Nothing, Nothing, Nothing, "Z:\e", Nothing, "Z:\G"}, pins.Select(Function(pin) pin.DisplayPath).ToArray(),
+                                  "同じ場所になる displayPath（そろえる）だけ。違う場所・使えない形・照合用と同じは使わない。displayPath がなければファイルの path")
+
+        _store.AddPin("\\NAS\share\d", True)
+        Dim plan As PinImportPlan = _store.Import(prepared.Export, replace:=False)
+        Assert.AreEqual(6, plan.PinCount)
+        Assert.AreEqual(1, plan.AlreadyPinnedCount, "照合用の表記で照らし合わせる")
+        Assert.AreEqual("Z:\a", _store.FindPin("\\nas\share\a").DisplayPath)
+        Assert.IsFalse(_store.FindPin("\\nas\share\b").HasDisplayPath)
+        Assert.AreEqual("Z:\e", _store.FindPin("\\nas\share\e").DisplayPath)
+        Assert.IsNull(_store.FindPin("Z:\a"), "表示用の表記では探さない")
+
+        ' 読み替えがなければ、同じ表記（大文字小文字の違い）だけを同じ場所とみなす
+        Dim plain As PreparedPinImport = PinTransfer.Prepare(parsed.Export)
+        Assert.IsTrue(plain.Export.Groups.Single().Pins.All(Function(pin) pin.DisplayPath Is Nothing))
     End Sub
 
     ''' <summary>

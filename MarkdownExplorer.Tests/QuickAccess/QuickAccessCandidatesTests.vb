@@ -151,6 +151,45 @@ Public Class QuickAccessCandidatesTests
         Assert.AreEqual(SearchRowKind.Item, rows(0).Kind)
         Assert.AreEqual(SearchRowStatus.Missing, SearchResultRow.ForPath("D:\x", False, SearchRowStatus.Missing).Status)
         Assert.AreEqual(1, SearchResultRows.FromCandidates(Nothing, {candidates(0)}).Count, "索引がまだなければ、すべて確かめていない行")
+        Assert.IsTrue(rows.All(Function(row) row.DisplayPath Is Nothing AndAlso row.DisplayLocation = row.Location), "表示用の表記がなければ添えない")
+    End Sub
+
+    ''' <summary>
+    ''' 候補の行の表示用の表記（07 §1 #315）: 照合用の表記で索引を引き、表示用の表記が違えば行に添え、場所の列はその親にする（パス・名前・場所は照合用のまま）。
+    ''' 同じなら添えない。場所を確かめた行に替えるときは引き継ぐ。
+    ''' </summary>
+    <TestMethod>
+    Public Sub AddsDisplayPathToCandidateRows()
+        Dim index As New NameIndex(New TextNormalizer(True))
+        Dim root As Integer = index.Add(-1, "\\server\share", EntryFlags.Directory, 0US, 0, 0)
+        Dim docs As Integer = index.Add(root, "docs", EntryFlags.Directory, 0US, 0, 0)
+        index.Add(docs, "spec.md", EntryFlags.None, 0US, 2048, 0)
+        Dim candidates As CandidatePath() = {
+            New CandidatePath("\\server\share\docs\spec.md", False, CandidateSection.Frequent, "J:\docs\spec.md"),
+            New CandidatePath("\\server\share\other", True, CandidateSection.Recent, "J:\other"),
+            New CandidatePath("\\server\share", True, CandidateSection.Recent, "J:\"),
+            New CandidatePath("D:\work", True, CandidateSection.Recent, "D:\work")}
+        Dim rows As List(Of SearchResultRow) = SearchResultRows.FromCandidates(index, candidates)
+        Assert.AreEqual("\\server\share\docs\spec.md", rows(0).FullPath, "索引の表記のまま")
+        Assert.AreEqual(2048L, rows(0).Size, "索引は照合用の表記で引く")
+        Assert.AreEqual("\\server\share\docs", rows(0).Location)
+        Assert.AreEqual("J:\docs\spec.md", rows(0).DisplayPath)
+        Assert.AreEqual("J:\docs", rows(0).DisplayLocation)
+        Assert.AreEqual(SearchRowStatus.NotIndexed, rows(1).Status)
+        Assert.AreEqual("J:\other", rows(1).DisplayPath, "索引にない場所にも添える")
+        Assert.AreEqual("J:\", rows(1).DisplayLocation)
+        Assert.AreEqual("J:\", rows(2).DisplayPath)
+        Assert.AreEqual("", rows(2).DisplayLocation, "ドライブの直下は、それ自体が名前")
+        Assert.IsNull(rows(3).DisplayPath, "照合用と同じ表記なら添えない")
+        Assert.AreEqual("D:\", rows(3).DisplayLocation)
+
+        Dim checkedRow As SearchResultRow = SearchResultRow.ForPath(rows(1).FullPath, True, SearchRowStatus.Missing).WithDisplayPath(rows(1).DisplayPath)
+        Assert.AreEqual(SearchRowStatus.Missing, checkedRow.Status)
+        Assert.AreEqual("J:\other", checkedRow.DisplayPath, "確かめた行に替えても引き継ぐ")
+        Assert.AreEqual("\\server\share\other", checkedRow.FullPath)
+        Assert.IsNull(checkedRow.WithDisplayPath(checkedRow.FullPath).DisplayPath, "照合用と同じ表記を渡せば外す")
+        Assert.IsNull(rows(0).WithPath("\\server\share\docs\renamed.md").DisplayPath, "名前を変えた行は、表示用の表記を外す")
+        Assert.ThrowsExactly(Of InvalidOperationException)(Function() SearchResultRow.Header("よく使う").WithDisplayPath("J:\x"))
     End Sub
 
     Private Shared Function Paths(Of T)(items As IEnumerable(Of T), pathOf As Func(Of T, String)) As String
@@ -226,6 +265,48 @@ Public Class QuickAccessCandidatesTests
         Assert.AreEqual("c,a", Paths(QuickAccessCandidates.SelectFrequent(_usage, UsageKind.All, _pins, 5, orders), Function(entry) entry.Path), "ピンを外したら末尾")
         Assert.AreEqual(0, QuickAccessCandidates.SelectRecent(_recent, UsageKind.All, 0, orders).Count)
         Assert.ThrowsExactly(Of ArgumentOutOfRangeException)(Function() QuickAccessCandidates.SelectRecent(_recent, UsageKind.All, -1, orders))
+    End Sub
+
+    ''' <summary>
+    ''' 表示用の表記（02 §4.2、07 §1 #315、M4-69）: 候補表示・サイドバー・クイックオープンの項目に表示用の表記を添える。ピン留め済みの除外・並びのキーは
+    ''' 照合用の表記で効く（表示用の表記で使っても照合用の表記で使っても、同じ項目のまま並びを保つ）。
+    ''' </summary>
+    <TestMethod>
+    Public Sub CarriesDisplayPaths()
+        _now = _now.AddMinutes(1)
+        _usage.RecordUse("\\nas\share\docs", True, "J:\docs")
+        _recent.RecordUse("\\nas\share\docs", True, "J:\docs")
+        Use("\\nas\share\a.md", 2, isFolder:=False)
+        _now = _now.AddMinutes(1)
+        _usage.RecordUse("\\nas\share\a.md", False, "J:\a.md")
+        _recent.RecordUse("\\nas\share\a.md", False, "J:\a.md")
+        Use("D:\plain", 1)
+        Dim candidates As List(Of CandidatePath) = QuickAccessCandidates.Select(_usage, _recent, _pins)
+        Dim docs As CandidatePath = candidates.Single(Function(candidate) candidate.Path = "\\nas\share\docs")
+        Assert.AreEqual("J:\docs", docs.DisplayPath)
+        Assert.AreEqual("J:\a.md", candidates.Single(Function(candidate) candidate.Path = "\\nas\share\a.md").DisplayPath)
+        Assert.AreEqual("D:\plain", candidates.Single(Function(candidate) candidate.Path = "D:\plain").DisplayPath, "表示用の表記がなければ照合用の表記")
+        Assert.AreEqual("\\nas\share\x", New CandidatePath("\\nas\share\x", True, CandidateSection.Recent).DisplayPath)
+        Assert.AreEqual("J:\docs", QuickAccessCandidates.SelectFrequent(_usage, UsageKind.Folders, _pins).
+            Single(Function(entry) entry.Path = "\\nas\share\docs").DisplayPath)
+        Assert.AreEqual("J:\a.md", QuickAccessCandidates.SelectRecent(_recent, UsageKind.Files).Single().DisplayPath)
+        Dim quickOpen As List(Of CandidatePath) = Core.Viewer.QuickOpenCandidates.SelectFrom(_usage, _recent, {".md"}, 10)
+        Assert.AreEqual("J:\a.md", quickOpen.Single(Function(candidate) candidate.Section = CandidateSection.Frequent).DisplayPath, "クイックオープンにも添える")
+        Assert.AreEqual("\\nas\share\a.md", quickOpen.Single(Function(candidate) candidate.Section = CandidateSection.Frequent).Path)
+
+        ' 並びのキーは照合用の表記: 照合用の表記で使っても同じ項目
+        Dim orders As New QuickAccessOrders()
+        Dim before As String() = QuickAccessCandidates.SelectFrequent(_usage, UsageKind.All, _pins, 5, orders).Select(Function(entry) entry.DisplayPath).ToArray()
+        Use("\\nas\share\docs", 3)
+        Dim after As String() = QuickAccessCandidates.SelectFrequent(_usage, UsageKind.All, _pins, 5, orders).Select(Function(entry) entry.DisplayPath).ToArray()
+        CollectionAssert.AreEqual(before, after, "並びを保ち、表示用の表記も消えない")
+        CollectionAssert.Contains(after, "J:\docs")
+
+        ' ピン留め済みの除外は照合用の表記で（ピンの表示用の表記が違っても）
+        _pins.AddPin("\\nas\share\docs", True, Nothing, "K:\docs")
+        Assert.IsFalse(QuickAccessCandidates.Select(_usage, _recent, _pins).Any(Function(candidate) candidate.Section = CandidateSection.Frequent AndAlso
+                                                                                     candidate.Path = "\\nas\share\docs"))
+        Assert.IsFalse(QuickAccessCandidates.SelectFrequent(_usage, UsageKind.All, _pins).Any(Function(entry) entry.Path = "\\nas\share\docs"))
     End Sub
 
     ''' <summary>クイックオープンは件数で切るので、起動中に新しく上位に入った Markdown も、件数の中に出る（今の上位にない古いものから外す。M4-24）。</summary>

@@ -56,6 +56,10 @@ Public Class ShellFileOperationTests
         Assert.IsTrue(File.Exists(Path.Combine(dest, "renamed.txt")))
         Assert.AreEqual(FileOperationOutcome.Completed, Run(Sub(operation) operation.QueueNewFolder(dest, "新しいフォルダ")).Outcome)
         Assert.IsTrue(Directory.Exists(Path.Combine(dest, "新しいフォルダ")))
+        ' 新しいファイル（空。右クリックの「新規作成」。M4-71）
+        Assert.AreEqual(FileOperationOutcome.Completed, Run(Sub(operation) operation.QueueNewFile(dest, "新しい Markdown ドキュメント.md")).Outcome)
+        Assert.IsTrue(File.Exists(Path.Combine(dest, "新しい Markdown ドキュメント.md")))
+        Assert.AreEqual(0L, New FileInfo(Path.Combine(dest, "新しい Markdown ドキュメント.md")).Length, "空のファイル")
         Assert.AreEqual(FileOperationOutcome.Completed, Run(Sub(operation) operation.QueueDelete(Path.Combine(_root, "b", "y.txt"))).Outcome)
         Assert.IsFalse(File.Exists(Path.Combine(_root, "b", "y.txt")))
     End Sub

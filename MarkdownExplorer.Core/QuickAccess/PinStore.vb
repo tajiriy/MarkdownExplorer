@@ -5,11 +5,12 @@ Namespace QuickAccess
     ''' <summary>ピン 1 つ（02 §4.2）。</summary>
     Public NotInheritable Class Pin
 
-        Friend Sub New(id As Long, groupId As Long, path As String, [alias] As String, isFolder As Boolean, createdAt As DateTime)
+        Friend Sub New(id As Long, groupId As Long, path As String, [alias] As String, isFolder As Boolean, createdAt As DateTime, Optional displayPath As String = Nothing)
             Me.Id = id
             Me.GroupId = groupId
             Me.Path = path
             PathKey = AppDatabase.PathKey(path)
+            Me.DisplayPath = If(AppDatabase.StoredDisplayPath(path, displayPath), path)
             Me.Alias = [alias]
             Me.IsFolder = isFolder
             Me.CreatedAt = createdAt
@@ -17,7 +18,22 @@ Namespace QuickAccess
 
         Public ReadOnly Property Id As Long
         Public ReadOnly Property GroupId As Long
+        ''' <summary>
+        ''' 照合用の表記（索引のルートの表記。どちらもルートの外なら共有の表記。07 §1 #71・#83）。ピン留め済みかの判定・外す・付け替えの候補・並びのキー・
+        ''' 索引の情報・場所の状態に使う（02 §4.2）。
+        ''' </summary>
         Public ReadOnly Property Path As String
+        ''' <summary>
+        ''' 表示用の表記（ピン留めしたときの表記。07 §1 #315）。出す文字・ヒント・移る先・パスのコピー・ドラッグに使う（02 §4.2）。照合用と同じ表記なら
+        ''' <see cref="Path"/> と同じ。
+        ''' </summary>
+        Public ReadOnly Property DisplayPath As String
+        ''' <summary>表示用の表記が照合用の表記と違う（<see cref="DisplayPath"/> を別に覚えている）。</summary>
+        Public ReadOnly Property HasDisplayPath As Boolean
+            Get
+                Return Not String.Equals(DisplayPath, Path, StringComparison.Ordinal)
+            End Get
+        End Property
         ''' <summary>パスの照合用のキー（<see cref="AppDatabase.PathKey"/>）。</summary>
         Public ReadOnly Property PathKey As String
         ''' <summary>別名（なければ Nothing。02 §4.2。検索の対象にもなる）。</summary>
@@ -27,7 +43,7 @@ Namespace QuickAccess
         Public ReadOnly Property CreatedAt As DateTime
 
         Public Overrides Function ToString() As String
-            Return If([Alias], Path)
+            Return If([Alias], DisplayPath)
         End Function
 
     End Class
@@ -76,6 +92,9 @@ Namespace QuickAccess
     '''   （作る・名前を変える・インポートで拒む。02 §4.2、M1-98b・M3-46）。
     ''' - グループを消すときは、ピンを「未分類」へ移すか、一緒に消すかを呼び出し側が選ぶ（07 §1 #58。「未分類」自体を、ピンを残したまま消すことはできない）。
     ''' - 並びは、グループ・ピンとも 0 からの連番（並べ替えのたびに振り直す）。
+    ''' - パスは照合用の表記（呼び出し側で索引のルートの表記にそろえる）で照らし合わせ、それとは別に表示用の表記（ピン留めしたときの表記）を覚える
+    '''   （02 §4.2、07 §1 #315）。同じ場所を別の表記でもう一度ピン留めしても、最初の表記のまま。表示用の表記のないピンは、その場所をほかの表記で
+    '''   使ったときに <see cref="SetDisplayPathIfMissing"/> で覚える。付け替えると表示用の表記を消す。
     ''' - ファイルの I/O なので、UI スレッドから呼ばない。
     ''' </summary>
     Public NotInheritable Class PinStore
@@ -114,7 +133,7 @@ Namespace QuickAccess
             Dim pins As New Dictionary(Of Long, List(Of Pin))()
             Using command As SqliteCommand = connection.CreateCommand()
                 command.Transaction = transaction
-                command.CommandText = "SELECT id, group_id, path, alias, is_folder, created_at FROM pin ORDER BY group_id, sort_order, id;"
+                command.CommandText = "SELECT " & PinColumns & " FROM pin ORDER BY group_id, sort_order, id;"
                 Using reader As SqliteDataReader = command.ExecuteReader()
                     While reader.Read()
                         Dim pin As Pin = ReadPin(reader)
@@ -159,7 +178,7 @@ Namespace QuickAccess
         Private Shared Function FindPin(connection As SqliteConnection, transaction As SqliteTransaction, path As String) As Pin
             Using command As SqliteCommand = connection.CreateCommand()
                 command.Transaction = transaction
-                command.CommandText = "SELECT id, group_id, path, alias, is_folder, created_at FROM pin WHERE path_key = $key;"
+                command.CommandText = "SELECT " & PinColumns & " FROM pin WHERE path_key = $key;"
                 command.Parameters.AddWithValue("$key", AppDatabase.PathKey(path))
                 Using reader As SqliteDataReader = command.ExecuteReader()
                     If reader.Read() Then Return ReadPin(reader)
@@ -268,10 +287,13 @@ Namespace QuickAccess
 
         ''' <summary>
         ''' ピン留めする。groupId が Nothing なら「未分類」の最後へ（なければ作る）、指定すればそのグループの最後へ入れる。同じパスのピンがあれば、
-        ''' 何も変えずにそれを返す。
+        ''' 何も変えずにそれを返す（表示用の表記も最初のまま。07 §1 #315）。
         ''' </summary>
+        ''' <param name="path">照合用の表記（索引のルートの表記にそろえたもの。07 §1 #71）。</param>
+        ''' <param name="displayPath">表示用の表記（ピン留めに使った、そろえる前の表記。07 §1 #315）。Nothing か path と同じなら覚えない
+        ''' （path を表示に使う）。</param>
         ''' <exception cref="ArgumentException">パスが空、またはグループがない。</exception>
-        Public Function AddPin(path As String, isFolder As Boolean, Optional groupId As Long? = Nothing) As Pin
+        Public Function AddPin(path As String, isFolder As Boolean, Optional groupId As Long? = Nothing, Optional displayPath As String = Nothing) As Pin
             If String.IsNullOrEmpty(path) Then Throw New ArgumentException("パスが空です。", NameOf(path))
             ' 確かめる・足す・読み直すを、書き込みのロックを取った 1 つのトランザクションで行う（ほかの接続と競り合っても、1 つにして必ず返す）
             Using connection As SqliteConnection = _database.OpenConnection(), transaction As SqliteTransaction = connection.BeginTransaction(deferred:=False)
@@ -291,11 +313,12 @@ Namespace QuickAccess
                 Using command As SqliteCommand = connection.CreateCommand()
                     command.Transaction = transaction
                     command.CommandText =
-                        "INSERT INTO pin (group_id, path_key, path, alias, is_folder, sort_order, created_at) " &
-                        "VALUES ($group, $key, $path, NULL, $folder, (SELECT coalesce(max(sort_order), -1) + 1 FROM pin WHERE group_id = $group), $created);"
+                        "INSERT INTO pin (group_id, path_key, path, display_path, alias, is_folder, sort_order, created_at) " &
+                        "VALUES ($group, $key, $path, $display, NULL, $folder, (SELECT coalesce(max(sort_order), -1) + 1 FROM pin WHERE group_id = $group), $created);"
                     command.Parameters.AddWithValue("$group", target)
                     command.Parameters.AddWithValue("$key", AppDatabase.PathKey(path))
                     command.Parameters.AddWithValue("$path", path)
+                    command.Parameters.AddWithValue("$display", AppDatabase.NullableValue(AppDatabase.StoredDisplayPath(path, displayPath)))
                     command.Parameters.AddWithValue("$folder", If(isFolder, 1, 0))
                     command.Parameters.AddWithValue("$created", createdAt)
                     command.ExecuteNonQuery()
@@ -304,6 +327,24 @@ Namespace QuickAccess
                 transaction.Commit()
                 OnChanged()
                 Return added
+            End Using
+        End Function
+
+        ''' <summary>
+        ''' 表示用の表記のないピン（照合用と同じ表記でピン留めした・版 4 より前のピン）に、表示用の表記を覚えさせる（その場所をほかの表記で使ったとき。
+        ''' 02 §4.2、07 §1 #315）。path（照合用の表記。大文字小文字は区別しない）のピンがない、もう表示用の表記がある、displayPath が空かピンの
+        ''' 照合用の表記と同じなら、何もせずに False。
+        ''' </summary>
+        Public Function SetDisplayPathIfMissing(path As String, displayPath As String) As Boolean
+            If String.IsNullOrEmpty(path) Then Throw New ArgumentException("パスが空です。", NameOf(path))
+            If String.IsNullOrEmpty(displayPath) Then Return False
+            Using connection As SqliteConnection = _database.OpenConnection(), command As SqliteCommand = connection.CreateCommand()
+                command.CommandText = "UPDATE pin SET display_path = $display WHERE path_key = $key AND display_path IS NULL AND path <> $display;"
+                command.Parameters.AddWithValue("$display", displayPath)
+                command.Parameters.AddWithValue("$key", AppDatabase.PathKey(path))
+                Dim updated As Boolean = command.ExecuteNonQuery() > 0
+                If updated Then OnChanged()
+                Return updated
             End Using
         End Function
 
@@ -360,7 +401,8 @@ Namespace QuickAccess
         End Sub
 
         ''' <summary>
-        ''' ピンのパスを付け替える（リンク切れのピンを、索引の同じ名前の項目に付け替える。02 §4.2、M1-95）。ピンがなければ False。
+        ''' ピンのパスを付け替える（リンク切れのピンを、索引の同じ名前の項目に付け替える。02 §4.2、M1-95）。表示用の表記は消す（付け替え先〔索引の表記〕で
+        ''' 出す。07 §1 #315）。ピンがなければ False。
         ''' </summary>
         ''' <exception cref="PinAlreadyExistsException">付け替える先のパスは、もうほかのピンになっている。</exception>
         Public Function ChangePinPath(pinId As Long, path As String, isFolder As Boolean) As Boolean
@@ -372,7 +414,7 @@ Namespace QuickAccess
                 Dim changed As Boolean
                 Using command As SqliteCommand = connection.CreateCommand()
                     command.Transaction = transaction
-                    command.CommandText = "UPDATE pin SET path = $path, path_key = $key, is_folder = $folder WHERE id = $id;"
+                    command.CommandText = "UPDATE pin SET path = $path, path_key = $key, display_path = NULL, is_folder = $folder WHERE id = $id;"
                     command.Parameters.AddWithValue("$path", path)
                     command.Parameters.AddWithValue("$key", AppDatabase.PathKey(path))
                     command.Parameters.AddWithValue("$folder", If(isFolder, 1, 0))
@@ -394,8 +436,9 @@ Namespace QuickAccess
         ''' 書き出したものを入れる（02 §4.2 のインポート、バックアップからの復元。M1-77・M3-46）。1 つのトランザクションで行い、途中で失敗したら何も変えない。
         ''' replace が True なら、今のグループとピンをすべて消してから入れる。どちらも、足し方は <see cref="PinImportPlan"/> の決まりに従う（同じ名前の
         ''' グループ〔大文字小文字を区別しない〕へ足し、ないグループは最後に作る。ファイルの「未分類」は今の「未分類」へ。もうピン留めしてある場所は飛ばす）。
-        ''' パスはそのまま入れるので、表記は呼び出し側でそろえておく（<see cref="PinTransfer.Prepare"/>）。書き込みのロックを取った後の状態で決めた、
-        ''' 実際に足したものを返す。
+        ''' パスはそのまま入れるので、表記は呼び出し側でそろえておく（<see cref="PinTransfer.Prepare"/>）。ピンの <c>path</c> は照合用の表記、
+        ''' <c>displayPath</c> は表示用の表記として入れる（照合用と同じなら覚えない。07 §1 #315。バックアップからの復元は読み替えずにそのまま入れる）。
+        ''' 書き込みのロックを取った後の状態で決めた、実際に足したものを返す。
         ''' </summary>
         ''' <exception cref="ArgumentException">名前のないグループがある。</exception>
         Public Function Import(export As PinExport, replace As Boolean) As PinImportPlan
@@ -432,11 +475,12 @@ Namespace QuickAccess
                         Using command As SqliteCommand = connection.CreateCommand()
                             command.Transaction = transaction
                             command.CommandText =
-                                "INSERT INTO pin (group_id, path_key, path, alias, is_folder, sort_order, created_at) " &
-                                "VALUES ($group, $key, $path, $alias, $folder, (SELECT coalesce(max(sort_order), -1) + 1 FROM pin WHERE group_id = $group), $created);"
+                                "INSERT INTO pin (group_id, path_key, path, display_path, alias, is_folder, sort_order, created_at) " &
+                                "VALUES ($group, $key, $path, $display, $alias, $folder, (SELECT coalesce(max(sort_order), -1) + 1 FROM pin WHERE group_id = $group), $created);"
                             command.Parameters.AddWithValue("$group", groupId)
                             command.Parameters.AddWithValue("$key", AppDatabase.PathKey(item.Path))
                             command.Parameters.AddWithValue("$path", item.Path)
+                            command.Parameters.AddWithValue("$display", AppDatabase.NullableValue(AppDatabase.StoredDisplayPath(item.Path, item.DisplayPath)))
                             command.Parameters.AddWithValue("$alias", If([alias].Length = 0, CObj(DBNull.Value), [alias]))
                             command.Parameters.AddWithValue("$folder", If(item.IsFolder, 1, 0))
                             command.Parameters.AddWithValue("$created", UsageStore.ToUnixMilliseconds(createdAt))
@@ -456,9 +500,13 @@ Namespace QuickAccess
             Return trimmed
         End Function
 
+        ''' <summary>ピンを読む列（<see cref="ReadPin"/> の順）。</summary>
+        Private Const PinColumns As String = "id, group_id, path, alias, is_folder, created_at, display_path"
+
         Private Shared Function ReadPin(reader As SqliteDataReader) As Pin
             Return New Pin(reader.GetInt64(0), reader.GetInt64(1), reader.GetString(2), If(reader.IsDBNull(3), Nothing, reader.GetString(3)),
-                           reader.GetInt64(4) <> 0, DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(5)).UtcDateTime)
+                           reader.GetInt64(4) <> 0, DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(5)).UtcDateTime,
+                           If(reader.IsDBNull(6), Nothing, reader.GetString(6)))
         End Function
 
         Private Function ExecuteUpdate(sql As String, id As Long, value As Object) As Boolean

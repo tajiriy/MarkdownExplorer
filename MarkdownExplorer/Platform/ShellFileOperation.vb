@@ -265,6 +265,11 @@ Namespace Platform
             Marshal.ThrowExceptionForHR(_operation.NewItem(CreateItem(destinationFolder), CUInt(IO.FileAttributes.Directory), name, Nothing, IntPtr.Zero))
         End Sub
 
+        ''' <summary>フォルダ destinationFolder に、空の新しいファイル name（0 バイト）を作る操作を積む（右クリックの「新規作成」。M4-71）。</summary>
+        Friend Sub QueueNewFile(destinationFolder As String, name As String)
+            Marshal.ThrowExceptionForHR(_operation.NewItem(CreateItem(destinationFolder), CUInt(IO.FileAttributes.Normal), name, Nothing, IntPtr.Zero))
+        End Sub
+
         ''' <summary>積んだ操作をまとめて行う（進捗ダイアログは 1 つ）。</summary>
         Private Function Perform() As FileOperationResult
             ' 項目ごとの結果を受け取る口をつなぐ（取り消しとエラーを分けるため。エラーの画面を出さないときも、全体の結果は成功になりうる）

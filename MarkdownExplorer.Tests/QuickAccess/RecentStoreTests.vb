@@ -92,4 +92,49 @@ Public Class RecentStoreTests
         Assert.AreEqual(3, count)
     End Sub
 
+    ''' <summary>行の表示用の表記の列の値（NULL なら Nothing）。</summary>
+    Private Function StoredDisplayPath(path As String) As String
+        Using connection As Microsoft.Data.Sqlite.SqliteConnection = New AppDatabase(IO.Path.Combine(_folder, "app.db")).OpenConnection(),
+              command As Microsoft.Data.Sqlite.SqliteCommand = connection.CreateCommand()
+            command.CommandText = "SELECT display_path FROM recent WHERE path_key = $key;"
+            command.Parameters.AddWithValue("$key", AppDatabase.PathKey(path))
+            Return TryCast(command.ExecuteScalar(), String)
+        End Using
+    End Function
+
+    ''' <summary>
+    ''' 表示用の表記（02 §4.2、07 §1 #315、M4-69）: 照合用と違う表記で使ったらその表記を覚え、照合用の表記で使っても（消してから足し直しても）引き継ぐ。
+    ''' 新しいほかの表記で使えば替える。照合用と同じなら NULL。履歴から削除は照合用の表記で効く。
+    ''' </summary>
+    <TestMethod>
+    Public Sub KeepsDisplayPaths()
+        _store.RecordUse("\\nas\share\a.md", False, "J:\a.md")
+        _now = _now.AddMinutes(1)
+        _store.RecordUse("D:\b", True)
+        Dim first As RecentEntry = _store.GetLatest(20).Last()
+        Assert.AreEqual("\\nas\share\a.md", first.Path, "照合用の表記")
+        Assert.AreEqual("J:\a.md", first.DisplayPath, "使った表記")
+        Assert.AreEqual("J:\a.md", first.ToString())
+        _now = _now.AddMinutes(1)
+        _store.RecordUse("\\nas\share\a.md", False)
+        CollectionAssert.AreEqual({"\\nas\share\a.md", "D:\b"}, Latest(20), "使うと先頭へ")
+        Assert.AreEqual("J:\a.md", _store.GetLatest(1).Single().DisplayPath, "照合用の表記で使っても引き継ぐ")
+        _store.RecordUse("\\nas\share\a.md", False, "\\nas\share\a.md")
+        Assert.AreEqual("J:\a.md", _store.GetLatest(1).Single().DisplayPath, "照合用と同じ表記を渡しても引き継ぐ")
+        _store.RecordUse("\\nas\share\a.md", False, "K:\a.md")
+        Assert.AreEqual("K:\a.md", _store.GetLatest(1).Single().DisplayPath, "新しいほかの表記に替える")
+        Assert.AreEqual(2, _store.GetLatest(20).Count, "同じ場所は 1 行")
+        _store.RecordUse("D:\c", True, "D:\c")
+        Assert.IsNull(StoredDisplayPath("D:\c"), "照合用と同じなら NULL")
+        Assert.IsNull(StoredDisplayPath("D:\b"))
+        Assert.AreEqual("D:\b", _store.GetLatest(20).Last().DisplayPath, "表示用の表記がなければ照合用の表記")
+        Assert.AreEqual("K:\a.md", StoredDisplayPath("\\nas\share\a.md"))
+
+        Assert.IsFalse(_store.Remove("K:\a.md"), "表示用の表記では消さない")
+        Assert.IsTrue(_store.Remove("\\NAS\share\A.md"), "照合用の表記（大文字小文字は区別しない）で消す")
+        CollectionAssert.AreEqual({"D:\c", "D:\b"}, Latest(20))
+        _store.RecordUse("\\nas\share\a.md", False)
+        Assert.AreEqual("\\nas\share\a.md", _store.GetLatest(1).Single().DisplayPath, "消した行の表記は引き継がない")
+    End Sub
+
 End Class

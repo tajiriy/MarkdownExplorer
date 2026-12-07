@@ -466,6 +466,34 @@ Friend NotInheritable Class AppServices
     End Function
 
     ''' <summary>
+    ''' クイックアクセスの表示用の表記 displayPath で移る先を決める（<see cref="UsagePolicy.ChooseOpenPath"/>。02 §4.2、07 §1 #315）。照合用の表記 path と
+    ''' 違えば、UI スレッドの外で、今も同じ場所を指すかを確かめる（指さなければ path。ドライブの割り当てを変えた・外した）。同じ表記か空なら、確かめずに
+    ''' すぐ返す。確かめる途中の想定外のエラーは、記録して path を返す（照合用の表記は、場所の状態を確かめた表記なので、それで開く）。
+    ''' </summary>
+    Friend Shared Function ChooseOpenPathAsync(displayPath As String, path As String) As Task(Of String)
+        If String.IsNullOrEmpty(displayPath) Then Return Task.FromResult(path)
+        If String.Equals(displayPath, path, StringComparison.Ordinal) Then Return Task.FromResult(displayPath)
+        Return Task.Run(
+            Function()
+                Try
+                    Return UsagePolicy.ChooseOpenPath(displayPath, path, AddressOf ResolveNotation)
+                Catch ex As Exception
+                    Log.Write(LogLevel.Error, "表示用の表記が同じ場所を指すかを確かめる途中で想定外のエラー（照合用の表記で開く）: " & displayPath & " → " & path, ex)
+                    Return path
+                End Try
+            End Function)
+    End Function
+
+    ''' <summary>
+    ''' 表示用の表記が別の場所を指すので、照合用の表記 path で開いたときの知らせ（ステータスバーに出す。02 §4.2、07 §1 #315）。照合用の表記は、索引の
+    ''' ルートの表記（どちらもルートの外なら共有の表記）。
+    ''' </summary>
+    Friend Shared Function DisplayPathFallbackNotice(path As String) As String
+        Dim notation As String = If(path IsNot Nothing AndAlso path.StartsWith("\\", StringComparison.Ordinal), "共有の表記", "索引の表記")
+        Return "ドライブの割り当てが変わったので、" & notation & "で開きました: " & path
+    End Function
+
+    ''' <summary>
     ''' 本文の配色を、設定ウィンドウの外（ビューワの［配色］）で変えた（UI スレッドで起きる）。設定ウィンドウのビューワのページが、表示の値を合わせる
     ''' （古い配色を書き戻さない。07 §1 #152。M3-39）。購読した側は、閉じるときに外す。
     ''' </summary>
@@ -481,7 +509,8 @@ Friend NotInheritable Class AppServices
 
     ''' <summary>
     ''' 利用（「よく使う」「最近使った」）を記録する（02 §4.3・§4.4、M1-91）。数えるかどうかは呼び出し側が決める（<see cref="UsagePolicy"/>）。
-    ''' UI スレッドの外で、1 本ずつ書く（すぐ戻る）。パスの表記は、割り当てたドライブと共有のうち索引のルートの表記にそろえる（07 §1 #71）。
+    ''' UI スレッドの外で、1 本ずつ書く（すぐ戻る）。パスの表記は、割り当てたドライブと共有のうち索引のルートの表記にそろえ（07 §1 #71）、そろえる前の
+    ''' 表記（path）を表示用の表記として覚える（よく使う・最近使ったと、表示用の表記のないピン。02 §4.2、07 §1 #315）。
     ''' 記録しない場所（02 §4.5。M3-37）とその配下は記録しない（割り当てたドライブと共有の表記は同じ場所として扱う）。
     ''' データベースを開けなかったときは記録しない。書けなかったら記録して続ける（利用者の操作は止めない）。
     ''' </summary>
@@ -502,9 +531,14 @@ Friend NotInheritable Class AppServices
                             Return
                         End If
                     End If
+                    ' 照合用の表記（索引のルートの表記）で数え、使った表記を表示用に覚える（07 §1 #315）。表示用の表記のないピンも、ほかの表記で
+                    ' 使ったら、その表記を覚える（ピンは変更の知らせで、サイドバーが読み直す）
                     Dim recorded As String = ResolveNotation(path)
-                    startup.Usage.RecordUse(recorded, isFolder)
-                    startup.Recent.RecordUse(recorded, isFolder)
+                    startup.Usage.RecordUse(recorded, isFolder, path)
+                    startup.Recent.RecordUse(recorded, isFolder, path)
+                    If startup.Pins IsNot Nothing AndAlso Not String.Equals(recorded, path, StringComparison.Ordinal) Then
+                        startup.Pins.SetDisplayPathIfMissing(recorded, path)
+                    End If
                 Catch ex As Exception
                     Log.Write(LogLevel.Warning, "利用を記録できなかった: " & path, ex)
                 Finally

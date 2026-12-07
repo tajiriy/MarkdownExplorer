@@ -14,8 +14,11 @@ Public Class QuickOpenForm
     ''' <summary>出す件数の上限。</summary>
     Friend Const MaxResults As Integer = 50
 
-    ''' <summary>選んだ文書を開く（パスと大きさ。開く前に呼ぶ側が大きい文書を確かめる）。開く前にビューワが設定する。</summary>
-    Friend Property Chosen As Action(Of String, Long)
+    ''' <summary>
+    ''' 選んだ文書を開く（パスと大きさと、ステータスバーに出す知らせ〔なければ Nothing。表示用の表記で開けなかったとき。07 §1 #315〕。開く前に呼ぶ側が
+    ''' 大きい文書を確かめる）。開く前にビューワが設定する。
+    ''' </summary>
+    Friend Property Chosen As Action(Of String, Long, String)
 
     ''' <summary>
     ''' 表示中の文書のフォルダ（先頭の <c>./</c> で、このフォルダの直下を探す。02 §3.4、M4-05）。文書がなければ Nothing（<c>./</c> は外して全体を探す）。
@@ -247,8 +250,9 @@ Public Class QuickOpenForm
         Try
             ResultList.Items.Clear()
             For Each row As SearchResultRow In rows
-                Dim item As New ListViewItem(row.Name) With {.ToolTipText = row.FullPath}
-                item.SubItems.Add(If(row.Location, ""))
+                ' 入力が空のときの候補は、表示用の表記で出す（07 §1 #315。入力で探した結果は索引の表記）
+                Dim item As New ListViewItem(row.Name) With {.ToolTipText = If(row.DisplayPath, row.FullPath)}
+                item.SubItems.Add(If(row.DisplayLocation, ""))
                 If row.Status = SearchRowStatus.RootUnavailable OrElse row.Status = SearchRowStatus.Unavailable OrElse row.Status = SearchRowStatus.Missing Then
                     item.ForeColor = SystemColors.GrayText
                 End If
@@ -301,7 +305,8 @@ Public Class QuickOpenForm
 
     ''' <summary>
     ''' 選んでいる文書を開いて、閉じる。打った後の待ちの間・結果を待つ間は、前の入力の行を開かず、今の入力の結果が出てから先頭（選んだ行）を開く。
-    ''' 灰色の行（未接続のルートの中・見つからない）も開き、読めなければビューワが知らせる。
+    ''' 灰色の行（未接続のルートの中・見つからない）も開き、読めなければビューワが知らせる。候補の行に表示用の表記があれば、閉じてから、その表記が今も
+    ''' 同じ場所を指すかを UI スレッドの外で確かめて開く（指さなければ照合用の表記で開いて知らせる。02 §4.2、07 §1 #315）。
     ''' </summary>
     Private Sub OpenSelected()
         If SearchTimer.Enabled Then
@@ -317,10 +322,34 @@ Public Class QuickOpenForm
         Dim index As Integer = SelectedIndex()
         If index < 0 OrElse index >= _rows.Count Then Return
         Dim row As SearchResultRow = _rows(index)
-        Dim chosen As Action(Of String, Long) = Me.Chosen
+        Dim chosen As Action(Of String, Long, String) = Me.Chosen
         _closing = True
         Close()
-        If chosen IsNot Nothing Then chosen(row.FullPath, row.Size)
+        If chosen Is Nothing Then Return
+        If row.DisplayPath Is Nothing Then
+            chosen(row.FullPath, row.Size, Nothing)
+        Else
+            OpenDisplayPath(chosen, row)
+        End If
+    End Sub
+
+    ''' <summary>
+    ''' 候補の行を、表示用の表記で開く（今も同じ場所を指すかを UI スレッドの外で確かめてから。指さなければ照合用の表記で開いて、その知らせを渡す。
+    ''' 07 §1 #315）。クイックオープンは閉じた後なので、画面には触れない。
+    ''' </summary>
+    Private Shared Async Sub OpenDisplayPath(chosen As Action(Of String, Long, String), row As SearchResultRow)
+        Try
+            Dim target As String = Await AppServices.ChooseOpenPathAsync(row.DisplayPath, row.FullPath)
+            Dim notice As String = Nothing
+            If Not String.Equals(target, row.DisplayPath, StringComparison.Ordinal) Then
+                AppServices.Log.Write(LogLevel.Info, "クイックオープン: 表示用の表記が別の場所を指すので、照合用の表記で開く: " & row.DisplayPath & " → " & target)
+                notice = AppServices.DisplayPathFallbackNotice(target)
+            End If
+            chosen(target, row.Size, notice)
+        Catch ex As Exception
+            ' 想定外（開く処理の途中など）。記録する（Async Sub の外へ出さない）
+            AppServices.Log.Write(LogLevel.Error, "クイックオープン: 表示用の表記で開く途中で想定外のエラー: " & row.DisplayPath, ex)
+        End Try
     End Sub
 
     ''' <summary>↑↓・PageUp/PageDown は一覧の選択を動かし、Enter で開き、Esc で閉じる（入力の欄にフォーカスがあっても効く）。</summary>

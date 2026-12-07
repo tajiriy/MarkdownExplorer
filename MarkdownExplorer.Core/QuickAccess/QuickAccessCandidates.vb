@@ -13,14 +13,22 @@ Namespace QuickAccess
     ''' <summary>候補表示に出す場所 1 つ（M1-86）。</summary>
     Public NotInheritable Class CandidatePath
 
-        Public Sub New(path As String, isFolder As Boolean, section As CandidateSection)
+        ''' <param name="displayPath">表示用の表記（07 §1 #315。Nothing なら path）。</param>
+        Public Sub New(path As String, isFolder As Boolean, section As CandidateSection, Optional displayPath As String = Nothing)
             If String.IsNullOrEmpty(path) Then Throw New ArgumentException("パスが空です。", NameOf(path))
             Me.Path = path
+            Me.DisplayPath = If(String.IsNullOrEmpty(displayPath), path, displayPath)
             Me.IsFolder = isFolder
             Me.Section = section
         End Sub
 
+        ''' <summary>照合用の表記（索引から引く・場所の状態・並びのキーに使う。<see cref="UsageEntry.Path"/>・<see cref="RecentEntry.Path"/>）。</summary>
         Public ReadOnly Property Path As String
+        ''' <summary>
+        ''' 表示用の表記（出す文字・ヒント・移る先・パスのコピー・ドラッグに使う。<see cref="UsageEntry.DisplayPath"/>・<see cref="RecentEntry.DisplayPath"/>。
+        ''' 02 §4.2、07 §1 #315）。
+        ''' </summary>
+        Public ReadOnly Property DisplayPath As String
         Public ReadOnly Property IsFolder As Boolean
         Public ReadOnly Property Section As CandidateSection
 
@@ -107,11 +115,11 @@ Namespace QuickAccess
                 Dim frequent As List(Of UsageEntry) = usage.GetTop(Integer.MaxValue).Where(Function(entry) Not pinned.Contains(entry.PathKey)).ToList()
                 For Each entry As UsageEntry In orders.Frequent.Arrange(CandidatesFrequentList, frequent.Take(frequentCount), frequent, Function(item) item.PathKey, frequentCount)
                     shown.Add(entry.PathKey)
-                    candidates.Add(New CandidatePath(entry.Path, entry.IsFolder, CandidateSection.Frequent))
+                    candidates.Add(New CandidatePath(entry.Path, entry.IsFolder, CandidateSection.Frequent, entry.DisplayPath))
                 Next
                 Dim latest As List(Of RecentEntry) = recent.GetLatest(Integer.MaxValue).Where(Function(entry) Not shown.Contains(AppDatabase.PathKey(entry.Path))).ToList()
                 For Each entry As RecentEntry In orders.Recent.Arrange(CandidatesRecentList, latest.Take(recentCount), latest, Function(item) AppDatabase.PathKey(item.Path), recentCount)
-                    candidates.Add(New CandidatePath(entry.Path, entry.IsFolder, CandidateSection.Recent))
+                    candidates.Add(New CandidatePath(entry.Path, entry.IsFolder, CandidateSection.Recent, entry.DisplayPath))
                 Next
                 Return candidates
             End If
@@ -119,13 +127,13 @@ Namespace QuickAccess
             For Each entry As UsageEntry In usage.GetTop(frequentCount + pinned.Count)
                 If shown.Count >= frequentCount Then Exit For
                 If pinned.Contains(entry.PathKey) OrElse Not shown.Add(entry.PathKey) Then Continue For
-                candidates.Add(New CandidatePath(entry.Path, entry.IsFolder, CandidateSection.Frequent))
+                candidates.Add(New CandidatePath(entry.Path, entry.IsFolder, CandidateSection.Frequent, entry.DisplayPath))
             Next
             Dim recentShown As Integer = 0
             For Each entry As RecentEntry In recent.GetLatest(recentCount + shown.Count)
                 If recentShown >= recentCount Then Exit For
                 If Not shown.Add(AppDatabase.PathKey(entry.Path)) Then Continue For
-                candidates.Add(New CandidatePath(entry.Path, entry.IsFolder, CandidateSection.Recent))
+                candidates.Add(New CandidatePath(entry.Path, entry.IsFolder, CandidateSection.Recent, entry.DisplayPath))
                 recentShown += 1
             Next
             Return candidates

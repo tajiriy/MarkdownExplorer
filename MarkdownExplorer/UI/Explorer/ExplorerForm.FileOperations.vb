@@ -247,45 +247,76 @@ Partial Public Class ExplorerForm
     ''' <summary>新しいフォルダの名前（Windows の日本語の標準エクスプローラと同じ。同じ名前があれば「 (2)」…を付ける）。</summary>
     Private Const NewFolderName As String = "新しいフォルダー"
 
+    ''' <summary>新しいテキスト ドキュメントの名前（標準エクスプローラと同じ。同じ名前があれば、拡張子の前に「 (2)」…を付ける。M4-71）。</summary>
+    Private Const NewTextName As String = "新しいテキスト ドキュメント.txt"
+
+    ''' <summary>新しい Markdown の名前（テキストに合わせた。07 §1 の 314。M4-71）。</summary>
+    Private Const NewMarkdownName As String = "新しい Markdown ドキュメント.md"
+
+    ''' <summary>新しく作る項目の種類（右クリックの「新規作成」。02 §5.5。M4-71）。</summary>
+    Private Enum NewItemKind
+        Folder
+        TextDocument
+        MarkdownDocument
+    End Enum
+
+    ''' <summary>表示中のフォルダに新しいフォルダを作り、選んで名前の編集を始める（Ctrl+Shift+N。02 §5.4。M3-17）。</summary>
+    Private Sub CreateNewFolder()
+        CreateNewItem(NewItemKind.Folder)
+    End Sub
+
     ''' <summary>
-    ''' 表示中のフォルダに新しいフォルダを作り、選んで名前の編集を始める（Ctrl+Shift+N。02 §5.4、標準エクスプローラと同じ。M3-17）。検索結果・候補の表示では
-    ''' 作らない（どこに作るかが見えないため）。名前は、同じ名前の項目（隠しも）を UI スレッドの外で確かめて決める。
+    ''' 表示中のフォルダに、新しいフォルダ・空のファイル（テキスト・Markdown）を作り、選んで名前の編集を始める（Ctrl+Shift+N と、空いた所の右クリックの
+    ''' 「新規作成」。02 §5.4・§5.5、標準エクスプローラと同じ。M3-17・M4-71）。検索結果・候補の表示では作らない（どこに作るかが見えないため）。名前は、
+    ''' 同じ名前の項目（隠しも）を UI スレッドの外で確かめて決める（ファイルは拡張子の前に「 (2)」…を付ける）。確かめている間にほかのフォルダへ移った・
+    ''' ほかのファイル操作を始めたなら作らない。
     ''' </summary>
-    Private Async Sub CreateNewFolder()
+    Private Async Sub CreateNewItem(kind As NewItemKind)
+        Dim isFolder As Boolean = kind = NewItemKind.Folder
+        Dim label As String = If(isFolder, "新しいフォルダ", "新しいファイル")
         If _fileOperationRunning OrElse IsDisposed Then Return
         If IsShowingResults Then
-            MessageLabel.Text = "検索結果では、新しいフォルダを作れません"
+            MessageLabel.Text = "検索結果では、" & label & "を作れません"
             Return
         End If
         Dim folder As String = CurrentFolder
         If FolderPath.Normalize(folder) Is Nothing Then
-            MessageLabel.Text = "ここには新しいフォルダを作れません"
+            MessageLabel.Text = "ここには" & label & "を作れません"
             Return
         End If
+        Dim baseName As String = If(isFolder, NewFolderName, If(kind = NewItemKind.TextDocument, NewTextName, NewMarkdownName))
         ' 名前と、OS の長いパスの設定（作れないと決めつけてよいか）を、UI スレッドの外で確かめる
         Dim longPathsEnabled As Boolean = False
         Dim name As String = Await Task.Run(
             Function()
                 longPathsEnabled = LongPathSetting.IsEnabled()
-                Return FileNameRules.UniqueName(NewFolderName, Function(candidate) ItemExists(IO.Path.Combine(folder, candidate)))
+                Dim exists As Func(Of String, Boolean) = Function(candidate) ItemExists(IO.Path.Combine(folder, candidate))
+                Return If(isFolder, FileNameRules.UniqueName(baseName, exists), FileNameRules.UniqueFileName(baseName, exists))
             End Function)
         ' 確かめている間に、ほかのフォルダへ移った・ほかのファイル操作を始めたなら作らない
         If IsDisposed OrElse _fileOperationRunning OrElse IsShowingResults OrElse Not String.Equals(CurrentFolder, folder, StringComparison.OrdinalIgnoreCase) Then Return
         If name Is Nothing Then
-            MessageLabel.Text = "新しいフォルダの名前を決められませんでした"
+            MessageLabel.Text = label & "の名前を決められませんでした"
             Return
         End If
         ' OS が作れない長さなら、OS の画面（キャンセルだけ）を出さずに知らせて中止する（01 §7.3。OS の長いパスの設定が有効なら、OS に任せる。M3-29a）
         Dim newPath As String = IO.Path.Combine(folder, name)
-        If ShellPathLimit.IsTooLongForNewFolder(newPath, longPathsEnabled) Then
-            AppServices.Log.Write(LogLevel.Info, "パスが長すぎるので、新しいフォルダを作らなかった: " & newPath)
-            MessageLabel.Text = "新しいフォルダを作れません（" & ShellPathLimit.DescribeNewFolder(newPath) & "）"
+        Dim tooLong As Boolean = If(isFolder, ShellPathLimit.IsTooLongForNewFolder(newPath, longPathsEnabled), ShellPathLimit.IsTooLongForNewFile(newPath, longPathsEnabled))
+        If tooLong Then
+            AppServices.Log.Write(LogLevel.Info, "パスが長すぎるので、" & label & "を作らなかった: " & newPath)
+            MessageLabel.Text = label & "を作れません（" & If(isFolder, ShellPathLimit.DescribeNewFolder(newPath), ShellPathLimit.DescribeNewFile(newPath)) & "）"
             Return
         End If
         Dim result As FileOperationResult = Await RunFileOperationAsync(
-            "新しいフォルダ", New List(Of String) From {newPath}, ShellFileOperation.FOF_ALLOWUNDO,
-            Sub(operation) operation.QueueNewFolder(folder, name),
-            "フォルダ「" & name & "」を作りました", "新しいフォルダを作るのを取り消しました", "新しいフォルダを作れませんでした")
+            label, New List(Of String) From {newPath}, ShellFileOperation.FOF_ALLOWUNDO,
+            Sub(operation)
+                If isFolder Then
+                    operation.QueueNewFolder(folder, name)
+                Else
+                    operation.QueueNewFile(folder, name)
+                End If
+            End Sub,
+            If(isFolder, "フォルダ「", "ファイル「") & name & "」を作りました", label & "を作るのを取り消しました", label & "を作れませんでした")
         If result Is Nothing OrElse result.Outcome <> FileOperationOutcome.Completed Then Return
         ReflectInIndex({folder})
         If IsDisposed OrElse IsShowingResults OrElse Not String.Equals(CurrentFolder, folder, StringComparison.OrdinalIgnoreCase) Then Return
@@ -327,22 +358,9 @@ Partial Public Class ExplorerForm
     Private Sub BeginRename()
         If _fileOperationRunning OrElse IsRenaming() OrElse IsDisposed Then Return
         Dim index As Integer = FocusedSelectedIndex()
-        If index < 0 Then Return
-        Dim path As String
         Dim isFolder As Boolean
-        If IsShowingResults Then
-            If index >= _resultRows.Count Then Return
-            Dim row As SearchResultRow = _resultRows(index)
-            If row.Kind <> SearchRowKind.Item OrElse row.Status <> SearchRowStatus.Normal Then Return
-            path = row.FullPath
-            isFolder = row.IsFolder
-        Else
-            If index >= _contents.Entries.Count Then Return
-            Dim entry As FileEntry = _contents.Entries(index)
-            path = IO.Path.Combine(_contents.Path, entry.Name)
-            isFolder = entry.IsDirectory
-        End If
-        If FolderPath.GetParent(path) Is Nothing Then Return
+        Dim path As String = RenameCandidateAt(index, isFolder)
+        If path Is Nothing Then Return
         _renaming = New RenameTarget(path, isFolder, index)
         ItemList.LabelEdit = True
         ItemList.EnsureVisible(index)
@@ -353,6 +371,30 @@ Partial Public Class ExplorerForm
             ItemList.LabelEdit = False
         End If
     End Sub
+
+    ''' <summary>
+    ''' 一覧の行 index の項目の名前を変えられるなら、そのパス（isFolder にフォルダか）。変えられない行（範囲の外・検索結果の見出し・未接続の行・ドライブの
+    ''' 直下・共有）は Nothing（F2 と右クリックの「名前の変更」。M3-16・M4-70）。
+    ''' </summary>
+    Private Function RenameCandidateAt(index As Integer, ByRef isFolder As Boolean) As String
+        isFolder = False
+        If index < 0 Then Return Nothing
+        Dim path As String
+        If IsShowingResults Then
+            If index >= _resultRows.Count Then Return Nothing
+            Dim row As SearchResultRow = _resultRows(index)
+            If row.Kind <> SearchRowKind.Item OrElse row.Status <> SearchRowStatus.Normal Then Return Nothing
+            path = row.FullPath
+            isFolder = row.IsFolder
+        Else
+            If _contents Is Nothing OrElse index >= _contents.Entries.Count Then Return Nothing
+            Dim entry As FileEntry = _contents.Entries(index)
+            path = IO.Path.Combine(_contents.Path, entry.Name)
+            isFolder = entry.IsDirectory
+        End If
+        If FolderPath.GetParent(path) Is Nothing Then Return Nothing
+        Return path
+    End Function
 
     ''' <summary>F2 で始めた編集だけを通す。名前は、拡張子の前までを選んだ状態にする（標準エクスプローラと同じ。02 §5.4）。</summary>
     Private Sub ItemList_BeforeLabelEdit(sender As Object, e As LabelEditEventArgs) Handles ItemList.BeforeLabelEdit
@@ -511,14 +553,14 @@ Partial Public Class ExplorerForm
     ''' <summary>
     ''' 選んでいる項目のフルパスを、文字としてクリップボードに入れる（Ctrl+Shift+C。複数なら改行で区切る。02 §5.4。M3-19）。対象の決め方はピン留めと同じ
     ''' （サイドバーにフォーカスがあればサイドバーで選んでいる項目、ほかの場所では一覧で選んでいる項目、フォルダ表示で何も選んでいなければ表示中のフォルダ）。
-    ''' パスはふだんの形（<c>\\?\</c> を付けない）。
+    ''' パスはふだんの形（<c>\\?\</c> を付けない）。サイドバーのクイックアクセスの項目は、表示用の表記（02 §4.2、07 §1 #315）。
     ''' </summary>
     Private Sub CopySelectionPaths()
         If IsDisposed Then Return
         Dim paths As New List(Of String)()
         If SidebarTree.Focused Then
             Dim entry As SidebarEntry = If(SidebarTree.SelectedNode Is Nothing, Nothing, SidebarEntryOf(SidebarTree.SelectedNode))
-            If entry IsNot Nothing Then paths.Add(entry.Path)
+            If entry IsNot Nothing Then paths.Add(entry.DisplayPath)
         Else
             paths.AddRange(SelectedItemsForPin().Select(Function(item) item.Item1))
         End If
@@ -581,11 +623,16 @@ Partial Public Class ExplorerForm
     ''' <summary>
     ''' ターミナルで開く項目（パスとフォルダか。02 §5.4）。サイドバーにフォーカスがあればサイドバーで選んでいる項目（見出しなら Nothing）、ほかの場所では一覧で
     ''' 選んでいる項目のうちフォーカスのある項目、何も選んでいなければ表示中のフォルダ（候補表示・検索結果では、その下のフォルダ）。
+    ''' サイドバーのクイックアクセスの項目は表示用の表記で返し、照合用の表記と違えば、照合用の表記を matchingPath に入れる（開く側が、今も同じ場所を
+    ''' 指すかを確かめる。02 §4.2、07 §1 #315。ほかは Nothing）。
     ''' </summary>
-    Private Function TerminalTarget() As Tuple(Of String, Boolean)
+    Private Function TerminalTarget(Optional ByRef matchingPath As String = Nothing) As Tuple(Of String, Boolean)
+        matchingPath = Nothing
         If SidebarTree.Focused Then
             Dim entry As SidebarEntry = If(SidebarTree.SelectedNode Is Nothing, Nothing, SidebarEntryOf(SidebarTree.SelectedNode))
-            Return If(entry Is Nothing, Nothing, Tuple.Create(entry.Path, entry.IsFolder))
+            If entry Is Nothing Then Return Nothing
+            If Not String.Equals(entry.DisplayPath, entry.Path, StringComparison.Ordinal) Then matchingPath = entry.Path
+            Return Tuple.Create(entry.DisplayPath, entry.IsFolder)
         End If
         Dim index As Integer = FocusedSelectedIndex()
         If index >= 0 Then
@@ -605,12 +652,21 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private Async Sub OpenTerminal()
         If _openingTerminal OrElse IsDisposed Then Return
-        Dim target As Tuple(Of String, Boolean) = TerminalTarget()
+        Dim matchingPath As String = Nothing
+        Dim target As Tuple(Of String, Boolean) = TerminalTarget(matchingPath)
         If target Is Nothing Then Return
-        Dim folder As String = FolderPath.Normalize(If(target.Item2, target.Item1, FolderPath.GetParent(target.Item1)))
-        If folder Is Nothing Then Return
+        Dim folder As String = Nothing
         _openingTerminal = True
         Try
+            Dim path As String = target.Item1
+            If matchingPath IsNot Nothing Then
+                ' サイドバーのクイックアクセスの項目の表示用の表記が、今も同じ場所を指すかを確かめる（指さなければ照合用の表記で開いて知らせる。07 §1 #315）
+                path = Await AppServices.ChooseOpenPathAsync(path, matchingPath)
+                If IsDisposed Then Return
+                If Not String.Equals(path, target.Item1, StringComparison.Ordinal) Then MessageLabel.Text = AppServices.DisplayPathFallbackNotice(path)
+            End If
+            folder = FolderPath.Normalize(If(target.Item2, path, FolderPath.GetParent(path)))
+            If folder Is Nothing Then Return
             Dim status As LocationStatus = (Await AppServices.Locations.CheckAsync(folder, LocationProbe.OpenTimeout, readInsideUnavailableRoot:=True)).Status
             If IsDisposed Then Return
             If status = LocationStatus.Missing Then

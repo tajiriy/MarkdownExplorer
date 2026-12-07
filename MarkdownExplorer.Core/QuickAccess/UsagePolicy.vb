@@ -31,7 +31,8 @@
     End Enum
 
     ''' <summary>
-    ''' 利用（「よく使う」「最近使った」）として何を・いつ・どの表記で記録するかの決まり（02 §4.3・§4.4、07 §1 #71・#81、M1-91）。
+    ''' 利用（「よく使う」「最近使った」）として何を・いつ・どの表記で記録するかの決まり（02 §4.3・§4.4、07 §1 #71・#81、M1-91）と、表示用の表記で
+    ''' 移る先（07 §1 #315）。
     ''' ファイルを開いたときは、どこから開いても数える（呼び出し側がすぐ記録する）。フォルダへの移動は <see cref="TimingOf"/> で決める。
     ''' </summary>
     Public NotInheritable Class UsagePolicy
@@ -73,6 +74,22 @@
                 Dim unc As String = others.FirstOrDefault(Function(alternative) alternative.StartsWith("\\", StringComparison.Ordinal))
                 If unc IsNot Nothing Then Return unc
             End If
+            Return path
+        End Function
+
+        ''' <summary>
+        ''' 表示用の表記で移る前に、移る先を決める（02 §4.2、07 §1 #315）。displayPath（使った人が使った表記）が照合用の表記 path と違えば、resolve
+        ''' （<see cref="ResolvePath"/> と同じそろえ方）でそろえた表記が今も path と同じ場所（<see cref="AppDatabase.PathKey"/> が同じ）なら displayPath、
+        ''' 違えば path（ドライブの割り当てを変えた・外した）。displayPath が path と同じ表記なら displayPath、空なら path。
+        ''' resolve はネットワークを引くことがあるので、UI スレッドからは呼ばない（同じ表記・空なら resolve を呼ばない）。
+        ''' </summary>
+        Public Shared Function ChooseOpenPath(displayPath As String, path As String, resolve As Func(Of String, String)) As String
+            If String.IsNullOrEmpty(path) Then Throw New ArgumentException("パスが空です。", NameOf(path))
+            If resolve Is Nothing Then Throw New ArgumentNullException(NameOf(resolve))
+            If String.IsNullOrEmpty(displayPath) Then Return path
+            If String.Equals(displayPath, path, StringComparison.Ordinal) Then Return displayPath
+            Dim resolved As String = resolve(displayPath)
+            If Not String.IsNullOrEmpty(resolved) AndAlso String.Equals(AppDatabase.PathKey(resolved), AppDatabase.PathKey(path), StringComparison.Ordinal) Then Return displayPath
             Return path
         End Function
 

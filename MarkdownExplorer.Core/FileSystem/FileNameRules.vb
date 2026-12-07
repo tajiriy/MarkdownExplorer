@@ -87,6 +87,24 @@
             Return Nothing
         End Function
 
+        ''' <summary>
+        ''' 新しいファイルの名前（右クリックの「新規作成」。02 §5.5。M4-71）: fileName がなければそのまま、あれば拡張子の前に「 (2)」「 (3)」…を付けて、
+        ''' ない名前を返す（「新しいテキスト ドキュメント (2).txt」。標準エクスプローラと同じ。拡張子のない名前は末尾に付ける）。maxTries まで試して
+        ''' 見つからなければ Nothing。exists は、その名前の項目（ファイル・フォルダ・隠しも）があるか。
+        ''' </summary>
+        Public Shared Function UniqueFileName(fileName As String, exists As Func(Of String, Boolean), Optional maxTries As Integer = 1000) As String
+            If String.IsNullOrEmpty(fileName) Then Throw New ArgumentException("名前が空です。", NameOf(fileName))
+            If exists Is Nothing Then Throw New ArgumentNullException(NameOf(exists))
+            If Not exists(fileName) Then Return fileName
+            Dim extension As String = ExtensionOf(fileName)
+            Dim stem As String = fileName.Substring(0, fileName.Length - extension.Length)
+            For number As Integer = 2 To maxTries
+                Dim candidate As String = stem & " (" & number.ToString(Globalization.CultureInfo.InvariantCulture) & ")" & extension
+                If Not exists(candidate) Then Return candidate
+            Next
+            Return Nothing
+        End Function
+
         ''' <summary>拡張子（「.」から。「.」で始まるだけの名前・拡張子のない名前は空）。</summary>
         Private Shared Function ExtensionOf(name As String) As String
             If name Is Nothing Then Return ""

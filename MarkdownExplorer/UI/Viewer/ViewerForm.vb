@@ -875,13 +875,17 @@ Public Class ViewerForm
         form.Show(Me)
     End Sub
 
-    ''' <summary>クイックオープンで選んだ文書を、このビューワで開く（履歴に積み、利用として数える。大きい文書は開く前に確かめる）。</summary>
-    Private Sub OpenFromQuickOpen(path As String, size As Long)
+    ''' <summary>
+    ''' クイックオープンで選んだ文書を、このビューワで開く（履歴に積み、利用として数える。大きい文書は開く前に確かめる）。notice があれば、ステータスバーに
+    ''' 出す（表示用の表記で開けなかった。07 §1 #315）。
+    ''' </summary>
+    Private Sub OpenFromQuickOpen(path As String, size As Long, notice As String)
         If IsDisposed OrElse String.IsNullOrEmpty(path) Then Return
         If Not HostForm.ConfirmLargeDocument(Me, path, size) OrElse IsDisposed Then Return
         Activate()
         OpenDocument(path)
         AppServices.RecordUsage(path, False)
+        If notice IsNot Nothing Then MessageLabel.Text = notice
     End Sub
 
     ' ---- 外部エディタで開く（03 §2 の [Edit]・03 §5.2・02 §8。M2-54） ----

@@ -134,6 +134,77 @@ Public Class PinStoreTests
         CollectionAssert.AreEqual({"未分類:D:\y,D:\x,D:\a,D:\b"}, Layout(), "もう一方の「未分類」へ")
     End Sub
 
+    ''' <summary>ピンの表示用の表記の列の値（NULL なら Nothing）。</summary>
+    Private Function StoredDisplayPath(pinId As Long) As String
+        Using connection As Microsoft.Data.Sqlite.SqliteConnection = _database.OpenConnection(), command As Microsoft.Data.Sqlite.SqliteCommand = connection.CreateCommand()
+            command.CommandText = "SELECT display_path FROM pin WHERE id = $id;"
+            command.Parameters.AddWithValue("$id", pinId)
+            Return TryCast(command.ExecuteScalar(), String)
+        End Using
+    End Function
+
+    ''' <summary>
+    ''' 表示用の表記（02 §4.2、07 §1 #315、M4-69）: ピン留めしたときの表記を覚え（照合用と同じなら NULL）、同じ場所をほかの表記でもう一度ピン留めしても
+    ''' 最初の表記のまま。表示用の表記のないピンだけ、ほかの表記で使ったときに覚える。照らし合わせ（探す・外す・別名）は照合用の表記で効き、
+    ''' 付け替えると表示用の表記を消す。
+    ''' </summary>
+    <TestMethod>
+    Public Sub KeepsDisplayPaths()
+        Dim changed As Integer = 0
+        AddHandler _store.Changed, Sub(sender, e) changed += 1
+        Dim mapped As Pin = _store.AddPin("\\nas\share\docs", True, Nothing, "J:\docs")
+        Assert.AreEqual("\\nas\share\docs", mapped.Path, "照合用の表記")
+        Assert.AreEqual(AppDatabase.PathKey("\\nas\share\docs"), mapped.PathKey)
+        Assert.AreEqual("J:\docs", mapped.DisplayPath, "ピン留めしたときの表記")
+        Assert.IsTrue(mapped.HasDisplayPath)
+        Assert.AreEqual("J:\docs", mapped.ToString())
+        Assert.AreEqual("J:\docs", StoredDisplayPath(mapped.Id))
+        Dim same As Pin = _store.AddPin("D:\same", True, Nothing, "D:\same")
+        Assert.IsNull(StoredDisplayPath(same.Id), "照合用と同じ表記なら NULL")
+        Assert.AreEqual("D:\same", same.DisplayPath)
+        Assert.IsFalse(same.HasDisplayPath)
+        Dim plain As Pin = _store.AddPin("\\nas\share\other", True)
+        Assert.IsNull(StoredDisplayPath(plain.Id), "表示用の表記を渡さなければ NULL")
+        Assert.AreEqual(3, changed)
+
+        ' 同じ場所をほかの表記でもう一度ピン留めしても、最初の表記のまま
+        Assert.AreEqual(mapped.Id, _store.AddPin("\\NAS\share\docs", True, Nothing, "K:\docs").Id)
+        Assert.AreEqual("J:\docs", _store.FindPin("\\nas\share\docs").DisplayPath)
+        Assert.IsFalse(_store.SetDisplayPathIfMissing("\\nas\share\docs", "K:\docs"), "もう表示用の表記があれば変えない")
+        Assert.AreEqual("J:\docs", _store.FindPin("\\nas\share\docs").DisplayPath)
+        Assert.AreEqual(3, changed)
+
+        ' 表示用の表記のないピンは、ほかの表記で使ったときに覚える
+        Assert.IsFalse(_store.SetDisplayPathIfMissing("\\nas\share\other", "\\nas\share\other"), "照合用と同じ表記")
+        Assert.IsFalse(_store.SetDisplayPathIfMissing("\\nas\share\other", Nothing))
+        Assert.IsFalse(_store.SetDisplayPathIfMissing("\\nas\share\none", "J:\none"), "ピンがない")
+        Assert.IsFalse(_store.SetDisplayPathIfMissing("J:\other", "J:\other"), "表示用の表記では探さない")
+        Assert.AreEqual(3, changed, "変えなければ知らせない")
+        Assert.IsTrue(_store.SetDisplayPathIfMissing("\\NAS\SHARE\OTHER", "J:\other"), "照合用の表記（大文字小文字は区別しない）で探す")
+        Assert.AreEqual(4, changed, "変えたら知らせる（自動バックアップ）")
+        Assert.AreEqual("J:\other", _store.FindPin("\\nas\share\other").DisplayPath)
+        Assert.AreEqual("\\nas\share\other", _store.FindPin("\\nas\share\other").Path, "照合用の表記は変えない")
+        Assert.IsFalse(_store.SetDisplayPathIfMissing("\\nas\share\other", "K:\other"), "覚えた後は変えない")
+        Assert.AreEqual("J:\other", _store.FindPin("\\nas\share\other").DisplayPath)
+        Assert.ThrowsExactly(Of ArgumentException)(Function() _store.SetDisplayPathIfMissing("", "J:\x"))
+
+        ' 照らし合わせは照合用の表記で効く
+        Assert.IsNull(_store.FindPin("J:\docs"), "表示用の表記では探さない")
+        Assert.IsTrue(_store.SetAlias(mapped.Id, "資料"))
+        Assert.AreEqual("資料", _store.FindPin("\\nas\share\docs").ToString())
+        CollectionAssert.AreEqual({"未分類:資料,D:\same,J:\other"}, Layout(), "サイドバーの文字は別名か表示用の表記")
+
+        ' 付け替えると表示用の表記を消す
+        Assert.IsTrue(_store.ChangePinPath(mapped.Id, "E:\moved\docs", True))
+        Dim relinked As Pin = _store.FindPin("E:\moved\docs")
+        Assert.AreEqual("E:\moved\docs", relinked.DisplayPath, "付け替え先（索引の表記）で出す")
+        Assert.IsFalse(relinked.HasDisplayPath)
+        Assert.IsNull(StoredDisplayPath(mapped.Id))
+        Assert.AreEqual("資料", relinked.Alias, "別名は残す")
+        Assert.IsTrue(_store.RemovePin(_store.FindPin("\\nas\share\other").Id), "表示用の表記のあるピンも外せる")
+        Assert.IsNull(_store.FindPin("\\nas\share\other"))
+    End Sub
+
     ''' <summary>グループを、PinStore を通さずに最後に足す（PinStore では作れない状態を作る）。</summary>
     Private Function InsertGroupDirectly(name As String) As Long
         Using connection As Microsoft.Data.Sqlite.SqliteConnection = _database.OpenConnection(), command As Microsoft.Data.Sqlite.SqliteCommand = connection.CreateCommand()

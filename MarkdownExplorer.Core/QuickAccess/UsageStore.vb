@@ -12,9 +12,11 @@ Namespace QuickAccess
     ''' <summary>よく使う（usage）の 1 行。<see cref="Score"/> は読んだときの「現在のスコア」（減衰させた後）。</summary>
     Public NotInheritable Class UsageEntry
 
-        Friend Sub New(path As String, isFolder As Boolean, score As Double, useCount As Integer, lastUsedAt As DateTime, hidden As Boolean)
+        Friend Sub New(path As String, isFolder As Boolean, score As Double, useCount As Integer, lastUsedAt As DateTime, hidden As Boolean,
+                       Optional displayPath As String = Nothing)
             Me.Path = path
             PathKey = AppDatabase.PathKey(path)
+            Me.DisplayPath = If(AppDatabase.StoredDisplayPath(path, displayPath), path)
             Me.IsFolder = isFolder
             Me.Score = score
             Me.UseCount = useCount
@@ -22,8 +24,16 @@ Namespace QuickAccess
             Me.Hidden = hidden
         End Sub
 
-        ''' <summary>パス（最後に使ったときの表記）。</summary>
+        ''' <summary>
+        ''' 照合用の表記（索引のルートの表記。大文字小文字は最後に使ったときのまま。07 §1 #71・#83）。よく使うから外す・並びのキー・索引の情報・場所の状態に
+        ''' 使う（02 §4.2）。
+        ''' </summary>
         Public ReadOnly Property Path As String
+        ''' <summary>
+        ''' 表示用の表記（照合用と違う表記で最後に使ったときの表記。照合用の表記で使っても消さない。07 §1 #315）。出す文字・ヒント・移る先・パスのコピー・
+        ''' ドラッグに使う（02 §4.2）。照合用と違う表記で使ったことがなければ <see cref="Path"/> と同じ。
+        ''' </summary>
+        Public ReadOnly Property DisplayPath As String
         ''' <summary>パスの照合用のキー（<see cref="AppDatabase.PathKey"/>。検索の並びで、パスからスコアを引く辞書のキーに使う）。</summary>
         Public ReadOnly Property PathKey As String
         Public ReadOnly Property IsFolder As Boolean
@@ -47,7 +57,8 @@ Namespace QuickAccess
     ''' - 現在のスコア = score × 0.5 ^ ((現在時刻 − last_used_at) ÷ 半減期)。利用したとき: score ← 現在のスコア + 1、last_used_at ← 現在時刻。
     ''' - 現在のスコアが 0.05 未満になった行は <see cref="Prune"/> で消す（1 回だけ使った項目は、半減期 14 日なら約 2 か月で消える）。ただし
     '''   「よく使うから外す」とした行（hidden）は消さない（印が消えて、1 回使っただけでまた表示されるのを防ぐ）。
-    ''' - パスは、大文字小文字だけが違うものを同じ行にする（<see cref="AppDatabase.PathKey"/>）。パスの形は呼び出し側でそろえる。
+    ''' - パスは、大文字小文字だけが違うものを同じ行にする（<see cref="AppDatabase.PathKey"/>）。パスの形は呼び出し側でそろえる。照合用の表記とは別に、
+    '''   照合用と違う表記で使ったときの表記を表示用に覚える（07 §1 #315）。
     ''' - ファイルの I/O なので、UI スレッドから呼ばない。
     ''' </summary>
     Public NotInheritable Class UsageStore
@@ -114,9 +125,12 @@ Namespace QuickAccess
 
         ''' <summary>
         ''' 利用を記録する（02 §4.3 の「利用として数える操作」のとき、呼び出し側が呼ぶ）。スコアを減衰させてから +1 し、使った日時と回数を更新する。
-        ''' 表示用のパスは今回の表記にする。「よく使うから外す」の印はそのまま（スコアは検索の並びにも使うので、外していても数える）。
+        ''' 照合用のパスは今回の表記にする（大文字小文字）。「よく使うから外す」の印はそのまま（スコアは検索の並びにも使うので、外していても数える）。
+        ''' 表示用の表記（07 §1 #315）は、displayPath が path と違えばそれにし、同じか Nothing（照合用の表記で使った）なら今の表示用の表記を残す。
         ''' </summary>
-        Public Sub RecordUse(path As String, isFolder As Boolean)
+        ''' <param name="path">照合用の表記（索引のルートの表記にそろえたもの。07 §1 #71）。</param>
+        ''' <param name="displayPath">使った表記（そろえる前の表記）。</param>
+        Public Sub RecordUse(path As String, isFolder As Boolean, Optional displayPath As String = Nothing)
             If String.IsNullOrEmpty(path) Then Throw New ArgumentException("パスが空です。", NameOf(path))
             Dim key As String = AppDatabase.PathKey(path)
             Dim nowMilliseconds As Long = Now()
@@ -142,12 +156,15 @@ Namespace QuickAccess
                 End Using
                 Using command As SqliteCommand = connection.CreateCommand()
                     command.Transaction = transaction
+                    ' 表示用の表記は、今回のものがなければ今のものを残す（照合用の表記と同じになったら NULL にする）
                     command.CommandText =
-                        "INSERT INTO usage (path_key, path, is_folder, score, use_count, last_used_at) VALUES ($key, $path, $folder, $score, $count, $now) " &
-                        "ON CONFLICT(path_key) DO UPDATE SET path = excluded.path, is_folder = excluded.is_folder, score = excluded.score, " &
-                        "use_count = excluded.use_count, last_used_at = excluded.last_used_at;"
+                        "INSERT INTO usage (path_key, path, display_path, is_folder, score, use_count, last_used_at) VALUES ($key, $path, $display, $folder, $score, $count, $now) " &
+                        "ON CONFLICT(path_key) DO UPDATE SET path = excluded.path, " &
+                        "display_path = nullif(coalesce(excluded.display_path, usage.display_path), excluded.path), is_folder = excluded.is_folder, " &
+                        "score = excluded.score, use_count = excluded.use_count, last_used_at = excluded.last_used_at;"
                     command.Parameters.AddWithValue("$key", key)
                     command.Parameters.AddWithValue("$path", path)
+                    command.Parameters.AddWithValue("$display", AppDatabase.NullableValue(AppDatabase.StoredDisplayPath(path, displayPath)))
                     command.Parameters.AddWithValue("$folder", If(isFolder, 1, 0))
                     command.Parameters.AddWithValue("$score", score + 1)
                     command.Parameters.AddWithValue("$count", useCount + 1)
@@ -168,12 +185,13 @@ Namespace QuickAccess
             Dim life As TimeSpan = HalfLife
             Dim entries As New List(Of UsageEntry)()
             Using connection As SqliteConnection = _database.OpenConnection(), command As SqliteCommand = connection.CreateCommand()
-                command.CommandText = "SELECT path, is_folder, score, use_count, last_used_at, hidden FROM usage;"
+                command.CommandText = "SELECT path, is_folder, score, use_count, last_used_at, hidden, display_path FROM usage;"
                 Using reader As SqliteDataReader = command.ExecuteReader()
                     While reader.Read()
                         Dim lastUsedAt As Long = reader.GetInt64(4)
                         entries.Add(New UsageEntry(reader.GetString(0), reader.GetInt64(1) <> 0, Decay(reader.GetDouble(2), lastUsedAt, nowMilliseconds, life),
-                                                   reader.GetInt32(3), DateTimeOffset.FromUnixTimeMilliseconds(lastUsedAt).UtcDateTime, reader.GetInt64(5) <> 0))
+                                                   reader.GetInt32(3), DateTimeOffset.FromUnixTimeMilliseconds(lastUsedAt).UtcDateTime, reader.GetInt64(5) <> 0,
+                                                   If(reader.IsDBNull(6), Nothing, reader.GetString(6))))
                     End While
                 End Using
             End Using
@@ -197,13 +215,17 @@ Namespace QuickAccess
         End Function
 
         ''' <summary>
-        ''' 「よく使うから外す」とした行（設定のクイックアクセスのページの一覧。02 §4.5、M3-36）。パスの順（大文字小文字は区別しない）。
+        ''' 「よく使うから外す」とした行（設定のクイックアクセスのページの一覧。02 §4.5、M3-36）。一覧に出す表示用の表記の順（大文字小文字は区別しない。
+        ''' 07 §1 #315）。
         ''' </summary>
         Public Function GetHidden() As List(Of UsageEntry)
-            Return GetAll().Where(Function(entry) entry.Hidden).OrderBy(Function(entry) entry.Path, StringComparer.OrdinalIgnoreCase).ToList()
+            Return GetAll().Where(Function(entry) entry.Hidden).OrderBy(Function(entry) entry.DisplayPath, StringComparer.OrdinalIgnoreCase).ToList()
         End Function
 
-        ''' <summary>「よく使うから外す」の印を付ける・外す（02 §4.3）。行がなければ False（何もしない）。</summary>
+        ''' <summary>
+        ''' 「よく使うから外す」の印を付ける・外す（02 §4.3）。path は照合用の表記（<see cref="UsageEntry.Path"/>。大文字小文字は区別しない）。
+        ''' 行がなければ False（何もしない）。
+        ''' </summary>
         Public Function SetHidden(path As String, hidden As Boolean) As Boolean
             If String.IsNullOrEmpty(path) Then Throw New ArgumentException("パスが空です。", NameOf(path))
             Using connection As SqliteConnection = _database.OpenConnection(), command As SqliteCommand = connection.CreateCommand()

@@ -180,6 +180,63 @@ Public Class PinBackupTests
         Assert.IsTrue(backups.Load(second).Groups.Single(Function(item) item.Name = "仕事").Collapsed, "書くときは開閉も残す")
     End Sub
 
+    ''' <summary>
+    ''' 表示用の表記（02 §4.2、04 §11、07 §1 #315、M4-69）: 書き出しの <c>path</c> は照合用の表記、表示用の表記が違えば <c>displayPath</c> を足す
+    ''' （同じなら書かない）。形の版は 1 のまま。読み直して入れると表示用の表記も戻る。0.9.1 の書き出し（<c>displayPath</c> なし）も読める。
+    ''' </summary>
+    <TestMethod>
+    Public Sub ExportsDisplayPaths()
+        Dim source As PinStore = CreateStore("a.db")
+        source.AddPin("\\nas\share\docs", True, Nothing, "J:\docs")
+        source.AddPin("D:\same", True, Nothing, "D:\same")
+        source.AddPin("\\nas\share\other", True)
+        Dim json As String = PinExportSerializer.Serialize(source.Export())
+        StringAssert.Contains(json, """path"": ""\\\\nas\\share\\docs""", "path は照合用の表記")
+        StringAssert.Contains(json, """displayPath"": ""J:\\docs""")
+        Assert.AreEqual(1, json.Split({"displayPath"}, StringSplitOptions.None).Length - 1, "照合用と同じなら displayPath を書かない")
+        StringAssert.Contains(json, """version"": 1", "形の版は上げない")
+        Dim export As PinExport = PinExportSerializer.Deserialize(json)
+        CollectionAssert.AreEqual({"J:\docs", Nothing, Nothing}, export.Groups.Single().Pins.Select(Function(pin) pin.DisplayPath).ToArray())
+
+        Dim target As PinStore = CreateStore("b.db")
+        Assert.AreEqual(3, target.Import(export, replace:=True).PinCount)
+        Dim restored As Pin = target.FindPin("\\nas\share\docs")
+        Assert.AreEqual("\\nas\share\docs", restored.Path)
+        Assert.AreEqual("J:\docs", restored.DisplayPath, "表示用の表記も戻る")
+        Assert.IsFalse(target.FindPin("D:\same").HasDisplayPath)
+        Assert.IsFalse(target.FindPin("\\nas\share\other").HasDisplayPath)
+
+        ' 0.9.1 の書き出し（displayPath なし）・空の displayPath
+        Dim old As PinExport = PinExportSerializer.Deserialize("{""version"": 1, ""groups"": [{""name"": ""a"", ""pins"": [{""path"": ""D:\\x"", ""displayPath"": "" ""}, {""path"": ""D:\\y""}]}]}")
+        Assert.IsTrue(old.Groups.Single().Pins.All(Function(pin) pin.DisplayPath Is Nothing), "空の表示用の表記は外す")
+        ' 0.9.1 の読み込みと同じく、知らない項目は無視する
+        Assert.AreEqual("D:\x", PinExportSerializer.Deserialize("{""groups"": [{""name"": ""a"", ""pins"": [{""path"": ""D:\\x"", ""unknown"": 1}]}]}").Groups.Single().Pins.Single().Path)
+    End Sub
+
+    ''' <summary>
+    ''' 自動バックアップの「中身が同じなら書かない」は、表示用の表記も比べる（表示用の表記を覚えただけでも、新しい世代を書く。M4-69）。
+    ''' 壊れた app.db を作り直して戻すと（読み替えずに取り込む）、表示用の表記も戻る。
+    ''' </summary>
+    <TestMethod>
+    Public Sub BacksUpAndRestoresDisplayPaths()
+        Dim backups As New PinBackups(IO.Path.Combine(_folder, "backups"), Function() _now)
+        Dim store As PinStore = CreateStore("a.db")
+        store.AddPin("\\nas\share\docs", True)
+        Dim first As String = backups.Save(AddressOf store.Export)
+        _now = _now.AddSeconds(1)
+        Assert.AreEqual(first, backups.Save(AddressOf store.Export))
+        Assert.IsTrue(store.SetDisplayPathIfMissing("\\nas\share\docs", "J:\docs"))
+        Dim second As String = backups.Save(AddressOf store.Export)
+        Assert.AreNotEqual(first, second, "表示用の表記の違いも、違う中身")
+        Assert.AreEqual("J:\docs", backups.Load(second).Groups.Single().Pins.Single().DisplayPath)
+
+        Dim fresh As PinStore = CreateStore("fresh.db")
+        Assert.AreEqual(1, PinRecovery.Restore(fresh, backups.LoadLatest(requirePins:=True)))
+        Dim restored As Pin = fresh.FindPin("\\nas\share\docs")
+        Assert.AreEqual("\\nas\share\docs", restored.Path, "照合用の表記のまま取り込む")
+        Assert.AreEqual("J:\docs", restored.DisplayPath, "表示用の表記も戻る")
+    End Sub
+
     ''' <summary>読めない JSON（壊れている、新しい形、名前のないグループ、パスのないピン）は、決まった例外にする。</summary>
     <TestMethod>
     Public Sub RejectsBrokenExports()
