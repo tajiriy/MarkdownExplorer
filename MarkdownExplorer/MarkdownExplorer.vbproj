@@ -98,6 +98,12 @@
     <Compile Include="App\MemoryDiagnostics.vb" />
     <Compile Include="App\ScanDiagnostics.vb" />
     <Compile Include="App\SyntheticTree.vb" />
+    <Compile Include="App\UpdateCoordinator.vb" />
+    <Compile Include="App\UpdateMark.vb" />
+    <!-- 引数の組み立て（04 §10.1）。更新中の印の確かめ（OnInitialize）で Core を読まないよう、Core のファイルを共有する -->
+    <Compile Include="..\MarkdownExplorer.Core\Update\CommandLineText.vb">
+      <Link>App\CommandLineText.vb</Link>
+    </Compile>
     <Compile Include="App\UpdatePreparer.vb" />
     <Compile Include="Platform\UpdateClient.vb" />
     <Compile Include="App\HostForm.vb">
@@ -324,6 +330,13 @@
     <Compile Include="UI\Settings\SetupForm.vb">
       <SubType>Form</SubType>
     </Compile>
+    <Compile Include="UI\Update\UpdateForm.vb">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="UI\Update\UpdateForm.Designer.vb">
+      <DependentUpon>UpdateForm.vb</DependentUpon>
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="UI\Settings\SetupForm.Designer.vb">
       <DependentUpon>SetupForm.vb</DependentUpon>
       <SubType>Form</SubType>
@@ -411,6 +424,9 @@
     </EmbeddedResource>
     <EmbeddedResource Include="UI\Settings\SetupForm.resx">
       <DependentUpon>SetupForm.vb</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="UI\Update\UpdateForm.resx">
+      <DependentUpon>UpdateForm.vb</DependentUpon>
     </EmbeddedResource>
     <EmbeddedResource Include="UI\Settings\SettingsForm.resx">
       <DependentUpon>SettingsForm.vb</DependentUpon>

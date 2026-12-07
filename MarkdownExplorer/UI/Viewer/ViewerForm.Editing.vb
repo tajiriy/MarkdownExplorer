@@ -77,6 +77,25 @@ Partial Public Class ViewerForm
         End Get
     End Property
 
+    ''' <summary>
+    ''' [再起動して更新] で確かめなしに閉じてよいか（02 §11.3 の 7。M4-67）。閉じられないわけ（なければ Nothing）: 未保存の変更・保存の途中・ソースの編集の入力欄・
+    ''' 「PDF に出力」のウィンドウ。
+    ''' </summary>
+    Friend Function UpdateCloseBlocker() As String
+        If IsEditDirty Then Return "保存していない変更があるビューワがあります（" & Text & "）。保存するか変更を捨ててから、もう一度押してください。"
+        If _saveTask IsNot Nothing Then Return "保存しているビューワがあります。保存が終わってから、もう一度押してください。"
+        If _pageEditKind = PageEditStateKind.Source Then Return "ソースの編集の入力欄を出しているビューワがあります。確定するか取り消してから、もう一度押してください。"
+        If _pdfExport IsNot Nothing AndAlso Not _pdfExport.IsDisposed Then Return "「PDF に出力」のウィンドウを開いているビューワがあります。閉じてから、もう一度押してください。"
+        Return Nothing
+    End Function
+
+    ''' <summary>表示している文書のパス（なければ Nothing。更新した新しい版で開き直す。02 §11.3 の 7）。</summary>
+    Friend ReadOnly Property CurrentDocument As String
+        Get
+            Return _history.Current
+        End Get
+    End Property
+
     ''' <summary>編集モードに入れる（Markdown の本文を出していて、ファイルを読んでいない）。</summary>
     Private ReadOnly Property CanEnterEditMode As Boolean
         Get
