@@ -116,6 +116,13 @@ Namespace Storage
             End Get
         End Property
 
+        ''' <summary>独自スタイルの既定のフォルダ（02 §7.8・04 §11。M4-73。追加するとき・開くときに作る。アプリは中身を消さない）。</summary>
+        Public ReadOnly Property StylesFolder As String
+            Get
+                Return Path.Combine(Root, "styles")
+            End Get
+        End Property
+
         ''' <summary>ピン・グループの自動バックアップ（直近 10 世代）。</summary>
         Public ReadOnly Property BackupsFolder As String
             Get

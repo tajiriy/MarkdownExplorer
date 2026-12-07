@@ -62,7 +62,7 @@ Public Class ViewerSettingsPage
             Dim viewer As ViewerSettings = settings.Viewer
             _loadedStyle = viewer.Style
             _loadedTheme = viewer.Theme
-            _loadedCss = If(viewer.CustomCss, "").Trim()
+            _loadedCss = StylePathOf(viewer)
             _loadedFont = If(viewer.FontFamily, "").Trim()
             _loadedSize = If(viewer.FontSize.HasValue, Math.Max(ViewerFont.MinSize, Math.Min(ViewerFont.MaxSize, viewer.FontSize.Value)), CType(Nothing, Integer?))
             _loadedLineBreaks = viewer.HardLineBreaks
@@ -84,8 +84,9 @@ Public Class ViewerSettingsPage
 
     ''' <summary>独自 CSS のパスとフォントの名前を確かめる（使えなければ、知らせて入力欄へ戻る）。</summary>
     Friend Function ValidateChanges() As Boolean Implements ISettingsPage.ValidateChanges
-        If UserStyleSheet.NormalizeSettingPath(CssPathTextBox.Text) Is Nothing Then
-            ShowError("独自 CSS のファイルは、絶対パス（例: C:\styles\my.css）で指定してください。", CssPathTextBox)
+        Dim css As String = UserStyleSheet.NormalizeSettingPath(CssPathTextBox.Text)
+        If css Is Nothing OrElse (css.Length > 0 AndAlso UserStyleCatalog.SplitLegacyPath(css) Is Nothing) Then
+            ShowError("独自 CSS のファイルは、絶対パスの .css のファイル（例: C:\styles\my.css）で指定してください。", CssPathTextBox)
             Return False
         End If
         Dim problem As String = Nothing
@@ -106,9 +107,25 @@ Public Class ViewerSettingsPage
         _themeChanged = theme <> _loadedTheme AndAlso theme <> viewer.Theme
         If theme <> _loadedTheme Then viewer.Theme = theme
         ' 入力は ValidateChanges で確かめた後（使えない入力なら、今の値を残す）
-        Dim css As String = If(UserStyleSheet.NormalizeSettingPath(CssPathTextBox.Text), If(viewer.CustomCss, "").Trim())
-        _cssChanged = css <> If(viewer.CustomCss, "").Trim()
-        viewer.CustomCss = If(css.Length = 0, Nothing, css)
+        ' 独自 CSS の欄のパスを、スタイルのフォルダと独自スタイルの名前にして書く（02 §7.8。画面は M4-75a で独自スタイルの一覧にする）。欄を変えていなければ
+        ' 書かない（既定のフォルダを絶対パスで残さない）。変えたら、移せなかった M4 までの独自 CSS のパスは消す（次の起動で移し直して、選んだ値を戻さない）
+        Dim before As String = StylePathOf(viewer)
+        Dim css As String = UserStyleSheet.NormalizeSettingPath(CssPathTextBox.Text)
+        If css IsNot Nothing AndAlso Not String.Equals(css, _loadedCss, StringComparison.OrdinalIgnoreCase) Then
+            If css.Length = 0 Then
+                viewer.UserStyle = Nothing
+                viewer.CustomCss = Nothing
+            Else
+                Dim location As UserStyleLocation = UserStyleCatalog.SplitLegacyPath(css)
+                If location IsNot Nothing Then
+                    ' 既定のフォルダなら空（既定）として書く（02 §7.8）
+                    viewer.StylesFolder = If(String.Equals(location.Folder, AppServices.Paths.StylesFolder, StringComparison.OrdinalIgnoreCase), Nothing, location.Folder)
+                    viewer.UserStyle = location.Name
+                    viewer.CustomCss = Nothing
+                End If
+            End If
+        End If
+        _cssChanged = Not String.Equals(StylePathOf(viewer), before, StringComparison.OrdinalIgnoreCase)
         Dim problem As String = Nothing
         Dim font As String = If(ViewerFont.ValidateFamily(FontComboBox.Text, problem), If(viewer.FontFamily, "").Trim())
         Dim size As Integer? = SelectedSize()
@@ -157,7 +174,7 @@ Public Class ViewerSettingsPage
                 AppServices.Log.Write(LogLevel.Error, "ビューワの設定を、開いているウィンドウへ渡せなかった", ex)
             End Try
         Next
-        If css AndAlso Not String.IsNullOrEmpty(AppServices.Settings.Viewer.CustomCss) Then CheckCustomCss()
+        If css AndAlso UserStyles.SelectedPath() IsNot Nothing Then CheckCustomCss()
     End Sub
 
     ''' <summary>独自 CSS を読めるかを確かめ、読めなければ知らせる（UI スレッドの外で読む。設定ウィンドウを閉じた後でも知らせる）。</summary>
@@ -165,7 +182,7 @@ Public Class ViewerSettingsPage
         Try
             Dim style As UserStyleRead = Await UserStyles.LoadAsync("設定")
             If style Is Nothing OrElse style.Problem Is Nothing Then Return
-            Dim message As String = "独自 CSS を読めませんでした（" & style.Problem & "）。" & vbCrLf & AppServices.Settings.Viewer.CustomCss
+            Dim message As String = "独自 CSS を読めませんでした（" & style.Problem & "）。" & vbCrLf & UserStyles.SelectedPath()
             If IsDisposed Then
                 MessageBox.Show(message, "設定 - MarkdownExplorer", MessageBoxButtons.OK, MessageBoxIcon.Warning)
             Else
@@ -176,6 +193,13 @@ Public Class ViewerSettingsPage
             AppServices.Log.Write(LogLevel.Error, "独自 CSS を確かめられなかった", ex)
         End Try
     End Sub
+
+    ''' <summary>設定の独自スタイルのファイルのパス（選んでいなければ空。独自 CSS の欄に出す。M4-75 までのつなぎ）。</summary>
+    Private Shared Function StylePathOf(viewer As ViewerSettings) As String
+        Dim name As String = If(viewer.UserStyle, "").Trim()
+        If UserStyleCatalog.CheckName(name) <> UserStyleNameProblem.None Then Return ""
+        Return UserStyleCatalog.PathFor(UserStyleCatalog.ResolveFolder(viewer.StylesFolder, AppServices.Paths.StylesFolder), name)
+    End Function
 
     ''' <summary>一覧で選んでいるスタイル。</summary>
     Private Function SelectedStyle() As MarkdownStyle

@@ -31,7 +31,7 @@ Public Class SettingsTransferTests
     End Sub
 
     ''' <summary>
-    ''' 重ねるのはページに出る項目だけ。端末ごとの値（起動時のフォルダ・外部アプリ・確かめない exe・独自 CSS・記録しない場所・ウィンドウ・前回のフォルダ）と、
+    ''' 重ねるのはページに出る項目だけ。端末ごとの値（起動時のフォルダ・外部アプリ・確かめない exe・独自スタイルとスタイルのフォルダ・記録しない場所・ウィンドウ・前回のフォルダ）と、
     ''' ページに出ない値（前回のモード・よく使うの表示・隠しファイル・初回セットアップ）と、今の設定の知らない項目は、今の値を残す。ファイルの知らない項目は取り込まない。
     ''' </summary>
     <TestMethod>
@@ -39,7 +39,8 @@ Public Class SettingsTransferTests
         Dim current As AppSettings = SettingsSerializer.Deserialize("{""Future"": {""Keep"": 1}, ""General"": {""StartupFolder"": ""D:\\here""}}")
         current.ExternalApps.EditorPath = "C:\tools\edit.exe"
         current.Association.IgnoredExePaths.Add("C:\old\MarkdownExplorer.exe")
-        current.Viewer.CustomCss = "C:\styles\mine.css"
+        current.Viewer.UserStyle = "mine"
+        current.Viewer.StylesFolder = "C:\styles"
         current.Viewer.Zoom = 1.5
         current.QuickAccess.ExcludedLocations = New List(Of String) From {"D:\private"}
         current.Explorer.LastFolder = "D:\last"
@@ -67,7 +68,8 @@ Public Class SettingsTransferTests
         imported.Viewer.Theme = ViewerTheme.Dark
         imported.Viewer.Style = MarkdownStyle.GitHub
         imported.Viewer.FontSize = 20
-        imported.Viewer.CustomCss = "E:\other.css"
+        imported.Viewer.UserStyle = "other"
+        imported.Viewer.StylesFolder = "E:\styles"
         imported.ExternalApps.EditorPath = "E:\editor.exe"
         imported.Explorer.LastFolder = "E:\last"
         imported.Indexing.SetupCompleted = False
@@ -91,7 +93,8 @@ Public Class SettingsTransferTests
         Assert.AreEqual("D:\here", merged.General.StartupFolder)
         Assert.AreEqual("C:\tools\edit.exe", merged.ExternalApps.EditorPath)
         CollectionAssert.AreEqual({"C:\old\MarkdownExplorer.exe"}, merged.Association.IgnoredExePaths)
-        Assert.AreEqual("C:\styles\mine.css", merged.Viewer.CustomCss)
+        Assert.AreEqual("mine", merged.Viewer.UserStyle, "独自スタイルは端末ごと（M4-73）")
+        Assert.AreEqual("C:\styles", merged.Viewer.StylesFolder)
         Assert.AreEqual(1.5, merged.Viewer.Zoom)
         CollectionAssert.AreEqual({"D:\private"}, merged.QuickAccess.ExcludedLocations)
         Assert.AreEqual("D:\last", merged.Explorer.LastFolder)

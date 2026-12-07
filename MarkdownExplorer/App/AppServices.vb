@@ -707,6 +707,10 @@ Friend NotInheritable Class AppServices
                            "壊れたファイルは次の名前で残しています。" & vbCrLf & vbCrLf & result.BrokenCopyPath)
                 End If
         End Select
+        ' M4 までの独自 CSS のパスを独自スタイルに移せなかった（読んだときに Core が移す。02 §7.8・07 §1 の 318）
+        If Not String.IsNullOrEmpty(_settings.Viewer.CustomCss) Then
+            Log.Write(LogLevel.Warning, "M4 までの独自 CSS を独自スタイルに移せなかったので使わない（.css のファイルでないか、名前に使えない）: " & _settings.Viewer.CustomCss)
+        End If
         ' 壊れていて既定値で起動した回は、自動では保存しない（利用者が設定ウィンドウで適用したときだけ。.bak を既定値で上書きしない。M3-00c）
         _saveMode = SettingsSavePolicy.Decide(readFailed:=False, status:=result.Status, usedBackup:=usedBackup)
         If _saveMode = SettingsSaveMode.OnlyByUser Then
