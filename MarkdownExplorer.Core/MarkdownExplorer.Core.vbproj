@@ -15,9 +15,9 @@
     <OptionCompare>Binary</OptionCompare>
     <Deterministic>true</Deterministic>
     <!-- バージョンは本体（My Project\AssemblyInfo.vb）とそろえる（CLAUDE.md） -->
-    <Version>0.9.1</Version>
-    <AssemblyVersion>0.9.1.0</AssemblyVersion>
-    <FileVersion>0.9.1.0</FileVersion>
+    <Version>0.9.2</Version>
+    <AssemblyVersion>0.9.2.0</AssemblyVersion>
+    <FileVersion>0.9.2.0</FileVersion>
     <Product>MarkdownExplorer</Product>
     <Copyright>Copyright ©  2026</Copyright>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
