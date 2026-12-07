@@ -480,8 +480,8 @@ Markdown・テキストのプレビュー、ビューワ、本文索引（§6）
 |---|---|
 | アイコン | `SHGetFileInfo`。拡張子単位でキャッシュする。`.exe`・`.lnk`・`.ico` などは個別に非同期で取得する |
 | 開く | `ShellExecuteEx`（既定の動詞） |
-| 右クリックメニュー | `IShellFolder.GetUIObjectOf` → `IContextMenu` → `QueryContextMenu` → `TrackPopupMenuEx` → `InvokeCommand`。サブメニューの描画のため `IContextMenu2/3` へウィンドウメッセージを転送する |
-| コピー・移動・削除 | `IFileOperation`（複数ファイルを 1 つの進捗ダイアログで処理。ごみ箱・競合確認は OS 標準）。`Platform.ShellFileOperation.RunAsync`（M3-12）: 呼ぶたびにバックグラウンドの STA スレッド（`StaWorker`）で、`SetOwnerWindow` に呼び出し元のウィンドウを渡し、積んだ操作（コピー・移動・削除・名前の変更・新しいフォルダ）を 1 回の `PerformOperations` で行う。`IFileOperationProgressSink` をつないで項目ごとの結果の HRESULT を受け取り、結果は、終えた・取り消した（`COPYENGINE_E_USER_CANCELLED`・`E_ABORT`・`ERROR_CANCELLED`、または項目の失敗がなく `GetAnyOperationsAborted` が True）・失敗した（項目の結果の取り消しでない失敗〔エラーの画面を出さないとき、全体の結果は成功になることがある〕か、全体の失敗の HRESULT と理由）に分けて返し、ログに残す（取り消しは情報、失敗は警告）。積む途中で項目を作れなければ（見つからないなど）、その例外で終わる |
+| 右クリックメニュー | `IShellFolder.GetUIObjectOf` → `IContextMenu` → `QueryContextMenu` → `TrackPopupMenuEx` → `InvokeCommand`。サブメニューの描画のため `IContextMenu2/3` へウィンドウメッセージを転送する。M4-70 から、右クリックではアプリのメニュー（`Platform.PopupMenu`。Win32 のポップアップメニュー。サブメニューも作れる）をすぐ出し、`IContextMenu` は「その他のオプションを確認」と、`WM_CONTEXTMENU` を受けたときに Shift が押されていたときだけ作る（Shift のときは `CMF_EXTENDEDVERBS` も付ける。02 §5.5。07 §1 の 313） |
+| コピー・移動・削除 | `IFileOperation`（複数ファイルを 1 つの進捗ダイアログで処理。ごみ箱・競合確認は OS 標準）。`Platform.ShellFileOperation.RunAsync`（M3-12）: 呼ぶたびにバックグラウンドの STA スレッド（`StaWorker`）で、`SetOwnerWindow` に呼び出し元のウィンドウを渡し、積んだ操作（コピー・移動・削除・名前の変更・新しいフォルダ・新しいファイル〔`NewItem` に通常のファイルの属性を渡し、空のファイルを作る。M4-71〕）を 1 回の `PerformOperations` で行う。`IFileOperationProgressSink` をつないで項目ごとの結果の HRESULT を受け取り、結果は、終えた・取り消した（`COPYENGINE_E_USER_CANCELLED`・`E_ABORT`・`ERROR_CANCELLED`、または項目の失敗がなく `GetAnyOperationsAborted` が True）・失敗した（項目の結果の取り消しでない失敗〔エラーの画面を出さないとき、全体の結果は成功になることがある〕か、全体の失敗の HRESULT と理由）に分けて返し、ログに残す（取り消しは情報、失敗は警告）。積む途中で項目を作れなければ（見つからないなど）、その例外で終わる |
 | クリップボード | `CF_HDROP` + `Preferred DropEffect`（コピー／切り取りの区別）。標準エクスプローラと相互に使える（入れる形は本体の `Platform.FileClipboard`。貼り付けの段取り〔同じフォルダへのコピーは OS が名前を変え、同じフォルダへの移動は何もしない、自分の中への貼り付けは知らせて止める〕は Core の `PastePlan`。M3-14・M3-15） |
 | ドラッグ | `DoDragDrop`（ファイルドロップ形式） |
 | ショートカットの解決 | `IShellLink`。`IPersistFile.Load` は `STGM_READ` で読み、リンク先のパスは `GetIDList` → `SHGetPathFromIDListEx` で得る（`GetPath` は MAX_PATH までしか返さないので、ID リストがないときだけ使う。M1-15）。`Resolve` は `SLR_NO_UI` `SLR_NOUPDATE` `SLR_NOSEARCH` `SLR_NOTRACK` `SLR_NOLINKINFO` を付けて呼ぶ（UI を出さず、`.lnk` を書き換えず、移動したリンク先を探さない。切断した NAS で待たされないため。技術検証 T5 の `CloudProbe`）。`.lnk` 自身がクラウドのみなら読み込まない（読み込むとダウンロードされる）。リンク先がクラウドのみかは、`GetPath` で得たパスの属性で見る |
@@ -585,11 +585,11 @@ sequenceDiagram
 
 - `settings.json` は、最後の見えるウィンドウを閉じたときに、ホストが UI スレッドの外で保存する（M1-25。ウィンドウの状態は最後に閉じたウィンドウのもの）。一時ファイルに書いてから置き換える。読み込めない（壊れている）ときは、壊れたファイルを `settings.json.broken-<日時>` として残す。正常に読めた最後のものを `settings.json.bak` として 1 世代残しておき、壊れていたときはそれで起動するかを確認する。`.bak` もなければ既定値で起動し、初回セットアップは出さずに通知する（既定値で上書きして、ルートや除外ルールを失わないため）。使用中・権限がないなどでファイルを読めないときは、既定値で起動し、その起動の間は設定を保存しない（読めなかった元のファイルを既定値で上書きしないため）。設定ウィンドウの OK・適用でも、すぐに保存する（ルート・除外ルールの変更を、異常終了で失わないため。07 §1 の 94）。既定値で起動したときは、索引のサービスをルートの設定が不確かな状態で動かす（§4.6）。書き込みは `settings.json.tmp` に書いてから置き換える。起動時の読み込みは、ウィンドウを出す前に 1 回だけ行う（ローカルの小さなファイルのため。`SettingsStore`、`AppServices.LoadSettings`）。
 - `app.db` は WAL モードで使い、起動時に `PRAGMA quick_check` で整合性を確かめる。異常があれば別名で退避し、バックアップから復元するか空で作り直すかを利用者に確認する。起動時の確認は UI スレッドの外で行い、壊れていれば `app.db.broken-<日時>` に退避して（残っている `-wal`・`-shm` も一緒に。先に `-wal`・`-shm`、最後に `app.db` を移す。`app.db` がないのに `-wal`・`-shm` が残っていれば、作る前に退避する）空で作り直す（`AppDatabase.InitializeOrRecover`・`AppServices.StartQuickAccess`。M1-73a）。バックアップから復元するかは、最初のウィンドウを開いた後に確かめる（作り直したときで、作り直した後にまだピンがなく、ピンが 1 つ以上ある読めるバックアップがあるときだけ。「はい」ならバックアップを足す〔作り直した空の app.db では置き換えと同じ〕。「いいえ」は最後の答えで、次の起動では確かめない。`PinRecovery`・`HostForm.OfferPinRestore`。M1-77a）。壊れているとみなすのは、整合性の確認で問題が見つかったときと、SQLite が「壊れている」「データベースでない」と返したときだけで、使用中・権限がない・新しい版で作られたときはファイルに触らず、その起動ではクイックアクセスを使わない（07 §1 の 54）。
-- ピン・グループに変更があったら、エクスポートと同じ形式の JSON を `backups\` に保存する（`backups\pins-yyyyMMdd-HHmmss-fff.json`。日時は UTC。一時ファイルに書いてから名前を変え、新しいものから 10 世代だけ残す。中身が最も新しい世代と同じなら書かない（グループの開閉だけの違いは同じとみなす。開閉を繰り返すたびに、誤操作の前の世代を押し出さないため。M1-98c）。`PinStore.Changed` を受けて、変えたスレッドで書く。書けなくても記録するだけで、ピンの変更は済んでいる。`PinExport`・`PinBackups`。M1-77）。JSON はキャメルケースで、形の版（`version`）と、日時（UTC の ISO 8601）を持つ。
+- ピン・グループに変更があったら、エクスポートと同じ形式の JSON（ピンの `path` は照合用の表記、表示用の表記が違えば `displayPath`。02 §4.2。07 §1 の 315）を `backups\` に保存する（`backups\pins-yyyyMMdd-HHmmss-fff.json`。日時は UTC。一時ファイルに書いてから名前を変え、新しいものから 10 世代だけ残す。中身が最も新しい世代と同じなら書かない（グループの開閉だけの違いは同じとみなす。開閉を繰り返すたびに、誤操作の前の世代を押し出さないため。M1-98c）。`PinStore.Changed` を受けて、変えたスレッドで書く。書けなくても記録するだけで、ピンの変更は済んでいる。`PinExport`・`PinBackups`。M1-77）。JSON はキャメルケースで、形の版（`version`）と、日時（UTC の ISO 8601）を持つ。
 - `index.bin` と `fulltext.db` はキャッシュなので、壊れていたら作り直す（§4.5）。
 - `settings.json` を保存する契機（M2 の区切りで整理した）: 最後の見えるウィンドウを閉じたとき（ログオフ・シャットダウンでは同期で）、設定ウィンドウの OK・適用、初回セットアップの完了、ビューワの配色の切り替え（ビューワの [Theme]。M2-46b）、関連付けの確かめで「この exe では今後確認しない」を選んだとき（M2-61）。どの契機でも、読めなかった起動では保存しない（`AppServices.CanSaveSettings`）。壊れていて既定値で起動した回（`.bak` で起動しなかった・できなかった）は、終了時とその場の自動の保存（配色・「今後確認しない」など）をせず、利用者が設定ウィンドウで適用したときだけ保存する（`.bak`〔最後に読めたよい設定〕を既定値で上書きしない。利用者が適用した設定を書けたら、その回も通常の保存に戻す。Core の `SettingsSavePolicy`。07 §4 の 4 の推奨 (d)。M3-00c）。ウィンドウの状態・プレビューペインの表示（M2-29a）などは、メモリの設定に書くだけで、保存は上の契機に任せる。
 
-`app.db` の主なテーブル（`Core.QuickAccess.AppDatabase`。M1-73。スキーマの版は `PRAGMA user_version` に持ち、古い版のファイルには版ごとの移行を当て、この版より新しい版のファイルは開かない。今は版 3。時刻は UTC の Unix 時間〔ミリ秒〕。接続は使うたびに開いて閉じ、外部キーの制約を接続ごとに有効にする）:
+`app.db` の主なテーブル（`Core.QuickAccess.AppDatabase`。M1-73。スキーマの版は `PRAGMA user_version` に持ち、古い版のファイルには版ごとの移行を当て、この版より新しい版のファイルは開かない。今は版 4〔版 3 からは表示用の表記の列 `display_path` を `ALTER TABLE` で足す。中身は消さない。M4-69〕。時刻は UTC の Unix 時間〔ミリ秒〕。接続は使うたびに開いて閉じ、外部キーの制約を接続ごとに有効にする）:
 
 ```sql
 CREATE TABLE pin_group (
@@ -603,7 +603,8 @@ CREATE TABLE pin (
   id          INTEGER PRIMARY KEY,
   group_id    INTEGER NOT NULL REFERENCES pin_group(id),   -- ピンのあるグループは消せない
   path_key    TEXT    NOT NULL UNIQUE,   -- 照合用（同じ場所は 1 つだけピン留めする）
-  path        TEXT    NOT NULL,
+  path        TEXT    NOT NULL,          -- 照合用の表記（索引のルートの表記。07 §1 の 71・83）
+  display_path TEXT,                     -- 表示用の表記（ピン留めしたときの表記。path と同じなら NULL。07 §1 の 315）
   alias       TEXT,
   is_folder   INTEGER NOT NULL,
   sort_order  INTEGER NOT NULL,
@@ -613,7 +614,8 @@ CREATE TABLE pin (
 -- よく使う（frecency）
 CREATE TABLE usage (
   path_key      TEXT    PRIMARY KEY,   -- 照合用（ToUpperInvariant でそろえたパス。大文字小文字を区別しない）
-  path          TEXT    NOT NULL,      -- 表示用（元の表記）
+  path          TEXT    NOT NULL,      -- 照合用の表記（索引のルートの表記。大文字小文字は最後に使ったときのまま）
+  display_path  TEXT,                  -- 表示用の表記（最後に使ったときの表記。path と同じなら NULL。07 §1 の 315）
   is_folder     INTEGER NOT NULL,
   score         REAL    NOT NULL,            -- last_used_at 時点のスコア
   use_count     INTEGER NOT NULL,
@@ -625,7 +627,8 @@ CREATE TABLE usage (
 CREATE TABLE recent (
   id         INTEGER PRIMARY KEY,
   path_key   TEXT    NOT NULL UNIQUE,   -- 照合用（同じパスは 1 行）
-  path       TEXT    NOT NULL,
+  path       TEXT    NOT NULL,          -- 照合用の表記
+  display_path TEXT,                    -- 表示用の表記（最後に使ったときの表記。path と同じなら NULL）
   is_folder  INTEGER NOT NULL,
   used_at    INTEGER NOT NULL
 );
