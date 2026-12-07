@@ -40,6 +40,7 @@ MarkdownExplorer は、快適なファイルエクスプローラと Markdown �
 .\build.ps1 Release         # Release でビルドし、単体テストを実行
 .\build.ps1 -SkipTests      # 単体テストを省略
 .\build.ps1 -Detailed       # 単体テストの出力を詳しくする（性能テストの測定値を表示する）
+.\build.ps1 -SkipPerformanceTests  # 性能テスト（TestCategory が Performance）だけを省略する（PC の状態で時間の目標を測れないとき）
 
 # 実行（.md を渡すとビューワ、フォルダを渡すとそのフォルダを開く。機能の実装後）
 .\MarkdownExplorer\bin\Debug\MarkdownExplorer.exe [パス]
@@ -141,6 +142,7 @@ MarkdownExplorer は、快適なファイルエクスプローラと Markdown �
 ```powershell
 .\release.ps1 -NotesFile release-notes-vX.Y.Z.md            # リリースを作成する
 .\release.ps1 -NotesFile release-notes-vX.Y.Z.md -DryRun     # zip の作成までを検証する（dist\ に残る）
+.\release.ps1 -NotesFile release-notes-vX.Y.Z.md -SkipPerformanceTests  # 性能テストだけを省略する（ユーザーが認めたときだけ。07 §1 の 312）
 ```
 
 - 前提: `main` ブランチにいて、作業ツリーがクリーンで、リモート `origin` が設定済みで、gh にログイン済みで、同じタグがないこと。`-DryRun` ではこれらを警告にとどめる。

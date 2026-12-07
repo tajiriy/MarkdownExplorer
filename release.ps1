@@ -8,6 +8,7 @@
 #   .\release.ps1 -NotesFile release-notes-v0.1.0.md             # リリースを作成する
 #   .\release.ps1 -NotesFile release-notes-v0.1.0.md -DryRun      # 検証のみ（push・リリースはしない。zip は dist\ に残す）
 #   .\release.ps1 -NotesFile release-notes-v0.1.0.md -SkipTests   # 単体テストを省略する（非推奨）
+#   .\release.ps1 -NotesFile release-notes-v0.1.0.md -SkipPerformanceTests   # 性能テストだけを省略する（PC の状態で時間の目標を測れないとき。ユーザーが認めたときだけ）
 #
 # 配布 zip（dist\MarkdownExplorer-vX.Y.Z-win-x64.zip）には、Release ビルドの出力フォルダ
 # （MarkdownExplorer\bin\Release）の中身を、pdb と XML ドキュメントを除いてすべて入れる。
@@ -16,6 +17,7 @@
 param(
     [Parameter(Mandatory = $true)][string]$NotesFile,
     [switch]$SkipTests,
+    [switch]$SkipPerformanceTests,
     [switch]$DryRun
 )
 
@@ -160,6 +162,7 @@ foreach ($dir in @("$appName\bin\Release", "$appName\obj\Release")) {
 
 $buildArgs = @("Release")
 if ($SkipTests) { $buildArgs += "-SkipTests" }
+if ($SkipPerformanceTests) { $buildArgs += "-SkipPerformanceTests" }
 $build = Invoke-ChildScript "build.ps1" $buildArgs
 if ($build.Code -ne 0) {
     Fail ("ビルドまたは単体テストに失敗しました（終了コード $($build.Code)）。出力: $($build.Log)`n" +

@@ -9,11 +9,13 @@
 #   .\build.ps1 Release       # Release でビルドし、単体テストを実行
 #   .\build.ps1 -SkipTests    # 単体テストを省略
 #   .\build.ps1 -Detailed     # 単体テストの出力を詳しくする（性能テストが測った値を表示する）
+#   .\build.ps1 -SkipPerformanceTests   # 性能テスト（TestCategory が Performance）だけを省略する（PC の状態で時間の目標を測れないとき）
 
 param(
     [ValidateSet("Debug", "Release")]
     [string]$Config = "Debug",
     [switch]$SkipTests,
+    [switch]$SkipPerformanceTests,
     [switch]$Detailed
 )
 
@@ -103,6 +105,11 @@ Write-Host "対象: $testDll"
 $resultsDir = Join-Path ([IO.Path]::GetTempPath()) ("mdx-vstest-" + [Guid]::NewGuid().ToString('N'))
 $vstestArgs = @($testDll, '/Platform:x64', '/logger:trx;LogFileName=results.trx', "/ResultsDirectory:$resultsDir")
 if ($Detailed) { $vstestArgs += '/logger:console;verbosity=detailed' }
+# -SkipPerformanceTests: 性能テスト（<TestCategory("Performance")>）だけを除く。機能のテストはすべて実行する
+if ($SkipPerformanceTests) {
+    $vstestArgs += '/TestCaseFilter:TestCategory!=Performance'
+    Write-Host "警告: 性能テスト（TestCategory が Performance）を省略します。時間とメモリの目標は確かめていません。" -ForegroundColor Yellow
+}
 try {
     & $vstest @vstestArgs | Tee-Object -Variable vstestLines | Out-Host
     $vstestExit = $LASTEXITCODE
