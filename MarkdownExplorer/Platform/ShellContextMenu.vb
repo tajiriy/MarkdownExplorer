@@ -24,9 +24,9 @@ Namespace Platform
 
         ''' <summary>
         ''' paths（すべて同じフォルダの中の項目。ふだんの形のフルパス）のメニューを作る。canRename なら「名前の変更」も入れる（1 つのときだけ）。
-        ''' 途中で失敗したら、作った分を解放してから例外（COMException など、HRESULT による型）。
+        ''' extendedVerbs なら、Shift+右クリックのときだけ出す拡張の動詞も問い合わせる（標準エクスプローラと同じ。02 §5.5。M4-70）。途中で失敗したら、作った分を解放してから例外（COMException など、HRESULT による型）。
         ''' </summary>
-        Friend Sub New(owner As IntPtr, paths As IReadOnlyList(Of String), canRename As Boolean)
+        Friend Sub New(owner As IntPtr, paths As IReadOnlyList(Of String), canRename As Boolean, Optional extendedVerbs As Boolean = False)
             If paths Is Nothing OrElse paths.Count = 0 Then Throw New ArgumentException("パスを 1 つ以上指定してください。", NameOf(paths))
             Try
                 Dim watch As Stopwatch = Stopwatch.StartNew()
@@ -38,7 +38,7 @@ Namespace Platform
                 _menu = CreatePopupMenu()
                 If _menu = IntPtr.Zero Then Throw New ComponentModel.Win32Exception()
                 watch.Restart()
-                Dim flags As UInteger = CMF_NORMAL Or CMF_EXPLORE Or If(canRename, CMF_CANRENAME, 0UI)
+                Dim flags As UInteger = CMF_NORMAL Or CMF_EXPLORE Or If(canRename, CMF_CANRENAME, 0UI) Or If(extendedVerbs, CMF_EXTENDEDVERBS, 0UI)
                 Dim hr As Integer = _contextMenu.QueryContextMenu(_menu, 0UI, FirstCommandId, LastCommandId, flags)
                 QueryMilliseconds = watch.Elapsed.TotalMilliseconds
                 If hr < 0 Then Marshal.ThrowExceptionForHR(hr)
@@ -233,6 +233,7 @@ Namespace Platform
         Private Const CMF_NORMAL As UInteger = &H0UI
         Private Const CMF_EXPLORE As UInteger = &H4UI
         Private Const CMF_CANRENAME As UInteger = &H10UI
+        Private Const CMF_EXTENDEDVERBS As UInteger = &H100UI
         Private Const CMIC_MASK_UNICODE As UInteger = &H4000UI
         Private Const CMIC_MASK_PTINVOKE As UInteger = &H20000000UI
         Private Const GCS_VERBW As UInteger = &H4UI

@@ -327,22 +327,9 @@ Partial Public Class ExplorerForm
     Private Sub BeginRename()
         If _fileOperationRunning OrElse IsRenaming() OrElse IsDisposed Then Return
         Dim index As Integer = FocusedSelectedIndex()
-        If index < 0 Then Return
-        Dim path As String
         Dim isFolder As Boolean
-        If IsShowingResults Then
-            If index >= _resultRows.Count Then Return
-            Dim row As SearchResultRow = _resultRows(index)
-            If row.Kind <> SearchRowKind.Item OrElse row.Status <> SearchRowStatus.Normal Then Return
-            path = row.FullPath
-            isFolder = row.IsFolder
-        Else
-            If index >= _contents.Entries.Count Then Return
-            Dim entry As FileEntry = _contents.Entries(index)
-            path = IO.Path.Combine(_contents.Path, entry.Name)
-            isFolder = entry.IsDirectory
-        End If
-        If FolderPath.GetParent(path) Is Nothing Then Return
+        Dim path As String = RenameCandidateAt(index, isFolder)
+        If path Is Nothing Then Return
         _renaming = New RenameTarget(path, isFolder, index)
         ItemList.LabelEdit = True
         ItemList.EnsureVisible(index)
@@ -353,6 +340,30 @@ Partial Public Class ExplorerForm
             ItemList.LabelEdit = False
         End If
     End Sub
+
+    ''' <summary>
+    ''' 一覧の行 index の項目の名前を変えられるなら、そのパス（isFolder にフォルダか）。変えられない行（範囲の外・検索結果の見出し・未接続の行・ドライブの
+    ''' 直下・共有）は Nothing（F2 と右クリックの「名前の変更」。M3-16・M4-70）。
+    ''' </summary>
+    Private Function RenameCandidateAt(index As Integer, ByRef isFolder As Boolean) As String
+        isFolder = False
+        If index < 0 Then Return Nothing
+        Dim path As String
+        If IsShowingResults Then
+            If index >= _resultRows.Count Then Return Nothing
+            Dim row As SearchResultRow = _resultRows(index)
+            If row.Kind <> SearchRowKind.Item OrElse row.Status <> SearchRowStatus.Normal Then Return Nothing
+            path = row.FullPath
+            isFolder = row.IsFolder
+        Else
+            If _contents Is Nothing OrElse index >= _contents.Entries.Count Then Return Nothing
+            Dim entry As FileEntry = _contents.Entries(index)
+            path = IO.Path.Combine(_contents.Path, entry.Name)
+            isFolder = entry.IsDirectory
+        End If
+        If FolderPath.GetParent(path) Is Nothing Then Return Nothing
+        Return path
+    End Function
 
     ''' <summary>F2 で始めた編集だけを通す。名前は、拡張子の前までを選んだ状態にする（標準エクスプローラと同じ。02 §5.4）。</summary>
     Private Sub ItemList_BeforeLabelEdit(sender As Object, e As LabelEditEventArgs) Handles ItemList.BeforeLabelEdit
