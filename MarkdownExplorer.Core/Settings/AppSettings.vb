@@ -751,13 +751,7 @@ Namespace Settings
         <JsonIgnore>
         Public Property FrequentKind As QuickAccess.UsageKind
             Get
-                If String.IsNullOrWhiteSpace(FrequentKindName) Then Return QuickAccess.UsageKind.All
-                For Each candidate As String In [Enum].GetNames(GetType(QuickAccess.UsageKind))
-                    If String.Equals(candidate, FrequentKindName.Trim(), StringComparison.OrdinalIgnoreCase) Then
-                        Return DirectCast([Enum].Parse(GetType(QuickAccess.UsageKind), candidate), QuickAccess.UsageKind)
-                    End If
-                Next
-                Return QuickAccess.UsageKind.All
+                Return ParseKind(FrequentKindName)
             End Get
             Set(value As QuickAccess.UsageKind)
                 FrequentKindName = value.ToString()
@@ -766,6 +760,33 @@ Namespace Settings
 
         <JsonProperty("FrequentKind", NullValueHandling:=NullValueHandling.Ignore)>
         Private Property FrequentKindName As String
+
+        ''' <summary>
+        ''' サイドバーの「最近使った」に出す種類（02 §4.4 の「すべて／フォルダ／ファイル」。M4-60）。書き方は <see cref="FrequentKind"/> と同じ。
+        ''' </summary>
+        <JsonIgnore>
+        Public Property RecentKind As QuickAccess.UsageKind
+            Get
+                Return ParseKind(RecentKindName)
+            End Get
+            Set(value As QuickAccess.UsageKind)
+                RecentKindName = value.ToString()
+            End Set
+        End Property
+
+        <JsonProperty("RecentKind", NullValueHandling:=NullValueHandling.Ignore)>
+        Private Property RecentKindName As String
+
+        ''' <summary>設定ファイルの種類の名前を読む（空・知らない名前は「すべて」。大文字小文字は区別しない）。</summary>
+        Private Shared Function ParseKind(name As String) As QuickAccess.UsageKind
+            If String.IsNullOrWhiteSpace(name) Then Return QuickAccess.UsageKind.All
+            For Each candidate As String In [Enum].GetNames(GetType(QuickAccess.UsageKind))
+                If String.Equals(candidate, name.Trim(), StringComparison.OrdinalIgnoreCase) Then
+                    Return DirectCast([Enum].Parse(GetType(QuickAccess.UsageKind), candidate), QuickAccess.UsageKind)
+                End If
+            Next
+            Return QuickAccess.UsageKind.All
+        End Function
 
         ''' <summary>最後に閉じたウィンドウの位置と大きさ（M1-25。次に最初のウィンドウを開くときに使う）。Nothing なら OS の既定の位置。</summary>
         Public Property Window As WindowPlacement

@@ -101,6 +101,10 @@ Partial Class ExplorerForm
         Me.FrequentFoldersMenuItem = New System.Windows.Forms.ToolStripMenuItem()
         Me.FrequentFilesMenuItem = New System.Windows.Forms.ToolStripMenuItem()
         Me.FrequentMenuSeparator = New System.Windows.Forms.ToolStripSeparator()
+        Me.RecentAllMenuItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.RecentFoldersMenuItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.RecentFilesMenuItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.RecentMenuSeparator = New System.Windows.Forms.ToolStripSeparator()
         Me.HideFrequentMenuItem = New System.Windows.Forms.ToolStripMenuItem()
         Me.RemoveRecentMenuItem = New System.Windows.Forms.ToolStripMenuItem()
         Me.ClearRecentMenuItem = New System.Windows.Forms.ToolStripMenuItem()
@@ -670,7 +674,7 @@ Partial Class ExplorerForm
         '
         'SidebarMenu
         '
-        Me.SidebarMenu.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.NewGroupMenuItem, Me.RenameGroupMenuItem, Me.AliasMenuItem, Me.MoveToGroupMenuItem, Me.RelinkMenuItem, Me.DeleteGroupMenuItem, Me.UnpinMenuItem, Me.PinTransferMenuSeparator, Me.ExportPinsMenuItem, Me.ImportPinsMenuItem, Me.FrequentAllMenuItem, Me.FrequentFoldersMenuItem, Me.FrequentFilesMenuItem, Me.FrequentMenuSeparator, Me.PinEntryMenuItem, Me.HideFrequentMenuItem, Me.RemoveRecentMenuItem, Me.ClearRecentMenuItem})
+        Me.SidebarMenu.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.NewGroupMenuItem, Me.RenameGroupMenuItem, Me.AliasMenuItem, Me.MoveToGroupMenuItem, Me.RelinkMenuItem, Me.DeleteGroupMenuItem, Me.UnpinMenuItem, Me.PinTransferMenuSeparator, Me.ExportPinsMenuItem, Me.ImportPinsMenuItem, Me.FrequentAllMenuItem, Me.FrequentFoldersMenuItem, Me.FrequentFilesMenuItem, Me.FrequentMenuSeparator, Me.RecentAllMenuItem, Me.RecentFoldersMenuItem, Me.RecentFilesMenuItem, Me.RecentMenuSeparator, Me.PinEntryMenuItem, Me.HideFrequentMenuItem, Me.RemoveRecentMenuItem, Me.ClearRecentMenuItem})
         Me.SidebarMenu.Name = "SidebarMenu"
         Me.SidebarMenu.Size = New System.Drawing.Size(221, 280)
         '
@@ -736,6 +740,29 @@ Partial Class ExplorerForm
         '
         Me.FrequentMenuSeparator.Name = "FrequentMenuSeparator"
         Me.FrequentMenuSeparator.Size = New System.Drawing.Size(197, 6)
+        '
+        'RecentAllMenuItem
+        '
+        Me.RecentAllMenuItem.Name = "RecentAllMenuItem"
+        Me.RecentAllMenuItem.Size = New System.Drawing.Size(200, 22)
+        Me.RecentAllMenuItem.Text = "すべて表示"
+        '
+        'RecentFoldersMenuItem
+        '
+        Me.RecentFoldersMenuItem.Name = "RecentFoldersMenuItem"
+        Me.RecentFoldersMenuItem.Size = New System.Drawing.Size(200, 22)
+        Me.RecentFoldersMenuItem.Text = "フォルダだけ表示"
+        '
+        'RecentFilesMenuItem
+        '
+        Me.RecentFilesMenuItem.Name = "RecentFilesMenuItem"
+        Me.RecentFilesMenuItem.Size = New System.Drawing.Size(200, 22)
+        Me.RecentFilesMenuItem.Text = "ファイルだけ表示"
+        '
+        'RecentMenuSeparator
+        '
+        Me.RecentMenuSeparator.Name = "RecentMenuSeparator"
+        Me.RecentMenuSeparator.Size = New System.Drawing.Size(197, 6)
         '
         'HideFrequentMenuItem
         '
@@ -964,6 +991,10 @@ Partial Class ExplorerForm
     Friend WithEvents FrequentFoldersMenuItem As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents FrequentFilesMenuItem As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents FrequentMenuSeparator As System.Windows.Forms.ToolStripSeparator
+    Friend WithEvents RecentAllMenuItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents RecentFoldersMenuItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents RecentFilesMenuItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents RecentMenuSeparator As System.Windows.Forms.ToolStripSeparator
     Friend WithEvents HideFrequentMenuItem As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents RemoveRecentMenuItem As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents ClearRecentMenuItem As System.Windows.Forms.ToolStripMenuItem

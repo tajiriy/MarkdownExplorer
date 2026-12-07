@@ -57,20 +57,23 @@ Namespace QuickAccess
         End Function
 
         ''' <summary>
-        ''' サイドバーの「最近使った」（02 §4.4）: 新しい順に count 件（よく使う・ピンに出した場所も除かない）。orders を渡すと、起動している間の並びを保つ（M4-07）。
+        ''' サイドバーの「最近使った」（02 §4.4）: kind の種類を新しい順に count 件（よく使う・ピンに出した場所も除かない。種類で絞ってから数える。M4-60）。
+        ''' orders を渡すと、起動している間の並びを保つ（M4-07。種類ごとに別の並び）。
         ''' </summary>
-        Public Shared Function SelectRecent(recent As RecentStore, Optional count As Integer = QuickAccessSettings.DefaultRecentCount,
+        Public Shared Function SelectRecent(recent As RecentStore, kind As UsageKind, Optional count As Integer = QuickAccessSettings.DefaultRecentCount,
                                             Optional orders As QuickAccessOrders = Nothing) As List(Of RecentEntry)
             If recent Is Nothing Then Throw New ArgumentNullException(NameOf(recent))
             If count < 0 Then Throw New ArgumentOutOfRangeException(NameOf(count))
-            If orders Is Nothing Then Return recent.GetLatest(count)
-            Dim eligible As List(Of RecentEntry) = recent.GetLatest(Integer.MaxValue)
-            Return orders.Recent.Arrange(SidebarRecentList, eligible.Take(count), eligible, Function(entry) AppDatabase.PathKey(entry.Path), count)
+            ' 表に残すのは最大 RecentStore.MaxEntries 件なので、種類で絞るときは全部を読んでから絞る
+            Dim eligible As List(Of RecentEntry) = recent.GetLatest(If(orders Is Nothing AndAlso kind = UsageKind.All, count, Integer.MaxValue)).
+                Where(Function(entry) kind = UsageKind.All OrElse (kind = UsageKind.Folders) = entry.IsFolder).ToList()
+            If orders Is Nothing Then Return eligible.Take(count).ToList()
+            Return orders.Recent.Arrange(SidebarRecentList & kind.ToString(), eligible.Take(count), eligible, Function(entry) AppDatabase.PathKey(entry.Path), count)
         End Function
 
-        ''' <summary>並びを保つ一覧の名前（<see cref="StableOrder"/>。サイドバーのよく使うは、表示の切り替えの種類を後ろに付ける）。</summary>
+        ''' <summary>並びを保つ一覧の名前（<see cref="StableOrder"/>。サイドバーのよく使う・最近使ったは、表示の切り替えの種類を後ろに付ける）。</summary>
         Private Const SidebarFrequentList As String = "sidebar-frequent-"
-        Private Const SidebarRecentList As String = "sidebar-recent"
+        Private Const SidebarRecentList As String = "sidebar-recent-"
         Private Const CandidatesFrequentList As String = "candidates-frequent"
         Private Const CandidatesRecentList As String = "candidates-recent"
 
