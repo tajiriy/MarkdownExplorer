@@ -106,6 +106,7 @@
     </Compile>
     <Compile Include="App\UpdatePreparer.vb" />
     <Compile Include="App\UserStyleService.vb" />
+    <Compile Include="UI\Controls\UserStyleCommands.vb" />
     <Compile Include="Platform\UpdateClient.vb" />
     <Compile Include="App\HostForm.vb">
       <SubType>Form</SubType>
@@ -272,6 +273,12 @@
     <Compile Include="UI\Settings\AssociationMismatchForm.Designer.vb">
       <DependentUpon>AssociationMismatchForm.vb</DependentUpon>
     </Compile>
+    <Compile Include="UI\Settings\NewUserStyleForm.vb">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="UI\Settings\NewUserStyleForm.Designer.vb">
+      <DependentUpon>NewUserStyleForm.vb</DependentUpon>
+    </Compile>
     <Compile Include="UI\Settings\AssociationSettingsPage.vb">
       <SubType>UserControl</SubType>
     </Compile>
@@ -398,6 +405,9 @@
     </EmbeddedResource>
     <EmbeddedResource Include="UI\Settings\AssociationMismatchForm.resx">
       <DependentUpon>AssociationMismatchForm.vb</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="UI\Settings\NewUserStyleForm.resx">
+      <DependentUpon>NewUserStyleForm.vb</DependentUpon>
     </EmbeddedResource>
     <EmbeddedResource Include="UI\Settings\AssociationSettingsPage.resx">
       <DependentUpon>AssociationSettingsPage.vb</DependentUpon>
