@@ -90,7 +90,7 @@ Partial Class IndexSettingsPage
         Me.RuleDepthColumn = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
         Me.RuleEditPanel = New System.Windows.Forms.Panel()
         Me.RuleKindComboBox = New System.Windows.Forms.ComboBox()
-        Me.RuleTargetTextBox = New System.Windows.Forms.TextBox()
+        Me.RuleTargetTextBox = New MarkdownExplorer.CueTextBox()
         Me.RuleDepthUpDown = New System.Windows.Forms.NumericUpDown()
         Me.RuleDepthUnlimitedCheckBox = New System.Windows.Forms.CheckBox()
         Me.AddRuleButton = New System.Windows.Forms.Button()
@@ -738,6 +738,7 @@ Partial Class IndexSettingsPage
         Me.RuleTargetTextBox.AccessibleName = "ルールの対象"
         Me.RuleTargetTextBox.Anchor = CType(((System.Windows.Forms.AnchorStyles.Top Or System.Windows.Forms.AnchorStyles.Left) _
             Or System.Windows.Forms.AnchorStyles.Right), System.Windows.Forms.AnchorStyles)
+        Me.RuleTargetTextBox.CueBanner = "パス・名前（例: C:\Windows、node_modules、*.tmp）"
         Me.RuleTargetTextBox.Location = New System.Drawing.Point(106, 6)
         Me.RuleTargetTextBox.Name = "RuleTargetTextBox"
         Me.RuleTargetTextBox.Size = New System.Drawing.Size(338, 23)
@@ -897,7 +898,7 @@ Partial Class IndexSettingsPage
     Friend WithEvents RuleDepthColumn As System.Windows.Forms.ColumnHeader
     Friend WithEvents RuleEditPanel As System.Windows.Forms.Panel
     Friend WithEvents RuleKindComboBox As System.Windows.Forms.ComboBox
-    Friend WithEvents RuleTargetTextBox As System.Windows.Forms.TextBox
+    Friend WithEvents RuleTargetTextBox As MarkdownExplorer.CueTextBox
     Friend WithEvents RuleDepthUpDown As System.Windows.Forms.NumericUpDown
     Friend WithEvents RuleDepthUnlimitedCheckBox As System.Windows.Forms.CheckBox
     Friend WithEvents AddRuleButton As System.Windows.Forms.Button
