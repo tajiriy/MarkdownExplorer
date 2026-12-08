@@ -56,6 +56,7 @@
             New ShortcutEntry("Ctrl+Shift+T", "ターミナルで開く"),
             New ShortcutEntry("Ctrl+H", "隠しファイルの表示切替"),
             New ShortcutEntry("Alt+P", "プレビューペインの表示切替"),
+            New ShortcutEntry("Ctrl+B", "サイドバーの表示切替"),
             New ShortcutEntry("Ctrl++／Ctrl+-／Ctrl+0", "プレビューの拡大／縮小／100% に戻す（プレビューにフォーカスがあるとき）"),
             New ShortcutEntry("F5", "再読み込み（このフォルダの索引も補正）"),
             New ShortcutEntry("Ctrl+N", "新しいウィンドウ"),

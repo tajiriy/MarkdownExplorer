@@ -846,6 +846,9 @@ Namespace Settings
         ''' <summary>プレビューペインを出す（Alt+P で切り替える。02 §6.1。M2-29a）。既定は出す。</summary>
         Public Property ShowPreview As Boolean = True
 
+        ''' <summary>サイドバーを出す（Ctrl+B と検索バーのボタンで切り替える。02 §4.1。M4-88）。既定は出す。</summary>
+        Public Property ShowSidebar As Boolean = True
+
         ''' <summary>
         ''' プレビューペインの位置（02 §6.1。M4-81）。既定は右。すべてのウィンドウで共通。設定ファイルには名前で書き、知らない名前は右として扱って、名前は
         ''' そのまま書き戻す。PC ごとの値（設定の取り込みでは今の値を残す。02 §10）。

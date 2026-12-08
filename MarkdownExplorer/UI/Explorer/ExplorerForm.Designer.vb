@@ -53,6 +53,8 @@ Partial Class ExplorerForm
         Me.RegexButton = New System.Windows.Forms.ToolStripButton()
         Me.FullPathButton = New System.Windows.Forms.ToolStripButton()
         Me.SearchModeToolStrip = New System.Windows.Forms.ToolStrip()
+        Me.SidebarButton = New System.Windows.Forms.ToolStripButton()
+        Me.SidebarButtonSeparator = New System.Windows.Forms.ToolStripSeparator()
         Me.AllModeButton = New System.Windows.Forms.ToolStripButton()
         Me.FolderModeButton = New System.Windows.Forms.ToolStripButton()
         Me.FileModeButton = New System.Windows.Forms.ToolStripButton()
@@ -306,10 +308,10 @@ Partial Class ExplorerForm
         Me.SearchBoxFrame.Controls.Add(Me.SearchBox)
         Me.SearchBoxFrame.Cursor = System.Windows.Forms.Cursors.IBeam
         Me.SearchBoxFrame.Dock = System.Windows.Forms.DockStyle.Fill
-        Me.SearchBoxFrame.Location = New System.Drawing.Point(274, 2)
+        Me.SearchBoxFrame.Location = New System.Drawing.Point(303, 2)
         Me.SearchBoxFrame.Name = "SearchBoxFrame"
         Me.SearchBoxFrame.Padding = New System.Windows.Forms.Padding(6, 6, 6, 0)
-        Me.SearchBoxFrame.Size = New System.Drawing.Size(694, 28)
+        Me.SearchBoxFrame.Size = New System.Drawing.Size(665, 28)
         Me.SearchBoxFrame.TabIndex = 1
         '
         'SearchBox
@@ -318,7 +320,7 @@ Partial Class ExplorerForm
         Me.SearchBox.Dock = System.Windows.Forms.DockStyle.Fill
         Me.SearchBox.Location = New System.Drawing.Point(6, 6)
         Me.SearchBox.Name = "SearchBox"
-        Me.SearchBox.Size = New System.Drawing.Size(682, 16)
+        Me.SearchBox.Size = New System.Drawing.Size(653, 16)
         Me.SearchBox.TabIndex = 0
         '
         'SearchOptionsToolStrip
@@ -365,11 +367,27 @@ Partial Class ExplorerForm
         Me.SearchModeToolStrip.Dock = System.Windows.Forms.DockStyle.Left
         Me.SearchModeToolStrip.GripStyle = System.Windows.Forms.ToolStripGripStyle.Hidden
         Me.SearchModeToolStrip.LayoutStyle = System.Windows.Forms.ToolStripLayoutStyle.HorizontalStackWithOverflow
-        Me.SearchModeToolStrip.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.AllModeButton, Me.FolderModeButton, Me.FileModeButton, Me.MarkdownModeButton, Me.ContentModeButton})
+        Me.SearchModeToolStrip.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.SidebarButton, Me.SidebarButtonSeparator, Me.AllModeButton, Me.FolderModeButton, Me.FileModeButton, Me.MarkdownModeButton, Me.ContentModeButton})
         Me.SearchModeToolStrip.Location = New System.Drawing.Point(2, 2)
         Me.SearchModeToolStrip.Name = "SearchModeToolStrip"
-        Me.SearchModeToolStrip.Size = New System.Drawing.Size(272, 28)
+        Me.SearchModeToolStrip.Size = New System.Drawing.Size(301, 28)
         Me.SearchModeToolStrip.TabIndex = 0
+        '
+        'SidebarButton
+        '
+        Me.SidebarButton.AccessibleName = "サイドバー"
+        Me.SidebarButton.Checked = True
+        Me.SidebarButton.CheckState = System.Windows.Forms.CheckState.Checked
+        Me.SidebarButton.DisplayStyle = System.Windows.Forms.ToolStripItemDisplayStyle.Text
+        Me.SidebarButton.Name = "SidebarButton"
+        Me.SidebarButton.Size = New System.Drawing.Size(23, 25)
+        Me.SidebarButton.Text = "◧"
+        Me.SidebarButton.ToolTipText = "サイドバー（Ctrl+B）"
+        '
+        'SidebarButtonSeparator
+        '
+        Me.SidebarButtonSeparator.Name = "SidebarButtonSeparator"
+        Me.SidebarButtonSeparator.Size = New System.Drawing.Size(6, 28)
         '
         'AllModeButton
         '
@@ -1034,4 +1052,6 @@ Partial Class ExplorerForm
     Friend WithEvents PreviewBottomItem As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents SearchBoxFrame As System.Windows.Forms.Panel
     Friend WithEvents ListIconImageList As System.Windows.Forms.ImageList
+    Friend WithEvents SidebarButton As System.Windows.Forms.ToolStripButton
+    Friend WithEvents SidebarButtonSeparator As System.Windows.Forms.ToolStripSeparator
 End Class
