@@ -6,6 +6,8 @@ Imports MarkdownExplorer.Core.Update
 ''' <summary>更新の準備の段階（ダイアログの進み具合。03 §3.3）。</summary>
 Friend Enum UpdateStage
     Downloading
+    ''' <summary>配布フォルダの zip を読み込んでいる（02 §11.5）。</summary>
+    ReadingFolder
     Extracting
 End Enum
 
@@ -27,14 +29,20 @@ End Class
 ''' <summary>準備のできた更新（展開した新しい版。02 §11.3 の 6）。</summary>
 Friend NotInheritable Class PreparedUpdate
 
-    Friend Sub New(release As ReleaseInfo, packageRoot As String)
+    Friend Sub New(release As ReleaseInfo, packageRoot As String, Optional packageFile As String = Nothing, Optional sha256 As String = Nothing)
         Me.Release = release
         Me.PackageRoot = packageRoot
+        Me.PackageFile = packageFile
+        Me.Sha256 = sha256
     End Sub
 
     Friend ReadOnly Property Release As ReleaseInfo
     ''' <summary>展開した新しい版のフォルダ（根のフォルダの中。更新用の exe もここにある）。</summary>
     Friend ReadOnly Property PackageRoot As String
+    ''' <summary>配布フォルダへ写すために残した zip（<c>update\</c> の中。残さないときは Nothing。02 §11.5）。</summary>
+    Friend ReadOnly Property PackageFile As String
+    ''' <summary><see cref="PackageFile"/> の SHA-256（小文字の 16 進。確かめた値）。</summary>
+    Friend ReadOnly Property Sha256 As String
 
     Friend ReadOnly Property Version As Version
         Get
@@ -62,13 +70,22 @@ End Class
 Friend NotInheritable Class UpdatePreparer
 
     Private ReadOnly _client As UpdateClient
+    Private ReadOnly _folderClient As UpdateFolderClient
     Private ReadOnly _updateFolder As String
     Private ReadOnly _appFolder As String
+    Private ReadOnly _keepPackage As Boolean
 
-    Friend Sub New(client As UpdateClient, updateFolder As String, appFolder As String)
+    ''' <summary>
+    ''' folderClient は配布フォルダの読み書き（配布フォルダのリリースを準備するときに使う）。keepPackage なら、GitHub からダウンロードした zip を展開の後も
+    ''' 消さずに残す（配布フォルダへ写すため。02 §11.5）。
+    ''' </summary>
+    Friend Sub New(client As UpdateClient, updateFolder As String, appFolder As String, Optional folderClient As UpdateFolderClient = Nothing,
+                   Optional keepPackage As Boolean = False)
         _client = client
+        _folderClient = folderClient
         _updateFolder = updateFolder
         _appFolder = appFolder
+        _keepPackage = keepPackage
     End Sub
 
     ''' <summary>準備する。できなければ <see cref="UpdatePrepareException"/>（取り消しは OperationCanceledException）。</summary>
@@ -76,9 +93,9 @@ Friend NotInheritable Class UpdatePreparer
         If release Is Nothing OrElse release.Version Is Nothing Then Throw New ArgumentException("版の形のリリースではありません。", NameOf(release))
         Dim writable As Boolean = Await Task.Run(Function() CanWrite(_appFolder)).ConfigureAwait(False)
         If Not writable Then
-            Throw New UpdatePrepareException("このフォルダには書き込めないので、自動では更新できません。リリースのページから zip をダウンロードして、展開し直してください。" &
-                                             vbCrLf & _appFolder)
+            Throw New UpdatePrepareException("このフォルダには書き込めないので、自動では更新できません。" & ManualInstallText(release.PackageFolder) & vbCrLf & _appFolder)
         End If
+        If release.IsFromFolder Then Return Await PrepareFromFolderAsync(release, progress, cancellation).ConfigureAwait(False)
         Dim problem As String = Nothing
         Dim asset As ReleaseAsset = UpdateCheck.FindPackage(release, problem, _client.AllowedPrefix)
         If asset Is Nothing Then Throw New UpdatePrepareException(problem & "。")
@@ -86,7 +103,7 @@ Friend NotInheritable Class UpdatePreparer
         Dim zip As String = Path.Combine(_updateFolder, asset.Name)
         Try
             ' 接続の開始（プロキシの解決など）で UI スレッドを止めないよう、UI スレッドの外で始める
-            Await Task.Run(Function() _client.DownloadAsync(asset, zip, New DownloadProgress(progress, asset.Size), cancellation)).ConfigureAwait(False)
+            Await Task.Run(Function() _client.DownloadAsync(asset, zip, New StageProgress(progress, UpdateStage.Downloading, asset.Size), cancellation)).ConfigureAwait(False)
         Catch ex As UpdateDownloadException
             Throw New UpdatePrepareException(ex.Message & "。", ex)
         End Try
@@ -98,24 +115,64 @@ Friend NotInheritable Class UpdatePreparer
         If progress IsNot Nothing Then progress.Report(New UpdateProgress(UpdateStage.Extracting, asset.Size, asset.Size))
         Dim version As Version = release.Version
         Dim destination As String = Path.Combine(_updateFolder, "v" & UpdateCheck.VersionText(version))
-        Dim packageRoot As String = Await Task.Run(Function() Extract(zip, destination, version)).ConfigureAwait(False)
+        Dim keep As Boolean = _keepPackage
+        Dim packageRoot As String = Await Task.Run(Function() Extract(zip, destination, version, keep)).ConfigureAwait(False)
+        Return New PreparedUpdate(release, packageRoot, If(keep, zip, Nothing), asset.Sha256)
+    End Function
+
+    ''' <summary>
+    ''' 配布フォルダのリリースを準備する（02 §11.5）: 前の残りを消し、配布フォルダの zip を <c>update\</c> に写して（大きさと、<c>.sha256</c> があれば SHA-256 を
+    ''' 確かめる）、展開する。
+    ''' </summary>
+    Private Async Function PrepareFromFolderAsync(release As ReleaseInfo, progress As IProgress(Of UpdateProgress), cancellation As CancellationToken) As Task(Of PreparedUpdate)
+        If _folderClient Is Nothing Then Throw New InvalidOperationException("配布フォルダの読み書きが渡されていません。")
+        Await Task.Run(Sub() CleanUpdateFolder(_updateFolder)).ConfigureAwait(False)
+        Dim zip As String = Path.Combine(_updateFolder, release.PackageName)
+        If progress IsNot Nothing Then progress.Report(New UpdateProgress(UpdateStage.ReadingFolder, 0, release.PackageSize))
+        Try
+            Await Task.Run(Function() _folderClient.CopyInAsync(release, zip, New StageProgress(progress, UpdateStage.ReadingFolder, release.PackageSize), cancellation)).ConfigureAwait(False)
+        Catch ex As UpdateFolderException
+            Throw New UpdatePrepareException(ex.Message & "。", ex)
+        End Try
+        If cancellation.IsCancellationRequested Then
+            ' 写し終えた直後に取り消された。大きな zip を残さない
+            Await Task.Run(Sub() TryDeleteFile(zip)).ConfigureAwait(False)
+            cancellation.ThrowIfCancellationRequested()
+        End If
+        If progress IsNot Nothing Then progress.Report(New UpdateProgress(UpdateStage.Extracting, release.PackageSize, release.PackageSize))
+        Dim version As Version = release.Version
+        Dim destination As String = Path.Combine(_updateFolder, "v" & UpdateCheck.VersionText(version))
+        Dim packageRoot As String = Await Task.Run(Function() Extract(zip, destination, version, False)).ConfigureAwait(False)
         Return New PreparedUpdate(release, packageRoot)
     End Function
 
-    ''' <summary>展開し、exe の版を確かめる（合わなければ展開したものを消す）。ダウンロードした zip は消す。</summary>
-    Private Shared Function Extract(zip As String, destination As String, version As Version) As String
+    ''' <summary>
+    ''' zip を入れ直すときの案内（02 §11.3 の 1・§11.5）: packageFolder（配布フォルダ。GitHub なら Nothing）があれば配布フォルダの zip、なければリリースのページ。
+    ''' </summary>
+    Friend Shared Function ManualInstallText(packageFolder As String) As String
+        If String.IsNullOrEmpty(packageFolder) Then Return "リリースのページから zip をダウンロードして、展開し直してください。"
+        Return "配布フォルダ（" & packageFolder & "）の zip を展開し直してください。"
+    End Function
+
+    ''' <summary>
+    ''' 展開し、exe の版を確かめる（合わなければ展開したものを消す）。zip は消す（keepZip なら、展開して版が合ったときだけ残す。配布フォルダへ写すため）。
+    ''' </summary>
+    Private Shared Function Extract(zip As String, destination As String, version As Version, keepZip As Boolean) As String
         Dim packageRoot As String
+        Dim extracted As Boolean = False
         Try
             packageRoot = UpdatePackage.Extract(zip, destination, UpdateCheck.PackageFolderName(version))
+            extracted = True
         Catch ex As Exception When TypeOf ex Is InvalidDataException OrElse TypeOf ex Is IOException OrElse TypeOf ex Is UnauthorizedAccessException
-            Throw New UpdatePrepareException("ダウンロードした zip を展開できませんでした（" & ex.Message & "）。", ex)
+            Throw New UpdatePrepareException("zip を展開できませんでした（" & ex.Message & "）。", ex)
         Finally
-            TryDeleteFile(zip)
+            If Not (keepZip AndAlso extracted) Then TryDeleteFile(zip)
         End Try
         Dim exeVersion As Version = UpdatePackage.ReadMainExeVersion(packageRoot)
         If exeVersion Is Nothing OrElse UpdateCheck.Normalize(exeVersion) <> UpdateCheck.Normalize(version) Then
             TryDeleteFolder(destination)
-            Throw New UpdatePrepareException(String.Format("ダウンロードした MarkdownExplorer.exe の版（{0}）が、リリースの版（{1}）と違います。",
+            If keepZip Then TryDeleteFile(zip)
+            Throw New UpdatePrepareException(String.Format("zip の中の MarkdownExplorer.exe の版（{0}）が、リリースの版（{1}）と違います。",
                                                            If(exeVersion Is Nothing, "読めません", exeVersion.ToString()), UpdateCheck.VersionText(version)))
         End If
         Return packageRoot
@@ -170,20 +227,22 @@ Friend NotInheritable Class UpdatePreparer
         End Try
     End Sub
 
-    ''' <summary>受け取ったバイト数を、ダウンロードの段の進み具合にして渡す。</summary>
-    Private NotInheritable Class DownloadProgress
+    ''' <summary>受け取ったバイト数を、その段（ダウンロード・配布フォルダの読み込み）の進み具合にして渡す。</summary>
+    Private NotInheritable Class StageProgress
         Implements IProgress(Of Long)
 
         Private ReadOnly _target As IProgress(Of UpdateProgress)
+        Private ReadOnly _stage As UpdateStage
         Private ReadOnly _total As Long
 
-        Friend Sub New(target As IProgress(Of UpdateProgress), total As Long)
+        Friend Sub New(target As IProgress(Of UpdateProgress), stage As UpdateStage, total As Long)
             _target = target
+            _stage = stage
             _total = total
         End Sub
 
         Public Sub Report(value As Long) Implements IProgress(Of Long).Report
-            If _target IsNot Nothing Then _target.Report(New UpdateProgress(UpdateStage.Downloading, value, _total))
+            If _target IsNot Nothing Then _target.Report(New UpdateProgress(_stage, value, _total))
         End Sub
 
     End Class

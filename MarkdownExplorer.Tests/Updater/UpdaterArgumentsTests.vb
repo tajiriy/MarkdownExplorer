@@ -56,6 +56,26 @@ Public Class UpdaterArgumentsTests
         Assert.IsNull(UpdaterArguments.Parse(Arguments(skip:="open"), _self).OpenPath)
     End Sub
 
+    ''' <summary>
+    ''' 配布フォルダ（--package-from。02 §11.5）は任意: なければ Nothing（0.9.5 までの本体は渡さない）、形が違っても無視して、ほかの引数は受け付ける。
+    ''' 戻せなかったときの案内は、配布フォルダがあればそれを、なければリリースのページを出す。
+    ''' </summary>
+    <TestMethod>
+    Public Sub ParsesOptionalPackageFolder()
+        Dim none As UpdaterArguments = UpdaterArguments.Parse(Arguments(), _self)
+        Assert.IsNull(none.PackageFrom)
+        StringAssert.Contains(Program.ManualInstallText(none), "https://github.com/tajiriy/MarkdownExplorer/releases")
+        Dim given As UpdaterArguments = UpdaterArguments.Parse(Arguments(override:="--package-from=\\server\share\dist\"), _self)
+        Assert.AreEqual("\\server\share\dist", given.PackageFrom)
+        StringAssert.Contains(Program.ManualInstallText(given), "\\server\share\dist")
+        Assert.IsFalse(Program.ManualInstallText(given).Contains("github.com"))
+        For Each bad As String In {"--package-from=relative\dist", "--package-from=", "--package-from=\\?\C:\dist"}
+            Dim options As UpdaterArguments = UpdaterArguments.Parse(Arguments(override:=bad), _self)
+            Assert.IsNotNull(options, "形が違っても、置き換えは進める: " & bad)
+            Assert.IsNull(options.PackageFrom, bad)
+        Next
+    End Sub
+
     ''' <summary>必須の引数がない・形が違う・入れ子・自分が置き換え先の中・本体の exe がない、のどれかなら Nothing（何もしない）。</summary>
     <TestMethod>
     Public Sub RejectsMissingOrUnsafeArguments()

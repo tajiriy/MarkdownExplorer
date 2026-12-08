@@ -302,7 +302,7 @@ Public Class GeneralSettingsPage
     Private Async Sub CheckNowButton_Click(sender As Object, e As EventArgs) Handles CheckNowButton.Click
         CheckNowButton.Enabled = False
         Try
-            Await UpdateCoordinator.CheckNowAsync(FindForm())
+            Await UpdateCoordinator.CheckNowAsync(FindForm(), UpdateSource.FromSettings())
         Catch ex As Exception
             ' 想定外（記録して知らせる。Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Error, "更新の確認の途中で想定外のエラー", ex)

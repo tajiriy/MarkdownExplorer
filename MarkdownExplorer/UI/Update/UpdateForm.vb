@@ -25,10 +25,17 @@ Public Class UpdateForm
         Icon = AppIcons.Application
     End Sub
 
-    ''' <summary>出す前に呼ぶ。quiet なら、アクティブにせず既定のボタンを置かない（起動時の確認）。</summary>
-    Friend Sub Setup(release As ReleaseInfo, current As Version, quiet As Boolean)
+    ''' <summary>GitHub から更新するときに zip を写す配布フォルダ（なければ Nothing。02 §11.5）。</summary>
+    Private _copyFolder As String
+
+    ''' <summary>
+    ''' 出す前に呼ぶ。quiet なら、アクティブにせず既定のボタンを置かない（起動時の確認）。copyFolder は、GitHub から更新するときに zip を写す配布フォルダ
+    ''' （なければ Nothing）。
+    ''' </summary>
+    Friend Sub Setup(release As ReleaseInfo, current As Version, quiet As Boolean, copyFolder As String)
         _release = release
         _quiet = quiet
+        _copyFolder = copyFolder
         HeadlineLabel.Text = String.Format("MarkdownExplorer {0} があります（今の版は {1}）", UpdateCheck.VersionText(release.Version), UpdateCheck.VersionText(current))
         Dim notes As String = If(release.Notes, "").Replace(vbCrLf, vbLf).Replace(vbCr, vbLf).Replace(vbLf, vbCrLf).Trim()
         NotesTextBox.Text = If(notes.Length = 0, "（リリースノートはありません）", notes)
@@ -57,7 +64,7 @@ Public Class UpdateForm
         DownloadProgressBar.Style = ProgressBarStyle.Continuous
         DownloadProgressBar.Value = 0
         DownloadProgressBar.Visible = True
-        SetStatus("ダウンロードしています…", problem:=False)
+        SetStatus(If(_release IsNot Nothing AndAlso _release.IsFromFolder, "配布フォルダから読み込んでいます…", "ダウンロードしています…"), problem:=False)
         AcceptButton = Nothing
         CancelButton = StopButton
     End Sub
@@ -100,7 +107,7 @@ Public Class UpdateForm
         _cancellation = New CancellationTokenSource()
         ShowPreparing()
         Try
-            _prepared = Await UpdateCoordinator.PrepareAsync(_release, New Progress(Of UpdateProgress)(AddressOf OnProgress), _cancellation.Token)
+            _prepared = Await UpdateCoordinator.PrepareAsync(_release, _copyFolder IsNot Nothing, New Progress(Of UpdateProgress)(AddressOf OnProgress), _cancellation.Token)
             If IsDisposed Then
                 ' 準備の間に閉じた（取り消しが間に合わなかった）。展開したものを残さない
                 UpdateCoordinator.Discard()
@@ -133,7 +140,8 @@ Public Class UpdateForm
         End If
         Dim total As Long = Math.Max(1, progress.Total)
         DownloadProgressBar.Value = CInt(Math.Min(100, progress.Received * 100 \ total))
-        SetStatus(String.Format(Globalization.CultureInfo.CurrentCulture, "ダウンロードしています… {0:N1} MB／{1:N1} MB", progress.Received / 1048576.0, total / 1048576.0), problem:=False)
+        Dim action As String = If(progress.Stage = UpdateStage.ReadingFolder, "配布フォルダから読み込んでいます…", "ダウンロードしています…")
+        SetStatus(String.Format(Globalization.CultureInfo.CurrentCulture, "{0} {1:N1} MB／{2:N1} MB", action, progress.Received / 1048576.0, total / 1048576.0), problem:=False)
     End Sub
 
     ''' <summary>[やめる]: ダウンロードの間は取り消す。準備ができた後は、展開したものを捨てて閉じる。</summary>

@@ -108,6 +108,7 @@
     <Compile Include="App\UserStyleService.vb" />
     <Compile Include="UI\Controls\UserStyleCommands.vb" />
     <Compile Include="Platform\UpdateClient.vb" />
+    <Compile Include="Platform\UpdateFolderClient.vb" />
     <Compile Include="App\HostForm.vb">
       <SubType>Form</SubType>
     </Compile>
