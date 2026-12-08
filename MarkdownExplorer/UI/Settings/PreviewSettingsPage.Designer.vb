@@ -109,7 +109,7 @@ Partial Class PreviewSettingsPage
         Me.PositionNoteLabel.Name = "PositionNoteLabel"
         Me.PositionNoteLabel.Size = New System.Drawing.Size(600, 40)
         Me.PositionNoteLabel.TabIndex = 2
-        Me.PositionNoteLabel.Text = "下に出すと、プレビューを幅いっぱいに出せます（一覧はその上）。すべてのエクスプローラウィンドウに効きます。この PC だけの設定で、設定のエクスポート／インポートでは移しません。"
+        Me.PositionNoteLabel.Text = "下に出すと、プレビューを幅いっぱいに出せます。エクスプローラのツールバーの ▾ でも替えられ、すべてのウィンドウに効きます。この PC だけの設定で、エクスポート／インポートでは移しません。"
         '
         'LimitCaptionLabel
         '

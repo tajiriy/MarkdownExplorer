@@ -37,6 +37,9 @@ Partial Class ExplorerForm
         Me.CommandToolStrip = New System.Windows.Forms.ToolStrip()
         Me.RefreshButton = New System.Windows.Forms.ToolStripButton()
         Me.PreviewButton = New System.Windows.Forms.ToolStripButton()
+        Me.PreviewPositionButton = New System.Windows.Forms.ToolStripDropDownButton()
+        Me.PreviewRightItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.PreviewBottomItem = New System.Windows.Forms.ToolStripMenuItem()
         Me.SettingsButton = New System.Windows.Forms.ToolStripButton()
         Me.NavigationToolStrip = New System.Windows.Forms.ToolStrip()
         Me.BackButton = New System.Windows.Forms.ToolStripButton()
@@ -191,7 +194,7 @@ Partial Class ExplorerForm
         Me.CommandToolStrip.Dock = System.Windows.Forms.DockStyle.Right
         Me.CommandToolStrip.GripStyle = System.Windows.Forms.ToolStripGripStyle.Hidden
         Me.CommandToolStrip.LayoutStyle = System.Windows.Forms.ToolStripLayoutStyle.HorizontalStackWithOverflow
-        Me.CommandToolStrip.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.RefreshButton, Me.PreviewButton, Me.SettingsButton})
+        Me.CommandToolStrip.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.RefreshButton, Me.PreviewButton, Me.PreviewPositionButton, Me.SettingsButton})
         Me.CommandToolStrip.Location = New System.Drawing.Point(1101, 2)
         Me.CommandToolStrip.Name = "CommandToolStrip"
         Me.CommandToolStrip.Size = New System.Drawing.Size(81, 28)
@@ -216,6 +219,27 @@ Partial Class ExplorerForm
         Me.PreviewButton.Size = New System.Drawing.Size(23, 25)
         Me.PreviewButton.Text = "◨"
         Me.PreviewButton.ToolTipText = "プレビューペイン（Alt+P）"
+        '
+        'PreviewPositionButton
+        '
+        Me.PreviewPositionButton.AccessibleName = "プレビューの位置"
+        Me.PreviewPositionButton.DisplayStyle = System.Windows.Forms.ToolStripItemDisplayStyle.None
+        Me.PreviewPositionButton.DropDownItems.AddRange(New System.Windows.Forms.ToolStripItem() {Me.PreviewRightItem, Me.PreviewBottomItem})
+        Me.PreviewPositionButton.Name = "PreviewPositionButton"
+        Me.PreviewPositionButton.Size = New System.Drawing.Size(13, 25)
+        Me.PreviewPositionButton.ToolTipText = "プレビューの位置"
+        '
+        'PreviewRightItem
+        '
+        Me.PreviewRightItem.Name = "PreviewRightItem"
+        Me.PreviewRightItem.Size = New System.Drawing.Size(180, 22)
+        Me.PreviewRightItem.Text = "右に表示"
+        '
+        'PreviewBottomItem
+        '
+        Me.PreviewBottomItem.Name = "PreviewBottomItem"
+        Me.PreviewBottomItem.Size = New System.Drawing.Size(180, 22)
+        Me.PreviewBottomItem.Text = "下に表示"
         '
         'SettingsButton
         '
@@ -1005,6 +1029,9 @@ Partial Class ExplorerForm
     Friend WithEvents ImportPinsMenuItem As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents PreviewReloadTimer As System.Windows.Forms.Timer
     Friend WithEvents PreviewButton As System.Windows.Forms.ToolStripButton
+    Friend WithEvents PreviewPositionButton As System.Windows.Forms.ToolStripDropDownButton
+    Friend WithEvents PreviewRightItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents PreviewBottomItem As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents SearchBoxFrame As System.Windows.Forms.Panel
     Friend WithEvents ListIconImageList As System.Windows.Forms.ImageList
 End Class

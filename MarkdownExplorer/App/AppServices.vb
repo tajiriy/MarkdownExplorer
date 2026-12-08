@@ -509,6 +509,17 @@ Friend NotInheritable Class AppServices
         RaiseEvent ViewerThemeChanged(Nothing, EventArgs.Empty)
     End Sub
 
+    ''' <summary>
+    ''' プレビューの位置を、設定ウィンドウの外（エクスプローラのツールバーの ▾）で替えた（UI スレッドで起きる）。設定ウィンドウのプレビューのページが、
+    ''' 表示の値を合わせる（古い値を書き戻さない。07 §1 #324。M4-83）。購読した側は、閉じるときに外す。
+    ''' </summary>
+    Friend Shared Event PreviewPositionChanged As EventHandler
+
+    ''' <summary>プレビューの位置を替えたことを知らせる（<see cref="PreviewPositionChanged"/>）。</summary>
+    Friend Shared Sub NotifyPreviewPositionChanged()
+        RaiseEvent PreviewPositionChanged(Nothing, EventArgs.Empty)
+    End Sub
+
     ''' <summary>利用の記録を 1 本ずつ書く（データベースへの書き込みを重ねない）。</summary>
     Private Shared ReadOnly UsageGate As New Threading.SemaphoreSlim(1, 1)
 

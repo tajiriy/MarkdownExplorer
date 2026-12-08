@@ -126,6 +126,58 @@ Public Class PreviewSettingsPage
         ExtensionsTextBox.Text = String.Join(" ", New PreviewSettings().TextExtensions)
     End Sub
 
+    ''' <summary>エクスプローラのツールバーの ▾ での位置の変更を見ている（ページのハンドルを作ってから、壊すまで。M4-83）。</summary>
+    Private _watchingPosition As Boolean
+
+    ''' <summary>ページのハンドルを作った（初めてページを開いた）。ツールバーの ▾ での位置の変更を見始める。</summary>
+    Private Sub PreviewSettingsPage_HandleCreated(sender As Object, e As EventArgs) Handles Me.HandleCreated
+        If RecreatingHandle OrElse _watchingPosition Then Return
+        AddHandler AppServices.PreviewPositionChanged, AddressOf AppServices_PreviewPositionChanged
+        _watchingPosition = True
+        ' ハンドルがない間に変わっていたら、ここで合わせる
+        SyncPosition()
+    End Sub
+
+    Private Sub PreviewSettingsPage_HandleDestroyed(sender As Object, e As EventArgs) Handles Me.HandleDestroyed
+        If RecreatingHandle Then Return
+        StopWatchingPosition()
+    End Sub
+
+    Private Sub PreviewSettingsPage_Disposed(sender As Object, e As EventArgs) Handles Me.Disposed
+        StopWatchingPosition()
+    End Sub
+
+    Private Sub StopWatchingPosition()
+        If Not _watchingPosition Then Return
+        RemoveHandler AppServices.PreviewPositionChanged, AddressOf AppServices_PreviewPositionChanged
+        _watchingPosition = False
+    End Sub
+
+    Private Sub AppServices_PreviewPositionChanged(sender As Object, e As EventArgs)
+        If IsDisposed Then Return
+        SyncPosition()
+    End Sub
+
+    ''' <summary>
+    ''' ツールバーの ▾ で替えた位置に、ページの表示を合わせる（02 §10。07 §1 #324）。ページで変えていなければ表示も替え、変えていればその選択を残す
+    ''' （読み込んだときの値は新しい値にして、適用でページの選択だけを書く）。
+    ''' </summary>
+    Private Sub SyncPosition()
+        Dim current As PreviewPosition = AppServices.Settings.Explorer.PreviewPosition
+        If current = _loadedPosition Then Return
+        Dim edited As Boolean = SelectedPosition() <> _loadedPosition
+        _loadedPosition = current
+        If Not edited Then
+            _loading = True
+            Try
+                ShowPosition(current)
+            Finally
+                _loading = False
+            End Try
+        End If
+        RaiseEvent DirtyChanged(Me, EventArgs.Empty)
+    End Sub
+
     ''' <summary>選んでいるプレビューの位置。</summary>
     Private Function SelectedPosition() As PreviewPosition
         Return If(BottomRadioButton.Checked, PreviewPosition.Bottom, PreviewPosition.Right)
