@@ -1,18 +1,21 @@
 ﻿# MarkdownExplorer リリーススクリプト (PowerShell)
-# AssemblyInfo.vb のバージョンで GitHub リリースを作成し、配布 zip をアップロードする。
+# AssemblyInfo.vb のバージョンで GitHub リリースを作成し、配布 zip（と、その .sha256・リリースノートの .md）をアップロードする。
 # 手順の機械的な部分（ビルド・テスト・zip 化・tag・push・gh release）をここに固定し、ぶれをなくす。
 # リリースノートの本文（-NotesFile）は呼び出し側で用意する。
 # Windows PowerShell 5.1 と PowerShell 7 のどちらでも動く。
 #
 # 使い方:
 #   .\release.ps1 -NotesFile release-notes-v0.1.0.md             # リリースを作成する
-#   .\release.ps1 -NotesFile release-notes-v0.1.0.md -DryRun      # 検証のみ（push・リリースはしない。zip は dist\ に残す）
+#   .\release.ps1 -NotesFile release-notes-v0.1.0.md -DryRun      # 検証のみ（push・リリースはしない。zip・.sha256・.md は dist\ に残す）
 #   .\release.ps1 -NotesFile release-notes-v0.1.0.md -SkipTests   # 単体テストを省略する（非推奨）
 #   .\release.ps1 -NotesFile release-notes-v0.1.0.md -SkipPerformanceTests   # 性能テストだけを省略する（PC の状態で時間の目標を測れないとき。ユーザーが認めたときだけ）
 #
 # 配布 zip（dist\MarkdownExplorer-vX.Y.Z-win-x64.zip）には、Release ビルドの出力フォルダ
 # （MarkdownExplorer\bin\Release）の中身を、pdb と XML ドキュメントを除いてすべて入れる。
 # 実行時に必要なファイル（NuGet の DLL、runtimes\ のネイティブ DLL、Assets\web など）は出力フォルダに出しておくこと。
+# zip の隣には、社内の配布フォルダ（docs/02 §11.5）に zip と一緒に置く 2 つのファイルも作り、リリースに添える:
+#   MarkdownExplorer-vX.Y.Z-win-x64.zip.sha256  zip の SHA-256（「<16 進 64 文字>  <zip の名前>」の 1 行。sha256sum の形）
+#   MarkdownExplorer-vX.Y.Z-win-x64.md          リリースノート（-NotesFile の中身。UTF-8、BOM なし、改行は CRLF）
 
 param(
     [Parameter(Mandatory = $true)][string]$NotesFile,
@@ -201,7 +204,10 @@ $baseName = "$appName-$tag-win-x64"
 $dist = Join-Path $scriptDir "dist"
 $staging = Join-Path $dist $baseName
 $zip = Join-Path $dist "$baseName.zip"
-foreach ($path in @($staging, $zip)) {
+$zipName = Split-Path $zip -Leaf
+$sha256File = "$zip.sha256"
+$notesCopy = Join-Path $dist "$baseName.md"
+foreach ($path in @($staging, $zip, $sha256File, $notesCopy)) {
     if (Test-Path $path) { Remove-Item $path -Recurse -Force }
 }
 New-Item -ItemType Directory -Path $staging -Force | Out-Null
@@ -239,15 +245,26 @@ $fileCount = @(Get-ChildItem $staging -Recurse -File).Count
 Remove-Item $staging -Recurse -Force
 
 $zipMB = [math]::Round((Get-Item $zip).Length / 1MB, 1)
-Write-Host "zip を作成しました: $(Split-Path $zip -Leaf)（$fileCount ファイル、$zipMB MB）" -ForegroundColor Green
+Write-Host "zip を作成しました: $zipName（$fileCount ファイル、$zipMB MB）" -ForegroundColor Green
+
+# --- 7. 配布フォルダに zip と一緒に置くファイル（docs/02 §11.5。アプリが配布フォルダへ写すときと同じ形） ---
+# .sha256: 読み込む PC が、写した zip の壊れを見つけるのに使う（ASCII）
+$hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+[System.IO.File]::WriteAllText($sha256File, "$hash  $zipName`r`n", [System.Text.Encoding]::ASCII)
+# .md: 配布フォルダから更新する PC に出すリリースノート。BOM があれば従って読み（なければ UTF-8）、BOM なしの UTF-8・CRLF で書く
+$notesText = [System.IO.File]::ReadAllText($NotesFile)
+$notesText = $notesText -replace "`r`n", "`n" -replace "`r", "`n" -replace "`n", "`r`n"
+[System.IO.File]::WriteAllText($notesCopy, $notesText, (New-Object System.Text.UTF8Encoding $false))
+Write-Host "配布フォルダ用のファイルを作成しました: $(Split-Path $sha256File -Leaf)、$(Split-Path $notesCopy -Leaf)" -ForegroundColor Green
+$assets = @($zip, $sha256File, $notesCopy)
 
 if ($DryRun) {
-    Write-Host "=== DryRun: push とリリースの作成は省略しました（zip は残しています） ===" -ForegroundColor Yellow
-    Write-Host "zip: $zip"
+    Write-Host "=== DryRun: push とリリースの作成は省略しました（zip・.sha256・.md は残しています） ===" -ForegroundColor Yellow
+    foreach ($asset in $assets) { Write-Host $asset }
     exit 0
 }
 
-# --- 7. push とタグ ---
+# --- 8. push とタグ ---
 Write-Host "=== push と tag ===" -ForegroundColor Cyan
 git push origin HEAD
 if ($LASTEXITCODE -ne 0) { Fail "git push origin HEAD に失敗しました" }
@@ -256,15 +273,15 @@ if ($LASTEXITCODE -ne 0) { Fail "git tag $tag に失敗しました" }
 git push origin $tag
 if ($LASTEXITCODE -ne 0) { Fail "タグ $tag の push に失敗しました（ローカルのタグは git tag -d $tag で消せます）" }
 
-# --- 8. リリースの作成と zip のアップロード（リリースの URL は gh が表示する） ---
+# --- 9. リリースの作成と、zip・.sha256・.md のアップロード（リリースの URL は gh が表示する） ---
 Write-Host "=== gh release create ===" -ForegroundColor Cyan
-gh release create $tag --title "$appName $tag" --notes-file $NotesFile $zip
+gh release create $tag --title "$appName $tag" --notes-file $NotesFile @assets
 if ($LASTEXITCODE -ne 0) {
     Fail ("gh release create に失敗しました。タグ $tag は push 済みです。原因を取り除いてから、次のコマンドで作成してください:`n" +
-        "  gh release create $tag --title `"$appName $tag`" --notes-file `"$NotesFile`" `"$zip`"")
+        "  gh release create $tag --title `"$appName $tag`" --notes-file `"$NotesFile`" " + (($assets | ForEach-Object { "`"$_`"" }) -join " "))
 }
 
-# --- 9. 後始末 ---
-Remove-Item $zip -Force
+# --- 10. 後始末 ---
+foreach ($asset in $assets) { Remove-Item $asset -Force }
 if (-not (Get-ChildItem $dist -Force)) { Remove-Item $dist -Force }
 Write-Host "完了: リリース $tag を作成しました" -ForegroundColor Green
