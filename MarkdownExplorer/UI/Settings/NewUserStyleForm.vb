@@ -3,9 +3,10 @@ Imports MarkdownExplorer.Core.FileSystem
 Imports MarkdownExplorer.Core.Logging
 
 ''' <summary>
-''' 「独自スタイルを追加」のダイアログ（02 §7.8・03 §3.2。M4-75）。名前を入れると、作る場所か使えない理由を出し、OK でスタイルのフォルダにひな形から CSS を作る
-''' （UI スレッドの外で、場所ごとの関所の長い順番を通す）。すでにある名前かは、開くときに渡された一覧で確かめ（打つたびにファイルを見に行かない）、作るときに
-''' 同じ名前のファイルがあった・作れなかったときは、理由を出してダイアログに戻る。配置と表示文字列はデザイナにあり、ここには確かめと作る処理だけを書く。
+''' 「独自スタイルを追加」のダイアログ（02 §7.8・03 §3.2。M4-75・M4-86）。名前を入れると、作る場所か使えない理由を出し、OK でスタイルのフォルダに、もとにするもの
+''' （ひな形か見本「くっきり」）から CSS を作る（UI スレッドの外で、場所ごとの関所の長い順番を通す）。見本を選んだとき、名前の欄が空なら見本の名前を入れる。
+''' すでにある名前かは、開くときに渡された一覧で確かめ（打つたびにファイルを見に行かない）、作るときに同じ名前のファイルがあった・作れなかったときは、理由を
+''' 出してダイアログに戻る。配置と表示文字列（もとにするものの項目は、<see cref="UserStyleBase"/> の順）はデザイナにあり、ここには確かめと作る処理だけを書く。
 ''' </summary>
 Public Class NewUserStyleForm
 
@@ -20,6 +21,9 @@ Public Class NewUserStyleForm
 
     ''' <summary>作っている途中（閉じさせない）。</summary>
     Private _creating As Boolean
+
+    ''' <summary>見本を選んだときに名前の欄に入れた名前（利用者が直したら Nothing。ひな形に戻したときに空に戻すかを決める）。</summary>
+    Private _filledName As String
 
     ''' <summary>デザイナ用。</summary>
     Public Sub New()
@@ -36,7 +40,33 @@ Public Class NewUserStyleForm
         _folder = folder
         _createFolder = createFolder
         _existing = If(existing, Array.Empty(Of String)())
+        ' もとにするものの既定はひな形（02 §7.8）
+        BaseComboBox.SelectedIndex = 0
         UpdateState()
+    End Sub
+
+    ''' <summary>選んでいる、もとにするもの（ドロップダウンの項目の順。1 番目がひな形、2 番目が見本「くっきり」）。</summary>
+    Private ReadOnly Property SelectedBase As UserStyleBase
+        Get
+            Return If(BaseComboBox.SelectedIndex = 1, UserStyleBase.Crisp, UserStyleBase.Template)
+        End Get
+    End Property
+
+    ''' <summary>
+    ''' 見本を選んだとき、名前の欄が空（前後の空白を除いて）なら見本の名前を入れる（すでにあれば、名前の確かめで OK を押せない）。入れた名前を利用者が直さない
+    ''' ままひな形に戻したら、空に戻す（名前を打ってから見本を選んだとき・直したときは、名前を替えない。02 §7.8）。
+    ''' </summary>
+    Private Sub BaseComboBox_SelectedIndexChanged(sender As Object, e As EventArgs) Handles BaseComboBox.SelectedIndexChanged
+        If SelectedBase = UserStyleBase.Crisp Then
+            If NameTextBox.Text.Trim().Length = 0 Then
+                ' 先に覚えてから入れる（入れたときの TextChanged で、直したとみなさない）
+                _filledName = UserStyleCatalog.CrispSampleName
+                NameTextBox.Text = _filledName
+            End If
+        ElseIf _filledName IsNot Nothing Then
+            _filledName = Nothing
+            NameTextBox.Text = ""
+        End If
     End Sub
 
     ''' <summary>作った独自スタイルの名前（作らなかったら Nothing）。</summary>
@@ -46,6 +76,8 @@ Public Class NewUserStyleForm
     Friend ReadOnly Property CreatedPath As String
 
     Private Sub NameTextBox_TextChanged(sender As Object, e As EventArgs) Handles NameTextBox.TextChanged
+        ' 見本の名前を入れた後に利用者が直したら、ひな形に戻しても消さない
+        If _filledName IsNot Nothing AndAlso Not String.Equals(NameTextBox.Text, _filledName, StringComparison.Ordinal) Then _filledName = Nothing
         UpdateState()
     End Sub
 
@@ -63,23 +95,24 @@ Public Class NewUserStyleForm
         CreateButton.Enabled = Not _creating AndAlso problem = UserStyleNameProblem.None
     End Sub
 
-    ''' <summary>OK: ひな形から作る（UI スレッドの外で）。作れたら閉じ、作れなければ理由を出して戻る。</summary>
+    ''' <summary>OK: もとにするものから作る（UI スレッドの外で）。作れたら閉じ、作れなければ理由を出して戻る。</summary>
     Private Async Sub CreateButton_Click(sender As Object, e As EventArgs) Handles CreateButton.Click
         Dim name As String = NameTextBox.Text.Trim()
         If _creating OrElse UserStyleCatalog.CheckNewName(name, _existing) <> UserStyleNameProblem.None Then Return
         Dim path As String = UserStyleCatalog.PathFor(_folder, name)
         Dim folder As String = _folder
         Dim createFolder As Boolean = _createFolder
+        Dim base As UserStyleBase = SelectedBase
         SetCreating(True)
         Dim problem As String = Nothing
         Try
-            Dim result As GateResult(Of UserStyleCreateOutcome) = Await AppServices.PreviewReads.RunLongAsync(path, Function() UserStyleFile.Create(folder, name, createFolder), ReadGate.LongReadTimeout)
+            Dim result As GateResult(Of UserStyleCreateOutcome) = Await AppServices.PreviewReads.RunLongAsync(path, Function() UserStyleFile.Create(folder, name, createFolder, base), ReadGate.LongReadTimeout)
             If result.Outcome <> GateOutcome.Completed Then
                 problem = "時間内に作れませんでした（後で作られることがあります）。"
             Else
                 Select Case result.Value
                     Case UserStyleCreateOutcome.Created
-                        AppServices.Log.Write(LogLevel.Info, "独自スタイルを作った: " & path)
+                        AppServices.Log.Write(LogLevel.Info, "独自スタイルを作った（" & If(base = UserStyleBase.Crisp, "見本「" & UserStyleCatalog.CrispSampleName & "」", "ひな形") & "から）: " & path)
                         _CreatedName = name
                         _CreatedPath = path
                     Case UserStyleCreateOutcome.FolderMissing
@@ -112,6 +145,7 @@ Public Class NewUserStyleForm
     Private Sub SetCreating(creating As Boolean)
         _creating = creating
         NameTextBox.Enabled = Not creating
+        BaseComboBox.Enabled = Not creating
         CancelCreateButton.Enabled = Not creating
         UpdateState()
     End Sub

@@ -24,6 +24,8 @@ Partial Class NewUserStyleForm
     Private Sub InitializeComponent()
         Me.NameLabel = New System.Windows.Forms.Label()
         Me.NameTextBox = New System.Windows.Forms.TextBox()
+        Me.BaseLabel = New System.Windows.Forms.Label()
+        Me.BaseComboBox = New System.Windows.Forms.ComboBox()
         Me.InfoLabel = New System.Windows.Forms.Label()
         Me.CreateButton = New System.Windows.Forms.Button()
         Me.CancelCreateButton = New System.Windows.Forms.Button()
@@ -48,24 +50,46 @@ Partial Class NewUserStyleForm
         Me.NameTextBox.Size = New System.Drawing.Size(448, 23)
         Me.NameTextBox.TabIndex = 1
         '
+        'BaseLabel
+        '
+        Me.BaseLabel.AutoSize = True
+        Me.BaseLabel.Location = New System.Drawing.Point(16, 68)
+        Me.BaseLabel.Name = "BaseLabel"
+        Me.BaseLabel.Size = New System.Drawing.Size(104, 15)
+        Me.BaseLabel.TabIndex = 2
+        Me.BaseLabel.Text = "もとにするもの(&B)"
+        '
+        'BaseComboBox
+        '
+        Me.BaseComboBox.AccessibleName = "もとにするもの"
+        Me.BaseComboBox.Anchor = CType(((System.Windows.Forms.AnchorStyles.Top Or System.Windows.Forms.AnchorStyles.Left) _
+            Or System.Windows.Forms.AnchorStyles.Right), System.Windows.Forms.AnchorStyles)
+        Me.BaseComboBox.DropDownStyle = System.Windows.Forms.ComboBoxStyle.DropDownList
+        Me.BaseComboBox.FormattingEnabled = True
+        Me.BaseComboBox.Items.AddRange(New Object() {"ひな形（使い方の説明と、コメントにした例）", "見本「くっきり」（見出し・引用・コード・表をくっきりさせる）"})
+        Me.BaseComboBox.Location = New System.Drawing.Point(16, 88)
+        Me.BaseComboBox.Name = "BaseComboBox"
+        Me.BaseComboBox.Size = New System.Drawing.Size(448, 23)
+        Me.BaseComboBox.TabIndex = 3
+        '
         'InfoLabel
         '
         Me.InfoLabel.Anchor = CType(((System.Windows.Forms.AnchorStyles.Top Or System.Windows.Forms.AnchorStyles.Left) _
             Or System.Windows.Forms.AnchorStyles.Right), System.Windows.Forms.AnchorStyles)
         Me.InfoLabel.AutoEllipsis = True
-        Me.InfoLabel.Location = New System.Drawing.Point(16, 68)
+        Me.InfoLabel.Location = New System.Drawing.Point(16, 120)
         Me.InfoLabel.Name = "InfoLabel"
         Me.InfoLabel.Size = New System.Drawing.Size(448, 36)
-        Me.InfoLabel.TabIndex = 2
+        Me.InfoLabel.TabIndex = 4
         '
         'CreateButton
         '
         Me.CreateButton.Anchor = CType((System.Windows.Forms.AnchorStyles.Bottom Or System.Windows.Forms.AnchorStyles.Right), System.Windows.Forms.AnchorStyles)
         Me.CreateButton.Enabled = False
-        Me.CreateButton.Location = New System.Drawing.Point(264, 116)
+        Me.CreateButton.Location = New System.Drawing.Point(264, 168)
         Me.CreateButton.Name = "CreateButton"
         Me.CreateButton.Size = New System.Drawing.Size(96, 30)
-        Me.CreateButton.TabIndex = 3
+        Me.CreateButton.TabIndex = 5
         Me.CreateButton.Text = "OK"
         Me.CreateButton.UseVisualStyleBackColor = True
         '
@@ -73,10 +97,10 @@ Partial Class NewUserStyleForm
         '
         Me.CancelCreateButton.Anchor = CType((System.Windows.Forms.AnchorStyles.Bottom Or System.Windows.Forms.AnchorStyles.Right), System.Windows.Forms.AnchorStyles)
         Me.CancelCreateButton.DialogResult = System.Windows.Forms.DialogResult.Cancel
-        Me.CancelCreateButton.Location = New System.Drawing.Point(368, 116)
+        Me.CancelCreateButton.Location = New System.Drawing.Point(368, 168)
         Me.CancelCreateButton.Name = "CancelCreateButton"
         Me.CancelCreateButton.Size = New System.Drawing.Size(96, 30)
-        Me.CancelCreateButton.TabIndex = 4
+        Me.CancelCreateButton.TabIndex = 6
         Me.CancelCreateButton.Text = "キャンセル"
         Me.CancelCreateButton.UseVisualStyleBackColor = True
         '
@@ -86,10 +110,12 @@ Partial Class NewUserStyleForm
         Me.AutoScaleDimensions = New System.Drawing.SizeF(96.0!, 96.0!)
         Me.AutoScaleMode = System.Windows.Forms.AutoScaleMode.Dpi
         Me.CancelButton = Me.CancelCreateButton
-        Me.ClientSize = New System.Drawing.Size(480, 160)
+        Me.ClientSize = New System.Drawing.Size(480, 212)
         Me.Controls.Add(Me.CancelCreateButton)
         Me.Controls.Add(Me.CreateButton)
         Me.Controls.Add(Me.InfoLabel)
+        Me.Controls.Add(Me.BaseComboBox)
+        Me.Controls.Add(Me.BaseLabel)
         Me.Controls.Add(Me.NameTextBox)
         Me.Controls.Add(Me.NameLabel)
         Me.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
@@ -107,6 +133,8 @@ Partial Class NewUserStyleForm
 
     Friend WithEvents NameLabel As System.Windows.Forms.Label
     Friend WithEvents NameTextBox As System.Windows.Forms.TextBox
+    Friend WithEvents BaseLabel As System.Windows.Forms.Label
+    Friend WithEvents BaseComboBox As System.Windows.Forms.ComboBox
     Friend WithEvents InfoLabel As System.Windows.Forms.Label
     Friend WithEvents CreateButton As System.Windows.Forms.Button
     Friend WithEvents CancelCreateButton As System.Windows.Forms.Button
