@@ -91,6 +91,48 @@ Partial Class ExplorerForm
         AppServices.Settings.Explorer.ShowPreview = Not _previewHidden
     End Sub
 
+    Private Sub PreviewRightItem_Click(sender As Object, e As EventArgs) Handles PreviewRightItem.Click
+        ChoosePreviewPosition(Core.Settings.PreviewPosition.Right)
+    End Sub
+
+    Private Sub PreviewBottomItem_Click(sender As Object, e As EventArgs) Handles PreviewBottomItem.Click
+        ChoosePreviewPosition(Core.Settings.PreviewPosition.Bottom)
+    End Sub
+
+    ''' <summary>
+    ''' ツールバーの ▾ でプレビューの位置を選んだ（02 §6.1。M4-83）。替わったら、設定（メモリ。保存は終了時など）に書いて、開いているエクスプローラウィンドウの
+    ''' すべてに効かせ、設定ウィンドウのプレビューのページに知らせる。このウィンドウでプレビューを隠していれば、今と同じ位置でも出す（Alt+P と同じく、表示の
+    ''' 状態を設定に書く。ほかのウィンドウの表示／非表示は変えない）。
+    ''' </summary>
+    Private Sub ChoosePreviewPosition(position As Core.Settings.PreviewPosition)
+        Dim settings As Core.Settings.ExplorerSettings = AppServices.Settings.Explorer
+        If settings.PreviewPosition <> position Then
+            settings.PreviewPosition = position
+            AppServices.Log.Write(LogLevel.Info, "プレビューの位置を替えた: " & position.ToString())
+            For Each window As ExplorerForm In Application.OpenForms.OfType(Of ExplorerForm)().ToList()
+                Try
+                    window.ApplyPreviewPosition()
+                Catch ex As Exception
+                    ' 想定外（記録して、ほかのウィンドウには効かせる。ウィンドウを開き直せば効く）
+                    AppServices.Log.Write(LogLevel.Error, "プレビューの位置を、開いているウィンドウへ渡せなかった", ex)
+                End Try
+            Next
+            AppServices.NotifyPreviewPositionChanged()
+        End If
+        If _previewHidden Then TogglePreviewPane()
+    End Sub
+
+    ''' <summary>ツールバーの [Pv] の絵と、▾ のメニューの印を、プレビューの位置に合わせる（03 §1.1。M4-83）。</summary>
+    Private Sub ShowPreviewPositionInToolbar(bottom As Boolean)
+        PreviewButton.Text = If(bottom, BottomPreviewGlyph, RightPreviewGlyph)
+        PreviewRightItem.Checked = Not bottom
+        PreviewBottomItem.Checked = bottom
+    End Sub
+
+    ''' <summary>[Pv] の絵（右に出しているとき ◨、下に出しているとき ⬓）。</summary>
+    Private Const RightPreviewGlyph As String = ChrW(&H25E8)
+    Private Const BottomPreviewGlyph As String = ChrW(&H2B13)
+
     ''' <summary>
     ''' プレビューペインを隠す・出す。隠すときは、読み込みと監視をやめて中身を消し（隠したまま古い表示や監視を持ち続けない）、プレビューにフォーカスがあれば
     ''' 一覧へ移す。出すときは、覚えている幅に戻し、選んでいる項目を出す（WebView2 をまだ用意していなければ、ここで用意を始める）。
@@ -131,11 +173,12 @@ Partial Class ExplorerForm
             If hadFocus Then ItemList.Focus()
             Return
         End If
-        ' 隠している間に大きさが変わっても、覚えている幅で出す（出す途中の分割の位置の変化も、利用者が変えた幅として覚え直さない）
+        ' 隠している間に大きさが変わっても、覚えている大きさ（右なら幅、下なら高さ。M4-81）で出す（出す途中の分割の位置の変化も、利用者が変えた大きさとして
+        ' 覚え直さない）
         _applyingDpiLayout = True
         Try
             ContentSplit.Panel2Collapsed = False
-            SetSplitterDistance(ContentSplit, ContentSplit.Width - ContentSplit.SplitterWidth - ToDevice(_logicalPreviewWidth))
+            SetPreviewSize()
         Finally
             _applyingDpiLayout = False
         End Try
@@ -145,6 +188,44 @@ Partial Class ExplorerForm
         ElseIf IsHandleCreated Then
             SchedulePreviewInitialization()
         End If
+    End Sub
+
+    ''' <summary>プレビューペインを一覧の下に出している（分割の向きが上下。02 §6.1。M4-81）。</summary>
+    Private ReadOnly Property PreviewAtBottom As Boolean
+        Get
+            Return ContentSplit.Orientation = Orientation.Horizontal
+        End Get
+    End Property
+
+    ''' <summary>プレビューの位置を替えられずに待っている（分割の領域が小さすぎる。最小化など。ContentSplit_SizeChanged で替える。M4-81）。</summary>
+    Private _previewPositionPending As Boolean
+
+    ''' <summary>
+    ''' プレビューの位置の設定（すべてのウィンドウで共通。02 §6.1。M4-81）に、分割の向きを合わせる。起動時と、位置を替えたとき（設定のページ・ツールバー）に呼ぶ。
+    ''' 向きを替えたら、その位置で覚えている大きさ（右なら幅、下なら高さ）に戻す。隠している間（M2-29a）も向きは替え、出すときにその位置で出す。
+    ''' 替える途中の分割の位置の変化（Orientation を替えると SplitterDistance が設定し直される）は、利用者が変えた大きさとして覚えない。
+    ''' 分割の領域が、両方の向きの最小の大きさに足りない（最小化など）ときは、足りる大きさになるまで待つ（足りないまま替えると、SplitterDistance が例外を出しうる）。
+    ''' </summary>
+    Friend Sub ApplyPreviewPosition()
+        If IsDisposed Then Return
+        Dim bottom As Boolean = AppServices.Settings.Explorer.PreviewPosition = Core.Settings.PreviewPosition.Bottom
+        ' ツールバーは、向きを替えるのを待つ間も設定の位置に合わせる（M4-83）
+        ShowPreviewPositionInToolbar(bottom)
+        Dim wanted As Orientation = If(bottom, Orientation.Horizontal, Orientation.Vertical)
+        _previewPositionPending = False
+        If ContentSplit.Orientation = wanted Then Return
+        Dim minimum As Integer = ContentSplit.Panel1MinSize + ContentSplit.Panel2MinSize + ContentSplit.SplitterWidth
+        If ContentSplit.Width < minimum OrElse ContentSplit.Height < minimum Then
+            _previewPositionPending = True
+            Return
+        End If
+        _applyingDpiLayout = True
+        Try
+            ContentSplit.Orientation = wanted
+            SetPreviewSize()
+        Finally
+            _applyingDpiLayout = False
+        End Try
     End Sub
 
     Private Sub InitializePreviewOnIdle(sender As Object, e As EventArgs)

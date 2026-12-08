@@ -837,11 +837,37 @@ Namespace Settings
         ''' <summary>サイドバーの幅（96 DPI での値。M1-01b・M1-25）。0 ならデザイナの既定。</summary>
         Public Property SidebarWidth As Integer
 
-        ''' <summary>プレビューの幅（96 DPI での値）。0 ならデザイナの既定。</summary>
+        ''' <summary>プレビューを右に出したときの幅（96 DPI での値）。0 ならデザイナの既定。</summary>
         Public Property PreviewWidth As Integer
+
+        ''' <summary>プレビューを下に出したときの高さ（96 DPI での値。02 §6.1。M4-81）。0 なら、一覧とプレビューの領域の半分。</summary>
+        Public Property PreviewHeight As Integer
 
         ''' <summary>プレビューペインを出す（Alt+P で切り替える。02 §6.1。M2-29a）。既定は出す。</summary>
         Public Property ShowPreview As Boolean = True
+
+        ''' <summary>
+        ''' プレビューペインの位置（02 §6.1。M4-81）。既定は右。すべてのウィンドウで共通。設定ファイルには名前で書き、知らない名前は右として扱って、名前は
+        ''' そのまま書き戻す。PC ごとの値（設定の取り込みでは今の値を残す。02 §10）。
+        ''' </summary>
+        <JsonIgnore>
+        Public Property PreviewPosition As PreviewPosition
+            Get
+                If String.IsNullOrWhiteSpace(PreviewPositionName) Then Return PreviewPosition.Right
+                For Each candidate As String In [Enum].GetNames(GetType(PreviewPosition))
+                    If String.Equals(candidate, PreviewPositionName.Trim(), StringComparison.OrdinalIgnoreCase) Then
+                        Return DirectCast([Enum].Parse(GetType(PreviewPosition), candidate), PreviewPosition)
+                    End If
+                Next
+                Return PreviewPosition.Right
+            End Get
+            Set(value As PreviewPosition)
+                PreviewPositionName = value.ToString()
+            End Set
+        End Property
+
+        <JsonProperty("PreviewPosition", NullValueHandling:=NullValueHandling.Ignore)>
+        Private Property PreviewPositionName As String
 
         ''' <summary>一覧の列の幅（96 DPI での値。名前・更新日時・種類・サイズの順）。空ならデザイナの既定。</summary>
         Public Property ColumnWidths As New List(Of Integer)()
@@ -861,6 +887,7 @@ Namespace Settings
             If Window IsNot Nothing AndAlso (Window.Width < WindowPlacement.MinimumWidth OrElse Window.Height < WindowPlacement.MinimumHeight) Then Window = Nothing
             If SidebarWidth < 0 Then SidebarWidth = 0
             If PreviewWidth < 0 Then PreviewWidth = 0
+            If PreviewHeight < 0 Then PreviewHeight = 0
             If ColumnWidths Is Nothing OrElse ColumnWidths.Any(Function(width) width <= 0) Then ColumnWidths = New List(Of Integer)()
             If String.IsNullOrWhiteSpace(LastFolder) Then LastFolder = Nothing
         End Sub

@@ -22,6 +22,11 @@ Partial Class PreviewSettingsPage
     'コード エディターを使って変更しないでください。
     <System.Diagnostics.DebuggerStepThrough()>
     Private Sub InitializeComponent()
+        Me.PositionCaptionLabel = New System.Windows.Forms.Label()
+        Me.PositionPanel = New System.Windows.Forms.FlowLayoutPanel()
+        Me.RightRadioButton = New System.Windows.Forms.RadioButton()
+        Me.BottomRadioButton = New System.Windows.Forms.RadioButton()
+        Me.PositionNoteLabel = New System.Windows.Forms.Label()
         Me.LimitCaptionLabel = New System.Windows.Forms.Label()
         Me.LimitPanel = New System.Windows.Forms.FlowLayoutPanel()
         Me.LimitUpDown = New System.Windows.Forms.NumericUpDown()
@@ -42,6 +47,7 @@ Partial Class PreviewSettingsPage
         Me.ExtensionsButtonPanel = New System.Windows.Forms.FlowLayoutPanel()
         Me.ResetExtensionsButton = New System.Windows.Forms.Button()
         Me.ExtensionsNoteLabel = New System.Windows.Forms.Label()
+        Me.PositionPanel.SuspendLayout()
         Me.LimitPanel.SuspendLayout()
         CType(Me.LimitUpDown, System.ComponentModel.ISupportInitialize).BeginInit()
         Me.DelayPanel.SuspendLayout()
@@ -49,14 +55,70 @@ Partial Class PreviewSettingsPage
         Me.ExtensionsButtonPanel.SuspendLayout()
         Me.SuspendLayout()
         '
+        'PositionCaptionLabel
+        '
+        Me.PositionCaptionLabel.Dock = System.Windows.Forms.DockStyle.Top
+        Me.PositionCaptionLabel.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
+        Me.PositionCaptionLabel.Location = New System.Drawing.Point(0, 0)
+        Me.PositionCaptionLabel.Name = "PositionCaptionLabel"
+        Me.PositionCaptionLabel.Size = New System.Drawing.Size(600, 24)
+        Me.PositionCaptionLabel.TabIndex = 0
+        Me.PositionCaptionLabel.Text = "プレビューの位置"
+        '
+        'PositionPanel
+        '
+        Me.PositionPanel.AutoSize = True
+        Me.PositionPanel.Controls.Add(Me.RightRadioButton)
+        Me.PositionPanel.Controls.Add(Me.BottomRadioButton)
+        Me.PositionPanel.Dock = System.Windows.Forms.DockStyle.Top
+        Me.PositionPanel.Location = New System.Drawing.Point(0, 24)
+        Me.PositionPanel.Name = "PositionPanel"
+        Me.PositionPanel.Size = New System.Drawing.Size(600, 29)
+        Me.PositionPanel.TabIndex = 1
+        '
+        'RightRadioButton
+        '
+        Me.RightRadioButton.AutoSize = True
+        Me.RightRadioButton.Location = New System.Drawing.Point(6, 3)
+        Me.RightRadioButton.Margin = New System.Windows.Forms.Padding(6, 3, 12, 3)
+        Me.RightRadioButton.MinimumSize = New System.Drawing.Size(0, 23)
+        Me.RightRadioButton.Name = "RightRadioButton"
+        Me.RightRadioButton.Size = New System.Drawing.Size(115, 23)
+        Me.RightRadioButton.TabIndex = 0
+        Me.RightRadioButton.TabStop = True
+        Me.RightRadioButton.Text = "一覧の右（既定）"
+        Me.RightRadioButton.UseVisualStyleBackColor = True
+        '
+        'BottomRadioButton
+        '
+        Me.BottomRadioButton.AutoSize = True
+        Me.BottomRadioButton.Location = New System.Drawing.Point(136, 3)
+        Me.BottomRadioButton.MinimumSize = New System.Drawing.Size(0, 23)
+        Me.BottomRadioButton.Name = "BottomRadioButton"
+        Me.BottomRadioButton.Size = New System.Drawing.Size(73, 23)
+        Me.BottomRadioButton.TabIndex = 1
+        Me.BottomRadioButton.TabStop = True
+        Me.BottomRadioButton.Text = "一覧の下"
+        Me.BottomRadioButton.UseVisualStyleBackColor = True
+        '
+        'PositionNoteLabel
+        '
+        Me.PositionNoteLabel.Dock = System.Windows.Forms.DockStyle.Top
+        Me.PositionNoteLabel.ForeColor = System.Drawing.SystemColors.GrayText
+        Me.PositionNoteLabel.Location = New System.Drawing.Point(0, 53)
+        Me.PositionNoteLabel.Name = "PositionNoteLabel"
+        Me.PositionNoteLabel.Size = New System.Drawing.Size(600, 40)
+        Me.PositionNoteLabel.TabIndex = 2
+        Me.PositionNoteLabel.Text = "下に出すと、プレビューを幅いっぱいに出せます。エクスプローラのツールバーの ▾ でも替えられ、すべてのウィンドウに効きます。この PC だけの設定で、エクスポート／インポートでは移しません。"
+        '
         'LimitCaptionLabel
         '
         Me.LimitCaptionLabel.Dock = System.Windows.Forms.DockStyle.Top
         Me.LimitCaptionLabel.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
-        Me.LimitCaptionLabel.Location = New System.Drawing.Point(0, 0)
+        Me.LimitCaptionLabel.Location = New System.Drawing.Point(0, 93)
         Me.LimitCaptionLabel.Name = "LimitCaptionLabel"
         Me.LimitCaptionLabel.Size = New System.Drawing.Size(600, 24)
-        Me.LimitCaptionLabel.TabIndex = 0
+        Me.LimitCaptionLabel.TabIndex = 3
         Me.LimitCaptionLabel.Text = "Markdown・テキストの表示の上限"
         '
         'LimitPanel
@@ -65,10 +127,10 @@ Partial Class PreviewSettingsPage
         Me.LimitPanel.Controls.Add(Me.LimitUpDown)
         Me.LimitPanel.Controls.Add(Me.LimitUnitLabel)
         Me.LimitPanel.Dock = System.Windows.Forms.DockStyle.Top
-        Me.LimitPanel.Location = New System.Drawing.Point(0, 24)
+        Me.LimitPanel.Location = New System.Drawing.Point(0, 117)
         Me.LimitPanel.Name = "LimitPanel"
         Me.LimitPanel.Size = New System.Drawing.Size(600, 29)
-        Me.LimitPanel.TabIndex = 1
+        Me.LimitPanel.TabIndex = 4
         '
         'LimitUpDown
         '
@@ -99,20 +161,20 @@ Partial Class PreviewSettingsPage
         '
         Me.LimitNoteLabel.Dock = System.Windows.Forms.DockStyle.Top
         Me.LimitNoteLabel.ForeColor = System.Drawing.SystemColors.GrayText
-        Me.LimitNoteLabel.Location = New System.Drawing.Point(0, 53)
+        Me.LimitNoteLabel.Location = New System.Drawing.Point(0, 146)
         Me.LimitNoteLabel.Name = "LimitNoteLabel"
         Me.LimitNoteLabel.Size = New System.Drawing.Size(600, 40)
-        Me.LimitNoteLabel.TabIndex = 2
+        Me.LimitNoteLabel.TabIndex = 5
         Me.LimitNoteLabel.Text = "Markdown はこれより大きいとプレビューせず、ファイル情報と「ビューワで開く」を出します。テキスト・コードは先頭のこの大きさまでを出します。"
         '
         'DelayCaptionLabel
         '
         Me.DelayCaptionLabel.Dock = System.Windows.Forms.DockStyle.Top
         Me.DelayCaptionLabel.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
-        Me.DelayCaptionLabel.Location = New System.Drawing.Point(0, 93)
+        Me.DelayCaptionLabel.Location = New System.Drawing.Point(0, 186)
         Me.DelayCaptionLabel.Name = "DelayCaptionLabel"
         Me.DelayCaptionLabel.Size = New System.Drawing.Size(600, 24)
-        Me.DelayCaptionLabel.TabIndex = 3
+        Me.DelayCaptionLabel.TabIndex = 6
         Me.DelayCaptionLabel.Text = "表示までの待ち時間"
         '
         'DelayPanel
@@ -121,10 +183,10 @@ Partial Class PreviewSettingsPage
         Me.DelayPanel.Controls.Add(Me.DelayUpDown)
         Me.DelayPanel.Controls.Add(Me.DelayUnitLabel)
         Me.DelayPanel.Dock = System.Windows.Forms.DockStyle.Top
-        Me.DelayPanel.Location = New System.Drawing.Point(0, 117)
+        Me.DelayPanel.Location = New System.Drawing.Point(0, 210)
         Me.DelayPanel.Name = "DelayPanel"
         Me.DelayPanel.Size = New System.Drawing.Size(600, 29)
-        Me.DelayPanel.TabIndex = 4
+        Me.DelayPanel.TabIndex = 7
         '
         'DelayUpDown
         '
@@ -154,30 +216,30 @@ Partial Class PreviewSettingsPage
         '
         Me.DelayNoteLabel.Dock = System.Windows.Forms.DockStyle.Top
         Me.DelayNoteLabel.ForeColor = System.Drawing.SystemColors.GrayText
-        Me.DelayNoteLabel.Location = New System.Drawing.Point(0, 146)
+        Me.DelayNoteLabel.Location = New System.Drawing.Point(0, 239)
         Me.DelayNoteLabel.Name = "DelayNoteLabel"
         Me.DelayNoteLabel.Size = New System.Drawing.Size(600, 28)
-        Me.DelayNoteLabel.TabIndex = 5
+        Me.DelayNoteLabel.TabIndex = 8
         Me.DelayNoteLabel.Text = "選んでから読み込むまで待ちます（↑↓ で素早く移るときに、途中の項目を読み込まないため）。"
         '
         'ReadmeCaptionLabel
         '
         Me.ReadmeCaptionLabel.Dock = System.Windows.Forms.DockStyle.Top
         Me.ReadmeCaptionLabel.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
-        Me.ReadmeCaptionLabel.Location = New System.Drawing.Point(0, 174)
+        Me.ReadmeCaptionLabel.Location = New System.Drawing.Point(0, 267)
         Me.ReadmeCaptionLabel.Name = "ReadmeCaptionLabel"
         Me.ReadmeCaptionLabel.Size = New System.Drawing.Size(600, 24)
-        Me.ReadmeCaptionLabel.TabIndex = 6
+        Me.ReadmeCaptionLabel.TabIndex = 9
         Me.ReadmeCaptionLabel.Text = "フォルダの README"
         '
         'ReadmeCheckBox
         '
         Me.ReadmeCheckBox.Dock = System.Windows.Forms.DockStyle.Top
-        Me.ReadmeCheckBox.Location = New System.Drawing.Point(0, 198)
+        Me.ReadmeCheckBox.Location = New System.Drawing.Point(0, 291)
         Me.ReadmeCheckBox.Name = "ReadmeCheckBox"
         Me.ReadmeCheckBox.Padding = New System.Windows.Forms.Padding(3, 0, 0, 0)
         Me.ReadmeCheckBox.Size = New System.Drawing.Size(600, 32)
-        Me.ReadmeCheckBox.TabIndex = 7
+        Me.ReadmeCheckBox.TabIndex = 10
         Me.ReadmeCheckBox.Text = "フォルダを選んだとき、中の README.md をプレビューする（しないときは、中身の一覧）"
         Me.ReadmeCheckBox.UseVisualStyleBackColor = True
         '
@@ -185,20 +247,20 @@ Partial Class PreviewSettingsPage
         '
         Me.ImagesCaptionLabel.Dock = System.Windows.Forms.DockStyle.Top
         Me.ImagesCaptionLabel.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
-        Me.ImagesCaptionLabel.Location = New System.Drawing.Point(0, 230)
+        Me.ImagesCaptionLabel.Location = New System.Drawing.Point(0, 323)
         Me.ImagesCaptionLabel.Name = "ImagesCaptionLabel"
         Me.ImagesCaptionLabel.Size = New System.Drawing.Size(600, 24)
-        Me.ImagesCaptionLabel.TabIndex = 8
+        Me.ImagesCaptionLabel.TabIndex = 11
         Me.ImagesCaptionLabel.Text = "外部の画像"
         '
         'ImagesCheckBox
         '
         Me.ImagesCheckBox.Dock = System.Windows.Forms.DockStyle.Top
-        Me.ImagesCheckBox.Location = New System.Drawing.Point(0, 254)
+        Me.ImagesCheckBox.Location = New System.Drawing.Point(0, 347)
         Me.ImagesCheckBox.Name = "ImagesCheckBox"
         Me.ImagesCheckBox.Padding = New System.Windows.Forms.Padding(3, 0, 0, 0)
         Me.ImagesCheckBox.Size = New System.Drawing.Size(600, 24)
-        Me.ImagesCheckBox.TabIndex = 9
+        Me.ImagesCheckBox.TabIndex = 12
         Me.ImagesCheckBox.Text = "プレビューで、Markdown の中の外部の画像（https）を読み込む"
         Me.ImagesCheckBox.UseVisualStyleBackColor = True
         '
@@ -206,32 +268,32 @@ Partial Class PreviewSettingsPage
         '
         Me.ImagesNoteLabel.Dock = System.Windows.Forms.DockStyle.Top
         Me.ImagesNoteLabel.ForeColor = System.Drawing.SystemColors.GrayText
-        Me.ImagesNoteLabel.Location = New System.Drawing.Point(0, 278)
+        Me.ImagesNoteLabel.Location = New System.Drawing.Point(0, 371)
         Me.ImagesNoteLabel.Name = "ImagesNoteLabel"
         Me.ImagesNoteLabel.Size = New System.Drawing.Size(600, 40)
-        Me.ImagesNoteLabel.TabIndex = 10
+        Me.ImagesNoteLabel.TabIndex = 13
         Me.ImagesNoteLabel.Text = "読み込むと、選んだだけで画像のサーバーへ要求が出ます（開いたことを知られることがあります）。ビューワで読み込むかは、ビューワのページで決めます。"
         '
         'ExtensionsCaptionLabel
         '
         Me.ExtensionsCaptionLabel.Dock = System.Windows.Forms.DockStyle.Top
         Me.ExtensionsCaptionLabel.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
-        Me.ExtensionsCaptionLabel.Location = New System.Drawing.Point(0, 318)
+        Me.ExtensionsCaptionLabel.Location = New System.Drawing.Point(0, 411)
         Me.ExtensionsCaptionLabel.Name = "ExtensionsCaptionLabel"
         Me.ExtensionsCaptionLabel.Size = New System.Drawing.Size(600, 24)
-        Me.ExtensionsCaptionLabel.TabIndex = 11
+        Me.ExtensionsCaptionLabel.TabIndex = 14
         Me.ExtensionsCaptionLabel.Text = "テキスト・コードとして出す拡張子"
         '
         'ExtensionsTextBox
         '
         Me.ExtensionsTextBox.AccessibleName = "テキスト・コードとして出す拡張子"
         Me.ExtensionsTextBox.Dock = System.Windows.Forms.DockStyle.Top
-        Me.ExtensionsTextBox.Location = New System.Drawing.Point(0, 342)
+        Me.ExtensionsTextBox.Location = New System.Drawing.Point(0, 435)
         Me.ExtensionsTextBox.Multiline = True
         Me.ExtensionsTextBox.Name = "ExtensionsTextBox"
         Me.ExtensionsTextBox.ScrollBars = System.Windows.Forms.ScrollBars.Vertical
         Me.ExtensionsTextBox.Size = New System.Drawing.Size(600, 56)
-        Me.ExtensionsTextBox.TabIndex = 12
+        Me.ExtensionsTextBox.TabIndex = 15
         '
         'ExtensionsButtonPanel
         '
@@ -239,11 +301,11 @@ Partial Class PreviewSettingsPage
         Me.ExtensionsButtonPanel.Controls.Add(Me.ResetExtensionsButton)
         Me.ExtensionsButtonPanel.Controls.Add(Me.ExtensionsNoteLabel)
         Me.ExtensionsButtonPanel.Dock = System.Windows.Forms.DockStyle.Top
-        Me.ExtensionsButtonPanel.Location = New System.Drawing.Point(0, 398)
+        Me.ExtensionsButtonPanel.Location = New System.Drawing.Point(0, 491)
         Me.ExtensionsButtonPanel.Name = "ExtensionsButtonPanel"
         Me.ExtensionsButtonPanel.Padding = New System.Windows.Forms.Padding(0, 2, 0, 0)
         Me.ExtensionsButtonPanel.Size = New System.Drawing.Size(600, 37)
-        Me.ExtensionsButtonPanel.TabIndex = 13
+        Me.ExtensionsButtonPanel.TabIndex = 16
         '
         'ResetExtensionsButton
         '
@@ -288,9 +350,14 @@ Partial Class PreviewSettingsPage
         Me.Controls.Add(Me.LimitNoteLabel)
         Me.Controls.Add(Me.LimitPanel)
         Me.Controls.Add(Me.LimitCaptionLabel)
+        Me.Controls.Add(Me.PositionNoteLabel)
+        Me.Controls.Add(Me.PositionPanel)
+        Me.Controls.Add(Me.PositionCaptionLabel)
         Me.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
         Me.Name = "PreviewSettingsPage"
-        Me.Size = New System.Drawing.Size(600, 435)
+        Me.Size = New System.Drawing.Size(600, 528)
+        Me.PositionPanel.ResumeLayout(False)
+        Me.PositionPanel.PerformLayout()
         Me.LimitPanel.ResumeLayout(False)
         Me.LimitPanel.PerformLayout()
         CType(Me.LimitUpDown, System.ComponentModel.ISupportInitialize).EndInit()
@@ -324,4 +391,9 @@ Partial Class PreviewSettingsPage
     Friend WithEvents ExtensionsButtonPanel As System.Windows.Forms.FlowLayoutPanel
     Friend WithEvents ResetExtensionsButton As System.Windows.Forms.Button
     Friend WithEvents ExtensionsNoteLabel As System.Windows.Forms.Label
+    Friend WithEvents PositionCaptionLabel As System.Windows.Forms.Label
+    Friend WithEvents PositionPanel As System.Windows.Forms.FlowLayoutPanel
+    Friend WithEvents RightRadioButton As System.Windows.Forms.RadioButton
+    Friend WithEvents BottomRadioButton As System.Windows.Forms.RadioButton
+    Friend WithEvents PositionNoteLabel As System.Windows.Forms.Label
 End Class

@@ -281,6 +281,39 @@ Public Class SettingsTests
         Assert.IsTrue(SettingsSerializer.Deserialize("{ ""Explorer"": { ""PreviewWidth"": 300 } }").Explorer.ShowPreview)
     End Sub
 
+    ''' <summary>
+    ''' プレビューの位置（02 §6.1。M4-81）。既定は右。名前で書いて読み戻せる。大文字小文字は区別しない。知らない名前は右として扱い、名前はそのまま書き戻す。
+    ''' </summary>
+    <TestMethod>
+    Public Sub PreviewPositionRoundTripsAndToleratesUnknownNames()
+        Dim settings As New AppSettings()
+        Assert.AreEqual(PreviewPosition.Right, settings.Explorer.PreviewPosition)
+        Assert.IsFalse(SettingsSerializer.Serialize(settings).Contains("PreviewPosition"), "既定のままなら書かない")
+        settings.Explorer.PreviewPosition = PreviewPosition.Bottom
+        Dim json As String = SettingsSerializer.Serialize(settings)
+        StringAssert.Contains(json, """PreviewPosition"": ""Bottom""")
+        Assert.AreEqual(PreviewPosition.Bottom, SettingsSerializer.Deserialize(json).Explorer.PreviewPosition)
+        Assert.AreEqual(PreviewPosition.Bottom, SettingsSerializer.Deserialize("{ ""Explorer"": { ""PreviewPosition"": "" bottom "" } }").Explorer.PreviewPosition,
+                        "大文字小文字と前後の空白は区別しない")
+        Dim unknown As AppSettings = SettingsSerializer.Deserialize("{ ""Explorer"": { ""PreviewPosition"": ""Left"" } }")
+        Assert.AreEqual(PreviewPosition.Right, unknown.Explorer.PreviewPosition)
+        StringAssert.Contains(SettingsSerializer.Serialize(unknown), """PreviewPosition"": ""Left""", "知らない名前は書き戻す")
+        Assert.AreEqual(PreviewPosition.Right, SettingsSerializer.Deserialize("{ ""Explorer"": { ""PreviewPosition"": null } }").Explorer.PreviewPosition)
+    End Sub
+
+    ''' <summary>プレビューを下に出したときの高さ（M4-81）。既定は 0（領域の半分）。書いて読み戻せる。右の幅とは別。負の値は 0 に戻す。</summary>
+    <TestMethod>
+    Public Sub PreviewHeightRoundTripsAndRejectsNegative()
+        Dim settings As New AppSettings()
+        Assert.AreEqual(0, settings.Explorer.PreviewHeight)
+        settings.Explorer.PreviewHeight = 280
+        settings.Explorer.PreviewWidth = 360
+        Dim loaded As AppSettings = SettingsSerializer.Deserialize(SettingsSerializer.Serialize(settings))
+        Assert.AreEqual(280, loaded.Explorer.PreviewHeight)
+        Assert.AreEqual(360, loaded.Explorer.PreviewWidth)
+        Assert.AreEqual(0, SettingsSerializer.Deserialize("{ ""Explorer"": { ""PreviewHeight"": -5 } }").Explorer.PreviewHeight)
+    End Sub
+
     ''' <summary>関連付けの「今後確認しない」exe（M2-61）。既定は空。書いて読み戻せる。空の要素と重複は除く。区分が null なら既定。</summary>
     <TestMethod>
     Public Sub AssociationSettingsRoundTrip()
