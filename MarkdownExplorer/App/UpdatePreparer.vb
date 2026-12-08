@@ -29,11 +29,13 @@ End Class
 ''' <summary>準備のできた更新（展開した新しい版。02 §11.3 の 6）。</summary>
 Friend NotInheritable Class PreparedUpdate
 
-    Friend Sub New(release As ReleaseInfo, packageRoot As String, Optional packageFile As String = Nothing, Optional sha256 As String = Nothing)
+    Friend Sub New(release As ReleaseInfo, packageRoot As String, Optional packageFile As String = Nothing, Optional sha256 As String = Nothing,
+                   Optional packageFileSize As Long = 0)
         Me.Release = release
         Me.PackageRoot = packageRoot
         Me.PackageFile = packageFile
         Me.Sha256 = sha256
+        Me.PackageFileSize = packageFileSize
     End Sub
 
     Friend ReadOnly Property Release As ReleaseInfo
@@ -43,6 +45,8 @@ Friend NotInheritable Class PreparedUpdate
     Friend ReadOnly Property PackageFile As String
     ''' <summary><see cref="PackageFile"/> の SHA-256（小文字の 16 進。確かめた値）。</summary>
     Friend ReadOnly Property Sha256 As String
+    ''' <summary><see cref="PackageFile"/> の大きさ（バイト。写す進み具合に使う）。</summary>
+    Friend ReadOnly Property PackageFileSize As Long
 
     Friend ReadOnly Property Version As Version
         Get
@@ -117,7 +121,7 @@ Friend NotInheritable Class UpdatePreparer
         Dim destination As String = Path.Combine(_updateFolder, "v" & UpdateCheck.VersionText(version))
         Dim keep As Boolean = _keepPackage
         Dim packageRoot As String = Await Task.Run(Function() Extract(zip, destination, version, keep)).ConfigureAwait(False)
-        Return New PreparedUpdate(release, packageRoot, If(keep, zip, Nothing), asset.Sha256)
+        Return New PreparedUpdate(release, packageRoot, If(keep, zip, Nothing), asset.Sha256, asset.Size)
     End Function
 
     ''' <summary>

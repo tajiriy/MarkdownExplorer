@@ -224,6 +224,14 @@ Public Class UpdateClientTests
         Assert.IsFalse(IO.File.Exists(Path.Combine(updateFolder, "old.zip" & UpdateClient.PartialSuffix)))
         Assert.IsFalse(IO.File.Exists(Path.Combine(updateFolder, name)), "ダウンロードした zip は消す")
         Assert.IsTrue(IO.File.Exists(Path.Combine(updateFolder, "journal-20261201.txt")), "置き換えの記録は残す")
+        ' 配布フォルダへ写すとき（02 §11.5）は、確かめた zip を残し、その大きさと SHA-256 を渡す
+        Using target As UpdateClient = Client(New FakeHandler(Function(r) Reply(HttpStatusCode.OK, zipBytes)))
+            Dim kept As PreparedUpdate = New UpdatePreparer(target, updateFolder, appFolder, keepPackage:=True).PrepareAsync(release, Nothing, CancellationToken.None).Result
+            Assert.AreEqual(Path.Combine(updateFolder, name), kept.PackageFile)
+            CollectionAssert.AreEqual(zipBytes, IO.File.ReadAllBytes(kept.PackageFile), "ダウンロードした zip を残す")
+            Assert.AreEqual(CLng(zipBytes.Length), kept.PackageFileSize)
+            Assert.AreEqual(Sha256Of(zipBytes), kept.Sha256)
+        End Using
         ' タグの版が exe の版と違えば、展開したものを消して失敗にする
         Dim otherVersion As New Version(coreVersion.Major, coreVersion.Minor, coreVersion.Build + 1)
         Dim otherName As String = UpdateCheck.PackageName(otherVersion)

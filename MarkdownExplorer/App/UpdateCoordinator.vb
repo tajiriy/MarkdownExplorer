@@ -207,6 +207,15 @@ Friend NotInheritable Class UpdateCoordinator
     End Sub
 
     ''' <summary>
+    ''' 終了してよいか（02 §11.3 の 7）。止めるわけがあれば返す（何も閉じない）。配布フォルダへ写す前に確かめる（写した後で再起動が止まらないように。§11.5）。
+    ''' </summary>
+    Friend Shared Function RestartBlocker() As String
+        Dim host As HostForm = My.Application.Host
+        If host Is Nothing OrElse host.IsDisposed Then Return "MarkdownExplorer を終了できませんでした。"
+        Return host.UpdateCloseBlocker()
+    End Function
+
+    ''' <summary>
     ''' [再起動して更新]（02 §11.3 の 7・8）。終了できないわけがあれば返す（何も閉じない）。なければ Nothing を返し、ウィンドウを閉じて更新用の exe に渡す。
     ''' </summary>
     Friend Shared Function RestartToUpdate(dialog As UpdateForm, prepared As PreparedUpdate) As String

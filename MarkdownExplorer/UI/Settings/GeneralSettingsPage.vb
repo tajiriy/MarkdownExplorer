@@ -25,6 +25,8 @@ Public Class GeneralSettingsPage
     Private _loadedUiFontFamily As String = UiFont.DefaultFamily
     Private _loadedUiFontSize As Single = UiFont.DefaultSize
     Private _loadedCheckForUpdates As Boolean
+    Private _loadedUpdateFromFolder As Boolean
+    Private _loadedUpdateFolder As String = ""
 
     ''' <summary>適用したときに変わったもの（適用の後で、動いている部品に効かせる）。</summary>
     Private _extensionsChanged As Boolean
@@ -51,9 +53,15 @@ Public Class GeneralSettingsPage
             Return StartupFolderKey() <> _loadedStartupFolder OrElse ReuseViewerCheckBox.Checked <> _loadedReuse OrElse ExtensionsChanged() OrElse
                    SelectedLogLevel() <> _loadedLogLevel OrElse
                    Not String.Equals(UiFont.NormalizeFamily(UiFontComboBox.Text), _loadedUiFontFamily, StringComparison.Ordinal) OrElse
-                   CSng(UiFontSizeUpDown.Value) <> _loadedUiFontSize OrElse CheckForUpdatesCheckBox.Checked <> _loadedCheckForUpdates
+                   CSng(UiFontSizeUpDown.Value) <> _loadedUiFontSize OrElse CheckForUpdatesCheckBox.Checked <> _loadedCheckForUpdates OrElse
+                   FolderSourceRadioButton.Checked <> _loadedUpdateFromFolder OrElse UpdateFolderKey() <> _loadedUpdateFolder
         End Get
     End Property
+
+    ''' <summary>配布フォルダを比べるための形（そろえた形。使えない形なら入力のまま。02 §11.5）。</summary>
+    Private Function UpdateFolderKey() As String
+        Return If(GeneralSettings.NormalizeUpdateFolder(UpdateFolderTextBox.Text), UpdateFolderTextBox.Text.Trim())
+    End Function
 
     ''' <summary>起動時のフォルダを比べるための形（前回のフォルダなら空。固定のフォルダは、そろえた形。使えない形なら入力のまま）。</summary>
     Private Function StartupFolderKey() As String
@@ -81,6 +89,9 @@ Public Class GeneralSettingsPage
             _loadedUiFontFamily = UiFont.NormalizeFamily(general.UiFontFamily)
             _loadedUiFontSize = UiFont.ClampSize(general.UiFontSize)
             _loadedCheckForUpdates = general.CheckForUpdates
+            _loadedUpdateFromFolder = general.UpdateFromFolder
+            Dim updateFolder As String = If(general.UpdateFolder, "")
+            _loadedUpdateFolder = If(GeneralSettings.NormalizeUpdateFolder(updateFolder), updateFolder.Trim())
             FixedFolderRadioButton.Checked = _loadedStartupFolder.Length > 0
             LastFolderRadioButton.Checked = _loadedStartupFolder.Length = 0
             StartupFolderTextBox.Text = _loadedStartupFolder
@@ -91,6 +102,9 @@ Public Class GeneralSettingsPage
             UiFontComboBox.Text = _loadedUiFontFamily
             UiFontSizeUpDown.Value = CDec(_loadedUiFontSize)
             CheckForUpdatesCheckBox.Checked = _loadedCheckForUpdates
+            FolderSourceRadioButton.Checked = _loadedUpdateFromFolder
+            GitHubSourceRadioButton.Checked = Not _loadedUpdateFromFolder
+            UpdateFolderTextBox.Text = _loadedUpdateFolder
             CurrentVersionLabel.Text = "今の版: " & Core.Update.UpdateCheck.VersionText(UpdateCoordinator.CurrentVersion)
         Finally
             _loading = False
@@ -117,7 +131,23 @@ Public Class GeneralSettingsPage
             ShowError("Markdown の拡張子を 1 つ以上入力してください（「既定に戻す」で既定の一覧に戻せます）。", ExtensionsTextBox)
             Return False
         End If
+        ' 配布フォルダ（02 §11.5）: 使えない形は取得元によらず止める（GitHub のときは写す先になるため）。空は、取得元が配布フォルダのときだけ止める
+        Dim problem As String = UpdateFolderProblem()
+        If problem IsNot Nothing Then
+            ShowError(problem, UpdateFolderTextBox)
+            Return False
+        End If
+        If FolderSourceRadioButton.Checked AndAlso UpdateFolderKey().Length = 0 Then
+            ShowError("取得元を配布フォルダにするときは、配布フォルダを指定してください。", UpdateFolderTextBox)
+            Return False
+        End If
         Return True
+    End Function
+
+    ''' <summary>配布フォルダの欄が使えない形なら、そのわけ（使える・空なら Nothing）。</summary>
+    Private Function UpdateFolderProblem() As String
+        If GeneralSettings.NormalizeUpdateFolder(UpdateFolderTextBox.Text) IsNot Nothing Then Return Nothing
+        Return "配布フォルダは、ドライブか UNC の絶対パス（例: \\server\share\MarkdownExplorer）で指定してください。"
     End Function
 
     Friend Sub ApplyTo(settings As AppSettings) Implements ISettingsPage.ApplyTo
@@ -144,9 +174,18 @@ Public Class GeneralSettingsPage
         general.UiFontSize = size
         ' 更新の確認（02 §11.1。M4-65）。欄を変えたときだけ書く。飛ばした版（SkippedUpdateVersion）は、更新のダイアログだけが書く
         If CheckForUpdatesCheckBox.Checked <> _loadedCheckForUpdates Then general.CheckForUpdates = CheckForUpdatesCheckBox.Checked
+        ' 取得元と配布フォルダ（02 §11.5。M4-93）。欄を変えたときだけ書く（入力は ValidateChanges で確かめた後）
+        If FolderSourceRadioButton.Checked <> _loadedUpdateFromFolder Then general.UpdateFromFolder = FolderSourceRadioButton.Checked
+        If UpdateFolderKey() <> _loadedUpdateFolder Then
+            Dim folder As String = GeneralSettings.NormalizeUpdateFolder(UpdateFolderTextBox.Text)
+            If folder IsNot Nothing Then general.UpdateFolder = If(folder.Length = 0, Nothing, folder)
+        End If
     End Sub
 
-    ''' <summary>取り込んだ設定の値を、変更として入れる（設定のインポート。M3-45）。起動時のフォルダは端末ごとの値なので、触らない。</summary>
+    ''' <summary>
+    ''' 取り込んだ設定の値を、変更として入れる（設定のインポート。M3-45）。起動時のフォルダと更新の設定（確かめるか・取得元・配布フォルダ）は端末ごとの値なので、
+    ''' 触らない（02 §10・§11.5）。
+    ''' </summary>
     Friend Sub ImportFrom(settings As AppSettings) Implements ISettingsPage.ImportFrom
         Dim general As GeneralSettings = settings.General
         ReuseViewerCheckBox.Checked = general.ReuseViewerWindow
@@ -298,11 +337,19 @@ Public Class GeneralSettingsPage
         ExtensionsTextBox.Text = String.Join(" ", New GeneralSettings().MarkdownExtensions)
     End Sub
 
-    ''' <summary>「今すぐ確かめる」（02 §11.1）: OK・適用を待たずに、すぐ確かめる（チェックボックスの ON/OFF によらない）。</summary>
+    ''' <summary>
+    ''' 「今すぐ確かめる」（02 §11.1・§11.5）: OK・適用を待たずに、ページに今入っている取得元・配布フォルダで、すぐ確かめる（チェックボックスの ON/OFF によらない）。
+    ''' 配布フォルダの欄が使えない形なら、わけを出して確かめない。
+    ''' </summary>
     Private Async Sub CheckNowButton_Click(sender As Object, e As EventArgs) Handles CheckNowButton.Click
+        Dim problem As String = UpdateFolderProblem()
+        If problem IsNot Nothing Then
+            ShowError(problem, UpdateFolderTextBox)
+            Return
+        End If
         CheckNowButton.Enabled = False
         Try
-            Await UpdateCoordinator.CheckNowAsync(FindForm(), UpdateSource.FromSettings())
+            Await UpdateCoordinator.CheckNowAsync(FindForm(), New UpdateSource(FolderSourceRadioButton.Checked, UpdateFolderTextBox.Text))
         Catch ex As Exception
             ' 想定外（記録して知らせる。Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Error, "更新の確認の途中で想定外のエラー", ex)
@@ -312,9 +359,24 @@ Public Class GeneralSettingsPage
         End Try
     End Sub
 
+    ''' <summary>「参照...」（配布フォルダ）: フォルダを選ぶ画面で選んだフォルダを入れる（適用したときに効く）。</summary>
+    Private Sub BrowseUpdateFolderButton_Click(sender As Object, e As EventArgs) Handles BrowseUpdateFolderButton.Click
+        Dim picked As String
+        Try
+            ' 最初に開くフォルダは渡さない（ネットワークの場所を、開く前に UI スレッドで待たないように）
+            picked = FolderPicker.Pick(FindForm(), "配布フォルダを選ぶ", Nothing)
+        Catch ex As Exception When TypeOf ex Is COMException OrElse TypeOf ex Is InvalidCastException
+            AppServices.Log.Write(LogLevel.Warning, "フォルダを選ぶ画面を出せなかった", ex)
+            ShowError("フォルダを選ぶ画面を出せませんでした。パスを入力してください。", UpdateFolderTextBox)
+            Return
+        End Try
+        If picked IsNot Nothing Then UpdateFolderTextBox.Text = picked
+    End Sub
+
     Private Sub Changed(sender As Object, e As EventArgs) Handles StartupFolderTextBox.TextChanged, ReuseViewerCheckBox.CheckedChanged, ExtensionsTextBox.TextChanged,
                                                                   LogLevelComboBox.SelectedIndexChanged, UiFontComboBox.TextChanged, UiFontSizeUpDown.ValueChanged,
-                                                                  CheckForUpdatesCheckBox.CheckedChanged
+                                                                  CheckForUpdatesCheckBox.CheckedChanged, GitHubSourceRadioButton.CheckedChanged,
+                                                                  FolderSourceRadioButton.CheckedChanged, UpdateFolderTextBox.TextChanged
         If _loading Then Return
         RaiseEvent DirtyChanged(Me, EventArgs.Empty)
     End Sub

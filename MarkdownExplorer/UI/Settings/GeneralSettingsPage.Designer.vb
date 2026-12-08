@@ -50,6 +50,14 @@ Partial Class GeneralSettingsPage
         Me.LogNoteLabel = New System.Windows.Forms.Label()
         Me.UpdateCaptionLabel = New System.Windows.Forms.Label()
         Me.CheckForUpdatesCheckBox = New System.Windows.Forms.CheckBox()
+        Me.UpdateSourcePanel = New System.Windows.Forms.FlowLayoutPanel()
+        Me.UpdateSourceLabel = New System.Windows.Forms.Label()
+        Me.GitHubSourceRadioButton = New System.Windows.Forms.RadioButton()
+        Me.FolderSourceRadioButton = New System.Windows.Forms.RadioButton()
+        Me.UpdateFolderPanel = New System.Windows.Forms.FlowLayoutPanel()
+        Me.UpdateFolderLabel = New System.Windows.Forms.Label()
+        Me.UpdateFolderTextBox = New MarkdownExplorer.CueTextBox()
+        Me.BrowseUpdateFolderButton = New System.Windows.Forms.Button()
         Me.UpdateNowPanel = New System.Windows.Forms.FlowLayoutPanel()
         Me.CheckNowButton = New System.Windows.Forms.Button()
         Me.CurrentVersionLabel = New System.Windows.Forms.Label()
@@ -64,6 +72,8 @@ Partial Class GeneralSettingsPage
         Me.FixedFolderPanel.SuspendLayout()
         Me.ExtensionsButtonPanel.SuspendLayout()
         Me.LogPanel.SuspendLayout()
+        Me.UpdateSourcePanel.SuspendLayout()
+        Me.UpdateFolderPanel.SuspendLayout()
         Me.UpdateNowPanel.SuspendLayout()
         Me.TransferPanel.SuspendLayout()
         Me.SuspendLayout()
@@ -370,8 +380,105 @@ Partial Class GeneralSettingsPage
         Me.CheckForUpdatesCheckBox.Padding = New System.Windows.Forms.Padding(3, 0, 0, 0)
         Me.CheckForUpdatesCheckBox.Size = New System.Drawing.Size(600, 26)
         Me.CheckForUpdatesCheckBox.TabIndex = 18
-        Me.CheckForUpdatesCheckBox.Text = "起動時に新しい版を確かめる（GitHub に接続します）"
+        Me.CheckForUpdatesCheckBox.Text = "起動時に新しい版を確かめる"
         Me.CheckForUpdatesCheckBox.UseVisualStyleBackColor = True
+        '
+        'UpdateSourcePanel
+        '
+        Me.UpdateSourcePanel.AutoSize = True
+        Me.UpdateSourcePanel.Controls.Add(Me.UpdateSourceLabel)
+        Me.UpdateSourcePanel.Controls.Add(Me.GitHubSourceRadioButton)
+        Me.UpdateSourcePanel.Controls.Add(Me.FolderSourceRadioButton)
+        Me.UpdateSourcePanel.Dock = System.Windows.Forms.DockStyle.Top
+        Me.UpdateSourcePanel.Location = New System.Drawing.Point(0, 430)
+        Me.UpdateSourcePanel.Name = "UpdateSourcePanel"
+        Me.UpdateSourcePanel.Size = New System.Drawing.Size(600, 35)
+        Me.UpdateSourcePanel.TabIndex = 19
+        '
+        'UpdateSourceLabel
+        '
+        Me.UpdateSourceLabel.AutoSize = True
+        Me.UpdateSourceLabel.Location = New System.Drawing.Point(3, 3)
+        Me.UpdateSourceLabel.Margin = New System.Windows.Forms.Padding(3, 3, 3, 3)
+        Me.UpdateSourceLabel.MinimumSize = New System.Drawing.Size(0, 29)
+        Me.UpdateSourceLabel.Name = "UpdateSourceLabel"
+        Me.UpdateSourceLabel.Size = New System.Drawing.Size(44, 29)
+        Me.UpdateSourceLabel.TabIndex = 0
+        Me.UpdateSourceLabel.Text = "取得元:"
+        Me.UpdateSourceLabel.TextAlign = System.Drawing.ContentAlignment.MiddleLeft
+        '
+        'GitHubSourceRadioButton
+        '
+        Me.GitHubSourceRadioButton.AutoSize = True
+        Me.GitHubSourceRadioButton.Location = New System.Drawing.Point(53, 3)
+        Me.GitHubSourceRadioButton.Margin = New System.Windows.Forms.Padding(3, 3, 3, 3)
+        Me.GitHubSourceRadioButton.MinimumSize = New System.Drawing.Size(0, 29)
+        Me.GitHubSourceRadioButton.Name = "GitHubSourceRadioButton"
+        Me.GitHubSourceRadioButton.Padding = New System.Windows.Forms.Padding(3, 0, 0, 0)
+        Me.GitHubSourceRadioButton.Size = New System.Drawing.Size(290, 29)
+        Me.GitHubSourceRadioButton.TabIndex = 1
+        Me.GitHubSourceRadioButton.TabStop = True
+        Me.GitHubSourceRadioButton.Text = "GitHub のリリース（インターネットに接続します）"
+        Me.GitHubSourceRadioButton.UseVisualStyleBackColor = True
+        '
+        'FolderSourceRadioButton
+        '
+        Me.FolderSourceRadioButton.AutoSize = True
+        Me.FolderSourceRadioButton.Location = New System.Drawing.Point(349, 3)
+        Me.FolderSourceRadioButton.Margin = New System.Windows.Forms.Padding(3, 3, 3, 3)
+        Me.FolderSourceRadioButton.MinimumSize = New System.Drawing.Size(0, 29)
+        Me.FolderSourceRadioButton.Name = "FolderSourceRadioButton"
+        Me.FolderSourceRadioButton.Padding = New System.Windows.Forms.Padding(3, 0, 0, 0)
+        Me.FolderSourceRadioButton.Size = New System.Drawing.Size(100, 29)
+        Me.FolderSourceRadioButton.TabIndex = 2
+        Me.FolderSourceRadioButton.TabStop = True
+        Me.FolderSourceRadioButton.Text = "配布フォルダ"
+        Me.FolderSourceRadioButton.UseVisualStyleBackColor = True
+        '
+        'UpdateFolderPanel
+        '
+        Me.UpdateFolderPanel.AutoSize = True
+        Me.UpdateFolderPanel.Controls.Add(Me.UpdateFolderLabel)
+        Me.UpdateFolderPanel.Controls.Add(Me.UpdateFolderTextBox)
+        Me.UpdateFolderPanel.Controls.Add(Me.BrowseUpdateFolderButton)
+        Me.UpdateFolderPanel.Dock = System.Windows.Forms.DockStyle.Top
+        Me.UpdateFolderPanel.Location = New System.Drawing.Point(0, 465)
+        Me.UpdateFolderPanel.Name = "UpdateFolderPanel"
+        Me.UpdateFolderPanel.Size = New System.Drawing.Size(600, 35)
+        Me.UpdateFolderPanel.TabIndex = 20
+        '
+        'UpdateFolderLabel
+        '
+        Me.UpdateFolderLabel.AutoSize = True
+        Me.UpdateFolderLabel.Location = New System.Drawing.Point(3, 3)
+        Me.UpdateFolderLabel.Margin = New System.Windows.Forms.Padding(3, 3, 3, 3)
+        Me.UpdateFolderLabel.MinimumSize = New System.Drawing.Size(0, 29)
+        Me.UpdateFolderLabel.Name = "UpdateFolderLabel"
+        Me.UpdateFolderLabel.Size = New System.Drawing.Size(76, 29)
+        Me.UpdateFolderLabel.TabIndex = 0
+        Me.UpdateFolderLabel.Text = "配布フォルダ:"
+        Me.UpdateFolderLabel.TextAlign = System.Drawing.ContentAlignment.MiddleLeft
+        '
+        'UpdateFolderTextBox
+        '
+        Me.UpdateFolderTextBox.AccessibleName = "配布フォルダ"
+        Me.UpdateFolderTextBox.CueBanner = "例: \\server\share\MarkdownExplorer"
+        Me.UpdateFolderTextBox.Location = New System.Drawing.Point(85, 6)
+        Me.UpdateFolderTextBox.Margin = New System.Windows.Forms.Padding(3, 6, 3, 3)
+        Me.UpdateFolderTextBox.Name = "UpdateFolderTextBox"
+        Me.UpdateFolderTextBox.Size = New System.Drawing.Size(404, 23)
+        Me.UpdateFolderTextBox.TabIndex = 1
+        '
+        'BrowseUpdateFolderButton
+        '
+        Me.BrowseUpdateFolderButton.AutoSize = True
+        Me.BrowseUpdateFolderButton.Location = New System.Drawing.Point(495, 3)
+        Me.BrowseUpdateFolderButton.MinimumSize = New System.Drawing.Size(80, 29)
+        Me.BrowseUpdateFolderButton.Name = "BrowseUpdateFolderButton"
+        Me.BrowseUpdateFolderButton.Size = New System.Drawing.Size(80, 29)
+        Me.BrowseUpdateFolderButton.TabIndex = 2
+        Me.BrowseUpdateFolderButton.Text = "参照..."
+        Me.BrowseUpdateFolderButton.UseVisualStyleBackColor = True
         '
         'UpdateNowPanel
         '
@@ -379,10 +486,10 @@ Partial Class GeneralSettingsPage
         Me.UpdateNowPanel.Controls.Add(Me.CheckNowButton)
         Me.UpdateNowPanel.Controls.Add(Me.CurrentVersionLabel)
         Me.UpdateNowPanel.Dock = System.Windows.Forms.DockStyle.Top
-        Me.UpdateNowPanel.Location = New System.Drawing.Point(0, 430)
+        Me.UpdateNowPanel.Location = New System.Drawing.Point(0, 500)
         Me.UpdateNowPanel.Name = "UpdateNowPanel"
         Me.UpdateNowPanel.Size = New System.Drawing.Size(600, 35)
-        Me.UpdateNowPanel.TabIndex = 19
+        Me.UpdateNowPanel.TabIndex = 21
         '
         'CheckNowButton
         '
@@ -411,20 +518,20 @@ Partial Class GeneralSettingsPage
         '
         Me.UpdateNoteLabel.Dock = System.Windows.Forms.DockStyle.Top
         Me.UpdateNoteLabel.ForeColor = System.Drawing.SystemColors.GrayText
-        Me.UpdateNoteLabel.Location = New System.Drawing.Point(0, 465)
+        Me.UpdateNoteLabel.Location = New System.Drawing.Point(0, 535)
         Me.UpdateNoteLabel.Name = "UpdateNoteLabel"
-        Me.UpdateNoteLabel.Size = New System.Drawing.Size(600, 40)
-        Me.UpdateNoteLabel.TabIndex = 20
-        Me.UpdateNoteLabel.Text = "オンにすると、起動のたびに GitHub のリリースで新しい版を確かめ、あれば更新するかを聞きます（確かめられないときは何も出しません）。「今すぐ確かめる」は、OK・適用を待たずにすぐ確かめます。この設定は、設定のインポートで写しません。"
+        Me.UpdateNoteLabel.Size = New System.Drawing.Size(600, 72)
+        Me.UpdateNoteLabel.TabIndex = 22
+        Me.UpdateNoteLabel.Text = "オンにすると、起動のたびに取得元で新しい版を確かめ、あれば更新するかを聞きます（確かめられないときは何も出しません）。配布フォルダは社内の共有フォルダなどで、取得元が GitHub のときも、入れておくと更新するときに zip を配布フォルダへ写せます。「今すぐ確かめる」は、OK・適用を待たずに、この見出しの今の入力ですぐ確かめます。この見出しの設定は、設定のインポートで写しません。"
         '
         'TransferCaptionLabel
         '
         Me.TransferCaptionLabel.Dock = System.Windows.Forms.DockStyle.Top
         Me.TransferCaptionLabel.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
-        Me.TransferCaptionLabel.Location = New System.Drawing.Point(0, 505)
+        Me.TransferCaptionLabel.Location = New System.Drawing.Point(0, 607)
         Me.TransferCaptionLabel.Name = "TransferCaptionLabel"
         Me.TransferCaptionLabel.Size = New System.Drawing.Size(600, 24)
-        Me.TransferCaptionLabel.TabIndex = 21
+        Me.TransferCaptionLabel.TabIndex = 23
         Me.TransferCaptionLabel.Text = "設定のエクスポート／インポート"
         '
         'TransferPanel
@@ -433,10 +540,10 @@ Partial Class GeneralSettingsPage
         Me.TransferPanel.Controls.Add(Me.ExportSettingsButton)
         Me.TransferPanel.Controls.Add(Me.ImportSettingsButton)
         Me.TransferPanel.Dock = System.Windows.Forms.DockStyle.Top
-        Me.TransferPanel.Location = New System.Drawing.Point(0, 529)
+        Me.TransferPanel.Location = New System.Drawing.Point(0, 631)
         Me.TransferPanel.Name = "TransferPanel"
         Me.TransferPanel.Size = New System.Drawing.Size(600, 35)
-        Me.TransferPanel.TabIndex = 22
+        Me.TransferPanel.TabIndex = 24
         '
         'ExportSettingsButton
         '
@@ -464,11 +571,11 @@ Partial Class GeneralSettingsPage
         '
         Me.TransferNoteLabel.Dock = System.Windows.Forms.DockStyle.Top
         Me.TransferNoteLabel.ForeColor = System.Drawing.SystemColors.GrayText
-        Me.TransferNoteLabel.Location = New System.Drawing.Point(0, 564)
+        Me.TransferNoteLabel.Location = New System.Drawing.Point(0, 666)
         Me.TransferNoteLabel.Name = "TransferNoteLabel"
         Me.TransferNoteLabel.Size = New System.Drawing.Size(600, 60)
-        Me.TransferNoteLabel.TabIndex = 23
-        Me.TransferNoteLabel.Text = "インポートした値は各ページに入るだけで、OK・適用を押すまで適用しません。ピン・利用の記録と、端末ごとの値（起動時のフォルダ・外部アプリ・独自 CSS のパス・記録しない場所・確かめない exe など）は取り込みません。"
+        Me.TransferNoteLabel.TabIndex = 25
+        Me.TransferNoteLabel.Text = "インポートした値は各ページに入るだけで、OK・適用を押すまで適用しません。ピン・利用の記録と、端末ごとの値（起動時のフォルダ・外部アプリ・独自 CSS のパス・記録しない場所・確かめない exe・更新の設定など）は取り込みません。"
         '
         'GeneralSettingsPage
         '
@@ -480,6 +587,8 @@ Partial Class GeneralSettingsPage
         Me.Controls.Add(Me.TransferCaptionLabel)
         Me.Controls.Add(Me.UpdateNoteLabel)
         Me.Controls.Add(Me.UpdateNowPanel)
+        Me.Controls.Add(Me.UpdateFolderPanel)
+        Me.Controls.Add(Me.UpdateSourcePanel)
         Me.Controls.Add(Me.CheckForUpdatesCheckBox)
         Me.Controls.Add(Me.UpdateCaptionLabel)
         Me.Controls.Add(Me.LogNoteLabel)
@@ -501,7 +610,7 @@ Partial Class GeneralSettingsPage
         Me.Controls.Add(Me.UiFontCaptionLabel)
         Me.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
         Me.Name = "GeneralSettingsPage"
-        Me.Size = New System.Drawing.Size(600, 625)
+        Me.Size = New System.Drawing.Size(600, 727)
         Me.UiFontPanel.ResumeLayout(False)
         Me.UiFontPanel.PerformLayout()
         CType(Me.UiFontSizeUpDown, System.ComponentModel.ISupportInitialize).EndInit()
@@ -510,6 +619,10 @@ Partial Class GeneralSettingsPage
         Me.ExtensionsButtonPanel.ResumeLayout(False)
         Me.ExtensionsButtonPanel.PerformLayout()
         Me.LogPanel.ResumeLayout(False)
+        Me.UpdateSourcePanel.ResumeLayout(False)
+        Me.UpdateSourcePanel.PerformLayout()
+        Me.UpdateFolderPanel.ResumeLayout(False)
+        Me.UpdateFolderPanel.PerformLayout()
         Me.UpdateNowPanel.ResumeLayout(False)
         Me.UpdateNowPanel.PerformLayout()
         Me.TransferPanel.ResumeLayout(False)
@@ -540,6 +653,14 @@ Partial Class GeneralSettingsPage
     Friend WithEvents LogNoteLabel As System.Windows.Forms.Label
     Friend WithEvents UpdateCaptionLabel As System.Windows.Forms.Label
     Friend WithEvents CheckForUpdatesCheckBox As System.Windows.Forms.CheckBox
+    Friend WithEvents UpdateSourcePanel As System.Windows.Forms.FlowLayoutPanel
+    Friend WithEvents UpdateSourceLabel As System.Windows.Forms.Label
+    Friend WithEvents GitHubSourceRadioButton As System.Windows.Forms.RadioButton
+    Friend WithEvents FolderSourceRadioButton As System.Windows.Forms.RadioButton
+    Friend WithEvents UpdateFolderPanel As System.Windows.Forms.FlowLayoutPanel
+    Friend WithEvents UpdateFolderLabel As System.Windows.Forms.Label
+    Friend WithEvents UpdateFolderTextBox As MarkdownExplorer.CueTextBox
+    Friend WithEvents BrowseUpdateFolderButton As System.Windows.Forms.Button
     Friend WithEvents UpdateNowPanel As System.Windows.Forms.FlowLayoutPanel
     Friend WithEvents CheckNowButton As System.Windows.Forms.Button
     Friend WithEvents CurrentVersionLabel As System.Windows.Forms.Label
