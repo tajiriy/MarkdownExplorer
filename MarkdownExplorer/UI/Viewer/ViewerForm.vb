@@ -1884,6 +1884,8 @@ Public Class ViewerForm
     Private Sub FileTree_NodeMouseClick(sender As Object, e As TreeNodeMouseClickEventArgs) Handles FileTree.NodeMouseClick
         If e.Button <> MouseButtons.Left Then Return
         If FileTree.HitTest(e.Location).Location = TreeViewHitTestLocations.PlusMinus Then Return
+        ' 文字の右（と左の空き）のクリックでも、その行を選ぶ（サイドバーと同じ。TreeView は文字・アイコンのクリックでしか選択を動かさない。03 §4。M4-79）
+        If FileTree.SelectedNode IsNot e.Node Then FileTree.SelectedNode = e.Node
         ActivatePanelNode(e.Node)
     End Sub
 
