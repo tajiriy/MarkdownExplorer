@@ -27,6 +27,7 @@ Public Class PdfPrintStyleTests
         StringAssert.Contains(css, "#content.markdown-body :is(pre, div.math) { overflow: clip; }", "印刷にスクロールバーを描かない")
         StringAssert.Contains(css, "#content.markdown-body :is(td, th) { overflow-wrap: anywhere; }")
         StringAssert.Contains(css, "#content.markdown-body pre:not(.mermaid), #content.markdown-body pre:not(.mermaid) > code { white-space: pre-wrap; overflow-wrap: anywhere; }")
+        Assert.IsFalse(css.Contains("{ white-space: pre; overflow-wrap: normal; word-break: normal; }"), "折り返すときは、折り返さない規則を出さない")
         StringAssert.Contains(css, "#content.markdown-body img, #content.markdown-body .mermaid svg { max-height: 249.4mm; object-fit: contain; }")
         Assert.IsFalse(css.Contains("break-before: page"), "見出しの改ページなし")
         Assert.IsFalse(css.Contains(":is(pre, table"), "分けない指定なし")
@@ -80,6 +81,8 @@ Public Class PdfPrintStyleTests
         StringAssert.Contains(css, "#content.markdown-body :is(pre:not(.mermaid), table, blockquote, .code-block, .markdown-alert) { break-inside: avoid; }", "図（pre.mermaid）は画像のページ送りに従う")
         Assert.IsFalse(css.Contains(":is(pre, table"), "図を含む書き方にしない")
         Assert.IsFalse(css.Contains("pre-wrap"))
+        StringAssert.Contains(css, "#content.markdown-body pre:not(.mermaid), #content.markdown-body pre:not(.mermaid) > code { white-space: pre; overflow-wrap: normal; word-break: normal; }",
+                              "折り返さないときも規則を出す（独自スタイルの折り返しより強くする。M4-86）")
         StringAssert.Contains(css, ":is(pre, div.math) { overflow: clip; }", "折り返さないときも、スクロールバーを描かない")
         Assert.IsFalse(css.Contains("object-fit: contain"), "分けるときは縮めない")
         StringAssert.Contains(css, ".print-split > :is(img, svg) { position: absolute; inset: 0;")

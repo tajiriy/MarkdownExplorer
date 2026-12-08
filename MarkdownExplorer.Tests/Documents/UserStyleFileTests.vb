@@ -36,6 +36,15 @@ Public Class UserStyleFileTests
         Assert.AreEqual(UserStyleCatalog.Template("会社用"), New UTF8Encoding(False).GetString(bytes, 3, bytes.Length - 3))
     End Sub
 
+    ''' <summary>見本から作ると、見本の文を UTF-8（BOM 付き）で書く（M4-85）。</summary>
+    <TestMethod>
+    Public Sub WritesCrispSampleWithBom()
+        Assert.AreEqual(UserStyleCreateOutcome.Created, UserStyleFile.Create(_root, UserStyleCatalog.CrispSampleName, createFolder:=False, base:=UserStyleBase.Crisp))
+        Dim bytes As Byte() = File.ReadAllBytes(Path.Combine(_root, "くっきり.css"))
+        CollectionAssert.AreEqual(New Byte() {&HEF, &HBB, &HBF}, bytes.Take(3).ToArray())
+        Assert.AreEqual(UserStyleCatalog.FromCrispSample("くっきり"), New UTF8Encoding(False).GetString(bytes, 3, bytes.Length - 3))
+    End Sub
+
     ''' <summary>既定のフォルダ（createFolder）ならフォルダを作る。設定したフォルダがなければ作らない。</summary>
     <TestMethod>
     Public Sub CreatesOnlyDefaultFolder()

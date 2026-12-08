@@ -100,9 +100,12 @@ Namespace Export
             If settings.KeepBlocksWhole Then
                 rules.Append(Body).Append(" :is(pre:not(.mermaid), table, blockquote, .code-block, .markdown-alert) { break-inside: avoid; }").Append(vbLf)
             End If
-            ' コードの長い行を折り返す（折り返さないときは、はみ出した部分が切れる。図〔pre.mermaid〕は除く）
+            ' コードの長い行を折り返す（折り返さないときは、はみ出した部分が切れる。図〔pre.mermaid〕は除く）。折り返さないときも規則を出し、独自スタイルが
+            ' 折り返しを決めていても（見本「くっきり」など）、PDF ではこの設定を強くする（02 §7.6。07 §1 の 325。M4-86）
             If settings.WrapCode Then
                 rules.Append(Body).Append(" pre:not(.mermaid), ").Append(Body).Append(" pre:not(.mermaid) > code { white-space: pre-wrap; overflow-wrap: anywhere; }").Append(vbLf)
+            Else
+                rules.Append(Body).Append(" pre:not(.mermaid), ").Append(Body).Append(" pre:not(.mermaid) > code { white-space: pre; overflow-wrap: normal; word-break: normal; }").Append(vbLf)
             End If
             ' 画像のページ送り（07 §1 #274）。送るときは、1 ページに収まらない画像・図を縮める（Chromium は 1 ページより大きいものだけを切るため）
             If settings.KeepImagesWhole Then
