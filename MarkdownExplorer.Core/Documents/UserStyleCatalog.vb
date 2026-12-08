@@ -23,6 +23,14 @@ Namespace Documents
         Exists
     End Enum
 
+    ''' <summary>新しい独自スタイルのもとにするもの（02 §7.8 の「追加」。M4-85）。</summary>
+    Public Enum UserStyleBase
+        ''' <summary>ひな形（使い方の説明と、コメントにした例。作っただけでは見た目を変えない）。</summary>
+        Template
+        ''' <summary>見本「くっきり」（GitHub のスタイルとの違いとして書いた、そのまま使えるスタイル）。</summary>
+        Crisp
+    End Enum
+
     ''' <summary>スタイルのフォルダの独自スタイルの一覧（02 §7.8。名前の順）。</summary>
     Public NotInheritable Class UserStyleList
 
@@ -227,27 +235,34 @@ Namespace Documents
             Return If(name Is Nothing, Nothing, New UserStyleLocation(folder, name))
         End Function
 
+        ''' <summary>見本「くっきり」の名前（見本を選んだときに、名前の欄に入れる。02 §7.8）。</summary>
+        Public Const CrispSampleName As String = "くっきり"
+
+        ''' <summary>見本「くっきり」の規則（埋め込みのリソース。Core の vbproj の LogicalName と合わせる）。</summary>
+        Private Const CrispResourceName As String = "MarkdownExplorer.Core.Documents.Samples.crisp.css"
+
+        ''' <summary>
+        ''' 新しい独自スタイルの中身（02 §7.8 の「追加」。M4-85）。base がひな形なら <see cref="Template"/>、見本なら <see cref="FromCrispSample"/>。name は
+        ''' <see cref="CheckName"/> を通ったもの。
+        ''' </summary>
+        Public Shared Function Content(name As String, base As UserStyleBase) As String
+            Select Case base
+                Case UserStyleBase.Template
+                    Return Template(name)
+                Case UserStyleBase.Crisp
+                    Return FromCrispSample(name)
+                Case Else
+                    Throw New ArgumentOutOfRangeException(NameOf(base))
+            End Select
+        End Function
+
         ''' <summary>
         ''' 新しい独自スタイルのひな形（02 §7.8）。使い方の説明と、見出し・表・本文の幅・ダークの配色の例を、すべてコメントの中に書く（作っただけでは見た目を
         ''' 変えない）。name は <see cref="CheckName"/> を通ったもの（コメントを閉じる「*/」を含みえない）。
         ''' </summary>
         Public Shared Function Template(name As String) As String
-            If CheckName(name) <> UserStyleNameProblem.None Then Throw New ArgumentException("独自スタイルの名前に使えません。", NameOf(name))
-            Dim lines As String() = {
-                "/*",
-                "  独自スタイル「" & name & "」（MarkdownExplorer）",
-                "",
-                "  プレビューとビューワの本文に重ねる CSS です。選んでいるスタイル（読みやすさ重視・GitHub）と",
-                "  ビューワのフォントの上に重なり、それらより強く効きます。",
-                "  - 本文は .markdown-body の中にあります（例: .markdown-body h1）。",
-                "  - プレビューだけに当てるときは html.compact .markdown-body、ビューワだけに当てるときは",
-                "    html:not(.compact) .markdown-body と書きます。",
-                "  - スタイルが「読みやすさ重視」のときだけに当てるときは html.look-readable .markdown-body と書きます。",
-                "  - このファイルを保存すると、開いているプレビューとビューワにすぐ反映されます。",
-                "  - @import と外部のフォントは使えません。https の画像（url()）は、外部の画像を読み込む設定のときだけ",
-                "    読み込みます。このファイルの隣の画像など、相対の url() は使えません。",
-                "  - PDF に出力するときは、文字の大きさと本文の幅は PDF の設定が強く効きます。",
-                "  - 使うには、ビューワのツールバーの「スタイル」か、設定の「ビューワ」のページで選びます。",
+            Dim lines As New List(Of String)(UsageLines(name))
+            lines.AddRange({
                 "",
                 "  下の例は、例を囲んでいるコメントの記号（スラッシュとアスタリスク）を消すと効きます。",
                 "*/",
@@ -290,8 +305,63 @@ Namespace Documents
                 "  }",
                 "}",
                 "*/",
-                ""}
+                ""})
             Return String.Join(vbCrLf, lines)
+        End Function
+
+        ''' <summary>
+        ''' 見本「くっきり」から作る独自スタイル（02 §7.8。M4-85）。ひな形と同じ使い方の説明に、見本から作ったこと・色の変数とダークの値の場所を書き足し、
+        ''' その後に見本の規則（埋め込みのリソース）をコメントの外に置く（作るとすぐ見た目が変わる）。改行は CRLF。name は <see cref="CheckName"/> を通ったもの。
+        ''' </summary>
+        Public Shared Function FromCrispSample(name As String) As String
+            Dim lines As New List(Of String)(UsageLines(name))
+            lines.AddRange({
+                "",
+                "  見本「" & CrispSampleName & "」から作りました。GitHub のスタイルとの違いだけを書いています（見出し・引用・",
+                "  コード・表）。色はすぐ下の変数（--style-…）にまとめてあり、ダークの配色のときは、その下の",
+                "  @media (prefers-color-scheme: dark) の中の値に替わります（PDF はいつもライトの配色です）。",
+                "  末尾のコメントの中の規則は、コメントの記号（スラッシュとアスタリスク）を消すと効きます。",
+                "*/",
+                "",
+                ""})
+            Return String.Join(vbCrLf, lines) & CrispRules.Value
+        End Function
+
+        ''' <summary>見本「くっきり」の規則（埋め込みのリソースを一度だけ読む。改行を CRLF にそろえ、末尾は改行で終える）。</summary>
+        Private Shared ReadOnly CrispRules As New Lazy(Of String)(Function() ReadSample(CrispResourceName))
+
+        ''' <summary>埋め込みの見本を読む（UTF-8。BOM があってもよい）。改行を CRLF にそろえ、末尾を改行 1 つで終える。</summary>
+        Private Shared Function ReadSample(resourceName As String) As String
+            Using stream As Stream = GetType(UserStyleCatalog).Assembly.GetManifestResourceStream(resourceName)
+                If stream Is Nothing Then Throw New InvalidOperationException("独自スタイルの見本が埋め込まれていません: " & resourceName)
+                Using reader As New StreamReader(stream, New UTF8Encoding(False), detectEncodingFromByteOrderMarks:=True)
+                    Dim text As String = reader.ReadToEnd().Replace(vbCrLf, vbLf).Replace(vbCr, vbLf).TrimEnd(vbLf.ToCharArray())
+                    Return text.Replace(vbLf, vbCrLf) & vbCrLf
+                End Using
+            End Using
+        End Function
+
+        ''' <summary>
+        ''' ひな形と見本から作るファイルの先頭の、使い方の説明（コメントを開いたまま。呼び出し側が続きを書いて閉じる）。name は <see cref="CheckName"/> を
+        ''' 通ったもの（コメントを閉じる「*/」を含みえない）。
+        ''' </summary>
+        Private Shared Function UsageLines(name As String) As String()
+            If CheckName(name) <> UserStyleNameProblem.None Then Throw New ArgumentException("独自スタイルの名前に使えません。", NameOf(name))
+            Return {
+                "/*",
+                "  独自スタイル「" & name & "」（MarkdownExplorer）",
+                "",
+                "  プレビューとビューワの本文に重ねる CSS です。選んでいるスタイル（読みやすさ重視・GitHub）と",
+                "  ビューワのフォントの上に重なり、それらより強く効きます。",
+                "  - 本文は .markdown-body の中にあります（例: .markdown-body h1）。",
+                "  - プレビューだけに当てるときは html.compact .markdown-body、ビューワだけに当てるときは",
+                "    html:not(.compact) .markdown-body と書きます。",
+                "  - スタイルが「読みやすさ重視」のときだけに当てるときは html.look-readable .markdown-body と書きます。",
+                "  - このファイルを保存すると、開いているプレビューとビューワにすぐ反映されます。",
+                "  - @import と外部のフォントは使えません。https の画像（url()）は、外部の画像を読み込む設定のときだけ",
+                "    読み込みます。このファイルの隣の画像など、相対の url() は使えません。",
+                "  - PDF に出力するときは、文字の大きさと本文の幅は PDF の設定が強く効きます。",
+                "  - 使うには、ビューワのツールバーの「スタイル」か、設定の「ビューワ」のページで選びます。"}
         End Function
 
         ''' <summary>

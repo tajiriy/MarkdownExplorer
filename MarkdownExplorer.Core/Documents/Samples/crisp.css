@@ -1,0 +1,137 @@
+/* 色（ライトの配色）。ダークの配色のときは、下の @media の中の値に替わる */
+.markdown-body {
+  --style-heading-line: #1a73e8;   /* 見出し 1 の下線・見出し 2 の左の線 */
+  --style-heading-text: #1a237e;   /* 見出し 1・2 の文字 */
+  --style-h2-band: #e8f0fe;        /* 見出し 2 の帯（右へ薄くなる） */
+  --style-h3-line: #4caf50;        /* 見出し 3 の左の線 */
+  --style-h3-text: #1b5e20;        /* 見出し 3 の文字 */
+  --style-quote-line: #ff9800;     /* 引用の左の線 */
+  --style-quote-bg: #fff8e1;       /* 引用の背景 */
+  --style-quote-text: #5d4037;     /* 引用の文字 */
+  --style-code-bg: #f5f5f5;        /* コードブロックの背景 */
+  --style-code-line: #e0e0e0;      /* コードブロックの枠 */
+  --style-inline-code-bg: #eff1f3; /* 文中のコードの背景 */
+  --style-th-bg: #f0f4f8;          /* 表の見出しの行の背景 */
+  --style-th-text: #37474f;        /* 表の見出しの行の文字 */
+  --style-th-line: #cfd8dc;        /* 表の見出しの行の罫線 */
+  --style-th-underline: #90a4ae;   /* 表の見出しの行の下の線 */
+  --style-td-line: #e0e0e0;        /* 表の罫線 */
+  --style-row-even-bg: #f8f9fa;    /* 表の偶数行の背景 */
+}
+
+/* 色（ダークの配色） */
+@media (prefers-color-scheme: dark) {
+  .markdown-body {
+    --style-heading-line: #669df6;
+    --style-heading-text: #8ab4f8;
+    --style-h2-band: rgba(138, 180, 248, 0.16);
+    --style-h3-line: #5bb974;
+    --style-h3-text: #81c995;
+    --style-quote-line: #ffa726;
+    --style-quote-bg: rgba(255, 167, 38, 0.1);
+    --style-quote-text: #d7ccc8;
+    --style-code-bg: #151b23;
+    --style-code-line: #3d444d;
+    --style-inline-code-bg: rgba(110, 118, 129, 0.35);
+    --style-th-bg: #1e2833;
+    --style-th-text: #cfd8dc;
+    --style-th-line: #37474f;
+    --style-th-underline: #78909c;
+    --style-td-line: #3d444d;
+    --style-row-even-bg: #151b23;
+  }
+}
+
+/* 見出し 1: 太い下線と文字の色 */
+.markdown-body h1 {
+  padding-bottom: 10px;
+  margin-bottom: 24px;
+  color: var(--style-heading-text);
+  border-bottom: 3px solid var(--style-heading-line);
+}
+
+/* 見出し 2: 左の太い線と薄い帯 */
+.markdown-body h2 {
+  padding: 8px 0 8px 14px;
+  margin-top: 40px;
+  margin-bottom: 16px;
+  color: var(--style-heading-text);
+  background: linear-gradient(90deg, var(--style-h2-band) 0%, transparent 100%);
+  border-left: 20px solid var(--style-heading-line);
+}
+
+/* 見出し 3: 左の線（細め・緑） */
+.markdown-body h3 {
+  padding-left: 12px;
+  margin-top: 28px;
+  margin-bottom: 12px;
+  color: var(--style-h3-text);
+  border-left: 10px solid var(--style-h3-line);
+}
+
+/* 引用: 左の線と背景（橙） */
+.markdown-body blockquote {
+  padding: 10px 16px;
+  margin: 16px 0;
+  color: var(--style-quote-text);
+  background: var(--style-quote-bg);
+  border-left: 4px solid var(--style-quote-line);
+}
+
+/* コードブロック: 背景と枠（図〔Mermaid〕は除く） */
+.markdown-body pre:not(.mermaid-diagram) {
+  padding: 12px;
+  background: var(--style-code-bg);
+  border: 1px solid var(--style-code-line);
+  border-radius: 6px;
+}
+
+/* コードブロック: 長い行は折り返す（GitHub のスタイルは折り返さずに横へスクロールする。図は除く。PDF では PDF の設定が効く） */
+.markdown-body pre:not(.mermaid-diagram),
+.markdown-body pre:not(.mermaid-diagram) > code {
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+/* 文中のコード: 背景と余白 */
+.markdown-body :not(pre) > code {
+  padding: 2px 6px;
+  font-size: 0.9em;
+  white-space: pre-wrap;
+  word-break: break-all;
+  background: var(--style-inline-code-bg);
+  border-radius: 3px;
+}
+
+/* 表: 見出しの行の色と罫線、ゆったりしたセル */
+.markdown-body table {
+  margin: 16px 0;
+}
+.markdown-body table th {
+  padding: 8px 12px;
+  color: var(--style-th-text);
+  background: var(--style-th-bg);
+  border: 1px solid var(--style-th-line);
+  border-bottom: 2px solid var(--style-th-underline);
+}
+.markdown-body table td {
+  padding: 8px 12px;
+  border: 1px solid var(--style-td-line);
+}
+.markdown-body table tr:nth-child(2n) {
+  background: var(--style-row-even-bg);
+}
+
+/* 表を本文の幅いっぱいに広げるときは、このコメントの記号（スラッシュとアスタリスク）を消す
+   （広い表は横にスクロールしなくなり、本文の幅からはみ出す。PDF では効かない）
+.markdown-body table {
+  display: table;
+  width: 100%;
+}
+*/
+
+/* 本文の幅: 読みやすさ重視のビューワの 1 行の長さの制限を外すときは、このコメントの記号を消す
+html:not(.compact) .markdown-body {
+  max-width: none;
+}
+*/

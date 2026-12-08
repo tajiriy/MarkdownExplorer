@@ -29,6 +29,12 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- 独自スタイルの見本（02 §7.8。M4-85）。規則だけを書いた CSS で、作るときに UserStyleCatalog が使い方の説明を頭に付ける。名前は UserStyleCatalog と合わせる -->
+    <None Remove="Documents\Samples\crisp.css" />
+    <EmbeddedResource Include="Documents\Samples\crisp.css" LogicalName="MarkdownExplorer.Core.Documents.Samples.crisp.css" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!--
       設定の JSON（MIT、netstandard2.0、依存なし。07 §2）。版は 13.x の最も古い 13.0.1 にし、上げない（07 §1 の 302）。13.x はどれもアセンブリの
       バージョンが 13.0.0.0 で、.NET Framework は厳密な名前のアセンブリを GAC から先に探すので、GAC に古い 13.x がある PC では同梱の DLL ではなく
