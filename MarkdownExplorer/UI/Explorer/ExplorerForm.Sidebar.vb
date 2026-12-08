@@ -1448,4 +1448,47 @@ Partial Public Class ExplorerForm
         node.Nodes.Add(NewFolderPlaceholder(text))
     End Sub
 
+    ' ---- サイドバーの表示（02 §4.1、03 §1.1。M4-88） ----
+
+    ''' <summary>検索バーの左端のサイドバーのボタン（Ctrl+B と同じ）。</summary>
+    Private Sub SidebarButton_Click(sender As Object, e As EventArgs) Handles SidebarButton.Click
+        ToggleSidebar()
+    End Sub
+
+    ''' <summary>
+    ''' サイドバーの表示を切り替える（Ctrl+B・検索バーのボタン）。新しく開くウィンドウもこれに合わせるよう、設定にもすぐ書く（保存は終了時など。閉じたときは、
+    ''' そのウィンドウの状態を書く。プレビューペインの Alt+P と同じ）。
+    ''' </summary>
+    Private Sub ToggleSidebar()
+        SetSidebarVisible(Not SidebarVisible)
+        AppServices.Settings.Explorer.ShowSidebar = SidebarVisible
+    End Sub
+
+    ''' <summary>サイドバーを出している。</summary>
+    Private ReadOnly Property SidebarVisible As Boolean
+        Get
+            Return Not MainSplit.Panel1Collapsed
+        End Get
+    End Property
+
+    ''' <summary>
+    ''' サイドバーを出す・隠す。隠すときは、サイドバーにフォーカスがあれば先に一覧へ移す（名前の編集中なら、ほかへ移ったときと同じく確定する）。中身の更新は
+    ''' 止めない（出したときに古い中身を出さないため）。出すときは、覚えている幅（96 DPI での値）に戻す（隠している間に DPI が変わっても）。フォーカスは
+    ''' 動かさない。隠す・出す途中の分割の位置の変化は、利用者が変えた幅として覚えない（DPI に合わせるのを待っている間なら、その印を落とさない）。
+    ''' </summary>
+    Private Sub SetSidebarVisible(visible As Boolean)
+        If IsDisposed OrElse SidebarVisible = visible Then Return
+        ' ボタンは、出している間は押した状態（Ctrl+B・起動時に隠して始めたときも合わせる）
+        SidebarButton.Checked = visible
+        If Not visible AndAlso MainSplit.Panel1.ContainsFocus Then ItemList.Focus()
+        Dim applying As Boolean = _applyingDpiLayout
+        _applyingDpiLayout = True
+        Try
+            MainSplit.Panel1Collapsed = Not visible
+            If visible Then SetSplitterDistance(MainSplit, ToDevice(_logicalSidebarWidth))
+        Finally
+            _applyingDpiLayout = applying
+        End Try
+    End Sub
+
 End Class

@@ -281,6 +281,18 @@ Public Class SettingsTests
         Assert.IsTrue(SettingsSerializer.Deserialize("{ ""Explorer"": { ""PreviewWidth"": 300 } }").Explorer.ShowPreview)
     End Sub
 
+    ''' <summary>サイドバーの表示（02 §4.1。M4-88）。既定は出す。書いて読み戻せる。項目がなければ（前の版の設定）出す。</summary>
+    <TestMethod>
+    Public Sub ShowSidebarRoundTrip()
+        Assert.IsTrue(New AppSettings().Explorer.ShowSidebar)
+        Dim settings As New AppSettings()
+        settings.Explorer.ShowSidebar = False
+        Dim json As String = SettingsSerializer.Serialize(settings)
+        StringAssert.Contains(json, """ShowSidebar"": false")
+        Assert.IsFalse(SettingsSerializer.Deserialize(json).Explorer.ShowSidebar)
+        Assert.IsTrue(SettingsSerializer.Deserialize("{ ""Explorer"": { ""SidebarWidth"": 300 } }").Explorer.ShowSidebar)
+    End Sub
+
     ''' <summary>
     ''' プレビューの位置（02 §6.1。M4-81）。既定は右。名前で書いて読み戻せる。大文字小文字は区別しない。知らない名前は右として扱い、名前はそのまま書き戻す。
     ''' </summary>

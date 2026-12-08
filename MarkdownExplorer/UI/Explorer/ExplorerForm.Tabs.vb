@@ -302,13 +302,15 @@ Partial Public Class ExplorerForm
         Return TabFocus.List
     End Function
 
-    ''' <summary>タブで最後にフォーカスがあった場所へ戻す（アドレスの入力は続けないので一覧。プレビューを出していなければ一覧）。</summary>
+    ''' <summary>
+    ''' タブで最後にフォーカスがあった場所へ戻す（アドレスの入力は続けないので一覧。プレビュー・サイドバー〔M4-88〕を出していなければ一覧）。
+    ''' </summary>
     Private Sub RestoreFocus(place As TabFocus)
         Select Case place
             Case TabFocus.SearchBox
                 SearchBox.Focus()
             Case TabFocus.Sidebar
-                SidebarTree.Focus()
+                If SidebarVisible Then SidebarTree.Focus() Else ItemList.Focus()
             Case TabFocus.Preview
                 If PreviewView.Visible AndAlso _previewReady Then PreviewView.Focus() Else ItemList.Focus()
             Case Else

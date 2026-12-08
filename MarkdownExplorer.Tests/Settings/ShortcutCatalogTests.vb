@@ -18,6 +18,8 @@ Public Class ShortcutCatalogTests
         ' 右クリックメニューは、アプリケーションキーがアプリのメニュー、Shift+F10 が OS 標準のメニュー（02 §5.5。M4-70）
         Assert.IsTrue(ShortcutCatalog.Explorer.Any(Function(entry) entry.Keys = "アプリケーションキー" AndAlso entry.Action.Contains("アプリのメニュー")))
         Assert.IsTrue(ShortcutCatalog.Explorer.Any(Function(entry) entry.Keys = "Shift+F10" AndAlso entry.Action.Contains("OS 標準")))
+        ' サイドバーの表示切替（02 §4.1。ビューワのファイルパネルと同じキー。M4-88）
+        Assert.IsTrue(ShortcutCatalog.Explorer.Any(Function(entry) entry.Keys = "Ctrl+B" AndAlso entry.Action.Contains("サイドバー")))
         Assert.IsTrue(ShortcutCatalog.Viewer.Any(Function(entry) entry.Keys = "Ctrl+P" AndAlso entry.Action.Contains("クイックオープン")))
         Assert.ThrowsExactly(Of ArgumentException)(Function() New ShortcutEntry(" ", "x"))
         Assert.ThrowsExactly(Of ArgumentException)(Function() New ShortcutEntry("F1", ""))

@@ -228,7 +228,8 @@ Public Class ExplorerForm
                 Dim slot As Integer = Array.IndexOf(_designerColumns, column)
                 If slot >= 0 AndAlso slot < _logicalColumnWidths.Length Then column.Width = ToDevice(_logicalColumnWidths(slot))
             Next
-            SetSplitterDistance(MainSplit, ToDevice(_logicalSidebarWidth))
+            ' 隠しているサイドバー（M4-88）は、出すときに合わせる
+            If SidebarVisible Then SetSplitterDistance(MainSplit, ToDevice(_logicalSidebarWidth))
             SetPreviewSize()
             ' サイドバーの字下げ（TreeView.Indent も WinForms が DPI に合わせない。M4-08）
             SidebarTree.Indent = LogicalToDeviceUnits(SidebarIndent)
@@ -1021,6 +1022,8 @@ Public Class ExplorerForm
         If settings.PreviewHeight > 0 Then _logicalPreviewHeight = settings.PreviewHeight
         ' プレビューペインを隠していた（M2-29a）
         If Not settings.ShowPreview Then SetPreviewHidden(True)
+        ' サイドバーを隠していた（M4-88）
+        If Not settings.ShowSidebar Then SetSidebarVisible(False)
         ' 列を足す前（M1-85 の場所の列より前）に保存した幅も、ある分だけ使う（足りない列はデザイナの幅のまま）
         If settings.ColumnWidths.Count > 0 AndAlso settings.ColumnWidths.Count <= _logicalColumnWidths.Length Then
             For index As Integer = 0 To settings.ColumnWidths.Count - 1
@@ -1062,6 +1065,7 @@ Public Class ExplorerForm
         settings.PreviewWidth = _logicalPreviewWidth
         settings.PreviewHeight = _logicalPreviewHeight
         settings.ShowPreview = Not _previewHidden
+        settings.ShowSidebar = SidebarVisible
         settings.ColumnWidths = If(_logicalColumnWidths Is Nothing, New List(Of Integer)(), _logicalColumnWidths.ToList())
         If Not String.IsNullOrEmpty(CurrentFolder) Then settings.LastFolder = CurrentFolder
     End Sub
