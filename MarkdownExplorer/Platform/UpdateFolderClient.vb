@@ -1,6 +1,7 @@
 ﻿Imports System.Collections.Concurrent
 Imports System.ComponentModel
 Imports System.IO
+Imports System.Runtime.ExceptionServices
 Imports System.Runtime.InteropServices
 Imports System.Security.Cryptography
 Imports System.Text
@@ -283,14 +284,19 @@ Friend NotInheritable Class UpdateFolderClient
             Dim sideTarget As String = targets(0)
             Dim zipTarget As String = targets(targets.Count - 1)
             For Each target As String In targets
+                ' 例外フィルター（When）では、Await の前に入れたローカル変数を読まない。Release のビルドは、フィルターでだけ読む変数を状態機械に残さず、
+                ' 再開した後のフィルターでは空になる（07 §1 の 333）。zip かどうかは End Try の後で見る
+                Dim failure As Exception = Nothing
                 Try
                     Await WithIdleTimeoutAsync(Function() ReplaceWith(target & UpdateFolderPackages.PartialSuffix, target), "配布フォルダに書けませんでした", cancellation).ConfigureAwait(False)
-                Catch ex As Exception When target Is zipTarget AndAlso Not cancellation.IsCancellationRequested AndAlso
-                                           (TypeOf ex Is IOException OrElse TypeOf ex Is UnauthorizedAccessException OrElse TypeOf ex Is UpdateFolderException)
-                    ' zip を置き換えられなかった（同じ版の zip を、ほかの PC が読んでいるなど）。替えた .sha256 は古い zip と合わないので消す（照合せずに読み込める）
-                    Dim ignored As Task = Task.Run(Sub() TryDelete(LongPath.ToExtended(sideTarget)))
-                    Throw New UpdateFolderException(ex.Message & "（配布フォルダの zip を置き換えられなかったので、置いた .sha256 を消しました）", ex)
+                Catch ex As Exception When TypeOf ex Is IOException OrElse TypeOf ex Is UnauthorizedAccessException OrElse TypeOf ex Is UpdateFolderException
+                    failure = ex
                 End Try
+                If failure Is Nothing Then Continue For
+                If Not String.Equals(target, zipTarget, StringComparison.Ordinal) OrElse cancellation.IsCancellationRequested Then ExceptionDispatchInfo.Capture(failure).Throw()
+                ' zip を置き換えられなかった（同じ版の zip を、ほかの PC が読んでいるなど）。替えた .sha256 は古い zip と合わないので消す（照合せずに読み込める）
+                Dim ignored As Task = Task.Run(Sub() TryDelete(LongPath.ToExtended(sideTarget)))
+                Throw New UpdateFolderException(failure.Message & "（配布フォルダの zip を置き換えられなかったので、置いた .sha256 を消しました）", failure)
             Next
         Catch ex As Exception When cancellation.IsCancellationRequested
             Throw New OperationCanceledException("コピーを取り消しました。", ex, cancellation)

@@ -120,6 +120,7 @@ MarkdownExplorer は、快適なファイルエクスプローラと Markdown �
 - 変数の宣言（`Dim`・`Using`・`For`・`For Each`）には `As` で型を書く。ラムダの引数は省略してよい。
 - `New` で作るときは `Dim names As New List(Of String)` のように書く（型を 2 回書かない）。
 - `ReadOnly` などのキーワードと同じ名前のメンバーは、`Me.ReadOnly` のように書く。
+- `Async` の関数の例外フィルター（`Catch ... When`）では、例外・引数・フィールドだけを見て、`Await` の前に入れたローカル変数を読まない。Release のビルドではフィルターでだけ読む変数が状態機械に残らず、再開した後は空になる（Debug では気づけない。単体テスト `AsyncFilterTests` が Release で見張る。07 §1 の 333）。ローカル変数で決めることは、`End Try` の後に移す。
 
 ## WinForms: デザイナとコードを分ける
 
@@ -137,7 +138,7 @@ MarkdownExplorer は、快適なファイルエクスプローラと Markdown �
 
 - セマンティックバージョニング。バージョンの正は `MarkdownExplorer/My Project/AssemblyInfo.vb`。`AssemblyVersion` と `AssemblyFileVersion` を同じ `X.Y.Z.0` にそろえる（`release.ps1` が確認する）。Core などのプロジェクトを足したら、そちらも同時に上げる（Core と更新用の exe〔`MarkdownExplorer.Updater`〕の vbproj の `Version`・`AssemblyVersion`・`FileVersion`。`release.ps1` は更新用の exe の版も確かめる）。
 - 今の版は `0.9.5.0`（6 回目のリリースの版。サイドバーの表示切替〔検索バーの ◧ と Ctrl+B〕を入れた。2026-12-08 にユーザーが決めた。最初のリリースは 0.9.0、2 回目は 0.9.1、3 回目は 0.9.2、4 回目は 0.9.3、5 回目は 0.9.4。07 §4 の 7）。版はエクスプローラ・ビューワのウィンドウの題にも出る（先頭 3 つ。Core の `AppTitle`。03 §4）。次の版の番号はユーザーに確認する。
-- リリースはユーザーに頼まれたときに作る。`release.ps1` が、Release のビルドと単体テスト → exe の確認（バージョン、64bit）→ zip 化 → push → タグ `vX.Y.Z` → `gh release create` を行う。手順を手で再現しない。
+- リリースはユーザーに頼まれたときに作る。`release.ps1` が、Release のビルドと単体テスト → exe の確認（バージョン、64bit）→ zip 化（隣に `.sha256` とリリースノートの `.md` も作る）→ push → タグ `vX.Y.Z` → `gh release create`（3 つを添える）を行う。手順を手で再現しない。
 
 ```powershell
 .\release.ps1 -NotesFile release-notes-vX.Y.Z.md            # リリースを作成する
@@ -147,6 +148,7 @@ MarkdownExplorer は、快適なファイルエクスプローラと Markdown �
 
 - 前提: `main` ブランチにいて、作業ツリーがクリーンで、リモート `origin` が設定済みで、gh にログイン済みで、同じタグがないこと。`-DryRun` ではこれらを警告にとどめる。
 - 配布 zip（`dist\MarkdownExplorer-vX.Y.Z-win-x64.zip`）には、`MarkdownExplorer\bin\Release` の中身を pdb と XML ドキュメントを除いてすべて入れる。実行に必要なもの（NuGet の DLL、`runtimes\` のネイティブ DLL、`Assets\web` など）は出力フォルダにコピーされるように設定し、不要なものは出力しない。
+- zip の隣の `<zip の名前>.sha256`（`<16 進 64 文字>  <zip の名前>`）と `MarkdownExplorer-vX.Y.Z-win-x64.md`（`-NotesFile` の中身）は、社内の配布フォルダ（02 §11.5）に zip と一緒に置くためのもの。リリースに添え、DryRun では `dist\` に残す（07 §1 の 332）。
 - サードパーティの DLL や JS（Markdig、WebView2、highlight.js、Mermaid、KaTeX など）を同梱したら、リポジトリのルートの `THIRDPARTY-NOTICES.txt` にライセンス表記を追加する。`release.ps1` が zip に入れる（サードパーティの DLL があるのにこのファイルがなければ、リリースを中止する）。
 - リリースノートは日本語で、ツールを使う人向けに書く（ダウンロードと起動の手順、主な機能・変更点）。ルートに一時ファイル `release-notes-vX.Y.Z.md` を作って `-NotesFile` で渡す（.gitignore 済み）。
 - `release.ps1` は、このリポジトリの中の exe から起動している MarkdownExplorer を終了させてからビルドする。

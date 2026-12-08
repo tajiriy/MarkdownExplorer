@@ -49,6 +49,8 @@ Public Class UpdateForm
         HeadlineLabel.Text = String.Format("MarkdownExplorer {0} があります（今の版は {1}）", UpdateCheck.VersionText(release.Version), UpdateCheck.VersionText(current))
         Dim notes As String = If(release.Notes, "").Replace(vbCrLf, vbLf).Replace(vbCr, vbLf).Replace(vbLf, vbCrLf).Trim()
         NotesTextBox.Text = If(notes.Length = 0, "（リリースノートはありません）", notes)
+        ' カーソルは先頭（03 §3.3）。TextBox は、Text を入れた後に選択を決めないと、最初にフォーカスが来たときに全体を選ぶ
+        NotesTextBox.Select(0, 0)
         OpenPageButton.Enabled = UpdateCheck.IsAllowedPageUrl(release.PageUrl)
         ShowNotice(Nothing)
     End Sub
