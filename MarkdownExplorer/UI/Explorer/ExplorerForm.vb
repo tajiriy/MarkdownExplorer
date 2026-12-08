@@ -534,6 +534,9 @@ Public Class ExplorerForm
         ' 開閉の印（▸。ピンのグループ・ドライブ・フォルダ）のクリックは、TreeView が開閉するだけにする（そこへ移らない。NodeMouseClick は印の
         ' クリックでも起きる。M4-35a）
         If SidebarTree.HitTest(e.Location).Location = TreeViewHitTestLocations.PlusMinus Then Return
+        ' 文字の右（と左の空き）のクリックでも、その行を選ぶ。TreeView は文字・アイコンのクリックでしか選択を動かさないが、NodeMouseClick は行のどこでも
+        ' 起きるので、選ばないと移った先と選択の色がずれる（03 §4。M4-79）
+        If e.Button = MouseButtons.Left AndAlso SidebarTree.SelectedNode IsNot e.Node Then SidebarTree.SelectedNode = e.Node
         Dim entry As SidebarEntry = SidebarEntryOf(e.Node)
         If entry Is Nothing Then Return
         If e.Button = MouseButtons.Left Then PerformSidebarAction(entry, SidebarGesture.Click)
