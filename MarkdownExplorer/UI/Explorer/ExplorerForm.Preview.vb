@@ -131,11 +131,12 @@ Partial Class ExplorerForm
             If hadFocus Then ItemList.Focus()
             Return
         End If
-        ' 隠している間に大きさが変わっても、覚えている幅で出す（出す途中の分割の位置の変化も、利用者が変えた幅として覚え直さない）
+        ' 隠している間に大きさが変わっても、覚えている大きさ（右なら幅、下なら高さ。M4-81）で出す（出す途中の分割の位置の変化も、利用者が変えた大きさとして
+        ' 覚え直さない）
         _applyingDpiLayout = True
         Try
             ContentSplit.Panel2Collapsed = False
-            SetSplitterDistance(ContentSplit, ContentSplit.Width - ContentSplit.SplitterWidth - ToDevice(_logicalPreviewWidth))
+            SetPreviewSize()
         Finally
             _applyingDpiLayout = False
         End Try
@@ -145,6 +146,42 @@ Partial Class ExplorerForm
         ElseIf IsHandleCreated Then
             SchedulePreviewInitialization()
         End If
+    End Sub
+
+    ''' <summary>プレビューペインを一覧の下に出している（分割の向きが上下。02 §6.1。M4-81）。</summary>
+    Private ReadOnly Property PreviewAtBottom As Boolean
+        Get
+            Return ContentSplit.Orientation = Orientation.Horizontal
+        End Get
+    End Property
+
+    ''' <summary>プレビューの位置を替えられずに待っている（分割の領域が小さすぎる。最小化など。ContentSplit_SizeChanged で替える。M4-81）。</summary>
+    Private _previewPositionPending As Boolean
+
+    ''' <summary>
+    ''' プレビューの位置の設定（すべてのウィンドウで共通。02 §6.1。M4-81）に、分割の向きを合わせる。起動時と、位置を替えたとき（設定のページ・ツールバー）に呼ぶ。
+    ''' 向きを替えたら、その位置で覚えている大きさ（右なら幅、下なら高さ）に戻す。隠している間（M2-29a）も向きは替え、出すときにその位置で出す。
+    ''' 替える途中の分割の位置の変化（Orientation を替えると SplitterDistance が設定し直される）は、利用者が変えた大きさとして覚えない。
+    ''' 分割の領域が、両方の向きの最小の大きさに足りない（最小化など）ときは、足りる大きさになるまで待つ（足りないまま替えると、SplitterDistance が例外を出しうる）。
+    ''' </summary>
+    Friend Sub ApplyPreviewPosition()
+        If IsDisposed Then Return
+        Dim bottom As Boolean = AppServices.Settings.Explorer.PreviewPosition = Core.Settings.PreviewPosition.Bottom
+        Dim wanted As Orientation = If(bottom, Orientation.Horizontal, Orientation.Vertical)
+        _previewPositionPending = False
+        If ContentSplit.Orientation = wanted Then Return
+        Dim minimum As Integer = ContentSplit.Panel1MinSize + ContentSplit.Panel2MinSize + ContentSplit.SplitterWidth
+        If ContentSplit.Width < minimum OrElse ContentSplit.Height < minimum Then
+            _previewPositionPending = True
+            Return
+        End If
+        _applyingDpiLayout = True
+        Try
+            ContentSplit.Orientation = wanted
+            SetPreviewSize()
+        Finally
+            _applyingDpiLayout = False
+        End Try
     End Sub
 
     Private Sub InitializePreviewOnIdle(sender As Object, e As EventArgs)

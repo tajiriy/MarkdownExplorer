@@ -62,6 +62,8 @@ Public Class ExplorerForm
     Private _designerColumns As ColumnHeader()
     Private _logicalSidebarWidth As Integer
     Private _logicalPreviewWidth As Integer
+    ' プレビューを下に出したときの高さ（M4-81。0 なら、まだ決めていない〔利用者が分割を動かすまで、領域の半分で出す〕）
+    Private _logicalPreviewHeight As Integer
     Private _applyingDpiLayout As Boolean
 
     ''' <summary>最初に開くフォルダ（Nothing なら %USERPROFILE%）。表示する前にホストが設定する。</summary>
@@ -135,6 +137,8 @@ Public Class ExplorerForm
         _logicalPreviewWidth = ContentSplit.Panel2.Width
         CreatePreviewParts()
         RestoreWindowState()
+        ' プレビューの位置（右・下。M4-81）に分割の向きを合わせる（大きさは次で DPI に合わせて戻す）
+        ApplyPreviewPosition()
         ApplyDpiLayout()
         UpdateNavigationButtons()
         InitializeSidebar()
@@ -225,7 +229,7 @@ Public Class ExplorerForm
                 If slot >= 0 AndAlso slot < _logicalColumnWidths.Length Then column.Width = ToDevice(_logicalColumnWidths(slot))
             Next
             SetSplitterDistance(MainSplit, ToDevice(_logicalSidebarWidth))
-            SetSplitterDistance(ContentSplit, ContentSplit.Width - ContentSplit.SplitterWidth - ToDevice(_logicalPreviewWidth))
+            SetPreviewSize()
             ' サイドバーの字下げ（TreeView.Indent も WinForms が DPI に合わせない。M4-08）
             SidebarTree.Indent = LogicalToDeviceUnits(SidebarIndent)
             ' 行の間（M4-34。文字の高さが変わっていれば測り直す）
@@ -236,11 +240,31 @@ Public Class ExplorerForm
         End Try
     End Sub
 
-    ''' <summary>分割の位置を、両側の最小の幅に収めて設定する（収まらないほど狭ければ変えない）。</summary>
+    ''' <summary>分割の位置を、両側の最小の大きさに収めて設定する（収まらないほど狭ければ変えない）。</summary>
     Private Shared Sub SetSplitterDistance(split As SplitContainer, distance As Integer)
-        Dim maximum As Integer = split.Width - split.SplitterWidth - split.Panel2MinSize
+        Dim maximum As Integer = SplitLength(split) - split.SplitterWidth - split.Panel2MinSize
         If maximum < split.Panel1MinSize Then Return
         split.SplitterDistance = Math.Max(split.Panel1MinSize, Math.Min(distance, maximum))
+    End Sub
+
+    ''' <summary>分割する向きの長さ（左右に分けるなら幅、上下に分けるなら高さ）。</summary>
+    Private Shared Function SplitLength(split As SplitContainer) As Integer
+        Return If(split.Orientation = Orientation.Vertical, split.Width, split.Height)
+    End Function
+
+    ''' <summary>
+    ''' プレビューの大きさを、今の位置で覚えている値（右なら幅、下なら高さ。96 DPI での値）に戻す（M4-81）。下の高さが決まっていない間は、一覧とプレビューの
+    ''' 領域の半分にする（利用者が分割を動かすまで覚えない。02 §6.1）。呼ぶ側が _applyingDpiLayout を立てる（利用者が変えた大きさとして覚え直さない）。
+    ''' </summary>
+    Private Sub SetPreviewSize()
+        Dim available As Integer = SplitLength(ContentSplit) - ContentSplit.SplitterWidth
+        Dim size As Integer
+        If PreviewAtBottom Then
+            size = If(_logicalPreviewHeight > 0, ToDevice(_logicalPreviewHeight), available \ 2)
+        Else
+            size = ToDevice(_logicalPreviewWidth)
+        End If
+        SetSplitterDistance(ContentSplit, available - size)
     End Sub
 
     Private Function ToDevice(logical As Integer) As Integer
@@ -265,10 +289,52 @@ Public Class ExplorerForm
         _logicalSidebarWidth = ToLogical(MainSplit.SplitterDistance)
     End Sub
 
+    ''' <summary>利用者が一覧とプレビューの分割を動かしている（SplitterMoving はマウス・キーで動かしたときだけ起きる。M4-81）。</summary>
+    Private _userMovingContentSplitter As Boolean
+
+    Private Sub ContentSplit_SplitterMoving(sender As Object, e As SplitterCancelEventArgs) Handles ContentSplit.SplitterMoving
+        _userMovingContentSplitter = True
+    End Sub
+
+    ''' <summary>
+    ''' 分割の操作を終えた（ボタン・キーを離した）。取り消した（Esc）ときは SplitterMoved が起きないので、印を落とす。SplitterMoved はこの後で起きうるので、
+    ''' 今のメッセージを処理し終えてから落とす（後の、ウィンドウの大きさの変化などで動いた位置を、利用者の操作として覚えないように）。
+    ''' </summary>
+    Private Sub ContentSplit_InputEnded(sender As Object, e As EventArgs) Handles ContentSplit.MouseUp, ContentSplit.KeyUp
+        If Not _userMovingContentSplitter OrElse Not IsHandleCreated Then Return
+        BeginInvoke(New MethodInvoker(Sub() _userMovingContentSplitter = False))
+    End Sub
+
     Private Sub ContentSplit_SplitterMoved(sender As Object, e As SplitterEventArgs) Handles ContentSplit.SplitterMoved
-        ' プレビューペインを隠している間（M2-29a）は、幅を覚え直さない
+        Dim byUser As Boolean = _userMovingContentSplitter
+        _userMovingContentSplitter = False
+        ' プレビューペインを隠している間（M2-29a）は、大きさを覚え直さない
         If _applyingDpiLayout OrElse _previewHidden OrElse _logicalColumnWidths Is Nothing Then Return
-        _logicalPreviewWidth = ToLogical(ContentSplit.Panel2.Width)
+        ' 位置ごとに覚える（右なら幅、下なら高さ。M4-81）。下の高さは、利用者が分割を動かしたときだけ覚える（決まっていない間は領域の半分にし直すので、
+        ' ウィンドウの大きさの変化などで動いた位置を覚えない。02 §6.1）
+        If PreviewAtBottom Then
+            If byUser Then _logicalPreviewHeight = ToLogical(ContentSplit.Panel2.Height)
+        Else
+            _logicalPreviewWidth = ToLogical(ContentSplit.Panel2.Width)
+        End If
+    End Sub
+
+    ''' <summary>
+    ''' 一覧とプレビューの領域の大きさが変わった（ウィンドウの大きさを変えた・最大化した・最小化から戻した）。プレビューの位置を替えられずに待っていれば替え、
+    ''' 下の高さが決まっていない間は、領域の半分にし直す（02 §6.1。M4-81）。
+    ''' </summary>
+    Private Sub ContentSplit_SizeChanged(sender As Object, e As EventArgs) Handles ContentSplit.SizeChanged
+        If _applyingDpiLayout OrElse _logicalColumnWidths Is Nothing Then Return
+        If _previewPositionPending Then
+            ApplyPreviewPosition()
+        ElseIf PreviewAtBottom AndAlso _logicalPreviewHeight <= 0 AndAlso Not _previewHidden Then
+            _applyingDpiLayout = True
+            Try
+                SetPreviewSize()
+            Finally
+                _applyingDpiLayout = False
+            End Try
+        End If
     End Sub
 
     ''' <summary>フォルダを開く（M1-11）。履歴に足す（M1-16）。</summary>
@@ -944,7 +1010,7 @@ Public Class ExplorerForm
     End Sub
 
     ''' <summary>
-    ''' ウィンドウの位置・大きさ、サイドバーとプレビューの幅、列の幅を戻す（03 §4、M1-25）。幅は 96 DPI での値（M1-01b）。
+    ''' ウィンドウの位置・大きさ、サイドバーとプレビューの幅（プレビューは下に出したときの高さも。M4-81）、列の幅を戻す（03 §4、M1-25）。幅は 96 DPI での値（M1-01b）。
     ''' 開いたウィンドウがあれば、その大きさと最大化を引き継いで少しずらす（M1-24 の新しいウィンドウ）。
     ''' 保存した位置が今の画面に見えない（モニターを外したなど）ときは、OS の既定の位置のままにする。
     ''' </summary>
@@ -952,6 +1018,7 @@ Public Class ExplorerForm
         Dim settings As ExplorerSettings = AppServices.Settings.Explorer
         If settings.SidebarWidth > 0 Then _logicalSidebarWidth = settings.SidebarWidth
         If settings.PreviewWidth > 0 Then _logicalPreviewWidth = settings.PreviewWidth
+        If settings.PreviewHeight > 0 Then _logicalPreviewHeight = settings.PreviewHeight
         ' プレビューペインを隠していた（M2-29a）
         If Not settings.ShowPreview Then SetPreviewHidden(True)
         ' 列を足す前（M1-85 の場所の列より前）に保存した幅も、ある分だけ使う（足りない列はデザイナの幅のまま）
@@ -993,6 +1060,7 @@ Public Class ExplorerForm
         settings.Window = WindowPlacement.FromRectangle(normalBounds, WindowState = FormWindowState.Maximized)
         settings.SidebarWidth = _logicalSidebarWidth
         settings.PreviewWidth = _logicalPreviewWidth
+        settings.PreviewHeight = _logicalPreviewHeight
         settings.ShowPreview = Not _previewHidden
         settings.ColumnWidths = If(_logicalColumnWidths Is Nothing, New List(Of Integer)(), _logicalColumnWidths.ToList())
         If Not String.IsNullOrEmpty(CurrentFolder) Then settings.LastFolder = CurrentFolder

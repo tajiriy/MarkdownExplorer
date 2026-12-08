@@ -44,6 +44,8 @@ Public Class SettingsTransferTests
         current.Viewer.Zoom = 1.5
         current.QuickAccess.ExcludedLocations = New List(Of String) From {"D:\private"}
         current.Explorer.LastFolder = "D:\last"
+        current.Explorer.PreviewPosition = PreviewPosition.Bottom
+        current.Explorer.PreviewHeight = 250
         current.Search.LastMode = SearchMode.Files
         current.Search.LastScope = SearchScope.Subtree
         current.Indexing.SetupCompleted = True
@@ -72,6 +74,8 @@ Public Class SettingsTransferTests
         imported.Viewer.StylesFolder = "E:\styles"
         imported.ExternalApps.EditorPath = "E:\editor.exe"
         imported.Explorer.LastFolder = "E:\last"
+        imported.Explorer.PreviewPosition = PreviewPosition.Right
+        imported.Explorer.PreviewHeight = 400
         imported.Indexing.SetupCompleted = False
         imported.Indexing.Roots.Add(IndexRoot.Create("E:\work", RootKind.Folder))
 
@@ -98,6 +102,8 @@ Public Class SettingsTransferTests
         Assert.AreEqual(1.5, merged.Viewer.Zoom)
         CollectionAssert.AreEqual({"D:\private"}, merged.QuickAccess.ExcludedLocations)
         Assert.AreEqual("D:\last", merged.Explorer.LastFolder)
+        Assert.AreEqual(PreviewPosition.Bottom, merged.Explorer.PreviewPosition, "プレビューの位置は PC ごと（M4-81）")
+        Assert.AreEqual(250, merged.Explorer.PreviewHeight)
         Assert.IsFalse(merged.General.CheckForUpdates, "更新の確認は端末ごと（M4-62。ユーザーが決めた）")
         Assert.IsNull(merged.General.SkippedUpdateVersion)
         Assert.AreEqual(SearchMode.Files, merged.Search.LastMode)
