@@ -2,9 +2,10 @@
 Imports MarkdownExplorer.Core.Settings
 
 ''' <summary>
-''' 設定ウィンドウの「プレビュー」ページ（02 §6・§10。M3-38）。Markdown・テキストの表示の上限、表示までの待ち時間、フォルダの README のプレビュー、
-''' 外部の画像の読み込み（プレビュー）、テキスト・コードとして出す拡張子。適用したら、開いているエクスプローラウィンドウのプレビューに効かせる
-''' （外部の画像を変えたら入れ物〔テンプレート〕を替える。07 §1 #127）。配置と表示文字列はデザイナにあり、ここには設定の読み書きと表示のロジックだけを書く。
+''' 設定ウィンドウの「プレビュー」ページ（02 §6・§10。M3-38）。プレビューの位置（右・下。M4-82）、Markdown・テキストの表示の上限、表示までの待ち時間、
+''' フォルダの README のプレビュー、外部の画像の読み込み（プレビュー）、テキスト・コードとして出す拡張子。適用したら、開いているエクスプローラウィンドウの
+''' 配置とプレビューに効かせる（外部の画像を変えたら入れ物〔テンプレート〕を替える。07 §1 #127）。プレビューの位置は PC ごとの値なので、設定のインポートでは
+''' 触らない。配置と表示文字列はデザイナにあり、ここには設定の読み書きと表示のロジックだけを書く。
 ''' </summary>
 Public Class PreviewSettingsPage
     Implements ISettingsPage
@@ -13,6 +14,7 @@ Public Class PreviewSettingsPage
     Private _loading As Boolean
 
     ''' <summary>読み込んだときの値（変更があるかを比べる）。</summary>
+    Private _loadedPosition As PreviewPosition
     Private _loadedLimit As Integer
     Private _loadedDelay As Integer
     Private _loadedReadme As Boolean
@@ -27,8 +29,8 @@ Public Class PreviewSettingsPage
 
     Public ReadOnly Property IsDirty As Boolean Implements ISettingsPage.IsDirty
         Get
-            Return CInt(LimitUpDown.Value) <> _loadedLimit OrElse CInt(DelayUpDown.Value) <> _loadedDelay OrElse ReadmeCheckBox.Checked <> _loadedReadme OrElse
-                   ImagesCheckBox.Checked <> _loadedImages OrElse ExtensionsChanged()
+            Return SelectedPosition() <> _loadedPosition OrElse CInt(LimitUpDown.Value) <> _loadedLimit OrElse CInt(DelayUpDown.Value) <> _loadedDelay OrElse
+                   ReadmeCheckBox.Checked <> _loadedReadme OrElse ImagesCheckBox.Checked <> _loadedImages OrElse ExtensionsChanged()
         End Get
     End Property
 
@@ -43,11 +45,13 @@ Public Class PreviewSettingsPage
         _loading = True
         Try
             Dim preview As PreviewSettings = settings.Preview
+            _loadedPosition = settings.Explorer.PreviewPosition
             _loadedLimit = preview.DisplayLimitKilobytes
             _loadedDelay = preview.DelayMilliseconds
             _loadedReadme = preview.ShowFolderReadme
             _loadedImages = preview.LoadExternalImages
             _loadedExtensions = New List(Of String)(preview.TextExtensions)
+            ShowPosition(_loadedPosition)
             LimitUpDown.Value = Clamp(LimitUpDown, _loadedLimit)
             DelayUpDown.Value = Clamp(DelayUpDown, _loadedDelay)
             ReadmeCheckBox.Checked = _loadedReadme
@@ -76,6 +80,9 @@ Public Class PreviewSettingsPage
     End Function
 
     Friend Sub ApplyTo(settings As AppSettings) Implements ISettingsPage.ApplyTo
+        ' 位置は、このページで変えたときだけ書く（開いている間にツールバーで替えた値を、古い値で上書きしない。07 §1 #324）
+        Dim position As PreviewPosition = SelectedPosition()
+        If position <> _loadedPosition Then settings.Explorer.PreviewPosition = position
         Dim preview As PreviewSettings = settings.Preview
         preview.DisplayLimitKilobytes = CInt(LimitUpDown.Value)
         preview.DelayMilliseconds = CInt(DelayUpDown.Value)
@@ -85,7 +92,7 @@ Public Class PreviewSettingsPage
         preview.TextExtensions = ExtensionLists.Parse(ExtensionsTextBox.Text, New List(Of String)())
     End Sub
 
-    ''' <summary>取り込んだ設定の値を、変更として入れる（設定のインポート。M3-45）。</summary>
+    ''' <summary>取り込んだ設定の値を、変更として入れる（設定のインポート。M3-45）。プレビューの位置は PC ごとの値なので、触らない（02 §10）。</summary>
     Friend Sub ImportFrom(settings As AppSettings) Implements ISettingsPage.ImportFrom
         Dim preview As PreviewSettings = settings.Preview
         LimitUpDown.Value = Clamp(LimitUpDown, preview.DisplayLimitKilobytes)
@@ -96,9 +103,15 @@ Public Class PreviewSettingsPage
         RaiseEvent DirtyChanged(Me, EventArgs.Empty)
     End Sub
 
-    ''' <summary>開いているエクスプローラウィンドウのプレビューに、新しい設定を効かせる。</summary>
+    ''' <summary>開いているエクスプローラウィンドウの配置（プレビューの位置。替わっていなければ何もしない）とプレビューに、新しい設定を効かせる。</summary>
     Friend Sub AfterApplied() Implements ISettingsPage.AfterApplied
         For Each window As ExplorerForm In Application.OpenForms.OfType(Of ExplorerForm)().ToList()
+            Try
+                window.ApplyPreviewPosition()
+            Catch ex As Exception
+                ' 想定外（記録して、プレビューの設定とほかのウィンドウには効かせる。設定は保存済みで、ウィンドウを開き直せば効く）
+                AppServices.Log.Write(LogLevel.Error, "プレビューの位置を、開いているウィンドウへ渡せなかった", ex)
+            End Try
             Try
                 window.PreviewSettingsChanged()
             Catch ex As Exception
@@ -113,13 +126,25 @@ Public Class PreviewSettingsPage
         ExtensionsTextBox.Text = String.Join(" ", New PreviewSettings().TextExtensions)
     End Sub
 
+    ''' <summary>選んでいるプレビューの位置。</summary>
+    Private Function SelectedPosition() As PreviewPosition
+        Return If(BottomRadioButton.Checked, PreviewPosition.Bottom, PreviewPosition.Right)
+    End Function
+
+    ''' <summary>プレビューの位置の選択を、position にする。</summary>
+    Private Sub ShowPosition(position As PreviewPosition)
+        BottomRadioButton.Checked = position = PreviewPosition.Bottom
+        RightRadioButton.Checked = Not BottomRadioButton.Checked
+    End Sub
+
     ''' <summary>value を、上下の範囲に収める（設定ファイルで範囲に収めているが、念のため）。</summary>
     Private Shared Function Clamp(upDown As NumericUpDown, value As Integer) As Decimal
         Return Math.Max(upDown.Minimum, Math.Min(upDown.Maximum, CDec(value)))
     End Function
 
-    Private Sub Changed(sender As Object, e As EventArgs) Handles LimitUpDown.ValueChanged, DelayUpDown.ValueChanged, ReadmeCheckBox.CheckedChanged,
-                                                                  ImagesCheckBox.CheckedChanged, ExtensionsTextBox.TextChanged
+    Private Sub Changed(sender As Object, e As EventArgs) Handles RightRadioButton.CheckedChanged, BottomRadioButton.CheckedChanged, LimitUpDown.ValueChanged,
+                                                                  DelayUpDown.ValueChanged, ReadmeCheckBox.CheckedChanged, ImagesCheckBox.CheckedChanged,
+                                                                  ExtensionsTextBox.TextChanged
         If _loading Then Return
         RaiseEvent DirtyChanged(Me, EventArgs.Empty)
     End Sub
