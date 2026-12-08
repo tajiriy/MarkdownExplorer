@@ -120,6 +120,7 @@ MarkdownExplorer は、快適なファイルエクスプローラと Markdown �
 - 変数の宣言（`Dim`・`Using`・`For`・`For Each`）には `As` で型を書く。ラムダの引数は省略してよい。
 - `New` で作るときは `Dim names As New List(Of String)` のように書く（型を 2 回書かない）。
 - `ReadOnly` などのキーワードと同じ名前のメンバーは、`Me.ReadOnly` のように書く。
+- `Async` の関数の例外フィルター（`Catch ... When`）では、例外・引数・フィールドだけを見て、`Await` の前に入れたローカル変数を読まない。Release のビルドではフィルターでだけ読む変数が状態機械に残らず、再開した後は空になる（Debug では気づけない。単体テスト `AsyncFilterTests` が Release で見張る。07 §1 の 333）。ローカル変数で決めることは、`End Try` の後に移す。
 
 ## WinForms: デザイナとコードを分ける
 
