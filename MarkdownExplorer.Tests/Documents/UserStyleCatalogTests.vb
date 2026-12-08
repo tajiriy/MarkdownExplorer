@@ -171,6 +171,8 @@ Public Class UserStyleCatalogTests
         Dim text As String = UserStyleCatalog.Template("会社用")
         Assert.IsTrue(text.StartsWith("/*" & vbCrLf & "  独自スタイル「会社用」（MarkdownExplorer）" & vbCrLf & vbCrLf, StringComparison.Ordinal), "先頭が違う")
         StringAssert.Contains(text, "  下の例は、例を囲んでいるコメントの記号（スラッシュとアスタリスク）を消すと効きます。" & vbCrLf & "*/" & vbCrLf)
+        ' PDF では、文字の大きさ・本文の幅・コードの折り返しは PDF の設定が強い（02 §7.6。M4-86）
+        StringAssert.Contains(text, "文字の大きさ・本文の幅・コードの折り返しは PDF の設定が強く効きます。")
         Assert.IsTrue(text.EndsWith("    color: #8ab4f8;" & vbCrLf & "  }" & vbCrLf & "}" & vbCrLf & "*/" & vbCrLf, StringComparison.Ordinal), "末尾が違う")
         StringAssert.Contains(text, ".markdown-body h1")
         StringAssert.Contains(text, "prefers-color-scheme: dark")
