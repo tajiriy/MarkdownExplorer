@@ -220,6 +220,27 @@ Namespace Settings
         Public Property SkippedUpdateVersion As String
 
         ''' <summary>
+        ''' 更新の取得元を配布フォルダ（<see cref="UpdateFolder"/>）にする（02 §11.5。M4-90）。既定は GitHub のリリース（False）。端末ごとの値（設定の取り込みで
+        ''' 写さない。他人の設定ファイルで取得元を替えさせないため。07 §1 の 327）。
+        ''' </summary>
+        Public Property UpdateFromFolder As Boolean
+
+        ''' <summary>
+        ''' 配布フォルダ（02 §11.5。社内の共有フォルダなど。ドライブか UNC の絶対パス）。Nothing なら指定しない。取得元が配布フォルダなら確かめる先、GitHub なら
+        ''' 更新するときに zip を写す先。端末ごとの値。手で書き換えた使えない形は、そのまま残す（確かめるときに読めないとする）。
+        ''' </summary>
+        Public Property UpdateFolder As String
+
+        ''' <summary>
+        ''' 設定の画面に入力した配布フォルダをそろえる（02 §11.5）。スタイルのフォルダの欄と同じ決まり（<see cref="Documents.UserStyleCatalog.NormalizeFolderSetting"/>）:
+        ''' 前後の空白と引用符を除き、区切りを「\」に、末尾の区切りを除いた形。空なら空の文字列。ドライブか UNC の絶対パスでない・<c>\\?\</c>・<c>\\.\</c> の形・
+        ''' パスに使えない文字があるなら Nothing。フォルダがあるかは確かめない。
+        ''' </summary>
+        Public Shared Function NormalizeUpdateFolder(text As String) As String
+            Return Documents.UserStyleCatalog.NormalizeFolderSetting(text)
+        End Function
+
+        ''' <summary>
         ''' 設定の画面に入力した起動時のフォルダをそろえる（M3-41）。前後の空白と引用符を除き、区切りを「\」に、末尾の区切りを除いた形にする。空なら空の文字列。
         ''' 絶対パスでない・<c>\\?\</c>・<c>\\.\</c> の形なら Nothing。フォルダがあるかは確かめない（起動のときに確かめる。つながっていない NAS の場所も指定できる）。
         ''' </summary>
@@ -241,6 +262,7 @@ Namespace Settings
         Public Sub Normalize()
             If String.IsNullOrWhiteSpace(StartupFolder) Then StartupFolder = Nothing
             SkippedUpdateVersion = If(String.IsNullOrWhiteSpace(SkippedUpdateVersion), Nothing, SkippedUpdateVersion.Trim())
+            If String.IsNullOrWhiteSpace(UpdateFolder) Then UpdateFolder = Nothing
             MarkdownExtensions = ExtensionLists.Normalize(MarkdownExtensions, New GeneralSettings().MarkdownExtensions)
             If LogLevel <> LogLevel.Info AndAlso LogLevel <> LogLevel.Debug Then LogLevel = LogLevel.Info
             UiFontFamily = UiFont.NormalizeFamily(UiFontFamily)

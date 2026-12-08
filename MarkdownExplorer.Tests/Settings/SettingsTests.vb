@@ -484,6 +484,44 @@ Public Class SettingsTests
         Assert.IsNull(settings.General.SkippedUpdateVersion)
     End Sub
 
+    ''' <summary>
+    ''' 更新の取得元と配布フォルダ（02 §11.5。M4-90）: 既定は GitHub で配布フォルダなし。読み書きで戻る。空白だけの配布フォルダは Nothing、手で書いた使えない形は残す。
+    ''' 項目のない古い設定は既定のまま。
+    ''' </summary>
+    <TestMethod>
+    Public Sub UpdateSourceSettingsDefaultAndRoundTrip()
+        Dim settings As New AppSettings()
+        Assert.IsFalse(settings.General.UpdateFromFolder)
+        Assert.IsNull(settings.General.UpdateFolder)
+        settings.General.UpdateFromFolder = True
+        settings.General.UpdateFolder = "\\server\share\MarkdownExplorer"
+        Dim restored As AppSettings = SettingsSerializer.Deserialize(SettingsSerializer.Serialize(settings))
+        Assert.IsTrue(restored.General.UpdateFromFolder)
+        Assert.AreEqual("\\server\share\MarkdownExplorer", restored.General.UpdateFolder)
+        Dim blank As AppSettings = SettingsSerializer.Deserialize("{""General"": {""UpdateFromFolder"": true, ""UpdateFolder"": ""  ""}}")
+        Assert.IsTrue(blank.General.UpdateFromFolder)
+        Assert.IsNull(blank.General.UpdateFolder, "空白だけなら指定なし")
+        Dim handWritten As AppSettings = SettingsSerializer.Deserialize("{""General"": {""UpdateFolder"": ""relative\\folder""}}")
+        Assert.AreEqual("relative\folder", handWritten.General.UpdateFolder, "使えない形は残す（確かめるときに読めないとする）")
+        Dim old As AppSettings = SettingsSerializer.Deserialize("{""General"": {""CheckForUpdates"": true}}")
+        Assert.IsFalse(old.General.UpdateFromFolder)
+        Assert.IsNull(old.General.UpdateFolder)
+    End Sub
+
+    ''' <summary>配布フォルダの欄のそろえ方（02 §11.5）: スタイルのフォルダの欄と同じ決まり。</summary>
+    <TestMethod>
+    Public Sub NormalizesUpdateFolderInput()
+        Assert.AreEqual("", GeneralSettings.NormalizeUpdateFolder("  "))
+        Assert.AreEqual("", GeneralSettings.NormalizeUpdateFolder(Nothing))
+        Assert.AreEqual("\\server\share\MarkdownExplorer", GeneralSettings.NormalizeUpdateFolder(" ""\\server\share\MarkdownExplorer\"" "))
+        Assert.AreEqual("D:\dist", GeneralSettings.NormalizeUpdateFolder("D:/dist/"))
+        Assert.AreEqual("D:\", GeneralSettings.NormalizeUpdateFolder("D:\"))
+        Assert.IsNull(GeneralSettings.NormalizeUpdateFolder("dist"), "相対パス")
+        Assert.IsNull(GeneralSettings.NormalizeUpdateFolder("\\?\D:\dist"), "\\?\ の形")
+        Assert.IsNull(GeneralSettings.NormalizeUpdateFolder("\\.\pipe\x"), "デバイスのパス")
+        Assert.IsNull(GeneralSettings.NormalizeUpdateFolder("D:\di|st"), "パスに使えない文字")
+    End Sub
+
     ''' <summary>サイドバーの「最近使った」の種類（M4-60）。よく使うと同じ書き方で、よく使うとは別に覚える。</summary>
     <TestMethod>
     Public Sub RecentKindRoundTripsAndToleratesUnknownNames()

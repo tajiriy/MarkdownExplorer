@@ -34,7 +34,8 @@ Namespace Update
     End Class
 
     ''' <summary>
-    ''' GitHub のリリース 1 件（02 §11.1。REST API の <c>releases/latest</c> の答えから、使う項目だけを読む。04 §10.1）。
+    ''' GitHub のリリース 1 件（02 §11.1。REST API の <c>releases/latest</c> の答えから、使う項目だけを読む。04 §10.1）か、配布フォルダの zip（02 §11.5。
+    ''' <see cref="FromFolder"/>）。
     ''' </summary>
     Public NotInheritable Class ReleaseInfo
 
@@ -45,6 +46,40 @@ Namespace Update
             Me.PageUrl = pageUrl
             Me.Assets = assets.AsReadOnly()
         End Sub
+
+        ''' <summary>
+        ''' 配布フォルダの zip のリリース（02 §11.5）。タグは <c>vX.Y.Z</c>、本文は notes（リリースノートのファイル。なければ空）、ページの URL は空、アセットはなし。
+        ''' folder は配布フォルダ、package はその直下の zip（<see cref="UpdateFolderPackages.SelectLatest"/>）。
+        ''' </summary>
+        Public Shared Function FromFolder(folder As String, package As FolderPackage, notes As String) As ReleaseInfo
+            If String.IsNullOrEmpty(folder) Then Throw New ArgumentException("配布フォルダが空です。", NameOf(folder))
+            If package Is Nothing Then Throw New ArgumentNullException(NameOf(package))
+            Return New ReleaseInfo("v" & UpdateCheck.VersionText(package.Version), If(notes, ""), "", New List(Of ReleaseAsset)()) With {
+                ._PackageFolder = folder, ._PackageName = package.Entry.Name, ._PackageSize = package.Entry.Size}
+        End Function
+
+        ''' <summary>配布フォルダ（02 §11.5）。GitHub のリリースでは Nothing。</summary>
+        Public ReadOnly Property PackageFolder As String
+
+        ''' <summary>配布フォルダの zip の名前（GitHub のリリースでは Nothing）。</summary>
+        Public ReadOnly Property PackageName As String
+
+        ''' <summary>配布フォルダの zip の大きさ（確かめたときに列挙で読んだ値。GitHub のリリースでは 0）。</summary>
+        Public ReadOnly Property PackageSize As Long
+
+        ''' <summary>配布フォルダの zip のリリースか（02 §11.5）。</summary>
+        Public ReadOnly Property IsFromFolder As Boolean
+            Get
+                Return PackageFolder IsNot Nothing
+            End Get
+        End Property
+
+        ''' <summary>配布フォルダの zip のパス（GitHub のリリースでは Nothing）。</summary>
+        Public ReadOnly Property PackagePath As String
+            Get
+                Return If(IsFromFolder, PackageFolder.TrimEnd("\"c) & "\" & PackageName, Nothing)
+            End Get
+        End Property
 
         ''' <summary>タグの名前（<c>v0.9.1</c> など）。</summary>
         Public ReadOnly Property TagName As String
