@@ -47,6 +47,8 @@ Public Class SettingsTransferTests
         current.Explorer.PreviewPosition = PreviewPosition.Bottom
         current.Explorer.PreviewHeight = 250
         current.Explorer.ShowSidebar = False
+        current.General.UpdateFromFolder = True
+        current.General.UpdateFolder = "D:\dist"
         current.Search.LastMode = SearchMode.Files
         current.Search.LastScope = SearchScope.Subtree
         current.Indexing.SetupCompleted = True
@@ -66,6 +68,8 @@ Public Class SettingsTransferTests
         imported.Explorer.RecentKind = Core.QuickAccess.UsageKind.Folders
         imported.General.CheckForUpdates = True
         imported.General.SkippedUpdateVersion = "9.9.9"
+        imported.General.UpdateFromFolder = False
+        imported.General.UpdateFolder = "\\attacker\share"
         imported.QuickAccess.ExcludedLocations = New List(Of String) From {"E:\secret"}
         imported.Preview.DisplayLimitKilobytes = 2048
         imported.Viewer.Theme = ViewerTheme.Dark
@@ -108,6 +112,8 @@ Public Class SettingsTransferTests
         Assert.IsFalse(merged.Explorer.ShowSidebar, "サイドバーの表示はパネルの表示なので PC ごと（M4-88）")
         Assert.IsFalse(merged.General.CheckForUpdates, "更新の確認は端末ごと（M4-62。ユーザーが決めた）")
         Assert.IsNull(merged.General.SkippedUpdateVersion)
+        Assert.IsTrue(merged.General.UpdateFromFolder, "更新の取得元は端末ごと（M4-90。他人の設定ファイルで替えさせない。今の値を残す）")
+        Assert.AreEqual("D:\dist", merged.General.UpdateFolder, "配布フォルダは端末ごと（M4-90）")
         Assert.AreEqual(SearchMode.Files, merged.Search.LastMode)
         Assert.AreEqual(SearchScope.Subtree, merged.Search.LastScope, "前回の範囲はページに出ないので今のまま")
         Assert.AreEqual("BIZ UDPGothic", merged.General.UiFontFamily, "画面のフォントは取り込む（端末ごとの値ではない）")

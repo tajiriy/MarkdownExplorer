@@ -27,6 +27,7 @@ Partial Class UpdateForm
         Me.StatusPanel = New System.Windows.Forms.Panel()
         Me.StatusLabel = New System.Windows.Forms.Label()
         Me.DownloadProgressBar = New System.Windows.Forms.ProgressBar()
+        Me.CopyToFolderCheckBox = New System.Windows.Forms.CheckBox()
         Me.ButtonPanel = New System.Windows.Forms.FlowLayoutPanel()
         Me.UpdateButton = New System.Windows.Forms.Button()
         Me.RestartButton = New System.Windows.Forms.Button()
@@ -60,18 +61,19 @@ Partial Class UpdateForm
         Me.NotesTextBox.Name = "NotesTextBox"
         Me.NotesTextBox.ReadOnly = True
         Me.NotesTextBox.ScrollBars = System.Windows.Forms.ScrollBars.Vertical
-        Me.NotesTextBox.Size = New System.Drawing.Size(536, 233)
+        Me.NotesTextBox.Size = New System.Drawing.Size(536, 209)
         Me.NotesTextBox.TabIndex = 1
         '
         'StatusPanel
         '
         Me.StatusPanel.Controls.Add(Me.StatusLabel)
         Me.StatusPanel.Controls.Add(Me.DownloadProgressBar)
+        Me.StatusPanel.Controls.Add(Me.CopyToFolderCheckBox)
         Me.StatusPanel.Dock = System.Windows.Forms.DockStyle.Bottom
-        Me.StatusPanel.Location = New System.Drawing.Point(12, 285)
+        Me.StatusPanel.Location = New System.Drawing.Point(12, 261)
         Me.StatusPanel.Name = "StatusPanel"
         Me.StatusPanel.Padding = New System.Windows.Forms.Padding(0, 8, 0, 0)
-        Me.StatusPanel.Size = New System.Drawing.Size(536, 64)
+        Me.StatusPanel.Size = New System.Drawing.Size(536, 88)
         Me.StatusPanel.TabIndex = 2
         '
         'StatusLabel
@@ -90,6 +92,20 @@ Partial Class UpdateForm
         Me.DownloadProgressBar.Size = New System.Drawing.Size(536, 20)
         Me.DownloadProgressBar.TabIndex = 0
         Me.DownloadProgressBar.Visible = False
+        '
+        'CopyToFolderCheckBox
+        '
+        Me.CopyToFolderCheckBox.AutoEllipsis = True
+        Me.CopyToFolderCheckBox.Checked = True
+        Me.CopyToFolderCheckBox.CheckState = System.Windows.Forms.CheckState.Checked
+        Me.CopyToFolderCheckBox.Dock = System.Windows.Forms.DockStyle.Top
+        Me.CopyToFolderCheckBox.Location = New System.Drawing.Point(0, 8)
+        Me.CopyToFolderCheckBox.Name = "CopyToFolderCheckBox"
+        Me.CopyToFolderCheckBox.Size = New System.Drawing.Size(536, 24)
+        Me.CopyToFolderCheckBox.TabIndex = 2
+        Me.CopyToFolderCheckBox.Text = "配布フォルダにもコピーする"
+        Me.CopyToFolderCheckBox.UseVisualStyleBackColor = True
+        Me.CopyToFolderCheckBox.Visible = False
         '
         'ButtonPanel
         '
@@ -193,7 +209,7 @@ Partial Class UpdateForm
         '
         Me.AutoScaleDimensions = New System.Drawing.SizeF(96.0!, 96.0!)
         Me.AutoScaleMode = System.Windows.Forms.AutoScaleMode.Dpi
-        Me.ClientSize = New System.Drawing.Size(560, 404)
+        Me.ClientSize = New System.Drawing.Size(560, 428)
         Me.Controls.Add(Me.NotesTextBox)
         Me.Controls.Add(Me.StatusPanel)
         Me.Controls.Add(Me.ButtonPanel)
@@ -219,6 +235,7 @@ Partial Class UpdateForm
     Friend WithEvents StatusPanel As System.Windows.Forms.Panel
     Friend WithEvents StatusLabel As System.Windows.Forms.Label
     Friend WithEvents DownloadProgressBar As System.Windows.Forms.ProgressBar
+    Friend WithEvents CopyToFolderCheckBox As System.Windows.Forms.CheckBox
     Friend WithEvents ButtonPanel As System.Windows.Forms.FlowLayoutPanel
     Friend WithEvents UpdateButton As System.Windows.Forms.Button
     Friend WithEvents RestartButton As System.Windows.Forms.Button

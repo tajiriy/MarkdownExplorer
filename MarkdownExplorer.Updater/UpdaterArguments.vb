@@ -29,6 +29,10 @@ Public NotInheritable Class UpdaterArguments
     Public Property ToVersion As String
     ''' <summary>新しい版で開くフォルダか文書（ないこともある）。</summary>
     Public Property OpenPath As String
+    ''' <summary>
+    ''' 配布フォルダ（配布フォルダから更新するときだけ。戻せなかったときの案内に使う。02 §11.5）。ない・形が違うときは Nothing（リリースのページを案内する）。
+    ''' </summary>
+    Public Property PackageFrom As String
 
     ''' <summary>本体の exe の名前。</summary>
     Public Const MainExeName As String = "MarkdownExplorer.exe"
@@ -65,6 +69,8 @@ Public NotInheritable Class UpdaterArguments
         If result.ArgsFile Is Nothing OrElse result.Source Is Nothing OrElse result.Target Is Nothing OrElse result.DataFolder Is Nothing Then Return Nothing
         Dim openValue As String = ValueOf(values, "open")
         result.OpenPath = If(String.IsNullOrEmpty(openValue), Nothing, openValue)
+        ' 配布フォルダはなくてもよい（0.9.5 までの本体は渡さない）。形が違えば使わない
+        result.PackageFrom = FullPathOf(ValueOf(values, "package-from"))
         ' 置き換え元と先が同じか入れ子なら、置き換えない
         If IsSameOrInside(result.Source, result.Target) OrElse IsSameOrInside(result.Target, result.Source) Then Return Nothing
         ' 自分が置き換え先の中から動いているなら、何もしない（利用者が exe のあるフォルダの更新用の exe をダブルクリックしたなど）

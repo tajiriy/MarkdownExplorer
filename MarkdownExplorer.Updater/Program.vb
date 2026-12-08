@@ -84,13 +84,22 @@ Public Module Program
                     Return 1
                 Case Else
                     log.Write("戻せなかった")
-                    MessageBox.Show("MarkdownExplorer の更新に失敗し、元に戻せませんでした。" & vbCrLf & vbCrLf &
-                                    "次のページから zip をダウンロードして、展開し直してください。" & vbCrLf & "https://github.com/tajiriy/MarkdownExplorer/releases" & vbCrLf & vbCrLf &
+                    MessageBox.Show("MarkdownExplorer の更新に失敗し、元に戻せませんでした。" & vbCrLf & vbCrLf & ManualInstallText(options) & vbCrLf & vbCrLf &
                                     "記録: " & Path.Combine(options.DataFolder, "logs"),
                                     "MarkdownExplorer の更新", MessageBoxButtons.OK, MessageBoxIcon.Error)
                     Return 5
             End Select
         End Using
+    End Function
+
+    ''' <summary>
+    ''' 戻せなかったときの、zip を入れ直す案内（02 §11.3 の 11・§11.5）: 配布フォルダから更新したなら配布フォルダ、ほかはリリースのページ。
+    ''' </summary>
+    Friend Function ManualInstallText(options As UpdaterArguments) As String
+        If options.PackageFrom IsNot Nothing Then
+            Return "次の配布フォルダの zip を展開し直してください。" & vbCrLf & options.PackageFrom
+        End If
+        Return "次のページから zip をダウンロードして、展開し直してください。" & vbCrLf & "https://github.com/tajiriy/MarkdownExplorer/releases"
     End Function
 
     ''' <summary>ミューテックスを取る（放棄されたもの〔持っていたプロセスが終わった〕も取れたとみなす）。</summary>

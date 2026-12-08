@@ -17,15 +17,25 @@ Friend Enum UpdateCheckStatus
     Unreachable
     ''' <summary>答えの形が違う・ほかの状態。</summary>
     Malformed
+    ''' <summary>取得元が配布フォルダで、配布フォルダを指定していない（02 §11.5）。</summary>
+    FolderNotSet
+    ''' <summary>配布フォルダの形が違う（手で書き換えた設定など）。</summary>
+    FolderInvalid
+    ''' <summary>配布フォルダが見つからない・読めない（アクセス拒否・切断・時間切れ）。</summary>
+    FolderUnreachable
+    ''' <summary>配布フォルダに版の形の zip がない。</summary>
+    FolderEmpty
 End Enum
 
 ''' <summary>更新の確かめの結果。</summary>
 Friend NotInheritable Class UpdateCheckResult
 
-    Friend Sub New(status As UpdateCheckStatus, release As ReleaseInfo, detail As String)
+    ''' <summary>folder は配布フォルダ（配布フォルダから確かめたとき。わけの文に出す）。</summary>
+    Friend Sub New(status As UpdateCheckStatus, release As ReleaseInfo, detail As String, Optional folder As String = Nothing)
         Me.Status = status
         Me.Release = release
         Me.Detail = detail
+        Me.Folder = folder
     End Sub
 
     Friend ReadOnly Property Status As UpdateCheckStatus
@@ -33,11 +43,21 @@ Friend NotInheritable Class UpdateCheckResult
     Friend ReadOnly Property Release As ReleaseInfo
     ''' <summary>記録に残す詳しいわけ（状態の番号・例外の文）。</summary>
     Friend ReadOnly Property Detail As String
+    ''' <summary>配布フォルダ（配布フォルダから確かめたとき。GitHub なら Nothing）。</summary>
+    Friend ReadOnly Property Folder As String
 
-    ''' <summary>「今すぐ確かめる」で出す、確かめられなかったわけ（02 §11.1）。</summary>
+    ''' <summary>「今すぐ確かめる」で出す、確かめられなかったわけ（02 §11.1・§11.5）。</summary>
     Friend ReadOnly Property Message As String
         Get
             Select Case Status
+                Case UpdateCheckStatus.FolderNotSet
+                    Return "新しい版を確かめられませんでした（配布フォルダを指定してください）。"
+                Case UpdateCheckStatus.FolderInvalid
+                    Return "新しい版を確かめられませんでした（配布フォルダは、ドライブか UNC の絶対パスで指定してください）: " & Folder
+                Case UpdateCheckStatus.FolderUnreachable
+                    Return "配布フォルダを読めませんでした（つながっているかを確かめてください）: " & Folder
+                Case UpdateCheckStatus.FolderEmpty
+                    Return "配布フォルダに MarkdownExplorer の zip がありません: " & Folder
                 Case UpdateCheckStatus.NotFound
                     Return "新しい版を確かめられませんでした（リポジトリが公開されていないか、リリースがありません）。"
                 Case UpdateCheckStatus.Limited
