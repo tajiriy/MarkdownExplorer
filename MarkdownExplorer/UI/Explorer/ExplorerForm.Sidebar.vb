@@ -181,7 +181,7 @@ Partial Public Class ExplorerForm
             If groups.All(Function(group) group.Pins.Count = 0 AndAlso group.Name = PinStore.UncategorizedName) Then
                 _pinsNode.Nodes.Add(New TreeNode("（ピンはまだありません）") With {
                     .ForeColor = SystemColors.GrayText, .ImageIndex = 0, .SelectedImageIndex = 0,
-                    .ToolTipText = "一覧で選んで Ctrl+Shift+P を押すか、ここへドラッグすると、ピン留めできます"})
+                    .ToolTipText = "一覧で選んで Ctrl+Shift+P を押すか、ここへドラッグすると、ピン留めできます。右クリックで、表示中のフォルダもピン留めできます"})
             End If
             For Each group As PinGroup In groups
                 If group.Pins.Count = 0 AndAlso group.Name = PinStore.UncategorizedName Then Continue For
@@ -510,11 +510,23 @@ Partial Public Class ExplorerForm
 
     ''' <summary>サイドバーで選んでいるグループ（グループの見出しか、その中のピン）。なければ Nothing（「未分類」に入れる）。</summary>
     Private Function SelectedPinGroup() As Long?
-        Dim node As TreeNode = SidebarTree.SelectedNode
+        Return PinGroupIdOf(SidebarTree.SelectedNode)
+    End Function
+
+    ''' <summary>
+    ''' node が入っているグループの見出しの項目（グループの見出しならそれ自身）。クイックアクセスの節の見出し・「ピンはまだありません」の行・ほかの節の項目なら Nothing。
+    ''' </summary>
+    Private Shared Function PinGroupNodeOf(node As TreeNode) As TreeNode
         If node Is Nothing Then Return Nothing
-        Dim group As SidebarGroup = TryCast(node.Tag, SidebarGroup)
-        If group Is Nothing AndAlso node.Parent IsNot Nothing Then group = TryCast(node.Parent.Tag, SidebarGroup)
-        Return If(group Is Nothing, CType(Nothing, Long?), group.GroupId)
+        If TryCast(node.Tag, SidebarGroup) IsNot Nothing Then Return node
+        If node.Parent IsNot Nothing AndAlso TryCast(node.Parent.Tag, SidebarGroup) IsNot Nothing Then Return node.Parent
+        Return Nothing
+    End Function
+
+    ''' <summary>node が入っているグループの番号（グループがなければ Nothing。新しいピンは「未分類」に入る）。</summary>
+    Private Shared Function PinGroupIdOf(node As TreeNode) As Long?
+        Dim groupNode As TreeNode = PinGroupNodeOf(node)
+        Return If(groupNode Is Nothing, CType(Nothing, Long?), DirectCast(groupNode.Tag, SidebarGroup).GroupId)
     End Function
 
     ''' <summary>
@@ -542,25 +554,54 @@ Partial Public Class ExplorerForm
         End If
     End Sub
 
-    ''' <summary>サイドバーの上をドラッグしている（ピン留めの節の上なら受ける）。</summary>
+    ''' <summary>
+    ''' サイドバーの上をドラッグしている（ピン留めの節の上なら受ける）。受ける間だけ、落とすと入る先を強調する（02 §4.2。M4-99）: 外からのドラッグでは
+    ''' 入るグループの見出し（節の見出し・「ピンはまだありません」の行なら節の見出し）、並べ替えでは、ピンは落とす先の項目、グループは入る位置のグループの見出し。
+    ''' </summary>
     Private Sub SidebarTree_DragOver(sender As Object, e As DragEventArgs) Handles SidebarTree.DragEnter, SidebarTree.DragOver
         e.Effect = DragDropEffects.None
-        If _watchedPins Is Nothing Then Return
-        ' サイドバーの中のピン・グループのドラッグ（並べ替え・グループ間の移動。M1-94）
-        Dim dragged As TreeNode = DraggedSidebarNode(e.Data)
-        If dragged IsNot Nothing Then
+        Dim highlight As TreeNode = Nothing
+        Try
+            If _watchedPins Is Nothing Then Return
             Dim target As TreeNode = SidebarTree.GetNodeAt(SidebarTree.PointToClient(New Point(e.X, e.Y)))
-            If SidebarMoveTarget(dragged, target) IsNot Nothing Then e.Effect = DragDropEffects.Move
-            Return
-        End If
-        If Not e.Data.GetDataPresent(DataFormats.FileDrop) Then Return
-        If Not IsPinDropTarget(SidebarTree.GetNodeAt(SidebarTree.PointToClient(New Point(e.X, e.Y)))) Then Return
-        ' ほかのアプリからのドラッグも、ファイルには触れない（リンクとして受ける。リンクを許さなければコピーとして受けるが、コピーはしない）
-        If (e.AllowedEffect And DragDropEffects.Link) <> 0 Then
-            e.Effect = DragDropEffects.Link
-        ElseIf (e.AllowedEffect And DragDropEffects.Copy) <> 0 Then
-            e.Effect = DragDropEffects.Copy
-        End If
+            ' サイドバーの中のピン・グループのドラッグ（並べ替え・グループ間の移動。M1-94）
+            Dim dragged As TreeNode = DraggedSidebarNode(e.Data)
+            If dragged IsNot Nothing Then
+                Dim targetGroup As TreeNode = SidebarMoveTarget(dragged, target)
+                If targetGroup IsNot Nothing Then
+                    e.Effect = DragDropEffects.Move
+                    highlight = If(TryCast(dragged.Tag, SidebarGroup) IsNot Nothing, targetGroup, target)
+                End If
+                Return
+            End If
+            If Not e.Data.GetDataPresent(DataFormats.FileDrop) OrElse Not IsPinDropTarget(target) Then Return
+            ' ほかのアプリからのドラッグも、ファイルには触れない（リンクとして受ける。リンクを許さなければコピーとして受けるが、コピーはしない）
+            If (e.AllowedEffect And DragDropEffects.Link) <> 0 Then
+                e.Effect = DragDropEffects.Link
+            ElseIf (e.AllowedEffect And DragDropEffects.Copy) <> 0 Then
+                e.Effect = DragDropEffects.Copy
+            End If
+            If e.Effect <> DragDropEffects.None Then highlight = If(PinGroupNodeOf(target), _pinsNode)
+        Finally
+            SetSidebarDropHighlight(highlight)
+        End Try
+    End Sub
+
+    ''' <summary>サイドバーの外へ出た・ドラッグをやめた（Esc など）。強調を消す。</summary>
+    Private Sub SidebarTree_DragLeave(sender As Object, e As EventArgs) Handles SidebarTree.DragLeave
+        SetSidebarDropHighlight(Nothing)
+    End Sub
+
+    ''' <summary>ドロップ先として強調している項目（なければ Nothing）。</summary>
+    Private _dropHighlightNode As TreeNode
+
+    ''' <summary>node をドロップ先として強調する（Nothing なら消す。同じ項目なら何もしない。M4-99）。</summary>
+    Private Sub SetSidebarDropHighlight(node As TreeNode)
+        ' 作り直しで外れた項目は、OS の強調も一緒に消えているので、覚えている項目も外す
+        If _dropHighlightNode IsNot Nothing AndAlso _dropHighlightNode.TreeView Is Nothing Then _dropHighlightNode = Nothing
+        If node Is _dropHighlightNode Then Return
+        _dropHighlightNode = node
+        TreeViewStyle.SetDropHighlight(SidebarTree, node)
     End Sub
 
     ''' <summary>
@@ -568,6 +609,7 @@ Partial Public Class ExplorerForm
     ''' あるものは、そのグループへ動かす。フォルダかどうかは UI スレッドの外で属性を読んで決める。
     ''' </summary>
     Private Sub SidebarTree_DragDrop(sender As Object, e As DragEventArgs) Handles SidebarTree.DragDrop
+        SetSidebarDropHighlight(Nothing)
         Dim dragged As TreeNode = DraggedSidebarNode(e.Data)
         If dragged IsNot Nothing Then
             MoveSidebarNode(dragged, SidebarTree.GetNodeAt(SidebarTree.PointToClient(New Point(e.X, e.Y))))
@@ -578,9 +620,7 @@ Partial Public Class ExplorerForm
         If pins Is Nothing OrElse paths Is Nothing OrElse paths.Length = 0 Then Return
         Dim node As TreeNode = SidebarTree.GetNodeAt(SidebarTree.PointToClient(New Point(e.X, e.Y)))
         If Not IsPinDropTarget(node) Then Return
-        Dim group As SidebarGroup = TryCast(node.Tag, SidebarGroup)
-        If group Is Nothing AndAlso node.Parent IsNot Nothing Then group = TryCast(node.Parent.Tag, SidebarGroup)
-        Dim groupId As Long? = If(group Is Nothing, CType(Nothing, Long?), group.GroupId)
+        Dim groupId As Long? = PinGroupIdOf(node)
         Dim dropped As String() = paths
         RunPinAction(
             Function(resolve)
@@ -726,6 +766,12 @@ Partial Public Class ExplorerForm
         End If
         SidebarTree.SelectedNode = node
         Dim isGroup As Boolean = TryCast(node.Tag, SidebarGroup) IsNot Nothing
+        ' 現在のフォルダのピン留めは、クイックアクセスの節のどこでも。フォルダ（Ctrl+N・Ctrl+T と同じ今のタブのフォルダ）と入れるグループ（右クリックした所）は、
+        ' 開いたときに決めておく（開いている間に表示が替わっても、開いたときに見ていたフォルダを入れる。02 §4.2。M4-98）
+        _menuCurrentFolder = If(inPins, TabFolder(), Nothing)
+        _menuPinGroup = If(inPins, PinGroupIdOf(node), Nothing)
+        PinCurrentFolderMenuItem.Visible = inPins
+        PinCurrentFolderMenuItem.Enabled = Not String.IsNullOrEmpty(_menuCurrentFolder)
         NewGroupMenuItem.Visible = inPins
         RenameGroupMenuItem.Visible = isGroup
         DeleteGroupMenuItem.Visible = isGroup
@@ -776,6 +822,26 @@ Partial Public Class ExplorerForm
 
     ''' <summary>右クリックメニューを開いた項目の行き先（ピン・よく使う・最近使った。見出しなら Nothing）。</summary>
     Private _menuEntry As SidebarEntry
+
+    ''' <summary>右クリックメニューを開いた所のグループ（「現在のフォルダを…」で入れる。節の見出しなどなら Nothing で、「未分類」に入れる）。</summary>
+    Private _menuPinGroup As Long?
+
+    ''' <summary>右クリックメニューを開いたときの今のタブのフォルダ（「現在のフォルダを…」でピン留めする。<see cref="TabFolder"/>）。</summary>
+    Private _menuCurrentFolder As String
+
+    ''' <summary>
+    ''' 「現在のフォルダをクイックアクセスにピン留めする」（02 §4.2。M4-98）。メニューを開いたときの今のタブのフォルダ（検索結果・候補表示では下のフォルダ。
+    ''' タブを切り替えて読み込んでいる途中なら切り替え先のタブのフォルダ）を、その表記のまま、右クリックした所のグループ（節の見出しなら「未分類」）に
+    ''' ピン留めする。ピン留め済みで別のグループにあれば、そのグループへ動かす（サイドバーへのドラッグと同じ）。
+    ''' </summary>
+    Private Sub PinCurrentFolderMenuItem_Click(sender As Object, e As EventArgs) Handles PinCurrentFolderMenuItem.Click
+        Dim pins As PinStore = _watchedPins
+        Dim folder As String = _menuCurrentFolder
+        If pins Is Nothing OrElse String.IsNullOrEmpty(folder) Then Return
+        Dim groupId As Long? = _menuPinGroup
+        Dim items As New List(Of Tuple(Of String, Boolean)) From {Tuple.Create(folder, True)}
+        RunPinAction(Function(resolve) PinActions.Add(pins, items, groupId, resolve))
+    End Sub
 
     ''' <summary>メニューを開いたピンを、選んだグループの最後へ動かす（UI スレッドの外で app.db に書き、変更の知らせで読み直す）。</summary>
     Private Async Sub MoveToGroupItem_Click(sender As Object, e As EventArgs)

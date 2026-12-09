@@ -1583,15 +1583,89 @@ Public Class ExplorerForm
             .AccessibleName = segment.Name,
             .Tag = segment.Path,
             .ToolTipText = segment.Path}
-        AddHandler button.Click, AddressOf BreadcrumbItem_Click
+        AddHandler button.Click, AddressOf BreadcrumbButton_Click
+        AddHandler button.MouseDown, AddressOf BreadcrumbButton_MouseDown
+        AddHandler button.MouseMove, AddressOf BreadcrumbButton_MouseMove
         AddHandler button.MouseUp, AddressOf BreadcrumbItem_MouseUp
         Return button
     End Function
 
     ''' <summary>パンくずの階層の中クリックで、その階層を新しいタブ（後ろ）で開く（M1-24・M4-20）。</summary>
     Private Sub BreadcrumbItem_MouseUp(sender As Object, e As MouseEventArgs)
+        If e.Button = MouseButtons.Left Then _breadcrumbDragPath = Nothing
         Dim path As String = TryCast(DirectCast(sender, ToolStripItem).Tag, String)
         If e.Button = MouseButtons.Middle AndAlso path IsNot Nothing Then OpenFolderInNewTab(path, NavigationSource.None)
+    End Sub
+
+    ''' <summary>パンくずの階層のボタンを左ボタンで押した位置（スクリーンの座標。ドラッグを始めるかを決める。M4-99）。</summary>
+    Private _breadcrumbDragStart As Point
+
+    ''' <summary>
+    ''' 左ボタンで押しているパンくずの階層のパス（離したら・ドラッグを始めたら Nothing。M4-99）。パンくずは読み直し・幅の変化で作り直されるので、
+    ''' ボタンではなくここに持つ。
+    ''' </summary>
+    Private _breadcrumbDragPath As String
+
+    ''' <summary>パンくずの階層をドラッグした（その後のクリックで、その階層へ移らない。次に押したとき・ドラッグの後にパンくずを作り直すときに消す。M4-99）。</summary>
+    Private _breadcrumbDragged As Boolean
+
+    ''' <summary>パンくずの階層のボタンを押した。左ボタンなら、ドラッグを始められるように、押した位置と階層のパスを覚える（M4-99）。</summary>
+    Private Sub BreadcrumbButton_MouseDown(sender As Object, e As MouseEventArgs)
+        _breadcrumbDragged = False
+        _breadcrumbDragPath = If(e.Button = MouseButtons.Left, TryCast(DirectCast(sender, ToolStripItem).Tag, String), Nothing)
+        _breadcrumbDragStart = Control.MousePosition
+    End Sub
+
+    Private Sub BreadcrumbButton_MouseMove(sender As Object, e As MouseEventArgs)
+        StartBreadcrumbDragIfMoved()
+    End Sub
+
+    ''' <summary>押したボタンの外へ出た後の動き（ToolStrip がマウスを捕まえているので、ToolStrip に来る。M4-99）。</summary>
+    Private Sub BreadcrumbToolStrip_MouseMove(sender As Object, e As MouseEventArgs) Handles BreadcrumbToolStrip.MouseMove
+        StartBreadcrumbDragIfMoved()
+    End Sub
+
+    ''' <summary>押したボタンの外で離した（ドラッグを始めずに終わった。M4-99）。</summary>
+    Private Sub BreadcrumbToolStrip_MouseUp(sender As Object, e As MouseEventArgs) Handles BreadcrumbToolStrip.MouseUp
+        If e.Button = MouseButtons.Left Then _breadcrumbDragPath = Nothing
+    End Sub
+
+    ''' <summary>
+    ''' パンくずの階層を押したまま、OS のドラッグの距離を超えて動かしたら、その階層のフォルダをドラッグで渡す（02 §5.1。M4-99）。ファイルドロップ形式の
+    ''' リンクだけを許す（ほかのアプリに落としてもフォルダはコピー・移動しない。標準エクスプローラのアドレスバーと同じ）。サイドバーのクイックアクセスの節に
+    ''' 落とすとピン留めする（ピン留めはサイドバーが受けて行う）。ドラッグした後は、どこで離しても（Esc でやめても）その階層へ移らない
+    ''' （パンくずを作り直して、ボタンを押した状態も捨てる）。
+    ''' </summary>
+    Private Sub StartBreadcrumbDragIfMoved()
+        Dim path As String = _breadcrumbDragPath
+        If path Is Nothing Then Return
+        If (Control.MouseButtons And MouseButtons.Left) = 0 Then
+            _breadcrumbDragPath = Nothing
+            Return
+        End If
+        Dim dragSize As Size = SystemInformation.DragSize
+        Dim area As New Rectangle(_breadcrumbDragStart.X - dragSize.Width \ 2, _breadcrumbDragStart.Y - dragSize.Height \ 2, dragSize.Width, dragSize.Height)
+        If area.Contains(Control.MousePosition) Then Return
+        _breadcrumbDragPath = Nothing
+        _breadcrumbDragged = True
+        BreadcrumbToolStrip.DoDragDrop(New DataObject(DataFormats.FileDrop, New String() {path}), DragDropEffects.Link)
+        If IsDisposed Then Return
+        ' ボタンのイベントの中なので、作り直すのは後で（Esc でやめて、まだ押しているときも、離す前に作り直すので、クリックにならない）
+        BeginInvoke(New MethodInvoker(
+            Sub()
+                _breadcrumbDragged = False
+                LayoutBreadcrumb()
+            End Sub))
+    End Sub
+
+    ''' <summary>パンくずの階層のボタンのクリック。ドラッグした後なら移らない（M4-99）。</summary>
+    Private Sub BreadcrumbButton_Click(sender As Object, e As EventArgs)
+        _breadcrumbDragPath = Nothing
+        If _breadcrumbDragged Then
+            _breadcrumbDragged = False
+            Return
+        End If
+        BreadcrumbItem_Click(sender, e)
     End Sub
 
     Private Shared Function ItemWidth(item As ToolStripItem) As Integer
