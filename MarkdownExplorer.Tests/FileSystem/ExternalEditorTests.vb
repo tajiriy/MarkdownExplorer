@@ -87,4 +87,70 @@ Public Class ExternalEditorTests
         Assert.IsNull(ExternalEditor.NormalizeExecutablePath("\\?\C:\editor.exe"))
     End Sub
 
+    ''' <summary>
+    ''' フォルダを VS Code で開くときの VS Code（02 §5.4。M4-97）: Detect と同じ順で Code.exe を探し、見つからなければ Nothing（メモ帳にしない）。
+    ''' </summary>
+    <TestMethod>
+    Public Sub FindsVsCodeOrNothing()
+        Dim variables As New Dictionary(Of String, String) From {
+            {"LOCALAPPDATA", "C:\Users\u\AppData\Local"}, {"ProgramFiles", "C:\Program Files"},
+            {"PATH", "C:\Windows;%APPS%\VS Code\bin"}, {"SystemRoot", "C:\Windows"}}
+        Dim lookup As Func(Of String, String) = Function(name) If(variables.ContainsKey(name), variables(name), Nothing)
+        Dim expand As Func(Of String, String) = Function(text) text.Replace("%APPS%", "D:\Apps")
+        Dim files As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+        Dim exists As Func(Of String, Boolean) = Function(path) files.Contains(path)
+        Assert.IsNull(ExternalEditor.FindVsCode(exists, lookup, expand), "見つからなければ Nothing")
+        Assert.IsTrue(ExternalEditor.Detect(exists, lookup, expand).IsFallback, "Detect はメモ帳のまま")
+        ' PATH の bin の code.cmd の 2 つ上
+        files.UnionWith({"D:\Apps\VS Code\bin\code.cmd", "D:\Apps\VS Code\Code.exe"})
+        Assert.AreEqual("D:\Apps\VS Code\Code.exe", ExternalEditor.FindVsCode(exists, lookup, expand))
+        ' すべての利用者の場所は PATH より先、利用者ごとの場所はそれより先
+        files.Add("C:\Program Files\Microsoft VS Code\Code.exe")
+        Assert.AreEqual("C:\Program Files\Microsoft VS Code\Code.exe", ExternalEditor.FindVsCode(exists, lookup, expand))
+        files.Add("C:\Users\u\AppData\Local\Programs\Microsoft VS Code\Code.exe")
+        Assert.AreEqual("C:\Users\u\AppData\Local\Programs\Microsoft VS Code\Code.exe", ExternalEditor.FindVsCode(exists, lookup, expand))
+        Assert.AreEqual(ExternalEditor.FindVsCode(exists, lookup, expand), ExternalEditor.Detect(exists, lookup, expand).FileName, "Detect と同じものを選ぶ")
+        ' 環境変数がなければ、その場所は見ない
+        Assert.IsNull(ExternalEditor.FindVsCode(exists, Function(name) Nothing))
+        Assert.ThrowsExactly(Of ArgumentNullException)(Function() ExternalEditor.FindVsCode(Nothing, lookup))
+        Assert.ThrowsExactly(Of ArgumentNullException)(Function() ExternalEditor.FindVsCode(exists, Nothing))
+    End Sub
+
+    ''' <summary>外部エディタの設定が VS Code の Code.exe か（名前で見る。大文字小文字は区別しない。絶対パスでないもの・空・ほかの名前は違う。M4-97）。</summary>
+    <TestMethod>
+    Public Sub RecognizesVsCodeExecutable()
+        Assert.IsTrue(ExternalEditor.IsVsCodeExecutable("C:\Program Files\Microsoft VS Code\Code.exe"))
+        Assert.IsTrue(ExternalEditor.IsVsCodeExecutable(" ""D:\Apps\VSCode\code.EXE"" "), "前後の空白・引用符、大文字小文字")
+        Assert.IsTrue(ExternalEditor.IsVsCodeExecutable("\\nas\tools\VS Code\Code.exe"))
+        Assert.IsFalse(ExternalEditor.IsVsCodeExecutable("C:\Program Files\Microsoft VS Code Insiders\Code - Insiders.exe"))
+        Assert.IsFalse(ExternalEditor.IsVsCodeExecutable("C:\Program Files\Microsoft VS Code\bin\code.cmd"))
+        Assert.IsFalse(ExternalEditor.IsVsCodeExecutable("C:\Windows\System32\notepad.exe"))
+        Assert.IsFalse(ExternalEditor.IsVsCodeExecutable("C:\tools\MyCode.exe"))
+        Assert.IsFalse(ExternalEditor.IsVsCodeExecutable("Code.exe"), "名前だけ")
+        Assert.IsFalse(ExternalEditor.IsVsCodeExecutable("VS Code\Code.exe"), "相対パス")
+        Assert.IsFalse(ExternalEditor.IsVsCodeExecutable("\\?\C:\VS Code\Code.exe"))
+        Assert.IsFalse(ExternalEditor.IsVsCodeExecutable(""))
+        Assert.IsFalse(ExternalEditor.IsVsCodeExecutable(Nothing))
+    End Sub
+
+    ''' <summary>
+    ''' VS Code でフォルダを開く起動のしかた（M4-97）: 引数はフォルダ 1 つ。空白があれば引用符で囲み、ドライブの直下の末尾の \ が閉じの引用符を逃がさない。
+    ''' 実行ファイルの前後の空白・引用符は外す。
+    ''' </summary>
+    <TestMethod>
+    Public Sub PreparesVsCodeFolder()
+        Dim launch As EditorLaunch = ExternalEditor.PrepareVsCodeFolder(" ""C:\Program Files\Microsoft VS Code\Code.exe"" ", "C:\work\my project")
+        Assert.AreEqual("C:\Program Files\Microsoft VS Code\Code.exe", launch.FileName)
+        Assert.AreEqual("""C:\work\my project""", launch.Arguments)
+        Assert.IsFalse(launch.IsFallback)
+        Assert.AreEqual("C:\work\src", ExternalEditor.PrepareVsCodeFolder("C:\Code\Code.exe", "C:\work\src").Arguments, "空白がなければそのまま")
+        Assert.AreEqual("C:\", ExternalEditor.PrepareVsCodeFolder("C:\Code\Code.exe", "C:\").Arguments, "ドライブの直下")
+        Assert.AreEqual("""C:\my folder\\""", ExternalEditor.PrepareVsCodeFolder("C:\Code\Code.exe", "C:\my folder\").Arguments, "末尾の \ は閉じの引用符の前で二重")
+        Assert.AreEqual("""\\nas\share\a b""", ExternalEditor.PrepareVsCodeFolder("C:\Code\Code.exe", "\\nas\share\a b").Arguments, "共有")
+        Assert.AreEqual("C:\100%\a&b^c", ExternalEditor.PrepareVsCodeFolder("C:\Code\Code.exe", "C:\100%\a&b^c").Arguments, "exe には cmd.exe の文字もそのまま")
+        Assert.ThrowsExactly(Of ArgumentException)(Function() ExternalEditor.PrepareVsCodeFolder(" ", "C:\work"))
+        Assert.ThrowsExactly(Of ArgumentException)(Function() ExternalEditor.PrepareVsCodeFolder(Nothing, "C:\work"))
+        Assert.ThrowsExactly(Of ArgumentException)(Function() ExternalEditor.PrepareVsCodeFolder("C:\Code\Code.exe", ""))
+    End Sub
+
 End Class

@@ -862,6 +862,36 @@ Friend NotInheritable Class AppServices
         Return detected
     End Function
 
+    ''' <summary>フォルダを VS Code で開くときに使う VS Code を探した結果（プロセスで 1 回。見つからなければ Nothing。M4-97）。UI スレッドだけで触る。</summary>
+    Private Shared _vsCodeSearch As Task(Of String)
+
+    ''' <summary>
+    ''' フォルダを VS Code で開く（右クリックメニュー。02 §5.4。M4-97）ときの <c>Code.exe</c>。外部エディタの設定の実行ファイルが <c>Code.exe</c> ならそれ
+    ''' （ファイルがあるかは確かめない）。そうでなければ、UI スレッドの外で VS Code を探した結果（初めて呼んだときに探し始め、アプリを終えるまで覚える。
+    ''' 後で VS Code を入れたら、起動し直すと見つかる。探せなかった〔想定外の例外〕ときは、次に呼ばれたときに探し直す。設定には書かない）。見つからなければ
+    ''' Nothing。UI スレッドで呼ぶ。
+    ''' </summary>
+    Friend Shared Function FindVsCodeAsync() As Task(Of String)
+        Dim configured As String = Settings.ExternalApps.EditorPath
+        If ExternalEditor.IsVsCodeExecutable(configured) Then Return Task.FromResult(ExternalEditor.NormalizeExecutablePath(configured))
+        ' 探せなかった（想定外の例外）ときは、次に呼ばれたときに探し直す
+        If _vsCodeSearch Is Nothing OrElse _vsCodeSearch.IsFaulted Then
+            ' PATH にネットワークの場所があっても画面を止めないよう、ファイルの有無は UI スレッドの外で見る（決まった場所を先に見る）
+            _vsCodeSearch = Task.Run(
+                Function() ExternalEditor.FindVsCode(Function(path) IO.File.Exists(path), Function(name) Environment.GetEnvironmentVariable(name),
+                                                     Function(text) Environment.ExpandEnvironmentVariables(text)))
+            _vsCodeSearch.ContinueWith(
+                Sub(search)
+                    If search.IsFaulted Then
+                        Log.Write(LogLevel.Warning, "VS Code を探せなかった", search.Exception.GetBaseException())
+                    Else
+                        Log.Write(LogLevel.Info, If(search.Result Is Nothing, "VS Code が見つからない（右クリックの「VS Code で開く」を出さない）", "VS Code を見つけた: " & search.Result))
+                    End If
+                End Sub, TaskScheduler.Default)
+        End If
+        Return _vsCodeSearch
+    End Function
+
     ''' <summary>
     ''' 名前索引のスナップショットを、変わっていれば呼んだスレッドで保存する（終了時。M1-58。ログオフ・シャットダウンのときは同期で）。
     ''' 保存できなかったら記録して戻る（終了の途中なので、知らせない）。

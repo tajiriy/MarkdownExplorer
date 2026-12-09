@@ -152,6 +152,8 @@ Public Class ExplorerForm
         If FocusSearchOnStart Then ShowCandidates()
         ' Markdown から起動して名前索引の読み込みを遅らせていたら、ここで始める（索引の知らせを受ける用意をした後。04 §10、M2-57）
         AppServices.EnsureIndexStarted()
+        ' 右クリックの「VS Code で開く」を出すかを決めるため、VS Code を裏で探し始める（プロセスで 1 回。02 §5.4。M4-97）
+        AppServices.FindVsCodeAsync()
     End Sub
 
     ''' <summary>ステータスバーの索引の状態の更新を、まとめて待っているなら 1。</summary>
