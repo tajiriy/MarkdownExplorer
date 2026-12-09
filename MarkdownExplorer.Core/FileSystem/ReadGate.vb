@@ -137,17 +137,29 @@ Namespace FileSystem
         ''' プレビューは読める）。時間内に返らなかった長い読み込みは、返るまで次の長い読み込みを読みに行かせない（<see cref="GateOutcome.Busy"/>。止まった SMB で
         ''' 塞がれるスレッドを積み上げない）が、ふつうの読み込みは止めない（ダウンロード中・大きいファイルで遅いだけのことがあるため）。ふつうの読み込みが
         ''' 止まっている場所へは、読みに行かない（Busy）。work の例外の扱いは <see cref="RunAsync"/> と同じ。
+        ''' turnCancellation は、順番を待つ間だけを取り消す（読み始めたら、読み終えるか時間切れまで待つ。読んでいる途中で取り消すと止まった扱いになり、次の
+        ''' 長い読み込みが Busy になるため）。ビューワで別の文書を開いたときに、追い越された文書が順番を待ってから読むのをやめさせる（02 §7.2。M4-100）。
         ''' </summary>
-        ''' <exception cref="OperationCanceledException">cancellation で取り消した。</exception>
-        Public Async Function RunLongAsync(Of T)(path As String, work As Func(Of T), timeout As TimeSpan, Optional cancellation As CancellationToken = Nothing) As Task(Of GateResult(Of T))
+        ''' <exception cref="OperationCanceledException">cancellation で取り消した。turnCancellation で、順番を待つ間に取り消した。</exception>
+        Public Async Function RunLongAsync(Of T)(path As String, work As Func(Of T), timeout As TimeSpan, Optional cancellation As CancellationToken = Nothing,
+                                                 Optional turnCancellation As CancellationToken = Nothing) As Task(Of GateResult(Of T))
             If work Is Nothing Then Throw New ArgumentNullException(NameOf(work))
             If timeout <= TimeSpan.Zero Then Throw New ArgumentOutOfRangeException(NameOf(timeout))
             Dim key As String = PlaceOf(path)
             Dim place As Place = If(key Is Nothing, New Place(), _places.GetOrAdd(key, Function(k) New Place()))
             If IsRunning(place.Stalled) OrElse IsRunning(place.LongStalled) Then Return New GateResult(Of T)(GateOutcome.Busy, Nothing)
             Dim watch As Stopwatch = Stopwatch.StartNew()
-            If Not Await place.LongTurn.WaitAsync(timeout, cancellation).ConfigureAwait(False) Then
+            Dim acquired As Boolean
+            Using turnWait As CancellationTokenSource = CancellationTokenSource.CreateLinkedTokenSource(cancellation, turnCancellation)
+                acquired = Await place.LongTurn.WaitAsync(timeout, turnWait.Token).ConfigureAwait(False)
+            End Using
+            If Not acquired Then
                 Return New GateResult(Of T)(If(IsRunning(place.LongStalled), GateOutcome.Busy, GateOutcome.TimedOut), Nothing)
+            End If
+            ' 順番が来たのと同時に取り消されていたら、読まずに順番を返す
+            If turnCancellation.IsCancellationRequested Then
+                place.LongTurn.Release()
+                turnCancellation.ThrowIfCancellationRequested()
             End If
             Dim remaining As TimeSpan = timeout - watch.Elapsed
             If remaining <= TimeSpan.Zero Then

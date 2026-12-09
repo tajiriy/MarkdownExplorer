@@ -33,6 +33,13 @@ Public Class FilePanelListingTests
         ' ファイルの大きさを持つ（ビューワで開く前の大きさの確かめ。M3-00e）。フォルダは 0
         Dim sized As List(Of FilePanelItem) = FilePanelListing.Build({Folder("docs"), File("big.md", 20L * 1024 * 1024)}, Extensions, Nothing)
         CollectionAssert.AreEqual({0L, 20L * 1024 * 1024}, sized.Select(Function(item) item.Size).ToArray())
+        ' クラウドのみの印を持つ（キーで選んだだけでは開かない。M4-100）。フォルダは持たない
+        Dim cloud As List(Of FilePanelItem) = FilePanelListing.Build(
+            {New FileEntry("online", FileAttributes.Directory Or CType(&H400000, FileAttributes), 0, DateTime.MinValue),
+             New FileEntry("cloud.md", FileAttributes.Archive Or CType(&H400000, FileAttributes), 5, DateTime.MinValue),
+             New FileEntry("offline.md", FileAttributes.Offline, 5, DateTime.MinValue),
+             File("local.md")}, Extensions, Nothing)
+        CollectionAssert.AreEqual({False, True, True, False}, cloud.Select(Function(item) item.IsCloudOnly).ToArray())
         Assert.ThrowsExactly(Of ArgumentNullException)(Function() FilePanelListing.Build(Nothing, Extensions, Nothing))
     End Sub
 

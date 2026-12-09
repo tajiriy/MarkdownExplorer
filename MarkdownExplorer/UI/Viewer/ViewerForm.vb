@@ -153,6 +153,11 @@ Public Class ViewerForm
 
     ''' <summary>履歴の今の文書を出す（見出し・戻る・進むを合わせ、本文を読み込む）。</summary>
     Private Sub ShowCurrent()
+        ' 別の文書を表示するので、ファイルパネルの選択も、読み込んだら表示中の文書に合わせる（利用者が動かしていても）。キーで選んで待っているものは
+        ' やめる（02 §7.2。M4-100）
+        _panelSyncedMoves = _panelUserMoves
+        _panelBrowse.Cancel()
+        _documentShownVersion += 1
         ShowCurrentHeader()
         Dim path As String = _history.Current
         If path Is Nothing OrElse Not _viewerReady Then Return
@@ -467,7 +472,7 @@ Public Class ViewerForm
         Dim reader As New FileAttributesReader()
         Dim result As GateResult(Of DocumentRead) =
             Await AppServices.PreviewReads.RunLongAsync(path, Function() DocumentReader.Read(path, reader, ViewerDocument.MaxBytes, allowCloudDownload:=Not reloading),
-                                                        ReadGate.LongReadTimeout)
+                                                        ReadGate.LongReadTimeout, turnCancellation:=token)
         Dim readMilliseconds As Double = RenderTiming.Since(started)
         If result.Outcome <> GateOutcome.Completed OrElse result.Value.Kind <> DocumentReadKind.Read Then
             Return New PreparedDocument(started, result, readMilliseconds, Nothing, 0)
@@ -1600,6 +1605,8 @@ Public Class ViewerForm
         Public ReadOnly Property Kind As PanelNodeKind
         ''' <summary>ファイルの大きさ（バイト。開く前の大きさの確かめに使う。M3-00e）。</summary>
         Public Property Size As Long
+        ''' <summary>クラウドのみのファイル（パネルを出したときの属性。キーで選んだだけでは開かない。M4-100）。</summary>
+        Public Property IsCloudOnly As Boolean
         ''' <summary>中身を読み込んだ・読み込んでいる（フォルダ）。</summary>
         Public Property Loaded As Boolean
         Public Property Loading As Boolean
@@ -1727,8 +1734,10 @@ Public Class ViewerForm
     ''' <summary>ファイルパネルを folder で出し直す（いちばん上に「上のフォルダ」、その下に folder の節を開いて出す）。</summary>
     Private Sub ShowFilePanelFolder(folder As String)
         _panelFolder = folder
-        ' 根を替えたら、今の文書が配下にあれば、そこまで開いて選ぶ（M4-10）
+        ' 根を替えたら（索引を読み込み終えて絞り直したときも）、今の文書が配下にあれば、そこまで開いて選ぶ（M4-10。利用者が選択を動かしていても、
+        ' ツリーを作り直すので選ぶ。M4-100）
         _revealPending = True
+        _panelSyncedMoves = _panelUserMoves
         _panelVersion += 1
         FileTree.BeginUpdate()
         Try
@@ -1796,7 +1805,7 @@ Public Class ViewerForm
                     If item.IsFolder Then
                         node.Nodes.Add(NewFolderNode(path, item.Name))
                     Else
-                        node.Nodes.Add(New TreeNode(item.Name) With {.Tag = New PanelNode(path, PanelNodeKind.File) With {.Size = item.Size}, .ToolTipText = path})
+                        node.Nodes.Add(New TreeNode(item.Name) With {.Tag = New PanelNode(path, PanelNodeKind.File) With {.Size = item.Size, .IsCloudOnly = item.IsCloudOnly}, .ToolTipText = path})
                     End If
                 Next
                 If items.Count = 0 Then node.Nodes.Add(NewPlaceholder("（Markdown はありません）"))
@@ -1859,8 +1868,12 @@ Public Class ViewerForm
             End Sub)
     End Sub
 
-    ''' <summary>ファイルパネルで、今の文書の節を選ぶ（読み込んだ節の中にあれば）。</summary>
+    ''' <summary>
+    ''' ファイルパネルで、今の文書の節を選ぶ（読み込んだ節の中にあれば）。別の文書を表示し始めた・根を替えた後に、利用者が選択を動かしていれば（キー・
+    ''' クリック）、選び直さない（前に開いた文書を読み終えた・自動リロード・F5・編集モードの出入りで、↑↓ で動かした選択を引き戻さない。02 §7.2。M4-100）。
+    ''' </summary>
     Private Sub SelectPanelDocument()
+        If _panelUserMoves <> _panelSyncedMoves Then Return
         Dim path As String = _history.Current
         If path Is Nothing Then Return
         Dim node As TreeNode = FindPanelNode(FileTree.Nodes, path)
@@ -1885,7 +1898,10 @@ Public Class ViewerForm
         If e.Button <> MouseButtons.Left Then Return
         If FileTree.HitTest(e.Location).Location = TreeViewHitTestLocations.PlusMinus Then Return
         ' 文字の右（と左の空き）のクリックでも、その行を選ぶ（サイドバーと同じ。TreeView は文字・アイコンのクリックでしか選択を動かさない。03 §4。M4-79）
-        If FileTree.SelectedNode IsNot e.Node Then FileTree.SelectedNode = e.Node
+        If FileTree.SelectedNode IsNot e.Node Then
+            FileTree.SelectedNode = e.Node
+            _panelUserMoves += 1
+        End If
         ActivatePanelNode(e.Node)
     End Sub
 
@@ -1894,6 +1910,97 @@ Public Class ViewerForm
         e.Handled = True
         e.SuppressKeyPress = True
         ActivatePanelNode(FileTree.SelectedNode)
+    End Sub
+
+    ''' <summary>ファイルパネルで、キーで選んでから Markdown を開くまでの待ち（02 §7.2。プレビューの既定の待ちと同じ 150ms に固定する。M4-100）。</summary>
+    Private ReadOnly _panelBrowse As New Core.Preview.PreviewScheduler(Core.Preview.PreviewScheduler.DefaultDelay)
+
+    ''' <summary>ファイルパネルの選択を、利用者が動かした回数（キー・クリック。M4-100）。</summary>
+    Private _panelUserMoves As Integer
+
+    ''' <summary>
+    ''' パネルの選択を表示中の文書に合わせることにしたときの <see cref="_panelUserMoves"/>（別の文書を表示し始めた・根を替えたときに写す）。違えば、その後に
+    ''' 利用者が選択を動かしたので、文書の読み込み・出し直しで選択を戻さない（M4-100）。
+    ''' </summary>
+    Private _panelSyncedMoves As Integer
+
+    ''' <summary>別の文書を表示し始めた回数（キーで選んで開いた文書を、3 秒表示してから利用として数えるのに使う。M4-100）。</summary>
+    Private _documentShownVersion As Integer
+
+    ''' <summary>キーで選んだだけでは開かない文書の知らせ（02 §7.2。M4-100）。</summary>
+    Private Const PanelLargeText As String = "大きい文書（10MB を超える）は、選んだだけでは開きません。Enter で開きます"
+    Private Const PanelCloudText As String = "クラウドのみの文書は、選んだだけでは開きません。Enter で開きます（ダウンロードします）"
+    Private Const PanelEditingText As String = "編集モードの間は、選んだだけでは開きません。Enter で開きます（編集モードを終えます）"
+
+    ''' <summary>
+    ''' ファイルパネルの選択が替わった。利用者が動かしたら数え（キー・クリック）、キー（↑↓・Home／End・PageUp／PageDown など）で選んだ Markdown は、
+    ''' 少し待ってから開く（M4-100）。
+    ''' </summary>
+    Private Sub FileTree_AfterSelect(sender As Object, e As TreeViewEventArgs) Handles FileTree.AfterSelect
+        If e.Action = TreeViewAction.ByKeyboard OrElse e.Action = TreeViewAction.ByMouse Then _panelUserMoves += 1
+        If e.Action = TreeViewAction.ByKeyboard Then BrowsePanelNode(e.Node)
+    End Sub
+
+    ''' <summary>
+    ''' キーで選んだ Markdown を、待ち（150ms）の後に、このビューワで開く（02 §7.2。2026-12-09 のユーザーの要望。M4-100）。待つ間に次のキーで移った・別の
+    ''' 文書を表示し始めたら開かない。クリックと同じく履歴に積む。利用としては、3 秒表示してから数える（通り道の文書を数えない。02 §4.3）。フォーカスは
+    ''' パネルに残す。フォルダ・上のフォルダは何もしない。編集モードの間・10MB を超える文書・クラウドのみの文書は、開かずに、Enter で開けることを知らせる
+    ''' （開く直前に判定する）。
+    ''' </summary>
+    Private Async Sub BrowsePanelNode(node As TreeNode)
+        Try
+            ClearPanelNotice()
+            Dim info As PanelNode = If(node Is Nothing, Nothing, TryCast(node.Tag, PanelNode))
+            If info Is Nothing OrElse info.Kind <> PanelNodeKind.File Then
+                ' 前に選んだ文書の待ちも取り消す
+                _panelBrowse.Cancel()
+                Return
+            End If
+            If Not Await _panelBrowse.WaitAsync() Then Return
+            ' 待つ間に、閉じた・ツリーを作り直した・選択が替わった
+            If IsDisposed OrElse FileTree.SelectedNode IsNot node Then Return
+            If String.Equals(info.Path, _history.Current, StringComparison.OrdinalIgnoreCase) Then Return
+            If _edit IsNot Nothing Then
+                MessageLabel.Text = PanelEditingText
+                Return
+            End If
+            If ViewerDocument.NeedsConfirmation(info.Size) Then
+                MessageLabel.Text = PanelLargeText
+                Return
+            End If
+            ' 選んで通っただけでダウンロードさせない（04 §9。属性はパネルを出したときのもの）
+            If info.IsCloudOnly Then
+                MessageLabel.Text = PanelCloudText
+                Return
+            End If
+            OpenDocument(info.Path)
+            RecordUsageAfterDwell(info.Path)
+        Catch ex As Exception
+            ' 想定外（記録する。Async Sub の外へ出さない）
+            AppServices.Log.Write(LogLevel.Error, "ビューワのファイルパネルで、キーで選んだ文書を開けなかった", ex)
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' キーで選んで開いた文書を、別の文書を表示し始めるまでに 3 秒（<see cref="Core.QuickAccess.UsagePolicy.DwellTime"/>）表示し続けたら、利用として数える
+    ''' （一覧からたどったフォルダと同じ。ウィンドウを閉じたら数えない。02 §4.3。M4-100）。
+    ''' </summary>
+    Private Async Sub RecordUsageAfterDwell(path As String)
+        Try
+            Dim version As Integer = _documentShownVersion
+            Await Task.Delay(Core.QuickAccess.UsagePolicy.DwellTime)
+            If IsDisposed OrElse version <> _documentShownVersion OrElse Not String.Equals(path, _history.Current, StringComparison.OrdinalIgnoreCase) Then Return
+            AppServices.RecordUsage(path, False)
+        Catch ex As Exception
+            ' 想定外（記録する。Async Sub の外へ出さない）
+            AppServices.Log.Write(LogLevel.Error, "ビューワ: キーで開いた文書を利用として数えられなかった", ex)
+        End Try
+    End Sub
+
+    ''' <summary>キーで選んだだけでは開かなかった知らせを消す（次にパネルで選んだ・開いたとき）。</summary>
+    Private Sub ClearPanelNotice()
+        Dim text As String = MessageLabel.Text
+        If text = PanelLargeText OrElse text = PanelCloudText OrElse text = PanelEditingText Then MessageLabel.Text = ""
     End Sub
 
     ''' <summary>
@@ -1917,16 +2024,17 @@ Public Class ViewerForm
     End Sub
 
     Private Sub ActivatePanelNode(node As TreeNode)
+        ' クリック・Enter で開くので、キーで選んで待っているものは取り消す（M4-100）
+        _panelBrowse.Cancel()
+        ClearPanelNotice()
         Dim info As PanelNode = If(node Is Nothing, Nothing, TryCast(node.Tag, PanelNode))
         If info Is Nothing Then Return
         Select Case info.Kind
             Case PanelNodeKind.File
                 If String.Equals(info.Path, _history.Current, StringComparison.OrdinalIgnoreCase) Then Return
-                ' 大きい文書（10MB を超える）は、開く前に確かめる（02 §6.1。ほかの開き方と同じ。M3-00e）。開かなかったら、パネルの選択を表示中の文書に戻す
-                If Not HostForm.ConfirmLargeDocument(Me, info.Path, info.Size) Then
-                    If Not IsDisposed Then SelectPanelDocument()
-                    Return
-                End If
+                ' 大きい文書（10MB を超える）は、開く前に確かめる（02 §6.1。ほかの開き方と同じ。M3-00e）。開かなくても、パネルの選択はそのままにする
+                ' （戻すと、↓ でその先へ進めない。M4-100。07 §1 の 177 を改めた）
+                If Not HostForm.ConfirmLargeDocument(Me, info.Path, info.Size) Then Return
                 If IsDisposed Then Return
                 OpenDocument(info.Path)
                 AppServices.RecordUsage(info.Path, False)
@@ -2095,6 +2203,7 @@ Public Class ViewerForm
     End Sub
 
     Private Sub ViewerForm_FormClosed(sender As Object, e As FormClosedEventArgs) Handles MyBase.FormClosed
+        _panelBrowse.Cancel()
         SaveWindowState()
         DiscardPrefetch(_prefetch)
         _prefetch = Nothing
