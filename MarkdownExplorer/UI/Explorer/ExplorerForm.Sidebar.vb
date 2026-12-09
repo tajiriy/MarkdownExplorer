@@ -554,25 +554,54 @@ Partial Public Class ExplorerForm
         End If
     End Sub
 
-    ''' <summary>サイドバーの上をドラッグしている（ピン留めの節の上なら受ける）。</summary>
+    ''' <summary>
+    ''' サイドバーの上をドラッグしている（ピン留めの節の上なら受ける）。受ける間だけ、落とすと入る先を強調する（02 §4.2。M4-99）: 外からのドラッグでは
+    ''' 入るグループの見出し（節の見出し・「ピンはまだありません」の行なら節の見出し）、並べ替えでは、ピンは落とす先の項目、グループは入る位置のグループの見出し。
+    ''' </summary>
     Private Sub SidebarTree_DragOver(sender As Object, e As DragEventArgs) Handles SidebarTree.DragEnter, SidebarTree.DragOver
         e.Effect = DragDropEffects.None
-        If _watchedPins Is Nothing Then Return
-        ' サイドバーの中のピン・グループのドラッグ（並べ替え・グループ間の移動。M1-94）
-        Dim dragged As TreeNode = DraggedSidebarNode(e.Data)
-        If dragged IsNot Nothing Then
+        Dim highlight As TreeNode = Nothing
+        Try
+            If _watchedPins Is Nothing Then Return
             Dim target As TreeNode = SidebarTree.GetNodeAt(SidebarTree.PointToClient(New Point(e.X, e.Y)))
-            If SidebarMoveTarget(dragged, target) IsNot Nothing Then e.Effect = DragDropEffects.Move
-            Return
-        End If
-        If Not e.Data.GetDataPresent(DataFormats.FileDrop) Then Return
-        If Not IsPinDropTarget(SidebarTree.GetNodeAt(SidebarTree.PointToClient(New Point(e.X, e.Y)))) Then Return
-        ' ほかのアプリからのドラッグも、ファイルには触れない（リンクとして受ける。リンクを許さなければコピーとして受けるが、コピーはしない）
-        If (e.AllowedEffect And DragDropEffects.Link) <> 0 Then
-            e.Effect = DragDropEffects.Link
-        ElseIf (e.AllowedEffect And DragDropEffects.Copy) <> 0 Then
-            e.Effect = DragDropEffects.Copy
-        End If
+            ' サイドバーの中のピン・グループのドラッグ（並べ替え・グループ間の移動。M1-94）
+            Dim dragged As TreeNode = DraggedSidebarNode(e.Data)
+            If dragged IsNot Nothing Then
+                Dim targetGroup As TreeNode = SidebarMoveTarget(dragged, target)
+                If targetGroup IsNot Nothing Then
+                    e.Effect = DragDropEffects.Move
+                    highlight = If(TryCast(dragged.Tag, SidebarGroup) IsNot Nothing, targetGroup, target)
+                End If
+                Return
+            End If
+            If Not e.Data.GetDataPresent(DataFormats.FileDrop) OrElse Not IsPinDropTarget(target) Then Return
+            ' ほかのアプリからのドラッグも、ファイルには触れない（リンクとして受ける。リンクを許さなければコピーとして受けるが、コピーはしない）
+            If (e.AllowedEffect And DragDropEffects.Link) <> 0 Then
+                e.Effect = DragDropEffects.Link
+            ElseIf (e.AllowedEffect And DragDropEffects.Copy) <> 0 Then
+                e.Effect = DragDropEffects.Copy
+            End If
+            If e.Effect <> DragDropEffects.None Then highlight = If(PinGroupNodeOf(target), _pinsNode)
+        Finally
+            SetSidebarDropHighlight(highlight)
+        End Try
+    End Sub
+
+    ''' <summary>サイドバーの外へ出た・ドラッグをやめた（Esc など）。強調を消す。</summary>
+    Private Sub SidebarTree_DragLeave(sender As Object, e As EventArgs) Handles SidebarTree.DragLeave
+        SetSidebarDropHighlight(Nothing)
+    End Sub
+
+    ''' <summary>ドロップ先として強調している項目（なければ Nothing）。</summary>
+    Private _dropHighlightNode As TreeNode
+
+    ''' <summary>node をドロップ先として強調する（Nothing なら消す。同じ項目なら何もしない。M4-99）。</summary>
+    Private Sub SetSidebarDropHighlight(node As TreeNode)
+        ' 作り直しで外れた項目は、OS の強調も一緒に消えているので、覚えている項目も外す
+        If _dropHighlightNode IsNot Nothing AndAlso _dropHighlightNode.TreeView Is Nothing Then _dropHighlightNode = Nothing
+        If node Is _dropHighlightNode Then Return
+        _dropHighlightNode = node
+        TreeViewStyle.SetDropHighlight(SidebarTree, node)
     End Sub
 
     ''' <summary>
@@ -580,6 +609,7 @@ Partial Public Class ExplorerForm
     ''' あるものは、そのグループへ動かす。フォルダかどうかは UI スレッドの外で属性を読んで決める。
     ''' </summary>
     Private Sub SidebarTree_DragDrop(sender As Object, e As DragEventArgs) Handles SidebarTree.DragDrop
+        SetSidebarDropHighlight(Nothing)
         Dim dragged As TreeNode = DraggedSidebarNode(e.Data)
         If dragged IsNot Nothing Then
             MoveSidebarNode(dragged, SidebarTree.GetNodeAt(SidebarTree.PointToClient(New Point(e.X, e.Y))))

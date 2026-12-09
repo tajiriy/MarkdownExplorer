@@ -15,6 +15,8 @@ Namespace Platform
         Private Const TVS_EX_DOUBLEBUFFER As Integer = &H4
         Private Const TVM_SETITEMHEIGHT As Integer = &H1100 + 27
         Private Const TVM_GETITEMHEIGHT As Integer = &H1100 + 28
+        Private Const TVM_SELECTITEM As Integer = &H1100 + 11
+        Private Const TVGN_DROPHILITE As Integer = &H8
 
         <DllImport("uxtheme.dll", CharSet:=CharSet.Unicode)>
         Private Shared Function SetWindowTheme(hWnd As IntPtr, subAppName As String, subIdList As String) As Integer
@@ -43,6 +45,16 @@ Namespace Platform
             ' WinForms が覚えている高さも合わせる（ハンドルを作り直したときに当て直すため）。同じ値なら WinForms は送らないので、自分でも送る
             tree.ItemHeight = height
             SendMessage(tree.Handle, TVM_SETITEMHEIGHT, New IntPtr(height), IntPtr.Zero)
+        End Sub
+
+        ''' <summary>
+        ''' tree の node を、ドラッグを落とす先として強調する（OS 標準のドロップ先の見た目。<c>TVGN_DROPHILITE</c>。02 §4.2。M4-99）。node が Nothing なら
+        ''' 消す。選んでいる項目は変えない。node は tree の項目にする。ハンドルを作った後に呼ぶ。
+        ''' </summary>
+        Friend Shared Sub SetDropHighlight(tree As TreeView, node As TreeNode)
+            If tree Is Nothing OrElse Not tree.IsHandleCreated Then Return
+            Dim item As IntPtr = If(node Is Nothing OrElse node.TreeView IsNot tree, IntPtr.Zero, node.Handle)
+            SendMessage(tree.Handle, TVM_SELECTITEM, New IntPtr(TVGN_DROPHILITE), item)
         End Sub
 
     End Class
