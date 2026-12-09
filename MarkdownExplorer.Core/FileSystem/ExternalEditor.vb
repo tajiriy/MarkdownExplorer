@@ -103,21 +103,55 @@ Namespace FileSystem
         ''' expand は PATH の要素の環境変数の展開を返す（テストでは差し替える）。
         ''' </summary>
         Public Shared Function Detect(fileExists As Func(Of String, Boolean), variable As Func(Of String, String), Optional expand As Func(Of String, String) = Nothing) As EditorLaunch
+            Dim code As String = FindVsCode(fileExists, variable, expand)
+            If code IsNot Nothing Then Return New EditorLaunch(code, VsCodeArguments)
+            Dim systemRoot As String = variable("SystemRoot")
+            Dim notepad As String = If(String.IsNullOrEmpty(systemRoot), "notepad.exe", Path.Combine(systemRoot, "System32", "notepad.exe"))
+            Return New EditorLaunch(notepad, PlainArguments, isFallback:=True)
+        End Function
+
+        ''' <summary>
+        ''' VS Code の <c>Code.exe</c> を探す（見つからなければ Nothing）。利用者ごとの場所 → すべての利用者の場所 → PATH のうち絶対パスの <c>bin</c> フォルダに
+        ''' ある <c>code.cmd</c> の 2 つ上（<see cref="Detect"/> と同じ順。フォルダを VS Code で開くときにも使う。02 §5.4。M4-97）。引数は <see cref="Detect"/> と同じ。
+        ''' </summary>
+        Public Shared Function FindVsCode(fileExists As Func(Of String, Boolean), variable As Func(Of String, String), Optional expand As Func(Of String, String) = Nothing) As String
             If fileExists Is Nothing Then Throw New ArgumentNullException(NameOf(fileExists))
             If variable Is Nothing Then Throw New ArgumentNullException(NameOf(variable))
             Dim fixedCandidates As New List(Of String)()
             Dim localAppData As String = variable("LOCALAPPDATA")
-            If Not String.IsNullOrEmpty(localAppData) Then fixedCandidates.Add(Path.Combine(localAppData, "Programs", "Microsoft VS Code", "Code.exe"))
+            If Not String.IsNullOrEmpty(localAppData) Then fixedCandidates.Add(Path.Combine(localAppData, "Programs", "Microsoft VS Code", VsCodeFileName))
             Dim programFiles As String = variable("ProgramFiles")
-            If Not String.IsNullOrEmpty(programFiles) Then fixedCandidates.Add(Path.Combine(programFiles, "Microsoft VS Code", "Code.exe"))
+            If Not String.IsNullOrEmpty(programFiles) Then fixedCandidates.Add(Path.Combine(programFiles, "Microsoft VS Code", VsCodeFileName))
             For Each candidate As String In fixedCandidates
-                If fileExists(candidate) Then Return New EditorLaunch(candidate, VsCodeArguments)
+                If fileExists(candidate) Then Return candidate
             Next
-            Dim fromPath As String = FindInPath(variable("PATH"), fileExists, If(expand, Function(text As String) text))
-            If fromPath IsNot Nothing Then Return New EditorLaunch(fromPath, VsCodeArguments)
-            Dim systemRoot As String = variable("SystemRoot")
-            Dim notepad As String = If(String.IsNullOrEmpty(systemRoot), "notepad.exe", Path.Combine(systemRoot, "System32", "notepad.exe"))
-            Return New EditorLaunch(notepad, PlainArguments, isFallback:=True)
+            Return FindInPath(variable("PATH"), fileExists, If(expand, Function(text As String) text))
+        End Function
+
+        ''' <summary>VS Code の実行ファイルの名前。</summary>
+        Private Const VsCodeFileName As String = "Code.exe"
+
+        ''' <summary>
+        ''' 外部エディタの設定の実行ファイル（executablePath）が VS Code の <c>Code.exe</c> か（名前で見る。大文字小文字は区別しない。前後の空白・引用符は外す）。
+        ''' 絶対パスでないもの・空は False（<see cref="NormalizeExecutablePath"/> と同じ決まり）。ファイルがあるかは確かめない。フォルダを VS Code で開くときに、
+        ''' 設定の VS Code を使うかを決める（02 §5.4。M4-97）。
+        ''' </summary>
+        Public Shared Function IsVsCodeExecutable(executablePath As String) As Boolean
+            Dim normalized As String = NormalizeExecutablePath(executablePath)
+            If String.IsNullOrEmpty(normalized) Then Return False
+            Return String.Equals(Path.GetFileName(normalized), VsCodeFileName, StringComparison.OrdinalIgnoreCase)
+        End Function
+
+        ''' <summary>
+        ''' VS Code（codePath の <c>Code.exe</c>。前後の空白・引用符は外す）でフォルダ（folder。ふだんのパス）を開く起動のしかた。引数はフォルダ 1 つで、
+        ''' 空白があれば引用符で囲み、末尾の <c>\</c>（ドライブの直下）が閉じの引用符を逃がさないようにする（<see cref="Update.CommandLineText.Quote"/>。
+        ''' 02 §5.4。M4-97）。シェルを通さずに起こす前提。
+        ''' </summary>
+        Public Shared Function PrepareVsCodeFolder(codePath As String, folder As String) As EditorLaunch
+            Dim fileName As String = CleanFileName(codePath)
+            If fileName.Length = 0 Then Throw New ArgumentException("VS Code の実行ファイルが空です。", NameOf(codePath))
+            If String.IsNullOrEmpty(folder) Then Throw New ArgumentException("フォルダが空です。", NameOf(folder))
+            Return New EditorLaunch(fileName, Update.CommandLineText.Quote(folder))
         End Function
 
         ''' <summary>PATH の絶対パスの <c>bin</c> フォルダにある <c>code.cmd</c> から、2 つ上の <c>Code.exe</c> を探す（なければ Nothing）。</summary>
