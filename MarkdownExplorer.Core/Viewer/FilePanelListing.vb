@@ -5,10 +5,11 @@ Namespace Viewer
     ''' <summary>ファイルパネルの 1 項目（M2-43）。</summary>
     Public NotInheritable Class FilePanelItem
 
-        Public Sub New(name As String, isFolder As Boolean, Optional size As Long = 0)
+        Public Sub New(name As String, isFolder As Boolean, Optional size As Long = 0, Optional isCloudOnly As Boolean = False)
             Me.Name = name
             Me.IsFolder = isFolder
             Me.Size = size
+            Me.IsCloudOnly = isCloudOnly
         End Sub
 
         Public ReadOnly Property Name As String
@@ -16,6 +17,12 @@ Namespace Viewer
 
         ''' <summary>ファイルの大きさ（バイト。フォルダの中身のもの）。ビューワで開く前の大きさの確かめに使う（02 §6.1。M3-00e）。フォルダは 0。</summary>
         Public ReadOnly Property Size As Long
+
+        ''' <summary>
+        ''' クラウドのみのファイルか（フォルダの中身の属性。中身を読むとダウンロードされる。04 §9）。キーで選んだだけでは開かないものの判定に使う（02 §7.2。M4-100）。
+        ''' フォルダは False。
+        ''' </summary>
+        Public ReadOnly Property IsCloudOnly As Boolean
 
     End Class
 
@@ -41,7 +48,7 @@ Namespace Viewer
                 If entry.IsDirectory Then
                     If folders Is Nothing OrElse folders.Contains(entry.Name) Then items.Add(New FilePanelItem(entry.Name, True))
                 ElseIf extensions.Any(Function(extension) entry.Name.EndsWith(extension, StringComparison.OrdinalIgnoreCase)) Then
-                    items.Add(New FilePanelItem(entry.Name, False, entry.Size))
+                    items.Add(New FilePanelItem(entry.Name, False, entry.Size, entry.IsCloudOnly))
                 End If
             Next
             Return items

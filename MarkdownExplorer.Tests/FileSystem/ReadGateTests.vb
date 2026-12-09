@@ -250,6 +250,46 @@ Public Class ReadGateTests
         End Using
     End Sub
 
+    ''' <summary>
+    ''' 長い読み込みは、順番を待つ間だけを取り消せる（turnCancellation。M4-100）: 待っているものは読まずに取り消しで終わり、読み始めたものは取り消しても
+    ''' 読み終える（止まった扱いにせず、順番も返す）。
+    ''' </summary>
+    <TestMethod>
+    Public Sub LongReadsCancelOnlyWhileWaitingForTurn()
+        Dim gate As New ReadGate(ShortTimeout)
+        Using release As New ManualResetEventSlim(False), started As New ManualResetEventSlim(False)
+            Using firstTurn As New CancellationTokenSource(), secondTurn As New CancellationTokenSource()
+                Dim first As Task(Of GateResult(Of Integer)) = gate.RunLongAsync("\\nas\share\a.md",
+                    Function()
+                        started.Set()
+                        release.Wait(TimeSpan.FromSeconds(10))
+                        Return 1
+                    End Function, TimeSpan.FromSeconds(10), turnCancellation:=firstTurn.Token)
+                Assert.IsTrue(started.Wait(TimeSpan.FromSeconds(5)))
+                Dim calls As Integer = 0
+                Dim second As Task(Of GateResult(Of Integer)) = gate.RunLongAsync("\\nas\share\b.md",
+                    Function()
+                        Interlocked.Increment(calls)
+                        Return 2
+                    End Function, TimeSpan.FromSeconds(10), turnCancellation:=secondTurn.Token)
+                Thread.Sleep(100)
+                Assert.IsFalse(second.IsCompleted, "前の長い読み込みの順番を待っている")
+                ' 待っているものを取り消すと、読まずに取り消しで終わる
+                secondTurn.Cancel()
+                Assert.Throws(Of OperationCanceledException)(Function() second.GetAwaiter().GetResult())
+                ' 読み始めたものは、取り消しても読み終える
+                firstTurn.Cancel()
+                release.Set()
+                Dim done As GateResult(Of Integer) = first.GetAwaiter().GetResult()
+                Assert.AreEqual(GateOutcome.Completed, done.Outcome)
+                Assert.AreEqual(1, done.Value)
+                Assert.AreEqual(0, Volatile.Read(calls), "取り消した読み込みは読んでいない")
+                Assert.IsFalse(gate.IsStalled("\\nas\share\a.md"), "止まった扱いにしない")
+                Assert.AreEqual(3, gate.RunLongAsync("\\nas\share\c.md", Function() 3, TimeSpan.FromSeconds(5)).GetAwaiter().GetResult().Value, "順番が返っている")
+            End Using
+        End Using
+    End Sub
+
     ''' <summary>止まっているか（M3-00a）: ふつう・長い読み込みのどちらかが時間切れで返っていない間だけ True。返ったら False。別の場所は False。</summary>
     <TestMethod>
     Public Sub TellsWhetherPlaceIsStalled()
