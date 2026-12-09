@@ -118,6 +118,7 @@ Partial Class ExplorerForm
         Me.PinTransferMenuSeparator = New System.Windows.Forms.ToolStripSeparator()
         Me.ExportPinsMenuItem = New System.Windows.Forms.ToolStripMenuItem()
         Me.ImportPinsMenuItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.PinCurrentFolderMenuItem = New System.Windows.Forms.ToolStripMenuItem()
         Me.ToolbarPanel.SuspendLayout()
         Me.AddressBarPanel.SuspendLayout()
         Me.BreadcrumbToolStrip.SuspendLayout()
@@ -716,9 +717,15 @@ Partial Class ExplorerForm
         '
         'SidebarMenu
         '
-        Me.SidebarMenu.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.NewGroupMenuItem, Me.RenameGroupMenuItem, Me.AliasMenuItem, Me.MoveToGroupMenuItem, Me.RelinkMenuItem, Me.DeleteGroupMenuItem, Me.UnpinMenuItem, Me.PinTransferMenuSeparator, Me.ExportPinsMenuItem, Me.ImportPinsMenuItem, Me.FrequentAllMenuItem, Me.FrequentFoldersMenuItem, Me.FrequentFilesMenuItem, Me.FrequentMenuSeparator, Me.RecentAllMenuItem, Me.RecentFoldersMenuItem, Me.RecentFilesMenuItem, Me.RecentMenuSeparator, Me.PinEntryMenuItem, Me.HideFrequentMenuItem, Me.RemoveRecentMenuItem, Me.ClearRecentMenuItem})
+        Me.SidebarMenu.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.PinCurrentFolderMenuItem, Me.NewGroupMenuItem, Me.RenameGroupMenuItem, Me.AliasMenuItem, Me.MoveToGroupMenuItem, Me.RelinkMenuItem, Me.DeleteGroupMenuItem, Me.UnpinMenuItem, Me.PinTransferMenuSeparator, Me.ExportPinsMenuItem, Me.ImportPinsMenuItem, Me.FrequentAllMenuItem, Me.FrequentFoldersMenuItem, Me.FrequentFilesMenuItem, Me.FrequentMenuSeparator, Me.RecentAllMenuItem, Me.RecentFoldersMenuItem, Me.RecentFilesMenuItem, Me.RecentMenuSeparator, Me.PinEntryMenuItem, Me.HideFrequentMenuItem, Me.RemoveRecentMenuItem, Me.ClearRecentMenuItem})
         Me.SidebarMenu.Name = "SidebarMenu"
-        Me.SidebarMenu.Size = New System.Drawing.Size(221, 280)
+        Me.SidebarMenu.Size = New System.Drawing.Size(325, 302)
+        '
+        'PinCurrentFolderMenuItem
+        '
+        Me.PinCurrentFolderMenuItem.Name = "PinCurrentFolderMenuItem"
+        Me.PinCurrentFolderMenuItem.Size = New System.Drawing.Size(324, 22)
+        Me.PinCurrentFolderMenuItem.Text = "現在のフォルダをクイックアクセスにピン留めする"
         '
         'NewGroupMenuItem
         '
@@ -1054,4 +1061,5 @@ Partial Class ExplorerForm
     Friend WithEvents ListIconImageList As System.Windows.Forms.ImageList
     Friend WithEvents SidebarButton As System.Windows.Forms.ToolStripButton
     Friend WithEvents SidebarButtonSeparator As System.Windows.Forms.ToolStripSeparator
+    Friend WithEvents PinCurrentFolderMenuItem As System.Windows.Forms.ToolStripMenuItem
 End Class
