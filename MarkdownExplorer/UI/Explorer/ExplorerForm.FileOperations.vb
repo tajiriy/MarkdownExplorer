@@ -17,7 +17,7 @@ Partial Public Class ExplorerForm
     ''' 途中なら閉じない（わけを返す。なければ Nothing）。
     ''' </summary>
     Friend Function UpdateCloseBlocker() As String
-        If _fileOperationRunning Then Return "ファイル操作（コピー・移動・削除など）の途中のエクスプローラがあります。終わってから、もう一度押してください。"
+        If FileOperationBusy() Then Return "ファイル操作（コピー・移動・削除など）の途中のエクスプローラがあります。終わってから、もう一度押してください。"
         Return Nothing
     End Function
 
@@ -71,7 +71,7 @@ Partial Public Class ExplorerForm
     ''' 確かめる）、そうでなければ完全に削除する（OS の確かめを出す）。終わったら、結果をステータスバーに出し、表示を新しくする（索引への反映は M3-18）。
     ''' </summary>
     Private Async Sub DeleteSelection(toRecycleBin As Boolean)
-        If _fileOperationRunning OrElse IsDisposed Then Return
+        If FileOperationBusy() OrElse IsDisposed Then Return
         Dim paths As List(Of String) = SelectedItemsForOperation()
         If paths.Count = 0 Then Return
         Dim result As FileOperationResult = Await RunFileOperationAsync(
@@ -94,7 +94,7 @@ Partial Public Class ExplorerForm
     ''' 表示には貼り付けない（どこへ貼り付けるかが見えないため）。切り取りを貼り付け終えたら、クリップボードを空にする（もう元の場所にないため）。
     ''' </summary>
     Private Async Sub PasteFiles()
-        If _fileOperationRunning OrElse IsDisposed Then Return
+        If FileOperationBusy() OrElse IsDisposed Then Return
         If IsShowingResults Then
             MessageLabel.Text = "検索結果には貼り付けられません"
             Return
@@ -194,6 +194,66 @@ Partial Public Class ExplorerForm
         Return _renaming IsNot Nothing AndAlso ItemList.IsHandleCreated AndAlso NativeMethods.GetListViewEditControl(ItemList.Handle) <> IntPtr.Zero
     End Function
 
+    ''' <summary>名前を変えている項目（確定してから変え終えるまで。M4-102）。</summary>
+    Private NotInheritable Class PendingRename
+
+        Friend Sub New(oldPath As String, newName As String)
+            Me.OldPath = oldPath
+            Me.NewName = newName
+        End Sub
+
+        ''' <summary>元のパス。</summary>
+        Friend ReadOnly Property OldPath As String
+
+        ''' <summary>整えた新しい名前（一覧に出す名前）。</summary>
+        Friend ReadOnly Property NewName As String
+
+    End Class
+
+    ''' <summary>
+    ''' 名前を変えている項目（なければ Nothing）。確定してから変え終える（変えられなかった・やめた）までの間、一覧を読み直しても、この項目は新しい名前で
+    ''' 出す（02 §5.4、07 §1 の 343。M4-102）。その間は、ファイル操作をしている間と同じに扱う（<see cref="FileOperationBusy"/>）。
+    ''' </summary>
+    Private _pendingRename As PendingRename
+
+    ''' <summary>ファイル操作をしている・名前を変えている（確定してから変え終えるまで）か。この間は、次のファイル操作・名前の変更を始めない。</summary>
+    Private Function FileOperationBusy() As Boolean
+        Return _fileOperationRunning OrElse _pendingRename IsNot Nothing
+    End Function
+
+    ''' <summary>path の項目の名前を変えているなら、一覧に出す新しい名前（そうでなければ Nothing）。</summary>
+    Private Function PendingNameFor(path As String) As String
+        Dim pending As PendingRename = _pendingRename
+        If pending Is Nothing OrElse Not String.Equals(path, pending.OldPath, StringComparison.OrdinalIgnoreCase) Then Return Nothing
+        Return pending.NewName
+    End Function
+
+    ''' <summary>名前を変え終えた（変えられなかった・やめた）。shown が今の印なら外し、一覧を描き直す（元の名前に戻す・差し替えた項目を出す）。</summary>
+    Private Sub EndPendingRename(shown As PendingRename)
+        If shown Is Nothing OrElse _pendingRename IsNot shown Then Return
+        _pendingRename = Nothing
+        If Not IsDisposed Then ItemList.Invalidate()
+    End Sub
+
+    ''' <summary>
+    ''' 名前を変え終えた項目を、フォルダ表示の一覧で新しい名前の項目に差し替える（位置はそのまま。読み直すまでの開く・プレビュー・コピー・名前の変更が、
+    ''' もうない元のパスに当たらないように。アイコン・種類と並びは、変更の監視による読み直しで直す。02 §5.4。M4-102）。
+    ''' </summary>
+    Private Sub ReplaceRenamedEntry(oldPath As String, newName As String)
+        If IsShowingResults OrElse _contents Is Nothing Then Return
+        Dim oldName As String = IO.Path.GetFileName(oldPath)
+        If Not String.Equals(IO.Path.Combine(_contents.Path, oldName), oldPath, StringComparison.OrdinalIgnoreCase) Then Return
+        ' 変えている間に読み直して、もう新しい名前になっていれば何もしない
+        Dim renamed As FolderContents = _contents.WithRenamed(oldName, newName)
+        If renamed Is Nothing Then Return
+        ' 並べ替えの途中なら、差し替えた中身で並べ替え直す（途中の並べ替えは、中身が替わったので結果を捨てる。利用者が並べ替えを選んだので、並びは今直す）
+        Dim sorting As Boolean = _sortingContents IsNot Nothing AndAlso _sortingContents Is _contents
+        _contents = renamed
+        ItemList.Invalidate()
+        ScheduleSelectionUpdate()
+        If sorting Then ResortCurrent()
+    End Sub
+
     ''' <summary>名前を変えた・作った項目を、読み直しの後で選ぶ期限（秒。変更の監視の読み直しは、ふつう 1 秒ほどで来る）。</summary>
     Private Const SelectAfterReloadSeconds As Integer = 10
 
@@ -274,7 +334,7 @@ Partial Public Class ExplorerForm
     Private Async Sub CreateNewItem(kind As NewItemKind)
         Dim isFolder As Boolean = kind = NewItemKind.Folder
         Dim label As String = If(isFolder, "新しいフォルダ", "新しいファイル")
-        If _fileOperationRunning OrElse IsDisposed Then Return
+        If FileOperationBusy() OrElse IsDisposed Then Return
         If IsShowingResults Then
             MessageLabel.Text = "検索結果では、" & label & "を作れません"
             Return
@@ -294,7 +354,7 @@ Partial Public Class ExplorerForm
                 Return If(isFolder, FileNameRules.UniqueName(baseName, exists), FileNameRules.UniqueFileName(baseName, exists))
             End Function)
         ' 確かめている間に、ほかのフォルダへ移った・ほかのファイル操作を始めたなら作らない
-        If IsDisposed OrElse _fileOperationRunning OrElse IsShowingResults OrElse Not String.Equals(CurrentFolder, folder, StringComparison.OrdinalIgnoreCase) Then Return
+        If IsDisposed OrElse FileOperationBusy() OrElse IsShowingResults OrElse Not String.Equals(CurrentFolder, folder, StringComparison.OrdinalIgnoreCase) Then Return
         If name Is Nothing Then
             MessageLabel.Text = label & "の名前を決められませんでした"
             Return
@@ -356,7 +416,7 @@ Partial Public Class ExplorerForm
     ''' 共有・見出しの行・未接続のルートの行は変えない。
     ''' </summary>
     Private Sub BeginRename()
-        If _fileOperationRunning OrElse IsRenaming() OrElse IsDisposed Then Return
+        If FileOperationBusy() OrElse IsRenaming() OrElse IsDisposed Then Return
         Dim index As Integer = FocusedSelectedIndex()
         Dim isFolder As Boolean
         Dim path As String = RenameCandidateAt(index, isFolder)
@@ -417,73 +477,99 @@ Partial Public Class ExplorerForm
     End Sub
 
     ''' <summary>
-    ''' 名前の編集を終えた（Enter・ほかへ移った。Esc なら e.Label が Nothing）。一覧の文字は替えない（変えた後に、読み直して・行を付け替えて替える）。
-    ''' 編集の通知の中では一覧の形を変えないので、名前を変えるのは通知の後。
+    ''' 名前の編集を終えた（Enter・ほかへ移った。Esc なら e.Label が Nothing）。整えた名前が、その場で判定できる確かめ（空・使えない文字・Windows が使う
+    ''' 名前・長すぎる名前）を通れば、変え終えるのを待たずに一覧のその行に出す（02 §5.4。M4-102。一覧が編集の窓を閉じて行を描き直すときには、もう新しい
+    ''' 名前が出る）。編集の通知の中では一覧の形を変えないので、名前を変えるのは通知の後。
     ''' </summary>
     Private Sub ItemList_AfterLabelEdit(sender As Object, e As LabelEditEventArgs) Handles ItemList.AfterLabelEdit
         Dim target As RenameTarget = _renaming
         _renaming = Nothing
         e.CancelEdit = True
         Dim label As String = e.Label
+        Dim shown As PendingRename = Nothing
+        If target IsNot Nothing AndAlso label IsNot Nothing AndAlso Not FileOperationBusy() Then
+            Dim newName As String = FileNameRules.Clean(label)
+            If Not String.Equals(newName, target.Name, StringComparison.Ordinal) AndAlso FileNameRules.Check(newName) = FileNameProblem.None Then
+                shown = New PendingRename(target.Path, newName)
+                _pendingRename = shown
+            End If
+        End If
         BeginInvoke(New MethodInvoker(
             Sub()
                 ' すぐに次の F2 で編集を始めていたら、その編集のために残す
                 If _renaming Is Nothing Then ItemList.LabelEdit = False
-                If target IsNot Nothing AndAlso label IsNot Nothing Then CommitRename(target, label)
+                If target IsNot Nothing AndAlso label IsNot Nothing Then
+                    CommitRename(target, label, shown)
+                Else
+                    EndPendingRename(shown)
+                End If
             End Sub))
     End Sub
 
     ''' <summary>
     ''' 編集を終えた名前で、項目の名前を変える（M3-16）。整えた名前が元と同じなら何もしない。付けられない名前・同じ名前の項目があるときは、変えずに知らせる
-    ''' （OS の上書きの確かめを出さない）。ファイルの拡張子が替わるときは確かめる（標準エクスプローラと同じ）。変えたら、フォルダ表示では変えた項目を選び、
-    ''' 検索結果ではその行（フォルダなら配下の行も）を新しいパスに付け替える。
+    ''' （OS の上書きの確かめを出さない）。ファイルの拡張子が替わるときは確かめる（標準エクスプローラと同じ）。変えたら、フォルダ表示では項目を新しい名前の
+    ''' 項目に差し替えて、読み直しの後に選び、検索結果ではその行（フォルダなら配下の行も）を新しいパスに付け替える。shown は、一覧に新しい名前を出している
+    ''' 印（<see cref="ItemList_AfterLabelEdit"/> で付けた。出していなければ Nothing）で、終えたら（変えられなかった・やめたときも）外す（M4-102）。
     ''' </summary>
-    Private Async Sub CommitRename(target As RenameTarget, label As String)
-        If IsDisposed OrElse _fileOperationRunning Then Return
-        Dim newName As String = FileNameRules.Clean(label)
-        If String.Equals(newName, target.Name, StringComparison.Ordinal) Then Return
-        Select Case FileNameRules.Check(newName)
-            Case FileNameProblem.Empty
-                MessageLabel.Text = "名前が空なので、変えませんでした"
-                Return
-            Case FileNameProblem.InvalidCharacters
-                MessageLabel.Text = "名前に次の文字は使えません: " & FileNameRules.InvalidCharactersText
-                Return
-            Case FileNameProblem.Reserved
-                MessageLabel.Text = "「" & newName & "」は Windows が使う名前なので、付けられません"
-                Return
-            Case FileNameProblem.TooLong
-                MessageLabel.Text = "名前が長すぎます（" & FileNameRules.MaxLength.ToString(Globalization.CultureInfo.InvariantCulture) & " 文字まで）"
-                Return
-        End Select
-        If FileNameRules.ExtensionChanges(target.Name, newName, target.IsFolder) AndAlso
-           MessageBox.Show(Me, "拡張子を変えると、ファイルが使えなくなることがあります。" & vbCrLf & "名前を「" & newName & "」に変えますか?", "名前の変更",
-                           MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) <> DialogResult.Yes Then Return
-        Dim parent As String = FolderPath.GetParent(target.Path)
-        Dim newPath As String = IO.Path.Combine(parent, newName)
-        ' 同じ名前の項目があれば変えない（大文字小文字だけを変えるときは自分なので見ない。UI スレッドの外で確かめる）
-        If Not String.Equals(newName, target.Name, StringComparison.OrdinalIgnoreCase) Then
-            Dim exists As Boolean = Await Task.Run(Function() ItemExists(newPath))
-            If IsDisposed OrElse _fileOperationRunning Then Return
-            If exists Then
-                MessageLabel.Text = "「" & newName & "」がもうあるので、名前を変えませんでした"
+    Private Async Sub CommitRename(target As RenameTarget, label As String, shown As PendingRename)
+        Try
+            If IsDisposed Then Return
+            Dim newName As String = FileNameRules.Clean(label)
+            If String.Equals(newName, target.Name, StringComparison.Ordinal) Then Return
+            Select Case FileNameRules.Check(newName)
+                Case FileNameProblem.Empty
+                    MessageLabel.Text = "名前が空なので、変えませんでした"
+                    Return
+                Case FileNameProblem.InvalidCharacters
+                    MessageLabel.Text = "名前に次の文字は使えません: " & FileNameRules.InvalidCharactersText
+                    Return
+                Case FileNameProblem.Reserved
+                    MessageLabel.Text = "「" & newName & "」は Windows が使う名前なので、付けられません"
+                    Return
+                Case FileNameProblem.TooLong
+                    MessageLabel.Text = "名前が長すぎます（" & FileNameRules.MaxLength.ToString(Globalization.CultureInfo.InvariantCulture) & " 文字まで）"
+                    Return
+            End Select
+            If shown Is Nothing OrElse _fileOperationRunning Then
+                ' 確定したときに、ほかのファイル操作・名前の変更をしていた（印を付けられなかった）
+                MessageLabel.Text = "ほかのファイル操作の途中なので、名前を変えませんでした"
                 Return
             End If
-        End If
-        Dim result As FileOperationResult = Await RunFileOperationAsync(
-            "名前の変更", New List(Of String) From {target.Path}, ShellFileOperation.FOF_ALLOWUNDO,
-            Sub(operation) operation.QueueRename(target.Path, newName),
-            "名前を「" & newName & "」に変えました", "名前の変更を取り消しました", "名前を変えられませんでした", created:={newPath})
-        If result Is Nothing Then Return
-        If result.Outcome = FileOperationOutcome.Completed Then ReflectInIndex(Enumerable.Empty(Of String)(), {New KeyValuePair(Of String, String)(target.Path, newPath)})
-        If IsDisposed Then Return
-        If IsShowingResults Then
-            ' 取り消し・失敗なら、元の項目が残っているので行はそのまま
-            If result.Outcome = FileOperationOutcome.Completed Then RelocateResultRows(target.Path, newPath)
-        Else
-            If result.Outcome = FileOperationOutcome.Completed Then _selectAfterReload = New ReloadSelection(parent, newName, rename:=False)
-            AfterFileOperation(New List(Of String)())
-        End If
+            If FileNameRules.ExtensionChanges(target.Name, newName, target.IsFolder) AndAlso
+               MessageBox.Show(Me, "拡張子を変えると、ファイルが使えなくなることがあります。" & vbCrLf & "名前を「" & newName & "」に変えますか?", "名前の変更",
+                               MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) <> DialogResult.Yes Then Return
+            Dim parent As String = FolderPath.GetParent(target.Path)
+            Dim newPath As String = IO.Path.Combine(parent, newName)
+            ' 同じ名前の項目があれば変えない（大文字小文字だけを変えるときは自分なので見ない。UI スレッドの外で確かめる）
+            If Not String.Equals(newName, target.Name, StringComparison.OrdinalIgnoreCase) Then
+                Dim exists As Boolean = Await Task.Run(Function() ItemExists(newPath))
+                If IsDisposed OrElse _fileOperationRunning Then Return
+                If exists Then
+                    MessageLabel.Text = "「" & newName & "」がもうあるので、名前を変えませんでした"
+                    Return
+                End If
+            End If
+            Dim result As FileOperationResult = Await RunFileOperationAsync(
+                "名前の変更", New List(Of String) From {target.Path}, ShellFileOperation.FOF_ALLOWUNDO,
+                Sub(operation) operation.QueueRename(target.Path, newName),
+                "名前を「" & newName & "」に変えました", "名前の変更を取り消しました", "名前を変えられませんでした", created:={newPath})
+            If result Is Nothing Then Return
+            If result.Outcome = FileOperationOutcome.Completed Then ReflectInIndex(Enumerable.Empty(Of String)(), {New KeyValuePair(Of String, String)(target.Path, newPath)})
+            If IsDisposed Then Return
+            If IsShowingResults Then
+                ' 取り消し・失敗なら、元の項目が残っているので行はそのまま
+                If result.Outcome = FileOperationOutcome.Completed Then RelocateResultRows(target.Path, newPath)
+            Else
+                If result.Outcome = FileOperationOutcome.Completed Then
+                    _selectAfterReload = New ReloadSelection(parent, newName, rename:=False)
+                    ReplaceRenamedEntry(target.Path, newName)
+                End If
+                AfterFileOperation(New List(Of String)())
+            End If
+        Finally
+            EndPendingRename(shown)
+        End Try
     End Sub
 
     ''' <summary>出している検索結果の、oldPath の行（フォルダなら配下の行も）を newPath に付け替える（行の数と並びは変えないので、選択はそのまま）。</summary>
@@ -773,7 +859,7 @@ Partial Public Class ExplorerForm
         If paths.Count = 0 Then Return
         Dim operable As List(Of String) = SelectedItemsForOperation()
         Dim allowed As DragDropEffects = DragDropEffects.Link
-        If Not _fileOperationRunning AndAlso operable.Count > 0 AndAlso operable.Count = paths.Count Then
+        If Not FileOperationBusy() AndAlso operable.Count > 0 AndAlso operable.Count = paths.Count Then
             allowed = allowed Or DragDropEffects.Copy Or DragDropEffects.Move
         End If
         Dim effect As DragDropEffects = ItemList.DoDragDrop(New DataObject(DataFormats.FileDrop, paths.ToArray()), allowed)
