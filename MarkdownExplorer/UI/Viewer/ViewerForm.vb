@@ -25,6 +25,9 @@ Public Class ViewerForm
     ''' <summary>最初に出す文書で強調する本文検索の語（本文検索の結果から開いたとき。開く前に設定する。M3-09）。</summary>
     Friend Property InitialHighlightTerms As IReadOnlyList(Of String)
 
+    ''' <summary>最初に開くフォルダ（文書の代わりに。開く前に設定する。02 §7.3。M4-101）。</summary>
+    Friend Property InitialFolder As String
+
     ''' <summary>このビューワを開いたときにアクティブだったビューワ（あれば、その大きさを引き継いで少しずらして出す。M2-51）。開く前にホストが設定する。</summary>
     Friend Property PlacementSource As Form
 
@@ -128,6 +131,10 @@ Public Class ViewerForm
             ' 本文の WebView2 を用意している間に、読み込みと変換を進めておく（04 §10、M2-57）
             _prefetchPath = InitialDocument
             _prefetch = PrepareAsync(InitialDocument, reloading:=False, Threading.CancellationToken.None)
+        ElseIf Not String.IsNullOrEmpty(InitialFolder) Then
+            ' フォルダを開いた（ファイルパネルを先に読み始め、最初の文書は読み終えたときに決める。02 §7.3。M4-101）
+            StartFolder(InitialFolder)
+            AppServices.RecordUsage(InitialFolder, True)
         End If
         ShowCurrentHeader()
         InitializeViewer()
@@ -151,16 +158,33 @@ Public Class ViewerForm
         ShowCurrent()
     End Sub
 
-    ''' <summary>履歴の今の文書を出す（見出し・戻る・進むを合わせ、本文を読み込む）。</summary>
-    Private Sub ShowCurrent()
-        ' 別の文書を表示するので、ファイルパネルの選択も、読み込んだら表示中の文書に合わせる（利用者が動かしていても）。キーで選んで待っているものは
-        ' やめる（02 §7.2。M4-100）
-        _panelSyncedMoves = _panelUserMoves
-        _panelBrowse.Cancel()
-        _documentShownVersion += 1
+    ''' <summary>
+    ''' 履歴の今の文書を出す（見出し・戻る・進むを合わせ、本文を読み込む）。newDocument が False（本文の WebView2 を用意し終えて、用意する前に開いた文書を
+    ''' 出す）なら、別の文書を表示し始めたとは数えない（用意する前にキーやフォルダで開いた文書の、3 秒表示してからの利用の数えを取り消さない。M4-101）。
+    ''' </summary>
+    Private Sub ShowCurrent(Optional newDocument As Boolean = True)
+        If newDocument Then
+            ' 別の文書を表示するので、ファイルパネルの選択も、読み込んだら表示中の文書に合わせる（利用者が動かしていても）。キーで選んで待っているものは
+            ' やめる（02 §7.2。M4-100。本文を用意して、用意する前に開いた文書を出すときは、開いたときに済んでいるので、その後に動かした選択を引き戻さない）
+            _panelSyncedMoves = _panelUserMoves
+            _panelBrowse.Cancel()
+            _documentShownVersion += 1
+        End If
         ShowCurrentHeader()
         Dim path As String = _history.Current
-        If path Is Nothing OrElse Not _viewerReady Then Return
+        If path Is Nothing Then
+            ' 文書がない（フォルダを開いて、出す文書がなかった）。本文を用意できたら知らせを出す（02 §7.3。M4-101）
+            If _viewerReady AndAlso _folderNotice IsNot Nothing Then _page.ShowNotice(_folderNotice)
+            Return
+        End If
+        ' 別の文書を出すので、フォルダを開いたときの最初の文書は決めない・知らせは出さない・選んだ文書は選び直さない（02 §7.3。M4-101。本文を用意して、
+        ' 用意する前に開いた文書を出すときは、その後にフォルダを開いていればそちらを続ける）
+        If newDocument Then
+            _folderStart = Nothing
+            _folderNotice = Nothing
+            _folderPick = Nothing
+        End If
+        If Not _viewerReady Then Return
         Dim fragment As String = _pendingFragment
         _pendingFragment = Nothing
         ' 本文検索の強調は、その語で開いた文書のときだけ（戻る・進むで別の文書を出したら消し、戻っても出し直さない。02 §3.9）
@@ -174,6 +198,9 @@ Public Class ViewerForm
         Dim path As String = _history.Current
         BackButton.Enabled = _history.CanGoBack
         ForwardButton.Enabled = _history.CanGoForward
+        ' 文書がない間（フォルダを開いて、出す文書がなかった。02 §7.3。M4-101）は、文書に対するボタンを押せなくする
+        EditButton.Enabled = path IsNot Nothing
+        LocateButton.Enabled = path IsNot Nothing
         ShowTitle()
         If path IsNot Nothing Then PathLabel.ToolTipText = path & vbCrLf & "クリックでパスをコピー（Ctrl+Shift+C）"
         UpdateEditUi()
@@ -256,8 +283,8 @@ Public Class ViewerForm
             AppServices.Log.Write(LogLevel.Info, "ビューワの WebView2 を用意した")
             ' 最初の文書を先に変換しているなら、それが空打ちの代わりになる（並べて走らせると、最初の表示が遅れる。M2-57）
             If _prefetch Is Nothing Then AppServices.WarmUpConverter()
-            ' 用意する前に開いた文書を出す
-            ShowCurrent()
+            ' 用意する前に開いた文書を出す（別の文書を表示し始めたとは数えない）
+            ShowCurrent(newDocument:=False)
         Catch ex As Exception
             ' ランタイムがない・想定外なら、本文の代わりに案内を出す（閉じた・破棄された途中なら出さない。Async Sub の外へ出さない）
             Dim kind As WebViewGuideKind? = DocumentWebView.NoteFailure(ex, "ビューワ", IsDisposed)
@@ -752,7 +779,7 @@ Public Class ViewerForm
             Case Keys.Alt Or Keys.Right
                 Return AddressOf GoForward
             Case Keys.F5
-                Return AddressOf ReloadDocument
+                Return AddressOf ReloadKey
             Case Keys.Control Or Keys.W
                 Return AddressOf Close
             Case Keys.Control Or Keys.Oemcomma
@@ -888,7 +915,8 @@ Public Class ViewerForm
             _quickOpen.Activate()
             Return
         End If
-        Dim form As New QuickOpenForm() With {.Chosen = AddressOf OpenFromQuickOpen, .DocumentFolder = If(_history.Current Is Nothing, Nothing, FolderPath.GetParent(_history.Current))}
+        ' 先頭の ./ は、表示中の文書のフォルダの直下（文書がなければ、ファイルパネルの根の直下。02 §7.3。M4-101）
+        Dim form As New QuickOpenForm() With {.Chosen = AddressOf OpenFromQuickOpen, .DocumentFolder = If(_history.Current Is Nothing, _panelFolder, FolderPath.GetParent(_history.Current))}
         AddHandler form.FormClosed, Sub(sender, e) _quickOpen = Nothing
         _quickOpen = form
         form.Show(Me)
@@ -1531,6 +1559,19 @@ Public Class ViewerForm
         LoadDocument(path, keepScroll:=True)
     End Sub
 
+    ''' <summary>
+    ''' F5。文書を出していれば読み直す（<see cref="ReloadDocument"/>）。文書がなければ（フォルダを開いて、出す文書がなかった・読めなかった）、ファイルパネルの
+    ''' 根のフォルダを開き直す（02 §7.3。M4-101）。
+    ''' </summary>
+    Private Sub ReloadKey()
+        If IsDisposed Then Return
+        If _history.Current Is Nothing Then
+            If _panelFolder IsNot Nothing Then StartFolder(_panelFolder)
+            Return
+        End If
+        ReloadDocument()
+    End Sub
+
     ''' <summary>設定ウィンドウを開く（Ctrl+,。エクスプローラと同じ。関連付けからビューワだけを開いたときも、設定にたどり着けるように。03 §5.2）。</summary>
     Private Sub OpenSettings()
         Dim host As HostForm = My.Application.Host
@@ -1642,6 +1683,10 @@ Public Class ViewerForm
         If folder Is Nothing Then Return
         Dim reloaded As Boolean = String.Equals(documentPath, _panelDocument, StringComparison.OrdinalIgnoreCase)
         _panelDocument = documentPath
+        ' フォルダを開いてから別の文書を表示し始めていない（前の文書の出し直し〔自動リロード・F5・編集モードの出入り〕・フォルダを開く前に読み始めた文書を
+        ' 読み終えた）: パネルは開いたフォルダのままにする（根を替えず、選択も動かさない。前の文書を出したまま根だけを替えた・遅い場所で読んでいる間に
+        ' フォルダを開いたときに、開いたフォルダのツリーと選んだ文書を戻さない。02 §7.2・§7.3。M4-101）
+        If FolderViewActive Then Return
         If FilePanelRoot.Contains(_panelFolder, folder) Then
             If reloaded Then
                 ' 同じ文書の出し直し（自動リロードなど）: 選ぶだけにする（利用者が閉じたフォルダを開き直さない）
@@ -1733,10 +1778,15 @@ Public Class ViewerForm
 
     ''' <summary>ファイルパネルを folder で出し直す（いちばん上に「上のフォルダ」、その下に folder の節を開いて出す）。</summary>
     Private Sub ShowFilePanelFolder(folder As String)
+        ' フォルダを開いて最初の文書を決める前・選ぶだけにした後に、ほかの根へ替えた（上のフォルダなど）なら、もう決めない・選び直さない（同じ根の
+        ' 作り直しなら続ける。02 §7.3。M4-101）
+        If _folderStart IsNot Nothing AndAlso Not SameFolder(folder, _folderStart) Then _folderStart = Nothing
+        If Not SameFolder(folder, _panelFolder) Then _folderPick = Nothing
         _panelFolder = folder
         ' 根を替えたら（索引を読み込み終えて絞り直したときも）、今の文書が配下にあれば、そこまで開いて選ぶ（M4-10。利用者が選択を動かしていても、
-        ' ツリーを作り直すので選ぶ。M4-100）
-        _revealPending = True
+        ' ツリーを作り直すので選ぶ。M4-100）。フォルダを開いてから別の文書を表示し始めていなければ、前の文書へは合わせない（開いたフォルダの根を替えず、
+        ' 選んだ文書を動かさない。02 §7.3。M4-101）
+        _revealPending = Not FolderViewActive
         _panelSyncedMoves = _panelUserMoves
         _panelVersion += 1
         FileTree.BeginUpdate()
@@ -1788,6 +1838,7 @@ Public Class ViewerForm
             If IsDisposed OrElse version <> _panelVersion Then Return
             If result.Outcome <> GateOutcome.Completed Then
                 ShowPanelPlaceholder(node, "（この場所が応答しません）")
+                PanelRootFailed(node)
                 Return
             End If
             Dim extensions As List(Of String) = AppServices.Settings.General.MarkdownExtensions
@@ -1815,14 +1866,22 @@ Public Class ViewerForm
             info.Loaded = True
             ' 文書を表示したとき・根を替えたときは、今の文書まで開いて選ぶ（続きのフォルダも開く）。利用者が開いたフォルダなら、選びは動かさない（M4-10）
             If _revealPending Then RevealPanelDocument()
+            ' 根を読み終えた: フォルダを開いたなら、最初に出す文書を決める・選んだ文書を選び直す（02 §7.3。M4-101）
+            If node.Parent Is Nothing Then AfterPanelRootLoaded(node, items)
         Catch ex As Exception When LocationChecker.IsExpected(ex)
             ' 見つからない・アクセス拒否・切断など（想定内）
             AppServices.Log.Write(LogLevel.Info, "ビューワのファイルパネルで読めなかった: " & folder & "（" & ex.GetType().Name & "）")
-            If Not IsDisposed AndAlso version = _panelVersion Then ShowPanelPlaceholder(node, "（開けません）")
+            If Not IsDisposed AndAlso version = _panelVersion Then
+                ShowPanelPlaceholder(node, "（開けません）")
+                PanelRootFailed(node)
+            End If
         Catch ex As Exception
             ' 想定外（記録する。Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Error, "ビューワのファイルパネルを出せなかった: " & folder, ex)
-            If Not IsDisposed AndAlso version = _panelVersion Then ShowPanelPlaceholder(node, "（開けません）")
+            If Not IsDisposed AndAlso version = _panelVersion Then
+                ShowPanelPlaceholder(node, "（開けません）")
+                PanelRootFailed(node)
+            End If
         Finally
             info.Loading = False
         End Try
@@ -1997,10 +2056,12 @@ Public Class ViewerForm
         End Try
     End Sub
 
-    ''' <summary>キーで選んだだけでは開かなかった知らせを消す（次にパネルで選んだ・開いたとき）。</summary>
+    ''' <summary>キーで選んだだけでは開かなかった知らせ・フォルダを開いて出す文書がなかった知らせ（M4-101）を消す（次にパネルで選んだ・開いたとき）。</summary>
     Private Sub ClearPanelNotice()
         Dim text As String = MessageLabel.Text
-        If text = PanelLargeText OrElse text = PanelCloudText OrElse text = PanelEditingText Then MessageLabel.Text = ""
+        If text = PanelLargeText OrElse text = PanelCloudText OrElse text = PanelEditingText OrElse text = FolderNoMarkdownStatus OrElse text = FolderUnreadableStatus Then
+            MessageLabel.Text = ""
+        End If
     End Sub
 
     ''' <summary>
@@ -2041,6 +2102,157 @@ Public Class ViewerForm
             Case PanelNodeKind.Up
                 ShowFilePanelFolder(info.Path)
         End Select
+    End Sub
+
+    ' ---- フォルダを開く（エクスプローラの右クリックの「ビューワで開く」。02 §7.3。M4-101） ----
+
+    ''' <summary>フォルダを開いて、最初に出す文書をまだ決めていないフォルダ（パネルの根。決めた・やめたら Nothing）。</summary>
+    Private _folderStart As String
+
+    ''' <summary>文書を出していない間に、本文に出しているフォルダの知らせ（文書を出したら Nothing）。</summary>
+    Private _folderNotice As String
+
+    ''' <summary>
+    ''' 最後にフォルダを開いたときの <see cref="_documentShownVersion"/>（まだ開いていなければ -1）。同じなら、その後に別の文書を表示し始めていないので、
+    ''' 読み終えた文書でパネルの根を替えない（<see cref="ShowFilePanelFor"/>）。
+    ''' </summary>
+    Private _folderOpenedShown As Integer = -1
+
+    ''' <summary>フォルダを開いて選んだ最初の文書（選ぶだけにした・出している。同じ根を作り直したときに選び直す。根を替えた・別の文書を表示し始めたら Nothing）。</summary>
+    Private _folderPick As String
+
+    ''' <summary>フォルダを開いて出す文書がなかったときの知らせ（本文・ステータスバー。02 §7.3）。</summary>
+    Private Const FolderNoMarkdownText As String = "このフォルダの直下には Markdown がありません。"
+    Private Const FolderChooseInSubfolderText As String = "ファイルパネルのフォルダから文書を選ぶと、ここに表示します。"
+    Private Const FolderNoMarkdownStatus As String = "このフォルダの直下には Markdown がありません"
+    Private Const FolderChooseText As String = "ファイルパネルで文書を選ぶと、ここに表示します。"
+    Private Const FolderUnreadableText As String = "このフォルダを読めませんでした。F5 で読み直せます。"
+    Private Const FolderUnreadableStatus As String = "このフォルダを読めませんでした"
+
+    ''' <summary>フォルダを開いてから、別の文書を表示し始めていない（パネルは開いたフォルダのままにし、前の文書に合わせない。02 §7.3）。</summary>
+    Private ReadOnly Property FolderViewActive As Boolean
+        Get
+            Return _documentShownVersion = _folderOpenedShown
+        End Get
+    End Property
+
+    ''' <summary>a と b が同じフォルダか（大文字小文字・末尾の区切りは問わない。どちらかが Nothing なら False）。</summary>
+    Private Shared Function SameFolder(a As String, b As String) As Boolean
+        Dim left As String = FolderPath.Normalize(a)
+        Return left IsNot Nothing AndAlso String.Equals(left, FolderPath.Normalize(b), StringComparison.OrdinalIgnoreCase)
+    End Function
+
+    ''' <summary>
+    ''' フォルダを開く（使い回すビューワで。02 §7.3。M4-101）。編集モードなら、文書を開くときと同じく、未保存の変更を確かめて編集モードを終え（今の文書は
+    ''' 閲覧モードで出し直す）、それから開く（02 §7.7）。開いたら、そのフォルダを利用として数える（確かめでやめた・確かめている途中で受けなかったら、
+    ''' 数えない。02 §4.3）。UI スレッドで呼ぶ。
+    ''' </summary>
+    Friend Sub OpenFolder(folder As String)
+        If String.IsNullOrEmpty(folder) OrElse IsDisposed Then Return
+        If _edit IsNot Nothing Then
+            Dim path As String = _editPath
+            AfterConfirmingEdits(Sub()
+                                     EndEditing()
+                                     If path IsNot Nothing AndAlso _viewerReady Then LoadDocument(path, keepScroll:=True)
+                                     StartFolder(folder)
+                                     AppServices.RecordUsage(folder, True)
+                                 End Sub)
+            Return
+        End If
+        StartFolder(folder)
+        AppServices.RecordUsage(folder, True)
+    End Sub
+
+    ''' <summary>
+    ''' ファイルパネルの根を folder にし（今の根の配下でも替える）、根の中身を読み終えたら最初に出す文書を決める（<see cref="AfterPanelRootLoaded"/>）。パネルを
+    ''' 隠していたら出してフォーカスを置く（続けて ↑↓ で文書を替えられる。02 §7.2）。集中モードの間は、パネルを出さず、フォーカスも動かさない。
+    ''' </summary>
+    Private Sub StartFolder(folder As String)
+        ' キーで選んで待っているもの・前の知らせはやめる
+        _panelBrowse.Cancel()
+        ClearPanelNotice()
+        _folderStart = folder
+        _folderPick = Nothing
+        ' ここからは、別の文書を表示し始めるまで、パネルを前の文書に合わせない（根を替えたときの前の文書までの展開もしない）
+        _folderOpenedShown = _documentShownVersion
+        If Not _focusMode Then SetFilePanelVisible(True)
+        ShowFilePanelFolder(folder)
+        If Not MainSplit.Panel1Collapsed Then ActiveControl = FileTree
+    End Sub
+
+    ''' <summary>
+    ''' ファイルパネルの根の中身を読み終えた（02 §7.3。M4-101）。フォルダを開いて最初の文書をまだ決めていなければ決める（<see cref="ChooseFolderStart"/>）。
+    ''' 決めた後に同じ根を作り直した（索引を読み込み終えて絞り直した）なら、別の文書を表示し始めるまでは、選んだ文書を選び直す。items は根の中身（節と同じ並び）。
+    ''' </summary>
+    Private Sub AfterPanelRootLoaded(root As TreeNode, items As List(Of FilePanelItem))
+        Dim folder As String = PanelRootPath(root)
+        If folder Is Nothing Then Return
+        If _folderStart IsNot Nothing Then
+            If SameFolder(folder, _folderStart) Then ChooseFolderStart(root, items)
+        ElseIf _folderPick IsNot Nothing AndAlso FolderViewActive Then
+            Dim node As TreeNode = FindPanelNode(root.Nodes, _folderPick)
+            If node IsNot Nothing AndAlso FileTree.SelectedNode IsNot node Then FileTree.SelectedNode = node
+        End If
+    End Sub
+
+    ''' <summary>node がファイルパネルの根（いちばん上のフォルダ）の節なら、そのフォルダ。そうでなければ Nothing。</summary>
+    Private Shared Function PanelRootPath(node As TreeNode) As String
+        Dim info As PanelNode = If(node.Parent Is Nothing, TryCast(node.Tag, PanelNode), Nothing)
+        Return If(info IsNot Nothing AndAlso info.Kind = PanelNodeKind.Folder, info.Path, Nothing)
+    End Function
+
+    ''' <summary>
+    ''' フォルダを開いて根を読み終えた: 最初に出す文書（README.md、なければ先頭の Markdown。<see cref="FilePanelListing.InitialDocument"/>）をパネルで選び、
+    ''' このビューワで開く（履歴に積む。利用は 3 秒表示してから数える。02 §4.3）。キーで選んだときと同じく、編集モードの間（決める前に入り直した）・10MB を
+    ''' 超える文書・クラウドのみの文書は選ぶだけにし、Enter で開けることを知らせる（02 §7.2）。出す文書がなければ知らせる（<see cref="ShowFolderNotice"/>）。
+    ''' </summary>
+    Private Sub ChooseFolderStart(root As TreeNode, items As List(Of FilePanelItem))
+        _folderStart = Nothing
+        Dim first As FilePanelItem = FilePanelListing.InitialDocument(items)
+        If first Is Nothing Then
+            ' 根のフォルダを選ぶ（選びがないと、パネルにフォーカスを置いたときに「..（上のフォルダ）」が選ばれ、Enter で上へ移ってしまう。↓ でサブフォルダへ移れる）
+            If FileTree.SelectedNode IsNot root Then FileTree.SelectedNode = root
+            ' サブフォルダがあれば、そこから選べることを添える（索引で絞られて何もなければ添えない）
+            ShowFolderNotice(FolderNoMarkdownText & If(items.Any(Function(item) item.IsFolder), FolderChooseInSubfolderText, ""), FolderNoMarkdownStatus)
+            Return
+        End If
+        Dim node As TreeNode = root.Nodes(items.IndexOf(first))
+        Dim info As PanelNode = DirectCast(node.Tag, PanelNode)
+        _folderPick = info.Path
+        ' コードで選ぶので、キーで選んだときの待ちは始まらない（利用者が動かした数にも入れない）
+        FileTree.SelectedNode = node
+        If String.Equals(info.Path, _history.Current, StringComparison.OrdinalIgnoreCase) Then Return
+        Dim notice As String = If(_edit IsNot Nothing, PanelEditingText,
+                                  If(ViewerDocument.NeedsConfirmation(info.Size), PanelLargeText, If(info.IsCloudOnly, PanelCloudText, Nothing)))
+        If notice IsNot Nothing Then
+            MessageLabel.Text = notice
+            ShowFolderNotice(FolderChooseText, notice)
+            Return
+        End If
+        OpenDocument(info.Path)
+        RecordUsageAfterDwell(info.Path)
+    End Sub
+
+    ''' <summary>
+    ''' ファイルパネルの根を読めなかった（読めなかった行は呼び出し側が出した）。フォルダを開いて最初の文書を決めていなければ、知らせる（決めるのはやめずに、
+    ''' 根を読み直して〔F5・根を開き直す・索引の読み込み〕読めたときに決める。02 §7.3）。
+    ''' </summary>
+    Private Sub PanelRootFailed(node As TreeNode)
+        If _folderStart Is Nothing OrElse Not SameFolder(PanelRootPath(node), _folderStart) Then Return
+        ShowFolderNotice(FolderUnreadableText, FolderUnreadableStatus)
+    End Sub
+
+    ''' <summary>
+    ''' フォルダを開いて出す文書がなかった: 文書を出していなければ（履歴に今の文書がない）本文に bodyText を出し（本文を用意する前なら、用意したときに出す）、
+    ''' 出していれば（使い回したビューワ）その文書はそのままにして、ステータスバーに statusText を出す（02 §7.3）。
+    ''' </summary>
+    Private Sub ShowFolderNotice(bodyText As String, statusText As String)
+        If _history.Current IsNot Nothing Then
+            MessageLabel.Text = statusText
+            Return
+        End If
+        _folderNotice = bodyText
+        If _viewerReady AndAlso _page IsNot Nothing Then _page.ShowNotice(bodyText)
     End Sub
 
     ' ---- 自動リロード（02 §7.4、04 §4.4。M2-44。監視と知らせのまとめは DocumentReloadWatcher。M3-00f） ----

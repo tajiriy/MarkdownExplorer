@@ -347,8 +347,8 @@ Partial Public Class ExplorerForm
 
     ''' <summary>
     ''' 一覧の空いた所の右クリック（何も選んでいないときのアプリケーションキーも）で、アプリのメニューを出す（02 §5.5。07 §1 の 314。M4-71）: 新規作成 ▸
-    ''' （フォルダー・テキスト ドキュメント・Markdown）、貼り付け、最新の情報に更新、VS Code で開く（VS Code が見つからなければ出さない。M4-97）・ターミナルで
-    ''' 開く・ピン留め・パスのコピー・プロパティ（どれも表示中のフォルダ。キーと同じ処理で、何も選んでいないときは表示中のフォルダに効く）。検索結果・候補の表示（どこに作るかが見えない）と、ふだんのフォルダで
+    ''' （フォルダー・テキスト ドキュメント・Markdown）、貼り付け、最新の情報に更新、ビューワで開く（M4-101）・VS Code で開く（VS Code が見つからなければ出さない。
+    ''' M4-97）・ターミナルで開く・ピン留め・パスのコピー・プロパティ（どれも表示中のフォルダ。キーと同じ処理で、何も選んでいないときは表示中のフォルダに効く）。検索結果・候補の表示（どこに作るかが見えない）と、ふだんのフォルダで
     ''' ない表示では出さない。OS 標準の背景のメニューは出さない（07 §4 の 8）。選ばれたら、表示中のフォルダが替わっていない・項目を選んでいないことを
     ''' 確かめてから呼ぶ。
     ''' </summary>
@@ -368,7 +368,8 @@ Partial Public Class ExplorerForm
             {7, AddressOf TogglePinForSelection},
             {8, AddressOf CopySelectionPaths},
             {9, AddressOf ShowProperties},
-            {10, Sub() OpenFolderInVsCode(folder, Nothing)}}
+            {10, Sub() OpenFolderInVsCode(folder, Nothing)},
+            {11, Sub() OpenFolderInViewer(folder, Nothing)}}
         Dim command As Integer
         _showingContextMenu = True
         Try
@@ -381,6 +382,7 @@ Partial Public Class ExplorerForm
                 menu.Add(4, "貼り付け" & vbTab & "Ctrl+V", ClipboardHasFiles())
                 menu.Add(5, "最新の情報に更新" & vbTab & "F5")
                 menu.AddSeparator()
+                menu.Add(11, "ビューワで開く")
                 If MayHaveVsCode() Then menu.Add(10, "VS Code で開く")
                 menu.Add(6, "ターミナルで開く" & vbTab & "Ctrl+Shift+T")
                 menu.Add(7, pinText & vbTab & "Ctrl+Shift+P")
@@ -484,8 +486,8 @@ Partial Public Class ExplorerForm
     ''' <summary>
     ''' 開く群（02 §5.5 の 1）: 開く（Markdown 以外の 1 つ）、ビューワで開く・関連付けられたアプリで開く（Markdown 1 つ）、プログラムから開く（ファイル 1 つ）、
     ''' 外部エディタで開く（ファイル 1 つ）、場所を開く（検索結果の 1 つ）、新しいタブで開く（フォルダ 1 つ。M4-20）、新しいウィンドウで開く（フォルダ・
-    ''' Markdown 1 つ）、VS Code で開く（フォルダ 1 つ。VS Code が見つからなければ出さない。M4-97）、ターミナルで開く。forAppMenu が False（OS 標準の
-    ''' メニューに足す）なら、OS の項目と重なる「開く」「プログラムから開く」「VS Code で開く」を除く。
+    ''' Markdown 1 つ）、ビューワで開く（フォルダ 1 つ。M4-101）、VS Code で開く（フォルダ 1 つ。VS Code が見つからなければ出さない。M4-97）、ターミナルで開く。
+    ''' forAppMenu が False（OS 標準のメニューに足す）なら、OS の項目と重なる「開く」「プログラムから開く」「VS Code で開く」を除く。
     ''' キーがあるものは、表示の文字の後ろに出す。
     ''' </summary>
     Private Function OpenMenuItems(paths As List(Of String), forAppMenu As Boolean) As List(Of AppMenuItem)
@@ -514,18 +516,15 @@ Partial Public Class ExplorerForm
         If one AndAlso (isFolder OrElse isMarkdown) Then
             items.Add(New AppMenuItem("新しいウィンドウで開く" & If(isMarkdown, newPlaceKey, ""), Sub() OpenIndexElsewhere(FocusedSelectedIndex(), newTab:=False)))
         End If
+        ' フォルダをビューワで開く（02 §7.3。M4-101）。OS のメニューに同じ項目はないので、OS 標準のメニューの先頭にも出す
+        If one AndAlso isFolder Then
+            Dim viewerFolder As Tuple(Of String, String) = FolderToOpen(target.Item1)
+            items.Add(New AppMenuItem("ビューワで開く", Sub() OpenFolderInViewer(viewerFolder.Item1, viewerFolder.Item2)))
+        End If
         ' OS のメニューには、VS Code を入れるときに選べる「Code で開く」が入りうるので、アプリのメニューにだけ出す（M4-97）
         If forAppMenu AndAlso one AndAlso isFolder AndAlso MayHaveVsCode() Then
-            ' 候補表示の行は、表示用の表記（割り当てたドライブなど）で開く（「場所を開く」と同じ。02 §4.2）
-            Dim vsCodeFolder As String = target.Item1
-            Dim vsCodeMatching As String = Nothing
-            Dim rowIndex As Integer = FocusedSelectedIndex()
-            Dim row As SearchResultRow = If(IsShowingResults AndAlso rowIndex >= 0 AndAlso rowIndex < _resultRows.Count, _resultRows(rowIndex), Nothing)
-            If row IsNot Nothing AndAlso Not String.IsNullOrEmpty(row.DisplayPath) AndAlso Not String.Equals(row.DisplayPath, row.FullPath, StringComparison.Ordinal) Then
-                vsCodeMatching = row.FullPath
-                vsCodeFolder = row.DisplayPath
-            End If
-            items.Add(New AppMenuItem("VS Code で開く", Sub() OpenFolderInVsCode(vsCodeFolder, vsCodeMatching)))
+            Dim vsCodeFolder As Tuple(Of String, String) = FolderToOpen(target.Item1)
+            items.Add(New AppMenuItem("VS Code で開く", Sub() OpenFolderInVsCode(vsCodeFolder.Item1, vsCodeFolder.Item2)))
         End If
         items.Add(New AppMenuItem("ターミナルで開く" & vbTab & "Ctrl+Shift+T", AddressOf OpenTerminal))
         Return items
@@ -617,7 +616,6 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private Async Sub OpenFolderInVsCode(folder As String, matchingPath As String)
         If _openingVsCode OrElse IsDisposed OrElse FolderPath.Normalize(folder) Is Nothing Then Return
-        Dim target As String = FolderPath.Normalize(folder)
         _openingVsCode = True
         Try
             Dim search As Task(Of String) = AppServices.FindVsCodeAsync()
@@ -640,24 +638,8 @@ Partial Public Class ExplorerForm
                 MessageLabel.Text = "VS Code が見つかりません（設定の外部エディタに Code.exe を指定すると使えます）"
                 Return
             End If
-            If matchingPath IsNot Nothing AndAlso Not String.Equals(target, matchingPath, StringComparison.Ordinal) Then
-                ' 候補表示の行の表示用の表記が、今も同じ場所を指すかを確かめる（指さなければ照合用の表記で開いて知らせる。07 §1 #315）
-                Dim chosen As String = FolderPath.Normalize(Await AppServices.ChooseOpenPathAsync(target, matchingPath))
-                If IsDisposed OrElse chosen Is Nothing Then Return
-                If Not String.Equals(chosen, target, StringComparison.Ordinal) Then MessageLabel.Text = AppServices.DisplayPathFallbackNotice(chosen)
-                target = chosen
-            End If
-            Dim status As LocationStatus = (Await AppServices.Locations.CheckAsync(target, LocationProbe.OpenTimeout, readInsideUnavailableRoot:=True)).Status
-            If IsDisposed Then Return
-            If status = LocationStatus.Missing Then
-                AppServices.Log.Write(LogLevel.Info, "VS Code で開くフォルダが見つからないので開かなかった: " & target)
-                MessageLabel.Text = "フォルダが見つかりません: " & target
-                Return
-            ElseIf status = LocationStatus.Unavailable Then
-                AppServices.Log.Write(LogLevel.Info, "VS Code で開くフォルダにアクセスできないので開かなかった: " & target)
-                MessageLabel.Text = "場所にアクセスできません（未接続）: " & target
-                Return
-            End If
+            Dim target As String = Await PrepareFolderToOpenAsync(folder, matchingPath, "VS Code で開く")
+            If target Is Nothing OrElse IsDisposed Then Return
             Dim launch As EditorLaunch = ExternalEditor.PrepareVsCodeFolder(code, target)
             Try
                 ' 実行ファイルがネットワークの場所にあっても画面を止めないよう、起動は UI スレッドの外で行う
@@ -677,12 +659,80 @@ Partial Public Class ExplorerForm
             AppServices.RecordUsage(target, True)
         Catch ex As Exception
             ' 想定外（記録して知らせる。Async Sub の外へ出さない）
-            AppServices.Log.Write(LogLevel.Error, "VS Code で開く途中で想定外のエラー: " & target, ex)
+            AppServices.Log.Write(LogLevel.Error, "VS Code で開く途中で想定外のエラー: " & folder, ex)
             If Not IsDisposed Then MessageLabel.Text = "VS Code で開けませんでした（ログを確認してください）"
         Finally
             _openingVsCode = False
         End Try
     End Sub
+
+    ''' <summary>ビューワでフォルダを開こうとしている（場所を確かめている間。続けて選ばれても重ねない。M4-101）。</summary>
+    Private _openingViewerFolder As Boolean
+
+    ''' <summary>
+    ''' フォルダ folder をビューワで開く（右クリックの「ビューワで開く」。02 §7.3。M4-101）。開く前に、VS Code で開くと同じく開くフォルダを決めて確かめ
+    ''' （<see cref="PrepareFolderToOpenAsync"/>）、ビューワで開く（使い回しは文書と同じ。ビューワがパネルの根をそのフォルダにして、README.md か先頭の
+    ''' Markdown を出し、そのフォルダを利用として数える。編集モードの確かめでやめたら数えない）。matchingPath は <see cref="OpenFolderInVsCode"/> と同じ。
+    ''' </summary>
+    Private Async Sub OpenFolderInViewer(folder As String, matchingPath As String)
+        If _openingViewerFolder OrElse IsDisposed OrElse FolderPath.Normalize(folder) Is Nothing Then Return
+        _openingViewerFolder = True
+        Try
+            Dim target As String = Await PrepareFolderToOpenAsync(folder, matchingPath, "ビューワで開く")
+            If target Is Nothing OrElse IsDisposed Then Return
+            Dim host As HostForm = My.Application.Host
+            If host Is Nothing Then Return
+            host.OpenViewerFolder(target)
+        Catch ex As Exception
+            ' 想定外（記録して知らせる。Async Sub の外へ出さない）
+            AppServices.Log.Write(LogLevel.Error, "ビューワでフォルダを開く途中で想定外のエラー: " & folder, ex)
+            If Not IsDisposed Then MessageLabel.Text = "ビューワで開けませんでした（ログを確認してください）"
+        Finally
+            _openingViewerFolder = False
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' 項目の右クリックでフォルダを開くときの表記（02 §4.2。M4-97・M4-101）。候補表示の行で表示用の表記（割り当てたドライブなど）があれば、表示用の表記と
+    ''' 照合用の表記（「場所を開く」と同じく、表示用の表記で開く）。ほかは folder と Nothing。
+    ''' </summary>
+    Private Function FolderToOpen(folder As String) As Tuple(Of String, String)
+        Dim rowIndex As Integer = FocusedSelectedIndex()
+        Dim row As SearchResultRow = If(IsShowingResults AndAlso rowIndex >= 0 AndAlso rowIndex < _resultRows.Count, _resultRows(rowIndex), Nothing)
+        If row IsNot Nothing AndAlso Not String.IsNullOrEmpty(row.DisplayPath) AndAlso Not String.Equals(row.DisplayPath, row.FullPath, StringComparison.Ordinal) Then
+            Return Tuple.Create(row.DisplayPath, row.FullPath)
+        End If
+        Return Tuple.Create(folder, CType(Nothing, String))
+    End Function
+
+    ''' <summary>
+    ''' 右クリックの項目でフォルダをほかのもの（ビューワ・VS Code）で開く前に、開くフォルダを決めて確かめる（02 §5.4・§7.3。M4-97・M4-101）。matchingPath が
+    ''' あれば（folder が候補表示の行の表示用の表記）、folder が今も同じ場所を指すかを確かめ、指さなければ照合用の表記にして知らせる（07 §1 #315）。続けて、
+    ''' フォルダがあるかを場所ごとの関所を通して UI スレッドの外で確かめ（ターミナルと同じ）、見つからない・未接続（応答しないときを含む）なら、記録して
+    ''' ステータスバーに出し、Nothing を返す。開けるなら開くフォルダ（正規化したもの）。what は記録に使う操作の名前（「VS Code で開く」など）。
+    ''' </summary>
+    Private Async Function PrepareFolderToOpenAsync(folder As String, matchingPath As String, what As String) As Task(Of String)
+        Dim target As String = FolderPath.Normalize(folder)
+        If target Is Nothing Then Return Nothing
+        If matchingPath IsNot Nothing AndAlso Not String.Equals(target, matchingPath, StringComparison.Ordinal) Then
+            Dim chosen As String = FolderPath.Normalize(Await AppServices.ChooseOpenPathAsync(target, matchingPath))
+            If IsDisposed OrElse chosen Is Nothing Then Return Nothing
+            If Not String.Equals(chosen, target, StringComparison.Ordinal) Then MessageLabel.Text = AppServices.DisplayPathFallbackNotice(chosen)
+            target = chosen
+        End If
+        Dim status As LocationStatus = (Await AppServices.Locations.CheckAsync(target, LocationProbe.OpenTimeout, readInsideUnavailableRoot:=True)).Status
+        If IsDisposed Then Return Nothing
+        If status = LocationStatus.Missing Then
+            AppServices.Log.Write(LogLevel.Info, what & "フォルダが見つからないので開かなかった: " & target)
+            MessageLabel.Text = "フォルダが見つかりません: " & target
+            Return Nothing
+        ElseIf status = LocationStatus.Unavailable Then
+            AppServices.Log.Write(LogLevel.Info, what & "フォルダにアクセスできないので開かなかった: " & target)
+            MessageLabel.Text = "場所にアクセスできません（未接続）: " & target
+            Return Nothing
+        End If
+        Return target
+    End Function
 
     ''' <summary>
     ''' Markdown を、Windows でその拡張子に関連付けたアプリで開く（右クリックの「関連付けられたアプリで開く」。02 §5.3・§5.5。M3-52）。開いたら利用として

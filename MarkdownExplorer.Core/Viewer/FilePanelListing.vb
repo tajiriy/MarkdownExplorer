@@ -1,4 +1,5 @@
 ﻿Imports MarkdownExplorer.Core.FileSystem
+Imports MarkdownExplorer.Core.Preview
 
 Namespace Viewer
 
@@ -52,6 +53,17 @@ Namespace Viewer
                 End If
             Next
             Return items
+        End Function
+
+        ''' <summary>
+        ''' フォルダをビューワで開いたときに最初に出す文書（02 §7.3。M4-101）: items（<see cref="Build"/> の結果。パネルの並び）の中の README.md（大文字小文字は
+        ''' 区別しない。プレビューと同じ名前。<see cref="FolderPreview.ReadmeName"/>）、なければ先頭のファイル。ファイルがなければ Nothing。
+        ''' </summary>
+        Public Shared Function InitialDocument(items As IEnumerable(Of FilePanelItem)) As FilePanelItem
+            If items Is Nothing Then Throw New ArgumentNullException(NameOf(items))
+            Dim files As List(Of FilePanelItem) = items.Where(Function(item) Not item.IsFolder).ToList()
+            Dim readme As FilePanelItem = files.FirstOrDefault(Function(item) String.Equals(item.Name, FolderPreview.ReadmeName, StringComparison.OrdinalIgnoreCase))
+            Return If(readme, files.FirstOrDefault())
         End Function
 
     End Class

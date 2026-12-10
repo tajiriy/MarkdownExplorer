@@ -44,6 +44,24 @@ Public Class FilePanelListingTests
     End Sub
 
     ''' <summary>
+    ''' フォルダをビューワで開いたときに最初に出す文書（02 §7.3。M4-101）: README.md を大文字小文字によらず先に、なければ並びの先頭のファイル。フォルダは
+    ''' 選ばない。ファイルがなければ Nothing。
+    ''' </summary>
+    <TestMethod>
+    Public Sub ChoosesInitialDocument()
+        Dim withReadme As List(Of FilePanelItem) = FilePanelListing.Build({Folder("README.md"), Folder("images"), File("a.md"), File("readme.MD"), File("z.md")}, Extensions, Nothing)
+        Assert.AreEqual("readme.MD", FilePanelListing.InitialDocument(withReadme).Name, "README.md が先（同じ名前のフォルダは選ばない）")
+        Dim withoutReadme As List(Of FilePanelItem) = FilePanelListing.Build({Folder("docs"), File("02-spec.md"), File("01-intro.markdown"), File("README.txt")}, Extensions, Nothing)
+        Assert.AreEqual("02-spec.md", FilePanelListing.InitialDocument(withoutReadme).Name, "なければ並びの先頭のファイル")
+        ' README.markdown は README.md ではない（プレビューと同じ名前だけ）
+        Dim otherReadme As List(Of FilePanelItem) = FilePanelListing.Build({File("guide.md"), File("README.markdown")}, Extensions, Nothing)
+        Assert.AreEqual("guide.md", FilePanelListing.InitialDocument(otherReadme).Name)
+        Assert.IsNull(FilePanelListing.InitialDocument(FilePanelListing.Build({Folder("a"), Folder("b"), File("x.txt")}, Extensions, Nothing)), "フォルダだけなら Nothing")
+        Assert.IsNull(FilePanelListing.InitialDocument(New List(Of FilePanelItem)()))
+        Assert.ThrowsExactly(Of ArgumentNullException)(Function() FilePanelListing.InitialDocument(Nothing))
+    End Sub
+
+    ''' <summary>
     ''' 索引から、配下（孫以下・入れ子のルートを含む）に Markdown があるサブフォルダを求める。直下のファイル・削除済みの行・ほかの拡張子は数えない。
     ''' </summary>
     <TestMethod>
