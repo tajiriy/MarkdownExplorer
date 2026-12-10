@@ -204,11 +204,22 @@
       <DependentUpon>ExplorerForm.vb</DependentUpon>
       <SubType>Form</SubType>
     </Compile>
+    <Compile Include="UI\Explorer\ExplorerForm.Zip.vb">
+      <DependentUpon>ExplorerForm.vb</DependentUpon>
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="UI\Explorer\RelinkPinForm.vb">
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="UI\Explorer\RelinkPinForm.Designer.vb">
       <DependentUpon>RelinkPinForm.vb</DependentUpon>
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="UI\Explorer\ZipProgressForm.vb">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="UI\Explorer\ZipProgressForm.Designer.vb">
+      <DependentUpon>ZipProgressForm.vb</DependentUpon>
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="UI\Viewer\PdfExportForm.vb">
@@ -415,6 +426,9 @@
     </EmbeddedResource>
     <EmbeddedResource Include="UI\Explorer\RelinkPinForm.resx">
       <DependentUpon>RelinkPinForm.vb</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="UI\Explorer\ZipProgressForm.resx">
+      <DependentUpon>ZipProgressForm.vb</DependentUpon>
     </EmbeddedResource>
     <EmbeddedResource Include="UI\Settings\IndexSettingsPage.resx">
       <DependentUpon>IndexSettingsPage.vb</DependentUpon>

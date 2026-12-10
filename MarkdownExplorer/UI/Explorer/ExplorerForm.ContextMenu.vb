@@ -468,10 +468,13 @@ Partial Public Class ExplorerForm
     ''' 「その他のオプションを確認」は呼び出し側が足す。
     ''' </summary>
     Private Function AppMenuGroups(paths As List(Of String), selected As List(Of String)) As List(Of AppMenuItem)
+        ' 3 の群の先頭に「ZIP ファイルに圧縮する」（親フォルダが同じ 1 つ以上。OS 標準のメニューには足さない〔「送る」と重なる〕。02 §5.5・§5.6。M4-105）
+        Dim pinGroup As List(Of AppMenuItem) = PinMenuItems(selected)
+        If CanCompress(paths, selected) Then pinGroup.Insert(0, New AppMenuItem("ZIP ファイルに圧縮する", AddressOf CompressSelection))
         Dim groups As New List(Of List(Of AppMenuItem)) From {
             OpenMenuItems(paths, forAppMenu:=True),
             EditMenuItems(paths, selected),
-            PinMenuItems(selected),
+            pinGroup,
             IndexMenuItems(paths),
             New List(Of AppMenuItem) From {New AppMenuItem("プロパティ" & vbTab & "Alt+Enter", AddressOf ShowProperties)}}
         Dim items As New List(Of AppMenuItem)()

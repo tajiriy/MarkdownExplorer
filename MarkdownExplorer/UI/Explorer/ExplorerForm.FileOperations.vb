@@ -14,9 +14,10 @@ Partial Public Class ExplorerForm
 
     ''' <summary>
     ''' [再起動して更新] で確かめなしに閉じてよいか（02 §11.3 の 7。M4-67）。ファイル操作はバックグラウンドの STA スレッドで動き、プロセスが終わると途中で止まるので、
-    ''' 途中なら閉じない（わけを返す。なければ Nothing）。
+    ''' 途中なら閉じない（わけを返す。なければ Nothing）。zip の処理（圧縮など。02 §5.6。M4-105）の途中も同じ。
     ''' </summary>
     Friend Function UpdateCloseBlocker() As String
+        If _zipJob IsNot Nothing Then Return "zip の処理（圧縮など）の途中のエクスプローラがあります。終わってから、もう一度押してください。"
         If FileOperationBusy() Then Return "ファイル操作（コピー・移動・削除など）の途中のエクスプローラがあります。終わってから、もう一度押してください。"
         Return Nothing
     End Function
