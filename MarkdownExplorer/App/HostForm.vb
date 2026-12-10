@@ -167,10 +167,11 @@ Public Class HostForm
     ''' 知らせる。大きい文書の確かめ（<see cref="ConfirmLargeDocument"/>）は、呼び出し側が行う。
     ''' </summary>
     Friend Sub OpenViewer(path As String, Optional newWindow As Boolean = False, Optional fragment As String = Nothing,
-                          Optional highlightTerms As IReadOnlyList(Of String) = Nothing)
+                          Optional highlightTerms As IReadOnlyList(Of String) = Nothing, Optional allowArchive As Boolean = True)
         If String.IsNullOrEmpty(path) Then Return
-        ShowInViewer(path, newWindow, Sub(viewer) viewer.OpenDocument(path, fragment, highlightTerms),
-                     Function() New ViewerForm() With {.InitialDocument = path, .InitialFragment = fragment, .InitialHighlightTerms = highlightTerms})
+        ShowInViewer(path, newWindow, Sub(viewer) viewer.OpenDocument(path, fragment, highlightTerms, allowArchive),
+                     Function() New ViewerForm() With {.InitialDocument = path, .InitialFragment = fragment, .InitialHighlightTerms = highlightTerms,
+                                                       .InitialAllowsArchive = allowArchive})
     End Sub
 
     ''' <summary>
@@ -650,7 +651,8 @@ Public Class HostForm
                 End If
                 If _closingWindows OrElse IsDisposed Then Return
             End If
-            OpenViewer(path, newWindow)
+            ' 起動の引数の zip の中のパスは、見つからないパスと同じに扱う（02 §5.6。M4-108a）
+            OpenViewer(path, newWindow, allowArchive:=False)
             ' 関連付け（コマンドライン）から開いた文書も、利用として数える（02 §4.3。M2-62）。あると分かったものだけ（大きさを見られなかったものは数えない）
             If size.HasValue Then AppServices.RecordUsage(path, False)
         Catch ex As Exception

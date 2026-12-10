@@ -205,6 +205,38 @@ Namespace Archives
             Return New FolderContents(folder.FullPath, items)
         End Function
 
+        ''' <summary>
+        ''' folder（zip の中のフォルダ）の直下のフォルダのうち、配下（どの深さでも）に、名前が extensions（「.md」の形。大文字小文字は区別しない）で終わる
+        ''' ファイルがあるものの名前（一覧に出す名前。大文字小文字は区別しない集合。ビューワのファイルパネル。02 §5.6。M4-108a）。フォルダがなければ空。
+        ''' </summary>
+        Public Function ChildFoldersContaining(folder As ArchivePath, extensions As IEnumerable(Of String)) As HashSet(Of String)
+            If folder Is Nothing Then Throw New ArgumentNullException(NameOf(folder))
+            Dim result As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+            Dim suffixes As String() = If(extensions, Enumerable.Empty(Of String)()).Where(Function(extension) Not String.IsNullOrEmpty(extension)).ToArray()
+            Dim node As Node = FindNode(folder.InnerPath)
+            If node Is Nothing OrElse Not node.IsDirectory OrElse suffixes.Length = 0 Then Return result
+            For Each child As Node In node.Children.Values
+                If child.IsDirectory AndAlso ContainsFileEndingWith(child, suffixes) Then result.Add(child.Name)
+            Next
+            Return result
+        End Function
+
+        ''' <summary>folder の配下に、名前が suffixes のどれかで終わるファイルがあるか（深い zip でスタックをあふれさせないように、再帰しない）。</summary>
+        Private Shared Function ContainsFileEndingWith(folder As Node, suffixes As String()) As Boolean
+            Dim pending As New Stack(Of Node)()
+            pending.Push(folder)
+            While pending.Count > 0
+                For Each child As Node In pending.Pop().Children.Values
+                    If child.IsDirectory Then
+                        pending.Push(child)
+                    ElseIf suffixes.Any(Function(suffix) child.Name.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)) Then
+                        Return True
+                    End If
+                Next
+            End While
+            Return False
+        End Function
+
         ''' <summary>中のパスがフォルダ（目録に項目のないフォルダ・根を含む）か。大文字小文字は区別しない。</summary>
         Public Function FolderExists(innerPath As String) As Boolean
             Dim node As Node = FindNode(innerPath)

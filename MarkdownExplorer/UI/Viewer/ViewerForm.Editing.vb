@@ -100,7 +100,7 @@ Partial Public Class ViewerForm
     Private ReadOnly Property CanEnterEditMode As Boolean
         Get
             Return _viewerReady AndAlso _page IsNot Nothing AndAlso _showingDocument AndAlso Not _guideShown AndAlso Not _editReading AndAlso
-                _shownPath IsNot Nothing AndAlso String.Equals(_shownPath, _history.Current, StringComparison.OrdinalIgnoreCase)
+                _shownPath IsNot Nothing AndAlso String.Equals(_shownPath, _history.Current, StringComparison.OrdinalIgnoreCase) AndAlso Not CurrentInZip
         End Get
     End Property
 
@@ -141,6 +141,7 @@ Partial Public Class ViewerForm
         End If
         UpdatePdfButton()
         UpdateShutdownBlock()
+        UpdateArchiveUi()
     End Sub
 
     ''' <summary>
@@ -176,6 +177,9 @@ Partial Public Class ViewerForm
             LeaveEditMode()
         ElseIf CanEnterEditMode Then
             StartEditing(_shownPath, restarting:=False)
+        ElseIf CurrentInZip Then
+            ' zip の中の文書は閲覧だけ（02 §5.6。M4-108a）
+            MessageLabel.Text = Core.Viewer.ArchiveDocument.ReadOnlyText
         End If
     End Sub
 

@@ -49,24 +49,13 @@ Partial Public Class ExplorerForm
                                                        waiting As Action) As Task(Of GateResult(Of ZipFetchResult))
         Dim fetcher As ZipItemFetcher = AppServices.ZipItems
         If fetcher Is Nothing Then Throw New InvalidOperationException("保存先を用意する前に、zip から取り出そうとしました。")
-        If waiting IsNot Nothing AndAlso AppServices.ZipLocks.IsWriting(location.ZipPath) Then waiting()
-        Dim handoff As New ZipLockHandoff(Await AppServices.ZipLocks.EnterReadAsync(location.ZipPath, token))
-        Try
-            Dim work As Func(Of ZipFetchResult) =
-                Function()
-                    ' 呼び出し側がもう待っていない（取り消し・時間切れの後に順番が来た）なら読まない
-                    If Not handoff.TryClaim() Then Throw New OperationCanceledException(token)
-                    Try
-                        Return fetcher.Fetch(location, maxBytes, allowCloud, token)
-                    Finally
-                        handoff.Release()
-                    End Try
-                End Function
-            If allowCloud Then Return Await AppServices.PreviewReads.RunLongAsync(location.ZipPath, work, ReadGate.LongReadTimeout, token)
-            Return Await AppServices.PreviewReads.RunAsync(location.ZipPath, work, token)
-        Finally
-            handoff.Abandon()
-        End Try
+        Dim zipPath As String = location.ZipPath
+        Return Await ZipReads.RunLockedAsync(zipPath, Function() fetcher.Fetch(location, maxBytes, allowCloud, token),
+                                             Function(work)
+                                                 If allowCloud Then Return AppServices.PreviewReads.RunLongAsync(zipPath, work, ReadGate.LongReadTimeout, token)
+                                                 Return AppServices.PreviewReads.RunAsync(zipPath, work, token)
+                                             End Function,
+                                             token, waiting)
     End Function
 
     ''' <summary>
@@ -174,6 +163,12 @@ Partial Public Class ExplorerForm
             MessageLabel.Text = "ほかのファイル操作の途中なので、zip から取り出しませんでした"
             Return
         End If
+        ' 大きい文書（10MB を超える）は、取り出す前に確かめる（02 §6.1。ほかの開き方と同じ）。確かめている間に始まったファイル操作も見る
+        If inViewer AndAlso (Not HostForm.ConfirmLargeDocument(Me, location.FullPath, size) OrElse IsDisposed) Then Return
+        If FileOperationBusy() Then
+            MessageLabel.Text = "ほかのファイル操作の途中なので、zip から取り出しませんでした"
+            Return
+        End If
         Dim name As String = location.Name
         Dim job As New ZipJob("zip から取り出しています（" & name & "）")
         Dim extracted As String = Nothing
@@ -219,8 +214,9 @@ Partial Public Class ExplorerForm
         ' 取り出している間に閉じようとした（取り消した）なら開かない
         If extracted Is Nothing OrElse IsDisposed OrElse job.Cancellation.IsCancellationRequested Then Return
         If inViewer Then
-            ' 取り出した Markdown を開く（zip の中のパスで持つのは M4-108a）
-            OpenInViewer(extracted, size, newWindow, fragment)
+            ' ビューワは zip の中のパスで持つ（読むのは、いま取り出したファイル。利用としては数えない。02 §5.6。M4-108a）
+            Dim host As HostForm = My.Application.Host
+            If host IsNot Nothing Then host.OpenViewer(location.FullPath, newWindow, fragment)
             Return
         End If
         Try
