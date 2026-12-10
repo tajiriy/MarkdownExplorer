@@ -152,9 +152,9 @@ Partial Public Class ExplorerForm
     End Function
 
     ''' <summary>
-    ''' zip の中を出しているときの、項目の右クリックのメニュー（02 §5.5 の「zip の中の右クリック」。M4-106・M4-108 の分）: 開く・新しいタブで開く・新しい
-    ''' ウィンドウで開く（フォルダ 1 つ）、開く（Markdown 以外のファイル 1 つ。取り出して既定のアプリで）、ビューワで開く・新しいウィンドウで開く（Markdown
-    ''' 1 つ。取り出して）、パスのコピー。「その他のオプションを確認」は出さない（Shift でも、このメニュー）。
+    ''' zip の中を出しているときの、項目の右クリックのメニュー（02 §5.5 の「zip の中の右クリック」。M4-106・M4-108・M4-109 の分）: 開く・新しいタブで開く・
+    ''' 新しいウィンドウで開く（フォルダ 1 つ）、開く（Markdown 以外のファイル 1 つ。取り出して既定のアプリで）、ビューワで開く・新しいウィンドウで開く
+    ''' （Markdown 1 つ。取り出して）、コピー（取り出してクリップボードへ）、パスのコピー。「その他のオプションを確認」は出さない（Shift でも、このメニュー）。
     ''' </summary>
     Private Sub ShowZipItemMenu(position As Point)
         If IsDisposed OrElse IsRenaming() OrElse _showingContextMenu OrElse ItemList.SelectedIndices.Count = 0 Then Return
@@ -179,6 +179,8 @@ Partial Public Class ExplorerForm
             End If
             items.Add(Nothing)
         End If
+        items.Add(New AppMenuItem("コピー" & vbTab & "Ctrl+C", Sub() CopySelection(False)))
+        items.Add(Nothing)
         items.Add(New AppMenuItem("パスのコピー" & vbTab & "Ctrl+Shift+C", AddressOf CopySelectionPaths))
         TrackZipMenu(position, items,
                      Function()
@@ -189,14 +191,16 @@ Partial Public Class ExplorerForm
     End Sub
 
     ''' <summary>
-    ''' zip の中を出しているときの、空いた所の右クリックのメニュー（02 §5.5 の「zip の中の右クリック」。M4-106 の分）: 最新の情報に更新、パスのコピー（表示中の
-    ''' zip の中のパス）。
+    ''' zip の中を出しているときの、空いた所の右クリックのメニュー（02 §5.5 の「zip の中の右クリック」。M4-106・M4-109 の分）: 最新の情報に更新、すべて展開
+    ''' （表示中の zip のすべて）、パスのコピー（表示中の zip の中のパス）。
     ''' </summary>
     Private Sub ShowZipBackgroundMenu(position As Point)
         If IsDisposed OrElse IsRenaming() OrElse _showingContextMenu Then Return
         Dim folder As String = CurrentFolder
+        Dim zipPath As String = _archive.ZipPath
         Dim items As New List(Of AppMenuItem) From {
             New AppMenuItem("最新の情報に更新" & vbTab & "F5", AddressOf Reload),
+            New AppMenuItem("すべて展開", Sub() ExtractAll(zipPath)),
             New AppMenuItem("パスのコピー" & vbTab & "Ctrl+Shift+C", AddressOf CopySelectionPaths)}
         TrackZipMenu(position, items,
                      Function() InZipView AndAlso String.Equals(CurrentFolder, folder, StringComparison.OrdinalIgnoreCase) AndAlso ItemList.SelectedIndices.Count = 0)

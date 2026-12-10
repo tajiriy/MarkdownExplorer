@@ -119,6 +119,7 @@
     </Compile>
     <Compile Include="ApplicationEvents.vb" />
     <Compile Include="My Project\AssemblyInfo.vb" />
+    <Compile Include="Platform\DiskSpace.vb" />
     <Compile Include="Platform\EditingNativeMethods.vb" />
     <Compile Include="Platform\FileAttributesReader.vb" />
     <Compile Include="Platform\FileClipboard.vb" />
@@ -207,6 +208,10 @@
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="UI\Explorer\ExplorerForm.Zip.vb">
+      <DependentUpon>ExplorerForm.vb</DependentUpon>
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="UI\Explorer\ExplorerForm.ZipExtract.vb">
       <DependentUpon>ExplorerForm.vb</DependentUpon>
       <SubType>Form</SubType>
     </Compile>

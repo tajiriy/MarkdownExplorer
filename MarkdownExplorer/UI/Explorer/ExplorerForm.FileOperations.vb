@@ -633,8 +633,15 @@ Partial Public Class ExplorerForm
     ''' <summary>選んだ項目をクリップボードに入れる（cut なら切り取り。貼り付けた側が移す。02 §5.4）。標準エクスプローラにも貼り付けられる。</summary>
     Private Sub CopySelection(cut As Boolean)
         If IsDisposed Then Return
-        ' zip の中の項目は切り取れない（02 §5.6）。コピー（取り出す）は M4-109
-        If RefuseInZipView(If(cut, ZipCutNotice, ZipUnavailableNotice)) Then Return
+        ' zip の中の項目は切り取れない。コピーは、取り出してからクリップボードに入れる（02 §5.6。M4-109）
+        If InZipView Then
+            If cut Then
+                MessageLabel.Text = ZipCutNotice
+            Else
+                CopyZipSelection()
+            End If
+            Return
+        End If
         Dim paths As List(Of String) = SelectedItemsForOperation()
         If paths.Count = 0 Then Return
         Try

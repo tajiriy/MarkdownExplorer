@@ -472,8 +472,16 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private Function AppMenuGroups(paths As List(Of String), selected As List(Of String)) As List(Of AppMenuItem)
         ' 3 の群の先頭に「ZIP ファイルに圧縮する」（親フォルダが同じ 1 つ以上。OS 標準のメニューには足さない〔「送る」と重なる〕。02 §5.5・§5.6。M4-105）
+        ' 続けて「すべて展開」（zip ファイル 1 つ。02 §5.5・§5.6。M4-109）
+        Dim zipGroup As New List(Of AppMenuItem)()
+        If CanCompress(paths, selected) Then zipGroup.Add(New AppMenuItem("ZIP ファイルに圧縮する", AddressOf CompressSelection))
+        Dim selectedItems As List(Of Tuple(Of String, Boolean)) = SelectedItemsForPin()
+        If paths.Count = 1 AndAlso CanExtractAll(selectedItems) AndAlso String.Equals(paths(0), selectedItems(0).Item1, StringComparison.OrdinalIgnoreCase) Then
+            Dim zipPath As String = paths(0)
+            zipGroup.Add(New AppMenuItem("すべて展開", Sub() ExtractAll(zipPath)))
+        End If
         Dim pinGroup As List(Of AppMenuItem) = PinMenuItems(selected)
-        If CanCompress(paths, selected) Then pinGroup.Insert(0, New AppMenuItem("ZIP ファイルに圧縮する", AddressOf CompressSelection))
+        pinGroup.InsertRange(0, zipGroup)
         Dim groups As New List(Of List(Of AppMenuItem)) From {
             OpenMenuItems(paths, forAppMenu:=True),
             EditMenuItems(paths, selected),
