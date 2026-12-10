@@ -147,6 +147,21 @@ Namespace Storage
             End Get
         End Property
 
+        ''' <summary>起動ごとの一時フォルダの名前の頭（<c>run-&lt;乱数&gt;</c>）。</summary>
+        Public Const RunFolderPrefix As String = "run-"
+
+        ''' <summary>
+        ''' 起動ごとの一時フォルダ（<c>temp\run-&lt;runId&gt;</c>。04 §11・§15。M4-107。初めて要ったときに作る。前の起動のものは、次の起動のときに消す）。
+        ''' runId は英数字だけ（<see cref="TempFolderCleaner.NewRunId"/>）。
+        ''' </summary>
+        ''' <exception cref="ArgumentException">runId が空か、英数字でない文字を含む。</exception>
+        Public Function RunTempFolder(runId As String) As String
+            If String.IsNullOrEmpty(runId) OrElse Not runId.All(Function(c) c < ChrW(128) AndAlso Char.IsLetterOrDigit(c)) Then
+                Throw New ArgumentException("起動ごとの一時フォルダの名前は英数字だけにします: " & runId, NameOf(runId))
+            End If
+            Return Path.Combine(TempFolder, RunFolderPrefix & runId)
+        End Function
+
         ''' <summary>置き換えの記録（更新用の exe が書き、終えたら消す。残っていれば途中で止まった。02 §11.4）。</summary>
         Public ReadOnly Property UpdateJournalFile As String
             Get

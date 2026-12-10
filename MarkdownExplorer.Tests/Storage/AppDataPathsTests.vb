@@ -33,6 +33,22 @@ Public Class AppDataPathsTests
         Assert.AreEqual("C:\data\backups", paths.BackupsFolder)
         Assert.AreEqual("C:\data\jit", paths.JitProfileFolder)
         Assert.AreEqual("C:\data\temp", paths.TempFolder)
+        Assert.AreEqual("C:\data\temp\run-0a1b2c", paths.RunTempFolder("0a1b2c"))
+    End Sub
+
+    ''' <summary>起動ごとの一時フォルダの名前は英数字だけ（区切り・.. などで temp の外を指せない）。乱数は英数字の 12 文字で、毎回違う。</summary>
+    <TestMethod>
+    Public Sub RunTempFolderAcceptsOnlyAlphanumericIds()
+        Dim paths As New AppDataPaths("C:\data")
+        For Each bad As String In {Nothing, "", "..", "a\b", "a/b", "a.b", "a b", "ａ"}
+            Dim id As String = bad
+            Assert.ThrowsExactly(Of ArgumentException)(Function() paths.RunTempFolder(id), "受け付けない: " & If(bad, "Nothing"))
+        Next
+        Dim first As String = TempFolderCleaner.NewRunId()
+        Assert.AreEqual(12, first.Length)
+        StringAssert.Matches(first, New Text.RegularExpressions.Regex("^[0-9a-f]{12}$"))
+        Assert.AreNotEqual(first, TempFolderCleaner.NewRunId())
+        Assert.AreEqual("C:\data\temp\run-" & first, paths.RunTempFolder(first))
     End Sub
 
     ''' <summary>既定は %LOCALAPPDATA%\MarkdownExplorer（パスを組み立てるだけで、読み書きはしない）。</summary>

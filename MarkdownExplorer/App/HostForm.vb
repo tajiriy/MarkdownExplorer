@@ -285,6 +285,8 @@ Public Class HostForm
             CheckAssociationLater()
             UpdateCoordinator.StartStartupMaintenance()
             UpdateCoordinator.StartStartupCheck()
+            ' 前の起動の一時フォルダ（zip の中の項目を取り出したものなど）を片付ける（04 §15。M4-107）
+            AppServices.StartTempCleanup()
         End If
     End Sub
 

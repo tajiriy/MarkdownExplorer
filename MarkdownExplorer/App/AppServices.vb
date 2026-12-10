@@ -124,6 +124,38 @@ Friend NotInheritable Class AppServices
             End Try
         End Function)
 
+    ''' <summary>起動ごとの一時フォルダの名前の乱数（04 §11・§15。M4-107）。</summary>
+    Private Shared ReadOnly RunId As String = Core.Storage.TempFolderCleaner.NewRunId()
+
+    ''' <summary>
+    ''' 起動ごとの一時フォルダ（<c>temp\run-&lt;乱数&gt;</c>。04 §11・§15。M4-107。zip の中の項目を取り出す置き場など。初めて要ったときに作る）。保存先を用意する
+    ''' 前は Nothing。
+    ''' </summary>
+    Friend Shared ReadOnly Property RunTempFolder As String
+        Get
+            Return If(_paths Is Nothing, Nothing, _paths.RunTempFolder(RunId))
+        End Get
+    End Property
+
+    ''' <summary>
+    ''' 前の起動の一時フォルダ（自分のもの以外の <c>temp\run-*</c>）を、UI スレッドの外で消す（04 §15。M4-107。起動で 1 回。使われているファイルは残し、
+    ''' 次の起動で消す。記録だけで、知らせない）。保存データは同じ時に 1 つのプロセスしか使わない（04 §10）ので、ほかのプロセスのものは消さない。
+    ''' </summary>
+    Friend Shared Sub StartTempCleanup()
+        Dim paths As AppDataPaths = _paths
+        If paths Is Nothing Then Return
+        Dim current As String = paths.RunTempFolder(RunId)
+        Task.Run(
+            Sub()
+                Try
+                    Core.Storage.TempFolderCleaner.CleanUp(paths.TempFolder, current, Log, Threading.CancellationToken.None)
+                Catch ex As Exception
+                    ' 片付けられなくても、次の起動でやり直す（記録して続ける）
+                    Log.Write(LogLevel.Error, "前の起動の一時フォルダを片付ける途中で想定外のエラー", ex)
+                End Try
+            End Sub)
+    End Sub
+
     ''' <summary>
     ''' 独自スタイル（02 §7.8・04 §7。M4-74）の一覧と、選んでいる独自スタイルの中身。アプリで 1 つを共有する（ウィンドウごとには読まない）。UI スレッドで使う。
     ''' </summary>
