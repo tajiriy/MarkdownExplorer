@@ -166,21 +166,42 @@ Public Class HostForm
     ''' </summary>
     Friend Sub OpenViewer(path As String, Optional newWindow As Boolean = False, Optional fragment As String = Nothing,
                           Optional highlightTerms As IReadOnlyList(Of String) = Nothing)
-        If _closingWindows OrElse IsDisposed OrElse String.IsNullOrEmpty(path) Then Return
+        If String.IsNullOrEmpty(path) Then Return
+        ShowInViewer(path, newWindow, Sub(viewer) viewer.OpenDocument(path, fragment, highlightTerms),
+                     Function() New ViewerForm() With {.InitialDocument = path, .InitialFragment = fragment, .InitialHighlightTerms = highlightTerms})
+    End Sub
+
+    ''' <summary>
+    ''' フォルダをビューワで開く（エクスプローラの右クリックの「ビューワで開く」。02 §7.3。M4-101）。使うビューワは <see cref="OpenViewer"/> と同じ（最後に
+    ''' アクティブだったビューワ。ないとき・使い回さない設定なら新しいビューワ）。ビューワは、ファイルパネルの根をそのフォルダにし、README.md か先頭の
+    ''' Markdown を出す。
+    ''' </summary>
+    Friend Sub OpenViewerFolder(folder As String)
+        If String.IsNullOrEmpty(folder) Then Return
+        ShowInViewer(folder, False, Sub(viewer) viewer.OpenFolder(folder), Function() New ViewerForm() With {.InitialFolder = folder})
+    End Sub
+
+    ''' <summary>
+    ''' ビューワで開く（<see cref="OpenViewer"/>・<see cref="OpenViewerFolder"/> の共通の部分。02 §7.3）。newWindow でなく、ウィンドウを使い回す設定（M2-50a）で、
+    ''' 使い回せるビューワがあれば、そのビューワで open して前に出す。なければ create で作ったビューワを開く（ほかのビューワを開いていれば、その大きさを
+    ''' 引き継いで少しずらす。M2-51）。開けなかったら記録して知らせる。target は記録に使う。
+    ''' </summary>
+    Private Sub ShowInViewer(target As String, newWindow As Boolean, open As Action(Of ViewerForm), create As Func(Of ViewerForm))
+        If _closingWindows OrElse IsDisposed Then Return
         If Not AppServices.Settings.General.ReuseViewerWindow Then newWindow = True
         Dim viewer As ViewerForm = If(newWindow, Nothing, LastActive(Of ViewerForm)(Function(candidate) candidate.CanShowDocuments))
         If viewer IsNot Nothing Then
-            viewer.OpenDocument(path, fragment, highlightTerms)
+            open(viewer)
             ShowInFront(viewer)
             Return
         End If
         Try
             ' ほかのビューワを開いていれば、その大きさを引き継いで少しずらして出す（重ならないように。M2-51）
-            Dim placementSource As ViewerForm = LastActive(Of ViewerForm)(Function(candidate) True)
-            OpenWindow(New ViewerForm() With {.InitialDocument = path, .InitialFragment = fragment, .InitialHighlightTerms = highlightTerms,
-                                              .PlacementSource = placementSource})
+            Dim window As ViewerForm = create()
+            window.PlacementSource = LastActive(Of ViewerForm)(Function(candidate) True)
+            OpenWindow(window)
         Catch ex As Exception
-            AppServices.Log.Write(LogLevel.Error, "ビューワを開けなかった: " & path, ex)
+            AppServices.Log.Write(LogLevel.Error, "ビューワを開けなかった: " & target, ex)
             Dim logFolder As String = If(AppServices.Paths Is Nothing, Nothing, AppServices.Paths.LogsFolder)
             MessageBox.Show(ErrorReport.UserMessage(ex, False, logFolder), "MarkdownExplorer", MessageBoxButtons.OK, MessageBoxIcon.Error)
         End Try
