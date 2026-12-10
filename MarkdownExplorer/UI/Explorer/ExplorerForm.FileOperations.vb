@@ -411,9 +411,9 @@ Partial Public Class ExplorerForm
     End Function
 
     ''' <summary>
-    ''' フォーカスのある項目（選んでいる項目の中の。なければ選んでいる最初の項目）の名前を、一覧の上で編集し始める（F2。02 §5.4。M3-16）。複数を選んで
-    ''' いても、1 つだけを変える。編集は F2 で始めたときだけ（選んだ項目をもう一度クリックしても始めない。思わず編集にならないように）。ドライブの直下・
-    ''' 共有・見出しの行・未接続のルートの行は変えない。
+    ''' フォーカスのある項目（選んでいる項目の中の。なければ選んでいる最初の項目）の名前を、一覧の上で編集し始める（F2・右クリックの「名前の変更」・
+    ''' 新規作成の後と、選んでいる項目の名前のクリック〔M4-103〕。02 §5.4。M3-16）。複数を選んでいても、1 つだけを変える。一覧の標準のクリックの待ちでは
+    ''' 始めない（編集を通すのは、ここで始めた編集だけ）。ドライブの直下・共有・見出しの行・未接続のルートの行は変えない。
     ''' </summary>
     Private Sub BeginRename()
         If FileOperationBusy() OrElse IsRenaming() OrElse IsDisposed Then Return
@@ -853,6 +853,8 @@ Partial Public Class ExplorerForm
     ''' アプリへのドロップ（外からのコピー・移動）は v1.1 以降（一覧は受けない）。
     ''' </summary>
     Private Sub ItemList_ItemDrag(sender As Object, e As ItemDragEventArgs) Handles ItemList.ItemDrag
+        ' ドラッグしたら、名前のクリックでの名前の変更を始めない（M4-103）
+        CancelClickRename()
         If e.Button <> MouseButtons.Left OrElse ItemList.SelectedIndices.Count = 0 OrElse IsRenaming() Then Return
         ' フォルダとその中の項目を一緒に選んだときは、フォルダだけを渡す（受け取った側が、フォルダを移した後に中の項目を見つけられないため）
         Dim paths As List(Of String) = FolderPath.RemoveNested(SelectedItemsForPin().Select(Function(item) item.Item1))

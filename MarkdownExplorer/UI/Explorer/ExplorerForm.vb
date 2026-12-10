@@ -875,6 +875,8 @@ Public Class ExplorerForm
     Protected Overrides Function ProcessCmdKey(ByRef msg As Message, keyData As Keys) As Boolean
         ' 一覧の上で名前を編集している間は、キーをすべて編集の窓に渡す（F5・Alt+← などで、編集の途中に表示が替わらないように。M3-16）
         If IsRenaming() Then Return False
+        ' 名前のクリックで名前の変更を待っている間のキーは、待つのをやめる（フォームで受けるキーは、一覧の窓に届かないため。M4-103）
+        CancelClickRename()
         ' 検索ボックスの ↑／↓・Enter・Tab・Esc と、一覧の Esc（02 §3.1 の表。M1-87）
         If ProcessSearchKey(keyData) Then Return True
         ' アドレスバーの候補の ↑／↓・Tab・Enter・Esc（02 §5.1、M1-97）

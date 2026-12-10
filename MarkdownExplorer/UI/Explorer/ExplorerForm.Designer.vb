@@ -93,6 +93,7 @@ Partial Class ExplorerForm
         Me.AddressCompletionList = New System.Windows.Forms.ListBox()
         Me.AddressCompletionTimer = New System.Windows.Forms.Timer(Me.components)
         Me.PreviewReloadTimer = New System.Windows.Forms.Timer(Me.components)
+        Me.ClickRenameTimer = New System.Windows.Forms.Timer(Me.components)
         Me.SidebarImageList = New System.Windows.Forms.ImageList(Me.components)
         Me.ListIconImageList = New System.Windows.Forms.ImageList(Me.components)
         Me.SidebarMenu = New System.Windows.Forms.ContextMenuStrip(Me.components)
@@ -703,6 +704,10 @@ Partial Class ExplorerForm
         '
         Me.PreviewReloadTimer.Interval = 200
         '
+        'ClickRenameTimer
+        '
+        Me.ClickRenameTimer.Interval = 500
+        '
         'SidebarImageList
         '
         Me.SidebarImageList.ColorDepth = System.Windows.Forms.ColorDepth.Depth32Bit
@@ -1062,4 +1067,5 @@ Partial Class ExplorerForm
     Friend WithEvents SidebarButton As System.Windows.Forms.ToolStripButton
     Friend WithEvents SidebarButtonSeparator As System.Windows.Forms.ToolStripSeparator
     Friend WithEvents PinCurrentFolderMenuItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents ClickRenameTimer As System.Windows.Forms.Timer
 End Class

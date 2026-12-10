@@ -1752,7 +1752,10 @@ Partial Public Class ExplorerForm
         End Select
     End Function
 
-    ''' <summary>text を、強調する範囲だけ太字・強調の色で、x から左詰めに描く。描き終えた右端を返す。</summary>
+    ''' <summary>
+    ''' text を、強調する範囲だけ太字・強調の色で、x から左詰めに描く。描き終えた右端を返す。graphics が Nothing なら描かずに測るだけ（名前のクリックで
+    ''' 名前の変更を始める範囲を、描くのと同じ幅で決めるため。M4-103）。
+    ''' </summary>
     Private Function DrawSegments(graphics As Graphics, text As String, highlights As IReadOnlyList(Of TextRange), x As Integer, bounds As Rectangle,
                                   normal As Color, emphasis As Color) As Integer
         Const flags As TextFormatFlags = TextFormatFlags.NoPadding Or TextFormatFlags.SingleLine Or TextFormatFlags.VerticalCenter Or TextFormatFlags.NoPrefix
@@ -1770,8 +1773,12 @@ Partial Public Class ExplorerForm
             Dim segment As String = text.Substring(position, [end] - position)
             Dim font As Font = If(isHighlight, bold, ItemList.Font)
             Dim area As New Rectangle(x, bounds.Y, Math.Max(0, bounds.Right - x), bounds.Height)
-            TextRenderer.DrawText(graphics, segment, font, area, If(isHighlight, emphasis, normal), flags)
-            x += TextRenderer.MeasureText(graphics, segment, font, New Size(Integer.MaxValue, bounds.Height), flags).Width
+            If graphics IsNot Nothing Then
+                TextRenderer.DrawText(graphics, segment, font, area, If(isHighlight, emphasis, normal), flags)
+                x += TextRenderer.MeasureText(graphics, segment, font, New Size(Integer.MaxValue, bounds.Height), flags).Width
+            Else
+                x += TextRenderer.MeasureText(segment, font, New Size(Integer.MaxValue, bounds.Height), flags).Width
+            End If
             position = [end]
             If isHighlight Then index += 1
         End While
