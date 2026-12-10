@@ -81,4 +81,32 @@ Public Class UsagePolicyTests
         Assert.ThrowsExactly(Of ArgumentNullException)(Function() UsagePolicy.ChooseOpenPath("J:\docs", "\\server\share\docs", Nothing))
     End Sub
 
+    ''' <summary>
+    ''' その場かぎりのパス（02 §5.6。M4-106）: 一時フォルダとその配下、zip の中は記録しない。zip 自身・名前が .zip のフォルダの中・一時フォルダに似た
+    ''' 名前のフォルダは記録する。.zip の要素がなければ、ファイルに触れない。
+    ''' </summary>
+    <TestMethod>
+    Public Sub SkipsTemporaryAndZipInnerPaths()
+        Dim files As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase) From {"C:\work\a.zip"}
+        Dim asked As New List(Of String)()
+        Dim isFile As Func(Of String, Boolean) =
+            Function(path)
+                asked.Add(path)
+                Return files.Contains(path)
+            End Function
+        Const temp As String = "C:\data\temp"
+
+        Assert.IsTrue(UsagePolicy.IsTransientPath("C:\data\temp", temp, isFile))
+        Assert.IsTrue(UsagePolicy.IsTransientPath("C:\DATA\Temp\run-1\zip\a.md", temp, isFile), "大文字小文字は区別しない")
+        Assert.IsFalse(UsagePolicy.IsTransientPath("C:\data\temp2\a.md", temp, isFile), "名前が続くだけのフォルダは配下ではない")
+        Assert.AreEqual(0, asked.Count, ".zip の要素がなければ、ファイルに触れない")
+
+        Assert.IsTrue(UsagePolicy.IsTransientPath("C:\work\a.zip\docs", temp, isFile))
+        Assert.IsTrue(UsagePolicy.IsTransientPath("C:\work\a.zip\docs\a.md", temp, isFile))
+        Assert.IsFalse(UsagePolicy.IsTransientPath("C:\work\a.zip", temp, isFile), "zip 自身は記録する")
+        Assert.IsFalse(UsagePolicy.IsTransientPath("C:\work\folder.zip\a.md", temp, isFile), "名前が .zip のフォルダの中")
+        Assert.IsFalse(UsagePolicy.IsTransientPath("C:\work\a.md", Nothing, isFile), "一時フォルダを渡さなければ、zip だけを見る")
+        Assert.IsFalse(UsagePolicy.IsTransientPath("", temp, isFile))
+    End Sub
+
 End Class

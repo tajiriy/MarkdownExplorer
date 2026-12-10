@@ -406,6 +406,8 @@ Partial Class ExplorerForm
     ''' </summary>
     Private Async Sub OpenSelectionInEditor()
         Try
+            ' zip の中の項目は、外部エディタで開けない（02 §5.6。M4-106）
+            If RefuseInZipView() Then Return
             Dim target As PreviewTarget = SelectedPreviewTarget()
             Dim isFile As Boolean = target.Kind <> PreviewKind.None AndAlso target.Kind <> PreviewKind.Multiple AndAlso target.Kind <> PreviewKind.Folder AndAlso
                                    target.Kind <> PreviewKind.Unreachable
@@ -803,6 +805,10 @@ Partial Class ExplorerForm
         End If
         If _contents Is Nothing OrElse index >= _contents.Entries.Count Then Return PreviewTarget.None
         Dim entry As FileEntry = _contents.Entries(index)
+        ' zip の中の項目は、取り出してプレビューする（M4-108）まで、ファイル情報だけを出す
+        If IsInZip Then
+            Return PreviewTarget.ForUnreachable(IO.Path.Combine(_contents.Path, entry.Name), entry.Size, entry.LastWriteTimeUtc, "zip の中の項目は、まだプレビューできません。")
+        End If
         Return PreviewTarget.ForItem(IO.Path.Combine(_contents.Path, entry.Name), entry.IsDirectory, entry.Size, entry.LastWriteTimeUtc, extensions,
                                      isCloudOnly:=entry.IsCloudOnly, textExtensions:=textExtensions)
     End Function

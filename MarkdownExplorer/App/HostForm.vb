@@ -118,12 +118,14 @@ Public Class HostForm
     ''' （ほかのウィンドウは開いたままなので、アプリは止めない）。
     ''' </summary>
     Friend Sub OpenExplorerWindow(folder As String, Optional opener As Form = Nothing, Optional source As NavigationSource = NavigationSource.None,
-                                  Optional selectName As String = Nothing)
+                                  Optional selectName As String = Nothing, Optional allowArchive As Boolean = True)
         ' ホストが閉じる途中（見えるウィンドウを閉じている間）は開かない
         If _closingWindows OrElse IsDisposed Then Return
         Try
             ' 最初のフォルダは、開いた元の種類で利用として数える（M1-91。Ctrl+N は数えない）。selectName は、そのフォルダで選ぶ項目（M2-49）
-            OpenWindow(New ExplorerForm() With {.InitialFolder = folder, .PlacementSource = opener, .InitialSource = source, .InitialSelection = selectName})
+            ' allowArchive が False（起動の引数）なら、zip の中のパスは見つからないパスと同じに扱う（02 §5.6。M4-106）
+            OpenWindow(New ExplorerForm() With {.InitialFolder = folder, .PlacementSource = opener, .InitialSource = source, .InitialSelection = selectName,
+                                                .InitialAllowsArchive = allowArchive})
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Error, "新しいウィンドウを開けなかった: " & folder, ex)
             Dim logFolder As String = If(AppServices.Paths Is Nothing, Nothing, AppServices.Paths.LogsFolder)
@@ -322,7 +324,8 @@ Public Class HostForm
         Dim window As Form = LastActiveAppWindow()
         Dim location As String = Nothing
         If TypeOf window Is ViewerForm Then location = DirectCast(window, ViewerForm).CurrentDocument
-        If TypeOf window Is ExplorerForm Then location = DirectCast(window, ExplorerForm).CurrentFolder
+        ' zip の中なら、zip のあるフォルダ（起動の引数では zip の中を開けない。02 §5.6。M4-106）
+        If TypeOf window Is ExplorerForm Then location = DirectCast(window, ExplorerForm).RestorableFolder
         Return If(String.IsNullOrEmpty(location), Nothing, location)
     End Function
 
@@ -610,11 +613,12 @@ Public Class HostForm
             Dim folder As String = If(isFile, FolderPath.GetParent(path), path)
             Dim selectName As String = If(isFile, FolderPath.GetName(path), Nothing)
             Dim explorer As ExplorerForm = If(newWindow, Nothing, LastActive(Of ExplorerForm)(Function(candidate) True))
+            ' 起動の引数の zip の中のパスは、見つからないパスと同じに扱う（02 §5.6。M4-106）
             If explorer Is Nothing Then
-                OpenExplorerWindow(folder, Nothing, NavigationSource.List, selectName)
+                OpenExplorerWindow(folder, Nothing, NavigationSource.List, selectName, allowArchive:=False)
             Else
                 ShowInFront(explorer)
-                explorer.ShowLocation(folder, selectName)
+                explorer.ShowLocation(folder, selectName, allowArchive:=False)
             End If
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Error, "起動の引数の場所を開けなかった: " & path, ex)

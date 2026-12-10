@@ -478,6 +478,7 @@ Partial Public Class ExplorerForm
         Dim query As SearchQuery = SearchQuery.Parse(QueryText(text), RegexMode)
         ' 語が残らない入力（`!`・`ext:` だけなど）は、直前の表示を残し、検索し直さない（02 §3.1、07 §1 #55）
         If query.IsEmpty Then Return
+        If RefuseScopedSearchInZip(scope, ZipScopeSearchNotice) Then Return
         Dim service As IndexService = AppServices.Index
         Dim store As IndexStore = If(service Is Nothing, Nothing, service.Store)
         If store Is Nothing Then

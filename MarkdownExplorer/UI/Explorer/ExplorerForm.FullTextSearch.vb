@@ -149,6 +149,7 @@ Partial Public Class ExplorerForm
         Dim query As FullTextQuery = FullTextQuery.Parse(QueryText(text), AppServices.Settings.Search.UnifyKana)
         ' 除外の語だけ・語が残らない入力は、直前の表示を残す（02 §3.1・§3.9。07 §1 #181）
         If query.IsVacuous Then Return
+        If RefuseScopedSearchInZip(rangeKind, ZipScopeFullTextNotice) Then Return
         If _searchRunner IsNot Nothing Then _searchRunner.Cancel()
         CancelSnippets()
         _searchWaitingForFullText = False

@@ -38,6 +38,8 @@ Public Class ExplorerForm
     ' 表示中のフォルダの変更の監視（M1-22）。_watchedPath は監視しているフォルダ（張れなかったら Nothing）
     Private _folderWatcher As IO.FileSystemWatcher
     Private _watchedPath As String
+    ''' <summary>_watchedPath が zip ファイルで、zip のあるフォルダを監視している（02 §5.6。M4-106）。</summary>
+    Private _watchedIsZip As Boolean
 
     ' サイドバー（M1-23）。_driveQueries は、表示名とアイコンを問い合わせ中のドライブ（同じドライブに重ねて問い合わせないため）
     Private _drivesNode As TreeNode
@@ -71,6 +73,12 @@ Public Class ExplorerForm
 
     ''' <summary>最初に開くフォルダで選ぶ項目の名前（Nothing なら選ばない。ビューワの「ファイルの場所を開く」。M2-49）。表示する前にホストが設定する。</summary>
     Friend Property InitialSelection As String
+
+    ''' <summary>
+    ''' 最初に開くフォルダが zip の中でもよいか（False なら、zip の中のパスは見つからないパスと同じに扱う。起動の引数。02 §5.6。M4-106）。表示する前にホストが
+    ''' 設定する。
+    ''' </summary>
+    Friend Property InitialAllowsArchive As Boolean = True
 
     ''' <summary>
     ''' 開いたときに、検索ボックスにフォーカスを置いて候補を出すか（02 §3.1、05 §3 の Q15。M1-87）。表示するフォルダの指定がない起動（引数なし）では True、
@@ -146,7 +154,8 @@ Public Class ExplorerForm
         StartSearch()
         ' タブの帯（02 §5.1、M4-19）
         InitializeTabs()
-        LoadFolder(If(InitialFolder, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)), -1, If(InitialFolder Is Nothing, Nothing, InitialSelection), usage:=InitialSource)
+        LoadFolder(If(InitialFolder, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)), -1, If(InitialFolder Is Nothing, Nothing, InitialSelection), usage:=InitialSource,
+                   allowArchive:=InitialAllowsArchive)
         ' 開いたときのフォーカス（02 §3.1）。検索ボックスなら候補を出す（フォーカスしただけでは出さないので、ここで出す。M4-01）。フォルダは読み込んだ後も、Esc で見られる
         ActiveControl = If(FocusSearchOnStart, DirectCast(SearchBox, Control), ItemList)
         If FocusSearchOnStart Then ShowCandidates()
@@ -352,9 +361,14 @@ Public Class ExplorerForm
 
     ''' <summary>
     ''' フォルダへ移り終えた（M1-91）。source によって、すぐ、または <see cref="UsagePolicy.DwellTime"/> 表示し続けたら、利用として記録する
-    ''' （その間に別のフォルダへ移ったら数えない。ウィンドウを閉じたときも数えない）。
+    ''' （その間に別のフォルダへ移ったら数えない。ウィンドウを閉じたときも数えない）。zip の中へ移ったときは、zip の中のフォルダは数えず、数える操作で
+    ''' zip に入った（enteredZip。ほかの場所から入った）ときだけ、zip ファイルを開いたとしてすぐ数える（02 §5.6。M4-106）。
     ''' </summary>
-    Private Sub NoteNavigation(path As String, source As NavigationSource)
+    Private Sub NoteNavigation(path As String, source As NavigationSource, Optional enteredZip As Boolean = True)
+        If IsZipVirtual(path.TrimEnd("\"c), isFolder:=True) Then
+            If enteredZip AndAlso UsagePolicy.TimingOf(source) <> UsageTiming.Never Then AppServices.RecordUsage(_archive.ZipPath, False)
+            Return
+        End If
         Select Case UsagePolicy.TimingOf(source)
             Case UsageTiming.Immediately
                 AppServices.RecordUsage(path, True)
@@ -670,11 +684,13 @@ Public Class ExplorerForm
     ''' 選択（複数でも）・フォーカス・一番上の行を保つ。
     ''' tabSwitch は、タブを切り替えて、そのタブの履歴の今の項目を出す（履歴を動かさず、前のタブの表示を履歴に書かず、利用として数えない。M4-19）。
     ''' loaded は、表示し終えたときに呼ぶ。
+    ''' path は zip の中（zip の根も）でもよい（目録から一覧を作る。02 §5.6。M4-106）。allowArchive が False（起動の引数）なら、zip の中のパスは見つからない
+    ''' パスと同じに扱う。automatic は、変更の監視による読み直し（クラウドのみの zip を読まない）。
     ''' </summary>
     Private Async Sub LoadFolder(path As String, historyIndex As Integer, selectName As String, Optional refresh As Boolean = False,
                                  Optional restoreView As SearchView = Nothing, Optional failed As Action(Of Exception) = Nothing,
                                  Optional usage As NavigationSource = NavigationSource.None, Optional tabSwitch As Boolean = False,
-                                 Optional loaded As Action = Nothing)
+                                 Optional loaded As Action = Nothing, Optional allowArchive As Boolean = True, Optional automatic As Boolean = False)
         If Not refresh Then
             _navigationVersion += 1
             ' 名前を変えた・作った項目を選ぶのは、そのフォルダの読み直しだけ（ほかへ移ったら捨てる。M3-16・M3-17）
@@ -691,9 +707,10 @@ Public Class ExplorerForm
         Dim resultsGenerationAtStart As Integer = _resultsGeneration
         If Not refresh AndAlso Not resultsAtStart Then ItemCountLabel.Text = "読み込み中…"
         Try
-            Dim contents As FolderContents = Await Task.Run(Function() FolderContents.Load(_enumerator, path, showHidden, source.Token))
-            ' 読み込めた（届いた）ので記録する（右クリックで OS 標準のメニューを出してよいか。04 §14。M3-28）
-            AppServices.Reachability.Record(path)
+            Dim location As LoadedLocation = Await LoadLocationAsync(path, showHidden, source.Token, allowArchive, allowDownload:=Not automatic)
+            Dim contents As FolderContents = location.Contents
+            ' 読み込めた（届いた）ので記録する（右クリックで OS 標準のメニューを出してよいか。04 §14。M3-28。zip の中なら、zip のあるフォルダ）
+            AppServices.Reachability.Record(If(location.Archive Is Nothing, path, FolderPath.GetParent(location.Archive.ZipPath)))
             If source.IsCancellationRequested Then Return
             ' 読んだ直後は名前の昇順。ほかの順で表示しているなら、その順に並べ替える
             Dim column As SortColumn = _sortColumn
@@ -714,10 +731,15 @@ Public Class ExplorerForm
             Dim view As ListViewState = If(refresh AndAlso samePath AndAlso Not keepResults, CaptureListViewState(), Nothing)
             ' 検索結果・候補から移るなら、その表示を履歴に残す（「戻る」で出し直す。02 §3.8、M1-89）
             Dim leavingView As SearchView = If(Not refresh AndAlso Not keepResults AndAlso Not tabSwitch, CaptureSearchView(), Nothing)
+            ' zip の中の場所は、一覧と一緒に替える（ほかの zip・ふだんのフォルダから入ったかで、利用を数えるかと一覧に出さない項目の知らせを決める。M4-106）
+            Dim previousZip As String = If(_archive Is Nothing, Nothing, _archive.ZipPath)
+            _archive = location.Archive
+            _archiveCatalog = location.Catalog
+            Dim enteredZip As Boolean = _archive IsNot Nothing AndAlso Not String.Equals(previousZip, _archive.ZipPath, StringComparison.OrdinalIgnoreCase)
             ShowContents(contents, updateList:=Not keepResults, keepMessage:=refresh AndAlso samePath)
             If Not samePath Then _folderShownVersion += 1
-            ' 最初の右クリックを速くするため、起動後に 1 回だけ、右クリックメニューを裏で作っておく（M3-24）
-            WarmUpContextMenu(contents)
+            ' 最初の右クリックを速くするため、起動後に 1 回だけ、右クリックメニューを裏で作っておく（M3-24。zip の中には OS 標準のメニューを出さない）
+            If _archive Is Nothing Then WarmUpContextMenu(contents)
             If Not tabSwitch Then
                 If _tabShown Then
                     UpdateHistory(path, historyIndex, leavingName, leavingView, keepResults)
@@ -728,7 +750,7 @@ Public Class ExplorerForm
             End If
             If Not refresh Then _tabShown = True
             ' 利用として数える（移った操作の種類による。02 §4.3、M1-91。タブの切り替えは数えない）
-            If Not refresh AndAlso Not tabSwitch Then NoteNavigation(path, usage)
+            If Not refresh AndAlso Not tabSwitch Then NoteNavigation(path, usage, enteredZip)
             If keepResults Then
                 ' 一覧は検索結果のまま。範囲が「このフォルダ以下」の検索結果なら、下のフォルダが替わったので検索し直す（07 §1 #83）
                 If Not samePath AndAlso Not _showingCandidates AndAlso _shownQuery IsNot Nothing AndAlso QueryScope(_shownQuery) <> SearchScope.All Then RunSearch()
@@ -745,16 +767,23 @@ Public Class ExplorerForm
                 SelectEntry(If(selectName, If(samePath AndAlso Not tabSwitch, leavingName, cameFrom)))
             End If
             UpdateNavigationButtons()
-            ' 表示したフォルダの直下を、索引にも反映する（閲覧時補正。02 §2.5、M1-59。サービスが裏で列挙し直して当てるので、待たない）
+            ' 表示したフォルダの直下を、索引にも反映する（閲覧時補正。02 §2.5、M1-59。サービスが裏で列挙し直して当てるので、待たない。zip の中は索引の外）
             Dim service As IndexService = AppServices.Index
-            If service IsNot Nothing Then
+            If service IsNot Nothing AndAlso _archive Is Nothing Then
                 ' 結果は待たない（補正は例外を投げず、失敗はサービスが記録する）
                 Dim ignored As Task = service.CorrectFolderAsync(path)
             End If
-            If Not String.Equals(path, _watchedPath, StringComparison.OrdinalIgnoreCase) Then StartWatching(path)
+            ' zip の中なら、zip ファイルを見張る（zip のあるフォルダを監視する。02 §5.6）
+            Dim watchTarget As String = If(_archive Is Nothing, path, _archive.ZipPath)
+            If Not String.Equals(watchTarget, _watchedPath, StringComparison.OrdinalIgnoreCase) OrElse (_archive IsNot Nothing) <> _watchedIsZip Then
+                StartWatching(watchTarget, isZip:=_archive IsNot Nothing)
+            End If
             If _pendingNotice IsNot Nothing Then
                 MessageLabel.Text = _pendingNotice
                 _pendingNotice = Nothing
+            ElseIf enteredZip AndAlso Not keepResults AndAlso _archiveCatalog IsNot Nothing AndAlso _archiveCatalog.UnlistedCount > 0 Then
+                ' 一覧に出さない項目があれば、zip に入ったときに知らせる（02 §5.6）
+                MessageLabel.Text = String.Format("{0:N0} 個の項目は一覧に出していません（名前が Windows で使えない・重なっている）", _archiveCatalog.UnlistedCount)
             End If
             ' 並べ替えている間に列見出しがクリックされていたら、その順に並べ直す
             If column <> _sortColumn OrElse descending <> _sortDescending Then ResortCurrent()
@@ -764,8 +793,9 @@ Public Class ExplorerForm
             If loaded IsNot Nothing Then loaded()
         Catch ex As OperationCanceledException
             ' 新しい移動に取って代わられた
-        Catch ex As Exception When TypeOf ex Is UnauthorizedAccessException OrElse TypeOf ex Is IO.IOException OrElse TypeOf ex Is ArgumentException
-            ' 想定内（アクセス拒否・ない・切断・パスの形が不正）。標準エクスプローラと同じく、前のフォルダの表示のまま知らせる
+        Catch ex As Exception When TypeOf ex Is UnauthorizedAccessException OrElse TypeOf ex Is IO.IOException OrElse TypeOf ex Is ArgumentException OrElse
+                                   TypeOf ex Is IO.InvalidDataException
+            ' 想定内（アクセス拒否・ない・切断・パスの形が不正・zip として読めない）。標準エクスプローラと同じく、前のフォルダの表示のまま知らせる
             If source.IsCancellationRequested Then Return
             AppServices.Log.Write(LogLevel.Warning, "フォルダを開けなかった: " & path, ex)
             ShowError(path, ex)
@@ -972,7 +1002,8 @@ Public Class ExplorerForm
         If IsShowingResults Then
             If index >= _resultRows.Count OrElse _resultRows(index).Kind <> Core.Search.SearchRowKind.Item Then Return
             Dim row As Core.Search.SearchResultRow = _resultRows(index)
-            If row.IsFolder Then
+            ' zip は、フォルダと同じく中を開く（02 §5.6。M4-106）
+            If row.IsFolder OrElse Core.Archives.ArchivePath.IsZipName(row.Name) Then
                 OpenDisplayPath(row.DisplayPath, row.FullPath,
                                 Sub(target, notice)
                                     If newTab Then OpenFolderInNewTab(target, NavigationSource.SearchResult) Else OpenNewWindow(target, NavigationSource.SearchResult)
@@ -984,12 +1015,25 @@ Public Class ExplorerForm
         End If
         If index >= _contents.Entries.Count Then Return
         Dim entry As FileEntry = _contents.Entries(index)
-        Dim path As String = IO.Path.Combine(_contents.Path, entry.Name)
-        Select Case OpenAction.For(entry, AppServices.Settings.General.MarkdownExtensions)
-            Case OpenActionKind.Navigate
+        OpenEntryElsewhere(IO.Path.Combine(_contents.Path, entry.Name), entry, newTab)
+    End Sub
+
+    ''' <summary>
+    ''' 一覧の項目 entry（path）を、ほかの場所で開く（<see cref="OpenIndexElsewhere"/>・Ctrl+Enter）。フォルダと zip は newTab なら新しいタブ（後ろ）、
+    ''' そうでなければ新しいエクスプローラウィンドウ。Markdown は新しいビューワ。ほかのファイルには何もしない。zip の中の Markdown は、取り出して開く
+    ''' （M4-108）まで開けない。
+    ''' </summary>
+    Private Sub OpenEntryElsewhere(path As String, entry As FileEntry, newTab As Boolean)
+        Dim insideArchive As Boolean = IsZipInnerPath(path)
+        Select Case OpenAction.For(entry, AppServices.Settings.General.MarkdownExtensions, insideArchive)
+            Case OpenActionKind.Navigate, OpenActionKind.OpenArchive
                 If newTab Then OpenFolderInNewTab(path, NavigationSource.List) Else OpenNewWindow(path, NavigationSource.List)
             Case OpenActionKind.OpenInViewer
-                OpenInViewer(path, entry.Size, newWindow:=True)
+                If insideArchive Then
+                    MessageLabel.Text = ZipUnavailableNotice
+                Else
+                    OpenInViewer(path, entry.Size, newWindow:=True)
+                End If
         End Select
     End Sub
 
@@ -1071,7 +1115,8 @@ Public Class ExplorerForm
         settings.ShowPreview = Not _previewHidden
         settings.ShowSidebar = SidebarVisible
         settings.ColumnWidths = If(_logicalColumnWidths Is Nothing, New List(Of Integer)(), _logicalColumnWidths.ToList())
-        If Not String.IsNullOrEmpty(CurrentFolder) Then settings.LastFolder = CurrentFolder
+        ' zip の中なら、zip のあるフォルダを覚える（02 §5.6。M4-106）
+        If Not String.IsNullOrEmpty(RestorableFolder) Then settings.LastFolder = RestorableFolder
     End Sub
 
     ''' <summary>
@@ -1195,27 +1240,31 @@ Public Class ExplorerForm
     ''' 表示中のフォルダの変更を監視する（02 §5.2、M1-22）。直下の項目の作成・削除・名前の変更・大きさ・更新日時・属性の変化で読み直す。
     ''' 監視を張るときはフォルダを開くので、UI スレッドの外で張る（切断した NAS で画面を止めない）。張れなかったら記録して、監視なしで続ける。
     ''' 一覧を読んでから監視を張るまでの間の変更は、次の変更まで反映されない（毎回読み直すと、移動のたびに列挙が 2 回になるため）。
+    ''' isZip なら、path は表示中の zip ファイルで、zip のあるフォルダを監視し、その zip の変化（作成・削除・名前の変更・大きさ・更新日時）だけで読み直す
+    ''' （02 §5.6。M4-106）。
     ''' </summary>
-    Private Async Sub StartWatching(path As String)
+    Private Async Sub StartWatching(path As String, Optional isZip As Boolean = False)
         StopWatching()
         _watchedPath = path
+        _watchedIsZip = isZip
         Dim watcher As IO.FileSystemWatcher = Nothing
         Try
-            watcher = Await Task.Run(Function() CreateWatcher(path))
+            watcher = Await Task.Run(Function() CreateWatcher(path, isZip))
         Catch ex As Exception
             ' 想定内（長すぎるパス・切断・アクセス拒否・監視に対応しないファイルシステム）は Warning、それ以外は Error で記録する。
             ' どちらでも一覧は表示できているので、監視なしで続ける（監視は付随の機能なので、アプリは止めない）
             Dim expected As Boolean = TypeOf ex Is ArgumentException OrElse TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException OrElse TypeOf ex Is PlatformNotSupportedException
             AppServices.Log.Write(If(expected, LogLevel.Warning, LogLevel.Error), "フォルダの変更を監視できない: " & path, ex)
-            If Not IsDisposed AndAlso String.Equals(path, _watchedPath, StringComparison.OrdinalIgnoreCase) Then
+            If Not IsDisposed AndAlso String.Equals(path, _watchedPath, StringComparison.OrdinalIgnoreCase) AndAlso isZip = _watchedIsZip Then
                 _watchedPath = Nothing
+                _watchedIsZip = False
                 ' 索引の状態（WatchStatusLabel。M1-61）とは別の欄に出す（フォルダを移るたびに、索引の監視・未接続の表示を消さないように）
-                FolderWatchLabel.Text = "このフォルダの変更を監視していません"
+                FolderWatchLabel.Text = If(isZip, "この zip の変更を監視していません", "このフォルダの変更を監視していません")
             End If
             Return
         End Try
         ' 張っている間に別のフォルダへ移った・ウィンドウを閉じたら捨てる
-        If IsDisposed OrElse Not String.Equals(path, _watchedPath, StringComparison.OrdinalIgnoreCase) OrElse _folderWatcher IsNot Nothing Then
+        If IsDisposed OrElse Not String.Equals(path, _watchedPath, StringComparison.OrdinalIgnoreCase) OrElse isZip <> _watchedIsZip OrElse _folderWatcher IsNot Nothing Then
             watcher.Dispose()
             Return
         End If
@@ -1223,11 +1272,16 @@ Public Class ExplorerForm
         FolderWatchLabel.Text = ""
     End Sub
 
-    ''' <summary>監視を作って有効にする（フォルダを開く。UI スレッドから呼ばない）。イベントはスレッドプールで起きる。</summary>
-    Private Function CreateWatcher(path As String) As IO.FileSystemWatcher
+    ''' <summary>
+    ''' 監視を作って有効にする（フォルダを開く。UI スレッドから呼ばない）。イベントはスレッドプールで起きる。isZip なら、path（zip ファイル）のあるフォルダに張り、
+    ''' その zip の知らせだけを受ける。
+    ''' </summary>
+    Private Function CreateWatcher(path As String, isZip As Boolean) As IO.FileSystemWatcher
+        Dim folder As String = If(isZip, FolderPath.GetParent(path), path)
+        If folder Is Nothing Then Throw New ArgumentException("監視するフォルダがない: " & path)
         ' 長いパスのフォルダは、いちばん近い短い祖先に配下ごと張り、このフォルダに関わる知らせだけを受ける（FileSystemWatcher が長いパスに張れないため。04 §4.4）
-        Dim scope As FolderWatchScope = FolderWatchScope.Create(path)
-        If scope Is Nothing Then Throw New IO.PathTooLongException("パスが長く、監視を張れる短い祖先がドライブの直下・共有しかないので張らない: " & path)
+        Dim scope As FolderWatchScope = FolderWatchScope.Create(folder)
+        If scope Is Nothing Then Throw New IO.PathTooLongException("パスが長く、監視を張れる短い祖先がドライブの直下・共有しかないので張らない: " & folder)
         Dim watcher As New IO.FileSystemWatcher(scope.WatchPath) With {
             .IncludeSubdirectories = scope.IncludeSubdirectories,
             .NotifyFilter = IO.NotifyFilters.FileName Or IO.NotifyFilters.DirectoryName Or IO.NotifyFilters.Size Or IO.NotifyFilters.LastWrite Or IO.NotifyFilters.Attributes,
@@ -1236,7 +1290,12 @@ Public Class ExplorerForm
             Dim handler As IO.FileSystemEventHandler =
                 Sub(sender, e)
                     Dim renamed As IO.RenamedEventArgs = TryCast(e, IO.RenamedEventArgs)
-                    If scope.Touches(e.ChangeType, e.FullPath, If(renamed Is Nothing, Nothing, renamed.OldFullPath)) Then FolderWatcher_Changed(sender, e)
+                    Dim oldPath As String = If(renamed Is Nothing, Nothing, renamed.OldFullPath)
+                    If Not scope.Touches(e.ChangeType, e.FullPath, oldPath) Then Return
+                    ' zip のあるフォルダのほかの項目の変化では、読み直さない
+                    If isZip AndAlso Not String.Equals(e.FullPath, path, StringComparison.OrdinalIgnoreCase) AndAlso
+                       Not String.Equals(oldPath, path, StringComparison.OrdinalIgnoreCase) Then Return
+                    FolderWatcher_Changed(sender, e)
                 End Sub
             AddHandler watcher.Created, handler
             AddHandler watcher.Deleted, handler
@@ -1258,6 +1317,7 @@ Public Class ExplorerForm
             _folderWatcher = Nothing
         End If
         _watchedPath = Nothing
+        _watchedIsZip = False
     End Sub
 
     ''' <summary>変更を受けた（スレッドプール）。UI スレッドで読み直しを予約する。</summary>
@@ -1276,8 +1336,9 @@ Public Class ExplorerForm
             Sub()
                 If sender IsNot _folderWatcher Then Return
                 Dim path As String = _watchedPath
+                Dim isZip As Boolean = _watchedIsZip
                 StopWatching()
-                If path IsNot Nothing Then StartWatching(path)
+                If path IsNot Nothing Then StartWatching(path, isZip)
                 ScheduleRefresh(Nothing)
             End Sub)
     End Sub
@@ -1309,16 +1370,6 @@ Public Class ExplorerForm
         AppServices.Log.Write(LogLevel.Info, "表示中のフォルダが見つからないので、上のフォルダへ移る: " & path & " → " & ancestor)
         NavigateTo(ancestor)
     End Sub
-
-    ''' <summary>上のフォルダを順に見て、あるものを返す（なければ Nothing）。UI スレッドから呼ばない。</summary>
-    Private Shared Function FindExistingAncestor(path As String) As String
-        Dim current As String = FolderPath.GetParent(path)
-        While current IsNot Nothing
-            If IO.Directory.Exists(LongPath.ToExtended(current)) Then Return current
-            current = FolderPath.GetParent(current)
-        End While
-        Return Nothing
-    End Function
 
     ''' <summary>ほかのスレッドから UI スレッドへ処理を渡す。ウィンドウが閉じていく途中なら捨てる。</summary>
     Private Sub PostToUi(action As Action)
@@ -1353,7 +1404,7 @@ Public Class ExplorerForm
         End If
         ' 利用者の移動で読み込み中なら読み直さない（移動を取り消さないため。移動した先は新しく読まれる）
         If _loadCancellation IsNot Nothing OrElse String.IsNullOrEmpty(CurrentFolder) Then Return
-        LoadFolder(CurrentFolder, -1, Nothing, refresh:=True)
+        LoadFolder(CurrentFolder, -1, Nothing, refresh:=True, automatic:=True)
     End Sub
 
     ''' <summary>読み直しの前の一覧の状態（選ばれていた項目の名前、フォーカスのある項目、一番上に見えていた項目）。</summary>
@@ -1399,7 +1450,12 @@ Public Class ExplorerForm
     Private Sub ShowError(path As String, ex As Exception)
         ' 検索結果から開けなかったときは、一覧は検索結果のままなので、件数も検索結果のまま（M1-89a）
         If Not IsShowingResults Then ItemCountLabel.Text = String.Format("{0:N0} 個の項目", _contents.Entries.Count)
-        MessageLabel.Text = "開けません: " & path & "（" & ex.Message & "）"
+        If TypeOf ex Is IO.InvalidDataException Then
+            ' 壊れた zip・zip でない・分割された zip（02 §5.6。M4-106）
+            MessageLabel.Text = "zip として読めませんでした（" & ex.Message & "）: " & path
+        Else
+            MessageLabel.Text = "開けません: " & path & "（" & ex.Message & "）"
+        End If
     End Sub
 
     ''' <summary>
@@ -1515,6 +1571,11 @@ Public Class ExplorerForm
     ''' </summary>
     Private Async Sub LoadBreadcrumbMenu(separator As ToolStripDropDownButton, path As String, nextName As String)
         If _breadcrumbMenuCancellation IsNot Nothing Then _breadcrumbMenuCancellation.Cancel()
+        ' zip とその中の階層は、目録から並べる（02 §5.6。M4-106）
+        If IsZipVirtual(path, isFolder:=True) Then
+            ShowArchiveBreadcrumbMenu(separator, path, nextName)
+            Return
+        End If
         Dim source As New CancellationTokenSource()
         _breadcrumbMenuCancellation = source
         _breadcrumbMenuOwner = separator
@@ -1523,24 +1584,7 @@ Public Class ExplorerForm
         Try
             Dim contents As FolderContents = Await Task.Run(Function() FolderContents.Load(_enumerator, path, showHidden, source.Token))
             If source.IsCancellationRequested OrElse separator.IsDisposed Then Return
-            Dim folders As List(Of FileEntry) = contents.Entries.Where(Function(entry) entry.IsDirectory).ToList()
-            If folders.Count = 0 Then
-                SetBreadcrumbMenuMessage(separator, "（フォルダはありません）")
-                Return
-            End If
-            Dim items As New List(Of ToolStripItem)()
-            For Each folder As FileEntry In folders.Take(MaxBreadcrumbMenuItems)
-                Dim folderPath As String = IO.Path.Combine(path, folder.Name)
-                Dim menuItem As New ToolStripMenuItem(folder.Name) With {.Tag = folderPath, .ToolTipText = folderPath}
-                ' 表示中のフォルダへ続く階層に印を付ける（標準エクスプローラは太字。フォントを作らずに済む印にした）
-                menuItem.Checked = String.Equals(folder.Name, nextName, StringComparison.OrdinalIgnoreCase)
-                AddHandler menuItem.Click, AddressOf BreadcrumbItem_Click
-                items.Add(menuItem)
-            Next
-            If folders.Count > MaxBreadcrumbMenuItems Then
-                items.Add(New ToolStripMenuItem(String.Format("ほか {0:N0} 個（フォルダを開いて見てください）", folders.Count - MaxBreadcrumbMenuItems)) With {.Enabled = False})
-            End If
-            ReplaceBreadcrumbMenuItems(separator, items)
+            FillBreadcrumbMenu(separator, path, contents.Entries.Where(Function(entry) entry.IsDirectory).ToList(), nextName)
         Catch ex As OperationCanceledException
             ' 閉じた・並べ直した
         Catch ex As Exception When TypeOf ex Is UnauthorizedAccessException OrElse TypeOf ex Is IO.IOException OrElse TypeOf ex Is ArgumentException
@@ -1558,6 +1602,30 @@ Public Class ExplorerForm
             End If
             source.Dispose()
         End Try
+    End Sub
+
+    ''' <summary>
+    ''' 区切りのドロップダウンに、path の中のフォルダ folders を並べる（多いときは <see cref="MaxBreadcrumbMenuItems"/> 個まで。表示中のフォルダへ続く
+    ''' 階層 nextName に印を付ける）。
+    ''' </summary>
+    Private Sub FillBreadcrumbMenu(separator As ToolStripDropDownButton, path As String, folders As List(Of FileEntry), nextName As String)
+        If folders.Count = 0 Then
+            SetBreadcrumbMenuMessage(separator, "（フォルダはありません）")
+            Return
+        End If
+        Dim items As New List(Of ToolStripItem)()
+        For Each folder As FileEntry In folders.Take(MaxBreadcrumbMenuItems)
+            Dim folderPath As String = IO.Path.Combine(path, folder.Name)
+            Dim menuItem As New ToolStripMenuItem(folder.Name) With {.Tag = folderPath, .ToolTipText = folderPath}
+            ' 表示中のフォルダへ続く階層に印を付ける（標準エクスプローラは太字。フォントを作らずに済む印にした）
+            menuItem.Checked = String.Equals(folder.Name, nextName, StringComparison.OrdinalIgnoreCase)
+            AddHandler menuItem.Click, AddressOf BreadcrumbItem_Click
+            items.Add(menuItem)
+        Next
+        If folders.Count > MaxBreadcrumbMenuItems Then
+            items.Add(New ToolStripMenuItem(String.Format("ほか {0:N0} 個（フォルダを開いて見てください）", folders.Count - MaxBreadcrumbMenuItems)) With {.Enabled = False})
+        End If
+        ReplaceBreadcrumbMenuItems(separator, items)
     End Sub
 
     ''' <summary>ドロップダウンの中身を、押せない 1 行の知らせにする。</summary>
@@ -1615,6 +1683,8 @@ Public Class ExplorerForm
     Private Sub BreadcrumbButton_MouseDown(sender As Object, e As MouseEventArgs)
         _breadcrumbDragged = False
         _breadcrumbDragPath = If(e.Button = MouseButtons.Left, TryCast(DirectCast(sender, ToolStripItem).Tag, String), Nothing)
+        ' zip とその中の階層はドラッグできない（クイックアクセスにピン留めできない。02 §5.6。M4-106）
+        If _breadcrumbDragPath IsNot Nothing AndAlso IsZipVirtual(_breadcrumbDragPath, isFolder:=True) Then _breadcrumbDragPath = Nothing
         _breadcrumbDragStart = Control.MousePosition
     End Sub
 
@@ -1770,10 +1840,15 @@ Public Class ExplorerForm
             Case AddressTarget.Folder
                 NavigateTo(path, NavigationSource.AddressBar)
             Case AddressTarget.File
+                ' zip は、フォルダと同じく中へ移る（02 §5.6。M4-106）
+                If Core.Archives.ArchivePath.IsZipName(path) Then
+                    NavigateTo(path, NavigationSource.AddressBar)
+                    Return
+                End If
                 Dim parent As String = FolderPath.GetParent(path)
                 If parent IsNot Nothing Then LoadFolder(parent, -1, IO.Path.GetFileName(path), usage:=NavigationSource.AddressBar)
             Case Else
-                ' ない・切断・アクセス拒否のときも、フォルダとして開いてみて、その結果（理由）をステータスバーに出す
+                ' ない・切断・アクセス拒否のときも、フォルダとして開いてみて、その結果（理由）をステータスバーに出す（zip の中のパスも、ここから移る）
                 NavigateTo(path, NavigationSource.AddressBar)
         End Select
     End Sub
@@ -1809,7 +1884,8 @@ Public Class ExplorerForm
             Return
         End If
         Dim entry As FileEntry = _contents.Entries(e.ItemIndex)
-        Dim key As String = IconKey.ForEntry(entry)
+        ' zip の中の項目は、拡張子からアイコンと種類を決める（ファイルごとのアイコンは取れない。02 §5.6。M4-106）
+        Dim key As String = If(IsInZip, IconKey.ForName(entry.Name, entry.IsDirectory, isCloudOnly:=True), IconKey.ForEntry(entry))
         Dim keyInfo As ShellIconInfo = KeyInfoFor(entry, key)
         ' 名前を変えている項目は、新しい名前で出す（変え終えるまで。アイコン・種類は読み直しで直す。M4-102）
         Dim name As String = entry.Name
@@ -2024,15 +2100,22 @@ Public Class ExplorerForm
     Private Async Sub OpenItem(fullPath As String, entry As FileEntry, Optional fromSearch As Boolean = False,
                                Optional highlightTerms As IReadOnlyList(Of String) = Nothing, Optional indexPath As String = Nothing,
                                Optional notice As String = Nothing)
-        Dim action As OpenActionKind = OpenAction.For(entry, AppServices.Settings.General.MarkdownExtensions)
+        ' zip は、フォルダと同じく中へ移る（zip の中の zip には入らない。02 §5.6。M4-106）
+        Dim insideArchive As Boolean = IsZipInnerPath(fullPath)
+        Dim action As OpenActionKind = OpenAction.For(entry, AppServices.Settings.General.MarkdownExtensions, insideArchive)
         Dim source As NavigationSource = If(fromSearch, NavigationSource.SearchResult, NavigationSource.List)
         Dim failurePath As String = If(indexPath, fullPath)
-        If action = OpenActionKind.Navigate Then
+        If action = OpenActionKind.Navigate OrElse action = OpenActionKind.OpenArchive Then
             If fromSearch Then
                 LoadFolder(fullPath, -1, Nothing, failed:=Sub(ex) HandleSearchOpenFailure(failurePath, ex), usage:=source, loaded:=NoticeWhenLoaded(notice))
             Else
                 NavigateTo(fullPath, source)
             End If
+            Return
+        End If
+        If insideArchive Then
+            ' zip の中のファイルは、取り出して開く（M4-108）まで開けない
+            MessageLabel.Text = ZipUnavailableNotice
             Return
         End If
         If action = OpenActionKind.OpenInViewer Then
@@ -2120,11 +2203,12 @@ Public Class ExplorerForm
 
     ''' <summary>
     ''' このウィンドウを folder へ移し、selectName があればその項目を選ぶ（ビューワのリンク・「ファイルの場所を開く」から。02 §7.3。M2-40）。
-    ''' 検索結果を出していれば、やめてフォルダを出す。一覧から開いたフォルダとして利用を数える。
+    ''' 検索結果を出していれば、やめてフォルダを出す。一覧から開いたフォルダとして利用を数える。allowArchive が False（起動の引数）なら、zip の中のパスは
+    ''' 見つからないパスと同じに扱う（02 §5.6）。
     ''' </summary>
-    Friend Sub ShowLocation(folder As String, Optional selectName As String = Nothing)
+    Friend Sub ShowLocation(folder As String, Optional selectName As String = Nothing, Optional allowArchive As Boolean = True)
         If IsDisposed OrElse String.IsNullOrEmpty(folder) Then Return
-        LoadFolder(folder, -1, selectName, usage:=NavigationSource.List)
+        LoadFolder(folder, -1, selectName, usage:=NavigationSource.List, allowArchive:=allowArchive)
     End Sub
 
     ''' <summary>

@@ -145,6 +145,8 @@ Partial Public Class ExplorerForm
         Dim focused As ListViewItem = ItemList.FocusedItem
         If focused Is Nothing OrElse focused.Index <> candidate.Index Then Return
         If Not String.Equals(ItemPathAt(candidate.Index), candidate.Path, StringComparison.OrdinalIgnoreCase) Then Return
+        ' zip の中の名前の変更は M4-111（クリックでは知らせない）
+        If InZipView Then Return
         BeginRename()
     End Sub
 

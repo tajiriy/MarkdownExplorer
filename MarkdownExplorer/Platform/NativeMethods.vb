@@ -175,6 +175,11 @@ Namespace Platform
         Private Shared Function GetCurrentProcess() As IntPtr
         End Function
 
+        ''' <summary>OS の OEM コードページ（日本語の Windows では 932。zip の名前の読み方。02 §5.6。M4-106）。</summary>
+        <DllImport("kernel32.dll")>
+        Friend Shared Function GetOEMCP() As UInteger
+        End Function
+
         ''' <summary>
         ''' このプロセスのプライベートバイト（01 §7.1 のメモリの測り方。M1-83b）。Process.PrivateMemorySize64 はすべてのプロセスの情報を取り直すので、
         ''' 何度も見るときはこちらを使う。

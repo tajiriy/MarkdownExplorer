@@ -137,6 +137,16 @@ Namespace Storage
             End Get
         End Property
 
+        ''' <summary>
+        ''' 一時フォルダ（02 §5.6・04 §11・§15。M4-106。zip の中のファイルを取り出す置き場など。起動ごとのフォルダ〔<c>run-&lt;乱数&gt;</c>〕を下に作る）。
+        ''' この下のパスは、利用として記録しない（04 §15）。
+        ''' </summary>
+        Public ReadOnly Property TempFolder As String
+            Get
+                Return Path.Combine(Root, "temp")
+            End Get
+        End Property
+
         ''' <summary>置き換えの記録（更新用の exe が書き、終えたら消す。残っていれば途中で止まった。02 §11.4）。</summary>
         Public ReadOnly Property UpdateJournalFile As String
             Get

@@ -71,7 +71,10 @@ Partial Public Class ExplorerForm
                 Return True
             End If
         End If
-        If blank Then
+        If InZipView Then
+            ' zip の中は、zip の中のメニュー（OS 標準のメニューは出さない。Shift でも同じ。02 §5.5。M4-106）
+            If blank Then ShowZipBackgroundMenu(position) Else ShowZipItemMenu(position)
+        ElseIf blank Then
             ShowBackgroundMenu(position)
         ElseIf shellMenu Then
             ShowItemContextMenu(position, extendedVerbs:=True, fromAppMenu:=False)

@@ -32,6 +32,7 @@ Public Class AppDataPathsTests
         Assert.AreEqual("C:\data\logs", paths.LogsFolder)
         Assert.AreEqual("C:\data\backups", paths.BackupsFolder)
         Assert.AreEqual("C:\data\jit", paths.JitProfileFolder)
+        Assert.AreEqual("C:\data\temp", paths.TempFolder)
     End Sub
 
     ''' <summary>既定は %LOCALAPPDATA%\MarkdownExplorer（パスを組み立てるだけで、読み書きはしない）。</summary>

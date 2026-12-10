@@ -262,6 +262,10 @@ Partial Public Class ExplorerForm
         StopWatching()
         ' 後ろに開いたときの利用は、読み込めなかった表示では数えない
         CurrentTab.PendingUsage = NavigationSource.None
+        ' zip の中らしい場所（名前が .zip の要素がある）なら、zip の中として扱う（読めていないので、ファイルに触れずに名前で決める。zip の中で使えない
+        ' 操作を、シェル・OS に渡さないため。02 §5.6。M4-106）
+        _archive = Core.Archives.ArchivePath.TrySplit(entry.Path, Function(candidate) True)
+        _archiveCatalog = Nothing
         ShowContents(New FolderContents(entry.Path, New List(Of FileEntry)()), keepMessage:=True)
         _tabShown = True
         If entry.SearchView IsNot Nothing Then

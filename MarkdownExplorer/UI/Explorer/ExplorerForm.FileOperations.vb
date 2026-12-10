@@ -73,6 +73,8 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private Async Sub DeleteSelection(toRecycleBin As Boolean)
         If FileOperationBusy() OrElse IsDisposed Then Return
+        ' zip の中の削除は M4-111
+        If RefuseInZipView() Then Return
         Dim paths As List(Of String) = SelectedItemsForOperation()
         If paths.Count = 0 Then Return
         Dim result As FileOperationResult = Await RunFileOperationAsync(
@@ -100,6 +102,8 @@ Partial Public Class ExplorerForm
             MessageLabel.Text = "検索結果には貼り付けられません"
             Return
         End If
+        ' zip の中への貼り付けは M4-111
+        If RefuseInZipView() Then Return
         ' 貼り付け先は、ふだんのフォルダだけ（絶対パスでない表示には貼り付けない）
         Dim target As String = CurrentFolder
         If FolderPath.Normalize(target) Is Nothing Then
@@ -340,6 +344,8 @@ Partial Public Class ExplorerForm
             MessageLabel.Text = "検索結果では、" & label & "を作れません"
             Return
         End If
+        ' zip の中の新規作成は M4-111
+        If RefuseInZipView() Then Return
         Dim folder As String = CurrentFolder
         If FolderPath.Normalize(folder) Is Nothing Then
             MessageLabel.Text = "ここには" & label & "を作れません"
@@ -418,6 +424,8 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private Sub BeginRename()
         If FileOperationBusy() OrElse IsRenaming() OrElse IsDisposed Then Return
+        ' zip の中の名前の変更は M4-111
+        If RefuseInZipView() Then Return
         Dim index As Integer = FocusedSelectedIndex()
         Dim isFolder As Boolean
         Dim path As String = RenameCandidateAt(index, isFolder)
@@ -625,6 +633,8 @@ Partial Public Class ExplorerForm
     ''' <summary>選んだ項目をクリップボードに入れる（cut なら切り取り。貼り付けた側が移す。02 §5.4）。標準エクスプローラにも貼り付けられる。</summary>
     Private Sub CopySelection(cut As Boolean)
         If IsDisposed Then Return
+        ' zip の中の項目は切り取れない（02 §5.6）。コピー（取り出す）は M4-109
+        If RefuseInZipView(If(cut, ZipCutNotice, ZipUnavailableNotice)) Then Return
         Dim paths As List(Of String) = SelectedItemsForOperation()
         If paths.Count = 0 Then Return
         Try
@@ -675,7 +685,11 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private Async Sub RevealSelectionInExplorer()
         If IsDisposed Then Return
-        Dim targets As List(Of RevealTarget) = ExplorerReveal.Plan(SelectedItemsForPin())
+        ' zip の中の項目・場所は、zip ファイルを選んで開く（02 §5.6。M4-106）
+        Dim items As List(Of Tuple(Of String, Boolean)) = SelectedItemsForPin().
+            Select(Function(item) If(IsZipVirtual(item.Item1, item.Item2), Tuple.Create(_archive.ZipPath, False), item)).
+            GroupBy(Function(item) item.Item1, StringComparer.OrdinalIgnoreCase).Select(Function(group) group.First()).ToList()
+        Dim targets As List(Of RevealTarget) = ExplorerReveal.Plan(items)
         If targets.Count = 0 Then Return
         If targets.Count > ExplorerReveal.MaxWindows Then
             MessageLabel.Text = "開くフォルダが多すぎます（" & ExplorerReveal.MaxWindows.ToString(Globalization.CultureInfo.InvariantCulture) & " か所まで）"
@@ -742,6 +756,11 @@ Partial Public Class ExplorerForm
         Dim matchingPath As String = Nothing
         Dim target As Tuple(Of String, Boolean) = TerminalTarget(matchingPath)
         If target Is Nothing Then Return
+        ' zip の中の場所は、ターミナルに渡せない（02 §5.6。M4-106）
+        If IsZipVirtual(target.Item1, target.Item2) Then
+            MessageLabel.Text = ZipUnavailableNotice
+            Return
+        End If
         Dim folder As String = Nothing
         _openingTerminal = True
         Try
@@ -827,6 +846,8 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private Async Sub ShowProperties()
         If IsDisposed Then Return
+        ' zip の中の項目・場所は、OS のプロパティ画面に渡せない（02 §5.6。M4-106）
+        If RefuseInZipView() Then Return
         Dim paths As List(Of String) = SelectedItemsForOperation()
         If paths.Count = 0 Then
             If IsShowingResults OrElse String.IsNullOrEmpty(CurrentFolder) Then Return
@@ -857,6 +878,8 @@ Partial Public Class ExplorerForm
         ' ドラッグしたら、名前のクリックでの名前の変更を始めない（M4-103）
         CancelClickRename()
         If e.Button <> MouseButtons.Left OrElse ItemList.SelectedIndices.Count = 0 OrElse IsRenaming() Then Return
+        ' zip の中の項目はドラッグできない（02 §5.6。M4-106）
+        If RefuseInZipView(ZipCutNotice) Then Return
         ' フォルダとその中の項目を一緒に選んだときは、フォルダだけを渡す（受け取った側が、フォルダを移した後に中の項目を見つけられないため）
         Dim paths As List(Of String) = FolderPath.RemoveNested(SelectedItemsForPin().Select(Function(item) item.Item1))
         If paths.Count = 0 Then Return
