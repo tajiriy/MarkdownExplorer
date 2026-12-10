@@ -215,4 +215,32 @@ Public Class ZipBrowserTests
         Assert.AreEqual(1, reads, "覚えた目録で探す")
     End Sub
 
+    ''' <summary>
+    ''' リンク先の項目（M4-108）: zip の中は目録から（フォルダ・ファイルの大きさ。大文字小文字は区別しない）、zip 自身・ふつうのパスは属性から（場所は Nothing）。
+    ''' ないものは FileNotFoundException。
+    ''' </summary>
+    <TestMethod>
+    Public Sub GetsLinkTargetsInsideZip()
+        Dim zip As String = Path.Combine(_folder, "a.zip")
+        WriteZip(zip, "docs/a.md", "docs/sub/", "img.png")
+        Dim plain As String = Path.Combine(_folder, "b.md")
+        File.WriteAllText(plain, "b")
+        Dim browser As New ZipBrowser(New ZipCatalogCache(Function(p) ZipCatalog.Read(p, Encoding.UTF8)), New MarkdownExplorer.Platform.FileAttributesReader())
+        Dim location As ArchivePath = Nothing
+        Dim item As FileEntry = browser.GetItem(Path.Combine(zip, "DOCS", "a.md"), location)
+        Assert.IsFalse(item.IsDirectory)
+        Assert.AreEqual(CLng("docs/a.md".Length), item.Size)
+        Assert.AreEqual(zip, location.ZipPath)
+        Assert.AreEqual("DOCS/a.md", location.InnerPath)
+        Assert.IsTrue(browser.GetItem(Path.Combine(zip, "docs", "sub"), location).IsDirectory)
+        Assert.IsTrue(browser.GetItem(Path.Combine(zip, "docs"), location).IsDirectory, "目録に項目のないフォルダ")
+        Dim self As FileEntry = browser.GetItem(zip, location)
+        Assert.IsFalse(self.IsDirectory, "zip 自身はファイル")
+        Assert.IsNull(location)
+        Assert.AreEqual(1L, browser.GetItem(plain, location).Size)
+        Assert.IsNull(location)
+        Assert.ThrowsExactly(Of FileNotFoundException)(Function() browser.GetItem(Path.Combine(zip, "none.md"), location))
+        Assert.ThrowsExactly(Of FileNotFoundException)(Function() browser.GetItem(Path.Combine(_folder, "none.md"), location))
+    End Sub
+
 End Class

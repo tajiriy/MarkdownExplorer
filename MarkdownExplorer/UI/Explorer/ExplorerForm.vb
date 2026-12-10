@@ -1020,8 +1020,8 @@ Public Class ExplorerForm
 
     ''' <summary>
     ''' 一覧の項目 entry（path）を、ほかの場所で開く（<see cref="OpenIndexElsewhere"/>・Ctrl+Enter）。フォルダと zip は newTab なら新しいタブ（後ろ）、
-    ''' そうでなければ新しいエクスプローラウィンドウ。Markdown は新しいビューワ。ほかのファイルには何もしない。zip の中の Markdown は、取り出して開く
-    ''' （M4-108）まで開けない。
+    ''' そうでなければ新しいエクスプローラウィンドウ。Markdown は新しいビューワ（zip の中の Markdown は、取り出してから。02 §5.6。M4-108）。ほかのファイルには
+    ''' 何もしない。
     ''' </summary>
     Private Sub OpenEntryElsewhere(path As String, entry As FileEntry, newTab As Boolean)
         Dim insideArchive As Boolean = IsZipInnerPath(path)
@@ -1030,7 +1030,8 @@ Public Class ExplorerForm
                 If newTab Then OpenFolderInNewTab(path, NavigationSource.List) Else OpenNewWindow(path, NavigationSource.List)
             Case OpenActionKind.OpenInViewer
                 If insideArchive Then
-                    MessageLabel.Text = ZipUnavailableNotice
+                    Dim location As Core.Archives.ArchivePath = ArchiveLocationOf(path)
+                    If location IsNot Nothing AndAlso Not location.IsRoot Then OpenArchiveFile(location, entry.Size, inViewer:=True, newWindow:=True)
                 Else
                     OpenInViewer(path, entry.Size, newWindow:=True)
                 End If
@@ -2114,8 +2115,11 @@ Public Class ExplorerForm
             Return
         End If
         If insideArchive Then
-            ' zip の中のファイルは、取り出して開く（M4-108）まで開けない
-            MessageLabel.Text = ZipUnavailableNotice
+            ' zip の中のファイルは、取り出してから開く（Markdown はビューワ、ほかは既定のアプリ。ショートカットもリンク先を解決せずに既定のアプリへ。02 §5.6。M4-108）
+            Dim location As Core.Archives.ArchivePath = ArchiveLocationOf(fullPath)
+            If location IsNot Nothing AndAlso Not location.IsRoot Then
+                OpenArchiveFile(location, entry.Size, inViewer:=action = OpenActionKind.OpenInViewer)
+            End If
             Return
         End If
         If action = OpenActionKind.OpenInViewer Then

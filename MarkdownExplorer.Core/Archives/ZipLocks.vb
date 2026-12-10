@@ -226,4 +226,41 @@ Namespace Archives
 
     End Class
 
+    ''' <summary>
+    ''' 関所（場所ごとの読み込みの関所。04 §14）に入る前に取った待ち合わせ（<see cref="ZipLocks"/>）を、関所の中の作業へ渡す（04 §15。M4-108）。作業は
+    ''' 使い始めるときに <see cref="TryClaim"/> し（False なら、呼び出し側がもう放したので読まない）、終えたら <see cref="Release"/> する。呼び出し側は関所の
+    ''' 結果を受けたら <see cref="Abandon"/> する: 作業が使い始めていなければそこで放し、使い始めていれば作業が終えたときに放す（関所が時間切れで待つのを
+    ''' やめても、作業が zip を読んでいる間は放さない）。
+    ''' </summary>
+    Public NotInheritable Class ZipLockHandoff
+
+        Private Const Waiting As Integer = 0
+        Private Const Claimed As Integer = 1
+        Private Const Abandoned As Integer = 2
+
+        Private ReadOnly _lease As IDisposable
+        Private _state As Integer = Waiting
+
+        Public Sub New(lease As IDisposable)
+            If lease Is Nothing Then Throw New ArgumentNullException(NameOf(lease))
+            _lease = lease
+        End Sub
+
+        ''' <summary>作業が使い始める（呼び出し側がもう放していたら False）。</summary>
+        Public Function TryClaim() As Boolean
+            Return Interlocked.CompareExchange(_state, Claimed, Waiting) = Waiting
+        End Function
+
+        ''' <summary>作業が使い終えた（放す）。</summary>
+        Public Sub Release()
+            _lease.Dispose()
+        End Sub
+
+        ''' <summary>呼び出し側が結果を受けた（作業が使い始めていなければ放す）。</summary>
+        Public Sub Abandon()
+            If Interlocked.CompareExchange(_state, Abandoned, Waiting) = Waiting Then _lease.Dispose()
+        End Sub
+
+    End Class
+
 End Namespace

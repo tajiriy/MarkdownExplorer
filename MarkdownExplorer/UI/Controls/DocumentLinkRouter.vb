@@ -1,4 +1,5 @@
 ﻿Imports System.ComponentModel
+Imports MarkdownExplorer.Core.Archives
 Imports MarkdownExplorer.Core.Documents
 Imports MarkdownExplorer.Core.FileSystem
 Imports MarkdownExplorer.Core.Logging
@@ -7,13 +8,17 @@ Imports MarkdownExplorer.Platform
 ''' <summary>本文のローカルのリンクの開き方（<see cref="DocumentLinkRouter"/> が確かめた後に、呼んだ側が開く）。</summary>
 Friend NotInheritable Class LocalLinkRequest
 
-    Friend Sub New(action As LocalLinkAction, path As String, size As Long, fragment As String, newWindow As Boolean)
+    Friend Sub New(action As LocalLinkAction, path As String, size As Long, fragment As String, newWindow As Boolean, Optional archive As ArchivePath = Nothing)
         Me.Action = action
         Me.Path = path
         Me.Size = size
         Me.Fragment = fragment
         Me.NewWindow = newWindow
+        Me.Archive = archive
     End Sub
+
+    ''' <summary>リンク先が zip の中（zip 自身は除く）なら、その場所（02 §5.6。M4-108。ふだんのパスなら Nothing）。</summary>
+    Friend ReadOnly Property Archive As ArchivePath
 
     ''' <summary>開き方（フォルダ・Markdown・その他のファイル。04 §7.1）。</summary>
     Friend ReadOnly Property Action As LocalLinkAction
@@ -37,6 +42,7 @@ End Class
 ''' シェル・フォルダの読み込みを始めないので、後で（UI スレッドのメッセージで）開く。http(s)・mailto は既定のアプリで開く。開かない種類のリンクは、開かなかった
 ''' ことを知らせる。ローカルのリンクは、表示中の文書と別の共有を指すものを開く前に確かめ、フォルダかどうかを場所ごとの関所を通して UI スレッドの外で確かめて
 ''' （NAS が応答しないときに固めない）から、開き方を呼んだ側に渡す（フォルダ・Markdown・その他のファイルの開き方は、プレビューとビューワで違う）。
+''' リンク先が zip の中なら、フォルダかファイルかを目録で決める（04 §15。M4-108。zip 自身は、ほかのファイルと同じ）。
 ''' </summary>
 Friend NotInheritable Class DocumentLinkRouter
 
@@ -100,21 +106,27 @@ Friend NotInheritable Class DocumentLinkRouter
                                                              "リンクを開く", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2)
                 If answer <> DialogResult.Yes OrElse _owner.IsDisposed Then Return
             End If
-            Dim reader As New FileAttributesReader()
-            Dim result As GateResult(Of FileEntry) = Await AppServices.PreviewReads.RunAsync(path, Function() reader.GetEntry(path))
+            Dim browser As New ZipBrowser(AppServices.ZipCatalogs, New FileAttributesReader())
+            Dim result As GateResult(Of Tuple(Of FileEntry, ArchivePath)) = Await AppServices.PreviewReads.RunAsync(path,
+                Function()
+                    Dim location As ArchivePath = Nothing
+                    Dim entry As FileEntry = browser.GetItem(path, location)
+                    Return Tuple.Create(entry, location)
+                End Function)
             If _owner.IsDisposed Then Return
             If result.Outcome <> GateOutcome.Completed Then
                 _showMessage("リンク先を確かめられませんでした（ネットワークの場所が応答しません）: " & path)
                 Return
             End If
-            Dim action As LocalLinkAction = ContentPolicy.DecideLocalLink(path, result.Value.IsDirectory, AppServices.Settings.General.MarkdownExtensions)
-            _openLocal(New LocalLinkRequest(action, path, If(result.Value.IsDirectory, 0L, result.Value.Size), target.Fragment, newWindow))
+            Dim item As FileEntry = result.Value.Item1
+            Dim action As LocalLinkAction = ContentPolicy.DecideLocalLink(path, item.IsDirectory, AppServices.Settings.General.MarkdownExtensions)
+            _openLocal(New LocalLinkRequest(action, path, If(item.IsDirectory, 0L, item.Size), target.Fragment, newWindow, result.Value.Item2))
         Catch ex As Win32Exception
             ' 既定のアプリがない・開けない（mailto でメールのアプリがないなど）
             AppServices.Log.Write(LogLevel.Warning, _name & "のリンクを既定のアプリで開けなかった: " & ShortenLink(href), ex)
             If Not _owner.IsDisposed Then _showMessage("リンクを開けませんでした（" & ex.Message & "）")
-        Catch ex As Exception When LocationChecker.IsExpected(ex)
-            ' リンク先がない・アクセス拒否・切断など（想定内）
+        Catch ex As Exception When LocationChecker.IsExpected(ex) OrElse TypeOf ex Is IO.InvalidDataException
+            ' リンク先がない・アクセス拒否・切断・zip として読めないなど（想定内）
             AppServices.Log.Write(LogLevel.Info, _name & "のリンク先を開けなかった: " & ShortenLink(href) & "（" & ex.GetType().Name & "）")
             If Not _owner.IsDisposed Then _showMessage("リンク先を開けませんでした。" & DocumentReader.FailureText(ex, Nothing))
         Catch ex As Exception

@@ -152,8 +152,9 @@ Partial Public Class ExplorerForm
     End Function
 
     ''' <summary>
-    ''' zip の中を出しているときの、項目の右クリックのメニュー（02 §5.5 の「zip の中の右クリック」。M4-106 の分）: 開く・新しいタブで開く・新しいウィンドウで
-    ''' 開く（フォルダ 1 つ）、パスのコピー。「その他のオプションを確認」は出さない（Shift でも、このメニュー）。
+    ''' zip の中を出しているときの、項目の右クリックのメニュー（02 §5.5 の「zip の中の右クリック」。M4-106・M4-108 の分）: 開く・新しいタブで開く・新しい
+    ''' ウィンドウで開く（フォルダ 1 つ）、開く（Markdown 以外のファイル 1 つ。取り出して既定のアプリで）、ビューワで開く・新しいウィンドウで開く（Markdown
+    ''' 1 つ。取り出して）、パスのコピー。「その他のオプションを確認」は出さない（Shift でも、このメニュー）。
     ''' </summary>
     Private Sub ShowZipItemMenu(position As Point)
         If IsDisposed OrElse IsRenaming() OrElse _showingContextMenu OrElse ItemList.SelectedIndices.Count = 0 Then Return
@@ -167,6 +168,15 @@ Partial Public Class ExplorerForm
             items.Add(New AppMenuItem("開く" & vbTab & "Enter", AddressOf OpenFocusedSelection))
             items.Add(New AppMenuItem("新しいタブで開く" & vbTab & "Ctrl+Enter", Sub() OpenIndexElsewhere(FocusedSelectedIndex(), newTab:=True)))
             items.Add(New AppMenuItem("新しいウィンドウで開く", Sub() OpenIndexElsewhere(FocusedSelectedIndex(), newTab:=False)))
+            items.Add(Nothing)
+        ElseIf selected.Count = 1 Then
+            ' ファイルは、取り出してから開く（M4-108）
+            If IsMarkdownName(FolderPath.GetName(selected(0).Item1)) Then
+                items.Add(New AppMenuItem("ビューワで開く" & vbTab & "Enter", AddressOf OpenFocusedSelection))
+                items.Add(New AppMenuItem("新しいウィンドウで開く" & vbTab & "Ctrl+Enter", Sub() OpenIndexElsewhere(FocusedSelectedIndex(), newTab:=False)))
+            Else
+                items.Add(New AppMenuItem("開く" & vbTab & "Enter", AddressOf OpenFocusedSelection))
+            End If
             items.Add(Nothing)
         End If
         items.Add(New AppMenuItem("パスのコピー" & vbTab & "Ctrl+Shift+C", AddressOf CopySelectionPaths))

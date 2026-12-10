@@ -94,6 +94,22 @@ Namespace Preview
             Return New PreviewTarget(kind) With {._Path = path, ._Size = If(isFolder, 0L, size), ._LastWriteTimeUtc = lastWriteTimeUtc, ._IsCloudOnly = isCloudOnly AndAlso Not isFolder}
         End Function
 
+        ''' <summary>
+        ''' zip の中の項目（02 §5.6。M4-108）。種類は <see cref="ForItem"/> と同じに決め、パスは zip の中のパスの形（<see cref="Archives.ArchivePath.FullPath"/>）。
+        ''' 大きさは展開後の大きさ。クラウドのみかは、プレビューするときに zip の属性で見る。
+        ''' </summary>
+        Public Shared Function ForArchiveItem(location As Archives.ArchivePath, isFolder As Boolean, size As Long, lastWriteTimeUtc As DateTime,
+                                              markdownExtensions As IEnumerable(Of String), Optional textExtensions As IEnumerable(Of String) = Nothing) As PreviewTarget
+            If location Is Nothing Then Throw New ArgumentNullException(NameOf(location))
+            If location.IsRoot Then Throw New ArgumentException("zip の中の項目ではありません: " & location.ZipPath, NameOf(location))
+            Dim target As PreviewTarget = ForItem(location.FullPath, isFolder, size, lastWriteTimeUtc, markdownExtensions, textExtensions:=textExtensions)
+            target._Archive = location
+            Return target
+        End Function
+
+        ''' <summary>zip の中の項目なら、その場所（ふだんの項目なら Nothing。M4-108）。</summary>
+        Public ReadOnly Property Archive As Archives.ArchivePath
+
         ''' <summary>読まない項目（未接続のルートの中など）。reason は読まない理由（画面に出す文）。</summary>
         Public Shared Function ForUnreachable(path As String, size As Long, lastWriteTimeUtc As DateTime, reason As String) As PreviewTarget
             If String.IsNullOrEmpty(path) Then Throw New ArgumentException("パスが空です。", NameOf(path))

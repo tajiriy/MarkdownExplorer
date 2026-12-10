@@ -67,9 +67,11 @@ Namespace Archives
         ''' <summary>
         ''' zip（zipPath。大きさ zipLength・更新日時 zipLastWriteTimeUtc は、目録を読んだときのもの）の entry を取り出したファイルのパス。置き場のファイルが取り出した
         ''' ときのままなら、取り出さずに返す。取り出さない項目は <see cref="ZipExtractException"/>、中身が目録と合わない・壊れているときは
-        ''' <see cref="InvalidDataException"/>（目録を読んだ後に zip が変わったときも）。取り消したら <see cref="OperationCanceledException"/>。
+        ''' <see cref="InvalidDataException"/>（目録を読んだ後に zip が変わったときも）。取り消したら <see cref="OperationCanceledException"/>。written は、
+        ''' 取り出すときに書いたバイト数を受ける（進み具合。取り出さないときは呼ばない）。
         ''' </summary>
-        Public Function GetFile(zipPath As String, zipLength As Long, zipLastWriteTimeUtc As DateTime, entry As ZipEntryInfo, token As CancellationToken) As String
+        Public Function GetFile(zipPath As String, zipLength As Long, zipLastWriteTimeUtc As DateTime, entry As ZipEntryInfo, token As CancellationToken,
+                                Optional written As Action(Of Long) = Nothing) As String
             If entry Is Nothing Then Throw New ArgumentNullException(NameOf(entry))
             If entry.IsDirectory Then Throw New ArgumentException("フォルダの項目は取り出せません: " & entry.Name, NameOf(entry))
             Dim problem As ZipExtractProblem = ZipExtractor.CheckEntry(entry)
@@ -83,7 +85,7 @@ Namespace Archives
                     If IsCurrent(target, entry) Then Return target
                     token.ThrowIfCancellationRequested()
                     WriteSource(folder, zipPath, zipLength, zipLastWriteTimeUtc)
-                    ZipExtractor.Extract(zipPath, entry, target, token)
+                    ZipExtractor.Extract(zipPath, entry, target, token, written)
                     If _afterExtract IsNot Nothing Then
                         Dim marked As Boolean = False
                         Try

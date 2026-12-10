@@ -157,6 +157,28 @@ Friend NotInheritable Class AppServices
     End Sub
 
     ''' <summary>
+    ''' zip のパスごとの読み書きの待ち合わせ（04 §15。M4-108。取り出しは共有、中の書き直しは排他）。アプリで 1 つを共有する（ウィンドウをまたいで）。
+    ''' </summary>
+    Friend Shared ReadOnly Property ZipLocks As New Core.Archives.ZipLocks()
+
+    ''' <summary>
+    ''' zip の中のファイルを取り出す窓口（02 §5.6。04 §15。M4-108）。置き場は起動ごとの一時フォルダの <c>zip\</c>（初めて取り出すときに作る）で、取り出した
+    ''' ファイルには zip の「インターネットから来た」印を写す。保存先を用意する前は Nothing。どのスレッドから使ってもよい（読み書きは UI スレッドの外で）。
+    ''' </summary>
+    Friend Shared ReadOnly Property ZipItems As Core.Archives.ZipItemFetcher
+        Get
+            If _paths Is Nothing Then Return Nothing
+            Return ZipItemsHolder.Value
+        End Get
+    End Property
+
+    Private Shared ReadOnly ZipItemsHolder As New Lazy(Of Core.Archives.ZipItemFetcher)(
+        Function()
+            Dim cache As New Core.Archives.ZipCache(IO.Path.Combine(RunTempFolder, "zip"), AddressOf ZoneIdentifier.CopyMark)
+            Return New Core.Archives.ZipItemFetcher(ZipCatalogs, New FileAttributesReader(), cache)
+        End Function)
+
+    ''' <summary>
     ''' 独自スタイル（02 §7.8・04 §7。M4-74）の一覧と、選んでいる独自スタイルの中身。アプリで 1 つを共有する（ウィンドウごとには読まない）。UI スレッドで使う。
     ''' </summary>
     Friend Shared ReadOnly Property UserStyles As New UserStyleService()

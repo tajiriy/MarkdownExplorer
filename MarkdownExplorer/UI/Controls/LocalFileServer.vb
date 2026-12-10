@@ -1,4 +1,5 @@
 ﻿Imports System.IO
+Imports MarkdownExplorer.Core.Archives
 Imports MarkdownExplorer.Core.Documents
 Imports MarkdownExplorer.Core.FileSystem
 Imports MarkdownExplorer.Core.Logging
@@ -9,7 +10,8 @@ Imports Microsoft.Web.WebView2.Core
 '''
 ''' - <c>https://file.mdexplorer.example/…</c>: Markdown が参照する画像（M2-07）。許可規則（<see cref="ContentPolicy.CheckLocalFile"/>）に合う画像だけを
 '''   返す。画像として読み込む要求（<c>ResourceContext</c> が <c>Image</c>）にだけ応える（SVG を文書として開くと、中のスクリプトが CSP なしで動くため）。
-'''   要求の URL は <see cref="System.Uri"/> を通さずに戻す（<see cref="LocalFileUrl"/>）。
+'''   要求の URL は <see cref="System.Uri"/> を通さずに戻す（<see cref="LocalFileUrl"/>）。zip の中の画像（zip の中の文書の相対の画像など）は、関所の中で
+'''   zip の中かを確かめ、置き場に取り出してから返す（zip がクラウドのみ・書き直している間は、代わりの画像。04 §15。M4-108）。
 ''' - <c>https://view.mdexplorer.example/&lt;トークン&gt;/…</c>: 表示中のファイル自体（PDF・画像。M2-07a）。今の表示対象（<see cref="View"/>）の URL
 '''   だけに応える（表示対象を変えると、古い URL には応えない）。MIME 型は拡張子で決める。画像は <c>Image</c> の要求だけ、PDF は内蔵のビューアが
 '''   読む要求すべて（遷移を含む。遷移を許すのは PDF のときだけ。<see cref="IsViewDocument"/>）。
@@ -106,7 +108,7 @@ Friend NotInheritable Class LocalFileServer
             deferral = e.GetDeferral()
             Dim result As GateResult(Of ServedFile)
             Try
-                Dim work As Func(Of ServedFile) = Function() ServedFileReader.Read(plan.Path, _entries, plan.MaxBytes, plan.AllowCloudDownload)
+                Dim work As Func(Of ServedFile) = Function() ReadPlanned(plan, plan.AllowCloudDownload)
                 If Not isFile AndAlso plan.AllowCloudDownload Then
                     ' 表示中のファイル（PDF・画像）を、利用者が「表示する（ダウンロードされます）」で読むときは、5 秒で打ち切らず、同じ場所のほかの読み込みも
                     ' 塞がない（M2 のレビュー）
@@ -114,15 +116,15 @@ Friend NotInheritable Class LocalFileServer
                 ElseIf plan.AllowCloudDownload Then
                     ' 本文が参照する画像で、ダウンロードを許すもの（ビューワ）: まずダウンロードせずに関所の順番で読み、クラウドのみと分かったものだけを、
                     ' 長い読み込みでダウンロードする（プレビューの順番を長く塞がない。M3-00a）
-                    result = Await _gate.RunAsync(path, Function() ServedFileReader.Read(plan.Path, _entries, plan.MaxBytes, allowCloudDownload:=False))
+                    result = Await _gate.RunAsync(path, Function() ReadPlanned(plan, allowCloudDownload:=False))
                     If result.Outcome = GateOutcome.Completed AndAlso result.Value IsNot Nothing AndAlso result.Value.Kind = ServedFileKind.CloudOnly Then
                         result = Await _gate.RunLongAsync(path, work, ReadGate.LongReadTimeout)
                     End If
                 Else
                     result = Await _gate.RunAsync(path, work)
                 End If
-            Catch ex As Exception When LocationChecker.IsExpected(ex)
-                ' ファイルがない・アクセス拒否・切断など（想定内）
+            Catch ex As Exception When LocationChecker.IsExpected(ex) OrElse TypeOf ex Is InvalidDataException
+                ' ファイルがない・アクセス拒否・切断・壊れた zip など（想定内）
                 Respond(e, 404, "Not Found", "読めなかった（" & ex.GetType().Name & "）", path)
                 Return
             End Try
@@ -143,6 +145,14 @@ Friend NotInheritable Class LocalFileServer
                                         mimeType:="image/svg+xml")
                             Else
                                 Respond(e, 403, "Forbidden", "クラウドのみ（ダウンロードしてよいと指定されていない）", path)
+                            End If
+                        Case ServedFileKind.Unavailable
+                            ' zip がクラウドのみ・書き直している（M4-108）
+                            If plan.CloudPlaceholder Then
+                                Respond(e, 200, "OK", "zip の中の画像を今は取り出さないので、代わりの画像を返した", path,
+                                        content:=System.Text.Encoding.UTF8.GetBytes(read.Placeholder), mimeType:="image/svg+xml")
+                            Else
+                                Respond(e, 503, "Service Unavailable", "zip の中の画像を今は取り出さない", path)
                             End If
                         Case ServedFileKind.TooLarge
                             Respond(e, 413, "Payload Too Large", "大きすぎる（上限 " & (plan.MaxBytes \ (1024 * 1024)).ToString() & "MB）", path)
@@ -170,6 +180,21 @@ Friend NotInheritable Class LocalFileServer
             End If
         End Try
     End Sub
+
+    ''' <summary>
+    ''' plan のファイルを読む（関所の中で呼ぶ）。パスに名前が <c>.zip</c> の要素があり、zip の中（zip 自身は除く）なら、置き場に取り出してから読む（04 §15。
+    ''' M4-108。zip の中では allowCloudDownload にかかわらず、クラウドのみの zip は取り出さない）。
+    ''' </summary>
+    Private Function ReadPlanned(plan As ServePlan, allowCloudDownload As Boolean) As ServedFile
+        Dim fetcher As ZipItemFetcher = AppServices.ZipItems
+        If fetcher IsNot Nothing AndAlso ArchivePath.ZipCandidates(plan.Path).Count > 0 Then
+            Dim location As ArchivePath = New ZipBrowser(AppServices.ZipCatalogs, _entries).Split(plan.Path)
+            If location IsNot Nothing AndAlso Not location.IsRoot Then
+                Return ServedFileReader.ReadArchived(location, fetcher, AppServices.ZipLocks, _entries, plan.MaxBytes)
+            End If
+        End If
+        Return ServedFileReader.Read(plan.Path, _entries, plan.MaxBytes, allowCloudDownload)
+    End Function
 
     ''' <summary>Markdown が参照する画像（04 §7.1 の規則。UNC は表示中の文書と同じ共有の中だけ）。</summary>
     Private Function PlanLocalFile(e As CoreWebView2WebResourceRequestedEventArgs, requestUri As String) As ServePlan

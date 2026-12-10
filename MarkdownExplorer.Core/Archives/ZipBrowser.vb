@@ -73,6 +73,30 @@ Namespace Archives
         End Function
 
         ''' <summary>
+        ''' path の項目（本文のリンク先の振り分け。04 §7.1。M4-108）: zip の中（zip 自身は除く）なら目録から（フォルダは大きさ 0、ファイルは展開後の大きさと
+        ''' zip の中の更新日時）、そうでなければ属性を読む。zip の目録は、利用者がリンクを開いたので、クラウドのみの zip でも読む（ダウンロードされる）。
+        ''' location には、zip の中ならその場所を、そうでなければ（zip 自身も）Nothing を入れる。
+        ''' </summary>
+        ''' <exception cref="FileNotFoundException">ない（zip の中にもない）。</exception>
+        ''' <exception cref="InvalidDataException">zip として読めない。</exception>
+        Public Function GetItem(path As String, ByRef location As ArchivePath) As FileEntry
+            If String.IsNullOrEmpty(path) Then Throw New ArgumentException("パスが空です。", NameOf(path))
+            location = Split(path)
+            If location IsNot Nothing AndAlso location.IsRoot Then location = Nothing
+            If location Is Nothing Then Return _reader.GetEntry(path)
+            Dim catalog As ZipCatalog
+            Try
+                catalog = CatalogOf(location.ZipPath, Nothing)
+            Catch ex As DirectoryNotFoundException
+                Throw New FileNotFoundException(ex.Message, path, ex)
+            End Try
+            If catalog.FolderExists(location.InnerPath) Then Return New FileEntry(location.Name, FileAttributes.Directory, 0, DateTime.MinValue)
+            Dim entry As ZipEntryInfo = catalog.FindFile(location.InnerPath)
+            If entry Is Nothing Then Throw New FileNotFoundException("zip の中に見つかりません: " & location.FullPath, path)
+            Return New FileEntry(location.Name, FileAttributes.Normal, entry.UncompressedSize, entry.LastWriteTime.ToUniversalTime())
+        End Function
+
+        ''' <summary>
         ''' location の上（location は含まない）のフォルダのうち、zip の中に今もあるいちばん近いもの（<see cref="ArchivePath.FullPath"/>）。表示中の zip の中の
         ''' フォルダが消えたときに移る先（02 §5.6）。zip の根も上へたどる先に入れる（根は location が根でなければいつもある）。zip がない・読めない・location が
         ''' 根なら Nothing（呼び出し側が zip のあるフォルダから上をたどる）。利用者の操作ではないので、クラウドのみの zip は、目録を覚えていなければ読まずに
