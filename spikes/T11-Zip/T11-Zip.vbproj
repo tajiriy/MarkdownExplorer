@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    技術検証 T11（M4。06 §7.26）: zip の圧縮と、zip の中を見る・変えるの作りを決める前に確かめること。
+    Windows のシェルの zip フォルダー（zipfldr）に IFileOperation で任せられるか（空の zip への圧縮・中の削除・名前の変更・中へのコピー・取り出し・
+    新しいフォルダ）、System.IO.Compression で中を読む（名前の文字コード〔UTF-8 の印・Shift_JIS〕・読む間のシェルの書き換え）、長いパス、速さ。
+    本体のソリューションには入れない（spikes/README.md）。
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <RootNamespace>T11Zip</RootNamespace>
+    <AssemblyName>T11-Zip</AssemblyName>
+    <MyType>Empty</MyType>
+    <OptionStrict>On</OptionStrict>
+    <OptionExplicit>On</OptionExplicit>
+    <OptionInfer>Off</OptionInfer>
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <Prefer32Bit>false</Prefer32Bit>
+    <StartupObject>T11Zip.Program</StartupObject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="System.IO.Compression" />
+    <Reference Include="System.IO.Compression.FileSystem" />
+  </ItemGroup>
+
+</Project>

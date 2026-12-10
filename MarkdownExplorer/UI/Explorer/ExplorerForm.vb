@@ -875,6 +875,8 @@ Public Class ExplorerForm
     Protected Overrides Function ProcessCmdKey(ByRef msg As Message, keyData As Keys) As Boolean
         ' 一覧の上で名前を編集している間は、キーをすべて編集の窓に渡す（F5・Alt+← などで、編集の途中に表示が替わらないように。M3-16）
         If IsRenaming() Then Return False
+        ' 名前のクリックで名前の変更を待っている間のキーは、待つのをやめる（フォームで受けるキーは、一覧の窓に届かないため。M4-103）
+        CancelClickRename()
         ' 検索ボックスの ↑／↓・Enter・Tab・Esc と、一覧の Esc（02 §3.1 の表。M1-87）
         If ProcessSearchKey(keyData) Then Return True
         ' アドレスバーの候補の ↑／↓・Tab・Enter・Esc（02 §5.1、M1-97）
@@ -1809,8 +1811,11 @@ Public Class ExplorerForm
         Dim entry As FileEntry = _contents.Entries(e.ItemIndex)
         Dim key As String = IconKey.ForEntry(entry)
         Dim keyInfo As ShellIconInfo = KeyInfoFor(entry, key)
+        ' 名前を変えている項目は、新しい名前で出す（変え終えるまで。アイコン・種類は読み直しで直す。M4-102）
+        Dim name As String = entry.Name
+        If _pendingRename IsNot Nothing Then name = If(PendingNameFor(IO.Path.Combine(_contents.Path, entry.Name)), entry.Name)
         ' アイコンは名前の列を描くときに描く（行の高さを決める空白の絵を指し、システムのイメージリストの番号は Tag に持つ。M4-34a）
-        Dim item As New ListViewItem(entry.Name) With {.ImageIndex = 0, .Tag = If(key IsNot Nothing, keyInfo.Index, PerFileIconIndex(entry, keyInfo))}
+        Dim item As New ListViewItem(name) With {.ImageIndex = 0, .Tag = If(key IsNot Nothing, keyInfo.Index, PerFileIconIndex(entry, keyInfo))}
         item.SubItems.Add(If(entry.LastWriteTimeUtc = DateTime.MinValue, "", entry.LastWriteTimeUtc.ToLocalTime().ToString("yyyy/MM/dd HH:mm")))
         item.SubItems.Add(keyInfo.TypeName)
         item.SubItems.Add(FolderContents.FormatSize(entry))
@@ -1922,6 +1927,9 @@ Public Class ExplorerForm
         Return Await Task.Run(Function() contents.Sorted(column, descending, typeName))
     End Function
 
+    ''' <summary>並べ替えている中身（並べ替えの途中でなければ Nothing。名前を変え終えて中身を差し替えたら、並べ替え直すため。M4-102）。</summary>
+    Private _sortingContents As FolderContents
+
     ''' <summary>表示中の中身を、今の並べ替えの順に並べ直す。選択とフォーカスは同じ項目に残す。</summary>
     Private Async Sub ResortCurrent()
         ' 検索結果の列での並べ替えは M1-85a（ここはフォルダの一覧だけ）
@@ -1930,6 +1938,7 @@ Public Class ExplorerForm
         Dim version As Integer = _sortVersion
         Dim contents As FolderContents = _contents
         Dim sorted As FolderContents
+        _sortingContents = contents
         Try
             sorted = Await SortAsync(contents, _sortColumn, _sortDescending)
         Catch ex As Exception
@@ -1937,6 +1946,8 @@ Public Class ExplorerForm
             AppServices.Log.Write(LogLevel.Error, "並べ替えの途中で想定外のエラー: " & contents.Path, ex)
             If version = _sortVersion Then MessageLabel.Text = "並べ替えられません（" & ex.Message & "）"
             Return
+        Finally
+            If version = _sortVersion Then _sortingContents = Nothing
         End Try
         ' 並べ替えている間に、別の並べ替えやフォルダの移動、検索結果への切り替えがあったら捨てる
         If version <> _sortVersion OrElse contents IsNot _contents OrElse IsShowingResults Then Return

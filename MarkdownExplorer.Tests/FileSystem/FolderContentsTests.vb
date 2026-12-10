@@ -74,6 +74,26 @@ Public Class FolderContentsTests
         End Using
     End Sub
 
+    ''' <summary>名前を変え終えた後の差し替え（M4-102）: 位置・属性・大きさ・更新日時はそのまま。大文字小文字を区別せずに探し、なければ Nothing。元は変えない。</summary>
+    <TestMethod>
+    Public Sub WithRenamedKeepsPositionAndAttributes()
+        Dim time As New DateTime(2026, 12, 10, 1, 2, 3, DateTimeKind.Utc)
+        Dim contents As New FolderContents("D:\docs", {
+            New FileEntry("sub", FileAttributes.Directory, 0, time),
+            New FileEntry("b.md", FileAttributes.Archive Or FileAttributes.Hidden, 42, time),
+            New FileEntry("c.md", FileAttributes.Archive, 7, time)})
+        Dim renamed As FolderContents = contents.WithRenamed("B.MD", "zz.md")
+        Assert.AreEqual("D:\docs", renamed.Path)
+        CollectionAssert.AreEqual({"sub", "zz.md", "c.md"}, renamed.Entries.Select(Function(entry) entry.Name).ToArray())
+        Assert.AreEqual(FileAttributes.Archive Or FileAttributes.Hidden, renamed.Entries(1).Attributes)
+        Assert.AreEqual(42L, renamed.Entries(1).Size)
+        Assert.AreEqual(time, renamed.Entries(1).LastWriteTimeUtc)
+        Assert.AreSame(contents.Entries(0), renamed.Entries(0))
+        Assert.AreEqual("b.md", contents.Entries(1).Name, "元の中身は変えない")
+        Assert.IsNull(contents.WithRenamed("none.md", "x.md"))
+        Assert.AreEqual("新しい名前", contents.WithRenamed("sub", "新しい名前").Entries(0).Name)
+    End Sub
+
     ''' <summary>大きさは KB 単位で切り上げ、桁区切りを付ける（標準エクスプローラと同じ）。フォルダは空。</summary>
     <TestMethod>
     Public Sub FormatsSizeInKilobytes()

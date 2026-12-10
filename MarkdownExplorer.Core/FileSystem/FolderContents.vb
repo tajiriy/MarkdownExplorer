@@ -47,6 +47,22 @@ Namespace FileSystem
             Return New FolderContents(Path, FolderSort.Sort(Entries, column, descending, typeName))
         End Function
 
+        ''' <summary>
+        ''' 名前が oldName（大文字小文字を区別しない）の項目を、newName の項目に差し替えた中身を返す（位置・属性・大きさ・更新日時はそのまま。名前を変え終えた後、
+        ''' 読み直すまでの一覧に使う。02 §5.4。M4-102）。oldName の項目がなければ Nothing。元の中身は変えない。
+        ''' </summary>
+        Public Function WithRenamed(oldName As String, newName As String) As FolderContents
+            If String.IsNullOrEmpty(newName) Then Throw New ArgumentException("名前が空です。", NameOf(newName))
+            For index As Integer = 0 To Entries.Count - 1
+                Dim entry As FileEntry = Entries(index)
+                If Not String.Equals(entry.Name, oldName, StringComparison.OrdinalIgnoreCase) Then Continue For
+                Dim renamed As New List(Of FileEntry)(Entries)
+                renamed(index) = New FileEntry(newName, entry.Attributes, entry.Size, entry.LastWriteTimeUtc)
+                Return New FolderContents(Path, renamed)
+            Next
+            Return Nothing
+        End Function
+
         ''' <summary>ファイルの大きさを、標準エクスプローラと同じく KB 単位（切り上げ、桁区切り付き）で表す。フォルダは空にする。</summary>
         Public Shared Function FormatSize(entry As FileEntry) As String
             If entry Is Nothing Then Throw New ArgumentNullException(NameOf(entry))

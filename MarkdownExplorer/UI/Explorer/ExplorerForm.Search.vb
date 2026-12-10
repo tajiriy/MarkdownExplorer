@@ -1177,7 +1177,8 @@ Partial Public Class ExplorerForm
             Return
         End If
         Dim typeName As String = Nothing
-        Dim item As New ListViewItem(row.Name) With {.ImageIndex = 0, .Tag = ResultIconIndex(row, typeName)}
+        ' 名前を変えている行は、新しい名前で出す（M4-102）
+        Dim item As New ListViewItem(If(PendingNameFor(row.FullPath), row.Name)) With {.ImageIndex = 0, .Tag = ResultIconIndex(row, typeName)}
         ' ほかの列は、一覧に出している列の並びで作る（名前検索と本文検索で列が違う。M3-08）。見つからない・未接続の場所は、更新日時の列にその旨を出す
         For column As Integer = 1 To ItemList.Columns.Count - 1
             item.SubItems.Add(ResultCellText(row, ItemList.Columns(column), typeName))
@@ -1442,10 +1443,16 @@ Partial Public Class ExplorerForm
         Dim state As Drawing2D.GraphicsState = graphics.Save()
         Try
             graphics.SetClip(bounds)
-            x = DrawSegments(graphics, row.Name, row.NameHighlights, x, bounds, normal, emphasis)
-            If row.Alias IsNot Nothing Then
-                x = DrawSegments(graphics, " — ", Array.Empty(Of TextRange)(), x, bounds, muted, muted)
-                DrawSegments(graphics, row.Alias, row.AliasHighlights, x, bounds, muted, emphasis)
+            Dim pendingName As String = PendingNameFor(row.FullPath)
+            If pendingName IsNot Nothing Then
+                ' 名前を変えている間は、新しい名前だけを出す（一致の強調と別名を外す。02 §5.4。M4-102）
+                DrawSegments(graphics, pendingName, Array.Empty(Of TextRange)(), x, bounds, normal, emphasis)
+            Else
+                x = DrawSegments(graphics, row.Name, row.NameHighlights, x, bounds, normal, emphasis)
+                If row.Alias IsNot Nothing Then
+                    x = DrawSegments(graphics, " — ", Array.Empty(Of TextRange)(), x, bounds, muted, muted)
+                    DrawSegments(graphics, row.Alias, row.AliasHighlights, x, bounds, muted, emphasis)
+                End If
             End If
         Finally
             graphics.Restore(state)
@@ -1745,7 +1752,10 @@ Partial Public Class ExplorerForm
         End Select
     End Function
 
-    ''' <summary>text を、強調する範囲だけ太字・強調の色で、x から左詰めに描く。描き終えた右端を返す。</summary>
+    ''' <summary>
+    ''' text を、強調する範囲だけ太字・強調の色で、x から左詰めに描く。描き終えた右端を返す。graphics が Nothing なら描かずに測るだけ（名前のクリックで
+    ''' 名前の変更を始める範囲を、描くのと同じ幅で決めるため。M4-103）。
+    ''' </summary>
     Private Function DrawSegments(graphics As Graphics, text As String, highlights As IReadOnlyList(Of TextRange), x As Integer, bounds As Rectangle,
                                   normal As Color, emphasis As Color) As Integer
         Const flags As TextFormatFlags = TextFormatFlags.NoPadding Or TextFormatFlags.SingleLine Or TextFormatFlags.VerticalCenter Or TextFormatFlags.NoPrefix
@@ -1763,8 +1773,12 @@ Partial Public Class ExplorerForm
             Dim segment As String = text.Substring(position, [end] - position)
             Dim font As Font = If(isHighlight, bold, ItemList.Font)
             Dim area As New Rectangle(x, bounds.Y, Math.Max(0, bounds.Right - x), bounds.Height)
-            TextRenderer.DrawText(graphics, segment, font, area, If(isHighlight, emphasis, normal), flags)
-            x += TextRenderer.MeasureText(graphics, segment, font, New Size(Integer.MaxValue, bounds.Height), flags).Width
+            If graphics IsNot Nothing Then
+                TextRenderer.DrawText(graphics, segment, font, area, If(isHighlight, emphasis, normal), flags)
+                x += TextRenderer.MeasureText(graphics, segment, font, New Size(Integer.MaxValue, bounds.Height), flags).Width
+            Else
+                x += TextRenderer.MeasureText(segment, font, New Size(Integer.MaxValue, bounds.Height), flags).Width
+            End If
             position = [end]
             If isHighlight Then index += 1
         End While
