@@ -400,6 +400,22 @@ Namespace Editing
         End Function
 
         ''' <summary>
+        ''' リストの項目を足す（<see cref="BlockInsertion.ListItems"/>。M4-119。blockIndex は対象のブロック）。目印・番号が合わなければ何もしない。
+        ''' </summary>
+        Public Function InsertListItems(token As String, blockIndex As Integer, below As Boolean, texts As IEnumerable(Of String)) As EditAttempt
+            If Not ValidPlace(token, blockIndex) OrElse blockIndex < 0 OrElse texts Is Nothing Then Return EditAttempt.None
+            Return ApplyAttempt(BlockInsertion.ListItems(_text, _map, blockIndex, below, texts))
+        End Function
+
+        ''' <summary>
+        ''' 表の行を足す（<see cref="BlockInsertion.TableRows"/>。M4-119。row は見出しが 0、本文の行が 1 から）。目印・番号が合わなければ何もしない。
+        ''' </summary>
+        Public Function InsertTableRows(token As String, tableIndex As Integer, row As Integer, below As Boolean, rows As IEnumerable(Of String())) As EditAttempt
+            If Not ValidPlace(token, tableIndex) OrElse tableIndex < 0 OrElse rows Is Nothing Then Return EditAttempt.None
+            Return ApplyAttempt(BlockInsertion.TableRows(_text, _map, tableIndex, row, below, rows))
+        End Function
+
+        ''' <summary>
         ''' 履歴に足す。同じランの同じ番号の続きなら、前の組とまとめる（前の組の始め・消した文字のまま、入れた文字を今のランのソースにする。まとめた結果が
         ''' 元の文字と同じなら、組を捨てる）。保存した位置の直後はまとめない（保存した中身と、未保存の判定を崩さない）。打った文字は改行を含まないので、
         ''' 行はずれない。

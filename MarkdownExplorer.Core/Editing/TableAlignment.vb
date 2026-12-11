@@ -162,6 +162,30 @@ Namespace Editing
             Return New TextEdit(lines.StartOf(table.Table.DelimiterLine), line, result)
         End Function
 
+        ''' <summary>行のセルの数（行頭の印・前後の <c>|</c> を除き、エスケープしていない <c>|</c> で分けた数。M4-119）。</summary>
+        Friend Shared Function CellCount(line As String) As Integer
+            If line Is Nothing Then Throw New ArgumentNullException(NameOf(line))
+            Return SplitCells(line).Count
+        End Function
+
+        ''' <summary>
+        ''' 足す行（M4-119）。区切りの行（delimiterLine）の行頭の印と、先頭・末尾の <c>|</c> の有無に合わせ、セル（ソースに書く文字）を <c> | </c> で区切る
+        ''' （列の幅はそろえない）。先頭の <c>|</c> がない表でも、leadingPipe なら先頭に <c>| </c> を付ける。行の終わりの空白は除く。
+        ''' </summary>
+        Friend Shared Function NewRow(delimiterLine As String, cells As IList(Of String), leadingPipe As Boolean) As String
+            If delimiterLine Is Nothing Then Throw New ArgumentNullException(NameOf(delimiterLine))
+            If cells Is Nothing Then Throw New ArgumentNullException(NameOf(cells))
+            Dim prefix As String = LinePrefix.Match(delimiterLine).Value
+            Dim body As String = delimiterLine.Substring(prefix.Length).TrimEnd()
+            Dim leading As Boolean = leadingPipe OrElse body.StartsWith("|", StringComparison.Ordinal)
+            Dim trailing As Boolean = body.Length > 1 AndAlso body.EndsWith("|", StringComparison.Ordinal)
+            Dim builder As New StringBuilder(prefix)
+            If leading Then builder.Append("| ")
+            builder.Append(String.Join(" | ", cells))
+            If trailing Then builder.Append(" |")
+            Return builder.ToString().TrimEnd()
+        End Function
+
         ''' <summary>表の本文の行（bodyIndex。0 から）を消す置き換え（その 1 行と改行。最後の行なら前の改行）。</summary>
         Public Shared Function DeleteRow(text As String, table As EditBlock, bodyIndex As Integer) As TextEdit
             If text Is Nothing Then Throw New ArgumentNullException(NameOf(text))

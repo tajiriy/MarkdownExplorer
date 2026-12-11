@@ -5,6 +5,7 @@ Imports Markdig.Extensions.Emoji
 Imports Markdig.Extensions.Footnotes
 Imports Markdig.Extensions.Mathematics
 Imports Markdig.Extensions.Tables
+Imports Markdig.Extensions.TaskLists
 Imports Markdig.Extensions.Yaml
 Imports Markdig.Renderers.Html
 Imports Markdig.Syntax
@@ -51,6 +52,38 @@ Namespace Editing
 
         ''' <summary>見出しを除く行（表の中の順）。</summary>
         Public ReadOnly Property BodyLines As IReadOnlyList(Of Integer)
+
+    End Class
+
+    ''' <summary>リストの項目の、印の位置と、属するリストの情報（<see cref="EditBlock.ListItem"/>。項目を足すときに使う。M4）。</summary>
+    Public NotInheritable Class EditListItem
+
+        Friend Sub New(ordered As Boolean, bullet As Char, delimiter As Char, loose As Boolean, task As Boolean, markerStart As Integer)
+            Me.Ordered = ordered
+            Me.Bullet = bullet
+            Me.Delimiter = delimiter
+            Me.Loose = loose
+            Me.Task = task
+            Me.MarkerStart = markerStart
+        End Sub
+
+        ''' <summary>番号付きのリストか。</summary>
+        Public ReadOnly Property Ordered As Boolean
+
+        ''' <summary>箇条書きの印の文字（<c>-</c>・<c>*</c>・<c>+</c>。番号付きのリストでは使わない）。</summary>
+        Public ReadOnly Property Bullet As Char
+
+        ''' <summary>番号の後の区切り（<c>.</c>・<c>)</c>。箇条書きでは使わない）。</summary>
+        Public ReadOnly Property Delimiter As Char
+
+        ''' <summary>項目の間を空けたリスト（項目の間に空行がある）か。</summary>
+        Public ReadOnly Property Loose As Boolean
+
+        ''' <summary>チェックボックスの項目（<c>[ ]</c>・<c>[x]</c> で始まる）か。</summary>
+        Public ReadOnly Property Task As Boolean
+
+        ''' <summary>項目の印のソースの位置。</summary>
+        Public ReadOnly Property MarkerStart As Integer
 
     End Class
 
@@ -145,6 +178,17 @@ Namespace Editing
             End Set
         End Property
         Private _table As EditTable
+
+        ''' <summary>リストの項目の印とリストの情報（リストの項目のときだけ。M4）。</summary>
+        Public Property ListItem As EditListItem
+            Get
+                Return _listItem
+            End Get
+            Friend Set(value As EditListItem)
+                _listItem = value
+            End Set
+        End Property
+        Private _listItem As EditListItem
 
         ''' <summary>種類の名前（「段落」など。メニューの「&lt;種類&gt;を削除」）。</summary>
         Public ReadOnly Property Name As String
@@ -365,6 +409,11 @@ Namespace Editing
                 blocks(i).DeleteTarget = indexes(DeleteTargetOf(nodes(i), indexes))
                 Dim table As Table = TryCast(nodes(i), Table)
                 If table IsNot Nothing Then blocks(i).Table = TableLines(table, lines)
+                Dim listItem As ListItemBlock = TryCast(nodes(i), ListItemBlock)
+                Dim list As ListBlock = If(listItem IsNot Nothing, TryCast(listItem.Parent, ListBlock), Nothing)
+                If list IsNot Nothing AndAlso listItem.Span.Start >= 0 AndAlso listItem.Span.Start < source.Length Then
+                    blocks(i).ListItem = New EditListItem(list.IsOrdered, list.BulletType, list.OrderedDelimiter, list.IsLoose, IsTask(listItem), listItem.Span.Start)
+                End If
             Next
             For Each item As EditBlock In blocks
                 Dim top As Integer = item.Index
@@ -422,6 +471,13 @@ Namespace Editing
                 Case Else
                     Return True
             End Select
+        End Function
+
+        ''' <summary>チェックボックスの項目か（最初の中身が段落で、チェックボックスで始まる）。</summary>
+        Private Shared Function IsTask(item As ListItemBlock) As Boolean
+            If item.Count = 0 Then Return False
+            Dim paragraph As ParagraphBlock = TryCast(item(0), ParagraphBlock)
+            Return paragraph IsNot Nothing AndAlso paragraph.Inline IsNot Nothing AndAlso TypeOf paragraph.Inline.FirstChild Is TaskList
         End Function
 
         ''' <summary>番号を付けるブロック（表の行・セルとセルの中の段落、生の HTML、リンクの参照の定義、脚注のまとまり、空行は除く）。</summary>
