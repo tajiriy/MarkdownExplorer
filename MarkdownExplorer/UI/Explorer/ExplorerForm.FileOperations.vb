@@ -1,4 +1,5 @@
-﻿Imports MarkdownExplorer.Core.FileSystem
+﻿Imports MarkdownExplorer.Core.Archives
+Imports MarkdownExplorer.Core.FileSystem
 Imports MarkdownExplorer.Core.Index
 Imports MarkdownExplorer.Core.Logging
 Imports MarkdownExplorer.Core.Search
@@ -73,8 +74,11 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private Async Sub DeleteSelection(toRecycleBin As Boolean)
         If FileOperationBusy() OrElse IsDisposed Then Return
-        ' zip の中の削除は M4-111
-        If RefuseInZipView() Then Return
+        ' zip の中の削除は、zip を書き直す（ごみ箱には入らない。いつも確かめる。02 §5.6。M4-111）
+        If InZipView Then
+            DeleteZipSelection()
+            Return
+        End If
         Dim paths As List(Of String) = SelectedItemsForOperation()
         If paths.Count = 0 Then Return
         Dim result As FileOperationResult = Await RunFileOperationAsync(
@@ -102,8 +106,11 @@ Partial Public Class ExplorerForm
             MessageLabel.Text = "検索結果には貼り付けられません"
             Return
         End If
-        ' zip の中への貼り付けは M4-111
-        If RefuseInZipView() Then Return
+        ' zip の中への貼り付けは、zip を書き直す（02 §5.6。M4-111）
+        If InZipView Then
+            PasteIntoZip()
+            Return
+        End If
         ' 貼り付け先は、ふだんのフォルダだけ（絶対パスでない表示には貼り付けない）
         Dim target As String = CurrentFolder
         If FolderPath.Normalize(target) Is Nothing Then
@@ -173,15 +180,29 @@ Partial Public Class ExplorerForm
     ''' <summary>一覧の上で名前を編集している項目（M3-16）。</summary>
     Private NotInheritable Class RenameTarget
 
-        Friend Sub New(path As String, isFolder As Boolean, index As Integer)
+        ''' <summary>zipFolder・catalog は、zip の中の項目なら、項目のある zip の中のフォルダと、その目録（M4-111）。</summary>
+        Friend Sub New(path As String, isFolder As Boolean, index As Integer, Optional zipFolder As ArchivePath = Nothing, Optional catalog As ZipCatalog = Nothing,
+                       Optional isNewZipItem As Boolean = False)
             Me.Path = path
             Me.IsFolder = isFolder
             Me.Index = index
             Me.Name = IO.Path.GetFileName(path)
+            Me.ZipFolder = zipFolder
+            Me.Catalog = catalog
+            Me.IsNewZipItem = isNewZipItem
         End Sub
 
         Friend ReadOnly Property Path As String
         Friend ReadOnly Property IsFolder As Boolean
+
+        ''' <summary>zip の中の項目なら、項目のある zip の中のフォルダ（ふだんの項目なら Nothing。M4-111）。</summary>
+        Friend ReadOnly Property ZipFolder As ArchivePath
+
+        ''' <summary>zip の中の項目なら、編集を始めたときの zip の目録（同じ名前の確かめと、書き直す前の指紋に使う）。</summary>
+        Friend ReadOnly Property Catalog As ZipCatalog
+
+        ''' <summary>zip の中に作る、まだ zip にない仮の項目（名前が決まったら作る。02 §5.6。M4-111）。</summary>
+        Friend ReadOnly Property IsNewZipItem As Boolean
 
         ''' <summary>一覧の行の番号。</summary>
         Friend ReadOnly Property Index As Integer
@@ -344,8 +365,11 @@ Partial Public Class ExplorerForm
             MessageLabel.Text = "検索結果では、" & label & "を作れません"
             Return
         End If
-        ' zip の中の新規作成は M4-111
-        If RefuseInZipView() Then Return
+        ' zip の中の新規作成は、仮の項目で名前を決めてから zip を書き直す（02 §5.6。M4-111）
+        If InZipView Then
+            CreateZipItem(kind)
+            Return
+        End If
         Dim folder As String = CurrentFolder
         If FolderPath.Normalize(folder) Is Nothing Then
             MessageLabel.Text = "ここには" & label & "を作れません"
@@ -424,22 +448,33 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private Sub BeginRename()
         If FileOperationBusy() OrElse IsRenaming() OrElse IsDisposed Then Return
-        ' zip の中の名前の変更は M4-111
-        If RefuseInZipView() Then Return
         Dim index As Integer = FocusedSelectedIndex()
         Dim isFolder As Boolean
         Dim path As String = RenameCandidateAt(index, isFolder)
         If path Is Nothing Then Return
-        _renaming = New RenameTarget(path, isFolder, index)
+        If InZipView Then
+            ' zip の中では、項目のある場所と目録を覚える（変えるときに zip を書き直す。M4-111）。目録を読めていなければ変えない
+            If _archiveCatalog Is Nothing Then Return
+            StartRename(New RenameTarget(path, isFolder, index, _archive, _archiveCatalog))
+        Else
+            StartRename(New RenameTarget(path, isFolder, index))
+        End If
+    End Sub
+
+    ''' <summary>target の行の名前を、一覧の上で編集し始める（始められなければ False）。</summary>
+    Private Function StartRename(target As RenameTarget) As Boolean
+        _renaming = target
         ItemList.LabelEdit = True
-        ItemList.EnsureVisible(index)
-        ItemList.Items(index).BeginEdit()
+        ItemList.EnsureVisible(target.Index)
+        ItemList.Items(target.Index).BeginEdit()
         If NativeMethods.GetListViewEditControl(ItemList.Handle) = IntPtr.Zero Then
             ' 始められなかった。元に戻す
             _renaming = Nothing
             ItemList.LabelEdit = False
+            Return False
         End If
-    End Sub
+        Return True
+    End Function
 
     ''' <summary>
     ''' 一覧の行 index の項目の名前を変えられるなら、そのパス（isFolder にフォルダか）。変えられない行（範囲の外・検索結果の見出し・未接続の行・ドライブの
@@ -496,6 +531,20 @@ Partial Public Class ExplorerForm
         e.CancelEdit = True
         Dim label As String = e.Label
         Dim shown As PendingRename = Nothing
+        If target IsNot Nothing AndAlso target.IsNewZipItem Then
+            ' zip の中に作る仮の項目は、Esc でも初めの名前で作る。決めた名前（確かめを通らなければ初めの名前）をすぐ出す（02 §5.6。M4-111）
+            If Not FileOperationBusy() Then
+                Dim chosen As String = If(label Is Nothing, target.Name, FileNameRules.Clean(label))
+                shown = New PendingRename(target.Path, If(FileNameRules.Check(chosen) = FileNameProblem.None, chosen, target.Name))
+                _pendingRename = shown
+            End If
+            BeginInvoke(New MethodInvoker(
+                Sub()
+                    If _renaming Is Nothing Then ItemList.LabelEdit = False
+                    CommitNewZipItem(target, label, shown)
+                End Sub))
+            Return
+        End If
         If target IsNot Nothing AndAlso label IsNot Nothing AndAlso Not FileOperationBusy() Then
             Dim newName As String = FileNameRules.Clean(label)
             If Not String.Equals(newName, target.Name, StringComparison.Ordinal) AndAlso FileNameRules.Check(newName) = FileNameProblem.None Then
@@ -548,6 +597,11 @@ Partial Public Class ExplorerForm
             If FileNameRules.ExtensionChanges(target.Name, newName, target.IsFolder) AndAlso
                MessageBox.Show(Me, "拡張子を変えると、ファイルが使えなくなることがあります。" & vbCrLf & "名前を「" & newName & "」に変えますか?", "名前の変更",
                                MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) <> DialogResult.Yes Then Return
+            If target.ZipFolder IsNot Nothing Then
+                ' zip の中の項目は、zip を書き直して変える（M4-111）
+                Await CommitZipRenameAsync(target, newName)
+                Return
+            End If
             Dim parent As String = FolderPath.GetParent(target.Path)
             Dim newPath As String = IO.Path.Combine(parent, newName)
             ' 同じ名前の項目があれば変えない（大文字小文字だけを変えるときは自分なので見ない。UI スレッドの外で確かめる）

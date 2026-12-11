@@ -17,6 +17,9 @@ Public Class ZipProgressForm
     ''' <summary>キャンセルを受けた（ボタンを押せなくし、「キャンセルしています…」を出している）。</summary>
     Private _canceling As Boolean
 
+    ''' <summary>zip を置き換えている（取り消せないので、ボタンを押せなくしている。02 §5.6）。</summary>
+    Private _replacing As Boolean
+
     ''' <summary>今の項目の名前（ラベルの幅に合わせて略す前のもの）。</summary>
     Private _itemName As String = ""
 
@@ -55,10 +58,18 @@ Public Class ZipProgressForm
 
     ''' <summary>キャンセルを受けた表示にする（「キャンセルしています…」。ボタンを押せなくする）。持ち主が取り消したとき（ウィンドウを閉じるなど）にも呼ぶ。</summary>
     Friend Sub ShowCanceling()
-        If IsDisposed Then Return
+        If IsDisposed OrElse _replacing Then Return
         _canceling = True
         CancelZipButton.Enabled = False
         OperationLabel.Text = "キャンセルしています…"
+    End Sub
+
+    ''' <summary>zip の中の変更で、置き換えを始めた表示にする（「zip を置き換えています…」。取り消せないので、ボタンを押せなくする。02 §5.6）。</summary>
+    Friend Sub ShowReplacing()
+        If IsDisposed Then Return
+        _replacing = True
+        CancelZipButton.Enabled = False
+        OperationLabel.Text = "zip を置き換えています…"
     End Sub
 
     ''' <summary>持ち主が閉じる（処理を終えた・片付け終えた）。</summary>
@@ -93,7 +104,7 @@ Public Class ZipProgressForm
     End Sub
 
     Private Sub RequestCancel()
-        If _canceling Then Return
+        If _canceling OrElse _replacing Then Return
         ShowCanceling()
         RaiseEvent CancelRequested(Me, EventArgs.Empty)
     End Sub

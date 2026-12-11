@@ -152,9 +152,10 @@ Partial Public Class ExplorerForm
     End Function
 
     ''' <summary>
-    ''' zip の中を出しているときの、項目の右クリックのメニュー（02 §5.5 の「zip の中の右クリック」。M4-106・M4-108・M4-109 の分）: 開く・新しいタブで開く・
+    ''' zip の中を出しているときの、項目の右クリックのメニュー（02 §5.5 の「zip の中の右クリック」。M4-106・M4-108・M4-109・M4-111）: 開く・新しいタブで開く・
     ''' 新しいウィンドウで開く（フォルダ 1 つ）、開く（Markdown 以外のファイル 1 つ。取り出して既定のアプリで）、ビューワで開く・新しいウィンドウで開く
-    ''' （Markdown 1 つ。取り出して）、コピー（取り出してクリップボードへ）、パスのコピー。「その他のオプションを確認」は出さない（Shift でも、このメニュー）。
+    ''' （Markdown 1 つ。取り出して）、コピー（取り出してクリップボードへ）・削除・名前の変更（1 つ）、パスのコピー。「その他のオプションを確認」は出さない
+    ''' （Shift でも、このメニュー）。
     ''' </summary>
     Private Sub ShowZipItemMenu(position As Point)
         If IsDisposed OrElse IsRenaming() OrElse _showingContextMenu OrElse ItemList.SelectedIndices.Count = 0 Then Return
@@ -180,6 +181,9 @@ Partial Public Class ExplorerForm
             items.Add(Nothing)
         End If
         items.Add(New AppMenuItem("コピー" & vbTab & "Ctrl+C", Sub() CopySelection(False)))
+        items.Add(New AppMenuItem("削除" & vbTab & "Delete", Sub() DeleteSelection(toRecycleBin:=True)))
+        ' メニューが閉じてから編集を始める（M4-111）
+        If selected.Count = 1 Then items.Add(New AppMenuItem("名前の変更" & vbTab & "F2", Sub() BeginInvoke(New MethodInvoker(AddressOf BeginRename))))
         items.Add(Nothing)
         items.Add(New AppMenuItem("パスのコピー" & vbTab & "Ctrl+Shift+C", AddressOf CopySelectionPaths))
         TrackZipMenu(position, items,
@@ -191,19 +195,50 @@ Partial Public Class ExplorerForm
     End Sub
 
     ''' <summary>
-    ''' zip の中を出しているときの、空いた所の右クリックのメニュー（02 §5.5 の「zip の中の右クリック」。M4-106・M4-109 の分）: 最新の情報に更新、すべて展開
-    ''' （表示中の zip のすべて）、パスのコピー（表示中の zip の中のパス）。
+    ''' zip の中を出しているときの、空いた所の右クリックのメニュー（02 §5.5 の「zip の中の右クリック」。M4-106・M4-109・M4-111）: 新規作成 ▸（フォルダー・
+    ''' テキスト ドキュメント・Markdown）、貼り付け、最新の情報に更新、すべて展開（表示中の zip のすべて）、パスのコピー（表示中の zip の中のパス）。選ばれたら、
+    ''' 表示中の場所が替わっていない・項目を選んでいないことを確かめてから、キーと同じ処理を呼ぶ。
     ''' </summary>
     Private Sub ShowZipBackgroundMenu(position As Point)
         If IsDisposed OrElse IsRenaming() OrElse _showingContextMenu Then Return
         Dim folder As String = CurrentFolder
         Dim zipPath As String = _archive.ZipPath
-        Dim items As New List(Of AppMenuItem) From {
-            New AppMenuItem("最新の情報に更新" & vbTab & "F5", AddressOf Reload),
-            New AppMenuItem("すべて展開", Sub() ExtractAll(zipPath)),
-            New AppMenuItem("パスのコピー" & vbTab & "Ctrl+Shift+C", AddressOf CopySelectionPaths)}
-        TrackZipMenu(position, items,
-                     Function() InZipView AndAlso String.Equals(CurrentFolder, folder, StringComparison.OrdinalIgnoreCase) AndAlso ItemList.SelectedIndices.Count = 0)
+        Dim actions As New Dictionary(Of Integer, MethodInvoker) From {
+            {1, Sub() CreateNewItem(NewItemKind.Folder)},
+            {2, Sub() CreateNewItem(NewItemKind.TextDocument)},
+            {3, Sub() CreateNewItem(NewItemKind.MarkdownDocument)},
+            {4, AddressOf PasteFiles},
+            {5, AddressOf Reload},
+            {6, Sub() ExtractAll(zipPath)},
+            {7, AddressOf CopySelectionPaths}}
+        Dim command As Integer
+        _showingContextMenu = True
+        Try
+            Using menu As New PopupMenu()
+                Dim create As PopupMenu = menu.AddSubmenu("新規作成")
+                create.Add(1, "フォルダー" & vbTab & "Ctrl+Shift+N")
+                create.Add(2, "テキスト ドキュメント")
+                create.Add(3, "Markdown")
+                menu.AddSeparator()
+                menu.Add(4, "貼り付け" & vbTab & "Ctrl+V", ClipboardHasFiles())
+                menu.Add(5, "最新の情報に更新" & vbTab & "F5")
+                menu.AddSeparator()
+                menu.Add(6, "すべて展開")
+                menu.Add(7, "パスのコピー" & vbTab & "Ctrl+Shift+C")
+                command = menu.Track(Handle, position.X, position.Y)
+            End Using
+            If command <= 0 OrElse IsDisposed OrElse Not actions.ContainsKey(command) Then Return
+            If Not InZipView OrElse Not String.Equals(CurrentFolder, folder, StringComparison.OrdinalIgnoreCase) OrElse ItemList.SelectedIndices.Count > 0 Then
+                MessageLabel.Text = "表示中の場所か選んでいる項目が替わったので、実行しませんでした"
+                Return
+            End If
+            actions(command).Invoke()
+        Catch ex As Exception
+            AppServices.Log.Write(LogLevel.Warning, "zip の中の空いた所の右クリックメニューを出せなかった・実行できなかった", ex)
+            If Not IsDisposed Then MessageLabel.Text = "右クリックメニューの項目を実行できませんでした（" & ex.Message & "）"
+        Finally
+            _showingContextMenu = False
+        End Try
     End Sub
 
     ''' <summary>

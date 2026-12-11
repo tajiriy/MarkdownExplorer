@@ -66,9 +66,9 @@ Public Class ZipRewriterTests
         Return ZipCatalog.Read(zip, ShiftJis)
     End Function
 
-    Private Shared Sub Rewrite(zip As String, changes As ZipChanges, Optional rewriter As ZipRewriter = Nothing)
+    Private Shared Sub Rewrite(zip As String, changes As ZipChanges, Optional rewriter As ZipRewriter = Nothing, Optional replacing As Action = Nothing)
         Dim target As ZipRewriter = If(rewriter, New ZipRewriter(NullLog.Instance, ShiftJis))
-        target.Rewrite(zip, CatalogOf(zip).Fingerprint, changes, Nothing, CancellationToken.None)
+        target.Rewrite(zip, CatalogOf(zip).Fingerprint, changes, Nothing, CancellationToken.None, replacing)
     End Sub
 
     ''' <summary>ZipArchive で読んだ項目の名前と中身（フォルダは Nothing）。</summary>
@@ -155,7 +155,12 @@ Public Class ZipRewriterTests
         changes.AddFile("added.md", added)
         changes.AddFile("README.md", replacement)
         changes.AddEmptyFile("manual\blank.txt")
-        Rewrite(zip, changes)
+        Dim reports As New List(Of ZipProgress)()
+        Call New ZipRewriter(NullLog.Instance, ShiftJis).Rewrite(zip, CatalogOf(zip).Fingerprint, changes, New SynchronousProgress(AddressOf reports.Add), CancellationToken.None)
+        ' 書き終えたら、間引かずに全体を終えた進み具合を知らせる
+        Assert.IsTrue(reports.Count > 0)
+        Assert.IsTrue(reports.Last().TotalBytes > 0)
+        Assert.AreEqual(reports.Last().TotalBytes, reports.Last().DoneBytes)
 
         Dim entries As Dictionary(Of String, String) = ReadEntries(zip)
         CollectionAssert.AreEquivalent({"manual/", "manual/guide.md", "manual/sub/deep.md", "empty/", "added.md", "README.md", "manual/blank.txt"}, entries.Keys.ToArray())
@@ -339,7 +344,8 @@ Public Class ZipRewriterTests
         Dim failing As New ZipChanges()
         failing.Delete("a.txt")
         failing.AddFile("missing.txt", Path.Combine(_folder, "src", "missing.txt"))
-        Assert.ThrowsExactly(Of ZipSourceException)(Sub() Rewrite(zip, failing))
+        Dim replacingCount As Integer = 0
+        Assert.ThrowsExactly(Of ZipSourceException)(Sub() Rewrite(zip, failing, replacing:=Sub() replacingCount += 1))
         CollectionAssert.AreEqual(before, IO.File.ReadAllBytes(zip))
         Assert.AreEqual(0, HiddenFiles().Length)
 
@@ -348,10 +354,27 @@ Public Class ZipRewriterTests
             changes.Delete("a.txt")
             Dim progress As New SynchronousProgress(Sub(value) cancellation.Cancel())
             Assert.ThrowsExactly(Of OperationCanceledException)(
-                Sub() Call New ZipRewriter(NullLog.Instance, ShiftJis).Rewrite(zip, CatalogOf(zip).Fingerprint, changes, progress, cancellation.Token))
+                Sub() Call New ZipRewriter(NullLog.Instance, ShiftJis).Rewrite(zip, CatalogOf(zip).Fingerprint, changes, progress, cancellation.Token,
+                                                                               Sub() replacingCount += 1))
         End Using
         CollectionAssert.AreEqual(before, IO.File.ReadAllBytes(zip))
         Assert.AreEqual(0, HiddenFiles().Length)
+        ' 取り消しを受ける間は、置き換えの合図を出さない
+        Assert.AreEqual(0, replacingCount)
+
+        ' 置き換えの合図は、取り消しを受けなくなってから 1 回だけ（置き換える前）
+        Dim done As New ZipChanges()
+        done.Delete("a.txt")
+        Dim replacedBefore As Boolean = False
+        Dim signaling As New ZipRewriter(NullLog.Instance, ShiftJis,
+                                         Sub(temporary, target, backup)
+                                             replacedBefore = replacingCount > 0
+                                             IO.File.Replace(temporary, target, backup, True)
+                                         End Sub)
+        Rewrite(zip, done, signaling, Sub() replacingCount += 1)
+        Assert.AreEqual(1, replacingCount)
+        Assert.IsTrue(replacedBefore)
+        CollectionAssert.AreEquivalent({"b.txt"}, ReadEntries(zip).Keys.ToArray())
     End Sub
 
     ''' <summary>置き換えが zip を退避先へ移した後に失敗する（ERROR_UNABLE_TO_MOVE_REPLACEMENT_2 の形）と、元の zip を戻す。退避先もないときは一時ファイルを移す。</summary>

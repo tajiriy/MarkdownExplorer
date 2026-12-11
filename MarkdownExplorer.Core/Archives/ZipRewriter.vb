@@ -225,9 +225,11 @@ Namespace Archives
         ''' <summary>
         ''' zipPath の zip の中を changes のとおりに書き直す。expectedFingerprint は、一覧を出したときの目録の指紋（<see cref="ZipCatalog.Fingerprint"/>）。
         ''' 書き直さないときは <see cref="ZipRewriteException"/>（わけつき）、zip が壊れているときは <see cref="InvalidDataException"/>、足すファイルを読めない
-        ''' ときは <see cref="ZipSourceException"/>。取り消しは、置き換えを始める前まで受ける。
+        ''' ときは <see cref="ZipSourceException"/>。取り消しは、置き換えを始める前まで受ける。replacing は、取り消しを受けなくなったとき（置き換えの直前の
+        ''' 確かめに入るとき）に 1 回だけ呼ぶ（作業のスレッドで。画面がキャンセルを押せなくする。02 §5.6）。
         ''' </summary>
-        Public Sub Rewrite(zipPath As String, expectedFingerprint As String, changes As ZipChanges, progress As IProgress(Of ZipProgress), token As CancellationToken)
+        Public Sub Rewrite(zipPath As String, expectedFingerprint As String, changes As ZipChanges, progress As IProgress(Of ZipProgress), token As CancellationToken,
+                           Optional replacing As Action = Nothing)
             If String.IsNullOrEmpty(zipPath) Then Throw New ArgumentException("zip のパスが空です。", NameOf(zipPath))
             If String.IsNullOrEmpty(expectedFingerprint) Then Throw New ArgumentException("目録の指紋が空です。", NameOf(expectedFingerprint))
             If changes Is Nothing Then Throw New ArgumentNullException(NameOf(changes))
@@ -257,6 +259,7 @@ Namespace Archives
                     ' (3) 読み直して確かめる
                     Verify(temporary, items)
                     token.ThrowIfCancellationRequested()
+                    replacing?.Invoke()
                     ' (4) 置き換える直前に、zip が一覧を出したときのままかをもう一度確かめる（名前を替えて置き換えられたなど。ここから先は取り消さない）
                     If Not String.Equals(ZipCatalog.Read(zipPath, _legacyEncoding).Fingerprint, expectedFingerprint, StringComparison.Ordinal) Then
                         Throw New ZipRewriteException(ZipRewriteProblem.Changed, zipPath)
@@ -355,6 +358,7 @@ Namespace Archives
                     WriteFile(item, output, buffer, reporter, token)
                 End If
             Next
+            reporter.Finish()
             Dim centralOffset As Long = output.Position
             For Each item As RewriteItem In items
                 Dim record As Byte() = CentralRecordOf(item)
@@ -925,6 +929,7 @@ Namespace Archives
             Private ReadOnly _watch As Diagnostics.Stopwatch = Diagnostics.Stopwatch.StartNew()
             Private _last As Long = -ReportIntervalMilliseconds
             Private _done As Long
+            Private _itemName As String
 
             Public Sub New(progress As IProgress(Of ZipProgress), total As Long)
                 _progress = progress
@@ -933,11 +938,18 @@ Namespace Archives
 
             Public Sub Report(itemName As String, delta As Long)
                 _done = Math.Min(_total, _done + delta)
+                _itemName = itemName
                 If _progress Is Nothing Then Return
                 Dim now As Long = _watch.ElapsedMilliseconds
                 If now - _last < ReportIntervalMilliseconds Then Return
                 _last = now
                 _progress.Report(New ZipProgress(itemName, _done, _total))
+            End Sub
+
+            ''' <summary>項目を書き終えた（間引かずに、全体を終えた進み具合を知らせる。置き換えに入る前に、窓が途中の割合のまま残らないように）。</summary>
+            Public Sub Finish()
+                _done = _total
+                If _progress IsNot Nothing Then _progress.Report(New ZipProgress(_itemName, _total, _total))
             End Sub
 
         End Class

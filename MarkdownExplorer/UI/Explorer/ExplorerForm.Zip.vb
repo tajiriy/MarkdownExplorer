@@ -14,6 +14,9 @@ Partial Public Class ExplorerForm
     ''' <summary>OS のシャットダウン・ログオフで、取り消した zip の処理が書きかけを消し終えるのを待つ時間の上限。</summary>
     Private Shared ReadOnly ZipShutdownWait As TimeSpan = TimeSpan.FromSeconds(5)
 
+    ''' <summary>OS のシャットダウン・ログオフで、zip の中の変更の置き換え（取り消せない）が終わるのを待つ時間の上限（02 §5.6）。</summary>
+    Private Shared ReadOnly ZipReplaceShutdownWait As TimeSpan = TimeSpan.FromSeconds(30)
+
     ''' <summary>動いている zip の処理（1 つだけ。なければ Nothing）。</summary>
     Private _zipJob As ZipJob
 
@@ -40,6 +43,20 @@ Partial Public Class ExplorerForm
         ''' <summary>動いている裏の作業（なければ Nothing）。シャットダウンでは、これが書きかけを消し終えるのを待つ。</summary>
         Friend Property Work As Task
 
+        ''' <summary>
+        ''' zip の中の変更で、置き換えを始めた（もう取り消せない。02 §5.6）。作業のスレッドが書き、UI スレッド（閉じるとき）が読むので、Volatile で読み書きする。
+        ''' </summary>
+        Friend Property Replacing As Boolean
+            Get
+                Return Volatile.Read(_replacing)
+            End Get
+            Set(value As Boolean)
+                Volatile.Write(_replacing, value)
+            End Set
+        End Property
+
+        Private _replacing As Boolean
+
         ''' <summary>始めてからの時間。</summary>
         Friend ReadOnly Property Elapsed As TimeSpan
             Get
@@ -60,7 +77,14 @@ Partial Public Class ExplorerForm
             AddHandler _form.CancelRequested, Sub(sender, e) Cancel()
             If _last IsNot Nothing Then _form.ReportProgress(_last)
             If Cancellation.IsCancellationRequested Then _form.ShowCanceling()
+            If Replacing Then _form.ShowReplacing()
             _form.Show(owner)
+        End Sub
+
+        ''' <summary>置き換えを始めた（窓を出していれば、キャンセルを押せなくする）。</summary>
+        Friend Sub ShowReplacing()
+            Replacing = True
+            If _form IsNot Nothing AndAlso Not _form.IsDisposed Then _form.ShowReplacing()
         End Sub
 
         ''' <summary>取り消す（窓を出していれば「キャンセルしています…」にする）。</summary>
@@ -237,12 +261,15 @@ Partial Public Class ExplorerForm
     Private Sub ExplorerForm_ZipFormClosing(sender As Object, e As FormClosingEventArgs) Handles MyBase.FormClosing
         Dim job As ZipJob = _zipJob
         If job Is Nothing OrElse e.Cancel Then Return
-        job.Cancel()
+        ' 置き換えを始めていたら取り消せないので、取り消さずに終わるのを待つ（02 §5.6）
+        Dim replacing As Boolean = job.Replacing
+        If Not replacing Then job.Cancel()
         If e.CloseReason = CloseReason.WindowsShutDown Then
             Dim work As Task = job.Work
             If work Is Nothing Then Return
             Try
-                If Not work.Wait(ZipShutdownWait) Then AppServices.Log.Write(LogLevel.Warning, "シャットダウンで、取り消した zip の処理が時間内に終わらないまま閉じる")
+                ' 置き換えを始めていたら取り消せないので、置き換え終えるのを待つ（02 §5.6）
+                If Not work.Wait(If(replacing OrElse job.Replacing, ZipReplaceShutdownWait, ZipShutdownWait)) Then AppServices.Log.Write(LogLevel.Warning, "シャットダウンで、取り消した zip の処理が時間内に終わらないまま閉じる")
             Catch ex As AggregateException
                 ' 取り消し・失敗（書きかけは作業が消している。記録だけ）
                 AppServices.Log.Write(LogLevel.Debug, "シャットダウンで zip の処理を取り消した", ex)
@@ -251,7 +278,7 @@ Partial Public Class ExplorerForm
         End If
         e.Cancel = True
         _closeAfterZipJob = True
-        AppServices.Log.Write(LogLevel.Info, "zip の処理の途中で閉じようとしたので、取り消してから閉じる")
+        AppServices.Log.Write(LogLevel.Info, If(replacing, "zip の置き換えの途中で閉じようとしたので、置き換え終えてから閉じる", "zip の処理の途中で閉じようとしたので、取り消してから閉じる"))
     End Sub
 
 End Class
