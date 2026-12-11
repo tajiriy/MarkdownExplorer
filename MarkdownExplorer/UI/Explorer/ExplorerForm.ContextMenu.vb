@@ -351,7 +351,7 @@ Partial Public Class ExplorerForm
 
     ''' <summary>
     ''' 一覧の空いた所の右クリック（何も選んでいないときのアプリケーションキーも）で、アプリのメニューを出す（02 §5.5。07 §1 の 314。M4-71）: 新規作成 ▸
-    ''' （フォルダー・テキスト ドキュメント・Markdown）、貼り付け、最新の情報に更新、ビューワで開く（M4-101）・VS Code で開く（VS Code が見つからなければ出さない。
+    ''' （フォルダー・ショートカット〔OS のウィザード。M4-114〕・テキスト ドキュメント・Markdown）、貼り付け、最新の情報に更新、ビューワで開く（M4-101）・VS Code で開く（VS Code が見つからなければ出さない。
     ''' M4-97）・ターミナルで開く・ピン留め・パスのコピー・プロパティ（どれも表示中のフォルダ。キーと同じ処理で、何も選んでいないときは表示中のフォルダに効く）。検索結果・候補の表示（どこに作るかが見えない）と、ふだんのフォルダで
     ''' ない表示では出さない。OS 標準の背景のメニューは出さない（07 §4 の 8）。選ばれたら、表示中のフォルダが替わっていない・項目を選んでいないことを
     ''' 確かめてから呼ぶ。
@@ -373,13 +373,16 @@ Partial Public Class ExplorerForm
             {8, AddressOf CopySelectionPaths},
             {9, AddressOf ShowProperties},
             {10, Sub() OpenFolderInVsCode(folder, Nothing)},
-            {11, Sub() OpenFolderInViewer(folder, Nothing)}}
+            {11, Sub() OpenFolderInViewer(folder, Nothing)},
+            {12, AddressOf CreateShortcutWithWizard}}
         Dim command As Integer
         _showingContextMenu = True
         Try
             Using menu As New PopupMenu()
                 Dim create As PopupMenu = menu.AddSubmenu("新規作成")
                 create.Add(1, "フォルダー" & vbTab & "Ctrl+Shift+N")
+                create.Add(12, "ショートカット")
+                create.AddSeparator()
                 create.Add(2, "テキスト ドキュメント")
                 create.Add(3, "Markdown")
                 menu.AddSeparator()

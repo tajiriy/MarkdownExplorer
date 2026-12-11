@@ -75,9 +75,33 @@ Namespace Platform
     End Class
 
     ''' <summary>
+    ''' 出しているショートカットの作成ウィザード（<see cref="ShortcutCreator.StartWizardAsync"/>。M4-114）。TooLongPath があれば、ウィザードを出していない
+    ''' （置くファイルのパスがウィザードに渡せない）。
+    ''' </summary>
+    Friend NotInheritable Class ShortcutWizard
+
+        Friend Sub New(process As Process, placeholderPath As String, tooLongPath As String)
+            Me.Process = process
+            Me.PlaceholderPath = placeholderPath
+            Me.TooLongPath = tooLongPath
+        End Sub
+
+        ''' <summary>ウィザードのプロセス（rundll32。出していなければ Nothing）。</summary>
+        Friend ReadOnly Property Process As Process
+
+        ''' <summary>置いたファイル（ふだんの形。出していなければ Nothing）。</summary>
+        Friend ReadOnly Property PlaceholderPath As String
+
+        ''' <summary>ウィザードに渡せないパス（渡せたら Nothing）。</summary>
+        Friend ReadOnly Property TooLongPath As String
+
+    End Class
+
+    ''' <summary>
     ''' ショートカット（.lnk）を作る（02 §5.4、04 §9 の「ショートカットの作成」。M4-113〜M4-115）。名前は Core の <see cref="ShortcutNames"/> で決める。項目ごとに、
     ''' リンク先の ID リストを先に作り、それから最後の名前を空のファイルで押さえて、<c>IShellLinkW</c> で保存する（押さえてからは保存だけ。ショートカットの種類は
-    ''' 複製する）。シェル API なので、UI スレッドの外の STA スレッドで呼ぶ（04 §14）。
+    ''' 複製する）。シェル API なので、UI スレッドの外の STA スレッドで呼ぶ（04 §14）。「新規作成 ▸ ショートカット」では、空のファイルを置いて OS の
+    ''' 「ショートカットの作成」ウィザードを起こす（M4-114）。
     ''' </summary>
     Friend NotInheritable Class ShortcutCreator
 
@@ -244,6 +268,99 @@ Namespace Platform
             Return info.DisplayName
         End Function
 
+        ''' <summary>
+        ''' 出しているウィザードの置いたファイル（ふだんの形。大文字小文字によらない）。終わるまで、次に置くファイルの名前と重ねない（ウィザードがキャンセルで
+        ''' 消した直後に同じ名前で置くと、前のウィザードの片付けが新しいファイルを消すため。02 §5.4。07 §1 の 360）。
+        ''' </summary>
+        Private Shared ReadOnly ActivePlaceholders As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+
+        ''' <summary>
+        ''' フォルダ folder に置くファイル（「新しいショートカット.lnk」。重なれば番号を付ける。出しているほかのウィザードの置いたファイルの名前とも重ねない）を
+        ''' 作り、OS の「ショートカットの作成」ウィザードを起こす（UI スレッドの外で。M4-114）。置くファイルのパスがウィザードに渡せなければ、何もせずに
+        ''' TooLongPath を入れて返す。置けない・起こせないときは例外（起こせなければ置いたファイルを消す）。ウィザードは、完了すると付けた名前でショートカットを
+        ''' 作って置いたファイルを消し、キャンセルすると置いたファイルを消す（07 §1 の 359）。終わりは <see cref="WaitWizardAsync"/> で待つ。
+        ''' </summary>
+        Friend Shared Function StartWizardAsync(folder As String, log As ILog) As Task(Of ShortcutWizard)
+            If String.IsNullOrEmpty(folder) Then Throw New ArgumentException("パスが空です。", NameOf(folder))
+            Return Task.Run(Function() StartWizard(folder, log))
+        End Function
+
+        Private Shared Function StartWizard(folder As String, log As ILog) As ShortcutWizard
+            Dim placeholder As String = Nothing
+            For attempt As Integer = 1 To ReserveTries
+                Dim name As String = FileNameRules.UniqueFileName(ShortcutNames.NewShortcutName, Function(candidate) IsPlaceholderTaken(IO.Path.Combine(folder, candidate)))
+                If name Is Nothing Then Throw New ShortcutNameException("ショートカットの名前を決められませんでした")
+                Dim path As String = IO.Path.Combine(folder, name)
+                If Not ShortcutNames.CanUseWizard(path) Then Return New ShortcutWizard(Nothing, Nothing, path)
+                Try
+                    Using stream As New IO.FileStream(LongPath.ToExtended(path), IO.FileMode.CreateNew, IO.FileAccess.Write, IO.FileShare.None)
+                    End Using
+                    placeholder = path
+                    Exit For
+                Catch ex As IO.IOException When IsExists(ex)
+                    ' 確かめた後に同じ名前の項目ができた。次の番号で試し直す
+                End Try
+            Next
+            If placeholder Is Nothing Then Throw New ShortcutNameException("ショートカットの名前を決められませんでした")
+            SyncLock ActivePlaceholders
+                ActivePlaceholders.Add(LongPath.ToNormal(placeholder))
+            End SyncLock
+            ' rundll32 と appwiz.cpl は System32 の絶対パスで渡し、作業フォルダも System32 にする（今のフォルダの同じ名前の DLL を読ませない。04 §9）
+            Dim system As String = Environment.GetFolderPath(Environment.SpecialFolder.System)
+            Dim info As New ProcessStartInfo(IO.Path.Combine(system, "rundll32.exe"),
+                                             ShortcutNames.WizardArguments(IO.Path.Combine(system, "appwiz.cpl"), placeholder)) With {
+                .UseShellExecute = False,
+                .WorkingDirectory = system}
+            Try
+                Dim process As Process = Process.Start(info)
+                If process Is Nothing Then Throw New InvalidOperationException("ウィザードを起こせませんでした")
+                Return New ShortcutWizard(process, placeholder, Nothing)
+            Catch
+                DeleteQuietly(placeholder, log)
+                ForgetPlaceholder(placeholder)
+                Throw
+            End Try
+        End Function
+
+        ''' <summary>
+        ''' ウィザードが閉じるのを待ち（スレッドを止めずに）、置いたファイルが空のまま残っていれば消す（ウィザードが途中で落ちた・終わらされたときなど。0 バイトの
+        ''' ファイルだけ）。プロセスを片付け、置いたファイルの名前を放す。
+        ''' </summary>
+        Friend Shared Async Function WaitWizardAsync(wizard As ShortcutWizard, log As ILog) As Task
+            If wizard Is Nothing OrElse wizard.Process Is Nothing Then Return
+            Dim process As Process = wizard.Process
+            Try
+                Dim exited As New TaskCompletionSource(Of Boolean)(TaskCreationOptions.RunContinuationsAsynchronously)
+                AddHandler process.Exited, Sub(sender, e) exited.TrySetResult(True)
+                process.EnableRaisingEvents = True
+                If process.HasExited Then exited.TrySetResult(True)
+                Await exited.Task.ConfigureAwait(False)
+                Dim leftover As New IO.FileInfo(LongPath.ToExtended(wizard.PlaceholderPath))
+                If leftover.Exists AndAlso leftover.Length = 0 Then
+                    log.Write(LogLevel.Info, "ショートカットのウィザードが閉じた後に、空の置いたファイルが残っていたので消す: " & wizard.PlaceholderPath)
+                    DeleteQuietly(wizard.PlaceholderPath, log)
+                End If
+            Finally
+                process.Dispose()
+                ForgetPlaceholder(wizard.PlaceholderPath)
+            End Try
+        End Function
+
+        ''' <summary>path が、ある項目か、出しているウィザードの置いたファイルか（置くファイルの名前に使わない）。</summary>
+        Private Shared Function IsPlaceholderTaken(path As String) As Boolean
+            SyncLock ActivePlaceholders
+                If ActivePlaceholders.Contains(LongPath.ToNormal(path)) Then Return True
+            End SyncLock
+            Return Exists(path)
+        End Function
+
+        ''' <summary>置いたファイルの名前を放す（次に置くファイルの名前に使えるようにする）。</summary>
+        Private Shared Sub ForgetPlaceholder(path As String)
+            SyncLock ActivePlaceholders
+                ActivePlaceholders.Remove(LongPath.ToNormal(path))
+            End SyncLock
+        End Sub
+
         ''' <summary>path の項目（ファイル・フォルダ・隠しも）があるか（<c>\\?\</c> を付けて調べる。04 §4.3）。</summary>
         Private Shared Function Exists(path As String) As Boolean
             Dim extended As String = LongPath.ToExtended(path)
@@ -256,13 +373,13 @@ Namespace Platform
             Return code = ErrorFileExists OrElse code = ErrorAlreadyExists
         End Function
 
-        ''' <summary>押さえたファイルを消す（消せなくても、作れなかったことのほうを伝えるので、ここでは投げずに記録する）。</summary>
+        ''' <summary>押さえた・置いたファイルを消す（消せなくても、作れなかったことのほうを伝えるので、ここでは投げずに記録する）。</summary>
         Private Shared Sub DeleteQuietly(path As String, log As ILog)
             Try
                 IO.File.Delete(LongPath.ToExtended(path))
             Catch ex As Exception When TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException
                 ' 消せなかった（使われている・アクセス拒否）。空のファイルが残るだけ
-                log.Write(LogLevel.Warning, "押さえた空のファイルを消せなかった: " & path, ex)
+                log.Write(LogLevel.Warning, "押さえた・置いた空のファイルを消せなかった: " & path, ex)
             End Try
         End Sub
 

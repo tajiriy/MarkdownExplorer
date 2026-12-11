@@ -1,7 +1,7 @@
 ﻿Namespace FileSystem
 
     ''' <summary>
-    ''' ショートカット（.lnk）を作るときの名前（02 §5.4。07 §1 の 359。M4-113〜M4-115）。名前は、標準エクスプローラの
+    ''' ショートカット（.lnk）を作るときの名前と、OS の「ショートカットの作成」ウィザードの引数（02 §5.4。07 §1 の 359。M4-113〜M4-115）。名前は、標準エクスプローラの
     ''' 「ショートカットの作成」（<c>link</c> の動詞）が作るものに合わせる: 「<c>a.txt - ショートカット.lnk</c>」（ファイルの拡張子を残す）、ショートカットの種類（.lnk・.url など）は
     ''' 複製。日本語の既定の設定の名前で、OS の名前の設定（<c>ShortcutNameTemplate</c>）と表示言語は見ない（07 §1 の 360）。重なったときの番号は
     ''' <see cref="FileNameRules.UniqueFileName"/>（.lnk の前に「 (2)」…）。
@@ -16,6 +16,9 @@
 
         ''' <summary>項目の名前の後ろに付ける文字（Windows の日本語の標準エクスプローラと同じ）。</summary>
         Public Const Suffix As String = " - ショートカット"
+
+        ''' <summary>「新規作成 ▸ ショートカット」で、ウィザードを出す前に置く空のファイルの名前（標準エクスプローラの古い版と同じ。M4-114）。</summary>
+        Public Const NewShortcutName As String = "新しいショートカット.lnk"
 
         ''' <summary>
         ''' OS がショートカットとして扱う種類（<c>HKCR</c> の ProgID に <c>IsShortcut</c> がある既定の種類）の拡張子。選ぶと、ショートカットを作らずに複製する
@@ -80,6 +83,31 @@
                 builder.Append(c)
             Next
             Return FileNameRules.Clean(builder.ToString())
+        End Function
+
+        ''' <summary>
+        ''' OS の「ショートカットの作成」ウィザードを出す rundll32 の引数（M4-114。04 §9）: 「<c>&lt;appwiz.cpl の絶対パス&gt;,NewLinkHere &lt;置いたファイル&gt;</c>」。
+        ''' 置いたファイルのパスは引用符で囲まない（rundll32 は残りの文字をそのまま渡し、ウィザードは囲まれたパスを扱えない。空白を含むパスもそのまま渡せる。
+        ''' 07 §1 の 359）。パスはふだんの形（<c>\\?\</c> を付けない）。
+        ''' </summary>
+        Public Shared Function WizardArguments(appletPath As String, placeholderPath As String) As String
+            If String.IsNullOrEmpty(appletPath) Then Throw New ArgumentException("パスが空です。", NameOf(appletPath))
+            If String.IsNullOrEmpty(placeholderPath) Then Throw New ArgumentException("パスが空です。", NameOf(placeholderPath))
+            Return appletPath & ",NewLinkHere " & LongPath.ToNormal(placeholderPath)
+        End Function
+
+        ''' <summary>
+        ''' 置いたファイルのパス placeholderPath を、ウィザードに渡せるか（M4-114）: 260 文字（<see cref="ShellPathLimit.MaxPath"/>）未満で、制御文字（改行など。
+        ''' 引数の区切りになる）と引用符を含まない。渡せなければ、ウィザードを出さずに知らせる。
+        ''' </summary>
+        Public Shared Function CanUseWizard(placeholderPath As String) As Boolean
+            If String.IsNullOrEmpty(placeholderPath) Then Return False
+            Dim normal As String = LongPath.ToNormal(placeholderPath)
+            If normal.Length >= ShellPathLimit.MaxPath Then Return False
+            For Each c As Char In normal
+                If c < " "c OrElse c = """"c Then Return False
+            Next
+            Return True
         End Function
 
     End Class

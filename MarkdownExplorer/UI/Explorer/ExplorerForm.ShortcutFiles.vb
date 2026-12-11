@@ -3,8 +3,8 @@ Imports MarkdownExplorer.Core.FileSystem
 Imports MarkdownExplorer.Core.Logging
 Imports MarkdownExplorer.Platform
 
-' エクスプローラウィンドウのショートカット（.lnk）の作成（02 §5.4、07 §1 の 359・360。M4-113〜M4-115）: 項目の右クリックの「ショートカットの作成」。作るのは
-' Platform の ShortcutCreator（STA の作業スレッド）。XML コメントは ExplorerForm.vb の側にだけ書く（部分クラスでは 1 つだけ）。
+' エクスプローラウィンドウのショートカット（.lnk）の作成（02 §5.4、07 §1 の 359・360。M4-113〜M4-115）: 項目の右クリックの「ショートカットの作成」と、
+' 空いた所の右クリックの「新規作成 ▸ ショートカット」（OS のウィザード）。作るのは Platform の ShortcutCreator（STA の作業スレッド）。XML コメントは ExplorerForm.vb の側にだけ書く（部分クラスでは 1 つだけ）。
 Partial Public Class ExplorerForm
 
     ''' <summary>OS のシャットダウン・ログオフで、作っている項目を終えるのを待つ時間の上限（02 §5.4）。</summary>
@@ -188,6 +188,80 @@ Partial Public Class ExplorerForm
         _selectAfterReload = New ReloadSelection(target, result.Created.Select(Function(path) IO.Path.GetFileName(path)).ToList(), rename:=False)
         ItemList.Focus()
         LoadFolder(target, -1, Nothing, refresh:=True)
+    End Sub
+
+    ''' <summary>
+    ''' 空いた所の右クリックの「新規作成 ▸ ショートカット」（02 §5.4。M4-114）: 表示中のフォルダに置くファイル（「新しいショートカット.lnk」）を作り、OS の
+    ''' 「ショートカットの作成」ウィザードを出す。置く前に場所を確かめる（置いている間は、ファイル操作をしている間と同じに扱う）。ウィザードを出している間もアプリは
+    ''' 使える。ウィザードが閉じたら、置いたフォルダを索引に反映し、このウィンドウがそのフォルダを表示していて監視していなければ読み直す（ウィンドウを閉じても
+    ''' 待って片付ける。作ったショートカットは選ばない）。検索結果・候補の表示・zip の中では作らない。
+    ''' </summary>
+    Private Async Sub CreateShortcutWithWizard()
+        If IsDisposed Then Return
+        If FileOperationBusy() Then
+            MessageLabel.Text = "ほかのファイル操作の途中なので、ショートカットを作りませんでした"
+            Return
+        End If
+        Dim folder As String = FolderPath.Normalize(CurrentFolder)
+        If IsShowingResults OrElse InZipView OrElse folder Is Nothing Then
+            MessageLabel.Text = "ここにはショートカットを作れません"
+            Return
+        End If
+        Dim wizard As ShortcutWizard = Nothing
+        _fileOperationRunning = True
+        Try
+            Dim status As LocationStatus = (Await AppServices.Locations.CheckAsync(folder, LocationProbe.OpenTimeout, readInsideUnavailableRoot:=True)).Status
+            If IsDisposed Then Return
+            If status = LocationStatus.Missing Then
+                MessageLabel.Text = "フォルダが見つかりません: " & folder
+                Return
+            ElseIf status <> LocationStatus.Available Then
+                MessageLabel.Text = "場所にアクセスできません（未接続）: " & folder
+                Return
+            End If
+            wizard = Await ShortcutCreator.StartWizardAsync(folder, AppServices.Log)
+        Catch ex As Exception When TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException OrElse TypeOf ex Is ComponentModel.Win32Exception OrElse
+                                   TypeOf ex Is InvalidOperationException
+            ' 置けない（読み取り専用・アクセス拒否・未接続・名前を決められない）・ウィザードを起こせない（デスクトップには回さない。02 §5.4）
+            AppServices.Log.Write(LogLevel.Warning, "ショートカットのウィザードを出せなかった: " & folder, ex)
+            If Not IsDisposed Then MessageLabel.Text = "ショートカットのウィザードを出せませんでした（" & If(ShellPathLimit.Describe(ex, {folder}), ex.Message) & "）"
+            Return
+        Catch ex As Exception
+            ' 想定外。記録して知らせる（Async Sub の外へ出さない）
+            AppServices.Log.Write(LogLevel.Error, "ショートカットのウィザードを出す途中で想定外のエラー: " & folder, ex)
+            If Not IsDisposed Then MessageLabel.Text = "ショートカットのウィザードを出せませんでした（ログを確認してください）"
+            Return
+        Finally
+            _fileOperationRunning = False
+        End Try
+        If wizard Is Nothing Then Return
+        If wizard.TooLongPath IsNot Nothing Then
+            AppServices.Log.Write(LogLevel.Info, "パスが長いので、ショートカットのウィザードを出さなかった: " & wizard.TooLongPath)
+            If Not IsDisposed Then MessageLabel.Text = "パスが長いので、ショートカットのウィザードを使えません"
+            Return
+        End If
+        AppServices.Log.Write(LogLevel.Info, "ショートカットのウィザードを出した: " & wizard.PlaceholderPath)
+        If Not IsDisposed Then
+            MessageLabel.Text = "ショートカットの作成ウィザードを出しました"
+            ' 置いたファイルを一覧に出す（監視していれば、知らせで出る）
+            AfterFileOperation(New List(Of String) From {wizard.PlaceholderPath})
+        End If
+        ' ウィザードが閉じるのを待つ（このウィンドウを閉じても待つ。アプリが終わるときは待たない。02 §5.4）
+        Try
+            Await ShortcutCreator.WaitWizardAsync(wizard, AppServices.Log)
+        Catch ex As Exception
+            AppServices.Log.Write(LogLevel.Warning, "ショートカットのウィザードの終わりを待てなかった: " & wizard.PlaceholderPath, ex)
+        End Try
+        AppServices.Log.Write(LogLevel.Info, "ショートカットのウィザードが閉じた: " & wizard.PlaceholderPath)
+        ' 待っている間にウィンドウの状態が変わっていることがある。想定外の例外は記録して、Async Sub の外へ出さない
+        Try
+            ReflectInIndex({folder})
+            If IsDisposed OrElse IsShowingResults OrElse InZipView OrElse IsRenaming() OrElse _folderWatcher IsNot Nothing OrElse
+               Not String.Equals(CurrentFolder, folder, StringComparison.OrdinalIgnoreCase) Then Return
+            LoadFolder(folder, -1, Nothing, refresh:=True)
+        Catch ex As Exception
+            AppServices.Log.Write(LogLevel.Warning, "ショートカットのウィザードの後の反映に失敗した: " & folder, ex)
+        End Try
     End Sub
 
     ''' <summary>

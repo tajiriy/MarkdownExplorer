@@ -1,7 +1,7 @@
 ﻿Imports MarkdownExplorer.Core.FileSystem
 Imports Microsoft.VisualStudio.TestTools.UnitTesting
 
-''' <summary>ショートカットを作るときの名前（02 §5.4。07 §1 の 359・360。M4-113〜M4-115）。</summary>
+''' <summary>ショートカットを作るときの名前と、ウィザードの引数（02 §5.4。07 §1 の 359・360。M4-113〜M4-115）。</summary>
 <TestClass>
 Public Class ShortcutNamesTests
 
@@ -84,6 +84,32 @@ Public Class ShortcutNamesTests
         Assert.AreEqual("share (server)", ShortcutNames.RootItemName("\\?\UNC\server\share\", Nothing))
         Assert.AreEqual("docs (server)", ShortcutNames.RootItemName("\\server\docs", "docs (\\server)"))
         Assert.AreEqual("ショートカット", ShortcutNames.RootItemName("", Nothing))
+    End Sub
+
+    ''' <summary>ウィザードの引数は、置いたファイルのパスを引用符で囲まずに末尾に付ける（空白を含んでも。\\?\ は外す）。</summary>
+    <TestMethod>
+    Public Sub BuildsWizardArguments()
+        Assert.AreEqual("C:\Windows\System32\appwiz.cpl,NewLinkHere C:\work\a b\新しいショートカット.lnk",
+                        ShortcutNames.WizardArguments("C:\Windows\System32\appwiz.cpl", "C:\work\a b\新しいショートカット.lnk"))
+        Assert.AreEqual("C:\Windows\System32\appwiz.cpl,NewLinkHere \\server\share\新しいショートカット.lnk",
+                        ShortcutNames.WizardArguments("C:\Windows\System32\appwiz.cpl", "\\?\UNC\server\share\新しいショートカット.lnk"))
+        Assert.ThrowsExactly(Of ArgumentException)(Function() ShortcutNames.WizardArguments("C:\Windows\System32\appwiz.cpl", ""))
+    End Sub
+
+    ''' <summary>ウィザードに渡せるのは、260 文字未満で、制御文字・引用符を含まないパス。</summary>
+    <TestMethod>
+    Public Sub LimitsWizardPaths()
+        Dim prefix As String = "C:\"
+        Dim name As String = ShortcutNames.NewShortcutName
+        Dim fill As New String("a"c, ShellPathLimit.MaxPath - 1 - prefix.Length - 1 - name.Length)
+        Dim justFits As String = prefix & fill & "\" & name
+        Assert.AreEqual(ShellPathLimit.MaxPath - 1, justFits.Length)
+        Assert.IsTrue(ShortcutNames.CanUseWizard(justFits))
+        Assert.IsFalse(ShortcutNames.CanUseWizard(prefix & fill & "a\" & name))
+        Assert.IsTrue(ShortcutNames.CanUseWizard("\\?\C:\work\" & name))
+        Assert.IsFalse(ShortcutNames.CanUseWizard("C:\work" & vbLf & "\" & name))
+        Assert.IsFalse(ShortcutNames.CanUseWizard("C:\wo""rk\" & name))
+        Assert.IsFalse(ShortcutNames.CanUseWizard(""))
     End Sub
 
 End Class
