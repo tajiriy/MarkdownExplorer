@@ -62,7 +62,9 @@ Namespace Editing
             Me.Kind = kind
             Me.StartLine = startLine
             Me.EndLine = endLine
+            OuterEndLine = endLine
             Parent = -1
+            Top = index
             DeleteTarget = index
         End Sub
 
@@ -74,6 +76,42 @@ Namespace Editing
 
         ''' <summary>ソースの終わりの行（0 から。この行を含む。後ろの空行は含めない）。</summary>
         Public ReadOnly Property EndLine As Integer
+
+        ''' <summary>
+        ''' ブロックが持つ最後の行（0 から。<see cref="EndLine"/> と違い、後ろの引用の <c>&gt;</c> だけの行を含める。空白だけの行は含めない）。下に段落を
+        ''' 足す所（M4。<c>&gt;</c> だけの行を、足した段落の後ろの空の引用にしないため）。
+        ''' </summary>
+        Public Property OuterEndLine As Integer
+            Get
+                Return _outerEndLine
+            End Get
+            Friend Set(value As Integer)
+                _outerEndLine = value
+            End Set
+        End Property
+        Private _outerEndLine As Integer
+
+        ''' <summary>閉じの印のないフェンス（コード・図・数式。外側の入れ物がなければ、文書の最後まで続く。M4）か。</summary>
+        Public Property OpenEnded As Boolean
+            Get
+                Return _openEnded
+            End Get
+            Friend Set(value As Boolean)
+                _openEnded = value
+            End Set
+        End Property
+        Private _openEnded As Boolean
+
+        ''' <summary>外側（<see cref="Parent"/>）をたどった、いちばん外側の対象のブロック（文書の直下のブロック。外側がなければ自身。M4）。</summary>
+        Public Property Top As Integer
+            Get
+                Return _top
+            End Get
+            Friend Set(value As Integer)
+                _top = value
+            End Set
+        End Property
+        Private _top As Integer
 
         ''' <summary>いちばん近い外側の対象のブロック（なければ -1）。</summary>
         Public Property Parent As Integer
@@ -262,16 +300,23 @@ Namespace Editing
     ''' </summary>
     Public NotInheritable Class EditMap
 
-        Private Sub New(token As String, blocks As List(Of EditBlock), runs As List(Of EditRun), outline As List(Of OutlineItem))
+        Private Sub New(token As String, blocks As List(Of EditBlock), runs As List(Of EditRun), outline As List(Of OutlineItem), endsOpen As Boolean)
             Me.Token = token
             Me.Blocks = blocks
             Me.Runs = runs
             Me.Outline = outline
+            Me.EndsOpen = endsOpen
         End Sub
 
         Public ReadOnly Property Token As String
         Public ReadOnly Property Blocks As IReadOnlyList(Of EditBlock)
         Public ReadOnly Property Runs As IReadOnlyList(Of EditRun)
+
+        ''' <summary>
+        ''' 文書が閉じずに終わるか（文書の直下に、閉じの印のないフェンスか、終わりの印まで続く生の HTML のブロック〔Markdig の種類 1〜5〕で終わりの印の
+        ''' ないものがある。どちらも文書の最後まで続く）。文書の最後に足すと、その中身になる（M4）。
+        ''' </summary>
+        Public ReadOnly Property EndsOpen As Boolean
 
         ''' <summary>目次（見出しの文字と id。描き直すかの比べに使う）。</summary>
         Public ReadOnly Property Outline As IReadOnlyList(Of OutlineItem)
@@ -305,9 +350,14 @@ Namespace Editing
                     startLine = Math.Min(startLine, Math.Max(0, leaf.Lines.Lines(0).Line))
                     endLine = Math.Max(endLine, leaf.Lines.Lines(leaf.Lines.Count - 1).Line)
                 End If
-                ' 後ろの空行を除く（コードの中の > だけの行は、中身なので除かない）
-                endLine = lines.TrimBlankEnd(startLine, Math.Max(startLine, endLine), quoteMarksAreBlank:=Not TypeOf block Is CodeBlock)
-                blocks.Add(New EditBlock(index, KindOf(block), startLine, endLine))
+                ' 後ろの空行を除く（コードの中の > だけの行は、中身なので除かない）。持つ最後の行は、> だけの行を残す
+                Dim rawEnd As Integer = Math.Max(startLine, endLine)
+                endLine = lines.TrimBlankEnd(startLine, rawEnd, quoteMarksAreBlank:=Not TypeOf block Is CodeBlock)
+                Dim item As New EditBlock(index, KindOf(block), startLine, endLine)
+                item.OuterEndLine = Math.Max(endLine, lines.TrimBlankEnd(startLine, rawEnd, quoteMarksAreBlank:=False))
+                Dim fenced As FencedCodeBlock = TryCast(block, FencedCodeBlock)
+                item.OpenEnded = fenced IsNot Nothing AndAlso fenced.ClosingFencedCharCount = 0
+                blocks.Add(item)
                 block.GetAttributes().AddPropertyIfNotExist(MarkdownConverter.BlockAttribute, token & ":" & index.ToString(CultureInfo.InvariantCulture))
             Next
             For i As Integer = 0 To nodes.Count - 1
@@ -316,6 +366,13 @@ Namespace Editing
                 Dim table As Table = TryCast(nodes(i), Table)
                 If table IsNot Nothing Then blocks(i).Table = TableLines(table, lines)
             Next
+            For Each item As EditBlock In blocks
+                Dim top As Integer = item.Index
+                While blocks(top).Parent >= 0
+                    top = blocks(top).Parent
+                End While
+                item.Top = top
+            Next
             Dim runs As New List(Of EditRun)()
             For Each leaf As LeafBlock In document.Descendants(Of LeafBlock)()
                 If leaf.Inline Is Nothing Then Continue For
@@ -323,7 +380,48 @@ Namespace Editing
                 Dim owner As Integer = If(indexes.ContainsKey(leaf), indexes(leaf), NearestTarget(leaf.Parent, indexes))
                 AddRuns(leaf, owner, source, token, runs)
             Next
-            Return New EditMap(token, blocks, runs, MarkdownConverter.Outline(document))
+            Return New EditMap(token, blocks, runs, MarkdownConverter.Outline(document), EndsOpenOf(document, source))
+        End Function
+
+        ''' <summary>文書の直下に、文書の最後まで続くブロック（閉じていないフェンス・終わりの印のない生の HTML）があるか（<see cref="EndsOpen"/>）。</summary>
+        Private Shared Function EndsOpenOf(document As MarkdownDocument, source As String) As Boolean
+            For Each block As Block In document
+                Dim fenced As FencedCodeBlock = TryCast(block, FencedCodeBlock)
+                If fenced IsNot Nothing AndAlso fenced.ClosingFencedCharCount = 0 Then Return True
+                Dim html As HtmlBlock = TryCast(block, HtmlBlock)
+                If html IsNot Nothing AndAlso Not HtmlClosed(html, source) Then Return True
+            Next
+            Return False
+        End Function
+
+        ''' <summary>
+        ''' 終わりの印まで続く生の HTML のブロック（種類 1〜5）に、開きの後ろの終わりの印があるか（種類 6・7 は空行で終わるので、いつも True）。
+        ''' </summary>
+        Private Shared Function HtmlClosed(html As HtmlBlock, source As String) As Boolean
+            Dim span As SourceSpan = html.Span
+            If span.Start < 0 OrElse span.End < span.Start OrElse span.End >= source.Length Then Return True
+            Dim text As String = source.Substring(span.Start, span.End - span.Start + 1)
+            Dim open As Integer = text.IndexOf("<"c)
+            If open < 0 Then Return True
+            Select Case html.Type
+                Case HtmlBlockType.ScriptPreOrStyle
+                    For Each closing As String In {"</script>", "</pre>", "</style>", "</textarea>"}
+                        If text.IndexOf(closing, open + 1, StringComparison.OrdinalIgnoreCase) >= 0 Then Return True
+                    Next
+                    Return False
+                Case HtmlBlockType.Comment
+                    ' <!--> と <!---> も閉じたコメント（CommonMark）なので、<! の後ろから探す
+                    Return text.IndexOf("-->", open + 2, StringComparison.Ordinal) >= 0
+                Case HtmlBlockType.ProcessingInstruction
+                    ' <?> も閉じた扱い（Markdig・CommonMark）なので、< の後ろから探す
+                    Return text.IndexOf("?>", open + 1, StringComparison.Ordinal) >= 0
+                Case HtmlBlockType.DocumentType
+                    Return text.IndexOf(">"c, open + 2) >= 0
+                Case HtmlBlockType.CData
+                    Return text.IndexOf("]]>", open + 9, StringComparison.Ordinal) >= 0
+                Case Else
+                    Return True
+            End Select
         End Function
 
         ''' <summary>番号を付けるブロック（表の行・セルとセルの中の段落、生の HTML、リンクの参照の定義、脚注のまとまり、空行は除く）。</summary>

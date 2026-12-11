@@ -372,6 +372,33 @@ Namespace Editing
             Return ApplyIfAny(TableAlignment.DeleteRow(_text, _map.Blocks(tableIndex), bodyIndex))
         End Function
 
+        ' ---- 足す（M4-118。02 §7.7 の「段落・行・項目を足す」） ----
+
+        ''' <summary>目印が今のもので、ブロックの番号が範囲の中か（-1 は文書の最後）。</summary>
+        Private Function ValidPlace(token As String, blockIndex As Integer) As Boolean
+            Return _map IsNot Nothing AndAlso String.Equals(token, _map.Token, StringComparison.Ordinal) AndAlso blockIndex >= -1 AndAlso blockIndex < _map.Blocks.Count
+        End Function
+
+        ''' <summary>結果に置き換えがあれば当てる（呼び出し側は、置き換えがあれば描き直し、わけがあれば知らせる）。</summary>
+        Private Function ApplyAttempt(attempt As EditAttempt) As EditAttempt
+            If attempt.Edit IsNot Nothing Then Apply(attempt.Edit)
+            Return attempt
+        End Function
+
+        ''' <summary>
+        ''' 段落を足す（<see cref="BlockInsertion.Paragraphs"/>。blockIndex は対象のブロック、-1 は文書の最後）。目印・番号が合わなければ何もしない。
+        ''' </summary>
+        Public Function InsertParagraphs(token As String, blockIndex As Integer, below As Boolean, texts As IEnumerable(Of String)) As EditAttempt
+            If Not ValidPlace(token, blockIndex) OrElse texts Is Nothing Then Return EditAttempt.None
+            Return ApplyAttempt(BlockInsertion.Paragraphs(_text, _map, blockIndex, below, texts))
+        End Function
+
+        ''' <summary>書いた Markdown を足す（<see cref="BlockInsertion.Markdown"/>）。目印・番号が合わなければ何もしない。</summary>
+        Public Function InsertMarkdown(token As String, blockIndex As Integer, below As Boolean, source As String) As EditAttempt
+            If Not ValidPlace(token, blockIndex) OrElse source Is Nothing Then Return EditAttempt.None
+            Return ApplyAttempt(BlockInsertion.Markdown(_text, _map, blockIndex, below, source))
+        End Function
+
         ''' <summary>
         ''' 履歴に足す。同じランの同じ番号の続きなら、前の組とまとめる（前の組の始め・消した文字のまま、入れた文字を今のランのソースにする。まとめた結果が
         ''' 元の文字と同じなら、組を捨てる）。保存した位置の直後はまとめない（保存した中身と、未保存の判定を崩さない）。打った文字は改行を含まないので、
