@@ -289,7 +289,7 @@ Namespace Editing
         End Function
 
         ''' <summary>入力欄ごとの文字を、ソースに書く文字にする（空になるもの・Nothing は除く）。</summary>
-        Private Shared Function WrittenLines(texts As IEnumerable(Of String)) As List(Of String)
+        Friend Shared Function WrittenLines(texts As IEnumerable(Of String)) As List(Of String)
             Dim written As New List(Of String)()
             For Each value As String In texts
                 If value Is Nothing Then Continue For

@@ -591,7 +591,7 @@ Namespace Editing
         End Function
 
         ''' <summary>行の始めの、引用の印 <c>&gt;</c> と空白の数。</summary>
-        Private Shared Function LeadingMarks(text As String) As Integer
+        Friend Shared Function LeadingMarks(text As String) As Integer
             Dim count As Integer = 0
             While count < text.Length AndAlso (text(count) = " "c OrElse text(count) = vbTab OrElse text(count) = ">"c)
                 count += 1

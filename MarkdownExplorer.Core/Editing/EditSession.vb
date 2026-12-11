@@ -416,6 +416,21 @@ Namespace Editing
         End Function
 
         ''' <summary>
+        ''' 段落の中の行を消す（<see cref="ParagraphLines.Delete"/>。M4-121。line は 0 から）。目印・番号が合わなければ何もしない。行の番号と列で求めるので、
+        ''' ランに打った後（確かめの前）でも、今のソースの位置で消す。
+        ''' </summary>
+        Public Function DeleteParagraphLine(token As String, blockIndex As Integer, line As Integer) As EditAttempt
+            If Not ValidPlace(token, blockIndex) OrElse blockIndex < 0 Then Return EditAttempt.None
+            Return ApplyAttempt(ParagraphLines.Delete(_text, _map, blockIndex, line))
+        End Function
+
+        ''' <summary>段落の中の行の上・下に、行を足す（<see cref="ParagraphLines.Insert"/>。M4-121）。目印・番号が合わなければ何もしない。</summary>
+        Public Function InsertParagraphLines(token As String, blockIndex As Integer, line As Integer, below As Boolean, texts As IEnumerable(Of String)) As EditAttempt
+            If Not ValidPlace(token, blockIndex) OrElse blockIndex < 0 OrElse texts Is Nothing Then Return EditAttempt.None
+            Return ApplyAttempt(ParagraphLines.Insert(_text, _map, blockIndex, line, below, texts))
+        End Function
+
+        ''' <summary>
         ''' 履歴に足す。同じランの同じ番号の続きなら、前の組とまとめる（前の組の始め・消した文字のまま、入れた文字を今のランのソースにする。まとめた結果が
         ''' 元の文字と同じなら、組を捨てる）。保存した位置の直後はまとめない（保存した中身と、未保存の判定を崩さない）。打った文字は改行を含まないので、
         ''' 行はずれない。
