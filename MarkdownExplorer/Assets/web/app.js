@@ -132,6 +132,44 @@
   // 描いたもの（securityLevel: 'strict'）だけで、ホストからは受け取らない
   let shownDiagrams = new Map();
   let reusableDiagrams = new Map();
+  // 箱のラベルの折り返す幅（px。02 §7.5。M4-116）。Mermaid の既定の 200 では、日本語は 1 文字だけ次の行に送られやすい。図のフロントマター
+  // （config）・%%{init}%% で指定した幅が勝つ
+  const DiagramWrappingWidth = 300;
+  // 図のラベルの幅の誤差を吸収する（04 §7。M4-116。07 §1 の 361）。Mermaid 11 は、ラベルに折り返す幅を max-width として付けて幅を測り、測った幅が
+  // 折り返す幅と厳密に等しいときだけ折り返しに切り替える。表示の倍率（表示スケール × ズーム）が 1 でないと、測った幅が 200.00003 などになって
+  // 折り返さず、1 行のまま箱で切れる。図を描いている間だけ、foreignObject の直下の要素の幅が max-width との差 LabelWidthTolerance 未満なら、
+  // max-width ちょうどにして返す（max-width で抑えた幅は max-width を超えないので、1 行で収まる文字の幅を直しても、折り返しの箱に 1 行で入るだけ）
+  const LabelWidthTolerance = 0.5;
+  let drawingDiagrams = 0;
+  let labelMeasureInstalled = false;
+
+  function installLabelMeasure() {
+    if (labelMeasureInstalled) return;
+    labelMeasureInstalled = true;
+    const measure = HTMLElement.prototype.getBoundingClientRect;
+    HTMLElement.prototype.getBoundingClientRect = function () {
+      const rect = measure.call(this);
+      if (drawingDiagrams === 0) return rect;
+      const parent = this.parentNode;
+      if (!parent || parent.localName !== 'foreignObject' || parent.namespaceURI !== 'http://www.w3.org/2000/svg') return rect;
+      const maxWidth = this.style.maxWidth;
+      if (!/^\d+(\.\d+)?px$/.test(maxWidth)) return rect;
+      const limit = parseFloat(maxWidth);
+      if (Math.abs(rect.width - limit) >= LabelWidthTolerance) return rect;
+      return new DOMRect(rect.x, rect.y, limit, rect.height);
+    };
+  }
+
+  // 図を 1 つ描く（描いている間だけ、ラベルの幅の誤差を吸収する）
+  async function renderDiagram(api, id, source) {
+    installLabelMeasure();
+    drawingDiagrams++;
+    try {
+      return await api.render(id, source);
+    } finally {
+      drawingDiagrams--;
+    }
+  }
 
   function diagramKey(source) {
     return (darkScheme.matches ? 'dark' : 'default') + '\n' + source;
@@ -215,7 +253,8 @@
       securityLevel: 'strict',
       suppressErrorRendering: true,
       theme: darkScheme.matches ? 'dark' : 'default',
-      fontFamily: '"Segoe UI", "Yu Gothic UI", Meiryo, sans-serif'
+      fontFamily: '"Segoe UI", "Yu Gothic UI", Meiryo, sans-serif',
+      flowchart: { wrappingWidth: DiagramWrappingWidth }
     });
     for (let i = 0; i < elements.length; i++) {
       const element = elements[i];
@@ -226,7 +265,7 @@
         // 書き間違いの図は描かない（元の文字のまま）
         if (!(await api.parse(source, { suppressErrors: true }))) continue;
         const key = diagramKey(source);
-        const result = await api.render(id, source);
+        const result = await renderDiagram(api, id, source);
         if (generation !== renderGeneration) return -1;
         element.innerHTML = result.svg;
         element.classList.add('mermaid-diagram');
