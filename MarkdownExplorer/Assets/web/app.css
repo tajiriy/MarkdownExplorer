@@ -531,3 +531,32 @@ html.editing .markdown-body .edit-insert:empty::before {
   color: var(--app-fgColor-muted);
   pointer-events: none;
 }
+
+/* 表の行の入力欄（セルごと。M4-126）。枠は隣のセルと重ならないように内側に付け、空のセルも押せる高さにする（幅はセルの余白で足りるので、
+   列の幅を変えない）。案内は、行のすべてのセルが空の間だけ、最初のセルの位置から行の幅に重ねて出す（列の幅を広げない。入りきらなければ … で
+   切る） */
+html.editing .markdown-body tr.edit-insert-row {
+  position: relative;
+}
+
+html.editing .markdown-body td.edit-insert {
+  outline-offset: -2px;
+  height: 1.5em;
+}
+
+html.editing .markdown-body td.edit-insert:empty::before {
+  content: none;
+}
+
+html.editing .markdown-body tr.edit-insert-row:not(:has(> td:not(:empty))) > td.edit-insert:first-child::before {
+  content: attr(data-hint);
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  padding: inherit;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  text-align: left;
+}

@@ -80,6 +80,35 @@ Namespace Editing
         End Function
 
         ''' <summary>
+        ''' 列（0 から）ごとの寄せ（区切りの行のセルの <c>:</c> から。表の行を足す入力欄の列の数と寄せ。M4-126）。列の数は区切りの行のセルの数
+        ''' （<see cref="BlockInsertion.TableRows"/> が受けるセルの数。Markdig の表示は、セルの多い行に合わせて列を増やすことがあるが、足す行は区切りの
+        ''' 行に合わせる）。区切りの行が読めないときは空。
+        ''' </summary>
+        Public Shared Function Alignments(text As String, table As EditBlock) As List(Of ColumnAlignment)
+            If text Is Nothing Then Throw New ArgumentNullException(NameOf(text))
+            If table Is Nothing Then Throw New ArgumentNullException(NameOf(table))
+            Dim result As New List(Of ColumnAlignment)()
+            If table.Table Is Nothing Then Return result
+            Dim line As String = New LineIndex(text).LineText(table.Table.DelimiterLine)
+            If Not IsDelimiterRow(line) Then Return result
+            For Each cell As Cell In SplitCells(line)
+                Dim body As String = line.Substring(cell.Start, cell.Length).Trim()
+                Dim left As Boolean = body.StartsWith(":", StringComparison.Ordinal)
+                Dim right As Boolean = body.Length > 1 AndAlso body.EndsWith(":", StringComparison.Ordinal)
+                If left AndAlso right Then
+                    result.Add(ColumnAlignment.Center)
+                ElseIf left Then
+                    result.Add(ColumnAlignment.Left)
+                ElseIf right Then
+                    result.Add(ColumnAlignment.Right)
+                Else
+                    result.Add(ColumnAlignment.None)
+                End If
+            Next
+            Return result
+        End Function
+
+        ''' <summary>
         ''' 見出しの行を除くセルのうち、空でないセルが 1 つ以上あり、それがすべて数値の列（0 から）。
         ''' </summary>
         Public Shared Function NumericColumns(text As String, table As EditBlock) As List(Of Integer)

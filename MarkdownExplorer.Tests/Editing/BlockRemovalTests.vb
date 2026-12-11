@@ -109,6 +109,23 @@ Public Class BlockRemovalTests
         Assert.IsNull(TableAlignment.DeleteRow(source, table, 2))
     End Sub
 
+    ''' <summary>列ごとの寄せ（表の行を足す入力欄の列。区切りの行のセルの数で、セルの多い行があっても増やさない。M4-126）。</summary>
+    <TestMethod>
+    Public Sub ReadsColumnAlignments()
+        Dim source As String = Join("| A | B | C | D |", "|:--|:-:|--:| --- |", "| 1 | 2 | 3 | 4 | 5 |")
+        CollectionAssert.AreEqual({ColumnAlignment.Left, ColumnAlignment.Center, ColumnAlignment.Right, ColumnAlignment.None},
+                                  TableAlignment.Alignments(source, EditRendering.Check(source, Token).Blocks(0)))
+        ' 前後の | のない表・引用の中の表
+        Dim bare As String = Join("a | b", "-|-:", "1 | 2")
+        CollectionAssert.AreEqual({ColumnAlignment.None, ColumnAlignment.Right}, TableAlignment.Alignments(bare, EditRendering.Check(bare, Token).Blocks(0)))
+        Dim quoted As String = Join("> | a |", "> |:-:|", "> | 1 |")
+        Dim quotedTable As EditBlock = EditRendering.Check(quoted, Token).Blocks.First(Function(b) b.Kind = EditBlockKind.Table)
+        CollectionAssert.AreEqual({ColumnAlignment.Center}, TableAlignment.Alignments(quoted, quotedTable))
+        ' 表でないブロックは空
+        Dim paragraph As String = Join("段落")
+        Assert.AreEqual(0, TableAlignment.Alignments(paragraph, EditRendering.Check(paragraph, Token).Blocks(0)).Count)
+    End Sub
+
     ''' <summary>改行で終わらない文書・空白だけの行が続く文書・引用の中の最後のブロック（文書の終わり方を変えない）。</summary>
     <TestMethod>
     Public Sub DeletesLastBlocksKeepingTheEnding()

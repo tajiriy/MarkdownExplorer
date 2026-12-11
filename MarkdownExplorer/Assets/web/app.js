@@ -1443,16 +1443,18 @@
     if (notify) postEditState('none', null);
   }
 
-  // ---- 簡易編集: 段落・項目・段落の行を足す入力欄（02 §7.7 の「段落・行・項目を足す」、04 §7.4。M4-125） ----
+  // ---- 簡易編集: 段落・項目・段落の行・表の行を足す入力欄（02 §7.7 の「段落・行・項目を足す」、04 §7.4。M4-125・M4-126） ----
   // ホストの editinsert で、足す所に仮の要素（足すものと同じ見た目に点線の枠）を入れて打ってもらい、確定したら打った文字をまとめて editinsertcommit で
   // 送る（ホストが Markdown の記号に \ を付けて足し、描き直す）。打った文字はソースに書かないので、取り消すと何も残らない
-  // （出していなければ null。id・kind・block・inputs〔入力欄〕・parts〔本文に入れた要素。inputs と同じ順〕・make〔次の入力欄を作る〕）
+  // （出していなければ null。id・kind・block・parts〔本文に入れた要素。表は行〕・rows〔parts ごとの入力欄の並び。表はセル、ほかは 1 つ〕・
+  // inputs〔入力欄をすべて順に並べたもの〕・make〔次の入力欄を作る〕・hint〔空の間の案内〕）
   let insertEditor = null;
   // 1 つの入力欄の文字・入力欄の数・合計の上限（ホストが受ける上限と同じ。PageEditMessages.MaxInsertText・MaxInsertInputs・MaxInsertTotal）
   const MaxInsertText = 1024 * 1024;
   const MaxInsertInputs = 1000;
   const MaxInsertTotal = 10 * 1024 * 1024;
   const InsertHint = '打って Enter で次へ・空のまま Enter で確定・Esc で取り消し';
+  const InsertRowHint = '打って Tab で次のセル・Enter で次の行へ・空の行で Enter で確定・Esc で取り消し';
 
   // node が、出している入力欄（ソースの編集・足す入力欄）の中か
   function inEditor(node) {
@@ -1553,7 +1555,7 @@
     input.spellcheck = false;
     input.setAttribute('role', 'textbox');
     input.setAttribute('aria-label', '足す文字');
-    input.setAttribute('data-hint', InsertHint);
+    input.setAttribute('data-hint', insertEditor.hint);
     input.addEventListener('keydown', onInsertKeyDown);
     input.addEventListener('beforeinput', function (event) {
       if (BlockedEditInputs.test(event.inputType)) {
@@ -1593,13 +1595,19 @@
     const editor = insertEditor;
     if (!editor || event.isComposing || event.keyCode === 229) return;
     const input = event.currentTarget;
-    const index = editor.inputs.indexOf(input);
+    // 入力欄（表は行）の番号と、その中のセルの番号
+    let index = -1;
+    for (let i = 0; i < editor.rows.length && index < 0; i++) {
+      if (editor.rows[i].indexOf(input) >= 0) index = i;
+    }
     if (index < 0) return;
+    const cells = editor.rows[index];
+    const column = cells.indexOf(input);
     const key = event.key;
     if (key === 'Enter') {
       event.preventDefault();
-      // 文字があれば下に次の入力欄を出す。空なら（Ctrl+Enter はどこでも）打った分をまとめて確定する
-      if (event.ctrlKey || isBlankText(input.textContent)) {
+      // 文字があれば（表は、文字のあるセルがあれば）下に次の入力欄を出す。空なら（Ctrl+Enter はどこでも）打った分をまとめて確定する
+      if (event.ctrlKey || cells.every(function (cell) { return isBlankText(cell.textContent); })) {
         commitInsertEditor();
       } else {
         addInsertInput(index);
@@ -1608,29 +1616,35 @@
       event.preventDefault();
       closeInsertEditor(true);
     } else if (key === 'Backspace') {
-      // 文字のない入力欄は消して、前の入力欄の終わりへ戻る（入力欄が 1 つのとき・最初の入力欄では何もしない）
+      // 文字のない入力欄（表は、行のすべてのセルが空のとき）は消して、前の入力欄（表は前の行の最後のセル）の終わりへ戻る（入力欄が 1 つの
+      // とき・最初の入力欄では何もしない）
       if (input.textContent.length > 0) return;
       event.preventDefault();
-      if (index > 0) removeInsertInput(index);
+      if (index > 0 && cells.every(function (cell) { return cell.textContent.length === 0; })) removeInsertInput(index);
     } else if (key === 'ArrowUp' || key === 'ArrowDown') {
+      // 上・下の入力欄（表は、上・下の行の同じ列のセル）へ
       const up = key === 'ArrowUp';
       const next = index + (up ? -1 : 1);
-      if (next < 0 || next >= editor.inputs.length || event.shiftKey || !caretOnEdgeLine(input, up)) return;
+      if (next < 0 || next >= editor.rows.length || event.shiftKey || !caretOnEdgeLine(input, up)) return;
       event.preventDefault();
-      placeCaretIn(editor.inputs[next], up);
+      const row = editor.rows[next];
+      placeCaretIn(row[Math.min(column, row.length - 1)], up);
     } else if (key === 'Tab') {
-      // 表の行のほかは何もしない（本文の外へフォーカスを移さない）
+      // 表の行は隣のセルへ（行の端では次・前の行へ。端の行では移らない）。ほかは何もしない（本文の外へフォーカスを移さない）
       event.preventDefault();
+      if (editor.kind !== 'row') return;
+      const flat = editor.inputs.indexOf(input) + (event.shiftKey ? -1 : 1);
+      if (flat >= 0 && flat < editor.inputs.length) placeCaretIn(editor.inputs[flat], true);
     } else if ((event.ctrlKey || event.metaKey) && !event.altKey && /^[zy]$/i.test(key)) {
       // 足す入力欄の中の元に戻す・やり直すは何もしない（打ち直しは Backspace、やめるときは Esc）
       event.preventDefault();
     }
   }
 
-  // index の入力欄の下に、次の入力欄を出す（上限を超えるなら出さずに知らせる）
+  // index の入力欄（表は行）の下に、次の入力欄を出す（上限を超えるなら出さずに知らせる）
   function addInsertInput(index) {
     const editor = insertEditor;
-    if (editor.inputs.length >= MaxInsertInputs) {
+    if (editor.parts.length >= MaxInsertInputs) {
       postInsertLimit();
       return;
     }
@@ -1638,19 +1652,31 @@
     const after = editor.parts[index];
     after.parentNode.insertBefore(made.part, after.nextSibling);
     editor.parts.splice(index + 1, 0, made.part);
-    editor.inputs.splice(index + 1, 0, made.input);
-    setupInsertInput(made.input);
-    placeCaretIn(made.input, false);
+    editor.rows.splice(index + 1, 0, made.cells);
+    editor.inputs = flattenInsertRows(editor.rows);
+    made.cells.forEach(setupInsertInput);
+    placeCaretIn(made.cells[0], false);
   }
 
-  // index の入力欄を消して、前の入力欄の終わりへ戻る
+  // index の入力欄（表は行）を消して、前の入力欄（表は前の行の最後のセル）の終わりへ戻る
   function removeInsertInput(index) {
     const editor = insertEditor;
     const part = editor.parts[index];
     if (part.parentNode) part.parentNode.removeChild(part);
     editor.parts.splice(index, 1);
-    editor.inputs.splice(index, 1);
-    placeCaretIn(editor.inputs[index - 1], true);
+    editor.rows.splice(index, 1);
+    editor.inputs = flattenInsertRows(editor.rows);
+    const previous = editor.rows[index - 1];
+    placeCaretIn(previous[previous.length - 1], true);
+  }
+
+  // 入力欄の並び（行ごとのセル）を、順に 1 つに並べる
+  function flattenInsertRows(rows) {
+    const result = [];
+    for (let i = 0; i < rows.length; i++) {
+      for (let j = 0; j < rows[i].length; j++) result.push(rows[i][j]);
+    }
+    return result;
   }
 
   // ホストの editinsert: 足す所に入力欄を出す。足す所が見つからない・ほかの入力欄を出しているときは何もしない（ホストは、入力欄を頼む前に同期して
@@ -1680,7 +1706,7 @@
       }
       make = function () {
         const p = document.createElement('p');
-        return { part: p, input: p };
+        return { part: p, cells: [p] };
       };
     } else if (kind === 'item') {
       // 項目の <li> の前・後ろに、同じ形の <li>（空けたリストは <p> で包む。チェックボックスは押せないもの）
@@ -1705,7 +1731,7 @@
           holder.appendChild(document.createTextNode(' '));
         }
         const input = holder.appendChild(document.createElement('span'));
-        return { part: li, input: input };
+        return { part: li, cells: [input] };
       };
     } else if (kind === 'line') {
       // 段落の行の目印（data-break）の後ろ（上に）・次の行の目印の前（下に）。1 行目の上は、リストの印・チェックボックスの後ろに続けて出して改行する
@@ -1722,20 +1748,51 @@
           const wrap = document.createElement('span');
           wrap.appendChild(input);
           wrap.appendChild(document.createElement('br'));
-          return { part: wrap, input: input };
+          return { part: wrap, cells: [input] };
         }
         input.className = 'edit-insert-line';
-        return { part: input, input: input };
+        return { part: input, cells: [input] };
+      };
+    } else if (kind === 'row') {
+      // 表の行（DOM の行。見出しが 0）の前・後ろに、列の数のセルの <tr>（列の数と寄せは区切りの行のもの。M4-126）。見出しの下は本文の最初
+      // （本文の行がない表は、表の最後）。見出しの上には足さない
+      const row = message.row, columns = message.columns, aligns = message.aligns;
+      if (block < 0 || !Number.isInteger(row) || row < 0 || !Number.isInteger(columns) || columns < 1 || columns > MaxInsertInputs ||
+          !Array.isArray(aligns) || aligns.length !== columns || (row === 0 && !below)) return;
+      const table = content.querySelector('table[data-block="' + editToken + ':' + block + '"]');
+      if (!table || row >= table.rows.length) return;
+      const target = table.rows[row];
+      if (below && row === 0) {
+        const body = table.tBodies.length > 0 ? table.tBodies[0] : null;
+        parent = body || table;
+        before = body ? body.firstChild : null;
+      } else {
+        parent = target.parentNode;
+        before = below ? target.nextSibling : target;
+      }
+      make = function () {
+        const tr = document.createElement('tr');
+        tr.className = 'edit-insert-row';
+        const cells = [];
+        for (let c = 0; c < columns; c++) {
+          const td = tr.appendChild(document.createElement('td'));
+          if (aligns[c] === 'left' || aligns[c] === 'center' || aligns[c] === 'right') td.style.textAlign = aligns[c];
+          cells.push(td);
+        }
+        return { part: tr, cells: cells };
       };
     } else {
       return;
     }
     const made = make(true);
     parent.insertBefore(made.part, before);
-    insertEditor = { id: id, kind: kind, block: block, inputs: [made.input], parts: [made.part], make: make };
-    setupInsertInput(made.input);
+    insertEditor = {
+      id: id, kind: kind, block: block, parts: [made.part], rows: [made.cells], inputs: made.cells.slice(), make: make,
+      hint: kind === 'row' ? InsertRowHint : InsertHint
+    };
+    made.cells.forEach(setupInsertInput);
     setRunsEditable(false);
-    placeCaretIn(made.input, false);
+    placeCaretIn(made.cells[0], false);
     postEditState('source', null);
   }
 
@@ -1743,8 +1800,13 @@
   function commitInsertEditor() {
     if (!insertEditor) return;
     const editor = insertEditor;
-    const texts = editor.inputs.map(function (input) { return input.textContent; });
-    window.chrome.webview.postMessage({ type: 'editinsertcommit', token: editToken, id: editor.id, kind: editor.kind, block: editor.block, texts: texts });
+    const message = { type: 'editinsertcommit', token: editToken, id: editor.id, kind: editor.kind, block: editor.block };
+    if (editor.kind === 'row') {
+      message.rows = editor.rows.map(function (cells) { return cells.map(function (cell) { return cell.textContent; }); });
+    } else {
+      message.texts = editor.inputs.map(function (input) { return input.textContent; });
+    }
+    window.chrome.webview.postMessage(message);
     closeInsertEditor(true);
   }
 

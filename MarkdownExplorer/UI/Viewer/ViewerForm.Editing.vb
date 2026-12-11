@@ -753,6 +753,9 @@ Partial Public Class ViewerForm
         EditAddItemItem.Visible = insert IsNot Nothing AndAlso insert.Item >= 0
         ' 段落の中の行（見出し・表のセルの中では出さない）
         EditAddLineItem.Visible = Not inTable AndAlso paragraph IsNot Nothing
+        ' 表の行（見出しの行では「下に」だけ。M4-126）
+        EditAddRowItem.Visible = inTable AndAlso menu.Row >= 0
+        EditAddRowAboveItem.Visible = menu.Row >= 1
         EditAlignItem.Visible = inTable AndAlso menu.Column >= 0
         EditNumericItem.Visible = inTable
         EditSaveItem.Enabled = session.IsDirty AndAlso _saveTask Is Nothing
@@ -839,6 +842,14 @@ Partial Public Class ViewerForm
         StartInsert(_menuTarget, PageInsertKind.Line, below:=True)
     End Sub
 
+    Private Sub EditAddRowAboveItem_Click(sender As Object, e As EventArgs) Handles EditAddRowAboveItem.Click
+        StartInsert(_menuTarget, PageInsertKind.Row, below:=False)
+    End Sub
+
+    Private Sub EditAddRowBelowItem_Click(sender As Object, e As EventArgs) Handles EditAddRowBelowItem.Click
+        StartInsert(_menuTarget, PageInsertKind.Row, below:=True)
+    End Sub
+
     ''' <summary>
     ''' 足す入力欄を出す（02 §7.7 の「段落・行・項目を足す」。M4-125）。打った分の確かめを済ませてから、足す所を今の対応で求め、仮の文字で足せるかを
     ''' 確かめて（足せなければ、入力欄を出さずにわけを出す）、ページに入力欄を頼む。atEnd なら文書の最後に段落を足す。
@@ -864,6 +875,18 @@ Partial Public Class ViewerForm
                     If target.Paragraph < 0 OrElse target.Line < 0 Then Return
                     request = PageEditInsert.ForLine(map.Token, _insertId, target.Paragraph, target.Line, below)
                     attempt = ParagraphLines.Insert(session.Text, map, target.Paragraph, target.Line, below, probe)
+                Case PageInsertKind.Row
+                    ' 表の行（DOM の行。見出しが 0）。列の数と寄せは区切りの行から（M4-126）
+                    If target.Table < 0 OrElse target.Table >= map.Blocks.Count OrElse target.Row < 0 Then Return
+                    Dim aligns As List(Of ColumnAlignment) = TableAlignment.Alignments(session.Text, map.Blocks(target.Table))
+                    If aligns.Count = 0 OrElse aligns.Count > PageEditMessages.MaxInsertInputs Then
+                        MessageLabel.Text = "この表には、ここから行を足せません（「ソースを編集」で足せます）"
+                        Return
+                    End If
+                    request = PageEditInsert.ForRow(map.Token, _insertId, target.Table, target.Row, below, aligns)
+                    Dim cells(aligns.Count - 1) As String
+                    cells(0) = "x"
+                    attempt = BlockInsertion.TableRows(session.Text, map, target.Table, target.Row, below, {cells})
                 Case Else
                     If Not atEnd AndAlso places.Place < 0 Then Return
                     request = PageEditInsert.ForParagraph(map.Token, _insertId, places.Place, below)

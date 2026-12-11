@@ -95,6 +95,9 @@ Partial Class ViewerForm
         Me.EditAddLineItem = New System.Windows.Forms.ToolStripMenuItem()
         Me.EditAddLineAboveItem = New System.Windows.Forms.ToolStripMenuItem()
         Me.EditAddLineBelowItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.EditAddRowItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.EditAddRowAboveItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.EditAddRowBelowItem = New System.Windows.Forms.ToolStripMenuItem()
         Me.EditMenuSeparator4 = New System.Windows.Forms.ToolStripSeparator()
         Me.EditAlignItem = New System.Windows.Forms.ToolStripMenuItem()
         Me.EditAlignLeftItem = New System.Windows.Forms.ToolStripMenuItem()
@@ -587,7 +590,7 @@ Partial Class ViewerForm
         'EditMenu
         '
         Me.EditMenu.AccessibleName = "編集のメニュー"
-        Me.EditMenu.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.EditUndoItem, Me.EditRedoItem, Me.EditMenuSeparator1, Me.EditSourceItem, Me.EditDeleteItem, Me.EditDeleteRowItem, Me.EditDeleteLineItem, Me.EditMenuSeparator3, Me.EditAddParagraphItem, Me.EditAddParagraphEndItem, Me.EditAddItemItem, Me.EditAddLineItem, Me.EditMenuSeparator4, Me.EditAlignItem, Me.EditNumericItem, Me.EditMenuSeparator2, Me.EditSaveItem, Me.EditLeaveItem})
+        Me.EditMenu.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.EditUndoItem, Me.EditRedoItem, Me.EditMenuSeparator1, Me.EditSourceItem, Me.EditDeleteItem, Me.EditDeleteRowItem, Me.EditDeleteLineItem, Me.EditMenuSeparator3, Me.EditAddParagraphItem, Me.EditAddParagraphEndItem, Me.EditAddItemItem, Me.EditAddLineItem, Me.EditAddRowItem, Me.EditMenuSeparator4, Me.EditAlignItem, Me.EditNumericItem, Me.EditMenuSeparator2, Me.EditSaveItem, Me.EditLeaveItem})
         Me.EditMenu.Name = "EditMenu"
         Me.EditMenu.Size = New System.Drawing.Size(221, 214)
         '
@@ -701,6 +704,25 @@ Partial Class ViewerForm
         Me.EditAddLineBelowItem.Name = "EditAddLineBelowItem"
         Me.EditAddLineBelowItem.Size = New System.Drawing.Size(220, 22)
         Me.EditAddLineBelowItem.Text = "下に(&B)"
+        '
+        'EditAddRowItem
+        '
+        Me.EditAddRowItem.DropDownItems.AddRange(New System.Windows.Forms.ToolStripItem() {Me.EditAddRowAboveItem, Me.EditAddRowBelowItem})
+        Me.EditAddRowItem.Name = "EditAddRowItem"
+        Me.EditAddRowItem.Size = New System.Drawing.Size(220, 22)
+        Me.EditAddRowItem.Text = "行を追加(&L)"
+        '
+        'EditAddRowAboveItem
+        '
+        Me.EditAddRowAboveItem.Name = "EditAddRowAboveItem"
+        Me.EditAddRowAboveItem.Size = New System.Drawing.Size(220, 22)
+        Me.EditAddRowAboveItem.Text = "上に(&A)"
+        '
+        'EditAddRowBelowItem
+        '
+        Me.EditAddRowBelowItem.Name = "EditAddRowBelowItem"
+        Me.EditAddRowBelowItem.Size = New System.Drawing.Size(220, 22)
+        Me.EditAddRowBelowItem.Text = "下に(&B)"
         '
         'EditMenuSeparator4
         '
@@ -883,5 +905,8 @@ Partial Class ViewerForm
     Friend WithEvents EditAddLineItem As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents EditAddLineAboveItem As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents EditAddLineBelowItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents EditAddRowItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents EditAddRowAboveItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents EditAddRowBelowItem As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents EditMenuSeparator4 As System.Windows.Forms.ToolStripSeparator
 End Class
