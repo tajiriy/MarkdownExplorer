@@ -1,0 +1,93 @@
+# 08. アプリでの確認の手引き
+
+画面を変えたタスクで、Claude がアプリを起動して動きを確かめるときの、守ること・道具・効くやり方の記録。2026-12-12 に、それまで Claude のメモリ（ユーザーからは見えない場所）にあった知見をここへ移し、道具（`tools/appcheck/AppCheck.psm1`）にまとめた。新しく分かったことは、メモリではなくここに足す。
+
+- 道具: [`tools/appcheck/AppCheck.psm1`](../tools/appcheck/AppCheck.psm1)（関数ごとの説明は、ファイルの中のコメント）
+- 見本: [`tools/appcheck/Sample-Check.ps1`](../tools/appcheck/Sample-Check.ps1)（エクスプローラとビューワを開いて画像を撮る。道具が動くことの確かめにも使う）
+- Windows PowerShell 5.1 と PowerShell 7 のどちらでも動く（2026-12-12 に両方で見本を確かめた）
+
+## 1. 守ること
+
+どれも、実際に起きたことから決めた。道具が守れるものは、道具の中で確かめて止める。
+
+| 守ること | 道具がすること | きっかけ |
+|---|---|---|
+| 利用者の保存データ（`%LOCALAPPDATA%\MarkdownExplorer`）を変えない | Debug ビルドを、一時フォルダの保存先（環境変数 `MDEXPLORER_DEBUG_DATA_DIR`）で起動する。Debug かどうかは exe の中身（`#If DEBUG` の中にだけある環境変数の名前）で確かめ、Release は断る。終わったら、本物の保存先のファイルの一覧・大きさ・更新日時を比べる | M4 から利用者がアプリを使っている（07 §1 の 263。M4-00） |
+| 起動中の MarkdownExplorer があれば確かめない | 起動の前に止める | 引数が起動中のアプリに渡る |
+| 確認用のフォルダの外を消さない | `New-AppCheckWorkspace` は、名前が `mdx-check-` で始まり、まだないか空のフォルダだけを使い、印のファイル（`.appcheck-workspace`）を置く。`-RemoveWorkDir` は、一時フォルダの中にあって印のあるフォルダだけを消す | 2026-12-12 の code-reviewer の指摘（一時フォルダそのものを渡すと、全体を消せた） |
+| Markdown 以外のファイルを開かない。確認用のフォルダの外のファイルを渡さない | 引数と `Assert-SafeToOpen` で、フォルダと `.md` 以外を断る。ファイルの引数は確認用のフォルダの中のものだけ（ビューワの編集モードで書き換えうる） | 2026-12-03、Enter で開いた readme.md が、ユーザーの VS Code で開いた（アプリのビューワができる前）。今も `.md` 以外はユーザーの既定のアプリで開く |
+| ほかのアプリの窓をクリックしない・キーを送らない・落とさない | クリックの位置の窓、キーを送るときの前面の窓、ハンドルで送るときの窓が、起動したアプリのものかを確かめる。ドラッグは、元・先・離す直前のカーソルの下を確かめ、外なら元へ戻して Esc で取り消す | — |
+| ファイルのダイアログで、名前の欄を確かめずに OK を押さない | `Set-FileDialogPath` が、確認用のフォルダの中のパスだけを入れ、読み戻して一致したときだけ OK を押す。だめならキャンセルして止める | 2026-12-04、名前の欄が見つからないまま OK を押し、ユーザーの OneDrive のドキュメントに設定のファイルを書いた（すぐ消した） |
+| フォルダの選択で、選んだパスを確かめずに索引を始めない | 同上（フォルダの選択も ID 1148 の欄） | 2026-12-03、初回セットアップの確かめで、ユーザーの OneDrive のドキュメントを索引した（読むだけ） |
+| 一時フォルダの外のファイル・OneDrive の状態・レジストリを変えない | — | 07 §3 に積んで、ユーザーに頼む（06 §1.3） |
+| 確認が失敗しても、アプリを残さない | `Invoke-AppCheck` が後始末をする（押したままの修飾キーを離し、窓を閉じ、だめなら起動したプロセスだけを止める。マウスのボタンは、本物のクリック・ドラッグの関数が自分で離す） | 失敗したまま残った Debug のアプリが、次のビルドを止めた |
+| 確認のスクリプトの出力を `Select-Object -First` などで切らない | — | 途中で止まり、後始末（アプリの終了・一時フォルダの削除）が走らなかった |
+
+## 2. 道具の使い方
+
+```powershell
+Import-Module .\tools\appcheck\AppCheck.psm1 -Force
+
+# 一時フォルダ（data・files・shots）を作り、初回セットアップを済ませた settings.json を置く
+$ws = New-AppCheckWorkspace -WithSampleFiles
+# 設定を変えて起動したいとき（最上位の項目ごと。ハッシュテーブルどうしは中の項目を足す）
+# Set-WorkspaceSetting -Workspace $ws -Name General -Value @{ UiFontSize = 10.0 }
+
+$result = Invoke-AppCheck -Workspace $ws -Arguments @($ws.FilesDir) -Body {
+    param($s)   # $s.MainWindow・$s.DataDir・$s.FilesDir・$s.ShotsDir・$s.LogsDir
+    Save-WindowImage -Handle $s.MainWindow -Path (Join-Path $s.ShotsDir 'before.png')
+    Set-AppForeground -Session $s
+    Send-Keys -Session $s -Keys 'Ctrl+B'
+    Save-WindowImage -Handle $s.MainWindow -Path (Join-Path $s.ShotsDir 'after.png')
+}
+$result.Stop.RealDataUnchanged   # False なら、ユーザーに報告する
+```
+
+- 画像は Claude が Read で開いて見る。`Save-WindowImage` は窓が隠れていても撮れる。
+- 確かめ終えた一時フォルダは `-RemoveWorkDir` で消す（ログや `app.db` を後で読むなら残す）。
+- 自動更新を確かめるときは `-UpdateUrl http://127.0.0.1:<port>/...`（偽のサーバー）、再起動まで確かめるときは `-CopyBuild`（Debug の出力を一時フォルダに写してから起動する。更新がビルドの出力を置き換えないように。04 §13）。
+- 外部エディタ・VS Code の代わりは `New-FakeEditor`（渡された引数をログに書くだけの exe）。
+
+## 3. 操作の送り方
+
+| 操作 | 効くやり方（関数） | 効かない・危ないやり方 |
+|---|---|---|
+| 座標 | 道具は読み込むときに、PowerShell のプロセスを PerMonitorV2 にする（アプリと同じ）。座標はすべて実際の画素 | DPI に対応していないプロセスから測ると、拡大率の分だけ座標がずれ、画像も右下が切れる（2026-12-12 に分かった） |
+| ボタン | `Invoke-ButtonClick`（BM_CLICK。モーダルのダイアログの中でも効く。CheckBox・RadioButton も切り替わる） | ハンドラで窓を開くボタンの UIA の Invoke は、ハンドラの例外が NullReferenceException に化ける。そのときは `Send-RealClick` |
+| テキストボックス | `Set-ControlText`（WM_SETTEXT。TextChanged が起きる。読み戻して確かめる）。Leave は、ほかのフォーカスを持てる部品を `Send-PostedClick` で押して起こす | — |
+| CheckBox・RadioButton の状態 | `Get-MsaaInfo`（Checked） | BM_GETCHECK はいつも 0 を返す |
+| タブのページ | `Select-UiaTab` | TCM_GETITEMRECT などをほかのプロセスへ送ると、アプリが何も残さずに落ちる（WM_USER 以上のメッセージはポインタが渡らない。2026-12-08） |
+| ツールバーのボタン・メニューの項目・ToolStrip の一覧 | `Send-PostedClickAtScreen`（画像の座標から、いちばん深い子の窓へクリックを送る）。ToolStripDropDown の一覧は、題が空で、クラスが `WindowsForms10.Window.20808...` のトップレベルの窓になる | モーダルのダイアログを開くメニューの項目に UIA の Invoke を使うと、ダイアログが閉じるまで止まり、時間切れになる |
+| 一覧（ListView） | 行は `Send-PostedClick`。選んでいる行の番号は `Get-ListViewInfo` | 一覧は仮想モードなので UIA に項目が出ない。LVM_GETITEMTEXT・LVM_GETITEMRECT はポインタを渡すので使わない（落ちる） |
+| サイドバー・ファイルパネルのツリー | ▸ とアイコンには `Send-PostedClick` が効く。行の文字は `Get-TreeRowPoint` + `Send-RealClick`（本物のクリック）か、ツリーにフォーカスを置いて Home・↓ のキー。選択が動いたかは `Get-TreeViewInfo` の Caret を前後で比べる | 行の文字へのメッセージのクリックでは NodeMouseClick が起きない（comctl32 のドラッグの判定）。行は UIA にも MSAA の子にも出ない |
+| キー | `Set-AppForeground` → 部品の空いた所を `Send-PostedClick` → `Get-FocusedHandle` で確かめる → `Send-Keys`（本物のキー） | UIA の SetFocus は WinForms では「フォーカスを受け取れない」で失敗する。メッセージで送る WM_KEYDOWN では Ctrl などが効かない |
+| プレビュー・ビューワの本文（WebView2） | `Find-ChildWindow -Class 'Chrome_WidgetWin_1'` の窓に、クリック（余白。右端から 30px ほど）とキーを送る | `Chrome_RenderWidgetHostHWND` に送ったキー（F5 など）はアプリに届かない |
+| 文字の入力 | `Send-PostedChars`（WM_CHAR。IME を通さない） | IME の変換中の Enter・Esc は確かめられない（07 §3 に積む） |
+| ドラッグ・アンド・ドロップ、分割線 | `Send-RealDrag`（本物のマウスで小さく刻んで動かす）。押している間の見た目は、`-OnHover` の中で `Save-ScreenImage`。`-Cancel` で Esc（DragLeave が起きる） | — |
+| ファイルのダイアログ・フォルダの選択 | `Set-FileDialogPath`（ID 1148 の ComboBoxEx32 の中の Edit。あるフォルダのパスを入れると、保存せずにその中へ移る）。この関数は 2026-12-12 の時点でまだアプリで動かしていない（以前の確認のやり方を移したもの）。初めて使うときは、`-NoConfirm`（OK を押さない）で欄に入ることを確かめてから使う | 名前の欄は ダイアログの直下の子ではない（GetDlgItem では取れない）。UIA にも出ないことがある |
+| メッセージボックス・シェルの確かめ | `Close-MessageBox`（BM_CLICK のあと、閉じたことを確かめる）。シェルの「ファイルの削除」は はい=6・いいえ=2 | WM_COMMAND で推測の ID（7）を送ると、閉じても消えてしまった（2026-12-04）。OK だけのメッセージボックスで、ボタン 1 の BM_CLICK が効かないことがあった（道具は、ボタン 1 がなければボタン 2 を押し、押しても閉じなければ止める） |
+| ドライブの並べ直し | `Send-DriveChange`（メインの窓に WM_DEVICECHANGE〔0x219、wParam 0x8000〕を送る。機器を挿さずに確かめる） | — |
+
+## 4. 状態の読み方
+
+- **画像**: `Save-WindowImage`（PrintWindow。隠れていても撮れる。左端の黒い帯は窓の見えない枠）、`Save-ScreenImage`（画面から。前面で隠れていないこと）。
+- **ログ**: `Get-AppLog`・`Wait-AppLog`（`data\logs\yyyy-MM-dd.log`）。具体的な文で探す（「表示した」だけだと別の行にも当たる）。起動の後に必ず出るのは「プレビューの WebView2 を用意した」。フォルダの表示は Info のログに出ない。
+- **保存データ**: `@(Invoke-AppDbQuery ...)`（`app.db` を読み取り専用で引き、1 行ずつ返す。Python の sqlite3。SQL の文字は単一引用符で書く）。表: `pin`（alias）、`pin_group`（name）、`recent`（path, used_at）、`usage`（path, use_count）。利用の記録は、アプリを閉じた後に読むと確実。
+- **窓と部品**: `Get-AppWindow`・`Find-ChildWindow`（WinForms の部品のクラスは `WindowsForms10.<種類>.app.0...` の形なので `'*SysTreeView32*'` のように書く）。`Show(owner)` で開いたフォームは、UIA ではデスクトップではなく持ち主の窓の子に出る。WinForms の独自の部品は、UIA では名前のない Pane になるので `Get-MsaaInfo` で読む。ContextMenuStrip の UIA の FindAll は、隠れた項目も返すので、画像で確かめる。
+- **UI スレッドの塞がり**: `Get-TreeViewInfo` などの SendMessage が返るまでの時間で測れる。道具の SendMessage は 5 秒で時間切れにして止める（`[MdxAppCheck.Win32]::TimeoutMs` で変えられる）。
+
+## 5. ユーザーに頼むもの（07 §3）
+
+道具で確かめられないものは、手順を付けて 07 §3 に積む（06 §1.3）。画面のロック中（前面に出せない・キーを送れない）、IME の変換、本物の NAS・OneDrive・割り当てたドライブ、標準エクスプローラとの比べ、Windows 10、表示スケールが違う PC、レジストリ（`.md` の関連付け）など。
+
+## 6. 作業の環境の注意（Claude 向け）
+
+アプリの確認の外で、時間を取られたこと。
+
+- **build.ps1 の出力**: vstest の行は PowerShell の `*>` や Out-File では取れない。Bash から `pwsh -NoProfile -File ./build.ps1 > <ファイル> 2>&1` で取り、`成功:`・`合計数` の行を見る（日本語の一部は化ける）。
+- **性能テストの揺れ**: `NameSearchMeetsTarget`（Debug の目標 350 ms）は、PC の負荷で main でも落ちる。変えていない所の性能テストが落ちたら、`git worktree add --detach <一時フォルダ> main` の main で同じビルドを `-Detailed` で走らせて中央値を比べ、揺れならユーザーに報告する（黙って省かない）。
+- **Bash の書き込みと `\\`**: Bash の heredoc や `python -c` で書くと、`\\` が `\` に潰れる（`\\?\`・UNC・コミットメッセージ）。`\\` を含む文は Write・Edit で書き、コミットメッセージはファイルにして `git commit -F`。Python の普通の文字列の `\a`・`\b` は制御文字になるので、生の文字列（`r'...'`）を使い、`\x07`・`\x08` を grep で探す。
+- **改行**: Git Bash の `sed -i` は CRLF を LF にし、`grep -c $'\r$'` ではそれに気づけない。リポジトリのファイルは Edit で直し、改行は Python でバイトの `\r\n` と `\n` の数を比べる。
+- **git merge**: `git merge -F -` は標準入力を読まない。メッセージはファイルにし、`--graph` でマージのコミットができたのを確かめてから、CLAUDE.md の「現状」をコミットする。
+- **PowerShell**: 変数の名前は大文字と小文字を区別しない（`$work` が `$Work` を上書きした）。`Get-Process ... -ErrorAction SilentlyContinue` は、見つからないと終了コード 1 になるので `&&` でつながない。`pwsh -File` は `[string[]]` の引数を分けない（`pwsh -Command "& 'x.ps1' -Only 'a','b'"` にする）。PowerShell 7 で `Add-Type -ReferencedAssemblies Accessibility` は `-IgnoreWarnings` が要る。
+- **Python**: `python -I` は PYTHONIOENCODING を読まないので、日本語を出すときは `python -I -X utf8`。

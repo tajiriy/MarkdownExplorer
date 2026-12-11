@@ -15,7 +15,10 @@
 | [04-architecture.md](04-architecture.md) | 技術構成、プロジェクト構成、索引・検索・描画の内部設計、保存データ |
 | [05-roadmap.md](05-roadmap.md) | マイルストーン、技術検証項目、リスク、未決事項、見送った案 |
 | [06-tasks.md](06-tasks.md) | 作業分解（1 タスク = 1 コミットのタスク一覧と進め方） |
+| [06-tasks-archive.md](06-tasks-archive.md) | 終えたタスクの一覧（06 の §2〜§6 と §7.1〜§7.29。M4-129 まで。2026-12-12 に移した） |
 | [07-decision-log.md](07-decision-log.md) | 判断の記録（ユーザーがいない間に Claude が下した判断、追加したライブラリ、ユーザーに頼む確認） |
+| [07-decision-log-archive.md](07-decision-log-archive.md) | 07 §1 の判断の 1〜382（2026-12-11 まで。2026-12-12 に移した） |
+| [08-app-checks.md](08-app-checks.md) | アプリでの確認の手引き（守ること、道具 `tools/appcheck/` の使い方、効く操作の送り方、作業の環境の注意） |
 
 ## 壁打ちでの決定事項
 

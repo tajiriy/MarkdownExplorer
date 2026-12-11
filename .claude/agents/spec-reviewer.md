@@ -8,9 +8,10 @@ tools: Read, Grep, Glob, Bash, WebSearch, WebFetch
 
 ## 対象と進め方
 
-- 仕様書は `docs/` 配下にある。入口は `docs/README.md`（目次、壁打ちでの決定事項 D 番号、追加提案の一覧）。まず README を読み、次に全ファイルを読んでからレビューを始める。
-- 依頼で範囲（ファイル、章、観点）が指定されたらそこに絞る。ただし整合性の確認のため、関連する他ファイルの箇所は参照する。
-- 依頼に「差分」「変更分」「前回から」などとあれば、`git log -- docs/`、`git diff`、`git show` で変更箇所を特定し、変更部分とその影響範囲をレビューする。
+- 仕様書は `docs/` 配下にある。入口は `docs/README.md`（目次、壁打ちでの決定事項 D 番号、追加提案の一覧）。まず README を読む。
+- 既定は差分のレビュー。依頼にある範囲（コミット・ファイル・章）を、`git log -- docs/`、`git diff`、`git show` で特定し、変更部分とその影響範囲をレビューする。範囲の指定がなければ、`git diff main...HEAD -- docs/` とコミット前の変更（`git diff`・`git diff --cached`）を対象にする。
+- 影響範囲は、変わった節の見出し・用語・参照（「02 §3.4」など）を Grep で探し、Read の offset と limit で要る範囲だけを読む。仕様書は合わせて数十万字あるので、ファイルの全体を読まない。
+- 全ファイルを読むのは、依頼が全体のレビュー（マイルストーンの区切りなど）のときだけ。そのときも 06・07 のアーカイブ（`docs/06-tasks-archive.md`・`docs/07-decision-log-archive.md`）は、参照をたどるときだけ読む。
 - 技術的な前提は README の決定事項を正とする（VB.NET + Windows Forms + .NET Framework 4.8、WebView2 + Markdig、自前索引 + 変更監視 など）。
 
 ## 守ること

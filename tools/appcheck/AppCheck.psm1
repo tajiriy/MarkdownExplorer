@@ -1,0 +1,1375 @@
+﻿#Requires -Version 5.1
+<#
+.SYNOPSIS
+    MarkdownExplorer のアプリでの確認（画面を変えたときの動作確認）に使う関数。
+
+.DESCRIPTION
+    手順と注意は docs/08-app-checks.md にある。ここには、これまでの確認で効いたやり方を関数にしたものを置く。
+    - 利用者の保存データ（%LOCALAPPDATA%\MarkdownExplorer）を書き換えない: Debug ビルドを、一時フォルダの保存先で起動し、
+      終わったら本物の保存先が変わっていないかを比べる。
+    - アプリの外（ほかのアプリの窓、一時フォルダの外のファイル）に触れない: クリックの位置・キーを送る先・ファイルのダイアログのパスを確かめてから送る。
+    - 後始末を必ずする: Invoke-AppCheck で囲むと、失敗してもアプリを閉じる（押したままのボタン・キーも離す）。
+
+    Windows PowerShell 5.1 と PowerShell 7 のどちらでも動く。
+
+.EXAMPLE
+    Import-Module .\tools\appcheck\AppCheck.psm1 -Force
+    $ws = New-AppCheckWorkspace -WithSampleFiles
+    Invoke-AppCheck -Workspace $ws -Arguments @($ws.FilesDir) -Body {
+        param($s)
+        Save-WindowImage -Handle $s.MainWindow -Path (Join-Path $s.ShotsDir 'explorer.png')
+    }
+#>
+
+Set-StrictMode -Version 2.0
+
+$script:RepoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
+$script:DefaultExe = Join-Path $script:RepoRoot 'MarkdownExplorer\bin\Debug\MarkdownExplorer.exe'
+$script:RealDataDir = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'MarkdownExplorer'
+$script:WorkspaceMarker = '.appcheck-workspace'
+$script:AppPids = New-Object 'System.Collections.Generic.HashSet[uint32]'
+
+#region ネイティブの呼び出し
+
+if (-not ('MdxAppCheck.Win32' -as [type])) {
+    Add-Type -Language CSharp -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+
+namespace MdxAppCheck
+{
+    public static class Win32
+    {
+        public delegate bool EnumProc(IntPtr hwnd, IntPtr lParam);
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct POINT { public int X; public int Y; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct GUITHREADINFO
+        {
+            public int cbSize; public int flags;
+            public IntPtr hwndActive; public IntPtr hwndFocus; public IntPtr hwndCapture;
+            public IntPtr hwndMenuOwner; public IntPtr hwndMoveSize; public IntPtr hwndCaret;
+            public RECT rcCaret;
+        }
+
+        [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc proc, IntPtr lParam);
+        [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr parent, EnumProc proc, IntPtr lParam);
+        [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassNameW(IntPtr hwnd, StringBuilder text, int max);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowTextW(IntPtr hwnd, StringBuilder text, int max);
+        [DllImport("user32.dll")] public static extern int GetWindowTextLengthW(IntPtr hwnd);
+        [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
+        [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr hwnd);
+        [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hwnd, out RECT rect);
+        [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr hwnd, out RECT rect);
+        [DllImport("user32.dll")] public static extern bool ScreenToClient(IntPtr hwnd, ref POINT pt);
+        [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr hwnd, ref POINT pt);
+        [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr hwnd, uint cmd);
+        [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
+        [DllImport("user32.dll")] public static extern int GetDlgCtrlID(IntPtr hwnd);
+        [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr dialog, int id);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr SendMessageW(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "SendMessageW")] public static extern IntPtr SendMessageText(IntPtr hwnd, uint msg, IntPtr wParam, string lParam);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "SendMessageW")] public static extern IntPtr SendMessageBuffer(IntPtr hwnd, uint msg, IntPtr wParam, StringBuilder lParam);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "SendMessageTimeoutW")] private static extern IntPtr SendMessageTimeoutPtr(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam, uint flags, uint timeout, out IntPtr result);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "SendMessageTimeoutW")] private static extern IntPtr SendMessageTimeoutText(IntPtr hwnd, uint msg, IntPtr wParam, string lParam, uint flags, uint timeout, out IntPtr result);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "SendMessageTimeoutW")] private static extern IntPtr SendMessageTimeoutBuffer(IntPtr hwnd, uint msg, IntPtr wParam, StringBuilder lParam, uint flags, uint timeout, out IntPtr result);
+
+        // アプリの UI スレッドが固まっていても確認が止まらないように、時間切れ付きで送る（SMTO_ABORTIFHUNG）
+        public static uint TimeoutMs = 5000;
+
+        public static long Send(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam)
+        {
+            IntPtr result;
+            if (SendMessageTimeoutPtr(hwnd, msg, wParam, lParam, 0x0002, TimeoutMs, out result) == IntPtr.Zero)
+                throw new TimeoutException("SendMessage 0x" + msg.ToString("X") + " が " + TimeoutMs + " ms で返らなかった（アプリの UI が固まっている）");
+            return result.ToInt64();
+        }
+
+        private static long SendText(IntPtr hwnd, uint msg, IntPtr wParam, string text)
+        {
+            IntPtr result;
+            if (SendMessageTimeoutText(hwnd, msg, wParam, text, 0x0002, TimeoutMs, out result) == IntPtr.Zero)
+                throw new TimeoutException("SendMessage 0x" + msg.ToString("X") + " が " + TimeoutMs + " ms で返らなかった（アプリの UI が固まっている）");
+            return result.ToInt64();
+        }
+
+        private static long SendBuffer(IntPtr hwnd, uint msg, IntPtr wParam, StringBuilder buffer)
+        {
+            IntPtr result;
+            if (SendMessageTimeoutBuffer(hwnd, msg, wParam, buffer, 0x0002, TimeoutMs, out result) == IntPtr.Zero)
+                throw new TimeoutException("SendMessage 0x" + msg.ToString("X") + " が " + TimeoutMs + " ms で返らなかった（アプリの UI が固まっている）");
+            return result.ToInt64();
+        }
+        [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
+        [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hwnd, IntPtr hdc, uint flags);
+        [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
+        [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+        [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT pt);
+        [DllImport("user32.dll")] public static extern void mouse_event(uint flags, int dx, int dy, uint data, UIntPtr extra);
+        [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+        [DllImport("user32.dll")] public static extern bool GetGUIThreadInfo(uint threadId, ref GUITHREADINFO info);
+        [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(POINT pt);
+        [DllImport("user32.dll")] public static extern IntPtr ChildWindowFromPointEx(IntPtr parent, POINT pt, uint flags);
+        [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr context);
+        [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+
+        // アプリは PerMonitorV2。確かめる側が DPI に対応していないと、座標が拡大率の分だけずれ、画像も右下が切れる
+        public static bool UsePerMonitorDpi()
+        {
+            IntPtr perMonitorV2 = new IntPtr(-4);
+            if (SetProcessDpiAwarenessContext(perMonitorV2)) return true;
+            return SetThreadDpiAwarenessContext(perMonitorV2) != IntPtr.Zero;
+        }
+
+        public static string ClassOf(IntPtr hwnd)
+        {
+            StringBuilder text = new StringBuilder(256);
+            GetClassNameW(hwnd, text, text.Capacity);
+            return text.ToString();
+        }
+
+        public static string TitleOf(IntPtr hwnd)
+        {
+            StringBuilder text = new StringBuilder(GetWindowTextLengthW(hwnd) + 2);
+            GetWindowTextW(hwnd, text, text.Capacity);
+            return text.ToString();
+        }
+
+        public static uint ProcessOf(IntPtr hwnd)
+        {
+            uint pid;
+            GetWindowThreadProcessId(hwnd, out pid);
+            return pid;
+        }
+
+        public static uint ThreadOf(IntPtr hwnd)
+        {
+            uint pid;
+            return GetWindowThreadProcessId(hwnd, out pid);
+        }
+
+        public static IntPtr[] TopLevelWindows(uint pid)
+        {
+            List<IntPtr> found = new List<IntPtr>();
+            EnumWindows(delegate (IntPtr hwnd, IntPtr lParam) { if (ProcessOf(hwnd) == pid) found.Add(hwnd); return true; }, IntPtr.Zero);
+            return found.ToArray();
+        }
+
+        public static IntPtr[] Descendants(IntPtr parent)
+        {
+            List<IntPtr> found = new List<IntPtr>();
+            EnumChildWindows(parent, delegate (IntPtr hwnd, IntPtr lParam) { found.Add(hwnd); return true; }, IntPtr.Zero);
+            return found.ToArray();
+        }
+
+        // WM_GETTEXT・WM_SETTEXT は WM_USER より小さいので、ほかのプロセスへもポインタが渡る（WM_USER 以上の TCM_・LVM_ などは渡らず、アプリが落ちる）
+        public static string GetText(IntPtr hwnd)
+        {
+            int length = (int)Send(hwnd, 0x000E, IntPtr.Zero, IntPtr.Zero);
+            StringBuilder text = new StringBuilder(length + 2);
+            SendBuffer(hwnd, 0x000D, new IntPtr(text.Capacity), text);
+            return text.ToString();
+        }
+
+        public static void SetText(IntPtr hwnd, string text)
+        {
+            SendText(hwnd, 0x000C, IntPtr.Zero, text);
+        }
+
+        // CB_GETLBTEXT（0x148）も WM_USER より小さい
+        public static string[] ComboItems(IntPtr hwnd)
+        {
+            int count = (int)Send(hwnd, 0x0146, IntPtr.Zero, IntPtr.Zero);
+            List<string> items = new List<string>();
+            for (int i = 0; i < count; i++)
+            {
+                int length = (int)Send(hwnd, 0x0149, new IntPtr(i), IntPtr.Zero);
+                StringBuilder text = new StringBuilder(Math.Max(length, 0) + 2);
+                SendBuffer(hwnd, 0x0148, new IntPtr(i), text);
+                items.Add(text.ToString());
+            }
+            return items.ToArray();
+        }
+
+        // Debug ビルドだけが持つ文字（ApplicationEvents.vb の #If DEBUG の中の環境変数の名前）が exe にあるか
+        public static bool ContainsUtf16(string path, string marker)
+        {
+            byte[] data = System.IO.File.ReadAllBytes(path);
+            byte[] needle = Encoding.Unicode.GetBytes(marker);
+            for (int i = 0; i + needle.Length <= data.Length; i++)
+            {
+                int j = 0;
+                while (j < needle.Length && data[i + j] == needle[j]) j++;
+                if (j == needle.Length) return true;
+            }
+            return false;
+        }
+
+        public static IntPtr DeepestChildAt(int x, int y)
+        {
+            POINT screen; screen.X = x; screen.Y = y;
+            IntPtr hwnd = WindowFromPoint(screen);
+            while (hwnd != IntPtr.Zero)
+            {
+                POINT client = screen;
+                ScreenToClient(hwnd, ref client);
+                IntPtr child = ChildWindowFromPointEx(hwnd, client, 0x0001 | 0x0004);
+                if (child == IntPtr.Zero || child == hwnd) break;
+                hwnd = child;
+            }
+            return hwnd;
+        }
+    }
+}
+'@
+}
+
+[void][MdxAppCheck.Win32]::UsePerMonitorDpi()
+
+function Initialize-Msaa {
+    if ('MdxAppCheck.Msaa' -as [type]) { return }
+    # PowerShell 7 では Accessibility の参照で CS1701 の警告が出て失敗するので -IgnoreWarnings を付ける
+    Add-Type -Language CSharp -ReferencedAssemblies 'Accessibility' -IgnoreWarnings -WarningAction SilentlyContinue -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using Accessibility;
+
+namespace MdxAppCheck
+{
+    public static class Msaa
+    {
+        [DllImport("oleacc.dll")]
+        private static extern int AccessibleObjectFromWindow(IntPtr hwnd, uint id, ref Guid iid, [MarshalAs(UnmanagedType.Interface)] out IAccessible acc);
+
+        public static IAccessible FromWindow(IntPtr hwnd)
+        {
+            Guid iid = new Guid("618736E0-3C3D-11CF-810C-00AA00389B71");
+            IAccessible acc;
+            int hr = AccessibleObjectFromWindow(hwnd, 0xFFFFFFFC, ref iid, out acc);
+            if (hr != 0) throw new COMException("AccessibleObjectFromWindow", hr);
+            return acc;
+        }
+
+        public static int State(IntPtr hwnd) { return Convert.ToInt32(FromWindow(hwnd).get_accState(0)); }
+        public static string Name(IntPtr hwnd) { object v = FromWindow(hwnd).get_accName(0); return v == null ? null : v.ToString(); }
+        public static string Value(IntPtr hwnd) { try { object v = FromWindow(hwnd).get_accValue(0); return v == null ? null : v.ToString(); } catch (COMException) { return null; } }
+    }
+}
+'@
+}
+
+function Initialize-Uia {
+    if ('System.Windows.Automation.AutomationElement' -as [type]) { return }
+    Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+}
+
+function ConvertTo-Handle([object]$Value) {
+    if ($Value -is [IntPtr]) { return $Value }
+    if ($null -ne $Value -and $Value.PSObject.Properties['Handle']) { return [IntPtr]$Value.Handle }
+    return [IntPtr][long]$Value
+}
+
+#endregion
+
+#region 準備・起動・後始末
+
+function New-AppCheckWorkspace {
+    <#
+    .SYNOPSIS
+        確認用の一時フォルダ（保存先 data・確かめるファイル files・画像 shots）を作り、初回セットアップを済ませた設定を置く。
+    .PARAMETER Settings
+        settings.json に足す値（最上位の項目ごと。例: @{ ExternalApps = @{ EditorPath = '...' } }）。
+    .PARAMETER WithSampleFiles
+        files に、Markdown の見本（README.md・docs\guide.md）と空のフォルダを作る。Markdown 以外のファイルは作らない。
+    #>
+    [CmdletBinding()]
+    param(
+        [string]$Path,
+        [hashtable]$Settings,
+        [switch]$WithSampleFiles
+    )
+    if (-not $Path) {
+        $Path = Join-Path ([IO.Path]::GetTempPath()) ('mdx-check-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+    }
+    $root = [IO.Path]::GetFullPath($Path).TrimEnd('\')
+    # 後で丸ごと消すフォルダなので、名前を決め、まだないか空のフォルダだけを使い、印を置く（Test-WorkspaceRemovable）
+    if (-not (Split-Path $root -Leaf).StartsWith('mdx-check-', [StringComparison]::OrdinalIgnoreCase)) {
+        throw "確認用のフォルダの名前は mdx-check- で始める: $root"
+    }
+    if (($root + '\').StartsWith($script:RealDataDir.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) {
+        throw "確認用のフォルダを本物の保存先の中に作らない: $root"
+    }
+    if ((Test-Path -LiteralPath $root) -and @(Get-ChildItem -LiteralPath $root -Force).Count -gt 0) {
+        throw "確認用のフォルダは、まだないか空のフォルダにする: $root"
+    }
+    $ws = [pscustomobject]@{
+        WorkDir      = $root
+        DataDir      = Join-Path $root 'data'
+        FilesDir     = Join-Path $root 'files'
+        ShotsDir     = Join-Path $root 'shots'
+        SettingsPath = Join-Path $root 'data\settings.json'
+        Settings     = @{ Version = 1; Indexing = @{ SetupCompleted = $true } }
+    }
+    foreach ($dir in @($ws.WorkDir, $ws.DataDir, $ws.FilesDir, $ws.ShotsDir)) {
+        [void][IO.Directory]::CreateDirectory($dir)
+    }
+    [IO.File]::WriteAllText((Join-Path $root $script:WorkspaceMarker), 'AppCheck.psm1 が作った確認用のフォルダ（Stop-AppCheck -RemoveWorkDir で消してよい）')
+    if ($Settings) {
+        foreach ($key in $Settings.Keys) { Merge-SettingValue -Target $ws.Settings -Name $key -Value $Settings[$key] }
+    }
+    Save-WorkspaceSettings -Workspace $ws
+    if ($WithSampleFiles) {
+        $utf8 = New-Object Text.UTF8Encoding($false)
+        [void][IO.Directory]::CreateDirectory((Join-Path $ws.FilesDir 'docs'))
+        [void][IO.Directory]::CreateDirectory((Join-Path $ws.FilesDir 'empty'))
+        $readme = @'
+# 確認用の見本
+
+段落の 1 行目。
+段落の 2 行目。
+
+- 項目 1
+- 項目 2
+
+| 列 A | 列 B |
+|---|--:|
+| a | 1 |
+| b | 2 |
+
+```vb
+Dim n As Integer = 1
+```
+'@
+        $readme = ($readme -replace "`r?`n", "`r`n") + "`r`n"
+        [IO.File]::WriteAllText((Join-Path $ws.FilesDir 'README.md'), $readme, $utf8)
+        [IO.File]::WriteAllText((Join-Path $ws.FilesDir 'docs\guide.md'), "# ガイド`r`n`r`n本文。`r`n", $utf8)
+    }
+    return $ws
+}
+
+function Merge-SettingValue([hashtable]$Target, [string]$Name, $Value) {
+    # 最上位の項目どうしがハッシュテーブルなら、中の項目を足す（Indexing を渡しても SetupCompleted が消えないように）
+    if ($Target.ContainsKey($Name) -and $Target[$Name] -is [hashtable] -and $Value -is [hashtable]) {
+        foreach ($key in $Value.Keys) { $Target[$Name][$key] = $Value[$key] }
+    } else {
+        $Target[$Name] = $Value
+    }
+}
+
+function Save-WorkspaceSettings {
+    param([Parameter(Mandatory)]$Workspace)
+    $json = $Workspace.Settings | ConvertTo-Json -Depth 10
+    [IO.File]::WriteAllText($Workspace.SettingsPath, $json, (New-Object Text.UTF8Encoding($false)))
+}
+
+function Set-WorkspaceSetting {
+    <#
+    .SYNOPSIS
+        起動する前に、settings.json の最上位の項目を 1 つ書き換える（例: -Name ExternalApps -Value @{ EditorPath = $editor.Exe }）。
+    #>
+    param([Parameter(Mandatory)]$Workspace, [Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)]$Value)
+    Merge-SettingValue -Target $Workspace.Settings -Name $Name -Value $Value
+    Save-WorkspaceSettings -Workspace $Workspace
+}
+
+function Test-InsideWorkspace([string]$Path, [string]$WorkDir) {
+    $full = [IO.Path]::GetFullPath($Path)
+    return $full.StartsWith($WorkDir.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)
+}
+
+function Assert-AppHandle([IntPtr]$Handle) {
+    # Start-AppCheck で起動したアプリの窓にだけ送る（ほかのアプリに送らない）
+    if ($Handle -eq [IntPtr]::Zero -or -not $script:AppPids.Contains([MdxAppCheck.Win32]::ProcessOf($Handle))) {
+        throw "窓 $Handle は、Start-AppCheck で起動したアプリのものではない（Get-AppWindow・Find-ChildWindow で得たハンドルを渡す）"
+    }
+}
+
+function Test-WorkspaceRemovable([string]$Path) {
+    # 消してよいのは、一時フォルダの直下より深く、名前が mdx-check- で始まり、New-AppCheckWorkspace の印があるフォルダだけ
+    $full = [IO.Path]::GetFullPath($Path).TrimEnd('\')
+    $temp = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\') + '\'
+    if (-not ($full + '\').StartsWith($temp, [StringComparison]::OrdinalIgnoreCase)) { return $false }
+    if ($full.Length -le $temp.Length) { return $false }
+    if (-not (Split-Path $full -Leaf).StartsWith('mdx-check-', [StringComparison]::OrdinalIgnoreCase)) { return $false }
+    return (Test-Path -LiteralPath (Join-Path $full $script:WorkspaceMarker) -PathType Leaf)
+}
+
+function Get-DataDirSnapshot([string]$Path) {
+    if (-not (Test-Path -LiteralPath $Path)) { return @() }
+    $prefix = $Path.Length
+    return @(Get-ChildItem -LiteralPath $Path -Recurse -Force -File -ErrorAction SilentlyContinue |
+        Sort-Object FullName |
+        ForEach-Object { '{0}|{1}|{2}' -f $_.FullName.Substring($prefix), $_.Length, $_.LastWriteTimeUtc.Ticks })
+}
+
+function ConvertTo-ArgumentString([string[]]$Items) {
+    $quoted = foreach ($item in $Items) {
+        if ($item -match '[\s"]' -or $item -eq '') {
+            $escaped = ($item -replace '(\\*)"', '$1$1\"') -replace '(\\+)$', '$1$1'
+            '"' + $escaped + '"'
+        } else { $item }
+    }
+    return ($quoted -join ' ')
+}
+
+function Start-AppCheck {
+    <#
+    .SYNOPSIS
+        Debug ビルドのアプリを、確認用の保存先で起動し、最初の窓が出るまで待つ。ふつうは Invoke-AppCheck を使う。
+    .PARAMETER Arguments
+        アプリへの引数（フォルダか .md のパス）。Markdown 以外のファイルは渡さない。
+    .PARAMETER CopyBuild
+        Debug の出力を確認用のフォルダに写してから起動する（自動更新で置き換えまで確かめるとき。04 §13）。
+    .PARAMETER UpdateUrl
+        自動更新の確かめ先（http://127.0.0.1:<port>/... の偽のサーバーだけ）。
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]$Workspace,
+        [string[]]$Arguments = @(),
+        [string]$ExePath = $script:DefaultExe,
+        [switch]$CopyBuild,
+        [string]$UpdateUrl,
+        [int]$TimeoutSec = 30
+    )
+    $running = @(Get-Process -Name MarkdownExplorer -ErrorAction SilentlyContinue)
+    if ($running.Count -gt 0) {
+        throw ('MarkdownExplorer が起動している（PID ' + (($running | ForEach-Object { $_.Id }) -join ', ') + '）。引数が起動中のアプリに渡るので確かめない。ユーザーに終了を頼む。')
+    }
+    if (-not (Test-Path -LiteralPath $ExePath)) { throw "exe がない（先に .\build.ps1 を実行する）: $ExePath" }
+    $exe = [IO.Path]::GetFullPath($ExePath)
+    # Release は MDEXPLORER_DEBUG_DATA_DIR を読まず、本物の保存先を使う。名前は #If DEBUG の中にだけあるので、exe の中身で見分ける
+    if ((Split-Path $exe -Leaf) -ne 'MarkdownExplorer.exe' -or -not [MdxAppCheck.Win32]::ContainsUtf16($exe, 'MDEXPLORER_DEBUG_DATA_DIR')) {
+        throw "Debug ビルドの MarkdownExplorer.exe だけを使う（Release は本物の保存先を使う）: $exe"
+    }
+    if (-not (Test-WorkspaceRemovable $Workspace.WorkDir)) {
+        throw "New-AppCheckWorkspace で作った確認用のフォルダを渡す: $($Workspace.WorkDir)"
+    }
+    foreach ($arg in $Arguments) {
+        if (-not $arg -or -not (Test-Path -LiteralPath $arg -PathType Leaf)) { continue }
+        Assert-SafeToOpen -Path $arg
+        if (-not (Test-InsideWorkspace -Path $arg -WorkDir $Workspace.WorkDir)) {
+            throw "ファイルは確認用のフォルダの中のものだけを渡す（ビューワの編集モードで書き換えうる）: $arg"
+        }
+    }
+    if ($UpdateUrl -and $UpdateUrl -notmatch '^http://127\.0\.0\.1:\d+/') {
+        throw "更新の確かめ先は http://127.0.0.1:<port>/ の偽のサーバーだけにする: $UpdateUrl"
+    }
+    if ($CopyBuild) {
+        $appDir = Join-Path $Workspace.WorkDir 'app'
+        Copy-Item -LiteralPath (Split-Path $exe) -Destination $appDir -Recurse -Force
+        $exe = Join-Path $appDir (Split-Path $exe -Leaf)
+    }
+
+    $snapshot = Get-DataDirSnapshot $script:RealDataDir
+    $psi = New-Object Diagnostics.ProcessStartInfo($exe)
+    $psi.UseShellExecute = $false
+    $psi.WorkingDirectory = Split-Path $exe
+    $psi.Arguments = ConvertTo-ArgumentString $Arguments
+    $psi.EnvironmentVariables['MDEXPLORER_DEBUG_DATA_DIR'] = $Workspace.DataDir
+    if ($UpdateUrl) { $psi.EnvironmentVariables['MDEXPLORER_DEBUG_UPDATE_URL'] = $UpdateUrl }
+    $process = [Diagnostics.Process]::Start($psi)
+    [void]$script:AppPids.Add([uint32]$process.Id)
+
+    $session = [pscustomobject]@{
+        Process      = $process
+        Pid          = [uint32]$process.Id
+        Exe          = $exe
+        WorkDir      = $Workspace.WorkDir
+        DataDir      = $Workspace.DataDir
+        FilesDir     = $Workspace.FilesDir
+        ShotsDir     = $Workspace.ShotsDir
+        LogsDir      = Join-Path $Workspace.DataDir 'logs'
+        RealSnapshot = $snapshot
+        MainWindow   = [IntPtr]::Zero
+    }
+    try {
+        $main = Wait-AppWindow -Session $session -Title '*MarkdownExplorer*' -TimeoutSec $TimeoutSec
+        $session.MainWindow = $main.Handle
+        if ($main.Title -like 'はじめの設定*') { Write-Warning '初回セットアップが出た（settings.json の Indexing.SetupCompleted を見直す）' }
+    } catch {
+        $boxes = @(Get-MessageBox -Session $session)
+        if ($boxes.Count -gt 0) { Write-Warning ('起動中にダイアログが出ている: ' + $boxes[0].Title + ' / ' + $boxes[0].Text) }
+        [void](Stop-AppCheck -Session $session)
+        throw
+    }
+    return $session
+}
+
+function Stop-AppCheck {
+    <#
+    .SYNOPSIS
+        アプリの窓に WM_CLOSE を送って終わるのを待ち（終わらなければ、起動したプロセスだけを止める）、本物の保存先が変わっていないかを比べる。
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]$Session,
+        [int]$TimeoutSec = 15,
+        [switch]$RemoveWorkDir
+    )
+    $process = $Session.Process
+    $killed = $false
+    if (-not $process.HasExited) {
+        foreach ($hwnd in [MdxAppCheck.Win32]::TopLevelWindows($Session.Pid)) {
+            if ([MdxAppCheck.Win32]::IsWindowVisible($hwnd)) {
+                [void][MdxAppCheck.Win32]::PostMessageW($hwnd, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
+            }
+        }
+        if (-not $process.WaitForExit($TimeoutSec * 1000)) {
+            Write-Warning "アプリが $TimeoutSec 秒で終わらなかったので止めた（PID $($Session.Pid)。保存の確かめなどのダイアログが残っていないかを見直す）"
+            $process.Kill()
+            [void]$process.WaitForExit(5000)
+            $killed = $true
+        }
+    }
+    $after = @(Get-DataDirSnapshot $script:RealDataDir)
+    $before = @($Session.RealSnapshot)
+    $beforeSet = New-Object 'System.Collections.Generic.HashSet[string]'
+    foreach ($line in $before) { [void]$beforeSet.Add($line) }
+    $afterSet = New-Object 'System.Collections.Generic.HashSet[string]'
+    foreach ($line in $after) { [void]$afterSet.Add($line) }
+    $changes = @($before | Where-Object { -not $afterSet.Contains($_) } | ForEach-Object { '- ' + $_ }) +
+               @($after | Where-Object { -not $beforeSet.Contains($_) } | ForEach-Object { '+ ' + $_ })
+    $unchanged = ($changes.Count -eq 0)
+    if (-not $unchanged) {
+        Write-Warning ("本物の保存先（$script:RealDataDir）が確認の間に変わった。ユーザーに報告する:`n" + (($changes | Select-Object -First 20) -join "`n"))
+    }
+    [void]$script:AppPids.Remove($Session.Pid)
+    if ($RemoveWorkDir) {
+        if (Test-WorkspaceRemovable $Session.WorkDir) {
+            # WebView2 のプロセスがアプリより少し遅れて終わり、保存先のファイルを手放すまで消せない
+            for ($i = 0; $i -lt 20 -and (Test-Path -LiteralPath $Session.WorkDir); $i++) {
+                Remove-Item -LiteralPath $Session.WorkDir -Recurse -Force -ErrorAction SilentlyContinue
+                if (Test-Path -LiteralPath $Session.WorkDir) { Start-Sleep -Milliseconds 500 }
+            }
+            if (Test-Path -LiteralPath $Session.WorkDir) { Write-Warning "確認用のフォルダを消せなかった: $($Session.WorkDir)" }
+        } else {
+            Write-Warning "New-AppCheckWorkspace が一時フォルダの中に作ったフォルダではないので消さない: $($Session.WorkDir)"
+        }
+    }
+    return [pscustomobject]@{
+        ExitCode          = $(if ($process.HasExited) { $process.ExitCode } else { $null })
+        Killed            = $killed
+        RealDataUnchanged = $unchanged
+        WorkDir           = $Session.WorkDir
+    }
+}
+
+function Invoke-AppCheck {
+    <#
+    .SYNOPSIS
+        起動 → Body（引数にセッション）→ 後始末（押したままの修飾キーを離し、アプリを閉じ、本物の保存先を比べる。マウスのボタンは
+        Send-RealClick・Send-RealDrag が自分で離す）。
+        Body が失敗しても後始末をする。結果（Body の戻り値と後始末の結果）を返す。
+    .NOTES
+        呼び出しを Select-Object -First などにつながない（途中で止まり、後始末が走らない）。
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]$Workspace,
+        [Parameter(Mandatory)][scriptblock]$Body,
+        [string[]]$Arguments = @(),
+        [string]$ExePath = $script:DefaultExe,
+        [switch]$CopyBuild,
+        [string]$UpdateUrl,
+        [switch]$RemoveWorkDir
+    )
+    $session = Start-AppCheck -Workspace $Workspace -Arguments $Arguments -ExePath $ExePath -CopyBuild:$CopyBuild -UpdateUrl $UpdateUrl
+    $output = $null
+    $stop = $null
+    try {
+        $output = & $Body $session
+    } finally {
+        Reset-InputState
+        $stop = Stop-AppCheck -Session $session -RemoveWorkDir:$RemoveWorkDir
+        Write-Host ('後始末: 終了コード {0}、止めた {1}、本物の保存先は{2}' -f $stop.ExitCode, $stop.Killed, $(if ($stop.RealDataUnchanged) { '変わっていない' } else { '変わった（要報告）' }))
+    }
+    return [pscustomobject]@{ Output = $output; Stop = $stop }
+}
+
+function Assert-SafeToOpen {
+    <#
+    .SYNOPSIS
+        開いてよいもの（フォルダか .md）でなければ止める。Markdown 以外のファイルを開くと、ユーザーの既定のアプリで開いてしまう。
+    #>
+    param([Parameter(Mandatory)][string]$Path)
+    if (Test-Path -LiteralPath $Path -PathType Container) { return }
+    if ([IO.Path]::GetExtension($Path) -ieq '.md') { return }
+    throw "Markdown 以外のファイルは開かない（ユーザーの既定のアプリで開いてしまう）: $Path"
+}
+
+#endregion
+
+#region 窓
+
+function Get-WindowInfo([IntPtr]$Handle) {
+    $rect = New-Object MdxAppCheck.Win32+RECT
+    [void][MdxAppCheck.Win32]::GetWindowRect($Handle, [ref]$rect)
+    return [pscustomobject]@{
+        Handle  = $Handle
+        Class   = [MdxAppCheck.Win32]::ClassOf($Handle)
+        Title   = [MdxAppCheck.Win32]::TitleOf($Handle)
+        Visible = [MdxAppCheck.Win32]::IsWindowVisible($Handle)
+        Owner   = [MdxAppCheck.Win32]::GetWindow($Handle, 4)
+        Id      = [MdxAppCheck.Win32]::GetDlgCtrlID($Handle)
+        Left    = $rect.Left
+        Top     = $rect.Top
+        Width   = $rect.Right - $rect.Left
+        Height  = $rect.Bottom - $rect.Top
+    }
+}
+
+function Get-AppWindow {
+    <#
+    .SYNOPSIS
+        アプリのトップレベルの窓（見えているもの）。-Title と -Class はワイルドカード（* を書かなければ完全一致）。
+        ToolStripDropDown の一覧は、題が空で、クラスが WindowsForms10.Window.20808... のトップレベルの窓になる。
+    #>
+    param([Parameter(Mandatory)]$Session, [string]$Title = '*', [string]$Class, [switch]$IncludeHidden)
+    foreach ($hwnd in [MdxAppCheck.Win32]::TopLevelWindows($Session.Pid)) {
+        if (-not $IncludeHidden -and -not [MdxAppCheck.Win32]::IsWindowVisible($hwnd)) { continue }
+        $info = Get-WindowInfo $hwnd
+        if ($info.Title -notlike $Title) { continue }
+        if ($Class -and $info.Class -notlike $Class) { continue }
+        $info
+    }
+}
+
+function Wait-AppWindow {
+    param([Parameter(Mandatory)]$Session, [string]$Title = '*', [string]$Class, [int]$TimeoutSec = 15)
+    $deadline = (Get-Date).AddSeconds($TimeoutSec)
+    while ((Get-Date) -lt $deadline) {
+        if ($Session.Process.HasExited) { throw "アプリが終わった（終了コード $($Session.Process.ExitCode)）" }
+        $found = @(Get-AppWindow -Session $Session -Title $Title -Class $Class)
+        if ($found.Count -gt 0) { return $found[0] }
+        Start-Sleep -Milliseconds 200
+    }
+    throw "窓が $TimeoutSec 秒で出なかった（題 '$Title'、クラス '$Class'）"
+}
+
+function Find-ChildWindow {
+    <#
+    .SYNOPSIS
+        子孫の窓を探す。-Class と -Text はワイルドカード（* を書かなければ完全一致）。WinForms の部品は WindowsForms10.<種類>.app.0... の形
+        （例: '*SysTreeView32*'・'*SysListView32*'・'*EDIT*'）。WebView2 は 'Chrome_WidgetWin_1'（Chrome_RenderWidgetHostHWND に送ったキーは効かない）。
+    #>
+    param([Parameter(Mandatory)]$Parent, [string]$Class, [string]$Text, [int]$ControlId = -1, [switch]$VisibleOnly)
+    $parentHandle = ConvertTo-Handle $Parent
+    foreach ($hwnd in [MdxAppCheck.Win32]::Descendants($parentHandle)) {
+        if ($VisibleOnly -and -not [MdxAppCheck.Win32]::IsWindowVisible($hwnd)) { continue }
+        if ($Class -and [MdxAppCheck.Win32]::ClassOf($hwnd) -notlike $Class) { continue }
+        if ($ControlId -ge 0 -and [MdxAppCheck.Win32]::GetDlgCtrlID($hwnd) -ne $ControlId) { continue }
+        if ($Text -and [MdxAppCheck.Win32]::TitleOf($hwnd) -notlike $Text) { continue }
+        Get-WindowInfo $hwnd
+    }
+}
+
+function Get-FocusedHandle {
+    <# .SYNOPSIS アプリの UI スレッドでフォーカスを持つ窓（GetGUIThreadInfo）。 #>
+    param([Parameter(Mandatory)]$Session)
+    $info = New-Object MdxAppCheck.Win32+GUITHREADINFO
+    $info.cbSize = [Runtime.InteropServices.Marshal]::SizeOf([type][MdxAppCheck.Win32+GUITHREADINFO])
+    $thread = [MdxAppCheck.Win32]::ThreadOf($Session.MainWindow)
+    if (-not [MdxAppCheck.Win32]::GetGUIThreadInfo($thread, [ref]$info)) { return [IntPtr]::Zero }
+    return $info.hwndFocus
+}
+
+#endregion
+
+#region 画像
+
+function Save-WindowImage {
+    <#
+    .SYNOPSIS
+        PrintWindow（PW_RENDERFULLCONTENT）で窓を画像にする。ほかの窓に隠れていても撮れる。WebView2 の中身も写る。
+    #>
+    param([Parameter(Mandatory)]$Handle, [Parameter(Mandatory)][string]$Path)
+    Add-Type -AssemblyName System.Drawing
+    $hwnd = ConvertTo-Handle $Handle
+    $info = Get-WindowInfo $hwnd
+    if ($info.Width -le 0 -or $info.Height -le 0) { throw "窓の大きさが 0（閉じたか、最小化している）: $hwnd" }
+    $bitmap = New-Object Drawing.Bitmap($info.Width, $info.Height)
+    try {
+        $graphics = [Drawing.Graphics]::FromImage($bitmap)
+        $hdc = $graphics.GetHdc()
+        try { [void][MdxAppCheck.Win32]::PrintWindow($hwnd, $hdc, 2) } finally { $graphics.ReleaseHdc($hdc); $graphics.Dispose() }
+        $bitmap.Save($Path, [Drawing.Imaging.ImageFormat]::Png)
+    } finally { $bitmap.Dispose() }
+    return $Path
+}
+
+function Save-ScreenImage {
+    <#
+    .SYNOPSIS
+        画面から窓の範囲を写す（CopyFromScreen）。ドラッグの途中など、押している間の見た目を撮るとき。窓が前面で隠れていないこと。
+    #>
+    param([Parameter(Mandatory)]$Handle, [Parameter(Mandatory)][string]$Path)
+    Add-Type -AssemblyName System.Drawing
+    $info = Get-WindowInfo (ConvertTo-Handle $Handle)
+    $bitmap = New-Object Drawing.Bitmap($info.Width, $info.Height)
+    try {
+        $graphics = [Drawing.Graphics]::FromImage($bitmap)
+        try { $graphics.CopyFromScreen($info.Left, $info.Top, 0, 0, $bitmap.Size) } finally { $graphics.Dispose() }
+        $bitmap.Save($Path, [Drawing.Imaging.ImageFormat]::Png)
+    } finally { $bitmap.Dispose() }
+    return $Path
+}
+
+#endregion
+
+#region マウス
+
+function Get-PointLParam([int]$X, [int]$Y) {
+    return [IntPtr]((($Y -band 0xFFFF) -shl 16) -bor ($X -band 0xFFFF))
+}
+
+function Send-PostedClick {
+    <#
+    .SYNOPSIS
+        窓に、クライアント座標のクリックをメッセージで送る（本物のマウスは動かさない）。
+        ツールバーのボタン・メニューの項目・リストの行・ツリーの ▸ やアイコンに効く。ツリーの行の文字には効かない（Send-RealClick を使う）。
+    #>
+    param([Parameter(Mandatory)]$Handle, [Parameter(Mandatory)][int]$X, [Parameter(Mandatory)][int]$Y,
+          [ValidateSet('Left', 'Right', 'Double')][string]$Button = 'Left')
+    $hwnd = ConvertTo-Handle $Handle
+    Assert-AppHandle $hwnd
+    $lp = Get-PointLParam $X $Y
+    $post = { param($msg, $wp) [void][MdxAppCheck.Win32]::PostMessageW($hwnd, $msg, [IntPtr]$wp, $lp) }
+    & $post 0x0200 0
+    switch ($Button) {
+        'Left' { & $post 0x0201 1; & $post 0x0202 0 }
+        'Double' { & $post 0x0201 1; & $post 0x0202 0; & $post 0x0203 1; & $post 0x0202 0 }
+        'Right' { & $post 0x0204 2; & $post 0x0205 0 }
+    }
+}
+
+function Assert-AppWindowAt {
+    param([Parameter(Mandatory)]$Session, [int]$X, [int]$Y)
+    $hwnd = [MdxAppCheck.Win32]::DeepestChildAt($X, $Y)
+    if ($hwnd -eq [IntPtr]::Zero -or [MdxAppCheck.Win32]::ProcessOf($hwnd) -ne $Session.Pid) {
+        throw "($X, $Y) の窓はアプリのものではない（ほかのアプリをクリックしない）"
+    }
+    return $hwnd
+}
+
+function Send-PostedClickAtScreen {
+    <#
+    .SYNOPSIS
+        画面の座標にある、いちばん深い子の窓へクリックを送る（その窓がアプリのものかを確かめてから）。
+        モーダルのダイアログを開くメニューの項目は、UIA の Invoke では止まるので、これで押す。
+    #>
+    param([Parameter(Mandatory)]$Session, [Parameter(Mandatory)][int]$X, [Parameter(Mandatory)][int]$Y,
+          [ValidateSet('Left', 'Right', 'Double')][string]$Button = 'Left')
+    $hwnd = Assert-AppWindowAt -Session $Session -X $X -Y $Y
+    $pt = New-Object MdxAppCheck.Win32+POINT
+    $pt.X = $X; $pt.Y = $Y
+    [void][MdxAppCheck.Win32]::ScreenToClient($hwnd, [ref]$pt)
+    Send-PostedClick -Handle $hwnd -X $pt.X -Y $pt.Y -Button $Button
+}
+
+function Send-RealClick {
+    <#
+    .SYNOPSIS
+        本物のマウスでクリックする（SetCursorPos + mouse_event。終わったらカーソルを戻す）。ツリーの行の文字や、ハンドラで窓を開くボタンに使う。
+        位置の窓がアプリのものでなければ押さない。
+    #>
+    param([Parameter(Mandatory)]$Session, [Parameter(Mandatory)][int]$X, [Parameter(Mandatory)][int]$Y,
+          [ValidateSet('Left', 'Right', 'Double')][string]$Button = 'Left')
+    [void](Assert-AppWindowAt -Session $Session -X $X -Y $Y)
+    $saved = New-Object MdxAppCheck.Win32+POINT
+    [void][MdxAppCheck.Win32]::GetCursorPos([ref]$saved)
+    try {
+        [void][MdxAppCheck.Win32]::SetCursorPos($X, $Y)
+        Start-Sleep -Milliseconds 50
+        $times = 1
+        if ($Button -eq 'Double') { $times = 2 }
+        for ($i = 0; $i -lt $times; $i++) {
+            if ($Button -eq 'Right') {
+                [MdxAppCheck.Win32]::mouse_event(0x0008, 0, 0, 0, [UIntPtr]::Zero)
+                [MdxAppCheck.Win32]::mouse_event(0x0010, 0, 0, 0, [UIntPtr]::Zero)
+            } else {
+                [MdxAppCheck.Win32]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
+                [MdxAppCheck.Win32]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
+            }
+            Start-Sleep -Milliseconds 40
+        }
+    } finally {
+        [void][MdxAppCheck.Win32]::SetCursorPos($saved.X, $saved.Y)
+    }
+}
+
+function Send-RealDrag {
+    <#
+    .SYNOPSIS
+        本物のマウスでドラッグする（OLE のドラッグ・アンド・ドロップ、分割線）。押したまま小さく動かし、落とす前に OnHover を呼ぶ
+        （押している間の見た目は Save-ScreenImage で撮る）。-Cancel で落とさずに Esc で取り消す。最後に必ずボタンを離し、カーソルを戻す。
+        元と先がアプリの窓か、離す直前のカーソルの下がアプリの窓かを確かめる（外なら、元へ戻して Esc で取り消してから離し、止める）。
+        途中の道もほかのアプリの窓の上を通らないように、元と先は同じ窓の中に取る。
+    #>
+    param([Parameter(Mandatory)]$Session, [Parameter(Mandatory)][int[]]$From, [Parameter(Mandatory)][int[]]$To,
+          [int]$Steps = 12, [int]$StepMs = 25, [int]$HoverMs = 300, [scriptblock]$OnHover, [switch]$Cancel)
+    [void](Assert-AppWindowAt -Session $Session -X $From[0] -Y $From[1])
+    [void](Assert-AppWindowAt -Session $Session -X $To[0] -Y $To[1])
+    Assert-AppForeground -Session $Session
+    $saved = New-Object MdxAppCheck.Win32+POINT
+    [void][MdxAppCheck.Win32]::GetCursorPos([ref]$saved)
+    $down = $false
+    $sendEsc = {
+        Assert-AppForeground -Session $Session
+        [MdxAppCheck.Win32]::keybd_event(0x1B, 0, 0, [UIntPtr]::Zero)
+        [MdxAppCheck.Win32]::keybd_event(0x1B, 0, 2, [UIntPtr]::Zero)
+        Start-Sleep -Milliseconds 100
+    }
+    try {
+        [void][MdxAppCheck.Win32]::SetCursorPos($From[0], $From[1])
+        Start-Sleep -Milliseconds 60
+        [MdxAppCheck.Win32]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
+        $down = $true
+        Start-Sleep -Milliseconds 60
+        # 先に、ドラッグを始める距離を少し越える
+        [void][MdxAppCheck.Win32]::SetCursorPos($From[0] + 8, $From[1] + 8)
+        Start-Sleep -Milliseconds $StepMs
+        for ($i = 1; $i -le $Steps; $i++) {
+            $x = [int]($From[0] + ($To[0] - $From[0]) * $i / $Steps)
+            $y = [int]($From[1] + ($To[1] - $From[1]) * $i / $Steps)
+            [void][MdxAppCheck.Win32]::SetCursorPos($x, $y)
+            Start-Sleep -Milliseconds $StepMs
+        }
+        Start-Sleep -Milliseconds $HoverMs
+        if ($OnHover) { & $OnHover }
+        if ($Cancel) { & $sendEsc }
+        # 離す直前に、カーソルの下がまだアプリの窓かを確かめる（ほかのアプリに落とさない）
+        $now = New-Object MdxAppCheck.Win32+POINT
+        [void][MdxAppCheck.Win32]::GetCursorPos([ref]$now)
+        [void](Assert-AppWindowAt -Session $Session -X $now.X -Y $now.Y)
+        [MdxAppCheck.Win32]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
+        $down = $false
+        Start-Sleep -Milliseconds 100
+    } finally {
+        if ($down) {
+            # 途中で失敗したら、ドラッグの元へ戻し、Esc で取り消してから離す
+            [void][MdxAppCheck.Win32]::SetCursorPos($From[0], $From[1])
+            Start-Sleep -Milliseconds 100
+            try { & $sendEsc } catch { Write-Warning "Esc を送れなかった: $($_.Exception.Message)" }
+            [MdxAppCheck.Win32]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
+        }
+        [void][MdxAppCheck.Win32]::SetCursorPos($saved.X, $saved.Y)
+    }
+}
+
+#endregion
+
+#region キー・文字
+
+$script:VirtualKeys = @{
+    'Enter' = 0x0D; 'Esc' = 0x1B; 'Tab' = 0x09; 'Space' = 0x20; 'Back' = 0x08; 'Delete' = 0x2E; 'Insert' = 0x2D
+    'Home' = 0x24; 'End' = 0x23; 'PageUp' = 0x21; 'PageDown' = 0x22
+    'Left' = 0x25; 'Up' = 0x26; 'Right' = 0x27; 'Down' = 0x28; 'Apps' = 0x5D
+}
+$script:ExtendedKeys = @(0x2E, 0x2D, 0x24, 0x23, 0x21, 0x22, 0x25, 0x26, 0x27, 0x28, 0x5D)
+$script:Modifiers = @{ 'Ctrl' = 0x11; 'Shift' = 0x10; 'Alt' = 0x12 }
+
+function Get-VirtualKey([string]$Name) {
+    if ($script:VirtualKeys.ContainsKey($Name)) { return [byte]$script:VirtualKeys[$Name] }
+    if ($Name -match '^F([1-9]|1[0-9]|2[0-4])$') { return [byte](0x70 + [int]$Matches[1] - 1) }
+    if ($Name -match '^[A-Za-z0-9]$') { return [byte][char]$Name.ToUpperInvariant() }
+    throw "知らないキー: $Name（例: Ctrl+B、Shift+F10、Down、Enter、Esc、F2、A）"
+}
+
+function Set-AppForeground {
+    <#
+    .SYNOPSIS
+        アプリの窓を前面に出す（起動したアプリなら効く）。キーを送る前に使う。UIA の SetFocus は WinForms では効かない。
+        フォーカスを置く部品には、Send-PostedClick で空いた所をクリックし、Get-FocusedHandle で確かめる。
+    #>
+    param([Parameter(Mandatory)]$Session, $Handle)
+    $hwnd = $Session.MainWindow
+    if ($null -ne $Handle) { $hwnd = ConvertTo-Handle $Handle }
+    [void][MdxAppCheck.Win32]::SetForegroundWindow($hwnd)
+    Start-Sleep -Milliseconds 200
+    Assert-AppForeground -Session $Session
+}
+
+function Assert-AppForeground {
+    param([Parameter(Mandatory)]$Session)
+    $foreground = [MdxAppCheck.Win32]::GetForegroundWindow()
+    if ($foreground -eq [IntPtr]::Zero -or [MdxAppCheck.Win32]::ProcessOf($foreground) -ne $Session.Pid) {
+        throw '前面の窓がアプリのものではない（画面のロック中か、ほかのアプリが前に出た）。キーは送らない'
+    }
+}
+
+function Send-Keys {
+    <#
+    .SYNOPSIS
+        本物のキー（keybd_event）を送る。例: Send-Keys -Session $s -Keys 'Ctrl+B', 'Down', 'Enter'
+        送る前に、前面の窓がアプリのものかを確かめる（ほかのアプリに打たない）。メッセージで送る WM_KEYDOWN では Ctrl などが効かない。
+    #>
+    param([Parameter(Mandatory)]$Session, [Parameter(Mandatory)][string[]]$Keys, [int]$DelayMs = 80)
+    foreach ($combo in $Keys) {
+        Assert-AppForeground -Session $Session
+        $parts = @($combo -split '\+')
+        $mods = @()
+        if ($parts.Count -gt 1) {
+            foreach ($part in $parts[0..($parts.Count - 2)]) {
+                if (-not $script:Modifiers.ContainsKey($part)) { throw "知らない修飾キー: $part（Ctrl・Shift・Alt）" }
+                $mods += [byte]$script:Modifiers[$part]
+            }
+        }
+        $vk = Get-VirtualKey $parts[-1]
+        $flags = 0
+        if ($script:ExtendedKeys -contains [int]$vk) { $flags = 1 }
+        try {
+            foreach ($m in $mods) { [MdxAppCheck.Win32]::keybd_event($m, 0, 0, [UIntPtr]::Zero) }
+            [MdxAppCheck.Win32]::keybd_event($vk, 0, $flags, [UIntPtr]::Zero)
+            [MdxAppCheck.Win32]::keybd_event($vk, 0, ($flags -bor 2), [UIntPtr]::Zero)
+        } finally {
+            [array]::Reverse($mods)
+            foreach ($m in $mods) { [MdxAppCheck.Win32]::keybd_event($m, 0, 2, [UIntPtr]::Zero) }
+        }
+        Start-Sleep -Milliseconds $DelayMs
+    }
+}
+
+function Send-PostedChars {
+    <#
+    .SYNOPSIS
+        文字を WM_CHAR で 1 字ずつ送る（IME を通さない。日本語も届く）。IME の変換中の動きは確かめられないので、要るなら 07 §3 に積む。
+    #>
+    param([Parameter(Mandatory)]$Handle, [Parameter(Mandatory)][string]$Text, [int]$DelayMs = 10)
+    $hwnd = ConvertTo-Handle $Handle
+    Assert-AppHandle $hwnd
+    foreach ($ch in $Text.ToCharArray()) {
+        [void][MdxAppCheck.Win32]::PostMessageW($hwnd, 0x0102, [IntPtr][int]$ch, [IntPtr]1)
+        if ($DelayMs -gt 0) { Start-Sleep -Milliseconds $DelayMs }
+    }
+}
+
+function Reset-InputState {
+    <# .SYNOPSIS 押したままの左ボタンと修飾キーを離す（Invoke-AppCheck の後始末）。 #>
+    foreach ($m in @(0x11, 0x10, 0x12)) { [MdxAppCheck.Win32]::keybd_event([byte]$m, 0, 2, [UIntPtr]::Zero) }
+}
+
+#endregion
+
+#region 部品（Win32）
+
+function Set-ControlText {
+    <#
+    .SYNOPSIS
+        EDIT などに WM_SETTEXT で文字を入れ（TextChanged が起きる）、読み戻して一致を確かめる。
+        Leave を起こすには、別の部品（フォーカスを持てるもの）を Send-PostedClick でクリックする。
+    #>
+    param([Parameter(Mandatory)]$Handle, [Parameter(Mandatory)][AllowEmptyString()][string]$Text)
+    $hwnd = ConvertTo-Handle $Handle
+    Assert-AppHandle $hwnd
+    [MdxAppCheck.Win32]::SetText($hwnd, $Text)
+    $back = [MdxAppCheck.Win32]::GetText($hwnd)
+    if ($back -ne $Text) { throw "文字が入らなかった（入れた '$Text'、読めた '$back'）" }
+}
+
+function Get-ControlText {
+    param([Parameter(Mandatory)]$Handle)
+    return [MdxAppCheck.Win32]::GetText((ConvertTo-Handle $Handle))
+}
+
+function Invoke-ButtonClick {
+    <#
+    .SYNOPSIS
+        BUTTON に BM_CLICK を送る（Click が起きる。モーダルのダイアログの中でも効く。CheckBox・RadioButton も切り替わる）。
+    #>
+    param([Parameter(Mandatory)]$Handle)
+    $hwnd = ConvertTo-Handle $Handle
+    Assert-AppHandle $hwnd
+    [void][MdxAppCheck.Win32]::PostMessageW($hwnd, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero)
+}
+
+function Send-DriveChange {
+    <# .SYNOPSIS メインの窓に WM_DEVICECHANGE（DBT_DEVICEARRIVAL）を送り、サイドバーのドライブを並べ直させる（機器を挿さずに確かめる）。 #>
+    param([Parameter(Mandatory)]$Session)
+    Assert-AppHandle $Session.MainWindow
+    [void][MdxAppCheck.Win32]::PostMessageW($Session.MainWindow, 0x0219, [IntPtr]0x8000, [IntPtr]::Zero)
+}
+
+function Get-ComboItems {
+    <# .SYNOPSIS ComboBox の項目（CB_GETLBTEXT）。 #>
+    param([Parameter(Mandatory)]$Handle)
+    return [MdxAppCheck.Win32]::ComboItems((ConvertTo-Handle $Handle))
+}
+
+function Get-MsaaInfo {
+    <#
+    .SYNOPSIS
+        MSAA で名前・値・状態を読む。WinForms の CheckBox・RadioButton の状態（BM_GETCHECK はいつも 0）や、UIA で名前のない Pane に使う。
+        Checked は STATE_SYSTEM_CHECKED（0x10）、Expanded は 0x200、Collapsed は 0x400。
+    #>
+    param([Parameter(Mandatory)]$Handle)
+    Initialize-Msaa
+    $hwnd = ConvertTo-Handle $Handle
+    $state = [MdxAppCheck.Msaa]::State($hwnd)
+    return [pscustomobject]@{
+        Name      = [MdxAppCheck.Msaa]::Name($hwnd)
+        Value     = [MdxAppCheck.Msaa]::Value($hwnd)
+        State     = $state
+        Checked   = (($state -band 0x10) -ne 0)
+        Expanded  = (($state -band 0x200) -ne 0)
+        Collapsed = (($state -band 0x400) -ne 0)
+    }
+}
+
+function Get-TreeViewInfo {
+    <#
+    .SYNOPSIS
+        TreeView の行の高さ・項目の数・根・先頭に見えている行・選んでいる行（TVGN_CARET）のハンドル。どれもポインタを渡さないので、ほかのプロセスからでも安全。
+        選択が動いたかは Caret を前後で比べる。TVM_GETCOUNT が返るまでの時間で、UI スレッドが塞がっている長さも測れる。
+    #>
+    param([Parameter(Mandatory)]$Handle)
+    $hwnd = ConvertTo-Handle $Handle
+    $send = { param($msg, $wp) [MdxAppCheck.Win32]::Send($hwnd, $msg, [IntPtr]$wp, [IntPtr]::Zero) }
+    $root = & $send 0x110A 0
+    $first = & $send 0x110A 5
+    $origin = New-Object MdxAppCheck.Win32+POINT
+    [void][MdxAppCheck.Win32]::ClientToScreen($hwnd, [ref]$origin)
+    return [pscustomobject]@{
+        ItemHeight   = [int](& $send 0x111C 0)
+        Count        = [int](& $send 0x1105 0)
+        Root         = $root
+        FirstVisible = $first
+        Caret        = (& $send 0x110A 9)
+        Scrolled     = ($first -ne $root)
+        ClientLeft   = $origin.X
+        ClientTop    = $origin.Y
+    }
+}
+
+function Get-ListViewInfo {
+    <#
+    .SYNOPSIS
+        ListView の項目の数・選んでいる項目の番号（0 から）・先頭に見えている項目の番号。ポインタを渡さないメッセージだけを使う。
+        一覧は仮想モードなので、UIA に項目が出ない。名前は画像で確かめるか、アプリのログ・保存データで確かめる。
+    #>
+    param([Parameter(Mandatory)]$Handle)
+    $hwnd = ConvertTo-Handle $Handle
+    $count = [int][MdxAppCheck.Win32]::Send($hwnd, 0x1004, [IntPtr]::Zero, [IntPtr]::Zero)
+    $selected = @()
+    $index = -1
+    while ($true) {
+        $index = [int][MdxAppCheck.Win32]::Send($hwnd, 0x100C, [IntPtr]$index, [IntPtr]2)
+        if ($index -lt 0) { break }
+        $selected += $index
+    }
+    return [pscustomobject]@{
+        Count    = $count
+        Selected = $selected
+        TopIndex = [int][MdxAppCheck.Win32]::Send($hwnd, 0x1027, [IntPtr]::Zero, [IntPtr]::Zero)
+    }
+}
+
+function Get-TreeRowPoint {
+    <#
+    .SYNOPSIS
+        TreeView の、上から Index 番目（0 から）に見えている行の画面座標（行の高さから計算する）。スクロールしていたら止める。
+        行は UIA にも MSAA の子にも出ないので、こうして本物のクリック（Send-RealClick）で選ぶか、Home・↓ のキーで選ぶ。
+    #>
+    param([Parameter(Mandatory)]$Handle, [Parameter(Mandatory)][int]$Index, [int]$X = 40)
+    $info = Get-TreeViewInfo -Handle $Handle
+    if ($info.Scrolled) { throw 'ツリーがスクロールしている（先頭に見えている行が根でない）。行の位置を計算できない' }
+    return @(($info.ClientLeft + $X), ($info.ClientTop + $info.ItemHeight * $Index + [int]($info.ItemHeight / 2)))
+}
+
+#endregion
+
+#region ダイアログ
+
+function Test-FileDialog([IntPtr]$Handle) {
+    foreach ($child in [MdxAppCheck.Win32]::Descendants($Handle)) {
+        $cls = [MdxAppCheck.Win32]::ClassOf($child)
+        if ($cls -eq 'ComboBoxEx32' -or $cls -eq 'DirectUIHWND') { return $true }
+    }
+    return $false
+}
+
+function Get-MessageBox {
+    <#
+    .SYNOPSIS
+        アプリの、見えている #32770 のダイアログのうち、ファイルのダイアログでないもの（メッセージボックス・シェルの確かめ）。
+    #>
+    param([Parameter(Mandatory)]$Session, [string]$Title = '*')
+    foreach ($hwnd in [MdxAppCheck.Win32]::TopLevelWindows($Session.Pid)) {
+        if (-not [MdxAppCheck.Win32]::IsWindowVisible($hwnd)) { continue }
+        if ([MdxAppCheck.Win32]::ClassOf($hwnd) -ne '#32770') { continue }
+        if ([MdxAppCheck.Win32]::TitleOf($hwnd) -notlike $Title) { continue }
+        if (Test-FileDialog $hwnd) { continue }
+        $texts = @()
+        $buttons = @()
+        foreach ($child in [MdxAppCheck.Win32]::Descendants($hwnd)) {
+            $cls = [MdxAppCheck.Win32]::ClassOf($child)
+            if ($cls -eq 'Static') { $t = [MdxAppCheck.Win32]::TitleOf($child); if ($t) { $texts += $t } }
+            if ($cls -eq 'Button') { $buttons += ('{0}={1}' -f [MdxAppCheck.Win32]::GetDlgCtrlID($child), [MdxAppCheck.Win32]::TitleOf($child)) }
+        }
+        [pscustomobject]@{ Handle = $hwnd; Title = [MdxAppCheck.Win32]::TitleOf($hwnd); Text = ($texts -join ' / '); Buttons = ($buttons -join ', ') }
+    }
+}
+
+function Close-MessageBox {
+    <#
+    .SYNOPSIS
+        メッセージボックスのボタンを BM_CLICK で押し、閉じたことを確かめる（閉じなければ止める）。
+        ボタンの ID: OK=1、キャンセル=2、はい=6、いいえ=7。シェルの「ファイルの削除」の確かめは はい=6、いいえ=2（7 はない。
+        WM_COMMAND で推測の ID を送ると、閉じても消えてしまうことがある）。ファイルのダイアログには使わない（Set-FileDialogPath）。
+    #>
+    param([Parameter(Mandatory)]$Session, [int]$ButtonId = 1, [string]$Title = '*', [int]$TimeoutSec = 5)
+    $deadline = (Get-Date).AddSeconds($TimeoutSec)
+    $box = $null
+    while ($null -eq $box -and (Get-Date) -lt $deadline) {
+        $box = @(Get-MessageBox -Session $Session -Title $Title) | Select-Object -First 1
+        if ($null -eq $box) { Start-Sleep -Milliseconds 200 }
+    }
+    if ($null -eq $box) { throw "メッセージボックス（題 '$Title'）が出ていない" }
+    $button = [MdxAppCheck.Win32]::GetDlgItem($box.Handle, $ButtonId)
+    if ($button -eq [IntPtr]::Zero -and $ButtonId -eq 1) { $button = [MdxAppCheck.Win32]::GetDlgItem($box.Handle, 2) }
+    if ($button -eq [IntPtr]::Zero) { throw "ボタン $ButtonId がない（ボタン: $($box.Buttons)）" }
+    [void][MdxAppCheck.Win32]::PostMessageW($button, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero)
+    $deadline = (Get-Date).AddSeconds($TimeoutSec)
+    while ([MdxAppCheck.Win32]::IsWindow($box.Handle) -and [MdxAppCheck.Win32]::IsWindowVisible($box.Handle) -and (Get-Date) -lt $deadline) {
+        Start-Sleep -Milliseconds 100
+    }
+    if ([MdxAppCheck.Win32]::IsWindow($box.Handle) -and [MdxAppCheck.Win32]::IsWindowVisible($box.Handle)) {
+        throw "メッセージボックス（$($box.Title)）が閉じなかった"
+    }
+    return $box
+}
+
+function Set-FileDialogPath {
+    <#
+    .SYNOPSIS
+        保存・開く・フォルダの選択のダイアログで、名前の欄（ID 1148 の ComboBoxEx32 の中の Edit）に確認用のフォルダの中のパスを入れ、
+        読み戻して一致したら OK（ID 1）を押す。見つからない・一致しないときは、キャンセル（ID 2）を押して止める。
+    .NOTES
+        ダイアログはユーザーの OneDrive のドキュメントで開く。名前の欄を確かめずに OK を押すと、ユーザーのフォルダに書く（2026-12-04）。
+        入れたパスがあるフォルダなら、保存せずにその中へ移るだけ。
+    #>
+    param([Parameter(Mandatory)]$Session, [Parameter(Mandatory)][string]$Path, [int]$TimeoutSec = 10, [switch]$NoConfirm)
+    $full = [IO.Path]::GetFullPath($Path)
+    if (-not (Test-WorkspaceRemovable $Session.WorkDir) -or -not (Test-InsideWorkspace -Path $full -WorkDir $Session.WorkDir)) {
+        throw "New-AppCheckWorkspace で作った確認用のフォルダの外のパスは入れない: $full"
+    }
+    $deadline = (Get-Date).AddSeconds($TimeoutSec)
+    $dialog = [IntPtr]::Zero
+    $edit = [IntPtr]::Zero
+    while ($edit -eq [IntPtr]::Zero -and (Get-Date) -lt $deadline) {
+        foreach ($hwnd in [MdxAppCheck.Win32]::TopLevelWindows($Session.Pid)) {
+            if (-not [MdxAppCheck.Win32]::IsWindowVisible($hwnd) -or [MdxAppCheck.Win32]::ClassOf($hwnd) -ne '#32770') { continue }
+            foreach ($child in [MdxAppCheck.Win32]::Descendants($hwnd)) {
+                if ([MdxAppCheck.Win32]::ClassOf($child) -eq 'ComboBoxEx32' -and [MdxAppCheck.Win32]::GetDlgCtrlID($child) -eq 1148) {
+                    $inner = @([MdxAppCheck.Win32]::Descendants($child) | Where-Object { [MdxAppCheck.Win32]::ClassOf($_) -eq 'Edit' })
+                    if ($inner.Count -gt 0) { $dialog = $hwnd; $edit = $inner[0]; break }
+                }
+            }
+            if ($edit -ne [IntPtr]::Zero) { break }
+        }
+        if ($edit -eq [IntPtr]::Zero) { Start-Sleep -Milliseconds 200 }
+    }
+    $cancel = {
+        param($why)
+        if ($dialog -ne [IntPtr]::Zero) {
+            $c = [MdxAppCheck.Win32]::GetDlgItem($dialog, 2)
+            if ($c -ne [IntPtr]::Zero) { [void][MdxAppCheck.Win32]::PostMessageW($c, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero) }
+        }
+        throw $why
+    }
+    if ($edit -eq [IntPtr]::Zero) { & $cancel 'ファイルのダイアログの名前の欄が見つからない（キャンセルして止めた。ダイアログが残っていれば Esc で閉じる）' }
+    [MdxAppCheck.Win32]::SetText($edit, $full)
+    $back = [MdxAppCheck.Win32]::GetText($edit)
+    if ($back -ne $full) { & $cancel "名前の欄に入らなかった（読めた '$back'。キャンセルして止めた）" }
+    if (-not $NoConfirm) {
+        $ok = [MdxAppCheck.Win32]::GetDlgItem($dialog, 1)
+        if ($ok -eq [IntPtr]::Zero) { & $cancel 'OK のボタンが見つからない（キャンセルして止めた）' }
+        [void][MdxAppCheck.Win32]::PostMessageW($ok, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero)
+    }
+    return $dialog
+}
+
+#endregion
+
+#region UIA
+
+function Get-UiaElement {
+    param([Parameter(Mandatory)]$Handle)
+    Initialize-Uia
+    return [Windows.Automation.AutomationElement]::FromHandle((ConvertTo-Handle $Handle))
+}
+
+function Find-UiaElement {
+    <#
+    .SYNOPSIS
+        UIA で子孫を探す（名前・ControlType・AutomationId）。-Root は窓のハンドルか AutomationElement。
+        Show(owner) で開いたフォームは、デスクトップの子ではなく、持ち主の窓の子として出る。
+        WinForms の独自の部品は名前のない Pane になる（MSAA の Get-MsaaInfo で読む）。ContextMenuStrip の FindAll は隠れた項目も返す。
+    #>
+    param([Parameter(Mandatory)]$Root, [string]$Name, [string]$ControlType, [string]$AutomationId, [switch]$All)
+    Initialize-Uia
+    $element = $Root
+    if ($Root -isnot [Windows.Automation.AutomationElement]) { $element = Get-UiaElement $Root }
+    $conditions = New-Object 'System.Collections.Generic.List[System.Windows.Automation.Condition]'
+    if ($Name) { $conditions.Add((New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, $Name))) }
+    if ($AutomationId) { $conditions.Add((New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::AutomationIdProperty, $AutomationId))) }
+    if ($ControlType) {
+        $field = [Windows.Automation.ControlType].GetField($ControlType)
+        if ($null -eq $field) { throw "知らない ControlType: $ControlType（Button・TabItem・MenuItem・ToolBar・ListItem・Edit など）" }
+        $type = $field.GetValue($null)
+        $conditions.Add((New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty, $type)))
+    }
+    $condition = [Windows.Automation.Condition]::TrueCondition
+    if ($conditions.Count -eq 1) { $condition = $conditions[0] }
+    if ($conditions.Count -gt 1) { $condition = [Windows.Automation.AndCondition]::new($conditions.ToArray()) }
+    if ($All) { return @($element.FindAll([Windows.Automation.TreeScope]::Descendants, $condition)) }
+    return $element.FindFirst([Windows.Automation.TreeScope]::Descendants, $condition)
+}
+
+function Get-UiaCenter {
+    <# .SYNOPSIS UIA の要素の中央の画面座標。 #>
+    param([Parameter(Mandatory)]$Element)
+    $r = $Element.Current.BoundingRectangle
+    if ($r.IsEmpty) { throw "要素が画面に出ていない: $($Element.Current.Name)" }
+    return @([int]($r.X + $r.Width / 2), [int]($r.Y + $r.Height / 2))
+}
+
+function Select-UiaTab {
+    <#
+    .SYNOPSIS
+        TabControl のページを UIA（SelectionItemPattern）で選ぶ。TCM_GETITEMRECT などをほかのプロセスへ送るとアプリが落ちる。
+    #>
+    param([Parameter(Mandatory)]$Root, [Parameter(Mandatory)][string]$Name)
+    $tab = Find-UiaElement -Root $Root -Name $Name -ControlType TabItem
+    if ($null -eq $tab) { throw "タブ '$Name' がない" }
+    $tab.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
+}
+
+function Get-UiaSelectedNames {
+    <# .SYNOPSIS リストで選んでいる項目の名前（UIA。仮想モードの一覧〔エクスプローラの一覧〕は項目が出ないので Get-ListViewInfo を使う。LVM_GETITEMTEXT はポインタを渡すので、ほかのプロセスからは使わない）。 #>
+    param([Parameter(Mandatory)]$Handle)
+    $items = Find-UiaElement -Root $Handle -ControlType ListItem -All
+    foreach ($item in $items) {
+        $pattern = $null
+        if ($item.TryGetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern, [ref]$pattern) -and $pattern.Current.IsSelected) {
+            $item.Current.Name
+        }
+    }
+}
+
+#endregion
+
+#region ログ・保存データ・偽の外部エディタ
+
+function Get-AppLog {
+    <#
+    .SYNOPSIS
+        確認用の保存先のログ（logs\yyyy-MM-dd.log）の行。-Pattern は部分一致（「表示した」はフォルダとプレビューの両方に当たるので、
+        「プレビュー: 表示した」のように具体的に書く）。
+    #>
+    param([Parameter(Mandatory)]$Session, [string]$Pattern)
+    if (-not (Test-Path -LiteralPath $Session.LogsDir)) { return @() }
+    $lines = foreach ($file in (Get-ChildItem -LiteralPath $Session.LogsDir -Filter '????-??-??.log' | Sort-Object Name)) {
+        $stream = [IO.File]::Open($file.FullName, 'Open', 'Read', 'ReadWrite, Delete')
+        try {
+            $reader = New-Object IO.StreamReader($stream, [Text.Encoding]::UTF8)
+            while ($null -ne ($line = $reader.ReadLine())) { $line }
+        } finally { $stream.Dispose() }
+    }
+    if ($Pattern) { return @($lines | Where-Object { $_.Contains($Pattern) }) }
+    return @($lines)
+}
+
+function Wait-AppLog {
+    <# .SYNOPSIS ログに Pattern を含む行が、Skip 行目より後に出るまで待つ（Skip は前に数えた行の数）。 #>
+    param([Parameter(Mandatory)]$Session, [Parameter(Mandatory)][string]$Pattern, [int]$Skip = 0, [int]$TimeoutSec = 15)
+    $deadline = (Get-Date).AddSeconds($TimeoutSec)
+    while ((Get-Date) -lt $deadline) {
+        $found = @(Get-AppLog -Session $Session -Pattern $Pattern)
+        if ($found.Count -gt $Skip) { return $found[$Skip..($found.Count - 1)] }
+        Start-Sleep -Milliseconds 200
+    }
+    throw "ログに '$Pattern' が $TimeoutSec 秒で出なかった"
+}
+
+$script:SqliteReader = @'
+import json, pathlib, sqlite3, sys
+con = sqlite3.connect(pathlib.Path(sys.argv[1]).as_uri() + '?mode=ro', uri=True)
+con.row_factory = sqlite3.Row
+print(json.dumps([dict(r) for r in con.execute(sys.argv[2])], ensure_ascii=False, default=str))
+'@
+
+function Invoke-AppDbQuery {
+    <#
+    .SYNOPSIS
+        確認用の保存先の SQLite（既定は app.db）を読み取り専用で引く（Python の sqlite3）。
+        主な表: pin（alias）、pin_group（name）、recent（path, used_at）、usage（path, use_count）。
+    #>
+    param([Parameter(Mandatory)]$Session, [Parameter(Mandatory)][string]$Query, [string]$Database = 'app.db')
+    $db = Join-Path $Session.DataDir $Database
+    if (-not (Test-Path -LiteralPath $db)) { throw "データベースがない: $db" }
+    $saved = [Console]::OutputEncoding
+    try {
+        [Console]::OutputEncoding = New-Object Text.UTF8Encoding($false)
+        $json = & python -I -X utf8 -c $script:SqliteReader $db $Query
+        if ($LASTEXITCODE -ne 0) { throw "python が失敗した（終了コード $LASTEXITCODE）" }
+    } finally { [Console]::OutputEncoding = $saved }
+    # Windows PowerShell 5.1 の ConvertFrom-Json は JSON の配列を展開しないので、変数に受けてから 1 行ずつ出す
+    # 受けるときは @(Invoke-AppDbQuery ...) で包む（0 行・1 行でも配列になる）
+    $parsed = ConvertFrom-Json -InputObject ($json -join "`n")
+    foreach ($row in $parsed) { $row }
+}
+
+function New-FakeEditor {
+    <#
+    .SYNOPSIS
+        渡された引数をログに足すだけの exe を作る（外部エディタ・VS Code の代わり。ユーザーのアプリを開かない）。
+        設定に入れるには: Set-WorkspaceSetting -Workspace $ws -Name ExternalApps -Value @{ EditorPath = $editor.Exe }
+    #>
+    param([Parameter(Mandatory)]$Workspace, [string]$Name = 'fake-editor')
+    $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+    if (-not (Test-Path -LiteralPath $csc)) { throw "csc.exe がない: $csc" }
+    $dir = Join-Path $Workspace.WorkDir 'tools'
+    [void][IO.Directory]::CreateDirectory($dir)
+    $source = Join-Path $dir "$Name.cs"
+    $exe = Join-Path $dir "$Name.exe"
+    $code = @'
+using System;
+using System.IO;
+static class FakeEditor
+{
+    static void Main(string[] args)
+    {
+        string log = Path.ChangeExtension(typeof(FakeEditor).Assembly.Location, ".log");
+        File.AppendAllText(log, DateTime.Now.ToString("HH:mm:ss.fff") + "\t" + string.Join("\t", args) + Environment.NewLine);
+    }
+}
+'@
+    [IO.File]::WriteAllText($source, $code, (New-Object Text.UTF8Encoding($false)))
+    $result = & $csc /nologo /target:winexe "/out:$exe" $source 2>&1
+    if ($LASTEXITCODE -ne 0) { throw "偽の外部エディタを作れなかった: $result" }
+    return [pscustomobject]@{ Exe = $exe; Log = [IO.Path]::ChangeExtension($exe, '.log') }
+}
+
+#endregion
+
+Export-ModuleMember -Function @(
+    'New-AppCheckWorkspace', 'Set-WorkspaceSetting', 'Start-AppCheck', 'Stop-AppCheck', 'Invoke-AppCheck', 'Assert-SafeToOpen',
+    'Get-AppWindow', 'Wait-AppWindow', 'Find-ChildWindow', 'Get-FocusedHandle',
+    'Save-WindowImage', 'Save-ScreenImage',
+    'Send-PostedClick', 'Send-PostedClickAtScreen', 'Send-RealClick', 'Send-RealDrag',
+    'Set-AppForeground', 'Send-Keys', 'Send-PostedChars',
+    'Set-ControlText', 'Get-ControlText', 'Invoke-ButtonClick', 'Send-DriveChange', 'Get-ComboItems', 'Get-MsaaInfo', 'Get-TreeViewInfo', 'Get-TreeRowPoint', 'Get-ListViewInfo',
+    'Get-MessageBox', 'Close-MessageBox', 'Set-FileDialogPath',
+    'Get-UiaElement', 'Find-UiaElement', 'Get-UiaCenter', 'Select-UiaTab', 'Get-UiaSelectedNames',
+    'Get-AppLog', 'Wait-AppLog', 'Invoke-AppDbQuery', 'New-FakeEditor'
+)
