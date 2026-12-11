@@ -256,11 +256,16 @@ Namespace Archives
 
         ''' <summary>一時ファイルの名前（<c>.&lt;zip の名前の先頭 40 文字&gt;.&lt;乱数 8 文字&gt;.tmp</c>。04 §15）。</summary>
         Friend Shared Function TemporaryName(zipName As String) As String
-            Return "." & NameHead(zipName) & "." & Guid.NewGuid().ToString("N").Substring(0, 8) & ".tmp"
+            Return SideFileName(zipName, ".tmp")
+        End Function
+
+        ''' <summary>zip の隣に置く隠しのファイルの名前（<c>.&lt;zip の名前の先頭 40 文字&gt;.&lt;乱数 8 文字&gt;&lt;extension&gt;</c>。一時ファイルと書き直しの退避先。04 §15）。</summary>
+        Friend Shared Function SideFileName(zipName As String, extension As String) As String
+            Return "." & NameHead(zipName) & "." & Guid.NewGuid().ToString("N").Substring(0, 8) & extension
         End Function
 
         ''' <summary>zip の名前の先頭 40 文字（サロゲートの組を割らない）。</summary>
-        Private Shared Function NameHead(zipName As String) As String
+        Friend Shared Function NameHead(zipName As String) As String
             If zipName.Length <= NameHeadLength Then Return zipName
             Dim length As Integer = NameHeadLength
             If Char.IsHighSurrogate(zipName(length - 1)) Then length -= 1
@@ -433,10 +438,10 @@ Namespace Archives
             End Try
         End Sub
 
-        ''' <summary>name が prefix に続けて 16 進 8 文字と <c>.tmp</c> だけか（ワイルドカードの短い名前の一致を除く）。</summary>
-        Friend Shared Function IsTemporaryName(name As String, prefix As String) As Boolean
-            If name.Length <> prefix.Length + 12 OrElse Not name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) OrElse
-               Not name.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase) Then Return False
+        ''' <summary>name が prefix に続けて 16 進 8 文字と extension（既定は <c>.tmp</c>）だけか（ワイルドカードの短い名前の一致を除く）。</summary>
+        Friend Shared Function IsTemporaryName(name As String, prefix As String, Optional extension As String = ".tmp") As Boolean
+            If name.Length <> prefix.Length + 8 + extension.Length OrElse Not name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) OrElse
+               Not name.EndsWith(extension, StringComparison.OrdinalIgnoreCase) Then Return False
             For index As Integer = prefix.Length To prefix.Length + 7
                 If Uri.IsHexDigit(name(index)) Then Continue For
                 Return False

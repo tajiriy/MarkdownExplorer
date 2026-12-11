@@ -3,8 +3,8 @@ Imports System.Text
 Imports MarkdownExplorer.Core.Archives
 
 ''' <summary>
-''' 単体テスト用に、zip のバイト列を手で組む（名前のバイト列・一般目的フラグ・圧縮方式・zip64 の印を思いどおりにするため。04 §15）。中身はそのまま
-''' （Stored）で書き、方式の番号だけを変えられる。
+''' 単体テスト用に、zip のバイト列を手で組む（名前のバイト列・一般目的フラグ・圧縮方式・zip64 の印・拡張・データ記述子を思いどおりにするため。04 §15）。
+''' 中身はそのまま（Stored）で書き、方式の番号だけを変えられる。
 ''' </summary>
 Friend NotInheritable Class RawZip
 
@@ -22,10 +22,29 @@ Friend NotInheritable Class RawZip
         Return AddRaw(Encoding.UTF8.GetBytes(name), Encoding.UTF8.GetBytes(content), flags Or ZipEntryInfo.FlagUtf8, method, dosTime, dosDate)
     End Function
 
-    ''' <summary>項目を足す（名前のバイト列・フラグをそのまま書く）。</summary>
-    Public Function AddRaw(name As Byte(), content As Byte(), flags As Integer, method As Integer, Optional dosTime As Integer = &H6000, Optional dosDate As Integer = &H5A2A) As RawZip
-        _items.Add(New Item With {.Name = name, .Content = content, .Flags = flags, .Method = method, .DosTime = dosTime, .DosDate = dosDate})
+    ''' <summary>
+    ''' 項目を足す（名前のバイト列・フラグをそのまま書く）。localExtra・centralExtra はローカルヘッダー・中央ディレクトリの拡張（id・長さ・中身の並び）。
+    ''' dataDescriptor なら、ローカルヘッダーの CRC-32 と大きさを 0 にし、中身の後ろにデータ記述子を書く（ビット 3 を立てる。descriptorSignature が False なら、
+    ''' 印〔0x08074b50〕のない 12 バイトの形）。
+    ''' </summary>
+    Public Function AddRaw(name As Byte(), content As Byte(), flags As Integer, method As Integer, Optional dosTime As Integer = &H6000, Optional dosDate As Integer = &H5A2A,
+                           Optional localExtra As Byte() = Nothing, Optional centralExtra As Byte() = Nothing, Optional dataDescriptor As Boolean = False,
+                           Optional descriptorSignature As Boolean = True) As RawZip
+        _items.Add(New Item With {.Name = name, .Content = content, .Flags = flags Or If(dataDescriptor, ZipEntryInfo.FlagDataDescriptor, 0), .Method = method,
+                                  .DosTime = dosTime, .DosDate = dosDate, .LocalExtra = If(localExtra, New Byte() {}), .CentralExtra = If(centralExtra, New Byte() {}),
+                                  .DataDescriptor = dataDescriptor, .DescriptorSignature = descriptorSignature})
         Return Me
+    End Function
+
+    ''' <summary>拡張 1 つ（id・長さ・中身）のバイト列。</summary>
+    Public Shared Function Extra(id As Integer, data As Byte()) As Byte()
+        Dim result(3 + data.Length) As Byte
+        result(0) = CByte(id And &HFF)
+        result(1) = CByte(id >> 8)
+        result(2) = CByte(data.Length And &HFF)
+        result(3) = CByte(data.Length >> 8)
+        Array.Copy(data, 0, result, 4, data.Length)
+        Return result
     End Function
 
     ''' <summary>zip のバイト列。</summary>
@@ -41,13 +60,20 @@ Friend NotInheritable Class RawZip
                 writer.Write(CUShort(item.Method))
                 writer.Write(CUShort(item.DosTime))
                 writer.Write(CUShort(item.DosDate))
-                writer.Write(crc)
-                writer.Write(CUInt(item.Content.Length))
-                writer.Write(CUInt(item.Content.Length))
+                writer.Write(If(item.DataDescriptor, 0UI, crc))
+                writer.Write(If(item.DataDescriptor, 0UI, CUInt(item.Content.Length)))
+                writer.Write(If(item.DataDescriptor, 0UI, CUInt(item.Content.Length)))
                 writer.Write(CUShort(item.Name.Length))
-                writer.Write(CUShort(0))
+                writer.Write(CUShort(item.LocalExtra.Length))
                 writer.Write(item.Name)
+                writer.Write(item.LocalExtra)
                 writer.Write(item.Content)
+                If item.DataDescriptor Then
+                    If item.DescriptorSignature Then writer.Write(&H8074B50UI)
+                    writer.Write(crc)
+                    writer.Write(CUInt(item.Content.Length))
+                    writer.Write(CUInt(item.Content.Length))
+                End If
             Next
             Dim centralOffset As Long = stream.Position
             For index As Integer = 0 To _items.Count - 1
@@ -64,7 +90,7 @@ Friend NotInheritable Class RawZip
                 writer.Write(If(Zip64, &HFFFFFFFFUI, CUInt(item.Content.Length)))
                 writer.Write(If(Zip64, &HFFFFFFFFUI, CUInt(item.Content.Length)))
                 writer.Write(CUShort(item.Name.Length))
-                writer.Write(CUShort(If(Zip64, 28, 0)))
+                writer.Write(CUShort(If(Zip64, 28, 0) + item.CentralExtra.Length))
                 writer.Write(CUShort(0))
                 writer.Write(CUShort(0))
                 writer.Write(CUShort(0))
@@ -78,6 +104,7 @@ Friend NotInheritable Class RawZip
                     writer.Write(CLng(item.Content.Length))
                     writer.Write(offsets(index))
                 End If
+                writer.Write(item.CentralExtra)
             Next
             Dim centralSize As Long = stream.Position - centralOffset
             If Zip64 Then
@@ -118,6 +145,10 @@ Friend NotInheritable Class RawZip
         Public Property Method As Integer
         Public Property DosTime As Integer
         Public Property DosDate As Integer
+        Public Property LocalExtra As Byte()
+        Public Property CentralExtra As Byte()
+        Public Property DataDescriptor As Boolean
+        Public Property DescriptorSignature As Boolean
     End Class
 
 End Class
