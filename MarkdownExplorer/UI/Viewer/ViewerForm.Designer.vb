@@ -89,6 +89,10 @@ Partial Class ViewerForm
         Me.EditAddParagraphAboveItem = New System.Windows.Forms.ToolStripMenuItem()
         Me.EditAddParagraphBelowItem = New System.Windows.Forms.ToolStripMenuItem()
         Me.EditAddParagraphEndItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.EditAddMarkdownItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.EditAddMarkdownAboveItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.EditAddMarkdownBelowItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.EditAddMarkdownEndItem = New System.Windows.Forms.ToolStripMenuItem()
         Me.EditAddItemItem = New System.Windows.Forms.ToolStripMenuItem()
         Me.EditAddItemAboveItem = New System.Windows.Forms.ToolStripMenuItem()
         Me.EditAddItemBelowItem = New System.Windows.Forms.ToolStripMenuItem()
@@ -590,7 +594,7 @@ Partial Class ViewerForm
         'EditMenu
         '
         Me.EditMenu.AccessibleName = "編集のメニュー"
-        Me.EditMenu.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.EditUndoItem, Me.EditRedoItem, Me.EditMenuSeparator1, Me.EditSourceItem, Me.EditDeleteItem, Me.EditDeleteRowItem, Me.EditDeleteLineItem, Me.EditMenuSeparator3, Me.EditAddParagraphItem, Me.EditAddParagraphEndItem, Me.EditAddItemItem, Me.EditAddLineItem, Me.EditAddRowItem, Me.EditMenuSeparator4, Me.EditAlignItem, Me.EditNumericItem, Me.EditMenuSeparator2, Me.EditSaveItem, Me.EditLeaveItem})
+        Me.EditMenu.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.EditUndoItem, Me.EditRedoItem, Me.EditMenuSeparator1, Me.EditSourceItem, Me.EditDeleteItem, Me.EditDeleteRowItem, Me.EditDeleteLineItem, Me.EditMenuSeparator3, Me.EditAddParagraphItem, Me.EditAddParagraphEndItem, Me.EditAddMarkdownItem, Me.EditAddMarkdownEndItem, Me.EditAddItemItem, Me.EditAddLineItem, Me.EditAddRowItem, Me.EditMenuSeparator4, Me.EditAlignItem, Me.EditNumericItem, Me.EditMenuSeparator2, Me.EditSaveItem, Me.EditLeaveItem})
         Me.EditMenu.Name = "EditMenu"
         Me.EditMenu.Size = New System.Drawing.Size(221, 214)
         '
@@ -666,6 +670,31 @@ Partial Class ViewerForm
         Me.EditAddParagraphEndItem.Name = "EditAddParagraphEndItem"
         Me.EditAddParagraphEndItem.Size = New System.Drawing.Size(220, 22)
         Me.EditAddParagraphEndItem.Text = "最後に段落を追加(&P)"
+        '
+        'EditAddMarkdownItem
+        '
+        Me.EditAddMarkdownItem.DropDownItems.AddRange(New System.Windows.Forms.ToolStripItem() {Me.EditAddMarkdownAboveItem, Me.EditAddMarkdownBelowItem})
+        Me.EditAddMarkdownItem.Name = "EditAddMarkdownItem"
+        Me.EditAddMarkdownItem.Size = New System.Drawing.Size(220, 22)
+        Me.EditAddMarkdownItem.Text = "Markdown を追加(&K)"
+        '
+        'EditAddMarkdownAboveItem
+        '
+        Me.EditAddMarkdownAboveItem.Name = "EditAddMarkdownAboveItem"
+        Me.EditAddMarkdownAboveItem.Size = New System.Drawing.Size(220, 22)
+        Me.EditAddMarkdownAboveItem.Text = "上に(&A)"
+        '
+        'EditAddMarkdownBelowItem
+        '
+        Me.EditAddMarkdownBelowItem.Name = "EditAddMarkdownBelowItem"
+        Me.EditAddMarkdownBelowItem.Size = New System.Drawing.Size(220, 22)
+        Me.EditAddMarkdownBelowItem.Text = "下に(&B)"
+        '
+        'EditAddMarkdownEndItem
+        '
+        Me.EditAddMarkdownEndItem.Name = "EditAddMarkdownEndItem"
+        Me.EditAddMarkdownEndItem.Size = New System.Drawing.Size(220, 22)
+        Me.EditAddMarkdownEndItem.Text = "最後に Markdown を追加(&K)"
         '
         'EditAddItemItem
         '
@@ -899,6 +928,10 @@ Partial Class ViewerForm
     Friend WithEvents EditAddParagraphAboveItem As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents EditAddParagraphBelowItem As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents EditAddParagraphEndItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents EditAddMarkdownItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents EditAddMarkdownAboveItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents EditAddMarkdownBelowItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents EditAddMarkdownEndItem As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents EditAddItemItem As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents EditAddItemAboveItem As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents EditAddItemBelowItem As System.Windows.Forms.ToolStripMenuItem

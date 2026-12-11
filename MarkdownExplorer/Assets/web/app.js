@@ -1373,19 +1373,29 @@
     window.chrome.webview.postMessage({ type: 'editdenied' });
   });
 
-  // ソースの編集の入力欄を、ブロックの表示の代わりに出す（等幅の字。中身の行の数に合わせて高さを広げる）
-  function openSourceEditor(token, index, text) {
-    if (!editToken || token !== editToken || !Number.isInteger(index) || index < 0) return;
-    // ブロックが見つからなければ、今の入力欄（あれば）も状態もそのままにする
-    const block = content.querySelector('[data-block="' + editToken + ':' + index + '"]');
-    if (!block) return;
+  // ソースの編集の入力欄を、ブロックの表示の代わりに出す（等幅の字。中身の行の数に合わせて高さを広げる）。insert（{ below }）なら Markdown を追加の
+  // 空の入力欄で、ブロックは隠さずに、段落を足す所（index のブロックの前・後ろ。-1 は文書の最後）に出す（M4-127）
+  function openSourceEditor(token, index, text, insert) {
+    if (!editToken || token !== editToken || !Number.isInteger(index) || index < (insert ? -1 : 0)) return;
+    // ブロック（足す所）が見つからなければ、今の入力欄（あれば）も状態もそのままにする
+    let block = null, place = null;
+    if (insert) {
+      place = blockInsertPlace(index, insert.below);
+      if (!place) return;
+    } else {
+      block = content.querySelector('[data-block="' + editToken + ':' + index + '"]');
+      if (!block) return;
+    }
+    // 足す入力欄を出している間は出さない（ホストは頼む前に同期して確定させるので、ふつうは起きない）
+    if (insertEditor) return;
     closeSourceEditor(false);
     const box = document.createElement('div');
     box.className = 'edit-source';
     const area = document.createElement('textarea');
     area.value = text;
     area.spellcheck = false;
-    area.setAttribute('aria-label', 'ソースを編集');
+    area.setAttribute('aria-label', insert ? '足す Markdown' : 'ソースを編集');
+    if (insert) area.placeholder = '足す Markdown を書きます';
     const bar = document.createElement('div');
     bar.className = 'edit-source-bar';
     const commit = document.createElement('button');
@@ -1398,9 +1408,13 @@
     bar.appendChild(cancel);
     box.appendChild(area);
     box.appendChild(bar);
-    block.parentNode.insertBefore(box, block);
-    block.classList.add('edit-source-hidden');
-    sourceEditor = { box: box, area: area, block: block, index: index };
+    if (insert) {
+      place.parent.insertBefore(box, place.before);
+    } else {
+      block.parentNode.insertBefore(box, block);
+      block.classList.add('edit-source-hidden');
+    }
+    sourceEditor = { box: box, area: area, block: block, index: index, insert: insert ? { below: insert.below === true } : null };
     const fit = function () {
       area.style.height = 'auto';
       area.style.height = (area.scrollHeight + 2) + 'px';
@@ -1420,6 +1434,7 @@
     cancel.addEventListener('click', function () { closeSourceEditor(true); });
     fit();
     area.focus();
+    if (insert) box.scrollIntoView({ block: 'nearest' });
     setRunsEditable(false);
     postEditState('source', null);
   }
@@ -1428,7 +1443,9 @@
   function commitSourceEditor() {
     if (!sourceEditor) return;
     const editor = sourceEditor;
-    window.chrome.webview.postMessage({ type: 'editsourcecommit', token: editToken, block: editor.index, text: editor.area.value });
+    const message = { type: 'editsourcecommit', token: editToken, block: editor.index, text: editor.area.value };
+    if (editor.insert) message.insert = editor.insert;
+    window.chrome.webview.postMessage(message);
     closeSourceEditor(true);
   }
 
@@ -1438,7 +1455,7 @@
     const editor = sourceEditor;
     sourceEditor = null;
     if (editor.box.parentNode) editor.box.parentNode.removeChild(editor.box);
-    editor.block.classList.remove('edit-source-hidden');
+    if (editor.block) editor.block.classList.remove('edit-source-hidden');
     setRunsEditable(true);
     if (notify) postEditState('none', null);
   }
@@ -1679,6 +1696,21 @@
     return result;
   }
 
+  // 段落・Markdown を足す所（{ parent, before }。見つからなければ null）。文書の直下のブロック（block）の目印の要素（<pre><code data-block> なら <pre>）の
+  // 前・後ろ。文書の最後（-1）は、本文の最後（脚注の前）
+  function blockInsertPlace(block, below) {
+    if (block === -1) {
+      for (let child = content.firstElementChild; child; child = child.nextElementSibling) {
+        if (child.classList.contains('footnotes')) return { parent: content, before: child };
+      }
+      return { parent: content, before: null };
+    }
+    let element = content.querySelector('[data-block="' + editToken + ':' + block + '"]');
+    if (!element) return null;
+    if (element.tagName === 'CODE' && element.parentElement && element.parentElement.tagName === 'PRE') element = element.parentElement;
+    return { parent: element.parentNode, before: below ? element.nextSibling : element };
+  }
+
   // ホストの editinsert: 足す所に入力欄を出す。足す所が見つからない・ほかの入力欄を出しているときは何もしない（ホストは、入力欄を頼む前に同期して
   // 出している入力欄を確定しているので、ふつうは起きない）
   function openInsertEditor(message) {
@@ -1687,23 +1719,10 @@
     if (!Number.isInteger(id) || id < 1 || !Number.isInteger(block) || block < -1) return;
     let parent = null, before = null, make = null;
     if (kind === 'paragraph') {
-      // 文書の直下のブロックの目印の要素（<pre><code data-block> なら <pre>）の前・後ろ。文書の最後は、本文の最後（脚注の前）
-      if (block === -1) {
-        parent = content;
-        before = null;
-        for (let child = content.firstElementChild; child; child = child.nextElementSibling) {
-          if (child.classList.contains('footnotes')) {
-            before = child;
-            break;
-          }
-        }
-      } else {
-        let element = content.querySelector('[data-block="' + editToken + ':' + block + '"]');
-        if (!element) return;
-        if (element.tagName === 'CODE' && element.parentElement && element.parentElement.tagName === 'PRE') element = element.parentElement;
-        parent = element.parentNode;
-        before = below ? element.nextSibling : element;
-      }
+      const place = blockInsertPlace(block, below);
+      if (!place) return;
+      parent = place.parent;
+      before = place.before;
       make = function () {
         const p = document.createElement('p');
         return { part: p, cells: [p] };
@@ -1872,7 +1891,9 @@
       return;
     }
     if (message.type === 'editsource') {
-      openSourceEditor(message.token, message.block, String(message.text || ''));
+      // Markdown を追加（insert）は、空の入力欄を足す所に出す（M4-127）
+      const insert = message.insert && typeof message.insert === 'object' ? { below: message.insert.below === true } : null;
+      openSourceEditor(message.token, message.block, insert ? '' : String(message.text || ''), insert);
       return;
     }
     if (message.type === 'editinsert') {

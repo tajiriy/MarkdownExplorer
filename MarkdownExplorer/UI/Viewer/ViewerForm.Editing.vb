@@ -73,6 +73,12 @@ Partial Public Class ViewerForm
     ''' <summary>足す入力欄の番号（頼むたびに増やす）。</summary>
     Private _insertId As Integer
 
+    ''' <summary>
+    ''' 出している Markdown を追加の入力欄の足す所（ページに頼んだもの。確定は、目印・ブロック・上か下かの合うものだけを受ける。出していなければ
+    ''' Nothing。M4-127）。
+    ''' </summary>
+    Private _markdownRequest As MarkdownInsertRequest
+
     ''' <summary>題に付けている未保存の印（変わったときだけ題を出し直す）。</summary>
     Private _titleDirty As Boolean
 
@@ -303,6 +309,7 @@ Partial Public Class ViewerForm
         _pageEditKind = PageEditStateKind.None
         _editingRun = -1
         _insertRequest = Nothing
+        _markdownRequest = Nothing
         _typedInRun = False
         _reloadSkipped = False
         ShowStatus(ViewerStatus.For(New DecodedText(read.Read.Encoding, Nothing).EncodingName, read.Read.Size, read.LastWriteTimeUtc))
@@ -324,6 +331,7 @@ Partial Public Class ViewerForm
         _pageEditKind = PageEditStateKind.None
         _editingRun = -1
         _insertRequest = Nothing
+        _markdownRequest = Nothing
         _typedInRun = False
         _reloadAfterSave = False
         _reloadSkipped = False
@@ -363,8 +371,9 @@ Partial Public Class ViewerForm
                 _editToken = view.Map.Token
                 _pageEditKind = PageEditStateKind.None
                 _editingRun = -1
-                ' 描き直した本文には、足す入力欄はもうない
+                ' 描き直した本文には、足す入力欄・Markdown を追加の入力欄はもうない
                 _insertRequest = Nothing
+                _markdownRequest = Nothing
                 _typedInRun = False
                 _files.DocumentPath = path
                 ' 時間の始点は、操作の時点（メニューの項目を押した・編集モードに入り始めた。なければ変換の始め）。読み込みの欄に、変換までの待ち（同期・読み直し）を入れる
@@ -395,6 +404,7 @@ Partial Public Class ViewerForm
                          _pageEditKind = PageEditStateKind.None
                          _editingRun = -1
                          _insertRequest = Nothing
+                         _markdownRequest = Nothing
                          RenderEdit()
                      Else
                          ReloadDocument()
@@ -440,7 +450,10 @@ Partial Public Class ViewerForm
         If state.Kind <> PageEditStateKind.None Then Return
         ' 入力欄を閉じた（確定は editinsertcommit が先に届いている。入力欄を出すときにランから外れた知らせは、source より先に届くので、ここでは
         ' 消さない。M4-125）
-        If previous = PageEditStateKind.Source Then _insertRequest = Nothing
+        If previous = PageEditStateKind.Source Then
+            _insertRequest = Nothing
+            _markdownRequest = Nothing
+        End If
         If state.Run >= 0 Then
             If session.FinishRun(state.Token, state.Run) Then
                 ' 強調・リンク・コードの中の文字をすべて消したので、記号も消した
@@ -562,8 +575,22 @@ Partial Public Class ViewerForm
     Private Sub OnEditSourceCommitted(source As PageEditSource)
         Dim session As EditSession = _edit
         If session Is Nothing OrElse IsDisposed OrElse Not String.Equals(source.Token, _editToken, StringComparison.Ordinal) Then Return
-        ' Markdown を追加の確定は、ソースの編集として当てない（足す所のブロックを置き換えてしまうため。足すのは M4-127）
-        If source.Insert Then Return
+        If source.Insert Then
+            ' Markdown を追加（02 §7.7。M4-127）。頼んだ足す所のものだけを受け、書いたとおりに足して描き直す（空なら何もしない）
+            Dim request As MarkdownInsertRequest = _markdownRequest
+            If request Is Nothing OrElse Not request.Matches(source) Then Return
+            _markdownRequest = Nothing
+            ' 描き直しの時間の始点（確定を受けた時点。01 §7.1）
+            Dim started As Long = Stopwatch.GetTimestamp()
+            Dim previous As String = session.Text
+            Dim attempt As EditAttempt = session.InsertMarkdown(source.Token, source.Block, source.Below, source.Text)
+            If attempt.Edit IsNot Nothing Then
+                AfterChange(previous, started)
+            ElseIf attempt.Refusal IsNot Nothing Then
+                MessageLabel.Text = attempt.Refusal
+            End If
+            Return
+        End If
         Dim before As String = session.Text
         If session.ReplaceBlockSource(source.Token, source.Block, source.Text) Then AfterChange(before)
     End Sub
@@ -742,13 +769,22 @@ Partial Public Class ViewerForm
         EditDeleteLineItem.Visible = Not inTable AndAlso paragraph IsNot Nothing AndAlso paragraph.LineCount >= 2
         ' 足す項目（02 §7.7 の表、03 §2.3。M4-125）。段落は文書の直下のブロックの上・下に（入れ物なら名前に種類を付ける）、対象がなければ最後に
         Dim insert As InsertMenu = If(map Is Nothing, Nothing, InsertMenu.For(map, If(block Is Nothing, -1, block.Index)))
-        EditAddParagraphItem.Visible = insert IsNot Nothing AndAlso (insert.Above OrElse insert.Below)
-        EditAddParagraphEndItem.Visible = insert IsNot Nothing AndAlso insert.AtEnd
+        ' Markdown を追加は、段落を追加と同じ所・同じ名前（M4-127）
+        Dim around As Boolean = insert IsNot Nothing AndAlso (insert.Above OrElse insert.Below)
+        Dim atEnd As Boolean = insert IsNot Nothing AndAlso insert.AtEnd
+        EditAddParagraphItem.Visible = around
+        EditAddParagraphEndItem.Visible = atEnd
+        EditAddMarkdownItem.Visible = around
+        EditAddMarkdownEndItem.Visible = atEnd
         If insert IsNot Nothing Then
             EditAddParagraphAboveItem.Visible = insert.Above
             EditAddParagraphAboveItem.Text = insert.AboveText & "(&A)"
             EditAddParagraphBelowItem.Visible = insert.Below
             EditAddParagraphBelowItem.Text = insert.BelowText & "(&B)"
+            EditAddMarkdownAboveItem.Visible = insert.Above
+            EditAddMarkdownAboveItem.Text = insert.AboveText & "(&A)"
+            EditAddMarkdownBelowItem.Visible = insert.Below
+            EditAddMarkdownBelowItem.Text = insert.BelowText & "(&B)"
         End If
         EditAddItemItem.Visible = insert IsNot Nothing AndAlso insert.Item >= 0
         ' 段落の中の行（見出し・表のセルの中では出さない）
@@ -824,6 +860,18 @@ Partial Public Class ViewerForm
 
     Private Sub EditAddParagraphEndItem_Click(sender As Object, e As EventArgs) Handles EditAddParagraphEndItem.Click
         StartInsert(_menuTarget, PageInsertKind.Paragraph, below:=True, atEnd:=True)
+    End Sub
+
+    Private Sub EditAddMarkdownAboveItem_Click(sender As Object, e As EventArgs) Handles EditAddMarkdownAboveItem.Click
+        StartMarkdownInsert(_menuTarget, below:=False)
+    End Sub
+
+    Private Sub EditAddMarkdownBelowItem_Click(sender As Object, e As EventArgs) Handles EditAddMarkdownBelowItem.Click
+        StartMarkdownInsert(_menuTarget, below:=True)
+    End Sub
+
+    Private Sub EditAddMarkdownEndItem_Click(sender As Object, e As EventArgs) Handles EditAddMarkdownEndItem.Click
+        StartMarkdownInsert(_menuTarget, below:=True, atEnd:=True)
     End Sub
 
     Private Sub EditAddItemAboveItem_Click(sender As Object, e As EventArgs) Handles EditAddItemAboveItem.Click
@@ -902,6 +950,32 @@ Partial Public Class ViewerForm
             ' 想定外（記録して知らせる。Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Error, "ビューワ: 足す入力欄を出せなかった", ex)
             If Not IsDisposed Then MessageLabel.Text = "足す入力欄を出せませんでした（ログを確認してください）"
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' Markdown を追加の入力欄を出す（02 §7.7 の「段落・行・項目を足す」の Markdown。M4-127）。段落を追加と同じく、打った分の確かめを済ませてから、
+    ''' 足す所を今の対応で求め、仮の文字で足せるかを確かめて（足せなければ、入力欄を出さずにわけを出す）、ページに空の入力欄を頼む。atEnd なら文書の最後に足す。
+    ''' </summary>
+    Private Async Sub StartMarkdownInsert(target As PageEditMenu, below As Boolean, Optional atEnd As Boolean = False)
+        Try
+            Dim session As EditSession = _edit
+            If session Is Nothing OrElse target Is Nothing OrElse _page Is Nothing Then Return
+            If Not Await PrepareOperationAsync(session, target.Token) Then Return
+            Dim map As EditMap = session.Map
+            Dim places As InsertMenu = InsertMenu.For(map, If(atEnd, -1, target.Block))
+            If Not atEnd AndAlso places.Place < 0 Then Return
+            Dim attempt As EditAttempt = BlockInsertion.Markdown(session.Text, map, places.Place, below, "x")
+            If attempt.Edit Is Nothing Then
+                If attempt.Refusal IsNot Nothing Then MessageLabel.Text = attempt.Refusal
+                Return
+            End If
+            _markdownRequest = New MarkdownInsertRequest(map.Token, places.Place, below)
+            _page.SendEdit(PageEditMessages.EditInsertSource(map.Token, places.Place, below))
+        Catch ex As Exception
+            ' 想定外（記録して知らせる。Async Sub の外へ出さない）
+            AppServices.Log.Write(LogLevel.Error, "ビューワ: Markdown を追加の入力欄を出せなかった", ex)
+            If Not IsDisposed Then MessageLabel.Text = "Markdown を追加の入力欄を出せませんでした（ログを確認してください）"
         End Try
     End Sub
 
@@ -1388,6 +1462,30 @@ Partial Public Class ViewerForm
                 End Try
             End If
             Return New SaveResult(written, time)
+        End Function
+
+    End Class
+
+    ''' <summary>Markdown を追加の入力欄を頼んだ足す所（M4-127）。</summary>
+    Private NotInheritable Class MarkdownInsertRequest
+
+        Public Sub New(token As String, block As Integer, below As Boolean)
+            Me.Token = token
+            Me.Block = block
+            Me.Below = below
+        End Sub
+
+        Public ReadOnly Property Token As String
+
+        ''' <summary>足す所のブロック（文書の直下のブロック。文書の最後は -1）。</summary>
+        Public ReadOnly Property Block As Integer
+
+        Public ReadOnly Property Below As Boolean
+
+        ''' <summary>確定（Markdown を追加のもの）が、この入力欄のもの（目印・ブロック・上か下かが合う）か。</summary>
+        Public Function Matches(source As PageEditSource) As Boolean
+            Return source IsNot Nothing AndAlso source.Insert AndAlso String.Equals(source.Token, Token, StringComparison.Ordinal) AndAlso
+                source.Block = Block AndAlso source.Below = Below
         End Function
 
     End Class
