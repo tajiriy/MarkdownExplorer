@@ -7,9 +7,11 @@ Namespace Documents
     ''' <summary>
     ''' 簡易編集のページとホストの間のメッセージ（02 §7.7、04 §7.4。M4-52・M4-53）。ホストからは <c>editsource</c>（ソースの編集の入力欄を出す）・
     ''' <c>editrevert</c>（ランを指定の文字に戻す）・<c>editsync</c>（打った分を送り切ったかを確かめる）・<c>editcaret</c>（ページ内検索の今の一致にカーソルを
-    ''' 置く）を送り、本文の <c>render</c> に目印（<c>edit</c>）と行のずれ（<c>lineShift</c>）を足す（<see cref="PageMessages.Render"/>）。ページからは
-    ''' <c>editrun</c>・<c>editstate</c>・<c>editmenu</c>・<c>editsourcecommit</c>・<c>editsynced</c>・<c>editdenied</c> が届く。ページは信頼しないので、
-    ''' 読むときは形・番号・長さを確かめ、目印が今のものかは受け取った側（<see cref="EditSession"/>）が確かめる。
+    ''' 置く）・<c>editinsert</c>（足す入力欄を出す）・<c>editdiagram</c>（図の編集を出す）・<c>editmenuclose</c>（右クリックメニューを閉じた）を送り、
+    ''' 本文の <c>render</c> に目印（<c>edit</c>）と行のずれ（<c>lineShift</c>）を足す（<see cref="PageMessages.Render"/>）。ページからは
+    ''' <c>editrun</c>・<c>editstate</c>・<c>editmenu</c>・<c>editsourcecommit</c>・<c>editinsertcommit</c>・<c>editdiagramcommit</c>・
+    ''' <c>editdiagramopen</c>・<c>editsynced</c>・<c>editdenied</c> が届く（足す・図の編集は M4-123）。ページは信頼しないので、読むときは形・番号・長さを
+    ''' 確かめ、目印が今のものかは受け取った側（<see cref="EditSession"/>）が確かめる。
     ''' </summary>
     Public NotInheritable Class PageEditMessages
 
@@ -19,6 +21,15 @@ Namespace Documents
         ''' <summary>ソースの編集の入力欄の文字の長さの上限（編集できる文書の大きさと同じ）。</summary>
         Public Const MaxSourceText As Integer = CInt(EditableFile.MaxBytes)
 
+        ''' <summary>足す入力欄の 1 つの入力欄（表はセル）の文字の長さの上限（M4-123）。</summary>
+        Public Const MaxInsertText As Integer = 1024 * 1024
+
+        ''' <summary>足す入力欄の入力欄（表は行。1 行のセルも）の数の上限（M4-123）。</summary>
+        Public Const MaxInsertInputs As Integer = 1000
+
+        ''' <summary>足す入力欄の、文字の長さの合計の上限（ソースの編集と同じ。M4-123）。</summary>
+        Public Const MaxInsertTotal As Integer = MaxSourceText
+
         ''' <summary>目印の長さの上限（ページは信頼しない）。</summary>
         Private Const MaxToken As Integer = 64
 
@@ -27,6 +38,48 @@ Namespace Documents
             If String.IsNullOrEmpty(token) Then Throw New ArgumentException("目印が空です。", NameOf(token))
             If text Is Nothing Then Throw New ArgumentNullException(NameOf(text))
             Return Serialize(New JObject From {{"type", "editsource"}, {"token", token}, {"block", block}, {"text", text}})
+        End Function
+
+        ''' <summary>
+        ''' Markdown を追加の空の入力欄を出す（<c>editsource</c> に <c>insert</c>〔上か下か〕を付けたもの。block は足す所のブロック〔文書の直下のブロック。
+        ''' 文書の最後は -1〕。M4-123）。確定は、同じ <c>insert</c> を付けた <c>editsourcecommit</c> で届く。
+        ''' </summary>
+        Public Shared Function EditInsertSource(token As String, block As Integer, below As Boolean) As String
+            If String.IsNullOrEmpty(token) Then Throw New ArgumentException("目印が空です。", NameOf(token))
+            If block < -1 Then Throw New ArgumentOutOfRangeException(NameOf(block), "ブロックの番号は -1 以上です。")
+            Return Serialize(New JObject From {{"type", "editsource"}, {"token", token}, {"block", block}, {"text", ""},
+                                               {"insert", New JObject From {{"below", below}}}})
+        End Function
+
+        ''' <summary>段落・項目・段落の行・表の行を足す入力欄を出す（<c>editinsert</c>。M4-123）。</summary>
+        Public Shared Function EditInsert(request As PageEditInsert) As String
+            If request Is Nothing Then Throw New ArgumentNullException(NameOf(request))
+            Dim message As New JObject From {{"type", "editinsert"}, {"token", request.Token}, {"id", request.Id}, {"kind", KindName(request.Kind)},
+                                             {"block", request.Block}, {"below", request.Below}}
+            Select Case request.Kind
+                Case PageInsertKind.Item
+                    message("task") = request.Task
+                Case PageInsertKind.Line
+                    message("line") = request.Line
+                Case PageInsertKind.Row
+                    message("row") = request.Row
+                    message("columns") = request.Aligns.Count
+                    message("aligns") = New JArray(request.Aligns.Select(Function(align) AlignName(align)).ToArray())
+            End Select
+            Return Serialize(message)
+        End Function
+
+        ''' <summary>図の編集を出す（<c>editdiagram</c>。block は図のブロック、text は図の中身。M4-123）。</summary>
+        Public Shared Function EditDiagram(token As String, block As Integer, text As String) As String
+            If String.IsNullOrEmpty(token) Then Throw New ArgumentException("目印が空です。", NameOf(token))
+            If block < 0 Then Throw New ArgumentOutOfRangeException(NameOf(block), "ブロックの番号は 0 以上です。")
+            If text Is Nothing Then Throw New ArgumentNullException(NameOf(text))
+            Return Serialize(New JObject From {{"type", "editdiagram"}, {"token", token}, {"block", block}, {"text", text}})
+        End Function
+
+        ''' <summary>右クリックメニューを閉じた（ページが行の強調を消す。<c>editmenuclose</c>。M4-123）。</summary>
+        Public Shared Function EditMenuClose() As String
+            Return Serialize(New JObject From {{"type", "editmenuclose"}})
         End Function
 
         ''' <summary>ランを text に戻す（書けない文字を打ったとき。カーソルは終わりへ）。</summary>
@@ -92,30 +145,107 @@ Namespace Documents
         End Function
 
         ''' <summary>
-        ''' ページが送った右クリック（<c>editmenu</c>）を読む。ブロック・表・行・列は、なければ -1。位置は CSS の px（ページの左上から）。形が崩れているときは Nothing。
+        ''' ページが送った右クリック（<c>editmenu</c>）を読む。ブロック・表・行・列・段落・段落の行は、なければ -1。位置は CSS の px（ページの左上から）。
+        ''' 形が崩れているときは Nothing。
         ''' </summary>
         Public Shared Function ReadMenu(json As String) As PageEditMenu
             Dim message As JObject = Parse(json, "editmenu")
             If message Is Nothing Then Return Nothing
             Dim token As String = Text(message, "token", MaxToken)
             If token Is Nothing Then Return Nothing
-            Dim keyboard As JValue = TryCast(message("keyboard"), JValue)
+            Dim keyboard As Boolean? = Flag(message, "keyboard")
             Dim x As Double? = Number(message, "x")
             Dim y As Double? = Number(message, "y")
-            If keyboard Is Nothing OrElse keyboard.Type <> JTokenType.Boolean OrElse Not x.HasValue OrElse Not y.HasValue Then Return Nothing
+            If Not keyboard.HasValue OrElse Not x.HasValue OrElse Not y.HasValue Then Return Nothing
+            ' 段落の行は、段落と行の両方があるときだけ
+            Dim paragraph As Integer = OptionalIndex(message, "paragraph")
+            Dim line As Integer = OptionalIndex(message, "line")
+            If paragraph < 0 OrElse line < 0 Then
+                paragraph = -1
+                line = -1
+            End If
             Return New PageEditMenu(token, OptionalIndex(message, "block"), OptionalIndex(message, "table"), OptionalIndex(message, "row"),
-                                    OptionalIndex(message, "column"), CBool(keyboard.Value), x.Value, y.Value)
+                                    OptionalIndex(message, "column"), paragraph, line, keyboard.Value, x.Value, y.Value)
         End Function
 
-        ''' <summary>ページが送ったソースの編集の確定（<c>editsourcecommit</c>）を読む。形が崩れている・文字が長すぎるときは Nothing。</summary>
+        ''' <summary>
+        ''' ページが送ったソースの編集の確定（<c>editsourcecommit</c>）を読む。<c>insert</c>（上か下か）があれば Markdown を追加の確定で、ブロックは -1
+        ''' （文書の最後）でもよい（M4-123）。形が崩れている・文字が長すぎるときは Nothing。
+        ''' </summary>
         Public Shared Function ReadSourceCommit(json As String) As PageEditSource
             Dim message As JObject = Parse(json, "editsourcecommit")
+            If message Is Nothing Then Return Nothing
+            Dim token As String = Text(message, "token", MaxToken)
+            Dim value As String = Text(message, "text", MaxSourceText)
+            If token Is Nothing OrElse value Is Nothing Then Return Nothing
+            Dim insert As JToken = message("insert")
+            If insert Is Nothing Then
+                Dim block As Integer? = Index(message, "block")
+                If Not block.HasValue Then Return Nothing
+                Return New PageEditSource(token, block.Value, value, False, False)
+            End If
+            Dim options As JObject = TryCast(insert, JObject)
+            If options Is Nothing Then Return Nothing
+            Dim below As Boolean? = Flag(options, "below")
+            Dim target As Integer? = Place(message, "block")
+            If Not below.HasValue OrElse Not target.HasValue Then Return Nothing
+            Return New PageEditSource(token, target.Value, value, True, below.Value)
+        End Function
+
+        ''' <summary>
+        ''' ページが送った足す入力欄の確定（<c>editinsertcommit</c>。目印・番号・種類・ブロック、表の行は <c>rows</c>〔行ごとのセルの文字の並び〕、
+        ''' ほかは <c>texts</c>〔入力欄ごとの文字〕）を読む。形が崩れている・上限（1 つの文字 <see cref="MaxInsertText"/>・合計
+        ''' <see cref="MaxInsertTotal"/>・入力欄〔行〕と 1 行のセルの数 <see cref="MaxInsertInputs"/>）を超えるときは Nothing（M4-123）。
+        ''' </summary>
+        Public Shared Function ReadInsertCommit(json As String) As PageEditInsertCommit
+            Dim message As JObject = Parse(json, "editinsertcommit")
+            If message Is Nothing Then Return Nothing
+            Dim token As String = Text(message, "token", MaxToken)
+            Dim id As Integer? = Index(message, "id")
+            Dim kind As PageInsertKind? = KindOf(Text(message, "kind", 16))
+            Dim block As Integer? = Place(message, "block")
+            If token Is Nothing OrElse Not id.HasValue OrElse id.Value < 1 OrElse Not kind.HasValue OrElse Not block.HasValue Then Return Nothing
+            ' 文書の最後（-1）に足すのは段落だけ
+            If block.Value < 0 AndAlso kind.Value <> PageInsertKind.Paragraph Then Return Nothing
+            Dim total As Long = 0
+            If kind.Value = PageInsertKind.Row Then
+                Dim list As JArray = TryCast(message("rows"), JArray)
+                If list Is Nothing OrElse list.Count > MaxInsertInputs Then Return Nothing
+                Dim rows As New List(Of String())()
+                For Each item As JToken In list
+                    Dim cells As List(Of String) = Texts(item, total)
+                    If cells Is Nothing Then Return Nothing
+                    rows.Add(cells.ToArray())
+                Next
+                Return New PageEditInsertCommit(token, id.Value, kind.Value, block.Value, Array.Empty(Of String)(), rows)
+            End If
+            Dim values As List(Of String) = Texts(message("texts"), total)
+            If values Is Nothing Then Return Nothing
+            Return New PageEditInsertCommit(token, id.Value, kind.Value, block.Value, values, Array.Empty(Of String())())
+        End Function
+
+        ''' <summary>ページが送った図の編集の確定（<c>editdiagramcommit</c>。目印・ブロック・中身）を読む。形が崩れている・長すぎるときは Nothing（M4-123）。</summary>
+        Public Shared Function ReadDiagramCommit(json As String) As PageEditDiagram
+            Dim message As JObject = Parse(json, "editdiagramcommit")
             If message Is Nothing Then Return Nothing
             Dim token As String = Text(message, "token", MaxToken)
             Dim block As Integer? = Index(message, "block")
             Dim value As String = Text(message, "text", MaxSourceText)
             If token Is Nothing OrElse Not block.HasValue OrElse value Is Nothing Then Return Nothing
-            Return New PageEditSource(token, block.Value, value)
+            Return New PageEditDiagram(token, block.Value, value)
+        End Function
+
+        ''' <summary>
+        ''' ページが送った図の編集の頼み（<c>editdiagramopen</c>。図のダブルクリック。目印・ブロック）を読む。中身は持たない（<see cref="PageEditDiagram.Text"/>
+        ''' は Nothing）。形が崩れているときは Nothing（M4-123）。
+        ''' </summary>
+        Public Shared Function ReadDiagramOpen(json As String) As PageEditDiagram
+            Dim message As JObject = Parse(json, "editdiagramopen")
+            If message Is Nothing Then Return Nothing
+            Dim token As String = Text(message, "token", MaxToken)
+            Dim block As Integer? = Index(message, "block")
+            If token Is Nothing OrElse Not block.HasValue Then Return Nothing
+            Return New PageEditDiagram(token, block.Value, Nothing)
         End Function
 
         ''' <summary>ページが返した <c>editsynced</c> の番号を読む（1 以上の整数だけ。ほかは Nothing）。</summary>
@@ -154,6 +284,74 @@ Namespace Documents
         ''' <summary>番号の項目（ないときは -1。0 以上の整数でなければ -1）。</summary>
         Private Shared Function OptionalIndex(message As JObject, name As String) As Integer
             Return If(Index(message, name), -1)
+        End Function
+
+        ''' <summary>足す所のブロックの番号の項目（-1〔文書の最後〕以上の整数。ない・整数でない・-1 より小さい・大きすぎるときは Nothing）。</summary>
+        Private Shared Function Place(message As JObject, name As String) As Integer?
+            Dim value As JValue = TryCast(message(name), JValue)
+            If value Is Nothing OrElse Not TypeOf value.Value Is Long Then Return Nothing
+            Dim number As Long = DirectCast(value.Value, Long)
+            If number < -1 OrElse number > Integer.MaxValue Then Return Nothing
+            Return CInt(number)
+        End Function
+
+        ''' <summary>真偽の項目（ない・真偽でないときは Nothing）。</summary>
+        Private Shared Function Flag(message As JObject, name As String) As Boolean?
+            Dim value As JValue = TryCast(message(name), JValue)
+            If value Is Nothing OrElse value.Type <> JTokenType.Boolean Then Return Nothing
+            Return CBool(value.Value)
+        End Function
+
+        ''' <summary>
+        ''' 文字列の配列（足す入力欄の文字・表の 1 行のセル）。配列でない・文字列でない要素がある・<see cref="MaxInsertInputs"/> より多い・1 つが
+        ''' <see cref="MaxInsertText"/> より長い・total に足した合計が <see cref="MaxInsertTotal"/> を超えるときは Nothing。
+        ''' </summary>
+        Private Shared Function Texts(token As JToken, ByRef total As Long) As List(Of String)
+            Dim list As JArray = TryCast(token, JArray)
+            If list Is Nothing OrElse list.Count > MaxInsertInputs Then Return Nothing
+            Dim result As New List(Of String)()
+            For Each item As JToken In list
+                Dim value As JValue = TryCast(item, JValue)
+                If value Is Nothing OrElse value.Type <> JTokenType.String Then Return Nothing
+                Dim text As String = CStr(value.Value)
+                If text.Length > MaxInsertText Then Return Nothing
+                total += text.Length
+                If total > MaxInsertTotal Then Return Nothing
+                result.Add(text)
+            Next
+            Return result
+        End Function
+
+        ''' <summary>足す入力欄の種類の名前（メッセージの <c>kind</c>）。</summary>
+        Private Shared Function KindName(kind As PageInsertKind) As String
+            Select Case kind
+                Case PageInsertKind.Paragraph : Return "paragraph"
+                Case PageInsertKind.Item : Return "item"
+                Case PageInsertKind.Line : Return "line"
+                Case PageInsertKind.Row : Return "row"
+                Case Else : Throw New ArgumentOutOfRangeException(NameOf(kind))
+            End Select
+        End Function
+
+        ''' <summary>メッセージの <c>kind</c> の足す入力欄の種類（知らない名前・Nothing なら Nothing）。</summary>
+        Private Shared Function KindOf(name As String) As PageInsertKind?
+            Select Case name
+                Case "paragraph" : Return PageInsertKind.Paragraph
+                Case "item" : Return PageInsertKind.Item
+                Case "line" : Return PageInsertKind.Line
+                Case "row" : Return PageInsertKind.Row
+                Case Else : Return Nothing
+            End Select
+        End Function
+
+        ''' <summary>列の寄せの名前（ページが <c>text-align</c> に使う。指定なしは空）。</summary>
+        Private Shared Function AlignName(align As ColumnAlignment) As String
+            Select Case align
+                Case ColumnAlignment.Left : Return "left"
+                Case ColumnAlignment.Center : Return "center"
+                Case ColumnAlignment.Right : Return "right"
+                Case Else : Return ""
+            End Select
         End Function
 
         ''' <summary>有限の数の項目（ない・数でない・有限でないときは Nothing）。</summary>
@@ -231,12 +429,15 @@ Namespace Documents
     ''' <summary>ページが送った右クリック（<see cref="PageEditMessages.ReadMenu"/>）。</summary>
     Public NotInheritable Class PageEditMenu
 
-        Friend Sub New(token As String, block As Integer, table As Integer, row As Integer, column As Integer, keyboard As Boolean, x As Double, y As Double)
+        Friend Sub New(token As String, block As Integer, table As Integer, row As Integer, column As Integer, paragraph As Integer, line As Integer,
+                       keyboard As Boolean, x As Double, y As Double)
             Me.Token = token
             Me.Block = block
             Me.Table = table
             Me.Row = row
             Me.Column = column
+            Me.Paragraph = paragraph
+            Me.Line = line
             Me.Keyboard = keyboard
             Me.X = x
             Me.Y = y
@@ -256,6 +457,12 @@ Namespace Documents
         ''' <summary>表の中の列（0 から。表の外は -1）。</summary>
         Public ReadOnly Property Column As Integer
 
+        ''' <summary>段落の中なら段落のブロック（ページが data-break の目印から求めたもの。なければ -1。M4-123）。</summary>
+        Public ReadOnly Property Paragraph As Integer
+
+        ''' <summary>段落の中の行（0 から。段落の外は -1。M4-123）。</summary>
+        Public ReadOnly Property Line As Integer
+
         ''' <summary>キー（Shift+F10・アプリケーションキー）で出した。</summary>
         Public ReadOnly Property Keyboard As Boolean
 
@@ -271,6 +478,152 @@ Namespace Documents
     ''' <summary>ページが送ったソースの編集の確定（<see cref="PageEditMessages.ReadSourceCommit"/>）。</summary>
     Public NotInheritable Class PageEditSource
 
+        Friend Sub New(token As String, block As Integer, text As String, insert As Boolean, below As Boolean)
+            Me.Token = token
+            Me.Block = block
+            Me.Text = text
+            Me.Insert = insert
+            Me.Below = below
+        End Sub
+
+        Public ReadOnly Property Token As String
+
+        ''' <summary>ソースを直したブロック（Markdown を追加なら足す所のブロック。文書の最後は -1）。</summary>
+        Public ReadOnly Property Block As Integer
+
+        Public ReadOnly Property Text As String
+
+        ''' <summary>Markdown を追加の確定か（M4-123）。</summary>
+        Public ReadOnly Property Insert As Boolean
+
+        ''' <summary>Markdown を追加で、ブロックの下に足すか（上なら False）。</summary>
+        Public ReadOnly Property Below As Boolean
+
+    End Class
+
+    ''' <summary>足す入力欄の種類（02 §7.7 の「段落・行・項目を足す」。M4-123）。</summary>
+    Public Enum PageInsertKind
+        ''' <summary>段落（ブロックの上・下。文書の最後にも）。</summary>
+        Paragraph
+        ''' <summary>リストの項目。</summary>
+        Item
+        ''' <summary>段落の中の行。</summary>
+        Line
+        ''' <summary>表の行。</summary>
+        Row
+    End Enum
+
+    ''' <summary>
+    ''' ホストが出す足す入力欄（<see cref="PageEditMessages.EditInsert"/>。M4-123）。ホストは出した入力欄を覚えておき、確定（<see cref="PageEditInsertCommit"/>）
+    ''' が、これと目印・番号・種類・ブロックの合うものだけを受ける（<see cref="Matches"/>）。
+    ''' </summary>
+    Public NotInheritable Class PageEditInsert
+
+        Private Sub New(token As String, id As Integer, kind As PageInsertKind, block As Integer, below As Boolean, line As Integer, row As Integer,
+                        aligns As IReadOnlyList(Of ColumnAlignment), task As Boolean)
+            If String.IsNullOrEmpty(token) Then Throw New ArgumentException("目印が空です。", NameOf(token))
+            If id < 1 Then Throw New ArgumentOutOfRangeException(NameOf(id), "番号は 1 以上です。")
+            Me.Token = token
+            Me.Id = id
+            Me.Kind = kind
+            Me.Block = block
+            Me.Below = below
+            Me.Line = line
+            Me.Row = row
+            Me.Aligns = aligns
+            Me.Task = task
+        End Sub
+
+        ''' <summary>段落を足す入力欄（block は文書の直下のブロック。文書の最後は -1）。</summary>
+        Public Shared Function ForParagraph(token As String, id As Integer, block As Integer, below As Boolean) As PageEditInsert
+            If block < -1 Then Throw New ArgumentOutOfRangeException(NameOf(block), "ブロックの番号は -1 以上です。")
+            Return New PageEditInsert(token, id, PageInsertKind.Paragraph, block, below, -1, -1, Array.Empty(Of ColumnAlignment)(), False)
+        End Function
+
+        ''' <summary>リストの項目を足す入力欄（block は項目のブロック。task はチェックボックスの項目か）。</summary>
+        Public Shared Function ForItem(token As String, id As Integer, block As Integer, below As Boolean, task As Boolean) As PageEditInsert
+            If block < 0 Then Throw New ArgumentOutOfRangeException(NameOf(block), "ブロックの番号は 0 以上です。")
+            Return New PageEditInsert(token, id, PageInsertKind.Item, block, below, -1, -1, Array.Empty(Of ColumnAlignment)(), task)
+        End Function
+
+        ''' <summary>段落の中の行を足す入力欄（block は段落のブロック、line は行〔0 から〕）。</summary>
+        Public Shared Function ForLine(token As String, id As Integer, block As Integer, line As Integer, below As Boolean) As PageEditInsert
+            If block < 0 Then Throw New ArgumentOutOfRangeException(NameOf(block), "ブロックの番号は 0 以上です。")
+            If line < 0 Then Throw New ArgumentOutOfRangeException(NameOf(line), "行は 0 以上です。")
+            Return New PageEditInsert(token, id, PageInsertKind.Line, block, below, line, -1, Array.Empty(Of ColumnAlignment)(), False)
+        End Function
+
+        ''' <summary>表の行を足す入力欄（table は表のブロック、row は DOM の行〔見出しの行が 0〕、aligns は列ごとの寄せ）。</summary>
+        Public Shared Function ForRow(token As String, id As Integer, table As Integer, row As Integer, below As Boolean, aligns As IEnumerable(Of ColumnAlignment)) As PageEditInsert
+            If table < 0 Then Throw New ArgumentOutOfRangeException(NameOf(table), "ブロックの番号は 0 以上です。")
+            If row < 0 Then Throw New ArgumentOutOfRangeException(NameOf(row), "行は 0 以上です。")
+            If aligns Is Nothing Then Throw New ArgumentNullException(NameOf(aligns))
+            Dim columns As ColumnAlignment() = aligns.ToArray()
+            If columns.Length = 0 Then Throw New ArgumentException("列がありません。", NameOf(aligns))
+            Return New PageEditInsert(token, id, PageInsertKind.Row, table, below, -1, row, columns, False)
+        End Function
+
+        Public ReadOnly Property Token As String
+
+        ''' <summary>入力欄ごとの番号（1 以上）。</summary>
+        Public ReadOnly Property Id As Integer
+
+        Public ReadOnly Property Kind As PageInsertKind
+
+        ''' <summary>足す所のブロック（段落は文書の直下のブロックで、文書の最後は -1。項目は項目、段落の行は段落、表の行は表）。</summary>
+        Public ReadOnly Property Block As Integer
+
+        ''' <summary>下に足すか（上なら False）。</summary>
+        Public ReadOnly Property Below As Boolean
+
+        ''' <summary>段落の中の行（段落の行のときだけ。ほかは -1）。</summary>
+        Public ReadOnly Property Line As Integer
+
+        ''' <summary>表の DOM の行（表の行のときだけ。見出しの行が 0。ほかは -1）。</summary>
+        Public ReadOnly Property Row As Integer
+
+        ''' <summary>表の列ごとの寄せ（表の行のときだけ。ほかは空）。</summary>
+        Public ReadOnly Property Aligns As IReadOnlyList(Of ColumnAlignment)
+
+        ''' <summary>チェックボックスの項目か（項目のときだけ）。</summary>
+        Public ReadOnly Property Task As Boolean
+
+        ''' <summary>確定が、この入力欄のもの（目印・番号・種類・ブロックが合う）か。</summary>
+        Public Function Matches(commit As PageEditInsertCommit) As Boolean
+            Return commit IsNot Nothing AndAlso String.Equals(commit.Token, Token, StringComparison.Ordinal) AndAlso commit.Id = Id AndAlso
+                commit.Kind = Kind AndAlso commit.Block = Block
+        End Function
+
+    End Class
+
+    ''' <summary>ページが送った足す入力欄の確定（<see cref="PageEditMessages.ReadInsertCommit"/>。M4-123）。</summary>
+    Public NotInheritable Class PageEditInsertCommit
+
+        Friend Sub New(token As String, id As Integer, kind As PageInsertKind, block As Integer, texts As IReadOnlyList(Of String), rows As IReadOnlyList(Of String()))
+            Me.Token = token
+            Me.Id = id
+            Me.Kind = kind
+            Me.Block = block
+            Me.Texts = texts
+            Me.Rows = rows
+        End Sub
+
+        Public ReadOnly Property Token As String
+        Public ReadOnly Property Id As Integer
+        Public ReadOnly Property Kind As PageInsertKind
+        Public ReadOnly Property Block As Integer
+
+        ''' <summary>入力欄ごとの文字（表の行のときは空）。</summary>
+        Public ReadOnly Property Texts As IReadOnlyList(Of String)
+
+        ''' <summary>行ごとのセルの文字（表の行のときだけ。ほかは空）。</summary>
+        Public ReadOnly Property Rows As IReadOnlyList(Of String())
+
+    End Class
+
+    ''' <summary>ページが送った図の編集の確定・頼み（<see cref="PageEditMessages.ReadDiagramCommit"/>・<see cref="PageEditMessages.ReadDiagramOpen"/>。M4-123）。</summary>
+    Public NotInheritable Class PageEditDiagram
+
         Friend Sub New(token As String, block As Integer, text As String)
             Me.Token = token
             Me.Block = block
@@ -278,7 +631,11 @@ Namespace Documents
         End Sub
 
         Public ReadOnly Property Token As String
+
+        ''' <summary>図のブロック。</summary>
         Public ReadOnly Property Block As Integer
+
+        ''' <summary>確定した図の中身（頼み〔editdiagramopen〕では Nothing）。</summary>
         Public ReadOnly Property Text As String
 
     End Class

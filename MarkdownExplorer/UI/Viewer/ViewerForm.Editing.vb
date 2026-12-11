@@ -460,6 +460,8 @@ Partial Public Class ViewerForm
     Private Sub OnEditSourceCommitted(source As PageEditSource)
         Dim session As EditSession = _edit
         If session Is Nothing OrElse IsDisposed OrElse Not String.Equals(source.Token, _editToken, StringComparison.Ordinal) Then Return
+        ' Markdown を追加の確定は、ソースの編集として当てない（足す所のブロックを置き換えてしまうため。足すのは M4-127）
+        If source.Insert Then Return
         Dim before As String = session.Text
         If session.ReplaceBlockSource(source.Token, source.Block, source.Text) Then AfterChange(before)
     End Sub
