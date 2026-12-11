@@ -80,6 +80,7 @@ Partial Class ViewerForm
         Me.EditUndoItem = New System.Windows.Forms.ToolStripMenuItem()
         Me.EditRedoItem = New System.Windows.Forms.ToolStripMenuItem()
         Me.EditMenuSeparator1 = New System.Windows.Forms.ToolStripSeparator()
+        Me.EditDiagramItem = New System.Windows.Forms.ToolStripMenuItem()
         Me.EditSourceItem = New System.Windows.Forms.ToolStripMenuItem()
         Me.EditDeleteItem = New System.Windows.Forms.ToolStripMenuItem()
         Me.EditDeleteRowItem = New System.Windows.Forms.ToolStripMenuItem()
@@ -594,7 +595,7 @@ Partial Class ViewerForm
         'EditMenu
         '
         Me.EditMenu.AccessibleName = "編集のメニュー"
-        Me.EditMenu.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.EditUndoItem, Me.EditRedoItem, Me.EditMenuSeparator1, Me.EditSourceItem, Me.EditDeleteItem, Me.EditDeleteRowItem, Me.EditDeleteLineItem, Me.EditMenuSeparator3, Me.EditAddParagraphItem, Me.EditAddParagraphEndItem, Me.EditAddMarkdownItem, Me.EditAddMarkdownEndItem, Me.EditAddItemItem, Me.EditAddLineItem, Me.EditAddRowItem, Me.EditMenuSeparator4, Me.EditAlignItem, Me.EditNumericItem, Me.EditMenuSeparator2, Me.EditSaveItem, Me.EditLeaveItem})
+        Me.EditMenu.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.EditUndoItem, Me.EditRedoItem, Me.EditMenuSeparator1, Me.EditDiagramItem, Me.EditSourceItem, Me.EditDeleteItem, Me.EditDeleteRowItem, Me.EditDeleteLineItem, Me.EditMenuSeparator3, Me.EditAddParagraphItem, Me.EditAddParagraphEndItem, Me.EditAddMarkdownItem, Me.EditAddMarkdownEndItem, Me.EditAddItemItem, Me.EditAddLineItem, Me.EditAddRowItem, Me.EditMenuSeparator4, Me.EditAlignItem, Me.EditNumericItem, Me.EditMenuSeparator2, Me.EditSaveItem, Me.EditLeaveItem})
         Me.EditMenu.Name = "EditMenu"
         Me.EditMenu.Size = New System.Drawing.Size(221, 214)
         '
@@ -616,6 +617,12 @@ Partial Class ViewerForm
         '
         Me.EditMenuSeparator1.Name = "EditMenuSeparator1"
         Me.EditMenuSeparator1.Size = New System.Drawing.Size(217, 6)
+        '
+        'EditDiagramItem
+        '
+        Me.EditDiagramItem.Name = "EditDiagramItem"
+        Me.EditDiagramItem.Size = New System.Drawing.Size(220, 22)
+        Me.EditDiagramItem.Text = "図を編集(&G)"
         '
         'EditSourceItem
         '
@@ -910,6 +917,7 @@ Partial Class ViewerForm
     Friend WithEvents EditUndoItem As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents EditRedoItem As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents EditMenuSeparator1 As System.Windows.Forms.ToolStripSeparator
+    Friend WithEvents EditDiagramItem As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents EditSourceItem As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents EditDeleteItem As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents EditDeleteRowItem As System.Windows.Forms.ToolStripMenuItem

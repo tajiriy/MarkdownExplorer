@@ -430,12 +430,14 @@ mark.find-hit.find-current {
   --edit-hover: rgba(9, 105, 218, 0.08);
   --edit-focus: rgba(9, 105, 218, 0.55);
   --edit-line: rgba(212, 167, 44, 0.28);
+  --edit-error: #d1242f;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --edit-hover: rgba(56, 139, 253, 0.15);
     --edit-focus: rgba(56, 139, 253, 0.7);
     --edit-line: rgba(187, 128, 9, 0.4);
+    --edit-error: #f85149;
   }
 }
 
@@ -486,6 +488,12 @@ html.editing .markdown-body [contenteditable="true"]:focus {
   border-radius: 4px;
 }
 
+/* フォーカスの輪は編集の色にする（既定の輪は濃い灰色で、ダークの背景に紛れる。M4-128） */
+.edit-source textarea:focus {
+  outline: 1px solid var(--edit-focus);
+  outline-offset: 0;
+}
+
 .edit-source-bar {
   display: flex;
   gap: 8px;
@@ -497,6 +505,48 @@ html.editing .markdown-body [contenteditable="true"]:focus {
   font-family: "Meiryo UI", "Yu Gothic UI", sans-serif;
   font-size: 0.85em;
   padding: 2px 10px;
+}
+
+/* 図の編集（M4-128）。図のソースの入力欄と図を並べ、本文の幅が足りなければ図を入力欄の下に出す。描けないときは、最後に描けた図を薄くして、わけを
+   図の下に出す */
+.edit-diagram-panes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: flex-start;
+}
+
+.edit-diagram-panes > textarea {
+  flex: 1 1 15em;
+  min-width: 0;
+}
+
+.edit-diagram-side {
+  flex: 1 1 15em;
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.edit-diagram-view {
+  text-align: center;
+}
+
+.edit-diagram-view svg {
+  max-width: 100%;
+  height: auto;
+}
+
+.edit-diagram-view.edit-diagram-stale {
+  opacity: 0.35;
+}
+
+.edit-diagram-error {
+  margin-top: 6px;
+  color: var(--edit-error);
+  font-family: "Meiryo UI", "Segoe UI", "Yu Gothic UI", Meiryo, sans-serif;
+  font-size: 0.85em;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 /* 足す入力欄（M4-125）。足すもの（段落・リストの項目・段落の中の行）と同じ見た目に点線の枠を付ける。空の間は案内を薄く出す。打った空白を NBSP に

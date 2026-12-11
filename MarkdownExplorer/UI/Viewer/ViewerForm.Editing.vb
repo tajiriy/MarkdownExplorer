@@ -79,6 +79,11 @@ Partial Public Class ViewerForm
     ''' </summary>
     Private _markdownRequest As MarkdownInsertRequest
 
+    ''' <summary>
+    ''' 出している図の編集の図（ページに頼んだもの。確定は、目印・ブロックの合うものだけを受ける。出していなければ Nothing。M4-128）。
+    ''' </summary>
+    Private _diagramRequest As DiagramEditRequest
+
     ''' <summary>題に付けている未保存の印（変わったときだけ題を出し直す）。</summary>
     Private _titleDirty As Boolean
 
@@ -117,7 +122,7 @@ Partial Public Class ViewerForm
     Friend Function UpdateCloseBlocker() As String
         If IsEditDirty Then Return "保存していない変更があるビューワがあります（" & Text & "）。保存するか変更を捨ててから、もう一度押してください。"
         If _saveTask IsNot Nothing Then Return "保存しているビューワがあります。保存が終わってから、もう一度押してください。"
-        If _pageEditKind = PageEditStateKind.Source Then Return "ソースの編集・足す入力欄を出しているビューワがあります。確定するか取り消してから、もう一度押してください。"
+        If _pageEditKind = PageEditStateKind.Source Then Return "ソースの編集・図の編集・足す入力欄を出しているビューワがあります。確定するか取り消してから、もう一度押してください。"
         If _pdfExport IsNot Nothing AndAlso Not _pdfExport.IsDisposed Then Return "「PDF に出力」のウィンドウを開いているビューワがあります。閉じてから、もう一度押してください。"
         Return Nothing
     End Function
@@ -145,6 +150,8 @@ Partial Public Class ViewerForm
         _page.EditSourceCommitted = AddressOf OnEditSourceCommitted
         _page.EditInsertCommitted = AddressOf OnEditInsertCommitted
         _page.EditInsertLimited = AddressOf OnEditInsertLimited
+        _page.EditDiagramCommitted = AddressOf OnEditDiagramCommitted
+        _page.EditDiagramOpened = AddressOf OnEditDiagramOpened
         _page.EditSynced = AddressOf OnEditSynced
         _page.EditDenied = AddressOf OnEditDenied
         _page.EditPageReloaded = AddressOf EditPageReloadedLater
@@ -310,6 +317,7 @@ Partial Public Class ViewerForm
         _editingRun = -1
         _insertRequest = Nothing
         _markdownRequest = Nothing
+        _diagramRequest = Nothing
         _typedInRun = False
         _reloadSkipped = False
         ShowStatus(ViewerStatus.For(New DecodedText(read.Read.Encoding, Nothing).EncodingName, read.Read.Size, read.LastWriteTimeUtc))
@@ -332,6 +340,7 @@ Partial Public Class ViewerForm
         _editingRun = -1
         _insertRequest = Nothing
         _markdownRequest = Nothing
+        _diagramRequest = Nothing
         _typedInRun = False
         _reloadAfterSave = False
         _reloadSkipped = False
@@ -374,6 +383,7 @@ Partial Public Class ViewerForm
                 ' 描き直した本文には、足す入力欄・Markdown を追加の入力欄はもうない
                 _insertRequest = Nothing
                 _markdownRequest = Nothing
+                _diagramRequest = Nothing
                 _typedInRun = False
                 _files.DocumentPath = path
                 ' 時間の始点は、操作の時点（メニューの項目を押した・編集モードに入り始めた。なければ変換の始め）。読み込みの欄に、変換までの待ち（同期・読み直し）を入れる
@@ -405,6 +415,7 @@ Partial Public Class ViewerForm
                          _editingRun = -1
                          _insertRequest = Nothing
                          _markdownRequest = Nothing
+                         _diagramRequest = Nothing
                          RenderEdit()
                      Else
                          ReloadDocument()
@@ -453,6 +464,7 @@ Partial Public Class ViewerForm
         If previous = PageEditStateKind.Source Then
             _insertRequest = Nothing
             _markdownRequest = Nothing
+            _diagramRequest = Nothing
         End If
         If state.Run >= 0 Then
             If session.FinishRun(state.Token, state.Run) Then
@@ -631,6 +643,28 @@ Partial Public Class ViewerForm
         MessageLabel.Text = "足す入力欄に打てるのは、1 つの入力欄に 1MB まで、入力欄は 1,000 まで（合わせて 10MB まで）です"
     End Sub
 
+    ''' <summary>
+    ''' 図の編集で確定した（02 §7.7 の「図を編集する」。M4-128）。頼んだ図のもの（目印・ブロック）だけを受け、中身の行を置き換えて描き直す（空なら図を
+    ''' 削除する。変わらなければ何もしない）。
+    ''' </summary>
+    Private Sub OnEditDiagramCommitted(diagram As PageEditDiagram)
+        Dim session As EditSession = _edit
+        Dim request As DiagramEditRequest = _diagramRequest
+        If session Is Nothing OrElse IsDisposed OrElse request Is Nothing OrElse Not request.Matches(diagram) Then Return
+        _diagramRequest = Nothing
+        ' 描き直しの時間の始点（確定を受けた時点。01 §7.1）
+        Dim started As Long = Stopwatch.GetTimestamp()
+        Dim before As String = session.Text
+        If session.ReplaceDiagramSource(diagram.Token, diagram.Block, diagram.Text) Then AfterChange(before, started)
+    End Sub
+
+    ''' <summary>図をダブルクリックした（入力欄を出している間は受けない。ページは入力欄へ戻している。M4-128）。</summary>
+    Private Sub OnEditDiagramOpened(opened As PageEditDiagram)
+        If _edit Is Nothing OrElse IsDisposed OrElse Not String.Equals(opened.Token, _editToken, StringComparison.Ordinal) Then Return
+        If _pageEditKind = PageEditStateKind.Source Then Return
+        OpenDiagramEditor(opened.Token, opened.Block)
+    End Sub
+
     ''' <summary>ページが同期の返事をした。</summary>
     Private Sub OnEditSynced(id As Integer)
         ' ページからのメッセージは順に届くので、その番号までの同期は、すべて送り切っている
@@ -760,6 +794,8 @@ Partial Public Class ViewerForm
         _menuTarget = menu
         EditUndoItem.Enabled = session.CanUndo
         EditRedoItem.Enabled = session.CanRedo
+        ' 図を編集（図のとき。M4-128）
+        EditDiagramItem.Visible = block IsNot Nothing AndAlso block.Kind = EditBlockKind.Diagram
         EditSourceItem.Visible = block IsNot Nothing
         EditDeleteItem.Visible = block IsNot Nothing
         If block IsNot Nothing Then EditDeleteItem.Text = map.Blocks(block.DeleteTarget).Name & "を削除(&D)"
@@ -836,6 +872,10 @@ Partial Public Class ViewerForm
 
     Private Sub EditSourceItem_Click(sender As Object, e As EventArgs) Handles EditSourceItem.Click
         OpenSourceEditor(_menuTarget)
+    End Sub
+
+    Private Sub EditDiagramItem_Click(sender As Object, e As EventArgs) Handles EditDiagramItem.Click
+        If _menuTarget IsNot Nothing Then OpenDiagramEditor(_menuTarget.Token, _menuTarget.Block)
     End Sub
 
     Private Sub EditDeleteItem_Click(sender As Object, e As EventArgs) Handles EditDeleteItem.Click
@@ -1084,6 +1124,33 @@ Partial Public Class ViewerForm
             ' 想定外（記録して知らせる。Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Error, "ビューワ: ソースの編集を出せなかった", ex)
             If Not IsDisposed Then MessageLabel.Text = "ソースの編集を出せませんでした（ログを確認してください）"
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' 図を編集（02 §7.7 の「図を編集する」。M4-128）。打った分の確かめを済ませてから、図の中身（行頭の印を除いたもの）をページの図の編集に出す。行頭の印が
+    ''' そろわない・閉じていない図は開かず、「ソースを編集」へ案内する。
+    ''' </summary>
+    Private Async Sub OpenDiagramEditor(token As String, block As Integer)
+        Try
+            Dim session As EditSession = _edit
+            If session Is Nothing OrElse _page Is Nothing OrElse block < 0 Then Return
+            If Not Await PrepareOperationAsync(session, token) Then Return
+            ' 待つ間に別の入力欄が出た（ダブルクリックとメニューが重なった）なら出さない（頼んだ図を上書きしない。ページもその入力欄へ戻す）
+            If _page Is Nothing OrElse _pageEditKind = PageEditStateKind.Source Then Return
+            Dim map As EditMap = session.Map
+            If block >= map.Blocks.Count OrElse map.Blocks(block).Kind <> EditBlockKind.Diagram Then Return
+            Dim text As String = session.DiagramSource(map.Token, block)
+            If text Is Nothing Then
+                MessageLabel.Text = "この図は「ソースを編集」で直してください"
+                Return
+            End If
+            _diagramRequest = New DiagramEditRequest(map.Token, block)
+            _page.SendEdit(PageEditMessages.EditDiagram(map.Token, block, text))
+        Catch ex As Exception
+            ' 想定外（記録して知らせる。Async Sub の外へ出さない）
+            AppServices.Log.Write(LogLevel.Error, "ビューワ: 図の編集を出せなかった", ex)
+            If Not IsDisposed Then MessageLabel.Text = "図の編集を出せませんでした（ログを確認してください）"
         End Try
     End Sub
 
@@ -1486,6 +1553,26 @@ Partial Public Class ViewerForm
         Public Function Matches(source As PageEditSource) As Boolean
             Return source IsNot Nothing AndAlso source.Insert AndAlso String.Equals(source.Token, Token, StringComparison.Ordinal) AndAlso
                 source.Block = Block AndAlso source.Below = Below
+        End Function
+
+    End Class
+
+    ''' <summary>図の編集を頼んだ図（M4-128）。</summary>
+    Private NotInheritable Class DiagramEditRequest
+
+        Public Sub New(token As String, block As Integer)
+            Me.Token = token
+            Me.Block = block
+        End Sub
+
+        Public ReadOnly Property Token As String
+
+        Public ReadOnly Property Block As Integer
+
+        ''' <summary>確定が、この図のもの（目印・ブロックが合う）か。</summary>
+        Public Function Matches(diagram As PageEditDiagram) As Boolean
+            Return diagram IsNot Nothing AndAlso diagram.Text IsNot Nothing AndAlso String.Equals(diagram.Token, Token, StringComparison.Ordinal) AndAlso
+                diagram.Block = Block
         End Function
 
     End Class
