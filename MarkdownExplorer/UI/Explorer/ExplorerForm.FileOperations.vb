@@ -1,4 +1,5 @@
-﻿Imports MarkdownExplorer.Core.FileSystem
+﻿Imports MarkdownExplorer.Core.Archives
+Imports MarkdownExplorer.Core.FileSystem
 Imports MarkdownExplorer.Core.Index
 Imports MarkdownExplorer.Core.Logging
 Imports MarkdownExplorer.Core.Search
@@ -14,9 +15,10 @@ Partial Public Class ExplorerForm
 
     ''' <summary>
     ''' [再起動して更新] で確かめなしに閉じてよいか（02 §11.3 の 7。M4-67）。ファイル操作はバックグラウンドの STA スレッドで動き、プロセスが終わると途中で止まるので、
-    ''' 途中なら閉じない（わけを返す。なければ Nothing）。
+    ''' 途中なら閉じない（わけを返す。なければ Nothing）。zip の処理（圧縮など。02 §5.6。M4-105）の途中も同じ。
     ''' </summary>
     Friend Function UpdateCloseBlocker() As String
+        If _zipJob IsNot Nothing Then Return "zip の処理（圧縮など）の途中のエクスプローラがあります。終わってから、もう一度押してください。"
         If FileOperationBusy() Then Return "ファイル操作（コピー・移動・削除など）の途中のエクスプローラがあります。終わってから、もう一度押してください。"
         Return Nothing
     End Function
@@ -72,6 +74,15 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private Async Sub DeleteSelection(toRecycleBin As Boolean)
         If FileOperationBusy() OrElse IsDisposed Then Return
+        ' zip の中の削除は、zip を書き直す（ごみ箱には入らない。いつも確かめる。02 §5.6。M4-111）。検索結果の zip の中の項目は消さない（M4-112）
+        If InZipView Then
+            DeleteZipSelection()
+            Return
+        End If
+        If ZipResultsSelected Then
+            MessageLabel.Text = ZipResultEditNotice
+            Return
+        End If
         Dim paths As List(Of String) = SelectedItemsForOperation()
         If paths.Count = 0 Then Return
         Dim result As FileOperationResult = Await RunFileOperationAsync(
@@ -97,6 +108,11 @@ Partial Public Class ExplorerForm
         If FileOperationBusy() OrElse IsDisposed Then Return
         If IsShowingResults Then
             MessageLabel.Text = "検索結果には貼り付けられません"
+            Return
+        End If
+        ' zip の中への貼り付けは、zip を書き直す（02 §5.6。M4-111）
+        If InZipView Then
+            PasteIntoZip()
             Return
         End If
         ' 貼り付け先は、ふだんのフォルダだけ（絶対パスでない表示には貼り付けない）
@@ -168,15 +184,29 @@ Partial Public Class ExplorerForm
     ''' <summary>一覧の上で名前を編集している項目（M3-16）。</summary>
     Private NotInheritable Class RenameTarget
 
-        Friend Sub New(path As String, isFolder As Boolean, index As Integer)
+        ''' <summary>zipFolder・catalog は、zip の中の項目なら、項目のある zip の中のフォルダと、その目録（M4-111）。</summary>
+        Friend Sub New(path As String, isFolder As Boolean, index As Integer, Optional zipFolder As ArchivePath = Nothing, Optional catalog As ZipCatalog = Nothing,
+                       Optional isNewZipItem As Boolean = False)
             Me.Path = path
             Me.IsFolder = isFolder
             Me.Index = index
             Me.Name = IO.Path.GetFileName(path)
+            Me.ZipFolder = zipFolder
+            Me.Catalog = catalog
+            Me.IsNewZipItem = isNewZipItem
         End Sub
 
         Friend ReadOnly Property Path As String
         Friend ReadOnly Property IsFolder As Boolean
+
+        ''' <summary>zip の中の項目なら、項目のある zip の中のフォルダ（ふだんの項目なら Nothing。M4-111）。</summary>
+        Friend ReadOnly Property ZipFolder As ArchivePath
+
+        ''' <summary>zip の中の項目なら、編集を始めたときの zip の目録（同じ名前の確かめと、書き直す前の指紋に使う）。</summary>
+        Friend ReadOnly Property Catalog As ZipCatalog
+
+        ''' <summary>zip の中に作る、まだ zip にない仮の項目（名前が決まったら作る。02 §5.6。M4-111）。</summary>
+        Friend ReadOnly Property IsNewZipItem As Boolean
 
         ''' <summary>一覧の行の番号。</summary>
         Friend ReadOnly Property Index As Integer
@@ -339,6 +369,11 @@ Partial Public Class ExplorerForm
             MessageLabel.Text = "検索結果では、" & label & "を作れません"
             Return
         End If
+        ' zip の中の新規作成は、仮の項目で名前を決めてから zip を書き直す（02 §5.6。M4-111）
+        If InZipView Then
+            CreateZipItem(kind)
+            Return
+        End If
         Dim folder As String = CurrentFolder
         If FolderPath.Normalize(folder) Is Nothing Then
             MessageLabel.Text = "ここには" & label & "を作れません"
@@ -418,23 +453,41 @@ Partial Public Class ExplorerForm
     Private Sub BeginRename()
         If FileOperationBusy() OrElse IsRenaming() OrElse IsDisposed Then Return
         Dim index As Integer = FocusedSelectedIndex()
+        ' 検索結果の zip の中の項目は、名前を変えない（M4-112。名前のクリックは RenameCandidateAt で始めない）
+        If IsShowingResults AndAlso index >= 0 AndAlso index < _resultRows.Count AndAlso IsZipResultRow(_resultRows(index)) Then
+            MessageLabel.Text = ZipResultEditNotice
+            Return
+        End If
         Dim isFolder As Boolean
         Dim path As String = RenameCandidateAt(index, isFolder)
         If path Is Nothing Then Return
-        _renaming = New RenameTarget(path, isFolder, index)
+        If InZipView Then
+            ' zip の中では、項目のある場所と目録を覚える（変えるときに zip を書き直す。M4-111）。目録を読めていなければ変えない
+            If _archiveCatalog Is Nothing Then Return
+            StartRename(New RenameTarget(path, isFolder, index, _archive, _archiveCatalog))
+        Else
+            StartRename(New RenameTarget(path, isFolder, index))
+        End If
+    End Sub
+
+    ''' <summary>target の行の名前を、一覧の上で編集し始める（始められなければ False）。</summary>
+    Private Function StartRename(target As RenameTarget) As Boolean
+        _renaming = target
         ItemList.LabelEdit = True
-        ItemList.EnsureVisible(index)
-        ItemList.Items(index).BeginEdit()
+        ItemList.EnsureVisible(target.Index)
+        ItemList.Items(target.Index).BeginEdit()
         If NativeMethods.GetListViewEditControl(ItemList.Handle) = IntPtr.Zero Then
             ' 始められなかった。元に戻す
             _renaming = Nothing
             ItemList.LabelEdit = False
+            Return False
         End If
-    End Sub
+        Return True
+    End Function
 
     ''' <summary>
-    ''' 一覧の行 index の項目の名前を変えられるなら、そのパス（isFolder にフォルダか）。変えられない行（範囲の外・検索結果の見出し・未接続の行・ドライブの
-    ''' 直下・共有）は Nothing（F2 と右クリックの「名前の変更」。M3-16・M4-70）。
+    ''' 一覧の行 index の項目の名前を変えられるなら、そのパス（isFolder にフォルダか）。変えられない行（範囲の外・検索結果の見出し・未接続の行・検索結果の
+    ''' zip の中の項目〔M4-112〕・ドライブの直下・共有）は Nothing（F2 と右クリックの「名前の変更」。M3-16・M4-70）。
     ''' </summary>
     Private Function RenameCandidateAt(index As Integer, ByRef isFolder As Boolean) As String
         isFolder = False
@@ -443,7 +496,7 @@ Partial Public Class ExplorerForm
         If IsShowingResults Then
             If index >= _resultRows.Count Then Return Nothing
             Dim row As SearchResultRow = _resultRows(index)
-            If row.Kind <> SearchRowKind.Item OrElse row.Status <> SearchRowStatus.Normal Then Return Nothing
+            If row.Kind <> SearchRowKind.Item OrElse row.Status <> SearchRowStatus.Normal OrElse IsZipResultRow(row) Then Return Nothing
             path = row.FullPath
             isFolder = row.IsFolder
         Else
@@ -487,6 +540,20 @@ Partial Public Class ExplorerForm
         e.CancelEdit = True
         Dim label As String = e.Label
         Dim shown As PendingRename = Nothing
+        If target IsNot Nothing AndAlso target.IsNewZipItem Then
+            ' zip の中に作る仮の項目は、Esc でも初めの名前で作る。決めた名前（確かめを通らなければ初めの名前）をすぐ出す（02 §5.6。M4-111）
+            If Not FileOperationBusy() Then
+                Dim chosen As String = If(label Is Nothing, target.Name, FileNameRules.Clean(label))
+                shown = New PendingRename(target.Path, If(FileNameRules.Check(chosen) = FileNameProblem.None, chosen, target.Name))
+                _pendingRename = shown
+            End If
+            BeginInvoke(New MethodInvoker(
+                Sub()
+                    If _renaming Is Nothing Then ItemList.LabelEdit = False
+                    CommitNewZipItem(target, label, shown)
+                End Sub))
+            Return
+        End If
         If target IsNot Nothing AndAlso label IsNot Nothing AndAlso Not FileOperationBusy() Then
             Dim newName As String = FileNameRules.Clean(label)
             If Not String.Equals(newName, target.Name, StringComparison.Ordinal) AndAlso FileNameRules.Check(newName) = FileNameProblem.None Then
@@ -539,6 +606,11 @@ Partial Public Class ExplorerForm
             If FileNameRules.ExtensionChanges(target.Name, newName, target.IsFolder) AndAlso
                MessageBox.Show(Me, "拡張子を変えると、ファイルが使えなくなることがあります。" & vbCrLf & "名前を「" & newName & "」に変えますか?", "名前の変更",
                                MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) <> DialogResult.Yes Then Return
+            If target.ZipFolder IsNot Nothing Then
+                ' zip の中の項目は、zip を書き直して変える（M4-111）
+                Await CommitZipRenameAsync(target, newName)
+                Return
+            End If
             Dim parent As String = FolderPath.GetParent(target.Path)
             Dim newPath As String = IO.Path.Combine(parent, newName)
             ' 同じ名前の項目があれば変えない（大文字小文字だけを変えるときは自分なので見ない。UI スレッドの外で確かめる）
@@ -624,6 +696,15 @@ Partial Public Class ExplorerForm
     ''' <summary>選んだ項目をクリップボードに入れる（cut なら切り取り。貼り付けた側が移す。02 §5.4）。標準エクスプローラにも貼り付けられる。</summary>
     Private Sub CopySelection(cut As Boolean)
         If IsDisposed Then Return
+        ' zip の中の項目は切り取れない。コピーは、取り出してからクリップボードに入れる（02 §5.6。M4-109。検索結果の zip の中の項目も。M4-112）
+        If InZipView OrElse ZipResultsSelected Then
+            If cut Then
+                MessageLabel.Text = ZipCutNotice
+            Else
+                CopyZipSelection()
+            End If
+            Return
+        End If
         Dim paths As List(Of String) = SelectedItemsForOperation()
         If paths.Count = 0 Then Return
         Try
@@ -674,7 +755,11 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private Async Sub RevealSelectionInExplorer()
         If IsDisposed Then Return
-        Dim targets As List(Of RevealTarget) = ExplorerReveal.Plan(SelectedItemsForPin())
+        ' zip の中の項目・場所は、zip ファイルを選んで開く（02 §5.6。M4-106）
+        Dim items As List(Of Tuple(Of String, Boolean)) = SelectedItemsForPin().
+            Select(Function(item) If(IsZipVirtual(item.Item1, item.Item2), Tuple.Create(_archive.ZipPath, False), item)).
+            GroupBy(Function(item) item.Item1, StringComparer.OrdinalIgnoreCase).Select(Function(group) group.First()).ToList()
+        Dim targets As List(Of RevealTarget) = ExplorerReveal.Plan(items)
         If targets.Count = 0 Then Return
         If targets.Count > ExplorerReveal.MaxWindows Then
             MessageLabel.Text = "開くフォルダが多すぎます（" & ExplorerReveal.MaxWindows.ToString(Globalization.CultureInfo.InvariantCulture) & " か所まで）"
@@ -741,6 +826,11 @@ Partial Public Class ExplorerForm
         Dim matchingPath As String = Nothing
         Dim target As Tuple(Of String, Boolean) = TerminalTarget(matchingPath)
         If target Is Nothing Then Return
+        ' zip の中の場所は、ターミナルに渡せない（02 §5.6。M4-106）
+        If IsZipVirtual(target.Item1, target.Item2) Then
+            MessageLabel.Text = ZipUnavailableNotice
+            Return
+        End If
         Dim folder As String = Nothing
         _openingTerminal = True
         Try
@@ -826,6 +916,8 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private Async Sub ShowProperties()
         If IsDisposed Then Return
+        ' zip の中の項目・場所は、OS のプロパティ画面に渡せない（02 §5.6。M4-106）
+        If RefuseInZipView() Then Return
         Dim paths As List(Of String) = SelectedItemsForOperation()
         If paths.Count = 0 Then
             If IsShowingResults OrElse String.IsNullOrEmpty(CurrentFolder) Then Return
@@ -856,6 +948,8 @@ Partial Public Class ExplorerForm
         ' ドラッグしたら、名前のクリックでの名前の変更を始めない（M4-103）
         CancelClickRename()
         If e.Button <> MouseButtons.Left OrElse ItemList.SelectedIndices.Count = 0 OrElse IsRenaming() Then Return
+        ' zip の中の項目はドラッグできない（02 §5.6。M4-106）
+        If RefuseInZipView(ZipCutNotice) Then Return
         ' フォルダとその中の項目を一緒に選んだときは、フォルダだけを渡す（受け取った側が、フォルダを移した後に中の項目を見つけられないため）
         Dim paths As List(Of String) = FolderPath.RemoveNested(SelectedItemsForPin().Select(Function(item) item.Item1))
         If paths.Count = 0 Then Return

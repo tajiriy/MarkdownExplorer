@@ -125,10 +125,11 @@ Partial Public Class ExplorerForm
 
     ' ---- 検索 ----
 
-    ''' <summary>名前検索・本文検索・抜粋の作成を取り消す（クエリを消した・別の表示へ移ったなど）。</summary>
+    ''' <summary>名前検索・本文検索・zip の中の検索・抜粋の作成を取り消す（クエリを消した・別の表示へ移ったなど）。</summary>
     Private Sub CancelSearches()
         If _searchRunner IsNot Nothing Then _searchRunner.Cancel()
         _fullTextRunner.Cancel()
+        CancelZipSearch()
         CancelSnippets()
     End Sub
 
@@ -149,7 +150,9 @@ Partial Public Class ExplorerForm
         Dim query As FullTextQuery = FullTextQuery.Parse(QueryText(text), AppServices.Settings.Search.UnifyKana)
         ' 除外の語だけ・語が残らない入力は、直前の表示を残す（02 §3.1・§3.9。07 §1 #181）
         If query.IsVacuous Then Return
+        If RefuseScopedSearchInZip(rangeKind, ZipScopeFullTextNotice) Then Return
         If _searchRunner IsNot Nothing Then _searchRunner.Cancel()
+        CancelZipSearch()
         CancelSnippets()
         _searchWaitingForFullText = False
         ' 本文検索の結果にはサイズの列がないので、名前検索でサイズ順にしていたら関連度順に戻す（並べ方の表示と食い違わないように）

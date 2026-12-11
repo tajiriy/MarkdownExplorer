@@ -1,4 +1,6 @@
 ﻿Imports System.IO
+Imports System.Threading
+Imports MarkdownExplorer.Core.Archives
 Imports MarkdownExplorer.Core.FileSystem
 
 Namespace Documents
@@ -11,22 +13,28 @@ Namespace Documents
         CloudOnly
         ''' <summary>上限より大きいので読まなかった。</summary>
         TooLarge
-        ''' <summary>ファイルではない（フォルダ）。</summary>
+        ''' <summary>ファイルではない（フォルダ。zip の中の取り出さない項目も）。</summary>
         NotFile
+        ''' <summary>今は読まない（zip がクラウドのみ・zip を書き直している。M4-108）。<see cref="ServedFile.Placeholder"/> を代わりの画像にする。</summary>
+        Unavailable
     End Enum
 
     ''' <summary>配信するファイルの読み込みの結果。</summary>
     Public NotInheritable Class ServedFile
 
-        Friend Sub New(kind As ServedFileKind, Optional bytes As Byte() = Nothing)
+        Friend Sub New(kind As ServedFileKind, Optional bytes As Byte() = Nothing, Optional placeholder As String = Nothing)
             Me.Kind = kind
             Me.Bytes = bytes
+            Me.Placeholder = placeholder
         End Sub
 
         Public ReadOnly Property Kind As ServedFileKind
 
         ''' <summary>読んだ中身（<see cref="ServedFileKind.Read"/> のときだけ）。</summary>
         Public ReadOnly Property Bytes As Byte()
+
+        ''' <summary>代わりの画像（SVG。<see cref="ServedFileKind.Unavailable"/> のときだけ）。</summary>
+        Public ReadOnly Property Placeholder As String
 
     End Class
 
@@ -48,6 +56,20 @@ Namespace Documents
             "<rect x=""0.5"" y=""0.5"" width=""359"" height=""39"" rx=""4"" fill=""#f6f8fa"" stroke=""#d0d7de"" stroke-dasharray=""4 3""/>" &
             "<text x=""180"" y=""25"" font-family=""Segoe UI, Meiryo, sans-serif"" font-size=""13"" fill=""#57606a"" text-anchor=""middle"">" &
             "クラウドのみの画像（プレビューではダウンロードしません）</text></svg>"
+
+        ''' <summary>zip がクラウドのみなので、zip の中の画像を取り出さなかったときに返す画像（04 §9・§15。M4-108）。</summary>
+        Public Const ArchiveCloudOnlyPlaceholder As String =
+            "<svg xmlns=""http://www.w3.org/2000/svg"" width=""400"" height=""40"" viewBox=""0 0 400 40"">" &
+            "<rect x=""0.5"" y=""0.5"" width=""399"" height=""39"" rx=""4"" fill=""#f6f8fa"" stroke=""#d0d7de"" stroke-dasharray=""4 3""/>" &
+            "<text x=""200"" y=""25"" font-family=""Segoe UI, Meiryo, sans-serif"" font-size=""13"" fill=""#57606a"" text-anchor=""middle"">" &
+            "zip がクラウドにだけあるので、画像を取り出していません</text></svg>"
+
+        ''' <summary>zip を書き直している間に、zip の中の画像を求められたときに返す画像（待たない。04 §15。M4-108）。</summary>
+        Public Const ArchiveBusyPlaceholder As String =
+            "<svg xmlns=""http://www.w3.org/2000/svg"" width=""440"" height=""40"" viewBox=""0 0 440 40"">" &
+            "<rect x=""0.5"" y=""0.5"" width=""439"" height=""39"" rx=""4"" fill=""#f6f8fa"" stroke=""#d0d7de"" stroke-dasharray=""4 3""/>" &
+            "<text x=""220"" y=""25"" font-family=""Segoe UI, Meiryo, sans-serif"" font-size=""13"" fill=""#57606a"" text-anchor=""middle"">" &
+            "zip を書き直しているので、画像を出していません（F5 で読み直せます）</text></svg>"
 
         ''' <summary>
         ''' path を読む。maxBytes は大きさの上限、allowCloudDownload が False なら、クラウドのみのファイルは開かない。読めない（見つからない・アクセス拒否・
@@ -74,6 +96,34 @@ Namespace Documents
                 If offset < bytes.Length Then Array.Resize(bytes, offset)
                 Return New ServedFile(ServedFileKind.Read, bytes)
             End Using
+        End Function
+
+        ''' <summary>
+        ''' zip の中の画像（location。zip の根は除く）を、置き場に取り出してから読む（04 §15。M4-108）。zip を書き直している間は待たずに、zip がクラウドのみなら
+        ''' 取り出さずに（ビューワでも。04 §9）、<see cref="ServedFileKind.Unavailable"/>（代わりの画像）にする。取り出さない項目は
+        ''' <see cref="ServedFileKind.NotFile"/>、展開後の大きさが maxBytes を超えるものは <see cref="ServedFileKind.TooLarge"/>。ない・読めないときは
+        ''' その例外（壊れた zip は <see cref="InvalidDataException"/>）を投げる。
+        ''' </summary>
+        Public Shared Function ReadArchived(location As ArchivePath, fetcher As ZipItemFetcher, locks As ZipLocks, entries As IFileEntryReader, maxBytes As Long) As ServedFile
+            If location Is Nothing Then Throw New ArgumentNullException(NameOf(location))
+            If fetcher Is Nothing Then Throw New ArgumentNullException(NameOf(fetcher))
+            If locks Is Nothing Then Throw New ArgumentNullException(NameOf(locks))
+            Dim lease As IDisposable = locks.TryEnterRead(location.ZipPath)
+            If lease Is Nothing Then Return New ServedFile(ServedFileKind.Unavailable, placeholder:=ArchiveBusyPlaceholder)
+            Try
+                Dim fetched As ZipFetchResult = fetcher.Fetch(location, maxBytes, allowCloudOnly:=False, CancellationToken.None)
+                Select Case fetched.Kind
+                    Case ZipFetchKind.CloudOnly
+                        Return New ServedFile(ServedFileKind.Unavailable, placeholder:=ArchiveCloudOnlyPlaceholder)
+                    Case ZipFetchKind.TooLarge
+                        Return New ServedFile(ServedFileKind.TooLarge)
+                    Case ZipFetchKind.Refused
+                        Return New ServedFile(ServedFileKind.NotFile)
+                End Select
+                Return Read(fetched.Path, entries, maxBytes, allowCloudDownload:=False)
+            Finally
+                lease.Dispose()
+            End Try
         End Function
 
     End Class

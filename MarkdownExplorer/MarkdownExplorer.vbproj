@@ -106,6 +106,7 @@
     </Compile>
     <Compile Include="App\UpdatePreparer.vb" />
     <Compile Include="App\UserStyleService.vb" />
+    <Compile Include="App\ZipReads.vb" />
     <Compile Include="UI\Controls\UserStyleCommands.vb" />
     <Compile Include="Platform\UpdateClient.vb" />
     <Compile Include="Platform\UpdateFolderClient.vb" />
@@ -118,6 +119,7 @@
     </Compile>
     <Compile Include="ApplicationEvents.vb" />
     <Compile Include="My Project\AssemblyInfo.vb" />
+    <Compile Include="Platform\DiskSpace.vb" />
     <Compile Include="Platform\EditingNativeMethods.vb" />
     <Compile Include="Platform\FileAttributesReader.vb" />
     <Compile Include="Platform\FileClipboard.vb" />
@@ -149,6 +151,7 @@
     <Compile Include="UI\Controls\UiFonts.vb" />
     <Compile Include="Platform\UserRegistry.vb" />
     <Compile Include="Platform\Win32DirectoryEnumerator.vb" />
+    <Compile Include="Platform\ZoneIdentifier.vb" />
     <Compile Include="UI\Explorer\ExplorerForm.vb">
       <SubType>Form</SubType>
     </Compile>
@@ -204,11 +207,42 @@
       <DependentUpon>ExplorerForm.vb</DependentUpon>
       <SubType>Form</SubType>
     </Compile>
+    <Compile Include="UI\Explorer\ExplorerForm.Zip.vb">
+      <DependentUpon>ExplorerForm.vb</DependentUpon>
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="UI\Explorer\ExplorerForm.ZipExtract.vb">
+      <DependentUpon>ExplorerForm.vb</DependentUpon>
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="UI\Explorer\ExplorerForm.ZipEdit.vb">
+      <DependentUpon>ExplorerForm.vb</DependentUpon>
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="UI\Explorer\ExplorerForm.ZipSearch.vb">
+      <DependentUpon>ExplorerForm.vb</DependentUpon>
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="UI\Explorer\ExplorerForm.ZipView.vb">
+      <DependentUpon>ExplorerForm.vb</DependentUpon>
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="UI\Explorer\ExplorerForm.ZipItems.vb">
+      <DependentUpon>ExplorerForm.vb</DependentUpon>
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="UI\Explorer\RelinkPinForm.vb">
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="UI\Explorer\RelinkPinForm.Designer.vb">
       <DependentUpon>RelinkPinForm.vb</DependentUpon>
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="UI\Explorer\ZipProgressForm.vb">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="UI\Explorer\ZipProgressForm.Designer.vb">
+      <DependentUpon>ZipProgressForm.vb</DependentUpon>
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="UI\Viewer\PdfExportForm.vb">
@@ -415,6 +449,9 @@
     </EmbeddedResource>
     <EmbeddedResource Include="UI\Explorer\RelinkPinForm.resx">
       <DependentUpon>RelinkPinForm.vb</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="UI\Explorer\ZipProgressForm.resx">
+      <DependentUpon>ZipProgressForm.vb</DependentUpon>
     </EmbeddedResource>
     <EmbeddedResource Include="UI\Settings\IndexSettingsPage.resx">
       <DependentUpon>IndexSettingsPage.vb</DependentUpon>

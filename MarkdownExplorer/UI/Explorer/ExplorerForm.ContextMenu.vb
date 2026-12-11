@@ -71,7 +71,11 @@ Partial Public Class ExplorerForm
                 Return True
             End If
         End If
-        If blank Then
+        If InZipView OrElse ZipResultsSelected Then
+            ' zip の中は、zip の中のメニュー（OS 標準のメニューは出さない。Shift でも同じ。02 §5.5。M4-106）。検索結果の zip の中の項目も（M4-112。
+            ' 検索結果の空いた所は、上で何も出さずに戻っている）
+            If blank Then ShowZipBackgroundMenu(position) Else ShowZipItemMenu(position)
+        ElseIf blank Then
             ShowBackgroundMenu(position)
         ElseIf shellMenu Then
             ShowItemContextMenu(position, extendedVerbs:=True, fromAppMenu:=False)
@@ -468,10 +472,21 @@ Partial Public Class ExplorerForm
     ''' 「その他のオプションを確認」は呼び出し側が足す。
     ''' </summary>
     Private Function AppMenuGroups(paths As List(Of String), selected As List(Of String)) As List(Of AppMenuItem)
+        ' 3 の群の先頭に「ZIP ファイルに圧縮する」（親フォルダが同じ 1 つ以上。OS 標準のメニューには足さない〔「送る」と重なる〕。02 §5.5・§5.6。M4-105）
+        ' 続けて「すべて展開」（zip ファイル 1 つ。02 §5.5・§5.6。M4-109）
+        Dim zipGroup As New List(Of AppMenuItem)()
+        If CanCompress(paths, selected) Then zipGroup.Add(New AppMenuItem("ZIP ファイルに圧縮する", AddressOf CompressSelection))
+        Dim selectedItems As List(Of Tuple(Of String, Boolean)) = SelectedItemsForPin()
+        If paths.Count = 1 AndAlso CanExtractAll(selectedItems) AndAlso String.Equals(paths(0), selectedItems(0).Item1, StringComparison.OrdinalIgnoreCase) Then
+            Dim zipPath As String = paths(0)
+            zipGroup.Add(New AppMenuItem("すべて展開", Sub() ExtractAll(zipPath)))
+        End If
+        Dim pinGroup As List(Of AppMenuItem) = PinMenuItems(selected)
+        pinGroup.InsertRange(0, zipGroup)
         Dim groups As New List(Of List(Of AppMenuItem)) From {
             OpenMenuItems(paths, forAppMenu:=True),
             EditMenuItems(paths, selected),
-            PinMenuItems(selected),
+            pinGroup,
             IndexMenuItems(paths),
             New List(Of AppMenuItem) From {New AppMenuItem("プロパティ" & vbTab & "Alt+Enter", AddressOf ShowProperties)}}
         Dim items As New List(Of AppMenuItem)()

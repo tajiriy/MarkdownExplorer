@@ -43,6 +43,18 @@
         ''' <summary>一覧などからたどったフォルダを数えるまでに、表示している時間（02 §4.3 の 3 秒）。</summary>
         Public Shared ReadOnly DwellTime As TimeSpan = TimeSpan.FromSeconds(3)
 
+        ''' <summary>
+        ''' 利用として記録しない、その場かぎりのパスか（02 §4.3・§5.6。M4-106）: アプリの一時フォルダ（tempFolder。zip から取り出したファイルの置き場。
+        ''' Nothing なら見ない）とその配下、zip の中のパス（<see cref="Archives.ArchivePath.TrySplit"/> で zip の中を指し、zip 自身でないもの）。どれもクイック
+        ''' アクセスに出すと、zip が変わる・消える・次の起動で一時フォルダを消すと開けなくなる。isFile はファイルに触れるので、UI スレッドの外で呼ぶ。
+        ''' </summary>
+        Public Shared Function IsTransientPath(path As String, tempFolder As String, isFile As Func(Of String, Boolean)) As Boolean
+            If String.IsNullOrEmpty(path) Then Return False
+            If Not String.IsNullOrEmpty(tempFolder) AndAlso UsageExclusion.IsSameOrUnder(path, tempFolder) Then Return True
+            Dim location As Archives.ArchivePath = Archives.ArchivePath.TrySplit(path, isFile)
+            Return location IsNot Nothing AndAlso Not location.IsRoot
+        End Function
+
         ''' <summary>source からフォルダへ移ったとき、利用として数える時機。</summary>
         Public Shared Function TimingOf(source As NavigationSource) As UsageTiming
             Select Case source

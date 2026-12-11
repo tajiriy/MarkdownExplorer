@@ -44,6 +44,18 @@ Namespace Platform
             Clipboard.SetDataObject(CreateDataObject(paths, cut), True, 5, 100)
         End Sub
 
+        <Runtime.InteropServices.DllImport("user32.dll")>
+        Private Shared Function GetClipboardSequenceNumber() As UInteger
+        End Function
+
+        ''' <summary>
+        ''' クリップボードの順番の番号（中身が替わるたびに増える。どのアプリが替えても）。zip の中の項目のコピーで、取り出している間にクリップボードが替わった
+        ''' かを見る（02 §5.6。04 §15。M4-109）。
+        ''' </summary>
+        Friend Shared Function SequenceNumber() As UInteger
+            Return GetClipboardSequenceNumber()
+        End Function
+
         ''' <summary>
         ''' data（クリップボードの中身）から、ファイルの一覧と、移すか（切り取り）を読む（M3-15）。ファイルがなければ Nothing。<c>Preferred DropEffect</c>
         ''' が移動だけ（コピーを含まない）のときに移す。ないとき・読めないときはコピー（標準エクスプローラのコピーは「コピー + リンク」の 5 を入れる）。

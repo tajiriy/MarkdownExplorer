@@ -22,7 +22,7 @@ MarkdownExplorer は、快適なファイルエクスプローラと Markdown �
 | `docs/02-functional-spec.md` | 機能を実装するとき（索引、検索、クイックアクセス、エクスプローラ、プレビュー、ビューワ、関連付け、設定） |
 | `docs/03-ui-spec.md` | 画面構成とキー操作 |
 | `docs/04-architecture.md` | プロジェクト構成、内部設計（データ構造・SQL・WebView2 の構成・シェル連携）、保存データ、テスト方針 |
-| `docs/05-roadmap.md` | マイルストーン（M0〜M5）、技術検証（T1〜T8。M4 の簡易編集の T9 と自動更新の T10 は §2 のリスクと `spikes/README.md`）、リスク、未決事項（Q1〜Q17）、見送った案 |
+| `docs/05-roadmap.md` | マイルストーン（M0〜M5）、技術検証（T1〜T8。M4 の簡易編集の T9・自動更新の T10・zip の T11 は §2 のリスクと `spikes/README.md`）、リスク、未決事項（Q1〜Q17）、見送った案 |
 | `docs/06-tasks.md` | 作業に着手するとき。1 タスク = 1 コミットのタスク一覧、進め方（§1。タスクの流れ、マイルストーンの区切り、ユーザーがいない間の判断）、未決事項が必要になるタスク |
 | `docs/07-decision-log.md` | ユーザーがいない間に Claude が下した判断、追加したライブラリ、ユーザーに頼む確認の記録。判断をしたら追記する |
 
@@ -49,7 +49,7 @@ MarkdownExplorer は、快適なファイルエクスプローラと Markdown �
 - 本体は旧形式（非 SDK 形式）の vbproj なので、`dotnet build` ではなく Visual Studio の MSBuild でビルドする。`build.ps1` が vswhere で環境内の最新の MSBuild を見つける。MSBuild や vstest.console.exe を直接呼ばず、`build.ps1` を使う。
 - 単体テストは `MarkdownExplorer.Tests/MarkdownExplorer.Tests.vbproj` を `build.ps1` が実行する（Visual Studio 同梱の `vstest.console.exe`、64bit のプロセス。実行した件数は、画面の出力ではなく TRX の集計で確かめる）。
 - Windows PowerShell 5.1 と PowerShell 7 のどちらでも動く。
-- 技術検証のコード（`spikes/`。M0 などで作る検証用の小さなプログラム。M4 の T9・T10 を含む）は本体とは別扱いにする。本体のソリューションに含めず、`build.ps1` の対象外とし、Visual Studio の MSBuild（`build.ps1` と同じく vswhere で見つける）で直接ビルドしてよい。ビルドの方法は `spikes/README.md` に書く。
+- 技術検証のコード（`spikes/`。M0 などで作る検証用の小さなプログラム。M4 の T9〜T11 を含む）は本体とは別扱いにする。本体のソリューションに含めず、`build.ps1` の対象外とし、Visual Studio の MSBuild（`build.ps1` と同じく vswhere で見つける）で直接ビルドしてよい。ビルドの方法は `spikes/README.md` に書く。
 - ビルドが MSB3027 / MSB3021（exe がロックされてコピーできない）で失敗したら、起動中の `MarkdownExplorer.exe` が原因。コードの問題ではない。動作確認で自分が起動したものなら終了させ、そうでなければユーザーにアプリの終了を頼む。
 
 ## 開発の進め方
@@ -87,7 +87,7 @@ MarkdownExplorer は、快適なファイルエクスプローラと Markdown �
 |---|---|
 | `MarkdownExplorer.slnx` | ソリューション |
 | `MarkdownExplorer/` | 本体（WinForms / 旧形式 vbproj / net48）。エントリポイントは `My.MyApplication` → `App\HostForm`（常に非表示のメインフォーム。04 §10。起動の引数で `UI\Explorer\ExplorerForm` か `UI\Viewer\ViewerForm` を開く）。`App/`（起動・サービスの組み立て・WebView2 の共有の環境・自動更新の段取りと更新中の印・独自スタイルの一覧と見張り）、`UI/Explorer|Viewer|Settings|Update|Controls/`、`Platform/`（P/Invoke・COM・OS の実装）、`Assets/web/`（WebView2 のページ・CSS・同梱の JS） |
-| `MarkdownExplorer.Core/` | UI に依存しないロジック（VB / netstandard2.0 / SDK 形式）。`Index/`（名前索引・スキャン・変更監視・索引のサービス）、`Search/`、`FullText/`（本文索引。SQLite FTS5・`fulltext.db`）、`QuickAccess/`、`Rules/`（除外ルール）、`Settings/`、`FileSystem/`（列挙・場所の確かめ・読み込みの関所など）、`Storage/`、`Logging/`、`Documents/`（文字コード・Markdown の変換・サニタイズ・ページとのやり取り）、`Preview/`、`Viewer/`、`Startup/`（起動の引数・関連付け・ウィンドウの題）、`Tabs/`（タブの帯の幅の計算）、`Export/`（PDF 出力の CSS・用紙・プレビューの配置）、`Editing/`（簡易編集。ソースとの対応・打った文字の書き方・編集の状態と元に戻す・ブロックの削除・表の操作・読み書き）、`Update/`（自動更新。リリースの読み取り・版の比べ方・zip の確かめと展開・引数の組み立て・配布フォルダの zip の選び方と `.sha256`） |
+| `MarkdownExplorer.Core/` | UI に依存しないロジック（VB / netstandard2.0 / SDK 形式）。`Index/`（名前索引・スキャン・変更監視・索引のサービス）、`Search/`、`FullText/`（本文索引。SQLite FTS5・`fulltext.db`）、`QuickAccess/`、`Rules/`（除外ルール）、`Settings/`、`FileSystem/`（列挙・場所の確かめ・読み込みの関所など）、`Storage/`、`Logging/`、`Documents/`（文字コード・Markdown の変換・サニタイズ・ページとのやり取り）、`Preview/`、`Viewer/`、`Startup/`（起動の引数・関連付け・ウィンドウの題）、`Tabs/`（タブの帯の幅の計算）、`Export/`（PDF 出力の CSS・用紙・プレビューの配置）、`Editing/`（簡易編集。ソースとの対応・打った文字の書き方・編集の状態と元に戻す・ブロックの削除・表の操作・読み書き）、`Update/`（自動更新。リリースの読み取り・版の比べ方・zip の確かめと展開・引数の組み立て・配布フォルダの zip の選び方と `.sha256`）、`Archives/`（zip。zip の中のパスの形・目録の読み取り・CRC-32。04 §15） |
 | `MarkdownExplorer.Updater/` | 自動更新の更新用の exe（VB / net48 / WinExe / SDK 形式。04 §10.1。M4-63）。ほかの DLL に依存しない（引数の組み立ては Core の `Update\CommandLineText.vb` をリンクして共有する）。本体の vbproj の `ProjectReference`（参照はしない）で本体の出力にコピーされ、配布 zip に入る |
 | `MarkdownExplorer.Tests/` | Core の単体テスト・性能テスト（VB / net48。MSTest）。ソリューションに入っている。更新用の exe の置き換えの処理も、プロジェクトを参照して確かめる |
 | `docs/` | 仕様書 |

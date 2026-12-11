@@ -1,4 +1,5 @@
-﻿Imports MarkdownExplorer.Core.Documents
+﻿Imports MarkdownExplorer.Core.Archives
+Imports MarkdownExplorer.Core.Documents
 Imports MarkdownExplorer.Core.FileSystem
 Imports MarkdownExplorer.Core.Index
 Imports MarkdownExplorer.Core.Logging
@@ -27,6 +28,18 @@ Public Class ViewerForm
 
     ''' <summary>最初に開くフォルダ（文書の代わりに。開く前に設定する。02 §7.3。M4-101）。</summary>
     Friend Property InitialFolder As String
+
+    ''' <summary>
+    ''' 最初に出す文書が zip の中なら、zip から取り出して読むか（開く前に設定する）。起動の引数の文書は False（zip の中のパスは、見つからないパスと同じに
+    ''' 扱う。02 §5.6。M4-108a）。
+    ''' </summary>
+    Friend Property InitialAllowsArchive As Boolean = True
+
+    ''' <summary>
+    ''' zip の中として読まないパス（起動の引数で渡された。見つからないパスと同じに扱う。02 §5.6。M4-108a）。戻る・進む・F5 でも読まない。アプリの中から
+    ''' 同じパスを開き直したら外す。
+    ''' </summary>
+    Private ReadOnly _archiveRefused As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
 
     ''' <summary>このビューワを開いたときにアクティブだったビューワ（あれば、その大きさを引き継いで少しずらして出す。M2-51）。開く前にホストが設定する。</summary>
     Friend Property PlacementSource As Form
@@ -93,6 +106,48 @@ Public Class ViewerForm
     ''' <summary>DPI の合わせを始めたか（Load の後）。</summary>
     Private _layoutReady As Boolean
 
+    ''' <summary>
+    ''' zip の中かが分かった文書（最後に読み込みを終えたもの）と、その zip の中の場所（zip の中でなければ Nothing。02 §5.6。M4-108a）。表示中の文書が
+    ''' zip の中かは、読み込む前はパスの形で、読み込んだ後はこれで見る（<see cref="CurrentInZip"/>）。
+    ''' </summary>
+    Private _preparedPath As String
+    Private _preparedArchive As ArchivePath
+
+    ''' <summary>デザイナのヒント（外部エディタ・編集モードのボタン。zip の中の文書では「編集できません」に替え、ほかの文書で戻す。M4-108a）。</summary>
+    Private _editorToolTip As String
+    Private _editModeToolTip As String
+
+    ''' <summary>デザイナのヒントを Load で控えたか（控える前は、ボタンを zip の中の文書に合わせない）。</summary>
+    Private _archiveUiReady As Boolean
+
+    ''' <summary>
+    ''' 表示中の文書が zip の中か（閲覧だけ。編集モード・外部エディタ・自動リロードを使わない。02 §5.6。M4-108a）。読み込む前は、パスの形で zip の中で
+    ''' ありうるか（途中の要素の名前が .zip で終わる）を見る（名前が .zip のフォルダの中の文書は、読み込むまで zip の中として扱う）。
+    ''' </summary>
+    Private ReadOnly Property CurrentInZip As Boolean
+        Get
+            Dim path As String = _history.Current
+            If path Is Nothing Then Return False
+            If String.Equals(path, _preparedPath, StringComparison.OrdinalIgnoreCase) Then Return _preparedArchive IsNot Nothing
+            Return ArchiveDocument.MayBeInZip(path)
+        End Get
+    End Property
+
+    ''' <summary>
+    ''' 外部エディタのボタンを押せるか・編集のボタンのヒントを、表示中の文書に合わせる（zip の中の文書は押せなくし、ヒントに「編集できません」と出す。
+    ''' 編集モードのボタンを押せるかは <see cref="CanEnterEditMode"/>。02 §5.6。M4-108a）。
+    ''' </summary>
+    Private Sub UpdateArchiveUi()
+        If Not _archiveUiReady Then Return
+        Dim inZip As Boolean = CurrentInZip
+        Dim editorEnabled As Boolean = _history.Current IsNot Nothing AndAlso Not inZip
+        If EditButton.Enabled <> editorEnabled Then EditButton.Enabled = editorEnabled
+        Dim editorTip As String = If(inZip, ArchiveDocument.ReadOnlyText, _editorToolTip)
+        If EditButton.ToolTipText <> editorTip Then EditButton.ToolTipText = editorTip
+        Dim modeTip As String = If(inZip, ArchiveDocument.ReadOnlyText, _editModeToolTip)
+        If EditModeButton.ToolTipText <> modeTip Then EditModeButton.ToolTipText = modeTip
+    End Sub
+
     ''' <summary>ファイルパネルの字下げ（96 DPI での値。03 §4、M4-09）。</summary>
     Private Const FileTreeIndent As Integer = 12
 
@@ -102,6 +157,9 @@ Public Class ViewerForm
     End Sub
 
     Private Sub ViewerForm_Load(sender As Object, e As EventArgs) Handles MyBase.Load
+        _editorToolTip = EditButton.ToolTipText
+        _editModeToolTip = EditModeButton.ToolTipText
+        _archiveUiReady = True
         ' 画面のフォント（02 §10、M4-12）
         UiFonts.Apply(Me)
         ' アプリのアイコン（03 §4、M4-15）
@@ -125,6 +183,7 @@ Public Class ViewerForm
         ' 外部の画像を読み込むかは、ここで決めた値を、テンプレート（CSP）とサニタイズの両方に使う（M2-28。最初の文書の変換を先に始めるので、ここで決める）
         _externalImages = AppServices.Settings.Viewer.LoadExternalImages
         If Not String.IsNullOrEmpty(InitialDocument) Then
+            If Not InitialAllowsArchive Then _archiveRefused.Add(InitialDocument)
             _history.Navigate(InitialDocument)
             _pendingFragment = InitialFragment
             _pendingBodyTerms = InitialHighlightTerms
@@ -142,14 +201,21 @@ Public Class ViewerForm
 
     ''' <summary>
     ''' 文書を開く（02 §7.3。M2-39）。履歴に積み（今の文書と同じなら積まずに読み直す）、本文に出す。本文の WebView2 を用意する前なら、用意できたときに出す。
-    ''' fragment は、描いた後にスクロールする見出し（リンクの # の後。M2-40）。UI スレッドで呼ぶ。
+    ''' fragment は、描いた後にスクロールする見出し（リンクの # の後。M2-40）。allowArchive が False（起動の引数）なら、zip の中のパスは見つからないパスと
+    ''' 同じに扱う（02 §5.6。M4-108a）。UI スレッドで呼ぶ。
     ''' </summary>
-    Friend Sub OpenDocument(path As String, Optional fragment As String = Nothing, Optional highlightTerms As IReadOnlyList(Of String) = Nothing)
+    Friend Sub OpenDocument(path As String, Optional fragment As String = Nothing, Optional highlightTerms As IReadOnlyList(Of String) = Nothing,
+                            Optional allowArchive As Boolean = True)
         If String.IsNullOrEmpty(path) OrElse IsDisposed Then Return
         ' 編集モードなら、未保存の変更を確かめ、編集モードを終えてから開く（02 §7.7）
         If _edit IsNot Nothing Then
-            AfterLeavingEditMode(Sub() OpenDocument(path, fragment, highlightTerms))
+            AfterLeavingEditMode(Sub() OpenDocument(path, fragment, highlightTerms, allowArchive))
             Return
+        End If
+        If allowArchive Then
+            _archiveRefused.Remove(path)
+        Else
+            _archiveRefused.Add(path)
         End If
         _history.Navigate(path)
         _pendingFragment = fragment
@@ -198,8 +264,8 @@ Public Class ViewerForm
         Dim path As String = _history.Current
         BackButton.Enabled = _history.CanGoBack
         ForwardButton.Enabled = _history.CanGoForward
-        ' 文書がない間（フォルダを開いて、出す文書がなかった。02 §7.3。M4-101）は、文書に対するボタンを押せなくする
-        EditButton.Enabled = path IsNot Nothing
+        ' 文書がない間（フォルダを開いて、出す文書がなかった。02 §7.3。M4-101）は、文書に対するボタンを押せなくする（外部エディタのボタンは、zip の中の
+        ' 文書でも押せなくする。UpdateEditUi から UpdateArchiveUi で。M4-108a）
         LocateButton.Enabled = path IsNot Nothing
         ShowTitle()
         If path IsNot Nothing Then PathLabel.ToolTipText = path & vbCrLf & "クリックでパスをコピー（Ctrl+Shift+C）"
@@ -402,6 +468,12 @@ Public Class ViewerForm
             Dim prepared As PreparedDocument = Await TakePrepared(path, reloading, token)
             ' 読む間に編集モードに入った（編集の本文を、閲覧モードの本文・知らせで上書きしない。編集を始めるときに版も進める）
             If IsDisposed OrElse version <> _loadVersion OrElse _edit IsNot Nothing Then Return
+            ' zip の中かが分かったら覚える（ボタン・ファイルパネルが使う。M4-108a）
+            If prepared.Archive IsNot Nothing OrElse prepared.Result.Outcome = GateOutcome.Completed Then
+                _preparedPath = path
+                _preparedArchive = prepared.Archive
+                UpdateEditUi()
+            End If
             Dim result As GateResult(Of DocumentRead) = prepared.Result
             Select Case result.Outcome
                 Case GateOutcome.TimedOut
@@ -439,11 +511,19 @@ Public Class ViewerForm
             ' PDF 出力の写しに使う（02 §7.6。M4-45）
             _shownHtml = converted.Html
             _shownPath = path
+            _shownArchive = prepared.Archive
             ShowOutline(converted.Outline)
-            ShowFilePanelFor(path)
+            ShowFilePanelFor(path, prepared.Archive)
             ShowStatus(ViewerStatus.For(read.EncodingName, read.Size, read.LastWriteTimeUtc))
             ClearReloadNotice()
-            WatchDocument(path)
+            If prepared.Archive Is Nothing Then
+                If AutoReloadLabel.Text = ArchiveDocument.AutoReloadText Then SetStatusLabel(AutoReloadLabel, "")
+                WatchDocument(path)
+            Else
+                ' zip の中の文書は見張らない（F5 で zip から取り出し直す。02 §5.6。M4-108a）
+                StopWatchingDocument()
+                SetStatusLabel(AutoReloadLabel, ArchiveDocument.AutoReloadText)
+            End If
             _showingDocument = True
             UpdateEditUi()
             ' 出せたので、時間切れの後の読み直しの印を外す（次に時間切れになったら、また 1 回読み直す）
@@ -455,6 +535,13 @@ Public Class ViewerForm
             ' 別の文書を開いた・案内を出した（この読み込みの結果は出さない）
         Catch ex As DocumentTooComplexException
             LoadFailed(version, path, reloading, "入れ子が深すぎるので、表示できません。", ReloadFailureKind.Keep)
+        Catch ex As ZipExtractException
+            ' zip の中の取り出さない項目（パスワード付きなど。02 §5.6。M4-108a）
+            AppServices.Log.Write(LogLevel.Info, "ビューワで zip の中の文書を取り出さなかった: " & path & "（" & ZipExtractor.ReasonOf(ex.Problem) & "）")
+            LoadFailed(version, path, reloading, If(Core.Preview.ArchivePreview.RefusedNote(ex.Problem), "zip から取り出せませんでした。"), ReloadFailureKind.Keep)
+        Catch ex As IO.InvalidDataException
+            AppServices.Log.Write(LogLevel.Info, "ビューワで zip の中の文書を取り出せなかった（zip が壊れている）: " & path)
+            LoadFailed(version, path, reloading, "zip から取り出せませんでした（zip が壊れています）。", ReloadFailureKind.Keep)
         Catch ex As Exception When LocationChecker.IsExpected(ex)
             ' 見つからない・アクセス拒否・切断など（想定内）
             AppServices.Log.Write(LogLevel.Info, If(reloading, "ビューワの自動リロードで読めなかった: ", "ビューワで読めなかった: ") & path & "（" & ex.GetType().Name & "）")
@@ -471,12 +558,14 @@ Public Class ViewerForm
     ''' <summary>文書の読み込みと変換の結果（<see cref="PrepareAsync"/>。M2-57）。</summary>
     Private NotInheritable Class PreparedDocument
 
-        Friend Sub New(started As Long, result As GateResult(Of DocumentRead), readMilliseconds As Double, converted As SafeDocument, convertMilliseconds As Double)
+        Friend Sub New(started As Long, result As GateResult(Of DocumentRead), readMilliseconds As Double, converted As SafeDocument, convertMilliseconds As Double,
+                       archive As ArchivePath)
             Me.Started = started
             Me.Result = result
             Me.ReadMilliseconds = readMilliseconds
             Me.Converted = converted
             Me.ConvertMilliseconds = convertMilliseconds
+            Me.Archive = archive
         End Sub
 
         ''' <summary>読み込みを始めた時刻（Stopwatch の値。表示の時間の始点）。</summary>
@@ -486,6 +575,8 @@ Public Class ViewerForm
         ''' <summary>変換した本文（読めて、文字のファイルだったときだけ。それ以外は Nothing）。</summary>
         Friend ReadOnly Property Converted As SafeDocument
         Friend ReadOnly Property ConvertMilliseconds As Double
+        ''' <summary>zip の中の文書なら、その場所（zip の中でない・分からなかった〔確かめが時間切れ〕なら Nothing。M4-108a）。</summary>
+        Friend ReadOnly Property Archive As ArchivePath
 
     End Class
 
@@ -497,12 +588,27 @@ Public Class ViewerForm
     Private Async Function PrepareAsync(path As String, reloading As Boolean, token As Threading.CancellationToken) As Task(Of PreparedDocument)
         Dim started As Long = Stopwatch.GetTimestamp()
         Dim reader As New FileAttributesReader()
-        Dim result As GateResult(Of DocumentRead) =
-            Await AppServices.PreviewReads.RunLongAsync(path, Function() DocumentReader.Read(path, reader, ViewerDocument.MaxBytes, allowCloudDownload:=Not reloading),
-                                                        ReadGate.LongReadTimeout, turnCancellation:=token)
+        Dim archive As ArchivePath = Nothing
+        Dim result As GateResult(Of DocumentRead) = Nothing
+        If ArchiveDocument.MayBeInZip(path) AndAlso Not _archiveRefused.Contains(path) Then
+            ' 途中の .zip がファイルか（zip の中か）を、場所ごとの関所で確かめる。zip の中なら、取り出して読む（02 §5.6。M4-108a。起動の引数で
+            ' 渡されたパスは読まない。ここは最初の Await の前なので、UI スレッドで見る）
+            Dim split As GateResult(Of ArchivePath) =
+                Await AppServices.PreviewReads.RunAsync(path, Function() New ZipBrowser(AppServices.ZipCatalogs, reader).Split(path), token)
+            If split.Outcome <> GateOutcome.Completed Then
+                result = split.WithValue(Of DocumentRead)(Nothing)
+            ElseIf split.Value IsNot Nothing AndAlso Not split.Value.IsRoot Then
+                archive = split.Value
+                result = Await ReadArchiveDocumentAsync(archive, reader, reloading, token)
+            End If
+        End If
+        If result Is Nothing Then
+            result = Await AppServices.PreviewReads.RunLongAsync(path, Function() DocumentReader.Read(path, reader, ViewerDocument.MaxBytes, allowCloudDownload:=Not reloading),
+                                                                 ReadGate.LongReadTimeout, turnCancellation:=token)
+        End If
         Dim readMilliseconds As Double = RenderTiming.Since(started)
         If result.Outcome <> GateOutcome.Completed OrElse result.Value.Kind <> DocumentReadKind.Read Then
-            Return New PreparedDocument(started, result, readMilliseconds, Nothing, 0)
+            Return New PreparedDocument(started, result, readMilliseconds, Nothing, 0, archive)
         End If
         token.ThrowIfCancellationRequested()
         Dim hardLineBreaks As Boolean = AppServices.Settings.Viewer.HardLineBreaks
@@ -510,7 +616,22 @@ Public Class ViewerForm
         Dim converting As Long = Stopwatch.GetTimestamp()
         Dim text As String = result.Value.Text
         Dim converted As SafeDocument = Await Task.Run(Function() MarkdownConverter.ToSafeDocument(text, path, allowExternalImages:=externalImages, hardLineBreaks:=hardLineBreaks), token)
-        Return New PreparedDocument(started, result, readMilliseconds, converted, RenderTiming.Since(converting))
+        Return New PreparedDocument(started, result, readMilliseconds, converted, RenderTiming.Since(converting), archive)
+    End Function
+
+    ''' <summary>
+    ''' zip の中の文書 location を、zip の共有の待ち合わせを取ってから、場所ごとの関所（長い順番）で取り出して読む（02 §5.6。04 §15。M4-108a）。利用者が開いた
+    ''' 読み込みなので、クラウドのみの zip も読む（自動リロードはしないので、reloading は来ない）。変換の基準は zip の中のパス（呼び出し側）。
+    ''' </summary>
+    Private Shared Function ReadArchiveDocumentAsync(location As ArchivePath, reader As IFileEntryReader, reloading As Boolean,
+                                                     token As Threading.CancellationToken) As Task(Of GateResult(Of DocumentRead))
+        Dim fetcher As ZipItemFetcher = AppServices.ZipItems
+        If fetcher Is Nothing Then Throw New InvalidOperationException("保存先を用意する前に、zip から取り出そうとしました。")
+        Dim zipPath As String = location.ZipPath
+        Dim allowCloud As Boolean = Not reloading
+        Return ZipReads.RunLockedAsync(zipPath, Function() ArchiveDocument.Read(fetcher, location, reader, ViewerDocument.MaxBytes, allowCloud, token),
+                                       Function(work) AppServices.PreviewReads.RunLongAsync(zipPath, work, ReadGate.LongReadTimeout, turnCancellation:=token),
+                                       token)
     End Function
 
     ''' <summary>
@@ -833,6 +954,9 @@ Public Class ViewerForm
     Private _shownHtml As String
     Private _shownPath As String
 
+    ''' <summary>出している本文の文書が zip の中なら、その場所（PDF の保存先の初めの場所を zip のあるフォルダにする。02 §5.6。M4-108a）。</summary>
+    Private _shownArchive As ArchivePath
+
     ''' <summary>本文に当てているフォントと独自 CSS（PDF 出力の印刷元にも当てる）。</summary>
     Private _styleCss As String = ""
 
@@ -873,6 +997,7 @@ Public Class ViewerForm
         Try
             form = New PdfExportForm() With {
                 .DocumentPath = _shownPath,
+                .SaveFolder = If(_shownArchive Is Nothing, Nothing, FolderPath.GetParent(_shownArchive.ZipPath)),
                 .DocumentHtml = _shownHtml,
                 .TemplateUri = _page.TemplateUri,
                 .Look = AppServices.Settings.Viewer.Style,
@@ -915,8 +1040,12 @@ Public Class ViewerForm
             _quickOpen.Activate()
             Return
         End If
-        ' 先頭の ./ は、表示中の文書のフォルダの直下（文書がなければ、ファイルパネルの根の直下。02 §7.3。M4-101）
-        Dim form As New QuickOpenForm() With {.Chosen = AddressOf OpenFromQuickOpen, .DocumentFolder = If(_history.Current Is Nothing, _panelFolder, FolderPath.GetParent(_history.Current))}
+        ' 先頭の ./ は、表示中の文書のフォルダの直下（文書がなければ、ファイルパネルの根の直下。02 §7.3。M4-101）。zip の中の文書では使えない（根の zip は
+        ' 索引に入っていない。02 §5.6。M4-108a）
+        Dim inZip As Boolean = CurrentInZip
+        Dim form As New QuickOpenForm() With {.Chosen = AddressOf OpenFromQuickOpen,
+                                              .DocumentFolder = If(inZip, Nothing, If(_history.Current Is Nothing, _panelFolder, FolderPath.GetParent(_history.Current))),
+                                              .ScopeUnavailableText = If(inZip, ArchiveDocument.ScopeUnavailableText, Nothing)}
         AddHandler form.FormClosed, Sub(sender, e) _quickOpen = Nothing
         _quickOpen = form
         form.Show(Me)
@@ -949,6 +1078,11 @@ Public Class ViewerForm
         Try
             Dim path As String = _history.Current
             If IsDisposed OrElse path Is Nothing Then Return
+            ' zip の中の文書は、外部エディタで開かない（直しても zip に戻らない。02 §5.6。M4-108a）
+            If CurrentInZip Then
+                MessageLabel.Text = ArchiveDocument.ReadOnlyText
+                Return
+            End If
             Dim toSavedLines As Boolean = False
             If _edit IsNot Nothing Then
                 Dim choice As Boolean? = Await ConfirmEditorAsync()
@@ -1651,6 +1785,8 @@ Public Class ViewerForm
         ''' <summary>中身を読み込んだ・読み込んでいる（フォルダ）。</summary>
         Public Property Loaded As Boolean
         Public Property Loading As Boolean
+        ''' <summary>zip の中のフォルダ（zip の根を含む）なら、その場所（中身は zip の目録から作る。02 §5.6。M4-108a）。</summary>
+        Public Property Archive As ArchivePath
     End Class
 
     Private Enum PanelNodeKind
@@ -1668,6 +1804,9 @@ Public Class ViewerForm
     ''' <summary>ファイルパネルが出しているフォルダ（いちばん上の節）。</summary>
     Private _panelFolder As String
 
+    ''' <summary>ファイルパネルの根が zip（zip の中の文書を出している）なら、その根の場所（そうでなければ Nothing。M4-108a）。</summary>
+    Private _panelArchive As ArchivePath
+
     ''' <summary>ファイルパネルを出し直した回数（古い読み込みの結果は出さない）。</summary>
     Private _panelVersion As Integer
 
@@ -1678,7 +1817,7 @@ Public Class ViewerForm
     ''' 文書を出した後に、ファイルパネルをその文書に合わせる（本文の表示を待たせないように、本文を出した後に読む）。文書のフォルダがツリーの根の配下なら、
     ''' 根は替えず、その文書までのフォルダを開いて選ぶ。根の外なら、その文書のフォルダを根にする（02 §7.2、M4-10）。
     ''' </summary>
-    Private Sub ShowFilePanelFor(documentPath As String)
+    Private Sub ShowFilePanelFor(documentPath As String, archive As ArchivePath)
         Dim folder As String = FolderPath.GetParent(documentPath)
         If folder Is Nothing Then Return
         Dim reloaded As Boolean = String.Equals(documentPath, _panelDocument, StringComparison.OrdinalIgnoreCase)
@@ -1687,6 +1826,12 @@ Public Class ViewerForm
         ' 読み終えた）: パネルは開いたフォルダのままにする（根を替えず、選択も動かさない。前の文書を出したまま根だけを替えた・遅い場所で読んでいる間に
         ' フォルダを開いたときに、開いたフォルダのツリーと選んだ文書を戻さない。02 §7.2・§7.3。M4-101）
         If FolderViewActive Then Return
+        ' zip の中の文書: 根は zip（その上へは移れない）。根がその zip でなければ、zip を根にする（02 §5.6。M4-108a）。根がその zip なら、ほかの文書と同じく
+        ' 根を替えずに文書まで開いて選ぶ
+        If archive IsNot Nothing AndAlso (_panelArchive Is Nothing OrElse Not SameFolder(_panelFolder, archive.ZipPath)) Then
+            ShowFilePanelFolder(archive.ZipPath, ArchivePath.Create(archive.ZipPath, ""))
+            Return
+        End If
         If FilePanelRoot.Contains(_panelFolder, folder) Then
             If reloaded Then
                 ' 同じ文書の出し直し（自動リロードなど）: 選ぶだけにする（利用者が閉じたフォルダを開き直さない）
@@ -1735,7 +1880,11 @@ Public Class ViewerForm
             If Not node.IsExpanded Then node.Expand()
             Dim child As TreeNode = FindPanelFolder(node.Nodes, target)
             If child Is Nothing Then
-                ' ツリーにない（絞られた・読めなかった）。文書のフォルダを根にする
+                ' ツリーにない（絞られた・読めなかった）。文書のフォルダを根にする（根が zip なら、zip の中のフォルダは根にしない。M4-108a）
+                If _panelArchive IsNot Nothing Then
+                    _revealPending = False
+                    Return
+                End If
                 ShowFilePanelFolder(folder)
                 Return
             End If
@@ -1776,13 +1925,17 @@ Public Class ViewerForm
         Return Nothing
     End Function
 
-    ''' <summary>ファイルパネルを folder で出し直す（いちばん上に「上のフォルダ」、その下に folder の節を開いて出す）。</summary>
-    Private Sub ShowFilePanelFolder(folder As String)
+    ''' <summary>
+    ''' ファイルパネルを folder で出し直す（いちばん上に「上のフォルダ」、その下に folder の節を開いて出す）。archive は、folder が zip（zip の中の文書の根）
+    ''' のときの zip の根の場所（「上のフォルダ」は出さない。02 §5.6。M4-108a）。
+    ''' </summary>
+    Private Sub ShowFilePanelFolder(folder As String, Optional archive As ArchivePath = Nothing)
         ' フォルダを開いて最初の文書を決める前・選ぶだけにした後に、ほかの根へ替えた（上のフォルダなど）なら、もう決めない・選び直さない（同じ根の
         ' 作り直しなら続ける。02 §7.3。M4-101）
         If _folderStart IsNot Nothing AndAlso Not SameFolder(folder, _folderStart) Then _folderStart = Nothing
         If Not SameFolder(folder, _panelFolder) Then _folderPick = Nothing
         _panelFolder = folder
+        _panelArchive = archive
         ' 根を替えたら（索引を読み込み終えて絞り直したときも）、今の文書が配下にあれば、そこまで開いて選ぶ（M4-10。利用者が選択を動かしていても、
         ' ツリーを作り直すので選ぶ。M4-100）。フォルダを開いてから別の文書を表示し始めていなければ、前の文書へは合わせない（開いたフォルダの根を替えず、
         ' 選んだ文書を動かさない。02 §7.3。M4-101）
@@ -1792,11 +1945,11 @@ Public Class ViewerForm
         FileTree.BeginUpdate()
         Try
             FileTree.Nodes.Clear()
-            Dim parent As String = FolderPath.GetParent(folder)
+            Dim parent As String = If(archive Is Nothing, FolderPath.GetParent(folder), Nothing)
             If parent IsNot Nothing Then
                 FileTree.Nodes.Add(New TreeNode("..（上のフォルダ）") With {.Tag = New PanelNode(parent, PanelNodeKind.Up), .ToolTipText = parent})
             End If
-            Dim root As TreeNode = NewFolderNode(folder, If(FolderPath.GetName(folder), folder))
+            Dim root As TreeNode = NewFolderNode(folder, If(FolderPath.GetName(folder), folder), archive)
             FileTree.Nodes.Add(root)
             root.Expand()
         Finally
@@ -1805,8 +1958,8 @@ Public Class ViewerForm
     End Sub
 
     ''' <summary>フォルダの節（中身は開いたときに読む。それまでは「読み込み中…」の行を置いて、開けるようにする）。</summary>
-    Private Shared Function NewFolderNode(path As String, text As String) As TreeNode
-        Dim node As New TreeNode(text) With {.Tag = New PanelNode(path, PanelNodeKind.Folder), .ToolTipText = path}
+    Private Shared Function NewFolderNode(path As String, text As String, Optional archive As ArchivePath = Nothing) As TreeNode
+        Dim node As New TreeNode(text) With {.Tag = New PanelNode(path, PanelNodeKind.Folder) With {.Archive = archive}, .ToolTipText = path}
         node.Nodes.Add(NewPlaceholder("読み込み中…"))
         Return node
     End Function
@@ -1830,33 +1983,56 @@ Public Class ViewerForm
         info.Loading = True
         Dim version As Integer = _panelVersion
         Dim folder As String = info.Path
+        Dim archive As ArchivePath = info.Archive
         Try
-            Dim showHidden As Boolean = AppServices.Settings.Explorer.ShowHidden
-            Dim enumerator As IDirectoryEnumerator = _enumerator
-            Dim result As GateResult(Of FolderContents) =
-                Await AppServices.PreviewReads.RunAsync(folder, Function() FolderContents.Load(enumerator, folder, showHidden, Threading.CancellationToken.None))
-            If IsDisposed OrElse version <> _panelVersion Then Return
-            If result.Outcome <> GateOutcome.Completed Then
-                ShowPanelPlaceholder(node, "（この場所が応答しません）")
-                PanelRootFailed(node)
-                Return
-            End If
             Dim extensions As List(Of String) = AppServices.Settings.General.MarkdownExtensions
-            ' 索引を読み込む前なら、読み込み終えたときに絞り直す
-            Dim service As IndexService = AppServices.Index
-            If service IsNot Nothing AndAlso service.Store Is Nothing Then _panelWaitingForIndex = True
-            Dim filter As HashSet(Of String) = Await Task.Run(Function() MarkdownFoldersFor(folder, extensions))
-            If IsDisposed OrElse version <> _panelVersion Then Return
-            Dim items As List(Of FilePanelItem) = FilePanelListing.Build(result.Value.Entries, extensions, filter)
+            Dim items As List(Of FilePanelItem)
+            ' zip がクラウドのみ（zip の中のフォルダ。その中の文書は、キーで選んだだけでは開かない。02 §5.6）
+            Dim zipCloudOnly As Boolean = False
+            If archive IsNot Nothing Then
+                ' zip の中: 目録から、Markdown と、Markdown を含むフォルダを出す（02 §5.6。M4-108a）。目録を初めて読むときは大きい zip・NAS で時間が
+                ' かかるので、エクスプローラの zip の中の一覧と同じく、関所の長い順番で読む
+                Dim reader As New FileAttributesReader()
+                Dim listed As GateResult(Of Tuple(Of List(Of FilePanelItem), Boolean)) =
+                    Await AppServices.PreviewReads.RunLongAsync(archive.ZipPath, Function() ListArchivePanel(archive, reader, extensions), ReadGate.LongReadTimeout)
+                If IsDisposed OrElse version <> _panelVersion Then Return
+                If listed.Outcome <> GateOutcome.Completed Then
+                    ShowPanelPlaceholder(node, "（この場所が応答しません）")
+                    Return
+                End If
+                If listed.Value Is Nothing Then
+                    ShowPanelPlaceholder(node, ArchiveDocument.PanelCloudOnlyText)
+                    Return
+                End If
+                items = listed.Value.Item1
+                zipCloudOnly = listed.Value.Item2
+            Else
+                Dim showHidden As Boolean = AppServices.Settings.Explorer.ShowHidden
+                Dim enumerator As IDirectoryEnumerator = _enumerator
+                Dim result As GateResult(Of FolderContents) =
+                    Await AppServices.PreviewReads.RunAsync(folder, Function() FolderContents.Load(enumerator, folder, showHidden, Threading.CancellationToken.None))
+                If IsDisposed OrElse version <> _panelVersion Then Return
+                If result.Outcome <> GateOutcome.Completed Then
+                    ShowPanelPlaceholder(node, "（この場所が応答しません）")
+                    PanelRootFailed(node)
+                    Return
+                End If
+                ' 索引を読み込む前なら、読み込み終えたときに絞り直す
+                Dim service As IndexService = AppServices.Index
+                If service IsNot Nothing AndAlso service.Store Is Nothing Then _panelWaitingForIndex = True
+                Dim filter As HashSet(Of String) = Await Task.Run(Function() MarkdownFoldersFor(folder, extensions))
+                If IsDisposed OrElse version <> _panelVersion Then Return
+                items = FilePanelListing.Build(result.Value.Entries, extensions, filter)
+            End If
             FileTree.BeginUpdate()
             Try
                 node.Nodes.Clear()
                 For Each item As FilePanelItem In items
                     Dim path As String = IO.Path.Combine(folder, item.Name)
                     If item.IsFolder Then
-                        node.Nodes.Add(NewFolderNode(path, item.Name))
+                        node.Nodes.Add(NewFolderNode(path, item.Name, If(archive Is Nothing, Nothing, archive.Child(item.Name))))
                     Else
-                        node.Nodes.Add(New TreeNode(item.Name) With {.Tag = New PanelNode(path, PanelNodeKind.File) With {.Size = item.Size, .IsCloudOnly = item.IsCloudOnly}, .ToolTipText = path})
+                        node.Nodes.Add(New TreeNode(item.Name) With {.Tag = New PanelNode(path, PanelNodeKind.File) With {.Size = item.Size, .IsCloudOnly = item.IsCloudOnly OrElse zipCloudOnly}, .ToolTipText = path})
                     End If
                 Next
                 If items.Count = 0 Then node.Nodes.Add(NewPlaceholder("（Markdown はありません）"))
@@ -1868,8 +2044,8 @@ Public Class ViewerForm
             If _revealPending Then RevealPanelDocument()
             ' 根を読み終えた: フォルダを開いたなら、最初に出す文書を決める・選んだ文書を選び直す（02 §7.3。M4-101）
             If node.Parent Is Nothing Then AfterPanelRootLoaded(node, items)
-        Catch ex As Exception When LocationChecker.IsExpected(ex)
-            ' 見つからない・アクセス拒否・切断など（想定内）
+        Catch ex As Exception When LocationChecker.IsExpected(ex) OrElse TypeOf ex Is IO.InvalidDataException
+            ' 見つからない・アクセス拒否・切断・zip として読めないなど（想定内）
             AppServices.Log.Write(LogLevel.Info, "ビューワのファイルパネルで読めなかった: " & folder & "（" & ex.GetType().Name & "）")
             If Not IsDisposed AndAlso version = _panelVersion Then
                 ShowPanelPlaceholder(node, "（開けません）")
@@ -1886,6 +2062,19 @@ Public Class ViewerForm
             info.Loading = False
         End Try
     End Sub
+
+    ''' <summary>
+    ''' zip の中のフォルダ location の、ファイルパネルに出すもの（関所の中で呼ぶ。02 §5.6。M4-108a）: Markdown と、配下に Markdown があるフォルダ、zip が
+    ''' クラウドのみか。目録は、覚えたときと zip が同じなら覚えたものを使う。クラウドのみの zip は、目録を覚えていなければ読まずに Nothing（読むと
+    ''' ダウンロードされる。04 §9）。
+    ''' </summary>
+    Private Shared Function ListArchivePanel(location As ArchivePath, reader As IFileEntryReader, extensions As List(Of String)) As Tuple(Of List(Of FilePanelItem), Boolean)
+        Dim zip As FileEntry = reader.GetEntry(location.ZipPath)
+        If zip.IsCloudOnly AndAlso AppServices.ZipCatalogs.TryGet(location.ZipPath, zip.Size, zip.LastWriteTimeUtc) Is Nothing Then Return Nothing
+        Dim listing As ZipFolderListing = New ZipBrowser(AppServices.ZipCatalogs, reader).List(location, Sub() Throw New IO.IOException("zip がクラウドにだけあるので、ファイルパネルでは読みません"))
+        Dim items As List(Of FilePanelItem) = FilePanelListing.Build(listing.Contents.Entries, extensions, listing.Catalog.ChildFoldersContaining(location, extensions))
+        Return Tuple.Create(items, zip.IsCloudOnly)
+    End Function
 
     ''' <summary>読めなかったことを出す（まだ読み込んでいないことにして、もう一度開くと読み直す）。文書まで開く途中なら、やめる（M4-10）。</summary>
     Private Sub ShowPanelPlaceholder(node As TreeNode, text As String)
@@ -1923,7 +2112,7 @@ Public Class ViewerForm
             Sub()
                 If IsDisposed OrElse Not _panelWaitingForIndex OrElse _panelFolder Is Nothing Then Return
                 _panelWaitingForIndex = False
-                ShowFilePanelFolder(_panelFolder)
+                ShowFilePanelFolder(_panelFolder, _panelArchive)
             End Sub)
     End Sub
 

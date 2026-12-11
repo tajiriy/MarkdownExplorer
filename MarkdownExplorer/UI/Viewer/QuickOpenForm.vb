@@ -26,6 +26,12 @@ Public Class QuickOpenForm
     ''' </summary>
     Friend Property DocumentFolder As String
 
+    ''' <summary>
+    ''' 先頭の <c>./</c> を使えないときの知らせ（zip の中の文書を出している間。根の zip は索引に入っていない。02 §5.6。M4-108a）。Nothing なら、
+    ''' <see cref="DocumentFolder"/> のとおりにする。開く前にビューワが設定する。
+    ''' </summary>
+    Friend Property ScopeUnavailableText As String
+
     ''' <summary>一覧に出している行（一覧の行と同じ順）。</summary>
     Private _rows As New List(Of SearchResultRow)()
 
@@ -134,7 +140,16 @@ Public Class QuickOpenForm
         _pending = True
         ' 先頭の ./ は、表示中の文書のフォルダの直下を探す（ほかの解析より先に外す。02 §3.4、M4-05）
         Dim queryText As String = Nothing
-        Dim childrenOnly As Boolean = ScopePrefix.TryStrip(text, queryText) AndAlso DocumentFolder IsNot Nothing
+        Dim scoped As Boolean = ScopePrefix.TryStrip(text, queryText)
+        If scoped AndAlso ScopeUnavailableText IsNot Nothing Then
+            ' zip の中の文書では、./ は使えない（全体を探さずに知らせる。M4-108a）
+            If _runner IsNot Nothing Then _runner.Cancel()
+            _pending = False
+            _openWhenReady = False
+            ShowRows(New List(Of SearchResultRow)(), ScopeUnavailableText)
+            Return
+        End If
+        Dim childrenOnly As Boolean = scoped AndAlso DocumentFolder IsNot Nothing
         Dim query As SearchQuery = SearchQuery.Parse(queryText)
         ' 語が残らない入力（`!` だけなど）は、直前の表示を残す（名前検索と同じ）
         If query.IsEmpty Then

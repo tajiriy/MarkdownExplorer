@@ -478,6 +478,11 @@ Partial Public Class ExplorerForm
         Dim query As SearchQuery = SearchQuery.Parse(QueryText(text), RegexMode)
         ' 語が残らない入力（`!`・`ext:` だけなど）は、直前の表示を残し、検索し直さない（02 §3.1、07 §1 #55）
         If query.IsEmpty Then Return
+        ' zip の中で、範囲が「このフォルダ以下」「このフォルダ直下」なら、zip の目録から探す（索引には zip の中の項目がない。02 §5.6。M4-112）
+        If scope <> SearchScope.All AndAlso IsInZip Then
+            RunZipSearch(text, query, scope)
+            Return
+        End If
         Dim service As IndexService = AppServices.Index
         Dim store As IndexStore = If(service Is Nothing, Nothing, service.Store)
         If store Is Nothing Then
@@ -496,8 +501,9 @@ Partial Public Class ExplorerForm
             _searchStore = store
         End If
         Dim runner As NameSearchRunner = _searchRunner
-        ' 本文検索から替えたなら、その検索と抜粋の作成はやめる（後から本文検索の結果で上書きしないように）
+        ' 本文検索・zip の中の検索から替えたなら、その検索と抜粋の作成はやめる（後から前の検索の結果で上書きしないように）
         _fullTextRunner.Cancel()
+        CancelZipSearch()
         CancelSnippets()
         ' Markdown の拡張子は、検索の途中で設定が変わっても影響しないよう写して渡す
         Dim options As New SearchOptions With {.Mode = _searchMode, .MarkdownExtensions = AppServices.Settings.General.MarkdownExtensions.ToArray(),
@@ -588,11 +594,11 @@ Partial Public Class ExplorerForm
 
     ''' <summary>
     ''' 検索の結果を一覧に出す（02 §3.1・§3.8、03 §1.2、M1-85）。先頭を選び、件数と所要時間（検索を始めてから一覧を描き終えるまで。01 §7.1）を
-    ''' ステータスバーに出す。フォーカスは検索ボックスのまま（続けて入力できる）。
+    ''' ステータスバーに出す。フォーカスは検索ボックスのまま（続けて入力できる）。inZip（zip の中で探した結果。M4-112）なら、索引の知らせは出さない。
     ''' </summary>
-    Private Sub ShowResults(presentation As SearchPresentation, watch As Stopwatch, query As String, withoutQuickAccess As Boolean)
+    Private Sub ShowResults(presentation As SearchPresentation, watch As Stopwatch, query As String, withoutQuickAccess As Boolean, Optional inZip As Boolean = False)
         Dim notices As New List(Of SearchResultRow)()
-        Dim notice As String = If(NoRootsNotice(), ScopeNotice(presentation.Coverage))
+        Dim notice As String = If(inZip, Nothing, If(NoRootsNotice(), ScopeNotice(presentation.Coverage)))
         ' 範囲が索引の対象外・一部だけが対象なら、結果の上に知らせの行を出す（「該当なし」と区別できるように。02 §3.3）
         If notice IsNot Nothing Then notices.Add(SearchResultRow.Header(notice))
         _shownFullTextQuery = Nothing
@@ -1111,11 +1117,12 @@ Partial Public Class ExplorerForm
                                 If row.IsFolder Then LoadFolder(target, -1, Nothing, usage:=NavigationSource.SearchResult, loaded:=NoticeWhenLoaded(notice))
                                 Return
                             End If
-                            ' 親フォルダを開けなかったら、見つからなければ索引から消す（M1-89a）
+                            ' 親フォルダを開けなかったら、見つからなければ索引から消す（M1-89a。zip の中の項目は索引にないので確かめない。M4-112）
                             ' 検索結果から移ったフォルダとして、利用として数える（M1-91）
                             Dim failurePath As String = If(indexParent, parent)
-                            LoadFolder(parent, -1, FolderPath.GetName(target), failed:=Sub(ex) HandleSearchOpenFailure(failurePath, ex), usage:=NavigationSource.SearchResult,
-                                       loaded:=NoticeWhenLoaded(notice))
+                            Dim failed As Action(Of Exception) = Nothing
+                            If Not IsZipInnerPath(parent) Then failed = Sub(ex) HandleSearchOpenFailure(failurePath, ex)
+                            LoadFolder(parent, -1, FolderPath.GetName(target), failed:=failed, usage:=NavigationSource.SearchResult, loaded:=NoticeWhenLoaded(notice))
                         End Sub)
     End Sub
 
@@ -1193,8 +1200,9 @@ Partial Public Class ExplorerForm
 
     ''' <summary>検索結果の行のアイコンの番号と種類の名前（フォルダの一覧と同じく、拡張子ごとのキャッシュか、ファイルごとに取ったもの）。</summary>
     Private Function ResultIconIndex(row As SearchResultRow, ByRef typeName As String) As Integer
-        ' 確かめていない・見つからない・つながらない場所と、クラウドのみの項目は、ファイルに触れずに拡張子のアイコンにする（04 §9）
-        Dim key As String = row.ShellIconKey
+        ' 確かめていない・見つからない・つながらない場所と、クラウドのみの項目は、ファイルに触れずに拡張子のアイコンにする（04 §9）。zip の中の項目も、
+        ' 名前から取る（パスが実在しない。M4-112）
+        Dim key As String = If(IsZipResultRow(row), IconKey.ForName(row.Name, row.IsFolder, True), row.ShellIconKey)
         Dim info As ShellIconInfo = IconForKey(If(key, IO.Path.GetExtension(row.Name).ToLowerInvariant()))
         typeName = info.TypeName
         If key IsNot Nothing Then Return info.Index
@@ -1273,6 +1281,8 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private Async Sub HandleSearchOpenFailure(path As String, failure As Exception)
         Dim service As IndexService = AppServices.Index
+        ' zip の中の項目は索引にない（確かめると、zip の中のパスを OS に渡してしまう。M4-112）
+        If IsZipInnerPath(path) Then Return
         If service Is Nothing OrElse Not _checkingMissing.Add(path) Then Return
         Try
             Dim outcome As MissingItemOutcome

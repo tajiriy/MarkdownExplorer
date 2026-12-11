@@ -26,6 +26,14 @@ Namespace FileSystem
         ''' <summary><see cref="GateOutcome.Completed"/> のときの読み込みの結果。</summary>
         Public ReadOnly Property Value As T
 
+        ''' <summary>
+        ''' 同じ結果の種類で、値を value にしたもの（関所を 2 回通す読み込みで、1 回目が時間切れ・確認中のとき、その種類を 2 回目の結果の型で返す。
+        ''' ビューワの zip の中の文書。M4-108a）。
+        ''' </summary>
+        Public Function WithValue(Of TOther)(value As TOther) As GateResult(Of TOther)
+            Return New GateResult(Of TOther)(Outcome, value)
+        End Function
+
     End Class
 
     ''' <summary>

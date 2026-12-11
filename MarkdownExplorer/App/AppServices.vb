@@ -91,6 +91,94 @@ Friend NotInheritable Class AppServices
     Private Shared ReadOnly PreviewReadsHolder As New Lazy(Of ReadGate)(Function() New ReadGate(LocationProbe.OpenTimeout))
 
     ''' <summary>
+    ''' zip の目録の覚え（02 §5.6。04 §15。M4-106）。zip のパス・大きさ・更新日時を鍵に、アプリで 1 つを共有する（ウィンドウをまたいで、同じ zip を
+    ''' 読み直さない）。どのスレッドから使ってもよい。
+    ''' </summary>
+    Friend Shared ReadOnly Property ZipCatalogs As Core.Archives.ZipCatalogCache
+        Get
+            Return ZipCatalogsHolder.Value
+        End Get
+    End Property
+
+    Private Shared ReadOnly ZipCatalogsHolder As New Lazy(Of Core.Archives.ZipCatalogCache)(
+        Function() New Core.Archives.ZipCatalogCache(Function(path) Core.Archives.ZipCatalog.Read(path, ZipNameEncoding)))
+
+    ''' <summary>
+    ''' UTF-8 の印のない zip の名前の読み方（OS の OEM コードページ。日本語の Windows では Shift_JIS。02 §5.6。07 §1 の 346）。そのコードページを
+    ''' 使えなければ、zip の決まりの IBM437 にする。
+    ''' </summary>
+    Friend Shared ReadOnly Property ZipNameEncoding As Text.Encoding
+        Get
+            Return ZipNameEncodingHolder.Value
+        End Get
+    End Property
+
+    Private Shared ReadOnly ZipNameEncodingHolder As New Lazy(Of Text.Encoding)(
+        Function()
+            Dim codePage As Integer = CInt(NativeMethods.GetOEMCP())
+            Try
+                Return Text.Encoding.GetEncoding(codePage)
+            Catch ex As Exception When TypeOf ex Is ArgumentException OrElse TypeOf ex Is NotSupportedException
+                Log.Write(LogLevel.Warning, "OEM のコードページを使えないので、zip の名前を IBM437 で読む: " & codePage.ToString(Globalization.CultureInfo.InvariantCulture), ex)
+                Return Text.Encoding.GetEncoding(437)
+            End Try
+        End Function)
+
+    ''' <summary>起動ごとの一時フォルダの名前の乱数（04 §11・§15。M4-107）。</summary>
+    Private Shared ReadOnly RunId As String = Core.Storage.TempFolderCleaner.NewRunId()
+
+    ''' <summary>
+    ''' 起動ごとの一時フォルダ（<c>temp\run-&lt;乱数&gt;</c>。04 §11・§15。M4-107。zip の中の項目を取り出す置き場など。初めて要ったときに作る）。保存先を用意する
+    ''' 前は Nothing。
+    ''' </summary>
+    Friend Shared ReadOnly Property RunTempFolder As String
+        Get
+            Return If(_paths Is Nothing, Nothing, _paths.RunTempFolder(RunId))
+        End Get
+    End Property
+
+    ''' <summary>
+    ''' 前の起動の一時フォルダ（自分のもの以外の <c>temp\run-*</c>）を、UI スレッドの外で消す（04 §15。M4-107。起動で 1 回。使われているファイルは残し、
+    ''' 次の起動で消す。記録だけで、知らせない）。保存データは同じ時に 1 つのプロセスしか使わない（04 §10）ので、ほかのプロセスのものは消さない。
+    ''' </summary>
+    Friend Shared Sub StartTempCleanup()
+        Dim paths As AppDataPaths = _paths
+        If paths Is Nothing Then Return
+        Dim current As String = paths.RunTempFolder(RunId)
+        Task.Run(
+            Sub()
+                Try
+                    Core.Storage.TempFolderCleaner.CleanUp(paths.TempFolder, current, Log, Threading.CancellationToken.None)
+                Catch ex As Exception
+                    ' 片付けられなくても、次の起動でやり直す（記録して続ける）
+                    Log.Write(LogLevel.Error, "前の起動の一時フォルダを片付ける途中で想定外のエラー", ex)
+                End Try
+            End Sub)
+    End Sub
+
+    ''' <summary>
+    ''' zip のパスごとの読み書きの待ち合わせ（04 §15。M4-108。取り出しは共有、中の書き直しは排他）。アプリで 1 つを共有する（ウィンドウをまたいで）。
+    ''' </summary>
+    Friend Shared ReadOnly Property ZipLocks As New Core.Archives.ZipLocks()
+
+    ''' <summary>
+    ''' zip の中のファイルを取り出す窓口（02 §5.6。04 §15。M4-108）。置き場は起動ごとの一時フォルダの <c>zip\</c>（初めて取り出すときに作る）で、取り出した
+    ''' ファイルには zip の「インターネットから来た」印を写す。保存先を用意する前は Nothing。どのスレッドから使ってもよい（読み書きは UI スレッドの外で）。
+    ''' </summary>
+    Friend Shared ReadOnly Property ZipItems As Core.Archives.ZipItemFetcher
+        Get
+            If _paths Is Nothing Then Return Nothing
+            Return ZipItemsHolder.Value
+        End Get
+    End Property
+
+    Private Shared ReadOnly ZipItemsHolder As New Lazy(Of Core.Archives.ZipItemFetcher)(
+        Function()
+            Dim cache As New Core.Archives.ZipCache(IO.Path.Combine(RunTempFolder, "zip"), AddressOf ZoneIdentifier.CopyMark)
+            Return New Core.Archives.ZipItemFetcher(ZipCatalogs, New FileAttributesReader(), cache)
+        End Function)
+
+    ''' <summary>
     ''' 独自スタイル（02 §7.8・04 §7。M4-74）の一覧と、選んでいる独自スタイルの中身。アプリで 1 つを共有する（ウィンドウごとには読まない）。UI スレッドで使う。
     ''' </summary>
     Friend Shared ReadOnly Property UserStyles As New UserStyleService()
@@ -527,17 +615,23 @@ Friend NotInheritable Class AppServices
     ''' 利用（「よく使う」「最近使った」）を記録する（02 §4.3・§4.4、M1-91）。数えるかどうかは呼び出し側が決める（<see cref="UsagePolicy"/>）。
     ''' UI スレッドの外で、1 本ずつ書く（すぐ戻る）。パスの表記は、割り当てたドライブと共有のうち索引のルートの表記にそろえ（07 §1 #71）、そろえる前の
     ''' 表記（path）を表示用の表記として覚える（よく使う・最近使ったと、表示用の表記のないピン。02 §4.2、07 §1 #315）。
-    ''' 記録しない場所（02 §4.5。M3-37）とその配下は記録しない（割り当てたドライブと共有の表記は同じ場所として扱う）。
+    ''' 記録しない場所（02 §4.5。M3-37）とその配下は記録しない（割り当てたドライブと共有の表記は同じ場所として扱う）。zip の中のパスとアプリの一時
+    ''' フォルダ（zip から取り出したファイル）も記録しない（呼び出し側が zip ファイルを記録する。02 §5.6。M4-106）。
     ''' データベースを開けなかったときは記録しない。書けなかったら記録して続ける（利用者の操作は止めない）。
     ''' </summary>
     Friend Shared Sub RecordUsage(path As String, isFolder As Boolean)
         If String.IsNullOrEmpty(path) Then Return
         ' 呼んだときの記録しない場所（設定の画面はリストごと入れ替えるので、この写しは変わらない）
         Dim excluded As List(Of String) = Settings.QuickAccess.ExcludedLocations
+        Dim tempFolder As String = If(_paths Is Nothing, Nothing, _paths.TempFolder)
         Task.Run(
             Async Function()
                 Await UsageGate.WaitAsync().ConfigureAwait(False)
                 Try
+                    If UsagePolicy.IsTransientPath(path, tempFolder, AddressOf IsExistingFile) Then
+                        Log.Write(LogLevel.Debug, "zip の中・一時フォルダなので、利用を記録しない: " & path)
+                        Return
+                    End If
                     Dim startup As QuickAccessStartup = Await QuickAccess.ConfigureAwait(False)
                     If startup.Usage Is Nothing OrElse startup.Recent Is Nothing Then Return
                     If excluded.Count > 0 Then
@@ -562,6 +656,15 @@ Friend NotInheritable Class AppServices
                 End Try
             End Function)
     End Sub
+
+    ''' <summary>path がファイルか（ない・読めないなら False。zip の中のパスかを見る。UI スレッドの外で呼ぶ）。</summary>
+    Private Shared Function IsExistingFile(path As String) As Boolean
+        Try
+            Return IO.File.Exists(LongPath.ToExtended(path))
+        Catch ex As ArgumentException
+            Return False
+        End Try
+    End Function
 
     ''' <summary>
     ''' 記録しない場所の判定（02 §4.5。M3-37）を作る。割り当てたドライブと共有のほかの表記も並べる（ネットワークを引くことがあるので、UI スレッドからは

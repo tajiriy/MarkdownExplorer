@@ -393,7 +393,9 @@ Partial Public Class ExplorerForm
     ''' 移る先は表示用の表記（今も照合用と同じ場所を指すかを確かめてから。指さなければ照合用の表記で移って知らせる。02 §4.2、07 §1 #315）。
     ''' </summary>
     Private Sub PerformSidebarAction(entry As SidebarEntry, gesture As SidebarGesture)
-        Select Case SidebarActions.ActionFor(entry.IsFolder, IsMarkdownName(LocationName(entry.Path)), gesture)
+        ' zip は、中クリック・Ctrl+Enter ではフォルダと同じく新しいタブで中を開く（クリックは場所を出し、ダブルクリックは中へ移る。02 §5.6。M4-106）
+        Dim asFolder As Boolean = entry.IsFolder OrElse (gesture = SidebarGesture.NewTab AndAlso Core.Archives.ArchivePath.IsZipName(LocationName(entry.Path)))
+        Select Case SidebarActions.ActionFor(asFolder, IsMarkdownName(LocationName(entry.Path)), gesture)
             Case SidebarAction.Navigate
                 OpenDisplayPath(entry.DisplayPath, entry.Path, Sub(target, notice) LoadFolder(target, -1, Nothing, usage:=entry.Source, loaded:=NoticeWhenLoaded(notice)))
             Case SidebarAction.Reveal
@@ -447,6 +449,8 @@ Partial Public Class ExplorerForm
             If entry IsNot Nothing Then items.Add(Tuple.Create(entry.Path, entry.IsFolder))
             If entry IsNot Nothing AndAlso entry.PinId = 0 Then usageEntry = entry
         Else
+            ' zip の中の項目・場所は、ピン留めできない（02 §5.6。M4-106）
+            If RefuseInZipView("zip の中の項目は、クイックアクセスにピン留めできません") Then Return
             items.AddRange(SelectedItemsForPin())
         End If
         If items.Count = 0 Then
@@ -771,7 +775,8 @@ Partial Public Class ExplorerForm
         _menuCurrentFolder = If(inPins, TabFolder(), Nothing)
         _menuPinGroup = If(inPins, PinGroupIdOf(node), Nothing)
         PinCurrentFolderMenuItem.Visible = inPins
-        PinCurrentFolderMenuItem.Enabled = Not String.IsNullOrEmpty(_menuCurrentFolder)
+        ' zip の中の場所は、ピン留めできない（02 §5.6。M4-106）
+        PinCurrentFolderMenuItem.Enabled = Not String.IsNullOrEmpty(_menuCurrentFolder) AndAlso Not IsZipVirtual(_menuCurrentFolder, isFolder:=True)
         NewGroupMenuItem.Visible = inPins
         RenameGroupMenuItem.Visible = isGroup
         DeleteGroupMenuItem.Visible = isGroup

@@ -342,4 +342,26 @@ Public Class ReadGateTests
         End Using
     End Sub
 
+    ''' <summary>結果の値の型だけを替える（時間切れなどの種類は保つ。M4-108a）。</summary>
+    <TestMethod>
+    Public Sub WithValueKeepsOutcome()
+        Dim gate As New ReadGate(ShortTimeout)
+        Dim completed As GateResult(Of Integer) = gate.RunAsync("C:\a.md", Function() 1).GetAwaiter().GetResult()
+        Dim converted As GateResult(Of String) = completed.WithValue("one")
+        Assert.AreEqual(GateOutcome.Completed, converted.Outcome)
+        Assert.AreEqual("one", converted.Value)
+        Using release As New ManualResetEventSlim(False)
+            Dim timedOut As GateResult(Of Integer) = gate.RunAsync("Y:\slow.md",
+                Function()
+                    release.Wait(TimeSpan.FromSeconds(10))
+                    Return 2
+                End Function).GetAwaiter().GetResult()
+            Assert.AreEqual(GateOutcome.TimedOut, timedOut.Outcome)
+            Dim kept As GateResult(Of String) = timedOut.WithValue(Of String)(Nothing)
+            Assert.AreEqual(GateOutcome.TimedOut, kept.Outcome)
+            Assert.IsNull(kept.Value)
+            release.Set()
+        End Using
+    End Sub
+
 End Class

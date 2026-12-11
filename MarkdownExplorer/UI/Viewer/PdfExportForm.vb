@@ -25,6 +25,9 @@ Public Class PdfExportForm
     ''' <summary>PDF にする文書のパス（開く前に設定する）。</summary>
     Friend Property DocumentPath As String
 
+    ''' <summary>保存のダイアログの初めのフォルダ（Nothing なら文書のフォルダ。zip の中の文書は zip のあるフォルダ。02 §5.6。M4-108a。開く前に設定する）。</summary>
+    Friend Property SaveFolder As String
+
     ''' <summary>ビューワが表示している本文の HTML（サニタイズ済み。開く前に設定する）。</summary>
     Friend Property DocumentHtml As String
 
@@ -546,7 +549,7 @@ Public Class PdfExportForm
             .OverwritePrompt = True,
             .RestoreDirectory = True,
             .FileName = IO.Path.GetFileNameWithoutExtension(DocumentName) & ".pdf"}
-            Dim folder As String = FolderPath.GetParent(DocumentPath)
+            Dim folder As String = If(SaveFolder, FolderPath.GetParent(DocumentPath))
             If folder IsNot Nothing AndAlso Not AppServices.PreviewReads.IsStalled(folder) Then dialog.InitialDirectory = folder
             If dialog.ShowDialog(Me) <> DialogResult.OK Then Return Nothing
             Return dialog.FileName

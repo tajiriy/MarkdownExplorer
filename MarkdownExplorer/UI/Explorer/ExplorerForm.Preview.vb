@@ -146,6 +146,8 @@ Partial Class ExplorerForm
             Dim hadFocus As Boolean = ContentSplit.Panel2.ContainsFocus
             _previewScheduler.Cancel()
             _previewVersion += 1
+            ' zip から取り出しているプレビューもやめる（M4-108）
+            CancelArchivePreview()
             ' 自動リロード（M2-44a）をやめる（表示中のファイルの知らせも受けない）
             _previewReload.StopWatching()
             _previewReload.SetDocument(Nothing)
@@ -333,8 +335,14 @@ Partial Class ExplorerForm
                     NavigateTo(link.Path, NavigationSource.List)
                 End If
             Case LocalLinkAction.OpenMarkdown
-                OpenInViewer(link.Path, link.Size, link.NewWindow, link.Fragment)
+                ' zip の中の Markdown は、取り出してから開く（02 §5.6。M4-108）
+                If link.Archive IsNot Nothing Then
+                    OpenArchiveFile(link.Archive, link.Size, inViewer:=True, newWindow:=link.NewWindow, fragment:=link.Fragment)
+                Else
+                    OpenInViewer(link.Path, link.Size, link.NewWindow, link.Fragment)
+                End If
             Case Else
+                ' zip の中のフォルダ・ファイルも、エクスプローラで zip の中のその場所を出す（02 §5.6。M4-108）
                 RevealFromPreview(link.Path, link.NewWindow)
         End Select
     End Sub
@@ -406,6 +414,8 @@ Partial Class ExplorerForm
     ''' </summary>
     Private Async Sub OpenSelectionInEditor()
         Try
+            ' zip の中の項目は、外部エディタで開けない（02 §5.6。M4-106）
+            If RefuseInZipView() Then Return
             Dim target As PreviewTarget = SelectedPreviewTarget()
             Dim isFile As Boolean = target.Kind <> PreviewKind.None AndAlso target.Kind <> PreviewKind.Multiple AndAlso target.Kind <> PreviewKind.Folder AndAlso
                                    target.Kind <> PreviewKind.Unreachable
@@ -534,6 +544,8 @@ Partial Class ExplorerForm
             _previewRetry = False
             _previewTarget = target
             _previewVersion += 1
+            ' 選択が替わったら、zip から取り出しているプレビューをすぐやめる（待ちの間も取り出し続けない。02 §5.6。M4-108）
+            CancelArchivePreview()
             Dim version As Integer = _previewVersion
             If Not Await _previewScheduler.WaitAsync() OrElse IsDisposed OrElse version <> _previewVersion Then Return
             ' 待つ間に、いま出しているものへ戻した（読み直さない）
@@ -556,12 +568,26 @@ Partial Class ExplorerForm
         If IsDisposed OrElse version <> _previewVersion OrElse _previewPage Is Nothing Then Return
         ' 自動リロードでなければ、表示した版を忘れる（中身を出せたら覚え直す。M2-44a）
         If version <> _previewAutoVersion Then _previewStamp = Nothing
+        ' 前に zip から取り出していたプレビューをやめる（M4-108）
+        CancelArchivePreview()
         WatchPreview(target)
         _shownTarget = target
         _openableTarget = Nothing
         _downloadableTarget = Nothing
         _viewableTarget = Nothing
         _previewFiles.View.Revoke()
+        ' zip の中のファイルは、取り出してから種類ごとの表示に渡す。そのほかの種類はファイル情報（取り出さないわけがあれば添える。02 §5.6。M4-108）
+        If target.Archive IsNot Nothing Then
+            Select Case target.Kind
+                Case PreviewKind.Markdown, PreviewKind.Text, PreviewKind.Image, PreviewKind.Pdf
+                    ShowArchivePreview(target, version, keepScroll)
+                    Return
+                Case PreviewKind.Other
+                    Dim note As String = ArchiveRefusedNote(target)
+                    ShowFileInfo(target, version, note, canOpen:=note Is Nothing)
+                    Return
+            End Select
+        End If
         Select Case target.Kind
             Case PreviewKind.Markdown
                 LoadPreview(target, version, keepScroll)
@@ -613,7 +639,8 @@ Partial Class ExplorerForm
             ' ショートカットは、記録されたリンク先を出す（M2-30a。解決もリンク先の確かめもしない。.lnk は場所ごとの関所を通して読み、クラウドのみなら読まない）
             Dim linkTarget As String = Nothing
             Dim retry As Boolean = False
-            If target.IsShortcut AndAlso target.Kind = PreviewKind.Other Then
+            ' zip の中のショートカットは、リンク先を読まない（ファイル情報だけ。02 §5.6）
+            If target.IsShortcut AndAlso target.Kind = PreviewKind.Other AndAlso target.Archive Is Nothing Then
                 If target.IsCloudOnly Then
                     note = JoinNote(note, "クラウドのみのショートカットなので、リンク先は読みません。")
                 Else
@@ -744,7 +771,12 @@ Partial Class ExplorerForm
     Private Sub ViewerFromPreview()
         Dim target As PreviewTarget = _viewableTarget
         If IsDisposed OrElse target Is Nothing OrElse Not SelectedPreviewTarget().SameAs(target) Then Return
-        OpenInViewer(target.Path, target.Size)
+        ' zip の中の Markdown は、取り出してから開く（02 §5.6。M4-108）
+        If target.Archive IsNot Nothing Then
+            OpenArchiveFile(target.Archive, target.Size, inViewer:=True)
+        Else
+            OpenInViewer(target.Path, target.Size)
+        End If
     End Sub
 
     ''' <summary>ファイル情報の「開く」（ページから。後で行う）。</summary>
@@ -798,11 +830,23 @@ Partial Class ExplorerForm
                 Case Core.Search.SearchRowStatus.Missing
                     Return PreviewTarget.ForUnreachable(row.FullPath, row.Size, row.LastWriteTimeUtc, "見つかりません（移動・削除されたようです）。")
             End Select
+            ' zip の中で探した結果の行は、zip の中の項目と同じく取り出してプレビューする（02 §5.6。M4-112）
+            If IsZipResultRow(row) Then
+                Dim location As Core.Archives.ArchivePath = ArchiveLocationOf(row.FullPath)
+                If location Is Nothing OrElse location.IsRoot Then Return PreviewTarget.None
+                Return PreviewTarget.ForArchiveItem(location, row.IsFolder, row.Size, row.LastWriteTimeUtc, extensions, textExtensions:=textExtensions)
+            End If
             Return PreviewTarget.ForItem(row.FullPath, row.IsFolder, row.Size, row.LastWriteTimeUtc, extensions,
                                          isCloudOnly:=(row.Flags And Core.Index.EntryFlags.CloudOnly) <> 0, textExtensions:=textExtensions)
         End If
         If _contents Is Nothing OrElse index >= _contents.Entries.Count Then Return PreviewTarget.None
         Dim entry As FileEntry = _contents.Entries(index)
+        ' zip の中の項目は、取り出してプレビューする（02 §5.6。M4-108。大きさは展開後の大きさ）
+        If IsInZip Then
+            Dim location As Core.Archives.ArchivePath = ArchiveLocationOf(IO.Path.Combine(_contents.Path, entry.Name))
+            If location Is Nothing OrElse location.IsRoot Then Return PreviewTarget.None
+            Return PreviewTarget.ForArchiveItem(location, entry.IsDirectory, entry.Size, entry.LastWriteTimeUtc, extensions, textExtensions:=textExtensions)
+        End If
         Return PreviewTarget.ForItem(IO.Path.Combine(_contents.Path, entry.Name), entry.IsDirectory, entry.Size, entry.LastWriteTimeUtc, extensions,
                                      isCloudOnly:=entry.IsCloudOnly, textExtensions:=textExtensions)
     End Function
@@ -810,9 +854,11 @@ Partial Class ExplorerForm
     ''' <summary>
     ''' 文書を読み（場所ごとの関所を通して、UI スレッドの外で）、変換・URL の書き換え・サニタイズ（UI スレッドの外で）をして、ページに出す（04 §7）。
     ''' 外部の画像は、設定（プレビュー。既定は読み込まない。05 §3 の Q8。M2-28）のときだけ読み込む。読み込みの途中で選択が変わったら、結果は出さない。
+    ''' readPath は読むファイル（zip の中の文書は、取り出したファイル。変換の基準・表示は target のパス〔zip の中のパス〕。M4-108。Nothing なら target のパス）。
     ''' </summary>
-    Private Async Sub LoadPreview(target As PreviewTarget, version As Integer, Optional keepScroll As Boolean = False)
+    Private Async Sub LoadPreview(target As PreviewTarget, version As Integer, Optional keepScroll As Boolean = False, Optional readPath As String = Nothing)
         Dim path As String = target.Path
+        Dim source As String = If(readPath, path)
         _previewLoadingVersion = version
         Try
             ' 表示の時間を測る（01 §7.1。始点は読み込みの前〔選択後の待ちが終わった時点〕）
@@ -822,10 +868,10 @@ Partial Class ExplorerForm
             Dim allowCloud As Boolean = AllowsCloudDownload(target)
             ' 表示の上限（設定。02 §6.1。M3-38）
             Dim limit As Long = AppServices.Settings.Preview.DisplayLimitBytes
-            Dim work As Func(Of DocumentRead) = Function() DocumentReader.Read(path, reader, limit, allowCloudDownload:=allowCloud)
+            Dim work As Func(Of DocumentRead) = Function() DocumentReader.Read(source, reader, limit, allowCloudDownload:=allowCloud)
             ' 押して始めたダウンロードは、プレビューの 5 秒で打ち切らず、同じ場所のほかの読み込みも塞がない（M2 のレビュー）
             Dim result As GateResult(Of DocumentRead) =
-                Await If(allowCloud, AppServices.PreviewReads.RunLongAsync(path, work, ReadGate.LongReadTimeout), AppServices.PreviewReads.RunAsync(path, work))
+                Await If(allowCloud, AppServices.PreviewReads.RunLongAsync(source, work, ReadGate.LongReadTimeout), AppServices.PreviewReads.RunAsync(source, work))
             Dim readMilliseconds As Double = RenderTiming.Since(started)
             If IsDisposed OrElse version <> _previewVersion Then Return
             Select Case result.Outcome
@@ -886,10 +932,11 @@ Partial Class ExplorerForm
     ''' <summary>
     ''' テキスト・コードを出す（02 §6.1・§6.2。M2-32）。先頭 1MB までを読み（場所ごとの関所を通して、UI スレッドの外で）、改行をそろえて行を数え（UI スレッドの
     ''' 外で）、ページに渡す。強調表示の言語は拡張子で決め、256KB を超えたら色を付けない（ページの描画で、次の選択の表示を遅らせないため）。読み込みの途中で
-    ''' 選択が変わったら、結果は出さない。
+    ''' 選択が変わったら、結果は出さない。readPath は読むファイル（zip の中のファイルは、取り出したファイル。M4-108。Nothing なら target のパス）。
     ''' </summary>
-    Private Async Sub LoadTextPreview(target As PreviewTarget, version As Integer, Optional keepScroll As Boolean = False)
+    Private Async Sub LoadTextPreview(target As PreviewTarget, version As Integer, Optional keepScroll As Boolean = False, Optional readPath As String = Nothing)
         Dim path As String = target.Path
+        Dim source As String = If(readPath, path)
         _previewLoadingVersion = version
         Try
             Dim started As Long = Stopwatch.GetTimestamp()
@@ -897,10 +944,10 @@ Partial Class ExplorerForm
             Dim allowCloud As Boolean = AllowsCloudDownload(target)
             ' 表示の上限（設定。02 §6.1。M3-38）。先頭からこの大きさまでを出す
             Dim limit As Integer = CInt(AppServices.Settings.Preview.DisplayLimitBytes)
-            Dim work As Func(Of DocumentRead) = Function() DocumentReader.ReadHead(path, reader, limit, allowCloudDownload:=allowCloud)
+            Dim work As Func(Of DocumentRead) = Function() DocumentReader.ReadHead(source, reader, limit, allowCloudDownload:=allowCloud)
             ' 押して始めたダウンロードは、プレビューの 5 秒で打ち切らず、同じ場所のほかの読み込みも塞がない（M2 のレビュー）
             Dim result As GateResult(Of DocumentRead) =
-                Await If(allowCloud, AppServices.PreviewReads.RunLongAsync(path, work, ReadGate.LongReadTimeout), AppServices.PreviewReads.RunAsync(path, work))
+                Await If(allowCloud, AppServices.PreviewReads.RunLongAsync(source, work, ReadGate.LongReadTimeout), AppServices.PreviewReads.RunAsync(source, work))
             Dim readMilliseconds As Double = RenderTiming.Since(started)
             If IsDisposed OrElse version <> _previewVersion Then Return
             Select Case result.Outcome
@@ -958,15 +1005,23 @@ Partial Class ExplorerForm
     ''' フォルダを選んだときのプレビュー（02 §6.1。M2-36）。中身を読み（場所ごとの関所を通して、UI スレッドの外で）、README.md があれば（設定で OFF に
     ''' できる）Markdown として出す（本文の画像・リンクは README の場所から解く）。README がない・クラウドのみ・読めない（大きい・文字でない・時間切れなど）
     ''' ときは、中身の一覧（一覧と同じ順の先頭 100 件）を出す（04 §9）。中身を読めなかったときは知らせを出す。
+    ''' zip の中のフォルダは、目録から中身を作り、README は取り出してから読む（02 §5.6。M4-108。zip がクラウドのみなら README は取り出さない）。
     ''' </summary>
     Private Async Sub LoadFolderPreview(target As PreviewTarget, version As Integer, Optional keepScroll As Boolean = False)
         Dim path As String = target.Path
+        Dim archive As Core.Archives.ArchivePath = target.Archive
+        Dim token As Threading.CancellationToken = If(archive Is Nothing, Threading.CancellationToken.None, BeginArchivePreview())
         Try
             Dim started As Long = Stopwatch.GetTimestamp()
-            Dim showHidden As Boolean = AppServices.Settings.Explorer.ShowHidden
-            Dim enumerator As IDirectoryEnumerator = _enumerator
-            Dim listing As GateResult(Of FolderContents) =
-                Await AppServices.PreviewReads.RunAsync(path, Function() FolderContents.Load(enumerator, path, showHidden, Threading.CancellationToken.None))
+            Dim listing As GateResult(Of FolderContents)
+            If archive IsNot Nothing Then
+                Dim reader As New FileAttributesReader()
+                listing = Await AppServices.PreviewReads.RunAsync(archive.ZipPath, Function() ListArchiveFolder(archive, reader), token)
+            Else
+                Dim showHidden As Boolean = AppServices.Settings.Explorer.ShowHidden
+                Dim enumerator As IDirectoryEnumerator = _enumerator
+                listing = Await AppServices.PreviewReads.RunAsync(path, Function() FolderContents.Load(enumerator, path, showHidden, Threading.CancellationToken.None))
+            End If
             If IsDisposed OrElse version <> _previewVersion Then Return
             Select Case listing.Outcome
                 Case GateOutcome.TimedOut
@@ -981,7 +1036,12 @@ Partial Class ExplorerForm
             ' クラウドのみの README は読まない（ダウンロードさせない。04 §9）
             If readme IsNot Nothing AndAlso Not readme.IsCloudOnly Then
                 Dim readmePath As String = IO.Path.Combine(path, readme.Name)
-                Dim read As DocumentRead = Await ReadReadmeAsync(readmePath)
+                Dim read As DocumentRead
+                If archive IsNot Nothing Then
+                    read = Await ReadArchiveReadmeAsync(archive.Child(readme.Name), token)
+                Else
+                    read = Await ReadReadmeAsync(readmePath)
+                End If
                 If IsDisposed OrElse version <> _previewVersion Then Return
                 If read IsNot Nothing Then
                     Dim readMilliseconds As Double = RenderTiming.Since(started)
@@ -1005,8 +1065,10 @@ Partial Class ExplorerForm
             End If
             _previewFiles.DocumentPath = Nothing
             _previewPage.ShowFolder(FolderPreview.ListFor(path, entries), New RenderTiming(path, started, RenderTiming.Since(started), 0), keepScroll)
-        Catch ex As Exception When LocationChecker.IsExpected(ex)
-            ' 見つからない・アクセス拒否・切断など（想定内）
+        Catch ex As OperationCanceledException
+            ' zip の中のフォルダで、選択が替わった（新しい表示が出す）
+        Catch ex As Exception When LocationChecker.IsExpected(ex) OrElse TypeOf ex Is IO.InvalidDataException
+            ' 見つからない・アクセス拒否・切断・zip として読めないなど（想定内）
             AppServices.Log.Write(LogLevel.Info, "プレビューでフォルダを読めなかった: " & path & "（" & ex.GetType().Name & "）")
             ShowPreviewNotice(version, "フォルダを読めませんでした。" & DocumentReader.FailureText(ex, path), retry:=True)
         Catch ex As Exception
@@ -1040,9 +1102,9 @@ Partial Class ExplorerForm
     ''' <summary>
     ''' 画像を出す（02 §6.2。M2-33）。表示中のファイル自体の URL を発行し、ページが <c>&lt;img&gt;</c> で読む（配信は場所ごとの関所を通して、UI スレッドの
     ''' 外で読む。<see cref="LocalFileServer"/>）。クラウドのみ（一覧・索引の属性）・64MB を超える画像は読まず、理由を添えてファイル情報を出す
-    ''' （配信の側でも、読む前に属性を見直して断る）。
+    ''' （配信の側でも、読む前に属性を見直して断る）。readPath は配信するファイル（zip の中の画像は、取り出したファイル。M4-108。Nothing なら target のパス）。
     ''' </summary>
-    Private Sub ShowImagePreview(target As PreviewTarget, version As Integer)
+    Private Sub ShowImagePreview(target As PreviewTarget, version As Integer, Optional readPath As String = Nothing)
         Dim allowCloud As Boolean = AllowsCloudDownload(target)
         If target.IsCloudOnly AndAlso Not allowCloud Then
             ShowFileInfo(target, version, FileInfoView.CloudOnlyNote, canOpen:=True, canDownload:=target.CanShowCloudOnly)
@@ -1054,7 +1116,7 @@ Partial Class ExplorerForm
         End If
         _previewFiles.DocumentPath = Nothing
         ForgetFailedView(target.Path)
-        Dim url As String = _previewFiles.View.Issue(target.Path, allowCloud)
+        Dim url As String = _previewFiles.View.Issue(If(readPath, target.Path), allowCloud)
         _previewPage.ShowImage(url, ImagePreview.Describe(target.Path, target.Size), ImagePreview.HasPixelSize(target.Path),
                                New RenderTiming(target.Path, Stopwatch.GetTimestamp(), 0, 0))
         ' 表示した版（一覧の値。自動リロードなら、読み直しを決めたときに確かめた属性から作り直した対象の値。M2-44a）
@@ -1064,9 +1126,9 @@ Partial Class ExplorerForm
     ''' <summary>
     ''' PDF を出す（02 §6.2。M2-34）。表示中のファイル自体の URL を発行して WebView2 をそこへ遷移させ、内蔵のビューアで出す（配信は場所ごとの関所を
     ''' 通して、UI スレッドの外で読む）。クラウドのみ（一覧・索引の属性）・256MB を超える PDF は読まず、理由を添えてファイル情報を出す。ほかのものを
-    ''' 出すときは、ページが入れ物へ戻る（<see cref="MarkdownPage.TemplateUri"/>）。
+    ''' 出すときは、ページが入れ物へ戻る（<see cref="MarkdownPage.TemplateUri"/>）。readPath は配信するファイル（zip の中の PDF は、取り出したファイル。M4-108）。
     ''' </summary>
-    Private Sub ShowPdfPreview(target As PreviewTarget, version As Integer)
+    Private Sub ShowPdfPreview(target As PreviewTarget, version As Integer, Optional readPath As String = Nothing)
         Dim allowCloud As Boolean = AllowsCloudDownload(target)
         If target.IsCloudOnly AndAlso Not allowCloud Then
             ShowFileInfo(target, version, FileInfoView.CloudOnlyNote, canOpen:=True, canDownload:=target.CanShowCloudOnly)
@@ -1078,7 +1140,7 @@ Partial Class ExplorerForm
         End If
         _previewFiles.DocumentPath = Nothing
         ForgetFailedView(target.Path)
-        Dim url As String = _previewFiles.View.Issue(target.Path, allowCloud)
+        Dim url As String = _previewFiles.View.Issue(If(readPath, target.Path), allowCloud)
         _previewPage.ShowDocument(url, New RenderTiming(target.Path, Stopwatch.GetTimestamp(), 0, 0))
         _previewStamp = New FileStamp(target.Size, target.LastWriteTimeUtc)
     End Sub
@@ -1143,6 +1205,8 @@ Partial Class ExplorerForm
         RemoveHandler Application.Idle, AddressOf WarmUpSearchOnIdle
         ' 選択後の待ちも取り消す（閉じた後に出さない）
         _previewScheduler.Cancel()
+        ' zip から取り出しているプレビューもやめる（M4-108）
+        CancelArchivePreview()
     End Sub
 
     ' ---- 表示中のファイルの自動リロード（02 §7.4・§8、04 §4.4。M2-44a。監視と知らせのまとめは DocumentReloadWatcher。M3-00f） ----
@@ -1186,7 +1250,8 @@ Partial Class ExplorerForm
     ''' 未接続のルートの中の項目〔読まない〕と、張れなかった場所・応答しない場所では張らない）。
     ''' </summary>
     Private Sub WatchPreview(target As PreviewTarget)
-        Dim path As String = If(IsReloadable(target), target.Path, Nothing)
+        ' zip の中の項目は見張らない（zip が変わったら、F5 で取り出し直す。M4-108）
+        Dim path As String = If(IsReloadable(target) AndAlso target.Archive Is Nothing, target.Path, Nothing)
         _previewReload.SetDocument(path)
         If path Is Nothing Then Return
         Dim folder As String = FolderPath.GetParent(path)

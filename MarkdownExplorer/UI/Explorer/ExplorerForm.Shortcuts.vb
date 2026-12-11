@@ -100,6 +100,8 @@ Partial Public Class ExplorerForm
         If IsShowingResults Then
             RunSearch()
         ElseIf Not String.IsNullOrEmpty(CurrentFolder) Then
+            ' zip の中なら、目録を読み直す（覚えた目録を使わない。02 §5.6。M4-106）
+            If _archive IsNot Nothing Then AppServices.ZipCatalogs.Forget(_archive.ZipPath)
             LoadFolder(CurrentFolder, -1, Nothing, refresh:=True)
         End If
     End Sub
@@ -149,20 +151,14 @@ Partial Public Class ExplorerForm
     End Sub
 
     ''' <summary>
-    ''' フォルダ表示で、フォーカスのある項目を新しいタブ・ビューワで開く（Ctrl+Enter。中クリックと同じ）。フォルダは新しいタブ（後ろ。M4-20）、Markdown は
-    ''' 新しいビューワで開く（M3-00h。10MB を超えるものは確かめる）。フォルダへのショートカット・ほかのファイルには何もしない。
+    ''' フォルダ表示で、フォーカスのある項目を新しいタブ・ビューワで開く（Ctrl+Enter。中クリックと同じ）。フォルダと zip は新しいタブ（後ろ。M4-20・M4-106）、
+    ''' Markdown は新しいビューワで開く（M3-00h。10MB を超えるものは確かめる）。フォルダへのショートカット・ほかのファイルには何もしない。
     ''' </summary>
     Private Sub OpenFocusedItemInNewTab()
         Dim focused As ListViewItem = ItemList.FocusedItem
         If focused Is Nothing OrElse Not focused.Selected OrElse focused.Index >= _contents.Entries.Count Then Return
         Dim entry As FileEntry = _contents.Entries(focused.Index)
-        Dim path As String = IO.Path.Combine(_contents.Path, entry.Name)
-        Select Case OpenAction.For(entry, AppServices.Settings.General.MarkdownExtensions)
-            Case OpenActionKind.Navigate
-                OpenFolderInNewTab(path, NavigationSource.List)
-            Case OpenActionKind.OpenInViewer
-                OpenInViewer(path, entry.Size, newWindow:=True)
-        End Select
+        OpenEntryElsewhere(IO.Path.Combine(_contents.Path, entry.Name), entry, newTab:=True)
     End Sub
 
 End Class
