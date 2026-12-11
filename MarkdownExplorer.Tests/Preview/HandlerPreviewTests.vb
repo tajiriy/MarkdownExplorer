@@ -49,6 +49,26 @@ Public Class HandlerPreviewTests
     End Sub
 
     ''' <summary>
+    ''' 開く・表示するところで失敗したときだけ、パスが 218 文字（Excel の上限）より長ければ、そのためかもしれないと添える（作れなかった・アプリが終わったときは
+    ''' 添えない。04 §8）。
+    ''' </summary>
+    <TestMethod>
+    Public Sub MentionsLongPathsWhenOpeningFails()
+        Dim folder As String = "C:\" & New String("a"c, 200) & "\"
+        Dim atLimit As String = folder & New String("b"c, 218 - folder.Length)
+        Dim overLimit As String = folder & New String("b"c, 219 - folder.Length)
+        For Each failure As HandlerPreviewFailure In {HandlerPreviewFailure.InitializeFailed, HandlerPreviewFailure.PreviewFailed}
+            Assert.AreEqual(HandlerPreview.FailedNote(failure), HandlerPreview.FailedNote(failure, Nothing))
+            Assert.AreEqual(HandlerPreview.FailedNote(failure), HandlerPreview.FailedNote(failure, atLimit))
+            StringAssert.StartsWith(HandlerPreview.FailedNote(failure, overLimit), HandlerPreview.FailedNote(failure))
+            StringAssert.Contains(HandlerPreview.FailedNote(failure, overLimit), "パスが長い（219 文字）")
+        Next
+        For Each failure As HandlerPreviewFailure In {HandlerPreviewFailure.CreateFailed, HandlerPreviewFailure.Ended}
+            Assert.AreEqual(HandlerPreview.FailedNote(failure), HandlerPreview.FailedNote(failure, overLimit))
+        Next
+    End Sub
+
+    ''' <summary>
     ''' 「インターネットから来た」印のゾーンがインターネット（3）・制限付き（4）なら渡さない。印がない・ローカル（0）・イントラネット（1）・信頼済み（2）なら渡す。
     ''' 印はあるのにゾーンを読み取れなければ渡さない（07 §1 の 388）。UTF-8（BOM あり・なし）・UTF-16 の印を読む。
     ''' </summary>

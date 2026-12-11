@@ -71,6 +71,7 @@ Partial Class ExplorerForm
         Me.LocationColumn = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
         Me.SnippetColumn = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
         Me.PreviewPanel = New System.Windows.Forms.Panel()
+        Me.PreviewHandlerPanel = New System.Windows.Forms.Panel()
         Me.PreviewView = New Microsoft.Web.WebView2.WinForms.WebView2()
         Me.PreviewGuidePanel = New System.Windows.Forms.Panel()
         Me.PreviewRuntimeLabel = New System.Windows.Forms.Label()
@@ -540,6 +541,7 @@ Partial Class ExplorerForm
         'PreviewPanel
         '
         Me.PreviewPanel.BackColor = System.Drawing.SystemColors.Window
+        Me.PreviewPanel.Controls.Add(Me.PreviewHandlerPanel)
         Me.PreviewPanel.Controls.Add(Me.PreviewView)
         Me.PreviewPanel.Controls.Add(Me.PreviewGuidePanel)
         Me.PreviewPanel.Dock = System.Windows.Forms.DockStyle.Fill
@@ -547,6 +549,16 @@ Partial Class ExplorerForm
         Me.PreviewPanel.Name = "PreviewPanel"
         Me.PreviewPanel.Size = New System.Drawing.Size(356, 653)
         Me.PreviewPanel.TabIndex = 0
+        '
+        'PreviewHandlerPanel
+        '
+        Me.PreviewHandlerPanel.AccessibleName = "プレビュー（Office 等）"
+        Me.PreviewHandlerPanel.Dock = System.Windows.Forms.DockStyle.Fill
+        Me.PreviewHandlerPanel.Location = New System.Drawing.Point(0, 0)
+        Me.PreviewHandlerPanel.Name = "PreviewHandlerPanel"
+        Me.PreviewHandlerPanel.Size = New System.Drawing.Size(356, 653)
+        Me.PreviewHandlerPanel.TabIndex = 2
+        Me.PreviewHandlerPanel.Visible = False
         '
         'PreviewView
         '
@@ -1013,6 +1025,7 @@ Partial Class ExplorerForm
     Friend WithEvents LocationColumn As System.Windows.Forms.ColumnHeader
     Friend WithEvents SnippetColumn As System.Windows.Forms.ColumnHeader
     Friend WithEvents PreviewPanel As System.Windows.Forms.Panel
+    Friend WithEvents PreviewHandlerPanel As System.Windows.Forms.Panel
     Friend WithEvents PreviewView As Microsoft.Web.WebView2.WinForms.WebView2
     Friend WithEvents PreviewGuidePanel As System.Windows.Forms.Panel
     Friend WithEvents PreviewRuntimeLabel As System.Windows.Forms.Label

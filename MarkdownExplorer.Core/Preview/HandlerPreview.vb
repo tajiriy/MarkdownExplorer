@@ -39,6 +39,19 @@ Namespace Preview
         Public Const InternetNote As String = "インターネットから来たファイルなので、ここでは表示しません（安全のため。標準エクスプローラも表示しません）。" &
                                               "信頼できるファイルなら、ファイルのプロパティで［許可する］にすると表示できます。"
 
+        ''' <summary>
+        ''' 表示できなかったとき（わけ failure）に添える文。ハンドラに渡したパス path が長ければ（<see cref="LongPathLength"/> より長い。開く・表示するところで
+        ''' 失敗したとき）、そのためかもしれないと添える。
+        ''' </summary>
+        Public Shared Function FailedNote(failure As HandlerPreviewFailure, path As String) As String
+            Dim note As String = FailedNote(failure)
+            If (failure = HandlerPreviewFailure.InitializeFailed OrElse failure = HandlerPreviewFailure.PreviewFailed) AndAlso
+               path IsNot Nothing AndAlso path.Length > LongPathLength Then
+                note &= "パスが長い（" & path.Length.ToString(CultureInfo.InvariantCulture) & " 文字）ためかもしれません（Office のアプリは、長いパスのファイルを開けません）。"
+            End If
+            Return note
+        End Function
+
         ''' <summary>表示できなかった・表示をやめたとき（わけ failure）に添える文。</summary>
         Public Shared Function FailedNote(failure As HandlerPreviewFailure) As String
             Select Case failure
@@ -81,6 +94,12 @@ Namespace Preview
         Private Const HRESULT_FILE_NOT_FOUND As Integer = &H80070002
         Private Const HRESULT_PATH_NOT_FOUND As Integer = &H80070003
         Private Const HRESULT_BAD_EXE_FORMAT As Integer = &H800700C1
+
+        ''' <summary>
+        ''' 表示できなかったときに、パスが長いためかもしれないと添える長さ（これより長いパス。Excel が開けるパスの上限。04 §8）。Office のアプリは長いパスの
+        ''' ファイルを開けない（M4-136 のアプリでの確認で、319 文字のパスの docx・xlsx を表示できず、短い名前〔8.3〕のパスで渡しても同じだった）。
+        ''' </summary>
+        Public Const LongPathLength As Integer = 218
 
         ''' <summary>ハンドラに渡さないゾーンの下限（3 = インターネット。4 = 制限付き）。</summary>
         Private Const InternetZone As Integer = 3

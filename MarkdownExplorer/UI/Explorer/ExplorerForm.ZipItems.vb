@@ -59,7 +59,7 @@ Partial Public Class ExplorerForm
     End Function
 
     ''' <summary>
-    ''' zip の中の Markdown・テキスト・画像・PDF をプレビューする（02 §5.6）。種類ごとの上限（<see cref="ArchivePreview.LimitFor"/>）以下なら取り出して、取り出した
+    ''' zip の中の Markdown・テキスト・画像・PDF・OS のプレビューハンドラで出すファイル（M4-134）をプレビューする（02 §5.6）。種類ごとの上限（<see cref="ArchivePreview.LimitFor"/>）以下なら取り出して、取り出した
     ''' ファイルを今までの表示に渡す。zip がクラウドのみ・大きい・パスワード付きなどは、わけを添えてファイル情報を出す。
     ''' </summary>
     Private Async Sub ShowArchivePreview(target As PreviewTarget, version As Integer, keepScroll As Boolean)
@@ -98,6 +98,8 @@ Partial Public Class ExplorerForm
                             ShowImagePreview(target, version, fetched.Path)
                         Case PreviewKind.Pdf
                             ShowPdfPreview(target, version, fetched.Path)
+                        Case PreviewKind.Handler
+                            ShowHandlerPreview(target, version, fetched.Path)
                     End Select
             End Select
         Catch ex As OperationCanceledException
