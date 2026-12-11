@@ -431,6 +431,27 @@ Namespace Editing
         End Function
 
         ''' <summary>
+        ''' 図の中身（<see cref="Editing.DiagramSource.Read"/>。M4-122）。目印・番号が合わない・図を扱えない（閉じていない・行頭の印がそろわない）ときは
+        ''' Nothing。
+        ''' </summary>
+        Public Function DiagramSource(token As String, blockIndex As Integer) As String
+            If Not ValidPlace(token, blockIndex) OrElse blockIndex < 0 Then Return Nothing
+            Return Global.MarkdownExplorer.Core.Editing.DiagramSource.Read(_text, _map, blockIndex)
+        End Function
+
+        ''' <summary>
+        ''' 図の中身を content にする（<see cref="Editing.DiagramSource.Replace"/>。空なら図を削除する。M4-122）。変えたら True（呼び出し側が描き直す）。
+        ''' 目印・番号が合わない・図を扱えない・変わらないときは何もせず False。
+        ''' </summary>
+        Public Function ReplaceDiagramSource(token As String, blockIndex As Integer, content As String) As Boolean
+            If Not ValidPlace(token, blockIndex) OrElse blockIndex < 0 OrElse content Is Nothing Then Return False
+            Dim edit As TextEdit = Global.MarkdownExplorer.Core.Editing.DiagramSource.Replace(_text, _map, blockIndex, content)
+            If edit Is Nothing Then Return False
+            Apply(edit)
+            Return True
+        End Function
+
+        ''' <summary>
         ''' 履歴に足す。同じランの同じ番号の続きなら、前の組とまとめる（前の組の始め・消した文字のまま、入れた文字を今のランのソースにする。まとめた結果が
         ''' 元の文字と同じなら、組を捨てる）。保存した位置の直後はまとめない（保存した中身と、未保存の判定を崩さない）。打った文字は改行を含まないので、
         ''' 行はずれない。

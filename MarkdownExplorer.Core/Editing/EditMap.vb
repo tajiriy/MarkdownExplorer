@@ -7,6 +7,7 @@ Imports Markdig.Extensions.Mathematics
 Imports Markdig.Extensions.Tables
 Imports Markdig.Extensions.TaskLists
 Imports Markdig.Extensions.Yaml
+Imports Markdig.Helpers
 Imports Markdig.Renderers.Html
 Imports Markdig.Syntax
 Imports Markdig.Syntax.Inlines
@@ -131,6 +132,38 @@ Namespace Editing
 
     End Class
 
+    ''' <summary>
+    ''' 図のフェンス（<see cref="EditBlock.Fence"/>。02 §7.7 の「図を編集する」、04 §7.4。M4-122）。段落の行と同じく、行の番号と列で持つ（ランに打っても、
+    ''' ずれない）。
+    ''' </summary>
+    Public NotInheritable Class EditFence
+
+        Friend Sub New(fenceChar As Char, fenceLength As Integer, fenceColumn As Integer, contentStarts As IReadOnlyList(Of Integer))
+            Me.FenceChar = fenceChar
+            Me.FenceLength = fenceLength
+            Me.FenceColumn = fenceColumn
+            Me.ContentStarts = contentStarts
+        End Sub
+
+        ''' <summary>フェンスの文字（<c>`</c> か <c>~</c>）。</summary>
+        Public ReadOnly Property FenceChar As Char
+
+        ''' <summary>開きのフェンスの文字の数。</summary>
+        Public ReadOnly Property FenceLength As Integer
+
+        ''' <summary>
+        ''' 開きの行のフェンスの文字の列（行の始めからの文字数。入れ物の印と開きのフェンスの字下げの後ろ。中身の行の中身の始めの列は、ふつうこれと同じ）。
+        ''' </summary>
+        Public ReadOnly Property FenceColumn As Integer
+
+        ''' <summary>
+        ''' 中身の行（開きの行の次から閉じの行の前まで）ごとの、中身の始めの列（行の始めからの文字数。行頭の <c>&gt;</c>・項目の字下げ・開きのフェンスの字下げの
+        ''' 後ろ。空の行は、行の長さを超えることがある）。
+        ''' </summary>
+        Public ReadOnly Property ContentStarts As IReadOnlyList(Of Integer)
+
+    End Class
+
     ''' <summary>簡易編集の対象になるブロック（04 §7.4。ページの <c>data-block</c> の番号が <see cref="Index"/>）。</summary>
     Public NotInheritable Class EditBlock
 
@@ -244,6 +277,17 @@ Namespace Editing
             End Set
         End Property
         Private _paragraph As EditParagraph
+
+        ''' <summary>図のフェンス（図のときだけ。中身の行が開きの行から続いていない図は Nothing。M4-122）。</summary>
+        Public Property Fence As EditFence
+            Get
+                Return _fence
+            End Get
+            Friend Set(value As EditFence)
+                _fence = value
+            End Set
+        End Property
+        Private _fence As EditFence
 
         ''' <summary>種類の名前（「段落」など。メニューの「&lt;種類&gt;を削除」）。</summary>
         Public ReadOnly Property Name As String
@@ -472,6 +516,8 @@ Namespace Editing
                 End If
                 Dim paragraph As ParagraphBlock = TryCast(nodes(i), ParagraphBlock)
                 If paragraph IsNot Nothing Then blocks(i).Paragraph = ParagraphLines(paragraph, blocks(i), lines)
+                Dim diagram As FencedCodeBlock = TryCast(nodes(i), FencedCodeBlock)
+                If diagram IsNot Nothing AndAlso blocks(i).Kind = EditBlockKind.Diagram Then blocks(i).Fence = FenceOf(diagram, blocks(i), lines)
             Next
             For Each item As EditBlock In blocks
                 Dim top As Integer = item.Index
@@ -493,6 +539,21 @@ Namespace Editing
                 Next
             End If
             Return New EditMap(token, blocks, runs, MarkdownConverter.Outline(document), EndsOpenOf(document, source))
+        End Function
+
+        ''' <summary>図のフェンス（開きのフェンスが開きの行にない・中身の行が開きの行の次から 1 行ずつ続いていなければ Nothing）。</summary>
+        Private Shared Function FenceOf(fenced As FencedCodeBlock, item As EditBlock, lines As LineIndex) As EditFence
+            ' 開きのフェンスの位置（Span の始めがフェンスの文字）
+            Dim openText As String = lines.LineText(item.StartLine)
+            Dim column As Integer = fenced.Span.Start - lines.StartOf(item.StartLine)
+            If column < 0 OrElse column >= openText.Length OrElse openText(column) <> fenced.FencedChar Then Return Nothing
+            Dim starts As New List(Of Integer)()
+            For i As Integer = 0 To fenced.Lines.Count - 1
+                Dim line As StringLine = fenced.Lines.Lines(i)
+                If line.Line <> item.StartLine + 1 + i OrElse line.Line >= lines.Count Then Return Nothing
+                starts.Add(Math.Max(0, line.Slice.Start - lines.StartOf(line.Line)))
+            Next
+            Return New EditFence(fenced.FencedChar, fenced.OpeningFencedCharCount, column, starts)
         End Function
 
         ''' <summary>文書の直下に、文書の最後まで続くブロック（閉じていないフェンス・終わりの印のない生の HTML）があるか（<see cref="EndsOpen"/>）。</summary>
