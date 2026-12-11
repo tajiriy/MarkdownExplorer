@@ -31,7 +31,7 @@ Public Class SettingsTransferTests
     End Sub
 
     ''' <summary>
-    ''' 重ねるのはページに出る項目だけ。端末ごとの値（起動時のフォルダ・外部アプリ・確かめない exe・独自スタイルとスタイルのフォルダ・記録しない場所・ウィンドウ・前回のフォルダ）と、
+    ''' 重ねるのはページに出る項目だけ。端末ごとの値（起動時のフォルダ・外部アプリ・確かめない exe・独自スタイルとスタイルのフォルダ・記録しない場所・ウィンドウ・前回のフォルダ・OS のプレビューハンドラ）と、
     ''' ページに出ない値（前回のモード・よく使うの表示・隠しファイル・初回セットアップ）と、今の設定の知らない項目は、今の値を残す。ファイルの知らない項目は取り込まない。
     ''' </summary>
     <TestMethod>
@@ -47,6 +47,7 @@ Public Class SettingsTransferTests
         current.Explorer.PreviewPosition = PreviewPosition.Bottom
         current.Explorer.PreviewHeight = 250
         current.Explorer.ShowSidebar = False
+        current.Preview.UsePreviewHandlers = True
         current.General.UpdateFromFolder = True
         current.General.UpdateFolder = "D:\dist"
         current.Search.LastMode = SearchMode.Files
@@ -72,6 +73,7 @@ Public Class SettingsTransferTests
         imported.General.UpdateFolder = "\\attacker\share"
         imported.QuickAccess.ExcludedLocations = New List(Of String) From {"E:\secret"}
         imported.Preview.DisplayLimitKilobytes = 2048
+        imported.Preview.UsePreviewHandlers = False
         imported.Viewer.Theme = ViewerTheme.Dark
         imported.Viewer.Style = MarkdownStyle.GitHub
         imported.Viewer.FontSize = 20
@@ -110,6 +112,7 @@ Public Class SettingsTransferTests
         Assert.AreEqual(PreviewPosition.Bottom, merged.Explorer.PreviewPosition, "プレビューの位置は PC ごと（M4-81）")
         Assert.AreEqual(250, merged.Explorer.PreviewHeight)
         Assert.IsFalse(merged.Explorer.ShowSidebar, "サイドバーの表示はパネルの表示なので PC ごと（M4-88）")
+        Assert.IsTrue(merged.Preview.UsePreviewHandlers, "OS のプレビューハンドラで表示するかは PC ごと（入っているアプリが違う。M4-131）")
         Assert.IsFalse(merged.General.CheckForUpdates, "更新の確認は端末ごと（M4-62。ユーザーが決めた）")
         Assert.IsNull(merged.General.SkippedUpdateVersion)
         Assert.IsTrue(merged.General.UpdateFromFolder, "更新の取得元は端末ごと（M4-90。他人の設定ファイルで替えさせない。今の値を残す）")

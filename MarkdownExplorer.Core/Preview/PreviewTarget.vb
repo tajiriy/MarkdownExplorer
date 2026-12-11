@@ -15,6 +15,8 @@ Namespace Preview
         Image
         ''' <summary>PDF（02 §6.2。WebView2 の内蔵のビューアで出す。M2-34）。</summary>
         Pdf
+        ''' <summary>OS のプレビューハンドラで出す種類（Office 等。02 §6.2・04 §8。拡張子にハンドラが登録されているもの。M4-131）。</summary>
+        Handler
         ''' <summary>フォルダ（README・中身の一覧は M2-36）。</summary>
         Folder
         ''' <summary>複数の項目（件数と合計の大きさは M2-30b）。</summary>
@@ -56,11 +58,13 @@ Namespace Preview
         Public ReadOnly Property IsCloudOnly As Boolean
 
         ''' <summary>
-        ''' クラウドのみのとき、利用者が押せば、ダウンロードして中身を出せる種類か（Markdown・テキスト・画像・PDF。02 §6.1 の「表示するとダウンロードされます」。M2-37）。
+        ''' クラウドのみのとき、利用者が押せば、ダウンロードして中身を出せる種類か（Markdown・テキスト・画像・PDF・OS のプレビューハンドラ。02 §6.1 の
+        ''' 「表示するとダウンロードされます」。M2-37・M4-131）。
         ''' </summary>
         Public ReadOnly Property CanShowCloudOnly As Boolean
             Get
-                Return Kind = PreviewKind.Markdown OrElse Kind = PreviewKind.Text OrElse Kind = PreviewKind.Image OrElse Kind = PreviewKind.Pdf
+                Return Kind = PreviewKind.Markdown OrElse Kind = PreviewKind.Text OrElse Kind = PreviewKind.Image OrElse Kind = PreviewKind.Pdf OrElse
+                       Kind = PreviewKind.Handler
             End Get
         End Property
 
@@ -73,11 +77,13 @@ Namespace Preview
 
         ''' <summary>
         ''' 一覧の 1 項目から決める。isFolder ならフォルダ、拡張子が markdownExtensions（「.md」の形。大文字小文字は区別しない）のどれかなら Markdown、
-        ''' textExtensions のどれかならテキスト・コード、画像の拡張子なら画像、.pdf なら PDF（この順に先）、ほかはそのほかのファイル。isCloudOnly は
-        ''' 一覧・索引の属性。
+        ''' textExtensions のどれかならテキスト・コード、画像の拡張子なら画像、.pdf なら PDF（この順に先）、それ以外で hasHandler（拡張子〔「.xlsx」の形〕に
+        ''' OS のプレビューハンドラがあるか。Nothing なら使わない）が True を返せば OS のプレビューハンドラ（ショートカットの種類と zip は除く。M4-131）、ほかはそのほかの
+        ''' ファイル。isCloudOnly は一覧・索引の属性。
         ''' </summary>
         Public Shared Function ForItem(path As String, isFolder As Boolean, size As Long, lastWriteTimeUtc As DateTime, markdownExtensions As IEnumerable(Of String),
-                                       Optional isCloudOnly As Boolean = False, Optional textExtensions As IEnumerable(Of String) = Nothing) As PreviewTarget
+                                       Optional isCloudOnly As Boolean = False, Optional textExtensions As IEnumerable(Of String) = Nothing,
+                                       Optional hasHandler As Func(Of String, Boolean) = Nothing) As PreviewTarget
             If String.IsNullOrEmpty(path) Then Throw New ArgumentException("パスが空です。", NameOf(path))
             Dim kind As PreviewKind = PreviewKind.Other
             If isFolder Then
@@ -90,6 +96,13 @@ Namespace Preview
                 kind = PreviewKind.Image
             ElseIf Documents.ContentPolicy.ViewMimeType(path) = Documents.ContentPolicy.PdfMimeType Then
                 kind = PreviewKind.Pdf
+            ElseIf hasHandler IsNot Nothing Then
+                ' ショートカットの種類は、記録されたリンク先をファイル情報に出し（M2-30a）、zip は開くと中へ移る（02 §5.6）ので、ハンドラには渡さない（02 §6.2）
+                Dim extension As String = ExtensionOf(path)
+                If extension IsNot Nothing AndAlso Not FileSystem.ShortcutNames.IsShortcutFile(path, isFolder:=False) AndAlso
+                   Not String.Equals(extension, ".zip", StringComparison.OrdinalIgnoreCase) AndAlso hasHandler(extension) Then
+                    kind = PreviewKind.Handler
+                End If
             End If
             Return New PreviewTarget(kind) With {._Path = path, ._Size = If(isFolder, 0L, size), ._LastWriteTimeUtc = lastWriteTimeUtc, ._IsCloudOnly = isCloudOnly AndAlso Not isFolder}
         End Function
@@ -99,10 +112,11 @@ Namespace Preview
         ''' 大きさは展開後の大きさ。クラウドのみかは、プレビューするときに zip の属性で見る。
         ''' </summary>
         Public Shared Function ForArchiveItem(location As Archives.ArchivePath, isFolder As Boolean, size As Long, lastWriteTimeUtc As DateTime,
-                                              markdownExtensions As IEnumerable(Of String), Optional textExtensions As IEnumerable(Of String) = Nothing) As PreviewTarget
+                                              markdownExtensions As IEnumerable(Of String), Optional textExtensions As IEnumerable(Of String) = Nothing,
+                                              Optional hasHandler As Func(Of String, Boolean) = Nothing) As PreviewTarget
             If location Is Nothing Then Throw New ArgumentNullException(NameOf(location))
             If location.IsRoot Then Throw New ArgumentException("zip の中の項目ではありません: " & location.ZipPath, NameOf(location))
-            Dim target As PreviewTarget = ForItem(location.FullPath, isFolder, size, lastWriteTimeUtc, markdownExtensions, textExtensions:=textExtensions)
+            Dim target As PreviewTarget = ForItem(location.FullPath, isFolder, size, lastWriteTimeUtc, markdownExtensions, textExtensions:=textExtensions, hasHandler:=hasHandler)
             target._Archive = location
             Return target
         End Function
@@ -149,10 +163,16 @@ Namespace Preview
 
         Private Shared Function HasExtension(path As String, extensions As IEnumerable(Of String)) As Boolean
             If extensions Is Nothing Then Return False
-            Dim dot As Integer = path.LastIndexOf("."c)
-            If dot < 0 OrElse dot < path.LastIndexOf("\"c) Then Return False
-            Dim extension As String = path.Substring(dot)
+            Dim extension As String = ExtensionOf(path)
+            If extension Is Nothing Then Return False
             Return extensions.Any(Function(candidate) String.Equals(candidate, extension, StringComparison.OrdinalIgnoreCase))
+        End Function
+
+        ''' <summary>名前の拡張子（「.md」の形。フォルダの名前の「.」は見ない。名前が「.」で終わる・拡張子がなければ Nothing）。</summary>
+        Private Shared Function ExtensionOf(path As String) As String
+            Dim dot As Integer = path.LastIndexOf("."c)
+            If dot < 0 OrElse dot < path.LastIndexOf("\"c) OrElse dot = path.Length - 1 Then Return Nothing
+            Return path.Substring(dot)
         End Function
 
     End Class

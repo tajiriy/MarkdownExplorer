@@ -107,6 +107,11 @@ Namespace Settings
         Public Property ShowFolderReadme As Boolean = True
 
         ''' <summary>
+        ''' Office 等を OS のプレビューハンドラで表示する（02 §6.2・§10。既定 ON。OFF ならファイル情報と「開く」。07 §1 の 384。M4-131）。
+        ''' </summary>
+        Public Property UsePreviewHandlers As Boolean = True
+
+        ''' <summary>
         ''' テキスト・コードとしてプレビューする拡張子（02 §6.2 の「テキスト・コード」。小文字、先頭に「.」。M2-32）。Markdown の拡張子は Markdown として出す。
         ''' </summary>
         Public Property TextExtensions As New List(Of String) From {

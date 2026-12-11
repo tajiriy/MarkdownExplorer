@@ -613,6 +613,16 @@ Public Class SettingsTests
         Assert.IsFalse(SettingsSerializer.Deserialize(SettingsSerializer.Serialize(settings)).Preview.ShowFolderReadme)
     End Sub
 
+    ''' <summary>Office 等を OS のプレビューハンドラで表示する設定（M4-131）は既定で ON（項目のない前の版の設定ファイルも ON）。OFF にしたものは書いて読める。</summary>
+    <TestMethod>
+    Public Sub PreviewHandlersSettingRoundTrips()
+        Assert.IsTrue(New AppSettings().Preview.UsePreviewHandlers)
+        Assert.IsTrue(SettingsSerializer.Deserialize("{ ""Version"": 1, ""Preview"": { ""ShowFolderReadme"": false } }").Preview.UsePreviewHandlers)
+        Dim settings As New AppSettings()
+        settings.Preview.UsePreviewHandlers = False
+        Assert.IsFalse(SettingsSerializer.Deserialize(SettingsSerializer.Serialize(settings)).Preview.UsePreviewHandlers)
+    End Sub
+
     ''' <summary>プレビューのテキスト・コードの拡張子（M2-32）。既定値があり、手で編集されたものはそろえる（すべて空・null なら既定値）。</summary>
     <TestMethod>
     Public Sub NormalizesTextExtensions()
