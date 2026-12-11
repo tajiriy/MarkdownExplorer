@@ -21,6 +21,10 @@ Public Class ShortcutCatalogTests
         ' サイドバーの表示切替（02 §4.1。ビューワのファイルパネルと同じキー。M4-88）
         Assert.IsTrue(ShortcutCatalog.Explorer.Any(Function(entry) entry.Keys = "Ctrl+B" AndAlso entry.Action.Contains("サイドバー")))
         Assert.IsTrue(ShortcutCatalog.Viewer.Any(Function(entry) entry.Keys = "Ctrl+P" AndAlso entry.Action.Contains("クイックオープン")))
+        ' 足す入力欄のキー（02 §7.7。M4-125）
+        Assert.IsTrue(ShortcutCatalog.Viewer.Any(Function(entry) entry.Keys = "Enter・Shift+Enter" AndAlso entry.Action.Contains("次の入力欄")))
+        Assert.IsTrue(ShortcutCatalog.Viewer.Any(Function(entry) entry.Keys = "Ctrl+Enter" AndAlso entry.Action.Contains("足す入力欄")))
+        Assert.IsTrue(ShortcutCatalog.Viewer.Any(Function(entry) entry.Keys = "↑↓・Backspace" AndAlso entry.Action.Contains("隣の入力欄")))
         Assert.ThrowsExactly(Of ArgumentException)(Function() New ShortcutEntry(" ", "x"))
         Assert.ThrowsExactly(Of ArgumentException)(Function() New ShortcutEntry("F1", ""))
     End Sub

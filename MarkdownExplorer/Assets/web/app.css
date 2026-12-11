@@ -498,3 +498,36 @@ html.editing .markdown-body [contenteditable="true"]:focus {
   font-size: 0.85em;
   padding: 2px 10px;
 }
+
+/* 足す入力欄（M4-125）。足すもの（段落・リストの項目・段落の中の行）と同じ見た目に点線の枠を付ける。空の間は案内を薄く出す。打った空白を NBSP に
+   しないように pre-wrap にする */
+html.editing .markdown-body .edit-insert {
+  min-height: 1.5em;
+  outline: 1px dashed var(--edit-focus);
+  outline-offset: 2px;
+  white-space: pre-wrap;
+  cursor: text;
+}
+
+html.editing .markdown-body .edit-insert:focus {
+  outline: 1px dashed var(--edit-focus);
+}
+
+/* リストの項目・段落の中の行の入力欄（span）は、行の幅に広げて折り返す。1 行目の上に足すとき（リストの印の後ろに続ける）のほかは、行を分けて出す */
+html.editing .markdown-body span.edit-insert {
+  display: inline-block;
+  box-sizing: border-box;
+  min-width: 16em;
+  max-width: 100%;
+  vertical-align: top;
+}
+
+html.editing .markdown-body span.edit-insert.edit-insert-line {
+  display: block;
+}
+
+html.editing .markdown-body .edit-insert:empty::before {
+  content: attr(data-hint);
+  color: var(--app-fgColor-muted);
+  pointer-events: none;
+}

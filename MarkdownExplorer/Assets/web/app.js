@@ -1074,8 +1074,9 @@
   // 編集モードの描画にする（token が 8 桁の 16 進でなければ閲覧モード）
   function setupEditing(token) {
     editToken = (typeof token === 'string' && /^[0-9a-f]{8}$/.test(token)) ? token : null;
-    // 本文を差し替えたので、ソースの編集の入力欄と行の強調はもうない（M4-53・M4-124）
+    // 本文を差し替えたので、入力欄（ソースの編集・足す入力欄）と行の強調はもうない（M4-53・M4-124・M4-125）
     sourceEditor = null;
+    insertEditor = null;
     clearEditLine();
     document.documentElement.classList.toggle('editing', editToken !== null);
     if (!editToken) return;
@@ -1290,10 +1291,10 @@
   // ふつうのメニューのまま。入力欄を出している間の、入力欄の外の右クリックは、メニューを出さずに入力欄へ戻す（先に確定か取り消しをしてもらう。
   // 入力欄のブロックの番号と、メニューの操作で変わる行がずれないように）
   document.addEventListener('contextmenu', function (event) {
-    if (!editToken || (sourceEditor && sourceEditor.box.contains(event.target))) return;
+    if (!editToken || inEditor(event.target)) return;
     event.preventDefault();
-    if (sourceEditor) {
-      sourceEditor.area.focus();
+    if (sourceEditor || insertEditor) {
+      focusEditor();
       return;
     }
     const keyboard = event.button === -1;
@@ -1360,15 +1361,15 @@
 
   // 入力欄を出している間の Esc は、フォーカスが入力欄の外（本文の別の所）にあっても入力欄を取り消す（03 §5.2。入力欄の中の Esc は、入力欄で扱う）
   document.addEventListener('keydown', function (event) {
-    if (!sourceEditor || event.key !== 'Escape' || event.isComposing || event.keyCode === 229) return;
-    if (sourceEditor.box.contains(event.target)) return;
+    if ((!sourceEditor && !insertEditor) || event.key !== 'Escape' || event.isComposing || event.keyCode === 229) return;
+    if (inEditor(event.target)) return;
     event.preventDefault();
-    closeSourceEditor(true);
+    if (sourceEditor) closeSourceEditor(true); else closeInsertEditor(true);
   });
 
   // 直せない所のダブルクリック（ホストがステータスバーに「ソースを編集」で直せることを出す）
   content.addEventListener('dblclick', function (event) {
-    if (!editToken || editRunOf(event.target) || (sourceEditor && sourceEditor.box.contains(event.target))) return;
+    if (!editToken || editRunOf(event.target) || inEditor(event.target)) return;
     window.chrome.webview.postMessage({ type: 'editdenied' });
   });
 
@@ -1442,6 +1443,323 @@
     if (notify) postEditState('none', null);
   }
 
+  // ---- 簡易編集: 段落・項目・段落の行を足す入力欄（02 §7.7 の「段落・行・項目を足す」、04 §7.4。M4-125） ----
+  // ホストの editinsert で、足す所に仮の要素（足すものと同じ見た目に点線の枠）を入れて打ってもらい、確定したら打った文字をまとめて editinsertcommit で
+  // 送る（ホストが Markdown の記号に \ を付けて足し、描き直す）。打った文字はソースに書かないので、取り消すと何も残らない
+  // （出していなければ null。id・kind・block・inputs〔入力欄〕・parts〔本文に入れた要素。inputs と同じ順〕・make〔次の入力欄を作る〕）
+  let insertEditor = null;
+  // 1 つの入力欄の文字・入力欄の数・合計の上限（ホストが受ける上限と同じ。PageEditMessages.MaxInsertText・MaxInsertInputs・MaxInsertTotal）
+  const MaxInsertText = 1024 * 1024;
+  const MaxInsertInputs = 1000;
+  const MaxInsertTotal = 10 * 1024 * 1024;
+  const InsertHint = '打って Enter で次へ・空のまま Enter で確定・Esc で取り消し';
+
+  // node が、出している入力欄（ソースの編集・足す入力欄）の中か
+  function inEditor(node) {
+    if (!node) return false;
+    if (sourceEditor && sourceEditor.box.contains(node)) return true;
+    return insertEditor !== null && insertEditor.parts.some(function (part) { return part.contains(node); });
+  }
+
+  // 出している入力欄へフォーカスを戻す（入力欄の外の右クリック・Shift+F10）
+  function focusEditor() {
+    if (sourceEditor) {
+      sourceEditor.area.focus();
+    } else if (insertEditor) {
+      const inputs = insertEditor.inputs;
+      const current = inputs.indexOf(document.activeElement);
+      placeCaretIn(inputs[current >= 0 ? current : inputs.length - 1], true);
+    }
+  }
+
+  // 入力欄の始め（atEnd なら終わり）に文字のカーソルを置き、見える所へスクロールする
+  function placeCaretIn(input, atEnd) {
+    input.focus();
+    const range = document.createRange();
+    range.selectNodeContents(input);
+    range.collapse(!atEnd);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    input.scrollIntoView({ block: 'nearest' });
+  }
+
+  function postInsertLimit() {
+    window.chrome.webview.postMessage({ type: 'editinsertlimit' });
+  }
+
+  // 打った文字の合計
+  function insertTotal() {
+    let total = 0;
+    for (let i = 0; i < insertEditor.inputs.length; i++) total += insertEditor.inputs[i].textContent.length;
+    return total;
+  }
+
+  // 空白だけ（空を含む）か（NBSP も空白とみなす）
+  function isBlankText(text) {
+    return text.replace(/[\s\u00a0]/g, '').length === 0;
+  }
+
+  // 入力欄の index 番目の文字の矩形（なければ null）
+  function charRect(input, index) {
+    if (index < 0) return null;
+    const walker = document.createTreeWalker(input, NodeFilter.SHOW_TEXT);
+    let seen = 0;
+    let node = walker.nextNode();
+    while (node) {
+      const length = node.nodeValue.length;
+      if (index < seen + length) {
+        const range = document.createRange();
+        range.setStart(node, index - seen);
+        range.setEnd(node, index - seen + 1);
+        const rects = range.getClientRects();
+        return rects.length > 0 ? rects[0] : null;
+      }
+      seen += length;
+      node = walker.nextNode();
+    }
+    return null;
+  }
+
+  // 文字のカーソルが、入力欄の最初の行（first）・最後の行にあるか（↑↓ で隣の入力欄へ移るか。折り返した入力欄の中では、ふつうにカーソルを動かす）。
+  // カーソルの行は、隣の文字の矩形で求める（たたんだ範囲の矩形は取れないことがある）。折り返しの所（前の行の終わりにも次の行の始めにも見える）では、
+  // ↑ は後ろの文字、↓ は前の文字で見て、隣の入力欄へ飛ばずに入力欄の中で動かす
+  function caretOnEdgeLine(input, first) {
+    const selection = window.getSelection();
+    const length = input.textContent.length;
+    if (!selection || selection.rangeCount === 0 || length === 0) return true;
+    const caret = selection.getRangeAt(0);
+    const before = document.createRange();
+    before.selectNodeContents(input);
+    try {
+      if (first) before.setEnd(caret.startContainer, caret.startOffset); else before.setEnd(caret.endContainer, caret.endOffset);
+    } catch (e) {
+      return true;
+    }
+    const offset = before.toString().length;
+    const rect = first ? (charRect(input, offset) || charRect(input, offset - 1)) : (charRect(input, offset - 1) || charRect(input, offset));
+    const all = document.createRange();
+    all.selectNodeContents(input);
+    const lines = all.getClientRects();
+    if (!rect || lines.length === 0) return first ? offset === 0 : offset === length;
+    const middle = (rect.top + rect.bottom) / 2;
+    return first ? middle < lines[0].bottom : middle > lines[lines.length - 1].top;
+  }
+
+  // 足す入力欄にする（打つ規則はランと同じ。キーは足す入力欄の規則）
+  function setupInsertInput(input) {
+    input.classList.add('edit-insert');
+    input.contentEditable = 'true';
+    input.spellcheck = false;
+    input.setAttribute('role', 'textbox');
+    input.setAttribute('aria-label', '足す文字');
+    input.setAttribute('data-hint', InsertHint);
+    input.addEventListener('keydown', onInsertKeyDown);
+    input.addEventListener('beforeinput', function (event) {
+      if (BlockedEditInputs.test(event.inputType)) {
+        event.preventDefault();
+        return;
+      }
+      if (typeof event.data === 'string' && event.data.length > 0 &&
+          (input.textContent.length + event.data.length > MaxInsertText || insertTotal() + event.data.length > MaxInsertTotal)) {
+        event.preventDefault();
+        postInsertLimit();
+      }
+    });
+    input.addEventListener('input', function () {
+      // 文字を消し切ると Chromium が残す <br> を除き、空の間の案内（:empty）を出す
+      if (input.textContent.length === 0 && input.firstChild) {
+        while (input.firstChild) input.removeChild(input.firstChild);
+        placeCaretIn(input, false);
+      }
+    });
+    // 貼り付けは文字だけにし、改行は空白にする（複数の行を貼っても 1 つの入力欄に入る。07 §1 の 372）
+    input.addEventListener('paste', function (event) {
+      event.preventDefault();
+      event.stopPropagation();
+      const data = event.clipboardData ? event.clipboardData.getData('text/plain') : '';
+      const text = (data || '').replace(/\r\n|\r|\n/g, ' ');
+      if (!text) return;
+      if (input.textContent.length + text.length > MaxInsertText || insertTotal() + text.length > MaxInsertTotal) {
+        postInsertLimit();
+        return;
+      }
+      document.execCommand('insertText', false, text);
+    });
+  }
+
+  // 足す入力欄のキー（02 §7.7。IME の変換中のキー〔isComposing・keyCode 229〕は扱わない）
+  function onInsertKeyDown(event) {
+    const editor = insertEditor;
+    if (!editor || event.isComposing || event.keyCode === 229) return;
+    const input = event.currentTarget;
+    const index = editor.inputs.indexOf(input);
+    if (index < 0) return;
+    const key = event.key;
+    if (key === 'Enter') {
+      event.preventDefault();
+      // 文字があれば下に次の入力欄を出す。空なら（Ctrl+Enter はどこでも）打った分をまとめて確定する
+      if (event.ctrlKey || isBlankText(input.textContent)) {
+        commitInsertEditor();
+      } else {
+        addInsertInput(index);
+      }
+    } else if (key === 'Escape') {
+      event.preventDefault();
+      closeInsertEditor(true);
+    } else if (key === 'Backspace') {
+      // 文字のない入力欄は消して、前の入力欄の終わりへ戻る（入力欄が 1 つのとき・最初の入力欄では何もしない）
+      if (input.textContent.length > 0) return;
+      event.preventDefault();
+      if (index > 0) removeInsertInput(index);
+    } else if (key === 'ArrowUp' || key === 'ArrowDown') {
+      const up = key === 'ArrowUp';
+      const next = index + (up ? -1 : 1);
+      if (next < 0 || next >= editor.inputs.length || event.shiftKey || !caretOnEdgeLine(input, up)) return;
+      event.preventDefault();
+      placeCaretIn(editor.inputs[next], up);
+    } else if (key === 'Tab') {
+      // 表の行のほかは何もしない（本文の外へフォーカスを移さない）
+      event.preventDefault();
+    } else if ((event.ctrlKey || event.metaKey) && !event.altKey && /^[zy]$/i.test(key)) {
+      // 足す入力欄の中の元に戻す・やり直すは何もしない（打ち直しは Backspace、やめるときは Esc）
+      event.preventDefault();
+    }
+  }
+
+  // index の入力欄の下に、次の入力欄を出す（上限を超えるなら出さずに知らせる）
+  function addInsertInput(index) {
+    const editor = insertEditor;
+    if (editor.inputs.length >= MaxInsertInputs) {
+      postInsertLimit();
+      return;
+    }
+    const made = editor.make(false);
+    const after = editor.parts[index];
+    after.parentNode.insertBefore(made.part, after.nextSibling);
+    editor.parts.splice(index + 1, 0, made.part);
+    editor.inputs.splice(index + 1, 0, made.input);
+    setupInsertInput(made.input);
+    placeCaretIn(made.input, false);
+  }
+
+  // index の入力欄を消して、前の入力欄の終わりへ戻る
+  function removeInsertInput(index) {
+    const editor = insertEditor;
+    const part = editor.parts[index];
+    if (part.parentNode) part.parentNode.removeChild(part);
+    editor.parts.splice(index, 1);
+    editor.inputs.splice(index, 1);
+    placeCaretIn(editor.inputs[index - 1], true);
+  }
+
+  // ホストの editinsert: 足す所に入力欄を出す。足す所が見つからない・ほかの入力欄を出しているときは何もしない（ホストは、入力欄を頼む前に同期して
+  // 出している入力欄を確定しているので、ふつうは起きない）
+  function openInsertEditor(message) {
+    if (!editToken || message.token !== editToken || sourceEditor || insertEditor) return;
+    const id = message.id, kind = message.kind, block = message.block, below = message.below === true;
+    if (!Number.isInteger(id) || id < 1 || !Number.isInteger(block) || block < -1) return;
+    let parent = null, before = null, make = null;
+    if (kind === 'paragraph') {
+      // 文書の直下のブロックの目印の要素（<pre><code data-block> なら <pre>）の前・後ろ。文書の最後は、本文の最後（脚注の前）
+      if (block === -1) {
+        parent = content;
+        before = null;
+        for (let child = content.firstElementChild; child; child = child.nextElementSibling) {
+          if (child.classList.contains('footnotes')) {
+            before = child;
+            break;
+          }
+        }
+      } else {
+        let element = content.querySelector('[data-block="' + editToken + ':' + block + '"]');
+        if (!element) return;
+        if (element.tagName === 'CODE' && element.parentElement && element.parentElement.tagName === 'PRE') element = element.parentElement;
+        parent = element.parentNode;
+        before = below ? element.nextSibling : element;
+      }
+      make = function () {
+        const p = document.createElement('p');
+        return { part: p, input: p };
+      };
+    } else if (kind === 'item') {
+      // 項目の <li> の前・後ろに、同じ形の <li>（空けたリストは <p> で包む。チェックボックスは押せないもの）
+      if (block < 0) return;
+      const item = content.querySelector('li[data-block="' + editToken + ':' + block + '"]');
+      if (!item) return;
+      const loose = item.firstElementChild !== null && item.firstElementChild.tagName === 'P';
+      const task = message.task === true;
+      parent = item.parentNode;
+      before = below ? item.nextSibling : item;
+      make = function () {
+        const li = document.createElement('li');
+        li.className = 'edit-insert-item';
+        if (task) li.classList.add('task-list-item');
+        const holder = loose ? li.appendChild(document.createElement('p')) : li;
+        if (task) {
+          const box = document.createElement('input');
+          box.type = 'checkbox';
+          box.disabled = true;
+          box.tabIndex = -1;
+          holder.appendChild(box);
+          holder.appendChild(document.createTextNode(' '));
+        }
+        const input = holder.appendChild(document.createElement('span'));
+        return { part: li, input: input };
+      };
+    } else if (kind === 'line') {
+      // 段落の行の目印（data-break）の後ろ（上に）・次の行の目印の前（下に）。1 行目の上は、リストの印・チェックボックスの後ろに続けて出して改行する
+      const line = message.line;
+      if (block < 0 || !Number.isInteger(line) || line < 0) return;
+      const mark = content.querySelector('span.edit-break[data-break="' + editToken + ':' + block + ':' + (below ? line + 1 : line) + '"]');
+      if (!mark) return;
+      parent = mark.parentNode;
+      before = below ? mark : mark.nextSibling;
+      const first = !below && line === 0;
+      make = function (opening) {
+        const input = document.createElement('span');
+        if (opening && first) {
+          const wrap = document.createElement('span');
+          wrap.appendChild(input);
+          wrap.appendChild(document.createElement('br'));
+          return { part: wrap, input: input };
+        }
+        input.className = 'edit-insert-line';
+        return { part: input, input: input };
+      };
+    } else {
+      return;
+    }
+    const made = make(true);
+    parent.insertBefore(made.part, before);
+    insertEditor = { id: id, kind: kind, block: block, inputs: [made.input], parts: [made.part], make: make };
+    setupInsertInput(made.input);
+    setRunsEditable(false);
+    placeCaretIn(made.input, false);
+    postEditState('source', null);
+  }
+
+  // 打った分をまとめて確定してホストへ送る（ホストが足して描き直す。空の入力欄は足さない）
+  function commitInsertEditor() {
+    if (!insertEditor) return;
+    const editor = insertEditor;
+    const texts = editor.inputs.map(function (input) { return input.textContent; });
+    window.chrome.webview.postMessage({ type: 'editinsertcommit', token: editToken, id: editor.id, kind: editor.kind, block: editor.block, texts: texts });
+    closeInsertEditor(true);
+  }
+
+  // 足す入力欄を閉じて、入れた要素を除く（notify なら、直していないことをホストへ知らせる）
+  function closeInsertEditor(notify) {
+    if (!insertEditor) return;
+    const editor = insertEditor;
+    insertEditor = null;
+    for (let i = 0; i < editor.parts.length; i++) {
+      if (editor.parts[i].parentNode) editor.parts[i].parentNode.removeChild(editor.parts[i]);
+    }
+    setRunsEditable(true);
+    if (notify) postEditState('none', null);
+  }
+
   // ラン（run）の見えている文字の offset の位置に、文字のカーソルを置く
   function placeCaret(run, offset) {
     run.focus();
@@ -1495,9 +1813,14 @@
       openSourceEditor(message.token, message.block, String(message.text || ''));
       return;
     }
+    if (message.type === 'editinsert') {
+      openInsertEditor(message);
+      return;
+    }
     if (message.type === 'editsync') {
       // 入力欄を出していれば確定してから返す（ページからのメッセージは順に届くので、ホストはそれまでの editrun をすべて受け取っている）
       if (sourceEditor) commitSourceEditor();
+      if (insertEditor) commitInsertEditor();
       window.chrome.webview.postMessage({ type: 'editsynced', id: message.id });
       return;
     }
@@ -1595,7 +1918,7 @@
     // 同じ（打ちかけの文字は捨てる。ホストは、自分の操作で描き直す前に editsync で確定させる）
     const activeRun = editRunOf(document.activeElement);
     if (activeRun) postEditState('none', activeRun);
-    else if (sourceEditor) postEditState('none', null);
+    else if (sourceEditor || insertEditor) postEditState('none', null);
     setupEditing(null);
     // Markdown の本文でないものを出すなら、覚えた図は捨てる（次の本文は別の文書の描き直しではない）
     if (message.type !== 'render') shownDiagrams = new Map();

@@ -67,6 +67,12 @@ Partial Public Class ViewerForm
     ''' <summary>右クリックメニューの対象（ページが知らせたもの）。</summary>
     Private _menuTarget As PageEditMenu
 
+    ''' <summary>出している足す入力欄（ページに頼んだもの。確定は、これと番号などの合うものだけを受ける。出していなければ Nothing。M4-125）。</summary>
+    Private _insertRequest As PageEditInsert
+
+    ''' <summary>足す入力欄の番号（頼むたびに増やす）。</summary>
+    Private _insertId As Integer
+
     ''' <summary>題に付けている未保存の印（変わったときだけ題を出し直す）。</summary>
     Private _titleDirty As Boolean
 
@@ -105,7 +111,7 @@ Partial Public Class ViewerForm
     Friend Function UpdateCloseBlocker() As String
         If IsEditDirty Then Return "保存していない変更があるビューワがあります（" & Text & "）。保存するか変更を捨ててから、もう一度押してください。"
         If _saveTask IsNot Nothing Then Return "保存しているビューワがあります。保存が終わってから、もう一度押してください。"
-        If _pageEditKind = PageEditStateKind.Source Then Return "ソースの編集の入力欄を出しているビューワがあります。確定するか取り消してから、もう一度押してください。"
+        If _pageEditKind = PageEditStateKind.Source Then Return "ソースの編集・足す入力欄を出しているビューワがあります。確定するか取り消してから、もう一度押してください。"
         If _pdfExport IsNot Nothing AndAlso Not _pdfExport.IsDisposed Then Return "「PDF に出力」のウィンドウを開いているビューワがあります。閉じてから、もう一度押してください。"
         Return Nothing
     End Function
@@ -131,6 +137,8 @@ Partial Public Class ViewerForm
         _page.EditStateReceived = AddressOf OnEditState
         _page.EditMenuRequested = AddressOf EditMenuLater
         _page.EditSourceCommitted = AddressOf OnEditSourceCommitted
+        _page.EditInsertCommitted = AddressOf OnEditInsertCommitted
+        _page.EditInsertLimited = AddressOf OnEditInsertLimited
         _page.EditSynced = AddressOf OnEditSynced
         _page.EditDenied = AddressOf OnEditDenied
         _page.EditPageReloaded = AddressOf EditPageReloadedLater
@@ -294,6 +302,7 @@ Partial Public Class ViewerForm
         _editPath = path
         _pageEditKind = PageEditStateKind.None
         _editingRun = -1
+        _insertRequest = Nothing
         _typedInRun = False
         _reloadSkipped = False
         ShowStatus(ViewerStatus.For(New DecodedText(read.Read.Encoding, Nothing).EncodingName, read.Read.Size, read.LastWriteTimeUtc))
@@ -314,6 +323,7 @@ Partial Public Class ViewerForm
         _editRenderVersion += 1
         _pageEditKind = PageEditStateKind.None
         _editingRun = -1
+        _insertRequest = Nothing
         _typedInRun = False
         _reloadAfterSave = False
         _reloadSkipped = False
@@ -353,6 +363,8 @@ Partial Public Class ViewerForm
                 _editToken = view.Map.Token
                 _pageEditKind = PageEditStateKind.None
                 _editingRun = -1
+                ' 描き直した本文には、足す入力欄はもうない
+                _insertRequest = Nothing
                 _typedInRun = False
                 _files.DocumentPath = path
                 ' 時間の始点は、操作の時点（メニューの項目を押した・編集モードに入り始めた。なければ変換の始め）。読み込みの欄に、変換までの待ち（同期・読み直し）を入れる
@@ -382,6 +394,7 @@ Partial Public Class ViewerForm
                      If _edit IsNot Nothing Then
                          _pageEditKind = PageEditStateKind.None
                          _editingRun = -1
+                         _insertRequest = Nothing
                          RenderEdit()
                      Else
                          ReloadDocument()
@@ -425,6 +438,9 @@ Partial Public Class ViewerForm
         _pageEditKind = state.Kind
         _editingRun = If(state.Kind = PageEditStateKind.Run, state.Run, -1)
         If state.Kind <> PageEditStateKind.None Then Return
+        ' 入力欄を閉じた（確定は editinsertcommit が先に届いている。入力欄を出すときにランから外れた知らせは、source より先に届くので、ここでは
+        ' 消さない。M4-125）
+        If previous = PageEditStateKind.Source Then _insertRequest = Nothing
         If state.Run >= 0 Then
             If session.FinishRun(state.Token, state.Run) Then
                 ' 強調・リンク・コードの中の文字をすべて消したので、記号も消した
@@ -550,6 +566,42 @@ Partial Public Class ViewerForm
         If source.Insert Then Return
         Dim before As String = session.Text
         If session.ReplaceBlockSource(source.Token, source.Block, source.Text) Then AfterChange(before)
+    End Sub
+
+    ''' <summary>
+    ''' 足す入力欄で確定した（02 §7.7 の「段落・行・項目を足す」。M4-125）。頼んだ入力欄のもの（番号・種類・ブロック）だけを受け、打った分をまとめて
+    ''' 1 回の変更として足して描き直す。足せなければわけを出す（打った文字がすべて空なら何もしない）。
+    ''' </summary>
+    Private Sub OnEditInsertCommitted(commit As PageEditInsertCommit)
+        Dim session As EditSession = _edit
+        Dim request As PageEditInsert = _insertRequest
+        If session Is Nothing OrElse IsDisposed OrElse request Is Nothing OrElse Not request.Matches(commit) Then Return
+        _insertRequest = Nothing
+        ' 描き直しの時間の始点（確定を受けた時点。01 §7.1）
+        Dim started As Long = Stopwatch.GetTimestamp()
+        Dim before As String = session.Text
+        Dim attempt As EditAttempt
+        Select Case request.Kind
+            Case PageInsertKind.Item
+                attempt = session.InsertListItems(request.Token, request.Block, request.Below, commit.Texts)
+            Case PageInsertKind.Line
+                attempt = session.InsertParagraphLines(request.Token, request.Block, request.Line, request.Below, commit.Texts)
+            Case PageInsertKind.Row
+                attempt = session.InsertTableRows(request.Token, request.Block, request.Row, request.Below, commit.Rows)
+            Case Else
+                attempt = session.InsertParagraphs(request.Token, request.Block, request.Below, commit.Texts)
+        End Select
+        If attempt.Edit IsNot Nothing Then
+            AfterChange(before, started)
+        ElseIf attempt.Refusal IsNot Nothing Then
+            MessageLabel.Text = attempt.Refusal
+        End If
+    End Sub
+
+    ''' <summary>足す入力欄の上限を超える分を、ページが止めた（02 §7.7）。</summary>
+    Private Sub OnEditInsertLimited()
+        If _edit Is Nothing OrElse _insertRequest Is Nothing OrElse IsDisposed Then Return
+        MessageLabel.Text = "足す入力欄に打てるのは、1 つの入力欄に 1MB まで、入力欄は 1,000 まで（合わせて 10MB まで）です"
     End Sub
 
     ''' <summary>ページが同期の返事をした。</summary>
@@ -681,7 +733,6 @@ Partial Public Class ViewerForm
         _menuTarget = menu
         EditUndoItem.Enabled = session.CanUndo
         EditRedoItem.Enabled = session.CanRedo
-        EditMenuSeparator1.Visible = block IsNot Nothing OrElse inTable OrElse paragraph IsNot Nothing
         EditSourceItem.Visible = block IsNot Nothing
         EditDeleteItem.Visible = block IsNot Nothing
         If block IsNot Nothing Then EditDeleteItem.Text = map.Blocks(block.DeleteTarget).Name & "を削除(&D)"
@@ -689,9 +740,23 @@ Partial Public Class ViewerForm
         EditDeleteRowItem.Visible = inTable AndAlso menu.Row >= 1
         ' 段落の中の行の削除は 2 行以上の段落だけ（1 行の段落は「段落を削除」と同じ。02 §7.7）
         EditDeleteLineItem.Visible = Not inTable AndAlso paragraph IsNot Nothing AndAlso paragraph.LineCount >= 2
+        ' 足す項目（02 §7.7 の表、03 §2.3。M4-125）。段落は文書の直下のブロックの上・下に（入れ物なら名前に種類を付ける）、対象がなければ最後に
+        Dim insert As InsertMenu = If(map Is Nothing, Nothing, InsertMenu.For(map, If(block Is Nothing, -1, block.Index)))
+        EditAddParagraphItem.Visible = insert IsNot Nothing AndAlso (insert.Above OrElse insert.Below)
+        EditAddParagraphEndItem.Visible = insert IsNot Nothing AndAlso insert.AtEnd
+        If insert IsNot Nothing Then
+            EditAddParagraphAboveItem.Visible = insert.Above
+            EditAddParagraphAboveItem.Text = insert.AboveText & "(&A)"
+            EditAddParagraphBelowItem.Visible = insert.Below
+            EditAddParagraphBelowItem.Text = insert.BelowText & "(&B)"
+        End If
+        EditAddItemItem.Visible = insert IsNot Nothing AndAlso insert.Item >= 0
+        ' 段落の中の行（見出し・表のセルの中では出さない）
+        EditAddLineItem.Visible = Not inTable AndAlso paragraph IsNot Nothing
         EditAlignItem.Visible = inTable AndAlso menu.Column >= 0
         EditNumericItem.Visible = inTable
         EditSaveItem.Enabled = session.IsDirty AndAlso _saveTask Is Nothing
+        ArrangeEditMenuSeparators()
         ' マウスならカーソルの位置に、キーならページが送った位置（本文の WebView2 の中の物理的な px）に出す（04 §7.4）
         If menu.Keyboard Then
             Dim x As Integer = CInt(Math.Max(0, Math.Min(menu.X, ViewerView.ClientSize.Width)))
@@ -700,6 +765,26 @@ Partial Public Class ViewerForm
         Else
             EditMenu.Show(Cursor.Position)
         End If
+    End Sub
+
+    ''' <summary>区切り線は、前と後ろの群に出す項目があるときだけ出す（出す項目のない群は、区切り線も出さない。03 §2.3）。</summary>
+    Private Sub ArrangeEditMenuSeparators()
+        Dim pending As ToolStripSeparator = Nothing
+        Dim seen As Boolean = False
+        For Each item As ToolStripItem In EditMenu.Items
+            Dim separator As ToolStripSeparator = TryCast(item, ToolStripSeparator)
+            If separator IsNot Nothing Then
+                ' 出していない間は Visible が False を返すので、出すかどうかは Available で見る
+                separator.Available = False
+                If seen Then pending = separator
+            ElseIf item.Available Then
+                If pending IsNot Nothing Then
+                    pending.Available = True
+                    pending = Nothing
+                End If
+                seen = True
+            End If
+        Next
     End Sub
 
     Private Sub EditUndoItem_Click(sender As Object, e As EventArgs) Handles EditUndoItem.Click
@@ -724,6 +809,77 @@ Partial Public Class ViewerForm
 
     Private Sub EditDeleteLineItem_Click(sender As Object, e As EventArgs) Handles EditDeleteLineItem.Click
         RunAttemptOperation(_menuTarget, Function(session, target) session.DeleteParagraphLine(target.Token, target.Paragraph, target.Line))
+    End Sub
+
+    Private Sub EditAddParagraphAboveItem_Click(sender As Object, e As EventArgs) Handles EditAddParagraphAboveItem.Click
+        StartInsert(_menuTarget, PageInsertKind.Paragraph, below:=False)
+    End Sub
+
+    Private Sub EditAddParagraphBelowItem_Click(sender As Object, e As EventArgs) Handles EditAddParagraphBelowItem.Click
+        StartInsert(_menuTarget, PageInsertKind.Paragraph, below:=True)
+    End Sub
+
+    Private Sub EditAddParagraphEndItem_Click(sender As Object, e As EventArgs) Handles EditAddParagraphEndItem.Click
+        StartInsert(_menuTarget, PageInsertKind.Paragraph, below:=True, atEnd:=True)
+    End Sub
+
+    Private Sub EditAddItemAboveItem_Click(sender As Object, e As EventArgs) Handles EditAddItemAboveItem.Click
+        StartInsert(_menuTarget, PageInsertKind.Item, below:=False)
+    End Sub
+
+    Private Sub EditAddItemBelowItem_Click(sender As Object, e As EventArgs) Handles EditAddItemBelowItem.Click
+        StartInsert(_menuTarget, PageInsertKind.Item, below:=True)
+    End Sub
+
+    Private Sub EditAddLineAboveItem_Click(sender As Object, e As EventArgs) Handles EditAddLineAboveItem.Click
+        StartInsert(_menuTarget, PageInsertKind.Line, below:=False)
+    End Sub
+
+    Private Sub EditAddLineBelowItem_Click(sender As Object, e As EventArgs) Handles EditAddLineBelowItem.Click
+        StartInsert(_menuTarget, PageInsertKind.Line, below:=True)
+    End Sub
+
+    ''' <summary>
+    ''' 足す入力欄を出す（02 §7.7 の「段落・行・項目を足す」。M4-125）。打った分の確かめを済ませてから、足す所を今の対応で求め、仮の文字で足せるかを
+    ''' 確かめて（足せなければ、入力欄を出さずにわけを出す）、ページに入力欄を頼む。atEnd なら文書の最後に段落を足す。
+    ''' </summary>
+    Private Async Sub StartInsert(target As PageEditMenu, kind As PageInsertKind, below As Boolean, Optional atEnd As Boolean = False)
+        Try
+            Dim session As EditSession = _edit
+            If session Is Nothing OrElse target Is Nothing OrElse _page Is Nothing Then Return
+            If Not Await PrepareOperationAsync(session, target.Token) Then Return
+            Dim map As EditMap = session.Map
+            Dim places As InsertMenu = InsertMenu.For(map, If(atEnd, -1, target.Block))
+            Dim probe As String() = {"x"}
+            Dim request As PageEditInsert
+            Dim attempt As EditAttempt
+            _insertId += 1
+            Select Case kind
+                Case PageInsertKind.Item
+                    If places.Item < 0 Then Return
+                    Dim item As EditListItem = map.Blocks(places.Item).ListItem
+                    request = PageEditInsert.ForItem(map.Token, _insertId, places.Item, below, item IsNot Nothing AndAlso item.Task)
+                    attempt = BlockInsertion.ListItems(session.Text, map, places.Item, below, probe)
+                Case PageInsertKind.Line
+                    If target.Paragraph < 0 OrElse target.Line < 0 Then Return
+                    request = PageEditInsert.ForLine(map.Token, _insertId, target.Paragraph, target.Line, below)
+                    attempt = ParagraphLines.Insert(session.Text, map, target.Paragraph, target.Line, below, probe)
+                Case Else
+                    If Not atEnd AndAlso places.Place < 0 Then Return
+                    request = PageEditInsert.ForParagraph(map.Token, _insertId, places.Place, below)
+                    attempt = BlockInsertion.Paragraphs(session.Text, map, places.Place, below, probe)
+            End Select
+            If attempt.Edit Is Nothing Then
+                If attempt.Refusal IsNot Nothing Then MessageLabel.Text = attempt.Refusal
+                Return
+            End If
+            _insertRequest = request
+            _page.SendEdit(PageEditMessages.EditInsert(request))
+        Catch ex As Exception
+            ' 想定外（記録して知らせる。Async Sub の外へ出さない）
+            AppServices.Log.Write(LogLevel.Error, "ビューワ: 足す入力欄を出せなかった", ex)
+            If Not IsDisposed Then MessageLabel.Text = "足す入力欄を出せませんでした（ログを確認してください）"
+        End Try
     End Sub
 
     ''' <summary>メニューを閉じた（ページが付けた行の強調を消す。M4-124）。</summary>
