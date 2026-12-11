@@ -129,6 +129,11 @@
     <Compile Include="Platform\NativeMethods.vb" />
     <Compile Include="Platform\NetworkDriveNotation.vb" />
     <Compile Include="Platform\PdfDocumentRenderer.vb" />
+    <Compile Include="Platform\PreviewHandlerContainer.vb" />
+    <Compile Include="Platform\PreviewHandlerFiles.vb" />
+    <Compile Include="Platform\PreviewHandlerHost.vb" />
+    <Compile Include="Platform\PreviewHandlerInterop.vb" />
+    <Compile Include="Platform\PreviewHandlerRegistry.vb" />
     <Compile Include="Platform\ShellIcons.vb" />
     <Compile Include="Platform\ShellItemIds.vb" />
     <Compile Include="Platform\PopupMenu.vb" />
@@ -165,6 +170,10 @@
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="UI\Explorer\ExplorerForm.Preview.vb">
+      <DependentUpon>ExplorerForm.vb</DependentUpon>
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="UI\Explorer\ExplorerForm.PreviewHandler.vb">
       <DependentUpon>ExplorerForm.vb</DependentUpon>
       <SubType>Form</SubType>
     </Compile>

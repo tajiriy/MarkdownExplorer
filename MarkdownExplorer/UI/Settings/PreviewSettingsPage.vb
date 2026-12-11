@@ -19,6 +19,7 @@ Public Class PreviewSettingsPage
     Private _loadedDelay As Integer
     Private _loadedReadme As Boolean
     Private _loadedImages As Boolean
+    Private _loadedHandlers As Boolean
     Private _loadedExtensions As New List(Of String)()
 
     Public Sub New()
@@ -30,7 +31,8 @@ Public Class PreviewSettingsPage
     Public ReadOnly Property IsDirty As Boolean Implements ISettingsPage.IsDirty
         Get
             Return SelectedPosition() <> _loadedPosition OrElse CInt(LimitUpDown.Value) <> _loadedLimit OrElse CInt(DelayUpDown.Value) <> _loadedDelay OrElse
-                   ReadmeCheckBox.Checked <> _loadedReadme OrElse ImagesCheckBox.Checked <> _loadedImages OrElse ExtensionsChanged()
+                   ReadmeCheckBox.Checked <> _loadedReadme OrElse ImagesCheckBox.Checked <> _loadedImages OrElse HandlersCheckBox.Checked <> _loadedHandlers OrElse
+                   ExtensionsChanged()
         End Get
     End Property
 
@@ -50,12 +52,14 @@ Public Class PreviewSettingsPage
             _loadedDelay = preview.DelayMilliseconds
             _loadedReadme = preview.ShowFolderReadme
             _loadedImages = preview.LoadExternalImages
+            _loadedHandlers = preview.UsePreviewHandlers
             _loadedExtensions = New List(Of String)(preview.TextExtensions)
             ShowPosition(_loadedPosition)
             LimitUpDown.Value = Clamp(LimitUpDown, _loadedLimit)
             DelayUpDown.Value = Clamp(DelayUpDown, _loadedDelay)
             ReadmeCheckBox.Checked = _loadedReadme
             ImagesCheckBox.Checked = _loadedImages
+            HandlersCheckBox.Checked = _loadedHandlers
             ExtensionsTextBox.Text = String.Join(" ", _loadedExtensions)
         Finally
             _loading = False
@@ -88,11 +92,15 @@ Public Class PreviewSettingsPage
         preview.DelayMilliseconds = CInt(DelayUpDown.Value)
         preview.ShowFolderReadme = ReadmeCheckBox.Checked
         preview.LoadExternalImages = ImagesCheckBox.Checked
+        preview.UsePreviewHandlers = HandlersCheckBox.Checked
         ' 確かめた後なので、拡張子にできない語はない。リストは入れ替える（ほかの所が読んでいる間に、中身を変えない）
         preview.TextExtensions = ExtensionLists.Parse(ExtensionsTextBox.Text, New List(Of String)())
     End Sub
 
-    ''' <summary>取り込んだ設定の値を、変更として入れる（設定のインポート。M3-45）。プレビューの位置は PC ごとの値なので、触らない（02 §10）。</summary>
+    ''' <summary>
+    ''' 取り込んだ設定の値を、変更として入れる（設定のインポート。M3-45）。プレビューの位置と、OS のプレビューハンドラで表示するか（M4-135）は PC ごとの値なので、
+    ''' 触らない（02 §10）。
+    ''' </summary>
     Friend Sub ImportFrom(settings As AppSettings) Implements ISettingsPage.ImportFrom
         Dim preview As PreviewSettings = settings.Preview
         LimitUpDown.Value = Clamp(LimitUpDown, preview.DisplayLimitKilobytes)
@@ -195,7 +203,7 @@ Public Class PreviewSettingsPage
     End Function
 
     Private Sub Changed(sender As Object, e As EventArgs) Handles RightRadioButton.CheckedChanged, BottomRadioButton.CheckedChanged, LimitUpDown.ValueChanged,
-                                                                  DelayUpDown.ValueChanged, ReadmeCheckBox.CheckedChanged, ImagesCheckBox.CheckedChanged,
+                                                                  DelayUpDown.ValueChanged, ReadmeCheckBox.CheckedChanged, ImagesCheckBox.CheckedChanged, HandlersCheckBox.CheckedChanged,
                                                                   ExtensionsTextBox.TextChanged
         If _loading Then Return
         RaiseEvent DirtyChanged(Me, EventArgs.Empty)

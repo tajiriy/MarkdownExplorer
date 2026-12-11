@@ -58,6 +58,47 @@ Public Class PreviewTargetTests
         Assert.AreEqual(PreviewKind.Other, PreviewTarget.ForItem("C:\docs\a.pdf.lnk", False, 10, Modified, Extensions).Kind)
     End Sub
 
+    ''' <summary>
+    ''' ほかの種類に当たらないファイルで、拡張子にハンドラがあれば OS のプレビューハンドラ（M4-131）。アプリ独自の種類・フォルダ・ショートカットの種類・zip・
+    ''' 拡張子のない名前は聞かない。関数を渡さなければ使わない。クラウドのみなら「表示する」を出せる。zip の中の項目も同じ。
+    ''' </summary>
+    <TestMethod>
+    Public Sub ClassifiesHandlerItems()
+        Dim asked As New List(Of String)()
+        Dim hasHandler As Func(Of String, Boolean) =
+            Function(extension)
+                asked.Add(extension)
+                Return Not String.Equals(extension, ".bin", StringComparison.OrdinalIgnoreCase)
+            End Function
+        Assert.AreEqual(PreviewKind.Handler, PreviewTarget.ForItem("C:\docs\a.xlsx", False, 10, Modified, Extensions, hasHandler:=hasHandler).Kind)
+        Assert.AreEqual(PreviewKind.Handler, PreviewTarget.ForItem("\\nas\share\B.DOCX", False, 10, Modified, Extensions, hasHandler:=hasHandler).Kind)
+        CollectionAssert.AreEqual({".xlsx", ".DOCX"}, asked, "拡張子を「.」付きで聞く")
+        Assert.AreEqual(PreviewKind.Other, PreviewTarget.ForItem("C:\docs\a.bin", False, 10, Modified, Extensions, hasHandler:=hasHandler).Kind, "ハンドラがない")
+        Assert.AreEqual(PreviewKind.Other, PreviewTarget.ForItem("C:\docs\a.xlsx", False, 10, Modified, Extensions).Kind, "関数を渡さなければ使わない（設定で OFF）")
+        asked.Clear()
+        Assert.AreEqual(PreviewKind.Markdown, PreviewTarget.ForItem("C:\docs\a.md", False, 10, Modified, Extensions, hasHandler:=hasHandler).Kind)
+        Assert.AreEqual(PreviewKind.Text, PreviewTarget.ForItem("C:\docs\a.txt", False, 10, Modified, Extensions, textExtensions:={".txt"}, hasHandler:=hasHandler).Kind)
+        Assert.AreEqual(PreviewKind.Image, PreviewTarget.ForItem("C:\docs\a.png", False, 10, Modified, Extensions, hasHandler:=hasHandler).Kind)
+        Assert.AreEqual(PreviewKind.Pdf, PreviewTarget.ForItem("C:\docs\a.pdf", False, 10, Modified, Extensions, hasHandler:=hasHandler).Kind)
+        Assert.AreEqual(PreviewKind.Folder, PreviewTarget.ForItem("C:\docs\book.xlsx", True, 0, Modified, Extensions, hasHandler:=hasHandler).Kind)
+        Assert.AreEqual(PreviewKind.Other, PreviewTarget.ForItem("C:\docs\a.xlsx.LNK", False, 10, Modified, Extensions, hasHandler:=hasHandler).Kind, "ショートカットはリンク先を出す")
+        For Each name As String In {"a.url", "a.pif", "a.appref-ms", "a.Website", "a.ZIP"}
+            Assert.AreEqual(PreviewKind.Other, PreviewTarget.ForItem("C:\docs\" & name, False, 10, Modified, Extensions, hasHandler:=hasHandler).Kind,
+                            "ショートカットの種類と zip はハンドラに渡さない（02 §6.2）: " & name)
+        Next
+        Assert.AreEqual(PreviewKind.Other, PreviewTarget.ForItem("C:\docs.xlsx\readme", False, 10, Modified, Extensions, hasHandler:=hasHandler).Kind, "フォルダの名前の拡張子は見ない")
+        Assert.AreEqual(PreviewKind.Other, PreviewTarget.ForItem("C:\docs\a.", False, 10, Modified, Extensions, hasHandler:=hasHandler).Kind, "「.」で終わる名前")
+        Assert.AreEqual(0, asked.Count, "ほかの種類・フォルダ・ショートカットの種類・zip・拡張子のない名前では聞かない")
+        Dim cloud As PreviewTarget = PreviewTarget.ForItem("C:\docs\a.xlsx", False, 10, Modified, Extensions, isCloudOnly:=True, hasHandler:=hasHandler)
+        Assert.IsTrue(cloud.IsCloudOnly)
+        Assert.IsTrue(cloud.CanShowCloudOnly, "ハンドラが開くとダウンロードされる（押したときだけ渡す）")
+        Assert.IsFalse(PreviewTarget.ForItem("C:\docs\a.bin", False, 10, Modified, Extensions, isCloudOnly:=True, hasHandler:=hasHandler).CanShowCloudOnly)
+        Dim inZip As PreviewTarget = PreviewTarget.ForArchiveItem(Core.Archives.ArchivePath.Create("C:\work\a.zip", "\docs\b.xlsx"), False, 10, Modified, Extensions,
+                                                                  hasHandler:=hasHandler)
+        Assert.AreEqual(PreviewKind.Handler, inZip.Kind)
+        Assert.IsFalse(inZip.SameAs(PreviewTarget.ForItem("C:\work\a.zip\docs\b.xlsx", False, 10, Modified, Extensions)), "種類が違えば違う（設定を変えたら出し直す）")
+    End Sub
+
     ''' <summary>ショートカット（.lnk。大文字小文字は区別しない。フォルダは違う）とクラウドのみの印（M2-30a）。</summary>
     <TestMethod>
     Public Sub MarksShortcutsAndCloudOnlyItems()

@@ -58,20 +58,22 @@ $result.Stop.RealDataUnchanged   # False なら、ユーザーに報告する
 | CheckBox・RadioButton の状態 | `Get-MsaaInfo`（Checked） | BM_GETCHECK はいつも 0 を返す |
 | タブのページ | `Select-UiaTab` | TCM_GETITEMRECT などをほかのプロセスへ送ると、アプリが何も残さずに落ちる（WM_USER 以上のメッセージはポインタが渡らない。2026-12-08） |
 | ツールバーのボタン・メニューの項目・ToolStrip の一覧 | `Send-PostedClickAtScreen`（画像の座標から、いちばん深い子の窓へクリックを送る）。ToolStripDropDown の一覧は、題が空で、クラスが `WindowsForms10.Window.20808...` のトップレベルの窓になる | モーダルのダイアログを開くメニューの項目に UIA の Invoke を使うと、ダイアログが閉じるまで止まり、時間切れになる |
-| 一覧（ListView） | 行は `Send-PostedClick`。選んでいる行の番号は `Get-ListViewInfo` | 一覧は仮想モードなので UIA に項目が出ない。LVM_GETITEMTEXT・LVM_GETITEMRECT はポインタを渡すので使わない（落ちる） |
+| 一覧（ListView） | 行は `Send-PostedClick`（前面でなくても選べる。行の位置は画像で測る。表示スケール 150% の PC で、詳細表示の行 n〔0 から〕は y = 46 + 33 × n）。選んでいる行の番号は `Get-ListViewInfo`（クリックの後に確かめる） | 一覧は仮想モードなので UIA に項目が出ない。LVM_GETITEMTEXT・LVM_GETITEMRECT はポインタを渡すので使わない（落ちる） |
 | サイドバー・ファイルパネルのツリー | ▸ とアイコンには `Send-PostedClick` が効く。行の文字は `Get-TreeRowPoint` + `Send-RealClick`（本物のクリック）か、ツリーにフォーカスを置いて Home・↓ のキー。選択が動いたかは `Get-TreeViewInfo` の Caret を前後で比べる | 行の文字へのメッセージのクリックでは NodeMouseClick が起きない（comctl32 のドラッグの判定）。行は UIA にも MSAA の子にも出ない |
-| キー | `Set-AppForeground` → 部品の空いた所を `Send-PostedClick` → `Get-FocusedHandle` で確かめる → `Send-Keys`（本物のキー） | UIA の SetFocus は WinForms では「フォーカスを受け取れない」で失敗する。メッセージで送る WM_KEYDOWN では Ctrl などが効かない |
+| キー | `Set-AppForeground` → 部品の空いた所を `Send-PostedClick` → `Get-FocusedHandle` で確かめる → `Send-Keys`（本物のキー）。Ctrl などのない 1 つのキー（一覧の F2・名前の欄の Esc）は、部品へ WM_KEYDOWN・WM_KEYUP をメッセージで送ると、前面でなくても効く（M4-136） | UIA の SetFocus は WinForms では「フォーカスを受け取れない」で失敗する。メッセージで送る WM_KEYDOWN では Ctrl などが効かない |
 | プレビュー・ビューワの本文（WebView2） | `Find-ChildWindow -Class 'Chrome_WidgetWin_1'` の窓に、クリック（余白。右端から 30px ほど）とキーを送る | `Chrome_RenderWidgetHostHWND` に送ったキー（F5 など）はアプリに届かない |
 | 文字の入力 | `Send-PostedChars`（WM_CHAR。IME を通さない） | IME の変換中の Enter・Esc は確かめられない（07 §3 に積む） |
 | ドラッグ・アンド・ドロップ、分割線 | `Send-RealDrag`（本物のマウスで小さく刻んで動かす）。押している間の見た目は、`-OnHover` の中で `Save-ScreenImage`。`-Cancel` で Esc（DragLeave が起きる） | — |
 | ファイルのダイアログ・フォルダの選択 | `Set-FileDialogPath`（ID 1148 の ComboBoxEx32 の中の Edit。あるフォルダのパスを入れると、保存せずにその中へ移る）。この関数は 2026-12-12 の時点でまだアプリで動かしていない（以前の確認のやり方を移したもの）。初めて使うときは、`-NoConfirm`（OK を押さない）で欄に入ることを確かめてから使う | 名前の欄は ダイアログの直下の子ではない（GetDlgItem では取れない）。UIA にも出ないことがある |
 | メッセージボックス・シェルの確かめ | `Close-MessageBox`（BM_CLICK のあと、閉じたことを確かめる）。シェルの「ファイルの削除」は はい=6・いいえ=2 | WM_COMMAND で推測の ID（7）を送ると、閉じても消えてしまった（2026-12-04）。OK だけのメッセージボックスで、ボタン 1 の BM_CLICK が効かないことがあった（道具は、ボタン 1 がなければボタン 2 を押し、押しても閉じなければ止める） |
 | ドライブの並べ直し | `Send-DriveChange`（メインの窓に WM_DEVICECHANGE〔0x219、wParam 0x8000〕を送る。機器を挿さずに確かめる） | — |
+| ウィンドウを閉じる | メインの窓へ WM_CLOSE（0x10）を `PostMessageW` で送り、`$s.Process.WaitForExit(ミリ秒)` で終わるまでの時間を測る（前面でなくても効く） | — |
+| OS のプレビューハンドラ（Office） | 利用者の Office のアプリ（`EXCEL`・`WINWORD`・`POWERPNT`）が動いていれば確かめない。確かめで起動した Office は、`Get-CimInstance Win32_Process` のコマンドラインの `-Embedding` と、確かめを始めた後の作成時刻で見分け、それだけを止める（Word は表示を終えても残る）。応答しないハンドラは、そのプロセスを `NtSuspendProcess`（ntdll）で止めて作り、finally で `NtResumeProcess`。表示の後のフォーカスは `Get-FocusedHandle`（入力のつながりで、ハンドラのウィンドウ〔Excel は `XLMAIN`〕も返る） | 利用者が起動した Office（`-Embedding` が付かない）を止めない。ハンドラのウィンドウ（別のプロセス）へクリック・キーを送らない |
 
 ## 4. 状態の読み方
 
 - **画像**: `Save-WindowImage`（PrintWindow。隠れていても撮れる。左端の黒い帯は窓の見えない枠）、`Save-ScreenImage`（画面から。前面で隠れていないこと）。
-- **ログ**: `Get-AppLog`・`Wait-AppLog`（`data\logs\yyyy-MM-dd.log`）。具体的な文で探す（「表示した」だけだと別の行にも当たる）。起動の後に必ず出るのは「プレビューの WebView2 を用意した」。フォルダの表示は Info のログに出ない。
+- **ログ**: `Get-AppLog`・`Wait-AppLog`（`data\logs\yyyy-MM-dd.log`）。具体的な文で探す（「表示した」だけだと別の行にも当たる）。`-Pattern` は部分一致で、正規表現ではない（正規表現で探すときは `Get-AppLog -Session $s | Where-Object { $_ -match '...' }`。確かめの前の行数を覚えて `Select-Object -Skip` で新しい行だけを見る）。起動の後に必ず出るのは「プレビューの WebView2 を用意した」。フォルダの表示は Info のログに出ない。
 - **保存データ**: `@(Invoke-AppDbQuery ...)`（`app.db` を読み取り専用で引き、1 行ずつ返す。Python の sqlite3。SQL の文字は単一引用符で書く）。表: `pin`（alias）、`pin_group`（name）、`recent`（path, used_at）、`usage`（path, use_count）。利用の記録は、アプリを閉じた後に読むと確実。
 - **窓と部品**: `Get-AppWindow`・`Find-ChildWindow`（WinForms の部品のクラスは `WindowsForms10.<種類>.app.0...` の形なので `'*SysTreeView32*'` のように書く）。`Show(owner)` で開いたフォームは、UIA ではデスクトップではなく持ち主の窓の子に出る。WinForms の独自の部品は、UIA では名前のない Pane になるので `Get-MsaaInfo` で読む。ContextMenuStrip の UIA の FindAll は、隠れた項目も返すので、画像で確かめる。
 - **UI スレッドの塞がり**: `Get-TreeViewInfo` などの SendMessage が返るまでの時間で測れる。道具の SendMessage は 5 秒で時間切れにして止める（`[MdxAppCheck.Win32]::TimeoutMs` で変えられる）。
@@ -84,7 +86,8 @@ $result.Stop.RealDataUnchanged   # False なら、ユーザーに報告する
 
 アプリの確認の外で、時間を取られたこと。
 
-- **build.ps1 の出力**: vstest の行は PowerShell の `*>` や Out-File では取れない。Bash から `pwsh -NoProfile -File ./build.ps1 > <ファイル> 2>&1` で取り、`成功:`・`合計数` の行を見る（日本語の一部は化ける）。
+- **build.ps1 の出力**: vstest の行は PowerShell の `*>` や Out-File では取れない。Bash から `pwsh -NoProfile -File ./build.ps1 > <ファイル> 2>&1` で取り、`成功:`・`合計数` の行を見る（日本語の一部は化ける）。Bash から `powershell.exe`（5.1）で呼ぶと、実行ポリシーで止まる（`pwsh` を使う）。
+- **利用者が画面を使っているとき**: 確かめの途中で前面が利用者のアプリになると、`Send-Keys` は送らずに止まる（そのための見張り。2026-12-12 に止まった）。前面を取り戻さず、メッセージだけで進められる確かめ（一覧の行のクリック・1 つのキー・WM_CLOSE。§3）に組み直す。本物のキー・マウスが要るものは 07 §3 に積む。
 - **性能テストの揺れ**: `NameSearchMeetsTarget`（Debug の目標 350 ms）は、PC の負荷で main でも落ちる。変えていない所の性能テストが落ちたら、`git worktree add --detach <一時フォルダ> main` の main で同じビルドを `-Detailed` で走らせて中央値を比べ、揺れならユーザーに報告する（黙って省かない）。
 - **Bash の書き込みと `\\`**: Bash の heredoc や `python -c` で書くと、`\\` が `\` に潰れる（`\\?\`・UNC・コミットメッセージ）。`\\` を含む文は Write・Edit で書き、コミットメッセージはファイルにして `git commit -F`。Python の普通の文字列の `\a`・`\b` は制御文字になるので、生の文字列（`r'...'`）を使い、`\x07`・`\x08` を grep で探す。
 - **改行**: Git Bash の `sed -i` は CRLF を LF にし、`grep -c $'\r$'` ではそれに気づけない。リポジトリのファイルは Edit で直し、改行は Python でバイトの `\r\n` と `\n` の数を比べる。

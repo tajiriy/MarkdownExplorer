@@ -113,7 +113,7 @@ Namespace Settings
         ''' 今の設定（current）の写しに、取り込む設定（imported）のページに出る項目を重ねた設定を返す（current は変えない）。includeIndexing が False なら、
         ''' 索引のルート・除外ルールも今のまま。今のまま残すもの:
         ''' - 端末ごとの値: 起動時のフォルダ、外部エディタ・ターミナル、起動のときに確かめない exe、独自 CSS のパス、記録しない場所、ウィンドウの位置・大きさ・分割・
-        '''   列の幅・倍率・パネルの表示、プレビューの位置（M4-81）、前回のフォルダ、更新の確認・飛ばした版・取得元・配布フォルダ（02 §11.5。M4-90）
+        '''   列の幅・倍率・パネルの表示、プレビューの位置（M4-81）、OS のプレビューハンドラで表示するか（M4-131）、前回のフォルダ、更新の確認・飛ばした版・取得元・配布フォルダ（02 §11.5。M4-90）
         ''' - ページに出ない値: 隠しファイルの表示、よく使うの表示の切り替え、前回の検索モード、前回の検索範囲、PDF 出力の設定（02 §7.6）、初回セットアップを
         '''   終えたか、知らない項目
         ''' </summary>
@@ -146,6 +146,7 @@ Namespace Settings
             merged.Preview.ShowFolderReadme = source.Preview.ShowFolderReadme
             merged.Preview.LoadExternalImages = source.Preview.LoadExternalImages
             merged.Preview.TextExtensions = source.Preview.TextExtensions
+            ' OS のプレビューハンドラで表示するか（UsePreviewHandlers）は PC ごと（入っているアプリが PC ごとに違う。02 §10。M4-131）
             ' ビューワ（独自 CSS のパスは端末ごと。ウィンドウの位置・パネル・倍率はページに出ない）
             merged.Viewer.Theme = source.Viewer.Theme
             merged.Viewer.Style = source.Viewer.Style

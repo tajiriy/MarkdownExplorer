@@ -157,6 +157,8 @@ Partial Class ExplorerForm
             _openableTarget = Nothing
             _downloadableTarget = Nothing
             _viewableTarget = Nothing
+            ' OS のプレビューハンドラの表示も終える（M4-134）
+            HideHandlerPreview()
             If _previewReady AndAlso _previewPage IsNot Nothing Then
                 ' 出していたファイルの URL も取り消す（ShowPreviewTarget と同じ。M2-07a）
                 _previewFiles.View.Revoke()
@@ -561,11 +563,12 @@ Partial Class ExplorerForm
 
     ''' <summary>
     ''' 出すものの種類ごとに、提供者へ渡す（02 §6.2。今は Markdown、テキスト・コード〔M2-32〕、画像〔M2-33〕、PDF〔M2-34〕、読まない項目とそのほかの
-    ''' ファイルのファイル情報〔M2-30〕、複数の件数と合計〔M2-30b〕、フォルダの README・中身の一覧〔M2-36〕）。
-    ''' 表示中のファイル自体の URL は、ここで取り消す（前の表示対象の URL に応えない。画像は新しく発行する。M2-07a）。
+    ''' ファイルのファイル情報〔M2-30〕、複数の件数と合計〔M2-30b〕、フォルダの README・中身の一覧〔M2-36〕、OS のプレビューハンドラ〔M4-134〕）。
+    ''' 表示中のファイル自体の URL は、ここで取り消す（前の表示対象の URL に応えない。画像は新しく発行する。M2-07a）。ハンドラの表示も、ここで終える。
     ''' </summary>
     Private Sub ShowPreviewTarget(target As PreviewTarget, version As Integer, Optional keepScroll As Boolean = False)
         If IsDisposed OrElse version <> _previewVersion OrElse _previewPage Is Nothing Then Return
+        HideHandlerPreview()
         ' 自動リロードでなければ、表示した版を忘れる（中身を出せたら覚え直す。M2-44a）
         If version <> _previewAutoVersion Then _previewStamp = Nothing
         ' 前に zip から取り出していたプレビューをやめる（M4-108）
@@ -579,7 +582,7 @@ Partial Class ExplorerForm
         ' zip の中のファイルは、取り出してから種類ごとの表示に渡す。そのほかの種類はファイル情報（取り出さないわけがあれば添える。02 §5.6。M4-108）
         If target.Archive IsNot Nothing Then
             Select Case target.Kind
-                Case PreviewKind.Markdown, PreviewKind.Text, PreviewKind.Image, PreviewKind.Pdf
+                Case PreviewKind.Markdown, PreviewKind.Text, PreviewKind.Image, PreviewKind.Pdf, PreviewKind.Handler
                     ShowArchivePreview(target, version, keepScroll)
                     Return
                 Case PreviewKind.Other
@@ -597,6 +600,9 @@ Partial Class ExplorerForm
                 ShowImagePreview(target, version)
             Case PreviewKind.Pdf
                 ShowPdfPreview(target, version)
+            Case PreviewKind.Handler
+                ' Office 等は OS のプレビューハンドラ（02 §6.2。M4-134）
+                ShowHandlerPreview(target, version)
             Case PreviewKind.Folder
                 LoadFolderPreview(target, version, keepScroll)
             Case PreviewKind.Unreachable
@@ -627,6 +633,9 @@ Partial Class ExplorerForm
     ''' </summary>
     Private Async Sub ShowFileInfo(target As PreviewTarget, version As Integer, note As String, canOpen As Boolean, Optional canDownload As Boolean = False,
                                    Optional canOpenInViewer As Boolean = False)
+        ' 待つ間に、同じ版で後から出したもの（ハンドラの準備中の後の失敗など。M4-134）があれば、こちらは出さない
+        _previewShowSerial += 1
+        Dim serial As Integer = _previewShowSerial
         Try
             ' ファイルに触れないので、ファイルごとにアイコンが違う種類（.exe・.lnk など）も、拡張子のアイコンにする（クラウドのみのファイルと同じ扱い）
             Dim key As String = IconKey.ForName(If(FolderPath.GetName(target.Path), target.Path), False, isCloudOnly:=True)
@@ -635,7 +644,7 @@ Partial Class ExplorerForm
                 typeAndIcon = Await StaWorker.RunAsync("PreviewFileInfo", Function() LoadFileInfoIcon(key))
                 _fileInfoIcons(key) = typeAndIcon
             End If
-            If IsDisposed OrElse version <> _previewVersion OrElse _previewPage Is Nothing Then Return
+            If IsDisposed OrElse version <> _previewVersion OrElse _previewPage Is Nothing OrElse serial <> _previewShowSerial Then Return
             ' ショートカットは、記録されたリンク先を出す（M2-30a。解決もリンク先の確かめもしない。.lnk は場所ごとの関所を通して読み、クラウドのみなら読まない）
             Dim linkTarget As String = Nothing
             Dim retry As Boolean = False
@@ -647,7 +656,7 @@ Partial Class ExplorerForm
                     Dim linkPath As String = target.Path
                     Try
                         Dim result As GateResult(Of String) = Await AppServices.PreviewReads.RunAsync(linkPath, Function() ShellLinkResolver.ReadTargetPathAsync(linkPath).GetAwaiter().GetResult())
-                        If IsDisposed OrElse version <> _previewVersion OrElse _previewPage Is Nothing Then Return
+                        If IsDisposed OrElse version <> _previewVersion OrElse _previewPage Is Nothing OrElse serial <> _previewShowSerial Then Return
                         ' 時間切れ・前の読み込みが返っていないときは、次の選択の通知・F5 で読み直す（M2-29 の Markdown と同じ。07 §1 #128）
                         If result.Outcome = GateOutcome.TimedOut Then
                             note = JoinNote(note, "時間内にリンク先を読めませんでした（この場所が応答しません）。")
@@ -664,7 +673,7 @@ Partial Class ExplorerForm
                                                TypeOf ex Is ArgumentException
                         ' 壊れている・アクセス拒否・ないなど（想定内。COM の HRESULT はいろいろな例外になる）
                         AppServices.Log.Write(LogLevel.Info, "プレビューでショートカットを読めなかった: " & linkPath & "（" & ex.GetType().Name & "）")
-                        If IsDisposed OrElse version <> _previewVersion OrElse _previewPage Is Nothing Then Return
+                        If IsDisposed OrElse version <> _previewVersion OrElse _previewPage Is Nothing OrElse serial <> _previewShowSerial Then Return
                         note = JoinNote(note, "ショートカットを読めませんでした。")
                     End Try
                 End If
@@ -686,6 +695,11 @@ Partial Class ExplorerForm
             ShowPreviewNotice(version, If(target.Kind = PreviewKind.Unreachable, target.DescribeUnreachable(), If(note, "プレビューできない種類です。")))
         End Try
     End Sub
+
+    ''' <summary>
+    ''' ファイル情報・知らせを出した回数（待ってから出すファイル情報が、待つ間に同じ版で後から出したものを上書きしないように。M4-134）。
+    ''' </summary>
+    Private _previewShowSerial As Integer
 
     ''' <summary>添える文をつなぐ（どちらかが空なら、もう一方）。</summary>
     Private Shared Function JoinNote(first As String, second As String) As String
@@ -809,6 +823,8 @@ Partial Class ExplorerForm
         If selected = 0 Then Return PreviewTarget.None
         Dim extensions As IEnumerable(Of String) = AppServices.Settings.General.MarkdownExtensions
         Dim textExtensions As IEnumerable(Of String) = AppServices.Settings.Preview.TextExtensions
+        ' Office 等を OS のプレビューハンドラで出すか（設定。M4-134）
+        Dim hasHandler As Func(Of String, Boolean) = HandlerLookup()
         If selected > 1 Then
             Dim count As Integer
             Dim total As Long
@@ -834,10 +850,10 @@ Partial Class ExplorerForm
             If IsZipResultRow(row) Then
                 Dim location As Core.Archives.ArchivePath = ArchiveLocationOf(row.FullPath)
                 If location Is Nothing OrElse location.IsRoot Then Return PreviewTarget.None
-                Return PreviewTarget.ForArchiveItem(location, row.IsFolder, row.Size, row.LastWriteTimeUtc, extensions, textExtensions:=textExtensions)
+                Return PreviewTarget.ForArchiveItem(location, row.IsFolder, row.Size, row.LastWriteTimeUtc, extensions, textExtensions:=textExtensions, hasHandler:=hasHandler)
             End If
             Return PreviewTarget.ForItem(row.FullPath, row.IsFolder, row.Size, row.LastWriteTimeUtc, extensions,
-                                         isCloudOnly:=(row.Flags And Core.Index.EntryFlags.CloudOnly) <> 0, textExtensions:=textExtensions)
+                                         isCloudOnly:=(row.Flags And Core.Index.EntryFlags.CloudOnly) <> 0, textExtensions:=textExtensions, hasHandler:=hasHandler)
         End If
         If _contents Is Nothing OrElse index >= _contents.Entries.Count Then Return PreviewTarget.None
         Dim entry As FileEntry = _contents.Entries(index)
@@ -845,10 +861,11 @@ Partial Class ExplorerForm
         If IsInZip Then
             Dim location As Core.Archives.ArchivePath = ArchiveLocationOf(IO.Path.Combine(_contents.Path, entry.Name))
             If location Is Nothing OrElse location.IsRoot Then Return PreviewTarget.None
-            Return PreviewTarget.ForArchiveItem(location, entry.IsDirectory, entry.Size, entry.LastWriteTimeUtc, extensions, textExtensions:=textExtensions)
+            Return PreviewTarget.ForArchiveItem(location, entry.IsDirectory, entry.Size, entry.LastWriteTimeUtc, extensions, textExtensions:=textExtensions,
+                                                hasHandler:=hasHandler)
         End If
         Return PreviewTarget.ForItem(IO.Path.Combine(_contents.Path, entry.Name), entry.IsDirectory, entry.Size, entry.LastWriteTimeUtc, extensions,
-                                     isCloudOnly:=entry.IsCloudOnly, textExtensions:=textExtensions)
+                                     isCloudOnly:=entry.IsCloudOnly, textExtensions:=textExtensions, hasHandler:=hasHandler)
     End Function
 
     ''' <summary>
@@ -1190,6 +1207,8 @@ Partial Class ExplorerForm
     ''' </summary>
     Private Sub ShowPreviewNotice(version As Integer, text As String, Optional retry As Boolean = False)
         If IsDisposed OrElse version <> _previewVersion OrElse _previewPage Is Nothing Then Return
+        ' 待っているファイル情報があれば、出さない（M4-134）
+        _previewShowSerial += 1
         _previewRetry = retry
         ' 一時的に読めなかったときは、出せていないことにする（同じ項目へ戻したときにも、また読む）
         If retry Then _shownTarget = Nothing
@@ -1207,6 +1226,8 @@ Partial Class ExplorerForm
         _previewScheduler.Cancel()
         ' zip から取り出しているプレビューもやめる（M4-108）
         CancelArchivePreview()
+        ' OS のプレビューハンドラの表示を終えて、ハンドラ専用のスレッドを終える（M4-134）
+        DisposeHandlerHost()
     End Sub
 
     ' ---- 表示中のファイルの自動リロード（02 §7.4・§8、04 §4.4。M2-44a。監視と知らせのまとめは DocumentReloadWatcher。M3-00f） ----
@@ -1305,7 +1326,8 @@ Partial Class ExplorerForm
         Dim target As PreviewTarget = _previewTarget
         If entry IsNot Nothing AndAlso Not entry.IsDirectory Then
             Dim refreshed As PreviewTarget = PreviewTarget.ForItem(target.Path, False, entry.Size, entry.LastWriteTimeUtc, AppServices.Settings.General.MarkdownExtensions,
-                                                                   isCloudOnly:=entry.IsCloudOnly, textExtensions:=AppServices.Settings.Preview.TextExtensions)
+                                                                   isCloudOnly:=entry.IsCloudOnly, textExtensions:=AppServices.Settings.Preview.TextExtensions,
+                                                                   hasHandler:=HandlerLookup())
             If refreshed.SameAs(target) Then target = refreshed
         End If
         AppServices.Log.Write(LogLevel.Debug, "プレビュー: 表示中のファイルが変わったので読み直す: " & target.Path)
