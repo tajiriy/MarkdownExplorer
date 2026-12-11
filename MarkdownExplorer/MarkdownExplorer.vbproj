@@ -139,6 +139,7 @@
     <Compile Include="Platform\ShellOpenWith.vb" />
     <Compile Include="Platform\ShellProperties.vb" />
     <Compile Include="Platform\ShellReveal.vb" />
+    <Compile Include="Platform\ShortcutCreator.vb" />
     <Compile Include="Platform\StaWorker.vb" />
     <Compile Include="Platform\StorageVolumes.vb" />
     <Compile Include="Platform\ListRowSpacer.vb" />
@@ -192,6 +193,10 @@
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="UI\Explorer\ExplorerForm.Shortcuts.vb">
+      <DependentUpon>ExplorerForm.vb</DependentUpon>
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="UI\Explorer\ExplorerForm.ShortcutFiles.vb">
       <DependentUpon>ExplorerForm.vb</DependentUpon>
       <SubType>Form</SubType>
     </Compile>

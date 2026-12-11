@@ -157,10 +157,10 @@ Partial Public Class ExplorerForm
     End Function
 
     ''' <summary>
-    ''' ZIP ファイルに圧縮できる選択か（02 §5.6）: 操作の対象（paths。見出し・未接続の行を除く）が選んだ行（selected）のすべてで、親フォルダがすべて同じ。
-    ''' ドライブの直下・共有を含む選択では出さない。
+    ''' ZIP ファイルに圧縮できる・ショートカットを作れる選択か（02 §5.4・§5.6。M4-105・M4-113）: 操作の対象（paths。見出し・未接続の行を除く）が選んだ行
+    ''' （selected）のすべてで、親フォルダがすべて同じ。ドライブの直下・共有を含む選択では出さない。
     ''' </summary>
-    Private Shared Function CanCompress(paths As List(Of String), selected As List(Of String)) As Boolean
+    Private Shared Function IsSameParentSelection(paths As List(Of String), selected As List(Of String)) As Boolean
         If paths.Count = 0 OrElse selected.Count <> paths.Count Then Return False
         Dim parents As List(Of String) = selected.Select(Function(path) FolderPath.GetParent(path)).ToList()
         If parents.Any(Function(parent) parent Is Nothing) Then Return False
@@ -180,7 +180,7 @@ Partial Public Class ExplorerForm
         End If
         Dim paths As List(Of String) = SelectedItemsForOperation()
         Dim pinItems As List(Of Tuple(Of String, Boolean)) = If(ItemList.SelectedIndices.Count = 0, New List(Of Tuple(Of String, Boolean))(), SelectedItemsForPin())
-        If Not CanCompress(paths, pinItems.Select(Function(item) item.Item1).ToList()) Then
+        If Not IsSameParentSelection(paths, pinItems.Select(Function(item) item.Item1).ToList()) Then
             MessageLabel.Text = "ZIP ファイルに圧縮できるのは、同じフォルダの項目だけです"
             Return
         End If

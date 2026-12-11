@@ -287,18 +287,33 @@ Partial Public Class ExplorerForm
     ''' <summary>名前を変えた・作った項目を、読み直しの後で選ぶ期限（秒。変更の監視の読み直しは、ふつう 1 秒ほどで来る）。</summary>
     Private Const SelectAfterReloadSeconds As Integer = 10
 
-    ''' <summary>読み直しの後で選ぶ項目（名前を変えた・作った項目。M3-16・M3-17）。</summary>
+    ''' <summary>読み直しの後で選ぶ項目（名前を変えた・作った項目。M3-16・M3-17。作ったショートカットは複数。M4-113）。</summary>
     Private NotInheritable Class ReloadSelection
 
         Friend Sub New(folder As String, name As String, rename As Boolean)
+            Me.New(folder, New List(Of String) From {name}, rename)
+        End Sub
+
+        ''' <summary>names は選ぶ項目の名前（1 つ以上。すべて選び、フォーカスは最初の項目）。rename は 1 つのときだけ効く。</summary>
+        Friend Sub New(folder As String, names As IList(Of String), rename As Boolean)
+            If names Is Nothing OrElse names.Count = 0 Then Throw New ArgumentException("選ぶ項目がありません。", NameOf(names))
             Me.Folder = folder
-            Me.Name = name
-            Me.Rename = rename
+            Me.Names = New List(Of String)(names).AsReadOnly()
+            Me.Rename = rename AndAlso names.Count = 1
             Me.Expires = DateTime.UtcNow.AddSeconds(SelectAfterReloadSeconds)
         End Sub
 
         Friend ReadOnly Property Folder As String
+
+        ''' <summary>選ぶ項目の名前（最初の 1 つ。フォーカスを置く項目）。</summary>
         Friend ReadOnly Property Name As String
+            Get
+                Return Names(0)
+            End Get
+        End Property
+
+        ''' <summary>選ぶ項目の名前（すべて）。</summary>
+        Friend ReadOnly Property Names As IReadOnlyList(Of String)
 
         ''' <summary>選んだら、続けて名前を編集する（新しいフォルダ）。</summary>
         Friend ReadOnly Property Rename As Boolean
@@ -322,7 +337,7 @@ Partial Public Class ExplorerForm
             _selectAfterReload = Nothing
             Return
         End If
-        If Not String.Equals(path, pending.Folder, StringComparison.OrdinalIgnoreCase) OrElse Not SelectEntry(pending.Name) Then Return
+        If Not String.Equals(path, pending.Folder, StringComparison.OrdinalIgnoreCase) OrElse Not SelectEntries(pending.Names) Then Return
         _selectAfterReload = Nothing
         If pending.Rename Then
             ' 待つ間に、ほかのフォルダへ移った・ほかの項目を選んだなら始めない

@@ -1225,6 +1225,35 @@ Public Class ExplorerForm
     End Function
 
     ''' <summary>
+    ''' 名前の項目をすべて選び、一覧の並びで最初の項目にフォーカスを置いて見える位置へ動かす（すべて選んだら True。作ったショートカット。M4-113）。1 つでも
+    ''' 一覧になければ（まだ読み直しに出ていない）、何もせずに False（次の読み直しで選ぶ）。
+    ''' </summary>
+    Private Function SelectEntries(names As IReadOnlyList(Of String)) As Boolean
+        If names Is Nothing OrElse names.Count = 0 OrElse IsShowingResults Then Return False
+        If names.Count = 1 Then Return SelectEntry(names(0))
+        Dim indexes As New List(Of Integer)()
+        For Each name As String In names
+            Dim found As Integer = -1
+            For index As Integer = 0 To _contents.Entries.Count - 1
+                If String.Equals(_contents.Entries(index).Name, name, StringComparison.OrdinalIgnoreCase) Then
+                    found = index
+                    Exit For
+                End If
+            Next
+            If found < 0 Then Return False
+            indexes.Add(found)
+        Next
+        ItemList.SelectedIndices.Clear()
+        For Each index As Integer In indexes
+            ItemList.SelectedIndices.Add(index)
+        Next
+        Dim first As Integer = indexes.Min()
+        ItemList.Items(first).Focused = True
+        ItemList.EnsureVisible(first)
+        Return True
+    End Function
+
+    ''' <summary>
     ''' 履歴の 1 項目。フォルダと、そこを離れたときにフォーカスのあった項目の名前。検索結果・候補の表示の項目（M1-89）は、その表示（searchView）と、
     ''' その表示を出していたときの表示中のフォルダ（path）。
     ''' </summary>
@@ -1687,6 +1716,12 @@ Public Class ExplorerForm
     ''' <summary>パンくずの階層をドラッグした（その後のクリックで、その階層へ移らない。次に押したとき・ドラッグの後にパンくずを作り直すときに消す。M4-99）。</summary>
     Private _breadcrumbDragged As Boolean
 
+    ''' <summary>
+    ''' いまドラッグしているパンくずの階層のパス（どのウィンドウのパンくずでも。ドラッグしていなければ Nothing。M4-115）。ドラッグの間（DoDragDrop の中）だけ入れる。
+    ''' ドラッグはマウスで 1 つしかできないので、入っている間に一覧に来るドラッグはこれ。ウィンドウはすべて UI スレッドにあるので、UI スレッドでだけ読み書きする。
+    ''' </summary>
+    Private Shared _draggingBreadcrumbPath As String
+
     ''' <summary>パンくずの階層のボタンを押した。左ボタンなら、ドラッグを始められるように、押した位置と階層のパスを覚える（M4-99）。</summary>
     Private Sub BreadcrumbButton_MouseDown(sender As Object, e As MouseEventArgs)
         _breadcrumbDragged = False
@@ -1713,8 +1748,8 @@ Public Class ExplorerForm
     ''' <summary>
     ''' パンくずの階層を押したまま、OS のドラッグの距離を超えて動かしたら、その階層のフォルダをドラッグで渡す（02 §5.1。M4-99）。ファイルドロップ形式の
     ''' リンクだけを許す（ほかのアプリに落としてもフォルダはコピー・移動しない。標準エクスプローラのアドレスバーと同じ）。サイドバーのクイックアクセスの節に
-    ''' 落とすとピン留めする（ピン留めはサイドバーが受けて行う）。ドラッグした後は、どこで離しても（Esc でやめても）その階層へ移らない
-    ''' （パンくずを作り直して、ボタンを押した状態も捨てる）。
+    ''' 落とすとピン留めする（ピン留めはサイドバーが受けて行う）。一覧に落とすと、表示中のフォルダにショートカットを作る（一覧が受けて行う。M4-115）。
+    ''' ドラッグした後は、どこで離しても（Esc でやめても）その階層へ移らない（パンくずを作り直して、ボタンを押した状態も捨てる）。
     ''' </summary>
     Private Sub StartBreadcrumbDragIfMoved()
         Dim path As String = _breadcrumbDragPath
@@ -1728,7 +1763,13 @@ Public Class ExplorerForm
         If area.Contains(Control.MousePosition) Then Return
         _breadcrumbDragPath = Nothing
         _breadcrumbDragged = True
-        BreadcrumbToolStrip.DoDragDrop(New DataObject(DataFormats.FileDrop, New String() {path}), DragDropEffects.Link)
+        ' ドラッグしている間だけ、アプリの中のパンくずのドラッグだと分かるようにする（一覧はこれだけを受ける。M4-115）。ほかのアプリに渡す中身は変えない
+        _draggingBreadcrumbPath = path
+        Try
+            BreadcrumbToolStrip.DoDragDrop(New DataObject(DataFormats.FileDrop, New String() {path}), DragDropEffects.Link)
+        Finally
+            _draggingBreadcrumbPath = Nothing
+        End Try
         If IsDisposed Then Return
         ' ボタンのイベントの中なので、作り直すのは後で（Esc でやめて、まだ押しているときも、離す前に作り直すので、クリックにならない）
         BeginInvoke(New MethodInvoker(

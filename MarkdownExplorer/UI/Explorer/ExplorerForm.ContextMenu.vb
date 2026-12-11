@@ -351,7 +351,7 @@ Partial Public Class ExplorerForm
 
     ''' <summary>
     ''' 一覧の空いた所の右クリック（何も選んでいないときのアプリケーションキーも）で、アプリのメニューを出す（02 §5.5。07 §1 の 314。M4-71）: 新規作成 ▸
-    ''' （フォルダー・テキスト ドキュメント・Markdown）、貼り付け、最新の情報に更新、ビューワで開く（M4-101）・VS Code で開く（VS Code が見つからなければ出さない。
+    ''' （フォルダー・ショートカット〔OS のウィザード。M4-114〕・テキスト ドキュメント・Markdown）、貼り付け、最新の情報に更新、ビューワで開く（M4-101）・VS Code で開く（VS Code が見つからなければ出さない。
     ''' M4-97）・ターミナルで開く・ピン留め・パスのコピー・プロパティ（どれも表示中のフォルダ。キーと同じ処理で、何も選んでいないときは表示中のフォルダに効く）。検索結果・候補の表示（どこに作るかが見えない）と、ふだんのフォルダで
     ''' ない表示では出さない。OS 標準の背景のメニューは出さない（07 §4 の 8）。選ばれたら、表示中のフォルダが替わっていない・項目を選んでいないことを
     ''' 確かめてから呼ぶ。
@@ -373,13 +373,16 @@ Partial Public Class ExplorerForm
             {8, AddressOf CopySelectionPaths},
             {9, AddressOf ShowProperties},
             {10, Sub() OpenFolderInVsCode(folder, Nothing)},
-            {11, Sub() OpenFolderInViewer(folder, Nothing)}}
+            {11, Sub() OpenFolderInViewer(folder, Nothing)},
+            {12, AddressOf CreateShortcutWithWizard}}
         Dim command As Integer
         _showingContextMenu = True
         Try
             Using menu As New PopupMenu()
                 Dim create As PopupMenu = menu.AddSubmenu("新規作成")
                 create.Add(1, "フォルダー" & vbTab & "Ctrl+Shift+N")
+                create.Add(12, "ショートカット")
+                create.AddSeparator()
                 create.Add(2, "テキスト ドキュメント")
                 create.Add(3, "Markdown")
                 menu.AddSeparator()
@@ -475,7 +478,7 @@ Partial Public Class ExplorerForm
         ' 3 の群の先頭に「ZIP ファイルに圧縮する」（親フォルダが同じ 1 つ以上。OS 標準のメニューには足さない〔「送る」と重なる〕。02 §5.5・§5.6。M4-105）
         ' 続けて「すべて展開」（zip ファイル 1 つ。02 §5.5・§5.6。M4-109）
         Dim zipGroup As New List(Of AppMenuItem)()
-        If CanCompress(paths, selected) Then zipGroup.Add(New AppMenuItem("ZIP ファイルに圧縮する", AddressOf CompressSelection))
+        If IsSameParentSelection(paths, selected) Then zipGroup.Add(New AppMenuItem("ZIP ファイルに圧縮する", AddressOf CompressSelection))
         Dim selectedItems As List(Of Tuple(Of String, Boolean)) = SelectedItemsForPin()
         If paths.Count = 1 AndAlso CanExtractAll(selectedItems) AndAlso String.Equals(paths(0), selectedItems(0).Item1, StringComparison.OrdinalIgnoreCase) Then
             Dim zipPath As String = paths(0)
@@ -546,14 +549,16 @@ Partial Public Class ExplorerForm
     End Function
 
     ''' <summary>
-    ''' 編集の群（02 §5.5 の 2）: 切り取り・コピー・削除（操作できる項目がなければ薄く）、名前の変更（1 つのとき。変えられない項目では薄く）。キーと同じ処理を呼ぶ。
+    ''' 編集の群（02 §5.5 の 2）: 切り取り・コピー・削除（操作できる項目がなければ薄く）、ショートカットの作成（親フォルダが同じ 1 つ以上。標準エクスプローラの
+    ''' 従来のメニューと同じく、コピーと削除の間。M4-113）、名前の変更（1 つのとき。変えられない項目では薄く）。キーと同じ処理を呼ぶ。
     ''' </summary>
     Private Function EditMenuItems(paths As List(Of String), selected As List(Of String)) As List(Of AppMenuItem)
         Dim canOperate As Boolean = paths.Count > 0
         Dim items As New List(Of AppMenuItem) From {
             New AppMenuItem("切り取り" & vbTab & "Ctrl+X", Sub() CopySelection(cut:=True), canOperate),
-            New AppMenuItem("コピー" & vbTab & "Ctrl+C", Sub() CopySelection(cut:=False), canOperate),
-            New AppMenuItem("削除" & vbTab & "Delete", Sub() DeleteSelection(toRecycleBin:=True), canOperate)}
+            New AppMenuItem("コピー" & vbTab & "Ctrl+C", Sub() CopySelection(cut:=False), canOperate)}
+        If IsSameParentSelection(paths, selected) Then items.Add(New AppMenuItem("ショートカットの作成", AddressOf CreateShortcutsForSelection))
+        items.Add(New AppMenuItem("削除" & vbTab & "Delete", Sub() DeleteSelection(toRecycleBin:=True), canOperate))
         If selected.Count = 1 Then
             Dim isFolder As Boolean
             Dim renamable As Boolean = RenameCandidateAt(FocusedSelectedIndex(), isFolder) IsNot Nothing
