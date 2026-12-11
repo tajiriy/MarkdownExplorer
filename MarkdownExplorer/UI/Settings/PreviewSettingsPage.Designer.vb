@@ -39,6 +39,9 @@ Partial Class PreviewSettingsPage
         Me.DelayNoteLabel = New System.Windows.Forms.Label()
         Me.ReadmeCaptionLabel = New System.Windows.Forms.Label()
         Me.ReadmeCheckBox = New System.Windows.Forms.CheckBox()
+        Me.HandlersCaptionLabel = New System.Windows.Forms.Label()
+        Me.HandlersCheckBox = New System.Windows.Forms.CheckBox()
+        Me.HandlersNoteLabel = New System.Windows.Forms.Label()
         Me.ImagesCaptionLabel = New System.Windows.Forms.Label()
         Me.ImagesCheckBox = New System.Windows.Forms.CheckBox()
         Me.ImagesNoteLabel = New System.Windows.Forms.Label()
@@ -331,11 +334,46 @@ Partial Class PreviewSettingsPage
         Me.ExtensionsNoteLabel.Text = "空白で区切ります。Markdown の拡張子（全般のページ）は Markdown として出します。"
         Me.ExtensionsNoteLabel.TextAlign = System.Drawing.ContentAlignment.MiddleLeft
         '
+        'HandlersCaptionLabel
+        '
+        Me.HandlersCaptionLabel.Dock = System.Windows.Forms.DockStyle.Top
+        Me.HandlersCaptionLabel.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
+        Me.HandlersCaptionLabel.Location = New System.Drawing.Point(0, 528)
+        Me.HandlersCaptionLabel.Name = "HandlersCaptionLabel"
+        Me.HandlersCaptionLabel.Padding = New System.Windows.Forms.Padding(0, 6, 0, 0)
+        Me.HandlersCaptionLabel.Size = New System.Drawing.Size(600, 30)
+        Me.HandlersCaptionLabel.TabIndex = 17
+        Me.HandlersCaptionLabel.Text = "Office 等"
+        '
+        'HandlersCheckBox
+        '
+        Me.HandlersCheckBox.Dock = System.Windows.Forms.DockStyle.Top
+        Me.HandlersCheckBox.Location = New System.Drawing.Point(0, 558)
+        Me.HandlersCheckBox.Name = "HandlersCheckBox"
+        Me.HandlersCheckBox.Padding = New System.Windows.Forms.Padding(3, 0, 0, 0)
+        Me.HandlersCheckBox.Size = New System.Drawing.Size(600, 24)
+        Me.HandlersCheckBox.TabIndex = 18
+        Me.HandlersCheckBox.Text = "Excel・Word などのファイルを、OS のプレビューハンドラでプレビューする"
+        Me.HandlersCheckBox.UseVisualStyleBackColor = True
+        '
+        'HandlersNoteLabel
+        '
+        Me.HandlersNoteLabel.Dock = System.Windows.Forms.DockStyle.Top
+        Me.HandlersNoteLabel.ForeColor = System.Drawing.SystemColors.GrayText
+        Me.HandlersNoteLabel.Location = New System.Drawing.Point(0, 582)
+        Me.HandlersNoteLabel.Name = "HandlersNoteLabel"
+        Me.HandlersNoteLabel.Size = New System.Drawing.Size(600, 56)
+        Me.HandlersNoteLabel.TabIndex = 19
+        Me.HandlersNoteLabel.Text = "標準エクスプローラのプレビューと同じ仕組みで、選ぶたびに Office などのアプリを裏で起動して表示します（Word のプロセスは、表示を終えた後も残ります）。インターネットから来たファイルは表示しません。この PC だけの設定です（設定のエクスポートでは移しません）。"
+        '
         'PreviewSettingsPage
         '
         Me.AutoScaleDimensions = New System.Drawing.SizeF(96.0!, 96.0!)
         Me.AutoScaleMode = System.Windows.Forms.AutoScaleMode.Dpi
         Me.AutoScroll = True
+        Me.Controls.Add(Me.HandlersNoteLabel)
+        Me.Controls.Add(Me.HandlersCheckBox)
+        Me.Controls.Add(Me.HandlersCaptionLabel)
         Me.Controls.Add(Me.ExtensionsButtonPanel)
         Me.Controls.Add(Me.ExtensionsTextBox)
         Me.Controls.Add(Me.ExtensionsCaptionLabel)
@@ -355,7 +393,7 @@ Partial Class PreviewSettingsPage
         Me.Controls.Add(Me.PositionCaptionLabel)
         Me.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
         Me.Name = "PreviewSettingsPage"
-        Me.Size = New System.Drawing.Size(600, 528)
+        Me.Size = New System.Drawing.Size(600, 638)
         Me.PositionPanel.ResumeLayout(False)
         Me.PositionPanel.PerformLayout()
         Me.LimitPanel.ResumeLayout(False)
@@ -396,4 +434,7 @@ Partial Class PreviewSettingsPage
     Friend WithEvents RightRadioButton As System.Windows.Forms.RadioButton
     Friend WithEvents BottomRadioButton As System.Windows.Forms.RadioButton
     Friend WithEvents PositionNoteLabel As System.Windows.Forms.Label
+    Friend WithEvents HandlersCaptionLabel As System.Windows.Forms.Label
+    Friend WithEvents HandlersCheckBox As System.Windows.Forms.CheckBox
+    Friend WithEvents HandlersNoteLabel As System.Windows.Forms.Label
 End Class
