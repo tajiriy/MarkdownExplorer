@@ -71,8 +71,9 @@ Partial Public Class ExplorerForm
                 Return True
             End If
         End If
-        If InZipView Then
-            ' zip の中は、zip の中のメニュー（OS 標準のメニューは出さない。Shift でも同じ。02 §5.5。M4-106）
+        If InZipView OrElse ZipResultsSelected Then
+            ' zip の中は、zip の中のメニュー（OS 標準のメニューは出さない。Shift でも同じ。02 §5.5。M4-106）。検索結果の zip の中の項目も（M4-112。
+            ' 検索結果の空いた所は、上で何も出さずに戻っている）
             If blank Then ShowZipBackgroundMenu(position) Else ShowZipItemMenu(position)
         ElseIf blank Then
             ShowBackgroundMenu(position)

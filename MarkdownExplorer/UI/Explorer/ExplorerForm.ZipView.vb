@@ -21,17 +21,12 @@ Partial Public Class ExplorerForm
     ''' <summary>zip の中の項目の切り取り・ドラッグの知らせ（02 §5.6）。</summary>
     Private Const ZipCutNotice As String = "zip の中の項目は、コピー（Ctrl+C）と貼り付けで取り出せます"
 
-    ''' <summary>
-    ''' zip の中で、範囲「このフォルダ以下」「このフォルダ直下」で名前を探したときの知らせ（M4-112 で zip の中を探すまで。07 §1 の 351）。
-    ''' </summary>
-    Private Const ZipScopeSearchNotice As String = "zip の中は、まだ名前で探せません。範囲を「全体」にすると、索引の中を探せます。"
-
     ''' <summary>zip の中で、範囲「このフォルダ以下」「このフォルダ直下」で本文を探したときの知らせ（02 §5.6）。</summary>
     Private Const ZipScopeFullTextNotice As String = "zip の中は本文検索の対象外です。範囲を「全体」にすると、索引の中を探せます。"
 
     ''' <summary>
-    ''' 範囲 scope で探せない（zip の中を出していて、範囲が「全体」でない）なら、探さずに一覧に notice を出して True を返す。索引には zip の中の項目がなく、
-    ''' 「直下」の一時の索引（読み込み済みの一覧から作る）は zip の中のパスを実在のパスとして結果に出してしまうため（M4-112 まで。07 §1 の 351）。
+    ''' 範囲 scope で探せない（zip の中を出していて、範囲が「全体」でない）なら、探さずに一覧に notice を出して True を返す（本文検索。本文索引には zip の中の
+    ''' 文書がない。02 §5.6。名前検索は zip の目録から探す。M4-112）。
     ''' </summary>
     Private Function RefuseScopedSearchInZip(scope As SearchScope, notice As String) As Boolean
         If scope = SearchScope.All OrElse Not IsInZip Then Return False
@@ -83,9 +78,12 @@ Partial Public Class ExplorerForm
         Return isFolder AndAlso _archive IsNot Nothing AndAlso String.Equals(path, _archive.ZipPath, StringComparison.OrdinalIgnoreCase)
     End Function
 
-    ''' <summary>一覧に zip の中を出しているなら、zip の中で使えない操作として、ステータスバーに notice を出して True（02 §5.6）。</summary>
+    ''' <summary>
+    ''' 一覧に zip の中を出している、または検索結果で zip の中の項目を選んでいる（M4-112）なら、zip の中で使えない操作として、ステータスバーに notice を出して
+    ''' True（02 §5.6）。
+    ''' </summary>
     Private Function RefuseInZipView(Optional notice As String = ZipUnavailableNotice) As Boolean
-        If Not InZipView Then Return False
+        If Not InZipView AndAlso Not ZipResultsSelected Then Return False
         MessageLabel.Text = notice
         Return True
     End Function
@@ -155,42 +153,52 @@ Partial Public Class ExplorerForm
     ''' zip の中を出しているときの、項目の右クリックのメニュー（02 §5.5 の「zip の中の右クリック」。M4-106・M4-108・M4-109・M4-111）: 開く・新しいタブで開く・
     ''' 新しいウィンドウで開く（フォルダ 1 つ）、開く（Markdown 以外のファイル 1 つ。取り出して既定のアプリで）、ビューワで開く・新しいウィンドウで開く
     ''' （Markdown 1 つ。取り出して）、コピー（取り出してクリップボードへ）・削除・名前の変更（1 つ）、パスのコピー。「その他のオプションを確認」は出さない
-    ''' （Shift でも、このメニュー）。
+    ''' （Shift でも、このメニュー）。zip の中で探した検索結果の行（M4-112）では、1 つなら「場所を開く」を足し、削除・名前の変更は出さない。
     ''' </summary>
     Private Sub ShowZipItemMenu(position As Point)
         If IsDisposed OrElse IsRenaming() OrElse _showingContextMenu OrElse ItemList.SelectedIndices.Count = 0 Then Return
         Dim selected As List(Of Tuple(Of String, Boolean)) = SelectedItemsForPin()
         If selected.Count = 0 Then Return
         Dim folder As String = CurrentFolder
+        ' 検索結果の zip の中の項目（M4-112）: 場所を開くを足し、削除・名前の変更は出さない（zip の中のフォルダで行う）。Ctrl+Enter は場所を開く
+        Dim results As Boolean = IsShowingResults
+        Dim rows As List(Of SearchResultRow) = _resultRows
+        Dim elsewhereKey As String = If(results, "", vbTab & "Ctrl+Enter")
         Dim paths As List(Of String) = selected.Select(Function(item) item.Item1).ToList()
         Dim items As New List(Of AppMenuItem)()
         If selected.Count = 1 AndAlso selected(0).Item2 Then
             ' 行の番号は、実行するときに引き直す（メニューを出している間に並びが替わっても、選んでいる項目を開く）
             items.Add(New AppMenuItem("開く" & vbTab & "Enter", AddressOf OpenFocusedSelection))
-            items.Add(New AppMenuItem("新しいタブで開く" & vbTab & "Ctrl+Enter", Sub() OpenIndexElsewhere(FocusedSelectedIndex(), newTab:=True)))
+            If results Then items.Add(New AppMenuItem("場所を開く" & vbTab & "Ctrl+Enter", Sub() OpenSelectedResult(location:=True)))
+            items.Add(New AppMenuItem("新しいタブで開く" & elsewhereKey, Sub() OpenIndexElsewhere(FocusedSelectedIndex(), newTab:=True)))
             items.Add(New AppMenuItem("新しいウィンドウで開く", Sub() OpenIndexElsewhere(FocusedSelectedIndex(), newTab:=False)))
             items.Add(Nothing)
         ElseIf selected.Count = 1 Then
             ' ファイルは、取り出してから開く（M4-108）
             If IsMarkdownName(FolderPath.GetName(selected(0).Item1)) Then
                 items.Add(New AppMenuItem("ビューワで開く" & vbTab & "Enter", AddressOf OpenFocusedSelection))
-                items.Add(New AppMenuItem("新しいウィンドウで開く" & vbTab & "Ctrl+Enter", Sub() OpenIndexElsewhere(FocusedSelectedIndex(), newTab:=False)))
+                If results Then items.Add(New AppMenuItem("場所を開く" & vbTab & "Ctrl+Enter", Sub() OpenSelectedResult(location:=True)))
+                items.Add(New AppMenuItem("新しいウィンドウで開く" & elsewhereKey, Sub() OpenIndexElsewhere(FocusedSelectedIndex(), newTab:=False)))
             Else
                 items.Add(New AppMenuItem("開く" & vbTab & "Enter", AddressOf OpenFocusedSelection))
+                If results Then items.Add(New AppMenuItem("場所を開く" & vbTab & "Ctrl+Enter", Sub() OpenSelectedResult(location:=True)))
             End If
             items.Add(Nothing)
         End If
         items.Add(New AppMenuItem("コピー" & vbTab & "Ctrl+C", Sub() CopySelection(False)))
-        items.Add(New AppMenuItem("削除" & vbTab & "Delete", Sub() DeleteSelection(toRecycleBin:=True)))
-        ' メニューが閉じてから編集を始める（M4-111）
-        If selected.Count = 1 Then items.Add(New AppMenuItem("名前の変更" & vbTab & "F2", Sub() BeginInvoke(New MethodInvoker(AddressOf BeginRename))))
+        If Not results Then
+            items.Add(New AppMenuItem("削除" & vbTab & "Delete", Sub() DeleteSelection(toRecycleBin:=True)))
+            ' メニューが閉じてから編集を始める（M4-111）
+            If selected.Count = 1 Then items.Add(New AppMenuItem("名前の変更" & vbTab & "F2", Sub() BeginInvoke(New MethodInvoker(AddressOf BeginRename))))
+        End If
         items.Add(Nothing)
         items.Add(New AppMenuItem("パスのコピー" & vbTab & "Ctrl+Shift+C", AddressOf CopySelectionPaths))
         TrackZipMenu(position, items,
                      Function()
                          Dim current As List(Of String) = SelectedItemsForPin().Select(Function(item) item.Item1).ToList()
-                         Return InZipView AndAlso String.Equals(CurrentFolder, folder, StringComparison.OrdinalIgnoreCase) AndAlso current.Count = paths.Count AndAlso
-                                Not current.Except(paths, StringComparer.OrdinalIgnoreCase).Any()
+                         Dim sameView As Boolean = If(results, IsShowingResults AndAlso _resultRows Is rows,
+                                                      InZipView AndAlso String.Equals(CurrentFolder, folder, StringComparison.OrdinalIgnoreCase))
+                         Return sameView AndAlso current.Count = paths.Count AndAlso Not current.Except(paths, StringComparer.OrdinalIgnoreCase).Any()
                      End Function)
     End Sub
 

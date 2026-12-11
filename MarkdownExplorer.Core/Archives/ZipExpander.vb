@@ -57,8 +57,8 @@ Namespace Archives
         Public ReadOnly Property Files As IReadOnlyList(Of ZipExpansionFile)
 
         ''' <summary>
-        ''' 選んだ項目のうち、取り出すもの（<see cref="ZipExpander.PlanItems"/> で渡した名前のうち、フォルダか取り出すファイルになったもの。渡した順）。
-        ''' <see cref="ZipExpander.PlanAll"/> では空。
+        ''' 選んだ項目のうち、取り出すもの（<see cref="ZipExpander.PlanItems"/>・<see cref="ZipExpander.PlanPaths"/> で渡した項目の名前のうち、フォルダか
+        ''' 取り出すファイルになったもの。渡した順）。<see cref="ZipExpander.PlanAll"/> では空。
         ''' </summary>
         Public ReadOnly Property TopLevel As IReadOnlyList(Of String)
 
@@ -115,7 +115,7 @@ Namespace Archives
         ''' <summary>catalog のすべての項目を取り出す計画（すべて展開）。相対パスは zip の根から。</summary>
         Public Shared Function PlanAll(catalog As ZipCatalog) As ZipExpansionPlan
             If catalog Is Nothing Then Throw New ArgumentNullException(NameOf(catalog))
-            Return Plan(catalog, "", Nothing)
+            Return Plan(catalog, Function(innerPath) RelativeTo(innerPath, ""), Nothing, New Dictionary(Of ZipSkipReason, Integer)())
         End Function
 
         ''' <summary>
@@ -125,22 +125,73 @@ Namespace Archives
         Public Shared Function PlanItems(catalog As ZipCatalog, parentInner As String, names As IEnumerable(Of String)) As ZipExpansionPlan
             If catalog Is Nothing Then Throw New ArgumentNullException(NameOf(catalog))
             If names Is Nothing Then Throw New ArgumentNullException(NameOf(names))
-            Return Plan(catalog, ArchivePath.NormalizeInner(parentInner), names.ToList())
+            Dim basePrefix As String = ArchivePath.NormalizeInner(parentInner)
+            Dim selected As List(Of String) = names.ToList()
+            Dim selectedSet As New HashSet(Of String)(selected, StringComparer.OrdinalIgnoreCase)
+            Return Plan(catalog,
+                        Function(innerPath)
+                            Dim relative As String = RelativeTo(innerPath, basePrefix)
+                            If relative Is Nothing OrElse Not selectedSet.Contains(relative.Split("/"c)(0)) Then Return Nothing
+                            Return relative
+                        End Function,
+                        selected.Select(Function(name) Tuple.Create(InnerOf(basePrefix, name), name)).ToList(), New Dictionary(Of ZipSkipReason, Integer)())
         End Function
 
         ''' <summary>
-        ''' 計画を作る。basePrefix（中のパス）の配下の項目を、selected（Nothing ならすべて。basePrefix の直下の名前）で絞り、取り出せない項目を数えて除く。
-        ''' 同じ相対パス（大文字小文字は区別しない）の 2 つ目のファイルと、フォルダと同じパスのファイルは、重なる項目として除く（目録の一覧と同じく、
-        ''' フォルダを先にする）。
+        ''' catalog の中の項目 innerPaths（中のパス。別々のフォルダにあってもよい。フォルダならその配下も）を、それぞれの名前で取り出す計画（検索結果の行からの
+        ''' zip の中の項目のコピー。02 §5.6。M4-112）。相対パスは項目の名前から（<c>docs/sub</c> を選べば <c>sub\b.md</c>）。名前が前の項目と同じ（大文字小文字は
+        ''' 区別しない）項目は、取り出す先で重なるので、重なる項目として除く（1 つと数える）。選んだ項目の中の項目を一緒に選んだときは、外側の項目として取り出す
+        ''' （中の項目の名前は押さえないので、渡した順によらず、ほかのフォルダの同じ名前の項目と重ならない）。根（空のパス）と、同じパスの 2 つ目は無視する。
         ''' </summary>
-        Private Shared Function Plan(catalog As ZipCatalog, basePrefix As String, selected As List(Of String)) As ZipExpansionPlan
-            Dim selectedSet As HashSet(Of String) = If(selected Is Nothing, Nothing, New HashSet(Of String)(selected, StringComparer.OrdinalIgnoreCase))
+        Public Shared Function PlanPaths(catalog As ZipCatalog, innerPaths As IEnumerable(Of String)) As ZipExpansionPlan
+            If catalog Is Nothing Then Throw New ArgumentNullException(NameOf(catalog))
+            If innerPaths Is Nothing Then Throw New ArgumentNullException(NameOf(innerPaths))
             Dim skipped As New Dictionary(Of ZipSkipReason, Integer)()
+            Dim names As New Dictionary(Of String, String)(StringComparer.OrdinalIgnoreCase)
+            Dim taken As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+            Dim selected As New List(Of Tuple(Of String, String))()
+            Dim given As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+            Dim ordered As New List(Of String)()
+            For Each path As String In innerPaths
+                Dim inner As String = ArchivePath.NormalizeInner(path)
+                If inner.Length > 0 AndAlso given.Add(inner) Then ordered.Add(inner)
+            Next
+            For Each inner As String In ordered
+                ' 選んだ項目の中の項目は、外側の項目として取り出す（名前を押さえない）
+                If HasGivenAncestor(inner, given) Then Continue For
+                Dim name As String = inner.Substring(inner.LastIndexOf("/"c) + 1)
+                If Not taken.Add(name) Then
+                    ' 別のフォルダの同じ名前の項目（取り出す先で重なる）
+                    AddSkip(skipped, ZipSkipReason.Overlapping)
+                    Continue For
+                End If
+                names.Add(inner, name)
+                selected.Add(Tuple.Create(inner, name))
+            Next
+            Return Plan(catalog, Function(innerPath) RelativeToSelected(innerPath, names), selected, skipped)
+        End Function
+
+        ''' <summary>中のパス innerPath の上のフォルダ（自身は除く）が given にあるか（大文字小文字は given の比べ方）。</summary>
+        Private Shared Function HasGivenAncestor(innerPath As String, given As HashSet(Of String)) As Boolean
+            Dim cut As Integer = innerPath.IndexOf("/"c)
+            While cut >= 0
+                If given.Contains(innerPath.Substring(0, cut)) Then Return True
+                cut = innerPath.IndexOf("/"c, cut + 1)
+            End While
+            Return False
+        End Function
+
+        ''' <summary>
+        ''' 計画を作る。目録の項目を relativeOf（中のパスから、取り出す先の相対パス。取り出さない項目は Nothing）で絞り、取り出せない項目を数えて skipped に
+        ''' 足して除く。selected（選んだ項目の中のパスと名前。Nothing ならすべて）のフォルダは、中に取り出すものがなくても作る。同じ相対パス（大文字小文字は
+        ''' 区別しない）の 2 つ目のファイルと、フォルダと同じパスのファイルは、重なる項目として除く（目録の一覧と同じく、フォルダを先にする）。
+        ''' </summary>
+        Private Shared Function Plan(catalog As ZipCatalog, relativeOf As Func(Of String, String), selected As List(Of Tuple(Of String, String)),
+                                     skipped As Dictionary(Of ZipSkipReason, Integer)) As ZipExpansionPlan
             Dim candidates As New List(Of Tuple(Of ZipEntryInfo, String))()
             For Each entry As ZipEntryInfo In catalog.Entries
-                Dim relative As String = RelativeTo(entry.InnerPath, basePrefix)
+                Dim relative As String = relativeOf(entry.InnerPath)
                 If relative Is Nothing Then Continue For
-                If selectedSet IsNot Nothing AndAlso Not selectedSet.Contains(relative.Split("/"c)(0)) Then Continue For
                 Dim problem As ZipExtractProblem = ZipExtractor.CheckEntry(entry)
                 If problem <> ZipExtractProblem.None Then
                     AddSkip(skipped, ReasonOf(problem))
@@ -158,8 +209,8 @@ Namespace Archives
                 Next
             Next
             If selected IsNot Nothing Then
-                For Each name As String In selected
-                    If ArchivePath.CheckExtractable(name) = ArchiveNameProblem.None AndAlso catalog.FolderExists(InnerOf(basePrefix, name)) Then folders.Add(name)
+                For Each item As Tuple(Of String, String) In selected
+                    If ArchivePath.CheckExtractable(item.Item2) = ArchiveNameProblem.None AndAlso catalog.FolderExists(item.Item1) Then folders.Add(item.Item2)
                 Next
             End If
             Dim files As New List(Of ZipExpansionFile)()
@@ -177,7 +228,8 @@ Namespace Archives
                                                         Select(Function(folder) folder.Replace("/"c, "\"c)).ToList()
             Dim topLevel As New List(Of String)()
             If selected IsNot Nothing Then
-                For Each name As String In selected
+                For Each item As Tuple(Of String, String) In selected
+                    Dim name As String = item.Item2
                     If (folders.Contains(name) OrElse placed.Contains(name)) AndAlso
                        Not topLevel.Contains(name, StringComparer.OrdinalIgnoreCase) Then topLevel.Add(name)
                 Next
@@ -191,6 +243,21 @@ Namespace Archives
             If innerPath.Length <= basePrefix.Length + 1 OrElse innerPath(basePrefix.Length) <> "/"c OrElse
                Not innerPath.StartsWith(basePrefix, StringComparison.OrdinalIgnoreCase) Then Return Nothing
             Return innerPath.Substring(basePrefix.Length + 1)
+        End Function
+
+        ''' <summary>
+        ''' innerPath が、選んだ項目 names（中のパスから名前）そのものかその配下なら、取り出す先の相対パス（選んだ項目の名前から）。浅い方の選んだ項目を先に見る。
+        ''' どれの配下でもなければ Nothing。
+        ''' </summary>
+        Private Shared Function RelativeToSelected(innerPath As String, names As Dictionary(Of String, String)) As String
+            If innerPath.Length = 0 Then Return Nothing
+            Dim name As String = Nothing
+            Dim cut As Integer = innerPath.IndexOf("/"c)
+            While cut >= 0
+                If names.TryGetValue(innerPath.Substring(0, cut), name) Then Return name & innerPath.Substring(cut)
+                cut = innerPath.IndexOf("/"c, cut + 1)
+            End While
+            Return If(names.TryGetValue(innerPath, name), name, Nothing)
         End Function
 
         Private Shared Function InnerOf(basePrefix As String, name As String) As String

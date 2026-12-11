@@ -74,9 +74,13 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private Async Sub DeleteSelection(toRecycleBin As Boolean)
         If FileOperationBusy() OrElse IsDisposed Then Return
-        ' zip の中の削除は、zip を書き直す（ごみ箱には入らない。いつも確かめる。02 §5.6。M4-111）
+        ' zip の中の削除は、zip を書き直す（ごみ箱には入らない。いつも確かめる。02 §5.6。M4-111）。検索結果の zip の中の項目は消さない（M4-112）
         If InZipView Then
             DeleteZipSelection()
+            Return
+        End If
+        If ZipResultsSelected Then
+            MessageLabel.Text = ZipResultEditNotice
             Return
         End If
         Dim paths As List(Of String) = SelectedItemsForOperation()
@@ -449,6 +453,11 @@ Partial Public Class ExplorerForm
     Private Sub BeginRename()
         If FileOperationBusy() OrElse IsRenaming() OrElse IsDisposed Then Return
         Dim index As Integer = FocusedSelectedIndex()
+        ' 検索結果の zip の中の項目は、名前を変えない（M4-112。名前のクリックは RenameCandidateAt で始めない）
+        If IsShowingResults AndAlso index >= 0 AndAlso index < _resultRows.Count AndAlso IsZipResultRow(_resultRows(index)) Then
+            MessageLabel.Text = ZipResultEditNotice
+            Return
+        End If
         Dim isFolder As Boolean
         Dim path As String = RenameCandidateAt(index, isFolder)
         If path Is Nothing Then Return
@@ -477,8 +486,8 @@ Partial Public Class ExplorerForm
     End Function
 
     ''' <summary>
-    ''' 一覧の行 index の項目の名前を変えられるなら、そのパス（isFolder にフォルダか）。変えられない行（範囲の外・検索結果の見出し・未接続の行・ドライブの
-    ''' 直下・共有）は Nothing（F2 と右クリックの「名前の変更」。M3-16・M4-70）。
+    ''' 一覧の行 index の項目の名前を変えられるなら、そのパス（isFolder にフォルダか）。変えられない行（範囲の外・検索結果の見出し・未接続の行・検索結果の
+    ''' zip の中の項目〔M4-112〕・ドライブの直下・共有）は Nothing（F2 と右クリックの「名前の変更」。M3-16・M4-70）。
     ''' </summary>
     Private Function RenameCandidateAt(index As Integer, ByRef isFolder As Boolean) As String
         isFolder = False
@@ -487,7 +496,7 @@ Partial Public Class ExplorerForm
         If IsShowingResults Then
             If index >= _resultRows.Count Then Return Nothing
             Dim row As SearchResultRow = _resultRows(index)
-            If row.Kind <> SearchRowKind.Item OrElse row.Status <> SearchRowStatus.Normal Then Return Nothing
+            If row.Kind <> SearchRowKind.Item OrElse row.Status <> SearchRowStatus.Normal OrElse IsZipResultRow(row) Then Return Nothing
             path = row.FullPath
             isFolder = row.IsFolder
         Else
@@ -687,8 +696,8 @@ Partial Public Class ExplorerForm
     ''' <summary>選んだ項目をクリップボードに入れる（cut なら切り取り。貼り付けた側が移す。02 §5.4）。標準エクスプローラにも貼り付けられる。</summary>
     Private Sub CopySelection(cut As Boolean)
         If IsDisposed Then Return
-        ' zip の中の項目は切り取れない。コピーは、取り出してからクリップボードに入れる（02 §5.6。M4-109）
-        If InZipView Then
+        ' zip の中の項目は切り取れない。コピーは、取り出してからクリップボードに入れる（02 §5.6。M4-109。検索結果の zip の中の項目も。M4-112）
+        If InZipView OrElse ZipResultsSelected Then
             If cut Then
                 MessageLabel.Text = ZipCutNotice
             Else

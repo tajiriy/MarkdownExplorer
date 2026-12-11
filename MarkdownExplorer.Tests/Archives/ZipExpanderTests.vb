@@ -174,6 +174,59 @@ Public Class ZipExpanderTests
         Assert.AreEqual(0, Directory.GetFiles(Path.Combine(destination, "locked")).Length)
     End Sub
 
+    ''' <summary>
+    ''' 検索結果からのコピー（M4-112）: 別々のフォルダの項目を、それぞれの名前で取り出す（フォルダは配下も、相対パスは項目の名前から）。名前が前の項目と同じ
+    ''' 項目は重なる項目として除き、選んだフォルダの中の項目を一緒に選んだときは、外側のフォルダとして取り出す。根・同じパスの 2 つ目は無視する。
+    ''' </summary>
+    <TestMethod>
+    Public Sub PlansPathsFromDifferentFolders()
+        Dim zipPath As String = WriteZipBytes("paths.zip", New RawZip().
+            Add("README.md", "readme").
+            Add("docs/a.md", "a").
+            Add("docs/sub/b.md", "b").
+            Add("docs/sub/empty/").
+            Add("docs/locked/secret.md", "secret", flags:=ZipEntryInfo.FlagEncrypted).
+            Add("other/a.md", "other a").
+            Add("other/c.md", "c").Build())
+        Dim catalog As ZipCatalog = CatalogOf(zipPath)
+
+        Dim plan As ZipExpansionPlan = ZipExpander.PlanPaths(catalog, {"docs/sub", "other/c.md", "README.md", "OTHER/A.MD", "docs/a.md", "", "docs/sub"})
+        CollectionAssert.AreEqual({"sub", "c.md", "README.md", "A.MD"}, plan.TopLevel.ToArray(), "渡した順。後から来た docs/a.md は other/a.md と名前が重なる")
+        CollectionAssert.AreEquivalent({"sub\b.md", "c.md", "README.md", "A.MD"}, plan.Files.Select(Function(file) file.RelativePath).ToArray())
+        CollectionAssert.AreEqual({"sub", "sub\empty"}, plan.Folders.ToArray())
+        Assert.AreEqual(1, plan.SkippedCount(ZipSkipReason.Overlapping))
+        Assert.AreEqual(1, plan.SkippedTotal)
+
+        Dim destination As String = Path.Combine(_folder, "copy", "5678efgh")
+        Call New ZipExpander(NullLog.Instance).Expand(zipPath, plan, destination, Nothing, CancellationToken.None)
+        Assert.AreEqual("b", IO.File.ReadAllText(Path.Combine(destination, "sub\b.md")))
+        Assert.AreEqual("other a", IO.File.ReadAllText(Path.Combine(destination, "A.MD")))
+        Assert.IsTrue(Directory.Exists(Path.Combine(destination, "sub\empty")))
+
+        ' 中の項目を一緒に選んでも、外側のフォルダとして取り出す。取り出せない項目は数える
+        Dim nested As ZipExpansionPlan = ZipExpander.PlanPaths(catalog, {"docs", "docs/sub/b.md"})
+        CollectionAssert.AreEqual({"docs"}, nested.TopLevel.ToArray())
+        CollectionAssert.AreEquivalent({"docs\a.md", "docs\sub\b.md"}, nested.Files.Select(Function(file) file.RelativePath).ToArray())
+        Assert.AreEqual(1, nested.SkippedCount(ZipSkipReason.Encrypted))
+
+        ' 中の項目の名前は押さえないので、ほかのフォルダの同じ名前の項目と重ならない（渡した順によらない）
+        Dim innerFirst As ZipExpansionPlan = ZipExpander.PlanPaths(catalog, {"docs", "docs/a.md", "other/a.md"})
+        CollectionAssert.AreEqual({"docs", "a.md"}, innerFirst.TopLevel.ToArray())
+        Assert.AreEqual(0, innerFirst.SkippedCount(ZipSkipReason.Overlapping))
+        Dim innerLast As ZipExpansionPlan = ZipExpander.PlanPaths(catalog, {"other/a.md", "docs/a.md", "docs"})
+        CollectionAssert.AreEqual({"a.md", "docs"}, innerLast.TopLevel.ToArray())
+        CollectionAssert.AreEquivalent({"a.md", "docs\a.md", "docs\sub\b.md"}, innerLast.Files.Select(Function(file) file.RelativePath).ToArray())
+        Assert.AreEqual(0, innerLast.SkippedCount(ZipSkipReason.Overlapping))
+
+        ' 同じフォルダの項目なら、PlanItems と同じ計画
+        Dim same As ZipExpansionPlan = ZipExpander.PlanPaths(catalog, {"docs/sub", "docs/locked"})
+        Dim items As ZipExpansionPlan = ZipExpander.PlanItems(catalog, "docs", {"sub", "locked"})
+        CollectionAssert.AreEqual(items.TopLevel.ToArray(), same.TopLevel.ToArray())
+        CollectionAssert.AreEqual(items.Folders.ToArray(), same.Folders.ToArray())
+        CollectionAssert.AreEqual(items.Files.Select(Function(file) file.RelativePath).ToArray(), same.Files.Select(Function(file) file.RelativePath).ToArray())
+        Assert.AreEqual(items.SkippedTotal, same.SkippedTotal)
+    End Sub
+
     ''' <summary>取り消し・壊れた中身・口の失敗では、取り出す先のフォルダをまるごと消して、例外をそのまま投げる。</summary>
     <TestMethod>
     Public Sub RemovesDestinationOnCancelAndFailure()

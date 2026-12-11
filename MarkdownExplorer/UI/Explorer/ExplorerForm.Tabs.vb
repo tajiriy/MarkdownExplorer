@@ -266,6 +266,7 @@ Partial Public Class ExplorerForm
         ' 操作を、シェル・OS に渡さないため。02 §5.6。M4-106）
         _archive = Core.Archives.ArchivePath.TrySplit(entry.Path, Function(candidate) True)
         _archiveCatalog = Nothing
+        ReleaseZipSearchIndex(Nothing)
         ShowContents(New FolderContents(entry.Path, New List(Of FileEntry)()), keepMessage:=True)
         _tabShown = True
         If entry.SearchView IsNot Nothing Then

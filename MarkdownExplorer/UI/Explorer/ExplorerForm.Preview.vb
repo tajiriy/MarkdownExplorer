@@ -830,6 +830,12 @@ Partial Class ExplorerForm
                 Case Core.Search.SearchRowStatus.Missing
                     Return PreviewTarget.ForUnreachable(row.FullPath, row.Size, row.LastWriteTimeUtc, "見つかりません（移動・削除されたようです）。")
             End Select
+            ' zip の中で探した結果の行は、zip の中の項目と同じく取り出してプレビューする（02 §5.6。M4-112）
+            If IsZipResultRow(row) Then
+                Dim location As Core.Archives.ArchivePath = ArchiveLocationOf(row.FullPath)
+                If location Is Nothing OrElse location.IsRoot Then Return PreviewTarget.None
+                Return PreviewTarget.ForArchiveItem(location, row.IsFolder, row.Size, row.LastWriteTimeUtc, extensions, textExtensions:=textExtensions)
+            End If
             Return PreviewTarget.ForItem(row.FullPath, row.IsFolder, row.Size, row.LastWriteTimeUtc, extensions,
                                          isCloudOnly:=(row.Flags And Core.Index.EntryFlags.CloudOnly) <> 0, textExtensions:=textExtensions)
         End If

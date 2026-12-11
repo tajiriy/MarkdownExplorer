@@ -104,18 +104,21 @@ Partial Public Class ExplorerForm
     ''' <summary>
     ''' 一覧で選んでいる zip の中の項目を、起動ごとの一時フォルダの <c>copy\&lt;乱数&gt;\</c> へ取り出して、コピーとしてクリップボードに入れる（Ctrl+C・右クリックの
     ''' 「コピー」。02 §5.6。07 §1 の 347 の (7)。M4-109）。Ctrl+C の時点のクリップボードの順番の番号を覚え、取り出し終えたときに変わっていれば（利用者が
-    ''' ほかの所でクリップボードを替えた）入れずに知らせ、取り出したものを消す。利用者の操作なので、クラウドのみの zip も読む（開くと同じ）。
+    ''' ほかの所でクリップボードを替えた）入れずに知らせ、取り出したものを消す。利用者の操作なので、クラウドのみの zip も読む（開くと同じ）。検索結果で選んだ
+    ''' zip の中の項目（M4-112）は、別々のフォルダにあっても、それぞれの名前で取り出す（同じ名前の 2 つ目は取り出さず、知らせる）。
     ''' </summary>
     Private Async Sub CopyZipSelection()
-        If IsDisposed OrElse Not InZipView Then Return
+        If IsDisposed OrElse Not (InZipView OrElse ZipResultsSelected) Then Return
         If FileOperationBusy() Then
             MessageLabel.Text = "ほかのファイル操作の途中なので、コピーしませんでした"
             Return
         End If
         Dim location As ArchivePath = _archive
-        Dim names As List(Of String) = SelectedItemsForPin().Select(Function(item) FolderPath.GetName(item.Item1)).Where(Function(name) name IsNot Nothing).ToList()
+        ' 選んだ項目の zip の中のパス（フォルダとその中の項目を一緒に選んだときは、フォルダだけ）
+        Dim innerPaths As List(Of String) = FolderPath.RemoveNested(SelectedItemsForPin().Select(Function(item) item.Item1)).
+            Select(Function(path) ArchiveLocationOf(path)).Where(Function(item) item IsNot Nothing AndAlso Not item.IsRoot).Select(Function(item) item.InnerPath).ToList()
         Dim runTemp As String = AppServices.RunTempFolder
-        If names.Count = 0 OrElse runTemp Is Nothing Then Return
+        If innerPaths.Count = 0 OrElse runTemp Is Nothing Then Return
         Dim sequence As UInteger = FileClipboard.SequenceNumber()
         Dim zipPath As String = location.ZipPath
         Dim job As New ZipJob("取り出しています（" & FolderPath.GetName(zipPath) & "）")
@@ -132,7 +135,7 @@ Partial Public Class ExplorerForm
                     Await RunZipWorkAsync(job, Function(workToken, progress)
                                                    Dim zip As FileEntry = New FileAttributesReader().GetEntry(zipPath)
                                                    Dim catalog As ZipCatalog = AppServices.ZipCatalogs.GetOrRead(zipPath, zip.Size, zip.LastWriteTimeUtc)
-                                                   Return Tuple.Create(ZipExpander.PlanItems(catalog, location.InnerPath, names), DiskSpace.FreeBytes(runTemp))
+                                                   Return Tuple.Create(ZipExpander.PlanPaths(catalog, innerPaths), DiskSpace.FreeBytes(runTemp))
                                                End Function)
                 If IsDisposed Then Return
                 plan = prepared.Item1

@@ -1,7 +1,10 @@
 ﻿Imports System.IO
 Imports System.Security.Cryptography
 Imports System.Text
+Imports System.Threading
 Imports MarkdownExplorer.Core.FileSystem
+Imports MarkdownExplorer.Core.Index
+Imports MarkdownExplorer.Core.Search
 
 Namespace Archives
 
@@ -235,6 +238,36 @@ Namespace Archives
                 Next
             End While
             Return False
+        End Function
+
+        ''' <summary>
+        ''' 一覧に出す項目のすべてを、zip のパス（zipPath。<see cref="RootPath.Normalize"/> でそろえる）を根にした名前索引にする（zip の中で範囲「このフォルダ
+        ''' 以下」「このフォルダ直下」で名前を探すとき。02 §5.6。M4-112）。名前検索（<see cref="NameSearcher"/>）にそのままかけ、範囲は zip の中のパス
+        ''' （<c>C:\work\a.zip\docs</c>）で絞る。パスを含む語・フルパスの照合は zip の中のパスに当たり、浅い順は zip の根からの深さになる。大きさは展開後の
+        ''' 大きさ、更新日時は一覧と同じ（目録に項目のないフォルダは配下の新しいもの）。属性は付けない（zip の中では隠し・システムの表示の切り替えは効かない）。
+        ''' normalizer は名前索引と同じ正規化（かなの同一視の設定）にする。zipPath がルートの形にできなければ Nothing。cancellationToken で取り消せる
+        ''' （<see cref="OperationCanceledException"/>。項目の多い zip で、打ち直した前の検索を待たせないため）。
+        ''' </summary>
+        Public Function CreateNameIndex(zipPath As String, normalizer As TextNormalizer, Optional cancellationToken As CancellationToken = Nothing) As NameIndex
+            If zipPath Is Nothing Then Throw New ArgumentNullException(NameOf(zipPath))
+            If normalizer Is Nothing Then Throw New ArgumentNullException(NameOf(normalizer))
+            Dim rootName As String = RootPath.Normalize(zipPath)
+            If rootName Is Nothing Then Return Nothing
+            Dim result As New NameIndex(normalizer)
+            ' 親を先に足す（名前索引の決まり）。深い zip でスタックをあふれさせないように、再帰しない
+            Dim pending As New Queue(Of Tuple(Of Node, Integer))()
+            pending.Enqueue(Tuple.Create(_root, result.Add(-1, rootName, EntryFlags.Directory, 0US, 0, 0)))
+            While pending.Count > 0
+                Dim folder As Tuple(Of Node, Integer) = pending.Dequeue()
+                For Each child As Node In folder.Item1.Children.Values
+                    cancellationToken.ThrowIfCancellationRequested()
+                    Dim size As Long = If(child.IsDirectory, 0L, child.Entry.UncompressedSize)
+                    Dim added As Integer = result.Add(folder.Item2, child.Name, If(child.IsDirectory, EntryFlags.Directory, EntryFlags.None), 0US, size,
+                                                      RootScanner.FileTimeOf(child.LastWriteTime.ToUniversalTime()))
+                    If child.IsDirectory Then pending.Enqueue(Tuple.Create(child, added))
+                Next
+            End While
+            Return result
         End Function
 
         ''' <summary>中のパスがフォルダ（目録に項目のないフォルダ・根を含む）か。大文字小文字は区別しない。</summary>

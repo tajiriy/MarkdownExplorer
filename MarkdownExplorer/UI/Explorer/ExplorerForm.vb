@@ -735,6 +735,7 @@ Public Class ExplorerForm
             Dim previousZip As String = If(_archive Is Nothing, Nothing, _archive.ZipPath)
             _archive = location.Archive
             _archiveCatalog = location.Catalog
+            ReleaseZipSearchIndex(_archiveCatalog)
             Dim enteredZip As Boolean = _archive IsNot Nothing AndAlso Not String.Equals(previousZip, _archive.ZipPath, StringComparison.OrdinalIgnoreCase)
             ShowContents(contents, updateList:=Not keepResults, keepMessage:=refresh AndAlso samePath)
             If Not samePath Then _folderShownVersion += 1
@@ -1002,6 +1003,12 @@ Public Class ExplorerForm
         If IsShowingResults Then
             If index >= _resultRows.Count OrElse _resultRows(index).Kind <> Core.Search.SearchRowKind.Item Then Return
             Dim row As Core.Search.SearchResultRow = _resultRows(index)
+            ' zip の中で探した結果の行は、zip の中の項目と同じく開く（Markdown は取り出してから。02 §5.6。M4-112）
+            If IsZipResultRow(row) Then
+                OpenEntryElsewhere(row.FullPath, New FileEntry(row.Name, If(row.IsFolder, IO.FileAttributes.Directory, IO.FileAttributes.Normal), row.Size, row.LastWriteTimeUtc),
+                                   newTab)
+                Return
+            End If
             ' zip は、フォルダと同じく中を開く（02 §5.6。M4-106）
             If row.IsFolder OrElse Core.Archives.ArchivePath.IsZipName(row.Name) Then
                 OpenDisplayPath(row.DisplayPath, row.FullPath,
@@ -2108,7 +2115,10 @@ Public Class ExplorerForm
         Dim failurePath As String = If(indexPath, fullPath)
         If action = OpenActionKind.Navigate OrElse action = OpenActionKind.OpenArchive Then
             If fromSearch Then
-                LoadFolder(fullPath, -1, Nothing, failed:=Sub(ex) HandleSearchOpenFailure(failurePath, ex), usage:=source, loaded:=NoticeWhenLoaded(notice))
+                ' 開けなかったら、見つからなければ索引から消す（zip の中の項目は索引にないので確かめない。M4-112）
+                Dim failed As Action(Of Exception) = Nothing
+                If Not insideArchive Then failed = Sub(ex) HandleSearchOpenFailure(failurePath, ex)
+                LoadFolder(fullPath, -1, Nothing, failed:=failed, usage:=source, loaded:=NoticeWhenLoaded(notice))
             Else
                 NavigateTo(fullPath, source)
             End If
