@@ -490,6 +490,7 @@ Partial Class ExplorerForm
         '
         'ItemList
         '
+        Me.ItemList.AllowDrop = True
         Me.ItemList.BorderStyle = System.Windows.Forms.BorderStyle.None
         Me.ItemList.Columns.AddRange(New System.Windows.Forms.ColumnHeader() {Me.NameColumn, Me.ModifiedColumn, Me.TypeColumn, Me.SizeColumn, Me.LocationColumn, Me.SnippetColumn})
         Me.ItemList.Dock = System.Windows.Forms.DockStyle.Fill

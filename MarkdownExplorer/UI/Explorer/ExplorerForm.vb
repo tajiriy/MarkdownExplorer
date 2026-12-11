@@ -1716,6 +1716,12 @@ Public Class ExplorerForm
     ''' <summary>パンくずの階層をドラッグした（その後のクリックで、その階層へ移らない。次に押したとき・ドラッグの後にパンくずを作り直すときに消す。M4-99）。</summary>
     Private _breadcrumbDragged As Boolean
 
+    ''' <summary>
+    ''' いまドラッグしているパンくずの階層のパス（どのウィンドウのパンくずでも。ドラッグしていなければ Nothing。M4-115）。ドラッグの間（DoDragDrop の中）だけ入れる。
+    ''' ドラッグはマウスで 1 つしかできないので、入っている間に一覧に来るドラッグはこれ。ウィンドウはすべて UI スレッドにあるので、UI スレッドでだけ読み書きする。
+    ''' </summary>
+    Private Shared _draggingBreadcrumbPath As String
+
     ''' <summary>パンくずの階層のボタンを押した。左ボタンなら、ドラッグを始められるように、押した位置と階層のパスを覚える（M4-99）。</summary>
     Private Sub BreadcrumbButton_MouseDown(sender As Object, e As MouseEventArgs)
         _breadcrumbDragged = False
@@ -1742,8 +1748,8 @@ Public Class ExplorerForm
     ''' <summary>
     ''' パンくずの階層を押したまま、OS のドラッグの距離を超えて動かしたら、その階層のフォルダをドラッグで渡す（02 §5.1。M4-99）。ファイルドロップ形式の
     ''' リンクだけを許す（ほかのアプリに落としてもフォルダはコピー・移動しない。標準エクスプローラのアドレスバーと同じ）。サイドバーのクイックアクセスの節に
-    ''' 落とすとピン留めする（ピン留めはサイドバーが受けて行う）。ドラッグした後は、どこで離しても（Esc でやめても）その階層へ移らない
-    ''' （パンくずを作り直して、ボタンを押した状態も捨てる）。
+    ''' 落とすとピン留めする（ピン留めはサイドバーが受けて行う）。一覧に落とすと、表示中のフォルダにショートカットを作る（一覧が受けて行う。M4-115）。
+    ''' ドラッグした後は、どこで離しても（Esc でやめても）その階層へ移らない（パンくずを作り直して、ボタンを押した状態も捨てる）。
     ''' </summary>
     Private Sub StartBreadcrumbDragIfMoved()
         Dim path As String = _breadcrumbDragPath
@@ -1757,7 +1763,13 @@ Public Class ExplorerForm
         If area.Contains(Control.MousePosition) Then Return
         _breadcrumbDragPath = Nothing
         _breadcrumbDragged = True
-        BreadcrumbToolStrip.DoDragDrop(New DataObject(DataFormats.FileDrop, New String() {path}), DragDropEffects.Link)
+        ' ドラッグしている間だけ、アプリの中のパンくずのドラッグだと分かるようにする（一覧はこれだけを受ける。M4-115）。ほかのアプリに渡す中身は変えない
+        _draggingBreadcrumbPath = path
+        Try
+            BreadcrumbToolStrip.DoDragDrop(New DataObject(DataFormats.FileDrop, New String() {path}), DragDropEffects.Link)
+        Finally
+            _draggingBreadcrumbPath = Nothing
+        End Try
         If IsDisposed Then Return
         ' ボタンのイベントの中なので、作り直すのは後で（Esc でやめて、まだ押しているときも、離す前に作り直すので、クリックにならない）
         BeginInvoke(New MethodInvoker(
