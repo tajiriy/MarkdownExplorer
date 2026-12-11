@@ -100,6 +100,160 @@ Public Class PageEditMessagesTests
         Assert.AreEqual(7, PageEditMessages.ReadSynced("{""type"":""editsynced"",""id"":7}").Value)
         Assert.IsFalse(PageEditMessages.ReadSynced("{""type"":""editsynced"",""id"":0}").HasValue)
         Assert.IsFalse(PageEditMessages.ReadSynced("{""type"":""editsynced""}").HasValue)
+        ' 段落の中の右クリック（段落と行の両方があるときだけ。M4-123）
+        Dim line As PageEditMenu = PageEditMessages.ReadMenu("{""type"":""editmenu"",""token"":""abcd0123"",""block"":5,""paragraph"":5,""line"":1,""keyboard"":false,""x"":1,""y"":2}")
+        Assert.AreEqual(5, line.Paragraph)
+        Assert.AreEqual(1, line.Line)
+        Assert.AreEqual(-1, plain.Paragraph)
+        Assert.AreEqual(-1, plain.Line)
+        For Each fields As String In {"""paragraph"":5,""line"":-1", """paragraph"":5", """line"":1", """paragraph"":""a"",""line"":1", """paragraph"":5,""line"":1.5"}
+            Dim half As PageEditMenu = PageEditMessages.ReadMenu("{""type"":""editmenu"",""token"":""abcd0123""," & fields & ",""keyboard"":false,""x"":1,""y"":2}")
+            Assert.AreEqual(-1, half.Paragraph, fields)
+            Assert.AreEqual(-1, half.Line, fields)
+        Next
+        Assert.IsFalse(source.Insert)
+    End Sub
+
+    ''' <summary>足す入力欄・図の編集・メニューを閉じた・Markdown を追加のホストからのメッセージ（M4-123）。</summary>
+    <TestMethod>
+    Public Sub BuildsInsertAndDiagramMessages()
+        Dim paragraph As JObject = JObject.Parse(PageEditMessages.EditInsert(PageEditInsert.ForParagraph("abcd0123", 1, -1, True)))
+        Assert.AreEqual("editinsert", CStr(paragraph("type")))
+        Assert.AreEqual("abcd0123", CStr(paragraph("token")))
+        Assert.AreEqual(1, CInt(paragraph("id")))
+        Assert.AreEqual("paragraph", CStr(paragraph("kind")))
+        Assert.AreEqual(-1, CInt(paragraph("block")))
+        Assert.IsTrue(CBool(paragraph("below")))
+        Assert.IsNull(paragraph("line"))
+        Assert.IsNull(paragraph("aligns"))
+        Dim item As JObject = JObject.Parse(PageEditMessages.EditInsert(PageEditInsert.ForItem("abcd0123", 2, 4, False, True)))
+        Assert.AreEqual("item", CStr(item("kind")))
+        Assert.IsFalse(CBool(item("below")))
+        Assert.IsTrue(CBool(item("task")))
+        Dim line As JObject = JObject.Parse(PageEditMessages.EditInsert(PageEditInsert.ForLine("abcd0123", 3, 5, 2, False)))
+        Assert.AreEqual("line", CStr(line("kind")))
+        Assert.AreEqual(5, CInt(line("block")))
+        Assert.AreEqual(2, CInt(line("line")))
+        Dim row As JObject = JObject.Parse(PageEditMessages.EditInsert(
+            PageEditInsert.ForRow("abcd0123", 4, 7, 0, True, {ColumnAlignment.Left, ColumnAlignment.None, ColumnAlignment.Right, ColumnAlignment.Center})))
+        Assert.AreEqual("row", CStr(row("kind")))
+        Assert.AreEqual(7, CInt(row("block")))
+        Assert.AreEqual(0, CInt(row("row")))
+        Assert.AreEqual(4, CInt(row("columns")))
+        CollectionAssert.AreEqual({"left", "", "right", "center"}, row("aligns").Select(Function(a) CStr(a)).ToArray())
+        ' 番号・ブロック・行・列の確かめ
+        Assert.ThrowsExactly(Of ArgumentOutOfRangeException)(Function() PageEditInsert.ForParagraph("abcd0123", 0, 0, True))
+        Assert.ThrowsExactly(Of ArgumentOutOfRangeException)(Function() PageEditInsert.ForParagraph("abcd0123", 1, -2, True))
+        Assert.ThrowsExactly(Of ArgumentOutOfRangeException)(Function() PageEditInsert.ForItem("abcd0123", 1, -1, True, False))
+        Assert.ThrowsExactly(Of ArgumentOutOfRangeException)(Function() PageEditInsert.ForLine("abcd0123", 1, 0, -1, True))
+        Assert.ThrowsExactly(Of ArgumentException)(Function() PageEditInsert.ForRow("abcd0123", 1, 0, 0, True, Array.Empty(Of ColumnAlignment)()))
+        Assert.ThrowsExactly(Of ArgumentException)(Function() PageEditInsert.ForParagraph("", 1, 0, True))
+        Assert.ThrowsExactly(Of ArgumentNullException)(Function() PageEditMessages.EditInsert(Nothing))
+        ' 図の編集・メニューを閉じた・Markdown を追加
+        Dim diagram As JObject = JObject.Parse(PageEditMessages.EditDiagram("abcd0123", 3, "graph TD" & vbLf & "A-->B"))
+        Assert.AreEqual("editdiagram", CStr(diagram("type")))
+        Assert.AreEqual(3, CInt(diagram("block")))
+        Assert.AreEqual("graph TD" & vbLf & "A-->B", CStr(diagram("text")))
+        Assert.ThrowsExactly(Of ArgumentOutOfRangeException)(Function() PageEditMessages.EditDiagram("abcd0123", -1, "x"))
+        Assert.AreEqual("editmenuclose", CStr(JObject.Parse(PageEditMessages.EditMenuClose())("type")))
+        Dim insert As JObject = JObject.Parse(PageEditMessages.EditInsertSource("abcd0123", -1, True))
+        Assert.AreEqual("editsource", CStr(insert("type")))
+        Assert.AreEqual(-1, CInt(insert("block")))
+        Assert.AreEqual("", CStr(insert("text")))
+        Assert.IsTrue(CBool(insert("insert")("below")))
+        Assert.ThrowsExactly(Of ArgumentOutOfRangeException)(Function() PageEditMessages.EditInsertSource("abcd0123", -2, True))
+    End Sub
+
+    ''' <summary>足す入力欄の確定: 形・型・上限（1 つの文字・合計・入力欄の数）を確かめ、出した入力欄と合うものだけを受ける（M4-123）。</summary>
+    <TestMethod>
+    Public Sub ReadsInsertCommits()
+        Dim texts As PageEditInsertCommit = PageEditMessages.ReadInsertCommit("{""type"":""editinsertcommit"",""token"":""abcd0123"",""id"":2,""kind"":""paragraph"",""block"":-1,""texts"":[""a"",""b *c*""]}")
+        Assert.AreEqual("abcd0123", texts.Token)
+        Assert.AreEqual(2, texts.Id)
+        Assert.AreEqual(PageInsertKind.Paragraph, texts.Kind)
+        Assert.AreEqual(-1, texts.Block)
+        CollectionAssert.AreEqual({"a", "b *c*"}, texts.Texts.ToArray())
+        Assert.AreEqual(0, texts.Rows.Count)
+        Assert.IsTrue(PageEditInsert.ForParagraph("abcd0123", 2, -1, False).Matches(texts))
+        Assert.IsFalse(PageEditInsert.ForParagraph("abcd0123", 3, -1, False).Matches(texts))
+        Assert.IsFalse(PageEditInsert.ForParagraph("abcd0123", 2, 0, False).Matches(texts))
+        Assert.IsFalse(PageEditInsert.ForParagraph("other000", 2, -1, False).Matches(texts))
+        Assert.IsFalse(PageEditInsert.ForParagraph("abcd0123", 2, -1, False).Matches(Nothing))
+        Dim rows As PageEditInsertCommit = PageEditMessages.ReadInsertCommit("{""type"":""editinsertcommit"",""token"":""abcd0123"",""id"":3,""kind"":""row"",""block"":4,""rows"":[[""1"",""a|b""],[""""]]}")
+        Assert.AreEqual(PageInsertKind.Row, rows.Kind)
+        Assert.AreEqual(2, rows.Rows.Count)
+        CollectionAssert.AreEqual({"1", "a|b"}, rows.Rows(0))
+        CollectionAssert.AreEqual({""}, rows.Rows(1))
+        Assert.AreEqual(0, rows.Texts.Count)
+        Assert.IsTrue(PageEditInsert.ForRow("abcd0123", 3, 4, 1, True, {ColumnAlignment.None, ColumnAlignment.Right}).Matches(rows))
+        Assert.IsFalse(PageEditInsert.ForItem("abcd0123", 3, 4, True, False).Matches(rows))
+        Assert.AreEqual(0, PageEditMessages.ReadInsertCommit("{""type"":""editinsertcommit"",""token"":""abcd0123"",""id"":1,""kind"":""line"",""block"":0,""texts"":[]}").Texts.Count)
+        ' 崩れた形・型の違い
+        Dim head As String = "{""type"":""editinsertcommit"",""token"":""abcd0123"",""id"":1,"
+        Assert.IsNull(PageEditMessages.ReadInsertCommit(head & """kind"":""other"",""block"":0,""texts"":[]}"))
+        Assert.IsNull(PageEditMessages.ReadInsertCommit("{""type"":""editinsertcommit"",""token"":""abcd0123"",""id"":0,""kind"":""line"",""block"":0,""texts"":[]}"))
+        Assert.IsNull(PageEditMessages.ReadInsertCommit(head & """kind"":""item"",""block"":-1,""texts"":[]}"))
+        Assert.IsNull(PageEditMessages.ReadInsertCommit(head & """kind"":""row"",""block"":-1,""rows"":[]}"))
+        Assert.IsNull(PageEditMessages.ReadInsertCommit(head & """kind"":""paragraph"",""block"":-2,""texts"":[]}"))
+        Assert.IsNull(PageEditMessages.ReadInsertCommit(head & """kind"":""paragraph"",""block"":2147483648,""texts"":[]}"))
+        Assert.IsNull(PageEditMessages.ReadInsertCommit(head & """kind"":""line"",""block"":0,""rows"":[[""a""]]}"))
+        ' 種類に合わない側の並びは使わない
+        Dim both As PageEditInsertCommit = PageEditMessages.ReadInsertCommit(head & """kind"":""row"",""block"":0,""texts"":[""x""],""rows"":[[""a""]]}")
+        Assert.AreEqual(0, both.Texts.Count)
+        Assert.AreEqual(1, both.Rows.Count)
+        Assert.IsNull(PageEditMessages.ReadInsertCommit(head & """kind"":""paragraph"",""block"":0}"))
+        Assert.IsNull(PageEditMessages.ReadInsertCommit(head & """kind"":""paragraph"",""block"":0,""texts"":""a""}"))
+        Assert.IsNull(PageEditMessages.ReadInsertCommit(head & """kind"":""paragraph"",""block"":0,""texts"":[""a"",1]}"))
+        Assert.IsNull(PageEditMessages.ReadInsertCommit(head & """kind"":""row"",""block"":0,""texts"":[""a""]}"))
+        Assert.IsNull(PageEditMessages.ReadInsertCommit(head & """kind"":""row"",""block"":0,""rows"":[""a""]}"))
+        Assert.IsNull(PageEditMessages.ReadInsertCommit(head & """kind"":""row"",""block"":0,""rows"":[[null]]}"))
+        ' 上限: 入力欄（行・セル）の数
+        Dim many As String = String.Join(",", Enumerable.Repeat("""a""", PageEditMessages.MaxInsertInputs))
+        Assert.AreEqual(PageEditMessages.MaxInsertInputs, PageEditMessages.ReadInsertCommit(head & """kind"":""item"",""block"":0,""texts"":[" & many & "]}").Texts.Count)
+        Assert.IsNull(PageEditMessages.ReadInsertCommit(head & """kind"":""item"",""block"":0,""texts"":[" & many & ",""a""]}"))
+        Assert.IsNull(PageEditMessages.ReadInsertCommit(head & """kind"":""row"",""block"":0,""rows"":[[" & many & ",""a""]]}"))
+        Dim manyRows As String = String.Join(",", Enumerable.Repeat("[""a""]", PageEditMessages.MaxInsertInputs + 1))
+        Assert.IsNull(PageEditMessages.ReadInsertCommit(head & """kind"":""row"",""block"":0,""rows"":[" & manyRows & "]}"))
+        ' 上限: 1 つの文字・合計（表は行をまたいで数える）
+        Dim full As String = """" & New String("a"c, PageEditMessages.MaxInsertText) & """"
+        Assert.IsNotNull(PageEditMessages.ReadInsertCommit(head & """kind"":""line"",""block"":0,""texts"":[" & full & "]}"))
+        Assert.IsNull(PageEditMessages.ReadInsertCommit(head & """kind"":""line"",""block"":0,""texts"":[""" & New String("a"c, PageEditMessages.MaxInsertText + 1) & """]}"))
+        Dim count As Integer = PageEditMessages.MaxInsertTotal \ PageEditMessages.MaxInsertText
+        Assert.IsNotNull(PageEditMessages.ReadInsertCommit(head & """kind"":""line"",""block"":0,""texts"":[" & String.Join(",", Enumerable.Repeat(full, count)) & "]}"))
+        Assert.IsNull(PageEditMessages.ReadInsertCommit(head & """kind"":""line"",""block"":0,""texts"":[" & String.Join(",", Enumerable.Repeat(full, count)) & ",""a""]}"))
+        Assert.IsNull(PageEditMessages.ReadInsertCommit(head & """kind"":""row"",""block"":0,""rows"":[" & String.Join(",", Enumerable.Repeat("[" & full & "]", count)) & ",[""a""]]}"))
+    End Sub
+
+    ''' <summary>図の編集の確定・頼みと、Markdown を追加の確定（M4-123）。</summary>
+    <TestMethod>
+    Public Sub ReadsDiagramAndInsertSourceMessages()
+        Dim commit As PageEditDiagram = PageEditMessages.ReadDiagramCommit("{""type"":""editdiagramcommit"",""token"":""abcd0123"",""block"":3,""text"":""graph LR\nA""}")
+        Assert.AreEqual("abcd0123", commit.Token)
+        Assert.AreEqual(3, commit.Block)
+        Assert.AreEqual("graph LR" & vbLf & "A", commit.Text)
+        Assert.IsNull(PageEditMessages.ReadDiagramCommit("{""type"":""editdiagramcommit"",""token"":""abcd0123"",""block"":3}"))
+        Assert.IsNull(PageEditMessages.ReadDiagramCommit("{""type"":""editdiagramcommit"",""token"":""abcd0123"",""block"":-1,""text"":""x""}"))
+        Assert.IsNull(PageEditMessages.ReadDiagramCommit("{""type"":""editdiagramcommit"",""token"":""abcd0123"",""block"":1,""text"":""" &
+                                                         New String("a"c, PageEditMessages.MaxSourceText + 1) & """}"))
+        Dim open As PageEditDiagram = PageEditMessages.ReadDiagramOpen("{""type"":""editdiagramopen"",""token"":""abcd0123"",""block"":3}")
+        Assert.AreEqual(3, open.Block)
+        Assert.IsNull(open.Text)
+        Assert.IsNull(PageEditMessages.ReadDiagramOpen("{""type"":""editdiagramopen"",""token"":""abcd0123""}"))
+        Assert.IsNull(PageEditMessages.ReadDiagramOpen("{""type"":""editdiagramcommit"",""token"":""abcd0123"",""block"":3}"))
+        ' Markdown を追加の確定（文書の最後は -1）
+        Dim insert As PageEditSource = PageEditMessages.ReadSourceCommit("{""type"":""editsourcecommit"",""token"":""abcd0123"",""block"":-1,""text"":""# 見出し"",""insert"":{""below"":true}}")
+        Assert.IsTrue(insert.Insert)
+        Assert.IsTrue(insert.Below)
+        Assert.AreEqual(-1, insert.Block)
+        Assert.AreEqual("# 見出し", insert.Text)
+        Assert.IsFalse(PageEditMessages.ReadSourceCommit("{""type"":""editsourcecommit"",""token"":""abcd0123"",""block"":2,""text"":""a"",""insert"":{""below"":false}}").Below)
+        ' ソースの編集は -1 を受けない。insert の形が崩れているものも受けない
+        Assert.IsNull(PageEditMessages.ReadSourceCommit("{""type"":""editsourcecommit"",""token"":""abcd0123"",""block"":-1,""text"":""a""}"))
+        Assert.IsNull(PageEditMessages.ReadSourceCommit("{""type"":""editsourcecommit"",""token"":""abcd0123"",""block"":-1,""text"":""a"",""insert"":true}"))
+        ' insert が null のものは、insert のない確定とみなさない（どちらか分からないので受けない）
+        Assert.IsNull(PageEditMessages.ReadSourceCommit("{""type"":""editsourcecommit"",""token"":""abcd0123"",""block"":2,""text"":""a"",""insert"":null}"))
+        Assert.IsNull(PageEditMessages.ReadSourceCommit("{""type"":""editsourcecommit"",""token"":""abcd0123"",""block"":-1,""text"":""a"",""insert"":{}}"))
+        Assert.IsNull(PageEditMessages.ReadSourceCommit("{""type"":""editsourcecommit"",""token"":""abcd0123"",""block"":-2,""text"":""a"",""insert"":{""below"":true}}"))
     End Sub
 
 End Class

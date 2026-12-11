@@ -450,6 +450,21 @@ Friend NotInheritable Class MarkdownPage
                 ' 簡易編集: ソースの編集の確定（M4-56）
                 Dim source As PageEditSource = PageEditMessages.ReadSourceCommit(json)
                 If source IsNot Nothing AndAlso EditSourceCommitted IsNot Nothing Then EditSourceCommitted.Invoke(source)
+            Case "editinsertcommit"
+                ' 簡易編集: 足す入力欄の確定（M4-125）
+                Dim insert As PageEditInsertCommit = PageEditMessages.ReadInsertCommit(json)
+                If insert IsNot Nothing AndAlso EditInsertCommitted IsNot Nothing Then EditInsertCommitted.Invoke(insert)
+            Case "editinsertlimit"
+                ' 簡易編集: 足す入力欄の上限を超える分を止めた（M4-125）
+                If EditInsertLimited IsNot Nothing Then EditInsertLimited.Invoke()
+            Case "editdiagramcommit"
+                ' 簡易編集: 図の編集の確定（M4-128）
+                Dim diagram As PageEditDiagram = PageEditMessages.ReadDiagramCommit(json)
+                If diagram IsNot Nothing AndAlso EditDiagramCommitted IsNot Nothing Then EditDiagramCommitted.Invoke(diagram)
+            Case "editdiagramopen"
+                ' 簡易編集: 図のダブルクリック（M4-128）
+                Dim opened As PageEditDiagram = PageEditMessages.ReadDiagramOpen(json)
+                If opened IsNot Nothing AndAlso EditDiagramOpened IsNot Nothing Then EditDiagramOpened.Invoke(opened)
             Case "editsynced"
                 ' 簡易編集: 打った分を送り切った（M4-55）
                 Dim synced As Integer? = PageEditMessages.ReadSynced(json)
@@ -513,6 +528,18 @@ Friend NotInheritable Class MarkdownPage
 
     ''' <summary>簡易編集: ソースの編集の入力欄で確定した（UI スレッドで呼ぶ。M4-56）。</summary>
     Friend Property EditSourceCommitted As Action(Of PageEditSource)
+
+    ''' <summary>簡易編集: 足す入力欄で確定した（UI スレッドで呼ぶ。入力欄の番号が合うかは受け取った側が確かめる。M4-125）。</summary>
+    Friend Property EditInsertCommitted As Action(Of PageEditInsertCommit)
+
+    ''' <summary>簡易編集: 足す入力欄の上限（1 つの入力欄の文字・入力欄の数・合計）を超える分を止めた（UI スレッドで呼ぶ。M4-125）。</summary>
+    Friend Property EditInsertLimited As Action
+
+    ''' <summary>簡易編集: 図の編集で確定した（UI スレッドで呼ぶ。頼んだ図のものかは受け取った側が確かめる。M4-128）。</summary>
+    Friend Property EditDiagramCommitted As Action(Of PageEditDiagram)
+
+    ''' <summary>簡易編集: 図をダブルクリックした（UI スレッドで呼ぶ。中身は持たない。M4-128）。</summary>
+    Friend Property EditDiagramOpened As Action(Of PageEditDiagram)
 
     ''' <summary>簡易編集: 打った分を送り切った（引数は <c>editsync</c> の番号。UI スレッドで呼ぶ。M4-55）。</summary>
     Friend Property EditSynced As Action(Of Integer)

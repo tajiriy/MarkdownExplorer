@@ -160,7 +160,8 @@ Public Class ViewerForm
         _editorToolTip = EditButton.ToolTipText
         _editModeToolTip = EditModeButton.ToolTipText
         _archiveUiReady = True
-        ' 画面のフォント（02 §10、M4-12）
+        ' 画面のフォント（02 §10、M4-12）。編集のメニューはコントロールに結び付けずに出すので、足しておく（M4-124）
+        UiFonts.AddMenu(Me, EditMenu)
         UiFonts.Apply(Me)
         ' アプリのアイコン（03 §4、M4-15）
         Icon = AppIcons.Application

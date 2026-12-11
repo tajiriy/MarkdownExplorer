@@ -5,7 +5,9 @@ Imports Markdig.Extensions.Emoji
 Imports Markdig.Extensions.Footnotes
 Imports Markdig.Extensions.Mathematics
 Imports Markdig.Extensions.Tables
+Imports Markdig.Extensions.TaskLists
 Imports Markdig.Extensions.Yaml
+Imports Markdig.Helpers
 Imports Markdig.Renderers.Html
 Imports Markdig.Syntax
 Imports Markdig.Syntax.Inlines
@@ -54,6 +56,114 @@ Namespace Editing
 
     End Class
 
+    ''' <summary>リストの項目の、印の位置と、属するリストの情報（<see cref="EditBlock.ListItem"/>。項目を足すときに使う。M4）。</summary>
+    Public NotInheritable Class EditListItem
+
+        Friend Sub New(ordered As Boolean, bullet As Char, delimiter As Char, loose As Boolean, task As Boolean, markerStart As Integer)
+            Me.Ordered = ordered
+            Me.Bullet = bullet
+            Me.Delimiter = delimiter
+            Me.Loose = loose
+            Me.Task = task
+            Me.MarkerStart = markerStart
+        End Sub
+
+        ''' <summary>番号付きのリストか。</summary>
+        Public ReadOnly Property Ordered As Boolean
+
+        ''' <summary>箇条書きの印の文字（<c>-</c>・<c>*</c>・<c>+</c>。番号付きのリストでは使わない）。</summary>
+        Public ReadOnly Property Bullet As Char
+
+        ''' <summary>番号の後の区切り（<c>.</c>・<c>)</c>。箇条書きでは使わない）。</summary>
+        Public ReadOnly Property Delimiter As Char
+
+        ''' <summary>項目の間を空けたリスト（項目の間に空行がある）か。</summary>
+        Public ReadOnly Property Loose As Boolean
+
+        ''' <summary>チェックボックスの項目（<c>[ ]</c>・<c>[x]</c> で始まる）か。</summary>
+        Public ReadOnly Property Task As Boolean
+
+        ''' <summary>項目の印のソースの位置。</summary>
+        Public ReadOnly Property MarkerStart As Integer
+
+    End Class
+
+    ''' <summary>段落の中の行と次の行の境目の種類（<see cref="EditParagraph.Joints"/>。M4-120）。</summary>
+    Public Enum LineJoint
+        ''' <summary>段落の直下の改行（行末の 2 つの空白・<c>\</c> の改行を含む）で分かれる。行を消す・足すことができる。</summary>
+        Break
+        ''' <summary>強調・リンクなどの入れ子の中の改行（つながった境目。行を分けない）。</summary>
+        Nested
+        ''' <summary>改行の要素がない（行の中のコード・生の HTML・リンクの書き方が行をまたぐ。つながった境目。行を分けない）。</summary>
+        Joined
+    End Enum
+
+    ''' <summary>
+    ''' 段落の中の行（<see cref="EditBlock.Paragraph"/>。02 §7.7 の「段落の中の行」、04 §7.4。M4-120）。文字の位置ではなく、行の番号と中身の始めの列で
+    ''' 持つ（ランに打つと後ろの文字の位置がずれるが、打った文字は改行を含まないので、行の番号と列はずれない）。中身の終わりと終わりの改行の印は、
+    ''' 操作するときに今のソースの行の文字から求める。
+    ''' </summary>
+    Public NotInheritable Class EditParagraph
+
+        Friend Sub New(firstLine As Integer, contentStarts As IReadOnlyList(Of Integer), joints As IReadOnlyList(Of LineJoint))
+            Me.FirstLine = firstLine
+            Me.ContentStarts = contentStarts
+            Me.Joints = joints
+        End Sub
+
+        ''' <summary>段落の最初の行（ソースの行。0 から）。段落の行は続いている。</summary>
+        Public ReadOnly Property FirstLine As Integer
+
+        ''' <summary>
+        ''' 行ごとの中身の始めの列（行の始めからの文字数。行頭の <c>&gt;</c> と空白の後ろ。1 行目は最初の行内の要素の位置で、チェックボックスがあれば、
+        ''' その後ろの空白の後ろ）。
+        ''' </summary>
+        Public ReadOnly Property ContentStarts As IReadOnlyList(Of Integer)
+
+        ''' <summary>行と次の行の境目の種類（行の数より 1 つ少ない）。</summary>
+        Public ReadOnly Property Joints As IReadOnlyList(Of LineJoint)
+
+        ''' <summary>行の数。</summary>
+        Public ReadOnly Property LineCount As Integer
+            Get
+                Return ContentStarts.Count
+            End Get
+        End Property
+
+    End Class
+
+    ''' <summary>
+    ''' 図のフェンス（<see cref="EditBlock.Fence"/>。02 §7.7 の「図を編集する」、04 §7.4。M4-122）。段落の行と同じく、行の番号と列で持つ（ランに打っても、
+    ''' ずれない）。
+    ''' </summary>
+    Public NotInheritable Class EditFence
+
+        Friend Sub New(fenceChar As Char, fenceLength As Integer, fenceColumn As Integer, contentStarts As IReadOnlyList(Of Integer))
+            Me.FenceChar = fenceChar
+            Me.FenceLength = fenceLength
+            Me.FenceColumn = fenceColumn
+            Me.ContentStarts = contentStarts
+        End Sub
+
+        ''' <summary>フェンスの文字（<c>`</c> か <c>~</c>）。</summary>
+        Public ReadOnly Property FenceChar As Char
+
+        ''' <summary>開きのフェンスの文字の数。</summary>
+        Public ReadOnly Property FenceLength As Integer
+
+        ''' <summary>
+        ''' 開きの行のフェンスの文字の列（行の始めからの文字数。入れ物の印と開きのフェンスの字下げの後ろ。中身の行の中身の始めの列は、ふつうこれと同じ）。
+        ''' </summary>
+        Public ReadOnly Property FenceColumn As Integer
+
+        ''' <summary>
+        ''' 中身の行（開きの行の次から閉じの行の前まで）ごとの、中身の始めの列（行の始めからの文字数。行頭の <c>&gt;</c>・項目の字下げ・開きのフェンスの字下げの
+        ''' 後ろ。空の行は、行の長さを超えることがある）。
+        ''' </summary>
+        Public ReadOnly Property ContentStarts As IReadOnlyList(Of Integer)
+
+    End Class
+
     ''' <summary>簡易編集の対象になるブロック（04 §7.4。ページの <c>data-block</c> の番号が <see cref="Index"/>）。</summary>
     Public NotInheritable Class EditBlock
 
@@ -62,7 +172,9 @@ Namespace Editing
             Me.Kind = kind
             Me.StartLine = startLine
             Me.EndLine = endLine
+            OuterEndLine = endLine
             Parent = -1
+            Top = index
             DeleteTarget = index
         End Sub
 
@@ -74,6 +186,42 @@ Namespace Editing
 
         ''' <summary>ソースの終わりの行（0 から。この行を含む。後ろの空行は含めない）。</summary>
         Public ReadOnly Property EndLine As Integer
+
+        ''' <summary>
+        ''' ブロックが持つ最後の行（0 から。<see cref="EndLine"/> と違い、後ろの引用の <c>&gt;</c> だけの行を含める。空白だけの行は含めない）。下に段落を
+        ''' 足す所（M4。<c>&gt;</c> だけの行を、足した段落の後ろの空の引用にしないため）。
+        ''' </summary>
+        Public Property OuterEndLine As Integer
+            Get
+                Return _outerEndLine
+            End Get
+            Friend Set(value As Integer)
+                _outerEndLine = value
+            End Set
+        End Property
+        Private _outerEndLine As Integer
+
+        ''' <summary>閉じの印のないフェンス（コード・図・数式。外側の入れ物がなければ、文書の最後まで続く。M4）か。</summary>
+        Public Property OpenEnded As Boolean
+            Get
+                Return _openEnded
+            End Get
+            Friend Set(value As Boolean)
+                _openEnded = value
+            End Set
+        End Property
+        Private _openEnded As Boolean
+
+        ''' <summary>外側（<see cref="Parent"/>）をたどった、いちばん外側の対象のブロック（文書の直下のブロック。外側がなければ自身。M4）。</summary>
+        Public Property Top As Integer
+            Get
+                Return _top
+            End Get
+            Friend Set(value As Integer)
+                _top = value
+            End Set
+        End Property
+        Private _top As Integer
 
         ''' <summary>いちばん近い外側の対象のブロック（なければ -1）。</summary>
         Public Property Parent As Integer
@@ -107,6 +255,39 @@ Namespace Editing
             End Set
         End Property
         Private _table As EditTable
+
+        ''' <summary>リストの項目の印とリストの情報（リストの項目のときだけ。M4）。</summary>
+        Public Property ListItem As EditListItem
+            Get
+                Return _listItem
+            End Get
+            Friend Set(value As EditListItem)
+                _listItem = value
+            End Set
+        End Property
+        Private _listItem As EditListItem
+
+        ''' <summary>段落の中の行（段落のときだけ。M4-120）。</summary>
+        Public Property Paragraph As EditParagraph
+            Get
+                Return _paragraph
+            End Get
+            Friend Set(value As EditParagraph)
+                _paragraph = value
+            End Set
+        End Property
+        Private _paragraph As EditParagraph
+
+        ''' <summary>図のフェンス（図のときだけ。中身の行が開きの行から続いていない図は Nothing。M4-122）。</summary>
+        Public Property Fence As EditFence
+            Get
+                Return _fence
+            End Get
+            Friend Set(value As EditFence)
+                _fence = value
+            End Set
+        End Property
+        Private _fence As EditFence
 
         ''' <summary>種類の名前（「段落」など。メニューの「&lt;種類&gt;を削除」）。</summary>
         Public ReadOnly Property Name As String
@@ -262,16 +443,23 @@ Namespace Editing
     ''' </summary>
     Public NotInheritable Class EditMap
 
-        Private Sub New(token As String, blocks As List(Of EditBlock), runs As List(Of EditRun), outline As List(Of OutlineItem))
+        Private Sub New(token As String, blocks As List(Of EditBlock), runs As List(Of EditRun), outline As List(Of OutlineItem), endsOpen As Boolean)
             Me.Token = token
             Me.Blocks = blocks
             Me.Runs = runs
             Me.Outline = outline
+            Me.EndsOpen = endsOpen
         End Sub
 
         Public ReadOnly Property Token As String
         Public ReadOnly Property Blocks As IReadOnlyList(Of EditBlock)
         Public ReadOnly Property Runs As IReadOnlyList(Of EditRun)
+
+        ''' <summary>
+        ''' 文書が閉じずに終わるか（文書の直下に、閉じの印のないフェンスか、終わりの印まで続く生の HTML のブロック〔Markdig の種類 1〜5〕で終わりの印の
+        ''' ないものがある。どちらも文書の最後まで続く）。文書の最後に足すと、その中身になる（M4）。
+        ''' </summary>
+        Public ReadOnly Property EndsOpen As Boolean
 
         ''' <summary>目次（見出しの文字と id。描き直すかの比べに使う）。</summary>
         Public ReadOnly Property Outline As IReadOnlyList(Of OutlineItem)
@@ -282,8 +470,9 @@ Namespace Editing
 
         ''' <summary>
         ''' 構文木（<see cref="MarkdownConverter.Parse(String, Boolean)"/> で forEditing を True にしたもの）とソースから対応を作り、構文木に目印を付ける。
+        ''' markBreaks なら、段落の各行の中身の始めと段落の中身の終わりに、行の目印（<c>data-break</c>）を差し込む（描くときだけ。ランを作った後に差し込む）。
         ''' </summary>
-        Friend Shared Function Build(document As MarkdownDocument, source As String, token As String) As EditMap
+        Friend Shared Function Build(document As MarkdownDocument, source As String, token As String, Optional markBreaks As Boolean = False) As EditMap
             If document Is Nothing Then Throw New ArgumentNullException(NameOf(document))
             If source Is Nothing Then Throw New ArgumentNullException(NameOf(source))
             Dim lines As New LineIndex(source)
@@ -305,9 +494,14 @@ Namespace Editing
                     startLine = Math.Min(startLine, Math.Max(0, leaf.Lines.Lines(0).Line))
                     endLine = Math.Max(endLine, leaf.Lines.Lines(leaf.Lines.Count - 1).Line)
                 End If
-                ' 後ろの空行を除く（コードの中の > だけの行は、中身なので除かない）
-                endLine = lines.TrimBlankEnd(startLine, Math.Max(startLine, endLine), quoteMarksAreBlank:=Not TypeOf block Is CodeBlock)
-                blocks.Add(New EditBlock(index, KindOf(block), startLine, endLine))
+                ' 後ろの空行を除く（コードの中の > だけの行は、中身なので除かない）。持つ最後の行は、> だけの行を残す
+                Dim rawEnd As Integer = Math.Max(startLine, endLine)
+                endLine = lines.TrimBlankEnd(startLine, rawEnd, quoteMarksAreBlank:=Not TypeOf block Is CodeBlock)
+                Dim item As New EditBlock(index, KindOf(block), startLine, endLine)
+                item.OuterEndLine = Math.Max(endLine, lines.TrimBlankEnd(startLine, rawEnd, quoteMarksAreBlank:=False))
+                Dim fenced As FencedCodeBlock = TryCast(block, FencedCodeBlock)
+                item.OpenEnded = fenced IsNot Nothing AndAlso fenced.ClosingFencedCharCount = 0
+                blocks.Add(item)
                 block.GetAttributes().AddPropertyIfNotExist(MarkdownConverter.BlockAttribute, token & ":" & index.ToString(CultureInfo.InvariantCulture))
             Next
             For i As Integer = 0 To nodes.Count - 1
@@ -315,6 +509,22 @@ Namespace Editing
                 blocks(i).DeleteTarget = indexes(DeleteTargetOf(nodes(i), indexes))
                 Dim table As Table = TryCast(nodes(i), Table)
                 If table IsNot Nothing Then blocks(i).Table = TableLines(table, lines)
+                Dim listItem As ListItemBlock = TryCast(nodes(i), ListItemBlock)
+                Dim list As ListBlock = If(listItem IsNot Nothing, TryCast(listItem.Parent, ListBlock), Nothing)
+                If list IsNot Nothing AndAlso listItem.Span.Start >= 0 AndAlso listItem.Span.Start < source.Length Then
+                    blocks(i).ListItem = New EditListItem(list.IsOrdered, list.BulletType, list.OrderedDelimiter, list.IsLoose, IsTask(listItem), listItem.Span.Start)
+                End If
+                Dim paragraph As ParagraphBlock = TryCast(nodes(i), ParagraphBlock)
+                If paragraph IsNot Nothing Then blocks(i).Paragraph = ParagraphLines(paragraph, blocks(i), lines)
+                Dim diagram As FencedCodeBlock = TryCast(nodes(i), FencedCodeBlock)
+                If diagram IsNot Nothing AndAlso blocks(i).Kind = EditBlockKind.Diagram Then blocks(i).Fence = FenceOf(diagram, blocks(i), lines)
+            Next
+            For Each item As EditBlock In blocks
+                Dim top As Integer = item.Index
+                While blocks(top).Parent >= 0
+                    top = blocks(top).Parent
+                End While
+                item.Top = top
             Next
             Dim runs As New List(Of EditRun)()
             For Each leaf As LeafBlock In document.Descendants(Of LeafBlock)()
@@ -323,7 +533,222 @@ Namespace Editing
                 Dim owner As Integer = If(indexes.ContainsKey(leaf), indexes(leaf), NearestTarget(leaf.Parent, indexes))
                 AddRuns(leaf, owner, source, token, runs)
             Next
-            Return New EditMap(token, blocks, runs, MarkdownConverter.Outline(document))
+            If markBreaks Then
+                For i As Integer = 0 To nodes.Count - 1
+                    If blocks(i).Paragraph IsNot Nothing Then MarkBreakPoints(DirectCast(nodes(i), ParagraphBlock), blocks(i), token, lines)
+                Next
+            End If
+            Return New EditMap(token, blocks, runs, MarkdownConverter.Outline(document), EndsOpenOf(document, source))
+        End Function
+
+        ''' <summary>図のフェンス（開きのフェンスが開きの行にない・中身の行が開きの行の次から 1 行ずつ続いていなければ Nothing）。</summary>
+        Private Shared Function FenceOf(fenced As FencedCodeBlock, item As EditBlock, lines As LineIndex) As EditFence
+            ' 開きのフェンスの位置（Span の始めがフェンスの文字）
+            Dim openText As String = lines.LineText(item.StartLine)
+            Dim column As Integer = fenced.Span.Start - lines.StartOf(item.StartLine)
+            If column < 0 OrElse column >= openText.Length OrElse openText(column) <> fenced.FencedChar Then Return Nothing
+            Dim starts As New List(Of Integer)()
+            For i As Integer = 0 To fenced.Lines.Count - 1
+                Dim line As StringLine = fenced.Lines.Lines(i)
+                If line.Line <> item.StartLine + 1 + i OrElse line.Line >= lines.Count Then Return Nothing
+                starts.Add(Math.Max(0, line.Slice.Start - lines.StartOf(line.Line)))
+            Next
+            Return New EditFence(fenced.FencedChar, fenced.OpeningFencedCharCount, column, starts)
+        End Function
+
+        ''' <summary>文書の直下に、文書の最後まで続くブロック（閉じていないフェンス・終わりの印のない生の HTML）があるか（<see cref="EndsOpen"/>）。</summary>
+        Private Shared Function EndsOpenOf(document As MarkdownDocument, source As String) As Boolean
+            For Each block As Block In document
+                Dim fenced As FencedCodeBlock = TryCast(block, FencedCodeBlock)
+                If fenced IsNot Nothing AndAlso fenced.ClosingFencedCharCount = 0 Then Return True
+                Dim html As HtmlBlock = TryCast(block, HtmlBlock)
+                If html IsNot Nothing AndAlso Not HtmlClosed(html, source) Then Return True
+            Next
+            Return False
+        End Function
+
+        ''' <summary>
+        ''' 終わりの印まで続く生の HTML のブロック（種類 1〜5）に、開きの後ろの終わりの印があるか（種類 6・7 は空行で終わるので、いつも True）。
+        ''' </summary>
+        Private Shared Function HtmlClosed(html As HtmlBlock, source As String) As Boolean
+            Dim span As SourceSpan = html.Span
+            If span.Start < 0 OrElse span.End < span.Start OrElse span.End >= source.Length Then Return True
+            Dim text As String = source.Substring(span.Start, span.End - span.Start + 1)
+            Dim open As Integer = text.IndexOf("<"c)
+            If open < 0 Then Return True
+            Select Case html.Type
+                Case HtmlBlockType.ScriptPreOrStyle
+                    For Each closing As String In {"</script>", "</pre>", "</style>", "</textarea>"}
+                        If text.IndexOf(closing, open + 1, StringComparison.OrdinalIgnoreCase) >= 0 Then Return True
+                    Next
+                    Return False
+                Case HtmlBlockType.Comment
+                    ' <!--> と <!---> も閉じたコメント（CommonMark）なので、<! の後ろから探す
+                    Return text.IndexOf("-->", open + 2, StringComparison.Ordinal) >= 0
+                Case HtmlBlockType.ProcessingInstruction
+                    ' <?> も閉じた扱い（Markdig・CommonMark）なので、< の後ろから探す
+                    Return text.IndexOf("?>", open + 1, StringComparison.Ordinal) >= 0
+                Case HtmlBlockType.DocumentType
+                    Return text.IndexOf(">"c, open + 2) >= 0
+                Case HtmlBlockType.CData
+                    Return text.IndexOf("]]>", open + 9, StringComparison.Ordinal) >= 0
+                Case Else
+                    Return True
+            End Select
+        End Function
+
+        ''' <summary>
+        ''' 段落の中の行（<see cref="EditParagraph"/>）。最初の行は最初の行内の要素の行（段落の始めのリンクの参照の定義は除かれるため）、最後の行はブロックの
+        ''' 終わりの行。行内の要素がない段落は Nothing。
+        ''' </summary>
+        Private Shared Function ParagraphLines(paragraph As ParagraphBlock, block As EditBlock, lines As LineIndex) As EditParagraph
+            If paragraph.Inline Is Nothing Then Return Nothing
+            Dim first As Inline = FirstPlaced(paragraph.Inline)
+            If first Is Nothing Then Return Nothing
+            Dim firstLine As Integer = lines.LineOf(first.Span.Start)
+            If firstLine > block.EndLine Then Return Nothing
+            Dim count As Integer = block.EndLine - firstLine + 1
+            Dim starts As New List(Of Integer)()
+            ' 1 行目: 最初の行内の要素の位置（チェックボックスなら、その後ろの空白の後ろ）
+            Dim start As Integer = first.Span.Start
+            If TypeOf first Is TaskList Then
+                Dim text As String = lines.LineText(firstLine)
+                start = first.Span.End + 1 - lines.StartOf(firstLine)
+                While start < text.Length AndAlso (text(start) = " "c OrElse text(start) = vbTab)
+                    start += 1
+                End While
+                starts.Add(start)
+            Else
+                starts.Add(start - lines.StartOf(firstLine))
+            End If
+            ' 2 行目から: 行頭の引用の印と空白の後ろ（段落の続きの行は、Markdig が行頭の空白を除く。行頭の > はいつも引用の印）
+            For k As Integer = 1 To count - 1
+                starts.Add(LeadingMarks(lines.LineText(firstLine + k)))
+            Next
+            Dim joints As New List(Of LineJoint)()
+            For k As Integer = 0 To count - 2
+                joints.Add(LineJoint.Joined)
+            Next
+            For Each lineBreak As LineBreakInline In LineBreaks(paragraph.Inline)
+                Dim k As Integer = lines.LineOf(lineBreak.Span.Start) - firstLine
+                If k < 0 OrElse k >= count - 1 Then Continue For
+                joints(k) = If(lineBreak.Parent Is paragraph.Inline, LineJoint.Break, LineJoint.Nested)
+            Next
+            Return New EditParagraph(firstLine, starts, joints)
+        End Function
+
+        ''' <summary>直下の行内の要素のうち、ソースの位置がある最初のもの（なければ Nothing）。</summary>
+        Private Shared Function FirstPlaced(root As ContainerInline) As Inline
+            Dim current As Inline = root.FirstChild
+            While current IsNot Nothing AndAlso Not HasSpan(current)
+                current = current.NextSibling
+            End While
+            Return current
+        End Function
+
+        ''' <summary>ソースの位置がある（あとから足された要素〔脚注の戻るリンク・行の目印〕でない）か。</summary>
+        Private Shared Function HasSpan(inline As Inline) As Boolean
+            Return inline.Span.Start >= 0 AndAlso inline.Span.End >= inline.Span.Start
+        End Function
+
+        ''' <summary>行の始めの、引用の印 <c>&gt;</c> と空白の数。</summary>
+        Friend Shared Function LeadingMarks(text As String) As Integer
+            Dim count As Integer = 0
+            While count < text.Length AndAlso (text(count) = " "c OrElse text(count) = vbTab OrElse text(count) = ">"c)
+                count += 1
+            End While
+            Return count
+        End Function
+
+        ''' <summary>入れ子の中を含む、ソースの位置がある改行の要素（ソースの順）。</summary>
+        Private Shared Function LineBreaks(root As ContainerInline) As List(Of LineBreakInline)
+            Dim result As New List(Of LineBreakInline)()
+            ' 後ろの兄弟から積み、前から取り出す（深さ優先でソースの順になる）
+            Dim stack As New Stack(Of Inline)()
+            Dim child As Inline = root.LastChild
+            While child IsNot Nothing
+                stack.Push(child)
+                child = child.PreviousSibling
+            End While
+            While stack.Count > 0
+                Dim current As Inline = stack.Pop()
+                Dim lineBreak As LineBreakInline = TryCast(current, LineBreakInline)
+                If lineBreak IsNot Nothing AndAlso HasSpan(lineBreak) Then result.Add(lineBreak)
+                Dim container As ContainerInline = TryCast(current, ContainerInline)
+                If container IsNot Nothing Then
+                    Dim inner As Inline = container.LastChild
+                    While inner IsNot Nothing
+                        stack.Push(inner)
+                        inner = inner.PreviousSibling
+                    End While
+                End If
+            End While
+            Return result
+        End Function
+
+        ''' <summary>
+        ''' 段落の各行の中身の始め（1 行目はチェックボックスの後ろ。入れ子の中の改行の後ろは入れ子の中。改行の要素のない行には付けない）と、段落の中身の
+        ''' 終わり（脚注の戻るリンクなど、あとから足された要素の前）に、空の行の目印（<c>&lt;span class="edit-break" data-break="目印:段落:行"&gt;</c>）を
+        ''' 生の HTML の行内の要素として差し込む。
+        ''' </summary>
+        Private Shared Sub MarkBreakPoints(paragraph As ParagraphBlock, block As EditBlock, token As String, lines As LineIndex)
+            Dim root As ContainerInline = paragraph.Inline
+            Dim info As EditParagraph = block.Paragraph
+            Dim prefix As String = token & ":" & block.Index.ToString(CultureInfo.InvariantCulture) & ":"
+            ' 差し込む前に、すべての置き場所を決める
+            Dim first As Inline = FirstPlaced(root)
+            Dim last As Inline = root.LastChild
+            While last IsNot Nothing AndAlso Not HasSpan(last)
+                last = last.PreviousSibling
+            End While
+            Dim breaks As New List(Of KeyValuePair(Of LineBreakInline, Integer))()
+            For Each lineBreak As LineBreakInline In LineBreaks(root)
+                ' 画像の alt の中は HTML を書かないので、目印を置かない（入れ子の中の改行なので、行を分ける操作の対象でもない）
+                If InImage(lineBreak) Then Continue For
+                Dim k As Integer = lines.LineOf(lineBreak.Span.Start) - info.FirstLine
+                If k >= 0 AndAlso k < info.LineCount - 1 Then breaks.Add(New KeyValuePair(Of LineBreakInline, Integer)(lineBreak, k + 1))
+            Next
+            ' 終わりの目印を先に置く（チェックボックスだけの段落で、1 行目の目印がチェックボックスの直後〔終わりの目印の前〕に入るように）
+            If last IsNot Nothing Then
+                last.InsertAfter(BreakPoint(prefix, info.LineCount))
+            Else
+                root.AppendChild(BreakPoint(prefix, info.LineCount))
+            End If
+            If TypeOf first Is TaskList Then
+                first.InsertAfter(BreakPoint(prefix, 0))
+            ElseIf first IsNot Nothing Then
+                first.InsertBefore(BreakPoint(prefix, 0))
+            End If
+            For Each pair As KeyValuePair(Of LineBreakInline, Integer) In breaks
+                pair.Key.InsertAfter(BreakPoint(prefix, pair.Value))
+            Next
+        End Sub
+
+        ''' <summary>画像（の alt）の中の要素か。</summary>
+        Private Shared Function InImage(inline As Inline) As Boolean
+            Dim current As ContainerInline = inline.Parent
+            While current IsNot Nothing
+                Dim link As LinkInline = TryCast(current, LinkInline)
+                If link IsNot Nothing AndAlso link.IsImage Then Return True
+                current = current.Parent
+            End While
+            Return False
+        End Function
+
+        ''' <summary>行の目印の要素（ソースの位置はない）。</summary>
+        Private Shared Function BreakPoint(prefix As String, line As Integer) As HtmlInline
+            Dim tag As String = "<span class=""" & EditRendering.BreakClass & """ " & MarkdownConverter.BreakAttribute & "=""" & prefix &
+                                line.ToString(CultureInfo.InvariantCulture) & """></span>"
+            Dim point As New HtmlInline(tag)
+            point.Span = SourceSpan.Empty
+            Return point
+        End Function
+
+        ''' <summary>チェックボックスの項目か（最初の中身が段落で、チェックボックスで始まる）。</summary>
+        Private Shared Function IsTask(item As ListItemBlock) As Boolean
+            If item.Count = 0 Then Return False
+            Dim paragraph As ParagraphBlock = TryCast(item(0), ParagraphBlock)
+            Return paragraph IsNot Nothing AndAlso paragraph.Inline IsNot Nothing AndAlso TypeOf paragraph.Inline.FirstChild Is TaskList
         End Function
 
         ''' <summary>番号を付けるブロック（表の行・セルとセルの中の段落、生の HTML、リンクの参照の定義、脚注のまとまり、空行は除く）。</summary>

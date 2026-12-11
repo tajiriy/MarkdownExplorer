@@ -80,6 +80,35 @@ Namespace Editing
         End Function
 
         ''' <summary>
+        ''' 列（0 から）ごとの寄せ（区切りの行のセルの <c>:</c> から。表の行を足す入力欄の列の数と寄せ。M4-126）。列の数は区切りの行のセルの数
+        ''' （<see cref="BlockInsertion.TableRows"/> が受けるセルの数。Markdig の表示は、セルの多い行に合わせて列を増やすことがあるが、足す行は区切りの
+        ''' 行に合わせる）。区切りの行が読めないときは空。
+        ''' </summary>
+        Public Shared Function Alignments(text As String, table As EditBlock) As List(Of ColumnAlignment)
+            If text Is Nothing Then Throw New ArgumentNullException(NameOf(text))
+            If table Is Nothing Then Throw New ArgumentNullException(NameOf(table))
+            Dim result As New List(Of ColumnAlignment)()
+            If table.Table Is Nothing Then Return result
+            Dim line As String = New LineIndex(text).LineText(table.Table.DelimiterLine)
+            If Not IsDelimiterRow(line) Then Return result
+            For Each cell As Cell In SplitCells(line)
+                Dim body As String = line.Substring(cell.Start, cell.Length).Trim()
+                Dim left As Boolean = body.StartsWith(":", StringComparison.Ordinal)
+                Dim right As Boolean = body.Length > 1 AndAlso body.EndsWith(":", StringComparison.Ordinal)
+                If left AndAlso right Then
+                    result.Add(ColumnAlignment.Center)
+                ElseIf left Then
+                    result.Add(ColumnAlignment.Left)
+                ElseIf right Then
+                    result.Add(ColumnAlignment.Right)
+                Else
+                    result.Add(ColumnAlignment.None)
+                End If
+            Next
+            Return result
+        End Function
+
+        ''' <summary>
         ''' 見出しの行を除くセルのうち、空でないセルが 1 つ以上あり、それがすべて数値の列（0 から）。
         ''' </summary>
         Public Shared Function NumericColumns(text As String, table As EditBlock) As List(Of Integer)
@@ -160,6 +189,30 @@ Namespace Editing
             Dim result As String = builder.ToString()
             If String.Equals(result, line, StringComparison.Ordinal) Then Return Nothing
             Return New TextEdit(lines.StartOf(table.Table.DelimiterLine), line, result)
+        End Function
+
+        ''' <summary>行のセルの数（行頭の印・前後の <c>|</c> を除き、エスケープしていない <c>|</c> で分けた数。M4-119）。</summary>
+        Friend Shared Function CellCount(line As String) As Integer
+            If line Is Nothing Then Throw New ArgumentNullException(NameOf(line))
+            Return SplitCells(line).Count
+        End Function
+
+        ''' <summary>
+        ''' 足す行（M4-119）。区切りの行（delimiterLine）の行頭の印と、先頭・末尾の <c>|</c> の有無に合わせ、セル（ソースに書く文字）を <c> | </c> で区切る
+        ''' （列の幅はそろえない）。先頭の <c>|</c> がない表でも、leadingPipe なら先頭に <c>| </c> を付ける。行の終わりの空白は除く。
+        ''' </summary>
+        Friend Shared Function NewRow(delimiterLine As String, cells As IList(Of String), leadingPipe As Boolean) As String
+            If delimiterLine Is Nothing Then Throw New ArgumentNullException(NameOf(delimiterLine))
+            If cells Is Nothing Then Throw New ArgumentNullException(NameOf(cells))
+            Dim prefix As String = LinePrefix.Match(delimiterLine).Value
+            Dim body As String = delimiterLine.Substring(prefix.Length).TrimEnd()
+            Dim leading As Boolean = leadingPipe OrElse body.StartsWith("|", StringComparison.Ordinal)
+            Dim trailing As Boolean = body.Length > 1 AndAlso body.EndsWith("|", StringComparison.Ordinal)
+            Dim builder As New StringBuilder(prefix)
+            If leading Then builder.Append("| ")
+            builder.Append(String.Join(" | ", cells))
+            If trailing Then builder.Append(" |")
+            Return builder.ToString().TrimEnd()
         End Function
 
         ''' <summary>表の本文の行（bodyIndex。0 から）を消す置き換え（その 1 行と改行。最後の行なら前の改行）。</summary>

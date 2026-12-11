@@ -245,9 +245,8 @@
     }).then(done, done);
   }
 
-  // 描いた図の数を返す（打ち切ったときは -1）
-  async function drawDiagrams(api, elements, generation) {
-    let drawn = 0;
+  // 図の描き方（本文の図と、図の編集の図で同じもの。配色は今の配色）
+  function initializeMermaid(api) {
     api.initialize({
       startOnLoad: false,
       securityLevel: 'strict',
@@ -256,6 +255,12 @@
       fontFamily: '"Segoe UI", "Yu Gothic UI", Meiryo, sans-serif',
       flowchart: { wrappingWidth: DiagramWrappingWidth }
     });
+  }
+
+  // 描いた図の数を返す（打ち切ったときは -1）
+  async function drawDiagrams(api, elements, generation) {
+    let drawn = 0;
+    initializeMermaid(api);
     for (let i = 0; i < elements.length; i++) {
       const element = elements[i];
       const source = element.dataset.mermaidSource;
@@ -1074,8 +1079,10 @@
   // 編集モードの描画にする（token が 8 桁の 16 進でなければ閲覧モード）
   function setupEditing(token) {
     editToken = (typeof token === 'string' && /^[0-9a-f]{8}$/.test(token)) ? token : null;
-    // 本文を差し替えたので、ソースの編集の入力欄はもうない（M4-53）
+    // 本文を差し替えたので、入力欄（ソースの編集・足す入力欄）と行の強調はもうない（M4-53・M4-124・M4-125）
     sourceEditor = null;
+    insertEditor = null;
+    clearEditLine();
     document.documentElement.classList.toggle('editing', editToken !== null);
     if (!editToken) return;
     const prefix = editToken + ':';
@@ -1223,15 +1230,76 @@
     return null;
   }
 
+  // ---- 段落の中の行（02 §7.7、04 §7.4。M4-124） ----
+  // 描くときに Core が段落の各行の始めと段落の終わりに置いた空の目印（<span class="edit-break" data-break="目印:段落:行">）から、右クリックした所の
+  // 段落と行を求める。段落は入れ子にならないので、1 つの段落の目印は文書の順に続いて並ぶ
+
+  // 目印の段落と行（目印が今のものでなければ null）
+  function editBreakOf(mark) {
+    const value = mark.getAttribute('data-break') || '';
+    const prefix = editToken + ':';
+    if (value.indexOf(prefix) !== 0) return null;
+    const parts = value.substring(prefix.length).split(':');
+    if (parts.length !== 2) return null;
+    const block = Number(parts[0]);
+    const line = Number(parts[1]);
+    return Number.isInteger(block) && block >= 0 && Number.isInteger(line) && line >= 0 ? { block: block, line: line } : null;
+  }
+
+  // 文字の位置（node・offset）の行: 位置の前のいちばん近い目印の行。段落の終わりの目印より後ろ（次の目印が同じ段落のものでない）・目印がなければ null。
+  // 返すのは段落・行と、行の範囲（目印から次の目印まで。強調に使う）
+  function editLineAt(node, offset) {
+    if (!editToken || !node || !content.contains(node)) return null;
+    const marks = content.querySelectorAll('span.edit-break[data-break^="' + editToken + ':"]');
+    if (marks.length === 0) return null;
+    const point = document.createRange();
+    try {
+      point.setStart(node, offset);
+    } catch (e) {
+      return null;
+    }
+    point.collapse(true);
+    // 位置より前（同じ所を含む）の最後の目印を、文書の順の並びから二分探索で探す
+    const at = document.createRange();
+    let low = 0, high = marks.length - 1, found = -1;
+    while (low <= high) {
+      const middle = (low + high) >> 1;
+      at.setStartBefore(marks[middle]);
+      at.collapse(true);
+      if (at.compareBoundaryPoints(Range.START_TO_START, point) <= 0) {
+        found = middle;
+        low = middle + 1;
+      } else {
+        high = middle - 1;
+      }
+    }
+    if (found < 0 || found + 1 >= marks.length) return null;
+    const mark = editBreakOf(marks[found]);
+    const next = editBreakOf(marks[found + 1]);
+    if (!mark || !next || next.block !== mark.block) return null;
+    const range = document.createRange();
+    range.setStartAfter(marks[found]);
+    range.setEndBefore(marks[found + 1]);
+    return { block: mark.block, line: mark.line, range: range };
+  }
+
+  // 対象の行に薄い背景を付ける・消す（メニューを閉じたら、ホストの editmenuclose で消す）
+  function showEditLine(range) {
+    if (window.CSS && CSS.highlights && typeof Highlight === 'function') CSS.highlights.set('edit-line', new Highlight(range));
+  }
+  function clearEditLine() {
+    if (window.CSS && CSS.highlights) CSS.highlights.delete('edit-line');
+  }
+
   // 編集モードの右クリック・Shift+F10 は、WebView2 のメニューを止めて、対象をホストへ送る（ホストがアプリのメニューを出す）。キーで出したもの
   // （button が -1。技術検証 T9）は、文字のカーソルのあるラン（なければ画面の上端にかかるブロック）を対象にする（M4-47a）。入力欄の中は、
   // ふつうのメニューのまま。入力欄を出している間の、入力欄の外の右クリックは、メニューを出さずに入力欄へ戻す（先に確定か取り消しをしてもらう。
   // 入力欄のブロックの番号と、メニューの操作で変わる行がずれないように）
   document.addEventListener('contextmenu', function (event) {
-    if (!editToken || (sourceEditor && sourceEditor.box.contains(event.target))) return;
+    if (!editToken || inEditor(event.target)) return;
     event.preventDefault();
-    if (sourceEditor) {
-      sourceEditor.area.focus();
+    if (sourceEditor || insertEditor) {
+      focusEditor();
       return;
     }
     const keyboard = event.button === -1;
@@ -1269,36 +1337,84 @@
       message.row = cell.parentElement.rowIndex;
       message.column = cell.cellIndex;
     }
+    // 段落の中なら、右クリックした所（キーでは文字のカーソル）の行も送り、メニューを出している間その行を強調する（M4-124）。キーで出してカーソルが
+    // ないとき・ブロックの外の位置では送らない
+    clearEditLine();
+    let node = null, offset = 0;
+    if (keyboard) {
+      const selection = window.getSelection();
+      if (activeRun && selection && selection.rangeCount > 0) {
+        const r = selection.getRangeAt(0);
+        node = r.startContainer;
+        offset = r.startOffset;
+      }
+    } else if (typeof document.caretRangeFromPoint === 'function') {
+      const r = document.caretRangeFromPoint(event.clientX, event.clientY);
+      if (r) {
+        node = r.startContainer;
+        offset = r.startOffset;
+      }
+    }
+    const line = block && node && block.contains(node) ? editLineAt(node, offset) : null;
+    if (line) {
+      message.paragraph = line.block;
+      message.line = line.line;
+      showEditLine(line.range);
+    }
     window.chrome.webview.postMessage(message);
   });
 
   // 入力欄を出している間の Esc は、フォーカスが入力欄の外（本文の別の所）にあっても入力欄を取り消す（03 §5.2。入力欄の中の Esc は、入力欄で扱う）
   document.addEventListener('keydown', function (event) {
-    if (!sourceEditor || event.key !== 'Escape' || event.isComposing || event.keyCode === 229) return;
-    if (sourceEditor.box.contains(event.target)) return;
+    if ((!sourceEditor && !insertEditor) || event.key !== 'Escape' || event.isComposing || event.keyCode === 229) return;
+    if (inEditor(event.target)) return;
     event.preventDefault();
-    closeSourceEditor(true);
+    if (sourceEditor) closeSourceEditor(true); else closeInsertEditor(true);
   });
 
   // 直せない所のダブルクリック（ホストがステータスバーに「ソースを編集」で直せることを出す）
   content.addEventListener('dblclick', function (event) {
-    if (!editToken || editRunOf(event.target) || (sourceEditor && sourceEditor.box.contains(event.target))) return;
+    if (!editToken || editRunOf(event.target) || inEditor(event.target)) return;
+    // 図のダブルクリックは図の編集を頼む（入力欄を出している間は頼まずに入力欄へ戻る。M4-128）
+    const diagram = event.target && typeof event.target.closest === 'function' ? event.target.closest('pre.mermaid, div.mermaid') : null;
+    const index = diagram && content.contains(diagram) ? editIndex(diagram, 'data-block') : -1;
+    if (index >= 0) {
+      if (sourceEditor || insertEditor) {
+        focusEditor();
+      } else {
+        window.chrome.webview.postMessage({ type: 'editdiagramopen', token: editToken, block: index });
+      }
+      return;
+    }
     window.chrome.webview.postMessage({ type: 'editdenied' });
   });
 
-  // ソースの編集の入力欄を、ブロックの表示の代わりに出す（等幅の字。中身の行の数に合わせて高さを広げる）
-  function openSourceEditor(token, index, text) {
-    if (!editToken || token !== editToken || !Number.isInteger(index) || index < 0) return;
-    // ブロックが見つからなければ、今の入力欄（あれば）も状態もそのままにする
-    const block = content.querySelector('[data-block="' + editToken + ':' + index + '"]');
-    if (!block) return;
-    closeSourceEditor(false);
+  // ソースの編集の入力欄を、ブロックの表示の代わりに出す（等幅の字。中身の行の数に合わせて高さを広げる）。insert（{ below }）なら Markdown を追加の
+  // 空の入力欄で、ブロックは隠さずに、段落を足す所（index のブロックの前・後ろ。-1 は文書の最後）に出す（M4-127）
+  function openSourceEditor(token, index, text, insert) {
+    if (!editToken || token !== editToken || !Number.isInteger(index) || index < (insert ? -1 : 0)) return;
+    // ブロック（足す所）が見つからなければ、今の入力欄（あれば）も状態もそのままにする
+    let block = null, place = null;
+    if (insert) {
+      place = blockInsertPlace(index, insert.below);
+      if (!place) return;
+    } else {
+      block = content.querySelector('[data-block="' + editToken + ':' + index + '"]');
+      if (!block) return;
+    }
+    // 入力欄を出している間は出さず、その入力欄へ戻る（ホストは頼む前に同期して確定させるので、操作が重なったときのほかは起きない。打った文字を黙って
+    // 捨てない。足す入力欄と同じ）
+    if (insertEditor || sourceEditor) {
+      focusEditor();
+      return;
+    }
     const box = document.createElement('div');
     box.className = 'edit-source';
     const area = document.createElement('textarea');
     area.value = text;
     area.spellcheck = false;
-    area.setAttribute('aria-label', 'ソースを編集');
+    area.setAttribute('aria-label', insert ? '足す Markdown' : 'ソースを編集');
+    if (insert) area.placeholder = '足す Markdown を書きます';
     const bar = document.createElement('div');
     bar.className = 'edit-source-bar';
     const commit = document.createElement('button');
@@ -1311,9 +1427,13 @@
     bar.appendChild(cancel);
     box.appendChild(area);
     box.appendChild(bar);
-    block.parentNode.insertBefore(box, block);
-    block.classList.add('edit-source-hidden');
-    sourceEditor = { box: box, area: area, block: block, index: index };
+    if (insert) {
+      place.parent.insertBefore(box, place.before);
+    } else {
+      block.parentNode.insertBefore(box, block);
+      block.classList.add('edit-source-hidden');
+    }
+    sourceEditor = { box: box, area: area, block: block, index: index, insert: insert ? { below: insert.below === true } : null };
     const fit = function () {
       area.style.height = 'auto';
       area.style.height = (area.scrollHeight + 2) + 'px';
@@ -1333,6 +1453,7 @@
     cancel.addEventListener('click', function () { closeSourceEditor(true); });
     fit();
     area.focus();
+    if (insert) box.scrollIntoView({ block: 'nearest' });
     setRunsEditable(false);
     postEditState('source', null);
   }
@@ -1341,7 +1462,13 @@
   function commitSourceEditor() {
     if (!sourceEditor) return;
     const editor = sourceEditor;
-    window.chrome.webview.postMessage({ type: 'editsourcecommit', token: editToken, block: editor.index, text: editor.area.value });
+    if (editor.diagram) {
+      commitDiagramEditor(editor);
+      return;
+    }
+    const message = { type: 'editsourcecommit', token: editToken, block: editor.index, text: editor.area.value };
+    if (editor.insert) message.insert = editor.insert;
+    window.chrome.webview.postMessage(message);
     closeSourceEditor(true);
   }
 
@@ -1350,8 +1477,561 @@
     if (!sourceEditor) return;
     const editor = sourceEditor;
     sourceEditor = null;
+    if (editor.diagram) clearTimeout(editor.diagram.timer);
     if (editor.box.parentNode) editor.box.parentNode.removeChild(editor.box);
-    editor.block.classList.remove('edit-source-hidden');
+    if (editor.block) editor.block.classList.remove('edit-source-hidden');
+    setRunsEditable(true);
+    if (notify) postEditState('none', null);
+  }
+
+  // ---- 簡易編集: 図の編集（02 §7.7 の「図を編集する」、04 §7.4。M4-128） ----
+  // ホストの editdiagram で、図の表示の代わりに、図のソースの入力欄と、そのソースから描いた図を並べて出す（幅が足りなければ CSS で縦に並べる）。
+  // ソースの編集の入力欄の一種（sourceEditor の diagram）として扱う（editstate の source・同期で確定・外の右クリック・Esc は同じ）
+  const DiagramEditDelay = 300;
+
+  function openDiagramEditor(token, index, text) {
+    if (!editToken || token !== editToken || !Number.isInteger(index) || index < 0) return;
+    const block = content.querySelector('[data-block="' + editToken + ':' + index + '"]');
+    if (!block || !block.classList.contains('mermaid')) return;
+    // 入力欄を出している間は出さず、その入力欄へ戻る（ソースの編集と同じ）
+    if (insertEditor || sourceEditor) {
+      focusEditor();
+      return;
+    }
+    const box = document.createElement('div');
+    box.className = 'edit-source edit-diagram';
+    const panes = document.createElement('div');
+    panes.className = 'edit-diagram-panes';
+    const area = document.createElement('textarea');
+    area.value = text;
+    area.spellcheck = false;
+    area.setAttribute('aria-label', '図のソース');
+    const side = document.createElement('div');
+    side.className = 'edit-diagram-side';
+    const view = document.createElement('div');
+    view.className = 'edit-diagram-view';
+    const error = document.createElement('div');
+    error.className = 'edit-diagram-error';
+    error.hidden = true;
+    side.appendChild(view);
+    side.appendChild(error);
+    panes.appendChild(area);
+    panes.appendChild(side);
+    const bar = document.createElement('div');
+    bar.className = 'edit-source-bar';
+    const commit = document.createElement('button');
+    commit.type = 'button';
+    commit.textContent = '確定（Ctrl+Enter）';
+    const cancel = document.createElement('button');
+    cancel.type = 'button';
+    cancel.textContent = '取り消し（Esc）';
+    bar.appendChild(commit);
+    bar.appendChild(cancel);
+    box.appendChild(panes);
+    box.appendChild(bar);
+    block.parentNode.insertBefore(box, block);
+    block.classList.add('edit-source-hidden');
+    // drawn*: 最後に描けた図（確定した中身のものなら、本文の描き直しで使い回す）
+    const diagram = { view: view, error: error, timer: 0, drawing: false, pending: false, drawnSource: null, drawnSvg: null, drawnDark: false };
+    const editor = { box: box, area: area, block: block, index: index, insert: null, diagram: diagram };
+    sourceEditor = editor;
+    const fit = function () {
+      area.style.height = 'auto';
+      area.style.height = (area.scrollHeight + 2) + 'px';
+    };
+    area.addEventListener('input', function () {
+      fit();
+      // 最後の打鍵から 0.3 秒後に描き直す
+      clearTimeout(diagram.timer);
+      diagram.timer = setTimeout(function () {
+        if (sourceEditor === editor) drawDiagramEditor(editor);
+      }, DiagramEditDelay);
+    });
+    area.addEventListener('keydown', function (event) {
+      if (event.isComposing || event.keyCode === 229) return;
+      if (event.key === 'Enter' && event.ctrlKey) {
+        event.preventDefault();
+        commitSourceEditor();
+      } else if (event.key === 'Escape') {
+        event.preventDefault();
+        closeSourceEditor(true);
+      }
+    });
+    commit.addEventListener('click', commitSourceEditor);
+    cancel.addEventListener('click', function () { closeSourceEditor(true); });
+    // 初めは本文に出していた図（Mermaid が描いた SVG）。本文で描けていなかった図は、枠を空にしてすぐ描く
+    const svg = block.classList.contains('mermaid-diagram') ? block.querySelector('svg') : null;
+    if (svg) {
+      // 隠した本文の図と同じ id の SVG が 2 つになるが、入力欄を本文の図の前に入れるので、SVG の中の url(#…) は先にあるこちらを指す（並びを変える
+      // ときは注意）
+      view.innerHTML = block.innerHTML;
+      diagram.drawnSource = text;
+      diagram.drawnSvg = block.innerHTML;
+      diagram.drawnDark = darkScheme.matches;
+    } else {
+      drawDiagramEditor(editor);
+    }
+    fit();
+    area.focus();
+    setRunsEditable(false);
+    postEditState('source', null);
+  }
+
+  // 図の編集の入力欄の文字で図を描く（描いている間に頼まれたら、描き終えてから最新の文字で 1 回だけ描き直す）。描けなければ、最後に描けた図を薄くし、
+  // わけ（Mermaid のわけの 1 行目）を文字として出す（わけには図の文字が入ることがあるので、HTML として扱わない）
+  async function drawDiagramEditor(editor) {
+    const diagram = editor.diagram;
+    if (diagram.drawing) {
+      diagram.pending = true;
+      return;
+    }
+    diagram.drawing = true;
+    try {
+      do {
+        diagram.pending = false;
+        const source = editor.area.value;
+        let api;
+        try {
+          api = await loadMermaid();
+        } catch (e) {
+          if (sourceEditor === editor) showDiagramError(diagram, '図を描く部品を読み込めません');
+          return;
+        }
+        if (sourceEditor !== editor) return;
+        initializeMermaid(api);
+        const dark = darkScheme.matches;
+        const id = 'mermaid-diagram-' + (++diagramCount);
+        try {
+          await api.parse(source);
+          const result = await renderDiagram(api, id, source);
+          if (sourceEditor !== editor) return;
+          diagram.view.innerHTML = result.svg;
+          diagram.view.classList.remove('edit-diagram-stale');
+          diagram.error.textContent = '';
+          diagram.error.hidden = true;
+          diagram.drawnSource = source;
+          diagram.drawnSvg = result.svg;
+          diagram.drawnDark = dark;
+        } catch (e) {
+          if (sourceEditor !== editor) return;
+          showDiagramError(diagram, '図を描けません: ' + firstLine(e && e.message ? e.message : String(e)));
+        } finally {
+          // 描くときに Mermaid が body に作る一時の要素が残っていたら消す
+          const leftover = document.getElementById('d' + id);
+          if (leftover) leftover.remove();
+        }
+      } while (diagram.pending && sourceEditor === editor);
+    } finally {
+      diagram.drawing = false;
+    }
+  }
+
+  function showDiagramError(diagram, message) {
+    diagram.view.classList.add('edit-diagram-stale');
+    diagram.error.textContent = message;
+    diagram.error.hidden = false;
+  }
+
+  // 文字の最初の空でない行（長すぎれば切る）
+  function firstLine(value) {
+    const lines = String(value || '').split(/\r\n|\r|\n/);
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i].trim();
+      if (line.length > 0) return line.length > 300 ? line.substring(0, 300) + '…' : line;
+    }
+    return '';
+  }
+
+  // 図の編集を確定してホストへ送る（ホストが中身の行を置き換えて描き直す）。最後に描けた図が確定する中身のもの（配色も同じ）なら、本文の描き直しで
+  // 使い回すように覚える（キーは、描き直した図の要素の textContent と同じ形。Markdig は図の各行の後ろに改行を書く）
+  function commitDiagramEditor(editor) {
+    const diagram = editor.diagram;
+    const value = editor.area.value;
+    if (diagram.drawnSvg !== null && diagram.drawnSource === value && diagram.drawnDark === darkScheme.matches) {
+      const lines = value.replace(/\r\n|\r/g, '\n').replace(/\n+$/, '').split('\n');
+      rememberDiagram(diagramKey(lines.map(function (line) { return line + '\n'; }).join('')), diagram.drawnSvg);
+    }
+    window.chrome.webview.postMessage({ type: 'editdiagramcommit', token: editToken, block: editor.index, text: value });
+    closeSourceEditor(true);
+  }
+
+  // ---- 簡易編集: 段落・項目・段落の行・表の行を足す入力欄（02 §7.7 の「段落・行・項目を足す」、04 §7.4。M4-125・M4-126） ----
+  // ホストの editinsert で、足す所に仮の要素（足すものと同じ見た目に点線の枠）を入れて打ってもらい、確定したら打った文字をまとめて editinsertcommit で
+  // 送る（ホストが Markdown の記号に \ を付けて足し、描き直す）。打った文字はソースに書かないので、取り消すと何も残らない
+  // （出していなければ null。id・kind・block・parts〔本文に入れた要素。表は行〕・rows〔parts ごとの入力欄の並び。表はセル、ほかは 1 つ〕・
+  // inputs〔入力欄をすべて順に並べたもの〕・make〔次の入力欄を作る〕・hint〔空の間の案内〕）
+  let insertEditor = null;
+  // 1 つの入力欄の文字・入力欄の数・合計の上限（ホストが受ける上限と同じ。PageEditMessages.MaxInsertText・MaxInsertInputs・MaxInsertTotal）
+  const MaxInsertText = 1024 * 1024;
+  const MaxInsertInputs = 1000;
+  const MaxInsertTotal = 10 * 1024 * 1024;
+  const InsertHint = '打って Enter で次へ・空のまま Enter で確定・Esc で取り消し';
+  const InsertRowHint = '打って Tab で次のセル・Enter で次の行へ・空の行で Enter で確定・Esc で取り消し';
+
+  // node が、出している入力欄（ソースの編集・足す入力欄）の中か
+  function inEditor(node) {
+    if (!node) return false;
+    if (sourceEditor && sourceEditor.box.contains(node)) return true;
+    return insertEditor !== null && insertEditor.parts.some(function (part) { return part.contains(node); });
+  }
+
+  // 出している入力欄へフォーカスを戻す（入力欄の外の右クリック・Shift+F10）
+  function focusEditor() {
+    if (sourceEditor) {
+      sourceEditor.area.focus();
+    } else if (insertEditor) {
+      const inputs = insertEditor.inputs;
+      const current = inputs.indexOf(document.activeElement);
+      placeCaretIn(inputs[current >= 0 ? current : inputs.length - 1], true);
+    }
+  }
+
+  // 入力欄の始め（atEnd なら終わり）に文字のカーソルを置き、見える所へスクロールする
+  function placeCaretIn(input, atEnd) {
+    input.focus();
+    const range = document.createRange();
+    range.selectNodeContents(input);
+    range.collapse(!atEnd);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    input.scrollIntoView({ block: 'nearest' });
+  }
+
+  function postInsertLimit() {
+    window.chrome.webview.postMessage({ type: 'editinsertlimit' });
+  }
+
+  // 打った文字の合計
+  function insertTotal() {
+    let total = 0;
+    for (let i = 0; i < insertEditor.inputs.length; i++) total += insertEditor.inputs[i].textContent.length;
+    return total;
+  }
+
+  // 空白だけ（空を含む）か（NBSP も空白とみなす）
+  function isBlankText(text) {
+    return text.replace(/[\s\u00a0]/g, '').length === 0;
+  }
+
+  // 入力欄の index 番目の文字の矩形（なければ null）
+  function charRect(input, index) {
+    if (index < 0) return null;
+    const walker = document.createTreeWalker(input, NodeFilter.SHOW_TEXT);
+    let seen = 0;
+    let node = walker.nextNode();
+    while (node) {
+      const length = node.nodeValue.length;
+      if (index < seen + length) {
+        const range = document.createRange();
+        range.setStart(node, index - seen);
+        range.setEnd(node, index - seen + 1);
+        const rects = range.getClientRects();
+        return rects.length > 0 ? rects[0] : null;
+      }
+      seen += length;
+      node = walker.nextNode();
+    }
+    return null;
+  }
+
+  // 文字のカーソルが、入力欄の最初の行（first）・最後の行にあるか（↑↓ で隣の入力欄へ移るか。折り返した入力欄の中では、ふつうにカーソルを動かす）。
+  // カーソルの行は、隣の文字の矩形で求める（たたんだ範囲の矩形は取れないことがある）。折り返しの所（前の行の終わりにも次の行の始めにも見える）では、
+  // ↑ は後ろの文字、↓ は前の文字で見て、隣の入力欄へ飛ばずに入力欄の中で動かす
+  function caretOnEdgeLine(input, first) {
+    const selection = window.getSelection();
+    const length = input.textContent.length;
+    if (!selection || selection.rangeCount === 0 || length === 0) return true;
+    const caret = selection.getRangeAt(0);
+    const before = document.createRange();
+    before.selectNodeContents(input);
+    try {
+      if (first) before.setEnd(caret.startContainer, caret.startOffset); else before.setEnd(caret.endContainer, caret.endOffset);
+    } catch (e) {
+      return true;
+    }
+    const offset = before.toString().length;
+    const rect = first ? (charRect(input, offset) || charRect(input, offset - 1)) : (charRect(input, offset - 1) || charRect(input, offset));
+    const all = document.createRange();
+    all.selectNodeContents(input);
+    const lines = all.getClientRects();
+    if (!rect || lines.length === 0) return first ? offset === 0 : offset === length;
+    const middle = (rect.top + rect.bottom) / 2;
+    return first ? middle < lines[0].bottom : middle > lines[lines.length - 1].top;
+  }
+
+  // 足す入力欄にする（打つ規則はランと同じ。キーは足す入力欄の規則）
+  function setupInsertInput(input) {
+    input.classList.add('edit-insert');
+    input.contentEditable = 'true';
+    input.spellcheck = false;
+    input.setAttribute('role', 'textbox');
+    input.setAttribute('aria-label', '足す文字');
+    input.setAttribute('data-hint', insertEditor.hint);
+    input.addEventListener('keydown', onInsertKeyDown);
+    input.addEventListener('beforeinput', function (event) {
+      if (BlockedEditInputs.test(event.inputType)) {
+        event.preventDefault();
+        return;
+      }
+      if (typeof event.data === 'string' && event.data.length > 0 &&
+          (input.textContent.length + event.data.length > MaxInsertText || insertTotal() + event.data.length > MaxInsertTotal)) {
+        event.preventDefault();
+        postInsertLimit();
+      }
+    });
+    input.addEventListener('input', function () {
+      // 文字を消し切ると Chromium が残す <br> を除き、空の間の案内（:empty）を出す
+      if (input.textContent.length === 0 && input.firstChild) {
+        while (input.firstChild) input.removeChild(input.firstChild);
+        placeCaretIn(input, false);
+      }
+    });
+    // 貼り付けは文字だけにし、改行は空白にする（複数の行を貼っても 1 つの入力欄に入る。07 §1 の 372）
+    input.addEventListener('paste', function (event) {
+      event.preventDefault();
+      event.stopPropagation();
+      const data = event.clipboardData ? event.clipboardData.getData('text/plain') : '';
+      const text = (data || '').replace(/\r\n|\r|\n/g, ' ');
+      if (!text) return;
+      if (input.textContent.length + text.length > MaxInsertText || insertTotal() + text.length > MaxInsertTotal) {
+        postInsertLimit();
+        return;
+      }
+      document.execCommand('insertText', false, text);
+    });
+  }
+
+  // 足す入力欄のキー（02 §7.7。IME の変換中のキー〔isComposing・keyCode 229〕は扱わない）
+  function onInsertKeyDown(event) {
+    const editor = insertEditor;
+    if (!editor || event.isComposing || event.keyCode === 229) return;
+    const input = event.currentTarget;
+    // 入力欄（表は行）の番号と、その中のセルの番号
+    let index = -1;
+    for (let i = 0; i < editor.rows.length && index < 0; i++) {
+      if (editor.rows[i].indexOf(input) >= 0) index = i;
+    }
+    if (index < 0) return;
+    const cells = editor.rows[index];
+    const column = cells.indexOf(input);
+    const key = event.key;
+    if (key === 'Enter') {
+      event.preventDefault();
+      // 文字があれば（表は、文字のあるセルがあれば）下に次の入力欄を出す。空なら（Ctrl+Enter はどこでも）打った分をまとめて確定する
+      if (event.ctrlKey || cells.every(function (cell) { return isBlankText(cell.textContent); })) {
+        commitInsertEditor();
+      } else {
+        addInsertInput(index);
+      }
+    } else if (key === 'Escape') {
+      event.preventDefault();
+      closeInsertEditor(true);
+    } else if (key === 'Backspace') {
+      // 文字のない入力欄（表は、行のすべてのセルが空のとき）は消して、前の入力欄（表は前の行の最後のセル）の終わりへ戻る（入力欄が 1 つの
+      // とき・最初の入力欄では何もしない）
+      if (input.textContent.length > 0) return;
+      event.preventDefault();
+      if (index > 0 && cells.every(function (cell) { return cell.textContent.length === 0; })) removeInsertInput(index);
+    } else if (key === 'ArrowUp' || key === 'ArrowDown') {
+      // 上・下の入力欄（表は、上・下の行の同じ列のセル）へ
+      const up = key === 'ArrowUp';
+      const next = index + (up ? -1 : 1);
+      if (next < 0 || next >= editor.rows.length || event.shiftKey || !caretOnEdgeLine(input, up)) return;
+      event.preventDefault();
+      const row = editor.rows[next];
+      placeCaretIn(row[Math.min(column, row.length - 1)], up);
+    } else if (key === 'Tab') {
+      // 表の行は隣のセルへ（行の端では次・前の行へ。端の行では移らない）。ほかは何もしない（本文の外へフォーカスを移さない）
+      event.preventDefault();
+      if (editor.kind !== 'row') return;
+      const flat = editor.inputs.indexOf(input) + (event.shiftKey ? -1 : 1);
+      if (flat >= 0 && flat < editor.inputs.length) placeCaretIn(editor.inputs[flat], true);
+    } else if ((event.ctrlKey || event.metaKey) && !event.altKey && /^[zy]$/i.test(key)) {
+      // 足す入力欄の中の元に戻す・やり直すは何もしない（打ち直しは Backspace、やめるときは Esc）
+      event.preventDefault();
+    }
+  }
+
+  // index の入力欄（表は行）の下に、次の入力欄を出す（上限を超えるなら出さずに知らせる）
+  function addInsertInput(index) {
+    const editor = insertEditor;
+    if (editor.parts.length >= MaxInsertInputs) {
+      postInsertLimit();
+      return;
+    }
+    const made = editor.make(false);
+    const after = editor.parts[index];
+    after.parentNode.insertBefore(made.part, after.nextSibling);
+    editor.parts.splice(index + 1, 0, made.part);
+    editor.rows.splice(index + 1, 0, made.cells);
+    editor.inputs = flattenInsertRows(editor.rows);
+    made.cells.forEach(setupInsertInput);
+    placeCaretIn(made.cells[0], false);
+  }
+
+  // index の入力欄（表は行）を消して、前の入力欄（表は前の行の最後のセル）の終わりへ戻る
+  function removeInsertInput(index) {
+    const editor = insertEditor;
+    const part = editor.parts[index];
+    if (part.parentNode) part.parentNode.removeChild(part);
+    editor.parts.splice(index, 1);
+    editor.rows.splice(index, 1);
+    editor.inputs = flattenInsertRows(editor.rows);
+    const previous = editor.rows[index - 1];
+    placeCaretIn(previous[previous.length - 1], true);
+  }
+
+  // 入力欄の並び（行ごとのセル）を、順に 1 つに並べる
+  function flattenInsertRows(rows) {
+    const result = [];
+    for (let i = 0; i < rows.length; i++) {
+      for (let j = 0; j < rows[i].length; j++) result.push(rows[i][j]);
+    }
+    return result;
+  }
+
+  // 段落・Markdown を足す所（{ parent, before }。見つからなければ null）。文書の直下のブロック（block）の目印の要素（<pre><code data-block> なら <pre>）の
+  // 前・後ろ。文書の最後（-1）は、本文の最後（脚注の前）
+  function blockInsertPlace(block, below) {
+    if (block === -1) {
+      for (let child = content.firstElementChild; child; child = child.nextElementSibling) {
+        if (child.classList.contains('footnotes')) return { parent: content, before: child };
+      }
+      return { parent: content, before: null };
+    }
+    let element = content.querySelector('[data-block="' + editToken + ':' + block + '"]');
+    if (!element) return null;
+    if (element.tagName === 'CODE' && element.parentElement && element.parentElement.tagName === 'PRE') element = element.parentElement;
+    return { parent: element.parentNode, before: below ? element.nextSibling : element };
+  }
+
+  // ホストの editinsert: 足す所に入力欄を出す。足す所が見つからない・ほかの入力欄を出しているときは何もしない（ホストは、入力欄を頼む前に同期して
+  // 出している入力欄を確定しているので、ふつうは起きない）
+  function openInsertEditor(message) {
+    if (!editToken || message.token !== editToken || sourceEditor || insertEditor) return;
+    const id = message.id, kind = message.kind, block = message.block, below = message.below === true;
+    if (!Number.isInteger(id) || id < 1 || !Number.isInteger(block) || block < -1) return;
+    let parent = null, before = null, make = null;
+    if (kind === 'paragraph') {
+      const place = blockInsertPlace(block, below);
+      if (!place) return;
+      parent = place.parent;
+      before = place.before;
+      make = function () {
+        const p = document.createElement('p');
+        return { part: p, cells: [p] };
+      };
+    } else if (kind === 'item') {
+      // 項目の <li> の前・後ろに、同じ形の <li>（空けたリストは <p> で包む。チェックボックスは押せないもの）
+      if (block < 0) return;
+      const item = content.querySelector('li[data-block="' + editToken + ':' + block + '"]');
+      if (!item) return;
+      const loose = item.firstElementChild !== null && item.firstElementChild.tagName === 'P';
+      const task = message.task === true;
+      parent = item.parentNode;
+      before = below ? item.nextSibling : item;
+      make = function () {
+        const li = document.createElement('li');
+        li.className = 'edit-insert-item';
+        if (task) li.classList.add('task-list-item');
+        const holder = loose ? li.appendChild(document.createElement('p')) : li;
+        if (task) {
+          const box = document.createElement('input');
+          box.type = 'checkbox';
+          box.disabled = true;
+          box.tabIndex = -1;
+          holder.appendChild(box);
+          holder.appendChild(document.createTextNode(' '));
+        }
+        const input = holder.appendChild(document.createElement('span'));
+        return { part: li, cells: [input] };
+      };
+    } else if (kind === 'line') {
+      // 段落の行の目印（data-break）の後ろ（上に）・次の行の目印の前（下に）。1 行目の上は、リストの印・チェックボックスの後ろに続けて出して改行する
+      const line = message.line;
+      if (block < 0 || !Number.isInteger(line) || line < 0) return;
+      const mark = content.querySelector('span.edit-break[data-break="' + editToken + ':' + block + ':' + (below ? line + 1 : line) + '"]');
+      if (!mark) return;
+      parent = mark.parentNode;
+      before = below ? mark : mark.nextSibling;
+      const first = !below && line === 0;
+      make = function (opening) {
+        const input = document.createElement('span');
+        if (opening && first) {
+          const wrap = document.createElement('span');
+          wrap.appendChild(input);
+          wrap.appendChild(document.createElement('br'));
+          return { part: wrap, cells: [input] };
+        }
+        input.className = 'edit-insert-line';
+        return { part: input, cells: [input] };
+      };
+    } else if (kind === 'row') {
+      // 表の行（DOM の行。見出しが 0）の前・後ろに、列の数のセルの <tr>（列の数と寄せは区切りの行のもの。M4-126）。見出しの下は本文の最初
+      // （本文の行がない表は、表の最後）。見出しの上には足さない
+      const row = message.row, columns = message.columns, aligns = message.aligns;
+      if (block < 0 || !Number.isInteger(row) || row < 0 || !Number.isInteger(columns) || columns < 1 || columns > MaxInsertInputs ||
+          !Array.isArray(aligns) || aligns.length !== columns || (row === 0 && !below)) return;
+      const table = content.querySelector('table[data-block="' + editToken + ':' + block + '"]');
+      if (!table || row >= table.rows.length) return;
+      const target = table.rows[row];
+      if (below && row === 0) {
+        const body = table.tBodies.length > 0 ? table.tBodies[0] : null;
+        parent = body || table;
+        before = body ? body.firstChild : null;
+      } else {
+        parent = target.parentNode;
+        before = below ? target.nextSibling : target;
+      }
+      make = function () {
+        const tr = document.createElement('tr');
+        tr.className = 'edit-insert-row';
+        const cells = [];
+        for (let c = 0; c < columns; c++) {
+          const td = tr.appendChild(document.createElement('td'));
+          if (aligns[c] === 'left' || aligns[c] === 'center' || aligns[c] === 'right') td.style.textAlign = aligns[c];
+          cells.push(td);
+        }
+        return { part: tr, cells: cells };
+      };
+    } else {
+      return;
+    }
+    const made = make(true);
+    parent.insertBefore(made.part, before);
+    insertEditor = {
+      id: id, kind: kind, block: block, parts: [made.part], rows: [made.cells], inputs: made.cells.slice(), make: make,
+      hint: kind === 'row' ? InsertRowHint : InsertHint
+    };
+    made.cells.forEach(setupInsertInput);
+    setRunsEditable(false);
+    placeCaretIn(made.cells[0], false);
+    postEditState('source', null);
+  }
+
+  // 打った分をまとめて確定してホストへ送る（ホストが足して描き直す。空の入力欄は足さない）
+  function commitInsertEditor() {
+    if (!insertEditor) return;
+    const editor = insertEditor;
+    const message = { type: 'editinsertcommit', token: editToken, id: editor.id, kind: editor.kind, block: editor.block };
+    if (editor.kind === 'row') {
+      message.rows = editor.rows.map(function (cells) { return cells.map(function (cell) { return cell.textContent; }); });
+    } else {
+      message.texts = editor.inputs.map(function (input) { return input.textContent; });
+    }
+    window.chrome.webview.postMessage(message);
+    closeInsertEditor(true);
+  }
+
+  // 足す入力欄を閉じて、入れた要素を除く（notify なら、直していないことをホストへ知らせる）
+  function closeInsertEditor(notify) {
+    if (!insertEditor) return;
+    const editor = insertEditor;
+    insertEditor = null;
+    for (let i = 0; i < editor.parts.length; i++) {
+      if (editor.parts[i].parentNode) editor.parts[i].parentNode.removeChild(editor.parts[i]);
+    }
     setRunsEditable(true);
     if (notify) postEditState('none', null);
   }
@@ -1406,17 +2086,33 @@
       return;
     }
     if (message.type === 'editsource') {
-      openSourceEditor(message.token, message.block, String(message.text || ''));
+      // Markdown を追加（insert）は、空の入力欄を足す所に出す（M4-127）
+      const insert = message.insert && typeof message.insert === 'object' ? { below: message.insert.below === true } : null;
+      openSourceEditor(message.token, message.block, insert ? '' : String(message.text || ''), insert);
+      return;
+    }
+    if (message.type === 'editdiagram') {
+      openDiagramEditor(message.token, message.block, String(message.text || ''));
+      return;
+    }
+    if (message.type === 'editinsert') {
+      openInsertEditor(message);
       return;
     }
     if (message.type === 'editsync') {
       // 入力欄を出していれば確定してから返す（ページからのメッセージは順に届くので、ホストはそれまでの editrun をすべて受け取っている）
       if (sourceEditor) commitSourceEditor();
+      if (insertEditor) commitInsertEditor();
       window.chrome.webview.postMessage({ type: 'editsynced', id: message.id });
       return;
     }
     if (message.type === 'editcaret') {
       if (editToken) caretToFindHit();
+      return;
+    }
+    if (message.type === 'editmenuclose') {
+      // 右クリックメニューを閉じた（行の強調を消す。M4-124）
+      clearEditLine();
       return;
     }
     if (message.type === 'scrollto') {
@@ -1504,7 +2200,7 @@
     // 同じ（打ちかけの文字は捨てる。ホストは、自分の操作で描き直す前に editsync で確定させる）
     const activeRun = editRunOf(document.activeElement);
     if (activeRun) postEditState('none', activeRun);
-    else if (sourceEditor) postEditState('none', null);
+    else if (sourceEditor || insertEditor) postEditState('none', null);
     setupEditing(null);
     // Markdown の本文でないものを出すなら、覚えた図は捨てる（次の本文は別の文書の描き直しではない）
     if (message.type !== 'render') shownDiagrams = new Map();
@@ -1715,6 +2411,8 @@
   darkScheme.addEventListener('change', function () {
     // 前の配色で描いた図は、もう使わない（描き直した図を覚え直す）
     shownDiagrams = new Map();
+    // 図の編集を出していれば、入力欄の最新の文字で描き直す（M4-128）
+    if (sourceEditor && sourceEditor.diagram) drawDiagramEditor(sourceEditor);
     if (!mermaidApi) return;
     const elements = content.querySelectorAll('pre.mermaid, div.mermaid');
     if (elements.length === 0) return;

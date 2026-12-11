@@ -372,6 +372,85 @@ Namespace Editing
             Return ApplyIfAny(TableAlignment.DeleteRow(_text, _map.Blocks(tableIndex), bodyIndex))
         End Function
 
+        ' ---- 足す（M4-118。02 §7.7 の「段落・行・項目を足す」） ----
+
+        ''' <summary>目印が今のもので、ブロックの番号が範囲の中か（-1 は文書の最後）。</summary>
+        Private Function ValidPlace(token As String, blockIndex As Integer) As Boolean
+            Return _map IsNot Nothing AndAlso String.Equals(token, _map.Token, StringComparison.Ordinal) AndAlso blockIndex >= -1 AndAlso blockIndex < _map.Blocks.Count
+        End Function
+
+        ''' <summary>結果に置き換えがあれば当てる（呼び出し側は、置き換えがあれば描き直し、わけがあれば知らせる）。</summary>
+        Private Function ApplyAttempt(attempt As EditAttempt) As EditAttempt
+            If attempt.Edit IsNot Nothing Then Apply(attempt.Edit)
+            Return attempt
+        End Function
+
+        ''' <summary>
+        ''' 段落を足す（<see cref="BlockInsertion.Paragraphs"/>。blockIndex は対象のブロック、-1 は文書の最後）。目印・番号が合わなければ何もしない。
+        ''' </summary>
+        Public Function InsertParagraphs(token As String, blockIndex As Integer, below As Boolean, texts As IEnumerable(Of String)) As EditAttempt
+            If Not ValidPlace(token, blockIndex) OrElse texts Is Nothing Then Return EditAttempt.None
+            Return ApplyAttempt(BlockInsertion.Paragraphs(_text, _map, blockIndex, below, texts))
+        End Function
+
+        ''' <summary>書いた Markdown を足す（<see cref="BlockInsertion.Markdown"/>）。目印・番号が合わなければ何もしない。</summary>
+        Public Function InsertMarkdown(token As String, blockIndex As Integer, below As Boolean, source As String) As EditAttempt
+            If Not ValidPlace(token, blockIndex) OrElse source Is Nothing Then Return EditAttempt.None
+            Return ApplyAttempt(BlockInsertion.Markdown(_text, _map, blockIndex, below, source))
+        End Function
+
+        ''' <summary>
+        ''' リストの項目を足す（<see cref="BlockInsertion.ListItems"/>。M4-119。blockIndex は対象のブロック）。目印・番号が合わなければ何もしない。
+        ''' </summary>
+        Public Function InsertListItems(token As String, blockIndex As Integer, below As Boolean, texts As IEnumerable(Of String)) As EditAttempt
+            If Not ValidPlace(token, blockIndex) OrElse blockIndex < 0 OrElse texts Is Nothing Then Return EditAttempt.None
+            Return ApplyAttempt(BlockInsertion.ListItems(_text, _map, blockIndex, below, texts))
+        End Function
+
+        ''' <summary>
+        ''' 表の行を足す（<see cref="BlockInsertion.TableRows"/>。M4-119。row は見出しが 0、本文の行が 1 から）。目印・番号が合わなければ何もしない。
+        ''' </summary>
+        Public Function InsertTableRows(token As String, tableIndex As Integer, row As Integer, below As Boolean, rows As IEnumerable(Of String())) As EditAttempt
+            If Not ValidPlace(token, tableIndex) OrElse tableIndex < 0 OrElse rows Is Nothing Then Return EditAttempt.None
+            Return ApplyAttempt(BlockInsertion.TableRows(_text, _map, tableIndex, row, below, rows))
+        End Function
+
+        ''' <summary>
+        ''' 段落の中の行を消す（<see cref="ParagraphLines.Delete"/>。M4-121。line は 0 から）。目印・番号が合わなければ何もしない。行の番号と列で求めるので、
+        ''' ランに打った後（確かめの前）でも、今のソースの位置で消す。
+        ''' </summary>
+        Public Function DeleteParagraphLine(token As String, blockIndex As Integer, line As Integer) As EditAttempt
+            If Not ValidPlace(token, blockIndex) OrElse blockIndex < 0 Then Return EditAttempt.None
+            Return ApplyAttempt(ParagraphLines.Delete(_text, _map, blockIndex, line))
+        End Function
+
+        ''' <summary>段落の中の行の上・下に、行を足す（<see cref="ParagraphLines.Insert"/>。M4-121）。目印・番号が合わなければ何もしない。</summary>
+        Public Function InsertParagraphLines(token As String, blockIndex As Integer, line As Integer, below As Boolean, texts As IEnumerable(Of String)) As EditAttempt
+            If Not ValidPlace(token, blockIndex) OrElse blockIndex < 0 OrElse texts Is Nothing Then Return EditAttempt.None
+            Return ApplyAttempt(ParagraphLines.Insert(_text, _map, blockIndex, line, below, texts))
+        End Function
+
+        ''' <summary>
+        ''' 図の中身（<see cref="Editing.DiagramSource.Read"/>。M4-122）。目印・番号が合わない・図を扱えない（閉じていない・行頭の印がそろわない）ときは
+        ''' Nothing。
+        ''' </summary>
+        Public Function DiagramSource(token As String, blockIndex As Integer) As String
+            If Not ValidPlace(token, blockIndex) OrElse blockIndex < 0 Then Return Nothing
+            Return Global.MarkdownExplorer.Core.Editing.DiagramSource.Read(_text, _map, blockIndex)
+        End Function
+
+        ''' <summary>
+        ''' 図の中身を content にする（<see cref="Editing.DiagramSource.Replace"/>。空なら図を削除する。M4-122）。変えたら True（呼び出し側が描き直す）。
+        ''' 目印・番号が合わない・図を扱えない・変わらないときは何もせず False。
+        ''' </summary>
+        Public Function ReplaceDiagramSource(token As String, blockIndex As Integer, content As String) As Boolean
+            If Not ValidPlace(token, blockIndex) OrElse blockIndex < 0 OrElse content Is Nothing Then Return False
+            Dim edit As TextEdit = Global.MarkdownExplorer.Core.Editing.DiagramSource.Replace(_text, _map, blockIndex, content)
+            If edit Is Nothing Then Return False
+            Apply(edit)
+            Return True
+        End Function
+
         ''' <summary>
         ''' 履歴に足す。同じランの同じ番号の続きなら、前の組とまとめる（前の組の始め・消した文字のまま、入れた文字を今のランのソースにする。まとめた結果が
         ''' 元の文字と同じなら、組を捨てる）。保存した位置の直後はまとめない（保存した中身と、未保存の判定を崩さない）。打った文字は改行を含まないので、

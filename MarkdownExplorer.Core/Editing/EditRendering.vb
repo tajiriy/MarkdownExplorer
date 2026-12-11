@@ -26,7 +26,8 @@ Namespace Editing
     ''' <summary>
     ''' 簡易編集の変換（02 §7.7、04 §7.4。M4-49・M4-49a）。編集用のパイプライン（行の中の要素にもソースの位置を付ける）で構文木を作り、ブロックとランの
     ''' 対応（<see cref="EditMap"/>）を作る。描くときは、ふつうの変換（<see cref="MarkdownConverter"/>）と同じ流れ（URL の書き換え・まとまりごとの描画と
-    ''' サニタイズ）で、ブロックに <c>data-block</c> を付け、ランを <c>&lt;span class="edit-run" data-run="…"&gt;</c> で包む。見た目は、ふつうの変換と同じ。
+    ''' サニタイズ）で、ブロックに <c>data-block</c> を付け、ランを <c>&lt;span class="edit-run" data-run="…"&gt;</c> で包み、段落の各行の始めと段落の終わりに
+    ''' 空の <c>&lt;span class="edit-break" data-break="…"&gt;</c> を置く（M4-120）。見た目は、ふつうの変換と同じ。
     ''' どのスレッドから使ってもよい（UI スレッドからは呼ばない）。
     ''' </summary>
     Public NotInheritable Class EditRendering
@@ -37,6 +38,9 @@ Namespace Editing
         ''' <summary>ランを包む span の class（ページのスクリプトが使う）。</summary>
         Public Const RunClass As String = "edit-run"
 
+        ''' <summary>段落の中の行の目印の span の class（中身は空。M4-120。04 §7.4）。</summary>
+        Public Const BreakClass As String = "edit-break"
+
         ''' <summary>
         ''' 編集用に描く。documentPath・allowExternalImages・hardLineBreaks は <see cref="MarkdownConverter.ToSafeDocument"/> と同じ。目印は新しく作る。
         ''' </summary>
@@ -44,7 +48,7 @@ Namespace Editing
         Public Shared Function Render(source As String, documentPath As String, allowExternalImages As Boolean, Optional hardLineBreaks As Boolean = False) As EditView
             If source Is Nothing Then Throw New ArgumentNullException(NameOf(source))
             Dim document As MarkdownDocument = MarkdownConverter.Parse(source, forEditing:=True)
-            Dim map As EditMap = EditMap.Build(document, source, NewToken())
+            Dim map As EditMap = EditMap.Build(document, source, NewToken(), markBreaks:=True)
             Dim html As String = MarkdownConverter.SanitizeDocument(document, documentPath, allowExternalImages, hardLineBreaks, AddressOf Customize)
             Return New EditView(html, map)
         End Function
