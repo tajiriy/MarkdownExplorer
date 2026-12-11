@@ -331,6 +331,9 @@ Namespace Documents
         ''' <summary>簡易編集のランの目印の属性の名前（04 §7.4。M4-49）。</summary>
         Public Const RunAttribute As String = "data-run"
 
+        ''' <summary>簡易編集の段落の中の行の目印の属性の名前（04 §7.4。M4-120）。</summary>
+        Public Const BreakAttribute As String = "data-break"
+
         ''' <summary>ソースの行番号の属性の名前（04 §7。§7.1 の許可リストにある）。</summary>
         Public Const SourceLineAttribute As String = "data-line"
 

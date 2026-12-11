@@ -9,7 +9,7 @@ Namespace Documents
     '''
     ''' - タグ: 04 §7.1 の表のもの。ほかのタグは除き、中の文字は残す（GitHub と同じ）。ただし、スクリプト・スタイル・埋め込み・フォームの入力など
     '''   （<see cref="DropContentTags"/>）は中身ごと除く。コメントも除く。
-    ''' - 属性: 全タグで <c>id</c>・<c>class</c>・<c>title</c>・<c>data-line</c>・<c>style</c>（<c>text-align</c> だけ）・<c>data-block</c>・<c>data-run</c>
+    ''' - 属性: 全タグで <c>id</c>・<c>class</c>・<c>title</c>・<c>data-line</c>・<c>style</c>（<c>text-align</c> だけ）・<c>data-block</c>・<c>data-run</c>・<c>data-break</c>
     '''   （簡易編集の目印。目印の値はページとホストが確かめる。04 §7.4）、タグごとに表の属性。
     '''   <c>on</c> で始まるイベント属性・<c>name</c>・<c>target</c> などは除く。
     ''' - URL: <c>img</c> の <c>src</c> と <c>a</c> の <c>href</c> だけ。生の HTML のローカルのパスも <see cref="UrlRewriter"/> で仮想 URL に書き換えてから、
@@ -30,7 +30,8 @@ Namespace Documents
 
         ''' <summary>全タグで許可する属性（04 §7.1）。<c>style</c> は <c>text-align</c> だけを残す。</summary>
         Private Shared ReadOnly GlobalAttributes As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase) From {
-            "id", "class", "title", MarkdownConverter.SourceLineAttribute, "style", MarkdownConverter.BlockAttribute, MarkdownConverter.RunAttribute}
+            "id", "class", "title", MarkdownConverter.SourceLineAttribute, "style", MarkdownConverter.BlockAttribute, MarkdownConverter.RunAttribute,
+            MarkdownConverter.BreakAttribute}
 
         ''' <summary>タグごとに許可する属性（04 §7.1）。</summary>
         Private Shared ReadOnly TagAttributes As New Dictionary(Of String, HashSet(Of String))(StringComparer.OrdinalIgnoreCase) From {

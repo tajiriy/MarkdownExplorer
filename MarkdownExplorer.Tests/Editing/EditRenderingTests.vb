@@ -44,10 +44,11 @@ Public Class EditRenderingTests
         Dim view As EditView = Render("# 題 *x*" & vbLf & vbLf & "a ~~b~~ [c](x.md) `d`" & vbLf & vbLf & "| h |" & vbLf & "|---|" & vbLf & "| e |")
         Dim t As String = view.Map.Token
         Dim run As Func(Of Integer, String, String) = Function(index, text) "<span class=""edit-run"" data-run=""" & t & ":" & index & """>" & text & "</span>"
+        Dim mark As Func(Of String, String) = Function(value) "<span class=""edit-break"" data-break=""" & t & ":" & value & """></span>"
         StringAssert.Contains(view.Html, ">" & run(0, "題 ") & "<em>" & run(1, "x") & "</em></h1>")
-        StringAssert.Contains(view.Html, "<p data-line=""3"" data-block=""" & t & ":1"">" & run(2, "a ") & "<del>" & run(3, "b") & "</del>" & run(4, " ") &
+        StringAssert.Contains(view.Html, "<p data-line=""3"" data-block=""" & t & ":1"">" & mark("1:0") & run(2, "a ") & "<del>" & run(3, "b") & "</del>" & run(4, " ") &
                               "<a href=""https://file.mdexplorer.example/")
-        StringAssert.Contains(view.Html, """>" & run(5, "c") & "</a>" & run(6, " ") & "<code>" & run(7, "d") & "</code></p>")
+        StringAssert.Contains(view.Html, """>" & run(5, "c") & "</a>" & run(6, " ") & "<code>" & run(7, "d") & "</code>" & mark("1:1") & "</p>")
         StringAssert.Contains(view.Html, ">" & run(9, "e") & "</td>")
     End Sub
 
@@ -61,7 +62,7 @@ Public Class EditRenderingTests
         StringAssert.Contains(MarkdownConverter.ToSafeHtml(source, Document, False), "<details class=""front-matter"">")
     End Sub
 
-    ''' <summary>ランを包む span と、ブロックの目印を除くと、ふつうの変換と同じ HTML になる（見た目が同じ）。</summary>
+    ''' <summary>ランを包む span と、行の目印と、ブロックの目印を除くと、ふつうの変換と同じ HTML になる（見た目が同じ）。</summary>
     <TestMethod>
     Public Sub LooksTheSameAsTheView()
         Dim sources As String() = {EditMapTests.Sample, MarkdownConverter.WarmUpSample,
@@ -74,7 +75,7 @@ Public Class EditRenderingTests
         Next
     End Sub
 
-    ''' <summary>HTML を読み直して書き出す（unwrap なら、ランの span を外し、ブロックの目印を除く）。</summary>
+    ''' <summary>HTML を読み直して書き出す（unwrap なら、ランの span を外し、行の目印とブロックの目印を除く）。</summary>
     Private Shared Function Normalize(html As String, unwrap As Boolean) As String
         Dim parser As New HtmlParser()
         Dim body As IElement = parser.ParseDocument("<body>" & html & "</body>").Body
@@ -84,6 +85,9 @@ Public Class EditRenderingTests
                     span.Parent.InsertBefore(span.FirstChild, span)
                 End While
                 span.Remove()
+            Next
+            For Each mark As IElement In body.QuerySelectorAll("span." & EditRendering.BreakClass).ToList()
+                mark.Remove()
             Next
             For Each element As IElement In body.QuerySelectorAll("[data-block]").ToList()
                 element.RemoveAttribute("data-block")
