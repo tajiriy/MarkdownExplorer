@@ -114,6 +114,12 @@ Namespace Platform
             If _disposed Then Return
             _requestedVersion = version
             ForgetShown()
+            If _worker IsNot Nothing AndAlso _worker.Container.IsDisposed Then
+                ' 入れ物のウィンドウが、パネルのハンドルの作り直しなどで消えていた（そのスレッドには出す先がない）。終えて、作り直す
+                AppServices.Log.Write(LogLevel.Info, "プレビューハンドラの入れ物がなくなっていたので、スレッドを作り直す")
+                _worker.Abandon()
+                _worker = Nothing
+            End If
             If _worker IsNot Nothing AndAlso _worker.BusyLongerThan(HandlerPreview.Timeout) Then
                 If _abandoned.Count < MaxAbandoned Then
                     AppServices.Log.Write(LogLevel.Info, "プレビューハンドラのスレッドが返らないので、捨てて新しいスレッドで作る")
@@ -228,8 +234,8 @@ Namespace Platform
         Private Sub Post(action As Action)
             Try
                 _context.Post(Sub(state) action(), Nothing)
-            Catch ex As InvalidOperationException
-                ' UI スレッドが終わる途中（渡す先がない）
+            Catch ex As Exception When TypeOf ex Is InvalidOperationException OrElse TypeOf ex Is ObjectDisposedException
+                ' UI スレッドが終わる途中（渡す先がない・破棄した）
             End Try
         End Sub
 
@@ -519,19 +525,31 @@ Namespace Platform
 
             ''' <summary>
             ''' 表示中のハンドラの大きさを合わせる。ハンドラのプロセスが切れていたら（落ちた・終わった）、解放して <see cref="HandlerPreviewFailure.Ended"/> を
-            ''' 知らせる。ほかの失敗は記録だけ。
+            ''' 知らせる。想定外の失敗は、解放して <see cref="HandlerPreviewFailure.PreviewFailed"/> を知らせる。ほかの失敗は記録だけ。
             ''' </summary>
             Private Sub ApplyBounds(bounds As Rectangle)
                 Dim hr As Integer
+                Dim unexpected As Boolean
                 MarkBusy(True)
                 Try
                     Dim rect As New PreviewHandlerInterop.RECT(bounds)
                     hr = _handler.SetRect(rect)
                 Catch ex As Exception When TypeOf ex Is COMException OrElse TypeOf ex Is InvalidComObjectException
                     hr = ex.HResult
+                Catch ex As Exception
+                    ' 想定外（記録して、表示をやめたと知らせる。スレッドは続ける）
+                    AppServices.Log.Write(LogLevel.Error, "プレビューハンドラの大きさを変える途中で、想定外の失敗をした", ex)
+                    hr = ex.HResult
+                    unexpected = True
                 Finally
                     MarkBusy(False)
                 End Try
+                If unexpected Then
+                    Dim current As HandlerRequest = _shown
+                    UnloadCurrent()
+                    If current IsNot Nothing Then _report(Me, New PreviewHandlerResult(current.Version, current.Path, HandlerPreviewFailure.PreviewFailed, hr))
+                    Return
+                End If
                 If hr >= 0 Then Return
                 AppServices.Log.Write(LogLevel.Info, "プレビューハンドラの大きさを変えられなかった（0x" & hr.ToString("X8") & "）")
                 Select Case hr
