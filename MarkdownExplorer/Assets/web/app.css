@@ -429,12 +429,19 @@ mark.find-hit.find-current {
 :root {
   --edit-hover: rgba(9, 105, 218, 0.08);
   --edit-focus: rgba(9, 105, 218, 0.55);
+  --edit-line: rgba(212, 167, 44, 0.28);
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --edit-hover: rgba(56, 139, 253, 0.15);
     --edit-focus: rgba(56, 139, 253, 0.7);
+    --edit-line: rgba(187, 128, 9, 0.4);
   }
+}
+
+/* 段落の中の行（M4-124）。右クリックメニューを出している間、対象の行（ソースの 1 行）に薄い背景を付ける（CSS の Custom Highlight。本文の要素は変えない） */
+::highlight(edit-line) {
+  background-color: var(--edit-line);
 }
 
 html.editing .markdown-body [contenteditable="true"] {

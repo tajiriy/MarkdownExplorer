@@ -83,6 +83,7 @@ Partial Class ViewerForm
         Me.EditSourceItem = New System.Windows.Forms.ToolStripMenuItem()
         Me.EditDeleteItem = New System.Windows.Forms.ToolStripMenuItem()
         Me.EditDeleteRowItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.EditDeleteLineItem = New System.Windows.Forms.ToolStripMenuItem()
         Me.EditAlignItem = New System.Windows.Forms.ToolStripMenuItem()
         Me.EditAlignLeftItem = New System.Windows.Forms.ToolStripMenuItem()
         Me.EditAlignCenterItem = New System.Windows.Forms.ToolStripMenuItem()
@@ -574,7 +575,7 @@ Partial Class ViewerForm
         'EditMenu
         '
         Me.EditMenu.AccessibleName = "編集のメニュー"
-        Me.EditMenu.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.EditUndoItem, Me.EditRedoItem, Me.EditMenuSeparator1, Me.EditSourceItem, Me.EditDeleteItem, Me.EditDeleteRowItem, Me.EditAlignItem, Me.EditNumericItem, Me.EditMenuSeparator2, Me.EditSaveItem, Me.EditLeaveItem})
+        Me.EditMenu.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.EditUndoItem, Me.EditRedoItem, Me.EditMenuSeparator1, Me.EditSourceItem, Me.EditDeleteItem, Me.EditDeleteRowItem, Me.EditDeleteLineItem, Me.EditAlignItem, Me.EditNumericItem, Me.EditMenuSeparator2, Me.EditSaveItem, Me.EditLeaveItem})
         Me.EditMenu.Name = "EditMenu"
         Me.EditMenu.Size = New System.Drawing.Size(221, 214)
         '
@@ -614,6 +615,12 @@ Partial Class ViewerForm
         Me.EditDeleteRowItem.Name = "EditDeleteRowItem"
         Me.EditDeleteRowItem.Size = New System.Drawing.Size(220, 22)
         Me.EditDeleteRowItem.Text = "行を削除(&W)"
+        '
+        'EditDeleteLineItem
+        '
+        Me.EditDeleteLineItem.Name = "EditDeleteLineItem"
+        Me.EditDeleteLineItem.Size = New System.Drawing.Size(220, 22)
+        Me.EditDeleteLineItem.Text = "行を削除(&W)"
         '
         'EditAlignItem
         '
@@ -770,6 +777,7 @@ Partial Class ViewerForm
     Friend WithEvents EditSourceItem As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents EditDeleteItem As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents EditDeleteRowItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents EditDeleteLineItem As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents EditAlignItem As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents EditAlignLeftItem As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents EditAlignCenterItem As System.Windows.Forms.ToolStripMenuItem

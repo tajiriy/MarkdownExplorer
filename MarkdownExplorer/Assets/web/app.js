@@ -1074,8 +1074,9 @@
   // 編集モードの描画にする（token が 8 桁の 16 進でなければ閲覧モード）
   function setupEditing(token) {
     editToken = (typeof token === 'string' && /^[0-9a-f]{8}$/.test(token)) ? token : null;
-    // 本文を差し替えたので、ソースの編集の入力欄はもうない（M4-53）
+    // 本文を差し替えたので、ソースの編集の入力欄と行の強調はもうない（M4-53・M4-124）
     sourceEditor = null;
+    clearEditLine();
     document.documentElement.classList.toggle('editing', editToken !== null);
     if (!editToken) return;
     const prefix = editToken + ':';
@@ -1223,6 +1224,67 @@
     return null;
   }
 
+  // ---- 段落の中の行（02 §7.7、04 §7.4。M4-124） ----
+  // 描くときに Core が段落の各行の始めと段落の終わりに置いた空の目印（<span class="edit-break" data-break="目印:段落:行">）から、右クリックした所の
+  // 段落と行を求める。段落は入れ子にならないので、1 つの段落の目印は文書の順に続いて並ぶ
+
+  // 目印の段落と行（目印が今のものでなければ null）
+  function editBreakOf(mark) {
+    const value = mark.getAttribute('data-break') || '';
+    const prefix = editToken + ':';
+    if (value.indexOf(prefix) !== 0) return null;
+    const parts = value.substring(prefix.length).split(':');
+    if (parts.length !== 2) return null;
+    const block = Number(parts[0]);
+    const line = Number(parts[1]);
+    return Number.isInteger(block) && block >= 0 && Number.isInteger(line) && line >= 0 ? { block: block, line: line } : null;
+  }
+
+  // 文字の位置（node・offset）の行: 位置の前のいちばん近い目印の行。段落の終わりの目印より後ろ（次の目印が同じ段落のものでない）・目印がなければ null。
+  // 返すのは段落・行と、行の範囲（目印から次の目印まで。強調に使う）
+  function editLineAt(node, offset) {
+    if (!editToken || !node || !content.contains(node)) return null;
+    const marks = content.querySelectorAll('span.edit-break[data-break^="' + editToken + ':"]');
+    if (marks.length === 0) return null;
+    const point = document.createRange();
+    try {
+      point.setStart(node, offset);
+    } catch (e) {
+      return null;
+    }
+    point.collapse(true);
+    // 位置より前（同じ所を含む）の最後の目印を、文書の順の並びから二分探索で探す
+    const at = document.createRange();
+    let low = 0, high = marks.length - 1, found = -1;
+    while (low <= high) {
+      const middle = (low + high) >> 1;
+      at.setStartBefore(marks[middle]);
+      at.collapse(true);
+      if (at.compareBoundaryPoints(Range.START_TO_START, point) <= 0) {
+        found = middle;
+        low = middle + 1;
+      } else {
+        high = middle - 1;
+      }
+    }
+    if (found < 0 || found + 1 >= marks.length) return null;
+    const mark = editBreakOf(marks[found]);
+    const next = editBreakOf(marks[found + 1]);
+    if (!mark || !next || next.block !== mark.block) return null;
+    const range = document.createRange();
+    range.setStartAfter(marks[found]);
+    range.setEndBefore(marks[found + 1]);
+    return { block: mark.block, line: mark.line, range: range };
+  }
+
+  // 対象の行に薄い背景を付ける・消す（メニューを閉じたら、ホストの editmenuclose で消す）
+  function showEditLine(range) {
+    if (window.CSS && CSS.highlights && typeof Highlight === 'function') CSS.highlights.set('edit-line', new Highlight(range));
+  }
+  function clearEditLine() {
+    if (window.CSS && CSS.highlights) CSS.highlights.delete('edit-line');
+  }
+
   // 編集モードの右クリック・Shift+F10 は、WebView2 のメニューを止めて、対象をホストへ送る（ホストがアプリのメニューを出す）。キーで出したもの
   // （button が -1。技術検証 T9）は、文字のカーソルのあるラン（なければ画面の上端にかかるブロック）を対象にする（M4-47a）。入力欄の中は、
   // ふつうのメニューのまま。入力欄を出している間の、入力欄の外の右クリックは、メニューを出さずに入力欄へ戻す（先に確定か取り消しをしてもらう。
@@ -1268,6 +1330,30 @@
       message.table = editIndex(table, 'data-block');
       message.row = cell.parentElement.rowIndex;
       message.column = cell.cellIndex;
+    }
+    // 段落の中なら、右クリックした所（キーでは文字のカーソル）の行も送り、メニューを出している間その行を強調する（M4-124）。キーで出してカーソルが
+    // ないとき・ブロックの外の位置では送らない
+    clearEditLine();
+    let node = null, offset = 0;
+    if (keyboard) {
+      const selection = window.getSelection();
+      if (activeRun && selection && selection.rangeCount > 0) {
+        const r = selection.getRangeAt(0);
+        node = r.startContainer;
+        offset = r.startOffset;
+      }
+    } else if (typeof document.caretRangeFromPoint === 'function') {
+      const r = document.caretRangeFromPoint(event.clientX, event.clientY);
+      if (r) {
+        node = r.startContainer;
+        offset = r.startOffset;
+      }
+    }
+    const line = block && node && block.contains(node) ? editLineAt(node, offset) : null;
+    if (line) {
+      message.paragraph = line.block;
+      message.line = line.line;
+      showEditLine(line.range);
     }
     window.chrome.webview.postMessage(message);
   });
@@ -1417,6 +1503,11 @@
     }
     if (message.type === 'editcaret') {
       if (editToken) caretToFindHit();
+      return;
+    }
+    if (message.type === 'editmenuclose') {
+      // 右クリックメニューを閉じた（行の強調を消す。M4-124）
+      clearEditLine();
       return;
     }
     if (message.type === 'scrollto') {

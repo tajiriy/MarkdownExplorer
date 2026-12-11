@@ -21,6 +21,9 @@ Friend NotInheritable Class UiFonts
     ''' <summary>ウィンドウ（ルートのコントロール）ごとの、今当てている書体・大きさと、配置を広げた比。</summary>
     Private Shared ReadOnly AppliedFonts As New ConditionalWeakTable(Of Control, AppliedFont)()
 
+    ''' <summary>ウィンドウごとの、コントロールに結び付けずにコードで出す右クリックのメニュー（<see cref="AddMenu"/>。M4-124）。</summary>
+    Private Shared ReadOnly ExtraMenus As New ConditionalWeakTable(Of Control, List(Of ContextMenuStrip))()
+
     Private NotInheritable Class AppliedFont
         ''' <summary>当てた設定の書体（一覧で確かめた名前）。Nothing はまだ当てていない印。</summary>
         Public Property Family As String
@@ -48,6 +51,16 @@ Friend NotInheritable Class UiFonts
         Apply(root, general.UiFontFamily, general.UiFontSize, scaleLayout)
     End Sub
 
+    ''' <summary>
+    ''' root に当てるときに、menu にも当てる（コントロールの ContextMenuStrip に結び付けず、コードで出すメニュー。ビューワの編集のメニューなど。M4-124）。
+    ''' root に初めて当てる前（フォームの Load で Apply より前）に呼ぶ。
+    ''' </summary>
+    Friend Shared Sub AddMenu(root As Control, menu As ContextMenuStrip)
+        If root Is Nothing OrElse menu Is Nothing Then Return
+        Dim list As List(Of ContextMenuStrip) = ExtraMenus.GetValue(root, Function(key) New List(Of ContextMenuStrip)())
+        If Not list.Contains(menu) Then list.Add(menu)
+    End Sub
+
     ''' <summary>family・size（pt）のフォントを root とその子に当てる（同じ値なら何もしない）。</summary>
     Friend Shared Sub Apply(root As Control, family As String, size As Single, Optional scaleLayout As Boolean = False)
         If root Is Nothing OrElse root.IsDisposed Then Return
@@ -69,6 +82,8 @@ Friend NotInheritable Class UiFonts
         Dim own As New HashSet(Of Control)()
         Dim menus As New HashSet(Of ContextMenuStrip)()
         Collect(root, own, menus)
+        Dim extra As List(Of ContextMenuStrip) = Nothing
+        If ExtraMenus.TryGetValue(root, extra) Then menus.UnionWith(extra.Where(Function(menu) Not menu.IsDisposed))
         root.SuspendLayout()
         Try
             root.Font = Scaled(root.Font, name, ratio, uiFamilies)
