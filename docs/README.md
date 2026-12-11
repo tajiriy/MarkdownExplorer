@@ -18,6 +18,7 @@
 | [06-tasks-archive.md](06-tasks-archive.md) | 終えたタスクの一覧（06 の §2〜§6 と §7.1〜§7.29。M4-129 まで。2026-12-12 に移した） |
 | [07-decision-log.md](07-decision-log.md) | 判断の記録（ユーザーがいない間に Claude が下した判断、追加したライブラリ、ユーザーに頼む確認） |
 | [07-decision-log-archive.md](07-decision-log-archive.md) | 07 §1 の判断の 1〜382（2026-12-11 まで。2026-12-12 に移した） |
+| [08-app-checks.md](08-app-checks.md) | アプリでの確認の手引き（守ること、道具 `tools/appcheck/` の使い方、効く操作の送り方、作業の環境の注意） |
 
 ## 壁打ちでの決定事項
 
