@@ -475,7 +475,7 @@ Partial Public Class ExplorerForm
         ' 3 の群の先頭に「ZIP ファイルに圧縮する」（親フォルダが同じ 1 つ以上。OS 標準のメニューには足さない〔「送る」と重なる〕。02 §5.5・§5.6。M4-105）
         ' 続けて「すべて展開」（zip ファイル 1 つ。02 §5.5・§5.6。M4-109）
         Dim zipGroup As New List(Of AppMenuItem)()
-        If CanCompress(paths, selected) Then zipGroup.Add(New AppMenuItem("ZIP ファイルに圧縮する", AddressOf CompressSelection))
+        If IsSameParentSelection(paths, selected) Then zipGroup.Add(New AppMenuItem("ZIP ファイルに圧縮する", AddressOf CompressSelection))
         Dim selectedItems As List(Of Tuple(Of String, Boolean)) = SelectedItemsForPin()
         If paths.Count = 1 AndAlso CanExtractAll(selectedItems) AndAlso String.Equals(paths(0), selectedItems(0).Item1, StringComparison.OrdinalIgnoreCase) Then
             Dim zipPath As String = paths(0)
@@ -546,14 +546,16 @@ Partial Public Class ExplorerForm
     End Function
 
     ''' <summary>
-    ''' 編集の群（02 §5.5 の 2）: 切り取り・コピー・削除（操作できる項目がなければ薄く）、名前の変更（1 つのとき。変えられない項目では薄く）。キーと同じ処理を呼ぶ。
+    ''' 編集の群（02 §5.5 の 2）: 切り取り・コピー・削除（操作できる項目がなければ薄く）、ショートカットの作成（親フォルダが同じ 1 つ以上。標準エクスプローラの
+    ''' 従来のメニューと同じく、コピーと削除の間。M4-113）、名前の変更（1 つのとき。変えられない項目では薄く）。キーと同じ処理を呼ぶ。
     ''' </summary>
     Private Function EditMenuItems(paths As List(Of String), selected As List(Of String)) As List(Of AppMenuItem)
         Dim canOperate As Boolean = paths.Count > 0
         Dim items As New List(Of AppMenuItem) From {
             New AppMenuItem("切り取り" & vbTab & "Ctrl+X", Sub() CopySelection(cut:=True), canOperate),
-            New AppMenuItem("コピー" & vbTab & "Ctrl+C", Sub() CopySelection(cut:=False), canOperate),
-            New AppMenuItem("削除" & vbTab & "Delete", Sub() DeleteSelection(toRecycleBin:=True), canOperate)}
+            New AppMenuItem("コピー" & vbTab & "Ctrl+C", Sub() CopySelection(cut:=False), canOperate)}
+        If IsSameParentSelection(paths, selected) Then items.Add(New AppMenuItem("ショートカットの作成", AddressOf CreateShortcutsForSelection))
+        items.Add(New AppMenuItem("削除" & vbTab & "Delete", Sub() DeleteSelection(toRecycleBin:=True), canOperate))
         If selected.Count = 1 Then
             Dim isFolder As Boolean
             Dim renamable As Boolean = RenameCandidateAt(FocusedSelectedIndex(), isFolder) IsNot Nothing

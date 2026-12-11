@@ -24,10 +24,12 @@ Namespace Platform
         ''' <summary>リンク先のパスの最大の長さ（長いパスも受け取れるように、NTFS の上限に合わせる）。</summary>
         Private Const MaxTargetLength As Integer = 32768
 
-        Private Shared ReadOnly CLSID_ShellLink As New Guid("00021401-0000-0000-C000-000000000046")
+        ''' <summary>シェルのショートカット（ShellLink）のクラス（ショートカットを作るときも使う。M4-113）。</summary>
+        Friend Shared ReadOnly CLSID_ShellLink As New Guid("00021401-0000-0000-C000-000000000046")
 
+        ''' <summary>ショートカットを読み書きするインターフェイス（vtable の順。ショートカットを作るときも使う。M4-113）。</summary>
         <ComImport, Guid("000214F9-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)>
-        Private Interface IShellLinkW
+        Friend Interface IShellLinkW
             <PreserveSig> Function GetPath(<MarshalAs(UnmanagedType.LPWStr)> pszFile As StringBuilder, cch As Integer, pfd As IntPtr, fFlags As UInteger) As Integer
             <PreserveSig> Function GetIDList(ByRef ppidl As IntPtr) As Integer
             <PreserveSig> Function SetIDList(pidl As IntPtr) As Integer

@@ -1225,6 +1225,35 @@ Public Class ExplorerForm
     End Function
 
     ''' <summary>
+    ''' 名前の項目をすべて選び、一覧の並びで最初の項目にフォーカスを置いて見える位置へ動かす（すべて選んだら True。作ったショートカット。M4-113）。1 つでも
+    ''' 一覧になければ（まだ読み直しに出ていない）、何もせずに False（次の読み直しで選ぶ）。
+    ''' </summary>
+    Private Function SelectEntries(names As IReadOnlyList(Of String)) As Boolean
+        If names Is Nothing OrElse names.Count = 0 OrElse IsShowingResults Then Return False
+        If names.Count = 1 Then Return SelectEntry(names(0))
+        Dim indexes As New List(Of Integer)()
+        For Each name As String In names
+            Dim found As Integer = -1
+            For index As Integer = 0 To _contents.Entries.Count - 1
+                If String.Equals(_contents.Entries(index).Name, name, StringComparison.OrdinalIgnoreCase) Then
+                    found = index
+                    Exit For
+                End If
+            Next
+            If found < 0 Then Return False
+            indexes.Add(found)
+        Next
+        ItemList.SelectedIndices.Clear()
+        For Each index As Integer In indexes
+            ItemList.SelectedIndices.Add(index)
+        Next
+        Dim first As Integer = indexes.Min()
+        ItemList.Items(first).Focused = True
+        ItemList.EnsureVisible(first)
+        Return True
+    End Function
+
+    ''' <summary>
     ''' 履歴の 1 項目。フォルダと、そこを離れたときにフォーカスのあった項目の名前。検索結果・候補の表示の項目（M1-89）は、その表示（searchView）と、
     ''' その表示を出していたときの表示中のフォルダ（path）。
     ''' </summary>
