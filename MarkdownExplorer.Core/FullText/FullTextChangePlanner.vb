@@ -287,7 +287,19 @@ Namespace FullText
         Private Shared Sub Decide(file As FullTextIndexItem, document As FullTextDocument, target As FullTextTarget, removed As Dictionary(Of Long, FullTextDocument),
                                   candidates As Dictionary(Of String, Tuple(Of FullTextIndexItem, FullTextDocument)), kept As HashSet(Of Long), plan As FullTextPlan)
             Dim same As Boolean = document IsNot Nothing AndAlso document.Size = file.Size AndAlso document.LastWriteTime = file.LastWriteTime
-            If target.Includes(file.Name, file.Flags, file.Size, file.RootId) Then
+            ' 取り込む対象か（対象なら、ルートの取り込みを止めているかで分ける。<see cref="FullTextTarget.ShouldIngest"/> と同じ分け方）
+            Dim included As Boolean = target.Includes(file.Name, file.Flags, file.Size, file.RootId)
+            If included AndAlso target.IsPaused(file.RootId) Then
+                ' 未接続のルート（取り込みを止めた）: 取り込み済みの文書は、変わっていても残し、読みに行かない（待ち行列からも外す。つながったら突き合わせで
+                ' 取り込む。02 §3.9。M4-180）
+                plan.Excluded.Add(file.Path)
+                If document IsNot Nothing Then
+                    kept.Add(document.Id)
+                    If same AndAlso Not String.Equals(document.Path, file.Path, StringComparison.Ordinal) Then plan.Renames.Add(Tuple.Create(document, file.Path))
+                End If
+                Return
+            End If
+            If included Then
                 If same Then
                     kept.Add(document.Id)
                     ' 大文字小文字だけが変わった（照合用のキーは同じ）なら、表記を名前索引に合わせる

@@ -161,6 +161,36 @@ Public Class FullTextReconcilerTests
         Assert.AreEqual("D:\b.md", queue.Take(10).Single().Path)
     End Sub
 
+    ''' <summary>
+    ''' 未接続のルート（M4-180）: つながっているとみなして積んだ取り込みは、未接続と知らされた後の突き合わせで待ち行列から外し、取り込み済みの文書は
+    ''' 変わっていても残す（つながったら、次の突き合わせで取り込む）。
+    ''' </summary>
+    <TestMethod>
+    Public Sub ReconcileDropsQueuedRequestsOfPausedRoots()
+        AddDocument("D:\docs\inner\i.md", 41, 401)   ' 変わった文書（つながっていれば取り込み直す）
+        Dim paused As Boolean = False
+        Dim targetOf As Func(Of FullTextTarget) = Function() If(paused, New FullTextTarget({".md"}, {OnRoot, InnerRoot}, {InnerRoot}), Target())
+        Using store As New IndexStore(NewIndex())
+            Using service As New FullTextService(_database, store, targetOf, Nothing, reconcileDelay:=TimeSpan.FromMilliseconds(50))
+                Dim reconciled As New ManualResetEventSlim(False)
+                AddHandler service.Reconciled, Sub(sender, e) reconciled.Set()
+                service.RequestReconcile()
+                Assert.IsTrue(reconciled.Wait(TimeSpan.FromSeconds(10)))
+                CollectionAssert.Contains(service.Ingests.Take(100).Select(Function(request) request.Path).ToArray(), "D:\docs\inner\i.md",
+                                          "つながっているとみなしている間は積む")
+                service.Ingests.AddRange({New FullTextIngestRequest("D:\docs\inner\i.md", 41, 401)})
+                paused = True
+                reconciled.Reset()
+                service.RequestReconcile()
+                Assert.IsTrue(reconciled.Wait(TimeSpan.FromSeconds(10)))
+                Dim queued As String() = service.Ingests.Take(100).Select(Function(request) request.Path).ToArray()
+                CollectionAssert.DoesNotContain(queued, "D:\docs\inner\i.md", "未接続のルートの取り込みは外す")
+                CollectionAssert.Contains(queued, "D:\docs\new.md", "つながっているルートの取り込みは残す")
+            End Using
+        End Using
+        CollectionAssert.Contains(DocumentPaths(), "D:\docs\inner\i.md", "取り込み済みの文書は消さない")
+    End Sub
+
     ''' <summary>サービス: 突き合わせを頼むと、少し待ってから突き合わせ、続けて頼まれても 1 回にまとめる。</summary>
     <TestMethod>
     Public Sub ServiceReconcilesOnRequest()

@@ -14,17 +14,22 @@ Namespace FullText
 
         Private ReadOnly _extensions As HashSet(Of String)
         Private ReadOnly _rootIds As HashSet(Of UShort)
+        Private ReadOnly _pausedRootIds As HashSet(Of UShort)
 
         ''' <param name="markdownExtensions">Markdown の拡張子（「.md」の形。大文字小文字は区別しない）。</param>
         ''' <param name="rootIds">
         ''' 本文索引が ON のルートの、名前索引でのルートの番号（<see cref="IndexService.GetFullTextRootIds"/>）。Nothing なら、ルートがまだ決まっていない
         ''' （起動の途中・索引の更新を止めた起動。<see cref="IsDetermined"/>）。
         ''' </param>
-        Public Sub New(markdownExtensions As IEnumerable(Of String), rootIds As IEnumerable(Of UShort))
+        ''' <param name="pausedRootIds">
+        ''' 取り込みを止めるルート（未接続のルート。<see cref="IndexService.GetUnavailableRootIds"/>）の番号。Nothing なら止めない。02 §3.9。M4-180。
+        ''' </param>
+        Public Sub New(markdownExtensions As IEnumerable(Of String), rootIds As IEnumerable(Of UShort), Optional pausedRootIds As IEnumerable(Of UShort) = Nothing)
             If markdownExtensions Is Nothing Then Throw New ArgumentNullException(NameOf(markdownExtensions))
             _extensions = New HashSet(Of String)(markdownExtensions.Where(Function(extension) Not String.IsNullOrEmpty(extension)), StringComparer.OrdinalIgnoreCase)
             IsDetermined = rootIds IsNot Nothing
             _rootIds = If(rootIds Is Nothing, New HashSet(Of UShort)(), New HashSet(Of UShort)(rootIds))
+            _pausedRootIds = If(pausedRootIds Is Nothing, New HashSet(Of UShort)(), New HashSet(Of UShort)(pausedRootIds))
         End Sub
 
         ''' <summary>
@@ -75,6 +80,19 @@ Namespace FullText
         ''' <summary>名前索引の項目を取り込むか（<see cref="IncludesIgnoringCloud"/> に加えて、クラウドのみでない。勝手にダウンロードさせない。04 §9）。</summary>
         Public Function Includes(name As String, flags As EntryFlags, size As Long, rootId As UShort) As Boolean
             Return (flags And EntryFlags.CloudOnly) = 0 AndAlso IncludesIgnoringCloud(name, flags, size, rootId)
+        End Function
+
+        ''' <summary>rootId のルートの取り込みを止めているか（未接続のルート。02 §3.9。M4-180）。</summary>
+        Public Function IsPaused(rootId As UShort) As Boolean
+            Return _pausedRootIds.Contains(rootId)
+        End Function
+
+        ''' <summary>
+        ''' 名前索引の項目を、今取り込みに積むか（<see cref="Includes"/> で、ルートの取り込みを止めていない。止めたルートの文書は、対象のまま〔取り込み済みの
+        ''' 文書は残し、検索の範囲にも入れる〕読みに行かない。M4-180）。
+        ''' </summary>
+        Public Function ShouldIngest(name As String, flags As EntryFlags, size As Long, rootId As UShort) As Boolean
+            Return Includes(name, flags, size, rootId) AndAlso Not IsPaused(rootId)
         End Function
 
     End Class

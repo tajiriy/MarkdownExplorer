@@ -201,6 +201,12 @@ Namespace Index
         ''' </summary>
         Public Event StatusChanged As EventHandler
 
+        ''' <summary>
+        ''' ルートの接続の状態が変わった（未接続になった・つながった。接続の確かめのスレッドなどから起こす）。本文索引は、これで突き合わせ直す（未接続の
+        ''' ルートの文書は取り込みに積まず、つながったら取り込む。02 §3.9。M4-180）。
+        ''' </summary>
+        Public Event RootConnectionChanged As EventHandler
+
         ' 走っているスキャンの最新の進捗（ルートのパス → 進捗）と、最後に終わったスキャン
         Private ReadOnly _progress As New Dictionary(Of String, ScanProgressEventArgs)(StringComparer.OrdinalIgnoreCase)
         Private ReadOnly _progressOrder As New List(Of String)()
@@ -767,7 +773,10 @@ Namespace Index
             _batcher = New ChangeBatcher(_queue, layout, rules, AddressOf IndexedFolder, AddressOf HandleChanges, _options.ChangeInterval, _log)
             _watchers = New RootWatchers(_options.WatcherFactory, _queue, _batcher, _checker, _log)
             Dim monitor As New RootConnectionMonitor(_checker, _watchers, _scheduler, AddressOf OnReconnected, _options.ReconnectInterval, _log)
-            AddHandler monitor.StateChanged, Sub(sender, e) RaiseStatusChanged()
+            AddHandler monitor.StateChanged, Sub(sender, e)
+                                                 RaiseStatusChanged()
+                                                 RaiseRootConnectionChanged()
+                                             End Sub
             Volatile.Write(_monitor, monitor)
             CheckConnections(states.Select(Function(state) state.Root).ToList(), token)
             RaiseStatusChanged()
@@ -979,6 +988,14 @@ Namespace Index
                 RaiseEvent RootsConfigured(Me, EventArgs.Empty)
             Catch ex As Exception
                 _log.Write(LogLevel.Error, "ルートを決めた知らせを受けた側が失敗した", ex)
+            End Try
+        End Sub
+
+        Private Sub RaiseRootConnectionChanged()
+            Try
+                RaiseEvent RootConnectionChanged(Me, EventArgs.Empty)
+            Catch ex As Exception
+                _log.Write(LogLevel.Error, "ルートの接続の状態の知らせを受けた側が失敗した", ex)
             End Try
         End Sub
 

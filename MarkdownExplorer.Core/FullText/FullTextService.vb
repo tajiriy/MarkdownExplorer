@@ -401,11 +401,12 @@ Namespace FullText
                 ReportFailure(ex)
                 Return
             End Try
-            ' 待ち行列のうち、今の写しで取り込む対象でないもの（本文索引を OFF にした・ルートを外した。まだ取り込んでいなくても）は外す
+            ' 待ち行列のうち、今の写しで取り込む対象でないもの（本文索引を OFF にした・ルートを外した。まだ取り込んでいなくても）と、未接続のルートのもの
+            ' （読めない。M4-180）は外す
             Dim keep As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
             For Each fact As FullTextChangeFacts In facts.Where(Function(value) value.IsEverything)
                 For Each file As FullTextIndexItem In fact.Files
-                    If target.Includes(file.Name, file.Flags, file.Size, file.RootId) Then keep.Add(file.Path)
+                    If target.ShouldIngest(file.Name, file.Flags, file.Size, file.RootId) Then keep.Add(file.Path)
                 Next
             Next
             Dim dropped As Integer = Ingests.RetainOnly(keep)

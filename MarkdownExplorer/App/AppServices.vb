@@ -387,9 +387,11 @@ Friend NotInheritable Class AppServices
                         Case FullTextOpenStatus.Recreated
                             Log.Write(LogLevel.Warning, "fulltext.db を使えなかったので作り直した（" & result.Reason & "）: " & path)
                     End Select
-                    ' 取り込みで読むのは、プレビューとは別の関所を通す（取り込みで場所の順番を取って、プレビューを待たせないように。M3-03）
+                    ' 取り込みで読むのは、プレビューとは別の関所を通す（取り込みで場所の順番を取って、プレビューを待たせないように。M3-03）。未接続のルートの
+                    ' 文書は、取り込みに積まない（M4-180）
                     Dim fullText As New FullTextService(database, store,
-                                                        Function() New FullTextTarget(Settings.General.MarkdownExtensions.ToArray(), service.GetFullTextRootIds()), Log,
+                                                        Function() New FullTextTarget(Settings.General.MarkdownExtensions.ToArray(), service.GetFullTextRootIds(),
+                                                                                      service.GetUnavailableRootIds()), Log,
                                                         New FileAttributesReader(), New ReadGate(TimeSpan.FromSeconds(5)))
                     Threading.Volatile.Write(_fullText, fullText)
                     AddHandler fullText.ProgressChanged, AddressOf OnFullTextProgressChanged
@@ -397,6 +399,8 @@ Friend NotInheritable Class AppServices
                     ' ルートの設定を変えたとき（本文索引の ON／OFF など）にも突き合わせる（M3-03a）
                     AddHandler service.Progress, Sub(sender, e) If e.IsCompleted AndAlso e.Succeeded Then fullText.RequestReconcile()
                     AddHandler service.ConfigurationChanged, Sub(sender, e) fullText.RequestReconcile()
+                    ' ルートが未接続になった（積んである文書を外す）・つながった（取り込む）ときも突き合わせる（M4-180）
+                    AddHandler service.RootConnectionChanged, Sub(sender, e) fullText.RequestReconcile()
                     ' ルートを決める前（起動の途中・読み込むだけの起動・索引の更新を止めた起動）は、突き合わせない（取り込み済みの文書を消さないように）。
                     ' ルートを決めたら突き合わせる（M3-49）。決めた後に始めたときは、下の依頼で突き合わせる
                     AddHandler service.RootsConfigured, Sub(sender, e) fullText.RequestReconcile()
