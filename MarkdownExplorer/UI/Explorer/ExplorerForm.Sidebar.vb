@@ -1285,7 +1285,8 @@ Partial Public Class ExplorerForm
     ' ドライブ・共有の項目は、標準エクスプローラのナビゲーションウィンドウと同じく、開閉の印（▸）・→ キー・ダブルクリックでサブフォルダを展開できる。
     ' 中身は開いたときに UI スレッドの外で読み（場所ごとの関所を通す。応答しない NAS で画面を止めない）、それまでは「読み込み中…」の行を置いて
     ' 開けるようにする。開閉の印は、サブフォルダのあるフォルダにだけ出す（並べるときに、それぞれにサブフォルダがあるかも調べる。M4-36）。
-    ' 開き直すたびに読み直し、増えた・消えたフォルダを反映する（開いている下のフォルダは保つ）。フォルダの項目は Tag にパスを持ち、
+    ' 開き直すたびに読み直し、増えた・消えたフォルダを反映する（開いている下のフォルダは保つ。開いているフォルダは、変更の監視・F5・Ctrl+H・アプリの中の
+    ' ファイル操作の後にも読み直す。ExplorerForm.SidebarRefresh.vb。M4-161）。フォルダの項目は Tag にパスを持ち、
     ' ドライブの項目と同じく、クリック・Enter でそこへ移る（3 秒の決まりで数える）。中クリック・Ctrl+Enter は新しいタブ。
 
     ''' <summary>まだ読んでいない・読めなかったフォルダの中に置く仮の行の印（Tag）。</summary>
@@ -1382,43 +1383,67 @@ Partial Public Class ExplorerForm
 
     ''' <summary>
     ''' folder のサブフォルダを読んで、node の下に並べる（場所ごとの関所を通して、UI スレッドの外で。隠しフォルダは一覧の表示〔Ctrl+H〕に従う）。
-    ''' 読めなかったときは、その旨の行を出す（もう一度開くと読み直す）。
+    ''' 開いたとき（mode が Open）に読めなければ、その旨の行を出す（もう一度開くと読み直す）。読み直し（M4-161）で読めなければ、前の並びと印を残す。
+    ''' 読んでいる間に読み直しを頼まれたら、読み終えてからもう一度読む。ツリーで名前を変えている項目の親は、変え終えるまで読み直さない。
     ''' </summary>
-    Private Async Sub LoadSidebarFolder(node As TreeNode, folder As String)
-        If Not _loadingFolderNodes.Add(node) Then Return
+    Private Async Sub LoadSidebarFolder(node As TreeNode, folder As String, Optional mode As SidebarFolderReadMode = SidebarFolderReadMode.Open)
+        If DeferForTreeRename(node) Then Return
+        If Not _loadingFolderNodes.Add(node) Then
+            If mode <> SidebarFolderReadMode.Open Then RequestFolderReadAfterLoad(node, mode)
+            Return
+        End If
         Try
             Dim showHidden As Boolean = AppServices.Settings.Explorer.ShowHidden
             Dim enumerator As IDirectoryEnumerator = _enumerator
             Dim probe As Boolean = Not IsUnderLink(node)
+            ' 変更の監視での読み直しでは、サブフォルダの有無は増えたフォルダだけ調べる（今ある項目の印はそのまま。02 §4.1）
+            Dim known As HashSet(Of String) = If(mode = SidebarFolderReadMode.Watch, SidebarChildNames(node), Nothing)
             Dim result As GateResult(Of SidebarFolderRead) =
-                Await AppServices.PreviewReads.RunAsync(folder, Function() ReadSidebarFolder(enumerator, folder, showHidden, probe))
+                Await AppServices.PreviewReads.RunAsync(folder, Function() ReadSidebarFolder(enumerator, folder, showHidden, probe, known))
             ' 待っている間にドライブを並べ直した（項目がツリーから外れた）・ウィンドウを閉じた
             If IsDisposed OrElse node.TreeView Is Nothing Then Return
-            If result.Outcome <> GateOutcome.Completed Then
-                ' 関所の時間（順番を待つ間を含めて 5 秒）に読み終わらなかった・前の読み込みがまだ返らない（応答しない NAS・遅い場所）
-                ShowFolderPlaceholder(node, FolderTimedOutText)
+            If Not String.Equals(TryCast(node.Tag, String), folder, StringComparison.Ordinal) Then
+                ' 読んでいる間に名前を変えた（付け替えた後のパスで読み直す）
+                RequestFolderReadAfterLoad(node, SidebarFolderReadMode.Refresh)
                 Return
             End If
-            MergeSidebarFolders(node, folder, result.Value)
+            If result.Outcome <> GateOutcome.Completed Then
+                ' 関所の時間（順番を待つ間を含めて 5 秒）に読み終わらなかった・前の読み込みがまだ返らない（応答しない NAS・遅い場所）。読み直しなら前の並びのまま
+                ' （止まった NAS で F5 を押しても、開いていたツリーを壊さない）
+                If mode = SidebarFolderReadMode.Open Then
+                    ShowFolderPlaceholder(node, FolderTimedOutText)
+                Else
+                    AppServices.Log.Write(LogLevel.Info, "サイドバーのフォルダのツリーを時間内に読み直せなかった（前の並びのまま）: " & folder)
+                End If
+                Return
+            End If
+            ' 読んでいる間に、この下の項目の名前を変え始めた（変え終えてから読み直す）
+            If DeferForTreeRename(node) Then Return
+            MergeSidebarFolders(node, folder, result.Value, keepMarks:=mode = SidebarFolderReadMode.Watch)
+            ' 開いていたフォルダが消えたら、そのドライブの見張りが要らなくなっているかもしれない
+            UpdateTreeWatchers()
         Catch ex As Exception When LocationChecker.IsExpected(ex)
             ' 見つからない・アクセス拒否・切断・入っていないドライブなど（想定内）
             AppServices.Log.Write(LogLevel.Info, "サイドバーのフォルダのツリーで読めなかった: " & folder & "（" & ex.GetType().Name & "）")
-            If Not IsDisposed AndAlso node.TreeView IsNot Nothing Then ShowFolderPlaceholder(node, FolderUnreadableText)
+            If mode = SidebarFolderReadMode.Open AndAlso Not IsDisposed AndAlso node.TreeView IsNot Nothing Then ShowFolderPlaceholder(node, FolderUnreadableText)
         Catch ex As Exception
             ' 想定外（記録する。Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Error, "サイドバーのフォルダのツリーを出せなかった: " & folder, ex)
-            If Not IsDisposed AndAlso node.TreeView IsNot Nothing Then ShowFolderPlaceholder(node, FolderUnreadableText)
+            If mode = SidebarFolderReadMode.Open AndAlso Not IsDisposed AndAlso node.TreeView IsNot Nothing Then ShowFolderPlaceholder(node, FolderUnreadableText)
         Finally
             _loadingFolderNodes.Remove(node)
+            RunPendingFolderRead(node)
         End Try
     End Sub
 
     ''' <summary>
     ''' folder のサブフォルダの名前（一覧の名前順）と、それぞれがリンクか、サブフォルダがあるか（Nothing は分からない。02 §4.1。M4-36）。サブフォルダの
     ''' 有無を調べるのは、ローカルの固定ドライブの下で、リンクの下でないとき（probe）だけ（ネットワーク・リムーバブルは、標準エクスプローラと
-    ''' 同じく調べずに印を出す。止まった NAS で待たない）、読み始めてから <see cref="SubfolderProbeBudget"/> まで。UI スレッドの外で呼ぶ。
+    ''' 同じく調べずに印を出す。止まった NAS で待たない）、読み始めてから <see cref="SubfolderProbeBudget"/> まで。known を渡せば、その名前（もう並べている
+    ''' 項目）は調べない（変更の監視での読み直し。M4-161）。UI スレッドの外で呼ぶ。
     ''' </summary>
-    Private Shared Function ReadSidebarFolder(enumerator As IDirectoryEnumerator, folder As String, showHidden As Boolean, probe As Boolean) As SidebarFolderRead
+    Private Shared Function ReadSidebarFolder(enumerator As IDirectoryEnumerator, folder As String, showHidden As Boolean, probe As Boolean,
+                                              known As HashSet(Of String)) As SidebarFolderRead
         Dim watch As Diagnostics.Stopwatch = Diagnostics.Stopwatch.StartNew()
         Dim contents As FolderContents = FolderContents.Load(enumerator, folder, showHidden, Threading.CancellationToken.None)
         Dim folders As List(Of FileEntry) = contents.Entries.Where(Function(entry) entry IsNot Nothing AndAlso entry.IsDirectory).ToList()
@@ -1430,16 +1455,25 @@ Partial Public Class ExplorerForm
             Return New SidebarFolderRead(names, links, New Boolean?(names.Count - 1) {})
         End If
         Using budget As New Threading.CancellationTokenSource(remaining)
-            Return New SidebarFolderRead(names, links, SubfolderProbe.Probe(enumerator, folder, folders, showHidden, budget.Token))
+            If known Is Nothing Then Return New SidebarFolderRead(names, links, SubfolderProbe.Probe(enumerator, folder, folders, showHidden, budget.Token))
+            ' 増えたフォルダだけ調べ、読んだ順の位置に戻す
+            Dim added As List(Of Integer) = Enumerable.Range(0, folders.Count).Where(Function(k) Not known.Contains(folders(k).Name)).ToList()
+            Dim probed As Boolean?() = SubfolderProbe.Probe(enumerator, folder, added.Select(Function(k) folders(k)).ToList(), showHidden, budget.Token)
+            Dim hasSubfolders(names.Count - 1) As Boolean?
+            For j As Integer = 0 To added.Count - 1
+                hasSubfolders(added(j)) = probed(j)
+            Next
+            Return New SidebarFolderRead(names, links, hasSubfolders)
         End Using
     End Function
 
     ''' <summary>
     ''' node の下を、サブフォルダの names（読んだ順）に合わせる。なくなったフォルダと仮の行を除き、増えたフォルダを足し、読んだ順に並べる（残った
     ''' フォルダの項目は、開いている下のフォルダごと保つ）。サブフォルダがなければ、子のない項目になる（開閉の印が消える）。hasSubfolders は names と
-    ''' 同じ順の、それぞれにサブフォルダがあるか（Nothing は調べ切れなかった）で、開閉の印は、ある・分からない項目にだけ出す（M4-36）。
+    ''' 同じ順の、それぞれにサブフォルダがあるか（Nothing は調べ切れなかった）で、開閉の印は、ある・分からない項目にだけ出す（M4-36）。keepMarks なら、
+    ''' 残った項目の印はそのまま（変更の監視での読み直しでは、増えたフォルダだけを調べるため。M4-161）。
     ''' </summary>
-    Private Sub MergeSidebarFolders(node As TreeNode, folder As String, read As SidebarFolderRead)
+    Private Sub MergeSidebarFolders(node As TreeNode, folder As String, read As SidebarFolderRead, Optional keepMarks As Boolean = False)
         Dim names As List(Of String) = read.Names
         Dim hasSubfolders As Boolean?() = read.HasSubfolders
         Dim wanted As New HashSet(Of String)(names, StringComparer.OrdinalIgnoreCase)
@@ -1491,7 +1525,7 @@ Partial Public Class ExplorerForm
                         child.Remove()
                         node.Nodes.Insert(k, child)
                     End If
-                    SetFolderExpandable(child, expandable(k))
+                    If Not keepMarks Then SetFolderExpandable(child, expandable(k))
                     If read.Links(k) Then _linkFolderNodes.Add(child) Else _linkFolderNodes.Remove(child)
                 Else
                     child = NewSidebarFolderNode(path, names(k), folderIcon, expandable(k))

@@ -101,7 +101,7 @@ Partial Public Class ExplorerForm
         End If
         edit.Add(New AppMenuItem("貼り付け" & vbTab & "Ctrl+V", Sub() PasteIntoTreeFolder(path), ClipboardCanPaste()))
         If Not root Then
-            edit.Add(New AppMenuItem("削除" & vbTab & "Delete", Sub() DeleteTreeFolder(node, path, toRecycleBin:=True)))
+            edit.Add(New AppMenuItem("削除" & vbTab & "Delete", Sub() DeleteTreeFolder(path, toRecycleBin:=True)))
             ' メニューが閉じて、フォーカスがサイドバーに戻ってから始める
             edit.Add(New AppMenuItem("名前の変更" & vbTab & "F2", Sub() BeginInvoke(New MethodInvoker(Sub() BeginTreeRename(node)))))
         End If
@@ -232,7 +232,7 @@ Partial Public Class ExplorerForm
                         BeginInvoke(New MethodInvoker(Sub() BeginTreeRename(node)))
                         Return
                     Case "delete"
-                        DeleteTreeFolder(node, path, toRecycleBin:=True)
+                        DeleteTreeFolder(path, toRecycleBin:=True)
                         Return
                     Case "cut", "copy"
                         CopyTreeFolder(path, cut:=verb = "cut")

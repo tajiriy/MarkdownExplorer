@@ -1,0 +1,389 @@
+﻿Imports MarkdownExplorer.Core.FileSystem
+Imports MarkdownExplorer.Core.Logging
+Imports MarkdownExplorer.Platform
+
+' エクスプローラウィンドウのサイドバーのフォルダのツリーの読み直し（02 §4.1。M4-161。07 §1 の 410）: 開いているフォルダを、変更の監視・F5・Ctrl+H・アプリの中の
+' ファイル操作の後に読み直す。変更の監視は、開いているフォルダのあるローカルの固定ドライブごとに 1 つ、ドライブのルートからフォルダの名前の変化だけを見張り、
+' 開いているフォルダの直下の変化だけを拾う（フォルダごとに見張ると、Windows がその祖先の名前の変更を断るため）。知らせは 0.3 秒待ってまとめ、同じフォルダは
+' 1 秒に 1 回まで読み直す。読み直しは開いたときと同じく関所を通して UI スレッドの外で読み（LoadSidebarFolder）、増えた・消えたフォルダだけを足し引きし、
+' 読めなければ前の並びを残す。ツリーで名前を変えている間は、その親の読み直しを後回しにする。
+' XML コメントは ExplorerForm.vb の側にだけ書く（部分クラスでは 1 つだけ）。
+Partial Public Class ExplorerForm
+
+    ''' <summary>ツリーのフォルダの読み方。</summary>
+    Private Enum SidebarFolderReadMode
+        ''' <summary>開いたとき（読めなければ、その旨の行を出す）。</summary>
+        Open
+        ''' <summary>読み直し（F5・Ctrl+H・アプリの中のファイル操作の後・見張りがあふれたとき）。読めなければ前の並びと印を残す。印のない項目も調べ直す。</summary>
+        Refresh
+        ''' <summary>変更の監視での読み直し（Refresh と同じく、読めなければ前の並びを残す。サブフォルダの有無は、増えたフォルダだけ調べる）。</summary>
+        Watch
+    End Enum
+
+    ''' <summary>同じフォルダを変更の監視で読み直す間隔の下限（変化が続くフォルダで、画面が何度も待たないように）。</summary>
+    Private Shared ReadOnly TreeWatchRefreshInterval As TimeSpan = TimeSpan.FromSeconds(1)
+
+    ''' <summary>開いた、ドライブ／ネットワークの節のフォルダ・ドライブ・共有の項目（ツリーから外れたものは、使うときに除く）。</summary>
+    Private ReadOnly _expandedTreeNodes As New HashSet(Of TreeNode)()
+
+    ''' <summary>読んでいる間に頼まれた読み直し（読み終えたら、もう一度読む）。</summary>
+    Private ReadOnly _pendingFolderReads As New Dictionary(Of TreeNode, SidebarFolderReadMode)()
+
+    ''' <summary>ドライブのルート（「C:\」）ごとの見張り（UI スレッドで扱う）。</summary>
+    Private ReadOnly _treeWatchers As New Dictionary(Of String, IO.FileSystemWatcher)(StringComparer.OrdinalIgnoreCase)
+
+    ''' <summary>見張りを張っている途中のドライブのルート。</summary>
+    Private ReadOnly _treeWatchersStarting As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+
+    ''' <summary>見張らないドライブのルート（ローカルの固定ドライブでない・張れなかった・見張りが止まった。ドライブを並べ直すと、もう一度確かめる）。</summary>
+    Private ReadOnly _treeUnwatchedRoots As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+
+    ''' <summary>見張りの知らせ（スレッドプール）で、直下が変わったフォルダ。<see cref="_treeChangeLock"/> で守る。</summary>
+    Private ReadOnly _treeChanges As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+    Private ReadOnly _treeChangeLock As New Object()
+
+    ''' <summary>知らせを UI スレッドへ渡して、まだ受け取っていない（続く知らせでは渡さない）。<see cref="_treeChangeLock"/> で守る。</summary>
+    Private _treeChangesPosted As Boolean
+
+    ''' <summary>変更の監視で読み直すのを待っているフォルダ（<see cref="FolderPath.Normalize(String)"/> の形。UI スレッド）。</summary>
+    Private ReadOnly _treeRefreshWaiting As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+
+    ''' <summary>変更の監視でフォルダを読み直した時刻（1 秒に 1 回までにするため）。</summary>
+    Private ReadOnly _treeRefreshTimes As New Dictionary(Of String, DateTime)(StringComparer.OrdinalIgnoreCase)
+
+    ''' <summary>ツリーで名前を変えている項目の親（編集を始めてから、変え終えるまで。なければ Nothing）。</summary>
+    Private _treeRenameParent As TreeNode
+
+    ''' <summary>名前を変えている間に読み直しを後回しにした項目（<see cref="_treeRenameParent"/> とその祖先）。</summary>
+    Private ReadOnly _treeRenameDeferredNodes As New HashSet(Of TreeNode)()
+
+    ''' <summary>ウィンドウを閉じた（見張りを張らない。閉じてから捨てるまでの間に、張り終えた見張りを残さない）。</summary>
+    Private _treeWatchersClosed As Boolean
+
+    ''' <summary>ツリーのフォルダ・ドライブ・共有の項目を開いた・畳んだ。開いているフォルダと見張りを合わせる。</summary>
+    Private Sub SidebarTree_FolderExpandOrCollapse(sender As Object, e As TreeViewEventArgs) Handles SidebarTree.AfterExpand, SidebarTree.AfterCollapse
+        If DriveTreePath(e.Node) Is Nothing Then Return
+        If e.Node.IsExpanded Then
+            _expandedTreeNodes.Add(e.Node)
+            ' 畳んでいた間に見えなくなっていた、下の開いたフォルダを読み直す（見えない間は、開いているフォルダとして見張らないため）
+            For Each descendant As TreeNode In OpenSidebarFolders()
+                If descendant IsNot e.Node AndAlso IsDescendantNode(descendant, e.Node) Then
+                    LoadSidebarFolder(descendant, DirectCast(descendant.Tag, String), SidebarFolderReadMode.Watch)
+                End If
+            Next
+        Else
+            _expandedTreeNodes.Remove(e.Node)
+        End If
+        UpdateTreeWatchers()
+    End Sub
+
+    ''' <summary>node が ancestor の下（孫以下も）にあるか。</summary>
+    Private Shared Function IsDescendantNode(node As TreeNode, ancestor As TreeNode) As Boolean
+        Dim current As TreeNode = node.Parent
+        While current IsNot Nothing
+            If current Is ancestor Then Return True
+            current = current.Parent
+        End While
+        Return False
+    End Function
+
+    ''' <summary>
+    ''' 開いているフォルダ・ドライブ・共有の項目（開いていて、ドライブ・共有の項目まで上がどれも開いているもの。節の見出しの開閉は見ない。見出しを畳んで
+    ''' 開き直しても、下の開き方は保つため）。
+    ''' </summary>
+    Private Function OpenSidebarFolders() As List(Of TreeNode)
+        _expandedTreeNodes.RemoveWhere(Function(node) node.TreeView Is Nothing)
+        Dim result As New List(Of TreeNode)()
+        For Each node As TreeNode In _expandedTreeNodes
+            If IsOpenSidebarFolder(node) Then result.Add(node)
+        Next
+        Return result
+    End Function
+
+    Private Function IsOpenSidebarFolder(node As TreeNode) As Boolean
+        If node.TreeView Is Nothing OrElse TypeOf node.Tag IsNot String OrElse Not node.IsExpanded Then Return False
+        Dim current As TreeNode = node.Parent
+        While current IsNot Nothing AndAlso current IsNot _drivesNode
+            If Not current.IsExpanded Then Return False
+            current = current.Parent
+        End While
+        Return current IsNot Nothing
+    End Function
+
+    ''' <summary>
+    ''' 開いているフォルダをすべて読み直す（F5・Ctrl+H。ネットワークの下でも。読めなければ前の並びを残す）。root を渡せば、そのドライブで開いているフォルダだけ
+    ''' （見張りがあふれたとき。リンクの下は除く）。
+    ''' </summary>
+    Private Sub RefreshOpenSidebarFolders(Optional root As String = Nothing)
+        If IsDisposed OrElse _drivesNode Is Nothing Then Return
+        For Each node As TreeNode In OpenSidebarFolders()
+            If root IsNot Nothing AndAlso (IsUnderLink(node) OrElse Not String.Equals(DriveLetterRoot(DriveTreePath(node)), root, StringComparison.OrdinalIgnoreCase)) Then Continue For
+            LoadSidebarFolder(node, DirectCast(node.Tag, String), SidebarFolderReadMode.Refresh)
+        Next
+    End Sub
+
+    ''' <summary>
+    ''' アプリの中のファイル操作の後に、項目を足した・消したフォルダ folders のうち、ツリーで開いているものを読み直す（ネットワークの下でも。見張っていない場所の
+    ''' ため。02 §4.1）。
+    ''' </summary>
+    Private Sub RefreshSidebarFolders(folders As IEnumerable(Of String))
+        If IsDisposed OrElse _drivesNode Is Nothing Then Return
+        Dim wanted As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+        For Each folder As String In folders
+            Dim normalized As String = FolderPath.Normalize(folder)
+            If normalized IsNot Nothing Then wanted.Add(normalized)
+        Next
+        If wanted.Count = 0 Then Return
+        For Each node As TreeNode In OpenSidebarFolders()
+            Dim path As String = DriveTreePath(node)
+            If path IsNot Nothing AndAlso wanted.Contains(path) Then LoadSidebarFolder(node, DirectCast(node.Tag, String), SidebarFolderReadMode.Refresh)
+        Next
+    End Sub
+
+    ''' <summary>ツリーで開いているフォルダ・ドライブ・共有の項目 node の下を読み直す（開いていなければ何もしない。読めなければ前の並びを残す）。</summary>
+    Private Sub RefreshOpenSidebarFolder(node As TreeNode)
+        If node Is Nothing OrElse node.TreeView Is Nothing OrElse Not node.IsExpanded Then Return
+        Dim path As String = TryCast(node.Tag, String)
+        If path IsNot Nothing Then LoadSidebarFolder(node, path, SidebarFolderReadMode.Refresh)
+    End Sub
+
+    ''' <summary>node を読んでいる間に頼まれた読み直しを覚える（読み終えたら読む。Refresh と Watch が重なれば Refresh）。</summary>
+    Private Sub RequestFolderReadAfterLoad(node As TreeNode, mode As SidebarFolderReadMode)
+        Dim requested As SidebarFolderReadMode
+        If _pendingFolderReads.TryGetValue(node, requested) AndAlso requested = SidebarFolderReadMode.Refresh Then Return
+        _pendingFolderReads(node) = mode
+    End Sub
+
+    ''' <summary>node を読み終えた。読んでいる間に頼まれた読み直しがあれば、今のパスで読む（開いていなければ読まない）。</summary>
+    Private Sub RunPendingFolderRead(node As TreeNode)
+        Dim mode As SidebarFolderReadMode
+        If Not _pendingFolderReads.TryGetValue(node, mode) Then Return
+        _pendingFolderReads.Remove(node)
+        Dim path As String = TryCast(node.Tag, String)
+        If IsDisposed OrElse node.TreeView Is Nothing OrElse Not node.IsExpanded OrElse path Is Nothing Then Return
+        LoadSidebarFolder(node, path, mode)
+    End Sub
+
+    ''' <summary>node の下のフォルダの項目の名前（大文字小文字は区別しない）。</summary>
+    Private Shared Function SidebarChildNames(node As TreeNode) As HashSet(Of String)
+        Dim names As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+        For Each child As TreeNode In node.Nodes
+            If TypeOf child.Tag Is String Then names.Add(child.Text)
+        Next
+        Return names
+    End Function
+
+    ' ---- ツリーで名前を変えている間の読み直し（02 §4.1） ----
+
+    ''' <summary>
+    ''' node がツリーで名前を変えている項目の親かその祖先なら、読み直しを後回しにして True を返す（親を読み直すと、編集が消えたり、確定した名前が古い名前に
+    ''' 戻って見えたりする。祖先を読み直すと、並びが動いた親を付け直すときに編集が打ち切られる。変え終えたら 1 回ずつ読み直す）。
+    ''' </summary>
+    Private Function DeferForTreeRename(node As TreeNode) As Boolean
+        If _treeRenameParent Is Nothing Then Return False
+        If node IsNot _treeRenameParent AndAlso Not IsDescendantNode(_treeRenameParent, node) Then Return False
+        _treeRenameDeferredNodes.Add(node)
+        Return True
+    End Function
+
+    ''' <summary>ツリーの項目 node の名前を変え始めた（親とその祖先の読み直しを、変え終えるまで後回しにする）。</summary>
+    Private Sub BeginTreeRenameDeferral(node As TreeNode)
+        _treeRenameParent = node.Parent
+        _treeRenameDeferredNodes.Clear()
+    End Sub
+
+    ''' <summary>
+    ''' ツリーで名前を変え終えた・やめた（後回しをやめる）。後回しにした項目（alsoRefresh なら親も）を返す（読み直すのは呼び出し元。編集の通知の中では
+    ''' ツリーを変えないため）。
+    ''' </summary>
+    Private Function TakeTreeRenameDeferral(alsoRefresh As Boolean) As List(Of TreeNode)
+        Dim nodes As New List(Of TreeNode)(_treeRenameDeferredNodes)
+        If alsoRefresh AndAlso _treeRenameParent IsNot Nothing AndAlso Not nodes.Contains(_treeRenameParent) Then nodes.Add(_treeRenameParent)
+        _treeRenameParent = Nothing
+        _treeRenameDeferredNodes.Clear()
+        Return nodes
+    End Function
+
+    ''' <summary>ツリーで名前を変え終えた・やめた。後回しにした読み直しがあれば（alsoRefresh なら親はいつも）、1 回ずつ読み直す。</summary>
+    Private Sub EndTreeRenameDeferral(Optional alsoRefresh As Boolean = False)
+        For Each node As TreeNode In TakeTreeRenameDeferral(alsoRefresh)
+            RefreshOpenSidebarFolder(node)
+        Next
+    End Sub
+
+    ' ---- 変更の監視（ローカルの固定ドライブごとに 1 つ） ----
+
+    ''' <summary>path（<see cref="FolderPath.Normalize(String)"/> の形）のドライブのルート（「C:\」。ドライブの文字のないもの〔共有〕と Nothing は Nothing）。</summary>
+    Private Shared Function DriveLetterRoot(path As String) As String
+        If path Is Nothing OrElse path.Length < 2 OrElse path(1) <> ":"c OrElse Not Char.IsLetter(path(0)) Then Return Nothing
+        Return Char.ToUpperInvariant(path(0)) & ":\"
+    End Function
+
+    ''' <summary>見張りの要るドライブのルート（開いているフォルダのあるドライブ。リンクの下は数えない）。</summary>
+    Private Function WantedTreeWatchRoots() As HashSet(Of String)
+        Dim roots As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+        For Each node As TreeNode In OpenSidebarFolders()
+            If IsUnderLink(node) Then Continue For
+            Dim root As String = DriveLetterRoot(DriveTreePath(node))
+            If root IsNot Nothing Then roots.Add(root)
+        Next
+        Return roots
+    End Function
+
+    ''' <summary>
+    ''' 見張りを、開いているフォルダのあるドライブに合わせる（開いているフォルダがなくなったドライブは外す。張るのは UI スレッドの外で、ローカルの固定ドライブ
+    ''' だけ。ネットワーク・リムーバブルは張らない）。
+    ''' </summary>
+    Private Sub UpdateTreeWatchers()
+        If IsDisposed OrElse _treeWatchersClosed Then Return
+        Dim wanted As HashSet(Of String) = WantedTreeWatchRoots()
+        For Each root As String In _treeWatchers.Keys.Where(Function(key) Not wanted.Contains(key)).ToList()
+            _treeWatchers(root).Dispose()
+            _treeWatchers.Remove(root)
+        Next
+        For Each root As String In wanted
+            If Not _treeWatchers.ContainsKey(root) AndAlso Not _treeWatchersStarting.Contains(root) AndAlso Not _treeUnwatchedRoots.Contains(root) Then StartTreeWatcher(root)
+        Next
+    End Sub
+
+    ''' <summary>ドライブのルート root に見張りを張る（UI スレッドの外で。張っている間に要らなくなったら捨てる）。</summary>
+    Private Async Sub StartTreeWatcher(root As String)
+        _treeWatchersStarting.Add(root)
+        Dim watcher As IO.FileSystemWatcher = Nothing
+        Try
+            watcher = Await Task.Run(Function() CreateTreeWatcher(root))
+        Catch ex As Exception
+            ' 想定内（切断・アクセス拒否・監視に対応しないファイルシステム）は Warning、それ以外は Error で記録する。どちらでもツリーは出せるので、見張りなしで続ける
+            Dim expected As Boolean = TypeOf ex Is ArgumentException OrElse TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException OrElse TypeOf ex Is PlatformNotSupportedException
+            AppServices.Log.Write(If(expected, LogLevel.Warning, LogLevel.Error), "サイドバーのツリーの変更を監視できない: " & root, ex)
+        Finally
+            _treeWatchersStarting.Remove(root)
+        End Try
+        If watcher Is Nothing Then
+            ' ローカルの固定ドライブでない・張れなかった（ドライブを並べ直すまで張らない）
+            _treeUnwatchedRoots.Add(root)
+            Return
+        End If
+        ' 張っている間にウィンドウを閉じた・そのドライブで開いているフォルダがなくなった
+        If IsDisposed OrElse _treeWatchersClosed OrElse _treeWatchers.ContainsKey(root) OrElse Not WantedTreeWatchRoots().Contains(root) Then
+            watcher.Dispose()
+            Return
+        End If
+        _treeWatchers.Add(root, watcher)
+    End Sub
+
+    ''' <summary>
+    ''' ドライブのルート root からサブフォルダも、フォルダの名前の変化だけを見張る（ローカルの固定ドライブでなければ Nothing。UI スレッドから呼ばない）。イベントは
+    ''' スレッドプールで起きる。
+    ''' </summary>
+    Private Function CreateTreeWatcher(root As String) As IO.FileSystemWatcher
+        If Not RootKinds.IsLocalFixed(root) Then Return Nothing
+        Dim watcher As New IO.FileSystemWatcher(root) With {
+            .IncludeSubdirectories = True,
+            .NotifyFilter = IO.NotifyFilters.DirectoryName,
+            .InternalBufferSize = 64 * 1024}
+        Try
+            AddHandler watcher.Created, AddressOf TreeWatcher_Changed
+            AddHandler watcher.Deleted, AddressOf TreeWatcher_Changed
+            AddHandler watcher.Renamed, AddressOf TreeWatcher_Changed
+            AddHandler watcher.Error, Sub(sender, e) TreeWatcher_Error(root, sender, e)
+            watcher.EnableRaisingEvents = True
+            Return watcher
+        Catch
+            watcher.Dispose()
+            Throw
+        End Try
+    End Function
+
+    ''' <summary>フォルダが増えた・消えた・名前が変わった（スレッドプール）。その親を溜め、UI スレッドで 0.3 秒待ってからまとめて読み直す。</summary>
+    Private Sub TreeWatcher_Changed(sender As Object, e As IO.FileSystemEventArgs)
+        Dim renamed As IO.RenamedEventArgs = TryCast(e, IO.RenamedEventArgs)
+        Dim parent As String = FolderPath.GetParent(e.FullPath)
+        Dim oldParent As String = If(renamed Is Nothing, Nothing, FolderPath.GetParent(renamed.OldFullPath))
+        Dim post As Boolean
+        SyncLock _treeChangeLock
+            If parent IsNot Nothing Then _treeChanges.Add(parent)
+            If oldParent IsNot Nothing Then _treeChanges.Add(oldParent)
+            post = Not _treeChangesPosted
+            _treeChangesPosted = True
+        End SyncLock
+        If post Then PostToUi(AddressOf ScheduleTreeRefresh)
+    End Sub
+
+    Private Sub ScheduleTreeRefresh()
+        If Not IsDisposed AndAlso Not SidebarRefreshTimer.Enabled Then SidebarRefreshTimer.Start()
+    End Sub
+
+    ''' <summary>
+    ''' 溜めた変化のうち、開いているフォルダ（リンクの下は除く）を読み直す。1 秒以内に読み直したフォルダは、次の回に回す。開いていないフォルダの変化は捨てる。
+    ''' </summary>
+    Private Sub SidebarRefreshTimer_Tick(sender As Object, e As EventArgs) Handles SidebarRefreshTimer.Tick
+        SidebarRefreshTimer.Stop()
+        SyncLock _treeChangeLock
+            _treeRefreshWaiting.UnionWith(_treeChanges)
+            _treeChanges.Clear()
+            _treeChangesPosted = False
+        End SyncLock
+        If IsDisposed OrElse _treeRefreshWaiting.Count = 0 Then Return
+        Dim open As New Dictionary(Of String, TreeNode)(StringComparer.OrdinalIgnoreCase)
+        For Each node As TreeNode In OpenSidebarFolders()
+            Dim path As String = DriveTreePath(node)
+            If path IsNot Nothing AndAlso Not IsUnderLink(node) AndAlso Not open.ContainsKey(path) Then open.Add(path, node)
+        Next
+        Dim now As DateTime = DateTime.UtcNow
+        For Each expired As String In _treeRefreshTimes.Where(Function(pair) now - pair.Value >= TreeWatchRefreshInterval OrElse pair.Value > now).Select(Function(pair) pair.Key).ToList()
+            _treeRefreshTimes.Remove(expired)
+        Next
+        For Each folder As String In _treeRefreshWaiting.ToList()
+            Dim node As TreeNode = Nothing
+            If Not open.TryGetValue(folder, node) Then
+                ' 開いていない（直下の変化は拾わない）
+                _treeRefreshWaiting.Remove(folder)
+            ElseIf Not _treeRefreshTimes.ContainsKey(folder) Then
+                _treeRefreshWaiting.Remove(folder)
+                _treeRefreshTimes.Add(folder, now)
+                LoadSidebarFolder(node, DirectCast(node.Tag, String), SidebarFolderReadMode.Watch)
+            End If
+        Next
+        ' 1 秒以内に読み直したフォルダの変化は、間を置いてから読み直す
+        If _treeRefreshWaiting.Count > 0 Then SidebarRefreshTimer.Start()
+    End Sub
+
+    ''' <summary>
+    ''' 見張りが続けられなくなった（スレッドプール）。知らせがあふれたなら、そのドライブで開いているフォルダをすべて読み直す。見張りが止まった（ドライブが外れた
+    ''' など）なら、見張りを外して読み直す（ドライブを並べ直すまで張らない）。
+    ''' </summary>
+    Private Sub TreeWatcher_Error(root As String, sender As Object, e As IO.ErrorEventArgs)
+        Dim exception As Exception = e.GetException()
+        Dim overflow As Boolean = TypeOf exception Is IO.InternalBufferOverflowException
+        AppServices.Log.Write(LogLevel.Warning, "サイドバーのツリーの変更の監視でエラー: " & root, exception)
+        PostToUi(
+            Sub()
+                Dim watcher As IO.FileSystemWatcher = Nothing
+                If IsDisposed OrElse Not _treeWatchers.TryGetValue(root, watcher) OrElse watcher IsNot sender Then Return
+                If Not overflow Then
+                    watcher.Dispose()
+                    _treeWatchers.Remove(root)
+                    _treeUnwatchedRoots.Add(root)
+                End If
+                RefreshOpenSidebarFolders(root)
+            End Sub)
+    End Sub
+
+    ''' <summary>ドライブを並べ直した。見張らないとしたドライブも確かめ直し、見張りを合わせる。</summary>
+    Private Sub ResetTreeWatchers()
+        _treeUnwatchedRoots.Clear()
+        UpdateTreeWatchers()
+    End Sub
+
+    ''' <summary>見張りをすべて外す（ウィンドウを閉じたとき）。</summary>
+    Private Sub StopTreeWatchers()
+        _treeWatchersClosed = True
+        SidebarRefreshTimer.Stop()
+        For Each watcher As IO.FileSystemWatcher In _treeWatchers.Values
+            watcher.Dispose()
+        Next
+        _treeWatchers.Clear()
+    End Sub
+
+End Class

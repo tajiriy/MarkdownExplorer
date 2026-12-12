@@ -1054,12 +1054,29 @@ Partial Public Class ExplorerForm
 
     ''' <summary>
     ''' ファイル操作の結果を、索引へすぐに反映する（02 §2.5 の表の「アプリ内のファイル操作」。M3-18）。folders は項目を足した・消したフォルダ（直下を
-    ''' 列挙し直す）、renames は名前の変更（配下を保って差し替える）。待たない（反映は例外を投げず、失敗は索引のサービスが記録する）。
+    ''' 列挙し直す）、renames は名前の変更（配下を保って差し替える）。待たない（反映は例外を投げず、失敗は索引のサービスが記録する）。サイドバーのツリーで
+    ''' 開いているフォルダのうち、folders と、名前を変えた項目の親も読み直す（02 §4.1。M4-161）。ほかのスレッドから呼んでもよい。
     ''' </summary>
-    Private Shared Sub ReflectInIndex(folders As IEnumerable(Of String), Optional renames As IEnumerable(Of KeyValuePair(Of String, String)) = Nothing)
+    Private Sub ReflectInIndex(folders As IEnumerable(Of String), Optional renames As IEnumerable(Of KeyValuePair(Of String, String)) = Nothing)
+        Dim changed As List(Of String) = folders.Where(Function(folder) folder IsNot Nothing).ToList()
+        Dim renamed As List(Of KeyValuePair(Of String, String)) = If(renames Is Nothing, Nothing, renames.ToList())
         Dim service As IndexService = AppServices.Index
-        If service Is Nothing Then Return
-        Dim ignored As Task = service.ReflectFileOperation(folders.Where(Function(folder) folder IsNot Nothing), renames)
+        If service IsNot Nothing Then
+            Dim ignored As Task = service.ReflectFileOperation(changed, renamed)
+        End If
+        Dim treeFolders As New List(Of String)(changed)
+        If renamed IsNot Nothing Then
+            For Each rename As KeyValuePair(Of String, String) In renamed
+                treeFolders.Add(FolderPath.GetParent(rename.Key))
+                treeFolders.Add(FolderPath.GetParent(rename.Value))
+            Next
+        End If
+        If IsHandleCreated AndAlso Not InvokeRequired Then
+            RefreshSidebarFolders(treeFolders)
+        Else
+            ' ほかのスレッド（OS 標準のメニューの後の、遅れての反映）。閉じていく途中なら捨てる
+            PostToUi(Sub() RefreshSidebarFolders(treeFolders))
+        End If
     End Sub
 
     ''' <summary>

@@ -89,6 +89,7 @@ Partial Class ExplorerForm
         Me.ScanStatusLabel = New System.Windows.Forms.ToolStripStatusLabel()
         Me.FullTextStatusLabel = New System.Windows.Forms.ToolStripStatusLabel()
         Me.WatchRefreshTimer = New System.Windows.Forms.Timer(Me.components)
+        Me.SidebarRefreshTimer = New System.Windows.Forms.Timer(Me.components)
         Me.SearchDelayTimer = New System.Windows.Forms.Timer(Me.components)
         Me.SnippetTimer = New System.Windows.Forms.Timer(Me.components)
         Me.AddressCompletionList = New System.Windows.Forms.ListBox()
@@ -691,6 +692,10 @@ Partial Class ExplorerForm
         '
         Me.WatchRefreshTimer.Interval = 500
         '
+        'SidebarRefreshTimer
+        '
+        Me.SidebarRefreshTimer.Interval = 300
+        '
         'SearchDelayTimer
         '
         Me.SearchDelayTimer.Interval = 30
@@ -1099,4 +1104,5 @@ Partial Class ExplorerForm
     Friend WithEvents ClickRenameTimer As System.Windows.Forms.Timer
     Friend WithEvents PasteSidebarMenuItem As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents PasteSidebarMenuSeparator As System.Windows.Forms.ToolStripSeparator
+    Friend WithEvents SidebarRefreshTimer As System.Windows.Forms.Timer
 End Class

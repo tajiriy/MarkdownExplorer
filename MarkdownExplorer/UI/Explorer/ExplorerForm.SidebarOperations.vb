@@ -46,9 +46,9 @@ Partial Public Class ExplorerForm
         If IsDriveTreeRoot(node) Then Return Nothing
         Select Case keyData
             Case Keys.Delete, Keys.Control Or Keys.D
-                Return Sub() DeleteTreeFolder(node, path, toRecycleBin:=True)
+                Return Sub() DeleteTreeFolder(path, toRecycleBin:=True)
             Case Keys.Shift Or Keys.Delete
-                Return Sub() DeleteTreeFolder(node, path, toRecycleBin:=False)
+                Return Sub() DeleteTreeFolder(path, toRecycleBin:=False)
             Case Keys.Control Or Keys.C, Keys.Control Or Keys.X
                 Dim cut As Boolean = keyData = (Keys.Control Or Keys.X)
                 Return Sub() CopyTreeFolder(path, cut)
@@ -79,10 +79,10 @@ Partial Public Class ExplorerForm
     End Sub
 
     ''' <summary>
-    ''' ツリーのフォルダ path（項目 node）を消す（toRecycleBin ならごみ箱へ、そうでなければ完全に削除。確かめは一覧の削除と同じく OS に任せる）。表示中のフォルダか
-    ''' その祖先なら、先に一覧の監視を外し、消したら親へ移る。終えたら、親の下を読み直す（消えた項目を除く）。
+    ''' ツリーのフォルダ path を消す（toRecycleBin ならごみ箱へ、そうでなければ完全に削除。確かめは一覧の削除と同じく OS に任せる）。表示中のフォルダか
+    ''' その祖先なら、先に一覧の監視を外し、消したら親へ移る。終えたら、親の下を読み直す（消えた項目を除く。索引への反映と一緒に。M4-161）。
     ''' </summary>
-    Private Async Sub DeleteTreeFolder(node As TreeNode, path As String, toRecycleBin As Boolean)
+    Private Async Sub DeleteTreeFolder(path As String, toRecycleBin As Boolean)
         If FileOperationBusy() OrElse IsRenaming() OrElse IsDisposed Then Return
         Dim paths As New List(Of String) From {path}
         Dim held As List(Of String) = BeginRelocation(paths)
@@ -95,7 +95,6 @@ Partial Public Class ExplorerForm
         ReflectInIndex({FolderPath.GetParent(path)})
         If IsDisposed Then Return
         AfterFileOperation(paths)
-        RefreshOpenSidebarFolder(node.Parent)
     End Sub
 
     ''' <summary>
@@ -116,8 +115,19 @@ Partial Public Class ExplorerForm
             _editingSidebar = False
             SidebarTree.LabelEdit = False
             RunPendingSidebarReloads()
+            Return
         End If
+        ' 変え終えるまで、親の読み直しを後回しにする（M4-161）
+        BeginTreeRenameDeferral(node)
     End Sub
+
+    ''' <summary>
+    ''' ツリーのフォルダの名前を、その場で編集している（確定するまで。一覧の <see cref="IsRenaming"/> と同じく、確定してから変え終えるまでは含めない。その間の
+    ''' 親とその祖先の読み直しは後回しにする）。
+    ''' </summary>
+    Private Function IsTreeRenaming() As Boolean
+        Return _treeRenaming IsNot Nothing AndAlso _editingSidebar
+    End Function
 
     ''' <summary>
     ''' サイドバーの名前を編集しているか（その間は節を作り直さない）。ツリーのフォルダの名前を編集している項目が、編集の途中でツリーから外れた（ドライブの
@@ -132,6 +142,7 @@ Partial Public Class ExplorerForm
             _editingSidebar = False
             SidebarTree.LabelEdit = False
             BeginInvoke(New MethodInvoker(AddressOf RunPendingSidebarReloads))
+            EndTreeRenameDeferral()
         End If
         Return _editingSidebar
     End Function
@@ -145,7 +156,12 @@ Partial Public Class ExplorerForm
         Dim node As TreeNode = e.Node
         Dim label As String = e.Label
         Dim path As String = DriveTreePath(node)
-        If label Is Nothing OrElse path Is Nothing Then Return
+        If label Is Nothing OrElse path Is Nothing Then
+            ' やめた。後回しはすぐにやめ（続けて始めた次の編集の後回しを消さない）、後回しにした読み直しは編集の通知の後に
+            Dim deferred As List(Of TreeNode) = TakeTreeRenameDeferral(alsoRefresh:=False)
+            If deferred.Count > 0 Then BeginInvoke(New MethodInvoker(Sub() deferred.ForEach(AddressOf RefreshOpenSidebarFolder)))
+            Return
+        End If
         BeginInvoke(New MethodInvoker(Sub() CommitTreeRename(node, path, label)))
     End Sub
 
@@ -226,12 +242,13 @@ Partial Public Class ExplorerForm
                     node.Text = oldName
                 End If
             End If
+            ' 親を読み直す（変えたら名前順に並べ直す。変えている間に後回しにした読み直しも、ここで 1 回にまとめる。M4-161）
+            EndTreeRenameDeferral(alsoRefresh:=renamed)
         End Try
     End Sub
 
     ''' <summary>
-    ''' 名前を変えたツリーのフォルダの項目 node（と、その下の開いた項目）を、oldPath から newPath に付け替え、親の下を読み直して並びを直す（残った項目と、その下の
-    ''' 開き方は保つ）。
+    ''' 名前を変えたツリーのフォルダの項目 node（と、その下の開いた項目）を、oldPath から newPath に付け替える（開き方は保つ。並びは、親を読み直して直す）。
     ''' </summary>
     Private Sub RelocateSidebarNode(node As TreeNode, oldPath As String, newPath As String)
         If Not String.Equals(FolderPath.Normalize(TryCast(node.Tag, String)), oldPath, StringComparison.OrdinalIgnoreCase) Then Return
@@ -246,21 +263,13 @@ Partial Public Class ExplorerForm
             child.Tag = relocated
             child.ToolTipText = relocated
         Next
-        RefreshOpenSidebarFolder(node.Parent)
-    End Sub
-
-    ''' <summary>ツリーで開いているフォルダ・ドライブ・共有の項目 node の下を読み直す（開いていなければ何もしない）。</summary>
-    Private Sub RefreshOpenSidebarFolder(node As TreeNode)
-        If node Is Nothing OrElse node.TreeView Is Nothing OrElse Not node.IsExpanded Then Return
-        Dim path As String = TryCast(node.Tag, String)
-        If path IsNot Nothing Then LoadSidebarFolder(node, path)
     End Sub
 
     ''' <summary>
     ''' ツリーのフォルダ・ドライブ・共有の項目 node（パス path）をドラッグし始めた（02 §4.1）。一覧の項目のドラッグと同じく、ファイルの一覧（<c>CF_HDROP</c>）として
     ''' 渡し、フォルダの項目はコピー・移動・リンクを許す（落とした先のアプリが決める）。ドライブ・共有・読めなかった項目と、ファイル操作の途中はリンクだけ。
     ''' 表示中のフォルダかその祖先を渡すなら、移されてもよいように、渡している間は一覧の監視を外す（アプリの中に落としたら、受けた側が移し終えてから張り直す）。
-    ''' 落とした先が移したかもしれなければ、索引と表示を直す。
+    ''' 落とした先が移したかもしれなければ、索引と表示（ツリーの親を含む）を直す。
     ''' </summary>
     Private Sub DragTreeFolder(node As TreeNode, path As String)
         If SidebarEditing() OrElse IsRenaming() OrElse IsDisposed Then Return
@@ -280,7 +289,6 @@ Partial Public Class ExplorerForm
         If (allowed And DragDropEffects.Move) = 0 OrElse effect = DragDropEffects.Copy OrElse effect = DragDropEffects.Link OrElse IsDisposed Then Return
         ReflectInIndex({FolderPath.GetParent(path)})
         AfterFileOperation(New List(Of String) From {path})
-        RefreshOpenSidebarFolder(node.Parent)
     End Sub
 
 End Class

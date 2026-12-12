@@ -571,6 +571,8 @@ Public Class ExplorerForm
         Finally
             SidebarTree.EndUpdate()
         End Try
+        ' ツリーの見張りを、残ったドライブに合わせる（差したドライブも、ローカルの固定ドライブか確かめ直す。M4-161）
+        ResetTreeWatchers()
     End Sub
 
     ''' <summary>
@@ -914,8 +916,8 @@ Public Class ExplorerForm
     ''' （<see cref="WindowKeyAction"/>。プレビューの WebView2 からも同じ処理を呼ぶ。M2-04）として受ける。
     ''' </summary>
     Protected Overrides Function ProcessCmdKey(ByRef msg As Message, keyData As Keys) As Boolean
-        ' 一覧の上で名前を編集している間は、キーをすべて編集の窓に渡す（F5・Alt+← などで、編集の途中に表示が替わらないように。M3-16）
-        If IsRenaming() Then Return False
+        ' 一覧の上・ツリーの上で名前を編集している間は、キーをすべて編集の窓に渡す（F5・Alt+← などで、編集の途中に表示が替わらないように。M3-16・M4-161）
+        If IsRenaming() OrElse IsTreeRenaming() Then Return False
         ' 名前のクリックで名前の変更を待っている間のキーは、待つのをやめる（フォームで受けるキーは、一覧の窓に届かないため。M4-103）
         CancelClickRename()
         ' 検索ボックスの ↑／↓・Enter・Tab・Esc と、一覧の Esc（02 §3.1 の表。M1-87）
@@ -981,6 +983,8 @@ Public Class ExplorerForm
         If IsShowingResults Then Return
         AppServices.Settings.Explorer.ShowHidden = Not AppServices.Settings.Explorer.ShowHidden
         If Not String.IsNullOrEmpty(CurrentFolder) Then LoadFolder(CurrentFolder, -1, Nothing)
+        ' ツリーで開いているフォルダも、隠しフォルダの表示に合わせて読み直す（02 §4.1。M4-161）
+        RefreshOpenSidebarFolders()
     End Sub
 
     ''' <summary>
@@ -2336,6 +2340,7 @@ Public Class ExplorerForm
         If _loadCancellation IsNot Nothing Then _loadCancellation.Cancel()
         WatchRefreshTimer.Stop()
         StopWatching()
+        StopTreeWatchers()
         If _previewReload IsNot Nothing Then _previewReload.Dispose()
         If _breadcrumbMenuCancellation IsNot Nothing Then _breadcrumbMenuCancellation.Cancel()
         If _fileIconLoader IsNot Nothing Then _fileIconLoader.Dispose()
