@@ -176,6 +176,12 @@ Partial Public Class ExplorerForm
         ''' <summary>一覧に出している検索結果を作った入力（検索ボックスの文字。検索結果を出していなければ Nothing。M1-87）。</summary>
         Friend ShownQuery As String
 
+        ''' <summary>
+        ''' 一覧に出している検索結果を作ったときの検索の条件（入力・モード・範囲・正規表現・フルパス。検索結果を出していなければ Nothing。履歴に残す表示の条件。
+        ''' 出した後で検索バーの条件を替えても変わらない。M4-179）。
+        ''' </summary>
+        Friend ShownSearch As TabSearchState
+
         ''' <summary>一覧に出している検索結果を、利用実績・ピンの写しなしで作ったか（写しが用意できたら検索し直す。04 §5、M1-87）。</summary>
         Friend ShownWithoutQuickAccess As Boolean
 

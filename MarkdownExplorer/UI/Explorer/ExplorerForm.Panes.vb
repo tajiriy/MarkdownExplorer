@@ -234,6 +234,7 @@ Partial Public Class ExplorerForm
             pane.ResultSortDescending = False
             pane.ShowingCandidates = False
             pane.ShownQuery = Nothing
+            pane.ShownSearch = Nothing
             pane.ShownWithoutQuickAccess = False
             pane.ShownFullTextQuery = Nothing
             pane.FullTextProgressRow = Nothing
@@ -364,16 +365,16 @@ Partial Public Class ExplorerForm
         Dim entry As HistoryEntry = paneTab.History.Current
         Dim saved As TabSearchState = If(paneTab.SavedSearch, NewTabSearch())
         paneTab.SavedSearch = saved
-        Dim query As String = saved.Query
-        Dim searchAgain As Boolean = Not String.IsNullOrWhiteSpace(query) AndAlso (paneTab.SearchAgain OrElse entry.SearchView Is Nothing)
+        Dim searchAgain As Boolean = Not String.IsNullOrWhiteSpace(saved.Query) AndAlso
+                                     (paneTab.SearchAgain OrElse entry.SearchView Is Nothing OrElse SearchConditionsChanged(saved, entry.SearchView))
         ' 印は出し終えたときに付け直す（出し終える前にアクティブにしても、前の表示の場所で検索しない）
         paneTab.SearchAgain = False
         _pane.TabShown = False
         ' 見出しは、読み終えるまで行き先の名前にしておく（前の表示の名前を残さない）
         _pane.Header.Text = String.Format("{0}: {1}", PositionOf(_pane) + 1, TabTitles.ForFolder(entry.Path))
         LoadFolder(entry.Path, paneTab.History.Index, entry.FocusedName, restoreView:=entry.SearchView, tabSwitch:=True,
-                   loaded:=Sub() If searchAgain AndAlso tab Is CurrentTab Then SearchAgainAfterShown(query),
-                   failed:=Sub(ex) If tab Is CurrentTab Then ShowUnreachableTab(entry, searchAgain, query, TabFocus.List))
+                   loaded:=Sub() If searchAgain AndAlso tab Is CurrentTab Then SearchAgainAfterShown(saved),
+                   failed:=Sub(ex) If tab Is CurrentTab Then ShowUnreachableTab(entry, searchAgain, saved, TabFocus.List))
     End Sub
 
     ' ---- 起動と新しいウィンドウ（M4-174） ----

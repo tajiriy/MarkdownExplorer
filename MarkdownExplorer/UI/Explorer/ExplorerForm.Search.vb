@@ -593,6 +593,8 @@ Partial Public Class ExplorerForm
         CancelSnippets()
         _pane.ShowingCandidates = False
         _pane.ShownQuery = query
+        ' 結果を作ったときの条件（検索は条件を替えるたびに始め直すので、出すときの検索バーの条件。M4-179）
+        _pane.ShownSearch = New TabSearchState(query, _searchMode, SelectedScope, RegexButton.Checked, FullPathButton.Checked)
         _pane.ShownWithoutQuickAccess = withoutQuickAccess
         UpdateTabTitle()
         _pane.ShownTotalCount = totalCount
@@ -696,6 +698,7 @@ Partial Public Class ExplorerForm
         CancelSnippets()
         _pane.ShowingCandidates = False
         _pane.ShownQuery = Nothing
+        _pane.ShownSearch = Nothing
         _pane.ShownWithoutQuickAccess = False
         _pane.ShownFullTextQuery = Nothing
         UpdateTabTitle(SearchBox.Text)
@@ -805,6 +808,7 @@ Partial Public Class ExplorerForm
         _pane.ResultSortDescending = False
         _pane.ShowingCandidates = False
         _pane.ShownQuery = Nothing
+        _pane.ShownSearch = Nothing
         _pane.ShownWithoutQuickAccess = False
         ' 検索の進みはウィンドウに 1 つで、アクティブなペインのもの（M4-172）
         If active Then
@@ -1014,19 +1018,22 @@ Partial Public Class ExplorerForm
         If Not IsShowingResults Then Return Nothing
         If Not _pane.ShowingCandidates AndAlso _pane.ShownQuery Is Nothing Then Return Nothing
         Dim focusedItem As ListViewItem = If(ItemList.VirtualListSize > 0, ItemList.FocusedItem, Nothing)
-        ' 検索バーと件数はアクティブなペインのもの。アクティブでないペインは、離れたときに残した条件と件数（M4-174）
-        Dim saved As TabSearchState = If(IsActivePane, Nothing, CurrentPaneTab.SavedSearch)
+        ' 条件は、検索結果なら結果を作ったときのもの（出した後で替えた条件ではない。M4-179）。候補表示は、検索バーの条件（アクティブでないペインは、離れた
+        ' ときに残した条件。M4-174）。件数はアクティブなペインならステータスバー、そうでなければ残した件数
+        Dim saved As TabSearchState = If(_pane.ShownSearch, If(IsActivePane, Nothing, CurrentPaneTab.SavedSearch))
         Dim mode As SearchMode = If(saved Is Nothing, _searchMode, saved.Mode)
         Dim scopeIndex As Integer = If(saved Is Nothing, ScopeComboBox.SelectedIndex, CInt(saved.Scope))
+        Dim regex As Boolean = If(saved Is Nothing, RegexButton.Checked, saved.Regex)
+        Dim fullPath As Boolean = If(saved Is Nothing, FullPathButton.Checked, saved.FullPath)
         Dim countText As String = If(IsActivePane, ItemCountLabel.Text, If(_pane.CountText, ""))
-        Return New SearchView(If(_pane.ShowingCandidates, "", _pane.ShownQuery), mode, scopeIndex, _pane.ResultSortBy, _pane.ResultSortDescending,
+        Return New SearchView(If(_pane.ShowingCandidates, "", _pane.ShownQuery), mode, scopeIndex, regex, fullPath, _pane.ResultSortBy, _pane.ResultSortDescending,
                               _pane.ShowingCandidates, _pane.ResultRows, If(focusedItem Is Nothing, -1, focusedItem.Index), countText,
                               If(_pane.ShowingCandidates, 0, _pane.ShownTotalCount))
     End Function
 
     ''' <summary>
-    ''' 履歴の検索結果・候補の表示を出し直す（「戻る」「進む」。02 §3.8、M1-89）。入力・モード・範囲・並べ方も、そのときのものに戻す
-    ''' （モードは、最後に使ったモードとしては覚え直さない）。行は残していたものをそのまま出す（検索し直さない。新しくするときは F5）。
+    ''' 履歴の検索結果・候補の表示を出し直す（「戻る」「進む」。02 §3.8、M1-89）。入力・モード・範囲・正規表現とフルパスのボタン（M4-179）・並べ方も、
+    ''' そのときのものに戻す（モードは、最後に使ったモードとしては覚え直さない）。行は残していたものをそのまま出す（検索し直さない。新しくするときは F5）。
     ''' </summary>
     Private Sub RestoreSearchView(view As SearchView)
         Dim active As Boolean = IsActivePane
@@ -1049,12 +1056,20 @@ Partial Public Class ExplorerForm
             ShowSearchMode(view.Mode)
             ' 範囲を先に戻す（検索結果を出す前なので、切り替えても検索し直さない）
             If validScope Then SetScopeWithoutRemembering(CType(view.ScopeIndex, SearchScope))
+            ' 正規表現・フルパスのボタンも戻す（戻すのは条件だけで、検索し直さない。M4-179）
+            _restoringTab = True
+            Try
+                RegexButton.Checked = view.Regex
+                FullPathButton.Checked = view.FullPath
+            Finally
+                _restoringTab = False
+            End Try
         Else
-            ' 検索バーはアクティブなペインのもの。アクティブでないペインは、表示の条件をペインに残し、アクティブにしたときに検索バーへ戻す
-            ' （正規表現・フルパスは表示に残していないので、残していた条件のまま。02 §5.1。M4-172 のレビュー）
+            ' 検索バーはアクティブなペインのもの。アクティブでないペインは、表示の条件をペインに残し、アクティブにしたときに検索バーへ戻す（02 §5.1。
+            ' M4-172 のレビュー）
             Dim saved As TabSearchState = CurrentPaneTab.SavedSearch
             Dim scope As SearchScope = If(validScope, CType(view.ScopeIndex, SearchScope), If(saved Is Nothing, AppServices.Settings.Search.LastScope, saved.Scope))
-            CurrentPaneTab.SavedSearch = New TabSearchState(view.Query, view.Mode, scope, saved IsNot Nothing AndAlso saved.Regex, saved IsNot Nothing AndAlso saved.FullPath)
+            CurrentPaneTab.SavedSearch = New TabSearchState(view.Query, view.Mode, scope, view.Regex, view.FullPath)
         End If
         _pane.ResultSortBy = view.SortColumn
         _pane.ResultSortDescending = view.SortDescending
@@ -1080,6 +1095,8 @@ Partial Public Class ExplorerForm
         _pane.FullTextProgressRow = Nothing
         _pane.ShowingCandidates = view.Candidates
         _pane.ShownQuery = If(view.Candidates, Nothing, view.Query)
+        _pane.ShownSearch = If(view.Candidates, Nothing, New TabSearchState(view.Query, view.Mode, If(validScope, CType(view.ScopeIndex, SearchScope), SelectedScope),
+                                                                            view.Regex, view.FullPath))
         UpdateTabTitle()
         _pane.ShownWithoutQuickAccess = False
         _pane.ShownTotalCount = view.TotalCount
@@ -1645,6 +1662,7 @@ Partial Public Class ExplorerForm
         _pane.FullTextProgressRow = Nothing
         _pane.CandidatesWithoutIndex = withoutIndex
         _pane.ShownQuery = Nothing
+        _pane.ShownSearch = Nothing
         _pane.ShownWithoutQuickAccess = False
         UpdateTabTitle()
         ItemList.BeginUpdate()
@@ -1936,12 +1954,15 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private NotInheritable Class SearchView
 
-        Public Sub New(query As String, mode As SearchMode, scopeIndex As Integer, sortColumn As SearchSortColumn, sortDescending As Boolean,
-                       candidates As Boolean, rows As List(Of SearchResultRow), focusedIndex As Integer, countText As String, totalCount As Integer)
+        Public Sub New(query As String, mode As SearchMode, scopeIndex As Integer, regex As Boolean, fullPath As Boolean, sortColumn As SearchSortColumn,
+                       sortDescending As Boolean, candidates As Boolean, rows As List(Of SearchResultRow), focusedIndex As Integer, countText As String,
+                       totalCount As Integer)
             Me.TotalCount = totalCount
             Me.Query = query
             Me.Mode = mode
             Me.ScopeIndex = scopeIndex
+            Me.Regex = regex
+            Me.FullPath = fullPath
             Me.SortColumn = sortColumn
             Me.SortDescending = sortDescending
             Me.Candidates = candidates
@@ -1953,6 +1974,13 @@ Partial Public Class ExplorerForm
         Public ReadOnly Property Query As String
         Public ReadOnly Property Mode As SearchMode
         Public ReadOnly Property ScopeIndex As Integer
+
+        ''' <summary>正規表現のボタンが ON だったか（M4-179）。</summary>
+        Public ReadOnly Property Regex As Boolean
+
+        ''' <summary>フルパスのボタンが ON だったか（M4-179）。</summary>
+        Public ReadOnly Property FullPath As Boolean
+
         Public ReadOnly Property SortColumn As SearchSortColumn
         Public ReadOnly Property SortDescending As Boolean
 
@@ -1970,7 +1998,7 @@ Partial Public Class ExplorerForm
 
         ''' <summary>写し（行の一覧は同じものを持つ。出し直すときに写して使うので、行は書き換えない。タブの複製。M4-21）。</summary>
         Public Function Copy() As SearchView
-            Return New SearchView(Query, Mode, ScopeIndex, SortColumn, SortDescending, Candidates, _rows, FocusedIndex, CountText, TotalCount)
+            Return New SearchView(Query, Mode, ScopeIndex, Regex, FullPath, SortColumn, SortDescending, Candidates, _rows, FocusedIndex, CountText, TotalCount)
         End Function
 
         ''' <summary>行を手放す（履歴の古い表示。<see cref="TrimSearchViews"/>）。</summary>

@@ -289,10 +289,11 @@ Partial Public Class ExplorerForm
         pane.SavedSearch = Nothing
         ApplyTabSearch(saved)
         Dim entry As HistoryEntry = pane.History.Current
-        ' 検索の入力はあるが、表示を残していない（結果を待っていた・索引の読み込み中の知らせ）か、検索し直しの印があれば、フォルダを出した後で検索し直す
-        Dim searchAgain As Boolean = Not String.IsNullOrWhiteSpace(saved.Query) AndAlso (pane.SearchAgain OrElse entry.SearchView Is Nothing)
+        ' 検索の入力はあるが、表示を残していない（結果を待っていた・索引の読み込み中の知らせ）か、表示の後で条件を替えて結果を出す前に離れたか、検索し直しの
+        ' 印があれば、フォルダ（表示）を出した後で、残した条件で検索し直す（M4-179）
+        Dim searchAgain As Boolean = Not String.IsNullOrWhiteSpace(saved.Query) AndAlso
+                                     (pane.SearchAgain OrElse entry.SearchView Is Nothing OrElse SearchConditionsChanged(saved, entry.SearchView))
         pane.SearchAgain = False
-        Dim query As String = saved.Query
         Dim place As TabFocus = pane.LastFocus
         ' フォーカスは、出し終えた後にも戻す（前のタブの検索結果をやめるときに、検索ボックスから一覧へ移るため）
         _pane.TabShown = False
@@ -306,10 +307,10 @@ Partial Public Class ExplorerForm
                                End If
                                ' 検索バーとフォーカスはアクティブなペインのもの（読み込んでいる間にほかのペインをアクティブにしたら、検索し直すのは
                                ' アクティブにしたとき。M4-172 のレビュー）
-                               If searchAgain Then SearchAgainAfterShown(query)
+                               If searchAgain Then SearchAgainAfterShown(saved)
                                If IsActivePane Then RestoreFocus(place)
                            End Sub,
-                   failed:=Sub(ex) If tab Is CurrentTab Then ShowUnreachableTab(entry, searchAgain, query, place))
+                   failed:=Sub(ex) If tab Is CurrentTab Then ShowUnreachableTab(entry, searchAgain, saved, place))
         RestoreFocus(place)
         UpdateNavigationButtons()
     End Sub
@@ -337,7 +338,7 @@ Partial Public Class ExplorerForm
     ''' 切り替えたタブのフォルダを読み込めなかった（消えた・切断・アクセス拒否。知らせは LoadFolder がステータスバーに出す）。前のタブの表示を残さず、
     ''' そのタブの場所の空の一覧を出す（検索結果の表示を残していれば、それを出す。戻る・上へ・F5 で続けられる）。履歴はそのまま。
     ''' </summary>
-    Private Sub ShowUnreachableTab(entry As HistoryEntry, searchAgain As Boolean, query As String, place As TabFocus)
+    Private Sub ShowUnreachableTab(entry As HistoryEntry, searchAgain As Boolean, search As TabSearchState, place As TabFocus)
         StopWatching()
         ' 後ろに開いたときの利用は、読み込めなかった表示では数えない
         CurrentPaneTab.PendingUsage = NavigationSource.None
@@ -351,36 +352,36 @@ Partial Public Class ExplorerForm
         If entry.SearchView IsNot Nothing Then
             RestoreSearchView(entry.SearchView)
         ElseIf searchAgain Then
-            SearchAgainAfterShown(query)
+            SearchAgainAfterShown(search)
         End If
         UpdateNavigationButtons()
         If IsActivePane Then RestoreFocus(place)
     End Sub
 
     ''' <summary>
-    ''' 出し直した今のペインで、残していた入力 query で検索し直す（タブを出した後）。アクティブなペインなら今、そうでなければ、残した条件の入力を query に
-    ''' して印を付け、アクティブにしたときに検索し直す（検索結果をやめたときに入力が消えるので、入れ直す。M4-172・M4-174）。
+    ''' 出し直した今のペインで、離れたときに残していた条件 search（入力・モード・範囲・ボタン）で検索し直す（タブを出した後）。アクティブなペインなら今、
+    ''' そうでなければ、条件をペインに残して印を付け、アクティブにしたときに検索し直す（検索結果をやめたときと、履歴の表示を出したときに条件が替わるので、
+    ''' 戻し直す。M4-172・M4-174・M4-179）。
     ''' </summary>
-    Private Sub SearchAgainAfterShown(query As String)
+    Private Sub SearchAgainAfterShown(search As TabSearchState)
         If IsActivePane Then
-            SearchQueryAgain(query)
+            ApplyTabSearch(search)
+            RunSearch()
             Return
         End If
-        Dim saved As TabSearchState = If(CurrentPaneTab.SavedSearch, NewTabSearch())
-        CurrentPaneTab.SavedSearch = New TabSearchState(query, saved.Mode, saved.Scope, saved.Regex, saved.FullPath)
+        CurrentPaneTab.SavedSearch = search
         CurrentPaneTab.SearchAgain = True
     End Sub
 
-    ''' <summary>タブに残していた入力で、検索し直す（フォルダを出した後。検索結果をやめたときに入力が消えるので、入れ直す）。</summary>
-    Private Sub SearchQueryAgain(query As String)
-        _suppressSearch = True
-        Try
-            SearchBox.Text = query
-        Finally
-            _suppressSearch = False
-        End Try
-        RunSearch()
-    End Sub
+    ''' <summary>
+    ''' 離れたときに残した検索の条件 saved が、履歴の表示 view を作ったときの条件と違うか（検索結果を出した後で条件を替え、新しい結果を出す前に離れた。
+    ''' 候補表示なら、入力があれば違う〔入力して、結果を出す前に離れた〕。M4-179）。
+    ''' </summary>
+    Private Shared Function SearchConditionsChanged(saved As TabSearchState, view As SearchView) As Boolean
+        If view.Candidates Then Return Not String.IsNullOrWhiteSpace(saved.Query)
+        Return Not String.Equals(saved.Query, view.Query, StringComparison.Ordinal) OrElse saved.Mode <> view.Mode OrElse
+               (view.ScopeIndex >= 0 AndAlso CInt(saved.Scope) <> view.ScopeIndex) OrElse saved.Regex <> view.Regex OrElse saved.FullPath <> view.FullPath
+    End Function
 
     ''' <summary>タブの検索の条件をコントロールに戻している間 True（条件の変更で検索し直さない）。</summary>
     Private _restoringTab As Boolean
