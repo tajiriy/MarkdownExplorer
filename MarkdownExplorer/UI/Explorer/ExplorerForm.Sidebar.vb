@@ -444,8 +444,8 @@ Partial Public Class ExplorerForm
         Dim items As New List(Of Tuple(Of String, Boolean))()
         ' よく使う・最近使ったの項目（新しいピンに、表示用の表記を覚えさせる。07 §1 #315）
         Dim usageEntry As SidebarEntry = Nothing
-        If SidebarTree.Focused Then
-            Dim entry As SidebarEntry = If(SidebarTree.SelectedNode Is Nothing, Nothing, SidebarEntryOf(SidebarTree.SelectedNode))
+        If SidebarCommandActive() Then
+            Dim entry As SidebarEntry = SidebarCommandEntry()
             If entry IsNot Nothing Then items.Add(Tuple.Create(entry.Path, entry.IsFolder))
             If entry IsNot Nothing AndAlso entry.PinId = 0 Then usageEntry = entry
         Else
@@ -455,7 +455,7 @@ Partial Public Class ExplorerForm
         End If
         If items.Count = 0 Then
             ' サイドバーのグループ・節の見出しは、ピン留めできない（03 §5。M1-98b）
-            If SidebarTree.Focused Then MessageLabel.Text = "ピン留めする項目を選んでください（見出しはピン留めできません）"
+            If SidebarCommandActive() Then MessageLabel.Text = "ピン留めする項目を選んでください（見出しはピン留めできません）"
             Return
         End If
         Dim groupId As Long? = SelectedPinGroup()
@@ -514,7 +514,8 @@ Partial Public Class ExplorerForm
 
     ''' <summary>サイドバーで選んでいるグループ（グループの見出しか、その中のピン）。なければ Nothing（「未分類」に入れる）。</summary>
     Private Function SelectedPinGroup() As Long?
-        Return PinGroupIdOf(SidebarTree.SelectedNode)
+        ' ツリーの右クリックメニューから呼んだときは、右クリックした項目で決める（ツリーの項目なら「未分類」。M4-160）
+        Return PinGroupIdOf(If(_sidebarCommandNode, SidebarTree.SelectedNode))
     End Function
 
     ''' <summary>
@@ -712,13 +713,29 @@ Partial Public Class ExplorerForm
 
     ''' <summary>
     ''' サイドバーの右クリックメニューを開く（02 §4.2・§4.3・§4.4、M1-94a・M1-96・M1-96a）。ピン留め・よく使う・最近使ったの節の上だけで開き、押した項目を選ぶ。
+    ''' ドライブ／ネットワークの節のフォルダ・ドライブ・共有の項目では、このメニューの代わりにツリーの右クリックのメニューを出す（M4-160。ExplorerForm.TreeMenu.vb）。
     ''' ピン留めの節では、グループの見出しなら名前を変える・消す、ピンなら外す、を出す（「新しいグループ」はどこでも）。よく使うの節では、出す種類の切替
     ''' （どこでも）と、項目なら「よく使うから外す」を出す。最近使ったの節では、履歴の消去（どこでも）と、項目なら「履歴から削除」を出す。
     ''' </summary>
     Private Sub SidebarMenu_Opening(sender As Object, e As ComponentModel.CancelEventArgs) Handles SidebarMenu.Opening
         ' 右ボタンで押した項目。キーボード（アプリケーションキー・Shift+F10）で開いたときは、選んでいる項目
-        Dim node As TreeNode = If(_menuNode, SidebarTree.SelectedNode)
+        Dim fromMouse As Boolean = _menuFromMouse
+        Dim pressed As TreeNode = _menuNode
+        _menuFromMouse = False
+        Dim node As TreeNode = If(pressed, SidebarTree.SelectedNode)
         _menuNode = Nothing
+        ' ドライブ／ネットワークの節のフォルダ・ドライブ・共有の項目は、ツリーの右クリック（このメニューは出さない。選択は動かさない。02 §5.5。M4-160）
+        Dim treePath As String = DriveTreePath(node)
+        If treePath IsNot Nothing Then
+            e.Cancel = True
+            _menuEntry = Nothing
+            ' 空いた所の右クリックでは出さない（選んでいる項目は見えていないことがあり、右クリックした項目に効く決まりなので）
+            If fromMouse AndAlso pressed Is Nothing Then Return
+            Dim shellMenu As Boolean = (ModifierKeys And Keys.Shift) = Keys.Shift
+            Dim position As Point = If(fromMouse, Cursor.Position, TreeMenuPosition(node))
+            BeginInvoke(New MethodInvoker(Sub() ShowTreeContextMenu(node, treePath, position, shellMenu)))
+            Return
+        End If
         ' メニューの対象（開いている間にツリーを作り直しても、押した項目の行き先で操作する。M1-98b）
         _menuEntry = If(node Is Nothing, Nothing, TryCast(node.Tag, SidebarEntry))
         Dim inPins As Boolean = _watchedPins IsNot Nothing AndAlso IsPinDropTarget(node)
@@ -837,8 +854,19 @@ Partial Public Class ExplorerForm
     ''' <summary>右ボタンで押したサイドバーの項目（右クリックメニューの対象。開いたら消す）。</summary>
     Private _menuNode As TreeNode
 
+    ''' <summary>右ボタンで押した後か（右クリックメニューをマウスで開いた。キーを押すと消す。M4-160）。</summary>
+    Private _menuFromMouse As Boolean
+
     Private Sub SidebarTree_MouseDown(sender As Object, e As MouseEventArgs) Handles SidebarTree.MouseDown
-        If e.Button = MouseButtons.Right Then _menuNode = SidebarTree.GetNodeAt(e.Location)
+        If e.Button = MouseButtons.Right Then
+            _menuNode = SidebarTree.GetNodeAt(e.Location)
+            _menuFromMouse = True
+        End If
+    End Sub
+
+    ''' <summary>キーボード（アプリケーションキー・Shift+F10）で開く右クリックメニューを、マウスで開いたものと取り違えない。</summary>
+    Private Sub SidebarTree_ForgetMenuMouse(sender As Object, e As KeyEventArgs) Handles SidebarTree.KeyDown
+        _menuFromMouse = False
     End Sub
 
     Private Sub NewGroupMenuItem_Click(sender As Object, e As EventArgs) Handles NewGroupMenuItem.Click

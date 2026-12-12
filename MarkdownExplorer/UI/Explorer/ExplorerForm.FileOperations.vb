@@ -781,15 +781,15 @@ Partial Public Class ExplorerForm
     Private Sub CopySelectionPaths()
         If IsDisposed Then Return
         Dim paths As New List(Of String)()
-        If SidebarTree.Focused Then
-            Dim entry As SidebarEntry = If(SidebarTree.SelectedNode Is Nothing, Nothing, SidebarEntryOf(SidebarTree.SelectedNode))
+        If SidebarCommandActive() Then
+            Dim entry As SidebarEntry = SidebarCommandEntry()
             If entry IsNot Nothing Then paths.Add(entry.DisplayPath)
         Else
             paths.AddRange(SelectedItemsForPin().Select(Function(item) item.Item1))
         End If
         If paths.Count = 0 Then
             ' サイドバーのグループ・節の見出し
-            If SidebarTree.Focused Then MessageLabel.Text = "パスをコピーする項目を選んでください"
+            If SidebarCommandActive() Then MessageLabel.Text = "パスをコピーする項目を選んでください"
             Return
         End If
         Dim lines As List(Of String) = paths.Select(Function(path) LongPath.ToNormal(path)).ToList()
@@ -855,8 +855,8 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private Function TerminalTarget(Optional ByRef matchingPath As String = Nothing) As Tuple(Of String, Boolean)
         matchingPath = Nothing
-        If SidebarTree.Focused Then
-            Dim entry As SidebarEntry = If(SidebarTree.SelectedNode Is Nothing, Nothing, SidebarEntryOf(SidebarTree.SelectedNode))
+        If SidebarCommandActive() Then
+            Dim entry As SidebarEntry = SidebarCommandEntry()
             If entry Is Nothing Then Return Nothing
             If Not String.Equals(entry.DisplayPath, entry.Path, StringComparison.Ordinal) Then matchingPath = entry.Path
             Return Tuple.Create(entry.DisplayPath, entry.IsFolder)
