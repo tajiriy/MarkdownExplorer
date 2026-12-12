@@ -585,6 +585,8 @@ Namespace Platform
                     Dim unsupported As Boolean
                     ' 表示を終えて残したハンドラがあれば、作らずに初期化し直して使う（04 §8 の「使い回し」）
                     Dim reused As Boolean = TakeIdle(clsid)
+                    ' 作成までの時間（使い回したときは取り出した時点。初期化し直しは「初期化まで」に入る）
+                    Dim createdAt As Long = watch.ElapsedMilliseconds
                     ' 初期化し直しを受け付けないと返された（新しく作ったものが初期化できたら、そのハンドラはこのスレッドでは使い回さない）
                     Dim refused As Boolean = False
                     If reused Then
@@ -622,8 +624,8 @@ Namespace Platform
                             Return
                         End If
                         SetHandler(created, clsid)
+                        createdAt = watch.ElapsedMilliseconds
                     End If
-                    Dim createdAt As Long = watch.ElapsedMilliseconds
                     If Superseded(serial) Then Return
                     If Not reused Then
                         stage = HandlerPreviewFailure.InitializeFailed
