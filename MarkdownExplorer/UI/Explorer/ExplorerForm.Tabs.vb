@@ -275,7 +275,7 @@ Partial Public Class ExplorerForm
         ' アクティブでないペインの表示を出し直す（検索バー・フォーカスには触れない。M4-174）
         For i As Integer = 0 To tab.Panes.Count - 1
             If i = tab.ActiveIndex Then Continue For
-            ShowInactivePaneOfTab(_panes(i), tab, tab.Panes(i))
+            ShowInactivePane(_panes(i), tab, tab.Panes(i))
         Next
         Dim pane As PaneTab = tab.ActivePane
         Dim saved As TabSearchState = If(pane.SavedSearch, NewTabSearch())

@@ -820,6 +820,10 @@ Public Class ExplorerForm
                                    TypeOf ex Is IO.InvalidDataException
             ' 想定内（アクセス拒否・ない・切断・パスの形が不正・zip として読めない）。標準エクスプローラと同じく、前のフォルダの表示のまま知らせる
             If source.IsCancellationRequested Then Return
+            ' 読んでいる間に隠し・システムの項目の表示を切り替えていたら、残った前のフォルダの表示を読み直す（タブの切り替えで読み込めず、空の一覧を出す
+            ' ときと、読み直しが失敗したときは読み直さない。M4-176 のタスクのレビュー。M4-183）
+            Dim reloadShown As Boolean = showHidden <> AppServices.Settings.Explorer.ShowHidden AndAlso Not request.Refresh AndAlso pane.TabShown AndAlso
+                                         Not pane.IsShowingResults AndAlso Not String.IsNullOrEmpty(pane.Contents.Path)
             AppServices.Log.Write(LogLevel.Warning, "フォルダを開けなかった: " & request.Path, ex)
             ShowError(pane, request.Path, ex)
             ' 検索結果から開こうとしたときは、見つからなければ索引から消す（M1-89a）
@@ -828,6 +832,9 @@ Public Class ExplorerForm
             If Not request.Refresh AndAlso String.IsNullOrEmpty(pane.Contents.Path) Then OpenFallbackFolder(pane, request.Path, ex)
             ' 表示中のフォルダが消えた（読み直しで見つからない）ときは、標準エクスプローラと同じく、残っている上のフォルダへ移る
             If request.Refresh AndAlso TypeOf ex Is IO.DirectoryNotFoundException Then NavigateToExistingAncestor(pane, request.Path)
+            If reloadShown AndAlso pane.LoadCancellation Is source AndAlso pane.TabShown AndAlso Not pane.IsShowingResults Then
+                LoadFolder(pane, New FolderLoad(pane.Contents.Path) With {.Refresh = True})
+            End If
         Catch ex As Exception
             ' 想定外。記録して知らせ、「読み込み中」のままにしない（利用者の操作なので、アプリは止めない）
             If source.IsCancellationRequested Then Return
@@ -1095,11 +1102,11 @@ Public Class ExplorerForm
         ' 検索結果には効かせない（検索では隠し属性で絞らない。07 §1 #51・#73）
         If ActivePane.IsShowingResults Then Return
         AppServices.Settings.Explorer.ShowHidden = Not AppServices.Settings.Explorer.ShowHidden
-        If Not String.IsNullOrEmpty(ActivePane.Contents.Path) Then LoadFolder(ActivePane, New FolderLoad(ActivePane.Contents.Path))
-        For Each other As ExplorerPane In VisiblePanes.Where(Function(pane) pane IsNot ActivePane).ToList()
-            If Not other.IsShowingResults AndAlso other.TabShown AndAlso other.LoadCancellation Is Nothing AndAlso Not String.IsNullOrEmpty(other.Contents.Path) Then
-                LoadFolder(other, New FolderLoad(other.Contents.Path) With {.Refresh = True})
-            End If
+        ' 見えているペインのフォルダ表示を読み直す（アクティブなペインは移動として、ほかは選択を保つ読み直し）。読み込み中のペインは（アクティブなペインも）
+        ' 読み直さず、読み終えたときに設定が違えば読み直す（移る途中の読み込みを、前のフォルダの読み直しで取り消さない。LoadFolder。M4-176・M4-183）
+        For Each pane As ExplorerPane In VisiblePanes.ToList()
+            If pane.IsShowingResults OrElse Not pane.TabShown OrElse pane.LoadCancellation IsNot Nothing OrElse String.IsNullOrEmpty(pane.Contents.Path) Then Continue For
+            LoadFolder(pane, New FolderLoad(pane.Contents.Path) With {.Refresh = pane IsNot ActivePane})
         Next
         ' ツリーで開いているフォルダも、隠しフォルダの表示に合わせて読み直す（02 §4.1。M4-161）
         RefreshOpenSidebarFolders()

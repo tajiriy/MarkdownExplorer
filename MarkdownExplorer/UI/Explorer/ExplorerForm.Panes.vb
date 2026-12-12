@@ -235,6 +235,12 @@ Partial Public Class ExplorerForm
         End If
         ApplyListColumns(pane, ListColumns.Folder)
         StopWatching(pane)
+        ' 表示中の場所と zip の目録も手放す（目録は大きいことがある。見せるときは履歴の今の項目から読み直す。04 §3。M4-183）。zip の中の名前の索引が
+        ' この目録から作ったものなら、それも手放す
+        If pane.ArchiveCatalog IsNot Nothing Then ReleaseZipSearchIndexOf(pane.ArchiveCatalog)
+        pane.Archive = Nothing
+        pane.ArchiveCatalog = Nothing
+        pane.Contents = New FolderContents("", New List(Of FileEntry)())
     End Sub
 
     ''' <summary>ペインのメニューを開く。今のタブの並べ方に印を付け、名前を変えている間は淡くする（入れ替えはペインが 1 つのときも淡く。03 §1.1）。</summary>
@@ -287,10 +293,8 @@ Partial Public Class ExplorerForm
         ApplyPaneLayout(layout, equalize:=True)
         For i As Integer = oldCount To newCount - 1
             Dim paneTab As New PaneTab()
-            paneTab.History.Visit(New HistoryEntry(folder, Nothing))
-            paneTab.SavedSearch = NewTabSearch()
             tab.Panes.Add(paneTab)
-            ShowInactivePaneOfTab(_panes(i), tab, paneTab)
+            ShowInactivePane(_panes(i), tab, paneTab, folder)
         Next
         UpdatePaneHeaders()
         RenumberPaneHeaders()
@@ -344,11 +348,16 @@ Partial Public Class ExplorerForm
     End Sub
 
     ''' <summary>
-    ''' tab のアクティブでないペイン paneTab の今の項目を、ペイン pane に出し直す（タブの切り替え・ペインを増やした・起動。戻ると同じ経路）。入力はあるが
+    ''' tab のアクティブでないペイン pane に、その状態 paneTab の履歴の今の項目を出し直す（タブの切り替え・起動と新しいウィンドウ・ペインを増やす。戻ると
+    ''' 同じ経路。M4-183）。folder を渡したら、履歴をそのフォルダから始め、検索の条件を新しいタブと同じにしてから出す（起動・ペインを増やす）。入力はあるが
     ''' 結果を出す前に離れていた（表示を残していない）か、検索し直しの印があれば、出し終えた後に印を付け、アクティブにしたときに検索し直す（出し終える前に
     ''' アクティブにしたなら、出し終えたときに検索し直す）。読み込めなければ、そのペインの場所の空の一覧と知らせ。
     ''' </summary>
-    Private Sub ShowInactivePaneOfTab(pane As ExplorerPane, tab As ExplorerTab, paneTab As PaneTab)
+    Private Sub ShowInactivePane(pane As ExplorerPane, tab As ExplorerTab, paneTab As PaneTab, Optional folder As String = Nothing)
+        If folder IsNot Nothing Then
+            paneTab.History.Visit(New HistoryEntry(folder, Nothing))
+            paneTab.SavedSearch = NewTabSearch()
+        End If
         Dim entry As HistoryEntry = paneTab.History.Current
         Dim saved As TabSearchState = If(paneTab.SavedSearch, NewTabSearch())
         paneTab.SavedSearch = saved
@@ -427,11 +436,7 @@ Partial Public Class ExplorerForm
         UpdatePaneHeaders()
         Dim shown As List(Of String) = PaneLayouts.FoldersForPanes(count, tab.ActiveIndex, activeFolder, folders)
         For i As Integer = 0 To count - 1
-            If i = tab.ActiveIndex Then Continue For
-            Dim paneTab As PaneTab = tab.Panes(i)
-            paneTab.History.Visit(New HistoryEntry(shown(i), Nothing))
-            paneTab.SavedSearch = NewTabSearch()
-            ShowInactivePaneOfTab(_panes(i), tab, paneTab)
+            If i <> tab.ActiveIndex Then ShowInactivePane(_panes(i), tab, tab.Panes(i), shown(i))
         Next
     End Sub
 

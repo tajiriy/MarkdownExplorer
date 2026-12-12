@@ -130,6 +130,12 @@ Partial Public Class ExplorerForm
         If cached IsNot Nothing AndAlso cached.Item1 IsNot catalog Then Interlocked.CompareExchange(Of Tuple(Of ZipCatalog, Boolean, NameIndex))(_zipSearchIndex, Nothing, cached)
     End Sub
 
+    ''' <summary>zip の中の名前の索引が目録 catalog から作ったものなら手放す（その目録を出していたペインを隠した。M4-183）。UI スレッドで呼ぶ。</summary>
+    Private Sub ReleaseZipSearchIndexOf(catalog As ZipCatalog)
+        Dim cached As Tuple(Of ZipCatalog, Boolean, NameIndex) = Volatile.Read(_zipSearchIndex)
+        If cached IsNot Nothing AndAlso cached.Item1 Is catalog Then Interlocked.CompareExchange(Of Tuple(Of ZipCatalog, Boolean, NameIndex))(_zipSearchIndex, Nothing, cached)
+    End Sub
+
     ''' <summary>検索結果の行 row が、表示中の zip の中の項目か（zip の中で名前を探した結果の行。M4-112）。見出しの行は False。</summary>
     Private Function IsZipResultRow(pane As ExplorerPane, row As SearchResultRow) As Boolean
         Return row IsNot Nothing AndAlso row.Kind = SearchRowKind.Item AndAlso IsZipInnerPath(pane, row.FullPath)
