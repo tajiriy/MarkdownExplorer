@@ -14,6 +14,7 @@ Partial Public Class ExplorerForm
     ''' Ctrl+W: タブを閉じる（最後のタブならウィンドウを閉じる）。Ctrl+T: 新しいタブ。Ctrl+Tab／Ctrl+PageDown・Ctrl+Shift+Tab／Ctrl+PageUp: 次・前のタブ（M4-19）。Ctrl+A: 一覧ですべて選ぶ（一覧にフォーカスがあるときだけ。テキスト入力・プレビューでは、その場の動作）。Ctrl+,: 設定（M1-99）。
     ''' Alt+←／→／↑: 戻る・進む・上へ。Ctrl+H: 隠しの表示の切替。Ctrl+Shift+P: クイックアクセスにピン留め・外す。Ctrl+N: 新しいウィンドウ。F5: 読み直す。
     ''' Alt+P: プレビューペインの表示の切替（M2-29a）。Ctrl+B: サイドバーの表示の切替（M4-88）。Ctrl+Shift+N: 新しいフォルダ（M3-17）。Ctrl+Shift+C: パスのコピー（M3-19）。Ctrl+Shift+T: ターミナルで開く（M3-21）。
+    ''' F6／Shift+F6: 次・前のペインをアクティブにする（ペインが 2 つ以上のときだけ。M4-173）。
     ''' </summary>
     Private Function WindowKeyAction(keyData As Keys) As MethodInvoker
         Select Case keyData
@@ -41,6 +42,11 @@ Partial Public Class ExplorerForm
                 Return Sub() CloseTab(CurrentTab)
             Case Keys.Control Or Keys.T
                 Return AddressOf OpenNewTab
+            Case Keys.F6, Keys.Shift Or Keys.F6
+                ' 次／前のペイン（ペインが 1 つなら何もしない。02 §5.1。M4-173）
+                If CurrentTab.Panes.Count < 2 Then Return Nothing
+                Dim forward As Boolean = keyData = Keys.F6
+                Return Sub() ActivateAdjacentPane(forward)
             Case Keys.Control Or Keys.Tab, Keys.Control Or Keys.PageDown
                 Return Sub() SwitchToAdjacentTab(True)
             Case Keys.Control Or Keys.Shift Or Keys.Tab, Keys.Control Or Keys.PageUp
@@ -139,8 +145,11 @@ Partial Public Class ExplorerForm
     ''' 1 件ずつの選択の変更（クリック・Ctrl+クリック・Shift+↓ など）でも、見出しの行は選ばない（範囲の変更は VirtualItemsSelectionRangeChanged で外す。
     ''' 見出しの行は「選べず、開けない」。07 §1 #75）。
     ''' </summary>
-    Private Sub ItemList_ItemSelectionChanged(sender As Object, e As ListViewItemSelectionChangedEventArgs) Handles ItemList1.ItemSelectionChanged
-        If e.IsSelected Then DeselectHeaderRows(e.ItemIndex, e.ItemIndex)
+    Private Sub ItemList_ItemSelectionChanged(sender As Object, e As ListViewItemSelectionChangedEventArgs) Handles ItemList1.ItemSelectionChanged, ItemList2.ItemSelectionChanged, ItemList3.ItemSelectionChanged
+        If Not e.IsSelected Then Return
+        Using UsePane(PaneOf(sender))
+            DeselectHeaderRows(e.ItemIndex, e.ItemIndex)
+        End Using
     End Sub
 
     ''' <summary>検索結果・候補の表示で、start〜finish に入った見出しの行（候補表示の「よく使う」など）の選択を外す。フォルダ表示では何もしない。</summary>

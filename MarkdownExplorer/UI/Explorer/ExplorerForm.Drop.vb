@@ -78,31 +78,47 @@ Partial Public Class ExplorerForm
 
     End Class
 
-    Private Sub ItemList_DragEnter(sender As Object, e As DragEventArgs) Handles ItemList1.DragEnter
+    Private Sub ItemList_DragEnter(sender As Object, e As DragEventArgs) Handles ItemList1.DragEnter, ItemList2.DragEnter, ItemList3.DragEnter
         _dropPayload = InspectDrop(e.Data)
         ItemList_DragOver(sender, e)
     End Sub
 
     ''' <summary>一覧の上をドラッグしている。入る先の行を強調し、動きの印と添え書きを出し、上下の端ではスクロールする（02 §5.4）。</summary>
-    Private Sub ItemList_DragOver(sender As Object, e As DragEventArgs) Handles ItemList1.DragOver
-        Dim point As Point = ItemList.PointToClient(New Point(e.X, e.Y))
-        ScrollListAtEdge(point)
-        Dim row As Integer
-        Dim place As DropPlace = ListDropPlace(point, row)
-        e.Effect = DropEffectAt(place, e)
-        SetListDropHighlight(If(e.Effect = DragDropEffects.None, -1, row))
-        DescribeDrop(place, e.Effect)
-        TrackDropImage(ItemList, e, place)
+    Private Sub ItemList_DragOver(sender As Object, e As DragEventArgs) Handles ItemList1.DragOver, ItemList2.DragOver, ItemList3.DragOver
+        ' 上をドラッグしている一覧のペインで決める（アクティブなペインは替えない。M4-173）
+        Using UsePane(PaneOf(sender))
+            Dim point As Point = ItemList.PointToClient(New Point(e.X, e.Y))
+            ScrollListAtEdge(point)
+            Dim row As Integer
+            Dim place As DropPlace = ListDropPlace(point, row)
+            e.Effect = DropEffectAt(place, e)
+            SetListDropHighlight(If(e.Effect = DragDropEffects.None, -1, row))
+            DescribeDrop(place, e.Effect)
+            TrackDropImage(ItemList, e, place)
+        End Using
     End Sub
 
-    Private Sub ItemList_DragLeave(sender As Object, e As EventArgs) Handles ItemList1.DragLeave
-        EndDropOver()
+    Private Sub ItemList_DragLeave(sender As Object, e As EventArgs) Handles ItemList1.DragLeave, ItemList2.DragLeave, ItemList3.DragLeave
+        Using UsePane(PaneOf(sender))
+            EndDropOver()
+        End Using
     End Sub
 
-    Private Sub ItemList_DragDrop(sender As Object, e As DragEventArgs) Handles ItemList1.DragDrop
-        DropDragImage(e)
-        Dim row As Integer
-        AcceptDrop(ListDropPlace(ItemList.PointToClient(New Point(e.X, e.Y)), row), e)
+    Private Sub ItemList_DragDrop(sender As Object, e As DragEventArgs) Handles ItemList1.DragDrop, ItemList2.DragDrop, ItemList3.DragDrop
+        ' 入る先は、落としたときに見えている行で決める（アクティブにすると、検索し直し・表示の作り直しで一覧の中身が替わることがある）。それから落とした
+        ' ペインをアクティブにして受ける（替えられない〔名前を変えている〕ときは受けない。02 §5.1。M4-173）。アクティブにしたペインを今のペインにするので、
+        ' 受ける処理の中でメニューを出しても、今のペインは入れ替わっていない
+        Dim pane As ExplorerPane = PaneOf(sender)
+        Dim place As DropPlace
+        Using UsePane(pane)
+            Dim row As Integer
+            place = ListDropPlace(ItemList.PointToClient(New Point(e.X, e.Y)), row)
+        End Using
+        If Not ActivatePane(pane) Then place = Nothing
+        Using UsePane(pane)
+            DropDragImage(e)
+            AcceptDrop(place, e)
+        End Using
     End Sub
 
     Private Sub BreadcrumbToolStrip_DragEnter(sender As Object, e As DragEventArgs) Handles BreadcrumbToolStrip.DragEnter
@@ -321,9 +337,10 @@ Partial Public Class ExplorerForm
     ''' <summary>
     ''' 落としたファイル・フォルダ sources を、フォルダ target へコピー・移動する（02 §5.4。貼り付けと同じく OS のファイル操作で、索引に反映する）。入る先に
     ''' 届かなければ（場所ごとの関所を通して UI スレッドの外で確かめる）何もせずに知らせる。matchPath はクイックアクセスの項目の照合用の表記
-    ''' （<see cref="ResolveDropFolderAsync"/>）。
+    ''' （<see cref="ResolveDropFolderAsync"/>）。what は知らせでの項目の呼び名（右クリックの「ほかのペインへコピー・移動」では「選んだ項目」。M4-175）。
     ''' </summary>
-    Private Async Sub DropFiles(sources As List(Of String), target As String, matchPath As String, move As Boolean)
+    Private Async Sub DropFiles(sources As List(Of String), target As String, matchPath As String, move As Boolean, Optional what As String = "落とした項目")
+        Dim pane As ExplorerPane = _pane
         Dim holding As Boolean = False
         ' 表示中のフォルダかその祖先を移すなら、確かめる前から一覧の監視を外しておき、移したら新しい場所へ移る（02 §4.1。M4-159。ツリーからのドラッグで、
         ' 渡した側が監視を張り直す前に外す）
@@ -331,7 +348,7 @@ Partial Public Class ExplorerForm
         Try
             If IsDisposed Then Return
             If FileOperationBusy() Then
-                MessageLabel.Text = "ほかのファイル操作の途中なので、落とした項目を" & If(move, "移しませんでした", "コピーしませんでした")
+                MessageLabel.Text = "ほかのファイル操作の途中なので、" & what & "を" & If(move, "移しませんでした", "コピーしませんでした")
                 Return
             End If
             ' 確かめている間も、ほかのファイル操作を始めない
@@ -342,7 +359,7 @@ Partial Public Class ExplorerForm
             Dim plan As PastePlan = PastePlan.Create(sources, target, move)
             Select Case plan.Problem
                 Case PasteProblem.NoItems
-                    MessageLabel.Text = "落とした項目を入れられません"
+                    MessageLabel.Text = what & "を入れられません"
                     Return
                 Case PasteProblem.AlreadyThere
                     MessageLabel.Text = "同じフォルダなので移しませんでした"
@@ -376,11 +393,14 @@ Partial Public Class ExplorerForm
             ' 入る先と、移したなら元のフォルダ（取り消し・失敗でも、一部は済んでいることがある）
             ReflectInIndex(If(move, items.Select(Function(source) FolderPath.GetParent(source)), Enumerable.Empty(Of String)()).Concat({target}))
             If IsDisposed Then Return
-            AfterFileOperation(If(move, items, New List(Of String)()))
+            ' 表示を直すのは、始めたペイン（操作している間に、ほかのペインがアクティブになることがある。04 §3。M4-175）
+            Using UsePane(ShownPaneOr(pane))
+                AfterFileOperation(If(move, items, New List(Of String)()))
+            End Using
         Catch ex As Exception
             ' 想定外（想定内の失敗は RunFileOperationAsync が知らせる）。記録して知らせる（Async Sub の外へ出さない）
-            AppServices.Log.Write(LogLevel.Error, "落とした項目のコピー・移動で想定外のエラー: " & target, ex)
-            If Not IsDisposed Then MessageLabel.Text = "落とした項目を入れられませんでした（ログを確認してください）"
+            AppServices.Log.Write(LogLevel.Error, what & "のコピー・移動で想定外のエラー: " & target, ex)
+            If Not IsDisposed Then MessageLabel.Text = what & "を入れられませんでした（ログを確認してください）"
         Finally
             If holding Then _fileOperationRunning = False
             ' 移さなかった（確かめで止めた・想定外のエラー）なら、外した監視を張り直す

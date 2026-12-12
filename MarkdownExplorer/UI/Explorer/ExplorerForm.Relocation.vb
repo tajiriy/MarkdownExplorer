@@ -27,19 +27,25 @@ Partial Public Class ExplorerForm
     ''' しているフォルダの、そのものか祖先のものを覚え、当たった監視を外す。当たらなければ Nothing（終えたら <see cref="EndRelocation"/> に渡す）。
     ''' </summary>
     Private Function BeginRelocation(paths As IEnumerable(Of String)) As List(Of String)
+        ' 見えているペインのどれかの表示中の場所・監視（M4-172）
         Dim watched As New List(Of String)()
-        If Not String.IsNullOrEmpty(CurrentFolder) Then watched.Add(CurrentFolder)
-        If _pane.WatchedPath IsNot Nothing Then watched.Add(_pane.WatchedPath)
+        For Each pane As ExplorerPane In VisiblePanes
+            If Not String.IsNullOrEmpty(pane.Contents.Path) Then watched.Add(pane.Contents.Path)
+            If pane.WatchedPath IsNot Nothing Then watched.Add(pane.WatchedPath)
+        Next
         Dim previewFolder As String = If(_previewReload Is Nothing, Nothing, _previewReload.Folder)
         If previewFolder IsNot Nothing Then watched.Add(previewFolder)
         Dim held As List(Of String) = paths.Where(Function(path) path IsNot Nothing AndAlso watched.Any(Function(place) FolderPath.IsSameOrUnder(place, path))).ToList()
         If held.Count = 0 Then Return Nothing
         _relocating.AddRange(held)
         ' プレビューの監視は、外したら張り直さない（検索結果で次に項目を選んだときに張る。WatchPreview）
-        If _pane.WatchedPath IsNot Nothing AndAlso IsRelocating(_pane.WatchedPath) Then
+        For Each pane As ExplorerPane In VisiblePanes
+            If pane.WatchedPath Is Nothing OrElse Not IsRelocating(pane.WatchedPath) Then Continue For
             AppServices.Log.Write(LogLevel.Info, "表示中のフォルダかその祖先の名前を変える・移す・消すので、一覧の変更の監視を外す: " & String.Join(", ", held))
-            StopWatching()
-        End If
+            Using UsePane(pane)
+                StopWatching()
+            End Using
+        Next
         If previewFolder IsNot Nothing AndAlso IsRelocating(previewFolder) Then _previewReload.StopWatching()
         Return held
     End Function
@@ -56,8 +62,18 @@ Partial Public Class ExplorerForm
         If rewatch Then RewatchAfterRelocation()
     End Sub
 
-    ''' <summary>外していた一覧の監視を張り直す（表示中の場所を読み直す。ほかの名前の変更・移動・削除の途中なら、それを終えたときに張り直す）。</summary>
+    ''' <summary>外していた一覧の監視を、見えているペインごとに張り直す（M4-172）。</summary>
     Private Sub RewatchAfterRelocation()
+        If IsDisposed Then Return
+        For Each pane As ExplorerPane In VisiblePanes.ToList()
+            Using UsePane(pane)
+                RewatchPaneAfterRelocation()
+            End Using
+        Next
+    End Sub
+
+    ''' <summary>外していた今のペインの一覧の監視を張り直す（表示中の場所を読み直す。ほかの名前の変更・移動・削除の途中なら、それを終えたときに張り直す）。</summary>
+    Private Sub RewatchPaneAfterRelocation()
         If IsDisposed OrElse _pane.FolderWatcher IsNot Nothing OrElse _pane.WatchedPath IsNot Nothing Then Return
         Dim current As String = CurrentFolder
         If String.IsNullOrEmpty(current) OrElse IsRelocating(current) Then Return
@@ -78,26 +94,40 @@ Partial Public Class ExplorerForm
             ' 呼び出し元が続けて呼ぶ AfterFileOperation の後で読む（表示を移さず、すぐ張り直すときも、読み直しが 2 回にならないように）
             Await Task.Yield()
             If IsDisposed Then Return
-            Dim current As String = CurrentFolder
+            ' 見えているペインごとに見る（M4-172）
+            Dim panes As List(Of ExplorerPane) = VisiblePanes.ToList()
+            Dim currents As List(Of String) = panes.Select(Function(pane) pane.Contents.Path).ToList()
             Dim candidates As List(Of KeyValuePair(Of String, String)) =
-                changes.Where(Function(change) change.Key IsNot Nothing AndAlso Not String.IsNullOrEmpty(current) AndAlso FolderPath.IsSameOrUnder(current, change.Key)).ToList()
-            Dim destination As String = Nothing
+                changes.Where(Function(change) change.Key IsNot Nothing AndAlso
+                                               currents.Any(Function(current) Not String.IsNullOrEmpty(current) AndAlso FolderPath.IsSameOrUnder(current, change.Key))).ToList()
+            Dim gone As New List(Of KeyValuePair(Of String, String))()
             If candidates.Count > 0 Then
                 ' もう元の場所にないものだけ（取り消した・失敗した・上書きの確かめで飛ばした項目は、元の場所に残る）
-                Dim gone As List(Of KeyValuePair(Of String, String)) = Await Task.Run(Function() candidates.Where(Function(change) Not ItemExists(change.Key)).ToList())
+                gone = Await Task.Run(Function() candidates.Where(Function(change) Not ItemExists(change.Key)).ToList())
                 If IsDisposed Then Return
-                ' 確かめている間にほかへ移ったら、移さない
-                If gone.Count > 0 AndAlso String.Equals(current, CurrentFolder, StringComparison.OrdinalIgnoreCase) Then
-                    ' いちばん外側の変更で移す（入れ子の変更が一緒に来たとき）
-                    Dim change As KeyValuePair(Of String, String) = gone.OrderBy(Function(item) FolderPath.Normalize(item.Key).Length).First()
-                    destination = If(change.Value Is Nothing, FolderPath.GetParent(change.Key), FolderPath.Relocate(current, change.Key, change.Value))
+            End If
+            For index As Integer = 0 To panes.Count - 1
+                Dim pane As ExplorerPane = panes(index)
+                Dim current As String = currents(index)
+                Dim destination As String = Nothing
+                ' 確かめている間にほかへ移った・ペインを閉じたら、移さない
+                If VisiblePanes.Contains(pane) AndAlso Not String.IsNullOrEmpty(current) AndAlso String.Equals(current, pane.Contents.Path, StringComparison.OrdinalIgnoreCase) Then
+                    Dim mine As List(Of KeyValuePair(Of String, String)) = gone.Where(Function(change) FolderPath.IsSameOrUnder(current, change.Key)).ToList()
+                    If mine.Count > 0 Then
+                        ' いちばん外側の変更で移す（入れ子の変更が一緒に来たとき）
+                        Dim change As KeyValuePair(Of String, String) = mine.OrderBy(Function(item) FolderPath.Normalize(item.Key).Length).First()
+                        destination = If(change.Value Is Nothing, FolderPath.GetParent(change.Key), FolderPath.Relocate(current, change.Key, change.Value))
+                    End If
                 End If
-            End If
-            If destination IsNot Nothing Then
-                FollowRelocatedFolder(current, destination)
-            Else
-                RewatchAfterRelocation()
-            End If
+                If Not VisiblePanes.Contains(pane) Then Continue For
+                Using UsePane(pane)
+                    If destination IsNot Nothing Then
+                        FollowRelocatedFolder(current, destination)
+                    Else
+                        RewatchPaneAfterRelocation()
+                    End If
+                End Using
+            Next
         Catch ex As Exception
             ' 想定外（記録する。Async Sub の外へ出さない）。監視は張り直しておく
             AppServices.Log.Write(LogLevel.Error, "名前を変えた・移した・消したフォルダの後で、表示を移せなかった", ex)

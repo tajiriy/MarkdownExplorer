@@ -15,15 +15,74 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private NotInheritable Class ExplorerPane
 
-        Friend Sub New(list As ListView)
+        Friend Sub New(list As ListView, header As Label, host As Panel)
             Me.List = list
+            Me.Header = header
+            Me.Host = host
+            ' 列はデザイナの並び（名前・更新日時・種類・サイズ・場所・抜粋）。表示によって足し外しするので、ここで取っておく（M4-171）
+            NameColumn = list.Columns(0)
+            ModifiedColumn = list.Columns(1)
+            TypeColumn = list.Columns(2)
+            SizeColumn = list.Columns(3)
+            LocationColumn = list.Columns(4)
+            SnippetColumn = list.Columns(5)
         End Sub
 
         ''' <summary>このペインの一覧。</summary>
         Friend ReadOnly Property List As ListView
 
+        ''' <summary>ペインの上の見出し（ペインが 2 つ以上のときだけ出す。02 §5.1。M4-171）。</summary>
+        Friend ReadOnly Property Header As Label
+
+        ''' <summary>見出しと一覧を入れたパネル（入れ替えでは、これの親を入れ替える。M4-171）。</summary>
+        Friend ReadOnly Property Host As Panel
+
+        ''' <summary>見出しのヒント（表示中の場所のパス。タブのヒントと同じ。M4-172）。</summary>
+        Friend HeaderTip As String
+
+        ''' <summary>見出しの名前の後ろに付ける印（アクティブでない間に開けなかったときの「（開けません）」。読み込めたら消す。M4-172）。</summary>
+        Friend HeaderNote As String
+
+        ''' <summary>
+        ''' アクティブでない間に開けなかったときの知らせ（アクティブにしたときにステータスバーに出す。読み込めたら、<see cref="HeaderNote"/> と一緒に消す。
+        ''' <see cref="PendingNotice"/> とは分ける〔あちらは、開けなかった後で別のフォルダを出し終えたときの知らせ〕。M4-172 のレビュー）。
+        ''' </summary>
+        Friend ErrorNotice As String
+
+        ''' <summary>
+        ''' ステータスバーの件数（アクティブでない間に書いたものと、アクティブでなくなったときに出していたもの。アクティブにしたときに出す。M4-172 のレビュー）。
+        ''' </summary>
+        Friend CountText As String = ""
+
+        ''' <summary>アクティブでなくなるたびに上げる（3 秒の決まりの利用は、その間アクティブのままだったときだけ数える。02 §5.1。M4-172）。</summary>
+        Friend ActiveVersion As Integer
+
+        ''' <summary>
+        ''' アクティブでない間に戻った、行を手放した履歴の検索結果・候補の表示（作り直すのは検索バーの検索なので、アクティブにしたときに作り直す。それまでは
+        ''' フォルダの一覧を出す。ほかの所へ移ったら捨てる。M4-172 のレビュー）。
+        ''' </summary>
+        Friend PendingSearchView As SearchView
+
+        Friend ReadOnly Property NameColumn As ColumnHeader
+        Friend ReadOnly Property ModifiedColumn As ColumnHeader
+        Friend ReadOnly Property TypeColumn As ColumnHeader
+        Friend ReadOnly Property SizeColumn As ColumnHeader
+        Friend ReadOnly Property LocationColumn As ColumnHeader
+        Friend ReadOnly Property SnippetColumn As ColumnHeader
+
         ''' <summary>表示中の場所の一覧（zip の中も）。</summary>
         Friend Contents As New FolderContents("", New List(Of FileEntry)())
+
+        ''' <summary>
+        ''' 移動の版（移動のたびと、アクティブでなくなったときに上げる。待っている間に利用者が別の所へ移った・ペインを替えたら、古い結果で移らない。04 §3。M4-172）。
+        ''' </summary>
+        Friend NavigationVersion As Integer
+
+        ''' <summary>変更の監視の知らせを受け、読み直しを待っている（<see cref="WatchRefreshTimer"/> の Tick で読み直す。M4-172）。</summary>
+        Friend RefreshPending As Boolean
+
+        ''' <summary>表示中の場所を監視できないときの知らせ（アクティブなペインのものをステータスバーに出す。M4-172）。</summary>
+        Friend WatchNotice As String
 
         ''' <summary>読み込み中の移動の取り消し（読み込んでいなければ Nothing）。</summary>
         Friend LoadCancellation As CancellationTokenSource

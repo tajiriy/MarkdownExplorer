@@ -97,9 +97,11 @@ Partial Public Class ExplorerForm
         ' 起動時のモード（固定のモードがあればそれ、なければ最後に使ったモード。02 §3.2。M1-84b・M3-35）
         ShowSearchMode(AppServices.Settings.Search.InitialMode)
         ' 場所の列は検索結果のとき、抜粋の列は本文検索の結果のときだけ出す（列の幅は、デザイナの並びでの位置で覚えておく。M3-08）
-        ItemList.Columns.Remove(LocationColumn)
-        ItemList.Columns.Remove(SnippetColumn)
-        _pane.ShownColumns = ListColumns.Folder
+        For Each pane As ExplorerPane In _panes
+            pane.List.Columns.Remove(pane.LocationColumn)
+            pane.List.Columns.Remove(pane.SnippetColumn)
+            pane.ShownColumns = ListColumns.Folder
+        Next
         RefreshQuickAccessSnapshot()
         ' 本文索引の進み具合（ステータスバー・本文検索の「作成中」の知らせ。M3-08）
         AddHandler AppServices.FullTextProgressChanged, AddressOf AppServices_FullTextProgressChanged
@@ -798,17 +800,29 @@ Partial Public Class ExplorerForm
     ''' 検索結果の並べ方は関連度順に戻す（M1-85a）。
     ''' </summary>
     Private Sub LeaveResults()
+        Dim active As Boolean = IsActivePane
         _pane.ResultSortBy = SearchSortColumn.Relevance
         _pane.ResultSortDescending = False
         _pane.ShowingCandidates = False
-        _candidatesVersion += 1
         _pane.ShownQuery = Nothing
         _pane.ShownWithoutQuickAccess = False
-        _openWhenReady = False
+        ' 検索の進みはウィンドウに 1 つで、アクティブなペインのもの（M4-172）
+        If active Then
+            _candidatesVersion += 1
+            _openWhenReady = False
+        End If
         UpdateTabTitle()
-        ' 前回の検索のヒットを放す（04 §5）
-        If _searchRunner IsNot Nothing Then _searchRunner.Reset()
-        CancelSnippets()
+        If active Then
+            ' 前回の検索のヒットを放す（04 §5）
+            If _searchRunner IsNot Nothing Then _searchRunner.Reset()
+            CancelSnippets()
+        Else
+            _pane.SnippetWanted.Clear()
+            ' 残した条件の入力を消す（アクティブにしたときに、結果のない入力を出さない・検索し直さない。M4-174）
+            Dim saved As TabSearchState = CurrentPaneTab.SavedSearch
+            If saved IsNot Nothing AndAlso saved.Query <> "" Then CurrentPaneTab.SavedSearch = New TabSearchState("", saved.Mode, saved.Scope, saved.Regex, saved.FullPath)
+            CurrentPaneTab.SearchAgain = False
+        End If
         _pane.ShownFullTextQuery = Nothing
         _pane.FullTextProgressRow = Nothing
         ItemList.BeginUpdate()
@@ -824,7 +838,7 @@ Partial Public Class ExplorerForm
         End Try
         ItemList.Invalidate()
         UpdateSortArrow()
-        ItemCountLabel.Text = String.Format("{0:N0} 個の項目", _pane.Contents.Entries.Count)
+        ShowCount(_pane, String.Format("{0:N0} 個の項目", _pane.Contents.Entries.Count))
         ScheduleSelectionUpdate()
         If _pane.FolderRefreshPending Then
             _pane.FolderRefreshPending = False
@@ -837,21 +851,26 @@ Partial Public Class ExplorerForm
     ''' （フォルダは移った先を読むので、前のフォルダは読み直さない）。
     ''' </summary>
     Private Sub LeaveResultsForFolder()
-        _suppressSearch = True
-        Try
-            SearchBox.Text = ""
-        Finally
-            _suppressSearch = False
-        End Try
-        SearchDelayTimer.Stop()
-        CancelSearches()
-        _searchPending = False
-        _searchWaitingForIndex = False
-        If _showingSearchMessage Then ShowSearchMessage("")
+        ' 検索バーと検索の進みはウィンドウに 1 つで、アクティブなペインのもの。アクティブでないペイン（タブを切り替えて出し直した、ほかのペイン）では、
+        ' ペインの表示だけを替える（M4-172）
+        Dim active As Boolean = IsActivePane
+        If active Then
+            _suppressSearch = True
+            Try
+                SearchBox.Text = ""
+            Finally
+                _suppressSearch = False
+            End Try
+            SearchDelayTimer.Stop()
+            CancelSearches()
+            _searchPending = False
+            _searchWaitingForIndex = False
+            If _showingSearchMessage Then ShowSearchMessage("")
+        End If
         _pane.FolderRefreshPending = False
         LeaveResults()
         ' 検索ボックスから飛んだなら、移った先のフォルダを続けて見られるよう、一覧へフォーカスを移す（07 §1 #76）
-        If SearchBox.Focused Then ItemList.Focus()
+        If active AndAlso SearchBox.Focused Then ItemList.Focus()
     End Sub
 
     ''' <summary>
@@ -995,8 +1014,13 @@ Partial Public Class ExplorerForm
         If Not IsShowingResults Then Return Nothing
         If Not _pane.ShowingCandidates AndAlso _pane.ShownQuery Is Nothing Then Return Nothing
         Dim focusedItem As ListViewItem = If(ItemList.VirtualListSize > 0, ItemList.FocusedItem, Nothing)
-        Return New SearchView(If(_pane.ShowingCandidates, "", _pane.ShownQuery), _searchMode, ScopeComboBox.SelectedIndex, _pane.ResultSortBy, _pane.ResultSortDescending,
-                              _pane.ShowingCandidates, _pane.ResultRows, If(focusedItem Is Nothing, -1, focusedItem.Index), ItemCountLabel.Text,
+        ' 検索バーと件数はアクティブなペインのもの。アクティブでないペインは、離れたときに残した条件と件数（M4-174）
+        Dim saved As TabSearchState = If(IsActivePane, Nothing, CurrentPaneTab.SavedSearch)
+        Dim mode As SearchMode = If(saved Is Nothing, _searchMode, saved.Mode)
+        Dim scopeIndex As Integer = If(saved Is Nothing, ScopeComboBox.SelectedIndex, CInt(saved.Scope))
+        Dim countText As String = If(IsActivePane, ItemCountLabel.Text, If(_pane.CountText, ""))
+        Return New SearchView(If(_pane.ShowingCandidates, "", _pane.ShownQuery), mode, scopeIndex, _pane.ResultSortBy, _pane.ResultSortDescending,
+                              _pane.ShowingCandidates, _pane.ResultRows, If(focusedItem Is Nothing, -1, focusedItem.Index), countText,
                               If(_pane.ShowingCandidates, 0, _pane.ShownTotalCount))
     End Function
 
@@ -1005,27 +1029,42 @@ Partial Public Class ExplorerForm
     ''' （モードは、最後に使ったモードとしては覚え直さない）。行は残していたものをそのまま出す（検索し直さない。新しくするときは F5）。
     ''' </summary>
     Private Sub RestoreSearchView(view As SearchView)
-        SearchDelayTimer.Stop()
-        CancelSearches()
-        _searchPending = False
-        _searchWaitingForIndex = False
-        _searchWaitingForFullText = False
-        _openWhenReady = False
-        ' 作っている途中の候補は出さない
-        _candidatesVersion += 1
-        _suppressSearch = True
-        Try
-            SearchBox.Text = view.Query
-        Finally
-            _suppressSearch = False
-        End Try
-        ShowSearchMode(view.Mode)
-        ' 範囲を先に戻す（検索結果を出す前なので、切り替えても検索し直さない）
-        If view.ScopeIndex >= 0 AndAlso view.ScopeIndex < ScopeComboBox.Items.Count Then SetScopeWithoutRemembering(CType(view.ScopeIndex, SearchScope))
+        Dim active As Boolean = IsActivePane
+        Dim validScope As Boolean = view.ScopeIndex >= 0 AndAlso view.ScopeIndex < ScopeComboBox.Items.Count
+        If active Then
+            SearchDelayTimer.Stop()
+            CancelSearches()
+            _searchPending = False
+            _searchWaitingForIndex = False
+            _searchWaitingForFullText = False
+            _openWhenReady = False
+            ' 作っている途中の候補は出さない
+            _candidatesVersion += 1
+            _suppressSearch = True
+            Try
+                SearchBox.Text = view.Query
+            Finally
+                _suppressSearch = False
+            End Try
+            ShowSearchMode(view.Mode)
+            ' 範囲を先に戻す（検索結果を出す前なので、切り替えても検索し直さない）
+            If validScope Then SetScopeWithoutRemembering(CType(view.ScopeIndex, SearchScope))
+        Else
+            ' 検索バーはアクティブなペインのもの。アクティブでないペインは、表示の条件をペインに残し、アクティブにしたときに検索バーへ戻す
+            ' （正規表現・フルパスは表示に残していないので、残していた条件のまま。02 §5.1。M4-172 のレビュー）
+            Dim saved As TabSearchState = CurrentPaneTab.SavedSearch
+            Dim scope As SearchScope = If(validScope, CType(view.ScopeIndex, SearchScope), If(saved Is Nothing, AppServices.Settings.Search.LastScope, saved.Scope))
+            CurrentPaneTab.SavedSearch = New TabSearchState(view.Query, view.Mode, scope, saved IsNot Nothing AndAlso saved.Regex, saved IsNot Nothing AndAlso saved.FullPath)
+        End If
         _pane.ResultSortBy = view.SortColumn
         _pane.ResultSortDescending = view.SortDescending
         If view.Rows Is Nothing OrElse (view.Candidates AndAlso view.Rows.Any(Function(row) row.Status = SearchRowStatus.NotIndexed)) Then
             ' 古い履歴の表示は、行を手放している（メモリを抑えるため。07 §1 #83）。確かめ終える前に離れた候補表示も「確認中」が残っている。同じ条件で作り直す
+            If Not active Then
+                ' 作り直すのは検索バーの検索なので、アクティブにしたときに作り直す（それまではフォルダの一覧のまま。M4-172 のレビュー）
+                _pane.PendingSearchView = view
+                Return
+            End If
             If view.Candidates Then
                 ShowCandidates()
             Else
@@ -1044,7 +1083,7 @@ Partial Public Class ExplorerForm
         UpdateTabTitle()
         _pane.ShownWithoutQuickAccess = False
         _pane.ShownTotalCount = view.TotalCount
-        If _showingSearchMessage Then ShowSearchMessage("")
+        If active AndAlso _showingSearchMessage Then ShowSearchMessage("")
         ItemList.BeginUpdate()
         Try
             ItemList.SelectedIndices.Clear()
@@ -1070,8 +1109,8 @@ Partial Public Class ExplorerForm
             UpdateResultSortArrow()
         End If
         ItemList.Invalidate()
-        ItemCountLabel.Text = view.CountText
-        ScheduleSelectionUpdate()
+        ShowCount(_pane, view.CountText)
+        If active Then ScheduleSelectionUpdate()
         ' 本文検索の結果に「作成中」の知らせの行があれば、今の進み具合で書き直す（終わっていれば消す。M3-08）
         If body Then AdoptProgressRow()
     End Sub
@@ -1259,6 +1298,8 @@ Partial Public Class ExplorerForm
         ' zip の中の項目は索引にない（確かめると、zip の中のパスを OS に渡してしまう。M4-112）
         If IsZipInnerPath(path) Then Return
         If service Is Nothing OrElse Not _checkingMissing.Add(path) Then Return
+        ' 開こうとしたペイン（確かめている間にアクティブなペインを替えても、そのペインの一覧から消す。隠れていたらアクティブなペイン。M4-176）
+        Dim pane As ExplorerPane = _pane
         Try
             Dim outcome As MissingItemOutcome
             Try
@@ -1271,7 +1312,9 @@ Partial Public Class ExplorerForm
             Select Case outcome
                 Case MissingItemOutcome.Removed
                     MessageLabel.Text = "見つからないので、索引から消しました: " & path
-                    RemoveResultRows(path)
+                    Using UsePane(ShownPaneOr(pane))
+                        RemoveResultRows(path)
+                    End Using
                 Case MissingItemOutcome.ParentUnavailable
                     MessageLabel.Text = "場所にアクセスできません（未接続など）: " & path
             End Select
@@ -1335,27 +1378,35 @@ Partial Public Class ExplorerForm
         End Try
         ItemList.Invalidate()
         Dim items As Integer = kept.Where(Function(row) row.Kind = SearchRowKind.Item).Count()
+        ' 件数は、行を除いたペインのもの（アクティブでなければ、アクティブにしたときに出す。M4-172 のレビュー）
         If _pane.ShowingCandidates Then
-            ItemCountLabel.Text = String.Format(Globalization.CultureInfo.CurrentCulture, "候補 {0:N0} 件", items)
+            ShowCount(_pane, String.Format(Globalization.CultureInfo.CurrentCulture, "候補 {0:N0} 件", items))
         Else
             _pane.ShownTotalCount = Math.Max(items, _pane.ShownTotalCount - removedItems)
-            ItemCountLabel.Text = String.Format(Globalization.CultureInfo.CurrentCulture, "{0:N0} / {1:N0} 件{2}", items, _pane.ShownTotalCount, ResultSortText())
+            ShowCount(_pane, String.Format(Globalization.CultureInfo.CurrentCulture, "{0:N0} / {1:N0} 件{2}", items, _pane.ShownTotalCount, ResultSortText()))
         End If
-        ScheduleSelectionUpdate()
+        If IsActivePane Then ScheduleSelectionUpdate()
     End Sub
 
     ''' <summary>一覧の行を描く（列見出しは OS に任せ、行は列ごとに自分で描く。M4-34a）。</summary>
-    Private Sub ItemList_DrawColumnHeader(sender As Object, e As DrawListViewColumnHeaderEventArgs) Handles ItemList1.DrawColumnHeader
+    Private Sub ItemList_DrawColumnHeader(sender As Object, e As DrawListViewColumnHeaderEventArgs) Handles ItemList1.DrawColumnHeader, ItemList2.DrawColumnHeader, ItemList3.DrawColumnHeader
         e.DrawDefault = True
     End Sub
 
-    Private Sub ItemList_DrawItem(sender As Object, e As DrawListViewItemEventArgs) Handles ItemList1.DrawItem
+    Private Sub ItemList_DrawItem(sender As Object, e As DrawListViewItemEventArgs) Handles ItemList1.DrawItem, ItemList2.DrawItem, ItemList3.DrawItem
         ' 列ごとに描く（行の間を空けたので、名前の列のアイコンを縦の中央に描く。ほかの列も自分で描く: OS に描かせると、OS がフォーカスの枠を
         ' OS が描いた列だけに描き、行全体の枠にならないため。M4-34a）
         e.DrawDefault = False
     End Sub
 
-    Private Sub ItemList_DrawSubItem(sender As Object, e As DrawListViewSubItemEventArgs) Handles ItemList1.DrawSubItem
+    Private Sub ItemList_DrawSubItem(sender As Object, e As DrawListViewSubItemEventArgs) Handles ItemList1.DrawSubItem, ItemList2.DrawSubItem, ItemList3.DrawSubItem
+        ' その一覧のペインの行（04 §3。M4-171）
+        Using UsePane(PaneOf(sender))
+            DrawListSubItem(e)
+        End Using
+    End Sub
+
+    Private Sub DrawListSubItem(e As DrawListViewSubItemEventArgs)
         If Not IsShowingResults Then
             If e.ColumnIndex = 0 Then DrawEntryName(e) Else DrawPlainSubItem(e)
             Return
@@ -1522,7 +1573,7 @@ Partial Public Class ExplorerForm
     End Sub
 
     ''' <summary>検索ボックス・一覧からフォーカスが離れた。候補表示のまま、ほかの所（サイドバー・アドレスバーなど）を操作したら、フォルダ表示に戻る（02 §3.1 の表）。</summary>
-    Private Sub SearchOrList_Leave(sender As Object, e As EventArgs) Handles SearchBox.Leave, ItemList1.Leave
+    Private Sub SearchOrList_Leave(sender As Object, e As EventArgs) Handles SearchBox.Leave, ItemList1.Leave, ItemList2.Leave, ItemList3.Leave
         ' 検索ボックスを離れたら（一覧で別の項目を選ぶなど）、Enter で待っていた項目は開かない
         If sender Is SearchBox Then _openWhenReady = False
         ' フォーカスの移り先は、この後で決まる

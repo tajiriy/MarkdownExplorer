@@ -6,6 +6,7 @@ Imports MarkdownExplorer.Core.Search
 ' からダブルクリックの間隔だけ待って、F2 と同じ BeginRename を呼ぶ。XML コメントは ExplorerForm.vb の側にだけ書く（部分クラスでは 1 つだけ）。
 Partial Public Class ExplorerForm
 
+    Private Const WM_SETFOCUS As Integer = &H7
     Private Const WM_KILLFOCUS As Integer = &H8
     Private Const WM_MOUSEACTIVATE As Integer = &H21
     Private Const WM_KEYDOWN As Integer = &H100
@@ -53,9 +54,13 @@ Partial Public Class ExplorerForm
         ''' <summary>ウィンドウを前に出すクリック（ウィンドウがアクティブでないときの WM_MOUSEACTIVATE の後の押下）。</summary>
         Private _activating As Boolean
 
-        Public Sub New(owner As ExplorerForm, list As ListView)
+        ''' <summary>フックした一覧のペイン（M4-171）。</summary>
+        Private ReadOnly _pane As ExplorerPane
+
+        Public Sub New(owner As ExplorerForm, pane As ExplorerPane)
             _owner = owner
-            AssignHandle(list.Handle)
+            _pane = pane
+            AssignHandle(pane.List.Handle)
         End Sub
 
         Protected Overrides Sub WndProc(ByRef m As Message)
@@ -67,7 +72,13 @@ Partial Public Class ExplorerForm
                 Case WM_LBUTTONDOWN
                     Dim activating As Boolean = _activating
                     _activating = False
-                    _owner.ClickRenamePressing(m, activating)
+                    ' 押したペインを、一覧が処理する前にアクティブにする（選択の変化・ドラッグの開始・名前のクリックを、そのペインで扱う。02 §5.1。M4-173）。
+                    ' 替えられなかった（名前を変えている）なら、名前のクリックは待たない
+                    If _owner.ActivatePane(_pane) Then
+                        _owner.ClickRenamePressing(m, activating)
+                    Else
+                        _owner.CancelClickRename()
+                    End If
                     ' 一覧がクリックを処理する（選択を変える・ドラッグを始める。ドラッグの判定の間は、ボタンを離すまで戻らないことがある）
                     MyBase.WndProc(m)
                     _owner.ClickRenamePressed()
@@ -76,7 +87,14 @@ Partial Public Class ExplorerForm
                     MyBase.WndProc(m)
                     _owner.ClickRenamePressed()
                     Return
-                Case WM_LBUTTONDBLCLK, WM_RBUTTONDOWN, WM_MBUTTONDOWN, WM_XBUTTONDOWN, WM_MOUSEWHEEL, WM_MOUSEHWHEEL, WM_KEYDOWN, WM_SYSKEYDOWN, WM_KILLFOCUS
+                Case WM_LBUTTONDBLCLK, WM_RBUTTONDOWN, WM_MBUTTONDOWN, WM_XBUTTONDOWN
+                    _activating = False
+                    _owner.CancelClickRename()
+                    _owner.ActivatePane(_pane)
+                Case WM_SETFOCUS
+                    ' Tab などで一覧にフォーカスが入った（選択の変化ではアクティブにしない。M4-173）
+                    _owner.ActivatePane(_pane)
+                Case WM_MOUSEWHEEL, WM_MOUSEHWHEEL, WM_KEYDOWN, WM_SYSKEYDOWN, WM_KILLFOCUS
                     _activating = False
                     _owner.CancelClickRename()
             End Select
@@ -85,8 +103,9 @@ Partial Public Class ExplorerForm
 
     End Class
 
-    Private Sub HookListClickRename(sender As Object, e As EventArgs) Handles ItemList1.HandleCreated
-        _pane.ClickRenameHook = New ListClickRenameHook(Me, ItemList)
+    Private Sub HookListClickRename(sender As Object, e As EventArgs) Handles ItemList1.HandleCreated, ItemList2.HandleCreated, ItemList3.HandleCreated
+        Dim pane As ExplorerPane = PaneOf(sender)
+        pane.ClickRenameHook = New ListClickRenameHook(Me, pane)
     End Sub
 
     ''' <summary>名前のクリックでの名前の変更をやめる（待っていなければ何もしない）。</summary>

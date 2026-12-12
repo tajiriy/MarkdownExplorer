@@ -928,8 +928,31 @@ Namespace Settings
         ''' <summary>一覧の列の幅（96 DPI での値。名前・更新日時・種類・サイズの順）。空ならデザイナの既定。</summary>
         Public Property ColumnWidths As New List(Of Integer)()
 
-        ''' <summary>最後に閉じたウィンドウで表示していたフォルダ（M1-25a。引数なしで起動したときに開く。02 §1）。Nothing なら %USERPROFILE%。</summary>
+        ''' <summary>最後に閉じたウィンドウで表示していたフォルダ（ペインを並べていたらペイン 1 のフォルダ。M1-25a。引数なしで起動したときに開く。02 §1）。Nothing なら %USERPROFILE%。</summary>
         Public Property LastFolder As String
+
+        ''' <summary>
+        ''' 最後に閉じたウィンドウのペイン 2・3 のフォルダ（並べていなかったペインは Nothing。02 §5.1。M4-170）。新しいウィンドウ・起動で、ペイン 2・3 に出す
+        ''' （なければペイン 1 と同じフォルダ）。PC ごとの値（設定の取り込みでは今の値を残す。02 §10）。
+        ''' </summary>
+        Public Property PaneFolders As New List(Of String)()
+
+        ''' <summary>
+        ''' 最後に選んだペインの並べ方（02 §5.1。M4-170）。既定は 1 つ。新しいウィンドウ・起動はこの並べ方で開く。設定ファイルには名前で書き、知らない名前は 1 つとして
+        ''' 扱って、名前はそのまま書き戻す。PC ごとの値。
+        ''' </summary>
+        <JsonIgnore>
+        Public Property PaneLayout As PaneLayout
+            Get
+                Return Tabs.PaneLayouts.Parse(PaneLayoutName)
+            End Get
+            Set(value As PaneLayout)
+                PaneLayoutName = If(value = PaneLayout.One, Nothing, value.ToString())
+            End Set
+        End Property
+
+        <JsonProperty("PaneLayout", NullValueHandling:=NullValueHandling.Ignore)>
+        Private Property PaneLayoutName As String
 
         ''' <summary>この版が知らない項目（そのまま書き戻す）。</summary>
         <JsonExtensionData>
@@ -946,6 +969,9 @@ Namespace Settings
             If PreviewHeight < 0 Then PreviewHeight = 0
             If ColumnWidths Is Nothing OrElse ColumnWidths.Any(Function(width) width <= 0) Then ColumnWidths = New List(Of Integer)()
             If String.IsNullOrWhiteSpace(LastFolder) Then LastFolder = Nothing
+            ' ペイン 2・3 の 2 つまで。空のものは「なし」
+            If PaneFolders Is Nothing Then PaneFolders = New List(Of String)()
+            PaneFolders = PaneFolders.Take(Tabs.PaneLayouts.MaxPanes - 1).Select(Function(folder) If(String.IsNullOrWhiteSpace(folder), Nothing, folder)).ToList()
         End Sub
 
     End Class

@@ -32,8 +32,9 @@ Partial Public Class ExplorerForm
 
     End Class
 
-    Private Sub HookListContextMenu(sender As Object, e As EventArgs) Handles ItemList1.HandleCreated
-        _pane.ContextMenuHook = New ListContextMenuHook(Me, ItemList)
+    Private Sub HookListContextMenu(sender As Object, e As EventArgs) Handles ItemList1.HandleCreated, ItemList2.HandleCreated, ItemList3.HandleCreated
+        Dim pane As ExplorerPane = PaneOf(sender)
+        pane.ContextMenuHook = New ListContextMenuHook(Me, pane.List)
     End Sub
 
     ''' <summary>
@@ -306,13 +307,23 @@ Partial Public Class ExplorerForm
         Dim showShellMenu As Boolean = False
         _showingContextMenu = True
         Try
+            ' 選べる項目（サブメニューの中の項目を含む）。番号は 1 から、この並びの順
+            Dim commands As New List(Of AppMenuItem)()
             Using menu As New PopupMenu()
-                ' 番号は 1 から（項目の順。区切りは Nothing）
-                For index As Integer = 0 To items.Count - 1
-                    If items(index) Is Nothing Then
+                For Each item As AppMenuItem In items
+                    If item Is Nothing Then
+                        ' 区切り
                         menu.AddSeparator()
+                    ElseIf item.Children IsNot Nothing Then
+                        ' サブメニュー（ほかのペインへコピー・移動。M4-175）
+                        Dim submenu As PopupMenu = menu.AddSubmenu(item.Text)
+                        For Each child As AppMenuItem In item.Children
+                            commands.Add(child)
+                            submenu.Add(commands.Count, child.Text, child.Enabled)
+                        Next
                     Else
-                        menu.Add(index + 1, items(index).Text, items(index).Enabled)
+                        commands.Add(item)
+                        menu.Add(commands.Count, item.Text, item.Enabled)
                     End If
                 Next
                 menu.AddSeparator()
@@ -335,7 +346,7 @@ Partial Public Class ExplorerForm
                 ' このメニューの後始末を済ませてから出す
                 showShellMenu = True
             Else
-                items(command - 1).Action.Invoke()
+                commands(command - 1).Action.Invoke()
             End If
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Warning, "アプリの右クリックメニューを出せなかった・実行できなかった", ex)
@@ -441,7 +452,7 @@ Partial Public Class ExplorerForm
     ''' <summary>アプリの項目の番号の始まり（シェルの項目の範囲の後ろ。M3-26）。</summary>
     Private Const AppCommandBase As Integer = CInt(ShellContextMenu.LastCommandId) + 1
 
-    ''' <summary>右クリックメニューのアプリの項目（表示の文字と、呼ぶ処理と、選べるか。M3-26・M4-70）。</summary>
+    ''' <summary>右クリックメニューのアプリの項目（表示の文字と、呼ぶ処理と、選べるか。サブメニューなら中の項目。M3-26・M4-70・M4-175）。</summary>
     Private NotInheritable Class AppMenuItem
 
         Friend Sub New(text As String, action As MethodInvoker, Optional enabled As Boolean = True)
@@ -450,9 +461,19 @@ Partial Public Class ExplorerForm
             Me.Enabled = enabled
         End Sub
 
+        ''' <summary>サブメニュー（children は中の項目。アプリのメニューでだけ使う）。</summary>
+        Friend Sub New(text As String, children As List(Of AppMenuItem))
+            Me.Text = text
+            Me.Children = children
+            Me.Enabled = True
+        End Sub
+
         Friend ReadOnly Property Text As String
         Friend ReadOnly Property Action As MethodInvoker
         Friend ReadOnly Property Enabled As Boolean
+
+        ''' <summary>サブメニューの中の項目（サブメニューでなければ Nothing）。</summary>
+        Friend ReadOnly Property Children As List(Of AppMenuItem)
 
     End Class
 
@@ -547,14 +568,19 @@ Partial Public Class ExplorerForm
     End Function
 
     ''' <summary>
-    ''' 編集の群（02 §5.5 の 2）: 切り取り・コピー・削除（操作できる項目がなければ薄く）、ショートカットの作成（親フォルダが同じ 1 つ以上。標準エクスプローラの
-    ''' 従来のメニューと同じく、コピーと削除の間。M4-113）、名前の変更（1 つのとき。変えられない項目では薄く）。キーと同じ処理を呼ぶ。
+    ''' 編集の群（02 §5.5 の 2）: 切り取り・コピー・ほかのペインへコピー／移動（ペインが 2 つ以上のとき。M4-175）・削除（操作できる項目がなければ薄く）、
+    ''' ショートカットの作成（親フォルダが同じ 1 つ以上。標準エクスプローラの従来のメニューと同じく、コピーと削除の間。M4-113）、名前の変更（1 つのとき。
+    ''' 変えられない項目では薄く）。キーと同じ処理を呼ぶ。
     ''' </summary>
     Private Function EditMenuItems(paths As List(Of String), selected As List(Of String)) As List(Of AppMenuItem)
         Dim canOperate As Boolean = paths.Count > 0
         Dim items As New List(Of AppMenuItem) From {
             New AppMenuItem("切り取り" & vbTab & "Ctrl+X", Sub() CopySelection(cut:=True), canOperate),
             New AppMenuItem("コピー" & vbTab & "Ctrl+C", Sub() CopySelection(cut:=False), canOperate)}
+        If CurrentTab.Panes.Count >= 2 Then
+            items.Add(New AppMenuItem("ほかのペインへコピー", OtherPaneMenuItems(paths, move:=False)))
+            items.Add(New AppMenuItem("ほかのペインへ移動", OtherPaneMenuItems(paths, move:=True)))
+        End If
         If IsSameParentSelection(paths, selected) Then items.Add(New AppMenuItem("ショートカットの作成", AddressOf CreateShortcutsForSelection))
         items.Add(New AppMenuItem("削除" & vbTab & "Delete", Sub() DeleteSelection(toRecycleBin:=True), canOperate))
         If selected.Count = 1 Then
@@ -565,6 +591,44 @@ Partial Public Class ExplorerForm
         End If
         Return items
     End Function
+
+    ''' <summary>
+    ''' 「ほかのペインへコピー」「ほかのペインへ移動」のサブメニューの項目（02 §5.1。07 §1 の 431。M4-175）: 今のペインのほかの見えているペインごとに
+    ''' 「番号: 名前」（ペインの見出しと同じ）。フォルダを出していないペイン（検索結果・候補表示・zip の中・出し直している途中・開けなかった場所）と、
+    ''' 選んだ項目と同じフォルダのペインは淡くする。行き先は、メニューを作ったときにそのペインが出しているフォルダ。
+    ''' </summary>
+    Private Function OtherPaneMenuItems(paths As List(Of String), move As Boolean) As List(Of AppMenuItem)
+        Dim parents As List(Of String) = paths.Select(Function(path) FolderPath.GetParent(path)).Where(Function(parent) parent IsNot Nothing).ToList()
+        Dim items As New List(Of AppMenuItem)()
+        For Each pane As ExplorerPane In VisiblePanes.ToList()
+            If pane Is _pane Then Continue For
+            Dim folder As String = PaneFolderForCopy(pane)
+            Dim enabled As Boolean = paths.Count > 0 AndAlso Core.Tabs.PaneLayouts.CanCopyInto(parents, folder)
+            ' メニューの「&」は、続く文字の下線にならないよう重ねる
+            items.Add(New AppMenuItem(pane.Header.Text.Replace("&", "&&"), Sub() CopySelectionToFolder(folder, move), enabled))
+        Next
+        Return items
+    End Function
+
+    ''' <summary>
+    ''' pane が出しているふだんのフォルダ（検索結果・候補表示・zip の中・出し直している途中・開けなかった場所〔見出しに「開けません」〕・絶対パスでない表示なら
+    ''' Nothing。M4-175）。
+    ''' </summary>
+    Private Shared Function PaneFolderForCopy(pane As ExplorerPane) As String
+        If Not pane.TabShown OrElse pane.ResultRows IsNot Nothing OrElse pane.Archive IsNot Nothing OrElse pane.HeaderNote IsNot Nothing Then Return Nothing
+        Return FolderPath.Normalize(pane.Contents.Path)
+    End Function
+
+    ''' <summary>
+    ''' 選んでいる項目を、フォルダ folder（ほかのペインが出しているフォルダ）へコピー・移動する（右クリックの「ほかのペインへコピー」「ほかのペインへ移動」。
+    ''' 02 §5.1。確かめ・競合は貼り付けと同じく OS 標準。アクティブなペインは替えず、行き先のペインは監視していなければ読み直し、項目は選ばない。07 §1 の 431。
+    ''' M4-175）。
+    ''' </summary>
+    Private Sub CopySelectionToFolder(folder As String, move As Boolean)
+        Dim sources As List(Of String) = SelectedItemsForOperation()
+        If sources.Count = 0 OrElse folder Is Nothing Then Return
+        DropFiles(sources, folder, Nothing, move, what:="選んだ項目")
+    End Sub
 
     ''' <summary>パスのコピー・ピン留めの群（02 §5.5 の 3）。ピン留めの文字は、選んだものがすべてピン留め済みかで替える（M4-31）。</summary>
     Private Function PinMenuItems(targets As List(Of String)) As List(Of AppMenuItem)

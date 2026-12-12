@@ -64,6 +64,7 @@
             New ShortcutEntry("Ctrl+W", "タブを閉じる（最後のタブならウィンドウを閉じる）"),
             New ShortcutEntry("Ctrl+Tab／Ctrl+PageDown", "次のタブ"),
             New ShortcutEntry("Ctrl+Shift+Tab／Ctrl+PageUp", "前のタブ"),
+            New ShortcutEntry("F6／Shift+F6", "次／前のペイン（ペインを並べたとき）"),
             New ShortcutEntry("Ctrl+,", "設定"),
             New ShortcutEntry("アプリケーションキー", "右クリックメニュー（アプリのメニュー。何も選んでいなければ空いた所のメニュー）"),
             New ShortcutEntry("Shift+F10", "OS 標準の右クリックメニュー（選んでいる項目の）")}

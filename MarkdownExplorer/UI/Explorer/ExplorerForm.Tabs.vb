@@ -22,10 +22,12 @@ Partial Public Class ExplorerForm
         End Get
     End Property
 
-    ''' <summary>今のタブの、アクティブなペインの状態（履歴・検索の条件など。M4-165）。</summary>
+    ''' <summary>
+    ''' 今のタブの、今のペイン（_pane）の位置の状態（履歴・検索の条件など。M4-165）。ふだんはアクティブなペインの状態（04 §3。M4-171）。
+    ''' </summary>
     Private ReadOnly Property CurrentPaneTab As PaneTab
         Get
-            Return CurrentTab.ActivePane
+            Return CurrentTab.Panes(PositionOf(_pane))
         End Get
     End Property
 
@@ -61,6 +63,7 @@ Partial Public Class ExplorerForm
         TabBar.InsertTab(0, New TabStripItem("", Nothing, CurrentTab))
         TabBar.SelectedIndex = 0
         UpdateTabTitle()
+        UpdatePaneHeaders()
     End Sub
 
     ''' <summary>
@@ -68,8 +71,6 @@ Partial Public Class ExplorerForm
     ''' 知らせの表示（索引の読み込み中など）のときの入力。
     ''' </summary>
     Private Sub UpdateTabTitle(Optional searchText As String = Nothing)
-        Dim index As Integer = _tabList.IndexOf(CurrentTab)
-        If index < 0 OrElse index >= TabBar.Tabs.Count Then Return
         Dim title As String
         Dim tip As String
         If _pane.ShowingCandidates Then
@@ -85,6 +86,17 @@ Partial Public Class ExplorerForm
             title = TabTitles.ForFolder(CurrentFolder)
             tip = CurrentFolder
         End If
+        ' ペインの見出しも同じ（番号を付ける。ペインが 2 つ以上のときだけ見える。02 §5.1。M4-172）
+        _pane.Header.Text = String.Format("{0}: {1}{2}", PositionOf(_pane) + 1, title, _pane.HeaderNote)
+        If Not String.Equals(_pane.HeaderTip, tip, StringComparison.Ordinal) Then
+            _pane.HeaderTip = tip
+            PaneHeaderToolTip.SetToolTip(_pane.Header, tip)
+        End If
+        _pane.List.AccessibleName = String.Format("ペイン {0}: {1}", PositionOf(_pane) + 1, title)
+        ' タブの名前は、アクティブなペインのもの
+        If Not IsActivePane Then Return
+        Dim index As Integer = _tabList.IndexOf(CurrentTab)
+        If index < 0 OrElse index >= TabBar.Tabs.Count Then Return
         TabBar.UpdateTab(index, title, tip)
     End Sub
 
@@ -97,19 +109,41 @@ Partial Public Class ExplorerForm
         Return CurrentFolder
     End Function
 
-    ''' <summary>新しいタブ（Ctrl+T・＋）。今のタブのフォルダを出し、検索ボックスにフォーカスを置く（候補は出さない。02 §5.1）。</summary>
+    ''' <summary>
+    ''' 新しいタブ（Ctrl+T・＋）。今のタブと同じ並べ方で、各ペインに今のタブのそのペインのフォルダを出し、検索ボックスにフォーカスを置く（候補は出さない。
+    ''' 02 §5.1）。
+    ''' </summary>
     Private Sub OpenNewTab()
         Dim path As String = TabFolder()
         If String.IsNullOrEmpty(path) OrElse IsRenaming() Then Return
+        Dim folders As List(Of String) = PaneFolders()
         SaveCurrentTab()
-        Dim tab As New ExplorerTab()
-        tab.ActivePane.History.Visit(New HistoryEntry(path, Nothing))
-        tab.ActivePane.SavedSearch = NewTabSearch()
+        Dim tab As ExplorerTab = NewTabLikeCurrent(folders, path)
         tab.ActivePane.LastFocus = TabFocus.SearchBox
         Dim index As Integer = _tabList.InsertAfterCurrent(tab)
         TabBar.InsertTab(index, New TabStripItem(TabTitles.ForFolder(path), path, tab))
         ShowTab(tab)
     End Sub
+
+    ''' <summary>
+    ''' 今のタブと同じ並べ方・アクティブなペインの位置の新しいタブ（M4-174）。アクティブなペインには activeFolder、ほかのペインには folders（今のタブの位置ごとの
+    ''' フォルダ。<see cref="PaneFolders"/>）のフォルダを出す。検索の条件は、どのペインも新しいタブと同じ。
+    ''' </summary>
+    Private Function NewTabLikeCurrent(folders As List(Of String), activeFolder As String) As ExplorerTab
+        Dim source As ExplorerTab = CurrentTab
+        Dim tab As New ExplorerTab()
+        tab.Layout = source.Layout
+        For i As Integer = 1 To source.Panes.Count - 1
+            tab.Panes.Add(New PaneTab())
+        Next
+        tab.ActiveIndex = source.ActiveIndex
+        Dim shown As List(Of String) = PaneLayouts.FoldersForPanes(tab.Panes.Count, tab.ActiveIndex, activeFolder, folders)
+        For i As Integer = 0 To tab.Panes.Count - 1
+            tab.Panes(i).History.Visit(New HistoryEntry(shown(i), Nothing))
+            tab.Panes(i).SavedSearch = NewTabSearch()
+        Next
+        Return tab
+    End Function
 
     ''' <summary>新しいタブの検索の条件（モードは新しいウィンドウと同じ、範囲は前回の範囲、正規表現・フルパスは OFF、クエリは空。02 §5.1）。</summary>
     Private Shared Function NewTabSearch() As TabSearchState
@@ -121,13 +155,12 @@ Partial Public Class ExplorerForm
     ''' フォルダを新しいタブに後ろで開く（フォルダの中クリック・Ctrl+Enter・右クリックの「新しいタブで開く」・プレビューのフォルダへのリンクの中クリック。
     ''' 02 §5.1・§5.3。M4-20）。今のタブはそのまま。同じタブから続けて開いたタブは、前に開いたタブの右に入れる。後ろのタブは読み込まない（出したときに読む）。
     ''' 利用は、そのタブを出して読み込めたときに、開いた元の種類で数える（すぐ数えるものは読み込めたとき、3 秒の決まりのものはそこから。
-    ''' 開いただけで出さずに閉じたタブ・読み込めなかったタブは数えない。07 §1 #81・#252。M4-25）。
+    ''' 開いただけで出さずに閉じたタブ・読み込めなかったタブは数えない。07 §1 #81・#252。M4-25）。タブは今のタブと同じ並べ方で、開いたフォルダは
+    ''' アクティブなペインの位置に、ほかのペインには今のタブのそのペインのフォルダを出す（M4-174）。
     ''' </summary>
     Private Sub OpenFolderInNewTab(path As String, source As NavigationSource)
         If String.IsNullOrEmpty(path) OrElse IsRenaming() Then Return
-        Dim tab As New ExplorerTab()
-        tab.ActivePane.History.Visit(New HistoryEntry(path, Nothing))
-        tab.ActivePane.SavedSearch = NewTabSearch()
+        Dim tab As ExplorerTab = NewTabLikeCurrent(PaneFolders(), path)
         If UsagePolicy.TimingOf(source) <> UsageTiming.Never Then tab.ActivePane.PendingUsage = source
         Dim index As Integer = _tabList.InsertBackground(tab)
         TabBar.InsertTab(index, New TabStripItem(TabTitles.ForFolder(path), path, tab))
@@ -176,15 +209,28 @@ Partial Public Class ExplorerForm
     End Sub
 
     ''' <summary>
-    ''' 今のタブで進んでいる処理（入力の待ち・検索・打ってすぐ Enter の待ち・フォルダの読み込み・アドレスの入力）を取り消し、今の表示を履歴の今の項目に、
-    ''' 検索の条件とフォーカスの場所をタブに残す（02 §5.1。04 §3）。
+    ''' 今のタブで進んでいる処理（入力の待ち・検索・打ってすぐ Enter の待ち・フォルダの読み込み・アドレスの入力）を取り消し、見えているペインごとに今の
+    ''' 表示を履歴の今の項目に、アクティブなペインの検索の条件とフォーカスの場所をタブに残す（ほかのペインの検索の条件は、離れたときに残している。02 §5.1。
+    ''' 04 §3）。
     ''' </summary>
     Private Sub SaveCurrentTab()
-        Dim pane As PaneTab = CurrentPaneTab
-        pane.LastFocus = FocusedPlace()
+        Dim active As PaneTab = CurrentTab.ActivePane
+        active.LastFocus = FocusedPlace()
         CancelTabWork()
-        Dim history As NavigationHistory(Of HistoryEntry) = pane.History
-        If history.Index >= 0 AndAlso _pane.TabShown Then
+        For Each pane As ExplorerPane In VisiblePanes.ToList()
+            Using UsePane(pane)
+                SavePaneView()
+            End Using
+        Next
+        active.SavedSearch = New TabSearchState(SearchBox.Text, _searchMode, SelectedScope, RegexButton.Checked, FullPathButton.Checked)
+        TrimSearchViews()
+    End Sub
+
+    ''' <summary>今のペインの表示を、そのペインの履歴の今の項目に残す（<see cref="SaveCurrentTab"/>）。</summary>
+    Private Sub SavePaneView()
+        Dim history As NavigationHistory(Of HistoryEntry) = CurrentPaneTab.History
+        ' 検索結果・候補の表示を作り直すのを待っている（アクティブでない間に、行を手放した表示へ戻った）なら、履歴の今の項目はそのまま（M4-172 のレビュー）
+        If history.Index >= 0 AndAlso _pane.TabShown AndAlso _pane.PendingSearchView Is Nothing Then
             Dim current As HistoryEntry = history.Current
             Dim view As SearchView = CaptureSearchView()
             If view Is Nothing Then
@@ -196,8 +242,6 @@ Partial Public Class ExplorerForm
                 history.InsertAfterCurrent(New HistoryEntry(current.Path, Nothing, view))
             End If
         End If
-        pane.SavedSearch = New TabSearchState(SearchBox.Text, _searchMode, SelectedScope, RegexButton.Checked, FullPathButton.Checked)
-        TrimSearchViews()
     End Sub
 
     ''' <summary>今のタブで進んでいる処理を取り消す（版の番号を進め、待ちをやめる）。</summary>
@@ -209,23 +253,45 @@ Partial Public Class ExplorerForm
         _searchWaitingForFullText = False
         _openWhenReady = False
         _candidatesVersion += 1
-        _navigationVersion += 1
-        If _pane.LoadCancellation IsNot Nothing Then _pane.LoadCancellation.Cancel()
-        _pane.PendingHistoryIndex = -1
+        ' タブを替えるので、すべてのペインの移動と読み込みをやめ、前のタブの表示の知らせと見出しの印を捨てる（M4-172）
+        For Each pane As ExplorerPane In _panes
+            BumpNavigation(pane)
+            If pane.LoadCancellation IsNot Nothing Then pane.LoadCancellation.Cancel()
+            pane.PendingHistoryIndex = -1
+            pane.PendingNotice = Nothing
+            pane.ErrorNotice = Nothing
+            pane.HeaderNote = Nothing
+        Next
         EndAddressEdit()
     End Sub
 
-    ''' <summary>tab を今のタブにして出す（検索の条件を戻し、履歴の今の項目を、戻ると同じ経路で出し直し、最後にフォーカスがあった場所へ戻す）。</summary>
+    ''' <summary>
+    ''' tab を今のタブにして出す（ペインの並べ方を当て、検索の条件を戻し、ペインごとに履歴の今の項目を、戻ると同じ経路で出し直し、最後にフォーカスが
+    ''' あった場所へ戻す）。
+    ''' </summary>
     Private Sub ShowTab(tab As ExplorerTab)
         _tabList.Select(tab)
         TabBar.SelectedIndex = _tabList.IndexOf(tab)
+        ' 今のペインは、そのタブのアクティブなペイン（タブごとに位置が違う。並べ方を当てる間も、今のタブにないペインを今のペインにしない。M4-173）
+        If _paneScopeDepth = 0 Then _pane = ActivePane
+        ' ペインの並べ方はタブごと（同じ並べ方なら分割の位置を保ち、替われば等分にする。02 §5.1。M4-174）
+        ApplyPaneLayout(tab.Layout, equalize:=False)
+        UpdatePaneHeaders()
+        ' アクティブでないペインの表示を出し直す（検索バー・フォーカスには触れない。M4-174）
+        For i As Integer = 0 To tab.Panes.Count - 1
+            If i = tab.ActiveIndex Then Continue For
+            Using UsePane(_panes(i))
+                ShowInactivePaneOfTab(tab, tab.Panes(i))
+            End Using
+        Next
         Dim pane As PaneTab = tab.ActivePane
         Dim saved As TabSearchState = If(pane.SavedSearch, NewTabSearch())
         pane.SavedSearch = Nothing
         ApplyTabSearch(saved)
         Dim entry As HistoryEntry = pane.History.Current
-        ' 検索の入力はあるが、表示を残していない（結果を待っていた・索引の読み込み中の知らせ）なら、フォルダを出した後で検索し直す
-        Dim searchAgain As Boolean = entry.SearchView Is Nothing AndAlso Not String.IsNullOrWhiteSpace(saved.Query)
+        ' 検索の入力はあるが、表示を残していない（結果を待っていた・索引の読み込み中の知らせ）か、検索し直しの印があれば、フォルダを出した後で検索し直す
+        Dim searchAgain As Boolean = Not String.IsNullOrWhiteSpace(saved.Query) AndAlso (pane.SearchAgain OrElse entry.SearchView Is Nothing)
+        pane.SearchAgain = False
         Dim query As String = saved.Query
         Dim place As TabFocus = pane.LastFocus
         ' フォーカスは、出し終えた後にも戻す（前のタブの検索結果をやめるときに、検索ボックスから一覧へ移るため）
@@ -238,8 +304,10 @@ Partial Public Class ExplorerForm
                                    NoteNavigation(entry.Path, pane.PendingUsage)
                                    pane.PendingUsage = NavigationSource.None
                                End If
-                               If searchAgain Then SearchQueryAgain(query)
-                               RestoreFocus(place)
+                               ' 検索バーとフォーカスはアクティブなペインのもの（読み込んでいる間にほかのペインをアクティブにしたら、検索し直すのは
+                               ' アクティブにしたとき。M4-172 のレビュー）
+                               If searchAgain Then SearchAgainAfterShown(query)
+                               If IsActivePane Then RestoreFocus(place)
                            End Sub,
                    failed:=Sub(ex) If tab Is CurrentTab Then ShowUnreachableTab(entry, searchAgain, query, place))
         RestoreFocus(place)
@@ -283,10 +351,24 @@ Partial Public Class ExplorerForm
         If entry.SearchView IsNot Nothing Then
             RestoreSearchView(entry.SearchView)
         ElseIf searchAgain Then
-            SearchQueryAgain(query)
+            SearchAgainAfterShown(query)
         End If
         UpdateNavigationButtons()
-        RestoreFocus(place)
+        If IsActivePane Then RestoreFocus(place)
+    End Sub
+
+    ''' <summary>
+    ''' 出し直した今のペインで、残していた入力 query で検索し直す（タブを出した後）。アクティブなペインなら今、そうでなければ、残した条件の入力を query に
+    ''' して印を付け、アクティブにしたときに検索し直す（検索結果をやめたときに入力が消えるので、入れ直す。M4-172・M4-174）。
+    ''' </summary>
+    Private Sub SearchAgainAfterShown(query As String)
+        If IsActivePane Then
+            SearchQueryAgain(query)
+            Return
+        End If
+        Dim saved As TabSearchState = If(CurrentPaneTab.SavedSearch, NewTabSearch())
+        CurrentPaneTab.SavedSearch = New TabSearchState(query, saved.Mode, saved.Scope, saved.Regex, saved.FullPath)
+        CurrentPaneTab.SearchAgain = True
     End Sub
 
     ''' <summary>タブに残していた入力で、検索し直す（フォルダを出した後。検索結果をやめたときに入力が消えるので、入れ直す）。</summary>
@@ -456,7 +538,8 @@ Partial Public Class ExplorerForm
     End Class
 
     ''' <summary>
-    ''' エクスプローラのタブ 1 つの状態（02 §5.1）。ペインごとの状態（<see cref="PaneTab"/>）の並びと、アクティブなペインの位置（M4-165。今はペインは 1 つ）。
+    ''' エクスプローラのタブ 1 つの状態（02 §5.1）。ペインの並べ方、ペインごとの状態（<see cref="PaneTab"/>）の並びと、アクティブなペインの位置
+    ''' （M4-165・M4-174）。
     ''' </summary>
     Private NotInheritable Class ExplorerTab
 
@@ -471,6 +554,9 @@ Partial Public Class ExplorerForm
         ''' <summary>アクティブなペインの位置（<see cref="Panes"/> の添え字）。</summary>
         Friend Property ActiveIndex As Integer
 
+        ''' <summary>ペインの並べ方（ペインの数は <see cref="Panes"/> の数と同じ。M4-174）。</summary>
+        Friend Property Layout As Core.Settings.PaneLayout = Core.Settings.PaneLayout.One
+
         ''' <summary>アクティブなペインの状態。</summary>
         Friend ReadOnly Property ActivePane As PaneTab
             Get
@@ -478,12 +564,13 @@ Partial Public Class ExplorerForm
             End Get
         End Property
 
-        ''' <summary>複製（ペインごとの状態とアクティブなペインの位置を写す。M4-21）。</summary>
+        ''' <summary>複製（並べ方・ペインごとの状態とアクティブなペインの位置を写す。M4-21）。</summary>
         Friend Function Duplicate() As ExplorerTab
             Dim copy As New ExplorerTab(Panes(0).Duplicate())
             For i As Integer = 1 To Panes.Count - 1
                 copy.Panes.Add(Panes(i).Duplicate())
             Next
+            copy.Layout = Layout
             copy.ActiveIndex = ActiveIndex
             Return copy
         End Function
@@ -507,7 +594,15 @@ Partial Public Class ExplorerForm
         ''' <summary>後ろに開いたタブの、出したときに数える利用（開いた元の種類。3 秒の決まりのもの。なければ None。M4-20）。</summary>
         Friend Property PendingUsage As NavigationSource = NavigationSource.None
 
-        ''' <summary>複製（履歴・検索の条件・最後のフォーカスの場所を写す。検索結果の表示は、行を手放しても互いに響かないよう別の入れ物にする。M4-21）。</summary>
+        ''' <summary>
+        ''' アクティブでない間に、検索し直しが要るようになった（範囲が「このフォルダ以下・直下」の結果で下のフォルダが替わった・結果を出す前に離れた）。
+        ''' アクティブにしたときに、残した検索の条件で検索し直す（02 §5.1。M4-172）。
+        ''' </summary>
+        Friend Property SearchAgain As Boolean
+
+        ''' <summary>
+        ''' 複製（履歴・検索の条件・最後のフォーカスの場所・検索し直しの印を写す。検索結果の表示は、行を手放しても互いに響かないよう別の入れ物にする。M4-21）。
+        ''' </summary>
         Friend Function Duplicate() As PaneTab
             Dim copy As New PaneTab()
             For i As Integer = 0 To History.Count - 1
@@ -517,6 +612,7 @@ Partial Public Class ExplorerForm
             If History.Index >= 0 Then copy.History.MoveTo(History.Index)
             copy.SavedSearch = SavedSearch
             copy.LastFocus = LastFocus
+            copy.SearchAgain = SearchAgain
             Return copy
         End Function
 

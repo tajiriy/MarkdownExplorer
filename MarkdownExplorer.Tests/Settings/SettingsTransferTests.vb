@@ -139,6 +139,20 @@ Public Class SettingsTransferTests
         Assert.AreEqual(1000, current.Search.ResultLimit)
     End Sub
 
+    ''' <summary>ペインの並べ方とペイン 2・3 のフォルダ（02 §5.1・§10。M4-170）は PC ごと。取り込まずに今の値を残す。</summary>
+    <TestMethod>
+    Public Sub KeepsCurrentPaneLayoutAndFolders()
+        Dim current As New AppSettings()
+        current.Explorer.PaneLayout = PaneLayout.ThreeStacked
+        current.Explorer.PaneFolders = New List(Of String) From {"D:\two", "D:\three"}
+        Dim imported As New AppSettings()
+        imported.Explorer.PaneLayout = PaneLayout.TwoSideBySide
+        imported.Explorer.PaneFolders = New List(Of String) From {"E:\two"}
+        Dim merged As AppSettings = SettingsTransfer.Merge(current, imported, includeIndexing:=False)
+        Assert.AreEqual(PaneLayout.ThreeStacked, merged.Explorer.PaneLayout)
+        CollectionAssert.AreEqual({"D:\two", "D:\three"}, merged.Explorer.PaneFolders)
+    End Sub
+
     ''' <summary>PDF 出力の設定（02 §7.6。M4-39）は、書き出しには入るが、取り込まない（ウィンドウの位置と同じく今の値を残す）。</summary>
     <TestMethod>
     Public Sub KeepsCurrentPdfExportSettings()

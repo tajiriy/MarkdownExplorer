@@ -14,10 +14,11 @@ Partial Public Class ExplorerForm
     ''' Nothing ならやめる。やめるわけは prepare が出す）。zip の書き直しを待ち合わせて（04 §15）、場所を確かめ、クラウドのみの zip は断ってから書き直す。
     ''' 置き換えを始めたら、進み具合の窓のキャンセルを押せなくする。書き直したら索引に反映し、succeeded を呼ぶ。書き直しを始めようとしたら（場所を確かめられない・
     ''' クラウドのみの zip で断った・失敗したときも）、同じ zip を表示していれば一覧を読み直す（変わっていたとき・仮の項目を消すため）。ウィンドウを閉じる途中
-    ''' （閉じ直しを待っている）なら、succeeded と読み直しはしない。operation は進み具合の窓の 1 行目、failed・canceled は知らせ。
+    ''' （閉じ直しを待っている）なら、succeeded と読み直しはしない。operation は進み具合の窓の 1 行目、failed・canceled は知らせ。succeeded と読み直しは、
+    ''' 始めたペイン pane に当てる（書き直している間に、ほかのペインがアクティブになることがある。04 §3。M4-173）。
     ''' </summary>
     ''' <returns>書き直したら True。</returns>
-    Private Async Function RunZipEditAsync(operation As String, failed As String, canceled As String, folder As ArchivePath, catalog As ZipCatalog,
+    Private Async Function RunZipEditAsync(pane As ExplorerPane, operation As String, failed As String, canceled As String, folder As ArchivePath, catalog As ZipCatalog,
                                            prepare As Func(Of ZipJob, Task(Of ZipChanges)), succeeded As Action) As Task(Of Boolean)
         Dim zipPath As String = folder.ZipPath
         Dim job As New ZipJob(operation & "（" & FolderPath.GetName(zipPath) & "）")
@@ -86,9 +87,12 @@ Partial Public Class ExplorerForm
         If rewritten Then
             ' zip の大きさ・更新日時を索引に反映する（02 §5.6）
             ReflectInIndex({FolderPath.GetParent(zipPath)})
-            If Not IsDisposed AndAlso Not closing AndAlso succeeded IsNot Nothing Then succeeded()
         End If
-        If attempted AndAlso Not closing Then ReloadZipFolder(zipPath)
+        ' 一覧を直すのは、始めたペイン（書き直している間に、ほかのペインがアクティブになることがある。04 §3。M4-173）
+        Using UsePane(ShownPaneOr(pane))
+            If rewritten AndAlso Not IsDisposed AndAlso Not closing AndAlso succeeded IsNot Nothing Then succeeded()
+            If attempted AndAlso Not closing Then ReloadZipFolder(zipPath)
+        End Using
         Return rewritten
     End Function
 
@@ -136,7 +140,7 @@ Partial Public Class ExplorerForm
             MessageLabel.Text = "表示中の場所が替わったので、削除しませんでした"
             Return
         End If
-        Await RunZipEditAsync("削除しています", "削除できませんでした", "削除を取り消しました", folder, catalog,
+        Await RunZipEditAsync(_pane, "削除しています", "削除できませんでした", "削除を取り消しました", folder, catalog,
                               Function(job)
                                   Dim changes As New ZipChanges()
                                   For Each name As String In names
@@ -152,7 +156,7 @@ Partial Public Class ExplorerForm
     ''' （<see cref="CommitRename"/>）がフォルダ表示と同じに済ませている。同じ名前の項目は、編集を始めたときの目録で見る。変えたら、一覧の項目を新しい名前に
     ''' 差し替え、読み直しの後に選ぶ。フォルダは、配下の項目の名前もまとめて変わる（Core が当てる）。
     ''' </summary>
-    Private Async Function CommitZipRenameAsync(target As RenameTarget, newName As String) As Task
+    Private Async Function CommitZipRenameAsync(pane As ExplorerPane, target As RenameTarget, newName As String) As Task
         Dim folder As ArchivePath = target.ZipFolder
         Dim catalog As ZipCatalog = target.Catalog
         ' 同じ名前の項目があれば変えない（大文字小文字だけを変えるときは自分なので見ない）
@@ -161,7 +165,7 @@ Partial Public Class ExplorerForm
             Return
         End If
         Dim oldInner As String = folder.Child(target.Name).InnerPath
-        Await RunZipEditAsync("名前を変えています", "名前を変えられませんでした", "名前の変更を取り消しました", folder, catalog,
+        Await RunZipEditAsync(pane, "名前を変えています", "名前を変えられませんでした", "名前の変更を取り消しました", folder, catalog,
                               Function(job)
                                   Dim changes As New ZipChanges()
                                   changes.Rename(oldInner, newName)
@@ -213,7 +217,7 @@ Partial Public Class ExplorerForm
     ''' 初めの名前で作って、わけを添えて知らせる（フォルダ表示で、作った後の名前の変更が通らないときと同じ結果。07 §1 の 357）。拡張子が替わっても確かめない
     ''' （まだない空の項目なので）。shown は、一覧に決めた名前を出している印で、終えたら外す。
     ''' </summary>
-    Private Async Sub CommitNewZipItem(target As RenameTarget, label As String, shown As PendingRename)
+    Private Async Sub CommitNewZipItem(pane As ExplorerPane, target As RenameTarget, label As String, shown As PendingRename)
         Dim folder As ArchivePath = target.ZipFolder
         Dim kindText As String = If(target.IsFolder, "フォルダ", "ファイル")
         Try
@@ -221,7 +225,9 @@ Partial Public Class ExplorerForm
             If shown Is Nothing OrElse _fileOperationRunning Then
                 ' 確定したときに、ほかのファイル操作・名前の変更をしていた（来ないはず）。仮の項目を消す
                 MessageLabel.Text = "ほかのファイル操作の途中なので、" & kindText & "を作りませんでした"
-                ReloadZipFolder(folder.ZipPath)
+                Using UsePane(pane)
+                    ReloadZipFolder(folder.ZipPath)
+                End Using
                 Return
             End If
             Dim name As String = target.Name
@@ -234,11 +240,13 @@ Partial Public Class ExplorerForm
                 End If
                 If notice Is Nothing Then name = chosen
             End If
-            ' 仮の項目を決めた名前にする（書き直している間も、決めた名前で出す）
-            ReplaceRenamedEntry(target.Path, name)
+            ' 仮の項目を決めた名前にする（書き直している間も、決めた名前で出す。名前を編集したペインで。M4-173）
+            Using UsePane(pane)
+                ReplaceRenamedEntry(target.Path, name)
+            End Using
             Dim innerPath As String = folder.Child(name).InnerPath
             Dim isFolder As Boolean = target.IsFolder
-            Await RunZipEditAsync(If(isFolder, "フォルダを作っています", "ファイルを作っています"), kindText & "を作れませんでした", kindText & "を作るのを取り消しました",
+            Await RunZipEditAsync(pane, If(isFolder, "フォルダを作っています", "ファイルを作っています"), kindText & "を作れませんでした", kindText & "を作るのを取り消しました",
                                   folder, target.Catalog,
                                   Function(job)
                                       Dim changes As New ZipChanges()
@@ -316,7 +324,7 @@ Partial Public Class ExplorerForm
             Return
         End If
         Dim paste As ZipPastePlan = Nothing
-        Await RunZipEditAsync("貼り付けています", "貼り付けられませんでした", "貼り付けを取り消しました", folder, catalog,
+        Await RunZipEditAsync(_pane, "貼り付けています", "貼り付けられませんでした", "貼り付けを取り消しました", folder, catalog,
                               Async Function(job)
                                   Dim plan As ZipCreationPlan = Await RunZipWorkAsync(job, Function(token, progress) ZipCreator.Plan(sources, New FileAttributesReader(),
                                                                                                                                          New Win32DirectoryEnumerator(), progress, token))

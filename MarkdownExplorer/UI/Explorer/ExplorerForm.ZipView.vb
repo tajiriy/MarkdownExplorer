@@ -115,10 +115,11 @@ Partial Public Class ExplorerForm
             Dim contents As FolderContents = Await Task.Run(Function() FolderContents.Load(_enumerator, path, showHidden, token))
             Return New LoadedLocation(contents, Nothing, Nothing)
         End If
-        ' クラウドのみの zip を読む前の知らせ（作業のスレッドから、UI スレッドへ渡す）
+        ' クラウドのみの zip を読む前の知らせ（作業のスレッドから、UI スレッドへ渡す。読み込みを始めたペインの件数の所に出す。M4-172 のレビュー）
+        Dim pane As ExplorerPane = _pane
         Dim downloading As IProgress(Of String) = New Progress(Of String)(
             Sub(text)
-                If Not token.IsCancellationRequested AndAlso Not IsDisposed Then ItemCountLabel.Text = text
+                If Not token.IsCancellationRequested AndAlso Not IsDisposed Then ShowCount(pane, text)
             End Sub)
         Dim result As GateResult(Of LoadedLocation) = Await AppServices.PreviewReads.RunLongAsync(
             path, Function() ReadLocation(path, showHidden, token, allowArchive, allowDownload, Sub() downloading.Report("ダウンロードしています…")),

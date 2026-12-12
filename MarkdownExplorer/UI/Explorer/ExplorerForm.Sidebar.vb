@@ -420,11 +420,12 @@ Partial Public Class ExplorerForm
         Dim name As String = FolderPath.GetName(path)
         LoadFolder(parent, -1, name,
                    loaded:=Sub()
+                               ' 知らせは出し終えたペインのもの（アクティブでなければ、アクティブにしたときに出す。M4-172 のレビュー）
                                If _pane.Contents.Entries.Any(Function(item) item IsNot Nothing AndAlso String.Equals(item.Name, name, StringComparison.OrdinalIgnoreCase)) Then
-                                   If notice IsNot Nothing Then MessageLabel.Text = notice
+                                   If notice IsNot Nothing Then ShowPaneNotice(_pane, notice)
                                    Return
                                End If
-                               MessageLabel.Text = "一覧にありません（消えたか、隠しファイルです）: " & path
+                               ShowPaneNotice(_pane, "一覧にありません（消えたか、隠しファイルです）: " & path)
                            End Sub)
     End Sub
 

@@ -123,9 +123,10 @@ Partial Public Class ExplorerForm
 
     ''' <summary>抜粋の作成をやめる（一覧の行が替わる）。</summary>
     Private Sub CancelSnippets()
-        SnippetTimer.Stop()
-        _snippetRunner.Cancel()
         _pane.SnippetWanted.Clear()
+        ' 作っているのがほかのペインの抜粋なら、続ける（行が替わるのはこのペインだけ。M4-172 のレビュー）
+        If _snippetPane Is Nothing OrElse _snippetPane Is _pane Then _snippetRunner.Cancel()
+        If Not SnippetsWanted() Then SnippetTimer.Stop()
     End Sub
 
     ''' <summary>
@@ -263,8 +264,14 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private Sub AdoptProgressRow()
         _pane.FullTextProgressRow = _pane.ResultRows.FirstOrDefault(Function(row) row.Kind = SearchRowKind.Header AndAlso row.Name.StartsWith(ProgressNoticePrefix, StringComparison.Ordinal))
-        If _pane.FullTextProgressRow IsNot Nothing Then UpdateFullTextStatus()
+        If _pane.FullTextProgressRow IsNot Nothing Then UpdateProgressRow(CurrentFullTextProgress())
     End Sub
+
+    ''' <summary>本文索引の今の進み具合（本文索引を使えなければ 0／0）。</summary>
+    Private Shared Function CurrentFullTextProgress() As FullTextProgress
+        Dim fullText As FullTextService = AppServices.FullText
+        Return If(fullText Is Nothing, New FullTextProgress(0, 0), fullText.GetProgress())
+    End Function
 
     ' ---- 抜粋 ----
 
@@ -276,23 +283,46 @@ Partial Public Class ExplorerForm
 
     Private Sub SnippetTimer_Tick(sender As Object, e As EventArgs) Handles SnippetTimer.Tick
         SnippetTimer.Stop()
-        CreateSnippets()
+        ' 作っている最中なら、終えてから続ける（作る処理は 1 本なので、ほかのペインの分で打ち切らない）
+        If _snippetPane IsNot Nothing Then Return
+        ' 見えているペインのうち、描こうとした行のあるものから（アクティブなペインを先に。M4-172 のレビュー）
+        Dim pane As ExplorerPane = If(ActivePane.SnippetWanted.Count > 0, ActivePane, VisiblePanes.FirstOrDefault(Function(candidate) candidate.SnippetWanted.Count > 0))
+        If pane Is Nothing Then Return
+        Using UsePane(pane)
+            CreateSnippets()
+        End Using
+        ' 作る行がなかった（行が替わっていた）なら、ほかのペインの分を続ける
+        If _snippetPane Is Nothing AndAlso SnippetsWanted() Then SnippetTimer.Start()
     End Sub
+
+    ''' <summary>抜粋を作っているペイン（作っていなければ Nothing）。</summary>
+    Private _snippetPane As ExplorerPane
+
+    ''' <summary>見えているペインに、抜粋を作るのを待つ行があるか。</summary>
+    Private Function SnippetsWanted() As Boolean
+        Return VisiblePanes.Any(Function(pane) pane.SnippetWanted.Count > 0)
+    End Function
 
     ''' <summary>
     ''' 描こうとした行と、その前後 <see cref="SnippetMargin"/> 行のうち、抜粋のない行の抜粋を、UI スレッドの外で作って付ける（一度に <see cref="SnippetBatch"/> 行まで。
     ''' 残りは続けて作る）。作っている間に一覧の行が替わったら付けない。
     ''' </summary>
     Private Async Sub CreateSnippets()
-        If IsDisposed OrElse _pane.ResultRows Is Nothing OrElse _pane.ShownFullTextQuery Is Nothing OrElse _pane.SnippetWanted.Count = 0 Then Return
+        If IsDisposed OrElse _pane.SnippetWanted.Count = 0 Then Return
         Dim fullText As FullTextService = AppServices.FullText
-        If fullText Is Nothing Then Return
-        Dim rows As List(Of SearchResultRow) = _pane.ResultRows
+        If _pane.ResultRows Is Nothing OrElse _pane.ShownFullTextQuery Is Nothing OrElse fullText Is Nothing Then
+            ' 作れない。待つ行を捨てる（残すと、ほかのペインの分を続けるときに、このペインの分を待ち続ける。描くときにまた頼む。M4-172 のレビュー）
+            _pane.SnippetWanted.Clear()
+            Return
+        End If
+        ' 抜粋は頼んだペインの行に付ける（作っている間にアクティブなペインを替えても。M4-172）
+        Dim pane As ExplorerPane = _pane
+        Dim rows As List(Of SearchResultRow) = pane.ResultRows
         Dim positions As New List(Of Integer)()
         For i As Integer = 0 To rows.Count - 1
-            If _pane.SnippetWanted.Contains(rows(i)) Then positions.Add(i)
+            If pane.SnippetWanted.Contains(rows(i)) Then positions.Add(i)
         Next
-        _pane.SnippetWanted.Clear()
+        pane.SnippetWanted.Clear()
         If positions.Count = 0 Then Return
         Dim targets As New List(Of SearchResultRow)()
         For i As Integer = Math.Max(0, positions.Min() - SnippetMargin) To Math.Min(rows.Count - 1, positions.Max() + SnippetMargin)
@@ -301,11 +331,12 @@ Partial Public Class ExplorerForm
             If targets.Count >= SnippetBatch Then Exit For
         Next
         If targets.Count = 0 Then Return
-        Dim query As FullTextQuery = _pane.ShownFullTextQuery
+        Dim query As FullTextQuery = pane.ShownFullTextQuery
         Dim database As FullTextDatabase = fullText.Database
         Dim ids As List(Of Long) = targets.Select(Function(row) row.DocumentId).ToList()
         Dim started As Task(Of Dictionary(Of Long, FullTextSnippet)) = Nothing
         Try
+            _snippetPane = pane
             started = _snippetRunner.Start(
                 Function(token)
                     Using connection As SqliteConnection = database.OpenReadConnection()
@@ -313,7 +344,7 @@ Partial Public Class ExplorerForm
                     End Using
                 End Function)
             Dim snippets As Dictionary(Of Long, FullTextSnippet) = Await started
-            If IsDisposed OrElse Not _snippetRunner.IsCurrent(started) OrElse _pane.ResultRows IsNot rows Then Return
+            If IsDisposed OrElse Not _snippetRunner.IsCurrent(started) OrElse pane.ResultRows IsNot rows Then Return
             For Each row As SearchResultRow In targets
                 Dim snippet As FullTextSnippet = Nothing
                 ' 本文索引から消えた文書（作っている間に消えた）は、空の抜粋にする（作り直しを繰り返さない）
@@ -323,9 +354,7 @@ Partial Public Class ExplorerForm
                     row.SetSnippet("", Array.Empty(Of TextRange)())
                 End If
             Next
-            ItemList.Invalidate()
-            ' 作っている間に描こうとした行があれば、続けて作る
-            If _pane.SnippetWanted.Count > 0 Then SnippetTimer.Start()
+            pane.List.Invalidate()
         Catch ex As OperationCanceledException
             ' 新しい検索・別の表示で取り消した。描こうとした行は、また描くときに頼み直す
         Catch ex As ObjectDisposedException When _searchStopped OrElse IsDisposed
@@ -335,12 +364,16 @@ Partial Public Class ExplorerForm
             AppServices.Log.Write(LogLevel.Warning, "本文検索の抜粋を作れなかった", ex)
             ' 壊れていたら、その起動で 1 回だけ作り直す（M3-51）
             fullText.ReportFailure(ex)
-            If Not IsDisposed AndAlso _pane.ResultRows Is rows Then
+            If Not IsDisposed AndAlso pane.ResultRows Is rows Then
                 For Each row As SearchResultRow In targets
                     If row.SnippetText Is Nothing Then row.SetSnippet("", Array.Empty(Of TextRange)())
                 Next
-                ItemList.Invalidate()
+                pane.List.Invalidate()
             End If
+        Finally
+            If _snippetPane Is pane Then _snippetPane = Nothing
+            ' 作っている間に描こうとした行があれば（どのペインでも）、続けて作る（M4-172 のレビュー）
+            If Not IsDisposed AndAlso Not _searchStopped AndAlso SnippetsWanted() Then SnippetTimer.Start()
         End Try
     End Sub
 
@@ -392,14 +425,26 @@ Partial Public Class ExplorerForm
     Private Sub UpdateFullTextStatus()
         If IsDisposed OrElse _searchStopped Then Return
         Dim fullText As FullTextService = AppServices.FullText
-        Dim progress As FullTextProgress = If(fullText Is Nothing, New FullTextProgress(0, 0), fullText.GetProgress())
+        Dim progress As FullTextProgress = CurrentFullTextProgress()
         FullTextStatusLabel.Text = If(progress.IsBusy,
                                       String.Format(Globalization.CultureInfo.CurrentCulture, "本文索引を作成中（{0:N0}／{1:N0} 件）", progress.Done, progress.Total), "")
-        If _searchWaitingForFullText AndAlso (fullText IsNot Nothing OrElse AppServices.FullTextFailed) Then
+        ' 本文索引の準備を待っていた入力は、検索バーのもの（アクティブなペインで検索する）
+        Dim searchNow As Boolean = _searchWaitingForFullText AndAlso (fullText IsNot Nothing OrElse AppServices.FullTextFailed)
+        ' 「作成中」の知らせの行は、見えているペインごとに書き直す（アクティブなペインで検索し直すなら、その結果が出すので書かない。M4-172 のレビュー）
+        For Each pane As ExplorerPane In VisiblePanes.ToList()
+            If searchNow AndAlso pane Is ActivePane Then Continue For
+            Using UsePane(pane)
+                UpdateProgressRow(progress)
+            End Using
+        Next
+        If searchNow Then
             _searchWaitingForFullText = False
             RunSearch()
-            Return
         End If
+    End Sub
+
+    ''' <summary>今のペインの本文検索の結果の「作成中」の知らせの行を、progress で書き直す（取り込みが終わっていれば消す）。</summary>
+    Private Sub UpdateProgressRow(progress As FullTextProgress)
         If _pane.FullTextProgressRow Is Nothing OrElse _pane.ResultRows Is Nothing Then Return
         Dim position As Integer = _pane.ResultRows.IndexOf(_pane.FullTextProgressRow)
         If position < 0 Then

@@ -40,6 +40,14 @@ Partial Class ExplorerForm
         Me.PreviewPositionButton = New System.Windows.Forms.ToolStripDropDownButton()
         Me.PreviewRightItem = New System.Windows.Forms.ToolStripMenuItem()
         Me.PreviewBottomItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.PaneLayoutButton = New System.Windows.Forms.ToolStripDropDownButton()
+        Me.PaneOneItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.PaneTwoSideItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.PaneTwoStackItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.PaneThreeSideItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.PaneThreeStackItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.PaneLayoutSeparator = New System.Windows.Forms.ToolStripSeparator()
+        Me.SwapPanesItem = New System.Windows.Forms.ToolStripMenuItem()
         Me.SettingsButton = New System.Windows.Forms.ToolStripButton()
         Me.NavigationToolStrip = New System.Windows.Forms.ToolStrip()
         Me.BackButton = New System.Windows.Forms.ToolStripButton()
@@ -64,12 +72,34 @@ Partial Class ExplorerForm
         Me.SidebarTree = New System.Windows.Forms.TreeView()
         Me.ContentSplit = New System.Windows.Forms.SplitContainer()
         Me.ItemList1 = New System.Windows.Forms.ListView()
-        Me.NameColumn = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
-        Me.ModifiedColumn = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
-        Me.TypeColumn = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
-        Me.SizeColumn = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
-        Me.LocationColumn = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
-        Me.SnippetColumn = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
+        Me.NameColumn1 = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
+        Me.ModifiedColumn1 = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
+        Me.TypeColumn1 = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
+        Me.SizeColumn1 = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
+        Me.LocationColumn1 = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
+        Me.SnippetColumn1 = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
+        Me.PaneSplit = New System.Windows.Forms.SplitContainer()
+        Me.PaneHost1 = New System.Windows.Forms.Panel()
+        Me.PaneHeader1 = New System.Windows.Forms.Label()
+        Me.PaneSplit2 = New System.Windows.Forms.SplitContainer()
+        Me.PaneHost2 = New System.Windows.Forms.Panel()
+        Me.ItemList2 = New System.Windows.Forms.ListView()
+        Me.NameColumn2 = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
+        Me.ModifiedColumn2 = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
+        Me.TypeColumn2 = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
+        Me.SizeColumn2 = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
+        Me.LocationColumn2 = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
+        Me.SnippetColumn2 = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
+        Me.PaneHeader2 = New System.Windows.Forms.Label()
+        Me.PaneHost3 = New System.Windows.Forms.Panel()
+        Me.ItemList3 = New System.Windows.Forms.ListView()
+        Me.NameColumn3 = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
+        Me.ModifiedColumn3 = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
+        Me.TypeColumn3 = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
+        Me.SizeColumn3 = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
+        Me.LocationColumn3 = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
+        Me.SnippetColumn3 = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
+        Me.PaneHeader3 = New System.Windows.Forms.Label()
         Me.PreviewPanel = New System.Windows.Forms.Panel()
         Me.PreviewHandlerPanel = New System.Windows.Forms.Panel()
         Me.PreviewView = New Microsoft.Web.WebView2.WinForms.WebView2()
@@ -92,12 +122,15 @@ Partial Class ExplorerForm
         Me.SidebarRefreshTimer = New System.Windows.Forms.Timer(Me.components)
         Me.SearchDelayTimer = New System.Windows.Forms.Timer(Me.components)
         Me.SnippetTimer = New System.Windows.Forms.Timer(Me.components)
+        Me.PaneHeaderToolTip = New System.Windows.Forms.ToolTip(Me.components)
         Me.AddressCompletionList = New System.Windows.Forms.ListBox()
         Me.AddressCompletionTimer = New System.Windows.Forms.Timer(Me.components)
         Me.PreviewReloadTimer = New System.Windows.Forms.Timer(Me.components)
         Me.ClickRenameTimer = New System.Windows.Forms.Timer(Me.components)
         Me.SidebarImageList = New System.Windows.Forms.ImageList(Me.components)
         Me.ListIconImageList = New System.Windows.Forms.ImageList(Me.components)
+        Me.ListIconImageList2 = New System.Windows.Forms.ImageList(Me.components)
+        Me.ListIconImageList3 = New System.Windows.Forms.ImageList(Me.components)
         Me.SidebarMenu = New System.Windows.Forms.ContextMenuStrip(Me.components)
         Me.NewGroupMenuItem = New System.Windows.Forms.ToolStripMenuItem()
         Me.RenameGroupMenuItem = New System.Windows.Forms.ToolStripMenuItem()
@@ -142,6 +175,17 @@ Partial Class ExplorerForm
         Me.ContentSplit.Panel1.SuspendLayout()
         Me.ContentSplit.Panel2.SuspendLayout()
         Me.ContentSplit.SuspendLayout()
+        CType(Me.PaneSplit, System.ComponentModel.ISupportInitialize).BeginInit()
+        Me.PaneSplit.Panel1.SuspendLayout()
+        Me.PaneSplit.Panel2.SuspendLayout()
+        Me.PaneSplit.SuspendLayout()
+        Me.PaneHost1.SuspendLayout()
+        CType(Me.PaneSplit2, System.ComponentModel.ISupportInitialize).BeginInit()
+        Me.PaneSplit2.Panel1.SuspendLayout()
+        Me.PaneSplit2.Panel2.SuspendLayout()
+        Me.PaneSplit2.SuspendLayout()
+        Me.PaneHost2.SuspendLayout()
+        Me.PaneHost3.SuspendLayout()
         Me.StatusBar.SuspendLayout()
         Me.SidebarMenu.SuspendLayout()
         Me.TabMenu.SuspendLayout()
@@ -203,7 +247,7 @@ Partial Class ExplorerForm
         Me.CommandToolStrip.Dock = System.Windows.Forms.DockStyle.Right
         Me.CommandToolStrip.GripStyle = System.Windows.Forms.ToolStripGripStyle.Hidden
         Me.CommandToolStrip.LayoutStyle = System.Windows.Forms.ToolStripLayoutStyle.HorizontalStackWithOverflow
-        Me.CommandToolStrip.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.RefreshButton, Me.PreviewButton, Me.PreviewPositionButton, Me.SettingsButton})
+        Me.CommandToolStrip.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.RefreshButton, Me.PaneLayoutButton, Me.PreviewButton, Me.PreviewPositionButton, Me.SettingsButton})
         Me.CommandToolStrip.Location = New System.Drawing.Point(1101, 2)
         Me.CommandToolStrip.Name = "CommandToolStrip"
         Me.CommandToolStrip.Size = New System.Drawing.Size(81, 28)
@@ -217,6 +261,57 @@ Partial Class ExplorerForm
         Me.RefreshButton.Size = New System.Drawing.Size(23, 25)
         Me.RefreshButton.Text = "⟳"
         Me.RefreshButton.ToolTipText = "再読み込み（F5）"
+        '
+        'PaneLayoutButton
+        '
+        Me.PaneLayoutButton.AccessibleName = "ペイン"
+        Me.PaneLayoutButton.DisplayStyle = System.Windows.Forms.ToolStripItemDisplayStyle.Text
+        Me.PaneLayoutButton.DropDownItems.AddRange(New System.Windows.Forms.ToolStripItem() {Me.PaneOneItem, Me.PaneTwoSideItem, Me.PaneTwoStackItem, Me.PaneThreeSideItem, Me.PaneThreeStackItem, Me.PaneLayoutSeparator, Me.SwapPanesItem})
+        Me.PaneLayoutButton.Name = "PaneLayoutButton"
+        Me.PaneLayoutButton.Size = New System.Drawing.Size(32, 25)
+        Me.PaneLayoutButton.Text = "▥"
+        Me.PaneLayoutButton.ToolTipText = "ペイン"
+        '
+        'PaneOneItem
+        '
+        Me.PaneOneItem.Name = "PaneOneItem"
+        Me.PaneOneItem.Size = New System.Drawing.Size(200, 22)
+        Me.PaneOneItem.Text = "1 つ"
+        '
+        'PaneTwoSideItem
+        '
+        Me.PaneTwoSideItem.Name = "PaneTwoSideItem"
+        Me.PaneTwoSideItem.Size = New System.Drawing.Size(200, 22)
+        Me.PaneTwoSideItem.Text = "2 つ（左右）"
+        '
+        'PaneTwoStackItem
+        '
+        Me.PaneTwoStackItem.Name = "PaneTwoStackItem"
+        Me.PaneTwoStackItem.Size = New System.Drawing.Size(200, 22)
+        Me.PaneTwoStackItem.Text = "2 つ（上下）"
+        '
+        'PaneThreeSideItem
+        '
+        Me.PaneThreeSideItem.Name = "PaneThreeSideItem"
+        Me.PaneThreeSideItem.Size = New System.Drawing.Size(200, 22)
+        Me.PaneThreeSideItem.Text = "3 つ（左右）"
+        '
+        'PaneThreeStackItem
+        '
+        Me.PaneThreeStackItem.Name = "PaneThreeStackItem"
+        Me.PaneThreeStackItem.Size = New System.Drawing.Size(200, 22)
+        Me.PaneThreeStackItem.Text = "3 つ（上下）"
+        '
+        'PaneLayoutSeparator
+        '
+        Me.PaneLayoutSeparator.Name = "PaneLayoutSeparator"
+        Me.PaneLayoutSeparator.Size = New System.Drawing.Size(197, 6)
+        '
+        'SwapPanesItem
+        '
+        Me.SwapPanesItem.Name = "SwapPanesItem"
+        Me.SwapPanesItem.Size = New System.Drawing.Size(200, 22)
+        Me.SwapPanesItem.Text = "ペインを入れ替える"
         '
         'PreviewButton
         '
@@ -483,7 +578,7 @@ Partial Class ExplorerForm
         '
         'ContentSplit.Panel1
         '
-        Me.ContentSplit.Panel1.Controls.Add(Me.ItemList1)
+        Me.ContentSplit.Panel1.Controls.Add(Me.PaneSplit)
         '
         'ContentSplit.Panel2
         '
@@ -493,54 +588,259 @@ Partial Class ExplorerForm
         Me.ContentSplit.TabIndex = 0
         Me.ContentSplit.TabStop = False
         '
+        'PaneSplit
+        '
+        Me.PaneSplit.Dock = System.Windows.Forms.DockStyle.Fill
+        Me.PaneSplit.Location = New System.Drawing.Point(0, 0)
+        Me.PaneSplit.Name = "PaneSplit"
+        '
+        'PaneSplit.Panel1
+        '
+        Me.PaneSplit.Panel1.Controls.Add(Me.PaneHost1)
+        '
+        'PaneSplit.Panel2
+        '
+        Me.PaneSplit.Panel2.Controls.Add(Me.PaneSplit2)
+        Me.PaneSplit.Panel2Collapsed = True
+        Me.PaneSplit.Size = New System.Drawing.Size(600, 653)
+        Me.PaneSplit.SplitterDistance = 300
+        Me.PaneSplit.TabIndex = 0
+        Me.PaneSplit.TabStop = False
+        '
+        'PaneHost1
+        '
+        Me.PaneHost1.Controls.Add(Me.ItemList1)
+        Me.PaneHost1.Controls.Add(Me.PaneHeader1)
+        Me.PaneHost1.Dock = System.Windows.Forms.DockStyle.Fill
+        Me.PaneHost1.Location = New System.Drawing.Point(0, 0)
+        Me.PaneHost1.Name = "PaneHost1"
+        Me.PaneHost1.Size = New System.Drawing.Size(300, 653)
+        Me.PaneHost1.TabIndex = 0
+        '
+        'PaneHeader1
+        '
+        Me.PaneHeader1.AutoEllipsis = True
+        Me.PaneHeader1.BackColor = System.Drawing.SystemColors.Control
+        Me.PaneHeader1.Dock = System.Windows.Forms.DockStyle.Top
+        Me.PaneHeader1.Location = New System.Drawing.Point(0, 0)
+        Me.PaneHeader1.Name = "PaneHeader1"
+        Me.PaneHeader1.Padding = New System.Windows.Forms.Padding(4, 0, 4, 0)
+        Me.PaneHeader1.Size = New System.Drawing.Size(300, 20)
+        Me.PaneHeader1.TabIndex = 1
+        Me.PaneHeader1.TextAlign = System.Drawing.ContentAlignment.MiddleLeft
+        Me.PaneHeader1.Visible = False
+        '
+        'PaneSplit2
+        '
+        Me.PaneSplit2.Dock = System.Windows.Forms.DockStyle.Fill
+        Me.PaneSplit2.Location = New System.Drawing.Point(0, 0)
+        Me.PaneSplit2.Name = "PaneSplit2"
+        '
+        'PaneSplit2.Panel1
+        '
+        Me.PaneSplit2.Panel1.Controls.Add(Me.PaneHost2)
+        '
+        'PaneSplit2.Panel2
+        '
+        Me.PaneSplit2.Panel2.Controls.Add(Me.PaneHost3)
+        Me.PaneSplit2.Panel2Collapsed = True
+        Me.PaneSplit2.Size = New System.Drawing.Size(296, 653)
+        Me.PaneSplit2.SplitterDistance = 148
+        Me.PaneSplit2.TabIndex = 0
+        Me.PaneSplit2.TabStop = False
+        '
+        'PaneHost2
+        '
+        Me.PaneHost2.Controls.Add(Me.ItemList2)
+        Me.PaneHost2.Controls.Add(Me.PaneHeader2)
+        Me.PaneHost2.Dock = System.Windows.Forms.DockStyle.Fill
+        Me.PaneHost2.Location = New System.Drawing.Point(0, 0)
+        Me.PaneHost2.Name = "PaneHost2"
+        Me.PaneHost2.Size = New System.Drawing.Size(300, 653)
+        Me.PaneHost2.TabIndex = 0
+        '
+        'PaneHost3
+        '
+        Me.PaneHost3.Controls.Add(Me.ItemList3)
+        Me.PaneHost3.Controls.Add(Me.PaneHeader3)
+        Me.PaneHost3.Dock = System.Windows.Forms.DockStyle.Fill
+        Me.PaneHost3.Location = New System.Drawing.Point(0, 0)
+        Me.PaneHost3.Name = "PaneHost3"
+        Me.PaneHost3.Size = New System.Drawing.Size(300, 653)
+        Me.PaneHost3.TabIndex = 0
+        '
+        'PaneHeader2
+        '
+        Me.PaneHeader2.AutoEllipsis = True
+        Me.PaneHeader2.BackColor = System.Drawing.SystemColors.Control
+        Me.PaneHeader2.Dock = System.Windows.Forms.DockStyle.Top
+        Me.PaneHeader2.Location = New System.Drawing.Point(0, 0)
+        Me.PaneHeader2.Name = "PaneHeader2"
+        Me.PaneHeader2.Padding = New System.Windows.Forms.Padding(4, 0, 4, 0)
+        Me.PaneHeader2.Size = New System.Drawing.Size(300, 20)
+        Me.PaneHeader2.TabIndex = 1
+        Me.PaneHeader2.TextAlign = System.Drawing.ContentAlignment.MiddleLeft
+        Me.PaneHeader2.Visible = False
+        '
+        'PaneHeader3
+        '
+        Me.PaneHeader3.AutoEllipsis = True
+        Me.PaneHeader3.BackColor = System.Drawing.SystemColors.Control
+        Me.PaneHeader3.Dock = System.Windows.Forms.DockStyle.Top
+        Me.PaneHeader3.Location = New System.Drawing.Point(0, 0)
+        Me.PaneHeader3.Name = "PaneHeader3"
+        Me.PaneHeader3.Padding = New System.Windows.Forms.Padding(4, 0, 4, 0)
+        Me.PaneHeader3.Size = New System.Drawing.Size(300, 20)
+        Me.PaneHeader3.TabIndex = 1
+        Me.PaneHeader3.TextAlign = System.Drawing.ContentAlignment.MiddleLeft
+        Me.PaneHeader3.Visible = False
+        '
         'ItemList1
         '
         Me.ItemList1.AllowDrop = True
         Me.ItemList1.BorderStyle = System.Windows.Forms.BorderStyle.None
-        Me.ItemList1.Columns.AddRange(New System.Windows.Forms.ColumnHeader() {Me.NameColumn, Me.ModifiedColumn, Me.TypeColumn, Me.SizeColumn, Me.LocationColumn, Me.SnippetColumn})
+        Me.ItemList1.Columns.AddRange(New System.Windows.Forms.ColumnHeader() {Me.NameColumn1, Me.ModifiedColumn1, Me.TypeColumn1, Me.SizeColumn1, Me.LocationColumn1, Me.SnippetColumn1})
         Me.ItemList1.Dock = System.Windows.Forms.DockStyle.Fill
         Me.ItemList1.FullRowSelect = True
         Me.ItemList1.HideSelection = False
-        Me.ItemList1.Location = New System.Drawing.Point(0, 0)
+        Me.ItemList1.Location = New System.Drawing.Point(0, 20)
         Me.ItemList1.Name = "ItemList1"
         Me.ItemList1.OwnerDraw = True
-        Me.ItemList1.Size = New System.Drawing.Size(600, 653)
+        Me.ItemList1.Size = New System.Drawing.Size(600, 633)
         Me.ItemList1.SmallImageList = Me.ListIconImageList
         Me.ItemList1.TabIndex = 0
         Me.ItemList1.UseCompatibleStateImageBehavior = False
         Me.ItemList1.View = System.Windows.Forms.View.Details
         Me.ItemList1.VirtualMode = True
         '
-        'NameColumn
+        'NameColumn1
         '
-        Me.NameColumn.Text = "名前"
-        Me.NameColumn.Width = 220
+        Me.NameColumn1.Text = "名前"
+        Me.NameColumn1.Width = 220
         '
-        'ModifiedColumn
+        'ModifiedColumn1
         '
-        Me.ModifiedColumn.Text = "更新日時"
-        Me.ModifiedColumn.Width = 160
+        Me.ModifiedColumn1.Text = "更新日時"
+        Me.ModifiedColumn1.Width = 160
         '
-        'TypeColumn
+        'TypeColumn1
         '
-        Me.TypeColumn.Text = "種類"
-        Me.TypeColumn.Width = 120
+        Me.TypeColumn1.Text = "種類"
+        Me.TypeColumn1.Width = 120
         '
-        'SizeColumn
+        'SizeColumn1
         '
-        Me.SizeColumn.Text = "サイズ"
-        Me.SizeColumn.TextAlign = System.Windows.Forms.HorizontalAlignment.Right
-        Me.SizeColumn.Width = 80
+        Me.SizeColumn1.Text = "サイズ"
+        Me.SizeColumn1.TextAlign = System.Windows.Forms.HorizontalAlignment.Right
+        Me.SizeColumn1.Width = 80
         '
-        'LocationColumn
+        'LocationColumn1
         '
-        Me.LocationColumn.Text = "場所"
-        Me.LocationColumn.Width = 260
+        Me.LocationColumn1.Text = "場所"
+        Me.LocationColumn1.Width = 260
         '
-        'SnippetColumn
+        'SnippetColumn1
         '
-        Me.SnippetColumn.Text = "抜粋"
-        Me.SnippetColumn.Width = 360
+        Me.SnippetColumn1.Text = "抜粋"
+        Me.SnippetColumn1.Width = 360
+        '
+        'ItemList2
+        '
+        Me.ItemList2.AllowDrop = True
+        Me.ItemList2.BorderStyle = System.Windows.Forms.BorderStyle.None
+        Me.ItemList2.Columns.AddRange(New System.Windows.Forms.ColumnHeader() {Me.NameColumn2, Me.ModifiedColumn2, Me.TypeColumn2, Me.SizeColumn2, Me.LocationColumn2, Me.SnippetColumn2})
+        Me.ItemList2.Dock = System.Windows.Forms.DockStyle.Fill
+        Me.ItemList2.FullRowSelect = True
+        Me.ItemList2.HideSelection = False
+        Me.ItemList2.Location = New System.Drawing.Point(0, 20)
+        Me.ItemList2.Name = "ItemList2"
+        Me.ItemList2.OwnerDraw = True
+        Me.ItemList2.Size = New System.Drawing.Size(300, 633)
+        Me.ItemList2.SmallImageList = Me.ListIconImageList2
+        Me.ItemList2.TabIndex = 0
+        Me.ItemList2.UseCompatibleStateImageBehavior = False
+        Me.ItemList2.View = System.Windows.Forms.View.Details
+        Me.ItemList2.VirtualMode = True
+        '
+        'NameColumn2
+        '
+        Me.NameColumn2.Text = "名前"
+        Me.NameColumn2.Width = 220
+        '
+        'ModifiedColumn2
+        '
+        Me.ModifiedColumn2.Text = "更新日時"
+        Me.ModifiedColumn2.Width = 160
+        '
+        'TypeColumn2
+        '
+        Me.TypeColumn2.Text = "種類"
+        Me.TypeColumn2.Width = 120
+        '
+        'SizeColumn2
+        '
+        Me.SizeColumn2.Text = "サイズ"
+        Me.SizeColumn2.TextAlign = System.Windows.Forms.HorizontalAlignment.Right
+        Me.SizeColumn2.Width = 80
+        '
+        'LocationColumn2
+        '
+        Me.LocationColumn2.Text = "場所"
+        Me.LocationColumn2.Width = 260
+        '
+        'SnippetColumn2
+        '
+        Me.SnippetColumn2.Text = "抜粋"
+        Me.SnippetColumn2.Width = 360
+        '
+        'ItemList3
+        '
+        Me.ItemList3.AllowDrop = True
+        Me.ItemList3.BorderStyle = System.Windows.Forms.BorderStyle.None
+        Me.ItemList3.Columns.AddRange(New System.Windows.Forms.ColumnHeader() {Me.NameColumn3, Me.ModifiedColumn3, Me.TypeColumn3, Me.SizeColumn3, Me.LocationColumn3, Me.SnippetColumn3})
+        Me.ItemList3.Dock = System.Windows.Forms.DockStyle.Fill
+        Me.ItemList3.FullRowSelect = True
+        Me.ItemList3.HideSelection = False
+        Me.ItemList3.Location = New System.Drawing.Point(0, 20)
+        Me.ItemList3.Name = "ItemList3"
+        Me.ItemList3.OwnerDraw = True
+        Me.ItemList3.Size = New System.Drawing.Size(300, 633)
+        Me.ItemList3.SmallImageList = Me.ListIconImageList3
+        Me.ItemList3.TabIndex = 0
+        Me.ItemList3.UseCompatibleStateImageBehavior = False
+        Me.ItemList3.View = System.Windows.Forms.View.Details
+        Me.ItemList3.VirtualMode = True
+        '
+        'NameColumn3
+        '
+        Me.NameColumn3.Text = "名前"
+        Me.NameColumn3.Width = 220
+        '
+        'ModifiedColumn3
+        '
+        Me.ModifiedColumn3.Text = "更新日時"
+        Me.ModifiedColumn3.Width = 160
+        '
+        'TypeColumn3
+        '
+        Me.TypeColumn3.Text = "種類"
+        Me.TypeColumn3.Width = 120
+        '
+        'SizeColumn3
+        '
+        Me.SizeColumn3.Text = "サイズ"
+        Me.SizeColumn3.TextAlign = System.Windows.Forms.HorizontalAlignment.Right
+        Me.SizeColumn3.Width = 80
+        '
+        'LocationColumn3
+        '
+        Me.LocationColumn3.Text = "場所"
+        Me.LocationColumn3.Width = 260
+        '
+        'SnippetColumn3
+        '
+        Me.SnippetColumn3.Text = "抜粋"
+        Me.SnippetColumn3.Width = 360
         '
         'PreviewPanel
         '
@@ -740,6 +1040,18 @@ Partial Class ExplorerForm
         Me.ListIconImageList.ColorDepth = System.Windows.Forms.ColorDepth.Depth32Bit
         Me.ListIconImageList.ImageSize = New System.Drawing.Size(1, 16)
         Me.ListIconImageList.TransparentColor = System.Drawing.Color.Transparent
+        '
+        'ListIconImageList2
+        '
+        Me.ListIconImageList2.ColorDepth = System.Windows.Forms.ColorDepth.Depth32Bit
+        Me.ListIconImageList2.ImageSize = New System.Drawing.Size(1, 16)
+        Me.ListIconImageList2.TransparentColor = System.Drawing.Color.Transparent
+        '
+        'ListIconImageList3
+        '
+        Me.ListIconImageList3.ColorDepth = System.Windows.Forms.ColorDepth.Depth32Bit
+        Me.ListIconImageList3.ImageSize = New System.Drawing.Size(1, 16)
+        Me.ListIconImageList3.TransparentColor = System.Drawing.Color.Transparent
         '
         'SidebarMenu
         '
@@ -992,6 +1304,17 @@ Partial Class ExplorerForm
         CType(Me.ContentSplit, System.ComponentModel.ISupportInitialize).EndInit()
         CType(Me.PreviewView, System.ComponentModel.ISupportInitialize).EndInit()
         Me.ContentSplit.ResumeLayout(False)
+        Me.PaneSplit.Panel1.ResumeLayout(False)
+        Me.PaneSplit.Panel2.ResumeLayout(False)
+        CType(Me.PaneSplit, System.ComponentModel.ISupportInitialize).EndInit()
+        Me.PaneSplit.ResumeLayout(False)
+        Me.PaneHost1.ResumeLayout(False)
+        Me.PaneSplit2.Panel1.ResumeLayout(False)
+        Me.PaneSplit2.Panel2.ResumeLayout(False)
+        CType(Me.PaneSplit2, System.ComponentModel.ISupportInitialize).EndInit()
+        Me.PaneSplit2.ResumeLayout(False)
+        Me.PaneHost2.ResumeLayout(False)
+        Me.PaneHost3.ResumeLayout(False)
         Me.StatusBar.ResumeLayout(False)
         Me.StatusBar.PerformLayout()
         Me.SidebarMenu.ResumeLayout(False)
@@ -1038,12 +1361,12 @@ Partial Class ExplorerForm
     Friend WithEvents SidebarTree As System.Windows.Forms.TreeView
     Friend WithEvents ContentSplit As System.Windows.Forms.SplitContainer
     Friend WithEvents ItemList1 As System.Windows.Forms.ListView
-    Friend WithEvents NameColumn As System.Windows.Forms.ColumnHeader
-    Friend WithEvents ModifiedColumn As System.Windows.Forms.ColumnHeader
-    Friend WithEvents TypeColumn As System.Windows.Forms.ColumnHeader
-    Friend WithEvents SizeColumn As System.Windows.Forms.ColumnHeader
-    Friend WithEvents LocationColumn As System.Windows.Forms.ColumnHeader
-    Friend WithEvents SnippetColumn As System.Windows.Forms.ColumnHeader
+    Friend WithEvents NameColumn1 As System.Windows.Forms.ColumnHeader
+    Friend WithEvents ModifiedColumn1 As System.Windows.Forms.ColumnHeader
+    Friend WithEvents TypeColumn1 As System.Windows.Forms.ColumnHeader
+    Friend WithEvents SizeColumn1 As System.Windows.Forms.ColumnHeader
+    Friend WithEvents LocationColumn1 As System.Windows.Forms.ColumnHeader
+    Friend WithEvents SnippetColumn1 As System.Windows.Forms.ColumnHeader
     Friend WithEvents PreviewPanel As System.Windows.Forms.Panel
     Friend WithEvents PreviewHandlerPanel As System.Windows.Forms.Panel
     Friend WithEvents PreviewView As Microsoft.Web.WebView2.WinForms.WebView2
@@ -1105,4 +1428,37 @@ Partial Class ExplorerForm
     Friend WithEvents PasteSidebarMenuItem As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents PasteSidebarMenuSeparator As System.Windows.Forms.ToolStripSeparator
     Friend WithEvents SidebarRefreshTimer As System.Windows.Forms.Timer
+    Friend WithEvents PaneSplit As System.Windows.Forms.SplitContainer
+    Friend WithEvents PaneSplit2 As System.Windows.Forms.SplitContainer
+    Friend WithEvents PaneHost1 As System.Windows.Forms.Panel
+    Friend WithEvents PaneHost2 As System.Windows.Forms.Panel
+    Friend WithEvents PaneHost3 As System.Windows.Forms.Panel
+    Friend WithEvents PaneHeader1 As System.Windows.Forms.Label
+    Friend WithEvents PaneHeader2 As System.Windows.Forms.Label
+    Friend WithEvents PaneHeader3 As System.Windows.Forms.Label
+    Friend WithEvents ItemList2 As System.Windows.Forms.ListView
+    Friend WithEvents ItemList3 As System.Windows.Forms.ListView
+    Friend WithEvents NameColumn2 As System.Windows.Forms.ColumnHeader
+    Friend WithEvents ModifiedColumn2 As System.Windows.Forms.ColumnHeader
+    Friend WithEvents TypeColumn2 As System.Windows.Forms.ColumnHeader
+    Friend WithEvents SizeColumn2 As System.Windows.Forms.ColumnHeader
+    Friend WithEvents LocationColumn2 As System.Windows.Forms.ColumnHeader
+    Friend WithEvents SnippetColumn2 As System.Windows.Forms.ColumnHeader
+    Friend WithEvents NameColumn3 As System.Windows.Forms.ColumnHeader
+    Friend WithEvents ModifiedColumn3 As System.Windows.Forms.ColumnHeader
+    Friend WithEvents TypeColumn3 As System.Windows.Forms.ColumnHeader
+    Friend WithEvents SizeColumn3 As System.Windows.Forms.ColumnHeader
+    Friend WithEvents LocationColumn3 As System.Windows.Forms.ColumnHeader
+    Friend WithEvents SnippetColumn3 As System.Windows.Forms.ColumnHeader
+    Friend WithEvents ListIconImageList2 As System.Windows.Forms.ImageList
+    Friend WithEvents ListIconImageList3 As System.Windows.Forms.ImageList
+    Friend WithEvents PaneLayoutButton As System.Windows.Forms.ToolStripDropDownButton
+    Friend WithEvents PaneOneItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents PaneTwoSideItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents PaneTwoStackItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents PaneThreeSideItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents PaneThreeStackItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents PaneLayoutSeparator As System.Windows.Forms.ToolStripSeparator
+    Friend WithEvents SwapPanesItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents PaneHeaderToolTip As System.Windows.Forms.ToolTip
 End Class
