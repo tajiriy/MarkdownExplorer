@@ -19,7 +19,7 @@ Public Class ExplorerForm
     ''' <summary>フォルダの移動のたびに上げる。待っている間に利用者が別のフォルダへ移ったら、古い操作の結果で移動しないために使う。</summary>
     Private _navigationVersion As Integer
 
-    ' 履歴（M1-16）は、タブごとに持つ（CurrentTab.History。M4-18）。
+    ' 履歴（M1-16）は、タブのペインごとに持つ（CurrentPaneTab.History。M4-18・M4-165）。
     ' _pendingHistoryIndex は、戻る／進むで読み込んでいる先の位置（続けて押したときに、その先から数えるため。読み込んでいなければ -1）
     Private _pendingHistoryIndex As Integer = -1
     ''' <summary>次にフォルダを表示し終えたときにステータスバーに出す知らせ（最初のフォルダを開けなかった理由。M1-25a）。</summary>
@@ -760,7 +760,7 @@ Public Class ExplorerForm
                     UpdateHistory(path, historyIndex, leavingName, leavingView, keepResults)
                 Else
                     ' タブを切り替えて、そのタブの表示を出す前に移った（一覧は前のタブのもの）。今の項目はそのままにして移る
-                    UpdateHistory(path, historyIndex, CurrentTab.History.Current.FocusedName, Nothing, keepResults:=True)
+                    UpdateHistory(path, historyIndex, CurrentPaneTab.History.Current.FocusedName, Nothing, keepResults:=True)
                 End If
             End If
             If Not refresh Then _tabShown = True
@@ -846,24 +846,24 @@ Public Class ExplorerForm
     ''' </summary>
     Private Sub UpdateHistory(path As String, historyIndex As Integer, leavingName As String, leavingView As SearchView, keepResults As Boolean)
         Dim insertView As Boolean = False
-        If CurrentTab.History.Index >= 0 Then
-            Dim current As HistoryEntry = CurrentTab.History.Current
+        If CurrentPaneTab.History.Index >= 0 Then
+            Dim current As HistoryEntry = CurrentPaneTab.History.Current
             If leavingView Is Nothing Then
-                CurrentTab.History.ReplaceCurrent(New HistoryEntry(current.Path, leavingName, If(keepResults, current.SearchView, Nothing)))
+                CurrentPaneTab.History.ReplaceCurrent(New HistoryEntry(current.Path, leavingName, If(keepResults, current.SearchView, Nothing)))
             ElseIf current.SearchView IsNot Nothing Then
-                CurrentTab.History.ReplaceCurrent(New HistoryEntry(current.Path, current.FocusedName, leavingView))
+                CurrentPaneTab.History.ReplaceCurrent(New HistoryEntry(current.Path, current.FocusedName, leavingView))
             Else
                 ' フォルダの項目の上に検索結果を出していた（フォルダの項目は、フォーカスのあった項目を含めてそのまま）
                 insertView = historyIndex < 0
             End If
         End If
         If historyIndex >= 0 Then
-            CurrentTab.History.MoveTo(historyIndex)
+            CurrentPaneTab.History.MoveTo(historyIndex)
             Return
         End If
-        If insertView Then CurrentTab.History.Visit(New HistoryEntry(CurrentTab.History.Current.Path, Nothing, leavingView))
-        If leavingView IsNot Nothing OrElse CurrentTab.History.Index < 0 OrElse Not String.Equals(CurrentTab.History.Current.Path, path, StringComparison.OrdinalIgnoreCase) Then
-            CurrentTab.History.Visit(New HistoryEntry(path, Nothing))
+        If insertView Then CurrentPaneTab.History.Visit(New HistoryEntry(CurrentPaneTab.History.Current.Path, Nothing, leavingView))
+        If leavingView IsNot Nothing OrElse CurrentPaneTab.History.Index < 0 OrElse Not String.Equals(CurrentPaneTab.History.Current.Path, path, StringComparison.OrdinalIgnoreCase) Then
+            CurrentPaneTab.History.Visit(New HistoryEntry(path, Nothing))
         End If
         ' 挟んだ表示は、今の項目を移した後で数える（各タブの今の項目は数えないため）
         If insertView Then TrimSearchViews()
@@ -872,22 +872,22 @@ Public Class ExplorerForm
     ''' <summary>戻る（Alt+←、一覧での Backspace、マウスの戻るボタン）。読み込み中なら、その先から数える。</summary>
     Private Sub GoBack()
         ' 検索結果・候補の表示中は、表示を閉じて検索の前のフォルダを出す（表示は「進む」で出し直せる。07 §1 #83）
-        If IsShowingResults AndAlso _pendingHistoryIndex < 0 AndAlso CurrentTab.History.Index >= 0 AndAlso CurrentTab.History.Current.SearchView Is Nothing Then
+        If IsShowingResults AndAlso _pendingHistoryIndex < 0 AndAlso CurrentPaneTab.History.Index >= 0 AndAlso CurrentPaneTab.History.Current.SearchView Is Nothing Then
             CloseSearchViewForBack()
             Return
         End If
-        Dim from As Integer = If(_pendingHistoryIndex >= 0, _pendingHistoryIndex, CurrentTab.History.Index)
+        Dim from As Integer = If(_pendingHistoryIndex >= 0, _pendingHistoryIndex, CurrentPaneTab.History.Index)
         If from > 0 Then GoToHistory(from - 1)
     End Sub
 
     ''' <summary>進む（Alt+→、マウスの進むボタン）。</summary>
     Private Sub GoForward()
-        Dim from As Integer = If(_pendingHistoryIndex >= 0, _pendingHistoryIndex, CurrentTab.History.Index)
-        If from >= 0 AndAlso from < CurrentTab.History.Count - 1 Then GoToHistory(from + 1)
+        Dim from As Integer = If(_pendingHistoryIndex >= 0, _pendingHistoryIndex, CurrentPaneTab.History.Index)
+        If from >= 0 AndAlso from < CurrentPaneTab.History.Count - 1 Then GoToHistory(from + 1)
     End Sub
 
     Private Sub GoToHistory(position As Integer)
-        Dim entry As HistoryEntry = CurrentTab.History(position)
+        Dim entry As HistoryEntry = CurrentPaneTab.History(position)
         LoadFolder(entry.Path, position, entry.FocusedName, restoreView:=entry.SearchView)
     End Sub
 
@@ -898,8 +898,8 @@ Public Class ExplorerForm
     End Sub
 
     Private Sub UpdateNavigationButtons()
-        BackButton.Enabled = CurrentTab.History.CanGoBack
-        ForwardButton.Enabled = CurrentTab.History.CanGoForward
+        BackButton.Enabled = CurrentPaneTab.History.CanGoBack
+        ForwardButton.Enabled = CurrentPaneTab.History.CanGoForward
         UpButton.Enabled = FolderPath.GetParent(CurrentFolder) IsNot Nothing
     End Sub
 

@@ -114,7 +114,7 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private Sub FollowRelocatedFolder(current As String, destination As String)
         AppServices.Log.Write(LogLevel.Info, "表示中のフォルダかその祖先の名前を変えた・移した・消したので、表示を移す: " & current & " → " & destination)
-        Dim history As NavigationHistory(Of HistoryEntry) = CurrentTab.History
+        Dim history As NavigationHistory(Of HistoryEntry) = CurrentPaneTab.History
         If history.Index >= 0 Then
             Dim entry As HistoryEntry = history.Current
             history.ReplaceCurrent(New HistoryEntry(destination, entry.FocusedName, entry.SearchView))
