@@ -95,6 +95,20 @@ Namespace Platform
             Return NoneInstance
         End Function
 
+        ''' <summary>
+        ''' data に、ファイルのないときに貼り付けられる形（実体のないもの〔名前の一覧と中身〕か、文字のない画像）があるか（空いた所のメニューの「貼り付け」を
+        ''' 選べるか。M4-157）。形があるかだけを見て、中身は読まない（メニューを開くたびに元のアプリを待たない）。元のアプリが応えなければ
+        ''' <see cref="ExternalException"/>。
+        ''' </summary>
+        Friend Shared Function HasReceivableFormat(data As IDataObject) As Boolean
+            If data Is Nothing OrElse TypeOf data IsNot ComTypes.IDataObject Then Return False
+            If (data.GetDataPresent(FileGroupDescriptorWFormat, False) OrElse data.GetDataPresent(FileGroupDescriptorFormat, False)) AndAlso
+               data.GetDataPresent(FileContentsFormat, False) Then Return True
+            If data.GetDataPresent(DataFormats.UnicodeText, False) Then Return False
+            Return data.GetDataPresent(PngFormat, False) OrElse data.GetDataPresent(DataFormats.Dib, False) OrElse
+                   HasFormat(DirectCast(data, ComTypes.IDataObject), CF_DIBV5)
+        End Function
+
         ''' <summary>名前の一覧の形（<c>FileGroupDescriptorW</c> など）を読む（ansi は ANSI の形の文字コード。読めなければ Nothing）。</summary>
         Private Shared Function ReadDescriptor(data As IDataObject, format As String, ansi As Text.Encoding) As List(Of DroppedEntry)
             Dim bytes As Byte() = ToBytes(data.GetData(format, False))

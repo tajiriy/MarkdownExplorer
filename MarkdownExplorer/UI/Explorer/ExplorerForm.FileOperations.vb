@@ -103,6 +103,7 @@ Partial Public Class ExplorerForm
     ''' クリップボードのファイルを、表示中のフォルダへ貼り付ける（02 §5.4。切り取りなら移し、コピーならコピーする。M3-15）。標準エクスプローラと同じく、
     ''' 選んでいる項目によらず表示中のフォルダへ貼り付け、同じフォルダへのコピーは名前を変えて作り、同じフォルダへの移動は何もしない。検索結果・候補の
     ''' 表示には貼り付けない（どこへ貼り付けるかが見えないため）。切り取りを貼り付け終えたら、クリップボードを空にする（もう元の場所にないため）。
+    ''' クリップボードにファイルがなく、実体のないもの（メールなど）・画像があれば、そのファイルを作る（M4-157。zip の中へはファイルだけ）。
     ''' </summary>
     Private Async Sub PasteFiles()
         If FileOperationBusy() OrElse IsDisposed Then Return
@@ -121,9 +122,11 @@ Partial Public Class ExplorerForm
             MessageLabel.Text = "ここには貼り付けられません"
             Return
         End If
+        Dim data As IDataObject
         Dim files As ClipboardFiles
         Try
-            files = FileClipboard.GetFiles()
+            data = Clipboard.GetDataObject()
+            files = FileClipboard.Read(data)
         Catch ex As Runtime.InteropServices.ExternalException
             ' ほかのアプリがクリップボードを開いたまま・入れたアプリが応えない（想定内）
             AppServices.Log.Write(LogLevel.Warning, "クリップボードのファイルを読めなかった", ex)
@@ -131,7 +134,8 @@ Partial Public Class ExplorerForm
             Return
         End Try
         If files Is Nothing Then
-            MessageLabel.Text = "貼り付けるファイルがありません"
+            ' ファイルがなければ、実体のないもの・画像を作る（02 §5.4。M4-157）
+            PasteReceived(data, target)
             Return
         End If
         Dim plan As PastePlan = PastePlan.Create(files.Paths, target, files.Move)

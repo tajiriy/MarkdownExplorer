@@ -386,7 +386,7 @@ Partial Public Class ExplorerForm
                 create.Add(2, "テキスト ドキュメント")
                 create.Add(3, "Markdown")
                 menu.AddSeparator()
-                menu.Add(4, "貼り付け" & vbTab & "Ctrl+V", ClipboardHasFiles())
+                menu.Add(4, "貼り付け" & vbTab & "Ctrl+V", ClipboardCanPaste())
                 menu.Add(5, "最新の情報に更新" & vbTab & "F5")
                 menu.AddSeparator()
                 menu.Add(11, "ビューワで開く")
@@ -414,7 +414,8 @@ Partial Public Class ExplorerForm
     End Sub
 
     ''' <summary>
-    ''' クリップボードにファイルがあるか（空いた所のメニューの「貼り付け」を薄く出すか。M4-71）。ほかのアプリがクリップボードを開いたままで確かめられない
+    ''' クリップボードにファイルがあるか（zip の中の表示の空いた所のメニューの「貼り付け」を薄く出すか。M4-71。zip の中へはファイルだけ。フォルダの表示は
+    ''' <see cref="ClipboardCanPaste"/>）。ほかのアプリがクリップボードを開いたままで確かめられない
     ''' ときは True（貼り付けの処理で改めて確かめ、知らせる）。
     ''' </summary>
     Private Shared Function ClipboardHasFiles() As Boolean
