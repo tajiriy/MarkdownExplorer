@@ -10,7 +10,8 @@ Partial Public Class ExplorerForm
     ''' <summary>
     ''' ウィンドウのどこにフォーカスがあっても効くキー（03 §5 の「上記以外の、表にあるキー」）の処理。当てはまらなければ Nothing。判定はすぐ行い、
     ''' 処理は返したものを呼んで行う（プレビューの WebView2 からは、後に回して呼ぶ。04 §7）。
-    ''' Ctrl+F／Ctrl+E／F3: 検索ボックスへ（文字を全選択）。Ctrl+1〜4: 検索モード。Ctrl+Shift+F: 検索範囲の切替。Alt+D／Ctrl+L／F4: アドレスバーを編集。
+    ''' Ctrl+F／Ctrl+E／F3: 検索ボックスへ（文字を全選択）。Ctrl+1〜4: 検索モード。Ctrl+Shift+F: 検索範囲の切替。Ctrl+Shift+L: フルパス照合の切替（M4-192）。
+    ''' Alt+D／Ctrl+L／F4: アドレスバーを編集。
     ''' Ctrl+W: タブを閉じる（最後のタブならウィンドウを閉じる）。Ctrl+T: 新しいタブ。Ctrl+Tab／Ctrl+PageDown・Ctrl+Shift+Tab／Ctrl+PageUp: 次・前のタブ（M4-19）。Ctrl+A: 一覧ですべて選ぶ（一覧にフォーカスがあるときだけ。テキスト入力・プレビューでは、その場の動作）。Ctrl+,: 設定（M1-99）。
     ''' Alt+←／→／↑: 戻る・進む・上へ。Ctrl+H: 隠しの表示の切替。Ctrl+Shift+P: クイックアクセスにピン留め・外す。Ctrl+N: 新しいウィンドウ。F5: 読み直す。
     ''' Alt+P: プレビューペインの表示の切替（M2-29a）。Ctrl+B: サイドバーの表示の切替（M4-88）。Ctrl+Shift+N: 新しいフォルダ（M3-17）。Ctrl+Shift+C: パスのコピー（M3-19）。Ctrl+Shift+T: ターミナルで開く（M3-21）。
@@ -33,6 +34,9 @@ Partial Public Class ExplorerForm
             Case Keys.Control Or Keys.Shift Or Keys.F
                 ' 全体 → このフォルダ以下 → このフォルダ直下 → 全体の順に回す（範囲が変わったときの検索し直しと、前回の範囲を覚えるのは、選択の変更の通知で行う）
                 Return Sub() ScopeComboBox.SelectedIndex = (Math.Max(0, ScopeComboBox.SelectedIndex) + 1) Mod ScopeComboBox.Items.Count
+            Case Keys.Control Or Keys.Shift Or Keys.L
+                ' フルパス照合の切替（検索バーの [P] と同じ。02 §3.4。07 §4 の 11。M4-192）
+                Return AddressOf ToggleFullPathMatch
             Case Keys.Alt Or Keys.D, Keys.Control Or Keys.L, Keys.F4
                 ' F4 は、範囲のコンボボックスでは一覧を開くキーなので、そこでは任せる
                 If keyData = Keys.F4 AndAlso ScopeComboBox.Focused Then Return Nothing

@@ -463,7 +463,7 @@ Partial Class ExplorerForm
         Me.FullPathButton.Name = "FullPathButton"
         Me.FullPathButton.Size = New System.Drawing.Size(36, 25)
         Me.FullPathButton.Text = "パス"
-        Me.FullPathButton.ToolTipText = "フルパスで照合する（すべての語をフルパスに当てる）"
+        Me.FullPathButton.ToolTipText = "フルパスで照合する（Ctrl+Shift+L。すべての語をフルパスに当てる）"
         '
         'SearchModeToolStrip
         '

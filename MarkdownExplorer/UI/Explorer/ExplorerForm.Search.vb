@@ -191,6 +191,18 @@ Partial Public Class ExplorerForm
         RerunSearchAfterConditionChanged()
     End Sub
 
+    ''' <summary>
+    ''' Ctrl+Shift+L: フルパス照合のボタンを切り替える（ボタンを押したのと同じく、検索結果を出していれば検索し直す）。本文モードではボタンを押せないので、
+    ''' 切り替えずにわけを出す（02 §3.4。07 §4 の 11。M4-192）。
+    ''' </summary>
+    Private Sub ToggleFullPathMatch()
+        If _searchMode = SearchMode.Body Then
+            MessageLabel.Text = "本文モードでは、フルパス照合は使えません（名前の検索で切り替えられます）"
+            Return
+        End If
+        FullPathButton.Checked = Not FullPathButton.Checked
+    End Sub
+
     ''' <summary>フルパス照合のボタンが効いているか（名前検索で ON のとき）。</summary>
     Private ReadOnly Property FullPathMode As Boolean
         Get
