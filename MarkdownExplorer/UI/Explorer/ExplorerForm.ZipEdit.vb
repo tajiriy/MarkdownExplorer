@@ -89,7 +89,7 @@ Partial Public Class ExplorerForm
             ReflectInIndex({FolderPath.GetParent(zipPath)})
         End If
         ' 一覧を直すのは、始めたペイン（書き直している間に、ほかのペインがアクティブになることがある。04 §3。M4-173）
-        Using UsePane(pane)
+        Using UsePane(ShownPaneOr(pane))
             If rewritten AndAlso Not IsDisposed AndAlso Not closing AndAlso succeeded IsNot Nothing Then succeeded()
             If attempted AndAlso Not closing Then ReloadZipFolder(zipPath)
         End Using

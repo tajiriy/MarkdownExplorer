@@ -128,6 +128,14 @@ Partial Public Class ExplorerForm
         Return path
     End Function
 
+    ''' <summary>
+    ''' 始めたペイン pane が今のタブで見えていれば pane、見えていなければ（待っている間に並べ方を減らした・タブを替えた）アクティブなペイン（終えた後の表示の
+    ''' 直しを、隠したペインに当てて読み直さない。M4-175 のレビュー）。
+    ''' </summary>
+    Private Function ShownPaneOr(pane As ExplorerPane) As ExplorerPane
+        Return If(VisiblePanes.Contains(pane), pane, ActivePane)
+    End Function
+
     ''' <summary>次（forward）・前のペインをアクティブにして、その一覧にフォーカスを置く（F6／Shift+F6。端では反対の端へ。ペインが 1 つなら何もしない。02 §5.1）。</summary>
     Private Sub ActivateAdjacentPane(forward As Boolean)
         Dim count As Integer = CurrentTab.Panes.Count

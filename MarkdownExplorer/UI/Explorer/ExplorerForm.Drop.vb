@@ -394,7 +394,7 @@ Partial Public Class ExplorerForm
             ReflectInIndex(If(move, items.Select(Function(source) FolderPath.GetParent(source)), Enumerable.Empty(Of String)()).Concat({target}))
             If IsDisposed Then Return
             ' 表示を直すのは、始めたペイン（操作している間に、ほかのペインがアクティブになることがある。04 §3。M4-175）
-            Using UsePane(pane)
+            Using UsePane(ShownPaneOr(pane))
                 AfterFileOperation(If(move, items, New List(Of String)()))
             End Using
         Catch ex As Exception

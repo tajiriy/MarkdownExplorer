@@ -697,7 +697,7 @@ Partial Public Class ExplorerForm
             If result Is Nothing Then Return
             If result.Outcome = FileOperationOutcome.Completed Then ReflectInIndex(Enumerable.Empty(Of String)(), {New KeyValuePair(Of String, String)(target.Path, newPath)})
             If IsDisposed Then Return
-            Using UsePane(pane)
+            Using UsePane(ShownPaneOr(pane))
                 If IsShowingResults Then
                     ' 取り消し・失敗なら、元の項目が残っているので行はそのまま
                     If result.Outcome = FileOperationOutcome.Completed Then RelocateResultRows(target.Path, newPath)

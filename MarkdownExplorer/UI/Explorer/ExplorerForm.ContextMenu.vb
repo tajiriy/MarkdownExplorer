@@ -594,8 +594,8 @@ Partial Public Class ExplorerForm
 
     ''' <summary>
     ''' 「ほかのペインへコピー」「ほかのペインへ移動」のサブメニューの項目（02 §5.1。07 §1 の 431。M4-175）: 今のペインのほかの見えているペインごとに
-    ''' 「番号: 名前」（ペインの見出しと同じ）。フォルダを出していないペイン（検索結果・候補表示・zip の中・出し直している途中）と、選んだ項目と同じ
-    ''' フォルダのペインは淡くする。行き先は、メニューを作ったときにそのペインが出しているフォルダ。
+    ''' 「番号: 名前」（ペインの見出しと同じ）。フォルダを出していないペイン（検索結果・候補表示・zip の中・出し直している途中・開けなかった場所）と、
+    ''' 選んだ項目と同じフォルダのペインは淡くする。行き先は、メニューを作ったときにそのペインが出しているフォルダ。
     ''' </summary>
     Private Function OtherPaneMenuItems(paths As List(Of String), move As Boolean) As List(Of AppMenuItem)
         Dim parents As List(Of String) = paths.Select(Function(path) FolderPath.GetParent(path)).Where(Function(parent) parent IsNot Nothing).ToList()
@@ -611,9 +611,12 @@ Partial Public Class ExplorerForm
         Return items
     End Function
 
-    ''' <summary>pane が出しているふだんのフォルダ（検索結果・候補表示・zip の中・出し直している途中・絶対パスでない表示なら Nothing。M4-175）。</summary>
+    ''' <summary>
+    ''' pane が出しているふだんのフォルダ（検索結果・候補表示・zip の中・出し直している途中・開けなかった場所〔見出しに「開けません」〕・絶対パスでない表示なら
+    ''' Nothing。M4-175）。
+    ''' </summary>
     Private Shared Function PaneFolderForCopy(pane As ExplorerPane) As String
-        If Not pane.TabShown OrElse pane.ResultRows IsNot Nothing OrElse pane.Archive IsNot Nothing Then Return Nothing
+        If Not pane.TabShown OrElse pane.ResultRows IsNot Nothing OrElse pane.Archive IsNot Nothing OrElse pane.HeaderNote IsNot Nothing Then Return Nothing
         Return FolderPath.Normalize(pane.Contents.Path)
     End Function
 
