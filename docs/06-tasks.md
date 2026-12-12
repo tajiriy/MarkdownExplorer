@@ -134,7 +134,7 @@ M4 からの、ユーザーの要望ごと（§7 の 1 つの節）に行う。2
 | ID | 作業（コミットの目的） | 完了条件 | 依存 | 状態 |
 |---|---|---|---|---|
 | M4-152 | 仕様: アプリへのドロップ・実体のないものと画像・ツリーの操作（02 §4.1・§4.2・§5.1・§5.4・§5.5・§5.6・§10、03 §4・§5・§5.1、04 §9・§11・§14、01 §5.2、05 §1・§2・§4、07 §1） | 仕様書に作りがある。spec-reviewer の指摘を直した | — | 2026-12-12 |
-| M4-153 | 技術検証 T12（`spikes/T12-VirtualDrop`）: 実体のないもの（`FileGroupDescriptorW` + `FileContents` の HGLOBAL・IStream・IStorage）と画像（PNG・ビットマップ）を渡すドラッグの元の見本（アプリでの確かめにも使う）。受け取る側の読み取り（`ComTypes.IDataObject` で `lindex` を渡す・IStream の頭へ戻す・IStorage を複合ファイルへ・クリップボード経由）。`RESULTS.md` | 結果の記録がある | M4-152 | |
+| M4-153 | 技術検証 T12（`spikes/T12-VirtualDrop`）: 実体のないもの（`FileGroupDescriptorW` + `FileContents` の HGLOBAL・IStream・IStorage）と画像（PNG・ビットマップ）を渡すドラッグの元の見本（アプリでの確かめにも使う）。受け取る側の読み取り（`ComTypes.IDataObject` で `lindex` を渡す・IStream の頭へ戻す・IStorage を複合ファイルへ・クリップボード経由）。`RESULTS.md` | 結果の記録がある | M4-152 | 2026-12-12 |
 | M4-154 | Core: ドロップの決まり（`DropRules`: 既定の動き〔同じドライブか・修飾キー・元が許す動き〕・落とせるか〔自分の中・同じフォルダへの移動〕）、名前（`DroppedNames`: 画像の日時の名前・空いている名前・使えない文字の置き換え・中のパスの確かめ・`:Zone.Identifier` の項目）、`FileGroupDescriptorW` の読み取り | 単体テスト | M4-152 | |
 | M4-155 | Platform: ドロップ・クリップボードの中身の読み取り（`DropPayload`: ファイル・実体のないもの〔HGLOBAL・IStream・IStorage を一時フォルダへ〕・画像〔PNG・ビットマップ → PNG。Core の `DroppedImages`〕）、一時フォルダ（`temp\run-…\drop\`）の片付け | 単体テスト。ビルドが通る。code-reviewer | M4-153・M4-154 | |
 | M4-156 | エクスプローラ: 一覧へのドロップ（入る先の決め方・強調・端でのスクロール・既定の動き・右ボタンのメニュー・実行〔コピー・移動・ショートカット・実体のないもの・画像〕・元のアプリへ返す結果・ステータスバーの添え書き・zip の中）、パンくずへのドロップ | アプリで確かめる。code-reviewer | M4-155 | |
