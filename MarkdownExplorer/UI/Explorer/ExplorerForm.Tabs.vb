@@ -137,9 +137,9 @@ Partial Public Class ExplorerForm
             tab.Panes.Add(New PaneTab())
         Next
         tab.ActiveIndex = source.ActiveIndex
+        Dim shown As List(Of String) = PaneLayouts.FoldersForPanes(tab.Panes.Count, tab.ActiveIndex, activeFolder, folders)
         For i As Integer = 0 To tab.Panes.Count - 1
-            Dim folder As String = If(i = tab.ActiveIndex OrElse i >= folders.Count OrElse String.IsNullOrEmpty(folders(i)), activeFolder, folders(i))
-            tab.Panes(i).History.Visit(New HistoryEntry(folder, Nothing))
+            tab.Panes(i).History.Visit(New HistoryEntry(shown(i), Nothing))
             tab.Panes(i).SavedSearch = NewTabSearch()
         Next
         Return tab

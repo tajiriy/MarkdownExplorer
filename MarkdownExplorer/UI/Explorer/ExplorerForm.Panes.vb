@@ -207,7 +207,8 @@ Partial Public Class ExplorerForm
 
     ''' <summary>
     ''' 見えなくなったペインの処理をやめる（読み込み・並べ替え・監視・抜粋・知らせ。後ろのタブ・閉じたペインには監視を張らない。02 §5.1。04 §3）。一覧は空に
-    ''' して、また出すときに前の表示が見えないようにする（出すときは読み直す）。
+    ''' して、また出すときに前の表示が見えないようにする（出すときは読み直す）。検索結果・候補の行も手放す（並べ方を減らしたペインに大きな結果を持ち続け
+    ''' ない。タブの表示は履歴に残してあり、出すときにそこから作り直す。M4-176）。
     ''' </summary>
     Private Sub HidePane(pane As ExplorerPane)
         BumpNavigation(pane)
@@ -226,7 +227,19 @@ Partial Public Class ExplorerForm
             pane.List.SelectedIndices.Clear()
             pane.List.VirtualListSize = 0
         End If
+        ' 行の数を 0 にしてから行を手放す（仮想リストに、範囲の外を引かせない）
+        If pane.ResultRows IsNot Nothing Then
+            pane.ResultRows = Nothing
+            pane.ResultSortBy = Core.Search.SearchSortColumn.Relevance
+            pane.ResultSortDescending = False
+            pane.ShowingCandidates = False
+            pane.ShownQuery = Nothing
+            pane.ShownWithoutQuickAccess = False
+            pane.ShownFullTextQuery = Nothing
+            pane.FullTextProgressRow = Nothing
+        End If
         Using UsePane(pane)
+            ApplyListColumns(ListColumns.Folder)
             StopWatching()
         End Using
     End Sub
@@ -429,11 +442,11 @@ Partial Public Class ExplorerForm
         _pane = ActivePane
         ApplyPaneLayout(layout, equalize:=True)
         UpdatePaneHeaders()
+        Dim shown As List(Of String) = PaneLayouts.FoldersForPanes(count, tab.ActiveIndex, activeFolder, folders)
         For i As Integer = 0 To count - 1
             If i = tab.ActiveIndex Then Continue For
-            Dim folder As String = If(i < folders.Count AndAlso Not String.IsNullOrEmpty(folders(i)), folders(i), activeFolder)
             Dim paneTab As PaneTab = tab.Panes(i)
-            paneTab.History.Visit(New HistoryEntry(folder, Nothing))
+            paneTab.History.Visit(New HistoryEntry(shown(i), Nothing))
             paneTab.SavedSearch = NewTabSearch()
             Using UsePane(_panes(i))
                 ShowInactivePaneOfTab(tab, paneTab)
@@ -446,15 +459,11 @@ Partial Public Class ExplorerForm
     ''' 02 §5.1。07 §1 の 428）。
     ''' </summary>
     Private Function RestorablePaneFolders(previous As List(Of String)) As List(Of String)
-        Dim folders As New List(Of String)(If(previous, New List(Of String)()))
-        While folders.Count < PaneLayouts.MaxPanes - 1
-            folders.Add(Nothing)
-        End While
-        For i As Integer = 1 To CurrentTab.Panes.Count - 1
-            Dim folder As String = RestorableFolderAt(i)
-            If Not String.IsNullOrEmpty(folder) Then folders(i - 1) = folder
+        Dim shown As New List(Of String)()
+        For i As Integer = 0 To CurrentTab.Panes.Count - 1
+            shown.Add(If(i = 0, Nothing, RestorableFolderAt(i)))
         Next
-        Return folders
+        Return PaneLayouts.RememberedFolders(previous, shown)
     End Function
 
     ''' <summary>

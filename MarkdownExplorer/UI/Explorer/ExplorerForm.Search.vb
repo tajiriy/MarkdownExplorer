@@ -1298,6 +1298,8 @@ Partial Public Class ExplorerForm
         ' zip の中の項目は索引にない（確かめると、zip の中のパスを OS に渡してしまう。M4-112）
         If IsZipInnerPath(path) Then Return
         If service Is Nothing OrElse Not _checkingMissing.Add(path) Then Return
+        ' 開こうとしたペイン（確かめている間にアクティブなペインを替えても、そのペインの一覧から消す。隠れていたらアクティブなペイン。M4-176）
+        Dim pane As ExplorerPane = _pane
         Try
             Dim outcome As MissingItemOutcome
             Try
@@ -1310,7 +1312,9 @@ Partial Public Class ExplorerForm
             Select Case outcome
                 Case MissingItemOutcome.Removed
                     MessageLabel.Text = "見つからないので、索引から消しました: " & path
-                    RemoveResultRows(path)
+                    Using UsePane(ShownPaneOr(pane))
+                        RemoveResultRows(path)
+                    End Using
                 Case MissingItemOutcome.ParentUnavailable
                     MessageLabel.Text = "場所にアクセスできません（未接続など）: " & path
             End Select

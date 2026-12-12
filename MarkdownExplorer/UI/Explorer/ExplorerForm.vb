@@ -884,6 +884,10 @@ Public Class ExplorerForm
             Using UsePane(pane)
                 ShowLoadedFolder(path, historyIndex, selectName, refresh, restoreView, usage, tabSwitch, loaded, location, contents, column, descending,
                                  resultsAtStart, resultsGenerationAtStart, watch)
+                ' 読んでいる間に隠し・システムの項目の表示を切り替えていたら、読み直す（切り替えたときに、読み込み中のほかのペインは読み直さない。
+                ' 移る途中の読み込みを、前のフォルダの読み直しで消さないように。M4-176）
+                If showHidden <> AppServices.Settings.Explorer.ShowHidden AndAlso pane.TabShown AndAlso Not IsShowingResults AndAlso
+                   Not String.IsNullOrEmpty(CurrentFolder) Then LoadFolder(CurrentFolder, -1, Nothing, refresh:=True)
             End Using
         Catch ex As OperationCanceledException
             ' 新しい移動に取って代わられた
@@ -1164,7 +1168,8 @@ Public Class ExplorerForm
     ''' <summary>
     ''' 隠し・システムの項目を出すかを切り替え（Ctrl+H。02 §5.2、M1-21）、表示中のフォルダを読み直す（フォーカスのあった項目は選び直す）。
     ''' 設定はすべてのウィンドウで共通（ほかのウィンドウには、次にフォルダを読んだときに効く）。保存は設定の保存（M1-25）で行う。07 §1 #15。
-    ''' ほかのペインも、フォルダを出していれば読み直す（選択と一番上の行を保つ。M4-174）。
+    ''' ほかのペインも、フォルダを出していれば読み直す（選択と一番上の行を保つ。M4-174）。読み込み中のほかのペインは、読み終えたときに読み直す
+    ''' （<see cref="LoadFolder"/>。M4-176）。
     ''' </summary>
     Private Sub ToggleHidden()
         ' 検索結果には効かせない（検索では隠し属性で絞らない。07 §1 #51・#73）
@@ -1173,7 +1178,9 @@ Public Class ExplorerForm
         If Not String.IsNullOrEmpty(CurrentFolder) Then LoadFolder(CurrentFolder, -1, Nothing)
         For Each other As ExplorerPane In VisiblePanes.Where(Function(pane) pane IsNot ActivePane).ToList()
             Using UsePane(other)
-                If Not IsShowingResults AndAlso _pane.TabShown AndAlso Not String.IsNullOrEmpty(CurrentFolder) Then LoadFolder(CurrentFolder, -1, Nothing, refresh:=True)
+                If Not IsShowingResults AndAlso _pane.TabShown AndAlso _pane.LoadCancellation Is Nothing AndAlso Not String.IsNullOrEmpty(CurrentFolder) Then
+                    LoadFolder(CurrentFolder, -1, Nothing, refresh:=True)
+                End If
             End Using
         Next
         ' ツリーで開いているフォルダも、隠しフォルダの表示に合わせて読み直す（02 §4.1。M4-161）

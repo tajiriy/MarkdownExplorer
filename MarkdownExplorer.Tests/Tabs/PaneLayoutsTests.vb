@@ -59,4 +59,41 @@ Public Class PaneLayoutsTests
         Assert.ThrowsExactly(Of ArgumentOutOfRangeException)(Function() PaneLayouts.ActiveAfterResize(0, 0))
     End Sub
 
+    ''' <summary>位置ごとのフォルダ: アクティブな位置には開くフォルダ、ほかは同じ位置のフォルダ（範囲の外・空なら開くフォルダ。M4-174）。</summary>
+    <TestMethod>
+    Public Sub FoldersForPanesPutsActiveFolderAtActivePosition()
+        CollectionAssert.AreEqual({"x", "A", "z"}, PaneLayouts.FoldersForPanes(3, 1, "A", {"x", "y", "z"}))
+        CollectionAssert.AreEqual({"A", "A", "A"}, PaneLayouts.FoldersForPanes(3, 0, "A", {"A", Nothing, " "}))
+        CollectionAssert.AreEqual({"A", "B", "A"}, PaneLayouts.FoldersForPanes(3, 0, "A", {"A", "B"}), "範囲の外は開くフォルダ")
+        CollectionAssert.AreEqual({"A", "A"}, PaneLayouts.FoldersForPanes(2, 0, "A", Nothing))
+        CollectionAssert.AreEqual({"A"}, PaneLayouts.FoldersForPanes(1, 0, "A", {"x", "y"}))
+        Assert.ThrowsExactly(Of ArgumentOutOfRangeException)(Function() PaneLayouts.FoldersForPanes(0, 0, "A", Nothing))
+        Assert.ThrowsExactly(Of ArgumentOutOfRangeException)(Function() PaneLayouts.FoldersForPanes(4, 0, "A", Nothing))
+    End Sub
+
+    ''' <summary>覚えるペイン 2・3 のフォルダ: タブにある位置だけ書き換え、ない位置・空の位置は前の値を残す（M4-174。07 §1 の 428）。</summary>
+    <TestMethod>
+    Public Sub RememberedFoldersKeepsPositionsTheTabLacks()
+        CollectionAssert.AreEqual({"p2", "p3"}, PaneLayouts.RememberedFolders({"p2", "p3"}, {"one"}), "1 つ並べで閉じても失わない")
+        CollectionAssert.AreEqual({"n2", "p3"}, PaneLayouts.RememberedFolders({"p2", "p3"}, {"one", "n2"}))
+        CollectionAssert.AreEqual({"n2", "n3"}, PaneLayouts.RememberedFolders({"p2", "p3"}, {"one", "n2", "n3"}))
+        CollectionAssert.AreEqual({"p2", "n3"}, PaneLayouts.RememberedFolders({"p2", "p3"}, {"one", "", "n3"}), "空の位置は前の値")
+        CollectionAssert.AreEqual({Nothing, "n3"}, PaneLayouts.RememberedFolders(Nothing, {"one", Nothing, "n3"}))
+        CollectionAssert.AreEqual({"p2", Nothing}, PaneLayouts.RememberedFolders({"p2"}, {"one"}), "前の値が短くても長さはそろえる")
+        CollectionAssert.AreEqual(New String() {Nothing, Nothing}, PaneLayouts.RememberedFolders(Nothing, Nothing))
+    End Sub
+
+    ''' <summary>ほかのペインへコピー・移動できるのは、フォルダを出していて、項目のどれとも違うフォルダのペインだけ（M4-175）。</summary>
+    <TestMethod>
+    Public Sub CanCopyIntoRejectsSameFolderAndNonFolderPanes()
+        Assert.IsTrue(PaneLayouts.CanCopyInto({"C:\a"}, "C:\b"))
+        Assert.IsFalse(PaneLayouts.CanCopyInto({"C:\a"}, "c:\A\"), "大文字小文字・末尾の \ は区別しない")
+        Assert.IsFalse(PaneLayouts.CanCopyInto({"C:\a", "C:\b"}, "C:\b"), "どれかと同じフォルダなら淡く")
+        Assert.IsFalse(PaneLayouts.CanCopyInto({"C:\"}, "C:\"), "ドライブの直下")
+        Assert.IsFalse(PaneLayouts.CanCopyInto({"C:\a"}, Nothing), "フォルダを出していないペイン")
+        Assert.IsFalse(PaneLayouts.CanCopyInto({"C:\a"}, ""))
+        Assert.IsTrue(PaneLayouts.CanCopyInto({Nothing, "C:\a"}, "D:\"))
+        Assert.IsTrue(PaneLayouts.CanCopyInto(New String() {}, "D:\"))
+    End Sub
+
 End Class
