@@ -32,6 +32,9 @@
     <!-- 独自スタイルの見本（02 §7.8。M4-85）。規則だけを書いた CSS で、作るときに UserStyleCatalog が使い方の説明を頭に付ける。名前は UserStyleCatalog と合わせる -->
     <None Remove="Documents\Samples\crisp.css" />
     <EmbeddedResource Include="Documents\Samples\crisp.css" LogicalName="MarkdownExplorer.Core.Documents.Samples.crisp.css" />
+    <!-- スタイルエディタの見本の文書（02 §7.8.1。M4-138）。名前は StyleEditorCatalog と合わせる -->
+    <None Remove="Documents\Samples\style-sample.md" />
+    <EmbeddedResource Include="Documents\Samples\style-sample.md" LogicalName="MarkdownExplorer.Core.Documents.Samples.style-sample.md" />
   </ItemGroup>
 
   <ItemGroup>
