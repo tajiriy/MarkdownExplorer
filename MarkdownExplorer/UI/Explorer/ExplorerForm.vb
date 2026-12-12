@@ -293,8 +293,10 @@ Public Class ExplorerForm
         StartSearch()
         ' タブの帯（02 §5.1、M4-19）
         InitializeTabs()
-        LoadFolder(If(InitialFolder, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)), -1, If(InitialFolder Is Nothing, Nothing, InitialSelection), usage:=InitialSource,
-                   allowArchive:=InitialAllowsArchive)
+        Dim firstFolder As String = If(InitialFolder, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile))
+        ' ペインを並べる（起動は最後に選んだ並べ方、新しいウィンドウは開いたウィンドウの今のタブと同じ。02 §5.1。M4-174）
+        StartPanes(firstFolder)
+        LoadFolder(firstFolder, -1, If(InitialFolder Is Nothing, Nothing, InitialSelection), usage:=InitialSource, allowArchive:=InitialAllowsArchive)
         ' 開いたときのフォーカス（02 §3.1）。検索ボックスなら候補を出す（フォーカスしただけでは出さないので、ここで出す。M4-01）。フォルダは読み込んだ後も、Esc で見られる
         ActiveControl = If(FocusSearchOnStart, DirectCast(SearchBox, Control), ItemList)
         If FocusSearchOnStart Then ShowCandidates()
@@ -1162,24 +1164,32 @@ Public Class ExplorerForm
     ''' <summary>
     ''' 隠し・システムの項目を出すかを切り替え（Ctrl+H。02 §5.2、M1-21）、表示中のフォルダを読み直す（フォーカスのあった項目は選び直す）。
     ''' 設定はすべてのウィンドウで共通（ほかのウィンドウには、次にフォルダを読んだときに効く）。保存は設定の保存（M1-25）で行う。07 §1 #15。
+    ''' ほかのペインも、フォルダを出していれば読み直す（選択と一番上の行を保つ。M4-174）。
     ''' </summary>
     Private Sub ToggleHidden()
         ' 検索結果には効かせない（検索では隠し属性で絞らない。07 §1 #51・#73）
         If IsShowingResults Then Return
         AppServices.Settings.Explorer.ShowHidden = Not AppServices.Settings.Explorer.ShowHidden
         If Not String.IsNullOrEmpty(CurrentFolder) Then LoadFolder(CurrentFolder, -1, Nothing)
+        For Each other As ExplorerPane In VisiblePanes.Where(Function(pane) pane IsNot ActivePane).ToList()
+            Using UsePane(other)
+                If Not IsShowingResults AndAlso _pane.TabShown AndAlso Not String.IsNullOrEmpty(CurrentFolder) Then LoadFolder(CurrentFolder, -1, Nothing, refresh:=True)
+            End Using
+        Next
         ' ツリーで開いているフォルダも、隠しフォルダの表示に合わせて読み直す（02 §4.1。M4-161）
         RefreshOpenSidebarFolders()
     End Sub
 
     ''' <summary>
     ''' 新しいエクスプローラウィンドウで folder を開く（02 §5.3、M1-24）。ウィンドウはホストが開いて数える（04 §10）ので、ホストに頼む。
-    ''' folder が Nothing なら既定のフォルダ（%USERPROFILE%）。
+    ''' folder が Nothing なら既定のフォルダ（%USERPROFILE%）。ペインは今のタブと同じ並べ方で、folder はアクティブなペインの位置に、ほかのペインには今のタブの
+    ''' そのペインのフォルダを出す（02 §5.1。07 §1 の 428。M4-174）。
     ''' </summary>
     Private Sub OpenNewWindow(folder As String, Optional source As NavigationSource = NavigationSource.None)
         Dim host As HostForm = My.Application.Host
+        Dim start As PaneStart = CurrentPaneStart()
         ' 新しいウィンドウの最初のフォルダも、開いた元の種類で利用として数える（M1-91）
-        If host IsNot Nothing Then host.OpenExplorerWindow(folder, Me, source)
+        If host IsNot Nothing Then host.OpenExplorerWindow(folder, Me, source, configure:=Sub(window) window._initialPanes = start)
     End Sub
 
     ''' <summary>
@@ -1327,8 +1337,11 @@ Public Class ExplorerForm
         settings.ShowSidebar = SidebarVisible
         ' 列の幅は、アクティブなペインのもの（07 §1 の 424）
         settings.ColumnWidths = If(ActivePane.LogicalColumnWidths Is Nothing, New List(Of Integer)(), ActivePane.LogicalColumnWidths.ToList())
-        ' zip の中なら、zip のあるフォルダを覚える（02 §5.6。M4-106）
-        If Not String.IsNullOrEmpty(RestorableFolder) Then settings.LastFolder = RestorableFolder
+        ' 前回のフォルダはペイン 1 のもの、ペイン 2・3 のフォルダは今のタブにある分だけ覚える（zip の中なら、zip のあるフォルダ。02 §5.1・§5.6。
+        ' 07 §1 の 428。M4-106・M4-174）
+        Dim first As String = RestorableFolderOf(_panes(0))
+        If Not String.IsNullOrEmpty(first) Then settings.LastFolder = first
+        settings.PaneFolders = RestorablePaneFolders(settings.PaneFolders)
     End Sub
 
     ''' <summary>

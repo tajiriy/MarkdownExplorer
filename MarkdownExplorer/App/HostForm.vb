@@ -115,17 +115,21 @@ Public Class HostForm
 
     ''' <summary>
     ''' 新しいエクスプローラウィンドウで folder を開く（M1-24。Ctrl+N・中クリック）。開けなかったら記録して知らせる
-    ''' （ほかのウィンドウは開いたままなので、アプリは止めない）。
+    ''' （ほかのウィンドウは開いたままなので、アプリは止めない）。configure は、開く前にウィンドウに当てる設定（エクスプローラウィンドウから開くときの
+    ''' ペイン。M4-174）。
     ''' </summary>
     Friend Sub OpenExplorerWindow(folder As String, Optional opener As Form = Nothing, Optional source As NavigationSource = NavigationSource.None,
-                                  Optional selectName As String = Nothing, Optional allowArchive As Boolean = True)
+                                  Optional selectName As String = Nothing, Optional allowArchive As Boolean = True,
+                                  Optional configure As Action(Of ExplorerForm) = Nothing)
         ' ホストが閉じる途中（見えるウィンドウを閉じている間）は開かない
         If _closingWindows OrElse IsDisposed Then Return
         Try
             ' 最初のフォルダは、開いた元の種類で利用として数える（M1-91。Ctrl+N は数えない）。selectName は、そのフォルダで選ぶ項目（M2-49）
             ' allowArchive が False（起動の引数）なら、zip の中のパスは見つからないパスと同じに扱う（02 §5.6。M4-106）
-            OpenWindow(New ExplorerForm() With {.InitialFolder = folder, .PlacementSource = opener, .InitialSource = source, .InitialSelection = selectName,
-                                                .InitialAllowsArchive = allowArchive})
+            Dim window As New ExplorerForm() With {.InitialFolder = folder, .PlacementSource = opener, .InitialSource = source, .InitialSelection = selectName,
+                                                   .InitialAllowsArchive = allowArchive}
+            If configure IsNot Nothing Then configure(window)
+            OpenWindow(window)
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Error, "新しいウィンドウを開けなかった: " & folder, ex)
             Dim logFolder As String = If(AppServices.Paths Is Nothing, Nothing, AppServices.Paths.LogsFolder)

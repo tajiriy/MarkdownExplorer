@@ -818,6 +818,10 @@ Partial Public Class ExplorerForm
             CancelSnippets()
         Else
             _pane.SnippetWanted.Clear()
+            ' 残した条件の入力を消す（アクティブにしたときに、結果のない入力を出さない・検索し直さない。M4-174）
+            Dim saved As TabSearchState = CurrentPaneTab.SavedSearch
+            If saved IsNot Nothing AndAlso saved.Query <> "" Then CurrentPaneTab.SavedSearch = New TabSearchState("", saved.Mode, saved.Scope, saved.Regex, saved.FullPath)
+            CurrentPaneTab.SearchAgain = False
         End If
         _pane.ShownFullTextQuery = Nothing
         _pane.FullTextProgressRow = Nothing
@@ -1010,8 +1014,13 @@ Partial Public Class ExplorerForm
         If Not IsShowingResults Then Return Nothing
         If Not _pane.ShowingCandidates AndAlso _pane.ShownQuery Is Nothing Then Return Nothing
         Dim focusedItem As ListViewItem = If(ItemList.VirtualListSize > 0, ItemList.FocusedItem, Nothing)
-        Return New SearchView(If(_pane.ShowingCandidates, "", _pane.ShownQuery), _searchMode, ScopeComboBox.SelectedIndex, _pane.ResultSortBy, _pane.ResultSortDescending,
-                              _pane.ShowingCandidates, _pane.ResultRows, If(focusedItem Is Nothing, -1, focusedItem.Index), ItemCountLabel.Text,
+        ' 検索バーと件数はアクティブなペインのもの。アクティブでないペインは、離れたときに残した条件と件数（M4-174）
+        Dim saved As TabSearchState = If(IsActivePane, Nothing, CurrentPaneTab.SavedSearch)
+        Dim mode As SearchMode = If(saved Is Nothing, _searchMode, saved.Mode)
+        Dim scopeIndex As Integer = If(saved Is Nothing, ScopeComboBox.SelectedIndex, CInt(saved.Scope))
+        Dim countText As String = If(IsActivePane, ItemCountLabel.Text, If(_pane.CountText, ""))
+        Return New SearchView(If(_pane.ShowingCandidates, "", _pane.ShownQuery), mode, scopeIndex, _pane.ResultSortBy, _pane.ResultSortDescending,
+                              _pane.ShowingCandidates, _pane.ResultRows, If(focusedItem Is Nothing, -1, focusedItem.Index), countText,
                               If(_pane.ShowingCandidates, 0, _pane.ShownTotalCount))
     End Function
 
