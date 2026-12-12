@@ -78,31 +78,42 @@ Partial Public Class ExplorerForm
 
     End Class
 
-    Private Sub ItemList_DragEnter(sender As Object, e As DragEventArgs) Handles ItemList1.DragEnter
+    Private Sub ItemList_DragEnter(sender As Object, e As DragEventArgs) Handles ItemList1.DragEnter, ItemList2.DragEnter, ItemList3.DragEnter
         _dropPayload = InspectDrop(e.Data)
         ItemList_DragOver(sender, e)
     End Sub
 
     ''' <summary>一覧の上をドラッグしている。入る先の行を強調し、動きの印と添え書きを出し、上下の端ではスクロールする（02 §5.4）。</summary>
-    Private Sub ItemList_DragOver(sender As Object, e As DragEventArgs) Handles ItemList1.DragOver
-        Dim point As Point = ItemList.PointToClient(New Point(e.X, e.Y))
-        ScrollListAtEdge(point)
-        Dim row As Integer
-        Dim place As DropPlace = ListDropPlace(point, row)
-        e.Effect = DropEffectAt(place, e)
-        SetListDropHighlight(If(e.Effect = DragDropEffects.None, -1, row))
-        DescribeDrop(place, e.Effect)
-        TrackDropImage(ItemList, e, place)
+    Private Sub ItemList_DragOver(sender As Object, e As DragEventArgs) Handles ItemList1.DragOver, ItemList2.DragOver, ItemList3.DragOver
+        ' 上をドラッグしている一覧のペインで決める（アクティブなペインは替えない。M4-173）
+        Using UsePane(PaneOf(sender))
+            Dim point As Point = ItemList.PointToClient(New Point(e.X, e.Y))
+            ScrollListAtEdge(point)
+            Dim row As Integer
+            Dim place As DropPlace = ListDropPlace(point, row)
+            e.Effect = DropEffectAt(place, e)
+            SetListDropHighlight(If(e.Effect = DragDropEffects.None, -1, row))
+            DescribeDrop(place, e.Effect)
+            TrackDropImage(ItemList, e, place)
+        End Using
     End Sub
 
-    Private Sub ItemList_DragLeave(sender As Object, e As EventArgs) Handles ItemList1.DragLeave
-        EndDropOver()
+    Private Sub ItemList_DragLeave(sender As Object, e As EventArgs) Handles ItemList1.DragLeave, ItemList2.DragLeave, ItemList3.DragLeave
+        Using UsePane(PaneOf(sender))
+            EndDropOver()
+        End Using
     End Sub
 
-    Private Sub ItemList_DragDrop(sender As Object, e As DragEventArgs) Handles ItemList1.DragDrop
-        DropDragImage(e)
-        Dim row As Integer
-        AcceptDrop(ListDropPlace(ItemList.PointToClient(New Point(e.X, e.Y)), row), e)
+    Private Sub ItemList_DragDrop(sender As Object, e As DragEventArgs) Handles ItemList1.DragDrop, ItemList2.DragDrop, ItemList3.DragDrop
+        ' 落としたペインをアクティブにしてから受ける（名前を変えている間は替えられないが、そのときは落とす所がないので受けない。02 §5.1。M4-173）。
+        ' アクティブにしたペインを今のペインにするので、受ける処理の中でメニューを出しても、今のペインは入れ替わっていない
+        Dim pane As ExplorerPane = PaneOf(sender)
+        ActivatePane(pane)
+        Using UsePane(pane)
+            DropDragImage(e)
+            Dim row As Integer
+            AcceptDrop(ListDropPlace(ItemList.PointToClient(New Point(e.X, e.Y)), row), e)
+        End Using
     End Sub
 
     Private Sub BreadcrumbToolStrip_DragEnter(sender As Object, e As DragEventArgs) Handles BreadcrumbToolStrip.DragEnter

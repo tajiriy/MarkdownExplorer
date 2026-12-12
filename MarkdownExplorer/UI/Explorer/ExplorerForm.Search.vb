@@ -1560,7 +1560,7 @@ Partial Public Class ExplorerForm
     End Sub
 
     ''' <summary>検索ボックス・一覧からフォーカスが離れた。候補表示のまま、ほかの所（サイドバー・アドレスバーなど）を操作したら、フォルダ表示に戻る（02 §3.1 の表）。</summary>
-    Private Sub SearchOrList_Leave(sender As Object, e As EventArgs) Handles SearchBox.Leave, ItemList1.Leave
+    Private Sub SearchOrList_Leave(sender As Object, e As EventArgs) Handles SearchBox.Leave, ItemList1.Leave, ItemList2.Leave, ItemList3.Leave
         ' 検索ボックスを離れたら（一覧で別の項目を選ぶなど）、Enter で待っていた項目は開かない
         If sender Is SearchBox Then _openWhenReady = False
         ' フォーカスの移り先は、この後で決まる

@@ -122,6 +122,7 @@ Partial Class ExplorerForm
         Me.SidebarRefreshTimer = New System.Windows.Forms.Timer(Me.components)
         Me.SearchDelayTimer = New System.Windows.Forms.Timer(Me.components)
         Me.SnippetTimer = New System.Windows.Forms.Timer(Me.components)
+        Me.PaneHeaderToolTip = New System.Windows.Forms.ToolTip(Me.components)
         Me.AddressCompletionList = New System.Windows.Forms.ListBox()
         Me.AddressCompletionTimer = New System.Windows.Forms.Timer(Me.components)
         Me.PreviewReloadTimer = New System.Windows.Forms.Timer(Me.components)
@@ -1459,4 +1460,5 @@ Partial Class ExplorerForm
     Friend WithEvents PaneThreeStackItem As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents PaneLayoutSeparator As System.Windows.Forms.ToolStripSeparator
     Friend WithEvents SwapPanesItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents PaneHeaderToolTip As System.Windows.Forms.ToolTip
 End Class

@@ -120,7 +120,13 @@ Public Class ExplorerForm
         Next
     End Sub
 
-    ''' <summary><see cref="UsePane"/> の戻り値（Dispose で前の今のペインに戻す）。</summary>
+    ''' <summary>
+    ''' <see cref="UsePane"/> の入れ替えの深さ（0 なら入れ替えの外で、今のペインはアクティブなペイン。入れ替えの中でアクティブなペインを替えたら、いちばん外の
+    ''' 入れ替えを戻すときにアクティブなペインにする。M4-173）。
+    ''' </summary>
+    Private _paneScopeDepth As Integer
+
+    ''' <summary><see cref="UsePane"/> の戻り値（Dispose で前の今のペインに戻す。いちばん外なら、そのときのアクティブなペインに戻す）。</summary>
     Private NotInheritable Class PaneScope
         Implements IDisposable
 
@@ -132,12 +138,14 @@ Public Class ExplorerForm
             _owner = owner
             _previous = owner._pane
             owner._pane = pane
+            owner._paneScopeDepth += 1
         End Sub
 
         Public Sub Dispose() Implements IDisposable.Dispose
             If _disposed Then Return
             _disposed = True
-            _owner._pane = _previous
+            _owner._paneScopeDepth -= 1
+            _owner._pane = If(_owner._paneScopeDepth = 0, _owner.ActivePane, _previous)
         End Sub
     End Class
 
@@ -1177,8 +1185,9 @@ Public Class ExplorerForm
     ''' <summary>
     ''' 一覧の中クリック。フォルダは新しいタブ（後ろ。M4-20）で開き、Markdown は新しいビューワで開く（02 §5.3・§7.3。M2-50）。ほかのファイルには何もしない。
     ''' </summary>
-    Private Sub ItemList_MouseUp(sender As Object, e As MouseEventArgs) Handles ItemList1.MouseUp
-        If e.Button <> MouseButtons.Middle Then Return
+    Private Sub ItemList_MouseUp(sender As Object, e As MouseEventArgs) Handles ItemList1.MouseUp, ItemList2.MouseUp, ItemList3.MouseUp
+        ' ボタンを押したときにアクティブにしている（名前を変えていて替えられなかったペインでは開かない。M4-173）
+        If e.Button <> MouseButtons.Middle OrElse PaneOf(sender) IsNot ActivePane Then Return
         Dim hit As ListViewHitTestInfo = ItemList.HitTest(e.Location)
         If hit.Item Is Nothing Then Return
         OpenIndexElsewhere(hit.Item.Index, newTab:=True)
@@ -1326,14 +1335,20 @@ Public Class ExplorerForm
     ''' 選択が変わった（M1-26）。仮想リストでは、Shift での範囲の選択は VirtualItemsSelectionRangeChanged だけで届くので、両方を受ける。
     ''' 1 回の操作で何度も届くので、まとめて 1 回だけ数え直す。
     ''' </summary>
-    Private Sub ItemList_SelectedIndexChanged(sender As Object, e As EventArgs) Handles ItemList1.SelectedIndexChanged
-        ScheduleSelectionUpdate()
+    Private Sub ItemList_SelectedIndexChanged(sender As Object, e As EventArgs) Handles ItemList1.SelectedIndexChanged, ItemList2.SelectedIndexChanged, ItemList3.SelectedIndexChanged
+        ' アクティブでないペインの選択の変化（読み直して選択を戻したなど）は、ステータスバー・プレビューに映さない（アクティブにもしない。02 §5.1。M4-173）
+        If PaneOf(sender) Is ActivePane Then ScheduleSelectionUpdate()
     End Sub
 
-    Private Sub ItemList_VirtualItemsSelectionRangeChanged(sender As Object, e As ListViewVirtualItemsSelectionRangeChangedEventArgs) Handles ItemList1.VirtualItemsSelectionRangeChanged
+    Private Sub ItemList_VirtualItemsSelectionRangeChanged(sender As Object, e As ListViewVirtualItemsSelectionRangeChangedEventArgs) Handles ItemList1.VirtualItemsSelectionRangeChanged, ItemList2.VirtualItemsSelectionRangeChanged, ItemList3.VirtualItemsSelectionRangeChanged
+        Dim pane As ExplorerPane = PaneOf(sender)
         ' Shift+クリック・全選択の範囲に入った見出しの行（候補表示・範囲の知らせ）は選ばない（M1-98）
-        If e.IsSelected Then DeselectHeaderRows(e.StartIndex, e.EndIndex)
-        ScheduleSelectionUpdate()
+        If e.IsSelected Then
+            Using UsePane(pane)
+                DeselectHeaderRows(e.StartIndex, e.EndIndex)
+            End Using
+        End If
+        If pane Is ActivePane Then ScheduleSelectionUpdate()
     End Sub
 
     Private Sub ScheduleSelectionUpdate()
@@ -2269,7 +2284,9 @@ Public Class ExplorerForm
     ''' 列見出しのクリックで並べ替える（M1-13）。同じ列なら向きを変える。別の列は昇順から（更新日時だけは、新しいものを探すことが多いので新しい順から）。
     ''' フォルダは、どの順でもファイルより前に置く（<see cref="FolderSort"/>）。
     ''' </summary>
-    Private Sub ItemList_ColumnClick(sender As Object, e As ColumnClickEventArgs) Handles ItemList1.ColumnClick
+    Private Sub ItemList_ColumnClick(sender As Object, e As ColumnClickEventArgs) Handles ItemList1.ColumnClick, ItemList2.ColumnClick, ItemList3.ColumnClick
+        ' 列の見出しは一覧のボタンの押下として届かないので、ここでそのペインをアクティブにする（名前を変えている間は並べ替えない。02 §5.1。M4-173）
+        If Not ActivatePane(PaneOf(sender)) Then Return
         ' 検索結果は、すべての一致から列の順で選び直す（M1-85a）
         If IsShowingResults Then
             SortResultsBy(ItemList.Columns(e.Column))
@@ -2395,8 +2412,9 @@ Public Class ExplorerForm
     ''' （複数を選んでいても、アプリをまとめて起こさない。07 §1 #12）。Ctrl・Shift・Alt を押しているときは何もしない
     ''' （検索結果の Ctrl+Enter〔場所を開く〕は ProcessCmdKey で受ける〔M1-89〕。Shift+Enter は M3-20、Alt+Enter は M3-22 で割り当てる。03 §5.2）。
     ''' </summary>
-    Private Sub ItemList_ItemActivate(sender As Object, e As EventArgs) Handles ItemList1.ItemActivate
-        If ModifierKeys <> Keys.None Then Return
+    Private Sub ItemList_ItemActivate(sender As Object, e As EventArgs) Handles ItemList1.ItemActivate, ItemList2.ItemActivate, ItemList3.ItemActivate
+        ' ボタン・フォーカスでアクティブにしている（替えられなかったペインでは開かない。M4-173）
+        If ModifierKeys <> Keys.None OrElse PaneOf(sender) IsNot ActivePane Then Return
         OpenFocusedSelection()
     End Sub
 

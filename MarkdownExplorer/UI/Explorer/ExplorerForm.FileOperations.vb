@@ -261,8 +261,12 @@ Partial Public Class ExplorerForm
 
     ''' <summary>一覧の上で名前を編集しているか（編集の窓があるときだけ。編集の印が残っていても、窓がなければ編集していない）。</summary>
     Private Function IsRenaming() As Boolean
-        Return _renaming IsNot Nothing AndAlso ItemList.IsHandleCreated AndAlso NativeMethods.GetListViewEditControl(ItemList.Handle) <> IntPtr.Zero
+        Dim list As ListView = If(_renamePane Is Nothing, ItemList, _renamePane.List)
+        Return _renaming IsNot Nothing AndAlso list.IsHandleCreated AndAlso NativeMethods.GetListViewEditControl(list.Handle) <> IntPtr.Zero
     End Function
+
+    ''' <summary>名前を編集しているペイン（編集している間はアクティブなペインを替えないので、ふだんはアクティブなペイン。M4-173）。</summary>
+    Private _renamePane As ExplorerPane
 
     ''' <summary>名前を変えている項目（確定してから変え終えるまで。M4-102）。</summary>
     Private NotInheritable Class PendingRename
@@ -525,6 +529,7 @@ Partial Public Class ExplorerForm
     ''' <summary>target の行の名前を、一覧の上で編集し始める（始められなければ False）。</summary>
     Private Function StartRename(target As RenameTarget) As Boolean
         _renaming = target
+        _renamePane = _pane
         ItemList.LabelEdit = True
         ItemList.EnsureVisible(target.Index)
         ItemList.Items(target.Index).BeginEdit()
@@ -562,14 +567,23 @@ Partial Public Class ExplorerForm
     End Function
 
     ''' <summary>F2 で始めた編集だけを通す。名前は、拡張子の前までを選んだ状態にする（標準エクスプローラと同じ。02 §5.4）。</summary>
-    Private Sub ItemList_BeforeLabelEdit(sender As Object, e As LabelEditEventArgs) Handles ItemList1.BeforeLabelEdit
+    Private Sub ItemList_BeforeLabelEdit(sender As Object, e As LabelEditEventArgs) Handles ItemList1.BeforeLabelEdit, ItemList2.BeforeLabelEdit, ItemList3.BeforeLabelEdit
+        ' 編集を始めた一覧のペインで確かめる（M4-173）
+        Using UsePane(PaneOf(sender))
+            BeforeListLabelEdit(e)
+        End Using
+    End Sub
+
+    Private Sub BeforeListLabelEdit(e As LabelEditEventArgs)
+        Dim list As ListView = ItemList
         Dim target As RenameTarget = _renaming
+        If target IsNot Nothing AndAlso _renamePane IsNot _pane Then target = Nothing
         If target Is Nothing OrElse e.Item <> target.Index OrElse Not String.Equals(ItemPathAt(e.Item), target.Path, StringComparison.OrdinalIgnoreCase) Then
             ' F2 で始めたものでない（編集の印が残っていて、一覧の中身が替わっていたときも。見えている項目と違うものの名前を変えない）
             e.CancelEdit = True
             If target IsNot Nothing Then
                 _renaming = Nothing
-                BeginInvoke(New MethodInvoker(Sub() If _renaming Is Nothing Then ItemList.LabelEdit = False))
+                BeginInvoke(New MethodInvoker(Sub() If _renaming Is Nothing Then list.LabelEdit = False))
             End If
             Return
         End If
@@ -577,7 +591,7 @@ Partial Public Class ExplorerForm
         Dim length As Integer = FileNameRules.StemLength(target.Name, target.IsFolder)
         BeginInvoke(New MethodInvoker(
             Sub()
-                If _renaming Is target Then NativeMethods.SelectListViewEditText(ItemList.Handle, length)
+                If _renaming Is target Then NativeMethods.SelectListViewEditText(list.Handle, length)
             End Sub))
     End Sub
 
@@ -586,7 +600,9 @@ Partial Public Class ExplorerForm
     ''' 名前・長すぎる名前）を通れば、変え終えるのを待たずに一覧のその行に出す（02 §5.4。M4-102。一覧が編集の窓を閉じて行を描き直すときには、もう新しい
     ''' 名前が出る）。編集の通知の中では一覧の形を変えないので、名前を変えるのは通知の後。
     ''' </summary>
-    Private Sub ItemList_AfterLabelEdit(sender As Object, e As LabelEditEventArgs) Handles ItemList1.AfterLabelEdit
+    Private Sub ItemList_AfterLabelEdit(sender As Object, e As LabelEditEventArgs) Handles ItemList1.AfterLabelEdit, ItemList2.AfterLabelEdit, ItemList3.AfterLabelEdit
+        ' 編集した一覧（終えた後の名前の変更は、終えたときのアクティブなペインで扱う。項目はパスで決まる。04 §3。M4-173）
+        Dim list As ListView = PaneOf(sender).List
         Dim target As RenameTarget = _renaming
         _renaming = Nothing
         e.CancelEdit = True
@@ -601,7 +617,7 @@ Partial Public Class ExplorerForm
             End If
             BeginInvoke(New MethodInvoker(
                 Sub()
-                    If _renaming Is Nothing Then ItemList.LabelEdit = False
+                    If _renaming Is Nothing Then list.LabelEdit = False
                     CommitNewZipItem(target, label, shown)
                 End Sub))
             Return
@@ -616,7 +632,7 @@ Partial Public Class ExplorerForm
         BeginInvoke(New MethodInvoker(
             Sub()
                 ' すぐに次の F2 で編集を始めていたら、その編集のために残す
-                If _renaming Is Nothing Then ItemList.LabelEdit = False
+                If _renaming Is Nothing Then list.LabelEdit = False
                 If target IsNot Nothing AndAlso label IsNot Nothing Then
                     CommitRename(target, label, shown)
                 Else
@@ -1013,9 +1029,13 @@ Partial Public Class ExplorerForm
     ''' 標準エクスプローラと同じ）。未接続の行を含むなら、リンクだけ（サイドバーへのピン留めはできる）。落とした先が移したら、索引と表示を直す。
     ''' アプリの中（一覧のフォルダの行・パンくず・ほかのエクスプローラウィンドウ）に落としたときは、受けた側が移す（ExplorerForm.Drop.vb。M4-156）。
     ''' </summary>
-    Private Sub ItemList_ItemDrag(sender As Object, e As ItemDragEventArgs) Handles ItemList1.ItemDrag
+    Private Sub ItemList_ItemDrag(sender As Object, e As ItemDragEventArgs) Handles ItemList1.ItemDrag, ItemList2.ItemDrag, ItemList3.ItemDrag
         ' ドラッグしたら、名前のクリックでの名前の変更を始めない（M4-103）
         CancelClickRename()
+        ' 渡すのは、ボタンを押したときにアクティブにしたペインの項目（ほかのペインに落とすと、そのペインがアクティブになるので、戻った後の処理は渡したペインに
+        ' 当てる。04 §3。M4-173）
+        Dim source As ExplorerPane = PaneOf(sender)
+        If source IsNot ActivePane Then Return
         If e.Button <> MouseButtons.Left OrElse ItemList.SelectedIndices.Count = 0 OrElse IsRenaming() Then Return
         ' zip の中の項目はドラッグできない（02 §5.6。M4-106）
         If RefuseInZipView(ZipCutNotice) Then Return
@@ -1032,7 +1052,7 @@ Partial Public Class ExplorerForm
         Dim held As List(Of String) = If((allowed And DragDropEffects.Move) <> 0, BeginRelocation(operable), Nothing)
         Dim effect As DragDropEffects
         Try
-            effect = ItemList.DoDragDrop(New DataObject(DataFormats.FileDrop, paths.ToArray()), allowed)
+            effect = source.List.DoDragDrop(New DataObject(DataFormats.FileDrop, paths.ToArray()), allowed)
         Finally
             ' ドラッグが例外で終わっても、外した監視を張り直す
             If held IsNot Nothing Then PostToUi(Sub() EndRelocation(held, rewatch:=True))
@@ -1041,7 +1061,9 @@ Partial Public Class ExplorerForm
         ' 取り消しと見分けられない）。元のフォルダを索引に反映し（親の直下を列挙し直すだけなので、移っていなければ何も変わらない）、表示を直す
         If (allowed And DragDropEffects.Move) = 0 OrElse effect = DragDropEffects.Copy OrElse effect = DragDropEffects.Link OrElse IsDisposed Then Return
         ReflectInIndex(operable.Select(Function(path) FolderPath.GetParent(path)))
-        AfterFileOperation(operable)
+        Using UsePane(source)
+            AfterFileOperation(operable)
+        End Using
     End Sub
 
     ''' <summary>sources をフォルダ target へ移したときの、元のパスと移した先のパス（<see cref="FollowRelocation"/> に渡す）。</summary>

@@ -63,6 +63,7 @@ Partial Public Class ExplorerForm
         TabBar.InsertTab(0, New TabStripItem("", Nothing, CurrentTab))
         TabBar.SelectedIndex = 0
         UpdateTabTitle()
+        UpdatePaneHeaders()
     End Sub
 
     ''' <summary>
@@ -87,7 +88,10 @@ Partial Public Class ExplorerForm
         End If
         ' ペインの見出しも同じ（番号を付ける。ペインが 2 つ以上のときだけ見える。02 §5.1。M4-172）
         _pane.Header.Text = String.Format("{0}: {1}{2}", PositionOf(_pane) + 1, title, _pane.HeaderNote)
-        _pane.HeaderTip = tip
+        If Not String.Equals(_pane.HeaderTip, tip, StringComparison.Ordinal) Then
+            _pane.HeaderTip = tip
+            PaneHeaderToolTip.SetToolTip(_pane.Header, tip)
+        End If
         _pane.List.AccessibleName = String.Format("ペイン {0}: {1}", PositionOf(_pane) + 1, title)
         ' タブの名前は、アクティブなペインのもの
         If Not IsActivePane Then Return
@@ -234,6 +238,9 @@ Partial Public Class ExplorerForm
     Private Sub ShowTab(tab As ExplorerTab)
         _tabList.Select(tab)
         TabBar.SelectedIndex = _tabList.IndexOf(tab)
+        ' 今のペインは、そのタブのアクティブなペイン（タブごとに位置が違う。M4-173）
+        If _paneScopeDepth = 0 Then _pane = ActivePane
+        UpdatePaneHeaders()
         Dim pane As PaneTab = tab.ActivePane
         Dim saved As TabSearchState = If(pane.SavedSearch, NewTabSearch())
         pane.SavedSearch = Nothing

@@ -41,6 +41,11 @@ Partial Public Class ExplorerForm
                 Return Sub() CloseTab(CurrentTab)
             Case Keys.Control Or Keys.T
                 Return AddressOf OpenNewTab
+            Case Keys.F6, Keys.Shift Or Keys.F6
+                ' 次／前のペイン（ペインが 1 つなら何もしない。02 §5.1。M4-173）
+                If CurrentTab.Panes.Count < 2 Then Return Nothing
+                Dim forward As Boolean = keyData = Keys.F6
+                Return Sub() ActivateAdjacentPane(forward)
             Case Keys.Control Or Keys.Tab, Keys.Control Or Keys.PageDown
                 Return Sub() SwitchToAdjacentTab(True)
             Case Keys.Control Or Keys.Shift Or Keys.Tab, Keys.Control Or Keys.PageUp
@@ -139,8 +144,11 @@ Partial Public Class ExplorerForm
     ''' 1 件ずつの選択の変更（クリック・Ctrl+クリック・Shift+↓ など）でも、見出しの行は選ばない（範囲の変更は VirtualItemsSelectionRangeChanged で外す。
     ''' 見出しの行は「選べず、開けない」。07 §1 #75）。
     ''' </summary>
-    Private Sub ItemList_ItemSelectionChanged(sender As Object, e As ListViewItemSelectionChangedEventArgs) Handles ItemList1.ItemSelectionChanged
-        If e.IsSelected Then DeselectHeaderRows(e.ItemIndex, e.ItemIndex)
+    Private Sub ItemList_ItemSelectionChanged(sender As Object, e As ListViewItemSelectionChangedEventArgs) Handles ItemList1.ItemSelectionChanged, ItemList2.ItemSelectionChanged, ItemList3.ItemSelectionChanged
+        If Not e.IsSelected Then Return
+        Using UsePane(PaneOf(sender))
+            DeselectHeaderRows(e.ItemIndex, e.ItemIndex)
+        End Using
     End Sub
 
     ''' <summary>検索結果・候補の表示で、start〜finish に入った見出しの行（候補表示の「よく使う」など）の選択を外す。フォルダ表示では何もしない。</summary>
