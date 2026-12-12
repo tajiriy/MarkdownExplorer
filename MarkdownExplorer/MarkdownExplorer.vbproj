@@ -123,6 +123,7 @@
     <Compile Include="My Project\AssemblyInfo.vb" />
     <Compile Include="Platform\DiskSpace.vb" />
     <Compile Include="Platform\DropPayload.vb" />
+    <Compile Include="Platform\DropTargetHelper.vb" />
     <Compile Include="Platform\EditingNativeMethods.vb" />
     <Compile Include="Platform\FileAttributesReader.vb" />
     <Compile Include="Platform\FileClipboard.vb" />

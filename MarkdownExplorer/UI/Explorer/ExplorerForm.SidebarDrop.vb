@@ -64,6 +64,7 @@ Partial Public Class ExplorerForm
         Finally
             SetSidebarDropHighlight(highlight)
             DescribeDrop(If(e.Effect = DragDropEffects.None, Nothing, place), e.Effect)
+            TrackDropImage(SidebarTree, e, place)
         End Try
     End Sub
 
@@ -76,6 +77,7 @@ Partial Public Class ExplorerForm
     ''' （一覧と同じ。<see cref="AcceptDrop"/>。M4-158）。
     ''' </summary>
     Private Sub SidebarTree_DragDrop(sender As Object, e As DragEventArgs) Handles SidebarTree.DragDrop
+        DropDragImage(e)
         Dim node As TreeNode = SidebarTree.GetNodeAt(SidebarTree.PointToClient(New Point(e.X, e.Y)))
         Dim dragged As TreeNode = DraggedSidebarNode(e.Data)
         If dragged IsNot Nothing Then

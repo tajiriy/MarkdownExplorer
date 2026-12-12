@@ -7,8 +7,8 @@ Imports MarkdownExplorer.Platform
 
 ' エクスプローラウィンドウへのドロップ（02 §5.4 の「アプリへのドロップ」・§5.1・§5.6。04 §9・§14。M4-156）: 一覧（表示中のフォルダ・フォルダの行・zip の中の
 ' 表示）と、アドレスバーのパンくずの階層が、ほかのアプリ・アプリの中からのドラッグを、コピー・移動・ショートカットの作成として受ける。実体のないもの（メール
-' など）と画像も受ける（受け取りは ExplorerForm.Receive.vb）。サイドバー（ExplorerForm.SidebarDrop.vb。M4-158）も同じ決まりを使う。XML コメントは ExplorerForm.vb の
-' 側にだけ書く（部分クラスでは 1 つだけ）。
+' など）と画像も受ける（受け取りは ExplorerForm.Receive.vb）。サイドバー（ExplorerForm.SidebarDrop.vb。M4-158）も同じ決まりを使う。元のアプリがドラッグの絵を
+' 渡すときは、絵と添え書きを出す（Platform.DropTargetHelper。M4-162）。XML コメントは ExplorerForm.vb の側にだけ書く（部分クラスでは 1 つだけ）。
 Partial Public Class ExplorerForm
 
     ''' <summary>一覧の上下の端へ寄せている間に、1 行ずつ送る間隔（ミリ秒）。</summary>
@@ -40,6 +40,14 @@ Partial Public Class ExplorerForm
 
     ''' <summary>端へ寄せて最後に 1 行送った時刻（UTC）。</summary>
     Private _dropScrollTime As DateTime
+
+    ''' <summary>元のアプリが渡すドラッグの絵と添え書きを出す OS の部品（最初のドラッグで作る。M4-162）。</summary>
+    Private _dropImage As DropTargetHelper
+
+    ''' <summary>ドラッグの絵に入ったと知らせた落とす所（出た・落としたら Nothing）と、そのときのデータ、最後に知らせた動き。</summary>
+    Private _dropImageTarget As Control
+    Private _dropImageData As IDataObject
+    Private _dropImageEffect As DragDropEffects
 
     ''' <summary>落とすと入る先（ふだんのフォルダか、表示中の zip の中のフォルダ）。</summary>
     Private NotInheritable Class DropPlace
@@ -87,6 +95,7 @@ Partial Public Class ExplorerForm
         e.Effect = DropEffectAt(place, e)
         SetListDropHighlight(If(e.Effect = DragDropEffects.None, -1, row))
         DescribeDrop(place, e.Effect)
+        TrackDropImage(ItemList, e, place)
     End Sub
 
     Private Sub ItemList_DragLeave(sender As Object, e As EventArgs) Handles ItemList.DragLeave
@@ -94,6 +103,7 @@ Partial Public Class ExplorerForm
     End Sub
 
     Private Sub ItemList_DragDrop(sender As Object, e As DragEventArgs) Handles ItemList.DragDrop
+        DropDragImage(e)
         Dim row As Integer
         AcceptDrop(ListDropPlace(ItemList.PointToClient(New Point(e.X, e.Y)), row), e)
     End Sub
@@ -110,6 +120,7 @@ Partial Public Class ExplorerForm
         e.Effect = DropEffectAt(place, e)
         SetBreadcrumbDropHighlight(If(e.Effect = DragDropEffects.None, Nothing, button))
         DescribeDrop(place, e.Effect)
+        TrackDropImage(BreadcrumbToolStrip, e, place)
     End Sub
 
     Private Sub BreadcrumbToolStrip_DragLeave(sender As Object, e As EventArgs) Handles BreadcrumbToolStrip.DragLeave
@@ -117,6 +128,7 @@ Partial Public Class ExplorerForm
     End Sub
 
     Private Sub BreadcrumbToolStrip_DragDrop(sender As Object, e As DragEventArgs) Handles BreadcrumbToolStrip.DragDrop
+        DropDragImage(e)
         Dim button As ToolStripButton = Nothing
         AcceptDrop(BreadcrumbDropPlace(BreadcrumbToolStrip.PointToClient(New Point(e.X, e.Y)), button), e)
     End Sub
@@ -508,7 +520,72 @@ Partial Public Class ExplorerForm
         SetSidebarDropHighlight(Nothing)
         _dropHoverNode = Nothing
         RestoreDropMessage()
+        LeaveDropImage()
         _dropPayload = Nothing
+    End Sub
+
+    ' ---- ドラッグの絵と添え書き（02 §5.4。M4-162） ----
+
+    ''' <summary>
+    ''' 落とす所 target の上をドラッグしている（DragOver の終わりに呼ぶ。e.Effect は決めた動き）。元のアプリがドラッグの絵を渡していれば、絵を出し、その下に
+    ''' 「&lt;入る先の名前&gt; へ移動」などの添え書きを出す（落とせない・入る先のない所では消す）。落とす所を移ったら、入ったと知らせ直す。
+    ''' </summary>
+    Private Sub TrackDropImage(target As Control, e As DragEventArgs, place As DropPlace)
+        Try
+            If _dropImage Is Nothing Then _dropImage = New DropTargetHelper(AppServices.Log)
+            _dropImage.Describe(e.Data, e.Effect, If(place Is Nothing OrElse e.Effect = DragDropEffects.None, Nothing, place.Label))
+            Dim point As New Point(e.X, e.Y)
+            If _dropImageTarget IsNot target Then
+                If _dropImageTarget IsNot Nothing Then _dropImage.DragLeave()
+                _dropImage.DragEnter(target, e.Data, point, e.Effect)
+                _dropImageTarget = target
+                _dropImageData = e.Data
+            Else
+                _dropImage.DragOver(point, e.Effect)
+            End If
+            _dropImageEffect = e.Effect
+        Catch ex As Exception When IsDropImageFailure(ex)
+            ' 絵が出ないだけ（OLE の呼び出しの中なので、外へ出さない）
+            AppServices.Log.Write(LogLevel.Debug, "ドラッグの絵を出せなかった", ex)
+        End Try
+    End Sub
+
+    ''' <summary>ドラッグの絵と添え書きを出す OS の部品・元のデータの呼び出しの失敗（絵が出ないだけ。記録して続ける）。</summary>
+    Private Shared Function IsDropImageFailure(ex As Exception) As Boolean
+        Return TypeOf ex Is Runtime.InteropServices.ExternalException OrElse TypeOf ex Is Runtime.InteropServices.MarshalDirectiveException OrElse
+               TypeOf ex Is InvalidCastException OrElse TypeOf ex Is InvalidOperationException OrElse TypeOf ex Is NotImplementedException OrElse
+               TypeOf ex Is ArgumentException
+    End Function
+
+    ''' <summary>落とした（DragDrop の初めに呼ぶ。ドラッグの絵を消す。右ボタンのメニューを出す前に消えるように）。</summary>
+    Private Sub DropDragImage(e As DragEventArgs)
+        If _dropImageTarget Is Nothing Then Return
+        _dropImageTarget = Nothing
+        _dropImageData = Nothing
+        Try
+            _dropImage.Drop(e.Data, New Point(e.X, e.Y), _dropImageEffect)
+        Catch ex As Exception When IsDropImageFailure(ex)
+            AppServices.Log.Write(LogLevel.Debug, "ドラッグの絵を消せなかった", ex)
+        End Try
+    End Sub
+
+    ''' <summary>落とす所を出た（添え書きを消してから、ドラッグの絵に出たと知らせる。ほかのアプリの上で、こちらの添え書きが残らないように）。</summary>
+    Private Sub LeaveDropImage()
+        If _dropImageTarget Is Nothing Then Return
+        Dim data As IDataObject = _dropImageData
+        _dropImageTarget = Nothing
+        _dropImageData = Nothing
+        Try
+            _dropImage.ClearDescription(data)
+        Catch ex As Exception When IsDropImageFailure(ex)
+            AppServices.Log.Write(LogLevel.Debug, "ドラッグの添え書きを消せなかった", ex)
+        End Try
+        ' 添え書きを消せなくても、絵は消す
+        Try
+            _dropImage.DragLeave()
+        Catch ex As Exception When IsDropImageFailure(ex)
+            AppServices.Log.Write(LogLevel.Debug, "ドラッグの絵を消せなかった", ex)
+        End Try
     End Sub
 
 End Class

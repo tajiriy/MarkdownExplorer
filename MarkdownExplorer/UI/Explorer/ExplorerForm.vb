@@ -2345,6 +2345,7 @@ Public Class ExplorerForm
         WatchRefreshTimer.Stop()
         StopWatching()
         StopTreeWatchers()
+        If _dropImage IsNot Nothing Then _dropImage.Dispose()
         If _previewReload IsNot Nothing Then _previewReload.Dispose()
         If _breadcrumbMenuCancellation IsNot Nothing Then _breadcrumbMenuCancellation.Cancel()
         If _fileIconLoader IsNot Nothing Then _fileIconLoader.Dispose()
