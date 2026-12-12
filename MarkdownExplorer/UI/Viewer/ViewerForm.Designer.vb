@@ -271,7 +271,7 @@ Partial Class ViewerForm
         '
         Me.UserStyleEditItem.Name = "UserStyleEditItem"
         Me.UserStyleEditItem.Size = New System.Drawing.Size(220, 22)
-        Me.UserStyleEditItem.Text = "独自スタイルを編集"
+        Me.UserStyleEditItem.Text = "独自スタイルを編集..."
         '
         'UserStyleAddItem
         '

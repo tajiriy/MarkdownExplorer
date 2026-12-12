@@ -177,17 +177,16 @@ Partial Class ViewerForm
         End If
     End Function
 
-    ''' <summary>「独自スタイルを編集」: 選んでいる独自スタイルを外部エディタで開く。</summary>
+    ''' <summary>「独自スタイルを編集...」: 選んでいる独自スタイルをスタイルエディタで開く（02 §7.8.1。M4-140）。</summary>
     Private Async Sub UserStyleEditItem_Click(sender As Object, e As EventArgs) Handles UserStyleEditItem.Click
         Dim name As String = SelectedUserStyleName()
         If name Is Nothing Then Return
         Try
-            Dim problem As String = Await UserStyleCommands.EditAsync(AppliedStylesFolder(), name)
-            If problem IsNot Nothing AndAlso Not IsDisposed Then MessageLabel.Text = problem
+            Await StyleEditorForm.OpenAsync(Me, AppliedStylesFolder(), name)
         Catch ex As Exception
             ' 想定外（記録して知らせる。Async Sub の外へ出さない）
-            AppServices.Log.Write(LogLevel.Error, "ビューワ: 独自スタイルを編集に開けなかった", ex)
-            If Not IsDisposed Then MessageLabel.Text = "独自スタイルを開けませんでした（ログを確認してください）"
+            AppServices.Log.Write(LogLevel.Error, "ビューワ: 独自スタイルをスタイルエディタで開けなかった", ex)
+            If Not IsDisposed Then MessageLabel.Text = "独自スタイルをスタイルエディタで開けませんでした（ログを確認してください）"
         End Try
     End Sub
 

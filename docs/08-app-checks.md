@@ -58,6 +58,8 @@ $result.Stop.RealDataUnchanged   # False なら、ユーザーに報告する
 | CheckBox・RadioButton の状態 | `Get-MsaaInfo`（Checked） | BM_GETCHECK はいつも 0 を返す |
 | タブのページ | `Select-UiaTab` | TCM_GETITEMRECT などをほかのプロセスへ送ると、アプリが何も残さずに落ちる（WM_USER 以上のメッセージはポインタが渡らない。2026-12-08） |
 | ツールバーのボタン・メニューの項目・ToolStrip の一覧 | `Send-PostedClickAtScreen`（画像の座標から、いちばん深い子の窓へクリックを送る）。ToolStripDropDown の一覧は、題が空で、クラスが `WindowsForms10.Window.20808...` のトップレベルの窓になる | モーダルのダイアログを開くメニューの項目に UIA の Invoke を使うと、ダイアログが閉じるまで止まり、時間切れになる |
+| 前面でない窓のツールバーのボタン・ドロップダウンの項目 | ツールバー（ToolStrip）の窓を `Find-ChildWindow` で探し、`Send-PostedClick`（クライアント座標。位置は画像で測る）。一覧（ToolStripDropDown）が出ないことがあるので、出なければもう一度押す。一覧の項目は `Find-UiaElement -Root <一覧の窓> -Name` で位置を取り、一覧の窓へ `Send-PostedClick`（画面の座標から一覧の窓の左上を引く）（M4-140） | `Send-PostedClickAtScreen` は、その位置に利用者の窓が重なっていると止まる |
+| PropertyGrid の値 | 値の列（`PropertyGridView` の窓の右側）を `Send-PostedClick` すると入力欄（子の EDIT）が出る。`Set-ControlText` で入れ、入力欄へ WM_KEYDOWN・WM_KEYUP（VK_RETURN）を `PostMessageW` で送ると確定する。行の高さは画像で測る（表示スケール 150% で 26px）（M4-140） | 受け付けない値で確定すると「プロパティ値が無効です」のモーダルのダイアログが出て、同じ UI スレッドのほかの窓（ビューワのツールバーなど）も押せなくなる |
 | 一覧（ListView） | 行は `Send-PostedClick`（前面でなくても選べる。行の位置は画像で測る。表示スケール 150% の PC で、詳細表示の行 n〔0 から〕は y = 46 + 33 × n）。選んでいる行の番号は `Get-ListViewInfo`（クリックの後に確かめる） | 一覧は仮想モードなので UIA に項目が出ない。LVM_GETITEMTEXT・LVM_GETITEMRECT はポインタを渡すので使わない（落ちる） |
 | サイドバー・ファイルパネルのツリー | ▸ とアイコンには `Send-PostedClick` が効く。行の文字は `Get-TreeRowPoint` + `Send-RealClick`（本物のクリック）か、ツリーにフォーカスを置いて Home・↓ のキー。選択が動いたかは `Get-TreeViewInfo` の Caret を前後で比べる | 行の文字へのメッセージのクリックでは NodeMouseClick が起きない（comctl32 のドラッグの判定）。行は UIA にも MSAA の子にも出ない |
 | キー | `Set-AppForeground` → 部品の空いた所を `Send-PostedClick` → `Get-FocusedHandle` で確かめる → `Send-Keys`（本物のキー）。Ctrl などのない 1 つのキー（一覧の F2・名前の欄の Esc）は、部品へ WM_KEYDOWN・WM_KEYUP をメッセージで送ると、前面でなくても効く（M4-136） | UIA の SetFocus は WinForms では「フォーカスを受け取れない」で失敗する。メッセージで送る WM_KEYDOWN では Ctrl などが効かない |
@@ -75,6 +77,7 @@ $result.Stop.RealDataUnchanged   # False なら、ユーザーに報告する
 - **画像**: `Save-WindowImage`（PrintWindow。隠れていても撮れる。左端の黒い帯は窓の見えない枠）、`Save-ScreenImage`（画面から。前面で隠れていないこと）。
 - **ログ**: `Get-AppLog`・`Wait-AppLog`（`data\logs\yyyy-MM-dd.log`）。具体的な文で探す（「表示した」だけだと別の行にも当たる）。`-Pattern` は部分一致で、正規表現ではない（正規表現で探すときは `Get-AppLog -Session $s | Where-Object { $_ -match '...' }`。確かめの前の行数を覚えて `Select-Object -Skip` で新しい行だけを見る）。起動の後に必ず出るのは「プレビューの WebView2 を用意した」。フォルダの表示は Info のログに出ない。
 - **保存データ**: `@(Invoke-AppDbQuery ...)`（`app.db` を読み取り専用で引き、1 行ずつ返す。Python の sqlite3。SQL の文字は単一引用符で書く）。表: `pin`（alias）、`pin_group`（name）、`recent`（path, used_at）、`usage`（path, use_count）。利用の記録は、アプリを閉じた後に読むと確実。
+- **ボタンの押せる・押せない**: `(Get-MsaaInfo -Handle <ボタン>).State -band 1`（STATE_SYSTEM_UNAVAILABLE）が 0 なら押せる。道具が出していない `Get-WindowInfo`・`ConvertTo-Handle` は確認のスクリプトから呼べないので、題は `[MdxAppCheck.Win32]::TitleOf(<ハンドル>)`、ハンドルは `[IntPtr]` で扱う（M4-140）。
 - **窓と部品**: `Get-AppWindow`・`Find-ChildWindow`（WinForms の部品のクラスは `WindowsForms10.<種類>.app.0...` の形なので `'*SysTreeView32*'` のように書く）。`Show(owner)` で開いたフォームは、UIA ではデスクトップではなく持ち主の窓の子に出る。WinForms の独自の部品は、UIA では名前のない Pane になるので `Get-MsaaInfo` で読む。ContextMenuStrip の UIA の FindAll は、隠れた項目も返すので、画像で確かめる。
 - **UI スレッドの塞がり**: `Get-TreeViewInfo` などの SendMessage が返るまでの時間で測れる。道具の SendMessage は 5 秒で時間切れにして止める（`[MdxAppCheck.Win32]::TimeoutMs` で変えられる）。
 

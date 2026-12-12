@@ -72,6 +72,43 @@ Namespace Documents
             Return parsed
         End Function
 
+        ''' <summary>
+        ''' 全角の英数字・記号（U+FF01〜U+FF5E）と全角の空白を半角に、マイナス記号（U+2212）を <c>-</c> にする（画面で打った値を読む前。
+        ''' 02 §7.8.1 の「値」。M4-140）。
+        ''' </summary>
+        Public Shared Function ToHalfWidth(text As String) As String
+            If text Is Nothing Then Return ""
+            Dim chars As Char() = text.ToCharArray()
+            For index As Integer = 0 To chars.Length - 1
+                Dim code As Integer = AscW(chars(index))
+                If code >= &HFF01 AndAlso code <= &HFF5E Then
+                    chars(index) = ChrW(code - &HFF01 + &H21)
+                ElseIf code = &H3000 Then
+                    chars(index) = " "c
+                ElseIf code = &H2212 Then
+                    chars(index) = "-"c
+                End If
+            Next
+            Return New String(chars)
+        End Function
+
+        ''' <summary>
+        ''' 画面で打った数を読む（02 §7.8.1 の「値」。M4-140）。全角は半角にし、後ろの単位 unit（大文字小文字を区別しない）は省いてよい。空・数でない・
+        ''' 指数・<c>+</c> の符号・ほかの単位は Nothing。範囲に収めるのは値の側（<see cref="StyleEditorValues.SetNumber"/>）。
+        ''' </summary>
+        Public Shared Function ParseTypedNumber(text As String, unit As String) As Decimal?
+            Dim value As String = ToHalfWidth(text).Trim()
+            If unit IsNot Nothing AndAlso unit.Length > 0 AndAlso value.EndsWith(unit, StringComparison.OrdinalIgnoreCase) Then
+                value = value.Substring(0, value.Length - unit.Length).TrimEnd()
+            End If
+            Dim parsed As Decimal
+            If value.Length = 0 OrElse value.StartsWith("+", StringComparison.Ordinal) OrElse
+                Not Decimal.TryParse(value, NumberStyles.AllowDecimalPoint Or NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, parsed) Then
+                Return Nothing
+            End If
+            Return parsed
+        End Function
+
         ''' <summary>色を書く（不透明なら <c>#rrggbb</c>〔小文字〕、透明度があれば <c>rgba(r, g, b, a)</c>）。</summary>
         Public Shared Function FormatColor(color As StyleColor) As String
             If color.Equals(Transparent) Then Return "transparent"

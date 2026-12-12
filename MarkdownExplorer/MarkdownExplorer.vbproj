@@ -59,6 +59,8 @@
     <Reference Include="System.Data" />
     <Reference Include="System.Deployment" />
     <Reference Include="System.Drawing" />
+    <!-- スタイルエディタの色の欄の ColorEditor（M4-140） -->
+    <Reference Include="System.Drawing.Design" />
     <Reference Include="System.Windows.Forms" />
     <Reference Include="System.Xml" />
     <Reference Include="System.Core" />
@@ -343,6 +345,13 @@
     <Compile Include="UI\Settings\NewUserStyleForm.Designer.vb">
       <DependentUpon>NewUserStyleForm.vb</DependentUpon>
     </Compile>
+    <Compile Include="UI\Settings\StyleEditorForm.vb">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="UI\Settings\StyleEditorForm.Designer.vb">
+      <DependentUpon>StyleEditorForm.vb</DependentUpon>
+    </Compile>
+    <Compile Include="UI\Settings\StyleEditorGrid.vb" />
     <Compile Include="UI\Settings\AssociationSettingsPage.vb">
       <SubType>UserControl</SubType>
     </Compile>
@@ -475,6 +484,9 @@
     </EmbeddedResource>
     <EmbeddedResource Include="UI\Settings\NewUserStyleForm.resx">
       <DependentUpon>NewUserStyleForm.vb</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="UI\Settings\StyleEditorForm.resx">
+      <DependentUpon>StyleEditorForm.vb</DependentUpon>
     </EmbeddedResource>
     <EmbeddedResource Include="UI\Settings\AssociationSettingsPage.resx">
       <DependentUpon>AssociationSettingsPage.vb</DependentUpon>

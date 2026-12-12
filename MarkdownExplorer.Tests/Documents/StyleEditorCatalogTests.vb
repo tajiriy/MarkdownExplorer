@@ -208,6 +208,22 @@ Public Class StyleEditorCatalogTests
         Assert.IsNull(StyleValueText.ParseNumber("", "px"))
     End Sub
 
+    ''' <summary>画面で打った数は、全角でも読み、単位は省いてよい（ほかの単位・+ の符号・指数・空は読まない）。</summary>
+    <TestMethod>
+    Public Sub ParsesTypedNumbers()
+        Assert.AreEqual("60px #ff8800 -1.5 a", StyleValueText.ToHalfWidth("６０ｐｘ　＃ｆｆ８８００ −１．５ a"))
+        Assert.AreEqual("", StyleValueText.ToHalfWidth(Nothing))
+        Assert.AreEqual(60D, StyleValueText.ParseTypedNumber("６０ｐｘ", "px").Value)
+        Assert.AreEqual(60D, StyleValueText.ParseTypedNumber(" 60 PX ", "px").Value)
+        Assert.AreEqual(60D, StyleValueText.ParseTypedNumber("60", "px").Value)
+        Assert.AreEqual(1.5D, StyleValueText.ParseTypedNumber("1.5倍", "倍").Value)
+        Assert.AreEqual(-0.05D, StyleValueText.ParseTypedNumber("−０．０５ｅｍ", "em").Value)
+        Assert.AreEqual(1.8D, StyleValueText.ParseTypedNumber("1.8", "").Value)
+        For Each text As String In {"", "  ", "px", "16em", "+1", "1e2", "big", "1,5"}
+            Assert.IsNull(StyleValueText.ParseTypedNumber(text, "px"), text)
+        Next
+    End Sub
+
     <TestMethod>
     Public Sub FormatsAndParsesColors()
         Assert.AreEqual("#1a73e8", StyleValueText.FormatColor(New StyleColor(&H1A, &H73, &HE8)))
