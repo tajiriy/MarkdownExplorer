@@ -1279,7 +1279,8 @@ Partial Class ExplorerForm
         If path Is Nothing Then Return
         Dim folder As String = FolderPath.GetParent(path)
         If folder Is Nothing Then Return
-        If Not IsShowingResults OrElse String.Equals(folder, _watchedPath, StringComparison.OrdinalIgnoreCase) Then
+        ' 名前を変える・移す・消す途中のフォルダの下には張らない（Windows が祖先の名前の変更を断るため。02 §4.1。M4-159）
+        If Not IsShowingResults OrElse String.Equals(folder, _watchedPath, StringComparison.OrdinalIgnoreCase) OrElse IsRelocating(folder) Then
             _previewReload.StopWatching()
             Return
         End If

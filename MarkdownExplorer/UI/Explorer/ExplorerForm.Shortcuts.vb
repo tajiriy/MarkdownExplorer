@@ -94,9 +94,10 @@ Partial Public Class ExplorerForm
 
     ''' <summary>
     ''' F5（03 §5.1）。検索結果なら検索し直し、候補なら作り直す（M1-85・M1-86）。フォルダなら一覧を読み直し、索引にも反映する（読み直した後の閲覧時補正。
-    ''' 02 §2.5、M1-59）。
+    ''' 02 §2.5、M1-59）。どれでも、サイドバーのツリーで開いているフォルダをすべて読み直す（02 §4.1。M4-161）。
     ''' </summary>
     Private Sub Reload()
+        RefreshOpenSidebarFolders()
         If IsShowingResults Then
             RunSearch()
         ElseIf Not String.IsNullOrEmpty(CurrentFolder) Then

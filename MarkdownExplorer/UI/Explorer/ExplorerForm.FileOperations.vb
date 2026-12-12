@@ -85,6 +85,8 @@ Partial Public Class ExplorerForm
         End If
         Dim paths As List(Of String) = SelectedItemsForOperation()
         If paths.Count = 0 Then Return
+        ' 検索結果で、表示中のフォルダかその祖先を消すなら、先に一覧の監視を外し、消したら親へ移る（02 §4.1。M4-159）
+        Dim held As List(Of String) = BeginRelocation(paths)
         Dim result As FileOperationResult = Await RunFileOperationAsync(
             If(toRecycleBin, "ごみ箱へ移動", "完全に削除"), paths, If(toRecycleBin, ShellFileOperation.FOF_ALLOWUNDO, 0UI),
             Sub(operation)
@@ -93,6 +95,7 @@ Partial Public Class ExplorerForm
                 Next
             End Sub,
             ItemsText(paths) & If(toRecycleBin, " をごみ箱へ移しました", " を完全に削除しました"), "削除を取り消しました", "削除できませんでした")
+        FollowRelocation(held, paths.Select(Function(path) New KeyValuePair(Of String, String)(path, Nothing)))
         ' 取り消し・失敗でも直す（進捗の途中で取り消した・一部だけ失敗したときは、消えた項目がある）
         If result Is Nothing Then Return
         ReflectInIndex(paths.Select(Function(path) FolderPath.GetParent(path)))
@@ -103,8 +106,9 @@ Partial Public Class ExplorerForm
     ''' クリップボードのファイルを、表示中のフォルダへ貼り付ける（02 §5.4。切り取りなら移し、コピーならコピーする。M3-15）。標準エクスプローラと同じく、
     ''' 選んでいる項目によらず表示中のフォルダへ貼り付け、同じフォルダへのコピーは名前を変えて作り、同じフォルダへの移動は何もしない。検索結果・候補の
     ''' 表示には貼り付けない（どこへ貼り付けるかが見えないため）。切り取りを貼り付け終えたら、クリップボードを空にする（もう元の場所にないため）。
+    ''' クリップボードにファイルがなく、実体のないもの（メールなど）・画像があれば、そのファイルを作る（M4-157。zip の中へはファイルだけ）。
     ''' </summary>
-    Private Async Sub PasteFiles()
+    Private Sub PasteFiles()
         If FileOperationBusy() OrElse IsDisposed Then Return
         If IsShowingResults Then
             MessageLabel.Text = "検索結果には貼り付けられません"
@@ -121,9 +125,20 @@ Partial Public Class ExplorerForm
             MessageLabel.Text = "ここには貼り付けられません"
             Return
         End If
+        PasteInto(target, Nothing)
+    End Sub
+
+    ''' <summary>
+    ''' クリップボードのファイル（なければ実体のないもの・画像）を、フォルダ target へ貼り付ける（<see cref="PasteFiles"/> と、サイドバーのクイックアクセスの
+    ''' フォルダの項目への貼り付け。02 §4.1・§5.4。M4-158）。matchPath は、クイックアクセスの項目なら照合用の表記（target は表示用の表記。入れる前に、今も
+    ''' 同じ場所を指すかを確かめる）。
+    ''' </summary>
+    Private Async Sub PasteInto(target As String, matchPath As String)
+        Dim data As IDataObject
         Dim files As ClipboardFiles
         Try
-            files = FileClipboard.GetFiles()
+            data = Clipboard.GetDataObject()
+            files = FileClipboard.Read(data)
         Catch ex As Runtime.InteropServices.ExternalException
             ' ほかのアプリがクリップボードを開いたまま・入れたアプリが応えない（想定内）
             AppServices.Log.Write(LogLevel.Warning, "クリップボードのファイルを読めなかった", ex)
@@ -131,54 +146,79 @@ Partial Public Class ExplorerForm
             Return
         End Try
         If files Is Nothing Then
-            MessageLabel.Text = "貼り付けるファイルがありません"
+            ' ファイルがなければ、実体のないもの・画像を作る（02 §5.4。M4-157）
+            PasteReceived(data, target, matchPath)
             Return
         End If
-        Dim plan As PastePlan = PastePlan.Create(files.Paths, target, files.Move)
-        Select Case plan.Problem
-            Case PasteProblem.NoItems
-                MessageLabel.Text = "貼り付けるファイルがありません"
-                Return
-            Case PasteProblem.AlreadyThere
-                ' 標準エクスプローラと同じく、何もしない
-                MessageLabel.Text = "同じフォルダなので移しませんでした"
-                Return
-            Case PasteProblem.IntoItself
-                MessageLabel.Text = "フォルダをその中には貼り付けられません"
-                Return
-        End Select
-        Dim sources As New List(Of String)(plan.Sources)
-        Dim flags As UInteger = ShellFileOperation.FOF_ALLOWUNDO Or ShellFileOperation.FOF_NOCONFIRMMKDIR Or
-                                If(plan.RenameOnCollision, ShellFileOperation.FOF_RENAMEONCOLLISION, 0UI)
-        Dim result As FileOperationResult = Await RunFileOperationAsync(
-            If(plan.Move, "移動", "コピー"), sources, flags,
-            Sub(operation)
-                For Each source As String In sources
-                    If plan.Move Then
-                        operation.QueueMove(source, target)
-                    Else
-                        operation.QueueCopy(source, target)
-                    End If
-                Next
-            End Sub,
-            ItemsText(sources) & If(plan.Move, " を移しました", " を貼り付けました"), "貼り付けを取り消しました", "貼り付けられませんでした",
-            created:=sources.Select(Function(source) FolderPath.GetName(source)).Where(Function(name) name IsNot Nothing).Select(Function(name) target.TrimEnd("\"c) & "\" & name))
-        If result Is Nothing Then Return
-        ' 貼り付け先と、移したなら元のフォルダ（取り消し・失敗でも、一部は済んでいることがある）
-        ReflectInIndex(If(plan.Move, sources.Select(Function(source) FolderPath.GetParent(source)), Enumerable.Empty(Of String)()).Concat({target}))
-        If IsDisposed Then Return
-        AfterFileOperation(New List(Of String)())
-        If plan.Move AndAlso result.Outcome = FileOperationOutcome.Completed Then
-            ' 上書きの確かめで飛ばした項目は元の場所に残るので、すべて移ったときだけ空にする（UI スレッドの外で確かめる）
-            Dim allMoved As Boolean = Await Task.Run(Function() sources.All(Function(source) Not ItemExists(source)))
-            If Not allMoved OrElse IsDisposed Then Return
-            Try
-                FileClipboard.ClearIfSame(files)
-            Catch ex As Runtime.InteropServices.ExternalException
-                ' 空にできなくても、貼り付けは済んでいる（もう一度貼り付けると、見つからないと出るだけ）
-                AppServices.Log.Write(LogLevel.Warning, "切り取りを貼り付けた後に、クリップボードを空にできなかった", ex)
-            End Try
-        End If
+        ' 移すときに外した一覧の監視（移さずに終わったら張り直す）
+        Dim held As List(Of String) = Nothing
+        Try
+            If matchPath IsNot Nothing Then
+                ' 確かめている間も、ほかのファイル操作を始めない
+                _fileOperationRunning = True
+                Try
+                    target = Await ResolveDropFolderAsync(target, matchPath)
+                Finally
+                    _fileOperationRunning = False
+                End Try
+                If IsDisposed Then Return
+            End If
+            Dim plan As PastePlan = PastePlan.Create(files.Paths, target, files.Move)
+            Select Case plan.Problem
+                Case PasteProblem.NoItems
+                    MessageLabel.Text = "貼り付けるファイルがありません"
+                    Return
+                Case PasteProblem.AlreadyThere
+                    ' 標準エクスプローラと同じく、何もしない
+                    MessageLabel.Text = "同じフォルダなので移しませんでした"
+                    Return
+                Case PasteProblem.IntoItself
+                    MessageLabel.Text = "フォルダをその中には貼り付けられません"
+                    Return
+            End Select
+            Dim sources As New List(Of String)(plan.Sources)
+            Dim flags As UInteger = ShellFileOperation.FOF_ALLOWUNDO Or ShellFileOperation.FOF_NOCONFIRMMKDIR Or
+                                    If(plan.RenameOnCollision, ShellFileOperation.FOF_RENAMEONCOLLISION, 0UI)
+            ' 切り取った表示中のフォルダかその祖先を移すなら、先に一覧の監視を外し、移したら新しい場所へ移る（02 §4.1。M4-159）
+            held = If(plan.Move, BeginRelocation(sources), Nothing)
+            Dim result As FileOperationResult = Await RunFileOperationAsync(
+                If(plan.Move, "移動", "コピー"), sources, flags,
+                Sub(operation)
+                    For Each source As String In sources
+                        If plan.Move Then
+                            operation.QueueMove(source, target)
+                        Else
+                            operation.QueueCopy(source, target)
+                        End If
+                    Next
+                End Sub,
+                ItemsText(sources) & If(plan.Move, " を移しました", " を貼り付けました"), "貼り付けを取り消しました", "貼り付けられませんでした",
+                created:=sources.Select(Function(source) FolderPath.GetName(source)).Where(Function(name) name IsNot Nothing).Select(Function(name) target.TrimEnd("\"c) & "\" & name))
+            FollowRelocation(held, MovedTo(sources, target))
+            held = Nothing
+            If result Is Nothing Then Return
+            ' 貼り付け先と、移したなら元のフォルダ（取り消し・失敗でも、一部は済んでいることがある）
+            ReflectInIndex(If(plan.Move, sources.Select(Function(source) FolderPath.GetParent(source)), Enumerable.Empty(Of String)()).Concat({target}))
+            If IsDisposed Then Return
+            AfterFileOperation(New List(Of String)())
+            If plan.Move AndAlso result.Outcome = FileOperationOutcome.Completed Then
+                ' 上書きの確かめで飛ばした項目は元の場所に残るので、すべて移ったときだけ空にする（UI スレッドの外で確かめる）
+                Dim allMoved As Boolean = Await Task.Run(Function() sources.All(Function(source) Not ItemExists(source)))
+                If Not allMoved OrElse IsDisposed Then Return
+                Try
+                    FileClipboard.ClearIfSame(files)
+                Catch ex As Runtime.InteropServices.ExternalException
+                    ' 空にできなくても、貼り付けは済んでいる（もう一度貼り付けると、見つからないと出るだけ）
+                    AppServices.Log.Write(LogLevel.Warning, "切り取りを貼り付けた後に、クリップボードを空にできなかった", ex)
+                End Try
+            End If
+        Catch ex As Exception
+            ' 想定外（想定内の失敗は RunFileOperationAsync が知らせる。場所の確かめ・計画・残りの確かめの途中）。記録して知らせる（Async Sub の外へ出さない）
+            AppServices.Log.Write(LogLevel.Error, "貼り付けの途中で想定外のエラー: " & target, ex)
+            If Not IsDisposed Then MessageLabel.Text = "貼り付けられませんでした（ログを確認してください）"
+        Finally
+            EndRelocation(held, rewatch:=True)
+        End Try
     End Sub
 
     ''' <summary>一覧の上で名前を編集している項目（M3-16）。</summary>
@@ -599,20 +639,11 @@ Partial Public Class ExplorerForm
             If IsDisposed Then Return
             Dim newName As String = FileNameRules.Clean(label)
             If String.Equals(newName, target.Name, StringComparison.Ordinal) Then Return
-            Select Case FileNameRules.Check(newName)
-                Case FileNameProblem.Empty
-                    MessageLabel.Text = "名前が空なので、変えませんでした"
-                    Return
-                Case FileNameProblem.InvalidCharacters
-                    MessageLabel.Text = "名前に次の文字は使えません: " & FileNameRules.InvalidCharactersText
-                    Return
-                Case FileNameProblem.Reserved
-                    MessageLabel.Text = "「" & newName & "」は Windows が使う名前なので、付けられません"
-                    Return
-                Case FileNameProblem.TooLong
-                    MessageLabel.Text = "名前が長すぎます（" & FileNameRules.MaxLength.ToString(Globalization.CultureInfo.InvariantCulture) & " 文字まで）"
-                    Return
-            End Select
+            Dim problem As String = FileNameProblemText(newName)
+            If problem IsNot Nothing Then
+                MessageLabel.Text = problem
+                Return
+            End If
             If shown Is Nothing OrElse _fileOperationRunning Then
                 ' 確定したときに、ほかのファイル操作・名前の変更をしていた（印を付けられなかった）
                 MessageLabel.Text = "ほかのファイル操作の途中なので、名前を変えませんでした"
@@ -637,10 +668,13 @@ Partial Public Class ExplorerForm
                     Return
                 End If
             End If
+            ' 検索結果で、表示中のフォルダかその祖先の名前を変えるなら、先に一覧の監視を外し、変えたら新しい名前の場所へ移る（02 §4.1。M4-159）
+            Dim held As List(Of String) = BeginRelocation({target.Path})
             Dim result As FileOperationResult = Await RunFileOperationAsync(
                 "名前の変更", New List(Of String) From {target.Path}, ShellFileOperation.FOF_ALLOWUNDO,
                 Sub(operation) operation.QueueRename(target.Path, newName),
                 "名前を「" & newName & "」に変えました", "名前の変更を取り消しました", "名前を変えられませんでした", created:={newPath})
+            FollowRelocation(held, {New KeyValuePair(Of String, String)(target.Path, newPath)})
             If result Is Nothing Then Return
             If result.Outcome = FileOperationOutcome.Completed Then ReflectInIndex(Enumerable.Empty(Of String)(), {New KeyValuePair(Of String, String)(target.Path, newPath)})
             If IsDisposed Then Return
@@ -658,6 +692,24 @@ Partial Public Class ExplorerForm
             EndPendingRename(shown)
         End Try
     End Sub
+
+    ''' <summary>
+    ''' 整えた名前 newName を付けられないときの知らせ（空・使えない文字・Windows が使う名前・長すぎる名前。付けられれば Nothing）。一覧とツリーの名前の変更
+    ''' （M3-16・M4-159）。
+    ''' </summary>
+    Private Shared Function FileNameProblemText(newName As String) As String
+        Select Case FileNameRules.Check(newName)
+            Case FileNameProblem.Empty
+                Return "名前が空なので、変えませんでした"
+            Case FileNameProblem.InvalidCharacters
+                Return "名前に次の文字は使えません: " & FileNameRules.InvalidCharactersText
+            Case FileNameProblem.Reserved
+                Return "「" & newName & "」は Windows が使う名前なので、付けられません"
+            Case FileNameProblem.TooLong
+                Return "名前が長すぎます（" & FileNameRules.MaxLength.ToString(Globalization.CultureInfo.InvariantCulture) & " 文字まで）"
+        End Select
+        Return Nothing
+    End Function
 
     ''' <summary>出している検索結果の、oldPath の行（フォルダなら配下の行も）を newPath に付け替える（行の数と並びは変えないので、選択はそのまま）。</summary>
     Private Sub RelocateResultRows(oldPath As String, newPath As String)
@@ -740,15 +792,15 @@ Partial Public Class ExplorerForm
     Private Sub CopySelectionPaths()
         If IsDisposed Then Return
         Dim paths As New List(Of String)()
-        If SidebarTree.Focused Then
-            Dim entry As SidebarEntry = If(SidebarTree.SelectedNode Is Nothing, Nothing, SidebarEntryOf(SidebarTree.SelectedNode))
+        If SidebarCommandActive() Then
+            Dim entry As SidebarEntry = SidebarCommandEntry()
             If entry IsNot Nothing Then paths.Add(entry.DisplayPath)
         Else
             paths.AddRange(SelectedItemsForPin().Select(Function(item) item.Item1))
         End If
         If paths.Count = 0 Then
             ' サイドバーのグループ・節の見出し
-            If SidebarTree.Focused Then MessageLabel.Text = "パスをコピーする項目を選んでください"
+            If SidebarCommandActive() Then MessageLabel.Text = "パスをコピーする項目を選んでください"
             Return
         End If
         Dim lines As List(Of String) = paths.Select(Function(path) LongPath.ToNormal(path)).ToList()
@@ -814,8 +866,8 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private Function TerminalTarget(Optional ByRef matchingPath As String = Nothing) As Tuple(Of String, Boolean)
         matchingPath = Nothing
-        If SidebarTree.Focused Then
-            Dim entry As SidebarEntry = If(SidebarTree.SelectedNode Is Nothing, Nothing, SidebarEntryOf(SidebarTree.SelectedNode))
+        If SidebarCommandActive() Then
+            Dim entry As SidebarEntry = SidebarCommandEntry()
             If entry Is Nothing Then Return Nothing
             If Not String.Equals(entry.DisplayPath, entry.Path, StringComparison.Ordinal) Then matchingPath = entry.Path
             Return Tuple.Create(entry.DisplayPath, entry.IsFolder)
@@ -929,7 +981,7 @@ Partial Public Class ExplorerForm
     ''' エクスプローラと同じ）。同じフォルダの複数の項目は、まとめたプロパティを出す。親フォルダの違う項目は、まとめて出せないので知らせる。
     ''' シェルの呼び出しは UI スレッドの外で行う。
     ''' </summary>
-    Private Async Sub ShowProperties()
+    Private Sub ShowProperties()
         If IsDisposed Then Return
         ' zip の中の項目・場所は、OS のプロパティ画面に渡せない（02 §5.6。M4-106）
         If RefuseInZipView() Then Return
@@ -944,6 +996,11 @@ Partial Public Class ExplorerForm
             MessageLabel.Text = "親フォルダの違う項目のプロパティは、まとめて出せません"
             Return
         End If
+        ShowShellProperties(paths)
+    End Sub
+
+    ''' <summary>paths（同じフォルダの項目か、1 つ）の OS 標準のプロパティ画面を出す（シェルの呼び出しは UI スレッドの外で。M3-22・M4-159）。</summary>
+    Private Async Sub ShowShellProperties(paths As List(Of String))
         Try
             Await ShellProperties.ShowAsync(paths, Handle)
         Catch ex As Exception
@@ -957,7 +1014,7 @@ Partial Public Class ExplorerForm
     ''' 一覧の項目をドラッグし始めた（02 §5.4 の「アプリ外へのドラッグ」・§4.2 のサイドバーへのピン留め。M1-93・M3-23）。選んだ項目をファイルの一覧
     ''' （<c>CF_HDROP</c>）として渡す。操作できる項目（見出し・未接続の行を含まない）だけなら、コピー・移動・リンクを許す（落とした先のアプリが決める。
     ''' 標準エクスプローラと同じ）。未接続の行を含むなら、リンクだけ（サイドバーへのピン留めはできる）。落とした先が移したら、索引と表示を直す。
-    ''' アプリへのドロップ（外からのコピー・移動）は v1.1 以降（一覧は受けない）。
+    ''' アプリの中（一覧のフォルダの行・パンくず・ほかのエクスプローラウィンドウ）に落としたときは、受けた側が移す（ExplorerForm.Drop.vb。M4-156）。
     ''' </summary>
     Private Sub ItemList_ItemDrag(sender As Object, e As ItemDragEventArgs) Handles ItemList.ItemDrag
         ' ドラッグしたら、名前のクリックでの名前の変更を始めない（M4-103）
@@ -973,13 +1030,28 @@ Partial Public Class ExplorerForm
         If Not FileOperationBusy() AndAlso operable.Count > 0 AndAlso operable.Count = paths.Count Then
             allowed = allowed Or DragDropEffects.Copy Or DragDropEffects.Move
         End If
-        Dim effect As DragDropEffects = ItemList.DoDragDrop(New DataObject(DataFormats.FileDrop, paths.ToArray()), allowed)
+        ' 検索結果で、表示中のフォルダかその祖先を渡すなら、移されてもよいように、渡している間は一覧の監視を外す（02 §4.1。M4-159。アプリの中に落としたら、
+        ' 受けた側が移し終えてから張り直す）
+        Dim held As List(Of String) = If((allowed And DragDropEffects.Move) <> 0, BeginRelocation(operable), Nothing)
+        Dim effect As DragDropEffects
+        Try
+            effect = ItemList.DoDragDrop(New DataObject(DataFormats.FileDrop, paths.ToArray()), allowed)
+        Finally
+            ' ドラッグが例外で終わっても、外した監視を張り直す
+            If held IsNot Nothing Then PostToUi(Sub() EndRelocation(held, rewatch:=True))
+        End Try
         ' 移動を許していて、結果がコピーでなければ、移ったかもしれない（標準エクスプローラは、同じボリュームの移動を自分で済ませて「なし」を返すことがあり、
         ' 取り消しと見分けられない）。元のフォルダを索引に反映し（親の直下を列挙し直すだけなので、移っていなければ何も変わらない）、表示を直す
         If (allowed And DragDropEffects.Move) = 0 OrElse effect = DragDropEffects.Copy OrElse effect = DragDropEffects.Link OrElse IsDisposed Then Return
         ReflectInIndex(operable.Select(Function(path) FolderPath.GetParent(path)))
         AfterFileOperation(operable)
     End Sub
+
+    ''' <summary>sources をフォルダ target へ移したときの、元のパスと移した先のパス（<see cref="FollowRelocation"/> に渡す）。</summary>
+    Private Shared Function MovedTo(sources As IEnumerable(Of String), target As String) As List(Of KeyValuePair(Of String, String))
+        Return sources.Where(Function(source) FolderPath.GetName(source) IsNot Nothing).
+            Select(Function(source) New KeyValuePair(Of String, String)(source, target.TrimEnd("\"c) & "\" & FolderPath.GetName(source))).ToList()
+    End Function
 
     ''' <summary>ステータスバーに出す項目の呼び方（1 つなら名前、複数なら「n 個の項目」）。</summary>
     Private Shared Function ItemsText(paths As List(Of String)) As String
@@ -993,12 +1065,29 @@ Partial Public Class ExplorerForm
 
     ''' <summary>
     ''' ファイル操作の結果を、索引へすぐに反映する（02 §2.5 の表の「アプリ内のファイル操作」。M3-18）。folders は項目を足した・消したフォルダ（直下を
-    ''' 列挙し直す）、renames は名前の変更（配下を保って差し替える）。待たない（反映は例外を投げず、失敗は索引のサービスが記録する）。
+    ''' 列挙し直す）、renames は名前の変更（配下を保って差し替える）。待たない（反映は例外を投げず、失敗は索引のサービスが記録する）。サイドバーのツリーで
+    ''' 開いているフォルダのうち、folders と、名前を変えた項目の親も読み直す（02 §4.1。M4-161）。ほかのスレッドから呼んでもよい。
     ''' </summary>
-    Private Shared Sub ReflectInIndex(folders As IEnumerable(Of String), Optional renames As IEnumerable(Of KeyValuePair(Of String, String)) = Nothing)
+    Private Sub ReflectInIndex(folders As IEnumerable(Of String), Optional renames As IEnumerable(Of KeyValuePair(Of String, String)) = Nothing)
+        Dim changed As List(Of String) = folders.Where(Function(folder) folder IsNot Nothing).ToList()
+        Dim renamed As List(Of KeyValuePair(Of String, String)) = If(renames Is Nothing, Nothing, renames.ToList())
         Dim service As IndexService = AppServices.Index
-        If service Is Nothing Then Return
-        Dim ignored As Task = service.ReflectFileOperation(folders.Where(Function(folder) folder IsNot Nothing), renames)
+        If service IsNot Nothing Then
+            Dim ignored As Task = service.ReflectFileOperation(changed, renamed)
+        End If
+        Dim treeFolders As New List(Of String)(changed)
+        If renamed IsNot Nothing Then
+            For Each rename As KeyValuePair(Of String, String) In renamed
+                treeFolders.Add(FolderPath.GetParent(rename.Key))
+                treeFolders.Add(FolderPath.GetParent(rename.Value))
+            Next
+        End If
+        If IsHandleCreated AndAlso Not InvokeRequired Then
+            RefreshSidebarFolders(treeFolders)
+        Else
+            ' ほかのスレッド（OS 標準のメニューの後の、遅れての反映）。閉じていく途中なら捨てる
+            PostToUi(Sub() RefreshSidebarFolders(treeFolders))
+        End If
     End Sub
 
     ''' <summary>
@@ -1014,7 +1103,8 @@ Partial Public Class ExplorerForm
                 For Each path As String In gone
                     RemoveResultRows(path)
                 Next
-            ElseIf _folderWatcher Is Nothing AndAlso Not String.IsNullOrEmpty(CurrentFolder) Then
+            ElseIf _folderWatcher Is Nothing AndAlso _relocationFollows = 0 AndAlso Not IsRelocating(CurrentFolder) AndAlso Not String.IsNullOrEmpty(CurrentFolder) Then
+                ' 表示中のフォルダかその祖先の名前を変えた・移した・消した後は、表示を移す側が読む（M4-159）
                 LoadFolder(CurrentFolder, -1, Nothing, refresh:=True)
             End If
         Catch ex As Exception

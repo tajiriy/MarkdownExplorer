@@ -571,6 +571,8 @@ Public Class ExplorerForm
         Finally
             SidebarTree.EndUpdate()
         End Try
+        ' ツリーの見張りを、残ったドライブに合わせる（差したドライブも、ローカルの固定ドライブか確かめ直す。M4-161）
+        ResetTreeWatchers()
     End Sub
 
     ''' <summary>
@@ -705,6 +707,8 @@ Public Class ExplorerForm
             _navigationVersion += 1
             ' 名前を変えた・作った項目を選ぶのは、そのフォルダの読み直しだけ（ほかへ移ったら捨てる。M3-16・M3-17）
             _selectAfterReload = Nothing
+            ' 前のフォルダまでツリーを開いている途中なら、やめる（M4-161a）
+            CancelSidebarReveal()
         End If
         _pendingHistoryIndex = historyIndex
         If _loadCancellation IsNot Nothing Then _loadCancellation.Cancel()
@@ -778,6 +782,8 @@ Public Class ExplorerForm
                 SelectEntry(If(selectName, If(samePath AndAlso Not tabSwitch, leavingName, cameFrom)))
             End If
             UpdateNavigationButtons()
+            ' サイドバーのツリーを、表示したフォルダまで開く（設定で ON のとき。検索結果・候補・zip の中では開かない。02 §4.1。M4-161a）
+            If Not refresh AndAlso Not keepResults AndAlso restoreView Is Nothing AndAlso _archive Is Nothing AndAlso Not IsShowingResults Then RevealInSidebarTree(path)
             ' 表示したフォルダの直下を、索引にも反映する（閲覧時補正。02 §2.5、M1-59。サービスが裏で列挙し直して当てるので、待たない。zip の中は索引の外）
             Dim service As IndexService = AppServices.Index
             If service IsNot Nothing AndAlso _archive Is Nothing Then
@@ -914,8 +920,8 @@ Public Class ExplorerForm
     ''' （<see cref="WindowKeyAction"/>。プレビューの WebView2 からも同じ処理を呼ぶ。M2-04）として受ける。
     ''' </summary>
     Protected Overrides Function ProcessCmdKey(ByRef msg As Message, keyData As Keys) As Boolean
-        ' 一覧の上で名前を編集している間は、キーをすべて編集の窓に渡す（F5・Alt+← などで、編集の途中に表示が替わらないように。M3-16）
-        If IsRenaming() Then Return False
+        ' 一覧の上・ツリーの上で名前を編集している間は、キーをすべて編集の窓に渡す（F5・Alt+← などで、編集の途中に表示が替わらないように。M3-16・M4-161）
+        If IsRenaming() OrElse IsTreeRenaming() Then Return False
         ' 名前のクリックで名前の変更を待っている間のキーは、待つのをやめる（フォームで受けるキーは、一覧の窓に届かないため。M4-103）
         CancelClickRename()
         ' 検索ボックスの ↑／↓・Enter・Tab・Esc と、一覧の Esc（02 §3.1 の表。M1-87）
@@ -933,8 +939,8 @@ Public Class ExplorerForm
             GoBack()
             Return True
         End If
-        ' ファイル操作のキー（一覧にフォーカスがあるときだけ。03 §5。M3-13〜）
-        Dim fileAction As MethodInvoker = ListFileOperationKeyAction(keyData)
+        ' ファイル操作のキー（一覧と、サイドバーのフォルダの項目にフォーカスがあるときだけ。03 §5。M3-13〜・M4-158）
+        Dim fileAction As MethodInvoker = If(ListFileOperationKeyAction(keyData), SidebarFileOperationKeyAction(keyData))
         If fileAction IsNot Nothing Then
             fileAction()
             Return True
@@ -981,6 +987,8 @@ Public Class ExplorerForm
         If IsShowingResults Then Return
         AppServices.Settings.Explorer.ShowHidden = Not AppServices.Settings.Explorer.ShowHidden
         If Not String.IsNullOrEmpty(CurrentFolder) Then LoadFolder(CurrentFolder, -1, Nothing)
+        ' ツリーで開いているフォルダも、隠しフォルダの表示に合わせて読み直す（02 §4.1。M4-161）
+        RefreshOpenSidebarFolders()
     End Sub
 
     ''' <summary>
@@ -1292,6 +1300,8 @@ Public Class ExplorerForm
     ''' </summary>
     Private Async Sub StartWatching(path As String, Optional isZip As Boolean = False)
         StopWatching()
+        ' 表示中の場所かその祖先の名前を変える・移す・消す途中なら張らない（終えたら張り直す。02 §4.1。M4-159）
+        If IsRelocating(path) Then Return
         _watchedPath = path
         _watchedIsZip = isZip
         Dim watcher As IO.FileSystemWatcher = Nothing
@@ -1313,6 +1323,13 @@ Public Class ExplorerForm
         ' 張っている間に別のフォルダへ移った・ウィンドウを閉じたら捨てる
         If IsDisposed OrElse Not String.Equals(path, _watchedPath, StringComparison.OrdinalIgnoreCase) OrElse isZip <> _watchedIsZip OrElse _folderWatcher IsNot Nothing Then
             watcher.Dispose()
+            Return
+        End If
+        ' 張っている間に、その場所かその祖先の名前を変え始めた・移し始めた・消し始めた（終えたら張り直す。M4-159）
+        If IsRelocating(path) Then
+            watcher.Dispose()
+            _watchedPath = Nothing
+            _watchedIsZip = False
             Return
         End If
         _folderWatcher = watcher
@@ -1726,12 +1743,6 @@ Public Class ExplorerForm
     ''' <summary>パンくずの階層をドラッグした（その後のクリックで、その階層へ移らない。次に押したとき・ドラッグの後にパンくずを作り直すときに消す。M4-99）。</summary>
     Private _breadcrumbDragged As Boolean
 
-    ''' <summary>
-    ''' いまドラッグしているパンくずの階層のパス（どのウィンドウのパンくずでも。ドラッグしていなければ Nothing。M4-115）。ドラッグの間（DoDragDrop の中）だけ入れる。
-    ''' ドラッグはマウスで 1 つしかできないので、入っている間に一覧に来るドラッグはこれ。ウィンドウはすべて UI スレッドにあるので、UI スレッドでだけ読み書きする。
-    ''' </summary>
-    Private Shared _draggingBreadcrumbPath As String
-
     ''' <summary>パンくずの階層のボタンを押した。左ボタンなら、ドラッグを始められるように、押した位置と階層のパスを覚える（M4-99）。</summary>
     Private Sub BreadcrumbButton_MouseDown(sender As Object, e As MouseEventArgs)
         _breadcrumbDragged = False
@@ -1758,7 +1769,7 @@ Public Class ExplorerForm
     ''' <summary>
     ''' パンくずの階層を押したまま、OS のドラッグの距離を超えて動かしたら、その階層のフォルダをドラッグで渡す（02 §5.1。M4-99）。ファイルドロップ形式の
     ''' リンクだけを許す（ほかのアプリに落としてもフォルダはコピー・移動しない。標準エクスプローラのアドレスバーと同じ）。サイドバーのクイックアクセスの節に
-    ''' 落とすとピン留めする（ピン留めはサイドバーが受けて行う）。一覧に落とすと、表示中のフォルダにショートカットを作る（一覧が受けて行う。M4-115）。
+    ''' 落とすとピン留めする（ピン留めはサイドバーが受けて行う）。一覧・パンくずに落とすと、入る先にショートカットを作る（アプリへのドロップ。M4-115・M4-156）。
     ''' ドラッグした後は、どこで離しても（Esc でやめても）その階層へ移らない（パンくずを作り直して、ボタンを押した状態も捨てる）。
     ''' </summary>
     Private Sub StartBreadcrumbDragIfMoved()
@@ -1773,13 +1784,7 @@ Public Class ExplorerForm
         If area.Contains(Control.MousePosition) Then Return
         _breadcrumbDragPath = Nothing
         _breadcrumbDragged = True
-        ' ドラッグしている間だけ、アプリの中のパンくずのドラッグだと分かるようにする（一覧はこれだけを受ける。M4-115）。ほかのアプリに渡す中身は変えない
-        _draggingBreadcrumbPath = path
-        Try
-            BreadcrumbToolStrip.DoDragDrop(New DataObject(DataFormats.FileDrop, New String() {path}), DragDropEffects.Link)
-        Finally
-            _draggingBreadcrumbPath = Nothing
-        End Try
+        BreadcrumbToolStrip.DoDragDrop(New DataObject(DataFormats.FileDrop, New String() {path}), DragDropEffects.Link)
         If IsDisposed Then Return
         ' ボタンのイベントの中なので、作り直すのは後で（Esc でやめて、まだ押しているときも、離す前に作り直すので、クリックにならない）
         BeginInvoke(New MethodInvoker(
@@ -2339,6 +2344,8 @@ Public Class ExplorerForm
         If _loadCancellation IsNot Nothing Then _loadCancellation.Cancel()
         WatchRefreshTimer.Stop()
         StopWatching()
+        StopTreeWatchers()
+        If _dropImage IsNot Nothing Then _dropImage.Dispose()
         If _previewReload IsNot Nothing Then _previewReload.Dispose()
         If _breadcrumbMenuCancellation IsNot Nothing Then _breadcrumbMenuCancellation.Cancel()
         If _fileIconLoader IsNot Nothing Then _fileIconLoader.Dispose()

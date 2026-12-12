@@ -109,7 +109,7 @@ Partial Public Class ExplorerForm
     Private Async Sub LoadFrequent()
         Dim usage As UsageStore = _watchedUsage
         If usage Is Nothing OrElse IsDisposed Then Return
-        If _editingSidebar Then
+        If SidebarEditing() Then
             ' 名前を編集している間は作り直さない（編集を終えたら読み直す）
             _frequentReloadPending = True
             Return
@@ -145,7 +145,7 @@ Partial Public Class ExplorerForm
     Private Async Sub LoadRecent()
         Dim recent As RecentStore = _watchedRecent
         If recent Is Nothing OrElse IsDisposed Then Return
-        If _editingSidebar Then
+        If SidebarEditing() Then
             _recentReloadPending = True
             Return
         End If

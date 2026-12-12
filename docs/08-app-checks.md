@@ -68,6 +68,7 @@ $result.Stop.RealDataUnchanged   # False なら、ユーザーに報告する
 | プレビュー・ビューワの本文（WebView2） | `Find-ChildWindow -Class 'Chrome_WidgetWin_1'` の窓に、クリック（余白。右端から 30px ほど）とキーを送る | `Chrome_RenderWidgetHostHWND` に送ったキー（F5 など）はアプリに届かない |
 | 文字の入力 | `Send-PostedChars`（WM_CHAR。IME を通さない） | IME の変換中の Enter・Esc は確かめられない（07 §3 に積む） |
 | ドラッグ・アンド・ドロップ、分割線 | `Send-RealDrag`（本物のマウスで小さく刻んで動かす）。押している間の見た目は、`-OnHover` の中で `Save-ScreenImage`。`-Cancel` で Esc（DragLeave が起きる） | — |
+| 外からのドロップ（ファイル・実体のないもの・画像） | ドラッグの元には、技術検証 T12 の見本（`spikes/T12-VirtualDrop` の `source`。ファイル・`FileGroupDescriptorW` + `FileContents`〔HGLOBAL・IStream・IStorage〕・PNG・ビットマップを渡す窓）を確認の中で起動し、その窓からアプリの一覧・ツリー・パンくずへ `Send-RealDrag` で落とす。見本の窓も起動したプロセスなので、確かめの終わりに止める。2026-12-12 の時点で、この組み合わせはまだ動かしていない（M4-163 は利用者のアプリが動いていて確かめられなかった）。初めて使うときは、落とす前に `-Cancel` で元・先の窓と添え書き（M4-162）を画像で確かめてから落とす | 利用者の標準エクスプローラ・Outlook・ブラウザの窓をドラッグの元にしない（ほかのアプリの窓を操作しない。§1）。それらとの比べは 07 §3 に積む |
 | ファイルのダイアログ・フォルダの選択 | `Set-FileDialogPath`（ID 1148 の ComboBoxEx32 の中の Edit。あるフォルダのパスを入れると、保存せずにその中へ移る）。この関数は 2026-12-12 の時点でまだアプリで動かしていない（以前の確認のやり方を移したもの）。初めて使うときは、`-NoConfirm`（OK を押さない）で欄に入ることを確かめてから使う | 名前の欄は ダイアログの直下の子ではない（GetDlgItem では取れない）。UIA にも出ないことがある |
 | メッセージボックス・シェルの確かめ | `Close-MessageBox`（BM_CLICK のあと、閉じたことを確かめる）。シェルの「ファイルの削除」は はい=6・いいえ=2 | WM_COMMAND で推測の ID（7）を送ると、閉じても消えてしまった（2026-12-04）。OK だけのメッセージボックスで、ボタン 1 の BM_CLICK が効かないことがあった（道具は、ボタン 1 がなければボタン 2 を押し、押しても閉じなければ止める） |
 | ドライブの並べ直し | `Send-DriveChange`（メインの窓に WM_DEVICECHANGE〔0x219、wParam 0x8000〕を送る。機器を挿さずに確かめる） | — |
@@ -98,7 +99,8 @@ $result.Stop.RealDataUnchanged   # False なら、ユーザーに報告する
 - **利用者が画面を使っているとき**: 確かめの途中で前面が利用者のアプリになると、`Send-Keys` は送らずに止まる（そのための見張り。2026-12-12 に止まった）。前面を取り戻さず、メッセージだけで進められる確かめ（一覧の行のクリック・1 つのキー・WM_CLOSE。§3）に組み直す。本物のキー・マウスが要るものは 07 §3 に積む。
 - **性能テストの揺れ**: `NameSearchMeetsTarget`（Debug の目標 350 ms）は、PC の負荷で main でも落ちる。変えていない所の性能テストが落ちたら、`git worktree add --detach <一時フォルダ> main` の main で同じビルドを `-Detailed` で走らせて中央値を比べ、揺れならユーザーに報告する（黙って省かない）。
 - **Bash の書き込みと `\\`**: Bash の heredoc や `python -c` で書くと、`\\` が `\` に潰れる（`\\?\`・UNC・コミットメッセージ）。`\\` を含む文は Write・Edit で書き、コミットメッセージはファイルにして `git commit -F`。Python の普通の文字列の `\a`・`\b` は制御文字になるので、生の文字列（`r'...'`）を使い、`\x07`・`\x08` を grep で探す。
-- **改行**: Git Bash の `sed -i` は CRLF を LF にし、`grep -c $'\r$'` ではそれに気づけない。リポジトリのファイルは Edit で直し、改行は Python でバイトの `\r\n` と `\n` の数を比べる。
+- **改行**: Git Bash の `sed -i` は CRLF を LF にし、`grep -c $'\r$'` ではそれに気づけない。リポジトリのファイルは Edit で直し、改行は Python でバイトの `\r\n` と `\n` の数を比べる。Python で書き換えるときも、`open(..., newline='')` で読み書きする（付けないと読むときに CRLF が LF になり、そのまま書き戻すと LF のファイルになる。M4-161 の vbproj）。Write で作ったファイルは LF なので、後で CRLF（`.vb` は BOM も）にそろえる。
+- **BOM**: `encoding='utf-8-sig'` で書くと BOM が付く。`.vb`・`.ps1` には要るが、`.vbproj`・`.md` には付けない（M4-162 で vbproj に付いた。レビューで見つかった）。書いた後、`head -c 3 <ファイル> | od -c` で先頭を確かめる。
 - **git merge**: `git merge -F -` は標準入力を読まない。メッセージはファイルにし、`--graph` でマージのコミットができたのを確かめてから、CLAUDE.md の「現状」をコミットする。
 - **PowerShell**: 変数の名前は大文字と小文字を区別しない（`$work` が `$Work` を上書きした）。`Get-Process ... -ErrorAction SilentlyContinue` は、見つからないと終了コード 1 になるので `&&` でつながない。`pwsh -File` は `[string[]]` の引数を分けない（`pwsh -Command "& 'x.ps1' -Only 'a','b'"` にする）。PowerShell 7 で `Add-Type -ReferencedAssemblies Accessibility` は `-IgnoreWarnings` が要る。
 - **Python**: `python -I` は PYTHONIOENCODING を読まないので、日本語を出すときは `python -I -X utf8`。

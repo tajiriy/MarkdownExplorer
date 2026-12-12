@@ -1,0 +1,43 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    技術検証 T12（M4-153。06 §7.34）: アプリへのドロップで受ける「実体のないもの」と画像の形。
+    source: FileGroupDescriptorW + FileContents（HGLOBAL・IStream・IStorage〔Outlook のメールと同じ形〕）と、PNG・ビットマップ（CF_DIB）を、
+    ドラッグとクリップボードで渡すドラッグの元（本体のアプリでの確かめにも使う）。read: クリップボードから読み取って書き出す（別のプロセスから読めるか、
+    IStorage を複合ファイルにできるか、時間）。本体のソリューションには入れない（spikes/README.md）。
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <RootNamespace>T12VirtualDrop</RootNamespace>
+    <AssemblyName>T12-VirtualDrop</AssemblyName>
+    <MyType>Empty</MyType>
+    <OptionStrict>On</OptionStrict>
+    <OptionExplicit>On</OptionExplicit>
+    <OptionInfer>Off</OptionInfer>
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <Prefer32Bit>false</Prefer32Bit>
+    <StartupObject>T12VirtualDrop.Program</StartupObject>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.Windows.Forms" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Import Include="System.Drawing" />
+    <Import Include="System.Windows.Forms" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Update="SourceForm.vb">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Update="SourceForm.Designer.vb">
+      <DependentUpon>SourceForm.vb</DependentUpon>
+    </Compile>
+  </ItemGroup>
+
+</Project>

@@ -105,6 +105,15 @@ Namespace Platform
         Private Shared Function SendMessage(hWnd As IntPtr, msg As Integer, wParam As IntPtr, lParam As IntPtr) As IntPtr
         End Function
 
+        Private Const WM_VSCROLL As Integer = &H115
+        Private Const SB_LINEUP As Integer = 0
+        Private Const SB_LINEDOWN As Integer = 1
+
+        ''' <summary>window（リストビュー・ツリービュー）を 1 行スクロールする（down なら下へ。ドラッグを端へ寄せたとき。02 §5.4。M4-156）。</summary>
+        Friend Shared Sub ScrollLine(window As IntPtr, down As Boolean)
+            SendMessage(window, WM_VSCROLL, New IntPtr(If(down, SB_LINEDOWN, SB_LINEUP)), IntPtr.Zero)
+        End Sub
+
         ''' <summary>リストビューの、名前を編集している窓（編集していなければ IntPtr.Zero。M3-16）。</summary>
         Friend Shared Function GetListViewEditControl(listView As IntPtr) As IntPtr
             Return SendMessage(listView, LVM_GETEDITCONTROL, IntPtr.Zero, IntPtr.Zero)

@@ -57,6 +57,7 @@ M0 の技術検証（[05-roadmap.md](../docs/05-roadmap.md) §1 の T1〜T8）�
 | T9 | 簡易編集のランごとの `contenteditable`（M4。06 §7.9 の M4-47a） | `T9-QuickEdit/`（結果は `RESULTS.md`） | M4-47a |
 | T10 | 自動更新（M4。06 §7.11 の M4-61a）: `File.Replace` の退避先、`HttpClient` の転送、アクティブにしない窓。`OnInitialize` と単一インスタンスはアプリで確かめる | `T10-Update/`（結果は `RESULTS.md`） | M4-61a |
 | T11 | zip（M4。06 §7.26）: シェルの zip フォルダーに `IFileOperation` で任せられるか（任せられない）、`System.IO.Compression` での名前の文字コード・長いパス・速さ | `T11-Zip/`（SDK 形式のコンソール。結果は `RESULTS.md`） | M4 の 21 回目の要望 |
+| T12 | アプリへのドロップ（M4。06 §7.34 の M4-153）: 実体のないもの（`FileGroupDescriptorW` + `FileContents` の HGLOBAL・IStream・IStorage）と画像（PNG・ビットマップ）を渡すドラッグの元の見本と、受け取る側の読み取り（プロセスをまたぐ直のデータ・クリップボード） | `T12-VirtualDrop/`（SDK 形式の WinForms。見本の元は `source`、読み取りは `read`・`readm`。結果は `RESULTS.md`。アプリでの確かめでもドラッグの元に使う） | M4 の 29 回目の要望 |
 
 ## 後片付け（M0 の後に消してよいもの）
 

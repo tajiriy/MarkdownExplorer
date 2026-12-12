@@ -146,7 +146,7 @@ Partial Public Class ExplorerForm
     Private Async Sub LoadPins()
         Dim pins As PinStore = _watchedPins
         If pins Is Nothing OrElse IsDisposed Then Return
-        If _editingSidebar Then
+        If SidebarEditing() Then
             ' 名前を編集している間は作り直さない（打っている名前が消えるため）。編集を終えたら読み直す
             _pinsReloadPending = True
             Return
@@ -444,8 +444,8 @@ Partial Public Class ExplorerForm
         Dim items As New List(Of Tuple(Of String, Boolean))()
         ' よく使う・最近使ったの項目（新しいピンに、表示用の表記を覚えさせる。07 §1 #315）
         Dim usageEntry As SidebarEntry = Nothing
-        If SidebarTree.Focused Then
-            Dim entry As SidebarEntry = If(SidebarTree.SelectedNode Is Nothing, Nothing, SidebarEntryOf(SidebarTree.SelectedNode))
+        If SidebarCommandActive() Then
+            Dim entry As SidebarEntry = SidebarCommandEntry()
             If entry IsNot Nothing Then items.Add(Tuple.Create(entry.Path, entry.IsFolder))
             If entry IsNot Nothing AndAlso entry.PinId = 0 Then usageEntry = entry
         Else
@@ -455,7 +455,7 @@ Partial Public Class ExplorerForm
         End If
         If items.Count = 0 Then
             ' サイドバーのグループ・節の見出しは、ピン留めできない（03 §5。M1-98b）
-            If SidebarTree.Focused Then MessageLabel.Text = "ピン留めする項目を選んでください（見出しはピン留めできません）"
+            If SidebarCommandActive() Then MessageLabel.Text = "ピン留めする項目を選んでください（見出しはピン留めできません）"
             Return
         End If
         Dim groupId As Long? = SelectedPinGroup()
@@ -514,7 +514,8 @@ Partial Public Class ExplorerForm
 
     ''' <summary>サイドバーで選んでいるグループ（グループの見出しか、その中のピン）。なければ Nothing（「未分類」に入れる）。</summary>
     Private Function SelectedPinGroup() As Long?
-        Return PinGroupIdOf(SidebarTree.SelectedNode)
+        ' ツリーの右クリックメニューから呼んだときは、右クリックした項目で決める（ツリーの項目なら「未分類」。M4-160）
+        Return PinGroupIdOf(If(_sidebarCommandNode, SidebarTree.SelectedNode))
     End Function
 
     ''' <summary>
@@ -558,44 +559,6 @@ Partial Public Class ExplorerForm
         End If
     End Sub
 
-    ''' <summary>
-    ''' サイドバーの上をドラッグしている（ピン留めの節の上なら受ける）。受ける間だけ、落とすと入る先を強調する（02 §4.2。M4-99）: 外からのドラッグでは
-    ''' 入るグループの見出し（節の見出し・「ピンはまだありません」の行なら節の見出し）、並べ替えでは、ピンは落とす先の項目、グループは入る位置のグループの見出し。
-    ''' </summary>
-    Private Sub SidebarTree_DragOver(sender As Object, e As DragEventArgs) Handles SidebarTree.DragEnter, SidebarTree.DragOver
-        e.Effect = DragDropEffects.None
-        Dim highlight As TreeNode = Nothing
-        Try
-            If _watchedPins Is Nothing Then Return
-            Dim target As TreeNode = SidebarTree.GetNodeAt(SidebarTree.PointToClient(New Point(e.X, e.Y)))
-            ' サイドバーの中のピン・グループのドラッグ（並べ替え・グループ間の移動。M1-94）
-            Dim dragged As TreeNode = DraggedSidebarNode(e.Data)
-            If dragged IsNot Nothing Then
-                Dim targetGroup As TreeNode = SidebarMoveTarget(dragged, target)
-                If targetGroup IsNot Nothing Then
-                    e.Effect = DragDropEffects.Move
-                    highlight = If(TryCast(dragged.Tag, SidebarGroup) IsNot Nothing, targetGroup, target)
-                End If
-                Return
-            End If
-            If Not e.Data.GetDataPresent(DataFormats.FileDrop) OrElse Not IsPinDropTarget(target) Then Return
-            ' ほかのアプリからのドラッグも、ファイルには触れない（リンクとして受ける。リンクを許さなければコピーとして受けるが、コピーはしない）
-            If (e.AllowedEffect And DragDropEffects.Link) <> 0 Then
-                e.Effect = DragDropEffects.Link
-            ElseIf (e.AllowedEffect And DragDropEffects.Copy) <> 0 Then
-                e.Effect = DragDropEffects.Copy
-            End If
-            If e.Effect <> DragDropEffects.None Then highlight = If(PinGroupNodeOf(target), _pinsNode)
-        Finally
-            SetSidebarDropHighlight(highlight)
-        End Try
-    End Sub
-
-    ''' <summary>サイドバーの外へ出た・ドラッグをやめた（Esc など）。強調を消す。</summary>
-    Private Sub SidebarTree_DragLeave(sender As Object, e As EventArgs) Handles SidebarTree.DragLeave
-        SetSidebarDropHighlight(Nothing)
-    End Sub
-
     ''' <summary>ドロップ先として強調している項目（なければ Nothing）。</summary>
     Private _dropHighlightNode As TreeNode
 
@@ -609,23 +572,14 @@ Partial Public Class ExplorerForm
     End Sub
 
     ''' <summary>
-    ''' サイドバーに落とした（M1-93）。ピン留めの節の上なら、落とした場所のグループ（節の見出しなら「未分類」）にピン留めする。ピン留め済みで別のグループに
-    ''' あるものは、そのグループへ動かす。フォルダかどうかは UI スレッドの外で属性を読んで決める。
+    ''' 外からのドラッグをピン留めの節の node に落とした（M1-93。02 §4.2）。落とした場所のグループ（節の見出しなら「未分類」）にピン留めする。ピン留め済みで
+    ''' 別のグループにあるものは、そのグループへ動かす。フォルダかどうかは UI スレッドの外で属性を読んで決める。
     ''' </summary>
-    Private Sub SidebarTree_DragDrop(sender As Object, e As DragEventArgs) Handles SidebarTree.DragDrop
-        SetSidebarDropHighlight(Nothing)
-        Dim dragged As TreeNode = DraggedSidebarNode(e.Data)
-        If dragged IsNot Nothing Then
-            MoveSidebarNode(dragged, SidebarTree.GetNodeAt(SidebarTree.PointToClient(New Point(e.X, e.Y))))
-            Return
-        End If
+    Private Sub PinDroppedPaths(paths As IReadOnlyList(Of String), node As TreeNode)
         Dim pins As PinStore = _watchedPins
-        Dim paths As String() = TryCast(e.Data.GetData(DataFormats.FileDrop), String())
-        If pins Is Nothing OrElse paths Is Nothing OrElse paths.Length = 0 Then Return
-        Dim node As TreeNode = SidebarTree.GetNodeAt(SidebarTree.PointToClient(New Point(e.X, e.Y)))
-        If Not IsPinDropTarget(node) Then Return
+        If pins Is Nothing OrElse paths.Count = 0 Then Return
         Dim groupId As Long? = PinGroupIdOf(node)
-        Dim dropped As String() = paths
+        Dim dropped As String() = paths.ToArray()
         RunPinAction(
             Function(resolve)
                 Dim reader As New FileAttributesReader()
@@ -636,10 +590,17 @@ Partial Public Class ExplorerForm
 
     ''' <summary>
     ''' サイドバーのピン・グループをドラッグし始めた（並べ替え・グループ間の移動。02 §4.2、M1-94）。サイドバーの中だけで受ける（ほかのアプリには何も渡さない）。
+    ''' ドライブ／ネットワークの節のフォルダ・ドライブ・共有の項目は、一覧の項目と同じくファイルとして渡す（M4-159。<see cref="DragTreeFolder"/>）。
     ''' </summary>
     Private Sub SidebarTree_ItemDrag(sender As Object, e As ItemDragEventArgs) Handles SidebarTree.ItemDrag
         Dim node As TreeNode = TryCast(e.Item, TreeNode)
-        If e.Button <> MouseButtons.Left OrElse node Is Nothing OrElse _watchedPins Is Nothing Then Return
+        If e.Button <> MouseButtons.Left OrElse node Is Nothing Then Return
+        Dim folder As String = DriveTreePath(node)
+        If folder IsNot Nothing Then
+            DragTreeFolder(node, folder)
+            Return
+        End If
+        If _watchedPins Is Nothing Then Return
         If Not IsPinNode(node) AndAlso TryCast(node.Tag, SidebarGroup) Is Nothing Then Return
         SidebarTree.SelectedNode = node
         SidebarTree.DoDragDrop(New DataObject(GetType(SidebarDrag).FullName, New SidebarDrag(node)), DragDropEffects.Move)
@@ -752,13 +713,29 @@ Partial Public Class ExplorerForm
 
     ''' <summary>
     ''' サイドバーの右クリックメニューを開く（02 §4.2・§4.3・§4.4、M1-94a・M1-96・M1-96a）。ピン留め・よく使う・最近使ったの節の上だけで開き、押した項目を選ぶ。
+    ''' ドライブ／ネットワークの節のフォルダ・ドライブ・共有の項目では、このメニューの代わりにツリーの右クリックのメニューを出す（M4-160。ExplorerForm.TreeMenu.vb）。
     ''' ピン留めの節では、グループの見出しなら名前を変える・消す、ピンなら外す、を出す（「新しいグループ」はどこでも）。よく使うの節では、出す種類の切替
     ''' （どこでも）と、項目なら「よく使うから外す」を出す。最近使ったの節では、履歴の消去（どこでも）と、項目なら「履歴から削除」を出す。
     ''' </summary>
     Private Sub SidebarMenu_Opening(sender As Object, e As ComponentModel.CancelEventArgs) Handles SidebarMenu.Opening
         ' 右ボタンで押した項目。キーボード（アプリケーションキー・Shift+F10）で開いたときは、選んでいる項目
-        Dim node As TreeNode = If(_menuNode, SidebarTree.SelectedNode)
+        Dim fromMouse As Boolean = _menuFromMouse
+        Dim pressed As TreeNode = _menuNode
+        _menuFromMouse = False
+        Dim node As TreeNode = If(pressed, SidebarTree.SelectedNode)
         _menuNode = Nothing
+        ' ドライブ／ネットワークの節のフォルダ・ドライブ・共有の項目は、ツリーの右クリック（このメニューは出さない。選択は動かさない。02 §5.5。M4-160）
+        Dim treePath As String = DriveTreePath(node)
+        If treePath IsNot Nothing Then
+            e.Cancel = True
+            _menuEntry = Nothing
+            ' 空いた所の右クリックでは出さない（選んでいる項目は見えていないことがあり、右クリックした項目に効く決まりなので）
+            If fromMouse AndAlso pressed Is Nothing Then Return
+            Dim shellMenu As Boolean = (ModifierKeys And Keys.Shift) = Keys.Shift
+            Dim position As Point = If(fromMouse, Cursor.Position, TreeMenuPosition(node))
+            BeginInvoke(New MethodInvoker(Sub() ShowTreeContextMenu(node, treePath, position, shellMenu)))
+            Return
+        End If
         ' メニューの対象（開いている間にツリーを作り直しても、押した項目の行き先で操作する。M1-98b）
         _menuEntry = If(node Is Nothing, Nothing, TryCast(node.Tag, SidebarEntry))
         Dim inPins As Boolean = _watchedPins IsNot Nothing AndAlso IsPinDropTarget(node)
@@ -770,6 +747,11 @@ Partial Public Class ExplorerForm
         End If
         SidebarTree.SelectedNode = node
         Dim isGroup As Boolean = TryCast(node.Tag, SidebarGroup) IsNot Nothing
+        ' フォルダの項目への貼り付け（ピン・よく使う・最近使ったのフォルダ。リンク切れ・未接続を除く。02 §4.1。M4-158）
+        Dim pasteHere As Boolean = QuickAccessFolderEntry(node) IsNot Nothing
+        PasteSidebarMenuItem.Visible = pasteHere
+        PasteSidebarMenuSeparator.Visible = pasteHere
+        PasteSidebarMenuItem.Enabled = pasteHere AndAlso ClipboardCanPaste()
         ' 現在のフォルダのピン留めは、クイックアクセスの節のどこでも。フォルダ（Ctrl+N・Ctrl+T と同じ今のタブのフォルダ）と入れるグループ（右クリックした所）は、
         ' 開いたときに決めておく（開いている間に表示が替わっても、開いたときに見ていたフォルダを入れる。02 §4.2。M4-98）
         _menuCurrentFolder = If(inPins, TabFolder(), Nothing)
@@ -872,8 +854,19 @@ Partial Public Class ExplorerForm
     ''' <summary>右ボタンで押したサイドバーの項目（右クリックメニューの対象。開いたら消す）。</summary>
     Private _menuNode As TreeNode
 
+    ''' <summary>右ボタンで押した後か（右クリックメニューをマウスで開いた。キーを押すと消す。M4-160）。</summary>
+    Private _menuFromMouse As Boolean
+
     Private Sub SidebarTree_MouseDown(sender As Object, e As MouseEventArgs) Handles SidebarTree.MouseDown
-        If e.Button = MouseButtons.Right Then _menuNode = SidebarTree.GetNodeAt(e.Location)
+        If e.Button = MouseButtons.Right Then
+            _menuNode = SidebarTree.GetNodeAt(e.Location)
+            _menuFromMouse = True
+        End If
+    End Sub
+
+    ''' <summary>キーボード（アプリケーションキー・Shift+F10）で開く右クリックメニューを、マウスで開いたものと取り違えない。</summary>
+    Private Sub SidebarTree_ForgetMenuMouse(sender As Object, e As KeyEventArgs) Handles SidebarTree.KeyDown
+        _menuFromMouse = False
     End Sub
 
     Private Sub NewGroupMenuItem_Click(sender As Object, e As EventArgs) Handles NewGroupMenuItem.Click
@@ -1049,6 +1042,8 @@ Partial Public Class ExplorerForm
     End Sub
 
     Private Sub SidebarTree_BeforeLabelEdit(sender As Object, e As NodeLabelEditEventArgs) Handles SidebarTree.BeforeLabelEdit
+        ' ツリーのフォルダの項目は、F2 で始めた編集だけ（M4-159）
+        If e.Node Is _treeRenaming Then Return
         If TryCast(e.Node.Tag, SidebarGroup) Is Nothing AndAlso Not IsPinNode(e.Node) Then e.CancelEdit = True
     End Sub
 
@@ -1070,6 +1065,12 @@ Partial Public Class ExplorerForm
                 SidebarTree.LabelEdit = False
                 RunPendingSidebarReloads()
             End Sub))
+        If e.Node Is _treeRenaming Then
+            ' ツリーのフォルダの名前の変更（M4-159）
+            _treeRenaming = Nothing
+            EndTreeRenameEdit(e)
+            Return
+        End If
         If IsPinNode(e.Node) Then
             EndPinAliasEdit(e)
             Return
@@ -1284,14 +1285,20 @@ Partial Public Class ExplorerForm
     ' ドライブ・共有の項目は、標準エクスプローラのナビゲーションウィンドウと同じく、開閉の印（▸）・→ キー・ダブルクリックでサブフォルダを展開できる。
     ' 中身は開いたときに UI スレッドの外で読み（場所ごとの関所を通す。応答しない NAS で画面を止めない）、それまでは「読み込み中…」の行を置いて
     ' 開けるようにする。開閉の印は、サブフォルダのあるフォルダにだけ出す（並べるときに、それぞれにサブフォルダがあるかも調べる。M4-36）。
-    ' 開き直すたびに読み直し、増えた・消えたフォルダを反映する（開いている下のフォルダは保つ）。フォルダの項目は Tag にパスを持ち、
+    ' 開き直すたびに読み直し、増えた・消えたフォルダを反映する（開いている下のフォルダは保つ。開いているフォルダは、変更の監視・F5・Ctrl+H・アプリの中の
+    ' ファイル操作の後にも読み直す。ExplorerForm.SidebarRefresh.vb。M4-161）。フォルダの項目は Tag にパスを持ち、
     ' ドライブの項目と同じく、クリック・Enter でそこへ移る（3 秒の決まりで数える）。中クリック・Ctrl+Enter は新しいタブ。
 
     ''' <summary>まだ読んでいない・読めなかったフォルダの中に置く仮の行の印（Tag）。</summary>
     Private Shared ReadOnly FolderPlaceholderTag As New Object()
 
-    ''' <summary>中身を読んでいるフォルダの項目（重ねて読まない）。</summary>
-    Private ReadOnly _loadingFolderNodes As New HashSet(Of TreeNode)()
+    ''' <summary>仮の行の文字（読み込み中・読めない・時間内に読めなかった）。</summary>
+    Private Const FolderLoadingText As String = "読み込み中…"
+    Private Const FolderUnreadableText As String = "（開けません）"
+    Private Const FolderTimedOutText As String = "（時間内に読めませんでした）"
+
+    ''' <summary>中身を読んでいるフォルダの項目（重ねて読まない）と、読み終えたら終わる印（表示中のフォルダまで開くときに待つ。M4-161a）。</summary>
+    Private ReadOnly _loadingFolderNodes As New Dictionary(Of TreeNode, TaskCompletionSource(Of Boolean))()
 
     ''' <summary>
     ''' リンク（ジャンクション・シンボリックリンク）のフォルダの項目。リンクの下は、ドライブの文字ではローカルに見えても、リンク先がネットワークのことが
@@ -1336,7 +1343,7 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private Shared Function NewSidebarFolderNode(path As String, text As String, Optional image As Integer = 0, Optional expandable As Boolean = True) As TreeNode
         Dim node As New TreeNode(text) With {.Tag = path, .ToolTipText = path, .ImageIndex = image, .SelectedImageIndex = image}
-        If expandable Then node.Nodes.Add(NewFolderPlaceholder("読み込み中…"))
+        If expandable Then node.Nodes.Add(NewFolderPlaceholder(FolderLoadingText))
         Return node
     End Function
 
@@ -1349,7 +1356,7 @@ Partial Public Class ExplorerForm
         If Not expandable Then
             node.Nodes.Clear()
         ElseIf node.Nodes.Count = 0 Then
-            node.Nodes.Add(NewFolderPlaceholder("読み込み中…"))
+            node.Nodes.Add(NewFolderPlaceholder(FolderLoadingText))
         End If
     End Sub
 
@@ -1376,43 +1383,70 @@ Partial Public Class ExplorerForm
 
     ''' <summary>
     ''' folder のサブフォルダを読んで、node の下に並べる（場所ごとの関所を通して、UI スレッドの外で。隠しフォルダは一覧の表示〔Ctrl+H〕に従う）。
-    ''' 読めなかったときは、その旨の行を出す（もう一度開くと読み直す）。
+    ''' 開いたとき（mode が Open）に読めなければ、その旨の行を出す（もう一度開くと読み直す）。読み直し（M4-161）で読めなければ、前の並びと印を残す。
+    ''' 読んでいる間に読み直しを頼まれたら、読み終えてからもう一度読む。ツリーで名前を変えている項目の親は、変え終えるまで読み直さない。
     ''' </summary>
-    Private Async Sub LoadSidebarFolder(node As TreeNode, folder As String)
-        If Not _loadingFolderNodes.Add(node) Then Return
+    Private Async Sub LoadSidebarFolder(node As TreeNode, folder As String, Optional mode As SidebarFolderReadMode = SidebarFolderReadMode.Open)
+        If DeferForTreeRename(node) Then Return
+        If _loadingFolderNodes.ContainsKey(node) Then
+            If mode <> SidebarFolderReadMode.Open Then RequestFolderReadAfterLoad(node, mode)
+            Return
+        End If
+        Dim reading As New TaskCompletionSource(Of Boolean)(TaskCreationOptions.RunContinuationsAsynchronously)
+        _loadingFolderNodes.Add(node, reading)
         Try
             Dim showHidden As Boolean = AppServices.Settings.Explorer.ShowHidden
             Dim enumerator As IDirectoryEnumerator = _enumerator
             Dim probe As Boolean = Not IsUnderLink(node)
+            ' 変更の監視での読み直しでは、サブフォルダの有無は増えたフォルダだけ調べる（今ある項目の印はそのまま。02 §4.1）
+            Dim known As HashSet(Of String) = If(mode = SidebarFolderReadMode.Watch, SidebarChildNames(node), Nothing)
             Dim result As GateResult(Of SidebarFolderRead) =
-                Await AppServices.PreviewReads.RunAsync(folder, Function() ReadSidebarFolder(enumerator, folder, showHidden, probe))
+                Await AppServices.PreviewReads.RunAsync(folder, Function() ReadSidebarFolder(enumerator, folder, showHidden, probe, known))
             ' 待っている間にドライブを並べ直した（項目がツリーから外れた）・ウィンドウを閉じた
             If IsDisposed OrElse node.TreeView Is Nothing Then Return
-            If result.Outcome <> GateOutcome.Completed Then
-                ' 関所の時間（順番を待つ間を含めて 5 秒）に読み終わらなかった・前の読み込みがまだ返らない（応答しない NAS・遅い場所）
-                ShowFolderPlaceholder(node, "（時間内に読めませんでした）")
+            If Not String.Equals(TryCast(node.Tag, String), folder, StringComparison.Ordinal) Then
+                ' 読んでいる間に名前を変えた（付け替えた後のパスで読み直す）
+                RequestFolderReadAfterLoad(node, SidebarFolderReadMode.Refresh)
                 Return
             End If
-            MergeSidebarFolders(node, folder, result.Value)
+            If result.Outcome <> GateOutcome.Completed Then
+                ' 関所の時間（順番を待つ間を含めて 5 秒）に読み終わらなかった・前の読み込みがまだ返らない（応答しない NAS・遅い場所）。読み直しなら前の並びのまま
+                ' （止まった NAS で F5 を押しても、開いていたツリーを壊さない）
+                If mode = SidebarFolderReadMode.Open Then
+                    ShowFolderPlaceholder(node, FolderTimedOutText)
+                Else
+                    AppServices.Log.Write(LogLevel.Info, "サイドバーのフォルダのツリーを時間内に読み直せなかった（前の並びのまま）: " & folder)
+                End If
+                Return
+            End If
+            ' 読んでいる間に、この下の項目の名前を変え始めた（変え終えてから読み直す）
+            If DeferForTreeRename(node) Then Return
+            MergeSidebarFolders(node, folder, result.Value, keepMarks:=mode = SidebarFolderReadMode.Watch)
+            ' 開いていたフォルダが消えたら、そのドライブの見張りが要らなくなっているかもしれない
+            UpdateTreeWatchers()
         Catch ex As Exception When LocationChecker.IsExpected(ex)
             ' 見つからない・アクセス拒否・切断・入っていないドライブなど（想定内）
             AppServices.Log.Write(LogLevel.Info, "サイドバーのフォルダのツリーで読めなかった: " & folder & "（" & ex.GetType().Name & "）")
-            If Not IsDisposed AndAlso node.TreeView IsNot Nothing Then ShowFolderPlaceholder(node, "（開けません）")
+            If mode = SidebarFolderReadMode.Open AndAlso Not IsDisposed AndAlso node.TreeView IsNot Nothing Then ShowFolderPlaceholder(node, FolderUnreadableText)
         Catch ex As Exception
             ' 想定外（記録する。Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Error, "サイドバーのフォルダのツリーを出せなかった: " & folder, ex)
-            If Not IsDisposed AndAlso node.TreeView IsNot Nothing Then ShowFolderPlaceholder(node, "（開けません）")
+            If mode = SidebarFolderReadMode.Open AndAlso Not IsDisposed AndAlso node.TreeView IsNot Nothing Then ShowFolderPlaceholder(node, FolderUnreadableText)
         Finally
             _loadingFolderNodes.Remove(node)
+            reading.TrySetResult(True)
+            RunPendingFolderRead(node)
         End Try
     End Sub
 
     ''' <summary>
     ''' folder のサブフォルダの名前（一覧の名前順）と、それぞれがリンクか、サブフォルダがあるか（Nothing は分からない。02 §4.1。M4-36）。サブフォルダの
     ''' 有無を調べるのは、ローカルの固定ドライブの下で、リンクの下でないとき（probe）だけ（ネットワーク・リムーバブルは、標準エクスプローラと
-    ''' 同じく調べずに印を出す。止まった NAS で待たない）、読み始めてから <see cref="SubfolderProbeBudget"/> まで。UI スレッドの外で呼ぶ。
+    ''' 同じく調べずに印を出す。止まった NAS で待たない）、読み始めてから <see cref="SubfolderProbeBudget"/> まで。known を渡せば、その名前（もう並べている
+    ''' 項目）は調べない（変更の監視での読み直し。M4-161）。UI スレッドの外で呼ぶ。
     ''' </summary>
-    Private Shared Function ReadSidebarFolder(enumerator As IDirectoryEnumerator, folder As String, showHidden As Boolean, probe As Boolean) As SidebarFolderRead
+    Private Shared Function ReadSidebarFolder(enumerator As IDirectoryEnumerator, folder As String, showHidden As Boolean, probe As Boolean,
+                                              known As HashSet(Of String)) As SidebarFolderRead
         Dim watch As Diagnostics.Stopwatch = Diagnostics.Stopwatch.StartNew()
         Dim contents As FolderContents = FolderContents.Load(enumerator, folder, showHidden, Threading.CancellationToken.None)
         Dim folders As List(Of FileEntry) = contents.Entries.Where(Function(entry) entry IsNot Nothing AndAlso entry.IsDirectory).ToList()
@@ -1424,16 +1458,25 @@ Partial Public Class ExplorerForm
             Return New SidebarFolderRead(names, links, New Boolean?(names.Count - 1) {})
         End If
         Using budget As New Threading.CancellationTokenSource(remaining)
-            Return New SidebarFolderRead(names, links, SubfolderProbe.Probe(enumerator, folder, folders, showHidden, budget.Token))
+            If known Is Nothing Then Return New SidebarFolderRead(names, links, SubfolderProbe.Probe(enumerator, folder, folders, showHidden, budget.Token))
+            ' 増えたフォルダだけ調べ、読んだ順の位置に戻す
+            Dim added As List(Of Integer) = Enumerable.Range(0, folders.Count).Where(Function(k) Not known.Contains(folders(k).Name)).ToList()
+            Dim probed As Boolean?() = SubfolderProbe.Probe(enumerator, folder, added.Select(Function(k) folders(k)).ToList(), showHidden, budget.Token)
+            Dim hasSubfolders(names.Count - 1) As Boolean?
+            For j As Integer = 0 To added.Count - 1
+                hasSubfolders(added(j)) = probed(j)
+            Next
+            Return New SidebarFolderRead(names, links, hasSubfolders)
         End Using
     End Function
 
     ''' <summary>
     ''' node の下を、サブフォルダの names（読んだ順）に合わせる。なくなったフォルダと仮の行を除き、増えたフォルダを足し、読んだ順に並べる（残った
     ''' フォルダの項目は、開いている下のフォルダごと保つ）。サブフォルダがなければ、子のない項目になる（開閉の印が消える）。hasSubfolders は names と
-    ''' 同じ順の、それぞれにサブフォルダがあるか（Nothing は調べ切れなかった）で、開閉の印は、ある・分からない項目にだけ出す（M4-36）。
+    ''' 同じ順の、それぞれにサブフォルダがあるか（Nothing は調べ切れなかった）で、開閉の印は、ある・分からない項目にだけ出す（M4-36）。keepMarks なら、
+    ''' 残った項目の印はそのまま（変更の監視での読み直しでは、増えたフォルダだけを調べるため。M4-161）。
     ''' </summary>
-    Private Sub MergeSidebarFolders(node As TreeNode, folder As String, read As SidebarFolderRead)
+    Private Sub MergeSidebarFolders(node As TreeNode, folder As String, read As SidebarFolderRead, Optional keepMarks As Boolean = False)
         Dim names As List(Of String) = read.Names
         Dim hasSubfolders As Boolean?() = read.HasSubfolders
         Dim wanted As New HashSet(Of String)(names, StringComparer.OrdinalIgnoreCase)
@@ -1485,7 +1528,7 @@ Partial Public Class ExplorerForm
                         child.Remove()
                         node.Nodes.Insert(k, child)
                     End If
-                    SetFolderExpandable(child, expandable(k))
+                    If Not keepMarks Then SetFolderExpandable(child, expandable(k))
                     If read.Links(k) Then _linkFolderNodes.Add(child) Else _linkFolderNodes.Remove(child)
                 Else
                     child = NewSidebarFolderNode(path, names(k), folderIcon, expandable(k))
@@ -1510,7 +1553,7 @@ Partial Public Class ExplorerForm
     ''' <summary>フォルダの項目を、まだ読んでいない状態に戻す（畳んで、仮の行だけにする。次に開いたときに読み直す。M4-35a）。</summary>
     Private Shared Sub ResetSidebarFolder(node As TreeNode)
         node.Collapse()
-        ShowFolderPlaceholder(node, "読み込み中…")
+        ShowFolderPlaceholder(node, FolderLoadingText)
     End Sub
 
     ''' <summary>読めなかったことを出す（仮の行にしておくので、もう一度開くと読み直す）。</summary>

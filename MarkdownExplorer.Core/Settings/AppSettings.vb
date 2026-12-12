@@ -835,6 +835,12 @@ Namespace Settings
         Public Property ShowHidden As Boolean
 
         ''' <summary>
+        ''' フォルダを表示したときに、サイドバーのドライブ／ネットワークの節のツリーをそのフォルダまで開いて選ぶ（02 §4.1 の「表示中のフォルダまで開く」。標準
+        ''' エクスプローラの「開いているフォルダーまで展開」。M4-161a）。既定は開かない。クイックアクセスのページに出し、設定のエクスポート／インポートで移す。
+        ''' </summary>
+        Public Property ExpandTreeToCurrentFolder As Boolean
+
+        ''' <summary>
         ''' サイドバーの「よく使う」に出す種類（02 §4.3 の「すべて／フォルダ／ファイル」。M1-96）。設定ファイルには名前で書き、知らない名前は「すべて」として扱って、
         ''' 名前はそのまま書き戻す。
         ''' </summary>

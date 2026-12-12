@@ -53,6 +53,32 @@
         End Function
 
         ''' <summary>
+        ''' path が folder そのものか、その配下か（<c>C:\ab</c> は <c>C:\a</c> の配下ではない。大文字小文字は区別しない）。どちらかが絶対パスでなければ False。
+        ''' </summary>
+        Public Shared Function IsSameOrUnder(path As String, folder As String) As Boolean
+            Dim source As String = Normalize(path)
+            Dim top As String = Normalize(folder)
+            If source Is Nothing OrElse top Is Nothing Then Return False
+            Return String.Equals(source, top, StringComparison.OrdinalIgnoreCase) OrElse GetChildToward(top, source) IsNot Nothing
+        End Function
+
+        ''' <summary>
+        ''' path が folder そのものか、その配下なら、folder を newFolder に置き換えたパス（<c>C:\a\b\c</c> の <c>C:\a\b</c> を <c>C:\x\y</c> に → <c>C:\x\y\c</c>）。
+        ''' 名前を変えた・移したフォルダの中を表示していたときに、表示を移す先（標準エクスプローラと同じ。02 §4.1。M4-159）。配下でない（別の場所・名前が
+        ''' 前方一致するだけ）・どれかが絶対パスでないときは Nothing。返す形は <see cref="Normalize(String)"/> と同じ。
+        ''' </summary>
+        Public Shared Function Relocate(path As String, folder As String, newFolder As String) As String
+            Dim source As String = Normalize(path)
+            Dim top As String = Normalize(folder)
+            Dim destination As String = Normalize(newFolder)
+            If source Is Nothing OrElse top Is Nothing OrElse destination Is Nothing Then Return Nothing
+            If String.Equals(source, top, StringComparison.OrdinalIgnoreCase) Then Return destination
+            If GetChildToward(top, source) Is Nothing Then Return Nothing
+            Dim rest As String = source.Substring(top.Length).TrimStart("\"c)
+            Return If(destination.EndsWith("\", StringComparison.Ordinal), destination & rest, destination & "\" & rest)
+        End Function
+
+        ''' <summary>
         ''' paths から、同じパスの重なりと、ほかの項目の配下にあるパスを除く（元の順と形を保つ。大文字小文字は区別しない）。フォルダとその中の項目を
         ''' 一緒に選んで操作するとき、フォルダへの操作だけにする（中の項目も積むと、フォルダを先に消した後で見つからずに失敗するため。M3-13）。
         ''' 絶対パスでないものは、比べずにそのまま残す。
