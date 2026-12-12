@@ -150,64 +150,75 @@ Partial Public Class ExplorerForm
             PasteReceived(data, target, matchPath)
             Return
         End If
-        If matchPath IsNot Nothing Then
-            ' 確かめている間も、ほかのファイル操作を始めない
-            _fileOperationRunning = True
-            Try
-                target = Await ResolveDropFolderAsync(target, matchPath)
-            Finally
-                _fileOperationRunning = False
-            End Try
+        ' 移すときに外した一覧の監視（移さずに終わったら張り直す）
+        Dim held As List(Of String) = Nothing
+        Try
+            If matchPath IsNot Nothing Then
+                ' 確かめている間も、ほかのファイル操作を始めない
+                _fileOperationRunning = True
+                Try
+                    target = Await ResolveDropFolderAsync(target, matchPath)
+                Finally
+                    _fileOperationRunning = False
+                End Try
+                If IsDisposed Then Return
+            End If
+            Dim plan As PastePlan = PastePlan.Create(files.Paths, target, files.Move)
+            Select Case plan.Problem
+                Case PasteProblem.NoItems
+                    MessageLabel.Text = "貼り付けるファイルがありません"
+                    Return
+                Case PasteProblem.AlreadyThere
+                    ' 標準エクスプローラと同じく、何もしない
+                    MessageLabel.Text = "同じフォルダなので移しませんでした"
+                    Return
+                Case PasteProblem.IntoItself
+                    MessageLabel.Text = "フォルダをその中には貼り付けられません"
+                    Return
+            End Select
+            Dim sources As New List(Of String)(plan.Sources)
+            Dim flags As UInteger = ShellFileOperation.FOF_ALLOWUNDO Or ShellFileOperation.FOF_NOCONFIRMMKDIR Or
+                                    If(plan.RenameOnCollision, ShellFileOperation.FOF_RENAMEONCOLLISION, 0UI)
+            ' 切り取った表示中のフォルダかその祖先を移すなら、先に一覧の監視を外し、移したら新しい場所へ移る（02 §4.1。M4-159）
+            held = If(plan.Move, BeginRelocation(sources), Nothing)
+            Dim result As FileOperationResult = Await RunFileOperationAsync(
+                If(plan.Move, "移動", "コピー"), sources, flags,
+                Sub(operation)
+                    For Each source As String In sources
+                        If plan.Move Then
+                            operation.QueueMove(source, target)
+                        Else
+                            operation.QueueCopy(source, target)
+                        End If
+                    Next
+                End Sub,
+                ItemsText(sources) & If(plan.Move, " を移しました", " を貼り付けました"), "貼り付けを取り消しました", "貼り付けられませんでした",
+                created:=sources.Select(Function(source) FolderPath.GetName(source)).Where(Function(name) name IsNot Nothing).Select(Function(name) target.TrimEnd("\"c) & "\" & name))
+            FollowRelocation(held, MovedTo(sources, target))
+            held = Nothing
+            If result Is Nothing Then Return
+            ' 貼り付け先と、移したなら元のフォルダ（取り消し・失敗でも、一部は済んでいることがある）
+            ReflectInIndex(If(plan.Move, sources.Select(Function(source) FolderPath.GetParent(source)), Enumerable.Empty(Of String)()).Concat({target}))
             If IsDisposed Then Return
-        End If
-        Dim plan As PastePlan = PastePlan.Create(files.Paths, target, files.Move)
-        Select Case plan.Problem
-            Case PasteProblem.NoItems
-                MessageLabel.Text = "貼り付けるファイルがありません"
-                Return
-            Case PasteProblem.AlreadyThere
-                ' 標準エクスプローラと同じく、何もしない
-                MessageLabel.Text = "同じフォルダなので移しませんでした"
-                Return
-            Case PasteProblem.IntoItself
-                MessageLabel.Text = "フォルダをその中には貼り付けられません"
-                Return
-        End Select
-        Dim sources As New List(Of String)(plan.Sources)
-        Dim flags As UInteger = ShellFileOperation.FOF_ALLOWUNDO Or ShellFileOperation.FOF_NOCONFIRMMKDIR Or
-                                If(plan.RenameOnCollision, ShellFileOperation.FOF_RENAMEONCOLLISION, 0UI)
-        ' 切り取った表示中のフォルダかその祖先を移すなら、先に一覧の監視を外し、移したら新しい場所へ移る（02 §4.1。M4-159）
-        Dim held As List(Of String) = If(plan.Move, BeginRelocation(sources), Nothing)
-        Dim result As FileOperationResult = Await RunFileOperationAsync(
-            If(plan.Move, "移動", "コピー"), sources, flags,
-            Sub(operation)
-                For Each source As String In sources
-                    If plan.Move Then
-                        operation.QueueMove(source, target)
-                    Else
-                        operation.QueueCopy(source, target)
-                    End If
-                Next
-            End Sub,
-            ItemsText(sources) & If(plan.Move, " を移しました", " を貼り付けました"), "貼り付けを取り消しました", "貼り付けられませんでした",
-            created:=sources.Select(Function(source) FolderPath.GetName(source)).Where(Function(name) name IsNot Nothing).Select(Function(name) target.TrimEnd("\"c) & "\" & name))
-        FollowRelocation(held, MovedTo(sources, target))
-        If result Is Nothing Then Return
-        ' 貼り付け先と、移したなら元のフォルダ（取り消し・失敗でも、一部は済んでいることがある）
-        ReflectInIndex(If(plan.Move, sources.Select(Function(source) FolderPath.GetParent(source)), Enumerable.Empty(Of String)()).Concat({target}))
-        If IsDisposed Then Return
-        AfterFileOperation(New List(Of String)())
-        If plan.Move AndAlso result.Outcome = FileOperationOutcome.Completed Then
-            ' 上書きの確かめで飛ばした項目は元の場所に残るので、すべて移ったときだけ空にする（UI スレッドの外で確かめる）
-            Dim allMoved As Boolean = Await Task.Run(Function() sources.All(Function(source) Not ItemExists(source)))
-            If Not allMoved OrElse IsDisposed Then Return
-            Try
-                FileClipboard.ClearIfSame(files)
-            Catch ex As Runtime.InteropServices.ExternalException
-                ' 空にできなくても、貼り付けは済んでいる（もう一度貼り付けると、見つからないと出るだけ）
-                AppServices.Log.Write(LogLevel.Warning, "切り取りを貼り付けた後に、クリップボードを空にできなかった", ex)
-            End Try
-        End If
+            AfterFileOperation(New List(Of String)())
+            If plan.Move AndAlso result.Outcome = FileOperationOutcome.Completed Then
+                ' 上書きの確かめで飛ばした項目は元の場所に残るので、すべて移ったときだけ空にする（UI スレッドの外で確かめる）
+                Dim allMoved As Boolean = Await Task.Run(Function() sources.All(Function(source) Not ItemExists(source)))
+                If Not allMoved OrElse IsDisposed Then Return
+                Try
+                    FileClipboard.ClearIfSame(files)
+                Catch ex As Runtime.InteropServices.ExternalException
+                    ' 空にできなくても、貼り付けは済んでいる（もう一度貼り付けると、見つからないと出るだけ）
+                    AppServices.Log.Write(LogLevel.Warning, "切り取りを貼り付けた後に、クリップボードを空にできなかった", ex)
+                End Try
+            End If
+        Catch ex As Exception
+            ' 想定外（想定内の失敗は RunFileOperationAsync が知らせる。場所の確かめ・計画・残りの確かめの途中）。記録して知らせる（Async Sub の外へ出さない）
+            AppServices.Log.Write(LogLevel.Error, "貼り付けの途中で想定外のエラー: " & target, ex)
+            If Not IsDisposed Then MessageLabel.Text = "貼り付けられませんでした（ログを確認してください）"
+        Finally
+            EndRelocation(held, rewatch:=True)
+        End Try
     End Sub
 
     ''' <summary>一覧の上で名前を編集している項目（M3-16）。</summary>
