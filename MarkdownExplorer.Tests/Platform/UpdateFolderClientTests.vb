@@ -215,7 +215,10 @@ Public Class UpdateFolderClientTests
         WaitUntil(Function() Not File.Exists(copied & UpdateFolderPackages.PartialSuffix), "書きかけを消す")
     End Sub
 
-    ''' <summary>配布フォルダの読みが止まったら、時間切れで止める。取り消しは、読みの終わりを待たずにすぐ戻る。書きかけは後で消える。</summary>
+    ''' <summary>
+    ''' 配布フォルダの読みが止まったら、時間切れで止める。取り消しは、読みの終わりを待たずにすぐ戻る。書きかけは後で消える（時間切れの試しの書きかけが消えて
+    ''' から〔流れを閉じ終えてから〕、取り消しの試しをする。閉じ終える前に同じ書きかけを開くと「使用中」で読めず、取り消しより先に失敗することがあった。M4-178）。
+    ''' </summary>
     <TestMethod>
     Public Sub StopsStalledCopyIn()
         File.WriteAllBytes(Path.Combine(_dist, "MarkdownExplorer-v0.9.7-win-x64.zip"), Bytes(1000))
@@ -230,6 +233,9 @@ Public Class UpdateFolderClientTests
             Sub() Client(idleTimeout:=TimeSpan.FromMilliseconds(200), openRead:=stalled).CopyInAsync(release, copied, Nothing, CancellationToken.None).Wait())
         Assert.IsInstanceOfType(thrown.InnerException, GetType(UpdateFolderException))
         StringAssert.Contains(thrown.InnerException.Message, "止まりました")
+        Assert.IsTrue(watch.Elapsed < TimeSpan.FromSeconds(10), "時間切れで止める: " & watch.Elapsed.ToString())
+        WaitUntil(Function() Not File.Exists(copied & UpdateFolderPackages.PartialSuffix), "書きかけを消す")
+        watch.Restart()
         Using cancellation As New CancellationTokenSource(TimeSpan.FromMilliseconds(200))
             thrown = Assert.ThrowsExactly(Of AggregateException)(
                 Sub() Client(idleTimeout:=TimeSpan.FromSeconds(30), openRead:=stalled).CopyInAsync(release, copied, Nothing, cancellation.Token).Wait())
