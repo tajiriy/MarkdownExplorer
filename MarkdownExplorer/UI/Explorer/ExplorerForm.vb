@@ -465,10 +465,11 @@ Public Class ExplorerForm
     ''' 行の高さにしたい高さの空白の絵のイメージリスト（<see cref="ListRowSpacer"/>）を貼り、名前の列のアイコンは自分で縦の中央に描く
     ''' （<see cref="DrawEntryName"/>・<see cref="DrawResultName"/>）。OS が決める行の高さは、絵が文字より高いかどうかで足し方が変わるので、
     ''' アイコンの高さの絵で既定の行の高さを読み、それに <see cref="RowSpacing"/> を足した高さになるよう、絵の高さを読み直して合わせる
-    ''' （サイドバーと同じだけ空ける）。画面のフォント・DPI が変わったら呼び直す。
+    ''' （サイドバーと同じだけ空ける）。画面のフォント・DPI が変わったら呼び直す。イメージリストはペインの一覧ごと（ペイン 2・3 の一覧にも、ペイン 1 の
+    ''' イメージリストの絵の高さを当てていて、行が空かなかった。M4-185b）。
     ''' </summary>
     Private Sub ApplyListRowSpacing(pane As ExplorerPane)
-        If pane.ListRows Is Nothing Then pane.ListRows = New ListRowSpacer(ListIconImageList)
+        If pane.ListRows Is Nothing Then pane.ListRows = New ListRowSpacer(pane.List.SmallImageList)
         Dim iconSize As Size = SystemInformation.SmallIconSize
         Dim key As String = iconSize.ToString() & "/" & pane.List.Font.Height.ToString(Globalization.CultureInfo.InvariantCulture)
         If key = pane.ListIconKey Then Return
