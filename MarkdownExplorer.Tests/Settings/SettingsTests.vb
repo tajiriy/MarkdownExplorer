@@ -623,6 +623,22 @@ Public Class SettingsTests
         Assert.IsFalse(SettingsSerializer.Deserialize(SettingsSerializer.Serialize(settings)).Preview.UsePreviewHandlers)
     End Sub
 
+    ''' <summary>
+    ''' 表示の後もアプリを残す時間（M4-145）は既定 10 分（項目のない前の版の設定ファイルも 10 分）。0（残さない）も書いて読め、範囲の外は 0〜60 に収める。
+    ''' </summary>
+    <TestMethod>
+    Public Sub KeepHandlerMinutesRoundTripsAndClamps()
+        Assert.AreEqual(10, New AppSettings().Preview.KeepHandlerMinutes)
+        Assert.AreEqual(10, SettingsSerializer.Deserialize("{ ""Version"": 1, ""Preview"": { ""ShowFolderReadme"": false } }").Preview.KeepHandlerMinutes)
+        Dim settings As New AppSettings()
+        settings.Preview.KeepHandlerMinutes = 0
+        Assert.AreEqual(0, SettingsSerializer.Deserialize(SettingsSerializer.Serialize(settings)).Preview.KeepHandlerMinutes)
+        settings.Preview.KeepHandlerMinutes = 60
+        Assert.AreEqual(60, SettingsSerializer.Deserialize(SettingsSerializer.Serialize(settings)).Preview.KeepHandlerMinutes)
+        Assert.AreEqual(60, SettingsSerializer.Deserialize("{""Preview"": {""KeepHandlerMinutes"": 999}}").Preview.KeepHandlerMinutes)
+        Assert.AreEqual(0, SettingsSerializer.Deserialize("{""Preview"": {""KeepHandlerMinutes"": -3}}").Preview.KeepHandlerMinutes)
+    End Sub
+
     ''' <summary>プレビューのテキスト・コードの拡張子（M2-32）。既定値があり、手で編集されたものはそろえる（すべて空・null なら既定値）。</summary>
     <TestMethod>
     Public Sub NormalizesTextExtensions()

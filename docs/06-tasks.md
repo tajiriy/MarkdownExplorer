@@ -112,7 +112,7 @@ M4 からの、ユーザーの要望ごと（§7 の 1 つの節）に行う。2
 | ID | 作業（コミットの目的） | 完了条件 | 依存 | 状態 |
 |---|---|---|---|---|
 | M4-144 | 仕様: 表示の後もアプリを残す（02 §6.2・§10、04 §8・§12・§14、05 §1・§2、07 §1）。技術検証（T6 のスパイクに `reuse`・`spare`。Office の 3 つが初期化し直しを受け付けて新しい中身を出すか、速さ。`RESULTS.md`） | 仕様書に作りがある。spec-reviewer の指摘を直した | — | 2026-12-12 |
-| M4-145 | Core: 設定 `PreviewSettings.KeepHandlerMinutes`（既定 10。0〜60 に収める。PC ごと〔エクスポート／インポートで移さない〕）、`HandlerPreview` の `KeepAliveFor`（ハンドラを使わないなら 0）・`IsReusableHandler`（Excel・Word・PowerPoint の previewer の CLSID）・`IsDisconnected`・`RefusesReinitialize` | 単体テスト | M4-144 | |
+| M4-145 | Core: 設定 `PreviewSettings.KeepHandlerMinutes`（既定 10。0〜60 に収める。PC ごと〔エクスポート／インポートで移さない〕）、`HandlerPreview` の `KeepAliveFor`（ハンドラを使わないなら 0）・`IsReusableHandler`（Excel・Word・PowerPoint の previewer の CLSID）・`IsDisconnected`・`RefusesReinitialize` | 単体テスト | M4-144 | 2026-12-12 |
 | M4-146 | Platform: `PreviewHandlerHost` の使い回し（使い回せる CLSID のハンドラを、スレッドが CLSID ごとに 1 つ持つ〔表示を終えたもの・表示の前に要らなくなったもの・表示に失敗したもの〕・初期化し直す・失敗したら作り直す〔受け付けないなら、そのスレッドでは使い回さない〕・期限〔残し始めた時刻 + 今の残す時間〕で解放・残す時間の受け渡し・終えるときに解放）。エクスプローラが残す時間を渡す（作るとき・設定を適用したとき） | ビルドが通る。code-reviewer | M4-145 | |
 | M4-147 | 設定: プレビューのページの「Office 等」に、表示の後もアプリを残す時間（ハンドラを使わないときは選べない） | アプリで確かめる | M4-146 | |
 | M4-148 | 索引: 想定内のエラーで飛ばしたフォルダ・項目の記録を 1 行にする（`RootScanner`・`ChangeApplier`・`IndexService.Correction`。例外の種類とメッセージ。スタックトレースは付けない） | 単体テスト | M4-144 | |
