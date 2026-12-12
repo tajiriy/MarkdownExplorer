@@ -50,14 +50,15 @@
         ''' <summary>
         ''' 元のアプリが渡した名前を、入る先の中の相対パスに整える（区切りは「\」。使えない文字・制御文字は「_」、前後の空白と末尾のピリオドは除き、
         ''' Windows が使う名前〔CON など〕は前に「_」、255 文字を超える部分は拡張子を残して縮め、整えると空になる部分は「無題」。02 §5.4）。
-        ''' 絶対パス・ドライブ・共有・<c>..</c> を含む名前は Nothing（その項目は落とさない）。<c>.</c> と空の部分は除く。
+        ''' 絶対パス（<c>C:\</c>）・共有・「\」で始まる名前・<c>..</c> を含む名前は Nothing（その項目は落とさない）。<c>.</c> と空の部分は除く。
+        ''' 「R: 件名.msg」のように 2 文字目が「:」の名前は、「:」を「_」にして通す（「:」を残さないので、ドライブを指せない）。
         ''' </summary>
         Public Shared Function ToRelativePath(name As String) As String
             If name Is Nothing Then Return Nothing
             If String.IsNullOrWhiteSpace(name) Then Return UntitledName
             Dim text As String = name.Replace("/"c, "\"c)
-            ' 絶対パス・ドライブ・共有（\\server・C:・\a）
-            If text.StartsWith("\", StringComparison.Ordinal) OrElse text.IndexOf(":"c) = 1 Then Return Nothing
+            ' 絶対パス・共有（\\server・C:\・\a）
+            If text.StartsWith("\", StringComparison.Ordinal) OrElse (text.Length >= 3 AndAlso text(1) = ":"c AndAlso text(2) = "\"c) Then Return Nothing
             Dim parts As New List(Of String)()
             For Each part As String In text.Split("\"c)
                 If part.Length = 0 OrElse part = "." Then Continue For
@@ -83,9 +84,16 @@
             If cleaned.Length > FileNameRules.MaxLength Then
                 Dim dot As Integer = cleaned.LastIndexOf("."c)
                 Dim extension As String = If(dot > 0 AndAlso cleaned.Length - dot <= 16, cleaned.Substring(dot), "")
-                cleaned = FileNameRules.Clean(cleaned.Substring(0, FileNameRules.MaxLength - extension.Length)) & extension
+                cleaned = FileNameRules.Clean(Cut(cleaned, FileNameRules.MaxLength - extension.Length)) & extension
             End If
             Return cleaned
+        End Function
+
+        ''' <summary>text の先頭 length 文字（代理ペアの途中で切れるなら、その前まで）。</summary>
+        Private Shared Function Cut(text As String, length As Integer) As String
+            If length >= text.Length Then Return text
+            If length > 0 AndAlso Char.IsHighSurrogate(text(length - 1)) Then length -= 1
+            Return text.Substring(0, length)
         End Function
 
         ''' <summary>「インターネットから来た」印の代替データストリームの名前（「:」から）。</summary>
@@ -113,8 +121,10 @@
             Dim extension As String = If(dot > 0 AndAlso name.Length - dot <= 16, name.Substring(dot), "")
             Dim stemRoom As Integer = room - extension.Length
             If stemRoom < 1 Then Return Nothing
-            Dim stem As String = FileNameRules.Clean(name.Substring(0, stemRoom))
+            Dim stem As String = FileNameRules.Clean(Cut(name, stemRoom))
             If stem.Length = 0 Then Return Nothing
+            ' 縮めて Windows が使う名前（CON など）になったら、前に「_」を付ける（入らなければ末尾を削る）
+            If FileNameRules.Check(stem & extension) = FileNameProblem.Reserved Then stem = Cut("_" & stem, stemRoom)
             Return stem & extension
         End Function
 
@@ -145,8 +155,10 @@
                 Dim attributes As Integer = BitConverter.ToInt32(bytes, offset + 36)
                 Dim isFolder As Boolean = (flags And FD_ATTRIBUTES) <> 0 AndAlso (attributes And FILE_ATTRIBUTE_DIRECTORY) <> 0
                 Dim length As Long? = Nothing
-                If (flags And FD_FILESIZE) <> 0 Then
-                    length = (CLng(BitConverter.ToUInt32(bytes, offset + 64)) << 32) Or BitConverter.ToUInt32(bytes, offset + 68)
+                Dim high As UInteger = BitConverter.ToUInt32(bytes, offset + 64)
+                ' 上の 32 ビットの最上位が立つ大きさ（8 EiB 以上）は Long で負になるので、大きさ不明として扱う
+                If (flags And FD_FILESIZE) <> 0 AndAlso high < &H80000000UI Then
+                    length = (CLng(high) << 32) Or BitConverter.ToUInt32(bytes, offset + 68)
                 End If
                 Dim name As String = If(ansi Is Nothing, Text.Encoding.Unicode.GetString(bytes, offset + 72, 520), ansi.GetString(bytes, offset + 72, 260))
                 Dim nul As Integer = name.IndexOf(ChrW(0))

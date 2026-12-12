@@ -32,6 +32,17 @@ Public Class DroppedNamesTests
         Assert.AreEqual("名前", DroppedNames.ToRelativePath("  名前. "))
         Assert.AreEqual("_CON.txt", DroppedNames.ToRelativePath("CON.txt"))
         Assert.AreEqual("sub\_nul", DroppedNames.ToRelativePath("sub\nul"))
+        Assert.AreEqual("_COM1.txt", DroppedNames.ToRelativePath("COM1.txt"))
+        Assert.AreEqual("_lpt9", DroppedNames.ToRelativePath("lpt9"))
+    End Sub
+
+    ''' <summary>英字 1 文字と「:」で始まる名前（件名の「R: 」など）は、「:」を「_」にして通す（「:」を残さないので、ドライブを指せない）。</summary>
+    <TestMethod>
+    Public Sub KeepsNamesStartingWithLetterAndColon()
+        Assert.AreEqual("R_ 件名.msg", DroppedNames.ToRelativePath("R: 件名.msg"))
+        Assert.AreEqual("C_evil.txt", DroppedNames.ToRelativePath("C:evil.txt"))
+        Assert.AreEqual("C_", DroppedNames.ToRelativePath("C:"))
+        Assert.AreEqual("A_ x\b.txt", DroppedNames.ToRelativePath("A: x\b.txt"))
     End Sub
 
     ''' <summary>入る先の外を指す名前・空の名前は落とさない。</summary>
@@ -41,7 +52,7 @@ Public Class DroppedNamesTests
         Assert.IsNull(DroppedNames.ToRelativePath("a\..\..\evil.txt"))
         Assert.IsNull(DroppedNames.ToRelativePath("a/ .. /evil.txt"))
         Assert.IsNull(DroppedNames.ToRelativePath("C:\Windows\evil.txt"))
-        Assert.IsNull(DroppedNames.ToRelativePath("C:evil.txt"))
+        Assert.IsNull(DroppedNames.ToRelativePath("C:/Windows/evil.txt"))
         Assert.IsNull(DroppedNames.ToRelativePath("\evil.txt"))
         Assert.IsNull(DroppedNames.ToRelativePath("\\server\share\evil.txt"))
         Assert.IsNull(DroppedNames.ToRelativePath("\\?\C:\evil.txt"))
@@ -79,15 +90,27 @@ Public Class DroppedNamesTests
         StringAssert.EndsWith(fitted, ".msg")
         Assert.AreEqual("ab.txt", DroppedNames.FitName("C:\x", "ab cd.txt", 12), "縮めた末尾の空白は除く")
         Assert.IsNull(DroppedNames.FitName("C:\x", "abc.txt", 9), "拡張子も入らない")
+        Assert.AreEqual("_CO.msg", DroppedNames.FitName("C:\x", "CONSOLE.msg", 12), "縮めて Windows が使う名前になれば、前に「_」")
+        Assert.AreEqual("a.txt", DroppedNames.FitName("C:\x", "a" & Surrogates(3) & ".txt", 11), "代理ペアの途中で切らない")
     End Sub
 
-    ''' <summary>長すぎる名前は、拡張子を残して 255 文字に縮める。</summary>
+    ''' <summary>長すぎる名前は、拡張子を残して 255 文字に縮める（代理ペアの途中で切らない）。</summary>
     <TestMethod>
     Public Sub ShortensLongNames()
         Dim name As String = DroppedNames.ToRelativePath(New String("あ"c, 300) & ".msg")
         Assert.AreEqual(FileNameRules.MaxLength, name.Length)
         StringAssert.EndsWith(name, ".msg")
+        ' 代理ペアだけの名前で、切る位置（255 − 4 = 251 文字目）が代理ペアの間に来る
+        Dim paired As String = DroppedNames.ToRelativePath(Surrogates(200) & ".msg")
+        Assert.AreEqual(FileNameRules.MaxLength - 1, paired.Length)
+        Assert.IsFalse(Char.IsHighSurrogate(paired(paired.Length - 5)), "上位の代理だけを残さない")
+        StringAssert.EndsWith(paired, ".msg")
     End Sub
+
+    ''' <summary>代理ペアの文字（𠮷）を count 個並べた文字列。</summary>
+    Private Shared Function Surrogates(count As Integer) As String
+        Return String.Concat(Enumerable.Repeat(Char.ConvertFromUtf32(&H20BB7), count))
+    End Function
 
     ''' <summary>FILEGROUPDESCRIPTORW を読む（名前・フォルダ・大きさ。名前の空な項目は除き、番号は元のまま）。</summary>
     <TestMethod>
@@ -133,6 +156,16 @@ Public Class DroppedNamesTests
         Assert.AreEqual(0, DroppedNames.ParseDescriptor(New Byte() {1, 0}, Nothing).Count)
         BitConverter.GetBytes(Integer.MaxValue).CopyTo(bytes, 0)
         Assert.AreEqual(1, DroppedNames.ParseDescriptor(bytes, Nothing).Count, "数が大きすぎても、読めた所まで")
+    End Sub
+
+    ''' <summary>上の 32 ビットの最上位が立つ大きさは、負にせず大きさ不明。</summary>
+    <TestMethod>
+    Public Sub TreatsHugeSizeAsUnknown()
+        Dim bytes As Byte() = Descriptor(Nothing, Entry("a.bin", &H40UI, 0, 1L))
+        BitConverter.GetBytes(&H80000000UI).CopyTo(bytes, 4 + 64)
+        Dim entries As List(Of DroppedEntry) = DroppedNames.ParseDescriptor(bytes, Nothing)
+        Assert.AreEqual(1, entries.Count)
+        Assert.IsNull(entries(0).Size)
     End Sub
 
     Private Structure TestEntry
