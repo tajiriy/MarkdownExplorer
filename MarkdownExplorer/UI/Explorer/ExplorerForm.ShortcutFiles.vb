@@ -214,6 +214,7 @@ Partial Public Class ExplorerForm
         ' 置いたファイルを出すのは、始めたペイン（見えていなければアクティブなペイン。04 §3）
         Dim pane As ExplorerPane = ActivePane
         Dim folder As String = FolderPath.Normalize(pane.Contents.Path)
+        If Not pane.TabShown Then Return
         If ActivePane.IsShowingResults OrElse InZipView(ActivePane) OrElse folder Is Nothing Then
             MessageLabel.Text = "ここにはショートカットを作れません"
             Return

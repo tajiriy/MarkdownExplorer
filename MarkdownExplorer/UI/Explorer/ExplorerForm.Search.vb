@@ -254,12 +254,14 @@ Partial Public Class ExplorerForm
     End Sub
 
     ''' <summary>
-    ''' 範囲が「このフォルダ以下」「このフォルダ直下」なら、表示中のフォルダ（検索結果を出す前に表示していたフォルダ）。「全体」なら Nothing。
-    ''' 表示中のフォルダが空なのは、ウィンドウを開いて最初のフォルダを読み終えるまでの間だけ（親のない表示〔PC など〕は持たない）。その間は全体を探す。
+    ''' 範囲が「このフォルダ以下」「このフォルダ直下」なら、ペインの場所（表示中のフォルダ。検索結果を出す前に表示していたフォルダ。タブを出し直している途中は
+    ''' 履歴の今の項目。<see cref="PaneFolder"/>。M4-184）。「全体」なら Nothing。場所が空なのは、ウィンドウを開いて最初のフォルダを読み終えるまでの間だけ（親の
+    ''' ない表示〔PC など〕は持たない）。その間は全体を探す。
     ''' </summary>
     Private Function SearchScopePath(pane As ExplorerPane, scope As SearchScope) As String
-        If scope = SearchScope.All OrElse String.IsNullOrEmpty(pane.Contents.Path) Then Return Nothing
-        Return pane.Contents.Path
+        Dim folder As String = PaneFolder(pane)
+        If scope = SearchScope.All OrElse String.IsNullOrEmpty(folder) Then Return Nothing
+        Return folder
     End Function
 
     ''' <summary>

@@ -141,11 +141,12 @@ Partial Public Class ExplorerForm
 
     ''' <summary>
     ''' 一覧の point（クライアントの座標）に落とすと入る先（02 §5.4 の表）。row には強調する行を返す（表示中のフォルダに入るときは -1）。名前の編集中・
-    ''' ファイル操作の途中・検索結果と候補の表示のフォルダの行の外（見出し・未接続・リンク切れ・zip の中の行を含む）・フォルダを表示していないときは Nothing。
+    ''' ファイル操作の途中・検索結果と候補の表示のフォルダの行の外（見出し・未接続・リンク切れ・zip の中の行を含む）・フォルダを表示していないとき・タブを
+    ''' 出し直している途中（M4-184）は Nothing。
     ''' </summary>
     Private Function ListDropPlace(pane As ExplorerPane, point As Point, ByRef row As Integer) As DropPlace
         row = -1
-        If IsDisposed OrElse IsRenaming() OrElse FileOperationBusy() Then Return Nothing
+        If IsDisposed OrElse IsRenaming() OrElse FileOperationBusy() OrElse Not pane.TabShown Then Return Nothing
         Dim hit As ListViewHitTestInfo = pane.List.HitTest(point)
         Dim index As Integer = If(hit.Item Is Nothing, -1, hit.Item.Index)
         If pane.IsShowingResults Then
@@ -181,11 +182,11 @@ Partial Public Class ExplorerForm
 
     ''' <summary>
     ''' パンくずの point（クライアントの座標）に落とすと入る先（その階層のフォルダ。02 §5.1）。button には押した見た目にする階層を返す。「«」・▸ のメニュー・
-    ''' zip とその中の階層・名前の編集中・ファイル操作の途中は Nothing。
+    ''' zip とその中の階層・名前の編集中・ファイル操作の途中・タブを出し直している途中（M4-184）は Nothing。
     ''' </summary>
     Private Function BreadcrumbDropPlace(point As Point, ByRef button As ToolStripButton) As DropPlace
         button = Nothing
-        If IsDisposed OrElse IsRenaming() OrElse FileOperationBusy() Then Return Nothing
+        If IsDisposed OrElse IsRenaming() OrElse FileOperationBusy() OrElse Not ActivePane.TabShown Then Return Nothing
         Dim item As ToolStripButton = TryCast(BreadcrumbToolStrip.GetItemAt(point), ToolStripButton)
         Dim path As String = If(item Is Nothing, Nothing, TryCast(item.Tag, String))
         If path Is Nothing OrElse IsZipVirtual(ActivePane, path, isFolder:=True) Then Return Nothing

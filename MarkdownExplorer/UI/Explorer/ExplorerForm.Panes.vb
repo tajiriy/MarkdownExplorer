@@ -88,13 +88,8 @@ Partial Public Class ExplorerForm
         Dim saved As TabSearchState = If(paneTab.SavedSearch, NewTabSearch())
         paneTab.SavedSearch = Nothing
         ApplyTabSearch(saved)
-        Dim path As String = pane.Contents.Path
-        Text = If(String.IsNullOrEmpty(path), Core.Startup.AppTitle.Format(Nothing, My.Application.Info.Version),
-                  Core.Startup.AppTitle.ForFolder(path, My.Application.Info.Version))
-        UpdateTabTitle(pane)
-        _breadcrumbSegments = Breadcrumb.Split(path)
-        LayoutBreadcrumb(pane)
-        UpdateNavigationButtons(pane)
+        Dim path As String = PaneFolder(pane)
+        ShowPaneLocation(pane)
         ItemCountLabel.Text = If(pane.CountText, "")
         FolderWatchLabel.Text = If(pane.WatchNotice, "")
         ' 知らせ: アクティブでない間に開けなかった知らせか、出し終えたときの知らせ（読み込んでいる途中なら、出し終えたときの知らせは出し終えたときに出す）
@@ -118,9 +113,24 @@ Partial Public Class ExplorerForm
             paneTab.SearchAgain = False
             If Not String.IsNullOrWhiteSpace(SearchBox.Text) Then RunSearch(pane)
         End If
-        If pane.IsShowingResults OrElse pane.Archive IsNot Nothing OrElse String.IsNullOrEmpty(path) Then Return Nothing
+        If pane.IsShowingResults OrElse pane.Archive IsNot Nothing OrElse Not pane.TabShown OrElse String.IsNullOrEmpty(path) Then Return Nothing
         Return path
     End Function
+
+    ''' <summary>
+    ''' ペイン pane の場所（<see cref="PaneFolder"/>）を、見出し・タブの名前に出し、アクティブなペインなら題・パンくず・移動のボタンにも出す（アクティブにした・
+    ''' タブを出し直し始めた）。
+    ''' </summary>
+    Private Sub ShowPaneLocation(pane As ExplorerPane)
+        UpdateTabTitle(pane)
+        If pane IsNot ActivePane Then Return
+        Dim path As String = PaneFolder(pane)
+        Text = If(String.IsNullOrEmpty(path), Core.Startup.AppTitle.Format(Nothing, My.Application.Info.Version),
+                  Core.Startup.AppTitle.ForFolder(path, My.Application.Info.Version))
+        _breadcrumbSegments = Breadcrumb.Split(path)
+        LayoutBreadcrumb(pane)
+        UpdateNavigationButtons(pane)
+    End Sub
 
     ''' <summary>
     ''' 始めたペイン pane が今のタブで見えていれば pane、見えていなければ（待っている間に並べ方を減らした・タブを替えた）アクティブなペイン（終えた後の表示の
@@ -208,15 +218,23 @@ Partial Public Class ExplorerForm
         BumpNavigation(pane)
         If pane.LoadCancellation IsNot Nothing Then pane.LoadCancellation.Cancel()
         pane.PendingHistoryIndex = -1
-        pane.SortVersion += 1
-        pane.RefreshPending = False
-        pane.SnippetWanted.Clear()
         pane.PendingNotice = Nothing
         pane.ErrorNotice = Nothing
         pane.HeaderNote = Nothing
+        pane.TabShown = False
+        ClearPaneDisplay(pane)
+    End Sub
+
+    ''' <summary>
+    ''' ペイン pane の表示を空にする（一覧・検索結果と候補の行・表示中の場所と zip の目録を手放し、並べ替え・抜粋・監視をやめる。隠したペインと、タブを
+    ''' 出し直すまでのペイン。M4-176・M4-183・M4-184）。
+    ''' </summary>
+    Private Sub ClearPaneDisplay(pane As ExplorerPane)
+        pane.SortVersion += 1
+        pane.RefreshPending = False
+        pane.SnippetWanted.Clear()
         pane.PendingSearchView = Nothing
         pane.SelectAfterReload = Nothing
-        pane.TabShown = False
         If pane.List.VirtualListSize > 0 Then
             pane.List.SelectedIndices.Clear()
             pane.List.VirtualListSize = 0
@@ -241,6 +259,26 @@ Partial Public Class ExplorerForm
         pane.Archive = Nothing
         pane.ArchiveCatalog = Nothing
         pane.Contents = New FolderContents("", New List(Of FileEntry)())
+    End Sub
+
+    ''' <summary>タブを出し直している途中のペインの見出しに付ける印（M4-184）。</summary>
+    Private Const LoadingNote As String = "（読み込み中）"
+
+    ''' <summary>
+    ''' タブの切り替え・起動と新しいウィンドウ・ペインを増やすときに、出し直すペイン pane（アクティブなペインも）を、出し終えるまで空にする（前のタブの一覧・
+    ''' 検索結果を見せず、操作させない。見出しに「（読み込み中）」、場所は履歴の今の項目〔<see cref="PaneFolder"/>〕で、アクティブなペインなら題・パンくずにも
+    ''' 出す。表示中の場所に書く操作は、<see cref="ExplorerPane.TabShown"/> が False の間は断る。07 §1 の 432。04 §3。M4-184）。pane の今のタブのペインの
+    ''' 状態は、もう履歴の今の項目を持っていること。
+    ''' </summary>
+    Private Sub BlankPane(pane As ExplorerPane)
+        pane.TabShown = False
+        ClearPaneDisplay(pane)
+        ' zip の中らしい場所（名前が .zip の要素がある）なら、zip の中として扱う（読めていないので、ファイルに触れずに名前で決める。zip の中で使えない操作を、
+        ' シェル・OS に渡さないため。タブを読み込めなかったときと同じ。M4-106）
+        Dim folder As String = PaneFolder(pane)
+        If Not String.IsNullOrEmpty(folder) Then pane.Archive = Core.Archives.ArchivePath.TrySplit(folder, Function(candidate) True)
+        ShowCount(pane, "読み込み中…")
+        ShowPaneLocation(pane)
     End Sub
 
     ''' <summary>ペインのメニューを開く。今のタブの並べ方に印を付け、名前を変えている間は淡くする（入れ替えはペインが 1 つのときも淡く。03 §1.1）。</summary>
@@ -281,7 +319,7 @@ Partial Public Class ExplorerForm
         Dim oldCount As Integer = tab.Panes.Count
         Dim newCount As Integer = PaneLayouts.PaneCount(layout)
         ' 増やすペインに出すフォルダ（最初のフォルダを読み終える前など、まだなければ増やさない。新しいタブと同じ）
-        Dim folder As String = TabFolder(ActivePane)
+        Dim folder As String = PaneFolder(ActivePane)
         If newCount > oldCount AndAlso String.IsNullOrEmpty(folder) Then Return
         If newCount < oldCount Then
             Dim active As Integer = PaneLayouts.ActiveAfterResize(tab.ActiveIndex, newCount)
@@ -365,9 +403,8 @@ Partial Public Class ExplorerForm
                                      (paneTab.SearchAgain OrElse entry.SearchView Is Nothing OrElse SearchConditionsChanged(saved, entry.SearchView))
         ' 印は出し終えたときに付け直す（出し終える前にアクティブにしても、前の表示の場所で検索しない）
         paneTab.SearchAgain = False
-        pane.TabShown = False
-        ' 見出しは、読み終えるまで行き先の名前にしておく（前の表示の名前を残さない）
-        pane.Header.Text = String.Format("{0}: {1}", PositionOf(pane) + 1, TabTitles.ForFolder(entry.Path))
+        ' 出し終えるまで一覧を空にし、見出しは行き先の名前と「（読み込み中）」にする（前の表示を残さない。M4-184）
+        BlankPane(pane)
         LoadFolder(pane, New FolderLoad(entry.Path) With {.HistoryIndex = paneTab.History.Index, .SelectName = entry.FocusedName, .RestoreView = entry.SearchView, .TabSwitch = True, .Loaded = Sub() If searchAgain AndAlso tab Is CurrentTab Then SearchAgainAfterShown(pane, saved), .Failed = Sub(ex) If tab Is CurrentTab Then ShowUnreachableTab(pane, entry, searchAgain, saved, TabFocus.List)})
     End Sub
 
@@ -396,11 +433,11 @@ Partial Public Class ExplorerForm
         Return New PaneStart(CurrentTab.Layout, PaneFolders(), CurrentTab.ActiveIndex)
     End Function
 
-    ''' <summary>今のタブの位置ごとのフォルダ（新しいタブ・新しいウィンドウに写す。検索結果・候補表示なら下のフォルダ。<see cref="TabFolder"/>）。</summary>
+    ''' <summary>今のタブの位置ごとのフォルダ（新しいタブ・新しいウィンドウに写す。検索結果・候補表示なら下のフォルダ。<see cref="PaneFolder"/>）。</summary>
     Private Function PaneFolders() As List(Of String)
         Dim folders As New List(Of String)()
         For Each pane As ExplorerPane In VisiblePanes.ToList()
-            folders.Add(TabFolder(pane))
+            folders.Add(PaneFolder(pane))
         Next
         Return folders
     End Function

@@ -44,6 +44,8 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private Function HandleListContextMenu(ByRef m As Message) As Boolean
         If m.Msg <> WM_CONTEXTMENU OrElse Not ActivePane.List.IsHandleCreated OrElse m.WParam <> ActivePane.List.Handle Then Return False
+        ' タブを出し直している途中（一覧は空）は、メニューを出さない（表示中の場所に書く操作をさせない。M4-184）
+        If Not ActivePane.TabShown Then Return True
         Dim started As Stopwatch = Stopwatch.StartNew()
         Dim shellMenu As Boolean = (ModifierKeys And Keys.Shift) = Keys.Shift
         Dim value As Long = m.LParam.ToInt64()

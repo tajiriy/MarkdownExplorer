@@ -74,7 +74,7 @@ Partial Public Class ExplorerForm
             Case Keys.Control Or Keys.N
                 ' 標準エクスプローラと同じく、今のフォルダを新しいウィンドウで開く（タブを切り替えて読み込んでいる間は、切り替え先のタブのフォルダ）
                 Return Sub()
-                           Dim folder As String = TabFolder(ActivePane)
+                           Dim folder As String = PaneFolder(ActivePane)
                            OpenNewWindow(If(String.IsNullOrEmpty(folder), Nothing, folder))
                        End Sub
             Case Keys.Control Or Keys.Shift Or Keys.C
@@ -106,6 +106,10 @@ Partial Public Class ExplorerForm
         RefreshOpenSidebarFolders()
         If ActivePane.IsShowingResults Then
             RunSearch(ActivePane)
+        ElseIf Not ActivePane.TabShown Then
+            ' タブを出し直している途中（一覧は空）。読み込んでいなければ、履歴の今の項目へ移る（読み込み中なら、その読み込みが出す。M4-184）
+            Dim folder As String = PaneFolder(ActivePane)
+            If ActivePane.LoadCancellation Is Nothing AndAlso Not String.IsNullOrEmpty(folder) Then LoadFolder(ActivePane, New FolderLoad(folder))
         ElseIf Not String.IsNullOrEmpty(ActivePane.Contents.Path) Then
             ' zip の中なら、目録を読み直す（覚えた目録を使わない。02 §5.6。M4-106）
             If ActivePane.Archive IsNot Nothing Then AppServices.ZipCatalogs.Forget(ActivePane.Archive.ZipPath)

@@ -828,6 +828,8 @@ Public Class ExplorerForm
             ShowError(pane, request.Path, ex)
             ' 検索結果から開こうとしたときは、見つからなければ索引から消す（M1-89a）
             If request.Failed IsNot Nothing Then request.Failed.Invoke(ex)
+            ' タブを出し終える前にほかの場所へ移り、そこを読み込めなかったなら、履歴の今の項目の空の一覧を出して、出し終えたとする（M4-184）
+            ShowUnshownPane(pane)
             ' まだ何も表示していない（最初のフォルダ〔前回のフォルダ・引数〕が見つからない・つながらない）ときは、%USERPROFILE% を開く（02 §3.1、M1-25a）
             If Not request.Refresh AndAlso String.IsNullOrEmpty(pane.Contents.Path) Then OpenFallbackFolder(pane, request.Path, ex)
             ' 表示中のフォルダが消えた（読み直しで見つからない）ときは、標準エクスプローラと同じく、残っている上のフォルダへ移る
@@ -840,6 +842,8 @@ Public Class ExplorerForm
             If source.IsCancellationRequested Then Return
             AppServices.Log.Write(LogLevel.Error, "フォルダを開く途中で想定外のエラー: " & request.Path, ex)
             ShowError(pane, request.Path, ex)
+            ' 出し直している途中なら、空のまま残さない（M4-184）
+            ShowUnshownPane(pane)
         Finally
             If pane.LoadCancellation Is source Then
                 pane.LoadCancellation = Nothing
@@ -857,22 +861,27 @@ Public Class ExplorerForm
                                  descending As Boolean, resultsAtStart As Boolean, resultsGenerationAtStart As Integer, watch As Stopwatch)
         Dim leavingName As String = FocusedEntryName(pane)
         Dim samePath As Boolean = String.Equals(request.Path, pane.Contents.Path, StringComparison.OrdinalIgnoreCase)
+        ' タブの表示を出し終えていたか（出し直している途中〔一覧は空〕に移ったなら、離れる表示はない。M4-184）
+        Dim wasShown As Boolean = pane.TabShown
         ' 上のフォルダ（祖先）へ移るなら、来た道のフォルダの名前（パンくず・アドレスバー・サイドバーなどで移ったときに選ぶ。標準エクスプローラと同じ。
         ' 02 §5.1。M4-59）。フォルダの一覧から移ったときだけ使う（タブの切り替えと、切り替えたタブの表示を出す前は、表示していたのが別のタブの
         ' フォルダなので使わない。検索結果・候補から開いたのは、来た道を戻ったのではないので使わない）
-        Dim cameFrom As String = If(request.Refresh OrElse request.TabSwitch OrElse Not pane.TabShown OrElse resultsAtStart, Nothing, FolderPath.GetChildToward(request.Path, pane.Contents.Path))
+        Dim cameFrom As String = If(request.Refresh OrElse request.TabSwitch OrElse Not wasShown OrElse resultsAtStart, Nothing, FolderPath.GetChildToward(request.Path, pane.Contents.Path))
         ' 検索結果を出している間に終わった読み込みのうち、検索の前に始めたもの（起動時の最初のフォルダなど）と読み直しは、
         ' 一覧を検索結果のまま、表示中のフォルダだけを替える（利用者の入力の後に、裏の読み込みで検索結果を消さない。M1-85）
         Dim keepResults As Boolean = pane.IsShowingResults AndAlso (request.Refresh OrElse Not resultsAtStart OrElse resultsGenerationAtStart <> pane.ResultsGeneration)
         Dim view As ListViewState = If(request.Refresh AndAlso samePath AndAlso Not keepResults, CaptureListViewState(pane), Nothing)
         ' 検索結果・候補から移るなら、その表示を履歴に残す（「戻る」で出し直す。02 §3.8、M1-89）
         Dim leavingView As SearchView = If(Not request.Refresh AndAlso Not keepResults AndAlso Not request.TabSwitch, CaptureSearchView(pane), Nothing)
-        ' zip の中の場所は、一覧と一緒に替える（ほかの zip・ふだんのフォルダから入ったかで、利用を数えるかと一覧に出さない項目の知らせを決める。M4-106）
-        Dim previousZip As String = If(pane.Archive Is Nothing, Nothing, pane.Archive.ZipPath)
+        ' zip の中の場所は、一覧と一緒に替える（ほかの zip・ふだんのフォルダから入ったかで、利用を数えるかと一覧に出さない項目の知らせを決める。M4-106。
+        ' 出し直している途中の zip の中らしい場所は、名前で決めただけなので、そこから入ったとはしない。M4-184）
+        Dim previousZip As String = If(pane.Archive Is Nothing OrElse Not wasShown, Nothing, pane.Archive.ZipPath)
         pane.Archive = location.Archive
         pane.ArchiveCatalog = location.Catalog
         ReleaseZipSearchIndex(pane.ArchiveCatalog)
         Dim enteredZip As Boolean = pane.Archive IsNot Nothing AndAlso Not String.Equals(previousZip, pane.Archive.ZipPath, StringComparison.OrdinalIgnoreCase)
+        ' 移ったら（読み直しでなければ）出し終えたとする（見出しの「（読み込み中）」は、出すときに消す。M4-184）
+        If Not request.Refresh Then pane.TabShown = True
         ShowContents(pane, contents, updateList:=Not keepResults, keepMessage:=request.Refresh AndAlso samePath)
         If Not samePath Then pane.FolderShownVersion += 1
         ' 読み込めたので、見出しの「開けません」の印と、その知らせを消す（M4-172）
@@ -884,18 +893,15 @@ Public Class ExplorerForm
         ' 最初の右クリックを速くするため、起動後に 1 回だけ、右クリックメニューを裏で作っておく（M3-24。zip の中には OS 標準のメニューを出さない）
         If pane.Archive Is Nothing Then WarmUpContextMenu(contents)
         If Not request.TabSwitch Then
-            If pane.TabShown Then
+            If wasShown Then
                 UpdateHistory(pane, request.Path, request.HistoryIndex, leavingName, leavingView, keepResults)
             Else
                 ' タブを切り替えて、そのタブの表示を出す前に移った（一覧は前のタブのもの）。今の項目はそのままにして移る
                 UpdateHistory(pane, request.Path, request.HistoryIndex, PaneTabOf(pane).History.Current.FocusedName, Nothing, keepResults:=True)
             End If
         End If
-        If Not request.Refresh Then
-            pane.TabShown = True
-            ' 作り直すのを待っていた検索結果・候補の表示は、ほかの所へ移ったら捨てる（M4-172 のレビュー）
-            pane.PendingSearchView = Nothing
-        End If
+        ' 作り直すのを待っていた検索結果・候補の表示は、ほかの所へ移ったら捨てる（M4-172 のレビュー）
+        If Not request.Refresh Then pane.PendingSearchView = Nothing
         ' 利用として数える（移った操作の種類による。02 §4.3、M1-91。タブの切り替えは数えない）
         If Not request.Refresh AndAlso Not request.TabSwitch Then NoteNavigation(pane, request.Path, request.Usage, enteredZip)
         If keepResults Then
@@ -1005,8 +1011,10 @@ Public Class ExplorerForm
 
     ''' <summary>上のフォルダへ（Alt+↑）。いたフォルダを選んだ状態にする。ドライブの直下と UNC の共有より上には行かない。</summary>
     Private Sub GoUp()
-        Dim parent As String = FolderPath.GetParent(ActivePane.Contents.Path)
-        If parent IsNot Nothing Then LoadFolder(ActivePane, New FolderLoad(parent) With {.SelectName = FolderPath.GetName(ActivePane.Contents.Path)})
+        ' タブを出し直している途中は、履歴の今の項目から数える（M4-184）
+        Dim folder As String = PaneFolder(ActivePane)
+        Dim parent As String = FolderPath.GetParent(folder)
+        If parent IsNot Nothing Then LoadFolder(ActivePane, New FolderLoad(parent) With {.SelectName = FolderPath.GetName(folder)})
     End Sub
 
     Private Sub UpdateNavigationButtons(pane As ExplorerPane)
@@ -1014,7 +1022,7 @@ Public Class ExplorerForm
         If pane IsNot ActivePane Then Return
         BackButton.Enabled = PaneTabOf(pane).History.CanGoBack
         ForwardButton.Enabled = PaneTabOf(pane).History.CanGoForward
-        UpButton.Enabled = FolderPath.GetParent(pane.Contents.Path) IsNot Nothing
+        UpButton.Enabled = FolderPath.GetParent(PaneFolder(pane)) IsNot Nothing
     End Sub
 
     Private Sub BackButton_Click(sender As Object, e As EventArgs) Handles BackButton.Click
@@ -2023,7 +2031,7 @@ Public Class ExplorerForm
             AddressTextBox.SelectAll()
             Return
         End If
-        AddressTextBox.Text = ActivePane.Contents.Path
+        AddressTextBox.Text = PaneFolder(ActivePane)
         BreadcrumbToolStrip.Visible = False
         AddressTextBox.Visible = True
         AddressTextBox.Focus()
@@ -2064,7 +2072,8 @@ Public Class ExplorerForm
     Private Sub CommitAddress()
         HideAddressCompletions(ActivePane)
         Dim text As String = AddressTextBox.Text
-        Dim path As String = AddressInput.Resolve(text, If(String.IsNullOrEmpty(ActivePane.Contents.Path), Nothing, ActivePane.Contents.Path))
+        Dim folder As String = PaneFolder(ActivePane)
+        Dim path As String = AddressInput.Resolve(text, If(String.IsNullOrEmpty(folder), Nothing, folder))
         If path Is Nothing Then
             MessageLabel.Text = "パスとして読めません: " & text
             Return

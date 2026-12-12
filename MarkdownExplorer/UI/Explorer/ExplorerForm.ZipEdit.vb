@@ -107,7 +107,7 @@ Partial Public Class ExplorerForm
 
     ''' <summary>zipPath の zip の中を表示していれば、一覧を読み直す（変えた後。選択は名前で戻し、読み直しの後に選ぶ項目があれば選ぶ）。</summary>
     Private Sub ReloadZipFolder(pane As ExplorerPane, zipPath As String)
-        If IsDisposed OrElse Not InZipView(pane) OrElse Not String.Equals(pane.Archive.ZipPath, zipPath, StringComparison.OrdinalIgnoreCase) Then Return
+        If IsDisposed OrElse Not pane.TabShown OrElse Not InZipView(pane) OrElse Not String.Equals(pane.Archive.ZipPath, zipPath, StringComparison.OrdinalIgnoreCase) Then Return
         LoadFolder(pane, New FolderLoad(pane.Contents.Path) With {.Refresh = True})
     End Sub
 

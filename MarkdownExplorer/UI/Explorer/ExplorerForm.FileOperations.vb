@@ -76,6 +76,7 @@ Partial Public Class ExplorerForm
         If FileOperationBusy() OrElse IsDisposed Then Return
         ' 終えた後の直しは、始めたペインに当てる（見えていなければアクティブなペイン。04 §3）
         Dim pane As ExplorerPane = ActivePane
+        If Not pane.TabShown Then Return
         ' zip の中の削除は、zip を書き直す（ごみ箱には入らない。いつも確かめる。02 §5.6。M4-111）。検索結果の zip の中の項目は消さない（M4-112）
         If InZipView(ActivePane) Then
             DeleteZipSelection()
@@ -111,7 +112,8 @@ Partial Public Class ExplorerForm
     ''' クリップボードにファイルがなく、実体のないもの（メールなど）・画像があれば、そのファイルを作る（M4-157。zip の中へはファイルだけ）。
     ''' </summary>
     Private Sub PasteFiles()
-        If FileOperationBusy() OrElse IsDisposed Then Return
+        ' タブを出し直している途中（一覧は空）は、表示中の場所に書かない（M4-184）
+        If FileOperationBusy() OrElse IsDisposed OrElse Not ActivePane.TabShown Then Return
         If ActivePane.IsShowingResults Then
             MessageLabel.Text = "検索結果には貼り付けられません"
             Return
@@ -432,6 +434,8 @@ Partial Public Class ExplorerForm
         If FileOperationBusy() OrElse IsDisposed Then Return
         ' 作るのは、始めたペインの表示中のフォルダ（作り終えた後の直しも、そのペインに当てる。04 §3）
         Dim pane As ExplorerPane = ActivePane
+        ' タブを出し直している途中（一覧は空）は、表示中の場所に書かない（M4-184）
+        If Not pane.TabShown Then Return
         If pane.IsShowingResults Then
             MessageLabel.Text = "検索結果では、" & label & "を作れません"
             Return
@@ -522,7 +526,7 @@ Partial Public Class ExplorerForm
     ''' 始めない（編集を通すのは、ここで始めた編集だけ）。ドライブの直下・共有・見出しの行・未接続のルートの行は変えない。
     ''' </summary>
     Private Sub BeginRename(pane As ExplorerPane)
-        If FileOperationBusy() OrElse IsRenaming() OrElse IsDisposed Then Return
+        If FileOperationBusy() OrElse IsRenaming() OrElse IsDisposed OrElse Not pane.TabShown Then Return
         Dim index As Integer = FocusedSelectedIndex(pane)
         ' 検索結果の zip の中の項目は、名前を変えない（M4-112。名前のクリックは RenameCandidateAt で始めない）
         If pane.IsShowingResults AndAlso index >= 0 AndAlso index < pane.ResultRows.Count AndAlso IsZipResultRow(pane, pane.ResultRows(index)) Then
@@ -792,7 +796,7 @@ Partial Public Class ExplorerForm
 
     ''' <summary>選んだ項目をクリップボードに入れる（cut なら切り取り。貼り付けた側が移す。02 §5.4）。標準エクスプローラにも貼り付けられる。</summary>
     Private Sub CopySelection(cut As Boolean)
-        If IsDisposed Then Return
+        If IsDisposed OrElse Not ActivePane.TabShown Then Return
         ' zip の中の項目は切り取れない。コピーは、取り出してからクリップボードに入れる（02 §5.6。M4-109。検索結果の zip の中の項目も。M4-112）
         If InZipView(ActivePane) OrElse ZipResultsSelected Then
             If cut Then
@@ -910,7 +914,8 @@ Partial Public Class ExplorerForm
                 Return Tuple.Create(IO.Path.Combine(ActivePane.Contents.Path, ActivePane.Contents.Entries(index).Name), ActivePane.Contents.Entries(index).IsDirectory)
             End If
         End If
-        Return If(String.IsNullOrEmpty(ActivePane.Contents.Path), Nothing, Tuple.Create(ActivePane.Contents.Path, True))
+        Dim folder As String = PaneFolder(ActivePane)
+        Return If(String.IsNullOrEmpty(folder), Nothing, Tuple.Create(folder, True))
     End Function
 
     ''' <summary>
@@ -1017,8 +1022,9 @@ Partial Public Class ExplorerForm
         If RefuseInZipView() Then Return
         Dim paths As List(Of String) = SelectedItemsForOperation()
         If paths.Count = 0 Then
-            If ActivePane.IsShowingResults OrElse String.IsNullOrEmpty(ActivePane.Contents.Path) Then Return
-            paths.Add(ActivePane.Contents.Path)
+            Dim folder As String = PaneFolder(ActivePane)
+            If ActivePane.IsShowingResults OrElse String.IsNullOrEmpty(folder) Then Return
+            paths.Add(folder)
         End If
         ' ドライブの直下・共有（親がない）を含む複数も、まとめて出せない
         If paths.Count > 1 AndAlso (paths.Any(Function(path) FolderPath.GetParent(path) Is Nothing) OrElse

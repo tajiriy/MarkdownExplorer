@@ -32,7 +32,8 @@ Partial Public Class ExplorerForm
         Dim version As Integer = _completionVersion
         Dim service As IndexService = AppServices.Index
         Dim store As IndexStore = If(service Is Nothing, Nothing, service.Store)
-        Dim prefix As String = PathCompletion.ToAbsolutePrefix(AddressTextBox.Text, If(String.IsNullOrEmpty(ActivePane.Contents.Path), Nothing, ActivePane.Contents.Path))
+        Dim folder As String = PaneFolder(ActivePane)
+        Dim prefix As String = PathCompletion.ToAbsolutePrefix(AddressTextBox.Text, If(String.IsNullOrEmpty(folder), Nothing, folder))
         If store Is Nothing OrElse prefix Is Nothing OrElse Not AddressTextBox.Visible Then
             HideAddressCompletions(ActivePane)
             Return

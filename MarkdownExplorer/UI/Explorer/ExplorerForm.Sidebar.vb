@@ -497,7 +497,10 @@ Partial Public Class ExplorerForm
                                "クイックアクセスからピン留めを外す", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) = DialogResult.Yes
     End Function
 
-    ''' <summary>一覧で選んでいる項目（パス、フォルダか）。何も選んでいなければ、フォルダ表示では表示中のフォルダ。</summary>
+    ''' <summary>
+    ''' 一覧で選んでいる項目（パス、フォルダか）。何も選んでいなければ、フォルダ表示では表示中のフォルダ（タブを出し直している途中は、履歴の今の項目。
+    ''' <see cref="PaneFolder"/>）。
+    ''' </summary>
     Private Function SelectedItemsForPin() As List(Of Tuple(Of String, Boolean))
         Dim items As New List(Of Tuple(Of String, Boolean))()
         For Each index As Integer In ActivePane.List.SelectedIndices
@@ -510,7 +513,8 @@ Partial Public Class ExplorerForm
                 items.Add(Tuple.Create(IO.Path.Combine(ActivePane.Contents.Path, entry.Name), entry.IsDirectory))
             End If
         Next
-        If items.Count = 0 AndAlso Not ActivePane.IsShowingResults AndAlso Not String.IsNullOrEmpty(ActivePane.Contents.Path) Then items.Add(Tuple.Create(ActivePane.Contents.Path, True))
+        Dim folder As String = PaneFolder(ActivePane)
+        If items.Count = 0 AndAlso Not ActivePane.IsShowingResults AndAlso Not String.IsNullOrEmpty(folder) Then items.Add(Tuple.Create(folder, True))
         Return items
     End Function
 
@@ -756,7 +760,7 @@ Partial Public Class ExplorerForm
         PasteSidebarMenuItem.Enabled = pasteHere AndAlso ClipboardCanPaste()
         ' 現在のフォルダのピン留めは、クイックアクセスの節のどこでも。フォルダ（Ctrl+N・Ctrl+T と同じ今のタブのフォルダ）と入れるグループ（右クリックした所）は、
         ' 開いたときに決めておく（開いている間に表示が替わっても、開いたときに見ていたフォルダを入れる。02 §4.2。M4-98）
-        _menuCurrentFolder = If(inPins, TabFolder(ActivePane), Nothing)
+        _menuCurrentFolder = If(inPins, PaneFolder(ActivePane), Nothing)
         _menuPinGroup = If(inPins, PinGroupIdOf(node), Nothing)
         PinCurrentFolderMenuItem.Visible = inPins
         ' zip の中の場所は、ピン留めできない（02 §5.6。M4-106）
@@ -815,7 +819,7 @@ Partial Public Class ExplorerForm
     ''' <summary>右クリックメニューを開いた所のグループ（「現在のフォルダを…」で入れる。節の見出しなどなら Nothing で、「未分類」に入れる）。</summary>
     Private _menuPinGroup As Long?
 
-    ''' <summary>右クリックメニューを開いたときの今のタブのフォルダ（「現在のフォルダを…」でピン留めする。<see cref="TabFolder"/>）。</summary>
+    ''' <summary>右クリックメニューを開いたときの今のタブのフォルダ（「現在のフォルダを…」でピン留めする。<see cref="PaneFolder"/>）。</summary>
     Private _menuCurrentFolder As String
 
     ''' <summary>

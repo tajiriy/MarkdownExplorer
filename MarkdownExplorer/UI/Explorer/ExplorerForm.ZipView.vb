@@ -44,12 +44,12 @@ Partial Public Class ExplorerForm
     End Function
 
     ''' <summary>
-    ''' 前回のフォルダ・更新の再起動で覚える場所（02 §5.6・§10）: 表示中のフォルダ。zip の中なら、zip のあるフォルダ（zip が変わる・消えると開けないため）。
+    ''' 前回のフォルダ・更新の再起動で覚える場所（02 §5.6・§10）: アクティブなペインの表示中のフォルダ。zip の中なら、zip のあるフォルダ（zip が変わる・消えると
+    ''' 開けないため）。タブを出し直している途中は、履歴の今の項目（<see cref="RestorableFolderAt"/>。M4-184）。
     ''' </summary>
     Friend ReadOnly Property RestorableFolder As String
         Get
-            If ActivePane.Archive IsNot Nothing Then Return FolderPath.GetParent(ActivePane.Archive.ZipPath)
-            Return ActivePane.Contents.Path
+            Return RestorableFolderAt(CurrentTab.ActiveIndex)
         End Get
     End Property
 

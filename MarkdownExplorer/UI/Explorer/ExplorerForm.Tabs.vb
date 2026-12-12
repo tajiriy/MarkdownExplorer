@@ -82,11 +82,13 @@ Partial Public Class ExplorerForm
             Dim scope As Integer = CInt(QueryScope(query))
             tip = title & "（範囲: " & If(scope >= 0 AndAlso scope < ScopeComboBox.Items.Count, ScopeComboBox.Items(scope).ToString(), ScopeComboBox.Text) & "）"
         Else
-            title = TabTitles.ForFolder(pane.Contents.Path)
-            tip = pane.Contents.Path
+            Dim folder As String = PaneFolder(pane)
+            title = TabTitles.ForFolder(folder)
+            tip = folder
         End If
-        ' ペインの見出しも同じ（番号を付ける。ペインが 2 つ以上のときだけ見える。02 §5.1。M4-172）
-        pane.Header.Text = String.Format("{0}: {1}{2}", PositionOf(pane) + 1, title, pane.HeaderNote)
+        ' ペインの見出しも同じ（番号を付ける。ペインが 2 つ以上のときだけ見える。02 §5.1。M4-172）。タブを出し直している途中は「（読み込み中）」（M4-184）
+        Dim note As String = If(pane.HeaderNote, If(pane.TabShown, Nothing, LoadingNote))
+        pane.Header.Text = String.Format("{0}: {1}{2}", PositionOf(pane) + 1, title, note)
         If Not String.Equals(pane.HeaderTip, tip, StringComparison.Ordinal) Then
             pane.HeaderTip = tip
             PaneHeaderToolTip.SetToolTip(pane.Header, tip)
@@ -100,10 +102,11 @@ Partial Public Class ExplorerForm
     End Sub
 
     ''' <summary>
-    ''' 今のタブのフォルダ（新しいタブ・新しいウィンドウで開くフォルダ。検索結果・候補表示のときは下のフォルダ）。タブを切り替えて読み込んでいる間は、
-    ''' 一覧はまだ前のタブのものなので、切り替え先のタブの履歴の今の項目のフォルダ（M4 の区切りの spec-reviewer の指摘）。
+    ''' ペイン pane の場所（表示中のフォルダ。検索結果・候補表示のときは下のフォルダ）。タブを出し直している途中（<see cref="BlankPane"/>。一覧は空）は、
+    ''' そのペインの履歴の今の項目（新しいタブ・新しいウィンドウ・ペインを増やすときのフォルダ、アドレスバーと題、F5・上へ・ピン留め・ターミナル・パスの
+    ''' コピー・検索の範囲もこれを使う。07 §1 の 432。M4-184）。
     ''' </summary>
-    Private Function TabFolder(pane As ExplorerPane) As String
+    Private Function PaneFolder(pane As ExplorerPane) As String
         If Not pane.TabShown AndAlso PaneTabOf(pane).History.Index >= 0 Then Return PaneTabOf(pane).History.Current.Path
         Return pane.Contents.Path
     End Function
@@ -113,7 +116,7 @@ Partial Public Class ExplorerForm
     ''' 02 §5.1）。
     ''' </summary>
     Private Sub OpenNewTab()
-        Dim path As String = TabFolder(ActivePane)
+        Dim path As String = PaneFolder(ActivePane)
         If String.IsNullOrEmpty(path) OrElse IsRenaming() Then Return
         Dim folders As List(Of String) = PaneFolders()
         SaveCurrentTab()
@@ -290,8 +293,8 @@ Partial Public Class ExplorerForm
         Dim place As TabFocus = pane.LastFocus
         ' 出すのは、このタブのアクティブなペイン（読み終えるまでにほかのペインをアクティブにしても、続きはこのペインに当てる）
         Dim active As ExplorerPane = ActivePane
-        ' フォーカスは、出し終えた後にも戻す（前のタブの検索結果をやめるときに、検索ボックスから一覧へ移るため）
-        active.TabShown = False
+        ' 出し終えるまで一覧を空にする（07 §1 の 432。M4-184）。フォーカスは、出し終えた後にも戻す
+        BlankPane(active)
         LoadFolder(active, New FolderLoad(entry.Path) With {.HistoryIndex = pane.History.Index, .SelectName = entry.FocusedName, .RestoreView = entry.SearchView, .TabSwitch = True, .Loaded = Sub()
                                If tab IsNot CurrentTab Then Return
                                ' 後ろに開いたときの利用は、出して読み込めてから数える（M4-20・M4-25）
@@ -328,10 +331,10 @@ Partial Public Class ExplorerForm
     End Sub
 
     ''' <summary>
-    ''' 切り替えたタブのフォルダを読み込めなかった（消えた・切断・アクセス拒否。知らせは LoadFolder がステータスバーに出す）。前のタブの表示を残さず、
-    ''' そのタブの場所の空の一覧を出す（検索結果の表示を残していれば、それを出す。戻る・上へ・F5 で続けられる）。履歴はそのまま。
+    ''' 切り替えたタブのフォルダを読み込めなかった（消えた・切断・アクセス拒否。知らせは LoadFolder がステータスバーに出す）。そのタブの場所の空の一覧を出す
+    ''' （検索結果の表示を残していれば、それを出す。戻る・上へ・F5 で続けられる）。履歴はそのまま。place があれば、アクティブなペインのフォーカスをそこへ戻す。
     ''' </summary>
-    Private Sub ShowUnreachableTab(pane As ExplorerPane, entry As HistoryEntry, searchAgain As Boolean, search As TabSearchState, place As TabFocus)
+    Private Sub ShowUnreachableTab(pane As ExplorerPane, entry As HistoryEntry, searchAgain As Boolean, search As TabSearchState, place As TabFocus?)
         StopWatching(pane)
         ' 後ろに開いたときの利用は、読み込めなかった表示では数えない
         PaneTabOf(pane).PendingUsage = NavigationSource.None
@@ -340,13 +343,23 @@ Partial Public Class ExplorerForm
         pane.Archive = Core.Archives.ArchivePath.TrySplit(entry.Path, Function(candidate) True)
         pane.ArchiveCatalog = Nothing
         ReleaseZipSearchIndex(Nothing)
-        ShowContents(pane, New FolderContents(entry.Path, New List(Of FileEntry)()), keepMessage:=True)
+        ' 出し終えたとしてから出す（見出しの「（読み込み中）」を消す）
         pane.TabShown = True
+        ShowContents(pane, New FolderContents(entry.Path, New List(Of FileEntry)()), keepMessage:=True)
         ' 検索結果の表示を残していれば出し、条件を替えて離れていたなら、その後で残した条件で検索し直す（読み込めたときと同じ。M4-179 のタスクのレビュー）
         If entry.SearchView IsNot Nothing Then RestoreSearchView(pane, entry.SearchView)
         If searchAgain Then SearchAgainAfterShown(pane, search)
         UpdateNavigationButtons(pane)
-        If pane Is ActivePane Then RestoreFocus(pane, place)
+        If pane Is ActivePane AndAlso place.HasValue Then RestoreFocus(pane, place.Value)
+    End Sub
+
+    ''' <summary>
+    ''' 出し直している途中のペイン pane（タブの表示を出し終えていない）の読み込みが失敗した（出し終える前にほかの場所へ移り、そこを読み込めなかったなど）。
+    ''' タブを読み込めなかったときと同じく、履歴の今の項目の空の一覧を出して、出し終えたとする（フォーカスは替えない。07 §1 の 432。M4-184）。
+    ''' </summary>
+    Private Sub ShowUnshownPane(pane As ExplorerPane)
+        If pane.TabShown OrElse Not VisiblePanes.Contains(pane) OrElse PaneTabOf(pane).History.Index < 0 Then Return
+        ShowUnreachableTab(pane, PaneTabOf(pane).History.Current, False, Nothing, Nothing)
     End Sub
 
     ''' <summary>
