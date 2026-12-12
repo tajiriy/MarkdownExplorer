@@ -66,6 +66,52 @@ Namespace Preview
         End Function
 
         ''' <summary>
+        ''' 表示を終えたハンドラを残して使い回す時間（02 §6.2・04 §8。M4-145）。ハンドラを使わない設定なら 0（残しているものもすぐ解放する）。
+        ''' </summary>
+        Public Shared Function KeepAliveFor(settings As Settings.PreviewSettings) As TimeSpan
+            If settings Is Nothing Then Throw New ArgumentNullException(NameOf(settings))
+            If Not settings.UsePreviewHandlers Then Return TimeSpan.Zero
+            Return TimeSpan.FromMinutes(settings.KeepHandlerMinutes)
+        End Function
+
+        ''' <summary>
+        ''' 初期化し直しで新しい中身を出すことを確かめたハンドラ（Excel・Word・PowerPoint の previewer。拡張子の新旧〔.xlsx と .xls など〕で同じ CLSID。
+        ''' 技術検証。04 §8 の「使い回し」。07 §1 の 403）。
+        ''' </summary>
+        Private Shared ReadOnly ReusableHandlers As Guid() = {
+            New Guid("00020827-0000-0000-C000-000000000046"),
+            New Guid("84F66100-FF7C-4FB4-B0C0-02CD7FB668FE"),
+            New Guid("65235197-874B-4A07-BDC5-E65EA825B718")}
+
+        ''' <summary>
+        ''' ハンドラ clsid を、表示を終えた後に残して使い回してよいか（確かめた Office の 3 つだけ。ほかのハンドラは、初期化し直しを無視して前の中身を
+        ''' 出すものを見分けられないので、今までどおり解放する。04 §8）。
+        ''' </summary>
+        Public Shared Function IsReusableHandler(clsid As Guid) As Boolean
+            Return Array.IndexOf(ReusableHandlers, clsid) >= 0
+        End Function
+
+        ''' <summary>
+        ''' hresult が、ハンドラのプロセスが落ちた・切れたことを表すか（<c>RPC_E_SERVER_DIED</c>・<c>RPC_E_DISCONNECTED</c>・<c>RPC_E_SERVER_DIED_DNE</c>・
+        ''' <c>CO_E_OBJNOTCONNECTED</c>・<c>RPC_S_SERVER_UNAVAILABLE</c>）。残したハンドラの初期化し直しがこれで失敗したら、作り直すだけで使い回しは続ける（04 §8）。
+        ''' </summary>
+        Public Shared Function IsDisconnected(hresult As Integer) As Boolean
+            Select Case hresult
+                Case &H80010007, &H80010108, &H80010012, &H800401FD, &H800706BA
+                    Return True
+            End Select
+            Return False
+        End Function
+
+        ''' <summary>
+        ''' hresult が、ハンドラが初期化し直しを受け付けないことを表すか（<c>HRESULT_FROM_WIN32(ERROR_ALREADY_INITIALIZED)</c>・<c>E_UNEXPECTED</c>）。
+        ''' 残したハンドラの初期化し直しがこれで失敗し、新しく作ったものが初期化できたら、そのハンドラは使い回さない（04 §8）。
+        ''' </summary>
+        Public Shared Function RefusesReinitialize(hresult As Integer) As Boolean
+            Return hresult = &H800704DF OrElse hresult = &H8000FFFF
+        End Function
+
+        ''' <summary>
         ''' 選んでから configured（設定の待ち時間。02 §6.1）待った後に、ハンドラに渡す前に足して待つ時間（<see cref="MinimumDelay"/> に足りない分。足りていれば 0）。
         ''' </summary>
         Public Shared Function ExtraDelay(configured As TimeSpan) As TimeSpan

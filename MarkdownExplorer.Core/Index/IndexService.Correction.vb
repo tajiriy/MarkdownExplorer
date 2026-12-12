@@ -298,7 +298,8 @@ Namespace Index
             Catch ex As ObjectDisposedException
                 ' 終了中
             Catch ex As Exception When TypeOf ex Is IOException OrElse TypeOf ex Is UnauthorizedAccessException OrElse TypeOf ex Is EnumerationTimeoutException
-                _log.Write(LogLevel.Info, "表示したフォルダを列挙し直せないので、索引に反映しなかった: " & folder, ex)
+                ' 想定内（アクセス拒否・切断など）。スタックトレースを付けずに 1 行で記録する（04 §12）
+                _log.Write(LogLevel.Info, "表示したフォルダを列挙し直せないので、索引に反映しなかった: " & folder & "（" & ErrorReport.Brief(ex) & "）")
             Catch ex As Exception
                 _log.Write(LogLevel.Error, "表示したフォルダを索引に反映する途中で想定外のエラー: " & folder, ex)
             End Try

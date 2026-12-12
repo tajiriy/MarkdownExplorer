@@ -34,6 +34,53 @@ Public Class HandlerPreviewTests
     End Sub
 
     ''' <summary>
+    ''' 表示を終えたハンドラを残す時間（M4-145）は設定の分。ハンドラを使わない設定なら 0（残しているものもすぐ解放する）。
+    ''' </summary>
+    <TestMethod>
+    Public Sub KeepsHandlerForConfiguredMinutes()
+        Dim settings As New Core.Settings.PreviewSettings()
+        Assert.AreEqual(TimeSpan.FromMinutes(10), HandlerPreview.KeepAliveFor(settings), "既定は 10 分")
+        settings.KeepHandlerMinutes = 0
+        Assert.AreEqual(TimeSpan.Zero, HandlerPreview.KeepAliveFor(settings), "0 なら残さない")
+        settings.KeepHandlerMinutes = 25
+        Assert.AreEqual(TimeSpan.FromMinutes(25), HandlerPreview.KeepAliveFor(settings))
+        settings.UsePreviewHandlers = False
+        Assert.AreEqual(TimeSpan.Zero, HandlerPreview.KeepAliveFor(settings), "ハンドラを使わないなら残さない")
+        Assert.ThrowsExactly(Of ArgumentNullException)(Function() HandlerPreview.KeepAliveFor(Nothing))
+    End Sub
+
+    ''' <summary>使い回すのは、確かめた Excel・Word・PowerPoint の previewer だけ（Visio などは使い回さない。07 §1 の 403）。</summary>
+    <TestMethod>
+    Public Sub ReusesOnlyCheckedOfficeHandlers()
+        Assert.IsTrue(HandlerPreview.IsReusableHandler(New Guid("{00020827-0000-0000-C000-000000000046}")), "Excel")
+        Assert.IsTrue(HandlerPreview.IsReusableHandler(New Guid("{84f66100-ff7c-4fb4-b0c0-02cd7fb668fe}")), "Word（小文字でも同じ）")
+        Assert.IsTrue(HandlerPreview.IsReusableHandler(New Guid("{65235197-874B-4A07-BDC5-E65EA825B718}")), "PowerPoint")
+        Assert.IsFalse(HandlerPreview.IsReusableHandler(New Guid("{21E17C2F-AD3A-4b89-841F-09CFE02D16B7}")), "Visio は確かめていない")
+        Assert.IsFalse(HandlerPreview.IsReusableHandler(Guid.Empty))
+    End Sub
+
+    ''' <summary>
+    ''' 残したハンドラの初期化し直しの失敗を見分ける（04 §8）: 切断の類は作り直すだけ。初期化し直しを受け付けない印（ERROR_ALREADY_INITIALIZED・E_UNEXPECTED）
+    ''' は、作り直して初期化できたら使い回さない。ファイルが原因の失敗（E_FAIL・E_NOTIMPL など）はどちらでもない。
+    ''' </summary>
+    <TestMethod>
+    Public Sub TellsReinitializeFailures()
+        For Each hresult As Integer In {&H80010007, &H80010108, &H80010012, &H800401FD, &H800706BA}
+            Assert.IsTrue(HandlerPreview.IsDisconnected(hresult), "0x" & hresult.ToString("X8"))
+            Assert.IsFalse(HandlerPreview.RefusesReinitialize(hresult), "0x" & hresult.ToString("X8"))
+        Next
+        For Each hresult As Integer In {&H800704DF, &H8000FFFF}
+            Assert.IsTrue(HandlerPreview.RefusesReinitialize(hresult), "0x" & hresult.ToString("X8"))
+            Assert.IsFalse(HandlerPreview.IsDisconnected(hresult), "0x" & hresult.ToString("X8"))
+        Next
+        ' E_FAIL・E_NOTIMPL（長いパスの docx）・E_ACCESSDENIED・S_OK
+        For Each hresult As Integer In {&H80004005, &H80004001, &H80070005, 0}
+            Assert.IsFalse(HandlerPreview.IsDisconnected(hresult), "0x" & hresult.ToString("X8"))
+            Assert.IsFalse(HandlerPreview.RefusesReinitialize(hresult), "0x" & hresult.ToString("X8"))
+        Next
+    End Sub
+
+    ''' <summary>
     ''' 何度試しても同じ作成の失敗（登録がない・壊れている・実行ファイルがない・インターフェイスがない）だけを覚える。サーバーの起動の失敗・切断・メモリ不足・
     ''' 時間切れなどは、次に選んだときにまた試す（04 §8）。
     ''' </summary>

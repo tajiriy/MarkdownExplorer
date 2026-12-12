@@ -3,7 +3,8 @@ Imports MarkdownExplorer.Core.Settings
 
 ''' <summary>
 ''' 設定ウィンドウの「プレビュー」ページ（02 §6・§10。M3-38）。プレビューの位置（右・下。M4-82）、Markdown・テキストの表示の上限、表示までの待ち時間、
-''' フォルダの README のプレビュー、外部の画像の読み込み（プレビュー）、テキスト・コードとして出す拡張子。適用したら、開いているエクスプローラウィンドウの
+''' フォルダの README のプレビュー、外部の画像の読み込み（プレビュー）、テキスト・コードとして出す拡張子、Office 等（OS のプレビューハンドラで表示するか、
+''' 表示の後もアプリを残す時間。M4-147）。適用したら、開いているエクスプローラウィンドウの
 ''' 配置とプレビューに効かせる（外部の画像を変えたら入れ物〔テンプレート〕を替える。07 §1 #127）。プレビューの位置は PC ごとの値なので、設定のインポートでは
 ''' 触らない。配置と表示文字列はデザイナにあり、ここには設定の読み書きと表示のロジックだけを書く。
 ''' </summary>
@@ -20,6 +21,7 @@ Public Class PreviewSettingsPage
     Private _loadedReadme As Boolean
     Private _loadedImages As Boolean
     Private _loadedHandlers As Boolean
+    Private _loadedKeep As Integer
     Private _loadedExtensions As New List(Of String)()
 
     Public Sub New()
@@ -32,7 +34,7 @@ Public Class PreviewSettingsPage
         Get
             Return SelectedPosition() <> _loadedPosition OrElse CInt(LimitUpDown.Value) <> _loadedLimit OrElse CInt(DelayUpDown.Value) <> _loadedDelay OrElse
                    ReadmeCheckBox.Checked <> _loadedReadme OrElse ImagesCheckBox.Checked <> _loadedImages OrElse HandlersCheckBox.Checked <> _loadedHandlers OrElse
-                   ExtensionsChanged()
+                   CInt(KeepUpDown.Value) <> _loadedKeep OrElse ExtensionsChanged()
         End Get
     End Property
 
@@ -53,6 +55,7 @@ Public Class PreviewSettingsPage
             _loadedReadme = preview.ShowFolderReadme
             _loadedImages = preview.LoadExternalImages
             _loadedHandlers = preview.UsePreviewHandlers
+            _loadedKeep = preview.KeepHandlerMinutes
             _loadedExtensions = New List(Of String)(preview.TextExtensions)
             ShowPosition(_loadedPosition)
             LimitUpDown.Value = Clamp(LimitUpDown, _loadedLimit)
@@ -60,6 +63,8 @@ Public Class PreviewSettingsPage
             ReadmeCheckBox.Checked = _loadedReadme
             ImagesCheckBox.Checked = _loadedImages
             HandlersCheckBox.Checked = _loadedHandlers
+            KeepUpDown.Value = Clamp(KeepUpDown, _loadedKeep)
+            ShowKeepEnabled()
             ExtensionsTextBox.Text = String.Join(" ", _loadedExtensions)
         Finally
             _loading = False
@@ -93,13 +98,14 @@ Public Class PreviewSettingsPage
         preview.ShowFolderReadme = ReadmeCheckBox.Checked
         preview.LoadExternalImages = ImagesCheckBox.Checked
         preview.UsePreviewHandlers = HandlersCheckBox.Checked
+        preview.KeepHandlerMinutes = CInt(KeepUpDown.Value)
         ' 確かめた後なので、拡張子にできない語はない。リストは入れ替える（ほかの所が読んでいる間に、中身を変えない）
         preview.TextExtensions = ExtensionLists.Parse(ExtensionsTextBox.Text, New List(Of String)())
     End Sub
 
     ''' <summary>
-    ''' 取り込んだ設定の値を、変更として入れる（設定のインポート。M3-45）。プレビューの位置と、OS のプレビューハンドラで表示するか（M4-135）は PC ごとの値なので、
-    ''' 触らない（02 §10）。
+    ''' 取り込んだ設定の値を、変更として入れる（設定のインポート。M3-45）。プレビューの位置と、OS のプレビューハンドラで表示するか（M4-135）・表示の後も
+    ''' アプリを残す時間（M4-147）は PC ごとの値なので、触らない（02 §10）。
     ''' </summary>
     Friend Sub ImportFrom(settings As AppSettings) Implements ISettingsPage.ImportFrom
         Dim preview As PreviewSettings = settings.Preview
@@ -202,9 +208,18 @@ Public Class PreviewSettingsPage
         Return Math.Max(upDown.Minimum, Math.Min(upDown.Maximum, CDec(value)))
     End Function
 
+    ''' <summary>表示の後もアプリを残す時間は、OS のプレビューハンドラで表示するときだけ選べる（02 §10）。</summary>
+    Private Sub ShowKeepEnabled()
+        KeepPanel.Enabled = HandlersCheckBox.Checked
+    End Sub
+
+    Private Sub HandlersCheckBox_CheckedChanged(sender As Object, e As EventArgs) Handles HandlersCheckBox.CheckedChanged
+        ShowKeepEnabled()
+    End Sub
+
     Private Sub Changed(sender As Object, e As EventArgs) Handles RightRadioButton.CheckedChanged, BottomRadioButton.CheckedChanged, LimitUpDown.ValueChanged,
                                                                   DelayUpDown.ValueChanged, ReadmeCheckBox.CheckedChanged, ImagesCheckBox.CheckedChanged, HandlersCheckBox.CheckedChanged,
-                                                                  ExtensionsTextBox.TextChanged
+                                                                  KeepUpDown.ValueChanged, ExtensionsTextBox.TextChanged
         If _loading Then Return
         RaiseEvent DirtyChanged(Me, EventArgs.Empty)
     End Sub

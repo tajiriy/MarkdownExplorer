@@ -146,7 +146,8 @@ Namespace Settings
             merged.Preview.ShowFolderReadme = source.Preview.ShowFolderReadme
             merged.Preview.LoadExternalImages = source.Preview.LoadExternalImages
             merged.Preview.TextExtensions = source.Preview.TextExtensions
-            ' OS のプレビューハンドラで表示するか（UsePreviewHandlers）は PC ごと（入っているアプリが PC ごとに違う。02 §10。M4-131）
+            ' OS のプレビューハンドラで表示するか（UsePreviewHandlers）と、表示の後もアプリを残す時間（KeepHandlerMinutes）は PC ごと（入っているアプリと
+            ' メモリが PC ごとに違う。02 §10。M4-131・M4-145）
             ' ビューワ（独自 CSS のパスは端末ごと。ウィンドウの位置・パネル・倍率はページに出ない）
             merged.Viewer.Theme = source.Viewer.Theme
             merged.Viewer.Style = source.Viewer.Style

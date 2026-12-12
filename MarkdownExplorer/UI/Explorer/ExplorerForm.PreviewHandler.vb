@@ -103,7 +103,11 @@ Partial Class ExplorerForm
                 ShowFileInfo(target, version, HandlerPreview.InternetNote, canOpen:=True)
                 Return
             End If
-            If _handlerHost Is Nothing Then _handlerHost = New PreviewHandlerHost(PreviewHandlerPanel, AddressOf OnHandlerCompleted)
+            If _handlerHost Is Nothing Then
+                ' 表示を終えたハンドラを残す時間（02 §6.2。設定を適用したら PreviewSettingsChanged で替える）
+                _handlerHost = New PreviewHandlerHost(PreviewHandlerPanel, AddressOf OnHandlerCompleted) With {
+                    .KeepAlive = HandlerPreview.KeepAliveFor(AppServices.Settings.Preview)}
+            End If
             _handlerVersion = version
             _handlerTarget = target
             _handlerFocusReturn = FocusToReturn()

@@ -5,6 +5,9 @@ Imports System.Text
 ''' T6 のスパイク（OS のプレビューハンドラ）の画面。コマンドラインで動作を選ぶ。
 '''   T6-PreviewHandler.exe show &lt;ファイル&gt; [--init=auto|stream|item|file]
 '''       ファイルを表示し、時間・子ウィンドウ・関係するプロセスを記録する（M0-27）。表示したまま待つ
+'''   T6-PreviewHandler.exe reuse|spare &lt;回数&gt; &lt;ファイル...&gt; [--capture]
+'''       Office のアプリを起動し直さずに表示する（27 回目の要望）。reuse は表示を終えたハンドラを初期化し直し、spare は控えを先に作る。
+'''       --capture で、表示ごとにウィンドウを PNG にする
 '''   T6-PreviewHandler.exe cycle &lt;回数&gt; &lt;ファイル...&gt; [--init=...]
 '''       ファイルを順に切り替える（前のものは Unload して解放する）のを指定の回数くり返し、
 '''       1 巡ごとのプロセスとメモリを記録する。最後に解放して、関係するプロセスが終わるかを見てから閉じる（M0-28）
@@ -24,9 +27,12 @@ Public Class MainForm
     Private Async Sub MainForm_Shown(sender As Object, e As EventArgs) Handles MyBase.Shown
         Log(String.Format("T6-PreviewHandler / {0}", If(Environment.Is64BitProcess, "64bit", "32bit")))
         Dim init As String = "auto"
+        Dim capture As Boolean = False
         Dim args As New List(Of String)()
         For Each arg As String In Environment.GetCommandLineArgs().Skip(1)
-            If arg.StartsWith("--init=", StringComparison.Ordinal) Then
+            If arg = "--capture" Then
+                capture = True
+            ElseIf arg.StartsWith("--init=", StringComparison.Ordinal) Then
                 init = arg.Substring("--init=".Length)
             Else
                 args.Add(arg)
@@ -80,6 +86,31 @@ Public Class MainForm
                         Log(String.Format("解放から {0} 秒後: {1}", seconds, DescribeProcesses()))
                     Next
                     Close()
+                Case "reuse", "spare"
+                    ' Office のアプリを起動し直さずに表示する（27 回目の要望）。reuse は表示を終えたハンドラを初期化し直し、spare は控えを先に作る
+                    Dim rounds As Integer = Integer.Parse(args(1), Globalization.CultureInfo.InvariantCulture)
+                    Dim files As String() = args.Skip(2).ToArray()
+                    Log("始める前: " & DescribeProcesses())
+                    Using warm As New WarmHost(PreviewPanel, args(0))
+                        For round As Integer = 1 To rounds
+                            For Each target As String In files
+                                warm.Load(target, AddressOf Log)
+                                Await Task.Delay(1500)
+                                ' 使い回したハンドラが、新しいファイルの中身を出しているかを画像で見る
+                                If capture Then CaptureWindow(String.Format("{0}-{1:D2}-{2}.png", args(0), (round - 1) * files.Length + Array.IndexOf(files, target) + 1, Path.GetFileName(target)))
+                            Next
+                            Log(String.Format("{0} 巡目の後: {1}", round, DescribeProcesses()))
+                        Next
+                        warm.ReleaseAll()
+                    End Using
+                    Log("解放した直後: " & DescribeProcesses())
+                    Dim waited As Integer = 0
+                    For Each seconds As Integer In {5, 15}
+                        Await Task.Delay((seconds - waited) * 1000)
+                        waited = seconds
+                        Log(String.Format("解放から {0} 秒後: {1}", seconds, DescribeProcesses()))
+                    Next
+                    Close()
                 Case Else
                     Log("不明な動作: " & args(0))
             End Select
@@ -128,6 +159,26 @@ Public Class MainForm
         End Using
         Return text.ToString()
     End Function
+
+    <Runtime.InteropServices.DllImport("user32.dll")>
+    Private Shared Function PrintWindow(hwnd As IntPtr, hdc As IntPtr, flags As UInteger) As <Runtime.InteropServices.MarshalAs(Runtime.InteropServices.UnmanagedType.Bool)> Boolean
+    End Function
+
+    ''' <summary>このウィンドウ（ハンドラの子ウィンドウを含む）を PNG にする（PW_RENDERFULLCONTENT。画面のロック中でも撮れる。T6）。</summary>
+    Private Sub CaptureWindow(name As String)
+        Directory.CreateDirectory(DataFolder)
+        Using image As New Drawing.Bitmap(Width, Height)
+            Using graphics As Drawing.Graphics = Drawing.Graphics.FromImage(image)
+                Dim hdc As IntPtr = graphics.GetHdc()
+                Try
+                    PrintWindow(Handle, hdc, 2UI)
+                Finally
+                    graphics.ReleaseHdc(hdc)
+                End Try
+            End Using
+            image.Save(Path.Combine(DataFolder, name), Drawing.Imaging.ImageFormat.Png)
+        End Using
+    End Sub
 
     Private Sub PreviewPanel_Resize(sender As Object, e As EventArgs) Handles PreviewPanel.Resize
         If _host IsNot Nothing Then _host.UpdateBounds()

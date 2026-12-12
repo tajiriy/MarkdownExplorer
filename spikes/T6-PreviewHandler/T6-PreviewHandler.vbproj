@@ -81,6 +81,7 @@
     <Compile Include="PreviewHost.vb" />
     <Compile Include="PreviewInterop.vb" />
     <Compile Include="Program.vb" />
+    <Compile Include="WarmHost.vb" />
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="MainForm.resx">

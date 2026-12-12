@@ -174,6 +174,26 @@ Namespace Settings
             End Get
         End Property
 
+        ''' <summary>表示の後もアプリを残す時間（分）の下限・上限・既定（02 §6.2・§10。07 §1 の 401。M4-145）。</summary>
+        Public Const MinKeepHandlerMinutes As Integer = 0
+        Public Const MaxKeepHandlerMinutes As Integer = 60
+        Public Const DefaultKeepHandlerMinutes As Integer = 10
+
+        ''' <summary>
+        ''' OS のプレビューハンドラの表示を終えた後も、ハンドラ（Office のアプリ）を残して次の表示で使い回す時間（分。02 §6.2。既定 10、0〜60。0 なら残さない。
+        ''' PC ごとの値。07 §1 の 401・402）。範囲の外の値は、読むときに範囲に収める。
+        ''' </summary>
+        Public Property KeepHandlerMinutes As Integer
+            Get
+                Return _keepHandlerMinutes
+            End Get
+            Set(value As Integer)
+                _keepHandlerMinutes = Math.Max(MinKeepHandlerMinutes, Math.Min(MaxKeepHandlerMinutes, value))
+            End Set
+        End Property
+
+        Private _keepHandlerMinutes As Integer = DefaultKeepHandlerMinutes
+
         ''' <summary>この版が知らない項目（そのまま書き戻す）。</summary>
         <JsonExtensionData>
         Public Property Unknown As IDictionary(Of String, JToken)
