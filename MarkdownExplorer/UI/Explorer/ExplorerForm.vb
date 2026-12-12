@@ -14,16 +14,28 @@ Imports MarkdownExplorer.Platform
 Public Class ExplorerForm
 
     Private ReadOnly _enumerator As IDirectoryEnumerator = New Win32DirectoryEnumerator()
-    Private _contents As New FolderContents("", New List(Of FileEntry)())
-    Private _loadCancellation As CancellationTokenSource
+
+    ''' <summary>
+    ''' 今のペイン（一覧 1 つ分の表示の状態。04 §3。M4-166）。フォームの処理は、ペインの状態をこれを通して読み書きする（今はペインは 1 つ）。
+    ''' </summary>
+    Private _pane As ExplorerPane
+
+    Public Sub New()
+        ' この呼び出しはデザイナーで必要です。
+        InitializeComponent()
+        _pane = New ExplorerPane(ItemList1)
+    End Sub
+
+    ''' <summary>今のペインの一覧（デザイナの一覧は ItemList1。M4-166）。</summary>
+    Private ReadOnly Property ItemList As ListView
+        Get
+            Return _pane.List
+        End Get
+    End Property
+
     ''' <summary>フォルダの移動のたびに上げる。待っている間に利用者が別のフォルダへ移ったら、古い操作の結果で移動しないために使う。</summary>
     Private _navigationVersion As Integer
 
-    ' 履歴（M1-16）は、タブのペインごとに持つ（CurrentPaneTab.History。M4-18・M4-165）。
-    ' _pendingHistoryIndex は、戻る／進むで読み込んでいる先の位置（続けて押したときに、その先から数えるため。読み込んでいなければ -1）
-    Private _pendingHistoryIndex As Integer = -1
-    ''' <summary>次にフォルダを表示し終えたときにステータスバーに出す知らせ（最初のフォルダを開けなかった理由。M1-25a）。</summary>
-    Private _pendingNotice As String
     ''' <summary>選択の表示を更新する予約があるか（続けて届く選択の変化を、1 回の数え直しにまとめる。M1-26）。</summary>
     Private _selectionUpdatePending As Boolean
 
@@ -35,12 +47,6 @@ Public Class ExplorerForm
     ''' <summary>区切りのドロップダウンに並べるフォルダの数の上限（07 §1 #14）。</summary>
     Private Const MaxBreadcrumbMenuItems As Integer = 500
 
-    ' 表示中のフォルダの変更の監視（M1-22）。_watchedPath は監視しているフォルダ（張れなかったら Nothing）
-    Private _folderWatcher As IO.FileSystemWatcher
-    Private _watchedPath As String
-    ''' <summary>_watchedPath が zip ファイルで、zip のあるフォルダを監視している（02 §5.6。M4-106）。</summary>
-    Private _watchedIsZip As Boolean
-
     ' サイドバー（M1-23）。_driveQueries は、表示名とアイコンを問い合わせ中のドライブ（同じドライブに重ねて問い合わせないため）
     Private _drivesNode As TreeNode
     Private ReadOnly _driveQueries As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
@@ -51,17 +57,8 @@ Public Class ExplorerForm
     Private ReadOnly _pendingFileIcons As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
     Private _fileIconLoader As PerFileIconLoader
 
-    ' 並べ替え（M1-13）。_sortVersion は、列見出しを続けてクリックしたときに古い並べ替えの結果を捨てるためのもの
-    Private _sortColumn As SortColumn = SortColumn.Name
-    Private _sortDescending As Boolean
-    Private _sortVersion As Integer
-
-    ' DPI に合わせる配置（M1-01b）。WinForms（.NET Framework 4.8）は、一覧の列の幅と分割の位置を DPI に合わせて広げないので、
-    ' 96 DPI での値（デザイナの値と、利用者が変えた後の値）を持っておき、起動時と DPI が変わったときに合わせ直す
-    Private _logicalColumnWidths As Integer()
-
-    ' デザイナの並びの列（_logicalColumnWidths の位置。一覧の列は、表示〔フォルダ・名前検索・本文検索〕によって足し外しする。M3-08）
-    Private _designerColumns As ColumnHeader()
+    ' DPI に合わせる配置（M1-01b）。WinForms（.NET Framework 4.8）は分割の位置を DPI に合わせて広げないので、96 DPI での値（デザイナの値と、利用者が
+    ' 変えた後の値）を持っておき、起動時と DPI が変わったときに合わせ直す（一覧の列の幅は、ペインが持つ）
     Private _logicalSidebarWidth As Integer
     Private _logicalPreviewWidth As Integer
     ' プレビューを下に出したときの高さ（M4-81。0 なら、まだ決めていない〔利用者が分割を動かすまで、領域の半分で出す〕）
@@ -101,7 +98,7 @@ Public Class ExplorerForm
     ''' <summary>表示中のフォルダ。</summary>
     Friend ReadOnly Property CurrentFolder As String
         Get
-            Return _contents.Path
+            Return _pane.Contents.Path
         End Get
     End Property
 
@@ -149,8 +146,8 @@ Public Class ExplorerForm
         _fileIconLoader = New PerFileIconLoader(AddressOf FileIconLoaded)
         UpdateSortArrow()
         ' デザイナの列の幅と分割の位置は 96 DPI での値。フォームの自動拡大（AutoScaleMode.Dpi）はこれらを広げないので、ここで合わせる
-        _designerColumns = ItemList.Columns.Cast(Of ColumnHeader)().ToArray()
-        _logicalColumnWidths = _designerColumns.Select(Function(column) column.Width).ToArray()
+        _pane.DesignerColumns = ItemList.Columns.Cast(Of ColumnHeader)().ToArray()
+        _pane.LogicalColumnWidths = _pane.DesignerColumns.Select(Function(column) column.Width).ToArray()
         _logicalSidebarWidth = MainSplit.SplitterDistance
         _logicalPreviewWidth = ContentSplit.Panel2.Width
         CreatePreviewParts()
@@ -235,7 +232,7 @@ Public Class ExplorerForm
     ''' このイベントは WinForms が拡大する前に来るので、拡大の途中の幅を利用者の変更として覚えないように、合わせ終わるまで止める。
     ''' </summary>
     Private Sub ExplorerForm_DpiChanged(sender As Object, e As DpiChangedEventArgs) Handles MyBase.DpiChanged
-        If _logicalColumnWidths Is Nothing Then Return
+        If _pane.LogicalColumnWidths Is Nothing Then Return
         _applyingDpiLayout = True
         BeginInvoke(New MethodInvoker(AddressOf ApplyDpiLayout))
     End Sub
@@ -246,8 +243,8 @@ Public Class ExplorerForm
         Try
             ' 一覧に出している列の幅（列は表示によって足し外しするので、デザイナの並びでの位置で引く）
             For Each column As ColumnHeader In ItemList.Columns
-                Dim slot As Integer = Array.IndexOf(_designerColumns, column)
-                If slot >= 0 AndAlso slot < _logicalColumnWidths.Length Then column.Width = ToDevice(_logicalColumnWidths(slot))
+                Dim slot As Integer = Array.IndexOf(_pane.DesignerColumns, column)
+                If slot >= 0 AndAlso slot < _pane.LogicalColumnWidths.Length Then column.Width = ToDevice(_pane.LogicalColumnWidths(slot))
             Next
             ' 隠しているサイドバー（M4-88）は、出すときに合わせる
             If SidebarVisible Then SetSplitterDistance(MainSplit, ToDevice(_logicalSidebarWidth))
@@ -298,16 +295,16 @@ Public Class ExplorerForm
     End Function
 
     ' 利用者が列の幅や分割の位置を変えたら、96 DPI での値として覚える（DPI が変わったときと、M1-25 で保存するときに使う）
-    Private Sub ItemList_ColumnWidthChanged(sender As Object, e As ColumnWidthChangedEventArgs) Handles ItemList.ColumnWidthChanged
-        If _applyingDpiLayout OrElse _logicalColumnWidths Is Nothing OrElse e.ColumnIndex >= ItemList.Columns.Count Then Return
+    Private Sub ItemList_ColumnWidthChanged(sender As Object, e As ColumnWidthChangedEventArgs) Handles ItemList1.ColumnWidthChanged
+        If _applyingDpiLayout OrElse _pane.LogicalColumnWidths Is Nothing OrElse e.ColumnIndex >= ItemList.Columns.Count Then Return
         ' 列は表示によって足し外しするので、デザイナの並びでの位置に覚える（M3-08）
-        Dim slot As Integer = Array.IndexOf(_designerColumns, ItemList.Columns(e.ColumnIndex))
-        If slot < 0 OrElse slot >= _logicalColumnWidths.Length Then Return
-        _logicalColumnWidths(slot) = ToLogical(ItemList.Columns(e.ColumnIndex).Width)
+        Dim slot As Integer = Array.IndexOf(_pane.DesignerColumns, ItemList.Columns(e.ColumnIndex))
+        If slot < 0 OrElse slot >= _pane.LogicalColumnWidths.Length Then Return
+        _pane.LogicalColumnWidths(slot) = ToLogical(ItemList.Columns(e.ColumnIndex).Width)
     End Sub
 
     Private Sub MainSplit_SplitterMoved(sender As Object, e As SplitterEventArgs) Handles MainSplit.SplitterMoved
-        If _applyingDpiLayout OrElse _logicalColumnWidths Is Nothing Then Return
+        If _applyingDpiLayout OrElse _pane.LogicalColumnWidths Is Nothing Then Return
         _logicalSidebarWidth = ToLogical(MainSplit.SplitterDistance)
     End Sub
 
@@ -331,7 +328,7 @@ Public Class ExplorerForm
         Dim byUser As Boolean = _userMovingContentSplitter
         _userMovingContentSplitter = False
         ' プレビューペインを隠している間（M2-29a）は、大きさを覚え直さない
-        If _applyingDpiLayout OrElse _previewHidden OrElse _logicalColumnWidths Is Nothing Then Return
+        If _applyingDpiLayout OrElse _previewHidden OrElse _pane.LogicalColumnWidths Is Nothing Then Return
         ' 位置ごとに覚える（右なら幅、下なら高さ。M4-81）。下の高さは、利用者が分割を動かしたときだけ覚える（決まっていない間は領域の半分にし直すので、
         ' ウィンドウの大きさの変化などで動いた位置を覚えない。02 §6.1）
         If PreviewAtBottom Then
@@ -346,7 +343,7 @@ Public Class ExplorerForm
     ''' 下の高さが決まっていない間は、領域の半分にし直す（02 §6.1。M4-81）。
     ''' </summary>
     Private Sub ContentSplit_SizeChanged(sender As Object, e As EventArgs) Handles ContentSplit.SizeChanged
-        If _applyingDpiLayout OrElse _logicalColumnWidths Is Nothing Then Return
+        If _applyingDpiLayout OrElse _pane.LogicalColumnWidths Is Nothing Then Return
         If _previewPositionPending Then
             ApplyPreviewPosition()
         ElseIf PreviewAtBottom AndAlso _logicalPreviewHeight <= 0 AndAlso Not _previewHidden Then
@@ -376,26 +373,23 @@ Public Class ExplorerForm
     ''' </summary>
     Private Sub NoteNavigation(path As String, source As NavigationSource, Optional enteredZip As Boolean = True)
         If IsZipVirtual(path.TrimEnd("\"c), isFolder:=True) Then
-            If enteredZip AndAlso UsagePolicy.TimingOf(source) <> UsageTiming.Never Then AppServices.RecordUsage(_archive.ZipPath, False)
+            If enteredZip AndAlso UsagePolicy.TimingOf(source) <> UsageTiming.Never Then AppServices.RecordUsage(_pane.Archive.ZipPath, False)
             Return
         End If
         Select Case UsagePolicy.TimingOf(source)
             Case UsageTiming.Immediately
                 AppServices.RecordUsage(path, True)
             Case UsageTiming.AfterDwell
-                ' 表示し続けたかは、別のフォルダを表示したか（_folderShownVersion）で見る（同じフォルダの読み直し〔Ctrl+H など〕・開けなかった移動では途切れない）
-                Dim version As Integer = _folderShownVersion
+                ' 表示し続けたかは、別のフォルダを表示したか（_pane.FolderShownVersion）で見る（同じフォルダの読み直し〔Ctrl+H など〕・開けなかった移動では途切れない）
+                Dim version As Integer = _pane.FolderShownVersion
                 Task.Delay(UsagePolicy.DwellTime).ContinueWith(
                     Sub(done) PostToUi(
                         Sub()
-                            If IsDisposed OrElse version <> _folderShownVersion OrElse Not String.Equals(CurrentFolder, path, StringComparison.OrdinalIgnoreCase) Then Return
+                            If IsDisposed OrElse version <> _pane.FolderShownVersion OrElse Not String.Equals(CurrentFolder, path, StringComparison.OrdinalIgnoreCase) Then Return
                             AppServices.RecordUsage(path, True)
                         End Sub))
         End Select
     End Sub
-
-    ''' <summary>別のフォルダを表示した回数（利用の 3 秒の判定に使う。M1-91）。</summary>
-    Private _folderShownVersion As Integer
 
     ''' <summary>
     ''' サイドバーを用意する（02 §4.1）。ドライブの節を置き、その上にピン留め・よく使う・最近使ったの節を足す（M1-92〜）。
@@ -431,35 +425,29 @@ Public Class ExplorerForm
     ''' （サイドバーと同じだけ空ける）。画面のフォント・DPI が変わったら呼び直す。
     ''' </summary>
     Private Sub ApplyListRowSpacing()
-        If _listRows Is Nothing Then _listRows = New ListRowSpacer(ListIconImageList)
+        If _pane.ListRows Is Nothing Then _pane.ListRows = New ListRowSpacer(ListIconImageList)
         Dim iconSize As Size = SystemInformation.SmallIconSize
         Dim key As String = iconSize.ToString() & "/" & ItemList.Font.Height.ToString(Globalization.CultureInfo.InvariantCulture)
-        If key = _listIconKey Then Return
-        _listIconKey = key
-        _listRows.Reset(iconSize.Width, iconSize.Height)
+        If key = _pane.ListIconKey Then Return
+        _pane.ListIconKey = key
+        _pane.ListRows.Reset(iconSize.Width, iconSize.Height)
         Dim natural As Integer = ListRowSpacer.RowHeight(ItemList)
         Dim height As Integer = Math.Max(iconSize.Height, ItemList.Font.Height) + LogicalToDeviceUnits(RowSpacing)
-        _listRows.Reset(iconSize.Width, height)
+        _pane.ListRows.Reset(iconSize.Width, height)
         If natural > 0 Then
             Dim actual As Integer = ListRowSpacer.RowHeight(ItemList)
             Dim target As Integer = natural + LogicalToDeviceUnits(RowSpacing)
-            If actual > 0 AndAlso actual <> target Then _listRows.Reset(iconSize.Width, height + target - actual)
+            If actual > 0 AndAlso actual <> target Then _pane.ListRows.Reset(iconSize.Width, height + target - actual)
         End If
         ItemList.Invalidate()
     End Sub
-
-    ''' <summary>一覧の行の高さを決める空白の絵のイメージリスト（M4-34a）。</summary>
-    Private _listRows As ListRowSpacer
-
-    ''' <summary>今の一覧のアイコンの絵を作ったときの、アイコンの大きさと文字の高さ（同じなら作り直さない）。</summary>
-    Private _listIconKey As String
 
     ''' <summary>一覧の項目の、システムのイメージリストのアイコンの番号（項目の Tag に持つ。なければ -1。M4-34a）。</summary>
     Private Shared Function SystemIconIndexOf(item As ListViewItem) As Integer
         Return If(TypeOf item.Tag Is Integer, CInt(item.Tag), -1)
     End Function
 
-    Private Sub ItemList_FontChanged(sender As Object, e As EventArgs) Handles ItemList.FontChanged
+    Private Sub ItemList_FontChanged(sender As Object, e As EventArgs) Handles ItemList1.FontChanged
         If IsHandleCreated Then BeginInvoke(New MethodInvoker(Sub() If Not IsDisposed Then ApplyListRowSpacing()))
     End Sub
 
@@ -706,14 +694,14 @@ Public Class ExplorerForm
         If Not refresh Then
             _navigationVersion += 1
             ' 名前を変えた・作った項目を選ぶのは、そのフォルダの読み直しだけ（ほかへ移ったら捨てる。M3-16・M3-17）
-            _selectAfterReload = Nothing
+            _pane.SelectAfterReload = Nothing
             ' 前のフォルダまでツリーを開いている途中なら、やめる（M4-161a）
             CancelSidebarReveal()
         End If
-        _pendingHistoryIndex = historyIndex
-        If _loadCancellation IsNot Nothing Then _loadCancellation.Cancel()
+        _pane.PendingHistoryIndex = historyIndex
+        If _pane.LoadCancellation IsNot Nothing Then _pane.LoadCancellation.Cancel()
         Dim source As New CancellationTokenSource()
-        _loadCancellation = source
+        _pane.LoadCancellation = source
         Dim watch As Stopwatch = Stopwatch.StartNew()
         Dim showHidden As Boolean = AppServices.Settings.Explorer.ShowHidden
         ' 検索結果を出しているときに始めた移動（検索結果から開いた、戻る・サイドバーなど）か（終わったら検索結果をやめる。M1-85）
@@ -727,18 +715,18 @@ Public Class ExplorerForm
             AppServices.Reachability.Record(If(location.Archive Is Nothing, path, FolderPath.GetParent(location.Archive.ZipPath)))
             If source.IsCancellationRequested Then Return
             ' 読んだ直後は名前の昇順。ほかの順で表示しているなら、その順に並べ替える
-            Dim column As SortColumn = _sortColumn
-            Dim descending As Boolean = _sortDescending
+            Dim column As SortColumn = _pane.SortBy
+            Dim descending As Boolean = _pane.SortDescending
             If column <> SortColumn.Name OrElse descending Then
                 contents = Await SortAsync(contents, column, descending)
                 If source.IsCancellationRequested Then Return
             End If
             Dim leavingName As String = FocusedEntryName()
-            Dim samePath As Boolean = String.Equals(path, _contents.Path, StringComparison.OrdinalIgnoreCase)
+            Dim samePath As Boolean = String.Equals(path, _pane.Contents.Path, StringComparison.OrdinalIgnoreCase)
             ' 上のフォルダ（祖先）へ移るなら、来た道のフォルダの名前（パンくず・アドレスバー・サイドバーなどで移ったときに選ぶ。標準エクスプローラと同じ。
             ' 02 §5.1。M4-59）。フォルダの一覧から移ったときだけ使う（タブの切り替えと、切り替えたタブの表示を出す前は、表示していたのが別のタブの
             ' フォルダなので使わない。検索結果・候補から開いたのは、来た道を戻ったのではないので使わない）
-            Dim cameFrom As String = If(refresh OrElse tabSwitch OrElse Not _tabShown OrElse resultsAtStart, Nothing, FolderPath.GetChildToward(path, _contents.Path))
+            Dim cameFrom As String = If(refresh OrElse tabSwitch OrElse Not _pane.TabShown OrElse resultsAtStart, Nothing, FolderPath.GetChildToward(path, _pane.Contents.Path))
             ' 検索結果を出している間に終わった読み込みのうち、検索の前に始めたもの（起動時の最初のフォルダなど）と読み直しは、
             ' 一覧を検索結果のまま、表示中のフォルダだけを替える（利用者の入力の後に、裏の読み込みで検索結果を消さない。M1-85）
             Dim keepResults As Boolean = IsShowingResults AndAlso (refresh OrElse Not resultsAtStart OrElse resultsGenerationAtStart <> _resultsGeneration)
@@ -746,24 +734,24 @@ Public Class ExplorerForm
             ' 検索結果・候補から移るなら、その表示を履歴に残す（「戻る」で出し直す。02 §3.8、M1-89）
             Dim leavingView As SearchView = If(Not refresh AndAlso Not keepResults AndAlso Not tabSwitch, CaptureSearchView(), Nothing)
             ' zip の中の場所は、一覧と一緒に替える（ほかの zip・ふだんのフォルダから入ったかで、利用を数えるかと一覧に出さない項目の知らせを決める。M4-106）
-            Dim previousZip As String = If(_archive Is Nothing, Nothing, _archive.ZipPath)
-            _archive = location.Archive
-            _archiveCatalog = location.Catalog
-            ReleaseZipSearchIndex(_archiveCatalog)
-            Dim enteredZip As Boolean = _archive IsNot Nothing AndAlso Not String.Equals(previousZip, _archive.ZipPath, StringComparison.OrdinalIgnoreCase)
+            Dim previousZip As String = If(_pane.Archive Is Nothing, Nothing, _pane.Archive.ZipPath)
+            _pane.Archive = location.Archive
+            _pane.ArchiveCatalog = location.Catalog
+            ReleaseZipSearchIndex(_pane.ArchiveCatalog)
+            Dim enteredZip As Boolean = _pane.Archive IsNot Nothing AndAlso Not String.Equals(previousZip, _pane.Archive.ZipPath, StringComparison.OrdinalIgnoreCase)
             ShowContents(contents, updateList:=Not keepResults, keepMessage:=refresh AndAlso samePath)
-            If Not samePath Then _folderShownVersion += 1
+            If Not samePath Then _pane.FolderShownVersion += 1
             ' 最初の右クリックを速くするため、起動後に 1 回だけ、右クリックメニューを裏で作っておく（M3-24。zip の中には OS 標準のメニューを出さない）
-            If _archive Is Nothing Then WarmUpContextMenu(contents)
+            If _pane.Archive Is Nothing Then WarmUpContextMenu(contents)
             If Not tabSwitch Then
-                If _tabShown Then
+                If _pane.TabShown Then
                     UpdateHistory(path, historyIndex, leavingName, leavingView, keepResults)
                 Else
                     ' タブを切り替えて、そのタブの表示を出す前に移った（一覧は前のタブのもの）。今の項目はそのままにして移る
                     UpdateHistory(path, historyIndex, CurrentPaneTab.History.Current.FocusedName, Nothing, keepResults:=True)
                 End If
             End If
-            If Not refresh Then _tabShown = True
+            If Not refresh Then _pane.TabShown = True
             ' 利用として数える（移った操作の種類による。02 §4.3、M1-91。タブの切り替えは数えない）
             If Not refresh AndAlso Not tabSwitch Then NoteNavigation(path, usage, enteredZip)
             If keepResults Then
@@ -783,27 +771,27 @@ Public Class ExplorerForm
             End If
             UpdateNavigationButtons()
             ' サイドバーのツリーを、表示したフォルダまで開く（設定で ON のとき。検索結果・候補・zip の中では開かない。02 §4.1。M4-161a）
-            If Not refresh AndAlso Not keepResults AndAlso restoreView Is Nothing AndAlso _archive Is Nothing AndAlso Not IsShowingResults Then RevealInSidebarTree(path)
+            If Not refresh AndAlso Not keepResults AndAlso restoreView Is Nothing AndAlso _pane.Archive Is Nothing AndAlso Not IsShowingResults Then RevealInSidebarTree(path)
             ' 表示したフォルダの直下を、索引にも反映する（閲覧時補正。02 §2.5、M1-59。サービスが裏で列挙し直して当てるので、待たない。zip の中は索引の外）
             Dim service As IndexService = AppServices.Index
-            If service IsNot Nothing AndAlso _archive Is Nothing Then
+            If service IsNot Nothing AndAlso _pane.Archive Is Nothing Then
                 ' 結果は待たない（補正は例外を投げず、失敗はサービスが記録する）
                 Dim ignored As Task = service.CorrectFolderAsync(path)
             End If
             ' zip の中なら、zip ファイルを見張る（zip のあるフォルダを監視する。02 §5.6）
-            Dim watchTarget As String = If(_archive Is Nothing, path, _archive.ZipPath)
-            If Not String.Equals(watchTarget, _watchedPath, StringComparison.OrdinalIgnoreCase) OrElse (_archive IsNot Nothing) <> _watchedIsZip Then
-                StartWatching(watchTarget, isZip:=_archive IsNot Nothing)
+            Dim watchTarget As String = If(_pane.Archive Is Nothing, path, _pane.Archive.ZipPath)
+            If Not String.Equals(watchTarget, _pane.WatchedPath, StringComparison.OrdinalIgnoreCase) OrElse (_pane.Archive IsNot Nothing) <> _pane.WatchedIsZip Then
+                StartWatching(watchTarget, isZip:=_pane.Archive IsNot Nothing)
             End If
-            If _pendingNotice IsNot Nothing Then
-                MessageLabel.Text = _pendingNotice
-                _pendingNotice = Nothing
-            ElseIf enteredZip AndAlso Not keepResults AndAlso _archiveCatalog IsNot Nothing AndAlso _archiveCatalog.UnlistedCount > 0 Then
+            If _pane.PendingNotice IsNot Nothing Then
+                MessageLabel.Text = _pane.PendingNotice
+                _pane.PendingNotice = Nothing
+            ElseIf enteredZip AndAlso Not keepResults AndAlso _pane.ArchiveCatalog IsNot Nothing AndAlso _pane.ArchiveCatalog.UnlistedCount > 0 Then
                 ' 一覧に出さない項目があれば、zip に入ったときに知らせる（02 §5.6）
-                MessageLabel.Text = String.Format("{0:N0} 個の項目は一覧に出していません（名前が Windows で使えない・重なっている）", _archiveCatalog.UnlistedCount)
+                MessageLabel.Text = String.Format("{0:N0} 個の項目は一覧に出していません（名前が Windows で使えない・重なっている）", _pane.ArchiveCatalog.UnlistedCount)
             End If
             ' 並べ替えている間に列見出しがクリックされていたら、その順に並べ直す
-            If column <> _sortColumn OrElse descending <> _sortDescending Then ResortCurrent()
+            If column <> _pane.SortBy OrElse descending <> _pane.SortDescending Then ResortCurrent()
             ' 01 §7.1 の「フォルダ表示」の測り方（移動の操作 → 一覧に全項目が並ぶ）に合わせて、描き終えるまでを測る
             ItemList.Update()
             AppServices.Log.Write(LogLevel.Debug, String.Format("フォルダを表示した: {0}、{1:N0} 件、{2:F0} ms", path, contents.Entries.Count, watch.Elapsed.TotalMilliseconds))
@@ -819,7 +807,7 @@ Public Class ExplorerForm
             ' 検索結果から開こうとしたときは、見つからなければ索引から消す（M1-89a）
             If failed IsNot Nothing Then failed(ex)
             ' まだ何も表示していない（最初のフォルダ〔前回のフォルダ・引数〕が見つからない・つながらない）ときは、%USERPROFILE% を開く（02 §3.1、M1-25a）
-            If Not refresh AndAlso String.IsNullOrEmpty(_contents.Path) Then OpenFallbackFolder(path, ex)
+            If Not refresh AndAlso String.IsNullOrEmpty(_pane.Contents.Path) Then OpenFallbackFolder(path, ex)
             ' 表示中のフォルダが消えた（読み直しで見つからない）ときは、標準エクスプローラと同じく、残っている上のフォルダへ移る
             If refresh AndAlso TypeOf ex Is IO.DirectoryNotFoundException Then NavigateToExistingAncestor(path)
         Catch ex As Exception
@@ -828,9 +816,9 @@ Public Class ExplorerForm
             AppServices.Log.Write(LogLevel.Error, "フォルダを開く途中で想定外のエラー: " & path, ex)
             ShowError(path, ex)
         Finally
-            If _loadCancellation Is source Then
-                _loadCancellation = Nothing
-                _pendingHistoryIndex = -1
+            If _pane.LoadCancellation Is source Then
+                _pane.LoadCancellation = Nothing
+                _pane.PendingHistoryIndex = -1
             End If
             source.Dispose()
         End Try
@@ -872,17 +860,17 @@ Public Class ExplorerForm
     ''' <summary>戻る（Alt+←、一覧での Backspace、マウスの戻るボタン）。読み込み中なら、その先から数える。</summary>
     Private Sub GoBack()
         ' 検索結果・候補の表示中は、表示を閉じて検索の前のフォルダを出す（表示は「進む」で出し直せる。07 §1 #83）
-        If IsShowingResults AndAlso _pendingHistoryIndex < 0 AndAlso CurrentPaneTab.History.Index >= 0 AndAlso CurrentPaneTab.History.Current.SearchView Is Nothing Then
+        If IsShowingResults AndAlso _pane.PendingHistoryIndex < 0 AndAlso CurrentPaneTab.History.Index >= 0 AndAlso CurrentPaneTab.History.Current.SearchView Is Nothing Then
             CloseSearchViewForBack()
             Return
         End If
-        Dim from As Integer = If(_pendingHistoryIndex >= 0, _pendingHistoryIndex, CurrentPaneTab.History.Index)
+        Dim from As Integer = If(_pane.PendingHistoryIndex >= 0, _pane.PendingHistoryIndex, CurrentPaneTab.History.Index)
         If from > 0 Then GoToHistory(from - 1)
     End Sub
 
     ''' <summary>進む（Alt+→、マウスの進むボタン）。</summary>
     Private Sub GoForward()
-        Dim from As Integer = If(_pendingHistoryIndex >= 0, _pendingHistoryIndex, CurrentPaneTab.History.Index)
+        Dim from As Integer = If(_pane.PendingHistoryIndex >= 0, _pane.PendingHistoryIndex, CurrentPaneTab.History.Index)
         If from >= 0 AndAlso from < CurrentPaneTab.History.Count - 1 Then GoToHistory(from + 1)
     End Sub
 
@@ -1004,7 +992,7 @@ Public Class ExplorerForm
     ''' <summary>
     ''' 一覧の中クリック。フォルダは新しいタブ（後ろ。M4-20）で開き、Markdown は新しいビューワで開く（02 §5.3・§7.3。M2-50）。ほかのファイルには何もしない。
     ''' </summary>
-    Private Sub ItemList_MouseUp(sender As Object, e As MouseEventArgs) Handles ItemList.MouseUp
+    Private Sub ItemList_MouseUp(sender As Object, e As MouseEventArgs) Handles ItemList1.MouseUp
         If e.Button <> MouseButtons.Middle Then Return
         Dim hit As ListViewHitTestInfo = ItemList.HitTest(e.Location)
         If hit.Item Is Nothing Then Return
@@ -1038,9 +1026,9 @@ Public Class ExplorerForm
             End If
             Return
         End If
-        If index >= _contents.Entries.Count Then Return
-        Dim entry As FileEntry = _contents.Entries(index)
-        OpenEntryElsewhere(IO.Path.Combine(_contents.Path, entry.Name), entry, newTab)
+        If index >= _pane.Contents.Entries.Count Then Return
+        Dim entry As FileEntry = _pane.Contents.Entries(index)
+        OpenEntryElsewhere(IO.Path.Combine(_pane.Contents.Path, entry.Name), entry, newTab)
     End Sub
 
     ''' <summary>
@@ -1099,9 +1087,9 @@ Public Class ExplorerForm
         ' サイドバーを隠していた（M4-88）
         If Not settings.ShowSidebar Then SetSidebarVisible(False)
         ' 列を足す前（M1-85 の場所の列より前）に保存した幅も、ある分だけ使う（足りない列はデザイナの幅のまま）
-        If settings.ColumnWidths.Count > 0 AndAlso settings.ColumnWidths.Count <= _logicalColumnWidths.Length Then
+        If settings.ColumnWidths.Count > 0 AndAlso settings.ColumnWidths.Count <= _pane.LogicalColumnWidths.Length Then
             For index As Integer = 0 To settings.ColumnWidths.Count - 1
-                _logicalColumnWidths(index) = settings.ColumnWidths(index)
+                _pane.LogicalColumnWidths(index) = settings.ColumnWidths(index)
             Next
         End If
         Dim placement As WindowPlacement = Nothing
@@ -1140,7 +1128,7 @@ Public Class ExplorerForm
         settings.PreviewHeight = _logicalPreviewHeight
         settings.ShowPreview = Not _previewHidden
         settings.ShowSidebar = SidebarVisible
-        settings.ColumnWidths = If(_logicalColumnWidths Is Nothing, New List(Of Integer)(), _logicalColumnWidths.ToList())
+        settings.ColumnWidths = If(_pane.LogicalColumnWidths Is Nothing, New List(Of Integer)(), _pane.LogicalColumnWidths.ToList())
         ' zip の中なら、zip のあるフォルダを覚える（02 §5.6。M4-106）
         If Not String.IsNullOrEmpty(RestorableFolder) Then settings.LastFolder = RestorableFolder
     End Sub
@@ -1149,11 +1137,11 @@ Public Class ExplorerForm
     ''' 選択が変わった（M1-26）。仮想リストでは、Shift での範囲の選択は VirtualItemsSelectionRangeChanged だけで届くので、両方を受ける。
     ''' 1 回の操作で何度も届くので、まとめて 1 回だけ数え直す。
     ''' </summary>
-    Private Sub ItemList_SelectedIndexChanged(sender As Object, e As EventArgs) Handles ItemList.SelectedIndexChanged
+    Private Sub ItemList_SelectedIndexChanged(sender As Object, e As EventArgs) Handles ItemList1.SelectedIndexChanged
         ScheduleSelectionUpdate()
     End Sub
 
-    Private Sub ItemList_VirtualItemsSelectionRangeChanged(sender As Object, e As ListViewVirtualItemsSelectionRangeChangedEventArgs) Handles ItemList.VirtualItemsSelectionRangeChanged
+    Private Sub ItemList_VirtualItemsSelectionRangeChanged(sender As Object, e As ListViewVirtualItemsSelectionRangeChangedEventArgs) Handles ItemList1.VirtualItemsSelectionRangeChanged
         ' Shift+クリック・全選択の範囲に入った見出しの行（候補表示・範囲の知らせ）は選ばない（M1-98）
         If e.IsSelected Then DeselectHeaderRows(e.StartIndex, e.EndIndex)
         ScheduleSelectionUpdate()
@@ -1208,10 +1196,10 @@ Public Class ExplorerForm
                 If _resultRows(index).IsFolder Then Continue For
                 total += _resultRows(index).Size
             Else
-                If _contents Is Nothing OrElse index >= _contents.Entries.Count Then Continue For
+                If _pane.Contents Is Nothing OrElse index >= _pane.Contents.Entries.Count Then Continue For
                 count += 1
-                If _contents.Entries(index).IsDirectory Then Continue For
-                total += _contents.Entries(index).Size
+                If _pane.Contents.Entries(index).IsDirectory Then Continue For
+                total += _pane.Contents.Entries(index).Size
             End If
             hasFile = True
         Next
@@ -1223,15 +1211,15 @@ Public Class ExplorerForm
         ' 検索結果の行は、表示中のフォルダの項目ではない
         If IsShowingResults Then Return Nothing
         Dim focusedItem As ListViewItem = ItemList.FocusedItem
-        If focusedItem Is Nothing OrElse focusedItem.Index >= _contents.Entries.Count Then Return Nothing
-        Return _contents.Entries(focusedItem.Index).Name
+        If focusedItem Is Nothing OrElse focusedItem.Index >= _pane.Contents.Entries.Count Then Return Nothing
+        Return _pane.Contents.Entries(focusedItem.Index).Name
     End Function
 
     ''' <summary>名前の項目を選び、フォーカスを置いて見える位置へ動かす（選んだら True）。ない（消えた）ときは何もしない。</summary>
     Private Function SelectEntry(name As String) As Boolean
         If name Is Nothing OrElse IsShowingResults Then Return False
-        For index As Integer = 0 To _contents.Entries.Count - 1
-            If String.Equals(_contents.Entries(index).Name, name, StringComparison.OrdinalIgnoreCase) Then
+        For index As Integer = 0 To _pane.Contents.Entries.Count - 1
+            If String.Equals(_pane.Contents.Entries(index).Name, name, StringComparison.OrdinalIgnoreCase) Then
                 ItemList.SelectedIndices.Clear()
                 ItemList.SelectedIndices.Add(index)
                 ItemList.Items(index).Focused = True
@@ -1252,8 +1240,8 @@ Public Class ExplorerForm
         Dim indexes As New List(Of Integer)()
         For Each name As String In names
             Dim found As Integer = -1
-            For index As Integer = 0 To _contents.Entries.Count - 1
-                If String.Equals(_contents.Entries(index).Name, name, StringComparison.OrdinalIgnoreCase) Then
+            For index As Integer = 0 To _pane.Contents.Entries.Count - 1
+                If String.Equals(_pane.Contents.Entries(index).Name, name, StringComparison.OrdinalIgnoreCase) Then
                     found = index
                     Exit For
                 End If
@@ -1302,8 +1290,8 @@ Public Class ExplorerForm
         StopWatching()
         ' 表示中の場所かその祖先の名前を変える・移す・消す途中なら張らない（終えたら張り直す。02 §4.1。M4-159）
         If IsRelocating(path) Then Return
-        _watchedPath = path
-        _watchedIsZip = isZip
+        _pane.WatchedPath = path
+        _pane.WatchedIsZip = isZip
         Dim watcher As IO.FileSystemWatcher = Nothing
         Try
             watcher = Await Task.Run(Function() CreateWatcher(path, isZip))
@@ -1312,27 +1300,27 @@ Public Class ExplorerForm
             ' どちらでも一覧は表示できているので、監視なしで続ける（監視は付随の機能なので、アプリは止めない）
             Dim expected As Boolean = TypeOf ex Is ArgumentException OrElse TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException OrElse TypeOf ex Is PlatformNotSupportedException
             AppServices.Log.Write(If(expected, LogLevel.Warning, LogLevel.Error), "フォルダの変更を監視できない: " & path, ex)
-            If Not IsDisposed AndAlso String.Equals(path, _watchedPath, StringComparison.OrdinalIgnoreCase) AndAlso isZip = _watchedIsZip Then
-                _watchedPath = Nothing
-                _watchedIsZip = False
+            If Not IsDisposed AndAlso String.Equals(path, _pane.WatchedPath, StringComparison.OrdinalIgnoreCase) AndAlso isZip = _pane.WatchedIsZip Then
+                _pane.WatchedPath = Nothing
+                _pane.WatchedIsZip = False
                 ' 索引の状態（WatchStatusLabel。M1-61）とは別の欄に出す（フォルダを移るたびに、索引の監視・未接続の表示を消さないように）
                 FolderWatchLabel.Text = If(isZip, "この zip の変更を監視していません", "このフォルダの変更を監視していません")
             End If
             Return
         End Try
         ' 張っている間に別のフォルダへ移った・ウィンドウを閉じたら捨てる
-        If IsDisposed OrElse Not String.Equals(path, _watchedPath, StringComparison.OrdinalIgnoreCase) OrElse isZip <> _watchedIsZip OrElse _folderWatcher IsNot Nothing Then
+        If IsDisposed OrElse Not String.Equals(path, _pane.WatchedPath, StringComparison.OrdinalIgnoreCase) OrElse isZip <> _pane.WatchedIsZip OrElse _pane.FolderWatcher IsNot Nothing Then
             watcher.Dispose()
             Return
         End If
         ' 張っている間に、その場所かその祖先の名前を変え始めた・移し始めた・消し始めた（終えたら張り直す。M4-159）
         If IsRelocating(path) Then
             watcher.Dispose()
-            _watchedPath = Nothing
-            _watchedIsZip = False
+            _pane.WatchedPath = Nothing
+            _pane.WatchedIsZip = False
             Return
         End If
-        _folderWatcher = watcher
+        _pane.FolderWatcher = watcher
         FolderWatchLabel.Text = ""
     End Sub
 
@@ -1376,12 +1364,12 @@ Public Class ExplorerForm
 
     ''' <summary>監視をやめる。予約した読み直し（タイマー）は止めない（張り直すときにも呼ぶため。Tick は表示中のフォルダを読み直す）。</summary>
     Private Sub StopWatching()
-        If _folderWatcher IsNot Nothing Then
-            _folderWatcher.Dispose()
-            _folderWatcher = Nothing
+        If _pane.FolderWatcher IsNot Nothing Then
+            _pane.FolderWatcher.Dispose()
+            _pane.FolderWatcher = Nothing
         End If
-        _watchedPath = Nothing
-        _watchedIsZip = False
+        _pane.WatchedPath = Nothing
+        _pane.WatchedIsZip = False
     End Sub
 
     ''' <summary>変更を受けた（スレッドプール）。UI スレッドで読み直しを予約する。</summary>
@@ -1395,12 +1383,12 @@ Public Class ExplorerForm
     ''' 監視が続けられなくなった（変更が多すぎて取りこぼした・切断）。読み直して、監視を張り直す。
     ''' </summary>
     Private Sub FolderWatcher_Error(sender As Object, e As IO.ErrorEventArgs)
-        AppServices.Log.Write(LogLevel.Warning, "フォルダの変更の監視でエラー: " & _watchedPath, e.GetException())
+        AppServices.Log.Write(LogLevel.Warning, "フォルダの変更の監視でエラー: " & _pane.WatchedPath, e.GetException())
         PostToUi(
             Sub()
-                If sender IsNot _folderWatcher Then Return
-                Dim path As String = _watchedPath
-                Dim isZip As Boolean = _watchedIsZip
+                If sender IsNot _pane.FolderWatcher Then Return
+                Dim path As String = _pane.WatchedPath
+                Dim isZip As Boolean = _pane.WatchedIsZip
                 StopWatching()
                 If path IsNot Nothing Then StartWatching(path, isZip)
                 ScheduleRefresh(Nothing)
@@ -1413,7 +1401,7 @@ Public Class ExplorerForm
         If String.IsNullOrEmpty(profile) OrElse String.Equals(profile.TrimEnd("\"c), failedPath.TrimEnd("\"c), StringComparison.OrdinalIgnoreCase) Then Return
         AppServices.Log.Write(LogLevel.Info, "最初のフォルダを開けなかったので、ユーザーのフォルダを開く: " & failedPath)
         ' 開き直すとステータスバーのエラーが消えるので、開き終えてから理由を出す（いつの間にか別のフォルダが開いたように見えないように）
-        _pendingNotice = "開けなかったので、ユーザーのフォルダを開きました: " & failedPath & "（" & reason.Message & "）"
+        _pane.PendingNotice = "開けなかったので、ユーザーのフォルダを開きました: " & failedPath & "（" & reason.Message & "）"
         NavigateTo(profile)
     End Sub
 
@@ -1449,7 +1437,7 @@ Public Class ExplorerForm
     ''' （ログを書き続けるファイルなどがあっても、読み直しは間隔に 1 回に収まる）。古い監視からの知らせは捨てる。
     ''' </summary>
     Private Sub ScheduleRefresh(sender As Object)
-        If sender IsNot Nothing AndAlso sender IsNot _folderWatcher Then Return
+        If sender IsNot Nothing AndAlso sender IsNot _pane.FolderWatcher Then Return
         If Not WatchRefreshTimer.Enabled Then WatchRefreshTimer.Start()
     End Sub
 
@@ -1467,7 +1455,7 @@ Public Class ExplorerForm
             Return
         End If
         ' 利用者の移動で読み込み中なら読み直さない（移動を取り消さないため。移動した先は新しく読まれる）
-        If _loadCancellation IsNot Nothing OrElse String.IsNullOrEmpty(CurrentFolder) Then Return
+        If _pane.LoadCancellation IsNot Nothing OrElse String.IsNullOrEmpty(CurrentFolder) Then Return
         LoadFolder(CurrentFolder, -1, Nothing, refresh:=True, automatic:=True)
     End Sub
 
@@ -1483,10 +1471,10 @@ Public Class ExplorerForm
         ' 検索結果の行は、表示中のフォルダの項目ではない
         If IsShowingResults Then Return state
         For Each index As Integer In ItemList.SelectedIndices
-            If index < _contents.Entries.Count Then state.SelectedNames.Add(_contents.Entries(index).Name)
+            If index < _pane.Contents.Entries.Count Then state.SelectedNames.Add(_pane.Contents.Entries(index).Name)
         Next
-        Dim top As ListViewItem = If(_contents.Entries.Count > 0, ItemList.TopItem, Nothing)
-        If top IsNot Nothing AndAlso top.Index < _contents.Entries.Count Then state.TopName = _contents.Entries(top.Index).Name
+        Dim top As ListViewItem = If(_pane.Contents.Entries.Count > 0, ItemList.TopItem, Nothing)
+        If top IsNot Nothing AndAlso top.Index < _pane.Contents.Entries.Count Then state.TopName = _pane.Contents.Entries(top.Index).Name
         Return state
     End Function
 
@@ -1497,8 +1485,8 @@ Public Class ExplorerForm
         Dim focusedIndex As Integer = -1
         ItemList.BeginUpdate()
         Try
-            For index As Integer = 0 To _contents.Entries.Count - 1
-                Dim name As String = _contents.Entries(index).Name
+            For index As Integer = 0 To _pane.Contents.Entries.Count - 1
+                Dim name As String = _pane.Contents.Entries(index).Name
                 If state.SelectedNames.Contains(name) Then ItemList.SelectedIndices.Add(index)
                 If String.Equals(name, state.FocusedName, StringComparison.OrdinalIgnoreCase) Then focusedIndex = index
                 If String.Equals(name, state.TopName, StringComparison.OrdinalIgnoreCase) Then topIndex = index
@@ -1513,7 +1501,7 @@ Public Class ExplorerForm
     ''' <summary>開けなかったことをステータスバーに出す。一覧と表示中のフォルダ（CurrentFolder）は前のままにする。</summary>
     Private Sub ShowError(path As String, ex As Exception)
         ' 検索結果から開けなかったときは、一覧は検索結果のままなので、件数も検索結果のまま（M1-89a）
-        If Not IsShowingResults Then ItemCountLabel.Text = String.Format("{0:N0} 個の項目", _contents.Entries.Count)
+        If Not IsShowingResults Then ItemCountLabel.Text = String.Format("{0:N0} 個の項目", _pane.Contents.Entries.Count)
         If TypeOf ex Is IO.InvalidDataException Then
             ' 壊れた zip・zip でない・分割された zip（02 §5.6。M4-106）
             MessageLabel.Text = "zip として読めませんでした（" & ex.Message & "）: " & path
@@ -1540,7 +1528,7 @@ Public Class ExplorerForm
         _fileIcons.Clear()
         _pendingFileIcons.Clear()
         If _fileIconLoader IsNot Nothing Then _fileIconLoader.Reset()
-        _contents = contents
+        _pane.Contents = contents
         ' 題はフォルダの名前（ドライブの直下・共有の根はパス）とアプリの名前・版（03 §4。M4-29）
         Text = Core.Startup.AppTitle.ForFolder(contents.Path, My.Application.Info.Version)
         UpdateTabTitle()
@@ -1937,23 +1925,23 @@ Public Class ExplorerForm
     End Sub
 
     ''' <summary>仮想リストの 1 行を作る（見えている行だけが呼ばれる）。</summary>
-    Private Sub ItemList_RetrieveVirtualItem(sender As Object, e As RetrieveVirtualItemEventArgs) Handles ItemList.RetrieveVirtualItem
+    Private Sub ItemList_RetrieveVirtualItem(sender As Object, e As RetrieveVirtualItemEventArgs) Handles ItemList1.RetrieveVirtualItem
         If IsShowingResults Then
             RetrieveResultItem(e)
             Return
         End If
-        If e.ItemIndex >= _contents.Entries.Count Then
+        If e.ItemIndex >= _pane.Contents.Entries.Count Then
             ' 表示を替えている途中の問い合わせ（来ないはずだが、来ても落とさない）
             e.Item = New ListViewItem("")
             Return
         End If
-        Dim entry As FileEntry = _contents.Entries(e.ItemIndex)
+        Dim entry As FileEntry = _pane.Contents.Entries(e.ItemIndex)
         ' zip の中の項目は、拡張子からアイコンと種類を決める（ファイルごとのアイコンは取れない。02 §5.6。M4-106）
         Dim key As String = If(IsInZip, IconKey.ForName(entry.Name, entry.IsDirectory, isCloudOnly:=True), IconKey.ForEntry(entry))
         Dim keyInfo As ShellIconInfo = KeyInfoFor(entry, key)
         ' 名前を変えている項目は、新しい名前で出す（変え終えるまで。アイコン・種類は読み直しで直す。M4-102）
         Dim name As String = entry.Name
-        If _pendingRename IsNot Nothing Then name = If(PendingNameFor(IO.Path.Combine(_contents.Path, entry.Name)), entry.Name)
+        If _pendingRename IsNot Nothing Then name = If(PendingNameFor(IO.Path.Combine(_pane.Contents.Path, entry.Name)), entry.Name)
         ' アイコンは名前の列を描くときに描く（行の高さを決める空白の絵を指し、システムのイメージリストの番号は Tag に持つ。M4-34a）
         Dim item As New ListViewItem(name) With {.ImageIndex = 0, .Tag = If(key IsNot Nothing, keyInfo.Index, PerFileIconIndex(entry, keyInfo))}
         item.SubItems.Add(If(entry.LastWriteTimeUtc = DateTime.MinValue, "", entry.LastWriteTimeUtc.ToLocalTime().ToString("yyyy/MM/dd HH:mm")))
@@ -1989,7 +1977,7 @@ Public Class ExplorerForm
     ''' 別のスレッドで取ったら描き直す（04 §9。クラウドのみのファイルは IconKey が拡張子のキーを返すので、ここには来ない）。
     ''' </summary>
     Private Function PerFileIconIndex(entry As FileEntry, keyInfo As ShellIconInfo) As Integer
-        Return PerFileIconIndex(IO.Path.Combine(_contents.Path, entry.Name), keyInfo)
+        Return PerFileIconIndex(IO.Path.Combine(_pane.Contents.Path, entry.Name), keyInfo)
     End Function
 
     Private Function PerFileIconIndex(fullPath As String, keyInfo As ShellIconInfo) As Integer
@@ -2009,18 +1997,18 @@ Public Class ExplorerForm
     ''' 列見出しのクリックで並べ替える（M1-13）。同じ列なら向きを変える。別の列は昇順から（更新日時だけは、新しいものを探すことが多いので新しい順から）。
     ''' フォルダは、どの順でもファイルより前に置く（<see cref="FolderSort"/>）。
     ''' </summary>
-    Private Sub ItemList_ColumnClick(sender As Object, e As ColumnClickEventArgs) Handles ItemList.ColumnClick
+    Private Sub ItemList_ColumnClick(sender As Object, e As ColumnClickEventArgs) Handles ItemList1.ColumnClick
         ' 検索結果は、すべての一致から列の順で選び直す（M1-85a）
         If IsShowingResults Then
             SortResultsBy(ItemList.Columns(e.Column))
             Return
         End If
         Dim column As SortColumn = SortColumnOf(ItemList.Columns(e.Column))
-        If column = _sortColumn Then
-            _sortDescending = Not _sortDescending
+        If column = _pane.SortBy Then
+            _pane.SortDescending = Not _pane.SortDescending
         Else
-            _sortColumn = column
-            _sortDescending = column = SortColumn.Modified
+            _pane.SortBy = column
+            _pane.SortDescending = column = SortColumn.Modified
         End If
         UpdateSortArrow()
         ResortCurrent()
@@ -2047,7 +2035,7 @@ Public Class ExplorerForm
     End Function
 
     Private Sub UpdateSortArrow()
-        ListViewSortArrow.Apply(ItemList, HeaderOf(_sortColumn), _sortDescending)
+        ListViewSortArrow.Apply(ItemList, HeaderOf(_pane.SortBy), _pane.SortDescending)
     End Sub
 
     ''' <summary>
@@ -2067,37 +2055,34 @@ Public Class ExplorerForm
         Return Await Task.Run(Function() contents.Sorted(column, descending, typeName))
     End Function
 
-    ''' <summary>並べ替えている中身（並べ替えの途中でなければ Nothing。名前を変え終えて中身を差し替えたら、並べ替え直すため。M4-102）。</summary>
-    Private _sortingContents As FolderContents
-
     ''' <summary>表示中の中身を、今の並べ替えの順に並べ直す。選択とフォーカスは同じ項目に残す。</summary>
     Private Async Sub ResortCurrent()
         ' 検索結果の列での並べ替えは M1-85a（ここはフォルダの一覧だけ）
         If IsShowingResults Then Return
-        _sortVersion += 1
-        Dim version As Integer = _sortVersion
-        Dim contents As FolderContents = _contents
+        _pane.SortVersion += 1
+        Dim version As Integer = _pane.SortVersion
+        Dim contents As FolderContents = _pane.Contents
         Dim sorted As FolderContents
-        _sortingContents = contents
+        _pane.SortingContents = contents
         Try
-            sorted = Await SortAsync(contents, _sortColumn, _sortDescending)
+            sorted = Await SortAsync(contents, _pane.SortBy, _pane.SortDescending)
         Catch ex As Exception
             ' 想定外。記録して知らせ、一覧は前の順のままにする（利用者の操作なので、アプリは止めない）
             AppServices.Log.Write(LogLevel.Error, "並べ替えの途中で想定外のエラー: " & contents.Path, ex)
-            If version = _sortVersion Then MessageLabel.Text = "並べ替えられません（" & ex.Message & "）"
+            If version = _pane.SortVersion Then MessageLabel.Text = "並べ替えられません（" & ex.Message & "）"
             Return
         Finally
-            If version = _sortVersion Then _sortingContents = Nothing
+            If version = _pane.SortVersion Then _pane.SortingContents = Nothing
         End Try
         ' 並べ替えている間に、別の並べ替えやフォルダの移動、検索結果への切り替えがあったら捨てる
-        If version <> _sortVersion OrElse contents IsNot _contents OrElse IsShowingResults Then Return
+        If version <> _pane.SortVersion OrElse contents IsNot _pane.Contents OrElse IsShowingResults Then Return
         Dim selected As New List(Of FileEntry)()
         For Each index As Integer In ItemList.SelectedIndices
             selected.Add(contents.Entries(index))
         Next
         Dim focusedItem As ListViewItem = ItemList.FocusedItem
         Dim focused As FileEntry = If(focusedItem IsNot Nothing, contents.Entries(focusedItem.Index), Nothing)
-        _contents = sorted
+        _pane.Contents = sorted
         Dim positions As New Dictionary(Of FileEntry, Integer)(sorted.Entries.Count)
         For index As Integer = 0 To sorted.Entries.Count - 1
             positions(sorted.Entries(index)) = index
@@ -2129,7 +2114,7 @@ Public Class ExplorerForm
     ''' （複数を選んでいても、アプリをまとめて起こさない。07 §1 #12）。Ctrl・Shift・Alt を押しているときは何もしない
     ''' （検索結果の Ctrl+Enter〔場所を開く〕は ProcessCmdKey で受ける〔M1-89〕。Shift+Enter は M3-20、Alt+Enter は M3-22 で割り当てる。03 §5.2）。
     ''' </summary>
-    Private Sub ItemList_ItemActivate(sender As Object, e As EventArgs) Handles ItemList.ItemActivate
+    Private Sub ItemList_ItemActivate(sender As Object, e As EventArgs) Handles ItemList1.ItemActivate
         If ModifierKeys <> Keys.None Then Return
         OpenFocusedSelection()
     End Sub
@@ -2143,7 +2128,7 @@ Public Class ExplorerForm
             If focusedItem.Index < _resultRows.Count Then OpenResult(_resultRows(focusedItem.Index))
             Return
         End If
-        OpenEntry(_contents.Entries(focusedItem.Index))
+        OpenEntry(_pane.Contents.Entries(focusedItem.Index))
     End Sub
 
     ''' <summary>
@@ -2151,7 +2136,7 @@ Public Class ExplorerForm
     ''' クラウドのみのファイルも、利用者が開いたのでそのまま渡す（ダウンロードは OS に任せる）。
     ''' </summary>
     Private Sub OpenEntry(entry As FileEntry)
-        OpenItem(IO.Path.Combine(_contents.Path, entry.Name), entry)
+        OpenItem(IO.Path.Combine(_pane.Contents.Path, entry.Name), entry)
     End Sub
 
     ''' <summary>
@@ -2309,7 +2294,7 @@ Public Class ExplorerForm
     ''' 一覧で文字を打つと、その文字で始まる項目へ飛ぶ（02 §5.2、M1-20）。打った文字の受け取りと選び直しは ListView が行い、
     ''' 仮想リストでは探す先だけをここで答える（続けて打った文字は前の文字とつなげて、同じ文字を繰り返すと次の項目から探して渡してくる）。
     ''' </summary>
-    Private Sub ItemList_SearchForVirtualItem(sender As Object, e As SearchForVirtualItemEventArgs) Handles ItemList.SearchForVirtualItem
+    Private Sub ItemList_SearchForVirtualItem(sender As Object, e As SearchForVirtualItemEventArgs) Handles ItemList1.SearchForVirtualItem
         ' 文字の検索には、いつも前方一致で答える。ListView の文字入力による検索は、IsPrefixSearch が False で届く（アプリで確かめた）。
         ' 完全一致の検索（FindItemWithText）は使っていない
         If Not e.IsTextSearch OrElse String.IsNullOrEmpty(e.Text) Then Return
@@ -2318,13 +2303,13 @@ Public Class ExplorerForm
             e.Index = TypeAhead.FindIndex(_resultRows, Function(row) If(row.Kind = Core.Search.SearchRowKind.Header, "", row.Name), e.Text, e.StartIndex)
             Return
         End If
-        e.Index = TypeAhead.FindIndex(_contents.Entries, Function(entry) entry.Name, e.Text, e.StartIndex)
+        e.Index = TypeAhead.FindIndex(_pane.Contents.Entries, Function(entry) entry.Name, e.Text, e.StartIndex)
     End Sub
 
     ''' <summary>一覧のハンドルが作り直されたら、並べ替えの矢印を付け直す（アイコンのイメージリストは WinForms が付け直す）。</summary>
-    Private Sub ItemList_HandleCreated(sender As Object, e As EventArgs) Handles ItemList.HandleCreated
+    Private Sub ItemList_HandleCreated(sender As Object, e As EventArgs) Handles ItemList1.HandleCreated
         ' 行の高さは OS から読んで合わせるので、ハンドルができ直したら測り直す（M4-34）
-        _listIconKey = Nothing
+        _pane.ListIconKey = Nothing
         ApplyListRowSpacing()
         If IsShowingResults Then
             UpdateResultSortArrow()
@@ -2341,7 +2326,7 @@ Public Class ExplorerForm
         StopPins()
         StopUsageSections()
         SaveWindowState()
-        If _loadCancellation IsNot Nothing Then _loadCancellation.Cancel()
+        If _pane.LoadCancellation IsNot Nothing Then _pane.LoadCancellation.Cancel()
         WatchRefreshTimer.Stop()
         StopWatching()
         StopTreeWatchers()

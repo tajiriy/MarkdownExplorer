@@ -201,6 +201,10 @@
       <DependentUpon>ExplorerForm.vb</DependentUpon>
       <SubType>Form</SubType>
     </Compile>
+    <Compile Include="UI\Explorer\ExplorerForm.Pane.vb">
+      <DependentUpon>ExplorerForm.vb</DependentUpon>
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="UI\Explorer\ExplorerForm.PinTransfer.vb">
       <DependentUpon>ExplorerForm.vb</DependentUpon>
       <SubType>Form</SubType>

@@ -1,0 +1,98 @@
+﻿Imports System.Threading
+Imports MarkdownExplorer.Core.Archives
+Imports MarkdownExplorer.Core.FileSystem
+Imports MarkdownExplorer.Platform
+
+' エクスプローラウィンドウのペイン（04 §3。M4-166）。XML コメントは ExplorerForm.vb の側にだけ書く（部分クラスでは 1 つだけ）。
+Partial Public Class ExplorerForm
+
+    ''' <summary>
+    ''' 一覧 1 つ分の表示の状態（04 §3。M4-166）: 一覧のコントロールとその列・フック・強調、表示中の場所（zip の中も）、読み込み・並べ替え・監視、
+    ''' 検索結果・候補の表示。ウィンドウに 1 つずつのもの（検索バーと検索の進み・アドレスバー・プレビュー・サイドバー・ステータスバー・名前の変更・
+    ''' ファイル操作の印・移動の版・キャッシュ）はフォームが持つ。フォームは今のペイン（_pane）を通して読み書きする。
+    ''' </summary>
+    Private NotInheritable Class ExplorerPane
+
+        Friend Sub New(list As ListView)
+            Me.List = list
+        End Sub
+
+        ''' <summary>このペインの一覧。</summary>
+        Friend ReadOnly Property List As ListView
+
+        ''' <summary>表示中の場所の一覧（zip の中も）。</summary>
+        Friend Contents As New FolderContents("", New List(Of FileEntry)())
+
+        ''' <summary>読み込み中の移動の取り消し（読み込んでいなければ Nothing）。</summary>
+        Friend LoadCancellation As CancellationTokenSource
+
+        ' PendingHistoryIndex は、戻る／進むで読み込んでいる先の位置（続けて押したときに、その先から数えるため。読み込んでいなければ -1。履歴はタブのペインごとの状態〔PaneTab〕が持つ）
+        Friend PendingHistoryIndex As Integer = -1
+
+        ''' <summary>次にフォルダを表示し終えたときにステータスバーに出す知らせ（最初のフォルダを開けなかった理由。M1-25a）。</summary>
+        Friend PendingNotice As String
+
+        ' 表示中のフォルダの変更の監視（M1-22）。WatchedPath は監視しているフォルダ（張れなかったら Nothing）
+        Friend FolderWatcher As IO.FileSystemWatcher
+
+        Friend WatchedPath As String
+
+        ''' <summary>WatchedPath が zip ファイルで、zip のあるフォルダを監視している（02 §5.6。M4-106）。</summary>
+        Friend WatchedIsZip As Boolean
+
+        ' 並べ替え（M1-13）。SortVersion は、列見出しを続けてクリックしたときに古い並べ替えの結果を捨てるためのもの
+        Friend SortBy As SortColumn = SortColumn.Name
+
+        Friend SortDescending As Boolean
+
+        Friend SortVersion As Integer
+
+        ' 一覧の列の幅の 96 DPI での値（デザイナの値と、利用者が変えた後の値。WinForms は列の幅を DPI に合わせて広げないので、起動時と DPI が変わったときに
+        ' 合わせ直す。M1-01b）
+        Friend LogicalColumnWidths As Integer()
+
+        ' デザイナの並びの列（LogicalColumnWidths の位置。一覧の列は、表示〔フォルダ・名前検索・本文検索〕によって足し外しする。M3-08）
+        Friend DesignerColumns As ColumnHeader()
+
+        ''' <summary>別のフォルダを表示した回数（利用の 3 秒の判定に使う。M1-91）。</summary>
+        Friend FolderShownVersion As Integer
+
+        ''' <summary>一覧の行の高さを決める空白の絵のイメージリスト（M4-34a）。</summary>
+        Friend ListRows As ListRowSpacer
+
+        ''' <summary>今の一覧のアイコンの絵を作ったときの、アイコンの大きさと文字の高さ（同じなら作り直さない）。</summary>
+        Friend ListIconKey As String
+
+        ''' <summary>並べ替えている中身（並べ替えの途中でなければ Nothing。名前を変え終えて中身を差し替えたら、並べ替え直すため。M4-102）。</summary>
+        Friend SortingContents As FolderContents
+
+        ''' <summary>読み直しの後で選ぶ項目（読み直して見つかるまで残す。ほかへ移ったとき・期限を過ぎたら捨てる）。なければ Nothing。</summary>
+        Friend SelectAfterReload As ReloadSelection
+
+        ''' <summary>今の一覧の列。</summary>
+        Friend ShownColumns As ListColumns = ListColumns.Folder
+
+        ''' <summary>表示中の場所が zip の中なら、その場所（zip の根も。ふだんのフォルダなら Nothing）。一覧（Contents）と一緒に替える。</summary>
+        Friend Archive As ArchivePath
+
+        ''' <summary>表示中の zip の目録（読めていなければ Nothing。読み込めなかったタブを出したときなど）。</summary>
+        Friend ArchiveCatalog As ZipCatalog
+
+        ''' <summary>
+        ''' 今のタブの表示を出し終えたか（タブを切り替えて、そのタブの表示を読み込んでいる間は False。その間の一覧・検索結果は前のタブのものなので、
+        ''' 離れるときに今のタブの履歴へ書かない）。
+        ''' </summary>
+        Friend TabShown As Boolean = True
+
+        ''' <summary>一覧のマウス・キー・フォーカスのメッセージを受ける差し込み（一覧の窓を作り直したら、差し込み直す）。</summary>
+        Friend ClickRenameHook As ListClickRenameHook
+
+        ''' <summary>一覧の WM_CONTEXTMENU を受ける差し込み（一覧の窓を作り直したら、差し込み直す）。</summary>
+        Friend ContextMenuHook As ListContextMenuHook
+
+        ''' <summary>ドラッグの間、入る先として強調する一覧の行（なければ -1。行の描画が見る）。</summary>
+        Friend DropHighlightRow As Integer = -1
+
+    End Class
+
+End Class

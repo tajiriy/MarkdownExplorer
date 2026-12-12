@@ -29,14 +29,14 @@ Partial Public Class ExplorerForm
     Private Function BeginRelocation(paths As IEnumerable(Of String)) As List(Of String)
         Dim watched As New List(Of String)()
         If Not String.IsNullOrEmpty(CurrentFolder) Then watched.Add(CurrentFolder)
-        If _watchedPath IsNot Nothing Then watched.Add(_watchedPath)
+        If _pane.WatchedPath IsNot Nothing Then watched.Add(_pane.WatchedPath)
         Dim previewFolder As String = If(_previewReload Is Nothing, Nothing, _previewReload.Folder)
         If previewFolder IsNot Nothing Then watched.Add(previewFolder)
         Dim held As List(Of String) = paths.Where(Function(path) path IsNot Nothing AndAlso watched.Any(Function(place) FolderPath.IsSameOrUnder(place, path))).ToList()
         If held.Count = 0 Then Return Nothing
         _relocating.AddRange(held)
         ' プレビューの監視は、外したら張り直さない（検索結果で次に項目を選んだときに張る。WatchPreview）
-        If _watchedPath IsNot Nothing AndAlso IsRelocating(_watchedPath) Then
+        If _pane.WatchedPath IsNot Nothing AndAlso IsRelocating(_pane.WatchedPath) Then
             AppServices.Log.Write(LogLevel.Info, "表示中のフォルダかその祖先の名前を変える・移す・消すので、一覧の変更の監視を外す: " & String.Join(", ", held))
             StopWatching()
         End If
@@ -58,7 +58,7 @@ Partial Public Class ExplorerForm
 
     ''' <summary>外していた一覧の監視を張り直す（表示中の場所を読み直す。ほかの名前の変更・移動・削除の途中なら、それを終えたときに張り直す）。</summary>
     Private Sub RewatchAfterRelocation()
-        If IsDisposed OrElse _folderWatcher IsNot Nothing OrElse _watchedPath IsNot Nothing Then Return
+        If IsDisposed OrElse _pane.FolderWatcher IsNot Nothing OrElse _pane.WatchedPath IsNot Nothing Then Return
         Dim current As String = CurrentFolder
         If String.IsNullOrEmpty(current) OrElse IsRelocating(current) Then Return
         LoadFolder(current, -1, Nothing, refresh:=True)

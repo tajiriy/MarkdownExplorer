@@ -420,7 +420,7 @@ Partial Public Class ExplorerForm
         Dim name As String = FolderPath.GetName(path)
         LoadFolder(parent, -1, name,
                    loaded:=Sub()
-                               If _contents.Entries.Any(Function(item) item IsNot Nothing AndAlso String.Equals(item.Name, name, StringComparison.OrdinalIgnoreCase)) Then
+                               If _pane.Contents.Entries.Any(Function(item) item IsNot Nothing AndAlso String.Equals(item.Name, name, StringComparison.OrdinalIgnoreCase)) Then
                                    If notice IsNot Nothing Then MessageLabel.Text = notice
                                    Return
                                End If
@@ -503,9 +503,9 @@ Partial Public Class ExplorerForm
                 If index < _resultRows.Count AndAlso _resultRows(index).Kind = Core.Search.SearchRowKind.Item Then
                     items.Add(Tuple.Create(_resultRows(index).FullPath, _resultRows(index).IsFolder))
                 End If
-            ElseIf index < _contents.Entries.Count Then
-                Dim entry As FileEntry = _contents.Entries(index)
-                items.Add(Tuple.Create(IO.Path.Combine(_contents.Path, entry.Name), entry.IsDirectory))
+            ElseIf index < _pane.Contents.Entries.Count Then
+                Dim entry As FileEntry = _pane.Contents.Entries(index)
+                items.Add(Tuple.Create(IO.Path.Combine(_pane.Contents.Path, entry.Name), entry.IsDirectory))
             End If
         Next
         If items.Count = 0 AndAlso Not IsShowingResults AndAlso Not String.IsNullOrEmpty(CurrentFolder) Then items.Add(Tuple.Create(CurrentFolder, True))

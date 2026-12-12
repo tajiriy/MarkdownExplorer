@@ -61,8 +61,8 @@ Partial Public Class ExplorerForm
                 Dim row As SearchResultRow = _resultRows(index)
                 If row.Kind <> SearchRowKind.Item OrElse row.Status <> SearchRowStatus.Normal Then Continue For
                 paths.Add(row.FullPath)
-            ElseIf index < _contents.Entries.Count Then
-                paths.Add(IO.Path.Combine(_contents.Path, _contents.Entries(index).Name))
+            ElseIf index < _pane.Contents.Entries.Count Then
+                paths.Add(IO.Path.Combine(_pane.Contents.Path, _pane.Contents.Entries(index).Name))
             End If
         Next
         Return FolderPath.RemoveNested(paths)
@@ -310,15 +310,15 @@ Partial Public Class ExplorerForm
     ''' もうない元のパスに当たらないように。アイコン・種類と並びは、変更の監視による読み直しで直す。02 §5.4。M4-102）。
     ''' </summary>
     Private Sub ReplaceRenamedEntry(oldPath As String, newName As String)
-        If IsShowingResults OrElse _contents Is Nothing Then Return
+        If IsShowingResults OrElse _pane.Contents Is Nothing Then Return
         Dim oldName As String = IO.Path.GetFileName(oldPath)
-        If Not String.Equals(IO.Path.Combine(_contents.Path, oldName), oldPath, StringComparison.OrdinalIgnoreCase) Then Return
+        If Not String.Equals(IO.Path.Combine(_pane.Contents.Path, oldName), oldPath, StringComparison.OrdinalIgnoreCase) Then Return
         ' 変えている間に読み直して、もう新しい名前になっていれば何もしない
-        Dim renamed As FolderContents = _contents.WithRenamed(oldName, newName)
+        Dim renamed As FolderContents = _pane.Contents.WithRenamed(oldName, newName)
         If renamed Is Nothing Then Return
         ' 並べ替えの途中なら、差し替えた中身で並べ替え直す（途中の並べ替えは、中身が替わったので結果を捨てる。利用者が並べ替えを選んだので、並びは今直す）
-        Dim sorting As Boolean = _sortingContents IsNot Nothing AndAlso _sortingContents Is _contents
-        _contents = renamed
+        Dim sorting As Boolean = _pane.SortingContents IsNot Nothing AndAlso _pane.SortingContents Is _pane.Contents
+        _pane.Contents = renamed
         ItemList.Invalidate()
         ScheduleSelectionUpdate()
         If sorting Then ResortCurrent()
@@ -363,22 +363,19 @@ Partial Public Class ExplorerForm
 
     End Class
 
-    ''' <summary>読み直しの後で選ぶ項目（読み直して見つかるまで残す。ほかへ移ったとき・期限を過ぎたら捨てる）。なければ Nothing。</summary>
-    Private _selectAfterReload As ReloadSelection
-
     ''' <summary>
     ''' 読み直した path に、名前を変えた・作った項目があれば選ぶ（同じフォルダの読み直しの後に呼ぶ。新しいフォルダなら、続けて名前を編集する）。変える前に
     ''' 始めた読み直しなら、まだないので次の読み直しで選ぶ。
     ''' </summary>
     Private Sub ApplyReloadSelection(path As String)
-        Dim pending As ReloadSelection = _selectAfterReload
+        Dim pending As ReloadSelection = _pane.SelectAfterReload
         If pending Is Nothing Then Return
         If DateTime.UtcNow > pending.Expires Then
-            _selectAfterReload = Nothing
+            _pane.SelectAfterReload = Nothing
             Return
         End If
         If Not String.Equals(path, pending.Folder, StringComparison.OrdinalIgnoreCase) OrElse Not SelectEntries(pending.Names) Then Return
-        _selectAfterReload = Nothing
+        _pane.SelectAfterReload = Nothing
         If pending.Rename Then
             ' 待つ間に、ほかのフォルダへ移った・ほかの項目を選んだなら始めない
             BeginInvoke(New MethodInvoker(
@@ -471,7 +468,7 @@ Partial Public Class ExplorerForm
         ReflectInIndex({folder})
         If IsDisposed OrElse IsShowingResults OrElse Not String.Equals(CurrentFolder, folder, StringComparison.OrdinalIgnoreCase) Then Return
         ' 読み直して選び、続けて名前を編集する（監視していても、知らせを待たずに読み直す）
-        _selectAfterReload = New ReloadSelection(folder, name, rename:=True)
+        _pane.SelectAfterReload = New ReloadSelection(folder, name, rename:=True)
         ItemList.Focus()
         LoadFolder(folder, -1, Nothing, refresh:=True)
     End Sub
@@ -483,8 +480,8 @@ Partial Public Class ExplorerForm
             If index >= _resultRows.Count OrElse _resultRows(index).Kind <> SearchRowKind.Item Then Return Nothing
             Return _resultRows(index).FullPath
         End If
-        If index >= _contents.Entries.Count Then Return Nothing
-        Return IO.Path.Combine(_contents.Path, _contents.Entries(index).Name)
+        If index >= _pane.Contents.Entries.Count Then Return Nothing
+        Return IO.Path.Combine(_pane.Contents.Path, _pane.Contents.Entries(index).Name)
     End Function
 
     ''' <summary>項目（ファイルかフォルダ）があるか。長いパスでも確かめられるように <c>\\?\</c> を付けて調べる（04 §4.3）。UI スレッドの外で呼ぶ。</summary>
@@ -518,8 +515,8 @@ Partial Public Class ExplorerForm
         If path Is Nothing Then Return
         If InZipView Then
             ' zip の中では、項目のある場所と目録を覚える（変えるときに zip を書き直す。M4-111）。目録を読めていなければ変えない
-            If _archiveCatalog Is Nothing Then Return
-            StartRename(New RenameTarget(path, isFolder, index, _archive, _archiveCatalog))
+            If _pane.ArchiveCatalog Is Nothing Then Return
+            StartRename(New RenameTarget(path, isFolder, index, _pane.Archive, _pane.ArchiveCatalog))
         Else
             StartRename(New RenameTarget(path, isFolder, index))
         End If
@@ -555,9 +552,9 @@ Partial Public Class ExplorerForm
             path = row.FullPath
             isFolder = row.IsFolder
         Else
-            If _contents Is Nothing OrElse index >= _contents.Entries.Count Then Return Nothing
-            Dim entry As FileEntry = _contents.Entries(index)
-            path = IO.Path.Combine(_contents.Path, entry.Name)
+            If _pane.Contents Is Nothing OrElse index >= _pane.Contents.Entries.Count Then Return Nothing
+            Dim entry As FileEntry = _pane.Contents.Entries(index)
+            path = IO.Path.Combine(_pane.Contents.Path, entry.Name)
             isFolder = entry.IsDirectory
         End If
         If FolderPath.GetParent(path) Is Nothing Then Return Nothing
@@ -565,7 +562,7 @@ Partial Public Class ExplorerForm
     End Function
 
     ''' <summary>F2 で始めた編集だけを通す。名前は、拡張子の前までを選んだ状態にする（標準エクスプローラと同じ。02 §5.4）。</summary>
-    Private Sub ItemList_BeforeLabelEdit(sender As Object, e As LabelEditEventArgs) Handles ItemList.BeforeLabelEdit
+    Private Sub ItemList_BeforeLabelEdit(sender As Object, e As LabelEditEventArgs) Handles ItemList1.BeforeLabelEdit
         Dim target As RenameTarget = _renaming
         If target Is Nothing OrElse e.Item <> target.Index OrElse Not String.Equals(ItemPathAt(e.Item), target.Path, StringComparison.OrdinalIgnoreCase) Then
             ' F2 で始めたものでない（編集の印が残っていて、一覧の中身が替わっていたときも。見えている項目と違うものの名前を変えない）
@@ -589,7 +586,7 @@ Partial Public Class ExplorerForm
     ''' 名前・長すぎる名前）を通れば、変え終えるのを待たずに一覧のその行に出す（02 §5.4。M4-102。一覧が編集の窓を閉じて行を描き直すときには、もう新しい
     ''' 名前が出る）。編集の通知の中では一覧の形を変えないので、名前を変えるのは通知の後。
     ''' </summary>
-    Private Sub ItemList_AfterLabelEdit(sender As Object, e As LabelEditEventArgs) Handles ItemList.AfterLabelEdit
+    Private Sub ItemList_AfterLabelEdit(sender As Object, e As LabelEditEventArgs) Handles ItemList1.AfterLabelEdit
         Dim target As RenameTarget = _renaming
         _renaming = Nothing
         e.CancelEdit = True
@@ -683,7 +680,7 @@ Partial Public Class ExplorerForm
                 If result.Outcome = FileOperationOutcome.Completed Then RelocateResultRows(target.Path, newPath)
             Else
                 If result.Outcome = FileOperationOutcome.Completed Then
-                    _selectAfterReload = New ReloadSelection(parent, newName, rename:=False)
+                    _pane.SelectAfterReload = New ReloadSelection(parent, newName, rename:=False)
                     ReplaceRenamedEntry(target.Path, newName)
                 End If
                 AfterFileOperation(New List(Of String)())
@@ -824,7 +821,7 @@ Partial Public Class ExplorerForm
         If IsDisposed Then Return
         ' zip の中の項目・場所は、zip ファイルを選んで開く（02 §5.6。M4-106）
         Dim items As List(Of Tuple(Of String, Boolean)) = SelectedItemsForPin().
-            Select(Function(item) If(IsZipVirtual(item.Item1, item.Item2), Tuple.Create(_archive.ZipPath, False), item)).
+            Select(Function(item) If(IsZipVirtual(item.Item1, item.Item2), Tuple.Create(_pane.Archive.ZipPath, False), item)).
             GroupBy(Function(item) item.Item1, StringComparer.OrdinalIgnoreCase).Select(Function(group) group.First()).ToList()
         Dim targets As List(Of RevealTarget) = ExplorerReveal.Plan(items)
         If targets.Count = 0 Then Return
@@ -876,8 +873,8 @@ Partial Public Class ExplorerForm
         If index >= 0 Then
             If IsShowingResults Then
                 If index < _resultRows.Count AndAlso _resultRows(index).Kind = SearchRowKind.Item Then Return Tuple.Create(_resultRows(index).FullPath, _resultRows(index).IsFolder)
-            ElseIf index < _contents.Entries.Count Then
-                Return Tuple.Create(IO.Path.Combine(_contents.Path, _contents.Entries(index).Name), _contents.Entries(index).IsDirectory)
+            ElseIf index < _pane.Contents.Entries.Count Then
+                Return Tuple.Create(IO.Path.Combine(_pane.Contents.Path, _pane.Contents.Entries(index).Name), _pane.Contents.Entries(index).IsDirectory)
             End If
         End If
         Return If(String.IsNullOrEmpty(CurrentFolder), Nothing, Tuple.Create(CurrentFolder, True))
@@ -1016,7 +1013,7 @@ Partial Public Class ExplorerForm
     ''' 標準エクスプローラと同じ）。未接続の行を含むなら、リンクだけ（サイドバーへのピン留めはできる）。落とした先が移したら、索引と表示を直す。
     ''' アプリの中（一覧のフォルダの行・パンくず・ほかのエクスプローラウィンドウ）に落としたときは、受けた側が移す（ExplorerForm.Drop.vb。M4-156）。
     ''' </summary>
-    Private Sub ItemList_ItemDrag(sender As Object, e As ItemDragEventArgs) Handles ItemList.ItemDrag
+    Private Sub ItemList_ItemDrag(sender As Object, e As ItemDragEventArgs) Handles ItemList1.ItemDrag
         ' ドラッグしたら、名前のクリックでの名前の変更を始めない（M4-103）
         CancelClickRename()
         If e.Button <> MouseButtons.Left OrElse ItemList.SelectedIndices.Count = 0 OrElse IsRenaming() Then Return
@@ -1103,7 +1100,7 @@ Partial Public Class ExplorerForm
                 For Each path As String In gone
                     RemoveResultRows(path)
                 Next
-            ElseIf _folderWatcher Is Nothing AndAlso _relocationFollows = 0 AndAlso Not IsRelocating(CurrentFolder) AndAlso Not String.IsNullOrEmpty(CurrentFolder) Then
+            ElseIf _pane.FolderWatcher Is Nothing AndAlso _relocationFollows = 0 AndAlso Not IsRelocating(CurrentFolder) AndAlso Not String.IsNullOrEmpty(CurrentFolder) Then
                 ' 表示中のフォルダかその祖先の名前を変えた・移した・消した後は、表示を移す側が読む（M4-159）
                 LoadFolder(CurrentFolder, -1, Nothing, refresh:=True)
             End If

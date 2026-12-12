@@ -44,9 +44,6 @@ Partial Public Class ExplorerForm
     ''' <summary>名前のクリックで、名前の変更を待っている項目（待っていなければ Nothing）。</summary>
     Private _clickRename As ClickRenameCandidate
 
-    ''' <summary>一覧のマウス・キー・フォーカスのメッセージを受ける差し込み（一覧の窓を作り直したら、差し込み直す）。</summary>
-    Private _listClickRenameHook As ListClickRenameHook
-
     ''' <summary>一覧の窓プロシージャに差し込んで、名前のクリックの判定に要るメッセージを見る（メッセージはそのまま一覧へ渡す）。</summary>
     Private NotInheritable Class ListClickRenameHook
         Inherits NativeWindow
@@ -88,8 +85,8 @@ Partial Public Class ExplorerForm
 
     End Class
 
-    Private Sub HookListClickRename(sender As Object, e As EventArgs) Handles ItemList.HandleCreated
-        _listClickRenameHook = New ListClickRenameHook(Me, ItemList)
+    Private Sub HookListClickRename(sender As Object, e As EventArgs) Handles ItemList1.HandleCreated
+        _pane.ClickRenameHook = New ListClickRenameHook(Me, ItemList)
     End Sub
 
     ''' <summary>名前のクリックでの名前の変更をやめる（待っていなければ何もしない）。</summary>
@@ -151,7 +148,7 @@ Partial Public Class ExplorerForm
     ''' <summary>一覧に出している中身（フォルダの中身か検索結果の行。中身が替わったかを見るため）。</summary>
     Private Function ListContentsIdentity() As Object
         If IsShowingResults Then Return _resultRows
-        Return _contents
+        Return _pane.Contents
     End Function
 
     ''' <summary>
@@ -168,7 +165,7 @@ Partial Public Class ExplorerForm
             width = DrawSegments(Nothing, resultRow.Name, resultRow.NameHighlights, 0, New Rectangle(0, row.Y, Integer.MaxValue, row.Height), Color.Empty, Color.Empty)
         Else
             Const flags As TextFormatFlags = TextFormatFlags.NoPadding Or TextFormatFlags.SingleLine Or TextFormatFlags.NoPrefix
-            width = TextRenderer.MeasureText(_contents.Entries(index).Name, ItemList.Font, New Size(Integer.MaxValue, row.Height), flags).Width
+            width = TextRenderer.MeasureText(_pane.Contents.Entries(index).Name, ItemList.Font, New Size(Integer.MaxValue, row.Height), flags).Width
         End If
         Return New Rectangle(x, row.Y, Math.Max(0, Math.Min(x + width, right) - x), row.Height)
     End Function

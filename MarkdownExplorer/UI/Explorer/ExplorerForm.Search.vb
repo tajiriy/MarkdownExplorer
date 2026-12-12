@@ -124,7 +124,7 @@ Partial Public Class ExplorerForm
         ' 場所の列は検索結果のとき、抜粋の列は本文検索の結果のときだけ出す（列の幅は、デザイナの並びでの位置で覚えておく。M3-08）
         ItemList.Columns.Remove(LocationColumn)
         ItemList.Columns.Remove(SnippetColumn)
-        _listColumns = ListColumns.Folder
+        _pane.ShownColumns = ListColumns.Folder
         RefreshQuickAccessSnapshot()
         ' 本文索引の進み具合（ステータスバー・本文検索の「作成中」の知らせ。M3-08）
         AddHandler AppServices.FullTextProgressChanged, AddressOf AppServices_FullTextProgressChanged
@@ -517,7 +517,7 @@ Partial Public Class ExplorerForm
         ' 未接続のルートの項目は、グレー表示する（02 §2.7、M1-90。接続の状態は検索したときのもの。変わったら F5 か次の入力で映る）
         Dim unavailableRoots As HashSet(Of UShort) = service.GetUnavailableRootIds()
         ' 範囲が「このフォルダ直下」なら、フォルダが索引の対象外のときに絞る、読み込み済みの一覧（表示中の項目。02 §3.3、M4-04）
-        Dim listing As FolderContents = If(options.ScopeChildrenOnly AndAlso options.ScopePath IsNot Nothing, _contents, Nothing)
+        Dim listing As FolderContents = If(options.ScopeChildrenOnly AndAlso options.ScopePath IsNot Nothing, _pane.Contents, Nothing)
         Dim watch As Stopwatch = Stopwatch.StartNew()
         Dim started As Task(Of SearchPresentation) = Nothing
         _searchPending = True
@@ -743,7 +743,7 @@ Partial Public Class ExplorerForm
     Private Sub EnterResults()
         _resultsGeneration += 1
         ' 進めているフォルダの一覧の並べ替えは捨てる（終わっても検索結果の一覧に当てない）
-        _sortVersion += 1
+        _pane.SortVersion += 1
         ItemList.SelectedIndices.Clear()
         ' 場所の列を名前の次に出す（本文検索の結果は、出すときに抜粋の列の組み合わせに替える。M3-08）
         ApplyListColumns(ListColumns.NameResults)
@@ -843,13 +843,13 @@ Partial Public Class ExplorerForm
             ItemList.VirtualListSize = 0
             _resultRows = Nothing
             ApplyListColumns(ListColumns.Folder)
-            ItemList.VirtualListSize = _contents.Entries.Count
+            ItemList.VirtualListSize = _pane.Contents.Entries.Count
         Finally
             ItemList.EndUpdate()
         End Try
         ItemList.Invalidate()
         UpdateSortArrow()
-        ItemCountLabel.Text = String.Format("{0:N0} 個の項目", _contents.Entries.Count)
+        ItemCountLabel.Text = String.Format("{0:N0} 個の項目", _pane.Contents.Entries.Count)
         ScheduleSelectionUpdate()
         If _folderRefreshPending Then
             _folderRefreshPending = False
@@ -1370,17 +1370,17 @@ Partial Public Class ExplorerForm
     End Sub
 
     ''' <summary>一覧の行を描く（列見出しは OS に任せ、行は列ごとに自分で描く。M4-34a）。</summary>
-    Private Sub ItemList_DrawColumnHeader(sender As Object, e As DrawListViewColumnHeaderEventArgs) Handles ItemList.DrawColumnHeader
+    Private Sub ItemList_DrawColumnHeader(sender As Object, e As DrawListViewColumnHeaderEventArgs) Handles ItemList1.DrawColumnHeader
         e.DrawDefault = True
     End Sub
 
-    Private Sub ItemList_DrawItem(sender As Object, e As DrawListViewItemEventArgs) Handles ItemList.DrawItem
+    Private Sub ItemList_DrawItem(sender As Object, e As DrawListViewItemEventArgs) Handles ItemList1.DrawItem
         ' 列ごとに描く（行の間を空けたので、名前の列のアイコンを縦の中央に描く。ほかの列も自分で描く: OS に描かせると、OS がフォーカスの枠を
         ' OS が描いた列だけに描き、行全体の枠にならないため。M4-34a）
         e.DrawDefault = False
     End Sub
 
-    Private Sub ItemList_DrawSubItem(sender As Object, e As DrawListViewSubItemEventArgs) Handles ItemList.DrawSubItem
+    Private Sub ItemList_DrawSubItem(sender As Object, e As DrawListViewSubItemEventArgs) Handles ItemList1.DrawSubItem
         If Not IsShowingResults Then
             If e.ColumnIndex = 0 Then DrawEntryName(e) Else DrawPlainSubItem(e)
             Return
@@ -1413,8 +1413,8 @@ Partial Public Class ExplorerForm
     Private Sub DrawEntryName(e As DrawListViewSubItemEventArgs)
         Dim graphics As Graphics = e.Graphics
         Dim bounds As Rectangle = e.Bounds
-        Dim selected As Boolean = e.Item.Selected OrElse e.ItemIndex = _dropHighlightRow
-        Dim active As Boolean = (e.Item.Selected AndAlso ItemList.Focused) OrElse e.ItemIndex = _dropHighlightRow
+        Dim selected As Boolean = e.Item.Selected OrElse e.ItemIndex = _pane.DropHighlightRow
+        Dim active As Boolean = (e.Item.Selected AndAlso ItemList.Focused) OrElse e.ItemIndex = _pane.DropHighlightRow
         Dim background As Color = If(selected, If(active, SystemColors.Highlight, SystemColors.Control), ItemList.BackColor)
         Using brush As New SolidBrush(background)
             graphics.FillRectangle(brush, bounds)
@@ -1437,8 +1437,8 @@ Partial Public Class ExplorerForm
     Private Sub DrawResultName(e As DrawListViewSubItemEventArgs, row As SearchResultRow)
         Dim graphics As Graphics = e.Graphics
         Dim bounds As Rectangle = e.Bounds
-        Dim selected As Boolean = e.Item.Selected OrElse e.ItemIndex = _dropHighlightRow
-        Dim active As Boolean = (e.Item.Selected AndAlso ItemList.Focused) OrElse e.ItemIndex = _dropHighlightRow
+        Dim selected As Boolean = e.Item.Selected OrElse e.ItemIndex = _pane.DropHighlightRow
+        Dim active As Boolean = (e.Item.Selected AndAlso ItemList.Focused) OrElse e.ItemIndex = _pane.DropHighlightRow
         Dim background As Color = If(selected, If(active, SystemColors.Highlight, SystemColors.Control), ItemList.BackColor)
         Using brush As New SolidBrush(background)
             graphics.FillRectangle(brush, bounds)
@@ -1477,8 +1477,8 @@ Partial Public Class ExplorerForm
     Private Sub DrawPlainSubItem(e As DrawListViewSubItemEventArgs)
         Dim graphics As Graphics = e.Graphics
         Dim bounds As Rectangle = e.Bounds
-        Dim selected As Boolean = e.Item.Selected OrElse e.ItemIndex = _dropHighlightRow
-        Dim active As Boolean = (e.Item.Selected AndAlso ItemList.Focused) OrElse e.ItemIndex = _dropHighlightRow
+        Dim selected As Boolean = e.Item.Selected OrElse e.ItemIndex = _pane.DropHighlightRow
+        Dim active As Boolean = (e.Item.Selected AndAlso ItemList.Focused) OrElse e.ItemIndex = _pane.DropHighlightRow
         Dim background As Color = If(selected, If(active, SystemColors.Highlight, SystemColors.Control), ItemList.BackColor)
         Using brush As New SolidBrush(background)
             graphics.FillRectangle(brush, bounds)
@@ -1547,7 +1547,7 @@ Partial Public Class ExplorerForm
     End Sub
 
     ''' <summary>検索ボックス・一覧からフォーカスが離れた。候補表示のまま、ほかの所（サイドバー・アドレスバーなど）を操作したら、フォルダ表示に戻る（02 §3.1 の表）。</summary>
-    Private Sub SearchOrList_Leave(sender As Object, e As EventArgs) Handles SearchBox.Leave, ItemList.Leave
+    Private Sub SearchOrList_Leave(sender As Object, e As EventArgs) Handles SearchBox.Leave, ItemList1.Leave
         ' 検索ボックスを離れたら（一覧で別の項目を選ぶなど）、Enter で待っていた項目は開かない
         If sender Is SearchBox Then _openWhenReady = False
         ' フォーカスの移り先は、この後で決まる

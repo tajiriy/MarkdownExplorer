@@ -93,7 +93,7 @@ Partial Public Class ExplorerForm
     ''' 一覧はまだ前のタブのものなので、切り替え先のタブの履歴の今の項目のフォルダ（M4 の区切りの spec-reviewer の指摘）。
     ''' </summary>
     Private Function TabFolder() As String
-        If Not _tabShown AndAlso CurrentPaneTab.History.Index >= 0 Then Return CurrentPaneTab.History.Current.Path
+        If Not _pane.TabShown AndAlso CurrentPaneTab.History.Index >= 0 Then Return CurrentPaneTab.History.Current.Path
         Return CurrentFolder
     End Function
 
@@ -184,7 +184,7 @@ Partial Public Class ExplorerForm
         pane.LastFocus = FocusedPlace()
         CancelTabWork()
         Dim history As NavigationHistory(Of HistoryEntry) = pane.History
-        If history.Index >= 0 AndAlso _tabShown Then
+        If history.Index >= 0 AndAlso _pane.TabShown Then
             Dim current As HistoryEntry = history.Current
             Dim view As SearchView = CaptureSearchView()
             If view Is Nothing Then
@@ -210,8 +210,8 @@ Partial Public Class ExplorerForm
         _openWhenReady = False
         _candidatesVersion += 1
         _navigationVersion += 1
-        If _loadCancellation IsNot Nothing Then _loadCancellation.Cancel()
-        _pendingHistoryIndex = -1
+        If _pane.LoadCancellation IsNot Nothing Then _pane.LoadCancellation.Cancel()
+        _pane.PendingHistoryIndex = -1
         EndAddressEdit()
     End Sub
 
@@ -229,7 +229,7 @@ Partial Public Class ExplorerForm
         Dim query As String = saved.Query
         Dim place As TabFocus = pane.LastFocus
         ' フォーカスは、出し終えた後にも戻す（前のタブの検索結果をやめるときに、検索ボックスから一覧へ移るため）
-        _tabShown = False
+        _pane.TabShown = False
         LoadFolder(entry.Path, pane.History.Index, entry.FocusedName, restoreView:=entry.SearchView, tabSwitch:=True,
                    loaded:=Sub()
                                If tab IsNot CurrentTab Then Return
@@ -275,11 +275,11 @@ Partial Public Class ExplorerForm
         CurrentPaneTab.PendingUsage = NavigationSource.None
         ' zip の中らしい場所（名前が .zip の要素がある）なら、zip の中として扱う（読めていないので、ファイルに触れずに名前で決める。zip の中で使えない
         ' 操作を、シェル・OS に渡さないため。02 §5.6。M4-106）
-        _archive = Core.Archives.ArchivePath.TrySplit(entry.Path, Function(candidate) True)
-        _archiveCatalog = Nothing
+        _pane.Archive = Core.Archives.ArchivePath.TrySplit(entry.Path, Function(candidate) True)
+        _pane.ArchiveCatalog = Nothing
         ReleaseZipSearchIndex(Nothing)
         ShowContents(New FolderContents(entry.Path, New List(Of FileEntry)()), keepMessage:=True)
-        _tabShown = True
+        _pane.TabShown = True
         If entry.SearchView IsNot Nothing Then
             RestoreSearchView(entry.SearchView)
         ElseIf searchAgain Then
@@ -299,12 +299,6 @@ Partial Public Class ExplorerForm
         End Try
         RunSearch()
     End Sub
-
-    ''' <summary>
-    ''' 今のタブの表示を出し終えたか（タブを切り替えて、そのタブの表示を読み込んでいる間は False。その間の一覧・検索結果は前のタブのものなので、
-    ''' 離れるときに今のタブの履歴へ書かない）。
-    ''' </summary>
-    Private _tabShown As Boolean = True
 
     ''' <summary>タブの検索の条件をコントロールに戻している間 True（条件の変更で検索し直さない）。</summary>
     Private _restoringTab As Boolean

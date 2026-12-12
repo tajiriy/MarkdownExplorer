@@ -17,9 +17,6 @@ Partial Public Class ExplorerForm
     ''' <summary>右ボタンでドラッグしたときのメニューの「キャンセル」の番号（ほかの項目の番号は、動き〔DragDropEffects〕の値）。</summary>
     Private Const DropMenuCancel As Integer = 100
 
-    ''' <summary>ドラッグの間、入る先として強調する一覧の行（なければ -1。行の描画が見る）。</summary>
-    Private _dropHighlightRow As Integer = -1
-
     ''' <summary>ドラッグの間、入る先として押した見た目にしているパンくずの階層（なければ Nothing）。</summary>
     Private _dropHighlightButton As ToolStripButton
 
@@ -81,13 +78,13 @@ Partial Public Class ExplorerForm
 
     End Class
 
-    Private Sub ItemList_DragEnter(sender As Object, e As DragEventArgs) Handles ItemList.DragEnter
+    Private Sub ItemList_DragEnter(sender As Object, e As DragEventArgs) Handles ItemList1.DragEnter
         _dropPayload = InspectDrop(e.Data)
         ItemList_DragOver(sender, e)
     End Sub
 
     ''' <summary>一覧の上をドラッグしている。入る先の行を強調し、動きの印と添え書きを出し、上下の端ではスクロールする（02 §5.4）。</summary>
-    Private Sub ItemList_DragOver(sender As Object, e As DragEventArgs) Handles ItemList.DragOver
+    Private Sub ItemList_DragOver(sender As Object, e As DragEventArgs) Handles ItemList1.DragOver
         Dim point As Point = ItemList.PointToClient(New Point(e.X, e.Y))
         ScrollListAtEdge(point)
         Dim row As Integer
@@ -98,11 +95,11 @@ Partial Public Class ExplorerForm
         TrackDropImage(ItemList, e, place)
     End Sub
 
-    Private Sub ItemList_DragLeave(sender As Object, e As EventArgs) Handles ItemList.DragLeave
+    Private Sub ItemList_DragLeave(sender As Object, e As EventArgs) Handles ItemList1.DragLeave
         EndDropOver()
     End Sub
 
-    Private Sub ItemList_DragDrop(sender As Object, e As DragEventArgs) Handles ItemList.DragDrop
+    Private Sub ItemList_DragDrop(sender As Object, e As DragEventArgs) Handles ItemList1.DragDrop
         DropDragImage(e)
         Dim row As Integer
         AcceptDrop(ListDropPlace(ItemList.PointToClient(New Point(e.X, e.Y)), row), e)
@@ -151,16 +148,16 @@ Partial Public Class ExplorerForm
             row = index
             Return New DropPlace(found, Nothing)
         End If
-        Dim entry As FileEntry = If(index >= 0 AndAlso index < _contents.Entries.Count, _contents.Entries(index), Nothing)
+        Dim entry As FileEntry = If(index >= 0 AndAlso index < _pane.Contents.Entries.Count, _pane.Contents.Entries(index), Nothing)
         If InZipView Then
             ' zip の中の表示: 中のフォルダの行ならそのフォルダ、ほかは表示中の zip の中のフォルダ（02 §5.6）
-            If _archiveCatalog Is Nothing Then Return Nothing
+            If _pane.ArchiveCatalog Is Nothing Then Return Nothing
             Dim inner As ArchivePath = If(entry IsNot Nothing AndAlso entry.IsDirectory, ArchiveLocationOf(ItemPathAt(index)), Nothing)
             If inner IsNot Nothing Then
                 row = index
                 Return New DropPlace(Nothing, inner)
             End If
-            Return New DropPlace(Nothing, _archive)
+            Return New DropPlace(Nothing, _pane.Archive)
         End If
         If entry IsNot Nothing AndAlso entry.IsDirectory Then
             Dim folder As String = FolderPath.Normalize(ItemPathAt(index))
@@ -463,9 +460,9 @@ Partial Public Class ExplorerForm
 
     ''' <summary>一覧で入る先として強調する行を row にする（-1 で外す。前の行と新しい行を描き直す）。</summary>
     Private Sub SetListDropHighlight(row As Integer)
-        If row = _dropHighlightRow Then Return
-        Dim previous As Integer = _dropHighlightRow
-        _dropHighlightRow = row
+        If row = _pane.DropHighlightRow Then Return
+        Dim previous As Integer = _pane.DropHighlightRow
+        _pane.DropHighlightRow = row
         If IsDisposed OrElse Not ItemList.IsHandleCreated Then Return
         For Each index As Integer In {previous, row}
             If index >= 0 AndAlso index < ItemList.VirtualListSize Then ItemList.Invalidate(ItemList.GetItemRect(index))

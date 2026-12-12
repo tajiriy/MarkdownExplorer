@@ -246,7 +246,7 @@ Partial Public Class ExplorerForm
         If job.Cancellation.IsCancellationRequested OrElse IsShowingResults OrElse
            Not String.Equals(CurrentFolder, folder, StringComparison.OrdinalIgnoreCase) Then Return
         ' 読み直して選び、続けて名前を編集する（新規作成と同じ。監視していても、知らせを待たずに読み直す）
-        _selectAfterReload = New ReloadSelection(folder, name, rename:=True)
+        _pane.SelectAfterReload = New ReloadSelection(folder, name, rename:=True)
         ItemList.Focus()
         LoadFolder(folder, -1, Nothing, refresh:=True)
     End Sub

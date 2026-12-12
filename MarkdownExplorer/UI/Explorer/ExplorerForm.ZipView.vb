@@ -9,12 +9,6 @@ Imports MarkdownExplorer.Platform
 ' 作る。zip の中のパスはシェル・OS・索引に渡せないので、渡す操作は zip の中では断る。XML コメントは ExplorerForm.vb の側にだけ書く（部分クラスでは 1 つだけ）。
 Partial Public Class ExplorerForm
 
-    ''' <summary>表示中の場所が zip の中なら、その場所（zip の根も。ふだんのフォルダなら Nothing）。一覧（_contents）と一緒に替える。</summary>
-    Private _archive As ArchivePath
-
-    ''' <summary>表示中の zip の目録（読めていなければ Nothing。読み込めなかったタブを出したときなど）。</summary>
-    Private _archiveCatalog As ZipCatalog
-
     ''' <summary>zip の中で使えない操作の知らせ（02 §5.6）。</summary>
     Private Const ZipUnavailableNotice As String = "zip の中では使えません"
 
@@ -42,14 +36,14 @@ Partial Public Class ExplorerForm
     ''' <summary>表示中の場所が zip の中か（検索結果・候補を出していても、その下の場所が zip の中なら True）。</summary>
     Private ReadOnly Property IsInZip As Boolean
         Get
-            Return _archive IsNot Nothing
+            Return _pane.Archive IsNot Nothing
         End Get
     End Property
 
     ''' <summary>一覧に zip の中を出しているか（検索結果・候補の表示ではない）。一覧の項目と表示中の場所は、どれも zip の中のパス。</summary>
     Private ReadOnly Property InZipView As Boolean
         Get
-            Return _archive IsNot Nothing AndAlso Not IsShowingResults
+            Return _pane.Archive IsNot Nothing AndAlso Not IsShowingResults
         End Get
     End Property
 
@@ -58,15 +52,15 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Friend ReadOnly Property RestorableFolder As String
         Get
-            If _archive IsNot Nothing Then Return FolderPath.GetParent(_archive.ZipPath)
+            If _pane.Archive IsNot Nothing Then Return FolderPath.GetParent(_pane.Archive.ZipPath)
             Return CurrentFolder
         End Get
     End Property
 
     ''' <summary>path が表示中の zip の中の項目か（zip 自身は含まない）。</summary>
     Private Function IsZipInnerPath(path As String) As Boolean
-        If _archive Is Nothing OrElse String.IsNullOrEmpty(path) Then Return False
-        Return path.StartsWith(_archive.ZipPath.TrimEnd("\"c) & "\", StringComparison.OrdinalIgnoreCase)
+        If _pane.Archive Is Nothing OrElse String.IsNullOrEmpty(path) Then Return False
+        Return path.StartsWith(_pane.Archive.ZipPath.TrimEnd("\"c) & "\", StringComparison.OrdinalIgnoreCase)
     End Function
 
     ''' <summary>
@@ -75,7 +69,7 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private Function IsZipVirtual(path As String, isFolder As Boolean) As Boolean
         If IsZipInnerPath(path) Then Return True
-        Return isFolder AndAlso _archive IsNot Nothing AndAlso String.Equals(path, _archive.ZipPath, StringComparison.OrdinalIgnoreCase)
+        Return isFolder AndAlso _pane.Archive IsNot Nothing AndAlso String.Equals(path, _pane.Archive.ZipPath, StringComparison.OrdinalIgnoreCase)
     End Function
 
     ''' <summary>
@@ -210,7 +204,7 @@ Partial Public Class ExplorerForm
     Private Sub ShowZipBackgroundMenu(position As Point)
         If IsDisposed OrElse IsRenaming() OrElse _showingContextMenu Then Return
         Dim folder As String = CurrentFolder
-        Dim zipPath As String = _archive.ZipPath
+        Dim zipPath As String = _pane.Archive.ZipPath
         Dim actions As New Dictionary(Of Integer, MethodInvoker) From {
             {1, Sub() CreateNewItem(NewItemKind.Folder)},
             {2, Sub() CreateNewItem(NewItemKind.TextDocument)},
@@ -288,8 +282,8 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private Sub ShowArchiveBreadcrumbMenu(separator As ToolStripDropDownButton, path As String, nextName As String)
         Dim contents As FolderContents = Nothing
-        If _archive IsNot Nothing AndAlso _archiveCatalog IsNot Nothing Then
-            contents = _archiveCatalog.ListFolder(ArchivePath.Create(_archive.ZipPath, path.Substring(_archive.ZipPath.Length)))
+        If _pane.Archive IsNot Nothing AndAlso _pane.ArchiveCatalog IsNot Nothing Then
+            contents = _pane.ArchiveCatalog.ListFolder(ArchivePath.Create(_pane.Archive.ZipPath, path.Substring(_pane.Archive.ZipPath.Length)))
         End If
         If contents Is Nothing Then
             SetBreadcrumbMenuMessage(separator, "開けません（zip の中を読めていません）")

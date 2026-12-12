@@ -814,8 +814,8 @@ Partial Class ExplorerForm
         If IsDisposed OrElse target Is Nothing OrElse Not SelectedPreviewTarget().SameAs(target) Then Return
         If IsShowingResults Then
             OpenSelectedResult()
-        ElseIf _contents IsNot Nothing AndAlso ItemList.SelectedIndices.Count = 1 AndAlso ItemList.SelectedIndices(0) < _contents.Entries.Count Then
-            OpenEntry(_contents.Entries(ItemList.SelectedIndices(0)))
+        ElseIf _pane.Contents IsNot Nothing AndAlso ItemList.SelectedIndices.Count = 1 AndAlso ItemList.SelectedIndices(0) < _pane.Contents.Entries.Count Then
+            OpenEntry(_pane.Contents.Entries(ItemList.SelectedIndices(0)))
         End If
     End Sub
 
@@ -857,16 +857,16 @@ Partial Class ExplorerForm
             Return PreviewTarget.ForItem(row.FullPath, row.IsFolder, row.Size, row.LastWriteTimeUtc, extensions,
                                          isCloudOnly:=(row.Flags And Core.Index.EntryFlags.CloudOnly) <> 0, textExtensions:=textExtensions, hasHandler:=hasHandler)
         End If
-        If _contents Is Nothing OrElse index >= _contents.Entries.Count Then Return PreviewTarget.None
-        Dim entry As FileEntry = _contents.Entries(index)
+        If _pane.Contents Is Nothing OrElse index >= _pane.Contents.Entries.Count Then Return PreviewTarget.None
+        Dim entry As FileEntry = _pane.Contents.Entries(index)
         ' zip の中の項目は、取り出してプレビューする（02 §5.6。M4-108。大きさは展開後の大きさ）
         If IsInZip Then
-            Dim location As Core.Archives.ArchivePath = ArchiveLocationOf(IO.Path.Combine(_contents.Path, entry.Name))
+            Dim location As Core.Archives.ArchivePath = ArchiveLocationOf(IO.Path.Combine(_pane.Contents.Path, entry.Name))
             If location Is Nothing OrElse location.IsRoot Then Return PreviewTarget.None
             Return PreviewTarget.ForArchiveItem(location, entry.IsDirectory, entry.Size, entry.LastWriteTimeUtc, extensions, textExtensions:=textExtensions,
                                                 hasHandler:=hasHandler)
         End If
-        Return PreviewTarget.ForItem(IO.Path.Combine(_contents.Path, entry.Name), entry.IsDirectory, entry.Size, entry.LastWriteTimeUtc, extensions,
+        Return PreviewTarget.ForItem(IO.Path.Combine(_pane.Contents.Path, entry.Name), entry.IsDirectory, entry.Size, entry.LastWriteTimeUtc, extensions,
                                      isCloudOnly:=entry.IsCloudOnly, textExtensions:=textExtensions, hasHandler:=hasHandler)
     End Function
 
@@ -1280,7 +1280,7 @@ Partial Class ExplorerForm
         Dim folder As String = FolderPath.GetParent(path)
         If folder Is Nothing Then Return
         ' 名前を変える・移す・消す途中のフォルダの下には張らない（Windows が祖先の名前の変更を断るため。02 §4.1。M4-159）
-        If Not IsShowingResults OrElse String.Equals(folder, _watchedPath, StringComparison.OrdinalIgnoreCase) OrElse IsRelocating(folder) Then
+        If Not IsShowingResults OrElse String.Equals(folder, _pane.WatchedPath, StringComparison.OrdinalIgnoreCase) OrElse IsRelocating(folder) Then
             _previewReload.StopWatching()
             Return
         End If

@@ -22,9 +22,6 @@ Partial Public Class ExplorerForm
         Body
     End Enum
 
-    ''' <summary>今の一覧の列。</summary>
-    Private _listColumns As ListColumns = ListColumns.Folder
-
     ''' <summary>本文検索を走らせるもの（新しい入力で前の検索を取り消す）と、抜粋を作るもの。</summary>
     Private ReadOnly _fullTextRunner As New LatestTaskRunner()
     Private ReadOnly _snippetRunner As New LatestTaskRunner()
@@ -60,8 +57,8 @@ Partial Public Class ExplorerForm
     ''' 順で作るので、その順を保つ）。幅はデザイナの並びでの位置に覚えた値で、表示の順は列の組み合わせごとに決める。
     ''' </summary>
     Private Sub ApplyListColumns(layout As ListColumns)
-        If layout = _listColumns Then Return
-        _listColumns = layout
+        If layout = _pane.ShownColumns Then Return
+        _pane.ShownColumns = layout
         Dim wanted As ColumnHeader()
         Dim order As ColumnHeader()
         Select Case layout
@@ -82,8 +79,8 @@ Partial Public Class ExplorerForm
             Next
             For Each column As ColumnHeader In wanted.Skip(1)
                 ItemList.Columns.Add(column)
-                Dim slot As Integer = Array.IndexOf(_designerColumns, column)
-                If slot >= 0 AndAlso slot < _logicalColumnWidths.Length Then column.Width = ToDevice(_logicalColumnWidths(slot))
+                Dim slot As Integer = Array.IndexOf(_pane.DesignerColumns, column)
+                If slot >= 0 AndAlso slot < _pane.LogicalColumnWidths.Length Then column.Width = ToDevice(_pane.LogicalColumnWidths(slot))
             Next
             For i As Integer = 0 To order.Length - 1
                 order(i).DisplayIndex = i
@@ -362,8 +359,8 @@ Partial Public Class ExplorerForm
     Private Sub DrawSnippet(e As DrawListViewSubItemEventArgs, row As SearchResultRow)
         Dim graphics As Graphics = e.Graphics
         Dim bounds As Rectangle = e.Bounds
-        Dim selected As Boolean = e.Item.Selected OrElse e.ItemIndex = _dropHighlightRow
-        Dim active As Boolean = (e.Item.Selected AndAlso ItemList.Focused) OrElse e.ItemIndex = _dropHighlightRow
+        Dim selected As Boolean = e.Item.Selected OrElse e.ItemIndex = _pane.DropHighlightRow
+        Dim active As Boolean = (e.Item.Selected AndAlso ItemList.Focused) OrElse e.ItemIndex = _pane.DropHighlightRow
         Dim background As Color = If(selected, If(active, SystemColors.Highlight, SystemColors.Control), ItemList.BackColor)
         Using brush As New SolidBrush(background)
             graphics.FillRectangle(brush, bounds)
