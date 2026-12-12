@@ -72,9 +72,13 @@ Partial Public Class ExplorerForm
                 Case WM_LBUTTONDOWN
                     Dim activating As Boolean = _activating
                     _activating = False
-                    ' 押したペインを、一覧が処理する前にアクティブにする（選択の変化・ドラッグの開始・名前のクリックを、そのペインで扱う。02 §5.1。M4-173）
-                    _owner.ActivatePane(_pane)
-                    _owner.ClickRenamePressing(m, activating)
+                    ' 押したペインを、一覧が処理する前にアクティブにする（選択の変化・ドラッグの開始・名前のクリックを、そのペインで扱う。02 §5.1。M4-173）。
+                    ' 替えられなかった（名前を変えている）なら、名前のクリックは待たない
+                    If _owner.ActivatePane(_pane) Then
+                        _owner.ClickRenamePressing(m, activating)
+                    Else
+                        _owner.CancelClickRename()
+                    End If
                     ' 一覧がクリックを処理する（選択を変える・ドラッグを始める。ドラッグの判定の間は、ボタンを離すまで戻らないことがある）
                     MyBase.WndProc(m)
                     _owner.ClickRenamePressed()

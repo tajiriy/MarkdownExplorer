@@ -14,6 +14,7 @@ Partial Public Class ExplorerForm
     ''' Ctrl+W: タブを閉じる（最後のタブならウィンドウを閉じる）。Ctrl+T: 新しいタブ。Ctrl+Tab／Ctrl+PageDown・Ctrl+Shift+Tab／Ctrl+PageUp: 次・前のタブ（M4-19）。Ctrl+A: 一覧ですべて選ぶ（一覧にフォーカスがあるときだけ。テキスト入力・プレビューでは、その場の動作）。Ctrl+,: 設定（M1-99）。
     ''' Alt+←／→／↑: 戻る・進む・上へ。Ctrl+H: 隠しの表示の切替。Ctrl+Shift+P: クイックアクセスにピン留め・外す。Ctrl+N: 新しいウィンドウ。F5: 読み直す。
     ''' Alt+P: プレビューペインの表示の切替（M2-29a）。Ctrl+B: サイドバーの表示の切替（M4-88）。Ctrl+Shift+N: 新しいフォルダ（M3-17）。Ctrl+Shift+C: パスのコピー（M3-19）。Ctrl+Shift+T: ターミナルで開く（M3-21）。
+    ''' F6／Shift+F6: 次・前のペインをアクティブにする（ペインが 2 つ以上のときだけ。M4-173）。
     ''' </summary>
     Private Function WindowKeyAction(keyData As Keys) As MethodInvoker
         Select Case keyData

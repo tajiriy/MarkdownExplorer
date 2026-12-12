@@ -77,6 +77,9 @@ Partial Public Class ExplorerForm
         ' 離れたペインで待っていた利用者の移動（アドレスの確かめ・ショートカットの先など）は、古い結果で移らない。3 秒の決まりの利用も数えない
         BumpNavigation(_pane)
         _pane.ActiveVersion += 1
+        ' 候補表示のまま離れたら、フォルダ表示に戻す（ほかの所を操作した。02 §3.1 の表。フォーカスの移り先を見る SearchOrList_Leave は、もう新しいペインを
+        ' 見るので、ここで戻す）
+        If _pane.ShowingCandidates Then LeaveResults()
         ' ステータスバーの件数は、またアクティブにしたときに出す
         _pane.CountText = ItemCountLabel.Text
     End Sub
@@ -142,10 +145,14 @@ Partial Public Class ExplorerForm
         Next
     End Sub
 
-    ''' <summary>ペインの見出しを押した。そのペインをアクティブにする（フォーカスは移さない。03 §1.5）。</summary>
+    ''' <summary>
+    ''' ペインの見出しを押した。そのペインをアクティブにする。フォーカスがほかのペインの一覧にあれば、このペインの一覧へ移す（キーが、アクティブでない一覧に
+    ''' 効かないように）。検索ボックスなど、ペインの外にあれば移さない（03 §1.5）。
+    ''' </summary>
     Private Sub PaneHeader_MouseDown(sender As Object, e As MouseEventArgs) Handles PaneHeader1.MouseDown, PaneHeader2.MouseDown, PaneHeader3.MouseDown
         Dim pane As ExplorerPane = _panes.FirstOrDefault(Function(candidate) candidate.Header Is sender)
-        If pane IsNot Nothing Then ActivatePane(pane)
+        If pane Is Nothing Then Return
+        ActivatePane(pane, focusList:=_panes.Any(Function(other) other IsNot pane AndAlso other.Host.ContainsFocus))
     End Sub
 
 End Class

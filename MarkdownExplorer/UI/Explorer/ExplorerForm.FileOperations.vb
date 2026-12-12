@@ -306,7 +306,11 @@ Partial Public Class ExplorerForm
     Private Sub EndPendingRename(shown As PendingRename)
         If shown Is Nothing OrElse _pendingRename IsNot shown Then Return
         _pendingRename = Nothing
-        If Not IsDisposed Then ItemList.Invalidate()
+        If IsDisposed Then Return
+        ' 新しい名前は、同じフォルダを出しているどのペインにも出している
+        For Each pane As ExplorerPane In VisiblePanes
+            pane.List.Invalidate()
+        Next
     End Sub
 
     ''' <summary>
@@ -601,8 +605,9 @@ Partial Public Class ExplorerForm
     ''' 名前が出る）。編集の通知の中では一覧の形を変えないので、名前を変えるのは通知の後。
     ''' </summary>
     Private Sub ItemList_AfterLabelEdit(sender As Object, e As LabelEditEventArgs) Handles ItemList1.AfterLabelEdit, ItemList2.AfterLabelEdit, ItemList3.AfterLabelEdit
-        ' 編集した一覧（終えた後の名前の変更は、終えたときのアクティブなペインで扱う。項目はパスで決まる。04 §3。M4-173）
-        Dim list As ListView = PaneOf(sender).List
+        ' 編集したペイン（確定した後の処理は、このペインに当てる。終えた直後に、フォーカスが移ったほかのペインがアクティブになることがある。04 §3。M4-173）
+        Dim pane As ExplorerPane = PaneOf(sender)
+        Dim list As ListView = pane.List
         Dim target As RenameTarget = _renaming
         _renaming = Nothing
         e.CancelEdit = True
@@ -618,7 +623,7 @@ Partial Public Class ExplorerForm
             BeginInvoke(New MethodInvoker(
                 Sub()
                     If _renaming Is Nothing Then list.LabelEdit = False
-                    CommitNewZipItem(target, label, shown)
+                    CommitNewZipItem(pane, target, label, shown)
                 End Sub))
             Return
         End If
@@ -634,7 +639,7 @@ Partial Public Class ExplorerForm
                 ' すぐに次の F2 で編集を始めていたら、その編集のために残す
                 If _renaming Is Nothing Then list.LabelEdit = False
                 If target IsNot Nothing AndAlso label IsNot Nothing Then
-                    CommitRename(target, label, shown)
+                    CommitRename(pane, target, label, shown)
                 Else
                     EndPendingRename(shown)
                 End If
@@ -646,8 +651,9 @@ Partial Public Class ExplorerForm
     ''' （OS の上書きの確かめを出さない）。ファイルの拡張子が替わるときは確かめる（標準エクスプローラと同じ）。変えたら、フォルダ表示では項目を新しい名前の
     ''' 項目に差し替えて、読み直しの後に選び、検索結果ではその行（フォルダなら配下の行も）を新しいパスに付け替える。shown は、一覧に新しい名前を出している
     ''' 印（<see cref="ItemList_AfterLabelEdit"/> で付けた。出していなければ Nothing）で、終えたら（変えられなかった・やめたときも）外す（M4-102）。
+    ''' 一覧を直すのは、名前を編集したペイン pane（確定した後に、ほかのペインがアクティブになっていても。04 §3。M4-173）。
     ''' </summary>
-    Private Async Sub CommitRename(target As RenameTarget, label As String, shown As PendingRename)
+    Private Async Sub CommitRename(pane As ExplorerPane, target As RenameTarget, label As String, shown As PendingRename)
         Try
             If IsDisposed Then Return
             Dim newName As String = FileNameRules.Clean(label)
@@ -667,7 +673,7 @@ Partial Public Class ExplorerForm
                                MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) <> DialogResult.Yes Then Return
             If target.ZipFolder IsNot Nothing Then
                 ' zip の中の項目は、zip を書き直して変える（M4-111）
-                Await CommitZipRenameAsync(target, newName)
+                Await CommitZipRenameAsync(pane, target, newName)
                 Return
             End If
             Dim parent As String = FolderPath.GetParent(target.Path)
@@ -691,16 +697,18 @@ Partial Public Class ExplorerForm
             If result Is Nothing Then Return
             If result.Outcome = FileOperationOutcome.Completed Then ReflectInIndex(Enumerable.Empty(Of String)(), {New KeyValuePair(Of String, String)(target.Path, newPath)})
             If IsDisposed Then Return
-            If IsShowingResults Then
-                ' 取り消し・失敗なら、元の項目が残っているので行はそのまま
-                If result.Outcome = FileOperationOutcome.Completed Then RelocateResultRows(target.Path, newPath)
-            Else
-                If result.Outcome = FileOperationOutcome.Completed Then
-                    _pane.SelectAfterReload = New ReloadSelection(parent, newName, rename:=False)
-                    ReplaceRenamedEntry(target.Path, newName)
+            Using UsePane(pane)
+                If IsShowingResults Then
+                    ' 取り消し・失敗なら、元の項目が残っているので行はそのまま
+                    If result.Outcome = FileOperationOutcome.Completed Then RelocateResultRows(target.Path, newPath)
+                Else
+                    If result.Outcome = FileOperationOutcome.Completed Then
+                        _pane.SelectAfterReload = New ReloadSelection(parent, newName, rename:=False)
+                        ReplaceRenamedEntry(target.Path, newName)
+                    End If
+                    AfterFileOperation(New List(Of String)())
                 End If
-                AfterFileOperation(New List(Of String)())
-            End If
+            End Using
         Finally
             EndPendingRename(shown)
         End Try
