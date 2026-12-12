@@ -52,6 +52,12 @@ Namespace Index
         ''' <summary>スナップショットの定期の保存の間隔（変わっていれば保存する。04 §4.5）。</summary>
         Public Property SaveInterval As TimeSpan = TimeSpan.FromMinutes(10)
 
+        ''' <summary>
+        ''' LOH を 1 回圧縮する処理（スナップショットを読めた後と、ルートのスキャンを終えた後に、作業のスレッドで呼ぶ。04 §4.1、M4-188）。
+        ''' Nothing なら <see cref="HeapCompaction.CompactOnce"/>。テストでは差し替えて、呼んだ回数を数える。
+        ''' </summary>
+        Public Property CompactHeap As Action
+
     End Class
 
     ''' <summary>開けなかった項目を索引から消そうとした結果（<see cref="IndexService.RemoveIfMissingAsync"/>。02 §2.7、M1-60）。</summary>
@@ -695,7 +701,11 @@ Namespace Index
             Dim index As NameIndex = If(loaded.Status = SnapshotLoadStatus.Loaded, loaded.Index, New NameIndex(normalizer))
             Dim store As New IndexStore(index, _log)
             ' 読み込んだスナップショットのままなら、保存しなくてよい（読めなかった・なかったときは、変わったものとして扱う）
-            If loaded.Status = SnapshotLoadStatus.Loaded Then Interlocked.Exchange(_savedVersion, store.Version)
+            If loaded.Status = SnapshotLoadStatus.Loaded Then
+                Interlocked.Exchange(_savedVersion, store.Version)
+                ' 読み込みで作り直した一時的な配列の分を返す。検索できるようにする前に行う（起動後の検索の空打ちや最初の検索と重ならないように。04 §4.1）
+                CompactHeap("スナップショットの読み込みの後")
+            End If
             Volatile.Write(_store, store)
             RaiseLoaded()
             RaiseStatusChanged()
@@ -1205,6 +1215,10 @@ Namespace Index
                     End If
                     HandleScanResult(result, hashes)
                 Next
+                ' 取り消されなかったスキャンがあれば、列挙の結果の一時的なゴミで空いた LOH を返す（04 §4.1）
+                If Not token.IsCancellationRequested AndAlso results.Any(Function(result) result IsNot Nothing AndAlso Not result.Cancelled) Then
+                    CompactHeap("スキャンの後")
+                End If
             Finally
                 SyncLock _gate
                     For Each job As ScanJob In jobs
@@ -1405,6 +1419,14 @@ Namespace Index
                     _log.Write(LogLevel.Error, "索引のスナップショットの定期の保存に失敗した", ex)
                 End Try
             End While
+        End Sub
+
+        ''' <summary>LOH を 1 回圧縮し、止めた時間をログに書く（作業のスレッド。04 §4.1、07 §4 の 3、M4-188）。</summary>
+        Private Sub CompactHeap(timing As String)
+            Dim watch As Diagnostics.Stopwatch = Diagnostics.Stopwatch.StartNew()
+            Dim compact As Action = If(_options.CompactHeap, New Action(AddressOf HeapCompaction.CompactOnce))
+            compact.Invoke()
+            _log.Write(LogLevel.Info, String.Format(Globalization.CultureInfo.InvariantCulture, "LOH を 1 回圧縮した（{0}）: {1:F0} ms", timing, watch.Elapsed.TotalMilliseconds))
         End Sub
 
         Private Sub RaiseLoaded()

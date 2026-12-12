@@ -31,6 +31,8 @@ Public Class IndexServiceTests
         ''' <summary>次に始めるサービスを、読み込むだけにする（M2-57）。</summary>
         Public LoadOnly As Boolean
         Public ConnectionTimeout As TimeSpan = TimeSpan.FromSeconds(30)
+        ''' <summary>LOH を圧縮した回数（本物の GC の代わりに数える。M4-188）。</summary>
+        Public Compactions As Integer
 
         ''' <summary>記録の中身（テストが失敗したときの手がかり）。</summary>
         Public Function LogText() As String
@@ -74,7 +76,8 @@ Public Class IndexServiceTests
                 .SnapshotPath = SnapshotPath, .Clock = Function() Now, .ExpandEnvironment = Function(text) text,
                 .EnumerationTimeout = TimeSpan.FromSeconds(5), .ConnectionTimeout = ConnectionTimeout,
                 .ChangeInterval = TimeSpan.FromMilliseconds(20), .ReconnectInterval = TimeSpan.FromMilliseconds(50),
-                .MaxScheduleWait = TimeSpan.FromMilliseconds(50), .SaveInterval = SaveInterval, .Log = Log})
+                .MaxScheduleWait = TimeSpan.FromMilliseconds(50), .SaveInterval = SaveInterval, .Log = Log,
+                .CompactHeap = Sub() Interlocked.Increment(Compactions)})
             Service.Start(Settings, HoldReason, LoadOnly)
             Return Service
         End Function
@@ -228,6 +231,34 @@ Public Class IndexServiceTests
             fixture.Service.RequestRescan(fixture.Data)
             Assert.IsTrue(Fixture.Eventually(Function() fixture.Has("C:\data\docs\b.md")), "手動の再スキャンは待たない" & Environment.NewLine & fixture.LogText())
             Assert.AreEqual(2, enumerations())
+        End Using
+    End Sub
+
+    ''' <summary>
+    ''' LOH を 1 回圧縮する時点（04 §4.1、07 §4 の 3、M4-188）: スナップショットを読めた後と、ルートのスキャンを終えた後（1 回の束で 1 回）。
+    ''' スナップショットがなかったときの読み込みの後、変更監視の反映、現れたフォルダの配下のスキャンの後には圧縮しない。
+    ''' </summary>
+    <TestMethod>
+    Public Sub CompactsHeapAfterLoadingAndScans()
+        Using fixture As New Fixture()
+            fixture.Restart()
+            Assert.AreEqual(1, Volatile.Read(fixture.Compactions), "初めての起動: 読み込むものはなく、起動時のスキャン（2 つのルートを 1 回の束で）の後に 1 回" & Environment.NewLine & fixture.LogText())
+
+            Dim watcher As FakeFileWatcher = fixture.Factory.Find("C:\data")
+            fixture.Tree.AddFile("C:\data\live.md", 8).AddFile("C:\data\fresh\x.md", 9)
+            watcher.RaiseCreated("C:\data\live.md")
+            watcher.RaiseCreated("C:\data\fresh")
+            Assert.IsTrue(Fixture.Eventually(Function() fixture.Has("C:\data\live.md") AndAlso fixture.Has("C:\data\fresh\x.md")))
+            Assert.IsTrue(fixture.Service.WaitForIdle(TimeSpan.FromSeconds(20)))
+            Assert.AreEqual(1, Volatile.Read(fixture.Compactions), "変更監視の反映と、現れたフォルダの配下のスキャンでは圧縮しない")
+
+            fixture.Service.RequestRescan(fixture.Data)
+            Assert.IsTrue(Fixture.Eventually(Function() Volatile.Read(fixture.Compactions) = 2), "手動の再スキャンを終えたら 1 回" & Environment.NewLine & fixture.LogText())
+
+            Volatile.Write(fixture.Compactions, 0)
+            fixture.Restart()
+            Assert.AreEqual(SnapshotLoadStatus.Loaded, fixture.Service.SnapshotStatus)
+            Assert.AreEqual(2, Volatile.Read(fixture.Compactions), "2 回目の起動: 読み込んだ後に 1 回、起動時のスキャン（共有のルートは「起動時」）の後に 1 回" & Environment.NewLine & fixture.LogText())
         End Using
     End Sub
 
