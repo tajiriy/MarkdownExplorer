@@ -1096,7 +1096,8 @@ Partial Public Class ExplorerForm
             ' ほかの見えているペインのうち、変更を監視していないフォルダ表示も読み直す（ペインの間のコピー・移動の先など。M4-172）
             If _relocationFollows = 0 Then
                 For Each other As ExplorerPane In VisiblePanes.ToList()
-                    If other Is _pane OrElse other.FolderWatcher IsNot Nothing OrElse other.LoadCancellation IsNot Nothing OrElse
+                    ' 監視している（張っている途中も）ペインは、監視が読み直す
+                    If other Is _pane OrElse other.WatchedPath IsNot Nothing OrElse other.LoadCancellation IsNot Nothing OrElse
                        String.IsNullOrEmpty(other.Contents.Path) OrElse IsRelocating(other.Contents.Path) Then Continue For
                     Using UsePane(other)
                         If Not IsShowingResults Then LoadFolder(CurrentFolder, -1, Nothing, refresh:=True)
@@ -1104,12 +1105,16 @@ Partial Public Class ExplorerForm
                 Next
             End If
             If IsShowingResults Then
-                Dim rows As List(Of SearchResultRow) = _pane.ResultRows
+                ' 消えた行は、操作を終えたときのペインの検索結果から除く（確かめている間にアクティブなペインを替えても。M4-172 のレビュー）
+                Dim pane As ExplorerPane = _pane
+                Dim rows As List(Of SearchResultRow) = pane.ResultRows
                 Dim gone As List(Of String) = Await Task.Run(Function() paths.Where(Function(path) Not ItemExists(path)).ToList())
-                If IsDisposed OrElse _pane.ResultRows IsNot rows Then Return
-                For Each path As String In gone
-                    RemoveResultRows(path)
-                Next
+                If IsDisposed OrElse pane.ResultRows IsNot rows Then Return
+                Using UsePane(pane)
+                    For Each path As String In gone
+                        RemoveResultRows(path)
+                    Next
+                End Using
             ElseIf _pane.FolderWatcher Is Nothing AndAlso _relocationFollows = 0 AndAlso Not IsRelocating(CurrentFolder) AndAlso Not String.IsNullOrEmpty(CurrentFolder) Then
                 ' 表示中のフォルダかその祖先の名前を変えた・移した・消した後は、表示を移す側が読む（M4-159）
                 LoadFolder(CurrentFolder, -1, Nothing, refresh:=True)

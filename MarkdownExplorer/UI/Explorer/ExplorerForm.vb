@@ -934,7 +934,8 @@ Public Class ExplorerForm
         Dim enteredZip As Boolean = _pane.Archive IsNot Nothing AndAlso Not String.Equals(previousZip, _pane.Archive.ZipPath, StringComparison.OrdinalIgnoreCase)
         ShowContents(contents, updateList:=Not keepResults, keepMessage:=refresh AndAlso samePath)
         If Not samePath Then _pane.FolderShownVersion += 1
-        ' 読み込めたので、見出しの「開けません」の印を消す（M4-172）
+        ' 読み込めたので、見出しの「開けません」の印と、その知らせを消す（M4-172）
+        _pane.ErrorNotice = Nothing
         If _pane.HeaderNote IsNot Nothing Then
             _pane.HeaderNote = Nothing
             UpdateTabTitle()
@@ -949,7 +950,11 @@ Public Class ExplorerForm
                 UpdateHistory(path, historyIndex, CurrentPaneTab.History.Current.FocusedName, Nothing, keepResults:=True)
             End If
         End If
-        If Not refresh Then _pane.TabShown = True
+        If Not refresh Then
+            _pane.TabShown = True
+            ' 作り直すのを待っていた検索結果・候補の表示は、ほかの所へ移ったら捨てる（M4-172 のレビュー）
+            _pane.PendingSearchView = Nothing
+        End If
         ' 利用として数える（移った操作の種類による。02 §4.3、M1-91。タブの切り替えは数えない）
         If Not refresh AndAlso Not tabSwitch Then NoteNavigation(path, usage, enteredZip)
         If keepResults Then
@@ -1725,7 +1730,7 @@ Public Class ExplorerForm
                                    "開けません: " & path & "（" & ex.Message & "）")
         If Not IsActivePane Then
             ' アクティブでないペインの知らせは、ペインに残してアクティブにしたときに出し、見出しに印を付ける（02 §5.1。M4-172）
-            _pane.PendingNotice = message
+            _pane.ErrorNotice = message
             _pane.HeaderNote = "（開けません）"
             UpdateTabTitle()
             Return
@@ -1733,6 +1738,21 @@ Public Class ExplorerForm
         ' 検索結果から開けなかったときは、一覧は検索結果のままなので、件数も検索結果のまま（M1-89a）
         If Not IsShowingResults Then ItemCountLabel.Text = String.Format("{0:N0} 個の項目", _pane.Contents.Entries.Count)
         MessageLabel.Text = message
+    End Sub
+
+    ''' <summary>
+    ''' pane のステータスバーの件数を書く（ステータスバーはアクティブなペインのもの。アクティブでないペインなら、ペインに残してアクティブにしたときに出す。
+    ''' 02 §5.1。M4-172 のレビュー）。
+    ''' </summary>
+    Private Sub ShowCount(pane As ExplorerPane, text As String)
+        If pane Is ActivePane Then ItemCountLabel.Text = text Else pane.CountText = text
+    End Sub
+
+    ''' <summary>
+    ''' pane の知らせをステータスバーに出す（アクティブでないペインなら、ペインに残してアクティブにしたときに出す。02 §5.1。M4-172 のレビュー）。
+    ''' </summary>
+    Private Sub ShowPaneNotice(pane As ExplorerPane, text As String)
+        If pane Is ActivePane Then MessageLabel.Text = text Else pane.PendingNotice = text
     End Sub
 
     ''' <summary>
@@ -1767,7 +1787,7 @@ Public Class ExplorerForm
         If updateList Then
             ItemList.VirtualListSize = contents.Entries.Count
             ItemList.Invalidate()
-            If active Then ItemCountLabel.Text = String.Format("{0:N0} 個の項目", contents.Entries.Count)
+            ShowCount(_pane, String.Format("{0:N0} 個の項目", contents.Entries.Count))
         End If
         If Not active Then Return
         _breadcrumbSegments = Breadcrumb.Split(contents.Path)
@@ -2121,6 +2141,14 @@ Public Class ExplorerForm
         End Try
         ' 確かめている間に、利用者が別のフォルダへ移った・ペインを替えたら何もしない
         If IsDisposed OrElse version <> pane.NavigationVersion Then Return
+        ' 移すのは、確かめ始めたペイン（版を確かめたので、ふだんはアクティブなペインのまま。M4-172 のレビュー）
+        Using UsePane(pane)
+            OpenCheckedAddress(path, kind)
+        End Using
+    End Sub
+
+    ''' <summary>確かめたアドレスを今のペインで開く（<see cref="OpenAddress"/> の続き）。</summary>
+    Private Sub OpenCheckedAddress(path As String, kind As AddressTarget)
         ' アドレスバーへの入力から移ったフォルダは、利用として数える（02 §4.3、M1-91。ファイルを入れたときは、そのファイルのあるフォルダ）
         Select Case kind
             Case AddressTarget.Folder
@@ -2315,7 +2343,7 @@ Public Class ExplorerForm
         Catch ex As Exception
             ' 想定外。記録して知らせ、一覧は前の順のままにする（利用者の操作なので、アプリは止めない）
             AppServices.Log.Write(LogLevel.Error, "並べ替えの途中で想定外のエラー: " & contents.Path, ex)
-            If version = pane.SortVersion Then MessageLabel.Text = "並べ替えられません（" & ex.Message & "）"
+            If version = pane.SortVersion Then ShowPaneNotice(pane, "並べ替えられません（" & ex.Message & "）")
             Return
         Finally
             If version = pane.SortVersion Then pane.SortingContents = Nothing
@@ -2475,14 +2503,21 @@ Public Class ExplorerForm
             If IsDisposed Then Return
             If MessageLabel.Text = checking Then MessageLabel.Text = ""
             If version <> _displayOpenVersion OrElse (movesHere AndAlso navigation <> pane.NavigationVersion) Then Return
-            If String.Equals(target, displayPath, StringComparison.Ordinal) Then
-                open(target, Nothing)
-                Return
+            Dim notice As String = Nothing
+            If Not String.Equals(target, displayPath, StringComparison.Ordinal) Then
+                AppServices.Log.Write(LogLevel.Info, "表示用の表記が別の場所を指すので、照合用の表記で開く: " & displayPath & " → " & target)
+                notice = AppServices.DisplayPathFallbackNotice(target)
             End If
-            AppServices.Log.Write(LogLevel.Info, "表示用の表記が別の場所を指すので、照合用の表記で開く: " & displayPath & " → " & target)
-            Dim notice As String = AppServices.DisplayPathFallbackNotice(target)
-            open(target, notice)
-            If Not IsDisposed Then MessageLabel.Text = notice
+            If movesHere Then
+                ' このウィンドウの表示を替えるものは、確かめ始めたペインで開く（版を確かめたので、アクティブなペインのまま。アクティブなペインを替えると
+                ' 離れるペインの版を上げる。開くときに大きなファイルを確かめるダイアログを出しても、今のペインは入れ替わっていない。M4-172 のレビュー）
+                Using UsePane(pane)
+                    open(target, notice)
+                End Using
+            Else
+                open(target, notice)
+            End If
+            If notice IsNot Nothing AndAlso Not IsDisposed Then MessageLabel.Text = notice
         Catch ex As Exception
             ' 想定外（開く処理の途中など）。記録して知らせる（Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Error, "表示用の表記で開く途中で想定外のエラー: " & displayPath, ex)
@@ -2493,7 +2528,8 @@ Public Class ExplorerForm
     ''' <summary>フォルダを出し終えたときに、ステータスバーに notice を出す処理（LoadFolder の loaded に渡す。notice が Nothing なら Nothing）。</summary>
     Private Function NoticeWhenLoaded(notice As String) As Action
         If notice Is Nothing Then Return Nothing
-        Return Sub() MessageLabel.Text = notice
+        ' 出し終えたペインの知らせ（loaded は、そのペインを今のペインにして呼ぶ。アクティブでなければ、アクティブにしたときに出す。M4-172 のレビュー）
+        Return Sub() ShowPaneNotice(_pane, notice)
     End Function
 
     ''' <summary>
@@ -2541,7 +2577,12 @@ Public Class ExplorerForm
         If target Is Nothing OrElse Not target.IsDirectory Then Return False
         ' 待っている間に利用者が別のフォルダへ移ったら、リンク先へは移らない（ファイルを指すものは、上で開かせている）
         ' リンク先のフォルダは、ショートカットを開いた元の種類で利用として数える（M1-91）
-        If version = pane.NavigationVersion Then NavigateTo(target.Path, source)
+        If version = pane.NavigationVersion Then
+            ' 移すのは、解決し始めたペイン（版を確かめたので、アクティブなペインのまま。M4-172 のレビュー）
+            Using UsePane(pane)
+                NavigateTo(target.Path, source)
+            End Using
+        End If
         Return True
     End Function
 

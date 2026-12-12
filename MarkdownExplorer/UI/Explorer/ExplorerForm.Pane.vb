@@ -43,8 +43,25 @@ Partial Public Class ExplorerForm
         ''' <summary>見出しの名前の後ろに付ける印（アクティブでない間に開けなかったときの「（開けません）」。読み込めたら消す。M4-172）。</summary>
         Friend HeaderNote As String
 
+        ''' <summary>
+        ''' アクティブでない間に開けなかったときの知らせ（アクティブにしたときにステータスバーに出す。読み込めたら、<see cref="HeaderNote"/> と一緒に消す。
+        ''' <see cref="PendingNotice"/> とは分ける〔あちらは、開けなかった後で別のフォルダを出し終えたときの知らせ〕。M4-172 のレビュー）。
+        ''' </summary>
+        Friend ErrorNotice As String
+
+        ''' <summary>
+        ''' ステータスバーの件数（アクティブでない間に書いたものと、アクティブでなくなったときに出していたもの。アクティブにしたときに出す。M4-172 のレビュー）。
+        ''' </summary>
+        Friend CountText As String = ""
+
         ''' <summary>アクティブでなくなるたびに上げる（3 秒の決まりの利用は、その間アクティブのままだったときだけ数える。02 §5.1。M4-172）。</summary>
         Friend ActiveVersion As Integer
+
+        ''' <summary>
+        ''' アクティブでない間に戻った、行を手放した履歴の検索結果・候補の表示（作り直すのは検索バーの検索なので、アクティブにしたときに作り直す。それまでは
+        ''' フォルダの一覧を出す。ほかの所へ移ったら捨てる。M4-172 のレビュー）。
+        ''' </summary>
+        Friend PendingSearchView As SearchView
 
         Friend ReadOnly Property NameColumn As ColumnHeader
         Friend ReadOnly Property ModifiedColumn As ColumnHeader

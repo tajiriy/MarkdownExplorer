@@ -192,7 +192,8 @@ Partial Public Class ExplorerForm
         pane.LastFocus = FocusedPlace()
         CancelTabWork()
         Dim history As NavigationHistory(Of HistoryEntry) = pane.History
-        If history.Index >= 0 AndAlso _pane.TabShown Then
+        ' 検索結果・候補の表示を作り直すのを待っている（アクティブでない間に、行を手放した表示へ戻った）なら、履歴の今の項目はそのまま（M4-172 のレビュー）
+        If history.Index >= 0 AndAlso _pane.TabShown AndAlso _pane.PendingSearchView Is Nothing Then
             Dim current As HistoryEntry = history.Current
             Dim view As SearchView = CaptureSearchView()
             If view Is Nothing Then
@@ -217,11 +218,14 @@ Partial Public Class ExplorerForm
         _searchWaitingForFullText = False
         _openWhenReady = False
         _candidatesVersion += 1
-        ' タブを替えるので、すべてのペインの移動と読み込みをやめる（M4-172）
+        ' タブを替えるので、すべてのペインの移動と読み込みをやめ、前のタブの表示の知らせと見出しの印を捨てる（M4-172）
         For Each pane As ExplorerPane In _panes
             BumpNavigation(pane)
             If pane.LoadCancellation IsNot Nothing Then pane.LoadCancellation.Cancel()
             pane.PendingHistoryIndex = -1
+            pane.PendingNotice = Nothing
+            pane.ErrorNotice = Nothing
+            pane.HeaderNote = Nothing
         Next
         EndAddressEdit()
     End Sub
@@ -249,8 +253,12 @@ Partial Public Class ExplorerForm
                                    NoteNavigation(entry.Path, pane.PendingUsage)
                                    pane.PendingUsage = NavigationSource.None
                                End If
-                               If searchAgain Then SearchQueryAgain(query)
-                               RestoreFocus(place)
+                               ' 検索バーとフォーカスはアクティブなペインのもの（読み込んでいる間にほかのペインをアクティブにしたら、検索し直すのは
+                               ' アクティブにしたとき。M4-172 のレビュー）
+                               If searchAgain Then
+                                   If IsActivePane Then SearchQueryAgain(query) Else CurrentPaneTab.SearchAgain = True
+                               End If
+                               If IsActivePane Then RestoreFocus(place)
                            End Sub,
                    failed:=Sub(ex) If tab Is CurrentTab Then ShowUnreachableTab(entry, searchAgain, query, place))
         RestoreFocus(place)
@@ -294,10 +302,10 @@ Partial Public Class ExplorerForm
         If entry.SearchView IsNot Nothing Then
             RestoreSearchView(entry.SearchView)
         ElseIf searchAgain Then
-            SearchQueryAgain(query)
+            If IsActivePane Then SearchQueryAgain(query) Else CurrentPaneTab.SearchAgain = True
         End If
         UpdateNavigationButtons()
-        RestoreFocus(place)
+        If IsActivePane Then RestoreFocus(place)
     End Sub
 
     ''' <summary>タブに残していた入力で、検索し直す（フォルダを出した後。検索結果をやめたときに入力が消えるので、入れ直す）。</summary>

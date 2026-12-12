@@ -834,7 +834,7 @@ Partial Public Class ExplorerForm
         End Try
         ItemList.Invalidate()
         UpdateSortArrow()
-        If active Then ItemCountLabel.Text = String.Format("{0:N0} 個の項目", _pane.Contents.Entries.Count)
+        ShowCount(_pane, String.Format("{0:N0} 個の項目", _pane.Contents.Entries.Count))
         ScheduleSelectionUpdate()
         If _pane.FolderRefreshPending Then
             _pane.FolderRefreshPending = False
@@ -1020,27 +1020,42 @@ Partial Public Class ExplorerForm
     ''' （モードは、最後に使ったモードとしては覚え直さない）。行は残していたものをそのまま出す（検索し直さない。新しくするときは F5）。
     ''' </summary>
     Private Sub RestoreSearchView(view As SearchView)
-        SearchDelayTimer.Stop()
-        CancelSearches()
-        _searchPending = False
-        _searchWaitingForIndex = False
-        _searchWaitingForFullText = False
-        _openWhenReady = False
-        ' 作っている途中の候補は出さない
-        _candidatesVersion += 1
-        _suppressSearch = True
-        Try
-            SearchBox.Text = view.Query
-        Finally
-            _suppressSearch = False
-        End Try
-        ShowSearchMode(view.Mode)
-        ' 範囲を先に戻す（検索結果を出す前なので、切り替えても検索し直さない）
-        If view.ScopeIndex >= 0 AndAlso view.ScopeIndex < ScopeComboBox.Items.Count Then SetScopeWithoutRemembering(CType(view.ScopeIndex, SearchScope))
+        Dim active As Boolean = IsActivePane
+        Dim validScope As Boolean = view.ScopeIndex >= 0 AndAlso view.ScopeIndex < ScopeComboBox.Items.Count
+        If active Then
+            SearchDelayTimer.Stop()
+            CancelSearches()
+            _searchPending = False
+            _searchWaitingForIndex = False
+            _searchWaitingForFullText = False
+            _openWhenReady = False
+            ' 作っている途中の候補は出さない
+            _candidatesVersion += 1
+            _suppressSearch = True
+            Try
+                SearchBox.Text = view.Query
+            Finally
+                _suppressSearch = False
+            End Try
+            ShowSearchMode(view.Mode)
+            ' 範囲を先に戻す（検索結果を出す前なので、切り替えても検索し直さない）
+            If validScope Then SetScopeWithoutRemembering(CType(view.ScopeIndex, SearchScope))
+        Else
+            ' 検索バーはアクティブなペインのもの。アクティブでないペインは、表示の条件をペインに残し、アクティブにしたときに検索バーへ戻す
+            ' （正規表現・フルパスは表示に残していないので、残していた条件のまま。02 §5.1。M4-172 のレビュー）
+            Dim saved As TabSearchState = CurrentPaneTab.SavedSearch
+            Dim scope As SearchScope = If(validScope, CType(view.ScopeIndex, SearchScope), If(saved Is Nothing, AppServices.Settings.Search.LastScope, saved.Scope))
+            CurrentPaneTab.SavedSearch = New TabSearchState(view.Query, view.Mode, scope, saved IsNot Nothing AndAlso saved.Regex, saved IsNot Nothing AndAlso saved.FullPath)
+        End If
         _pane.ResultSortBy = view.SortColumn
         _pane.ResultSortDescending = view.SortDescending
         If view.Rows Is Nothing OrElse (view.Candidates AndAlso view.Rows.Any(Function(row) row.Status = SearchRowStatus.NotIndexed)) Then
             ' 古い履歴の表示は、行を手放している（メモリを抑えるため。07 §1 #83）。確かめ終える前に離れた候補表示も「確認中」が残っている。同じ条件で作り直す
+            If Not active Then
+                ' 作り直すのは検索バーの検索なので、アクティブにしたときに作り直す（それまではフォルダの一覧のまま。M4-172 のレビュー）
+                _pane.PendingSearchView = view
+                Return
+            End If
             If view.Candidates Then
                 ShowCandidates()
             Else
@@ -1059,7 +1074,7 @@ Partial Public Class ExplorerForm
         UpdateTabTitle()
         _pane.ShownWithoutQuickAccess = False
         _pane.ShownTotalCount = view.TotalCount
-        If _showingSearchMessage Then ShowSearchMessage("")
+        If active AndAlso _showingSearchMessage Then ShowSearchMessage("")
         ItemList.BeginUpdate()
         Try
             ItemList.SelectedIndices.Clear()
@@ -1085,8 +1100,8 @@ Partial Public Class ExplorerForm
             UpdateResultSortArrow()
         End If
         ItemList.Invalidate()
-        ItemCountLabel.Text = view.CountText
-        ScheduleSelectionUpdate()
+        ShowCount(_pane, view.CountText)
+        If active Then ScheduleSelectionUpdate()
         ' 本文検索の結果に「作成中」の知らせの行があれば、今の進み具合で書き直す（終わっていれば消す。M3-08）
         If body Then AdoptProgressRow()
     End Sub
@@ -1350,13 +1365,14 @@ Partial Public Class ExplorerForm
         End Try
         ItemList.Invalidate()
         Dim items As Integer = kept.Where(Function(row) row.Kind = SearchRowKind.Item).Count()
+        ' 件数は、行を除いたペインのもの（アクティブでなければ、アクティブにしたときに出す。M4-172 のレビュー）
         If _pane.ShowingCandidates Then
-            ItemCountLabel.Text = String.Format(Globalization.CultureInfo.CurrentCulture, "候補 {0:N0} 件", items)
+            ShowCount(_pane, String.Format(Globalization.CultureInfo.CurrentCulture, "候補 {0:N0} 件", items))
         Else
             _pane.ShownTotalCount = Math.Max(items, _pane.ShownTotalCount - removedItems)
-            ItemCountLabel.Text = String.Format(Globalization.CultureInfo.CurrentCulture, "{0:N0} / {1:N0} 件{2}", items, _pane.ShownTotalCount, ResultSortText())
+            ShowCount(_pane, String.Format(Globalization.CultureInfo.CurrentCulture, "{0:N0} / {1:N0} 件{2}", items, _pane.ShownTotalCount, ResultSortText()))
         End If
-        ScheduleSelectionUpdate()
+        If IsActivePane Then ScheduleSelectionUpdate()
     End Sub
 
     ''' <summary>一覧の行を描く（列見出しは OS に任せ、行は列ごとに自分で描く。M4-34a）。</summary>
