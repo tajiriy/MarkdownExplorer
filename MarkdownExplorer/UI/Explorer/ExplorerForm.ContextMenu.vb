@@ -254,27 +254,83 @@ Partial Public Class ExplorerForm
     ''' 見るだけで、ネットワークには触れない）。
     ''' </summary>
     Private Shared Function IsReachableNow(folder As String) As Boolean
-        If Not folder.StartsWith("\\", StringComparison.Ordinal) Then
-            Try
-                If New IO.DriveInfo(folder.Substring(0, 1)).DriveType = IO.DriveType.Fixed Then Return True
-            Catch ex As ArgumentException
-                Return False
-            End Try
-        End If
-        Return AppServices.Reachability.IsFresh(folder)
+        Return IsOnFixedDrive(folder) OrElse AppServices.Reachability.IsFresh(folder)
     End Function
 
-    ''' <summary>folder に届くかを、場所ごとの関所を通して裏で確かめ、届けば記録する（次の右クリックから OS 標準のメニューを出す。M3-28）。</summary>
+    ''' <summary>
+    ''' folder に届くかを、場所ごとの関所を通して裏で確かめ、届けば記録する（次の右クリックから OS 標準のメニューを出す。M3-28）。届かなければ記録を忘れる
+    ''' （M4-191）。
+    ''' </summary>
     Private Async Sub CheckReachabilityLater(folder As String)
         Try
+            Dim started As DateTime = AppServices.Reachability.CurrentTime()
             Dim result As LocationProbeResult = Await AppServices.Locations.CheckAsync(folder, LocationProbe.OpenTimeout, readInsideUnavailableRoot:=True)
-            If result.Status = LocationStatus.Available Then AppServices.Reachability.Record(folder)
+            If result.Status = LocationStatus.Available Then AppServices.Reachability.Record(folder) Else AppServices.Reachability.Forget(folder, started)
             If Not IsDisposed AndAlso MessageLabel.Text.StartsWith("場所を確かめています", StringComparison.Ordinal) Then
                 MessageLabel.Text = If(result.Status = LocationStatus.Available, "場所を確かめました（右クリックで OS のメニューを出せます）", "場所にアクセスできません: " & folder)
             End If
         Catch ex As Exception
             ' 想定外（記録する。Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Warning, "右クリックメニューのために場所を確かめられなかった: " & folder, ex)
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' ウィンドウがアクティブになった: 表示中のフォルダにすぐ届くかを確かめ、アクティブな間は 20 秒ごとに確かめ直す（右クリックの「直近 30 秒」が切れて、
+    ''' NAS などで OS 標準のメニューを出せなくならないように。02 §5.5。04 §14。07 §4 の 10・07 §1 の 436。M4-191）。
+    ''' </summary>
+    Private Sub ExplorerForm_Activated(sender As Object, e As EventArgs) Handles MyBase.Activated
+        RefreshShownFolderReachability()
+        ReachabilityTimer.Start()
+    End Sub
+
+    Private Sub ExplorerForm_Deactivate(sender As Object, e As EventArgs) Handles MyBase.Deactivate
+        ReachabilityTimer.Stop()
+    End Sub
+
+    Private Sub ReachabilityTimer_Tick(sender As Object, e As EventArgs) Handles ReachabilityTimer.Tick
+        RefreshShownFolderReachability()
+    End Sub
+
+    ''' <summary>
+    ''' 見えているペインの表示中のフォルダ（zip の中なら zip のあるフォルダ）に届くかを、場所ごとの関所を通して裏で確かめ、届けば記録し、届かなければ忘れる
+    ''' （04 §14）。固定ドライブ（右クリックでいつも OS のメニューを出せる）と、検索結果・候補の表示（項目の親がまちまち）では確かめない。届かないと
+    ''' 分かっているルートの中は読まない（つながらない NAS を 20 秒ごとに待たない）。確かめている途中の場所は、関所が重ねない。
+    ''' </summary>
+    Private Sub RefreshShownFolderReachability()
+        If IsDisposed Then Return
+        Dim folders As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+        For Each pane As ExplorerPane In VisiblePanes
+            If pane.IsShowingResults Then Continue For
+            Dim folder As String = If(pane.Archive Is Nothing, pane.Contents.Path, FolderPath.GetParent(pane.Archive.ZipPath))
+            If String.IsNullOrEmpty(folder) OrElse IsOnFixedDrive(folder) Then Continue For
+            folders.Add(folder)
+        Next
+        For Each folder As String In folders
+            RefreshReachability(folder)
+        Next
+    End Sub
+
+    ''' <summary>folder が固定ドライブの上か（UNC・ドライブの種類が分からないものは False）。</summary>
+    Private Shared Function IsOnFixedDrive(folder As String) As Boolean
+        If folder.StartsWith("\\", StringComparison.Ordinal) Then Return False
+        Try
+            Return New IO.DriveInfo(folder.Substring(0, 1)).DriveType = IO.DriveType.Fixed
+        Catch ex As ArgumentException
+            Return False
+        End Try
+    End Function
+
+    ''' <summary>folder に届くかを裏で確かめ、記録するか忘れる（<see cref="RefreshShownFolderReachability"/>。ステータスバーには出さない）。</summary>
+    Private Async Sub RefreshReachability(folder As String)
+        Try
+            ' 確かめている間にフォルダを読み込めて記録したなら、時間切れでもその記録は残す（Forget に始めた時刻を渡す）
+            Dim started As DateTime = AppServices.Reachability.CurrentTime()
+            Dim result As LocationProbeResult = Await AppServices.Locations.CheckAsync(folder, LocationProbe.OpenTimeout, readInsideUnavailableRoot:=False)
+            If result.Status = LocationStatus.Available Then AppServices.Reachability.Record(folder) Else AppServices.Reachability.Forget(folder, started)
+        Catch ex As Exception
+            ' 想定外（記録する。Async Sub の外へ出さない）
+            AppServices.Log.Write(LogLevel.Warning, "表示中のフォルダに届くかを確かめられなかった: " & folder, ex)
         End Try
     End Sub
 

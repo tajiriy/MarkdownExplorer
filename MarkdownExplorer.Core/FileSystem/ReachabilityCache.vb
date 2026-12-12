@@ -5,7 +5,8 @@ Namespace FileSystem
     ''' <summary>
     ''' フォルダに、直近にバックグラウンドで届いたか（04 §14 の右クリックメニュー。M3-28）。OS 標準の右クリックメニューは UI スレッドで作るしかないので、
     ''' 対象の親フォルダに <see cref="FreshPeriod"/> 以内に届いていなければ出さない（つながらないネットワークの場所で画面が止まらないように）。
-    ''' 届いた時刻は、フォルダを読み込めたとき・場所を確かめて「ある」だったときに記録する。どのスレッドから使ってもよい。
+    ''' 届いた時刻は、フォルダを読み込めたとき・場所を確かめて「ある」だったときに記録し、確かめて届かなかったときは忘れる（M4-191）。
+    ''' どのスレッドから使ってもよい。
     ''' </summary>
     Public NotInheritable Class ReachabilityCache
 
@@ -25,6 +26,25 @@ Namespace FileSystem
             Dim key As String = FolderPath.Normalize(folder)
             If key Is Nothing Then Return
             _times(key) = _clock.Invoke()
+        End Sub
+
+        ''' <summary>今の時刻（確かめを始めるときに取り、<see cref="Forget"/> に渡す）。</summary>
+        Public Function CurrentTime() As DateTime
+            Return _clock.Invoke()
+        End Function
+
+        ''' <summary>
+        ''' 確かめて届かなかった・時間切れだったとき、folder の記録を忘れる（次の右クリックでは OS 標準のメニューを出さない。M4-191）。
+        ''' 確かめを始めた時刻（checkStarted。<see cref="CurrentTime"/>）より後の記録は残す（確かめている間に、フォルダを読み込めて記録したなら、
+        ''' 届いているので）。
+        ''' </summary>
+        Public Sub Forget(folder As String, checkStarted As DateTime)
+            Dim key As String = FolderPath.Normalize(folder)
+            If key Is Nothing Then Return
+            Dim at As DateTime
+            If Not _times.TryGetValue(key, at) OrElse at >= checkStarted Then Return
+            ' 読んだ時刻のままのときだけ消す（その間に記録し直されたら残す）
+            DirectCast(_times, ICollection(Of KeyValuePair(Of String, DateTime))).Remove(New KeyValuePair(Of String, DateTime)(key, at))
         End Sub
 
         ''' <summary>folder に <see cref="FreshPeriod"/> 以内に届いたか。</summary>
