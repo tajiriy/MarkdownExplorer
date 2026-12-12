@@ -357,6 +357,20 @@ Namespace Index
         Private _holdReason As String
 
         ''' <summary>
+        ''' 止めている間に indexing を適用したら、項目を索引から消すルート（読み込んだスナップショットにあって、indexing にない・無効なルート。起動の流れの 2 と
+        ''' 同じ比べ方。04 §4.6、07 §4 の 5、M4-189）。止めていなければ空。スナップショットを読み込み終える前は Nothing（まだルートが分からない）。
+        ''' スナップショットがなかった・捨てた・読めなかったときは空（以前のルートは 0 個）。どのスレッドから呼んでもよい（I/O はしない）。
+        ''' </summary>
+        Public Function HeldRootRemovals(indexing As IndexingSettings) As IReadOnlyList(Of SnapshotRoot)
+            If indexing Is Nothing Then Throw New ArgumentNullException(NameOf(indexing))
+            If HoldReason Is Nothing Then Return Array.Empty(Of SnapshotRoot)()
+            Dim previous As IReadOnlyList(Of SnapshotRoot) = Volatile.Read(_heldRoots)
+            If previous Is Nothing Then Return Nothing
+            Dim layout As RootLayout = RootLayout.Create(indexing.Roots.Where(Function(root) root IsNot Nothing))
+            Return RootChanges.Compare(layout, RulePresets.EffectiveRules(indexing), previous, _options.ExpandEnvironment).Removed
+        End Function
+
+        ''' <summary>
         ''' 今のルートごとの状態（設定ウィンドウの状態の列。02 §2.7、03 §3、M1-100a）。パス → 状態。起動の途中・止めている間は空。
         ''' どのスレッドから呼んでもよい（このサービスのロックを短く取るだけ。I/O はしない）。
         ''' </summary>
@@ -712,8 +726,9 @@ Namespace Index
             If HoldReason IsNot Nothing Then
                 ' ルートの設定が不確か。項目を消さず、スキャン・監視・保存もしない（04 §4.6、M1-99a）。止めた状態を外すときのために、ルートの情報を覚えておく
                 _log.Write(LogLevel.Warning, "ルートの設定が不確かなので、索引の更新を止める（" & HoldReason & "）")
-                _heldRoots = loaded.Roots
                 _heldStatus = loaded.Status
+                ' 読み込み終えた印にもなる（HeldRootRemovals はほかのスレッドから読む）
+                Volatile.Write(_heldRoots, loaded.Roots)
                 Return
             End If
             If Volatile.Read(_loadOnly) <> 0 Then
@@ -834,7 +849,7 @@ Namespace Index
                 Volatile.Write(_holdReason, Nothing)
                 _log.Write(LogLevel.Info, "索引の更新を止めていたのを外し、設定のルートで始める")
                 Try
-                    ConfigureRoots(settings, _heldRoots, _heldStatus, token)
+                    ConfigureRoots(settings, Volatile.Read(_heldRoots), _heldStatus, token)
                 Catch ex As Exception When Not TypeOf ex Is OperationCanceledException
                     ' 始められなかった（ルートの番号が足りないなど）。止めた状態に戻す（索引を消したり、保存したりしない）
                     Volatile.Write(_holdReason, reason)

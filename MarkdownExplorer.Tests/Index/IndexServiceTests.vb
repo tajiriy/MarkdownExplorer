@@ -841,6 +841,44 @@ Public Class IndexServiceTests
     End Sub
 
     ''' <summary>
+    ''' 止めている間の適用で消えるルート（04 §4.6、07 §4 の 5、M4-189）: 読み込んだスナップショットにあって、適用する設定にない・無効なルートを、
+    ''' 最後にスキャンしたときの件数とともに返す。止めていなければ空。スナップショットがなかったときも空。
+    ''' </summary>
+    <TestMethod>
+    Public Sub ReportsRootsRemovedByApplyWhileHeld()
+        Using fixture As New Fixture()
+            Dim service As IndexService = fixture.Restart()
+            Assert.AreEqual(0, service.HeldRootRemovals(New IndexingSettings()).Count, "止めていなければ確かめない")
+            fixture.HoldReason = "止めている"
+            service = fixture.Restart()
+
+            Dim onlyData As New IndexingSettings()
+            onlyData.Roots.Add(IndexRoot.Create("C:\data", RootKind.Folder))
+            Dim removed As IReadOnlyList(Of SnapshotRoot) = service.HeldRootRemovals(onlyData)
+            Assert.AreEqual(1, removed.Count)
+            Assert.AreEqual("\\nas\share", removed(0).Path)
+            Assert.IsTrue(removed(0).EntryCount >= 1, "最後にスキャンしたときの件数（\\nas\share\c.md を含む）")
+
+            Dim empty As IReadOnlyList(Of SnapshotRoot) = service.HeldRootRemovals(New IndexingSettings())
+            Assert.AreEqual(2, empty.Count, "既定値（ルート 0 件）なら、すべてのルートが消える")
+
+            Dim disabled As IndexingSettings = SettingsSerializer.Deserialize(SettingsSerializer.Serialize(fixture.Settings)).Indexing
+            disabled.Roots.Single(Function(root) root.Path = "\\nas\share").Enabled = False
+            Assert.AreEqual("\\nas\share", service.HeldRootRemovals(disabled).Single().Path, "無効にしたルートも消える")
+            Assert.AreEqual(0, service.HeldRootRemovals(fixture.Settings.Indexing).Count, "同じルートなら消えない（除外ルールが変わってもスキャンし直すだけ）")
+
+            ' スナップショットがなければ、以前のルートは 0 個
+            File.Delete(fixture.SnapshotPath)
+            service.Dispose()
+            fixture.Service = Nothing
+            service = fixture.Restart()
+            Assert.AreEqual(SnapshotLoadStatus.NotFound, service.SnapshotStatus)
+            Assert.AreEqual(0, service.HeldRootRemovals(New IndexingSettings()).Count)
+            fixture.HoldReason = Nothing
+        End Using
+    End Sub
+
+    ''' <summary>
     ''' サブルートを足すと、外側の木からその範囲を先に消してから内側をスキャンする（同じ項目を 2 度出さない）。外すと、範囲が欠けないよう、「次の起動時」でも
     ''' 外側をスキャンする。
     ''' </summary>
