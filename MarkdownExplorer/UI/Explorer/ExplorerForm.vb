@@ -1339,7 +1339,7 @@ Public Class ExplorerForm
         settings.ColumnWidths = If(ActivePane.LogicalColumnWidths Is Nothing, New List(Of Integer)(), ActivePane.LogicalColumnWidths.ToList())
         ' 前回のフォルダはペイン 1 のもの、ペイン 2・3 のフォルダは今のタブにある分だけ覚える（zip の中なら、zip のあるフォルダ。02 §5.1・§5.6。
         ' 07 §1 の 428。M4-106・M4-174）
-        Dim first As String = RestorableFolderOf(_panes(0))
+        Dim first As String = RestorableFolderAt(0)
         If Not String.IsNullOrEmpty(first) Then settings.LastFolder = first
         settings.PaneFolders = RestorablePaneFolders(settings.PaneFolders)
     End Sub

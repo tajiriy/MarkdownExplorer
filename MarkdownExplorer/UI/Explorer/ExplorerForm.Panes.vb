@@ -260,13 +260,15 @@ Partial Public Class ExplorerForm
         Dim tab As ExplorerTab = CurrentTab
         Dim oldCount As Integer = tab.Panes.Count
         Dim newCount As Integer = PaneLayouts.PaneCount(layout)
+        ' 増やすペインに出すフォルダ（最初のフォルダを読み終える前など、まだなければ増やさない。新しいタブと同じ）
+        Dim folder As String = TabFolder()
+        If newCount > oldCount AndAlso String.IsNullOrEmpty(folder) Then Return
         If newCount < oldCount Then
             Dim active As Integer = PaneLayouts.ActiveAfterResize(tab.ActiveIndex, newCount)
             If active <> tab.ActiveIndex AndAlso Not ActivatePane(_panes(active), focusList:=ActivePane.Host.ContainsFocus) Then Return
             tab.Panes.RemoveRange(newCount, oldCount - newCount)
         End If
         AppServices.Settings.Explorer.PaneLayout = layout
-        Dim folder As String = TabFolder()
         tab.Layout = layout
         ApplyPaneLayout(layout, equalize:=True)
         For i As Integer = oldCount To newCount - 1
@@ -441,14 +443,25 @@ Partial Public Class ExplorerForm
             folders.Add(Nothing)
         End While
         For i As Integer = 1 To CurrentTab.Panes.Count - 1
-            Dim folder As String = RestorableFolderOf(_panes(i))
+            Dim folder As String = RestorableFolderAt(i)
             If Not String.IsNullOrEmpty(folder) Then folders(i - 1) = folder
         Next
         Return folders
     End Function
 
-    ''' <summary>pane の前回のフォルダとして覚える場所（表示中のフォルダ。zip の中なら zip のあるフォルダ。<see cref="RestorableFolder"/>）。</summary>
-    Private Shared Function RestorableFolderOf(pane As ExplorerPane) As String
+    ''' <summary>
+    ''' 今のタブの位置 position のペインの、前回のフォルダとして覚える場所（表示中のフォルダ。zip の中なら zip のあるフォルダ。<see cref="RestorableFolder"/>）。
+    ''' タブを切り替えて出し直している途中なら、一覧はまだ前のタブのものなので、そのペインの履歴の今の項目（zip の中らしい場所なら、名前で決めた zip のある
+    ''' フォルダ。M4-174 のレビュー）。
+    ''' </summary>
+    Private Function RestorableFolderAt(position As Integer) As String
+        Dim pane As ExplorerPane = _panes(position)
+        Dim history As NavigationHistory(Of HistoryEntry) = CurrentTab.Panes(position).History
+        If Not pane.TabShown AndAlso history.Index >= 0 Then
+            Dim path As String = history.Current.Path
+            Dim zip As Core.Archives.ArchivePath = Core.Archives.ArchivePath.TrySplit(path, Function(candidate) True)
+            Return If(zip Is Nothing, path, FolderPath.GetParent(zip.ZipPath))
+        End If
         If pane.Archive IsNot Nothing Then Return FolderPath.GetParent(pane.Archive.ZipPath)
         Return pane.Contents.Path
     End Function

@@ -272,10 +272,10 @@ Partial Public Class ExplorerForm
     Private Sub ShowTab(tab As ExplorerTab)
         _tabList.Select(tab)
         TabBar.SelectedIndex = _tabList.IndexOf(tab)
+        ' 今のペインは、そのタブのアクティブなペイン（タブごとに位置が違う。並べ方を当てる間も、今のタブにないペインを今のペインにしない。M4-173）
+        If _paneScopeDepth = 0 Then _pane = ActivePane
         ' ペインの並べ方はタブごと（同じ並べ方なら分割の位置を保ち、替われば等分にする。02 §5.1。M4-174）
         ApplyPaneLayout(tab.Layout, equalize:=False)
-        ' 今のペインは、そのタブのアクティブなペイン（タブごとに位置が違う。M4-173）
-        If _paneScopeDepth = 0 Then _pane = ActivePane
         UpdatePaneHeaders()
         ' アクティブでないペインの表示を出し直す（検索バー・フォーカスには触れない。M4-174）
         For i As Integer = 0 To tab.Panes.Count - 1
