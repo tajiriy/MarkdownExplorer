@@ -278,10 +278,9 @@ Partial Public Class ExplorerForm
     ''' 決まりは圧縮と同じ（配下をすべて。クラウドのみのファイルは確かめる）。表示中の zip そのものは入れない。同じ名前のファイルがあれば、置き換えるか・
     ''' とばすか・やめるかを尋ねる。ファイルとフォルダの名前がぶつかる・zip に付けられない名前があれば、貼り付けない。切り取りでも元のファイルは消さない。
     ''' </summary>
-    Private Async Sub PasteIntoZip()
+    Private Sub PasteIntoZip()
         Dim folder As ArchivePath = _archive
-        Dim catalog As ZipCatalog = _archiveCatalog
-        If folder Is Nothing OrElse catalog Is Nothing Then
+        If folder Is Nothing OrElse _archiveCatalog Is Nothing Then
             MessageLabel.Text = "zip の中を読めていないので、貼り付けられません"
             Return
         End If
@@ -298,7 +297,20 @@ Partial Public Class ExplorerForm
             MessageLabel.Text = "貼り付けるファイルがありません"
             Return
         End If
-        Dim sources As List(Of String) = files.Paths.ToList()
+        AddFilesToZip(files.Paths.ToList(), folder, files.Move)
+    End Sub
+
+    ''' <summary>
+    ''' sources（ファイル・フォルダ）を、表示中の zip の中のフォルダ folder へ入れる（貼り付けと、zip の中の表示へのドロップ。02 §5.6。M4-111・M4-156）。
+    ''' 中身の決まり・確かめは <see cref="PasteIntoZip"/> と同じ。moveRequested（切り取りの貼り付け）でも元のファイルは消さず、そう知らせる。
+    ''' </summary>
+    Private Async Sub AddFilesToZip(sources As List(Of String), folder As ArchivePath, moveRequested As Boolean)
+        Dim catalog As ZipCatalog = _archiveCatalog
+        If folder Is Nothing OrElse catalog Is Nothing OrElse _archive Is Nothing OrElse
+           Not String.Equals(folder.ZipPath, _archive.ZipPath, StringComparison.OrdinalIgnoreCase) Then
+            MessageLabel.Text = "zip の中を読めていないので、貼り付けられません"
+            Return
+        End If
         If sources.Any(Function(source) String.IsNullOrEmpty(FolderPath.GetName(source))) Then
             MessageLabel.Text = "ドライブ・共有そのものは zip に貼り付けられません"
             Return
@@ -358,7 +370,7 @@ Partial Public Class ExplorerForm
                               End Function,
                               Sub()
                                   ' 切り取りでも元のファイルは消さない（02 §5.6）
-                                  Dim text As String = If(files.Move, "zip へはコピーしました（元のファイルは残しています）", ItemsText(sources) & " を zip に貼り付けました")
+                                  Dim text As String = If(moveRequested, "zip へはコピーしました（元のファイルは残しています）", ItemsText(sources) & " を zip に貼り付けました")
                                   If paste IsNot Nothing AndAlso paste.ExcludesZipItself Then text &= "。表示中の zip は入れませんでした"
                                   MessageLabel.Text = text
                               End Sub)

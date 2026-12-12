@@ -42,6 +42,11 @@ Namespace Platform
             If Not AppendMenu(_menu, MF_STRING Or If(enabled, 0UI, MF_GRAYED), New UIntPtr(CUInt(id)), text) Then Throw New ComponentModel.Win32Exception()
         End Sub
 
+        ''' <summary>番号 id の項目を既定（太字）にする（右ボタンのドラッグのメニュー。02 §5.4。M4-156）。</summary>
+        Friend Sub SetDefault(id As Integer)
+            SetMenuDefaultItem(_menu, CUInt(id), 0UI)
+        End Sub
+
         ''' <summary>区切り線を末尾に足す。</summary>
         Friend Sub AddSeparator()
             AppendMenu(_menu, MF_SEPARATOR, UIntPtr.Zero, Nothing)
@@ -87,6 +92,10 @@ Namespace Platform
 
         <DllImport("user32.dll", SetLastError:=True)>
         Private Shared Function TrackPopupMenuEx(hMenu As IntPtr, uFlags As UInteger, x As Integer, y As Integer, hwnd As IntPtr, lptpm As IntPtr) As Integer
+        End Function
+
+        <DllImport("user32.dll")>
+        Private Shared Function SetMenuDefaultItem(hMenu As IntPtr, item As UInteger, byPosition As UInteger) As <MarshalAs(UnmanagedType.Bool)> Boolean
         End Function
 
         <DllImport("user32.dll")>

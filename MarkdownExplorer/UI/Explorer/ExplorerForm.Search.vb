@@ -1413,8 +1413,8 @@ Partial Public Class ExplorerForm
     Private Sub DrawEntryName(e As DrawListViewSubItemEventArgs)
         Dim graphics As Graphics = e.Graphics
         Dim bounds As Rectangle = e.Bounds
-        Dim selected As Boolean = e.Item.Selected
-        Dim active As Boolean = selected AndAlso ItemList.Focused
+        Dim selected As Boolean = e.Item.Selected OrElse e.ItemIndex = _dropHighlightRow
+        Dim active As Boolean = (e.Item.Selected AndAlso ItemList.Focused) OrElse e.ItemIndex = _dropHighlightRow
         Dim background As Color = If(selected, If(active, SystemColors.Highlight, SystemColors.Control), ItemList.BackColor)
         Using brush As New SolidBrush(background)
             graphics.FillRectangle(brush, bounds)
@@ -1437,8 +1437,8 @@ Partial Public Class ExplorerForm
     Private Sub DrawResultName(e As DrawListViewSubItemEventArgs, row As SearchResultRow)
         Dim graphics As Graphics = e.Graphics
         Dim bounds As Rectangle = e.Bounds
-        Dim selected As Boolean = e.Item.Selected
-        Dim active As Boolean = selected AndAlso ItemList.Focused
+        Dim selected As Boolean = e.Item.Selected OrElse e.ItemIndex = _dropHighlightRow
+        Dim active As Boolean = (e.Item.Selected AndAlso ItemList.Focused) OrElse e.ItemIndex = _dropHighlightRow
         Dim background As Color = If(selected, If(active, SystemColors.Highlight, SystemColors.Control), ItemList.BackColor)
         Using brush As New SolidBrush(background)
             graphics.FillRectangle(brush, bounds)
@@ -1477,8 +1477,8 @@ Partial Public Class ExplorerForm
     Private Sub DrawPlainSubItem(e As DrawListViewSubItemEventArgs)
         Dim graphics As Graphics = e.Graphics
         Dim bounds As Rectangle = e.Bounds
-        Dim selected As Boolean = e.Item.Selected
-        Dim active As Boolean = selected AndAlso ItemList.Focused
+        Dim selected As Boolean = e.Item.Selected OrElse e.ItemIndex = _dropHighlightRow
+        Dim active As Boolean = (e.Item.Selected AndAlso ItemList.Focused) OrElse e.ItemIndex = _dropHighlightRow
         Dim background As Color = If(selected, If(active, SystemColors.Highlight, SystemColors.Control), ItemList.BackColor)
         Using brush As New SolidBrush(background)
             graphics.FillRectangle(brush, bounds)

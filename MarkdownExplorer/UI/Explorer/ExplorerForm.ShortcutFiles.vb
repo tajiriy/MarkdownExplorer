@@ -4,7 +4,7 @@ Imports MarkdownExplorer.Core.Logging
 Imports MarkdownExplorer.Platform
 
 ' エクスプローラウィンドウのショートカット（.lnk）の作成（02 §5.4、07 §1 の 359・360。M4-113〜M4-115）: 項目の右クリックの「ショートカットの作成」と、
-' 空いた所の右クリックの「新規作成 ▸ ショートカット」（OS のウィザード）と、パンくずの階層を一覧に落としたとき。作るのは Platform の ShortcutCreator（STA の作業スレッド）。XML コメントは ExplorerForm.vb の側にだけ書く（部分クラスでは 1 つだけ）。
+' 空いた所の右クリックの「新規作成 ▸ ショートカット」（OS のウィザード）と、項目を一覧・パンくずにリンクとして落としたとき（ExplorerForm.Drop.vb。M4-156）。作るのは Platform の ShortcutCreator（STA の作業スレッド）。XML コメントは ExplorerForm.vb の側にだけ書く（部分クラスでは 1 つだけ）。
 Partial Public Class ExplorerForm
 
     ''' <summary>OS のシャットダウン・ログオフで、作っている項目を終えるのを待つ時間の上限（02 §5.4）。</summary>
@@ -39,40 +39,10 @@ Partial Public Class ExplorerForm
     End Sub
 
     ''' <summary>
-    ''' 一覧の上をドラッグしている（02 §5.4。M4-115）。アプリのパンくずの階層のドラッグだけを、リンクとして受ける（一覧のどこでも。フォルダの行の上でも、
-    ''' 表示中のフォルダに作る）。一覧の項目のドラッグ・ほかのアプリからのドラッグは受けない（今までどおり）。
-    ''' </summary>
-    Private Sub ItemList_ShortcutDragOver(sender As Object, e As DragEventArgs) Handles ItemList.DragEnter, ItemList.DragOver
-        e.Effect = If(BreadcrumbDropFolder(e) IsNot Nothing, DragDropEffects.Link, DragDropEffects.None)
-    End Sub
-
-    ''' <summary>
-    ''' 一覧にパンくずの階層を落とした（02 §5.4。M4-115）。その階層のフォルダのショートカットを、表示中のフォルダに作る（ドラッグを終えてから。項目の
-    ''' 「ショートカットの作成」と同じ処理。書けなくてもデスクトップには回さない。07 §1 の 360）。
-    ''' </summary>
-    Private Sub ItemList_ShortcutDragDrop(sender As Object, e As DragEventArgs) Handles ItemList.DragDrop
-        Dim path As String = _draggingBreadcrumbPath
-        Dim folder As String = BreadcrumbDropFolder(e)
-        If path Is Nothing OrElse folder Is Nothing Then Return
-        ' DoDragDrop の中（ドラッグの元のボタンのイベントの中）で作り始めない
-        BeginInvoke(New MethodInvoker(Sub() CreateShortcuts(New List(Of ShortcutSource) From {New ShortcutSource(path, isFolder:=True)}, folder, offerDesktop:=False)))
-    End Sub
-
-    ''' <summary>
-    ''' 一覧に落とすとショートカットを作るフォルダ（表示中のフォルダ。M4-115）。アプリのパンくずの階層のドラッグでない・リンクを許さない・検索結果・候補の表示・
-    ''' zip の中・名前の編集中・ファイル操作の途中・フォルダを表示していないときは Nothing（受けない。落とせない印を出す）。
-    ''' </summary>
-    Private Function BreadcrumbDropFolder(e As DragEventArgs) As String
-        If _draggingBreadcrumbPath Is Nothing OrElse (e.AllowedEffect And DragDropEffects.Link) = 0 Then Return Nothing
-        If IsDisposed OrElse Not IsHandleCreated OrElse IsShowingResults OrElse InZipView OrElse IsRenaming() OrElse FileOperationBusy() Then Return Nothing
-        Return FolderPath.Normalize(CurrentFolder)
-    End Function
-
-    ''' <summary>
     ''' sources のショートカットを、フォルダ folder に作る（02 §5.4。M4-113・M4-115）。作る前に場所を確かめ（場所ごとの関所を通して UI スレッドの外で。
     ''' 未接続・見つからない・応答しないときは作らない）、作っている間はファイル操作をしている間と同じに扱う。folder に書けなければ（アクセス拒否・書き込みを
     ''' 禁じたメディア）、offerDesktop なら、デスクトップに作るかを 1 回だけ確かめる（項目のメニュー。標準エクスプローラと同じ。既定は「はい」。デスクトップにも
-    ''' 場所の確かめを当てる）。offerDesktop でなければ（パンくずを一覧に落としたとき。落とした場所を利用者が選んでいる）、確かめずに知らせる。作り終えたら
+    ''' 場所の確かめを当てる）。offerDesktop でなければ（リンクとして落としたとき。落とした場所を利用者が選んでいる）、確かめずに知らせる。作り終えたら
     ''' 索引に反映し、知らせ、同じフォルダを表示していれば作ったショートカットを選ぶ（名前の編集は始めない。07 §1 の 359）。作っている間に閉じようとしたら、
     ''' 作っている項目を終えてから（残りは作らずに）閉じ直す。
     ''' </summary>
@@ -97,7 +67,7 @@ Partial Public Class ExplorerForm
             Dim longPathsEnabled As Boolean = Await Task.Run(Function() LongPathSetting.IsEnabled())
             result = Await RunShortcutWorkAsync(sources, folder, longPathsEnabled, cancellation.Token)
             If result.FolderDenied AndAlso Not offerDesktop Then
-                ' パンくずを一覧に落とした。デスクトップには回さずに知らせる（07 §1 の 360）
+                ' リンクとして落とした。デスクトップには回さずに知らせる（07 §1 の 360）
                 AppServices.Log.Write(LogLevel.Info, "ショートカットを作れないフォルダに落とされた: " & folder, result.Failure)
                 If Not IsDisposed AndAlso Not cancellation.IsCancellationRequested Then
                     MessageLabel.Text = "ここにはショートカットを作れません（" &

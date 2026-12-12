@@ -172,6 +172,7 @@ Partial Class ExplorerForm
         'BreadcrumbToolStrip
         '
         Me.BreadcrumbToolStrip.AccessibleName = "アドレスバー"
+        Me.BreadcrumbToolStrip.AllowDrop = True
         Me.BreadcrumbToolStrip.BackColor = System.Drawing.SystemColors.Window
         Me.BreadcrumbToolStrip.CanOverflow = False
         Me.BreadcrumbToolStrip.Dock = System.Windows.Forms.DockStyle.Fill

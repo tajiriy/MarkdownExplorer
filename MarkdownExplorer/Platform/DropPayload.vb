@@ -51,6 +51,13 @@ Namespace Platform
         ''' </summary>
         Friend ReadOnly Property HasText As Boolean
 
+        ''' <summary>受け取れるものがない中身（調べられなかったときに使う）。</summary>
+        Friend Shared ReadOnly Property Empty As DropPayload
+            Get
+                Return NoneInstance
+            End Get
+        End Property
+
         ''' <summary>中身の種類。</summary>
         Friend ReadOnly Property Kind As DropPayloadKind
 
@@ -433,6 +440,38 @@ Namespace Platform
             End Try
         End Function
 
+        Private Const PerformedDropEffectFormat As String = "Performed DropEffect"
+        Private Const GMEM_MOVEABLE As UInteger = &H2UI
+
+        ''' <summary>
+        ''' 元のアプリへ、落とした結果（<c>Performed DropEffect</c>）を知らせる（移動はアプリが自分で移すので「なし」を入れ、元が原本を消さないようにする。
+        ''' Microsoft の Shell のデータ転送の決まり。02 §5.4。04 §9。07 §1 の 417）。元が受けない（アプリの中のドラッグなど）なら何もしない。
+        ''' </summary>
+        Friend Shared Sub ReportPerformedEffect(data As IDataObject, effect As DragDropEffects, log As ILog)
+            If log Is Nothing Then Throw New ArgumentNullException(NameOf(log))
+            Dim com As ComTypes.IDataObject = TryCast(data, ComTypes.IDataObject)
+            If com Is Nothing Then Return
+            Dim handle As IntPtr = GlobalAlloc(GMEM_MOVEABLE, New UIntPtr(4UI))
+            If handle = IntPtr.Zero Then Return
+            Dim pointer As IntPtr = GlobalLock(handle)
+            If pointer = IntPtr.Zero Then
+                GlobalFree(handle)
+                Return
+            End If
+            Marshal.WriteInt32(pointer, CInt(effect))
+            GlobalUnlock(handle)
+            Dim format As New ComTypes.FORMATETC With {.cfFormat = ClipboardFormat(PerformedDropEffectFormat), .dwAspect = ComTypes.DVASPECT.DVASPECT_CONTENT,
+                                                       .lindex = -1, .ptd = IntPtr.Zero, .tymed = ComTypes.TYMED.TYMED_HGLOBAL}
+            Dim medium As New ComTypes.STGMEDIUM With {.tymed = ComTypes.TYMED.TYMED_HGLOBAL, .unionmember = handle, .pUnkForRelease = Nothing}
+            Try
+                ' 受けたら、元が HGLOBAL を放す
+                com.SetData(format, medium, True)
+            Catch ex As Exception When TypeOf ex Is COMException OrElse TypeOf ex Is NotImplementedException
+                GlobalFree(handle)
+                log.Write(LogLevel.Debug, "元のアプリが落とした結果を受けなかった", ex)
+            End Try
+        End Sub
+
         ''' <summary>format の形を HGLOBAL で渡せるか。</summary>
         Private Shared Function HasFormat(com As ComTypes.IDataObject, format As Short) As Boolean
             Dim request As New ComTypes.FORMATETC With {.cfFormat = format, .dwAspect = ComTypes.DVASPECT.DVASPECT_CONTENT, .lindex = -1,
@@ -481,6 +520,14 @@ Namespace Platform
 
         <DllImport("kernel32.dll")>
         Private Shared Function GlobalSize(handle As IntPtr) As IntPtr
+        End Function
+
+        <DllImport("kernel32.dll")>
+        Private Shared Function GlobalAlloc(flags As UInteger, size As UIntPtr) As IntPtr
+        End Function
+
+        <DllImport("kernel32.dll")>
+        Private Shared Function GlobalFree(handle As IntPtr) As IntPtr
         End Function
 
         ''' <summary>複合ファイルの入れ物（<c>IStorage</c>）。使うのは CopyTo と Commit だけ（並びは vtable の順のまま）。</summary>
