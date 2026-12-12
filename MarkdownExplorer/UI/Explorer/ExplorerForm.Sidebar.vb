@@ -558,44 +558,6 @@ Partial Public Class ExplorerForm
         End If
     End Sub
 
-    ''' <summary>
-    ''' サイドバーの上をドラッグしている（ピン留めの節の上なら受ける）。受ける間だけ、落とすと入る先を強調する（02 §4.2。M4-99）: 外からのドラッグでは
-    ''' 入るグループの見出し（節の見出し・「ピンはまだありません」の行なら節の見出し）、並べ替えでは、ピンは落とす先の項目、グループは入る位置のグループの見出し。
-    ''' </summary>
-    Private Sub SidebarTree_DragOver(sender As Object, e As DragEventArgs) Handles SidebarTree.DragEnter, SidebarTree.DragOver
-        e.Effect = DragDropEffects.None
-        Dim highlight As TreeNode = Nothing
-        Try
-            If _watchedPins Is Nothing Then Return
-            Dim target As TreeNode = SidebarTree.GetNodeAt(SidebarTree.PointToClient(New Point(e.X, e.Y)))
-            ' サイドバーの中のピン・グループのドラッグ（並べ替え・グループ間の移動。M1-94）
-            Dim dragged As TreeNode = DraggedSidebarNode(e.Data)
-            If dragged IsNot Nothing Then
-                Dim targetGroup As TreeNode = SidebarMoveTarget(dragged, target)
-                If targetGroup IsNot Nothing Then
-                    e.Effect = DragDropEffects.Move
-                    highlight = If(TryCast(dragged.Tag, SidebarGroup) IsNot Nothing, targetGroup, target)
-                End If
-                Return
-            End If
-            If Not e.Data.GetDataPresent(DataFormats.FileDrop) OrElse Not IsPinDropTarget(target) Then Return
-            ' ほかのアプリからのドラッグも、ファイルには触れない（リンクとして受ける。リンクを許さなければコピーとして受けるが、コピーはしない）
-            If (e.AllowedEffect And DragDropEffects.Link) <> 0 Then
-                e.Effect = DragDropEffects.Link
-            ElseIf (e.AllowedEffect And DragDropEffects.Copy) <> 0 Then
-                e.Effect = DragDropEffects.Copy
-            End If
-            If e.Effect <> DragDropEffects.None Then highlight = If(PinGroupNodeOf(target), _pinsNode)
-        Finally
-            SetSidebarDropHighlight(highlight)
-        End Try
-    End Sub
-
-    ''' <summary>サイドバーの外へ出た・ドラッグをやめた（Esc など）。強調を消す。</summary>
-    Private Sub SidebarTree_DragLeave(sender As Object, e As EventArgs) Handles SidebarTree.DragLeave
-        SetSidebarDropHighlight(Nothing)
-    End Sub
-
     ''' <summary>ドロップ先として強調している項目（なければ Nothing）。</summary>
     Private _dropHighlightNode As TreeNode
 
@@ -609,23 +571,14 @@ Partial Public Class ExplorerForm
     End Sub
 
     ''' <summary>
-    ''' サイドバーに落とした（M1-93）。ピン留めの節の上なら、落とした場所のグループ（節の見出しなら「未分類」）にピン留めする。ピン留め済みで別のグループに
-    ''' あるものは、そのグループへ動かす。フォルダかどうかは UI スレッドの外で属性を読んで決める。
+    ''' 外からのドラッグをピン留めの節の node に落とした（M1-93。02 §4.2）。落とした場所のグループ（節の見出しなら「未分類」）にピン留めする。ピン留め済みで
+    ''' 別のグループにあるものは、そのグループへ動かす。フォルダかどうかは UI スレッドの外で属性を読んで決める。
     ''' </summary>
-    Private Sub SidebarTree_DragDrop(sender As Object, e As DragEventArgs) Handles SidebarTree.DragDrop
-        SetSidebarDropHighlight(Nothing)
-        Dim dragged As TreeNode = DraggedSidebarNode(e.Data)
-        If dragged IsNot Nothing Then
-            MoveSidebarNode(dragged, SidebarTree.GetNodeAt(SidebarTree.PointToClient(New Point(e.X, e.Y))))
-            Return
-        End If
+    Private Sub PinDroppedPaths(paths As IReadOnlyList(Of String), node As TreeNode)
         Dim pins As PinStore = _watchedPins
-        Dim paths As String() = TryCast(e.Data.GetData(DataFormats.FileDrop), String())
-        If pins Is Nothing OrElse paths Is Nothing OrElse paths.Length = 0 Then Return
-        Dim node As TreeNode = SidebarTree.GetNodeAt(SidebarTree.PointToClient(New Point(e.X, e.Y)))
-        If Not IsPinDropTarget(node) Then Return
+        If pins Is Nothing OrElse paths.Count = 0 Then Return
         Dim groupId As Long? = PinGroupIdOf(node)
-        Dim dropped As String() = paths
+        Dim dropped As String() = paths.ToArray()
         RunPinAction(
             Function(resolve)
                 Dim reader As New FileAttributesReader()
@@ -770,6 +723,11 @@ Partial Public Class ExplorerForm
         End If
         SidebarTree.SelectedNode = node
         Dim isGroup As Boolean = TryCast(node.Tag, SidebarGroup) IsNot Nothing
+        ' フォルダの項目への貼り付け（ピン・よく使う・最近使ったのフォルダ。リンク切れ・未接続を除く。02 §4.1。M4-158）
+        Dim pasteHere As Boolean = QuickAccessFolderEntry(node) IsNot Nothing
+        PasteSidebarMenuItem.Visible = pasteHere
+        PasteSidebarMenuSeparator.Visible = pasteHere
+        PasteSidebarMenuItem.Enabled = pasteHere AndAlso ClipboardCanPaste()
         ' 現在のフォルダのピン留めは、クイックアクセスの節のどこでも。フォルダ（Ctrl+N・Ctrl+T と同じ今のタブのフォルダ）と入れるグループ（右クリックした所）は、
         ' 開いたときに決めておく（開いている間に表示が替わっても、開いたときに見ていたフォルダを入れる。02 §4.2。M4-98）
         _menuCurrentFolder = If(inPins, TabFolder(), Nothing)

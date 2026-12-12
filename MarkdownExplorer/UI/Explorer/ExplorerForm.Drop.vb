@@ -7,7 +7,7 @@ Imports MarkdownExplorer.Platform
 
 ' エクスプローラウィンドウへのドロップ（02 §5.4 の「アプリへのドロップ」・§5.1・§5.6。04 §9・§14。M4-156）: 一覧（表示中のフォルダ・フォルダの行・zip の中の
 ' 表示）と、アドレスバーのパンくずの階層が、ほかのアプリ・アプリの中からのドラッグを、コピー・移動・ショートカットの作成として受ける。実体のないもの（メール
-' など）と画像も受ける（受け取りは ExplorerForm.Receive.vb）。サイドバー（M4-158）も同じ決まりを使う。XML コメントは ExplorerForm.vb の
+' など）と画像も受ける（受け取りは ExplorerForm.Receive.vb）。サイドバー（ExplorerForm.SidebarDrop.vb。M4-158）も同じ決まりを使う。XML コメントは ExplorerForm.vb の
 ' 側にだけ書く（部分クラスでは 1 つだけ）。
 Partial Public Class ExplorerForm
 
@@ -44,13 +44,21 @@ Partial Public Class ExplorerForm
     ''' <summary>落とすと入る先（ふだんのフォルダか、表示中の zip の中のフォルダ）。</summary>
     Private NotInheritable Class DropPlace
 
-        Friend Sub New(folder As String, zipFolder As ArchivePath)
+        ''' <summary>matchPath は、クイックアクセスの項目なら照合用の表記（folder は表示用の表記。M4-158）。</summary>
+        Friend Sub New(folder As String, zipFolder As ArchivePath, Optional matchPath As String = Nothing)
             Me.Folder = folder
             Me.ZipFolder = zipFolder
+            Me.MatchPath = matchPath
         End Sub
 
         ''' <summary>ふだんのフォルダ（整えたパス。zip の中なら Nothing）。</summary>
         Friend ReadOnly Property Folder As String
+
+        ''' <summary>
+        ''' クイックアクセス（ピン・よく使う・最近使った）の項目なら、照合用の表記（入れる前に、<see cref="Folder"/>〔表示用の表記〕が今も同じ場所を指すかを
+        ''' 確かめ、指さなければこちらへ入れる。02 §4.2、07 §1 #315）。ほかは Nothing。
+        ''' </summary>
+        Friend ReadOnly Property MatchPath As String
 
         ''' <summary>表示中の zip の中のフォルダ（ふだんのフォルダなら Nothing）。</summary>
         Friend ReadOnly Property ZipFolder As ArchivePath
@@ -223,7 +231,7 @@ Partial Public Class ExplorerForm
     End Function
 
     ''' <summary>
-    ''' place へ落とした（一覧・パンくず。サイドバーも M4-158 で使う。02 §5.4）。右ボタンでドラッグしたなら、動きをメニューで選ぶ。ファイルのコピー・移動・
+    ''' place へ落とした（一覧・パンくず・サイドバー〔M4-158〕。02 §5.4）。右ボタンでドラッグしたなら、動きをメニューで選ぶ。ファイルのコピー・移動・
     ''' ショートカットは、ドラッグを終えてから始める（DoDragDrop の中で始めない）。移動は、元のアプリが原本を消さないように「なし」を返して
     ''' <c>Performed DropEffect</c> にも「なし」を入れる（最適化した移動）。実体のないもの・画像は、元のアプリが落とした間にしか渡さないことがあるので、
     ''' ここで（UI スレッドで）読み取ってから、コピーを始める（いつもコピーと返す）。
@@ -249,20 +257,20 @@ Partial Public Class ExplorerForm
                         BeginInvoke(New MethodInvoker(Sub() AddFilesToZip(sources, zipFolder, moveRequested:=False)))
                     ElseIf effect = DragDropEffects.Move Then
                         DropPayload.ReportPerformedEffect(e.Data, DragDropEffects.None, AppServices.Log)
-                        BeginInvoke(New MethodInvoker(Sub() DropFiles(sources, place.Folder, move:=True)))
+                        BeginInvoke(New MethodInvoker(Sub() DropFiles(sources, place.Folder, place.MatchPath, move:=True)))
                     ElseIf effect = DragDropEffects.Copy Then
                         e.Effect = DragDropEffects.Copy
-                        BeginInvoke(New MethodInvoker(Sub() DropFiles(sources, place.Folder, move:=False)))
+                        BeginInvoke(New MethodInvoker(Sub() DropFiles(sources, place.Folder, place.MatchPath, move:=False)))
                     Else
                         e.Effect = DragDropEffects.Link
-                        BeginInvoke(New MethodInvoker(Sub() DropShortcuts(sources, place.Folder)))
+                        BeginInvoke(New MethodInvoker(Sub() DropShortcuts(sources, place.Folder, place.MatchPath)))
                     End If
                 Case DropPayloadKind.Virtual
                     e.Effect = DragDropEffects.Copy
-                    ReceiveVirtual(payload, place.Folder, fromClipboard:=False)
+                    ReceiveVirtual(payload, place.Folder, place.MatchPath, fromClipboard:=False)
                 Case DropPayloadKind.Image
                     e.Effect = DragDropEffects.Copy
-                    ReceiveImage(payload, place.Folder, fromClipboard:=False)
+                    ReceiveImage(payload, place.Folder, place.MatchPath, fromClipboard:=False)
             End Select
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Error, "落とした項目を受ける途中で想定外のエラー", ex)
@@ -303,9 +311,10 @@ Partial Public Class ExplorerForm
 
     ''' <summary>
     ''' 落としたファイル・フォルダ sources を、フォルダ target へコピー・移動する（02 §5.4。貼り付けと同じく OS のファイル操作で、索引に反映する）。入る先に
-    ''' 届かなければ（場所ごとの関所を通して UI スレッドの外で確かめる）何もせずに知らせる。
+    ''' 届かなければ（場所ごとの関所を通して UI スレッドの外で確かめる）何もせずに知らせる。matchPath はクイックアクセスの項目の照合用の表記
+    ''' （<see cref="ResolveDropFolderAsync"/>）。
     ''' </summary>
-    Private Async Sub DropFiles(sources As List(Of String), target As String, move As Boolean)
+    Private Async Sub DropFiles(sources As List(Of String), target As String, matchPath As String, move As Boolean)
         Dim holding As Boolean = False
         Try
             If IsDisposed Then Return
@@ -316,6 +325,7 @@ Partial Public Class ExplorerForm
             ' 確かめている間も、ほかのファイル操作を始めない
             _fileOperationRunning = True
             holding = True
+            target = Await ResolveDropFolderAsync(target, matchPath)
             If Not Await CheckShortcutFolderAsync(target, CancellationToken.None) Then Return
             Dim plan As PastePlan = PastePlan.Create(sources, target, move)
             Select Case plan.Problem
@@ -366,16 +376,31 @@ Partial Public Class ExplorerForm
     ''' 落としたファイル・フォルダ sources のショートカットを、フォルダ target に作る（02 §5.4。項目の「ショートカットの作成」と同じ作り方。書けなくても
     ''' デスクトップには回さない）。フォルダかどうかは、UI スレッドの外で確かめる。
     ''' </summary>
-    Private Async Sub DropShortcuts(sources As List(Of String), target As String)
+    Private Async Sub DropShortcuts(sources As List(Of String), target As String, matchPath As String)
         Try
             Dim items As List(Of ShortcutSource) = Await Task.Run(Function() sources.Select(Function(source) New ShortcutSource(source, IsExistingFolder(source))).ToList())
+            Dim folder As String = Await ResolveDropFolderAsync(target, matchPath)
             If IsDisposed Then Return
-            CreateShortcuts(items, target, offerDesktop:=False)
+            CreateShortcuts(items, folder, offerDesktop:=False)
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Error, "落とした項目のショートカットを作る途中で想定外のエラー: " & target, ex)
             If Not IsDisposed Then MessageLabel.Text = "ショートカットを作れませんでした（ログを確認してください）"
         End Try
     End Sub
+
+    ''' <summary>
+    ''' 入る先 target（クイックアクセスの項目なら表示用の表記）を決める（02 §4.2: 移るときと同じく、今も照合用の表記 matchPath と同じ場所を指すかを確かめ、
+    ''' 指さなければ matchPath。確かめは UI スレッドの外で）。matchPath が Nothing なら target のまま。
+    ''' </summary>
+    Private Shared Async Function ResolveDropFolderAsync(target As String, matchPath As String) As Task(Of String)
+        If matchPath Is Nothing Then Return target
+        Dim chosen As String = FolderPath.Normalize(Await AppServices.ChooseOpenPathAsync(target, matchPath))
+        If chosen Is Nothing Then Return target
+        If Not String.Equals(chosen, target, StringComparison.OrdinalIgnoreCase) Then
+            AppServices.Log.Write(LogLevel.Info, "表示用の表記が別の場所を指すので、照合用の表記へ入れる: " & target & " → " & chosen)
+        End If
+        Return chosen
+    End Function
 
     ''' <summary>path がフォルダか（長いパスでも確かめられるように <c>\\?\</c> を付けて調べる。絶対パスでなければ False）。UI スレッドの外で呼ぶ。</summary>
     Private Shared Function IsExistingFolder(path As String) As Boolean
@@ -392,21 +417,29 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private Sub ScrollListAtEdge(point As Point)
         If Not ItemList.IsHandleCreated OrElse ItemList.VirtualListSize = 0 Then Return
-        Dim now As DateTime = DateTime.UtcNow
-        If Math.Abs((now - _dropScrollTime).TotalMilliseconds) < DropScrollInterval Then Return
         Dim top As ListViewItem = ItemList.TopItem
         If top Is Nothing Then Return
-        Dim rowHeight As Integer = Math.Max(top.Bounds.Height, 1)
+        ScrollAtEdge(ItemList, point, top.Bounds.Top, top.Bounds.Height)
+    End Sub
+
+    ''' <summary>
+    ''' control（一覧・サイドバー）の上端（top から）・下端の margin の中へ寄せている間、<see cref="DropScrollInterval"/> ごとに 1 行ずつ送る（WM_VSCROLL。
+    ''' 02 §4.1・§5.4）。
+    ''' </summary>
+    Private Sub ScrollAtEdge(control As Control, point As Point, top As Integer, margin As Integer)
+        If Not control.IsHandleCreated OrElse margin <= 0 Then Return
         Dim down As Boolean
-        If point.Y >= top.Bounds.Top AndAlso point.Y < top.Bounds.Top + rowHeight Then
+        If point.Y >= top AndAlso point.Y < top + margin Then
             down = False
-        ElseIf point.Y < ItemList.ClientSize.Height AndAlso point.Y >= ItemList.ClientSize.Height - rowHeight Then
+        ElseIf point.Y < control.ClientSize.Height AndAlso point.Y >= control.ClientSize.Height - margin Then
             down = True
         Else
             Return
         End If
+        Dim now As DateTime = DateTime.UtcNow
+        If Math.Abs((now - _dropScrollTime).TotalMilliseconds) < DropScrollInterval Then Return
         _dropScrollTime = now
-        NativeMethods.ScrollLine(ItemList.Handle, down)
+        NativeMethods.ScrollLine(control.Handle, down)
     End Sub
 
     ''' <summary>一覧で入る先として強調する行を row にする（-1 で外す。前の行と新しい行を描き直す）。</summary>
@@ -465,6 +498,8 @@ Partial Public Class ExplorerForm
     Private Sub EndDropOver()
         SetListDropHighlight(-1)
         SetBreadcrumbDropHighlight(Nothing)
+        SetSidebarDropHighlight(Nothing)
+        _dropHoverNode = Nothing
         RestoreDropMessage()
         _dropPayload = Nothing
     End Sub

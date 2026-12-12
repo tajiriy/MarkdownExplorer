@@ -933,8 +933,8 @@ Public Class ExplorerForm
             GoBack()
             Return True
         End If
-        ' ファイル操作のキー（一覧にフォーカスがあるときだけ。03 §5。M3-13〜）
-        Dim fileAction As MethodInvoker = ListFileOperationKeyAction(keyData)
+        ' ファイル操作のキー（一覧と、サイドバーのフォルダの項目にフォーカスがあるときだけ。03 §5。M3-13〜・M4-158）
+        Dim fileAction As MethodInvoker = If(ListFileOperationKeyAction(keyData), SidebarFileOperationKeyAction(keyData))
         If fileAction IsNot Nothing Then
             fileAction()
             Return True

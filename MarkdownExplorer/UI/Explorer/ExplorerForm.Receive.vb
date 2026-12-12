@@ -23,9 +23,9 @@ Partial Public Class ExplorerForm
 
     ''' <summary>
     ''' クリップボードにファイルがないときの貼り付け（02 §5.4。M4-157）: data（クリップボードの中身）の実体のないもの・画像を、フォルダ target に作る。文字も
-    ''' あるときは画像として扱わない（Excel のセルのコピーなど。07 §1 の 419）。
+    ''' あるときは画像として扱わない（Excel のセルのコピーなど。07 §1 の 419）。matchPath はクイックアクセスの項目の照合用の表記（M4-158）。
     ''' </summary>
-    Private Sub PasteReceived(data As IDataObject, target As String)
+    Private Sub PasteReceived(data As IDataObject, target As String, matchPath As String)
         Dim folder As String = FolderPath.Normalize(target)
         If folder Is Nothing Then
             MessageLabel.Text = "ここには貼り付けられません"
@@ -35,9 +35,9 @@ Partial Public Class ExplorerForm
         Try
             Dim payload As DropPayload = InspectDrop(data)
             If payload.Kind = DropPayloadKind.Virtual Then
-                ReceiveVirtual(payload, folder, fromClipboard:=True)
+                ReceiveVirtual(payload, folder, matchPath, fromClipboard:=True)
             ElseIf payload.Kind = DropPayloadKind.Image AndAlso Not payload.HasText Then
-                ReceiveImage(payload, folder, fromClipboard:=True)
+                ReceiveImage(payload, folder, matchPath, fromClipboard:=True)
             Else
                 MessageLabel.Text = "貼り付けるファイルがありません"
             End If
@@ -51,8 +51,9 @@ Partial Public Class ExplorerForm
     ''' 実体のないもの（メール・添付ファイル・ブラウザの画像など）を、一時フォルダへ書き出してから、フォルダ target へのコピーを始める（02 §5.4）。書き出しは、
     ''' 元のアプリが落とした間にしか渡さないことがあるので、DragDrop・貼り付けの中（UI スレッド）で行い、その間は待ちのカーソルを出す（04 §14）。
     ''' fromClipboard は貼り付けか（クリップボードからは中身を渡さないことがある〔技術検証 T12〕ので、どれも読めなければ「クリップボードの中身を読めませんでした」）。
+    ''' matchPath はクイックアクセスの項目の照合用の表記（M4-158）。
     ''' </summary>
-    Private Sub ReceiveVirtual(payload As DropPayload, target As String, fromClipboard As Boolean)
+    Private Sub ReceiveVirtual(payload As DropPayload, target As String, matchPath As String, fromClipboard As Boolean)
         Dim runTemp As String = AppServices.RunTempFolder
         If runTemp Is Nothing Then Return
         Dim what As String = If(fromClipboard, "クリップボードの項目", "落とした項目")
@@ -92,7 +93,7 @@ Partial Public Class ExplorerForm
         Dim items As New List(Of String)(written.TopLevel)
         Try
             ' ドロップでは、DoDragDrop の中で始めない
-            BeginInvoke(New MethodInvoker(Sub() CopyReceivedItems(items, target, temp, skipped)))
+            BeginInvoke(New MethodInvoker(Sub() CopyReceivedItems(items, target, matchPath, temp, skipped)))
         Catch ex As InvalidOperationException
             ' ウィンドウのハンドルがない（閉じた）。書き出した分を消す
             AppServices.Log.Write(LogLevel.Info, "閉じたので、受け取った項目をコピーしなかった: " & temp, ex)
@@ -102,9 +103,10 @@ Partial Public Class ExplorerForm
 
     ''' <summary>
     ''' 画像（名前のないもの）を、「yyyyMMdd-HHmmss.png」（落とした・貼り付けた時刻）でフォルダ target に作る（02 §5.4）。画像のデータは、ここ（DragDrop・
-    ''' 貼り付けの中）で読み取る。名前を決めて PNG に書くのと、入る先へのコピーは後から。fromClipboard は貼り付けか（知らせの言い方だけ）。
+    ''' 貼り付けの中）で読み取る。名前を決めて PNG に書くのと、入る先へのコピーは後から。fromClipboard は貼り付けか（知らせの言い方だけ）。matchPath は
+    ''' クイックアクセスの項目の照合用の表記（M4-158）。
     ''' </summary>
-    Private Sub ReceiveImage(payload As DropPayload, target As String, fromClipboard As Boolean)
+    Private Sub ReceiveImage(payload As DropPayload, target As String, matchPath As String, fromClipboard As Boolean)
         Dim time As DateTime = DateTime.Now
         Dim failed As String = If(fromClipboard, "クリップボードの画像を読めませんでした", "落とした画像を受け取れませんでした")
         Dim image As DroppedImage
@@ -126,14 +128,14 @@ Partial Public Class ExplorerForm
             MessageLabel.Text = failed
             Return
         End If
-        BeginInvoke(New MethodInvoker(Sub() SaveReceivedImage(image, target, time)))
+        BeginInvoke(New MethodInvoker(Sub() SaveReceivedImage(image, target, matchPath, time)))
     End Sub
 
     ''' <summary>
     ''' 受け取った画像 image を PNG にして、フォルダ target に「yyyyMMdd-HHmmss.png」（time の日時。同じ名前があれば「 (2)」…）で作る（02 §5.4）。一時フォルダに
     ''' 書いてから、OS のファイル操作でコピーする。名前を決めるのと PNG にするのは UI スレッドの外で。入る先に届かなければ何もせずに知らせる。
     ''' </summary>
-    Private Async Sub SaveReceivedImage(image As DroppedImage, target As String, time As DateTime)
+    Private Async Sub SaveReceivedImage(image As DroppedImage, target As String, matchPath As String, time As DateTime)
         Dim runTemp As String = AppServices.RunTempFolder
         If runTemp Is Nothing OrElse IsDisposed Then Return
         Dim temp As String = DropPayload.NewTempFolder(runTemp)
@@ -145,6 +147,7 @@ Partial Public Class ExplorerForm
             End If
             _fileOperationRunning = True
             holding = True
+            target = Await ResolveDropFolderAsync(target, matchPath)
             If Not Await CheckShortcutFolderAsync(target, CancellationToken.None) Then Return
             Dim file As String = Await Task.Run(
                 Function()
@@ -180,7 +183,7 @@ Partial Public Class ExplorerForm
     ''' 受け取って一時フォルダ temp に書き出した items を、フォルダ target へコピーする（02 §5.4）。skipped は受け取れなかった項目の数（知らせに足す）。入る先に
     ''' 届かなければ何もせずに知らせる。コピーを終えたら（取り消し・失敗でも）一時フォルダを消す。
     ''' </summary>
-    Private Async Sub CopyReceivedItems(items As List(Of String), target As String, temp As String, skipped As Integer)
+    Private Async Sub CopyReceivedItems(items As List(Of String), target As String, matchPath As String, temp As String, skipped As Integer)
         Dim holding As Boolean = False
         Try
             If IsDisposed Then Return
@@ -190,6 +193,7 @@ Partial Public Class ExplorerForm
             End If
             _fileOperationRunning = True
             holding = True
+            target = Await ResolveDropFolderAsync(target, matchPath)
             If Not Await CheckShortcutFolderAsync(target, CancellationToken.None) Then Return
             _fileOperationRunning = False
             holding = False

@@ -105,7 +105,7 @@ Partial Public Class ExplorerForm
     ''' 表示には貼り付けない（どこへ貼り付けるかが見えないため）。切り取りを貼り付け終えたら、クリップボードを空にする（もう元の場所にないため）。
     ''' クリップボードにファイルがなく、実体のないもの（メールなど）・画像があれば、そのファイルを作る（M4-157。zip の中へはファイルだけ）。
     ''' </summary>
-    Private Async Sub PasteFiles()
+    Private Sub PasteFiles()
         If FileOperationBusy() OrElse IsDisposed Then Return
         If IsShowingResults Then
             MessageLabel.Text = "検索結果には貼り付けられません"
@@ -122,6 +122,15 @@ Partial Public Class ExplorerForm
             MessageLabel.Text = "ここには貼り付けられません"
             Return
         End If
+        PasteInto(target, Nothing)
+    End Sub
+
+    ''' <summary>
+    ''' クリップボードのファイル（なければ実体のないもの・画像）を、フォルダ target へ貼り付ける（<see cref="PasteFiles"/> と、サイドバーのクイックアクセスの
+    ''' フォルダの項目への貼り付け。02 §4.1・§5.4。M4-158）。matchPath は、クイックアクセスの項目なら照合用の表記（target は表示用の表記。入れる前に、今も
+    ''' 同じ場所を指すかを確かめる）。
+    ''' </summary>
+    Private Async Sub PasteInto(target As String, matchPath As String)
         Dim data As IDataObject
         Dim files As ClipboardFiles
         Try
@@ -135,8 +144,18 @@ Partial Public Class ExplorerForm
         End Try
         If files Is Nothing Then
             ' ファイルがなければ、実体のないもの・画像を作る（02 §5.4。M4-157）
-            PasteReceived(data, target)
+            PasteReceived(data, target, matchPath)
             Return
+        End If
+        If matchPath IsNot Nothing Then
+            ' 確かめている間も、ほかのファイル操作を始めない
+            _fileOperationRunning = True
+            Try
+                target = Await ResolveDropFolderAsync(target, matchPath)
+            Finally
+                _fileOperationRunning = False
+            End Try
+            If IsDisposed Then Return
         End If
         Dim plan As PastePlan = PastePlan.Create(files.Paths, target, files.Move)
         Select Case plan.Problem

@@ -121,6 +121,8 @@ Partial Class ExplorerForm
         Me.ExportPinsMenuItem = New System.Windows.Forms.ToolStripMenuItem()
         Me.ImportPinsMenuItem = New System.Windows.Forms.ToolStripMenuItem()
         Me.PinCurrentFolderMenuItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.PasteSidebarMenuItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.PasteSidebarMenuSeparator = New System.Windows.Forms.ToolStripSeparator()
         Me.ToolbarPanel.SuspendLayout()
         Me.AddressBarPanel.SuspendLayout()
         Me.BreadcrumbToolStrip.SuspendLayout()
@@ -736,9 +738,21 @@ Partial Class ExplorerForm
         '
         'SidebarMenu
         '
-        Me.SidebarMenu.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.PinCurrentFolderMenuItem, Me.NewGroupMenuItem, Me.RenameGroupMenuItem, Me.AliasMenuItem, Me.MoveToGroupMenuItem, Me.RelinkMenuItem, Me.DeleteGroupMenuItem, Me.UnpinMenuItem, Me.PinTransferMenuSeparator, Me.ExportPinsMenuItem, Me.ImportPinsMenuItem, Me.FrequentAllMenuItem, Me.FrequentFoldersMenuItem, Me.FrequentFilesMenuItem, Me.FrequentMenuSeparator, Me.RecentAllMenuItem, Me.RecentFoldersMenuItem, Me.RecentFilesMenuItem, Me.RecentMenuSeparator, Me.PinEntryMenuItem, Me.HideFrequentMenuItem, Me.RemoveRecentMenuItem, Me.ClearRecentMenuItem})
+        Me.SidebarMenu.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.PasteSidebarMenuItem, Me.PasteSidebarMenuSeparator, Me.PinCurrentFolderMenuItem, Me.NewGroupMenuItem, Me.RenameGroupMenuItem, Me.AliasMenuItem, Me.MoveToGroupMenuItem, Me.RelinkMenuItem, Me.DeleteGroupMenuItem, Me.UnpinMenuItem, Me.PinTransferMenuSeparator, Me.ExportPinsMenuItem, Me.ImportPinsMenuItem, Me.FrequentAllMenuItem, Me.FrequentFoldersMenuItem, Me.FrequentFilesMenuItem, Me.FrequentMenuSeparator, Me.RecentAllMenuItem, Me.RecentFoldersMenuItem, Me.RecentFilesMenuItem, Me.RecentMenuSeparator, Me.PinEntryMenuItem, Me.HideFrequentMenuItem, Me.RemoveRecentMenuItem, Me.ClearRecentMenuItem})
         Me.SidebarMenu.Name = "SidebarMenu"
-        Me.SidebarMenu.Size = New System.Drawing.Size(325, 302)
+        Me.SidebarMenu.Size = New System.Drawing.Size(325, 330)
+        '
+        'PasteSidebarMenuItem
+        '
+        Me.PasteSidebarMenuItem.Name = "PasteSidebarMenuItem"
+        Me.PasteSidebarMenuItem.ShortcutKeyDisplayString = "Ctrl+V"
+        Me.PasteSidebarMenuItem.Size = New System.Drawing.Size(324, 22)
+        Me.PasteSidebarMenuItem.Text = "貼り付け"
+        '
+        'PasteSidebarMenuSeparator
+        '
+        Me.PasteSidebarMenuSeparator.Name = "PasteSidebarMenuSeparator"
+        Me.PasteSidebarMenuSeparator.Size = New System.Drawing.Size(321, 6)
         '
         'PinCurrentFolderMenuItem
         '
@@ -1083,4 +1097,6 @@ Partial Class ExplorerForm
     Friend WithEvents SidebarButtonSeparator As System.Windows.Forms.ToolStripSeparator
     Friend WithEvents PinCurrentFolderMenuItem As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents ClickRenameTimer As System.Windows.Forms.Timer
+    Friend WithEvents PasteSidebarMenuItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents PasteSidebarMenuSeparator As System.Windows.Forms.ToolStripSeparator
 End Class
