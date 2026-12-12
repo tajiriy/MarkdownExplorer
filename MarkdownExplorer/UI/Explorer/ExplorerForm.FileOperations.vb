@@ -26,6 +26,17 @@ Partial Public Class ExplorerForm
     ''' <summary>一覧にフォーカスがあるときのファイル操作のキー（03 §5 の「一覧にフォーカスがあるときだけ」）。当てはまらなければ Nothing。</summary>
     Private Function ListFileOperationKeyAction(keyData As Keys) As MethodInvoker
         If Not ActivePane.List.Focused Then Return Nothing
+        ' 候補表示では、Delete は候補から外す。ファイルを変えるキーは効かせず、わけを出す（慣れたキーで、よく使う場所を誤って変えないように。右クリックの
+        ' メニューからはできる。02 §3.1。07 §4 の 12・07 §1 の 434。M4-190）
+        If ActivePane.ShowingCandidates Then
+            Select Case keyData
+                Case Keys.Delete
+                    Dim pane As ExplorerPane = ActivePane
+                    Return Sub() RemoveSelectedCandidates(pane)
+                Case Keys.Control Or Keys.D, Keys.Shift Or Keys.Delete, Keys.F2, Keys.Control Or Keys.X
+                    Return Sub() MessageLabel.Text = CandidateFileKeyNotice
+            End Select
+        End If
         Select Case keyData
             Case Keys.Delete, Keys.Control Or Keys.D
                 ' ごみ箱へ移動（確かめを出すかは OS の設定に従う。02 §5.4、05 §3 の Q16。M3-13）

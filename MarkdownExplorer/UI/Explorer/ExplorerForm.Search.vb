@@ -1715,6 +1715,106 @@ Partial Public Class ExplorerForm
         ScheduleSelectionUpdate()
     End Sub
 
+    ''' <summary>候補表示の欄の見出し（02 §3.1。Delete で外すときに、行の欄を見出しで見分ける。M4-190）。</summary>
+    Private Const FrequentCandidatesHeader As String = "よく使う"
+    Private Const RecentCandidatesHeader As String = "最近使った"
+
+    ''' <summary>候補表示で、ファイルを変えるキー（Ctrl+D・Shift+Delete・F2・Ctrl+X）を押したときの知らせ（02 §3.1。M4-190）。</summary>
+    Private Const CandidateFileKeyNotice As String = "候補表示では、ファイルを消す・名前を変える・切り取ることはできません（Delete は候補から外します）"
+
+    ''' <summary>候補表示の rows の index の行が入っている欄の見出し（<see cref="FrequentCandidatesHeader"/>・<see cref="RecentCandidatesHeader"/>。どちらでもなければ Nothing）。</summary>
+    Private Shared Function CandidateSectionOf(rows As List(Of SearchResultRow), index As Integer) As String
+        For i As Integer = index - 1 To 0 Step -1
+            If rows(i).Kind <> SearchRowKind.Header Then Continue For
+            Dim title As String = rows(i).Name
+            Return If(title = FrequentCandidatesHeader OrElse title = RecentCandidatesHeader, title, Nothing)
+        Next
+        Return Nothing
+    End Function
+
+    ''' <summary>
+    ''' 候補表示で選んでいる候補を外す（Delete・右クリックの「候補から外す」。02 §3.1。07 §4 の 12。M4-190）。よく使うの欄の項目はよく使うから外し、
+    ''' 最近使ったの欄の項目は履歴から消す（サイドバーの同じ節と同じ。ファイルは消さない。見つからない・未接続の行も外せる）。1 つなら確かめず、
+    ''' 2 つ以上なら確かめる（既定は「いいえ」）。app.db には UI スレッドの外で書き、外した最後の項目の次の項目（なければ前の項目）を選んで候補を作り直す。
+    ''' </summary>
+    Private Async Sub RemoveSelectedCandidates(pane As ExplorerPane)
+        If IsDisposed OrElse Not pane.ShowingCandidates Then Return
+        Dim usage As UsageStore = _watchedUsage
+        Dim recent As RecentStore = _watchedRecent
+        Dim rows As List(Of SearchResultRow) = pane.ResultRows
+        ' 外す行（よく使うの欄なら True）
+        Dim targets As New List(Of Tuple(Of SearchResultRow, Boolean))()
+        Dim removedIndices As New List(Of Integer)()
+        For Each index As Integer In pane.List.SelectedIndices
+            If index >= rows.Count OrElse rows(index).Kind <> SearchRowKind.Item Then Continue For
+            Dim section As String = CandidateSectionOf(rows, index)
+            Dim frequent As Boolean = section = FrequentCandidatesHeader
+            If (frequent AndAlso usage Is Nothing) OrElse (Not frequent AndAlso (section Is Nothing OrElse recent Is Nothing)) Then Continue For
+            targets.Add(Tuple.Create(rows(index), frequent))
+            removedIndices.Add(index)
+        Next
+        If targets.Count = 0 Then Return
+        Dim frequentCount As Integer = targets.Where(Function(target) target.Item2).Count()
+        Dim recentCount As Integer = targets.Count - frequentCount
+        If targets.Count >= 2 Then
+            ' Ctrl+A で全部を選んで押したときに、戻せない履歴の削除をまとめて行わないように
+            Dim question As String = String.Format(Globalization.CultureInfo.CurrentCulture,
+                                                   "{0:N0} 件を候補から外します（よく使うから外す {1:N0} 件・最近使った履歴から削除 {2:N0} 件。ファイルは消しません）。" & vbCrLf & "よろしいですか？",
+                                                   targets.Count, frequentCount, recentCount)
+            If MessageBox.Show(Me, question, "候補から外す", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) <> DialogResult.Yes Then Return
+        End If
+        ' 作り直した後に選ぶ項目: 外した最後の項目の次（見出しは飛ばす）。なければ前の項目
+        Dim last As Integer = removedIndices.Max()
+        Dim nextPath As String = Nothing
+        For i As Integer = last + 1 To rows.Count - 1
+            If rows(i).Kind = SearchRowKind.Item AndAlso Not removedIndices.Contains(i) Then
+                nextPath = rows(i).FullPath
+                Exit For
+            End If
+        Next
+        If nextPath Is Nothing Then
+            For i As Integer = last - 1 To 0 Step -1
+                If rows(i).Kind = SearchRowKind.Item AndAlso Not removedIndices.Contains(i) Then
+                    nextPath = rows(i).FullPath
+                    Exit For
+                End If
+            Next
+        End If
+        Try
+            Dim done As Tuple(Of Integer, Integer) = Await Task.Run(
+                Function()
+                    Dim hidden As Integer = 0
+                    Dim deleted As Integer = 0
+                    For Each target As Tuple(Of SearchResultRow, Boolean) In targets
+                        If target.Item2 Then
+                            If usage.SetHidden(target.Item1.FullPath, True) Then hidden += 1
+                        ElseIf recent.Remove(target.Item1.FullPath) Then
+                            deleted += 1
+                        End If
+                    Next
+                    Return Tuple.Create(hidden, deleted)
+                End Function)
+            If IsDisposed Then Return
+            If targets.Count = 1 Then
+                Dim target As Tuple(Of SearchResultRow, Boolean) = targets(0)
+                Dim display As String = If(target.Item1.DisplayPath, target.Item1.FullPath)
+                If target.Item2 Then
+                    MessageLabel.Text = If(done.Item1 > 0, "よく使うから外しました: ", "よく使うに見つからないので、外しませんでした: ") & display
+                Else
+                    MessageLabel.Text = If(done.Item2 > 0, "最近使ったから削除しました: ", "最近使ったに見つからないので、削除しませんでした: ") & display
+                End If
+            Else
+                MessageLabel.Text = String.Format(Globalization.CultureInfo.CurrentCulture, "候補から {0:N0} 件を外しました（よく使うから外す {1:N0} 件・最近使った履歴から削除 {2:N0} 件）",
+                                                  done.Item1 + done.Item2, done.Item1, done.Item2)
+            End If
+        Catch ex As Exception
+            AppServices.Log.Write(LogLevel.Warning, "候補から外せなかった", ex)
+            If Not IsDisposed Then MessageLabel.Text = "候補から外せませんでした（" & ex.Message & "）"
+        End Try
+        ' 外せなかったときも、今の並びに作り直す（ほかのウィンドウで消していたなど）。作っている間に入力が始まっていたら、ShowCandidates が出さない
+        If Not IsDisposed AndAlso pane.ShowingCandidates Then ShowCandidates(pane, nextPath)
+    End Sub
+
     ''' <summary>検索結果・候補で選んでいる項目のパス（なければ Nothing）。</summary>
     Private Function SelectedResultPath(pane As ExplorerPane) As String
         If Not pane.IsShowingResults OrElse pane.List.SelectedIndices.Count = 0 Then Return Nothing
@@ -1745,7 +1845,7 @@ Partial Public Class ExplorerForm
             For i As Integer = 0 To rows.Count - 1
                 If candidates(i).Section <> section Then Continue For
                 If Not added Then
-                    result.Add(SearchResultRow.Header(If(section = CandidateSection.Frequent, "よく使う", "最近使った")))
+                    result.Add(SearchResultRow.Header(If(section = CandidateSection.Frequent, FrequentCandidatesHeader, RecentCandidatesHeader)))
                     added = True
                 End If
                 result.Add(rows(i))

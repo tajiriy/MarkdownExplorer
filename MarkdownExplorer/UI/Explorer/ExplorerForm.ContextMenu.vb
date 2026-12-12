@@ -576,20 +576,26 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private Function EditMenuItems(paths As List(Of String), selected As List(Of String)) As List(Of AppMenuItem)
         Dim canOperate As Boolean = paths.Count > 0
-        Dim items As New List(Of AppMenuItem) From {
-            New AppMenuItem("切り取り" & vbTab & "Ctrl+X", Sub() CopySelection(cut:=True), canOperate),
-            New AppMenuItem("コピー" & vbTab & "Ctrl+C", Sub() CopySelection(cut:=False), canOperate)}
+        ' 候補表示では、先頭に「候補から外す」を足し、キーの効かない削除・名前の変更・切り取りにはキーを添えない（02 §5.5。07 §1 の 434。M4-190）
+        Dim candidates As Boolean = ActivePane.ShowingCandidates
+        Dim items As New List(Of AppMenuItem)()
+        If candidates Then
+            Dim pane As ExplorerPane = ActivePane
+            items.Add(New AppMenuItem("候補から外す" & vbTab & "Delete", Sub() RemoveSelectedCandidates(pane), selected.Count > 0))
+        End If
+        items.Add(New AppMenuItem("切り取り" & If(candidates, "", vbTab & "Ctrl+X"), Sub() CopySelection(cut:=True), canOperate))
+        items.Add(New AppMenuItem("コピー" & vbTab & "Ctrl+C", Sub() CopySelection(cut:=False), canOperate))
         If CurrentTab.Panes.Count >= 2 Then
             items.Add(New AppMenuItem("ほかのペインへコピー", OtherPaneMenuItems(paths, move:=False)))
             items.Add(New AppMenuItem("ほかのペインへ移動", OtherPaneMenuItems(paths, move:=True)))
         End If
         If IsSameParentSelection(paths, selected) Then items.Add(New AppMenuItem("ショートカットの作成", AddressOf CreateShortcutsForSelection))
-        items.Add(New AppMenuItem("削除" & vbTab & "Delete", Sub() DeleteSelection(toRecycleBin:=True), canOperate))
+        items.Add(New AppMenuItem("削除" & If(candidates, "", vbTab & "Delete"), Sub() DeleteSelection(toRecycleBin:=True), canOperate))
         If selected.Count = 1 Then
             Dim isFolder As Boolean
             Dim renamable As Boolean = RenameCandidateAt(ActivePane, FocusedSelectedIndex(ActivePane), isFolder) IsNot Nothing
             ' メニューが閉じてから編集を始める
-            items.Add(New AppMenuItem("名前の変更" & vbTab & "F2", Sub() BeginInvoke(New MethodInvoker(Sub() BeginRename(ActivePane))), renamable))
+            items.Add(New AppMenuItem("名前の変更" & If(candidates, "", vbTab & "F2"), Sub() BeginInvoke(New MethodInvoker(Sub() BeginRename(ActivePane))), renamable))
         End If
         Return items
     End Function
