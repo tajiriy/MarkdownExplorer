@@ -22,24 +22,12 @@ Partial Public Class ExplorerForm
         Body
     End Enum
 
-    ''' <summary>今の一覧の列。</summary>
-    Private _listColumns As ListColumns = ListColumns.Folder
-
     ''' <summary>本文検索を走らせるもの（新しい入力で前の検索を取り消す）と、抜粋を作るもの。</summary>
     Private ReadOnly _fullTextRunner As New LatestTaskRunner()
     Private ReadOnly _snippetRunner As New LatestTaskRunner()
 
-    ''' <summary>一覧に出している本文検索の結果のクエリ（抜粋を作るのに使う。本文検索の結果を出していなければ Nothing）。</summary>
-    Private _shownFullTextQuery As FullTextQuery
-
-    ''' <summary>抜粋がまだなく、一覧が描こうとした行（抜粋を作るのを待っている行）。</summary>
-    Private ReadOnly _snippetWanted As New HashSet(Of SearchResultRow)()
-
     ''' <summary>本文索引のサービスが始まるのを待っている入力があるか（始まったら同じクエリで検索する）。</summary>
     Private _searchWaitingForFullText As Boolean
-
-    ''' <summary>本文検索の結果の上に出した「本文索引を作成中」の知らせの行（取り込みが進んだら書き直し、終われば消す。なければ Nothing）。</summary>
-    Private _fullTextProgressRow As SearchResultRow
 
     ''' <summary>本文索引の進み具合の表示を直す予定がある（続けて届く知らせを間引く）。</summary>
     Private _fullTextStatusPending As Integer
@@ -60,8 +48,8 @@ Partial Public Class ExplorerForm
     ''' 順で作るので、その順を保つ）。幅はデザイナの並びでの位置に覚えた値で、表示の順は列の組み合わせごとに決める。
     ''' </summary>
     Private Sub ApplyListColumns(layout As ListColumns)
-        If layout = _listColumns Then Return
-        _listColumns = layout
+        If layout = _pane.ShownColumns Then Return
+        _pane.ShownColumns = layout
         Dim wanted As ColumnHeader()
         Dim order As ColumnHeader()
         Select Case layout
@@ -82,8 +70,8 @@ Partial Public Class ExplorerForm
             Next
             For Each column As ColumnHeader In wanted.Skip(1)
                 ItemList.Columns.Add(column)
-                Dim slot As Integer = Array.IndexOf(_designerColumns, column)
-                If slot >= 0 AndAlso slot < _logicalColumnWidths.Length Then column.Width = ToDevice(_logicalColumnWidths(slot))
+                Dim slot As Integer = Array.IndexOf(_pane.DesignerColumns, column)
+                If slot >= 0 AndAlso slot < _pane.LogicalColumnWidths.Length Then column.Width = ToDevice(_pane.LogicalColumnWidths(slot))
             Next
             For i As Integer = 0 To order.Length - 1
                 order(i).DisplayIndex = i
@@ -106,7 +94,7 @@ Partial Public Class ExplorerForm
                 Case SearchRowStatus.Unavailable
                     Return "未接続"
                 Case SearchRowStatus.RootUnavailable
-                    Return If(_showingCandidates, "未接続", FormatResultTime(row))
+                    Return If(_pane.ShowingCandidates, "未接続", FormatResultTime(row))
                 Case Else
                     Return FormatResultTime(row)
             End Select
@@ -137,7 +125,7 @@ Partial Public Class ExplorerForm
     Private Sub CancelSnippets()
         SnippetTimer.Stop()
         _snippetRunner.Cancel()
-        _snippetWanted.Clear()
+        _pane.SnippetWanted.Clear()
     End Sub
 
     ''' <summary>
@@ -156,9 +144,9 @@ Partial Public Class ExplorerForm
         CancelSnippets()
         _searchWaitingForFullText = False
         ' 本文検索の結果にはサイズの列がないので、名前検索でサイズ順にしていたら関連度順に戻す（並べ方の表示と食い違わないように）
-        If _resultSortColumn = SearchSortColumn.Size Then
-            _resultSortColumn = SearchSortColumn.Relevance
-            _resultSortDescending = False
+        If _pane.ResultSortBy = SearchSortColumn.Size Then
+            _pane.ResultSortBy = SearchSortColumn.Relevance
+            _pane.ResultSortDescending = False
         End If
         Dim service As IndexService = AppServices.Index
         Dim store As IndexStore = If(service Is Nothing, Nothing, service.Store)
@@ -190,8 +178,8 @@ Partial Public Class ExplorerForm
             .Scope = scope,
             .ScopeChildrenOnly = rangeKind = SearchScope.Children,
             .Limit = AppServices.Settings.Search.ResultLimit,
-            .SortColumn = _resultSortColumn,
-            .SortDescending = _resultSortDescending,
+            .SortColumn = _pane.ResultSortBy,
+            .SortDescending = _pane.ResultSortDescending,
             .QuickAccess = quickAccess,
             .UnavailableRoots = service.GetUnavailableRootIds(),
             .Target = target,
@@ -241,12 +229,12 @@ Partial Public Class ExplorerForm
         If notice Is Nothing AndAlso Not hasFullTextRoots Then notice = "本文索引が ON のルートがありません（設定の索引で、ルートの本文索引を ON にできます）。"
         If notice Is Nothing Then notice = FullTextScopeNotice(result.Coverage)
         If notice IsNot Nothing Then notices.Add(SearchResultRow.Header(notice))
-        _fullTextProgressRow = Nothing
+        _pane.FullTextProgressRow = Nothing
         If hasFullTextRoots AndAlso progress.IsBusy Then
-            _fullTextProgressRow = SearchResultRow.Header(ProgressNotice(progress))
-            notices.Add(_fullTextProgressRow)
+            _pane.FullTextProgressRow = SearchResultRow.Header(ProgressNotice(progress))
+            notices.Add(_pane.FullTextProgressRow)
         End If
-        _shownFullTextQuery = query
+        _pane.ShownFullTextQuery = query
         ShowResultRows(result.Rows, notices, result.TotalCount, watch, text, withoutQuickAccess, ListColumns.Body)
     End Sub
 
@@ -274,16 +262,16 @@ Partial Public Class ExplorerForm
     ''' 履歴から出し直した本文検索の結果に「作成中」の知らせの行があれば、それを今の知らせの行として持ち直し、今の進み具合で書き直す（終わっていれば消す）。
     ''' </summary>
     Private Sub AdoptProgressRow()
-        _fullTextProgressRow = _resultRows.FirstOrDefault(Function(row) row.Kind = SearchRowKind.Header AndAlso row.Name.StartsWith(ProgressNoticePrefix, StringComparison.Ordinal))
-        If _fullTextProgressRow IsNot Nothing Then UpdateFullTextStatus()
+        _pane.FullTextProgressRow = _pane.ResultRows.FirstOrDefault(Function(row) row.Kind = SearchRowKind.Header AndAlso row.Name.StartsWith(ProgressNoticePrefix, StringComparison.Ordinal))
+        If _pane.FullTextProgressRow IsNot Nothing Then UpdateFullTextStatus()
     End Sub
 
     ' ---- 抜粋 ----
 
     ''' <summary>抜粋のない本文検索の結果の行を、一覧が描こうとした（少し待ってから、見えている行の前後の分をまとめて作る）。</summary>
     Private Sub RequestSnippet(row As SearchResultRow)
-        If row.DocumentId <= 0 OrElse row.SnippetText IsNot Nothing OrElse _shownFullTextQuery Is Nothing Then Return
-        If _snippetWanted.Add(row) AndAlso Not SnippetTimer.Enabled Then SnippetTimer.Start()
+        If row.DocumentId <= 0 OrElse row.SnippetText IsNot Nothing OrElse _pane.ShownFullTextQuery Is Nothing Then Return
+        If _pane.SnippetWanted.Add(row) AndAlso Not SnippetTimer.Enabled Then SnippetTimer.Start()
     End Sub
 
     Private Sub SnippetTimer_Tick(sender As Object, e As EventArgs) Handles SnippetTimer.Tick
@@ -296,15 +284,15 @@ Partial Public Class ExplorerForm
     ''' 残りは続けて作る）。作っている間に一覧の行が替わったら付けない。
     ''' </summary>
     Private Async Sub CreateSnippets()
-        If IsDisposed OrElse _resultRows Is Nothing OrElse _shownFullTextQuery Is Nothing OrElse _snippetWanted.Count = 0 Then Return
+        If IsDisposed OrElse _pane.ResultRows Is Nothing OrElse _pane.ShownFullTextQuery Is Nothing OrElse _pane.SnippetWanted.Count = 0 Then Return
         Dim fullText As FullTextService = AppServices.FullText
         If fullText Is Nothing Then Return
-        Dim rows As List(Of SearchResultRow) = _resultRows
+        Dim rows As List(Of SearchResultRow) = _pane.ResultRows
         Dim positions As New List(Of Integer)()
         For i As Integer = 0 To rows.Count - 1
-            If _snippetWanted.Contains(rows(i)) Then positions.Add(i)
+            If _pane.SnippetWanted.Contains(rows(i)) Then positions.Add(i)
         Next
-        _snippetWanted.Clear()
+        _pane.SnippetWanted.Clear()
         If positions.Count = 0 Then Return
         Dim targets As New List(Of SearchResultRow)()
         For i As Integer = Math.Max(0, positions.Min() - SnippetMargin) To Math.Min(rows.Count - 1, positions.Max() + SnippetMargin)
@@ -313,7 +301,7 @@ Partial Public Class ExplorerForm
             If targets.Count >= SnippetBatch Then Exit For
         Next
         If targets.Count = 0 Then Return
-        Dim query As FullTextQuery = _shownFullTextQuery
+        Dim query As FullTextQuery = _pane.ShownFullTextQuery
         Dim database As FullTextDatabase = fullText.Database
         Dim ids As List(Of Long) = targets.Select(Function(row) row.DocumentId).ToList()
         Dim started As Task(Of Dictionary(Of Long, FullTextSnippet)) = Nothing
@@ -325,7 +313,7 @@ Partial Public Class ExplorerForm
                     End Using
                 End Function)
             Dim snippets As Dictionary(Of Long, FullTextSnippet) = Await started
-            If IsDisposed OrElse Not _snippetRunner.IsCurrent(started) OrElse _resultRows IsNot rows Then Return
+            If IsDisposed OrElse Not _snippetRunner.IsCurrent(started) OrElse _pane.ResultRows IsNot rows Then Return
             For Each row As SearchResultRow In targets
                 Dim snippet As FullTextSnippet = Nothing
                 ' 本文索引から消えた文書（作っている間に消えた）は、空の抜粋にする（作り直しを繰り返さない）
@@ -337,7 +325,7 @@ Partial Public Class ExplorerForm
             Next
             ItemList.Invalidate()
             ' 作っている間に描こうとした行があれば、続けて作る
-            If _snippetWanted.Count > 0 Then SnippetTimer.Start()
+            If _pane.SnippetWanted.Count > 0 Then SnippetTimer.Start()
         Catch ex As OperationCanceledException
             ' 新しい検索・別の表示で取り消した。描こうとした行は、また描くときに頼み直す
         Catch ex As ObjectDisposedException When _searchStopped OrElse IsDisposed
@@ -347,7 +335,7 @@ Partial Public Class ExplorerForm
             AppServices.Log.Write(LogLevel.Warning, "本文検索の抜粋を作れなかった", ex)
             ' 壊れていたら、その起動で 1 回だけ作り直す（M3-51）
             fullText.ReportFailure(ex)
-            If Not IsDisposed AndAlso _resultRows Is rows Then
+            If Not IsDisposed AndAlso _pane.ResultRows Is rows Then
                 For Each row As SearchResultRow In targets
                     If row.SnippetText Is Nothing Then row.SetSnippet("", Array.Empty(Of TextRange)())
                 Next
@@ -362,8 +350,8 @@ Partial Public Class ExplorerForm
     Private Sub DrawSnippet(e As DrawListViewSubItemEventArgs, row As SearchResultRow)
         Dim graphics As Graphics = e.Graphics
         Dim bounds As Rectangle = e.Bounds
-        Dim selected As Boolean = e.Item.Selected OrElse e.ItemIndex = _dropHighlightRow
-        Dim active As Boolean = (e.Item.Selected AndAlso ItemList.Focused) OrElse e.ItemIndex = _dropHighlightRow
+        Dim selected As Boolean = e.Item.Selected OrElse e.ItemIndex = _pane.DropHighlightRow
+        Dim active As Boolean = (e.Item.Selected AndAlso ItemList.Focused) OrElse e.ItemIndex = _pane.DropHighlightRow
         Dim background As Color = If(selected, If(active, SystemColors.Highlight, SystemColors.Control), ItemList.BackColor)
         Using brush As New SolidBrush(background)
             graphics.FillRectangle(brush, bounds)
@@ -412,31 +400,31 @@ Partial Public Class ExplorerForm
             RunSearch()
             Return
         End If
-        If _fullTextProgressRow Is Nothing OrElse _resultRows Is Nothing Then Return
-        Dim position As Integer = _resultRows.IndexOf(_fullTextProgressRow)
+        If _pane.FullTextProgressRow Is Nothing OrElse _pane.ResultRows Is Nothing Then Return
+        Dim position As Integer = _pane.ResultRows.IndexOf(_pane.FullTextProgressRow)
         If position < 0 Then
-            _fullTextProgressRow = Nothing
+            _pane.FullTextProgressRow = Nothing
             Return
         End If
         If progress.IsBusy Then
             ' 行を差し替えて、件数を書き直す（行の数は変えないので、選択はそのまま）
-            _fullTextProgressRow = SearchResultRow.Header(ProgressNotice(progress))
-            _resultRows(position) = _fullTextProgressRow
+            _pane.FullTextProgressRow = SearchResultRow.Header(ProgressNotice(progress))
+            _pane.ResultRows(position) = _pane.FullTextProgressRow
             ItemList.Invalidate()
             Return
         End If
         ' 取り込みが終わった。知らせの行を消す（選んでいた行を選んだまま、見ていた位置も保つ）
-        _fullTextProgressRow = Nothing
+        _pane.FullTextProgressRow = Nothing
         Dim selected As SearchResultRow = Nothing
-        If ItemList.SelectedIndices.Count > 0 AndAlso ItemList.SelectedIndices(0) < _resultRows.Count Then selected = _resultRows(ItemList.SelectedIndices(0))
+        If ItemList.SelectedIndices.Count > 0 AndAlso ItemList.SelectedIndices(0) < _pane.ResultRows.Count Then selected = _pane.ResultRows(ItemList.SelectedIndices(0))
         Dim top As Integer = If(ItemList.VirtualListSize > 0 AndAlso ItemList.TopItem IsNot Nothing, ItemList.TopItem.Index, 0)
-        Dim kept As New List(Of SearchResultRow)(_resultRows)
+        Dim kept As New List(Of SearchResultRow)(_pane.ResultRows)
         kept.RemoveAt(position)
         ItemList.BeginUpdate()
         Try
             ItemList.SelectedIndices.Clear()
             ItemList.VirtualListSize = 0
-            _resultRows = kept
+            _pane.ResultRows = kept
             ItemList.VirtualListSize = kept.Count
             Dim index As Integer = If(selected Is Nothing, -1, kept.IndexOf(selected))
             If index >= 0 Then

@@ -4,8 +4,9 @@ Imports MarkdownExplorer.Core.Search
 Imports MarkdownExplorer.Core.Tabs
 
 ' エクスプローラウィンドウのタブ（02 §5.1。04 §3。07 §1 #252。M4-18〜）。一覧・検索バー・プレビューなどのコントロールはウィンドウに 1 組だけ持ち、
-' タブ（ExplorerTab）は状態だけを持つ（戻る／進むの履歴と、後ろにある間の検索の条件・最後にフォーカスがあった場所）。今の表示は、今のタブの履歴の
-' 今の項目（HistoryEntry。検索結果・候補表示は SearchView）として持つ。XML コメントは ExplorerForm.vb の側にだけ書く（部分クラスでは 1 つだけ）。
+' タブ（ExplorerTab）は状態だけを持つ（ペインごとの状態〔PaneTab: 戻る／進むの履歴と、後ろにある間の検索の条件・最後にフォーカスがあった場所〕の並び。
+' M4-165）。今の表示は、ペインの状態の履歴の今の項目（HistoryEntry。検索結果・候補表示は SearchView）として持つ。XML コメントは ExplorerForm.vb の側に
+' だけ書く（部分クラスでは 1 つだけ）。
 Partial Public Class ExplorerForm
 
     ''' <summary>
@@ -21,25 +22,34 @@ Partial Public Class ExplorerForm
         End Get
     End Property
 
+    ''' <summary>今のタブの、アクティブなペインの状態（履歴・検索の条件など。M4-165）。</summary>
+    Private ReadOnly Property CurrentPaneTab As PaneTab
+        Get
+            Return CurrentTab.ActivePane
+        End Get
+    End Property
+
     ''' <summary>履歴の中で、行を持っておく検索結果・候補の表示の数（新しいものから。古いものは行を手放し、出し直すときに作り直す）。</summary>
     Private Const MaxSearchViewsWithRows As Integer = 10
 
     ''' <summary>
-    ''' 履歴の古い検索結果・候補の表示の行を手放す（1 つで最大 1,000 行。07 §1 #83）。ウィンドウのすべてのタブの履歴を合わせて数え（今のタブから、
-    ''' 新しいものから順に）、各タブの今の表示は数えない（後ろのタブへ切り替えたときに、検索し直さないように。02 §5.1）。
+    ''' 履歴の古い検索結果・候補の表示の行を手放す（1 つで最大 1,000 行。07 §1 #83）。ウィンドウのすべてのタブ・ペインの履歴を合わせて数え（今のタブから、
+    ''' 新しいものから順に）、各ペインの今の表示は数えない（後ろのタブへ切り替えたときに、検索し直さないように。02 §5.1）。
     ''' </summary>
     Private Sub TrimSearchViews()
         Dim kept As Integer = 0
         Dim ordered As New List(Of ExplorerTab) From {CurrentTab}
         ordered.AddRange(_tabList.OthersOf(CurrentTab))
         For Each tab As ExplorerTab In ordered
-            Dim history As NavigationHistory(Of HistoryEntry) = tab.History
-            For i As Integer = history.Count - 1 To 0 Step -1
-                If i = history.Index Then Continue For
-                Dim view As SearchView = history(i).SearchView
-                If view Is Nothing OrElse view.Rows Is Nothing Then Continue For
-                kept += 1
-                If kept > MaxSearchViewsWithRows Then view.DropRows()
+            For Each pane As PaneTab In tab.Panes
+                Dim history As NavigationHistory(Of HistoryEntry) = pane.History
+                For i As Integer = history.Count - 1 To 0 Step -1
+                    If i = history.Index Then Continue For
+                    Dim view As SearchView = history(i).SearchView
+                    If view Is Nothing OrElse view.Rows Is Nothing Then Continue For
+                    kept += 1
+                    If kept > MaxSearchViewsWithRows Then view.DropRows()
+                Next
             Next
         Next
     End Sub
@@ -62,12 +72,12 @@ Partial Public Class ExplorerForm
         If index < 0 OrElse index >= TabBar.Tabs.Count Then Return
         Dim title As String
         Dim tip As String
-        If _showingCandidates Then
+        If _pane.ShowingCandidates Then
             title = TabTitles.Candidates
             tip = TabTitles.Candidates
-        ElseIf _shownQuery IsNot Nothing OrElse Not String.IsNullOrWhiteSpace(searchText) Then
-            ' 検索結果（_shownQuery は、検索結果を出している間だけある）
-            Dim query As String = If(_shownQuery, searchText)
+        ElseIf _pane.ShownQuery IsNot Nothing OrElse Not String.IsNullOrWhiteSpace(searchText) Then
+            ' 検索結果（_pane.ShownQuery は、検索結果を出している間だけある）
+            Dim query As String = If(_pane.ShownQuery, searchText)
             title = TabTitles.ForSearch(query)
             Dim scope As Integer = CInt(QueryScope(query))
             tip = title & "（範囲: " & If(scope >= 0 AndAlso scope < ScopeComboBox.Items.Count, ScopeComboBox.Items(scope).ToString(), ScopeComboBox.Text) & "）"
@@ -83,7 +93,7 @@ Partial Public Class ExplorerForm
     ''' 一覧はまだ前のタブのものなので、切り替え先のタブの履歴の今の項目のフォルダ（M4 の区切りの spec-reviewer の指摘）。
     ''' </summary>
     Private Function TabFolder() As String
-        If Not _tabShown AndAlso CurrentTab.History.Index >= 0 Then Return CurrentTab.History.Current.Path
+        If Not _pane.TabShown AndAlso CurrentPaneTab.History.Index >= 0 Then Return CurrentPaneTab.History.Current.Path
         Return CurrentFolder
     End Function
 
@@ -93,9 +103,9 @@ Partial Public Class ExplorerForm
         If String.IsNullOrEmpty(path) OrElse IsRenaming() Then Return
         SaveCurrentTab()
         Dim tab As New ExplorerTab()
-        tab.History.Visit(New HistoryEntry(path, Nothing))
-        tab.SavedSearch = NewTabSearch()
-        tab.LastFocus = TabFocus.SearchBox
+        tab.ActivePane.History.Visit(New HistoryEntry(path, Nothing))
+        tab.ActivePane.SavedSearch = NewTabSearch()
+        tab.ActivePane.LastFocus = TabFocus.SearchBox
         Dim index As Integer = _tabList.InsertAfterCurrent(tab)
         TabBar.InsertTab(index, New TabStripItem(TabTitles.ForFolder(path), path, tab))
         ShowTab(tab)
@@ -116,9 +126,9 @@ Partial Public Class ExplorerForm
     Private Sub OpenFolderInNewTab(path As String, source As NavigationSource)
         If String.IsNullOrEmpty(path) OrElse IsRenaming() Then Return
         Dim tab As New ExplorerTab()
-        tab.History.Visit(New HistoryEntry(path, Nothing))
-        tab.SavedSearch = NewTabSearch()
-        If UsagePolicy.TimingOf(source) <> UsageTiming.Never Then tab.PendingUsage = source
+        tab.ActivePane.History.Visit(New HistoryEntry(path, Nothing))
+        tab.ActivePane.SavedSearch = NewTabSearch()
+        If UsagePolicy.TimingOf(source) <> UsageTiming.Never Then tab.ActivePane.PendingUsage = source
         Dim index As Integer = _tabList.InsertBackground(tab)
         TabBar.InsertTab(index, New TabStripItem(TabTitles.ForFolder(path), path, tab))
     End Sub
@@ -170,11 +180,11 @@ Partial Public Class ExplorerForm
     ''' 検索の条件とフォーカスの場所をタブに残す（02 §5.1。04 §3）。
     ''' </summary>
     Private Sub SaveCurrentTab()
-        Dim tab As ExplorerTab = CurrentTab
-        tab.LastFocus = FocusedPlace()
+        Dim pane As PaneTab = CurrentPaneTab
+        pane.LastFocus = FocusedPlace()
         CancelTabWork()
-        Dim history As NavigationHistory(Of HistoryEntry) = tab.History
-        If history.Index >= 0 AndAlso _tabShown Then
+        Dim history As NavigationHistory(Of HistoryEntry) = pane.History
+        If history.Index >= 0 AndAlso _pane.TabShown Then
             Dim current As HistoryEntry = history.Current
             Dim view As SearchView = CaptureSearchView()
             If view Is Nothing Then
@@ -186,7 +196,7 @@ Partial Public Class ExplorerForm
                 history.InsertAfterCurrent(New HistoryEntry(current.Path, Nothing, view))
             End If
         End If
-        tab.SavedSearch = New TabSearchState(SearchBox.Text, _searchMode, SelectedScope, RegexButton.Checked, FullPathButton.Checked)
+        pane.SavedSearch = New TabSearchState(SearchBox.Text, _searchMode, SelectedScope, RegexButton.Checked, FullPathButton.Checked)
         TrimSearchViews()
     End Sub
 
@@ -200,8 +210,8 @@ Partial Public Class ExplorerForm
         _openWhenReady = False
         _candidatesVersion += 1
         _navigationVersion += 1
-        If _loadCancellation IsNot Nothing Then _loadCancellation.Cancel()
-        _pendingHistoryIndex = -1
+        If _pane.LoadCancellation IsNot Nothing Then _pane.LoadCancellation.Cancel()
+        _pane.PendingHistoryIndex = -1
         EndAddressEdit()
     End Sub
 
@@ -209,23 +219,24 @@ Partial Public Class ExplorerForm
     Private Sub ShowTab(tab As ExplorerTab)
         _tabList.Select(tab)
         TabBar.SelectedIndex = _tabList.IndexOf(tab)
-        Dim saved As TabSearchState = If(tab.SavedSearch, NewTabSearch())
-        tab.SavedSearch = Nothing
+        Dim pane As PaneTab = tab.ActivePane
+        Dim saved As TabSearchState = If(pane.SavedSearch, NewTabSearch())
+        pane.SavedSearch = Nothing
         ApplyTabSearch(saved)
-        Dim entry As HistoryEntry = tab.History.Current
+        Dim entry As HistoryEntry = pane.History.Current
         ' 検索の入力はあるが、表示を残していない（結果を待っていた・索引の読み込み中の知らせ）なら、フォルダを出した後で検索し直す
         Dim searchAgain As Boolean = entry.SearchView Is Nothing AndAlso Not String.IsNullOrWhiteSpace(saved.Query)
         Dim query As String = saved.Query
-        Dim place As TabFocus = tab.LastFocus
+        Dim place As TabFocus = pane.LastFocus
         ' フォーカスは、出し終えた後にも戻す（前のタブの検索結果をやめるときに、検索ボックスから一覧へ移るため）
-        _tabShown = False
-        LoadFolder(entry.Path, tab.History.Index, entry.FocusedName, restoreView:=entry.SearchView, tabSwitch:=True,
+        _pane.TabShown = False
+        LoadFolder(entry.Path, pane.History.Index, entry.FocusedName, restoreView:=entry.SearchView, tabSwitch:=True,
                    loaded:=Sub()
                                If tab IsNot CurrentTab Then Return
                                ' 後ろに開いたときの利用は、出して読み込めてから数える（M4-20・M4-25）
-                               If tab.PendingUsage <> NavigationSource.None Then
-                                   NoteNavigation(entry.Path, tab.PendingUsage)
-                                   tab.PendingUsage = NavigationSource.None
+                               If pane.PendingUsage <> NavigationSource.None Then
+                                   NoteNavigation(entry.Path, pane.PendingUsage)
+                                   pane.PendingUsage = NavigationSource.None
                                End If
                                If searchAgain Then SearchQueryAgain(query)
                                RestoreFocus(place)
@@ -261,14 +272,14 @@ Partial Public Class ExplorerForm
     Private Sub ShowUnreachableTab(entry As HistoryEntry, searchAgain As Boolean, query As String, place As TabFocus)
         StopWatching()
         ' 後ろに開いたときの利用は、読み込めなかった表示では数えない
-        CurrentTab.PendingUsage = NavigationSource.None
+        CurrentPaneTab.PendingUsage = NavigationSource.None
         ' zip の中らしい場所（名前が .zip の要素がある）なら、zip の中として扱う（読めていないので、ファイルに触れずに名前で決める。zip の中で使えない
         ' 操作を、シェル・OS に渡さないため。02 §5.6。M4-106）
-        _archive = Core.Archives.ArchivePath.TrySplit(entry.Path, Function(candidate) True)
-        _archiveCatalog = Nothing
+        _pane.Archive = Core.Archives.ArchivePath.TrySplit(entry.Path, Function(candidate) True)
+        _pane.ArchiveCatalog = Nothing
         ReleaseZipSearchIndex(Nothing)
         ShowContents(New FolderContents(entry.Path, New List(Of FileEntry)()), keepMessage:=True)
-        _tabShown = True
+        _pane.TabShown = True
         If entry.SearchView IsNot Nothing Then
             RestoreSearchView(entry.SearchView)
         ElseIf searchAgain Then
@@ -288,12 +299,6 @@ Partial Public Class ExplorerForm
         End Try
         RunSearch()
     End Sub
-
-    ''' <summary>
-    ''' 今のタブの表示を出し終えたか（タブを切り替えて、そのタブの表示を読み込んでいる間は False。その間の一覧・検索結果は前のタブのものなので、
-    ''' 離れるときに今のタブの履歴へ書かない）。
-    ''' </summary>
-    Private _tabShown As Boolean = True
 
     ''' <summary>タブの検索の条件をコントロールに戻している間 True（条件の変更で検索し直さない）。</summary>
     Private _restoringTab As Boolean
@@ -451,14 +456,49 @@ Partial Public Class ExplorerForm
     End Class
 
     ''' <summary>
-    ''' エクスプローラのタブ 1 つの状態（02 §5.1）。戻る／進むの履歴（今の項目が今の表示）と、後ろにある間の検索の条件・最後にフォーカスがあった場所。
+    ''' エクスプローラのタブ 1 つの状態（02 §5.1）。ペインごとの状態（<see cref="PaneTab"/>）の並びと、アクティブなペインの位置（M4-165。今はペインは 1 つ）。
     ''' </summary>
     Private NotInheritable Class ExplorerTab
+
+        ''' <summary>first は最初のペインの状態（Nothing なら空の状態）。</summary>
+        Friend Sub New(Optional first As PaneTab = Nothing)
+            Panes.Add(If(first, New PaneTab()))
+        End Sub
+
+        ''' <summary>ペインごとの状態（左〔上〕から順。1 つ以上）。</summary>
+        Friend ReadOnly Property Panes As New List(Of PaneTab)()
+
+        ''' <summary>アクティブなペインの位置（<see cref="Panes"/> の添え字）。</summary>
+        Friend Property ActiveIndex As Integer
+
+        ''' <summary>アクティブなペインの状態。</summary>
+        Friend ReadOnly Property ActivePane As PaneTab
+            Get
+                Return Panes(ActiveIndex)
+            End Get
+        End Property
+
+        ''' <summary>複製（ペインごとの状態とアクティブなペインの位置を写す。M4-21）。</summary>
+        Friend Function Duplicate() As ExplorerTab
+            Dim copy As New ExplorerTab(Panes(0).Duplicate())
+            For i As Integer = 1 To Panes.Count - 1
+                copy.Panes.Add(Panes(i).Duplicate())
+            Next
+            copy.ActiveIndex = ActiveIndex
+            Return copy
+        End Function
+
+    End Class
+
+    ''' <summary>
+    ''' タブの中の、ペイン 1 つの状態（02 §5.1。M4-165）。戻る／進むの履歴（今の項目が今の表示）と、後ろにある間の検索の条件・最後にフォーカスがあった場所。
+    ''' </summary>
+    Private NotInheritable Class PaneTab
 
         ''' <summary>戻る／進むの履歴（M1-16）。履歴は移動に成功したときだけ進める。</summary>
         Friend ReadOnly Property History As New NavigationHistory(Of HistoryEntry)()
 
-        ''' <summary>後ろにある間の検索の条件（今のタブなら Nothing）。</summary>
+        ''' <summary>後ろにある間の検索の条件（今のタブのアクティブなペインなら Nothing）。</summary>
         Friend Property SavedSearch As TabSearchState
 
         ''' <summary>最後にフォーカスがあった場所。</summary>
@@ -468,8 +508,8 @@ Partial Public Class ExplorerForm
         Friend Property PendingUsage As NavigationSource = NavigationSource.None
 
         ''' <summary>複製（履歴・検索の条件・最後のフォーカスの場所を写す。検索結果の表示は、行を手放しても互いに響かないよう別の入れ物にする。M4-21）。</summary>
-        Friend Function Duplicate() As ExplorerTab
-            Dim copy As New ExplorerTab()
+        Friend Function Duplicate() As PaneTab
+            Dim copy As New PaneTab()
             For i As Integer = 0 To History.Count - 1
                 Dim entry As HistoryEntry = History(i)
                 copy.History.Visit(New HistoryEntry(entry.Path, entry.FocusedName, If(entry.SearchView Is Nothing, Nothing, entry.SearchView.Copy())))

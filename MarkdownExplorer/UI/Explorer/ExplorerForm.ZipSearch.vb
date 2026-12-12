@@ -39,8 +39,8 @@ Partial Public Class ExplorerForm
     Private Async Sub RunZipSearch(text As String, query As SearchQuery, scope As SearchScope)
         CancelSearches()
         _searchWaitingForIndex = False
-        Dim folder As ArchivePath = _archive
-        Dim catalog As ZipCatalog = _archiveCatalog
+        Dim folder As ArchivePath = _pane.Archive
+        Dim catalog As ZipCatalog = _pane.ArchiveCatalog
         If folder Is Nothing OrElse catalog Is Nothing Then
             _searchPending = False
             _openWhenReady = False
@@ -48,7 +48,7 @@ Partial Public Class ExplorerForm
             Return
         End If
         Dim options As New SearchOptions With {.Mode = _searchMode, .MarkdownExtensions = AppServices.Settings.General.MarkdownExtensions.ToArray(),
-                                               .SortColumn = _resultSortColumn, .SortDescending = _resultSortDescending,
+                                               .SortColumn = _pane.ResultSortBy, .SortDescending = _pane.ResultSortDescending,
                                                .ScopePath = folder.FullPath, .ScopeChildrenOnly = scope = SearchScope.Children,
                                                .Fuzzy = AppServices.Settings.Search.FuzzySearch, .FullPath = FullPathMode,
                                                .Limit = AppServices.Settings.Search.ResultLimit}
@@ -138,9 +138,9 @@ Partial Public Class ExplorerForm
     ''' <summary>検索結果を出していて、選んでいる行に zip の中の項目があるか（シェル・OS・索引に渡す操作を断るため。M4-112）。</summary>
     Private ReadOnly Property ZipResultsSelected As Boolean
         Get
-            If Not IsShowingResults OrElse _archive Is Nothing Then Return False
+            If Not IsShowingResults OrElse _pane.Archive Is Nothing Then Return False
             For Each index As Integer In ItemList.SelectedIndices
-                If index < _resultRows.Count AndAlso IsZipResultRow(_resultRows(index)) Then Return True
+                If index < _pane.ResultRows.Count AndAlso IsZipResultRow(_pane.ResultRows(index)) Then Return True
             Next
             Return False
         End Get

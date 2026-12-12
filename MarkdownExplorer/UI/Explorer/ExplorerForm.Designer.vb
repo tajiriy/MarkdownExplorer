@@ -63,7 +63,7 @@ Partial Class ExplorerForm
         Me.MainSplit = New System.Windows.Forms.SplitContainer()
         Me.SidebarTree = New System.Windows.Forms.TreeView()
         Me.ContentSplit = New System.Windows.Forms.SplitContainer()
-        Me.ItemList = New System.Windows.Forms.ListView()
+        Me.ItemList1 = New System.Windows.Forms.ListView()
         Me.NameColumn = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
         Me.ModifiedColumn = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
         Me.TypeColumn = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
@@ -483,7 +483,7 @@ Partial Class ExplorerForm
         '
         'ContentSplit.Panel1
         '
-        Me.ContentSplit.Panel1.Controls.Add(Me.ItemList)
+        Me.ContentSplit.Panel1.Controls.Add(Me.ItemList1)
         '
         'ContentSplit.Panel2
         '
@@ -493,23 +493,23 @@ Partial Class ExplorerForm
         Me.ContentSplit.TabIndex = 0
         Me.ContentSplit.TabStop = False
         '
-        'ItemList
+        'ItemList1
         '
-        Me.ItemList.AllowDrop = True
-        Me.ItemList.BorderStyle = System.Windows.Forms.BorderStyle.None
-        Me.ItemList.Columns.AddRange(New System.Windows.Forms.ColumnHeader() {Me.NameColumn, Me.ModifiedColumn, Me.TypeColumn, Me.SizeColumn, Me.LocationColumn, Me.SnippetColumn})
-        Me.ItemList.Dock = System.Windows.Forms.DockStyle.Fill
-        Me.ItemList.FullRowSelect = True
-        Me.ItemList.HideSelection = False
-        Me.ItemList.Location = New System.Drawing.Point(0, 0)
-        Me.ItemList.Name = "ItemList"
-        Me.ItemList.OwnerDraw = True
-        Me.ItemList.Size = New System.Drawing.Size(600, 653)
-        Me.ItemList.SmallImageList = Me.ListIconImageList
-        Me.ItemList.TabIndex = 0
-        Me.ItemList.UseCompatibleStateImageBehavior = False
-        Me.ItemList.View = System.Windows.Forms.View.Details
-        Me.ItemList.VirtualMode = True
+        Me.ItemList1.AllowDrop = True
+        Me.ItemList1.BorderStyle = System.Windows.Forms.BorderStyle.None
+        Me.ItemList1.Columns.AddRange(New System.Windows.Forms.ColumnHeader() {Me.NameColumn, Me.ModifiedColumn, Me.TypeColumn, Me.SizeColumn, Me.LocationColumn, Me.SnippetColumn})
+        Me.ItemList1.Dock = System.Windows.Forms.DockStyle.Fill
+        Me.ItemList1.FullRowSelect = True
+        Me.ItemList1.HideSelection = False
+        Me.ItemList1.Location = New System.Drawing.Point(0, 0)
+        Me.ItemList1.Name = "ItemList1"
+        Me.ItemList1.OwnerDraw = True
+        Me.ItemList1.Size = New System.Drawing.Size(600, 653)
+        Me.ItemList1.SmallImageList = Me.ListIconImageList
+        Me.ItemList1.TabIndex = 0
+        Me.ItemList1.UseCompatibleStateImageBehavior = False
+        Me.ItemList1.View = System.Windows.Forms.View.Details
+        Me.ItemList1.VirtualMode = True
         '
         'NameColumn
         '
@@ -1037,7 +1037,7 @@ Partial Class ExplorerForm
     Friend WithEvents MainSplit As System.Windows.Forms.SplitContainer
     Friend WithEvents SidebarTree As System.Windows.Forms.TreeView
     Friend WithEvents ContentSplit As System.Windows.Forms.SplitContainer
-    Friend WithEvents ItemList As System.Windows.Forms.ListView
+    Friend WithEvents ItemList1 As System.Windows.Forms.ListView
     Friend WithEvents NameColumn As System.Windows.Forms.ColumnHeader
     Friend WithEvents ModifiedColumn As System.Windows.Forms.ColumnHeader
     Friend WithEvents TypeColumn As System.Windows.Forms.ColumnHeader

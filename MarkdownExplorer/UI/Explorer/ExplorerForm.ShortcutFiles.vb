@@ -194,7 +194,7 @@ Partial Public Class ExplorerForm
         ' 同じフォルダを表示していれば、読み直して選ぶ（名前の編集は始めない。監視していても、知らせを待たずに読み直す）
         If result.Created.Count = 0 OrElse onDesktop OrElse IsShowingResults OrElse InZipView OrElse
            Not String.Equals(CurrentFolder, target, StringComparison.OrdinalIgnoreCase) Then Return
-        _selectAfterReload = New ReloadSelection(target, result.Created.Select(Function(path) IO.Path.GetFileName(path)).ToList(), rename:=False)
+        _pane.SelectAfterReload = New ReloadSelection(target, result.Created.Select(Function(path) IO.Path.GetFileName(path)).ToList(), rename:=False)
         ItemList.Focus()
         LoadFolder(target, -1, Nothing, refresh:=True)
     End Sub
@@ -265,7 +265,7 @@ Partial Public Class ExplorerForm
         ' 待っている間にウィンドウの状態が変わっていることがある。想定外の例外は記録して、Async Sub の外へ出さない
         Try
             ReflectInIndex({folder})
-            If IsDisposed OrElse IsShowingResults OrElse InZipView OrElse IsRenaming() OrElse _folderWatcher IsNot Nothing OrElse
+            If IsDisposed OrElse IsShowingResults OrElse InZipView OrElse IsRenaming() OrElse _pane.FolderWatcher IsNot Nothing OrElse
                Not String.Equals(CurrentFolder, folder, StringComparison.OrdinalIgnoreCase) Then Return
             LoadFolder(folder, -1, Nothing, refresh:=True)
         Catch ex As Exception

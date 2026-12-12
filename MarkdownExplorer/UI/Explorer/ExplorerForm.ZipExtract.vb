@@ -97,7 +97,7 @@ Partial Public Class ExplorerForm
         ' ほかの場所へ移った・検索結果・zip の中を出しているとき、取り消した（閉じようとした）が書き終えていたときは選ばない（02 §5.6）
         If job.Cancellation.IsCancellationRequested OrElse IsShowingResults OrElse IsInZip OrElse
            Not String.Equals(CurrentFolder, folder, StringComparison.OrdinalIgnoreCase) Then Return
-        _selectAfterReload = New ReloadSelection(folder, name, rename:=False)
+        _pane.SelectAfterReload = New ReloadSelection(folder, name, rename:=False)
         LoadFolder(folder, -1, Nothing, refresh:=True)
     End Sub
 
@@ -113,7 +113,7 @@ Partial Public Class ExplorerForm
             MessageLabel.Text = "ほかのファイル操作の途中なので、コピーしませんでした"
             Return
         End If
-        Dim location As ArchivePath = _archive
+        Dim location As ArchivePath = _pane.Archive
         ' 選んだ項目の zip の中のパス（フォルダとその中の項目を一緒に選んだときは、フォルダだけ）
         Dim innerPaths As List(Of String) = FolderPath.RemoveNested(SelectedItemsForPin().Select(Function(item) item.Item1)).
             Select(Function(path) ArchiveLocationOf(path)).Where(Function(item) item IsNot Nothing AndAlso Not item.IsRoot).Select(Function(item) item.InnerPath).ToList()

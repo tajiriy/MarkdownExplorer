@@ -102,7 +102,7 @@ Partial Public Class ExplorerForm
             RunSearch()
         ElseIf Not String.IsNullOrEmpty(CurrentFolder) Then
             ' zip の中なら、目録を読み直す（覚えた目録を使わない。02 §5.6。M4-106）
-            If _archive IsNot Nothing Then AppServices.ZipCatalogs.Forget(_archive.ZipPath)
+            If _pane.Archive IsNot Nothing Then AppServices.ZipCatalogs.Forget(_pane.Archive.ZipPath)
             LoadFolder(CurrentFolder, -1, Nothing, refresh:=True)
         End If
     End Sub
@@ -139,15 +139,15 @@ Partial Public Class ExplorerForm
     ''' 1 件ずつの選択の変更（クリック・Ctrl+クリック・Shift+↓ など）でも、見出しの行は選ばない（範囲の変更は VirtualItemsSelectionRangeChanged で外す。
     ''' 見出しの行は「選べず、開けない」。07 §1 #75）。
     ''' </summary>
-    Private Sub ItemList_ItemSelectionChanged(sender As Object, e As ListViewItemSelectionChangedEventArgs) Handles ItemList.ItemSelectionChanged
+    Private Sub ItemList_ItemSelectionChanged(sender As Object, e As ListViewItemSelectionChangedEventArgs) Handles ItemList1.ItemSelectionChanged
         If e.IsSelected Then DeselectHeaderRows(e.ItemIndex, e.ItemIndex)
     End Sub
 
     ''' <summary>検索結果・候補の表示で、start〜finish に入った見出しの行（候補表示の「よく使う」など）の選択を外す。フォルダ表示では何もしない。</summary>
     Private Sub DeselectHeaderRows(start As Integer, finish As Integer)
         If Not IsShowingResults Then Return
-        For index As Integer = Math.Max(0, start) To Math.Min(finish, _resultRows.Count - 1)
-            If _resultRows(index).Kind = SearchRowKind.Header Then NativeMethods.SetListViewSelection(ItemList.Handle, index, False)
+        For index As Integer = Math.Max(0, start) To Math.Min(finish, _pane.ResultRows.Count - 1)
+            If _pane.ResultRows(index).Kind = SearchRowKind.Header Then NativeMethods.SetListViewSelection(ItemList.Handle, index, False)
         Next
     End Sub
 
@@ -157,9 +157,9 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private Sub OpenFocusedItemInNewTab()
         Dim focused As ListViewItem = ItemList.FocusedItem
-        If focused Is Nothing OrElse Not focused.Selected OrElse focused.Index >= _contents.Entries.Count Then Return
-        Dim entry As FileEntry = _contents.Entries(focused.Index)
-        OpenEntryElsewhere(IO.Path.Combine(_contents.Path, entry.Name), entry, newTab:=True)
+        If focused Is Nothing OrElse Not focused.Selected OrElse focused.Index >= _pane.Contents.Entries.Count Then Return
+        Dim entry As FileEntry = _pane.Contents.Entries(focused.Index)
+        OpenEntryElsewhere(IO.Path.Combine(_pane.Contents.Path, entry.Name), entry, newTab:=True)
     End Sub
 
 End Class

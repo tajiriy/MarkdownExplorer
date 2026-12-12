@@ -14,9 +14,6 @@ Partial Public Class ExplorerForm
     ''' <summary>出している OS 標準のメニュー（出している間だけ。フォームの WndProc から、サブメニューのメッセージを渡す。M3-25）。</summary>
     Private _activeContextMenu As ShellContextMenu
 
-    ''' <summary>一覧の WM_CONTEXTMENU を受ける差し込み（一覧の窓を作り直したら、差し込み直す）。</summary>
-    Private _listContextMenuHook As ListContextMenuHook
-
     ''' <summary>一覧の窓プロシージャに差し込んで、WM_CONTEXTMENU だけを受ける（ほかはそのまま一覧へ）。</summary>
     Private NotInheritable Class ListContextMenuHook
         Inherits NativeWindow
@@ -35,8 +32,8 @@ Partial Public Class ExplorerForm
 
     End Class
 
-    Private Sub HookListContextMenu(sender As Object, e As EventArgs) Handles ItemList.HandleCreated
-        _listContextMenuHook = New ListContextMenuHook(Me, ItemList)
+    Private Sub HookListContextMenu(sender As Object, e As EventArgs) Handles ItemList1.HandleCreated
+        _pane.ContextMenuHook = New ListContextMenuHook(Me, ItemList)
     End Sub
 
     ''' <summary>
@@ -719,7 +716,7 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private Function FolderToOpen(folder As String) As Tuple(Of String, String)
         Dim rowIndex As Integer = FocusedSelectedIndex()
-        Dim row As SearchResultRow = If(IsShowingResults AndAlso rowIndex >= 0 AndAlso rowIndex < _resultRows.Count, _resultRows(rowIndex), Nothing)
+        Dim row As SearchResultRow = If(IsShowingResults AndAlso rowIndex >= 0 AndAlso rowIndex < _pane.ResultRows.Count, _pane.ResultRows(rowIndex), Nothing)
         If row IsNot Nothing AndAlso Not String.IsNullOrEmpty(row.DisplayPath) AndAlso Not String.Equals(row.DisplayPath, row.FullPath, StringComparison.Ordinal) Then
             Return Tuple.Create(row.DisplayPath, row.FullPath)
         End If
