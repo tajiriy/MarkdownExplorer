@@ -264,7 +264,7 @@ Public Class HostForm
     ''' </summary>
     Friend Sub ShowInExplorer(folder As String, Optional selectName As String = Nothing, Optional newWindow As Boolean = False)
         If _closingWindows OrElse IsDisposed OrElse String.IsNullOrEmpty(folder) Then Return
-        Dim explorer As ExplorerForm = If(newWindow, Nothing, LastActive(Of ExplorerForm)(Function(candidate) True))
+        Dim explorer As ExplorerForm = If(newWindow, Nothing, LastActive(Of ExplorerForm)(Function(candidate) candidate.CanReuse))
         If explorer Is Nothing Then
             OpenExplorerWindow(folder, Nothing, NavigationSource.List, If(newWindow, Nothing, selectName))
             Return
@@ -282,7 +282,10 @@ Public Class HostForm
         Return Nothing
     End Function
 
-    ''' <summary>ウィンドウを前に出す（最小化されていれば、最小化の前の状態に戻す）。</summary>
+    ''' <summary>
+    ''' ウィンドウを前に出す（最小化されていれば、最小化の前の状態〔最大化を含む〕に戻す）。2 つ目の起動のときは、前面に出す制限で、タスクバーの点滅だけに
+    ''' なることがある（07 §3 #7）。
+    ''' </summary>
     Private Shared Sub ShowInFront(window As Form)
         If window.WindowState = FormWindowState.Minimized Then Platform.NativeMethods.ShowWindow(window.Handle, Platform.NativeMethods.SW_RESTORE)
         window.Activate()
@@ -590,8 +593,9 @@ Public Class HostForm
 
     ''' <summary>
     ''' 起動の引数で開く（02 §1・§9）。Markdown はビューワだけ（使い回すかは、ビューワから開くときと同じ。<c>--new-window</c> なら新しく）。フォルダ・ほかの
-    ''' ファイルはエクスプローラ（使い回すのは最後にアクティブだったもの。ファイルなら、その場所で選ぶ）。指定がなければ、最初の起動では起動時のフォルダの
-    ''' エクスプローラを開き、2 つ目の起動では今のウィンドウを前に出す（<c>--new-window</c> なら新しいエクスプローラ）。開けないパスは、その旨を知らせる。
+    ''' ファイルはエクスプローラ（使い回すのは最後にアクティブだったもの。ファイルなら、その場所で選ぶ）。指定がなければ、最後にアクティブだったエクスプローラを
+    ''' 前に出し、なければ（最初の起動、ビューワだけが残っているときなど）起動時のフォルダのエクスプローラを開く（<c>--new-window</c> なら新しく開く。
+    ''' 02 §3.1。M4-151）。開けないパスは、その旨を知らせる。
     ''' </summary>
     Private Sub HandleLaunch(request As LaunchRequest, firstLaunch As Boolean)
         If request.IgnoredArguments.Count > 0 Then
@@ -613,10 +617,12 @@ Public Class HostForm
                 Dim owner As Form = LastActive(Of Form)(Function(candidate) True)
                 MessageBox.Show(owner, request.Problem, "MarkdownExplorer", MessageBoxButtons.OK, MessageBoxIcon.Information)
             Case Else
-                If needsWindow OrElse request.NewWindow Then
+                ' 引数なしの起動は、エクスプローラを使いたいとき。ビューワなどほかのウィンドウだけなら、前に出さずにエクスプローラを開く（07 §1 の 405）
+                Dim explorer As ExplorerForm = If(request.NewWindow, Nothing, LastActive(Of ExplorerForm)(Function(candidate) candidate.CanReuse))
+                If explorer Is Nothing Then
                     OpenStartupExplorer()
                 Else
-                    ActivateWindow()
+                    ShowInFront(explorer)
                 End If
         End Select
     End Sub
@@ -654,7 +660,7 @@ Public Class HostForm
             If _closingWindows OrElse IsDisposed Then Return
             Dim folder As String = If(isFile, FolderPath.GetParent(path), path)
             Dim selectName As String = If(isFile, FolderPath.GetName(path), Nothing)
-            Dim explorer As ExplorerForm = If(newWindow, Nothing, LastActive(Of ExplorerForm)(Function(candidate) True))
+            Dim explorer As ExplorerForm = If(newWindow, Nothing, LastActive(Of ExplorerForm)(Function(candidate) candidate.CanReuse))
             ' 起動の引数の zip の中のパスは、見つからないパスと同じに扱う（02 §5.6。M4-106）
             If explorer Is Nothing Then
                 OpenExplorerWindow(folder, Nothing, NavigationSource.List, selectName, allowArchive:=False)
@@ -745,22 +751,6 @@ Public Class HostForm
             Return Nothing
         End Try
     End Function
-
-    ''' <summary>
-    ''' 最後に開いた見えるウィンドウを前面に出す。2 つ目の起動のときに使う。
-    ''' 最小化されていれば、最小化の前の状態（最大化を含む）に戻す（WindowState = Normal だと、最大化していたウィンドウも通常の大きさになるため）。
-    ''' 前面に出す制限で、タスクバーの点滅だけになることがある（07 §3 #7 で確かめる）。
-    ''' </summary>
-    Friend Sub ActivateWindow()
-        If _windows.Count = 0 Then
-            ' 最初のウィンドウを開く前（または開けなかった）
-            AppServices.Log.Write(LogLevel.Debug, "2 つ目の起動を受け取ったが、見えるウィンドウがまだない")
-            Return
-        End If
-        Dim window As Form = _windows(_windows.Count - 1)
-        If window.WindowState = FormWindowState.Minimized Then Platform.NativeMethods.ShowWindow(window.Handle, Platform.NativeMethods.SW_RESTORE)
-        window.Activate()
-    End Sub
 
     Private Sub Window_FormClosed(sender As Object, e As FormClosedEventArgs)
         Dim closed As Form = DirectCast(sender, Form)

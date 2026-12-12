@@ -596,6 +596,49 @@ function Invoke-AppCheck {
     return [pscustomobject]@{ Output = $output; Stop = $stop }
 }
 
+function Invoke-SecondLaunch {
+    <#
+    .SYNOPSIS
+        起動中のアプリ（セッション）へ、同じ exe の 2 つ目の起動で引数を渡す（スタートメニュー・関連付けからの起動と同じ。2 つ目は単一インスタンスの
+        仕組みで引数を渡して終わる）。2 つ目のプロセスが終わるのを待ち、終了コードを返す。
+    .PARAMETER Arguments
+        アプリへの引数（空なら引数なしの起動）。パスは確認用のフォルダの中のフォルダと .md だけ（`--` で始まるオプションは除く）。
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]$Session,
+        [string[]]$Arguments = @(),
+        [int]$TimeoutSec = 15
+    )
+    if ($Session.Process.HasExited) { throw 'アプリが終わっている（2 つ目の起動が、確認用でない 1 つ目として動いてしまう）' }
+    foreach ($arg in $Arguments) {
+        if (-not $arg -or $arg.StartsWith('--')) { continue }
+        if (-not (Test-InsideWorkspace -Path $arg -WorkDir $Session.WorkDir)) {
+            throw "パスは確認用のフォルダの中のものだけを渡す（ビューワの編集モードで書き換えうる）: $arg"
+        }
+        if (Test-Path -LiteralPath $arg -PathType Leaf) { Assert-SafeToOpen -Path $arg }
+    }
+    $psi = New-Object Diagnostics.ProcessStartInfo($Session.Exe)
+    $psi.UseShellExecute = $false
+    $psi.WorkingDirectory = Split-Path $Session.Exe
+    $psi.Arguments = ConvertTo-ArgumentString $Arguments
+    # 引数を渡して終わるので保存先は使わないが、渡しそこねて 1 つ目として動いても、本物の保存先を使わないように
+    $psi.EnvironmentVariables['MDEXPLORER_DEBUG_DATA_DIR'] = $Session.DataDir
+    $process = [Diagnostics.Process]::Start($psi)
+    [void]$script:AppPids.Add([uint32]$process.Id)
+    try {
+        if (-not $process.WaitForExit($TimeoutSec * 1000)) {
+            $process.Kill()
+            [void]$process.WaitForExit(5000)
+            throw "2 つ目の起動が $TimeoutSec 秒で終わらなかったので止めた（引数を渡せず、1 つ目として動いたかもしれない）"
+        }
+        return $process.ExitCode
+    } finally {
+        [void]$script:AppPids.Remove([uint32]$process.Id)
+        $process.Dispose()
+    }
+}
+
 function Assert-SafeToOpen {
     <#
     .SYNOPSIS
@@ -1364,7 +1407,7 @@ static class FakeEditor
 #endregion
 
 Export-ModuleMember -Function @(
-    'New-AppCheckWorkspace', 'Set-WorkspaceSetting', 'Start-AppCheck', 'Stop-AppCheck', 'Invoke-AppCheck', 'Assert-SafeToOpen',
+    'New-AppCheckWorkspace', 'Set-WorkspaceSetting', 'Start-AppCheck', 'Stop-AppCheck', 'Invoke-AppCheck', 'Invoke-SecondLaunch', 'Assert-SafeToOpen',
     'Get-AppWindow', 'Wait-AppWindow', 'Find-ChildWindow', 'Get-FocusedHandle',
     'Save-WindowImage', 'Save-ScreenImage',
     'Send-PostedClick', 'Send-PostedClickAtScreen', 'Send-RealClick', 'Send-RealDrag',
