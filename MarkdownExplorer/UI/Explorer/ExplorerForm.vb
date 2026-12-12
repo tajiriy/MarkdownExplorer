@@ -2140,6 +2140,8 @@ Public Class ExplorerForm
 
     ''' <summary>アドレスバーの幅が変わったら、入りきる階層を並べ直す。</summary>
     Private Sub BreadcrumbToolStrip_Resize(sender As Object, e As EventArgs) Handles BreadcrumbToolStrip.Resize
+        ' フォームを作っている途中（InitializeComponent の中。ペインはまだない）にも来る（M4-181 の退行。M4-185a）
+        If _panes Is Nothing Then Return
         LayoutBreadcrumb(ActivePane)
     End Sub
 
