@@ -105,6 +105,16 @@ Public Class ExplorerForm
         End Get
     End Property
 
+    ''' <summary>
+    ''' 使い回せる（閉じる途中でない）。ショートカットの作成・zip の処理の途中で閉じようとしたウィンドウは、作業を終えたら閉じ直すので、起動の引数・ビューワから
+    ''' 場所を開くときに選ばない（開いた場所がすぐに閉じて消えないように。M4-151）。
+    ''' </summary>
+    Friend ReadOnly Property CanReuse As Boolean
+        Get
+            Return Not IsDisposed AndAlso Not _closeAfterShortcuts AndAlso Not _closeAfterZipJob
+        End Get
+    End Property
+
     ''' <summary>初回セットアップ（02 §2.2、M1-103）: 最初のエクスプローラウィンドウを出した後に、その上にモーダルで出す（.md だけの起動では出さない）。</summary>
     Private Sub ExplorerForm_Shown(sender As Object, e As EventArgs) Handles MyBase.Shown
         If AppServices.TakeSetupPending() Then BeginInvoke(New MethodInvoker(AddressOf ShowFirstRunSetup))

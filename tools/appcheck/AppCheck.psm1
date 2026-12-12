@@ -602,7 +602,7 @@ function Invoke-SecondLaunch {
         起動中のアプリ（セッション）へ、同じ exe の 2 つ目の起動で引数を渡す（スタートメニュー・関連付けからの起動と同じ。2 つ目は単一インスタンスの
         仕組みで引数を渡して終わる）。2 つ目のプロセスが終わるのを待ち、終了コードを返す。
     .PARAMETER Arguments
-        アプリへの引数（空なら引数なしの起動）。ファイルは確認用のフォルダの中の .md だけ。
+        アプリへの引数（空なら引数なしの起動）。パスは確認用のフォルダの中のフォルダと .md だけ（`--` で始まるオプションは除く）。
     #>
     [CmdletBinding()]
     param(
@@ -612,11 +612,11 @@ function Invoke-SecondLaunch {
     )
     if ($Session.Process.HasExited) { throw 'アプリが終わっている（2 つ目の起動が、確認用でない 1 つ目として動いてしまう）' }
     foreach ($arg in $Arguments) {
-        if (-not $arg -or -not (Test-Path -LiteralPath $arg -PathType Leaf)) { continue }
-        Assert-SafeToOpen -Path $arg
+        if (-not $arg -or $arg.StartsWith('--')) { continue }
         if (-not (Test-InsideWorkspace -Path $arg -WorkDir $Session.WorkDir)) {
-            throw "ファイルは確認用のフォルダの中のものだけを渡す（ビューワの編集モードで書き換えうる）: $arg"
+            throw "パスは確認用のフォルダの中のものだけを渡す（ビューワの編集モードで書き換えうる）: $arg"
         }
+        if (Test-Path -LiteralPath $arg -PathType Leaf) { Assert-SafeToOpen -Path $arg }
     }
     $psi = New-Object Diagnostics.ProcessStartInfo($Session.Exe)
     $psi.UseShellExecute = $false
@@ -635,6 +635,7 @@ function Invoke-SecondLaunch {
         return $process.ExitCode
     } finally {
         [void]$script:AppPids.Remove([uint32]$process.Id)
+        $process.Dispose()
     }
 }
 

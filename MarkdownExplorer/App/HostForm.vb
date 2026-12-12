@@ -264,7 +264,7 @@ Public Class HostForm
     ''' </summary>
     Friend Sub ShowInExplorer(folder As String, Optional selectName As String = Nothing, Optional newWindow As Boolean = False)
         If _closingWindows OrElse IsDisposed OrElse String.IsNullOrEmpty(folder) Then Return
-        Dim explorer As ExplorerForm = If(newWindow, Nothing, LastActive(Of ExplorerForm)(Function(candidate) True))
+        Dim explorer As ExplorerForm = If(newWindow, Nothing, LastActive(Of ExplorerForm)(Function(candidate) candidate.CanReuse))
         If explorer Is Nothing Then
             OpenExplorerWindow(folder, Nothing, NavigationSource.List, If(newWindow, Nothing, selectName))
             Return
@@ -618,7 +618,7 @@ Public Class HostForm
                 MessageBox.Show(owner, request.Problem, "MarkdownExplorer", MessageBoxButtons.OK, MessageBoxIcon.Information)
             Case Else
                 ' 引数なしの起動は、エクスプローラを使いたいとき。ビューワなどほかのウィンドウだけなら、前に出さずにエクスプローラを開く（07 §1 の 405）
-                Dim explorer As ExplorerForm = If(request.NewWindow, Nothing, LastActive(Of ExplorerForm)(Function(candidate) True))
+                Dim explorer As ExplorerForm = If(request.NewWindow, Nothing, LastActive(Of ExplorerForm)(Function(candidate) candidate.CanReuse))
                 If explorer Is Nothing Then
                     OpenStartupExplorer()
                 Else
@@ -660,7 +660,7 @@ Public Class HostForm
             If _closingWindows OrElse IsDisposed Then Return
             Dim folder As String = If(isFile, FolderPath.GetParent(path), path)
             Dim selectName As String = If(isFile, FolderPath.GetName(path), Nothing)
-            Dim explorer As ExplorerForm = If(newWindow, Nothing, LastActive(Of ExplorerForm)(Function(candidate) True))
+            Dim explorer As ExplorerForm = If(newWindow, Nothing, LastActive(Of ExplorerForm)(Function(candidate) candidate.CanReuse))
             ' 起動の引数の zip の中のパスは、見つからないパスと同じに扱う（02 §5.6。M4-106）
             If explorer Is Nothing Then
                 OpenExplorerWindow(folder, Nothing, NavigationSource.List, selectName, allowArchive:=False)
