@@ -41,6 +41,10 @@ Partial Class PreviewSettingsPage
         Me.ReadmeCheckBox = New System.Windows.Forms.CheckBox()
         Me.HandlersCaptionLabel = New System.Windows.Forms.Label()
         Me.HandlersCheckBox = New System.Windows.Forms.CheckBox()
+        Me.KeepPanel = New System.Windows.Forms.FlowLayoutPanel()
+        Me.KeepLabel = New System.Windows.Forms.Label()
+        Me.KeepUpDown = New System.Windows.Forms.NumericUpDown()
+        Me.KeepUnitLabel = New System.Windows.Forms.Label()
         Me.HandlersNoteLabel = New System.Windows.Forms.Label()
         Me.ImagesCaptionLabel = New System.Windows.Forms.Label()
         Me.ImagesCheckBox = New System.Windows.Forms.CheckBox()
@@ -55,6 +59,8 @@ Partial Class PreviewSettingsPage
         CType(Me.LimitUpDown, System.ComponentModel.ISupportInitialize).BeginInit()
         Me.DelayPanel.SuspendLayout()
         CType(Me.DelayUpDown, System.ComponentModel.ISupportInitialize).BeginInit()
+        Me.KeepPanel.SuspendLayout()
+        CType(Me.KeepUpDown, System.ComponentModel.ISupportInitialize).BeginInit()
         Me.ExtensionsButtonPanel.SuspendLayout()
         Me.SuspendLayout()
         '
@@ -356,15 +362,61 @@ Partial Class PreviewSettingsPage
         Me.HandlersCheckBox.Text = "Excel・Word などのファイルを、OS のプレビューハンドラでプレビューする"
         Me.HandlersCheckBox.UseVisualStyleBackColor = True
         '
+        'KeepPanel
+        '
+        Me.KeepPanel.AutoSize = True
+        Me.KeepPanel.Controls.Add(Me.KeepLabel)
+        Me.KeepPanel.Controls.Add(Me.KeepUpDown)
+        Me.KeepPanel.Controls.Add(Me.KeepUnitLabel)
+        Me.KeepPanel.Dock = System.Windows.Forms.DockStyle.Top
+        Me.KeepPanel.Location = New System.Drawing.Point(0, 582)
+        Me.KeepPanel.Name = "KeepPanel"
+        Me.KeepPanel.Size = New System.Drawing.Size(600, 29)
+        Me.KeepPanel.TabIndex = 19
+        '
+        'KeepLabel
+        '
+        Me.KeepLabel.AutoSize = True
+        Me.KeepLabel.Location = New System.Drawing.Point(20, 0)
+        Me.KeepLabel.Margin = New System.Windows.Forms.Padding(20, 0, 3, 0)
+        Me.KeepLabel.MinimumSize = New System.Drawing.Size(0, 29)
+        Me.KeepLabel.Name = "KeepLabel"
+        Me.KeepLabel.Size = New System.Drawing.Size(158, 29)
+        Me.KeepLabel.TabIndex = 0
+        Me.KeepLabel.Text = "表示の後もアプリを残す時間:"
+        Me.KeepLabel.TextAlign = System.Drawing.ContentAlignment.MiddleLeft
+        '
+        'KeepUpDown
+        '
+        Me.KeepUpDown.AccessibleName = "表示の後もアプリを残す時間（分）"
+        Me.KeepUpDown.Location = New System.Drawing.Point(184, 3)
+        Me.KeepUpDown.Maximum = New Decimal(New Integer() {60, 0, 0, 0})
+        Me.KeepUpDown.Name = "KeepUpDown"
+        Me.KeepUpDown.Size = New System.Drawing.Size(60, 23)
+        Me.KeepUpDown.TabIndex = 1
+        Me.KeepUpDown.Value = New Decimal(New Integer() {10, 0, 0, 0})
+        '
+        'KeepUnitLabel
+        '
+        Me.KeepUnitLabel.AutoSize = True
+        Me.KeepUnitLabel.Location = New System.Drawing.Point(250, 0)
+        Me.KeepUnitLabel.Margin = New System.Windows.Forms.Padding(3, 0, 3, 0)
+        Me.KeepUnitLabel.MinimumSize = New System.Drawing.Size(0, 29)
+        Me.KeepUnitLabel.Name = "KeepUnitLabel"
+        Me.KeepUnitLabel.Size = New System.Drawing.Size(196, 29)
+        Me.KeepUnitLabel.TabIndex = 2
+        Me.KeepUnitLabel.Text = "分（0〜60。0 で残さない。既定 10）"
+        Me.KeepUnitLabel.TextAlign = System.Drawing.ContentAlignment.MiddleLeft
+        '
         'HandlersNoteLabel
         '
         Me.HandlersNoteLabel.Dock = System.Windows.Forms.DockStyle.Top
         Me.HandlersNoteLabel.ForeColor = System.Drawing.SystemColors.GrayText
-        Me.HandlersNoteLabel.Location = New System.Drawing.Point(0, 582)
+        Me.HandlersNoteLabel.Location = New System.Drawing.Point(0, 611)
         Me.HandlersNoteLabel.Name = "HandlersNoteLabel"
-        Me.HandlersNoteLabel.Size = New System.Drawing.Size(600, 56)
-        Me.HandlersNoteLabel.TabIndex = 19
-        Me.HandlersNoteLabel.Text = "標準エクスプローラのプレビューと同じ仕組みで、選ぶたびに Office などのアプリを裏で起動して表示します（Word のプロセスは、表示を終えた後も残ります）。インターネットから来たファイルは表示しません。この PC だけの設定です（設定のエクスポートでは移しません）。"
+        Me.HandlersNoteLabel.Size = New System.Drawing.Size(600, 76)
+        Me.HandlersNoteLabel.TabIndex = 20
+        Me.HandlersNoteLabel.Text = "標準エクスプローラのプレビューと同じ仕組みで、Office などのアプリを裏で起動して表示します。表示の後もアプリを残すと、次に同じ種類のファイルを選んだときに、起動を待たずに表示します（残している間、Excel・PowerPoint は 1 つあたり 150〜200 MB のメモリを使います。Word のプロセスは、この設定にかかわらず残ります）。インターネットから来たファイルは表示しません。この PC だけの設定です（設定のエクスポートでは移しません）。"
         '
         'PreviewSettingsPage
         '
@@ -372,6 +424,7 @@ Partial Class PreviewSettingsPage
         Me.AutoScaleMode = System.Windows.Forms.AutoScaleMode.Dpi
         Me.AutoScroll = True
         Me.Controls.Add(Me.HandlersNoteLabel)
+        Me.Controls.Add(Me.KeepPanel)
         Me.Controls.Add(Me.HandlersCheckBox)
         Me.Controls.Add(Me.HandlersCaptionLabel)
         Me.Controls.Add(Me.ExtensionsButtonPanel)
@@ -393,7 +446,7 @@ Partial Class PreviewSettingsPage
         Me.Controls.Add(Me.PositionCaptionLabel)
         Me.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
         Me.Name = "PreviewSettingsPage"
-        Me.Size = New System.Drawing.Size(600, 638)
+        Me.Size = New System.Drawing.Size(600, 687)
         Me.PositionPanel.ResumeLayout(False)
         Me.PositionPanel.PerformLayout()
         Me.LimitPanel.ResumeLayout(False)
@@ -402,6 +455,9 @@ Partial Class PreviewSettingsPage
         Me.DelayPanel.ResumeLayout(False)
         Me.DelayPanel.PerformLayout()
         CType(Me.DelayUpDown, System.ComponentModel.ISupportInitialize).EndInit()
+        Me.KeepPanel.ResumeLayout(False)
+        Me.KeepPanel.PerformLayout()
+        CType(Me.KeepUpDown, System.ComponentModel.ISupportInitialize).EndInit()
         Me.ExtensionsButtonPanel.ResumeLayout(False)
         Me.ExtensionsButtonPanel.PerformLayout()
         Me.ResumeLayout(False)
@@ -437,4 +493,8 @@ Partial Class PreviewSettingsPage
     Friend WithEvents HandlersCaptionLabel As System.Windows.Forms.Label
     Friend WithEvents HandlersCheckBox As System.Windows.Forms.CheckBox
     Friend WithEvents HandlersNoteLabel As System.Windows.Forms.Label
+    Friend WithEvents KeepPanel As System.Windows.Forms.FlowLayoutPanel
+    Friend WithEvents KeepLabel As System.Windows.Forms.Label
+    Friend WithEvents KeepUpDown As System.Windows.Forms.NumericUpDown
+    Friend WithEvents KeepUnitLabel As System.Windows.Forms.Label
 End Class
