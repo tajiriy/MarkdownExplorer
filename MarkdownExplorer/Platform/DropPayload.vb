@@ -147,8 +147,8 @@ Namespace Platform
             Directory.CreateDirectory(LongPath.ToExtended(root))
             Dim com As ComTypes.IDataObject = DirectCast(_data, ComTypes.IDataObject)
             Dim topLevel As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
-            ' 渡された名前 → 書いたファイル（印の項目を付ける先）
-            Dim written As New Dictionary(Of String, String)(StringComparer.OrdinalIgnoreCase)
+            ' 書いた項目 → 書いたファイル（印の項目を付ける先）
+            Dim written As New Dictionary(Of DroppedEntry, String)()
             Dim marks As New List(Of DroppedEntry)()
             For Each entry As DroppedEntry In Entries
                 If Not entry.IsFolder AndAlso DroppedNames.ZoneIdentifierOwner(entry.Name) IsNot Nothing Then
@@ -179,7 +179,7 @@ Namespace Platform
                         target = parent & "\" & name
                         relative = target.Substring(root.Length + 1)
                         WriteContents(com, entry, target, root, log)
-                        written(entry.Name) = target
+                        written(entry) = target
                     End If
                 Catch ex As COMException
                     log.Write(LogLevel.Warning, "元のアプリが中身を渡さなかった: " & entry.Name, ex)
@@ -200,8 +200,8 @@ Namespace Platform
             Next
             ' 印は、付ける先のファイルを書いた後で（項目の順によらない）
             For Each entry As DroppedEntry In marks
-                Dim owner As String = Nothing
-                If Not written.TryGetValue(DroppedNames.ZoneIdentifierOwner(entry.Name), owner) Then
+                Dim owner As String = MarkOwner(entry, written)
+                If owner Is Nothing Then
                     log.Write(LogLevel.Info, "印を付けるファイルがないので、印の項目を使わない: " & entry.Name)
                     Continue For
                 End If
@@ -214,6 +214,31 @@ Namespace Platform
                 End Try
             Next
             Return result
+        End Function
+
+        ''' <summary>
+        ''' 印の項目 mark を付けるファイル（印の名前の前の部分と同じ名前の項目のうち、mark の直前のもの。なければ直後のもの。同じ名前の項目が重なるときは、
+        ''' 印は前の項目のものなので）。書いていなければ Nothing。
+        ''' </summary>
+        Private Function MarkOwner(mark As DroppedEntry, written As Dictionary(Of DroppedEntry, String)) As String
+            Dim ownerName As String = DroppedNames.ZoneIdentifierOwner(mark.Name)
+            Dim position As Integer = -1
+            For index As Integer = 0 To Entries.Count - 1
+                If Entries(index) Is mark Then position = index
+            Next
+            Dim before As String = Nothing
+            Dim after As String = Nothing
+            For index As Integer = 0 To Entries.Count - 1
+                Dim entry As DroppedEntry = Entries(index)
+                Dim target As String = Nothing
+                If Not String.Equals(entry.Name, ownerName, StringComparison.OrdinalIgnoreCase) OrElse Not written.TryGetValue(entry, target) Then Continue For
+                If index < position Then
+                    before = target
+                ElseIf after Is Nothing Then
+                    after = target
+                End If
+            Next
+            Return If(before, after)
         End Function
 
         ''' <summary>印の大きさの上限（ふつうは数百バイト）。</summary>
