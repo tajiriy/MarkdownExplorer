@@ -325,6 +325,38 @@ Public Class SettingsTests
         Assert.AreEqual(PreviewPosition.Right, SettingsSerializer.Deserialize("{ ""Explorer"": { ""PreviewPosition"": null } }").Explorer.PreviewPosition)
     End Sub
 
+    ''' <summary>
+    ''' ペインの並べ方（02 §5.1。M4-170）。既定は 1 つで、書かない。名前で書いて読み戻せる。知らない名前は 1 つとして扱い、名前はそのまま書き戻す。
+    ''' </summary>
+    <TestMethod>
+    Public Sub PaneLayoutRoundTripsAndToleratesUnknownNames()
+        Dim settings As New AppSettings()
+        Assert.AreEqual(PaneLayout.One, settings.Explorer.PaneLayout)
+        Assert.IsFalse(SettingsSerializer.Serialize(settings).Contains("""PaneLayout"""), "既定のままなら書かない")
+        settings.Explorer.PaneLayout = PaneLayout.ThreeStacked
+        Dim json As String = SettingsSerializer.Serialize(settings)
+        StringAssert.Contains(json, """PaneLayout"": ""ThreeStacked""")
+        Assert.AreEqual(PaneLayout.ThreeStacked, SettingsSerializer.Deserialize(json).Explorer.PaneLayout)
+        Dim unknown As AppSettings = SettingsSerializer.Deserialize("{ ""Explorer"": { ""PaneLayout"": ""FourGrid"" } }")
+        Assert.AreEqual(PaneLayout.One, unknown.Explorer.PaneLayout)
+        StringAssert.Contains(SettingsSerializer.Serialize(unknown), """PaneLayout"": ""FourGrid""", "知らない名前は書き戻す")
+        settings.Explorer.PaneLayout = PaneLayout.One
+        Assert.IsFalse(SettingsSerializer.Serialize(settings).Contains("""PaneLayout"""), "1 つに戻したら書かない")
+    End Sub
+
+    ''' <summary>ペイン 2・3 のフォルダ（M4-170）。書いて読み戻せる。3 つ目より後は捨て、空は「なし」、null の一覧は空にする。</summary>
+    <TestMethod>
+    Public Sub PaneFoldersRoundTripAndNormalize()
+        Dim settings As New AppSettings()
+        Assert.AreEqual(0, settings.Explorer.PaneFolders.Count)
+        settings.Explorer.PaneFolders = New List(Of String) From {"D:\a", Nothing}
+        Dim loaded As AppSettings = SettingsSerializer.Deserialize(SettingsSerializer.Serialize(settings))
+        CollectionAssert.AreEqual(New String() {"D:\a", Nothing}, loaded.Explorer.PaneFolders)
+        Dim odd As AppSettings = SettingsSerializer.Deserialize("{ ""Explorer"": { ""PaneFolders"": [ "" "", ""C:\\b"", ""C:\\c"" ] } }")
+        CollectionAssert.AreEqual(New String() {Nothing, "C:\b"}, odd.Explorer.PaneFolders)
+        Assert.AreEqual(0, SettingsSerializer.Deserialize("{ ""Explorer"": { ""PaneFolders"": null } }").Explorer.PaneFolders.Count)
+    End Sub
+
     ''' <summary>プレビューを下に出したときの高さ（M4-81）。既定は 0（領域の半分）。書いて読み戻せる。右の幅とは別。負の値は 0 に戻す。</summary>
     <TestMethod>
     Public Sub PreviewHeightRoundTripsAndRejectsNegative()
