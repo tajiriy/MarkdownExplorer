@@ -73,7 +73,7 @@ Partial Public Class ExplorerForm
         If IsDisposed OrElse pane.FolderWatcher IsNot Nothing OrElse pane.WatchedPath IsNot Nothing Then Return
         Dim current As String = pane.Contents.Path
         If String.IsNullOrEmpty(current) OrElse IsRelocating(current) Then Return
-        LoadFolder(pane, current, -1, Nothing, refresh:=True)
+        LoadFolder(pane, New FolderLoad(current) With {.Refresh = True})
     End Sub
 
     ''' <summary>
@@ -144,9 +144,9 @@ Partial Public Class ExplorerForm
             history.ReplaceCurrent(New HistoryEntry(destination, entry.FocusedName, entry.SearchView))
         End If
         If pane.IsShowingResults Then
-            LoadFolder(pane, destination, -1, Nothing, refresh:=True)
+            LoadFolder(pane, New FolderLoad(destination) With {.Refresh = True})
         Else
-            LoadFolder(pane, destination, -1, FocusedEntryName(pane))
+            LoadFolder(pane, New FolderLoad(destination) With {.SelectName = FocusedEntryName(pane)})
         End If
     End Sub
 

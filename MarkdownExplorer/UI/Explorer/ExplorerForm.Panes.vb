@@ -359,9 +359,7 @@ Partial Public Class ExplorerForm
         pane.TabShown = False
         ' 見出しは、読み終えるまで行き先の名前にしておく（前の表示の名前を残さない）
         pane.Header.Text = String.Format("{0}: {1}", PositionOf(pane) + 1, TabTitles.ForFolder(entry.Path))
-        LoadFolder(pane, entry.Path, paneTab.History.Index, entry.FocusedName, restoreView:=entry.SearchView, tabSwitch:=True,
-                   loaded:=Sub() If searchAgain AndAlso tab Is CurrentTab Then SearchAgainAfterShown(pane, saved),
-                   failed:=Sub(ex) If tab Is CurrentTab Then ShowUnreachableTab(pane, entry, searchAgain, saved, TabFocus.List))
+        LoadFolder(pane, New FolderLoad(entry.Path) With {.HistoryIndex = paneTab.History.Index, .SelectName = entry.FocusedName, .RestoreView = entry.SearchView, .TabSwitch = True, .Loaded = Sub() If searchAgain AndAlso tab Is CurrentTab Then SearchAgainAfterShown(pane, saved), .Failed = Sub(ex) If tab Is CurrentTab Then ShowUnreachableTab(pane, entry, searchAgain, saved, TabFocus.List)})
     End Sub
 
     ' ---- 起動と新しいウィンドウ（M4-174） ----

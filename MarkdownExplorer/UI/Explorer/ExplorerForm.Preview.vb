@@ -366,7 +366,7 @@ Partial Class ExplorerForm
         If newWindow Then
             OpenNewWindow(folder, NavigationSource.List)
         Else
-            LoadFolder(ActivePane, folder, -1, FolderPath.GetName(path), usage:=NavigationSource.List)
+            LoadFolder(ActivePane, New FolderLoad(folder) With {.SelectName = FolderPath.GetName(path), .Usage = NavigationSource.List})
         End If
     End Sub
 

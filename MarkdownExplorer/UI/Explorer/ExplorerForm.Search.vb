@@ -1138,7 +1138,7 @@ Partial Public Class ExplorerForm
                         Sub(target, notice)
                             Dim parent As String = FolderPath.GetParent(target)
                             If parent Is Nothing Then
-                                If row.IsFolder Then LoadFolder(pane, target, -1, Nothing, usage:=NavigationSource.SearchResult, loaded:=NoticeWhenLoaded(pane, notice))
+                                If row.IsFolder Then LoadFolder(pane, New FolderLoad(target) With {.Usage = NavigationSource.SearchResult, .Loaded = NoticeWhenLoaded(pane, notice)})
                                 Return
                             End If
                             ' 親フォルダを開けなかったら、見つからなければ索引から消す（M1-89a。zip の中の項目は索引にないので確かめない。M4-112）
@@ -1146,7 +1146,7 @@ Partial Public Class ExplorerForm
                             Dim failurePath As String = If(indexParent, parent)
                             Dim failed As Action(Of Exception) = Nothing
                             If Not IsZipInnerPath(pane, parent) Then failed = Sub(ex) HandleSearchOpenFailure(pane, failurePath, ex)
-                            LoadFolder(pane, parent, -1, FolderPath.GetName(target), failed:=failed, usage:=NavigationSource.SearchResult, loaded:=NoticeWhenLoaded(pane, notice))
+                            LoadFolder(pane, New FolderLoad(parent) With {.SelectName = FolderPath.GetName(target), .Failed = failed, .Usage = NavigationSource.SearchResult, .Loaded = NoticeWhenLoaded(pane, notice)})
                         End Sub)
     End Sub
 

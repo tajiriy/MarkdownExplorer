@@ -196,7 +196,7 @@ Partial Public Class ExplorerForm
            Not String.Equals(pane.Contents.Path, target, StringComparison.OrdinalIgnoreCase) Then Return
         pane.SelectAfterReload = New ReloadSelection(target, result.Created.Select(Function(path) IO.Path.GetFileName(path)).ToList(), rename:=False)
         pane.List.Focus()
-        LoadFolder(pane, target, -1, Nothing, refresh:=True)
+        LoadFolder(pane, New FolderLoad(target) With {.Refresh = True})
     End Sub
 
     ''' <summary>
@@ -269,7 +269,7 @@ Partial Public Class ExplorerForm
             ReflectInIndex({folder})
             If IsDisposed OrElse ActivePane.IsShowingResults OrElse InZipView(ActivePane) OrElse IsRenaming() OrElse ActivePane.FolderWatcher IsNot Nothing OrElse
                Not String.Equals(ActivePane.Contents.Path, folder, StringComparison.OrdinalIgnoreCase) Then Return
-            LoadFolder(ActivePane, folder, -1, Nothing, refresh:=True)
+            LoadFolder(ActivePane, New FolderLoad(folder) With {.Refresh = True})
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Warning, "ショートカットのウィザードの後の反映に失敗した: " & folder, ex)
         End Try

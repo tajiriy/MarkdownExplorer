@@ -489,7 +489,7 @@ Partial Public Class ExplorerForm
         Dim active As Boolean = pane Is ActivePane
         pane.SelectAfterReload = New ReloadSelection(folder, name, rename:=active)
         If active Then pane.List.Focus()
-        LoadFolder(pane, folder, -1, Nothing, refresh:=True)
+        LoadFolder(pane, New FolderLoad(folder) With {.Refresh = True})
     End Sub
 
     ''' <summary>一覧の行 index の項目のパス（見出しの行・範囲の外なら Nothing）。</summary>
@@ -1136,7 +1136,7 @@ Partial Public Class ExplorerForm
                     ' 監視している（張っている途中も）ペインは、監視が読み直す
                     If other Is pane OrElse other.WatchedPath IsNot Nothing OrElse other.LoadCancellation IsNot Nothing OrElse
                        String.IsNullOrEmpty(other.Contents.Path) OrElse IsRelocating(other.Contents.Path) Then Continue For
-                    If Not other.IsShowingResults Then LoadFolder(other, other.Contents.Path, -1, Nothing, refresh:=True)
+                    If Not other.IsShowingResults Then LoadFolder(other, New FolderLoad(other.Contents.Path) With {.Refresh = True})
                 Next
             End If
             If pane.IsShowingResults Then
@@ -1149,7 +1149,7 @@ Partial Public Class ExplorerForm
                 Next
             ElseIf pane.FolderWatcher Is Nothing AndAlso _relocationFollows = 0 AndAlso Not IsRelocating(pane.Contents.Path) AndAlso Not String.IsNullOrEmpty(pane.Contents.Path) Then
                 ' 表示中のフォルダかその祖先の名前を変えた・移した・消した後は、表示を移す側が読む（M4-159）
-                LoadFolder(pane, pane.Contents.Path, -1, Nothing, refresh:=True)
+                LoadFolder(pane, New FolderLoad(pane.Contents.Path) With {.Refresh = True})
             End If
         Catch ex As Exception
             ' 表示を直せなかっただけ（記録する。Async Sub の外へ出さない）

@@ -101,7 +101,7 @@ Partial Public Class ExplorerForm
         If job.Cancellation.IsCancellationRequested OrElse shown.IsShowingResults OrElse IsInZip(shown) OrElse
            Not String.Equals(shown.Contents.Path, folder, StringComparison.OrdinalIgnoreCase) Then Return
         shown.SelectAfterReload = New ReloadSelection(folder, name, rename:=False)
-        LoadFolder(shown, folder, -1, Nothing, refresh:=True)
+        LoadFolder(shown, New FolderLoad(folder) With {.Refresh = True})
     End Sub
 
     ''' <summary>

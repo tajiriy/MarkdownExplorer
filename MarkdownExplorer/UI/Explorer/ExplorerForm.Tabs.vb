@@ -292,8 +292,7 @@ Partial Public Class ExplorerForm
         Dim active As ExplorerPane = ActivePane
         ' フォーカスは、出し終えた後にも戻す（前のタブの検索結果をやめるときに、検索ボックスから一覧へ移るため）
         active.TabShown = False
-        LoadFolder(active, entry.Path, pane.History.Index, entry.FocusedName, restoreView:=entry.SearchView, tabSwitch:=True,
-                   loaded:=Sub()
+        LoadFolder(active, New FolderLoad(entry.Path) With {.HistoryIndex = pane.History.Index, .SelectName = entry.FocusedName, .RestoreView = entry.SearchView, .TabSwitch = True, .Loaded = Sub()
                                If tab IsNot CurrentTab Then Return
                                ' 後ろに開いたときの利用は、出して読み込めてから数える（M4-20・M4-25）
                                If pane.PendingUsage <> NavigationSource.None Then
@@ -304,8 +303,7 @@ Partial Public Class ExplorerForm
                                ' アクティブにしたとき。M4-172 のレビュー）
                                If searchAgain Then SearchAgainAfterShown(active, saved)
                                If active Is ActivePane Then RestoreFocus(active, place)
-                           End Sub,
-                   failed:=Sub(ex) If tab Is CurrentTab Then ShowUnreachableTab(active, entry, searchAgain, saved, place))
+                           End Sub, .Failed = Sub(ex) If tab Is CurrentTab Then ShowUnreachableTab(active, entry, searchAgain, saved, place)})
         RestoreFocus(active, place)
         UpdateNavigationButtons(active)
     End Sub

@@ -248,7 +248,7 @@ Partial Public Class ExplorerForm
         ' 読み直して選び、続けて名前を編集する（新規作成と同じ。監視していても、知らせを待たずに読み直す）
         ActivePane.SelectAfterReload = New ReloadSelection(folder, name, rename:=True)
         ActivePane.List.Focus()
-        LoadFolder(ActivePane, folder, -1, Nothing, refresh:=True)
+        LoadFolder(ActivePane, New FolderLoad(folder) With {.Refresh = True})
     End Sub
 
     ''' <summary>

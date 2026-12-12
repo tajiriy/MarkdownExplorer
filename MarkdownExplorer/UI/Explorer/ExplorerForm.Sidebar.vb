@@ -399,7 +399,7 @@ Partial Public Class ExplorerForm
         Dim pane As ExplorerPane = ActivePane
         Select Case SidebarActions.ActionFor(asFolder, IsMarkdownName(LocationName(entry.Path)), gesture)
             Case SidebarAction.Navigate
-                OpenDisplayPath(pane, entry.DisplayPath, entry.Path, Sub(target, notice) LoadFolder(pane, target, -1, Nothing, usage:=entry.Source, loaded:=NoticeWhenLoaded(pane, notice)))
+                OpenDisplayPath(pane, entry.DisplayPath, entry.Path, Sub(target, notice) LoadFolder(pane, New FolderLoad(target) With {.Usage = entry.Source, .Loaded = NoticeWhenLoaded(pane, notice)}))
             Case SidebarAction.Reveal
                 OpenDisplayPath(pane, entry.DisplayPath, entry.Path, Sub(target, notice) RevealSidebarFile(pane, target, notice))
             Case SidebarAction.Open
@@ -420,15 +420,14 @@ Partial Public Class ExplorerForm
         Dim parent As String = FolderPath.GetParent(path)
         If parent Is Nothing Then Return
         Dim name As String = FolderPath.GetName(path)
-        LoadFolder(pane, parent, -1, name,
-                   loaded:=Sub()
+        LoadFolder(pane, New FolderLoad(parent) With {.SelectName = name, .Loaded = Sub()
                                ' 知らせは出し終えたペインのもの（アクティブでなければ、アクティブにしたときに出す。M4-172 のレビュー）
                                If pane.Contents.Entries.Any(Function(item) item IsNot Nothing AndAlso String.Equals(item.Name, name, StringComparison.OrdinalIgnoreCase)) Then
                                    If notice IsNot Nothing Then ShowPaneNotice(pane, notice)
                                    Return
                                End If
                                ShowPaneNotice(pane, "一覧にありません（消えたか、隠しファイルです）: " & path)
-                           End Sub)
+                           End Sub})
     End Sub
 
     ''' <summary>

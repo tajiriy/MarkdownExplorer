@@ -108,7 +108,7 @@ Partial Public Class ExplorerForm
     ''' <summary>zipPath の zip の中を表示していれば、一覧を読み直す（変えた後。選択は名前で戻し、読み直しの後に選ぶ項目があれば選ぶ）。</summary>
     Private Sub ReloadZipFolder(pane As ExplorerPane, zipPath As String)
         If IsDisposed OrElse Not InZipView(pane) OrElse Not String.Equals(pane.Archive.ZipPath, zipPath, StringComparison.OrdinalIgnoreCase) Then Return
-        LoadFolder(pane, pane.Contents.Path, -1, Nothing, refresh:=True)
+        LoadFolder(pane, New FolderLoad(pane.Contents.Path) With {.Refresh = True})
     End Sub
 
     ''' <summary>zip の中の folder に、name（大文字小文字は区別しない）のファイルかフォルダがあるか（一覧を出したときの目録で見る）。</summary>

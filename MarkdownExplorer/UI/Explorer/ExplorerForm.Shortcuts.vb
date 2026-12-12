@@ -109,7 +109,7 @@ Partial Public Class ExplorerForm
         ElseIf Not String.IsNullOrEmpty(ActivePane.Contents.Path) Then
             ' zip の中なら、目録を読み直す（覚えた目録を使わない。02 §5.6。M4-106）
             If ActivePane.Archive IsNot Nothing Then AppServices.ZipCatalogs.Forget(ActivePane.Archive.ZipPath)
-            LoadFolder(ActivePane, ActivePane.Contents.Path, -1, Nothing, refresh:=True)
+            LoadFolder(ActivePane, New FolderLoad(ActivePane.Contents.Path) With {.Refresh = True})
         End If
     End Sub
 
