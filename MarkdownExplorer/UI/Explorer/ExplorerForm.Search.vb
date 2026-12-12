@@ -97,9 +97,11 @@ Partial Public Class ExplorerForm
         ' 起動時のモード（固定のモードがあればそれ、なければ最後に使ったモード。02 §3.2。M1-84b・M3-35）
         ShowSearchMode(AppServices.Settings.Search.InitialMode)
         ' 場所の列は検索結果のとき、抜粋の列は本文検索の結果のときだけ出す（列の幅は、デザイナの並びでの位置で覚えておく。M3-08）
-        ItemList.Columns.Remove(LocationColumn)
-        ItemList.Columns.Remove(SnippetColumn)
-        _pane.ShownColumns = ListColumns.Folder
+        For Each pane As ExplorerPane In _panes
+            pane.List.Columns.Remove(pane.LocationColumn)
+            pane.List.Columns.Remove(pane.SnippetColumn)
+            pane.ShownColumns = ListColumns.Folder
+        Next
         RefreshQuickAccessSnapshot()
         ' 本文索引の進み具合（ステータスバー・本文検索の「作成中」の知らせ。M3-08）
         AddHandler AppServices.FullTextProgressChanged, AddressOf AppServices_FullTextProgressChanged
@@ -1345,17 +1347,24 @@ Partial Public Class ExplorerForm
     End Sub
 
     ''' <summary>一覧の行を描く（列見出しは OS に任せ、行は列ごとに自分で描く。M4-34a）。</summary>
-    Private Sub ItemList_DrawColumnHeader(sender As Object, e As DrawListViewColumnHeaderEventArgs) Handles ItemList1.DrawColumnHeader
+    Private Sub ItemList_DrawColumnHeader(sender As Object, e As DrawListViewColumnHeaderEventArgs) Handles ItemList1.DrawColumnHeader, ItemList2.DrawColumnHeader, ItemList3.DrawColumnHeader
         e.DrawDefault = True
     End Sub
 
-    Private Sub ItemList_DrawItem(sender As Object, e As DrawListViewItemEventArgs) Handles ItemList1.DrawItem
+    Private Sub ItemList_DrawItem(sender As Object, e As DrawListViewItemEventArgs) Handles ItemList1.DrawItem, ItemList2.DrawItem, ItemList3.DrawItem
         ' 列ごとに描く（行の間を空けたので、名前の列のアイコンを縦の中央に描く。ほかの列も自分で描く: OS に描かせると、OS がフォーカスの枠を
         ' OS が描いた列だけに描き、行全体の枠にならないため。M4-34a）
         e.DrawDefault = False
     End Sub
 
-    Private Sub ItemList_DrawSubItem(sender As Object, e As DrawListViewSubItemEventArgs) Handles ItemList1.DrawSubItem
+    Private Sub ItemList_DrawSubItem(sender As Object, e As DrawListViewSubItemEventArgs) Handles ItemList1.DrawSubItem, ItemList2.DrawSubItem, ItemList3.DrawSubItem
+        ' その一覧のペインの行（04 §3。M4-171）
+        Using UsePane(PaneOf(sender))
+            DrawListSubItem(e)
+        End Using
+    End Sub
+
+    Private Sub DrawListSubItem(e As DrawListViewSubItemEventArgs)
         If Not IsShowingResults Then
             If e.ColumnIndex = 0 Then DrawEntryName(e) Else DrawPlainSubItem(e)
             Return

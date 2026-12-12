@@ -53,9 +53,13 @@ Partial Public Class ExplorerForm
         ''' <summary>ウィンドウを前に出すクリック（ウィンドウがアクティブでないときの WM_MOUSEACTIVATE の後の押下）。</summary>
         Private _activating As Boolean
 
-        Public Sub New(owner As ExplorerForm, list As ListView)
+        ''' <summary>フックした一覧のペイン（M4-171）。</summary>
+        Private ReadOnly _pane As ExplorerPane
+
+        Public Sub New(owner As ExplorerForm, pane As ExplorerPane)
             _owner = owner
-            AssignHandle(list.Handle)
+            _pane = pane
+            AssignHandle(pane.List.Handle)
         End Sub
 
         Protected Overrides Sub WndProc(ByRef m As Message)
@@ -85,8 +89,9 @@ Partial Public Class ExplorerForm
 
     End Class
 
-    Private Sub HookListClickRename(sender As Object, e As EventArgs) Handles ItemList1.HandleCreated
-        _pane.ClickRenameHook = New ListClickRenameHook(Me, ItemList)
+    Private Sub HookListClickRename(sender As Object, e As EventArgs) Handles ItemList1.HandleCreated, ItemList2.HandleCreated, ItemList3.HandleCreated
+        Dim pane As ExplorerPane = PaneOf(sender)
+        pane.ClickRenameHook = New ListClickRenameHook(Me, pane)
     End Sub
 
     ''' <summary>名前のクリックでの名前の変更をやめる（待っていなければ何もしない）。</summary>

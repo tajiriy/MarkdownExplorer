@@ -32,8 +32,9 @@ Partial Public Class ExplorerForm
 
     End Class
 
-    Private Sub HookListContextMenu(sender As Object, e As EventArgs) Handles ItemList1.HandleCreated
-        _pane.ContextMenuHook = New ListContextMenuHook(Me, ItemList)
+    Private Sub HookListContextMenu(sender As Object, e As EventArgs) Handles ItemList1.HandleCreated, ItemList2.HandleCreated, ItemList3.HandleCreated
+        Dim pane As ExplorerPane = PaneOf(sender)
+        pane.ContextMenuHook = New ListContextMenuHook(Me, pane.List)
     End Sub
 
     ''' <summary>

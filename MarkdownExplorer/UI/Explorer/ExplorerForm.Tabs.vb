@@ -22,10 +22,12 @@ Partial Public Class ExplorerForm
         End Get
     End Property
 
-    ''' <summary>今のタブの、アクティブなペインの状態（履歴・検索の条件など。M4-165）。</summary>
+    ''' <summary>
+    ''' 今のタブの、今のペイン（_pane）の位置の状態（履歴・検索の条件など。M4-165）。ふだんはアクティブなペインの状態（04 §3。M4-171）。
+    ''' </summary>
     Private ReadOnly Property CurrentPaneTab As PaneTab
         Get
-            Return CurrentTab.ActivePane
+            Return CurrentTab.Panes(PositionOf(_pane))
         End Get
     End Property
 

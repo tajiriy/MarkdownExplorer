@@ -15,12 +15,34 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private NotInheritable Class ExplorerPane
 
-        Friend Sub New(list As ListView)
+        Friend Sub New(list As ListView, header As Label, host As Panel)
             Me.List = list
+            Me.Header = header
+            Me.Host = host
+            ' 列はデザイナの並び（名前・更新日時・種類・サイズ・場所・抜粋）。表示によって足し外しするので、ここで取っておく（M4-171）
+            NameColumn = list.Columns(0)
+            ModifiedColumn = list.Columns(1)
+            TypeColumn = list.Columns(2)
+            SizeColumn = list.Columns(3)
+            LocationColumn = list.Columns(4)
+            SnippetColumn = list.Columns(5)
         End Sub
 
         ''' <summary>このペインの一覧。</summary>
         Friend ReadOnly Property List As ListView
+
+        ''' <summary>ペインの上の見出し（ペインが 2 つ以上のときだけ出す。02 §5.1。M4-171）。</summary>
+        Friend ReadOnly Property Header As Label
+
+        ''' <summary>見出しと一覧を入れたパネル（入れ替えでは、これの親を入れ替える。M4-171）。</summary>
+        Friend ReadOnly Property Host As Panel
+
+        Friend ReadOnly Property NameColumn As ColumnHeader
+        Friend ReadOnly Property ModifiedColumn As ColumnHeader
+        Friend ReadOnly Property TypeColumn As ColumnHeader
+        Friend ReadOnly Property SizeColumn As ColumnHeader
+        Friend ReadOnly Property LocationColumn As ColumnHeader
+        Friend ReadOnly Property SnippetColumn As ColumnHeader
 
         ''' <summary>表示中の場所の一覧（zip の中も）。</summary>
         Friend Contents As New FolderContents("", New List(Of FileEntry)())

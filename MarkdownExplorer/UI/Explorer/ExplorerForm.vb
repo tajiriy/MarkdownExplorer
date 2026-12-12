@@ -16,22 +16,130 @@ Public Class ExplorerForm
     Private ReadOnly _enumerator As IDirectoryEnumerator = New Win32DirectoryEnumerator()
 
     ''' <summary>
-    ''' 今のペイン（一覧 1 つ分の表示の状態。04 §3。M4-166）。フォームの処理は、ペインの状態をこれを通して読み書きする（今はペインは 1 つ）。
+    ''' 今のペイン（一覧 1 つ分の表示の状態。04 §3。M4-166）。フォームの処理は、ペインの状態をこれを通して読み書きする。ふだんはアクティブなペインで、
+    ''' ほかのペインの一覧のイベントと、ほかのペインで始めた処理の続きの間だけ、そのペインに替える（<see cref="UsePane"/>。M4-171）。
     ''' </summary>
     Private _pane As ExplorerPane
+
+    ''' <summary>ペイン（位置の順。デザイナで 3 つ作っておき、並べ方に合わせて見せる。02 §5.1。M4-171）。</summary>
+    Private ReadOnly _panes As ExplorerPane()
 
     Public Sub New()
         ' この呼び出しはデザイナーで必要です。
         InitializeComponent()
-        _pane = New ExplorerPane(ItemList1)
+        _panes = {New ExplorerPane(ItemList1, PaneHeader1, PaneHost1), New ExplorerPane(ItemList2, PaneHeader2, PaneHost2),
+                  New ExplorerPane(ItemList3, PaneHeader3, PaneHost3)}
+        _pane = _panes(0)
     End Sub
 
-    ''' <summary>今のペインの一覧（デザイナの一覧は ItemList1。M4-166）。</summary>
+    ''' <summary>今のペインの一覧（デザイナの一覧は ItemList1〜ItemList3。M4-166）。</summary>
     Private ReadOnly Property ItemList As ListView
         Get
             Return _pane.List
         End Get
     End Property
+
+    ' 今のペインの列（デザイナの並びの位置ごと。M4-171）
+    Private ReadOnly Property NameColumn As ColumnHeader
+        Get
+            Return _pane.NameColumn
+        End Get
+    End Property
+
+    Private ReadOnly Property ModifiedColumn As ColumnHeader
+        Get
+            Return _pane.ModifiedColumn
+        End Get
+    End Property
+
+    Private ReadOnly Property TypeColumn As ColumnHeader
+        Get
+            Return _pane.TypeColumn
+        End Get
+    End Property
+
+    Private ReadOnly Property SizeColumn As ColumnHeader
+        Get
+            Return _pane.SizeColumn
+        End Get
+    End Property
+
+    Private ReadOnly Property LocationColumn As ColumnHeader
+        Get
+            Return _pane.LocationColumn
+        End Get
+    End Property
+
+    Private ReadOnly Property SnippetColumn As ColumnHeader
+        Get
+            Return _pane.SnippetColumn
+        End Get
+    End Property
+
+    ''' <summary>アクティブなペイン（今のタブの <see cref="ExplorerTab.ActiveIndex"/> の位置。02 §5.1。M4-171）。</summary>
+    Private ReadOnly Property ActivePane As ExplorerPane
+        Get
+            Return _panes(CurrentTab.ActiveIndex)
+        End Get
+    End Property
+
+    ''' <summary>今のペインがアクティブなペインか（ウィンドウに 1 つの表示〔題・アドレスバー・ステータスバー・プレビューなど〕は、このときだけ書く。04 §3）。</summary>
+    Private ReadOnly Property IsActivePane As Boolean
+        Get
+            Return _pane Is ActivePane
+        End Get
+    End Property
+
+    ''' <summary>pane の位置（見つからなければ -1）。</summary>
+    Private Function PositionOf(pane As ExplorerPane) As Integer
+        Return Array.IndexOf(_panes, pane)
+    End Function
+
+    ''' <summary>一覧（イベントの sender）のペイン。一覧でなければ今のペイン。</summary>
+    Private Function PaneOf(sender As Object) As ExplorerPane
+        For Each pane As ExplorerPane In _panes
+            If pane.List Is sender Then Return pane
+        Next
+        Return _pane
+    End Function
+
+    ''' <summary>
+    ''' 今のペインを pane に替え、Dispose で元に戻す（<c>Using UsePane(pane)</c>。04 §3）。同期の処理の中だけで使い、中で Await・モーダルのループ
+    ''' （メニュー・ダイアログ・DoDragDrop）に入らない（その間に届く別の処理が、替えたペインを今のペインとして読むため）。
+    ''' </summary>
+    Private Function UsePane(pane As ExplorerPane) As IDisposable
+        Return New PaneScope(Me, pane)
+    End Function
+
+    ''' <summary>すべてのペインについて、そのペインを今のペインにして action を呼ぶ（一覧の用意・DPI・並べ替えの印など。M4-171）。</summary>
+    Private Sub ForEachPane(action As Action)
+        For Each pane As ExplorerPane In _panes
+            Using UsePane(pane)
+                action()
+            End Using
+        Next
+    End Sub
+
+    ''' <summary><see cref="UsePane"/> の戻り値（Dispose で前の今のペインに戻す）。</summary>
+    Private NotInheritable Class PaneScope
+        Implements IDisposable
+
+        Private ReadOnly _owner As ExplorerForm
+        Private ReadOnly _previous As ExplorerPane
+        Private _disposed As Boolean
+
+        Friend Sub New(owner As ExplorerForm, pane As ExplorerPane)
+            _owner = owner
+            _previous = owner._pane
+            owner._pane = pane
+        End Sub
+
+        Public Sub Dispose() Implements IDisposable.Dispose
+            If _disposed Then Return
+            _disposed = True
+            _owner._pane = _previous
+        End Sub
+    End Class
 
     ''' <summary>フォルダの移動のたびに上げる。待っている間に利用者が別のフォルダへ移ったら、古い操作の結果で移動しないために使う。</summary>
     Private _navigationVersion As Integer
@@ -142,12 +250,14 @@ Public Class ExplorerForm
         SetScopeWithoutRemembering(AppServices.Settings.Search.LastScope)
         ' システムのイメージリストを、ドライブなどのアイコンを問い合わせる前に用意しておく（ShellIcons.SmallImageList の説明。M4-34a）
         ShellIcons.SmallImageList()
-        ApplyListRowSpacing()
+        ForEachPane(AddressOf ApplyListRowSpacing)
         _fileIconLoader = New PerFileIconLoader(AddressOf FileIconLoaded)
-        UpdateSortArrow()
-        ' デザイナの列の幅と分割の位置は 96 DPI での値。フォームの自動拡大（AutoScaleMode.Dpi）はこれらを広げないので、ここで合わせる
-        _pane.DesignerColumns = ItemList.Columns.Cast(Of ColumnHeader)().ToArray()
-        _pane.LogicalColumnWidths = _pane.DesignerColumns.Select(Function(column) column.Width).ToArray()
+        ForEachPane(AddressOf UpdateSortArrow)
+        ' デザイナの列の幅と分割の位置は 96 DPI での値。フォームの自動拡大（AutoScaleMode.Dpi）はこれらを広げないので、ここで合わせる（列はペインごと。M4-171）
+        For Each pane As ExplorerPane In _panes
+            pane.DesignerColumns = pane.List.Columns.Cast(Of ColumnHeader)().ToArray()
+            pane.LogicalColumnWidths = pane.DesignerColumns.Select(Function(column) column.Width).ToArray()
+        Next
         _logicalSidebarWidth = MainSplit.SplitterDistance
         _logicalPreviewWidth = ContentSplit.Panel2.Width
         _layoutReady = True
@@ -248,10 +358,12 @@ Public Class ExplorerForm
     Private Sub ApplyDpiLayout()
         _applyingDpiLayout = True
         Try
-            ' 一覧に出している列の幅（列は表示によって足し外しするので、デザイナの並びでの位置で引く）
-            For Each column As ColumnHeader In ItemList.Columns
-                Dim slot As Integer = Array.IndexOf(_pane.DesignerColumns, column)
-                If slot >= 0 AndAlso slot < _pane.LogicalColumnWidths.Length Then column.Width = ToDevice(_pane.LogicalColumnWidths(slot))
+            ' 一覧に出している列の幅（列は表示によって足し外しするので、デザイナの並びでの位置で引く。ペインごと。M4-171）
+            For Each pane As ExplorerPane In _panes
+                For Each column As ColumnHeader In pane.List.Columns
+                    Dim slot As Integer = Array.IndexOf(pane.DesignerColumns, column)
+                    If slot >= 0 AndAlso slot < pane.LogicalColumnWidths.Length Then column.Width = ToDevice(pane.LogicalColumnWidths(slot))
+                Next
             Next
             ' 隠しているサイドバー（M4-88）は、出すときに合わせる
             If SidebarVisible Then SetSplitterDistance(MainSplit, ToDevice(_logicalSidebarWidth))
@@ -260,7 +372,7 @@ Public Class ExplorerForm
             SidebarTree.Indent = LogicalToDeviceUnits(SidebarIndent)
             ' 行の間（M4-34。文字の高さが変わっていれば測り直す）
             TreeViewStyle.SetRowSpacing(SidebarTree, LogicalToDeviceUnits(RowSpacing))
-            ApplyListRowSpacing()
+            ForEachPane(AddressOf ApplyListRowSpacing)
         Finally
             _applyingDpiLayout = False
         End Try
@@ -302,12 +414,15 @@ Public Class ExplorerForm
     End Function
 
     ' 利用者が列の幅や分割の位置を変えたら、96 DPI での値として覚える（DPI が変わったときと、M1-25 で保存するときに使う）
-    Private Sub ItemList_ColumnWidthChanged(sender As Object, e As ColumnWidthChangedEventArgs) Handles ItemList1.ColumnWidthChanged
-        If _applyingDpiLayout OrElse Not _layoutReady OrElse e.ColumnIndex >= ItemList.Columns.Count Then Return
+    Private Sub ItemList_ColumnWidthChanged(sender As Object, e As ColumnWidthChangedEventArgs) Handles ItemList1.ColumnWidthChanged, ItemList2.ColumnWidthChanged, ItemList3.ColumnWidthChanged
+        If _applyingDpiLayout OrElse Not _layoutReady Then Return
+        ' 列の幅はペインごと（M4-171）
+        Dim pane As ExplorerPane = PaneOf(sender)
+        If e.ColumnIndex >= pane.List.Columns.Count Then Return
         ' 列は表示によって足し外しするので、デザイナの並びでの位置に覚える（M3-08）
-        Dim slot As Integer = Array.IndexOf(_pane.DesignerColumns, ItemList.Columns(e.ColumnIndex))
-        If slot < 0 OrElse slot >= _pane.LogicalColumnWidths.Length Then Return
-        _pane.LogicalColumnWidths(slot) = ToLogical(ItemList.Columns(e.ColumnIndex).Width)
+        Dim slot As Integer = Array.IndexOf(pane.DesignerColumns, pane.List.Columns(e.ColumnIndex))
+        If slot < 0 OrElse slot >= pane.LogicalColumnWidths.Length Then Return
+        pane.LogicalColumnWidths(slot) = ToLogical(pane.List.Columns(e.ColumnIndex).Width)
     End Sub
 
     Private Sub MainSplit_SplitterMoved(sender As Object, e As SplitterEventArgs) Handles MainSplit.SplitterMoved
@@ -454,8 +569,16 @@ Public Class ExplorerForm
         Return If(TypeOf item.Tag Is Integer, CInt(item.Tag), -1)
     End Function
 
-    Private Sub ItemList_FontChanged(sender As Object, e As EventArgs) Handles ItemList1.FontChanged
-        If IsHandleCreated Then BeginInvoke(New MethodInvoker(Sub() If Not IsDisposed Then ApplyListRowSpacing()))
+    Private Sub ItemList_FontChanged(sender As Object, e As EventArgs) Handles ItemList1.FontChanged, ItemList2.FontChanged, ItemList3.FontChanged
+        If Not IsHandleCreated Then Return
+        Dim pane As ExplorerPane = PaneOf(sender)
+        BeginInvoke(New MethodInvoker(
+            Sub()
+                If IsDisposed Then Return
+                Using UsePane(pane)
+                    ApplyListRowSpacing()
+                End Using
+            End Sub))
     End Sub
 
     Private Sub SidebarTree_FontChanged(sender As Object, e As EventArgs) Handles SidebarTree.FontChanged
@@ -1094,11 +1217,14 @@ Public Class ExplorerForm
         ' サイドバーを隠していた（M4-88）
         If Not settings.ShowSidebar Then SetSidebarVisible(False)
         ' 列を足す前（M1-85 の場所の列より前）に保存した幅も、ある分だけ使う（足りない列はデザイナの幅のまま）
-        If settings.ColumnWidths.Count > 0 AndAlso settings.ColumnWidths.Count <= _pane.LogicalColumnWidths.Length Then
-            For index As Integer = 0 To settings.ColumnWidths.Count - 1
-                _pane.LogicalColumnWidths(index) = settings.ColumnWidths(index)
-            Next
-        End If
+        ' （ペインはどれも同じ幅から始める。07 §1 の 424）
+        For Each pane As ExplorerPane In _panes
+            If settings.ColumnWidths.Count > 0 AndAlso settings.ColumnWidths.Count <= pane.LogicalColumnWidths.Length Then
+                For index As Integer = 0 To settings.ColumnWidths.Count - 1
+                    pane.LogicalColumnWidths(index) = settings.ColumnWidths(index)
+                Next
+            End If
+        Next
         Dim placement As WindowPlacement = Nothing
         If PlacementSource IsNot Nothing AndAlso Not PlacementSource.IsDisposed Then
             Dim offset As Integer = LogicalToDeviceUnits(NewWindowOffset)
@@ -1135,7 +1261,8 @@ Public Class ExplorerForm
         settings.PreviewHeight = _logicalPreviewHeight
         settings.ShowPreview = Not _previewHidden
         settings.ShowSidebar = SidebarVisible
-        settings.ColumnWidths = If(_pane.LogicalColumnWidths Is Nothing, New List(Of Integer)(), _pane.LogicalColumnWidths.ToList())
+        ' 列の幅は、アクティブなペインのもの（07 §1 の 424）
+        settings.ColumnWidths = If(ActivePane.LogicalColumnWidths Is Nothing, New List(Of Integer)(), ActivePane.LogicalColumnWidths.ToList())
         ' zip の中なら、zip のあるフォルダを覚える（02 §5.6。M4-106）
         If Not String.IsNullOrEmpty(RestorableFolder) Then settings.LastFolder = RestorableFolder
     End Sub
@@ -1932,7 +2059,14 @@ Public Class ExplorerForm
     End Sub
 
     ''' <summary>仮想リストの 1 行を作る（見えている行だけが呼ばれる）。</summary>
-    Private Sub ItemList_RetrieveVirtualItem(sender As Object, e As RetrieveVirtualItemEventArgs) Handles ItemList1.RetrieveVirtualItem
+    Private Sub ItemList_RetrieveVirtualItem(sender As Object, e As RetrieveVirtualItemEventArgs) Handles ItemList1.RetrieveVirtualItem, ItemList2.RetrieveVirtualItem, ItemList3.RetrieveVirtualItem
+        ' その一覧のペインの行（アクティブでないペインの一覧も描く。04 §3。M4-171）
+        Using UsePane(PaneOf(sender))
+            RetrieveListItem(e)
+        End Using
+    End Sub
+
+    Private Sub RetrieveListItem(e As RetrieveVirtualItemEventArgs)
         If IsShowingResults Then
             RetrieveResultItem(e)
             Return
@@ -2301,7 +2435,13 @@ Public Class ExplorerForm
     ''' 一覧で文字を打つと、その文字で始まる項目へ飛ぶ（02 §5.2、M1-20）。打った文字の受け取りと選び直しは ListView が行い、
     ''' 仮想リストでは探す先だけをここで答える（続けて打った文字は前の文字とつなげて、同じ文字を繰り返すと次の項目から探して渡してくる）。
     ''' </summary>
-    Private Sub ItemList_SearchForVirtualItem(sender As Object, e As SearchForVirtualItemEventArgs) Handles ItemList1.SearchForVirtualItem
+    Private Sub ItemList_SearchForVirtualItem(sender As Object, e As SearchForVirtualItemEventArgs) Handles ItemList1.SearchForVirtualItem, ItemList2.SearchForVirtualItem, ItemList3.SearchForVirtualItem
+        Using UsePane(PaneOf(sender))
+            SearchListItem(e)
+        End Using
+    End Sub
+
+    Private Sub SearchListItem(e As SearchForVirtualItemEventArgs)
         ' 文字の検索には、いつも前方一致で答える。ListView の文字入力による検索は、IsPrefixSearch が False で届く（アプリで確かめた）。
         ' 完全一致の検索（FindItemWithText）は使っていない
         If Not e.IsTextSearch OrElse String.IsNullOrEmpty(e.Text) Then Return
@@ -2314,7 +2454,13 @@ Public Class ExplorerForm
     End Sub
 
     ''' <summary>一覧のハンドルが作り直されたら、並べ替えの矢印を付け直す（アイコンのイメージリストは WinForms が付け直す）。</summary>
-    Private Sub ItemList_HandleCreated(sender As Object, e As EventArgs) Handles ItemList1.HandleCreated
+    Private Sub ItemList_HandleCreated(sender As Object, e As EventArgs) Handles ItemList1.HandleCreated, ItemList2.HandleCreated, ItemList3.HandleCreated
+        Using UsePane(PaneOf(sender))
+            ListHandleCreated()
+        End Using
+    End Sub
+
+    Private Sub ListHandleCreated()
         ' 行の高さは OS から読んで合わせるので、ハンドルができ直したら測り直す（M4-34）
         _pane.ListIconKey = Nothing
         ApplyListRowSpacing()
