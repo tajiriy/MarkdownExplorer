@@ -1297,8 +1297,8 @@ Partial Public Class ExplorerForm
     Private Const FolderUnreadableText As String = "（開けません）"
     Private Const FolderTimedOutText As String = "（時間内に読めませんでした）"
 
-    ''' <summary>中身を読んでいるフォルダの項目（重ねて読まない）。</summary>
-    Private ReadOnly _loadingFolderNodes As New HashSet(Of TreeNode)()
+    ''' <summary>中身を読んでいるフォルダの項目（重ねて読まない）と、読み終えたら終わる印（表示中のフォルダまで開くときに待つ。M4-161a）。</summary>
+    Private ReadOnly _loadingFolderNodes As New Dictionary(Of TreeNode, TaskCompletionSource(Of Boolean))()
 
     ''' <summary>
     ''' リンク（ジャンクション・シンボリックリンク）のフォルダの項目。リンクの下は、ドライブの文字ではローカルに見えても、リンク先がネットワークのことが
@@ -1388,10 +1388,12 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private Async Sub LoadSidebarFolder(node As TreeNode, folder As String, Optional mode As SidebarFolderReadMode = SidebarFolderReadMode.Open)
         If DeferForTreeRename(node) Then Return
-        If Not _loadingFolderNodes.Add(node) Then
+        If _loadingFolderNodes.ContainsKey(node) Then
             If mode <> SidebarFolderReadMode.Open Then RequestFolderReadAfterLoad(node, mode)
             Return
         End If
+        Dim reading As New TaskCompletionSource(Of Boolean)(TaskCreationOptions.RunContinuationsAsynchronously)
+        _loadingFolderNodes.Add(node, reading)
         Try
             Dim showHidden As Boolean = AppServices.Settings.Explorer.ShowHidden
             Dim enumerator As IDirectoryEnumerator = _enumerator
@@ -1432,6 +1434,7 @@ Partial Public Class ExplorerForm
             If mode = SidebarFolderReadMode.Open AndAlso Not IsDisposed AndAlso node.TreeView IsNot Nothing Then ShowFolderPlaceholder(node, FolderUnreadableText)
         Finally
             _loadingFolderNodes.Remove(node)
+            reading.TrySetResult(True)
             RunPendingFolderRead(node)
         End Try
     End Sub

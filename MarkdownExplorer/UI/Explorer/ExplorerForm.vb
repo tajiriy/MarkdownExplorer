@@ -707,6 +707,8 @@ Public Class ExplorerForm
             _navigationVersion += 1
             ' 名前を変えた・作った項目を選ぶのは、そのフォルダの読み直しだけ（ほかへ移ったら捨てる。M3-16・M3-17）
             _selectAfterReload = Nothing
+            ' 前のフォルダまでツリーを開いている途中なら、やめる（M4-161a）
+            CancelSidebarReveal()
         End If
         _pendingHistoryIndex = historyIndex
         If _loadCancellation IsNot Nothing Then _loadCancellation.Cancel()
@@ -780,6 +782,8 @@ Public Class ExplorerForm
                 SelectEntry(If(selectName, If(samePath AndAlso Not tabSwitch, leavingName, cameFrom)))
             End If
             UpdateNavigationButtons()
+            ' サイドバーのツリーを、表示したフォルダまで開く（設定で ON のとき。検索結果・候補・zip の中では開かない。02 §4.1。M4-161a）
+            If Not refresh AndAlso Not keepResults AndAlso restoreView Is Nothing AndAlso _archive Is Nothing AndAlso Not IsShowingResults Then RevealInSidebarTree(path)
             ' 表示したフォルダの直下を、索引にも反映する（閲覧時補正。02 §2.5、M1-59。サービスが裏で列挙し直して当てるので、待たない。zip の中は索引の外）
             Dim service As IndexService = AppServices.Index
             If service IsNot Nothing AndAlso _archive Is Nothing Then

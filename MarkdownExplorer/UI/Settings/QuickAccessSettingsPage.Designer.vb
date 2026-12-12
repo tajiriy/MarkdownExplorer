@@ -42,6 +42,9 @@ Partial Class QuickAccessSettingsPage
         Me.RecentKindLabel = New System.Windows.Forms.Label()
         Me.RecentKindComboBox = New System.Windows.Forms.ComboBox()
         Me.CountNoteLabel = New System.Windows.Forms.Label()
+        Me.TreeCaptionLabel = New System.Windows.Forms.Label()
+        Me.ExpandTreeCheckBox = New System.Windows.Forms.CheckBox()
+        Me.TreeNoteLabel = New System.Windows.Forms.Label()
         Me.HiddenCaptionLabel = New System.Windows.Forms.Label()
         Me.HiddenList = New System.Windows.Forms.ListBox()
         Me.HiddenButtonPanel = New System.Windows.Forms.FlowLayoutPanel()
@@ -76,8 +79,8 @@ Partial Class QuickAccessSettingsPage
         Me.PageNoteLabel.Location = New System.Drawing.Point(0, 0)
         Me.PageNoteLabel.Name = "PageNoteLabel"
         Me.PageNoteLabel.Size = New System.Drawing.Size(600, 44)
-        Me.PageNoteLabel.TabIndex = 16
-        Me.PageNoteLabel.Text = "サイドバーの「よく使う」「最近使った」の設定です（クイックアクセスの節のピンは、サイドバーの右クリックで扱います）。"
+        Me.PageNoteLabel.TabIndex = 19
+        Me.PageNoteLabel.Text = "サイドバーの「よく使う」「最近使った」と、フォルダのツリーの設定です（クイックアクセスの節のピンは、サイドバーの右クリックで扱います）。"
         '
         'FrequentCaptionLabel
         '
@@ -303,14 +306,45 @@ Partial Class QuickAccessSettingsPage
         Me.CountNoteLabel.TabIndex = 5
         Me.CountNoteLabel.Text = "表示件数は、サイドバーと、検索ボックスが空のときに出す候補の両方に効きます。表示（すべて・フォルダだけ・ファイルだけ）は、サイドバーにだけ効きます（サイドバーの見出しの右クリックでも変えられます）。"
         '
+        'TreeCaptionLabel
+        '
+        Me.TreeCaptionLabel.Dock = System.Windows.Forms.DockStyle.Top
+        Me.TreeCaptionLabel.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
+        Me.TreeCaptionLabel.Location = New System.Drawing.Point(0, 296)
+        Me.TreeCaptionLabel.Name = "TreeCaptionLabel"
+        Me.TreeCaptionLabel.Size = New System.Drawing.Size(600, 24)
+        Me.TreeCaptionLabel.TabIndex = 6
+        Me.TreeCaptionLabel.Text = "フォルダのツリー"
+        '
+        'ExpandTreeCheckBox
+        '
+        Me.ExpandTreeCheckBox.Dock = System.Windows.Forms.DockStyle.Top
+        Me.ExpandTreeCheckBox.Location = New System.Drawing.Point(0, 320)
+        Me.ExpandTreeCheckBox.Name = "ExpandTreeCheckBox"
+        Me.ExpandTreeCheckBox.Padding = New System.Windows.Forms.Padding(3, 0, 0, 0)
+        Me.ExpandTreeCheckBox.Size = New System.Drawing.Size(600, 26)
+        Me.ExpandTreeCheckBox.TabIndex = 7
+        Me.ExpandTreeCheckBox.Text = "表示中のフォルダまでツリーを開く"
+        Me.ExpandTreeCheckBox.UseVisualStyleBackColor = True
+        '
+        'TreeNoteLabel
+        '
+        Me.TreeNoteLabel.Dock = System.Windows.Forms.DockStyle.Top
+        Me.TreeNoteLabel.ForeColor = System.Drawing.SystemColors.GrayText
+        Me.TreeNoteLabel.Location = New System.Drawing.Point(0, 346)
+        Me.TreeNoteLabel.Name = "TreeNoteLabel"
+        Me.TreeNoteLabel.Size = New System.Drawing.Size(600, 44)
+        Me.TreeNoteLabel.TabIndex = 8
+        Me.TreeNoteLabel.Text = "フォルダを表示したときに、サイドバーのドライブ／ネットワークの節のツリーをそのフォルダまで開いて選びます（標準エクスプローラの「開いているフォルダーまで展開」）。サイドバーで操作している間は開きません。"
+        '
         'HiddenCaptionLabel
         '
         Me.HiddenCaptionLabel.Dock = System.Windows.Forms.DockStyle.Top
         Me.HiddenCaptionLabel.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
-        Me.HiddenCaptionLabel.Location = New System.Drawing.Point(0, 296)
+        Me.HiddenCaptionLabel.Location = New System.Drawing.Point(0, 390)
         Me.HiddenCaptionLabel.Name = "HiddenCaptionLabel"
         Me.HiddenCaptionLabel.Size = New System.Drawing.Size(600, 24)
-        Me.HiddenCaptionLabel.TabIndex = 6
+        Me.HiddenCaptionLabel.TabIndex = 9
         Me.HiddenCaptionLabel.Text = "「よく使うから外す」とした場所"
         '
         'HiddenList
@@ -321,11 +355,11 @@ Partial Class QuickAccessSettingsPage
         Me.HiddenList.HorizontalScrollbar = True
         Me.HiddenList.IntegralHeight = False
         Me.HiddenList.ItemHeight = 15
-        Me.HiddenList.Location = New System.Drawing.Point(0, 320)
+        Me.HiddenList.Location = New System.Drawing.Point(0, 414)
         Me.HiddenList.Name = "HiddenList"
         Me.HiddenList.SelectionMode = System.Windows.Forms.SelectionMode.MultiExtended
         Me.HiddenList.Size = New System.Drawing.Size(600, 72)
-        Me.HiddenList.TabIndex = 7
+        Me.HiddenList.TabIndex = 10
         '
         'HiddenButtonPanel
         '
@@ -333,11 +367,11 @@ Partial Class QuickAccessSettingsPage
         Me.HiddenButtonPanel.Controls.Add(Me.RestoreHiddenButton)
         Me.HiddenButtonPanel.Controls.Add(Me.HiddenStatusLabel)
         Me.HiddenButtonPanel.Dock = System.Windows.Forms.DockStyle.Top
-        Me.HiddenButtonPanel.Location = New System.Drawing.Point(0, 392)
+        Me.HiddenButtonPanel.Location = New System.Drawing.Point(0, 486)
         Me.HiddenButtonPanel.Name = "HiddenButtonPanel"
         Me.HiddenButtonPanel.Padding = New System.Windows.Forms.Padding(0, 2, 0, 12)
         Me.HiddenButtonPanel.Size = New System.Drawing.Size(600, 49)
-        Me.HiddenButtonPanel.TabIndex = 8
+        Me.HiddenButtonPanel.TabIndex = 11
         '
         'RestoreHiddenButton
         '
@@ -368,20 +402,20 @@ Partial Class QuickAccessSettingsPage
         '
         Me.ExcludedCaptionLabel.Dock = System.Windows.Forms.DockStyle.Top
         Me.ExcludedCaptionLabel.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
-        Me.ExcludedCaptionLabel.Location = New System.Drawing.Point(0, 441)
+        Me.ExcludedCaptionLabel.Location = New System.Drawing.Point(0, 535)
         Me.ExcludedCaptionLabel.Name = "ExcludedCaptionLabel"
         Me.ExcludedCaptionLabel.Size = New System.Drawing.Size(600, 24)
-        Me.ExcludedCaptionLabel.TabIndex = 9
+        Me.ExcludedCaptionLabel.TabIndex = 12
         Me.ExcludedCaptionLabel.Text = "記録しない場所"
         '
         'ExcludedNoteLabel
         '
         Me.ExcludedNoteLabel.Dock = System.Windows.Forms.DockStyle.Top
         Me.ExcludedNoteLabel.ForeColor = System.Drawing.SystemColors.GrayText
-        Me.ExcludedNoteLabel.Location = New System.Drawing.Point(0, 465)
+        Me.ExcludedNoteLabel.Location = New System.Drawing.Point(0, 559)
         Me.ExcludedNoteLabel.Name = "ExcludedNoteLabel"
         Me.ExcludedNoteLabel.Size = New System.Drawing.Size(600, 48)
-        Me.ExcludedNoteLabel.TabIndex = 10
+        Me.ExcludedNoteLabel.TabIndex = 13
         Me.ExcludedNoteLabel.Text = "この場所と配下（フォルダ・ファイル）を使っても、よく使う・最近使ったに記録しません。足して適用すると、これまでの記録も消します（外しても、消した記録は戻りません）。前回のフォルダ・ログには効きません。"
         '
         'ExcludedList
@@ -392,11 +426,11 @@ Partial Class QuickAccessSettingsPage
         Me.ExcludedList.HorizontalScrollbar = True
         Me.ExcludedList.IntegralHeight = False
         Me.ExcludedList.ItemHeight = 15
-        Me.ExcludedList.Location = New System.Drawing.Point(0, 513)
+        Me.ExcludedList.Location = New System.Drawing.Point(0, 607)
         Me.ExcludedList.Name = "ExcludedList"
         Me.ExcludedList.SelectionMode = System.Windows.Forms.SelectionMode.MultiExtended
         Me.ExcludedList.Size = New System.Drawing.Size(600, 72)
-        Me.ExcludedList.TabIndex = 11
+        Me.ExcludedList.TabIndex = 14
         '
         'ExcludedButtonPanel
         '
@@ -406,11 +440,11 @@ Partial Class QuickAccessSettingsPage
         Me.ExcludedButtonPanel.Controls.Add(Me.AddExcludedButton)
         Me.ExcludedButtonPanel.Controls.Add(Me.RemoveExcludedButton)
         Me.ExcludedButtonPanel.Dock = System.Windows.Forms.DockStyle.Top
-        Me.ExcludedButtonPanel.Location = New System.Drawing.Point(0, 585)
+        Me.ExcludedButtonPanel.Location = New System.Drawing.Point(0, 679)
         Me.ExcludedButtonPanel.Name = "ExcludedButtonPanel"
         Me.ExcludedButtonPanel.Padding = New System.Windows.Forms.Padding(0, 2, 0, 12)
         Me.ExcludedButtonPanel.Size = New System.Drawing.Size(600, 49)
-        Me.ExcludedButtonPanel.TabIndex = 12
+        Me.ExcludedButtonPanel.TabIndex = 15
         '
         'ExcludedPathTextBox
         '
@@ -459,10 +493,10 @@ Partial Class QuickAccessSettingsPage
         '
         Me.HistoryCaptionLabel.Dock = System.Windows.Forms.DockStyle.Top
         Me.HistoryCaptionLabel.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
-        Me.HistoryCaptionLabel.Location = New System.Drawing.Point(0, 634)
+        Me.HistoryCaptionLabel.Location = New System.Drawing.Point(0, 728)
         Me.HistoryCaptionLabel.Name = "HistoryCaptionLabel"
         Me.HistoryCaptionLabel.Size = New System.Drawing.Size(600, 24)
-        Me.HistoryCaptionLabel.TabIndex = 13
+        Me.HistoryCaptionLabel.TabIndex = 16
         Me.HistoryCaptionLabel.Text = "履歴の消去"
         '
         'HistoryButtonPanel
@@ -470,10 +504,10 @@ Partial Class QuickAccessSettingsPage
         Me.HistoryButtonPanel.AutoSize = True
         Me.HistoryButtonPanel.Controls.Add(Me.ClearHistoryButton)
         Me.HistoryButtonPanel.Dock = System.Windows.Forms.DockStyle.Top
-        Me.HistoryButtonPanel.Location = New System.Drawing.Point(0, 658)
+        Me.HistoryButtonPanel.Location = New System.Drawing.Point(0, 752)
         Me.HistoryButtonPanel.Name = "HistoryButtonPanel"
         Me.HistoryButtonPanel.Size = New System.Drawing.Size(600, 35)
-        Me.HistoryButtonPanel.TabIndex = 14
+        Me.HistoryButtonPanel.TabIndex = 17
         '
         'ClearHistoryButton
         '
@@ -491,10 +525,10 @@ Partial Class QuickAccessSettingsPage
         '
         Me.HistoryNoteLabel.Dock = System.Windows.Forms.DockStyle.Top
         Me.HistoryNoteLabel.ForeColor = System.Drawing.SystemColors.GrayText
-        Me.HistoryNoteLabel.Location = New System.Drawing.Point(0, 693)
+        Me.HistoryNoteLabel.Location = New System.Drawing.Point(0, 787)
         Me.HistoryNoteLabel.Name = "HistoryNoteLabel"
         Me.HistoryNoteLabel.Size = New System.Drawing.Size(600, 44)
-        Me.HistoryNoteLabel.TabIndex = 15
+        Me.HistoryNoteLabel.TabIndex = 18
         Me.HistoryNoteLabel.Text = "よく使うのスコアと「よく使うから外す」の印、最近使ったをすべて消します（ピン留めはそのままです）。この画面の 2 つのボタンは、OK・適用を待たずにすぐ効きます。"
         '
         'QuickAccessSettingsPage
@@ -512,6 +546,9 @@ Partial Class QuickAccessSettingsPage
         Me.Controls.Add(Me.HiddenButtonPanel)
         Me.Controls.Add(Me.HiddenList)
         Me.Controls.Add(Me.HiddenCaptionLabel)
+        Me.Controls.Add(Me.TreeNoteLabel)
+        Me.Controls.Add(Me.ExpandTreeCheckBox)
+        Me.Controls.Add(Me.TreeCaptionLabel)
         Me.Controls.Add(Me.CountNoteLabel)
         Me.Controls.Add(Me.RecentPanel)
         Me.Controls.Add(Me.RecentCaptionLabel)
@@ -521,7 +558,7 @@ Partial Class QuickAccessSettingsPage
         Me.Controls.Add(Me.PageNoteLabel)
         Me.Font = New System.Drawing.Font("Meiryo UI", 9.0!, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, CType(128, Byte))
         Me.Name = "QuickAccessSettingsPage"
-        Me.Size = New System.Drawing.Size(600, 737)
+        Me.Size = New System.Drawing.Size(600, 831)
         Me.FrequentPanel.ResumeLayout(False)
         Me.FrequentPanel.PerformLayout()
         CType(Me.FrequentCountUpDown, System.ComponentModel.ISupportInitialize).EndInit()
@@ -577,4 +614,7 @@ Partial Class QuickAccessSettingsPage
     Friend WithEvents ClearHistoryButton As System.Windows.Forms.Button
     Friend WithEvents HistoryNoteLabel As System.Windows.Forms.Label
     Friend WithEvents PageNoteLabel As System.Windows.Forms.Label
+    Friend WithEvents TreeCaptionLabel As System.Windows.Forms.Label
+    Friend WithEvents ExpandTreeCheckBox As System.Windows.Forms.CheckBox
+    Friend WithEvents TreeNoteLabel As System.Windows.Forms.Label
 End Class

@@ -281,6 +281,18 @@ Public Class SettingsTests
         Assert.IsTrue(SettingsSerializer.Deserialize("{ ""Explorer"": { ""PreviewWidth"": 300 } }").Explorer.ShowPreview)
     End Sub
 
+    ''' <summary>サイドバーのツリーを表示中のフォルダまで開くか（02 §4.1。M4-161a）。既定は開かない。書いて読み戻せる。項目がなければ（前の版の設定）開かない。</summary>
+    <TestMethod>
+    Public Sub ExpandTreeToCurrentFolderRoundTrip()
+        Assert.IsFalse(New AppSettings().Explorer.ExpandTreeToCurrentFolder)
+        Dim settings As New AppSettings()
+        settings.Explorer.ExpandTreeToCurrentFolder = True
+        Dim json As String = SettingsSerializer.Serialize(settings)
+        StringAssert.Contains(json, """ExpandTreeToCurrentFolder"": true")
+        Assert.IsTrue(SettingsSerializer.Deserialize(json).Explorer.ExpandTreeToCurrentFolder)
+        Assert.IsFalse(SettingsSerializer.Deserialize("{ ""Explorer"": { ""ShowHidden"": true } }").Explorer.ExpandTreeToCurrentFolder)
+    End Sub
+
     ''' <summary>サイドバーの表示（02 §4.1。M4-88）。既定は出す。書いて読み戻せる。項目がなければ（前の版の設定）出す。</summary>
     <TestMethod>
     Public Sub ShowSidebarRoundTrip()

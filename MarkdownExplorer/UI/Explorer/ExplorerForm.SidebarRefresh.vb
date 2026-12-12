@@ -6,7 +6,8 @@ Imports MarkdownExplorer.Platform
 ' ファイル操作の後に読み直す。変更の監視は、開いているフォルダのあるローカルの固定ドライブごとに 1 つ、ドライブのルートからフォルダの名前の変化だけを見張り、
 ' 開いているフォルダの直下の変化だけを拾う（フォルダごとに見張ると、Windows がその祖先の名前の変更を断るため）。知らせは 0.3 秒待ってまとめ、同じフォルダは
 ' 1 秒に 1 回まで読み直す。読み直しは開いたときと同じく関所を通して UI スレッドの外で読み（LoadSidebarFolder）、増えた・消えたフォルダだけを足し引きし、
-' 読めなければ前の並びを残す。ツリーで名前を変えている間は、その親の読み直しを後回しにする。
+' 読めなければ前の並びを残す。ツリーで名前を変えている間は、その親とその祖先の読み直しを後回しにする。
+' 表示中のフォルダまで開く（設定。M4-161a）も、ここに書く。
 ' XML コメントは ExplorerForm.vb の側にだけ書く（部分クラスでは 1 つだけ）。
 Partial Public Class ExplorerForm
 
@@ -369,6 +370,98 @@ Partial Public Class ExplorerForm
                 RefreshOpenSidebarFolders(root)
             End Sub)
     End Sub
+
+    ' ---- 表示中のフォルダまで開く（02 §4.1。M4-161a。07 §1 の 409） ----
+
+    ''' <summary>表示中のフォルダまで開くのを始めた回数（続けて移ったら、前の開き方をやめる）。</summary>
+    Private _treeRevealVersion As Integer
+
+    ''' <summary>
+    ''' ツリーを表示中のフォルダまで開いてよいか（サイドバーを出していて、利用者がツリーを操作しておらず〔サイドバーにフォーカスがない〕、ツリーで名前を変えて
+    ''' いない）。
+    ''' </summary>
+    Private Function CanRevealInSidebarTree() As Boolean
+        Return Not IsDisposed AndAlso _drivesNode IsNot Nothing AndAlso SidebarTree.IsHandleCreated AndAlso SidebarVisible AndAlso Not SidebarTree.ContainsFocus AndAlso
+               _treeRenameParent Is Nothing AndAlso Not IsTreeRenaming()
+    End Function
+
+    ''' <summary>表示中のフォルダまで開いている途中なら、やめる（ほかへ移り始めた）。</summary>
+    Private Sub CancelSidebarReveal()
+        _treeRevealVersion += 1
+    End Sub
+
+    ''' <summary>
+    ''' 表示したフォルダ path まで、ドライブ／ネットワークの節のツリーを開き、その項目を選ぶ（設定で ON のとき。選んでもそこへは移らず、利用にも数えない）。節を
+    ''' 畳んでいれば開く。途中のフォルダは開いたときと同じく関所を通して UI スレッドの外で読み、読めない・その名前がない・時間内に読めなければそこで止める。
+    ''' 節に出ていない場所（索引のルートにしていない共有など）では何もしない。
+    ''' </summary>
+    Private Async Sub RevealInSidebarTree(path As String)
+        CancelSidebarReveal()
+        Dim version As Integer = _treeRevealVersion
+        Try
+            If Not AppServices.Settings.Explorer.ExpandTreeToCurrentFolder OrElse Not CanRevealInSidebarTree() Then Return
+            Dim target As String = FolderPath.Normalize(path)
+            If target Is Nothing Then Return
+            Dim node As TreeNode = Nothing
+            For Each root As TreeNode In _drivesNode.Nodes
+                Dim rootPath As String = DriveTreePath(root)
+                If rootPath IsNot Nothing AndAlso FolderPath.IsSameOrUnder(target, rootPath) Then
+                    node = root
+                    Exit For
+                End If
+            Next
+            If node Is Nothing Then Return
+            If Not _drivesNode.IsExpanded Then _drivesNode.Expand()
+            Do
+                Dim nodePath As String = DriveTreePath(node)
+                If nodePath Is Nothing Then Return
+                If String.Equals(nodePath, target, StringComparison.OrdinalIgnoreCase) Then Exit Do
+                Dim name As String = FolderPath.GetName(FolderPath.GetChildToward(nodePath, target))
+                If name Is Nothing Then Return
+                ' 開く（畳んでいれば、開いたときと同じく読む）。読んでいる途中なら、読み終えるまで待つ
+                Dim opened As Boolean = Not node.IsExpanded
+                If opened Then node.Expand()
+                If Not Await WaitSidebarFolderRead(node, version) Then Return
+                Dim child As TreeNode = FindSidebarChild(node, name)
+                If child Is Nothing AndAlso Not opened Then
+                    ' 前から開いていた（並びが古いかもしれない。作ったばかりのフォルダなど）。1 回だけ読み直して探す
+                    RefreshOpenSidebarFolder(node)
+                    If Not Await WaitSidebarFolderRead(node, version) Then Return
+                    child = FindSidebarChild(node, name)
+                End If
+                If child Is Nothing Then Return
+                node = child
+            Loop
+            SidebarTree.SelectedNode = node
+            node.EnsureVisible()
+        Catch ex As Exception
+            ' 想定外（読めないのは LoadSidebarFolder が扱う）。開くのは飾りなので、記録して続ける（Async Sub の外へ出さない）
+            AppServices.Log.Write(LogLevel.Error, "サイドバーのツリーを表示中のフォルダまで開けなかった: " & path, ex)
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' node を読んでいれば、読み終えるまで待つ（読んでいる間に頼まれた読み直しが続けて始まったら、それも待つ。変化が続くフォルダで待ち続けないよう、3 回まで）。
+    ''' 待った後も続けてよいか（ほかへ移っていない・項目がツリーにあって開いている・ツリーを開いてよい）を返す。
+    ''' </summary>
+    Private Async Function WaitSidebarFolderRead(node As TreeNode, version As Integer) As Task(Of Boolean)
+        Dim reading As TaskCompletionSource(Of Boolean) = Nothing
+        Dim waits As Integer = 0
+        While waits < 3 AndAlso _loadingFolderNodes.TryGetValue(node, reading)
+            Await reading.Task
+            waits += 1
+            If version <> _treeRevealVersion Then Return False
+        End While
+        Return version = _treeRevealVersion AndAlso node.TreeView IsNot Nothing AndAlso node.IsExpanded AndAlso CanRevealInSidebarTree()
+    End Function
+
+    ''' <summary>node の下の、名前が name のフォルダの項目（大文字小文字は区別しない。なければ Nothing）。</summary>
+    Private Shared Function FindSidebarChild(node As TreeNode, name As String) As TreeNode
+        For Each child As TreeNode In node.Nodes
+            If TypeOf child.Tag Is String AndAlso String.Equals(child.Text, name, StringComparison.OrdinalIgnoreCase) Then Return child
+        Next
+        Return Nothing
+    End Function
 
     ''' <summary>ドライブを並べ直した。見張らないとしたドライブも確かめ直し、見張りを合わせる。</summary>
     Private Sub ResetTreeWatchers()

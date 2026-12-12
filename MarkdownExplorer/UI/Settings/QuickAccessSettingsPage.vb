@@ -8,7 +8,8 @@ Imports System.Runtime.InteropServices
 ''' <summary>
 ''' 設定ウィンドウの「クイックアクセス」ページ（02 §4.3〜§4.5・§10。M3-36）。「よく使う」の表示件数と半減期、「最近使った」の表示件数（サイドバーと
 ''' 候補表示の両方に効き、適用したら開いているウィンドウと検索の並びの写しにすぐ効く。07 §1 #184）。よく使う・最近使ったのサイドバーに出す種類
-''' （すべて／フォルダだけ／ファイルだけ。サイドバーの見出しの右クリックと同じ設定。M4-60）。「よく使うから外す」とした場所の一覧と戻す操作、
+''' （すべて／フォルダだけ／ファイルだけ。サイドバーの見出しの右クリックと同じ設定。M4-60）。サイドバーのツリーを表示中のフォルダまで開くか（02 §4.1。
+''' M4-161a。適用したら、開いているウィンドウの次のフォルダの表示から効く）。「よく使うから外す」とした場所の一覧と戻す操作、
 ''' 履歴の全消去（よく使う・外した印・最近使った。ピンは残す）。戻す・消去は利用の記録（app.db）の操作なので、OK・適用を待たずにすぐ行う。
 ''' 記録しない場所（02 §4.5。M3-37）の一覧と、足す・外す操作（こちらは設定なので、適用したときに効く。足した場所の既存の記録は、適用したときに消す）。
 ''' 配置と表示文字列はデザイナにあり、ここには設定の読み書きと表示のロジックだけを書く。
@@ -25,6 +26,7 @@ Public Class QuickAccessSettingsPage
     Private _loadedHalfLifeDays As Integer
     Private _loadedFrequentKind As UsageKind
     Private _loadedRecentKind As UsageKind
+    Private _loadedExpandTree As Boolean
     Private _loadedExcluded As New List(Of String)()
 
     ''' <summary>編集中の記録しない場所（一覧の行と同じ順）。</summary>
@@ -61,7 +63,8 @@ Public Class QuickAccessSettingsPage
         Get
             Return CInt(FrequentCountUpDown.Value) <> _loadedFrequentCount OrElse CInt(RecentCountUpDown.Value) <> _loadedRecentCount OrElse
                    CInt(HalfLifeUpDown.Value) <> _loadedHalfLifeDays OrElse SelectedKind(FrequentKindComboBox) <> _loadedFrequentKind OrElse
-                   SelectedKind(RecentKindComboBox) <> _loadedRecentKind OrElse Not _editedExcluded.SequenceEqual(_loadedExcluded, StringComparer.OrdinalIgnoreCase)
+                   SelectedKind(RecentKindComboBox) <> _loadedRecentKind OrElse ExpandTreeCheckBox.Checked <> _loadedExpandTree OrElse
+                   Not _editedExcluded.SequenceEqual(_loadedExcluded, StringComparer.OrdinalIgnoreCase)
         End Get
     End Property
 
@@ -79,6 +82,8 @@ Public Class QuickAccessSettingsPage
             _loadedRecentKind = settings.Explorer.RecentKind
             FrequentKindComboBox.SelectedIndex = KindIndex(_loadedFrequentKind)
             RecentKindComboBox.SelectedIndex = KindIndex(_loadedRecentKind)
+            _loadedExpandTree = settings.Explorer.ExpandTreeToCurrentFolder
+            ExpandTreeCheckBox.Checked = _loadedExpandTree
             _loadedExcluded = New List(Of String)(quickAccess.ExcludedLocations)
             _editedExcluded.Clear()
             _editedExcluded.AddRange(_loadedExcluded)
@@ -106,6 +111,8 @@ Public Class QuickAccessSettingsPage
         ' 変えても並びは捨てない（種類ごとに別の並びを持つ）。開いているウィンドウは AfterApplied で出し直す
         If SelectedKind(FrequentKindComboBox) <> _loadedFrequentKind Then settings.Explorer.FrequentKind = SelectedKind(FrequentKindComboBox)
         If SelectedKind(RecentKindComboBox) <> _loadedRecentKind Then settings.Explorer.RecentKind = SelectedKind(RecentKindComboBox)
+        ' 表示中のフォルダまで開くか（M4-161a。開いているウィンドウは、次にフォルダを表示したときに読む）
+        settings.Explorer.ExpandTreeToCurrentFolder = ExpandTreeCheckBox.Checked
         ' 足した場所（今の設定にない場所）を覚えておき、適用の後で既存の記録を消す。リストは入れ替える（記録するスレッドが読んでいる写しを変えない）
         Dim before As List(Of String) = quickAccess.ExcludedLocations
         _excludedAddedOnApply = _editedExcluded.Where(Function(location) Not before.Contains(location, StringComparer.OrdinalIgnoreCase)).ToList()
@@ -121,6 +128,7 @@ Public Class QuickAccessSettingsPage
         HalfLifeUpDown.Value = Clamp(HalfLifeUpDown, quickAccess.HalfLifeDays)
         FrequentKindComboBox.SelectedIndex = KindIndex(settings.Explorer.FrequentKind)
         RecentKindComboBox.SelectedIndex = KindIndex(settings.Explorer.RecentKind)
+        ExpandTreeCheckBox.Checked = settings.Explorer.ExpandTreeToCurrentFolder
         RaiseEvent DirtyChanged(Me, EventArgs.Empty)
     End Sub
 
@@ -470,7 +478,8 @@ Public Class QuickAccessSettingsPage
     End Function
 
     Private Sub Changed(sender As Object, e As EventArgs) Handles FrequentCountUpDown.ValueChanged, RecentCountUpDown.ValueChanged, HalfLifeUpDown.ValueChanged,
-                                                                  FrequentKindComboBox.SelectedIndexChanged, RecentKindComboBox.SelectedIndexChanged
+                                                                  FrequentKindComboBox.SelectedIndexChanged, RecentKindComboBox.SelectedIndexChanged,
+                                                                  ExpandTreeCheckBox.CheckedChanged
         If _loading Then Return
         RaiseEvent DirtyChanged(Me, EventArgs.Empty)
     End Sub
