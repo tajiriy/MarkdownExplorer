@@ -42,6 +42,7 @@ Partial Class ViewerForm
         Me.UserStyleNoneItem = New System.Windows.Forms.ToolStripMenuItem()
         Me.UserStyleCommandSeparator = New System.Windows.Forms.ToolStripSeparator()
         Me.UserStyleEditItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.UserStyleCssItem = New System.Windows.Forms.ToolStripMenuItem()
         Me.UserStyleAddItem = New System.Windows.Forms.ToolStripMenuItem()
         Me.UserStyleFolderItem = New System.Windows.Forms.ToolStripMenuItem()
         Me.LocateButton = New System.Windows.Forms.ToolStripButton()
@@ -233,7 +234,7 @@ Partial Class ViewerForm
         '
         Me.StyleButton.AccessibleName = "スタイル"
         Me.StyleButton.DisplayStyle = System.Windows.Forms.ToolStripItemDisplayStyle.Text
-        Me.StyleButton.DropDownItems.AddRange(New System.Windows.Forms.ToolStripItem() {Me.StyleReadableItem, Me.StyleGitHubItem, Me.StyleBaseSeparator, Me.UserStyleNoneItem, Me.UserStyleCommandSeparator, Me.UserStyleEditItem, Me.UserStyleAddItem, Me.UserStyleFolderItem})
+        Me.StyleButton.DropDownItems.AddRange(New System.Windows.Forms.ToolStripItem() {Me.StyleReadableItem, Me.StyleGitHubItem, Me.StyleBaseSeparator, Me.UserStyleNoneItem, Me.UserStyleCommandSeparator, Me.UserStyleEditItem, Me.UserStyleCssItem, Me.UserStyleAddItem, Me.UserStyleFolderItem})
         Me.StyleButton.Name = "StyleButton"
         Me.StyleButton.Size = New System.Drawing.Size(56, 22)
         Me.StyleButton.Text = "スタイル"
@@ -271,7 +272,13 @@ Partial Class ViewerForm
         '
         Me.UserStyleEditItem.Name = "UserStyleEditItem"
         Me.UserStyleEditItem.Size = New System.Drawing.Size(220, 22)
-        Me.UserStyleEditItem.Text = "独自スタイルを編集"
+        Me.UserStyleEditItem.Text = "独自スタイルを編集..."
+        '
+        'UserStyleCssItem
+        '
+        Me.UserStyleCssItem.Name = "UserStyleCssItem"
+        Me.UserStyleCssItem.Size = New System.Drawing.Size(220, 22)
+        Me.UserStyleCssItem.Text = "CSS をエディタで開く"
         '
         'UserStyleAddItem
         '
@@ -899,6 +906,7 @@ Partial Class ViewerForm
     Friend WithEvents UserStyleNoneItem As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents UserStyleCommandSeparator As System.Windows.Forms.ToolStripSeparator
     Friend WithEvents UserStyleEditItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents UserStyleCssItem As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents UserStyleAddItem As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents UserStyleFolderItem As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents FindStrip As System.Windows.Forms.ToolStrip

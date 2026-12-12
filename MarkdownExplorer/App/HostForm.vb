@@ -158,6 +158,43 @@ Public Class HostForm
         End Try
     End Sub
 
+    ''' <summary>
+    ''' path の独自スタイルのスタイルエディタが開いていれば、前に出して True を返す（ファイルごとに 1 つ。02 §7.8.1。M4-140）。
+    ''' </summary>
+    Friend Function ShowStyleEditor(path As String) As Boolean
+        Dim existing As StyleEditorForm = _windows.OfType(Of StyleEditorForm)().FirstOrDefault(
+            Function(window) Not window.IsDisposed AndAlso String.Equals(window.StylePath, path, StringComparison.OrdinalIgnoreCase))
+        If existing Is Nothing Then Return False
+        ShowInFront(existing)
+        Return True
+    End Function
+
+    ''' <summary>次に開くスタイルエディタの見本のプロファイルの番号（開いているスタイルエディタが使っていない、1 から数えて最も小さい数。04 §7.5）。</summary>
+    Friend Function NextStyleEditorProfile() As Integer
+        Dim used As New HashSet(Of Integer)(_windows.OfType(Of StyleEditorForm)().Where(Function(window) Not window.IsDisposed).
+                                                Select(Function(window) window.ProfileNumber))
+        Dim number As Integer = 1
+        While used.Contains(number)
+            number += 1
+        End While
+        Return number
+    End Function
+
+    ''' <summary>スタイルエディタを見えるウィンドウとして開いて数える（M4-140）。ホストが閉じる途中なら開かない。開けなかったら記録して知らせる。</summary>
+    Friend Sub OpenStyleEditor(window As StyleEditorForm)
+        If _closingWindows OrElse IsDisposed Then
+            window.Dispose()
+            Return
+        End If
+        Try
+            OpenWindow(window)
+        Catch ex As Exception
+            AppServices.Log.Write(LogLevel.Error, "スタイルエディタを開けなかった", ex)
+            Dim logFolder As String = If(AppServices.Paths Is Nothing, Nothing, AppServices.Paths.LogsFolder)
+            MessageBox.Show(ErrorReport.UserMessage(ex, False, logFolder), "MarkdownExplorer", MessageBoxButtons.OK, MessageBoxIcon.Error)
+        End Try
+    End Sub
+
     ''' <summary>見えるウィンドウ（アクティブになった順。最後が、最後にアクティブだったもの。02 §7.3 のビューワ・エクスプローラの使い回し。M2-39・M2-40）。</summary>
     Private ReadOnly _activation As New List(Of Form)()
 
@@ -316,6 +353,8 @@ Public Class HostForm
                 problem = DirectCast(window, ExplorerForm).UpdateCloseBlocker()
             ElseIf TypeOf window Is SettingsForm Then
                 problem = DirectCast(window, SettingsForm).UpdateCloseBlocker()
+            ElseIf TypeOf window Is StyleEditorForm Then
+                problem = DirectCast(window, StyleEditorForm).UpdateCloseBlocker()
             End If
             If problem IsNot Nothing Then Return problem
         Next
