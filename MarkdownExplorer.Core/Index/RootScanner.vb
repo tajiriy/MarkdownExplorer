@@ -265,7 +265,8 @@ Namespace Index
                             timedOut = True
                             Exit While
                         Catch ex As Exception When IsSkippable(ex)
-                            _log.Write(LogLevel.Info, "フォルダを列挙できないので飛ばした: " & folder.Path, ex)
+                            ' 想定内（アクセス拒否・切断など）。数が多くなりやすいので、スタックトレースを付けずに 1 行で記録する（04 §12）
+                            _log.Write(LogLevel.Info, "フォルダを列挙できないので飛ばした: " & folder.Path & "（" & ErrorReport.Brief(ex) & "）")
                             skipped += 1
                             If session IsNot Nothing Then
                                 ' その配下は消さない（切断・アクセス拒否で索引を壊さない）

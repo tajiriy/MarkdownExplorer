@@ -126,7 +126,10 @@ Public Class RootScannerTests
         End Using
     End Sub
 
-    ''' <summary>列挙できないフォルダは記録して飛ばす（途中まで列挙できても、その直下は足さない）。ほかのフォルダは続ける。</summary>
+    ''' <summary>
+    ''' 列挙できないフォルダは記録して飛ばす（途中まで列挙できても、その直下は足さない）。ほかのフォルダは続ける。記録はスタックトレースを付けない 1 行
+    ''' （フォルダ・例外の種類・メッセージ。M4-148）。
+    ''' </summary>
     <TestMethod>
     Public Sub SkipsFoldersThatFail()
         Using store As IndexStore = CreateStore()
@@ -135,8 +138,14 @@ Public Class RootScannerTests
                 AddFile("C:\data\other\b.md", 1).
                 AddFile("C:\data\other\c.md", 1).
                 FailAt("C:\data\other", 1, New IOException("切断"))
-            Dim result As RootScanResult = New RootScanner(tree, CreateRules()).Scan(store, IndexRoot.Create(RootFolder, RootKind.Folder), RootFolder, 0US, CancellationToken.None)
+            Dim log As New MemoryLog()
+            Dim result As RootScanResult = New RootScanner(tree, CreateRules(), log:=log).Scan(store, IndexRoot.Create(RootFolder, RootKind.Folder), RootFolder, 0US, CancellationToken.None)
             Assert.AreEqual(2, result.SkippedFolders)
+            Dim skipped As List(Of Tuple(Of Core.Logging.LogLevel, String, Exception)) = log.Entries.Where(Function(entry) entry.Item2.StartsWith("フォルダを列挙できないので飛ばした", StringComparison.Ordinal)).ToList()
+            Assert.AreEqual(2, skipped.Count)
+            Assert.IsTrue(skipped.All(Function(entry) entry.Item1 = Core.Logging.LogLevel.Info AndAlso entry.Item3 Is Nothing), "スタックトレース（例外）を付けない")
+            CollectionAssert.Contains(skipped.Select(Function(entry) entry.Item2).ToList(), "フォルダを列挙できないので飛ばした: C:\data\docs（UnauthorizedAccessException: 拒否）")
+            CollectionAssert.Contains(skipped.Select(Function(entry) entry.Item2).ToList(), "フォルダを列挙できないので飛ばした: C:\data\other（IOException: 切断）")
             Dim all As String() = Paths(store)
             CollectionAssert.Contains(all, "C:\data\docs", "フォルダ自体は親の列挙で見つかっている")
             CollectionAssert.DoesNotContain(all, "C:\data\docs\readme.md")

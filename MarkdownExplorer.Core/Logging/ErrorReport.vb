@@ -22,6 +22,16 @@
             Return text.ToString().TrimEnd()
         End Function
 
+        ''' <summary>
+        ''' 想定内のエラー（アクセス拒否・切断など）を、ログの 1 行に収まる「例外の種類: メッセージ」にする（スタックトレースは付けない。数が多くなりやすく、
+        ''' ほかの記録が埋もれるため。04 §12。M4-148）。メッセージの改行は空白にする。
+        ''' </summary>
+        Public Shared Function Brief(exception As Exception) As String
+            If exception Is Nothing Then Throw New ArgumentNullException(NameOf(exception))
+            Dim message As String = If(exception.Message, String.Empty).Replace(vbCrLf, " ").Replace(vbCr, " ").Replace(vbLf, " ").Trim()
+            Return exception.GetType().Name & ": " & message
+        End Function
+
     End Class
 
 End Namespace

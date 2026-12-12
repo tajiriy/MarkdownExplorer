@@ -170,7 +170,8 @@ Namespace Index
                 probe = New Probe(ProbeState.Missing, Nothing)
             Catch ex As Exception When TypeOf ex Is UnauthorizedAccessException OrElse TypeOf ex Is IOException OrElse TypeOf ex Is ArgumentException
                 ' アクセス拒否・切断・使えない文字のパスなど（1 件のためにまとまり全体を失敗させない）
-                _log.Write(LogLevel.Info, "変更のあった項目を確かめられないので、索引を変えなかった: " & path, ex)
+                ' 数が多くなりやすいので、スタックトレースを付けずに 1 行で記録する（04 §12）
+                _log.Write(LogLevel.Info, "変更のあった項目を確かめられないので、索引を変えなかった: " & path & "（" & ErrorReport.Brief(ex) & "）")
                 probe = New Probe(ProbeState.Unknown, Nothing)
             End Try
             probes.Add(path, probe)
