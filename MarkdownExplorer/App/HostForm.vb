@@ -353,6 +353,8 @@ Public Class HostForm
                 problem = DirectCast(window, ExplorerForm).UpdateCloseBlocker()
             ElseIf TypeOf window Is SettingsForm Then
                 problem = DirectCast(window, SettingsForm).UpdateCloseBlocker()
+            ElseIf TypeOf window Is StyleEditorForm Then
+                problem = DirectCast(window, StyleEditorForm).UpdateCloseBlocker()
             End If
             If problem IsNot Nothing Then Return problem
         Next

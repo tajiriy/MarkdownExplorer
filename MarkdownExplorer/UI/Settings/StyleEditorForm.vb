@@ -59,6 +59,27 @@ Public Class StyleEditorForm
     ''' <summary>題に「*」を付けているか。</summary>
     Private _titleDirty As Boolean
 
+    ''' <summary>保存している間の、保存の結果（保存できたら True）。保存していなければ Nothing。</summary>
+    Private _saveTask As Task(Of Boolean)
+
+    ''' <summary>
+    ''' 時間内に終わらなかった保存が書くはずの範囲の文字（なければ Nothing）。その保存が後で書き終わると、次の保存で範囲が違って見えるので、
+    ''' 読み直した範囲がこれと同じなら、ほかのアプリの書き換えとはみなさない。
+    ''' </summary>
+    Private _timedOutRange As String
+
+    ''' <summary>閉じる前の確かめ（保存するか）を出している間は True。</summary>
+    Private _confirming As Boolean
+
+    ''' <summary>閉じる前の確かめを済ませた（FormClosing でもう一度聞かない）。</summary>
+    Private _closeConfirmed As Boolean
+
+    ''' <summary>OS のシャットダウンの画面に出している理由（出していなければ Nothing）。</summary>
+    Private _shutdownReason As String
+
+    Private Const SavingText As String = "保存しています…"
+    Private Const SavedPrefix As String = "保存しました（"
+
     ''' <param name="path">独自スタイルのファイルのパス。</param>
     ''' <param name="name">独自スタイルの名前（題に出す）。</param>
     ''' <param name="read">開く前に読んだもの（読めたもの）。</param>
@@ -240,17 +261,20 @@ Public Class StyleEditorForm
         End If
     End Sub
 
-    ''' <summary>題の「*」とボタンを、今の状態に合わせる。</summary>
+    ''' <summary>題の「*」・ボタン・シャットダウンの理由を、今の状態に合わせる。</summary>
     Private Sub UpdateButtons()
         If IsDisposed Then Return
         Dim dirty As Boolean = IsDirty
         If _titleDirty <> dirty Then
             _titleDirty = dirty
             ShowTitle()
+            ' また直し始めたら、前の「保存しました」は消す
+            If dirty AndAlso NoticeLabel.Text.StartsWith(SavedPrefix, StringComparison.Ordinal) Then ShowNotice()
         End If
-        SaveButton.Enabled = CanSaveRange
+        SaveButton.Enabled = CanSaveRange AndAlso _saveTask Is Nothing
         Dim part As StylePartView = TryCast(ItemGrid.SelectedObject, StylePartView)
         ResetPartButton.Enabled = part IsNot Nothing AndAlso part.Part.Items.Any(Function(item) _values.HasValue(item))
+        UpdateShutdownBlock()
     End Sub
 
     ' ---- 部位と項目 ----
@@ -453,11 +477,258 @@ Public Class StyleEditorForm
         SaveFromCommand()
     End Sub
 
-    ''' <summary>「保存」・Ctrl+S（M4-141 で保存する）。</summary>
-    Private Sub SaveFromCommand()
-        If IsDisposed OrElse Not CanSaveRange Then Return
+    ''' <summary>「保存」・Ctrl+S（保存している間・閉じる前の確かめの間は何もしない）。まず打っている途中の値を確定する。</summary>
+    Private Async Sub SaveFromCommand()
+        If IsDisposed OrElse _saveTask IsNot Nothing OrElse _confirming OrElse Not CanSaveRange Then Return
         If Not CommitPendingEdit() Then Return
+        Try
+            Await SaveAsync()
+        Catch ex As Exception
+            ' 想定外（記録して知らせる。Async Sub の外へ出さない）
+            AppServices.Log.Write(LogLevel.Error, "スタイルエディタ: 保存に失敗した: " & _path, ex)
+            If Not IsDisposed Then NoticeLabel.Text = "保存できませんでした（ログを確認してください）。"
+        End Try
     End Sub
+
+    ' ---- 保存（02 §7.8.1 の「保存」。04 §7.5） ----
+
+    ''' <summary>保存する。保存できたら True。保存している間にまた呼んだら、その保存の結果を待つ。</summary>
+    Private Async Function SaveAsync() As Task(Of Boolean)
+        If _saveTask IsNot Nothing Then Return Await _saveTask
+        Dim done As New TaskCompletionSource(Of Boolean)()
+        _saveTask = done.Task
+        Dim saved As Boolean = False
+        UpdateButtons()
+        Try
+            saved = Await WriteAsync()
+        Finally
+            _saveTask = Nothing
+            done.TrySetResult(saved)
+            If Not IsDisposed Then UpdateButtons()
+        End Try
+        Return saved
+    End Function
+
+    ''' <summary>
+    ''' 今の値（写し）で、ファイルを読み直して範囲を書き直す（場所ごとの関所の長い順番。UI スレッドの外で）。範囲がほかのアプリで書き換えられていたら
+    ''' 上書きするかを、ファイルがなくなっていたら保存し直すかを聞く（どちらも既定は「いいえ」）。保存できなかったら、わけを知らせの欄に出す（値は残す）。
+    ''' </summary>
+    Private Async Function WriteAsync() As Task(Of Boolean)
+        Dim snapshot As StyleEditorValues = _values.Clone()
+        Dim path As String = _path
+        Dim expected As String = _rangeText
+        Dim lastText As String = _fileText
+        Dim lastEncoding As TextEncodingKind = _encoding
+        Dim overwrite As Boolean = False
+        Dim recreate As Boolean = False
+        NoticeLabel.Text = SavingText
+        Try
+            Do
+                Dim overwriteNow As Boolean = overwrite
+                Dim recreateNow As Boolean = recreate
+                Dim expectedNow As String = expected
+                Dim reader As IFileEntryReader = New FileAttributesReader()
+                Dim log As ILog = AppServices.Log
+                Dim result As GateResult(Of StyleEditorSave) = Await AppServices.PreviewReads.RunLongAsync(
+                    path,
+                    Function() If(recreateNow,
+                                  StyleEditorFile.Recreate(path, lastText, lastEncoding, snapshot, reader, AddressOf EditingNativeMethods.FinalPath, log),
+                                  StyleEditorFile.Save(path, snapshot, expectedNow, overwriteNow, reader, AddressOf EditingNativeMethods.FinalPath, log)),
+                    ReadGate.LongReadTimeout)
+                If IsDisposed Then Return False
+                Select Case result.Outcome
+                    Case GateOutcome.TimedOut
+                        AppServices.Log.Write(LogLevel.Warning, "スタイルエディタ: 時間内に保存できなかった: " & path)
+                        NoticeLabel.Text = "時間内に保存できませんでした（ネットワークの場所が応答しないなど）。後で保存が終わることがあります。"
+                        _timedOutRange = StyleEditorSheet.Block(snapshot, StyleEditorSheet.NewlineOf(lastText))
+                        Return False
+                    Case GateOutcome.Busy
+                        NoticeLabel.Text = "確認中です（この場所への前の読み込みが、まだ終わっていません）。しばらくしてから保存してください。"
+                        Return False
+                End Select
+                Dim saved As StyleEditorSave = result.Value
+                Select Case saved.Outcome
+                    Case StyleEditorSaveOutcome.Saved
+                        CompleteSave(saved, snapshot)
+                        Return True
+                    Case StyleEditorSaveOutcome.RangeChanged
+                        If _timedOutRange IsNot Nothing AndAlso String.Equals(saved.RangeText, _timedOutRange, StringComparison.Ordinal) Then
+                            ' 時間内に終わらなかった前の保存が、後で書き終わったもの（ほかのアプリの書き換えではない）
+                            AppServices.Log.Write(LogLevel.Info, "スタイルエディタ: 範囲は、時間内に終わらなかった前の保存が書いたものだった: " & path)
+                            _timedOutRange = Nothing
+                            expected = saved.RangeText
+                            Continue Do
+                        End If
+                        ClearSavingText()
+                        If Ask("独自スタイル「" & _styleName & "」のスタイルエディタの範囲は、ほかのアプリで書き換えられています。上書きして保存しますか？",
+                               MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) <> DialogResult.Yes Then Return False
+                        overwrite = True
+                    Case StyleEditorSaveOutcome.Missing
+                        If recreateNow Then
+                            ' 保存し直しても、なかった（ふつうは起きない。繰り返し聞かない）
+                            AppServices.Log.Write(LogLevel.Warning, "スタイルエディタ: 保存し直せなかった: " & path)
+                            NoticeLabel.Text = "保存し直せませんでした（フォルダがなくなっているなど）。"
+                            Return False
+                        End If
+                        ClearSavingText()
+                        If Ask("独自スタイル「" & _styleName & "」のファイルは、削除されたか名前が変わりました。この場所に保存し直しますか？",
+                               MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) <> DialogResult.Yes Then Return False
+                        recreate = True
+                    Case StyleEditorSaveOutcome.Changed
+                        AppServices.Log.Write(LogLevel.Info, "スタイルエディタ: 書く直前に書き換えられたので、保存しなかった: " & path)
+                        NoticeLabel.Text = "保存する直前に、ほかのアプリでファイルが書き換えられたので、保存しませんでした。もう一度保存してください。"
+                        Return False
+                    Case Else
+                        AppServices.Log.Write(LogLevel.Info, "スタイルエディタ: 保存しなかった: " & path & "（" & saved.Problem & "）")
+                        NoticeLabel.Text = OneLine(saved.Problem)
+                        Return False
+                End Select
+                If IsDisposed Then Return False
+                NoticeLabel.Text = SavingText
+            Loop
+        Catch ex As Exception When LocationChecker.IsExpected(ex) OrElse TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException
+            ' 読めない・書けない（アクセス拒否・ほかのアプリが使用中・切断など。想定内）
+            AppServices.Log.Write(LogLevel.Warning, "スタイルエディタ: 保存できなかった: " & path & "（" & ex.GetType().Name & "）")
+            If IsDisposed Then Return False
+            NoticeLabel.Text = OneLine("保存できませんでした。" & DocumentReader.FailureText(ex, path))
+            Return False
+        End Try
+    End Function
+
+    ''' <summary>
+    ''' 保存できた: 最後に保存した中身・範囲・値を覚え（未保存の変更は、保存の間に直した分だけになる）、開いているプレビュー・ビューワへ当て直す（見張れない
+    ''' 場所でも読み直す。02 §7.8）。
+    ''' </summary>
+    Private Sub CompleteSave(saved As StyleEditorSave, snapshot As StyleEditorValues)
+        _fileText = saved.Text
+        _encoding = saved.Encoding
+        _rangeText = saved.RangeText
+        _rangeState = If(saved.RangeText Is Nothing, StyleEditorRangeState.None, StyleEditorRangeState.Found)
+        _timedOutRange = Nothing
+        _unhandled = 0
+        _savedBlock = StyleEditorSheet.Block(snapshot, vbLf)
+        NoticeLabel.Text = SavedPrefix & DateTime.Now.ToString("HH:mm", Globalization.CultureInfo.InvariantCulture) & "）"
+        AppServices.Log.Write(LogLevel.Info, "スタイルエディタ: 保存した: " & _path & If(saved.Written, "", "（書き直すものがなかった）"))
+        UpdateSample()
+        RefreshUserStyles()
+    End Sub
+
+    ''' <summary>選んでいる独自スタイルを読み直し、変わっていれば開いているウィンドウへ当て直す（書いたのがそのスタイルなら、すぐ映る）。</summary>
+    Private Async Sub RefreshUserStyles()
+        Try
+            Await AppServices.UserStyles.RefreshAsync()
+        Catch ex As Exception
+            ' 想定外（記録する。保存はできている。Async Sub の外へ出さない）
+            AppServices.Log.Write(LogLevel.Error, "スタイルエディタ: 保存した後に、独自スタイルを読み直せなかった", ex)
+        End Try
+    End Sub
+
+    ''' <summary>知らせの欄の「保存しています…」を消す（ほかの知らせなら残す）。</summary>
+    Private Sub ClearSavingText()
+        If NoticeLabel.Text = SavingText Then ShowNotice()
+    End Sub
+
+    ''' <summary>知らせの欄は 1 行なので、改行を詰める。</summary>
+    Private Shared Function OneLine(text As String) As String
+        Return If(text, "").Replace(vbCrLf & vbCrLf, "").Replace(vbCrLf, "")
+    End Function
+
+    ''' <summary>このウィンドウを前に出してから、このウィンドウを持ち主にしたメッセージボックスを出す。</summary>
+    Private Function Ask(text As String, buttons As MessageBoxButtons, icon As MessageBoxIcon,
+                         Optional defaultButton As MessageBoxDefaultButton = MessageBoxDefaultButton.Button1) As DialogResult
+        If WindowState = FormWindowState.Minimized Then WindowState = FormWindowState.Normal
+        Activate()
+        Return MessageBox.Show(Me, text, "スタイルエディタ", buttons, icon, defaultButton)
+    End Function
+
+    ' ---- 閉じる（02 §7.8.1 の「閉じる」） ----
+
+    ''' <summary>アプリの更新で再起動する前に止めるわけ（保存している途中・未保存の変更。02 §11.3 の 7）。なければ Nothing。</summary>
+    Friend Function UpdateCloseBlocker() As String
+        If _saveTask IsNot Nothing Then Return "スタイルエディタ（" & _styleName & "）が保存している途中です。終わってから、もう一度押してください。"
+        If IsDirty Then Return "スタイルエディタ（" & _styleName & "）に保存していない変更があります。保存するか閉じてから、もう一度押してください。"
+        Return Nothing
+    End Function
+
+    ''' <summary>
+    ''' 未保存の変更がある・保存している間は、OS のシャットダウン・ログオフの画面に理由を出す（閉じるのを止めるのは FormClosing。理由を先に付けておくと、OS が
+    ''' 止めたアプリの一覧に理由を出す。ビューワの簡易編集と同じ。02 §7.7）。
+    ''' </summary>
+    Private Sub UpdateShutdownBlock()
+        Dim reason As String = If(IsDirty OrElse _saveTask IsNot Nothing, _styleName & " のスタイルエディタに未保存の変更があります", Nothing)
+        If String.Equals(reason, _shutdownReason, StringComparison.Ordinal) OrElse Not IsHandleCreated Then Return
+        If reason Is Nothing Then
+            EditingNativeMethods.ClearShutdownReason(Me)
+        ElseIf Not EditingNativeMethods.SetShutdownReason(Me, reason) Then
+            AppServices.Log.Write(LogLevel.Warning, "スタイルエディタ: シャットダウンの画面に出す理由を付けられなかった（エラー " &
+                                  Runtime.InteropServices.Marshal.GetLastWin32Error().ToString(Globalization.CultureInfo.InvariantCulture) & "）")
+        End If
+        _shutdownReason = reason
+    End Sub
+
+    ''' <summary>
+    ''' 閉じる前。OS のシャットダウン・ログオフでは、ダイアログは出さず、未保存の変更がある・保存している間は止める（OS の画面に理由を出す）。ほかは、打っている
+    ''' 途中の値を確定してから、未保存の変更か保存している途中があれば、一度取り消して確かめてから閉じ直す。
+    ''' </summary>
+    Private Sub StyleEditorForm_FormClosing(sender As Object, e As FormClosingEventArgs) Handles MyBase.FormClosing
+        If e.Cancel OrElse _closeConfirmed Then Return
+        If e.CloseReason = CloseReason.WindowsShutDown Then
+            If IsDirty OrElse _saveTask IsNot Nothing Then
+                e.Cancel = True
+                UpdateShutdownBlock()
+                AppServices.Log.Write(LogLevel.Info, "スタイルエディタ: 未保存の変更があるので、シャットダウン・ログオフを止めた: " & _path)
+            End If
+            Return
+        End If
+        If Not CommitPendingEdit() Then
+            e.Cancel = True
+            Return
+        End If
+        If Not IsDirty AndAlso _saveTask Is Nothing Then Return
+        e.Cancel = True
+        ConfirmAndClose()
+    End Sub
+
+    ''' <summary>未保存の変更を確かめてから閉じ直す（キャンセル・保存できなかったら閉じない）。確かめている間の、ほかの確かめは受けない。</summary>
+    Private Async Sub ConfirmAndClose()
+        If _confirming Then Return
+        _confirming = True
+        Dim proceed As Boolean = False
+        Try
+            proceed = Await ConfirmLeaveAsync()
+        Catch ex As Exception
+            ' 想定外（記録して、閉じない。Async Sub の外へ出さない）
+            AppServices.Log.Write(LogLevel.Error, "スタイルエディタ: 未保存の変更を確かめられなかった", ex)
+        Finally
+            _confirming = False
+        End Try
+        If proceed AndAlso Not IsDisposed Then
+            _closeConfirmed = True
+            Close()
+            ' 閉じなかった（ほかの FormClosing で取り消された）ら、次に閉じるときはまた確かめる
+            If Not IsDisposed Then _closeConfirmed = False
+        End If
+    End Sub
+
+    ''' <summary>
+    ''' 閉じてよいか: 保存している間は書き終えるまで待ち（保存できなければ閉じない）、未保存の変更があれば保存するかを聞く（はい・いいえ・キャンセル。はいで
+    ''' 保存できなければ閉じない）。
+    ''' </summary>
+    Private Async Function ConfirmLeaveAsync() As Task(Of Boolean)
+        If _saveTask IsNot Nothing AndAlso Not Await _saveTask Then Return False
+        If IsDisposed Then Return False
+        If Not IsDirty Then Return True
+        Select Case Ask("独自スタイル「" & _styleName & "」の変更を保存しますか？" & vbCrLf & vbCrLf & "「いいえ」を選ぶと、変更を捨てます。",
+                        MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning)
+            Case DialogResult.Yes
+                If Not CanSaveRange Then Return False
+                Return Await SaveAsync()
+            Case DialogResult.No
+                Return True
+            Case Else
+                Return False
+        End Select
+    End Function
 
     ''' <summary>「CSS をエディタで開く」: ファイルを外部エディタで開く（02 §7.8.1。保存していない値は、ファイルにない）。</summary>
     Private Async Sub OpenCssButton_Click(sender As Object, e As EventArgs) Handles OpenCssButton.Click
