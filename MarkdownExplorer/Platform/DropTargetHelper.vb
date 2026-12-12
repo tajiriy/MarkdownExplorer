@@ -160,7 +160,12 @@ Namespace Platform
         ''' <summary>text を UTF-16 で pointer に書く（<see cref="DescriptionLength"/> − 1 文字まで。終わりの NUL は GMEM_ZEROINIT で入っている）。</summary>
         Private Shared Sub WriteText(pointer As IntPtr, text As String)
             Dim value As String = If(text, "")
-            If value.Length > DescriptionLength - 1 Then value = value.Substring(0, DescriptionLength - 1)
+            If value.Length > DescriptionLength - 1 Then
+                ' 代理ペアの途中で切らない
+                Dim length As Integer = DescriptionLength - 1
+                If Char.IsHighSurrogate(value(length - 1)) Then length -= 1
+                value = value.Substring(0, length)
+            End If
             Dim chars As Char() = value.ToCharArray()
             Marshal.Copy(chars, 0, pointer, chars.Length)
         End Sub
