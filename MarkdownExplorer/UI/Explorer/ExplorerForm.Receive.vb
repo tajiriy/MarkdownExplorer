@@ -35,9 +35,9 @@ Partial Public Class ExplorerForm
         Try
             Dim payload As DropPayload = InspectDrop(data)
             If payload.Kind = DropPayloadKind.Virtual Then
-                ReceiveVirtual(payload, folder, matchPath, fromClipboard:=True)
+                ReceiveVirtual(ActivePane, payload, folder, matchPath, fromClipboard:=True)
             ElseIf payload.Kind = DropPayloadKind.Image AndAlso Not payload.HasText Then
-                ReceiveImage(payload, folder, matchPath, fromClipboard:=True)
+                ReceiveImage(ActivePane, payload, folder, matchPath, fromClipboard:=True)
             Else
                 MessageLabel.Text = "貼り付けるファイルがありません"
             End If
@@ -53,7 +53,7 @@ Partial Public Class ExplorerForm
     ''' fromClipboard は貼り付けか（クリップボードからは中身を渡さないことがある〔技術検証 T12〕ので、どれも読めなければ「クリップボードの中身を読めませんでした」）。
     ''' matchPath はクイックアクセスの項目の照合用の表記（M4-158）。
     ''' </summary>
-    Private Sub ReceiveVirtual(payload As DropPayload, target As String, matchPath As String, fromClipboard As Boolean)
+    Private Sub ReceiveVirtual(pane As ExplorerPane, payload As DropPayload, target As String, matchPath As String, fromClipboard As Boolean)
         Dim runTemp As String = AppServices.RunTempFolder
         If runTemp Is Nothing Then Return
         Dim what As String = If(fromClipboard, "クリップボードの項目", "落とした項目")
@@ -93,7 +93,7 @@ Partial Public Class ExplorerForm
         Dim items As New List(Of String)(written.TopLevel)
         Try
             ' ドロップでは、DoDragDrop の中で始めない
-            BeginInvoke(New MethodInvoker(Sub() CopyReceivedItems(items, target, matchPath, temp, skipped)))
+            BeginInvoke(New MethodInvoker(Sub() CopyReceivedItems(pane, items, target, matchPath, temp, skipped)))
         Catch ex As InvalidOperationException
             ' ウィンドウのハンドルがない（閉じた）。書き出した分を消す
             AppServices.Log.Write(LogLevel.Info, "閉じたので、受け取った項目をコピーしなかった: " & temp, ex)
@@ -106,7 +106,7 @@ Partial Public Class ExplorerForm
     ''' 貼り付けの中）で読み取る。名前を決めて PNG に書くのと、入る先へのコピーは後から。fromClipboard は貼り付けか（知らせの言い方だけ）。matchPath は
     ''' クイックアクセスの項目の照合用の表記（M4-158）。
     ''' </summary>
-    Private Sub ReceiveImage(payload As DropPayload, target As String, matchPath As String, fromClipboard As Boolean)
+    Private Sub ReceiveImage(pane As ExplorerPane, payload As DropPayload, target As String, matchPath As String, fromClipboard As Boolean)
         Dim time As DateTime = DateTime.Now
         Dim failed As String = If(fromClipboard, "クリップボードの画像を読めませんでした", "落とした画像を受け取れませんでした")
         Dim image As DroppedImage
@@ -128,14 +128,14 @@ Partial Public Class ExplorerForm
             MessageLabel.Text = failed
             Return
         End If
-        BeginInvoke(New MethodInvoker(Sub() SaveReceivedImage(image, target, matchPath, time)))
+        BeginInvoke(New MethodInvoker(Sub() SaveReceivedImage(pane, image, target, matchPath, time)))
     End Sub
 
     ''' <summary>
     ''' 受け取った画像 image を PNG にして、フォルダ target に「yyyyMMdd-HHmmss.png」（time の日時。同じ名前があれば「 (2)」…）で作る（02 §5.4）。一時フォルダに
     ''' 書いてから、OS のファイル操作でコピーする。名前を決めるのと PNG にするのは UI スレッドの外で。入る先に届かなければ何もせずに知らせる。
     ''' </summary>
-    Private Async Sub SaveReceivedImage(image As DroppedImage, target As String, matchPath As String, time As DateTime)
+    Private Async Sub SaveReceivedImage(pane As ExplorerPane, image As DroppedImage, target As String, matchPath As String, time As DateTime)
         Dim runTemp As String = AppServices.RunTempFolder
         If runTemp Is Nothing OrElse IsDisposed Then Return
         Dim temp As String = DropPayload.NewTempFolder(runTemp)
@@ -165,7 +165,7 @@ Partial Public Class ExplorerForm
             End If
             _fileOperationRunning = False
             holding = False
-            Await CopyFromTempAsync(New List(Of String) From {file}, target, 0)
+            Await CopyFromTempAsync(pane, New List(Of String) From {file}, target, 0)
         Catch ex As Exception When TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException
             ' PNG にできない・一時フォルダに書けない
             AppServices.Log.Write(LogLevel.Warning, "受け取った画像を書き出せなかった: " & temp, ex)
@@ -183,7 +183,7 @@ Partial Public Class ExplorerForm
     ''' 受け取って一時フォルダ temp に書き出した items を、フォルダ target へコピーする（02 §5.4）。skipped は受け取れなかった項目の数（知らせに足す）。入る先に
     ''' 届かなければ何もせずに知らせる。コピーを終えたら（取り消し・失敗でも）一時フォルダを消す。
     ''' </summary>
-    Private Async Sub CopyReceivedItems(items As List(Of String), target As String, matchPath As String, temp As String, skipped As Integer)
+    Private Async Sub CopyReceivedItems(pane As ExplorerPane, items As List(Of String), target As String, matchPath As String, temp As String, skipped As Integer)
         Dim holding As Boolean = False
         Try
             If IsDisposed Then Return
@@ -197,7 +197,7 @@ Partial Public Class ExplorerForm
             If Not Await CheckShortcutFolderAsync(target, CancellationToken.None) Then Return
             _fileOperationRunning = False
             holding = False
-            Await CopyFromTempAsync(items, target, skipped)
+            Await CopyFromTempAsync(pane, items, target, skipped)
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Error, "受け取った項目をコピーする途中で想定外のエラー: " & target, ex)
             If Not IsDisposed Then MessageLabel.Text = "受け取った項目を作れませんでした（ログを確認してください）"
@@ -211,7 +211,7 @@ Partial Public Class ExplorerForm
     ''' 一時フォルダの items を、フォルダ target へ OS のファイル操作でコピーし（同じ名前があれば OS の競合の確かめ）、索引に反映する（02 §5.4）。skipped が
     ''' あれば、終えた知らせに受け取れなかった数を足す。
     ''' </summary>
-    Private Async Function CopyFromTempAsync(items As List(Of String), target As String, skipped As Integer) As Task
+    Private Async Function CopyFromTempAsync(pane As ExplorerPane, items As List(Of String), target As String, skipped As Integer) As Task
         Dim done As String = ItemsText(items) & " を作りました"
         If skipped > 0 Then done &= "。" & skipped.ToString("N0", Globalization.CultureInfo.CurrentCulture) & " 個は受け取れませんでした（ログを確認してください）"
         Dim result As FileOperationResult = Await RunFileOperationAsync(
@@ -226,7 +226,7 @@ Partial Public Class ExplorerForm
         If result Is Nothing Then Return
         ReflectInIndex({target})
         If IsDisposed Then Return
-        AfterFileOperation(New List(Of String)())
+        AfterFileOperation(ShownPaneOr(pane), New List(Of String)())
     End Function
 
 End Class

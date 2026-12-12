@@ -69,7 +69,7 @@ Partial Public Class ExplorerForm
     End Sub
 
     Private Sub SidebarTree_DragLeave(sender As Object, e As EventArgs) Handles SidebarTree.DragLeave
-        EndDropOver()
+        EndDropOver(ActivePane)
     End Sub
 
     ''' <summary>
@@ -81,7 +81,7 @@ Partial Public Class ExplorerForm
         Dim node As TreeNode = SidebarTree.GetNodeAt(SidebarTree.PointToClient(New Point(e.X, e.Y)))
         Dim dragged As TreeNode = DraggedSidebarNode(e.Data)
         If dragged IsNot Nothing Then
-            EndDropOver()
+            EndDropOver(ActivePane)
             MoveSidebarNode(dragged, node)
             Return
         End If
@@ -89,11 +89,11 @@ Partial Public Class ExplorerForm
         Dim place As DropPlace = SidebarDropPlace(node, e, pinGroup)
         If pinGroup IsNot Nothing Then
             Dim paths As IReadOnlyList(Of String) = CurrentDropPayload(e).Paths
-            EndDropOver()
+            EndDropOver(ActivePane)
             PinDroppedPaths(paths, node)
             Return
         End If
-        AcceptDrop(place, e)
+        AcceptDrop(ActivePane, place, e)
     End Sub
 
     ''' <summary>

@@ -80,13 +80,6 @@ Partial Public Class ExplorerForm
     ''' <summary>Enter の後、利用実績・ピンの写しの用意を待つ上限（超えたら、写しなしの結果で開く）。</summary>
     Private Shared ReadOnly QuickAccessWaitLimit As TimeSpan = TimeSpan.FromSeconds(2)
 
-    ''' <summary>検索結果を出しているか（M1-85。候補表示も含む）。</summary>
-    Private ReadOnly Property IsShowingResults As Boolean
-        Get
-            Return _pane.ResultRows IsNot Nothing
-        End Get
-    End Property
-
     ''' <summary>検索を使い始める（ウィンドウを開いたとき）。</summary>
     Private Sub StartSearch()
         Dim service As IndexService = AppServices.Index
@@ -164,7 +157,7 @@ Partial Public Class ExplorerForm
             SearchDelayTimer.Start()
             Return
         End If
-        RunSearch()
+        RunSearch(ActivePane)
     End Sub
 
     ''' <summary>モードを、検索し直さずにボタンへ映す。</summary>
@@ -251,22 +244,22 @@ Partial Public Class ExplorerForm
         ' タブを切り替えて、そのタブの条件を戻している間は、検索し直さない（M4-19）
         If _restoringTab Then Return
         _openWhenReady = False
-        If Not IsShowingResults OrElse _pane.ShowingCandidates OrElse String.IsNullOrWhiteSpace(SearchBox.Text) Then Return
+        If Not ActivePane.IsShowingResults OrElse ActivePane.ShowingCandidates OrElse String.IsNullOrWhiteSpace(SearchBox.Text) Then Return
         SearchDelayTimer.Stop()
         If NativeMethods.IsComposing(SearchBox.Handle) Then
             SearchDelayTimer.Start()
             Return
         End If
-        RunSearch()
+        RunSearch(ActivePane)
     End Sub
 
     ''' <summary>
     ''' 範囲が「このフォルダ以下」「このフォルダ直下」なら、表示中のフォルダ（検索結果を出す前に表示していたフォルダ）。「全体」なら Nothing。
     ''' 表示中のフォルダが空なのは、ウィンドウを開いて最初のフォルダを読み終えるまでの間だけ（親のない表示〔PC など〕は持たない）。その間は全体を探す。
     ''' </summary>
-    Private Function SearchScopePath(scope As SearchScope) As String
-        If scope = SearchScope.All OrElse String.IsNullOrEmpty(CurrentFolder) Then Return Nothing
-        Return CurrentFolder
+    Private Function SearchScopePath(pane As ExplorerPane, scope As SearchScope) As String
+        If scope = SearchScope.All OrElse String.IsNullOrEmpty(pane.Contents.Path) Then Return Nothing
+        Return pane.Contents.Path
     End Function
 
     ''' <summary>
@@ -316,7 +309,7 @@ Partial Public Class ExplorerForm
             SearchDelayTimer.Start()
             Return
         End If
-        RunSearch()
+        RunSearch(ActivePane)
     End Sub
 
     ''' <summary>
@@ -334,12 +327,12 @@ Partial Public Class ExplorerForm
                         Where(Function(tag) tag IsNot Nothing AndAlso tag.StartsWith("\\", StringComparison.Ordinal)).ToList()
                     If Not shares.SequenceEqual(shown, StringComparer.OrdinalIgnoreCase) Then LoadDrives()
                 End If
-                If Not IsShowingResults Then Return
-                If _pane.ShowingCandidates Then
+                If Not ActivePane.IsShowingResults Then Return
+                If ActivePane.ShowingCandidates Then
                     ' 候補表示も作り直す（「索引のルートがありません」の知らせ・未接続の印を、新しいルートに合わせる。選んでいた項目は選び直す）
-                    ShowCandidates(SelectedResultPath())
+                    ShowCandidates(ActivePane, SelectedResultPath(ActivePane))
                 ElseIf Not String.IsNullOrWhiteSpace(SearchBox.Text) Then
-                    RunSearch()
+                    RunSearch(ActivePane)
                 End If
             End Sub)
     End Sub
@@ -351,10 +344,10 @@ Partial Public Class ExplorerForm
                 ' 最初の検索の画面の側の処理を、アイドルのときに一度通しておく（M3-00d）
                 ScheduleSearchWarmUp()
                 If _searchWaitingForIndex Then
-                    RunSearch()
-                ElseIf _pane.ShowingCandidates AndAlso _pane.CandidatesWithoutIndex AndAlso String.IsNullOrWhiteSpace(SearchBox.Text) Then
+                    RunSearch(ActivePane)
+                ElseIf ActivePane.ShowingCandidates AndAlso ActivePane.CandidatesWithoutIndex AndAlso String.IsNullOrWhiteSpace(SearchBox.Text) Then
                     ' 索引の読み込みの前に作った候補は、すべて索引の外として確かめていたので、索引の情報で作り直す（選んでいた項目は選び直す。07 §1 #83）
-                    ShowCandidates(SelectedResultPath())
+                    ShowCandidates(ActivePane, SelectedResultPath(ActivePane))
                 End If
             End Sub)
     End Sub
@@ -386,7 +379,7 @@ Partial Public Class ExplorerForm
         Try
             Dim service As IndexService = AppServices.Index
             Dim store As IndexStore = If(service Is Nothing, Nothing, service.Store)
-            If store Is Nothing OrElse IsShowingResults Then Return
+            If store Is Nothing OrElse ActivePane.IsShowingResults Then Return
             Dim watch As Stopwatch = Stopwatch.StartNew()
             Dim query As SearchQuery = SearchQuery.Parse("s")
             Dim options As New SearchOptions With {.Mode = SearchMode.All, .MarkdownExtensions = AppServices.Settings.General.MarkdownExtensions.ToArray(),
@@ -402,7 +395,7 @@ Partial Public Class ExplorerForm
                                                   End Function)
             End Using
             ' 待つ間に、利用者が検索を始めた（その検索の邪魔をしない）
-            If IsDisposed OrElse IsShowingResults Then Return
+            If IsDisposed OrElse ActivePane.IsShowingResults Then Return
             Dim height As Integer = LogicalToDeviceUnits(24)
             Using canvas As New Bitmap(LogicalToDeviceUnits(400), height), graphics As Graphics = Graphics.FromImage(canvas)
                 Dim bounds As New Rectangle(0, 0, canvas.Width, height)
@@ -411,7 +404,7 @@ Partial Public Class ExplorerForm
                     ' 行の文字の整形と、拡張子のアイコン（結果は使わない。JIT と描画の準備を通すための呼び出し。ファイルごとのアイコンは読まない。ファイルに触れない）
                     Dim text As String = FormatResultTime(row) & FolderContents.FormatSize(row.Size, row.IsFolder) & row.Location
                     Dim info As ShellIconInfo = IconForKey(If(row.ShellIconKey, IO.Path.GetExtension(row.Name).ToLowerInvariant()))
-                    DrawSegments(graphics, row.Name, row.NameHighlights, 0, bounds, SystemColors.WindowText, SystemColors.HotTrack)
+                    DrawSegments(ActivePane, graphics, row.Name, row.NameHighlights, 0, bounds, SystemColors.WindowText, SystemColors.HotTrack)
                 Next
             End Using
             AppServices.Log.Write(LogLevel.Debug, String.Format(Globalization.CultureInfo.InvariantCulture, "検索の画面の側を空打ちした（{0} 件、{1:F0} ms）",
@@ -423,22 +416,22 @@ Partial Public Class ExplorerForm
     End Sub
 
     ''' <summary>検索ボックスの入力で検索する（UI スレッド）。結果は、今の検索のものだけを表示する。</summary>
-    Private Async Sub RunSearch()
+    Private Async Sub RunSearch(pane As ExplorerPane)
         If _searchStopped OrElse IsDisposed Then Return
         Dim text As String = SearchBox.Text
         _searchWaitingForIndex = False
         If String.IsNullOrWhiteSpace(text) Then
             ' クエリを消した。検索結果ならフォルダ表示に戻る（フォーカスは検索ボックスのまま）。候補表示なら作り直す（F5 など）。フォルダ表示なら何もしない
             ' （↓ で作っている途中の候補は、そのまま出す）（02 §3.1 の表、M4-01。検索の知らせも消す）
-            CancelSearches()
+            CancelSearches(pane)
             _searchWaitingForFullText = False
             _searchPending = False
             _openWhenReady = False
             If _showingSearchMessage Then ShowSearchMessage("")
-            If _pane.ShowingCandidates Then
-                ShowCandidates(SelectedResultPath())
-            ElseIf IsShowingResults Then
-                LeaveCandidatesToFolder()
+            If pane.ShowingCandidates Then
+                ShowCandidates(pane, SelectedResultPath(pane))
+            ElseIf pane.IsShowingResults Then
+                LeaveCandidatesToFolder(pane)
             End If
             Return
         End If
@@ -446,7 +439,7 @@ Partial Public Class ExplorerForm
         _candidatesVersion += 1
         If _searchMode = SearchMode.Body Then
             ' 本文モード（M3-08）
-            RunFullTextSearch(text)
+            RunFullTextSearch(pane, text)
             Return
         End If
         _searchWaitingForFullText = False
@@ -456,19 +449,19 @@ Partial Public Class ExplorerForm
         ' 語が残らない入力（`!`・`ext:` だけなど）は、直前の表示を残し、検索し直さない（02 §3.1、07 §1 #55）
         If query.IsEmpty Then Return
         ' zip の中で、範囲が「このフォルダ以下」「このフォルダ直下」なら、zip の目録から探す（索引には zip の中の項目がない。02 §5.6。M4-112）
-        If scope <> SearchScope.All AndAlso IsInZip Then
-            RunZipSearch(text, query, scope)
+        If scope <> SearchScope.All AndAlso IsInZip(pane) Then
+            RunZipSearch(pane, text, query, scope)
             Return
         End If
         Dim service As IndexService = AppServices.Index
         Dim store As IndexStore = If(service Is Nothing, Nothing, service.Store)
         If store Is Nothing Then
             ' 索引の読み込みを待つ（02 §3.1: 入力は受け付け、一覧に「索引を読み込み中」と出す。読み込みが終わったら同じクエリで検索し、それまでは Enter で何も開かない）
-            CancelSearches()
+            CancelSearches(pane)
             _searchPending = False
             _openWhenReady = False
             _searchWaitingForIndex = service IsNot Nothing
-            ShowListMessage(If(service Is Nothing, "名前索引を使えません（ログを確認してください）", "索引を読み込み中…（読み込みが終わったら検索します）"))
+            ShowListMessage(pane, If(service Is Nothing, "名前索引を使えません（ログを確認してください）", "索引を読み込み中…（読み込みが終わったら検索します）"))
             Return
         End If
         If store IsNot _searchStore Then
@@ -481,12 +474,12 @@ Partial Public Class ExplorerForm
         ' 本文検索・zip の中の検索から替えたなら、その検索と抜粋の作成はやめる（後から前の検索の結果で上書きしないように）
         _fullTextRunner.Cancel()
         CancelZipSearch()
-        CancelSnippets()
+        CancelSnippets(pane)
         ' Markdown の拡張子は、検索の途中で設定が変わっても影響しないよう写して渡す
         Dim options As New SearchOptions With {.Mode = _searchMode, .MarkdownExtensions = AppServices.Settings.General.MarkdownExtensions.ToArray(),
                                                .QuickAccess = Volatile.Read(_quickAccessSnapshot),
-                                               .SortColumn = _pane.ResultSortBy, .SortDescending = _pane.ResultSortDescending,
-                                               .ScopePath = SearchScopePath(scope), .ScopeChildrenOnly = scope = SearchScope.Children,
+                                               .SortColumn = pane.ResultSortBy, .SortDescending = pane.ResultSortDescending,
+                                               .ScopePath = SearchScopePath(pane, scope), .ScopeChildrenOnly = scope = SearchScope.Children,
                                                .Fuzzy = AppServices.Settings.Search.FuzzySearch, .FullPath = FullPathMode,
                                                .Limit = AppServices.Settings.Search.ResultLimit}
         ' 次の検索のために、写しを新しくしておく（変わっていなければ、作り直さずに今の写しが返る）
@@ -494,7 +487,7 @@ Partial Public Class ExplorerForm
         ' 未接続のルートの項目は、グレー表示する（02 §2.7、M1-90。接続の状態は検索したときのもの。変わったら F5 か次の入力で映る）
         Dim unavailableRoots As HashSet(Of UShort) = service.GetUnavailableRootIds()
         ' 範囲が「このフォルダ直下」なら、フォルダが索引の対象外のときに絞る、読み込み済みの一覧（表示中の項目。02 §3.3、M4-04）
-        Dim listing As FolderContents = If(options.ScopeChildrenOnly AndAlso options.ScopePath IsNot Nothing, _pane.Contents, Nothing)
+        Dim listing As FolderContents = If(options.ScopeChildrenOnly AndAlso options.ScopePath IsNot Nothing, pane.Contents, Nothing)
         Dim watch As Stopwatch = Stopwatch.StartNew()
         Dim started As Task(Of SearchPresentation) = Nothing
         _searchPending = True
@@ -520,7 +513,7 @@ Partial Public Class ExplorerForm
             Dim presentation As SearchPresentation = Await started
             If IsDisposed OrElse Not runner.IsCurrent(started) Then Return
             _searchPending = False
-            ShowResults(presentation, watch, text, options.QuickAccess Is Nothing)
+            ShowResults(pane, presentation, watch, text, options.QuickAccess Is Nothing)
         Catch ex As OperationCanceledException
             ' 次の入力で取り消した（次の検索が待ちの印を引き継ぐ）
         Catch ex As ObjectDisposedException When _searchStopped OrElse IsDisposed
@@ -573,31 +566,31 @@ Partial Public Class ExplorerForm
     ''' 検索の結果を一覧に出す（02 §3.1・§3.8、03 §1.2、M1-85）。先頭を選び、件数と所要時間（検索を始めてから一覧を描き終えるまで。01 §7.1）を
     ''' ステータスバーに出す。フォーカスは検索ボックスのまま（続けて入力できる）。inZip（zip の中で探した結果。M4-112）なら、索引の知らせは出さない。
     ''' </summary>
-    Private Sub ShowResults(presentation As SearchPresentation, watch As Stopwatch, query As String, withoutQuickAccess As Boolean, Optional inZip As Boolean = False)
+    Private Sub ShowResults(pane As ExplorerPane, presentation As SearchPresentation, watch As Stopwatch, query As String, withoutQuickAccess As Boolean, Optional inZip As Boolean = False)
         Dim notices As New List(Of SearchResultRow)()
         Dim notice As String = If(inZip, Nothing, If(NoRootsNotice(), ScopeNotice(presentation.Coverage)))
         ' 範囲が索引の対象外・一部だけが対象なら、結果の上に知らせの行を出す（「該当なし」と区別できるように。02 §3.3）
         If notice IsNot Nothing Then notices.Add(SearchResultRow.Header(notice))
-        _pane.ShownFullTextQuery = Nothing
-        _pane.FullTextProgressRow = Nothing
-        ShowResultRows(presentation.Rows, notices, presentation.TotalCount, watch, query, withoutQuickAccess, ListColumns.NameResults)
+        pane.ShownFullTextQuery = Nothing
+        pane.FullTextProgressRow = Nothing
+        ShowResultRows(pane, presentation.Rows, notices, presentation.TotalCount, watch, query, withoutQuickAccess, ListColumns.NameResults)
     End Sub
 
     ''' <summary>
     ''' 検索の結果の行を一覧に出す（名前検索・本文検索で共通。M3-08）。notices は結果の上に出す知らせの行。columns は一覧の列の組み合わせ。
     ''' </summary>
-    Private Sub ShowResultRows(items As List(Of SearchResultRow), notices As List(Of SearchResultRow), totalCount As Integer, watch As Stopwatch, query As String,
+    Private Sub ShowResultRows(pane As ExplorerPane, items As List(Of SearchResultRow), notices As List(Of SearchResultRow), totalCount As Integer, watch As Stopwatch, query As String,
                                withoutQuickAccess As Boolean, columns As ListColumns)
-        If Not IsShowingResults Then EnterResults()
-        ApplyListColumns(columns)
-        CancelSnippets()
-        _pane.ShowingCandidates = False
-        _pane.ShownQuery = query
+        If Not pane.IsShowingResults Then EnterResults(pane)
+        ApplyListColumns(pane, columns)
+        CancelSnippets(pane)
+        pane.ShowingCandidates = False
+        pane.ShownQuery = query
         ' 結果を作ったときの条件（検索は条件を替えるたびに始め直すので、出すときの検索バーの条件。M4-179）
-        _pane.ShownSearch = New TabSearchState(query, _searchMode, SelectedScope, RegexButton.Checked, FullPathButton.Checked)
-        _pane.ShownWithoutQuickAccess = withoutQuickAccess
-        UpdateTabTitle()
-        _pane.ShownTotalCount = totalCount
+        pane.ShownSearch = New TabSearchState(query, _searchMode, SelectedScope, RegexButton.Checked, FullPathButton.Checked)
+        pane.ShownWithoutQuickAccess = withoutQuickAccess
+        UpdateTabTitle(pane)
+        pane.ShownTotalCount = totalCount
         If _showingSearchMessage Then ShowSearchMessage("")
         Dim rows As List(Of SearchResultRow) = items
         ' 件数は項目の行だけ（あいまい一致の区切りの見出しは数えない。M3-31）
@@ -607,71 +600,71 @@ Partial Public Class ExplorerForm
             rows.AddRange(notices)
             rows.AddRange(items)
         End If
-        ItemList.BeginUpdate()
+        pane.List.BeginUpdate()
         Try
             ' 行の数を 0 にしてから行を替える（前の行の数のまま新しい行を引かれて、範囲の外を読まないように）
-            ItemList.SelectedIndices.Clear()
-            ItemList.VirtualListSize = 0
-            _pane.ResultRows = rows
-            ItemList.VirtualListSize = _pane.ResultRows.Count
+            pane.List.SelectedIndices.Clear()
+            pane.List.VirtualListSize = 0
+            pane.ResultRows = rows
+            pane.List.VirtualListSize = pane.ResultRows.Count
             ' 先頭の項目を選ぶ（知らせの行は飛ばす）
-            Dim first As Integer = _pane.ResultRows.FindIndex(Function(row) row.Kind = SearchRowKind.Item)
+            Dim first As Integer = pane.ResultRows.FindIndex(Function(row) row.Kind = SearchRowKind.Item)
             If first >= 0 Then
-                ItemList.SelectedIndices.Add(first)
-                ItemList.Items(first).Focused = True
+                pane.List.SelectedIndices.Add(first)
+                pane.List.Items(first).Focused = True
             End If
-            If _pane.ResultRows.Count > 0 Then ItemList.EnsureVisible(0)
+            If pane.ResultRows.Count > 0 Then pane.List.EnsureVisible(0)
         Finally
-            ItemList.EndUpdate()
+            pane.List.EndUpdate()
         End Try
-        UpdateResultSortArrow()
-        ItemList.Invalidate()
-        ItemList.Update()
+        UpdateResultSortArrow(pane)
+        pane.List.Invalidate()
+        pane.List.Update()
         ItemCountLabel.Text = String.Format(Globalization.CultureInfo.CurrentCulture, "{0:N0} / {1:N0} 件（{2:N0} ms）{3}",
-                                            itemCount, totalCount, watch.Elapsed.TotalMilliseconds, ResultSortText())
+                                            itemCount, totalCount, watch.Elapsed.TotalMilliseconds, ResultSortText(pane))
         ScheduleSelectionUpdate()
         If withoutQuickAccess AndAlso Volatile.Read(_quickAccessSnapshot) IsNot Nothing Then
             ' 利用実績・ピンの写しが用意できる前に始めた検索だった。写しを使って検索し直す（並びのグループ 1 と別名。起動直後に別名で打って
             ' Enter で開くときに、別の項目を開かないように。04 §5）。Enter で待っている項目は、検索し直した結果で開く
-            RunSearch()
+            RunSearch(pane)
             Return
         End If
-        OpenWhenReadyIfFinal()
+        OpenWhenReadyIfFinal(pane)
     End Sub
 
     ''' <summary>
     ''' 一覧に出している検索結果が、今の入力の最終の結果か（M1-87）。入力の待ち・検索の途中・索引の読み込み待ちのときと、利用実績・ピンの写しが
     ''' 用意できる前に作った結果（用意できたら検索し直す）は、まだ最終ではない。
     ''' </summary>
-    Private Function ResultsAreFinal() As Boolean
+    Private Function ResultsAreFinal(pane As ExplorerPane) As Boolean
         If SearchDelayTimer.Enabled OrElse _searchPending OrElse _searchWaitingForIndex Then Return False
-        If _pane.ShowingCandidates OrElse _pane.ShownQuery Is Nothing OrElse Not String.Equals(_pane.ShownQuery, SearchBox.Text, StringComparison.Ordinal) Then Return False
+        If pane.ShowingCandidates OrElse pane.ShownQuery Is Nothing OrElse Not String.Equals(pane.ShownQuery, SearchBox.Text, StringComparison.Ordinal) Then Return False
         ' 写しなしで作った結果は、写しを作り終えて、写しがない（データベースを使えない）と分かったときだけ最終。
         ' 写しを作り終えないまま Enter から上限の時間が過ぎたら、写しを待たずに最終とする
-        Return Not _pane.ShownWithoutQuickAccess OrElse (_quickAccessSettled AndAlso Volatile.Read(_quickAccessSnapshot) Is Nothing) OrElse
+        Return Not pane.ShownWithoutQuickAccess OrElse (_quickAccessSettled AndAlso Volatile.Read(_quickAccessSnapshot) Is Nothing) OrElse
                (_openWhenReady AndAlso Not _quickAccessSettled AndAlso
                 Stopwatch.GetTimestamp() - _openRequestedAt >= QuickAccessWaitLimit.TotalSeconds * Stopwatch.Frequency)
     End Function
 
     ''' <summary>Enter で待っていた項目を、今の入力の最終の結果が出ていれば開く。</summary>
-    Private Sub OpenWhenReadyIfFinal()
-        If Not _openWhenReady OrElse Not ResultsAreFinal() Then Return
+    Private Sub OpenWhenReadyIfFinal(pane As ExplorerPane)
+        If Not _openWhenReady OrElse Not ResultsAreFinal(pane) Then Return
         _openWhenReady = False
-        OpenSelectedResult(_openLocationWhenReady)
+        OpenSelectedResult(pane, _openLocationWhenReady)
     End Sub
 
     ''' <summary>
     ''' 検索結果・候補で選んでいる項目（フォーカスのある項目。なければ選んだうちの最初）を開く。location なら「場所を開く」（M1-89）。見出しの行は開かない。
     ''' </summary>
-    Private Sub OpenSelectedResult(Optional location As Boolean = False)
-        If Not IsShowingResults OrElse ItemList.SelectedIndices.Count = 0 Then Return
-        Dim focusedItem As ListViewItem = ItemList.FocusedItem
-        Dim index As Integer = If(focusedItem IsNot Nothing AndAlso focusedItem.Selected, focusedItem.Index, ItemList.SelectedIndices(0))
-        If index < 0 OrElse index >= _pane.ResultRows.Count Then Return
+    Private Sub OpenSelectedResult(pane As ExplorerPane, Optional location As Boolean = False)
+        If Not pane.IsShowingResults OrElse pane.List.SelectedIndices.Count = 0 Then Return
+        Dim focusedItem As ListViewItem = pane.List.FocusedItem
+        Dim index As Integer = If(focusedItem IsNot Nothing AndAlso focusedItem.Selected, focusedItem.Index, pane.List.SelectedIndices(0))
+        If index < 0 OrElse index >= pane.ResultRows.Count Then Return
         If location Then
-            OpenResultLocation(_pane.ResultRows(index))
+            OpenResultLocation(pane, pane.ResultRows(index))
         Else
-            OpenResult(_pane.ResultRows(index))
+            OpenResult(pane, pane.ResultRows(index))
         End If
     End Sub
 
@@ -682,52 +675,52 @@ Partial Public Class ExplorerForm
     Private Sub QuickAccessSettled()
         If IsDisposed OrElse _searchStopped Then Return
         _quickAccessSettled = True
-        If _pane.ShownWithoutQuickAccess AndAlso _pane.ShownQuery IsNot Nothing AndAlso Not _pane.ShowingCandidates AndAlso Volatile.Read(_quickAccessSnapshot) IsNot Nothing AndAlso
+        If ActivePane.ShownWithoutQuickAccess AndAlso ActivePane.ShownQuery IsNot Nothing AndAlso Not ActivePane.ShowingCandidates AndAlso Volatile.Read(_quickAccessSnapshot) IsNot Nothing AndAlso
            Not SearchDelayTimer.Enabled AndAlso Not _searchPending AndAlso Not _searchWaitingForIndex Then
-            RunSearch()
+            RunSearch(ActivePane)
             Return
         End If
-        OpenWhenReadyIfFinal()
+        OpenWhenReadyIfFinal(ActivePane)
     End Sub
 
     ''' <summary>
     ''' 一覧に知らせを 1 行だけ出す（索引の読み込み中など。M1-87）。検索結果の形のまま、見出しの行として出す（選べず、開けない）。
     ''' </summary>
-    Private Sub ShowListMessage(message As String)
-        If Not IsShowingResults Then EnterResults()
-        CancelSnippets()
-        _pane.ShowingCandidates = False
-        _pane.ShownQuery = Nothing
-        _pane.ShownSearch = Nothing
-        _pane.ShownWithoutQuickAccess = False
-        _pane.ShownFullTextQuery = Nothing
-        UpdateTabTitle(SearchBox.Text)
-        _pane.FullTextProgressRow = Nothing
+    Private Sub ShowListMessage(pane As ExplorerPane, message As String)
+        If Not pane.IsShowingResults Then EnterResults(pane)
+        CancelSnippets(pane)
+        pane.ShowingCandidates = False
+        pane.ShownQuery = Nothing
+        pane.ShownSearch = Nothing
+        pane.ShownWithoutQuickAccess = False
+        pane.ShownFullTextQuery = Nothing
+        UpdateTabTitle(pane, SearchBox.Text)
+        pane.FullTextProgressRow = Nothing
         If _showingSearchMessage Then ShowSearchMessage("")
-        ItemList.BeginUpdate()
+        pane.List.BeginUpdate()
         Try
-            ItemList.SelectedIndices.Clear()
-            ItemList.VirtualListSize = 0
-            _pane.ResultRows = New List(Of SearchResultRow) From {SearchResultRow.Header(message)}
-            ItemList.VirtualListSize = _pane.ResultRows.Count
+            pane.List.SelectedIndices.Clear()
+            pane.List.VirtualListSize = 0
+            pane.ResultRows = New List(Of SearchResultRow) From {SearchResultRow.Header(message)}
+            pane.List.VirtualListSize = pane.ResultRows.Count
         Finally
-            ItemList.EndUpdate()
+            pane.List.EndUpdate()
         End Try
-        ListViewSortArrow.Apply(ItemList, Nothing, False)
-        ItemList.Invalidate()
+        ListViewSortArrow.Apply(pane.List, Nothing, False)
+        pane.List.Invalidate()
         ItemCountLabel.Text = ""
         ScheduleSelectionUpdate()
     End Sub
 
     ''' <summary>一覧を検索結果の形にする（場所の列を名前の次に出し、並べ替えの矢印を消す。関連度順。並べ替えは M1-85a）。</summary>
-    Private Sub EnterResults()
-        _pane.ResultsGeneration += 1
+    Private Sub EnterResults(pane As ExplorerPane)
+        pane.ResultsGeneration += 1
         ' 進めているフォルダの一覧の並べ替えは捨てる（終わっても検索結果の一覧に当てない）
-        _pane.SortVersion += 1
-        ItemList.SelectedIndices.Clear()
+        pane.SortVersion += 1
+        pane.List.SelectedIndices.Clear()
         ' 場所の列を名前の次に出す（本文検索の結果は、出すときに抜粋の列の組み合わせに替える。M3-08）
-        ApplyListColumns(ListColumns.NameResults)
-        ListViewSortArrow.Apply(ItemList, Nothing, False)
+        ApplyListColumns(pane, ListColumns.NameResults)
+        ListViewSortArrow.Apply(pane.List, Nothing, False)
     End Sub
 
     ''' <summary>
@@ -737,54 +730,54 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private Sub SortResultsBy(header As ColumnHeader)
         ' 候補表示は欄ごとの並び（よく使う・最近使った）なので、列では並べ替えない
-        If _pane.ShowingCandidates Then Return
+        If ActivePane.ShowingCandidates Then Return
         _openWhenReady = False
         Dim column As SearchSortColumn
-        If header Is NameColumn Then
+        If header Is ActivePane.NameColumn Then
             column = SearchSortColumn.Name
-        ElseIf header Is LocationColumn Then
+        ElseIf header Is ActivePane.LocationColumn Then
             column = SearchSortColumn.Location
-        ElseIf header Is ModifiedColumn Then
+        ElseIf header Is ActivePane.ModifiedColumn Then
             column = SearchSortColumn.Modified
-        ElseIf header Is SizeColumn Then
+        ElseIf header Is ActivePane.SizeColumn Then
             column = SearchSortColumn.Size
         Else
             Return
         End If
         Dim firstDescending As Boolean = column = SearchSortColumn.Modified
-        If column <> _pane.ResultSortBy Then
-            _pane.ResultSortBy = column
-            _pane.ResultSortDescending = firstDescending
-        ElseIf _pane.ResultSortDescending = firstDescending Then
-            _pane.ResultSortDescending = Not firstDescending
+        If column <> ActivePane.ResultSortBy Then
+            ActivePane.ResultSortBy = column
+            ActivePane.ResultSortDescending = firstDescending
+        ElseIf ActivePane.ResultSortDescending = firstDescending Then
+            ActivePane.ResultSortDescending = Not firstDescending
         Else
-            _pane.ResultSortBy = SearchSortColumn.Relevance
-            _pane.ResultSortDescending = False
+            ActivePane.ResultSortBy = SearchSortColumn.Relevance
+            ActivePane.ResultSortDescending = False
         End If
-        UpdateResultSortArrow()
+        UpdateResultSortArrow(ActivePane)
         SearchDelayTimer.Stop()
-        RunSearch()
+        RunSearch(ActivePane)
     End Sub
 
     ''' <summary>検索結果の並べ方を、列見出しの矢印に映す（関連度順なら矢印なし）。</summary>
-    Private Sub UpdateResultSortArrow()
+    Private Sub UpdateResultSortArrow(pane As ExplorerPane)
         Dim header As ColumnHeader = Nothing
-        Select Case _pane.ResultSortBy
+        Select Case pane.ResultSortBy
             Case SearchSortColumn.Name
-                header = NameColumn
+                header = pane.NameColumn
             Case SearchSortColumn.Location
-                header = LocationColumn
+                header = pane.LocationColumn
             Case SearchSortColumn.Modified
-                header = ModifiedColumn
+                header = pane.ModifiedColumn
             Case SearchSortColumn.Size
-                header = SizeColumn
+                header = pane.SizeColumn
         End Select
-        ListViewSortArrow.Apply(ItemList, header, _pane.ResultSortDescending)
+        ListViewSortArrow.Apply(pane.List, header, pane.ResultSortDescending)
     End Sub
 
     ''' <summary>ステータスバーの件数の後ろに添える並べ方（関連度順なら空）。</summary>
-    Private Function ResultSortText() As String
-        Select Case _pane.ResultSortBy
+    Private Function ResultSortText(pane As ExplorerPane) As String
+        Select Case pane.ResultSortBy
             Case SearchSortColumn.Name
                 Return "・名前順"
             Case SearchSortColumn.Location
@@ -802,51 +795,51 @@ Partial Public Class ExplorerForm
     ''' 検索結果をやめて、表示中のフォルダの一覧に戻す（M1-85。候補表示は M1-86）。結果を出している間に表示中のフォルダが変わっていたら読み直す。
     ''' 検索結果の並べ方は関連度順に戻す（M1-85a）。
     ''' </summary>
-    Private Sub LeaveResults()
-        Dim active As Boolean = IsActivePane
-        _pane.ResultSortBy = SearchSortColumn.Relevance
-        _pane.ResultSortDescending = False
-        _pane.ShowingCandidates = False
-        _pane.ShownQuery = Nothing
-        _pane.ShownSearch = Nothing
-        _pane.ShownWithoutQuickAccess = False
+    Private Sub LeaveResults(pane As ExplorerPane)
+        Dim active As Boolean = pane Is ActivePane
+        pane.ResultSortBy = SearchSortColumn.Relevance
+        pane.ResultSortDescending = False
+        pane.ShowingCandidates = False
+        pane.ShownQuery = Nothing
+        pane.ShownSearch = Nothing
+        pane.ShownWithoutQuickAccess = False
         ' 検索の進みはウィンドウに 1 つで、アクティブなペインのもの（M4-172）
         If active Then
             _candidatesVersion += 1
             _openWhenReady = False
         End If
-        UpdateTabTitle()
+        UpdateTabTitle(pane)
         If active Then
             ' 前回の検索のヒットを放す（04 §5）
             If _searchRunner IsNot Nothing Then _searchRunner.Reset()
-            CancelSnippets()
+            CancelSnippets(pane)
         Else
-            _pane.SnippetWanted.Clear()
+            pane.SnippetWanted.Clear()
             ' 残した条件の入力を消す（アクティブにしたときに、結果のない入力を出さない・検索し直さない。M4-174）
-            Dim saved As TabSearchState = CurrentPaneTab.SavedSearch
-            If saved IsNot Nothing AndAlso saved.Query <> "" Then CurrentPaneTab.SavedSearch = New TabSearchState("", saved.Mode, saved.Scope, saved.Regex, saved.FullPath)
-            CurrentPaneTab.SearchAgain = False
+            Dim saved As TabSearchState = PaneTabOf(pane).SavedSearch
+            If saved IsNot Nothing AndAlso saved.Query <> "" Then PaneTabOf(pane).SavedSearch = New TabSearchState("", saved.Mode, saved.Scope, saved.Regex, saved.FullPath)
+            PaneTabOf(pane).SearchAgain = False
         End If
-        _pane.ShownFullTextQuery = Nothing
-        _pane.FullTextProgressRow = Nothing
-        ItemList.BeginUpdate()
+        pane.ShownFullTextQuery = Nothing
+        pane.FullTextProgressRow = Nothing
+        pane.List.BeginUpdate()
         Try
             ' 行の数を 0 にしてからフォルダの項目に替える（検索結果の行の数のままフォルダの項目を引かれて、範囲の外を読まないように）
-            ItemList.SelectedIndices.Clear()
-            ItemList.VirtualListSize = 0
-            _pane.ResultRows = Nothing
-            ApplyListColumns(ListColumns.Folder)
-            ItemList.VirtualListSize = _pane.Contents.Entries.Count
+            pane.List.SelectedIndices.Clear()
+            pane.List.VirtualListSize = 0
+            pane.ResultRows = Nothing
+            ApplyListColumns(pane, ListColumns.Folder)
+            pane.List.VirtualListSize = pane.Contents.Entries.Count
         Finally
-            ItemList.EndUpdate()
+            pane.List.EndUpdate()
         End Try
-        ItemList.Invalidate()
-        UpdateSortArrow()
-        ShowCount(_pane, String.Format("{0:N0} 個の項目", _pane.Contents.Entries.Count))
+        pane.List.Invalidate()
+        UpdateSortArrow(pane)
+        ShowCount(pane, String.Format("{0:N0} 個の項目", pane.Contents.Entries.Count))
         ScheduleSelectionUpdate()
-        If _pane.FolderRefreshPending Then
-            _pane.FolderRefreshPending = False
-            ScheduleRefresh(Nothing)
+        If pane.FolderRefreshPending Then
+            pane.FolderRefreshPending = False
+            ScheduleRefresh(pane, Nothing)
         End If
     End Sub
 
@@ -854,10 +847,10 @@ Partial Public Class ExplorerForm
     ''' 検索結果から別のフォルダの表示へ移る（項目を開いてフォルダへ移動したなど。02 §3.1 の表）。クエリを消し、検索結果をやめる
     ''' （フォルダは移った先を読むので、前のフォルダは読み直さない）。
     ''' </summary>
-    Private Sub LeaveResultsForFolder()
+    Private Sub LeaveResultsForFolder(pane As ExplorerPane)
         ' 検索バーと検索の進みはウィンドウに 1 つで、アクティブなペインのもの。アクティブでないペイン（タブを切り替えて出し直した、ほかのペイン）では、
         ' ペインの表示だけを替える（M4-172）
-        Dim active As Boolean = IsActivePane
+        Dim active As Boolean = pane Is ActivePane
         If active Then
             _suppressSearch = True
             Try
@@ -866,15 +859,15 @@ Partial Public Class ExplorerForm
                 _suppressSearch = False
             End Try
             SearchDelayTimer.Stop()
-            CancelSearches()
+            CancelSearches(pane)
             _searchPending = False
             _searchWaitingForIndex = False
             If _showingSearchMessage Then ShowSearchMessage("")
         End If
-        _pane.FolderRefreshPending = False
-        LeaveResults()
+        pane.FolderRefreshPending = False
+        LeaveResults(pane)
         ' 検索ボックスから飛んだなら、移った先のフォルダを続けて見られるよう、一覧へフォーカスを移す（07 §1 #76）
-        If active AndAlso SearchBox.Focused Then ItemList.Focus()
+        If active AndAlso SearchBox.Focused Then pane.List.Focus()
     End Sub
 
     ''' <summary>
@@ -886,11 +879,11 @@ Partial Public Class ExplorerForm
             Select Case keyData
                 Case Keys.Up, Keys.Down
                     If NativeMethods.IsComposing(SearchBox.Handle) Then Return False
-                    If Not IsShowingResults Then
+                    If Not ActivePane.IsShowingResults Then
                         ' フォルダ表示: 空の検索ボックスの ↓ で候補表示にする（フォーカスしただけでは出さない。02 §3.1 の表、M4-01）
                         If keyData <> Keys.Down OrElse Not String.IsNullOrWhiteSpace(SearchBox.Text) Then Return False
                         _openWhenReady = False
-                        ShowCandidates()
+                        ShowCandidates(ActivePane)
                         Return True
                     End If
                     ' 一覧の選択を動かす（フォーカスは検索ボックスのまま。続けて入力できる）
@@ -904,14 +897,14 @@ Partial Public Class ExplorerForm
                     Return True
                 Case Keys.Shift Or Keys.Enter
                     ' 選んでいる結果を、標準エクスプローラで開く（03 §5 の「開く操作」は検索ボックスでも効く。M3-20）
-                    If NativeMethods.IsComposing(SearchBox.Handle) OrElse Not IsShowingResults Then Return False
+                    If NativeMethods.IsComposing(SearchBox.Handle) OrElse Not ActivePane.IsShowingResults Then Return False
                     RevealSelectionInExplorer()
                     Return True
                 Case Keys.Tab
                     ' 一覧へフォーカスを移す（ファイル操作・複数選択のため。表示はそのまま）。変換中の Tab は IME に任せる
                     If NativeMethods.IsComposing(SearchBox.Handle) Then Return False
                     _openWhenReady = False
-                    ItemList.Focus()
+                    ActivePane.List.Focus()
                     Return True
                 Case Keys.Escape
                     If NativeMethods.IsComposing(SearchBox.Handle) Then Return False
@@ -920,25 +913,25 @@ Partial Public Class ExplorerForm
             End Select
             Return False
         End If
-        If ItemList.Focused AndAlso keyData = (Keys.Control Or Keys.Enter) Then
-            If IsShowingResults Then
+        If ActivePane.List.Focused AndAlso keyData = (Keys.Control Or Keys.Enter) Then
+            If ActivePane.IsShowingResults Then
                 ' 一覧の Ctrl+Enter: 選んでいる項目の「場所を開く」（M1-89）
-                OpenSelectedResult(location:=True)
+                OpenSelectedResult(ActivePane, location:=True)
             Else
                 ' フォルダ表示の Ctrl+Enter: 選んでいるフォルダを新しいタブ（後ろ）で開く（M1-98・M4-20）。Markdown は新しいビューワで開く（M3-00h）
                 OpenFocusedItemInNewTab()
             End If
             Return True
         End If
-        If ItemList.Focused AndAlso keyData = (Keys.Shift Or Keys.Enter) Then
+        If ActivePane.List.Focused AndAlso keyData = (Keys.Shift Or Keys.Enter) Then
             ' 標準エクスプローラで開く（ファイルは選んだ状態で。03 §5.1。M3-20）
             RevealSelectionInExplorer()
             Return True
         End If
-        If ItemList.Focused AndAlso keyData = Keys.Escape AndAlso IsShowingResults Then
-            If _pane.ShowingCandidates Then
+        If ActivePane.List.Focused AndAlso keyData = Keys.Escape AndAlso ActivePane.IsShowingResults Then
+            If ActivePane.ShowingCandidates Then
                 ' 候補表示: フォルダ表示に戻る（フォーカスは一覧のまま）
-                LeaveCandidatesToFolder()
+                LeaveCandidatesToFolder(ActivePane)
             Else
                 ' 検索結果: 検索ボックスへ戻る（クエリはそのまま。続けて打てるよう、カーソルは末尾に）
                 SearchBox.Focus()
@@ -958,25 +951,25 @@ Partial Public Class ExplorerForm
         Dim text As String = SearchBox.Text
         If String.IsNullOrWhiteSpace(text) Then
             ' 候補表示（作っている途中で、前の検索結果が残っているときは開かない）
-            If _pane.ShowingCandidates Then OpenSelectedResult(location)
+            If ActivePane.ShowingCandidates Then OpenSelectedResult(ActivePane, location)
             Return
         End If
         If SearchQuery.Parse(QueryText(text), RegexMode).IsEmpty Then
             ' 語が残らない入力は、直前の表示（候補表示か前回の検索結果）の行に従う（07 §1 #55）
-            OpenSelectedResult(location)
+            OpenSelectedResult(ActivePane, location)
             Return
         End If
         If _searchWaitingForIndex Then Return
         ' 一覧がまだ検索結果の形でなくても（起動直後に候補を作っている途中など）、今の入力の結果が出るのを待って開く
-        If ResultsAreFinal() Then
-            OpenSelectedResult(location)
+        If ResultsAreFinal(ActivePane) Then
+            OpenSelectedResult(ActivePane, location)
             Return
         End If
         _openWhenReady = True
         _openLocationWhenReady = location
         _openRequestedAt = Stopwatch.GetTimestamp()
         ' 利用実績・ピンの写しの用意が長くかかっても（app.db が応答しないなど）待ち続けないよう、上限が来たら確かめ直す
-        Task.Delay(QuickAccessWaitLimit).ContinueWith(Sub(done) PostToUi(AddressOf OpenWhenReadyIfFinal))
+        Task.Delay(QuickAccessWaitLimit).ContinueWith(Sub(done) PostToUi(Sub() OpenWhenReadyIfFinal(ActivePane)))
     End Sub
 
     ''' <summary>
@@ -985,25 +978,25 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private Sub EscapeFromSearchBox()
         _openWhenReady = False
-        If IsShowingResults AndAlso Not _pane.ShowingCandidates Then
+        If ActivePane.IsShowingResults AndAlso Not ActivePane.ShowingCandidates Then
             ClearSearchQuery()
-            RunSearch()
+            RunSearch(ActivePane)
             Return
         End If
-        LeaveCandidatesToFolder()
-        ItemList.Focus()
+        LeaveCandidatesToFolder(ActivePane)
+        ActivePane.List.Focus()
     End Sub
 
     ''' <summary>候補表示（または候補を作っている途中）をやめて、表示中のフォルダの一覧に戻る。クエリも消す。</summary>
-    Private Sub LeaveCandidatesToFolder()
+    Private Sub LeaveCandidatesToFolder(pane As ExplorerPane)
         ClearSearchQuery()
-        CancelSearches()
+        CancelSearches(pane)
         _searchPending = False
         _searchWaitingForIndex = False
         _openWhenReady = False
         If _showingSearchMessage Then ShowSearchMessage("")
-        If IsShowingResults Then
-            LeaveResults()
+        If pane.IsShowingResults Then
+            LeaveResults(pane)
         Else
             ' 作っている途中の候補は出さない
             _candidatesVersion += 1
@@ -1014,33 +1007,33 @@ Partial Public Class ExplorerForm
     ''' 一覧に出している検索結果・候補の表示を写す（フォルダへ移るときに履歴に残す。M1-89）。検索結果・候補を出していないとき、索引の読み込み中などの
     ''' 知らせだけの表示のときは Nothing。
     ''' </summary>
-    Private Function CaptureSearchView() As SearchView
-        If Not IsShowingResults Then Return Nothing
-        If Not _pane.ShowingCandidates AndAlso _pane.ShownQuery Is Nothing Then Return Nothing
-        Dim focusedItem As ListViewItem = If(ItemList.VirtualListSize > 0, ItemList.FocusedItem, Nothing)
+    Private Function CaptureSearchView(pane As ExplorerPane) As SearchView
+        If Not pane.IsShowingResults Then Return Nothing
+        If Not pane.ShowingCandidates AndAlso pane.ShownQuery Is Nothing Then Return Nothing
+        Dim focusedItem As ListViewItem = If(pane.List.VirtualListSize > 0, pane.List.FocusedItem, Nothing)
         ' 条件は、検索結果なら結果を作ったときのもの（出した後で替えた条件ではない。M4-179）。候補表示は、検索バーの条件（アクティブでないペインは、離れた
         ' ときに残した条件。M4-174）。件数はアクティブなペインならステータスバー、そうでなければ残した件数
-        Dim saved As TabSearchState = If(_pane.ShownSearch, If(IsActivePane, Nothing, CurrentPaneTab.SavedSearch))
+        Dim saved As TabSearchState = If(pane.ShownSearch, If(pane Is ActivePane, Nothing, PaneTabOf(pane).SavedSearch))
         Dim mode As SearchMode = If(saved Is Nothing, _searchMode, saved.Mode)
         Dim scopeIndex As Integer = If(saved Is Nothing, ScopeComboBox.SelectedIndex, CInt(saved.Scope))
         Dim regex As Boolean = If(saved Is Nothing, RegexButton.Checked, saved.Regex)
         Dim fullPath As Boolean = If(saved Is Nothing, FullPathButton.Checked, saved.FullPath)
-        Dim countText As String = If(IsActivePane, ItemCountLabel.Text, If(_pane.CountText, ""))
-        Return New SearchView(If(_pane.ShowingCandidates, "", _pane.ShownQuery), mode, scopeIndex, regex, fullPath, _pane.ResultSortBy, _pane.ResultSortDescending,
-                              _pane.ShowingCandidates, _pane.ResultRows, If(focusedItem Is Nothing, -1, focusedItem.Index), countText,
-                              If(_pane.ShowingCandidates, 0, _pane.ShownTotalCount))
+        Dim countText As String = If(pane Is ActivePane, ItemCountLabel.Text, If(pane.CountText, ""))
+        Return New SearchView(If(pane.ShowingCandidates, "", pane.ShownQuery), mode, scopeIndex, regex, fullPath, pane.ResultSortBy, pane.ResultSortDescending,
+                              pane.ShowingCandidates, pane.ResultRows, If(focusedItem Is Nothing, -1, focusedItem.Index), countText,
+                              If(pane.ShowingCandidates, 0, pane.ShownTotalCount))
     End Function
 
     ''' <summary>
     ''' 履歴の検索結果・候補の表示を出し直す（「戻る」「進む」。02 §3.8、M1-89）。入力・モード・範囲・正規表現とフルパスのボタン（M4-179）・並べ方も、
     ''' そのときのものに戻す（モードは、最後に使ったモードとしては覚え直さない）。行は残していたものをそのまま出す（検索し直さない。新しくするときは F5）。
     ''' </summary>
-    Private Sub RestoreSearchView(view As SearchView)
-        Dim active As Boolean = IsActivePane
+    Private Sub RestoreSearchView(pane As ExplorerPane, view As SearchView)
+        Dim active As Boolean = pane Is ActivePane
         Dim validScope As Boolean = view.ScopeIndex >= 0 AndAlso view.ScopeIndex < ScopeComboBox.Items.Count
         If active Then
             SearchDelayTimer.Stop()
-            CancelSearches()
+            CancelSearches(pane)
             _searchPending = False
             _searchWaitingForIndex = False
             _searchWaitingForFullText = False
@@ -1067,69 +1060,69 @@ Partial Public Class ExplorerForm
         Else
             ' 検索バーはアクティブなペインのもの。アクティブでないペインは、表示の条件をペインに残し、アクティブにしたときに検索バーへ戻す（02 §5.1。
             ' M4-172 のレビュー）
-            Dim saved As TabSearchState = CurrentPaneTab.SavedSearch
+            Dim saved As TabSearchState = PaneTabOf(pane).SavedSearch
             Dim scope As SearchScope = If(validScope, CType(view.ScopeIndex, SearchScope), If(saved Is Nothing, AppServices.Settings.Search.LastScope, saved.Scope))
-            CurrentPaneTab.SavedSearch = New TabSearchState(view.Query, view.Mode, scope, view.Regex, view.FullPath)
+            PaneTabOf(pane).SavedSearch = New TabSearchState(view.Query, view.Mode, scope, view.Regex, view.FullPath)
         End If
-        _pane.ResultSortBy = view.SortColumn
-        _pane.ResultSortDescending = view.SortDescending
+        pane.ResultSortBy = view.SortColumn
+        pane.ResultSortDescending = view.SortDescending
         If view.Rows Is Nothing OrElse (view.Candidates AndAlso view.Rows.Any(Function(row) row.Status = SearchRowStatus.NotIndexed)) Then
             ' 古い履歴の表示は、行を手放している（メモリを抑えるため。07 §1 #83）。確かめ終える前に離れた候補表示も「確認中」が残っている。同じ条件で作り直す
             If Not active Then
                 ' 作り直すのは検索バーの検索なので、アクティブにしたときに作り直す（それまではフォルダの一覧のまま。M4-172 のレビュー）
-                _pane.PendingSearchView = view
+                pane.PendingSearchView = view
                 Return
             End If
             If view.Candidates Then
-                ShowCandidates()
+                ShowCandidates(pane)
             Else
-                RunSearch()
+                RunSearch(pane)
             End If
             Return
         End If
-        If Not IsShowingResults Then EnterResults()
+        If Not pane.IsShowingResults Then EnterResults(pane)
         Dim body As Boolean = Not view.Candidates AndAlso view.Mode = SearchMode.Body
-        ApplyListColumns(If(body, ListColumns.Body, ListColumns.NameResults))
+        ApplyListColumns(pane, If(body, ListColumns.Body, ListColumns.NameResults))
         ' 本文検索の結果なら、まだ抜粋のない行の抜粋を作れるようにクエリを戻す（作成中の知らせの行は、出した後で持ち直す）
-        _pane.ShownFullTextQuery = If(body, FullTextQuery.Parse(QueryText(view.Query), AppServices.Settings.Search.UnifyKana), Nothing)
-        _pane.FullTextProgressRow = Nothing
-        _pane.ShowingCandidates = view.Candidates
-        _pane.ShownQuery = If(view.Candidates, Nothing, view.Query)
-        _pane.ShownSearch = If(view.Candidates, Nothing, New TabSearchState(view.Query, view.Mode, If(validScope, CType(view.ScopeIndex, SearchScope), SelectedScope),
+        pane.ShownFullTextQuery = If(body, FullTextQuery.Parse(QueryText(view.Query), AppServices.Settings.Search.UnifyKana), Nothing)
+        pane.FullTextProgressRow = Nothing
+        pane.ShowingCandidates = view.Candidates
+        pane.ShownQuery = If(view.Candidates, Nothing, view.Query)
+        pane.ShownSearch = If(view.Candidates, Nothing, New TabSearchState(view.Query, view.Mode, If(validScope, CType(view.ScopeIndex, SearchScope), SelectedScope),
                                                                             view.Regex, view.FullPath))
-        UpdateTabTitle()
-        _pane.ShownWithoutQuickAccess = False
-        _pane.ShownTotalCount = view.TotalCount
+        UpdateTabTitle(pane)
+        pane.ShownWithoutQuickAccess = False
+        pane.ShownTotalCount = view.TotalCount
         If active AndAlso _showingSearchMessage Then ShowSearchMessage("")
-        ItemList.BeginUpdate()
+        pane.List.BeginUpdate()
         Try
-            ItemList.SelectedIndices.Clear()
-            ItemList.VirtualListSize = 0
+            pane.List.SelectedIndices.Clear()
+            pane.List.VirtualListSize = 0
             ' 写して出す（一覧の行を後で書き換えても、履歴の表示は変えない）
-            _pane.ResultRows = New List(Of SearchResultRow)(view.Rows)
-            ItemList.VirtualListSize = _pane.ResultRows.Count
+            pane.ResultRows = New List(Of SearchResultRow)(view.Rows)
+            pane.List.VirtualListSize = pane.ResultRows.Count
             Dim focused As Integer = view.FocusedIndex
-            If focused < 0 OrElse focused >= _pane.ResultRows.Count OrElse _pane.ResultRows(focused).Kind = SearchRowKind.Header Then
-                focused = _pane.ResultRows.FindIndex(Function(row) row.Kind = SearchRowKind.Item)
+            If focused < 0 OrElse focused >= pane.ResultRows.Count OrElse pane.ResultRows(focused).Kind = SearchRowKind.Header Then
+                focused = pane.ResultRows.FindIndex(Function(row) row.Kind = SearchRowKind.Item)
             End If
             If focused >= 0 Then
-                ItemList.SelectedIndices.Add(focused)
-                ItemList.Items(focused).Focused = True
-                ItemList.EnsureVisible(focused)
+                pane.List.SelectedIndices.Add(focused)
+                pane.List.Items(focused).Focused = True
+                pane.List.EnsureVisible(focused)
             End If
         Finally
-            ItemList.EndUpdate()
+            pane.List.EndUpdate()
         End Try
         If view.Candidates Then
-            ListViewSortArrow.Apply(ItemList, Nothing, False)
+            ListViewSortArrow.Apply(pane.List, Nothing, False)
         Else
-            UpdateResultSortArrow()
+            UpdateResultSortArrow(pane)
         End If
-        ItemList.Invalidate()
-        ShowCount(_pane, view.CountText)
+        pane.List.Invalidate()
+        ShowCount(pane, view.CountText)
         If active Then ScheduleSelectionUpdate()
         ' 本文検索の結果に「作成中」の知らせの行があれば、今の進み具合で書き直す（終わっていれば消す。M3-08）
-        If body Then AdoptProgressRow()
+        If body Then AdoptProgressRow(pane)
     End Sub
 
     ''' <summary>
@@ -1137,23 +1130,23 @@ Partial Public Class ExplorerForm
     ''' それ自体を開く。見出しの行は何もしない。候補の行に表示用の表記があれば、その表記で移る（今も同じ場所を指すかを確かめてから。開けなかったときに
     ''' 索引から消すのは、照合用の表記の親。02 §4.2、07 §1 #315）。
     ''' </summary>
-    Private Async Sub OpenResultLocation(row As SearchResultRow)
+    Private Async Sub OpenResultLocation(pane As ExplorerPane, row As SearchResultRow)
         If row.Kind = SearchRowKind.Header Then Return
-        If Not Await EnsureReachableAsync(row) Then Return
+        If Not Await EnsureReachableAsync(pane, row) Then Return
         Dim indexParent As String = FolderPath.GetParent(row.FullPath)
-        OpenDisplayPath(row.DisplayPath, row.FullPath,
+        OpenDisplayPath(pane, row.DisplayPath, row.FullPath,
                         Sub(target, notice)
                             Dim parent As String = FolderPath.GetParent(target)
                             If parent Is Nothing Then
-                                If row.IsFolder Then LoadFolder(target, -1, Nothing, usage:=NavigationSource.SearchResult, loaded:=NoticeWhenLoaded(notice))
+                                If row.IsFolder Then LoadFolder(pane, target, -1, Nothing, usage:=NavigationSource.SearchResult, loaded:=NoticeWhenLoaded(pane, notice))
                                 Return
                             End If
                             ' 親フォルダを開けなかったら、見つからなければ索引から消す（M1-89a。zip の中の項目は索引にないので確かめない。M4-112）
                             ' 検索結果から移ったフォルダとして、利用として数える（M1-91）
                             Dim failurePath As String = If(indexParent, parent)
                             Dim failed As Action(Of Exception) = Nothing
-                            If Not IsZipInnerPath(parent) Then failed = Sub(ex) HandleSearchOpenFailure(failurePath, ex)
-                            LoadFolder(parent, -1, FolderPath.GetName(target), failed:=failed, usage:=NavigationSource.SearchResult, loaded:=NoticeWhenLoaded(notice))
+                            If Not IsZipInnerPath(pane, parent) Then failed = Sub(ex) HandleSearchOpenFailure(pane, failurePath, ex)
+                            LoadFolder(pane, parent, -1, FolderPath.GetName(target), failed:=failed, usage:=NavigationSource.SearchResult, loaded:=NoticeWhenLoaded(pane, notice))
                         End Sub)
     End Sub
 
@@ -1174,41 +1167,41 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private Sub MoveResultSelection(direction As Integer)
         Dim current As Integer = -1
-        If ItemList.SelectedIndices.Count > 0 Then
-            Dim focusedItem As ListViewItem = ItemList.FocusedItem
-            current = If(focusedItem IsNot Nothing AndAlso focusedItem.Selected, focusedItem.Index, ItemList.SelectedIndices(0))
+        If ActivePane.List.SelectedIndices.Count > 0 Then
+            Dim focusedItem As ListViewItem = ActivePane.List.FocusedItem
+            current = If(focusedItem IsNot Nothing AndAlso focusedItem.Selected, focusedItem.Index, ActivePane.List.SelectedIndices(0))
         End If
         Dim target As Integer
         If current < 0 Then
-            target = _pane.ResultRows.FindIndex(Function(row) row.Kind = SearchRowKind.Item)
+            target = ActivePane.ResultRows.FindIndex(Function(row) row.Kind = SearchRowKind.Item)
         Else
             target = current
             Do
                 target += direction
-                If target < 0 OrElse target >= _pane.ResultRows.Count Then Return
-            Loop While _pane.ResultRows(target).Kind = SearchRowKind.Header
+                If target < 0 OrElse target >= ActivePane.ResultRows.Count Then Return
+            Loop While ActivePane.ResultRows(target).Kind = SearchRowKind.Header
         End If
         If target < 0 Then Return
-        ItemList.SelectedIndices.Clear()
-        ItemList.SelectedIndices.Add(target)
-        ItemList.Items(target).Focused = True
+        ActivePane.List.SelectedIndices.Clear()
+        ActivePane.List.SelectedIndices.Add(target)
+        ActivePane.List.Items(target).Focused = True
         ' すぐ上が欄の見出しなら、見出しも見えるようにする
-        If target > 0 AndAlso _pane.ResultRows(target - 1).Kind = SearchRowKind.Header Then ItemList.EnsureVisible(target - 1)
-        ItemList.EnsureVisible(target)
+        If target > 0 AndAlso ActivePane.ResultRows(target - 1).Kind = SearchRowKind.Header Then ActivePane.List.EnsureVisible(target - 1)
+        ActivePane.List.EnsureVisible(target)
     End Sub
 
     ''' <summary>検索結果の 1 行を作る（仮想リスト。列の並びは一覧の列の順: 名前、更新日時、種類、サイズ、場所）。</summary>
-    Private Sub RetrieveResultItem(e As RetrieveVirtualItemEventArgs)
-        If e.ItemIndex >= _pane.ResultRows.Count Then
+    Private Sub RetrieveResultItem(pane As ExplorerPane, e As RetrieveVirtualItemEventArgs)
+        If e.ItemIndex >= pane.ResultRows.Count Then
             ' 行を替えている途中の問い合わせ（行の数を先に 0 にしているので来ないはずだが、来ても落とさない）
             e.Item = New ListViewItem("")
             Return
         End If
-        Dim row As SearchResultRow = _pane.ResultRows(e.ItemIndex)
+        Dim row As SearchResultRow = pane.ResultRows(e.ItemIndex)
         If row.Kind = SearchRowKind.Header Then
             ' 欄の見出し（名前の列に自分で描く。アイコンも、ほかの列もなし）
             Dim header As New ListViewItem(row.Name) With {.ImageIndex = -1}
-            For column As Integer = 1 To ItemList.Columns.Count - 1
+            For column As Integer = 1 To pane.List.Columns.Count - 1
                 header.SubItems.Add("")
             Next
             e.Item = header
@@ -1216,10 +1209,10 @@ Partial Public Class ExplorerForm
         End If
         Dim typeName As String = Nothing
         ' 名前を変えている行は、新しい名前で出す（M4-102）
-        Dim item As New ListViewItem(If(PendingNameFor(row.FullPath), row.Name)) With {.ImageIndex = 0, .Tag = ResultIconIndex(row, typeName)}
+        Dim item As New ListViewItem(If(PendingNameFor(row.FullPath), row.Name)) With {.ImageIndex = 0, .Tag = ResultIconIndex(pane, row, typeName)}
         ' ほかの列は、一覧に出している列の並びで作る（名前検索と本文検索で列が違う。M3-08）。見つからない・未接続の場所は、更新日時の列にその旨を出す
-        For column As Integer = 1 To ItemList.Columns.Count - 1
-            item.SubItems.Add(ResultCellText(row, ItemList.Columns(column), typeName))
+        For column As Integer = 1 To pane.List.Columns.Count - 1
+            item.SubItems.Add(ResultCellText(pane, row, pane.List.Columns(column), typeName))
         Next
         ' 隠し・システム、見つからない・未接続の場所、未接続のルートの項目（02 §2.7、M1-90）は薄く出す
         If (row.Flags And (EntryFlags.Hidden Or EntryFlags.System)) <> 0 OrElse row.Status = SearchRowStatus.Missing OrElse row.Status = SearchRowStatus.Unavailable OrElse
@@ -1230,28 +1223,28 @@ Partial Public Class ExplorerForm
     End Sub
 
     ''' <summary>検索結果の行のアイコンの番号と種類の名前（フォルダの一覧と同じく、拡張子ごとのキャッシュか、ファイルごとに取ったもの）。</summary>
-    Private Function ResultIconIndex(row As SearchResultRow, ByRef typeName As String) As Integer
+    Private Function ResultIconIndex(pane As ExplorerPane, row As SearchResultRow, ByRef typeName As String) As Integer
         ' 確かめていない・見つからない・つながらない場所と、クラウドのみの項目は、ファイルに触れずに拡張子のアイコンにする（04 §9）。zip の中の項目も、
         ' 名前から取る（パスが実在しない。M4-112）
-        Dim key As String = If(IsZipResultRow(row), IconKey.ForName(row.Name, row.IsFolder, True), row.ShellIconKey)
+        Dim key As String = If(IsZipResultRow(pane, row), IconKey.ForName(row.Name, row.IsFolder, True), row.ShellIconKey)
         Dim info As ShellIconInfo = IconForKey(If(key, IO.Path.GetExtension(row.Name).ToLowerInvariant()))
         typeName = info.TypeName
         If key IsNot Nothing Then Return info.Index
-        Return PerFileIconIndex(row.FullPath, info)
+        Return PerFileIconIndex(pane, row.FullPath, info)
     End Function
 
     ''' <summary>
     ''' 検索結果の行を開く（フォルダの一覧と同じ開き方。02 §3.8・§5.3）。候補の行に表示用の表記があれば、その表記で開く（今も同じ場所を指すかを確かめて
     ''' から。開けなかったときに索引から消すのは、照合用の表記。02 §4.2、07 §1 #315）。
     ''' </summary>
-    Private Async Sub OpenResult(row As SearchResultRow)
+    Private Async Sub OpenResult(pane As ExplorerPane, row As SearchResultRow)
         If row.Kind = SearchRowKind.Header Then Return
-        If Not Await EnsureReachableAsync(row) Then Return
+        If Not Await EnsureReachableAsync(pane, row) Then Return
         Dim attributes As IO.FileAttributes = If(row.IsFolder, IO.FileAttributes.Directory, IO.FileAttributes.Normal)
         ' 本文検索の結果から開いたら、ビューワで語を強調して最初の一致へ移る（02 §3.9。M3-09）
-        Dim terms As IReadOnlyList(Of String) = If(row.DocumentId > 0 AndAlso _pane.ShownFullTextQuery IsNot Nothing, _pane.ShownFullTextQuery.HighlightTerms.ToList(), Nothing)
-        OpenDisplayPath(row.DisplayPath, row.FullPath,
-                        Sub(target, notice) OpenItem(target, New FileEntry(row.Name, attributes, row.Size, row.LastWriteTimeUtc), fromSearch:=True, highlightTerms:=terms,
+        Dim terms As IReadOnlyList(Of String) = If(row.DocumentId > 0 AndAlso pane.ShownFullTextQuery IsNot Nothing, pane.ShownFullTextQuery.HighlightTerms.ToList(), Nothing)
+        OpenDisplayPath(pane, row.DisplayPath, row.FullPath,
+                        Sub(target, notice) OpenItem(pane, target, New FileEntry(row.Name, attributes, row.Size, row.LastWriteTimeUtc), fromSearch:=True, highlightTerms:=terms,
                                                      indexPath:=row.FullPath, notice:=notice))
     End Sub
 
@@ -1259,7 +1252,7 @@ Partial Public Class ExplorerForm
     ''' 未接続のルートの項目（グレー。M1-90）は、開く前に UI スレッドの外で、つながるかを確かめる（属性だけを読む。待つのは 5 秒まで）。つながらなければ
     ''' 開かずに、検索結果のまま知らせて False を返す（開いてから、OS の時間切れまで待たせない。07 §1 #83）。ほかの項目はすぐ True。
     ''' </summary>
-    Private Async Function EnsureReachableAsync(row As SearchResultRow) As Task(Of Boolean)
+    Private Async Function EnsureReachableAsync(pane As ExplorerPane, row As SearchResultRow) As Task(Of Boolean)
         If row.Status <> SearchRowStatus.RootUnavailable Then Return True
         ' 確かめている間（最大 5 秒）に、また開こうとしても重ねない（二重に開かない）
         If _checkingReach Then Return False
@@ -1276,7 +1269,7 @@ Partial Public Class ExplorerForm
         End Try
         If IsDisposed Then Return False
         ' 待っている間に、表示が替わった（別の検索・フォルダへ移ったなど）なら開かない
-        If _pane.ResultRows Is Nothing OrElse Not _pane.ResultRows.Contains(row) Then Return False
+        If pane.ResultRows Is Nothing OrElse Not pane.ResultRows.Contains(row) Then Return False
         If status = LocationStatus.Unavailable Then
             MessageLabel.Text = "場所にアクセスできません（未接続）: " & path
             Return False
@@ -1293,16 +1286,16 @@ Partial Public Class ExplorerForm
     ''' 履歴の項目にする（「進む」で出し直せる。それより先の履歴は、新しい移動と同じく切り捨てる）。
     ''' </summary>
     Private Sub CloseSearchViewForBack()
-        Dim view As SearchView = CaptureSearchView()
+        Dim view As SearchView = CaptureSearchView(ActivePane)
         If view IsNot Nothing Then
-            CurrentPaneTab.History.Visit(New HistoryEntry(CurrentPaneTab.History.Current.Path, Nothing, view))
-            CurrentPaneTab.History.MoveTo(CurrentPaneTab.History.Index - 1)
+            PaneTabOf(ActivePane).History.Visit(New HistoryEntry(PaneTabOf(ActivePane).History.Current.Path, Nothing, view))
+            PaneTabOf(ActivePane).History.MoveTo(PaneTabOf(ActivePane).History.Index - 1)
             TrimSearchViews()
         End If
         Dim hadFocus As Boolean = SearchBox.Focused
-        LeaveCandidatesToFolder()
-        If hadFocus Then ItemList.Focus()
-        UpdateNavigationButtons()
+        LeaveCandidatesToFolder(ActivePane)
+        If hadFocus Then ActivePane.List.Focus()
+        UpdateNavigationButtons(ActivePane)
     End Sub
 
     ''' <summary>
@@ -1310,13 +1303,12 @@ Partial Public Class ExplorerForm
     ''' 知らせる。親フォルダにアクセスできない（未接続など）ときは、その旨を知らせる。ほかの理由（アクセス拒否など）・索引にない項目は、開けなかったときの
     ''' 知らせのまま。同じ項目を確かめ直している間は、重ねて確かめない（止まった NAS では、確かめ直しが返るまで最大で接続確認の時間かかるため）。
     ''' </summary>
-    Private Async Sub HandleSearchOpenFailure(path As String, failure As Exception)
+    Private Async Sub HandleSearchOpenFailure(pane As ExplorerPane, path As String, failure As Exception)
         Dim service As IndexService = AppServices.Index
         ' zip の中の項目は索引にない（確かめると、zip の中のパスを OS に渡してしまう。M4-112）
-        If IsZipInnerPath(path) Then Return
+        If IsZipInnerPath(pane, path) Then Return
         If service Is Nothing OrElse Not _checkingMissing.Add(path) Then Return
         ' 開こうとしたペイン（確かめている間にアクティブなペインを替えても、そのペインの一覧から消す。隠れていたらアクティブなペイン。M4-176）
-        Dim pane As ExplorerPane = _pane
         Try
             Dim outcome As MissingItemOutcome
             Try
@@ -1329,9 +1321,8 @@ Partial Public Class ExplorerForm
             Select Case outcome
                 Case MissingItemOutcome.Removed
                     MessageLabel.Text = "見つからないので、索引から消しました: " & path
-                    Using UsePane(ShownPaneOr(pane))
-                        RemoveResultRows(path)
-                    End Using
+                    Dim shown As ExplorerPane = ShownPaneOr(pane)
+                    RemoveResultRows(shown, path)
                 Case MissingItemOutcome.ParentUnavailable
                     MessageLabel.Text = "場所にアクセスできません（未接続など）: " & path
             End Select
@@ -1345,17 +1336,17 @@ Partial Public Class ExplorerForm
     ''' 索引から消した項目 path（フォルダなら配下も）を、出している検索結果・候補の一覧から消す（M1-89a）。行は新しい一覧に作り直す（履歴に残した表示は
     ''' 変えない）。選んでいた項目が残れば、それを選んだまま。消えたら、その後ろ（なければ最後）の項目を選ぶ。候補表示では、項目がなくなった欄の見出しも消す。
     ''' </summary>
-    Private Sub RemoveResultRows(path As String)
-        If Not IsShowingResults Then Return
+    Private Sub RemoveResultRows(pane As ExplorerPane, path As String)
+        If Not pane.IsShowingResults Then Return
         ' 末尾の区切りをそろえて比べる（ドライブの直下 C:\ はそのまま）
         Dim target As String = If(path.Length > 3, path.TrimEnd("\"c), path)
         Dim prefix As String = If(target.EndsWith("\", StringComparison.Ordinal), target, target & "\")
-        Dim selectedIndex As Integer = If(ItemList.SelectedIndices.Count > 0, ItemList.SelectedIndices(0), -1)
-        Dim kept As New List(Of SearchResultRow)(_pane.ResultRows.Count)
+        Dim selectedIndex As Integer = If(pane.List.SelectedIndices.Count > 0, pane.List.SelectedIndices(0), -1)
+        Dim kept As New List(Of SearchResultRow)(pane.ResultRows.Count)
         Dim removedItems As Integer = 0
         Dim selectRow As SearchResultRow = Nothing
-        For i As Integer = 0 To _pane.ResultRows.Count - 1
-            Dim row As SearchResultRow = _pane.ResultRows(i)
+        For i As Integer = 0 To pane.ResultRows.Count - 1
+            Dim row As SearchResultRow = pane.ResultRows(i)
             If row.Kind = SearchRowKind.Item Then
                 Dim fullPath As String = If(row.FullPath.Length > 3, row.FullPath.TrimEnd("\"c), row.FullPath)
                 If String.Equals(fullPath, target, StringComparison.OrdinalIgnoreCase) OrElse fullPath.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) Then
@@ -1368,7 +1359,7 @@ Partial Public Class ExplorerForm
             kept.Add(row)
         Next
         If removedItems = 0 Then Return
-        If _pane.ShowingCandidates Then
+        If pane.ShowingCandidates Then
             Dim sections As List(Of SearchResultRow) = kept
             kept = sections.Where(Function(row As SearchResultRow, i As Integer) row.Kind = SearchRowKind.Item OrElse
                                                                                 (i + 1 < sections.Count AndAlso sections(i + 1).Kind = SearchRowKind.Item)).ToList()
@@ -1378,31 +1369,31 @@ Partial Public Class ExplorerForm
             kept = withDivider.Where(Function(row As SearchResultRow, i As Integer) Not row.IsFuzzyDivider OrElse
                                                                                     (i + 1 < withDivider.Count AndAlso withDivider(i + 1).Kind = SearchRowKind.Item)).ToList()
         End If
-        ItemList.BeginUpdate()
+        pane.List.BeginUpdate()
         Try
-            ItemList.SelectedIndices.Clear()
-            ItemList.VirtualListSize = 0
-            _pane.ResultRows = kept
-            ItemList.VirtualListSize = kept.Count
+            pane.List.SelectedIndices.Clear()
+            pane.List.VirtualListSize = 0
+            pane.ResultRows = kept
+            pane.List.VirtualListSize = kept.Count
             Dim position As Integer = If(selectRow Is Nothing, kept.FindLastIndex(Function(row) row.Kind = SearchRowKind.Item), kept.IndexOf(selectRow))
             If position >= 0 Then
-                ItemList.SelectedIndices.Add(position)
-                ItemList.Items(position).Focused = True
-                ItemList.EnsureVisible(position)
+                pane.List.SelectedIndices.Add(position)
+                pane.List.Items(position).Focused = True
+                pane.List.EnsureVisible(position)
             End If
         Finally
-            ItemList.EndUpdate()
+            pane.List.EndUpdate()
         End Try
-        ItemList.Invalidate()
+        pane.List.Invalidate()
         Dim items As Integer = kept.Where(Function(row) row.Kind = SearchRowKind.Item).Count()
         ' 件数は、行を除いたペインのもの（アクティブでなければ、アクティブにしたときに出す。M4-172 のレビュー）
-        If _pane.ShowingCandidates Then
-            ShowCount(_pane, String.Format(Globalization.CultureInfo.CurrentCulture, "候補 {0:N0} 件", items))
+        If pane.ShowingCandidates Then
+            ShowCount(pane, String.Format(Globalization.CultureInfo.CurrentCulture, "候補 {0:N0} 件", items))
         Else
-            _pane.ShownTotalCount = Math.Max(items, _pane.ShownTotalCount - removedItems)
-            ShowCount(_pane, String.Format(Globalization.CultureInfo.CurrentCulture, "{0:N0} / {1:N0} 件{2}", items, _pane.ShownTotalCount, ResultSortText()))
+            pane.ShownTotalCount = Math.Max(items, pane.ShownTotalCount - removedItems)
+            ShowCount(pane, String.Format(Globalization.CultureInfo.CurrentCulture, "{0:N0} / {1:N0} 件{2}", items, pane.ShownTotalCount, ResultSortText(pane)))
         End If
-        If IsActivePane Then ScheduleSelectionUpdate()
+        If pane Is ActivePane Then ScheduleSelectionUpdate()
     End Sub
 
     ''' <summary>一覧の行を描く（列見出しは OS に任せ、行は列ごとに自分で描く。M4-34a）。</summary>
@@ -1418,47 +1409,46 @@ Partial Public Class ExplorerForm
 
     Private Sub ItemList_DrawSubItem(sender As Object, e As DrawListViewSubItemEventArgs) Handles ItemList1.DrawSubItem, ItemList2.DrawSubItem, ItemList3.DrawSubItem
         ' その一覧のペインの行（04 §3。M4-171）
-        Using UsePane(PaneOf(sender))
-            DrawListSubItem(e)
-        End Using
+        Dim pane As ExplorerPane = PaneOf(sender)
+        DrawListSubItem(pane, e)
     End Sub
 
-    Private Sub DrawListSubItem(e As DrawListViewSubItemEventArgs)
-        If Not IsShowingResults Then
-            If e.ColumnIndex = 0 Then DrawEntryName(e) Else DrawPlainSubItem(e)
+    Private Sub DrawListSubItem(pane As ExplorerPane, e As DrawListViewSubItemEventArgs)
+        If Not pane.IsShowingResults Then
+            If e.ColumnIndex = 0 Then DrawEntryName(pane, e) Else DrawPlainSubItem(pane, e)
             Return
         End If
-        If e.ItemIndex >= _pane.ResultRows.Count Then
+        If e.ItemIndex >= pane.ResultRows.Count Then
             e.DrawDefault = True
             Return
         End If
-        Dim row As SearchResultRow = _pane.ResultRows(e.ItemIndex)
+        Dim row As SearchResultRow = pane.ResultRows(e.ItemIndex)
         If row.Kind = SearchRowKind.Header Then
-            DrawHeaderRow(e, row)
+            DrawHeaderRow(pane, e, row)
             Return
         End If
-        If e.Header Is SnippetColumn Then
+        If e.Header Is pane.SnippetColumn Then
             ' 本文検索の抜粋（語を強調する。まだなければ作るのを頼む。M3-08）
-            DrawSnippet(e, row)
+            DrawSnippet(pane, e, row)
             Return
         End If
         If e.ColumnIndex <> 0 Then
-            DrawPlainSubItem(e)
+            DrawPlainSubItem(pane, e)
             Return
         End If
-        DrawResultName(e, row)
+        DrawResultName(pane, e, row)
     End Sub
 
     ''' <summary>
     ''' フォルダ表示の名前の列を描く: アイコン（行の縦の中央）と名前（入りきらなければ … で切る。隠し・システムの項目は薄く）。選んだ行は、
     ''' ほかの列と同じ色にする（M4-34a）。
     ''' </summary>
-    Private Sub DrawEntryName(e As DrawListViewSubItemEventArgs)
+    Private Sub DrawEntryName(pane As ExplorerPane, e As DrawListViewSubItemEventArgs)
         Dim graphics As Graphics = e.Graphics
         Dim bounds As Rectangle = e.Bounds
-        Dim selected As Boolean = e.Item.Selected OrElse e.ItemIndex = _pane.DropHighlightRow
-        Dim active As Boolean = (e.Item.Selected AndAlso ItemList.Focused) OrElse e.ItemIndex = _pane.DropHighlightRow
-        Dim background As Color = If(selected, If(active, SystemColors.Highlight, SystemColors.Control), ItemList.BackColor)
+        Dim selected As Boolean = e.Item.Selected OrElse e.ItemIndex = pane.DropHighlightRow
+        Dim active As Boolean = (e.Item.Selected AndAlso pane.List.Focused) OrElse e.ItemIndex = pane.DropHighlightRow
+        Dim background As Color = If(selected, If(active, SystemColors.Highlight, SystemColors.Control), pane.List.BackColor)
         Using brush As New SolidBrush(background)
             graphics.FillRectangle(brush, bounds)
         End Using
@@ -1469,20 +1459,20 @@ Partial Public Class ExplorerForm
         Dim area As New Rectangle(x, bounds.Y, Math.Max(0, bounds.Right - x - LogicalToDeviceUnits(2)), bounds.Height)
         Const flags As TextFormatFlags = TextFormatFlags.NoPadding Or TextFormatFlags.SingleLine Or TextFormatFlags.VerticalCenter Or TextFormatFlags.NoPrefix Or
                                          TextFormatFlags.EndEllipsis
-        TextRenderer.DrawText(graphics, e.Item.Text, ItemList.Font, area, If(active, SystemColors.HighlightText, e.Item.ForeColor), flags)
-        DrawRowFocus(e)
+        TextRenderer.DrawText(graphics, e.Item.Text, pane.List.Font, area, If(active, SystemColors.HighlightText, e.Item.ForeColor), flags)
+        DrawRowFocus(pane, e)
     End Sub
 
     ''' <summary>
     ''' 検索結果の名前の列を描く: アイコン、名前（一致箇所を太字・強調の色に。02 §3.8、03 §1.2）、ピンの別名に一致した語があれば別名を添える
     ''' （「名前 — 別名」。別名の中の一致箇所も強調する）。選んだ行は、ほかの列と同じ色にする。
     ''' </summary>
-    Private Sub DrawResultName(e As DrawListViewSubItemEventArgs, row As SearchResultRow)
+    Private Sub DrawResultName(pane As ExplorerPane, e As DrawListViewSubItemEventArgs, row As SearchResultRow)
         Dim graphics As Graphics = e.Graphics
         Dim bounds As Rectangle = e.Bounds
-        Dim selected As Boolean = e.Item.Selected OrElse e.ItemIndex = _pane.DropHighlightRow
-        Dim active As Boolean = (e.Item.Selected AndAlso ItemList.Focused) OrElse e.ItemIndex = _pane.DropHighlightRow
-        Dim background As Color = If(selected, If(active, SystemColors.Highlight, SystemColors.Control), ItemList.BackColor)
+        Dim selected As Boolean = e.Item.Selected OrElse e.ItemIndex = pane.DropHighlightRow
+        Dim active As Boolean = (e.Item.Selected AndAlso pane.List.Focused) OrElse e.ItemIndex = pane.DropHighlightRow
+        Dim background As Color = If(selected, If(active, SystemColors.Highlight, SystemColors.Control), pane.List.BackColor)
         Using brush As New SolidBrush(background)
             graphics.FillRectangle(brush, bounds)
         End Using
@@ -1499,30 +1489,30 @@ Partial Public Class ExplorerForm
             Dim pendingName As String = PendingNameFor(row.FullPath)
             If pendingName IsNot Nothing Then
                 ' 名前を変えている間は、新しい名前だけを出す（一致の強調と別名を外す。02 §5.4。M4-102）
-                DrawSegments(graphics, pendingName, Array.Empty(Of TextRange)(), x, bounds, normal, emphasis)
+                DrawSegments(pane, graphics, pendingName, Array.Empty(Of TextRange)(), x, bounds, normal, emphasis)
             Else
-                x = DrawSegments(graphics, row.Name, row.NameHighlights, x, bounds, normal, emphasis)
+                x = DrawSegments(pane, graphics, row.Name, row.NameHighlights, x, bounds, normal, emphasis)
                 If row.Alias IsNot Nothing Then
-                    x = DrawSegments(graphics, " — ", Array.Empty(Of TextRange)(), x, bounds, muted, muted)
-                    DrawSegments(graphics, row.Alias, row.AliasHighlights, x, bounds, muted, emphasis)
+                    x = DrawSegments(pane, graphics, " — ", Array.Empty(Of TextRange)(), x, bounds, muted, muted)
+                    DrawSegments(pane, graphics, row.Alias, row.AliasHighlights, x, bounds, muted, emphasis)
                 End If
             End If
         Finally
             graphics.Restore(state)
         End Try
-        DrawRowFocus(e)
+        DrawRowFocus(pane, e)
     End Sub
 
     ''' <summary>
     ''' 名前・抜粋のほかの列（更新日時・種類・サイズ・場所など）を描く（列見出しの寄せに合わせ、入りきらなければ … で切る。隠し・システムの項目は薄く）。
     ''' 選んだ行の色は名前の列と同じ（M4-34a）。
     ''' </summary>
-    Private Sub DrawPlainSubItem(e As DrawListViewSubItemEventArgs)
+    Private Sub DrawPlainSubItem(pane As ExplorerPane, e As DrawListViewSubItemEventArgs)
         Dim graphics As Graphics = e.Graphics
         Dim bounds As Rectangle = e.Bounds
-        Dim selected As Boolean = e.Item.Selected OrElse e.ItemIndex = _pane.DropHighlightRow
-        Dim active As Boolean = (e.Item.Selected AndAlso ItemList.Focused) OrElse e.ItemIndex = _pane.DropHighlightRow
-        Dim background As Color = If(selected, If(active, SystemColors.Highlight, SystemColors.Control), ItemList.BackColor)
+        Dim selected As Boolean = e.Item.Selected OrElse e.ItemIndex = pane.DropHighlightRow
+        Dim active As Boolean = (e.Item.Selected AndAlso pane.List.Focused) OrElse e.ItemIndex = pane.DropHighlightRow
+        Dim background As Color = If(selected, If(active, SystemColors.Highlight, SystemColors.Control), pane.List.BackColor)
         Using brush As New SolidBrush(background)
             graphics.FillRectangle(brush, bounds)
         End Using
@@ -1538,16 +1528,16 @@ Partial Public Class ExplorerForm
             End If
         End If
         Dim text As String = If(e.SubItem Is Nothing, String.Empty, e.SubItem.Text)
-        TextRenderer.DrawText(graphics, text, ItemList.Font, area, If(active, SystemColors.HighlightText, e.Item.ForeColor), flags)
-        DrawRowFocus(e)
+        TextRenderer.DrawText(graphics, text, pane.List.Font, area, If(active, SystemColors.HighlightText, e.Item.ForeColor), flags)
+        DrawRowFocus(pane, e)
     End Sub
 
     ''' <summary>
     ''' フォーカスのある行の枠（点線。行全体を囲む）のうち、この列にかかる分を描く。一覧にフォーカスがあり、OS がフォーカスの枠を出す状態のとき
     ''' だけ（マウスだけで操作している間は出さない）。列ごとに呼ばれるので、行全体の枠をその列の範囲で切って描く（M4-34a）。
     ''' </summary>
-    Private Sub DrawRowFocus(e As DrawListViewSubItemEventArgs)
-        If Not e.Item.Focused OrElse Not ItemList.Focused OrElse Not NativeMethods.ShowsFocusCues(ItemList.Handle) Then Return
+    Private Sub DrawRowFocus(pane As ExplorerPane, e As DrawListViewSubItemEventArgs)
+        If Not e.Item.Focused OrElse Not pane.List.Focused OrElse Not NativeMethods.ShowsFocusCues(pane.List.Handle) Then Return
         Dim state As Drawing2D.GraphicsState = e.Graphics.Save()
         Try
             e.Graphics.SetClip(e.Bounds)
@@ -1558,8 +1548,8 @@ Partial Public Class ExplorerForm
     End Sub
 
     ''' <summary>欄の見出しの行を描く（名前の列に太字・薄い色で見出しを出し、ほかの列は背景だけ。選んでも色を付けない）。</summary>
-    Private Sub DrawHeaderRow(e As DrawListViewSubItemEventArgs, row As SearchResultRow)
-        Using brush As New SolidBrush(ItemList.BackColor)
+    Private Sub DrawHeaderRow(pane As ExplorerPane, e As DrawListViewSubItemEventArgs, row As SearchResultRow)
+        Using brush As New SolidBrush(pane.List.BackColor)
             e.Graphics.FillRectangle(brush, e.Bounds)
         End Using
         ' 文字は列の境に関わらず行の幅いっぱいに描く（範囲の知らせなどの長い文も読めるように。M1-88）。列ごとに呼ばれるので、どの順で描かれても
@@ -1572,10 +1562,10 @@ Partial Public Class ExplorerForm
             e.Graphics.SetClip(e.Bounds)
             Dim flags As TextFormatFlags = TextFormatFlags.NoPadding Or TextFormatFlags.SingleLine Or TextFormatFlags.VerticalCenter Or TextFormatFlags.NoPrefix Or
                                            TextFormatFlags.EndEllipsis Or TextFormatFlags.PreserveGraphicsClipping
-            TextRenderer.DrawText(e.Graphics, row.Name, BoldListFont(), area, SystemColors.GrayText, flags)
+            TextRenderer.DrawText(e.Graphics, row.Name, BoldListFont(pane), area, SystemColors.GrayText, flags)
             If row.IsFuzzyDivider Then
                 ' あいまい一致の区切り（02 §3.6 の「区切り線で区別する」。M3-31）: 文字の後ろから行の右端まで線を引く
-                Dim textWidth As Integer = TextRenderer.MeasureText(e.Graphics, row.Name, BoldListFont(), area.Size, flags).Width
+                Dim textWidth As Integer = TextRenderer.MeasureText(e.Graphics, row.Name, BoldListFont(pane), area.Size, flags).Width
                 Dim lineLeft As Integer = area.X + textWidth + LogicalToDeviceUnits(8)
                 Dim lineY As Integer = area.Y + area.Height \ 2
                 If lineLeft < rowBounds.Right - LogicalToDeviceUnits(4) Then
@@ -1594,36 +1584,36 @@ Partial Public Class ExplorerForm
         ' 検索ボックスを離れたら（一覧で別の項目を選ぶなど）、Enter で待っていた項目は開かない
         If sender Is SearchBox Then _openWhenReady = False
         ' フォーカスの移り先は、この後で決まる
-        If _pane.ShowingCandidates Then BeginInvoke(New MethodInvoker(AddressOf LeaveCandidatesIfFocusMovedAway))
+        If ActivePane.ShowingCandidates Then BeginInvoke(New MethodInvoker(AddressOf LeaveCandidatesIfFocusMovedAway))
     End Sub
 
     Private Sub LeaveCandidatesIfFocusMovedAway()
-        If IsDisposed OrElse Not _pane.ShowingCandidates Then Return
+        If IsDisposed OrElse Not ActivePane.ShowingCandidates Then Return
         ' ウィンドウごと離れた（ほかのアプリへ切り替えた）ときは、戻ってきたときのために候補のままにする
-        If Not ContainsFocus OrElse FocusKeepsCandidates() Then Return
-        LeaveResults()
+        If Not ContainsFocus OrElse FocusKeepsCandidates(ActivePane) Then Return
+        LeaveResults(ActivePane)
     End Sub
 
     ''' <summary>
     ''' フォーカスが、候補表示を続ける所にあるか。検索ボックスと一覧のほか、検索バー（範囲の切替など）と、選んだ候補を見るプレビューペインでは候補のままにする
     ''' （02 §3.1 の表の「検索ボックスと一覧以外（サイドバー、アドレスバーなど）」をこう読む。07 §1 #75）。
     ''' </summary>
-    Private Function FocusKeepsCandidates() As Boolean
-        Return SearchBarPanel.ContainsFocus OrElse ItemList.Focused OrElse PreviewPanel.ContainsFocus
+    Private Function FocusKeepsCandidates(pane As ExplorerPane) As Boolean
+        Return SearchBarPanel.ContainsFocus OrElse pane.List.Focused OrElse PreviewPanel.ContainsFocus
     End Function
 
     ''' <summary>
     ''' 候補表示にする（02 §3.1・§4.3・§4.4、03 §1.3、M1-86）。「よく使う」「最近使った」の場所を、UI スレッドの外で選び、索引にない場所は有無を確かめてから、
     ''' 欄の見出しを付けて一覧に出す。作っている間に入力が始まったら出さない。候補がなければ、入力を促す案内を出す（02 §3.1）。
     ''' </summary>
-    Private Async Sub ShowCandidates(Optional selectPath As String = Nothing)
+    Private Async Sub ShowCandidates(pane As ExplorerPane, Optional selectPath As String = Nothing)
         If _searchStopped OrElse IsDisposed Then Return
         _candidatesVersion += 1
         Dim version As Integer = _candidatesVersion
         ' 次に打つ検索は関連度順から始める（列での並べ替えは、その検索結果の間だけ。07 §1 #75）
-        _pane.ResultSortBy = SearchSortColumn.Relevance
-        _pane.ResultSortDescending = False
-        CancelSearches()
+        pane.ResultSortBy = SearchSortColumn.Relevance
+        pane.ResultSortDescending = False
+        CancelSearches(pane)
         _searchWaitingForFullText = False
         ' 前回の検索のヒットを放す（04 §5）
         If _searchRunner IsNot Nothing Then _searchRunner.Reset()
@@ -1643,9 +1633,9 @@ Partial Public Class ExplorerForm
             failed = True
         End Try
         If IsDisposed OrElse _searchStopped OrElse version <> _candidatesVersion OrElse Not String.IsNullOrWhiteSpace(SearchBox.Text) Then Return
-        If ContainsFocus AndAlso Not FocusKeepsCandidates() Then
+        If ContainsFocus AndAlso Not FocusKeepsCandidates(pane) Then
             ' 作っている間に、サイドバー・アドレスバーなどへ移った（候補表示をやめる操作）。出さない。検索結果を出していたなら、フォルダ表示に戻る
-            If IsShowingResults Then LeaveResults()
+            If pane.IsShowingResults Then LeaveResults(pane)
             Return
         End If
         If Not rows.Any(Function(row) row.Kind = SearchRowKind.Item) Then
@@ -1655,36 +1645,36 @@ Partial Public Class ExplorerForm
         ' 索引のルートがなければ、先頭で知らせる（02 §2.2）
         Dim noRoots As String = NoRootsNotice()
         If noRoots IsNot Nothing Then rows.Insert(0, SearchResultRow.Header(noRoots))
-        If Not IsShowingResults Then EnterResults()
-        ApplyListColumns(ListColumns.NameResults)
-        _pane.ShowingCandidates = True
-        _pane.ShownFullTextQuery = Nothing
-        _pane.FullTextProgressRow = Nothing
-        _pane.CandidatesWithoutIndex = withoutIndex
-        _pane.ShownQuery = Nothing
-        _pane.ShownSearch = Nothing
-        _pane.ShownWithoutQuickAccess = False
-        UpdateTabTitle()
-        ItemList.BeginUpdate()
+        If Not pane.IsShowingResults Then EnterResults(pane)
+        ApplyListColumns(pane, ListColumns.NameResults)
+        pane.ShowingCandidates = True
+        pane.ShownFullTextQuery = Nothing
+        pane.FullTextProgressRow = Nothing
+        pane.CandidatesWithoutIndex = withoutIndex
+        pane.ShownQuery = Nothing
+        pane.ShownSearch = Nothing
+        pane.ShownWithoutQuickAccess = False
+        UpdateTabTitle(pane)
+        pane.List.BeginUpdate()
         Try
-            ItemList.SelectedIndices.Clear()
-            ItemList.VirtualListSize = 0
-            _pane.ResultRows = rows
-            ItemList.VirtualListSize = rows.Count
+            pane.List.SelectedIndices.Clear()
+            pane.List.VirtualListSize = 0
+            pane.ResultRows = rows
+            pane.List.VirtualListSize = rows.Count
             ' 最初の項目を選ぶ（02 §3.1: 候補の先頭を選んだ状態にする。見出しは飛ばす）。作り直したときは、選んでいた項目を選び直す
             Dim first As Integer = If(selectPath Is Nothing, -1,
                                       rows.FindIndex(Function(row) row.Kind = SearchRowKind.Item AndAlso String.Equals(row.FullPath, selectPath, StringComparison.OrdinalIgnoreCase)))
             If first < 0 Then first = rows.FindIndex(Function(row) row.Kind = SearchRowKind.Item)
             If first >= 0 Then
-                ItemList.SelectedIndices.Add(first)
-                ItemList.Items(first).Focused = True
+                pane.List.SelectedIndices.Add(first)
+                pane.List.Items(first).Focused = True
             End If
-            If first >= 0 Then ItemList.EnsureVisible(first) Else If rows.Count > 0 Then ItemList.EnsureVisible(0)
+            If first >= 0 Then pane.List.EnsureVisible(first) Else If rows.Count > 0 Then pane.List.EnsureVisible(0)
         Finally
-            ItemList.EndUpdate()
+            pane.List.EndUpdate()
         End Try
-        ListViewSortArrow.Apply(ItemList, Nothing, False)
-        ItemList.Invalidate()
+        ListViewSortArrow.Apply(pane.List, Nothing, False)
+        pane.List.Invalidate()
         ItemCountLabel.Text = String.Format(Globalization.CultureInfo.CurrentCulture, "候補 {0:N0} 件", rows.Where(Function(row) row.Kind = SearchRowKind.Item).Count())
         ScheduleSelectionUpdate()
         ' 場所の有無を確かめ、確かめ終えたら行を直す（一覧は先に出しておく。待つのは 2 秒まで。07 §1 #83）。索引にある場所も確かめる（索引から消えていない
@@ -1702,9 +1692,9 @@ Partial Public Class ExplorerForm
                 ToDictionary(Function(group) group.Key, Function(group) SearchResultRow.ForPath(group.Key, group.First().IsFolder, SearchRowStatus.Unavailable), StringComparer.OrdinalIgnoreCase)
         End Try
         ' 確かめている間に、別の候補表示・入力・ほかの表示に替わったなら出さない（作り直した候補は、それ自身が確かめる）
-        If IsDisposed OrElse version <> _candidatesVersion OrElse Not _pane.ShowingCandidates Then Return
+        If IsDisposed OrElse version <> _candidatesVersion OrElse Not pane.ShowingCandidates Then Return
         ' 今の行（開けなかった行を消したなど、行が替わっていても）に、パスで当てる。行の数と並びは変えないので、選択はそのまま
-        Dim current As List(Of SearchResultRow) = _pane.ResultRows
+        Dim current As List(Of SearchResultRow) = pane.ResultRows
         Dim updated As New List(Of SearchResultRow)(current.Count)
         For Each row As SearchResultRow In current
             Dim replacement As SearchResultRow = Nothing
@@ -1718,17 +1708,17 @@ Partial Public Class ExplorerForm
                 updated.Add(row)
             End If
         Next
-        _pane.ResultRows = updated
-        ItemList.Invalidate()
+        pane.ResultRows = updated
+        pane.List.Invalidate()
         ScheduleSelectionUpdate()
     End Sub
 
     ''' <summary>検索結果・候補で選んでいる項目のパス（なければ Nothing）。</summary>
-    Private Function SelectedResultPath() As String
-        If Not IsShowingResults OrElse ItemList.SelectedIndices.Count = 0 Then Return Nothing
-        Dim index As Integer = ItemList.SelectedIndices(0)
-        If index < 0 OrElse index >= _pane.ResultRows.Count OrElse _pane.ResultRows(index).Kind <> SearchRowKind.Item Then Return Nothing
-        Return _pane.ResultRows(index).FullPath
+    Private Function SelectedResultPath(pane As ExplorerPane) As String
+        If Not pane.IsShowingResults OrElse pane.List.SelectedIndices.Count = 0 Then Return Nothing
+        Dim index As Integer = pane.List.SelectedIndices(0)
+        If index < 0 OrElse index >= pane.ResultRows.Count OrElse pane.ResultRows(index).Kind <> SearchRowKind.Item Then Return Nothing
+        Return pane.ResultRows(index).FullPath
     End Function
 
     ''' <summary>
@@ -1807,10 +1797,10 @@ Partial Public Class ExplorerForm
     ''' text を、強調する範囲だけ太字・強調の色で、x から左詰めに描く。描き終えた右端を返す。graphics が Nothing なら描かずに測るだけ（名前のクリックで
     ''' 名前の変更を始める範囲を、描くのと同じ幅で決めるため。M4-103）。
     ''' </summary>
-    Private Function DrawSegments(graphics As Graphics, text As String, highlights As IReadOnlyList(Of TextRange), x As Integer, bounds As Rectangle,
+    Private Function DrawSegments(pane As ExplorerPane, graphics As Graphics, text As String, highlights As IReadOnlyList(Of TextRange), x As Integer, bounds As Rectangle,
                                   normal As Color, emphasis As Color) As Integer
         Const flags As TextFormatFlags = TextFormatFlags.NoPadding Or TextFormatFlags.SingleLine Or TextFormatFlags.VerticalCenter Or TextFormatFlags.NoPrefix
-        Dim bold As Font = BoldListFont()
+        Dim bold As Font = BoldListFont(pane)
         Dim position As Integer = 0
         Dim index As Integer = 0
         While position < text.Length AndAlso x < bounds.Right
@@ -1822,7 +1812,7 @@ Partial Public Class ExplorerForm
                 Continue While
             End If
             Dim segment As String = text.Substring(position, [end] - position)
-            Dim font As Font = If(isHighlight, bold, ItemList.Font)
+            Dim font As Font = If(isHighlight, bold, pane.List.Font)
             Dim area As New Rectangle(x, bounds.Y, Math.Max(0, bounds.Right - x), bounds.Height)
             If graphics IsNot Nothing Then
                 TextRenderer.DrawText(graphics, segment, font, area, If(isHighlight, emphasis, normal), flags)
@@ -1837,11 +1827,11 @@ Partial Public Class ExplorerForm
     End Function
 
     ''' <summary>一致箇所を強調する太字（一覧のフォントが替わったら作り直す）。</summary>
-    Private Function BoldListFont() As Font
-        If _boldListFont Is Nothing OrElse _boldListFontBase IsNot ItemList.Font Then
+    Private Function BoldListFont(pane As ExplorerPane) As Font
+        If _boldListFont Is Nothing OrElse _boldListFontBase IsNot pane.List.Font Then
             If _boldListFont IsNot Nothing Then _boldListFont.Dispose()
-            _boldListFont = New Font(ItemList.Font, FontStyle.Bold)
-            _boldListFontBase = ItemList.Font
+            _boldListFont = New Font(pane.List.Font, FontStyle.Bold)
+            _boldListFontBase = pane.List.Font
         End If
         Return _boldListFont
     End Function

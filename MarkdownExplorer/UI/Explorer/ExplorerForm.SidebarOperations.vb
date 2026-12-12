@@ -94,7 +94,7 @@ Partial Public Class ExplorerForm
         If result Is Nothing Then Return
         ReflectInIndex({FolderPath.GetParent(path)})
         If IsDisposed Then Return
-        AfterFileOperation(paths)
+        AfterFileOperation(ActivePane, paths)
     End Sub
 
     ''' <summary>
@@ -218,14 +218,16 @@ Partial Public Class ExplorerForm
             If result Is Nothing OrElse result.Outcome <> FileOperationOutcome.Completed Then Return
             renamed = True
             ReflectInIndex(Enumerable.Empty(Of String)(), {New KeyValuePair(Of String, String)(oldPath, newPath)})
-            ' 一覧に出している項目（表示中のフォルダの直下・検索結果の行）も新しい名前にする
+            ' 一覧に出している項目（表示中のフォルダの直下・検索結果の行）も新しい名前にする（見えているペインのすべて。サイドバーの操作はペインで始めない）
             If Not IsDisposed Then
-                If IsShowingResults Then
-                    RelocateResultRows(oldPath, newPath)
-                Else
-                    ReplaceRenamedEntry(oldPath, newName)
-                    AfterFileOperation(New List(Of String)())
-                End If
+                For Each visible As ExplorerPane In VisiblePanes.ToList()
+                    If visible.IsShowingResults Then
+                        RelocateResultRows(visible, oldPath, newPath)
+                    Else
+                        ReplaceRenamedEntry(visible, oldPath, newName)
+                    End If
+                Next
+                AfterFileOperation(ActivePane, New List(Of String)())
             End If
         Catch ex As Exception
             ' 想定外（想定内の失敗は RunFileOperationAsync が知らせる）。記録して知らせる（Async Sub の外へ出さない）
@@ -288,7 +290,7 @@ Partial Public Class ExplorerForm
         ' 移動を許していて、結果がコピー・リンクでなければ、移ったかもしれない（一覧の項目のドラッグと同じ。移っていなければ何も変わらない）
         If (allowed And DragDropEffects.Move) = 0 OrElse effect = DragDropEffects.Copy OrElse effect = DragDropEffects.Link OrElse IsDisposed Then Return
         ReflectInIndex({FolderPath.GetParent(path)})
-        AfterFileOperation(New List(Of String) From {path})
+        AfterFileOperation(ActivePane, New List(Of String) From {path})
     End Sub
 
 End Class

@@ -86,39 +86,32 @@ Partial Public Class ExplorerForm
     ''' <summary>一覧の上をドラッグしている。入る先の行を強調し、動きの印と添え書きを出し、上下の端ではスクロールする（02 §5.4）。</summary>
     Private Sub ItemList_DragOver(sender As Object, e As DragEventArgs) Handles ItemList1.DragOver, ItemList2.DragOver, ItemList3.DragOver
         ' 上をドラッグしている一覧のペインで決める（アクティブなペインは替えない。M4-173）
-        Using UsePane(PaneOf(sender))
-            Dim point As Point = ItemList.PointToClient(New Point(e.X, e.Y))
-            ScrollListAtEdge(point)
-            Dim row As Integer
-            Dim place As DropPlace = ListDropPlace(point, row)
-            e.Effect = DropEffectAt(place, e)
-            SetListDropHighlight(If(e.Effect = DragDropEffects.None, -1, row))
-            DescribeDrop(place, e.Effect)
-            TrackDropImage(ItemList, e, place)
-        End Using
+        Dim pane As ExplorerPane = PaneOf(sender)
+        Dim point As Point = pane.List.PointToClient(New Point(e.X, e.Y))
+        ScrollListAtEdge(pane, point)
+        Dim row As Integer
+        Dim place As DropPlace = ListDropPlace(pane, point, row)
+        e.Effect = DropEffectAt(place, e)
+        SetListDropHighlight(pane, If(e.Effect = DragDropEffects.None, -1, row))
+        DescribeDrop(place, e.Effect)
+        TrackDropImage(pane.List, e, place)
     End Sub
 
     Private Sub ItemList_DragLeave(sender As Object, e As EventArgs) Handles ItemList1.DragLeave, ItemList2.DragLeave, ItemList3.DragLeave
-        Using UsePane(PaneOf(sender))
-            EndDropOver()
-        End Using
+        Dim pane As ExplorerPane = PaneOf(sender)
+        EndDropOver(pane)
     End Sub
 
     Private Sub ItemList_DragDrop(sender As Object, e As DragEventArgs) Handles ItemList1.DragDrop, ItemList2.DragDrop, ItemList3.DragDrop
         ' 入る先は、落としたときに見えている行で決める（アクティブにすると、検索し直し・表示の作り直しで一覧の中身が替わることがある）。それから落とした
-        ' ペインをアクティブにして受ける（替えられない〔名前を変えている〕ときは受けない。02 §5.1。M4-173）。アクティブにしたペインを今のペインにするので、
-        ' 受ける処理の中でメニューを出しても、今のペインは入れ替わっていない
+        ' ペインをアクティブにして受ける（替えられない〔名前を変えている〕ときは受けない。02 §5.1。M4-173）。受ける処理には、そのペインを渡す
         Dim pane As ExplorerPane = PaneOf(sender)
         Dim place As DropPlace
-        Using UsePane(pane)
-            Dim row As Integer
-            place = ListDropPlace(ItemList.PointToClient(New Point(e.X, e.Y)), row)
-        End Using
+        Dim row As Integer
+        place = ListDropPlace(pane, pane.List.PointToClient(New Point(e.X, e.Y)), row)
         If Not ActivatePane(pane) Then place = Nothing
-        Using UsePane(pane)
-            DropDragImage(e)
-            AcceptDrop(place, e)
-        End Using
+        DropDragImage(e)
+        AcceptDrop(pane, place, e)
     End Sub
 
     Private Sub BreadcrumbToolStrip_DragEnter(sender As Object, e As DragEventArgs) Handles BreadcrumbToolStrip.DragEnter
@@ -137,52 +130,52 @@ Partial Public Class ExplorerForm
     End Sub
 
     Private Sub BreadcrumbToolStrip_DragLeave(sender As Object, e As EventArgs) Handles BreadcrumbToolStrip.DragLeave
-        EndDropOver()
+        EndDropOver(ActivePane)
     End Sub
 
     Private Sub BreadcrumbToolStrip_DragDrop(sender As Object, e As DragEventArgs) Handles BreadcrumbToolStrip.DragDrop
         DropDragImage(e)
         Dim button As ToolStripButton = Nothing
-        AcceptDrop(BreadcrumbDropPlace(BreadcrumbToolStrip.PointToClient(New Point(e.X, e.Y)), button), e)
+        AcceptDrop(ActivePane, BreadcrumbDropPlace(BreadcrumbToolStrip.PointToClient(New Point(e.X, e.Y)), button), e)
     End Sub
 
     ''' <summary>
     ''' 一覧の point（クライアントの座標）に落とすと入る先（02 §5.4 の表）。row には強調する行を返す（表示中のフォルダに入るときは -1）。名前の編集中・
     ''' ファイル操作の途中・検索結果と候補の表示のフォルダの行の外（見出し・未接続・リンク切れ・zip の中の行を含む）・フォルダを表示していないときは Nothing。
     ''' </summary>
-    Private Function ListDropPlace(point As Point, ByRef row As Integer) As DropPlace
+    Private Function ListDropPlace(pane As ExplorerPane, point As Point, ByRef row As Integer) As DropPlace
         row = -1
         If IsDisposed OrElse IsRenaming() OrElse FileOperationBusy() Then Return Nothing
-        Dim hit As ListViewHitTestInfo = ItemList.HitTest(point)
+        Dim hit As ListViewHitTestInfo = pane.List.HitTest(point)
         Dim index As Integer = If(hit.Item Is Nothing, -1, hit.Item.Index)
-        If IsShowingResults Then
-            If index < 0 OrElse index >= _pane.ResultRows.Count Then Return Nothing
-            Dim result As SearchResultRow = _pane.ResultRows(index)
-            If result.Kind <> SearchRowKind.Item OrElse Not result.IsFolder OrElse result.Status <> SearchRowStatus.Normal OrElse IsZipResultRow(result) Then Return Nothing
+        If pane.IsShowingResults Then
+            If index < 0 OrElse index >= pane.ResultRows.Count Then Return Nothing
+            Dim result As SearchResultRow = pane.ResultRows(index)
+            If result.Kind <> SearchRowKind.Item OrElse Not result.IsFolder OrElse result.Status <> SearchRowStatus.Normal OrElse IsZipResultRow(pane, result) Then Return Nothing
             Dim found As String = FolderPath.Normalize(result.FullPath)
             If found Is Nothing Then Return Nothing
             row = index
             Return New DropPlace(found, Nothing)
         End If
-        Dim entry As FileEntry = If(index >= 0 AndAlso index < _pane.Contents.Entries.Count, _pane.Contents.Entries(index), Nothing)
-        If InZipView Then
+        Dim entry As FileEntry = If(index >= 0 AndAlso index < pane.Contents.Entries.Count, pane.Contents.Entries(index), Nothing)
+        If InZipView(pane) Then
             ' zip の中の表示: 中のフォルダの行ならそのフォルダ、ほかは表示中の zip の中のフォルダ（02 §5.6）
-            If _pane.ArchiveCatalog Is Nothing Then Return Nothing
-            Dim inner As ArchivePath = If(entry IsNot Nothing AndAlso entry.IsDirectory, ArchiveLocationOf(ItemPathAt(index)), Nothing)
+            If pane.ArchiveCatalog Is Nothing Then Return Nothing
+            Dim inner As ArchivePath = If(entry IsNot Nothing AndAlso entry.IsDirectory, ArchiveLocationOf(pane, ItemPathAt(pane, index)), Nothing)
             If inner IsNot Nothing Then
                 row = index
                 Return New DropPlace(Nothing, inner)
             End If
-            Return New DropPlace(Nothing, _pane.Archive)
+            Return New DropPlace(Nothing, pane.Archive)
         End If
         If entry IsNot Nothing AndAlso entry.IsDirectory Then
-            Dim folder As String = FolderPath.Normalize(ItemPathAt(index))
+            Dim folder As String = FolderPath.Normalize(ItemPathAt(pane, index))
             If folder IsNot Nothing Then
                 row = index
                 Return New DropPlace(folder, Nothing)
             End If
         End If
-        Dim current As String = FolderPath.Normalize(CurrentFolder)
+        Dim current As String = FolderPath.Normalize(pane.Contents.Path)
         Return If(current Is Nothing, Nothing, New DropPlace(current, Nothing))
     End Function
 
@@ -195,7 +188,7 @@ Partial Public Class ExplorerForm
         If IsDisposed OrElse IsRenaming() OrElse FileOperationBusy() Then Return Nothing
         Dim item As ToolStripButton = TryCast(BreadcrumbToolStrip.GetItemAt(point), ToolStripButton)
         Dim path As String = If(item Is Nothing, Nothing, TryCast(item.Tag, String))
-        If path Is Nothing OrElse IsZipVirtual(path, isFolder:=True) Then Return Nothing
+        If path Is Nothing OrElse IsZipVirtual(ActivePane, path, isFolder:=True) Then Return Nothing
         Dim folder As String = FolderPath.Normalize(path)
         If folder Is Nothing Then Return Nothing
         button = item
@@ -261,10 +254,10 @@ Partial Public Class ExplorerForm
     ''' <c>Performed DropEffect</c> にも「なし」を入れる（最適化した移動）。実体のないもの・画像は、元のアプリが落とした間にしか渡さないことがあるので、
     ''' ここで（UI スレッドで）読み取ってから、コピーを始める（いつもコピーと返す）。
     ''' </summary>
-    Private Sub AcceptDrop(place As DropPlace, e As DragEventArgs)
+    Private Sub AcceptDrop(pane As ExplorerPane, place As DropPlace, e As DragEventArgs)
         Dim payload As DropPayload = CurrentDropPayload(e)
         Dim rightButton As Boolean = _dropRightButton
-        EndDropOver()
+        EndDropOver(pane)
         e.Effect = DragDropEffects.None
         If place Is Nothing OrElse payload.Kind = DropPayloadKind.None Then Return
         ' OLE の呼び出しの中なので、想定外の例外は外へ出さない（出すと元のアプリへ失敗が返るだけで、記録されない）
@@ -279,23 +272,23 @@ Partial Public Class ExplorerForm
                     If place.ZipFolder IsNot Nothing Then
                         e.Effect = DragDropEffects.Copy
                         Dim zipFolder As ArchivePath = place.ZipFolder
-                        BeginInvoke(New MethodInvoker(Sub() AddFilesToZip(sources, zipFolder, moveRequested:=False)))
+                        BeginInvoke(New MethodInvoker(Sub() AddFilesToZip(pane, sources, zipFolder, moveRequested:=False)))
                     ElseIf effect = DragDropEffects.Move Then
                         DropPayload.ReportPerformedEffect(e.Data, DragDropEffects.None, AppServices.Log)
-                        BeginInvoke(New MethodInvoker(Sub() DropFiles(sources, place.Folder, place.MatchPath, move:=True)))
+                        BeginInvoke(New MethodInvoker(Sub() DropFiles(pane, sources, place.Folder, place.MatchPath, move:=True)))
                     ElseIf effect = DragDropEffects.Copy Then
                         e.Effect = DragDropEffects.Copy
-                        BeginInvoke(New MethodInvoker(Sub() DropFiles(sources, place.Folder, place.MatchPath, move:=False)))
+                        BeginInvoke(New MethodInvoker(Sub() DropFiles(pane, sources, place.Folder, place.MatchPath, move:=False)))
                     Else
                         e.Effect = DragDropEffects.Link
-                        BeginInvoke(New MethodInvoker(Sub() DropShortcuts(sources, place.Folder, place.MatchPath)))
+                        BeginInvoke(New MethodInvoker(Sub() DropShortcuts(pane, sources, place.Folder, place.MatchPath)))
                     End If
                 Case DropPayloadKind.Virtual
                     e.Effect = DragDropEffects.Copy
-                    ReceiveVirtual(payload, place.Folder, place.MatchPath, fromClipboard:=False)
+                    ReceiveVirtual(pane, payload, place.Folder, place.MatchPath, fromClipboard:=False)
                 Case DropPayloadKind.Image
                     e.Effect = DragDropEffects.Copy
-                    ReceiveImage(payload, place.Folder, place.MatchPath, fromClipboard:=False)
+                    ReceiveImage(pane, payload, place.Folder, place.MatchPath, fromClipboard:=False)
             End Select
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Error, "落とした項目を受ける途中で想定外のエラー", ex)
@@ -339,8 +332,7 @@ Partial Public Class ExplorerForm
     ''' 届かなければ（場所ごとの関所を通して UI スレッドの外で確かめる）何もせずに知らせる。matchPath はクイックアクセスの項目の照合用の表記
     ''' （<see cref="ResolveDropFolderAsync"/>）。what は知らせでの項目の呼び名（右クリックの「ほかのペインへコピー・移動」では「選んだ項目」。M4-175）。
     ''' </summary>
-    Private Async Sub DropFiles(sources As List(Of String), target As String, matchPath As String, move As Boolean, Optional what As String = "落とした項目")
-        Dim pane As ExplorerPane = _pane
+    Private Async Sub DropFiles(pane As ExplorerPane, sources As List(Of String), target As String, matchPath As String, move As Boolean, Optional what As String = "落とした項目")
         Dim holding As Boolean = False
         ' 表示中のフォルダかその祖先を移すなら、確かめる前から一覧の監視を外しておき、移したら新しい場所へ移る（02 §4.1。M4-159。ツリーからのドラッグで、
         ' 渡した側が監視を張り直す前に外す）
@@ -394,9 +386,8 @@ Partial Public Class ExplorerForm
             ReflectInIndex(If(move, items.Select(Function(source) FolderPath.GetParent(source)), Enumerable.Empty(Of String)()).Concat({target}))
             If IsDisposed Then Return
             ' 表示を直すのは、始めたペイン（操作している間に、ほかのペインがアクティブになることがある。04 §3。M4-175）
-            Using UsePane(ShownPaneOr(pane))
-                AfterFileOperation(If(move, items, New List(Of String)()))
-            End Using
+            Dim shown As ExplorerPane = ShownPaneOr(pane)
+            AfterFileOperation(shown, If(move, items, New List(Of String)()))
         Catch ex As Exception
             ' 想定外（想定内の失敗は RunFileOperationAsync が知らせる）。記録して知らせる（Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Error, what & "のコピー・移動で想定外のエラー: " & target, ex)
@@ -412,12 +403,12 @@ Partial Public Class ExplorerForm
     ''' 落としたファイル・フォルダ sources のショートカットを、フォルダ target に作る（02 §5.4。項目の「ショートカットの作成」と同じ作り方。書けなくても
     ''' デスクトップには回さない）。フォルダかどうかは、UI スレッドの外で確かめる。
     ''' </summary>
-    Private Async Sub DropShortcuts(sources As List(Of String), target As String, matchPath As String)
+    Private Async Sub DropShortcuts(pane As ExplorerPane, sources As List(Of String), target As String, matchPath As String)
         Try
             Dim items As List(Of ShortcutSource) = Await Task.Run(Function() sources.Select(Function(source) New ShortcutSource(source, IsExistingFolder(source))).ToList())
             Dim folder As String = Await ResolveDropFolderAsync(target, matchPath)
             If IsDisposed Then Return
-            CreateShortcuts(items, folder, offerDesktop:=False)
+            CreateShortcuts(pane, items, folder, offerDesktop:=False)
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Error, "落とした項目のショートカットを作る途中で想定外のエラー: " & target, ex)
             If Not IsDisposed Then MessageLabel.Text = "ショートカットを作れませんでした（ログを確認してください）"
@@ -451,11 +442,11 @@ Partial Public Class ExplorerForm
     ''' 一覧の上下の端（見出しのすぐ下・下端から 1 行分）へ寄せている間、<see cref="DropScrollInterval"/> ごとに 1 行ずつ送る（02 §5.4。OLE はマウスを
     ''' 止めていても DragOver を呼び続ける）。
     ''' </summary>
-    Private Sub ScrollListAtEdge(point As Point)
-        If Not ItemList.IsHandleCreated OrElse ItemList.VirtualListSize = 0 Then Return
-        Dim top As ListViewItem = ItemList.TopItem
+    Private Sub ScrollListAtEdge(pane As ExplorerPane, point As Point)
+        If Not pane.List.IsHandleCreated OrElse pane.List.VirtualListSize = 0 Then Return
+        Dim top As ListViewItem = pane.List.TopItem
         If top Is Nothing Then Return
-        ScrollAtEdge(ItemList, point, top.Bounds.Top, top.Bounds.Height)
+        ScrollAtEdge(pane.List, point, top.Bounds.Top, top.Bounds.Height)
     End Sub
 
     ''' <summary>
@@ -479,13 +470,13 @@ Partial Public Class ExplorerForm
     End Sub
 
     ''' <summary>一覧で入る先として強調する行を row にする（-1 で外す。前の行と新しい行を描き直す）。</summary>
-    Private Sub SetListDropHighlight(row As Integer)
-        If row = _pane.DropHighlightRow Then Return
-        Dim previous As Integer = _pane.DropHighlightRow
-        _pane.DropHighlightRow = row
-        If IsDisposed OrElse Not ItemList.IsHandleCreated Then Return
+    Private Sub SetListDropHighlight(pane As ExplorerPane, row As Integer)
+        If row = pane.DropHighlightRow Then Return
+        Dim previous As Integer = pane.DropHighlightRow
+        pane.DropHighlightRow = row
+        If IsDisposed OrElse Not pane.List.IsHandleCreated Then Return
         For Each index As Integer In {previous, row}
-            If index >= 0 AndAlso index < ItemList.VirtualListSize Then ItemList.Invalidate(ItemList.GetItemRect(index))
+            If index >= 0 AndAlso index < pane.List.VirtualListSize Then pane.List.Invalidate(pane.List.GetItemRect(index))
         Next
     End Sub
 
@@ -531,8 +522,8 @@ Partial Public Class ExplorerForm
     End Sub
 
     ''' <summary>落とす所を出た・落とした（強調と添え書きを外し、調べた中身を捨てる）。</summary>
-    Private Sub EndDropOver()
-        SetListDropHighlight(-1)
+    Private Sub EndDropOver(pane As ExplorerPane)
+        SetListDropHighlight(pane, -1)
         SetBreadcrumbDropHighlight(Nothing)
         SetSidebarDropHighlight(Nothing)
         _dropHoverNode = Nothing

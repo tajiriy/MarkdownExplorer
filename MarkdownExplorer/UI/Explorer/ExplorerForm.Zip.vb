@@ -179,12 +179,12 @@ Partial Public Class ExplorerForm
             Return
         End If
         Dim paths As List(Of String) = SelectedItemsForOperation()
-        Dim pinItems As List(Of Tuple(Of String, Boolean)) = If(ItemList.SelectedIndices.Count = 0, New List(Of Tuple(Of String, Boolean))(), SelectedItemsForPin())
+        Dim pinItems As List(Of Tuple(Of String, Boolean)) = If(ActivePane.List.SelectedIndices.Count = 0, New List(Of Tuple(Of String, Boolean))(), SelectedItemsForPin())
         If Not IsSameParentSelection(paths, pinItems.Select(Function(item) item.Item1).ToList()) Then
             MessageLabel.Text = "ZIP ファイルに圧縮できるのは、同じフォルダの項目だけです"
             Return
         End If
-        Dim focusedPath As String = ItemPathAt(FocusedSelectedIndex())
+        Dim focusedPath As String = ItemPathAt(ActivePane, FocusedSelectedIndex(ActivePane))
         Dim focused As Tuple(Of String, Boolean) = pinItems.FirstOrDefault(Function(item) String.Equals(item.Item1, focusedPath, StringComparison.OrdinalIgnoreCase))
         If focused Is Nothing Then focused = pinItems(0)
         Dim folder As String = FolderPath.GetParent(paths(0))
@@ -243,12 +243,12 @@ Partial Public Class ExplorerForm
         Dim name As String = IO.Path.GetFileName(created)
         MessageLabel.Text = "「" & name & "」を作りました"
         ' ほかのフォルダへ移った・検索結果のとき、取り消した（閉じようとした）が書き終えていたときは選ばない（02 §5.6）
-        If job.Cancellation.IsCancellationRequested OrElse IsShowingResults OrElse
-           Not String.Equals(CurrentFolder, folder, StringComparison.OrdinalIgnoreCase) Then Return
+        If job.Cancellation.IsCancellationRequested OrElse ActivePane.IsShowingResults OrElse
+           Not String.Equals(ActivePane.Contents.Path, folder, StringComparison.OrdinalIgnoreCase) Then Return
         ' 読み直して選び、続けて名前を編集する（新規作成と同じ。監視していても、知らせを待たずに読み直す）
-        _pane.SelectAfterReload = New ReloadSelection(folder, name, rename:=True)
-        ItemList.Focus()
-        LoadFolder(folder, -1, Nothing, refresh:=True)
+        ActivePane.SelectAfterReload = New ReloadSelection(folder, name, rename:=True)
+        ActivePane.List.Focus()
+        LoadFolder(ActivePane, folder, -1, Nothing, refresh:=True)
     End Sub
 
     ''' <summary>

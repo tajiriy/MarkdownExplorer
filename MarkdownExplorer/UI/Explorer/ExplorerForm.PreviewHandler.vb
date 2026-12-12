@@ -43,7 +43,7 @@ Partial Class ExplorerForm
             Dim hadFocus As Boolean = PreviewHandlerPanel.ContainsFocus
             _handlerShown = False
             PreviewHandlerPanel.Visible = False
-            If hadFocus Then ItemList.Focus()
+            If hadFocus Then ActivePane.List.Focus()
         End If
         If _handlerHost IsNot Nothing Then _handlerHost.Clear()
     End Sub
@@ -152,7 +152,7 @@ Partial Class ExplorerForm
             ' 前面なら、アクティブに戻して一覧にフォーカスを置く（M4-134 のアプリでの確認）
             If wasShown AndAlso result.Failure.Value = HandlerPreviewFailure.Ended AndAlso PreviewHandlerHost.IsForeground(Handle) Then
                 Activate()
-                If Not ContainsFocus Then ItemList.Focus()
+                If Not ContainsFocus Then ActivePane.List.Focus()
             End If
             ' 長いパスで開けなかったなら、そのためかもしれないと添える（Office のアプリは長いパスのファイルを開けない。04 §8）
             ShowFileInfo(target, result.Version, HandlerPreview.FailedNote(result.Failure.Value, result.Path), canOpen:=True)

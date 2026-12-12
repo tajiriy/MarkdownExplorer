@@ -26,15 +26,9 @@ Partial Public Class ExplorerForm
             Dim folder As String
             _switchingPane = True
             Try
-                Using UsePane(leaving)
-                    LeaveActivePane()
-                End Using
+                LeaveActivePane(leaving)
                 CurrentTab.ActiveIndex = position
-                ' ほかのペインの処理の途中（入れ替えの中）なら、いちばん外の入れ替えを戻すときに、今のペインがアクティブなペインになる
-                If _paneScopeDepth = 0 Then _pane = target
-                Using UsePane(target)
-                    folder = EnterActivePane()
-                End Using
+                folder = EnterActivePane(target)
             Finally
                 _switchingPane = False
             End Try
@@ -53,12 +47,12 @@ Partial Public Class ExplorerForm
     ''' <summary>アクティブなペインを替えている途中か（<see cref="ActivatePane"/> を重ねない）。</summary>
     Private _switchingPane As Boolean
 
-    ''' <summary>アクティブなペイン（今のペイン）から離れる（<see cref="ActivatePane"/> の前半。今のペインはまだアクティブ）。</summary>
-    Private Sub LeaveActivePane()
-        Dim paneTab As PaneTab = CurrentPaneTab
+    ''' <summary>アクティブなペイン pane から離れる（<see cref="ActivatePane"/> の前半。pane はまだアクティブ）。</summary>
+    Private Sub LeaveActivePane(pane As ExplorerPane)
+        Dim paneTab As PaneTab = PaneTabOf(pane)
         Dim query As String = SearchBox.Text
         ' 入力はあるが、その結果を出す前に離れた（入力の待ち・検索の途中・索引と本文索引の待ち・知らせだけの表示）なら、戻ったときに検索し直す（タブと同じ）
-        Dim shown As Boolean = IsShowingResults AndAlso Not _pane.ShowingCandidates AndAlso String.Equals(_pane.ShownQuery, query, StringComparison.Ordinal) AndAlso
+        Dim shown As Boolean = pane.IsShowingResults AndAlso Not pane.ShowingCandidates AndAlso String.Equals(pane.ShownQuery, query, StringComparison.Ordinal) AndAlso
                                Not SearchDelayTimer.Enabled AndAlso Not _searchPending AndAlso Not _searchWaitingForIndex AndAlso Not _searchWaitingForFullText
         If Not String.IsNullOrWhiteSpace(query) AndAlso Not shown Then paneTab.SearchAgain = True
         paneTab.SavedSearch = New TabSearchState(query, _searchMode, SelectedScope, RegexButton.Checked, FullPathButton.Checked)
@@ -73,58 +67,58 @@ Partial Public Class ExplorerForm
         _searchWaitingForFullText = False
         _openWhenReady = False
         _candidatesVersion += 1
-        EndAddressEdit()
+        EndAddressEdit(pane)
         CancelClickRename()
         ' 離れたペインで待っていた利用者の移動（アドレスの確かめ・ショートカットの先など）は、古い結果で移らない。3 秒の決まりの利用も数えない
-        BumpNavigation(_pane)
-        _pane.ActiveVersion += 1
+        BumpNavigation(pane)
+        pane.ActiveVersion += 1
         ' 候補表示のまま離れたら、フォルダ表示に戻す（ほかの所を操作した。02 §3.1 の表。フォーカスの移り先を見る SearchOrList_Leave は、もう新しいペインを
         ' 見るので、ここで戻す）
-        If _pane.ShowingCandidates Then LeaveResults()
+        If pane.ShowingCandidates Then LeaveResults(pane)
         ' ステータスバーの件数は、またアクティブにしたときに出す
-        _pane.CountText = ItemCountLabel.Text
+        pane.CountText = ItemCountLabel.Text
     End Sub
 
     ''' <summary>
-    ''' 今のペイン（アクティブになった）の状態で、検索バーとウィンドウに 1 つの表示を書き直す（<see cref="ActivatePane"/> の後半）。結果を出す前に離れていた・
+    ''' アクティブになったペイン pane の状態で、検索バーとウィンドウに 1 つの表示を書き直す（<see cref="ActivatePane"/> の後半）。結果を出す前に離れていた・
     ''' 検索し直しの印があれば、検索し直す。サイドバーのツリーを開くフォルダ（フォルダ表示でなければ Nothing）を返す。
     ''' </summary>
-    Private Function EnterActivePane() As String
-        Dim paneTab As PaneTab = CurrentPaneTab
+    Private Function EnterActivePane(pane As ExplorerPane) As String
+        Dim paneTab As PaneTab = PaneTabOf(pane)
         Dim saved As TabSearchState = If(paneTab.SavedSearch, NewTabSearch())
         paneTab.SavedSearch = Nothing
         ApplyTabSearch(saved)
-        Dim path As String = _pane.Contents.Path
+        Dim path As String = pane.Contents.Path
         Text = If(String.IsNullOrEmpty(path), Core.Startup.AppTitle.Format(Nothing, My.Application.Info.Version),
                   Core.Startup.AppTitle.ForFolder(path, My.Application.Info.Version))
-        UpdateTabTitle()
+        UpdateTabTitle(pane)
         _breadcrumbSegments = Breadcrumb.Split(path)
-        LayoutBreadcrumb()
-        UpdateNavigationButtons()
-        ItemCountLabel.Text = If(_pane.CountText, "")
-        FolderWatchLabel.Text = If(_pane.WatchNotice, "")
+        LayoutBreadcrumb(pane)
+        UpdateNavigationButtons(pane)
+        ItemCountLabel.Text = If(pane.CountText, "")
+        FolderWatchLabel.Text = If(pane.WatchNotice, "")
         ' 知らせ: アクティブでない間に開けなかった知らせか、出し終えたときの知らせ（読み込んでいる途中なら、出し終えたときの知らせは出し終えたときに出す）
-        Dim notice As String = _pane.ErrorNotice
-        _pane.ErrorNotice = Nothing
-        If notice Is Nothing AndAlso _pane.LoadCancellation Is Nothing Then
-            notice = _pane.PendingNotice
-            _pane.PendingNotice = Nothing
+        Dim notice As String = pane.ErrorNotice
+        pane.ErrorNotice = Nothing
+        If notice Is Nothing AndAlso pane.LoadCancellation Is Nothing Then
+            notice = pane.PendingNotice
+            pane.PendingNotice = Nothing
         End If
         MessageLabel.Text = If(notice, "")
         _showingSearchMessage = False
         ' 選択の数とプレビューは、このペインで選んでいる項目のもの
         ScheduleSelectionUpdate()
         ' 作り直すのを待っていた履歴の表示、検索し直しの印（02 §5.1。M4-172）
-        Dim pendingView As SearchView = _pane.PendingSearchView
-        _pane.PendingSearchView = Nothing
+        Dim pendingView As SearchView = pane.PendingSearchView
+        pane.PendingSearchView = Nothing
         If pendingView IsNot Nothing Then
             paneTab.SearchAgain = False
-            RestoreSearchView(pendingView)
+            RestoreSearchView(pane, pendingView)
         ElseIf paneTab.SearchAgain Then
             paneTab.SearchAgain = False
-            If Not String.IsNullOrWhiteSpace(SearchBox.Text) Then RunSearch()
+            If Not String.IsNullOrWhiteSpace(SearchBox.Text) Then RunSearch(pane)
         End If
-        If IsShowingResults OrElse _pane.Archive IsNot Nothing OrElse String.IsNullOrEmpty(path) Then Return Nothing
+        If pane.IsShowingResults OrElse pane.Archive IsNot Nothing OrElse String.IsNullOrEmpty(path) Then Return Nothing
         Return path
     End Function
 
@@ -239,10 +233,8 @@ Partial Public Class ExplorerForm
             pane.ShownFullTextQuery = Nothing
             pane.FullTextProgressRow = Nothing
         End If
-        Using UsePane(pane)
-            ApplyListColumns(ListColumns.Folder)
-            StopWatching()
-        End Using
+        ApplyListColumns(pane, ListColumns.Folder)
+        StopWatching(pane)
     End Sub
 
     ''' <summary>ペインのメニューを開く。今のタブの並べ方に印を付け、名前を変えている間は淡くする（入れ替えはペインが 1 つのときも淡く。03 §1.1）。</summary>
@@ -283,7 +275,7 @@ Partial Public Class ExplorerForm
         Dim oldCount As Integer = tab.Panes.Count
         Dim newCount As Integer = PaneLayouts.PaneCount(layout)
         ' 増やすペインに出すフォルダ（最初のフォルダを読み終える前など、まだなければ増やさない。新しいタブと同じ）
-        Dim folder As String = TabFolder()
+        Dim folder As String = TabFolder(ActivePane)
         If newCount > oldCount AndAlso String.IsNullOrEmpty(folder) Then Return
         If newCount < oldCount Then
             Dim active As Integer = PaneLayouts.ActiveAfterResize(tab.ActiveIndex, newCount)
@@ -298,9 +290,7 @@ Partial Public Class ExplorerForm
             paneTab.History.Visit(New HistoryEntry(folder, Nothing))
             paneTab.SavedSearch = NewTabSearch()
             tab.Panes.Add(paneTab)
-            Using UsePane(_panes(i))
-                ShowInactivePaneOfTab(tab, paneTab)
-            End Using
+            ShowInactivePaneOfTab(_panes(i), tab, paneTab)
         Next
         UpdatePaneHeaders()
         RenumberPaneHeaders()
@@ -341,7 +331,6 @@ Partial Public Class ExplorerForm
         Finally
             _switchingPane = False
         End Try
-        If _paneScopeDepth = 0 Then _pane = ActivePane
         UpdatePaneHeaders()
         RenumberPaneHeaders()
         If hadFocus Then moving.List.Focus()
@@ -350,18 +339,16 @@ Partial Public Class ExplorerForm
     ''' <summary>見えているペインの見出しの番号と名前を書き直す（入れ替えた・増やした後）。</summary>
     Private Sub RenumberPaneHeaders()
         For Each pane As ExplorerPane In VisiblePanes.ToList()
-            Using UsePane(pane)
-                UpdateTabTitle()
-            End Using
+            UpdateTabTitle(pane)
         Next
     End Sub
 
     ''' <summary>
-    ''' tab のアクティブでないペイン paneTab の今の項目を、今のペインに出し直す（タブの切り替え・ペインを増やした・起動。戻ると同じ経路）。入力はあるが
+    ''' tab のアクティブでないペイン paneTab の今の項目を、ペイン pane に出し直す（タブの切り替え・ペインを増やした・起動。戻ると同じ経路）。入力はあるが
     ''' 結果を出す前に離れていた（表示を残していない）か、検索し直しの印があれば、出し終えた後に印を付け、アクティブにしたときに検索し直す（出し終える前に
     ''' アクティブにしたなら、出し終えたときに検索し直す）。読み込めなければ、そのペインの場所の空の一覧と知らせ。
     ''' </summary>
-    Private Sub ShowInactivePaneOfTab(tab As ExplorerTab, paneTab As PaneTab)
+    Private Sub ShowInactivePaneOfTab(pane As ExplorerPane, tab As ExplorerTab, paneTab As PaneTab)
         Dim entry As HistoryEntry = paneTab.History.Current
         Dim saved As TabSearchState = If(paneTab.SavedSearch, NewTabSearch())
         paneTab.SavedSearch = saved
@@ -369,12 +356,12 @@ Partial Public Class ExplorerForm
                                      (paneTab.SearchAgain OrElse entry.SearchView Is Nothing OrElse SearchConditionsChanged(saved, entry.SearchView))
         ' 印は出し終えたときに付け直す（出し終える前にアクティブにしても、前の表示の場所で検索しない）
         paneTab.SearchAgain = False
-        _pane.TabShown = False
+        pane.TabShown = False
         ' 見出しは、読み終えるまで行き先の名前にしておく（前の表示の名前を残さない）
-        _pane.Header.Text = String.Format("{0}: {1}", PositionOf(_pane) + 1, TabTitles.ForFolder(entry.Path))
-        LoadFolder(entry.Path, paneTab.History.Index, entry.FocusedName, restoreView:=entry.SearchView, tabSwitch:=True,
-                   loaded:=Sub() If searchAgain AndAlso tab Is CurrentTab Then SearchAgainAfterShown(saved),
-                   failed:=Sub(ex) If tab Is CurrentTab Then ShowUnreachableTab(entry, searchAgain, saved, TabFocus.List))
+        pane.Header.Text = String.Format("{0}: {1}", PositionOf(pane) + 1, TabTitles.ForFolder(entry.Path))
+        LoadFolder(pane, entry.Path, paneTab.History.Index, entry.FocusedName, restoreView:=entry.SearchView, tabSwitch:=True,
+                   loaded:=Sub() If searchAgain AndAlso tab Is CurrentTab Then SearchAgainAfterShown(pane, saved),
+                   failed:=Sub(ex) If tab Is CurrentTab Then ShowUnreachableTab(pane, entry, searchAgain, saved, TabFocus.List))
     End Sub
 
     ' ---- 起動と新しいウィンドウ（M4-174） ----
@@ -406,9 +393,7 @@ Partial Public Class ExplorerForm
     Private Function PaneFolders() As List(Of String)
         Dim folders As New List(Of String)()
         For Each pane As ExplorerPane In VisiblePanes.ToList()
-            Using UsePane(pane)
-                folders.Add(TabFolder())
-            End Using
+            folders.Add(TabFolder(pane))
         Next
         Return folders
     End Function
@@ -440,7 +425,6 @@ Partial Public Class ExplorerForm
             tab.Panes.Add(New PaneTab())
         Next
         tab.ActiveIndex = Math.Max(0, Math.Min(active, count - 1))
-        _pane = ActivePane
         ApplyPaneLayout(layout, equalize:=True)
         UpdatePaneHeaders()
         Dim shown As List(Of String) = PaneLayouts.FoldersForPanes(count, tab.ActiveIndex, activeFolder, folders)
@@ -449,9 +433,7 @@ Partial Public Class ExplorerForm
             Dim paneTab As PaneTab = tab.Panes(i)
             paneTab.History.Visit(New HistoryEntry(shown(i), Nothing))
             paneTab.SavedSearch = NewTabSearch()
-            Using UsePane(_panes(i))
-                ShowInactivePaneOfTab(tab, paneTab)
-            End Using
+            ShowInactivePaneOfTab(_panes(i), tab, paneTab)
         Next
     End Sub
 

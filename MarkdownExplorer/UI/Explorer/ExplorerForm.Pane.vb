@@ -11,7 +11,7 @@ Partial Public Class ExplorerForm
     ''' <summary>
     ''' 一覧 1 つ分の表示の状態（04 §3。M4-166）: 一覧のコントロールとその列・フック・強調、表示中の場所（zip の中も）、読み込み・並べ替え・監視、
     ''' 検索結果・候補の表示。ウィンドウに 1 つずつのもの（検索バーと検索の進み・アドレスバー・プレビュー・サイドバー・ステータスバー・名前の変更・
-    ''' ファイル操作の印・移動の版・キャッシュ）はフォームが持つ。フォームは今のペイン（_pane）を通して読み書きする。
+    ''' ファイル操作の印・移動の版・キャッシュ）はフォームが持つ。フォームの処理は、相手のペインを引数で受け取って読み書きする（M4-181）。
     ''' </summary>
     Private NotInheritable Class ExplorerPane
 
@@ -172,6 +172,13 @@ Partial Public Class ExplorerForm
 
         ''' <summary>一覧に出しているのが、検索結果ではなく候補（「よく使う」「最近使った」）か（M1-86。行の扱いは検索結果と同じ）。</summary>
         Friend ShowingCandidates As Boolean
+
+        ''' <summary>検索結果を出しているか（M1-85。候補表示・知らせだけの表示も含む。M4-181）。</summary>
+        Friend ReadOnly Property IsShowingResults As Boolean
+            Get
+                Return ResultRows IsNot Nothing
+            End Get
+        End Property
 
         ''' <summary>一覧に出している検索結果を作った入力（検索ボックスの文字。検索結果を出していなければ Nothing。M1-87）。</summary>
         Friend ShownQuery As String

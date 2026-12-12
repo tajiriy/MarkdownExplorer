@@ -43,7 +43,7 @@ Partial Public Class ExplorerForm
     ''' （Windows 11 のエクスプローラと同じ。02 §5.5。M4-70）。Shift+F10 とアプリケーションキーは、どちらも座標が -1 で届くので、Shift で見分ける。
     ''' </summary>
     Private Function HandleListContextMenu(ByRef m As Message) As Boolean
-        If m.Msg <> WM_CONTEXTMENU OrElse Not ItemList.IsHandleCreated OrElse m.WParam <> ItemList.Handle Then Return False
+        If m.Msg <> WM_CONTEXTMENU OrElse Not ActivePane.List.IsHandleCreated OrElse m.WParam <> ActivePane.List.Handle Then Return False
         Dim started As Stopwatch = Stopwatch.StartNew()
         Dim shellMenu As Boolean = (ModifierKeys And Keys.Shift) = Keys.Shift
         Dim value As Long = m.LParam.ToInt64()
@@ -53,23 +53,23 @@ Partial Public Class ExplorerForm
         If value = -1 OrElse value = &HFFFFFFFFL Then
             ' キーボードから（Shift+F10・アプリケーションキー。03 §5.1。M3-29）。フォーカスのある項目（選んでいる項目の中の）の位置に出す
             position = KeyboardMenuPosition()
-            blank = ItemList.SelectedIndices.Count = 0
+            blank = ActivePane.List.SelectedIndices.Count = 0
         Else
             ' 座標は符号付きの 16 ビット（左・上のモニターでは負になる）
             position = New Point(SignedWord(value And &HFFFFL), SignedWord((value >> 16) And &HFFFFL))
-            Dim hit As ListViewHitTestInfo = ItemList.HitTest(ItemList.PointToClient(position))
+            Dim hit As ListViewHitTestInfo = ActivePane.List.HitTest(ActivePane.List.PointToClient(position))
             If hit.Item Is Nothing Then
                 ' 空いた所: 検索結果・候補の表示では何も出さない。フォルダの表示では、選択を外してから出す（前に選んだ項目のメニューを、関係のない所に
                 ' 出さない。標準エクスプローラと同じ）
-                If IsShowingResults Then Return True
-                ItemList.SelectedIndices.Clear()
+                If ActivePane.IsShowingResults Then Return True
+                ActivePane.List.SelectedIndices.Clear()
                 blank = True
-            ElseIf Not ItemList.SelectedIndices.Contains(hit.Item.Index) Then
+            ElseIf Not ActivePane.List.SelectedIndices.Contains(hit.Item.Index) Then
                 ' 選んでいない項目の上（Ctrl+右クリックなど）では出さない（一覧は、ふだんは右クリックした項目を選ぶ）
                 Return True
             End If
         End If
-        If InZipView OrElse ZipResultsSelected Then
+        If InZipView(ActivePane) OrElse ZipResultsSelected Then
             ' zip の中は、zip の中のメニュー（OS 標準のメニューは出さない。Shift でも同じ。02 §5.5。M4-106）。検索結果の zip の中の項目も（M4-112。
             ' 検索結果の空いた所は、上で何も出さずに戻っている）
             If blank Then ShowZipBackgroundMenu(position) Else ShowZipItemMenu(position)
@@ -93,7 +93,7 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private Sub ShowItemContextMenu(position As Point, extendedVerbs As Boolean, fromAppMenu As Boolean)
         If IsDisposed OrElse IsRenaming() OrElse _showingContextMenu Then Return
-        If ItemList.SelectedIndices.Count = 0 Then Return
+        If ActivePane.List.SelectedIndices.Count = 0 Then Return
         ' paths はファイル操作の対象（見出し・未接続の行を除き、入れ子はフォルダだけ）、selected はピン留め・パスのコピーの対象（見出しを除いた、選んだ行の
         ' すべて）
         Dim paths As List(Of String) = SelectedItemsForOperation()
@@ -121,7 +121,7 @@ Partial Public Class ExplorerForm
             If Not fromAppMenu Then ShowAppMenu(position, Nothing)
             Return
         End If
-        Dim folder As String = CurrentFolder
+        Dim folder As String = ActivePane.Contents.Path
         ' アプリの項目は、印を立てる前に組み立てる（ここで失敗しても、印が残って右クリックが効かなくならないように）
         Dim appItems As List(Of AppMenuItem) = AppMenuItems(paths)
         ' 作っている間（シェル拡張がメッセージを回すことがある）も、2 つ目を作らない
@@ -210,7 +210,7 @@ Partial Public Class ExplorerForm
                 OpenFocusedSelection()
             Case "rename"
                 ' メニューが閉じてから編集を始める
-                BeginInvoke(New MethodInvoker(AddressOf BeginRename))
+                BeginInvoke(New MethodInvoker(Sub() BeginRename(ActivePane)))
             Case "delete"
                 DeleteSelection(toRecycleBin:=True)
             Case "cut"
@@ -242,7 +242,7 @@ Partial Public Class ExplorerForm
         Dim folders As New List(Of String) From {If(FolderPath.GetParent(paths(0)), paths(0))}
         folders.AddRange(selectedFolders)
         ReflectInIndex(folders)
-        AfterFileOperation(paths)
+        AfterFileOperation(ActivePane, paths)
         Dim later As Task = Task.Delay(TimeSpan.FromSeconds(3)).ContinueWith(Sub(previous) ReflectInIndex(folders), TaskScheduler.Default)
     End Sub
 
@@ -284,13 +284,13 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private Sub ShowAppMenu(position As Point, started As Stopwatch)
         If IsDisposed OrElse IsRenaming() OrElse _showingContextMenu Then Return
-        If ItemList.SelectedIndices.Count = 0 Then Return
+        If ActivePane.List.SelectedIndices.Count = 0 Then Return
         ' paths はファイル操作の対象（見出し・未接続の行を除き、入れ子はフォルダだけ）、selected はピン留め・パスのコピーの対象（見出しを除いた、選んだ行の
         ' すべて）
         Dim paths As List(Of String) = SelectedItemsForOperation()
         Dim selected As List(Of String) = SelectedItemsForPin().Select(Function(item) item.Item1).ToList()
         If selected.Count = 0 Then Return
-        Dim folder As String = CurrentFolder
+        Dim folder As String = ActivePane.Contents.Path
         ' 「その他のオプションを確認」: OS 標準のメニューを出せる選択で、親フォルダに直近に届いているときだけ選べる（UI スレッドで NAS を待たない。M3-28）
         Dim moreText As String = "その他のオプションを確認"
         Dim moreEnabled As Boolean = CanShowShellMenu(paths, selected)
@@ -337,7 +337,7 @@ Partial Public Class ExplorerForm
             If command <= 0 OrElse IsDisposed Then Return
             ' 選択が替わっていたら実行しない（キーと同じ処理は、今の選択に効く。OS 標準のメニューも、今の選択で作るので同じ）
             Dim current As List(Of String) = SelectedItemsForPin().Select(Function(item) item.Item1).ToList()
-            If Not String.Equals(CurrentFolder, folder, StringComparison.OrdinalIgnoreCase) OrElse current.Count <> selected.Count OrElse
+            If Not String.Equals(ActivePane.Contents.Path, folder, StringComparison.OrdinalIgnoreCase) OrElse current.Count <> selected.Count OrElse
                current.Except(selected, StringComparer.OrdinalIgnoreCase).Any() Then
                 MessageLabel.Text = "選んでいる項目が替わったので、実行しませんでした"
                 Return
@@ -365,8 +365,8 @@ Partial Public Class ExplorerForm
     ''' 確かめてから呼ぶ。
     ''' </summary>
     Private Sub ShowBackgroundMenu(position As Point)
-        If IsDisposed OrElse IsRenaming() OrElse _showingContextMenu OrElse IsShowingResults Then Return
-        Dim folder As String = CurrentFolder
+        If IsDisposed OrElse IsRenaming() OrElse _showingContextMenu OrElse ActivePane.IsShowingResults Then Return
+        Dim folder As String = ActivePane.Contents.Path
         If FolderPath.Normalize(folder) Is Nothing Then Return
         Dim pinned As Boolean? = AllPinned(New List(Of String) From {folder})
         Dim pinText As String = If(Not pinned.HasValue, "クイックアクセスにピン留め／外す", If(pinned.Value, "クイックアクセスからピン留めを外す", "クイックアクセスにピン留めする"))
@@ -408,7 +408,7 @@ Partial Public Class ExplorerForm
             End Using
             If command <= 0 OrElse IsDisposed OrElse Not actions.ContainsKey(command) Then Return
             ' キーと同じ処理は、何も選んでいないときに表示中のフォルダに効く。替わっていたら実行しない
-            If IsShowingResults OrElse Not String.Equals(CurrentFolder, folder, StringComparison.OrdinalIgnoreCase) OrElse ItemList.SelectedIndices.Count > 0 Then
+            If ActivePane.IsShowingResults OrElse Not String.Equals(ActivePane.Contents.Path, folder, StringComparison.OrdinalIgnoreCase) OrElse ActivePane.List.SelectedIndices.Count > 0 Then
                 MessageLabel.Text = "表示中のフォルダか選んでいる項目が替わったので、実行しませんでした"
                 Return
             End If
@@ -443,7 +443,7 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private Function SelectionUnchanged(paths As List(Of String), folder As String) As Boolean
         Dim current As List(Of String) = SelectedItemsForOperation()
-        If String.Equals(CurrentFolder, folder, StringComparison.OrdinalIgnoreCase) AndAlso current.Count = paths.Count AndAlso
+        If String.Equals(ActivePane.Contents.Path, folder, StringComparison.OrdinalIgnoreCase) AndAlso current.Count = paths.Count AndAlso
            Not current.Except(paths, StringComparer.OrdinalIgnoreCase).Any() Then Return True
         MessageLabel.Text = "選んでいる項目が替わったので、実行しませんでした"
         Return False
@@ -545,13 +545,13 @@ Partial Public Class ExplorerForm
             items.Add(New AppMenuItem("プログラムから開く...", Sub() OpenWithChosenApp(file)))
         End If
         If one AndAlso target IsNot Nothing AndAlso Not isFolder Then items.Add(New AppMenuItem("外部エディタで開く" & vbTab & "Ctrl+Shift+E", AddressOf OpenSelectionInEditor))
-        If one AndAlso IsShowingResults Then items.Add(New AppMenuItem("場所を開く" & vbTab & "Ctrl+Enter", Sub() OpenSelectedResult(location:=True)))
+        If one AndAlso ActivePane.IsShowingResults Then items.Add(New AppMenuItem("場所を開く" & vbTab & "Ctrl+Enter", Sub() OpenSelectedResult(ActivePane, location:=True)))
         ' 行の番号は、実行するときに引き直す（メニューを出している間に並びが替わっても、選んでいる項目を開く）。フォルダ表示の Ctrl+Enter は、フォルダなら
         ' 新しいタブ、Markdown なら新しいビューワ
-        Dim newPlaceKey As String = If(IsShowingResults, "", vbTab & "Ctrl+Enter")
-        If one AndAlso isFolder Then items.Add(New AppMenuItem("新しいタブで開く" & newPlaceKey, Sub() OpenIndexElsewhere(FocusedSelectedIndex(), newTab:=True)))
+        Dim newPlaceKey As String = If(ActivePane.IsShowingResults, "", vbTab & "Ctrl+Enter")
+        If one AndAlso isFolder Then items.Add(New AppMenuItem("新しいタブで開く" & newPlaceKey, Sub() OpenIndexElsewhere(FocusedSelectedIndex(ActivePane), newTab:=True)))
         If one AndAlso (isFolder OrElse isMarkdown) Then
-            items.Add(New AppMenuItem("新しいウィンドウで開く" & If(isMarkdown, newPlaceKey, ""), Sub() OpenIndexElsewhere(FocusedSelectedIndex(), newTab:=False)))
+            items.Add(New AppMenuItem("新しいウィンドウで開く" & If(isMarkdown, newPlaceKey, ""), Sub() OpenIndexElsewhere(FocusedSelectedIndex(ActivePane), newTab:=False)))
         End If
         ' フォルダをビューワで開く（02 §7.3。M4-101）。OS のメニューに同じ項目はないので、OS 標準のメニューの先頭にも出す
         If one AndAlso isFolder Then
@@ -585,15 +585,15 @@ Partial Public Class ExplorerForm
         items.Add(New AppMenuItem("削除" & vbTab & "Delete", Sub() DeleteSelection(toRecycleBin:=True), canOperate))
         If selected.Count = 1 Then
             Dim isFolder As Boolean
-            Dim renamable As Boolean = RenameCandidateAt(FocusedSelectedIndex(), isFolder) IsNot Nothing
+            Dim renamable As Boolean = RenameCandidateAt(ActivePane, FocusedSelectedIndex(ActivePane), isFolder) IsNot Nothing
             ' メニューが閉じてから編集を始める
-            items.Add(New AppMenuItem("名前の変更" & vbTab & "F2", Sub() BeginInvoke(New MethodInvoker(AddressOf BeginRename)), renamable))
+            items.Add(New AppMenuItem("名前の変更" & vbTab & "F2", Sub() BeginInvoke(New MethodInvoker(Sub() BeginRename(ActivePane))), renamable))
         End If
         Return items
     End Function
 
     ''' <summary>
-    ''' 「ほかのペインへコピー」「ほかのペインへ移動」のサブメニューの項目（02 §5.1。07 §1 の 431。M4-175）: 今のペインのほかの見えているペインごとに
+    ''' 「ほかのペインへコピー」「ほかのペインへ移動」のサブメニューの項目（02 §5.1。07 §1 の 431。M4-175）: pane のほかの見えているペインごとに
     ''' 「番号: 名前」（ペインの見出しと同じ）。フォルダを出していないペイン（検索結果・候補表示・zip の中・出し直している途中・開けなかった場所）と、
     ''' 選んだ項目と同じフォルダのペインは淡くする。行き先は、メニューを作ったときにそのペインが出しているフォルダ。
     ''' </summary>
@@ -601,7 +601,7 @@ Partial Public Class ExplorerForm
         Dim parents As List(Of String) = paths.Select(Function(path) FolderPath.GetParent(path)).Where(Function(parent) parent IsNot Nothing).ToList()
         Dim items As New List(Of AppMenuItem)()
         For Each pane As ExplorerPane In VisiblePanes.ToList()
-            If pane Is _pane Then Continue For
+            If pane Is ActivePane Then Continue For
             Dim folder As String = PaneFolderForCopy(pane)
             Dim enabled As Boolean = paths.Count > 0 AndAlso Core.Tabs.PaneLayouts.CanCopyInto(parents, folder)
             ' メニューの「&」は、続く文字の下線にならないよう重ねる
@@ -627,7 +627,7 @@ Partial Public Class ExplorerForm
     Private Sub CopySelectionToFolder(folder As String, move As Boolean)
         Dim sources As List(Of String) = SelectedItemsForOperation()
         If sources.Count = 0 OrElse folder Is Nothing Then Return
-        DropFiles(sources, folder, Nothing, move, what:="選んだ項目")
+        DropFiles(ActivePane, sources, folder, Nothing, move, what:="選んだ項目")
     End Sub
 
     ''' <summary>パスのコピー・ピン留めの群（02 §5.5 の 3）。ピン留めの文字は、選んだものがすべてピン留め済みかで替える（M4-31）。</summary>
@@ -779,8 +779,8 @@ Partial Public Class ExplorerForm
     ''' 照合用の表記（「場所を開く」と同じく、表示用の表記で開く）。ほかは folder と Nothing。
     ''' </summary>
     Private Function FolderToOpen(folder As String) As Tuple(Of String, String)
-        Dim rowIndex As Integer = FocusedSelectedIndex()
-        Dim row As SearchResultRow = If(IsShowingResults AndAlso rowIndex >= 0 AndAlso rowIndex < _pane.ResultRows.Count, _pane.ResultRows(rowIndex), Nothing)
+        Dim rowIndex As Integer = FocusedSelectedIndex(ActivePane)
+        Dim row As SearchResultRow = If(ActivePane.IsShowingResults AndAlso rowIndex >= 0 AndAlso rowIndex < ActivePane.ResultRows.Count, ActivePane.ResultRows(rowIndex), Nothing)
         If row IsNot Nothing AndAlso Not String.IsNullOrEmpty(row.DisplayPath) AndAlso Not String.Equals(row.DisplayPath, row.FullPath, StringComparison.Ordinal) Then
             Return Tuple.Create(row.DisplayPath, row.FullPath)
         End If
@@ -951,11 +951,11 @@ Partial Public Class ExplorerForm
     ''' 少し右下（標準エクスプローラと同じ）。見えていなければ見える位置へ動かす。選んでいなければ一覧の左上。
     ''' </summary>
     Private Function KeyboardMenuPosition() As Point
-        Dim index As Integer = FocusedSelectedIndex()
-        If index < 0 Then Return ItemList.PointToScreen(New Point(LogicalToDeviceUnits(8), LogicalToDeviceUnits(8)))
-        ItemList.EnsureVisible(index)
-        Dim bounds As Rectangle = ItemList.GetItemRect(index, ItemBoundsPortion.Label)
-        Return ItemList.PointToScreen(New Point(bounds.Left + LogicalToDeviceUnits(16), bounds.Bottom))
+        Dim index As Integer = FocusedSelectedIndex(ActivePane)
+        If index < 0 Then Return ActivePane.List.PointToScreen(New Point(LogicalToDeviceUnits(8), LogicalToDeviceUnits(8)))
+        ActivePane.List.EnsureVisible(index)
+        Dim bounds As Rectangle = ActivePane.List.GetItemRect(index, ItemBoundsPortion.Label)
+        Return ActivePane.List.PointToScreen(New Point(bounds.Left + LogicalToDeviceUnits(16), bounds.Bottom))
     End Function
 
     ''' <summary>16 ビットの値を、符号付きとして読む。</summary>

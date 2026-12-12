@@ -32,9 +32,9 @@ Partial Public Class ExplorerForm
         Dim version As Integer = _completionVersion
         Dim service As IndexService = AppServices.Index
         Dim store As IndexStore = If(service Is Nothing, Nothing, service.Store)
-        Dim prefix As String = PathCompletion.ToAbsolutePrefix(AddressTextBox.Text, If(String.IsNullOrEmpty(CurrentFolder), Nothing, CurrentFolder))
+        Dim prefix As String = PathCompletion.ToAbsolutePrefix(AddressTextBox.Text, If(String.IsNullOrEmpty(ActivePane.Contents.Path), Nothing, ActivePane.Contents.Path))
         If store Is Nothing OrElse prefix Is Nothing OrElse Not AddressTextBox.Visible Then
-            HideAddressCompletions()
+            HideAddressCompletions(ActivePane)
             Return
         End If
         Dim includeHidden As Boolean = AppServices.Settings.Explorer.ShowHidden
@@ -54,7 +54,7 @@ Partial Public Class ExplorerForm
     ''' <summary>候補を、アドレスバーのすぐ下に、入力欄と同じ幅で出す（何も選ばない。↓ で選ぶ）。</summary>
     Private Sub ShowAddressCompletions(items As List(Of PathCompletionItem))
         If items.Count = 0 Then
-            HideAddressCompletions()
+            HideAddressCompletions(ActivePane)
             Return
         End If
         AddressCompletionList.BeginUpdate()
@@ -75,13 +75,13 @@ Partial Public Class ExplorerForm
     End Sub
 
     ''' <summary>候補を閉じる（探している途中の結果も出さない）。</summary>
-    Private Sub HideAddressCompletions()
+    Private Sub HideAddressCompletions(pane As ExplorerPane)
         AddressCompletionTimer.Stop()
         _completionVersion += 1
         If AddressCompletionList.Visible Then
             ' 候補を押してフォーカスがあるまま隠すと、次のコントロール（検索ボックスなど）へ移るので、先に入力欄（入力をやめたなら一覧）へ戻す
             If AddressCompletionList.Focused Then
-                If AddressTextBox.Visible Then AddressTextBox.Focus() Else ItemList.Focus()
+                If AddressTextBox.Visible Then AddressTextBox.Focus() Else pane.List.Focus()
             End If
             AddressCompletionList.Visible = False
             AddressCompletionList.Items.Clear()
@@ -120,7 +120,7 @@ Partial Public Class ExplorerForm
                 CommitAddress()
                 Return True
             Case Keys.Escape
-                HideAddressCompletions()
+                HideAddressCompletions(ActivePane)
                 Return True
         End Select
         Return False
@@ -135,7 +135,7 @@ Partial Public Class ExplorerForm
         If item.IsFolder Then
             UpdateAddressCompletions()
         Else
-            HideAddressCompletions()
+            HideAddressCompletions(ActivePane)
         End If
     End Sub
 
@@ -153,12 +153,12 @@ Partial Public Class ExplorerForm
 
     ''' <summary>候補の一覧からほかの所へ移ったら（入力欄に戻ったときを除く）、入力をやめる。</summary>
     Private Sub AddressCompletionList_Leave(sender As Object, e As EventArgs) Handles AddressCompletionList.Leave
-        If Not AddressTextBox.Focused Then EndAddressEdit()
+        If Not AddressTextBox.Focused Then EndAddressEdit(ActivePane)
     End Sub
 
     ''' <summary>ウィンドウの大きさが変わったら、候補を閉じる（アドレスバーの位置・幅が変わるため）。</summary>
     Private Sub ExplorerForm_ResizeCompletions(sender As Object, e As EventArgs) Handles MyBase.Resize
-        If AddressCompletionList IsNot Nothing AndAlso AddressCompletionList.Visible Then HideAddressCompletions()
+        If AddressCompletionList IsNot Nothing AndAlso AddressCompletionList.Visible Then HideAddressCompletions(ActivePane)
     End Sub
 
 End Class
