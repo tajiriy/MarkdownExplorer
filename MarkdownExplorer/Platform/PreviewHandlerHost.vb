@@ -41,6 +41,8 @@ Namespace Platform
     ''' 返らないスレッドの入れ物は、パネルから切り離して残す（<see cref="PreviewHandlerContainer.Detach"/>）。
     ''' 表示の後にハンドラのウィンドウがなくなったら（アプリが終わった。表示中は <see cref="EndedCheckInterval"/> ごとに見る）、
     ''' <see cref="HandlerPreviewFailure.Ended"/> を知らせる。
+    ''' 表示を終えたハンドラは、<see cref="KeepAlive"/> の間、スレッドが CLSID ごとに 1 つまで解放せずに持ち、次の同じ CLSID の表示で初期化し直して使い回す
+    ''' （Office のアプリを起動し直さない。02 §6.2・04 §8 の「使い回し」。M4-146）。
     ''' </summary>
     Friend NotInheritable Class PreviewHandlerHost
         Implements IDisposable
@@ -85,6 +87,9 @@ Namespace Platform
         Private ReadOnly _endedCheck As New System.Windows.Forms.Timer() With {.Interval = EndedCheckInterval}
 
         Private _disposed As Boolean
+
+        ''' <summary>表示を終えたハンドラを残して使い回す時間（0 なら残さない。スレッドを作るときと、変えたときに渡す）。</summary>
+        Private _keepAlive As TimeSpan
 
         <DllImport("user32.dll", SetLastError:=False)>
         Private Shared Function GetForegroundWindow() As IntPtr
@@ -138,6 +143,20 @@ Namespace Platform
             _worker.Request(New HandlerRequest(path, clsid, version), bounds)
         End Sub
 
+        ''' <summary>
+        ''' 表示を終えたハンドラを残して使い回す時間（<see cref="HandlerPreview.KeepAliveFor"/>。0 なら残さない。短くしたら、過ぎたものをすぐ解放する）。
+        ''' 画面が、作ったときと設定を適用したときに渡す。
+        ''' </summary>
+        Friend Property KeepAlive As TimeSpan
+            Get
+                Return _keepAlive
+            End Get
+            Set(value As TimeSpan)
+                _keepAlive = If(value < TimeSpan.Zero, TimeSpan.Zero, value)
+                If Not _disposed AndAlso _worker IsNot Nothing Then _worker.SetKeepAlive(_keepAlive)
+            End Set
+        End Property
+
         ''' <summary>パネルの大きさが変わった（入れ物を合わせ、表示中なら <c>SetRect</c> で合わせる）。</summary>
         Friend Sub Resize(bounds As Rectangle)
             If _disposed OrElse _worker Is Nothing Then Return
@@ -190,7 +209,7 @@ Namespace Platform
         Private Function CreateWorker(size As Size) As HandlerThread
             ' ハンドルは UI スレッドで作ってから渡す（ハンドラ専用のスレッドは、入れ物のハンドルだけを使う）
             Dim container As New PreviewHandlerContainer(_parent, size)
-            Return New HandlerThread(container, container.Handle, AddressOf Report, AddressOf ReportExited)
+            Return New HandlerThread(container, container.Handle, _keepAlive, AddressOf Report, AddressOf ReportExited)
         End Function
 
         ''' <summary>表示中の版を忘れる（見る時計も止める）。</summary>
@@ -282,6 +301,26 @@ Namespace Platform
 
         End Class
 
+        ''' <summary>表示を終えて残しているハンドラと、残し始めた時刻（04 §8 の「使い回し」）。</summary>
+        Private NotInheritable Class IdleHandler
+
+            Friend Sub New(handler As PreviewHandlerInterop.IPreviewHandler)
+                Me.Handler = handler
+                Since = Stopwatch.GetTimestamp()
+            End Sub
+
+            Friend ReadOnly Property Handler As PreviewHandlerInterop.IPreviewHandler
+
+            ''' <summary>残し始めた時刻（<see cref="Stopwatch.GetTimestamp"/>）。</summary>
+            Friend ReadOnly Property Since As Long
+
+            ''' <summary>残し始めてから now（<see cref="Stopwatch.GetTimestamp"/>）までの長さ。</summary>
+            Friend Function Elapsed(now As Long) As TimeSpan
+                Return TimeSpan.FromSeconds((now - Since) / CDbl(Stopwatch.Frequency))
+            End Function
+
+        End Class
+
         ''' <summary>
         ''' ハンドラ専用の STA スレッド 1 本（バックグラウンド）と、その入れ物。仕事を待つ間も、CLR の STA の待ちが COM のメッセージを回す（ストリームで初期化した
         ''' ハンドラの読み込みは、このスレッドに届く）。
@@ -289,11 +328,7 @@ Namespace Platform
         Private NotInheritable Class HandlerThread
 
             Private Const E_NOINTERFACE As Integer = &H80004002
-            Private Const RPC_E_SERVER_DIED As Integer = &H80010007
-            Private Const RPC_E_DISCONNECTED As Integer = &H80010108
-            Private Const RPC_E_SERVER_DIED_DNE As Integer = &H80010012
-            Private Const CO_E_OBJNOTCONNECTED As Integer = &H800401FD
-            Private Const RPC_S_SERVER_UNAVAILABLE As Integer = &H800706BA
+            Private Const E_FAIL As Integer = &H80004005
 
             Private ReadOnly _window As IntPtr
             Private ReadOnly _report As Action(Of HandlerThread, PreviewHandlerResult)
@@ -311,20 +346,35 @@ Namespace Platform
             Private _stopping As Boolean
             ''' <summary>呼び出しを始めた時刻（<see cref="Stopwatch.GetTimestamp"/>。呼び出しの外では 0）。</summary>
             Private _busySince As Long
+            ''' <summary>表示を終えたハンドラを残す時間（0 なら残さない）。</summary>
+            Private _keepAlive As TimeSpan
 
             ' ---- このスレッドだけが触る ----
             Private _doneSerial As Integer
             Private _handler As PreviewHandlerInterop.IPreviewHandler
+            ''' <summary><see cref="_handler"/> の CLSID。</summary>
+            Private _handlerClsid As Guid
+            ''' <summary><see cref="_handler"/> の初期化を呼んだ（解放の前に <c>Unload</c> を呼ぶ）。</summary>
+            Private _handlerInitialized As Boolean
+            ''' <summary><see cref="_handler"/> を、表示を終えた後に残してよい（作った・残したものを取り出した後、初期化か表示が失敗するまで）。</summary>
+            Private _handlerReusable As Boolean
             Private _stream As IStream
             Private _item As IntPtr
             Private _shown As HandlerRequest
             Private _shownBounds As Rectangle
+            ''' <summary>表示を終えて残しているハンドラ（CLSID ごとに 1 つまで。04 §8 の「使い回し」）。</summary>
+            Private ReadOnly _idle As New Dictionary(Of Guid, IdleHandler)()
+            ''' <summary>初期化し直しを受け付けなかった CLSID（このスレッドの間は使い回さない）。</summary>
+            Private ReadOnly _noReuse As New HashSet(Of Guid)()
 
             ''' <param name="container">入れ物（UI スレッドだけが触る）。</param>
             ''' <param name="window">入れ物のハンドル（UI スレッドで作ったもの）。</param>
-            Friend Sub New(container As PreviewHandlerContainer, window As IntPtr, report As Action(Of HandlerThread, PreviewHandlerResult), exited As Action(Of HandlerThread))
+            ''' <param name="keepAlive">表示を終えたハンドラを残す時間（0 なら残さない）。</param>
+            Friend Sub New(container As PreviewHandlerContainer, window As IntPtr, keepAlive As TimeSpan, report As Action(Of HandlerThread, PreviewHandlerResult),
+                           exited As Action(Of HandlerThread))
                 Me.Container = container
                 _window = window
+                _keepAlive = keepAlive
                 _report = report
                 _exited = exited
                 _thread = New Thread(AddressOf Run) With {.IsBackground = True, .Name = "PreviewHandler"}
@@ -357,6 +407,14 @@ Namespace Platform
                 _signal.Set()
             End Sub
 
+            ''' <summary>表示を終えたハンドラを残す時間を替える（短くなったら、過ぎたものをすぐ解放する）。</summary>
+            Friend Sub SetKeepAlive(value As TimeSpan)
+                SyncLock _gate
+                    _keepAlive = value
+                End SyncLock
+                _signal.Set()
+            End Sub
+
             ''' <summary>1 つの呼び出しから limit を超えて返っていない。</summary>
             Friend Function BusyLongerThan(limit As TimeSpan) As Boolean
                 SyncLock _gate
@@ -375,19 +433,89 @@ Namespace Platform
             Private Sub Run()
                 Try
                     Do
-                        _signal.WaitOne()
-                    Loop While CatchUp()
+                        ' 残しているハンドラがあれば、いちばん早く時間が来るときに起きて解放する
+                        _signal.WaitOne(IdleWait())
+                        If Not CatchUp() Then Exit Do
+                        ReleaseIdle(expiredOnly:=True)
+                    Loop
                 Catch ex As Exception
                     ' 想定外（記録する。スレッドの外へ出すとアプリが落ちる）
                     AppServices.Log.Write(LogLevel.Error, "プレビューハンドラのスレッドが止まった", ex)
                 Finally
                     Try
-                        UnloadCurrent()
+                        UnloadCurrent(keep:=False)
                     Catch ex As Exception
                         AppServices.Log.Write(LogLevel.Error, "プレビューハンドラのスレッドの後始末に失敗した", ex)
                     End Try
+                    Try
+                        ReleaseIdle(expiredOnly:=False)
+                    Catch ex As Exception
+                        AppServices.Log.Write(LogLevel.Error, "残したプレビューハンドラの後始末に失敗した", ex)
+                    End Try
                     _exited(Me)
                 End Try
+            End Sub
+
+            ''' <summary>残す時間（呼ぶたびに読む。UI スレッドが替える）。</summary>
+            Private Function CurrentKeepAlive() As TimeSpan
+                SyncLock _gate
+                    Return _keepAlive
+                End SyncLock
+            End Function
+
+            ''' <summary>次に起きるまでの待ち（ミリ秒。残しているハンドラがなければ無期限）。</summary>
+            Private Function IdleWait() As Integer
+                If _idle.Count = 0 Then Return Timeout.Infinite
+                Dim keepAlive As TimeSpan = CurrentKeepAlive()
+                Dim now As Long = Stopwatch.GetTimestamp()
+                Dim earliest As Double = Double.MaxValue
+                For Each idle As IdleHandler In _idle.Values
+                    earliest = Math.Min(earliest, (keepAlive - idle.Elapsed(now)).TotalMilliseconds)
+                Next
+                ' 時計の粗さで早く起きすぎないよう、少し足す
+                Return CInt(Math.Max(0.0, Math.Min(Integer.MaxValue - 1000, earliest)) + 50)
+            End Function
+
+            ''' <summary>
+            ''' 残しているハンドラを解放する（expiredOnly なら、表示を終えてから残す時間がたったものだけ。残す時間が 0 なら、すべて）。Excel・PowerPoint の
+            ''' プロセスは、最後のハンドラを解放すると終わる。
+            ''' </summary>
+            Private Sub ReleaseIdle(expiredOnly As Boolean)
+                If _idle.Count = 0 Then Return
+                Dim keepAlive As TimeSpan = CurrentKeepAlive()
+                Dim now As Long = Stopwatch.GetTimestamp()
+                For Each clsid As Guid In _idle.Keys.ToList()
+                    Dim idle As IdleHandler = _idle(clsid)
+                    If expiredOnly AndAlso idle.Elapsed(now) < keepAlive Then Continue For
+                    _idle.Remove(clsid)
+                    AppServices.Log.Write(LogLevel.Info, String.Format("表示の後に残したプレビューハンドラを解放した（{0}。{1:F0} 秒残した）",
+                                                                      clsid.ToString("B"), idle.Elapsed(now).TotalSeconds))
+                    Dim marked As Boolean = MarkBusyUnlessBusy()
+                    Try
+                        Marshal.FinalReleaseComObject(idle.Handler)
+                    Catch ex As Exception When TypeOf ex Is COMException OrElse TypeOf ex Is InvalidComObjectException
+                        AppServices.Log.Write(LogLevel.Info, "残したプレビューハンドラを解放できなかった（" & ex.GetType().Name & "）")
+                    Finally
+                        If marked Then MarkBusy(False)
+                    End Try
+                Next
+            End Sub
+
+            ''' <summary>clsid のハンドラを残していれば、取り出して表示中のハンドラにする（使い回す。初期化はまだ）。</summary>
+            Private Function TakeIdle(clsid As Guid) As Boolean
+                Dim idle As IdleHandler = Nothing
+                If Not _idle.TryGetValue(clsid, idle) Then Return False
+                _idle.Remove(clsid)
+                SetHandler(idle.Handler, clsid)
+                Return True
+            End Function
+
+            ''' <summary>作った・取り出したハンドラを、表示中のハンドラにする（まだ初期化していない。表示を終えたら残してよい）。</summary>
+            Private Sub SetHandler(handler As PreviewHandlerInterop.IPreviewHandler, clsid As Guid)
+                _handler = handler
+                _handlerClsid = clsid
+                _handlerInitialized = False
+                _handlerReusable = True
             End Sub
 
             ''' <summary>最新の頼みと大きさに追いつく。終えるなら False。</summary>
@@ -404,7 +532,8 @@ Namespace Platform
                     End SyncLock
                     If serial <> _doneSerial Then
                         _doneSerial = serial
-                        UnloadCurrent()
+                        ' 前の表示を終える（残す時間の間は、解放せずに残して使い回す）
+                        UnloadCurrent(keep:=True)
                         If request IsNot Nothing Then Load(request, serial, bounds)
                     ElseIf _handler IsNot Nothing AndAlso bounds <> _shownBounds Then
                         _shownBounds = bounds
@@ -429,6 +558,18 @@ Namespace Platform
             End Sub
 
             ''' <summary>
+            ''' 呼び出し中でなければ、呼び出し中にして True を返す（終えたら <c>MarkBusy(False)</c>）。呼び出し中（<see cref="Load"/> の途中など）なら、外側の印を
+            ''' そのまま使い、False を返す（中で印を消すと、続く作成が返らなくても時間切れにならない）。
+            ''' </summary>
+            Private Function MarkBusyUnlessBusy() As Boolean
+                SyncLock _gate
+                    If _busySince <> 0 Then Return False
+                    _busySince = Stopwatch.GetTimestamp()
+                    Return True
+                End SyncLock
+            End Function
+
+            ''' <summary>
             ''' 作って、初期化して、入れ物に出す（04 §8 の 1〜3）。途中で頼みが替わったら、そこでやめる（解放は、次の <see cref="CatchUp"/> か、終えるときの
             ''' <see cref="UnloadCurrent"/>）。何度試しても使えないハンドラは、アプリを終えるまで使わない（<see cref="PreviewHandlerRegistry.MarkFailed"/>）。
             ''' </summary>
@@ -439,56 +580,97 @@ Namespace Platform
                 Dim watch As Stopwatch = Stopwatch.StartNew()
                 MarkBusy(True)
                 Try
-                    Dim instance As Object = Nothing
                     Dim clsid As Guid = request.Clsid
-                    Dim iid As Guid = PreviewHandlerInterop.IID_IPreviewHandler
-                    ' 別のプロセスに作る（Office は Office のアプリ自身、ほかは多くが prevhost.exe。ハンドラが落ちても巻き込まれない）
-                    Dim hr As Integer = PreviewHandlerInterop.CoCreateInstance(clsid, IntPtr.Zero, PreviewHandlerInterop.CLSCTX_LOCAL_SERVER, iid, instance)
-                    If hr >= 0 AndAlso instance IsNot Nothing Then _handler = TryCast(instance, PreviewHandlerInterop.IPreviewHandler)
-                    If _handler Is Nothing Then
-                        If instance IsNot Nothing Then Marshal.FinalReleaseComObject(instance)
-                        If hr >= 0 Then hr = E_NOINTERFACE
-                        If HandlerPreview.IsLastingFailure(hr) Then PreviewHandlerRegistry.MarkFailed(clsid)
-                        Fail(request, stage, hr)
-                        Return
-                    End If
-                    Dim created As Long = watch.ElapsedMilliseconds
-                    If Superseded(serial) Then Return
-                    stage = HandlerPreviewFailure.InitializeFailed
+                    Dim hr As Integer
                     Dim unsupported As Boolean
-                    hr = Initialize(instance, request.Path, unsupported)
-                    If hr < 0 Then
-                        UnloadCurrent()
-                        ' 初期化のインターフェイスがどれもない（何度試しても同じ）
-                        If unsupported Then PreviewHandlerRegistry.MarkFailed(clsid)
-                        Fail(request, stage, hr)
-                        Return
+                    ' 表示を終えて残したハンドラがあれば、作らずに初期化し直して使う（04 §8 の「使い回し」）
+                    Dim reused As Boolean = TakeIdle(clsid)
+                    ' 初期化し直しを受け付けないと返された（新しく作ったものが初期化できたら、そのハンドラはこのスレッドでは使い回さない）
+                    Dim refused As Boolean = False
+                    If reused Then
+                        stage = HandlerPreviewFailure.InitializeFailed
+                        _handlerInitialized = True
+                        Try
+                            hr = Initialize(_handler, request.Path, unsupported)
+                        Catch ex As Exception When TypeOf ex Is COMException OrElse TypeOf ex Is InvalidComObjectException OrElse TypeOf ex Is InvalidCastException
+                            ' 切れたプロキシは、戻り値でなく例外で失敗することがある。戻り値の失敗と同じく、作り直す
+                            hr = If(ex.HResult < 0, ex.HResult, E_FAIL)
+                        End Try
+                        If hr < 0 Then
+                            ' 残している間にアプリが終わった（切断）・初期化し直しを受け付けない・ファイルが原因など。解放して新しく作る（04 §8）
+                            AppServices.Log.Write(LogLevel.Info, "残したプレビューハンドラを初期化し直せなかったので、新しく作る（0x" & hr.ToString("X8") & "）: " & request.Path)
+                            _handlerReusable = False
+                            UnloadCurrent(keep:=False)
+                            refused = HandlerPreview.RefusesReinitialize(hr)
+                            reused = False
+                            If Superseded(serial) Then Return
+                        End If
                     End If
-                    Dim initialized As Long = watch.ElapsedMilliseconds
+                    If Not reused Then
+                        stage = HandlerPreviewFailure.CreateFailed
+                        Dim instance As Object = Nothing
+                        Dim iid As Guid = PreviewHandlerInterop.IID_IPreviewHandler
+                        ' 別のプロセスに作る（Office は Office のアプリ自身、ほかは多くが prevhost.exe。ハンドラが落ちても巻き込まれない）
+                        hr = PreviewHandlerInterop.CoCreateInstance(clsid, IntPtr.Zero, PreviewHandlerInterop.CLSCTX_LOCAL_SERVER, iid, instance)
+                        Dim created As PreviewHandlerInterop.IPreviewHandler = Nothing
+                        If hr >= 0 AndAlso instance IsNot Nothing Then created = TryCast(instance, PreviewHandlerInterop.IPreviewHandler)
+                        If created Is Nothing Then
+                            If instance IsNot Nothing Then Marshal.FinalReleaseComObject(instance)
+                            If hr >= 0 Then hr = E_NOINTERFACE
+                            If HandlerPreview.IsLastingFailure(hr) Then PreviewHandlerRegistry.MarkFailed(clsid)
+                            Fail(request, stage, hr)
+                            Return
+                        End If
+                        SetHandler(created, clsid)
+                    End If
+                    Dim createdAt As Long = watch.ElapsedMilliseconds
+                    If Superseded(serial) Then Return
+                    If Not reused Then
+                        stage = HandlerPreviewFailure.InitializeFailed
+                        _handlerInitialized = True
+                        hr = Initialize(_handler, request.Path, unsupported)
+                        If hr < 0 Then
+                            _handlerReusable = False
+                            UnloadCurrent(keep:=False)
+                            ' 初期化のインターフェイスがどれもない（何度試しても同じ）
+                            If unsupported Then PreviewHandlerRegistry.MarkFailed(clsid)
+                            Fail(request, stage, hr)
+                            Return
+                        End If
+                        If refused Then
+                            ' 新しく作ったものは初期化できた。初期化し直しを受け付けないハンドラとみて、このスレッドでは使い回さない
+                            AppServices.Log.Write(LogLevel.Info, "初期化し直しを受け付けないプレビューハンドラなので、使い回さない（" & clsid.ToString("B") & "）")
+                            _noReuse.Add(clsid)
+                        End If
+                    End If
+                    Dim initializedAt As Long = watch.ElapsedMilliseconds
                     If Superseded(serial) Then Return
                     stage = HandlerPreviewFailure.PreviewFailed
                     Dim rect As New PreviewHandlerInterop.RECT(bounds)
                     hr = _handler.SetWindow(_window, rect)
                     If hr >= 0 Then hr = _handler.DoPreview()
                     If hr < 0 Then
-                        UnloadCurrent()
+                        ' 初期化はできたので、表示を終えられたら残す（長いパスの xlsx などで、次の xlsx のために Excel を起動し直さない。04 §8）
+                        UnloadCurrent(keep:=True)
                         Fail(request, stage, hr)
                         Return
                     End If
                     _shownBounds = bounds
                     If Superseded(serial) Then Return
                     _shown = request
-                    AppServices.Log.Write(LogLevel.Info, String.Format("プレビューハンドラで表示した（作成 {0} ms・初期化まで {1} ms・表示まで {2} ms）: {3}",
-                                                                      created, initialized, watch.ElapsedMilliseconds, request.Path))
+                    AppServices.Log.Write(LogLevel.Info, String.Format("プレビューハンドラで表示した（{0}作成 {1} ms・初期化まで {2} ms・表示まで {3} ms）: {4}",
+                                                                      If(reused, "使い回し・", ""), createdAt, initializedAt, watch.ElapsedMilliseconds, request.Path))
                     _report(Me, New PreviewHandlerResult(request.Version, request.Path, Nothing, 0))
                 Catch ex As Exception When TypeOf ex Is COMException OrElse TypeOf ex Is InvalidComObjectException OrElse TypeOf ex Is InvalidCastException
                     ' ハンドラのプロセスが落ちた・切れたなど（PreserveSig でない呼び出し〔型の確かめ〕から来る）
-                    UnloadCurrent()
+                    _handlerReusable = False
+                    UnloadCurrent(keep:=False)
                     Fail(request, stage, ex.HResult)
                 Catch ex As Exception
                     ' 想定外（記録して、表示できなかったと知らせる。スレッドは続ける）
                     AppServices.Log.Write(LogLevel.Error, "プレビューハンドラで表示する途中で、想定外の失敗をした: " & request.Path, ex)
-                    UnloadCurrent()
+                    _handlerReusable = False
+                    UnloadCurrent(keep:=False)
                     Fail(request, stage, ex.HResult)
                 Finally
                     MarkBusy(False)
@@ -546,35 +728,57 @@ Namespace Platform
                 End Try
                 If unexpected Then
                     Dim current As HandlerRequest = _shown
-                    UnloadCurrent()
+                    _handlerReusable = False
+                    UnloadCurrent(keep:=False)
                     If current IsNot Nothing Then _report(Me, New PreviewHandlerResult(current.Version, current.Path, HandlerPreviewFailure.PreviewFailed, hr))
                     Return
                 End If
                 If hr >= 0 Then Return
                 AppServices.Log.Write(LogLevel.Info, "プレビューハンドラの大きさを変えられなかった（0x" & hr.ToString("X8") & "）")
-                Select Case hr
-                    Case RPC_E_SERVER_DIED, RPC_E_DISCONNECTED, RPC_E_SERVER_DIED_DNE, CO_E_OBJNOTCONNECTED, RPC_S_SERVER_UNAVAILABLE
-                        Dim shown As HandlerRequest = _shown
-                        UnloadCurrent()
-                        If shown IsNot Nothing Then _report(Me, New PreviewHandlerResult(shown.Version, shown.Path, HandlerPreviewFailure.Ended, hr))
-                End Select
+                If HandlerPreview.IsDisconnected(hr) Then
+                    Dim shown As HandlerRequest = _shown
+                    _handlerReusable = False
+                    UnloadCurrent(keep:=False)
+                    If shown IsNot Nothing Then _report(Me, New PreviewHandlerResult(shown.Version, shown.Path, HandlerPreviewFailure.Ended, hr))
+                End If
             End Sub
 
-            ''' <summary>表示を終えて、ハンドラ・ストリーム・項目を解放する（04 §8 の 4）。ハンドラのプロセスが落ちていても続ける。</summary>
-            Private Sub UnloadCurrent()
+            ''' <summary>
+            ''' 表示を終えて、ハンドラ・ストリーム・項目を解放する（04 §8 の 4）。ハンドラのプロセスが落ちていても続ける。keep なら、ハンドラは解放せずに残す
+            ''' （残す時間が 0 でなく、残してよいハンドラで、表示を終えられたとき。同じ CLSID は 1 つまで。04 §8 の「使い回し」）。
+            ''' </summary>
+            Private Sub UnloadCurrent(keep As Boolean)
                 _shown = Nothing
                 If _handler Is Nothing AndAlso _stream Is Nothing AndAlso _item = IntPtr.Zero Then Return
-                MarkBusy(True)
+                ' Load の途中（初期化し直しが失敗して作り直す前など）から呼ばれたら、Load の呼び出し中の印をそのまま使う
+                Dim marked As Boolean = MarkBusyUnlessBusy()
                 Try
                     If _handler IsNot Nothing Then
                         Dim handler As PreviewHandlerInterop.IPreviewHandler = _handler
+                        Dim clsid As Guid = _handlerClsid
+                        Dim initialized As Boolean = _handlerInitialized
+                        Dim keepIt As Boolean = keep AndAlso _handlerReusable AndAlso HandlerPreview.IsReusableHandler(clsid) AndAlso CurrentKeepAlive() > TimeSpan.Zero AndAlso
+                                                Not _noReuse.Contains(clsid) AndAlso Not _idle.ContainsKey(clsid)
                         _handler = Nothing
+                        _handlerInitialized = False
+                        _handlerReusable = False
+                        ' 表示を最後まで終えられたときだけ残す（想定外の例外が出たら、解放してから外へ出す）
+                        Dim kept As Boolean = False
                         Try
-                            handler.Unload()
+                            ' 初期化する前に頼みが替わったもの（作っただけ）は、表示を終えるものがない
+                            If initialized OrElse Not keepIt Then
+                                Dim hr As Integer = handler.Unload()
+                                If hr < 0 Then keepIt = False
+                            End If
+                            kept = keepIt
                         Catch ex As Exception When TypeOf ex Is COMException OrElse TypeOf ex Is InvalidComObjectException
                             AppServices.Log.Write(LogLevel.Info, "プレビューハンドラの表示を終えられなかった（" & ex.GetType().Name & "）")
                         Finally
-                            Marshal.FinalReleaseComObject(handler)
+                            If kept Then
+                                _idle(clsid) = New IdleHandler(handler)
+                            Else
+                                Marshal.FinalReleaseComObject(handler)
+                            End If
                         End Try
                     End If
                 Finally
@@ -591,7 +795,7 @@ Namespace Platform
                             _item = IntPtr.Zero
                             Marshal.Release(item)
                         End If
-                        MarkBusy(False)
+                        If marked Then MarkBusy(False)
                     End Try
                 End Try
             End Sub

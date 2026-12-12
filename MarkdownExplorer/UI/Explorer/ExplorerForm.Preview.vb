@@ -497,6 +497,8 @@ Partial Class ExplorerForm
         If IsDisposed Then Return
         Dim preview As Core.Settings.PreviewSettings = AppServices.Settings.Preview
         _previewScheduler.Delay = preview.Delay
+        ' 表示を終えたハンドラを残す時間（短くした・ハンドラを使わないようにしたら、残しているものをすぐ解放する。02 §6.2）
+        If _handlerHost IsNot Nothing Then _handlerHost.KeepAlive = Core.Preview.HandlerPreview.KeepAliveFor(preview)
         If Not _previewReady OrElse _previewPage Is Nothing Then Return
         If preview.LoadExternalImages <> _previewExternalImages Then
             _previewExternalImages = preview.LoadExternalImages
