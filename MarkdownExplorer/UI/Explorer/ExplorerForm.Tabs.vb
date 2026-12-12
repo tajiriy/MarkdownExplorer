@@ -104,10 +104,10 @@ Partial Public Class ExplorerForm
     ''' <summary>
     ''' ペイン pane の場所（表示中のフォルダ。検索結果・候補表示のときは下のフォルダ）。タブを出し直している途中（<see cref="BlankPane"/>。一覧は空）は、
     ''' そのペインの履歴の今の項目（新しいタブ・新しいウィンドウ・ペインを増やすときのフォルダ、アドレスバーと題、F5・上へ・ピン留め・ターミナル・パスの
-    ''' コピー・検索の範囲もこれを使う。07 §1 の 432。M4-184）。
+    ''' コピー・検索の範囲もこれを使う。07 §1 の 432。M4-184）。隠したペイン（今のタブで見えていない位置。状態がない）は、手放した表示の場所（空）。
     ''' </summary>
     Private Function PaneFolder(pane As ExplorerPane) As String
-        If Not pane.TabShown AndAlso PaneTabOf(pane).History.Index >= 0 Then Return PaneTabOf(pane).History.Current.Path
+        If Not pane.TabShown AndAlso PositionOf(pane) < CurrentTab.Panes.Count AndAlso PaneTabOf(pane).History.Index >= 0 Then Return PaneTabOf(pane).History.Current.Path
         Return pane.Contents.Path
     End Function
 
@@ -341,8 +341,8 @@ Partial Public Class ExplorerForm
         ' zip の中らしい場所（名前が .zip の要素がある）なら、zip の中として扱う（読めていないので、ファイルに触れずに名前で決める。zip の中で使えない
         ' 操作を、シェル・OS に渡さないため。02 §5.6。M4-106）
         pane.Archive = Core.Archives.ArchivePath.TrySplit(entry.Path, Function(candidate) True)
+        If pane.ArchiveCatalog IsNot Nothing Then ReleaseZipSearchIndexOf(pane.ArchiveCatalog)
         pane.ArchiveCatalog = Nothing
-        ReleaseZipSearchIndex(Nothing)
         ' 出し終えたとしてから出す（見出しの「（読み込み中）」を消す）
         pane.TabShown = True
         ShowContents(pane, New FolderContents(entry.Path, New List(Of FileEntry)()), keepMessage:=True)
@@ -356,6 +356,7 @@ Partial Public Class ExplorerForm
     ''' <summary>
     ''' 出し直している途中のペイン pane（タブの表示を出し終えていない）の読み込みが失敗した（出し終える前にほかの場所へ移り、そこを読み込めなかったなど）。
     ''' タブを読み込めなかったときと同じく、履歴の今の項目の空の一覧を出して、出し終えたとする（フォーカスは替えない。07 §1 の 432。M4-184）。
+    ''' 離れる前の条件では検索し直さない（ほかの場所へ移ったのは利用者が新しく選んだことなので、そちらを先にする。読み込めたときも同じ。M4-186）。
     ''' </summary>
     Private Sub ShowUnshownPane(pane As ExplorerPane)
         If pane.TabShown OrElse Not VisiblePanes.Contains(pane) OrElse PaneTabOf(pane).History.Index < 0 Then Return

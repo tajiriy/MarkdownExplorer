@@ -122,15 +122,10 @@ Partial Public Class ExplorerForm
     End Function
 
     ''' <summary>
-    ''' 表示中の zip の目録が catalog（zip の外なら Nothing）に替わった。ほかの目録から作った索引なら手放す（zip を離れた後や読み直した後に、前の索引を
-    ''' 次に探すまで持ち続けない）。UI スレッドで呼ぶ（作業のスレッドの待ち合わせは取らない。その間に作り終えた索引は、次に探すときに替わる）。
+    ''' zip の中の名前の索引が目録 catalog から作ったものなら手放す（その目録を出していたペインが、zip を離れた・読み直した・隠れた。zip の目録を手放した
+    ''' 後に、その索引を次に探すまで持ち続けない。ほかのペインの zip の索引は残す。M4-183・M4-186）。UI スレッドで呼ぶ（作業のスレッドの待ち合わせは
+    ''' 取らない。その間に作り終えた索引は、次に探すときに替わる）。
     ''' </summary>
-    Private Sub ReleaseZipSearchIndex(catalog As ZipCatalog)
-        Dim cached As Tuple(Of ZipCatalog, Boolean, NameIndex) = Volatile.Read(_zipSearchIndex)
-        If cached IsNot Nothing AndAlso cached.Item1 IsNot catalog Then Interlocked.CompareExchange(Of Tuple(Of ZipCatalog, Boolean, NameIndex))(_zipSearchIndex, Nothing, cached)
-    End Sub
-
-    ''' <summary>zip の中の名前の索引が目録 catalog から作ったものなら手放す（その目録を出していたペインを隠した。M4-183）。UI スレッドで呼ぶ。</summary>
     Private Sub ReleaseZipSearchIndexOf(catalog As ZipCatalog)
         Dim cached As Tuple(Of ZipCatalog, Boolean, NameIndex) = Volatile.Read(_zipSearchIndex)
         If cached IsNot Nothing AndAlso cached.Item1 Is catalog Then Interlocked.CompareExchange(Of Tuple(Of ZipCatalog, Boolean, NameIndex))(_zipSearchIndex, Nothing, cached)

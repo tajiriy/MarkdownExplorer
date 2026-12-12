@@ -877,9 +877,10 @@ Public Class ExplorerForm
         ' zip の中の場所は、一覧と一緒に替える（ほかの zip・ふだんのフォルダから入ったかで、利用を数えるかと一覧に出さない項目の知らせを決める。M4-106。
         ' 出し直している途中の zip の中らしい場所は、名前で決めただけなので、そこから入ったとはしない。M4-184）
         Dim previousZip As String = If(pane.Archive Is Nothing OrElse Not wasShown, Nothing, pane.Archive.ZipPath)
+        ' zip の中の名前の索引が、このペインの前の目録から作ったものなら手放す（ほかのペインの zip の索引は残す。M4-186）
+        If pane.ArchiveCatalog IsNot Nothing AndAlso pane.ArchiveCatalog IsNot location.Catalog Then ReleaseZipSearchIndexOf(pane.ArchiveCatalog)
         pane.Archive = location.Archive
         pane.ArchiveCatalog = location.Catalog
-        ReleaseZipSearchIndex(pane.ArchiveCatalog)
         Dim enteredZip As Boolean = pane.Archive IsNot Nothing AndAlso Not String.Equals(previousZip, pane.Archive.ZipPath, StringComparison.OrdinalIgnoreCase)
         ' 移ったら（読み直しでなければ）出し終えたとする（見出しの「（読み込み中）」は、出すときに消す。M4-184）
         If Not request.Refresh Then pane.TabShown = True

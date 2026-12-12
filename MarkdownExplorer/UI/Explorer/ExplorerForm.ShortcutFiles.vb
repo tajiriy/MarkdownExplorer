@@ -215,7 +215,7 @@ Partial Public Class ExplorerForm
         Dim pane As ExplorerPane = ActivePane
         Dim folder As String = FolderPath.Normalize(pane.Contents.Path)
         If Not pane.TabShown Then Return
-        If ActivePane.IsShowingResults OrElse InZipView(ActivePane) OrElse folder Is Nothing Then
+        If pane.IsShowingResults OrElse InZipView(pane) OrElse folder Is Nothing Then
             MessageLabel.Text = "ここにはショートカットを作れません"
             Return
         End If
@@ -268,9 +268,11 @@ Partial Public Class ExplorerForm
         ' 待っている間にウィンドウの状態が変わっていることがある。想定外の例外は記録して、Async Sub の外へ出さない
         Try
             ReflectInIndex({folder})
-            If IsDisposed OrElse ActivePane.IsShowingResults OrElse InZipView(ActivePane) OrElse IsRenaming() OrElse ActivePane.FolderWatcher IsNot Nothing OrElse
-               Not String.Equals(ActivePane.Contents.Path, folder, StringComparison.OrdinalIgnoreCase) Then Return
-            LoadFolder(ActivePane, New FolderLoad(folder) With {.Refresh = True})
+            If IsDisposed Then Return
+            Dim shown As ExplorerPane = ShownPaneOr(pane)
+            If shown.IsShowingResults OrElse InZipView(shown) OrElse IsRenaming() OrElse shown.FolderWatcher IsNot Nothing OrElse
+               Not String.Equals(shown.Contents.Path, folder, StringComparison.OrdinalIgnoreCase) Then Return
+            LoadFolder(shown, New FolderLoad(folder) With {.Refresh = True})
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Warning, "ショートカットのウィザードの後の反映に失敗した: " & folder, ex)
         End Try

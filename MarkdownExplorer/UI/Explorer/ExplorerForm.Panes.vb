@@ -232,7 +232,8 @@ Partial Public Class ExplorerForm
     Private Sub ClearPaneDisplay(pane As ExplorerPane)
         pane.SortVersion += 1
         pane.RefreshPending = False
-        pane.SnippetWanted.Clear()
+        ' 作っている抜粋がこのペインのものなら、それもやめる（M4-186）
+        CancelSnippets(pane)
         pane.PendingSearchView = Nothing
         pane.SelectAfterReload = Nothing
         If pane.List.VirtualListSize > 0 Then
