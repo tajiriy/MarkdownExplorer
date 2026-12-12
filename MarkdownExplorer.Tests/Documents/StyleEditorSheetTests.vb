@@ -220,10 +220,13 @@ Public Class StyleEditorSheetTests
             "@media (min-width: 100px) { .markdown-body { line-height: 3; } }" & vbLf &
             ".markdown-body h2 { & span { color: red; } font-size: 2em; }" & vbLf &
             "stray }" & vbLf &
+            "}" & vbLf &
+            "@media (prefers-color-scheme: dark) { broken }" & vbLf &
             EndMark
         Dim read As StyleEditorRead = StyleEditorSheet.Read(css)
-        ' margin・!important・h7・big・@import・@supports・@media（幅）・入れ子・stray（{ のない文字）・余った }
-        Assert.AreEqual(10, read.Unhandled)
+        ' margin・!important・h7・big・@import・@supports・@media（幅）・入れ子・stray（{ のない文字。続く } とで 1 つ）・余った }・
+        ' 配色の @media の中の broken（} は @media を閉じる）
+        Assert.AreEqual(11, read.Unhandled)
         Assert.AreEqual(2D, read.Values.GetNumber(Item("body.lineHeight")).Value)
         Assert.AreEqual(2D, read.Values.GetNumber(Item("h2.size")).Value)
         Assert.AreEqual(2, read.Values.Count)

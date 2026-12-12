@@ -28,7 +28,12 @@ Friend NotInheritable Class UserStyleCommands
         If name Is Nothing Then Return Nothing
         ' 先に読み直す（スタイルエディタで開けなくても、作ったものは一覧に出す）
         Await AppServices.UserStyles.RefreshAsync(rewatch:=True)
-        Await StyleEditorForm.OpenAsync(owner, folder, name)
+        Try
+            Await StyleEditorForm.OpenAsync(owner, folder, name)
+        Catch ex As Exception
+            ' 想定外（記録する。作ったものは返して、呼んだ側が選べるようにする）
+            AppServices.Log.Write(LogLevel.Error, "独自スタイルを作った後に、スタイルエディタで開けなかった: " & name, ex)
+        End Try
         Return name
     End Function
 

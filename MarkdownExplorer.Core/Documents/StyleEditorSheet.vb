@@ -372,8 +372,10 @@ Namespace Documents
                         Return
                     End If
                     If terminator = "}"c Then
-                        ' { のない文字（壊れた規則）。} は次に読む
+                        ' { のない文字（壊れた規則。1 つと数える）。@media の中なら、} はその @media を閉じるものなので次に読む。いちばん外なら、
+                        ' } もこの壊れた規則の一部として読み飛ばす（余った } として、もう 1 つ数えない）
                         Unhandled += 1
+                        If Not inMedia Then _position += 1
                         Continue Do
                     End If
                     _position += 1
