@@ -60,9 +60,13 @@ Public Class FullTextChangePlannerTests
     End Sub
 
     Private Function PlanFor(index As NameIndex, ParamArray paths As String()) As FullTextPlan
-        Dim facts As List(Of FullTextChangeFacts) = FullTextChangePlanner.Gather(index, paths, Target())
+        Return PlanFor(index, Target(), paths)
+    End Function
+
+    Private Function PlanFor(index As NameIndex, rule As FullTextTarget, ParamArray paths As String()) As FullTextPlan
+        Dim facts As List(Of FullTextChangeFacts) = FullTextChangePlanner.Gather(index, paths, rule)
         Using connection As SqliteConnection = _database.OpenConnection()
-            Dim plan As FullTextPlan = FullTextChangePlanner.Plan(connection, facts, Target())
+            Dim plan As FullTextPlan = FullTextChangePlanner.Plan(connection, facts, rule)
             FullTextChangePlanner.Apply(connection, plan)
             Return plan
         End Using
@@ -110,6 +114,45 @@ Public Class FullTextChangePlannerTests
         Assert.IsTrue(rule.Includes("a.md", EntryFlags.None, FullTextTarget.MaxBytes, RootId), "2MB ちょうどは取り込む")
         Assert.IsFalse(rule.Includes("a.md", EntryFlags.Directory, 0, RootId), "フォルダ")
         Assert.IsFalse(New FullTextTarget({".md"}, Array.Empty(Of UShort)()).HasRoots)
+    End Sub
+
+    ''' <summary>
+    ''' 未接続のルート（取り込みを止めたルート）の文書は、取り込みに積まず（待ち行列からも外す）、取り込み済みの文書は変わっていても残す。つながったら
+    ''' 取り込む（02 §3.9。07 §1 の 433。M4-180）。
+    ''' </summary>
+    <TestMethod>
+    Public Sub KeepsButDoesNotIngestDocumentsOfPausedRoots()
+        AddDocument("D:\docs\sub\b.md", 20, 999)
+        Dim paused As New FullTextTarget({".md", ".markdown"}, {RootId}, {RootId})
+        Dim plan As FullTextPlan = PlanFor(NewIndex(), paused, RootPath)
+        Assert.AreEqual(0, plan.Ingests.Count, "読めないので取り込まない")
+        Assert.AreEqual(0, plan.Deletions.Count, "取り込み済みの文書は、変わっていても消さない")
+        CollectionAssert.IsSubsetOf({"D:\docs\a.md", "D:\docs\sub\b.md"}, plan.Excluded.ToArray(), "積んであれば外す")
+        CollectionAssert.AreEqual({"D:\docs\sub\b.md"}, DocumentPaths())
+        Assert.IsTrue(paused.IsPaused(RootId))
+        Assert.IsFalse(paused.IsPaused(OtherRootId))
+        Assert.IsTrue(paused.Includes("a.md", EntryFlags.None, 10, RootId), "対象ではある（検索の範囲は変えない）")
+        Assert.IsFalse(paused.ShouldIngest("a.md", EntryFlags.None, 10, RootId))
+        Assert.IsTrue(Target().ShouldIngest("a.md", EntryFlags.None, 10, RootId))
+
+        Dim reconnected As FullTextPlan = PlanFor(NewIndex(), RootPath)
+        CollectionAssert.AreEqual({"D:\docs\a.md", "D:\docs\sub\b.md"}, IngestPaths(reconnected), "つながったら取り込む")
+    End Sub
+
+    ''' <summary>
+    ''' 未接続のルートでも、大文字小文字だけが変わった文書は表記を合わせ、取り込む対象でない文書（2MB を超えた）は、つながっているときと同じく消す
+    ''' （止めるのは取り込みだけ。M4-180 のタスクのレビュー）。
+    ''' </summary>
+    <TestMethod>
+    Public Sub PausedRootsStillFollowCaseAndDropNonTargets()
+        AddDocument("D:\DOCS\A.MD", 10, 100)
+        AddDocument("D:\docs\big.md", 3L * 1024 * 1024, 400)
+        Dim paused As New FullTextTarget({".md", ".markdown"}, {RootId}, {RootId})
+        Dim plan As FullTextPlan = PlanFor(NewIndex(), paused, RootPath)
+        Assert.AreEqual(0, plan.Ingests.Count)
+        Assert.AreEqual("D:\docs\a.md", plan.Renames.Single().Item2)
+        Assert.AreEqual("D:\docs\big.md", plan.Deletions.Single().Path)
+        CollectionAssert.AreEqual({"D:\docs\a.md"}, DocumentPaths())
     End Sub
 
     ''' <summary>取り込み済みで大きさと更新日時が同じなら、何もしない。違えば取り込み直す（文書は消さずに、取り込むときに置き換える）。</summary>

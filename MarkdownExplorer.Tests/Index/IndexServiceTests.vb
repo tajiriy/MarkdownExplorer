@@ -531,21 +531,33 @@ Public Class IndexServiceTests
         End Using
     End Sub
 
-    ''' <summary>未接続（フォルダがないときも）のルートの番号を返す（検索結果のグレー表示。02 §2.7、M1-90）。つながったら外れる。</summary>
+    ''' <summary>
+    ''' 未接続（フォルダがないときも）のルートの番号を返す（検索結果のグレー表示。02 §2.7、M1-90）。つながったら外れる。接続の状態が変わったら知らせる
+    ''' （本文索引の突き合わせ。M4-180）。
+    ''' </summary>
     <TestMethod>
     Public Sub ReportsUnavailableRootIds()
         Using fixture As New Fixture()
             Dim service As IndexService = fixture.Restart()
+            Dim changes As Integer = 0
+            AddHandler service.RootConnectionChanged, Sub(sender, e) Threading.Interlocked.Increment(changes)
             Assert.AreEqual(0, service.GetUnavailableRootIds().Count)
             Dim nasId As UShort = service.Store.Read(Function(index) index.GetRootId(index.FindPath("\\nas\share")))
             Dim dataId As UShort = service.Store.Read(Function(index) index.GetRootId(index.FindPath("C:\data")))
             Assert.AreNotEqual(nasId, dataId)
+            ' 状態を変えるたびに知らせる（起動の接続の確かめが別に知らせることがあるので、増えたかを見る）
+            Dim before As Integer = Threading.Volatile.Read(changes)
             service.Connections.MarkUnavailable(fixture.Nas, RootConnectionState.Disconnected)
             CollectionAssert.AreEquivalent({nasId}, service.GetUnavailableRootIds().ToArray())
+            Assert.IsTrue(Threading.Volatile.Read(changes) > before, "未接続になったら知らせる")
+            before = Threading.Volatile.Read(changes)
             service.Connections.MarkUnavailable(fixture.Data, RootConnectionState.Missing)
             CollectionAssert.AreEquivalent({nasId, dataId}, service.GetUnavailableRootIds().ToArray())
+            Assert.IsTrue(Threading.Volatile.Read(changes) > before, "フォルダがなくなったら知らせる")
+            before = Threading.Volatile.Read(changes)
             service.Connections.MarkConnected(fixture.Nas)
             CollectionAssert.AreEquivalent({dataId}, service.GetUnavailableRootIds().ToArray())
+            Assert.IsTrue(Threading.Volatile.Read(changes) > before, "つながったら知らせる")
         End Using
     End Sub
 

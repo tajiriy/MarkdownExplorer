@@ -36,19 +36,19 @@ Partial Public Class ExplorerForm
     ''' （zip を読み直さない。zip が変わっていれば、結果をやめたときに一覧を読み直す）から作った名前索引で、名前検索と同じ照合・並び・あいまい一致で絞る。
     ''' 利用実績・ピンの写しは使わない（zip の中の項目は数えない）。目録を読めていなければ、探さずに知らせる。text は検索ボックスの文字、query は解析したもの。
     ''' </summary>
-    Private Async Sub RunZipSearch(text As String, query As SearchQuery, scope As SearchScope)
-        CancelSearches()
+    Private Async Sub RunZipSearch(pane As ExplorerPane, text As String, query As SearchQuery, scope As SearchScope)
+        CancelSearches(pane)
         _searchWaitingForIndex = False
-        Dim folder As ArchivePath = _pane.Archive
-        Dim catalog As ZipCatalog = _pane.ArchiveCatalog
+        Dim folder As ArchivePath = pane.Archive
+        Dim catalog As ZipCatalog = pane.ArchiveCatalog
         If folder Is Nothing OrElse catalog Is Nothing Then
             _searchPending = False
             _openWhenReady = False
-            ShowListMessage("zip の中を読めていないので、探せません（F5 で読み直せます）")
+            ShowListMessage(pane, "zip の中を読めていないので、探せません（F5 で読み直せます）")
             Return
         End If
         Dim options As New SearchOptions With {.Mode = _searchMode, .MarkdownExtensions = AppServices.Settings.General.MarkdownExtensions.ToArray(),
-                                               .SortColumn = _pane.ResultSortBy, .SortDescending = _pane.ResultSortDescending,
+                                               .SortColumn = pane.ResultSortBy, .SortDescending = pane.ResultSortDescending,
                                                .ScopePath = folder.FullPath, .ScopeChildrenOnly = scope = SearchScope.Children,
                                                .Fuzzy = AppServices.Settings.Search.FuzzySearch, .FullPath = FullPathMode,
                                                .Limit = AppServices.Settings.Search.ResultLimit}
@@ -78,10 +78,10 @@ Partial Public Class ExplorerForm
             If presentation Is Nothing Then
                 ' zip のパスが索引の形にならない（来ないはず）
                 _openWhenReady = False
-                ShowListMessage("この zip の中は探せません")
+                ShowListMessage(pane, "この zip の中は探せません")
                 Return
             End If
-            ShowResults(presentation, watch, text, withoutQuickAccess:=False, inZip:=True)
+            ShowResults(pane, presentation, watch, text, withoutQuickAccess:=False, inZip:=True)
         Catch ex As OperationCanceledException
             ' 次の入力・ほかの検索で取り消した（次の検索が待ちの印を引き継ぐ）
         Catch ex As SearchPatternException
@@ -122,25 +122,26 @@ Partial Public Class ExplorerForm
     End Function
 
     ''' <summary>
-    ''' 表示中の zip の目録が catalog（zip の外なら Nothing）に替わった。ほかの目録から作った索引なら手放す（zip を離れた後や読み直した後に、前の索引を
-    ''' 次に探すまで持ち続けない）。UI スレッドで呼ぶ（作業のスレッドの待ち合わせは取らない。その間に作り終えた索引は、次に探すときに替わる）。
+    ''' zip の中の名前の索引が目録 catalog から作ったものなら手放す（その目録を出していたペインが、zip を離れた・読み直した・隠れた。zip の目録を手放した
+    ''' 後に、その索引を次に探すまで持ち続けない。ほかのペインの zip の索引は残す。M4-183・M4-186）。UI スレッドで呼ぶ（作業のスレッドの待ち合わせは
+    ''' 取らない。その間に作り終えた索引は、次に探すときに替わる）。
     ''' </summary>
-    Private Sub ReleaseZipSearchIndex(catalog As ZipCatalog)
+    Private Sub ReleaseZipSearchIndexOf(catalog As ZipCatalog)
         Dim cached As Tuple(Of ZipCatalog, Boolean, NameIndex) = Volatile.Read(_zipSearchIndex)
-        If cached IsNot Nothing AndAlso cached.Item1 IsNot catalog Then Interlocked.CompareExchange(Of Tuple(Of ZipCatalog, Boolean, NameIndex))(_zipSearchIndex, Nothing, cached)
+        If cached IsNot Nothing AndAlso cached.Item1 Is catalog Then Interlocked.CompareExchange(Of Tuple(Of ZipCatalog, Boolean, NameIndex))(_zipSearchIndex, Nothing, cached)
     End Sub
 
     ''' <summary>検索結果の行 row が、表示中の zip の中の項目か（zip の中で名前を探した結果の行。M4-112）。見出しの行は False。</summary>
-    Private Function IsZipResultRow(row As SearchResultRow) As Boolean
-        Return row IsNot Nothing AndAlso row.Kind = SearchRowKind.Item AndAlso IsZipInnerPath(row.FullPath)
+    Private Function IsZipResultRow(pane As ExplorerPane, row As SearchResultRow) As Boolean
+        Return row IsNot Nothing AndAlso row.Kind = SearchRowKind.Item AndAlso IsZipInnerPath(pane, row.FullPath)
     End Function
 
     ''' <summary>検索結果を出していて、選んでいる行に zip の中の項目があるか（シェル・OS・索引に渡す操作を断るため。M4-112）。</summary>
     Private ReadOnly Property ZipResultsSelected As Boolean
         Get
-            If Not IsShowingResults OrElse _pane.Archive Is Nothing Then Return False
-            For Each index As Integer In ItemList.SelectedIndices
-                If index < _pane.ResultRows.Count AndAlso IsZipResultRow(_pane.ResultRows(index)) Then Return True
+            If Not ActivePane.IsShowingResults OrElse ActivePane.Archive Is Nothing Then Return False
+            For Each index As Integer In ActivePane.List.SelectedIndices
+                If index < ActivePane.ResultRows.Count AndAlso IsZipResultRow(ActivePane, ActivePane.ResultRows(index)) Then Return True
             Next
             Return False
         End Get

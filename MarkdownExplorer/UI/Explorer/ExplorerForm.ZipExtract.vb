@@ -28,6 +28,8 @@ Partial Public Class ExplorerForm
         End If
         Dim folder As String = FolderPath.GetParent(zipPath)
         If folder Is Nothing Then Return
+        ' 展開した項目を選ぶのは、始めたペイン（見えていなければアクティブなペイン。04 §3）
+        Dim pane As ExplorerPane = ActivePane
         Dim zipName As String = FolderPath.GetName(zipPath)
         Dim job As New ZipJob("展開しています（" & zipName & "）")
         Dim created As String = Nothing
@@ -95,10 +97,11 @@ Partial Public Class ExplorerForm
         Dim notice As String = ZipExpander.SkipNotice(plan)
         MessageLabel.Text = "「" & name & "」に展開しました" & If(notice Is Nothing, "", "。" & notice)
         ' ほかの場所へ移った・検索結果・zip の中を出しているとき、取り消した（閉じようとした）が書き終えていたときは選ばない（02 §5.6）
-        If job.Cancellation.IsCancellationRequested OrElse IsShowingResults OrElse IsInZip OrElse
-           Not String.Equals(CurrentFolder, folder, StringComparison.OrdinalIgnoreCase) Then Return
-        _pane.SelectAfterReload = New ReloadSelection(folder, name, rename:=False)
-        LoadFolder(folder, -1, Nothing, refresh:=True)
+        Dim shown As ExplorerPane = ShownPaneOr(pane)
+        If job.Cancellation.IsCancellationRequested OrElse shown.IsShowingResults OrElse IsInZip(shown) OrElse
+           Not String.Equals(shown.Contents.Path, folder, StringComparison.OrdinalIgnoreCase) Then Return
+        shown.SelectAfterReload = New ReloadSelection(folder, name, rename:=False)
+        LoadFolder(shown, New FolderLoad(folder) With {.Refresh = True})
     End Sub
 
     ''' <summary>
@@ -108,15 +111,15 @@ Partial Public Class ExplorerForm
     ''' zip の中の項目（M4-112）は、別々のフォルダにあっても、それぞれの名前で取り出す（同じ名前の 2 つ目は取り出さず、知らせる）。
     ''' </summary>
     Private Async Sub CopyZipSelection()
-        If IsDisposed OrElse Not (InZipView OrElse ZipResultsSelected) Then Return
+        If IsDisposed OrElse Not (InZipView(ActivePane) OrElse ZipResultsSelected) Then Return
         If FileOperationBusy() Then
             MessageLabel.Text = "ほかのファイル操作の途中なので、コピーしませんでした"
             Return
         End If
-        Dim location As ArchivePath = _pane.Archive
+        Dim location As ArchivePath = ActivePane.Archive
         ' 選んだ項目の zip の中のパス（フォルダとその中の項目を一緒に選んだときは、フォルダだけ）
         Dim innerPaths As List(Of String) = FolderPath.RemoveNested(SelectedItemsForPin().Select(Function(item) item.Item1)).
-            Select(Function(path) ArchiveLocationOf(path)).Where(Function(item) item IsNot Nothing AndAlso Not item.IsRoot).Select(Function(item) item.InnerPath).ToList()
+            Select(Function(path) ArchiveLocationOf(ActivePane, path)).Where(Function(item) item IsNot Nothing AndAlso Not item.IsRoot).Select(Function(item) item.InnerPath).ToList()
         Dim runTemp As String = AppServices.RunTempFolder
         If innerPaths.Count = 0 OrElse runTemp Is Nothing Then Return
         Dim sequence As UInteger = FileClipboard.SequenceNumber()

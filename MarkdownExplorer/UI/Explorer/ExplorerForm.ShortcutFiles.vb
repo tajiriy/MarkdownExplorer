@@ -25,17 +25,17 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private Sub CreateShortcutsForSelection()
         If IsDisposed Then Return
-        If InZipView OrElse ZipResultsSelected Then
+        If InZipView(ActivePane) OrElse ZipResultsSelected Then
             MessageLabel.Text = ZipUnavailableNotice
             Return
         End If
         Dim paths As List(Of String) = SelectedItemsForOperation()
-        Dim items As List(Of Tuple(Of String, Boolean)) = If(ItemList.SelectedIndices.Count = 0, New List(Of Tuple(Of String, Boolean))(), SelectedItemsForPin())
+        Dim items As List(Of Tuple(Of String, Boolean)) = If(ActivePane.List.SelectedIndices.Count = 0, New List(Of Tuple(Of String, Boolean))(), SelectedItemsForPin())
         If Not IsSameParentSelection(paths, items.Select(Function(item) item.Item1).ToList()) Then
             MessageLabel.Text = "ショートカットを作れるのは、同じフォルダの項目だけです"
             Return
         End If
-        CreateShortcuts(items.Select(Function(item) New ShortcutSource(item.Item1, item.Item2)).ToList(), FolderPath.GetParent(paths(0)), offerDesktop:=True)
+        CreateShortcuts(ActivePane, items.Select(Function(item) New ShortcutSource(item.Item1, item.Item2)).ToList(), FolderPath.GetParent(paths(0)), offerDesktop:=True)
     End Sub
 
     ''' <summary>
@@ -46,7 +46,7 @@ Partial Public Class ExplorerForm
     ''' 索引に反映し、知らせ、同じフォルダを表示していれば作ったショートカットを選ぶ（名前の編集は始めない。07 §1 の 359）。作っている間に閉じようとしたら、
     ''' 作っている項目を終えてから（残りは作らずに）閉じ直す。
     ''' </summary>
-    Private Async Sub CreateShortcuts(sources As List(Of ShortcutSource), folder As String, offerDesktop As Boolean)
+    Private Async Sub CreateShortcuts(pane As ExplorerPane, sources As List(Of ShortcutSource), folder As String, offerDesktop As Boolean)
         If IsDisposed OrElse sources.Count = 0 Then Return
         If FileOperationBusy() Then
             MessageLabel.Text = "ほかのファイル操作の途中なので、ショートカットを作りませんでした"
@@ -117,7 +117,7 @@ Partial Public Class ExplorerForm
         End Try
         If result Is Nothing Then Return
         Try
-            ReportShortcuts(result, target, onDesktop, declined, closing)
+            ReportShortcuts(pane, result, target, onDesktop, declined, closing)
         Catch ex As Exception
             ' 知らせ・読み直しの失敗（作ったものはディスクにある。記録して知らせる。Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Error, "ショートカットを作った後の知らせ・読み直しで想定外のエラー: " & target, ex)
@@ -159,7 +159,7 @@ Partial Public Class ExplorerForm
     ''' デスクトップに回すかで「いいえ」を選んだか、closing は閉じるので取り消したか（知らせず、選ばない）。同じフォルダを表示していれば（検索結果・候補の
     ''' 表示・デスクトップに作ったときを除く）、読み直して作ったショートカットをすべて選ぶ。
     ''' </summary>
-    Private Sub ReportShortcuts(result As ShortcutCreation, target As String, onDesktop As Boolean, declined As Boolean, closing As Boolean)
+    Private Sub ReportShortcuts(pane As ExplorerPane, result As ShortcutCreation, target As String, onDesktop As Boolean, declined As Boolean, closing As Boolean)
         ' ウィンドウを閉じていても、作ったものは索引に反映する（監視していないルートでも。02 §2.5）
         If result.Created.Count > 0 Then
             ReflectInIndex({target})
@@ -192,11 +192,11 @@ Partial Public Class ExplorerForm
                                            result.Created.Count.ToString("N0", Globalization.CultureInfo.CurrentCulture) & " 個のショートカット") & "を作りました"
         End If
         ' 同じフォルダを表示していれば、読み直して選ぶ（名前の編集は始めない。監視していても、知らせを待たずに読み直す）
-        If result.Created.Count = 0 OrElse onDesktop OrElse IsShowingResults OrElse InZipView OrElse
-           Not String.Equals(CurrentFolder, target, StringComparison.OrdinalIgnoreCase) Then Return
-        _pane.SelectAfterReload = New ReloadSelection(target, result.Created.Select(Function(path) IO.Path.GetFileName(path)).ToList(), rename:=False)
-        ItemList.Focus()
-        LoadFolder(target, -1, Nothing, refresh:=True)
+        If result.Created.Count = 0 OrElse onDesktop OrElse pane.IsShowingResults OrElse InZipView(pane) OrElse
+           Not String.Equals(pane.Contents.Path, target, StringComparison.OrdinalIgnoreCase) Then Return
+        pane.SelectAfterReload = New ReloadSelection(target, result.Created.Select(Function(path) IO.Path.GetFileName(path)).ToList(), rename:=False)
+        pane.List.Focus()
+        LoadFolder(pane, New FolderLoad(target) With {.Refresh = True})
     End Sub
 
     ''' <summary>
@@ -211,8 +211,11 @@ Partial Public Class ExplorerForm
             MessageLabel.Text = "ほかのファイル操作の途中なので、ショートカットを作りませんでした"
             Return
         End If
-        Dim folder As String = FolderPath.Normalize(CurrentFolder)
-        If IsShowingResults OrElse InZipView OrElse folder Is Nothing Then
+        ' 置いたファイルを出すのは、始めたペイン（見えていなければアクティブなペイン。04 §3）
+        Dim pane As ExplorerPane = ActivePane
+        Dim folder As String = FolderPath.Normalize(pane.Contents.Path)
+        If Not pane.TabShown Then Return
+        If pane.IsShowingResults OrElse InZipView(pane) OrElse folder Is Nothing Then
             MessageLabel.Text = "ここにはショートカットを作れません"
             Return
         End If
@@ -253,7 +256,7 @@ Partial Public Class ExplorerForm
         If Not IsDisposed Then
             MessageLabel.Text = "ショートカットの作成ウィザードを出しました"
             ' 置いたファイルを一覧に出す（監視していれば、知らせで出る）
-            AfterFileOperation(New List(Of String) From {wizard.PlaceholderPath})
+            AfterFileOperation(ShownPaneOr(pane), New List(Of String) From {wizard.PlaceholderPath})
         End If
         ' ウィザードが閉じるのを待つ（このウィンドウを閉じても待つ。アプリが終わるときは待たない。02 §5.4）
         Try
@@ -265,9 +268,11 @@ Partial Public Class ExplorerForm
         ' 待っている間にウィンドウの状態が変わっていることがある。想定外の例外は記録して、Async Sub の外へ出さない
         Try
             ReflectInIndex({folder})
-            If IsDisposed OrElse IsShowingResults OrElse InZipView OrElse IsRenaming() OrElse _pane.FolderWatcher IsNot Nothing OrElse
-               Not String.Equals(CurrentFolder, folder, StringComparison.OrdinalIgnoreCase) Then Return
-            LoadFolder(folder, -1, Nothing, refresh:=True)
+            If IsDisposed Then Return
+            Dim shown As ExplorerPane = ShownPaneOr(pane)
+            If shown.IsShowingResults OrElse InZipView(shown) OrElse IsRenaming() OrElse shown.FolderWatcher IsNot Nothing OrElse
+               Not String.Equals(shown.Contents.Path, folder, StringComparison.OrdinalIgnoreCase) Then Return
+            LoadFolder(shown, New FolderLoad(folder) With {.Refresh = True})
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Warning, "ショートカットのウィザードの後の反映に失敗した: " & folder, ex)
         End Try

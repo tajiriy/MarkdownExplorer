@@ -121,18 +121,18 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private Sub ClickRenamePressing(ByRef m As Message, activating As Boolean)
         CancelClickRename()
-        If IsDisposed OrElse activating OrElse Not ItemList.Focused Then Return
+        If IsDisposed OrElse activating OrElse Not ActivePane.List.Focused Then Return
         If (m.WParam.ToInt64() And (MK_SHIFT Or MK_CONTROL)) <> 0 OrElse (ModifierKeys And Keys.Alt) = Keys.Alt Then Return
-        If _pane.ShowingCandidates OrElse FileOperationBusy() OrElse IsRenaming() OrElse ItemList.SelectedIndices.Count <> 1 Then Return
+        If ActivePane.ShowingCandidates OrElse FileOperationBusy() OrElse IsRenaming() OrElse ActivePane.List.SelectedIndices.Count <> 1 Then Return
         Dim value As Long = m.LParam.ToInt64()
         Dim point As New Point(SignedWord(value And &HFFFFL), SignedWord((value >> 16) And &HFFFFL))
-        Dim hit As ListViewHitTestInfo = ItemList.HitTest(point)
+        Dim hit As ListViewHitTestInfo = ActivePane.List.HitTest(point)
         If hit.Item Is Nothing Then Return
         Dim index As Integer = hit.Item.Index
-        Dim focused As ListViewItem = ItemList.FocusedItem
-        If ItemList.SelectedIndices(0) <> index OrElse focused Is Nothing OrElse focused.Index <> index Then Return
+        Dim focused As ListViewItem = ActivePane.List.FocusedItem
+        If ActivePane.List.SelectedIndices(0) <> index OrElse focused Is Nothing OrElse focused.Index <> index Then Return
         Dim isFolder As Boolean
-        Dim path As String = RenameCandidateAt(index, isFolder)
+        Dim path As String = RenameCandidateAt(ActivePane, index, isFolder)
         If path Is Nothing OrElse Not NameTextBounds(index).Contains(point) Then Return
         _clickRename = New ClickRenameCandidate(index, path, ListContentsIdentity())
     End Sub
@@ -155,19 +155,19 @@ Partial Public Class ExplorerForm
         ClickRenameTimer.Stop()
         Dim candidate As ClickRenameCandidate = _clickRename
         _clickRename = Nothing
-        If candidate Is Nothing OrElse IsDisposed OrElse Not ItemList.Focused OrElse _pane.ShowingCandidates Then Return
+        If candidate Is Nothing OrElse IsDisposed OrElse Not ActivePane.List.Focused OrElse ActivePane.ShowingCandidates Then Return
         If candidate.Contents IsNot ListContentsIdentity() Then Return
-        If ItemList.SelectedIndices.Count <> 1 OrElse ItemList.SelectedIndices(0) <> candidate.Index Then Return
-        Dim focused As ListViewItem = ItemList.FocusedItem
+        If ActivePane.List.SelectedIndices.Count <> 1 OrElse ActivePane.List.SelectedIndices(0) <> candidate.Index Then Return
+        Dim focused As ListViewItem = ActivePane.List.FocusedItem
         If focused Is Nothing OrElse focused.Index <> candidate.Index Then Return
-        If Not String.Equals(ItemPathAt(candidate.Index), candidate.Path, StringComparison.OrdinalIgnoreCase) Then Return
-        BeginRename()
+        If Not String.Equals(ItemPathAt(ActivePane, candidate.Index), candidate.Path, StringComparison.OrdinalIgnoreCase) Then Return
+        BeginRename(ActivePane)
     End Sub
 
     ''' <summary>一覧に出している中身（フォルダの中身か検索結果の行。中身が替わったかを見るため）。</summary>
     Private Function ListContentsIdentity() As Object
-        If IsShowingResults Then Return _pane.ResultRows
-        Return _pane.Contents
+        If ActivePane.IsShowingResults Then Return ActivePane.ResultRows
+        Return ActivePane.Contents
     End Function
 
     ''' <summary>
@@ -175,16 +175,16 @@ Partial Public Class ExplorerForm
     ''' 同じ配置で、アイコンと名前の右の空白、検索結果の別名の添え書きは含めない。
     ''' </summary>
     Private Function NameTextBounds(index As Integer) As Rectangle
-        Dim row As Rectangle = ItemList.GetItemRect(index, ItemBoundsPortion.Entire)
-        Dim right As Integer = row.X + ItemList.Columns(0).Width - LogicalToDeviceUnits(2)
+        Dim row As Rectangle = ActivePane.List.GetItemRect(index, ItemBoundsPortion.Entire)
+        Dim right As Integer = row.X + ActivePane.List.Columns(0).Width - LogicalToDeviceUnits(2)
         Dim x As Integer = row.X + LogicalToDeviceUnits(4) + SystemInformation.SmallIconSize.Width + LogicalToDeviceUnits(4)
         Dim width As Integer
-        If IsShowingResults Then
-            Dim resultRow As SearchResultRow = _pane.ResultRows(index)
-            width = DrawSegments(Nothing, resultRow.Name, resultRow.NameHighlights, 0, New Rectangle(0, row.Y, Integer.MaxValue, row.Height), Color.Empty, Color.Empty)
+        If ActivePane.IsShowingResults Then
+            Dim resultRow As SearchResultRow = ActivePane.ResultRows(index)
+            width = DrawSegments(ActivePane, Nothing, resultRow.Name, resultRow.NameHighlights, 0, New Rectangle(0, row.Y, Integer.MaxValue, row.Height), Color.Empty, Color.Empty)
         Else
             Const flags As TextFormatFlags = TextFormatFlags.NoPadding Or TextFormatFlags.SingleLine Or TextFormatFlags.NoPrefix
-            width = TextRenderer.MeasureText(_pane.Contents.Entries(index).Name, ItemList.Font, New Size(Integer.MaxValue, row.Height), flags).Width
+            width = TextRenderer.MeasureText(ActivePane.Contents.Entries(index).Name, ActivePane.List.Font, New Size(Integer.MaxValue, row.Height), flags).Width
         End If
         Return New Rectangle(x, row.Y, Math.Max(0, Math.Min(x + width, right) - x), row.Height)
     End Function

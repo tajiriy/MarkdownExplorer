@@ -22,54 +22,50 @@ Partial Public Class ExplorerForm
     ''' 範囲 scope で探せない（zip の中を出していて、範囲が「全体」でない）なら、探さずに一覧に notice を出して True を返す（本文検索。本文索引には zip の中の
     ''' 文書がない。02 §5.6。名前検索は zip の目録から探す。M4-112）。
     ''' </summary>
-    Private Function RefuseScopedSearchInZip(scope As SearchScope, notice As String) As Boolean
-        If scope = SearchScope.All OrElse Not IsInZip Then Return False
-        CancelSearches()
+    Private Function RefuseScopedSearchInZip(pane As ExplorerPane, scope As SearchScope, notice As String) As Boolean
+        If scope = SearchScope.All OrElse Not IsInZip(pane) Then Return False
+        CancelSearches(pane)
         _searchPending = False
         _openWhenReady = False
         _searchWaitingForIndex = False
         _searchWaitingForFullText = False
-        ShowListMessage(notice)
+        ShowListMessage(pane, notice)
         Return True
     End Function
 
     ''' <summary>表示中の場所が zip の中か（検索結果・候補を出していても、その下の場所が zip の中なら True）。</summary>
-    Private ReadOnly Property IsInZip As Boolean
-        Get
-            Return _pane.Archive IsNot Nothing
-        End Get
-    End Property
+    Private Function IsInZip(pane As ExplorerPane) As Boolean
+        Return pane.Archive IsNot Nothing
+    End Function
 
     ''' <summary>一覧に zip の中を出しているか（検索結果・候補の表示ではない）。一覧の項目と表示中の場所は、どれも zip の中のパス。</summary>
-    Private ReadOnly Property InZipView As Boolean
-        Get
-            Return _pane.Archive IsNot Nothing AndAlso Not IsShowingResults
-        End Get
-    End Property
+    Private Function InZipView(pane As ExplorerPane) As Boolean
+        Return pane.Archive IsNot Nothing AndAlso Not pane.IsShowingResults
+    End Function
 
     ''' <summary>
-    ''' 前回のフォルダ・更新の再起動で覚える場所（02 §5.6・§10）: 表示中のフォルダ。zip の中なら、zip のあるフォルダ（zip が変わる・消えると開けないため）。
+    ''' 前回のフォルダ・更新の再起動で覚える場所（02 §5.6・§10）: アクティブなペインの表示中のフォルダ。zip の中なら、zip のあるフォルダ（zip が変わる・消えると
+    ''' 開けないため）。タブを出し直している途中は、履歴の今の項目（<see cref="RestorableFolderAt"/>。M4-184）。
     ''' </summary>
     Friend ReadOnly Property RestorableFolder As String
         Get
-            If _pane.Archive IsNot Nothing Then Return FolderPath.GetParent(_pane.Archive.ZipPath)
-            Return CurrentFolder
+            Return RestorableFolderAt(CurrentTab.ActiveIndex)
         End Get
     End Property
 
     ''' <summary>path が表示中の zip の中の項目か（zip 自身は含まない）。</summary>
-    Private Function IsZipInnerPath(path As String) As Boolean
-        If _pane.Archive Is Nothing OrElse String.IsNullOrEmpty(path) Then Return False
-        Return path.StartsWith(_pane.Archive.ZipPath.TrimEnd("\"c) & "\", StringComparison.OrdinalIgnoreCase)
+    Private Function IsZipInnerPath(pane As ExplorerPane, path As String) As Boolean
+        If pane.Archive Is Nothing OrElse String.IsNullOrEmpty(path) Then Return False
+        Return path.StartsWith(pane.Archive.ZipPath.TrimEnd("\"c) & "\", StringComparison.OrdinalIgnoreCase)
     End Function
 
     ''' <summary>
     ''' path が表示中の zip の中の場所か（isFolder なら zip の根〔zip のパス〕も。zip ファイルそのものを指すとき〔検索結果の行など〕は isFolder が False）。
     ''' シェル・OS・索引には渡せない（04 §15）。
     ''' </summary>
-    Private Function IsZipVirtual(path As String, isFolder As Boolean) As Boolean
-        If IsZipInnerPath(path) Then Return True
-        Return isFolder AndAlso _pane.Archive IsNot Nothing AndAlso String.Equals(path, _pane.Archive.ZipPath, StringComparison.OrdinalIgnoreCase)
+    Private Function IsZipVirtual(pane As ExplorerPane, path As String, isFolder As Boolean) As Boolean
+        If IsZipInnerPath(pane, path) Then Return True
+        Return isFolder AndAlso pane.Archive IsNot Nothing AndAlso String.Equals(path, pane.Archive.ZipPath, StringComparison.OrdinalIgnoreCase)
     End Function
 
     ''' <summary>
@@ -77,7 +73,7 @@ Partial Public Class ExplorerForm
     ''' True（02 §5.6）。
     ''' </summary>
     Private Function RefuseInZipView(Optional notice As String = ZipUnavailableNotice) As Boolean
-        If Not InZipView AndAlso Not ZipResultsSelected Then Return False
+        If Not InZipView(ActivePane) AndAlso Not ZipResultsSelected Then Return False
         MessageLabel.Text = notice
         Return True
     End Function
@@ -109,14 +105,13 @@ Partial Public Class ExplorerForm
     ''' </summary>
     ''' <exception cref="IO.IOException">時間内に読めない（場所が応答しない）・読めない。</exception>
     ''' <exception cref="IO.InvalidDataException">zip として読めない。</exception>
-    Private Async Function LoadLocationAsync(path As String, showHidden As Boolean, token As CancellationToken, allowArchive As Boolean,
+    Private Async Function LoadLocationAsync(pane As ExplorerPane, path As String, showHidden As Boolean, token As CancellationToken, allowArchive As Boolean,
                                              allowDownload As Boolean) As Task(Of LoadedLocation)
         If ArchivePath.ZipCandidates(path).Count = 0 Then
             Dim contents As FolderContents = Await Task.Run(Function() FolderContents.Load(_enumerator, path, showHidden, token))
             Return New LoadedLocation(contents, Nothing, Nothing)
         End If
         ' クラウドのみの zip を読む前の知らせ（作業のスレッドから、UI スレッドへ渡す。読み込みを始めたペインの件数の所に出す。M4-172 のレビュー）
-        Dim pane As ExplorerPane = _pane
         Dim downloading As IProgress(Of String) = New Progress(Of String)(
             Sub(text)
                 If Not token.IsCancellationRequested AndAlso Not IsDisposed Then ShowCount(pane, text)
@@ -151,32 +146,32 @@ Partial Public Class ExplorerForm
     ''' （Shift でも、このメニュー）。zip の中で探した検索結果の行（M4-112）では、1 つなら「場所を開く」を足し、削除・名前の変更は出さない。
     ''' </summary>
     Private Sub ShowZipItemMenu(position As Point)
-        If IsDisposed OrElse IsRenaming() OrElse _showingContextMenu OrElse ItemList.SelectedIndices.Count = 0 Then Return
+        If IsDisposed OrElse IsRenaming() OrElse _showingContextMenu OrElse ActivePane.List.SelectedIndices.Count = 0 Then Return
         Dim selected As List(Of Tuple(Of String, Boolean)) = SelectedItemsForPin()
         If selected.Count = 0 Then Return
-        Dim folder As String = CurrentFolder
+        Dim folder As String = ActivePane.Contents.Path
         ' 検索結果の zip の中の項目（M4-112）: 場所を開くを足し、削除・名前の変更は出さない（zip の中のフォルダで行う）。Ctrl+Enter は場所を開く
-        Dim results As Boolean = IsShowingResults
-        Dim rows As List(Of SearchResultRow) = _pane.ResultRows
+        Dim results As Boolean = ActivePane.IsShowingResults
+        Dim rows As List(Of SearchResultRow) = ActivePane.ResultRows
         Dim elsewhereKey As String = If(results, "", vbTab & "Ctrl+Enter")
         Dim paths As List(Of String) = selected.Select(Function(item) item.Item1).ToList()
         Dim items As New List(Of AppMenuItem)()
         If selected.Count = 1 AndAlso selected(0).Item2 Then
             ' 行の番号は、実行するときに引き直す（メニューを出している間に並びが替わっても、選んでいる項目を開く）
             items.Add(New AppMenuItem("開く" & vbTab & "Enter", AddressOf OpenFocusedSelection))
-            If results Then items.Add(New AppMenuItem("場所を開く" & vbTab & "Ctrl+Enter", Sub() OpenSelectedResult(location:=True)))
-            items.Add(New AppMenuItem("新しいタブで開く" & elsewhereKey, Sub() OpenIndexElsewhere(FocusedSelectedIndex(), newTab:=True)))
-            items.Add(New AppMenuItem("新しいウィンドウで開く", Sub() OpenIndexElsewhere(FocusedSelectedIndex(), newTab:=False)))
+            If results Then items.Add(New AppMenuItem("場所を開く" & vbTab & "Ctrl+Enter", Sub() OpenSelectedResult(ActivePane, location:=True)))
+            items.Add(New AppMenuItem("新しいタブで開く" & elsewhereKey, Sub() OpenIndexElsewhere(FocusedSelectedIndex(ActivePane), newTab:=True)))
+            items.Add(New AppMenuItem("新しいウィンドウで開く", Sub() OpenIndexElsewhere(FocusedSelectedIndex(ActivePane), newTab:=False)))
             items.Add(Nothing)
         ElseIf selected.Count = 1 Then
             ' ファイルは、取り出してから開く（M4-108）
             If IsMarkdownName(FolderPath.GetName(selected(0).Item1)) Then
                 items.Add(New AppMenuItem("ビューワで開く" & vbTab & "Enter", AddressOf OpenFocusedSelection))
-                If results Then items.Add(New AppMenuItem("場所を開く" & vbTab & "Ctrl+Enter", Sub() OpenSelectedResult(location:=True)))
-                items.Add(New AppMenuItem("新しいウィンドウで開く" & elsewhereKey, Sub() OpenIndexElsewhere(FocusedSelectedIndex(), newTab:=False)))
+                If results Then items.Add(New AppMenuItem("場所を開く" & vbTab & "Ctrl+Enter", Sub() OpenSelectedResult(ActivePane, location:=True)))
+                items.Add(New AppMenuItem("新しいウィンドウで開く" & elsewhereKey, Sub() OpenIndexElsewhere(FocusedSelectedIndex(ActivePane), newTab:=False)))
             Else
                 items.Add(New AppMenuItem("開く" & vbTab & "Enter", AddressOf OpenFocusedSelection))
-                If results Then items.Add(New AppMenuItem("場所を開く" & vbTab & "Ctrl+Enter", Sub() OpenSelectedResult(location:=True)))
+                If results Then items.Add(New AppMenuItem("場所を開く" & vbTab & "Ctrl+Enter", Sub() OpenSelectedResult(ActivePane, location:=True)))
             End If
             items.Add(Nothing)
         End If
@@ -184,15 +179,15 @@ Partial Public Class ExplorerForm
         If Not results Then
             items.Add(New AppMenuItem("削除" & vbTab & "Delete", Sub() DeleteSelection(toRecycleBin:=True)))
             ' メニューが閉じてから編集を始める（M4-111）
-            If selected.Count = 1 Then items.Add(New AppMenuItem("名前の変更" & vbTab & "F2", Sub() BeginInvoke(New MethodInvoker(AddressOf BeginRename))))
+            If selected.Count = 1 Then items.Add(New AppMenuItem("名前の変更" & vbTab & "F2", Sub() BeginInvoke(New MethodInvoker(Sub() BeginRename(ActivePane)))))
         End If
         items.Add(Nothing)
         items.Add(New AppMenuItem("パスのコピー" & vbTab & "Ctrl+Shift+C", AddressOf CopySelectionPaths))
         TrackZipMenu(position, items,
                      Function()
                          Dim current As List(Of String) = SelectedItemsForPin().Select(Function(item) item.Item1).ToList()
-                         Dim sameView As Boolean = If(results, IsShowingResults AndAlso _pane.ResultRows Is rows,
-                                                      InZipView AndAlso String.Equals(CurrentFolder, folder, StringComparison.OrdinalIgnoreCase))
+                         Dim sameView As Boolean = If(results, ActivePane.IsShowingResults AndAlso ActivePane.ResultRows Is rows,
+                                                      InZipView(ActivePane) AndAlso String.Equals(ActivePane.Contents.Path, folder, StringComparison.OrdinalIgnoreCase))
                          Return sameView AndAlso current.Count = paths.Count AndAlso Not current.Except(paths, StringComparer.OrdinalIgnoreCase).Any()
                      End Function)
     End Sub
@@ -204,8 +199,8 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private Sub ShowZipBackgroundMenu(position As Point)
         If IsDisposed OrElse IsRenaming() OrElse _showingContextMenu Then Return
-        Dim folder As String = CurrentFolder
-        Dim zipPath As String = _pane.Archive.ZipPath
+        Dim folder As String = ActivePane.Contents.Path
+        Dim zipPath As String = ActivePane.Archive.ZipPath
         Dim actions As New Dictionary(Of Integer, MethodInvoker) From {
             {1, Sub() CreateNewItem(NewItemKind.Folder)},
             {2, Sub() CreateNewItem(NewItemKind.TextDocument)},
@@ -231,7 +226,7 @@ Partial Public Class ExplorerForm
                 command = menu.Track(Handle, position.X, position.Y)
             End Using
             If command <= 0 OrElse IsDisposed OrElse Not actions.ContainsKey(command) Then Return
-            If Not InZipView OrElse Not String.Equals(CurrentFolder, folder, StringComparison.OrdinalIgnoreCase) OrElse ItemList.SelectedIndices.Count > 0 Then
+            If Not InZipView(ActivePane) OrElse Not String.Equals(ActivePane.Contents.Path, folder, StringComparison.OrdinalIgnoreCase) OrElse ActivePane.List.SelectedIndices.Count > 0 Then
                 MessageLabel.Text = "表示中の場所か選んでいる項目が替わったので、実行しませんでした"
                 Return
             End If
@@ -281,10 +276,10 @@ Partial Public Class ExplorerForm
     ''' パンくずの区切り（▸）のドロップダウンに、表示中の zip の中の path（zip の根も）のフォルダを、目録から並べる（読み直さない。02 §5.6）。目録を読めて
     ''' いなければ、その旨を出す。
     ''' </summary>
-    Private Sub ShowArchiveBreadcrumbMenu(separator As ToolStripDropDownButton, path As String, nextName As String)
+    Private Sub ShowArchiveBreadcrumbMenu(pane As ExplorerPane, separator As ToolStripDropDownButton, path As String, nextName As String)
         Dim contents As FolderContents = Nothing
-        If _pane.Archive IsNot Nothing AndAlso _pane.ArchiveCatalog IsNot Nothing Then
-            contents = _pane.ArchiveCatalog.ListFolder(ArchivePath.Create(_pane.Archive.ZipPath, path.Substring(_pane.Archive.ZipPath.Length)))
+        If pane.Archive IsNot Nothing AndAlso pane.ArchiveCatalog IsNot Nothing Then
+            contents = pane.ArchiveCatalog.ListFolder(ArchivePath.Create(pane.Archive.ZipPath, path.Substring(pane.Archive.ZipPath.Length)))
         End If
         If contents Is Nothing Then
             SetBreadcrumbMenuMessage(separator, "開けません（zip の中を読めていません）")

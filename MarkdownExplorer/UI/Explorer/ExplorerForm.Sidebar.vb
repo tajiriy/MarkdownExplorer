@@ -395,17 +395,19 @@ Partial Public Class ExplorerForm
     Private Sub PerformSidebarAction(entry As SidebarEntry, gesture As SidebarGesture)
         ' zip は、中クリック・Ctrl+Enter ではフォルダと同じく新しいタブで中を開く（クリックは場所を出し、ダブルクリックは中へ移る。02 §5.6。M4-106）
         Dim asFolder As Boolean = entry.IsFolder OrElse (gesture = SidebarGesture.NewTab AndAlso Core.Archives.ArchivePath.IsZipName(LocationName(entry.Path)))
+        ' サイドバーはアクティブなペインに効く（確かめている間にアクティブなペインを替えたら、OpenDisplayPath が版で打ち切る。02 §5.1）
+        Dim pane As ExplorerPane = ActivePane
         Select Case SidebarActions.ActionFor(asFolder, IsMarkdownName(LocationName(entry.Path)), gesture)
             Case SidebarAction.Navigate
-                OpenDisplayPath(entry.DisplayPath, entry.Path, Sub(target, notice) LoadFolder(target, -1, Nothing, usage:=entry.Source, loaded:=NoticeWhenLoaded(notice)))
+                OpenDisplayPath(pane, entry.DisplayPath, entry.Path, Sub(target, notice) LoadFolder(pane, New FolderLoad(target) With {.Usage = entry.Source, .Loaded = NoticeWhenLoaded(pane, notice)}))
             Case SidebarAction.Reveal
-                OpenDisplayPath(entry.DisplayPath, entry.Path, Sub(target, notice) RevealSidebarFile(target, notice))
+                OpenDisplayPath(pane, entry.DisplayPath, entry.Path, Sub(target, notice) RevealSidebarFile(pane, target, notice))
             Case SidebarAction.Open
-                OpenDisplayPath(entry.DisplayPath, entry.Path, Sub(target, notice) OpenItem(target, New FileEntry(LocationName(target), IO.FileAttributes.Normal, 0, DateTime.MinValue)))
+                OpenDisplayPath(pane, entry.DisplayPath, entry.Path, Sub(target, notice) OpenItem(pane, target, New FileEntry(LocationName(target), IO.FileAttributes.Normal, 0, DateTime.MinValue)))
             Case SidebarAction.OpenInNewTab
-                OpenDisplayPath(entry.DisplayPath, entry.Path, (Sub(target, notice) OpenFolderInNewTab(target, entry.Source)), movesHere:=False)
+                OpenDisplayPath(pane, entry.DisplayPath, entry.Path, (Sub(target, notice) OpenFolderInNewTab(target, entry.Source)), movesHere:=False)
             Case SidebarAction.OpenInNewViewer
-                OpenDisplayPath(entry.DisplayPath, entry.Path, (Sub(target, notice) OpenInViewer(target, 0, newWindow:=True)), movesHere:=False)
+                OpenDisplayPath(pane, entry.DisplayPath, entry.Path, (Sub(target, notice) OpenInViewer(target, 0, newWindow:=True)), movesHere:=False)
         End Select
     End Sub
 
@@ -414,19 +416,18 @@ Partial Public Class ExplorerForm
     ''' フォルダへ移れなかったときと同じ知らせ（LoadFolder）。親は出せたがファイルが一覧にない（消えた・隠しファイルを表示していない）ときは、何も選ばずに
     ''' 知らせる（索引からは消さない）。notice があれば、出し終えたときにステータスバーに出す（表示用の表記で移れなかった。07 §1 #315）。
     ''' </summary>
-    Private Sub RevealSidebarFile(path As String, Optional notice As String = Nothing)
+    Private Sub RevealSidebarFile(pane As ExplorerPane, path As String, Optional notice As String = Nothing)
         Dim parent As String = FolderPath.GetParent(path)
         If parent Is Nothing Then Return
         Dim name As String = FolderPath.GetName(path)
-        LoadFolder(parent, -1, name,
-                   loaded:=Sub()
+        LoadFolder(pane, New FolderLoad(parent) With {.SelectName = name, .Loaded = Sub()
                                ' 知らせは出し終えたペインのもの（アクティブでなければ、アクティブにしたときに出す。M4-172 のレビュー）
-                               If _pane.Contents.Entries.Any(Function(item) item IsNot Nothing AndAlso String.Equals(item.Name, name, StringComparison.OrdinalIgnoreCase)) Then
-                                   If notice IsNot Nothing Then ShowPaneNotice(_pane, notice)
+                               If pane.Contents.Entries.Any(Function(item) item IsNot Nothing AndAlso String.Equals(item.Name, name, StringComparison.OrdinalIgnoreCase)) Then
+                                   If notice IsNot Nothing Then ShowPaneNotice(pane, notice)
                                    Return
                                End If
-                               ShowPaneNotice(_pane, "一覧にありません（消えたか、隠しファイルです）: " & path)
-                           End Sub)
+                               ShowPaneNotice(pane, "一覧にありません（消えたか、隠しファイルです）: " & path)
+                           End Sub})
     End Sub
 
     ''' <summary>
@@ -496,20 +497,24 @@ Partial Public Class ExplorerForm
                                "クイックアクセスからピン留めを外す", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) = DialogResult.Yes
     End Function
 
-    ''' <summary>一覧で選んでいる項目（パス、フォルダか）。何も選んでいなければ、フォルダ表示では表示中のフォルダ。</summary>
+    ''' <summary>
+    ''' 一覧で選んでいる項目（パス、フォルダか）。何も選んでいなければ、フォルダ表示では表示中のフォルダ（タブを出し直している途中は、履歴の今の項目。
+    ''' <see cref="PaneFolder"/>）。
+    ''' </summary>
     Private Function SelectedItemsForPin() As List(Of Tuple(Of String, Boolean))
         Dim items As New List(Of Tuple(Of String, Boolean))()
-        For Each index As Integer In ItemList.SelectedIndices
-            If IsShowingResults Then
-                If index < _pane.ResultRows.Count AndAlso _pane.ResultRows(index).Kind = Core.Search.SearchRowKind.Item Then
-                    items.Add(Tuple.Create(_pane.ResultRows(index).FullPath, _pane.ResultRows(index).IsFolder))
+        For Each index As Integer In ActivePane.List.SelectedIndices
+            If ActivePane.IsShowingResults Then
+                If index < ActivePane.ResultRows.Count AndAlso ActivePane.ResultRows(index).Kind = Core.Search.SearchRowKind.Item Then
+                    items.Add(Tuple.Create(ActivePane.ResultRows(index).FullPath, ActivePane.ResultRows(index).IsFolder))
                 End If
-            ElseIf index < _pane.Contents.Entries.Count Then
-                Dim entry As FileEntry = _pane.Contents.Entries(index)
-                items.Add(Tuple.Create(IO.Path.Combine(_pane.Contents.Path, entry.Name), entry.IsDirectory))
+            ElseIf index < ActivePane.Contents.Entries.Count Then
+                Dim entry As FileEntry = ActivePane.Contents.Entries(index)
+                items.Add(Tuple.Create(IO.Path.Combine(ActivePane.Contents.Path, entry.Name), entry.IsDirectory))
             End If
         Next
-        If items.Count = 0 AndAlso Not IsShowingResults AndAlso Not String.IsNullOrEmpty(CurrentFolder) Then items.Add(Tuple.Create(CurrentFolder, True))
+        Dim folder As String = PaneFolder(ActivePane)
+        If items.Count = 0 AndAlso Not ActivePane.IsShowingResults AndAlso Not String.IsNullOrEmpty(folder) Then items.Add(Tuple.Create(folder, True))
         Return items
     End Function
 
@@ -755,11 +760,11 @@ Partial Public Class ExplorerForm
         PasteSidebarMenuItem.Enabled = pasteHere AndAlso ClipboardCanPaste()
         ' 現在のフォルダのピン留めは、クイックアクセスの節のどこでも。フォルダ（Ctrl+N・Ctrl+T と同じ今のタブのフォルダ）と入れるグループ（右クリックした所）は、
         ' 開いたときに決めておく（開いている間に表示が替わっても、開いたときに見ていたフォルダを入れる。02 §4.2。M4-98）
-        _menuCurrentFolder = If(inPins, TabFolder(), Nothing)
+        _menuCurrentFolder = If(inPins, PaneFolder(ActivePane), Nothing)
         _menuPinGroup = If(inPins, PinGroupIdOf(node), Nothing)
         PinCurrentFolderMenuItem.Visible = inPins
         ' zip の中の場所は、ピン留めできない（02 §5.6。M4-106）
-        PinCurrentFolderMenuItem.Enabled = Not String.IsNullOrEmpty(_menuCurrentFolder) AndAlso Not IsZipVirtual(_menuCurrentFolder, isFolder:=True)
+        PinCurrentFolderMenuItem.Enabled = Not String.IsNullOrEmpty(_menuCurrentFolder) AndAlso Not IsZipVirtual(ActivePane, _menuCurrentFolder, isFolder:=True)
         NewGroupMenuItem.Visible = inPins
         RenameGroupMenuItem.Visible = isGroup
         DeleteGroupMenuItem.Visible = isGroup
@@ -814,7 +819,7 @@ Partial Public Class ExplorerForm
     ''' <summary>右クリックメニューを開いた所のグループ（「現在のフォルダを…」で入れる。節の見出しなどなら Nothing で、「未分類」に入れる）。</summary>
     Private _menuPinGroup As Long?
 
-    ''' <summary>右クリックメニューを開いたときの今のタブのフォルダ（「現在のフォルダを…」でピン留めする。<see cref="TabFolder"/>）。</summary>
+    ''' <summary>右クリックメニューを開いたときの今のタブのフォルダ（「現在のフォルダを…」でピン留めする。<see cref="PaneFolder"/>）。</summary>
     Private _menuCurrentFolder As String
 
     ''' <summary>
@@ -1595,7 +1600,7 @@ Partial Public Class ExplorerForm
         If IsDisposed OrElse SidebarVisible = visible Then Return
         ' ボタンは、出している間は押した状態（Ctrl+B・起動時に隠して始めたときも合わせる）
         SidebarButton.Checked = visible
-        If Not visible AndAlso MainSplit.Panel1.ContainsFocus Then ItemList.Focus()
+        If Not visible AndAlso MainSplit.Panel1.ContainsFocus Then ActivePane.List.Focus()
         Dim applying As Boolean = _applyingDpiLayout
         _applyingDpiLayout = True
         Try

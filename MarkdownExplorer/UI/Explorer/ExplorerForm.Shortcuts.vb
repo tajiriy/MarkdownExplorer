@@ -55,7 +55,7 @@ Partial Public Class ExplorerForm
                 ' 設定ウィンドウ（02 §10、M1-99）
                 Return AddressOf OpenSettings
             Case Keys.Control Or Keys.A
-                If Not ItemList.Focused Then Return Nothing
+                If Not ActivePane.List.Focused Then Return Nothing
                 Return AddressOf SelectAllItems
             Case Keys.Alt Or Keys.Left
                 Return AddressOf GoBack
@@ -74,7 +74,7 @@ Partial Public Class ExplorerForm
             Case Keys.Control Or Keys.N
                 ' 標準エクスプローラと同じく、今のフォルダを新しいウィンドウで開く（タブを切り替えて読み込んでいる間は、切り替え先のタブのフォルダ）
                 Return Sub()
-                           Dim folder As String = TabFolder()
+                           Dim folder As String = PaneFolder(ActivePane)
                            OpenNewWindow(If(String.IsNullOrEmpty(folder), Nothing, folder))
                        End Sub
             Case Keys.Control Or Keys.Shift Or Keys.C
@@ -104,12 +104,16 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private Sub Reload()
         RefreshOpenSidebarFolders()
-        If IsShowingResults Then
-            RunSearch()
-        ElseIf Not String.IsNullOrEmpty(CurrentFolder) Then
+        If ActivePane.IsShowingResults Then
+            RunSearch(ActivePane)
+        ElseIf Not ActivePane.TabShown Then
+            ' タブを出し直している途中（一覧は空）。読み込んでいなければ、履歴の今の項目へ移る（読み込み中なら、その読み込みが出す。M4-184）
+            Dim folder As String = PaneFolder(ActivePane)
+            If ActivePane.LoadCancellation Is Nothing AndAlso Not String.IsNullOrEmpty(folder) Then LoadFolder(ActivePane, New FolderLoad(folder))
+        ElseIf Not String.IsNullOrEmpty(ActivePane.Contents.Path) Then
             ' zip の中なら、目録を読み直す（覚えた目録を使わない。02 §5.6。M4-106）
-            If _pane.Archive IsNot Nothing Then AppServices.ZipCatalogs.Forget(_pane.Archive.ZipPath)
-            LoadFolder(CurrentFolder, -1, Nothing, refresh:=True)
+            If ActivePane.Archive IsNot Nothing Then AppServices.ZipCatalogs.Forget(ActivePane.Archive.ZipPath)
+            LoadFolder(ActivePane, New FolderLoad(ActivePane.Contents.Path) With {.Refresh = True})
         End If
     End Sub
 
@@ -136,9 +140,9 @@ Partial Public Class ExplorerForm
 
     ''' <summary>一覧の項目をすべて選ぶ（1 回のメッセージで。見出しの行は選ばない）。</summary>
     Private Sub SelectAllItems()
-        If ItemList.VirtualListSize = 0 Then Return
-        NativeMethods.SetListViewSelection(ItemList.Handle, -1, True)
-        DeselectHeaderRows(0, ItemList.VirtualListSize - 1)
+        If ActivePane.List.VirtualListSize = 0 Then Return
+        NativeMethods.SetListViewSelection(ActivePane.List.Handle, -1, True)
+        DeselectHeaderRows(ActivePane, 0, ActivePane.List.VirtualListSize - 1)
     End Sub
 
     ''' <summary>
@@ -147,16 +151,15 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private Sub ItemList_ItemSelectionChanged(sender As Object, e As ListViewItemSelectionChangedEventArgs) Handles ItemList1.ItemSelectionChanged, ItemList2.ItemSelectionChanged, ItemList3.ItemSelectionChanged
         If Not e.IsSelected Then Return
-        Using UsePane(PaneOf(sender))
-            DeselectHeaderRows(e.ItemIndex, e.ItemIndex)
-        End Using
+        Dim pane As ExplorerPane = PaneOf(sender)
+        DeselectHeaderRows(pane, e.ItemIndex, e.ItemIndex)
     End Sub
 
     ''' <summary>検索結果・候補の表示で、start〜finish に入った見出しの行（候補表示の「よく使う」など）の選択を外す。フォルダ表示では何もしない。</summary>
-    Private Sub DeselectHeaderRows(start As Integer, finish As Integer)
-        If Not IsShowingResults Then Return
-        For index As Integer = Math.Max(0, start) To Math.Min(finish, _pane.ResultRows.Count - 1)
-            If _pane.ResultRows(index).Kind = SearchRowKind.Header Then NativeMethods.SetListViewSelection(ItemList.Handle, index, False)
+    Private Sub DeselectHeaderRows(pane As ExplorerPane, start As Integer, finish As Integer)
+        If Not pane.IsShowingResults Then Return
+        For index As Integer = Math.Max(0, start) To Math.Min(finish, pane.ResultRows.Count - 1)
+            If pane.ResultRows(index).Kind = SearchRowKind.Header Then NativeMethods.SetListViewSelection(pane.List.Handle, index, False)
         Next
     End Sub
 
@@ -165,10 +168,10 @@ Partial Public Class ExplorerForm
     ''' Markdown は新しいビューワで開く（M3-00h。10MB を超えるものは確かめる）。フォルダへのショートカット・ほかのファイルには何もしない。
     ''' </summary>
     Private Sub OpenFocusedItemInNewTab()
-        Dim focused As ListViewItem = ItemList.FocusedItem
-        If focused Is Nothing OrElse Not focused.Selected OrElse focused.Index >= _pane.Contents.Entries.Count Then Return
-        Dim entry As FileEntry = _pane.Contents.Entries(focused.Index)
-        OpenEntryElsewhere(IO.Path.Combine(_pane.Contents.Path, entry.Name), entry, newTab:=True)
+        Dim focused As ListViewItem = ActivePane.List.FocusedItem
+        If focused Is Nothing OrElse Not focused.Selected OrElse focused.Index >= ActivePane.Contents.Entries.Count Then Return
+        Dim entry As FileEntry = ActivePane.Contents.Entries(focused.Index)
+        OpenEntryElsewhere(IO.Path.Combine(ActivePane.Contents.Path, entry.Name), entry, newTab:=True)
     End Sub
 
 End Class

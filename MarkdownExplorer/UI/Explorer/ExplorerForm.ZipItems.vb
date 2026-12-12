@@ -35,9 +35,9 @@ Partial Public Class ExplorerForm
     End Function
 
     ''' <summary>path が表示中の zip の中の項目なら、その場所（そうでなければ Nothing）。</summary>
-    Private Function ArchiveLocationOf(path As String) As ArchivePath
-        If Not IsZipInnerPath(path) Then Return Nothing
-        Return ArchivePath.Create(_pane.Archive.ZipPath, path.Substring(_pane.Archive.ZipPath.TrimEnd("\"c).Length))
+    Private Function ArchiveLocationOf(pane As ExplorerPane, path As String) As ArchivePath
+        If Not IsZipInnerPath(pane, path) Then Return Nothing
+        Return ArchivePath.Create(pane.Archive.ZipPath, path.Substring(pane.Archive.ZipPath.TrimEnd("\"c).Length))
     End Function
 
     ''' <summary>
@@ -144,8 +144,8 @@ Partial Public Class ExplorerForm
 
     ''' <summary>zip の中のファイル（そのほかの種類）を出すときに添える、取り出さないわけ（目録で見る。取り出せる項目なら Nothing）。</summary>
     Private Function ArchiveRefusedNote(target As PreviewTarget) As String
-        Dim catalog As ZipCatalog = _pane.ArchiveCatalog
-        If catalog Is Nothing OrElse _pane.Archive Is Nothing OrElse Not String.Equals(_pane.Archive.ZipPath, target.Archive.ZipPath, StringComparison.OrdinalIgnoreCase) Then Return Nothing
+        Dim catalog As ZipCatalog = ActivePane.ArchiveCatalog
+        If catalog Is Nothing OrElse ActivePane.Archive Is Nothing OrElse Not String.Equals(ActivePane.Archive.ZipPath, target.Archive.ZipPath, StringComparison.OrdinalIgnoreCase) Then Return Nothing
         Dim entry As ZipEntryInfo = catalog.FindFile(target.Archive.InnerPath)
         If entry Is Nothing Then Return Nothing
         Return ArchivePreview.RefusedNote(ZipExtractor.CheckEntry(entry))

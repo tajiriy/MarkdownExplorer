@@ -174,7 +174,7 @@ Partial Class ExplorerForm
             Finally
                 _applyingDpiLayout = False
             End Try
-            If hadFocus Then ItemList.Focus()
+            If hadFocus Then ActivePane.List.Focus()
             Return
         End If
         ' 隠している間に大きさが変わっても、覚えている大きさ（右なら幅、下なら高さ。M4-81）で出す（出す途中の分割の位置の変化も、利用者が変えた大きさとして
@@ -334,7 +334,7 @@ Partial Class ExplorerForm
                     ' 中クリック・Ctrl+クリック: このウィンドウの新しいタブ（後ろ）に開く（04 §7。M4-20）
                     OpenFolderInNewTab(link.Path, NavigationSource.List)
                 Else
-                    NavigateTo(link.Path, NavigationSource.List)
+                    NavigateTo(ActivePane, link.Path, NavigationSource.List)
                 End If
             Case LocalLinkAction.OpenMarkdown
                 ' zip の中の Markdown は、取り出してから開く（02 §5.6。M4-108）
@@ -366,7 +366,7 @@ Partial Class ExplorerForm
         If newWindow Then
             OpenNewWindow(folder, NavigationSource.List)
         Else
-            LoadFolder(folder, -1, FolderPath.GetName(path), usage:=NavigationSource.List)
+            LoadFolder(ActivePane, New FolderLoad(folder) With {.SelectName = FolderPath.GetName(path), .Usage = NavigationSource.List})
         End If
     End Sub
 
@@ -390,7 +390,7 @@ Partial Class ExplorerForm
     ''' </summary>
     Private Function PreviewKeyAction(keyData As Keys) As MethodInvoker
         If keyData = Keys.Escape Then
-            If Not IsShowingResults Then Return Nothing
+            If Not ActivePane.IsShowingResults Then Return Nothing
             Return AddressOf EscapeFromPreview
         End If
         If keyData = Keys.F5 Then
@@ -525,10 +525,10 @@ Partial Class ExplorerForm
 
     ''' <summary>候補表示ならフォルダ表示に戻って一覧へ、検索結果なら検索ボックスへ戻る（クエリはそのまま。02 §3.1 の表）。</summary>
     Private Sub EscapeFromPreview()
-        If Not IsShowingResults Then Return
-        If _pane.ShowingCandidates Then
-            LeaveCandidatesToFolder()
-            ItemList.Focus()
+        If Not ActivePane.IsShowingResults Then Return
+        If ActivePane.ShowingCandidates Then
+            LeaveCandidatesToFolder(ActivePane)
+            ActivePane.List.Focus()
         Else
             SearchBox.Focus()
             SearchBox.Select(SearchBox.TextLength, 0)
@@ -812,16 +812,16 @@ Partial Class ExplorerForm
     Private Sub OpenFromPreview()
         Dim target As PreviewTarget = _openableTarget
         If IsDisposed OrElse target Is Nothing OrElse Not SelectedPreviewTarget().SameAs(target) Then Return
-        If IsShowingResults Then
-            OpenSelectedResult()
-        ElseIf _pane.Contents IsNot Nothing AndAlso ItemList.SelectedIndices.Count = 1 AndAlso ItemList.SelectedIndices(0) < _pane.Contents.Entries.Count Then
-            OpenEntry(_pane.Contents.Entries(ItemList.SelectedIndices(0)))
+        If ActivePane.IsShowingResults Then
+            OpenSelectedResult(ActivePane)
+        ElseIf ActivePane.Contents IsNot Nothing AndAlso ActivePane.List.SelectedIndices.Count = 1 AndAlso ActivePane.List.SelectedIndices(0) < ActivePane.Contents.Entries.Count Then
+            OpenEntry(ActivePane.Contents.Entries(ActivePane.List.SelectedIndices(0)))
         End If
     End Sub
 
     ''' <summary>選択からプレビューに出すものを決める（1 件だけのとき。見出しの行・選択なしは何も出さない。複数は件数と合計）。</summary>
     Private Function SelectedPreviewTarget() As PreviewTarget
-        Dim selected As Integer = ItemList.SelectedIndices.Count
+        Dim selected As Integer = ActivePane.List.SelectedIndices.Count
         If selected = 0 Then Return PreviewTarget.None
         Dim extensions As IEnumerable(Of String) = AppServices.Settings.General.MarkdownExtensions
         Dim textExtensions As IEnumerable(Of String) = AppServices.Settings.Preview.TextExtensions
@@ -835,10 +835,10 @@ Partial Class ExplorerForm
             If count = 0 Then Return PreviewTarget.None
             Return PreviewTarget.ForMultiple(count, total, hasFiles)
         End If
-        Dim index As Integer = ItemList.SelectedIndices(0)
-        If IsShowingResults Then
-            If index >= _pane.ResultRows.Count Then Return PreviewTarget.None
-            Dim row As Core.Search.SearchResultRow = _pane.ResultRows(index)
+        Dim index As Integer = ActivePane.List.SelectedIndices(0)
+        If ActivePane.IsShowingResults Then
+            If index >= ActivePane.ResultRows.Count Then Return PreviewTarget.None
+            Dim row As Core.Search.SearchResultRow = ActivePane.ResultRows(index)
             If row.Kind = Core.Search.SearchRowKind.Header Then Return PreviewTarget.None
             Select Case row.Status
                 Case Core.Search.SearchRowStatus.RootUnavailable
@@ -849,24 +849,24 @@ Partial Class ExplorerForm
                     Return PreviewTarget.ForUnreachable(row.FullPath, row.Size, row.LastWriteTimeUtc, "見つかりません（移動・削除されたようです）。")
             End Select
             ' zip の中で探した結果の行は、zip の中の項目と同じく取り出してプレビューする（02 §5.6。M4-112）
-            If IsZipResultRow(row) Then
-                Dim location As Core.Archives.ArchivePath = ArchiveLocationOf(row.FullPath)
+            If IsZipResultRow(ActivePane, row) Then
+                Dim location As Core.Archives.ArchivePath = ArchiveLocationOf(ActivePane, row.FullPath)
                 If location Is Nothing OrElse location.IsRoot Then Return PreviewTarget.None
                 Return PreviewTarget.ForArchiveItem(location, row.IsFolder, row.Size, row.LastWriteTimeUtc, extensions, textExtensions:=textExtensions, hasHandler:=hasHandler)
             End If
             Return PreviewTarget.ForItem(row.FullPath, row.IsFolder, row.Size, row.LastWriteTimeUtc, extensions,
                                          isCloudOnly:=(row.Flags And Core.Index.EntryFlags.CloudOnly) <> 0, textExtensions:=textExtensions, hasHandler:=hasHandler)
         End If
-        If _pane.Contents Is Nothing OrElse index >= _pane.Contents.Entries.Count Then Return PreviewTarget.None
-        Dim entry As FileEntry = _pane.Contents.Entries(index)
+        If ActivePane.Contents Is Nothing OrElse index >= ActivePane.Contents.Entries.Count Then Return PreviewTarget.None
+        Dim entry As FileEntry = ActivePane.Contents.Entries(index)
         ' zip の中の項目は、取り出してプレビューする（02 §5.6。M4-108。大きさは展開後の大きさ）
-        If IsInZip Then
-            Dim location As Core.Archives.ArchivePath = ArchiveLocationOf(IO.Path.Combine(_pane.Contents.Path, entry.Name))
+        If IsInZip(ActivePane) Then
+            Dim location As Core.Archives.ArchivePath = ArchiveLocationOf(ActivePane, IO.Path.Combine(ActivePane.Contents.Path, entry.Name))
             If location Is Nothing OrElse location.IsRoot Then Return PreviewTarget.None
             Return PreviewTarget.ForArchiveItem(location, entry.IsDirectory, entry.Size, entry.LastWriteTimeUtc, extensions, textExtensions:=textExtensions,
                                                 hasHandler:=hasHandler)
         End If
-        Return PreviewTarget.ForItem(IO.Path.Combine(_pane.Contents.Path, entry.Name), entry.IsDirectory, entry.Size, entry.LastWriteTimeUtc, extensions,
+        Return PreviewTarget.ForItem(IO.Path.Combine(ActivePane.Contents.Path, entry.Name), entry.IsDirectory, entry.Size, entry.LastWriteTimeUtc, extensions,
                                      isCloudOnly:=entry.IsCloudOnly, textExtensions:=textExtensions, hasHandler:=hasHandler)
     End Function
 
@@ -1280,7 +1280,7 @@ Partial Class ExplorerForm
         Dim folder As String = FolderPath.GetParent(path)
         If folder Is Nothing Then Return
         ' 名前を変える・移す・消す途中のフォルダの下には張らない（Windows が祖先の名前の変更を断るため。02 §4.1。M4-159）
-        If Not IsShowingResults OrElse String.Equals(folder, _pane.WatchedPath, StringComparison.OrdinalIgnoreCase) OrElse IsRelocating(folder) Then
+        If Not ActivePane.IsShowingResults OrElse String.Equals(folder, ActivePane.WatchedPath, StringComparison.OrdinalIgnoreCase) OrElse IsRelocating(folder) Then
             _previewReload.StopWatching()
             Return
         End If
@@ -1382,12 +1382,12 @@ Partial Class ExplorerForm
     ''' </summary>
     Private Sub RequestPreviewHighlight(path As String, version As Integer, scroll As Boolean)
         _previewBodyTerms = Nothing
-        If _previewPage Is Nothing OrElse Not IsShowingResults OrElse _pane.ShowingCandidates OrElse _pane.ShownFullTextQuery Is Nothing OrElse ItemList.SelectedIndices.Count <> 1 Then Return
-        Dim index As Integer = ItemList.SelectedIndices(0)
-        If index < 0 OrElse index >= _pane.ResultRows.Count Then Return
-        Dim row As Core.Search.SearchResultRow = _pane.ResultRows(index)
+        If _previewPage Is Nothing OrElse Not ActivePane.IsShowingResults OrElse ActivePane.ShowingCandidates OrElse ActivePane.ShownFullTextQuery Is Nothing OrElse ActivePane.List.SelectedIndices.Count <> 1 Then Return
+        Dim index As Integer = ActivePane.List.SelectedIndices(0)
+        If index < 0 OrElse index >= ActivePane.ResultRows.Count Then Return
+        Dim row As Core.Search.SearchResultRow = ActivePane.ResultRows(index)
         If row.DocumentId <= 0 OrElse Not String.Equals(row.FullPath, path, StringComparison.OrdinalIgnoreCase) Then Return
-        Dim terms As String() = _pane.ShownFullTextQuery.HighlightTerms.Where(Function(term) Not String.IsNullOrWhiteSpace(term)).ToArray()
+        Dim terms As String() = ActivePane.ShownFullTextQuery.HighlightTerms.Where(Function(term) Not String.IsNullOrWhiteSpace(term)).ToArray()
         If terms.Length = 0 Then Return
         _previewBodyTerms = terms
         _previewBodyVersion = version
