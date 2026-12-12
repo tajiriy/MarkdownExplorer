@@ -48,7 +48,7 @@ Partial Public Class ExplorerForm
             Return
         End If
         Dim options As New SearchOptions With {.Mode = _searchMode, .MarkdownExtensions = AppServices.Settings.General.MarkdownExtensions.ToArray(),
-                                               .SortColumn = _resultSortColumn, .SortDescending = _resultSortDescending,
+                                               .SortColumn = _pane.ResultSortBy, .SortDescending = _pane.ResultSortDescending,
                                                .ScopePath = folder.FullPath, .ScopeChildrenOnly = scope = SearchScope.Children,
                                                .Fuzzy = AppServices.Settings.Search.FuzzySearch, .FullPath = FullPathMode,
                                                .Limit = AppServices.Settings.Search.ResultLimit}
@@ -140,7 +140,7 @@ Partial Public Class ExplorerForm
         Get
             If Not IsShowingResults OrElse _pane.Archive Is Nothing Then Return False
             For Each index As Integer In ItemList.SelectedIndices
-                If index < _resultRows.Count AndAlso IsZipResultRow(_resultRows(index)) Then Return True
+                If index < _pane.ResultRows.Count AndAlso IsZipResultRow(_pane.ResultRows(index)) Then Return True
             Next
             Return False
         End Get

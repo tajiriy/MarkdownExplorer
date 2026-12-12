@@ -72,12 +72,12 @@ Partial Public Class ExplorerForm
         If index < 0 OrElse index >= TabBar.Tabs.Count Then Return
         Dim title As String
         Dim tip As String
-        If _showingCandidates Then
+        If _pane.ShowingCandidates Then
             title = TabTitles.Candidates
             tip = TabTitles.Candidates
-        ElseIf _shownQuery IsNot Nothing OrElse Not String.IsNullOrWhiteSpace(searchText) Then
-            ' 検索結果（_shownQuery は、検索結果を出している間だけある）
-            Dim query As String = If(_shownQuery, searchText)
+        ElseIf _pane.ShownQuery IsNot Nothing OrElse Not String.IsNullOrWhiteSpace(searchText) Then
+            ' 検索結果（_pane.ShownQuery は、検索結果を出している間だけある）
+            Dim query As String = If(_pane.ShownQuery, searchText)
             title = TabTitles.ForSearch(query)
             Dim scope As Integer = CInt(QueryScope(query))
             tip = title & "（範囲: " & If(scope >= 0 AndAlso scope < ScopeComboBox.Items.Count, ScopeComboBox.Items(scope).ToString(), ScopeComboBox.Text) & "）"

@@ -140,8 +140,8 @@ Partial Public Class ExplorerForm
         Dim hit As ListViewHitTestInfo = ItemList.HitTest(point)
         Dim index As Integer = If(hit.Item Is Nothing, -1, hit.Item.Index)
         If IsShowingResults Then
-            If index < 0 OrElse index >= _resultRows.Count Then Return Nothing
-            Dim result As SearchResultRow = _resultRows(index)
+            If index < 0 OrElse index >= _pane.ResultRows.Count Then Return Nothing
+            Dim result As SearchResultRow = _pane.ResultRows(index)
             If result.Kind <> SearchRowKind.Item OrElse Not result.IsFolder OrElse result.Status <> SearchRowStatus.Normal OrElse IsZipResultRow(result) Then Return Nothing
             Dim found As String = FolderPath.Normalize(result.FullPath)
             If found Is Nothing Then Return Nothing

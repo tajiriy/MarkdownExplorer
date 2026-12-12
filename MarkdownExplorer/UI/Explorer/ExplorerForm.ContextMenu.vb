@@ -716,7 +716,7 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private Function FolderToOpen(folder As String) As Tuple(Of String, String)
         Dim rowIndex As Integer = FocusedSelectedIndex()
-        Dim row As SearchResultRow = If(IsShowingResults AndAlso rowIndex >= 0 AndAlso rowIndex < _resultRows.Count, _resultRows(rowIndex), Nothing)
+        Dim row As SearchResultRow = If(IsShowingResults AndAlso rowIndex >= 0 AndAlso rowIndex < _pane.ResultRows.Count, _pane.ResultRows(rowIndex), Nothing)
         If row IsNot Nothing AndAlso Not String.IsNullOrEmpty(row.DisplayPath) AndAlso Not String.Equals(row.DisplayPath, row.FullPath, StringComparison.Ordinal) Then
             Return Tuple.Create(row.DisplayPath, row.FullPath)
         End If

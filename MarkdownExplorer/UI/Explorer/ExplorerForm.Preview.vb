@@ -526,7 +526,7 @@ Partial Class ExplorerForm
     ''' <summary>候補表示ならフォルダ表示に戻って一覧へ、検索結果なら検索ボックスへ戻る（クエリはそのまま。02 §3.1 の表）。</summary>
     Private Sub EscapeFromPreview()
         If Not IsShowingResults Then Return
-        If _showingCandidates Then
+        If _pane.ShowingCandidates Then
             LeaveCandidatesToFolder()
             ItemList.Focus()
         Else
@@ -837,8 +837,8 @@ Partial Class ExplorerForm
         End If
         Dim index As Integer = ItemList.SelectedIndices(0)
         If IsShowingResults Then
-            If index >= _resultRows.Count Then Return PreviewTarget.None
-            Dim row As Core.Search.SearchResultRow = _resultRows(index)
+            If index >= _pane.ResultRows.Count Then Return PreviewTarget.None
+            Dim row As Core.Search.SearchResultRow = _pane.ResultRows(index)
             If row.Kind = Core.Search.SearchRowKind.Header Then Return PreviewTarget.None
             Select Case row.Status
                 Case Core.Search.SearchRowStatus.RootUnavailable
@@ -1382,12 +1382,12 @@ Partial Class ExplorerForm
     ''' </summary>
     Private Sub RequestPreviewHighlight(path As String, version As Integer, scroll As Boolean)
         _previewBodyTerms = Nothing
-        If _previewPage Is Nothing OrElse Not IsShowingResults OrElse _showingCandidates OrElse _shownFullTextQuery Is Nothing OrElse ItemList.SelectedIndices.Count <> 1 Then Return
+        If _previewPage Is Nothing OrElse Not IsShowingResults OrElse _pane.ShowingCandidates OrElse _pane.ShownFullTextQuery Is Nothing OrElse ItemList.SelectedIndices.Count <> 1 Then Return
         Dim index As Integer = ItemList.SelectedIndices(0)
-        If index < 0 OrElse index >= _resultRows.Count Then Return
-        Dim row As Core.Search.SearchResultRow = _resultRows(index)
+        If index < 0 OrElse index >= _pane.ResultRows.Count Then Return
+        Dim row As Core.Search.SearchResultRow = _pane.ResultRows(index)
         If row.DocumentId <= 0 OrElse Not String.Equals(row.FullPath, path, StringComparison.OrdinalIgnoreCase) Then Return
-        Dim terms As String() = _shownFullTextQuery.HighlightTerms.Where(Function(term) Not String.IsNullOrWhiteSpace(term)).ToArray()
+        Dim terms As String() = _pane.ShownFullTextQuery.HighlightTerms.Where(Function(term) Not String.IsNullOrWhiteSpace(term)).ToArray()
         If terms.Length = 0 Then Return
         _previewBodyTerms = terms
         _previewBodyVersion = version

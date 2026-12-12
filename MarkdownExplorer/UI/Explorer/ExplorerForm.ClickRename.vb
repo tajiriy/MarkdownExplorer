@@ -104,7 +104,7 @@ Partial Public Class ExplorerForm
         CancelClickRename()
         If IsDisposed OrElse activating OrElse Not ItemList.Focused Then Return
         If (m.WParam.ToInt64() And (MK_SHIFT Or MK_CONTROL)) <> 0 OrElse (ModifierKeys And Keys.Alt) = Keys.Alt Then Return
-        If _showingCandidates OrElse FileOperationBusy() OrElse IsRenaming() OrElse ItemList.SelectedIndices.Count <> 1 Then Return
+        If _pane.ShowingCandidates OrElse FileOperationBusy() OrElse IsRenaming() OrElse ItemList.SelectedIndices.Count <> 1 Then Return
         Dim value As Long = m.LParam.ToInt64()
         Dim point As New Point(SignedWord(value And &HFFFFL), SignedWord((value >> 16) And &HFFFFL))
         Dim hit As ListViewHitTestInfo = ItemList.HitTest(point)
@@ -136,7 +136,7 @@ Partial Public Class ExplorerForm
         ClickRenameTimer.Stop()
         Dim candidate As ClickRenameCandidate = _clickRename
         _clickRename = Nothing
-        If candidate Is Nothing OrElse IsDisposed OrElse Not ItemList.Focused OrElse _showingCandidates Then Return
+        If candidate Is Nothing OrElse IsDisposed OrElse Not ItemList.Focused OrElse _pane.ShowingCandidates Then Return
         If candidate.Contents IsNot ListContentsIdentity() Then Return
         If ItemList.SelectedIndices.Count <> 1 OrElse ItemList.SelectedIndices(0) <> candidate.Index Then Return
         Dim focused As ListViewItem = ItemList.FocusedItem
@@ -147,7 +147,7 @@ Partial Public Class ExplorerForm
 
     ''' <summary>一覧に出している中身（フォルダの中身か検索結果の行。中身が替わったかを見るため）。</summary>
     Private Function ListContentsIdentity() As Object
-        If IsShowingResults Then Return _resultRows
+        If IsShowingResults Then Return _pane.ResultRows
         Return _pane.Contents
     End Function
 
@@ -161,7 +161,7 @@ Partial Public Class ExplorerForm
         Dim x As Integer = row.X + LogicalToDeviceUnits(4) + SystemInformation.SmallIconSize.Width + LogicalToDeviceUnits(4)
         Dim width As Integer
         If IsShowingResults Then
-            Dim resultRow As SearchResultRow = _resultRows(index)
+            Dim resultRow As SearchResultRow = _pane.ResultRows(index)
             width = DrawSegments(Nothing, resultRow.Name, resultRow.NameHighlights, 0, New Rectangle(0, row.Y, Integer.MaxValue, row.Height), Color.Empty, Color.Empty)
         Else
             Const flags As TextFormatFlags = TextFormatFlags.NoPadding Or TextFormatFlags.SingleLine Or TextFormatFlags.NoPrefix

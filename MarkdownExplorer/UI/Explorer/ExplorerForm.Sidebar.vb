@@ -500,8 +500,8 @@ Partial Public Class ExplorerForm
         Dim items As New List(Of Tuple(Of String, Boolean))()
         For Each index As Integer In ItemList.SelectedIndices
             If IsShowingResults Then
-                If index < _resultRows.Count AndAlso _resultRows(index).Kind = Core.Search.SearchRowKind.Item Then
-                    items.Add(Tuple.Create(_resultRows(index).FullPath, _resultRows(index).IsFolder))
+                If index < _pane.ResultRows.Count AndAlso _pane.ResultRows(index).Kind = Core.Search.SearchRowKind.Item Then
+                    items.Add(Tuple.Create(_pane.ResultRows(index).FullPath, _pane.ResultRows(index).IsFolder))
                 End If
             ElseIf index < _pane.Contents.Entries.Count Then
                 Dim entry As FileEntry = _pane.Contents.Entries(index)

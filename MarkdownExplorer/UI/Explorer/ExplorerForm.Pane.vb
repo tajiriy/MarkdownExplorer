@@ -1,6 +1,8 @@
 ﻿Imports System.Threading
 Imports MarkdownExplorer.Core.Archives
 Imports MarkdownExplorer.Core.FileSystem
+Imports MarkdownExplorer.Core.FullText
+Imports MarkdownExplorer.Core.Search
 Imports MarkdownExplorer.Platform
 
 ' エクスプローラウィンドウのペイン（04 §3。M4-166）。XML コメントは ExplorerForm.vb の側にだけ書く（部分クラスでは 1 つだけ）。
@@ -92,6 +94,46 @@ Partial Public Class ExplorerForm
 
         ''' <summary>ドラッグの間、入る先として強調する一覧の行（なければ -1。行の描画が見る）。</summary>
         Friend DropHighlightRow As Integer = -1
+
+        ' ---- 検索結果・候補の表示（M4-167） ----
+
+        ''' <summary>一覧に出している検索結果の行（フォルダ表示のときは Nothing。M1-85）。</summary>
+        Friend ResultRows As List(Of SearchResultRow)
+
+        ''' <summary>検索結果を出している間に、表示中のフォルダが変わった（フォルダ表示に戻ったら読み直す。M1-85）。</summary>
+        Friend FolderRefreshPending As Boolean
+
+        ''' <summary>検索結果の並べ方（関連度順か、列の順。M1-85a）。検索結果の表示をやめたら関連度順に戻す。</summary>
+        Friend ResultSortBy As SearchSortColumn = SearchSortColumn.Relevance
+
+        Friend ResultSortDescending As Boolean
+
+        ''' <summary>検索結果に入った回数（検索結果に入る前に始めたフォルダの読み込みを見分ける。M1-85）。</summary>
+        Friend ResultsGeneration As Integer
+
+        ''' <summary>一覧に出しているのが、検索結果ではなく候補（「よく使う」「最近使った」）か（M1-86。行の扱いは検索結果と同じ）。</summary>
+        Friend ShowingCandidates As Boolean
+
+        ''' <summary>一覧に出している検索結果を作った入力（検索ボックスの文字。検索結果を出していなければ Nothing。M1-87）。</summary>
+        Friend ShownQuery As String
+
+        ''' <summary>一覧に出している検索結果を、利用実績・ピンの写しなしで作ったか（写しが用意できたら検索し直す。04 §5、M1-87）。</summary>
+        Friend ShownWithoutQuickAccess As Boolean
+
+        ''' <summary>一覧に出している検索結果の、一致した項目の総数（索引から消した項目を一覧から消したときに減らす。M1-89a）。</summary>
+        Friend ShownTotalCount As Integer
+
+        ''' <summary>候補表示を、索引を読み込む前に作った（読み込みが終わったら作り直す）。</summary>
+        Friend CandidatesWithoutIndex As Boolean
+
+        ''' <summary>一覧に出している本文検索の結果のクエリ（抜粋を作るのに使う。本文検索の結果を出していなければ Nothing）。</summary>
+        Friend ShownFullTextQuery As FullTextQuery
+
+        ''' <summary>抜粋がまだなく、一覧が描こうとした行（抜粋を作るのを待っている行）。</summary>
+        Friend ReadOnly SnippetWanted As New HashSet(Of SearchResultRow)()
+
+        ''' <summary>本文検索の結果の上に出した「本文索引を作成中」の知らせの行（取り込みが進んだら書き直し、終われば消す。なければ Nothing）。</summary>
+        Friend FullTextProgressRow As SearchResultRow
 
     End Class
 

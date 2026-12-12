@@ -127,7 +127,7 @@ Public Class ExplorerForm
         If IsDisposed Then Return
         ' ルートを決めた（または「後で」）。候補表示・検索結果の「ルートがありません」の知らせを直す
         If IsShowingResults Then
-            If _showingCandidates Then ShowCandidates() Else If Not String.IsNullOrWhiteSpace(SearchBox.Text) Then RunSearch()
+            If _pane.ShowingCandidates Then ShowCandidates() Else If Not String.IsNullOrWhiteSpace(SearchBox.Text) Then RunSearch()
         End If
     End Sub
 
@@ -706,7 +706,7 @@ Public Class ExplorerForm
         Dim showHidden As Boolean = AppServices.Settings.Explorer.ShowHidden
         ' 検索結果を出しているときに始めた移動（検索結果から開いた、戻る・サイドバーなど）か（終わったら検索結果をやめる。M1-85）
         Dim resultsAtStart As Boolean = IsShowingResults
-        Dim resultsGenerationAtStart As Integer = _resultsGeneration
+        Dim resultsGenerationAtStart As Integer = _pane.ResultsGeneration
         If Not refresh AndAlso Not resultsAtStart Then ItemCountLabel.Text = "読み込み中…"
         Try
             Dim location As LoadedLocation = Await LoadLocationAsync(path, showHidden, source.Token, allowArchive, allowDownload:=Not automatic)
@@ -729,7 +729,7 @@ Public Class ExplorerForm
             Dim cameFrom As String = If(refresh OrElse tabSwitch OrElse Not _pane.TabShown OrElse resultsAtStart, Nothing, FolderPath.GetChildToward(path, _pane.Contents.Path))
             ' 検索結果を出している間に終わった読み込みのうち、検索の前に始めたもの（起動時の最初のフォルダなど）と読み直しは、
             ' 一覧を検索結果のまま、表示中のフォルダだけを替える（利用者の入力の後に、裏の読み込みで検索結果を消さない。M1-85）
-            Dim keepResults As Boolean = IsShowingResults AndAlso (refresh OrElse Not resultsAtStart OrElse resultsGenerationAtStart <> _resultsGeneration)
+            Dim keepResults As Boolean = IsShowingResults AndAlso (refresh OrElse Not resultsAtStart OrElse resultsGenerationAtStart <> _pane.ResultsGeneration)
             Dim view As ListViewState = If(refresh AndAlso samePath AndAlso Not keepResults, CaptureListViewState(), Nothing)
             ' 検索結果・候補から移るなら、その表示を履歴に残す（「戻る」で出し直す。02 §3.8、M1-89）
             Dim leavingView As SearchView = If(Not refresh AndAlso Not keepResults AndAlso Not tabSwitch, CaptureSearchView(), Nothing)
@@ -756,7 +756,7 @@ Public Class ExplorerForm
             If Not refresh AndAlso Not tabSwitch Then NoteNavigation(path, usage, enteredZip)
             If keepResults Then
                 ' 一覧は検索結果のまま。範囲が「このフォルダ以下」の検索結果なら、下のフォルダが替わったので検索し直す（07 §1 #83）
-                If Not samePath AndAlso Not _showingCandidates AndAlso _shownQuery IsNot Nothing AndAlso QueryScope(_shownQuery) <> SearchScope.All Then RunSearch()
+                If Not samePath AndAlso Not _pane.ShowingCandidates AndAlso _pane.ShownQuery IsNot Nothing AndAlso QueryScope(_pane.ShownQuery) <> SearchScope.All Then RunSearch()
             ElseIf restoreView IsNot Nothing Then
                 ' 履歴の検索結果・候補の表示へ戻った。そのときの行をそのまま出し直す
                 RestoreSearchView(restoreView)
@@ -1007,8 +1007,8 @@ Public Class ExplorerForm
     Private Sub OpenIndexElsewhere(index As Integer, newTab As Boolean)
         If index < 0 Then Return
         If IsShowingResults Then
-            If index >= _resultRows.Count OrElse _resultRows(index).Kind <> Core.Search.SearchRowKind.Item Then Return
-            Dim row As Core.Search.SearchResultRow = _resultRows(index)
+            If index >= _pane.ResultRows.Count OrElse _pane.ResultRows(index).Kind <> Core.Search.SearchRowKind.Item Then Return
+            Dim row As Core.Search.SearchResultRow = _pane.ResultRows(index)
             ' zip の中で探した結果の行は、zip の中の項目と同じく開く（Markdown は取り出してから。02 §5.6。M4-112）
             If IsZipResultRow(row) Then
                 OpenEntryElsewhere(row.FullPath, New FileEntry(row.Name, If(row.IsFolder, IO.FileAttributes.Directory, IO.FileAttributes.Normal), row.Size, row.LastWriteTimeUtc),
@@ -1191,10 +1191,10 @@ Public Class ExplorerForm
         For Each index As Integer In ItemList.SelectedIndices
             If IsShowingResults Then
                 ' 欄の見出しの行（候補表示）は項目ではないので数えない
-                If index >= _resultRows.Count OrElse _resultRows(index).Kind = Core.Search.SearchRowKind.Header Then Continue For
+                If index >= _pane.ResultRows.Count OrElse _pane.ResultRows(index).Kind = Core.Search.SearchRowKind.Header Then Continue For
                 count += 1
-                If _resultRows(index).IsFolder Then Continue For
-                total += _resultRows(index).Size
+                If _pane.ResultRows(index).IsFolder Then Continue For
+                total += _pane.ResultRows(index).Size
             Else
                 If _pane.Contents Is Nothing OrElse index >= _pane.Contents.Entries.Count Then Continue For
                 count += 1
@@ -1445,7 +1445,7 @@ Public Class ExplorerForm
         WatchRefreshTimer.Stop()
         ' 検索結果を出している間は読み直さず、フォルダ表示に戻ったときに読み直す（一覧を検索結果から替えないため。M1-85）
         If IsShowingResults Then
-            _folderRefreshPending = True
+            _pane.FolderRefreshPending = True
             Return
         End If
         ' 一覧の上で名前を編集している間・右クリックメニューを出している間は読み直さない（読み直すと編集が消える・メニューの項目と選択がずれる。終わってから
@@ -2125,7 +2125,7 @@ Public Class ExplorerForm
         If focusedItem Is Nothing OrElse Not focusedItem.Selected Then Return
         If IsShowingResults Then
             ' 検索結果・候補の行（見出しの行は開かない）
-            If focusedItem.Index < _resultRows.Count Then OpenResult(_resultRows(focusedItem.Index))
+            If focusedItem.Index < _pane.ResultRows.Count Then OpenResult(_pane.ResultRows(focusedItem.Index))
             Return
         End If
         OpenEntry(_pane.Contents.Entries(focusedItem.Index))
@@ -2300,7 +2300,7 @@ Public Class ExplorerForm
         If Not e.IsTextSearch OrElse String.IsNullOrEmpty(e.Text) Then Return
         If IsShowingResults Then
             ' 欄の見出しの行（候補表示）には飛ばない
-            e.Index = TypeAhead.FindIndex(_resultRows, Function(row) If(row.Kind = Core.Search.SearchRowKind.Header, "", row.Name), e.Text, e.StartIndex)
+            e.Index = TypeAhead.FindIndex(_pane.ResultRows, Function(row) If(row.Kind = Core.Search.SearchRowKind.Header, "", row.Name), e.Text, e.StartIndex)
             Return
         End If
         e.Index = TypeAhead.FindIndex(_pane.Contents.Entries, Function(entry) entry.Name, e.Text, e.StartIndex)

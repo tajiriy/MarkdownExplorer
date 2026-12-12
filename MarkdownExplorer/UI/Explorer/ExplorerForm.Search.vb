@@ -46,37 +46,15 @@ Partial Public Class ExplorerForm
     ''' <summary>検索モード（02 §3.2。M1-84a）。本文（全文検索）は M3 で足す。</summary>
     Private _searchMode As SearchMode = SearchMode.All
 
-    ''' <summary>一覧に出している検索結果の行（フォルダ表示のときは Nothing。M1-85）。</summary>
-    Private _resultRows As List(Of SearchResultRow)
-
     ''' <summary>検索ボックスの入力をコードで変えている間は True（その変化では検索しない）。</summary>
     Private _suppressSearch As Boolean
-
-    ''' <summary>検索結果を出している間に、表示中のフォルダが変わった（フォルダ表示に戻ったら読み直す。M1-85）。</summary>
-    Private _folderRefreshPending As Boolean
 
     ''' <summary>一致箇所を強調する太字（一覧のフォントから作る。DPI が変わってフォントが替わったら作り直す）。</summary>
     Private _boldListFont As Font
     Private _boldListFontBase As Font
 
-    ''' <summary>検索結果の並べ方（関連度順か、列の順。M1-85a）。検索結果の表示をやめたら関連度順に戻す。</summary>
-    Private _resultSortColumn As SearchSortColumn = SearchSortColumn.Relevance
-    Private _resultSortDescending As Boolean
-
-    ''' <summary>検索結果に入った回数（検索結果に入る前に始めたフォルダの読み込みを見分ける。M1-85）。</summary>
-    Private _resultsGeneration As Integer
-
-    ''' <summary>一覧に出しているのが、検索結果ではなく候補（「よく使う」「最近使った」）か（M1-86。行の扱いは検索結果と同じ）。</summary>
-    Private _showingCandidates As Boolean
-
     ''' <summary>候補を作り始めた回数（作っている間に入力が始まったら、古い候補を出さない）。</summary>
     Private _candidatesVersion As Integer
-
-    ''' <summary>一覧に出している検索結果を作った入力（検索ボックスの文字。検索結果を出していなければ Nothing。M1-87）。</summary>
-    Private _shownQuery As String
-
-    ''' <summary>一覧に出している検索結果を、利用実績・ピンの写しなしで作ったか（写しが用意できたら検索し直す。04 §5、M1-87）。</summary>
-    Private _shownWithoutQuickAccess As Boolean
 
     ''' <summary>検索を始め、まだ結果を受け取っていない（M1-87。検索ボックスの Enter で、今の入力の結果を待つため）。</summary>
     Private _searchPending As Boolean
@@ -96,9 +74,6 @@ Partial Public Class ExplorerForm
     ''' <summary>結果を待って開くのが「場所を開く」（Ctrl+Enter。M1-89）か。</summary>
     Private _openLocationWhenReady As Boolean
 
-    ''' <summary>一覧に出している検索結果の、一致した項目の総数（索引から消した項目を一覧から消したときに減らす。M1-89a）。</summary>
-    Private _shownTotalCount As Integer
-
     ''' <summary>開けなかったので、索引から消すかを確かめ直している項目のパス（同じ項目を重ねて確かめない。M1-89a）。</summary>
     Private ReadOnly _checkingMissing As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
 
@@ -108,7 +83,7 @@ Partial Public Class ExplorerForm
     ''' <summary>検索結果を出しているか（M1-85。候補表示も含む）。</summary>
     Private ReadOnly Property IsShowingResults As Boolean
         Get
-            Return _resultRows IsNot Nothing
+            Return _pane.ResultRows IsNot Nothing
         End Get
     End Property
 
@@ -274,7 +249,7 @@ Partial Public Class ExplorerForm
         ' タブを切り替えて、そのタブの条件を戻している間は、検索し直さない（M4-19）
         If _restoringTab Then Return
         _openWhenReady = False
-        If Not IsShowingResults OrElse _showingCandidates OrElse String.IsNullOrWhiteSpace(SearchBox.Text) Then Return
+        If Not IsShowingResults OrElse _pane.ShowingCandidates OrElse String.IsNullOrWhiteSpace(SearchBox.Text) Then Return
         SearchDelayTimer.Stop()
         If NativeMethods.IsComposing(SearchBox.Handle) Then
             SearchDelayTimer.Start()
@@ -358,7 +333,7 @@ Partial Public Class ExplorerForm
                     If Not shares.SequenceEqual(shown, StringComparer.OrdinalIgnoreCase) Then LoadDrives()
                 End If
                 If Not IsShowingResults Then Return
-                If _showingCandidates Then
+                If _pane.ShowingCandidates Then
                     ' 候補表示も作り直す（「索引のルートがありません」の知らせ・未接続の印を、新しいルートに合わせる。選んでいた項目は選び直す）
                     ShowCandidates(SelectedResultPath())
                 ElseIf Not String.IsNullOrWhiteSpace(SearchBox.Text) Then
@@ -375,7 +350,7 @@ Partial Public Class ExplorerForm
                 ScheduleSearchWarmUp()
                 If _searchWaitingForIndex Then
                     RunSearch()
-                ElseIf _showingCandidates AndAlso _candidatesWithoutIndex AndAlso String.IsNullOrWhiteSpace(SearchBox.Text) Then
+                ElseIf _pane.ShowingCandidates AndAlso _pane.CandidatesWithoutIndex AndAlso String.IsNullOrWhiteSpace(SearchBox.Text) Then
                     ' 索引の読み込みの前に作った候補は、すべて索引の外として確かめていたので、索引の情報で作り直す（選んでいた項目は選び直す。07 §1 #83）
                     ShowCandidates(SelectedResultPath())
                 End If
@@ -458,7 +433,7 @@ Partial Public Class ExplorerForm
             _searchPending = False
             _openWhenReady = False
             If _showingSearchMessage Then ShowSearchMessage("")
-            If _showingCandidates Then
+            If _pane.ShowingCandidates Then
                 ShowCandidates(SelectedResultPath())
             ElseIf IsShowingResults Then
                 LeaveCandidatesToFolder()
@@ -508,7 +483,7 @@ Partial Public Class ExplorerForm
         ' Markdown の拡張子は、検索の途中で設定が変わっても影響しないよう写して渡す
         Dim options As New SearchOptions With {.Mode = _searchMode, .MarkdownExtensions = AppServices.Settings.General.MarkdownExtensions.ToArray(),
                                                .QuickAccess = Volatile.Read(_quickAccessSnapshot),
-                                               .SortColumn = _resultSortColumn, .SortDescending = _resultSortDescending,
+                                               .SortColumn = _pane.ResultSortBy, .SortDescending = _pane.ResultSortDescending,
                                                .ScopePath = SearchScopePath(scope), .ScopeChildrenOnly = scope = SearchScope.Children,
                                                .Fuzzy = AppServices.Settings.Search.FuzzySearch, .FullPath = FullPathMode,
                                                .Limit = AppServices.Settings.Search.ResultLimit}
@@ -601,8 +576,8 @@ Partial Public Class ExplorerForm
         Dim notice As String = If(inZip, Nothing, If(NoRootsNotice(), ScopeNotice(presentation.Coverage)))
         ' 範囲が索引の対象外・一部だけが対象なら、結果の上に知らせの行を出す（「該当なし」と区別できるように。02 §3.3）
         If notice IsNot Nothing Then notices.Add(SearchResultRow.Header(notice))
-        _shownFullTextQuery = Nothing
-        _fullTextProgressRow = Nothing
+        _pane.ShownFullTextQuery = Nothing
+        _pane.FullTextProgressRow = Nothing
         ShowResultRows(presentation.Rows, notices, presentation.TotalCount, watch, query, withoutQuickAccess, ListColumns.NameResults)
     End Sub
 
@@ -614,11 +589,11 @@ Partial Public Class ExplorerForm
         If Not IsShowingResults Then EnterResults()
         ApplyListColumns(columns)
         CancelSnippets()
-        _showingCandidates = False
-        _shownQuery = query
-        _shownWithoutQuickAccess = withoutQuickAccess
+        _pane.ShowingCandidates = False
+        _pane.ShownQuery = query
+        _pane.ShownWithoutQuickAccess = withoutQuickAccess
         UpdateTabTitle()
-        _shownTotalCount = totalCount
+        _pane.ShownTotalCount = totalCount
         If _showingSearchMessage Then ShowSearchMessage("")
         Dim rows As List(Of SearchResultRow) = items
         ' 件数は項目の行だけ（あいまい一致の区切りの見出しは数えない。M3-31）
@@ -633,15 +608,15 @@ Partial Public Class ExplorerForm
             ' 行の数を 0 にしてから行を替える（前の行の数のまま新しい行を引かれて、範囲の外を読まないように）
             ItemList.SelectedIndices.Clear()
             ItemList.VirtualListSize = 0
-            _resultRows = rows
-            ItemList.VirtualListSize = _resultRows.Count
+            _pane.ResultRows = rows
+            ItemList.VirtualListSize = _pane.ResultRows.Count
             ' 先頭の項目を選ぶ（知らせの行は飛ばす）
-            Dim first As Integer = _resultRows.FindIndex(Function(row) row.Kind = SearchRowKind.Item)
+            Dim first As Integer = _pane.ResultRows.FindIndex(Function(row) row.Kind = SearchRowKind.Item)
             If first >= 0 Then
                 ItemList.SelectedIndices.Add(first)
                 ItemList.Items(first).Focused = True
             End If
-            If _resultRows.Count > 0 Then ItemList.EnsureVisible(0)
+            If _pane.ResultRows.Count > 0 Then ItemList.EnsureVisible(0)
         Finally
             ItemList.EndUpdate()
         End Try
@@ -666,10 +641,10 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private Function ResultsAreFinal() As Boolean
         If SearchDelayTimer.Enabled OrElse _searchPending OrElse _searchWaitingForIndex Then Return False
-        If _showingCandidates OrElse _shownQuery Is Nothing OrElse Not String.Equals(_shownQuery, SearchBox.Text, StringComparison.Ordinal) Then Return False
+        If _pane.ShowingCandidates OrElse _pane.ShownQuery Is Nothing OrElse Not String.Equals(_pane.ShownQuery, SearchBox.Text, StringComparison.Ordinal) Then Return False
         ' 写しなしで作った結果は、写しを作り終えて、写しがない（データベースを使えない）と分かったときだけ最終。
         ' 写しを作り終えないまま Enter から上限の時間が過ぎたら、写しを待たずに最終とする
-        Return Not _shownWithoutQuickAccess OrElse (_quickAccessSettled AndAlso Volatile.Read(_quickAccessSnapshot) Is Nothing) OrElse
+        Return Not _pane.ShownWithoutQuickAccess OrElse (_quickAccessSettled AndAlso Volatile.Read(_quickAccessSnapshot) Is Nothing) OrElse
                (_openWhenReady AndAlso Not _quickAccessSettled AndAlso
                 Stopwatch.GetTimestamp() - _openRequestedAt >= QuickAccessWaitLimit.TotalSeconds * Stopwatch.Frequency)
     End Function
@@ -688,11 +663,11 @@ Partial Public Class ExplorerForm
         If Not IsShowingResults OrElse ItemList.SelectedIndices.Count = 0 Then Return
         Dim focusedItem As ListViewItem = ItemList.FocusedItem
         Dim index As Integer = If(focusedItem IsNot Nothing AndAlso focusedItem.Selected, focusedItem.Index, ItemList.SelectedIndices(0))
-        If index < 0 OrElse index >= _resultRows.Count Then Return
+        If index < 0 OrElse index >= _pane.ResultRows.Count Then Return
         If location Then
-            OpenResultLocation(_resultRows(index))
+            OpenResultLocation(_pane.ResultRows(index))
         Else
-            OpenResult(_resultRows(index))
+            OpenResult(_pane.ResultRows(index))
         End If
     End Sub
 
@@ -703,7 +678,7 @@ Partial Public Class ExplorerForm
     Private Sub QuickAccessSettled()
         If IsDisposed OrElse _searchStopped Then Return
         _quickAccessSettled = True
-        If _shownWithoutQuickAccess AndAlso _shownQuery IsNot Nothing AndAlso Not _showingCandidates AndAlso Volatile.Read(_quickAccessSnapshot) IsNot Nothing AndAlso
+        If _pane.ShownWithoutQuickAccess AndAlso _pane.ShownQuery IsNot Nothing AndAlso Not _pane.ShowingCandidates AndAlso Volatile.Read(_quickAccessSnapshot) IsNot Nothing AndAlso
            Not SearchDelayTimer.Enabled AndAlso Not _searchPending AndAlso Not _searchWaitingForIndex Then
             RunSearch()
             Return
@@ -717,19 +692,19 @@ Partial Public Class ExplorerForm
     Private Sub ShowListMessage(message As String)
         If Not IsShowingResults Then EnterResults()
         CancelSnippets()
-        _showingCandidates = False
-        _shownQuery = Nothing
-        _shownWithoutQuickAccess = False
-        _shownFullTextQuery = Nothing
+        _pane.ShowingCandidates = False
+        _pane.ShownQuery = Nothing
+        _pane.ShownWithoutQuickAccess = False
+        _pane.ShownFullTextQuery = Nothing
         UpdateTabTitle(SearchBox.Text)
-        _fullTextProgressRow = Nothing
+        _pane.FullTextProgressRow = Nothing
         If _showingSearchMessage Then ShowSearchMessage("")
         ItemList.BeginUpdate()
         Try
             ItemList.SelectedIndices.Clear()
             ItemList.VirtualListSize = 0
-            _resultRows = New List(Of SearchResultRow) From {SearchResultRow.Header(message)}
-            ItemList.VirtualListSize = _resultRows.Count
+            _pane.ResultRows = New List(Of SearchResultRow) From {SearchResultRow.Header(message)}
+            ItemList.VirtualListSize = _pane.ResultRows.Count
         Finally
             ItemList.EndUpdate()
         End Try
@@ -741,7 +716,7 @@ Partial Public Class ExplorerForm
 
     ''' <summary>一覧を検索結果の形にする（場所の列を名前の次に出し、並べ替えの矢印を消す。関連度順。並べ替えは M1-85a）。</summary>
     Private Sub EnterResults()
-        _resultsGeneration += 1
+        _pane.ResultsGeneration += 1
         ' 進めているフォルダの一覧の並べ替えは捨てる（終わっても検索結果の一覧に当てない）
         _pane.SortVersion += 1
         ItemList.SelectedIndices.Clear()
@@ -757,7 +732,7 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private Sub SortResultsBy(header As ColumnHeader)
         ' 候補表示は欄ごとの並び（よく使う・最近使った）なので、列では並べ替えない
-        If _showingCandidates Then Return
+        If _pane.ShowingCandidates Then Return
         _openWhenReady = False
         Dim column As SearchSortColumn
         If header Is NameColumn Then
@@ -772,14 +747,14 @@ Partial Public Class ExplorerForm
             Return
         End If
         Dim firstDescending As Boolean = column = SearchSortColumn.Modified
-        If column <> _resultSortColumn Then
-            _resultSortColumn = column
-            _resultSortDescending = firstDescending
-        ElseIf _resultSortDescending = firstDescending Then
-            _resultSortDescending = Not firstDescending
+        If column <> _pane.ResultSortBy Then
+            _pane.ResultSortBy = column
+            _pane.ResultSortDescending = firstDescending
+        ElseIf _pane.ResultSortDescending = firstDescending Then
+            _pane.ResultSortDescending = Not firstDescending
         Else
-            _resultSortColumn = SearchSortColumn.Relevance
-            _resultSortDescending = False
+            _pane.ResultSortBy = SearchSortColumn.Relevance
+            _pane.ResultSortDescending = False
         End If
         UpdateResultSortArrow()
         SearchDelayTimer.Stop()
@@ -789,7 +764,7 @@ Partial Public Class ExplorerForm
     ''' <summary>検索結果の並べ方を、列見出しの矢印に映す（関連度順なら矢印なし）。</summary>
     Private Sub UpdateResultSortArrow()
         Dim header As ColumnHeader = Nothing
-        Select Case _resultSortColumn
+        Select Case _pane.ResultSortBy
             Case SearchSortColumn.Name
                 header = NameColumn
             Case SearchSortColumn.Location
@@ -799,12 +774,12 @@ Partial Public Class ExplorerForm
             Case SearchSortColumn.Size
                 header = SizeColumn
         End Select
-        ListViewSortArrow.Apply(ItemList, header, _resultSortDescending)
+        ListViewSortArrow.Apply(ItemList, header, _pane.ResultSortDescending)
     End Sub
 
     ''' <summary>ステータスバーの件数の後ろに添える並べ方（関連度順なら空）。</summary>
     Private Function ResultSortText() As String
-        Select Case _resultSortColumn
+        Select Case _pane.ResultSortBy
             Case SearchSortColumn.Name
                 Return "・名前順"
             Case SearchSortColumn.Location
@@ -823,25 +798,25 @@ Partial Public Class ExplorerForm
     ''' 検索結果の並べ方は関連度順に戻す（M1-85a）。
     ''' </summary>
     Private Sub LeaveResults()
-        _resultSortColumn = SearchSortColumn.Relevance
-        _resultSortDescending = False
-        _showingCandidates = False
+        _pane.ResultSortBy = SearchSortColumn.Relevance
+        _pane.ResultSortDescending = False
+        _pane.ShowingCandidates = False
         _candidatesVersion += 1
-        _shownQuery = Nothing
-        _shownWithoutQuickAccess = False
+        _pane.ShownQuery = Nothing
+        _pane.ShownWithoutQuickAccess = False
         _openWhenReady = False
         UpdateTabTitle()
         ' 前回の検索のヒットを放す（04 §5）
         If _searchRunner IsNot Nothing Then _searchRunner.Reset()
         CancelSnippets()
-        _shownFullTextQuery = Nothing
-        _fullTextProgressRow = Nothing
+        _pane.ShownFullTextQuery = Nothing
+        _pane.FullTextProgressRow = Nothing
         ItemList.BeginUpdate()
         Try
             ' 行の数を 0 にしてからフォルダの項目に替える（検索結果の行の数のままフォルダの項目を引かれて、範囲の外を読まないように）
             ItemList.SelectedIndices.Clear()
             ItemList.VirtualListSize = 0
-            _resultRows = Nothing
+            _pane.ResultRows = Nothing
             ApplyListColumns(ListColumns.Folder)
             ItemList.VirtualListSize = _pane.Contents.Entries.Count
         Finally
@@ -851,8 +826,8 @@ Partial Public Class ExplorerForm
         UpdateSortArrow()
         ItemCountLabel.Text = String.Format("{0:N0} 個の項目", _pane.Contents.Entries.Count)
         ScheduleSelectionUpdate()
-        If _folderRefreshPending Then
-            _folderRefreshPending = False
+        If _pane.FolderRefreshPending Then
+            _pane.FolderRefreshPending = False
             ScheduleRefresh(Nothing)
         End If
     End Sub
@@ -873,7 +848,7 @@ Partial Public Class ExplorerForm
         _searchPending = False
         _searchWaitingForIndex = False
         If _showingSearchMessage Then ShowSearchMessage("")
-        _folderRefreshPending = False
+        _pane.FolderRefreshPending = False
         LeaveResults()
         ' 検索ボックスから飛んだなら、移った先のフォルダを続けて見られるよう、一覧へフォーカスを移す（07 §1 #76）
         If SearchBox.Focused Then ItemList.Focus()
@@ -938,7 +913,7 @@ Partial Public Class ExplorerForm
             Return True
         End If
         If ItemList.Focused AndAlso keyData = Keys.Escape AndAlso IsShowingResults Then
-            If _showingCandidates Then
+            If _pane.ShowingCandidates Then
                 ' 候補表示: フォルダ表示に戻る（フォーカスは一覧のまま）
                 LeaveCandidatesToFolder()
             Else
@@ -960,7 +935,7 @@ Partial Public Class ExplorerForm
         Dim text As String = SearchBox.Text
         If String.IsNullOrWhiteSpace(text) Then
             ' 候補表示（作っている途中で、前の検索結果が残っているときは開かない）
-            If _showingCandidates Then OpenSelectedResult(location)
+            If _pane.ShowingCandidates Then OpenSelectedResult(location)
             Return
         End If
         If SearchQuery.Parse(QueryText(text), RegexMode).IsEmpty Then
@@ -987,7 +962,7 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private Sub EscapeFromSearchBox()
         _openWhenReady = False
-        If IsShowingResults AndAlso Not _showingCandidates Then
+        If IsShowingResults AndAlso Not _pane.ShowingCandidates Then
             ClearSearchQuery()
             RunSearch()
             Return
@@ -1018,11 +993,11 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private Function CaptureSearchView() As SearchView
         If Not IsShowingResults Then Return Nothing
-        If Not _showingCandidates AndAlso _shownQuery Is Nothing Then Return Nothing
+        If Not _pane.ShowingCandidates AndAlso _pane.ShownQuery Is Nothing Then Return Nothing
         Dim focusedItem As ListViewItem = If(ItemList.VirtualListSize > 0, ItemList.FocusedItem, Nothing)
-        Return New SearchView(If(_showingCandidates, "", _shownQuery), _searchMode, ScopeComboBox.SelectedIndex, _resultSortColumn, _resultSortDescending,
-                              _showingCandidates, _resultRows, If(focusedItem Is Nothing, -1, focusedItem.Index), ItemCountLabel.Text,
-                              If(_showingCandidates, 0, _shownTotalCount))
+        Return New SearchView(If(_pane.ShowingCandidates, "", _pane.ShownQuery), _searchMode, ScopeComboBox.SelectedIndex, _pane.ResultSortBy, _pane.ResultSortDescending,
+                              _pane.ShowingCandidates, _pane.ResultRows, If(focusedItem Is Nothing, -1, focusedItem.Index), ItemCountLabel.Text,
+                              If(_pane.ShowingCandidates, 0, _pane.ShownTotalCount))
     End Function
 
     ''' <summary>
@@ -1047,8 +1022,8 @@ Partial Public Class ExplorerForm
         ShowSearchMode(view.Mode)
         ' 範囲を先に戻す（検索結果を出す前なので、切り替えても検索し直さない）
         If view.ScopeIndex >= 0 AndAlso view.ScopeIndex < ScopeComboBox.Items.Count Then SetScopeWithoutRemembering(CType(view.ScopeIndex, SearchScope))
-        _resultSortColumn = view.SortColumn
-        _resultSortDescending = view.SortDescending
+        _pane.ResultSortBy = view.SortColumn
+        _pane.ResultSortDescending = view.SortDescending
         If view.Rows Is Nothing OrElse (view.Candidates AndAlso view.Rows.Any(Function(row) row.Status = SearchRowStatus.NotIndexed)) Then
             ' 古い履歴の表示は、行を手放している（メモリを抑えるため。07 §1 #83）。確かめ終える前に離れた候補表示も「確認中」が残っている。同じ条件で作り直す
             If view.Candidates Then
@@ -1062,24 +1037,24 @@ Partial Public Class ExplorerForm
         Dim body As Boolean = Not view.Candidates AndAlso view.Mode = SearchMode.Body
         ApplyListColumns(If(body, ListColumns.Body, ListColumns.NameResults))
         ' 本文検索の結果なら、まだ抜粋のない行の抜粋を作れるようにクエリを戻す（作成中の知らせの行は、出した後で持ち直す）
-        _shownFullTextQuery = If(body, FullTextQuery.Parse(QueryText(view.Query), AppServices.Settings.Search.UnifyKana), Nothing)
-        _fullTextProgressRow = Nothing
-        _showingCandidates = view.Candidates
-        _shownQuery = If(view.Candidates, Nothing, view.Query)
+        _pane.ShownFullTextQuery = If(body, FullTextQuery.Parse(QueryText(view.Query), AppServices.Settings.Search.UnifyKana), Nothing)
+        _pane.FullTextProgressRow = Nothing
+        _pane.ShowingCandidates = view.Candidates
+        _pane.ShownQuery = If(view.Candidates, Nothing, view.Query)
         UpdateTabTitle()
-        _shownWithoutQuickAccess = False
-        _shownTotalCount = view.TotalCount
+        _pane.ShownWithoutQuickAccess = False
+        _pane.ShownTotalCount = view.TotalCount
         If _showingSearchMessage Then ShowSearchMessage("")
         ItemList.BeginUpdate()
         Try
             ItemList.SelectedIndices.Clear()
             ItemList.VirtualListSize = 0
             ' 写して出す（一覧の行を後で書き換えても、履歴の表示は変えない）
-            _resultRows = New List(Of SearchResultRow)(view.Rows)
-            ItemList.VirtualListSize = _resultRows.Count
+            _pane.ResultRows = New List(Of SearchResultRow)(view.Rows)
+            ItemList.VirtualListSize = _pane.ResultRows.Count
             Dim focused As Integer = view.FocusedIndex
-            If focused < 0 OrElse focused >= _resultRows.Count OrElse _resultRows(focused).Kind = SearchRowKind.Header Then
-                focused = _resultRows.FindIndex(Function(row) row.Kind = SearchRowKind.Item)
+            If focused < 0 OrElse focused >= _pane.ResultRows.Count OrElse _pane.ResultRows(focused).Kind = SearchRowKind.Header Then
+                focused = _pane.ResultRows.FindIndex(Function(row) row.Kind = SearchRowKind.Item)
             End If
             If focused >= 0 Then
                 ItemList.SelectedIndices.Add(focused)
@@ -1149,31 +1124,31 @@ Partial Public Class ExplorerForm
         End If
         Dim target As Integer
         If current < 0 Then
-            target = _resultRows.FindIndex(Function(row) row.Kind = SearchRowKind.Item)
+            target = _pane.ResultRows.FindIndex(Function(row) row.Kind = SearchRowKind.Item)
         Else
             target = current
             Do
                 target += direction
-                If target < 0 OrElse target >= _resultRows.Count Then Return
-            Loop While _resultRows(target).Kind = SearchRowKind.Header
+                If target < 0 OrElse target >= _pane.ResultRows.Count Then Return
+            Loop While _pane.ResultRows(target).Kind = SearchRowKind.Header
         End If
         If target < 0 Then Return
         ItemList.SelectedIndices.Clear()
         ItemList.SelectedIndices.Add(target)
         ItemList.Items(target).Focused = True
         ' すぐ上が欄の見出しなら、見出しも見えるようにする
-        If target > 0 AndAlso _resultRows(target - 1).Kind = SearchRowKind.Header Then ItemList.EnsureVisible(target - 1)
+        If target > 0 AndAlso _pane.ResultRows(target - 1).Kind = SearchRowKind.Header Then ItemList.EnsureVisible(target - 1)
         ItemList.EnsureVisible(target)
     End Sub
 
     ''' <summary>検索結果の 1 行を作る（仮想リスト。列の並びは一覧の列の順: 名前、更新日時、種類、サイズ、場所）。</summary>
     Private Sub RetrieveResultItem(e As RetrieveVirtualItemEventArgs)
-        If e.ItemIndex >= _resultRows.Count Then
+        If e.ItemIndex >= _pane.ResultRows.Count Then
             ' 行を替えている途中の問い合わせ（行の数を先に 0 にしているので来ないはずだが、来ても落とさない）
             e.Item = New ListViewItem("")
             Return
         End If
-        Dim row As SearchResultRow = _resultRows(e.ItemIndex)
+        Dim row As SearchResultRow = _pane.ResultRows(e.ItemIndex)
         If row.Kind = SearchRowKind.Header Then
             ' 欄の見出し（名前の列に自分で描く。アイコンも、ほかの列もなし）
             Dim header As New ListViewItem(row.Name) With {.ImageIndex = -1}
@@ -1218,7 +1193,7 @@ Partial Public Class ExplorerForm
         If Not Await EnsureReachableAsync(row) Then Return
         Dim attributes As IO.FileAttributes = If(row.IsFolder, IO.FileAttributes.Directory, IO.FileAttributes.Normal)
         ' 本文検索の結果から開いたら、ビューワで語を強調して最初の一致へ移る（02 §3.9。M3-09）
-        Dim terms As IReadOnlyList(Of String) = If(row.DocumentId > 0 AndAlso _shownFullTextQuery IsNot Nothing, _shownFullTextQuery.HighlightTerms.ToList(), Nothing)
+        Dim terms As IReadOnlyList(Of String) = If(row.DocumentId > 0 AndAlso _pane.ShownFullTextQuery IsNot Nothing, _pane.ShownFullTextQuery.HighlightTerms.ToList(), Nothing)
         OpenDisplayPath(row.DisplayPath, row.FullPath,
                         Sub(target, notice) OpenItem(target, New FileEntry(row.Name, attributes, row.Size, row.LastWriteTimeUtc), fromSearch:=True, highlightTerms:=terms,
                                                      indexPath:=row.FullPath, notice:=notice))
@@ -1245,7 +1220,7 @@ Partial Public Class ExplorerForm
         End Try
         If IsDisposed Then Return False
         ' 待っている間に、表示が替わった（別の検索・フォルダへ移ったなど）なら開かない
-        If _resultRows Is Nothing OrElse Not _resultRows.Contains(row) Then Return False
+        If _pane.ResultRows Is Nothing OrElse Not _pane.ResultRows.Contains(row) Then Return False
         If status = LocationStatus.Unavailable Then
             MessageLabel.Text = "場所にアクセスできません（未接続）: " & path
             Return False
@@ -1316,11 +1291,11 @@ Partial Public Class ExplorerForm
         Dim target As String = If(path.Length > 3, path.TrimEnd("\"c), path)
         Dim prefix As String = If(target.EndsWith("\", StringComparison.Ordinal), target, target & "\")
         Dim selectedIndex As Integer = If(ItemList.SelectedIndices.Count > 0, ItemList.SelectedIndices(0), -1)
-        Dim kept As New List(Of SearchResultRow)(_resultRows.Count)
+        Dim kept As New List(Of SearchResultRow)(_pane.ResultRows.Count)
         Dim removedItems As Integer = 0
         Dim selectRow As SearchResultRow = Nothing
-        For i As Integer = 0 To _resultRows.Count - 1
-            Dim row As SearchResultRow = _resultRows(i)
+        For i As Integer = 0 To _pane.ResultRows.Count - 1
+            Dim row As SearchResultRow = _pane.ResultRows(i)
             If row.Kind = SearchRowKind.Item Then
                 Dim fullPath As String = If(row.FullPath.Length > 3, row.FullPath.TrimEnd("\"c), row.FullPath)
                 If String.Equals(fullPath, target, StringComparison.OrdinalIgnoreCase) OrElse fullPath.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) Then
@@ -1333,7 +1308,7 @@ Partial Public Class ExplorerForm
             kept.Add(row)
         Next
         If removedItems = 0 Then Return
-        If _showingCandidates Then
+        If _pane.ShowingCandidates Then
             Dim sections As List(Of SearchResultRow) = kept
             kept = sections.Where(Function(row As SearchResultRow, i As Integer) row.Kind = SearchRowKind.Item OrElse
                                                                                 (i + 1 < sections.Count AndAlso sections(i + 1).Kind = SearchRowKind.Item)).ToList()
@@ -1347,7 +1322,7 @@ Partial Public Class ExplorerForm
         Try
             ItemList.SelectedIndices.Clear()
             ItemList.VirtualListSize = 0
-            _resultRows = kept
+            _pane.ResultRows = kept
             ItemList.VirtualListSize = kept.Count
             Dim position As Integer = If(selectRow Is Nothing, kept.FindLastIndex(Function(row) row.Kind = SearchRowKind.Item), kept.IndexOf(selectRow))
             If position >= 0 Then
@@ -1360,11 +1335,11 @@ Partial Public Class ExplorerForm
         End Try
         ItemList.Invalidate()
         Dim items As Integer = kept.Where(Function(row) row.Kind = SearchRowKind.Item).Count()
-        If _showingCandidates Then
+        If _pane.ShowingCandidates Then
             ItemCountLabel.Text = String.Format(Globalization.CultureInfo.CurrentCulture, "候補 {0:N0} 件", items)
         Else
-            _shownTotalCount = Math.Max(items, _shownTotalCount - removedItems)
-            ItemCountLabel.Text = String.Format(Globalization.CultureInfo.CurrentCulture, "{0:N0} / {1:N0} 件{2}", items, _shownTotalCount, ResultSortText())
+            _pane.ShownTotalCount = Math.Max(items, _pane.ShownTotalCount - removedItems)
+            ItemCountLabel.Text = String.Format(Globalization.CultureInfo.CurrentCulture, "{0:N0} / {1:N0} 件{2}", items, _pane.ShownTotalCount, ResultSortText())
         End If
         ScheduleSelectionUpdate()
     End Sub
@@ -1385,11 +1360,11 @@ Partial Public Class ExplorerForm
             If e.ColumnIndex = 0 Then DrawEntryName(e) Else DrawPlainSubItem(e)
             Return
         End If
-        If e.ItemIndex >= _resultRows.Count Then
+        If e.ItemIndex >= _pane.ResultRows.Count Then
             e.DrawDefault = True
             Return
         End If
-        Dim row As SearchResultRow = _resultRows(e.ItemIndex)
+        Dim row As SearchResultRow = _pane.ResultRows(e.ItemIndex)
         If row.Kind = SearchRowKind.Header Then
             DrawHeaderRow(e, row)
             Return
@@ -1551,11 +1526,11 @@ Partial Public Class ExplorerForm
         ' 検索ボックスを離れたら（一覧で別の項目を選ぶなど）、Enter で待っていた項目は開かない
         If sender Is SearchBox Then _openWhenReady = False
         ' フォーカスの移り先は、この後で決まる
-        If _showingCandidates Then BeginInvoke(New MethodInvoker(AddressOf LeaveCandidatesIfFocusMovedAway))
+        If _pane.ShowingCandidates Then BeginInvoke(New MethodInvoker(AddressOf LeaveCandidatesIfFocusMovedAway))
     End Sub
 
     Private Sub LeaveCandidatesIfFocusMovedAway()
-        If IsDisposed OrElse Not _showingCandidates Then Return
+        If IsDisposed OrElse Not _pane.ShowingCandidates Then Return
         ' ウィンドウごと離れた（ほかのアプリへ切り替えた）ときは、戻ってきたときのために候補のままにする
         If Not ContainsFocus OrElse FocusKeepsCandidates() Then Return
         LeaveResults()
@@ -1578,8 +1553,8 @@ Partial Public Class ExplorerForm
         _candidatesVersion += 1
         Dim version As Integer = _candidatesVersion
         ' 次に打つ検索は関連度順から始める（列での並べ替えは、その検索結果の間だけ。07 §1 #75）
-        _resultSortColumn = SearchSortColumn.Relevance
-        _resultSortDescending = False
+        _pane.ResultSortBy = SearchSortColumn.Relevance
+        _pane.ResultSortDescending = False
         CancelSearches()
         _searchWaitingForFullText = False
         ' 前回の検索のヒットを放す（04 §5）
@@ -1614,18 +1589,18 @@ Partial Public Class ExplorerForm
         If noRoots IsNot Nothing Then rows.Insert(0, SearchResultRow.Header(noRoots))
         If Not IsShowingResults Then EnterResults()
         ApplyListColumns(ListColumns.NameResults)
-        _showingCandidates = True
-        _shownFullTextQuery = Nothing
-        _fullTextProgressRow = Nothing
-        _candidatesWithoutIndex = withoutIndex
-        _shownQuery = Nothing
-        _shownWithoutQuickAccess = False
+        _pane.ShowingCandidates = True
+        _pane.ShownFullTextQuery = Nothing
+        _pane.FullTextProgressRow = Nothing
+        _pane.CandidatesWithoutIndex = withoutIndex
+        _pane.ShownQuery = Nothing
+        _pane.ShownWithoutQuickAccess = False
         UpdateTabTitle()
         ItemList.BeginUpdate()
         Try
             ItemList.SelectedIndices.Clear()
             ItemList.VirtualListSize = 0
-            _resultRows = rows
+            _pane.ResultRows = rows
             ItemList.VirtualListSize = rows.Count
             ' 最初の項目を選ぶ（02 §3.1: 候補の先頭を選んだ状態にする。見出しは飛ばす）。作り直したときは、選んでいた項目を選び直す
             Dim first As Integer = If(selectPath Is Nothing, -1,
@@ -1658,9 +1633,9 @@ Partial Public Class ExplorerForm
                 ToDictionary(Function(group) group.Key, Function(group) SearchResultRow.ForPath(group.Key, group.First().IsFolder, SearchRowStatus.Unavailable), StringComparer.OrdinalIgnoreCase)
         End Try
         ' 確かめている間に、別の候補表示・入力・ほかの表示に替わったなら出さない（作り直した候補は、それ自身が確かめる）
-        If IsDisposed OrElse version <> _candidatesVersion OrElse Not _showingCandidates Then Return
+        If IsDisposed OrElse version <> _candidatesVersion OrElse Not _pane.ShowingCandidates Then Return
         ' 今の行（開けなかった行を消したなど、行が替わっていても）に、パスで当てる。行の数と並びは変えないので、選択はそのまま
-        Dim current As List(Of SearchResultRow) = _resultRows
+        Dim current As List(Of SearchResultRow) = _pane.ResultRows
         Dim updated As New List(Of SearchResultRow)(current.Count)
         For Each row As SearchResultRow In current
             Dim replacement As SearchResultRow = Nothing
@@ -1674,20 +1649,17 @@ Partial Public Class ExplorerForm
                 updated.Add(row)
             End If
         Next
-        _resultRows = updated
+        _pane.ResultRows = updated
         ItemList.Invalidate()
         ScheduleSelectionUpdate()
     End Sub
-
-    ''' <summary>候補表示を、索引を読み込む前に作った（読み込みが終わったら作り直す）。</summary>
-    Private _candidatesWithoutIndex As Boolean
 
     ''' <summary>検索結果・候補で選んでいる項目のパス（なければ Nothing）。</summary>
     Private Function SelectedResultPath() As String
         If Not IsShowingResults OrElse ItemList.SelectedIndices.Count = 0 Then Return Nothing
         Dim index As Integer = ItemList.SelectedIndices(0)
-        If index < 0 OrElse index >= _resultRows.Count OrElse _resultRows(index).Kind <> SearchRowKind.Item Then Return Nothing
-        Return _resultRows(index).FullPath
+        If index < 0 OrElse index >= _pane.ResultRows.Count OrElse _pane.ResultRows(index).Kind <> SearchRowKind.Item Then Return Nothing
+        Return _pane.ResultRows(index).FullPath
     End Function
 
     ''' <summary>

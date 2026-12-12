@@ -146,8 +146,8 @@ Partial Public Class ExplorerForm
     ''' <summary>検索結果・候補の表示で、start〜finish に入った見出しの行（候補表示の「よく使う」など）の選択を外す。フォルダ表示では何もしない。</summary>
     Private Sub DeselectHeaderRows(start As Integer, finish As Integer)
         If Not IsShowingResults Then Return
-        For index As Integer = Math.Max(0, start) To Math.Min(finish, _resultRows.Count - 1)
-            If _resultRows(index).Kind = SearchRowKind.Header Then NativeMethods.SetListViewSelection(ItemList.Handle, index, False)
+        For index As Integer = Math.Max(0, start) To Math.Min(finish, _pane.ResultRows.Count - 1)
+            If _pane.ResultRows(index).Kind = SearchRowKind.Header Then NativeMethods.SetListViewSelection(ItemList.Handle, index, False)
         Next
     End Sub
 

@@ -353,7 +353,7 @@ Partial Public Class ExplorerForm
         If IsDisposed Then Return
         LoadFrequent()
         LoadRecent()
-        If _showingCandidates AndAlso String.IsNullOrWhiteSpace(SearchBox.Text) Then ShowCandidates(SelectedResultPath())
+        If _pane.ShowingCandidates AndAlso String.IsNullOrWhiteSpace(SearchBox.Text) Then ShowCandidates(SelectedResultPath())
     End Sub
 
     ''' <summary>

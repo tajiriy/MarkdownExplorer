@@ -156,7 +156,7 @@ Partial Public Class ExplorerForm
         Dim folder As String = CurrentFolder
         ' 検索結果の zip の中の項目（M4-112）: 場所を開くを足し、削除・名前の変更は出さない（zip の中のフォルダで行う）。Ctrl+Enter は場所を開く
         Dim results As Boolean = IsShowingResults
-        Dim rows As List(Of SearchResultRow) = _resultRows
+        Dim rows As List(Of SearchResultRow) = _pane.ResultRows
         Dim elsewhereKey As String = If(results, "", vbTab & "Ctrl+Enter")
         Dim paths As List(Of String) = selected.Select(Function(item) item.Item1).ToList()
         Dim items As New List(Of AppMenuItem)()
@@ -190,7 +190,7 @@ Partial Public Class ExplorerForm
         TrackZipMenu(position, items,
                      Function()
                          Dim current As List(Of String) = SelectedItemsForPin().Select(Function(item) item.Item1).ToList()
-                         Dim sameView As Boolean = If(results, IsShowingResults AndAlso _resultRows Is rows,
+                         Dim sameView As Boolean = If(results, IsShowingResults AndAlso _pane.ResultRows Is rows,
                                                       InZipView AndAlso String.Equals(CurrentFolder, folder, StringComparison.OrdinalIgnoreCase))
                          Return sameView AndAlso current.Count = paths.Count AndAlso Not current.Except(paths, StringComparer.OrdinalIgnoreCase).Any()
                      End Function)

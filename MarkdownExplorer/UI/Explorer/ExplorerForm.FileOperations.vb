@@ -57,8 +57,8 @@ Partial Public Class ExplorerForm
         Dim paths As New List(Of String)()
         For Each index As Integer In ItemList.SelectedIndices
             If IsShowingResults Then
-                If index >= _resultRows.Count Then Continue For
-                Dim row As SearchResultRow = _resultRows(index)
+                If index >= _pane.ResultRows.Count Then Continue For
+                Dim row As SearchResultRow = _pane.ResultRows(index)
                 If row.Kind <> SearchRowKind.Item OrElse row.Status <> SearchRowStatus.Normal Then Continue For
                 paths.Add(row.FullPath)
             ElseIf index < _pane.Contents.Entries.Count Then
@@ -477,8 +477,8 @@ Partial Public Class ExplorerForm
     Private Function ItemPathAt(index As Integer) As String
         If index < 0 Then Return Nothing
         If IsShowingResults Then
-            If index >= _resultRows.Count OrElse _resultRows(index).Kind <> SearchRowKind.Item Then Return Nothing
-            Return _resultRows(index).FullPath
+            If index >= _pane.ResultRows.Count OrElse _pane.ResultRows(index).Kind <> SearchRowKind.Item Then Return Nothing
+            Return _pane.ResultRows(index).FullPath
         End If
         If index >= _pane.Contents.Entries.Count Then Return Nothing
         Return IO.Path.Combine(_pane.Contents.Path, _pane.Contents.Entries(index).Name)
@@ -506,7 +506,7 @@ Partial Public Class ExplorerForm
         If FileOperationBusy() OrElse IsRenaming() OrElse IsDisposed Then Return
         Dim index As Integer = FocusedSelectedIndex()
         ' 検索結果の zip の中の項目は、名前を変えない（M4-112。名前のクリックは RenameCandidateAt で始めない）
-        If IsShowingResults AndAlso index >= 0 AndAlso index < _resultRows.Count AndAlso IsZipResultRow(_resultRows(index)) Then
+        If IsShowingResults AndAlso index >= 0 AndAlso index < _pane.ResultRows.Count AndAlso IsZipResultRow(_pane.ResultRows(index)) Then
             MessageLabel.Text = ZipResultEditNotice
             Return
         End If
@@ -546,8 +546,8 @@ Partial Public Class ExplorerForm
         If index < 0 Then Return Nothing
         Dim path As String
         If IsShowingResults Then
-            If index >= _resultRows.Count Then Return Nothing
-            Dim row As SearchResultRow = _resultRows(index)
+            If index >= _pane.ResultRows.Count Then Return Nothing
+            Dim row As SearchResultRow = _pane.ResultRows(index)
             If row.Kind <> SearchRowKind.Item OrElse row.Status <> SearchRowStatus.Normal OrElse IsZipResultRow(row) Then Return Nothing
             path = row.FullPath
             isFolder = row.IsFolder
@@ -711,10 +711,10 @@ Partial Public Class ExplorerForm
     ''' <summary>出している検索結果の、oldPath の行（フォルダなら配下の行も）を newPath に付け替える（行の数と並びは変えないので、選択はそのまま）。</summary>
     Private Sub RelocateResultRows(oldPath As String, newPath As String)
         If Not IsShowingResults Then Return
-        Dim moved As List(Of SearchResultRow) = SearchResultRows.Relocate(_resultRows, oldPath, newPath)
+        Dim moved As List(Of SearchResultRow) = SearchResultRows.Relocate(_pane.ResultRows, oldPath, newPath)
         If moved Is Nothing Then Return
         ' 行は新しい一覧にする（履歴に残した表示は変えない）
-        _resultRows = moved
+        _pane.ResultRows = moved
         ItemList.Invalidate()
         ScheduleSelectionUpdate()
     End Sub
@@ -872,7 +872,7 @@ Partial Public Class ExplorerForm
         Dim index As Integer = FocusedSelectedIndex()
         If index >= 0 Then
             If IsShowingResults Then
-                If index < _resultRows.Count AndAlso _resultRows(index).Kind = SearchRowKind.Item Then Return Tuple.Create(_resultRows(index).FullPath, _resultRows(index).IsFolder)
+                If index < _pane.ResultRows.Count AndAlso _pane.ResultRows(index).Kind = SearchRowKind.Item Then Return Tuple.Create(_pane.ResultRows(index).FullPath, _pane.ResultRows(index).IsFolder)
             ElseIf index < _pane.Contents.Entries.Count Then
                 Return Tuple.Create(IO.Path.Combine(_pane.Contents.Path, _pane.Contents.Entries(index).Name), _pane.Contents.Entries(index).IsDirectory)
             End If
@@ -1094,9 +1094,9 @@ Partial Public Class ExplorerForm
     Private Async Sub AfterFileOperation(paths As List(Of String))
         Try
             If IsShowingResults Then
-                Dim rows As List(Of SearchResultRow) = _resultRows
+                Dim rows As List(Of SearchResultRow) = _pane.ResultRows
                 Dim gone As List(Of String) = Await Task.Run(Function() paths.Where(Function(path) Not ItemExists(path)).ToList())
-                If IsDisposed OrElse _resultRows IsNot rows Then Return
+                If IsDisposed OrElse _pane.ResultRows IsNot rows Then Return
                 For Each path As String In gone
                     RemoveResultRows(path)
                 Next
