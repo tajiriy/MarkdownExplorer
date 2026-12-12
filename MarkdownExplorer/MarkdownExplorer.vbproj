@@ -232,6 +232,14 @@
       <DependentUpon>ExplorerForm.vb</DependentUpon>
       <SubType>Form</SubType>
     </Compile>
+    <Compile Include="UI\Explorer\ExplorerForm.SidebarOperations.vb">
+      <DependentUpon>ExplorerForm.vb</DependentUpon>
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="UI\Explorer\ExplorerForm.Relocation.vb">
+      <DependentUpon>ExplorerForm.vb</DependentUpon>
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="UI\Explorer\ExplorerForm.SidebarUsage.vb">
       <DependentUpon>ExplorerForm.vb</DependentUpon>
       <SubType>Form</SubType>

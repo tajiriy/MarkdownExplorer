@@ -162,7 +162,8 @@ Partial Public Class ExplorerForm
 
     ''' <summary>
     ''' サイドバーにフォーカスがあるときのファイル操作のキー（03 §5）。M4-158: ピン・よく使う・最近使ったのフォルダの項目の Ctrl+V（そのフォルダへ貼り付け。
-    ''' 07 §1 の 416）。当てはまらなければ Nothing。
+    ''' 07 §1 の 416）。M4-159: ドライブ／ネットワークの節のフォルダ・ドライブ・共有の項目のキー（<see cref="TreeFileOperationKeyAction"/>）。当てはまらなければ
+    ''' Nothing。
     ''' </summary>
     Private Function SidebarFileOperationKeyAction(keyData As Keys) As MethodInvoker
         If Not SidebarTree.Focused OrElse SidebarTree.SelectedNode Is Nothing Then Return Nothing
@@ -170,7 +171,7 @@ Partial Public Class ExplorerForm
             Dim entry As SidebarEntry = QuickAccessFolderEntry(SidebarTree.SelectedNode)
             If entry IsNot Nothing Then Return Sub() PasteIntoQuickAccess(entry)
         End If
-        Return Nothing
+        Return TreeFileOperationKeyAction(SidebarTree.SelectedNode, keyData)
     End Function
 
     ''' <summary>

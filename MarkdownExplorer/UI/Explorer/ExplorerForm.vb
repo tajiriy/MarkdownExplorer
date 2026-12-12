@@ -1292,6 +1292,8 @@ Public Class ExplorerForm
     ''' </summary>
     Private Async Sub StartWatching(path As String, Optional isZip As Boolean = False)
         StopWatching()
+        ' 表示中の場所かその祖先の名前を変える・移す・消す途中なら張らない（終えたら張り直す。02 §4.1。M4-159）
+        If IsRelocating(path) Then Return
         _watchedPath = path
         _watchedIsZip = isZip
         Dim watcher As IO.FileSystemWatcher = Nothing
@@ -1313,6 +1315,13 @@ Public Class ExplorerForm
         ' 張っている間に別のフォルダへ移った・ウィンドウを閉じたら捨てる
         If IsDisposed OrElse Not String.Equals(path, _watchedPath, StringComparison.OrdinalIgnoreCase) OrElse isZip <> _watchedIsZip OrElse _folderWatcher IsNot Nothing Then
             watcher.Dispose()
+            Return
+        End If
+        ' 張っている間に、その場所かその祖先の名前を変え始めた・移し始めた・消し始めた（終えたら張り直す。M4-159）
+        If IsRelocating(path) Then
+            watcher.Dispose()
+            _watchedPath = Nothing
+            _watchedIsZip = False
             Return
         End If
         _folderWatcher = watcher

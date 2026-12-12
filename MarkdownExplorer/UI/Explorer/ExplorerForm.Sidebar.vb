@@ -146,7 +146,7 @@ Partial Public Class ExplorerForm
     Private Async Sub LoadPins()
         Dim pins As PinStore = _watchedPins
         If pins Is Nothing OrElse IsDisposed Then Return
-        If _editingSidebar Then
+        If SidebarEditing() Then
             ' 名前を編集している間は作り直さない（打っている名前が消えるため）。編集を終えたら読み直す
             _pinsReloadPending = True
             Return
@@ -589,10 +589,17 @@ Partial Public Class ExplorerForm
 
     ''' <summary>
     ''' サイドバーのピン・グループをドラッグし始めた（並べ替え・グループ間の移動。02 §4.2、M1-94）。サイドバーの中だけで受ける（ほかのアプリには何も渡さない）。
+    ''' ドライブ／ネットワークの節のフォルダ・ドライブ・共有の項目は、一覧の項目と同じくファイルとして渡す（M4-159。<see cref="DragTreeFolder"/>）。
     ''' </summary>
     Private Sub SidebarTree_ItemDrag(sender As Object, e As ItemDragEventArgs) Handles SidebarTree.ItemDrag
         Dim node As TreeNode = TryCast(e.Item, TreeNode)
-        If e.Button <> MouseButtons.Left OrElse node Is Nothing OrElse _watchedPins Is Nothing Then Return
+        If e.Button <> MouseButtons.Left OrElse node Is Nothing Then Return
+        Dim folder As String = DriveTreePath(node)
+        If folder IsNot Nothing Then
+            DragTreeFolder(node, folder)
+            Return
+        End If
+        If _watchedPins Is Nothing Then Return
         If Not IsPinNode(node) AndAlso TryCast(node.Tag, SidebarGroup) Is Nothing Then Return
         SidebarTree.SelectedNode = node
         SidebarTree.DoDragDrop(New DataObject(GetType(SidebarDrag).FullName, New SidebarDrag(node)), DragDropEffects.Move)
@@ -1007,6 +1014,8 @@ Partial Public Class ExplorerForm
     End Sub
 
     Private Sub SidebarTree_BeforeLabelEdit(sender As Object, e As NodeLabelEditEventArgs) Handles SidebarTree.BeforeLabelEdit
+        ' ツリーのフォルダの項目は、F2 で始めた編集だけ（M4-159）
+        If e.Node Is _treeRenaming Then Return
         If TryCast(e.Node.Tag, SidebarGroup) Is Nothing AndAlso Not IsPinNode(e.Node) Then e.CancelEdit = True
     End Sub
 
@@ -1028,6 +1037,12 @@ Partial Public Class ExplorerForm
                 SidebarTree.LabelEdit = False
                 RunPendingSidebarReloads()
             End Sub))
+        If e.Node Is _treeRenaming Then
+            ' ツリーのフォルダの名前の変更（M4-159）
+            _treeRenaming = Nothing
+            EndTreeRenameEdit(e)
+            Return
+        End If
         If IsPinNode(e.Node) Then
             EndPinAliasEdit(e)
             Return
@@ -1248,6 +1263,11 @@ Partial Public Class ExplorerForm
     ''' <summary>まだ読んでいない・読めなかったフォルダの中に置く仮の行の印（Tag）。</summary>
     Private Shared ReadOnly FolderPlaceholderTag As New Object()
 
+    ''' <summary>仮の行の文字（読み込み中・読めない・時間内に読めなかった）。</summary>
+    Private Const FolderLoadingText As String = "読み込み中…"
+    Private Const FolderUnreadableText As String = "（開けません）"
+    Private Const FolderTimedOutText As String = "（時間内に読めませんでした）"
+
     ''' <summary>中身を読んでいるフォルダの項目（重ねて読まない）。</summary>
     Private ReadOnly _loadingFolderNodes As New HashSet(Of TreeNode)()
 
@@ -1294,7 +1314,7 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private Shared Function NewSidebarFolderNode(path As String, text As String, Optional image As Integer = 0, Optional expandable As Boolean = True) As TreeNode
         Dim node As New TreeNode(text) With {.Tag = path, .ToolTipText = path, .ImageIndex = image, .SelectedImageIndex = image}
-        If expandable Then node.Nodes.Add(NewFolderPlaceholder("読み込み中…"))
+        If expandable Then node.Nodes.Add(NewFolderPlaceholder(FolderLoadingText))
         Return node
     End Function
 
@@ -1307,7 +1327,7 @@ Partial Public Class ExplorerForm
         If Not expandable Then
             node.Nodes.Clear()
         ElseIf node.Nodes.Count = 0 Then
-            node.Nodes.Add(NewFolderPlaceholder("読み込み中…"))
+            node.Nodes.Add(NewFolderPlaceholder(FolderLoadingText))
         End If
     End Sub
 
@@ -1348,18 +1368,18 @@ Partial Public Class ExplorerForm
             If IsDisposed OrElse node.TreeView Is Nothing Then Return
             If result.Outcome <> GateOutcome.Completed Then
                 ' 関所の時間（順番を待つ間を含めて 5 秒）に読み終わらなかった・前の読み込みがまだ返らない（応答しない NAS・遅い場所）
-                ShowFolderPlaceholder(node, "（時間内に読めませんでした）")
+                ShowFolderPlaceholder(node, FolderTimedOutText)
                 Return
             End If
             MergeSidebarFolders(node, folder, result.Value)
         Catch ex As Exception When LocationChecker.IsExpected(ex)
             ' 見つからない・アクセス拒否・切断・入っていないドライブなど（想定内）
             AppServices.Log.Write(LogLevel.Info, "サイドバーのフォルダのツリーで読めなかった: " & folder & "（" & ex.GetType().Name & "）")
-            If Not IsDisposed AndAlso node.TreeView IsNot Nothing Then ShowFolderPlaceholder(node, "（開けません）")
+            If Not IsDisposed AndAlso node.TreeView IsNot Nothing Then ShowFolderPlaceholder(node, FolderUnreadableText)
         Catch ex As Exception
             ' 想定外（記録する。Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Error, "サイドバーのフォルダのツリーを出せなかった: " & folder, ex)
-            If Not IsDisposed AndAlso node.TreeView IsNot Nothing Then ShowFolderPlaceholder(node, "（開けません）")
+            If Not IsDisposed AndAlso node.TreeView IsNot Nothing Then ShowFolderPlaceholder(node, FolderUnreadableText)
         Finally
             _loadingFolderNodes.Remove(node)
         End Try
@@ -1468,7 +1488,7 @@ Partial Public Class ExplorerForm
     ''' <summary>フォルダの項目を、まだ読んでいない状態に戻す（畳んで、仮の行だけにする。次に開いたときに読み直す。M4-35a）。</summary>
     Private Shared Sub ResetSidebarFolder(node As TreeNode)
         node.Collapse()
-        ShowFolderPlaceholder(node, "読み込み中…")
+        ShowFolderPlaceholder(node, FolderLoadingText)
     End Sub
 
     ''' <summary>読めなかったことを出す（仮の行にしておくので、もう一度開くと読み直す）。</summary>

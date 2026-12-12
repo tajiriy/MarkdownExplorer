@@ -140,6 +140,55 @@ Public Class FolderPathTests
         Assert.IsNull(FolderPath.GetChildToward("a", "a\b"))
     End Sub
 
+    ''' <summary>そのものか配下か（区切りの位置まで見る。大文字小文字・\\?\・末尾の区切りの違いは同じに扱う。M4-159）。</summary>
+    <TestMethod>
+    Public Sub SameOrUnderComparesWholeSegments()
+        Assert.IsTrue(FolderPath.IsSameOrUnder("C:\a", "C:\a"))
+        Assert.IsTrue(FolderPath.IsSameOrUnder("c:\A\b\", "C:\a"))
+        Assert.IsTrue(FolderPath.IsSameOrUnder("\\?\C:\a\b\c", "C:\a\b"))
+        Assert.IsTrue(FolderPath.IsSameOrUnder("C:\a", "C:\"))
+        Assert.IsTrue(FolderPath.IsSameOrUnder("\\server\share\a", "\\server\share"))
+        Assert.IsFalse(FolderPath.IsSameOrUnder("C:\ab", "C:\a"), "名前が前方一致するだけ")
+        Assert.IsFalse(FolderPath.IsSameOrUnder("C:\a", "C:\a\b"), "祖先は配下でない")
+        Assert.IsFalse(FolderPath.IsSameOrUnder("D:\a", "C:\a"))
+        Assert.IsFalse(FolderPath.IsSameOrUnder("\\server\share2\a", "\\server\share"))
+        Assert.IsFalse(FolderPath.IsSameOrUnder(Nothing, "C:\a"))
+        Assert.IsFalse(FolderPath.IsSameOrUnder("a\b", "a"))
+        Assert.IsTrue(FolderPath.IsSameOrUnder("C:\", "c:"), "ドライブの直下どうし")
+        Assert.IsTrue(FolderPath.IsSameOrUnder("\\?\UNC\server\share\a", "\\server\share\"))
+        Assert.IsFalse(FolderPath.IsSameOrUnder("", "C:\"))
+        Assert.IsFalse(FolderPath.IsSameOrUnder("C:\a", ""))
+        Assert.IsFalse(FolderPath.IsSameOrUnder("C:\a", Nothing))
+    End Sub
+
+    ''' <summary>名前を変えた・移したフォルダの中のパスを、新しい場所へ付け替える（表示を移す先。02 §4.1。M4-159）。</summary>
+    <TestMethod>
+    Public Sub RelocateReplacesLeadingFolder()
+        Assert.AreEqual("C:\x\y\c", FolderPath.Relocate("C:\a\b\c", "C:\a\b", "C:\x\y"))
+        Assert.AreEqual("C:\a\z", FolderPath.Relocate("C:\a\b", "C:\a\b", "C:\a\z"), "そのもの")
+        Assert.AreEqual("D:\n\c\d", FolderPath.Relocate("c:\A\B\c\d\", "C:\a\b", "D:\n"), "大文字小文字と末尾の区切り")
+        Assert.AreEqual("C:\q\b\c", FolderPath.Relocate("\\?\C:\a\b\c", "C:\a", "C:\q\"))
+        Assert.AreEqual("D:\a\b", FolderPath.Relocate("C:\a\b", "C:\", "D:\"), "ドライブの直下")
+        Assert.AreEqual("\\server\share\z\b", FolderPath.Relocate("\\server\share\a\b", "\\server\share\a", "\\server\share\z"))
+        Assert.AreEqual("C:\n\x.zip\inner", FolderPath.Relocate("C:\a\x.zip\inner", "C:\a", "C:\n"), "zip の中の場所も文字のまま付け替える")
+        Assert.AreEqual("D:\c", FolderPath.Relocate("C:\a\b\c", "C:\a\b", "D:"), "移す先がドライブの直下")
+        Assert.AreEqual("\\server\share\c", FolderPath.Relocate("\\?\UNC\server\share\x\c", "\\server\share\x", "\\server\share\"), "移す先が共有")
+    End Sub
+
+    ''' <summary>配下でない・絶対パスでないときは Nothing。</summary>
+    <TestMethod>
+    Public Sub RelocateIsNothingWhenNotUnder()
+        Assert.IsNull(FolderPath.Relocate("C:\ab\c", "C:\a", "C:\z"))
+        Assert.IsNull(FolderPath.Relocate("C:\a", "C:\a\b", "C:\z"))
+        Assert.IsNull(FolderPath.Relocate("D:\a\b", "C:\a", "C:\z"))
+        Assert.IsNull(FolderPath.Relocate(Nothing, "C:\a", "C:\z"))
+        Assert.IsNull(FolderPath.Relocate("C:\a\b", "C:\a", Nothing))
+        Assert.IsNull(FolderPath.Relocate("a\b", "a", "C:\z"))
+        Assert.IsNull(FolderPath.Relocate("C:\a\b", Nothing, "C:\z"))
+        Assert.IsNull(FolderPath.Relocate("", "C:\a", "C:\z"))
+        Assert.IsNull(FolderPath.Relocate("\\server\share2\a", "\\server\share", "\\server\x"))
+    End Sub
+
     ''' <summary>選んだフォルダの配下と、重なったパスを除く（元の順と形を保つ。区切りの位置まで見るので、名前が前方一致するだけのものは残す）。</summary>
     <TestMethod>
     Public Sub RemoveNestedKeepsOnlyOutermost()

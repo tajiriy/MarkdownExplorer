@@ -316,6 +316,9 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private Async Sub DropFiles(sources As List(Of String), target As String, matchPath As String, move As Boolean)
         Dim holding As Boolean = False
+        ' 表示中のフォルダかその祖先を移すなら、確かめる前から一覧の監視を外しておき、移したら新しい場所へ移る（02 §4.1。M4-159。ツリーからのドラッグで、
+        ' 渡した側が監視を張り直す前に外す）
+        Dim held As List(Of String) = If(move AndAlso Not IsDisposed, BeginRelocation(sources), Nothing)
         Try
             If IsDisposed Then Return
             If FileOperationBusy() Then
@@ -358,6 +361,8 @@ Partial Public Class ExplorerForm
                 ItemsText(items) & If(move, " を移しました", " をコピーしました"), If(move, "移動を取り消しました", "コピーを取り消しました"),
                 If(move, "移せませんでした", "コピーできませんでした"),
                 created:=items.Select(Function(source) FolderPath.GetName(source)).Where(Function(name) name IsNot Nothing).Select(Function(name) target.TrimEnd("\"c) & "\" & name))
+            FollowRelocation(held, MovedTo(items, target))
+            held = Nothing
             If result Is Nothing Then Return
             ' 入る先と、移したなら元のフォルダ（取り消し・失敗でも、一部は済んでいることがある）
             ReflectInIndex(If(move, items.Select(Function(source) FolderPath.GetParent(source)), Enumerable.Empty(Of String)()).Concat({target}))
@@ -369,6 +374,8 @@ Partial Public Class ExplorerForm
             If Not IsDisposed Then MessageLabel.Text = "落とした項目を入れられませんでした（ログを確認してください）"
         Finally
             If holding Then _fileOperationRunning = False
+            ' 移さなかった（確かめで止めた・想定外のエラー）なら、外した監視を張り直す
+            EndRelocation(held, rewatch:=True)
         End Try
     End Sub
 
