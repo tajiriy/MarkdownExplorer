@@ -70,8 +70,6 @@ Partial Public Class ExplorerForm
     ''' 知らせの表示（索引の読み込み中など）のときの入力。
     ''' </summary>
     Private Sub UpdateTabTitle(Optional searchText As String = Nothing)
-        Dim index As Integer = _tabList.IndexOf(CurrentTab)
-        If index < 0 OrElse index >= TabBar.Tabs.Count Then Return
         Dim title As String
         Dim tip As String
         If _pane.ShowingCandidates Then
@@ -87,6 +85,14 @@ Partial Public Class ExplorerForm
             title = TabTitles.ForFolder(CurrentFolder)
             tip = CurrentFolder
         End If
+        ' ペインの見出しも同じ（番号を付ける。ペインが 2 つ以上のときだけ見える。02 §5.1。M4-172）
+        _pane.Header.Text = String.Format("{0}: {1}{2}", PositionOf(_pane) + 1, title, _pane.HeaderNote)
+        _pane.HeaderTip = tip
+        _pane.List.AccessibleName = String.Format("ペイン {0}: {1}", PositionOf(_pane) + 1, title)
+        ' タブの名前は、アクティブなペインのもの
+        If Not IsActivePane Then Return
+        Dim index As Integer = _tabList.IndexOf(CurrentTab)
+        If index < 0 OrElse index >= TabBar.Tabs.Count Then Return
         TabBar.UpdateTab(index, title, tip)
     End Sub
 
@@ -211,9 +217,12 @@ Partial Public Class ExplorerForm
         _searchWaitingForFullText = False
         _openWhenReady = False
         _candidatesVersion += 1
-        _navigationVersion += 1
-        If _pane.LoadCancellation IsNot Nothing Then _pane.LoadCancellation.Cancel()
-        _pane.PendingHistoryIndex = -1
+        ' タブを替えるので、すべてのペインの移動と読み込みをやめる（M4-172）
+        For Each pane As ExplorerPane In _panes
+            BumpNavigation(pane)
+            If pane.LoadCancellation IsNot Nothing Then pane.LoadCancellation.Cancel()
+            pane.PendingHistoryIndex = -1
+        Next
         EndAddressEdit()
     End Sub
 
@@ -508,6 +517,12 @@ Partial Public Class ExplorerForm
 
         ''' <summary>後ろに開いたタブの、出したときに数える利用（開いた元の種類。3 秒の決まりのもの。なければ None。M4-20）。</summary>
         Friend Property PendingUsage As NavigationSource = NavigationSource.None
+
+        ''' <summary>
+        ''' アクティブでない間に、検索し直しが要るようになった（範囲が「このフォルダ以下・直下」の結果で下のフォルダが替わった・結果を出す前に離れた）。
+        ''' アクティブにしたときに、残した検索の条件で検索し直す（02 §5.1。M4-172）。
+        ''' </summary>
+        Friend Property SearchAgain As Boolean
 
         ''' <summary>複製（履歴・検索の条件・最後のフォーカスの場所を写す。検索結果の表示は、行を手放しても互いに響かないよう別の入れ物にする。M4-21）。</summary>
         Friend Function Duplicate() As PaneTab

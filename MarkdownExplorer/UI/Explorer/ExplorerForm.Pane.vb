@@ -37,6 +37,15 @@ Partial Public Class ExplorerForm
         ''' <summary>見出しと一覧を入れたパネル（入れ替えでは、これの親を入れ替える。M4-171）。</summary>
         Friend ReadOnly Property Host As Panel
 
+        ''' <summary>見出しのヒント（表示中の場所のパス。タブのヒントと同じ。M4-172）。</summary>
+        Friend HeaderTip As String
+
+        ''' <summary>見出しの名前の後ろに付ける印（アクティブでない間に開けなかったときの「（開けません）」。読み込めたら消す。M4-172）。</summary>
+        Friend HeaderNote As String
+
+        ''' <summary>アクティブでなくなるたびに上げる（3 秒の決まりの利用は、その間アクティブのままだったときだけ数える。02 §5.1。M4-172）。</summary>
+        Friend ActiveVersion As Integer
+
         Friend ReadOnly Property NameColumn As ColumnHeader
         Friend ReadOnly Property ModifiedColumn As ColumnHeader
         Friend ReadOnly Property TypeColumn As ColumnHeader
@@ -46,6 +55,17 @@ Partial Public Class ExplorerForm
 
         ''' <summary>表示中の場所の一覧（zip の中も）。</summary>
         Friend Contents As New FolderContents("", New List(Of FileEntry)())
+
+        ''' <summary>
+        ''' 移動の版（移動のたびと、アクティブでなくなったときに上げる。待っている間に利用者が別の所へ移った・ペインを替えたら、古い結果で移らない。04 §3。M4-172）。
+        ''' </summary>
+        Friend NavigationVersion As Integer
+
+        ''' <summary>変更の監視の知らせを受け、読み直しを待っている（<see cref="WatchRefreshTimer"/> の Tick で読み直す。M4-172）。</summary>
+        Friend RefreshPending As Boolean
+
+        ''' <summary>表示中の場所を監視できないときの知らせ（アクティブなペインのものをステータスバーに出す。M4-172）。</summary>
+        Friend WatchNotice As String
 
         ''' <summary>読み込み中の移動の取り消し（読み込んでいなければ Nothing）。</summary>
         Friend LoadCancellation As CancellationTokenSource

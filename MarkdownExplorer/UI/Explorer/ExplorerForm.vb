@@ -141,8 +141,21 @@ Public Class ExplorerForm
         End Sub
     End Class
 
-    ''' <summary>フォルダの移動のたびに上げる。待っている間に利用者が別のフォルダへ移ったら、古い操作の結果で移動しないために使う。</summary>
-    Private _navigationVersion As Integer
+    ''' <summary>移動の版の通し番号（ペインの移動の版は、ここから振る。ペインの間で同じ値にならないように。04 §3。M4-172）。</summary>
+    Private _navigationSerial As Integer
+
+    ''' <summary>pane の移動の版を上げる（待っている移動の結果で移らないように）。</summary>
+    Private Sub BumpNavigation(pane As ExplorerPane)
+        _navigationSerial += 1
+        pane.NavigationVersion = _navigationSerial
+    End Sub
+
+    ''' <summary>今のタブで見えているペイン（並べ方の数だけ。位置の順。02 §5.1。M4-172）。</summary>
+    Private ReadOnly Property VisiblePanes As IEnumerable(Of ExplorerPane)
+        Get
+            Return _panes.Take(CurrentTab.Panes.Count)
+        End Get
+    End Property
 
     ''' <summary>選択の表示を更新する予約があるか（続けて届く選択の変化を、1 回の数え直しにまとめる。M1-26）。</summary>
     Private _selectionUpdatePending As Boolean
@@ -503,11 +516,15 @@ Public Class ExplorerForm
                 AppServices.RecordUsage(path, True)
             Case UsageTiming.AfterDwell
                 ' 表示し続けたかは、別のフォルダを表示したか（_pane.FolderShownVersion）で見る（同じフォルダの読み直し〔Ctrl+H など〕・開けなかった移動では途切れない）
-                Dim version As Integer = _pane.FolderShownVersion
+                ' 出したペインがその間アクティブのままだったときだけ数える（アクティブでなくなると ActiveVersion を上げる。02 §5.1。M4-172）
+                Dim pane As ExplorerPane = _pane
+                Dim version As Integer = pane.FolderShownVersion
+                Dim activeVersion As Integer = pane.ActiveVersion
                 Task.Delay(UsagePolicy.DwellTime).ContinueWith(
                     Sub(done) PostToUi(
                         Sub()
-                            If IsDisposed OrElse version <> _pane.FolderShownVersion OrElse Not String.Equals(CurrentFolder, path, StringComparison.OrdinalIgnoreCase) Then Return
+                            If IsDisposed OrElse pane IsNot ActivePane OrElse version <> pane.FolderShownVersion OrElse activeVersion <> pane.ActiveVersion OrElse
+                               Not String.Equals(pane.Contents.Path, path, StringComparison.OrdinalIgnoreCase) Then Return
                             AppServices.RecordUsage(path, True)
                         End Sub))
         End Select
@@ -821,12 +838,14 @@ Public Class ExplorerForm
                                  Optional restoreView As SearchView = Nothing, Optional failed As Action(Of Exception) = Nothing,
                                  Optional usage As NavigationSource = NavigationSource.None, Optional tabSwitch As Boolean = False,
                                  Optional loaded As Action = Nothing, Optional allowArchive As Boolean = True, Optional automatic As Boolean = False)
+        ' 読み込みは、始めたペインに出す（読み込んでいる間にアクティブなペインを替えても続ける。04 §3。M4-172）
+        Dim pane As ExplorerPane = _pane
         If Not refresh Then
-            _navigationVersion += 1
+            BumpNavigation(pane)
             ' 名前を変えた・作った項目を選ぶのは、そのフォルダの読み直しだけ（ほかへ移ったら捨てる。M3-16・M3-17）
-            _pane.SelectAfterReload = Nothing
+            pane.SelectAfterReload = Nothing
             ' 前のフォルダまでツリーを開いている途中なら、やめる（M4-161a）
-            CancelSidebarReveal()
+            If IsActivePane Then CancelSidebarReveal()
         End If
         _pane.PendingHistoryIndex = historyIndex
         If _pane.LoadCancellation IsNot Nothing Then _pane.LoadCancellation.Cancel()
@@ -837,7 +856,7 @@ Public Class ExplorerForm
         ' 検索結果を出しているときに始めた移動（検索結果から開いた、戻る・サイドバーなど）か（終わったら検索結果をやめる。M1-85）
         Dim resultsAtStart As Boolean = IsShowingResults
         Dim resultsGenerationAtStart As Integer = _pane.ResultsGeneration
-        If Not refresh AndAlso Not resultsAtStart Then ItemCountLabel.Text = "読み込み中…"
+        If Not refresh AndAlso Not resultsAtStart AndAlso IsActivePane Then ItemCountLabel.Text = "読み込み中…"
         Try
             Dim location As LoadedLocation = Await LoadLocationAsync(path, showHidden, source.Token, allowArchive, allowDownload:=Not automatic)
             Dim contents As FolderContents = location.Contents
@@ -845,87 +864,17 @@ Public Class ExplorerForm
             AppServices.Reachability.Record(If(location.Archive Is Nothing, path, FolderPath.GetParent(location.Archive.ZipPath)))
             If source.IsCancellationRequested Then Return
             ' 読んだ直後は名前の昇順。ほかの順で表示しているなら、その順に並べ替える
-            Dim column As SortColumn = _pane.SortBy
-            Dim descending As Boolean = _pane.SortDescending
+            Dim column As SortColumn = pane.SortBy
+            Dim descending As Boolean = pane.SortDescending
             If column <> SortColumn.Name OrElse descending Then
                 contents = Await SortAsync(contents, column, descending)
                 If source.IsCancellationRequested Then Return
             End If
-            Dim leavingName As String = FocusedEntryName()
-            Dim samePath As Boolean = String.Equals(path, _pane.Contents.Path, StringComparison.OrdinalIgnoreCase)
-            ' 上のフォルダ（祖先）へ移るなら、来た道のフォルダの名前（パンくず・アドレスバー・サイドバーなどで移ったときに選ぶ。標準エクスプローラと同じ。
-            ' 02 §5.1。M4-59）。フォルダの一覧から移ったときだけ使う（タブの切り替えと、切り替えたタブの表示を出す前は、表示していたのが別のタブの
-            ' フォルダなので使わない。検索結果・候補から開いたのは、来た道を戻ったのではないので使わない）
-            Dim cameFrom As String = If(refresh OrElse tabSwitch OrElse Not _pane.TabShown OrElse resultsAtStart, Nothing, FolderPath.GetChildToward(path, _pane.Contents.Path))
-            ' 検索結果を出している間に終わった読み込みのうち、検索の前に始めたもの（起動時の最初のフォルダなど）と読み直しは、
-            ' 一覧を検索結果のまま、表示中のフォルダだけを替える（利用者の入力の後に、裏の読み込みで検索結果を消さない。M1-85）
-            Dim keepResults As Boolean = IsShowingResults AndAlso (refresh OrElse Not resultsAtStart OrElse resultsGenerationAtStart <> _pane.ResultsGeneration)
-            Dim view As ListViewState = If(refresh AndAlso samePath AndAlso Not keepResults, CaptureListViewState(), Nothing)
-            ' 検索結果・候補から移るなら、その表示を履歴に残す（「戻る」で出し直す。02 §3.8、M1-89）
-            Dim leavingView As SearchView = If(Not refresh AndAlso Not keepResults AndAlso Not tabSwitch, CaptureSearchView(), Nothing)
-            ' zip の中の場所は、一覧と一緒に替える（ほかの zip・ふだんのフォルダから入ったかで、利用を数えるかと一覧に出さない項目の知らせを決める。M4-106）
-            Dim previousZip As String = If(_pane.Archive Is Nothing, Nothing, _pane.Archive.ZipPath)
-            _pane.Archive = location.Archive
-            _pane.ArchiveCatalog = location.Catalog
-            ReleaseZipSearchIndex(_pane.ArchiveCatalog)
-            Dim enteredZip As Boolean = _pane.Archive IsNot Nothing AndAlso Not String.Equals(previousZip, _pane.Archive.ZipPath, StringComparison.OrdinalIgnoreCase)
-            ShowContents(contents, updateList:=Not keepResults, keepMessage:=refresh AndAlso samePath)
-            If Not samePath Then _pane.FolderShownVersion += 1
-            ' 最初の右クリックを速くするため、起動後に 1 回だけ、右クリックメニューを裏で作っておく（M3-24。zip の中には OS 標準のメニューを出さない）
-            If _pane.Archive Is Nothing Then WarmUpContextMenu(contents)
-            If Not tabSwitch Then
-                If _pane.TabShown Then
-                    UpdateHistory(path, historyIndex, leavingName, leavingView, keepResults)
-                Else
-                    ' タブを切り替えて、そのタブの表示を出す前に移った（一覧は前のタブのもの）。今の項目はそのままにして移る
-                    UpdateHistory(path, historyIndex, CurrentPaneTab.History.Current.FocusedName, Nothing, keepResults:=True)
-                End If
-            End If
-            If Not refresh Then _pane.TabShown = True
-            ' 利用として数える（移った操作の種類による。02 §4.3、M1-91。タブの切り替えは数えない）
-            If Not refresh AndAlso Not tabSwitch Then NoteNavigation(path, usage, enteredZip)
-            If keepResults Then
-                ' 一覧は検索結果のまま。範囲が「このフォルダ以下」の検索結果なら、下のフォルダが替わったので検索し直す（07 §1 #83）
-                If Not samePath AndAlso Not _pane.ShowingCandidates AndAlso _pane.ShownQuery IsNot Nothing AndAlso QueryScope(_pane.ShownQuery) <> SearchScope.All Then RunSearch()
-            ElseIf restoreView IsNot Nothing Then
-                ' 履歴の検索結果・候補の表示へ戻った。そのときの行をそのまま出し直す
-                RestoreSearchView(restoreView)
-            ElseIf view IsNot Nothing Then
-                RestoreListViewState(view)
-                ' 名前を変えた・作った項目を選ぶ（M3-16・M3-17）
-                ApplyReloadSelection(path)
-            Else
-                ' 選ぶ項目を渡されなければ、同じフォルダを開き直したときはフォーカスのあった項目を、上のフォルダへ移ったときは来た道のフォルダを選んで、
-                ' 見える位置へ動かす（上へ・戻るは、呼び出し元が名前を渡す）
-                SelectEntry(If(selectName, If(samePath AndAlso Not tabSwitch, leavingName, cameFrom)))
-            End If
-            UpdateNavigationButtons()
-            ' サイドバーのツリーを、表示したフォルダまで開く（設定で ON のとき。検索結果・候補・zip の中では開かない。02 §4.1。M4-161a）
-            If Not refresh AndAlso Not keepResults AndAlso restoreView Is Nothing AndAlso _pane.Archive Is Nothing AndAlso Not IsShowingResults Then RevealInSidebarTree(path)
-            ' 表示したフォルダの直下を、索引にも反映する（閲覧時補正。02 §2.5、M1-59。サービスが裏で列挙し直して当てるので、待たない。zip の中は索引の外）
-            Dim service As IndexService = AppServices.Index
-            If service IsNot Nothing AndAlso _pane.Archive Is Nothing Then
-                ' 結果は待たない（補正は例外を投げず、失敗はサービスが記録する）
-                Dim ignored As Task = service.CorrectFolderAsync(path)
-            End If
-            ' zip の中なら、zip ファイルを見張る（zip のあるフォルダを監視する。02 §5.6）
-            Dim watchTarget As String = If(_pane.Archive Is Nothing, path, _pane.Archive.ZipPath)
-            If Not String.Equals(watchTarget, _pane.WatchedPath, StringComparison.OrdinalIgnoreCase) OrElse (_pane.Archive IsNot Nothing) <> _pane.WatchedIsZip Then
-                StartWatching(watchTarget, isZip:=_pane.Archive IsNot Nothing)
-            End If
-            If _pane.PendingNotice IsNot Nothing Then
-                MessageLabel.Text = _pane.PendingNotice
-                _pane.PendingNotice = Nothing
-            ElseIf enteredZip AndAlso Not keepResults AndAlso _pane.ArchiveCatalog IsNot Nothing AndAlso _pane.ArchiveCatalog.UnlistedCount > 0 Then
-                ' 一覧に出さない項目があれば、zip に入ったときに知らせる（02 §5.6）
-                MessageLabel.Text = String.Format("{0:N0} 個の項目は一覧に出していません（名前が Windows で使えない・重なっている）", _pane.ArchiveCatalog.UnlistedCount)
-            End If
-            ' 並べ替えている間に列見出しがクリックされていたら、その順に並べ直す
-            If column <> _pane.SortBy OrElse descending <> _pane.SortDescending Then ResortCurrent()
-            ' 01 §7.1 の「フォルダ表示」の測り方（移動の操作 → 一覧に全項目が並ぶ）に合わせて、描き終えるまでを測る
-            ItemList.Update()
-            AppServices.Log.Write(LogLevel.Debug, String.Format("フォルダを表示した: {0}、{1:N0} 件、{2:F0} ms", path, contents.Entries.Count, watch.Elapsed.TotalMilliseconds))
-            If loaded IsNot Nothing Then loaded()
+            ' ここからは同期の処理。始めたペインを今のペインにして出す
+            Using UsePane(pane)
+                ShowLoadedFolder(path, historyIndex, selectName, refresh, restoreView, usage, tabSwitch, loaded, location, contents, column, descending,
+                                 resultsAtStart, resultsGenerationAtStart, watch)
+            End Using
         Catch ex As OperationCanceledException
             ' 新しい移動に取って代わられた
         Catch ex As Exception When TypeOf ex Is UnauthorizedAccessException OrElse TypeOf ex Is IO.IOException OrElse TypeOf ex Is ArgumentException OrElse
@@ -933,25 +882,124 @@ Public Class ExplorerForm
             ' 想定内（アクセス拒否・ない・切断・パスの形が不正・zip として読めない）。標準エクスプローラと同じく、前のフォルダの表示のまま知らせる
             If source.IsCancellationRequested Then Return
             AppServices.Log.Write(LogLevel.Warning, "フォルダを開けなかった: " & path, ex)
-            ShowError(path, ex)
-            ' 検索結果から開こうとしたときは、見つからなければ索引から消す（M1-89a）
-            If failed IsNot Nothing Then failed(ex)
-            ' まだ何も表示していない（最初のフォルダ〔前回のフォルダ・引数〕が見つからない・つながらない）ときは、%USERPROFILE% を開く（02 §3.1、M1-25a）
-            If Not refresh AndAlso String.IsNullOrEmpty(_pane.Contents.Path) Then OpenFallbackFolder(path, ex)
-            ' 表示中のフォルダが消えた（読み直しで見つからない）ときは、標準エクスプローラと同じく、残っている上のフォルダへ移る
-            If refresh AndAlso TypeOf ex Is IO.DirectoryNotFoundException Then NavigateToExistingAncestor(path)
+            Using UsePane(pane)
+                ShowError(path, ex)
+                ' 検索結果から開こうとしたときは、見つからなければ索引から消す（M1-89a）
+                If failed IsNot Nothing Then failed(ex)
+                ' まだ何も表示していない（最初のフォルダ〔前回のフォルダ・引数〕が見つからない・つながらない）ときは、%USERPROFILE% を開く（02 §3.1、M1-25a）
+                If Not refresh AndAlso String.IsNullOrEmpty(pane.Contents.Path) Then OpenFallbackFolder(path, ex)
+                ' 表示中のフォルダが消えた（読み直しで見つからない）ときは、標準エクスプローラと同じく、残っている上のフォルダへ移る
+                If refresh AndAlso TypeOf ex Is IO.DirectoryNotFoundException Then NavigateToExistingAncestor(path)
+            End Using
         Catch ex As Exception
             ' 想定外。記録して知らせ、「読み込み中」のままにしない（利用者の操作なので、アプリは止めない）
             If source.IsCancellationRequested Then Return
             AppServices.Log.Write(LogLevel.Error, "フォルダを開く途中で想定外のエラー: " & path, ex)
-            ShowError(path, ex)
+            Using UsePane(pane)
+                ShowError(path, ex)
+            End Using
         Finally
-            If _pane.LoadCancellation Is source Then
-                _pane.LoadCancellation = Nothing
-                _pane.PendingHistoryIndex = -1
+            If pane.LoadCancellation Is source Then
+                pane.LoadCancellation = Nothing
+                pane.PendingHistoryIndex = -1
             End If
             source.Dispose()
         End Try
+    End Sub
+
+    ''' <summary>
+    ''' 読み込んだ場所を今のペインに出す（<see cref="LoadFolder"/> の続き。始めたペインを今のペインにして呼ぶ。ウィンドウに 1 つの表示は、アクティブなペインの
+    ''' ときだけ書く。04 §3。M4-172）。
+    ''' </summary>
+    Private Sub ShowLoadedFolder(path As String, historyIndex As Integer, selectName As String, refresh As Boolean, restoreView As SearchView, usage As NavigationSource,
+                                 tabSwitch As Boolean, loaded As Action, location As LoadedLocation, contents As FolderContents, column As SortColumn,
+                                 descending As Boolean, resultsAtStart As Boolean, resultsGenerationAtStart As Integer, watch As Stopwatch)
+        Dim leavingName As String = FocusedEntryName()
+        Dim samePath As Boolean = String.Equals(path, _pane.Contents.Path, StringComparison.OrdinalIgnoreCase)
+        ' 上のフォルダ（祖先）へ移るなら、来た道のフォルダの名前（パンくず・アドレスバー・サイドバーなどで移ったときに選ぶ。標準エクスプローラと同じ。
+        ' 02 §5.1。M4-59）。フォルダの一覧から移ったときだけ使う（タブの切り替えと、切り替えたタブの表示を出す前は、表示していたのが別のタブの
+        ' フォルダなので使わない。検索結果・候補から開いたのは、来た道を戻ったのではないので使わない）
+        Dim cameFrom As String = If(refresh OrElse tabSwitch OrElse Not _pane.TabShown OrElse resultsAtStart, Nothing, FolderPath.GetChildToward(path, _pane.Contents.Path))
+        ' 検索結果を出している間に終わった読み込みのうち、検索の前に始めたもの（起動時の最初のフォルダなど）と読み直しは、
+        ' 一覧を検索結果のまま、表示中のフォルダだけを替える（利用者の入力の後に、裏の読み込みで検索結果を消さない。M1-85）
+        Dim keepResults As Boolean = IsShowingResults AndAlso (refresh OrElse Not resultsAtStart OrElse resultsGenerationAtStart <> _pane.ResultsGeneration)
+        Dim view As ListViewState = If(refresh AndAlso samePath AndAlso Not keepResults, CaptureListViewState(), Nothing)
+        ' 検索結果・候補から移るなら、その表示を履歴に残す（「戻る」で出し直す。02 §3.8、M1-89）
+        Dim leavingView As SearchView = If(Not refresh AndAlso Not keepResults AndAlso Not tabSwitch, CaptureSearchView(), Nothing)
+        ' zip の中の場所は、一覧と一緒に替える（ほかの zip・ふだんのフォルダから入ったかで、利用を数えるかと一覧に出さない項目の知らせを決める。M4-106）
+        Dim previousZip As String = If(_pane.Archive Is Nothing, Nothing, _pane.Archive.ZipPath)
+        _pane.Archive = location.Archive
+        _pane.ArchiveCatalog = location.Catalog
+        ReleaseZipSearchIndex(_pane.ArchiveCatalog)
+        Dim enteredZip As Boolean = _pane.Archive IsNot Nothing AndAlso Not String.Equals(previousZip, _pane.Archive.ZipPath, StringComparison.OrdinalIgnoreCase)
+        ShowContents(contents, updateList:=Not keepResults, keepMessage:=refresh AndAlso samePath)
+        If Not samePath Then _pane.FolderShownVersion += 1
+        ' 読み込めたので、見出しの「開けません」の印を消す（M4-172）
+        If _pane.HeaderNote IsNot Nothing Then
+            _pane.HeaderNote = Nothing
+            UpdateTabTitle()
+        End If
+        ' 最初の右クリックを速くするため、起動後に 1 回だけ、右クリックメニューを裏で作っておく（M3-24。zip の中には OS 標準のメニューを出さない）
+        If _pane.Archive Is Nothing Then WarmUpContextMenu(contents)
+        If Not tabSwitch Then
+            If _pane.TabShown Then
+                UpdateHistory(path, historyIndex, leavingName, leavingView, keepResults)
+            Else
+                ' タブを切り替えて、そのタブの表示を出す前に移った（一覧は前のタブのもの）。今の項目はそのままにして移る
+                UpdateHistory(path, historyIndex, CurrentPaneTab.History.Current.FocusedName, Nothing, keepResults:=True)
+            End If
+        End If
+        If Not refresh Then _pane.TabShown = True
+        ' 利用として数える（移った操作の種類による。02 §4.3、M1-91。タブの切り替えは数えない）
+        If Not refresh AndAlso Not tabSwitch Then NoteNavigation(path, usage, enteredZip)
+        If keepResults Then
+            ' 一覧は検索結果のまま。範囲が「このフォルダ以下」の検索結果なら、下のフォルダが替わったので検索し直す（07 §1 #83）
+            If Not samePath AndAlso Not _pane.ShowingCandidates AndAlso _pane.ShownQuery IsNot Nothing AndAlso QueryScope(_pane.ShownQuery) <> SearchScope.All Then
+                ' 検索バーはアクティブなペインのもの。アクティブでないペインは、アクティブにしたときに検索し直す（M4-172）
+                If IsActivePane Then RunSearch() Else CurrentPaneTab.SearchAgain = True
+            End If
+        ElseIf restoreView IsNot Nothing Then
+            ' 履歴の検索結果・候補の表示へ戻った。そのときの行をそのまま出し直す
+            RestoreSearchView(restoreView)
+        ElseIf view IsNot Nothing Then
+            RestoreListViewState(view)
+            ' 名前を変えた・作った項目を選ぶ（M3-16・M3-17）
+            ApplyReloadSelection(path)
+        Else
+            ' 選ぶ項目を渡されなければ、同じフォルダを開き直したときはフォーカスのあった項目を、上のフォルダへ移ったときは来た道のフォルダを選んで、
+            ' 見える位置へ動かす（上へ・戻るは、呼び出し元が名前を渡す）
+            SelectEntry(If(selectName, If(samePath AndAlso Not tabSwitch, leavingName, cameFrom)))
+        End If
+        UpdateNavigationButtons()
+        ' サイドバーのツリーを、表示したフォルダまで開く（設定で ON のとき。検索結果・候補・zip の中では開かない。アクティブなペインだけ。02 §4.1。M4-161a）
+        If Not refresh AndAlso Not keepResults AndAlso restoreView Is Nothing AndAlso _pane.Archive Is Nothing AndAlso Not IsShowingResults AndAlso IsActivePane Then RevealInSidebarTree(path)
+        ' 表示したフォルダの直下を、索引にも反映する（閲覧時補正。02 §2.5、M1-59。サービスが裏で列挙し直して当てるので、待たない。zip の中は索引の外）
+        Dim service As IndexService = AppServices.Index
+        If service IsNot Nothing AndAlso _pane.Archive Is Nothing Then
+            ' 結果は待たない（補正は例外を投げず、失敗はサービスが記録する）
+            Dim ignored As Task = service.CorrectFolderAsync(path)
+        End If
+        ' zip の中なら、zip ファイルを見張る（zip のあるフォルダを監視する。02 §5.6）
+        Dim watchTarget As String = If(_pane.Archive Is Nothing, path, _pane.Archive.ZipPath)
+        If Not String.Equals(watchTarget, _pane.WatchedPath, StringComparison.OrdinalIgnoreCase) OrElse (_pane.Archive IsNot Nothing) <> _pane.WatchedIsZip Then
+            StartWatching(watchTarget, isZip:=_pane.Archive IsNot Nothing)
+        End If
+        If _pane.PendingNotice IsNot Nothing Then
+            ' アクティブでないペインの知らせは、アクティブにしたときに出す（M4-172）
+            If IsActivePane Then
+                MessageLabel.Text = _pane.PendingNotice
+                _pane.PendingNotice = Nothing
+            End If
+        ElseIf enteredZip AndAlso Not keepResults AndAlso _pane.ArchiveCatalog IsNot Nothing AndAlso _pane.ArchiveCatalog.UnlistedCount > 0 AndAlso IsActivePane Then
+            ' 一覧に出さない項目があれば、zip に入ったときに知らせる（02 §5.6）
+            MessageLabel.Text = String.Format("{0:N0} 個の項目は一覧に出していません（名前が Windows で使えない・重なっている）", _pane.ArchiveCatalog.UnlistedCount)
+        End If
+        ' 並べ替えている間に列見出しがクリックされていたら、その順に並べ直す
+        If column <> _pane.SortBy OrElse descending <> _pane.SortDescending Then ResortCurrent()
+        ' 01 §7.1 の「フォルダ表示」の測り方（移動の操作 → 一覧に全項目が並ぶ）に合わせて、描き終えるまでを測る
+        ItemList.Update()
+        AppServices.Log.Write(LogLevel.Debug, String.Format("フォルダを表示した: {0}、{1:N0} 件、{2:F0} ms", path, contents.Entries.Count, watch.Elapsed.TotalMilliseconds))
+        If loaded IsNot Nothing Then loaded()
     End Sub
 
     ''' <summary>
@@ -1016,6 +1064,8 @@ Public Class ExplorerForm
     End Sub
 
     Private Sub UpdateNavigationButtons()
+        ' ボタンはアクティブなペインのもの（M4-172）
+        If Not IsActivePane Then Return
         BackButton.Enabled = CurrentPaneTab.History.CanGoBack
         ForwardButton.Enabled = CurrentPaneTab.History.CanGoForward
         UpButton.Enabled = FolderPath.GetParent(CurrentFolder) IsNot Nothing
@@ -1424,8 +1474,10 @@ Public Class ExplorerForm
         StopWatching()
         ' 表示中の場所かその祖先の名前を変える・移す・消す途中なら張らない（終えたら張り直す。02 §4.1。M4-159）
         If IsRelocating(path) Then Return
-        _pane.WatchedPath = path
-        _pane.WatchedIsZip = isZip
+        ' 張り終えたら、始めたペインに付ける（その間にアクティブなペインを替えても。M4-172）
+        Dim pane As ExplorerPane = _pane
+        pane.WatchedPath = path
+        pane.WatchedIsZip = isZip
         Dim watcher As IO.FileSystemWatcher = Nothing
         Try
             watcher = Await Task.Run(Function() CreateWatcher(path, isZip))
@@ -1434,28 +1486,34 @@ Public Class ExplorerForm
             ' どちらでも一覧は表示できているので、監視なしで続ける（監視は付随の機能なので、アプリは止めない）
             Dim expected As Boolean = TypeOf ex Is ArgumentException OrElse TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException OrElse TypeOf ex Is PlatformNotSupportedException
             AppServices.Log.Write(If(expected, LogLevel.Warning, LogLevel.Error), "フォルダの変更を監視できない: " & path, ex)
-            If Not IsDisposed AndAlso String.Equals(path, _pane.WatchedPath, StringComparison.OrdinalIgnoreCase) AndAlso isZip = _pane.WatchedIsZip Then
-                _pane.WatchedPath = Nothing
-                _pane.WatchedIsZip = False
-                ' 索引の状態（WatchStatusLabel。M1-61）とは別の欄に出す（フォルダを移るたびに、索引の監視・未接続の表示を消さないように）
-                FolderWatchLabel.Text = If(isZip, "この zip の変更を監視していません", "このフォルダの変更を監視していません")
+            If Not IsDisposed AndAlso String.Equals(path, pane.WatchedPath, StringComparison.OrdinalIgnoreCase) AndAlso isZip = pane.WatchedIsZip Then
+                pane.WatchedPath = Nothing
+                pane.WatchedIsZip = False
+                ' 索引の状態（WatchStatusLabel。M1-61）とは別の欄に出す（フォルダを移るたびに、索引の監視・未接続の表示を消さないように。アクティブなペインのもの）
+                SetWatchNotice(pane, If(isZip, "この zip の変更を監視していません", "このフォルダの変更を監視していません"))
             End If
             Return
         End Try
         ' 張っている間に別のフォルダへ移った・ウィンドウを閉じたら捨てる
-        If IsDisposed OrElse Not String.Equals(path, _pane.WatchedPath, StringComparison.OrdinalIgnoreCase) OrElse isZip <> _pane.WatchedIsZip OrElse _pane.FolderWatcher IsNot Nothing Then
+        If IsDisposed OrElse Not String.Equals(path, pane.WatchedPath, StringComparison.OrdinalIgnoreCase) OrElse isZip <> pane.WatchedIsZip OrElse pane.FolderWatcher IsNot Nothing Then
             watcher.Dispose()
             Return
         End If
         ' 張っている間に、その場所かその祖先の名前を変え始めた・移し始めた・消し始めた（終えたら張り直す。M4-159）
         If IsRelocating(path) Then
             watcher.Dispose()
-            _pane.WatchedPath = Nothing
-            _pane.WatchedIsZip = False
+            pane.WatchedPath = Nothing
+            pane.WatchedIsZip = False
             Return
         End If
-        _pane.FolderWatcher = watcher
-        FolderWatchLabel.Text = ""
+        pane.FolderWatcher = watcher
+        SetWatchNotice(pane, Nothing)
+    End Sub
+
+    ''' <summary>pane の監視の知らせを替える（ステータスバーには、アクティブなペインのものを出す。M4-172）。</summary>
+    Private Sub SetWatchNotice(pane As ExplorerPane, notice As String)
+        pane.WatchNotice = notice
+        If pane Is ActivePane Then FolderWatchLabel.Text = If(notice, "")
     End Sub
 
     ''' <summary>
@@ -1517,15 +1575,20 @@ Public Class ExplorerForm
     ''' 監視が続けられなくなった（変更が多すぎて取りこぼした・切断）。読み直して、監視を張り直す。
     ''' </summary>
     Private Sub FolderWatcher_Error(sender As Object, e As IO.ErrorEventArgs)
-        AppServices.Log.Write(LogLevel.Warning, "フォルダの変更の監視でエラー: " & _pane.WatchedPath, e.GetException())
+        Dim watcher As IO.FileSystemWatcher = TryCast(sender, IO.FileSystemWatcher)
+        AppServices.Log.Write(LogLevel.Warning, "フォルダの変更の監視でエラー: " & If(watcher Is Nothing, "", watcher.Path), e.GetException())
         PostToUi(
             Sub()
-                If sender IsNot _pane.FolderWatcher Then Return
-                Dim path As String = _pane.WatchedPath
-                Dim isZip As Boolean = _pane.WatchedIsZip
-                StopWatching()
-                If path IsNot Nothing Then StartWatching(path, isZip)
-                ScheduleRefresh(Nothing)
+                ' 監視はペインごと。送り主の監視のペインを読み直す（古い監視なら捨てる。M4-172）
+                Dim pane As ExplorerPane = _panes.FirstOrDefault(Function(candidate) candidate.FolderWatcher Is sender)
+                If pane Is Nothing Then Return
+                Using UsePane(pane)
+                    Dim path As String = pane.WatchedPath
+                    Dim isZip As Boolean = pane.WatchedIsZip
+                    StopWatching()
+                    If path IsNot Nothing Then StartWatching(path, isZip)
+                    ScheduleRefresh(Nothing)
+                End Using
             End Sub)
     End Sub
 
@@ -1544,7 +1607,10 @@ Public Class ExplorerForm
     ''' 見ている間に利用者が別のフォルダへ移ったら何もしない。どこも見つからなければ、今の表示とエラーの表示のままにする。
     ''' </summary>
     Private Async Sub NavigateToExistingAncestor(path As String)
-        Dim version As Integer = _navigationVersion
+        ' 表示中のフォルダが消えたペインを移す（その間にアクティブなペインを替えても。M4-172）
+        Dim pane As ExplorerPane = _pane
+        ' アクティブなペインを替えても続ける。そのペインで別の場所を出した・利用者が移り始めたらやめる（移動の版はアクティブでなくなると上がるので使わない）
+        Dim shown As Integer = pane.FolderShownVersion
         Dim ancestor As String
         Try
             ancestor = Await Task.Run(Function() FindExistingAncestor(path))
@@ -1552,9 +1618,12 @@ Public Class ExplorerForm
             AppServices.Log.Write(LogLevel.Error, "上のフォルダを探す途中で想定外のエラー: " & path, ex)
             Return
         End Try
-        If ancestor Is Nothing OrElse IsDisposed OrElse version <> _navigationVersion Then Return
+        If ancestor Is Nothing OrElse IsDisposed OrElse shown <> pane.FolderShownVersion OrElse pane.LoadCancellation IsNot Nothing OrElse
+           Not VisiblePanes.Contains(pane) Then Return
         AppServices.Log.Write(LogLevel.Info, "表示中のフォルダが見つからないので、上のフォルダへ移る: " & path & " → " & ancestor)
-        NavigateTo(ancestor)
+        Using UsePane(pane)
+            NavigateTo(ancestor)
+        End Using
     End Sub
 
     ''' <summary>ほかのスレッドから UI スレッドへ処理を渡す。ウィンドウが閉じていく途中なら捨てる。</summary>
@@ -1571,21 +1640,38 @@ Public Class ExplorerForm
     ''' （ログを書き続けるファイルなどがあっても、読み直しは間隔に 1 回に収まる）。古い監視からの知らせは捨てる。
     ''' </summary>
     Private Sub ScheduleRefresh(sender As Object)
-        If sender IsNot Nothing AndAlso sender IsNot _pane.FolderWatcher Then Return
+        ' 監視はペインごと。送り主の監視のペイン（sender が Nothing なら今のペイン）に印を付ける。古い監視からの知らせは捨てる（M4-172）
+        Dim pane As ExplorerPane = If(sender Is Nothing, _pane, _panes.FirstOrDefault(Function(candidate) candidate.FolderWatcher Is sender))
+        If pane Is Nothing Then Return
+        pane.RefreshPending = True
         If Not WatchRefreshTimer.Enabled Then WatchRefreshTimer.Start()
     End Sub
 
     Private Sub WatchRefreshTimer_Tick(sender As Object, e As EventArgs) Handles WatchRefreshTimer.Tick
         WatchRefreshTimer.Stop()
-        ' 検索結果を出している間は読み直さず、フォルダ表示に戻ったときに読み直す（一覧を検索結果から替えないため。M1-85）
-        If IsShowingResults Then
-            _pane.FolderRefreshPending = True
-            Return
-        End If
         ' 一覧の上で名前を編集している間・右クリックメニューを出している間は読み直さない（読み直すと編集が消える・メニューの項目と選択がずれる。終わってから
         ' 読み直す。M3-16・M3-24）
         If IsRenaming() OrElse _showingContextMenu Then
             WatchRefreshTimer.Start()
+            Return
+        End If
+        ' 印の付いたペインを、そのペインを今のペインにして読み直す（見えていないペインの印は捨てる。M4-172）
+        Dim visible As List(Of ExplorerPane) = VisiblePanes.ToList()
+        For Each pane As ExplorerPane In _panes
+            If Not pane.RefreshPending Then Continue For
+            pane.RefreshPending = False
+            If Not visible.Contains(pane) Then Continue For
+            Using UsePane(pane)
+                RefreshPaneFromWatcher()
+            End Using
+        Next
+    End Sub
+
+    ''' <summary>変更の監視の知らせで、今のペインを読み直す（M1-22）。</summary>
+    Private Sub RefreshPaneFromWatcher()
+        ' 検索結果を出している間は読み直さず、フォルダ表示に戻ったときに読み直す（一覧を検索結果から替えないため。M1-85）
+        If IsShowingResults Then
+            _pane.FolderRefreshPending = True
             Return
         End If
         ' 利用者の移動で読み込み中なら読み直さない（移動を取り消さないため。移動した先は新しく読まれる）
@@ -1634,14 +1720,19 @@ Public Class ExplorerForm
 
     ''' <summary>開けなかったことをステータスバーに出す。一覧と表示中のフォルダ（CurrentFolder）は前のままにする。</summary>
     Private Sub ShowError(path As String, ex As Exception)
+        ' 壊れた zip・zip でない・分割された zip（02 §5.6。M4-106）
+        Dim message As String = If(TypeOf ex Is IO.InvalidDataException, "zip として読めませんでした（" & ex.Message & "）: " & path,
+                                   "開けません: " & path & "（" & ex.Message & "）")
+        If Not IsActivePane Then
+            ' アクティブでないペインの知らせは、ペインに残してアクティブにしたときに出し、見出しに印を付ける（02 §5.1。M4-172）
+            _pane.PendingNotice = message
+            _pane.HeaderNote = "（開けません）"
+            UpdateTabTitle()
+            Return
+        End If
         ' 検索結果から開けなかったときは、一覧は検索結果のままなので、件数も検索結果のまま（M1-89a）
         If Not IsShowingResults Then ItemCountLabel.Text = String.Format("{0:N0} 個の項目", _pane.Contents.Entries.Count)
-        If TypeOf ex Is IO.InvalidDataException Then
-            ' 壊れた zip・zip でない・分割された zip（02 §5.6。M4-106）
-            MessageLabel.Text = "zip として読めませんでした（" & ex.Message & "）: " & path
-        Else
-            MessageLabel.Text = "開けません: " & path & "（" & ex.Message & "）"
-        End If
+        MessageLabel.Text = message
     End Sub
 
     ''' <summary>
@@ -1652,25 +1743,33 @@ Public Class ExplorerForm
         ' 検索結果からフォルダへ移った（項目を開いた、戻る・上へ、サイドバーなど）。検索結果をやめてフォルダ表示にする（02 §3.1 の表）
         If updateList AndAlso IsShowingResults Then LeaveResultsForFolder()
         ' 仮想リストは、項目の数が変わっても選択の番号を残すので、別のフォルダの項目が選ばれたままにならないように消す
+        Dim active As Boolean = IsActivePane
         If updateList Then
             ItemList.SelectedIndices.Clear()
             ' 同じフォルダの読み直し（変更の監視・F5・ファイル操作の後）では、操作の結果の知らせを残す（M3-13）。移動したとき（検索結果から同じフォルダへ
-            ' 戻ったときも）は消す
-            If Not keepMessage Then MessageLabel.Text = ""
+            ' 戻ったときも）は消す（知らせはアクティブなペインのもの。M4-172）
+            If Not keepMessage AndAlso active Then MessageLabel.Text = ""
         End If
-        ' ファイルごとのアイコンは、フォルダを移るたびに取り直す（前のフォルダの要求を捨て、失敗した結果も残さない）
-        _fileIcons.Clear()
-        _pendingFileIcons.Clear()
-        If _fileIconLoader IsNot Nothing Then _fileIconLoader.Reset()
+        ' ファイルごとのアイコンは、フォルダを移るたびに取り直す（前のフォルダの要求を捨て、失敗した結果も残さない）。キャッシュはウィンドウに 1 つなので、
+        ' アクティブなペインで場所を替えたときだけ消し、ほかのペインの一覧も描き直して取り直させる（M4-172）
+        If active Then
+            _fileIcons.Clear()
+            _pendingFileIcons.Clear()
+            If _fileIconLoader IsNot Nothing Then _fileIconLoader.Reset()
+            For Each other As ExplorerPane In VisiblePanes
+                If other IsNot _pane Then other.List.Invalidate()
+            Next
+        End If
         _pane.Contents = contents
         ' 題はフォルダの名前（ドライブの直下・共有の根はパス）とアプリの名前・版（03 §4。M4-29）
-        Text = Core.Startup.AppTitle.ForFolder(contents.Path, My.Application.Info.Version)
+        If active Then Text = Core.Startup.AppTitle.ForFolder(contents.Path, My.Application.Info.Version)
         UpdateTabTitle()
         If updateList Then
             ItemList.VirtualListSize = contents.Entries.Count
             ItemList.Invalidate()
-            ItemCountLabel.Text = String.Format("{0:N0} 個の項目", contents.Entries.Count)
+            If active Then ItemCountLabel.Text = String.Format("{0:N0} 個の項目", contents.Entries.Count)
         End If
+        If Not active Then Return
         _breadcrumbSegments = Breadcrumb.Split(contents.Path)
         LayoutBreadcrumb()
         ' 読み直しで選択を戻しても、同じ項目の大きさが変わっただけでは選択の知らせが来ないことがあるので、数え直す
@@ -2010,7 +2109,8 @@ Public Class ExplorerForm
     ''' （属性を見るだけなので、クラウドのみのファイルもダウンロードされない）。どちらでもなければステータスバーに出す。
     ''' </summary>
     Private Async Sub OpenAddress(path As String)
-        Dim version As Integer = _navigationVersion
+        Dim pane As ExplorerPane = _pane
+        Dim version As Integer = pane.NavigationVersion
         Dim kind As AddressTarget
         Try
             kind = Await Task.Run(Function() PathKind(path))
@@ -2019,8 +2119,8 @@ Public Class ExplorerForm
             If Not IsDisposed Then MessageLabel.Text = "開けません: " & path & "（" & ex.Message & "）"
             Return
         End Try
-        ' 確かめている間に、利用者が別のフォルダへ移ったら何もしない
-        If IsDisposed OrElse version <> _navigationVersion Then Return
+        ' 確かめている間に、利用者が別のフォルダへ移った・ペインを替えたら何もしない
+        If IsDisposed OrElse version <> pane.NavigationVersion Then Return
         ' アドレスバーへの入力から移ったフォルダは、利用として数える（02 §4.3、M1-91。ファイルを入れたときは、そのファイルのあるフォルダ）
         Select Case kind
             Case AddressTarget.Folder
@@ -2131,7 +2231,10 @@ Public Class ExplorerForm
     Private Sub FileIconLoaded(path As String, index As Integer)
         _pendingFileIcons.Remove(path)
         _fileIcons(path) = index
-        ItemList.Invalidate()
+        ' どのペインの項目のアイコンかは分けないので、見えている一覧をすべて描き直す（M4-172）
+        For Each pane As ExplorerPane In VisiblePanes
+            pane.List.Invalidate()
+        Next
     End Sub
 
     ''' <summary>
@@ -2200,23 +2303,32 @@ Public Class ExplorerForm
     Private Async Sub ResortCurrent()
         ' 検索結果の列での並べ替えは M1-85a（ここはフォルダの一覧だけ）
         If IsShowingResults Then Return
-        _pane.SortVersion += 1
-        Dim version As Integer = _pane.SortVersion
-        Dim contents As FolderContents = _pane.Contents
+        ' 並べ替えは始めたペインに出す（その間にアクティブなペインを替えても。M4-172）
+        Dim pane As ExplorerPane = _pane
+        pane.SortVersion += 1
+        Dim version As Integer = pane.SortVersion
+        Dim contents As FolderContents = pane.Contents
         Dim sorted As FolderContents
-        _pane.SortingContents = contents
+        pane.SortingContents = contents
         Try
-            sorted = Await SortAsync(contents, _pane.SortBy, _pane.SortDescending)
+            sorted = Await SortAsync(contents, pane.SortBy, pane.SortDescending)
         Catch ex As Exception
             ' 想定外。記録して知らせ、一覧は前の順のままにする（利用者の操作なので、アプリは止めない）
             AppServices.Log.Write(LogLevel.Error, "並べ替えの途中で想定外のエラー: " & contents.Path, ex)
-            If version = _pane.SortVersion Then MessageLabel.Text = "並べ替えられません（" & ex.Message & "）"
+            If version = pane.SortVersion Then MessageLabel.Text = "並べ替えられません（" & ex.Message & "）"
             Return
         Finally
-            If version = _pane.SortVersion Then _pane.SortingContents = Nothing
+            If version = pane.SortVersion Then pane.SortingContents = Nothing
         End Try
         ' 並べ替えている間に、別の並べ替えやフォルダの移動、検索結果への切り替えがあったら捨てる
-        If version <> _pane.SortVersion OrElse contents IsNot _pane.Contents OrElse IsShowingResults Then Return
+        Using UsePane(pane)
+            If version <> _pane.SortVersion OrElse contents IsNot _pane.Contents OrElse IsShowingResults Then Return
+            ShowResorted(contents, sorted)
+        End Using
+    End Sub
+
+    ''' <summary>並べ替えた一覧を今のペインに出す（<see cref="ResortCurrent"/> の続き。選択とフォーカスは同じ項目に残す）。</summary>
+    Private Sub ShowResorted(contents As FolderContents, sorted As FolderContents)
         Dim selected As New List(Of FileEntry)()
         For Each index As Integer In ItemList.SelectedIndices
             selected.Add(contents.Entries(index))
@@ -2353,7 +2465,8 @@ Public Class ExplorerForm
             Return
         End If
         Dim version As Integer = _displayOpenVersion
-        Dim navigation As Integer = _navigationVersion
+        Dim pane As ExplorerPane = _pane
+        Dim navigation As Integer = pane.NavigationVersion
         ' ネットワークが遅いと確かめに時間がかかるので、その間は知らせる（開いたら消す）
         Dim checking As String = "場所を確かめています: " & displayPath
         MessageLabel.Text = checking
@@ -2361,7 +2474,7 @@ Public Class ExplorerForm
             Dim target As String = Await AppServices.ChooseOpenPathAsync(displayPath, path)
             If IsDisposed Then Return
             If MessageLabel.Text = checking Then MessageLabel.Text = ""
-            If version <> _displayOpenVersion OrElse (movesHere AndAlso navigation <> _navigationVersion) Then Return
+            If version <> _displayOpenVersion OrElse (movesHere AndAlso navigation <> pane.NavigationVersion) Then Return
             If String.Equals(target, displayPath, StringComparison.Ordinal) Then
                 open(target, Nothing)
                 Return
@@ -2413,7 +2526,8 @@ Public Class ExplorerForm
     ''' 解決している間（切断した NAS で数秒かかることがある）に利用者が別のフォルダへ移ったら、移動せずに True を返す。
     ''' </summary>
     Private Async Function NavigateToShortcutTargetAsync(linkPath As String, source As NavigationSource) As Task(Of Boolean)
-        Dim version As Integer = _navigationVersion
+        Dim pane As ExplorerPane = _pane
+        Dim version As Integer = pane.NavigationVersion
         Dim target As ShortcutTarget
         Try
             target = Await ShellLinkResolver.ResolveAsync(linkPath)
@@ -2427,7 +2541,7 @@ Public Class ExplorerForm
         If target Is Nothing OrElse Not target.IsDirectory Then Return False
         ' 待っている間に利用者が別のフォルダへ移ったら、リンク先へは移らない（ファイルを指すものは、上で開かせている）
         ' リンク先のフォルダは、ショートカットを開いた元の種類で利用として数える（M1-91）
-        If version = _navigationVersion Then NavigateTo(target.Path, source)
+        If version = pane.NavigationVersion Then NavigateTo(target.Path, source)
         Return True
     End Function
 
@@ -2479,9 +2593,13 @@ Public Class ExplorerForm
         StopPins()
         StopUsageSections()
         SaveWindowState()
-        If _pane.LoadCancellation IsNot Nothing Then _pane.LoadCancellation.Cancel()
         WatchRefreshTimer.Stop()
-        StopWatching()
+        ' すべてのペインの読み込みと監視をやめる（M4-172）
+        ForEachPane(
+            Sub()
+                If _pane.LoadCancellation IsNot Nothing Then _pane.LoadCancellation.Cancel()
+                StopWatching()
+            End Sub)
         StopTreeWatchers()
         If _dropImage IsNot Nothing Then _dropImage.Dispose()
         If _previewReload IsNot Nothing Then _previewReload.Dispose()

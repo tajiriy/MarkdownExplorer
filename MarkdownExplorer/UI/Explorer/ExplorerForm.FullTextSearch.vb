@@ -287,12 +287,14 @@ Partial Public Class ExplorerForm
         If IsDisposed OrElse _pane.ResultRows Is Nothing OrElse _pane.ShownFullTextQuery Is Nothing OrElse _pane.SnippetWanted.Count = 0 Then Return
         Dim fullText As FullTextService = AppServices.FullText
         If fullText Is Nothing Then Return
-        Dim rows As List(Of SearchResultRow) = _pane.ResultRows
+        ' 抜粋は頼んだペインの行に付ける（作っている間にアクティブなペインを替えても。M4-172）
+        Dim pane As ExplorerPane = _pane
+        Dim rows As List(Of SearchResultRow) = pane.ResultRows
         Dim positions As New List(Of Integer)()
         For i As Integer = 0 To rows.Count - 1
-            If _pane.SnippetWanted.Contains(rows(i)) Then positions.Add(i)
+            If pane.SnippetWanted.Contains(rows(i)) Then positions.Add(i)
         Next
-        _pane.SnippetWanted.Clear()
+        pane.SnippetWanted.Clear()
         If positions.Count = 0 Then Return
         Dim targets As New List(Of SearchResultRow)()
         For i As Integer = Math.Max(0, positions.Min() - SnippetMargin) To Math.Min(rows.Count - 1, positions.Max() + SnippetMargin)
@@ -301,7 +303,7 @@ Partial Public Class ExplorerForm
             If targets.Count >= SnippetBatch Then Exit For
         Next
         If targets.Count = 0 Then Return
-        Dim query As FullTextQuery = _pane.ShownFullTextQuery
+        Dim query As FullTextQuery = pane.ShownFullTextQuery
         Dim database As FullTextDatabase = fullText.Database
         Dim ids As List(Of Long) = targets.Select(Function(row) row.DocumentId).ToList()
         Dim started As Task(Of Dictionary(Of Long, FullTextSnippet)) = Nothing
@@ -313,7 +315,7 @@ Partial Public Class ExplorerForm
                     End Using
                 End Function)
             Dim snippets As Dictionary(Of Long, FullTextSnippet) = Await started
-            If IsDisposed OrElse Not _snippetRunner.IsCurrent(started) OrElse _pane.ResultRows IsNot rows Then Return
+            If IsDisposed OrElse Not _snippetRunner.IsCurrent(started) OrElse pane.ResultRows IsNot rows Then Return
             For Each row As SearchResultRow In targets
                 Dim snippet As FullTextSnippet = Nothing
                 ' 本文索引から消えた文書（作っている間に消えた）は、空の抜粋にする（作り直しを繰り返さない）
@@ -323,8 +325,8 @@ Partial Public Class ExplorerForm
                     row.SetSnippet("", Array.Empty(Of TextRange)())
                 End If
             Next
-            ItemList.Invalidate()
-            ' 作っている間に描こうとした行があれば、続けて作る
+            pane.List.Invalidate()
+            ' 作っている間に描こうとした行があれば、続けて作る（アクティブなペインの行。M4-172）
             If _pane.SnippetWanted.Count > 0 Then SnippetTimer.Start()
         Catch ex As OperationCanceledException
             ' 新しい検索・別の表示で取り消した。描こうとした行は、また描くときに頼み直す
@@ -335,11 +337,11 @@ Partial Public Class ExplorerForm
             AppServices.Log.Write(LogLevel.Warning, "本文検索の抜粋を作れなかった", ex)
             ' 壊れていたら、その起動で 1 回だけ作り直す（M3-51）
             fullText.ReportFailure(ex)
-            If Not IsDisposed AndAlso _pane.ResultRows Is rows Then
+            If Not IsDisposed AndAlso pane.ResultRows Is rows Then
                 For Each row As SearchResultRow In targets
                     If row.SnippetText Is Nothing Then row.SetSnippet("", Array.Empty(Of TextRange)())
                 Next
-                ItemList.Invalidate()
+                pane.List.Invalidate()
             End If
         End Try
     End Sub

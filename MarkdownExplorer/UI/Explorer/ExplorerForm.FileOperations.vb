@@ -1093,6 +1093,16 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private Async Sub AfterFileOperation(paths As List(Of String))
         Try
+            ' ほかの見えているペインのうち、変更を監視していないフォルダ表示も読み直す（ペインの間のコピー・移動の先など。M4-172）
+            If _relocationFollows = 0 Then
+                For Each other As ExplorerPane In VisiblePanes.ToList()
+                    If other Is _pane OrElse other.FolderWatcher IsNot Nothing OrElse other.LoadCancellation IsNot Nothing OrElse
+                       String.IsNullOrEmpty(other.Contents.Path) OrElse IsRelocating(other.Contents.Path) Then Continue For
+                    Using UsePane(other)
+                        If Not IsShowingResults Then LoadFolder(CurrentFolder, -1, Nothing, refresh:=True)
+                    End Using
+                Next
+            End If
             If IsShowingResults Then
                 Dim rows As List(Of SearchResultRow) = _pane.ResultRows
                 Dim gone As List(Of String) = Await Task.Run(Function() paths.Where(Function(path) Not ItemExists(path)).ToList())

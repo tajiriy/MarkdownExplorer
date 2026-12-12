@@ -800,17 +800,25 @@ Partial Public Class ExplorerForm
     ''' 検索結果の並べ方は関連度順に戻す（M1-85a）。
     ''' </summary>
     Private Sub LeaveResults()
+        Dim active As Boolean = IsActivePane
         _pane.ResultSortBy = SearchSortColumn.Relevance
         _pane.ResultSortDescending = False
         _pane.ShowingCandidates = False
-        _candidatesVersion += 1
         _pane.ShownQuery = Nothing
         _pane.ShownWithoutQuickAccess = False
-        _openWhenReady = False
+        ' 検索の進みはウィンドウに 1 つで、アクティブなペインのもの（M4-172）
+        If active Then
+            _candidatesVersion += 1
+            _openWhenReady = False
+        End If
         UpdateTabTitle()
-        ' 前回の検索のヒットを放す（04 §5）
-        If _searchRunner IsNot Nothing Then _searchRunner.Reset()
-        CancelSnippets()
+        If active Then
+            ' 前回の検索のヒットを放す（04 §5）
+            If _searchRunner IsNot Nothing Then _searchRunner.Reset()
+            CancelSnippets()
+        Else
+            _pane.SnippetWanted.Clear()
+        End If
         _pane.ShownFullTextQuery = Nothing
         _pane.FullTextProgressRow = Nothing
         ItemList.BeginUpdate()
@@ -826,7 +834,7 @@ Partial Public Class ExplorerForm
         End Try
         ItemList.Invalidate()
         UpdateSortArrow()
-        ItemCountLabel.Text = String.Format("{0:N0} 個の項目", _pane.Contents.Entries.Count)
+        If active Then ItemCountLabel.Text = String.Format("{0:N0} 個の項目", _pane.Contents.Entries.Count)
         ScheduleSelectionUpdate()
         If _pane.FolderRefreshPending Then
             _pane.FolderRefreshPending = False
@@ -839,21 +847,26 @@ Partial Public Class ExplorerForm
     ''' （フォルダは移った先を読むので、前のフォルダは読み直さない）。
     ''' </summary>
     Private Sub LeaveResultsForFolder()
-        _suppressSearch = True
-        Try
-            SearchBox.Text = ""
-        Finally
-            _suppressSearch = False
-        End Try
-        SearchDelayTimer.Stop()
-        CancelSearches()
-        _searchPending = False
-        _searchWaitingForIndex = False
-        If _showingSearchMessage Then ShowSearchMessage("")
+        ' 検索バーと検索の進みはウィンドウに 1 つで、アクティブなペインのもの。アクティブでないペイン（タブを切り替えて出し直した、ほかのペイン）では、
+        ' ペインの表示だけを替える（M4-172）
+        Dim active As Boolean = IsActivePane
+        If active Then
+            _suppressSearch = True
+            Try
+                SearchBox.Text = ""
+            Finally
+                _suppressSearch = False
+            End Try
+            SearchDelayTimer.Stop()
+            CancelSearches()
+            _searchPending = False
+            _searchWaitingForIndex = False
+            If _showingSearchMessage Then ShowSearchMessage("")
+        End If
         _pane.FolderRefreshPending = False
         LeaveResults()
         ' 検索ボックスから飛んだなら、移った先のフォルダを続けて見られるよう、一覧へフォーカスを移す（07 §1 #76）
-        If SearchBox.Focused Then ItemList.Focus()
+        If active AndAlso SearchBox.Focused Then ItemList.Focus()
     End Sub
 
     ''' <summary>
