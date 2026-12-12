@@ -150,6 +150,7 @@ Public Class ExplorerForm
         _pane.LogicalColumnWidths = _pane.DesignerColumns.Select(Function(column) column.Width).ToArray()
         _logicalSidebarWidth = MainSplit.SplitterDistance
         _logicalPreviewWidth = ContentSplit.Panel2.Width
+        _layoutReady = True
         CreatePreviewParts()
         RestoreWindowState()
         ' プレビューの位置（右・下。M4-81）に分割の向きを合わせる（大きさは次で DPI に合わせて戻す）
@@ -228,11 +229,17 @@ Public Class ExplorerForm
     End Sub
 
     ''' <summary>
+    ''' 列の幅と分割の位置を 96 DPI での値として覚え終えた（Load の途中で立てる）。それまでは、InitializeComponent の中や Load の前に起きる、
+    ''' 分割・列の幅・DPI のイベントを無視する（ペイン〔_pane〕もまだないことがある）。
+    ''' </summary>
+    Private _layoutReady As Boolean
+
+    ''' <summary>
     ''' DPI が変わった（拡大率の違うモニターへ移った）。フォームの拡大は WinForms が行うので、その後で列の幅と分割の位置を合わせる。
     ''' このイベントは WinForms が拡大する前に来るので、拡大の途中の幅を利用者の変更として覚えないように、合わせ終わるまで止める。
     ''' </summary>
     Private Sub ExplorerForm_DpiChanged(sender As Object, e As DpiChangedEventArgs) Handles MyBase.DpiChanged
-        If _pane.LogicalColumnWidths Is Nothing Then Return
+        If Not _layoutReady Then Return
         _applyingDpiLayout = True
         BeginInvoke(New MethodInvoker(AddressOf ApplyDpiLayout))
     End Sub
@@ -296,7 +303,7 @@ Public Class ExplorerForm
 
     ' 利用者が列の幅や分割の位置を変えたら、96 DPI での値として覚える（DPI が変わったときと、M1-25 で保存するときに使う）
     Private Sub ItemList_ColumnWidthChanged(sender As Object, e As ColumnWidthChangedEventArgs) Handles ItemList1.ColumnWidthChanged
-        If _applyingDpiLayout OrElse _pane.LogicalColumnWidths Is Nothing OrElse e.ColumnIndex >= ItemList.Columns.Count Then Return
+        If _applyingDpiLayout OrElse Not _layoutReady OrElse e.ColumnIndex >= ItemList.Columns.Count Then Return
         ' 列は表示によって足し外しするので、デザイナの並びでの位置に覚える（M3-08）
         Dim slot As Integer = Array.IndexOf(_pane.DesignerColumns, ItemList.Columns(e.ColumnIndex))
         If slot < 0 OrElse slot >= _pane.LogicalColumnWidths.Length Then Return
@@ -304,7 +311,7 @@ Public Class ExplorerForm
     End Sub
 
     Private Sub MainSplit_SplitterMoved(sender As Object, e As SplitterEventArgs) Handles MainSplit.SplitterMoved
-        If _applyingDpiLayout OrElse _pane.LogicalColumnWidths Is Nothing Then Return
+        If _applyingDpiLayout OrElse Not _layoutReady Then Return
         _logicalSidebarWidth = ToLogical(MainSplit.SplitterDistance)
     End Sub
 
@@ -328,7 +335,7 @@ Public Class ExplorerForm
         Dim byUser As Boolean = _userMovingContentSplitter
         _userMovingContentSplitter = False
         ' プレビューペインを隠している間（M2-29a）は、大きさを覚え直さない
-        If _applyingDpiLayout OrElse _previewHidden OrElse _pane.LogicalColumnWidths Is Nothing Then Return
+        If _applyingDpiLayout OrElse _previewHidden OrElse Not _layoutReady Then Return
         ' 位置ごとに覚える（右なら幅、下なら高さ。M4-81）。下の高さは、利用者が分割を動かしたときだけ覚える（決まっていない間は領域の半分にし直すので、
         ' ウィンドウの大きさの変化などで動いた位置を覚えない。02 §6.1）
         If PreviewAtBottom Then
@@ -343,7 +350,7 @@ Public Class ExplorerForm
     ''' 下の高さが決まっていない間は、領域の半分にし直す（02 §6.1。M4-81）。
     ''' </summary>
     Private Sub ContentSplit_SizeChanged(sender As Object, e As EventArgs) Handles ContentSplit.SizeChanged
-        If _applyingDpiLayout OrElse _pane.LogicalColumnWidths Is Nothing Then Return
+        If _applyingDpiLayout OrElse Not _layoutReady Then Return
         If _previewPositionPending Then
             ApplyPreviewPosition()
         ElseIf PreviewAtBottom AndAlso _logicalPreviewHeight <= 0 AndAlso Not _previewHidden Then
