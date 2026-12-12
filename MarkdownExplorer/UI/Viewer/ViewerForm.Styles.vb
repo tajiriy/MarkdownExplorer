@@ -51,6 +51,7 @@ Partial Class ViewerForm
         Dim selected As String = SelectedUserStyleName()
         UserStyleNoneItem.Checked = selected Is Nothing
         UserStyleEditItem.Enabled = selected IsNot Nothing
+        UserStyleCssItem.Enabled = selected IsNot Nothing
         Dim items As New List(Of ToolStripItem)()
         If snapshot Is Nothing Then
             items.Add(New ToolStripMenuItem("（読み込み中）") With {.Enabled = False})
@@ -190,15 +191,28 @@ Partial Class ViewerForm
         End Try
     End Sub
 
-    ''' <summary>「独自スタイルを追加...」: ひな形から作って外部エディタで開き、すぐ使う（選んで保存する）。</summary>
+    ''' <summary>「CSS をエディタで開く」: 選んでいる独自スタイルのファイルを外部エディタで開く（02 §7.8。M4-142）。開けなければステータスバーに出す。</summary>
+    Private Async Sub UserStyleCssItem_Click(sender As Object, e As EventArgs) Handles UserStyleCssItem.Click
+        Dim name As String = SelectedUserStyleName()
+        If name Is Nothing Then Return
+        Try
+            Dim problem As String = Await UserStyleCommands.OpenCssAsync(AppliedStylesFolder(), name)
+            If problem IsNot Nothing AndAlso Not IsDisposed Then MessageLabel.Text = problem
+        Catch ex As Exception
+            ' 想定外（記録して知らせる。Async Sub の外へ出さない）
+            AppServices.Log.Write(LogLevel.Error, "ビューワ: 独自スタイルを外部エディタで開けなかった", ex)
+            If Not IsDisposed Then MessageLabel.Text = "独自スタイルを外部エディタで開けませんでした（ログを確認してください）"
+        End Try
+    End Sub
+
+    ''' <summary>「独自スタイルを追加...」: ひな形か見本から作ってスタイルエディタで開き、すぐ使う（選んで保存する）。</summary>
     Private Async Sub UserStyleAddItem_Click(sender As Object, e As EventArgs) Handles UserStyleAddItem.Click
         Try
             Dim folder As String = AppliedStylesFolder()
             Dim current As UserStyleService.Snapshot = AppServices.UserStyles.Current
             Dim existing As IReadOnlyCollection(Of String) =
                 If(current IsNot Nothing AndAlso current.List IsNot Nothing AndAlso IsSameFolder(current.Folder, folder), current.List.Names.ToList(), New List(Of String)())
-            Dim name As String = Await UserStyleCommands.AddAsync(Me, folder, IsDefaultStylesFolder(folder), existing,
-                                                                  Sub(problem) If Not IsDisposed Then MessageLabel.Text = problem)
+            Dim name As String = Await UserStyleCommands.AddAsync(Me, folder, IsDefaultStylesFolder(folder), existing)
             If name Is Nothing OrElse IsDisposed Then Return
             ChangeUserStyle(name)
         Catch ex As Exception

@@ -290,7 +290,7 @@ Partial Class ViewerSettingsPage
         End Try
     End Sub
 
-    ''' <summary>「追加...」: 独自スタイルをひな形から作り、外部エディタで開く（すぐ行う）。作ったものを一覧で選ぶ（使うのは適用で）。</summary>
+    ''' <summary>「追加...」: 独自スタイルをひな形か見本から作り、スタイルエディタで開く（すぐ行う）。作ったものを一覧で選ぶ（使うのは適用で）。</summary>
     Private Async Sub AddStyleButton_Click(sender As Object, e As EventArgs) Handles AddStyleButton.Click
         Dim folder As String = PageStylesFolder()
         If folder Is Nothing Then Return
@@ -298,8 +298,7 @@ Partial Class ViewerSettingsPage
             ' すでにある名前は、欄のフォルダの読み込み済みの一覧で確かめる。一覧が欄のフォルダのものでない（読み込み中・欄を替えた直後）ときは渡さず、
             ' 同じ名前のファイルがあれば、作るときの失敗（上書きしない）で知らせる（02 §7.8）
             Dim existing As IReadOnlyCollection(Of String) = If(SameFolder(folder, _listedFolder) AndAlso _listedStyles IsNot Nothing, _listedStyles.Names.ToList(), New List(Of String)())
-            Dim name As String = Await UserStyleCommands.AddAsync(FindForm(), folder, SameFolder(folder, AppServices.Paths.StylesFolder), existing,
-                                                                  Sub(problem) If Not IsDisposed Then MessageBox.Show(FindForm(), problem, "設定 - MarkdownExplorer", MessageBoxButtons.OK, MessageBoxIcon.Warning))
+            Dim name As String = Await UserStyleCommands.AddAsync(FindForm(), folder, SameFolder(folder, AppServices.Paths.StylesFolder), existing)
             If name Is Nothing OrElse IsDisposed Then Return
             _selectedUserStyle = name
             ListUserStyles()
@@ -310,16 +309,18 @@ Partial Class ViewerSettingsPage
         End Try
     End Sub
 
-    ''' <summary>「編集」: 選んでいる独自スタイルを外部エディタで開く（すぐ行う）。</summary>
+    ''' <summary>
+    ''' 「編集」: 一覧で選んでいる独自スタイルを、欄のフォルダからスタイルエディタで開く（すぐ行う。02 §7.8.1。M4-142。開けなければ、スタイルエディタが
+    ''' わけをメッセージで知らせる）。
+    ''' </summary>
     Private Async Sub EditStyleButton_Click(sender As Object, e As EventArgs) Handles EditStyleButton.Click
         Dim folder As String = PageStylesFolder()
         If folder Is Nothing OrElse _selectedUserStyle.Length = 0 Then Return
         Try
-            Dim problem As String = Await UserStyleCommands.EditAsync(folder, _selectedUserStyle)
-            If problem IsNot Nothing AndAlso Not IsDisposed Then MessageBox.Show(FindForm(), problem, "設定 - MarkdownExplorer", MessageBoxButtons.OK, MessageBoxIcon.Warning)
+            Await StyleEditorForm.OpenAsync(FindForm(), folder, _selectedUserStyle)
         Catch ex As Exception
             ' 想定外（記録する。Async Sub の外へ出さない）
-            AppServices.Log.Write(LogLevel.Error, "設定: 独自スタイルを編集に開けなかった", ex)
+            AppServices.Log.Write(LogLevel.Error, "設定: 独自スタイルをスタイルエディタで開けなかった", ex)
         End Try
     End Sub
 

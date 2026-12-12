@@ -4,7 +4,8 @@ Imports MarkdownExplorer.Core.FileSystem
 Imports MarkdownExplorer.Core.Logging
 
 ''' <summary>
-''' 独自スタイルの操作（02 §7.8 の「追加」「修正」「スタイルのフォルダを開く」。M4-75）。設定のビューワのページと、ビューワのツールバーの [Style] から使う。
+''' 独自スタイルの操作（02 §7.8 の「追加」「修正」「スタイルのフォルダを開く」。M4-75。スタイルエディタで開くのは <see cref="StyleEditorForm.OpenAsync"/>）。
+''' 設定のビューワのページと、ビューワのツールバーの [Style] から使う。
 ''' UI スレッドで呼ぶ（ファイルの I/O は、場所ごとの関所を通して UI スレッドの外で行う）。
 ''' </summary>
 Friend NotInheritable Class UserStyleCommands
@@ -13,30 +14,29 @@ Friend NotInheritable Class UserStyleCommands
     End Sub
 
     ''' <summary>
-    ''' 「独自スタイルを追加」のダイアログを出し（owner が持ち主）、作ったら外部エディタで開き、独自スタイルを読み直させる（既定のフォルダを作ったときは、
-    ''' 見張りも張り直す）。folder は作る先、createFolder は既定のフォルダか（なければ作る）、existing は今ある名前。外部エディタで開けなかったら、その文を
-    ''' notify に渡す。作った名前を返す（やめた・作れなかったら Nothing）。
+    ''' 「独自スタイルを追加」のダイアログを出し（owner が持ち主）、作ったら独自スタイルを読み直させ（既定のフォルダを作ったときは、見張りも張り直す）、
+    ''' スタイルエディタで開く（02 §7.8。M4-142。開けなければ、スタイルエディタがわけをメッセージで知らせる）。folder は作る先、createFolder は既定の
+    ''' フォルダか（なければ作る）、existing は今ある名前。作った名前を返す（やめた・作れなかったら Nothing）。
     ''' </summary>
-    Friend Shared Async Function AddAsync(owner As IWin32Window, folder As String, createFolder As Boolean, existing As IReadOnlyCollection(Of String),
-                                          notify As Action(Of String)) As Task(Of String)
+    Friend Shared Async Function AddAsync(owner As Form, folder As String, createFolder As Boolean, existing As IReadOnlyCollection(Of String)) As Task(Of String)
         Dim name As String
-        Dim path As String
         Using dialog As New NewUserStyleForm(folder, createFolder, existing)
             dialog.ShowDialog(owner)
             ' 作れたかは、閉じ方ではなく作った名前で決める（作った後に閉じられた〔アプリの終了など〕ときも、読み直す）
             name = dialog.CreatedName
-            path = dialog.CreatedPath
         End Using
         If name Is Nothing Then Return Nothing
-        ' 先に読み直す（エディタを起こせなくても、作ったものは一覧に出す）
+        ' 先に読み直す（スタイルエディタで開けなくても、作ったものは一覧に出す）
         Await AppServices.UserStyles.RefreshAsync(rewatch:=True)
-        Dim problem As String = Await EditorLauncher.OpenAsync(path, 1)
-        If problem IsNot Nothing AndAlso notify IsNot Nothing Then notify(problem)
+        Await StyleEditorForm.OpenAsync(owner, folder, name)
         Return name
     End Function
 
-    ''' <summary>独自スタイルのファイルを外部エディタで開く（1 行目）。開けなかったら、ステータスバー・メッセージに出す文を返す（開けたら Nothing）。</summary>
-    Friend Shared Function EditAsync(folder As String, name As String) As Task(Of String)
+    ''' <summary>
+    ''' 「CSS をエディタで開く」: 独自スタイルのファイルを外部エディタで開く（1 行目。02 §7.8。M4-142）。開けなかったら、ステータスバー・メッセージに出す文を
+    ''' 返す（開けたら Nothing）。
+    ''' </summary>
+    Friend Shared Function OpenCssAsync(folder As String, name As String) As Task(Of String)
         Return EditorLauncher.OpenAsync(UserStyleCatalog.PathFor(folder, name), 1)
     End Function
 
