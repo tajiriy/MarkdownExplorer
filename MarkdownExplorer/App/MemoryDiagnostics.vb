@@ -18,7 +18,8 @@ Imports MarkdownExplorer.Platform
 '''   最後にスナップショットを保存する（本体はスキャンの後に保存する。04 §4.5）。並列度は本体の SSD と同じ 3（ルートは 1 つなので、スキャンは 1 スレッド）。
 '''   変更監視・利用実績・ピンの写しは含めない（索引の件数によらず小さい）。
 ''' - 測るのはプロセスのプライベートバイト（01 §7.1）。始める前（合成の木を作った後、GC 後）からの増分を、定常時（GC 後）と、スキャン中の最大
-'''   （10 ms ごとに見る）で出す。LOH の圧縮はしない（本体と同じ。04 §4.1）。
+'''   （10 ms ごとに見る）で出す。本体と同じく、各スキャンの後と読み込みの後に LOH を 1 回圧縮してから定常時を測り、圧縮で止めた時間も出す
+'''   （<see cref="HeapCompaction"/>。保存の後は圧縮しない。04 §4.1、07 §4 の 3、M4-188）。
 ''' - スナップショットは一時フォルダに書いて消す。ほかには結果のファイルだけを書く。別のプロセスで測るので、ほかの処理のメモリが混ざらない
 '''   （単体テストから起動する）。合成の木を作ったときの一時的な配列の分は、GC 後も確保済みの領域として始める前の値に入り、増分は数 MB 少なめに出うる。
 ''' </summary>
@@ -104,30 +105,33 @@ Friend NotInheritable Class MemoryDiagnostics
             Dim root As IndexRoot = IndexRoot.Create(SyntheticTree.RootFolder, RootKind.Drive)
             Dim entries As Integer = 0
             Dim perMillion As Func(Of Long, Double) = Function(bytes) bytes / 1048576.0 * 1000000.0 / Math.Max(1, entries)
-            Dim report As Action(Of String, Long, Long) =
-                Sub(label, highest, settled)
+            Dim report As Action(Of String, Long, Long, Double?) =
+                Sub(label, highest, settled, paused)
                     lines.Add(String.Format(Globalization.CultureInfo.InvariantCulture,
-                                            "{0}: 最大 {1:N1} MB（100 万件あたり {2:N1} MB）、GC 後 {3:N1} MB（100 万件あたり {4:N1} MB）、マネージド {5:N1} MB",
+                                            "{0}: 最大 {1:N1} MB（100 万件あたり {2:N1} MB）、GC 後 {3:N1} MB（100 万件あたり {4:N1} MB）、マネージド {5:N1} MB{6}",
                                             label, (highest - baseline) / 1048576.0, perMillion(highest - baseline), (settled - baseline) / 1048576.0, perMillion(settled - baseline),
-                                            (GC.GetTotalMemory(True) - managedBaseline) / 1048576.0))
+                                            (GC.GetTotalMemory(True) - managedBaseline) / 1048576.0, PauseText(paused)))
                 End Sub
-            ' 初回スキャン
+            ' 初回スキャン（本体と同じく、終えたら LOH を 1 回圧縮する）
             Dim peak As Long = RunWithSampling(Sub() Check(coordinator.Run({New ScanJob(root, SyntheticTree.RootFolder, 0US, rescan:=False)}, CancellationToken.None)))
             entries = store.Read(Function(index As NameIndex) index.Count)
+            Dim pause As Double = Compact()
             Dim steady As Long = CollectAndRead()
             Dim averagePath As Double = store.Read(Function(index As NameIndex) AverageFolderPathLength(index))
             lines.Add(String.Format(Globalization.CultureInfo.InvariantCulture, "索引: {0:N0} 件、フォルダのパスの平均 {1:N1} 文字", entries, averagePath))
-            report("初回スキャン（定常は GC 後）", peak, steady)
+            report("初回スキャン（定常は GC 後）", peak, steady, pause)
             ' 変化のない再スキャン
             peak = RunWithSampling(Sub() Check(coordinator.Run({New ScanJob(root, SyntheticTree.RootFolder, 0US, rescan:=True)}, CancellationToken.None)))
-            report("再スキャン（変化なし）", peak, CollectAndRead())
+            pause = Compact()
+            report("再スキャン（変化なし）", peak, CollectAndRead(), pause)
             ' 大きな変化のある再スキャン
             Dim changed As Integer = Math.Min(ChangedFiles, count \ 30)
             tree.RemoveFiles(changed)
             tree.AddFiles(changed)
             peak = RunWithSampling(Sub() Check(coordinator.Run({New ScanJob(root, SyntheticTree.RootFolder, 0US, rescan:=True)}, CancellationToken.None)))
             entries = store.Read(Function(index As NameIndex) index.Count - index.DeletedCount)
-            report(String.Format(Globalization.CultureInfo.InvariantCulture, "再スキャン（{0:N0} 件の削除と {0:N0} 件の追加）", changed), peak, CollectAndRead())
+            pause = Compact()
+            report(String.Format(Globalization.CultureInfo.InvariantCulture, "再スキャン（{0:N0} 件の削除と {0:N0} 件の追加）", changed), peak, CollectAndRead(), pause)
             ' スナップショットの保存（--snapshot-out がなければ、一時フォルダに書いて消す）
             Dim work As String = Path.Combine(Path.GetTempPath(), "mdexplorer-diag-" & Guid.NewGuid().ToString("N"))
             Directory.CreateDirectory(work)
@@ -138,13 +142,8 @@ Friend NotInheritable Class MemoryDiagnostics
                                                             IndexSnapshot.Write(index, roots, snapshot)
                                                             Return True
                                                         End Function))
-                report("スナップショットの保存", peak, CollectAndRead())
-                ' 参考: LOH を 1 回圧縮したら、どこまで下がるか（本体は圧縮しない。断片化で残っている分の見積もり。07 §4 の相談の材料）
-                Dim compactWatch As Stopwatch = Stopwatch.StartNew()
-                Dim compacted As Long = CompactAndRead()
-                compactWatch.Stop()
-                lines.Add(String.Format(Globalization.CultureInfo.InvariantCulture, "参考（LOH を 1 回圧縮した後）: {0:N1} MB（100 万件あたり {1:N1} MB）、圧縮の GC {2:N0} ms",
-                                        (compacted - baseline) / 1048576.0, perMillion(compacted - baseline), compactWatch.Elapsed.TotalMilliseconds))
+                ' 本体は保存の後には圧縮しない
+                report("スナップショットの保存", peak, CollectAndRead(), Nothing)
                 ' 名前の平均の長さ（測り終えてから数える。数えるときの文字列のゴミを、始める前の値に混ぜない）
                 lines.Add(String.Format(Globalization.CultureInfo.InvariantCulture, "合成の木: 名前の平均 {0:N1} 文字", tree.AverageNameLength()))
             Finally
@@ -172,21 +171,17 @@ Friend NotInheritable Class MemoryDiagnostics
                     If loaded.Status <> SnapshotLoadStatus.Loaded Then Throw New InvalidOperationException("スナップショットを読めなかった: " & loaded.Status.ToString() & " " & loaded.Reason, loaded.Exception)
                     store = New IndexStore(loaded.Index)
                 End Sub)
+            ' 本体と同じく、読み込んだら LOH を 1 回圧縮する
+            Dim pause As Double = Compact()
             Dim steady As Long = CollectAndRead()
-            ' マネージドの量は、LOH を圧縮する前に取る
             Dim managed As Long = GC.GetTotalMemory(True) - managedBaseline
             Dim entries As Integer = loaded.Index.Count
             lines.Add(String.Format(Globalization.CultureInfo.InvariantCulture, "索引: {0:N0} 件", entries))
-            Dim compactWatch As Stopwatch = Stopwatch.StartNew()
-            Dim compacted As Long = CompactAndRead()
-            compactWatch.Stop()
             lines.Add(String.Format(Globalization.CultureInfo.InvariantCulture,
-                                    "スナップショットの読み込み: 最大 {0:N1} MB（100 万件あたり {1:N1} MB）、GC 後 {2:N1} MB（100 万件あたり {3:N1} MB）、マネージド {4:N1} MB",
+                                    "スナップショットの読み込み: 最大 {0:N1} MB（100 万件あたり {1:N1} MB）、GC 後 {2:N1} MB（100 万件あたり {3:N1} MB）、マネージド {4:N1} MB{5}",
                                     (peak - baseline) / 1048576.0, (peak - baseline) / 1048576.0 * 1000000.0 / entries,
                                     (steady - baseline) / 1048576.0, (steady - baseline) / 1048576.0 * 1000000.0 / entries,
-                                    managed / 1048576.0))
-            lines.Add(String.Format(Globalization.CultureInfo.InvariantCulture, "参考（LOH を 1 回圧縮した後）: {0:N1} MB（100 万件あたり {1:N1} MB）、圧縮の GC {2:N0} ms",
-                                    (compacted - baseline) / 1048576.0, (compacted - baseline) / 1048576.0 * 1000000.0 / entries, compactWatch.Elapsed.TotalMilliseconds))
+                                    managed / 1048576.0, PauseText(pause)))
         Finally
             If store IsNot Nothing Then store.Dispose()
         End Try
@@ -228,9 +223,15 @@ Friend NotInheritable Class MemoryDiagnostics
         Return Math.Max(Interlocked.Read(peak), NativeMethods.PrivateBytes())
     End Function
 
-    Private Shared Function CompactAndRead() As Long
-        Runtime.GCSettings.LargeObjectHeapCompactionMode = Runtime.GCLargeObjectHeapCompactionMode.CompactOnce
-        Return CollectAndRead()
+    ''' <summary>本体と同じく LOH を 1 回圧縮し（<see cref="HeapCompaction.CompactOnce"/>）、止めた時間（ms）を返す。</summary>
+    Private Shared Function Compact() As Double
+        Dim watch As Stopwatch = Stopwatch.StartNew()
+        HeapCompaction.CompactOnce()
+        Return watch.Elapsed.TotalMilliseconds
+    End Function
+
+    Private Shared Function PauseText(pause As Double?) As String
+        Return If(pause.HasValue, String.Format(Globalization.CultureInfo.InvariantCulture, "、LOH の圧縮 {0:N0} ms", pause.Value), "")
     End Function
 
     Private Shared Function CollectAndRead() As Long

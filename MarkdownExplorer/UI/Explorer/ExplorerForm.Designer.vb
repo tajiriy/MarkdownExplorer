@@ -127,6 +127,7 @@ Partial Class ExplorerForm
         Me.AddressCompletionTimer = New System.Windows.Forms.Timer(Me.components)
         Me.PreviewReloadTimer = New System.Windows.Forms.Timer(Me.components)
         Me.ClickRenameTimer = New System.Windows.Forms.Timer(Me.components)
+        Me.ReachabilityTimer = New System.Windows.Forms.Timer(Me.components)
         Me.SidebarImageList = New System.Windows.Forms.ImageList(Me.components)
         Me.ListIconImageList = New System.Windows.Forms.ImageList(Me.components)
         Me.ListIconImageList2 = New System.Windows.Forms.ImageList(Me.components)
@@ -462,7 +463,7 @@ Partial Class ExplorerForm
         Me.FullPathButton.Name = "FullPathButton"
         Me.FullPathButton.Size = New System.Drawing.Size(36, 25)
         Me.FullPathButton.Text = "パス"
-        Me.FullPathButton.ToolTipText = "フルパスで照合する（すべての語をフルパスに当てる）"
+        Me.FullPathButton.ToolTipText = "フルパスで照合する（Ctrl+Shift+L。すべての語をフルパスに当てる）"
         '
         'SearchModeToolStrip
         '
@@ -1029,6 +1030,10 @@ Partial Class ExplorerForm
         '
         Me.ClickRenameTimer.Interval = 500
         '
+        'ReachabilityTimer
+        '
+        Me.ReachabilityTimer.Interval = 20000
+        '
         'SidebarImageList
         '
         Me.SidebarImageList.ColorDepth = System.Windows.Forms.ColorDepth.Depth32Bit
@@ -1461,4 +1466,5 @@ Partial Class ExplorerForm
     Friend WithEvents PaneLayoutSeparator As System.Windows.Forms.ToolStripSeparator
     Friend WithEvents SwapPanesItem As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents PaneHeaderToolTip As System.Windows.Forms.ToolTip
+    Friend WithEvents ReachabilityTimer As System.Windows.Forms.Timer
 End Class

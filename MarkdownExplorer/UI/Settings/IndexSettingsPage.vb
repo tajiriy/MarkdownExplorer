@@ -101,9 +101,12 @@ Public Class IndexSettingsPage
     ''' </summary>
     Friend Function ValidateChanges() As Boolean Implements ISettingsPage.ValidateChanges
         _rescanNow = True
-        ' 更新を止めている間（M1-99a）は、適用で止めた状態を外し、起動の流れのとおりすぐスキャンするので、時期を聞かない（M1 のレビュー）
+        ' 更新を止めている間（M1-99a）は、適用で止めた状態を外し、起動の流れのとおりすぐスキャンするので、時期を聞かない（M1 のレビュー）。
+        ' ただし、以前の索引にあったルートの項目を消すなら、先に確かめる（07 §4 の 5、M4-189）
         Dim service As IndexService = AppServices.Index
-        If service IsNot Nothing AndAlso service.HoldReason IsNot Nothing Then Return True
+        If service IsNot Nothing AndAlso service.HoldReason IsNot Nothing Then
+            Return HeldRootsConfirmation.Confirm(FindForm(), "索引の設定", CloneIndexing(_edited), "ルートを追加してから適用してください。") = HeldRootsAnswer.Apply
+        End If
         Dim preview As RootSettingsPreview = RootSettingsPreview.Compare(_before, CloneIndexing(_edited), AddressOf Environment.ExpandEnvironmentVariables)
         If preview.Added.Count = 0 AndAlso preview.Changed.Count = 0 Then Return True
         Dim lines As New List(Of String) From {"索引の設定を変えます。"}

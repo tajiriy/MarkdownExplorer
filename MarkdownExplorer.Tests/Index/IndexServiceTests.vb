@@ -31,6 +31,10 @@ Public Class IndexServiceTests
         ''' <summary>次に始めるサービスを、読み込むだけにする（M2-57）。</summary>
         Public LoadOnly As Boolean
         Public ConnectionTimeout As TimeSpan = TimeSpan.FromSeconds(30)
+        ''' <summary>LOH を圧縮した回数（本物の GC の代わりに数える。M4-188）。</summary>
+        Public Compactions As Integer
+        ''' <summary>LOH を圧縮するときに呼ぶ（読み込みの途中で止めるため。始める前に入れる）。</summary>
+        Public OnCompact As Action
 
         ''' <summary>記録の中身（テストが失敗したときの手がかり）。</summary>
         Public Function LogText() As String
@@ -74,7 +78,11 @@ Public Class IndexServiceTests
                 .SnapshotPath = SnapshotPath, .Clock = Function() Now, .ExpandEnvironment = Function(text) text,
                 .EnumerationTimeout = TimeSpan.FromSeconds(5), .ConnectionTimeout = ConnectionTimeout,
                 .ChangeInterval = TimeSpan.FromMilliseconds(20), .ReconnectInterval = TimeSpan.FromMilliseconds(50),
-                .MaxScheduleWait = TimeSpan.FromMilliseconds(50), .SaveInterval = SaveInterval, .Log = Log})
+                .MaxScheduleWait = TimeSpan.FromMilliseconds(50), .SaveInterval = SaveInterval, .Log = Log,
+                .CompactHeap = Sub()
+                                   Interlocked.Increment(Compactions)
+                                   If OnCompact IsNot Nothing Then OnCompact.Invoke()
+                               End Sub})
             Service.Start(Settings, HoldReason, LoadOnly)
             Return Service
         End Function
@@ -228,6 +236,34 @@ Public Class IndexServiceTests
             fixture.Service.RequestRescan(fixture.Data)
             Assert.IsTrue(Fixture.Eventually(Function() fixture.Has("C:\data\docs\b.md")), "手動の再スキャンは待たない" & Environment.NewLine & fixture.LogText())
             Assert.AreEqual(2, enumerations())
+        End Using
+    End Sub
+
+    ''' <summary>
+    ''' LOH を 1 回圧縮する時点（04 §4.1、07 §4 の 3、M4-188）: スナップショットを読めた後と、ルートのスキャンを終えた後（1 回の束で 1 回）。
+    ''' スナップショットがなかったときの読み込みの後、変更監視の反映、現れたフォルダの配下のスキャンの後には圧縮しない。
+    ''' </summary>
+    <TestMethod>
+    Public Sub CompactsHeapAfterLoadingAndScans()
+        Using fixture As New Fixture()
+            fixture.Restart()
+            Assert.AreEqual(1, Volatile.Read(fixture.Compactions), "初めての起動: 読み込むものはなく、起動時のスキャン（2 つのルートを 1 回の束で）の後に 1 回" & Environment.NewLine & fixture.LogText())
+
+            Dim watcher As FakeFileWatcher = fixture.Factory.Find("C:\data")
+            fixture.Tree.AddFile("C:\data\live.md", 8).AddFile("C:\data\fresh\x.md", 9)
+            watcher.RaiseCreated("C:\data\live.md")
+            watcher.RaiseCreated("C:\data\fresh")
+            Assert.IsTrue(Fixture.Eventually(Function() fixture.Has("C:\data\live.md") AndAlso fixture.Has("C:\data\fresh\x.md")))
+            Assert.IsTrue(fixture.Service.WaitForIdle(TimeSpan.FromSeconds(20)))
+            Assert.AreEqual(1, Volatile.Read(fixture.Compactions), "変更監視の反映と、現れたフォルダの配下のスキャンでは圧縮しない")
+
+            fixture.Service.RequestRescan(fixture.Data)
+            Assert.IsTrue(Fixture.Eventually(Function() Volatile.Read(fixture.Compactions) = 2), "手動の再スキャンを終えたら 1 回" & Environment.NewLine & fixture.LogText())
+
+            Volatile.Write(fixture.Compactions, 0)
+            fixture.Restart()
+            Assert.AreEqual(SnapshotLoadStatus.Loaded, fixture.Service.SnapshotStatus)
+            Assert.AreEqual(2, Volatile.Read(fixture.Compactions), "2 回目の起動: 読み込んだ後に 1 回、起動時のスキャン（共有のルートは「起動時」）の後に 1 回" & Environment.NewLine & fixture.LogText())
         End Using
     End Sub
 
@@ -805,6 +841,62 @@ Public Class IndexServiceTests
             Assert.IsTrue(fixture.Has("C:\data\docs\b.md"), "前からのルートの項目は残る")
             Assert.AreNotEqual(String.Empty, service.GetStatus().WatchText, "監視を始めた")
             Assert.IsTrue(service.SaveSnapshot(), "保存できる")
+            fixture.HoldReason = Nothing
+        End Using
+    End Sub
+
+    ''' <summary>
+    ''' 止めている間の適用で消えるルート（04 §4.6、07 §4 の 5、M4-189）: 読み込んだスナップショットにあって、適用する設定にない・無効なルートを、
+    ''' 最後にスキャンしたときの件数とともに返す。止めていなければ空。スナップショットがなかったときも空。
+    ''' </summary>
+    <TestMethod>
+    Public Sub ReportsRootsRemovedByApplyWhileHeld()
+        Using fixture As New Fixture()
+            Dim service As IndexService = fixture.Restart()
+            Assert.AreEqual(0, service.HeldRootRemovals(New IndexingSettings()).Count, "止めていなければ確かめない")
+            fixture.HoldReason = "止めている"
+            service = fixture.Restart()
+
+            Dim onlyData As New IndexingSettings()
+            onlyData.Roots.Add(IndexRoot.Create("C:\data", RootKind.Folder))
+            Dim removed As IReadOnlyList(Of SnapshotRoot) = service.HeldRootRemovals(onlyData)
+            Assert.AreEqual(1, removed.Count)
+            Assert.AreEqual("\\nas\share", removed(0).Path)
+            Assert.IsTrue(removed(0).EntryCount >= 1, "最後にスキャンしたときの件数（\\nas\share\c.md を含む）")
+
+            Dim empty As IReadOnlyList(Of SnapshotRoot) = service.HeldRootRemovals(New IndexingSettings())
+            Assert.AreEqual(2, empty.Count, "既定値（ルート 0 件）なら、すべてのルートが消える")
+
+            Dim disabled As IndexingSettings = SettingsSerializer.Deserialize(SettingsSerializer.Serialize(fixture.Settings)).Indexing
+            disabled.Roots.Single(Function(root) root.Path = "\\nas\share").Enabled = False
+            Assert.AreEqual("\\nas\share", service.HeldRootRemovals(disabled).Single().Path, "無効にしたルートも消える")
+            Assert.AreEqual(0, service.HeldRootRemovals(fixture.Settings.Indexing).Count, "同じルートなら消えない（除外ルールが変わってもスキャンし直すだけ）")
+
+            ' 読み込み終える前（以前のルートがまだ分からない）は Nothing。読み込みの後の LOH の圧縮（以前のルートを覚える前）で止める
+            Using entered As New ManualResetEventSlim(False), release As New ManualResetEventSlim(False)
+                fixture.OnCompact = Sub()
+                                        entered.Set()
+                                        release.Wait(TimeSpan.FromSeconds(20))
+                                    End Sub
+                Try
+                    service = fixture.StartOnly()
+                    Assert.IsTrue(entered.Wait(TimeSpan.FromSeconds(20)), "スナップショットを読み込まない")
+                    Assert.IsNull(service.HeldRootRemovals(New IndexingSettings()), "読み込み終える前は分からない")
+                Finally
+                    release.Set()
+                End Try
+                Assert.IsTrue(service.WaitForIdle(TimeSpan.FromSeconds(20)), "起動の流れが終わらない")
+                fixture.OnCompact = Nothing
+            End Using
+            Assert.AreEqual(2, service.HeldRootRemovals(New IndexingSettings()).Count, "読み込み終えたら分かる")
+
+            ' スナップショットがなければ、以前のルートは 0 個
+            File.Delete(fixture.SnapshotPath)
+            service.Dispose()
+            fixture.Service = Nothing
+            service = fixture.Restart()
+            Assert.AreEqual(SnapshotLoadStatus.NotFound, service.SnapshotStatus)
+            Assert.AreEqual(0, service.HeldRootRemovals(New IndexingSettings()).Count)
             fixture.HoldReason = Nothing
         End Using
     End Sub

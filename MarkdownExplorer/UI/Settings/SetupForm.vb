@@ -10,6 +10,7 @@ Imports MarkdownExplorer.Platform
 ''' OneDrive を候補にして、チェックしたものをルートにする（候補と既定のチェックは Core の <see cref="SetupCandidates"/>）。「フォルダを追加...」で
 ''' ほかのフォルダも足せる。「索引を始める」「後で」（閉じる・Esc も）のどちらでも、終えた印（<c>Indexing.SetupCompleted</c>）を付けて保存し、
 ''' 索引のサービスへ差し替えて、止めていた更新を始める（04 §4.6）。ログオフなどで閉じたときは、何もしない（次の起動でまた出す）。
+''' 残っていた索引に、選んだルートにないルートがあれば、項目を消す前に確かめる（<see cref="HeldRootsConfirmation"/>。07 §4 の 5、M4-189）。
 ''' </summary>
 Public Class SetupForm
 
@@ -139,6 +140,9 @@ Public Class SetupForm
                             MessageBoxButtons.OK, MessageBoxIcon.Information)
             Return
         End If
+        ' 残っていた索引のルートを消すなら確かめる。「いいえ」・読み込み中なら、セットアップに戻る（残したいルートを「フォルダを追加...」で足せる。07 §1 の 435）
+        If HeldRootsConfirmation.Confirm(Me, Text, HeldRootsConfirmation.Planned(AppServices.Settings.Indexing, roots),
+                                         "「フォルダを追加...」で足してから、「索引を始める」を押してください。") <> HeldRootsAnswer.Apply Then Return
         Finish(roots)
         DialogResult = DialogResult.OK
     End Sub
@@ -146,10 +150,23 @@ Public Class SetupForm
     ''' <summary>
     ''' 「後で」・閉じるボタン・Esc（利用者が閉じたとき）も、終えた印を付ける（繰り返し出さない。02 §2.2）。モーダルのウィンドウを DialogResult で
     ''' 閉じたとき（「後で」・Esc）は、閉じるわけが None になる。ログオフ・アプリの終了のときは何もしない（次の起動でまた出す）。
+    ''' 残っていた索引のルートを消すなら確かめ、「いいえ」なら何も適用せずに閉じる（止めたまま、終えた印も付けないので、次の起動でまた出す）。
+    ''' 読み込み中なら、閉じずに戻る（07 §1 の 435）。
     ''' </summary>
     Private Sub SetupForm_FormClosing(sender As Object, e As FormClosingEventArgs) Handles MyBase.FormClosing
         If _finished Then Return
-        If e.CloseReason = CloseReason.UserClosing OrElse e.CloseReason = CloseReason.None Then Finish(New List(Of IndexRoot)())
+        If e.CloseReason <> CloseReason.UserClosing AndAlso e.CloseReason <> CloseReason.None Then Return
+        Dim none As New List(Of IndexRoot)()
+        Select Case HeldRootsConfirmation.Confirm(Me, Text, HeldRootsConfirmation.Planned(AppServices.Settings.Indexing, none),
+                                                  "「いいえ」なら、何も変えずに閉じ、次の起動でまたこの画面を出します（それまでは以前の索引で探せます）。")
+            Case HeldRootsAnswer.Apply
+                Finish(none)
+            Case HeldRootsAnswer.Declined
+                _finished = True
+                AppServices.Log.Write(LogLevel.Info, "初回セットアップを、何も適用せずに閉じた（以前の索引のルートを消さない。索引の更新は止めたまま、次の起動でまた出す）")
+            Case Else
+                e.Cancel = True
+        End Select
     End Sub
 
     ''' <summary>
