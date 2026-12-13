@@ -33,6 +33,8 @@ Public Class IndexServiceTests
         Public ConnectionTimeout As TimeSpan = TimeSpan.FromSeconds(30)
         ''' <summary>LOH を圧縮した回数（本物の GC の代わりに数える。M4-188）。</summary>
         Public Compactions As Integer
+        ''' <summary>LOH を圧縮するときに呼ぶ（読み込みの途中で止めるため。始める前に入れる）。</summary>
+        Public OnCompact As Action
 
         ''' <summary>記録の中身（テストが失敗したときの手がかり）。</summary>
         Public Function LogText() As String
@@ -77,7 +79,10 @@ Public Class IndexServiceTests
                 .EnumerationTimeout = TimeSpan.FromSeconds(5), .ConnectionTimeout = ConnectionTimeout,
                 .ChangeInterval = TimeSpan.FromMilliseconds(20), .ReconnectInterval = TimeSpan.FromMilliseconds(50),
                 .MaxScheduleWait = TimeSpan.FromMilliseconds(50), .SaveInterval = SaveInterval, .Log = Log,
-                .CompactHeap = Sub() Interlocked.Increment(Compactions)})
+                .CompactHeap = Sub()
+                                   Interlocked.Increment(Compactions)
+                                   If OnCompact IsNot Nothing Then OnCompact.Invoke()
+                               End Sub})
             Service.Start(Settings, HoldReason, LoadOnly)
             Return Service
         End Function
@@ -866,6 +871,24 @@ Public Class IndexServiceTests
             disabled.Roots.Single(Function(root) root.Path = "\\nas\share").Enabled = False
             Assert.AreEqual("\\nas\share", service.HeldRootRemovals(disabled).Single().Path, "無効にしたルートも消える")
             Assert.AreEqual(0, service.HeldRootRemovals(fixture.Settings.Indexing).Count, "同じルートなら消えない（除外ルールが変わってもスキャンし直すだけ）")
+
+            ' 読み込み終える前（以前のルートがまだ分からない）は Nothing。読み込みの後の LOH の圧縮（以前のルートを覚える前）で止める
+            Using entered As New ManualResetEventSlim(False), release As New ManualResetEventSlim(False)
+                fixture.OnCompact = Sub()
+                                        entered.Set()
+                                        release.Wait(TimeSpan.FromSeconds(20))
+                                    End Sub
+                Try
+                    service = fixture.StartOnly()
+                    Assert.IsTrue(entered.Wait(TimeSpan.FromSeconds(20)), "スナップショットを読み込まない")
+                    Assert.IsNull(service.HeldRootRemovals(New IndexingSettings()), "読み込み終える前は分からない")
+                Finally
+                    release.Set()
+                End Try
+                Assert.IsTrue(service.WaitForIdle(TimeSpan.FromSeconds(20)), "起動の流れが終わらない")
+                fixture.OnCompact = Nothing
+            End Using
+            Assert.AreEqual(2, service.HeldRootRemovals(New IndexingSettings()).Count, "読み込み終えたら分かる")
 
             ' スナップショットがなければ、以前のルートは 0 個
             File.Delete(fixture.SnapshotPath)

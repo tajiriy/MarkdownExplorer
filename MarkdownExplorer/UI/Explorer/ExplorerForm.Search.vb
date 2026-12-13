@@ -1774,6 +1774,8 @@ Partial Public Class ExplorerForm
                                                    "{0:N0} 件を候補から外します（よく使うから外す {1:N0} 件・最近使った履歴から削除 {2:N0} 件。ファイルは消しません）。" & vbCrLf & "よろしいですか？",
                                                    targets.Count, frequentCount, recentCount)
             If MessageBox.Show(Me, question, "候補から外す", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) <> DialogResult.Yes Then Return
+            ' 確かめている間に、ほかの表示に替わっていたら外さない（選んでいた候補が今の表示にない）
+            If IsDisposed OrElse Not pane.ShowingCandidates Then Return
         End If
         ' 作り直した後に選ぶ項目: 外した最後の項目の次（見出しは飛ばす）。なければ前の項目
         Dim last As Integer = removedIndices.Max()

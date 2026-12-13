@@ -50,6 +50,14 @@ Public Class ReachabilityCacheTests
         now = now.AddSeconds(3)
         cache.Forget("\\server\share\docs", started)
         Assert.IsTrue(cache.IsFresh("\\server\share\docs"), "確かめを始めた後に記録したもの（読み込めた）は残す")
+
+        ' 境界: 確かめを始めたのと同じ時刻の記録は残し、1 tick 前の記録は消す
+        started = cache.CurrentTime()
+        cache.Record("\\server\share\other")
+        cache.Forget("\\server\share\other", started)
+        Assert.IsTrue(cache.IsFresh("\\server\share\other"), "確かめを始めたのと同じ時刻の記録は残す")
+        cache.Forget("\\server\share\other", started.AddTicks(1))
+        Assert.IsFalse(cache.IsFresh("\\server\share\other"), "確かめを始める前の記録は消す")
     End Sub
 
 End Class
