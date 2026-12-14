@@ -10,9 +10,12 @@ Imports MarkdownExplorer.Platform
 
 ''' <summary>
 ''' エクスプローラウィンドウ（03 §1）。配置はデザイナ（ExplorerForm.Designer.vb）にあり、ここにはイベントの処理と表示のロジックだけを書く。
-''' 中身（検索、サイドバーなど）は、M1 の各タスクで足していく。
+''' このファイルには、組み立てとペインの引き当て・起動・索引の状態・フォルダへの移動と読み込み・履歴・キー・ステータスバー・一覧の表示を置き、
+''' ほかの機能は部分クラスのファイル（ExplorerForm.&lt;機能&gt;.vb）に置く。どの機能がどのファイルにあるかは 04 §3 の地図（M4-211）。
 ''' </summary>
 Public Class ExplorerForm
+
+    ' ---- 組み立てとペインの引き当て（04 §3） ----
 
     Private ReadOnly _enumerator As IDirectoryEnumerator = New Win32DirectoryEnumerator()
 
@@ -62,14 +65,16 @@ Public Class ExplorerForm
         End Get
     End Property
 
-    ''' <summary>選択の表示を更新する予約があるか（続けて届く選択の変化を、1 回の数え直しにまとめる。M1-26）。</summary>
-    Private _selectionUpdatePending As Boolean
+    ''' <summary>ほかのスレッドから UI スレッドへ処理を渡す。ウィンドウが閉じていく途中なら捨てる。</summary>
+    Private Sub PostToUi(action As Action)
+        Try
+            If IsHandleCreated AndAlso Not IsDisposed Then BeginInvoke(action)
+        Catch ex As Exception When TypeOf ex Is InvalidOperationException OrElse TypeOf ex Is ObjectDisposedException
+            ' 閉じる途中でハンドルがなくなった。読み直す必要もない
+        End Try
+    End Sub
 
-    ' アイコン（M1-12）: 拡張子ごとのキャッシュと、ファイルごとに取ったもの
-    Private ReadOnly _keyIcons As New Dictionary(Of String, ShellIconInfo)(StringComparer.Ordinal)
-    Private ReadOnly _fileIcons As New Dictionary(Of String, Integer)(StringComparer.OrdinalIgnoreCase)
-    Private ReadOnly _pendingFileIcons As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
-    Private _fileIconLoader As PerFileIconLoader
+    ' ---- 起動（03 §1。02 §2.2） ----
 
     ''' <summary>最初に開くフォルダ（Nothing なら %USERPROFILE%）。表示する前にホストが設定する。</summary>
     Friend Property InitialFolder As String
@@ -180,6 +185,18 @@ Public Class ExplorerForm
         AppServices.FindVsCodeAsync()
     End Sub
 
+    ''' <summary>最初のフォルダを開けなかったときに、%USERPROFILE% を開く（それも開けなかったなら、何もしない）。</summary>
+    Private Sub OpenFallbackFolder(pane As ExplorerPane, failedPath As String, reason As Exception)
+        Dim profile As String = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)
+        If String.IsNullOrEmpty(profile) OrElse String.Equals(profile.TrimEnd("\"c), failedPath.TrimEnd("\"c), StringComparison.OrdinalIgnoreCase) Then Return
+        AppServices.Log.Write(LogLevel.Info, "最初のフォルダを開けなかったので、ユーザーのフォルダを開く: " & failedPath)
+        ' 開き直すとステータスバーのエラーが消えるので、開き終えてから理由を出す（いつの間にか別のフォルダが開いたように見えないように）
+        pane.PendingNotice = "開けなかったので、ユーザーのフォルダを開きました: " & failedPath & "（" & reason.Message & "）"
+        NavigateTo(pane, profile)
+    End Sub
+
+    ' ---- ステータスバーの索引の状態（02 §2.5、03 §1 の (6)） ----
+
     ''' <summary>ステータスバーの索引の状態の更新を、まとめて待っているなら 1。</summary>
     Private _indexStatusPending As Integer
 
@@ -235,6 +252,8 @@ Public Class ExplorerForm
         ScanStatusLabel.Text = status.ScanText
     End Sub
 
+    ' ---- フォルダへの移動と読み込み（02 §5.2。M1-11・M4-182） ----
+
     ''' <summary>フォルダを開く（M1-11）。履歴に足す（M1-16）。</summary>
     Private Sub NavigateTo(pane As ExplorerPane, path As String)
         LoadFolder(pane, New FolderLoad(path))
@@ -271,24 +290,6 @@ Public Class ExplorerForm
                             AppServices.RecordUsage(path, True)
                         End Sub))
         End Select
-    End Sub
-
-    ''' <summary>サイドバー・一覧の行の間に足す高さ（96 DPI での値。行を少し空ける。03 §4。M4-34）。</summary>
-    Private Const RowSpacing As Integer = 4
-
-    ''' <summary>一覧の項目の、システムのイメージリストのアイコンの番号（項目の Tag に持つ。なければ -1。M4-34a）。</summary>
-    Private Shared Function SystemIconIndexOf(item As ListViewItem) As Integer
-        Return If(TypeOf item.Tag Is Integer, CInt(item.Tag), -1)
-    End Function
-
-    Private Sub ItemList_FontChanged(sender As Object, e As EventArgs) Handles ItemList1.FontChanged, ItemList2.FontChanged, ItemList3.FontChanged
-        If Not IsHandleCreated Then Return
-        Dim pane As ExplorerPane = PaneOf(sender)
-        BeginInvoke(New MethodInvoker(
-            Sub()
-                If IsDisposed Then Return
-                pane.ApplyRowSpacing(LogicalToDeviceUnits(RowSpacing))
-            End Sub))
     End Sub
 
     ''' <summary>
@@ -522,6 +523,8 @@ Public Class ExplorerForm
         If request.Loaded IsNot Nothing Then request.Loaded.Invoke()
     End Sub
 
+    ' ---- 履歴（戻る・進む・上へ。03 §1.1。M1-16） ----
+
     ''' <summary>移動に成功したら、ペイン pane の履歴を進める（規則は Core の <see cref="PaneTab.RecordNavigation"/>）。</summary>
     Private Sub UpdateHistory(pane As ExplorerPane, path As String, historyIndex As Integer, leavingName As String, leavingView As SearchView, keepResults As Boolean)
         ' 挟んだ表示は、今の項目を移した後で数える（各タブの今の項目は数えないため）
@@ -577,6 +580,8 @@ Public Class ExplorerForm
     Private Sub UpButton_Click(sender As Object, e As EventArgs) Handles UpButton.Click
         GoUp()
     End Sub
+
+    ' ---- キーとウィンドウのメッセージ（03 §5） ----
 
     ''' <summary>
     ''' フォームのキー（03 §5）。その場所でだけ効くキー（検索ボックス・一覧・アドレスバーの候補・サイドバー）を先に受け、残りはウィンドウのどこでも効くキー
@@ -661,6 +666,11 @@ Public Class ExplorerForm
         RefreshOpenSidebarFolders()
     End Sub
 
+    ' ---- ステータスバーの選択と知らせ（03 §1 の (6)。M1-26） ----
+
+    ''' <summary>選択の表示を更新する予約があるか（続けて届く選択の変化を、1 回の数え直しにまとめる。M1-26）。</summary>
+    Private _selectionUpdatePending As Boolean
+
     ''' <summary>
     ''' 選択が変わった（M1-26）。仮想リストでは、Shift での範囲の選択は VirtualItemsSelectionRangeChanged だけで届くので、両方を受ける。
     ''' 1 回の操作で何度も届くので、まとめて 1 回だけ数え直す。
@@ -738,25 +748,6 @@ Public Class ExplorerForm
         Return hasFile
     End Function
 
-    ''' <summary>最初のフォルダを開けなかったときに、%USERPROFILE% を開く（それも開けなかったなら、何もしない）。</summary>
-    Private Sub OpenFallbackFolder(pane As ExplorerPane, failedPath As String, reason As Exception)
-        Dim profile As String = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)
-        If String.IsNullOrEmpty(profile) OrElse String.Equals(profile.TrimEnd("\"c), failedPath.TrimEnd("\"c), StringComparison.OrdinalIgnoreCase) Then Return
-        AppServices.Log.Write(LogLevel.Info, "最初のフォルダを開けなかったので、ユーザーのフォルダを開く: " & failedPath)
-        ' 開き直すとステータスバーのエラーが消えるので、開き終えてから理由を出す（いつの間にか別のフォルダが開いたように見えないように）
-        pane.PendingNotice = "開けなかったので、ユーザーのフォルダを開きました: " & failedPath & "（" & reason.Message & "）"
-        NavigateTo(pane, profile)
-    End Sub
-
-    ''' <summary>ほかのスレッドから UI スレッドへ処理を渡す。ウィンドウが閉じていく途中なら捨てる。</summary>
-    Private Sub PostToUi(action As Action)
-        Try
-            If IsHandleCreated AndAlso Not IsDisposed Then BeginInvoke(action)
-        Catch ex As Exception When TypeOf ex Is InvalidOperationException OrElse TypeOf ex Is ObjectDisposedException
-            ' 閉じる途中でハンドルがなくなった。読み直す必要もない
-        End Try
-    End Sub
-
     ''' <summary>開けなかったことをステータスバーに出す。一覧と表示中のフォルダ（CurrentFolder）は前のままにする。</summary>
     Private Sub ShowError(pane As ExplorerPane, path As String, ex As Exception)
         ' 壊れた zip・zip でない・分割された zip（02 §5.6。M4-106）
@@ -787,6 +778,26 @@ Public Class ExplorerForm
     ''' </summary>
     Private Sub ShowPaneNotice(pane As ExplorerPane, text As String)
         If pane Is ActivePane Then MessageLabel.Text = text Else pane.PendingNotice = text
+    End Sub
+
+    ' ---- 一覧の表示（仮想リスト・行の高さ・アイコン・並べ替え・打って飛ぶ。M1-12〜） ----
+
+    ''' <summary>サイドバー・一覧の行の間に足す高さ（96 DPI での値。行を少し空ける。03 §4。M4-34）。</summary>
+    Private Const RowSpacing As Integer = 4
+
+    ''' <summary>一覧の項目の、システムのイメージリストのアイコンの番号（項目の Tag に持つ。なければ -1。M4-34a）。</summary>
+    Private Shared Function SystemIconIndexOf(item As ListViewItem) As Integer
+        Return If(TypeOf item.Tag Is Integer, CInt(item.Tag), -1)
+    End Function
+
+    Private Sub ItemList_FontChanged(sender As Object, e As EventArgs) Handles ItemList1.FontChanged, ItemList2.FontChanged, ItemList3.FontChanged
+        If Not IsHandleCreated Then Return
+        Dim pane As ExplorerPane = PaneOf(sender)
+        BeginInvoke(New MethodInvoker(
+            Sub()
+                If IsDisposed Then Return
+                pane.ApplyRowSpacing(LogicalToDeviceUnits(RowSpacing))
+            End Sub))
     End Sub
 
     ''' <summary>
@@ -863,6 +874,12 @@ Public Class ExplorerForm
         If entry.IsHidden OrElse entry.IsSystem Then item.ForeColor = SystemColors.GrayText
         e.Item = item
     End Sub
+
+    ' アイコン（M1-12）: 拡張子ごとのキャッシュと、ファイルごとに取ったもの
+    Private ReadOnly _keyIcons As New Dictionary(Of String, ShellIconInfo)(StringComparer.Ordinal)
+    Private ReadOnly _fileIcons As New Dictionary(Of String, Integer)(StringComparer.OrdinalIgnoreCase)
+    Private ReadOnly _pendingFileIcons As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+    Private _fileIconLoader As PerFileIconLoader
 
     ''' <summary>
     ''' 項目の、拡張子ごとのアイコンと種類の名前。key は <see cref="IconKey.ForEntry"/> の結果で、Nothing（ファイルごとに違う種類）なら
@@ -1003,6 +1020,8 @@ Public Class ExplorerForm
             pane.UpdateSortArrow()
         End If
     End Sub
+
+    ' ---- 閉じる ----
 
     Private Sub ExplorerForm_FormClosed(sender As Object, e As FormClosedEventArgs) Handles MyBase.FormClosed
         CancelPreviewInitialization()
