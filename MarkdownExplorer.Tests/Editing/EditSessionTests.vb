@@ -74,6 +74,12 @@ Public Class EditSessionTests
         Assert.AreEqual(RunEditOutcome.Applied, Type(session, 3, vbLf & "2").Outcome)
         Assert.AreEqual(head & "| 1xy | <br>2 |", session.Text)
         CollectionAssert.AreEqual({"a", "b", "1xy", vbLf & "2"}, Reparsed(session))
+        ' セルの終わりで改行して打った文字を消すと（ページはカーソルを置く行の <br> も読む）、前の改行も書かない（M4-229）
+        Assert.AreEqual(RunEditOutcome.Applied, Type(session, 2, "1xy" & vbLf & "z" & vbLf).Outcome)
+        Assert.AreEqual(head & "| 1xy<br>z | <br>2 |", session.Text)
+        Assert.AreEqual(RunEditOutcome.Applied, Type(session, 2, "1xy" & vbLf & vbLf).Outcome)
+        Assert.AreEqual(head & "| 1xy | <br>2 |", session.Text)
+        Assert.AreEqual("1xy", session.Map.Runs(2).Text)
         ' 表の外の改行は空白
         Dim paragraph As EditSession = Start("p")
         Assert.AreEqual(RunEditOutcome.Applied, Type(paragraph, 0, "p" & vbLf & "q").Outcome)

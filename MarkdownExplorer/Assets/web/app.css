@@ -461,7 +461,8 @@ html.editing .markdown-body [contenteditable="true"]:hover {
   background-color: var(--edit-hover);
 }
 
-/* 直している間は、打った空白を NBSP にしないように pre-wrap にする（ランは改行を含まないので、見た目は変わらない） */
+/* 直している間は、打った空白を NBSP にしないように pre-wrap にする（ランは改行の文字を含まない〔表のセルの中の改行は <br>。M4-229〕ので、見た目は
+   変わらない） */
 html.editing .markdown-body [contenteditable="true"]:focus {
   outline: 1px solid var(--edit-focus);
   outline-offset: 1px;

@@ -1048,7 +1048,8 @@
   let editGroup = 0;
   // ランの文字の長さの上限（ホストが受ける上限と同じ。EditSession.MaxRunText）。超える打鍵・貼り付けは止める
   const MaxEditRunText = 1024 * 1024;
-  // 改行・書式・ブラウザの元に戻す・ドロップ・候補の差し替えは止める（ランは 1 行の文字だけ。元に戻すはホストが扱う）
+  // 改行・書式・ブラウザの元に戻す・ドロップ・候補の差し替えは止める（ランは 1 行の文字だけ。表のセルの中の改行は、Shift+Enter でページが <br> を
+  // 入れる〔M4-229〕。元に戻すはホストが扱う）
   const BlockedEditInputs = /^(insertParagraph|insertLineBreak|format|history|insertFromDrop|deleteByDrag|insertFromYank|insertReplacementText)/;
 
   // 目印の付いた属性（data-run・data-block）の番号。目印が今のものでなければ -1
@@ -1111,7 +1112,77 @@
   }
 
   function postEditRun(run) {
-    window.chrome.webview.postMessage({ type: 'editrun', token: editToken, run: editIndex(run, 'data-run'), text: run.textContent, group: editGroup });
+    window.chrome.webview.postMessage({ type: 'editrun', token: editToken, run: editIndex(run, 'data-run'), text: runText(run), group: editGroup });
+  }
+
+  // ---- 表のセルの中の改行（02 §7.7、04 §7.4。M4-229） ----
+  // 表のセルの文字のラン（ホストが class edit-run-cell を付けた span）と、表の行を足す入力欄のセルでは、Shift+Enter でカーソルの所に <br> を入れ、文字は
+  // 文字のノードと <br>（改行）を順につないで読む。ブラウザの改行（insertLineBreak）は、直している間の pre-wrap では <br> でなく改行の文字を入れ、
+  // フォーカスが外れると空白に見えるので、ページが <br> を入れる
+  const CellBreakClass = 'edit-cell-break';
+
+  function isCellRun(run) {
+    return run.classList.contains('edit-run-cell');
+  }
+
+  // element の文字（文字のノードと、<br> を改行にしたものを順につなぐ）
+  function textWithBreaks(element) {
+    let text = '';
+    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (node.nodeType === Node.TEXT_NODE) text += node.nodeValue;
+      else if (node.nodeName === 'BR') text += '\n';
+    }
+    return text;
+  }
+
+  // ランの文字（表のセルの文字のランは <br> を改行にして読む）
+  function runText(run) {
+    return isCellRun(run) ? textWithBreaks(run) : run.textContent;
+  }
+
+  // node の後ろ、セル（td・th）の終わりまでに、文字か要素があるか（空の文字のノードは数えない）
+  function hasContentAfter(node) {
+    for (let current = node; current && current !== content; current = current.parentNode) {
+      if (current.nodeName === 'TD' || current.nodeName === 'TH') return false;
+      for (let next = current.nextSibling; next; next = next.nextSibling) {
+        if (next.nodeType === Node.ELEMENT_NODE || (next.nodeType === Node.TEXT_NODE && next.nodeValue.length > 0)) return true;
+      }
+    }
+    return false;
+  }
+
+  // editable の中のカーソルの所（選んでいれば、選んだ文字の代わり）に <br> を入れ、カーソルをその後ろへ置く。後ろに文字も要素もなければ（セルの
+  // 終わり）、カーソルを置く行のための <br> も入れる（読むと改行が 1 つ多いが、ホストはセルの終わりの改行を書かない）。入れたら true
+  function insertCellBreak(editable) {
+    const selection = window.getSelection();
+    if (!selection || selection.rangeCount === 0) return false;
+    const range = selection.getRangeAt(0);
+    if (!editable.contains(range.startContainer) || !editable.contains(range.endContainer)) return false;
+    range.deleteContents();
+    const lineBreak = document.createElement('br');
+    lineBreak.className = CellBreakClass;
+    range.insertNode(lineBreak);
+    if (!hasContentAfter(lineBreak)) {
+      const caretLine = document.createElement('br');
+      caretLine.className = CellBreakClass;
+      lineBreak.parentNode.insertBefore(caretLine, lineBreak.nextSibling);
+    }
+    const caret = document.createRange();
+    caret.setStartAfter(lineBreak);
+    caret.collapse(true);
+    selection.removeAllRanges();
+    selection.addRange(caret);
+    return true;
+  }
+
+  // セルの終わりにあるランの、終わりの <br> と空白だけの文字のノードを除く（フォーカスが外れたとき。ホストはセルの終わりの改行と空白を書かない
+  // ので、表示をソースに合わせる）
+  function trimCellBreaks(run) {
+    if (hasContentAfter(run)) return;
+    for (let last = run.lastChild; last && (last.nodeName === 'BR' || (last.nodeType === Node.TEXT_NODE && /^[\s ]*$/.test(last.nodeValue))); last = run.lastChild) {
+      run.removeChild(last);
+    }
   }
 
   // 直しているものをホストへ知らせる（kind: run・source・none。run があれば、そのランの番号とフォーカスの番号）
@@ -1149,7 +1220,7 @@
     const run = editRunOf(event.target);
     if (!run) return;
     if (BlockedEditInputs.test(event.inputType) ||
-        (typeof event.data === 'string' && run.textContent.length + event.data.length > MaxEditRunText)) event.preventDefault();
+        (typeof event.data === 'string' && runText(run).length + event.data.length > MaxEditRunText)) event.preventDefault();
   });
   content.addEventListener('focusin', function (event) {
     const run = editRunOf(event.target);
@@ -1159,12 +1230,20 @@
   });
   content.addEventListener('focusout', function (event) {
     const run = editRunOf(event.target);
-    if (run) postEditState('none', run);
+    if (!run) return;
+    if (isCellRun(run)) trimCellBreaks(run);
+    postEditState('none', run);
   });
-  // Enter・Esc は、文字の編集を終える（改行しない）。IME の変換の確定・取り消しのキー（isComposing・keyCode 229）は除く（M4-47a）
+  // Enter・Esc は、文字の編集を終える（改行しない）。表のセルの文字のランの Shift+Enter は、セルの中で改行する（M4-229）。IME の変換の確定・取り消し
+  // のキー（isComposing・keyCode 229）は除く（M4-47a）
   content.addEventListener('keydown', function (event) {
     const run = editRunOf(event.target);
     if (!run || event.isComposing || event.keyCode === 229) return;
+    if (event.key === 'Enter' && event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey && isCellRun(run)) {
+      event.preventDefault();
+      if (runText(run).length < MaxEditRunText && insertCellBreak(run)) postEditRun(run);
+      return;
+    }
     if (event.key === 'Enter' || event.key === 'Escape') {
       event.preventDefault();
       run.blur();
@@ -1177,7 +1256,7 @@
     const data = event.clipboardData ? event.clipboardData.getData('text/plain') : '';
     const text = (data || '').replace(/\r\n|\r|\n/g, ' ');
     const run = editRunOf(event.target);
-    if (text && run.textContent.length + text.length <= MaxEditRunText) document.execCommand('insertText', false, text);
+    if (text && runText(run).length + text.length <= MaxEditRunText) document.execCommand('insertText', false, text);
   });
   // ドラッグ・ドロップでは直さない
   content.addEventListener('dragover', function (event) {
@@ -1189,9 +1268,18 @@
     if (editToken) event.preventDefault();
   });
 
-  // ランを text に戻し、直していればカーソルを終わりへ置く（書けない文字を打ったとき。ホストの editrevert）
+  // ランを text に戻し、直していればカーソルを終わりへ置く（書けない文字を打ったとき。ホストの editrevert）。表のセルの文字のランは、改行を <br> にする
   function revertEditRun(run, text) {
-    run.textContent = text;
+    if (isCellRun(run)) {
+      run.textContent = '';
+      const lines = text.split('\n');
+      for (let i = 0; i < lines.length; i++) {
+        if (i > 0) run.appendChild(document.createElement('br'));
+        if (lines[i]) run.appendChild(document.createTextNode(lines[i]));
+      }
+    } else {
+      run.textContent = text;
+    }
     if (document.activeElement !== run) return;
     const range = document.createRange();
     range.selectNodeContents(run);
@@ -1702,10 +1790,20 @@
     window.chrome.webview.postMessage({ type: 'editinsertlimit' });
   }
 
+  // 入力欄の文字（表の行のセルは、<br> を改行にして読む。M4-229）
+  function insertText(input) {
+    return insertEditor && insertEditor.kind === 'row' ? textWithBreaks(input) : input.textContent;
+  }
+
+  // 入力欄に文字も改行（表の行のセルの <br>）もないか
+  function isEmptyInput(input) {
+    return input.textContent.length === 0 && !input.querySelector('br.' + CellBreakClass);
+  }
+
   // 打った文字の合計
   function insertTotal() {
     let total = 0;
-    for (let i = 0; i < insertEditor.inputs.length; i++) total += insertEditor.inputs[i].textContent.length;
+    for (let i = 0; i < insertEditor.inputs.length; i++) total += insertText(insertEditor.inputs[i]).length;
     return total;
   }
 
@@ -1775,14 +1873,14 @@
         return;
       }
       if (typeof event.data === 'string' && event.data.length > 0 &&
-          (input.textContent.length + event.data.length > MaxInsertText || insertTotal() + event.data.length > MaxInsertTotal)) {
+          (insertText(input).length + event.data.length > MaxInsertText || insertTotal() + event.data.length > MaxInsertTotal)) {
         event.preventDefault();
         postInsertLimit();
       }
     });
     input.addEventListener('input', function () {
-      // 文字を消し切ると Chromium が残す <br> を除き、空の間の案内（:empty）を出す
-      if (input.textContent.length === 0 && input.firstChild) {
+      // 文字を消し切ると Chromium が残す <br> を除き、空の間の案内（:empty）を出す（表の行のセルに Shift+Enter で入れた改行があれば残す）
+      if (isEmptyInput(input) && input.firstChild) {
         while (input.firstChild) input.removeChild(input.firstChild);
         placeCaretIn(input, false);
       }
@@ -1794,7 +1892,7 @@
       const data = event.clipboardData ? event.clipboardData.getData('text/plain') : '';
       const text = (data || '').replace(/\r\n|\r|\n/g, ' ');
       if (!text) return;
-      if (input.textContent.length + text.length > MaxInsertText || insertTotal() + text.length > MaxInsertTotal) {
+      if (insertText(input).length + text.length > MaxInsertText || insertTotal() + text.length > MaxInsertTotal) {
         postInsertLimit();
         return;
       }
@@ -1816,7 +1914,15 @@
     const cells = editor.rows[index];
     const column = cells.indexOf(input);
     const key = event.key;
-    if (key === 'Enter') {
+    if (key === 'Enter' && event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey && editor.kind === 'row') {
+      // 表の行のセルの Shift+Enter は、セルの中で改行する（<br>。M4-229）
+      event.preventDefault();
+      if (insertText(input).length + 1 > MaxInsertText || insertTotal() + 1 > MaxInsertTotal) {
+        postInsertLimit();
+        return;
+      }
+      insertCellBreak(input);
+    } else if (key === 'Enter') {
       event.preventDefault();
       // 文字があれば（表は、文字のあるセルがあれば）下に次の入力欄を出す。空なら（Ctrl+Enter はどこでも）打った分をまとめて確定する
       if (event.ctrlKey || cells.every(function (cell) { return isBlankText(cell.textContent); })) {
@@ -1829,10 +1935,10 @@
       escapeInsertEditor();
     } else if (key === 'Backspace') {
       // 文字のない入力欄（表は、行のすべてのセルが空のとき）は消して、前の入力欄（表は前の行の最後のセル）の終わりへ戻る（入力欄が 1 つの
-      // とき・最初の入力欄では何もしない）
-      if (input.textContent.length > 0) return;
+      // とき・最初の入力欄では何もしない）。表の行のセルに改行があれば、ふつうに消す
+      if (!isEmptyInput(input)) return;
       event.preventDefault();
-      if (index > 0 && cells.every(function (cell) { return cell.textContent.length === 0; })) removeInsertInput(index);
+      if (index > 0 && cells.every(isEmptyInput)) removeInsertInput(index);
     } else if (key === 'ArrowUp' || key === 'ArrowDown') {
       // 上・下の入力欄（表は、上・下の行の同じ列のセル）へ
       const up = key === 'ArrowUp';
@@ -2040,7 +2146,7 @@
     const rows = indexes ? indexes.map(function (i) { return editor.rows[i]; }) : editor.rows;
     const message = { type: 'editinsertcommit', token: editToken, id: editor.id, kind: editor.kind, block: editor.block };
     if (editor.kind === 'row') {
-      message.rows = rows.map(function (cells) { return cells.map(function (cell) { return cell.textContent; }); });
+      message.rows = rows.map(function (cells) { return cells.map(textWithBreaks); });
     } else {
       message.texts = flattenInsertRows(rows).map(function (input) { return input.textContent; });
     }
