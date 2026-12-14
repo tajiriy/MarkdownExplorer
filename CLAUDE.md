@@ -23,7 +23,7 @@ MarkdownExplorer は、快適なファイルエクスプローラと Markdown �
 | `docs/03-ui-spec.md` | 画面構成とキー操作 |
 | `docs/04-architecture.md` | プロジェクト構成、内部設計（データ構造・SQL・WebView2 の構成・シェル連携）、保存データ、テスト方針 |
 | `docs/05-roadmap.md` | マイルストーン（M0〜M5）、技術検証（T1〜T8。M4 の簡易編集の T9・自動更新の T10・zip の T11 は §2 のリスクと `spikes/README.md`）、リスク、未決事項（Q1〜Q17）、見送った案 |
-| `docs/06-tasks.md` | 作業に着手するとき。1 タスク = 1 コミットのタスク一覧、進め方（§1。タスクの流れ、マイルストーンの区切り、ユーザーがいない間の判断）。終えたタスク（M4-129 まで）は `docs/06-tasks-archive.md` |
+| `docs/06-tasks.md` | 作業に着手するとき。1 タスク = 1 コミットのタスク一覧、進め方（§1。タスクの流れ、マイルストーンの区切り、ユーザーがいない間の判断）。終えたタスク（M4-194 まで。リリースのたびに移す）は `docs/06-tasks-archive.md` |
 | `docs/07-decision-log.md` | ユーザーに見直してほしい判断（書く範囲は §1 の冒頭）、追加したライブラリ、ユーザーに頼む確認の記録。判断の 1〜382 は `docs/07-decision-log-archive.md` |
 | `docs/08-app-checks.md` | 画面を変えたタスクで、アプリを起動して確かめるとき（守ること、道具の使い方、効く操作の送り方、作業の環境の注意） |
 
@@ -154,6 +154,7 @@ MarkdownExplorer は、快適なファイルエクスプローラと Markdown �
 - zip の隣の `<zip の名前>.sha256`（`<16 進 64 文字>  <zip の名前>`）と `MarkdownExplorer-vX.Y.Z-win-x64.md`（`-NotesFile` の中身）は、社内の配布フォルダ（02 §11.5）に zip と一緒に置くためのもの。リリースに添え、DryRun では `dist\` に残す（07 §1 の 332）。
 - サードパーティの DLL や JS（Markdig、WebView2、highlight.js、Mermaid、KaTeX など）を同梱したら、リポジトリのルートの `THIRDPARTY-NOTICES.txt` にライセンス表記を追加する。`release.ps1` が zip に入れる（サードパーティの DLL があるのにこのファイルがなければ、リリースを中止する）。
 - リリースノートは日本語で、ツールを使う人向けに書く（ダウンロードと起動の手順、主な機能・変更点）。ルートに一時ファイル `release-notes-vX.Y.Z.md` を作って `-NotesFile` で渡す（.gitignore 済み）。
+- リリースを作ったら、06 §7 の終えた要望の節を `docs/06-tasks-archive.md` へ移す（06 §1。06 を今の要望だけにしておく）。
 - `release.ps1` は、このリポジトリの中の exe から起動している MarkdownExplorer を終了させてからビルドする。
 - GitHub のリモートは `origin`（https://github.com/tajiriy/MarkdownExplorer 。プライベート。2026-12-06 に作った）。`release.ps1` が main とタグを push する。
 
