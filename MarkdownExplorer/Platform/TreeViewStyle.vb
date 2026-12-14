@@ -57,6 +57,27 @@ Namespace Platform
             SendMessage(tree.Handle, TVM_SELECTITEM, New IntPtr(TVGN_DROPHILITE), item)
         End Sub
 
+        Private Const TVM_GETTOOLTIPS As Integer = &H1100 + 25
+        Private Const TTM_POP As Integer = &H400 + 28
+
+        <DllImport("user32.dll", ExactSpelling:=True)>
+        Private Shared Function IsWindowVisible(hWnd As IntPtr) As <MarshalAs(UnmanagedType.Bool)> Boolean
+        End Function
+
+        ''' <summary>tree が持つヒントの窓（項目のヒント。<c>ShowNodeToolTips</c>）。ハンドルがない・ヒントの窓がないときは <c>IntPtr.Zero</c>。</summary>
+        Private Shared Function ToolTipWindow(tree As TreeView) As IntPtr
+            If tree Is Nothing OrElse tree.IsDisposed OrElse Not tree.IsHandleCreated Then Return IntPtr.Zero
+            Return SendMessage(tree.Handle, TVM_GETTOOLTIPS, IntPtr.Zero, IntPtr.Zero)
+        End Function
+
+        ''' <summary>
+        ''' tree の項目のヒントを出していれば消す（<c>TTM_POP</c>。消えずに残ることがあるため。M4-225）。マウスがほかの項目へ移れば、また出る。
+        ''' </summary>
+        Friend Shared Sub HideToolTip(tree As TreeView)
+            Dim tip As IntPtr = ToolTipWindow(tree)
+            If tip <> IntPtr.Zero AndAlso IsWindowVisible(tip) Then SendMessage(tip, TTM_POP, IntPtr.Zero, IntPtr.Zero)
+        End Sub
+
     End Class
 
 End Namespace
