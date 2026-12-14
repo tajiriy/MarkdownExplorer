@@ -341,7 +341,8 @@ Namespace Editing
 
         Friend Sub New(index As Integer, kind As EditRunKind, block As Integer, start As Integer, length As Integer, text As String, offsets As Integer(),
                        inTable As Boolean, inHeading As Boolean, atContentStart As Boolean, atContentEnd As Boolean, atLineStart As Boolean, atLineEnd As Boolean,
-                       removeBefore As Integer, removeAfter As Integer)
+                       removeBefore As Integer, removeAfter As Integer, link As EditLink)
+            Me.Link = link
             Me.Index = index
             Me.Kind = kind
             Me.Block = block
@@ -429,6 +430,12 @@ Namespace Editing
         ''' <summary>空になったときに一緒に消す、後ろの記号の文字数。</summary>
         Public ReadOnly Property RemoveAfter As Integer
 
+        ''' <summary>
+        ''' ランを含むいちばん内側のリンク（画像・自動リンクを除く。なければ Nothing。M4-230）。ソースの位置は対応を作ったときのもの（ランを書き戻しても
+        ''' ずらさない。リンクの操作は、確かめで対応を作り直してから行う）。
+        ''' </summary>
+        Public ReadOnly Property Link As EditLink
+
         ''' <summary>書き戻した後の位置・長さ・文字・対応にする（<c>EditSession</c>）。</summary>
         Friend Sub Update(start As Integer, length As Integer, text As String, offsets As Integer())
             _start = start
@@ -441,6 +448,64 @@ Namespace Editing
         Friend Sub Shift(delta As Integer)
             _start += delta
         End Sub
+
+    End Class
+
+    ''' <summary>
+    ''' ランを含むリンク（<c>LinkInline</c>。04 §7.4。M4-230）のソースの範囲と、リンク先。位置はソースの文字の位置で、範囲は始めと終わりの次。
+    ''' </summary>
+    Public NotInheritable Class EditLink
+
+        Friend Sub New(start As Integer, [end] As Integer, labelStart As Integer, labelEnd As Integer, url As String, titleStart As Integer, titleEnd As Integer,
+                       isReference As Boolean)
+            Me.Start = start
+            Me.End = [end]
+            Me.LabelStart = labelStart
+            Me.LabelEnd = labelEnd
+            Me.Url = url
+            Me.TitleStart = titleStart
+            Me.TitleEnd = titleEnd
+            Me.IsReference = isReference
+        End Sub
+
+        ''' <summary>リンクのソースの始め（<c>[</c> の位置。読めなければ -1）。</summary>
+        Public ReadOnly Property Start As Integer
+
+        ''' <summary>リンクのソースの終わりの次（<c>)</c> の次）。</summary>
+        Public ReadOnly Property [End] As Integer
+
+        ''' <summary>文字の範囲（<c>[</c> と <c>]</c> の間）の始め。参照のリンクなどで読めなければ -1。</summary>
+        Public ReadOnly Property LabelStart As Integer
+
+        ''' <summary>文字の範囲の終わりの次（<c>]</c> の位置）。</summary>
+        Public ReadOnly Property LabelEnd As Integer
+
+        ''' <summary>リンク先（エスケープを解いたもの。描くときの書き換え〔仮想 URL〕の前に写したもの）。</summary>
+        Public ReadOnly Property Url As String
+
+        ''' <summary>題のソース（引用符・括弧を含む）の始め。題がなければ -1。</summary>
+        Public ReadOnly Property TitleStart As Integer
+
+        ''' <summary>題のソースの終わりの次。</summary>
+        Public ReadOnly Property TitleEnd As Integer
+
+        ''' <summary>参照のリンク（<c>[文字][名前]</c>・<c>[名前]</c>。リンク先は文書の別の所）か。</summary>
+        Public ReadOnly Property IsReference As Boolean
+
+        ''' <summary>構文木のリンクから作る（範囲がソースの外なら -1 にする）。</summary>
+        Friend Shared Function From(link As LinkInline, source As String) As EditLink
+            Dim span As SourceSpan = link.Span
+            Dim valid As Func(Of SourceSpan, Boolean) = Function(s) s.Start >= 0 AndAlso s.End >= s.Start AndAlso s.End < source.Length
+            Dim start As Integer = If(valid(span), span.Start, -1)
+            Dim [end] As Integer = If(valid(span), span.End + 1, -1)
+            Dim label As SourceSpan = link.LabelSpan
+            Dim labelStart As Integer = If(valid(label), label.Start, -1)
+            Dim labelEnd As Integer = If(valid(label), label.End + 1, -1)
+            Dim title As SourceSpan = link.TitleSpan
+            Dim titleStart As Integer = If(valid(title), title.Start, -1)
+            Dim titleEnd As Integer = If(valid(title), title.End + 1, -1)
+            Return New EditLink(start, [end], labelStart, labelEnd, If(link.Url, ""), titleStart, titleEnd, link.Reference IsNot Nothing)
+        End Function
 
     End Class
 
@@ -869,7 +934,7 @@ Namespace Editing
                 Sub()
                     ' 改行（表のセルの <br>）だけのものは、ランにしない（M4-228）
                     If pieces.Count > 0 AndAlso Not pieces.All(Function(p) p.Text = vbLf) Then
-                        runs.Add(TextRun(runs.Count, owner, pieces, atoms, firstAtom, lastAtom, inTable, inHeading, lineStarts, lineEnds, token))
+                        runs.Add(TextRun(runs.Count, owner, pieces, atoms, firstAtom, lastAtom, inTable, inHeading, lineStarts, lineEnds, token, source))
                     End If
                     pieces.Clear()
                 End Sub
@@ -973,7 +1038,7 @@ Namespace Editing
         End Function
 
         Private Shared Function TextRun(index As Integer, owner As Integer, pieces As List(Of Piece), atoms As List(Of Inline), firstAtom As Integer, lastAtom As Integer,
-                                        inTable As Boolean, inHeading As Boolean, lineStarts As Boolean, lineEnds As Boolean, token As String) As EditRun
+                                        inTable As Boolean, inHeading As Boolean, lineStarts As Boolean, lineEnds As Boolean, token As String, source As String) As EditRun
             Dim start As Integer = pieces(0).Start
             Dim builder As New StringBuilder()
             Dim offsets As New List(Of Integer)()
@@ -995,7 +1060,18 @@ Namespace Editing
             pieces(pieces.Count - 1).Inline.SetData(RunEndKey, mark)
             If inTable Then pieces(0).Inline.SetData(RunCellKey, True)
             Return New EditRun(index, EditRunKind.Text, owner, start, [end] - start, builder.ToString(), offsets.ToArray(), inTable, inHeading,
-                               contentStart, contentEnd, lineStarts AndAlso contentStart, lineEnds AndAlso contentEnd, before, after)
+                               contentStart, contentEnd, lineStarts AndAlso contentStart, lineEnds AndAlso contentEnd, before, after, LinkAround(pieces(0).Inline, source))
+        End Function
+
+        ''' <summary>inline を含むいちばん内側のリンク（画像・自動リンクの中ならリンクとして扱わない。なければ Nothing。M4-230）。</summary>
+        Private Shared Function LinkAround(inline As Inline, source As String) As EditLink
+            Dim parent As ContainerInline = inline.Parent
+            While parent IsNot Nothing
+                Dim link As LinkInline = TryCast(parent, LinkInline)
+                If link IsNot Nothing Then Return If(link.IsImage OrElse link.IsAutoLink, Nothing, EditLink.From(link, source))
+                parent = parent.Parent
+            End While
+            Return Nothing
         End Function
 
         ''' <summary>
@@ -1033,7 +1109,7 @@ Namespace Editing
             Dim contentStart As Boolean = atom = 0 OrElse TypeOf atoms(atom - 1) Is LineBreakInline
             Dim contentEnd As Boolean = atom = atoms.Count - 1 OrElse TypeOf atoms(atom + 1) Is LineBreakInline
             Return New EditRun(index, EditRunKind.Code, owner, start, content.Length, content, offsets, inTable, inHeading,
-                               contentStart, contentEnd, lineStarts AndAlso contentStart, lineEnds AndAlso contentEnd, before, after)
+                               contentStart, contentEnd, lineStarts AndAlso contentStart, lineEnds AndAlso contentEnd, before, after, LinkAround(code, source))
         End Function
 
         ''' <summary>

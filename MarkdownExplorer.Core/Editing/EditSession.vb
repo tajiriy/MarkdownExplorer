@@ -377,6 +377,41 @@ Namespace Editing
             Return ApplyAttempt(TableAlignment.SetNoWrap(_text, _map.Blocks(tableIndex), column, noWrap))
         End Function
 
+        ' ---- リンク（M4-230。02 §7.7 の「リンクを設定する」） ----
+
+        ''' <summary>
+        ''' リンクのダイアログを出すか（<see cref="LinkEditing.Target"/>。runIndex が -1 ならランの外）。目印が合わなければ Nothing（呼び出し側が、描き直した
+        ''' わけを出す）。
+        ''' </summary>
+        Public Function LinkTargetOf(token As String, runIndex As Integer, start As Integer, [end] As Integer, selecting As Boolean) As EditLinkTarget
+            If _map Is Nothing OrElse Not String.Equals(token, _map.Token, StringComparison.Ordinal) Then Return Nothing
+            Return LinkEditing.Target(_map, runIndex, start, [end], selecting)
+        End Function
+
+        ''' <summary>
+        ''' リンクを設定する（ダイアログの OK）。ランがリンクの中ならリンク先を替え（空なら外す）、そうでなければ、ランの見えている位置 start〜end の文字を
+        ''' リンクにする（空なら何もしない）。目印・番号が合わなければ何もしない。
+        ''' </summary>
+        Public Function SetLink(token As String, runIndex As Integer, start As Integer, [end] As Integer, url As String) As EditAttempt
+            Dim run As EditRun = RunOf(token, runIndex)
+            If run Is Nothing Then Return EditAttempt.None
+            If run.Link IsNot Nothing Then Return ApplyAttempt(LinkEditing.Change(_text, run, url))
+            Return ApplyAttempt(LinkEditing.Wrap(_text, run, start, [end], url))
+        End Function
+
+        ''' <summary>ランを含むリンクを外して、文字だけを残す。目印・番号が合わなければ何もしない。</summary>
+        Public Function RemoveLink(token As String, runIndex As Integer) As EditAttempt
+            Dim run As EditRun = RunOf(token, runIndex)
+            If run Is Nothing Then Return EditAttempt.None
+            Return ApplyAttempt(LinkEditing.Unwrap(_text, run))
+        End Function
+
+        ''' <summary>目印が今のもので、ランの番号が範囲の中なら、そのラン。</summary>
+        Private Function RunOf(token As String, runIndex As Integer) As EditRun
+            If _map Is Nothing OrElse Not String.Equals(token, _map.Token, StringComparison.Ordinal) OrElse runIndex < 0 OrElse runIndex >= _map.Runs.Count Then Return Nothing
+            Return _map.Runs(runIndex)
+        End Function
+
         ''' <summary>表の数値の列をすべて右寄せにする（数値の列がなければ False）。</summary>
         Public Function RightAlignNumericColumns(token As String, tableIndex As Integer) As Boolean
             If Not ValidBlock(token, tableIndex) Then Return False
