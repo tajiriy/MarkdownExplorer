@@ -47,6 +47,22 @@
             Return segments
         End Function
 
+        ''' <summary>
+        ''' パンくずが幅 available に入りきらないとき、根元の側から「«」のメニューにまとめる階層の数（03 §1.1。M1-17）。widths は階層ごと（ボタンと後ろの
+        ''' 区切り）の幅、overflowWidth は「«」の幅。入りきるなら 0。今のフォルダ（最後の階層）はいつも残す（それでも入りきらなくても。階層が 1 つなら 0）。
+        ''' M4-206 でエクスプローラのフォームから移した。
+        ''' </summary>
+        Public Shared Function HiddenCount(widths As IReadOnlyList(Of Integer), available As Integer, overflowWidth As Integer) As Integer
+            Dim total As Integer = widths.Sum()
+            If total <= available Then Return 0
+            Dim hidden As Integer = 0
+            While hidden < widths.Count - 1 AndAlso total + overflowWidth > available
+                total -= widths(hidden)
+                hidden += 1
+            End While
+            Return hidden
+        End Function
+
         ''' <summary>根元（<c>C:\</c>、<c>\\server\share</c>）の形。根元でない・絶対パスでないときは Nothing。</summary>
         Private Shared Function RootOf(path As String) As String
             If FolderPath.GetName(path) IsNot Nothing Then Return Nothing

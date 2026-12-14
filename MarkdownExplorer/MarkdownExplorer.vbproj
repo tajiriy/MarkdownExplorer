@@ -165,7 +165,7 @@
     <Compile Include="UI\Explorer\ExplorerForm.vb">
       <SubType>Form</SubType>
     </Compile>
-    <Compile Include="UI\Explorer\ExplorerForm.AddressCompletion.vb">
+    <Compile Include="UI\Explorer\ExplorerForm.AddressBar.vb">
       <DependentUpon>ExplorerForm.vb</DependentUpon>
       <SubType>Form</SubType>
     </Compile>
