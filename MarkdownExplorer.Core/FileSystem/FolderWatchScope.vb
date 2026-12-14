@@ -58,6 +58,14 @@ Namespace FileSystem
             Return False
         End Function
 
+        ''' <summary>
+        ''' zip を表示しているときの監視（zip のあるフォルダに張る。02 §5.6。M4-106）で、知らせ（変わった項目のパス、名前の変更なら前のパス）がそのファイル
+        ''' filePath の変化か。zip のあるフォルダのほかの項目の変化では読み直さない。M4-208 でエクスプローラのフォームから移した。
+        ''' </summary>
+        Public Shared Function TouchesFile(filePath As String, changedPath As String, oldPath As String) As Boolean
+            Return String.Equals(changedPath, filePath, StringComparison.OrdinalIgnoreCase) OrElse String.Equals(oldPath, filePath, StringComparison.OrdinalIgnoreCase)
+        End Function
+
         ''' <summary>path が、このフォルダの直下の項目か。</summary>
         Private Function IsChild(path As String) As Boolean
             Dim normalized As String = FolderPath.Normalize(path)

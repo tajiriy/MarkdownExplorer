@@ -78,4 +78,14 @@ Public Class FolderWatchScopeTests
         Assert.AreEqual("\\server\share\a", unc.WatchPath, "共有の下のフォルダには張る")
     End Sub
 
+    ''' <summary>zip を表示しているときは、その zip の作成・変更・削除・名前の変更（前か後）だけを通す。大文字と小文字は区別しない（M4-106。M4-208）。</summary>
+    <TestMethod>
+    Public Sub TouchesOnlyTheWatchedFile()
+        Const Zip As String = "C:\a\b.zip"
+        Assert.IsTrue(FolderWatchScope.TouchesFile(Zip, "C:\a\B.ZIP", Nothing))
+        Assert.IsTrue(FolderWatchScope.TouchesFile(Zip, "C:\a\c.zip", "C:\a\b.zip"))
+        Assert.IsFalse(FolderWatchScope.TouchesFile(Zip, "C:\a\c.txt", Nothing))
+        Assert.IsFalse(FolderWatchScope.TouchesFile(Zip, "C:\a\d.zip", "C:\a\c.zip"))
+    End Sub
+
 End Class
