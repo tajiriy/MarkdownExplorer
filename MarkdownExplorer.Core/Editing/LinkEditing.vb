@@ -150,6 +150,23 @@ Namespace Editing
             Return Nothing
         End Function
 
+        ''' <summary>クリップボードの文字を、リンク先の初めの値にするか（02 §7.7）: 前後の空白を除いて 1 行で、URL の始め。</summary>
+        Private Shared ReadOnly ClipboardUrlPattern As New Regex("^(https?:|mailto:)\S+$", RegexOptions.IgnoreCase Or RegexOptions.CultureInvariant)
+
+        ''' <summary>クリップボードの初めの値にする長さの上限（長い文字を入力欄に入れない）。</summary>
+        Private Const MaxClipboardUrl As Integer = 4096
+
+        ''' <summary>
+        ''' クリップボードの文字が 1 行の URL（<c>http:</c>・<c>https:</c>・<c>mailto:</c> で始まり、空白を含まない）なら、前後の空白を除いたもの。違えば空
+        ''' （ダイアログの「リンクを設定...」の初めの値。02 §7.7）。
+        ''' </summary>
+        Public Shared Function UrlFromClipboard(text As String) As String
+            If text Is Nothing Then Return ""
+            Dim trimmed As String = text.Trim()
+            If trimmed.Length = 0 OrElse trimmed.Length > MaxClipboardUrl OrElse Not ClipboardUrlPattern.IsMatch(trimmed) Then Return ""
+            Return trimmed
+        End Function
+
         ''' <summary>ダイアログに入れたリンク先から、前後の空白と、改行（中の改行も）を除く。</summary>
         Public Shared Function CleanUrl(url As String) As String
             If url Is Nothing Then Return ""

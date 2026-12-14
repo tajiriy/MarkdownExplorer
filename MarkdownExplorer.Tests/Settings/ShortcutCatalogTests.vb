@@ -30,6 +30,8 @@ Public Class ShortcutCatalogTests
         Assert.IsTrue(ShortcutCatalog.Viewer.Any(Function(entry) entry.Keys = "Tab・Shift+Tab" AndAlso entry.Action.Contains("隣のセル")))
         ' 表のセルの中の改行（02 §7.7。M4-229）
         Assert.IsTrue(ShortcutCatalog.Viewer.Any(Function(entry) entry.Keys = "Shift+Enter" AndAlso entry.Action.Contains("表のセル")))
+        ' リンクの設定（02 §7.7。M4-231）
+        Assert.IsTrue(ShortcutCatalog.Viewer.Any(Function(entry) entry.Keys = "Ctrl+K" AndAlso entry.Action.Contains("リンク")))
         ' 図の編集（02 §7.7。M4-128）
         Assert.IsTrue(ShortcutCatalog.Viewer.Any(Function(entry) entry.Keys = "ダブルクリック（図）" AndAlso entry.Action.Contains("図を編集")))
         Assert.ThrowsExactly(Of ArgumentException)(Function() New ShortcutEntry(" ", "x"))

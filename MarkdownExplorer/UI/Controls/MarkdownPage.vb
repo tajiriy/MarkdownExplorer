@@ -446,6 +446,10 @@ Friend NotInheritable Class MarkdownPage
                 ' 簡易編集: 右クリック（M4-56）
                 Dim menu As PageEditMenu = PageEditMessages.ReadMenu(json)
                 If menu IsNot Nothing AndAlso EditMenuRequested IsNot Nothing Then EditMenuRequested.Invoke(menu)
+            Case "editlink"
+                ' 簡易編集: Ctrl+K（リンクを設定する。M4-231）
+                Dim link As PageEditLink = PageEditMessages.ReadLink(json)
+                If link IsNot Nothing AndAlso EditLinkRequested IsNot Nothing Then EditLinkRequested.Invoke(link)
             Case "editsourcecommit"
                 ' 簡易編集: ソースの編集の確定（M4-56）
                 Dim source As PageEditSource = PageEditMessages.ReadSourceCommit(json)
@@ -525,6 +529,9 @@ Friend NotInheritable Class MarkdownPage
 
     ''' <summary>簡易編集: 本文の右クリック・Shift+F10（UI スレッドで呼ぶ。中でメニューを出さず、後に回すこと。M4-56）。</summary>
     Friend Property EditMenuRequested As Action(Of PageEditMenu)
+
+    ''' <summary>簡易編集: 本文の Ctrl+K（UI スレッドで呼ぶ。中でダイアログを出さず、後に回すこと。M4-231）。</summary>
+    Friend Property EditLinkRequested As Action(Of PageEditLink)
 
     ''' <summary>簡易編集: ソースの編集の入力欄で確定した（UI スレッドで呼ぶ。M4-56）。</summary>
     Friend Property EditSourceCommitted As Action(Of PageEditSource)

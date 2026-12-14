@@ -1249,6 +1249,46 @@
       run.blur();
     }
   });
+  // ---- リンク（02 §7.7 の「リンクを設定する」、04 §7.4。M4-231） ----
+  // ランの文字（runText）の中の、境界（node・offset）の位置（表のセルのランの <br> は、改行の 1 文字に数える）
+  function runOffset(run, node, offset) {
+    const range = document.createRange();
+    range.selectNodeContents(run);
+    range.setEnd(node, offset);
+    const fragment = range.cloneContents();
+    return isCellRun(run) ? textWithBreaks(fragment).length : fragment.textContent.length;
+  }
+
+  // リンクの対象を message に足す。選んだ範囲（なければカーソル）が 1 つのランの中にあれば、そのランの番号と、ランの文字の中の始めと終わり
+  // （run・start・end）。own（右クリックしたラン・Shift+F10 のカーソルのラン）を渡したら、選んだ範囲がそのランの中にあるときだけ使い、ほかは
+  // そのラン（始めと終わりは 0）にする。own を渡さず（Ctrl+K）、ランの外で文字を選んでいれば selecting
+  function addLinkTarget(message, own) {
+    const selection = window.getSelection();
+    const range = selection && selection.rangeCount > 0 ? selection.getRangeAt(0) : null;
+    const run = range ? editRunOf(range.startContainer) : null;
+    if (run && editRunOf(range.endContainer) === run && (own === undefined || own === run)) {
+      message.run = editIndex(run, 'data-run');
+      message.start = runOffset(run, range.startContainer, range.startOffset);
+      message.end = runOffset(run, range.endContainer, range.endOffset);
+    } else if (own) {
+      message.run = editIndex(own, 'data-run');
+      message.start = 0;
+      message.end = 0;
+    } else if (own === undefined && range && !range.collapsed) {
+      message.selecting = true;
+    }
+  }
+
+  // Ctrl+K は、選んだ文字をリンクにする（リンクの中なら、リンク先を直す）。ホストがダイアログを出す。入力欄を出している間と、IME の変換中は扱わない
+  document.addEventListener('keydown', function (event) {
+    if (!editToken || sourceEditor || insertEditor || event.isComposing || event.keyCode === 229) return;
+    if (!event.ctrlKey || event.shiftKey || event.altKey || event.metaKey || (event.key !== 'k' && event.key !== 'K')) return;
+    event.preventDefault();
+    const message = { type: 'editlink', token: editToken };
+    addLinkTarget(message);
+    window.chrome.webview.postMessage(message);
+  });
+
   // 貼り付けは文字だけにし、改行は空白にする
   content.addEventListener('paste', function (event) {
     if (!editRunOf(event.target)) return;
@@ -1449,6 +1489,8 @@
       message.line = line.line;
       showEditLine(line.range);
     }
+    // ランの上なら、そのランと選んだ範囲（リンクの項目。M4-231）。キーでは文字のカーソルのラン、マウスは右クリックしたラン
+    addLinkTarget(message, (keyboard ? activeRun : editRunOf(event.target)) || null);
     window.chrome.webview.postMessage(message);
   });
 

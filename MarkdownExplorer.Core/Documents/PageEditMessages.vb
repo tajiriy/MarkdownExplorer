@@ -10,7 +10,7 @@ Namespace Documents
     ''' 置く）・<c>editinsert</c>（足す入力欄を出す）・<c>editdiagram</c>（図の編集を出す）・<c>editmenuclose</c>（右クリックメニューを閉じた）を送り、
     ''' 本文の <c>render</c> に目印（<c>edit</c>）と行のずれ（<c>lineShift</c>）を足す（<see cref="PageMessages.Render"/>）。ページからは
     ''' <c>editrun</c>・<c>editstate</c>・<c>editmenu</c>・<c>editsourcecommit</c>・<c>editinsertcommit</c>・<c>editdiagramcommit</c>・
-    ''' <c>editdiagramopen</c>・<c>editsynced</c>・<c>editdenied</c> が届く（足す・図の編集は M4-123）。ページは信頼しないので、読むときは形・番号・長さを
+    ''' <c>editdiagramopen</c>・<c>editsynced</c>・<c>editdenied</c>・<c>editlink</c>（Ctrl+K。M4-231）が届く（足す・図の編集は M4-123）。ページは信頼しないので、読むときは形・番号・長さを
     ''' 確かめ、目印が今のものかは受け取った側（<see cref="EditSession"/>）が確かめる。
     ''' </summary>
     Public NotInheritable Class PageEditMessages
@@ -165,7 +165,31 @@ Namespace Documents
                 line = -1
             End If
             Return New PageEditMenu(token, OptionalIndex(message, "block"), OptionalIndex(message, "table"), OptionalIndex(message, "row"),
-                                    OptionalIndex(message, "column"), paragraph, line, keyboard.Value, x.Value, y.Value)
+                                    OptionalIndex(message, "column"), paragraph, line, keyboard.Value, x.Value, y.Value, ReadSelection(message))
+        End Function
+
+        ''' <summary>
+        ''' ページが送った Ctrl+K（<c>editlink</c>。目印と、カーソル・選んだ範囲のあるラン。M4-231）を読む。形が崩れているときは Nothing。
+        ''' </summary>
+        Public Shared Function ReadLink(json As String) As PageEditLink
+            Dim message As JObject = Parse(json, "editlink")
+            If message Is Nothing Then Return Nothing
+            Dim token As String = Text(message, "token", MaxToken)
+            If token Is Nothing Then Return Nothing
+            Return New PageEditLink(token, ReadSelection(message))
+        End Function
+
+        ''' <summary>
+        ''' カーソル・選んだ範囲のあるラン（<c>run</c>・<c>start</c>・<c>end</c>。ランの見えている文字の中の位置）と、ランの外で選んでいるか
+        ''' （<c>selecting</c>）。ランと位置がそろわなければ、ランの外とする（M4-231）。
+        ''' </summary>
+        Private Shared Function ReadSelection(message As JObject) As PageEditSelection
+            Dim run As Integer? = Index(message, "run")
+            Dim start As Integer? = Index(message, "start")
+            Dim [end] As Integer? = Index(message, "end")
+            Dim selecting As Boolean = If(Flag(message, "selecting"), False)
+            If Not run.HasValue OrElse Not start.HasValue OrElse Not [end].HasValue Then Return New PageEditSelection(-1, 0, 0, selecting)
+            Return New PageEditSelection(run.Value, start.Value, [end].Value, selecting)
         End Function
 
         ''' <summary>
@@ -430,7 +454,8 @@ Namespace Documents
     Public NotInheritable Class PageEditMenu
 
         Friend Sub New(token As String, block As Integer, table As Integer, row As Integer, column As Integer, paragraph As Integer, line As Integer,
-                       keyboard As Boolean, x As Double, y As Double)
+                       keyboard As Boolean, x As Double, y As Double, selection As PageEditSelection)
+            Me.Selection = selection
             Me.Token = token
             Me.Block = block
             Me.Table = table
@@ -472,6 +497,46 @@ Namespace Documents
         ''' </summary>
         Public ReadOnly Property X As Double
         Public ReadOnly Property Y As Double
+
+        ''' <summary>ランの上（キーではカーソルのあるラン）ならランと選んだ範囲、ランの外なら選んでいるか（リンクの項目に使う。M4-231）。</summary>
+        Public ReadOnly Property Selection As PageEditSelection
+
+    End Class
+
+    ''' <summary>カーソル・選んだ範囲のあるラン（<c>editmenu</c>・<c>editlink</c>。M4-231）。</summary>
+    Public NotInheritable Class PageEditSelection
+
+        Friend Sub New(run As Integer, start As Integer, [end] As Integer, selecting As Boolean)
+            Me.Run = run
+            Me.Start = start
+            Me.End = [end]
+            Me.Selecting = selecting
+        End Sub
+
+        ''' <summary>ランの番号（範囲の両端が 1 つのランの中になければ -1）。</summary>
+        Public ReadOnly Property Run As Integer
+
+        ''' <summary>選んだ範囲の始め（ランの見えている文字の中の位置。表のセルの中の改行は 1 文字）。</summary>
+        Public ReadOnly Property Start As Integer
+
+        ''' <summary>選んだ範囲の終わり（カーソルだけなら <see cref="Start"/> と同じ）。</summary>
+        Public ReadOnly Property [End] As Integer
+
+        ''' <summary>ランの外で文字を選んでいるか（<see cref="Run"/> が -1 のときだけ意味がある）。</summary>
+        Public ReadOnly Property Selecting As Boolean
+
+    End Class
+
+    ''' <summary>ページが送った Ctrl+K（<see cref="PageEditMessages.ReadLink"/>。M4-231）。</summary>
+    Public NotInheritable Class PageEditLink
+
+        Friend Sub New(token As String, selection As PageEditSelection)
+            Me.Token = token
+            Me.Selection = selection
+        End Sub
+
+        Public ReadOnly Property Token As String
+        Public ReadOnly Property Selection As PageEditSelection
 
     End Class
 

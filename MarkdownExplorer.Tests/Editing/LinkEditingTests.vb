@@ -185,4 +185,20 @@ Public Class LinkEditingTests
         Assert.AreEqual("abc def", session.Text)
     End Sub
 
+    ''' <summary>クリップボードの文字は、1 行の http・https・mailto の URL のときだけ初めの値にする。</summary>
+    <TestMethod>
+    Public Sub TakesUrlsFromClipboard()
+        Assert.AreEqual("https://example.com/a?b=1", LinkEditing.UrlFromClipboard("  https://example.com/a?b=1" & vbCrLf))
+        Assert.AreEqual("HTTP://X.COM", LinkEditing.UrlFromClipboard("HTTP://X.COM"))
+        Assert.AreEqual("mailto:a@b.c", LinkEditing.UrlFromClipboard("mailto:a@b.c"))
+        Assert.AreEqual("", LinkEditing.UrlFromClipboard("https://a.com" & vbCrLf & "https://b.com"))
+        Assert.AreEqual("", LinkEditing.UrlFromClipboard("https://a.com で"))
+        Assert.AreEqual("", LinkEditing.UrlFromClipboard("C:\docs\a.md"))
+        Assert.AreEqual("", LinkEditing.UrlFromClipboard("ftp://a.com"))
+        Assert.AreEqual("", LinkEditing.UrlFromClipboard("https:"))
+        Assert.AreEqual("", LinkEditing.UrlFromClipboard("https://" & New String("a"c, 5000)))
+        Assert.AreEqual("", LinkEditing.UrlFromClipboard(" "))
+        Assert.AreEqual("", LinkEditing.UrlFromClipboard(Nothing))
+    End Sub
+
 End Class

@@ -84,6 +84,7 @@
             New ShortcutEntry("Ctrl+S", "保存（編集モード）"),
             New ShortcutEntry("Ctrl+Z／Ctrl+Y・Ctrl+Shift+Z", "元に戻す／やり直す（編集モードで、本文にフォーカスがあるとき）"),
             New ShortcutEntry("Shift+F10／アプリケーションキー", "編集モードの右クリックメニュー（本文にフォーカスがあるとき）"),
+            New ShortcutEntry("Ctrl+K", "選んだ文字をリンクにする（編集モードで。リンクの文字の中なら、リンク先を直す・外す）"),
             New ShortcutEntry("Enter", "文字の編集を終える（編集モードで文字を直しているとき。改行しない）"),
             New ShortcutEntry("Shift+Enter", "表のセルの文字の中で改行する（編集モードで文字を直しているとき。<br>。行の中のコードとほかの所では Enter と同じ）"),
             New ShortcutEntry("Ctrl+Enter", "入力欄を確定する（ソースの編集・図の編集・足す入力欄。足す入力欄は、打った分をまとめて確定する）"),

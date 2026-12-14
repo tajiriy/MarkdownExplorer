@@ -327,6 +327,12 @@
       <DependentUpon>PdfExportForm.vb</DependentUpon>
       <SubType>Form</SubType>
     </Compile>
+    <Compile Include="UI\Viewer\LinkForm.vb">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="UI\Viewer\LinkForm.Designer.vb">
+      <DependentUpon>LinkForm.vb</DependentUpon>
+    </Compile>
     <Compile Include="UI\Viewer\QuickOpenForm.vb">
       <SubType>Form</SubType>
     </Compile>
@@ -523,6 +529,9 @@
     </EmbeddedResource>
     <EmbeddedResource Include="UI\Viewer\PdfExportForm.resx">
       <DependentUpon>PdfExportForm.vb</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="UI\Viewer\LinkForm.resx">
+      <DependentUpon>LinkForm.vb</DependentUpon>
     </EmbeddedResource>
     <EmbeddedResource Include="UI\Viewer\QuickOpenForm.resx">
       <DependentUpon>QuickOpenForm.vb</DependentUpon>

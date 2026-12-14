@@ -114,6 +114,30 @@ Public Class PageEditMessagesTests
         Assert.IsFalse(source.Insert)
     End Sub
 
+    ''' <summary>右クリック・Ctrl+K のランと選んだ範囲（ランと位置がそろわなければランの外）、ランの外で選んでいるか（M4-231）。</summary>
+    <TestMethod>
+    Public Sub ReadsSelections()
+        Dim menu As PageEditMenu = PageEditMessages.ReadMenu("{""type"":""editmenu"",""token"":""abcd0123"",""run"":4,""start"":1,""end"":3,""keyboard"":false,""x"":1,""y"":2}")
+        Assert.AreEqual(4, menu.Selection.Run)
+        Assert.AreEqual(1, menu.Selection.Start)
+        Assert.AreEqual(3, menu.Selection.End)
+        Assert.IsFalse(menu.Selection.Selecting)
+        Dim outside As PageEditMenu = PageEditMessages.ReadMenu("{""type"":""editmenu"",""token"":""abcd0123"",""selecting"":true,""keyboard"":false,""x"":1,""y"":2}")
+        Assert.AreEqual(-1, outside.Selection.Run)
+        Assert.IsTrue(outside.Selection.Selecting)
+        Dim link As PageEditLink = PageEditMessages.ReadLink("{""type"":""editlink"",""token"":""abcd0123"",""run"":2,""start"":5,""end"":5}")
+        Assert.AreEqual("abcd0123", link.Token)
+        Assert.AreEqual(2, link.Selection.Run)
+        Assert.AreEqual(5, link.Selection.End)
+        For Each fields As String In {"""run"":2,""start"":1", """run"":2,""start"":1,""end"":-1", """run"":""2"",""start"":1,""end"":2", """start"":1,""end"":2"}
+            Dim half As PageEditLink = PageEditMessages.ReadLink("{""type"":""editlink"",""token"":""abcd0123""," & fields & "}")
+            Assert.AreEqual(-1, half.Selection.Run, fields)
+            Assert.IsFalse(half.Selection.Selecting, fields)
+        Next
+        Assert.IsNull(PageEditMessages.ReadLink("{""type"":""editlink"",""run"":2,""start"":1,""end"":2}"))
+        Assert.IsNull(PageEditMessages.ReadLink("{""type"":""editmenu"",""token"":""abcd0123""}"))
+    End Sub
+
     ''' <summary>足す入力欄・図の編集・メニューを閉じた・Markdown を追加のホストからのメッセージ（M4-123）。</summary>
     <TestMethod>
     Public Sub BuildsInsertAndDiagramMessages()
