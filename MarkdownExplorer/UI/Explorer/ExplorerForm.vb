@@ -1043,6 +1043,7 @@ Public Class ExplorerForm
         If _previewReload IsNot Nothing Then _previewReload.Dispose()
         If _breadcrumbMenuCancellation IsNot Nothing Then _breadcrumbMenuCancellation.Cancel()
         If _fileIconLoader IsNot Nothing Then _fileIconLoader.Dispose()
+        If _sidebarTips IsNot Nothing Then _sidebarTips.Dispose()
     End Sub
 
 End Class

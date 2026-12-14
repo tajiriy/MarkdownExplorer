@@ -187,6 +187,8 @@ Partial Public Class ExplorerForm
         Dim selectedPath As String = If(selectedIndex >= 0, SidebarEntryPath(selected), Nothing)
         Dim names As Dictionary(Of String, Integer) = items.GroupBy(Function(item) LocationName(item.Item3), StringComparer.OrdinalIgnoreCase).
             ToDictionary(Function(group) group.Key, Function(group) group.Count(), StringComparer.OrdinalIgnoreCase)
+        ' 作り直す前にヒントを消す（出していた項目がなくなっても、ヒントは残るため。M4-225）
+        _sidebarTips?.Hide()
         SidebarTree.BeginUpdate()
         _buildingUsageSections = True
         Try

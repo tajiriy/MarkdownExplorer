@@ -16,6 +16,9 @@ Partial Public Class ExplorerForm
     ''' <summary>表示名とアイコンを問い合わせ中のドライブ（同じドライブに重ねて問い合わせないため）。</summary>
     Private ReadOnly _driveQueries As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
 
+    ''' <summary>サイドバーの項目のヒント（パス）が消えずに残らないようにする見張り（M4-225）。</summary>
+    Private _sidebarTips As TreeToolTipGuard
+
     ''' <summary>
     ''' サイドバーを用意する（02 §4.1）。ドライブの節を置き、その上にピン留め・よく使う・最近使ったの節を足す（M1-92〜）。
     ''' アイコンは OS の小さいアイコンの大きさにする。0 番は空の絵（アイコンを取るまでと、知らせの行）。節の見出しも、ほかの項目と同じくツリーの
@@ -30,6 +33,7 @@ Partial Public Class ExplorerForm
         ' 字下げを詰める（96 DPI で 12px。デザイナの値は DPI に合わせて広がらないので、ここで決める。03 §4、M4-08）
         SidebarTree.Indent = LogicalToDeviceUnits(SidebarIndent)
         TreeViewStyle.Apply(SidebarTree)
+        _sidebarTips = New TreeToolTipGuard(SidebarTree, Me)
         _drivesNode = New TreeNode("ドライブ／ネットワーク") With {.ImageIndex = 0, .SelectedImageIndex = 0}
         SidebarTree.Nodes.Add(_drivesNode)
         SetSectionIcon(_drivesNode, ThisPcShellName)
@@ -113,6 +117,8 @@ Partial Public Class ExplorerForm
         Dim roots As List(Of String) = Environment.GetLogicalDrives().
             Concat(RootLayout.Create(AppServices.Settings.Indexing.Roots).UncPaths()).Distinct(StringComparer.OrdinalIgnoreCase).ToList()
         Dim wanted As New HashSet(Of String)(roots, StringComparer.OrdinalIgnoreCase)
+        ' 項目を除く前にヒントを消す（M4-225）
+        _sidebarTips?.Hide()
         SidebarTree.BeginUpdate()
         Try
             ' 外れたドライブ・共有の項目を除く

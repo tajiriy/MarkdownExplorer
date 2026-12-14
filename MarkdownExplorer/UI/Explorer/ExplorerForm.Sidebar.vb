@@ -174,6 +174,8 @@ Partial Public Class ExplorerForm
     Private Sub ShowPins(groups As List(Of PinGroup))
         ' 選んでいた項目（グループ・ピン）は、作り直した後も選び直す
         Dim selectedKey As String = PinNodeKey(SidebarTree.SelectedNode)
+        ' 作り直す前にヒントを消す（M4-225）
+        _sidebarTips?.Hide()
         SidebarTree.BeginUpdate()
         _buildingPins = True
         Try
@@ -1492,6 +1494,8 @@ Partial Public Class ExplorerForm
         Dim folderIcon As Integer = 0
         Dim iconKnown As Boolean = _sidebarIcons.TryGetValue(IconKey.Folder, folderIcon)
         Dim firstNew As TreeNode = Nothing
+        ' 項目を除く前にヒントを消す（M4-225）
+        _sidebarTips?.Hide()
         SidebarTree.BeginUpdate()
         Try
             ' なくなったフォルダと仮の行を除く（残った項目は動かさないので、開いた下を保つ）

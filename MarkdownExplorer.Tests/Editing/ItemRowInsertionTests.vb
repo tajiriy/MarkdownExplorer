@@ -134,6 +134,10 @@ Public Class ItemRowInsertionTests
         ' 先頭の | がない表で、最初のセルが空・行の始めの記号で始まるときは | を付ける
         Assert.AreEqual(Join("a | b", "--|--", "|  | y"), AddRows(Join("a | b", "--|--"), 0, True, {"", "y"}))
         Assert.AreEqual(Join("a | b", "--|--", "| # x | y"), AddRows(Join("a | b", "--|--"), 0, True, {"# x", "y"}))
+        ' セルの改行は <br>（終わりの改行は書かない。改行で始まるときは、先頭の | がない表でも | を付ける。M4-228）
+        Assert.AreEqual(Join("| a | b |", "|---|--:|", "| 1 | 2 |", "| x<br>y | z |"), AddRows(table, 1, True, {"x" & vbLf & "y" & vbLf, "z"}))
+        Assert.AreEqual(Join("a | b", "--|--", "| <br>x | y"), AddRows(Join("a | b", "--|--"), 0, True, {vbLf & "x", "y"}))
+        Assert.IsNull(RowAttempt(table, 1, True, {vbLf, ""}).Edit)
         ' 見出しの行の上には足さない・すべて空・セルの数の食い違い
         Assert.IsNotNull(RowAttempt(table, 0, False, {"x", "y"}).Refusal)
         Dim empty As EditAttempt = RowAttempt(table, 1, True, {"", " "})

@@ -4,6 +4,7 @@ Imports System.Text
 Imports Markdig
 Imports Markdig.Extensions.Alerts
 Imports Markdig.Extensions.EmphasisExtras
+Imports Markdig.Extensions.Tables
 Imports Markdig.Extensions.Yaml
 Imports Markdig.Helpers
 Imports Markdig.Renderers
@@ -91,8 +92,60 @@ Namespace Documents
             RemoveEmptyFrontMatter(document, source)
             AssignHeadingIds(document)
             AddSourceLines(document)
+            MarkNoWrapColumns(document)
             Return document
         End Function
+
+        ''' <summary>
+        ''' 折り返さない列のセルに付ける class（02 §7.5。見出しのセルの <c>&lt;!-- nowrap --&gt;</c>。07 §1 の 439。M4-226）。<c>app.css</c> が
+        ''' <c>white-space: nowrap</c> にする。
+        ''' </summary>
+        Public Const NoWrapCellClass As String = "cell-nowrap"
+
+        ''' <summary>列を折り返さない印（<c>&lt;!--</c> と <c>--&gt;</c> の間が空白と <c>nowrap</c> だけ。大文字・小文字は問わない）。</summary>
+        Private Shared ReadOnly NoWrapComment As New RegularExpressions.Regex("^<!--\s*nowrap\s*-->$",
+            RegularExpressions.RegexOptions.IgnoreCase Or RegularExpressions.RegexOptions.CultureInvariant)
+
+        ''' <summary>
+        ''' 表の見出しの行のセル（行の中の位置の順。Markdig のパイプテーブルは <c>TableCell.ColumnIndex</c> を付けない）ごとに、セルの中の列を折り返さない
+        ''' 印（行内の生の HTML のコメント）を返す（04 §7。M4-226）。見出しの行がなければ空。コードの中・<c>\&lt;</c> で書いたものは、生の HTML ではない
+        ''' ので入らない。
+        ''' </summary>
+        Friend Shared Function NoWrapMarks(table As Table) As List(Of List(Of HtmlInline))
+            If table Is Nothing Then Throw New ArgumentNullException(NameOf(table))
+            Dim result As New List(Of List(Of HtmlInline))()
+            Dim header As TableRow = TryCast(table.FirstOrDefault(), TableRow)
+            If header Is Nothing OrElse Not header.IsHeader Then Return result
+            For Each cell As TableCell In header.OfType(Of TableCell)()
+                Dim marks As New List(Of HtmlInline)()
+                For Each leaf As LeafBlock In cell.Descendants(Of LeafBlock)()
+                    If leaf.Inline Is Nothing Then Continue For
+                    For Each html As HtmlInline In leaf.Inline.Descendants(Of HtmlInline)()
+                        If html.Tag IsNot Nothing AndAlso NoWrapComment.IsMatch(html.Tag) Then marks.Add(html)
+                    Next
+                Next
+                result.Add(marks)
+            Next
+            Return result
+        End Function
+
+        ''' <summary>
+        ''' 見出しのセルに列を折り返さない印のある列の、すべての行のセルに <see cref="NoWrapCellClass"/> を付ける（02 §7.5。M4-226）。Markdig の表の
+        ''' 描き手は、セルの属性をそのまま書く。
+        ''' </summary>
+        Private Shared Sub MarkNoWrapColumns(document As MarkdownDocument)
+            For Each table As Table In document.Descendants(Of Table)()
+                Dim marks As List(Of List(Of HtmlInline)) = NoWrapMarks(table)
+                If Not marks.Any(Function(column) column.Count > 0) Then Continue For
+                For Each row As TableRow In table.OfType(Of TableRow)()
+                    Dim column As Integer = 0
+                    For Each cell As TableCell In row.OfType(Of TableCell)()
+                        If column < marks.Count AndAlso marks(column).Count > 0 Then cell.GetAttributes().AddClass(NoWrapCellClass)
+                        column += 1
+                    Next
+                Next
+            Next
+        End Sub
 
         ''' <summary>
         ''' 構文木を HTML の本文にする。hardLineBreaks が True なら、ただの改行（ソフト改行）も改行（<c>&lt;br /&gt;</c>）にする（設定の「改行をそのまま

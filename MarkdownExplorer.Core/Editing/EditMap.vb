@@ -36,10 +36,17 @@ Namespace Editing
     ''' <summary>表のソースの行（0 から数える。<see cref="EditBlock.Table"/>）。</summary>
     Public NotInheritable Class EditTable
 
-        Friend Sub New(headerLine As Integer, bodyLines As IReadOnlyList(Of Integer))
+        Friend Sub New(headerLine As Integer, bodyLines As IReadOnlyList(Of Integer), noWrapMarks As IReadOnlyList(Of IReadOnlyList(Of SourceSpan)))
             Me.HeaderLine = headerLine
             Me.BodyLines = bodyLines
+            Me.NoWrapMarks = noWrapMarks
         End Sub
+
+        ''' <summary>
+        ''' 見出しの行のセル（行の中の位置の順）ごとの、列を折り返さない印（<c>&lt;!-- nowrap --&gt;</c>）のソースの範囲（<see cref="MarkdownConverter.NoWrapMarks"/>。
+        ''' 変換が class を付けるのと同じ判定。02 §7.7 の「列を折り返さない」。M4-227）。
+        ''' </summary>
+        Friend ReadOnly Property NoWrapMarks As IReadOnlyList(Of IReadOnlyList(Of SourceSpan))
 
         ''' <summary>見出しの行。</summary>
         Public ReadOnly Property HeaderLine As Integer
@@ -334,7 +341,9 @@ Namespace Editing
 
         Friend Sub New(index As Integer, kind As EditRunKind, block As Integer, start As Integer, length As Integer, text As String, offsets As Integer(),
                        inTable As Boolean, inHeading As Boolean, atContentStart As Boolean, atContentEnd As Boolean, atLineStart As Boolean, atLineEnd As Boolean,
-                       removeBefore As Integer, removeAfter As Integer)
+                       atCellEnd As Boolean, removeBefore As Integer, removeAfter As Integer, link As EditLink)
+            Me.Link = link
+            Me.AtCellEnd = atCellEnd
             Me.Index = index
             Me.Kind = kind
             Me.Block = block
@@ -410,6 +419,12 @@ Namespace Editing
         ''' <summary>ブロックの中身の終わりにあるか（ブロックの最後の葉か、改行の直前）。後ろの空白は書くときに除く。</summary>
         Public ReadOnly Property AtContentEnd As Boolean
 
+        ''' <summary>
+        ''' 表のセルの、見えている中身の終わりにあるか（<see cref="AtContentEnd"/> か、後ろにセルの終わりまで見えない印〔HTML のコメント。列を折り返さない
+        ''' <c>&lt;!-- nowrap --&gt;</c> など〕だけがある）。セルの終わりの改行（<c>&lt;br&gt;</c>）は表示されないので、書くときに除く（M4-232）。
+        ''' </summary>
+        Public ReadOnly Property AtCellEnd As Boolean
+
         ''' <summary>行の始めにあるか（ブロックの最初の葉か、改行の直後。強調の中の最初の葉も含む。表のセル・ATX の見出しの中は False）。</summary>
         Public ReadOnly Property AtLineStart As Boolean
 
@@ -421,6 +436,12 @@ Namespace Editing
 
         ''' <summary>空になったときに一緒に消す、後ろの記号の文字数。</summary>
         Public ReadOnly Property RemoveAfter As Integer
+
+        ''' <summary>
+        ''' ランを含むいちばん内側のリンク（画像・自動リンクを除く。なければ Nothing。M4-230）。ソースの位置は対応を作ったときのもの（ランを書き戻しても
+        ''' ずらさない。リンクの操作は、確かめで対応を作り直してから行う）。
+        ''' </summary>
+        Public ReadOnly Property Link As EditLink
 
         ''' <summary>書き戻した後の位置・長さ・文字・対応にする（<c>EditSession</c>）。</summary>
         Friend Sub Update(start As Integer, length As Integer, text As String, offsets As Integer())
@@ -434,6 +455,64 @@ Namespace Editing
         Friend Sub Shift(delta As Integer)
             _start += delta
         End Sub
+
+    End Class
+
+    ''' <summary>
+    ''' ランを含むリンク（<c>LinkInline</c>。04 §7.4。M4-230）のソースの範囲と、リンク先。位置はソースの文字の位置で、範囲は始めと終わりの次。
+    ''' </summary>
+    Public NotInheritable Class EditLink
+
+        Friend Sub New(start As Integer, [end] As Integer, labelStart As Integer, labelEnd As Integer, url As String, titleStart As Integer, titleEnd As Integer,
+                       isReference As Boolean)
+            Me.Start = start
+            Me.End = [end]
+            Me.LabelStart = labelStart
+            Me.LabelEnd = labelEnd
+            Me.Url = url
+            Me.TitleStart = titleStart
+            Me.TitleEnd = titleEnd
+            Me.IsReference = isReference
+        End Sub
+
+        ''' <summary>リンクのソースの始め（<c>[</c> の位置。読めなければ -1）。</summary>
+        Public ReadOnly Property Start As Integer
+
+        ''' <summary>リンクのソースの終わりの次（<c>)</c> の次）。</summary>
+        Public ReadOnly Property [End] As Integer
+
+        ''' <summary>文字の範囲（<c>[</c> と <c>]</c> の間）の始め。参照のリンクなどで読めなければ -1。</summary>
+        Public ReadOnly Property LabelStart As Integer
+
+        ''' <summary>文字の範囲の終わりの次（<c>]</c> の位置）。</summary>
+        Public ReadOnly Property LabelEnd As Integer
+
+        ''' <summary>リンク先（エスケープを解いたもの。描くときの書き換え〔仮想 URL〕の前に写したもの）。</summary>
+        Public ReadOnly Property Url As String
+
+        ''' <summary>題のソース（引用符・括弧を含む）の始め。題がなければ -1。</summary>
+        Public ReadOnly Property TitleStart As Integer
+
+        ''' <summary>題のソースの終わりの次。</summary>
+        Public ReadOnly Property TitleEnd As Integer
+
+        ''' <summary>参照のリンク（<c>[文字][名前]</c>・<c>[名前]</c>。リンク先は文書の別の所）か。</summary>
+        Public ReadOnly Property IsReference As Boolean
+
+        ''' <summary>構文木のリンクから作る（範囲がソースの外なら -1 にする）。</summary>
+        Friend Shared Function From(link As LinkInline, source As String) As EditLink
+            Dim span As SourceSpan = link.Span
+            Dim valid As Func(Of SourceSpan, Boolean) = Function(s) s.Start >= 0 AndAlso s.End >= s.Start AndAlso s.End < source.Length
+            Dim start As Integer = If(valid(span), span.Start, -1)
+            Dim [end] As Integer = If(valid(span), span.End + 1, -1)
+            Dim label As SourceSpan = link.LabelSpan
+            Dim labelStart As Integer = If(valid(label), label.Start, -1)
+            Dim labelEnd As Integer = If(valid(label), label.End + 1, -1)
+            Dim title As SourceSpan = link.TitleSpan
+            Dim titleStart As Integer = If(valid(title), title.Start, -1)
+            Dim titleEnd As Integer = If(valid(title), title.End + 1, -1)
+            Return New EditLink(start, [end], labelStart, labelEnd, If(link.Url, ""), titleStart, titleEnd, link.Reference IsNot Nothing)
+        End Function
 
     End Class
 
@@ -467,6 +546,8 @@ Namespace Editing
         ''' <summary>ランの最初の要素に付ける印（値は <c>data-run</c> の値）と、最後の要素に付ける印。</summary>
         Friend Shared ReadOnly RunStartKey As New Object()
         Friend Shared ReadOnly RunEndKey As New Object()
+        ''' <summary>表のセルの文字のランの最初の要素に付ける印（描くときに class <c>edit-run-cell</c> を付ける。ページが Shift+Enter で改行させる。M4-228）。</summary>
+        Friend Shared ReadOnly RunCellKey As New Object()
 
         ''' <summary>
         ''' 構文木（<see cref="MarkdownConverter.Parse(String, Boolean)"/> で forEditing を True にしたもの）とソースから対応を作り、構文木に目印を付ける。
@@ -823,7 +904,11 @@ Namespace Editing
                 End If
             Next
             If header < 0 OrElse Not TableAlignment.IsDelimiterRow(lines.LineText(header + 1)) Then Return Nothing
-            Return New EditTable(header, body)
+            Dim marks As New List(Of IReadOnlyList(Of SourceSpan))()
+            For Each column As List(Of HtmlInline) In MarkdownConverter.NoWrapMarks(table)
+                marks.Add(column.Select(Function(mark) mark.Span).ToList())
+            Next
+            Return New EditTable(header, body, marks)
         End Function
 
         ' ---- ラン ----
@@ -854,17 +939,20 @@ Namespace Editing
             Dim lastAtom As Integer = -1
             Dim flush As Action =
                 Sub()
-                    If pieces.Count > 0 Then
-                        runs.Add(TextRun(runs.Count, owner, pieces, atoms, firstAtom, lastAtom, inTable, inHeading, lineStarts, lineEnds, token))
-                        pieces.Clear()
+                    ' 改行（表のセルの <br>）だけのものは、ランにしない（M4-228）
+                    If pieces.Count > 0 AndAlso Not pieces.All(Function(p) p.Text = vbLf) Then
+                        runs.Add(TextRun(runs.Count, owner, pieces, atoms, firstAtom, lastAtom, inTable, inHeading, lineStarts, lineEnds, token, source))
                     End If
+                    pieces.Clear()
                 End Sub
             For i As Integer = 0 To atoms.Count - 1
                 Dim atom As Inline = atoms(i)
                 Dim literal As LiteralInline = TryCast(atom, LiteralInline)
-                If literal IsNot Nothing AndAlso Not TypeOf literal Is EmojiInline Then
-                    If literal.Content.Length = 0 Then Continue For
-                    Dim piece As Piece = MapLiteral(literal, source)
+                ' 表のセルの中の <br> は、ランの中の改行にする（04 §7.4。07 §1 の 440。M4-228）
+                Dim lineBreak As HtmlInline = If(inTable, TryCast(atom, HtmlInline), Nothing)
+                If (literal IsNot Nothing AndAlso Not TypeOf literal Is EmojiInline) OrElse (lineBreak IsNot Nothing AndAlso IsLineBreakTag(lineBreak.Tag)) Then
+                    If literal IsNot Nothing AndAlso literal.Content.Length = 0 Then Continue For
+                    Dim piece As Piece = If(literal IsNot Nothing, MapLiteral(literal, source), MapLineBreak(lineBreak, source))
                     If piece Is Nothing Then
                         flush()
                         Continue For
@@ -930,6 +1018,24 @@ Namespace Editing
             Return Nothing
         End Function
 
+        ''' <summary>表のセルの中の改行のタグ（<c>&lt;br&gt;</c>・<c>&lt;br/&gt;</c>・<c>&lt;br /&gt;</c>。大文字・小文字は問わない。M4-228）。</summary>
+        Private Shared ReadOnly LineBreakTag As New RegularExpressions.Regex("^<br\s*/?>$", RegularExpressions.RegexOptions.IgnoreCase Or RegularExpressions.RegexOptions.CultureInvariant)
+
+        Private Shared Function IsLineBreakTag(tag As String) As Boolean
+            Return tag IsNot Nothing AndAlso LineBreakTag.IsMatch(tag)
+        End Function
+
+        ''' <summary>
+        ''' 表のセルの中の <c>&lt;br&gt;</c> を、見えている改行 1 文字にする（ソースのタグの文字数に対応させる。M4-228）。ソースがタグと合わなければ Nothing。
+        ''' </summary>
+        Private Shared Function MapLineBreak(html As HtmlInline, source As String) As Piece
+            Dim span As SourceSpan = html.Span
+            If span.Start < 0 OrElse span.End < span.Start OrElse span.End >= source.Length Then Return Nothing
+            Dim raw As String = source.Substring(span.Start, span.End - span.Start + 1)
+            If Not IsLineBreakTag(raw) Then Return Nothing
+            Return New Piece With {.Inline = html, .Start = span.Start, .End = span.End + 1, .Text = vbLf, .Offsets = {0, raw.Length}}
+        End Function
+
         ''' <summary>text の from から後ろが空白だけか。</summary>
         Private Shared Function IsBlank(text As String, from As Integer) As Boolean
             For i As Integer = from To text.Length - 1
@@ -939,7 +1045,7 @@ Namespace Editing
         End Function
 
         Private Shared Function TextRun(index As Integer, owner As Integer, pieces As List(Of Piece), atoms As List(Of Inline), firstAtom As Integer, lastAtom As Integer,
-                                        inTable As Boolean, inHeading As Boolean, lineStarts As Boolean, lineEnds As Boolean, token As String) As EditRun
+                                        inTable As Boolean, inHeading As Boolean, lineStarts As Boolean, lineEnds As Boolean, token As String, source As String) As EditRun
             Dim start As Integer = pieces(0).Start
             Dim builder As New StringBuilder()
             Dim offsets As New List(Of Integer)()
@@ -959,8 +1065,38 @@ Namespace Editing
             Dim mark As String = token & ":" & index.ToString(CultureInfo.InvariantCulture)
             pieces(0).Inline.SetData(RunStartKey, mark)
             pieces(pieces.Count - 1).Inline.SetData(RunEndKey, mark)
+            If inTable Then pieces(0).Inline.SetData(RunCellKey, True)
             Return New EditRun(index, EditRunKind.Text, owner, start, [end] - start, builder.ToString(), offsets.ToArray(), inTable, inHeading,
-                               contentStart, contentEnd, lineStarts AndAlso contentStart, lineEnds AndAlso contentEnd, before, after)
+                               contentStart, contentEnd, lineStarts AndAlso contentStart, lineEnds AndAlso contentEnd, CellEnd(inTable, contentEnd, atoms, lastAtom),
+                               before, after, LinkAround(pieces(0).Inline, source))
+        End Function
+
+        ''' <summary>
+        ''' 表のセルの見えている中身の終わりか（<see cref="EditRun.AtCellEnd"/>）: 中身の終わりか、atoms の last の後ろが、見えない印（HTML のコメント）と
+        ''' 空白だけ（M4-232）。
+        ''' </summary>
+        Private Shared Function CellEnd(inTable As Boolean, contentEnd As Boolean, atoms As List(Of Inline), last As Integer) As Boolean
+            If Not inTable Then Return False
+            If contentEnd Then Return True
+            For i As Integer = last + 1 To atoms.Count - 1
+                Dim html As HtmlInline = TryCast(atoms(i), HtmlInline)
+                If html IsNot Nothing AndAlso html.Tag IsNot Nothing AndAlso html.Tag.StartsWith("<!--", StringComparison.Ordinal) Then Continue For
+                Dim literal As LiteralInline = TryCast(atoms(i), LiteralInline)
+                If literal IsNot Nothing AndAlso Not TypeOf literal Is EmojiInline AndAlso IsBlank(literal.Content.ToString(), 0) Then Continue For
+                Return False
+            Next
+            Return True
+        End Function
+
+        ''' <summary>inline を含むいちばん内側のリンク（画像・自動リンクの中ならリンクとして扱わない。なければ Nothing。M4-230）。</summary>
+        Private Shared Function LinkAround(inline As Inline, source As String) As EditLink
+            Dim parent As ContainerInline = inline.Parent
+            While parent IsNot Nothing
+                Dim link As LinkInline = TryCast(parent, LinkInline)
+                If link IsNot Nothing Then Return If(link.IsImage OrElse link.IsAutoLink, Nothing, EditLink.From(link, source))
+                parent = parent.Parent
+            End While
+            Return Nothing
         End Function
 
         ''' <summary>
@@ -998,7 +1134,8 @@ Namespace Editing
             Dim contentStart As Boolean = atom = 0 OrElse TypeOf atoms(atom - 1) Is LineBreakInline
             Dim contentEnd As Boolean = atom = atoms.Count - 1 OrElse TypeOf atoms(atom + 1) Is LineBreakInline
             Return New EditRun(index, EditRunKind.Code, owner, start, content.Length, content, offsets, inTable, inHeading,
-                               contentStart, contentEnd, lineStarts AndAlso contentStart, lineEnds AndAlso contentEnd, before, after)
+                               contentStart, contentEnd, lineStarts AndAlso contentStart, lineEnds AndAlso contentEnd, CellEnd(inTable, contentEnd, atoms, atom),
+                               before, after, LinkAround(code, source))
         End Function
 
         ''' <summary>

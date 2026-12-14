@@ -49,6 +49,57 @@ Public Class EditSessionTests
         Assert.AreEqual(RunEditOutcome.NoChange, Type(session, 0, "合計は *1,281 件です。").Outcome)
     End Sub
 
+    ''' <summary>
+    ''' 表のセルの文字のランの改行は <c>&lt;br&gt;</c> に書く（消せば消える）。セルの終わりの改行は書かず（表示されない）、始めの改行は書く。表の外の改行は
+    ''' 空白（M4-228）。
+    ''' </summary>
+    <TestMethod>
+    Public Sub WritesLineBreaksInCells()
+        Dim head As String = "| a | b |" & vbLf & "|---|---|" & vbLf
+        Dim session As EditSession = Start(head & "| 1 | 2 |")
+        Assert.AreEqual(RunEditOutcome.Applied, Type(session, 2, "1" & vbLf & "x").Outcome)
+        Assert.AreEqual(head & "| 1<br>x | 2 |", session.Text)
+        Assert.AreEqual("1" & vbLf & "x", session.Map.Runs(2).Text)
+        CollectionAssert.AreEqual({"a", "b", "1" & vbLf & "x", "2"}, Reparsed(session))
+        ' 改行の後ろに打つ（改行はソースの 4 文字）
+        Assert.AreEqual(RunEditOutcome.Applied, Type(session, 2, "1" & vbLf & "xy").Outcome)
+        Assert.AreEqual(head & "| 1<br>xy | 2 |", session.Text)
+        ' 改行を消す
+        Assert.AreEqual(RunEditOutcome.Applied, Type(session, 2, "1xy").Outcome)
+        Assert.AreEqual(head & "| 1xy | 2 |", session.Text)
+        ' セルの終わりの改行は書かない
+        Assert.AreEqual(RunEditOutcome.NoChange, Type(session, 3, "2" & vbLf & vbLf).Outcome)
+        Assert.AreEqual(head & "| 1xy | 2 |", session.Text)
+        ' セルの始めの改行は書く
+        Assert.AreEqual(RunEditOutcome.Applied, Type(session, 3, vbLf & "2").Outcome)
+        Assert.AreEqual(head & "| 1xy | <br>2 |", session.Text)
+        CollectionAssert.AreEqual({"a", "b", "1xy", vbLf & "2"}, Reparsed(session))
+        ' セルの終わりで改行して打った文字を消すと（ページはカーソルを置く行の <br> も読む）、前の改行も書かない（M4-229）
+        Assert.AreEqual(RunEditOutcome.Applied, Type(session, 2, "1xy" & vbLf & "z" & vbLf).Outcome)
+        Assert.AreEqual(head & "| 1xy<br>z | <br>2 |", session.Text)
+        Assert.AreEqual(RunEditOutcome.Applied, Type(session, 2, "1xy" & vbLf & vbLf).Outcome)
+        Assert.AreEqual(head & "| 1xy | <br>2 |", session.Text)
+        Assert.AreEqual("1xy", session.Map.Runs(2).Text)
+        ' 後ろに見えない印（列を折り返さない <!-- nowrap -->）だけがあるセルも、終わりの改行は書かない。印の前の空白はそのまま（M4-232）
+        Dim marked As String = "| a <!-- nowrap --> | b |" & vbLf & "|---|---|" & vbLf & "| 1 | 2 |"
+        Dim nowrap As EditSession = Start(marked)
+        Assert.IsTrue(nowrap.Map.Runs(0).AtCellEnd)
+        Assert.IsFalse(nowrap.Map.Runs(0).AtContentEnd)
+        Assert.AreEqual(RunEditOutcome.NoChange, Type(nowrap, 0, "a " & vbLf & vbLf).Outcome)
+        Assert.AreEqual(marked, nowrap.Text)
+        Assert.AreEqual(RunEditOutcome.Applied, Type(nowrap, 0, "a " & vbLf & "z" & vbLf).Outcome)
+        Assert.AreEqual("| a <br>z<!-- nowrap --> | b |" & vbLf & "|---|---|" & vbLf & "| 1 | 2 |", nowrap.Text)
+        Assert.AreEqual(RunEditOutcome.Applied, Type(nowrap, 0, "a " & vbLf & vbLf).Outcome)
+        Assert.AreEqual(marked, nowrap.Text)
+        Assert.AreEqual("a ", nowrap.Map.Runs(0).Text)
+        ' 印の後ろに見える文字があれば、中身の終わりではない
+        Assert.IsFalse(Start("| a <!-- x --> b |" & vbLf & "|---|").Map.Runs(0).AtCellEnd)
+        ' 表の外の改行は空白
+        Dim paragraph As EditSession = Start("p")
+        Assert.AreEqual(RunEditOutcome.Applied, Type(paragraph, 0, "p" & vbLf & "q").Outcome)
+        Assert.AreEqual("p q", paragraph.Text)
+    End Sub
+
     ''' <summary>前のランを書き戻すと、後ろのランのソースの位置がずれ、続けて後ろのランも正しく書き戻せる。</summary>
     <TestMethod>
     Public Sub ShiftsFollowingRuns()

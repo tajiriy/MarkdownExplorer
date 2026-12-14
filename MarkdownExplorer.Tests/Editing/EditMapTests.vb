@@ -322,4 +322,29 @@ Public Class EditMapTests
         Assert.IsFalse(map.SameShape(Nothing))
     End Sub
 
+    ''' <summary>
+    ''' 表のセルの <c>&lt;br&gt;</c>（<c>&lt;br/&gt;</c>・<c>&lt;BR /&gt;</c> も）は、ランの中の改行（ソースのタグの文字数に対応）。改行だけのもの・表の外の
+    ''' <c>&lt;br&gt;</c> はランにしない（04 §7.4。M4-228）。
+    ''' </summary>
+    <TestMethod>
+    Public Sub MapsLineBreaksInCells()
+        Dim source As String = String.Join(vbLf, {"| 名前 | 備考 |", "|---|---|", "| a<br>b | <BR />c<br/> |", "| **x**<br>**y** | <br> |", "| **p**<br>q | z |", "", "s<br>t"})
+        Dim map As EditMap = MapOf(source)
+        CollectionAssert.AreEqual({"名前", "備考", "a" & vbLf & "b", vbLf & "c" & vbLf, "x", "y", "p", vbLf & "q", "z", "s", "t"}, Texts(map))
+        Dim sources As New List(Of String)()
+        For Each run As EditRun In map.Runs
+            sources.Add(source.Substring(run.Start, run.Length))
+        Next
+        CollectionAssert.AreEqual({"名前", "備考", "a<br>b", "<BR />c<br/>", "x", "y", "p", "<br>q", "z", "s", "t"}, sources)
+        ' 改行 1 文字が、タグの文字数に対応する
+        Dim cell As EditRun = map.Runs(3)
+        Assert.AreEqual(cell.Start + 6, cell.SourceIndex(1))
+        Assert.AreEqual(cell.Start + 7, cell.SourceIndex(2))
+        Assert.AreEqual(cell.Start + 12, cell.SourceIndex(3))
+        Assert.IsTrue(cell.InTable AndAlso cell.AtContentStart AndAlso cell.AtContentEnd)
+        ' 強調の後の改行から始まるランは、中身の始めではない
+        Assert.IsFalse(map.Runs(7).AtContentStart)
+        Assert.IsFalse(map.Runs(9).InTable)
+    End Sub
+
 End Class

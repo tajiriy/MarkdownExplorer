@@ -1,5 +1,6 @@
 ﻿Imports System.Text
 Imports System.Text.RegularExpressions
+Imports Markdig.Syntax
 
 Namespace Editing
 
@@ -189,6 +190,98 @@ Namespace Editing
             Dim result As String = builder.ToString()
             If String.Equals(result, line, StringComparison.Ordinal) Then Return Nothing
             Return New TextEdit(lines.StartOf(table.Table.DelimiterLine), line, result)
+        End Function
+
+        ' ---- 列を折り返さない（02 §7.7 の「列を折り返さない」、04 §7.4。M4-227） ----
+
+        ''' <summary>列を折り返さない印（見出しのセルに書く）。</summary>
+        Public Const NoWrapMark As String = "<!-- nowrap -->"
+
+        ''' <summary>見出しの行のセルが足りないときのわけ。</summary>
+        Friend Const UnreadableHeader As String = "見出しの行のセルを読めないので、この列を折り返さない設定にできません（「ソースを編集」で直せます）"
+
+        ''' <summary>印の形（<c>&lt;!--</c> と <c>--&gt;</c> の間が空白と nowrap だけ。変換の判定と同じ）。</summary>
+        Private Shared ReadOnly NoWrapPattern As New Regex("^<!--\s*nowrap\s*-->$", RegexOptions.IgnoreCase Or RegexOptions.CultureInvariant)
+
+        ''' <summary>見出しのセルに列を折り返さない印のある列（0 から。編集用の変換の構文木で決めたもの）。</summary>
+        Public Shared Function NoWrapColumns(table As EditBlock) As List(Of Integer)
+            If table Is Nothing Then Throw New ArgumentNullException(NameOf(table))
+            Dim result As New List(Of Integer)()
+            If table.Table Is Nothing OrElse table.Table.NoWrapMarks Is Nothing Then Return result
+            For c As Integer = 0 To table.Table.NoWrapMarks.Count - 1
+                If table.Table.NoWrapMarks(c).Count > 0 Then result.Add(c)
+            Next
+            Return result
+        End Function
+
+        ''' <summary>
+        ''' 列（0 から）を折り返さない印を付ける・外す置き換え（見出しの行の 1 行の中）。外すときは、その列の見出しのセルの印をすべて、それぞれの前の
+        ''' 空白とともに消す。付けるときは、見出しの行のセルの中身の後ろ（後ろの空白の前）に
+        ''' <see cref="NoWrapMark"/> を足す（前に空白を入れない。中身がエスケープしていない <c>\</c> で終わるときは、<c>\&lt;</c> にならないように空白を
+        ''' 1 つ挟む）。見出しの行のセルが列まで足りなければ断る。すでにその状態なら何もしない（<see cref="EditAttempt.None"/>。印の位置が今のソースと
+        ''' 合わないときも）。
+        ''' </summary>
+        ''' <remarks>外すときの前の空白は、前の文字がエスケープしていない <c>\</c> なら、印の後ろが空白のときだけ消す。</remarks>
+        Public Shared Function SetNoWrap(text As String, table As EditBlock, column As Integer, noWrap As Boolean) As EditAttempt
+            If text Is Nothing Then Throw New ArgumentNullException(NameOf(text))
+            If table Is Nothing Then Throw New ArgumentNullException(NameOf(table))
+            If table.Table Is Nothing OrElse column < 0 Then Return EditAttempt.None
+            Dim marks As IReadOnlyList(Of SourceSpan) = If(table.Table.NoWrapMarks IsNot Nothing AndAlso column < table.Table.NoWrapMarks.Count,
+                table.Table.NoWrapMarks(column), Nothing)
+            Dim lines As New LineIndex(text)
+            Dim lineStart As Integer = lines.StartOf(table.Table.HeaderLine)
+            Dim line As String = lines.LineText(table.Table.HeaderLine)
+            If Not noWrap Then
+                If marks Is Nothing OrElse marks.Count = 0 Then Return EditAttempt.None
+                Return RemoveNoWrap(text, lineStart, line, marks)
+            End If
+            If marks IsNot Nothing AndAlso marks.Count > 0 Then Return EditAttempt.None
+            Dim cells As List(Of Cell) = SplitCells(line)
+            If column >= cells.Count Then Return EditAttempt.Refuse(UnreadableHeader)
+            Dim raw As String = line.Substring(cells(column).Start, cells(column).Length)
+            Dim content As String = raw.TrimEnd()
+            Dim inserted As String = If(EndsWithEscape(content), " " & NoWrapMark, NoWrapMark)
+            Return EditAttempt.Done(New TextEdit(lineStart + cells(column).Start + content.Length, "", inserted))
+        End Function
+
+        ''' <summary>見出しの行（line。ソースでは lineStart から）の中の印を、前の空白とともに消す 1 つの置き換え。</summary>
+        Private Shared Function RemoveNoWrap(text As String, lineStart As Integer, line As String, marks As IReadOnlyList(Of SourceSpan)) As EditAttempt
+            Dim lineEnd As Integer = lineStart + line.Length
+            Dim ranges As New List(Of KeyValuePair(Of Integer, Integer))()
+            For Each mark As SourceSpan In marks.OrderBy(Function(span) span.Start)
+                Dim start As Integer = mark.Start
+                Dim [end] As Integer = mark.End + 1
+                ' 印の位置が今のソースの見出しの行の中で、印の形をしているか（合わなければ何もしない）
+                If start < lineStart OrElse [end] > lineEnd OrElse Not NoWrapPattern.IsMatch(text.Substring(start, [end] - start)) Then Return EditAttempt.None
+                Dim from As Integer = start
+                While from > lineStart AndAlso (text(from - 1) = " "c OrElse text(from - 1) = vbTab)
+                    from -= 1
+                End While
+                ' 前の空白の前がエスケープしていない \ なら、印の後ろが空白のときだけ消す（\| などのエスケープにしない）
+                If from < start AndAlso EndsWithEscape(text.Substring(lineStart, from - lineStart)) AndAlso
+                    Not ([end] < lineEnd AndAlso (text([end]) = " "c OrElse text([end]) = vbTab)) Then from = start
+                If ranges.Count > 0 AndAlso from < ranges(ranges.Count - 1).Value Then from = ranges(ranges.Count - 1).Value
+                ranges.Add(New KeyValuePair(Of Integer, Integer)(from, [end]))
+            Next
+            Dim first As Integer = ranges(0).Key
+            Dim last As Integer = ranges(ranges.Count - 1).Value
+            Dim builder As New StringBuilder()
+            Dim position As Integer = first
+            For Each range As KeyValuePair(Of Integer, Integer) In ranges
+                builder.Append(text, position, range.Key - position)
+                position = range.Value
+            Next
+            Return EditAttempt.Done(New TextEdit(first, text.Substring(first, last - first), builder.ToString()))
+        End Function
+
+        ''' <summary>value が、エスケープしていない <c>\</c> で終わるか（終わりの <c>\</c> の並びが奇数）。</summary>
+        Private Shared Function EndsWithEscape(value As String) As Boolean
+            Dim count As Integer = 0
+            For i As Integer = value.Length - 1 To 0 Step -1
+                If value(i) <> "\"c Then Exit For
+                count += 1
+            Next
+            Return count Mod 2 = 1
         End Function
 
         ''' <summary>行のセルの数（行頭の印・前後の <c>|</c> を除き、エスケープしていない <c>|</c> で分けた数。M4-119）。</summary>

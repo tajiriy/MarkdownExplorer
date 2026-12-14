@@ -86,6 +86,9 @@ Partial Class ViewerForm
         Me.EditDeleteItem = New System.Windows.Forms.ToolStripMenuItem()
         Me.EditDeleteRowItem = New System.Windows.Forms.ToolStripMenuItem()
         Me.EditDeleteLineItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.EditMenuSeparator5 = New System.Windows.Forms.ToolStripSeparator()
+        Me.EditLinkItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.EditUnlinkItem = New System.Windows.Forms.ToolStripMenuItem()
         Me.EditMenuSeparator3 = New System.Windows.Forms.ToolStripSeparator()
         Me.EditAddParagraphItem = New System.Windows.Forms.ToolStripMenuItem()
         Me.EditAddParagraphAboveItem = New System.Windows.Forms.ToolStripMenuItem()
@@ -110,6 +113,7 @@ Partial Class ViewerForm
         Me.EditAlignCenterItem = New System.Windows.Forms.ToolStripMenuItem()
         Me.EditAlignRightItem = New System.Windows.Forms.ToolStripMenuItem()
         Me.EditAlignNoneItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.EditNoWrapItem = New System.Windows.Forms.ToolStripMenuItem()
         Me.EditNumericItem = New System.Windows.Forms.ToolStripMenuItem()
         Me.EditMenuSeparator2 = New System.Windows.Forms.ToolStripSeparator()
         Me.EditSaveItem = New System.Windows.Forms.ToolStripMenuItem()
@@ -602,7 +606,7 @@ Partial Class ViewerForm
         'EditMenu
         '
         Me.EditMenu.AccessibleName = "編集のメニュー"
-        Me.EditMenu.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.EditUndoItem, Me.EditRedoItem, Me.EditMenuSeparator1, Me.EditDiagramItem, Me.EditSourceItem, Me.EditDeleteItem, Me.EditDeleteRowItem, Me.EditDeleteLineItem, Me.EditMenuSeparator3, Me.EditAddParagraphItem, Me.EditAddParagraphEndItem, Me.EditAddMarkdownItem, Me.EditAddMarkdownEndItem, Me.EditAddItemItem, Me.EditAddLineItem, Me.EditAddRowItem, Me.EditMenuSeparator4, Me.EditAlignItem, Me.EditNumericItem, Me.EditMenuSeparator2, Me.EditSaveItem, Me.EditLeaveItem})
+        Me.EditMenu.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.EditUndoItem, Me.EditRedoItem, Me.EditMenuSeparator1, Me.EditDiagramItem, Me.EditSourceItem, Me.EditDeleteItem, Me.EditDeleteRowItem, Me.EditDeleteLineItem, Me.EditMenuSeparator5, Me.EditLinkItem, Me.EditUnlinkItem, Me.EditMenuSeparator3,Me.EditAddParagraphItem, Me.EditAddParagraphEndItem, Me.EditAddMarkdownItem, Me.EditAddMarkdownEndItem, Me.EditAddItemItem, Me.EditAddLineItem, Me.EditAddRowItem, Me.EditMenuSeparator4, Me.EditAlignItem, Me.EditNoWrapItem, Me.EditNumericItem, Me.EditMenuSeparator2, Me.EditSaveItem, Me.EditLeaveItem})
         Me.EditMenu.Name = "EditMenu"
         Me.EditMenu.Size = New System.Drawing.Size(221, 214)
         '
@@ -654,6 +658,24 @@ Partial Class ViewerForm
         Me.EditDeleteLineItem.Name = "EditDeleteLineItem"
         Me.EditDeleteLineItem.Size = New System.Drawing.Size(220, 22)
         Me.EditDeleteLineItem.Text = "行を削除(&W)"
+        '
+        'EditMenuSeparator5
+        '
+        Me.EditMenuSeparator5.Name = "EditMenuSeparator5"
+        Me.EditMenuSeparator5.Size = New System.Drawing.Size(217, 6)
+        '
+        'EditLinkItem
+        '
+        Me.EditLinkItem.Name = "EditLinkItem"
+        Me.EditLinkItem.ShortcutKeyDisplayString = "Ctrl+K"
+        Me.EditLinkItem.Size = New System.Drawing.Size(220, 22)
+        Me.EditLinkItem.Text = "リンクを設定(&H)..."
+        '
+        'EditUnlinkItem
+        '
+        Me.EditUnlinkItem.Name = "EditUnlinkItem"
+        Me.EditUnlinkItem.Size = New System.Drawing.Size(220, 22)
+        Me.EditUnlinkItem.Text = "リンクを外す(&X)"
         '
         'EditMenuSeparator3
         '
@@ -803,6 +825,12 @@ Partial Class ViewerForm
         Me.EditAlignNoneItem.Size = New System.Drawing.Size(220, 22)
         Me.EditAlignNoneItem.Text = "指定なし(&N)"
         '
+        'EditNoWrapItem
+        '
+        Me.EditNoWrapItem.Name = "EditNoWrapItem"
+        Me.EditNoWrapItem.Size = New System.Drawing.Size(220, 22)
+        Me.EditNoWrapItem.Text = "列を折り返さない(&N)"
+        '
         'EditNumericItem
         '
         Me.EditNumericItem.Name = "EditNumericItem"
@@ -935,6 +963,7 @@ Partial Class ViewerForm
     Friend WithEvents EditAlignCenterItem As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents EditAlignRightItem As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents EditAlignNoneItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents EditNoWrapItem As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents EditNumericItem As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents EditMenuSeparator2 As System.Windows.Forms.ToolStripSeparator
     Friend WithEvents EditSaveItem As System.Windows.Forms.ToolStripMenuItem
@@ -958,4 +987,7 @@ Partial Class ViewerForm
     Friend WithEvents EditAddRowAboveItem As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents EditAddRowBelowItem As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents EditMenuSeparator4 As System.Windows.Forms.ToolStripSeparator
+    Friend WithEvents EditMenuSeparator5 As System.Windows.Forms.ToolStripSeparator
+    Friend WithEvents EditLinkItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents EditUnlinkItem As System.Windows.Forms.ToolStripMenuItem
 End Class

@@ -41,6 +41,38 @@ Public Class MarkdownConverterTests
         StringAssert.Contains(html, "<td style=""text-align: right;"">1</td>")
     End Sub
 
+    ''' <summary>
+    ''' 見出しのセルに <c>&lt;!-- nowrap --&gt;</c> を書いた列は、すべての行のセルに cell-nowrap の class を付ける（02 §7.5。07 §1 の 439。M4-226）。
+    ''' 空白と大文字・小文字は問わない。コードの中・<c>\&lt;</c>・見出しでない行のコメント・ほかの言葉の入ったコメントは印にしない。
+    ''' </summary>
+    <TestMethod>
+    Public Sub MarksNoWrapColumns()
+        Dim source As String = "| 名前 | サーバ<!-- nowrap --> | 備考 |" & vbLf & "|---|:--|---|" & vbLf & "| a | srv-01.example.com | x |" & vbLf &
+            "| b | srv-02 |" & vbLf & "| c |"
+        Dim html As String = Converted(source)
+        StringAssert.Matches(html, New Regex("<th[^>]* class=""cell-nowrap""[^>]*>サーバ<!-- nowrap --></th>"))
+        StringAssert.Matches(html, New Regex("<td[^>]* class=""cell-nowrap""[^>]*>srv-01\.example\.com</td>"))
+        StringAssert.Matches(html, New Regex("<td[^>]* class=""cell-nowrap""[^>]*>srv-02</td>"))
+        ' 見出し・本文の 2 行と、セルが足りない行（Markdig が空のセルを足す）の 4 つ。ほかの列には付けない
+        Assert.AreEqual(4, Regex.Matches(html, "cell-nowrap").Count, html)
+        StringAssert.Contains(html, "<th>名前</th>")
+        StringAssert.Contains(html, "<td>x</td>")
+        ' 空白・大文字・小文字・ほかの書式の中
+        StringAssert.Contains(Converted("| a<!--NoWrap--> | **b**<!--   nowrap   --> |" & vbLf & "|---|---|" & vbLf & "| 1 | 2 |"), "<td class=""cell-nowrap"">2</td>")
+        Assert.AreEqual(4, Regex.Matches(Converted("| a<!--NoWrap--> | **b<!-- nowrap -->** |" & vbLf & "|---|---|" & vbLf & "| 1 | 2 |"), "cell-nowrap").Count)
+        ' 印にならないもの
+        For Each header As String In {"| a `<!-- nowrap -->` |", "| a \<!-- nowrap --> |", "| a <!-- nowrap x --> |", "| a <!-- no wrap --> |"}
+            Dim other As String = Converted(header & vbLf & "|---|" & vbLf & "| 1 |")
+            Assert.IsFalse(other.Contains("cell-nowrap"), header & " → " & other)
+        Next
+        Assert.IsFalse(Converted("| a |" & vbLf & "|---|" & vbLf & "| 1<!-- nowrap --> |").Contains("cell-nowrap"), "本文の行のコメントは印にしない")
+        ' 編集用の変換でも付け、サニタイズの後も class は残る（コメントは消える）
+        StringAssert.Contains(MarkdownConverter.Render(MarkdownConverter.Parse(source, forEditing:=True)), "class=""cell-nowrap""")
+        Dim safe As String = MarkdownConverter.ToSafeHtml(source, "C:\docs\a.md", allowExternalImages:=False)
+        StringAssert.Contains(safe, "cell-nowrap")
+        Assert.IsFalse(safe.Contains("<!--"), safe)
+    End Sub
+
     ''' <summary>GFM のタスクリスト・取り消し線・自動リンク。</summary>
     <TestMethod>
     Public Sub ConvertsGfmExtensions()

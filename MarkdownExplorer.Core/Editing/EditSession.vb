@@ -212,7 +212,17 @@ Namespace Editing
                         Exit For
                     End If
                 Next
-                written = InlineEscaper.Write(pageText, regionStart, regionEnd, needs, run.AtContentStart, run.AtContentEnd)
+                ' 表のセルの中身の終わりの改行と空白は書かない（打った所の前にある改行も、ランの終わりに残るなら書き直す範囲に含めて除く。セルの
+                ' 終わりで Shift+Enter を押して打った文字を消したとき、前の改行を <br> のまま残さない。M4-229）。後ろに見えない印（<!-- nowrap --> など）
+                ' だけがあるときは、終わりの改行だけを除く（印の前の空白は、ソースのまま残す。M4-232）
+                If run.InTable AndAlso run.AtCellEnd AndAlso regionEnd = pageText.Length Then
+                    While regionStart > 0 AndAlso If(run.AtContentEnd, Char.IsWhiteSpace(pageText(regionStart - 1)), pageText(regionStart - 1) = vbLf)
+                        regionStart -= 1
+                    End While
+                End If
+                ' 表のセルの文字のランの改行は <br> にする（M4-228）
+                written = InlineEscaper.Write(pageText, regionStart, regionEnd, needs, run.AtContentStart, run.AtContentEnd, lineBreaks:=run.InTable,
+                                              trimEndBreaks:=run.InTable AndAlso run.AtCellEnd)
             End If
             Dim oldStart As Integer = regionStart
             Dim oldEnd As Integer = old.Length - (pageText.Length - regionEnd)
@@ -358,6 +368,50 @@ Namespace Editing
         Public Function SetColumnAlignment(token As String, tableIndex As Integer, column As Integer, alignment As ColumnAlignment) As Boolean
             If Not ValidBlock(token, tableIndex) Then Return False
             Return ApplyIfAny(TableAlignment.SetAlignment(_text, _map.Blocks(tableIndex), column, alignment))
+        End Function
+
+        ''' <summary>
+        ''' 表の列（0 から）を折り返さない印を付ける・外す（<see cref="TableAlignment.SetNoWrap"/>。02 §7.7。M4-227）。目印・番号が合わない・すでにその
+        ''' 状態なら何もしない。
+        ''' </summary>
+        Public Function SetColumnNoWrap(token As String, tableIndex As Integer, column As Integer, noWrap As Boolean) As EditAttempt
+            If Not ValidBlock(token, tableIndex) Then Return EditAttempt.None
+            Return ApplyAttempt(TableAlignment.SetNoWrap(_text, _map.Blocks(tableIndex), column, noWrap))
+        End Function
+
+        ' ---- リンク（M4-230。02 §7.7 の「リンクを設定する」） ----
+
+        ''' <summary>
+        ''' リンクのダイアログを出すか（<see cref="LinkEditing.Target"/>。runIndex が -1 ならランの外）。目印が合わなければ Nothing（呼び出し側が、描き直した
+        ''' わけを出す）。
+        ''' </summary>
+        Public Function LinkTargetOf(token As String, runIndex As Integer, start As Integer, [end] As Integer, selecting As Boolean) As EditLinkTarget
+            If _map Is Nothing OrElse Not String.Equals(token, _map.Token, StringComparison.Ordinal) Then Return Nothing
+            Return LinkEditing.Target(_map, runIndex, start, [end], selecting)
+        End Function
+
+        ''' <summary>
+        ''' リンクを設定する（ダイアログの OK）。ランがリンクの中ならリンク先を替え（空なら外す）、そうでなければ、ランの見えている位置 start〜end の文字を
+        ''' リンクにする（空なら何もしない）。目印・番号が合わなければ何もしない。
+        ''' </summary>
+        Public Function SetLink(token As String, runIndex As Integer, start As Integer, [end] As Integer, url As String) As EditAttempt
+            Dim run As EditRun = RunOf(token, runIndex)
+            If run Is Nothing Then Return EditAttempt.None
+            If run.Link IsNot Nothing Then Return ApplyAttempt(LinkEditing.Change(_text, run, url))
+            Return ApplyAttempt(LinkEditing.Wrap(_text, run, start, [end], url))
+        End Function
+
+        ''' <summary>ランを含むリンクを外して、文字だけを残す。目印・番号が合わなければ何もしない。</summary>
+        Public Function RemoveLink(token As String, runIndex As Integer) As EditAttempt
+            Dim run As EditRun = RunOf(token, runIndex)
+            If run Is Nothing Then Return EditAttempt.None
+            Return ApplyAttempt(LinkEditing.Unwrap(_text, run))
+        End Function
+
+        ''' <summary>目印が今のもので、ランの番号が範囲の中なら、そのラン。</summary>
+        Private Function RunOf(token As String, runIndex As Integer) As EditRun
+            If _map Is Nothing OrElse Not String.Equals(token, _map.Token, StringComparison.Ordinal) OrElse runIndex < 0 OrElse runIndex >= _map.Runs.Count Then Return Nothing
+            Return _map.Runs(runIndex)
         End Function
 
         ''' <summary>表の数値の列をすべて右寄せにする（数値の列がなければ False）。</summary>

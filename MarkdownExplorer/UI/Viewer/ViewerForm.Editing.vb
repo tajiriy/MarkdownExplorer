@@ -104,6 +104,13 @@ Partial Public Class ViewerForm
     ''' <summary>メニューを出した後に描き直したので、操作をやめた。</summary>
     Private Const StaleMenuText As String = "本文を描き直したので、操作をやめました（もう一度、右クリックしてください）"
 
+    ''' <summary>リンクのダイアログを出している間に描き直したので、リンクを設定しなかった（02 §7.7。M4-231）。</summary>
+    Private Const StaleLinkText As String = "ダイアログを出している間に本文を描き直したので、リンクを設定しませんでした（もう一度操作してください）"
+
+    ''' <summary>右クリックメニューのリンクの項目の名前（リンクの文字の上では「リンクを編集...」。03 §2.3。M4-231）。</summary>
+    Private Const SetLinkText As String = "リンクを設定(&H)..."
+    Private Const EditLinkText As String = "リンクを編集(&H)..."
+
     ''' <summary>編集の本文の表示の時間の記録の頭（ログで、閲覧モードの表示と見分ける）。</summary>
     Private Const EditTimingLabel As String = "編集の本文 "
     Private Const SavedText As String = "保存しました"
@@ -147,6 +154,7 @@ Partial Public Class ViewerForm
         _page.EditRunReceived = AddressOf OnEditRun
         _page.EditStateReceived = AddressOf OnEditState
         _page.EditMenuRequested = AddressOf EditMenuLater
+        _page.EditLinkRequested = AddressOf EditLinkLater
         _page.EditSourceCommitted = AddressOf OnEditSourceCommitted
         _page.EditInsertCommitted = AddressOf OnEditInsertCommitted
         _page.EditInsertLimited = AddressOf OnEditInsertLimited
@@ -803,6 +811,13 @@ Partial Public Class ViewerForm
         EditDeleteRowItem.Visible = inTable AndAlso menu.Row >= 1
         ' 段落の中の行の削除は 2 行以上の段落だけ（1 行の段落は「段落を削除」と同じ。02 §7.7）
         EditDeleteLineItem.Visible = Not inTable AndAlso paragraph IsNot Nothing AndAlso paragraph.LineCount >= 2
+        ' リンク（ランの上で出す。リンクの中でない行の中のコードでは出さない。リンクの文字の上では「リンクを編集...」にして「リンクを外す」も出す。M4-231）
+        Dim selection As PageEditSelection = menu.Selection
+        Dim run As EditRun = If(map IsNot Nothing AndAlso selection.Run >= 0 AndAlso selection.Run < map.Runs.Count, map.Runs(selection.Run), Nothing)
+        Dim inLink As Boolean = run IsNot Nothing AndAlso run.Link IsNot Nothing
+        EditLinkItem.Visible = run IsNot Nothing AndAlso (inLink OrElse run.Kind <> EditRunKind.Code)
+        EditLinkItem.Text = If(inLink, EditLinkText, SetLinkText)
+        EditUnlinkItem.Visible = inLink
         ' 足す項目（02 §7.7 の表、03 §2.3。M4-125）。段落は文書の直下のブロックの上・下に（入れ物なら名前に種類を付ける）、対象がなければ最後に
         Dim insert As InsertMenu = If(map Is Nothing, Nothing, InsertMenu.For(map, If(block Is Nothing, -1, block.Index)))
         ' Markdown を追加は、段落を追加と同じ所・同じ名前（M4-127）
@@ -829,6 +844,9 @@ Partial Public Class ViewerForm
         EditAddRowItem.Visible = inTable AndAlso menu.Row >= 0
         EditAddRowAboveItem.Visible = menu.Row >= 1
         EditAlignItem.Visible = inTable AndAlso menu.Column >= 0
+        ' 列を折り返さない（見出しのセルに印があれば、印を付けて出す。M4-227）
+        EditNoWrapItem.Visible = inTable AndAlso menu.Column >= 0
+        EditNoWrapItem.Checked = EditNoWrapItem.Visible AndAlso TableAlignment.NoWrapColumns(table).Contains(menu.Column)
         EditNumericItem.Visible = inTable
         EditSaveItem.Enabled = session.IsDirty AndAlso _saveTask Is Nothing
         ArrangeEditMenuSeparators()
@@ -889,6 +907,81 @@ Partial Public Class ViewerForm
     Private Sub EditDeleteLineItem_Click(sender As Object, e As EventArgs) Handles EditDeleteLineItem.Click
         RunAttemptOperation(_menuTarget, Function(session, target) session.DeleteParagraphLine(target.Token, target.Paragraph, target.Line))
     End Sub
+
+    ' ---- リンク（02 §7.7 の「リンクを設定する」、03 §2.3。M4-231） ----
+
+    Private Sub EditLinkItem_Click(sender As Object, e As EventArgs) Handles EditLinkItem.Click
+        If _menuTarget IsNot Nothing Then StartLink(_menuTarget.Token, _menuTarget.Selection)
+    End Sub
+
+    Private Sub EditUnlinkItem_Click(sender As Object, e As EventArgs) Handles EditUnlinkItem.Click
+        RunAttemptOperation(_menuTarget, Function(session, target) session.RemoveLink(target.Token, target.Selection.Run))
+    End Sub
+
+    ''' <summary>本文の Ctrl+K（WebView2 のイベントの中ではダイアログを出さず、後に回す）。</summary>
+    Private Sub EditLinkLater(link As PageEditLink)
+        PostToUi(Sub() StartLink(link.Token, link.Selection))
+    End Sub
+
+    ''' <summary>
+    ''' リンクを設定する（右クリックの「リンクを設定...」「リンクを編集...」と Ctrl+K）。打った分の確かめを済ませてから、今の対応でランを確かめ（出さない
+    ''' ときは、わけをステータスバーに出す）、リンク先のダイアログを出す。OK なら、ダイアログを出している間に描き直していなければ、リンクを付ける・替える・外す。
+    ''' </summary>
+    Private Async Sub StartLink(token As String, selection As PageEditSelection)
+        Try
+            Dim session As EditSession = _edit
+            If session Is Nothing OrElse selection Is Nothing OrElse IsDisposed OrElse Not String.Equals(token, _editToken, StringComparison.Ordinal) Then Return
+            ' 入力欄（ソースの編集・図の編集・足す入力欄）を出している間は、ページが Ctrl+K を送らない。メニューからも、入力欄の確定を待たずには出さない
+            If _pageEditKind = PageEditStateKind.Source Then Return
+            If Not Await PrepareOperationAsync(session, token) Then Return
+            Dim target As EditLinkTarget = session.LinkTargetOf(token, selection.Run, selection.Start, selection.End, selection.Selecting)
+            If target Is Nothing Then
+                MessageLabel.Text = StaleMenuText
+                Return
+            End If
+            If target.Refusal IsNot Nothing Then
+                MessageLabel.Text = target.Refusal
+                Return
+            End If
+            Dim url As String
+            Using dialog As New LinkForm()
+                dialog.Prepare(target.Editing, target.Text, If(target.Editing, target.Url, ClipboardUrl()))
+                If dialog.ShowDialog(Me) <> DialogResult.OK Then Return
+                url = dialog.Url
+            End Using
+            If IsDisposed OrElse _edit IsNot session Then Return
+            ' ダイアログを出している間に描き直した（自動リロードなど）なら何もしない
+            If session.Map Is Nothing OrElse Not String.Equals(session.Map.Token, token, StringComparison.Ordinal) Then
+                MessageLabel.Text = StaleLinkText
+                Return
+            End If
+            ' 描き直しの時間の始点（OK を押した時点。01 §7.1）
+            Dim started As Long = Stopwatch.GetTimestamp()
+            Dim before As String = session.Text
+            Dim attempt As EditAttempt = session.SetLink(token, selection.Run, selection.Start, selection.End, url)
+            If attempt.Edit IsNot Nothing Then
+                AfterChange(before, started)
+            ElseIf attempt.Refusal IsNot Nothing Then
+                MessageLabel.Text = attempt.Refusal
+            End If
+        Catch ex As Exception
+            ' 想定外（記録して知らせる。Async Sub の外へ出さない）
+            AppServices.Log.Write(LogLevel.Error, "ビューワ: リンクを設定できなかった", ex)
+            If Not IsDisposed Then MessageLabel.Text = "リンクを設定できませんでした（ログを確認してください）"
+        End Try
+    End Sub
+
+    ''' <summary>クリップボードの文字が 1 行の URL なら、その URL（ダイアログの初めの値。02 §7.7）。なければ・読めなければ空。</summary>
+    Private Shared Function ClipboardUrl() As String
+        Try
+            If Not Clipboard.ContainsText() Then Return ""
+            Return LinkEditing.UrlFromClipboard(Clipboard.GetText())
+        Catch ex As ExternalException
+            ' ほかのアプリがクリップボードを開いたまま（想定内。空で出す）
+            AppServices.Log.Write(LogLevel.Warning, "ビューワ: リンク先の初めの値にクリップボードを読めなかった", ex)
+            Return ""
+        End Try
+    End Function
 
     Private Sub EditAddParagraphAboveItem_Click(sender As Object, e As EventArgs) Handles EditAddParagraphAboveItem.Click
         StartInsert(_menuTarget, PageInsertKind.Paragraph, below:=False)
@@ -1042,6 +1135,12 @@ Partial Public Class ViewerForm
 
     Private Sub AlignColumn(alignment As ColumnAlignment)
         RunBlockOperation(_menuTarget, Function(session, target) session.SetColumnAlignment(target.Token, target.Table, target.Column, alignment), Nothing)
+    End Sub
+
+    ''' <summary>列を折り返さない（印があれば外し、なければ付ける。02 §7.7。M4-227）。</summary>
+    Private Sub EditNoWrapItem_Click(sender As Object, e As EventArgs) Handles EditNoWrapItem.Click
+        Dim noWrap As Boolean = Not EditNoWrapItem.Checked
+        RunAttemptOperation(_menuTarget, Function(session, target) session.SetColumnNoWrap(target.Token, target.Table, target.Column, noWrap))
     End Sub
 
     Private Sub EditNumericItem_Click(sender As Object, e As EventArgs) Handles EditNumericItem.Click

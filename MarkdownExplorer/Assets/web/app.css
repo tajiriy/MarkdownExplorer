@@ -371,6 +371,12 @@ body {
   overflow-y: hidden;
 }
 
+/* 折り返さない列（02 §7.5。見出しのセルに <!-- nowrap --> を書いた列のセル。M4-226）。表が本文の幅に入らなければ、表を横にスクロールする
+   （github-markdown.css の表は overflow: auto）。<br> では改行する。PDF でも折り返さない */
+.markdown-body :is(td, th).cell-nowrap {
+  white-space: nowrap;
+}
+
 /* 数式の多い本文で、まだ描いていない数式（M3-00o）。近づいたときに描くので、それまで TeX の文字を見せない */
 .markdown-body .math-pending {
   color: transparent;
@@ -455,12 +461,18 @@ html.editing .markdown-body [contenteditable="true"]:hover {
   background-color: var(--edit-hover);
 }
 
-/* 直している間は、打った空白を NBSP にしないように pre-wrap にする（ランは改行を含まないので、見た目は変わらない） */
+/* 直している間は、打った空白を NBSP にしないように pre-wrap にする（ランは改行の文字を含まない〔表のセルの中の改行は <br>。M4-229〕ので、見た目は
+   変わらない） */
 html.editing .markdown-body [contenteditable="true"]:focus {
   outline: 1px solid var(--edit-focus);
   outline-offset: 1px;
   background-color: var(--edit-hover);
   white-space: pre-wrap;
+}
+
+/* 折り返さない列（M4-226）の中で直しているランは、打った空白を保ったまま折り返さない（pre-wrap のままだと、直し始めたときに列が狭まって折り返す） */
+html.editing .markdown-body :is(td, th).cell-nowrap [contenteditable="true"]:focus {
+  white-space: pre;
 }
 
 /* ソースの編集の入力欄（M4-53）。ブロックの表示の代わりに出す（等幅の字） */
@@ -596,6 +608,11 @@ html.editing .markdown-body td.edit-insert {
 
 html.editing .markdown-body td.edit-insert:empty::before {
   content: none;
+}
+
+/* 折り返さない列（M4-226）のセルの入力欄も折り返さない（確定した後の見た目と合わせる） */
+html.editing .markdown-body td.edit-insert.cell-nowrap {
+  white-space: pre;
 }
 
 html.editing .markdown-body tr.edit-insert-row:not(:has(> td:not(:empty))) > td.edit-insert:first-child::before {
