@@ -416,7 +416,8 @@ Partial Public Class ExplorerForm
                 Dim nodePath As String = DriveTreePath(node)
                 If nodePath Is Nothing Then Return
                 If String.Equals(nodePath, target, StringComparison.OrdinalIgnoreCase) Then Exit Do
-                Dim name As String = FolderPath.GetName(FolderPath.GetChildToward(nodePath, target))
+                ' 次に開く子の名前（GetChildToward は名前を返す。パスではないので GetName に渡さない。M4-216）
+                Dim name As String = FolderPath.GetChildToward(nodePath, target)
                 If name Is Nothing Then Return
                 ' 開く（畳んでいれば、開いたときと同じく読む）。読んでいる途中なら、読み終えるまで待つ
                 Dim opened As Boolean = Not node.IsExpanded

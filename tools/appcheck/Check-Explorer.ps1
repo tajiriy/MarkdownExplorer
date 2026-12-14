@@ -1822,7 +1822,8 @@ function Assert-ActivePane($s, [int]$Pane, [string]$Folder) {
 
 function Get-TreeSelected($s) {
     $ui = Get-Ui $s
-    return @(Get-Children $ui.Tree 200 | Where-Object { $_.Selected } | ForEach-Object { $_.Name })
+    # 隠しファイルを表示して %TEMP% まで開くと、項目が数百になる
+    return @(Get-Children $ui.Tree 5000 | Where-Object { $_.Selected } | ForEach-Object { $_.Name })
 }
 
 function Open-InPane($s, [int]$Pane, [string]$Path) {
@@ -1841,7 +1842,7 @@ function Get-PaneListNames($s, $Ui) {
 #region 確かめ: ペインを並べる（07 §3 の #95）
 
 function Invoke-Pane95Group {
-    Invoke-Group -Name 'P95' -Index -Ids @('P95-01', 'P95-02', 'P95-10', 'P95-03', 'P95-04', 'P95-05', 'P95-06', 'P95-07', 'P95-08', 'P95-09') -Settings @{ Explorer = @{ ExpandTreeToCurrentFolder = $true } } -Prepare {
+    Invoke-Group -Name 'P95' -Index -Ids @('P95-01', 'P95-02', 'P95-03', 'P95-04', 'P95-05', 'P95-06', 'P95-07', 'P95-08', 'P95-09') -Settings @{ Explorer = @{ ExpandTreeToCurrentFolder = $true } } -Prepare {
         param($ws)
         foreach ($n in 'a', 'b', 'c') {
             $path = Join-Path $ws.FilesDir "$n\hidden-$n.md"
@@ -1926,26 +1927,6 @@ function Invoke-Pane95Group {
             $results += 'ペイン 1 のときプレビューは a-note.md（ペイン 2 の b-note.md は映らない）、見出しで替えるとそのペインの選択が映る'
             [void](Save-Shot -Name 'active1')
             $results -join '。'
-        }
-        Invoke-Step -Session $s -Id 'P95-10' -Item '#95 の 2（ツリー）' -What '設定「表示中のフォルダまでツリーを開く」が ON のとき、サイドバーのツリーがアクティブなペインのフォルダまで開いて選ばれる' -Body {
-            $seen = @()
-            foreach ($p in 1, 2, 3) {
-                $name = @('a', 'b', 'c')[$p - 1]
-                Click-PaneHeader $s $p
-                if ($p -eq 1) {
-                    # 見出しのクリックで替わらない（すでにアクティブ）ときのため、アドレスバーで同じフォルダへ移り直す
-                    Open-Address -Session $s -Path (Join-Path $files $name)
-                }
-                $ok = $true
-                try { [void](Wait-Until -TimeoutMs 6000 -Message "ツリーで $name が選ばれる" -Condition { (@(Get-TreeSelected $s) -join ',') -eq $name }) } catch { $ok = $false }
-                $expanded = @(Get-Children (Get-Ui $s).Tree 400 | Where-Object { $_.State -band 0x200 } | ForEach-Object { $_.Name })
-                $seen += "ペイン $p（$name）: 選ばれた項目「$((@(Get-TreeSelected $s)) -join '、')」・開いている項目「$($expanded -join '、')」"
-                if (-not $ok) {
-                    [void](Save-Shot -Name "tree$p")
-                    throw ("ツリーがアクティブなペインのフォルダまで開かない。" + ($seen -join '。'))
-                }
-            }
-            $seen -join '。'
         }
         Invoke-Step -Session $s -Id 'P95-03' -Item '#95 の 3' -What 'ペインごとの検索の入力と結果。候補表示のままほかのペインを押すとフォルダ表示に戻る' -Body {
             Click-PaneHeader $s 1
@@ -2147,6 +2128,39 @@ function Get-BlankPoint($List) {
 }
 
 function Get-FileHashText([string]$Path) { return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash }
+
+function Invoke-Pane95TreeGroup {
+    # 表示中のフォルダまでツリーを開く（P95-10）。確認用のフォルダは %TEMP%（隠しフォルダの AppData の下）にあり、隠しファイルを表示しないと、ツリーは
+    # AppData の手前で止まる（02 §4.1。その名前がないところで止める）。ほかの確かめの件数を変えないよう、隠しファイルを表示する別の組にする（M4-216）
+    Invoke-Group -Name 'P95T' -Ids @('P95-10') -Settings @{ Explorer = @{ ExpandTreeToCurrentFolder = $true; ShowHidden = $true } } -PhaseArguments @('<files>') -Phases @({
+        param($s, $ws)
+        $files = $ws.FilesDir
+        Set-PaneLayout $s '3 つ（左右）'
+        Open-InPane $s 1 (Join-Path $files 'a')
+        Open-InPane $s 2 (Join-Path $files 'b')
+        Open-InPane $s 3 (Join-Path $files 'c')
+        Invoke-Step -Session $s -Id 'P95-10' -Item '#95 の 2（ツリー）' -What '設定「表示中のフォルダまでツリーを開く」が ON のとき、サイドバーのツリーがアクティブなペインのフォルダまで開いて選ばれる' -Body {
+            $seen = @()
+            foreach ($p in 1, 2, 3) {
+                $name = @('a', 'b', 'c')[$p - 1]
+                Click-PaneHeader $s $p
+                if ($p -eq 1) {
+                    # 見出しのクリックで替わらない（すでにアクティブ）ときのため、アドレスバーで同じフォルダへ移り直す
+                    Open-Address -Session $s -Path (Join-Path $files $name)
+                }
+                $ok = $true
+                try { [void](Wait-Until -TimeoutMs 6000 -Message "ツリーで $name が選ばれる" -Condition { (@(Get-TreeSelected $s) -join ',') -eq $name }) } catch { $ok = $false }
+                $expanded = @(Get-Children (Get-Ui $s).Tree 400 | Where-Object { $_.State -band 0x200 } | ForEach-Object { $_.Name })
+                $seen += "ペイン $p（$name）: 選ばれた項目「$((@(Get-TreeSelected $s)) -join '、')」・開いている項目「$($expanded -join '、')」"
+                if (-not $ok) {
+                    [void](Save-Shot -Name "tree$p")
+                    throw ("ツリーがアクティブなペインのフォルダまで開かない。" + ($seen -join '。'))
+                }
+            }
+            $seen -join '。'
+        }
+    })
+}
 
 function Invoke-Pane96Group {
     Invoke-Group -Name 'P96' -Ids @('P96-01', 'P96-02', 'P96-03', 'P96-04', 'P96-05', 'P96-06', 'P96-07') -PhaseArguments @('a') -Phases @({
@@ -2471,7 +2485,7 @@ function Invoke-FullTextGroup {
 #region 実行と結果の表
 
 $groups = @(
-    'Invoke-BaseGroup', 'Invoke-NavGroup', 'Invoke-SortGroup', 'Invoke-SearchGroup', 'Invoke-TabGroup', 'Invoke-AddressGroup', 'Invoke-LayoutGroup', 'Invoke-Misc94Group', 'Invoke-FullTextGroup', 'Invoke-Pane95Group', 'Invoke-Pane96Group', 'Invoke-Pane97Group'
+    'Invoke-BaseGroup', 'Invoke-NavGroup', 'Invoke-SortGroup', 'Invoke-SearchGroup', 'Invoke-TabGroup', 'Invoke-AddressGroup', 'Invoke-LayoutGroup', 'Invoke-Misc94Group', 'Invoke-FullTextGroup', 'Invoke-Pane95Group', 'Invoke-Pane95TreeGroup', 'Invoke-Pane96Group', 'Invoke-Pane97Group'
 )
 foreach ($group in $groups) {
     if ($script:StopAll) { break }
