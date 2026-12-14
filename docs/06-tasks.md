@@ -105,7 +105,7 @@ M4 からの、ユーザーの要望ごと（§7 の 1 つの節）に行う。2
 | M4-202 | 分割 2: タブ（`ExplorerTab`）・ペインの状態（`PaneTab`）・フォーカスの場所（`TabFocus`）を Core の `Tabs` へ移す。単体テスト（複製が元に響かない） | 同上 | M4-201 | 2026-12-14（型を移しただけ。アプリでの確かめは M4-201 と同じ） |
 | M4-203 | 分割 3: 履歴の規則（履歴の更新・古い検索結果の行を手放す・検索の条件の違い・表示を残すときの分かれ）を Core のメソッドにする。単体テスト | 同上 | M4-202 | 2026-12-14（`PaneTab` の `RecordNavigation`・`SaveView`・`KeepViewForForward`・`NeedsSearchAgain`、`TabSearchState.DiffersFrom`、`ExplorerTab.TrimSearchViews`。単体テスト 10 件。アプリでの確かめは M4-201 と同じ） |
 | M4-204 | 分割 4: ペインのクラス（`ExplorerPane`）を Friend にし、選択の処理（フォーカスのある項目・項目を選ぶ・一覧の位置の保存と復元）をペインのメソッドへ移す。名前から位置を引く処理を Core の `FolderContents` に足す。単体テスト | 同上 | M4-203 | 2026-12-14（ペインは入れ子の Private のまま、メソッドを足した〔Friend にしなくても、フォームから呼べる。下調べの案から変えた〕。`FocusedEntryName`・`FocusedSelectedIndex`・`SelectEntry`・`SelectEntries`・`CaptureListViewState`・`RestoreListViewState`。`FolderContents.IndexOf` と単体テスト 1 件） |
-| M4-205 | 分割 5: 並べ替え（見出し・矢印・並べ替えた後の出し直し）と行の高さを、ペインのメソッドへ移す | アプリで M4-199 のスクリプト | M4-204 | |
+| M4-205 | 分割 5: 並べ替え（見出し・矢印・並べ替えた後の出し直し）と行の高さを、ペインのメソッドへ移す | アプリで M4-199 のスクリプト | M4-204 | 2026-12-14（`ApplyRowSpacing`・`SortByHeader`・`UpdateSortArrow`・`ShowResorted`。見出しで向きを替える規則もペインへ。アプリでの確かめは M4-201 と同じ） |
 | M4-206 | 分割 6: アドレスバーを別のクラス（`AddressBarController`）にする その 1: パンくずの並べ方と「«」。イベントは `AddHandler` で受ける（M4-185a と同じ問題を避ける）。はみ出しの計算を Core に置き、単体テスト | 同上 | M4-205 | |
 | M4-207 | 分割 7: その 2: パンくずの ▸ のメニュー（取り消し・zip の中） | 同上。タスクのレビュー（非同期） | M4-206 | |
 | M4-208 | 分割 8: その 3: パンくずのドラッグ・クリック・中クリック | アプリで M4-199 のスクリプト | M4-207 | |

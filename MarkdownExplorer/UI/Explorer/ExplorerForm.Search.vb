@@ -849,7 +849,7 @@ Partial Public Class ExplorerForm
             pane.List.EndUpdate()
         End Try
         pane.List.Invalidate()
-        UpdateSortArrow(pane)
+        pane.UpdateSortArrow()
         ShowCount(pane, String.Format("{0:N0} 個の項目", pane.Contents.Entries.Count))
         ScheduleSelectionUpdate()
         If pane.FolderRefreshPending Then

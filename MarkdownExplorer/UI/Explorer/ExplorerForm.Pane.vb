@@ -295,6 +295,108 @@ Partial Public Class ExplorerForm
             If topIndex >= 0 Then List.TopItem = List.Items(topIndex)
         End Sub
 
+        ' ---- 並べ替えと行の高さ（M4-205 でフォームから移した） ----
+
+        ''' <summary>
+        ''' 一覧の行の間を空ける（M4-34・M4-34a）。spacing は空ける高さ（画素。サイドバーと同じだけ）。詳細表示の行の高さは、小さいアイコンのイメージリストの
+        ''' 絵の高さと文字の高さで決まるので、一覧には、行の高さにしたい高さの空白の絵のイメージリスト（ListRowSpacer）を貼り、名前の列のアイコンはフォームが
+        ''' 自分で縦の中央に描く（DrawEntryName・DrawResultName）。OS が決める行の高さは、絵が文字より高いかどうかで足し方が変わるので、アイコンの高さの絵で
+        ''' 既定の行の高さを読み、それに spacing を足した高さになるよう、絵の高さを読み直して合わせる。画面のフォント・DPI が変わったら呼び直す。イメージ
+        ''' リストはペインの一覧ごと（ペイン 2・3 の一覧にも、ペイン 1 のイメージリストの絵の高さを当てていて、行が空かなかった。M4-185b）。
+        ''' </summary>
+        Friend Sub ApplyRowSpacing(spacing As Integer)
+            If ListRows Is Nothing Then ListRows = New ListRowSpacer(List.SmallImageList)
+            Dim iconSize As Size = SystemInformation.SmallIconSize
+            Dim key As String = iconSize.ToString() & "/" & List.Font.Height.ToString(Globalization.CultureInfo.InvariantCulture)
+            If key = ListIconKey Then Return
+            ListIconKey = key
+            ListRows.Reset(iconSize.Width, iconSize.Height)
+            Dim natural As Integer = ListRowSpacer.RowHeight(List)
+            Dim height As Integer = Math.Max(iconSize.Height, List.Font.Height) + spacing
+            ListRows.Reset(iconSize.Width, height)
+            If natural > 0 Then
+                Dim actual As Integer = ListRowSpacer.RowHeight(List)
+                Dim target As Integer = natural + spacing
+                If actual > 0 AndAlso actual <> target Then ListRows.Reset(iconSize.Width, height + target - actual)
+            End If
+            List.Invalidate()
+        End Sub
+
+        ''' <summary>
+        ''' 列の見出し header で並べ替える状態にする（M1-13）。同じ列なら向きを変える。別の列は昇順から（更新日時だけは、新しいものを探すことが多いので新しい
+        ''' 順から）。見出しの矢印も合わせる。並べ直すのは呼ぶ側。
+        ''' </summary>
+        Friend Sub SortByHeader(header As ColumnHeader)
+            Dim column As SortColumn = SortColumnOf(header)
+            If column = SortBy Then
+                SortDescending = Not SortDescending
+            Else
+                SortBy = column
+                SortDescending = column = SortColumn.Modified
+            End If
+            UpdateSortArrow()
+        End Sub
+
+        ''' <summary>見出しの矢印を、今の並べ替えの列と向きに合わせる。</summary>
+        Friend Sub UpdateSortArrow()
+            ListViewSortArrow.Apply(List, HeaderOf(SortBy), SortDescending)
+        End Sub
+
+        Private Function SortColumnOf(header As ColumnHeader) As SortColumn
+            If header Is ModifiedColumn Then Return SortColumn.Modified
+            If header Is TypeColumn Then Return SortColumn.Type
+            If header Is SizeColumn Then Return SortColumn.Size
+            Return SortColumn.Name
+        End Function
+
+        Private Function HeaderOf(column As SortColumn) As ColumnHeader
+            Select Case column
+                Case SortColumn.Modified
+                    Return ModifiedColumn
+                Case SortColumn.Type
+                    Return TypeColumn
+                Case SortColumn.Size
+                    Return SizeColumn
+                Case Else
+                    Return NameColumn
+            End Select
+        End Function
+
+        ''' <summary>並べ替えた一覧 sorted を出す（元は contents。フォームの ResortCurrent の続き。選択とフォーカスは同じ項目に残す）。</summary>
+        Friend Sub ShowResorted(contents As FolderContents, sorted As FolderContents)
+            Dim selected As New List(Of FileEntry)()
+            For Each index As Integer In List.SelectedIndices
+                selected.Add(contents.Entries(index))
+            Next
+            Dim focusedItem As ListViewItem = List.FocusedItem
+            Dim focused As FileEntry = If(focusedItem IsNot Nothing, contents.Entries(focusedItem.Index), Nothing)
+            Me.Contents = sorted
+            Dim positions As New Dictionary(Of FileEntry, Integer)(sorted.Entries.Count)
+            For index As Integer = 0 To sorted.Entries.Count - 1
+                positions(sorted.Entries(index)) = index
+            Next
+            List.BeginUpdate()
+            Try
+                If selected.Count > 0 AndAlso selected.Count = sorted.Entries.Count Then
+                    ' すべて選んでいたら、1 回で選び直す（10 万件で 1 件ずつ送って固まらないように。M1-98）
+                    NativeMethods.SetListViewSelection(List.Handle, -1, True)
+                Else
+                    List.SelectedIndices.Clear()
+                    For Each entry As FileEntry In selected
+                        List.SelectedIndices.Add(positions(entry))
+                    Next
+                End If
+                If focused IsNot Nothing Then
+                    Dim focusedIndex As Integer = positions(focused)
+                    List.Items(focusedIndex).Focused = True
+                    List.EnsureVisible(focusedIndex)
+                End If
+            Finally
+                List.EndUpdate()
+            End Try
+            List.Invalidate()
+        End Sub
+
     End Class
 
     ''' <summary>読み直しの前の一覧の状態（選ばれていた項目の名前、フォーカスのある項目、一番上に見えていた項目。<see cref="ExplorerPane.CaptureListViewState"/>）。</summary>

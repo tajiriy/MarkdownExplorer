@@ -162,11 +162,11 @@ Public Class ExplorerForm
         ' システムのイメージリストを、ドライブなどのアイコンを問い合わせる前に用意しておく（ShellIcons.SmallImageList の説明。M4-34a）
         ShellIcons.SmallImageList()
         For Each pane As ExplorerPane In _panes
-            ApplyListRowSpacing(pane)
+            pane.ApplyRowSpacing(LogicalToDeviceUnits(RowSpacing))
         Next
         _fileIconLoader = New PerFileIconLoader(AddressOf FileIconLoaded)
         For Each pane As ExplorerPane In _panes
-            UpdateSortArrow(pane)
+            pane.UpdateSortArrow()
         Next
         ' デザイナの列の幅と分割の位置は 96 DPI での値。フォームの自動拡大（AutoScaleMode.Dpi）はこれらを広げないので、ここで合わせる（列はペインごと。M4-171）
         For Each pane As ExplorerPane In _panes
@@ -290,7 +290,7 @@ Public Class ExplorerForm
             ' 行の間（M4-34。文字の高さが変わっていれば測り直す）
             TreeViewStyle.SetRowSpacing(SidebarTree, LogicalToDeviceUnits(RowSpacing))
             For Each pane As ExplorerPane In _panes
-                ApplyListRowSpacing(pane)
+                pane.ApplyRowSpacing(LogicalToDeviceUnits(RowSpacing))
             Next
         Finally
             _applyingDpiLayout = False
@@ -461,32 +461,6 @@ Public Class ExplorerForm
     ''' <summary>サイドバー・一覧の行の間に足す高さ（96 DPI での値。行を少し空ける。03 §4。M4-34）。</summary>
     Private Const RowSpacing As Integer = 4
 
-    ''' <summary>
-    ''' 一覧の行の間を空ける（M4-34・M4-34a）。詳細表示の行の高さは、小さいアイコンのイメージリストの絵の高さと文字の高さで決まるので、一覧には、
-    ''' 行の高さにしたい高さの空白の絵のイメージリスト（<see cref="ListRowSpacer"/>）を貼り、名前の列のアイコンは自分で縦の中央に描く
-    ''' （<see cref="DrawEntryName"/>・<see cref="DrawResultName"/>）。OS が決める行の高さは、絵が文字より高いかどうかで足し方が変わるので、
-    ''' アイコンの高さの絵で既定の行の高さを読み、それに <see cref="RowSpacing"/> を足した高さになるよう、絵の高さを読み直して合わせる
-    ''' （サイドバーと同じだけ空ける）。画面のフォント・DPI が変わったら呼び直す。イメージリストはペインの一覧ごと（ペイン 2・3 の一覧にも、ペイン 1 の
-    ''' イメージリストの絵の高さを当てていて、行が空かなかった。M4-185b）。
-    ''' </summary>
-    Private Sub ApplyListRowSpacing(pane As ExplorerPane)
-        If pane.ListRows Is Nothing Then pane.ListRows = New ListRowSpacer(pane.List.SmallImageList)
-        Dim iconSize As Size = SystemInformation.SmallIconSize
-        Dim key As String = iconSize.ToString() & "/" & pane.List.Font.Height.ToString(Globalization.CultureInfo.InvariantCulture)
-        If key = pane.ListIconKey Then Return
-        pane.ListIconKey = key
-        pane.ListRows.Reset(iconSize.Width, iconSize.Height)
-        Dim natural As Integer = ListRowSpacer.RowHeight(pane.List)
-        Dim height As Integer = Math.Max(iconSize.Height, pane.List.Font.Height) + LogicalToDeviceUnits(RowSpacing)
-        pane.ListRows.Reset(iconSize.Width, height)
-        If natural > 0 Then
-            Dim actual As Integer = ListRowSpacer.RowHeight(pane.List)
-            Dim target As Integer = natural + LogicalToDeviceUnits(RowSpacing)
-            If actual > 0 AndAlso actual <> target Then pane.ListRows.Reset(iconSize.Width, height + target - actual)
-        End If
-        pane.List.Invalidate()
-    End Sub
-
     ''' <summary>一覧の項目の、システムのイメージリストのアイコンの番号（項目の Tag に持つ。なければ -1。M4-34a）。</summary>
     Private Shared Function SystemIconIndexOf(item As ListViewItem) As Integer
         Return If(TypeOf item.Tag Is Integer, CInt(item.Tag), -1)
@@ -498,7 +472,7 @@ Public Class ExplorerForm
         BeginInvoke(New MethodInvoker(
             Sub()
                 If IsDisposed Then Return
-                ApplyListRowSpacing(pane)
+                pane.ApplyRowSpacing(LogicalToDeviceUnits(RowSpacing))
             End Sub))
     End Sub
 
@@ -2099,39 +2073,8 @@ Public Class ExplorerForm
             SortResultsBy(ActivePane.List.Columns(e.Column))
             Return
         End If
-        Dim column As SortColumn = SortColumnOf(ActivePane.List.Columns(e.Column))
-        If column = ActivePane.SortBy Then
-            ActivePane.SortDescending = Not ActivePane.SortDescending
-        Else
-            ActivePane.SortBy = column
-            ActivePane.SortDescending = column = SortColumn.Modified
-        End If
-        UpdateSortArrow(ActivePane)
+        ActivePane.SortByHeader(ActivePane.List.Columns(e.Column))
         ResortCurrent(ActivePane)
-    End Sub
-
-    Private Function SortColumnOf(header As ColumnHeader) As SortColumn
-        If header Is ActivePane.ModifiedColumn Then Return SortColumn.Modified
-        If header Is ActivePane.TypeColumn Then Return SortColumn.Type
-        If header Is ActivePane.SizeColumn Then Return SortColumn.Size
-        Return SortColumn.Name
-    End Function
-
-    Private Function HeaderOf(pane As ExplorerPane, column As SortColumn) As ColumnHeader
-        Select Case column
-            Case SortColumn.Modified
-                Return pane.ModifiedColumn
-            Case SortColumn.Type
-                Return pane.TypeColumn
-            Case SortColumn.Size
-                Return pane.SizeColumn
-            Case Else
-                Return pane.NameColumn
-        End Select
-    End Function
-
-    Private Sub UpdateSortArrow(pane As ExplorerPane)
-        ListViewSortArrow.Apply(pane.List, HeaderOf(pane, pane.SortBy), pane.SortDescending)
     End Sub
 
     ''' <summary>
@@ -2173,42 +2116,7 @@ Public Class ExplorerForm
         End Try
         ' 並べ替えている間に、別の並べ替えやフォルダの移動、検索結果への切り替えがあったら捨てる
         If version <> pane.SortVersion OrElse contents IsNot pane.Contents OrElse pane.IsShowingResults Then Return
-        ShowResorted(pane, contents, sorted)
-    End Sub
-
-    ''' <summary>並べ替えた一覧をペイン pane に出す（<see cref="ResortCurrent"/> の続き。選択とフォーカスは同じ項目に残す）。</summary>
-    Private Sub ShowResorted(pane As ExplorerPane, contents As FolderContents, sorted As FolderContents)
-        Dim selected As New List(Of FileEntry)()
-        For Each index As Integer In pane.List.SelectedIndices
-            selected.Add(contents.Entries(index))
-        Next
-        Dim focusedItem As ListViewItem = pane.List.FocusedItem
-        Dim focused As FileEntry = If(focusedItem IsNot Nothing, contents.Entries(focusedItem.Index), Nothing)
-        pane.Contents = sorted
-        Dim positions As New Dictionary(Of FileEntry, Integer)(sorted.Entries.Count)
-        For index As Integer = 0 To sorted.Entries.Count - 1
-            positions(sorted.Entries(index)) = index
-        Next
-        pane.List.BeginUpdate()
-        Try
-            If selected.Count > 0 AndAlso selected.Count = sorted.Entries.Count Then
-                ' すべて選んでいたら、1 回で選び直す（10 万件で 1 件ずつ送って固まらないように。M1-98）
-                NativeMethods.SetListViewSelection(pane.List.Handle, -1, True)
-            Else
-                pane.List.SelectedIndices.Clear()
-                For Each entry As FileEntry In selected
-                    pane.List.SelectedIndices.Add(positions(entry))
-                Next
-            End If
-            If focused IsNot Nothing Then
-                Dim focusedIndex As Integer = positions(focused)
-                pane.List.Items(focusedIndex).Focused = True
-                pane.List.EnsureVisible(focusedIndex)
-            End If
-        Finally
-            pane.List.EndUpdate()
-        End Try
-        pane.List.Invalidate()
+        pane.ShowResorted(contents, sorted)
     End Sub
 
     ''' <summary>
@@ -2428,11 +2336,11 @@ Public Class ExplorerForm
     Private Sub ListHandleCreated(pane As ExplorerPane)
         ' 行の高さは OS から読んで合わせるので、ハンドルができ直したら測り直す（M4-34）
         pane.ListIconKey = Nothing
-        ApplyListRowSpacing(pane)
+        pane.ApplyRowSpacing(LogicalToDeviceUnits(RowSpacing))
         If pane.IsShowingResults Then
             UpdateResultSortArrow(pane)
         Else
-            UpdateSortArrow(pane)
+            pane.UpdateSortArrow()
         End If
     End Sub
 
