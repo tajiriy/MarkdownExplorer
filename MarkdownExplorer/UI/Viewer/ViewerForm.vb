@@ -173,6 +173,9 @@ Public Class ViewerForm
         ApplyDpiLayout()
         ' ファイルパネルのツリーを標準エクスプローラの見た目にする（字下げは ApplyDpiLayout で合わせる。03 §4、M4-09）
         TreeViewStyle.Apply(FileTree)
+        ' ファイルパネル・目次の項目のヒント（パス・見出し）が消えずに残らないようにする（エクスプローラのサイドバーと同じ。M4-232a）
+        _fileTips = New TreeToolTipGuard(FileTree, Me)
+        _tocTips = New TreeToolTipGuard(TocTree, Me)
         ShowStatus(ViewerStatus.Empty)
         CreateReloadWatcher()
         _webViewGuide = New WebViewGuide(ViewerGuidePanel, ViewerView, ViewerRuntimeLabel, ViewerRuntimeLink, ViewerFailedLabel, ViewerStoppedLabel,
@@ -737,6 +740,8 @@ Public Class ViewerForm
     ''' 目次パネルに、文書の見出し（H1〜H4）を階層で出す（02 §7.2。M2-41。段が飛んでいても、手前の浅い見出しの下に置く）。items が Nothing なら空にする。
     ''' </summary>
     Private Sub ShowOutline(items As IReadOnlyList(Of OutlineItem))
+        ' 項目を作り直す前に、ヒントを消す（ヒントを出していた項目がなくなっても、ヒントの窓は残るため。M4-232a）
+        _tocTips?.Hide()
         TocTree.BeginUpdate()
         Try
             TocTree.Nodes.Clear()
@@ -1943,6 +1948,8 @@ Public Class ViewerForm
         _revealPending = Not FolderViewActive
         _panelSyncedMoves = _panelUserMoves
         _panelVersion += 1
+        ' 項目を作り直す前に、ヒントを消す（M4-232a）
+        _fileTips?.Hide()
         FileTree.BeginUpdate()
         Try
             FileTree.Nodes.Clear()
@@ -2450,6 +2457,10 @@ Public Class ViewerForm
     ''' <summary>表示中の文書のフォルダの監視と、知らせのまとめ（Load で作る）。</summary>
     Private _reload As DocumentReloadWatcher
 
+    ''' <summary>ファイルパネル・目次の項目のヒントが消えずに残らないようにする見張り（Load で作る。M4-232a）。</summary>
+    Private _fileTips As TreeToolTipGuard
+    Private _tocTips As TreeToolTipGuard
+
     ''' <summary>ステータスバーに出している自動リロードの知らせ（削除された・表示できなかった。読み込めたら消す。出していなければ Nothing）。</summary>
     Private _reloadNotice As String
 
@@ -2612,6 +2623,8 @@ Public Class ViewerForm
         Dim service As IndexService = AppServices.Index
         If service IsNot Nothing Then RemoveHandler service.Loaded, AddressOf IndexService_Loaded
         If _reload IsNot Nothing Then _reload.Dispose()
+        If _fileTips IsNot Nothing Then _fileTips.Dispose()
+        If _tocTips IsNot Nothing Then _tocTips.Dispose()
     End Sub
 
     ''' <summary>DPI が変わった（拡大率の違うモニターへ移った）。WinForms がフォームを拡大した後で、分割の位置を合わせる。</summary>
