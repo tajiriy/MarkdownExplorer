@@ -829,6 +829,9 @@ Partial Public Class ViewerForm
         EditAddRowItem.Visible = inTable AndAlso menu.Row >= 0
         EditAddRowAboveItem.Visible = menu.Row >= 1
         EditAlignItem.Visible = inTable AndAlso menu.Column >= 0
+        ' 列を折り返さない（見出しのセルに印があれば、印を付けて出す。M4-227）
+        EditNoWrapItem.Visible = inTable AndAlso menu.Column >= 0
+        EditNoWrapItem.Checked = EditNoWrapItem.Visible AndAlso TableAlignment.NoWrapColumns(table).Contains(menu.Column)
         EditNumericItem.Visible = inTable
         EditSaveItem.Enabled = session.IsDirty AndAlso _saveTask Is Nothing
         ArrangeEditMenuSeparators()
@@ -1042,6 +1045,12 @@ Partial Public Class ViewerForm
 
     Private Sub AlignColumn(alignment As ColumnAlignment)
         RunBlockOperation(_menuTarget, Function(session, target) session.SetColumnAlignment(target.Token, target.Table, target.Column, alignment), Nothing)
+    End Sub
+
+    ''' <summary>列を折り返さない（印があれば外し、なければ付ける。02 §7.7。M4-227）。</summary>
+    Private Sub EditNoWrapItem_Click(sender As Object, e As EventArgs) Handles EditNoWrapItem.Click
+        Dim noWrap As Boolean = Not EditNoWrapItem.Checked
+        RunAttemptOperation(_menuTarget, Function(session, target) session.SetColumnNoWrap(target.Token, target.Table, target.Column, noWrap))
     End Sub
 
     Private Sub EditNumericItem_Click(sender As Object, e As EventArgs) Handles EditNumericItem.Click

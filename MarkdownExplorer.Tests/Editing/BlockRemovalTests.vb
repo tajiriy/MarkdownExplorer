@@ -109,6 +109,68 @@ Public Class BlockRemovalTests
         Assert.IsNull(TableAlignment.DeleteRow(source, table, 2))
     End Sub
 
+    ''' <summary>置き換え（Nothing は置き換えなし）を当てた文字。</summary>
+    Private Shared Function Applied(source As String, edit As TextEdit) As String
+        Assert.IsNotNull(edit)
+        Return source.Substring(0, edit.Start) & edit.Inserted & source.Substring(edit.Start + edit.Removed.Length)
+    End Function
+
+    ''' <summary>
+    ''' 列を折り返さない印の付け外し（02 §7.7。04 §7.4。M4-227）。見出しのセルの中身の後ろに空白なしで足し、外すときは前の空白ごと、同じセルの印を
+    ''' すべて消す。\ で終わるセルには空白を挟む（\&lt; にしない）。印は構文木で決める（コードの中は印でない）。見出しの行のセルが足りなければ断る。
+    ''' </summary>
+    <TestMethod>
+    Public Sub TogglesNoWrapColumns()
+        Dim source As String = Join("| 名前 | サーバ |", "|---|---|", "| a | srv-01 |")
+        Dim table As EditBlock = EditRendering.Check(source, Token).Blocks(0)
+        Assert.AreEqual(0, TableAlignment.NoWrapColumns(table).Count)
+        Dim added As String = Applied(source, TableAlignment.SetNoWrap(source, table, 1, True).Edit)
+        Assert.AreEqual(Join("| 名前 | サーバ<!-- nowrap --> |", "|---|---|", "| a | srv-01 |"), added)
+        Dim addedTable As EditBlock = EditRendering.Check(added, Token).Blocks(0)
+        CollectionAssert.AreEqual(New Integer() {1}, TableAlignment.NoWrapColumns(addedTable))
+        StringAssert.Contains(MarkdownExplorer.Core.Documents.MarkdownConverter.ToHtml(added), "cell-nowrap")
+        ' すでにその状態なら何もしない
+        Assert.IsNull(TableAlignment.SetNoWrap(added, addedTable, 1, True).Edit)
+        Assert.IsNull(TableAlignment.SetNoWrap(added, addedTable, 0, False).Edit)
+        ' 外す（前の空白ごと）
+        Assert.AreEqual(source, Applied(added, TableAlignment.SetNoWrap(added, addedTable, 1, False).Edit))
+        ' 同じセルの印はすべて消す（大文字・空白の違う形も）
+        Dim twice As String = Join("| 名前 | サーバ <!--NOWRAP--> x <!-- nowrap --> |", "|---|---|", "| a | srv-01 |")
+        Dim twiceTable As EditBlock = EditRendering.Check(twice, Token).Blocks(0)
+        CollectionAssert.AreEqual(New Integer() {1}, TableAlignment.NoWrapColumns(twiceTable))
+        Assert.AreEqual(Join("| 名前 | サーバ x |", "|---|---|", "| a | srv-01 |"), Applied(twice, TableAlignment.SetNoWrap(twice, twiceTable, 1, False).Edit))
+        ' \ で終わるセル（空白を挟んで足し、外すと元に戻る）
+        Dim escaped As String = Join("| C:\ | b |", "|---|---|", "| 1 | 2 |")
+        Dim escapedAdded As String = Applied(escaped, TableAlignment.SetNoWrap(escaped, EditRendering.Check(escaped, Token).Blocks(0), 0, True).Edit)
+        Assert.AreEqual(Join("| C:\ <!-- nowrap --> | b |", "|---|---|", "| 1 | 2 |"), escapedAdded)
+        Dim escapedTable As EditBlock = EditRendering.Check(escapedAdded, Token).Blocks(0)
+        CollectionAssert.AreEqual(New Integer() {0}, TableAlignment.NoWrapColumns(escapedTable))
+        Assert.AreEqual(escaped, Applied(escapedAdded, TableAlignment.SetNoWrap(escapedAdded, escapedTable, 0, False).Edit))
+        ' コードの中・\< の形は印でない（付けると印が足される）
+        Dim code As String = Join("| a `<!-- nowrap -->` | b \<!-- nowrap --> |", "|---|---|")
+        Assert.AreEqual(0, TableAlignment.NoWrapColumns(EditRendering.Check(code, Token).Blocks(0)).Count)
+        ' 引用の中の表・前後の | のない表・空の見出しのセル
+        Dim quoted As String = Join("> | a |", "> |---|", "> | 1 |")
+        Dim quotedTable As EditBlock = EditRendering.Check(quoted, Token).Blocks.First(Function(b) b.Kind = EditBlockKind.Table)
+        Assert.AreEqual(Join("> | a<!-- nowrap --> |", "> |---|", "> | 1 |"), Applied(quoted, TableAlignment.SetNoWrap(quoted, quotedTable, 0, True).Edit))
+        Dim bare As String = Join("a | b", "-|-", "1 | 2")
+        Assert.AreEqual(Join("a | b<!-- nowrap -->", "-|-", "1 | 2"), Applied(bare, TableAlignment.SetNoWrap(bare, EditRendering.Check(bare, Token).Blocks(0), 1, True).Edit))
+        Dim empty As String = Join("| a |  |", "|---|---|", "| 1 | 2 |")
+        Dim emptyAdded As String = Applied(empty, TableAlignment.SetNoWrap(empty, EditRendering.Check(empty, Token).Blocks(0), 1, True).Edit)
+        CollectionAssert.AreEqual(New Integer() {1}, TableAlignment.NoWrapColumns(EditRendering.Check(emptyAdded, Token).Blocks(0)), emptyAdded)
+        ' 見出しの行のセルが足りない列は断る
+        Dim refused As EditAttempt = TableAlignment.SetNoWrap(source, table, 5, True)
+        Assert.IsNull(refused.Edit)
+        Assert.IsNotNull(refused.Refusal)
+        ' 編集の状態から（1 回の変更。元に戻せる）
+        Dim session As New EditSession(source, MarkdownExplorer.Core.Documents.TextEncodingKind.Utf8, FileStamp.FromBytes(Text.Encoding.UTF8.GetBytes(source)))
+        session.SetMap(EditRendering.Check(source, Token))
+        Assert.IsNotNull(session.SetColumnNoWrap(Token, 0, 1, True).Edit)
+        Assert.AreEqual(added, session.Text)
+        Assert.IsTrue(session.IsDirty)
+        Assert.IsNull(session.SetColumnNoWrap("other000", 0, 1, False).Edit, "目印が違えば何もしない")
+    End Sub
+
     ''' <summary>列ごとの寄せ（表の行を足す入力欄の列。区切りの行のセルの数で、セルの多い行があっても増やさない。M4-126）。</summary>
     <TestMethod>
     Public Sub ReadsColumnAlignments()

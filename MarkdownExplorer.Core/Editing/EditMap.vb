@@ -36,10 +36,17 @@ Namespace Editing
     ''' <summary>表のソースの行（0 から数える。<see cref="EditBlock.Table"/>）。</summary>
     Public NotInheritable Class EditTable
 
-        Friend Sub New(headerLine As Integer, bodyLines As IReadOnlyList(Of Integer))
+        Friend Sub New(headerLine As Integer, bodyLines As IReadOnlyList(Of Integer), noWrapMarks As IReadOnlyList(Of IReadOnlyList(Of SourceSpan)))
             Me.HeaderLine = headerLine
             Me.BodyLines = bodyLines
+            Me.NoWrapMarks = noWrapMarks
         End Sub
+
+        ''' <summary>
+        ''' 見出しの行のセル（行の中の位置の順）ごとの、列を折り返さない印（<c>&lt;!-- nowrap --&gt;</c>）のソースの範囲（<see cref="MarkdownConverter.NoWrapMarks"/>。
+        ''' 変換が class を付けるのと同じ判定。02 §7.7 の「列を折り返さない」。M4-227）。
+        ''' </summary>
+        Friend ReadOnly Property NoWrapMarks As IReadOnlyList(Of IReadOnlyList(Of SourceSpan))
 
         ''' <summary>見出しの行。</summary>
         Public ReadOnly Property HeaderLine As Integer
@@ -823,7 +830,11 @@ Namespace Editing
                 End If
             Next
             If header < 0 OrElse Not TableAlignment.IsDelimiterRow(lines.LineText(header + 1)) Then Return Nothing
-            Return New EditTable(header, body)
+            Dim marks As New List(Of IReadOnlyList(Of SourceSpan))()
+            For Each column As List(Of HtmlInline) In MarkdownConverter.NoWrapMarks(table)
+                marks.Add(column.Select(Function(mark) mark.Span).ToList())
+            Next
+            Return New EditTable(header, body, marks)
         End Function
 
         ' ---- ラン ----

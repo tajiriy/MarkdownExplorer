@@ -360,6 +360,15 @@ Namespace Editing
             Return ApplyIfAny(TableAlignment.SetAlignment(_text, _map.Blocks(tableIndex), column, alignment))
         End Function
 
+        ''' <summary>
+        ''' 表の列（0 から）を折り返さない印を付ける・外す（<see cref="TableAlignment.SetNoWrap"/>。02 §7.7。M4-227）。目印・番号が合わない・すでにその
+        ''' 状態なら何もしない。
+        ''' </summary>
+        Public Function SetColumnNoWrap(token As String, tableIndex As Integer, column As Integer, noWrap As Boolean) As EditAttempt
+            If Not ValidBlock(token, tableIndex) Then Return EditAttempt.None
+            Return ApplyAttempt(TableAlignment.SetNoWrap(_text, _map.Blocks(tableIndex), column, noWrap))
+        End Function
+
         ''' <summary>表の数値の列をすべて右寄せにする（数値の列がなければ False）。</summary>
         Public Function RightAlignNumericColumns(token As String, tableIndex As Integer) As Boolean
             If Not ValidBlock(token, tableIndex) Then Return False
