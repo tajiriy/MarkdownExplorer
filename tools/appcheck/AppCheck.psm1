@@ -6,7 +6,9 @@
 .DESCRIPTION
     手順と注意は docs/08-app-checks.md にある。ここには、これまでの確認で効いたやり方を関数にしたものを置く。
     - 利用者の保存データ（%LOCALAPPDATA%\MarkdownExplorer）を書き換えない: Debug ビルドを、一時フォルダの保存先で起動し、
-      終わったら本物の保存先が変わっていないかを比べる。
+      その保存先の印をアプリが取ったかを確かめ、終わったら本物の保存先が変わっていないかを比べる。
+    - 利用者の MarkdownExplorer（Release）が起動していても確かめられる: Debug は単一インスタンスの見分けが違う（M4-197）。
+      同じ見分けのもの（ほかの確認の Debug など）が起動していれば止める。
     - アプリの外（ほかのアプリの窓、一時フォルダの外のファイル）に触れない: クリックの位置・キーを送る先・ファイルのダイアログのパスを確かめてから送る。
     - 後始末を必ずする: Invoke-AppCheck で囲むと、失敗してもアプリを閉じる（押したままのボタン・キーも離す）。
 
@@ -403,6 +405,59 @@ function Test-WorkspaceRemovable([string]$Path) {
     return (Test-Path -LiteralPath (Join-Path $full $script:WorkspaceMarker) -PathType Leaf)
 }
 
+function Get-SingleInstanceGuids {
+    # 単一インスタンスの見分け（04 §10。M4-197）。Debug ビルドだけ GUID が違うので、利用者の Release と並べて起動できる。
+    # GUID は AssemblyInfo.vb（正）から読む（道具に写さない。読めなければ止める）
+    $path = Join-Path $script:RepoRoot 'MarkdownExplorer\My Project\AssemblyInfo.vb'
+    $text = [IO.File]::ReadAllText($path)
+    $pattern = '#If DEBUG Then\s*<Assembly: Guid\("(?<debug>[0-9A-Fa-f-]{36})"\)>\s*#Else\s*<Assembly: Guid\("(?<release>[0-9A-Fa-f-]{36})"\)>\s*#End If'
+    $match = [regex]::Match($text, $pattern)
+    if (-not $match.Success) { throw "AssemblyInfo.vb から Debug と Release の GUID を読めない（M4-197 の書き方が変わった）: $path" }
+    return [pscustomobject]@{ Debug = $match.Groups['debug'].Value; Release = $match.Groups['release'].Value }
+}
+
+function Get-ExeIdentity([string]$Path) {
+    # exe のメタデータに入っている GUID の文字列で見分ける。Debug・Release（M4-197 より前の Debug も Release と同じ）・Unknown
+    $guids = Get-SingleInstanceGuids
+    $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($Path))
+    if ($text.IndexOf($guids.Debug, [StringComparison]::OrdinalIgnoreCase) -ge 0) { return 'Debug' }
+    if ($text.IndexOf($guids.Release, [StringComparison]::OrdinalIgnoreCase) -ge 0) { return 'Release' }
+    return 'Unknown'
+}
+
+function Get-OtherAppProcesses {
+    # この道具が起動したもの以外の MarkdownExplorer。exe を読めないものは Unknown（同じ見分けかもしれないとみなす）
+    $found = foreach ($process in @(Get-Process -Name MarkdownExplorer -ErrorAction SilentlyContinue)) {
+        if ($script:AppPids.Contains([uint32]$process.Id)) { continue }
+        $path = $null
+        try { $path = $process.Path } catch { $path = $null }
+        $identity = 'Unknown'
+        if ($path -and (Test-Path -LiteralPath $path)) {
+            try { $identity = Get-ExeIdentity $path } catch { $identity = 'Unknown' }
+        }
+        [pscustomobject]@{ Pid = [uint32]$process.Id; Path = $path; Identity = $identity }
+    }
+    return @($found)
+}
+
+function Get-DataLockName([string]$Root) {
+    # 本体の AppDataPaths.DataLockName と同じ作り方（保存先の根のパス〔末尾の区切りを除き大文字〕の SHA-256 の先頭 8 バイト）
+    $key = [IO.Path]::GetFullPath($Root).TrimEnd('\', '/').ToUpperInvariant()
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { $hash = $sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($key)) } finally { $sha.Dispose() }
+    return 'Local\MarkdownExplorer.Data.' + (($hash[0..7] | ForEach-Object { $_.ToString('x2') }) -join '')
+}
+
+function Test-DataLockHeld([string]$Root) {
+    # 保存先の印（名前付きミューテックス）があるか。アプリは起動の直後（窓を出す前）に、使う保存先の印を取る（04 §10）
+    $mutex = $null
+    if ([Threading.Mutex]::TryOpenExisting((Get-DataLockName $Root), [ref]$mutex)) {
+        $mutex.Dispose()
+        return $true
+    }
+    return $false
+}
+
 function Get-DataDirSnapshot([string]$Path) {
     if (-not (Test-Path -LiteralPath $Path)) { return @() }
     $prefix = $Path.Length
@@ -441,15 +496,27 @@ function Start-AppCheck {
         [string]$UpdateUrl,
         [int]$TimeoutSec = 30
     )
-    $running = @(Get-Process -Name MarkdownExplorer -ErrorAction SilentlyContinue)
-    if ($running.Count -gt 0) {
-        throw ('MarkdownExplorer が起動している（PID ' + (($running | ForEach-Object { $_.Id }) -join ', ') + '）。引数が起動中のアプリに渡るので確かめない。ユーザーに終了を頼む。')
-    }
     if (-not (Test-Path -LiteralPath $ExePath)) { throw "exe がない（先に .\build.ps1 を実行する）: $ExePath" }
     $exe = [IO.Path]::GetFullPath($ExePath)
     # Release は MDEXPLORER_DEBUG_DATA_DIR を読まず、本物の保存先を使う。名前は #If DEBUG の中にだけあるので、exe の中身で見分ける
     if ((Split-Path $exe -Leaf) -ne 'MarkdownExplorer.exe' -or -not [MdxAppCheck.Win32]::ContainsUtf16($exe, 'MDEXPLORER_DEBUG_DATA_DIR')) {
         throw "Debug ビルドの MarkdownExplorer.exe だけを使う（Release は本物の保存先を使う）: $exe"
+    }
+    # 単一インスタンスの見分けが同じ MarkdownExplorer が起動していると、引数がそちらに渡る。利用者の Release（と M4-197 より前の Debug）は
+    # 見分けが違うので、起動していても並べて確かめられる（M4-197・M4-198）
+    if ((Get-ExeIdentity $exe) -ne 'Debug') {
+        throw "Debug の単一インスタンスの見分け（M4-197）がない exe（Release と同じ見分けなので、利用者のアプリに引数が渡りうる）。.\build.ps1 でビルドし直す: $exe"
+    }
+    $others = @(Get-OtherAppProcesses)
+    $blocking = @($others | Where-Object { $_.Identity -ne 'Release' })
+    if ($blocking.Count -gt 0) {
+        throw ('同じ見分けの MarkdownExplorer（Debug のビルド、または exe を見分けられないもの）が起動している（' +
+               (($blocking | ForEach-Object { 'PID {0} {1} {2}' -f $_.Pid, $_.Identity, $_.Path }) -join '、') +
+               '）。引数がそちらに渡るので確かめない。ほかの確認が終わるのを待つか、ユーザーに終了を頼む。')
+    }
+    if ($others.Count -gt 0) {
+        Write-Host ('利用者の MarkdownExplorer が起動している（' + (($others | ForEach-Object { 'PID ' + $_.Pid }) -join '、') +
+                    '）。見分けが違うので並べて起動する。本物の保存先はそちらが書き換えるので、終わったときの比べは参考にとどまる')
     }
     if (-not (Test-WorkspaceRemovable $Workspace.WorkDir)) {
         throw "New-AppCheckWorkspace で作った確認用のフォルダを渡す: $($Workspace.WorkDir)"
@@ -490,12 +557,17 @@ function Start-AppCheck {
         ShotsDir     = $Workspace.ShotsDir
         LogsDir      = Join-Path $Workspace.DataDir 'logs'
         RealSnapshot = $snapshot
+        OtherApps    = $others
         MainWindow   = [IntPtr]::Zero
     }
     try {
         $main = Wait-AppWindow -Session $session -Title '*MarkdownExplorer*' -TimeoutSec $TimeoutSec
         $session.MainWindow = $main.Handle
         if ($main.Title -like 'はじめの設定*') { Write-Warning '初回セットアップが出た（settings.json の Indexing.SetupCompleted を見直す）' }
+        # 窓が出たときには、アプリは使う保存先の印を取っている（04 §10）。確認用の保存先の印がなければ、本物の保存先を使っているかもしれない
+        if (-not (Test-DataLockHeld $Workspace.DataDir)) {
+            throw "アプリが確認用の保存先（$($Workspace.DataDir)）の印を取っていない。本物の保存先を使っているかもしれないので止める"
+        }
     } catch {
         $boxes = @(Get-MessageBox -Session $session)
         if ($boxes.Count -gt 0) { Write-Warning ('起動中にダイアログが出ている: ' + $boxes[0].Title + ' / ' + $boxes[0].Text) }
@@ -509,6 +581,8 @@ function Stop-AppCheck {
     <#
     .SYNOPSIS
         アプリの窓に WM_CLOSE を送って終わるのを待ち（終わらなければ、起動したプロセスだけを止める）、本物の保存先が変わっていないかを比べる。
+        RealDataUnchanged は、変わっていなければ True、変わっていれば False（ユーザーに報告する）。利用者の MarkdownExplorer が起動していて、
+        変わっていたときは $null（そちらが書き換えるので比べられない。確認用のアプリが確認用の保存先を使ったことは、起動の後に印で確かめてある）。
     #>
     [CmdletBinding()]
     param(
@@ -539,8 +613,17 @@ function Stop-AppCheck {
     foreach ($line in $after) { [void]$afterSet.Add($line) }
     $changes = @($before | Where-Object { -not $afterSet.Contains($_) } | ForEach-Object { '- ' + $_ }) +
                @($after | Where-Object { -not $beforeSet.Contains($_) } | ForEach-Object { '+ ' + $_ })
-    $unchanged = ($changes.Count -eq 0)
-    if (-not $unchanged) {
+    # 利用者の MarkdownExplorer が起動していれば、本物の保存先はそちらが書き換えるので、変わっていても確認用のアプリのせいとは言えない
+    # （確認用のアプリが確認用の保存先を使ったことは、起動の後に印で確かめてある）。そのときは $null（比べられない）を返す
+    $otherRunning = (@($Session.OtherApps).Count -gt 0) -or (@(Get-OtherAppProcesses).Count -gt 0)
+    if ($changes.Count -eq 0) {
+        $unchanged = $true
+    } elseif ($otherRunning) {
+        $unchanged = $null
+        Write-Warning ("本物の保存先（$script:RealDataDir）が確認の間に変わったが、利用者の MarkdownExplorer が起動していたので、比べられない" +
+                       "（確認用のアプリは確認用の保存先の印を取っていた）:`n" + (($changes | Select-Object -First 20) -join "`n"))
+    } else {
+        $unchanged = $false
         Write-Warning ("本物の保存先（$script:RealDataDir）が確認の間に変わった。ユーザーに報告する:`n" + (($changes | Select-Object -First 20) -join "`n"))
     }
     [void]$script:AppPids.Remove($Session.Pid)
@@ -560,6 +643,8 @@ function Stop-AppCheck {
         ExitCode          = $(if ($process.HasExited) { $process.ExitCode } else { $null })
         Killed            = $killed
         RealDataUnchanged = $unchanged
+        RealDataChanges   = $changes
+        OtherAppRunning   = $otherRunning
         WorkDir           = $Session.WorkDir
     }
 }
@@ -591,7 +676,7 @@ function Invoke-AppCheck {
     } finally {
         Reset-InputState
         $stop = Stop-AppCheck -Session $session -RemoveWorkDir:$RemoveWorkDir
-        Write-Host ('後始末: 終了コード {0}、止めた {1}、本物の保存先は{2}' -f $stop.ExitCode, $stop.Killed, $(if ($stop.RealDataUnchanged) { '変わっていない' } else { '変わった（要報告）' }))
+        Write-Host ('後始末: 終了コード {0}、止めた {1}、本物の保存先は{2}' -f $stop.ExitCode, $stop.Killed, $(if ($stop.RealDataUnchanged -eq $true) { '変わっていない' } elseif ($null -eq $stop.RealDataUnchanged) { '比べられない（利用者のアプリが起動中。確認用の保存先を使ったことは印で確かめた）' } else { '変わった（要報告）' }))
     }
     return [pscustomobject]@{ Output = $output; Stop = $stop }
 }

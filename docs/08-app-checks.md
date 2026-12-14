@@ -4,7 +4,7 @@
 
 - 道具: [`tools/appcheck/AppCheck.psm1`](../tools/appcheck/AppCheck.psm1)（関数ごとの説明は、ファイルの中のコメント）
 - 見本: [`tools/appcheck/Sample-Check.ps1`](../tools/appcheck/Sample-Check.ps1)（エクスプローラとビューワを開いて画像を撮る。道具が動くことの確かめにも使う）
-- Windows PowerShell 5.1 と PowerShell 7 のどちらでも動く（2026-12-12 に両方で見本を確かめた）
+- Windows PowerShell 5.1 と PowerShell 7 のどちらでも動く（2026-12-12 に両方で見本を確かめた。2026-12-14 に、利用者のアプリの代わり〔見分けが Release と同じ古い Debug〕を起動したまま、両方で見本を確かめた。M4-198）
 
 ## 1. 守ること
 
@@ -12,8 +12,8 @@
 
 | 守ること | 道具がすること | きっかけ |
 |---|---|---|
-| 利用者の保存データ（`%LOCALAPPDATA%\MarkdownExplorer`）を変えない | Debug ビルドを、一時フォルダの保存先（環境変数 `MDEXPLORER_DEBUG_DATA_DIR`）で起動する。Debug かどうかは exe の中身（`#If DEBUG` の中にだけある環境変数の名前）で確かめ、Release は断る。終わったら、本物の保存先のファイルの一覧・大きさ・更新日時を比べる | M4 から利用者がアプリを使っている（07 §1 の 263。M4-00） |
-| 起動中の MarkdownExplorer があれば確かめない | 起動の前に止める | 引数が起動中のアプリに渡る |
+| 利用者の保存データ（`%LOCALAPPDATA%\MarkdownExplorer`）を変えない | Debug ビルドを、一時フォルダの保存先（環境変数 `MDEXPLORER_DEBUG_DATA_DIR`）で起動する。Debug かどうかは exe の中身（`#If DEBUG` の中にだけある環境変数の名前と、Debug の GUID）で確かめ、Release は断る。窓が出たら、アプリが確認用の保存先の印（名前付きミューテックス。04 §10）を取ったかを確かめ、取っていなければ止める。終わったら、本物の保存先のファイルの一覧・大きさ・更新日時を比べる。変わっていても、利用者のアプリが起動していたときは、どちらが書いたか分からないので `RealDataUnchanged` を `$null`（比べられない）にする | M4 から利用者がアプリを使っている（07 §1 の 263。M4-00）。印の確かめは、利用者のアプリが起動中で比べが効かないときの代わり（M4-198） |
+| 利用者のアプリ（Release）は起動したままでよい。同じ見分けの MarkdownExplorer が起動していれば確かめない | Debug ビルドは、単一インスタンスの見分け（アセンブリの GUID）が Release と違う（M4-197。`AssemblyInfo.vb` の `#If DEBUG`）。起動の前に、ほかの MarkdownExplorer の exe の見分けを読み、Debug か見分けられないもの（exe を読めない、GUID が見つからない）があれば断る。Release だけなら、そう知らせて並べて起動する | 同じ見分けのアプリが起動していると、引数がそちらに渡る。M4-197 の前は利用者のアプリが起動中だと確かめられず、29〜31 回目の要望の確かめが止まった（M4-171 の不具合が 32 回目まで main に残った） |
 | 確認用のフォルダの外を消さない | `New-AppCheckWorkspace` は、名前が `mdx-check-` で始まり、まだないか空のフォルダだけを使い、印のファイル（`.appcheck-workspace`）を置く。`-RemoveWorkDir` は、一時フォルダの中にあって印のあるフォルダだけを消す | 2026-12-12 の code-reviewer の指摘（一時フォルダそのものを渡すと、全体を消せた） |
 | Markdown 以外のファイルを開かない。確認用のフォルダの外のファイルを渡さない | 引数と `Assert-SafeToOpen` で、フォルダと `.md` 以外を断る。ファイルの引数は確認用のフォルダの中のものだけ（ビューワの編集モードで書き換えうる） | 2026-12-03、Enter で開いた readme.md が、ユーザーの VS Code で開いた（アプリのビューワができる前）。今も `.md` 以外はユーザーの既定のアプリで開く |
 | ほかのアプリの窓をクリックしない・キーを送らない・落とさない | クリックの位置の窓、キーを送るときの前面の窓、ハンドルで送るときの窓が、起動したアプリのものかを確かめる。ドラッグは、元・先・離す直前のカーソルの下を確かめ、外なら元へ戻して Esc で取り消す | — |
@@ -40,13 +40,14 @@ $result = Invoke-AppCheck -Workspace $ws -Arguments @($ws.FilesDir) -Body {
     Send-Keys -Session $s -Keys 'Ctrl+B'
     Save-WindowImage -Handle $s.MainWindow -Path (Join-Path $s.ShotsDir 'after.png')
 }
-$result.Stop.RealDataUnchanged   # False なら、ユーザーに報告する
+$result.Stop.RealDataUnchanged   # False なら、ユーザーに報告する。$null は比べられなかった（利用者のアプリが起動中。確認用の保存先を使ったことは印で確かめてある）
 ```
 
 - 画像は Claude が Read で開いて見る。`Save-WindowImage` は窓が隠れていても撮れる。
 - 確かめ終えた一時フォルダは `-RemoveWorkDir` で消す（ログや `app.db` を後で読むなら残す）。
 - 自動更新を確かめるときは `-UpdateUrl http://127.0.0.1:<port>/...`（偽のサーバー）、再起動まで確かめるときは `-CopyBuild`（Debug の出力を一時フォルダに写してから起動する。更新がビルドの出力を置き換えないように。04 §13）。
 - 外部エディタ・VS Code の代わりは `New-FakeEditor`（渡された引数をログに書くだけの exe）。
+- 確かめの間に、起動中のアプリの exe を置き換えない（道具は、ほかの MarkdownExplorer の見分けを、ディスクにある exe の中身で読む）。確かめとビルドを並べて進めるときは、Debug の出力を一時フォルダに写し、確かめはその exe から起動する（`-ExePath`。`bin\Debug` から起動していると、ビルドは exe のロックで失敗する。M4-198 のレビュー）。
 
 ## 3. 操作の送り方
 
@@ -105,11 +106,11 @@ $result.Stop.RealDataUnchanged   # False なら、ユーザーに報告する
 - **大きな書き換えの後は、アプリを起動する**: M4-181（暗黙の今のペインをやめ、ペインを引数で渡す）は単体テストがすべて通ったが、エクスプローラのウィンドウが開かなくなっていた（`InitializeComponent` の中で起きるイベントが、ペインを作る前に来た。M4-185a）。フォームのフィールドの作りを変えたら、タスクの終わりに 1 度起動して、窓が出ることとログに ERROR がないことを確かめる。`Invoke-AppCheck` に `-Arguments` を付け忘れると、アプリはホームのフォルダを開く（確かめの場所が変わる）。
 - **前面が移る**: 利用者が画面を使っていなくても、確かめの途中で前面がほかの窓に移り、`Send-Keys` が止まることがあった（2026-12-13）。キーを送る前ごとに `Set-AppForeground` を呼び、少し待ってからもう一度呼ぶと進んだ。
 - **build.ps1 の出力**: vstest の行は PowerShell の `*>` や Out-File では取れない。Bash から `pwsh -NoProfile -File ./build.ps1 > <ファイル> 2>&1` で取り、`成功:`・`合計数` の行を見る（日本語の一部は化ける）。Bash から `powershell.exe`（5.1）で呼ぶと、実行ポリシーで止まる（`pwsh` を使う）。
-- **利用者が画面を使っているとき**: 確かめの途中で前面が利用者のアプリになると、`Send-Keys` は送らずに止まる（そのための見張り。2026-12-12 に止まった）。前面を取り戻さず、メッセージだけで進められる確かめ（一覧の行のクリック・1 つのキー・WM_CLOSE。§3）に組み直す。本物のキー・マウスが要るものは 07 §3 に積む。
+- **利用者が画面を使っているとき**: 確かめの途中で前面が利用者のアプリになると、`Send-Keys` は送らずに止まる（そのための見張り。2026-12-12 に止まった）。前面を取り戻さず、メッセージだけで進められる確かめ（一覧の行のクリック・1 つのキー・WM_CLOSE。§3）に組み直す。本物のキー・マウスが要るものは 07 §3 に積む。本物のマウス・キー（`Send-RealClick`・`Send-RealDrag`・`Send-Keys`）とクリップボードは利用者と共有している。利用者のアプリが起動しているとき（利用者が PC の前にいるかもしれない）は、メッセージで送るやり方と画像で確かめられるものを先に済ませ、本物の入力とクリップボードを使う確かめは短くまとめる（M4-198）。
 - **性能テストの揺れ**: `NameSearchMeetsTarget`（Debug の目標 350 ms）は、PC の負荷で main でも落ちる。変えていない所の性能テストが落ちたら、`git worktree add --detach <一時フォルダ> main` の main で同じビルドを `-Detailed` で走らせて中央値を比べ、揺れならユーザーに報告する（黙って省かない）。
 - **Bash の書き込みと `\\`**: Bash の heredoc や `python -c` で書くと、`\\` が `\` に潰れる（`\\?\`・UNC・コミットメッセージ）。`\\` を含む文は Write・Edit で書き、コミットメッセージはファイルにして `git commit -F`。Python の普通の文字列の `\a`・`\b` は制御文字になるので、生の文字列（`r'...'`）を使い、`\x07`・`\x08` を grep で探す。
 - **改行**: Git Bash の `sed -i` は CRLF を LF にし、`grep -c $'\r$'` ではそれに気づけない。リポジトリのファイルは Edit で直し、改行は Python でバイトの `\r\n` と `\n` の数を比べる。Python で書き換えるときも、`open(..., newline='')` で読み書きする（付けないと読むときに CRLF が LF になり、そのまま書き戻すと LF のファイルになる。M4-161 の vbproj）。Write で作ったファイルは LF なので、後で CRLF（`.vb` は BOM も）にそろえる。
-- **BOM**: `encoding='utf-8-sig'` で書くと BOM が付く。`.vb`・`.ps1` には要るが、`.vbproj`・`.md` には付けない（M4-162 で vbproj に付いた。レビューで見つかった）。書いた後、`head -c 3 <ファイル> | od -c` で先頭を確かめる。
+- **BOM**: `encoding='utf-8-sig'` で書くと BOM が付く。`.vb`・`.ps1` には要るが、`.vbproj`・`.md` には付けない（M4-162 で vbproj に付いた。レビューで見つかった）。書いた後、`head -c 3 <ファイル> | od -c` で先頭を確かめる。確認のための使い捨ての `.ps1` も、5.1 で走らせるなら BOM を付ける（Write で作ると付かず、日本語の文字列で構文エラーになる。M4-198）。
 - **git merge**: `git merge -F -` は標準入力を読まない。メッセージはファイルにし、`--graph` でマージのコミットができたのを確かめてから、CLAUDE.md の「現状」をコミットする。
 - **PowerShell**: 変数の名前は大文字と小文字を区別しない（`$work` が `$Work` を上書きした）。`Get-Process ... -ErrorAction SilentlyContinue` は、見つからないと終了コード 1 になるので `&&` でつながない。`pwsh -File` は `[string[]]` の引数を分けない（`pwsh -Command "& 'x.ps1' -Only 'a','b'"` にする）。PowerShell 7 で `Add-Type -ReferencedAssemblies Accessibility` は `-IgnoreWarnings` が要る。
 - **Python**: `python -I` は PYTHONIOENCODING を読まないので、日本語を出すときは `python -I -X utf8`。
