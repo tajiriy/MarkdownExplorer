@@ -213,14 +213,16 @@ Namespace Editing
                     End If
                 Next
                 ' 表のセルの中身の終わりの改行と空白は書かない（打った所の前にある改行も、ランの終わりに残るなら書き直す範囲に含めて除く。セルの
-                ' 終わりで Shift+Enter を押して打った文字を消したとき、前の改行を <br> のまま残さない。M4-229）
-                If run.InTable AndAlso run.AtContentEnd AndAlso regionEnd = pageText.Length Then
-                    While regionStart > 0 AndAlso Char.IsWhiteSpace(pageText(regionStart - 1))
+                ' 終わりで Shift+Enter を押して打った文字を消したとき、前の改行を <br> のまま残さない。M4-229）。後ろに見えない印（<!-- nowrap --> など）
+                ' だけがあるときは、終わりの改行だけを除く（印の前の空白は、ソースのまま残す。M4-232）
+                If run.InTable AndAlso run.AtCellEnd AndAlso regionEnd = pageText.Length Then
+                    While regionStart > 0 AndAlso If(run.AtContentEnd, Char.IsWhiteSpace(pageText(regionStart - 1)), pageText(regionStart - 1) = vbLf)
                         regionStart -= 1
                     End While
                 End If
                 ' 表のセルの文字のランの改行は <br> にする（M4-228）
-                written = InlineEscaper.Write(pageText, regionStart, regionEnd, needs, run.AtContentStart, run.AtContentEnd, lineBreaks:=run.InTable)
+                written = InlineEscaper.Write(pageText, regionStart, regionEnd, needs, run.AtContentStart, run.AtContentEnd, lineBreaks:=run.InTable,
+                                              trimEndBreaks:=run.InTable AndAlso run.AtCellEnd)
             End If
             Dim oldStart As Integer = regionStart
             Dim oldEnd As Integer = old.Length - (pageText.Length - regionEnd)

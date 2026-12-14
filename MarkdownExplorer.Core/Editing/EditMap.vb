@@ -341,8 +341,9 @@ Namespace Editing
 
         Friend Sub New(index As Integer, kind As EditRunKind, block As Integer, start As Integer, length As Integer, text As String, offsets As Integer(),
                        inTable As Boolean, inHeading As Boolean, atContentStart As Boolean, atContentEnd As Boolean, atLineStart As Boolean, atLineEnd As Boolean,
-                       removeBefore As Integer, removeAfter As Integer, link As EditLink)
+                       atCellEnd As Boolean, removeBefore As Integer, removeAfter As Integer, link As EditLink)
             Me.Link = link
+            Me.AtCellEnd = atCellEnd
             Me.Index = index
             Me.Kind = kind
             Me.Block = block
@@ -417,6 +418,12 @@ Namespace Editing
 
         ''' <summary>ブロックの中身の終わりにあるか（ブロックの最後の葉か、改行の直前）。後ろの空白は書くときに除く。</summary>
         Public ReadOnly Property AtContentEnd As Boolean
+
+        ''' <summary>
+        ''' 表のセルの、見えている中身の終わりにあるか（<see cref="AtContentEnd"/> か、後ろにセルの終わりまで見えない印〔HTML のコメント。列を折り返さない
+        ''' <c>&lt;!-- nowrap --&gt;</c> など〕だけがある）。セルの終わりの改行（<c>&lt;br&gt;</c>）は表示されないので、書くときに除く（M4-232）。
+        ''' </summary>
+        Public ReadOnly Property AtCellEnd As Boolean
 
         ''' <summary>行の始めにあるか（ブロックの最初の葉か、改行の直後。強調の中の最初の葉も含む。表のセル・ATX の見出しの中は False）。</summary>
         Public ReadOnly Property AtLineStart As Boolean
@@ -1060,7 +1067,25 @@ Namespace Editing
             pieces(pieces.Count - 1).Inline.SetData(RunEndKey, mark)
             If inTable Then pieces(0).Inline.SetData(RunCellKey, True)
             Return New EditRun(index, EditRunKind.Text, owner, start, [end] - start, builder.ToString(), offsets.ToArray(), inTable, inHeading,
-                               contentStart, contentEnd, lineStarts AndAlso contentStart, lineEnds AndAlso contentEnd, before, after, LinkAround(pieces(0).Inline, source))
+                               contentStart, contentEnd, lineStarts AndAlso contentStart, lineEnds AndAlso contentEnd, CellEnd(inTable, contentEnd, atoms, lastAtom),
+                               before, after, LinkAround(pieces(0).Inline, source))
+        End Function
+
+        ''' <summary>
+        ''' 表のセルの見えている中身の終わりか（<see cref="EditRun.AtCellEnd"/>）: 中身の終わりか、atoms の last の後ろが、見えない印（HTML のコメント）と
+        ''' 空白だけ（M4-232）。
+        ''' </summary>
+        Private Shared Function CellEnd(inTable As Boolean, contentEnd As Boolean, atoms As List(Of Inline), last As Integer) As Boolean
+            If Not inTable Then Return False
+            If contentEnd Then Return True
+            For i As Integer = last + 1 To atoms.Count - 1
+                Dim html As HtmlInline = TryCast(atoms(i), HtmlInline)
+                If html IsNot Nothing AndAlso html.Tag IsNot Nothing AndAlso html.Tag.StartsWith("<!--", StringComparison.Ordinal) Then Continue For
+                Dim literal As LiteralInline = TryCast(atoms(i), LiteralInline)
+                If literal IsNot Nothing AndAlso Not TypeOf literal Is EmojiInline AndAlso IsBlank(literal.Content.ToString(), 0) Then Continue For
+                Return False
+            Next
+            Return True
         End Function
 
         ''' <summary>inline を含むいちばん内側のリンク（画像・自動リンクの中ならリンクとして扱わない。なければ Nothing。M4-230）。</summary>
@@ -1109,7 +1134,8 @@ Namespace Editing
             Dim contentStart As Boolean = atom = 0 OrElse TypeOf atoms(atom - 1) Is LineBreakInline
             Dim contentEnd As Boolean = atom = atoms.Count - 1 OrElse TypeOf atoms(atom + 1) Is LineBreakInline
             Return New EditRun(index, EditRunKind.Code, owner, start, content.Length, content, offsets, inTable, inHeading,
-                               contentStart, contentEnd, lineStarts AndAlso contentStart, lineEnds AndAlso contentEnd, before, after, LinkAround(code, source))
+                               contentStart, contentEnd, lineStarts AndAlso contentStart, lineEnds AndAlso contentEnd, CellEnd(inTable, contentEnd, atoms, atom),
+                               before, after, LinkAround(code, source))
         End Function
 
         ''' <summary>

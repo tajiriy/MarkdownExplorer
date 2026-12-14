@@ -80,6 +80,20 @@ Public Class EditSessionTests
         Assert.AreEqual(RunEditOutcome.Applied, Type(session, 2, "1xy" & vbLf & vbLf).Outcome)
         Assert.AreEqual(head & "| 1xy | <br>2 |", session.Text)
         Assert.AreEqual("1xy", session.Map.Runs(2).Text)
+        ' 後ろに見えない印（列を折り返さない <!-- nowrap -->）だけがあるセルも、終わりの改行は書かない。印の前の空白はそのまま（M4-232）
+        Dim marked As String = "| a <!-- nowrap --> | b |" & vbLf & "|---|---|" & vbLf & "| 1 | 2 |"
+        Dim nowrap As EditSession = Start(marked)
+        Assert.IsTrue(nowrap.Map.Runs(0).AtCellEnd)
+        Assert.IsFalse(nowrap.Map.Runs(0).AtContentEnd)
+        Assert.AreEqual(RunEditOutcome.NoChange, Type(nowrap, 0, "a " & vbLf & vbLf).Outcome)
+        Assert.AreEqual(marked, nowrap.Text)
+        Assert.AreEqual(RunEditOutcome.Applied, Type(nowrap, 0, "a " & vbLf & "z" & vbLf).Outcome)
+        Assert.AreEqual("| a <br>z<!-- nowrap --> | b |" & vbLf & "|---|---|" & vbLf & "| 1 | 2 |", nowrap.Text)
+        Assert.AreEqual(RunEditOutcome.Applied, Type(nowrap, 0, "a " & vbLf & vbLf).Outcome)
+        Assert.AreEqual(marked, nowrap.Text)
+        Assert.AreEqual("a ", nowrap.Map.Runs(0).Text)
+        ' 印の後ろに見える文字があれば、中身の終わりではない
+        Assert.IsFalse(Start("| a <!-- x --> b |" & vbLf & "|---|").Map.Runs(0).AtCellEnd)
         ' 表の外の改行は空白
         Dim paragraph As EditSession = Start("p")
         Assert.AreEqual(RunEditOutcome.Applied, Type(paragraph, 0, "p" & vbLf & "q").Outcome)
