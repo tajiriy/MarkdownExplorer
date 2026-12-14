@@ -96,20 +96,26 @@ Namespace Editing
             Return marks
         End Function
 
+        ''' <summary>表のセルの中の改行（M4-228。07 §1 の 440）。</summary>
+        Public Const LineBreakTag As String = "<br>"
+
         ''' <summary>
         ''' text の start から end の前までを、ソースに書く文字にする（needs が None でない文字の前に <c>\</c> を付ける。改行と NBSP は空白にする）。trimStart で
         ''' start が 0 なら先頭の空白を、trimEnd で end が文字の終わりなら後ろの空白を除く（ランがブロックの中身の始め・終わりにあるとき。表示されない。
-        ''' 行の終わりの 2 つ以上の空白は改行になり、行の始めの 4 つの空白はコードになるため）。結果は、ソースに書く文字と、見えている文字と、
-        ''' 見えている文字ごとのソースの文字数。
+        ''' 行の終わりの 2 つ以上の空白は改行になり、行の始めの 4 つの空白はコードになるため）。lineBreaks なら（表のセルの文字のラン・足す行のセル。M4-228）、
+        ''' 改行（LF）を <see cref="LineBreakTag"/> にし（見えている文字は改行のまま。ソースの 4 文字に対応させる）、先頭の改行は除かない（後ろの改行は、
+        ''' セルの終わりの <c>&lt;br&gt;</c> が表示されないので、空白と同じく除く）。結果は、ソースに書く文字と、見えている文字と、見えている文字ごとの
+        ''' ソースの文字数。
         ''' </summary>
-        Public Shared Function Write(text As String, start As Integer, [end] As Integer, needs As EscapeNeed(), trimStart As Boolean, trimEnd As Boolean) As EscapedText
+        Public Shared Function Write(text As String, start As Integer, [end] As Integer, needs As EscapeNeed(), trimStart As Boolean, trimEnd As Boolean,
+                                     Optional lineBreaks As Boolean = False) As EscapedText
             If text Is Nothing Then Throw New ArgumentNullException(NameOf(text))
             If needs Is Nothing OrElse needs.Length <> text.Length Then Throw New ArgumentException("文字ごとの印の数が合いません。", NameOf(needs))
             If start < 0 OrElse [end] > text.Length OrElse start > [end] Then Throw New ArgumentOutOfRangeException(NameOf(start))
             Dim first As Integer = start
             Dim last As Integer = [end]
             If trimStart AndAlso start = 0 Then
-                While first < last AndAlso IsBlank(text(first))
+                While first < last AndAlso IsBlank(text(first)) AndAlso Not (lineBreaks AndAlso text(first) = vbLf)
                     first += 1
                 End While
             End If
@@ -123,6 +129,12 @@ Namespace Editing
             Dim widths As New List(Of Integer)()
             For i As Integer = first To last - 1
                 Dim c As Char = text(i)
+                If lineBreaks AndAlso c = vbLf Then
+                    source.Append(LineBreakTag)
+                    visible.Append(c)
+                    widths.Add(LineBreakTag.Length)
+                    Continue For
+                End If
                 If c = vbCr OrElse c = vbLf OrElse c = ChrW(&HA0) Then c = " "c
                 If needs(i) <> EscapeNeed.None Then
                     source.Append("\"c)
@@ -166,7 +178,7 @@ Namespace Editing
         ''' <summary>ソースに書く文字（<c>\</c> を付けたもの）。</summary>
         Public ReadOnly Property Source As String
 
-        ''' <summary>見えている文字（行の始め・終わりで除いた空白を除いて、改行・NBSP を空白にしたもの）。</summary>
+        ''' <summary>見えている文字（行の始め・終わりで除いた空白を除いて、改行・NBSP を空白にしたもの。表のセルの改行は改行のまま）。</summary>
         Public ReadOnly Property Visible As String
 
         ''' <summary>見えている文字ごとの、ソースの文字数（<c>\</c> を付けたものは 2）。</summary>

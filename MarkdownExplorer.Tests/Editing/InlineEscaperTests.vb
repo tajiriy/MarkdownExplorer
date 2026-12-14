@@ -13,6 +13,22 @@ Public Class InlineEscaperTests
         Return InlineEscaper.Write(text, 0, text.Length, needs, If(trimStart, atLineStart), If(trimEnd, atLineEnd))
     End Function
 
+    ''' <summary>
+    ''' lineBreaks なら、改行は <c>&lt;br&gt;</c>（見えている文字は改行のまま・ソースの 4 文字）。先頭の改行は残し（前の空白は除く）、後ろの改行は除く
+    ''' （M4-228）。
+    ''' </summary>
+    <TestMethod>
+    Public Sub WritesLineBreaks()
+        Dim text As String = " " & vbLf & " a" & vbLf & "*b" & vbLf & " "
+        Dim needs As EscapeNeed() = InlineEscaper.Needs(text, True, False, False, False, Nothing)
+        Dim written As EscapedText = InlineEscaper.Write(text, 0, text.Length, needs, True, True, lineBreaks:=True)
+        Assert.AreEqual("<br> a<br>\*b", written.Source)
+        Assert.AreEqual(vbLf & " a" & vbLf & "*b", written.Visible)
+        CollectionAssert.AreEqual({4, 1, 1, 4, 2, 1}, written.Widths)
+        ' lineBreaks でなければ空白
+        Assert.AreEqual("a \*b", InlineEscaper.Write(text, 0, text.Length, needs, True, True).Source)
+    End Sub
+
     ''' <summary>いつも付ける文字（強調・コード・リンク・HTML・取り消し線・数式の記号と、\ 自身）。日本語・数字・ふつうの記号には付けない。</summary>
     <TestMethod>
     Public Sub EscapesMarkupCharacters()

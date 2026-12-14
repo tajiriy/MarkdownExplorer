@@ -259,8 +259,10 @@ Namespace Editing
                     If values(c).Length > 0 Then filled = True
                 Next
                 If Not filled Then Continue For
-                ' 先頭の | がない表で、最初のセルが空（| が先頭の | として読まれ、列がずれる）・行の始めの記号で始まる（表が切れる）ときは、| を付ける
-                written.Add(TableAlignment.NewRow(delimiter, values, values(0).Length = 0 OrElse NeedsLineStart(If(cells(0), ""))))
+                ' 先頭の | がない表で、最初のセルが空（| が先頭の | として読まれ、列がずれる）・行の始めの記号で始まる（表が切れる）・改行（<br>。行の
+                ' 始めの生の HTML）で始まるときは、| を付ける
+                written.Add(TableAlignment.NewRow(delimiter, values, values(0).Length = 0 OrElse NeedsLineStart(If(cells(0), "")) OrElse
+                                                  values(0).StartsWith("<", StringComparison.Ordinal)))
             Next
             If written.Count = 0 Then Return EditAttempt.None
             Dim newline As String = BlockRemoval.NewlineOf(text)
@@ -272,10 +274,12 @@ Namespace Editing
             Return EditAttempt.Done(New TextEdit(lines.StartOf(table.Table.BodyLines(row - 1)), "", body & newline))
         End Function
 
-        ''' <summary>表のセルに打った文字を、ソースに書く文字にする（表のセルのランと同じ扱い。前後の空白は除く）。</summary>
+        ''' <summary>
+        ''' 表のセルに打った文字を、ソースに書く文字にする（表のセルのランと同じ扱い。前後の空白と後ろの改行は除き、改行は <c>&lt;br&gt;</c> にする。M4-228）。
+        ''' </summary>
         Private Shared Function WriteCell(value As String) As String
             Dim needs As EscapeNeed() = InlineEscaper.Needs(value, inTable:=True, inHeading:=False, atLineStart:=False, atLineEnd:=False, nextSource:=Nothing)
-            Return InlineEscaper.Write(value, 0, value.Length, needs, trimStart:=True, trimEnd:=True).Source
+            Return InlineEscaper.Write(value, 0, value.Length, needs, trimStart:=True, trimEnd:=True, lineBreaks:=True).Source
         End Function
 
         ''' <summary>文字が行の始めにあると、Markdown の記号として働くか（行の始めの規則で <c>\</c> が要るか）。</summary>

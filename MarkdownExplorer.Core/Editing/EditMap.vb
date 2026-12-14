@@ -474,6 +474,8 @@ Namespace Editing
         ''' <summary>ランの最初の要素に付ける印（値は <c>data-run</c> の値）と、最後の要素に付ける印。</summary>
         Friend Shared ReadOnly RunStartKey As New Object()
         Friend Shared ReadOnly RunEndKey As New Object()
+        ''' <summary>表のセルの文字のランの最初の要素に付ける印（描くときに class <c>edit-run-cell</c> を付ける。ページが Shift+Enter で改行させる。M4-228）。</summary>
+        Friend Shared ReadOnly RunCellKey As New Object()
 
         ''' <summary>
         ''' 構文木（<see cref="MarkdownConverter.Parse(String, Boolean)"/> で forEditing を True にしたもの）とソースから対応を作り、構文木に目印を付ける。
@@ -865,17 +867,20 @@ Namespace Editing
             Dim lastAtom As Integer = -1
             Dim flush As Action =
                 Sub()
-                    If pieces.Count > 0 Then
+                    ' 改行（表のセルの <br>）だけのものは、ランにしない（M4-228）
+                    If pieces.Count > 0 AndAlso Not pieces.All(Function(p) p.Text = vbLf) Then
                         runs.Add(TextRun(runs.Count, owner, pieces, atoms, firstAtom, lastAtom, inTable, inHeading, lineStarts, lineEnds, token))
-                        pieces.Clear()
                     End If
+                    pieces.Clear()
                 End Sub
             For i As Integer = 0 To atoms.Count - 1
                 Dim atom As Inline = atoms(i)
                 Dim literal As LiteralInline = TryCast(atom, LiteralInline)
-                If literal IsNot Nothing AndAlso Not TypeOf literal Is EmojiInline Then
-                    If literal.Content.Length = 0 Then Continue For
-                    Dim piece As Piece = MapLiteral(literal, source)
+                ' 表のセルの中の <br> は、ランの中の改行にする（04 §7.4。07 §1 の 440。M4-228）
+                Dim lineBreak As HtmlInline = If(inTable, TryCast(atom, HtmlInline), Nothing)
+                If (literal IsNot Nothing AndAlso Not TypeOf literal Is EmojiInline) OrElse (lineBreak IsNot Nothing AndAlso IsLineBreakTag(lineBreak.Tag)) Then
+                    If literal IsNot Nothing AndAlso literal.Content.Length = 0 Then Continue For
+                    Dim piece As Piece = If(literal IsNot Nothing, MapLiteral(literal, source), MapLineBreak(lineBreak, source))
                     If piece Is Nothing Then
                         flush()
                         Continue For
@@ -941,6 +946,24 @@ Namespace Editing
             Return Nothing
         End Function
 
+        ''' <summary>表のセルの中の改行のタグ（<c>&lt;br&gt;</c>・<c>&lt;br/&gt;</c>・<c>&lt;br /&gt;</c>。大文字・小文字は問わない。M4-228）。</summary>
+        Private Shared ReadOnly LineBreakTag As New RegularExpressions.Regex("^<br\s*/?>$", RegularExpressions.RegexOptions.IgnoreCase Or RegularExpressions.RegexOptions.CultureInvariant)
+
+        Private Shared Function IsLineBreakTag(tag As String) As Boolean
+            Return tag IsNot Nothing AndAlso LineBreakTag.IsMatch(tag)
+        End Function
+
+        ''' <summary>
+        ''' 表のセルの中の <c>&lt;br&gt;</c> を、見えている改行 1 文字にする（ソースのタグの文字数に対応させる。M4-228）。ソースがタグと合わなければ Nothing。
+        ''' </summary>
+        Private Shared Function MapLineBreak(html As HtmlInline, source As String) As Piece
+            Dim span As SourceSpan = html.Span
+            If span.Start < 0 OrElse span.End < span.Start OrElse span.End >= source.Length Then Return Nothing
+            Dim raw As String = source.Substring(span.Start, span.End - span.Start + 1)
+            If Not IsLineBreakTag(raw) Then Return Nothing
+            Return New Piece With {.Inline = html, .Start = span.Start, .End = span.End + 1, .Text = vbLf, .Offsets = {0, raw.Length}}
+        End Function
+
         ''' <summary>text の from から後ろが空白だけか。</summary>
         Private Shared Function IsBlank(text As String, from As Integer) As Boolean
             For i As Integer = from To text.Length - 1
@@ -970,6 +993,7 @@ Namespace Editing
             Dim mark As String = token & ":" & index.ToString(CultureInfo.InvariantCulture)
             pieces(0).Inline.SetData(RunStartKey, mark)
             pieces(pieces.Count - 1).Inline.SetData(RunEndKey, mark)
+            If inTable Then pieces(0).Inline.SetData(RunCellKey, True)
             Return New EditRun(index, EditRunKind.Text, owner, start, [end] - start, builder.ToString(), offsets.ToArray(), inTable, inHeading,
                                contentStart, contentEnd, lineStarts AndAlso contentStart, lineEnds AndAlso contentEnd, before, after)
         End Function

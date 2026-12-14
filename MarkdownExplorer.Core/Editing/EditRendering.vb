@@ -38,6 +38,9 @@ Namespace Editing
         ''' <summary>ランを包む span の class（ページのスクリプトが使う）。</summary>
         Public Const RunClass As String = "edit-run"
 
+        ''' <summary>表のセルの文字のランに足す class（ページが Shift+Enter で改行させる。04 §7.4。M4-228）。</summary>
+        Public Const CellRunClass As String = "edit-run-cell"
+
         ''' <summary>段落の中の行の目印の span の class（中身は空。M4-120。04 §7.4）。</summary>
         Public Const BreakClass As String = "edit-break"
 
@@ -74,14 +77,26 @@ Namespace Editing
             If literal IsNot Nothing Then renderer.ObjectRenderers.ReplaceOrAdd(Of LiteralInlineRenderer)(New RunLiteralRenderer(literal))
             Dim code As CodeInlineRenderer = renderer.ObjectRenderers.FindExact(Of CodeInlineRenderer)()
             If code IsNot Nothing Then renderer.ObjectRenderers.ReplaceOrAdd(Of CodeInlineRenderer)(New RunCodeRenderer(code))
+            ' 表のセルの <br> もランに入る（M4-228）
+            Dim html As HtmlInlineRenderer = renderer.ObjectRenderers.FindExact(Of HtmlInlineRenderer)()
+            If html IsNot Nothing Then renderer.ObjectRenderers.ReplaceOrAdd(Of HtmlInlineRenderer)(New RunHtmlRenderer(html))
         End Sub
 
-        ''' <summary>ランを開く <c>&lt;span&gt;</c> を書く。</summary>
-        Private Shared Sub OpenRun(renderer As HtmlRenderer, mark As String)
-            renderer.Write("<span class=""" & RunClass & """ " & MarkdownConverter.RunAttribute & "=""").WriteEscape(mark).Write(""">")
+        ''' <summary>ランを開く <c>&lt;span&gt;</c> を書く（表のセルの文字のランには <see cref="CellRunClass"/> も付ける）。</summary>
+        Private Shared Sub OpenRun(renderer As HtmlRenderer, mark As String, Optional cell As Boolean = False)
+            renderer.Write("<span class=""" & RunClass & If(cell, " " & CellRunClass, "") & """ " & MarkdownConverter.RunAttribute & "=""").WriteEscape(mark).Write(""">")
         End Sub
 
-        ''' <summary>ランの始めの印があれば <c>&lt;span&gt;</c> を開き、終わりの印があれば閉じる（HTML を出さない描き方〔画像の alt など〕では包まない）。</summary>
+        ''' <summary>ランの始め・終わりの印に合わせて、<c>&lt;span&gt;</c> を開いて inner で描き、閉じる（HTML を出さない描き方〔画像の alt など〕では包まない）。</summary>
+        Private Shared Sub WriteInRun(renderer As HtmlRenderer, obj As Inline, inner As IMarkdownObjectRenderer)
+            Dim html As Boolean = renderer.EnableHtmlForInline
+            Dim mark As String = TryCast(obj.GetData(EditMap.RunStartKey), String)
+            If html AndAlso mark IsNot Nothing Then OpenRun(renderer, mark, obj.GetData(EditMap.RunCellKey) IsNot Nothing)
+            inner.Write(renderer, obj)
+            If html AndAlso obj.GetData(EditMap.RunEndKey) IsNot Nothing Then renderer.Write("</span>")
+        End Sub
+
+        ''' <summary>ランの始めの印があれば <c>&lt;span&gt;</c> を開き、終わりの印があれば閉じる。</summary>
         Private NotInheritable Class RunLiteralRenderer
             Inherits HtmlObjectRenderer(Of LiteralInline)
 
@@ -92,11 +107,23 @@ Namespace Editing
             End Sub
 
             Protected Overrides Sub Write(renderer As HtmlRenderer, obj As LiteralInline)
-                Dim html As Boolean = renderer.EnableHtmlForInline
-                Dim mark As String = TryCast(obj.GetData(EditMap.RunStartKey), String)
-                If html AndAlso mark IsNot Nothing Then OpenRun(renderer, mark)
-                _inner.Write(renderer, obj)
-                If html AndAlso obj.GetData(EditMap.RunEndKey) IsNot Nothing Then renderer.Write("</span>")
+                WriteInRun(renderer, obj, _inner)
+            End Sub
+
+        End Class
+
+        ''' <summary>行内の生の HTML（ランに入れた表のセルの <c>&lt;br&gt;</c>。M4-228）も、ランの始め・終わりなら <c>&lt;span&gt;</c> を開き・閉じる。</summary>
+        Private NotInheritable Class RunHtmlRenderer
+            Inherits HtmlObjectRenderer(Of HtmlInline)
+
+            Private ReadOnly _inner As IMarkdownObjectRenderer
+
+            Public Sub New(inner As IMarkdownObjectRenderer)
+                _inner = inner
+            End Sub
+
+            Protected Overrides Sub Write(renderer As HtmlRenderer, obj As HtmlInline)
+                WriteInRun(renderer, obj, _inner)
             End Sub
 
         End Class

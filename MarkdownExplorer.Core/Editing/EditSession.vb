@@ -212,7 +212,8 @@ Namespace Editing
                         Exit For
                     End If
                 Next
-                written = InlineEscaper.Write(pageText, regionStart, regionEnd, needs, run.AtContentStart, run.AtContentEnd)
+                ' 表のセルの文字のランの改行は <br> にする（M4-228）
+                written = InlineEscaper.Write(pageText, regionStart, regionEnd, needs, run.AtContentStart, run.AtContentEnd, lineBreaks:=run.InTable)
             End If
             Dim oldStart As Integer = regionStart
             Dim oldEnd As Integer = old.Length - (pageText.Length - regionEnd)

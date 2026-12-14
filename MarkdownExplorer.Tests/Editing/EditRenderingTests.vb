@@ -14,6 +14,20 @@ Public Class EditRenderingTests
         Return EditRendering.Render(source, Document, allowExternalImages:=False)
     End Function
 
+    ''' <summary>表のセルの文字のランには edit-run-cell も付け、セルの &lt;br&gt; はランの span の中に描く（ランの始め・終わりの &lt;br&gt; も。M4-228）。</summary>
+    <TestMethod>
+    Public Sub MarksCellRuns()
+        Dim view As EditView = Render(String.Join(vbLf, {"| a | `c` |", "|---|---|", "| x<br>y | **p**<br>q |", "", "本文"}))
+        Dim token As String = view.Map.Token
+        Dim cell As String = "<span class=""" & EditRendering.RunClass & " " & EditRendering.CellRunClass & """ data-run=""" & token & ":"
+        StringAssert.Contains(view.Html, cell & "0"">a</span>")
+        StringAssert.Contains(view.Html, cell & "2"">x<br>y</span>")
+        StringAssert.Contains(view.Html, cell & "4""><br>q</span>")
+        ' コードのラン・表の外のランには付けない
+        StringAssert.Contains(view.Html, "<code><span class=""edit-run"" data-run=""" & token & ":1"">c</span></code>")
+        StringAssert.Contains(view.Html, "<span class=""edit-run"" data-run=""" & token & ":5"">本文</span>")
+    End Sub
+
     ''' <summary>HTML には、ブロックの目印とランを包む span が付き、生の HTML に書いた偽の目印は、目印が違う。</summary>
     <TestMethod>
     Public Sub MarksHtml()
@@ -49,7 +63,7 @@ Public Class EditRenderingTests
         StringAssert.Contains(view.Html, "<p data-line=""3"" data-block=""" & t & ":1"">" & mark("1:0") & run(2, "a ") & "<del>" & run(3, "b") & "</del>" & run(4, " ") &
                               "<a href=""https://file.mdexplorer.example/")
         StringAssert.Contains(view.Html, """>" & run(5, "c") & "</a>" & run(6, " ") & "<code>" & run(7, "d") & "</code>" & mark("1:1") & "</p>")
-        StringAssert.Contains(view.Html, ">" & run(9, "e") & "</td>")
+        StringAssert.Contains(view.Html, ">" & run(9, "e").Replace("""edit-run""", """edit-run edit-run-cell""") & "</td>")
     End Sub
 
     ''' <summary>フロントマターにもブロックの目印が付く（ふつうの変換では付かない）。</summary>
