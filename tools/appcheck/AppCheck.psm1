@@ -65,6 +65,68 @@ namespace MdxAppCheck
 '@
 }
 
+# ポップアップのメニューの項目・窓の DPI と大きさ（Check-Explorer.ps1 から移した。M4-218）
+if (-not ('MdxAppCheck.Menus' -as [type])) {
+    Add-Type -Language CSharp -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+namespace MdxAppCheck
+{
+    public class MenuEntry
+    {
+        public int Index; public string Text; public bool Grayed; public bool Checked; public IntPtr SubMenu;
+        public int Left; public int Top; public int Right; public int Bottom;
+        public override string ToString() { return Index + ":" + Text; }
+    }
+
+    public static class Menus
+    {
+        [DllImport("user32.dll")] private static extern int GetMenuItemCount(IntPtr menu);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetMenuStringW(IntPtr menu, uint item, StringBuilder text, int max, uint flags);
+        [DllImport("user32.dll")] private static extern uint GetMenuState(IntPtr menu, uint item, uint flags);
+        [DllImport("user32.dll")] private static extern IntPtr GetSubMenu(IntPtr menu, int pos);
+        [DllImport("user32.dll")] private static extern bool GetMenuItemRect(IntPtr hwnd, IntPtr menu, uint item, out RECT rect);
+        [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW")] private static extern IntPtr SendMessageTimeout(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam, uint flags, uint timeout, out IntPtr result);
+        [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr hwnd);
+        [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+
+        // Win32 のポップアップのメニュー（クラス #32768 の窓）の項目。MN_GETHMENU で HMENU を取り、ほかのプロセスからも読める関数で読む（08 §3）
+        public static MenuEntry[] Items(IntPtr menuWindow)
+        {
+            IntPtr result;
+            if (SendMessageTimeout(menuWindow, 0x01E1, IntPtr.Zero, IntPtr.Zero, 0x0002, 5000, out result) == IntPtr.Zero)
+                throw new TimeoutException("MN_GETHMENU が返らなかった（アプリの UI が固まっている）");
+            IntPtr menu = result;
+            if (menu == IntPtr.Zero) return new MenuEntry[0];
+            int count = GetMenuItemCount(menu);
+            if (count < 0) count = 0;
+            MenuEntry[] items = new MenuEntry[count];
+            for (int i = 0; i < count; i++)
+            {
+                MenuEntry e = new MenuEntry();
+                e.Index = i;
+                StringBuilder text = new StringBuilder(512);
+                GetMenuStringW(menu, (uint)i, text, text.Capacity, 0x400);
+                e.Text = text.ToString();
+                uint state = GetMenuState(menu, (uint)i, 0x400);
+                e.Grayed = (state & 0x3) != 0;
+                e.Checked = (state & 0x8) != 0;
+                e.SubMenu = GetSubMenu(menu, i);
+                RECT r;
+                if (GetMenuItemRect(IntPtr.Zero, menu, (uint)i, out r)) { e.Left = r.Left; e.Top = r.Top; e.Right = r.Right; e.Bottom = r.Bottom; }
+                items[i] = e;
+            }
+            return items;
+        }
+    }
+}
+'@
+}
+
 if (-not ('MdxAppCheck.Win32' -as [type])) {
     Add-Type -Language CSharp -TypeDefinition @'
 using System;
@@ -270,8 +332,8 @@ namespace MdxAppCheck
 [void][MdxAppCheck.Win32]::UsePerMonitorDpi()
 
 function Initialize-Msaa {
-    if ('MdxAppCheck.Msaa' -as [type]) { return }
-    # PowerShell 7 では Accessibility の参照で CS1701 の警告が出て失敗するので -IgnoreWarnings を付ける
+    if ('MdxAppCheck.Acc' -as [type]) { return }
+    # PowerShell 7 では Accessibility の参照で CS1701 の警告が出て失敗するので -IgnoreWarnings を付ける。List<> は 7 の既定の参照にないので配列で書く
     Add-Type -Language CSharp -ReferencedAssemblies 'Accessibility' -IgnoreWarnings -WarningAction SilentlyContinue -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
@@ -279,10 +341,31 @@ using Accessibility;
 
 namespace MdxAppCheck
 {
-    public static class Msaa
+    public class AccItem
+    {
+        public int Index; public string Name; public string Value; public int Role; public int State;
+        public int Left; public int Top; public int Width; public int Height;
+        public bool Unavailable { get { return (State & 0x1) != 0; } }
+        public bool Selected { get { return (State & 0x2) != 0; } }
+        public bool Focused { get { return (State & 0x4) != 0; } }
+        public bool Pressed { get { return (State & 0x8) != 0; } }
+        public bool Checked { get { return (State & 0x10) != 0; } }
+        public bool Expanded { get { return (State & 0x200) != 0; } }
+        public bool Collapsed { get { return (State & 0x400) != 0; } }
+        public bool Invisible { get { return (State & 0x8000) != 0; } }
+        public int CenterX { get { return Left + Width / 2; } }
+        public int CenterY { get { return Top + Height / 2; } }
+        public override string ToString() { return Index + ":" + Name; }
+    }
+
+    // MSAA（IAccessible）。WinForms の ToolStrip・StatusStrip・独自のタブの帯・一覧（仮想モードでも、OS の一覧の代理が名前と選択を返す）の子を読む。
+    // 一覧の LVM_GETITEMTEXT のようにポインタを渡すメッセージを送らない（アプリが落ちる。08 §3）
+    public static class Acc
     {
         [DllImport("oleacc.dll")]
         private static extern int AccessibleObjectFromWindow(IntPtr hwnd, uint id, ref Guid iid, [MarshalAs(UnmanagedType.Interface)] out IAccessible acc);
+        [DllImport("oleacc.dll")]
+        private static extern int AccessibleChildren(IAccessible container, int start, int count, [Out] object[] children, out int obtained);
 
         public static IAccessible FromWindow(IntPtr hwnd)
         {
@@ -293,9 +376,58 @@ namespace MdxAppCheck
             return acc;
         }
 
-        public static int State(IntPtr hwnd) { return Convert.ToInt32(FromWindow(hwnd).get_accState(0)); }
-        public static string Name(IntPtr hwnd) { object v = FromWindow(hwnd).get_accName(0); return v == null ? null : v.ToString(); }
-        public static string Value(IntPtr hwnd) { try { object v = FromWindow(hwnd).get_accValue(0); return v == null ? null : v.ToString(); } catch (COMException) { return null; } }
+        private static AccItem Read(IAccessible acc, object child, int index)
+        {
+            AccItem item = new AccItem();
+            item.Index = index;
+            try { object v = acc.get_accName(child); item.Name = v == null ? null : v.ToString(); } catch (Exception) { }
+            try { object v = acc.get_accValue(child); item.Value = v == null ? null : v.ToString(); } catch (Exception) { }
+            try { item.Role = Convert.ToInt32(acc.get_accRole(child)); } catch (Exception) { }
+            try { item.State = Convert.ToInt32(acc.get_accState(child)); } catch (Exception) { }
+            try { int l, t, w, h; acc.accLocation(out l, out t, out w, out h, child); item.Left = l; item.Top = t; item.Width = w; item.Height = h; } catch (Exception) { }
+            return item;
+        }
+
+        private static object[] Kids(IAccessible acc, int max)
+        {
+            int count = acc.accChildCount;
+            if (max >= 0 && count > max) count = max;
+            object[] kids = new object[count];
+            int got = 0;
+            if (count > 0)
+            {
+                int hr = AccessibleChildren(acc, 0, count, kids, out got);
+                if (hr < 0) throw new COMException("AccessibleChildren", hr);
+            }
+            object[] result = new object[got];
+            Array.Copy(kids, result, got);
+            return result;
+        }
+
+        public static AccItem Self(IntPtr hwnd) { return Read(FromWindow(hwnd), 0, -1); }
+
+        public static AccItem[] Children(IntPtr hwnd, int max)
+        {
+            IAccessible acc = FromWindow(hwnd);
+            object[] kids = Kids(acc, max);
+            AccItem[] items = new AccItem[kids.Length];
+            for (int i = 0; i < kids.Length; i++)
+            {
+                IAccessible child = kids[i] as IAccessible;
+                items[i] = child != null ? Read(child, 0, i) : Read(acc, kids[i], i);
+            }
+            return items;
+        }
+
+        // 子の既定の動作（ToolStrip の項目は PerformClick・ドロップダウンは開く、タブは選ぶ）。モーダルのダイアログを開く項目には使わない（閉じるまで返らない）
+        public static void DoDefault(IntPtr hwnd, int index)
+        {
+            IAccessible acc = FromWindow(hwnd);
+            object[] kids = Kids(acc, index + 1);
+            if (index >= kids.Length) throw new ArgumentOutOfRangeException("index");
+            IAccessible child = kids[index] as IAccessible;
+            if (child != null) child.accDoDefaultAction(0); else acc.accDoDefaultAction(kids[index]);
+        }
     }
 }
 '@
@@ -1018,9 +1150,10 @@ function Send-PostedClick {
     .SYNOPSIS
         窓に、クライアント座標のクリックをメッセージで送る（本物のマウスは動かさない）。
         ツールバーのボタン・メニューの項目・リストの行・ツリーの ▸ やアイコンに効く。ツリーの行の文字には効かない（Send-RealClick を使う）。
+        Middle は中ボタン（一覧のフォルダ・パンくずの階層を新しいタブで開く）。
     #>
     param([Parameter(Mandatory)]$Handle, [Parameter(Mandatory)][int]$X, [Parameter(Mandatory)][int]$Y,
-          [ValidateSet('Left', 'Right', 'Double')][string]$Button = 'Left')
+          [ValidateSet('Left', 'Right', 'Double', 'Middle')][string]$Button = 'Left')
     $hwnd = ConvertTo-Handle $Handle
     Assert-AppHandle $hwnd
     $lp = Get-PointLParam $X $Y
@@ -1030,16 +1163,52 @@ function Send-PostedClick {
         'Left' { & $post 0x0201 1; & $post 0x0202 0 }
         'Double' { & $post 0x0201 1; & $post 0x0202 0; & $post 0x0203 1; & $post 0x0202 0 }
         'Right' { & $post 0x0204 2; & $post 0x0205 0 }
+        'Middle' { & $post 0x0207 0x10; & $post 0x0208 0 }
     }
+}
+
+function Test-AppWindowAt {
+    # 画面の (X, Y) の窓がアプリのものか。プレビューの WebView2 の窓は msedgewebview2 のプロセスのものなので、いちばん上の祖先（GA_ROOT）の窓で見分ける
+    param([Parameter(Mandatory)]$Session, [int]$X, [int]$Y)
+    $hwnd = [MdxAppCheck.Win32]::DeepestChildAt($X, $Y)
+    if ($hwnd -eq [IntPtr]::Zero) { return $false }
+    if ([MdxAppCheck.Win32]::ProcessOf($hwnd) -eq $Session.Pid) { return $true }
+    return [MdxAppCheck.Win32]::ProcessOf([MdxAppCheck.Win32]::GetAncestor($hwnd, 2)) -eq $Session.Pid
 }
 
 function Assert-AppWindowAt {
     param([Parameter(Mandatory)]$Session, [int]$X, [int]$Y)
-    $hwnd = [MdxAppCheck.Win32]::DeepestChildAt($X, $Y)
-    if ($hwnd -eq [IntPtr]::Zero -or [MdxAppCheck.Win32]::ProcessOf($hwnd) -ne $Session.Pid) {
+    if (-not (Test-AppWindowAt -Session $Session -X $X -Y $Y)) {
         throw "($X, $Y) の窓はアプリのものではない（ほかのアプリをクリックしない）"
     }
-    return $hwnd
+    return [MdxAppCheck.Win32]::DeepestChildAt($X, $Y)
+}
+
+function Test-RealInputReady {
+    <#
+    .SYNOPSIS
+        本物のマウス・キーの前に、アプリを前面に出し、押す位置（Points に x, y を並べる）がアプリの窓か（プレビューの WebView2 も）を確かめる。利用者の窓が
+        前にあれば 3 回まで出し直す。使えるなら $null、使えなければそのわけ（確かめを Skip にして 07 §3 に積む。08 §6）。
+    #>
+    param([Parameter(Mandatory)]$Session, [int[]]$Points = @())
+    $problem = ''
+    for ($try = 1; $try -le 3; $try++) {
+        try { Set-AppForeground -Session $Session } catch { $problem = $_.Exception.Message; Start-Sleep -Milliseconds 700; continue }
+        $problem = ''
+        for ($i = 0; $i + 1 -lt $Points.Count; $i += 2) {
+            if (-not (Test-AppWindowAt -Session $Session -X $Points[$i] -Y $Points[$i + 1])) {
+                $hwnd = [MdxAppCheck.Win32]::DeepestChildAt($Points[$i], $Points[$i + 1])
+                $owner = if ($hwnd -eq [IntPtr]::Zero) { 0 } else { [MdxAppCheck.Win32]::ProcessOf([MdxAppCheck.Win32]::GetAncestor($hwnd, 2)) }
+                $name = '?'
+                try { $name = (Get-Process -Id $owner -ErrorAction Stop).ProcessName } catch { }
+                $problem = "($($Points[$i]), $($Points[$i + 1])) にほかのアプリ（$name）の窓がある"
+                break
+            }
+        }
+        if (-not $problem) { return $null }
+        Start-Sleep -Milliseconds 700
+    }
+    return $problem
 }
 
 function Send-PostedClickAtScreen {
@@ -1061,7 +1230,7 @@ function Send-RealClick {
     <#
     .SYNOPSIS
         本物のマウスでクリックする（SetCursorPos + mouse_event。終わったらカーソルを戻す）。ツリーの行の文字や、ハンドラで窓を開くボタンに使う。
-        位置の窓がアプリのものでなければ押さない。
+        位置の窓がアプリのもの（プレビューの WebView2 も）でなければ押さない。前面にはしないので、先に Test-RealInputReady で確かめる。
     #>
     param([Parameter(Mandatory)]$Session, [Parameter(Mandatory)][int]$X, [Parameter(Mandatory)][int]$Y,
           [ValidateSet('Left', 'Right', 'Double')][string]$Button = 'Left')
@@ -1221,6 +1390,23 @@ function Send-Keys {
     }
 }
 
+function Send-PostedKey {
+    <#
+    .SYNOPSIS
+        修飾キーのない 1 つのキー（Enter・Esc・F2・Down など。Send-Keys と同じ名前）を、部品へ WM_KEYDOWN・WM_KEYUP で送る（前面でなくても効く。フォームの
+        ProcessCmdKey も通る。08 §3）。修飾キーが要るものは Send-Keys（本物のキー）で送る。
+    #>
+    param([Parameter(Mandatory)]$Handle, [Parameter(Mandatory)][string]$Key, [int]$Count = 1)
+    $hwnd = ConvertTo-Handle $Handle
+    Assert-AppHandle $hwnd
+    $vk = Get-VirtualKey $Key
+    for ($i = 0; $i -lt $Count; $i++) {
+        [void][MdxAppCheck.Win32]::PostMessageW($hwnd, 0x0100, [IntPtr]$vk, [IntPtr]1)
+        [void][MdxAppCheck.Win32]::PostMessageW($hwnd, 0x0101, [IntPtr]$vk, [IntPtr]([long]0xC0000001))
+        Start-Sleep -Milliseconds 40
+    }
+}
+
 function Send-PostedChars {
     <#
     .SYNOPSIS
@@ -1290,21 +1476,74 @@ function Get-ComboItems {
 function Get-MsaaInfo {
     <#
     .SYNOPSIS
-        MSAA で名前・値・状態を読む。WinForms の CheckBox・RadioButton の状態（BM_GETCHECK はいつも 0）や、UIA で名前のない Pane に使う。
-        Checked は STATE_SYSTEM_CHECKED（0x10）、Expanded は 0x200、Collapsed は 0x400。
+        MSAA で窓そのものの名前・値・役割・状態・位置を読む（AccItem）。WinForms の CheckBox・RadioButton の状態（BM_GETCHECK はいつも 0）や、UIA で名前のない
+        Pane に使う。Checked は STATE_SYSTEM_CHECKED（0x10）、Expanded は 0x200、Collapsed は 0x400。
     #>
     param([Parameter(Mandatory)]$Handle)
     Initialize-Msaa
+    return [MdxAppCheck.Acc]::Self((ConvertTo-Handle $Handle))
+}
+
+function Get-MsaaChildren {
+    <#
+    .SYNOPSIS
+        MSAA で窓の子（ToolStrip の項目・ステータスバーの欄・タブ・一覧の行〔仮想モードでも〕・ツリーの開いている項目など）を、Max 個まで読む（AccItem の配列。
+        Index は Invoke-MsaaChild に渡す番号、位置は画面の座標）。UIA では見えない、仮想モードの一覧の行も読める（08 §4）。
+    #>
+    param([Parameter(Mandatory)]$Handle, [int]$Max = 500)
+    Initialize-Msaa
+    return @([MdxAppCheck.Acc]::Children((ConvertTo-Handle $Handle), $Max))
+}
+
+function Invoke-MsaaChild {
+    <#
+    .SYNOPSIS
+        MSAA で窓の子（Get-MsaaChildren の Index）の既定の動作をする（ToolStrip の項目は押す・ドロップダウンは開く、タブは選ぶ。前面でなくても効く）。
+        モーダルのダイアログを開く項目には使わない（閉じるまで返らない。Send-PostedClickAtScreen で押す）。
+    #>
+    param([Parameter(Mandatory)]$Handle, [Parameter(Mandatory)][int]$Index)
+    Initialize-Msaa
     $hwnd = ConvertTo-Handle $Handle
-    $state = [MdxAppCheck.Msaa]::State($hwnd)
-    return [pscustomobject]@{
-        Name      = [MdxAppCheck.Msaa]::Name($hwnd)
-        Value     = [MdxAppCheck.Msaa]::Value($hwnd)
-        State     = $state
-        Checked   = (($state -band 0x10) -ne 0)
-        Expanded  = (($state -band 0x200) -ne 0)
-        Collapsed = (($state -band 0x400) -ne 0)
-    }
+    Assert-AppHandle $hwnd
+    [MdxAppCheck.Acc]::DoDefault($hwnd, $Index)
+}
+
+function Get-PopupMenuItems {
+    <#
+    .SYNOPSIS
+        Win32 のポップアップのメニューの窓（クラス #32768。Get-AppWindow -Class '#32768'）の項目（MenuEntry: Text・Grayed・Checked・SubMenu・画面の位置）。
+        WinForms の ContextMenuStrip ではなく、OS 標準の右クリックメニューやタブ・ペインのメニューに使う。
+    #>
+    param([Parameter(Mandatory)]$Handle)
+    $hwnd = ConvertTo-Handle $Handle
+    Assert-AppHandle $hwnd
+    return @([MdxAppCheck.Menus]::Items($hwnd))
+}
+
+function Get-WindowDpi {
+    # 窓の DPI（モニターごと。96 が 100%）
+    param([Parameter(Mandatory)]$Handle)
+    return [int][MdxAppCheck.Menus]::GetDpiForWindow((ConvertTo-Handle $Handle))
+}
+
+function Set-WindowSize {
+    # アプリの窓の大きさを替える（位置と重なりの順は替えない。SWP_NOMOVE・SWP_NOZORDER・SWP_NOACTIVATE）
+    param([Parameter(Mandatory)]$Handle, [Parameter(Mandatory)][int]$Width, [Parameter(Mandatory)][int]$Height)
+    $hwnd = ConvertTo-Handle $Handle
+    Assert-AppHandle $hwnd
+    [void][MdxAppCheck.Menus]::SetWindowPos($hwnd, [IntPtr]::Zero, 0, 0, $Width, $Height, 0x16)
+}
+
+function Get-WindowPixel {
+    # 窓を画像にして（隠れていても撮れる）、窓の中の位置 (X, Y) の色を読む（System.Drawing.Color）
+    param([Parameter(Mandatory)]$Handle, [int]$X, [int]$Y)
+    Add-Type -AssemblyName System.Drawing
+    $path = Join-Path ([IO.Path]::GetTempPath()) ('mdx-pixel-' + [guid]::NewGuid().ToString('N') + '.png')
+    try {
+        [void](Save-WindowImage -Handle (ConvertTo-Handle $Handle) -Path $path)
+        $bitmap = New-Object Drawing.Bitmap($path)
+        try { return $bitmap.GetPixel([math]::Min($X, $bitmap.Width - 1), [math]::Min($Y, $bitmap.Height - 1)) } finally { $bitmap.Dispose() }
+    } finally { Remove-Item -LiteralPath $path -ErrorAction SilentlyContinue }
 }
 
 function Get-TreeViewInfo {
@@ -1648,9 +1887,10 @@ Export-ModuleMember -Function @(
     'New-AppCheckWorkspace', 'Set-WorkspaceSetting', 'Start-AppCheck', 'Stop-AppCheck', 'Invoke-AppCheck', 'Invoke-SecondLaunch', 'Assert-SafeToOpen',
     'Get-AppWindow', 'Wait-AppWindow', 'Find-ChildWindow', 'Get-FocusedHandle',
     'Save-WindowImage', 'Save-ScreenImage',
-    'Send-PostedClick', 'Send-PostedClickAtScreen', 'Send-RealClick', 'Send-RealDrag',
-    'Set-AppForeground', 'Send-Keys', 'Send-PostedChars',
-    'Set-ControlText', 'Get-ControlText', 'Invoke-ButtonClick', 'Send-DriveChange', 'Get-ComboItems', 'Get-MsaaInfo', 'Get-TreeViewInfo', 'Get-TreeRowPoint', 'Get-ListViewInfo',
+    'Send-PostedClick', 'Send-PostedClickAtScreen', 'Send-RealClick', 'Send-RealDrag', 'Test-RealInputReady',
+    'Set-AppForeground', 'Send-Keys', 'Send-PostedKey', 'Send-PostedChars',
+    'Set-ControlText', 'Get-ControlText', 'Invoke-ButtonClick', 'Send-DriveChange', 'Get-ComboItems', 'Get-MsaaInfo', 'Get-MsaaChildren', 'Invoke-MsaaChild', 'Get-PopupMenuItems',
+    'Get-WindowDpi', 'Set-WindowSize', 'Get-WindowPixel', 'Get-TreeViewInfo', 'Get-TreeRowPoint', 'Get-ListViewInfo',
     'Get-MessageBox', 'Close-MessageBox', 'Set-FileDialogPath', 'Test-UserClipboardRestorable',
     'Get-UiaElement', 'Find-UiaElement', 'Get-UiaCenter', 'Select-UiaTab', 'Get-UiaSelectedNames',
     'Get-AppLog', 'Wait-AppLog', 'Invoke-AppDbQuery', 'New-FakeEditor'

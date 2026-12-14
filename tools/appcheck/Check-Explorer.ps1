@@ -51,168 +51,6 @@ Set-StrictMode -Version 2.0
 Import-Module (Join-Path $PSScriptRoot 'AppCheck.psm1') -Force
 if (-not $ExePath) { throw '-ExePath に、Debug の出力を一時フォルダへ写した exe を渡す（bin\Debug から起動しない。08 §2）' }
 
-#region ネイティブの呼び出し（MSAA・窓・メニュー）
-
-if (-not ('MdxExplorerCheck.Acc' -as [type])) {
-    # PowerShell 7 では Accessibility の参照で CS1701 の警告が出るので -IgnoreWarnings。List<> は 7 の既定の参照にないので配列で書く
-    Add-Type -Language CSharp -ReferencedAssemblies 'Accessibility' -IgnoreWarnings -WarningAction SilentlyContinue -TypeDefinition @'
-using System;
-using System.Runtime.InteropServices;
-using System.Text;
-using Accessibility;
-
-namespace MdxExplorerCheck
-{
-    public class AccItem
-    {
-        public int Index; public string Name; public string Value; public int Role; public int State;
-        public int Left; public int Top; public int Width; public int Height;
-        public bool Unavailable { get { return (State & 0x1) != 0; } }
-        public bool Selected { get { return (State & 0x2) != 0; } }
-        public bool Focused { get { return (State & 0x4) != 0; } }
-        public bool Pressed { get { return (State & 0x8) != 0; } }
-        public bool Checked { get { return (State & 0x10) != 0; } }
-        public bool Invisible { get { return (State & 0x8000) != 0; } }
-        public int CenterX { get { return Left + Width / 2; } }
-        public int CenterY { get { return Top + Height / 2; } }
-        public override string ToString() { return Index + ":" + Name; }
-    }
-
-    public class MenuEntry
-    {
-        public int Index; public string Text; public bool Grayed; public bool Checked; public IntPtr SubMenu;
-        public int Left; public int Top; public int Right; public int Bottom;
-        public override string ToString() { return Index + ":" + Text; }
-    }
-
-    // MSAA（IAccessible）。WinForms の ToolStrip・StatusStrip・独自のタブの帯・一覧（仮想モードでも、OS の一覧の代理が名前と選択を返す）の子を読む。
-    // 一覧の LVM_GETITEMTEXT のようにポインタを渡すメッセージを送らない（アプリが落ちる。08 §3）
-    public static class Acc
-    {
-        [DllImport("oleacc.dll")]
-        private static extern int AccessibleObjectFromWindow(IntPtr hwnd, uint id, ref Guid iid, [MarshalAs(UnmanagedType.Interface)] out IAccessible acc);
-        [DllImport("oleacc.dll")]
-        private static extern int AccessibleChildren(IAccessible container, int start, int count, [Out] object[] children, out int obtained);
-
-        public static IAccessible FromWindow(IntPtr hwnd)
-        {
-            Guid iid = new Guid("618736E0-3C3D-11CF-810C-00AA00389B71");
-            IAccessible acc;
-            int hr = AccessibleObjectFromWindow(hwnd, 0xFFFFFFFC, ref iid, out acc);
-            if (hr != 0) throw new COMException("AccessibleObjectFromWindow", hr);
-            return acc;
-        }
-
-        private static AccItem Read(IAccessible acc, object child, int index)
-        {
-            AccItem item = new AccItem();
-            item.Index = index;
-            try { object v = acc.get_accName(child); item.Name = v == null ? null : v.ToString(); } catch (Exception) { }
-            try { object v = acc.get_accValue(child); item.Value = v == null ? null : v.ToString(); } catch (Exception) { }
-            try { item.Role = Convert.ToInt32(acc.get_accRole(child)); } catch (Exception) { }
-            try { item.State = Convert.ToInt32(acc.get_accState(child)); } catch (Exception) { }
-            try { int l, t, w, h; acc.accLocation(out l, out t, out w, out h, child); item.Left = l; item.Top = t; item.Width = w; item.Height = h; } catch (Exception) { }
-            return item;
-        }
-
-        private static object[] Kids(IAccessible acc, int max)
-        {
-            int count = acc.accChildCount;
-            if (max >= 0 && count > max) count = max;
-            object[] kids = new object[count];
-            int got = 0;
-            if (count > 0)
-            {
-                int hr = AccessibleChildren(acc, 0, count, kids, out got);
-                if (hr < 0) throw new COMException("AccessibleChildren", hr);
-            }
-            object[] result = new object[got];
-            Array.Copy(kids, result, got);
-            return result;
-        }
-
-        public static AccItem Self(IntPtr hwnd) { return Read(FromWindow(hwnd), 0, -1); }
-
-        public static AccItem[] Children(IntPtr hwnd, int max)
-        {
-            IAccessible acc = FromWindow(hwnd);
-            object[] kids = Kids(acc, max);
-            AccItem[] items = new AccItem[kids.Length];
-            for (int i = 0; i < kids.Length; i++)
-            {
-                IAccessible child = kids[i] as IAccessible;
-                items[i] = child != null ? Read(child, 0, i) : Read(acc, kids[i], i);
-            }
-            return items;
-        }
-
-        // 子の既定の動作（ToolStrip の項目は PerformClick・ドロップダウンは開く、タブは選ぶ）。モーダルのダイアログを開く項目には使わない（閉じるまで返らない）
-        public static void DoDefault(IntPtr hwnd, int index)
-        {
-            IAccessible acc = FromWindow(hwnd);
-            object[] kids = Kids(acc, index + 1);
-            if (index >= kids.Length) throw new ArgumentOutOfRangeException("index");
-            IAccessible child = kids[index] as IAccessible;
-            if (child != null) child.accDoDefaultAction(0); else acc.accDoDefaultAction(kids[index]);
-        }
-    }
-
-    public static class Native
-    {
-        [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr hwnd);
-        [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
-        [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
-        [DllImport("user32.dll")] public static extern int GetMenuItemCount(IntPtr menu);
-        [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetMenuStringW(IntPtr menu, uint item, StringBuilder text, int max, uint flags);
-        [DllImport("user32.dll")] public static extern uint GetMenuState(IntPtr menu, uint item, uint flags);
-        [DllImport("user32.dll")] public static extern IntPtr GetSubMenu(IntPtr menu, int pos);
-        [DllImport("user32.dll")] public static extern bool GetMenuItemRect(IntPtr hwnd, IntPtr menu, uint item, out RECT rect);
-        [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW")] private static extern IntPtr SendMessageTimeout(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam, uint flags, uint timeout, out IntPtr result);
-        [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
-
-        [StructLayout(LayoutKind.Sequential)]
-        public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
-
-        public static long Send(IntPtr hwnd, uint msg, long wParam, long lParam)
-        {
-            IntPtr result;
-            if (SendMessageTimeout(hwnd, msg, new IntPtr(wParam), new IntPtr(lParam), 0x0002, 5000, out result) == IntPtr.Zero)
-                throw new TimeoutException("SendMessage 0x" + msg.ToString("X") + " が返らなかった（アプリの UI が固まっている）");
-            return result.ToInt64();
-        }
-
-        // Win32 のポップアップのメニュー（クラス #32768 の窓）の項目。MN_GETHMENU で HMENU を取り、ほかのプロセスからも読める関数で読む（08 §3）
-        public static MenuEntry[] MenuItems(IntPtr menuWindow)
-        {
-            IntPtr menu = new IntPtr(Send(menuWindow, 0x01E1, 0, 0));
-            if (menu == IntPtr.Zero) return new MenuEntry[0];
-            int count = GetMenuItemCount(menu);
-            if (count < 0) count = 0;
-            MenuEntry[] items = new MenuEntry[count];
-            for (int i = 0; i < count; i++)
-            {
-                MenuEntry e = new MenuEntry();
-                e.Index = i;
-                StringBuilder text = new StringBuilder(512);
-                GetMenuStringW(menu, (uint)i, text, text.Capacity, 0x400);
-                e.Text = text.ToString();
-                uint state = GetMenuState(menu, (uint)i, 0x400);
-                e.Grayed = (state & 0x3) != 0;
-                e.Checked = (state & 0x8) != 0;
-                e.SubMenu = GetSubMenu(menu, i);
-                RECT r;
-                if (GetMenuItemRect(IntPtr.Zero, menu, (uint)i, out r)) { e.Left = r.Left; e.Top = r.Top; e.Right = r.Right; e.Bottom = r.Bottom; }
-                items[i] = e;
-            }
-            return items;
-        }
-    }
-}
-'@
-}
-
-#endregion
-
 #region 結果
 
 $script:Results = New-Object 'System.Collections.Generic.List[object]'
@@ -377,21 +215,15 @@ function Get-FolderTitle([string]$Path) {
     return [IO.Path]::GetFileName($Path.TrimEnd('\'))
 }
 
-function Get-Children($Handle, [int]$Max = 500) {
-    return @([MdxExplorerCheck.Acc]::Children([IntPtr]$Handle, $Max))
-}
-
-function Get-AccSelf($Handle) { return [MdxExplorerCheck.Acc]::Self([IntPtr]$Handle) }
-
 function Find-AccChild($Handle, [string]$Name) {
-    $found = @(Get-Children $Handle | Where-Object { $_.Name -eq $Name })
-    if ($found.Count -eq 0) { throw "「$Name」が見つからない（あるもの: $((@(Get-Children $Handle) | ForEach-Object { $_.Name }) -join '、')）" }
+    $found = @(Get-MsaaChildren $Handle | Where-Object { $_.Name -eq $Name })
+    if ($found.Count -eq 0) { throw "「$Name」が見つからない（あるもの: $((@(Get-MsaaChildren $Handle) | ForEach-Object { $_.Name }) -join '、')）" }
     return $found[0]
 }
 
 function Invoke-AccChild($Handle, [string]$Name) {
     $child = Find-AccChild $Handle $Name
-    [MdxExplorerCheck.Acc]::DoDefault([IntPtr]$Handle, $child.Index)
+    Invoke-MsaaChild -Handle $Handle -Index $child.Index
 }
 
 function Get-Ui($s, $Window) {
@@ -409,7 +241,7 @@ function Get-Ui($s, $Window) {
         $visible = [MdxAppCheck.Win32]::IsWindowVisible($hwnd)
         if ($class -like '*SysListView32*') {
             if (-not $visible) { continue }
-            $name = (Get-AccSelf $hwnd).Name
+            $name = (Get-MsaaInfo $hwnd).Name
             $pane = 0
             if ($name -match '^ペイン (\d+): ') { $pane = [int]$Matches[1] }
             $lists += [pscustomobject]@{ Handle = $hwnd; Pane = $pane; Name = $name }
@@ -433,20 +265,20 @@ function Get-Ui($s, $Window) {
             $isAddress = $false
             foreach ($sibling in [MdxAppCheck.Win32]::Descendants($parent)) {
                 if ($sibling -eq $hwnd -or [MdxAppCheck.Win32]::ClassOf($sibling) -notlike '*Window.8*') { continue }
-                try { if ((Get-AccSelf $sibling).Name -eq 'アドレスバー') { $isAddress = $true; break } } catch { }
+                try { if ((Get-MsaaInfo $sibling).Name -eq 'アドレスバー') { $isAddress = $true; break } } catch { }
             }
             if ($isAddress) { $ui.Address = $hwnd } elseif ($visible) { $ui.Search = $hwnd }
             continue
         }
         if ($class -like '*Window.8*' -and $visible) {
             $self = $null
-            try { $self = Get-AccSelf $hwnd } catch { continue }
+            try { $self = Get-MsaaInfo $hwnd } catch { continue }
             if ($self.Role -eq 23) { $ui.Status = $hwnd; continue }
             if ($self.Name -eq 'タブ' -and $self.Role -eq 60) { $ui.Tabs = $hwnd; continue }
             if ($self.Name -eq 'アドレスバー' -and $self.Role -eq 22) { $ui.Breadcrumb = $hwnd; continue }
             if ($self.Name -eq 'プレビュー' -and $self.Role -eq 10) { $ui.Preview = $hwnd; continue }
             if ($self.Role -eq 22) {
-                $names = @(Get-Children $hwnd 20 | ForEach-Object { $_.Name })
+                $names = @(Get-MsaaChildren $hwnd 20 | ForEach-Object { $_.Name })
                 if ($names -contains '戻る') { $ui.Nav = $hwnd }
                 elseif ($names -contains 'ペイン') { $ui.Command = $hwnd }
                 elseif ($names -contains '正規表現') { $ui.Options = $hwnd }
@@ -468,16 +300,14 @@ function Get-List($s, [int]$Pane = 1, $Ui) {
 
 function Get-Items($List) {
     # 一覧の行（MSAA の役割 34 = 一覧の項目）。見出しのコントロールは除く
-    return @(Get-Children $List 5000 | Where-Object { $_.Role -eq 34 })
+    return @(Get-MsaaChildren $List 5000 | Where-Object { $_.Role -eq 34 })
 }
-
-function Invoke-AccIndex($Handle, [int]$Index) { [MdxExplorerCheck.Acc]::DoDefault([IntPtr]$Handle, $Index) }
 
 function Select-Tab($s, [int]$Index) {
     # タブを MSAA の既定の動作で選ぶ（TabStripBar の TabAccessibleObject.DoDefaultAction → RequestSelect）
     $tabs = @(Get-Tabs $s)
     if ($Index -ge $tabs.Count) { throw "タブ $Index がない（$($tabs.Count) 個）" }
-    Invoke-AccIndex (Get-Ui $s).Tabs $tabs[$Index].Index
+    Invoke-MsaaChild -Handle (Get-Ui $s).Tabs -Index $tabs[$Index].Index
     [void](Wait-Until -Message "タブ $Index を選ぶ" -Condition { @(Get-Tabs $s)[$Index].Selected })
     Start-Sleep -Milliseconds 400
 }
@@ -517,7 +347,7 @@ function Get-SelectedNames($List) { return @(Get-Items $List | Where-Object { $_
 function Get-ColumnHeaders($List) {
     $header = @(Find-ChildWindow -Parent ([IntPtr]$List) -Class 'SysHeader32')
     if ($header.Count -eq 0) { throw '一覧の見出しの窓がない' }
-    $columns = @(Get-Children $header[0].Handle 50 | Where-Object { $_.Width -gt 0 })
+    $columns = @(Get-MsaaChildren $header[0].Handle 50 | Where-Object { $_.Width -gt 0 })
     return [pscustomobject]@{ Handle = $header[0].Handle; Columns = $columns }
 }
 
@@ -568,7 +398,7 @@ function Assert-SortArrow($List, [string]$Column, [string]$Direction) {
 
 function Get-StatusTexts($s, $Ui) {
     if ($null -eq $Ui) { $Ui = Get-Ui $s }
-    return @(Get-Children $Ui.Status 30 | ForEach-Object { $_.Name } | Where-Object { $_ })
+    return @(Get-MsaaChildren $Ui.Status 30 | ForEach-Object { $_.Name } | Where-Object { $_ })
 }
 
 function Get-CountText($s, $Ui) {
@@ -579,12 +409,12 @@ function Get-CountText($s, $Ui) {
 
 function Get-Tabs($s, $Ui) {
     if ($null -eq $Ui) { $Ui = Get-Ui $s }
-    return @(Get-Children $Ui.Tabs 100 | Where-Object { $_.Role -eq 37 })
+    return @(Get-MsaaChildren $Ui.Tabs 100 | Where-Object { $_.Role -eq 37 })
 }
 
 function Get-Crumbs($s, $Ui) {
     if ($null -eq $Ui) { $Ui = Get-Ui $s }
-    return @(Get-Children $Ui.Breadcrumb 100)
+    return @(Get-MsaaChildren $Ui.Breadcrumb 100)
 }
 
 function Get-CrumbNames($s, $Ui) {
@@ -594,7 +424,7 @@ function Get-CrumbNames($s, $Ui) {
 
 function Get-NavState($s, $Ui) {
     if ($null -eq $Ui) { $Ui = Get-Ui $s }
-    $kids = @(Get-Children $Ui.Nav 10)
+    $kids = @(Get-MsaaChildren $Ui.Nav 10)
     $state = @{}
     foreach ($k in $kids) { $state[$k.Name] = -not $k.Unavailable }
     return [pscustomobject]@{ Back = [bool]$state['戻る']; Forward = [bool]$state['進む']; Up = [bool]$state['上へ'] }
@@ -609,30 +439,16 @@ function Get-Settings($ws) {
     return Get-Content -LiteralPath $ws.SettingsPath -Raw -Encoding UTF8 | ConvertFrom-Json
 }
 
-function Get-Dpi($Handle) { return [int][MdxExplorerCheck.Native]::GetDpiForWindow([IntPtr]$Handle) }
-
 function Get-Rect($Handle) {
     $r = New-Object MdxAppCheck.Win32+RECT
     [void][MdxAppCheck.Win32]::GetWindowRect([IntPtr]$Handle, [ref]$r)
     return [pscustomobject]@{ Left = $r.Left; Top = $r.Top; Right = $r.Right; Bottom = $r.Bottom; Width = $r.Right - $r.Left; Height = $r.Bottom - $r.Top }
 }
 
-function Get-PixelColor {
-    # 窓を画像にして、窓の中の位置 (X, Y) の色を読む（隠れていても読める）
-    param($Handle, [int]$X, [int]$Y)
-    Add-Type -AssemblyName System.Drawing
-    $path = Join-Path ([IO.Path]::GetTempPath()) ('mdx-pixel-' + [guid]::NewGuid().ToString('N') + '.png')
-    try {
-        [void](Save-WindowImage -Handle ([IntPtr]$Handle) -Path $path)
-        $bitmap = New-Object Drawing.Bitmap($path)
-        try { return $bitmap.GetPixel([math]::Min($X, $bitmap.Width - 1), [math]::Min($Y, $bitmap.Height - 1)) } finally { $bitmap.Dispose() }
-    } finally { Remove-Item -LiteralPath $path -ErrorAction SilentlyContinue }
-}
-
 function Test-HeaderActive($Header) {
     # アクティブなペインの見出しは、背景が選択の色（SystemColors.Highlight。02 §5.1）
     Add-Type -AssemblyName System.Drawing
-    $color = Get-PixelColor -Handle $Header.Handle -X 2 -Y 2
+    $color = Get-WindowPixel -Handle $Header.Handle -X 2 -Y 2
     $highlight = [Drawing.SystemColors]::Highlight
     return ($color.R -eq $highlight.R -and $color.G -eq $highlight.G -and $color.B -eq $highlight.B)
 }
@@ -654,30 +470,6 @@ function Get-PreviewLabel($s, [int]$Skip = 0) {
 
 #region 送る
 
-function Send-Key {
-    # Ctrl などのない 1 つのキーを、部品へ WM_KEYDOWN・WM_KEYUP で送る（前面でなくても効く。フォームの ProcessCmdKey も通る。08 §3）
-    param($Handle, [int]$Vk, [int]$Count = 1)
-    $hwnd = [IntPtr]$Handle
-    if ([MdxAppCheck.Win32]::ProcessOf($hwnd) -ne $script:AppPid) { throw "窓 $hwnd はアプリのものではない" }
-    for ($i = 0; $i -lt $Count; $i++) {
-        [void][MdxAppCheck.Win32]::PostMessageW($hwnd, 0x0100, [IntPtr]$Vk, [IntPtr]1)
-        [void][MdxAppCheck.Win32]::PostMessageW($hwnd, 0x0101, [IntPtr]$Vk, [IntPtr]([long]0xC0000001))
-        Start-Sleep -Milliseconds 40
-    }
-}
-
-$script:VK = @{ Enter = 0x0D; Esc = 0x1B; Tab = 0x09; Back = 0x08; Delete = 0x2E; Home = 0x24; End = 0x23; Up = 0x26; Down = 0x28; Left = 0x25; Right = 0x27; F2 = 0x71; F5 = 0x74; F6 = 0x75; Apps = 0x5D }
-
-function Send-MiddleClick {
-    param($Handle, [int]$X, [int]$Y)
-    $hwnd = [IntPtr]$Handle
-    if ([MdxAppCheck.Win32]::ProcessOf($hwnd) -ne $script:AppPid) { throw "窓 $hwnd はアプリのものではない" }
-    $lp = [IntPtr]((($Y -band 0xFFFF) -shl 16) -bor ($X -band 0xFFFF))
-    [void][MdxAppCheck.Win32]::PostMessageW($hwnd, 0x0200, [IntPtr]0, $lp)
-    [void][MdxAppCheck.Win32]::PostMessageW($hwnd, 0x0207, [IntPtr]0x10, $lp)
-    [void][MdxAppCheck.Win32]::PostMessageW($hwnd, 0x0208, [IntPtr]0, $lp)
-}
-
 function ConvertTo-Client($Handle, [int]$X, [int]$Y) {
     $pt = New-Object MdxAppCheck.Win32+POINT
     $pt.X = $X; $pt.Y = $Y
@@ -689,58 +481,14 @@ function Send-ClickAtScreen {
     # 画面の座標 (X, Y) を、窓 Handle のクライアント座標にしてメッセージで押す（窓の上にほかの窓があっても、その窓へ送る）
     param($Handle, [int]$X, [int]$Y, [ValidateSet('Left', 'Right', 'Double', 'Middle')][string]$Button = 'Left')
     $c = ConvertTo-Client $Handle $X $Y
-    if ($Button -eq 'Middle') { Send-MiddleClick -Handle $Handle -X $c[0] -Y $c[1]; return }
     Send-PostedClick -Handle ([IntPtr]$Handle) -X $c[0] -Y $c[1] -Button $Button
 }
 
 function Use-RealInput {
-    <#
-    .SYNOPSIS
-        本物のマウス・キーの前に、アプリを前面に出し、押す位置（Xy に x, y を並べる）がアプリの窓かを確かめる。利用者の窓が前にあれば 3 回まで出し直し、
-        だめならその確かめをスキップにする（08 §6 の「できなかった」）。
-    #>
+    # 本物のマウス・キーの前に、アプリを前面に出し、押す位置（Xy に x, y を並べる）がアプリの窓かを確かめる。使えなければ、その確かめを Skip にする（08 §6）
     param([Parameter(Mandatory)]$Session, [int[]]$Xy = @())
-    $problem = ''
-    for ($try = 1; $try -le 3; $try++) {
-        try { Set-AppForeground -Session $Session } catch { $problem = $_.Exception.Message; Start-Sleep -Milliseconds 700; continue }
-        $problem = ''
-        for ($i = 0; $i + 1 -lt $Xy.Count; $i += 2) {
-            # プレビューの WebView2 の窓は msedgewebview2 のプロセスのものなので、いちばん上の祖先の窓で見分ける
-            $hwnd = [MdxAppCheck.Win32]::DeepestChildAt($Xy[$i], $Xy[$i + 1])
-            $owner = if ($hwnd -eq [IntPtr]::Zero) { 0 } else { [MdxAppCheck.Win32]::ProcessOf([MdxAppCheck.Win32]::GetAncestor($hwnd, 2)) }
-            if ($owner -ne $Session.Pid) {
-                $name = '?'
-                try { $name = (Get-Process -Id $owner -ErrorAction Stop).ProcessName } catch { }
-                $r = Get-Rect $Session.MainWindow
-                $problem = "($($Xy[$i]), $($Xy[$i + 1])) にほかのアプリ（$name）の窓がある。アプリの窓は ($($r.Left), $($r.Top))-($($r.Right), $($r.Bottom))"
-                break
-            }
-        }
-        if (-not $problem) { return }
-        Start-Sleep -Milliseconds 700
-    }
-    Skip-Step "本物の入力を使えなかった: $problem（利用者の窓が前にある・画面のロック中など。08 §6）"
-}
-
-function Send-RealClickInApp {
-    <#
-    .SYNOPSIS
-        本物のマウスで左クリックする（Use-RealInput で確かめた位置に）。Send-RealClick は、押す位置の窓のプロセスがアプリでないと断るので、プレビューの
-        WebView2（msedgewebview2 のプロセスの窓。いちばん上の祖先はアプリの窓）を押すときに使う。
-    #>
-    param([Parameter(Mandatory)]$Session, [int]$X, [int]$Y)
-    Use-RealInput -Session $Session -Xy @($X, $Y)
-    $saved = New-Object MdxAppCheck.Win32+POINT
-    [void][MdxAppCheck.Win32]::GetCursorPos([ref]$saved)
-    try {
-        [void][MdxAppCheck.Win32]::SetCursorPos($X, $Y)
-        Start-Sleep -Milliseconds 50
-        [MdxAppCheck.Win32]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
-        [MdxAppCheck.Win32]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
-        Start-Sleep -Milliseconds 40
-    } finally {
-        [void][MdxAppCheck.Win32]::SetCursorPos($saved.X, $saved.Y)
-    }
+    $problem = Test-RealInputReady -Session $Session -Points $Xy
+    if ($problem) { Skip-Step "本物の入力を使えなかった: $problem（利用者の窓が前にある・画面のロック中など。08 §6）" }
 }
 
 function Select-Row {
@@ -758,8 +506,8 @@ function Select-Row {
     if (-not $visible) {
         if ($Button -ne 'Left') { throw "「$Name」が見えていない（$Button のクリックは見えている行だけ）" }
         Send-PostedClick -Handle ([IntPtr]$List) -X 5 -Y 5
-        Send-Key -Handle $List -Vk $script:VK.Home
-        Send-Key -Handle $List -Vk $script:VK.Down -Count $item.Index
+        Send-PostedKey -Handle $List -Key Home
+        Send-PostedKey -Handle $List -Key Down -Count $item.Index
         [void](Wait-Until -Message "「$Name」を選ぶ" -Condition { @(Get-SelectedNames $List) -contains $Name })
         return
     }
@@ -793,7 +541,7 @@ function Open-Address {
     # （右端は ToolStrip のはみ出しのボタンの場所なので避ける）
     $ui = Start-AddressEdit $s
     Set-ControlText -Handle $ui.Address -Text $Path
-    Send-Key -Handle $ui.Address -Vk $script:VK.Enter
+    Send-PostedKey -Handle $ui.Address -Key Enter
     if ($NoWait) { return }
     Wait-Shown -Session $s -Path $Path -Skip $skip
 }
@@ -856,14 +604,14 @@ function Open-DropDown {
     Invoke-AccChild $Strip $Name
     return Wait-Until -Message "「$Name」の一覧" -Condition {
         $now = @(Get-AppWindow -Session $Session -Class '*Window.20808*' | Where-Object { $before -notcontains $_.Handle -or $true })
-        $menus = @($now | Where-Object { $_.Title -eq '' -and (@(Get-Children $_.Handle 5).Count -gt 0) })
+        $menus = @($now | Where-Object { $_.Title -eq '' -and (@(Get-MsaaChildren $_.Handle 5).Count -gt 0) })
         if ($menus.Count -gt 0) { $menus[-1] } else { $null }
     }
 }
 
 function Close-DropDown($Session, $Menu) {
     if ($null -eq $Menu) { return }
-    if ([MdxAppCheck.Win32]::IsWindowVisible([IntPtr]$Menu.Handle)) { Send-Key -Handle $Menu.Handle -Vk $script:VK.Esc }
+    if ([MdxAppCheck.Win32]::IsWindowVisible([IntPtr]$Menu.Handle)) { Send-PostedKey -Handle $Menu.Handle -Key Esc }
     Start-Sleep -Milliseconds 150
 }
 
@@ -874,19 +622,13 @@ function Close-PopupMenus($Session) {
     for ($i = 0; $i -lt 4; $i++) {
         $menus = @(Get-PopupMenus $Session)
         if ($menus.Count -eq 0) { return }
-        Send-Key -Handle $menus[-1].Handle -Vk $script:VK.Esc
+        Send-PostedKey -Handle $menus[-1].Handle -Key Esc
         Start-Sleep -Milliseconds 200
     }
     if (@(Get-PopupMenus $Session).Count -gt 0) {
         Set-AppForeground -Session $Session
         Send-Keys -Session $Session -Keys 'Esc', 'Esc', 'Esc'
     }
-}
-
-function Set-WindowSize($Handle, [int]$Width, [int]$Height) {
-    # SWP_NOMOVE 0x2 | SWP_NOZORDER 0x4 | SWP_NOACTIVATE 0x10
-    [void][MdxExplorerCheck.Native]::SetWindowPos([IntPtr]$Handle, [IntPtr]::Zero, 0, 0, $Width, $Height, 0x16)
-    Start-Sleep -Milliseconds 400
 }
 
 #endregion
@@ -1079,7 +821,7 @@ function Invoke-BaseGroup {
             $items = @(Get-Items $list)
             $heights = @($items | ForEach-Object { $_.Height } | Sort-Object -Unique)
             Assert-True ($heights.Count -eq 1) "行の高さがそろわない: $($heights -join ', ')"
-            $dpi = Get-Dpi $list
+            $dpi = Get-WindowDpi $list
             $logical = [math]::Round($heights[0] * 96 / $dpi, 1)
             Assert-True ($logical -ge 20 -and $logical -le 26) "行の高さ $($heights[0]) px（96 DPI で $logical）が 20〜26 の外"
             $count = Get-CountText $s
@@ -1103,7 +845,7 @@ function Invoke-NavGroup {
             [void](Wait-ListNames -List $list -Expected $script:TopNames)
             $skip = @(Get-LogLines $s).Count
             Select-Row -Session $s -List $list -Name 'a'
-            Send-Key -Handle $list -Vk $script:VK.Enter
+            Send-PostedKey -Handle $list -Key Enter
             Wait-Shown -Session $s -Path (Join-Path $files 'a') -Skip $skip
             [void](Wait-ListNames -List (Get-List $s 1) -Expected @('a-data.txt', 'a-note.md', 'shared.md'))
             $nav = Get-NavState $s
@@ -1150,7 +892,7 @@ function Invoke-NavGroup {
             $before = Get-ListViewInfo -Handle $list
             Assert-True ($before.TopIndex -gt 0) "一番上の行が 0（スクロールしていない）"
             $skip = @(Get-LogLines $s).Count
-            Send-Key -Handle $list -Vk $script:VK.F5
+            Send-PostedKey -Handle $list -Key F5
             [void](Wait-LogLine -Session $s -Pattern ('フォルダを表示した: ' + (Join-Path $files 'many') + '、') -Skip $skip)
             Start-Sleep -Milliseconds 300
             $after = Get-ListViewInfo -Handle $list
@@ -1186,10 +928,10 @@ function Invoke-NavGroup {
             Open-Address -Session $s -Path (Join-Path $files 'b')
             $list = Get-List $s 1
             Select-Row -Session $s -List $list -Name 'b-data.txt'
-            Send-Key -Handle $list -Vk $script:VK.F2
+            Send-PostedKey -Handle $list -Key F2
             $edit = Wait-Until -Message '名前の欄' -Condition { @(Find-ChildWindow -Parent ([IntPtr]$list) -Class 'Edit' -VisibleOnly) | Select-Object -First 1 }
             Set-ControlText -Handle $edit.Handle -Text 'b-renamed.txt'
-            Send-Key -Handle $edit.Handle -Vk $script:VK.Enter
+            Send-PostedKey -Handle $edit.Handle -Key Enter
             [void](Wait-Until -Message 'ディスクの名前が変わる' -Condition { Test-Path -LiteralPath (Join-Path $files 'b\b-renamed.txt') })
             [void](Wait-Until -Message '新しい名前を選ぶ' -Condition { (@(Get-SelectedNames $list) -join '|') -eq 'b-renamed.txt' })
             Assert-True (-not (Test-Path -LiteralPath (Join-Path $files 'b\b-data.txt'))) '前の名前のファイルが残っている'
@@ -1205,14 +947,14 @@ function Invoke-NavGroup {
                 Start-Sleep -Milliseconds 800
                 $item = @(Get-Items $list | Where-Object { $_.Name -eq 'b-note.md' })[0]
                 # 名前の文字の上（アイコンの右）を押す
-                $c = ConvertTo-Client $list ($item.Left + [int](30 * (Get-Dpi $list) / 96)) $item.CenterY
+                $c = ConvertTo-Client $list ($item.Left + [int](30 * (Get-WindowDpi $list) / 96)) $item.CenterY
                 Send-PostedClick -Handle ([IntPtr]$list) -X $c[0] -Y $c[1]
                 try {
                     $edit = Wait-Until -TimeoutMs 2500 -Message '名前の欄（クリックから）' -Condition { @(Find-ChildWindow -Parent ([IntPtr]$list) -Class 'Edit' -VisibleOnly) | Select-Object -First 1 }
                 } catch { if ($try -eq 3) { throw } }
             }
             $text = Get-ControlText -Handle $edit.Handle
-            Send-Key -Handle $edit.Handle -Vk $script:VK.Esc
+            Send-PostedKey -Handle $edit.Handle -Key Esc
             [void](Wait-Until -Message '名前の欄が閉じる' -Condition { @(Find-ChildWindow -Parent ([IntPtr]$list) -Class 'Edit' -VisibleOnly).Count -eq 0 })
             Assert-True (Test-Path -LiteralPath (Join-Path $files 'b\b-note.md')) 'Esc でやめたのに名前が変わった'
             "名前の欄に「$text」（$try 回目）、Esc で閉じた"
@@ -1232,7 +974,7 @@ function Invoke-NavGroup {
             Select-Row -Session $s -List $list -Name 'b-note.md' -Button Right
             $menu = Wait-Until -Message '右クリックのメニュー' -Condition { @(Get-PopupMenus $s) | Select-Object -First 1 }
             Start-Sleep -Milliseconds 300
-            $entries = @([MdxExplorerCheck.Native]::MenuItems([IntPtr]$menu.Handle) | ForEach-Object { ($_.Text -split "`t")[0] } | Where-Object { $_ })
+            $entries = @(Get-PopupMenuItems $menu | ForEach-Object { ($_.Text -split "`t")[0] } | Where-Object { $_ })
             [void](Save-Shot -Name 'menu')
             Close-PopupMenus $s
             foreach ($expected in @('ビューワで開く', 'コピー', '削除', '名前の変更', 'パスのコピー')) {
@@ -1278,7 +1020,7 @@ function Invoke-SortGroup {
             Click-Header $list '更新日時'
             [void](Wait-ListNames -List $list -Expected @('banana.md', 'cherry.md', 'apple.md'))
             $skip = @(Get-LogLines $s).Count
-            Send-Key -Handle $list -Vk $script:VK.F5
+            Send-PostedKey -Handle $list -Key F5
             [void](Wait-LogLine -Session $s -Pattern ('フォルダを表示した: ' + $folder + '、') -Skip $skip)
             Start-Sleep -Milliseconds 300
             Assert-Equal @('banana.md', 'cherry.md', 'apple.md') @(Get-ItemNames $list) 'F5 の後の順'
@@ -1307,7 +1049,7 @@ function Wait-FullTextReady($s) {
 
 function Get-ScopeText($s) {
     $ui = Get-Ui $s
-    return (@(Get-Children $ui.Options 10) | Where-Object { $_.Role -eq 46 } | Select-Object -First 1).Name
+    return (@(Get-MsaaChildren $ui.Options 10) | Where-Object { $_.Role -eq 46 } | Select-Object -First 1).Name
 }
 
 function Set-Scope($s, [string]$Name) {
@@ -1315,8 +1057,8 @@ function Set-Scope($s, [string]$Name) {
     $combo = @(Find-ChildWindow -Parent $s.MainWindow -Class '*COMBOBOX*' -VisibleOnly)[0].Handle
     $order = @('全体', 'このフォルダ以下', 'このフォルダ直下')
     for ($i = 0; $i -lt 4 -and (Get-ScopeText $s) -ne $Name; $i++) {
-        $vk = if ($order.IndexOf($Name) -gt $order.IndexOf((Get-ScopeText $s))) { $script:VK.Down } else { $script:VK.Up }
-        Send-Key -Handle $combo -Vk $vk
+        $key = if ($order.IndexOf($Name) -gt $order.IndexOf((Get-ScopeText $s))) { 'Down' } else { 'Up' }
+        Send-PostedKey -Handle $combo -Key $key
         Start-Sleep -Milliseconds 200
     }
     Assert-Equal $Name (Get-ScopeText $s) '検索の範囲'
@@ -1366,7 +1108,7 @@ function Invoke-SearchGroup {
         }
         Invoke-Step -Session $s -Id 'SRCH-04' -Item '最優先 / #94 の 4' -What '検索ボックスの Esc でフォルダの一覧に戻る' -Body {
             $box = Focus-SearchBox $s
-            Send-Key -Handle $box -Vk $script:VK.Esc
+            Send-PostedKey -Handle $box -Key Esc
             [void](Wait-ListNames -List (Get-List $s 1) -Expected $script:TopNames)
             Assert-Equal '' (Get-SearchText $s) 'Esc の後の検索ボックス'
             "フォルダ表示に戻った（$(Get-CountText $s)）"
@@ -1376,12 +1118,12 @@ function Invoke-SearchGroup {
             Open-Address -Session $s -Path (Join-Path $files 'c')
             Open-Address -Session $s -Path $files
             $box = Focus-SearchBox $s
-            Send-Key -Handle $box -Vk $script:VK.Down
+            Send-PostedKey -Handle $box -Key Down
             $list = Get-List $s 1
             $names = Wait-Until -Message '候補表示' -Condition { $n = @(Get-ItemNames $list); if (($n -contains 'c') -and (Get-CountText $s) -match '^候補') { ,$n } else { $null } }
             [void](Save-Shot -Name 'candidates')
             $count = Get-CountText $s
-            Send-Key -Handle $box -Vk $script:VK.Esc
+            Send-PostedKey -Handle $box -Key Esc
             [void](Wait-ListNames -List $list -Expected $script:TopNames)
             "候補「$($names -join '、')」（$count）→ Esc でフォルダ表示"
         }
@@ -1391,7 +1133,7 @@ function Invoke-SearchGroup {
             $list = Get-List $s 1
             Select-Row -Session $s -List $list -Name 'b-sub'
             $skip = @(Get-LogLines $s).Count
-            Send-Key -Handle $list -Vk $script:VK.Enter
+            Send-PostedKey -Handle $list -Key Enter
             Wait-Shown -Session $s -Path (Join-Path $files 'b\b-sub') -Skip $skip
             $afterOpen = Get-SearchText $s
             Invoke-AccChild (Get-Ui $s).Nav '戻る'
@@ -1408,7 +1150,7 @@ function Invoke-SearchGroup {
         }
         Invoke-Step -Session $s -Id 'SRCH-07' -Item '#94 の 10' -What '検索結果を出している間に表示中のフォルダの中身を変え、Esc で戻ると映っている' -Body {
             $box = Focus-SearchBox $s
-            Send-Key -Handle $box -Vk $script:VK.Esc
+            Send-PostedKey -Handle $box -Key Esc
             [void](Wait-Until -Message 'フォルダ表示' -Condition { (Get-CountText $s) -match '個の項目' })
             Open-Address -Session $s -Path (Join-Path $files 'b')
             Set-SearchText -Session $s -Text 'gamma'
@@ -1416,7 +1158,7 @@ function Invoke-SearchGroup {
             Write-TextFile (Join-Path $files 'b\b-while-results.md') "# while`r`n"
             Start-Sleep -Milliseconds 1500
             $box = Focus-SearchBox $s
-            Send-Key -Handle $box -Vk $script:VK.Esc
+            Send-PostedKey -Handle $box -Key Esc
             [void](Wait-ListNames -List (Get-List $s 1) -Expected @('b-while-results.md') -Contains)
             "Esc の後の一覧: $((Get-ItemNames (Get-List $s 1)) -join '、')"
         }
@@ -1429,18 +1171,18 @@ function Invoke-SearchGroup {
             Send-PostedChars -Handle ([IntPtr]$list) -Text 'c-n'
             [void](Wait-Until -Message '打った「c-n」の項目を選ぶ' -Condition { (@(Get-SelectedNames $list) -join '|') -eq 'c-note.md' })
             $box = Focus-SearchBox $s
-            Send-Key -Handle $box -Vk $script:VK.Esc
+            Send-PostedKey -Handle $box -Key Esc
             'a-note.md から「c-n」→ c-note.md'
         }
         Invoke-Step -Session $s -Id 'SRCH-09' -Item '#94 の 5・13' -What 'zip の中へ入る・出る、zip の中での検索（範囲「このフォルダ以下」）' -Body {
             Open-Address -Session $s -Path $files
             $list = Get-List $s 1
             Select-Row -Session $s -List $list -Name 'arch.zip'
-            Send-Key -Handle $list -Vk $script:VK.Enter
+            Send-PostedKey -Handle $list -Key Enter
             [void](Wait-Until -Message 'zip の中' -Condition { (Get-Title $s).StartsWith('arch.zip - ') })
             [void](Wait-ListNames -List $list -Expected @('docs', 'src', 'top.md'))
             Select-Row -Session $s -List $list -Name 'docs'
-            Send-Key -Handle $list -Vk $script:VK.Enter
+            Send-PostedKey -Handle $list -Key Enter
             [void](Wait-ListNames -List $list -Expected @('zip-guide.md', 'zip-readme.md'))
             Assert-True ((Get-Title $s).StartsWith('docs - ')) "題が「$(Get-Title $s)」"
             $crumbs = @(Get-CrumbNames $s)
@@ -1453,7 +1195,7 @@ function Invoke-SearchGroup {
             [void](Wait-Results -Session $s -Contains @('zip-guide.md', 'zip-readme.md'))
             $results = @(Get-ItemNames $list)
             $box = Focus-SearchBox $s
-            Send-Key -Handle $box -Vk $script:VK.Esc
+            Send-PostedKey -Handle $box -Key Esc
             [void](Wait-ListNames -List $list -Expected @('docs', 'src', 'top.md'))
             Set-Scope $s '全体'
             Invoke-AccChild (Get-Ui $s).Nav '上へ'
@@ -1511,7 +1253,7 @@ function Invoke-TabGroup {
             $tabs = @(Get-Tabs $s)
             $ui = Get-Ui $s
             Send-ClickAtScreen -Handle $ui.Tabs -X $tabs[1].CenterX -Y $tabs[1].CenterY -Button Right
-            $menu = Wait-Until -Message 'タブの右クリックのメニュー' -Condition { @(Get-AppWindow -Session $s -Class '*Window.20808*' | Where-Object { @(Get-Children $_.Handle 10 | Where-Object { $_.Name -eq 'タブを複製' }).Count -gt 0 }) | Select-Object -First 1 }
+            $menu = Wait-Until -Message 'タブの右クリックのメニュー' -Condition { @(Get-AppWindow -Session $s -Class '*Window.20808*' | Where-Object { @(Get-MsaaChildren $_.Handle 10 | Where-Object { $_.Name -eq 'タブを複製' }).Count -gt 0 }) | Select-Object -First 1 }
             Invoke-AccChild $menu.Handle 'タブを複製'
             [void](Wait-Until -Message 'タブが 3 つ' -Condition { @(Get-Tabs $s).Count -eq 3 })
             $selected = Get-SelectedTabIndex $s
@@ -1526,7 +1268,7 @@ function Invoke-TabGroup {
             $tabs = @(Get-Tabs $s)
             $ui = Get-Ui $s
             Send-ClickAtScreen -Handle $ui.Tabs -X $tabs[2].CenterX -Y $tabs[2].CenterY -Button Right
-            $menu = Wait-Until -Message 'タブの右クリックのメニュー' -Condition { @(Get-AppWindow -Session $s -Class '*Window.20808*' | Where-Object { @(Get-Children $_.Handle 10 | Where-Object { $_.Name -eq 'タブを閉じる' }).Count -gt 0 }) | Select-Object -First 1 }
+            $menu = Wait-Until -Message 'タブの右クリックのメニュー' -Condition { @(Get-AppWindow -Session $s -Class '*Window.20808*' | Where-Object { @(Get-MsaaChildren $_.Handle 10 | Where-Object { $_.Name -eq 'タブを閉じる' }).Count -gt 0 }) | Select-Object -First 1 }
             Invoke-AccChild $menu.Handle 'タブを閉じる'
             [void](Wait-Until -Message 'タブが 2 つ' -Condition { @(Get-Tabs $s).Count -eq 2 })
             "残ったタブ: $((@(Get-Tabs $s) | ForEach-Object { $_.Name }) -join '・')、選んでいるのは $((Get-SelectedTabIndex $s) + 1) 番目"
@@ -1558,7 +1300,7 @@ function Get-CompletionNames($s) {
     # 補完の候補の一覧（ListBox）の項目。出ていなければ空
     $ui = Get-Ui $s
     if ($ui.Completion -eq [IntPtr]::Zero -or -not [MdxAppCheck.Win32]::IsWindowVisible($ui.Completion)) { return ,@() }
-    return ,@(Get-Children $ui.Completion 100 | Where-Object { $_.Role -eq 34 } | ForEach-Object { $_.Name })
+    return ,@(Get-MsaaChildren $ui.Completion 100 | Where-Object { $_.Role -eq 34 } | ForEach-Object { $_.Name })
 }
 
 function Start-AddressEdit($s) {
@@ -1566,7 +1308,7 @@ function Start-AddressEdit($s) {
     $ui = Get-Ui $s
     if ($ui.Address -ne [IntPtr]::Zero -and [MdxAppCheck.Win32]::IsWindowVisible($ui.Address)) { return $ui }
     $rect = Get-Rect $ui.Breadcrumb
-    $kids = @(Get-Children $ui.Breadcrumb)
+    $kids = @(Get-MsaaChildren $ui.Breadcrumb)
     $x = $rect.Width - 40
     if ($kids.Count -gt 0) { $x = [math]::Min($x, $kids[-1].Left + $kids[-1].Width - $rect.Left + 30) }
     Send-PostedClick -Handle $ui.Breadcrumb -X $x -Y ([int]($rect.Height / 2))
@@ -1586,27 +1328,29 @@ function Invoke-AddressGroup {
             Assert-True ($wide -notcontains '上の階層') "広いときに「«」がある: $($wide -join '、')"
             try {
                 Set-WindowSize $s.MainWindow 1000 $rect.Height
+                Start-Sleep -Milliseconds 400
                 $narrow = Wait-Until -Message '「«」' -Condition { $n = @(Get-Crumbs $s | ForEach-Object { $_.Name }); if ($n -contains '上の階層') { ,$n } else { $null } }
                 [void](Save-Shot -Name 'narrow')
                 Assert-Equal 'files' (@(Get-CrumbNames $s)[-1]) '狭いときのパンくずの最後'
                 $menu = Open-DropDown -Session $s -Strip (Get-Ui $s).Breadcrumb -Name '上の階層'
-                $hidden = @(Get-Children $menu.Handle 50 | ForEach-Object { $_.Name })
+                $hidden = @(Get-MsaaChildren $menu.Handle 50 | ForEach-Object { $_.Name })
                 Close-DropDown $s $menu
                 Assert-True ($hidden -contains 'Users') "「«」のメニューに Users がない: $($hidden -join '、')"
             } finally {
                 Set-WindowSize $s.MainWindow $rect.Width $rect.Height
+                Start-Sleep -Milliseconds 400
             }
             [void](Wait-Until -Message '「«」が消える' -Condition { @(Get-Crumbs $s | ForEach-Object { $_.Name }) -notcontains '上の階層' })
             "幅 $($rect.Width) → 1000: パンくず「$((@($narrow) | Where-Object { $_ -notlike '* の中のフォルダ' }) -join ' > ')」、«のメニュー「$($hidden -join '、')」→ 戻すと «が消える"
         }
         Invoke-Step -Session $s -Id 'ADDR-02' -Item '最優先' -What 'パンくずの ▸ のメニュー（普通のフォルダ）と、項目で移る' -Body {
             $menu = Open-DropDown -Session $s -Strip (Get-Ui $s).Breadcrumb -Name ((Split-Path $ws.WorkDir -Leaf) + ' の中のフォルダ')
-            $items = Wait-Until -Message '▸ のメニューの読み込み' -Condition { $n = @(Get-Children $menu.Handle 50); if (@($n | Where-Object { $_.Name -eq 'files' }).Count -gt 0) { ,$n } else { $null } }
+            $items = Wait-Until -Message '▸ のメニューの読み込み' -Condition { $n = @(Get-MsaaChildren $menu.Handle 50); if (@($n | Where-Object { $_.Name -eq 'files' }).Count -gt 0) { ,$n } else { $null } }
             $checked = @($items | Where-Object { $_.Checked } | ForEach-Object { $_.Name })
             Close-DropDown $s $menu
             Assert-Equal 'files' ($checked -join ',') '表示中のフォルダへ続く階層の印'
             $menu = Open-DropDown -Session $s -Strip (Get-Ui $s).Breadcrumb -Name 'files の中のフォルダ'
-            $names = Wait-Until -Message '▸ のメニューの読み込み' -Condition { $n = @(Get-Children $menu.Handle 50 | ForEach-Object { $_.Name }); if ($n -contains 'b') { ,$n } else { $null } }
+            $names = Wait-Until -Message '▸ のメニューの読み込み' -Condition { $n = @(Get-MsaaChildren $menu.Handle 50 | ForEach-Object { $_.Name }); if ($n -contains 'b') { ,$n } else { $null } }
             [void](Save-Shot -Name 'menu' -Handle $menu.Handle)
             $skip = @(Get-LogLines $s).Count
             Invoke-AccChild $menu.Handle 'b'
@@ -1617,7 +1361,7 @@ function Invoke-AddressGroup {
             Open-Address -Session $s -Path (Join-Path $files 'arch.zip')
             [void](Wait-ListNames -List (Get-List $s 1) -Expected @('docs', 'src', 'top.md'))
             $menu = Open-DropDown -Session $s -Strip (Get-Ui $s).Breadcrumb -Name 'arch.zip の中のフォルダ'
-            $names = Wait-Until -Message '▸ のメニューの読み込み' -Condition { $n = @(Get-Children $menu.Handle 50 | ForEach-Object { $_.Name }); if ($n -contains 'docs') { ,$n } else { $null } }
+            $names = Wait-Until -Message '▸ のメニューの読み込み' -Condition { $n = @(Get-MsaaChildren $menu.Handle 50 | ForEach-Object { $_.Name }); if ($n -contains 'docs') { ,$n } else { $null } }
             Invoke-AccChild $menu.Handle 'src'
             [void](Wait-ListNames -List (Get-List $s 1) -Expected @('main.txt'))
             Assert-True ((Get-Title $s).StartsWith('src - ')) "題「$(Get-Title $s)」"
@@ -1638,11 +1382,11 @@ function Invoke-AddressGroup {
             if (-not (Get-Title $s).StartsWith('deep - ')) { Open-Address -Session $s -Path (Join-Path $files 'nest\deep') }
             $ui = Get-Ui $s
             $crumb = @(Get-Crumbs $s $ui | Where-Object { $_.Name -eq 'deep' })[0]
-            $node = @(Get-Children $ui.Tree 40 | Where-Object { $_.Name -eq 'クイックアクセス' })[0]
+            $node = @(Get-MsaaChildren $ui.Tree 40 | Where-Object { $_.Name -eq 'クイックアクセス' })[0]
             Set-AppForeground -Session $s
             Use-RealInput -Session $s -Xy @($crumb.CenterX, $crumb.CenterY, $node.CenterX, $node.CenterY)
             Send-RealDrag -Session $s -From @($crumb.CenterX, $crumb.CenterY) -To @($node.CenterX, $node.CenterY) -HoverMs 500
-            $pinned = Wait-Until -Message 'ピンが出る' -Condition { $n = @(Get-Children (Get-Ui $s).Tree 40 | ForEach-Object { $_.Name }); if ($n -contains 'deep') { ,$n } else { $null } }
+            $pinned = Wait-Until -Message 'ピンが出る' -Condition { $n = @(Get-MsaaChildren (Get-Ui $s).Tree 40 | ForEach-Object { $_.Name }); if ($n -contains 'deep') { ,$n } else { $null } }
             "サイドバー: $((@($pinned) | Select-Object -First 4) -join '、')…"
         }
         Invoke-Step -Session $s -Id 'ADDR-06' -Item '最優先' -What 'Alt+D でパスを打ち、補完が出て、↓・Tab・Esc・Enter で操作できる' -Body {
@@ -1654,22 +1398,22 @@ function Invoke-AddressGroup {
             $initial = Get-ControlText -Handle $ui.Address
             Assert-Equal (Join-Path $files 'nest\deep') $initial 'Alt+D の後の入力欄'
             Set-ControlText -Handle $ui.Address -Text ($files + '\')
-            Send-Key -Handle $ui.Address -Vk $script:VK.End
+            Send-PostedKey -Handle $ui.Address -Key End
             Send-PostedChars -Handle $ui.Address -Text 'n'
             $first = Wait-Until -Message '補完の候補' -Condition { $n = Get-CompletionNames $s; if ($n.Count -gt 0) { ,$n } else { $null } }
-            Send-Key -Handle $ui.Address -Vk $script:VK.Down
+            Send-PostedKey -Handle $ui.Address -Key Down
             Start-Sleep -Milliseconds 200
-            $index = [MdxExplorerCheck.Native]::Send((Get-Ui $s).Completion, 0x0188, 0, 0)
+            $index = [MdxAppCheck.Win32]::Send((Get-Ui $s).Completion, 0x0188, [IntPtr]::Zero, [IntPtr]::Zero)
             Assert-Equal 0 $index '↓ の後の候補の選択'
-            Send-Key -Handle $ui.Address -Vk $script:VK.Tab
+            Send-PostedKey -Handle $ui.Address -Key Tab
             [void](Wait-Until -Message 'Tab で入る' -Condition { (Get-ControlText -Handle $ui.Address) -eq (Join-Path $files 'nest') + '\' })
             $second = Wait-Until -Message 'Tab の後の候補' -Condition { $n = Get-CompletionNames $s; if ($n.Count -ge 2) { ,$n } else { $null } }
             [void](Save-Shot -Name 'completion')
-            Send-Key -Handle $ui.Address -Vk $script:VK.Esc
+            Send-PostedKey -Handle $ui.Address -Key Esc
             [void](Wait-Until -Message 'Esc で候補が閉じる' -Condition { (Get-CompletionNames $s).Count -eq 0 })
             Assert-True ([MdxAppCheck.Win32]::IsWindowVisible($ui.Address)) 'Esc で入力欄まで閉じた（候補だけを閉じる）'
             $skip = @(Get-LogLines $s).Count
-            Send-Key -Handle $ui.Address -Vk $script:VK.Enter
+            Send-PostedKey -Handle $ui.Address -Key Enter
             Wait-Shown -Session $s -Path (Join-Path $files 'nest') -Skip $skip
             "Alt+D →「$initial」、「files\n」の候補「$($first -join '、')」→ ↓ で 0 番 → Tab で「nest\」と候補「$($second -join '、')」→ Esc で候補だけ閉じる → Enter で nest"
         }
@@ -1677,16 +1421,18 @@ function Invoke-AddressGroup {
             $rect = Get-Rect $s.MainWindow
             $ui = Start-AddressEdit $s
             Set-ControlText -Handle $ui.Address -Text ($files + '\')
-            Send-Key -Handle $ui.Address -Vk $script:VK.End
+            Send-PostedKey -Handle $ui.Address -Key End
             Send-PostedChars -Handle $ui.Address -Text 's'
             $names = Wait-Until -Message '補完の候補' -Condition { $n = Get-CompletionNames $s; if ($n.Count -gt 0) { ,$n } else { $null } }
             try {
                 Set-WindowSize $s.MainWindow ($rect.Width - 80) $rect.Height
+                Start-Sleep -Milliseconds 400
                 [void](Wait-Until -Message '大きさを変えて候補が閉じる' -Condition { (Get-CompletionNames $s).Count -eq 0 })
             } finally {
                 Set-WindowSize $s.MainWindow $rect.Width $rect.Height
+                Start-Sleep -Milliseconds 400
             }
-            Send-Key -Handle $ui.Address -Vk $script:VK.Esc
+            Send-PostedKey -Handle $ui.Address -Key Esc
             "候補「$($names -join '、')」→ 幅を 80 px 狭めて閉じた"
         }
     })
@@ -1716,7 +1462,7 @@ function Invoke-LayoutGroup {
         Invoke-Step -Session $s -Id 'LAY-01' -Item '最優先' -What 'プレビューを右と下で切り替える（プレビューの位置のメニュー。印と置き場所）' -Body {
             $ui = Get-Ui $s
             $menu = Open-DropDown -Session $s -Strip $ui.Command -Name 'プレビューの位置'
-            $items = @(Get-Children $menu.Handle 10)
+            $items = @(Get-MsaaChildren $menu.Handle 10)
             $checked = @($items | Where-Object { $_.Checked } | ForEach-Object { $_.Name })
             Assert-Equal '右に表示' ($checked -join ',') 'はじめの印'
             $skip = @(Get-LogLines $s).Count
@@ -1727,7 +1473,7 @@ function Invoke-LayoutGroup {
             [void](Save-Shot -Name 'bottom')
             Assert-True ($bottom.Preview.Top -ge $bottom.List.Bottom - 2) "下にしたのにプレビュー（上 $($bottom.Preview.Top)）が一覧（下 $($bottom.List.Bottom)）の下にない"
             $menu = Open-DropDown -Session $s -Strip (Get-Ui $s).Command -Name 'プレビューの位置'
-            $checked2 = @(Get-Children $menu.Handle 10 | Where-Object { $_.Checked } | ForEach-Object { $_.Name })
+            $checked2 = @(Get-MsaaChildren $menu.Handle 10 | Where-Object { $_.Checked } | ForEach-Object { $_.Name })
             $skip = @(Get-LogLines $s).Count
             Invoke-AccChild $menu.Handle '右に表示'
             [void](Wait-LogLine -Session $s -Pattern 'プレビューの位置を替えた: Right' -Skip $skip)
@@ -1797,7 +1543,7 @@ function Set-PaneLayout($s, [string]$Name) {
 
 function Get-PaneLayoutChecks($s) {
     $menu = Open-DropDown -Session $s -Strip (Get-Ui $s).Command -Name 'ペイン'
-    $items = @(Get-Children $menu.Handle 20)
+    $items = @(Get-MsaaChildren $menu.Handle 20)
     Close-DropDown $s $menu
     return [pscustomobject]@{ Checked = @($items | Where-Object { $_.Checked } | ForEach-Object { $_.Name }); Items = $items }
 }
@@ -1823,7 +1569,7 @@ function Assert-ActivePane($s, [int]$Pane, [string]$Folder) {
 function Get-TreeSelected($s) {
     $ui = Get-Ui $s
     # 隠しファイルを表示して %TEMP% まで開くと、項目が数百になる
-    return @(Get-Children $ui.Tree 5000 | Where-Object { $_.Selected } | ForEach-Object { $_.Name })
+    return @(Get-MsaaChildren $ui.Tree 5000 | Where-Object { $_.Selected } | ForEach-Object { $_.Name })
 }
 
 function Open-InPane($s, [int]$Pane, [string]$Path) {
@@ -1907,9 +1653,9 @@ function Invoke-Pane95Group {
             Send-Keys -Session $s -Keys 'Shift+F6'
             [void](Wait-Until -Message 'Shift+F6 でペイン 2' -Condition { (@(Get-ActivePaneByHeader $s) -join ',') -eq '2' })
             Assert-ActivePane $s 2 'b'
-            Send-Key -Handle (Get-List $s 2) -Vk $script:VK.F6
+            Send-PostedKey -Handle (Get-List $s 2) -Key F6
             [void](Wait-Until -Message 'F6 でペイン 3' -Condition { (@(Get-ActivePaneByHeader $s) -join ',') -eq '3' })
-            Send-Key -Handle (Get-List $s 3) -Vk $script:VK.F6
+            Send-PostedKey -Handle (Get-List $s 3) -Key F6
             [void](Wait-Until -Message 'F6 でペイン 1（端から反対の端へ）' -Condition { (@(Get-ActivePaneByHeader $s) -join ',') -eq '1' })
             Assert-ActivePane $s 1 'a'
             Assert-Equal ([IntPtr](Get-List $s 1)) (Get-FocusedHandle -Session $s) 'F6 の後のフォーカス'
@@ -1942,10 +1688,10 @@ function Invoke-Pane95Group {
             [void](Wait-Results -Session $s -Pane 1 -Contains @('a-note.md', 'b-note.md', 'c-note.md'))
             # 候補表示のままペイン 2 を押す
             $box = Focus-SearchBox $s
-            Send-Key -Handle $box -Vk $script:VK.Esc
+            Send-PostedKey -Handle $box -Key Esc
             [void](Wait-Until -Message 'ペイン 1 がフォルダ表示' -Condition { (Get-CountText $s) -match '個の項目' })
             $box = Focus-SearchBox $s
-            Send-Key -Handle $box -Vk $script:VK.Down
+            Send-PostedKey -Handle $box -Key Down
             [void](Wait-Until -Message 'ペイン 1 の候補表示' -Condition { (Get-CountText $s) -match '^候補' })
             $candidates = @(Get-ItemNames (Get-List $s 1))
             Select-Row -Session $s -List (Get-List $s 2) -Name 'b-data.txt'
@@ -2034,7 +1780,7 @@ function Invoke-Pane95Group {
             foreach ($i in 2, 1) {
                 $tabs = @(Get-Tabs $s)
                 Send-ClickAtScreen -Handle (Get-Ui $s).Tabs -X $tabs[$i].CenterX -Y $tabs[$i].CenterY -Button Right
-                $menu = Wait-Until -Message 'タブの右クリックのメニュー' -Condition { @(Get-AppWindow -Session $s -Class '*Window.20808*' | Where-Object { @(Get-Children $_.Handle 10 | Where-Object { $_.Name -eq 'タブを閉じる' }).Count -gt 0 }) | Select-Object -First 1 }
+                $menu = Wait-Until -Message 'タブの右クリックのメニュー' -Condition { @(Get-AppWindow -Session $s -Class '*Window.20808*' | Where-Object { @(Get-MsaaChildren $_.Handle 10 | Where-Object { $_.Name -eq 'タブを閉じる' }).Count -gt 0 }) | Select-Object -First 1 }
                 Invoke-AccChild $menu.Handle 'タブを閉じる'
                 [void](Wait-Until -Message 'タブが減る' -Condition { @(Get-Tabs $s).Count -eq $i })
             }
@@ -2081,7 +1827,7 @@ function Invoke-Pane95Group {
             Assert-True ((Get-Title $s).StartsWith('a - ')) "題「$(Get-Title $s)」（a のはず）"
             Assert-Equal 'a' (@(Get-CrumbNames $s)[-1]) 'パンくずの最後'
             $box = Focus-SearchBox $s
-            Send-Key -Handle $box -Vk $script:VK.Esc
+            Send-PostedKey -Handle $box -Key Esc
             $names = Wait-Until -Message 'ペイン 1 がフォルダ表示' -Condition { $n = @(Get-PaneListNames $s); if ($n[0] -eq 'ペイン 1: a') { ,$n } else { $null } }
             Assert-Equal 'ペイン 1: a|ペイン 2: b|ペイン 3: c' ($names -join '|') '開き直したペイン'
             Assert-Equal 'ThreeSideBySide' $settings.PaneLayout 'settings.json の PaneLayout'
@@ -2108,7 +1854,7 @@ function Get-RowPoint($List, [string]$Name, [switch]$Text) {
     $item = @(Get-Items $List | Where-Object { $_.Name -eq $Name })
     if ($item.Count -eq 0) { throw "一覧に「$Name」がない" }
     $item = $item[0]
-    $dpi = Get-Dpi $List
+    $dpi = Get-WindowDpi $List
     if ($Text) { return @(([int]($item.Left + 40 * $dpi / 96)), $item.CenterY) }
     $rect = Get-Rect $List
     return @(([math]::Min($item.Left + $item.Width - 20, $rect.Right - 30)), $item.CenterY)
@@ -2150,7 +1896,7 @@ function Invoke-Pane95TreeGroup {
                 }
                 $ok = $true
                 try { [void](Wait-Until -TimeoutMs 6000 -Message "ツリーで $name が選ばれる" -Condition { (@(Get-TreeSelected $s) -join ',') -eq $name }) } catch { $ok = $false }
-                $expanded = @(Get-Children (Get-Ui $s).Tree 400 | Where-Object { $_.State -band 0x200 } | ForEach-Object { $_.Name })
+                $expanded = @(Get-MsaaChildren (Get-Ui $s).Tree 400 | Where-Object { $_.State -band 0x200 } | ForEach-Object { $_.Name })
                 $seen += "ペイン $p（$name）: 選ばれた項目「$((@(Get-TreeSelected $s)) -join '、')」・開いている項目「$($expanded -join '、')」"
                 if (-not $ok) {
                     [void](Save-Shot -Name "tree$p")
@@ -2172,7 +1918,7 @@ function Invoke-Pane96Group {
         Invoke-Step -Session $s -Id 'P96-01' -Item '#96 の 1' -What 'ペイン 1 で F2 の名前の変更の途中に、ペイン 2 の一覧を押すと名前が確定する（ペイン 1 の行は新しい名前、ペイン 2 の名前はそのまま）' -Body {
             $list1 = Get-List $s 1
             Select-Row -Session $s -List $list1 -Name 'a-data.txt'
-            Send-Key -Handle $list1 -Vk $script:VK.F2
+            Send-PostedKey -Handle $list1 -Key F2
             $edit = Wait-Until -Message '名前の欄' -Condition { @(Find-ChildWindow -Parent ([IntPtr]$list1) -Class 'Edit' -VisibleOnly) | Select-Object -First 1 }
             Set-ControlText -Handle $edit.Handle -Text 'a-data-renamed.txt'
             [void](Focus-List $s 2)
@@ -2199,7 +1945,8 @@ function Invoke-Pane96Group {
             $x = [int](([math]::Max($web.Left, $main.Left) + [math]::Min($web.Right, $main.Right)) / 2)
             $y = [int]([math]::Min($web.Bottom, $main.Bottom) - 80)
             Set-AppForeground -Session $s
-            Send-RealClickInApp -Session $s -X $x -Y $y
+            Use-RealInput -Session $s -Xy @($x, $y)
+            Send-RealClick -Session $s -X $x -Y $y
             Start-Sleep -Milliseconds 400
             $focus = Get-FocusedHandle -Session $s
             $lists = @($ui.Lists | ForEach-Object { [IntPtr]$_.Handle })
@@ -2273,7 +2020,7 @@ function Invoke-Pane96Group {
             Click-PaneHeader $s 1
             [void](Wait-Until -Message 'ペイン 1 の一覧にフォーカス' -Condition { (Get-FocusedHandle -Session $s) -eq [IntPtr]$list1 })
             $skip = @(Get-LogLines $s).Count
-            Send-Key -Handle $list1 -Vk $script:VK.Down
+            Send-PostedKey -Handle $list1 -Key Down
             [void](Wait-Until -Message "↓ で次の行（$next）" -Condition { (@(Get-SelectedNames $list1) -join '|') -eq $next })
             [void](Wait-Until -Message 'プレビューが替わる' -Condition { (Get-PreviewLabel $s $skip) -like "*$next" })
             $box = Focus-SearchBox $s
@@ -2291,8 +2038,6 @@ function Invoke-Pane96Group {
 #endregion
 
 #region 確かめ: ほかのペインへ移すときの名前の衝突（07 §3 の #97 の 3）
-
-function Get-MenuEntries($Menu) { return @([MdxExplorerCheck.Native]::MenuItems([IntPtr]$Menu.Handle)) }
 
 function Invoke-Pane97Group {
     Invoke-Group -Name 'P97' -Ids @('P97-01') -PhaseArguments @('a') -Phases @({
@@ -2312,13 +2057,13 @@ function Invoke-Pane97Group {
             Select-Row -Session $s -List $list1 -Name 'shared.md' -Button Right
             $menu = Wait-Until -Message '右クリックのメニュー' -Condition { @(Get-PopupMenus $s) | Select-Object -First 1 }
             Start-Sleep -Milliseconds 300
-            $entry = @(Get-MenuEntries $menu | Where-Object { ($_.Text -replace '&', '') -like 'ほかのペインへ移動*' })
-            if ($entry.Count -eq 0) { Close-PopupMenus $s; throw "メニューに「ほかのペインへ移動」がない（$((Get-MenuEntries $menu | ForEach-Object { $_.Text }) -join '、')）" }
+            $entry = @(Get-PopupMenuItems $menu | Where-Object { ($_.Text -replace '&', '') -like 'ほかのペインへ移動*' })
+            if ($entry.Count -eq 0) { Close-PopupMenus $s; throw "メニューに「ほかのペインへ移動」がない（$((Get-PopupMenuItems $menu | ForEach-Object { $_.Text }) -join '、')）" }
             Set-AppForeground -Session $s
             Send-RealClick -Session $s -X ([int](($entry[0].Left + $entry[0].Right) / 2)) -Y ([int](($entry[0].Top + $entry[0].Bottom) / 2))
             $sub = Wait-Until -Message 'サブメニュー' -Condition { $m = @(Get-PopupMenus $s); if ($m.Count -ge 2) { $m | Where-Object { $_.Handle -ne $menu.Handle } | Select-Object -First 1 } else { $null } }
             Start-Sleep -Milliseconds 300
-            $subEntries = @(Get-MenuEntries $sub)
+            $subEntries = @(Get-PopupMenuItems $sub)
             [void](Save-Shot -Name 'submenu')
             $c = @($subEntries | Where-Object { ($_.Text -replace '&', '') -like '3: c*' })
             if ($c.Count -eq 0) { Close-PopupMenus $s; throw "サブメニューに「3: c」がない（$(($subEntries | ForEach-Object { $_.Text }) -join '、')）" }
@@ -2408,7 +2153,7 @@ function Invoke-Misc94Group {
                 $staleTitle = Get-Title $s
                 $staleNames = (Get-ItemNames (Get-List $s 1)) -join '、'
                 $list = Focus-List $s 1
-                Send-Key -Handle $list -Vk $script:VK.F5
+                Send-PostedKey -Handle $list -Key F5
                 Start-Sleep -Milliseconds 2500
                 $crumbs = @(Get-CrumbNames $s)
                 throw "deep → deep2 の後 10 秒、題「$staleTitle」・一覧「$staleNames」のまま（古いパスを出し続ける）。F5 の後は題「$(Get-Title $s)」・パンくず …$($crumbs[-2]) > $($crumbs[-1])・一覧「$((Get-ItemNames (Get-List $s 1)) -join '、')」"
