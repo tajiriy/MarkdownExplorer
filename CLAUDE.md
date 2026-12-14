@@ -11,7 +11,7 @@ MarkdownExplorer は、快適なファイルエクスプローラと Markdown �
 - Markdown は選ぶだけでプレビューし、ダブルクリックで専用のビューワで読む。`.md` を関連付けて、単体の Markdown ビューワとしても使う。ビューワの編集モード（簡易編集）で、表示のまま文字を直し、段落・行・項目を削除したり足したりし、表の列を寄せ、図（Mermaid）をソースと並べて直して保存できる（本格的なエディタは持たない）
 - 個人用のツール。常駐しない、管理者権限は不要、外部と通信しない（利用者が ON にしたときの更新の確認を除く。既定は OFF）、zip 展開で配布する
 
-**現状（2026-12-13）:** M0〜M3（v1.0 の範囲）と M4（使ってみての改善。33 回目の要望〔1.0.0 の前の判断（07 §4 の 3・5・10〜12 を推奨案で）。M4-187〜M4-194〕まで）を終え、それぞれレビューを経て main にマージした。今の版は 0.9.16（17 回目のリリース。2026-12-13）。要望ごとの中身は `docs/05-roadmap.md` §1 の M4 の表、終えたタスクは `docs/06-tasks-archive.md`、Claude の判断は `docs/07-decision-log.md` §1（382 までは `docs/07-decision-log-archive.md`）、ユーザーに頼む実機での確認は 07 §3、ユーザーの判断を待つ論点は 07 §4。07 §4 で残る論点は 9・14 など（0.9.x は試用の版。仕様書の「v1.0」は範囲の名前。01 §8）。M5（v1.1 以降。05 §1 の候補と、M4 の区切りで記録した技術的負債）は着手するときに分解する。この段落は短く保つ（要望を終えたら、最後の要望と日付と版だけを書き換える。経緯は 05 §1 と git log にある）。
+**現状（2026-12-14）:** M0〜M3（v1.0 の範囲）と M4（使ってみての改善。34 回目の要望〔進め方の改善の続き（利用者のアプリと並べて確かめる・ExplorerForm を小さくする・06 のアーカイブと 07 §3 の絞り込み）。M4-195〜M4-222〕まで）を終え、それぞれレビューを経て main にマージした。今の版は 0.9.16（17 回目のリリース。2026-12-13）。要望ごとの中身は `docs/05-roadmap.md` §1 の M4 の表、終えたタスクは `docs/06-tasks-archive.md`、Claude の判断は `docs/07-decision-log.md` §1（382 までは `docs/07-decision-log-archive.md`）、ユーザーに頼む実機での確認は 07 §3、ユーザーの判断を待つ論点は 07 §4。07 §4 で残る論点は 9・14 など（0.9.x は試用の版。仕様書の「v1.0」は範囲の名前。01 §8）。M5（v1.1 以降。05 §1 の候補と、M4 の区切りで記録した技術的負債）は着手するときに分解する。この段落は短く保つ（要望を終えたら、最後の要望と日付と版だけを書き換える。経緯は 05 §1 と git log にある）。
 
 ## 仕様書（実装の前に必ず読む）
 
@@ -23,7 +23,7 @@ MarkdownExplorer は、快適なファイルエクスプローラと Markdown �
 | `docs/03-ui-spec.md` | 画面構成とキー操作 |
 | `docs/04-architecture.md` | プロジェクト構成、内部設計（データ構造・SQL・WebView2 の構成・シェル連携）、保存データ、テスト方針 |
 | `docs/05-roadmap.md` | マイルストーン（M0〜M5）、技術検証（T1〜T8。M4 の簡易編集の T9・自動更新の T10・zip の T11 は §2 のリスクと `spikes/README.md`）、リスク、未決事項（Q1〜Q17）、見送った案 |
-| `docs/06-tasks.md` | 作業に着手するとき。1 タスク = 1 コミットのタスク一覧、進め方（§1。タスクの流れ、マイルストーンの区切り、ユーザーがいない間の判断）。終えたタスク（M4-129 まで）は `docs/06-tasks-archive.md` |
+| `docs/06-tasks.md` | 作業に着手するとき。1 タスク = 1 コミットのタスク一覧、進め方（§1。タスクの流れ、マイルストーンの区切り、ユーザーがいない間の判断）。終えたタスク（リリースのたびに移す。移した範囲は 06 §7 の冒頭）は `docs/06-tasks-archive.md` |
 | `docs/07-decision-log.md` | ユーザーに見直してほしい判断（書く範囲は §1 の冒頭）、追加したライブラリ、ユーザーに頼む確認の記録。判断の 1〜382 は `docs/07-decision-log-archive.md` |
 | `docs/08-app-checks.md` | 画面を変えたタスクで、アプリを起動して確かめるとき（守ること、道具の使い方、効く操作の送り方、作業の環境の注意） |
 
@@ -60,7 +60,7 @@ MarkdownExplorer は、快適なファイルエクスプローラと Markdown �
 - ソースコード（`.vb`・`.vbproj`・`.resx`・`.ps1` など）を変えたら、必ず `.\build.ps1 -SkipPerformanceTests` を実行し（索引・検索を変えたときと要望の区切りでは性能テストも。06 §1.1 の 4）、エラーがなく単体テストが通ることを確かめてから完了とする。結果は報告に含める。警告が増えたら原因を調べる。`spikes/` だけを変えたときは、そのスパイクを直接ビルドして確かめる。
 - Core の処理を追加・変更したら、単体テストを追加する（対象は 04 §13）。
 - 画面を変えたら、アプリを起動して確認する。手引き（守ること・効くやり方・注意）は `docs/08-app-checks.md`、道具は `tools/appcheck/AppCheck.psm1`（`Invoke-AppCheck` で起動から後始末までを囲む）。確認で新しく分かったことは、メモリではなく 08 に足す（ユーザーが読めるように）。
-- アプリでの確認では、利用者の保存データ（`%LOCALAPPDATA%\MarkdownExplorer`。設定・索引・利用の記録）を書き換えない。Debug ビルドを、環境変数 `MDEXPLORER_DEBUG_DATA_DIR` に一時フォルダの絶対パスを入れて起動する（`docs/07-decision-log.md` §1 の 263。M4-00）。起動中の MarkdownExplorer があれば確かめない（引数が起動中のアプリに渡るため）。更新（02 §11）を確かめるときは、Debug ビルドで環境変数 `MDEXPLORER_DEBUG_UPDATE_URL` に `http://127.0.0.1:<port>/...` の偽のサーバーの URL を入れる（本物の GitHub にはつながない）。再起動まで確かめるときは、Debug の出力を一時フォルダに写してから起動する（更新がビルドの出力を置き換えないように。04 §13）。終わったら、本物の保存先のファイルの一覧・大きさ・更新日時が変わっていないことを確かめる。Release の exe は環境変数を読まず、本物の保存先を使うので、Release で時間を測るときは 07 §1 の 263 の一時的な変更をしてから起動する。
+- アプリでの確認では、利用者の保存データ（`%LOCALAPPDATA%\MarkdownExplorer`。設定・索引・利用の記録）を書き換えない。Debug ビルドを、環境変数 `MDEXPLORER_DEBUG_DATA_DIR` に一時フォルダの絶対パスを入れて起動する（`docs/07-decision-log.md` §1 の 263。M4-00）。利用者のアプリ（Release）は起動したままでよい（Debug は単一インスタンスの見分けが違い、並べて起動できる。M4-197）。同じ見分けの MarkdownExplorer（ほかの Debug など）が起動していれば確かめない（引数がそちらに渡るため。道具が見分けて断る）。更新（02 §11）を確かめるときは、Debug ビルドで環境変数 `MDEXPLORER_DEBUG_UPDATE_URL` に `http://127.0.0.1:<port>/...` の偽のサーバーの URL を入れる（本物の GitHub にはつながない）。再起動まで確かめるときは、Debug の出力を一時フォルダに写してから起動する（更新がビルドの出力を置き換えないように。04 §13）。終わったら、本物の保存先のファイルの一覧・大きさ・更新日時が変わっていないことを確かめる（利用者のアプリが起動中なら比べられないので、アプリが確認用の保存先の印を取ったことで代える。道具がする。08 §1）。Release の exe は環境変数を読まず、本物の保存先を使うので、Release で時間を測るときは 07 §1 の 263 の一時的な変更をしてから起動し、利用者のアプリを閉じてもらう（計測用の Release は利用者のアプリと同じ見分けなので、引数がそちらに渡る。道具は Release を扱わないので見張らない）。
 - 単体テストでは、実際の `%LOCALAPPDATA%\MarkdownExplorer` やユーザーのフォルダを読み書きしない。保存先とファイルシステムを差し替えられるようにし、一時フォルダを使う。
 - `.md` の関連付け（HKCU のレジストリ）、OneDrive のファイルの状態、一時フォルダの外のファイルなど、ユーザーの環境を変える動作確認は実行しない。`docs/07-decision-log.md` §3 に積み、ユーザーにまとめて頼む。ファイル操作の動作確認は一時フォルダの中で行う。
 - NuGet パッケージと同梱する JS ライブラリは、許容的なライセンス（MIT・BSD・Apache-2.0 など）で net48 か netstandard2.0 に対応していれば、承認なしで追加してよい。理由・ライセンスをコミットメッセージと `docs/07-decision-log.md` §2 に、ライセンス表記を `THIRDPARTY-NOTICES.txt` に書く。それ以外はユーザーに確認する。
@@ -89,7 +89,7 @@ MarkdownExplorer は、快適なファイルエクスプローラと Markdown �
 |---|---|
 | `MarkdownExplorer.slnx` | ソリューション |
 | `MarkdownExplorer/` | 本体（WinForms / 旧形式 vbproj / net48）。エントリポイントは `My.MyApplication` → `App\HostForm`（常に非表示のメインフォーム。04 §10。起動の引数で `UI\Explorer\ExplorerForm` か `UI\Viewer\ViewerForm` を開く）。`App/`（起動・サービスの組み立て・WebView2 の共有の環境・自動更新の段取りと更新中の印・独自スタイルの一覧と見張り）、`UI/Explorer|Viewer|Settings|Update|Controls/`、`Platform/`（P/Invoke・COM・OS の実装）、`Assets/web/`（WebView2 のページ・CSS・同梱の JS） |
-| `MarkdownExplorer.Core/` | UI に依存しないロジック（VB / netstandard2.0 / SDK 形式）。`Index/`（名前索引・スキャン・変更監視・索引のサービス）、`Search/`、`FullText/`（本文索引。SQLite FTS5・`fulltext.db`）、`QuickAccess/`、`Rules/`（除外ルール）、`Settings/`、`FileSystem/`（列挙・場所の確かめ・読み込みの関所など）、`Storage/`、`Logging/`、`Documents/`（文字コード・Markdown の変換・サニタイズ・ページとのやり取り）、`Preview/`、`Viewer/`、`Startup/`（起動の引数・関連付け・ウィンドウの題）、`Tabs/`（タブの帯の幅の計算）、`Export/`（PDF 出力の CSS・用紙・プレビューの配置）、`Editing/`（簡易編集。ソースとの対応・打った文字の書き方・編集の状態と元に戻す・ブロックの削除と足し・段落の中の行・表の操作・図のソース・右クリックの足す項目・読み書き）、`Update/`（自動更新。リリースの読み取り・版の比べ方・zip の確かめと展開・引数の組み立て・配布フォルダの zip の選び方と `.sha256`）、`Archives/`（zip。zip の中のパスの形・目録の読み取り・取り出しと置き場・すべて展開とコピー・圧縮・中の書き直しと貼り付けの計画・CRC-32。04 §15） |
+| `MarkdownExplorer.Core/` | UI に依存しないロジック（VB / netstandard2.0 / SDK 形式）。`Index/`（名前索引・スキャン・変更監視・索引のサービス）、`Search/`、`FullText/`（本文索引。SQLite FTS5・`fulltext.db`）、`QuickAccess/`、`Rules/`（除外ルール）、`Settings/`、`FileSystem/`（列挙・場所の確かめ・読み込みの関所など）、`Storage/`、`Logging/`、`Documents/`（文字コード・Markdown の変換・サニタイズ・ページとのやり取り）、`Preview/`、`Viewer/`、`Startup/`（起動の引数・関連付け・ウィンドウの題）、`Tabs/`（タブ・ペインの状態と履歴の規則・タブの帯の幅の計算）、`Export/`（PDF 出力の CSS・用紙・プレビューの配置）、`Editing/`（簡易編集。ソースとの対応・打った文字の書き方・編集の状態と元に戻す・ブロックの削除と足し・段落の中の行・表の操作・図のソース・右クリックの足す項目・読み書き）、`Update/`（自動更新。リリースの読み取り・版の比べ方・zip の確かめと展開・引数の組み立て・配布フォルダの zip の選び方と `.sha256`）、`Archives/`（zip。zip の中のパスの形・目録の読み取り・取り出しと置き場・すべて展開とコピー・圧縮・中の書き直しと貼り付けの計画・CRC-32。04 §15） |
 | `MarkdownExplorer.Updater/` | 自動更新の更新用の exe（VB / net48 / WinExe / SDK 形式。04 §10.1。M4-63）。ほかの DLL に依存しない（引数の組み立ては Core の `Update\CommandLineText.vb` をリンクして共有する）。本体の vbproj の `ProjectReference`（参照はしない）で本体の出力にコピーされ、配布 zip に入る |
 | `MarkdownExplorer.Tests/` | Core の単体テスト・性能テスト（VB / net48。MSTest）。ソリューションに入っている。更新用の exe の置き換えの処理も、プロジェクトを参照して確かめる |
 | `docs/` | 仕様書 |
@@ -154,6 +154,7 @@ MarkdownExplorer は、快適なファイルエクスプローラと Markdown �
 - zip の隣の `<zip の名前>.sha256`（`<16 進 64 文字>  <zip の名前>`）と `MarkdownExplorer-vX.Y.Z-win-x64.md`（`-NotesFile` の中身）は、社内の配布フォルダ（02 §11.5）に zip と一緒に置くためのもの。リリースに添え、DryRun では `dist\` に残す（07 §1 の 332）。
 - サードパーティの DLL や JS（Markdig、WebView2、highlight.js、Mermaid、KaTeX など）を同梱したら、リポジトリのルートの `THIRDPARTY-NOTICES.txt` にライセンス表記を追加する。`release.ps1` が zip に入れる（サードパーティの DLL があるのにこのファイルがなければ、リリースを中止する）。
 - リリースノートは日本語で、ツールを使う人向けに書く（ダウンロードと起動の手順、主な機能・変更点）。ルートに一時ファイル `release-notes-vX.Y.Z.md` を作って `-NotesFile` で渡す（.gitignore 済み）。
+- リリースを作ったら、06 §7 の終えた要望の節を `docs/06-tasks-archive.md` へ移す（06 §1。06 を今の要望だけにしておく）。
 - `release.ps1` は、このリポジトリの中の exe から起動している MarkdownExplorer を終了させてからビルドする。
 - GitHub のリモートは `origin`（https://github.com/tajiriy/MarkdownExplorer 。プライベート。2026-12-06 に作った）。`release.ps1` が main とタグを push する。
 

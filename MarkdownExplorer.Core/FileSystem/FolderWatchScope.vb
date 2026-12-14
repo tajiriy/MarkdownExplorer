@@ -30,6 +30,27 @@ Namespace FileSystem
         Public ReadOnly Property IncludeSubdirectories As Boolean
 
         ''' <summary>
+        ''' フォルダ自身の名前の変更を受けるために、別に張るフォルダ（<see cref="Folder"/> の親。名前の変化だけを、フォルダの名前で絞って見る。02 §5.2。M4-217）。
+        ''' 直下だけに張ったときの監視は、フォルダ自身の名前の変更を知らせないため。祖先に配下ごと張っている（その監視が知らせる）・フォルダがドライブの直下か
+        ''' 共有のとき（親がない）は Nothing。親は、フォルダの監視がすでに名前を変えられなくしているので（07 §1 の 410）、張っても断る操作は増えない。
+        ''' </summary>
+        Public ReadOnly Property NameWatchPath As String
+            Get
+                If IncludeSubdirectories Then Return Nothing
+                Return FolderPath.GetParent(Folder)
+            End Get
+        End Property
+
+        ''' <summary>
+        ''' 知らせ（変わり方、変わった項目のパス、名前の変更なら前のパス）が、このフォルダ自身かその上のフォルダの名前の変更なら、このフォルダの新しいパス
+        ''' （ふだんの形）。ほかの知らせ・ほかの項目の名前の変更なら Nothing（表示を新しいパスへ移す。02 §5.2。M4-217）。
+        ''' </summary>
+        Public Function RenamedTo(changeType As WatcherChangeTypes, changedPath As String, oldPath As String) As String
+            If changeType <> WatcherChangeTypes.Renamed OrElse Not IsSelfOrAncestor(oldPath) Then Return Nothing
+            Return FolderPath.Relocate(Folder, oldPath, changedPath)
+        End Function
+
+        ''' <summary>
         ''' folder（絶対パス。<c>\\?\</c> 付きでもよい）の監視の範囲。絶対パスでない・張れる祖先がドライブの直下か共有しかない（ドライブ・共有の全体を配下ごと監視
         ''' しない）ときは Nothing。
         ''' </summary>
@@ -56,6 +77,14 @@ Namespace FileSystem
             If changeType = WatcherChangeTypes.Deleted Then Return IsSelfOrAncestor(changedPath)
             If changeType = WatcherChangeTypes.Renamed Then Return IsSelfOrAncestor(oldPath)
             Return False
+        End Function
+
+        ''' <summary>
+        ''' zip を表示しているときの監視（zip のあるフォルダに張る。02 §5.6。M4-106）で、知らせ（変わった項目のパス、名前の変更なら前のパス）がそのファイル
+        ''' filePath の変化か。zip のあるフォルダのほかの項目の変化では読み直さない。M4-208 でエクスプローラのフォームから移した。
+        ''' </summary>
+        Public Shared Function TouchesFile(filePath As String, changedPath As String, oldPath As String) As Boolean
+            Return String.Equals(changedPath, filePath, StringComparison.OrdinalIgnoreCase) OrElse String.Equals(oldPath, filePath, StringComparison.OrdinalIgnoreCase)
         End Function
 
         ''' <summary>path が、このフォルダの直下の項目か。</summary>

@@ -78,4 +78,46 @@ Public Class FolderWatchScopeTests
         Assert.AreEqual("\\server\share\a", unc.WatchPath, "共有の下のフォルダには張る")
     End Sub
 
+    ''' <summary>zip を表示しているときは、その zip の作成・変更・削除・名前の変更（前か後）だけを通す。大文字と小文字は区別しない（M4-106。M4-208）。</summary>
+    <TestMethod>
+    Public Sub TouchesOnlyTheWatchedFile()
+        Const Zip As String = "C:\a\b.zip"
+        Assert.IsTrue(FolderWatchScope.TouchesFile(Zip, "C:\a\B.ZIP", Nothing))
+        Assert.IsTrue(FolderWatchScope.TouchesFile(Zip, "C:\a\c.zip", "C:\a\b.zip"))
+        Assert.IsFalse(FolderWatchScope.TouchesFile(Zip, "C:\a\c.txt", Nothing))
+        Assert.IsFalse(FolderWatchScope.TouchesFile(Zip, "C:\a\d.zip", "C:\a\c.zip"))
+    End Sub
+
+    ''' <summary>
+    ''' フォルダ自身の名前の変更を受けるため、直下だけに張るときは親にも張る（ドライブの直下・共有には親がない。祖先に配下ごと張るときは、その監視が
+    ''' 知らせるので張らない。02 §5.2。M4-217）。
+    ''' </summary>
+    <TestMethod>
+    Public Sub WatchesParentForOwnName()
+        Assert.AreEqual("C:\data", FolderWatchScope.Create("C:\data\docs\").NameWatchPath)
+        Assert.AreEqual("C:\", FolderWatchScope.Create("C:\data").NameWatchPath)
+        Assert.IsNull(FolderWatchScope.Create("C:\").NameWatchPath, "ドライブの直下")
+        Assert.IsNull(FolderWatchScope.Create("\\server\share").NameWatchPath, "共有")
+        Assert.AreEqual("\\server\share", FolderWatchScope.Create("\\?\UNC\server\share\docs").NameWatchPath)
+        Assert.IsNull(FolderWatchScope.Create(Deep).NameWatchPath, "祖先に配下ごと張る")
+    End Sub
+
+    ''' <summary>
+    ''' フォルダ自身かその上のフォルダの名前の変更なら、フォルダの新しいパスを返す（大文字と小文字だけの変更も。ほかの項目の名前の変更・削除・名前が前方一致する
+    ''' だけの隣では Nothing。02 §5.2。M4-217）。
+    ''' </summary>
+    <TestMethod>
+    Public Sub FollowsRenameOfItselfOrAncestor()
+        Dim scope As FolderWatchScope = FolderWatchScope.Create("C:\data\docs")
+        Assert.AreEqual("C:\data\notes", scope.RenamedTo(WatcherChangeTypes.Renamed, "C:\data\notes", "C:\data\docs"))
+        Assert.AreEqual("C:\data\Docs", scope.RenamedTo(WatcherChangeTypes.Renamed, "C:\data\Docs", "C:\DATA\DOCS"), "大文字と小文字だけの変更")
+        Assert.IsNull(scope.RenamedTo(WatcherChangeTypes.Renamed, "C:\data\docs2", "C:\data\docs-old"), "隣の項目")
+        Assert.IsNull(scope.RenamedTo(WatcherChangeTypes.Renamed, "C:\data\docs\b.md", "C:\data\docs\a.md"), "直下の項目")
+        Assert.IsNull(scope.RenamedTo(WatcherChangeTypes.Renamed, "C:\data\x", "C:\data\doc"), "名前が前方一致するだけ")
+        Assert.IsNull(scope.RenamedTo(WatcherChangeTypes.Deleted, "C:\data\docs", Nothing), "削除（今までどおり、上のフォルダへ移る）")
+        Dim deepScope As FolderWatchScope = FolderWatchScope.Create(Deep)
+        Assert.AreEqual(Base & "\renamed\" & New String("g"c, 60) & "4", deepScope.RenamedTo(WatcherChangeTypes.Renamed, Base & "\renamed", Middle),
+                        "配下ごと張っているときの、上のフォルダの名前の変更")
+    End Sub
+
 End Class

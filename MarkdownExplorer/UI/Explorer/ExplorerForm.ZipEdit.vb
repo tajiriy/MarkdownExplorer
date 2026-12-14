@@ -205,7 +205,7 @@ Partial Public Class ExplorerForm
             New FileEntry(name, If(isFolder, IO.FileAttributes.Directory, IO.FileAttributes.Normal), 0, DateTime.UtcNow)}
         ShowContents(ActivePane, New FolderContents(ActivePane.Contents.Path, entries))
         ActivePane.List.Focus()
-        If Not SelectEntry(ActivePane, name) OrElse Not StartRename(ActivePane, New RenameTarget(IO.Path.Combine(ActivePane.Contents.Path, name), isFolder, FocusedSelectedIndex(ActivePane), folder, catalog,
+        If Not ActivePane.SelectEntry(name) OrElse Not StartRename(ActivePane, New RenameTarget(IO.Path.Combine(ActivePane.Contents.Path, name), isFolder, ActivePane.FocusedSelectedIndex(), folder, catalog,
                                                                           isNewZipItem:=True)) Then
             ' 編集を始められなかった（来ないはず）。仮の項目を消す
             ReloadZipFolder(ActivePane, folder.ZipPath)

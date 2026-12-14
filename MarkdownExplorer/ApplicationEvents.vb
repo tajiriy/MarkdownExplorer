@@ -60,8 +60,8 @@ Namespace My
             AppServices.Log.Write(LogLevel.Info, String.Format("起動: バージョン {0}、{1}、引数「{2}」",
                                                               Info.Version, If(Environment.Is64BitProcess, "64bit", "32bit"), String.Join(" ", e.CommandLine)))
             WatchGacAssemblies()
-            StartJitProfile(e.CommandLine)
-            ' 版・ビルドの違う exe が同じ保存データを使っていたら、起動しない（設定と索引を上書きし合わないように。04 §10、M2-00f）
+            ' 版・ビルドの違う exe が同じ保存データを使っていたら、起動しない（設定と索引を上書きし合わないように。04 §10、M2-00f）。
+            ' 起動の JIT の記録（保存先の jit\）は、印を取った後で始める（止まる起動の短い記録で、使っている側の記録を上書きしない。M4-197 のレビュー）
             If Not AppServices.TryAcquireDataLock() Then
                 AppServices.Log.Write(LogLevel.Warning, "別の MarkdownExplorer が同じ保存データを使っているので、起動をやめた: " & AppServices.Paths.Root)
                 MessageBox.Show("別の MarkdownExplorer（版やビルドが違うもの）が起動中です。そちらを終了してから起動してください。" & vbCrLf & vbCrLf &
@@ -71,6 +71,7 @@ Namespace My
                 e.Cancel = True
                 Return
             End If
+            StartJitProfile(e.CommandLine)
             AppServices.LoadSettings(AddressOf AskUseSettingsBackup, AddressOf NotifySettings)
             ' 起動の引数（02 §9。M2-56）。相対パスは、この起動の今のフォルダで解く
             Dim launch As LaunchRequest = LaunchArguments.Parse(e.CommandLine, Environment.CurrentDirectory, AppServices.Settings.General.MarkdownExtensions)

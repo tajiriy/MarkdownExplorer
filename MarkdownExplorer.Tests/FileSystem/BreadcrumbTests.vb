@@ -31,4 +31,17 @@ Public Class BreadcrumbTests
         Assert.AreEqual(0, Breadcrumb.Split("\\server").Count)
     End Sub
 
+    ''' <summary>入りきらない階層は根元の側から隠し、今のフォルダ（最後の階層）はいつも残す（M1-17。M4-206）。</summary>
+    <TestMethod>
+    Public Sub HidesRootSideSegmentsThatDoNotFit()
+        Dim widths As New List(Of Integer) From {30, 40, 50, 60}
+        Assert.AreEqual(0, Breadcrumb.HiddenCount(widths, 180, 20))
+        Assert.AreEqual(1, Breadcrumb.HiddenCount(widths, 179, 20))
+        Assert.AreEqual(1, Breadcrumb.HiddenCount(widths, 170, 20))
+        Assert.AreEqual(2, Breadcrumb.HiddenCount(widths, 130, 20))
+        Assert.AreEqual(3, Breadcrumb.HiddenCount(widths, 50, 20))
+        Assert.AreEqual(0, Breadcrumb.HiddenCount(New List(Of Integer) From {300}, 100, 20))
+        Assert.AreEqual(0, Breadcrumb.HiddenCount(New List(Of Integer)(), 0, 20))
+    End Sub
+
 End Class

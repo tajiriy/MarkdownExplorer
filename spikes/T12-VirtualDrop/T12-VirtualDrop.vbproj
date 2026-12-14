@@ -38,6 +38,12 @@
     <Compile Update="SourceForm.Designer.vb">
       <DependentUpon>SourceForm.vb</DependentUpon>
     </Compile>
+    <Compile Update="TargetForm.vb">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Update="TargetForm.Designer.vb">
+      <DependentUpon>TargetForm.vb</DependentUpon>
+    </Compile>
   </ItemGroup>
 
 </Project>

@@ -104,12 +104,14 @@ Partial Public Class ExplorerForm
 
     Private Sub ItemList_DragDrop(sender As Object, e As DragEventArgs) Handles ItemList1.DragDrop, ItemList2.DragDrop, ItemList3.DragDrop
         ' 入る先は、落としたときに見えている行で決める（アクティブにすると、検索し直し・表示の作り直しで一覧の中身が替わることがある）。それから落とした
-        ' ペインをアクティブにして受ける（替えられない〔名前を変えている〕ときは受けない。02 §5.1。M4-173）。受ける処理には、そのペインを渡す
+        ' ペインをアクティブにして受ける（替えられない〔名前を変えている〕ときは受けない。02 §5.1。M4-173）。受ける処理には、そのペインを渡す。
+        ' フォーカスがほかのペイン（ドラッグの元の一覧など）にあれば、落とした一覧へ移す（見出しのクリックと同じ。残すと、操作の後にフォーカスが戻った
+        ' 元の一覧が、そのペインをアクティブに戻す。M4-215）
         Dim pane As ExplorerPane = PaneOf(sender)
         Dim place As DropPlace
         Dim row As Integer
         place = ListDropPlace(pane, pane.List.PointToClient(New Point(e.X, e.Y)), row)
-        If Not ActivatePane(pane) Then place = Nothing
+        If Not ActivatePane(pane, focusList:=_panes.Any(Function(other) other IsNot pane AndAlso other.Host.ContainsFocus)) Then place = Nothing
         DropDragImage(e)
         AcceptDrop(pane, place, e)
     End Sub

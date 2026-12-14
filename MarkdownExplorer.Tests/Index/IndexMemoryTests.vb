@@ -1,4 +1,5 @@
 ﻿Imports System.Diagnostics
+Imports System.Runtime.InteropServices
 Imports System.Text.RegularExpressions
 Imports Microsoft.VisualStudio.TestTools.UnitTesting
 
@@ -11,7 +12,8 @@ Imports Microsoft.VisualStudio.TestTools.UnitTesting
 ''' 判定（04 §13。07 §4 の 3、M4-188）: どちらの構成も、5 つの GC 後（本体と同じ時点で LOH を圧縮した後）を定常の目標（200MB）で、
 ''' 初回スキャン・再スキャンの間の最大を 260MB で見る。保存と読み込みの間の最大は目標の対象外なので、悪くしていないかの上限（320MB）だけを見る。
 ''' プライベートバイトは GC が持つ領域の違いで回によって揺れるので、外れたら 1 回だけ（別のプロセスで）測り直す。
-''' アプリが起動中なら、診断のプロセスの引数が起動中のアプリに渡ってしまう（ウィンドウが前に出る）ので、起動せずに結論を出さない。
+''' 診断の exe と同じ見分け（単一インスタンスの GUID。04 §10）のアプリが起動中なら、診断のプロセスの引数がそちらに渡ってしまう（ウィンドウが前に出る）ので、
+''' 起動せずに結論を出さない。Debug のテストでは、見分けの違う利用者の Release が起動していても測る（M4-197）。
 ''' </summary>
 <TestClass>
 Public Class IndexMemoryTests
@@ -33,8 +35,8 @@ Public Class IndexMemoryTests
 
     ''' <summary>診断のコマンドを引数 arguments で別のプロセスで動かし、結果の行を返す。</summary>
     Private Function Run(arguments As String) As String()
-        If Process.GetProcessesByName("MarkdownExplorer").Length > 0 Then
-            Assert.Inconclusive("MarkdownExplorer が起動中なので測らない（診断の引数が起動中のアプリに渡るため）")
+        If SameAppRunning() Then
+            Assert.Inconclusive("診断の exe と同じ見分けの MarkdownExplorer が起動中なので測らない（診断の引数がそちらに渡るため）")
         End If
         Dim exe As String = GetType(MemoryDiagnostics).Assembly.Location
         Dim output As String = IO.Path.Combine(IO.Path.GetTempPath(), "mdexplorer-tests-" & Guid.NewGuid().ToString("N") & ".txt")
@@ -58,6 +60,35 @@ Public Class IndexMemoryTests
         Finally
             If IO.File.Exists(output) Then IO.File.Delete(output)
         End Try
+    End Function
+
+    ''' <summary>
+    ''' 診断の exe と同じ見分け（単一インスタンスの GUID。04 §10）の MarkdownExplorer が起動しているか。exe のメタデータにある GUID の文字列で見分ける
+    ''' （アプリでの確認の道具の Get-ExeIdentity と同じ）。版の先頭 2 つは見ない（同じとみなす）。exe を読めないものは、同じ見分けかもしれないとみなす。
+    ''' </summary>
+    Private Shared Function SameAppRunning() As Boolean
+        Dim identity As String = Marshal.GetTypeLibGuidForAssembly(GetType(MemoryDiagnostics).Assembly).ToString("D")
+        For Each running As Process In Process.GetProcessesByName("MarkdownExplorer")
+            Using running
+                Dim path As String = Nothing
+                Try
+                    path = running.MainModule.FileName
+                Catch ex As InvalidOperationException
+                    ' 調べている間に終わった
+                    Continue For
+                Catch ex As ComponentModel.Win32Exception
+                    ' 読めない（権限など）。同じ見分けかもしれない
+                    Return True
+                End Try
+                Try
+                    If Text.Encoding.ASCII.GetString(IO.File.ReadAllBytes(path)).IndexOf(identity, StringComparison.OrdinalIgnoreCase) >= 0 Then Return True
+                Catch ex As Exception When TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException
+                    ' 読めない。同じ見分けかもしれない
+                    Return True
+                End Try
+            End Using
+        Next
+        Return False
     End Function
 
     ''' <summary>layout の構成でスキャンして保存し、別のプロセスで読み込む。両方の結果の行を返す。</summary>

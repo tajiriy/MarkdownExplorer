@@ -5,6 +5,7 @@ Imports MarkdownExplorer.Core.Index
 Imports MarkdownExplorer.Core.Logging
 Imports MarkdownExplorer.Core.QuickAccess
 Imports MarkdownExplorer.Core.Search
+Imports MarkdownExplorer.Core.Tabs
 Imports MarkdownExplorer.Platform
 
 ' エクスプローラウィンドウの検索（02 §3、03 §1.2。M1-84〜）。検索ボックスの入力から名前検索を走らせ、結果を受け取る。
@@ -48,10 +49,6 @@ Partial Public Class ExplorerForm
 
     ''' <summary>検索ボックスの入力をコードで変えている間は True（その変化では検索しない）。</summary>
     Private _suppressSearch As Boolean
-
-    ''' <summary>一致箇所を強調する太字（一覧のフォントから作る。DPI が変わってフォントが替わったら作り直す）。</summary>
-    Private _boldListFont As Font
-    Private _boldListFontBase As Font
 
     ''' <summary>候補を作り始めた回数（作っている間に入力が始まったら、古い候補を出さない）。</summary>
     Private _candidatesVersion As Integer
@@ -848,7 +845,7 @@ Partial Public Class ExplorerForm
             pane.List.EndUpdate()
         End Try
         pane.List.Invalidate()
-        UpdateSortArrow(pane)
+        pane.UpdateSortArrow()
         ShowCount(pane, String.Format("{0:N0} 個の項目", pane.Contents.Entries.Count))
         ScheduleSelectionUpdate()
         If pane.FolderRefreshPending Then
@@ -1046,14 +1043,8 @@ Partial Public Class ExplorerForm
         Dim active As Boolean = pane Is ActivePane
         Dim validScope As Boolean = view.ScopeIndex >= 0 AndAlso view.ScopeIndex < ScopeComboBox.Items.Count
         If active Then
-            SearchDelayTimer.Stop()
-            CancelSearches(pane)
-            _searchPending = False
-            _searchWaitingForIndex = False
-            _searchWaitingForFullText = False
-            _openWhenReady = False
-            ' 作っている途中の候補は出さない
-            _candidatesVersion += 1
+            ' 作っている途中の候補も出さない
+            StopSearchProgress(pane)
             _suppressSearch = True
             Try
                 SearchBox.Text = view.Query
@@ -1302,8 +1293,7 @@ Partial Public Class ExplorerForm
     Private Sub CloseSearchViewForBack()
         Dim view As SearchView = CaptureSearchView(ActivePane)
         If view IsNot Nothing Then
-            PaneTabOf(ActivePane).History.Visit(New HistoryEntry(PaneTabOf(ActivePane).History.Current.Path, Nothing, view))
-            PaneTabOf(ActivePane).History.MoveTo(PaneTabOf(ActivePane).History.Index - 1)
+            PaneTabOf(ActivePane).KeepViewForForward(view)
             TrimSearchViews()
         End If
         Dim hadFocus As Boolean = SearchBox.Focused
@@ -1408,189 +1398,6 @@ Partial Public Class ExplorerForm
             ShowCount(pane, String.Format(Globalization.CultureInfo.CurrentCulture, "{0:N0} / {1:N0} 件{2}", items, pane.ShownTotalCount, ResultSortText(pane)))
         End If
         If pane Is ActivePane Then ScheduleSelectionUpdate()
-    End Sub
-
-    ''' <summary>一覧の行を描く（列見出しは OS に任せ、行は列ごとに自分で描く。M4-34a）。</summary>
-    Private Sub ItemList_DrawColumnHeader(sender As Object, e As DrawListViewColumnHeaderEventArgs) Handles ItemList1.DrawColumnHeader, ItemList2.DrawColumnHeader, ItemList3.DrawColumnHeader
-        e.DrawDefault = True
-    End Sub
-
-    Private Sub ItemList_DrawItem(sender As Object, e As DrawListViewItemEventArgs) Handles ItemList1.DrawItem, ItemList2.DrawItem, ItemList3.DrawItem
-        ' 列ごとに描く（行の間を空けたので、名前の列のアイコンを縦の中央に描く。ほかの列も自分で描く: OS に描かせると、OS がフォーカスの枠を
-        ' OS が描いた列だけに描き、行全体の枠にならないため。M4-34a）
-        e.DrawDefault = False
-    End Sub
-
-    Private Sub ItemList_DrawSubItem(sender As Object, e As DrawListViewSubItemEventArgs) Handles ItemList1.DrawSubItem, ItemList2.DrawSubItem, ItemList3.DrawSubItem
-        ' その一覧のペインの行（04 §3。M4-171）
-        Dim pane As ExplorerPane = PaneOf(sender)
-        DrawListSubItem(pane, e)
-    End Sub
-
-    Private Sub DrawListSubItem(pane As ExplorerPane, e As DrawListViewSubItemEventArgs)
-        If Not pane.IsShowingResults Then
-            If e.ColumnIndex = 0 Then DrawEntryName(pane, e) Else DrawPlainSubItem(pane, e)
-            Return
-        End If
-        If e.ItemIndex >= pane.ResultRows.Count Then
-            e.DrawDefault = True
-            Return
-        End If
-        Dim row As SearchResultRow = pane.ResultRows(e.ItemIndex)
-        If row.Kind = SearchRowKind.Header Then
-            DrawHeaderRow(pane, e, row)
-            Return
-        End If
-        If e.Header Is pane.SnippetColumn Then
-            ' 本文検索の抜粋（語を強調する。まだなければ作るのを頼む。M3-08）
-            DrawSnippet(pane, e, row)
-            Return
-        End If
-        If e.ColumnIndex <> 0 Then
-            DrawPlainSubItem(pane, e)
-            Return
-        End If
-        DrawResultName(pane, e, row)
-    End Sub
-
-    ''' <summary>
-    ''' フォルダ表示の名前の列を描く: アイコン（行の縦の中央）と名前（入りきらなければ … で切る。隠し・システムの項目は薄く）。選んだ行は、
-    ''' ほかの列と同じ色にする（M4-34a）。
-    ''' </summary>
-    Private Sub DrawEntryName(pane As ExplorerPane, e As DrawListViewSubItemEventArgs)
-        Dim graphics As Graphics = e.Graphics
-        Dim bounds As Rectangle = e.Bounds
-        Dim selected As Boolean = e.Item.Selected OrElse e.ItemIndex = pane.DropHighlightRow
-        Dim active As Boolean = (e.Item.Selected AndAlso pane.List.Focused) OrElse e.ItemIndex = pane.DropHighlightRow
-        Dim background As Color = If(selected, If(active, SystemColors.Highlight, SystemColors.Control), pane.List.BackColor)
-        Using brush As New SolidBrush(background)
-            graphics.FillRectangle(brush, bounds)
-        End Using
-        Dim iconSize As Size = SystemInformation.SmallIconSize
-        Dim x As Integer = bounds.X + LogicalToDeviceUnits(4)
-        ShellIcons.DrawSmallIcon(graphics, SystemIconIndexOf(e.Item), x, bounds.Y + (bounds.Height - iconSize.Height) \ 2, active)
-        x += iconSize.Width + LogicalToDeviceUnits(4)
-        Dim area As New Rectangle(x, bounds.Y, Math.Max(0, bounds.Right - x - LogicalToDeviceUnits(2)), bounds.Height)
-        Const flags As TextFormatFlags = TextFormatFlags.NoPadding Or TextFormatFlags.SingleLine Or TextFormatFlags.VerticalCenter Or TextFormatFlags.NoPrefix Or
-                                         TextFormatFlags.EndEllipsis
-        TextRenderer.DrawText(graphics, e.Item.Text, pane.List.Font, area, If(active, SystemColors.HighlightText, e.Item.ForeColor), flags)
-        DrawRowFocus(pane, e)
-    End Sub
-
-    ''' <summary>
-    ''' 検索結果の名前の列を描く: アイコン、名前（一致箇所を太字・強調の色に。02 §3.8、03 §1.2）、ピンの別名に一致した語があれば別名を添える
-    ''' （「名前 — 別名」。別名の中の一致箇所も強調する）。選んだ行は、ほかの列と同じ色にする。
-    ''' </summary>
-    Private Sub DrawResultName(pane As ExplorerPane, e As DrawListViewSubItemEventArgs, row As SearchResultRow)
-        Dim graphics As Graphics = e.Graphics
-        Dim bounds As Rectangle = e.Bounds
-        Dim selected As Boolean = e.Item.Selected OrElse e.ItemIndex = pane.DropHighlightRow
-        Dim active As Boolean = (e.Item.Selected AndAlso pane.List.Focused) OrElse e.ItemIndex = pane.DropHighlightRow
-        Dim background As Color = If(selected, If(active, SystemColors.Highlight, SystemColors.Control), pane.List.BackColor)
-        Using brush As New SolidBrush(background)
-            graphics.FillRectangle(brush, bounds)
-        End Using
-        Dim iconSize As Size = SystemInformation.SmallIconSize
-        Dim x As Integer = bounds.X + LogicalToDeviceUnits(4)
-        ShellIcons.DrawSmallIcon(graphics, SystemIconIndexOf(e.Item), x, bounds.Y + (bounds.Height - iconSize.Height) \ 2, active)
-        x += iconSize.Width + LogicalToDeviceUnits(4)
-        Dim normal As Color = If(active, SystemColors.HighlightText, e.Item.ForeColor)
-        Dim emphasis As Color = If(active, SystemColors.HighlightText, SystemColors.HotTrack)
-        Dim muted As Color = If(active, SystemColors.HighlightText, SystemColors.GrayText)
-        Dim state As Drawing2D.GraphicsState = graphics.Save()
-        Try
-            graphics.SetClip(bounds)
-            Dim pendingName As String = PendingNameFor(row.FullPath)
-            If pendingName IsNot Nothing Then
-                ' 名前を変えている間は、新しい名前だけを出す（一致の強調と別名を外す。02 §5.4。M4-102）
-                DrawSegments(pane, graphics, pendingName, Array.Empty(Of TextRange)(), x, bounds, normal, emphasis)
-            Else
-                x = DrawSegments(pane, graphics, row.Name, row.NameHighlights, x, bounds, normal, emphasis)
-                If row.Alias IsNot Nothing Then
-                    x = DrawSegments(pane, graphics, " — ", Array.Empty(Of TextRange)(), x, bounds, muted, muted)
-                    DrawSegments(pane, graphics, row.Alias, row.AliasHighlights, x, bounds, muted, emphasis)
-                End If
-            End If
-        Finally
-            graphics.Restore(state)
-        End Try
-        DrawRowFocus(pane, e)
-    End Sub
-
-    ''' <summary>
-    ''' 名前・抜粋のほかの列（更新日時・種類・サイズ・場所など）を描く（列見出しの寄せに合わせ、入りきらなければ … で切る。隠し・システムの項目は薄く）。
-    ''' 選んだ行の色は名前の列と同じ（M4-34a）。
-    ''' </summary>
-    Private Sub DrawPlainSubItem(pane As ExplorerPane, e As DrawListViewSubItemEventArgs)
-        Dim graphics As Graphics = e.Graphics
-        Dim bounds As Rectangle = e.Bounds
-        Dim selected As Boolean = e.Item.Selected OrElse e.ItemIndex = pane.DropHighlightRow
-        Dim active As Boolean = (e.Item.Selected AndAlso pane.List.Focused) OrElse e.ItemIndex = pane.DropHighlightRow
-        Dim background As Color = If(selected, If(active, SystemColors.Highlight, SystemColors.Control), pane.List.BackColor)
-        Using brush As New SolidBrush(background)
-            graphics.FillRectangle(brush, bounds)
-        End Using
-        Dim margin As Integer = LogicalToDeviceUnits(4)
-        Dim area As New Rectangle(bounds.X + margin, bounds.Y, Math.Max(0, bounds.Width - margin * 2), bounds.Height)
-        Dim flags As TextFormatFlags = TextFormatFlags.NoPadding Or TextFormatFlags.SingleLine Or TextFormatFlags.VerticalCenter Or TextFormatFlags.NoPrefix Or
-                                       TextFormatFlags.EndEllipsis
-        If e.Header IsNot Nothing Then
-            If e.Header.TextAlign = HorizontalAlignment.Right Then
-                flags = flags Or TextFormatFlags.Right
-            ElseIf e.Header.TextAlign = HorizontalAlignment.Center Then
-                flags = flags Or TextFormatFlags.HorizontalCenter
-            End If
-        End If
-        Dim text As String = If(e.SubItem Is Nothing, String.Empty, e.SubItem.Text)
-        TextRenderer.DrawText(graphics, text, pane.List.Font, area, If(active, SystemColors.HighlightText, e.Item.ForeColor), flags)
-        DrawRowFocus(pane, e)
-    End Sub
-
-    ''' <summary>
-    ''' フォーカスのある行の枠（点線。行全体を囲む）のうち、この列にかかる分を描く。一覧にフォーカスがあり、OS がフォーカスの枠を出す状態のとき
-    ''' だけ（マウスだけで操作している間は出さない）。列ごとに呼ばれるので、行全体の枠をその列の範囲で切って描く（M4-34a）。
-    ''' </summary>
-    Private Sub DrawRowFocus(pane As ExplorerPane, e As DrawListViewSubItemEventArgs)
-        If Not e.Item.Focused OrElse Not pane.List.Focused OrElse Not NativeMethods.ShowsFocusCues(pane.List.Handle) Then Return
-        Dim state As Drawing2D.GraphicsState = e.Graphics.Save()
-        Try
-            e.Graphics.SetClip(e.Bounds)
-            ControlPaint.DrawFocusRectangle(e.Graphics, e.Item.Bounds)
-        Finally
-            e.Graphics.Restore(state)
-        End Try
-    End Sub
-
-    ''' <summary>欄の見出しの行を描く（名前の列に太字・薄い色で見出しを出し、ほかの列は背景だけ。選んでも色を付けない）。</summary>
-    Private Sub DrawHeaderRow(pane As ExplorerPane, e As DrawListViewSubItemEventArgs, row As SearchResultRow)
-        Using brush As New SolidBrush(pane.List.BackColor)
-            e.Graphics.FillRectangle(brush, e.Bounds)
-        End Using
-        ' 文字は列の境に関わらず行の幅いっぱいに描く（範囲の知らせなどの長い文も読めるように。M1-88）。列ごとに呼ばれるので、どの順で描かれても
-        ' 重ならないよう、行全体に置いた文字のうち、その列の範囲だけを描く
-        Dim rowBounds As Rectangle = e.Item.Bounds
-        Dim left As Integer = rowBounds.X + LogicalToDeviceUnits(4)
-        Dim area As New Rectangle(left, e.Bounds.Y, Math.Max(0, rowBounds.Right - left), e.Bounds.Height)
-        Dim state As Drawing2D.GraphicsState = e.Graphics.Save()
-        Try
-            e.Graphics.SetClip(e.Bounds)
-            Dim flags As TextFormatFlags = TextFormatFlags.NoPadding Or TextFormatFlags.SingleLine Or TextFormatFlags.VerticalCenter Or TextFormatFlags.NoPrefix Or
-                                           TextFormatFlags.EndEllipsis Or TextFormatFlags.PreserveGraphicsClipping
-            TextRenderer.DrawText(e.Graphics, row.Name, BoldListFont(pane), area, SystemColors.GrayText, flags)
-            If row.IsFuzzyDivider Then
-                ' あいまい一致の区切り（02 §3.6 の「区切り線で区別する」。M3-31）: 文字の後ろから行の右端まで線を引く
-                Dim textWidth As Integer = TextRenderer.MeasureText(e.Graphics, row.Name, BoldListFont(pane), area.Size, flags).Width
-                Dim lineLeft As Integer = area.X + textWidth + LogicalToDeviceUnits(8)
-                Dim lineY As Integer = area.Y + area.Height \ 2
-                If lineLeft < rowBounds.Right - LogicalToDeviceUnits(4) Then
-                    Using pen As New Pen(SystemColors.ControlDark, Math.Max(1, LogicalToDeviceUnits(1)))
-                        e.Graphics.DrawLine(pen, lineLeft, lineY, rowBounds.Right - LogicalToDeviceUnits(4), lineY)
-                    End Using
-                End If
-            End If
-        Finally
-            e.Graphics.Restore(state)
-        End Try
     End Sub
 
     ''' <summary>検索ボックス・一覧からフォーカスが離れた。候補表示のまま、ほかの所（サイドバー・アドレスバーなど）を操作したら、フォルダ表示に戻る（02 §3.1 の表）。</summary>
@@ -1909,49 +1716,6 @@ Partial Public Class ExplorerForm
         End Select
     End Function
 
-    ''' <summary>
-    ''' text を、強調する範囲だけ太字・強調の色で、x から左詰めに描く。描き終えた右端を返す。graphics が Nothing なら描かずに測るだけ（名前のクリックで
-    ''' 名前の変更を始める範囲を、描くのと同じ幅で決めるため。M4-103）。
-    ''' </summary>
-    Private Function DrawSegments(pane As ExplorerPane, graphics As Graphics, text As String, highlights As IReadOnlyList(Of TextRange), x As Integer, bounds As Rectangle,
-                                  normal As Color, emphasis As Color) As Integer
-        Const flags As TextFormatFlags = TextFormatFlags.NoPadding Or TextFormatFlags.SingleLine Or TextFormatFlags.VerticalCenter Or TextFormatFlags.NoPrefix
-        Dim bold As Font = BoldListFont(pane)
-        Dim position As Integer = 0
-        Dim index As Integer = 0
-        While position < text.Length AndAlso x < bounds.Right
-            Dim isHighlight As Boolean = index < highlights.Count AndAlso highlights(index).Start <= position
-            Dim [end] As Integer = If(isHighlight, Math.Min(text.Length, highlights(index).Start + highlights(index).Length),
-                                     If(index < highlights.Count, Math.Min(text.Length, highlights(index).Start), text.Length))
-            If [end] <= position Then
-                index += 1
-                Continue While
-            End If
-            Dim segment As String = text.Substring(position, [end] - position)
-            Dim font As Font = If(isHighlight, bold, pane.List.Font)
-            Dim area As New Rectangle(x, bounds.Y, Math.Max(0, bounds.Right - x), bounds.Height)
-            If graphics IsNot Nothing Then
-                TextRenderer.DrawText(graphics, segment, font, area, If(isHighlight, emphasis, normal), flags)
-                x += TextRenderer.MeasureText(graphics, segment, font, New Size(Integer.MaxValue, bounds.Height), flags).Width
-            Else
-                x += TextRenderer.MeasureText(segment, font, New Size(Integer.MaxValue, bounds.Height), flags).Width
-            End If
-            position = [end]
-            If isHighlight Then index += 1
-        End While
-        Return x
-    End Function
-
-    ''' <summary>一致箇所を強調する太字（一覧のフォントが替わったら作り直す）。</summary>
-    Private Function BoldListFont(pane As ExplorerPane) As Font
-        If _boldListFont Is Nothing OrElse _boldListFontBase IsNot pane.List.Font Then
-            If _boldListFont IsNot Nothing Then _boldListFont.Dispose()
-            _boldListFont = New Font(pane.List.Font, FontStyle.Bold)
-            _boldListFontBase = pane.List.Font
-        End If
-        Return _boldListFont
-    End Function
-
     ''' <summary>ステータスバーに検索の知らせを出す（空なら消す）。</summary>
     Private Sub ShowSearchMessage(message As String)
         MessageLabel.Text = message
@@ -2051,75 +1815,6 @@ Partial Public Class ExplorerForm
 
         ''' <summary>範囲（「このフォルダ以下」）の索引の状況（範囲が「全体」なら Indexed。M1-88）。</summary>
         Public ReadOnly Property Coverage As ScopeCoverage
-
-    End Class
-
-    ''' <summary>
-    ''' 履歴に残す、検索結果・候補の表示（「戻る」で出し直す。02 §3.8、M1-89）。行は表示していたもの（上限 1,000 件まで）をそのまま持つ
-    ''' （検索し直さない。見ていた表示に戻る）。
-    ''' </summary>
-    Private NotInheritable Class SearchView
-
-        Public Sub New(query As String, mode As SearchMode, scopeIndex As Integer, regex As Boolean, fullPath As Boolean, sortColumn As SearchSortColumn,
-                       sortDescending As Boolean, candidates As Boolean, rows As List(Of SearchResultRow), focusedIndex As Integer, countText As String,
-                       totalCount As Integer)
-            Me.TotalCount = totalCount
-            Me.Query = query
-            Me.Mode = mode
-            Me.ScopeIndex = scopeIndex
-            Me.Regex = regex
-            Me.FullPath = fullPath
-            Me.SortColumn = sortColumn
-            Me.SortDescending = sortDescending
-            Me.Candidates = candidates
-            _rows = rows
-            Me.FocusedIndex = focusedIndex
-            Me.CountText = countText
-        End Sub
-
-        Public ReadOnly Property Query As String
-        Public ReadOnly Property Mode As SearchMode
-        Public ReadOnly Property ScopeIndex As Integer
-
-        ''' <summary>正規表現のボタンが ON だったか（M4-179）。</summary>
-        Public ReadOnly Property Regex As Boolean
-
-        ''' <summary>フルパスのボタンが ON だったか（M4-179）。</summary>
-        Public ReadOnly Property FullPath As Boolean
-
-        Public ReadOnly Property SortColumn As SearchSortColumn
-        Public ReadOnly Property SortDescending As Boolean
-
-        ''' <summary>候補表示か（検索結果なら False）。</summary>
-        Public ReadOnly Property Candidates As Boolean
-
-        Private _rows As List(Of SearchResultRow)
-
-        ''' <summary>表示していた行（手放した後は Nothing。出し直すときに作り直す）。</summary>
-        Public ReadOnly Property Rows As List(Of SearchResultRow)
-            Get
-                Return _rows
-            End Get
-        End Property
-
-        ''' <summary>写し（行の一覧は同じものを持つ。出し直すときに写して使うので、行は書き換えない。タブの複製。M4-21）。</summary>
-        Public Function Copy() As SearchView
-            Return New SearchView(Query, Mode, ScopeIndex, Regex, FullPath, SortColumn, SortDescending, Candidates, _rows, FocusedIndex, CountText, TotalCount)
-        End Function
-
-        ''' <summary>行を手放す（履歴の古い表示。<see cref="TrimSearchViews"/>）。</summary>
-        Public Sub DropRows()
-            _rows = Nothing
-        End Sub
-
-        ''' <summary>フォーカスのあった行（なければ -1）。</summary>
-        Public ReadOnly Property FocusedIndex As Integer
-
-        ''' <summary>ステータスバーの件数の表示。</summary>
-        Public ReadOnly Property CountText As String
-
-        ''' <summary>一致した項目の総数（候補表示では 0）。</summary>
-        Public ReadOnly Property TotalCount As Integer
 
     End Class
 

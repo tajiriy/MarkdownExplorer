@@ -20,6 +20,8 @@ Friend Enum SampleKind
     Bitmap
     ''' <summary>入る先の外を指す名前（..\）。</summary>
     Escape
+    ''' <summary>実体のあるファイル（source --files &lt;フォルダ&gt; で渡したフォルダの直下の項目。標準エクスプローラと同じ形で渡す。ShellDrag）。</summary>
+    Files
 End Enum
 
 ''' <summary>実体のない項目 1 つ。</summary>

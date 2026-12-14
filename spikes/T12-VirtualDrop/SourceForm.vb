@@ -66,12 +66,39 @@ Public Class SourceForm
         If index < 0 Then Return
         SampleList.SelectedIndex = index
         Dim kind As SampleKind = DirectCast(SampleList.Items(index), SampleKind)
+        If kind = SampleKind.Files Then
+            DragFiles()
+            Return
+        End If
         Dim data As VirtualDataObject = VirtualDataObject.Create(kind)
         AddHandler data.Requested, AddressOf AppendLog
         AppendLog("ドラッグを始めた: " & kind.ToString())
         Dim effect As DragDropEffects = SampleList.DoDragDrop(data, DragDropEffects.Copy)
         AppendLog("ドラッグが終わった: " & effect.ToString())
         If ExpireCheckBox.Checked Then data.Expired = True
+    End Sub
+
+    ''' <summary>実体のあるファイルを渡すときの、項目のあるフォルダ（source --files &lt;フォルダ&gt;。なければ Nothing）。</summary>
+    Friend Property FilesFolder As String
+
+    ''' <summary><see cref="FilesFolder"/> の直下の項目を、標準エクスプローラと同じ形でドラッグする（ShellDrag）。</summary>
+    Private Sub DragFiles()
+        If FilesFolder Is Nothing OrElse Not IO.Directory.Exists(FilesFolder) Then
+            AppendLog("Files: --files <フォルダ> で起動していない（または、フォルダがない）")
+            Return
+        End If
+        Dim paths As List(Of String) = IO.Directory.GetFileSystemEntries(FilesFolder).OrderBy(Function(path) path, StringComparer.OrdinalIgnoreCase).ToList()
+        If paths.Count = 0 Then
+            AppendLog("Files: 渡す項目がない: " & FilesFolder)
+            Return
+        End If
+        AppendLog("ドラッグを始めた: Files（" & String.Join("、", paths.Select(Function(path) IO.Path.GetFileName(path))) & "）")
+        Try
+            Dim effect As Integer = ShellDrag.Run(Handle, paths, AddressOf AppendLog)
+            AppendLog("ドラッグが終わった: Files effect=" & effect.ToString(Globalization.CultureInfo.InvariantCulture))
+        Catch ex As Exception When TypeOf ex Is COMException OrElse TypeOf ex Is ArgumentException OrElse TypeOf ex Is InvalidCastException
+            AppendLog("Files: ドラッグできなかった: " & ex.Message)
+        End Try
     End Sub
 
     Private Sub ClipboardButton_Click(sender As Object, e As EventArgs) Handles ClipboardButton.Click

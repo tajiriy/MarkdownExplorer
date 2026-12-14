@@ -128,6 +128,6 @@ if ($total -lt 1) { Fail "単体テストが 1 件も実行されませんでし
 $skipped = $vstestLines | Where-Object { $_ -match '^\s*(スキップ|Skipped):\s*[1-9]' }
 if ($skipped) {
     Write-Host ""
-    Write-Host "警告: スキップしたテストがあります（MarkdownExplorer が起動中だと、メモリの性能テストは測りません）。" -ForegroundColor Yellow
+    Write-Host "警告: スキップしたテストがあります（テストと同じ見分けの MarkdownExplorer が起動中だと、メモリの性能テストは測りません。Release のテストでは利用者のアプリも同じ見分けです）。" -ForegroundColor Yellow
 }
 exit 0

@@ -160,15 +160,15 @@ Partial Public Class ExplorerForm
             ' 行の番号は、実行するときに引き直す（メニューを出している間に並びが替わっても、選んでいる項目を開く）
             items.Add(New AppMenuItem("開く" & vbTab & "Enter", AddressOf OpenFocusedSelection))
             If results Then items.Add(New AppMenuItem("場所を開く" & vbTab & "Ctrl+Enter", Sub() OpenSelectedResult(ActivePane, location:=True)))
-            items.Add(New AppMenuItem("新しいタブで開く" & elsewhereKey, Sub() OpenIndexElsewhere(FocusedSelectedIndex(ActivePane), newTab:=True)))
-            items.Add(New AppMenuItem("新しいウィンドウで開く", Sub() OpenIndexElsewhere(FocusedSelectedIndex(ActivePane), newTab:=False)))
+            items.Add(New AppMenuItem("新しいタブで開く" & elsewhereKey, Sub() OpenIndexElsewhere(ActivePane.FocusedSelectedIndex(), newTab:=True)))
+            items.Add(New AppMenuItem("新しいウィンドウで開く", Sub() OpenIndexElsewhere(ActivePane.FocusedSelectedIndex(), newTab:=False)))
             items.Add(Nothing)
         ElseIf selected.Count = 1 Then
             ' ファイルは、取り出してから開く（M4-108）
             If IsMarkdownName(FolderPath.GetName(selected(0).Item1)) Then
                 items.Add(New AppMenuItem("ビューワで開く" & vbTab & "Enter", AddressOf OpenFocusedSelection))
                 If results Then items.Add(New AppMenuItem("場所を開く" & vbTab & "Ctrl+Enter", Sub() OpenSelectedResult(ActivePane, location:=True)))
-                items.Add(New AppMenuItem("新しいウィンドウで開く" & elsewhereKey, Sub() OpenIndexElsewhere(FocusedSelectedIndex(ActivePane), newTab:=False)))
+                items.Add(New AppMenuItem("新しいウィンドウで開く" & elsewhereKey, Sub() OpenIndexElsewhere(ActivePane.FocusedSelectedIndex(), newTab:=False)))
             Else
                 items.Add(New AppMenuItem("開く" & vbTab & "Enter", AddressOf OpenFocusedSelection))
                 If results Then items.Add(New AppMenuItem("場所を開く" & vbTab & "Ctrl+Enter", Sub() OpenSelectedResult(ActivePane, location:=True)))

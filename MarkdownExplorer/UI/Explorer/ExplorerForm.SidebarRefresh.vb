@@ -392,8 +392,9 @@ Partial Public Class ExplorerForm
 
     ''' <summary>
     ''' 表示したフォルダ path まで、ドライブ／ネットワークの節のツリーを開き、その項目を選ぶ（設定で ON のとき。選んでもそこへは移らず、利用にも数えない）。節を
-    ''' 畳んでいれば開く。途中のフォルダは開いたときと同じく関所を通して UI スレッドの外で読み、読めない・その名前がない・時間内に読めなければそこで止める。
-    ''' 節に出ていない場所（索引のルートにしていない共有など）では何もしない。
+    ''' 畳んでいれば開く。途中のフォルダは開いたときと同じく関所を通して UI スレッドの外で読み、読めない・その名前がない（隠しフォルダを出していないなど）・時間内に
+    ''' 読めなければそこで止める。止まったときと、節に出ていない場所（索引のルートにしていない共有など）では、ツリーの選択を外す（前のフォルダの項目を選んだまま
+    ''' にしない。M4-219）。
     ''' </summary>
     Private Async Sub RevealInSidebarTree(path As String)
         CancelSidebarReveal()
@@ -402,43 +403,59 @@ Partial Public Class ExplorerForm
             If Not AppServices.Settings.Explorer.ExpandTreeToCurrentFolder OrElse Not CanRevealInSidebarTree() Then Return
             Dim target As String = FolderPath.Normalize(path)
             If target Is Nothing Then Return
-            Dim node As TreeNode = Nothing
-            For Each root As TreeNode In _drivesNode.Nodes
-                Dim rootPath As String = DriveTreePath(root)
-                If rootPath IsNot Nothing AndAlso FolderPath.IsSameOrUnder(target, rootPath) Then
-                    node = root
-                    Exit For
-                End If
-            Next
-            If node Is Nothing Then Return
-            If Not _drivesNode.IsExpanded Then _drivesNode.Expand()
-            Do
-                Dim nodePath As String = DriveTreePath(node)
-                If nodePath Is Nothing Then Return
-                If String.Equals(nodePath, target, StringComparison.OrdinalIgnoreCase) Then Exit Do
-                Dim name As String = FolderPath.GetName(FolderPath.GetChildToward(nodePath, target))
-                If name Is Nothing Then Return
-                ' 開く（畳んでいれば、開いたときと同じく読む）。読んでいる途中なら、読み終えるまで待つ
-                Dim opened As Boolean = Not node.IsExpanded
-                If opened Then node.Expand()
-                If Not Await WaitSidebarFolderRead(node, version) Then Return
-                Dim child As TreeNode = FindSidebarChild(node, name)
-                If child Is Nothing AndAlso Not opened Then
-                    ' 前から開いていた（並びが古いかもしれない。作ったばかりのフォルダなど）。1 回だけ読み直して探す
-                    RefreshOpenSidebarFolder(node)
-                    If Not Await WaitSidebarFolderRead(node, version) Then Return
-                    child = FindSidebarChild(node, name)
-                End If
-                If child Is Nothing Then Return
-                node = child
-            Loop
+            Dim node As TreeNode = Await ExpandSidebarTreeToAsync(target, version)
+            ' ほかへ移った・利用者がツリーを操作し始めたら、選択に触らない
+            If version <> _treeRevealVersion OrElse Not CanRevealInSidebarTree() Then Return
             SidebarTree.SelectedNode = node
-            node.EnsureVisible()
+            If node IsNot Nothing Then node.EnsureVisible()
         Catch ex As Exception
             ' 想定外（読めないのは LoadSidebarFolder が扱う）。開くのは飾りなので、記録して続ける（Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Error, "サイドバーのツリーを表示中のフォルダまで開けなかった: " & path, ex)
         End Try
     End Sub
+
+    ''' <summary>
+    ''' ドライブ／ネットワークの節のツリーを target（正規化したパス）まで開き、その項目を返す（<see cref="RevealInSidebarTree"/>）。節に出ていない・途中で止まった
+    ''' ・ほかへ移ったなら Nothing。
+    ''' </summary>
+    Private Async Function ExpandSidebarTreeToAsync(target As String, version As Integer) As Task(Of TreeNode)
+        Dim node As TreeNode = Nothing
+        For Each root As TreeNode In _drivesNode.Nodes
+            Dim rootPath As String = DriveTreePath(root)
+            If rootPath IsNot Nothing AndAlso FolderPath.IsSameOrUnder(target, rootPath) Then
+                node = root
+                Exit For
+            End If
+        Next
+        If node Is Nothing Then Return Nothing
+        If Not _drivesNode.IsExpanded Then _drivesNode.Expand()
+        Do
+            Dim nodePath As String = DriveTreePath(node)
+            If nodePath Is Nothing Then Return Nothing
+            If String.Equals(nodePath, target, StringComparison.OrdinalIgnoreCase) Then Return node
+            ' 次に開く子の名前（GetChildToward は名前を返す。パスではないので GetName に渡さない。M4-216）
+            Dim name As String = FolderPath.GetChildToward(nodePath, target)
+            If name Is Nothing Then Return Nothing
+            ' 開く（畳んでいれば、開いたときと同じく読む）。読んでいる途中なら、読み終えるまで待つ
+            Dim opened As Boolean = Not node.IsExpanded
+            If opened Then
+                ' 開閉の印のない項目（読んだときにサブフォルダがなかった）は Expand しても開かない。作ったばかりの子へ移ったのかもしれないので、仮の行を
+                ' 置いて開き、読ませる（閉じたフォルダの中の変化は見張らないので、印は付かない。M4-220）
+                SetFolderExpandable(node, expandable:=True)
+                node.Expand()
+            End If
+            If Not Await WaitSidebarFolderRead(node, version) Then Return Nothing
+            Dim child As TreeNode = FindSidebarChild(node, name)
+            If child Is Nothing AndAlso Not opened Then
+                ' 前から開いていた（並びが古いかもしれない。作ったばかりのフォルダなど）。1 回だけ読み直して探す
+                RefreshOpenSidebarFolder(node)
+                If Not Await WaitSidebarFolderRead(node, version) Then Return Nothing
+                child = FindSidebarChild(node, name)
+            End If
+            If child Is Nothing Then Return Nothing
+            node = child
+        Loop
+    End Function
 
     ''' <summary>
     ''' node を読んでいれば、読み終えるまで待つ（読んでいる間に頼まれた読み直しが続けて始まったら、それも待つ。変化が続くフォルダで待ち続けないよう、3 回まで）。

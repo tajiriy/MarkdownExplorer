@@ -68,5 +68,6 @@ $viewer = Invoke-AppCheck -Workspace $ws -Arguments @($readme) -RemoveWorkDir:$R
     Shots             = @($explorer.Output.Shots) + @($viewer.Output.Shots)
     SidebarToggled    = $explorer.Output.SidebarToggled
     WebViewWindows    = $viewer.Output.WebViewWindows
-    RealDataUnchanged = ($explorer.Stop.RealDataUnchanged -and $viewer.Stop.RealDataUnchanged)
+    # True: 変わっていない。False: 変わった（ユーザーに報告する）。$null: 利用者のアプリが起動していて比べられない
+    RealDataUnchanged = $(if ($explorer.Stop.RealDataUnchanged -eq $false -or $viewer.Stop.RealDataUnchanged -eq $false) { $false } elseif ($null -eq $explorer.Stop.RealDataUnchanged -or $null -eq $viewer.Stop.RealDataUnchanged) { $null } else { $true })
 }

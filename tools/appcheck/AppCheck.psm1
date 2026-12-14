@@ -6,7 +6,9 @@
 .DESCRIPTION
     手順と注意は docs/08-app-checks.md にある。ここには、これまでの確認で効いたやり方を関数にしたものを置く。
     - 利用者の保存データ（%LOCALAPPDATA%\MarkdownExplorer）を書き換えない: Debug ビルドを、一時フォルダの保存先で起動し、
-      終わったら本物の保存先が変わっていないかを比べる。
+      その保存先の印をアプリが取ったかを確かめ、終わったら本物の保存先が変わっていないかを比べる。
+    - 利用者の MarkdownExplorer（Release）が起動していても確かめられる: Debug は単一インスタンスの見分けが違う（M4-197）。
+      同じ見分けのもの（ほかの確認の Debug など）が起動していれば止める。
     - アプリの外（ほかのアプリの窓、一時フォルダの外のファイル）に触れない: クリックの位置・キーを送る先・ファイルのダイアログのパスを確かめてから送る。
     - 後始末を必ずする: Invoke-AppCheck で囲むと、失敗してもアプリを閉じる（押したままのボタン・キーも離す）。
 
@@ -30,6 +32,100 @@ $script:WorkspaceMarker = '.appcheck-workspace'
 $script:AppPids = New-Object 'System.Collections.Generic.HashSet[uint32]'
 
 #region ネイティブの呼び出し
+
+# クリップボードの番号（退避した後に変わったか）と、最後に書いたプロセス（08 §1）。古い Win32 の型を読み込んだままのセッションでも使えるよう、別の型にする
+if (-not ('MdxAppCheck.ClipboardNative' -as [type])) {
+    Add-Type -Language CSharp -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+namespace MdxAppCheck
+{
+    public static class ClipboardNative
+    {
+        [DllImport("user32.dll")]
+        public static extern uint GetClipboardSequenceNumber();
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetClipboardOwner();
+
+        [DllImport("user32.dll")]
+        private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
+
+        // クリップボードに最後に書いたプロセスの ID。持ち主の窓がなければ 0
+        public static uint OwnerProcessId()
+        {
+            IntPtr owner = GetClipboardOwner();
+            if (owner == IntPtr.Zero) return 0;
+            uint processId;
+            GetWindowThreadProcessId(owner, out processId);
+            return processId;
+        }
+    }
+}
+'@
+}
+
+# ポップアップのメニューの項目・窓の DPI と大きさ（Check-Explorer.ps1 から移した。M4-218）
+if (-not ('MdxAppCheck.Menus' -as [type])) {
+    Add-Type -Language CSharp -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+namespace MdxAppCheck
+{
+    public class MenuEntry
+    {
+        public int Index; public string Text; public bool Grayed; public bool Checked; public IntPtr SubMenu;
+        public int Left; public int Top; public int Right; public int Bottom;
+        public override string ToString() { return Index + ":" + Text; }
+    }
+
+    public static class Menus
+    {
+        [DllImport("user32.dll")] private static extern int GetMenuItemCount(IntPtr menu);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetMenuStringW(IntPtr menu, uint item, StringBuilder text, int max, uint flags);
+        [DllImport("user32.dll")] private static extern uint GetMenuState(IntPtr menu, uint item, uint flags);
+        [DllImport("user32.dll")] private static extern IntPtr GetSubMenu(IntPtr menu, int pos);
+        [DllImport("user32.dll")] private static extern bool GetMenuItemRect(IntPtr hwnd, IntPtr menu, uint item, out RECT rect);
+        [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW")] private static extern IntPtr SendMessageTimeout(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam, uint flags, uint timeout, out IntPtr result);
+        [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr hwnd);
+        [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+
+        // Win32 のポップアップのメニュー（クラス #32768 の窓）の項目。MN_GETHMENU で HMENU を取り、ほかのプロセスからも読める関数で読む（08 §3）
+        public static MenuEntry[] Items(IntPtr menuWindow)
+        {
+            IntPtr result;
+            if (SendMessageTimeout(menuWindow, 0x01E1, IntPtr.Zero, IntPtr.Zero, 0x0002, 5000, out result) == IntPtr.Zero)
+                throw new TimeoutException("MN_GETHMENU が返らなかった（アプリの UI が固まっている）");
+            IntPtr menu = result;
+            if (menu == IntPtr.Zero) return new MenuEntry[0];
+            int count = GetMenuItemCount(menu);
+            if (count < 0) count = 0;
+            MenuEntry[] items = new MenuEntry[count];
+            for (int i = 0; i < count; i++)
+            {
+                MenuEntry e = new MenuEntry();
+                e.Index = i;
+                StringBuilder text = new StringBuilder(512);
+                GetMenuStringW(menu, (uint)i, text, text.Capacity, 0x400);
+                e.Text = text.ToString();
+                uint state = GetMenuState(menu, (uint)i, 0x400);
+                e.Grayed = (state & 0x3) != 0;
+                e.Checked = (state & 0x8) != 0;
+                e.SubMenu = GetSubMenu(menu, i);
+                RECT r;
+                if (GetMenuItemRect(IntPtr.Zero, menu, (uint)i, out r)) { e.Left = r.Left; e.Top = r.Top; e.Right = r.Right; e.Bottom = r.Bottom; }
+                items[i] = e;
+            }
+            return items;
+        }
+    }
+}
+'@
+}
 
 if (-not ('MdxAppCheck.Win32' -as [type])) {
     Add-Type -Language CSharp -TypeDefinition @'
@@ -236,8 +332,8 @@ namespace MdxAppCheck
 [void][MdxAppCheck.Win32]::UsePerMonitorDpi()
 
 function Initialize-Msaa {
-    if ('MdxAppCheck.Msaa' -as [type]) { return }
-    # PowerShell 7 では Accessibility の参照で CS1701 の警告が出て失敗するので -IgnoreWarnings を付ける
+    if ('MdxAppCheck.Acc' -as [type]) { return }
+    # PowerShell 7 では Accessibility の参照で CS1701 の警告が出て失敗するので -IgnoreWarnings を付ける。List<> は 7 の既定の参照にないので配列で書く
     Add-Type -Language CSharp -ReferencedAssemblies 'Accessibility' -IgnoreWarnings -WarningAction SilentlyContinue -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
@@ -245,10 +341,31 @@ using Accessibility;
 
 namespace MdxAppCheck
 {
-    public static class Msaa
+    public class AccItem
+    {
+        public int Index; public string Name; public string Value; public int Role; public int State;
+        public int Left; public int Top; public int Width; public int Height;
+        public bool Unavailable { get { return (State & 0x1) != 0; } }
+        public bool Selected { get { return (State & 0x2) != 0; } }
+        public bool Focused { get { return (State & 0x4) != 0; } }
+        public bool Pressed { get { return (State & 0x8) != 0; } }
+        public bool Checked { get { return (State & 0x10) != 0; } }
+        public bool Expanded { get { return (State & 0x200) != 0; } }
+        public bool Collapsed { get { return (State & 0x400) != 0; } }
+        public bool Invisible { get { return (State & 0x8000) != 0; } }
+        public int CenterX { get { return Left + Width / 2; } }
+        public int CenterY { get { return Top + Height / 2; } }
+        public override string ToString() { return Index + ":" + Name; }
+    }
+
+    // MSAA（IAccessible）。WinForms の ToolStrip・StatusStrip・独自のタブの帯・一覧（仮想モードでも、OS の一覧の代理が名前と選択を返す）の子を読む。
+    // 一覧の LVM_GETITEMTEXT のようにポインタを渡すメッセージを送らない（アプリが落ちる。08 §3）
+    public static class Acc
     {
         [DllImport("oleacc.dll")]
         private static extern int AccessibleObjectFromWindow(IntPtr hwnd, uint id, ref Guid iid, [MarshalAs(UnmanagedType.Interface)] out IAccessible acc);
+        [DllImport("oleacc.dll")]
+        private static extern int AccessibleChildren(IAccessible container, int start, int count, [Out] object[] children, out int obtained);
 
         public static IAccessible FromWindow(IntPtr hwnd)
         {
@@ -259,9 +376,58 @@ namespace MdxAppCheck
             return acc;
         }
 
-        public static int State(IntPtr hwnd) { return Convert.ToInt32(FromWindow(hwnd).get_accState(0)); }
-        public static string Name(IntPtr hwnd) { object v = FromWindow(hwnd).get_accName(0); return v == null ? null : v.ToString(); }
-        public static string Value(IntPtr hwnd) { try { object v = FromWindow(hwnd).get_accValue(0); return v == null ? null : v.ToString(); } catch (COMException) { return null; } }
+        private static AccItem Read(IAccessible acc, object child, int index)
+        {
+            AccItem item = new AccItem();
+            item.Index = index;
+            try { object v = acc.get_accName(child); item.Name = v == null ? null : v.ToString(); } catch (Exception) { }
+            try { object v = acc.get_accValue(child); item.Value = v == null ? null : v.ToString(); } catch (Exception) { }
+            try { item.Role = Convert.ToInt32(acc.get_accRole(child)); } catch (Exception) { }
+            try { item.State = Convert.ToInt32(acc.get_accState(child)); } catch (Exception) { }
+            try { int l, t, w, h; acc.accLocation(out l, out t, out w, out h, child); item.Left = l; item.Top = t; item.Width = w; item.Height = h; } catch (Exception) { }
+            return item;
+        }
+
+        private static object[] Kids(IAccessible acc, int max)
+        {
+            int count = acc.accChildCount;
+            if (max >= 0 && count > max) count = max;
+            object[] kids = new object[count];
+            int got = 0;
+            if (count > 0)
+            {
+                int hr = AccessibleChildren(acc, 0, count, kids, out got);
+                if (hr < 0) throw new COMException("AccessibleChildren", hr);
+            }
+            object[] result = new object[got];
+            Array.Copy(kids, result, got);
+            return result;
+        }
+
+        public static AccItem Self(IntPtr hwnd) { return Read(FromWindow(hwnd), 0, -1); }
+
+        public static AccItem[] Children(IntPtr hwnd, int max)
+        {
+            IAccessible acc = FromWindow(hwnd);
+            object[] kids = Kids(acc, max);
+            AccItem[] items = new AccItem[kids.Length];
+            for (int i = 0; i < kids.Length; i++)
+            {
+                IAccessible child = kids[i] as IAccessible;
+                items[i] = child != null ? Read(child, 0, i) : Read(acc, kids[i], i);
+            }
+            return items;
+        }
+
+        // 子の既定の動作（ToolStrip の項目は PerformClick・ドロップダウンは開く、タブは選ぶ）。モーダルのダイアログを開く項目には使わない（閉じるまで返らない）
+        public static void DoDefault(IntPtr hwnd, int index)
+        {
+            IAccessible acc = FromWindow(hwnd);
+            object[] kids = Kids(acc, index + 1);
+            if (index >= kids.Length) throw new ArgumentOutOfRangeException("index");
+            IAccessible child = kids[index] as IAccessible;
+            if (child != null) child.accDoDefaultAction(0); else acc.accDoDefaultAction(kids[index]);
+        }
     }
 }
 '@
@@ -403,6 +569,59 @@ function Test-WorkspaceRemovable([string]$Path) {
     return (Test-Path -LiteralPath (Join-Path $full $script:WorkspaceMarker) -PathType Leaf)
 }
 
+function Get-SingleInstanceGuids {
+    # 単一インスタンスの見分け（04 §10。M4-197）。Debug ビルドだけ GUID が違うので、利用者の Release と並べて起動できる。
+    # GUID は AssemblyInfo.vb（正）から読む（道具に写さない。読めなければ止める）
+    $path = Join-Path $script:RepoRoot 'MarkdownExplorer\My Project\AssemblyInfo.vb'
+    $text = [IO.File]::ReadAllText($path)
+    $pattern = '#If DEBUG Then\s*<Assembly: Guid\("(?<debug>[0-9A-Fa-f-]{36})"\)>\s*#Else\s*<Assembly: Guid\("(?<release>[0-9A-Fa-f-]{36})"\)>\s*#End If'
+    $match = [regex]::Match($text, $pattern)
+    if (-not $match.Success) { throw "AssemblyInfo.vb から Debug と Release の GUID を読めない（M4-197 の書き方が変わった）: $path" }
+    return [pscustomobject]@{ Debug = $match.Groups['debug'].Value; Release = $match.Groups['release'].Value }
+}
+
+function Get-ExeIdentity([string]$Path) {
+    # exe のメタデータに入っている GUID の文字列で見分ける。Debug・Release（M4-197 より前の Debug も Release と同じ）・Unknown
+    $guids = Get-SingleInstanceGuids
+    $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($Path))
+    if ($text.IndexOf($guids.Debug, [StringComparison]::OrdinalIgnoreCase) -ge 0) { return 'Debug' }
+    if ($text.IndexOf($guids.Release, [StringComparison]::OrdinalIgnoreCase) -ge 0) { return 'Release' }
+    return 'Unknown'
+}
+
+function Get-OtherAppProcesses {
+    # この道具が起動したもの以外の MarkdownExplorer。exe を読めないものは Unknown（同じ見分けかもしれないとみなす）
+    $found = foreach ($process in @(Get-Process -Name MarkdownExplorer -ErrorAction SilentlyContinue)) {
+        if ($script:AppPids.Contains([uint32]$process.Id)) { continue }
+        $path = $null
+        try { $path = $process.Path } catch { $path = $null }
+        $identity = 'Unknown'
+        if ($path -and (Test-Path -LiteralPath $path)) {
+            try { $identity = Get-ExeIdentity $path } catch { $identity = 'Unknown' }
+        }
+        [pscustomobject]@{ Pid = [uint32]$process.Id; Path = $path; Identity = $identity }
+    }
+    return @($found)
+}
+
+function Get-DataLockName([string]$Root) {
+    # 本体の AppDataPaths.DataLockName と同じ作り方（保存先の根のパス〔末尾の区切りを除き大文字〕の SHA-256 の先頭 8 バイト）
+    $key = [IO.Path]::GetFullPath($Root).TrimEnd('\', '/').ToUpperInvariant()
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { $hash = $sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($key)) } finally { $sha.Dispose() }
+    return 'Local\MarkdownExplorer.Data.' + (($hash[0..7] | ForEach-Object { $_.ToString('x2') }) -join '')
+}
+
+function Test-DataLockHeld([string]$Root) {
+    # 保存先の印（名前付きミューテックス）があるか。アプリは起動の直後（窓を出す前）に、使う保存先の印を取る（04 §10）
+    $mutex = $null
+    if ([Threading.Mutex]::TryOpenExisting((Get-DataLockName $Root), [ref]$mutex)) {
+        $mutex.Dispose()
+        return $true
+    }
+    return $false
+}
+
 function Get-DataDirSnapshot([string]$Path) {
     if (-not (Test-Path -LiteralPath $Path)) { return @() }
     $prefix = $Path.Length
@@ -441,15 +660,27 @@ function Start-AppCheck {
         [string]$UpdateUrl,
         [int]$TimeoutSec = 30
     )
-    $running = @(Get-Process -Name MarkdownExplorer -ErrorAction SilentlyContinue)
-    if ($running.Count -gt 0) {
-        throw ('MarkdownExplorer が起動している（PID ' + (($running | ForEach-Object { $_.Id }) -join ', ') + '）。引数が起動中のアプリに渡るので確かめない。ユーザーに終了を頼む。')
-    }
     if (-not (Test-Path -LiteralPath $ExePath)) { throw "exe がない（先に .\build.ps1 を実行する）: $ExePath" }
     $exe = [IO.Path]::GetFullPath($ExePath)
     # Release は MDEXPLORER_DEBUG_DATA_DIR を読まず、本物の保存先を使う。名前は #If DEBUG の中にだけあるので、exe の中身で見分ける
     if ((Split-Path $exe -Leaf) -ne 'MarkdownExplorer.exe' -or -not [MdxAppCheck.Win32]::ContainsUtf16($exe, 'MDEXPLORER_DEBUG_DATA_DIR')) {
         throw "Debug ビルドの MarkdownExplorer.exe だけを使う（Release は本物の保存先を使う）: $exe"
+    }
+    # 単一インスタンスの見分けが同じ MarkdownExplorer が起動していると、引数がそちらに渡る。利用者の Release（と M4-197 より前の Debug）は
+    # 見分けが違うので、起動していても並べて確かめられる（M4-197・M4-198）
+    if ((Get-ExeIdentity $exe) -ne 'Debug') {
+        throw "Debug の単一インスタンスの見分け（M4-197）がない exe（Release と同じ見分けなので、利用者のアプリに引数が渡りうる）。.\build.ps1 でビルドし直す: $exe"
+    }
+    $others = @(Get-OtherAppProcesses)
+    $blocking = @($others | Where-Object { $_.Identity -ne 'Release' })
+    if ($blocking.Count -gt 0) {
+        throw ('同じ見分けの MarkdownExplorer（Debug のビルド、または exe を見分けられないもの）が起動している（' +
+               (($blocking | ForEach-Object { 'PID {0} {1} {2}' -f $_.Pid, $_.Identity, $_.Path }) -join '、') +
+               '）。引数がそちらに渡るので確かめない。ほかの確認が終わるのを待つか、ユーザーに終了を頼む。')
+    }
+    if ($others.Count -gt 0) {
+        Write-Host ('利用者の MarkdownExplorer が起動している（' + (($others | ForEach-Object { 'PID ' + $_.Pid }) -join '、') +
+                    '）。見分けが違うので並べて起動する。本物の保存先はそちらが書き換えるので、終わったときの比べは参考にとどまる')
     }
     if (-not (Test-WorkspaceRemovable $Workspace.WorkDir)) {
         throw "New-AppCheckWorkspace で作った確認用のフォルダを渡す: $($Workspace.WorkDir)"
@@ -477,6 +708,8 @@ function Start-AppCheck {
     $psi.Arguments = ConvertTo-ArgumentString $Arguments
     $psi.EnvironmentVariables['MDEXPLORER_DEBUG_DATA_DIR'] = $Workspace.DataDir
     if ($UpdateUrl) { $psi.EnvironmentVariables['MDEXPLORER_DEBUG_UPDATE_URL'] = $UpdateUrl }
+    # 利用者のクリップボードは、アプリが書く前に退避する（08 §1）
+    $clipboard = Save-UserClipboard
     $process = [Diagnostics.Process]::Start($psi)
     [void]$script:AppPids.Add([uint32]$process.Id)
 
@@ -490,12 +723,18 @@ function Start-AppCheck {
         ShotsDir     = $Workspace.ShotsDir
         LogsDir      = Join-Path $Workspace.DataDir 'logs'
         RealSnapshot = $snapshot
+        OtherApps    = $others
         MainWindow   = [IntPtr]::Zero
+        Clipboard    = $clipboard
     }
     try {
         $main = Wait-AppWindow -Session $session -Title '*MarkdownExplorer*' -TimeoutSec $TimeoutSec
         $session.MainWindow = $main.Handle
         if ($main.Title -like 'はじめの設定*') { Write-Warning '初回セットアップが出た（settings.json の Indexing.SetupCompleted を見直す）' }
+        # 窓が出たときには、アプリは使う保存先の印を取っている（04 §10）。確認用の保存先の印がなければ、本物の保存先を使っているかもしれない
+        if (-not (Test-DataLockHeld $Workspace.DataDir)) {
+            throw "アプリが確認用の保存先（$($Workspace.DataDir)）の印を取っていない。本物の保存先を使っているかもしれないので止める"
+        }
     } catch {
         $boxes = @(Get-MessageBox -Session $session)
         if ($boxes.Count -gt 0) { Write-Warning ('起動中にダイアログが出ている: ' + $boxes[0].Title + ' / ' + $boxes[0].Text) }
@@ -505,10 +744,122 @@ function Start-AppCheck {
     return $session
 }
 
+function Save-UserClipboard {
+    <#
+    .SYNOPSIS
+        利用者のクリップボードを退避する（08 §1。Start-AppCheck が呼ぶ）。テキスト・HTML・RTF・ファイルの一覧（切り取りの印も）・画像を写す。
+        それ以外の形式（Office の表・独自の形式など）があれば Restorable を $false にする（戻せないので、クリップボードを使う確かめはしない）。
+        Sequence は、変わったかを見るための番号（GetClipboardSequenceNumber）。
+    #>
+    Add-Type -AssemblyName System.Windows.Forms
+    $sequence = [MdxAppCheck.ClipboardNative]::GetClipboardSequenceNumber()
+    $data = $null
+    for ($i = 0; $i -lt 10 -and -not $data; $i++) {
+        try { $data = [Windows.Forms.Clipboard]::GetDataObject() } catch { Start-Sleep -Milliseconds 100 }
+    }
+    $formats = @()
+    if ($data) { $formats = @($data.GetFormats($false)) }
+    $saved = [pscustomobject]@{ Sequence = $sequence; Formats = $formats; Restorable = ($null -ne $data); Text = $null; Html = $null; Rtf = $null
+                                 Files = $null; DropEffect = $null; Image = $null; Extra = @{} }
+    if (-not $data) { return $saved }
+    if ($data.GetDataPresent([Windows.Forms.DataFormats]::UnicodeText)) { $saved.Text = [string]$data.GetData([Windows.Forms.DataFormats]::UnicodeText) }
+    if ($data.GetDataPresent([Windows.Forms.DataFormats]::Html)) { $saved.Html = [string]$data.GetData([Windows.Forms.DataFormats]::Html) }
+    if ($data.GetDataPresent([Windows.Forms.DataFormats]::Rtf)) { $saved.Rtf = [string]$data.GetData([Windows.Forms.DataFormats]::Rtf) }
+    if ($data.GetDataPresent([Windows.Forms.DataFormats]::FileDrop)) {
+        $saved.Files = [string[]]$data.GetData([Windows.Forms.DataFormats]::FileDrop)
+        $effect = $data.GetData('Preferred DropEffect')
+        if ($effect -is [IO.Stream]) { $buffer = New-Object byte[] 4; [void]$effect.Read($buffer, 0, 4); $saved.DropEffect = $buffer }
+    }
+    if ($data.GetDataPresent([Windows.Forms.DataFormats]::Bitmap)) { $saved.Image = $data.GetData([Windows.Forms.DataFormats]::Bitmap) }
+    # 写したもので作り直せる形式（OS が足す別名と、ファイルの一覧に付く印を含む）のほかは、中身がバイト列か文字列なら、そのまま写す
+    # （ブラウザがコピーに添える出所の印など）。それ以外（Office の表の描画・ハンドルの形式など）があれば、戻しきれない
+    $covered = @('UnicodeText', 'Text', 'HTML Format', 'Rich Text Format', 'FileDrop', 'FileNameW', 'FileName', 'Preferred DropEffect',
+                 'Shell IDList Array', 'Shell Object Offsets', 'DataObjectAttributes', 'DataObjectAttributesRequiringElevation', 'Bitmap',
+                 'DeviceIndependentBitmap', 'Format17', 'PNG')
+    $restorable = $true
+    foreach ($format in @($formats | Where-Object { $covered -notcontains $_ })) {
+        $value = $null
+        try { $value = $data.GetData($format) } catch { $value = $null }
+        if ($value -is [IO.MemoryStream]) {
+            $saved.Extra[$format] = $value.ToArray()
+        } elseif ($value -is [string]) {
+            $saved.Extra[$format] = $value
+        } else {
+            $restorable = $false
+        }
+    }
+    $saved.Restorable = $restorable
+    return $saved
+}
+
+function Restore-UserClipboard {
+    <#
+    .SYNOPSIS
+        Save-UserClipboard で退避したクリップボードに戻す（Stop-AppCheck が呼ぶ）。退避した後に変わっていなければ何もしない。
+        最後に書いたのが OwnerPids（確認用のアプリと、確かめのスクリプト）でなければ、利用者がコピーしたものなので戻さない（持ち主が分からないときも戻さない）。
+        戻したら $true、戻す必要がなければ $null、戻さなかった・戻しきれなかった（戻せない形式があった・書けなかった）なら $false。
+    #>
+    param(
+        [Parameter(Mandatory)]$Saved,
+        [uint32[]]$OwnerPids = @([uint32]$PID),
+        # 持ち主のプロセス（Stop-AppCheck がアプリを閉じる前に見ておく。閉じると持ち主の窓がなくなるため）。省くと今の持ち主を見る
+        [Nullable[uint32]]$Owner = $null
+    )
+    if ([MdxAppCheck.ClipboardNative]::GetClipboardSequenceNumber() -eq $Saved.Sequence) { return $null }
+    if ($null -eq $Owner) { $Owner = [MdxAppCheck.ClipboardNative]::OwnerProcessId() }
+    if ($OwnerPids -notcontains $Owner) {
+        Write-Warning ("確かめの間にクリップボードが変わったが、最後に書いたのが確かめのプロセスではない（PID $Owner）。利用者がコピーしたかもしれないので戻さない。" +
+                       '確かめでクリップボードを使っていたら、ユーザーに報告する')
+        return $false
+    }
+    Add-Type -AssemblyName System.Windows.Forms
+    $data = New-Object Windows.Forms.DataObject
+    $any = $false
+    if ($null -ne $Saved.Text) { $data.SetData([Windows.Forms.DataFormats]::UnicodeText, $false, $Saved.Text); $any = $true }
+    if ($null -ne $Saved.Html) { $data.SetData([Windows.Forms.DataFormats]::Html, $Saved.Html); $any = $true }
+    if ($null -ne $Saved.Rtf) { $data.SetData([Windows.Forms.DataFormats]::Rtf, $Saved.Rtf); $any = $true }
+    if ($null -ne $Saved.Files) {
+        $list = New-Object Collections.Specialized.StringCollection
+        $list.AddRange($Saved.Files)
+        $data.SetFileDropList($list)
+        if ($null -ne $Saved.DropEffect) { $data.SetData('Preferred DropEffect', (New-Object IO.MemoryStream(, $Saved.DropEffect))) }
+        $any = $true
+    }
+    if ($null -ne $Saved.Image) { $data.SetData([Windows.Forms.DataFormats]::Bitmap, $Saved.Image); $any = $true }
+    foreach ($format in @($Saved.Extra.Keys)) {
+        $value = $Saved.Extra[$format]
+        if ($value -is [byte[]]) { $data.SetData($format, (New-Object IO.MemoryStream(, $value))) } else { $data.SetData($format, [string]$value) }
+        $any = $true
+    }
+    try {
+        if ($any) { [Windows.Forms.Clipboard]::SetDataObject($data, $true, 10, 100) } else { [Windows.Forms.Clipboard]::Clear() }
+    } catch {
+        Write-Warning "利用者のクリップボードを戻せなかった: $($_.Exception.Message)"
+        return $false
+    }
+    if (-not $Saved.Restorable) {
+        Write-Warning ('利用者のクリップボードを戻しきれなかった（戻せない形式があった: ' + ($Saved.Formats -join '、') + '）。ユーザーに報告する')
+        return $false
+    }
+    return $true
+}
+
+function Test-UserClipboardRestorable {
+    <#
+    .SYNOPSIS
+        クリップボードを使う確かめ（Ctrl+C・Ctrl+X・パスのコピーなど）をしてよいか。起動したときに退避した利用者のクリップボードを、すべて戻せるなら $true。
+        $false なら、その確かめは Skip にする（08 §1）。
+    #>
+    param([Parameter(Mandatory)]$Session)
+    return [bool]$Session.Clipboard.Restorable
+}
+
 function Stop-AppCheck {
     <#
     .SYNOPSIS
         アプリの窓に WM_CLOSE を送って終わるのを待ち（終わらなければ、起動したプロセスだけを止める）、本物の保存先が変わっていないかを比べる。
+        RealDataUnchanged は、変わっていなければ True、変わっていれば False（ユーザーに報告する）。利用者の MarkdownExplorer が起動していて、
+        変わっていたときは $null（そちらが書き換えるので比べられない。確認用のアプリが確認用の保存先を使ったことは、起動の後に印で確かめてある）。
     #>
     [CmdletBinding()]
     param(
@@ -518,6 +869,8 @@ function Stop-AppCheck {
     )
     $process = $Session.Process
     $killed = $false
+    # クリップボードの持ち主は、アプリを閉じる前に見る（閉じると持ち主の窓がなくなる）
+    $clipboardOwner = [MdxAppCheck.ClipboardNative]::OwnerProcessId()
     if (-not $process.HasExited) {
         foreach ($hwnd in [MdxAppCheck.Win32]::TopLevelWindows($Session.Pid)) {
             if ([MdxAppCheck.Win32]::IsWindowVisible($hwnd)) {
@@ -539,11 +892,25 @@ function Stop-AppCheck {
     foreach ($line in $after) { [void]$afterSet.Add($line) }
     $changes = @($before | Where-Object { -not $afterSet.Contains($_) } | ForEach-Object { '- ' + $_ }) +
                @($after | Where-Object { -not $beforeSet.Contains($_) } | ForEach-Object { '+ ' + $_ })
-    $unchanged = ($changes.Count -eq 0)
-    if (-not $unchanged) {
+    # 利用者の MarkdownExplorer が起動していれば、本物の保存先はそちらが書き換えるので、変わっていても確認用のアプリのせいとは言えない
+    # （確認用のアプリが確認用の保存先を使ったことは、起動の後に印で確かめてある）。そのときは $null（比べられない）を返す
+    $otherRunning = (@($Session.OtherApps).Count -gt 0) -or (@(Get-OtherAppProcesses).Count -gt 0)
+    if ($changes.Count -eq 0) {
+        $unchanged = $true
+    } elseif ($otherRunning) {
+        $unchanged = $null
+        Write-Warning ("本物の保存先（$script:RealDataDir）が確認の間に変わったが、利用者の MarkdownExplorer が起動していたので、比べられない" +
+                       "（確認用のアプリは確認用の保存先の印を取っていた）:`n" + (($changes | Select-Object -First 20) -join "`n"))
+    } else {
+        $unchanged = $false
         Write-Warning ("本物の保存先（$script:RealDataDir）が確認の間に変わった。ユーザーに報告する:`n" + (($changes | Select-Object -First 20) -join "`n"))
     }
     [void]$script:AppPids.Remove($Session.Pid)
+    # 確かめの間に、確認用のアプリか確かめのスクリプトがクリップボードを変えていたら、利用者のものに戻す（08 §1）
+    $clipboard = $null
+    if ($Session.PSObject.Properties['Clipboard'] -and $Session.Clipboard) {
+        $clipboard = Restore-UserClipboard -Saved $Session.Clipboard -OwnerPids @($Session.Pid, [uint32]$PID) -Owner $clipboardOwner
+    }
     if ($RemoveWorkDir) {
         if (Test-WorkspaceRemovable $Session.WorkDir) {
             # WebView2 のプロセスがアプリより少し遅れて終わり、保存先のファイルを手放すまで消せない
@@ -560,6 +927,9 @@ function Stop-AppCheck {
         ExitCode          = $(if ($process.HasExited) { $process.ExitCode } else { $null })
         Killed            = $killed
         RealDataUnchanged = $unchanged
+        RealDataChanges   = $changes
+        OtherAppRunning   = $otherRunning
+        ClipboardRestored = $clipboard
         WorkDir           = $Session.WorkDir
     }
 }
@@ -591,7 +961,7 @@ function Invoke-AppCheck {
     } finally {
         Reset-InputState
         $stop = Stop-AppCheck -Session $session -RemoveWorkDir:$RemoveWorkDir
-        Write-Host ('後始末: 終了コード {0}、止めた {1}、本物の保存先は{2}' -f $stop.ExitCode, $stop.Killed, $(if ($stop.RealDataUnchanged) { '変わっていない' } else { '変わった（要報告）' }))
+        Write-Host ('後始末: 終了コード {0}、止めた {1}、本物の保存先は{2}' -f $stop.ExitCode, $stop.Killed, $(if ($stop.RealDataUnchanged -eq $true) { '変わっていない' } elseif ($null -eq $stop.RealDataUnchanged) { '比べられない（利用者のアプリが起動中。確認用の保存先を使ったことは印で確かめた）' } else { '変わった（要報告）' }))
     }
     return [pscustomobject]@{ Output = $output; Stop = $stop }
 }
@@ -780,9 +1150,10 @@ function Send-PostedClick {
     .SYNOPSIS
         窓に、クライアント座標のクリックをメッセージで送る（本物のマウスは動かさない）。
         ツールバーのボタン・メニューの項目・リストの行・ツリーの ▸ やアイコンに効く。ツリーの行の文字には効かない（Send-RealClick を使う）。
+        Middle は中ボタン（一覧のフォルダ・パンくずの階層を新しいタブで開く）。
     #>
     param([Parameter(Mandatory)]$Handle, [Parameter(Mandatory)][int]$X, [Parameter(Mandatory)][int]$Y,
-          [ValidateSet('Left', 'Right', 'Double')][string]$Button = 'Left')
+          [ValidateSet('Left', 'Right', 'Double', 'Middle')][string]$Button = 'Left')
     $hwnd = ConvertTo-Handle $Handle
     Assert-AppHandle $hwnd
     $lp = Get-PointLParam $X $Y
@@ -792,16 +1163,52 @@ function Send-PostedClick {
         'Left' { & $post 0x0201 1; & $post 0x0202 0 }
         'Double' { & $post 0x0201 1; & $post 0x0202 0; & $post 0x0203 1; & $post 0x0202 0 }
         'Right' { & $post 0x0204 2; & $post 0x0205 0 }
+        'Middle' { & $post 0x0207 0x10; & $post 0x0208 0 }
     }
+}
+
+function Test-AppWindowAt {
+    # 画面の (X, Y) の窓がアプリのものか。プレビューの WebView2 の窓は msedgewebview2 のプロセスのものなので、いちばん上の祖先（GA_ROOT）の窓で見分ける
+    param([Parameter(Mandatory)]$Session, [int]$X, [int]$Y)
+    $hwnd = [MdxAppCheck.Win32]::DeepestChildAt($X, $Y)
+    if ($hwnd -eq [IntPtr]::Zero) { return $false }
+    if ([MdxAppCheck.Win32]::ProcessOf($hwnd) -eq $Session.Pid) { return $true }
+    return [MdxAppCheck.Win32]::ProcessOf([MdxAppCheck.Win32]::GetAncestor($hwnd, 2)) -eq $Session.Pid
 }
 
 function Assert-AppWindowAt {
     param([Parameter(Mandatory)]$Session, [int]$X, [int]$Y)
-    $hwnd = [MdxAppCheck.Win32]::DeepestChildAt($X, $Y)
-    if ($hwnd -eq [IntPtr]::Zero -or [MdxAppCheck.Win32]::ProcessOf($hwnd) -ne $Session.Pid) {
+    if (-not (Test-AppWindowAt -Session $Session -X $X -Y $Y)) {
         throw "($X, $Y) の窓はアプリのものではない（ほかのアプリをクリックしない）"
     }
-    return $hwnd
+    return [MdxAppCheck.Win32]::DeepestChildAt($X, $Y)
+}
+
+function Test-RealInputReady {
+    <#
+    .SYNOPSIS
+        本物のマウス・キーの前に、アプリを前面に出し、押す位置（Points に x, y を並べる）がアプリの窓か（プレビューの WebView2 も）を確かめる。利用者の窓が
+        前にあれば 3 回まで出し直す。使えるなら $null、使えなければそのわけ（確かめを Skip にして 07 §3 に積む。08 §6）。
+    #>
+    param([Parameter(Mandatory)]$Session, [int[]]$Points = @())
+    $problem = ''
+    for ($try = 1; $try -le 3; $try++) {
+        try { Set-AppForeground -Session $Session } catch { $problem = $_.Exception.Message; Start-Sleep -Milliseconds 700; continue }
+        $problem = ''
+        for ($i = 0; $i + 1 -lt $Points.Count; $i += 2) {
+            if (-not (Test-AppWindowAt -Session $Session -X $Points[$i] -Y $Points[$i + 1])) {
+                $hwnd = [MdxAppCheck.Win32]::DeepestChildAt($Points[$i], $Points[$i + 1])
+                $owner = if ($hwnd -eq [IntPtr]::Zero) { 0 } else { [MdxAppCheck.Win32]::ProcessOf([MdxAppCheck.Win32]::GetAncestor($hwnd, 2)) }
+                $name = '?'
+                try { $name = (Get-Process -Id $owner -ErrorAction Stop).ProcessName } catch { }
+                $problem = "($($Points[$i]), $($Points[$i + 1])) にほかのアプリ（$name）の窓がある"
+                break
+            }
+        }
+        if (-not $problem) { return $null }
+        Start-Sleep -Milliseconds 700
+    }
+    return $problem
 }
 
 function Send-PostedClickAtScreen {
@@ -823,7 +1230,7 @@ function Send-RealClick {
     <#
     .SYNOPSIS
         本物のマウスでクリックする（SetCursorPos + mouse_event。終わったらカーソルを戻す）。ツリーの行の文字や、ハンドラで窓を開くボタンに使う。
-        位置の窓がアプリのものでなければ押さない。
+        位置の窓がアプリのもの（プレビューの WebView2 も）でなければ押さない。前面にはしないので、先に Test-RealInputReady で確かめる。
     #>
     param([Parameter(Mandatory)]$Session, [Parameter(Mandatory)][int]$X, [Parameter(Mandatory)][int]$Y,
           [ValidateSet('Left', 'Right', 'Double')][string]$Button = 'Left')
@@ -983,6 +1390,23 @@ function Send-Keys {
     }
 }
 
+function Send-PostedKey {
+    <#
+    .SYNOPSIS
+        修飾キーのない 1 つのキー（Enter・Esc・F2・Down など。Send-Keys と同じ名前）を、部品へ WM_KEYDOWN・WM_KEYUP で送る（前面でなくても効く。フォームの
+        ProcessCmdKey も通る。08 §3）。修飾キーが要るものは Send-Keys（本物のキー）で送る。
+    #>
+    param([Parameter(Mandatory)]$Handle, [Parameter(Mandatory)][string]$Key, [int]$Count = 1)
+    $hwnd = ConvertTo-Handle $Handle
+    Assert-AppHandle $hwnd
+    $vk = Get-VirtualKey $Key
+    for ($i = 0; $i -lt $Count; $i++) {
+        [void][MdxAppCheck.Win32]::PostMessageW($hwnd, 0x0100, [IntPtr]$vk, [IntPtr]1)
+        [void][MdxAppCheck.Win32]::PostMessageW($hwnd, 0x0101, [IntPtr]$vk, [IntPtr]([long]0xC0000001))
+        Start-Sleep -Milliseconds 40
+    }
+}
+
 function Send-PostedChars {
     <#
     .SYNOPSIS
@@ -1052,21 +1476,74 @@ function Get-ComboItems {
 function Get-MsaaInfo {
     <#
     .SYNOPSIS
-        MSAA で名前・値・状態を読む。WinForms の CheckBox・RadioButton の状態（BM_GETCHECK はいつも 0）や、UIA で名前のない Pane に使う。
-        Checked は STATE_SYSTEM_CHECKED（0x10）、Expanded は 0x200、Collapsed は 0x400。
+        MSAA で窓そのものの名前・値・役割・状態・位置を読む（AccItem）。WinForms の CheckBox・RadioButton の状態（BM_GETCHECK はいつも 0）や、UIA で名前のない
+        Pane に使う。Checked は STATE_SYSTEM_CHECKED（0x10）、Expanded は 0x200、Collapsed は 0x400。
     #>
     param([Parameter(Mandatory)]$Handle)
     Initialize-Msaa
+    return [MdxAppCheck.Acc]::Self((ConvertTo-Handle $Handle))
+}
+
+function Get-MsaaChildren {
+    <#
+    .SYNOPSIS
+        MSAA で窓の子（ToolStrip の項目・ステータスバーの欄・タブ・一覧の行〔仮想モードでも〕・ツリーの開いている項目など）を、Max 個まで読む（AccItem の配列。
+        Index は Invoke-MsaaChild に渡す番号、位置は画面の座標）。UIA では見えない、仮想モードの一覧の行も読める（08 §4）。
+    #>
+    param([Parameter(Mandatory)]$Handle, [int]$Max = 500)
+    Initialize-Msaa
+    return @([MdxAppCheck.Acc]::Children((ConvertTo-Handle $Handle), $Max))
+}
+
+function Invoke-MsaaChild {
+    <#
+    .SYNOPSIS
+        MSAA で窓の子（Get-MsaaChildren の Index）の既定の動作をする（ToolStrip の項目は押す・ドロップダウンは開く、タブは選ぶ。前面でなくても効く）。
+        モーダルのダイアログを開く項目には使わない（閉じるまで返らない。Send-PostedClickAtScreen で押す）。
+    #>
+    param([Parameter(Mandatory)]$Handle, [Parameter(Mandatory)][int]$Index)
+    Initialize-Msaa
     $hwnd = ConvertTo-Handle $Handle
-    $state = [MdxAppCheck.Msaa]::State($hwnd)
-    return [pscustomobject]@{
-        Name      = [MdxAppCheck.Msaa]::Name($hwnd)
-        Value     = [MdxAppCheck.Msaa]::Value($hwnd)
-        State     = $state
-        Checked   = (($state -band 0x10) -ne 0)
-        Expanded  = (($state -band 0x200) -ne 0)
-        Collapsed = (($state -band 0x400) -ne 0)
-    }
+    Assert-AppHandle $hwnd
+    [MdxAppCheck.Acc]::DoDefault($hwnd, $Index)
+}
+
+function Get-PopupMenuItems {
+    <#
+    .SYNOPSIS
+        Win32 のポップアップのメニューの窓（クラス #32768。Get-AppWindow -Class '#32768'）の項目（MenuEntry: Text・Grayed・Checked・SubMenu・画面の位置）。
+        WinForms の ContextMenuStrip ではなく、OS 標準の右クリックメニューやタブ・ペインのメニューに使う。
+    #>
+    param([Parameter(Mandatory)]$Handle)
+    $hwnd = ConvertTo-Handle $Handle
+    Assert-AppHandle $hwnd
+    return @([MdxAppCheck.Menus]::Items($hwnd))
+}
+
+function Get-WindowDpi {
+    # 窓の DPI（モニターごと。96 が 100%）
+    param([Parameter(Mandatory)]$Handle)
+    return [int][MdxAppCheck.Menus]::GetDpiForWindow((ConvertTo-Handle $Handle))
+}
+
+function Set-WindowSize {
+    # アプリの窓の大きさを替える（位置と重なりの順は替えない。SWP_NOMOVE・SWP_NOZORDER・SWP_NOACTIVATE）
+    param([Parameter(Mandatory)]$Handle, [Parameter(Mandatory)][int]$Width, [Parameter(Mandatory)][int]$Height)
+    $hwnd = ConvertTo-Handle $Handle
+    Assert-AppHandle $hwnd
+    [void][MdxAppCheck.Menus]::SetWindowPos($hwnd, [IntPtr]::Zero, 0, 0, $Width, $Height, 0x16)
+}
+
+function Get-WindowPixel {
+    # 窓を画像にして（隠れていても撮れる）、窓の中の位置 (X, Y) の色を読む（System.Drawing.Color）
+    param([Parameter(Mandatory)]$Handle, [int]$X, [int]$Y)
+    Add-Type -AssemblyName System.Drawing
+    $path = Join-Path ([IO.Path]::GetTempPath()) ('mdx-pixel-' + [guid]::NewGuid().ToString('N') + '.png')
+    try {
+        [void](Save-WindowImage -Handle (ConvertTo-Handle $Handle) -Path $path)
+        $bitmap = New-Object Drawing.Bitmap($path)
+        try { return $bitmap.GetPixel([math]::Min($X, $bitmap.Width - 1), [math]::Min($Y, $bitmap.Height - 1)) } finally { $bitmap.Dispose() }
+    } finally { Remove-Item -LiteralPath $path -ErrorAction SilentlyContinue }
 }
 
 function Get-TreeViewInfo {
@@ -1195,8 +1672,8 @@ function Close-MessageBox {
 function Set-FileDialogPath {
     <#
     .SYNOPSIS
-        保存・開く・フォルダの選択のダイアログで、名前の欄（ID 1148 の ComboBoxEx32 の中の Edit）に確認用のフォルダの中のパスを入れ、
-        読み戻して一致したら OK（ID 1）を押す。見つからない・一致しないときは、キャンセル（ID 2）を押して止める。
+        保存・開く・フォルダの選択のダイアログで、名前の欄（ID 1148 の ComboBoxEx32 の中の Edit。保存のダイアログでは ComboBox の中の ID 1001 の Edit）に
+        確認用のフォルダの中のパスを入れ、読み戻して一致したら OK（ID 1）を押す。見つからない・一致しないときは、キャンセル（ID 2）を押して止める。
     .NOTES
         ダイアログはユーザーの OneDrive のドキュメントで開く。名前の欄を確かめずに OK を押すと、ユーザーのフォルダに書く（2026-12-04）。
         入れたパスがあるフォルダなら、保存せずにその中へ移るだけ。
@@ -1212,11 +1689,20 @@ function Set-FileDialogPath {
     while ($edit -eq [IntPtr]::Zero -and (Get-Date) -lt $deadline) {
         foreach ($hwnd in [MdxAppCheck.Win32]::TopLevelWindows($Session.Pid)) {
             if (-not [MdxAppCheck.Win32]::IsWindowVisible($hwnd) -or [MdxAppCheck.Win32]::ClassOf($hwnd) -ne '#32770') { continue }
+            # ファイルのダイアログだけを見る（メッセージボックスなどほかの #32770 にキャンセルを送らない。要望のレビュー。M4-222）
+            if (-not (Test-FileDialog $hwnd)) { continue }
+            # 名前の欄が見つからなくても、キャンセルを押せるように覚える（M4-199a。見つからないまま止めると、モーダルのダイアログが残った）
+            $dialog = $hwnd
             foreach ($child in [MdxAppCheck.Win32]::Descendants($hwnd)) {
-                if ([MdxAppCheck.Win32]::ClassOf($child) -eq 'ComboBoxEx32' -and [MdxAppCheck.Win32]::GetDlgCtrlID($child) -eq 1148) {
+                $class = [MdxAppCheck.Win32]::ClassOf($child)
+                # 開く・フォルダの選択（と古い形の保存）: ComboBoxEx32（ID 1148）の中の Edit
+                if ($class -eq 'ComboBoxEx32' -and [MdxAppCheck.Win32]::GetDlgCtrlID($child) -eq 1148) {
                     $inner = @([MdxAppCheck.Win32]::Descendants($child) | Where-Object { [MdxAppCheck.Win32]::ClassOf($_) -eq 'Edit' })
-                    if ($inner.Count -gt 0) { $dialog = $hwnd; $edit = $inner[0]; break }
+                    if ($inner.Count -gt 0) { $edit = $inner[0]; break }
                 }
+                # 保存（IFileSaveDialog）: DirectUIHWND の中の ComboBox の中の Edit（ID 1001。M4-199a で分かった）
+                if ($class -eq 'Edit' -and [MdxAppCheck.Win32]::GetDlgCtrlID($child) -eq 1001 -and [MdxAppCheck.Win32]::IsWindowVisible($child) -and
+                    [MdxAppCheck.Win32]::ClassOf([MdxAppCheck.Win32]::GetAncestor($child, 1)) -eq 'ComboBox') { $edit = $child; break }
             }
             if ($edit -ne [IntPtr]::Zero) { break }
         }
@@ -1410,10 +1896,11 @@ Export-ModuleMember -Function @(
     'New-AppCheckWorkspace', 'Set-WorkspaceSetting', 'Start-AppCheck', 'Stop-AppCheck', 'Invoke-AppCheck', 'Invoke-SecondLaunch', 'Assert-SafeToOpen',
     'Get-AppWindow', 'Wait-AppWindow', 'Find-ChildWindow', 'Get-FocusedHandle',
     'Save-WindowImage', 'Save-ScreenImage',
-    'Send-PostedClick', 'Send-PostedClickAtScreen', 'Send-RealClick', 'Send-RealDrag',
-    'Set-AppForeground', 'Send-Keys', 'Send-PostedChars',
-    'Set-ControlText', 'Get-ControlText', 'Invoke-ButtonClick', 'Send-DriveChange', 'Get-ComboItems', 'Get-MsaaInfo', 'Get-TreeViewInfo', 'Get-TreeRowPoint', 'Get-ListViewInfo',
-    'Get-MessageBox', 'Close-MessageBox', 'Set-FileDialogPath',
+    'Send-PostedClick', 'Send-PostedClickAtScreen', 'Send-RealClick', 'Send-RealDrag', 'Test-RealInputReady',
+    'Set-AppForeground', 'Send-Keys', 'Send-PostedKey', 'Send-PostedChars',
+    'Set-ControlText', 'Get-ControlText', 'Invoke-ButtonClick', 'Send-DriveChange', 'Get-ComboItems', 'Get-MsaaInfo', 'Get-MsaaChildren', 'Invoke-MsaaChild', 'Get-PopupMenuItems',
+    'Get-WindowDpi', 'Set-WindowSize', 'Get-WindowPixel', 'Get-TreeViewInfo', 'Get-TreeRowPoint', 'Get-ListViewInfo',
+    'Get-MessageBox', 'Close-MessageBox', 'Set-FileDialogPath', 'Test-UserClipboardRestorable',
     'Get-UiaElement', 'Find-UiaElement', 'Get-UiaCenter', 'Select-UiaTab', 'Get-UiaSelectedNames',
     'Get-AppLog', 'Wait-AppLog', 'Invoke-AppDbQuery', 'New-FakeEditor'
 )

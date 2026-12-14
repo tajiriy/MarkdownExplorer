@@ -58,15 +58,7 @@ Partial Public Class ExplorerForm
         paneTab.SavedSearch = New TabSearchState(query, _searchMode, SelectedScope, RegexButton.Checked, FullPathButton.Checked)
         ' ウィンドウの検索の進み（入力の待ち・検索・打ってすぐ Enter の待ち・索引と本文索引の待ち・作っている候補）とアドレスの入力をやめる（出している結果の
         ' 抜粋は続ける。フォルダの読み込みはやめない）
-        SearchDelayTimer.Stop()
-        If _searchRunner IsNot Nothing Then _searchRunner.Cancel()
-        _fullTextRunner.Cancel()
-        CancelZipSearch()
-        _searchPending = False
-        _searchWaitingForIndex = False
-        _searchWaitingForFullText = False
-        _openWhenReady = False
-        _candidatesVersion += 1
+        StopSearchProgress(pane, keepSnippets:=True)
         EndAddressEdit(pane)
         CancelClickRename()
         ' 離れたペインで待っていた利用者の移動（アドレスの確かめ・ショートカットの先など）は、古い結果で移らない。3 秒の決まりの利用も数えない
@@ -400,8 +392,7 @@ Partial Public Class ExplorerForm
         Dim entry As HistoryEntry = paneTab.History.Current
         Dim saved As TabSearchState = If(paneTab.SavedSearch, NewTabSearch())
         paneTab.SavedSearch = saved
-        Dim searchAgain As Boolean = Not String.IsNullOrWhiteSpace(saved.Query) AndAlso
-                                     (paneTab.SearchAgain OrElse entry.SearchView Is Nothing OrElse SearchConditionsChanged(saved, entry.SearchView))
+        Dim searchAgain As Boolean = paneTab.NeedsSearchAgain(saved)
         ' 印は出し終えたときに付け直す（出し終える前にアクティブにしても、前の表示の場所で検索しない）
         paneTab.SearchAgain = False
         ' 出し終えるまで一覧を空にし、見出しは行き先の名前と「（読み込み中）」にする（前の表示を残さない。M4-184）

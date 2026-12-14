@@ -1,0 +1,266 @@
+﻿Imports MarkdownExplorer.Core.Index
+Imports MarkdownExplorer.Core.Logging
+Imports MarkdownExplorer.Core.QuickAccess
+Imports MarkdownExplorer.Platform
+
+' エクスプローラウィンドウのサイドバーの組み立てと、ドライブ／ネットワークの節（02 §4.1、03 §1 の (3)・§4。M1-23）: 節の見出しとそのアイコン、字下げと
+' 行の高さ、ドライブ（割り当てたネットワークドライブと、索引のルートの UNC の場所も）の並べ直しと、表示名・アイコンの問い合わせ（UI スレッドの外）、
+' サイドバーの項目のクリック・ダブルクリック・中クリック・Enter。ピンの節は ExplorerForm.Sidebar.vb、よく使う・最近使ったは ExplorerForm.SidebarUsage.vb、
+' フォルダのツリーの読み直しは ExplorerForm.SidebarRefresh.vb。M4-209 で ExplorerForm.vb から移した。XML コメントは ExplorerForm.vb の側にだけ書く
+' （部分クラスでは 1 つだけ）。
+Partial Public Class ExplorerForm
+
+    ''' <summary>サイドバーの「ドライブ／ネットワーク」の節（M1-23）。</summary>
+    Private _drivesNode As TreeNode
+
+    ''' <summary>表示名とアイコンを問い合わせ中のドライブ（同じドライブに重ねて問い合わせないため）。</summary>
+    Private ReadOnly _driveQueries As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+
+    ''' <summary>
+    ''' サイドバーを用意する（02 §4.1）。ドライブの節を置き、その上にピン留め・よく使う・最近使ったの節を足す（M1-92〜）。
+    ''' アイコンは OS の小さいアイコンの大きさにする。0 番は空の絵（アイコンを取るまでと、知らせの行）。節の見出しも、ほかの項目と同じくツリーの
+    ''' 開閉の印で開閉し、アイコンを付ける（子が見出しより一段右に下がる。03 §4。M4-37）。
+    ''' </summary>
+    Private Sub InitializeSidebar()
+        SidebarImageList.ImageSize = SystemInformation.SmallIconSize
+        ' ImageList は絵を写して持つので、渡した絵は捨てる
+        Using blank As New Bitmap(SidebarImageList.ImageSize.Width, SidebarImageList.ImageSize.Height)
+            SidebarImageList.Images.Add(blank)
+        End Using
+        ' 字下げを詰める（96 DPI で 12px。デザイナの値は DPI に合わせて広がらないので、ここで決める。03 §4、M4-08）
+        SidebarTree.Indent = LogicalToDeviceUnits(SidebarIndent)
+        TreeViewStyle.Apply(SidebarTree)
+        _drivesNode = New TreeNode("ドライブ／ネットワーク") With {.ImageIndex = 0, .SelectedImageIndex = 0}
+        SidebarTree.Nodes.Add(_drivesNode)
+        SetSectionIcon(_drivesNode, ThisPcShellName)
+        LoadDrives()
+        ' ピン留めの節（M1-92）を一番上に、その下によく使う・最近使った（M1-96・M1-96a）を足す
+        StartPins()
+        TreeViewStyle.SetRowSpacing(SidebarTree, LogicalToDeviceUnits(RowSpacing))
+    End Sub
+
+    Private Sub SidebarTree_FontChanged(sender As Object, e As EventArgs) Handles SidebarTree.FontChanged
+        If IsHandleCreated Then BeginInvoke(New MethodInvoker(Sub() If Not IsDisposed Then TreeViewStyle.SetRowSpacing(SidebarTree, LogicalToDeviceUnits(RowSpacing))))
+    End Sub
+
+    ''' <summary>サイドバーの字下げ（96 DPI での値。03 §4、M4-08）。</summary>
+    Private Const SidebarIndent As Integer = 12
+
+    ''' <summary>ハンドルを作り直したら（DPI の変更など）、テーマを当て直す。</summary>
+    Private Sub SidebarTree_HandleCreated(sender As Object, e As EventArgs) Handles SidebarTree.HandleCreated
+        TreeViewStyle.Apply(SidebarTree)
+        TreeViewStyle.SetRowSpacing(SidebarTree, LogicalToDeviceUnits(RowSpacing))
+    End Sub
+
+    ' 節の見出しのアイコン（シェルの名前。標準エクスプローラと同じ絵を、その Windows から取る。03 §4。M4-37）
+    ''' <summary>クイックアクセス: お気に入りの星。</summary>
+    Private Const PinsShellName As String = "shell:::{323CA680-C24D-4099-B94D-446DD2D7249E}"
+    ''' <summary>よく使う: よく使うフォルダー。</summary>
+    Private Const FrequentShellName As String = "shell:::{3936E9E4-D92C-4EEE-A85A-BC16D5EA0819}"
+    ''' <summary>ドライブ／ネットワーク: PC。</summary>
+    Private Const ThisPcShellName As String = "shell:::{20D04FE0-3AEA-1069-A2D8-08002B30309D}"
+
+    ''' <summary>最近使った: 最近使った項目のフォルダ（そのフォルダのアイコン）。</summary>
+    Private Shared Function RecentShellName() As String
+        Return Environment.GetFolderPath(Environment.SpecialFolder.Recent)
+    End Function
+
+    ''' <summary>
+    ''' 節の見出しに、シェルの項目 shellName のアイコンを付ける（STA スレッドで取って、サイドバーのイメージリストに名前で足す。取れなければ空の絵のまま。
+    ''' 03 §4。M4-37）。
+    ''' </summary>
+    Private Async Sub SetSectionIcon(node As TreeNode, shellName As String)
+        If String.IsNullOrEmpty(shellName) Then Return
+        Dim key As String = "section:" & shellName
+        If SidebarImageList.Images.ContainsKey(key) Then
+            node.ImageKey = key
+            node.SelectedImageKey = key
+            Return
+        End If
+        Dim image As Bitmap
+        Try
+            image = Await StaWorker.RunAsync("SectionIcon", Function() ShellIcons.SmallImageForShellName(shellName))
+        Catch ex As Exception
+            ' アイコンは飾りなので、取れなければ空の絵のまま続ける（その Windows にない項目など）
+            AppServices.Log.Write(LogLevel.Warning, "サイドバーの見出しのアイコンを取れなかった: " & shellName, ex)
+            Return
+        End Try
+        If image Is Nothing Then Return
+        Try
+            If IsDisposed Then Return
+            ' 番号ではなく名前で付ける（ほかの絵を足しても、ずれない）
+            If Not SidebarImageList.Images.ContainsKey(key) Then SidebarImageList.Images.Add(key, image)
+            node.ImageKey = key
+            node.SelectedImageKey = key
+        Catch ex As Exception
+            ' 想定外。飾りなので、記録して空の絵のまま続ける（Async Sub の外へ出さない）
+            AppServices.Log.Write(LogLevel.Error, "サイドバーの見出しのアイコンを付ける途中で想定外のエラー: " & shellName, ex)
+        Finally
+            image.Dispose()
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' ドライブの節を並べ直す（M1-23）。割り当てたネットワークドライブもここに並ぶ。ドライブの文字はすぐに並べ（問い合わせない）、
+    ''' 表示名とアイコンは、ドライブごとに UI スレッドの外で取って入れ替える（切断したネットワークドライブで画面を止めない）。
+    ''' ドライブの後に、索引のルートにした UNC の場所（<c>\\nas\share</c>。M1-34）を並べる。こちらは表示名を取らず、パスのまま出す
+    ''' （シェルの表示名は共有の名前だけで、どのサーバーか分からないため）。並べ直しても残ったドライブ・共有の項目は作り直さない（開いた
+    ''' フォルダのツリーを保つ。M4-35a）。
+    ''' </summary>
+    Private Sub LoadDrives()
+        ' 閉じる途中に、ドライブの抜き差しの知らせから呼ばれたとき
+        If IsDisposed Then Return
+        Dim roots As List(Of String) = Environment.GetLogicalDrives().
+            Concat(RootLayout.Create(AppServices.Settings.Indexing.Roots).UncPaths()).Distinct(StringComparer.OrdinalIgnoreCase).ToList()
+        Dim wanted As New HashSet(Of String)(roots, StringComparer.OrdinalIgnoreCase)
+        SidebarTree.BeginUpdate()
+        Try
+            ' 外れたドライブ・共有の項目を除く
+            For i As Integer = _drivesNode.Nodes.Count - 1 To 0 Step -1
+                Dim path As String = TryCast(_drivesNode.Nodes(i).Tag, String)
+                If path Is Nothing OrElse Not wanted.Contains(path) Then _drivesNode.Nodes.RemoveAt(i)
+            Next
+            ' 並べる順にそろえる（残った項目を使い、なければ作る）。表示名とアイコンは、残った項目も取り直す（メディアの出し入れで替わるため）
+            For k As Integer = 0 To roots.Count - 1
+                Dim root As String = roots(k)
+                Dim at As Integer = -1
+                For j As Integer = k To _drivesNode.Nodes.Count - 1
+                    If String.Equals(TryCast(_drivesNode.Nodes(j).Tag, String), root, StringComparison.OrdinalIgnoreCase) Then
+                        at = j
+                        Exit For
+                    End If
+                Next
+                If at < 0 Then
+                    _drivesNode.Nodes.Insert(k, NewSidebarFolderNode(root, If(RootPath.IsUnc(root), root, root.TrimEnd("\"c))))
+                Else
+                    If at <> k Then
+                        Dim moved As TreeNode = _drivesNode.Nodes(at)
+                        moved.Remove()
+                        _drivesNode.Nodes.Insert(k, moved)
+                    End If
+                    ' メディアを入れ替えうるドライブは、前のメディアのツリーを残さない（畳んで、次に開いたときに読み直す）
+                    If RootKinds.IsRemovableMedia(root) Then ResetSidebarFolder(_drivesNode.Nodes(k))
+                End If
+                LoadDriveInfo(root)
+            Next
+            _drivesNode.Expand()
+        Finally
+            SidebarTree.EndUpdate()
+        End Try
+        ' ツリーの見張りを、残ったドライブに合わせる（差したドライブも、ローカルの固定ドライブか確かめ直す。M4-161）
+        ResetTreeWatchers()
+    End Sub
+
+    ''' <summary>
+    ''' ドライブの表示名とアイコンを問い合わせて、その時点で並んでいる同じドライブの項目に入れる。問い合わせ中なら重ねて問い合わせない
+    ''' （切断したネットワークドライブは数十秒返らないことがあり、抜き差しのたびに待つスレッドが増えないように）。
+    ''' アイコンの大きさはシステムの DPI のもの（モニターを移っても変えない）。
+    ''' </summary>
+    Private Async Sub LoadDriveInfo(root As String)
+        If Not _driveQueries.Add(root) Then Return
+        Dim info As ShellDriveInfo
+        Try
+            info = Await StaWorker.RunAsync("DriveInfo", Function() ShellIcons.ForDrive(root))
+        Catch ex As Exception
+            ' 表示名とアイコンは飾りなので、取れなければドライブの文字のまま続ける
+            AppServices.Log.Write(LogLevel.Warning, "ドライブの表示名とアイコンを取れなかった: " & root, ex)
+            Return
+        Finally
+            _driveQueries.Remove(root)
+        End Try
+        If info Is Nothing Then Return
+        Try
+            If IsDisposed Then Return
+            ' 待っている間に並べ直したら、今の項目に入れる。ドライブが外されていたら捨てる
+            Dim node As TreeNode = _drivesNode.Nodes.Cast(Of TreeNode)().FirstOrDefault(Function(candidate) String.Equals(TryCast(candidate.Tag, String), root, StringComparison.OrdinalIgnoreCase))
+            If node Is Nothing Then Return
+            If info.Image IsNot Nothing Then
+                Dim at As Integer = SidebarImageList.Images.IndexOfKey(root)
+                If at >= 0 Then
+                    ' 同じ番号のまま差し替える（外して足し直すと後ろの絵の番号がずれ、番号で絵を持つほかの項目〔クイックアクセス・フォルダのツリー〕が
+                    ' 別の絵になる。M4-35a）。差し替えは大きさをそろえない（足すときはそろえる）ので、イメージリストの大きさにする
+                    Using sized As New Bitmap(info.Image, SidebarImageList.ImageSize)
+                        SidebarImageList.Images(at) = sized
+                    End Using
+                Else
+                    SidebarImageList.Images.Add(root, info.Image)
+                End If
+                node.ImageKey = root
+                node.SelectedImageKey = root
+            End If
+            If Not String.IsNullOrEmpty(info.DisplayName) AndAlso Not RootPath.IsUnc(root) Then node.Text = info.DisplayName
+        Catch ex As Exception
+            ' 想定外。飾りなので、記録してドライブの文字のまま続ける
+            AppServices.Log.Write(LogLevel.Error, "ドライブの表示名とアイコンを入れる途中で想定外のエラー: " & root, ex)
+        Finally
+            If info.Image IsNot Nothing Then info.Image.Dispose()
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' サイドバーの項目のクリック（フォルダはそこへ移り、ファイルは開かずに場所を出して選ぶ。02 §4.1。M4-30。節・グループの見出しは何もしない）。ドライブ／ネットワークの項目は Tag がパス、ピンなどは
+    ''' <see cref="SidebarEntry"/>（移った操作の種類も持つ。M1-91・M1-92）。中クリックは <see cref="SidebarTree_MouseUp"/>。
+    ''' </summary>
+    Private Sub SidebarTree_NodeMouseClick(sender As Object, e As TreeNodeMouseClickEventArgs) Handles SidebarTree.NodeMouseClick
+        ' 開閉の印（▸。ピンのグループ・ドライブ・フォルダ）のクリックは、TreeView が開閉するだけにする（そこへ移らない。NodeMouseClick は印の
+        ' クリックでも起きる。M4-35a）
+        If SidebarTree.HitTest(e.Location).Location = TreeViewHitTestLocations.PlusMinus Then Return
+        ' 文字の右（と左の空き）のクリックでも、その行を選ぶ。TreeView は文字・アイコンのクリックでしか選択を動かさないが、NodeMouseClick は行のどこでも
+        ' 起きるので、選ばないと移った先と選択の色がずれる（03 §4。M4-79）
+        If e.Button = MouseButtons.Left AndAlso SidebarTree.SelectedNode IsNot e.Node Then SidebarTree.SelectedNode = e.Node
+        Dim entry As SidebarEntry = SidebarEntryOf(e.Node)
+        If entry Is Nothing Then Return
+        If e.Button = MouseButtons.Left Then PerformSidebarAction(entry, SidebarGesture.Click)
+    End Sub
+
+    ''' <summary>
+    ''' サイドバーの項目のダブルクリック（ファイルは開く。1 回目のクリックで場所を出した後。フォルダは何もしない。02 §4.1。M4-30）。見出しの開閉は TreeView に任せる。
+    ''' </summary>
+    Private Sub SidebarTree_NodeMouseDoubleClick(sender As Object, e As TreeNodeMouseClickEventArgs) Handles SidebarTree.NodeMouseDoubleClick
+        If e.Button <> MouseButtons.Left Then Return
+        Dim entry As SidebarEntry = SidebarEntryOf(e.Node)
+        If entry IsNot Nothing Then PerformSidebarAction(entry, SidebarGesture.DoubleClick)
+    End Sub
+
+    ''' <summary>
+    ''' サイドバーの項目の中クリック。フォルダは新しいタブ（後ろ。M4-20）、Markdown は新しいビューワで開く（M1-24・M2-50）。TreeView の NodeMouseClick は
+    ''' 左・右のクリックでしか起きないので、マウスのボタンを離したときに、その位置の項目を見る。
+    ''' </summary>
+    Private Sub SidebarTree_MouseUp(sender As Object, e As MouseEventArgs) Handles SidebarTree.MouseUp
+        If e.Button <> MouseButtons.Middle Then Return
+        Dim node As TreeNode = SidebarTree.GetNodeAt(e.Location)
+        Dim entry As SidebarEntry = If(node Is Nothing, Nothing, SidebarEntryOf(node))
+        If entry IsNot Nothing Then PerformSidebarAction(entry, SidebarGesture.NewTab)
+    End Sub
+
+    ''' <summary>
+    ''' サイドバーの Enter（クリックと同じ。フォルダはそこへ移り、ファイルはそのファイルのあるフォルダを出して選ぶ。M4-30。Ctrl+Enter は ProcessCmdKey で受ける。
+    ''' M1-98b。Shift+Enter も、前どおり同じ）。
+    ''' </summary>
+    Private Sub SidebarTree_KeyDown(sender As Object, e As KeyEventArgs) Handles SidebarTree.KeyDown
+        If e.KeyCode <> Keys.Enter OrElse e.Control OrElse e.Alt OrElse SidebarTree.SelectedNode Is Nothing Then Return
+        Dim entry As SidebarEntry = SidebarEntryOf(SidebarTree.SelectedNode)
+        If entry Is Nothing Then Return
+        e.SuppressKeyPress = True
+        PerformSidebarAction(entry, SidebarGesture.Click)
+    End Sub
+
+    ''' <summary>
+    ''' サイドバーで選んでいる項目を、新しいタブ・ビューワで開く（Ctrl+Enter。中クリックと同じ）。フォルダは新しいタブ（後ろ。M4-20）、Markdown は新しい
+    ''' ビューワで開く（M3-00h）。ほかのファイル・見出しには何もしない。
+    ''' </summary>
+    Private Sub OpenSidebarSelectionInNewTab()
+        If SidebarTree.SelectedNode Is Nothing Then Return
+        Dim entry As SidebarEntry = SidebarEntryOf(SidebarTree.SelectedNode)
+        If entry IsNot Nothing Then PerformSidebarAction(entry, SidebarGesture.NewTab)
+    End Sub
+
+    ''' <summary>サイドバーの項目の行き先（見出しなら Nothing）。ドライブ／ネットワークの項目は、Tag のパスから作る。</summary>
+    Private Shared Function SidebarEntryOf(node As TreeNode) As SidebarEntry
+        Dim entry As SidebarEntry = TryCast(node.Tag, SidebarEntry)
+        If entry IsNot Nothing Then Return entry
+        Dim path As String = TryCast(node.Tag, String)
+        Return If(path Is Nothing, Nothing, New SidebarEntry(path, True, NavigationSource.Drive))
+    End Function
+
+End Class

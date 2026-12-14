@@ -400,14 +400,14 @@ Partial Public Class ExplorerForm
             pane.SelectAfterReload = Nothing
             Return
         End If
-        If Not String.Equals(path, pending.Folder, StringComparison.OrdinalIgnoreCase) OrElse Not SelectEntries(pane, pending.Names) Then Return
+        If Not String.Equals(path, pending.Folder, StringComparison.OrdinalIgnoreCase) OrElse Not pane.SelectEntries(pending.Names) Then Return
         pane.SelectAfterReload = Nothing
         If pending.Rename Then
             ' 待つ間に、ほかのフォルダへ移った・ほかの項目を選んだなら始めない
             BeginInvoke(New MethodInvoker(
                 Sub()
                     If String.Equals(pane.Contents.Path, pending.Folder, StringComparison.OrdinalIgnoreCase) AndAlso
-                       String.Equals(FocusedEntryName(pane), pending.Name, StringComparison.OrdinalIgnoreCase) Then BeginRename(pane)
+                       String.Equals(pane.FocusedEntryName(), pending.Name, StringComparison.OrdinalIgnoreCase) Then BeginRename(pane)
                 End Sub))
         End If
     End Sub
@@ -538,7 +538,7 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private Sub BeginRename(pane As ExplorerPane)
         If FileOperationBusy() OrElse IsRenaming() OrElse IsDisposed OrElse Not pane.TabShown Then Return
-        Dim index As Integer = FocusedSelectedIndex(pane)
+        Dim index As Integer = pane.FocusedSelectedIndex()
         ' 検索結果の zip の中の項目は、名前を変えない（M4-112。名前のクリックは RenameCandidateAt で始めない）
         If pane.IsShowingResults AndAlso index >= 0 AndAlso index < pane.ResultRows.Count AndAlso IsZipResultRow(pane, pane.ResultRows(index)) Then
             MessageLabel.Text = ZipResultEditNotice
@@ -892,14 +892,6 @@ Partial Public Class ExplorerForm
         Next
     End Sub
 
-    ''' <summary>一覧で選んでいる項目のうち、フォーカスのある項目の行（フォーカスのある項目を選んでいなければ、選んでいる最初の行。選んでいなければ -1）。</summary>
-    Private Function FocusedSelectedIndex(pane As ExplorerPane) As Integer
-        Dim focused As ListViewItem = pane.List.FocusedItem
-        If focused IsNot Nothing AndAlso pane.List.SelectedIndices.Contains(focused.Index) Then Return focused.Index
-        If pane.List.SelectedIndices.Count > 0 Then Return pane.List.SelectedIndices(0)
-        Return -1
-    End Function
-
     ''' <summary>ターミナルを開こうとしている（場所を確かめて起こすまで。続けて押されても重ねない）。</summary>
     Private _openingTerminal As Boolean
 
@@ -917,7 +909,7 @@ Partial Public Class ExplorerForm
             If Not String.Equals(entry.DisplayPath, entry.Path, StringComparison.Ordinal) Then matchingPath = entry.Path
             Return Tuple.Create(entry.DisplayPath, entry.IsFolder)
         End If
-        Dim index As Integer = FocusedSelectedIndex(ActivePane)
+        Dim index As Integer = ActivePane.FocusedSelectedIndex()
         If index >= 0 Then
             If ActivePane.IsShowingResults Then
                 If index < ActivePane.ResultRows.Count AndAlso ActivePane.ResultRows(index).Kind = SearchRowKind.Item Then Return Tuple.Create(ActivePane.ResultRows(index).FullPath, ActivePane.ResultRows(index).IsFolder)

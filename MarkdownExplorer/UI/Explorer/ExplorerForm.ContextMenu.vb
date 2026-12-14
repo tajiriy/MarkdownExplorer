@@ -607,9 +607,9 @@ Partial Public Class ExplorerForm
         ' 行の番号は、実行するときに引き直す（メニューを出している間に並びが替わっても、選んでいる項目を開く）。フォルダ表示の Ctrl+Enter は、フォルダなら
         ' 新しいタブ、Markdown なら新しいビューワ
         Dim newPlaceKey As String = If(ActivePane.IsShowingResults, "", vbTab & "Ctrl+Enter")
-        If one AndAlso isFolder Then items.Add(New AppMenuItem("新しいタブで開く" & newPlaceKey, Sub() OpenIndexElsewhere(FocusedSelectedIndex(ActivePane), newTab:=True)))
+        If one AndAlso isFolder Then items.Add(New AppMenuItem("新しいタブで開く" & newPlaceKey, Sub() OpenIndexElsewhere(ActivePane.FocusedSelectedIndex(), newTab:=True)))
         If one AndAlso (isFolder OrElse isMarkdown) Then
-            items.Add(New AppMenuItem("新しいウィンドウで開く" & If(isMarkdown, newPlaceKey, ""), Sub() OpenIndexElsewhere(FocusedSelectedIndex(ActivePane), newTab:=False)))
+            items.Add(New AppMenuItem("新しいウィンドウで開く" & If(isMarkdown, newPlaceKey, ""), Sub() OpenIndexElsewhere(ActivePane.FocusedSelectedIndex(), newTab:=False)))
         End If
         ' フォルダをビューワで開く（02 §7.3。M4-101）。OS のメニューに同じ項目はないので、OS 標準のメニューの先頭にも出す
         If one AndAlso isFolder Then
@@ -649,7 +649,7 @@ Partial Public Class ExplorerForm
         items.Add(New AppMenuItem("削除" & If(candidates, "", vbTab & "Delete"), Sub() DeleteSelection(toRecycleBin:=True), canOperate))
         If selected.Count = 1 Then
             Dim isFolder As Boolean
-            Dim renamable As Boolean = RenameCandidateAt(ActivePane, FocusedSelectedIndex(ActivePane), isFolder) IsNot Nothing
+            Dim renamable As Boolean = RenameCandidateAt(ActivePane, ActivePane.FocusedSelectedIndex(), isFolder) IsNot Nothing
             ' メニューが閉じてから編集を始める
             items.Add(New AppMenuItem("名前の変更" & If(candidates, "", vbTab & "F2"), Sub() BeginInvoke(New MethodInvoker(Sub() BeginRename(ActivePane))), renamable))
         End If
@@ -843,7 +843,7 @@ Partial Public Class ExplorerForm
     ''' 照合用の表記（「場所を開く」と同じく、表示用の表記で開く）。ほかは folder と Nothing。
     ''' </summary>
     Private Function FolderToOpen(folder As String) As Tuple(Of String, String)
-        Dim rowIndex As Integer = FocusedSelectedIndex(ActivePane)
+        Dim rowIndex As Integer = ActivePane.FocusedSelectedIndex()
         Dim row As SearchResultRow = If(ActivePane.IsShowingResults AndAlso rowIndex >= 0 AndAlso rowIndex < ActivePane.ResultRows.Count, ActivePane.ResultRows(rowIndex), Nothing)
         If row IsNot Nothing AndAlso Not String.IsNullOrEmpty(row.DisplayPath) AndAlso Not String.Equals(row.DisplayPath, row.FullPath, StringComparison.Ordinal) Then
             Return Tuple.Create(row.DisplayPath, row.FullPath)
@@ -1015,7 +1015,7 @@ Partial Public Class ExplorerForm
     ''' 少し右下（標準エクスプローラと同じ）。見えていなければ見える位置へ動かす。選んでいなければ一覧の左上。
     ''' </summary>
     Private Function KeyboardMenuPosition() As Point
-        Dim index As Integer = FocusedSelectedIndex(ActivePane)
+        Dim index As Integer = ActivePane.FocusedSelectedIndex()
         If index < 0 Then Return ActivePane.List.PointToScreen(New Point(LogicalToDeviceUnits(8), LogicalToDeviceUnits(8)))
         ActivePane.List.EnsureVisible(index)
         Dim bounds As Rectangle = ActivePane.List.GetItemRect(index, ItemBoundsPortion.Label)

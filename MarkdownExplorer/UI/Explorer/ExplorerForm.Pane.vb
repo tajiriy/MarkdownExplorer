@@ -3,6 +3,7 @@ Imports MarkdownExplorer.Core.Archives
 Imports MarkdownExplorer.Core.FileSystem
 Imports MarkdownExplorer.Core.FullText
 Imports MarkdownExplorer.Core.Search
+Imports MarkdownExplorer.Core.Tabs
 Imports MarkdownExplorer.Platform
 
 ' エクスプローラウィンドウのペイン（04 §3。M4-166）。XML コメントは ExplorerForm.vb の側にだけ書く（部分クラスでは 1 つだけ）。
@@ -11,7 +12,8 @@ Partial Public Class ExplorerForm
     ''' <summary>
     ''' 一覧 1 つ分の表示の状態（04 §3。M4-166）: 一覧のコントロールとその列・フック・強調、表示中の場所（zip の中も）、読み込み・並べ替え・監視、
     ''' 検索結果・候補の表示。ウィンドウに 1 つずつのもの（検索バーと検索の進み・アドレスバー・プレビュー・サイドバー・ステータスバー・名前の変更・
-    ''' ファイル操作の印・移動の版・キャッシュ）はフォームが持つ。フォームの処理は、相手のペインを引数で受け取って読み書きする（M4-181）。
+    ''' ファイル操作の印・移動の版・キャッシュ）はフォームが持つ。フォームの処理は、相手のペインを引数で受け取って読み書きする（M4-181）。ペインの中で
+    ''' 閉じる処理（選択・一覧の位置）は、ペインのメソッドにする（M4-204）。
     ''' </summary>
     Private NotInheritable Class ExplorerPane
 
@@ -81,11 +83,20 @@ Partial Public Class ExplorerForm
         ''' <summary>変更の監視の知らせを受け、読み直しを待っている（<see cref="WatchRefreshTimer"/> の Tick で読み直す。M4-172）。</summary>
         Friend RefreshPending As Boolean
 
+        ''' <summary>
+        ''' ほかのアプリで表示中のフォルダ（かその上）の名前が変わり、追うのを待っているもの（名前の編集中・右クリックメニューの間・利用者の移動の途中に来た。
+        ''' <see cref="WatchRefreshTimer"/> の Tick で追う。なければ Nothing。02 §5.2。M4-219）。
+        ''' </summary>
+        Friend PendingRename As WatchedFolderRename
+
         ''' <summary>表示中の場所を監視できないときの知らせ（アクティブなペインのものをステータスバーに出す。M4-172）。</summary>
         Friend WatchNotice As String
 
         ''' <summary>読み込み中の移動の取り消し（読み込んでいなければ Nothing）。</summary>
         Friend LoadCancellation As CancellationTokenSource
+
+        ''' <summary>読み込み中のものが、表示中のフォルダの読み直し（F5・監視・ファイル操作の後など）か（利用者の移動でない。M4-217）。</summary>
+        Friend LoadIsRefresh As Boolean
 
         ' PendingHistoryIndex は、戻る／進むで読み込んでいる先の位置（続けて押したときに、その先から数えるため。読み込んでいなければ -1。履歴はタブのペインごとの状態〔PaneTab〕が持つ）
         Friend PendingHistoryIndex As Integer = -1
@@ -95,6 +106,9 @@ Partial Public Class ExplorerForm
 
         ' 表示中のフォルダの変更の監視（M1-22）。WatchedPath は監視しているフォルダ（張れなかったら Nothing）
         Friend FolderWatcher As IO.FileSystemWatcher
+
+        ''' <summary>表示中のフォルダ自身の名前の変更を受ける、親の監視（張らなかった・張れなかったら Nothing。02 §5.2。M4-217）。</summary>
+        Friend FolderNameWatcher As IO.FileSystemWatcher
 
         Friend WatchedPath As String
 
@@ -207,6 +221,201 @@ Partial Public Class ExplorerForm
         ''' <summary>本文検索の結果の上に出した「本文索引を作成中」の知らせの行（取り込みが進んだら書き直し、終われば消す。なければ Nothing）。</summary>
         Friend FullTextProgressRow As SearchResultRow
 
+        ' ---- 選択と一覧の位置（M4-204 でフォームから移した） ----
+
+        ''' <summary>フォーカスのある項目の名前（なければ Nothing。検索結果の行は、表示中のフォルダの項目ではないので Nothing）。</summary>
+        Friend Function FocusedEntryName() As String
+            If IsShowingResults Then Return Nothing
+            Dim focusedItem As ListViewItem = List.FocusedItem
+            If focusedItem Is Nothing OrElse focusedItem.Index >= Contents.Entries.Count Then Return Nothing
+            Return Contents.Entries(focusedItem.Index).Name
+        End Function
+
+        ''' <summary>一覧で選んでいる項目のうち、フォーカスのある項目の行（フォーカスのある項目を選んでいなければ、選んでいる最初の行。選んでいなければ -1）。</summary>
+        Friend Function FocusedSelectedIndex() As Integer
+            Dim focused As ListViewItem = List.FocusedItem
+            If focused IsNot Nothing AndAlso List.SelectedIndices.Contains(focused.Index) Then Return focused.Index
+            If List.SelectedIndices.Count > 0 Then Return List.SelectedIndices(0)
+            Return -1
+        End Function
+
+        ''' <summary>名前の項目を選び、フォーカスを置いて見える位置へ動かす（選んだら True）。ない（消えた）ときは何もしない。</summary>
+        Friend Function SelectEntry(name As String) As Boolean
+            If name Is Nothing OrElse IsShowingResults Then Return False
+            Dim index As Integer = Contents.IndexOf(name)
+            If index < 0 Then Return False
+            List.SelectedIndices.Clear()
+            List.SelectedIndices.Add(index)
+            List.Items(index).Focused = True
+            List.EnsureVisible(index)
+            Return True
+        End Function
+
+        ''' <summary>
+        ''' 名前の項目をすべて選び、一覧の並びで最初の項目にフォーカスを置いて見える位置へ動かす（すべて選んだら True。作ったショートカット。M4-113）。1 つでも
+        ''' 一覧になければ（まだ読み直しに出ていない）、何もせずに False（次の読み直しで選ぶ）。
+        ''' </summary>
+        Friend Function SelectEntries(names As IReadOnlyList(Of String)) As Boolean
+            If names Is Nothing OrElse names.Count = 0 OrElse IsShowingResults Then Return False
+            If names.Count = 1 Then Return SelectEntry(names(0))
+            Dim indexes As New List(Of Integer)()
+            For Each name As String In names
+                Dim found As Integer = Contents.IndexOf(name)
+                If found < 0 Then Return False
+                indexes.Add(found)
+            Next
+            List.SelectedIndices.Clear()
+            For Each index As Integer In indexes
+                List.SelectedIndices.Add(index)
+            Next
+            Dim first As Integer = indexes.Min()
+            List.Items(first).Focused = True
+            List.EnsureVisible(first)
+            Return True
+        End Function
+
+        ''' <summary>読み直しの前の一覧の状態（選ばれていた項目の名前、フォーカスのある項目、一番上に見えていた項目）。</summary>
+        Friend Function CaptureListViewState() As ListViewState
+            Dim state As New ListViewState() With {.FocusedName = FocusedEntryName()}
+            ' 検索結果の行は、表示中のフォルダの項目ではない
+            If IsShowingResults Then Return state
+            For Each index As Integer In List.SelectedIndices
+                If index < Contents.Entries.Count Then state.SelectedNames.Add(Contents.Entries(index).Name)
+            Next
+            Dim top As ListViewItem = If(Contents.Entries.Count > 0, List.TopItem, Nothing)
+            If top IsNot Nothing AndAlso top.Index < Contents.Entries.Count Then state.TopName = Contents.Entries(top.Index).Name
+            Return state
+        End Function
+
+        ''' <summary>読み直した一覧に、前の状態を戻す（消えた項目は飛ばす）。</summary>
+        Friend Sub RestoreListViewState(state As ListViewState)
+            If IsShowingResults Then Return
+            Dim topIndex As Integer = -1
+            Dim focusedIndex As Integer = -1
+            List.BeginUpdate()
+            Try
+                For index As Integer = 0 To Contents.Entries.Count - 1
+                    Dim name As String = Contents.Entries(index).Name
+                    If state.SelectedNames.Contains(name) Then List.SelectedIndices.Add(index)
+                    If String.Equals(name, state.FocusedName, StringComparison.OrdinalIgnoreCase) Then focusedIndex = index
+                    If String.Equals(name, state.TopName, StringComparison.OrdinalIgnoreCase) Then topIndex = index
+                Next
+                If focusedIndex >= 0 Then List.Items(focusedIndex).Focused = True
+            Finally
+                List.EndUpdate()
+            End Try
+            If topIndex >= 0 Then List.TopItem = List.Items(topIndex)
+        End Sub
+
+        ' ---- 並べ替えと行の高さ（M4-205 でフォームから移した） ----
+
+        ''' <summary>
+        ''' 一覧の行の間を空ける（M4-34・M4-34a）。spacing は空ける高さ（画素。サイドバーと同じだけ）。詳細表示の行の高さは、小さいアイコンのイメージリストの
+        ''' 絵の高さと文字の高さで決まるので、一覧には、行の高さにしたい高さの空白の絵のイメージリスト（ListRowSpacer）を貼り、名前の列のアイコンはフォームが
+        ''' 自分で縦の中央に描く（DrawEntryName・DrawResultName）。OS が決める行の高さは、絵が文字より高いかどうかで足し方が変わるので、アイコンの高さの絵で
+        ''' 既定の行の高さを読み、それに spacing を足した高さになるよう、絵の高さを読み直して合わせる。画面のフォント・DPI が変わったら呼び直す。イメージ
+        ''' リストはペインの一覧ごと（ペイン 2・3 の一覧にも、ペイン 1 のイメージリストの絵の高さを当てていて、行が空かなかった。M4-185b）。
+        ''' </summary>
+        Friend Sub ApplyRowSpacing(spacing As Integer)
+            If ListRows Is Nothing Then ListRows = New ListRowSpacer(List.SmallImageList)
+            Dim iconSize As Size = SystemInformation.SmallIconSize
+            Dim key As String = iconSize.ToString() & "/" & List.Font.Height.ToString(Globalization.CultureInfo.InvariantCulture)
+            If key = ListIconKey Then Return
+            ListIconKey = key
+            ListRows.Reset(iconSize.Width, iconSize.Height)
+            Dim natural As Integer = ListRowSpacer.RowHeight(List)
+            Dim height As Integer = Math.Max(iconSize.Height, List.Font.Height) + spacing
+            ListRows.Reset(iconSize.Width, height)
+            If natural > 0 Then
+                Dim actual As Integer = ListRowSpacer.RowHeight(List)
+                Dim target As Integer = natural + spacing
+                If actual > 0 AndAlso actual <> target Then ListRows.Reset(iconSize.Width, height + target - actual)
+            End If
+            List.Invalidate()
+        End Sub
+
+        ''' <summary>
+        ''' 列の見出し header で並べ替える状態にする（M1-13）。同じ列なら向きを変える。別の列は昇順から（更新日時だけは、新しいものを探すことが多いので新しい
+        ''' 順から）。見出しの矢印も合わせる。並べ直すのは呼ぶ側。
+        ''' </summary>
+        Friend Sub SortByHeader(header As ColumnHeader)
+            Dim column As SortColumn = SortColumnOf(header)
+            If column = SortBy Then
+                SortDescending = Not SortDescending
+            Else
+                SortBy = column
+                SortDescending = column = SortColumn.Modified
+            End If
+            UpdateSortArrow()
+        End Sub
+
+        ''' <summary>見出しの矢印を、今の並べ替えの列と向きに合わせる。</summary>
+        Friend Sub UpdateSortArrow()
+            ListViewSortArrow.Apply(List, HeaderOf(SortBy), SortDescending)
+        End Sub
+
+        Private Function SortColumnOf(header As ColumnHeader) As SortColumn
+            If header Is ModifiedColumn Then Return SortColumn.Modified
+            If header Is TypeColumn Then Return SortColumn.Type
+            If header Is SizeColumn Then Return SortColumn.Size
+            Return SortColumn.Name
+        End Function
+
+        Private Function HeaderOf(column As SortColumn) As ColumnHeader
+            Select Case column
+                Case SortColumn.Modified
+                    Return ModifiedColumn
+                Case SortColumn.Type
+                    Return TypeColumn
+                Case SortColumn.Size
+                    Return SizeColumn
+                Case Else
+                    Return NameColumn
+            End Select
+        End Function
+
+        ''' <summary>並べ替えた一覧 sorted を出す（元は contents。フォームの ResortCurrent の続き。選択とフォーカスは同じ項目に残す）。</summary>
+        Friend Sub ShowResorted(contents As FolderContents, sorted As FolderContents)
+            Dim selected As New List(Of FileEntry)()
+            For Each index As Integer In List.SelectedIndices
+                selected.Add(contents.Entries(index))
+            Next
+            Dim focusedItem As ListViewItem = List.FocusedItem
+            Dim focused As FileEntry = If(focusedItem IsNot Nothing, contents.Entries(focusedItem.Index), Nothing)
+            Me.Contents = sorted
+            Dim positions As New Dictionary(Of FileEntry, Integer)(sorted.Entries.Count)
+            For index As Integer = 0 To sorted.Entries.Count - 1
+                positions(sorted.Entries(index)) = index
+            Next
+            List.BeginUpdate()
+            Try
+                If selected.Count > 0 AndAlso selected.Count = sorted.Entries.Count Then
+                    ' すべて選んでいたら、1 回で選び直す（10 万件で 1 件ずつ送って固まらないように。M1-98）
+                    NativeMethods.SetListViewSelection(List.Handle, -1, True)
+                Else
+                    List.SelectedIndices.Clear()
+                    For Each entry As FileEntry In selected
+                        List.SelectedIndices.Add(positions(entry))
+                    Next
+                End If
+                If focused IsNot Nothing Then
+                    Dim focusedIndex As Integer = positions(focused)
+                    List.Items(focusedIndex).Focused = True
+                    List.EnsureVisible(focusedIndex)
+                End If
+            Finally
+                List.EndUpdate()
+            End Try
+            List.Invalidate()
+        End Sub
+
+    End Class
+
+    ''' <summary>読み直しの前の一覧の状態（選ばれていた項目の名前、フォーカスのある項目、一番上に見えていた項目。<see cref="ExplorerPane.CaptureListViewState"/>）。</summary>
+    Private NotInheritable Class ListViewState
+        Friend ReadOnly Property SelectedNames As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+        Friend Property FocusedName As String
+        Friend Property TopName As String
     End Class
 
 End Class
