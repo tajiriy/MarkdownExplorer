@@ -2004,6 +2004,8 @@
         parent = target.parentNode;
         before = below ? target.nextSibling : target;
       }
+      // 折り返さない列（見出しのセルに cell-nowrap。M4-226）は、足すセルも折り返さない
+      const heads = table.rows[0].cells;
       make = function () {
         const tr = document.createElement('tr');
         tr.className = 'edit-insert-row';
@@ -2011,6 +2013,7 @@
         for (let c = 0; c < columns; c++) {
           const td = tr.appendChild(document.createElement('td'));
           if (aligns[c] === 'left' || aligns[c] === 'center' || aligns[c] === 'right') td.style.textAlign = aligns[c];
+          if (c < heads.length && heads[c].classList.contains('cell-nowrap')) td.classList.add('cell-nowrap');
           cells.push(td);
         }
         return { part: tr, cells: cells };
