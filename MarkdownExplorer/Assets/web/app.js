@@ -1369,7 +1369,7 @@
     if ((!sourceEditor && !insertEditor) || event.key !== 'Escape' || event.isComposing || event.keyCode === 229) return;
     if (inEditor(event.target)) return;
     event.preventDefault();
-    if (sourceEditor) closeSourceEditor(true); else closeInsertEditor(true);
+    if (sourceEditor) closeSourceEditor(true); else escapeInsertEditor();
   });
 
   // 直せない所のダブルクリック（ホストがステータスバーに「ソースを編集」で直せることを出す）
@@ -1665,8 +1665,8 @@
   const MaxInsertText = 1024 * 1024;
   const MaxInsertInputs = 1000;
   const MaxInsertTotal = 10 * 1024 * 1024;
-  const InsertHint = '打って Enter で次へ・空のまま Enter で確定・Esc で取り消し';
-  const InsertRowHint = '打って Tab で次のセル・Enter で次の行へ・空の行で Enter で確定・Esc で取り消し';
+  const InsertHint = '打って Enter で次へ・空のまま Enter で確定・Esc で打ちかけを取り消し';
+  const InsertRowHint = '打って Tab で次のセル・Enter で次の行へ・空の行で Enter で確定・Esc で打ちかけを取り消し';
 
   // node が、出している入力欄（ソースの編集・足す入力欄）の中か
   function inEditor(node) {
@@ -1826,7 +1826,7 @@
       }
     } else if (key === 'Escape') {
       event.preventDefault();
-      closeInsertEditor(true);
+      escapeInsertEditor();
     } else if (key === 'Backspace') {
       // 文字のない入力欄（表は、行のすべてのセルが空のとき）は消して、前の入力欄（表は前の行の最後のセル）の終わりへ戻る（入力欄が 1 つの
       // とき・最初の入力欄では何もしない）
@@ -1853,7 +1853,8 @@
     }
   }
 
-  // index の入力欄（表は行）の下に、次の入力欄を出す（上限を超えるなら出さずに知らせる）
+  // index の入力欄（表は行）の下に、次の入力欄を出す（上限を超えるなら出さずに知らせる）。出したら、index の入力欄に「Enter で次へ進んだ」印を
+  // 付ける（Esc でも残す。07 §1 の 442）
   function addInsertInput(index) {
     const editor = insertEditor;
     if (editor.parts.length >= MaxInsertInputs) {
@@ -1863,6 +1864,7 @@
     const made = editor.make(false);
     const after = editor.parts[index];
     after.parentNode.insertBefore(made.part, after.nextSibling);
+    editor.advanced.add(after);
     editor.parts.splice(index + 1, 0, made.part);
     editor.rows.splice(index + 1, 0, made.cells);
     editor.inputs = flattenInsertRows(editor.rows);
@@ -1870,16 +1872,34 @@
     placeCaretIn(made.cells[0], false);
   }
 
-  // index の入力欄（表は行）を消して、前の入力欄（表は前の行の最後のセル）の終わりへ戻る
+  // index の入力欄（表は行）を消して、前の入力欄（表は前の行の最後のセル）の終わりへ戻る。最後の入力欄を消したときは、戻った入力欄の
+  // 「Enter で次へ進んだ」印を外す（Enter で出した入力欄を Backspace で消すと、Enter を押す前と同じく打ちかけに戻る）
   function removeInsertInput(index) {
     const editor = insertEditor;
     const part = editor.parts[index];
     if (part.parentNode) part.parentNode.removeChild(part);
+    editor.advanced.delete(part);
+    if (index === editor.parts.length - 1) editor.advanced.delete(editor.parts[index - 1]);
     editor.parts.splice(index, 1);
     editor.rows.splice(index, 1);
     editor.inputs = flattenInsertRows(editor.rows);
     const previous = editor.rows[index - 1];
     placeCaretIn(previous[previous.length - 1], true);
+  }
+
+  // 足す入力欄の Esc（02 §7.7。07 §1 の 442）: Enter で次へ進んだ入力欄（表は行）だけを確定して残し、ほかの入力欄（打ちかけ）は取り消す。進んだ
+  // 入力欄がない・進んだ入力欄がどれも空なら、すべて取り消す
+  function escapeInsertEditor() {
+    const editor = insertEditor;
+    if (!editor) return;
+    const kept = [];
+    for (let i = 0; i < editor.parts.length; i++) {
+      if (editor.advanced.has(editor.parts[i])) kept.push(i);
+    }
+    const blank = kept.every(function (i) {
+      return editor.rows[i].every(function (cell) { return isBlankText(cell.textContent); });
+    });
+    if (blank) closeInsertEditor(true); else commitInsertEditor(kept);
   }
 
   // 入力欄の並び（行ごとのセル）を、順に 1 つに並べる
@@ -2002,7 +2022,7 @@
     parent.insertBefore(made.part, before);
     insertEditor = {
       id: id, kind: kind, block: block, parts: [made.part], rows: [made.cells], inputs: made.cells.slice(), make: make,
-      hint: kind === 'row' ? InsertRowHint : InsertHint
+      hint: kind === 'row' ? InsertRowHint : InsertHint, advanced: new Set()
     };
     made.cells.forEach(setupInsertInput);
     setRunsEditable(false);
@@ -2010,15 +2030,16 @@
     postEditState('source', null);
   }
 
-  // 打った分をまとめて確定してホストへ送る（ホストが足して描き直す。空の入力欄は足さない）
-  function commitInsertEditor() {
+  // 打った分をまとめて確定してホストへ送る（ホストが足して描き直す。空の入力欄は足さない）。indexes を渡したら、その番号の入力欄（表は行）だけを送る
+  function commitInsertEditor(indexes) {
     if (!insertEditor) return;
     const editor = insertEditor;
+    const rows = indexes ? indexes.map(function (i) { return editor.rows[i]; }) : editor.rows;
     const message = { type: 'editinsertcommit', token: editToken, id: editor.id, kind: editor.kind, block: editor.block };
     if (editor.kind === 'row') {
-      message.rows = editor.rows.map(function (cells) { return cells.map(function (cell) { return cell.textContent; }); });
+      message.rows = rows.map(function (cells) { return cells.map(function (cell) { return cell.textContent; }); });
     } else {
-      message.texts = editor.inputs.map(function (input) { return input.textContent; });
+      message.texts = flattenInsertRows(rows).map(function (input) { return input.textContent; });
     }
     window.chrome.webview.postMessage(message);
     closeInsertEditor(true);

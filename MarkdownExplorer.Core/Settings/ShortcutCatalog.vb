@@ -95,7 +95,7 @@
             New ShortcutEntry("F11", "集中モード"),
             New ShortcutEntry("Ctrl++／Ctrl+-／Ctrl+0", "拡大／縮小／100% に戻す"),
             New ShortcutEntry("F5", "再読み込み"),
-            New ShortcutEntry("Esc", "検索バー → 本文検索の強調 → 集中モードの順に閉じる。クイックオープンを閉じる。編集モードでは、文字の編集・入力欄（ソースの編集・図の編集・足す入力欄）を先に終える"),
+            New ShortcutEntry("Esc", "検索バー → 本文検索の強調 → 集中モードの順に閉じる。クイックオープンを閉じる。編集モードでは、文字の編集・入力欄（ソースの編集・図の編集・足す入力欄）を先に終える（足す入力欄は、Enter で次へ進んだ入力欄を確定し、打ちかけの入力欄を取り消す）"),
             New ShortcutEntry("Ctrl+W", "ウィンドウを閉じる"),
             New ShortcutEntry("Ctrl+,", "設定")}
 
