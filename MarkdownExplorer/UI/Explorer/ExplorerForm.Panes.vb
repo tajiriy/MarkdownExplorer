@@ -400,8 +400,7 @@ Partial Public Class ExplorerForm
         Dim entry As HistoryEntry = paneTab.History.Current
         Dim saved As TabSearchState = If(paneTab.SavedSearch, NewTabSearch())
         paneTab.SavedSearch = saved
-        Dim searchAgain As Boolean = Not String.IsNullOrWhiteSpace(saved.Query) AndAlso
-                                     (paneTab.SearchAgain OrElse entry.SearchView Is Nothing OrElse SearchConditionsChanged(saved, entry.SearchView))
+        Dim searchAgain As Boolean = paneTab.NeedsSearchAgain(saved)
         ' 印は出し終えたときに付け直す（出し終える前にアクティブにしても、前の表示の場所で検索しない）
         paneTab.SearchAgain = False
         ' 出し終えるまで一覧を空にし、見出しは行き先の名前と「（読み込み中）」にする（前の表示を残さない。M4-184）

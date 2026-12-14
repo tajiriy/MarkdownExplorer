@@ -1303,8 +1303,7 @@ Partial Public Class ExplorerForm
     Private Sub CloseSearchViewForBack()
         Dim view As SearchView = CaptureSearchView(ActivePane)
         If view IsNot Nothing Then
-            PaneTabOf(ActivePane).History.Visit(New HistoryEntry(PaneTabOf(ActivePane).History.Current.Path, Nothing, view))
-            PaneTabOf(ActivePane).History.MoveTo(PaneTabOf(ActivePane).History.Index - 1)
+            PaneTabOf(ActivePane).KeepViewForForward(view)
             TrimSearchViews()
         End If
         Dim hadFocus As Boolean = SearchBox.Focused

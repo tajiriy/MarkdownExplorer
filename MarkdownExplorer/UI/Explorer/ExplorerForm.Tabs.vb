@@ -30,29 +30,14 @@ Partial Public Class ExplorerForm
         Return CurrentTab.Panes(PositionOf(pane))
     End Function
 
-    ''' <summary>履歴の中で、行を持っておく検索結果・候補の表示の数（新しいものから。古いものは行を手放し、出し直すときに作り直す）。</summary>
-    Private Const MaxSearchViewsWithRows As Integer = 10
-
     ''' <summary>
-    ''' 履歴の古い検索結果・候補の表示の行を手放す（1 つで最大 1,000 行。07 §1 #83）。ウィンドウのすべてのタブ・ペインの履歴を合わせて数え（今のタブから、
-    ''' 新しいものから順に）、各ペインの今の表示は数えない（後ろのタブへ切り替えたときに、検索し直さないように。02 §5.1）。
+    ''' 履歴の古い検索結果・候補の表示の行を手放す（ウィンドウのすべてのタブ・ペインの履歴を、今のタブから合わせて数える。規則は Core の
+    ''' <see cref="ExplorerTab.TrimSearchViews"/>）。
     ''' </summary>
     Private Sub TrimSearchViews()
-        Dim kept As Integer = 0
         Dim ordered As New List(Of ExplorerTab) From {CurrentTab}
         ordered.AddRange(_tabList.OthersOf(CurrentTab))
-        For Each tab As ExplorerTab In ordered
-            For Each pane As PaneTab In tab.Panes
-                Dim history As NavigationHistory(Of HistoryEntry) = pane.History
-                For i As Integer = history.Count - 1 To 0 Step -1
-                    If i = history.Index Then Continue For
-                    Dim view As SearchView = history(i).SearchView
-                    If view Is Nothing OrElse view.Rows Is Nothing Then Continue For
-                    kept += 1
-                    If kept > MaxSearchViewsWithRows Then view.DropRows()
-                Next
-            Next
-        Next
+        ExplorerTab.TrimSearchViews(ordered, ExplorerTab.MaxSearchViewsWithRows)
     End Sub
 
     ' ---- タブの帯と、開く・切り替える・閉じる（M4-19） ----
@@ -228,19 +213,9 @@ Partial Public Class ExplorerForm
 
     ''' <summary>ペイン pane の表示を、そのペインの履歴の今の項目に残す（<see cref="SaveCurrentTab"/>）。</summary>
     Private Sub SavePaneView(pane As ExplorerPane)
-        Dim history As NavigationHistory(Of HistoryEntry) = PaneTabOf(pane).History
         ' 検索結果・候補の表示を作り直すのを待っている（アクティブでない間に、行を手放した表示へ戻った）なら、履歴の今の項目はそのまま（M4-172 のレビュー）
-        If history.Index >= 0 AndAlso pane.TabShown AndAlso pane.PendingSearchView Is Nothing Then
-            Dim current As HistoryEntry = history.Current
-            Dim view As SearchView = CaptureSearchView(pane)
-            If view Is Nothing Then
-                history.ReplaceCurrent(New HistoryEntry(current.Path, If(pane.IsShowingResults, current.FocusedName, FocusedEntryName(pane)), Nothing))
-            ElseIf current.SearchView IsNot Nothing Then
-                history.ReplaceCurrent(New HistoryEntry(current.Path, current.FocusedName, view))
-            Else
-                ' フォルダの項目の上に検索結果を出していた（フォルダの項目はそのまま、表示をすぐ後ろに入れる。「戻る」でフォルダへ戻れ、進む履歴も残る）
-                history.InsertAfterCurrent(New HistoryEntry(current.Path, Nothing, view))
-            End If
+        If pane.TabShown AndAlso pane.PendingSearchView Is Nothing Then
+            PaneTabOf(pane).SaveView(CaptureSearchView(pane), pane.IsShowingResults, FocusedEntryName(pane))
         End If
     End Sub
 
@@ -287,8 +262,7 @@ Partial Public Class ExplorerForm
         Dim entry As HistoryEntry = pane.History.Current
         ' 検索の入力はあるが、表示を残していない（結果を待っていた・索引の読み込み中の知らせ）か、表示の後で条件を替えて結果を出す前に離れたか、検索し直しの
         ' 印があれば、フォルダ（表示）を出した後で、残した条件で検索し直す（M4-179）
-        Dim searchAgain As Boolean = Not String.IsNullOrWhiteSpace(saved.Query) AndAlso
-                                     (pane.SearchAgain OrElse entry.SearchView Is Nothing OrElse SearchConditionsChanged(saved, entry.SearchView))
+        Dim searchAgain As Boolean = pane.NeedsSearchAgain(saved)
         pane.SearchAgain = False
         Dim place As TabFocus = pane.LastFocus
         ' 出すのは、このタブのアクティブなペイン（読み終えるまでにほかのペインをアクティブにしても、続きはこのペインに当てる）
@@ -377,16 +351,6 @@ Partial Public Class ExplorerForm
         PaneTabOf(pane).SavedSearch = search
         PaneTabOf(pane).SearchAgain = True
     End Sub
-
-    ''' <summary>
-    ''' 離れたときに残した検索の条件 saved が、履歴の表示 view を作ったときの条件と違うか（検索結果を出した後で条件を替え、新しい結果を出す前に離れた。
-    ''' 候補表示なら、入力があれば違う〔入力して、結果を出す前に離れた〕。M4-179）。
-    ''' </summary>
-    Private Shared Function SearchConditionsChanged(saved As TabSearchState, view As SearchView) As Boolean
-        If view.Candidates Then Return Not String.IsNullOrWhiteSpace(saved.Query)
-        Return Not String.Equals(saved.Query, view.Query, StringComparison.Ordinal) OrElse saved.Mode <> view.Mode OrElse
-               (view.ScopeIndex >= 0 AndAlso CInt(saved.Scope) <> view.ScopeIndex) OrElse saved.Regex <> view.Regex OrElse saved.FullPath <> view.FullPath
-    End Function
 
     ''' <summary>タブの検索の条件をコントロールに戻している間 True（条件の変更で検索し直さない）。</summary>
     Private _restoringTab As Boolean

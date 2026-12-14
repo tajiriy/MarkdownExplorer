@@ -957,37 +957,10 @@ Public Class ExplorerForm
         If request.Loaded IsNot Nothing Then request.Loaded.Invoke()
     End Sub
 
-    ''' <summary>
-    ''' 移動に成功したら履歴を進める。離れるフォルダの項目には、フォーカスのあった項目の名前を覚えておく（戻ったときに選ぶ）。
-    ''' 同じフォルダを開き直したときは、履歴に足さない。
-    ''' 検索結果・候補から移ったとき（leavingView）は、その表示の項目を履歴に挟む（「戻る」で出し直す。02 §3.8、M1-89。今の項目が履歴から出し直した
-    ''' 表示なら、その項目を離れるときの表示に置き換える）。このときは、同じフォルダへ移っても履歴に足す。
-    ''' 出し直した表示を閉じて（Esc など）フォルダ表示から移ったときは、その項目をフォルダの項目にする（閉じた表示を「戻る」で出さない）。
-    ''' keepResults（一覧は検索結果のまま、表示中のフォルダだけを替えた）のときは、今の項目の表示はそのまま。
-    ''' </summary>
+    ''' <summary>移動に成功したら、ペイン pane の履歴を進める（規則は Core の <see cref="PaneTab.RecordNavigation"/>）。</summary>
     Private Sub UpdateHistory(pane As ExplorerPane, path As String, historyIndex As Integer, leavingName As String, leavingView As SearchView, keepResults As Boolean)
-        Dim insertView As Boolean = False
-        If PaneTabOf(pane).History.Index >= 0 Then
-            Dim current As HistoryEntry = PaneTabOf(pane).History.Current
-            If leavingView Is Nothing Then
-                PaneTabOf(pane).History.ReplaceCurrent(New HistoryEntry(current.Path, leavingName, If(keepResults, current.SearchView, Nothing)))
-            ElseIf current.SearchView IsNot Nothing Then
-                PaneTabOf(pane).History.ReplaceCurrent(New HistoryEntry(current.Path, current.FocusedName, leavingView))
-            Else
-                ' フォルダの項目の上に検索結果を出していた（フォルダの項目は、フォーカスのあった項目を含めてそのまま）
-                insertView = historyIndex < 0
-            End If
-        End If
-        If historyIndex >= 0 Then
-            PaneTabOf(pane).History.MoveTo(historyIndex)
-            Return
-        End If
-        If insertView Then PaneTabOf(pane).History.Visit(New HistoryEntry(PaneTabOf(pane).History.Current.Path, Nothing, leavingView))
-        If leavingView IsNot Nothing OrElse PaneTabOf(pane).History.Index < 0 OrElse Not String.Equals(PaneTabOf(pane).History.Current.Path, path, StringComparison.OrdinalIgnoreCase) Then
-            PaneTabOf(pane).History.Visit(New HistoryEntry(path, Nothing))
-        End If
         ' 挟んだ表示は、今の項目を移した後で数える（各タブの今の項目は数えないため）
-        If insertView Then TrimSearchViews()
+        If PaneTabOf(pane).RecordNavigation(path, historyIndex, leavingName, leavingView, keepResults) Then TrimSearchViews()
     End Sub
 
     ''' <summary>戻る（Alt+←、一覧での Backspace、マウスの戻るボタン）。読み込み中なら、その先から数える。</summary>

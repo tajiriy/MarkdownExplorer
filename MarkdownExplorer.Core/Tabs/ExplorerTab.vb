@@ -40,6 +40,30 @@ Namespace Tabs
             End Get
         End Property
 
+        ''' <summary>履歴の中で、行を持っておく検索結果・候補の表示の数（新しいものから。古いものは行を手放し、出し直すときに作り直す）。</summary>
+        Public Const MaxSearchViewsWithRows As Integer = 10
+
+        ''' <summary>
+        ''' 履歴の古い検索結果・候補の表示の行を手放す（1 つで最大 1,000 行。07 §1 #83）。tabs（ウィンドウのすべてのタブを、今のタブから順に）のすべての
+        ''' ペインの履歴を合わせて、新しいものから keep 個の表示の行を残す。各ペインの今の表示は数えない（後ろのタブへ切り替えたときに、検索し直さない
+        ''' ように。02 §5.1）。M4-203 でエクスプローラのフォームから移した。
+        ''' </summary>
+        Public Shared Sub TrimSearchViews(tabs As IEnumerable(Of ExplorerTab), keep As Integer)
+            Dim kept As Integer = 0
+            For Each tab As ExplorerTab In tabs
+                For Each pane As PaneTab In tab.Panes
+                    Dim history As NavigationHistory(Of HistoryEntry) = pane.History
+                    For i As Integer = history.Count - 1 To 0 Step -1
+                        If i = history.Index Then Continue For
+                        Dim view As SearchView = history(i).SearchView
+                        If view Is Nothing OrElse view.Rows Is Nothing Then Continue For
+                        kept += 1
+                        If kept > keep Then view.DropRows()
+                    Next
+                Next
+            Next
+        End Sub
+
         ''' <summary>複製（並べ方・ペインごとの状態とアクティブなペインの位置を写す。M4-21）。</summary>
         Public Function Duplicate() As ExplorerTab
             Dim copy As New ExplorerTab(Panes(0).Duplicate())
@@ -76,6 +100,77 @@ Namespace Tabs
         ''' アクティブにしたときに、残した検索の条件で検索し直す（02 §5.1。M4-172）。
         ''' </summary>
         Public Property SearchAgain As Boolean
+
+        ''' <summary>
+        ''' 移動に成功したら履歴を進める（M4-203 でエクスプローラのフォームから移した）。離れるフォルダの項目には、フォーカスのあった項目の名前 leavingName を
+        ''' 覚えておく（戻ったときに選ぶ）。同じフォルダ path を開き直したときは、履歴に足さない。historyIndex が 0 以上なら、履歴の中のその位置へ移った
+        ''' （戻る・進む）。
+        ''' 検索結果・候補から移ったとき（leavingView）は、その表示の項目を履歴に挟む（「戻る」で出し直す。02 §3.8、M1-89。今の項目が履歴から出し直した
+        ''' 表示なら、その項目を離れるときの表示に置き換える）。このときは、同じフォルダへ移っても履歴に足す。
+        ''' 出し直した表示を閉じて（Esc など）フォルダ表示から移ったときは、その項目をフォルダの項目にする（閉じた表示を「戻る」で出さない）。
+        ''' keepResults（一覧は検索結果のまま、表示中のフォルダだけを替えた）のときは、今の項目の表示はそのまま。
+        ''' 表示を挟んだら True（呼ぶ側が <see cref="ExplorerTab.TrimSearchViews"/> で数え直す。挟んだ表示は、今の項目を移した後で数える）。
+        ''' </summary>
+        Public Function RecordNavigation(path As String, historyIndex As Integer, leavingName As String, leavingView As SearchView, keepResults As Boolean) As Boolean
+            Dim insertView As Boolean = False
+            If History.Index >= 0 Then
+                Dim current As HistoryEntry = History.Current
+                If leavingView Is Nothing Then
+                    History.ReplaceCurrent(New HistoryEntry(current.Path, leavingName, If(keepResults, current.SearchView, Nothing)))
+                ElseIf current.SearchView IsNot Nothing Then
+                    History.ReplaceCurrent(New HistoryEntry(current.Path, current.FocusedName, leavingView))
+                Else
+                    ' フォルダの項目の上に検索結果を出していた（フォルダの項目は、フォーカスのあった項目を含めてそのまま）
+                    insertView = historyIndex < 0
+                End If
+            End If
+            If historyIndex >= 0 Then
+                History.MoveTo(historyIndex)
+                Return False
+            End If
+            If insertView Then History.Visit(New HistoryEntry(History.Current.Path, Nothing, leavingView))
+            If leavingView IsNot Nothing OrElse History.Index < 0 OrElse Not String.Equals(History.Current.Path, path, StringComparison.OrdinalIgnoreCase) Then
+                History.Visit(New HistoryEntry(path, Nothing))
+            End If
+            Return insertView
+        End Function
+
+        ''' <summary>
+        ''' ペインの今の表示を、履歴の今の項目に残す（タブを替える前。M4-203 でエクスプローラのフォームから移した）。view は今の検索結果・候補の表示
+        ''' （フォルダ表示なら Nothing）、showingResults は一覧が検索結果・候補か、focusedName はフォルダ表示でフォーカスのある項目の名前。履歴が空なら何もしない。
+        ''' フォルダの項目の上に検索結果を出していたなら、フォルダの項目はそのまま、表示をすぐ後ろに入れる（「戻る」でフォルダへ戻れ、進む履歴も残る）。
+        ''' </summary>
+        Public Sub SaveView(view As SearchView, showingResults As Boolean, focusedName As String)
+            If History.Index < 0 Then Return
+            Dim current As HistoryEntry = History.Current
+            If view Is Nothing Then
+                History.ReplaceCurrent(New HistoryEntry(current.Path, If(showingResults, current.FocusedName, focusedName), Nothing))
+            ElseIf current.SearchView IsNot Nothing Then
+                History.ReplaceCurrent(New HistoryEntry(current.Path, current.FocusedName, view))
+            Else
+                History.InsertAfterCurrent(New HistoryEntry(current.Path, Nothing, view))
+            End If
+        End Sub
+
+        ''' <summary>
+        ''' 検索結果・候補の表示 view を閉じて、下のフォルダ（今の項目）へ戻るとき（07 §1 #78・#83）: 表示を今の項目のすぐ後ろの履歴にする（「進む」で
+        ''' 出し直せる。それより先の履歴は、新しい移動と同じく切り捨てる）。今の項目は下のフォルダのまま。
+        ''' </summary>
+        Public Sub KeepViewForForward(view As SearchView)
+            History.Visit(New HistoryEntry(History.Current.Path, Nothing, view))
+            History.MoveTo(History.Index - 1)
+        End Sub
+
+        ''' <summary>
+        ''' ペインを出し直すときに、残した検索の条件 saved で検索し直すか（M4-179）: 検索の入力があり、検索し直しの印があるか、今の項目に表示を残していない
+        ''' （結果を待っていた・索引の読み込み中の知らせ）か、表示の後で条件を替えて結果を出す前に離れた。
+        ''' </summary>
+        Public Function NeedsSearchAgain(saved As TabSearchState) As Boolean
+            If saved Is Nothing Then Throw New ArgumentNullException(NameOf(saved))
+            If String.IsNullOrWhiteSpace(saved.Query) Then Return False
+            Dim view As SearchView = History.Current.SearchView
+            Return SearchAgain OrElse view Is Nothing OrElse saved.DiffersFrom(view)
+        End Function
 
         ''' <summary>
         ''' 複製（履歴・検索の条件・最後のフォーカスの場所・検索し直しの印を写す。検索結果の表示は、行を手放しても互いに響かないよう別の入れ物にする。M4-21）。
