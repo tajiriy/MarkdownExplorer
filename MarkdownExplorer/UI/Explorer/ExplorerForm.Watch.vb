@@ -134,7 +134,7 @@ Partial Public Class ExplorerForm
                 End Sub
             ' ほかのフォルダへ移された（ディレクトリをまたぐ名前の変更は、元の親では削除として来る）・消された。読み直して、消えたときと同じく残っている上の
             ' フォルダへ移る（移った先へは追わない。表示中のフォルダの監視は、移ったフォルダを見続けるので、それだけでは気づかない。M4-219）
-            AddHandler watcher.Deleted, Sub(sender, e) PostToUi(Sub() If pane.FolderNameWatcher Is sender Then ScheduleRefresh(pane, Nothing))
+            AddHandler watcher.Deleted, Sub(sender, e) PostToUi(Sub() WatchedFolderGone(pane, sender, path))
             ' 続けられなくなったら、一覧の監視と同じく、張り直して読み直す（その間に名前が変わっていたら、消えたときと同じく上へ移る。M4-219）
             AddHandler watcher.Error, AddressOf FolderWatcher_Error
             watcher.EnableRaisingEvents = True
@@ -170,13 +170,37 @@ Partial Public Class ExplorerForm
     ''' 表示中のフォルダ（かその上）の名前がほかのアプリで変わった（UI スレッド）。知らせが今の監視からなら、表示を新しいパスの同じ場所へ移す（アプリの中で
     ''' 名前を変えたときと同じ。履歴の今の項目を差し替え、フォーカスのあった項目を選ぶ。02 §5.2。M4-217）。今は移れなければ、覚えて読み直しのタイマーで追う（M4-219）。
     ''' </summary>
-    Private Sub FollowWatchedFolderRename(pane As ExplorerPane, sender As Object, rename As WatchedFolderRename)
-        If IsDisposed OrElse (pane.FolderWatcher IsNot sender AndAlso pane.FolderNameWatcher IsNot sender) OrElse
-           Not String.Equals(pane.WatchedPath, rename.Watched, StringComparison.OrdinalIgnoreCase) Then Return
+    Private Sub FollowWatchedFolderRename(pane As ExplorerPane, sender As Object, rename As WatchedFolderRename, Optional retried As Boolean = False)
+        If IsDisposed OrElse Not String.Equals(pane.WatchedPath, rename.Watched, StringComparison.OrdinalIgnoreCase) Then Return
+        If pane.FolderWatcher IsNot sender AndAlso pane.FolderNameWatcher IsNot sender Then
+            If Not retried AndAlso IsInstallingWatchers(pane) Then PostToUi(Sub() FollowWatchedFolderRename(pane, sender, rename, retried:=True))
+            Return
+        End If
         If TryFollowFolderRename(pane, rename) Then Return
         pane.PendingRename = rename
         If Not WatchRefreshTimer.Enabled Then WatchRefreshTimer.Start()
     End Sub
+
+    ''' <summary>
+    ''' 親に張った名前の監視が、監視のフォルダの削除（ほかのフォルダへの移動を含む）を知らせた（UI スレッド）。今の監視からなら読み直しを予約する（見つからなければ、
+    ''' 消えたときと同じく上へ移る。M4-219）。
+    ''' </summary>
+    Private Sub WatchedFolderGone(pane As ExplorerPane, sender As Object, watched As String, Optional retried As Boolean = False)
+        If IsDisposed OrElse Not String.Equals(pane.WatchedPath, watched, StringComparison.OrdinalIgnoreCase) Then Return
+        If pane.FolderNameWatcher IsNot sender Then
+            If Not retried AndAlso IsInstallingWatchers(pane) Then PostToUi(Sub() WatchedFolderGone(pane, sender, watched, retried:=True))
+            Return
+        End If
+        ScheduleRefresh(pane, Nothing)
+    End Sub
+
+    ''' <summary>
+    ''' pane の監視を張っている途中か（張った監視をペインに付ける前。監視は UI スレッドの外で張って有効にしてから付けるので、その間に来た知らせは送り主の照合に
+    ''' 外れる。フォルダ自身の名前の変更・削除の知らせは、捨てると古い名前の表示のまま残るので、付けた後にもう一度見る。要望のレビュー。M4-222）。
+    ''' </summary>
+    Private Shared Function IsInstallingWatchers(pane As ExplorerPane) As Boolean
+        Return pane.WatchedPath IsNot Nothing AndAlso pane.FolderWatcher Is Nothing
+    End Function
 
     ''' <summary>
     ''' ペイン pane が今も rename の監視の場所を出していれば、表示を新しいパスの同じ場所へ移す。済んだか、もう要らない（ほかへ移った・見えない・アプリの中で

@@ -1689,6 +1689,8 @@ function Set-FileDialogPath {
     while ($edit -eq [IntPtr]::Zero -and (Get-Date) -lt $deadline) {
         foreach ($hwnd in [MdxAppCheck.Win32]::TopLevelWindows($Session.Pid)) {
             if (-not [MdxAppCheck.Win32]::IsWindowVisible($hwnd) -or [MdxAppCheck.Win32]::ClassOf($hwnd) -ne '#32770') { continue }
+            # ファイルのダイアログだけを見る（メッセージボックスなどほかの #32770 にキャンセルを送らない。要望のレビュー。M4-222）
+            if (-not (Test-FileDialog $hwnd)) { continue }
             # 名前の欄が見つからなくても、キャンセルを押せるように覚える（M4-199a。見つからないまま止めると、モーダルのダイアログが残った）
             $dialog = $hwnd
             foreach ($child in [MdxAppCheck.Win32]::Descendants($hwnd)) {
