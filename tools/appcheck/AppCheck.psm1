@@ -1672,8 +1672,8 @@ function Close-MessageBox {
 function Set-FileDialogPath {
     <#
     .SYNOPSIS
-        保存・開く・フォルダの選択のダイアログで、名前の欄（ID 1148 の ComboBoxEx32 の中の Edit）に確認用のフォルダの中のパスを入れ、
-        読み戻して一致したら OK（ID 1）を押す。見つからない・一致しないときは、キャンセル（ID 2）を押して止める。
+        保存・開く・フォルダの選択のダイアログで、名前の欄（ID 1148 の ComboBoxEx32 の中の Edit。保存のダイアログでは ComboBox の中の ID 1001 の Edit）に
+        確認用のフォルダの中のパスを入れ、読み戻して一致したら OK（ID 1）を押す。見つからない・一致しないときは、キャンセル（ID 2）を押して止める。
     .NOTES
         ダイアログはユーザーの OneDrive のドキュメントで開く。名前の欄を確かめずに OK を押すと、ユーザーのフォルダに書く（2026-12-04）。
         入れたパスがあるフォルダなら、保存せずにその中へ移るだけ。
@@ -1689,11 +1689,18 @@ function Set-FileDialogPath {
     while ($edit -eq [IntPtr]::Zero -and (Get-Date) -lt $deadline) {
         foreach ($hwnd in [MdxAppCheck.Win32]::TopLevelWindows($Session.Pid)) {
             if (-not [MdxAppCheck.Win32]::IsWindowVisible($hwnd) -or [MdxAppCheck.Win32]::ClassOf($hwnd) -ne '#32770') { continue }
+            # 名前の欄が見つからなくても、キャンセルを押せるように覚える（M4-199a。見つからないまま止めると、モーダルのダイアログが残った）
+            $dialog = $hwnd
             foreach ($child in [MdxAppCheck.Win32]::Descendants($hwnd)) {
-                if ([MdxAppCheck.Win32]::ClassOf($child) -eq 'ComboBoxEx32' -and [MdxAppCheck.Win32]::GetDlgCtrlID($child) -eq 1148) {
+                $class = [MdxAppCheck.Win32]::ClassOf($child)
+                # 開く・フォルダの選択（と古い形の保存）: ComboBoxEx32（ID 1148）の中の Edit
+                if ($class -eq 'ComboBoxEx32' -and [MdxAppCheck.Win32]::GetDlgCtrlID($child) -eq 1148) {
                     $inner = @([MdxAppCheck.Win32]::Descendants($child) | Where-Object { [MdxAppCheck.Win32]::ClassOf($_) -eq 'Edit' })
-                    if ($inner.Count -gt 0) { $dialog = $hwnd; $edit = $inner[0]; break }
+                    if ($inner.Count -gt 0) { $edit = $inner[0]; break }
                 }
+                # 保存（IFileSaveDialog）: DirectUIHWND の中の ComboBox の中の Edit（ID 1001。M4-199a で分かった）
+                if ($class -eq 'Edit' -and [MdxAppCheck.Win32]::GetDlgCtrlID($child) -eq 1001 -and [MdxAppCheck.Win32]::IsWindowVisible($child) -and
+                    [MdxAppCheck.Win32]::ClassOf([MdxAppCheck.Win32]::GetAncestor($child, 1)) -eq 'ComboBox') { $edit = $child; break }
             }
             if ($edit -ne [IntPtr]::Zero) { break }
         }
