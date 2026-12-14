@@ -154,7 +154,7 @@ Namespace Tabs
 
         ''' <summary>
         ''' 検索結果・候補の表示 view を閉じて、下のフォルダ（今の項目）へ戻るとき（07 §1 #78・#83）: 表示を今の項目のすぐ後ろの履歴にする（「進む」で
-        ''' 出し直せる。それより先の履歴は、新しい移動と同じく切り捨てる）。今の項目は下のフォルダのまま。
+        ''' 出し直せる。それより先の履歴は、新しい移動と同じく切り捨てる）。今の項目は下のフォルダのまま。履歴が空でないときに呼ぶ。
         ''' </summary>
         Public Sub KeepViewForForward(view As SearchView)
             History.Visit(New HistoryEntry(History.Current.Path, Nothing, view))
@@ -163,7 +163,8 @@ Namespace Tabs
 
         ''' <summary>
         ''' ペインを出し直すときに、残した検索の条件 saved で検索し直すか（M4-179）: 検索の入力があり、検索し直しの印があるか、今の項目に表示を残していない
-        ''' （結果を待っていた・索引の読み込み中の知らせ）か、表示の後で条件を替えて結果を出す前に離れた。
+        ''' （結果を待っていた・索引の読み込み中の知らせ）か、表示の後で条件を替えて結果を出す前に離れた。入力があれば、履歴が空でないときに呼ぶ
+        ''' （今の項目を見る）。
         ''' </summary>
         Public Function NeedsSearchAgain(saved As TabSearchState) As Boolean
             If saved Is Nothing Then Throw New ArgumentNullException(NameOf(saved))

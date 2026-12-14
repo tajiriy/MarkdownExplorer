@@ -82,6 +82,16 @@ Public Class PaneHistoryTests
         Assert.AreEqual("C:\a,*C:\b(y.md)", Paths(pane))
     End Sub
 
+    ''' <summary>戻る・進むで、出し直した検索結果の表示から離れると、その項目を離れるときの表示に置き換えてから位置を移す（挟まない）。</summary>
+    <TestMethod>
+    Public Sub ReplacesShownViewWhenMovingWithinHistory()
+        Dim pane As New PaneTab()
+        pane.History.Visit(New HistoryEntry("C:\a", Nothing))
+        pane.History.Visit(New HistoryEntry("C:\a", "f.md", View("old")))
+        Assert.IsFalse(pane.RecordNavigation("C:\a", 0, Nothing, View("new"), False))
+        Assert.AreEqual("*C:\a,C:\a[new](f.md)", Paths(pane))
+    End Sub
+
     ''' <summary>
     ''' タブを替える前に今の表示を残す: フォルダ表示ならフォーカスの名前、検索結果の中で表示がなければ名前はそのまま、出し直した表示は置き換え、
     ''' フォルダの上の検索結果はすぐ後ろに入れる（進む履歴を残す）。履歴が空なら何もしない。
