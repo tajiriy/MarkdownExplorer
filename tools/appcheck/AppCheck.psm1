@@ -33,6 +33,38 @@ $script:AppPids = New-Object 'System.Collections.Generic.HashSet[uint32]'
 
 #region ネイティブの呼び出し
 
+# クリップボードの番号（退避した後に変わったか）と、最後に書いたプロセス（08 §1）。古い Win32 の型を読み込んだままのセッションでも使えるよう、別の型にする
+if (-not ('MdxAppCheck.ClipboardNative' -as [type])) {
+    Add-Type -Language CSharp -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+namespace MdxAppCheck
+{
+    public static class ClipboardNative
+    {
+        [DllImport("user32.dll")]
+        public static extern uint GetClipboardSequenceNumber();
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetClipboardOwner();
+
+        [DllImport("user32.dll")]
+        private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
+
+        // クリップボードに最後に書いたプロセスの ID。持ち主の窓がなければ 0
+        public static uint OwnerProcessId()
+        {
+            IntPtr owner = GetClipboardOwner();
+            if (owner == IntPtr.Zero) return 0;
+            uint processId;
+            GetWindowThreadProcessId(owner, out processId);
+            return processId;
+        }
+    }
+}
+'@
+}
+
 if (-not ('MdxAppCheck.Win32' -as [type])) {
     Add-Type -Language CSharp -TypeDefinition @'
 using System;
@@ -544,6 +576,8 @@ function Start-AppCheck {
     $psi.Arguments = ConvertTo-ArgumentString $Arguments
     $psi.EnvironmentVariables['MDEXPLORER_DEBUG_DATA_DIR'] = $Workspace.DataDir
     if ($UpdateUrl) { $psi.EnvironmentVariables['MDEXPLORER_DEBUG_UPDATE_URL'] = $UpdateUrl }
+    # 利用者のクリップボードは、アプリが書く前に退避する（08 §1）
+    $clipboard = Save-UserClipboard
     $process = [Diagnostics.Process]::Start($psi)
     [void]$script:AppPids.Add([uint32]$process.Id)
 
@@ -559,6 +593,7 @@ function Start-AppCheck {
         RealSnapshot = $snapshot
         OtherApps    = $others
         MainWindow   = [IntPtr]::Zero
+        Clipboard    = $clipboard
     }
     try {
         $main = Wait-AppWindow -Session $session -Title '*MarkdownExplorer*' -TimeoutSec $TimeoutSec
@@ -577,6 +612,116 @@ function Start-AppCheck {
     return $session
 }
 
+function Save-UserClipboard {
+    <#
+    .SYNOPSIS
+        利用者のクリップボードを退避する（08 §1。Start-AppCheck が呼ぶ）。テキスト・HTML・RTF・ファイルの一覧（切り取りの印も）・画像を写す。
+        それ以外の形式（Office の表・独自の形式など）があれば Restorable を $false にする（戻せないので、クリップボードを使う確かめはしない）。
+        Sequence は、変わったかを見るための番号（GetClipboardSequenceNumber）。
+    #>
+    Add-Type -AssemblyName System.Windows.Forms
+    $sequence = [MdxAppCheck.ClipboardNative]::GetClipboardSequenceNumber()
+    $data = $null
+    for ($i = 0; $i -lt 10 -and -not $data; $i++) {
+        try { $data = [Windows.Forms.Clipboard]::GetDataObject() } catch { Start-Sleep -Milliseconds 100 }
+    }
+    $formats = @()
+    if ($data) { $formats = @($data.GetFormats($false)) }
+    $saved = [pscustomobject]@{ Sequence = $sequence; Formats = $formats; Restorable = ($null -ne $data); Text = $null; Html = $null; Rtf = $null
+                                 Files = $null; DropEffect = $null; Image = $null; Extra = @{} }
+    if (-not $data) { return $saved }
+    if ($data.GetDataPresent([Windows.Forms.DataFormats]::UnicodeText)) { $saved.Text = [string]$data.GetData([Windows.Forms.DataFormats]::UnicodeText) }
+    if ($data.GetDataPresent([Windows.Forms.DataFormats]::Html)) { $saved.Html = [string]$data.GetData([Windows.Forms.DataFormats]::Html) }
+    if ($data.GetDataPresent([Windows.Forms.DataFormats]::Rtf)) { $saved.Rtf = [string]$data.GetData([Windows.Forms.DataFormats]::Rtf) }
+    if ($data.GetDataPresent([Windows.Forms.DataFormats]::FileDrop)) {
+        $saved.Files = [string[]]$data.GetData([Windows.Forms.DataFormats]::FileDrop)
+        $effect = $data.GetData('Preferred DropEffect')
+        if ($effect -is [IO.Stream]) { $buffer = New-Object byte[] 4; [void]$effect.Read($buffer, 0, 4); $saved.DropEffect = $buffer }
+    }
+    if ($data.GetDataPresent([Windows.Forms.DataFormats]::Bitmap)) { $saved.Image = $data.GetData([Windows.Forms.DataFormats]::Bitmap) }
+    # 写したもので作り直せる形式（OS が足す別名と、ファイルの一覧に付く印を含む）のほかは、中身がバイト列か文字列なら、そのまま写す
+    # （ブラウザがコピーに添える出所の印など）。それ以外（Office の表の描画・ハンドルの形式など）があれば、戻しきれない
+    $covered = @('UnicodeText', 'Text', 'HTML Format', 'Rich Text Format', 'FileDrop', 'FileNameW', 'FileName', 'Preferred DropEffect',
+                 'Shell IDList Array', 'Shell Object Offsets', 'DataObjectAttributes', 'DataObjectAttributesRequiringElevation', 'Bitmap',
+                 'DeviceIndependentBitmap', 'Format17', 'PNG')
+    $restorable = $true
+    foreach ($format in @($formats | Where-Object { $covered -notcontains $_ })) {
+        $value = $null
+        try { $value = $data.GetData($format) } catch { $value = $null }
+        if ($value -is [IO.MemoryStream]) {
+            $saved.Extra[$format] = $value.ToArray()
+        } elseif ($value -is [string]) {
+            $saved.Extra[$format] = $value
+        } else {
+            $restorable = $false
+        }
+    }
+    $saved.Restorable = $restorable
+    return $saved
+}
+
+function Restore-UserClipboard {
+    <#
+    .SYNOPSIS
+        Save-UserClipboard で退避したクリップボードに戻す（Stop-AppCheck が呼ぶ）。退避した後に変わっていなければ何もしない。
+        最後に書いたのが OwnerPids（確認用のアプリと、確かめのスクリプト）でなければ、利用者がコピーしたものなので戻さない（持ち主が分からないときも戻さない）。
+        戻したら $true、戻す必要がなければ $null、戻さなかった・戻しきれなかった（戻せない形式があった・書けなかった）なら $false。
+    #>
+    param(
+        [Parameter(Mandatory)]$Saved,
+        [uint32[]]$OwnerPids = @([uint32]$PID),
+        # 持ち主のプロセス（Stop-AppCheck がアプリを閉じる前に見ておく。閉じると持ち主の窓がなくなるため）。省くと今の持ち主を見る
+        [Nullable[uint32]]$Owner = $null
+    )
+    if ([MdxAppCheck.ClipboardNative]::GetClipboardSequenceNumber() -eq $Saved.Sequence) { return $null }
+    if ($null -eq $Owner) { $Owner = [MdxAppCheck.ClipboardNative]::OwnerProcessId() }
+    if ($OwnerPids -notcontains $Owner) {
+        Write-Warning ("確かめの間にクリップボードが変わったが、最後に書いたのが確かめのプロセスではない（PID $Owner）。利用者がコピーしたかもしれないので戻さない。" +
+                       '確かめでクリップボードを使っていたら、ユーザーに報告する')
+        return $false
+    }
+    Add-Type -AssemblyName System.Windows.Forms
+    $data = New-Object Windows.Forms.DataObject
+    $any = $false
+    if ($null -ne $Saved.Text) { $data.SetData([Windows.Forms.DataFormats]::UnicodeText, $false, $Saved.Text); $any = $true }
+    if ($null -ne $Saved.Html) { $data.SetData([Windows.Forms.DataFormats]::Html, $Saved.Html); $any = $true }
+    if ($null -ne $Saved.Rtf) { $data.SetData([Windows.Forms.DataFormats]::Rtf, $Saved.Rtf); $any = $true }
+    if ($null -ne $Saved.Files) {
+        $list = New-Object Collections.Specialized.StringCollection
+        $list.AddRange($Saved.Files)
+        $data.SetFileDropList($list)
+        if ($null -ne $Saved.DropEffect) { $data.SetData('Preferred DropEffect', (New-Object IO.MemoryStream(, $Saved.DropEffect))) }
+        $any = $true
+    }
+    if ($null -ne $Saved.Image) { $data.SetData([Windows.Forms.DataFormats]::Bitmap, $Saved.Image); $any = $true }
+    foreach ($format in @($Saved.Extra.Keys)) {
+        $value = $Saved.Extra[$format]
+        if ($value -is [byte[]]) { $data.SetData($format, (New-Object IO.MemoryStream(, $value))) } else { $data.SetData($format, [string]$value) }
+        $any = $true
+    }
+    try {
+        if ($any) { [Windows.Forms.Clipboard]::SetDataObject($data, $true, 10, 100) } else { [Windows.Forms.Clipboard]::Clear() }
+    } catch {
+        Write-Warning "利用者のクリップボードを戻せなかった: $($_.Exception.Message)"
+        return $false
+    }
+    if (-not $Saved.Restorable) {
+        Write-Warning ('利用者のクリップボードを戻しきれなかった（戻せない形式があった: ' + ($Saved.Formats -join '、') + '）。ユーザーに報告する')
+        return $false
+    }
+    return $true
+}
+
+function Test-UserClipboardRestorable {
+    <#
+    .SYNOPSIS
+        クリップボードを使う確かめ（Ctrl+C・Ctrl+X・パスのコピーなど）をしてよいか。起動したときに退避した利用者のクリップボードを、すべて戻せるなら $true。
+        $false なら、その確かめは Skip にする（08 §1）。
+    #>
+    param([Parameter(Mandatory)]$Session)
+    return [bool]$Session.Clipboard.Restorable
+}
+
 function Stop-AppCheck {
     <#
     .SYNOPSIS
@@ -592,6 +737,8 @@ function Stop-AppCheck {
     )
     $process = $Session.Process
     $killed = $false
+    # クリップボードの持ち主は、アプリを閉じる前に見る（閉じると持ち主の窓がなくなる）
+    $clipboardOwner = [MdxAppCheck.ClipboardNative]::OwnerProcessId()
     if (-not $process.HasExited) {
         foreach ($hwnd in [MdxAppCheck.Win32]::TopLevelWindows($Session.Pid)) {
             if ([MdxAppCheck.Win32]::IsWindowVisible($hwnd)) {
@@ -627,6 +774,11 @@ function Stop-AppCheck {
         Write-Warning ("本物の保存先（$script:RealDataDir）が確認の間に変わった。ユーザーに報告する:`n" + (($changes | Select-Object -First 20) -join "`n"))
     }
     [void]$script:AppPids.Remove($Session.Pid)
+    # 確かめの間に、確認用のアプリか確かめのスクリプトがクリップボードを変えていたら、利用者のものに戻す（08 §1）
+    $clipboard = $null
+    if ($Session.PSObject.Properties['Clipboard'] -and $Session.Clipboard) {
+        $clipboard = Restore-UserClipboard -Saved $Session.Clipboard -OwnerPids @($Session.Pid, [uint32]$PID) -Owner $clipboardOwner
+    }
     if ($RemoveWorkDir) {
         if (Test-WorkspaceRemovable $Session.WorkDir) {
             # WebView2 のプロセスがアプリより少し遅れて終わり、保存先のファイルを手放すまで消せない
@@ -645,6 +797,7 @@ function Stop-AppCheck {
         RealDataUnchanged = $unchanged
         RealDataChanges   = $changes
         OtherAppRunning   = $otherRunning
+        ClipboardRestored = $clipboard
         WorkDir           = $Session.WorkDir
     }
 }
@@ -1498,7 +1651,7 @@ Export-ModuleMember -Function @(
     'Send-PostedClick', 'Send-PostedClickAtScreen', 'Send-RealClick', 'Send-RealDrag',
     'Set-AppForeground', 'Send-Keys', 'Send-PostedChars',
     'Set-ControlText', 'Get-ControlText', 'Invoke-ButtonClick', 'Send-DriveChange', 'Get-ComboItems', 'Get-MsaaInfo', 'Get-TreeViewInfo', 'Get-TreeRowPoint', 'Get-ListViewInfo',
-    'Get-MessageBox', 'Close-MessageBox', 'Set-FileDialogPath',
+    'Get-MessageBox', 'Close-MessageBox', 'Set-FileDialogPath', 'Test-UserClipboardRestorable',
     'Get-UiaElement', 'Find-UiaElement', 'Get-UiaCenter', 'Select-UiaTab', 'Get-UiaSelectedNames',
     'Get-AppLog', 'Wait-AppLog', 'Invoke-AppDbQuery', 'New-FakeEditor'
 )
