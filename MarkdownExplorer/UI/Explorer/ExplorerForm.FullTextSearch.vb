@@ -374,35 +374,6 @@ Partial Public Class ExplorerForm
         End Try
     End Sub
 
-    ''' <summary>
-    ''' 本文検索の結果の抜粋の列を描く（語を太字・強調の色に。まだ作っていなければ空欄にして、作るのを頼む）。選んだ行は、ほかの列と同じ色にする。
-    ''' </summary>
-    Private Sub DrawSnippet(pane As ExplorerPane, e As DrawListViewSubItemEventArgs, row As SearchResultRow)
-        Dim graphics As Graphics = e.Graphics
-        Dim bounds As Rectangle = e.Bounds
-        Dim selected As Boolean = e.Item.Selected OrElse e.ItemIndex = pane.DropHighlightRow
-        Dim active As Boolean = (e.Item.Selected AndAlso pane.List.Focused) OrElse e.ItemIndex = pane.DropHighlightRow
-        Dim background As Color = If(selected, If(active, SystemColors.Highlight, SystemColors.Control), pane.List.BackColor)
-        Using brush As New SolidBrush(background)
-            graphics.FillRectangle(brush, bounds)
-        End Using
-        If row.SnippetText Is Nothing Then
-            RequestSnippet(pane, row)
-            DrawRowFocus(pane, e)
-            Return
-        End If
-        Dim normal As Color = If(active, SystemColors.HighlightText, e.Item.ForeColor)
-        Dim emphasis As Color = If(active, SystemColors.HighlightText, SystemColors.HotTrack)
-        Dim state As Drawing2D.GraphicsState = graphics.Save()
-        Try
-            graphics.SetClip(bounds)
-            DrawSegments(pane, graphics, row.SnippetText, row.SnippetHighlights, bounds.X + LogicalToDeviceUnits(4), bounds, normal, emphasis)
-        Finally
-            graphics.Restore(state)
-        End Try
-        DrawRowFocus(pane, e)
-    End Sub
-
     ' ---- 本文索引の進み具合 ----
 
     ''' <summary>本文索引のサービスが始まった・進み具合が変わった（作業のスレッドから）。間を空けて、UI スレッドで表示を直す。</summary>
