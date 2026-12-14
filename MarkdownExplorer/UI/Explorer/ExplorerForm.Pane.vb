@@ -12,7 +12,8 @@ Partial Public Class ExplorerForm
     ''' <summary>
     ''' 一覧 1 つ分の表示の状態（04 §3。M4-166）: 一覧のコントロールとその列・フック・強調、表示中の場所（zip の中も）、読み込み・並べ替え・監視、
     ''' 検索結果・候補の表示。ウィンドウに 1 つずつのもの（検索バーと検索の進み・アドレスバー・プレビュー・サイドバー・ステータスバー・名前の変更・
-    ''' ファイル操作の印・移動の版・キャッシュ）はフォームが持つ。フォームの処理は、相手のペインを引数で受け取って読み書きする（M4-181）。
+    ''' ファイル操作の印・移動の版・キャッシュ）はフォームが持つ。フォームの処理は、相手のペインを引数で受け取って読み書きする（M4-181）。ペインの中で
+    ''' 閉じる処理（選択・一覧の位置）は、ペインのメソッドにする（M4-204）。
     ''' </summary>
     Private NotInheritable Class ExplorerPane
 
@@ -208,6 +209,99 @@ Partial Public Class ExplorerForm
         ''' <summary>本文検索の結果の上に出した「本文索引を作成中」の知らせの行（取り込みが進んだら書き直し、終われば消す。なければ Nothing）。</summary>
         Friend FullTextProgressRow As SearchResultRow
 
+        ' ---- 選択と一覧の位置（M4-204 でフォームから移した） ----
+
+        ''' <summary>フォーカスのある項目の名前（なければ Nothing。検索結果の行は、表示中のフォルダの項目ではないので Nothing）。</summary>
+        Friend Function FocusedEntryName() As String
+            If IsShowingResults Then Return Nothing
+            Dim focusedItem As ListViewItem = List.FocusedItem
+            If focusedItem Is Nothing OrElse focusedItem.Index >= Contents.Entries.Count Then Return Nothing
+            Return Contents.Entries(focusedItem.Index).Name
+        End Function
+
+        ''' <summary>一覧で選んでいる項目のうち、フォーカスのある項目の行（フォーカスのある項目を選んでいなければ、選んでいる最初の行。選んでいなければ -1）。</summary>
+        Friend Function FocusedSelectedIndex() As Integer
+            Dim focused As ListViewItem = List.FocusedItem
+            If focused IsNot Nothing AndAlso List.SelectedIndices.Contains(focused.Index) Then Return focused.Index
+            If List.SelectedIndices.Count > 0 Then Return List.SelectedIndices(0)
+            Return -1
+        End Function
+
+        ''' <summary>名前の項目を選び、フォーカスを置いて見える位置へ動かす（選んだら True）。ない（消えた）ときは何もしない。</summary>
+        Friend Function SelectEntry(name As String) As Boolean
+            If name Is Nothing OrElse IsShowingResults Then Return False
+            Dim index As Integer = Contents.IndexOf(name)
+            If index < 0 Then Return False
+            List.SelectedIndices.Clear()
+            List.SelectedIndices.Add(index)
+            List.Items(index).Focused = True
+            List.EnsureVisible(index)
+            Return True
+        End Function
+
+        ''' <summary>
+        ''' 名前の項目をすべて選び、一覧の並びで最初の項目にフォーカスを置いて見える位置へ動かす（すべて選んだら True。作ったショートカット。M4-113）。1 つでも
+        ''' 一覧になければ（まだ読み直しに出ていない）、何もせずに False（次の読み直しで選ぶ）。
+        ''' </summary>
+        Friend Function SelectEntries(names As IReadOnlyList(Of String)) As Boolean
+            If names Is Nothing OrElse names.Count = 0 OrElse IsShowingResults Then Return False
+            If names.Count = 1 Then Return SelectEntry(names(0))
+            Dim indexes As New List(Of Integer)()
+            For Each name As String In names
+                Dim found As Integer = Contents.IndexOf(name)
+                If found < 0 Then Return False
+                indexes.Add(found)
+            Next
+            List.SelectedIndices.Clear()
+            For Each index As Integer In indexes
+                List.SelectedIndices.Add(index)
+            Next
+            Dim first As Integer = indexes.Min()
+            List.Items(first).Focused = True
+            List.EnsureVisible(first)
+            Return True
+        End Function
+
+        ''' <summary>読み直しの前の一覧の状態（選ばれていた項目の名前、フォーカスのある項目、一番上に見えていた項目）。</summary>
+        Friend Function CaptureListViewState() As ListViewState
+            Dim state As New ListViewState() With {.FocusedName = FocusedEntryName()}
+            ' 検索結果の行は、表示中のフォルダの項目ではない
+            If IsShowingResults Then Return state
+            For Each index As Integer In List.SelectedIndices
+                If index < Contents.Entries.Count Then state.SelectedNames.Add(Contents.Entries(index).Name)
+            Next
+            Dim top As ListViewItem = If(Contents.Entries.Count > 0, List.TopItem, Nothing)
+            If top IsNot Nothing AndAlso top.Index < Contents.Entries.Count Then state.TopName = Contents.Entries(top.Index).Name
+            Return state
+        End Function
+
+        ''' <summary>読み直した一覧に、前の状態を戻す（消えた項目は飛ばす）。</summary>
+        Friend Sub RestoreListViewState(state As ListViewState)
+            If IsShowingResults Then Return
+            Dim topIndex As Integer = -1
+            Dim focusedIndex As Integer = -1
+            List.BeginUpdate()
+            Try
+                For index As Integer = 0 To Contents.Entries.Count - 1
+                    Dim name As String = Contents.Entries(index).Name
+                    If state.SelectedNames.Contains(name) Then List.SelectedIndices.Add(index)
+                    If String.Equals(name, state.FocusedName, StringComparison.OrdinalIgnoreCase) Then focusedIndex = index
+                    If String.Equals(name, state.TopName, StringComparison.OrdinalIgnoreCase) Then topIndex = index
+                Next
+                If focusedIndex >= 0 Then List.Items(focusedIndex).Focused = True
+            Finally
+                List.EndUpdate()
+            End Try
+            If topIndex >= 0 Then List.TopItem = List.Items(topIndex)
+        End Sub
+
+    End Class
+
+    ''' <summary>読み直しの前の一覧の状態（選ばれていた項目の名前、フォーカスのある項目、一番上に見えていた項目。<see cref="ExplorerPane.CaptureListViewState"/>）。</summary>
+    Private NotInheritable Class ListViewState
+        Friend ReadOnly Property SelectedNames As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+        Friend Property FocusedName As String
+        Friend Property TopName As String
     End Class
 
 End Class

@@ -151,7 +151,7 @@ Partial Public Class ExplorerForm
         ElseIf pane.IsShowingResults Then
             LoadFolder(pane, New FolderLoad(destination) With {.Refresh = True})
         Else
-            LoadFolder(pane, New FolderLoad(destination) With {.SelectName = FocusedEntryName(pane)})
+            LoadFolder(pane, New FolderLoad(destination) With {.SelectName = pane.FocusedEntryName()})
         End If
     End Sub
 

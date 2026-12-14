@@ -17,6 +17,15 @@ Namespace FileSystem
         ''' <summary>項目（一覧に出す順。<see cref="Load"/> の直後は、フォルダが先で、それぞれ名前の順）。</summary>
         Public ReadOnly Property Entries As IReadOnlyList(Of FileEntry)
 
+        ''' <summary>名前の項目の位置（大文字と小文字を区別しない。同じ名前が 2 つあれば前のもの。なければ -1。一覧で項目を選ぶ。M4-204）。</summary>
+        Public Function IndexOf(name As String) As Integer
+            If name Is Nothing Then Return -1
+            For index As Integer = 0 To Entries.Count - 1
+                If String.Equals(Entries(index).Name, name, StringComparison.OrdinalIgnoreCase) Then Return index
+            Next
+            Return -1
+        End Function
+
         ''' <summary>
         ''' 最初の、クラウドのみでないファイル（なければ Nothing）。右クリックメニューの空打ち（M3-24）の対象に使う（利用者の操作でないので、シェル拡張が
         ''' クラウドのみのファイルを読んでダウンロードさせないように。01 §7.2・04 §9。M3-54）。

@@ -215,7 +215,7 @@ Partial Public Class ExplorerForm
     Private Sub SavePaneView(pane As ExplorerPane)
         ' 検索結果・候補の表示を作り直すのを待っている（アクティブでない間に、行を手放した表示へ戻った）なら、履歴の今の項目はそのまま（M4-172 のレビュー）
         If pane.TabShown AndAlso pane.PendingSearchView Is Nothing Then
-            PaneTabOf(pane).SaveView(CaptureSearchView(pane), pane.IsShowingResults, FocusedEntryName(pane))
+            PaneTabOf(pane).SaveView(CaptureSearchView(pane), pane.IsShowingResults, pane.FocusedEntryName())
         End If
     End Sub
 

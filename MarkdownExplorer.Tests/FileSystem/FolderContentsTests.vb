@@ -104,4 +104,18 @@ Public Class FolderContentsTests
         Assert.AreEqual("", FolderContents.FormatSize(New FileEntry("d", FileAttributes.Directory, 0, DateTime.UtcNow)))
     End Sub
 
+    ''' <summary>名前の項目の位置は、大文字と小文字を区別せず、前のものを返す。なければ -1（一覧で項目を選ぶ。M4-204）。</summary>
+    <TestMethod>
+    Public Sub FindsIndexOfNameIgnoringCase()
+        Dim contents As New FolderContents("C:\a", {
+            New FileEntry("Docs", FileAttributes.Directory, 0, DateTime.UtcNow),
+            New FileEntry("readme.md", FileAttributes.Archive, 1, DateTime.UtcNow),
+            New FileEntry("README.md", FileAttributes.Archive, 2, DateTime.UtcNow)})
+        Assert.AreEqual(0, contents.IndexOf("docs"))
+        Assert.AreEqual(1, contents.IndexOf("ReadMe.MD"))
+        Assert.AreEqual(-1, contents.IndexOf("none.md"))
+        Assert.AreEqual(-1, contents.IndexOf(Nothing))
+        Assert.AreEqual(-1, New FolderContents("C:\b", New List(Of FileEntry)()).IndexOf("x"))
+    End Sub
+
 End Class

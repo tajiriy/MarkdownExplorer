@@ -186,7 +186,7 @@ Partial Public Class ExplorerForm
             MessageLabel.Text = "ZIP ファイルに圧縮できるのは、同じフォルダの項目だけです"
             Return
         End If
-        Dim focusedPath As String = ItemPathAt(pane, FocusedSelectedIndex(pane))
+        Dim focusedPath As String = ItemPathAt(pane, pane.FocusedSelectedIndex())
         Dim focused As Tuple(Of String, Boolean) = pinItems.FirstOrDefault(Function(item) String.Equals(item.Item1, focusedPath, StringComparison.OrdinalIgnoreCase))
         If focused Is Nothing Then focused = pinItems(0)
         Dim folder As String = FolderPath.GetParent(paths(0))

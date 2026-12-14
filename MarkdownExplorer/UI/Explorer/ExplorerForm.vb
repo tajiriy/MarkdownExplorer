@@ -861,7 +861,7 @@ Public Class ExplorerForm
     ''' </summary>
     Private Sub ShowLoadedFolder(pane As ExplorerPane, request As FolderLoad, location As LoadedLocation, contents As FolderContents, column As SortColumn,
                                  descending As Boolean, resultsAtStart As Boolean, resultsGenerationAtStart As Integer, watch As Stopwatch)
-        Dim leavingName As String = FocusedEntryName(pane)
+        Dim leavingName As String = pane.FocusedEntryName()
         Dim samePath As Boolean = String.Equals(request.Path, pane.Contents.Path, StringComparison.OrdinalIgnoreCase)
         ' タブの表示を出し終えていたか（出し直している途中〔一覧は空〕に移ったなら、離れる表示はない。M4-184）
         Dim wasShown As Boolean = pane.TabShown
@@ -872,7 +872,7 @@ Public Class ExplorerForm
         ' 検索結果を出している間に終わった読み込みのうち、検索の前に始めたもの（起動時の最初のフォルダなど）と読み直しは、
         ' 一覧を検索結果のまま、表示中のフォルダだけを替える（利用者の入力の後に、裏の読み込みで検索結果を消さない。M1-85）
         Dim keepResults As Boolean = pane.IsShowingResults AndAlso (request.Refresh OrElse Not resultsAtStart OrElse resultsGenerationAtStart <> pane.ResultsGeneration)
-        Dim view As ListViewState = If(request.Refresh AndAlso samePath AndAlso Not keepResults, CaptureListViewState(pane), Nothing)
+        Dim view As ListViewState = If(request.Refresh AndAlso samePath AndAlso Not keepResults, pane.CaptureListViewState(), Nothing)
         ' 検索結果・候補から移るなら、その表示を履歴に残す（「戻る」で出し直す。02 §3.8、M1-89）
         Dim leavingView As SearchView = If(Not request.Refresh AndAlso Not keepResults AndAlso Not request.TabSwitch, CaptureSearchView(pane), Nothing)
         ' zip の中の場所は、一覧と一緒に替える（ほかの zip・ふだんのフォルダから入ったかで、利用を数えるかと一覧に出さない項目の知らせを決める。M4-106。
@@ -917,13 +917,13 @@ Public Class ExplorerForm
             ' 履歴の検索結果・候補の表示へ戻った。そのときの行をそのまま出し直す
             RestoreSearchView(pane, request.RestoreView)
         ElseIf view IsNot Nothing Then
-            RestoreListViewState(pane, view)
+            pane.RestoreListViewState(view)
             ' 名前を変えた・作った項目を選ぶ（M3-16・M3-17）
             ApplyReloadSelection(pane, request.Path)
         Else
             ' 選ぶ項目を渡されなければ、同じフォルダを開き直したときはフォーカスのあった項目を、上のフォルダへ移ったときは来た道のフォルダを選んで、
             ' 見える位置へ動かす（上へ・戻るは、呼び出し元が名前を渡す）
-            SelectEntry(pane, If(request.SelectName, If(samePath AndAlso Not request.TabSwitch, leavingName, cameFrom)))
+            pane.SelectEntry(If(request.SelectName, If(samePath AndAlso Not request.TabSwitch, leavingName, cameFrom)))
         End If
         UpdateNavigationButtons(pane)
         ' サイドバーのツリーを、表示したフォルダまで開く（設定で ON のとき。検索結果・候補・zip の中では開かない。アクティブなペインだけ。02 §4.1。M4-161a）
@@ -1337,59 +1337,6 @@ Public Class ExplorerForm
         Return hasFile
     End Function
 
-    ''' <summary>フォーカスのある項目の名前（なければ Nothing）。</summary>
-    Private Function FocusedEntryName(pane As ExplorerPane) As String
-        ' 検索結果の行は、表示中のフォルダの項目ではない
-        If pane.IsShowingResults Then Return Nothing
-        Dim focusedItem As ListViewItem = pane.List.FocusedItem
-        If focusedItem Is Nothing OrElse focusedItem.Index >= pane.Contents.Entries.Count Then Return Nothing
-        Return pane.Contents.Entries(focusedItem.Index).Name
-    End Function
-
-    ''' <summary>名前の項目を選び、フォーカスを置いて見える位置へ動かす（選んだら True）。ない（消えた）ときは何もしない。</summary>
-    Private Function SelectEntry(pane As ExplorerPane, name As String) As Boolean
-        If name Is Nothing OrElse pane.IsShowingResults Then Return False
-        For index As Integer = 0 To pane.Contents.Entries.Count - 1
-            If String.Equals(pane.Contents.Entries(index).Name, name, StringComparison.OrdinalIgnoreCase) Then
-                pane.List.SelectedIndices.Clear()
-                pane.List.SelectedIndices.Add(index)
-                pane.List.Items(index).Focused = True
-                pane.List.EnsureVisible(index)
-                Return True
-            End If
-        Next
-        Return False
-    End Function
-
-    ''' <summary>
-    ''' 名前の項目をすべて選び、一覧の並びで最初の項目にフォーカスを置いて見える位置へ動かす（すべて選んだら True。作ったショートカット。M4-113）。1 つでも
-    ''' 一覧になければ（まだ読み直しに出ていない）、何もせずに False（次の読み直しで選ぶ）。
-    ''' </summary>
-    Private Function SelectEntries(pane As ExplorerPane, names As IReadOnlyList(Of String)) As Boolean
-        If names Is Nothing OrElse names.Count = 0 OrElse pane.IsShowingResults Then Return False
-        If names.Count = 1 Then Return SelectEntry(pane, names(0))
-        Dim indexes As New List(Of Integer)()
-        For Each name As String In names
-            Dim found As Integer = -1
-            For index As Integer = 0 To pane.Contents.Entries.Count - 1
-                If String.Equals(pane.Contents.Entries(index).Name, name, StringComparison.OrdinalIgnoreCase) Then
-                    found = index
-                    Exit For
-                End If
-            Next
-            If found < 0 Then Return False
-            indexes.Add(found)
-        Next
-        pane.List.SelectedIndices.Clear()
-        For Each index As Integer In indexes
-            pane.List.SelectedIndices.Add(index)
-        Next
-        Dim first As Integer = indexes.Min()
-        pane.List.Items(first).Focused = True
-        pane.List.EnsureVisible(first)
-        Return True
-    End Function
-
     ''' <summary>
     ''' 表示中のフォルダの変更を監視する（02 §5.2、M1-22）。直下の項目の作成・削除・名前の変更・大きさ・更新日時・属性の変化で読み直す。
     ''' 監視を張るときはフォルダを開くので、UI スレッドの外で張る（切断した NAS で画面を止めない）。張れなかったら記録して、監視なしで続ける。
@@ -1596,45 +1543,6 @@ Public Class ExplorerForm
         ' 利用者の移動で読み込み中なら読み直さない（移動を取り消さないため。移動した先は新しく読まれる）
         If pane.LoadCancellation IsNot Nothing OrElse String.IsNullOrEmpty(pane.Contents.Path) Then Return
         LoadFolder(pane, New FolderLoad(pane.Contents.Path) With {.Refresh = True, .Automatic = True})
-    End Sub
-
-    ''' <summary>読み直しの前の一覧の状態（選ばれていた項目の名前、フォーカスのある項目、一番上に見えていた項目）。</summary>
-    Private NotInheritable Class ListViewState
-        Friend ReadOnly Property SelectedNames As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
-        Friend Property FocusedName As String
-        Friend Property TopName As String
-    End Class
-
-    Private Function CaptureListViewState(pane As ExplorerPane) As ListViewState
-        Dim state As New ListViewState() With {.FocusedName = FocusedEntryName(pane)}
-        ' 検索結果の行は、表示中のフォルダの項目ではない
-        If pane.IsShowingResults Then Return state
-        For Each index As Integer In pane.List.SelectedIndices
-            If index < pane.Contents.Entries.Count Then state.SelectedNames.Add(pane.Contents.Entries(index).Name)
-        Next
-        Dim top As ListViewItem = If(pane.Contents.Entries.Count > 0, pane.List.TopItem, Nothing)
-        If top IsNot Nothing AndAlso top.Index < pane.Contents.Entries.Count Then state.TopName = pane.Contents.Entries(top.Index).Name
-        Return state
-    End Function
-
-    ''' <summary>読み直した一覧に、前の状態を戻す（消えた項目は飛ばす）。</summary>
-    Private Sub RestoreListViewState(pane As ExplorerPane, state As ListViewState)
-        If pane.IsShowingResults Then Return
-        Dim topIndex As Integer = -1
-        Dim focusedIndex As Integer = -1
-        pane.List.BeginUpdate()
-        Try
-            For index As Integer = 0 To pane.Contents.Entries.Count - 1
-                Dim name As String = pane.Contents.Entries(index).Name
-                If state.SelectedNames.Contains(name) Then pane.List.SelectedIndices.Add(index)
-                If String.Equals(name, state.FocusedName, StringComparison.OrdinalIgnoreCase) Then focusedIndex = index
-                If String.Equals(name, state.TopName, StringComparison.OrdinalIgnoreCase) Then topIndex = index
-            Next
-            If focusedIndex >= 0 Then pane.List.Items(focusedIndex).Focused = True
-        Finally
-            pane.List.EndUpdate()
-        End Try
-        If topIndex >= 0 Then pane.List.TopItem = pane.List.Items(topIndex)
     End Sub
 
     ''' <summary>開けなかったことをステータスバーに出す。一覧と表示中のフォルダ（CurrentFolder）は前のままにする。</summary>
