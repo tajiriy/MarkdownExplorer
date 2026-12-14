@@ -58,15 +58,7 @@ Partial Public Class ExplorerForm
         paneTab.SavedSearch = New TabSearchState(query, _searchMode, SelectedScope, RegexButton.Checked, FullPathButton.Checked)
         ' ウィンドウの検索の進み（入力の待ち・検索・打ってすぐ Enter の待ち・索引と本文索引の待ち・作っている候補）とアドレスの入力をやめる（出している結果の
         ' 抜粋は続ける。フォルダの読み込みはやめない）
-        SearchDelayTimer.Stop()
-        If _searchRunner IsNot Nothing Then _searchRunner.Cancel()
-        _fullTextRunner.Cancel()
-        CancelZipSearch()
-        _searchPending = False
-        _searchWaitingForIndex = False
-        _searchWaitingForFullText = False
-        _openWhenReady = False
-        _candidatesVersion += 1
+        StopSearchProgress(pane, keepSnippets:=True)
         EndAddressEdit(pane)
         CancelClickRename()
         ' 離れたペインで待っていた利用者の移動（アドレスの確かめ・ショートカットの先など）は、古い結果で移らない。3 秒の決まりの利用も数えない

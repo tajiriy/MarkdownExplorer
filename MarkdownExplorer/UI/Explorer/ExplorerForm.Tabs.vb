@@ -221,13 +221,7 @@ Partial Public Class ExplorerForm
 
     ''' <summary>今のタブで進んでいる処理を取り消す（版の番号を進め、待ちをやめる）。</summary>
     Private Sub CancelTabWork()
-        SearchDelayTimer.Stop()
-        CancelSearches(ActivePane)
-        _searchPending = False
-        _searchWaitingForIndex = False
-        _searchWaitingForFullText = False
-        _openWhenReady = False
-        _candidatesVersion += 1
+        StopSearchProgress(ActivePane)
         ' タブを替えるので、すべてのペインの移動と読み込みをやめ、前のタブの表示の知らせと見出しの印を捨てる（M4-172）
         For Each pane As ExplorerPane In _panes
             BumpNavigation(pane)

@@ -1043,14 +1043,8 @@ Partial Public Class ExplorerForm
         Dim active As Boolean = pane Is ActivePane
         Dim validScope As Boolean = view.ScopeIndex >= 0 AndAlso view.ScopeIndex < ScopeComboBox.Items.Count
         If active Then
-            SearchDelayTimer.Stop()
-            CancelSearches(pane)
-            _searchPending = False
-            _searchWaitingForIndex = False
-            _searchWaitingForFullText = False
-            _openWhenReady = False
-            ' 作っている途中の候補は出さない
-            _candidatesVersion += 1
+            ' 作っている途中の候補も出さない
+            StopSearchProgress(pane)
             _suppressSearch = True
             Try
                 SearchBox.Text = view.Query

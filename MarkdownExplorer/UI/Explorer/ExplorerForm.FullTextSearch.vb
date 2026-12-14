@@ -121,6 +121,24 @@ Partial Public Class ExplorerForm
         CancelSnippets(pane)
     End Sub
 
+    ''' <summary>
+    ''' ウィンドウの検索の進み（入力の待ち・名前検索・本文検索・zip の中の検索・打ってすぐ Enter の待ち・索引と本文索引の待ち・作っている候補）を
+    ''' まとめて取り消す（タブの切り替え・アクティブなペインの切り替え・履歴の検索結果の出し直し）。keepSnippets なら、抜粋の作成は続ける（アクティブな
+    ''' ペインを替えるとき。抜粋は見えているペインの分を作り続ける。04 §3）。
+    ''' </summary>
+    Private Sub StopSearchProgress(pane As ExplorerPane, Optional keepSnippets As Boolean = False)
+        SearchDelayTimer.Stop()
+        If _searchRunner IsNot Nothing Then _searchRunner.Cancel()
+        _fullTextRunner.Cancel()
+        CancelZipSearch()
+        If Not keepSnippets Then CancelSnippets(pane)
+        _searchPending = False
+        _searchWaitingForIndex = False
+        _searchWaitingForFullText = False
+        _openWhenReady = False
+        _candidatesVersion += 1
+    End Sub
+
     ''' <summary>抜粋の作成をやめる（一覧の行が替わる）。</summary>
     Private Sub CancelSnippets(pane As ExplorerPane)
         pane.SnippetWanted.Clear()
