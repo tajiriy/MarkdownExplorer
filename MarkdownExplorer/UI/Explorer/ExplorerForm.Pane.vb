@@ -89,6 +89,9 @@ Partial Public Class ExplorerForm
         ''' <summary>読み込み中の移動の取り消し（読み込んでいなければ Nothing）。</summary>
         Friend LoadCancellation As CancellationTokenSource
 
+        ''' <summary>読み込み中のものが、表示中のフォルダの読み直し（F5・監視・ファイル操作の後など）か（利用者の移動でない。M4-217）。</summary>
+        Friend LoadIsRefresh As Boolean
+
         ' PendingHistoryIndex は、戻る／進むで読み込んでいる先の位置（続けて押したときに、その先から数えるため。読み込んでいなければ -1。履歴はタブのペインごとの状態〔PaneTab〕が持つ）
         Friend PendingHistoryIndex As Integer = -1
 
@@ -97,6 +100,9 @@ Partial Public Class ExplorerForm
 
         ' 表示中のフォルダの変更の監視（M1-22）。WatchedPath は監視しているフォルダ（張れなかったら Nothing）
         Friend FolderWatcher As IO.FileSystemWatcher
+
+        ''' <summary>表示中のフォルダ自身の名前の変更を受ける、親の監視（張らなかった・張れなかったら Nothing。02 §5.2。M4-217）。</summary>
+        Friend FolderNameWatcher As IO.FileSystemWatcher
 
         Friend WatchedPath As String
 

@@ -3,6 +3,7 @@ Imports MarkdownExplorer.Core.Logging
 
 ' エクスプローラウィンドウの、表示中のフォルダの変更の監視（02 §5.2。M1-22）: ペインごとに張り（今のタブの見えているペインだけ。M4-172）、知らせは
 ' スレッドプールで受けて UI スレッドで読み直しを予約し、タイマーで 1 回にまとめて読み直す。表示中のフォルダが消えたら、残っている上のフォルダへ移る。
+' 表示中のフォルダの名前がほかのアプリで変わったら、新しい名前の場所へ移る（親にも、そのフォルダの名前の変化だけを見る監視を張る。M4-217）。
 ' zip を表示しているときは、zip のあるフォルダに張り、その zip の変化だけで読み直す（02 §5.6。M4-106）。張る範囲と知らせの絞り込みは Core の
 ' FolderWatchScope。M4-208 で ExplorerForm.vb から移した。XML コメントは ExplorerForm.vb の側にだけ書く（部分クラスでは 1 つだけ）。
 Partial Public Class ExplorerForm
@@ -22,8 +23,11 @@ Partial Public Class ExplorerForm
         pane.WatchedPath = path
         pane.WatchedIsZip = isZip
         Dim watcher As IO.FileSystemWatcher = Nothing
+        Dim nameWatcher As IO.FileSystemWatcher = Nothing
         Try
-            watcher = Await Task.Run(Function() CreateWatcher(pane, path, isZip))
+            Dim created As Tuple(Of IO.FileSystemWatcher, IO.FileSystemWatcher) = Await Task.Run(Function() CreateWatchers(pane, path, isZip))
+            watcher = created.Item1
+            nameWatcher = created.Item2
         Catch ex As Exception
             ' 想定内（長すぎるパス・切断・アクセス拒否・監視に対応しないファイルシステム）は Warning、それ以外は Error で記録する。
             ' どちらでも一覧は表示できているので、監視なしで続ける（監視は付随の機能なので、アプリは止めない）
@@ -40,16 +44,19 @@ Partial Public Class ExplorerForm
         ' 張っている間に別のフォルダへ移った・ウィンドウを閉じたら捨てる
         If IsDisposed OrElse Not String.Equals(path, pane.WatchedPath, StringComparison.OrdinalIgnoreCase) OrElse isZip <> pane.WatchedIsZip OrElse pane.FolderWatcher IsNot Nothing Then
             watcher.Dispose()
+            If nameWatcher IsNot Nothing Then nameWatcher.Dispose()
             Return
         End If
         ' 張っている間に、その場所かその祖先の名前を変え始めた・移し始めた・消し始めた（終えたら張り直す。M4-159）
         If IsRelocating(path) Then
             watcher.Dispose()
+            If nameWatcher IsNot Nothing Then nameWatcher.Dispose()
             pane.WatchedPath = Nothing
             pane.WatchedIsZip = False
             Return
         End If
         pane.FolderWatcher = watcher
+        pane.FolderNameWatcher = nameWatcher
         SetWatchNotice(pane, Nothing)
     End Sub
 
@@ -61,9 +68,9 @@ Partial Public Class ExplorerForm
 
     ''' <summary>
     ''' 監視を作って有効にする（フォルダを開く。UI スレッドから呼ばない）。イベントはスレッドプールで起きる。isZip なら、path（zip ファイル）のあるフォルダに張り、
-    ''' その zip の知らせだけを受ける。
+    ''' その zip の知らせだけを受ける。フォルダなら、親にもそのフォルダの名前の変化だけを見る監視を張る（2 つ目。張らない・張れなければ Nothing。M4-217）。
     ''' </summary>
-    Private Function CreateWatcher(pane As ExplorerPane, path As String, isZip As Boolean) As IO.FileSystemWatcher
+    Private Function CreateWatchers(pane As ExplorerPane, path As String, isZip As Boolean) As Tuple(Of IO.FileSystemWatcher, IO.FileSystemWatcher)
         Dim folder As String = If(isZip, FolderPath.GetParent(path), path)
         If folder Is Nothing Then Throw New ArgumentException("監視するフォルダがない: " & path)
         ' 長いパスのフォルダは、いちばん近い短い祖先に配下ごと張り、このフォルダに関わる知らせだけを受ける（FileSystemWatcher が長いパスに張れないため。04 §4.4）
@@ -81,6 +88,12 @@ Partial Public Class ExplorerForm
                     If Not scope.Touches(e.ChangeType, e.FullPath, oldPath) Then Return
                     ' zip のあるフォルダのほかの項目の変化では、読み直さない
                     If isZip AndAlso Not FolderWatchScope.TouchesFile(path, e.FullPath, oldPath) Then Return
+                    ' 祖先に配下ごと張っているときは、フォルダ自身・その上の名前の変更もこの監視に来る
+                    Dim renamedTo As String = If(isZip, Nothing, scope.RenamedTo(e.ChangeType, e.FullPath, oldPath))
+                    If renamedTo IsNot Nothing Then
+                        PostToUi(Sub() FollowWatchedFolderRename(pane, sender, path, renamedTo))
+                        Return
+                    End If
                     FolderWatcher_Changed(pane, sender, e)
                 End Sub
             AddHandler watcher.Created, handler
@@ -89,18 +102,73 @@ Partial Public Class ExplorerForm
             AddHandler watcher.Renamed, Sub(sender, e) handler(sender, e)
             AddHandler watcher.Error, AddressOf FolderWatcher_Error
             watcher.EnableRaisingEvents = True
-            Return watcher
         Catch
             watcher.Dispose()
             Throw
         End Try
+        Return Tuple.Create(watcher, If(isZip, Nothing, CreateNameWatcher(pane, path, scope)))
     End Function
+
+    ''' <summary>
+    ''' フォルダ path 自身の名前の変更を受ける監視を、親に張る（名前の変化だけを、そのフォルダの名前で絞って見る。02 §5.2。M4-217）。張らない（祖先に配下ごと
+    ''' 張っている・ドライブの直下か共有）・張れない（親を読めないなど）なら Nothing（名前の変更を追わないだけで、ほかは今までどおり）。UI スレッドから呼ばない。
+    ''' </summary>
+    Private Function CreateNameWatcher(pane As ExplorerPane, path As String, scope As FolderWatchScope) As IO.FileSystemWatcher
+        Dim parent As String = scope.NameWatchPath
+        If parent Is Nothing Then Return Nothing
+        Dim watcher As IO.FileSystemWatcher = Nothing
+        Try
+            watcher = New IO.FileSystemWatcher(parent) With {
+                .IncludeSubdirectories = False,
+                .NotifyFilter = IO.NotifyFilters.DirectoryName,
+                .Filter = FolderPath.GetName(scope.Folder),
+                .InternalBufferSize = 8 * 1024}
+            ' 名前の変更は、前か後の名前が絞りに合えば来る
+            AddHandler watcher.Renamed,
+                Sub(sender, e)
+                    Dim renamedTo As String = scope.RenamedTo(e.ChangeType, e.FullPath, e.OldFullPath)
+                    If renamedTo IsNot Nothing Then PostToUi(Sub() FollowWatchedFolderRename(pane, sender, path, renamedTo))
+                End Sub
+            ' 続けられなくなっても張り直さない（名前の変更を追わないだけで、一覧の監視と読み直しは今までどおり）
+            AddHandler watcher.Error, Sub(sender, e) AppServices.Log.Write(LogLevel.Warning, "表示中のフォルダの名前の変更の監視でエラー（張り直さない）: " & path, e.GetException())
+            watcher.EnableRaisingEvents = True
+            Return watcher
+        Catch ex As Exception
+            ' 付随の監視なので、張れなくても一覧の監視は続ける（呼び出し元の 1 つ目の監視を残さないよう、ここで受ける）。想定内（親を読めない・切断・対応しない
+            ' ファイルシステム）は Info、それ以外は Warning で記録する
+            If watcher IsNot Nothing Then watcher.Dispose()
+            Dim expected As Boolean = TypeOf ex Is ArgumentException OrElse TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException OrElse
+                                      TypeOf ex Is PlatformNotSupportedException
+            AppServices.Log.Write(If(expected, LogLevel.Info, LogLevel.Warning), "表示中のフォルダの名前の変更を監視できない（名前を変えられても追わない）: " & path, ex)
+            Return Nothing
+        End Try
+    End Function
+
+    ''' <summary>
+    ''' 表示中のフォルダ watched（かその上）の名前がほかのアプリで変わった（UI スレッド）。そのペインが今も watched を出していて、知らせが今の監視からなら、表示を新しい
+    ''' パス renamedTo へ移す（アプリの中で名前を変えたときと同じ。履歴の今の項目を差し替え、フォーカスのあった項目を選ぶ。02 §5.2。M4-217）。
+    ''' </summary>
+    Private Sub FollowWatchedFolderRename(pane As ExplorerPane, sender As Object, watched As String, renamedTo As String)
+        If IsDisposed OrElse (pane.FolderWatcher IsNot sender AndAlso pane.FolderNameWatcher IsNot sender) OrElse
+           Not String.Equals(pane.WatchedPath, watched, StringComparison.OrdinalIgnoreCase) OrElse Not VisiblePanes.Contains(pane) OrElse IsRelocating(watched) Then Return
+        ' 利用者がほかへ移り始めていたら、その移動を優先する（読み直しの途中なら、古い名前で読み直しても読めないので、移る先を読み直す）
+        If pane.LoadCancellation IsNot Nothing AndAlso Not pane.LoadIsRefresh Then Return
+        Dim current As String = PaneFolder(pane)
+        If String.IsNullOrEmpty(current) OrElse Not String.Equals(FolderPath.Normalize(current), FolderPath.Normalize(watched), StringComparison.OrdinalIgnoreCase) Then Return
+        ' 古いパスに張った監視は外す（移った先を読み終えたら張り直す）
+        StopWatching(pane)
+        FollowRelocatedFolder(pane, current, renamedTo)
+    End Sub
 
     ''' <summary>監視をやめる。予約した読み直し（タイマー）は止めない（張り直すときにも呼ぶため。Tick は表示中のフォルダを読み直す）。</summary>
     Private Sub StopWatching(pane As ExplorerPane)
         If pane.FolderWatcher IsNot Nothing Then
             pane.FolderWatcher.Dispose()
             pane.FolderWatcher = Nothing
+        End If
+        If pane.FolderNameWatcher IsNot Nothing Then
+            pane.FolderNameWatcher.Dispose()
+            pane.FolderNameWatcher = Nothing
         End If
         pane.WatchedPath = Nothing
         pane.WatchedIsZip = False

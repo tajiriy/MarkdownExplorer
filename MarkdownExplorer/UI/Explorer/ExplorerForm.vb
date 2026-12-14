@@ -357,6 +357,7 @@ Public Class ExplorerForm
         If pane.LoadCancellation IsNot Nothing Then pane.LoadCancellation.Cancel()
         Dim source As New CancellationTokenSource()
         pane.LoadCancellation = source
+        pane.LoadIsRefresh = request.Refresh
         Dim watch As Stopwatch = Stopwatch.StartNew()
         Dim showHidden As Boolean = AppServices.Settings.Explorer.ShowHidden
         ' 検索結果を出しているときに始めた移動（検索結果から開いた、戻る・サイドバーなど）か（終わったら検索結果をやめる。M1-85）
