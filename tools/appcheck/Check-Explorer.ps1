@@ -1878,7 +1878,7 @@ function Get-FileHashText([string]$Path) { return (Get-FileHash -LiteralPath $Pa
 function Invoke-Pane95TreeGroup {
     # 表示中のフォルダまでツリーを開く（P95-10）。確認用のフォルダは %TEMP%（隠しフォルダの AppData の下）にあり、隠しファイルを表示しないと、ツリーは
     # AppData の手前で止まる（02 §4.1。その名前がないところで止める）。ほかの確かめの件数を変えないよう、隠しファイルを表示する別の組にする（M4-216）
-    Invoke-Group -Name 'P95T' -Ids @('P95-10', 'P95-11') -Settings @{ Explorer = @{ ExpandTreeToCurrentFolder = $true; ShowHidden = $true } } -PhaseArguments @('<files>') -Phases @({
+    Invoke-Group -Name 'P95T' -Ids @('P95-10', 'P95-11', 'P95-12') -Settings @{ Explorer = @{ ExpandTreeToCurrentFolder = $true; ShowHidden = $true } } -PhaseArguments @('<files>') -Phases @({
         param($s, $ws)
         $files = $ws.FilesDir
         Set-PaneLayout $s '3 つ（左右）'
@@ -1924,6 +1924,21 @@ function Invoke-Pane95TreeGroup {
                 throw "開ききれないのに、ツリーで「$after」が選ばれたまま（前は「$before」）"
             }
             "前は「$before」→ 隠しファイルを出さずに a へ移ると、選択なし"
+        }
+        Invoke-Step -Session $s -Id 'P95-12' -Item '#91 の 4（M4-220）' -What '中にフォルダのないフォルダの下に、外でフォルダを作ってすぐ移ると、ツリーもそこまで開く' -Body {
+            # a には中にフォルダがない（ツリーの a には開閉の印がない）
+            Open-InPane $s 1 (Join-Path $files 'a')
+            [void](Wait-Until -TimeoutMs 6000 -Message 'ツリーで a が選ばれる' -Condition { (@(Get-TreeSelected $s) -join ',') -eq 'a' })
+            $made = Join-Path $files 'a\newone'
+            New-Item -ItemType Directory -Path $made | Out-Null
+            Open-Address -Session $s -Path $made
+            $ok = $true
+            try { [void](Wait-Until -TimeoutMs 6000 -Message 'ツリーで newone が選ばれる' -Condition { (@(Get-TreeSelected $s) -join ',') -eq 'newone' }) } catch { $ok = $false }
+            if (-not $ok) {
+                [void](Save-Shot -Name 'tree-newone')
+                throw "ツリーが newone まで開かない（選ばれた項目「$((@(Get-TreeSelected $s)) -join '、')」）"
+            }
+            'a を選んだ後、外で a\newone を作って移ると、ツリーで newone が選ばれる'
         }
     })
 }

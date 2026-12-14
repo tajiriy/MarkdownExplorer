@@ -438,7 +438,12 @@ Partial Public Class ExplorerForm
             If name Is Nothing Then Return Nothing
             ' 開く（畳んでいれば、開いたときと同じく読む）。読んでいる途中なら、読み終えるまで待つ
             Dim opened As Boolean = Not node.IsExpanded
-            If opened Then node.Expand()
+            If opened Then
+                ' 開閉の印のない項目（読んだときにサブフォルダがなかった）は Expand しても開かない。作ったばかりの子へ移ったのかもしれないので、仮の行を
+                ' 置いて開き、読ませる（閉じたフォルダの中の変化は見張らないので、印は付かない。M4-220）
+                SetFolderExpandable(node, expandable:=True)
+                node.Expand()
+            End If
             If Not Await WaitSidebarFolderRead(node, version) Then Return Nothing
             Dim child As TreeNode = FindSidebarChild(node, name)
             If child Is Nothing AndAlso Not opened Then
