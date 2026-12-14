@@ -83,6 +83,12 @@ Partial Public Class ExplorerForm
         ''' <summary>変更の監視の知らせを受け、読み直しを待っている（<see cref="WatchRefreshTimer"/> の Tick で読み直す。M4-172）。</summary>
         Friend RefreshPending As Boolean
 
+        ''' <summary>
+        ''' ほかのアプリで表示中のフォルダ（かその上）の名前が変わり、追うのを待っているもの（名前の編集中・右クリックメニューの間・利用者の移動の途中に来た。
+        ''' <see cref="WatchRefreshTimer"/> の Tick で追う。なければ Nothing。02 §5.2。M4-219）。
+        ''' </summary>
+        Friend PendingRename As WatchedFolderRename
+
         ''' <summary>表示中の場所を監視できないときの知らせ（アクティブなペインのものをステータスバーに出す。M4-172）。</summary>
         Friend WatchNotice As String
 

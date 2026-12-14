@@ -1878,7 +1878,7 @@ function Get-FileHashText([string]$Path) { return (Get-FileHash -LiteralPath $Pa
 function Invoke-Pane95TreeGroup {
     # 表示中のフォルダまでツリーを開く（P95-10）。確認用のフォルダは %TEMP%（隠しフォルダの AppData の下）にあり、隠しファイルを表示しないと、ツリーは
     # AppData の手前で止まる（02 §4.1。その名前がないところで止める）。ほかの確かめの件数を変えないよう、隠しファイルを表示する別の組にする（M4-216）
-    Invoke-Group -Name 'P95T' -Ids @('P95-10') -Settings @{ Explorer = @{ ExpandTreeToCurrentFolder = $true; ShowHidden = $true } } -PhaseArguments @('<files>') -Phases @({
+    Invoke-Group -Name 'P95T' -Ids @('P95-10', 'P95-11') -Settings @{ Explorer = @{ ExpandTreeToCurrentFolder = $true; ShowHidden = $true } } -PhaseArguments @('<files>') -Phases @({
         param($s, $ws)
         $files = $ws.FilesDir
         Set-PaneLayout $s '3 つ（左右）'
@@ -1904,6 +1904,26 @@ function Invoke-Pane95TreeGroup {
                 }
             }
             $seen -join '。'
+        }
+        Invoke-Step -Session $s -Id 'P95-11' -Item '07 §1 の 438（M4-219）' -What '表示中のフォルダまで開ききれない（隠しフォルダを出していない）ときは、ツリーの選択を外す（本物のキー）' -Body {
+            # 隠しファイルを出さないと、確認用のフォルダの上の AppData がツリーに出ないので、開くのは途中で止まる
+            $before = @(Get-TreeSelected $s) -join '、'
+            if (-not $before) { throw 'ツリーで何も選ばれていない（P95-10 の後のはず）' }
+            Use-RealInput -Session $s
+            Send-Keys -Session $s -Keys 'Ctrl+H'
+            Start-Sleep -Milliseconds 1500
+            Open-InPane $s 1 (Join-Path $files 'a')
+            $cleared = $true
+            try { [void](Wait-Until -TimeoutMs 6000 -Message 'ツリーの選択が外れる' -Condition { @(Get-TreeSelected $s).Count -eq 0 }) } catch { $cleared = $false }
+            $after = @(Get-TreeSelected $s) -join '、'
+            # 隠しファイルの表示を戻す（設定は確認用の保存先のもの）
+            Set-AppForeground -Session $s
+            Send-Keys -Session $s -Keys 'Ctrl+H'
+            if (-not $cleared) {
+                [void](Save-Shot -Name 'tree-stopped')
+                throw "開ききれないのに、ツリーで「$after」が選ばれたまま（前は「$before」）"
+            }
+            "前は「$before」→ 隠しファイルを出さずに a へ移ると、選択なし"
         }
     })
 }
@@ -2091,7 +2111,7 @@ function Invoke-Pane97Group {
 #region 確かめ: 外からの変更・ドロップの強調・拡大率（07 §3 の #94 の 7・8・9）
 
 function Invoke-Misc94Group {
-    Invoke-Group -Name 'M94' -Ids @('DROP-01', 'WATCH-01', 'WATCH-02', 'WATCH-03', 'DPI-01') -Phases @({
+    Invoke-Group -Name 'M94' -Ids @('DROP-01', 'WATCH-01', 'WATCH-02', 'WATCH-03', 'WATCH-04', 'WATCH-05', 'WATCH-06', 'DPI-01') -Phases @({
         param($s, $ws)
         $files = $ws.FilesDir
         Invoke-Step -Session $s -Id 'DROP-01' -Item '#94 の 7' -What '一覧の上へドラッグすると、入る先のフォルダの行が強調される（本物のマウス。落とさずに Esc でやめる）' -Body {
@@ -2173,6 +2193,61 @@ function Invoke-Misc94Group {
             }
             [void](Wait-Until -TimeoutMs 10000 -Message 'パンくずが nest2 > deep2' -Condition { $c = @(Get-CrumbNames $s); $c.Count -ge 2 -and $c[-1] -eq 'deep2' -and $c[-2] -eq 'nest2' })
             "nest → nest2 → パンくず …nest2 > deep2"
+        }
+        Invoke-Step -Session $s -Id 'WATCH-04' -Item '07 §1 の 437（M4-219）' -What '一覧で名前を編集している間に表示中のフォルダの名前を外で変えると、編集を終えてから新しい名前の場所へ移る' -Body {
+            # 右クリックのメニュー（OS のメニュー）を出している間は、シェルがフォルダを開いていて Windows が名前の変更を断るので、名前の編集で確かめる
+            # （WATCH-03 で Windows が断らなかったときは nest2 の下にある）
+            $parent = if (Test-Path -LiteralPath (Join-Path $files 'nest2')) { Join-Path $files 'nest2' } else { Join-Path $files 'nest' }
+            $shown = Join-Path $parent 'deep2'
+            if (-not (Get-Title $s).StartsWith('deep2 - ')) { Open-Address -Session $s -Path $shown }
+            $list = Get-List $s 1
+            [void](Wait-ListNames -List $list -Expected @('deep-note.md'))
+            Select-Row -Session $s -List $list -Name 'deep-note.md'
+            Send-PostedKey -Handle $list -Key F2
+            $edit = Wait-Until -Message '名前の欄' -Condition { @(Find-ChildWindow -Parent ([IntPtr]$list) -Class 'Edit' -VisibleOnly) | Select-Object -First 1 }
+            try {
+                [IO.Directory]::Move($shown, (Join-Path $parent 'deep3'))
+                Start-Sleep -Milliseconds 1500
+                $during = Get-Title $s
+                $editing = [MdxAppCheck.Win32]::IsWindowVisible([IntPtr]$edit.Handle)
+            } finally {
+                if ([MdxAppCheck.Win32]::IsWindowVisible([IntPtr]$edit.Handle)) { Send-PostedKey -Handle $edit.Handle -Key Esc }
+            }
+            Assert-True $editing '名前の編集が先に終わった（編集の間に追わないことを確かめられない）'
+            Assert-True ($during.StartsWith('deep2 - ')) "名前の編集の間に移った（題「$during」）"
+            [void](Wait-Until -TimeoutMs 8000 -Message '編集をやめた後に題が deep3' -Condition { (Get-Title $s).StartsWith('deep3 - ') })
+            [void](Wait-ListNames -List (Get-List $s 1) -Expected @('deep-note.md'))
+            Assert-True (Test-Path -LiteralPath (Join-Path $parent 'deep3\deep-note.md')) 'やめたはずの名前の変更で deep-note.md の名前が変わった'
+            "編集の間は題「$during」のまま → Esc でやめると「$(Get-Title $s)」"
+        }
+        Invoke-Step -Session $s -Id 'WATCH-05' -Item '07 §1 の 437（M4-219）' -What '表示中のフォルダを外でほかのフォルダへ移すと、消えたときと同じく残っている上のフォルダへ移る' -Body {
+            $parent = if (Test-Path -LiteralPath (Join-Path $files 'nest2')) { Join-Path $files 'nest2' } else { Join-Path $files 'nest' }
+            $shown = Join-Path $parent 'deep3'
+            if (-not (Get-Title $s).StartsWith('deep3 - ')) { Open-Address -Session $s -Path $shown }
+            Start-Sleep -Milliseconds 500
+            $away = Join-Path $files 'moved-away'
+            New-Item -ItemType Directory -Path $away | Out-Null
+            [IO.Directory]::Move($shown, (Join-Path $away 'deep3'))
+            $parentName = Split-Path -Leaf $parent
+            [void](Wait-Until -TimeoutMs 10000 -Message "上のフォルダ（$parentName）へ移る" -Condition { (Get-Title $s).StartsWith($parentName + ' - ') })
+            "$parentName\deep3 → moved-away\deep3 → 題「$(Get-Title $s)」"
+        }
+        Invoke-Step -Session $s -Id 'WATCH-06' -Item '07 §1 の 437（M4-219）' -What 'zip の中を出している間に、zip のあるフォルダの名前を外で変えると、新しい場所の同じ zip の中へ移る' -Body {
+            $dir = Join-Path $files 'zipdir'
+            New-Item -ItemType Directory -Path $dir | Out-Null
+            Copy-Item -LiteralPath (Join-Path $files 'arch.zip') -Destination $dir
+            Open-Address -Session $s -Path (Join-Path $dir 'arch.zip\docs')
+            [void](Wait-ListNames -List (Get-List $s 1) -Expected @('zip-guide.md', 'zip-readme.md'))
+            Start-Sleep -Milliseconds 500
+            try {
+                [IO.Directory]::Move($dir, (Join-Path $files 'zipdir2'))
+            } catch {
+                throw "zip を出している間に、zip のあるフォルダの名前を変えられなかった（$($_.Exception.InnerException.Message)）"
+            }
+            [void](Wait-Until -TimeoutMs 10000 -Message 'パンくずが zipdir2 > arch.zip > docs' -Condition { $c = @(Get-CrumbNames $s); $c.Count -ge 3 -and (($c | Select-Object -Last 3) -join '|') -eq 'zipdir2|arch.zip|docs' })
+            [void](Wait-ListNames -List (Get-List $s 1) -Expected @('zip-guide.md', 'zip-readme.md'))
+            $crumbs = @(Get-CrumbNames $s)
+            "zipdir → zipdir2 → パンくず …$(($crumbs | Select-Object -Last 3) -join ' > ')、一覧 $((Get-ItemNames (Get-List $s 1)) -join '、')"
         }
         Invoke-Step -Session $s -Id 'DPI-01' -Item '#94 の 8' -What '拡大率の違うモニターへ移したときの列の幅と分割の位置' -Body {
             Skip-Step '拡大率の違うモニターが要る（この PC の画面の構成に依る）。利用者に頼む'

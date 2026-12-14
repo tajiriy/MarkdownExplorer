@@ -3,8 +3,9 @@ Imports MarkdownExplorer.Core.Logging
 
 ' エクスプローラウィンドウの、表示中のフォルダの変更の監視（02 §5.2。M1-22）: ペインごとに張り（今のタブの見えているペインだけ。M4-172）、知らせは
 ' スレッドプールで受けて UI スレッドで読み直しを予約し、タイマーで 1 回にまとめて読み直す。表示中のフォルダが消えたら、残っている上のフォルダへ移る。
-' 表示中のフォルダの名前がほかのアプリで変わったら、新しい名前の場所へ移る（親にも、そのフォルダの名前の変化だけを見る監視を張る。M4-217）。
-' zip を表示しているときは、zip のあるフォルダに張り、その zip の変化だけで読み直す（02 §5.6。M4-106）。張る範囲と知らせの絞り込みは Core の
+' 表示中のフォルダの名前がほかのアプリで変わったら、新しい名前の場所へ移る（親にも、そのフォルダの名前の変化だけを見る監視を張る。M4-217。名前の編集中・
+' メニューの間・利用者の移動の途中なら、終えてから追う。ほかのフォルダへ移されたら、消えたときと同じ。M4-219）。zip を表示しているときは、zip のある
+' フォルダに張り、その zip の変化だけで読み直す（02 §5.6。M4-106。zip のあるフォルダの名前の変更は、フォルダと同じく追う。M4-219）。張る範囲と知らせの絞り込みは Core の
 ' FolderWatchScope。M4-208 で ExplorerForm.vb から移した。XML コメントは ExplorerForm.vb の側にだけ書く（部分クラスでは 1 つだけ）。
 Partial Public Class ExplorerForm
 
@@ -68,7 +69,8 @@ Partial Public Class ExplorerForm
 
     ''' <summary>
     ''' 監視を作って有効にする（フォルダを開く。UI スレッドから呼ばない）。イベントはスレッドプールで起きる。isZip なら、path（zip ファイル）のあるフォルダに張り、
-    ''' その zip の知らせだけを受ける。フォルダなら、親にもそのフォルダの名前の変化だけを見る監視を張る（2 つ目。張らない・張れなければ Nothing。M4-217）。
+    ''' その zip の知らせだけを受ける。親にも、そのフォルダ（zip なら zip のあるフォルダ）の名前の変化だけを見る監視を張る（2 つ目。張らない・張れなければ Nothing。
+    ''' M4-217・M4-219）。
     ''' </summary>
     Private Function CreateWatchers(pane As ExplorerPane, path As String, isZip As Boolean) As Tuple(Of IO.FileSystemWatcher, IO.FileSystemWatcher)
         Dim folder As String = If(isZip, FolderPath.GetParent(path), path)
@@ -86,14 +88,14 @@ Partial Public Class ExplorerForm
                     Dim renamed As IO.RenamedEventArgs = TryCast(e, IO.RenamedEventArgs)
                     Dim oldPath As String = If(renamed Is Nothing, Nothing, renamed.OldFullPath)
                     If Not scope.Touches(e.ChangeType, e.FullPath, oldPath) Then Return
-                    ' zip のあるフォルダのほかの項目の変化では、読み直さない
-                    If isZip AndAlso Not FolderWatchScope.TouchesFile(path, e.FullPath, oldPath) Then Return
-                    ' 祖先に配下ごと張っているときは、フォルダ自身・その上の名前の変更もこの監視に来る
-                    Dim renamedTo As String = If(isZip, Nothing, scope.RenamedTo(e.ChangeType, e.FullPath, oldPath))
+                    ' 祖先に配下ごと張っているときは、フォルダ（zip を出しているなら zip のあるフォルダ。M4-219）自身・その上の名前の変更もこの監視に来る
+                    Dim renamedTo As String = scope.RenamedTo(e.ChangeType, e.FullPath, oldPath)
                     If renamedTo IsNot Nothing Then
-                        PostToUi(Sub() FollowWatchedFolderRename(pane, sender, path, renamedTo))
+                        PostToUi(Sub() FollowWatchedFolderRename(pane, sender, New WatchedFolderRename(path, scope.Folder, renamedTo)))
                         Return
                     End If
+                    ' zip のあるフォルダのほかの項目の変化では、読み直さない
+                    If isZip AndAlso Not FolderWatchScope.TouchesFile(path, e.FullPath, oldPath) Then Return
                     FolderWatcher_Changed(pane, sender, e)
                 End Sub
             AddHandler watcher.Created, handler
@@ -106,12 +108,13 @@ Partial Public Class ExplorerForm
             watcher.Dispose()
             Throw
         End Try
-        Return Tuple.Create(watcher, If(isZip, Nothing, CreateNameWatcher(pane, path, scope)))
+        Return Tuple.Create(watcher, CreateNameWatcher(pane, path, scope))
     End Function
 
     ''' <summary>
-    ''' フォルダ path 自身の名前の変更を受ける監視を、親に張る（名前の変化だけを、そのフォルダの名前で絞って見る。02 §5.2。M4-217）。張らない（祖先に配下ごと
-    ''' 張っている・ドライブの直下か共有）・張れない（親を読めないなど）なら Nothing（名前の変更を追わないだけで、ほかは今までどおり）。UI スレッドから呼ばない。
+    ''' 監視のフォルダ（scope.Folder。path のフォルダか、zip のあるフォルダ）自身の名前の変更・削除を受ける監視を、親に張る（名前の変化だけを、そのフォルダの
+    ''' 名前で絞って見る。02 §5.2。M4-217）。張らない（祖先に配下ごと張っている・フォルダがドライブの直下か共有のルート）・張れない（親を読めないなど）なら
+    ''' Nothing（名前の変更を追わないだけで、ほかは今までどおり）。UI スレッドから呼ばない。
     ''' </summary>
     Private Function CreateNameWatcher(pane As ExplorerPane, path As String, scope As FolderWatchScope) As IO.FileSystemWatcher
         Dim parent As String = scope.NameWatchPath
@@ -127,10 +130,13 @@ Partial Public Class ExplorerForm
             AddHandler watcher.Renamed,
                 Sub(sender, e)
                     Dim renamedTo As String = scope.RenamedTo(e.ChangeType, e.FullPath, e.OldFullPath)
-                    If renamedTo IsNot Nothing Then PostToUi(Sub() FollowWatchedFolderRename(pane, sender, path, renamedTo))
+                    If renamedTo IsNot Nothing Then PostToUi(Sub() FollowWatchedFolderRename(pane, sender, New WatchedFolderRename(path, scope.Folder, renamedTo)))
                 End Sub
-            ' 続けられなくなっても張り直さない（名前の変更を追わないだけで、一覧の監視と読み直しは今までどおり）
-            AddHandler watcher.Error, Sub(sender, e) AppServices.Log.Write(LogLevel.Warning, "表示中のフォルダの名前の変更の監視でエラー（張り直さない）: " & path, e.GetException())
+            ' ほかのフォルダへ移された（ディレクトリをまたぐ名前の変更は、元の親では削除として来る）・消された。読み直して、消えたときと同じく残っている上の
+            ' フォルダへ移る（移った先へは追わない。表示中のフォルダの監視は、移ったフォルダを見続けるので、それだけでは気づかない。M4-219）
+            AddHandler watcher.Deleted, Sub(sender, e) PostToUi(Sub() If pane.FolderNameWatcher Is sender Then ScheduleRefresh(pane, Nothing))
+            ' 続けられなくなったら、一覧の監視と同じく、張り直して読み直す（その間に名前が変わっていたら、消えたときと同じく上へ移る。M4-219）
+            AddHandler watcher.Error, AddressOf FolderWatcher_Error
             watcher.EnableRaisingEvents = True
             Return watcher
         Catch ex As Exception
@@ -145,20 +151,56 @@ Partial Public Class ExplorerForm
     End Function
 
     ''' <summary>
-    ''' 表示中のフォルダ watched（かその上）の名前がほかのアプリで変わった（UI スレッド）。そのペインが今も watched を出していて、知らせが今の監視からなら、表示を新しい
-    ''' パス renamedTo へ移す（アプリの中で名前を変えたときと同じ。履歴の今の項目を差し替え、フォーカスのあった項目を選ぶ。02 §5.2。M4-217）。
+    ''' ほかのアプリで変わった、表示中のフォルダ（かその上）の名前（M4-219）。Watched は知らせた監視の場所（ペインの <c>WatchedPath</c>。zip を出しているなら
+    ''' zip ファイル）、Folder はその監視のフォルダ（zip を出しているなら zip のあるフォルダ）、NewFolder は名前の変更の後の Folder のパス。
     ''' </summary>
-    Private Sub FollowWatchedFolderRename(pane As ExplorerPane, sender As Object, watched As String, renamedTo As String)
+    Friend NotInheritable Class WatchedFolderRename
+        Friend ReadOnly Watched As String
+        Friend ReadOnly Folder As String
+        Friend ReadOnly NewFolder As String
+
+        Friend Sub New(watched As String, folder As String, newFolder As String)
+            Me.Watched = watched
+            Me.Folder = folder
+            Me.NewFolder = newFolder
+        End Sub
+    End Class
+
+    ''' <summary>
+    ''' 表示中のフォルダ（かその上）の名前がほかのアプリで変わった（UI スレッド）。知らせが今の監視からなら、表示を新しいパスの同じ場所へ移す（アプリの中で
+    ''' 名前を変えたときと同じ。履歴の今の項目を差し替え、フォーカスのあった項目を選ぶ。02 §5.2。M4-217）。今は移れなければ、覚えて読み直しのタイマーで追う（M4-219）。
+    ''' </summary>
+    Private Sub FollowWatchedFolderRename(pane As ExplorerPane, sender As Object, rename As WatchedFolderRename)
         If IsDisposed OrElse (pane.FolderWatcher IsNot sender AndAlso pane.FolderNameWatcher IsNot sender) OrElse
-           Not String.Equals(pane.WatchedPath, watched, StringComparison.OrdinalIgnoreCase) OrElse Not VisiblePanes.Contains(pane) OrElse IsRelocating(watched) Then Return
-        ' 利用者がほかへ移り始めていたら、その移動を優先する（読み直しの途中なら、古い名前で読み直しても読めないので、移る先を読み直す）
-        If pane.LoadCancellation IsNot Nothing AndAlso Not pane.LoadIsRefresh Then Return
+           Not String.Equals(pane.WatchedPath, rename.Watched, StringComparison.OrdinalIgnoreCase) Then Return
+        If TryFollowFolderRename(pane, rename) Then Return
+        pane.PendingRename = rename
+        If Not WatchRefreshTimer.Enabled Then WatchRefreshTimer.Start()
+    End Sub
+
+    ''' <summary>
+    ''' ペイン pane が今も rename の監視の場所を出していれば、表示を新しいパスの同じ場所へ移す。済んだか、もう要らない（ほかへ移った・見えない・アプリの中で
+    ''' 変えている）なら True、今は移れない（一覧の上で名前を編集している・右クリックメニューを出している・利用者がほかへ移っている途中）なら False（後で呼び直す。
+    ''' 02 §5.2。M4-219）。
+    ''' </summary>
+    Private Function TryFollowFolderRename(pane As ExplorerPane, rename As WatchedFolderRename) As Boolean
+        ' 名前の編集中・メニューの間は、読み直しと同じく終えてから（一覧を入れ替えると、編集が消える・メニューの項目が古いパスに効く。M3-16・M3-24）
+        If IsRenaming() OrElse _showingContextMenu Then Return False
+        ' 利用者がほかへ移り始めていたら、その移動を待つ（移れたら監視が張り替わるので捨て、読めずに前の表示が残ったら追う）。読み直しの途中なら、古い名前で
+        ' 読み直しても読めないので、移る先を読み直す
+        If pane.LoadCancellation IsNot Nothing AndAlso Not pane.LoadIsRefresh Then Return False
+        If IsDisposed OrElse Not VisiblePanes.Contains(pane) OrElse IsRelocating(rename.Folder) OrElse
+           Not String.Equals(pane.WatchedPath, rename.Watched, StringComparison.OrdinalIgnoreCase) Then Return True
         Dim current As String = PaneFolder(pane)
-        If String.IsNullOrEmpty(current) OrElse Not String.Equals(FolderPath.Normalize(current), FolderPath.Normalize(watched), StringComparison.OrdinalIgnoreCase) Then Return
+        If String.IsNullOrEmpty(current) OrElse Not FolderPath.IsSameOrUnder(current, rename.Folder) Then Return True
+        ' 移す先（zip の中なら、新しい場所の同じ zip の同じ場所）。求められなければ、監視を外さずにやめる
+        Dim destination As String = FolderPath.Relocate(current, rename.Folder, rename.NewFolder)
+        If destination Is Nothing Then Return True
         ' 古いパスに張った監視は外す（移った先を読み終えたら張り直す）
         StopWatching(pane)
-        FollowRelocatedFolder(pane, current, renamedTo)
-    End Sub
+        FollowRelocatedFolder(pane, current, destination)
+        Return True
+    End Function
 
     ''' <summary>監視をやめる。予約した読み直し（タイマー）は止めない（張り直すときにも呼ぶため。Tick は表示中のフォルダを読み直す）。</summary>
     Private Sub StopWatching(pane As ExplorerPane)
@@ -186,11 +228,12 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private Sub FolderWatcher_Error(sender As Object, e As IO.ErrorEventArgs)
         Dim watcher As IO.FileSystemWatcher = TryCast(sender, IO.FileSystemWatcher)
-        AppServices.Log.Write(LogLevel.Warning, "フォルダの変更の監視でエラー: " & If(watcher Is Nothing, "", watcher.Path), e.GetException())
+        ' 名前の監視（M4-219）は親に張り、そのフォルダの名前で絞っている（Filter）ので、どちらの監視か分かるように絞りも書く
+        AppServices.Log.Write(LogLevel.Warning, "フォルダの変更の監視でエラー: " & If(watcher Is Nothing, "", watcher.Path & If(watcher.Filter = "*.*" OrElse watcher.Filter = "", "", "（名前 " & watcher.Filter & " の監視）")), e.GetException())
         PostToUi(
             Sub()
-                ' 監視はペインごと。送り主の監視のペインを読み直す（古い監視なら捨てる。M4-172）
-                Dim pane As ExplorerPane = _panes.FirstOrDefault(Function(candidate) candidate.FolderWatcher Is sender)
+                ' 監視はペインごと。送り主の監視（親に張った名前の監視も。M4-219）のペインを読み直す（古い監視なら捨てる。M4-172）
+                Dim pane As ExplorerPane = _panes.FirstOrDefault(Function(candidate) candidate.FolderWatcher Is sender OrElse candidate.FolderNameWatcher Is sender)
                 If pane Is Nothing Then Return
                 Dim path As String = pane.WatchedPath
                 Dim isZip As Boolean = pane.WatchedIsZip
@@ -241,10 +284,21 @@ Partial Public Class ExplorerForm
             WatchRefreshTimer.Start()
             Return
         End If
+        ' 追うのを待っている名前の変更を、読み直しより先に追う（古い名前で読み直すと、消えたとして上へ移るため。まだ移れないペインは、読み直しも待つ。M4-219）
+        Dim waiting As Boolean = False
+        For Each pane As ExplorerPane In _panes
+            If pane.PendingRename Is Nothing Then Continue For
+            If TryFollowFolderRename(pane, pane.PendingRename) Then
+                pane.PendingRename = Nothing
+            Else
+                waiting = True
+            End If
+        Next
+        If waiting Then WatchRefreshTimer.Start()
         ' 印の付いたペインを読み直す（見えていないペインの印は捨てる。M4-172）
         Dim visible As List(Of ExplorerPane) = VisiblePanes.ToList()
         For Each pane As ExplorerPane In _panes
-            If Not pane.RefreshPending Then Continue For
+            If Not pane.RefreshPending OrElse pane.PendingRename IsNot Nothing Then Continue For
             pane.RefreshPending = False
             If Not visible.Contains(pane) Then Continue For
             RefreshPaneFromWatcher(pane)
