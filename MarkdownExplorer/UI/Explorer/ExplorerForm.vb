@@ -5,6 +5,7 @@ Imports MarkdownExplorer.Core.Logging
 Imports MarkdownExplorer.Core.QuickAccess
 Imports MarkdownExplorer.Core.Search
 Imports MarkdownExplorer.Core.Settings
+Imports MarkdownExplorer.Core.Tabs
 Imports MarkdownExplorer.Platform
 
 ''' <summary>
@@ -1415,26 +1416,6 @@ Public Class ExplorerForm
         pane.List.EnsureVisible(first)
         Return True
     End Function
-
-    ''' <summary>
-    ''' 履歴の 1 項目。フォルダと、そこを離れたときにフォーカスのあった項目の名前。検索結果・候補の表示の項目（M1-89）は、その表示（searchView）と、
-    ''' その表示を出していたときの表示中のフォルダ（path）。
-    ''' </summary>
-    Private NotInheritable Class HistoryEntry
-
-        Friend Sub New(path As String, focusedName As String, Optional searchView As SearchView = Nothing)
-            Me.Path = path
-            Me.FocusedName = focusedName
-            Me.SearchView = searchView
-        End Sub
-
-        Friend ReadOnly Property Path As String
-        Friend ReadOnly Property FocusedName As String
-
-        ''' <summary>検索結果・候補の表示（フォルダの項目なら Nothing）。</summary>
-        Friend ReadOnly Property SearchView As SearchView
-
-    End Class
 
     ''' <summary>
     ''' 表示中のフォルダの変更を監視する（02 §5.2、M1-22）。直下の項目の作成・削除・名前の変更・大きさ・更新日時・属性の変化で読み直す。

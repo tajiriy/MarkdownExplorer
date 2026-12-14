@@ -524,25 +524,6 @@ Partial Public Class ExplorerForm
         AddressBar
     End Enum
 
-    ''' <summary>後ろにあるタブの検索の条件（今のタブでは、検索バーのコントロールが持つ）。</summary>
-    Private NotInheritable Class TabSearchState
-
-        Friend Sub New(query As String, mode As SearchMode, scope As SearchScope, regex As Boolean, fullPath As Boolean)
-            Me.Query = query
-            Me.Mode = mode
-            Me.Scope = scope
-            Me.Regex = regex
-            Me.FullPath = fullPath
-        End Sub
-
-        Friend ReadOnly Property Query As String
-        Friend ReadOnly Property Mode As SearchMode
-        Friend ReadOnly Property Scope As SearchScope
-        Friend ReadOnly Property Regex As Boolean
-        Friend ReadOnly Property FullPath As Boolean
-
-    End Class
-
     ''' <summary>
     ''' エクスプローラのタブ 1 つの状態（02 §5.1）。ペインの並べ方、ペインごとの状態（<see cref="PaneTab"/>）の並びと、アクティブなペインの位置
     ''' （M4-165・M4-174）。

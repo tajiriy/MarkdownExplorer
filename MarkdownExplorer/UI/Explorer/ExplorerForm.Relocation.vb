@@ -1,5 +1,6 @@
 ﻿Imports MarkdownExplorer.Core.FileSystem
 Imports MarkdownExplorer.Core.Logging
+Imports MarkdownExplorer.Core.Tabs
 
 ' エクスプローラウィンドウの、表示中のフォルダかその祖先の名前を変える・移す・消すときの扱い（02 §4.1。M4-159）: その前に一覧とプレビューの変更の監視を
 ' 外し（見張っていると、Windows が祖先の名前の変更・移動・削除を断る）、終えたら表示を移す（名前を変えた・移したら新しいパスの同じ場所へ、消したら消した

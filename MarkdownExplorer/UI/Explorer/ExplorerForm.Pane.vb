@@ -3,6 +3,7 @@ Imports MarkdownExplorer.Core.Archives
 Imports MarkdownExplorer.Core.FileSystem
 Imports MarkdownExplorer.Core.FullText
 Imports MarkdownExplorer.Core.Search
+Imports MarkdownExplorer.Core.Tabs
 Imports MarkdownExplorer.Platform
 
 ' エクスプローラウィンドウのペイン（04 §3。M4-166）。XML コメントは ExplorerForm.vb の側にだけ書く（部分クラスでは 1 つだけ）。
