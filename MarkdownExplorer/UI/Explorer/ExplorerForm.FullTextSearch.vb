@@ -115,10 +115,15 @@ Partial Public Class ExplorerForm
 
     ''' <summary>名前検索・本文検索・zip の中の検索・抜粋の作成を取り消す（クエリを消した・別の表示へ移ったなど）。</summary>
     Private Sub CancelSearches(pane As ExplorerPane)
+        CancelSearchRunners()
+        CancelSnippets(pane)
+    End Sub
+
+    ''' <summary>名前検索・本文検索・zip の中の検索を取り消す（抜粋の作成は続ける）。</summary>
+    Private Sub CancelSearchRunners()
         If _searchRunner IsNot Nothing Then _searchRunner.Cancel()
         _fullTextRunner.Cancel()
         CancelZipSearch()
-        CancelSnippets(pane)
     End Sub
 
     ''' <summary>
@@ -128,10 +133,7 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private Sub StopSearchProgress(pane As ExplorerPane, Optional keepSnippets As Boolean = False)
         SearchDelayTimer.Stop()
-        If _searchRunner IsNot Nothing Then _searchRunner.Cancel()
-        _fullTextRunner.Cancel()
-        CancelZipSearch()
-        If Not keepSnippets Then CancelSnippets(pane)
+        If keepSnippets Then CancelSearchRunners() Else CancelSearches(pane)
         _searchPending = False
         _searchWaitingForIndex = False
         _searchWaitingForFullText = False

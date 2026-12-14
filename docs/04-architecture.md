@@ -128,7 +128,7 @@ MarkdownExplorer.slnx
 - エクスプローラの部分クラスの地図（M4。34 回目の要望で分けた。M4-201〜M4-211）: `ExplorerForm` は、機能ごとの部分クラスのファイル（`ExplorerForm.<名前>.vb`）に分けている。機能を直すときは、その機能のファイルと `ExplorerForm.vb`（組み立てとペインの引き当て・起動・索引の状態・フォルダへの移動と読み込み〔`LoadFolder`〕・履歴・キー〔`ProcessCmdKey`〕・ステータスバー・一覧の表示。ファイルの中は `' ---- 見出し ----` の区切りで分ける）を読めばよいようにする。UI に依存しない決まりは Core に置いて単体テストにかけ（タブと履歴の規則は `Tabs`、分割の位置は `Settings/SplitLayout`、監視の範囲は `FileSystem/FolderWatchScope`、開き方は `FileSystem/OpenAction` など）、ペインの中で閉じる処理は `ExplorerPane` のメソッドにする（M4-204・M4-205）。ウィンドウに 1 つの部品（検索バー・アドレスバー・サイドバー・ステータスバーなど）に触る処理は、別のクラスに分けず、機能のファイルに置く（分けると部品とフォームの処理を渡す口が多くなり、デザイナの組み立ての途中でイベントが起きる〔M4-185a〕扱いも要るため）。ファイルを足したら、この地図に足す。
   - ペイン・タブと一覧: `Pane`（ペインの状態と、ペインの中で閉じる処理）、`Panes`（並べ方・入れ替え・アクティブなペインの切り替え）、`Tabs`（タブ）、`Layout`（DPI と分割の位置・ウィンドウの状態の復元と保存）、`ListDrawing`（一覧の行の描画。フォルダの一覧・検索結果・欄の見出し・本文検索の抜粋）
   - 移動と開く: `AddressBar`（パンくず・区切りのメニュー・アドレスの入力と補完）、`Open`（ダブルクリック・Enter・新しいタブ／ウィンドウ／ビューワで開く・表示用の表記の確かめ）、`Watch`（表示中のフォルダの監視）、`Relocation`（表示中のフォルダかその祖先を変える・移す・消すとき）、`Shortcuts`（キーの表）
-  - 検索: `Search`（名前検索・候補表示・検索結果の行を開く）、`FullTextSearch`（本文検索）、`ZipSearch`（zip の中を名前で探す）
+  - 検索: `Search`（名前検索・候補表示・検索結果の行を開く）、`FullTextSearch`（本文検索と、検索の進みの取り消し〔`CancelSearches`・`StopSearchProgress`。タブ・ペインの切り替えからも呼ぶ〕）、`ZipSearch`（zip の中を名前で探す）
   - サイドバー: `SidebarDrives`（組み立て・ドライブ／ネットワークの節・項目のクリック）、`Sidebar`（クイックアクセスのピン）、`SidebarUsage`（よく使う・最近使った）、`SidebarRefresh`（フォルダのツリーの読み直し）、`SidebarOperations`（ツリーでのファイル操作）、`SidebarDrop`（ツリーへのドロップと貼り付け）、`TreeMenu`（ツリーの右クリック）、`PinTransfer`（ピンのエクスポート／インポート）
   - ファイル操作: `FileOperations`（削除・名前の変更・新規作成・コピーと貼り付けなど）、`ClickRename`（名前のクリックで名前の変更）、`ContextMenu`（一覧の右クリック）、`Drop`（一覧・パンくずへのドロップ）、`Receive`（実体のないもの・画像の受け取り）、`ShortcutFiles`（ショートカットの作成）
   - プレビュー: `Preview`（プレビュー領域）、`PreviewHandler`（OS のプレビューハンドラ）
