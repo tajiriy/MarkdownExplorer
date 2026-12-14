@@ -854,6 +854,22 @@ function Test-UserClipboardRestorable {
     return [bool]$Session.Clipboard.Restorable
 }
 
+function Set-CheckClipboardText {
+    <#
+    .SYNOPSIS
+        確かめでクリップボードに文字を入れる（貼り付けや、クリップボードを読む機能の確かめ）。利用者のクリップボードを戻せるときだけ書き、持ち主を
+        このプロセスにする（Stop-AppCheck が戻すのは、最後に書いたのが確認用のアプリか確かめのスクリプトのときだけ）。PowerShell 7 の Set-Clipboard は
+        持ち主の窓なしで書く（持ち主の PID が 0 になる）ので、道具が利用者のものと見分けられず、戻さない（2026-12-14 に戻らなかった。08 §6）。
+    #>
+    param([Parameter(Mandatory)]$Session, [Parameter(Mandatory)][string]$Text)
+    if (-not (Test-UserClipboardRestorable -Session $Session)) { throw '利用者のクリップボードを戻せないので、クリップボードを使う確かめはしない（Skip にする）' }
+    Add-Type -AssemblyName System.Windows.Forms
+    $data = New-Object Windows.Forms.DataObject
+    $data.SetData([Windows.Forms.DataFormats]::UnicodeText, $false, $Text)
+    [Windows.Forms.Clipboard]::SetDataObject($data, $true, 10, 100)
+    if ([MdxAppCheck.ClipboardNative]::OwnerProcessId() -ne [uint32]$PID) { throw 'クリップボードの持ち主が確かめのプロセスにならなかった（終わりに戻せない）' }
+}
+
 function Stop-AppCheck {
     <#
     .SYNOPSIS
@@ -1421,6 +1437,24 @@ function Send-PostedChars {
     }
 }
 
+function Send-WebViewChars {
+    <#
+    .SYNOPSIS
+        本文（WebView2）の窓（Find-ChildWindow -Class 'Chrome_RenderWidgetHostHWND'。msedgewebview2 のプロセスのもの）に、文字を WM_CHAR で 1 字ずつ送る
+        （IME を通さない。編集モードのランや足す入力欄に打つ）。いちばん上の祖先（GA_ROOT）が起動したアプリの窓のときだけ送る。Send-PostedChars は、
+        アプリのプロセスの窓にしか送らない（08 §3。M4-232）。
+    #>
+    param([Parameter(Mandatory)]$Session, [Parameter(Mandatory)]$Handle, [Parameter(Mandatory)][string]$Text, [int]$DelayMs = 15)
+    $hwnd = ConvertTo-Handle $Handle
+    if ($hwnd -eq [IntPtr]::Zero -or [MdxAppCheck.Win32]::ProcessOf([MdxAppCheck.Win32]::GetAncestor($hwnd, 2)) -ne $Session.Pid) {
+        throw "窓 $hwnd のいちばん上の祖先は、起動したアプリの窓ではない（ほかのアプリに打たない）"
+    }
+    foreach ($ch in $Text.ToCharArray()) {
+        [void][MdxAppCheck.Win32]::PostMessageW($hwnd, 0x0102, [IntPtr][int]$ch, [IntPtr]1)
+        if ($DelayMs -gt 0) { Start-Sleep -Milliseconds $DelayMs }
+    }
+}
+
 function Reset-InputState {
     <# .SYNOPSIS 押したままの左ボタンと修飾キーを離す（Invoke-AppCheck の後始末）。 #>
     foreach ($m in @(0x11, 0x10, 0x12)) { [MdxAppCheck.Win32]::keybd_event([byte]$m, 0, 2, [UIntPtr]::Zero) }
@@ -1897,10 +1931,10 @@ Export-ModuleMember -Function @(
     'Get-AppWindow', 'Wait-AppWindow', 'Find-ChildWindow', 'Get-FocusedHandle',
     'Save-WindowImage', 'Save-ScreenImage',
     'Send-PostedClick', 'Send-PostedClickAtScreen', 'Send-RealClick', 'Send-RealDrag', 'Test-RealInputReady',
-    'Set-AppForeground', 'Send-Keys', 'Send-PostedKey', 'Send-PostedChars',
+    'Set-AppForeground', 'Send-Keys', 'Send-PostedKey', 'Send-PostedChars', 'Send-WebViewChars',
     'Set-ControlText', 'Get-ControlText', 'Invoke-ButtonClick', 'Send-DriveChange', 'Get-ComboItems', 'Get-MsaaInfo', 'Get-MsaaChildren', 'Invoke-MsaaChild', 'Get-PopupMenuItems',
     'Get-WindowDpi', 'Set-WindowSize', 'Get-WindowPixel', 'Get-TreeViewInfo', 'Get-TreeRowPoint', 'Get-ListViewInfo',
-    'Get-MessageBox', 'Close-MessageBox', 'Set-FileDialogPath', 'Test-UserClipboardRestorable',
+    'Get-MessageBox', 'Close-MessageBox', 'Set-FileDialogPath', 'Test-UserClipboardRestorable', 'Set-CheckClipboardText',
     'Get-UiaElement', 'Find-UiaElement', 'Get-UiaCenter', 'Select-UiaTab', 'Get-UiaSelectedNames',
     'Get-AppLog', 'Wait-AppLog', 'Invoke-AppDbQuery', 'New-FakeEditor'
 )

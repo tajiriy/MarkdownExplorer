@@ -1327,7 +1327,9 @@ function Invoke-AddressGroup {
             $wide = @(Get-Crumbs $s | ForEach-Object { $_.Name })
             Assert-True ($wide -notcontains '上の階層') "広いときに「«」がある: $($wide -join '、')"
             try {
-                Set-WindowSize $s.MainWindow 1000 $rect.Height
+                # 狭める幅は DPI に合わせる（150% で 1000 px。96 DPI のモニターで 1000 px にすると、パンくずが収まって「«」が出ない。M4-232）
+                $narrowWidth = [int](1000 * (Get-WindowDpi $s.MainWindow) / 144)
+                Set-WindowSize $s.MainWindow $narrowWidth $rect.Height
                 Start-Sleep -Milliseconds 400
                 $narrow = Wait-Until -Message '「«」' -Condition { $n = @(Get-Crumbs $s | ForEach-Object { $_.Name }); if ($n -contains '上の階層') { ,$n } else { $null } }
                 [void](Save-Shot -Name 'narrow')
@@ -1341,7 +1343,7 @@ function Invoke-AddressGroup {
                 Start-Sleep -Milliseconds 400
             }
             [void](Wait-Until -Message '「«」が消える' -Condition { @(Get-Crumbs $s | ForEach-Object { $_.Name }) -notcontains '上の階層' })
-            "幅 $($rect.Width) → 1000: パンくず「$((@($narrow) | Where-Object { $_ -notlike '* の中のフォルダ' }) -join ' > ')」、«のメニュー「$($hidden -join '、')」→ 戻すと «が消える"
+            "幅 $($rect.Width) → $($narrowWidth)（DPI $(Get-WindowDpi $s.MainWindow)）: パンくず「$((@($narrow) | Where-Object { $_ -notlike '* の中のフォルダ' }) -join ' > ')」、«のメニュー「$($hidden -join '、')」→ 戻すと «が消える"
         }
         Invoke-Step -Session $s -Id 'ADDR-02' -Item '最優先' -What 'パンくずの ▸ のメニュー（普通のフォルダ）と、項目で移る' -Body {
             $menu = Open-DropDown -Session $s -Strip (Get-Ui $s).Breadcrumb -Name ((Split-Path $ws.WorkDir -Leaf) + ' の中のフォルダ')
