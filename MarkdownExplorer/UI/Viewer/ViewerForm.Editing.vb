@@ -67,6 +67,12 @@ Partial Public Class ViewerForm
     ''' <summary>右クリックメニューの対象（ページが知らせたもの）。</summary>
     Private _menuTarget As PageEditMenu
 
+    ''' <summary>
+    ''' 最後に出した右クリックメニューの、ページの番号（まだ出していなければ 0）。閉じた知らせと、ページの知らせとの突き合わせに使う。編集モードを終えても
+    ''' 消さない。ページを読み直したら 0 に戻す（ページが 1 から数え直すため。M4-239）。
+    ''' </summary>
+    Private _shownMenuId As Integer
+
     ''' <summary>出している足す入力欄（ページに頼んだもの。確定は、これと番号などの合うものだけを受ける。出していなければ Nothing。M4-125）。</summary>
     Private _insertRequest As PageEditInsert
 
@@ -154,6 +160,8 @@ Partial Public Class ViewerForm
         _page.EditRunReceived = AddressOf OnEditRun
         _page.EditStateReceived = AddressOf OnEditState
         _page.EditMenuRequested = AddressOf EditMenuLater
+        _page.EditMenuDismissed = AddressOf EditMenuDismissLater
+        _page.EditMenuKeyPressed = AddressOf EditMenuKeyLater
         _page.EditLinkRequested = AddressOf EditLinkLater
         _page.EditSourceCommitted = AddressOf OnEditSourceCommitted
         _page.EditInsertCommitted = AddressOf OnEditInsertCommitted
@@ -352,6 +360,8 @@ Partial Public Class ViewerForm
         _typedInRun = False
         _reloadAfterSave = False
         _reloadSkipped = False
+        ' 出したままのメニューは閉じる（項目はもう何もしない。閉じた知らせで、ページの行の強調も消える。M4-239）
+        If Not IsDisposed AndAlso EditMenu.Visible Then EditMenu.Close(ToolStripDropDownCloseReason.AppClicked)
         _menuTarget = Nothing
         ReleaseSyncWaiters()
         UpdateEditUi()
@@ -418,6 +428,10 @@ Partial Public Class ViewerForm
     Private Sub EditPageReloadedLater()
         PostToUi(Sub()
                      If IsDisposed OrElse Not _viewerReady Then Return
+                     ' 読み直したページは、メニューの番号を 1 から数え直す。前のメニューの番号を忘れてから閉じる（閉じた知らせが、新しいメニューの番号と
+                     ' ぶつからないように。M4-239）
+                     _shownMenuId = 0
+                     If EditMenu.Visible Then EditMenu.Close(ToolStripDropDownCloseReason.AppClicked)
                      If _edit IsNot Nothing Then
                          _pageEditKind = PageEditStateKind.None
                          _editingRun = -1
@@ -785,8 +799,8 @@ Partial Public Class ViewerForm
     Private Sub ShowEditMenu(menu As PageEditMenu)
         Dim session As EditSession = _edit
         If session Is Nothing OrElse IsDisposed OrElse Not String.Equals(menu.Token, _editToken, StringComparison.Ordinal) Then
-            ' ページが付けた行の強調を消す
-            If _page IsNot Nothing AndAlso Not IsDisposed Then _page.SendEdit(PageEditMessages.EditMenuClose())
+            ' ページが付けた行の強調を消し、メニューを出している間を終えさせる
+            EndPageEditMenu(menu.Id)
             Return
         End If
         Dim map As EditMap = session.Map
@@ -799,7 +813,10 @@ Partial Public Class ViewerForm
         Dim paragraph As EditParagraph = Nothing
         If map IsNot Nothing AndAlso menu.Paragraph >= 0 AndAlso menu.Paragraph < map.Blocks.Count Then paragraph = map.Blocks(menu.Paragraph).Paragraph
         If paragraph IsNot Nothing AndAlso menu.Line >= paragraph.LineCount Then paragraph = Nothing
+        ' 前のメニューがまだ出ていれば、先に閉じる（閉じた知らせを、前のメニューの番号で送るように。ページは今の番号の知らせだけを受ける）
+        If EditMenu.Visible Then EditMenu.Close(ToolStripDropDownCloseReason.AppClicked)
         _menuTarget = menu
+        _shownMenuId = menu.Id
         EditUndoItem.Enabled = session.CanUndo
         EditRedoItem.Enabled = session.CanRedo
         ' 図を編集（図のとき。M4-128）
@@ -859,6 +876,66 @@ Partial Public Class ViewerForm
             EditMenu.Show(Cursor.Position)
         End If
     End Sub
+
+    ' ---- 右クリックメニューを閉じる・キーで選ぶ（02 §7.7、04 §7.4。M4-239） ----
+    ' メニュー（ContextMenuStrip）は、外のクリックを UI スレッドのマウスのフックで、キーを UI スレッドのメッセージで受けるので、本文の WebView2（別のプロセスの
+    ' 窓）のクリックでは閉じず、キーで選べない。そこで、ページが知らせたクリック・キーで閉じ、メニューのキーはメニューの窓へ送る（メッセージのフィルターが、
+    ' 開いているサブメニューへ回す）。
+
+    ''' <summary>出しているメニューが、ページの番号 id のものか。</summary>
+    Private Function ShowingEditMenu(id As Integer) As Boolean
+        Return Not IsDisposed AndAlso EditMenu.Visible AndAlso _shownMenuId = id
+    End Function
+
+    ''' <summary>ページに、番号 id のメニューを閉じたことを知らせる（今のメニューなら、ページが行の強調を消し、メニューを出している間を終える）。</summary>
+    Private Sub EndPageEditMenu(id As Integer)
+        If _page IsNot Nothing AndAlso Not IsDisposed Then _page.SendEdit(PageEditMessages.EditMenuClose(id))
+    End Sub
+
+    ''' <summary>
+    ''' 本文のクリック・ホイール・メニューのキーでないキー（ページが知らせる）。右クリックの知らせと順をそろえて後に回し、番号の合うメニューを出していれば
+    ''' 閉じる。出していなければ（閉じた後に届いた）、ページに閉じたことを知らせ直す（ページがメニューを出していると思ったままにならないように）。
+    ''' </summary>
+    Private Sub EditMenuDismissLater(id As Integer)
+        PostToUi(Sub()
+                     If ShowingEditMenu(id) Then
+                         EditMenu.Close(ToolStripDropDownCloseReason.AppClicked)
+                     Else
+                         EndPageEditMenu(id)
+                     End If
+                 End Sub)
+    End Sub
+
+    ''' <summary>本文のメニューのキー（ページが知らせる）。右クリックの知らせと順をそろえて後に回し、番号の合うメニューを出していれば、メニューの窓へ送る。</summary>
+    Private Sub EditMenuKeyLater(key As PageEditMenuKey)
+        PostToUi(Sub()
+                     If ShowingEditMenu(key.Id) Then
+                         EditingNativeMethods.PostKey(EditMenu, CType(key.Key, Keys))
+                     Else
+                         EndPageEditMenu(key.Id)
+                     End If
+                 End Sub)
+    End Sub
+
+    ''' <summary>
+    ''' 本文の WebView2 がホストへ回したキー（矢印・Esc・Ctrl の付くキーなど。ページより先に来る）。メニューを出している間は、メニューのキー（修飾キーなし）を
+    ''' メニューの窓へ送って True（ページへ渡さない）。ほかのキーはメニューを閉じて（後に回す）False（ふだんどおりに扱う）。Shift・Ctrl・Alt・Windows の
+    ''' キーだけでは閉じない。
+    ''' </summary>
+    Private Function EditMenuKeyDown(e As KeyEventArgs) As Boolean
+        If Not EditMenu.Visible Then Return False
+        Select Case e.KeyCode
+            Case Keys.ShiftKey, Keys.ControlKey, Keys.Menu, Keys.LWin, Keys.RWin
+                Return False
+        End Select
+        If e.Modifiers = Keys.None AndAlso PageEditMessages.IsMenuKey(CInt(e.KeyCode)) Then
+            e.Handled = True
+            EditingNativeMethods.PostKey(EditMenu, e.KeyCode)
+            Return True
+        End If
+        PostToUi(Sub() If Not IsDisposed AndAlso EditMenu.Visible Then EditMenu.Close(ToolStripDropDownCloseReason.Keyboard))
+        Return False
+    End Function
 
     ''' <summary>区切り線は、前と後ろの群に出す項目があるときだけ出す（出す項目のない群は、区切り線も出さない。03 §2.3）。</summary>
     Private Sub ArrangeEditMenuSeparators()
@@ -1112,9 +1189,12 @@ Partial Public Class ViewerForm
         End Try
     End Sub
 
-    ''' <summary>メニューを閉じた（ページが付けた行の強調を消す。M4-124）。</summary>
+    ''' <summary>
+    ''' メニューを閉じた（ページが付けた行の強調を消し、メニューを出している間を終える。M4-124・M4-239。編集モードを終えた後でも知らせる〔ページが、
+    ''' メニューのキーを止めたままにならないように〕）。
+    ''' </summary>
     Private Sub EditMenu_Closed(sender As Object, e As ToolStripDropDownClosedEventArgs) Handles EditMenu.Closed
-        If _page IsNot Nothing AndAlso Not IsDisposed AndAlso _edit IsNot Nothing Then _page.SendEdit(PageEditMessages.EditMenuClose())
+        If _shownMenuId > 0 Then EndPageEditMenu(_shownMenuId)
     End Sub
 
     Private Sub EditAlignLeftItem_Click(sender As Object, e As EventArgs) Handles EditAlignLeftItem.Click

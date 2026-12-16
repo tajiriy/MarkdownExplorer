@@ -446,6 +446,14 @@ Friend NotInheritable Class MarkdownPage
                 ' 簡易編集: 右クリック（M4-56）
                 Dim menu As PageEditMenu = PageEditMessages.ReadMenu(json)
                 If menu IsNot Nothing AndAlso EditMenuRequested IsNot Nothing Then EditMenuRequested.Invoke(menu)
+            Case "editmenudismiss"
+                ' 簡易編集: 右クリックメニューを出している間の本文のクリック・ホイール・ほかのキー（M4-239）
+                Dim dismissed As Integer? = PageEditMessages.ReadMenuDismiss(json)
+                If dismissed.HasValue AndAlso EditMenuDismissed IsNot Nothing Then EditMenuDismissed.Invoke(dismissed.Value)
+            Case "editmenukey"
+                ' 簡易編集: 右クリックメニューを出している間の、メニューのキー（M4-239）
+                Dim menuKey As PageEditMenuKey = PageEditMessages.ReadMenuKey(json)
+                If menuKey IsNot Nothing AndAlso EditMenuKeyPressed IsNot Nothing Then EditMenuKeyPressed.Invoke(menuKey)
             Case "editlink"
                 ' 簡易編集: Ctrl+K（リンクを設定する。M4-231）
                 Dim link As PageEditLink = PageEditMessages.ReadLink(json)
@@ -529,6 +537,15 @@ Friend NotInheritable Class MarkdownPage
 
     ''' <summary>簡易編集: 本文の右クリック・Shift+F10（UI スレッドで呼ぶ。中でメニューを出さず、後に回すこと。M4-56）。</summary>
     Friend Property EditMenuRequested As Action(Of PageEditMenu)
+
+    ''' <summary>
+    ''' 簡易編集: 右クリックメニュー（引数はメニューの番号）を出している間に、本文をクリック・スクロールした、メニューのキーでないキーを押した（UI スレッドで
+    ''' 呼ぶ。右クリックの知らせと順をそろえるため、後に回すこと。M4-239）。
+    ''' </summary>
+    Friend Property EditMenuDismissed As Action(Of Integer)
+
+    ''' <summary>簡易編集: 右クリックメニューを出している間に、メニューのキーを押した（UI スレッドで呼ぶ。右クリックの知らせと順をそろえるため、後に回すこと。M4-239）。</summary>
+    Friend Property EditMenuKeyPressed As Action(Of PageEditMenuKey)
 
     ''' <summary>簡易編集: 本文の Ctrl+K（UI スレッドで呼ぶ。中でダイアログを出さず、後に回すこと。M4-231）。</summary>
     Friend Property EditLinkRequested As Action(Of PageEditLink)

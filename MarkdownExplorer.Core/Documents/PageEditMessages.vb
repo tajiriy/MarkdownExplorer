@@ -10,7 +10,8 @@ Namespace Documents
     ''' 置く）・<c>editinsert</c>（足す入力欄を出す）・<c>editdiagram</c>（図の編集を出す）・<c>editmenuclose</c>（右クリックメニューを閉じた）を送り、
     ''' 本文の <c>render</c> に目印（<c>edit</c>）と行のずれ（<c>lineShift</c>）を足す（<see cref="PageMessages.Render"/>）。ページからは
     ''' <c>editrun</c>・<c>editstate</c>・<c>editmenu</c>・<c>editsourcecommit</c>・<c>editinsertcommit</c>・<c>editdiagramcommit</c>・
-    ''' <c>editdiagramopen</c>・<c>editsynced</c>・<c>editdenied</c>・<c>editlink</c>（Ctrl+K。M4-231）が届く（足す・図の編集は M4-123）。ページは信頼しないので、読むときは形・番号・長さを
+    ''' <c>editdiagramopen</c>・<c>editsynced</c>・<c>editdenied</c>・<c>editlink</c>（Ctrl+K。M4-231）・<c>editmenudismiss</c>・<c>editmenukey</c>
+    ''' （右クリックメニューを閉じる・キーを回す。M4-239）が届く（足す・図の編集は M4-123）。ページは信頼しないので、読むときは形・番号・長さを
     ''' 確かめ、目印が今のものかは受け取った側（<see cref="EditSession"/>）が確かめる。
     ''' </summary>
     Public NotInheritable Class PageEditMessages
@@ -77,9 +78,30 @@ Namespace Documents
             Return Serialize(New JObject From {{"type", "editdiagram"}, {"token", token}, {"block", block}, {"text", text}})
         End Function
 
-        ''' <summary>右クリックメニューを閉じた（ページが行の強調を消す。<c>editmenuclose</c>。M4-123）。</summary>
-        Public Shared Function EditMenuClose() As String
-            Return Serialize(New JObject From {{"type", "editmenuclose"}})
+        ''' <summary>
+        ''' 右クリックメニューを閉じた（<c>editmenuclose</c>。id はページが付けたメニューの番号。ページは、今のメニューの番号のときだけ行の強調を消し、
+        ''' メニューを出している間を終える。M4-123・M4-239）。
+        ''' </summary>
+        Public Shared Function EditMenuClose(id As Integer) As String
+            If id < 1 Then Throw New ArgumentOutOfRangeException(NameOf(id), "番号は 1 以上です。")
+            Return Serialize(New JObject From {{"type", "editmenuclose"}, {"id", id}})
+        End Function
+
+        ''' <summary>
+        ''' 右クリックメニューを出している間に、メニューへ回すキー（Windows の仮想キーの番号）か: ↑↓←→・Home・End・Enter・Esc と、項目の下線の英字（A〜Z）。
+        ''' 本文の WebView2 のキーはメニューに届かないので、ページ・ホストがこれらをメニューへ回し、ほかのキーではメニューを閉じる（02 §7.7、04 §7.4。M4-239）。
+        ''' </summary>
+        Public Shared Function IsMenuKey(virtualKey As Integer) As Boolean
+            Select Case virtualKey
+                Case &HD, &H1B, &H23, &H24, &H25, &H26, &H27, &H28
+                    ' Enter・Esc・End・Home・←↑→↓
+                    Return True
+                Case &H41 To &H5A
+                    ' A〜Z
+                    Return True
+                Case Else
+                    Return False
+            End Select
         End Function
 
         ''' <summary>ランを text に戻す（書けない文字を打ったとき。カーソルは終わりへ）。</summary>
@@ -146,13 +168,14 @@ Namespace Documents
 
         ''' <summary>
         ''' ページが送った右クリック（<c>editmenu</c>）を読む。ブロック・表・行・列・段落・段落の行は、なければ -1。位置は CSS の px（ページの左上から）。
-        ''' 形が崩れているときは Nothing。
+        ''' 形が崩れている・メニューの番号（<c>id</c>。1 以上。M4-239）がないときは Nothing。
         ''' </summary>
         Public Shared Function ReadMenu(json As String) As PageEditMenu
             Dim message As JObject = Parse(json, "editmenu")
             If message Is Nothing Then Return Nothing
             Dim token As String = Text(message, "token", MaxToken)
-            If token Is Nothing Then Return Nothing
+            Dim id As Integer? = Index(message, "id")
+            If token Is Nothing OrElse Not id.HasValue OrElse id.Value < 1 Then Return Nothing
             Dim keyboard As Boolean? = Flag(message, "keyboard")
             Dim x As Double? = Number(message, "x")
             Dim y As Double? = Number(message, "y")
@@ -164,8 +187,33 @@ Namespace Documents
                 paragraph = -1
                 line = -1
             End If
-            Return New PageEditMenu(token, OptionalIndex(message, "block"), OptionalIndex(message, "table"), OptionalIndex(message, "row"),
+            Return New PageEditMenu(token, id.Value, OptionalIndex(message, "block"), OptionalIndex(message, "table"), OptionalIndex(message, "row"),
                                     OptionalIndex(message, "column"), paragraph, line, keyboard.Value, x.Value, y.Value, ReadSelection(message))
+        End Function
+
+        ''' <summary>
+        ''' ページが送った、右クリックメニューを閉じる頼み（<c>editmenudismiss</c>。メニューを出している間の本文のクリック・ホイール・メニューのキーでないキー。
+        ''' M4-239）のメニューの番号を読む（1 以上の整数だけ。ほかは Nothing）。
+        ''' </summary>
+        Public Shared Function ReadMenuDismiss(json As String) As Integer?
+            Dim message As JObject = Parse(json, "editmenudismiss")
+            If message Is Nothing Then Return Nothing
+            Dim id As Integer? = Index(message, "id")
+            If Not id.HasValue OrElse id.Value < 1 Then Return Nothing
+            Return id
+        End Function
+
+        ''' <summary>
+        ''' ページが送った、右クリックメニューへ回すキー（<c>editmenukey</c>。メニューの番号と、キーの番号〔<c>key</c>。Windows の仮想キー〕。M4-239）を読む。
+        ''' 形が崩れている・メニューへ回すキー（<see cref="IsMenuKey"/>）でないときは Nothing。
+        ''' </summary>
+        Public Shared Function ReadMenuKey(json As String) As PageEditMenuKey
+            Dim message As JObject = Parse(json, "editmenukey")
+            If message Is Nothing Then Return Nothing
+            Dim id As Integer? = Index(message, "id")
+            Dim key As Integer? = Index(message, "key")
+            If Not id.HasValue OrElse id.Value < 1 OrElse Not key.HasValue OrElse Not IsMenuKey(key.Value) Then Return Nothing
+            Return New PageEditMenuKey(id.Value, key.Value)
         End Function
 
         ''' <summary>
@@ -453,10 +501,11 @@ Namespace Documents
     ''' <summary>ページが送った右クリック（<see cref="PageEditMessages.ReadMenu"/>）。</summary>
     Public NotInheritable Class PageEditMenu
 
-        Friend Sub New(token As String, block As Integer, table As Integer, row As Integer, column As Integer, paragraph As Integer, line As Integer,
+        Friend Sub New(token As String, id As Integer, block As Integer, table As Integer, row As Integer, column As Integer, paragraph As Integer, line As Integer,
                        keyboard As Boolean, x As Double, y As Double, selection As PageEditSelection)
             Me.Selection = selection
             Me.Token = token
+            Me.Id = id
             Me.Block = block
             Me.Table = table
             Me.Row = row
@@ -469,6 +518,12 @@ Namespace Documents
         End Sub
 
         Public ReadOnly Property Token As String
+
+        ''' <summary>
+        ''' メニューの番号（ページが右クリックごとに 1 から数える。閉じたこと〔<c>editmenuclose</c>〕・閉じる頼み〔<c>editmenudismiss</c>〕・キー
+        ''' 〔<c>editmenukey</c>〕を、どのメニューのものか合わせる。M4-239）。
+        ''' </summary>
+        Public ReadOnly Property Id As Integer
 
         ''' <summary>対象のブロック（いちばん内側の、目印の合う data-block。なければ -1）。</summary>
         Public ReadOnly Property Block As Integer
@@ -500,6 +555,22 @@ Namespace Documents
 
         ''' <summary>ランの上（キーではカーソルのあるラン）ならランと選んだ範囲、ランの外なら選んでいるか（リンクの項目に使う。M4-231）。</summary>
         Public ReadOnly Property Selection As PageEditSelection
+
+    End Class
+
+    ''' <summary>ページが送った、右クリックメニューへ回すキー（<see cref="PageEditMessages.ReadMenuKey"/>。M4-239）。</summary>
+    Public NotInheritable Class PageEditMenuKey
+
+        Friend Sub New(id As Integer, key As Integer)
+            Me.Id = id
+            Me.Key = key
+        End Sub
+
+        ''' <summary>メニューの番号（<see cref="PageEditMenu.Id"/>）。</summary>
+        Public ReadOnly Property Id As Integer
+
+        ''' <summary>キー（Windows の仮想キーの番号。<see cref="PageEditMessages.IsMenuKey"/> のもの）。</summary>
+        Public ReadOnly Property Key As Integer
 
     End Class
 

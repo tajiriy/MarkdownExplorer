@@ -1733,6 +1733,8 @@ Public Class ViewerForm
     ''' 呼び出しが失敗するため）。
     ''' </summary>
     Private Sub ViewerView_KeyDown(sender As Object, e As KeyEventArgs) Handles ViewerView.KeyDown
+        ' 編集の右クリックメニューを出している間（02 §7.7、04 §7.4。M4-239）: メニューのキーはメニューへ回し、ほかのキーはメニューを閉じてから扱う
+        If EditMenuKeyDown(e) Then Return
         ' 編集モード（04 §7.4）: Esc は、ページが文字を直している・ソースの編集の入力欄を出している間は、ページへ渡す（ページが編集を終える・入力欄を
         ' 取り消す）。Ctrl+Z・Ctrl+Y・Ctrl+Shift+Z は、本文の WebView2 から来たときだけ扱う（入力欄の間はページへ渡す）
         If _edit IsNot Nothing Then
