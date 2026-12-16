@@ -1491,8 +1491,41 @@
     }
     // ランの上なら、そのランと選んだ範囲（リンクの項目。M4-231）。キーでは文字のカーソルのラン、マウスは右クリックしたラン
     addLinkTarget(message, (keyboard ? activeRun : editRunOf(event.target)) || null);
+    // メニューごとの番号。同じ番号の editmenuclose が届くまで、メニューを出している間とする（M4-239）
+    editMenuId++;
+    editMenuOpen = true;
+    message.id = editMenuId;
     window.chrome.webview.postMessage(message);
   });
+
+  // ---- 右クリックメニューを出している間（02 §7.7、04 §7.4。M4-239） ----
+  // ホストのメニューは、本文（別のプロセスの窓）のクリック・キーを受け取れないので、ページが知らせる。クリック・ホイールと、メニューのキーでないキーでは
+  // 閉じる頼み（editmenudismiss）を送り、そのまま通す。メニューのキー（↑↓←→・Home・End・Enter・Esc・修飾キーなしの A〜Z）は、本文には効かせずに
+  // ホストへ送る（editmenukey。ホストがメニューの窓へ送る）。Shift・Ctrl・Alt・Windows のキーだけでは何もしない。WebView2 がホストへ先に回すキー
+  // （矢印・Esc など）は、ホストが同じ規則で扱い、ここへは来ない
+  let editMenuId = 0;
+  let editMenuOpen = false;
+  const EditMenuKeys = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'Enter', 'Escape']);
+  const ModifierKeys = new Set(['Shift', 'Control', 'Alt', 'Meta', 'OS']);
+  function dismissEditMenu() {
+    if (!editMenuOpen) return;
+    editMenuOpen = false;
+    window.chrome.webview.postMessage({ type: 'editmenudismiss', id: editMenuId });
+  }
+  window.addEventListener('pointerdown', dismissEditMenu, true);
+  window.addEventListener('wheel', dismissEditMenu, { capture: true, passive: true });
+  window.addEventListener('keydown', function (event) {
+    if (!editMenuOpen || ModifierKeys.has(event.key)) return;
+    const menuKey = !event.isComposing && event.keyCode !== 229 && !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey &&
+      (EditMenuKeys.has(event.key) || (event.keyCode >= 65 && event.keyCode <= 90));
+    if (!menuKey) {
+      dismissEditMenu();
+      return;
+    }
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    window.chrome.webview.postMessage({ type: 'editmenukey', id: editMenuId, key: event.keyCode });
+  }, true);
 
   // 入力欄を出している間の Esc は、フォーカスが入力欄の外（本文の別の所）にあっても入力欄を取り消す（03 §5.2。入力欄の中の Esc は、入力欄で扱う）
   document.addEventListener('keydown', function (event) {
@@ -2283,8 +2316,12 @@
       return;
     }
     if (message.type === 'editmenuclose') {
-      // 右クリックメニューを閉じた（行の強調を消す。M4-124）
-      clearEditLine();
+      // 右クリックメニューを閉じた（今のメニューのものなら、行の強調を消し、メニューを出している間を終える。閉じた後にすぐ出し直したメニューの強調は、
+      // 前のメニューの知らせでは消さない。M4-124・M4-239）
+      if (message.id === editMenuId) {
+        editMenuOpen = false;
+        clearEditLine();
+      }
       return;
     }
     if (message.type === 'scrollto') {

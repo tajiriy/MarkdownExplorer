@@ -76,7 +76,7 @@ Public Class PageEditMessagesTests
     ''' <summary>右クリック・ソースの編集の確定・同期の返事。</summary>
     <TestMethod>
     Public Sub ReadsMenusSourcesAndSyncs()
-        Dim menu As PageEditMenu = PageEditMessages.ReadMenu("{""type"":""editmenu"",""token"":""abcd0123"",""block"":3,""table"":3,""row"":2,""column"":1,""keyboard"":true,""x"":10.5,""y"":20}")
+        Dim menu As PageEditMenu = PageEditMessages.ReadMenu("{""type"":""editmenu"",""token"":""abcd0123"",""id"":1,""block"":3,""table"":3,""row"":2,""column"":1,""keyboard"":true,""x"":10.5,""y"":20}")
         Assert.AreEqual(3, menu.Block)
         Assert.AreEqual(3, menu.Table)
         Assert.AreEqual(2, menu.Row)
@@ -84,13 +84,13 @@ Public Class PageEditMessagesTests
         Assert.IsTrue(menu.Keyboard)
         Assert.AreEqual(10.5, menu.X)
         Assert.AreEqual(20.0, menu.Y)
-        Dim plain As PageEditMenu = PageEditMessages.ReadMenu("{""type"":""editmenu"",""token"":""abcd0123"",""keyboard"":false,""x"":1,""y"":2}")
+        Dim plain As PageEditMenu = PageEditMessages.ReadMenu("{""type"":""editmenu"",""token"":""abcd0123"",""id"":1,""keyboard"":false,""x"":1,""y"":2}")
         Assert.AreEqual(-1, plain.Block)
         Assert.AreEqual(-1, plain.Table)
-        Assert.IsNull(PageEditMessages.ReadMenu("{""type"":""editmenu"",""token"":""abcd0123"",""keyboard"":""yes"",""x"":1,""y"":2}"))
-        Assert.IsNull(PageEditMessages.ReadMenu("{""type"":""editmenu"",""token"":""abcd0123"",""keyboard"":true,""x"":""1"",""y"":2}"))
-        Assert.IsNull(PageEditMessages.ReadMenu("{""type"":""editmenu"",""token"":""abcd0123"",""x"":1,""y"":2}"))
-        Assert.IsNull(PageEditMessages.ReadMenu("{""type"":""editmenu"",""token"":""abcd0123"",""keyboard"":true,""x"":NaN,""y"":2}"))
+        Assert.IsNull(PageEditMessages.ReadMenu("{""type"":""editmenu"",""token"":""abcd0123"",""id"":1,""keyboard"":""yes"",""x"":1,""y"":2}"))
+        Assert.IsNull(PageEditMessages.ReadMenu("{""type"":""editmenu"",""token"":""abcd0123"",""id"":1,""keyboard"":true,""x"":""1"",""y"":2}"))
+        Assert.IsNull(PageEditMessages.ReadMenu("{""type"":""editmenu"",""token"":""abcd0123"",""id"":1,""x"":1,""y"":2}"))
+        Assert.IsNull(PageEditMessages.ReadMenu("{""type"":""editmenu"",""token"":""abcd0123"",""id"":1,""keyboard"":true,""x"":NaN,""y"":2}"))
         Dim source As PageEditSource = PageEditMessages.ReadSourceCommit("{""type"":""editsourcecommit"",""token"":""abcd0123"",""block"":4,""text"":""> a\n> b""}")
         Assert.AreEqual(4, source.Block)
         Assert.AreEqual("> a" & vbLf & "> b", source.Text)
@@ -101,28 +101,67 @@ Public Class PageEditMessagesTests
         Assert.IsFalse(PageEditMessages.ReadSynced("{""type"":""editsynced"",""id"":0}").HasValue)
         Assert.IsFalse(PageEditMessages.ReadSynced("{""type"":""editsynced""}").HasValue)
         ' 段落の中の右クリック（段落と行の両方があるときだけ。M4-123）
-        Dim line As PageEditMenu = PageEditMessages.ReadMenu("{""type"":""editmenu"",""token"":""abcd0123"",""block"":5,""paragraph"":5,""line"":1,""keyboard"":false,""x"":1,""y"":2}")
+        Dim line As PageEditMenu = PageEditMessages.ReadMenu("{""type"":""editmenu"",""token"":""abcd0123"",""id"":1,""block"":5,""paragraph"":5,""line"":1,""keyboard"":false,""x"":1,""y"":2}")
         Assert.AreEqual(5, line.Paragraph)
         Assert.AreEqual(1, line.Line)
         Assert.AreEqual(-1, plain.Paragraph)
         Assert.AreEqual(-1, plain.Line)
         For Each fields As String In {"""paragraph"":5,""line"":-1", """paragraph"":5", """line"":1", """paragraph"":""a"",""line"":1", """paragraph"":5,""line"":1.5"}
-            Dim half As PageEditMenu = PageEditMessages.ReadMenu("{""type"":""editmenu"",""token"":""abcd0123""," & fields & ",""keyboard"":false,""x"":1,""y"":2}")
+            Dim half As PageEditMenu = PageEditMessages.ReadMenu("{""type"":""editmenu"",""token"":""abcd0123"",""id"":1," & fields & ",""keyboard"":false,""x"":1,""y"":2}")
             Assert.AreEqual(-1, half.Paragraph, fields)
             Assert.AreEqual(-1, half.Line, fields)
         Next
         Assert.IsFalse(source.Insert)
     End Sub
 
+    ''' <summary>
+    ''' 右クリックメニューの番号・閉じたこと・閉じる頼み・メニューへ回すキー（M4-239）: 番号は 1 以上の整数だけ。キーは ↑↓←→・Home・End・Enter・Esc・A〜Z だけ。
+    ''' </summary>
+    <TestMethod>
+    Public Sub ReadsMenuIdsDismissesAndKeys()
+        Assert.AreEqual(7, PageEditMessages.ReadMenu("{""type"":""editmenu"",""token"":""abcd0123"",""id"":7,""keyboard"":false,""x"":1,""y"":2}").Id)
+        ' 番号がない・0・負・小数・文字列のメニューは受けない（どのメニューのものか合わせられない）
+        For Each id As String In {"", ",""id"":0", ",""id"":-1", ",""id"":1.5", ",""id"":""1"""}
+            Assert.IsNull(PageEditMessages.ReadMenu("{""type"":""editmenu"",""token"":""abcd0123""" & id & ",""keyboard"":false,""x"":1,""y"":2}"), id)
+        Next
+        Dim close As JObject = JObject.Parse(PageEditMessages.EditMenuClose(7))
+        Assert.AreEqual("editmenuclose", CStr(close("type")))
+        Assert.AreEqual(7, CInt(close("id")))
+        Assert.ThrowsExactly(Of ArgumentOutOfRangeException)(Function() PageEditMessages.EditMenuClose(0))
+        ' 閉じる頼み
+        Assert.AreEqual(7, PageEditMessages.ReadMenuDismiss("{""type"":""editmenudismiss"",""id"":7}").Value)
+        Assert.IsFalse(PageEditMessages.ReadMenuDismiss("{""type"":""editmenudismiss"",""id"":0}").HasValue)
+        Assert.IsFalse(PageEditMessages.ReadMenuDismiss("{""type"":""editmenudismiss""}").HasValue)
+        Assert.IsFalse(PageEditMessages.ReadMenuDismiss("{""type"":""editmenukey"",""id"":7,""key"":40}").HasValue)
+        ' メニューへ回すキー
+        Dim down As PageEditMenuKey = PageEditMessages.ReadMenuKey("{""type"":""editmenukey"",""id"":7,""key"":40}")
+        Assert.AreEqual(7, down.Id)
+        Assert.AreEqual(&H28, down.Key)
+        Assert.AreEqual(Asc("E"c), PageEditMessages.ReadMenuKey("{""type"":""editmenukey"",""id"":1,""key"":69}").Key)
+        ' メニューのキーでない（Tab・F1・テンキーの 1〔小文字の a と同じ番号〕・Backspace）・番号がない・形が崩れている
+        For Each fields As String In {"""id"":1,""key"":9", """id"":1,""key"":112", """id"":1,""key"":97", """id"":1,""key"":8", """key"":40",
+                                      """id"":0,""key"":40", """id"":1", """id"":1,""key"":""40""", """id"":1,""key"":-40"}
+            Assert.IsNull(PageEditMessages.ReadMenuKey("{""type"":""editmenukey""," & fields & "}"), fields)
+        Next
+        Assert.IsNull(PageEditMessages.ReadMenuKey("{""type"":""editmenudismiss"",""id"":1,""key"":40}"))
+        ' メニューへ回すキーの一覧
+        For Each key As Integer In {&HD, &H1B, &H23, &H24, &H25, &H26, &H27, &H28, &H41, &H5A}
+            Assert.IsTrue(PageEditMessages.IsMenuKey(key), key.ToString())
+        Next
+        For Each key As Integer In {0, 8, 9, &H20, &H21, &H22, &H2E, &H30, &H39, &H40, &H5B, &H5D, &H61, &H70, &H79}
+            Assert.IsFalse(PageEditMessages.IsMenuKey(key), key.ToString())
+        Next
+    End Sub
+
     ''' <summary>右クリック・Ctrl+K のランと選んだ範囲（ランと位置がそろわなければランの外）、ランの外で選んでいるか（M4-231）。</summary>
     <TestMethod>
     Public Sub ReadsSelections()
-        Dim menu As PageEditMenu = PageEditMessages.ReadMenu("{""type"":""editmenu"",""token"":""abcd0123"",""run"":4,""start"":1,""end"":3,""keyboard"":false,""x"":1,""y"":2}")
+        Dim menu As PageEditMenu = PageEditMessages.ReadMenu("{""type"":""editmenu"",""token"":""abcd0123"",""id"":1,""run"":4,""start"":1,""end"":3,""keyboard"":false,""x"":1,""y"":2}")
         Assert.AreEqual(4, menu.Selection.Run)
         Assert.AreEqual(1, menu.Selection.Start)
         Assert.AreEqual(3, menu.Selection.End)
         Assert.IsFalse(menu.Selection.Selecting)
-        Dim outside As PageEditMenu = PageEditMessages.ReadMenu("{""type"":""editmenu"",""token"":""abcd0123"",""selecting"":true,""keyboard"":false,""x"":1,""y"":2}")
+        Dim outside As PageEditMenu = PageEditMessages.ReadMenu("{""type"":""editmenu"",""token"":""abcd0123"",""id"":1,""selecting"":true,""keyboard"":false,""x"":1,""y"":2}")
         Assert.AreEqual(-1, outside.Selection.Run)
         Assert.IsTrue(outside.Selection.Selecting)
         Dim link As PageEditLink = PageEditMessages.ReadLink("{""type"":""editlink"",""token"":""abcd0123"",""run"":2,""start"":5,""end"":5}")
@@ -135,7 +174,7 @@ Public Class PageEditMessagesTests
             Assert.IsFalse(half.Selection.Selecting, fields)
         Next
         Assert.IsNull(PageEditMessages.ReadLink("{""type"":""editlink"",""run"":2,""start"":1,""end"":2}"))
-        Assert.IsNull(PageEditMessages.ReadLink("{""type"":""editmenu"",""token"":""abcd0123""}"))
+        Assert.IsNull(PageEditMessages.ReadLink("{""type"":""editmenu"",""token"":""abcd0123"",""id"":1}"))
     End Sub
 
     ''' <summary>足す入力欄・図の編集・メニューを閉じた・Markdown を追加のホストからのメッセージ（M4-123）。</summary>
@@ -179,7 +218,7 @@ Public Class PageEditMessagesTests
         Assert.AreEqual(3, CInt(diagram("block")))
         Assert.AreEqual("graph TD" & vbLf & "A-->B", CStr(diagram("text")))
         Assert.ThrowsExactly(Of ArgumentOutOfRangeException)(Function() PageEditMessages.EditDiagram("abcd0123", -1, "x"))
-        Assert.AreEqual("editmenuclose", CStr(JObject.Parse(PageEditMessages.EditMenuClose())("type")))
+        Assert.AreEqual("editmenuclose", CStr(JObject.Parse(PageEditMessages.EditMenuClose(1))("type")))
         Dim insert As JObject = JObject.Parse(PageEditMessages.EditInsertSource("abcd0123", -1, True))
         Assert.AreEqual("editsource", CStr(insert("type")))
         Assert.AreEqual(-1, CInt(insert("block")))
