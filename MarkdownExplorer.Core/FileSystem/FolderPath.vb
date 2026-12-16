@@ -118,7 +118,7 @@
         ''' </summary>
         Public Shared Function ShortForDisplay(path As String, maxLength As Integer) As String
             If path Is Nothing Then Return Nothing
-            If maxLength < MinDisplayLength Then Throw New ArgumentOutOfRangeException(NameOf(maxLength), "8 文字以上にします。")
+            If maxLength < MinDisplayLength Then Throw New ArgumentOutOfRangeException(NameOf(maxLength), MinDisplayLength.ToString(Globalization.CultureInfo.InvariantCulture) & " 文字以上にします。")
             Dim rootLength As Integer
             Dim normalized As String = Normalize(path, rootLength)
             Dim text As String = If(normalized, path)

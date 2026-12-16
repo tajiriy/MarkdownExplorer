@@ -159,16 +159,17 @@ Partial Public Class ExplorerForm
     ''' （出したとき〔VisibleChanged〕に縮め直す）。
     ''' </summary>
     Private Sub FitPaneHeaderText(pane As ExplorerPane)
+        Dim parts As PaneHeaderText = pane.HeaderParts
+        If parts Is Nothing Then Return
         Dim header As Label = pane.Header
-        Dim prefix As String = pane.HeaderPrefix
-        Dim suffix As String = pane.HeaderSuffix
-        Dim place As String = pane.HeaderPlace
-        If pane.HeaderPlaceIsPath AndAlso header.Visible Then
+        Dim text As String
+        If header.Visible Then
             Dim width As Integer = header.ClientSize.Width - header.Padding.Horizontal
             Dim font As Font = header.Font
-            place = FolderPath.FitForDisplay(place, Function(candidate) TextRenderer.MeasureText(prefix & candidate & suffix, font, Size.Empty, PaneHeaderTextFormat).Width <= width)
+            text = parts.Fit(Function(candidate) TextRenderer.MeasureText(candidate, font, Size.Empty, PaneHeaderTextFormat).Width <= width)
+        Else
+            text = parts.FullText
         End If
-        Dim text As String = prefix & place & suffix
         If Not String.Equals(header.Text, text, StringComparison.Ordinal) Then header.Text = text
     End Sub
 
@@ -185,10 +186,15 @@ Partial Public Class ExplorerForm
         Dim pane As ExplorerPane = _panes.FirstOrDefault(Function(candidate) candidate.Header Is sender)
         If pane Is Nothing OrElse pane.HeaderFitPending Then Return
         pane.HeaderFitPending = True
-        BeginInvoke(New MethodInvoker(Sub()
-                                          pane.HeaderFitPending = False
-                                          If Not IsDisposed Then FitPaneHeaderText(pane)
-                                      End Sub))
+        Try
+            BeginInvoke(New MethodInvoker(Sub()
+                                              pane.HeaderFitPending = False
+                                              If Not IsDisposed Then FitPaneHeaderText(pane)
+                                          End Sub))
+        Catch ex As Exception When TypeOf ex Is InvalidOperationException OrElse TypeOf ex Is ObjectDisposedException
+            ' 窓を閉じている途中（PostToUi と同じ）。待ちの印を戻す
+            pane.HeaderFitPending = False
+        End Try
     End Sub
 
     ''' <summary>

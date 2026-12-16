@@ -249,6 +249,9 @@ Public Class FolderPathTests
         Dim measure As Func(Of String, Integer) = Function(text) text.Sum(Function(c) If(AscW(c) > &HFF, 2, 1))
         Assert.AreEqual("D:\…\二〇二六年\証明書", FolderPath.FitForDisplay(japanese, Function(text) measure(text) <= 24))
         Assert.AreEqual("D:\…\証明書", FolderPath.FitForDisplay(japanese, Function(text) measure(text) <= 15))
+        ' UNC は共有までを残す。絶対パスでなければ末尾を残す
+        Assert.AreEqual("\\server\share\…\notes", FolderPath.FitForDisplay("\\server\share\projects\2026\notes", Function(text) text.Length <= 25))
+        Assert.AreEqual("…" & New String("r"c, 9), FolderPath.FitForDisplay(New String("r"c, 30), Function(text) text.Length <= 10), "絶対パスでない")
         ' 最も短い形でも入らない
         Assert.AreEqual(FolderPath.ShortForDisplay(path, 8), FolderPath.FitForDisplay(path, Function(text) False))
         ' 長いパスでも、測るのは数回
@@ -262,6 +265,11 @@ Public Class FolderPathTests
         Assert.IsTrue(calls <= 12, calls.ToString())
         Assert.AreEqual("C:\", FolderPath.FitForDisplay("C:", Function(text) False), "縮められない短いパス")
         Assert.IsNull(FolderPath.FitForDisplay(Nothing, Function(text) True))
+        Try
+            FolderPath.FitForDisplay(path, Nothing)
+            Assert.Fail("幅の測り方がない")
+        Catch ex As ArgumentNullException
+        End Try
     End Sub
 
     ''' <summary>今の項目の後ろに入れても、進む履歴は残る（M4-19）。上限を超えたら古いものから捨てる。</summary>

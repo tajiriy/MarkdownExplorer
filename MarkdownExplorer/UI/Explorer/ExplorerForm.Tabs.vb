@@ -76,10 +76,7 @@ Partial Public Class ExplorerForm
         End If
         ' ペインの見出し（番号を付ける。ペインが 2 つ以上のときだけ見える。02 §5.1。M4-172）。場所は、フォルダならフルパス（M4-235）、検索結果・候補表示なら
         ' タブの名前。タブを出し直している途中は「（読み込み中）」（M4-184）
-        pane.HeaderPrefix = (PositionOf(pane) + 1).ToString(Globalization.CultureInfo.InvariantCulture) & ": "
-        pane.HeaderPlaceIsPath = Not String.IsNullOrEmpty(shownPath)
-        pane.HeaderPlace = If(pane.HeaderPlaceIsPath, shownPath, title)
-        pane.HeaderSuffix = If(pane.HeaderNote, If(pane.TabShown, "", LoadingNote))
+        pane.HeaderParts = New PaneHeaderText(PositionOf(pane), title, shownPath, If(pane.HeaderNote, If(pane.TabShown, "", LoadingNote)))
         FitPaneHeaderText(pane)
         If Not String.Equals(pane.HeaderTip, tip, StringComparison.Ordinal) Then
             pane.HeaderTip = tip

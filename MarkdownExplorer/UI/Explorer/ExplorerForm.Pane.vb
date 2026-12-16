@@ -42,32 +42,14 @@ Partial Public Class ExplorerForm
         ''' <summary>見出しのヒント（表示中の場所のパス。タブのヒントと同じ。M4-172）。</summary>
         Friend HeaderTip As String
 
-        ''' <summary>見出しの頭の番号（「1: 」。M4-235）。</summary>
-        Friend HeaderPrefix As String = ""
-
         ''' <summary>
-        ''' 見出しの場所（フォルダ〔zip の中も〕ならフルパス、検索結果・候補表示ならタブの名前。02 §5.1。M4-235）。フルパスは、見出しの幅に入らなければ中ほどを
-        ''' 縮めて出す（<see cref="HeaderPlaceIsPath"/>）。
+        ''' 見出しの文字の部品（番号・場所・印。場所はフォルダ〔zip の中も〕ならフルパスで、幅に合わせて縮める。02 §5.1。M4-235）。まだ書いていなければ
+        ''' Nothing。
         ''' </summary>
-        Friend HeaderPlace As String = ""
-
-        ''' <summary>見出しの場所がフォルダのフルパスか（幅に合わせて縮める。M4-235）。</summary>
-        Friend HeaderPlaceIsPath As Boolean
-
-        ''' <summary>見出しの後ろの印（<see cref="HeaderNote"/> か「（読み込み中）」。なければ空。M4-235）。</summary>
-        Friend HeaderSuffix As String = ""
+        Friend HeaderParts As PaneHeaderText
 
         ''' <summary>見出しの大きさが変わり、文字を幅に合わせ直すのを待っている（並べ直しを終えてから書く。M4-235）。</summary>
         Friend HeaderFitPending As Boolean
-
-        ''' <summary>
-        ''' 見出しの文字の、幅で縮めない形（「ほかのペインへコピー」のメニューの項目。場所のパスが maxPathLength 文字を超えるときだけ、見出しと同じ規則で
-        ''' 縮める。02 §5.1。M4-235）。
-        ''' </summary>
-        Friend Function HeaderTextWithin(maxPathLength As Integer) As String
-            Dim place As String = If(HeaderPlaceIsPath, FolderPath.ShortForDisplay(HeaderPlace, maxPathLength), HeaderPlace)
-            Return HeaderPrefix & place & HeaderSuffix
-        End Function
 
         ''' <summary>見出しの名前の後ろに付ける印（アクティブでない間に開けなかったときの「（開けません）」。読み込めたら消す。M4-172）。</summary>
         Friend HeaderNote As String

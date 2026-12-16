@@ -672,7 +672,8 @@ Partial Public Class ExplorerForm
             Dim folder As String = PaneFolderForCopy(pane)
             Dim enabled As Boolean = paths.Count > 0 AndAlso Core.Tabs.PaneLayouts.CanCopyInto(parents, folder)
             ' メニューの「&」は、続く文字の下線にならないよう重ねる
-            items.Add(New AppMenuItem(pane.HeaderTextWithin(PaneMenuPathLength).Replace("&", "&&"), Sub() CopySelectionToFolder(folder, move), enabled))
+            Dim text As String = If(pane.HeaderParts Is Nothing, pane.Header.Text, pane.HeaderParts.Within(PaneMenuPathLength))
+            items.Add(New AppMenuItem(text.Replace("&", "&&"), Sub() CopySelectionToFolder(folder, move), enabled))
         Next
         Return items
     End Function
