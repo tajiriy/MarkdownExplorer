@@ -150,6 +150,47 @@ Partial Public Class ExplorerForm
         Next
     End Sub
 
+    ''' <summary>ペインの見出しの文字を測る書き方（ラベルと同じく、アンパサンドを下線の印にしない。M4-235）。</summary>
+    Private Const PaneHeaderTextFormat As TextFormatFlags = TextFormatFlags.NoPrefix Or TextFormatFlags.SingleLine
+
+    ''' <summary>
+    ''' ペイン pane の見出しに、部品（番号・場所・印）から作った文字を書く（02 §5.1。M4-235）。場所がフォルダのフルパスで、見出しの幅に入らなければ、頭
+    ''' （<c>C:\</c>・<c>\\server\share\</c>）と末尾から入るだけのフォルダ名を残して間を「…」にする。見出しを出していない（ペインが 1 つ）ときは縮めない
+    ''' （出したとき〔VisibleChanged〕に縮め直す）。
+    ''' </summary>
+    Private Sub FitPaneHeaderText(pane As ExplorerPane)
+        Dim header As Label = pane.Header
+        Dim prefix As String = pane.HeaderPrefix
+        Dim suffix As String = pane.HeaderSuffix
+        Dim place As String = pane.HeaderPlace
+        If pane.HeaderPlaceIsPath AndAlso header.Visible Then
+            Dim width As Integer = header.ClientSize.Width - header.Padding.Horizontal
+            Dim font As Font = header.Font
+            place = FolderPath.FitForDisplay(place, Function(candidate) TextRenderer.MeasureText(prefix & candidate & suffix, font, Size.Empty, PaneHeaderTextFormat).Width <= width)
+        End If
+        Dim text As String = prefix & place & suffix
+        If Not String.Equals(header.Text, text, StringComparison.Ordinal) Then header.Text = text
+    End Sub
+
+    ''' <summary>
+    ''' ペインの見出しの大きさ・フォント・見え方が変わった。文字を幅に合わせ直す（M4-235）。ラベルは文字を替えると大きさをデザイナの大きさに戻す
+    ''' （Label.AdjustSize）ので、親の並べ直しの途中（この知らせの中）で替えると、並べ直しが効かずに見出しの幅がデザイナの幅のまま残る（アプリでの確認で、
+    ''' 窓を狭めても見出しが 300 px のままだった）。並べ直しを終えてから書く。
+    ''' </summary>
+    Private Sub PaneHeader_LayoutChanged(sender As Object, e As EventArgs) Handles PaneHeader1.Resize, PaneHeader2.Resize, PaneHeader3.Resize,
+                                                                                    PaneHeader1.FontChanged, PaneHeader2.FontChanged, PaneHeader3.FontChanged,
+                                                                                    PaneHeader1.VisibleChanged, PaneHeader2.VisibleChanged, PaneHeader3.VisibleChanged
+        ' デザイナの初期化の間（ペインを作る前・窓を作る前）にも来る。そのときは、後で UpdateTabTitle が書く
+        If _panes Is Nothing OrElse Not IsHandleCreated Then Return
+        Dim pane As ExplorerPane = _panes.FirstOrDefault(Function(candidate) candidate.Header Is sender)
+        If pane Is Nothing OrElse pane.HeaderFitPending Then Return
+        pane.HeaderFitPending = True
+        BeginInvoke(New MethodInvoker(Sub()
+                                          pane.HeaderFitPending = False
+                                          If Not IsDisposed Then FitPaneHeaderText(pane)
+                                      End Sub))
+    End Sub
+
     ''' <summary>
     ''' ペインの見出しを押した。そのペインをアクティブにする。フォーカスがほかのペインの一覧にあれば、このペインの一覧へ移す（キーが、アクティブでない一覧に
     ''' 効かないように）。検索ボックスなど、ペインの外にあれば移さない（03 §1.5）。

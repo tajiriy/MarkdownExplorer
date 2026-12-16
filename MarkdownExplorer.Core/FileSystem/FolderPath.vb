@@ -118,7 +118,7 @@
         ''' </summary>
         Public Shared Function ShortForDisplay(path As String, maxLength As Integer) As String
             If path Is Nothing Then Return Nothing
-            If maxLength < 8 Then Throw New ArgumentOutOfRangeException(NameOf(maxLength), "8 文字以上にします。")
+            If maxLength < MinDisplayLength Then Throw New ArgumentOutOfRangeException(NameOf(maxLength), "8 文字以上にします。")
             Dim rootLength As Integer
             Dim normalized As String = Normalize(path, rootLength)
             Dim text As String = If(normalized, path)
@@ -136,6 +136,38 @@
                 tail = names(index) & "\" & tail
             Next
             Return root & "…\" & tail
+        End Function
+
+        ''' <summary><see cref="ShortForDisplay"/> の最も短い長さ。</summary>
+        Private Const MinDisplayLength As Integer = 8
+
+        ''' <summary>
+        ''' 表示の幅に入るように縮めたパス（ペインの見出しなど、画素の幅が限られた所。fits は、渡した文字が幅に入るか。02 §5.1。M4-235）。縮めなくても入れば、
+        ''' 区切りをそろえた形のまま。入らなければ、<see cref="ShortForDisplay"/> の長さを、入る最も長いものに選ぶ（幅は長さとともにおおむね増えるので、
+        ''' 二分探索。fits を呼ぶのは長さの対数の回数。「…」が置き換えた文字より広いと、長い方が狭いこともあるが、返すのはいつも入る形）。最も短い形（8 文字）
+        ''' でも入らなければ、それを返す（はみ出す分は表示する側が切る）。Nothing なら Nothing。
+        ''' </summary>
+        Public Shared Function FitForDisplay(path As String, fits As Func(Of String, Boolean)) As String
+            If path Is Nothing Then Return Nothing
+            If fits Is Nothing Then Throw New ArgumentNullException(NameOf(fits))
+            Dim full As String = ShortForDisplay(path, Integer.MaxValue)
+            If full.Length <= MinDisplayLength OrElse fits(full) Then Return full
+            Dim best As String = ShortForDisplay(path, MinDisplayLength)
+            If Not fits(best) Then Return best
+            ' low の長さは入る、high の長さ（初めは縮めない長さ）は入らない
+            Dim low As Integer = MinDisplayLength
+            Dim high As Integer = full.Length
+            While high - low > 1
+                Dim middle As Integer = low + (high - low) \ 2
+                Dim candidate As String = ShortForDisplay(path, middle)
+                If fits(candidate) Then
+                    low = middle
+                    best = candidate
+                Else
+                    high = middle
+                End If
+            End While
+            Return best
         End Function
 
         ''' <summary>区切りを「\」にそろえ、<c>\\?\</c> と末尾の区切りを除いた形（ドライブの直下は <c>C:\</c>）。絶対パスでなければ Nothing。</summary>

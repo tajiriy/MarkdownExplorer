@@ -57,6 +57,8 @@ Partial Public Class ExplorerForm
     Private Sub UpdateTabTitle(pane As ExplorerPane, Optional searchText As String = Nothing)
         Dim title As String
         Dim tip As String
+        ' ペインの見出しの場所（フォルダはフルパス。M4-235）
+        Dim shownPath As String = Nothing
         If pane.ShowingCandidates Then
             title = TabTitles.Candidates
             tip = TabTitles.Candidates
@@ -70,10 +72,15 @@ Partial Public Class ExplorerForm
             Dim folder As String = PaneFolder(pane)
             title = TabTitles.ForFolder(folder)
             tip = folder
+            shownPath = folder
         End If
-        ' ペインの見出しも同じ（番号を付ける。ペインが 2 つ以上のときだけ見える。02 §5.1。M4-172）。タブを出し直している途中は「（読み込み中）」（M4-184）
-        Dim note As String = If(pane.HeaderNote, If(pane.TabShown, Nothing, LoadingNote))
-        pane.Header.Text = String.Format("{0}: {1}{2}", PositionOf(pane) + 1, title, note)
+        ' ペインの見出し（番号を付ける。ペインが 2 つ以上のときだけ見える。02 §5.1。M4-172）。場所は、フォルダならフルパス（M4-235）、検索結果・候補表示なら
+        ' タブの名前。タブを出し直している途中は「（読み込み中）」（M4-184）
+        pane.HeaderPrefix = (PositionOf(pane) + 1).ToString(Globalization.CultureInfo.InvariantCulture) & ": "
+        pane.HeaderPlaceIsPath = Not String.IsNullOrEmpty(shownPath)
+        pane.HeaderPlace = If(pane.HeaderPlaceIsPath, shownPath, title)
+        pane.HeaderSuffix = If(pane.HeaderNote, If(pane.TabShown, "", LoadingNote))
+        FitPaneHeaderText(pane)
         If Not String.Equals(pane.HeaderTip, tip, StringComparison.Ordinal) Then
             pane.HeaderTip = tip
             PaneHeaderToolTip.SetToolTip(pane.Header, tip)

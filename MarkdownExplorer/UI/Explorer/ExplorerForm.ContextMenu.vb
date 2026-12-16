@@ -656,9 +656,12 @@ Partial Public Class ExplorerForm
         Return items
     End Function
 
+    ''' <summary>「ほかのペインへコピー」「ほかのペインへ移動」の項目のパスの長さの上限（超えたら縮める。メニューが画面の幅に入るように。02 §5.1。M4-235）。</summary>
+    Private Const PaneMenuPathLength As Integer = 100
+
     ''' <summary>
     ''' 「ほかのペインへコピー」「ほかのペインへ移動」のサブメニューの項目（02 §5.1。07 §1 の 431。M4-175）: pane のほかの見えているペインごとに
-    ''' 「番号: 名前」（ペインの見出しと同じ）。フォルダを出していないペイン（検索結果・候補表示・zip の中・出し直している途中・開けなかった場所）と、
+    ''' ペインの見出しの、幅で縮めない文字（「番号: フルパス」。パスが <see cref="PaneMenuPathLength"/> 文字を超えるときだけ縮める。M4-235）。フォルダを出していないペイン（検索結果・候補表示・zip の中・出し直している途中・開けなかった場所）と、
     ''' 選んだ項目と同じフォルダのペインは淡くする。行き先は、メニューを作ったときにそのペインが出しているフォルダ。
     ''' </summary>
     Private Function OtherPaneMenuItems(paths As List(Of String), move As Boolean) As List(Of AppMenuItem)
@@ -669,7 +672,7 @@ Partial Public Class ExplorerForm
             Dim folder As String = PaneFolderForCopy(pane)
             Dim enabled As Boolean = paths.Count > 0 AndAlso Core.Tabs.PaneLayouts.CanCopyInto(parents, folder)
             ' メニューの「&」は、続く文字の下線にならないよう重ねる
-            items.Add(New AppMenuItem(pane.Header.Text.Replace("&", "&&"), Sub() CopySelectionToFolder(folder, move), enabled))
+            items.Add(New AppMenuItem(pane.HeaderTextWithin(PaneMenuPathLength).Replace("&", "&&"), Sub() CopySelectionToFolder(folder, move), enabled))
         Next
         Return items
     End Function
