@@ -629,6 +629,7 @@ Partial Class ExplorerForm
         Me.PaneHeader1.Size = New System.Drawing.Size(300, 20)
         Me.PaneHeader1.TabIndex = 1
         Me.PaneHeader1.TextAlign = System.Drawing.ContentAlignment.MiddleLeft
+        Me.PaneHeader1.UseMnemonic = False
         Me.PaneHeader1.Visible = False
         '
         'PaneSplit2
@@ -681,6 +682,7 @@ Partial Class ExplorerForm
         Me.PaneHeader2.Size = New System.Drawing.Size(300, 20)
         Me.PaneHeader2.TabIndex = 1
         Me.PaneHeader2.TextAlign = System.Drawing.ContentAlignment.MiddleLeft
+        Me.PaneHeader2.UseMnemonic = False
         Me.PaneHeader2.Visible = False
         '
         'PaneHeader3
@@ -694,6 +696,7 @@ Partial Class ExplorerForm
         Me.PaneHeader3.Size = New System.Drawing.Size(300, 20)
         Me.PaneHeader3.TabIndex = 1
         Me.PaneHeader3.TextAlign = System.Drawing.ContentAlignment.MiddleLeft
+        Me.PaneHeader3.UseMnemonic = False
         Me.PaneHeader3.Visible = False
         '
         'ItemList1

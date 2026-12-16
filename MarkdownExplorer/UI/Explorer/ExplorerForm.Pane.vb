@@ -42,6 +42,15 @@ Partial Public Class ExplorerForm
         ''' <summary>見出しのヒント（表示中の場所のパス。タブのヒントと同じ。M4-172）。</summary>
         Friend HeaderTip As String
 
+        ''' <summary>
+        ''' 見出しの文字の部品（番号・場所・印。場所はフォルダ〔zip の中も〕ならフルパスで、幅に合わせて縮める。02 §5.1。M4-235）。まだ書いていなければ
+        ''' Nothing。
+        ''' </summary>
+        Friend HeaderParts As PaneHeaderText
+
+        ''' <summary>見出しの大きさが変わり、文字を幅に合わせ直すのを待っている（並べ直しを終えてから書く。M4-235）。</summary>
+        Friend HeaderFitPending As Boolean
+
         ''' <summary>見出しの名前の後ろに付ける印（アクティブでない間に開けなかったときの「（開けません）」。読み込めたら消す。M4-172）。</summary>
         Friend HeaderNote As String
 

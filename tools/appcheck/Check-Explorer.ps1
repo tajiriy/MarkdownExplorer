@@ -26,7 +26,7 @@
     起動する Debug ビルドの exe（必須。ビルドが終わった後に Debug の出力を一時フォルダへ写し、その exe を渡す。bin\Debug から起動しない。08 §2）。
 
 .PARAMETER Only
-    走らせる確かめの ID（ワイルドカード可。例: 'TAB-*','ADDR-01'）か、組の名前（'@core'・'@p94'・'@p95'・'@p96'・'@p97'・'@quick'）。
+    走らせる確かめの ID（ワイルドカード可。例: 'TAB-*','ADDR-01'）か、組の名前（'@core'・'@p94'・'@p95'・'@p96'・'@p97'・'@hdr'・'@quick'）。
     省くとすべて。@core は分割の作業が触る所（各コミットの後にくり返す）、@quick はその中の短いもの。
     pwsh -File では配列を渡せないので、-Command で呼ぶ（例を見る）。
 
@@ -66,6 +66,7 @@ $script:Sets = @{
     'p95'   = @('P95-*')
     'p96'   = @('P96-*')
     'p97'   = @('P97-*')
+    'hdr'   = @('HDR-*')
     'quick' = @('BASE-*', 'NAV-*', 'SORT-*', 'TAB-*', 'LAY-*')
 }
 
@@ -1612,7 +1613,13 @@ function Invoke-Pane95Group {
             Assert-Equal '3 つ（左右）' ($checks3.Checked -join ',') '3 つのときの印'
             $ui = Get-Ui $s
             $headers = @($ui.Headers | ForEach-Object { $_.Text })
-            Assert-Equal @('1: files', '2: files', '3: files') $headers '見出し'
+            Assert-Equal @('1', '2', '3') @($ui.Headers | ForEach-Object { "$($_.Pane)" }) '見出しの番号'
+            foreach ($text in $headers) {
+                # フォルダはフルパス。幅に入らなければ、頭と末尾のフォルダ名を残して間を「…」にする（M4-235）
+                $place = $text -replace '^\d: ', ''
+                $fitted = ($place -match '^[A-Za-z]:\\…\\(.+)$') -and $files.EndsWith('\' + $Matches[1], [StringComparison]::OrdinalIgnoreCase)
+                Assert-True (($place -eq $files) -or $fitted) "見出しがフォルダのフルパスでない: $text"
+            }
             $heights = @($ui.Lists | ForEach-Object { @(Get-Items $_.Handle)[0].Height })
             Assert-True (@($heights | Sort-Object -Unique).Count -eq 1) "行の高さがそろわない: $($heights -join ', ')"
             [void](Save-Shot -Name 'three')
@@ -2102,8 +2109,9 @@ function Invoke-Pane97Group {
             Start-Sleep -Milliseconds 300
             $subEntries = @(Get-PopupMenuItems $sub)
             [void](Save-Shot -Name 'submenu')
-            $c = @($subEntries | Where-Object { ($_.Text -replace '&', '') -like '3: c*' })
-            if ($c.Count -eq 0) { Close-PopupMenus $s; throw "サブメニューに「3: c」がない（$(($subEntries | ForEach-Object { $_.Text }) -join '、')）" }
+            # 項目はペインの見出しの縮めない文字（「3: <フルパス>」。M4-235）
+            $c = @($subEntries | Where-Object { ($_.Text -replace '&&', '&') -eq "3: $(Join-Path $files 'c')" })
+            if ($c.Count -eq 0) { Close-PopupMenus $s; throw "サブメニューに「3: $(Join-Path $files 'c')」がない（$(($subEntries | ForEach-Object { $_.Text }) -join '、')）" }
             Send-RealClick -Session $s -X ([int](($c[0].Left + $c[0].Right) / 2)) -Y ([int](($c[0].Top + $c[0].Bottom) / 2))
             $dialog = Wait-Until -TimeoutMs 10000 -Message 'OS の確かめ（名前の衝突）' -Condition {
                 @(Get-AppWindow -Session $s | Where-Object { $before -notcontains $_.Handle -and $_.Class -ne '#32768' -and $_.Title -ne '' -and $_.Handle -ne $s.MainWindow }) | Select-Object -First 1
@@ -2119,6 +2127,151 @@ function Invoke-Pane97Group {
             $errors = @(Get-ErrorLines $s)
             Assert-Equal 0 $errors.Count "ログの ERROR（$($errors -join ' / ')）"
             "サブメニュー $(($subEntries | ForEach-Object { $_.Text -replace '&', '' }) -join '・') → 「3: c」→ OS の確かめ $info → 閉じる（WM_CLOSE）→ a と c の shared.md は変わらない"
+        }
+    })
+}
+
+#endregion
+
+#region 確かめ: ペインの見出しのフルパス（M4-235。02 §5.1）
+
+function Get-HeaderText($s, [int]$Pane) {
+    $found = @((Get-Ui $s).Headers | Where-Object { $_.Pane -eq $Pane })
+    if ($found.Count -eq 0) { throw "ペイン $Pane の見出しが見えていない" }
+    return $found[0].Text
+}
+
+function Test-HeaderPlace([string]$Text, [int]$Pane, [string]$Path) {
+    <#
+    .SYNOPSIS
+        見出し（メニューの項目も）Text が「Pane: Path」か、Path の頭と末尾のフォルダ名を残して間を「…」にした形（最後の名前だけでも入らなければ、
+        その名前の頭を「…」にした形）か。縮めていれば $true、そのままなら $false。どちらでもなければ止める。
+    #>
+    $prefix = "${Pane}: "
+    if (-not $Text.StartsWith($prefix, [StringComparison]::Ordinal)) { throw "「$Text」の番号が $Pane でない" }
+    $place = $Text.Substring($prefix.Length)
+    if ($place -eq $Path) { return $false }
+    if ($place -match '^([A-Za-z]:\\)…\\(.+)$' -and $Path.StartsWith($Matches[1], [StringComparison]::OrdinalIgnoreCase) -and
+        $Path.EndsWith('\' + $Matches[2], [StringComparison]::OrdinalIgnoreCase)) { return $true }
+    if ($place -match '^([A-Za-z]:\\)…([^\\]+)$' -and $Path.StartsWith($Matches[1], [StringComparison]::OrdinalIgnoreCase) -and
+        $Path.EndsWith($Matches[2], [StringComparison]::OrdinalIgnoreCase) -and $Path.Substring($Path.LastIndexOf('\') + 1).Length -gt $Matches[2].Length) { return $true }
+    throw "「$Text」が「${Pane}: $Path」でも、それを縮めた形でもない"
+}
+
+function Invoke-PaneHeaderGroup {
+    Invoke-Group -Name 'HDR' -Index -Ids @('HDR-01', 'HDR-02', 'HDR-03', 'HDR-04') -PhaseArguments @('<files>') -Prepare {
+        param($ws)
+        $base = Get-Date '2026-01-01 09:00'
+        Write-TextFile (Join-Path $ws.FilesDir 'Projects\Customer Alpha Holdings\Department of Information Systems\2026\Certificates\SSI\ssl.md') "# ssl`r`n" $base
+        Write-TextFile (Join-Path $ws.FilesDir 'R&D\plan.md') "# plan`r`n" $base
+    } -Phases @({
+        param($s, $ws)
+        $files = $ws.FilesDir
+        $deep = Join-Path $files 'Projects\Customer Alpha Holdings\Department of Information Systems\2026\Certificates\SSI'
+        $rnd = Join-Path $files 'R&D'
+        $zip = Join-Path $files 'arch.zip\docs'
+        Invoke-Step -Session $s -Id 'HDR-01' -Item 'M4-236' -What '3 つ並べの見出しがフルパス（長いパスは頭と末尾のフォルダ名を残して間を「…」。「&」の名前・zip の中も）' -Body {
+            Set-PaneLayout $s '3 つ（左右）'
+            Open-InPane $s 1 $deep
+            Open-InPane $s 2 $rnd
+            Open-InPane $s 3 $zip
+            $h = @(1..3 | ForEach-Object { Get-HeaderText $s $_ })
+            Assert-True (Test-HeaderPlace $h[0] 1 $deep) "長いパスを縮めていない: $($h[0])"
+            Assert-True ($h[0].EndsWith('\SSI', [StringComparison]::Ordinal)) "末尾のフォルダ名がない: $($h[0])"
+            $rndShort = Test-HeaderPlace $h[1] 2 $rnd
+            Assert-True ($h[1].EndsWith('\R&D', [StringComparison]::Ordinal)) "「&」の名前: $($h[1])"
+            $zipShort = Test-HeaderPlace $h[2] 3 $zip
+            [void](Save-Shot -Name 'headers-three')
+            "見出し: $($h -join ' ／ ')（R&D は$(if ($rndShort) { '縮めた' } else { 'そのまま' })、zip は$(if ($zipShort) { '縮めた' } else { 'そのまま' })）"
+        }
+        Invoke-Step -Session $s -Id 'HDR-02' -Item 'M4-236' -What '窓を狭める・戻す・2 つ並べにすると、見出しを縮め直す（末尾のフォルダ名は残る）' -Body {
+            $before = Get-HeaderText $s 1
+            $rect = Get-Rect $s.MainWindow
+            $steps = @()
+            try {
+                # 窓を狭めると、プレビューの幅は保ったまま一覧の側が狭まる。見出しの幅は一覧の幅とそろう（文字を替えたラベルが、デザイナの
+                # 幅のまま残らない。M4-235）
+                $headerWidth = (Get-Rect (@((Get-Ui $s).Headers)[0].Handle)).Width
+                $listWidth = 0
+                foreach ($ratio in 0.8, 0.7, 0.6) {
+                    Set-WindowSize $s.MainWindow ([int]($rect.Width * $ratio)) $rect.Height
+                    Start-Sleep -Milliseconds 500
+                    $width = (Get-Rect (@((Get-Ui $s).Headers)[0].Handle)).Width
+                    $listWidth = (Get-Rect (Get-List $s 1)).Width
+                    $steps += "$ratio「$(Get-HeaderText $s 1)」（見出しの幅 $width px、一覧 $listWidth px）"
+                    if ($width -lt $headerWidth * 0.8) { break }
+                }
+                $narrow = Wait-Until -Message "狭めた見出し（$($steps -join '、')）" -Condition { $t = Get-HeaderText $s 1; if ($t -ne $before) { $t } else { $null } }
+                [void](Save-Shot -Name 'headers-narrow')
+                Assert-Equal $listWidth (Get-Rect (@((Get-Ui $s).Headers)[0].Handle)).Width '狭めた見出しの幅（一覧の幅とそろう）'
+                Assert-True (Test-HeaderPlace $narrow 1 $deep) "狭めた見出し: $narrow"
+                Assert-True ($narrow.Length -lt $before.Length -and $narrow.EndsWith('\SSI', [StringComparison]::Ordinal)) "狭めても短くならない・末尾がない: $before → $narrow"
+            } finally {
+                Set-WindowSize $s.MainWindow $rect.Width $rect.Height
+            }
+            [void](Wait-Until -Message '戻した見出し' -Condition { if ((Get-HeaderText $s 1) -eq $before) { $true } else { $null } })
+            Click-PaneHeader $s 1
+            Set-PaneLayout $s '2 つ（左右）'
+            $two = Get-HeaderText $s 1
+            [void](Save-Shot -Name 'headers-two')
+            [void](Test-HeaderPlace $two 1 $deep)
+            Assert-True ($two.Length -gt $before.Length) "2 つにしても長くならない: $before → $two"
+            Set-PaneLayout $s '3 つ（左右）'
+            Open-InPane $s 3 $zip
+            "3 つ「$before」→ 狭めて $($steps -join '、') → 戻して同じ → 2 つ「$two」"
+        }
+        Invoke-Step -Session $s -Id 'HDR-03' -Item 'M4-236' -What '「ほかのペインへコピー」の項目がフルパス（100 文字を超えるパスだけ縮める）。検索結果の見出しは「検索: …」' -Body {
+            Click-PaneHeader $s 2
+            $list2 = Get-List $s 2
+            Select-Row -Session $s -List $list2 -Name 'plan.md'
+            Select-Row -Session $s -List $list2 -Name 'plan.md' -Button Right
+            $menu = Wait-Until -Message '右クリックのメニュー' -Condition { @(Get-PopupMenus $s) | Select-Object -First 1 }
+            Start-Sleep -Milliseconds 300
+            $entries = @(Get-PopupMenuItems $menu.Handle)
+            $index = -1
+            for ($i = 0; $i -lt $entries.Count; $i++) { if (($entries[$i].Text -replace '&', '') -like 'ほかのペインへコピー*') { $index = $i; break } }
+            if ($index -lt 0) { Close-PopupMenus $s; throw "メニューに「ほかのペインへコピー」がない（$(($entries | ForEach-Object { $_.Text }) -join '、')）" }
+            # サブメニューはキーで開く（MN_SELECTITEM の後に →）
+            [void][MdxAppCheck.Win32]::Send([IntPtr]$menu.Handle, 0x01E5, [IntPtr]$index, [IntPtr]::Zero)
+            Send-PostedKey -Handle $menu.Handle -Key Right
+            $sub = Wait-Until -Message 'サブメニュー' -Condition { $m = @(Get-PopupMenus $s); if ($m.Count -ge 2) { $m | Where-Object { $_.Handle -ne $menu.Handle } | Select-Object -First 1 } else { $null } }
+            Start-Sleep -Milliseconds 300
+            $subEntries = @(Get-PopupMenuItems $sub.Handle)
+            [void](Save-Shot -Name 'headers-menu')
+            Close-PopupMenus $s
+            $texts = @($subEntries | ForEach-Object { $_.Text -replace '&&', '&' })
+            Assert-Equal 2 $texts.Count "サブメニューの項目（$($texts -join '、')）"
+            Assert-True (Test-HeaderPlace $texts[0] 1 $deep) "100 文字を超えるパスを縮めていない: $($texts[0])"
+            Assert-True ($texts[0].Length - 3 -le 100 -and $texts[0].EndsWith('\SSI', [StringComparison]::Ordinal)) "100 文字に縮めていない: $($texts[0])"
+            Assert-Equal "3: $zip" $texts[1] 'zip の中のペインの項目'
+            Assert-True $subEntries[1].Grayed 'zip の中のペインの項目が淡くない'
+            # 検索結果の見出しは今までどおり
+            Click-PaneHeader $s 3
+            Open-InPane $s 3 $files
+            Set-SearchText -Session $s -Text 'plan'
+            [void](Wait-Results -Session $s -Pane 3 -Contains @('plan.md'))
+            $search = Get-HeaderText $s 3
+            Assert-Equal '3: 検索: plan' $search '検索結果の見出し'
+            $errors = @(Get-ErrorLines $s)
+            Assert-Equal 0 $errors.Count "ログの ERROR（$($errors -join ' / ')）"
+            "サブメニュー: $($texts -join ' ／ ')（3 は淡い）。検索結果の見出し「$search」"
+        }
+        Invoke-Step -Session $s -Id 'HDR-04' -Item 'M4-236' -What 'アクティブでないペインで開けなかったとき、長いパスを縮めても「（開けません）」の印が残る' -Body {
+            $gone = Join-Path $files 'Projects\Customer Alpha Holdings\Department of Information Systems\2026\Removed Later'
+            [void][IO.Directory]::CreateDirectory($gone)
+            Open-InPane $s 2 $gone
+            Click-PaneHeader $s 1
+            # 別のタブにいる間に消し、戻ってタブを出し直す（アクティブでないペイン 2 が読み込めない）
+            Invoke-AccChild (Get-Ui $s).Tabs '新しいタブ'
+            [void](Wait-Until -Message 'タブが 2 つ' -Condition { @(Get-Tabs $s).Count -eq 2 })
+            Start-Sleep -Milliseconds 500
+            [IO.Directory]::Delete($gone)
+            Select-Tab $s 0
+            $text = Wait-Until -Message '「（開けません）」の印' -Condition { $t = Get-HeaderText $s 2; if ($t.EndsWith('（開けません）', [StringComparison]::Ordinal)) { $t } else { $null } }
+            [void](Save-Shot -Name 'headers-unreadable')
+            # 番号と印は残し、残りの幅にパスを縮める（幅によっては、最後の名前の頭も「…」になる）
+            Assert-True (Test-HeaderPlace ($text.Substring(0, $text.Length - '（開けません）'.Length)) 2 $gone) "長いパスを縮めていない: $text"
+            "アクティブでないペイン 2 の見出し「$text」"
         }
     })
 }
@@ -2322,7 +2475,7 @@ function Invoke-FullTextGroup {
 #region 実行と結果の表
 
 $groups = @(
-    'Invoke-BaseGroup', 'Invoke-NavGroup', 'Invoke-SortGroup', 'Invoke-SearchGroup', 'Invoke-TabGroup', 'Invoke-AddressGroup', 'Invoke-LayoutGroup', 'Invoke-Misc94Group', 'Invoke-FullTextGroup', 'Invoke-Pane95Group', 'Invoke-Pane95TreeGroup', 'Invoke-Pane96Group', 'Invoke-Pane97Group'
+    'Invoke-BaseGroup', 'Invoke-NavGroup', 'Invoke-SortGroup', 'Invoke-SearchGroup', 'Invoke-TabGroup', 'Invoke-AddressGroup', 'Invoke-LayoutGroup', 'Invoke-Misc94Group', 'Invoke-FullTextGroup', 'Invoke-Pane95Group', 'Invoke-Pane95TreeGroup', 'Invoke-Pane96Group', 'Invoke-Pane97Group', 'Invoke-PaneHeaderGroup'
 )
 foreach ($group in $groups) {
     if ($script:StopAll) { break }

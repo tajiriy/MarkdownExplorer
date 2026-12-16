@@ -229,6 +229,49 @@ Public Class FolderPathTests
         Assert.IsNull(FolderPath.ShortForDisplay(Nothing, 40))
     End Sub
 
+    ''' <summary>
+    ''' 幅に入るように縮めたパス（ペインの見出し。M4-235）: 入ればそのまま（区切りはそろえる）。入らなければ、入る最も長い <see cref="FolderPath.ShortForDisplay"/>
+    ''' の形（頭と末尾のフォルダ名を残す）。最も短い形でも入らなければそれ。幅を測るのは長さの対数の回数。
+    ''' </summary>
+    <TestMethod>
+    Public Sub FitForDisplayChoosesLongestThatFits()
+        Dim path As String = "C:\Users\someone\AppData\Local\Temp\scratchpad\uitree\docs"
+        Assert.AreEqual("C:\data\docs", FolderPath.FitForDisplay("C:/data/docs/", Function(text) True))
+        Assert.AreEqual(path, FolderPath.FitForDisplay(path, Function(text) text.Length <= path.Length), "ちょうど入る")
+        ' 文字数を幅とみなすと、ShortForDisplay にその文字数を渡したものと同じ
+        For Each width As Integer In {8, 12, 20, 27, 30, 45, path.Length - 1}
+            Dim limit As Integer = width
+            Assert.AreEqual(FolderPath.ShortForDisplay(path, limit), FolderPath.FitForDisplay(path, Function(text) text.Length <= limit), "幅 " & limit.ToString())
+        Next
+        Assert.AreEqual("C:\…\scratchpad\uitree\docs", FolderPath.FitForDisplay(path, Function(text) text.Length <= 30))
+        ' 幅の違う文字（全角は 2 つ分）でも、入る最も長い形
+        Dim japanese As String = "D:\仕事\資料\二〇二六年\証明書"
+        Dim measure As Func(Of String, Integer) = Function(text) text.Sum(Function(c) If(AscW(c) > &HFF, 2, 1))
+        Assert.AreEqual("D:\…\二〇二六年\証明書", FolderPath.FitForDisplay(japanese, Function(text) measure(text) <= 24))
+        Assert.AreEqual("D:\…\証明書", FolderPath.FitForDisplay(japanese, Function(text) measure(text) <= 15))
+        ' UNC は共有までを残す。絶対パスでなければ末尾を残す
+        Assert.AreEqual("\\server\share\…\notes", FolderPath.FitForDisplay("\\server\share\projects\2026\notes", Function(text) text.Length <= 25))
+        Assert.AreEqual("…" & New String("r"c, 9), FolderPath.FitForDisplay(New String("r"c, 30), Function(text) text.Length <= 10), "絶対パスでない")
+        ' 最も短い形でも入らない
+        Assert.AreEqual(FolderPath.ShortForDisplay(path, 8), FolderPath.FitForDisplay(path, Function(text) False))
+        ' 長いパスでも、測るのは数回
+        Dim deep As String = "\\?\C:\" & String.Join("\", Enumerable.Repeat("folder", 60))
+        Dim calls As Integer = 0
+        Dim fitted As String = FolderPath.FitForDisplay(deep, Function(text)
+                                                                   calls += 1
+                                                                   Return text.Length <= 50
+                                                               End Function)
+        Assert.IsTrue(fitted.Length <= 50 AndAlso fitted.StartsWith("C:\…\", StringComparison.Ordinal) AndAlso fitted.EndsWith("\folder", StringComparison.Ordinal), fitted)
+        Assert.IsTrue(calls <= 12, calls.ToString())
+        Assert.AreEqual("C:\", FolderPath.FitForDisplay("C:", Function(text) False), "縮められない短いパス")
+        Assert.IsNull(FolderPath.FitForDisplay(Nothing, Function(text) True))
+        Try
+            FolderPath.FitForDisplay(path, Nothing)
+            Assert.Fail("幅の測り方がない")
+        Catch ex As ArgumentNullException
+        End Try
+    End Sub
+
     ''' <summary>今の項目の後ろに入れても、進む履歴は残る（M4-19）。上限を超えたら古いものから捨てる。</summary>
     <TestMethod>
     Public Sub InsertAfterCurrentKeepsForward()
