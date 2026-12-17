@@ -115,7 +115,7 @@
     return source;
   }
 
-  // 図（Mermaid。M2-23）。約 3.6MB あるので、図のある本文を出すときに初めて読み込む（script 要素を足す。アプリの資産なので CSP の script-src で
+  // 図（Mermaid。M2-23）。約 5.8MB あるので、図のある本文を出すときに初めて読み込む（script 要素を足す。アプリの資産なので CSP の script-src で
   // 許している）。描くのは class="mermaid" の pre・div で、文字は textContent で読む（生の HTML で書いた要素もサニタイズを通るので）。
   // securityLevel: 'strict'（図の中の HTML のタグ・クリックの動作・リンクのスクリプトを使わせない）のまま描き、結果の SVG（Mermaid が DOMPurify で
   // 整えたもの）を入れる。書き間違いの図は、元の文字のまま出す。配色は prefers-color-scheme に合わせる
@@ -132,10 +132,10 @@
   // 描いたもの（securityLevel: 'strict'）だけで、ホストからは受け取らない
   let shownDiagrams = new Map();
   let reusableDiagrams = new Map();
-  // 箱のラベルの折り返す幅（px。02 §7.5。M4-116）。Mermaid の既定の 200 では、日本語は 1 文字だけ次の行に送られやすい。図のフロントマター
-  // （config）・%%{init}%% で指定した幅が勝つ
+  // 箱のラベルの折り返す幅（px。02 §7.5。M4-116。07 §1 の 446）。Mermaid 12 の既定の 120（11 は 200）では、日本語は細かく折り返したり、1 文字だけ
+  // 次の行に送られたりしやすい。12 は図の種類ごとに持つので、持っている 4 つすべてに渡す。図のフロントマター（config）・%%{init}%% で指定した幅が勝つ
   const DiagramWrappingWidth = 300;
-  // 図のラベルの幅の誤差を吸収する（04 §7。M4-116。07 §1 の 361）。Mermaid 11 は、ラベルに折り返す幅を max-width として付けて幅を測り、測った幅が
+  // 図のラベルの幅の誤差を吸収する（04 §7。M4-116。07 §1 の 361）。Mermaid（11・12）は、ラベルに折り返す幅を max-width として付けて幅を測り、測った幅が
   // 折り返す幅と厳密に等しいときだけ折り返しに切り替える。表示の倍率（表示スケール × ズーム）が 1 でないと、測った幅が 200.00003 などになって
   // 折り返さず、1 行のまま箱で切れる。図を描いている間だけ、foreignObject の直下の要素の幅が max-width との差 LabelWidthTolerance 未満なら、
   // max-width ちょうどにして返す（max-width で抑えた幅は max-width を超えないので、1 行で収まる文字の幅を直しても、折り返しの箱に 1 行で入るだけ）
@@ -245,15 +245,20 @@
     }).then(done, done);
   }
 
-  // 図の描き方（本文の図と、図の編集の図で同じもの。配色は今の配色）
+  // 図の描き方（本文の図と、図の編集の図で同じもの。配色は今の配色）。見た目（look）と並べ方（layout）は渡さず、Mermaid 12 の既定（図の種類ごとの
+  // neo・classic と ELK）に任せる（02 §7.5。07 §1 の 445）
   function initializeMermaid(api) {
+    // 図の種類ごとに別のオブジェクトにする（Mermaid が設定に書き足しても、ほかの種類に移らないように）
     api.initialize({
       startOnLoad: false,
       securityLevel: 'strict',
       suppressErrorRendering: true,
       theme: darkScheme.matches ? 'dark' : 'default',
       fontFamily: '"Segoe UI", "Yu Gothic UI", Meiryo, sans-serif',
-      flowchart: { wrappingWidth: DiagramWrappingWidth }
+      flowchart: { wrappingWidth: DiagramWrappingWidth },
+      state: { wrappingWidth: DiagramWrappingWidth },
+      usecase: { wrappingWidth: DiagramWrappingWidth },
+      agentflow: { wrappingWidth: DiagramWrappingWidth }
     });
   }
 
