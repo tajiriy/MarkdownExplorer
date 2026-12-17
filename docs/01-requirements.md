@@ -77,7 +77,7 @@ v1.0 は M1〜M3。続く M4（v1.0 の範囲を使ってみての改善。2026-
 |---|---|
 | OS | Windows 11（Windows 10 22H2 でも動作する見込み） |
 | ランタイム | .NET Framework 4.8（Windows 標準搭載） |
-| Web 表示 | Microsoft Edge WebView2 Runtime（Windows 11 標準搭載）。ない場合も、プレビューとビューワ以外の機能は動く（02 §1） |
+| Web 表示 | Microsoft Edge WebView2 Runtime（Windows 11 標準搭載）。ない場合も、プレビューとビューワ以外の機能は動く（02 §1）。図（Mermaid 12）は、ランタイムが 117（2023-09）以降であることを前提にする（同梱の Mermaid が `Object.groupBy` を使う。ランタイムはふつう自動で更新される。古いと、一部の種類の図がソースの文字のまま出る） |
 | プロセス | 64bit |
 | 権限 | 管理者権限不要 |
 | 配布 | GitHub のリリースで zip を配布し、展開して使う（インストーラなし）。社内には、共有フォルダ（NAS など）に置いた zip からも更新できる（02 §11.5） |
