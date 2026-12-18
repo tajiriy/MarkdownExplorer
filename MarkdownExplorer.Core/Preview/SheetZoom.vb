@@ -202,9 +202,16 @@ Namespace Preview
             If String.IsNullOrEmpty(destinationPath) Then Throw New ArgumentException("写しのパスが空です。", NameOf(destinationPath))
             If percent = AsSaved OrElse Not Choices.Contains(percent) Then Throw New ArgumentOutOfRangeException(NameOf(percent))
             token.ThrowIfCancellationRequested()
+            Dim started As Long = Stopwatch.GetTimestamp()
             Using source As New FileStream(LongPath.ToExtended(sourcePath), FileMode.Open, FileAccess.Read, FileShare.ReadWrite Or FileShare.Delete, BufferSize,
                                            FileOptions.RandomAccess)
                 Dim result As SheetZoomResult = WriteZoomedCopy(source, destinationPath, percent, token)
+                If result.CopyPath IsNot Nothing Then
+                    ' 写しの時間は、ハンドラの表示の時間（「プレビューハンドラで表示した」）に入らないので、ここに残す
+                    Dim elapsed As Long = (Stopwatch.GetTimestamp() - started) * 1000 \ Stopwatch.Frequency
+                    _log.Write(LogLevel.Info, String.Format(CultureInfo.InvariantCulture, "Excel のプレビューの倍率（{0}）の写しを作った（{1} ms・{2:N0} バイトのブック）: {3}",
+                                                            Label(percent), elapsed, source.Length, sourcePath))
+                End If
                 If result.Problem <> SheetZoomProblem.None Then
                     _log.Write(LogLevel.Info, "Excel のプレビューの倍率を変えられなかった（" & result.Problem.ToString() & "）: " & sourcePath)
                 End If

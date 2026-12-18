@@ -969,7 +969,6 @@ Partial Class ExplorerForm
         '
         'SheetZoomButton
         '
-        Me.SheetZoomButton.AccessibleName = "倍率"
         Me.SheetZoomButton.DisplayStyle = System.Windows.Forms.ToolStripItemDisplayStyle.Text
         Me.SheetZoomButton.DropDownItems.AddRange(New System.Windows.Forms.ToolStripItem() {Me.SheetZoomAsSavedItem, Me.SheetZoom50Item, Me.SheetZoom75Item, Me.SheetZoom100Item, Me.SheetZoom125Item, Me.SheetZoom150Item, Me.SheetZoom200Item})
         Me.SheetZoomButton.Name = "SheetZoomButton"
