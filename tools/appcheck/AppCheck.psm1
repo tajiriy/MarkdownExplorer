@@ -210,7 +210,6 @@ namespace MdxAppCheck
         [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
         [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT pt);
-        [DllImport("user32.dll")] public static extern void mouse_event(uint flags, int dx, int dy, uint data, UIntPtr extra);
         [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
         [DllImport("user32.dll")] public static extern bool GetGUIThreadInfo(uint threadId, ref GUITHREADINFO info);
         [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(POINT pt);
@@ -490,7 +489,7 @@ namespace MdxAppCheck
 
         // 画面の (x, y) に乗る正規化した絶対座標を探す（カーソルを動かして、乗った位置を測る）。線形に換算すると丸めで 1 px ずれることがある
         // （2026-12-18 に測った）ので、遠ければ寄せてから、近くを二分探索する。乗る位置を 2 度測って違えば（利用者がマウスを動かしている）、
-        // Tolerance を超えてずれれば、例外
+        // または Tolerance を超えてずれれば、例外
         public static InputPoint Locate(int x, int y)
         {
             int left = GetSystemMetrics(76), top = GetSystemMetrics(77), width = GetSystemMetrics(78), height = GetSystemMetrics(79);
@@ -532,9 +531,11 @@ namespace MdxAppCheck
         {
             uint sent = SendCount(new INPUT[] { MouseAt(at.NX, at.NY, down), MouseAt(at.NX, at.NY, up) });
             if (sent == 2) return;
+            // エラー番号は、後始末の SendInput より前に読む
+            InvalidOperationException refused = Refused(sent, 2);
             // 押すだけが入ったら、押したまま残さない
             if (sent == 1) SendCount(new INPUT[] { MouseAt(at.NX, at.NY, up) });
-            throw Refused(sent, 2);
+            throw refused;
         }
 
         // 位置を含めて、ボタンを押すか離す（ドラッグの始めと終わり）
@@ -564,6 +565,8 @@ namespace MdxAppCheck
             for (int i = modifiers.Length - 1; i >= 0; i--) inputs[n++] = KeyInput(modifiers[i], KeyUp);
             uint sent = SendCount(inputs);
             if (sent == inputs.Length) return;
+            // エラー番号は、後始末の SendInput より前に読む
+            InvalidOperationException refused = Refused(sent, inputs.Length);
             if (sent > 0)
             {
                 // 途中まで入ったら、押したまま残さない（キーと修飾キーを離す）
@@ -573,7 +576,7 @@ namespace MdxAppCheck
                 for (int i = modifiers.Length - 1; i >= 0; i--) ups[m++] = KeyInput(modifiers[i], KeyUp);
                 SendCount(ups);
             }
-            throw Refused(sent, inputs.Length);
+            throw refused;
         }
     }
 }
