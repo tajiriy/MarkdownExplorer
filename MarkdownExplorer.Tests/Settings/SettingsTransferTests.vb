@@ -49,6 +49,7 @@ Public Class SettingsTransferTests
         current.Explorer.ShowSidebar = False
         current.Preview.UsePreviewHandlers = True
         current.Preview.KeepHandlerMinutes = 3
+        current.Preview.SheetZoomPercent = 75
         current.General.UpdateFromFolder = True
         current.General.UpdateFolder = "D:\dist"
         current.Search.LastMode = SearchMode.Files
@@ -77,6 +78,7 @@ Public Class SettingsTransferTests
         imported.Preview.DisplayLimitKilobytes = 2048
         imported.Preview.UsePreviewHandlers = False
         imported.Preview.KeepHandlerMinutes = 45
+        imported.Preview.SheetZoomPercent = 200
         imported.Viewer.Theme = ViewerTheme.Dark
         imported.Viewer.Style = MarkdownStyle.GitHub
         imported.Viewer.FontSize = 20
@@ -118,6 +120,7 @@ Public Class SettingsTransferTests
         Assert.IsFalse(merged.Explorer.ShowSidebar, "サイドバーの表示はパネルの表示なので PC ごと（M4-88）")
         Assert.IsTrue(merged.Preview.UsePreviewHandlers, "OS のプレビューハンドラで表示するかは PC ごと（入っているアプリが違う。M4-131）")
         Assert.AreEqual(3, merged.Preview.KeepHandlerMinutes, "表示の後もアプリを残す時間は PC ごと（メモリが違う。M4-145）")
+        Assert.AreEqual(75, merged.Preview.SheetZoomPercent, "Excel のプレビューの倍率はページに出ない（M4-249）")
         Assert.IsFalse(merged.General.CheckForUpdates, "更新の確認は端末ごと（M4-62。ユーザーが決めた）")
         Assert.IsNull(merged.General.SkippedUpdateVersion)
         Assert.IsTrue(merged.General.UpdateFromFolder, "更新の取得元は端末ごと（M4-90。他人の設定ファイルで替えさせない。今の値を残す）")

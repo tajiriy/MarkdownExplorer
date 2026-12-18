@@ -683,6 +683,19 @@ Public Class SettingsTests
         Assert.AreEqual(0, SettingsSerializer.Deserialize("{""Preview"": {""KeepHandlerMinutes"": -3}}").Preview.KeepHandlerMinutes)
     End Sub
 
+    ''' <summary>Excel のプレビューの倍率（M4-249）は既定 0（ファイルのまま）。選べる値は書いて読め、ほかの値は 0 として読む。</summary>
+    <TestMethod>
+    Public Sub SheetZoomPercentRoundTripsAndNormalizes()
+        Assert.AreEqual(0, New AppSettings().Preview.SheetZoomPercent)
+        Assert.AreEqual(0, SettingsSerializer.Deserialize("{ ""Version"": 1, ""Preview"": { ""ShowFolderReadme"": false } }").Preview.SheetZoomPercent)
+        Dim settings As New AppSettings()
+        settings.Preview.SheetZoomPercent = 125
+        Assert.AreEqual(125, SettingsSerializer.Deserialize(SettingsSerializer.Serialize(settings)).Preview.SheetZoomPercent)
+        Assert.AreEqual(0, SettingsSerializer.Deserialize("{""Preview"": {""SheetZoomPercent"": 60}}").Preview.SheetZoomPercent)
+        Assert.AreEqual(0, SettingsSerializer.Deserialize("{""Preview"": {""SheetZoomPercent"": -100}}").Preview.SheetZoomPercent)
+        Assert.AreEqual(200, SettingsSerializer.Deserialize("{""Preview"": {""SheetZoomPercent"": 200}}").Preview.SheetZoomPercent)
+    End Sub
+
     ''' <summary>プレビューのテキスト・コードの拡張子（M2-32）。既定値があり、手で編集されたものはそろえる（すべて空・null なら既定値）。</summary>
     <TestMethod>
     Public Sub NormalizesTextExtensions()

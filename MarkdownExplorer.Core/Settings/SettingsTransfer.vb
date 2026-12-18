@@ -114,7 +114,7 @@ Namespace Settings
         ''' 索引のルート・除外ルールも今のまま。今のまま残すもの:
         ''' - 端末ごとの値: 起動時のフォルダ、外部エディタ・ターミナル、起動のときに確かめない exe、独自 CSS のパス、記録しない場所、ウィンドウの位置・大きさ・分割・
         '''   列の幅・倍率・パネルの表示、プレビューの位置（M4-81）、OS のプレビューハンドラで表示するか（M4-131）、前回のフォルダ、ペインの並べ方とペイン 2・3 のフォルダ（M4-170）、更新の確認・飛ばした版・取得元・配布フォルダ（02 §11.5。M4-90）
-        ''' - ページに出ない値: 隠しファイルの表示、よく使うの表示の切り替え、前回の検索モード、前回の検索範囲、PDF 出力の設定（02 §7.6）、初回セットアップを
+        ''' - ページに出ない値: 隠しファイルの表示、よく使うの表示の切り替え、前回の検索モード、前回の検索範囲、PDF 出力の設定（02 §7.6）、Excel のプレビューの倍率（02 §6.2。M4-249）、初回セットアップを
         '''   終えたか、知らない項目
         ''' </summary>
         Public Shared Function Merge(current As AppSettings, imported As AppSettings, includeIndexing As Boolean) As AppSettings
@@ -149,7 +149,7 @@ Namespace Settings
             merged.Preview.LoadExternalImages = source.Preview.LoadExternalImages
             merged.Preview.TextExtensions = source.Preview.TextExtensions
             ' OS のプレビューハンドラで表示するか（UsePreviewHandlers）と、表示の後もアプリを残す時間（KeepHandlerMinutes）は PC ごと（入っているアプリと
-            ' メモリが PC ごとに違う。02 §10。M4-131・M4-145）
+            ' メモリが PC ごとに違う。02 §10。M4-131・M4-145）。Excel のプレビューの倍率（SheetZoomPercent）はページに出ない
             ' ビューワ（独自 CSS のパスは端末ごと。ウィンドウの位置・パネル・倍率はページに出ない）
             merged.Viewer.Theme = source.Viewer.Theme
             merged.Viewer.Style = source.Viewer.Style
