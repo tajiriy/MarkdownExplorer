@@ -210,7 +210,6 @@ namespace MdxAppCheck
         [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
         [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT pt);
-        [DllImport("user32.dll")] public static extern void mouse_event(uint flags, int dx, int dy, uint data, UIntPtr extra);
         [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
         [DllImport("user32.dll")] public static extern bool GetGUIThreadInfo(uint threadId, ref GUITHREADINFO info);
         [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(POINT pt);
@@ -323,6 +322,261 @@ namespace MdxAppCheck
                 hwnd = child;
             }
             return hwnd;
+        }
+    }
+}
+'@
+}
+
+# 確かめの窓を置くモニター（08 §1。M4-252）。古い型を読み込んだままのセッションでも使えるよう、別の型にする
+if (-not ('MdxAppCheck.Placement' -as [type])) {
+    Add-Type -Language CSharp -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+namespace MdxAppCheck
+{
+    public static class Placement
+    {
+        [StructLayout(LayoutKind.Sequential)]
+        private struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct POINT { public int X; public int Y; }
+
+        [DllImport("user32.dll")] private static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint flags);
+        [DllImport("user32.dll")] private static extern IntPtr MonitorFromPoint(POINT pt, uint flags);
+        [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] private static extern IntPtr GetWindowLongPtr64(IntPtr hwnd, int index);
+        [DllImport("user32.dll", EntryPoint = "GetWindowLongW")] private static extern int GetWindowLong32(IntPtr hwnd, int index);
+        [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hwnd, out RECT rect);
+        [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr hwnd);
+        [DllImport("user32.dll")] private static extern bool IsZoomed(IntPtr hwnd);
+        [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
+        [DllImport("user32.dll")] private static extern bool AdjustWindowRectExForDpi(ref RECT rect, uint style, bool menu, uint exStyle, uint dpi);
+        [DllImport("shcore.dll")] private static extern int GetDpiForMonitor(IntPtr monitor, int type, out uint dpiX, out uint dpiY);
+
+        private const uint MonitorDefaultToNearest = 2;
+
+        private static IntPtr MonitorAt(int x, int y)
+        {
+            POINT pt; pt.X = x; pt.Y = y;
+            return MonitorFromPoint(pt, MonitorDefaultToNearest);
+        }
+
+        // (x, y) を含むモニターの DPI（読めなければ 96）
+        public static uint DpiAt(int x, int y)
+        {
+            uint dpiX, dpiY;
+            return GetDpiForMonitor(MonitorAt(x, y), 0, out dpiX, out dpiY) == 0 ? dpiX : 96;
+        }
+
+        // クライアントの大きさ（その DPI の画素）から、ふつうの窓（WS_OVERLAPPEDWINDOW）の外形の大きさを出す
+        public static int[] OuterSize(int clientWidth, int clientHeight, uint dpi)
+        {
+            RECT rect; rect.Left = 0; rect.Top = 0; rect.Right = clientWidth; rect.Bottom = clientHeight;
+            if (!AdjustWindowRectExForDpi(ref rect, 0x00CF0000, false, 0, dpi)) return new int[] { clientWidth, clientHeight };
+            return new int[] { rect.Right - rect.Left, rect.Bottom - rect.Top };
+        }
+
+        // 題のある窓（WS_CAPTION）が、作業領域（left, top, width, height）のモニターの外にあれば、その作業領域の中央へ動かす
+        // （大きさは変えず、アクティブにしない。最小化・最大化している窓は動かさない）。動かしたら true
+        public static bool MoveOnto(IntPtr hwnd, int left, int top, int width, int height)
+        {
+            // GWL_STYLE（32bit の user32 には GetWindowLongPtrW がない）
+            long style = IntPtr.Size == 8 ? GetWindowLongPtr64(hwnd, -16).ToInt64() : GetWindowLong32(hwnd, -16);
+            if ((style & 0x00C00000L) != 0x00C00000L) return false;
+            if (IsIconic(hwnd) || IsZoomed(hwnd)) return false;
+            if (MonitorFromWindow(hwnd, MonitorDefaultToNearest) == MonitorAt(left + width / 2, top + height / 2)) return false;
+            RECT rect;
+            if (!GetWindowRect(hwnd, out rect)) return false;
+            int x = left + Math.Max(0, (width - (rect.Right - rect.Left)) / 2);
+            int y = top + Math.Max(0, (height - (rect.Bottom - rect.Top)) / 2);
+            // SWP_NOSIZE・SWP_NOZORDER・SWP_NOACTIVATE
+            return SetWindowPos(hwnd, IntPtr.Zero, x, y, 0, 0, 0x0001 | 0x0004 | 0x0010);
+        }
+    }
+}
+'@
+}
+
+# 本物のマウス・キー（08 §1。M4-253）。押す・離すは、位置を含めた 1 回の SendInput で送る（利用者の入力が間に入らない）。別の型にする
+if (-not ('MdxAppCheck.RealInput' -as [type])) {
+    Add-Type -Language CSharp -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+namespace MdxAppCheck
+{
+    // 本物のマウスで押す位置。SendInput の正規化した絶対座標（NX・NY）と、そこで実際にカーソルが乗る画面の座標（X・Y）
+    public class InputPoint
+    {
+        public int NX; public int NY; public int X; public int Y;
+        public override string ToString() { return "(" + X + ", " + Y + ")"; }
+    }
+
+    public static class RealInput
+    {
+        [StructLayout(LayoutKind.Sequential)]
+        private struct MOUSEINPUT { public int dx; public int dy; public uint mouseData; public uint dwFlags; public uint time; public IntPtr dwExtraInfo; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct KEYBDINPUT { public ushort wVk; public ushort wScan; public uint dwFlags; public uint time; public IntPtr dwExtraInfo; }
+
+        [StructLayout(LayoutKind.Explicit)]
+        private struct INPUTDATA { [FieldOffset(0)] public MOUSEINPUT mi; [FieldOffset(0)] public KEYBDINPUT ki; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct INPUT { public uint type; public INPUTDATA data; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct POINT { public int X; public int Y; }
+
+        [DllImport("user32.dll", SetLastError = true)] private static extern uint SendInput(uint count, INPUT[] inputs, int size);
+        [DllImport("user32.dll")] private static extern int GetSystemMetrics(int index);
+        [DllImport("user32.dll")] private static extern bool GetCursorPos(out POINT pt);
+
+        public const uint LeftDown = 0x0002, LeftUp = 0x0004, RightDown = 0x0008, RightUp = 0x0010;
+        private const uint MouseMove = 0x0001, MouseVirtualDesk = 0x4000, MouseAbsolute = 0x8000;
+        private const uint KeyExtended = 0x0001, KeyUp = 0x0002;
+
+        // 乗った位置と求めた位置の差として許す画素（この PC では、PerMonitorV2 でどの画素にもちょうど置けた。置けない構成への備え）
+        public static int Tolerance = 2;
+
+        private static INPUT MouseAt(int nx, int ny, uint buttons)
+        {
+            INPUT input = new INPUT();
+            input.type = 0;
+            input.data.mi.dx = nx;
+            input.data.mi.dy = ny;
+            input.data.mi.dwFlags = MouseMove | MouseVirtualDesk | MouseAbsolute | buttons;
+            return input;
+        }
+
+        private static INPUT KeyInput(ushort vk, uint flags)
+        {
+            INPUT input = new INPUT();
+            input.type = 1;
+            input.data.ki.wVk = vk;
+            input.data.ki.dwFlags = flags;
+            return input;
+        }
+
+        // 受け付けた数を返す（ふつうは全部か 0。0 は画面のロック中か、権限の高い窓が前にあるとき）
+        private static uint SendCount(INPUT[] inputs)
+        {
+            return SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(INPUT)));
+        }
+
+        private static InvalidOperationException Refused(uint sent, int count)
+        {
+            return new InvalidOperationException("SendInput が入力を " + sent + "/" + count + " しか受け付けなかった（エラー " +
+                                                 Marshal.GetLastWin32Error() + "。画面のロック中か、権限の高い窓が前にある）");
+        }
+
+        private static void Send(INPUT[] inputs)
+        {
+            uint sent = SendCount(inputs);
+            if (sent != inputs.Length) throw Refused(sent, inputs.Length);
+        }
+
+        private static POINT Probe(int nx, int ny)
+        {
+            Send(new INPUT[] { MouseAt(nx, ny, 0) });
+            POINT pt;
+            GetCursorPos(out pt);
+            return pt;
+        }
+
+        private static int Clamp(long n) { return (int)Math.Max(0, Math.Min(65535, n)); }
+
+        // 画面の (x, y) に乗る正規化した絶対座標を探す（カーソルを動かして、乗った位置を測る）。線形に換算すると丸めで 1 px ずれることがある
+        // （2026-12-18 に測った）ので、遠ければ寄せてから、近くを二分探索する。乗る位置を 2 度測って違えば（利用者がマウスを動かしている）、
+        // または Tolerance を超えてずれれば、例外
+        public static InputPoint Locate(int x, int y)
+        {
+            int left = GetSystemMetrics(76), top = GetSystemMetrics(77), width = GetSystemMetrics(78), height = GetSystemMetrics(79);
+            if (width <= 0 || height <= 0) throw new InvalidOperationException("仮想画面の大きさを読めない");
+            int nx = Clamp(((long)(x - left) * 65536 + width / 2) / width);
+            int ny = Clamp(((long)(y - top) * 65536 + height / 2) / height);
+            POINT pt = Probe(nx, ny);
+            for (int i = 0; i < 4 && (Math.Abs(pt.X - x) > 8 || Math.Abs(pt.Y - y) > 8); i++)
+            {
+                nx = Clamp(nx + (long)Math.Round((x - pt.X) * 65536.0 / width));
+                ny = Clamp(ny + (long)Math.Round((y - pt.Y) * 65536.0 / height));
+                pt = Probe(nx, ny);
+            }
+            // 乗る位置が x（y）以上になる、最小の nx（ny）。寄せた後の差（8 px まで）を含むよう、幅は画素で決める（正規化した値の 1 は、
+            // 仮想画面の幅・高さによって 0.03〜0.1 px ほど）
+            int marginX = (int)Math.Ceiling(12.0 * 65536 / width) + 8, marginY = (int)Math.Ceiling(12.0 * 65536 / height) + 8;
+            int loX = Clamp((long)nx - marginX), hiX = Clamp((long)nx + marginX), loY = Clamp((long)ny - marginY), hiY = Clamp((long)ny + marginY);
+            while (loX < hiX || loY < hiY)
+            {
+                int mx = loX + (hiX - loX) / 2, my = loY + (hiY - loY) / 2;
+                pt = Probe(mx, my);
+                if (loX < hiX) { if (pt.X >= x) hiX = mx; else loX = mx + 1; }
+                if (loY < hiY) { if (pt.Y >= y) hiY = my; else loY = my + 1; }
+            }
+            POINT first = Probe(loX, loY);
+            POINT second = Probe(loX, loY);
+            if (first.X != second.X || first.Y != second.Y)
+                throw new InvalidOperationException("カーソルを (" + x + ", " + y + ") に置く間にマウスが動いた（利用者が使っている）");
+            if (Math.Abs(first.X - x) > Tolerance || Math.Abs(first.Y - y) > Tolerance)
+                throw new InvalidOperationException("カーソルを (" + x + ", " + y + ") に置けなかった（乗ったのは (" + first.X + ", " + first.Y +
+                                                    ")。利用者がマウスを動かしたか、モニターの境）");
+            InputPoint at = new InputPoint();
+            at.NX = loX; at.NY = loY; at.X = first.X; at.Y = first.Y;
+            return at;
+        }
+
+        // 押して離す（位置を含めた 1 回の SendInput。利用者のマウスの動きが間に入らない）
+        public static void Click(InputPoint at, uint down, uint up)
+        {
+            uint sent = SendCount(new INPUT[] { MouseAt(at.NX, at.NY, down), MouseAt(at.NX, at.NY, up) });
+            if (sent == 2) return;
+            // エラー番号は、後始末の SendInput より前に読む
+            InvalidOperationException refused = Refused(sent, 2);
+            // 押すだけが入ったら、押したまま残さない
+            if (sent == 1) SendCount(new INPUT[] { MouseAt(at.NX, at.NY, up) });
+            throw refused;
+        }
+
+        // 位置を含めて、ボタンを押すか離す（ドラッグの始めと終わり）
+        public static void Button(InputPoint at, uint buttons)
+        {
+            Send(new INPUT[] { MouseAt(at.NX, at.NY, buttons) });
+        }
+
+        // 位置を含めずにボタンを離す（後始末）
+        public static void Release(uint buttons)
+        {
+            INPUT input = new INPUT();
+            input.type = 0;
+            input.data.mi.dwFlags = buttons;
+            Send(new INPUT[] { input });
+        }
+
+        // 1 つのキーの組み合わせ（修飾キーを押す → キーを押して離す → 修飾キーを逆の順に離す）を 1 回の SendInput で送る
+        public static void KeyCombo(ushort[] modifiers, ushort key, bool extended)
+        {
+            INPUT[] inputs = new INPUT[modifiers.Length * 2 + 2];
+            int n = 0;
+            foreach (ushort modifier in modifiers) inputs[n++] = KeyInput(modifier, 0);
+            uint flags = extended ? KeyExtended : 0;
+            inputs[n++] = KeyInput(key, flags);
+            inputs[n++] = KeyInput(key, flags | KeyUp);
+            for (int i = modifiers.Length - 1; i >= 0; i--) inputs[n++] = KeyInput(modifiers[i], KeyUp);
+            uint sent = SendCount(inputs);
+            if (sent == inputs.Length) return;
+            // エラー番号は、後始末の SendInput より前に読む
+            InvalidOperationException refused = Refused(sent, inputs.Length);
+            if (sent > 0)
+            {
+                // 途中まで入ったら、押したまま残さない（キーと修飾キーを離す）
+                INPUT[] ups = new INPUT[modifiers.Length + 1];
+                int m = 0;
+                ups[m++] = KeyInput(key, flags | KeyUp);
+                for (int i = modifiers.Length - 1; i >= 0; i--) ups[m++] = KeyInput(modifiers[i], KeyUp);
+                SendCount(ups);
+            }
+            throw refused;
         }
     }
 }
@@ -446,22 +700,109 @@ function ConvertTo-Handle([object]$Value) {
 
 #endregion
 
+#region モニター
+
+# 確かめの窓を置くモニター（08 §1。M4-252）。2026-12-18 にユーザーが決めた: 主のモニター（ディスプレイ 2）では利用者が Kindle・動画を
+# 見ているので、確かめの窓はディスプレイ 1 に出す。設定の画面の番号と DeviceName（\\.\DISPLAY1）は、この PC では一致する（並びと解像度で
+# 確かめた）。ほかの PC・並びでは、環境変数 MDX_APPCHECK_SCREEN か New-AppCheckWorkspace の -Screen で替える（Get-CheckScreen）
+$script:DefaultScreen = if ($env:MDX_APPCHECK_SCREEN) { $env:MDX_APPCHECK_SCREEN } else { 'DISPLAY1' }
+
+# 窓の位置を settings.json に書くフォーム（既定の大きさは .Designer.vb の ClientSize から読む）。ビューワは少しずらす（96 DPI での量）
+$script:PlacedForms = @(
+    [pscustomobject]@{ Section = 'Explorer'; Designer = 'MarkdownExplorer\UI\Explorer\ExplorerForm.Designer.vb'; Offset = 0 }
+    [pscustomobject]@{ Section = 'Viewer'; Designer = 'MarkdownExplorer\UI\Viewer\ViewerForm.Designer.vb'; Offset = 32 }
+)
+
+function Get-CheckScreen {
+    <#
+    .SYNOPSIS
+        確かめの窓を置くモニター（DeviceName・Primary・Bounds・WorkingArea・Dpi。座標は実際の画素）。見つからなければ $null（OS に任せる）。
+    .PARAMETER Name
+        DeviceName（'DISPLAY1'・'\\.\DISPLAY1'）か 'Primary'。'None' か空なら $null。既定は環境変数 MDX_APPCHECK_SCREEN、なければ 'DISPLAY1'。
+        設定の画面（システム > ディスプレイ）の番号と DeviceName の番号は、PC によっては違う。並びと解像度（Bounds）で確かめてから使う。
+    #>
+    param([string]$Name = $script:DefaultScreen)
+    if (-not $Name -or $Name -eq 'None') { return $null }
+    Add-Type -AssemblyName System.Windows.Forms
+    $screens = @([System.Windows.Forms.Screen]::AllScreens)
+    $device = if ($Name.StartsWith('\\.\')) { $Name } else { '\\.\' + $Name }
+    $found = @(if ($Name -eq 'Primary') { $screens | Where-Object { $_.Primary } } else { $screens | Where-Object { $_.DeviceName -eq $device } })
+    if ($found.Count -eq 0) {
+        Write-Warning ("確かめの窓を置くモニター '$Name' がない（" + (($screens | ForEach-Object { '{0} {1}' -f $_.DeviceName, $_.Bounds }) -join '、') +
+                       '）。窓の位置は OS に任せる')
+        return $null
+    }
+    $screen = $found[0]
+    $area = $screen.WorkingArea
+    return [pscustomobject]@{
+        DeviceName  = $screen.DeviceName
+        Primary     = $screen.Primary
+        Bounds      = $screen.Bounds
+        WorkingArea = $area
+        Dpi         = [int][MdxAppCheck.Placement]::DpiAt($area.X + [int]($area.Width / 2), $area.Y + [int]($area.Height / 2))
+    }
+}
+
+function Get-DesignerClientSize([string]$RelativePath) {
+    # フォームの既定の大きさ（96 DPI のクライアントの大きさ）。デザイナが書く ClientSize の行から読む。読めなければ $null
+    $path = Join-Path $script:RepoRoot $RelativePath
+    if (-not (Test-Path -LiteralPath $path)) { return $null }
+    $match = [regex]::Match([IO.File]::ReadAllText($path), 'Me\.ClientSize = New System\.Drawing\.Size\((\d+), (\d+)\)')
+    if (-not $match.Success) { return $null }
+    return @([int]$match.Groups[1].Value, [int]$match.Groups[2].Value)
+}
+
+function New-CheckWindowPlacement {
+    # settings.json の Window（WindowPlacement。画面の実際の画素）。大きさは、OS に任せたときと同じ（既定のクライアントの大きさをモニターの
+    # DPI に合わせ、枠を足す）。作業領域の左上から Offset（96 DPI での量）ずらし、はみ出す分は縮める（ほかのモニターにかからないように）
+    param([Parameter(Mandatory)]$Screen, [Parameter(Mandatory)][int[]]$ClientSize, [int]$Offset = 0)
+    $scale = $Screen.Dpi / 96.0
+    $outer = [MdxAppCheck.Placement]::OuterSize([int][Math]::Round($ClientSize[0] * $scale), [int][Math]::Round($ClientSize[1] * $scale), [uint32]$Screen.Dpi)
+    $area = $Screen.WorkingArea
+    $shift = [int][Math]::Round($Offset * $scale)
+    return @{
+        Left      = $area.X + $shift
+        Top       = $area.Y + $shift
+        Width     = [Math]::Min($outer[0], $area.Width - $shift)
+        Height    = [Math]::Min($outer[1], $area.Height - $shift)
+        Maximized = $false
+    }
+}
+
+function Move-NewWindowOntoScreen {
+    # 初めて見た題のある窓が、決めたモニターの外にあれば、その作業領域の中央へ移す（設定の窓など、持ち主がなく、マウスのあるモニターに
+    # 出る窓。M4-252）。一度見た窓は動かさない（確かめが自分で動かした窓を戻さない）
+    param([Parameter(Mandatory)]$Session, [IntPtr]$Handle)
+    if (-not $Session.PSObject.Properties['SeenWindows'] -or $null -eq $Session.Screen) { return }
+    if (-not $Session.SeenWindows.Add($Handle.ToInt64())) { return }
+    $area = $Session.Screen.WorkingArea
+    if ([MdxAppCheck.Placement]::MoveOnto($Handle, $area.X, $area.Y, $area.Width, $area.Height)) {
+        Write-Host ('窓「{0}」を確かめのモニター（{1}）へ移した' -f [MdxAppCheck.Win32]::TitleOf($Handle), $Session.Screen.DeviceName)
+    }
+}
+
+#endregion
+
 #region 準備・起動・後始末
 
 function New-AppCheckWorkspace {
     <#
     .SYNOPSIS
         確認用の一時フォルダ（保存先 data・確かめるファイル files・画像 shots）を作り、初回セットアップを済ませた設定を置く。
+        設定には、エクスプローラ・ビューワの窓の位置（確かめのモニターの作業領域の左上）も書く（アプリは最初からそこに開く。M4-252）。
     .PARAMETER Settings
         settings.json に足す値（最上位の項目ごと。例: @{ ExternalApps = @{ EditorPath = '...' } }）。
     .PARAMETER WithSampleFiles
         files に、Markdown の見本（README.md・docs\guide.md）と空のフォルダを作る。Markdown 以外のファイルは作らない。
+    .PARAMETER Screen
+        確かめの窓を置くモニター（Get-CheckScreen の Name）。既定は環境変数 MDX_APPCHECK_SCREEN、なければ 'DISPLAY1'。'None' で OS に任せる。
     #>
     [CmdletBinding()]
     param(
         [string]$Path,
         [hashtable]$Settings,
-        [switch]$WithSampleFiles
+        [switch]$WithSampleFiles,
+        [string]$Screen = $script:DefaultScreen
     )
     if (-not $Path) {
         $Path = Join-Path ([IO.Path]::GetTempPath()) ('mdx-check-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
@@ -484,11 +825,24 @@ function New-AppCheckWorkspace {
         ShotsDir     = Join-Path $root 'shots'
         SettingsPath = Join-Path $root 'data\settings.json'
         Settings     = @{ Version = 1; Indexing = @{ SetupCompleted = $true } }
+        Screen       = Get-CheckScreen -Name $Screen
     }
     foreach ($dir in @($ws.WorkDir, $ws.DataDir, $ws.FilesDir, $ws.ShotsDir)) {
         [void][IO.Directory]::CreateDirectory($dir)
     }
     [IO.File]::WriteAllText((Join-Path $root $script:WorkspaceMarker), 'AppCheck.psm1 が作った確認用のフォルダ（Stop-AppCheck -RemoveWorkDir で消してよい）')
+    if ($null -ne $ws.Screen) {
+        # アプリは、設定の窓の位置がどれかの画面に見えていれば、そこに開く（WindowPlacement.IsUsable）。読めないフォームは OS に任せ、
+        # 出た後で Move-NewWindowOntoScreen が移す
+        foreach ($form in $script:PlacedForms) {
+            $size = Get-DesignerClientSize $form.Designer
+            if ($null -eq $size) {
+                Write-Warning "$($form.Designer) の ClientSize を読めないので、$($form.Section) の窓の位置は書かない"
+                continue
+            }
+            $ws.Settings[$form.Section] = @{ Window = New-CheckWindowPlacement -Screen $ws.Screen -ClientSize $size -Offset $form.Offset }
+        }
+    }
     if ($Settings) {
         foreach ($key in $Settings.Keys) { Merge-SettingValue -Target $ws.Settings -Name $key -Value $Settings[$key] }
     }
@@ -726,6 +1080,9 @@ function Start-AppCheck {
         OtherApps    = $others
         MainWindow   = [IntPtr]::Zero
         Clipboard    = $clipboard
+        # 確かめのモニター（$null なら OS に任せる）と、Get-AppWindow が一度見た窓（Move-NewWindowOntoScreen。M4-252）
+        Screen       = $(if ($Workspace.PSObject.Properties['Screen']) { $Workspace.Screen } else { $null })
+        SeenWindows  = New-Object 'System.Collections.Generic.HashSet[long]'
     }
     try {
         $main = Wait-AppWindow -Session $session -Title '*MarkdownExplorer*' -TimeoutSec $TimeoutSec
@@ -1062,10 +1419,20 @@ function Get-AppWindow {
     .SYNOPSIS
         アプリのトップレベルの窓（見えているもの）。-Title と -Class はワイルドカード（* を書かなければ完全一致）。
         ToolStripDropDown の一覧は、題が空で、クラスが WindowsForms10.Window.20808... のトップレベルの窓になる。
+        見えている題のある窓を初めて見たとき、確かめのモニターの外にあれば移す（Move-NewWindowOntoScreen。M4-252）。
     #>
     param([Parameter(Mandatory)]$Session, [string]$Title = '*', [string]$Class, [switch]$IncludeHidden)
-    foreach ($hwnd in [MdxAppCheck.Win32]::TopLevelWindows($Session.Pid)) {
-        if (-not $IncludeHidden -and -not [MdxAppCheck.Win32]::IsWindowVisible($hwnd)) { continue }
+    $windows = [MdxAppCheck.Win32]::TopLevelWindows($Session.Pid)
+    if ($Session.PSObject.Properties['SeenWindows']) {
+        # 閉じた窓は忘れる（Windows はハンドルの値を使い回すので、開き直した設定の窓を「見た」扱いにしない）
+        $alive = New-Object 'System.Collections.Generic.HashSet[long]'
+        foreach ($hwnd in $windows) { [void]$alive.Add($hwnd.ToInt64()) }
+        $Session.SeenWindows.IntersectWith($alive)
+    }
+    foreach ($hwnd in $windows) {
+        $visible = [MdxAppCheck.Win32]::IsWindowVisible($hwnd)
+        if (-not $IncludeHidden -and -not $visible) { continue }
+        if ($visible) { Move-NewWindowOntoScreen -Session $Session -Handle $hwnd }
         $info = Get-WindowInfo $hwnd
         if ($info.Title -notlike $Title) { continue }
         if ($Class -and $info.Class -notlike $Class) { continue }
@@ -1242,34 +1609,61 @@ function Send-PostedClickAtScreen {
     Send-PostedClick -Handle $hwnd -X $pt.X -Y $pt.Y -Button $Button
 }
 
+function Get-RealInputPoint {
+    # 本物のマウスで押す位置を決める: カーソルを (X, Y) へ動かして乗った位置を測り（ちょうどに置けなければ 2 px まで許す）、
+    # そこがアプリの窓（プレビューの WebView2 も）かを確かめる（M4-253）
+    param([Parameter(Mandatory)]$Session, [int]$X, [int]$Y)
+    $at = [MdxAppCheck.RealInput]::Locate($X, $Y)
+    [void](Assert-AppWindowAt -Session $Session -X $at.X -Y $at.Y)
+    return $at
+}
+
+function Restore-CursorIfUnmoved {
+    # カーソルが、確かめが置いた位置（X, Y）の近くにあれば、元の位置へ戻す。離れていれば、利用者が動かしたのでそのままにする（M4-253）
+    param([Parameter(Mandatory)]$Saved, [int]$X, [int]$Y)
+    $now = New-Object MdxAppCheck.Win32+POINT
+    [void][MdxAppCheck.Win32]::GetCursorPos([ref]$now)
+    $near = [MdxAppCheck.RealInput]::Tolerance + 1
+    if ([Math]::Abs($now.X - $X) -le $near -and [Math]::Abs($now.Y - $Y) -le $near) {
+        [void][MdxAppCheck.Win32]::SetCursorPos($Saved.X, $Saved.Y)
+    }
+}
+
 function Send-RealClick {
     <#
     .SYNOPSIS
-        本物のマウスでクリックする（SetCursorPos + mouse_event。終わったらカーソルを戻す）。ツリーの行の文字や、ハンドラで窓を開くボタンに使う。
-        位置の窓がアプリのもの（プレビューの WebView2 も）でなければ押さない。前面にはしないので、先に Test-RealInputReady で確かめる。
+        本物のマウスでクリックする。ツリーの行の文字や、ハンドラで窓を開くボタンに使う。前面にはしないので、先に Test-RealInputReady で確かめる。
+        カーソルを (X, Y) へ動かして乗った位置を測り（ちょうどに置けなければ 2 px まで許す）、そこがアプリの窓（プレビューの WebView2 も）で
+        なければ押さない。押す・離すは、位置を含めた 1 回の SendInput で送る（間に利用者がマウスを動かしても、測った位置で押す。08 §1。M4-253）。
+        終わったらカーソルを戻す（利用者が動かしていたら戻さない）。
+    .PARAMETER HoldMs
+        押した後、カーソルを戻すまで待つミリ秒。編集モードの右クリックのメニューは、ホストが後に回して、そのときのカーソルの位置に出すので、
+        メニューの窓が出るまで（700 ほど）待つ（08 §3）。
     #>
     param([Parameter(Mandatory)]$Session, [Parameter(Mandatory)][int]$X, [Parameter(Mandatory)][int]$Y,
-          [ValidateSet('Left', 'Right', 'Double')][string]$Button = 'Left')
+          [ValidateSet('Left', 'Right', 'Double')][string]$Button = 'Left', [int]$HoldMs = 0)
     [void](Assert-AppWindowAt -Session $Session -X $X -Y $Y)
     $saved = New-Object MdxAppCheck.Win32+POINT
     [void][MdxAppCheck.Win32]::GetCursorPos([ref]$saved)
+    $at = $null
     try {
-        [void][MdxAppCheck.Win32]::SetCursorPos($X, $Y)
+        $at = Get-RealInputPoint -Session $Session -X $X -Y $Y
         Start-Sleep -Milliseconds 50
+        $down = [MdxAppCheck.RealInput]::LeftDown
+        $up = [MdxAppCheck.RealInput]::LeftUp
+        if ($Button -eq 'Right') {
+            $down = [MdxAppCheck.RealInput]::RightDown
+            $up = [MdxAppCheck.RealInput]::RightUp
+        }
         $times = 1
         if ($Button -eq 'Double') { $times = 2 }
         for ($i = 0; $i -lt $times; $i++) {
-            if ($Button -eq 'Right') {
-                [MdxAppCheck.Win32]::mouse_event(0x0008, 0, 0, 0, [UIntPtr]::Zero)
-                [MdxAppCheck.Win32]::mouse_event(0x0010, 0, 0, 0, [UIntPtr]::Zero)
-            } else {
-                [MdxAppCheck.Win32]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
-                [MdxAppCheck.Win32]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
-            }
+            [MdxAppCheck.RealInput]::Click($at, $down, $up)
             Start-Sleep -Milliseconds 40
         }
+        if ($HoldMs -gt 0) { Start-Sleep -Milliseconds $HoldMs }
     } finally {
-        [void][MdxAppCheck.Win32]::SetCursorPos($saved.X, $saved.Y)
+        if ($null -ne $at) { Restore-CursorIfUnmoved -Saved $saved -X $at.X -Y $at.Y } else { Restore-CursorIfUnmoved -Saved $saved -X $X -Y $Y }
     }
 }
 
@@ -1277,9 +1671,10 @@ function Send-RealDrag {
     <#
     .SYNOPSIS
         本物のマウスでドラッグする（OLE のドラッグ・アンド・ドロップ、分割線）。押したまま小さく動かし、落とす前に OnHover を呼ぶ
-        （押している間の見た目は Save-ScreenImage で撮る）。-Cancel で落とさずに Esc で取り消す。最後に必ずボタンを離し、カーソルを戻す。
-        元と先がアプリの窓か、離す直前のカーソルの下がアプリの窓かを確かめる（外なら、元へ戻して Esc で取り消してから離し、止める）。
-        途中の道もほかのアプリの窓の上を通らないように、元と先は同じ窓の中に取る。
+        （押している間の見た目は Save-ScreenImage で撮る）。-Cancel で落とさずに Esc で取り消す。最後に必ずボタンを離し、カーソルを戻す
+        （利用者が動かしていたら戻さない）。元と先がアプリの窓かを確かめる。押す位置と離す位置は、カーソルを置き直して乗った位置を測り、
+        アプリの窓かを確かめてから、位置を含めた SendInput で押す・離す（途中で利用者がマウスを動かしても、ほかのアプリに落とさない。M4-253）。
+        外なら、元へ戻して Esc で取り消してから離し、止める。途中の道もほかのアプリの窓の上を通らないように、元と先は同じ窓の中に取る。
     #>
     param([Parameter(Mandatory)]$Session, [Parameter(Mandatory)][int[]]$From, [Parameter(Mandatory)][int[]]$To,
           [int]$Steps = 12, [int]$StepMs = 25, [int]$HoverMs = 300, [scriptblock]$OnHover, [switch]$Cancel)
@@ -1289,16 +1684,17 @@ function Send-RealDrag {
     $saved = New-Object MdxAppCheck.Win32+POINT
     [void][MdxAppCheck.Win32]::GetCursorPos([ref]$saved)
     $down = $false
+    $last = @($From[0], $From[1])
     $sendEsc = {
         Assert-AppForeground -Session $Session
-        [MdxAppCheck.Win32]::keybd_event(0x1B, 0, 0, [UIntPtr]::Zero)
-        [MdxAppCheck.Win32]::keybd_event(0x1B, 0, 2, [UIntPtr]::Zero)
+        [MdxAppCheck.RealInput]::KeyCombo([uint16[]]@(), [uint16]0x1B, $false)
         Start-Sleep -Milliseconds 100
     }
     try {
-        [void][MdxAppCheck.Win32]::SetCursorPos($From[0], $From[1])
+        $start = Get-RealInputPoint -Session $Session -X $From[0] -Y $From[1]
+        $last = @($start.X, $start.Y)
         Start-Sleep -Milliseconds 60
-        [MdxAppCheck.Win32]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
+        [MdxAppCheck.RealInput]::Button($start, [MdxAppCheck.RealInput]::LeftDown)
         $down = $true
         Start-Sleep -Milliseconds 60
         # 先に、ドラッグを始める距離を少し越える
@@ -1308,27 +1704,34 @@ function Send-RealDrag {
             $x = [int]($From[0] + ($To[0] - $From[0]) * $i / $Steps)
             $y = [int]($From[1] + ($To[1] - $From[1]) * $i / $Steps)
             [void][MdxAppCheck.Win32]::SetCursorPos($x, $y)
+            $last = @($x, $y)
             Start-Sleep -Milliseconds $StepMs
         }
         Start-Sleep -Milliseconds $HoverMs
         if ($OnHover) { & $OnHover }
         if ($Cancel) { & $sendEsc }
-        # 離す直前に、カーソルの下がまだアプリの窓かを確かめる（ほかのアプリに落とさない）
-        $now = New-Object MdxAppCheck.Win32+POINT
-        [void][MdxAppCheck.Win32]::GetCursorPos([ref]$now)
-        [void](Assert-AppWindowAt -Session $Session -X $now.X -Y $now.Y)
-        [MdxAppCheck.Win32]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
+        # 離す位置にカーソルを置き直して測り、アプリの窓かを確かめてから、位置を含めて離す（ほかのアプリに落とさない）
+        $end = Get-RealInputPoint -Session $Session -X $To[0] -Y $To[1]
+        $last = @($end.X, $end.Y)
+        [MdxAppCheck.RealInput]::Button($end, [MdxAppCheck.RealInput]::LeftUp)
         $down = $false
         Start-Sleep -Milliseconds 100
     } finally {
         if ($down) {
-            # 途中で失敗したら、ドラッグの元へ戻し、Esc で取り消してから離す
+            # 途中で失敗したら、ドラッグの元へ戻し、Esc で取り消してから、元の位置で離す。元に置けなければ（利用者がマウスを動かしている）、
+            # 元へ置き直した直後に位置なしで離す（Esc が効かなかったときも、利用者の窓に落とさないように）
             [void][MdxAppCheck.Win32]::SetCursorPos($From[0], $From[1])
+            $last = @($From[0], $From[1])
             Start-Sleep -Milliseconds 100
-            try { & $sendEsc } catch { Write-Warning "Esc を送れなかった: $($_.Exception.Message)" }
-            [MdxAppCheck.Win32]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
+            try { & $sendEsc } catch { Write-Warning "Esc を送れなかった（取り消せていない。元の位置で離す）: $($_.Exception.Message)" }
+            try {
+                [MdxAppCheck.RealInput]::Button([MdxAppCheck.RealInput]::Locate($From[0], $From[1]), [MdxAppCheck.RealInput]::LeftUp)
+            } catch {
+                [void][MdxAppCheck.Win32]::SetCursorPos($From[0], $From[1])
+                [MdxAppCheck.RealInput]::Release([MdxAppCheck.RealInput]::LeftUp)
+            }
         }
-        [void][MdxAppCheck.Win32]::SetCursorPos($saved.X, $saved.Y)
+        Restore-CursorIfUnmoved -Saved $saved -X $last[0] -Y $last[1]
     }
 }
 
@@ -1378,30 +1781,29 @@ function Assert-AppForeground {
 function Send-Keys {
     <#
     .SYNOPSIS
-        本物のキー（keybd_event）を送る。例: Send-Keys -Session $s -Keys 'Ctrl+B', 'Down', 'Enter'
-        送る前に、前面の窓がアプリのものかを確かめる（ほかのアプリに打たない）。メッセージで送る WM_KEYDOWN では Ctrl などが効かない。
+        本物のキーを送る。例: Send-Keys -Session $s -Keys 'Ctrl+B', 'Down', 'Enter'
+        送る直前に、前面の窓がアプリのものかを確かめる（ほかのアプリに打たない）。1 つの組み合わせ（修飾キーを押す → キー → 修飾キーを離す）は
+        1 回の SendInput で送るので、間に利用者のキー・クリックが入らない（M4-253）。メッセージで送る WM_KEYDOWN では Ctrl などが効かない。
     #>
     param([Parameter(Mandatory)]$Session, [Parameter(Mandatory)][string[]]$Keys, [int]$DelayMs = 80)
     foreach ($combo in $Keys) {
-        Assert-AppForeground -Session $Session
         $parts = @($combo -split '\+')
-        $mods = @()
+        $mods = New-Object 'System.Collections.Generic.List[uint16]'
         if ($parts.Count -gt 1) {
             foreach ($part in $parts[0..($parts.Count - 2)]) {
                 if (-not $script:Modifiers.ContainsKey($part)) { throw "知らない修飾キー: $part（Ctrl・Shift・Alt）" }
-                $mods += [byte]$script:Modifiers[$part]
+                $mods.Add([uint16]$script:Modifiers[$part])
             }
         }
         $vk = Get-VirtualKey $parts[-1]
-        $flags = 0
-        if ($script:ExtendedKeys -contains [int]$vk) { $flags = 1 }
+        $extended = $script:ExtendedKeys -contains [int]$vk
+        Assert-AppForeground -Session $Session
         try {
-            foreach ($m in $mods) { [MdxAppCheck.Win32]::keybd_event($m, 0, 0, [UIntPtr]::Zero) }
-            [MdxAppCheck.Win32]::keybd_event($vk, 0, $flags, [UIntPtr]::Zero)
-            [MdxAppCheck.Win32]::keybd_event($vk, 0, ($flags -bor 2), [UIntPtr]::Zero)
-        } finally {
-            [array]::Reverse($mods)
-            foreach ($m in $mods) { [MdxAppCheck.Win32]::keybd_event($m, 0, 2, [UIntPtr]::Zero) }
+            [MdxAppCheck.RealInput]::KeyCombo($mods.ToArray(), [uint16]$vk, $extended)
+        } catch {
+            # 一部だけ入っていたら、修飾キーが押したまま残りうる
+            Reset-InputState
+            throw
         }
         Start-Sleep -Milliseconds $DelayMs
     }
@@ -1457,7 +1859,7 @@ function Send-WebViewChars {
 }
 
 function Reset-InputState {
-    <# .SYNOPSIS 押したままの左ボタンと修飾キーを離す（Invoke-AppCheck の後始末）。 #>
+    <# .SYNOPSIS 押したままの修飾キーを離す（Invoke-AppCheck の後始末。マウスのボタンは Send-RealClick・Send-RealDrag が自分で離す）。 #>
     foreach ($m in @(0x11, 0x10, 0x12)) { [MdxAppCheck.Win32]::keybd_event([byte]$m, 0, 2, [UIntPtr]::Zero) }
 }
 
@@ -1928,7 +2330,7 @@ static class FakeEditor
 #endregion
 
 Export-ModuleMember -Function @(
-    'New-AppCheckWorkspace', 'Set-WorkspaceSetting', 'Start-AppCheck', 'Stop-AppCheck', 'Invoke-AppCheck', 'Invoke-SecondLaunch', 'Assert-SafeToOpen',
+    'New-AppCheckWorkspace', 'Set-WorkspaceSetting', 'Start-AppCheck', 'Stop-AppCheck', 'Invoke-AppCheck', 'Invoke-SecondLaunch', 'Assert-SafeToOpen', 'Get-CheckScreen',
     'Get-AppWindow', 'Wait-AppWindow', 'Find-ChildWindow', 'Get-FocusedHandle',
     'Save-WindowImage', 'Save-ScreenImage',
     'Send-PostedClick', 'Send-PostedClickAtScreen', 'Send-RealClick', 'Send-RealDrag', 'Test-RealInputReady',
