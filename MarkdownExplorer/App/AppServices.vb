@@ -196,7 +196,7 @@ Friend NotInheritable Class AppServices
     Friend Shared ReadOnly Property SheetZoomFolder As String
         Get
             Dim runTemp As String = RunTempFolder
-            Return If(runTemp Is Nothing, Nothing, IO.Path.Combine(runTemp, "sheetzoom"))
+            Return If(runTemp Is Nothing, Nothing, IO.Path.Combine(runTemp, Core.Preview.SheetZoom.FolderName))
         End Get
     End Property
 

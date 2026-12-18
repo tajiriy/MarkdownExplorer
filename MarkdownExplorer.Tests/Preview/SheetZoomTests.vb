@@ -341,9 +341,9 @@ Public Class SheetZoomTests
         Assert.AreEqual(SheetZoomProblem.TooLarge, small.Prepare(book, info.Length, info.LastWriteTimeUtc, folder, 150, CancellationToken.None).Problem)
         Assert.ThrowsExactly(Of FileNotFoundException)(Sub() small.Prepare(book, info.Length, info.LastWriteTimeUtc, folder, 75, CancellationToken.None))
 
-        Dim held As String = Path.Combine(folder, "held0000")
+        Dim held As String = Path.Combine(folder, "abcd0000")
         Directory.CreateDirectory(held)
-        Dim missing As String = Path.Combine(folder, "gone0000")
+        Dim missing As String = Path.Combine(folder, "dead0000")
         Using holder As New FileStream(Path.Combine(held, "book.xlsx"), FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None)
             CollectionAssert.AreEqual({held}, SheetZoom.DeleteCopyFolders({SheetZoom.CopyFolderOf(prepared.CopyPath), held, missing}, NullLog.Instance))
         End Using
@@ -384,6 +384,33 @@ Public Class SheetZoomTests
 
         Assert.ThrowsExactly(Of ArgumentException)(Function() SheetZoom.CopyFolderOf(""))
         Assert.ThrowsExactly(Of ArgumentNullException)(Function() SheetZoom.DeleteCopyFolders(Nothing, NullLog.Instance))
+    End Sub
+
+    ''' <summary>消すのは、写しの置き場（sheetzoom）の下の 16 進 8 文字のフォルダだけ。ほかのフォルダは中身ごと残し、記録だけする（返さない）。</summary>
+    <TestMethod>
+    Public Sub DeletesOnlyCopyFolders()
+        Dim folder As String = Path.Combine(_folder, SheetZoom.FolderName)
+        Dim copy As String = Path.Combine(folder, "0123abcd")
+        Dim others As String() = {
+            folder,
+            Path.Combine(folder, "notacopy"),
+            Path.Combine(folder, "0123abcd0"),
+            Path.Combine(_folder, "elsewhere", "4567cdef"),
+            Path.Combine(folder, "..", "89abcdef")}
+        For Each target As String In others.Concat({copy})
+            Directory.CreateDirectory(target)
+            File.WriteAllText(Path.Combine(target, "keep.txt"), "x")
+        Next
+        Dim log As New MemoryLog()
+        Assert.AreEqual(0, SheetZoom.DeleteCopyFolders(others.Concat({copy, "", "relative\0123abcd"}), log).Count)
+        Assert.IsFalse(Directory.Exists(copy))
+        For Each target As String In others
+            Assert.IsTrue(File.Exists(Path.Combine(target, "keep.txt")), target)
+        Next
+        Assert.AreEqual(others.Length + 2, log.Entries.Where(Function(entry) entry.Item2.Contains("写しのフォルダでないので、消さない")).Count())
+
+        Assert.IsTrue(SheetZoom.IsCopyFolder(SheetZoom.CopyFolderOf(SheetZoom.CopyPathOf(folder, "C:\data\a.xlsx"))))
+        Assert.IsTrue(SheetZoom.IsCopyFolder(Path.Combine(_folder, "SHEETZOOM", "0123ABCD") & "\"))
     End Sub
 
     ''' <summary>大きい・時間切れのわけだけを、パス（大文字小文字は区別しない）・大きさ・更新日時・倍率ごとに覚える。</summary>

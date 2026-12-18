@@ -156,8 +156,13 @@ Namespace Preview
             Return "倍率を変えられませんでした（ブックが壊れているため）。"
         End Function
 
+        ''' <summary>写しの置き場のフォルダの名前（起動ごとの一時フォルダの下。04 §11）。消すのは、この名前のフォルダの下の乱数のフォルダだけ。</summary>
+        Public Const FolderName As String = "sheetzoom"
+
+        Private Shared ReadOnly CopyFolderName As New Regex("^[0-9a-f]{8}$", RegexOptions.IgnoreCase Or RegexOptions.CultureInvariant)
+
         ''' <summary>
-        ''' folder の下の、新しい写しのパス（<c>&lt;folder&gt;\&lt;乱数 8 文字&gt;\&lt;元の名前&gt;</c>。<see cref="HandlerPreview.LongPathLength"/> を超えるなら
+        ''' folder（写しの置き場。名前は <see cref="FolderName"/>）の下の、新しい写しのパス（<c>&lt;folder&gt;\&lt;乱数 8 文字&gt;\&lt;元の名前&gt;</c>。<see cref="HandlerPreview.LongPathLength"/> を超えるなら
         ''' 名前を <c>book&lt;拡張子&gt;</c> にする。Excel が開けるパスの長さ）。乱数のフォルダは、写しを消すときにフォルダごと消す。
         ''' </summary>
         Public Shared Function CopyPathOf(folder As String, sourcePath As String) As String
@@ -248,6 +253,7 @@ Namespace Preview
 
         ''' <summary>
         ''' 写しを置いた乱数のフォルダを、中身ごと消す（ないものは消したことにする）。消せなかったもの（ハンドラがまだ開いている・使用中など。記録する）を返す。
+        ''' 写しの乱数のフォルダの形（<see cref="IsCopyFolder"/>）でないものは、消さずに記録する（返さない。ほかのフォルダを中身ごと消さないための守り）。
         ''' UI スレッドの外で呼ぶ。
         ''' </summary>
         Public Shared Function DeleteCopyFolders(folders As IEnumerable(Of String), log As ILog) As List(Of String)
@@ -255,6 +261,10 @@ Namespace Preview
             If log Is Nothing Then Throw New ArgumentNullException(NameOf(log))
             Dim failed As New List(Of String)()
             For Each folder As String In folders
+                If Not IsCopyFolder(folder) Then
+                    log.Write(LogLevel.Warning, "Excel のプレビューの倍率の写しのフォルダでないので、消さない: " & folder)
+                    Continue For
+                End If
                 Try
                     Dim extended As String = LongPath.ToExtended(folder)
                     If Directory.Exists(extended) Then Directory.Delete(extended, True)
@@ -264,6 +274,19 @@ Namespace Preview
                 End Try
             Next
             Return failed
+        End Function
+
+        ''' <summary>
+        ''' 写しを置いた乱数のフォルダの形か（<c>&lt;…&gt;\sheetzoom\&lt;16 進 8 文字&gt;</c>。<see cref="CopyPathOf"/> が作るもの。根からのパスで、<c>..</c> を含まない）。
+        ''' </summary>
+        Public Shared Function IsCopyFolder(folder As String) As Boolean
+            If String.IsNullOrEmpty(folder) Then Return False
+            Dim trimmed As String = folder.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+            If Not Path.IsPathRooted(trimmed) Then Return False
+            If trimmed.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar).Any(Function(part) part = "..") Then Return False
+            If Not CopyFolderName.IsMatch(Path.GetFileName(trimmed)) Then Return False
+            Dim parent As String = Path.GetDirectoryName(trimmed)
+            Return parent IsNot Nothing AndAlso String.Equals(Path.GetFileName(parent), FolderName, StringComparison.OrdinalIgnoreCase)
         End Function
 
         ''' <summary>長いパスのブックを表示できなかったときに、わけに添える文（04 §8。07 §1 の 451）。</summary>

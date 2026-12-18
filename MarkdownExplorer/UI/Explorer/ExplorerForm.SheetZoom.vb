@@ -1,5 +1,6 @@
 ﻿Imports System.Globalization
 Imports System.Threading
+Imports MarkdownExplorer.Core.FileSystem
 Imports MarkdownExplorer.Core.Logging
 Imports MarkdownExplorer.Core.Preview
 Imports MarkdownExplorer.Platform
@@ -36,6 +37,9 @@ Partial Class ExplorerForm
         ''' <summary>写しを作った結果（写しに行かなかった・取り消したら Nothing）。</summary>
         Public Property Zoom As SheetZoomResult
 
+        ''' <summary>作業が例外で終わったときの例外（関所の時間切れの後に返ったときに、時間切れと見分けて記録する）。</summary>
+        Public Property Failure As Exception
+
         ''' <summary>作業が返った（例外でも）。</summary>
         Public ReadOnly Property Done As New TaskCompletionSource(Of Boolean)(TaskCreationOptions.RunContinuationsAsynchronously)
 
@@ -60,6 +64,10 @@ Partial Class ExplorerForm
                 End Try
             End If
             Return preparation
+        Catch ex As Exception
+            ' 関所に返す（時間切れの後に返ったときは、関所が結果を捨てるので、ここで覚えて画面が記録する）
+            preparation.Failure = ex
+            Throw
         Finally
             preparation.Done.TrySetResult(True)
         End Try
@@ -73,7 +81,18 @@ Partial Class ExplorerForm
                                                      percent As Integer) As Task(Of HandlerPreparation)
         cancel.Cancel()
         Dim finished As Task = Await Task.WhenAny(preparation.Done.Task, Task.Delay(SheetZoomGrace))
-        If finished IsNot preparation.Done.Task OrElse preparation.Checked Is Nothing Then Return Nothing
+        If finished IsNot preparation.Done.Task Then Return Nothing
+        Dim failure As Exception = preparation.Failure
+        If failure IsNot Nothing Then
+            ' 時間切れの後に例外で返った（切断・アクセス拒否など。時間切れとしては覚えない。ほかの読み込みと同じく時間切れを出す）
+            If LocationChecker.IsExpected(failure) Then
+                AppServices.Log.Write(LogLevel.Info, "プレビューハンドラに渡す前の作業が、時間切れの後に失敗した: " & path & "（" & failure.GetType().Name & "）")
+            Else
+                AppServices.Log.Write(LogLevel.Error, "プレビューハンドラに渡す前の作業が、時間切れの後に想定外の失敗をした: " & path, failure)
+            End If
+            Return Nothing
+        End If
+        If preparation.Checked Is Nothing Then Return Nothing
         If preparation.Zoom Is Nothing OrElse preparation.Zoom.CopyPath Is Nothing Then
             AppServices.SheetZoom.Remember(path, preparation.Checked.Entry.Size, preparation.Checked.Entry.LastWriteTimeUtc, percent, SheetZoomProblem.TimedOut)
             AppServices.Log.Write(LogLevel.Info, "Excel のプレビューの倍率の写しが時間内にできなかったので、元のファイルを渡す: " & path)
