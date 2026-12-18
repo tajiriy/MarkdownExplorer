@@ -461,6 +461,194 @@ Public Class ZipRewriterTests
         Assert.AreEqual(0, HiddenFiles().Length)
     End Sub
 
+    ''' <summary>zip の写しを書く（transforms は目録の名前 → 変換）。</summary>
+    Private Shared Sub WriteCopy(zip As String, destination As String, transforms As Dictionary(Of String, Action(Of Stream, Stream)),
+                                 Optional token As CancellationToken = Nothing)
+        Using source As New FileStream(zip, FileMode.Open, FileAccess.Read, FileShare.Read)
+            Dim catalog As ZipCatalog = ZipCatalog.Read(source, ShiftJis)
+            Dim map As New Dictionary(Of ZipEntryInfo, Action(Of Stream, Stream))()
+            For Each pair As KeyValuePair(Of String, Action(Of Stream, Stream)) In transforms
+                map.Add(catalog.Entries.First(Function(entry) entry.Name = pair.Key), pair.Value)
+            Next
+            Call New ZipRewriter(NullLog.Instance, ShiftJis).WriteCopy(source, catalog, destination, map, token)
+        End Using
+    End Sub
+
+    ''' <summary>中身（UTF-8 の文字列）を読み切り、大文字にして書く変換。</summary>
+    Private Shared Sub ToUpper(input As Stream, output As Stream)
+        Dim text As String
+        Using reader As New StreamReader(input, New UTF8Encoding(False), False, 4096, True)
+            text = reader.ReadToEnd()
+        End Using
+        Dim bytes As Byte() = New UTF8Encoding(False).GetBytes(text.ToUpperInvariant())
+        output.Write(bytes, 0, bytes.Length)
+    End Sub
+
+    ''' <summary>
+    ''' 写し: 変換した項目は、展開した中身を変換に通したものを Deflate で書き（名前・更新日時は元のまま、データ記述子のビットを外す）、ほかの項目
+    ''' （データ記述子つきも）はバイト列のまま写す。ZipArchive で読める。zip のコメントも写す。元の zip は変えない。
+    ''' </summary>
+    <TestMethod>
+    Public Sub WriteCopyTransformsEntries()
+        Dim zip As String = CreateZip("a.zip", False, "xl/worksheets/sheet1.xml", "docs/", "docs/keep.xml", "keep.bin")
+        Dim before As Byte() = IO.File.ReadAllBytes(zip)
+        Dim destination As String = Path.Combine(_folder, "copy", "book.xlsx")
+        WriteCopy(zip, destination, New Dictionary(Of String, Action(Of Stream, Stream)) From {{"xl/worksheets/sheet1.xml", AddressOf ToUpper}})
+
+        CollectionAssert.AreEqual(before, IO.File.ReadAllBytes(zip))
+        Dim entries As Dictionary(Of String, String) = ReadEntries(destination)
+        CollectionAssert.AreEqual({"xl/worksheets/sheet1.xml", "docs/", "docs/keep.xml", "keep.bin"}, entries.Keys.ToArray())
+        Assert.AreEqual(("中身: xl/worksheets/sheet1.xml " & New String("x"c, 200)).ToUpperInvariant(), entries("xl/worksheets/sheet1.xml"))
+        Assert.AreEqual("中身: docs/keep.xml " & New String("x"c, 200), entries("docs/keep.xml"))
+
+        Dim original As ZipCatalog = CatalogOf(zip)
+        Dim copy As ZipCatalog = CatalogOf(destination)
+        Dim transformed As ZipEntryInfo = copy.FindFile("xl/worksheets/sheet1.xml")
+        Assert.AreEqual(ZipEntryInfo.MethodDeflate, transformed.Method)
+        Assert.AreEqual(0, transformed.Flags And ZipEntryInfo.FlagDataDescriptor)
+        Assert.AreEqual(original.FindFile("xl/worksheets/sheet1.xml").LastWriteTime, transformed.LastWriteTime)
+        Dim originalRecords As Dictionary(Of String, Byte()) = LocalRecords(zip)
+        Dim copyRecords As Dictionary(Of String, Byte()) = LocalRecords(destination)
+        Assert.AreEqual(0, (copyRecords("xl/worksheets/sheet1.xml")(6) Or (CInt(copyRecords("xl/worksheets/sheet1.xml")(7)) << 8)) And ZipEntryInfo.FlagDataDescriptor)
+        For Each name As String In {"docs/", "docs/keep.xml", "keep.bin"}
+            CollectionAssert.AreEqual(originalRecords(name), copyRecords(name), name)
+        Next
+
+        ' 圧縮していない項目も変換でき、コメントは写す
+        Dim stored As String = WriteBytes("stored.zip", New RawZip With {.Comment = Encoding.ASCII.GetBytes("note")}.Add("a.xml", "<a/>").Add("b.xml", "<b/>").Build())
+        Dim storedCopy As String = Path.Combine(_folder, "stored-copy.zip")
+        WriteCopy(stored, storedCopy, New Dictionary(Of String, Action(Of Stream, Stream)) From {{"a.xml", AddressOf ToUpper}})
+        Dim storedEntries As Dictionary(Of String, String) = ReadEntries(storedCopy)
+        Assert.AreEqual("<A/>", storedEntries("a.xml"))
+        Assert.AreEqual("<b/>", storedEntries("b.xml"))
+        Assert.AreEqual(ZipEntryInfo.MethodDeflate, CatalogOf(storedCopy).FindFile("a.xml").Method)
+        CollectionAssert.AreEqual(Encoding.ASCII.GetBytes("note"), CatalogOf(storedCopy).Comment)
+    End Sub
+
+    ''' <summary>
+    ''' 写さない: zip64 の zip、変換する項目がパスワード付き・ほかの方式（写すだけの項目は写す）、書く先がすでにある（そのファイルは変えない）。
+    ''' </summary>
+    <TestMethod>
+    Public Sub WriteCopyRefusesUnsupportedEntries()
+        Dim noTransforms As New Dictionary(Of String, Action(Of Stream, Stream))()
+        Dim zip64 As String = WriteBytes("zip64.zip", New RawZip With {.Zip64 = True}.Add("a.xml", "a").Build())
+        Dim destination As String = Path.Combine(_folder, "copy.zip")
+        Assert.AreEqual(ZipRewriteProblem.Zip64, Assert.ThrowsExactly(Of ZipRewriteException)(Sub() WriteCopy(zip64, destination, noTransforms)).Problem)
+        Assert.IsFalse(IO.File.Exists(destination))
+
+        Dim zip As String = WriteBytes("a.zip", New RawZip().Add("locked.xml", "a", flags:=ZipEntryInfo.FlagEncrypted).Add("aes.xml", "b", method:=99).Add("plain.xml", "c").Build())
+        Assert.AreEqual(ZipExtractProblem.Encrypted,
+                        Assert.ThrowsExactly(Of ZipExtractException)(
+                            Sub() WriteCopy(zip, destination, New Dictionary(Of String, Action(Of Stream, Stream)) From {{"locked.xml", AddressOf ToUpper}})).Problem)
+        Assert.AreEqual(ZipExtractProblem.UnsupportedMethod,
+                        Assert.ThrowsExactly(Of ZipExtractException)(
+                            Sub() WriteCopy(zip, destination, New Dictionary(Of String, Action(Of Stream, Stream)) From {{"aes.xml", AddressOf ToUpper}})).Problem)
+        Assert.IsFalse(IO.File.Exists(destination))
+        WriteCopy(zip, destination, New Dictionary(Of String, Action(Of Stream, Stream)) From {{"plain.xml", AddressOf ToUpper}})
+        Dim records As Dictionary(Of String, Byte()) = LocalRecords(destination)
+        CollectionAssert.AreEqual(LocalRecords(zip)("locked.xml"), records("locked.xml"))
+        CollectionAssert.AreEqual(LocalRecords(zip)("aes.xml"), records("aes.xml"))
+
+        Dim existing As String = WriteBytes("existing.zip", Encoding.ASCII.GetBytes("keep"))
+        Assert.ThrowsExactly(Of IOException)(Sub() WriteCopy(zip, existing, noTransforms))
+        CollectionAssert.AreEqual(Encoding.ASCII.GetBytes("keep"), IO.File.ReadAllBytes(existing))
+    End Sub
+
+    ''' <summary>
+    ''' 書きかけを消す: 中身が CRC-32 と合わない（InvalidDataException）、変換が中身を読み切らない（InvalidOperationException）、取り消し
+    ''' （OperationCanceledException）。
+    ''' </summary>
+    <TestMethod>
+    Public Sub WriteCopyDeletesPartialOutput()
+        Dim bytes As Byte() = New RawZip().Add("a.xml", "<sheet>abc</sheet>").Add("b.xml", "<b/>").Build()
+        Dim marker As Integer = Encoding.ASCII.GetString(bytes).IndexOf("abc", StringComparison.Ordinal)
+        bytes(marker) = AscW("z"c)
+        Dim corrupt As String = WriteBytes("corrupt.zip", bytes)
+        Dim destination As String = Path.Combine(_folder, "copy.zip")
+        Assert.ThrowsExactly(Of InvalidDataException)(
+            Sub() WriteCopy(corrupt, destination, New Dictionary(Of String, Action(Of Stream, Stream)) From {{"a.xml", AddressOf ToUpper}}))
+        Assert.IsFalse(IO.File.Exists(destination))
+
+        Dim zip As String = CreateZip("a.zip", True, "a.xml", "b.xml")
+        Dim readOne As Action(Of Stream, Stream) =
+            Sub(input, output)
+                Dim first(0) As Byte
+                Assert.AreEqual(1, input.Read(first, 0, 1))
+                output.Write(first, 0, 1)
+            End Sub
+        Assert.ThrowsExactly(Of InvalidOperationException)(
+            Sub() WriteCopy(zip, destination, New Dictionary(Of String, Action(Of Stream, Stream)) From {{"a.xml", readOne}}))
+        Assert.IsFalse(IO.File.Exists(destination))
+
+        Using cancellation As New CancellationTokenSource()
+            Dim cancel As Action(Of Stream, Stream) =
+                Sub(input, output)
+                    cancellation.Cancel()
+                    ToUpper(input, output)
+                End Sub
+            Assert.ThrowsExactly(Of OperationCanceledException)(
+                Sub() WriteCopy(zip, destination, New Dictionary(Of String, Action(Of Stream, Stream)) From {{"a.xml", cancel}}, cancellation.Token))
+        End Using
+        Assert.IsFalse(IO.File.Exists(destination))
+    End Sub
+
+    ''' <summary>
+    ''' 写しの変換: 変換が読む側を閉じても読み切りを確かめる、何も書かない変換は空の項目になる。目録より大きく展開される項目・大きさが目録と合わない項目は
+    ''' InvalidDataException、フォルダの項目の変換は ArgumentException（書きかけを残さない）。
+    ''' </summary>
+    <TestMethod>
+    Public Sub WriteCopyChecksTransformedEntries()
+        Dim zip As String = CreateZip("a.zip", True, "a.xml", "b.xml", "docs/")
+        Dim destination As String = Path.Combine(_folder, "copy.zip")
+        Dim closing As Action(Of Stream, Stream) =
+            Sub(input, output)
+                Dim text As String
+                Using reader As New StreamReader(input, New UTF8Encoding(False))
+                    text = reader.ReadToEnd()
+                End Using
+                Dim bytes As Byte() = New UTF8Encoding(False).GetBytes(text.ToUpperInvariant())
+                output.Write(bytes, 0, bytes.Length)
+            End Sub
+        Dim nothingWritten As Action(Of Stream, Stream) =
+            Sub(input, output)
+                input.CopyTo(Stream.Null)
+            End Sub
+        WriteCopy(zip, destination, New Dictionary(Of String, Action(Of Stream, Stream)) From {{"a.xml", closing}, {"b.xml", nothingWritten}})
+        Dim entries As Dictionary(Of String, String) = ReadEntries(destination)
+        Assert.AreEqual(("中身: a.xml " & New String("x"c, 200)).ToUpperInvariant(), entries("a.xml"))
+        Assert.AreEqual("", entries("b.xml"))
+        Assert.AreEqual(0L, CatalogOf(destination).FindFile("b.xml").UncompressedSize)
+        IO.File.Delete(destination)
+
+        Assert.ThrowsExactly(Of ArgumentException)(
+            Sub() WriteCopy(zip, destination, New Dictionary(Of String, Action(Of Stream, Stream)) From {{"docs/", AddressOf ToUpper}}))
+        Assert.IsFalse(IO.File.Exists(destination))
+
+        ' 方式は Deflate で、目録の大きさは圧縮したデータの長さ（展開すると、1000 バイト・5 バイトになる）
+        Dim bomb As Byte() = Deflate(New String("a"c, 1000))
+        Dim mismatch As Byte() = Deflate("hello")
+        Dim bad As String = WriteBytes("bad.zip", New RawZip().
+            AddRaw(Encoding.UTF8.GetBytes("bomb.xml"), bomb, ZipEntryInfo.FlagUtf8, ZipEntryInfo.MethodDeflate).
+            AddRaw(Encoding.UTF8.GetBytes("short.xml"), mismatch, ZipEntryInfo.FlagUtf8, ZipEntryInfo.MethodDeflate).Build())
+        Assert.IsTrue(bomb.Length < 1000 AndAlso mismatch.Length <> 5)
+        For Each name As String In {"bomb.xml", "short.xml"}
+            Assert.ThrowsExactly(Of InvalidDataException)(
+                Sub() WriteCopy(bad, destination, New Dictionary(Of String, Action(Of Stream, Stream)) From {{name, AddressOf ToUpper}}), name)
+            Assert.IsFalse(IO.File.Exists(destination), name)
+        Next
+    End Sub
+
+    ''' <summary>text を UTF-8 にして Deflate で圧縮したバイト列。</summary>
+    Private Shared Function Deflate(text As String) As Byte()
+        Using memory As New MemoryStream()
+            Using deflater As New DeflateStream(memory, CompressionMode.Compress, True)
+                Dim bytes As Byte() = Encoding.UTF8.GetBytes(text)
+                deflater.Write(bytes, 0, bytes.Length)
+            End Using
+            Return memory.ToArray()
+        End Using
+    End Function
+
     ''' <summary>位置を変えられない、書くだけのストリーム（ZipArchive にデータ記述子を書かせる。位置は読める。.NET Framework の ZipArchive が読むため）。</summary>
     Private NotInheritable Class WriteOnlyStream
         Inherits Stream

@@ -202,6 +202,9 @@ Namespace Archives
         ''' <summary>zip64 なしで書ける大きさ・位置の上限（&amp;HFFFFFFFF は zip64 の印になる）。</summary>
         Private Const MaxSize As Long = &HFFFFFFFEL
 
+        ''' <summary>空の中身の Deflate（最後の固定ハフマンのブロックに、終わりの印だけ）。</summary>
+        Private Shared ReadOnly EmptyDeflate As Byte() = {&H3, &H0}
+
         Private ReadOnly _log As ILog
         Private ReadOnly _legacyEncoding As Encoding
         Private ReadOnly _replace As Action(Of String, String, String)
@@ -273,6 +276,53 @@ Namespace Archives
             End Try
         End Sub
 
+        ''' <summary>
+        ''' source（読める・位置を変えられる zip のストリーム）の zip を、catalog（source から読んだ目録）の項目の順に、新しく作る destinationPath へ書く（元の zip は
+        ''' 変えない。Excel のブックの倍率の写し。04 §8。M4-247）。transforms に入れた項目は、展開した中身（目録の大きさを超えたら止め、読み終えたら大きさと
+        ''' CRC-32 を確かめる。<see cref="ZipExtractor.OpenEntry"/>）を変換（読む側と書く側のストリームを受け、読む側を読み切って書く側に書く）に通し、書いたものを
+        ''' Deflate（速さ優先）で書く（名前・拡張・更新日時は元のまま。データ記述子は使わない）。ほかの項目は、<see cref="Rewrite"/> と同じくバイト列のまま写す。
+        ''' 書き終えたら読み直して確かめる。zip64 の zip は <see cref="ZipRewriteException"/>、変換する項目がパスワード付き・ほかの圧縮方式なら
+        ''' <see cref="ZipExtractException"/>、中身が目録と合わない・壊れているときは <see cref="InvalidDataException"/>、変換が中身を読み切らなかったら
+        ''' <see cref="InvalidOperationException"/>。destinationPath がすでにあれば <see cref="IOException"/>（そのファイルは変えない）。取り消し・失敗では、
+        ''' 書きかけを消す。UI スレッドの外で呼ぶ。
+        ''' </summary>
+        Public Sub WriteCopy(source As Stream, catalog As ZipCatalog, destinationPath As String, transforms As IReadOnlyDictionary(Of ZipEntryInfo, Action(Of Stream, Stream)),
+                             token As CancellationToken)
+            If source Is Nothing Then Throw New ArgumentNullException(NameOf(source))
+            If Not source.CanSeek Then Throw New ArgumentException("位置を変えられるストリームが要ります。", NameOf(source))
+            If catalog Is Nothing Then Throw New ArgumentNullException(NameOf(catalog))
+            If String.IsNullOrEmpty(destinationPath) Then Throw New ArgumentException("書く先が空です。", NameOf(destinationPath))
+            If transforms Is Nothing Then Throw New ArgumentNullException(NameOf(transforms))
+            token.ThrowIfCancellationRequested()
+            If catalog.IsZip64 OrElse catalog.Entries.Any(Function(entry) entry.UsesZip64) Then Throw New ZipRewriteException(ZipRewriteProblem.Zip64, Nothing)
+            If catalog.Entries.Count > MaxEntries Then Throw New ZipRewriteException(ZipRewriteProblem.NeedsZip64, Nothing)
+            Dim items As New List(Of RewriteItem)(catalog.Entries.Count)
+            For Each entry As ZipEntryInfo In catalog.Entries
+                Dim item As New RewriteItem(entry, entry.InnerPath, entry.IsDirectory, Nothing)
+                Dim transform As Action(Of Stream, Stream) = Nothing
+                If transforms.TryGetValue(entry, transform) AndAlso transform IsNot Nothing Then
+                    If entry.IsDirectory Then Throw New ArgumentException("フォルダの項目は変換できません: " & entry.Name, NameOf(transforms))
+                    If entry.IsEncrypted Then Throw New ZipExtractException(ZipExtractProblem.Encrypted, entry.Name)
+                    If Not entry.IsSupportedMethod Then Throw New ZipExtractException(ZipExtractProblem.UnsupportedMethod, entry.Name)
+                    item.Transform = transform
+                End If
+                items.Add(item)
+            Next
+            Directory.CreateDirectory(LongPath.ToExtended(Path.GetDirectoryName(destinationPath)))
+            Dim created As Boolean = False
+            Dim completed As Boolean = False
+            Try
+                Using output As New FileStream(LongPath.ToExtended(destinationPath), FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, BufferSize)
+                    created = True
+                    Write(source, catalog, items, output, Nothing, token)
+                End Using
+                Verify(destinationPath, items)
+                completed = True
+            Finally
+                If created AndAlso Not completed Then DeleteQuietly(destinationPath, "zip の写しの書きかけ")
+            End Try
+        End Sub
+
         ''' <summary>元の zip を、読むために開く（ほかのアプリの書き込みは拒み、置き換え〔消す・名前を替える〕は妨げない）。</summary>
         Private Shared Function OpenOriginal(zipPath As String) As FileStream
             Try
@@ -341,7 +391,7 @@ Namespace Archives
         End Sub
 
         ''' <summary>items を output に書く（各項目、中央ディレクトリ、終わりの印。zip のコメントは写す）。</summary>
-        Private Sub Write(original As FileStream, catalog As ZipCatalog, items As List(Of RewriteItem), output As FileStream,
+        Private Sub Write(original As Stream, catalog As ZipCatalog, items As List(Of RewriteItem), output As FileStream,
                           progress As IProgress(Of ZipProgress), token As CancellationToken)
             Dim reporter As New Reporter(progress, items.Sum(Function(item) BytesOf(item)))
             Dim buffer(BufferSize - 1) As Byte
@@ -350,7 +400,9 @@ Namespace Archives
                 item.LocalOffset = output.Position
                 If item.LocalOffset > MaxSize Then Throw New ZipRewriteException(ZipRewriteProblem.NeedsZip64, item.EntryName)
                 reporter.Report(item.EntryName, 0)
-                If item.Original IsNot Nothing Then
+                If item.Transform IsNot Nothing Then
+                    WriteTransformed(original, catalog, item, output, reporter, token)
+                ElseIf item.Original IsNot Nothing Then
                     CopyEntry(original, catalog, item, output, buffer, reporter, token)
                 ElseIf item.IsDirectory OrElse item.SourcePath Is Nothing Then
                     WriteEmpty(item, output)
@@ -394,7 +446,7 @@ Namespace Archives
         ''' 元の項目を写す: ローカルヘッダー・名前・拡張・圧縮したデータ・データ記述子をバイト列のまま書く。名前を変えた項目は、ローカルヘッダーの名前の長さ・
         ''' 拡張の長さ・UTF-8 の印だけを替え（ほかのビットは変えない。暗号化の確かめにかかわるため）、拡張から 0x7075 を外す。
         ''' </summary>
-        Private Shared Sub CopyEntry(original As FileStream, catalog As ZipCatalog, item As RewriteItem, output As FileStream, buffer As Byte(),
+        Private Shared Sub CopyEntry(original As Stream, catalog As ZipCatalog, item As RewriteItem, output As FileStream, buffer As Byte(),
                                      reporter As Reporter, token As CancellationToken)
             Dim entry As ZipEntryInfo = item.Original
             Dim header As Byte() = ReadAt(original, entry.LocalHeaderOffset, LocalFixedSize, entry.Name)
@@ -448,7 +500,7 @@ Namespace Archives
         ''' データ記述子の長さ（印〔0x08074b50〕があれば 16、なければ 12 バイト）。印の値と CRC-32 が同じこともあるので、印の後ろが CRC-32 と合うかで見分ける。
         ''' 見つからなければ <see cref="InvalidDataException"/>。
         ''' </summary>
-        Private Shared Function DescriptorLengthOf(original As FileStream, dataEnd As Long, limit As Long, entry As ZipEntryInfo) As Integer
+        Private Shared Function DescriptorLengthOf(original As Stream, dataEnd As Long, limit As Long, entry As ZipEntryInfo) As Integer
             Dim available As Integer = CInt(Math.Max(0L, Math.Min(16L, limit - dataEnd)))
             Dim bytes As Byte() = ReadAt(original, dataEnd, available, entry.Name)
             If available >= 16 AndAlso ZipCatalog.UInt32At(bytes, 0) = DescriptorSignature AndAlso ZipCatalog.UInt32At(bytes, 4) = entry.Crc32 Then Return 16
@@ -456,6 +508,63 @@ Namespace Archives
             If available >= 16 AndAlso ZipCatalog.UInt32At(bytes, 0) = DescriptorSignature Then Return 16
             Throw New InvalidDataException("zip の項目が壊れています（データ記述子が見つかりません）: " & entry.Name)
         End Function
+
+        ''' <summary>
+        ''' 変換する項目を書く（<see cref="WriteCopy"/>）: ローカルヘッダーは、元の名前・拡張・更新日時のまま、方式を Deflate にしてデータ記述子のビットを外す
+        ''' （CRC-32 と大きさは、書き終えてから書き直す）。中身は、展開した元の中身を変換に通したものを、Deflate（速さ優先）で書く。
+        ''' </summary>
+        Private Shared Sub WriteTransformed(original As Stream, catalog As ZipCatalog, item As RewriteItem, output As FileStream, reporter As Reporter,
+                                            token As CancellationToken)
+            Dim entry As ZipEntryInfo = item.Original
+            Dim header As Byte() = ReadAt(original, entry.LocalHeaderOffset, LocalFixedSize, entry.Name)
+            If ZipCatalog.UInt32At(header, 0) <> LocalSignature Then Throw New InvalidDataException("zip の項目が壊れています（ローカルヘッダーの印がありません）: " & entry.Name)
+            Dim localFlags As Integer = ZipCatalog.UInt16At(header, 6)
+            Dim nameLength As Integer = ZipCatalog.UInt16At(header, 26)
+            Dim extraLength As Integer = ZipCatalog.UInt16At(header, 28)
+            Dim nameAndExtra As Byte() = ReadAt(original, entry.LocalHeaderOffset + LocalFixedSize, nameLength + extraLength, entry.Name)
+            If HasExtra(Slice(nameAndExtra, nameLength, extraLength), Zip64ExtraId) Then Throw New ZipRewriteException(ZipRewriteProblem.Zip64, entry.Name)
+            If entry.LocalHeaderOffset + LocalFixedSize + nameLength + extraLength + entry.CompressedSize > catalog.CentralDirectoryOffset Then
+                Throw New InvalidDataException("zip の項目が壊れています（中身が目録に重なります）: " & entry.Name)
+            End If
+            PutUInt16(header, 4, Math.Max(ZipCatalog.UInt16At(header, 4), VersionDeflate))
+            PutUInt16(header, 6, localFlags And Not ZipEntryInfo.FlagDataDescriptor)
+            PutUInt16(header, 8, ZipEntryInfo.MethodDeflate)
+            PutUInt32(header, 14, 0UI)
+            PutUInt32(header, 18, 0UI)
+            PutUInt32(header, 22, 0UI)
+            Dim headerOffset As Long = output.Position
+            output.Write(header, 0, header.Length)
+            output.Write(nameAndExtra, 0, nameAndExtra.Length)
+            Dim dataStart As Long = output.Position
+            Dim written As CheckedWriteStream
+            Using reader As Stream = ZipExtractor.OpenEntry(original, entry)
+                Using deflater As New DeflateStream(output, CompressionLevel.Fastest, True)
+                    written = New CheckedWriteStream(deflater, entry.Name, token)
+                    ' 変換が読む側を閉じても（StreamReader など）、下の読み切りの確かめができるように、閉じない包みで渡す
+                    item.Transform.Invoke(New KeepOpenReadStream(reader), written)
+                    ' 変換が中身を読み切ったか（読み切ると、展開した大きさと CRC-32 を目録と比べる）
+                    Dim probe(0) As Byte
+                    If reader.Read(probe, 0, 1) <> 0 Then Throw New InvalidOperationException("変換が項目の中身を読み切っていません: " & entry.Name)
+                End Using
+            End Using
+            ' 変換が何も書かなかったとき、Deflate が何も書かなければ、空の最後のブロック（固定ハフマン・終わりの印だけ）を書く（大きさ 0 の Deflate を読めない実装がある）
+            If output.Position = dataStart Then output.Write(EmptyDeflate, 0, EmptyDeflate.Length)
+            Dim dataEnd As Long = output.Position
+            item.Crc = written.Crc
+            item.UncompressedSize = written.Length
+            item.CompressedSize = dataEnd - dataStart
+            If item.CompressedSize > MaxSize Then Throw New ZipRewriteException(ZipRewriteProblem.NeedsZip64, item.EntryName)
+            item.NameBytes = entry.RawName
+            item.LocalNameBytes = Slice(nameAndExtra, 0, nameLength)
+            Dim sizes(11) As Byte
+            PutUInt32(sizes, 0, item.Crc)
+            PutUInt32(sizes, 4, CUInt(item.CompressedSize))
+            PutUInt32(sizes, 8, CUInt(item.UncompressedSize))
+            output.Position = headerOffset + 14
+            output.Write(sizes, 0, sizes.Length)
+            output.Position = dataEnd
+            reporter.Report(item.EntryName, entry.CompressedSize)
+        End Sub
 
         ''' <summary>空のフォルダ・空のファイルを書く（圧縮しない。更新日時は今）。</summary>
         Private Shared Sub WriteEmpty(item As RewriteItem, output As Stream)
@@ -572,7 +681,16 @@ Namespace Archives
         ''' </summary>
         Private Shared Function CentralRecordOf(item As RewriteItem) As Byte()
             Dim record As Byte()
-            If item.Original IsNot Nothing Then
+            If item.Transform IsNot Nothing Then
+                ' 変換した項目は、元のバイト列の版・フラグ（データ記述子のビットを外す）・方式・CRC-32・大きさを替える（名前・拡張・コメント・属性は元のまま）
+                record = DirectCast(item.Original.CentralRecord.Clone(), Byte())
+                PutUInt16(record, 6, Math.Max(ZipCatalog.UInt16At(record, 6), VersionDeflate))
+                PutUInt16(record, 8, ZipCatalog.UInt16At(record, 8) And Not ZipEntryInfo.FlagDataDescriptor)
+                PutUInt16(record, 10, ZipEntryInfo.MethodDeflate)
+                PutUInt32(record, 16, item.Crc)
+                PutUInt32(record, 20, CUInt(item.CompressedSize))
+                PutUInt32(record, 24, CUInt(item.UncompressedSize))
+            ElseIf item.Original IsNot Nothing Then
                 Dim source As Byte() = item.Original.CentralRecord
                 If item.Renamed Then
                     Dim nameLength As Integer = ZipCatalog.UInt16At(source, 28)
@@ -816,6 +934,9 @@ Namespace Archives
             ''' <summary>足すファイル（空のファイル・フォルダ・元の項目は Nothing）。</summary>
             Public ReadOnly Property SourcePath As String
 
+            ''' <summary>元の項目の中身の変換（<see cref="WriteCopy"/>。変換しない項目は Nothing）。</summary>
+            Public Property Transform As Action(Of Stream, Stream)
+
             ''' <summary>名前を変えたか（元の項目）。</summary>
             Public Property Renamed As Boolean
 
@@ -917,6 +1038,156 @@ Namespace Archives
                     If Not _folders.Add(itemPath.Substring(0, slash)) Then Exit While
                     slash = itemPath.LastIndexOf("/"c, slash - 1)
                 End While
+            End Sub
+
+        End Class
+
+        ''' <summary>
+        ''' 変換が書く側のストリーム（<see cref="WriteTransformed"/>）: 書いたバイト列の CRC-32 と長さを数えて、内側（Deflate）へ渡す。zip64 なしで書ける大きさを
+        ''' 超えたら <see cref="ZipRewriteException"/>、取り消されたら <see cref="OperationCanceledException"/>。内側は閉じない。
+        ''' </summary>
+        Private NotInheritable Class CheckedWriteStream
+            Inherits Stream
+
+            Private ReadOnly _inner As Stream
+            Private ReadOnly _entryName As String
+            Private ReadOnly _token As CancellationToken
+            Private ReadOnly _crc As New Crc32()
+            Private _length As Long
+
+            Public Sub New(inner As Stream, entryName As String, token As CancellationToken)
+                _inner = inner
+                _entryName = entryName
+                _token = token
+            End Sub
+
+            ''' <summary>書いたバイト列の CRC-32。</summary>
+            Public ReadOnly Property Crc As UInteger
+                Get
+                    Return _crc.Value
+                End Get
+            End Property
+
+            Public Overrides ReadOnly Property CanRead As Boolean
+                Get
+                    Return False
+                End Get
+            End Property
+
+            Public Overrides ReadOnly Property CanSeek As Boolean
+                Get
+                    Return False
+                End Get
+            End Property
+
+            Public Overrides ReadOnly Property CanWrite As Boolean
+                Get
+                    Return True
+                End Get
+            End Property
+
+            ''' <summary>書いたバイト数。</summary>
+            Public Overrides ReadOnly Property Length As Long
+                Get
+                    Return _length
+                End Get
+            End Property
+
+            Public Overrides Property Position As Long
+                Get
+                    Return _length
+                End Get
+                Set(value As Long)
+                    Throw New NotSupportedException()
+                End Set
+            End Property
+
+            Public Overrides Sub Write(buffer As Byte(), offset As Integer, count As Integer)
+                _token.ThrowIfCancellationRequested()
+                _crc.Append(buffer, offset, count)
+                _length += count
+                If _length > MaxSize Then Throw New ZipRewriteException(ZipRewriteProblem.NeedsZip64, _entryName)
+                _inner.Write(buffer, offset, count)
+            End Sub
+
+            Public Overrides Sub Flush()
+                ' Deflate は閉じるときに書き切る（ここでは何もしない）
+            End Sub
+
+            Public Overrides Function Read(buffer As Byte(), offset As Integer, count As Integer) As Integer
+                Throw New NotSupportedException()
+            End Function
+
+            Public Overrides Function Seek(offset As Long, origin As SeekOrigin) As Long
+                Throw New NotSupportedException()
+            End Function
+
+            Public Overrides Sub SetLength(value As Long)
+                Throw New NotSupportedException()
+            End Sub
+
+        End Class
+
+        ''' <summary>変換に渡す読む側のストリーム（<see cref="WriteTransformed"/>）: 読むのは内側へ渡し、閉じても内側は閉じない。</summary>
+        Private NotInheritable Class KeepOpenReadStream
+            Inherits Stream
+
+            Private ReadOnly _inner As Stream
+
+            Public Sub New(inner As Stream)
+                _inner = inner
+            End Sub
+
+            Public Overrides ReadOnly Property CanRead As Boolean
+                Get
+                    Return True
+                End Get
+            End Property
+
+            Public Overrides ReadOnly Property CanSeek As Boolean
+                Get
+                    Return False
+                End Get
+            End Property
+
+            Public Overrides ReadOnly Property CanWrite As Boolean
+                Get
+                    Return False
+                End Get
+            End Property
+
+            Public Overrides ReadOnly Property Length As Long
+                Get
+                    Throw New NotSupportedException()
+                End Get
+            End Property
+
+            Public Overrides Property Position As Long
+                Get
+                    Throw New NotSupportedException()
+                End Get
+                Set(value As Long)
+                    Throw New NotSupportedException()
+                End Set
+            End Property
+
+            Public Overrides Function Read(buffer As Byte(), offset As Integer, count As Integer) As Integer
+                Return _inner.Read(buffer, offset, count)
+            End Function
+
+            Public Overrides Sub Flush()
+            End Sub
+
+            Public Overrides Function Seek(offset As Long, origin As SeekOrigin) As Long
+                Throw New NotSupportedException()
+            End Function
+
+            Public Overrides Sub SetLength(value As Long)
+                Throw New NotSupportedException()
+            End Sub
+
+            Public Overrides Sub Write(buffer As Byte(), offset As Integer, count As Integer)
+                Throw New NotSupportedException()
             End Sub
 
         End Class

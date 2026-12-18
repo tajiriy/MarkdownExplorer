@@ -114,6 +114,32 @@ Namespace Archives
             Dim problem As ZipExtractProblem = CheckEntry(entry)
             If problem <> ZipExtractProblem.None Then Throw New ZipExtractException(problem, entry.Name)
             token.ThrowIfCancellationRequested()
+            Using reader As Stream = OpenEntry(zip, entry)
+                Directory.CreateDirectory(LongPath.ToExtended(Path.GetDirectoryName(destinationPath)))
+                Dim partialPath As String = PartialPathOf(destinationPath)
+                Dim completed As Boolean = False
+                Try
+                    Using output As New FileStream(LongPath.ToExtended(partialPath), FileMode.Create, FileAccess.Write, FileShare.None, BufferSize)
+                        Copy(reader, output, token, written)
+                    End Using
+                    File.SetLastWriteTimeUtc(LongPath.ToExtended(partialPath), entry.LastWriteTime.ToUniversalTime())
+                    Replace(partialPath, destinationPath)
+                    completed = True
+                Finally
+                    If Not completed Then DeleteQuietly(partialPath)
+                End Try
+            End Using
+        End Sub
+
+        ''' <summary>
+        ''' zip（位置を変えられるもの）の entry（ファイルの項目）の中身を、展開しながら読むストリームを開く（取り出しと、zip の写しの変換〔<see cref="ZipRewriter.WriteCopy"/>〕。
+        ''' M4-247）。読んだ大きさが目録の展開後の大きさを超えたら <see cref="InvalidDataException"/>（zip 爆弾。超えた分は返さない）、読み終えたら（Read が 0 を
+        ''' 返すとき）大きさと CRC-32 を目録と比べ、合わなければ <see cref="InvalidDataException"/>。読む間は zip の位置を動かす。閉じても zip は閉じない。
+        ''' パスワード付き・ほかの圧縮方式の項目は <see cref="ZipExtractException"/>。
+        ''' </summary>
+        Friend Shared Function OpenEntry(zip As Stream, entry As ZipEntryInfo) As Stream
+            If entry.IsEncrypted Then Throw New ZipExtractException(ZipExtractProblem.Encrypted, entry.Name)
+            If Not entry.IsSupportedMethod Then Throw New ZipExtractException(ZipExtractProblem.UnsupportedMethod, entry.Name)
             Dim dataStart As Long = DataOffsetOf(zip, entry)
             If entry.CompressedSize < 0 OrElse entry.UncompressedSize < 0 OrElse dataStart + entry.CompressedSize > zip.Length Then
                 Throw New InvalidDataException("zip の項目が壊れています（中身が zip の終わりを越えます）: " & entry.Name)
@@ -121,29 +147,11 @@ Namespace Archives
             If entry.Method = ZipEntryInfo.MethodStored AndAlso entry.CompressedSize <> entry.UncompressedSize Then
                 Throw New InvalidDataException("zip の項目が壊れています（圧縮していない項目の大きさが合いません）: " & entry.Name)
             End If
-            Directory.CreateDirectory(LongPath.ToExtended(Path.GetDirectoryName(destinationPath)))
-            Dim partialPath As String = PartialPathOf(destinationPath)
-            Dim completed As Boolean = False
-            Try
-                Using output As New FileStream(LongPath.ToExtended(partialPath), FileMode.Create, FileAccess.Write, FileShare.None, BufferSize)
-                    zip.Position = dataStart
-                    Using limited As New BoundedReadStream(zip, entry.CompressedSize)
-                        If entry.Method = ZipEntryInfo.MethodDeflate Then
-                            Using inflater As New DeflateStream(limited, CompressionMode.Decompress, True)
-                                Copy(inflater, output, entry, token, written)
-                            End Using
-                        Else
-                            Copy(limited, output, entry, token, written)
-                        End If
-                    End Using
-                End Using
-                File.SetLastWriteTimeUtc(LongPath.ToExtended(partialPath), entry.LastWriteTime.ToUniversalTime())
-                Replace(partialPath, destinationPath)
-                completed = True
-            Finally
-                If Not completed Then DeleteQuietly(partialPath)
-            End Try
-        End Sub
+            zip.Position = dataStart
+            Dim limited As New BoundedReadStream(zip, entry.CompressedSize)
+            Dim source As Stream = If(entry.Method = ZipEntryInfo.MethodDeflate, New DeflateStream(limited, CompressionMode.Decompress, True), CType(limited, Stream))
+            Return New EntryReadStream(source, entry)
+        End Function
 
         ''' <summary>
         ''' destinationPath の書きかけのファイルのパス（同じフォルダの <c>&lt;名前&gt;.partial</c>）。名前が長すぎるときは、切り詰めて元の名前のハッシュを添える。
@@ -180,25 +188,16 @@ Namespace Archives
             Return entry.LocalHeaderOffset + LocalFixedSize + nameLength + extraLength
         End Function
 
-        ''' <summary>source を output へ写し、大きさと CRC-32 を目録と比べる（目録の大きさを超えたら、そこで止める）。</summary>
-        Private Shared Sub Copy(source As Stream, output As Stream, entry As ZipEntryInfo, token As CancellationToken, written As Action(Of Long))
+        ''' <summary>source（<see cref="OpenEntry"/> のストリーム。読み終えたときに大きさと CRC-32 を確かめる）を output へ写す。</summary>
+        Private Shared Sub Copy(source As Stream, output As Stream, token As CancellationToken, written As Action(Of Long))
             Dim buffer(BufferSize - 1) As Byte
-            Dim crc As New Crc32()
-            Dim total As Long = 0
             Do
                 token.ThrowIfCancellationRequested()
                 Dim read As Integer = source.Read(buffer, 0, buffer.Length)
                 If read = 0 Then Exit Do
-                total += read
-                If total > entry.UncompressedSize Then
-                    Throw New InvalidDataException("zip の項目が、目録の大きさより大きく展開されます（壊れているか、細工された zip です）: " & entry.Name)
-                End If
-                crc.Append(buffer, 0, read)
                 output.Write(buffer, 0, read)
                 If written IsNot Nothing Then written(read)
             Loop
-            If total <> entry.UncompressedSize Then Throw New InvalidDataException("zip の項目が壊れています（展開した大きさが目録と合いません）: " & entry.Name)
-            If crc.Value <> entry.Crc32 Then Throw New InvalidDataException("zip の項目が壊れています（CRC が目録と合いません）: " & entry.Name)
         End Sub
 
         ''' <summary>
@@ -290,6 +289,98 @@ Namespace Archives
 
             Public Overrides Sub Write(buffer As Byte(), offset As Integer, count As Integer)
                 Throw New NotSupportedException()
+            End Sub
+
+        End Class
+
+        ''' <summary>
+        ''' 項目の展開した中身を読むストリーム（<see cref="OpenEntry"/>）。読んだ大きさが目録の展開後の大きさを超えたら止め、読み終えたら大きさと CRC-32 を
+        ''' 目録と比べる。閉じると展開のストリームを閉じる（zip は閉じない）。
+        ''' </summary>
+        Private NotInheritable Class EntryReadStream
+            Inherits Stream
+
+            Private ReadOnly _source As Stream
+            Private ReadOnly _entry As ZipEntryInfo
+            Private ReadOnly _crc As New Crc32()
+            Private _total As Long
+            Private _verified As Boolean
+
+            Public Sub New(source As Stream, entry As ZipEntryInfo)
+                _source = source
+                _entry = entry
+            End Sub
+
+            Public Overrides ReadOnly Property CanRead As Boolean
+                Get
+                    Return True
+                End Get
+            End Property
+
+            Public Overrides ReadOnly Property CanSeek As Boolean
+                Get
+                    Return False
+                End Get
+            End Property
+
+            Public Overrides ReadOnly Property CanWrite As Boolean
+                Get
+                    Return False
+                End Get
+            End Property
+
+            Public Overrides ReadOnly Property Length As Long
+                Get
+                    Throw New NotSupportedException()
+                End Get
+            End Property
+
+            Public Overrides Property Position As Long
+                Get
+                    Throw New NotSupportedException()
+                End Get
+                Set(value As Long)
+                    Throw New NotSupportedException()
+                End Set
+            End Property
+
+            Public Overrides Function Read(buffer As Byte(), offset As Integer, count As Integer) As Integer
+                If count = 0 Then Return 0
+                Dim received As Integer = _source.Read(buffer, offset, count)
+                If received = 0 Then
+                    If Not _verified Then
+                        If _total <> _entry.UncompressedSize Then Throw New InvalidDataException("zip の項目が壊れています（展開した大きさが目録と合いません）: " & _entry.Name)
+                        If _crc.Value <> _entry.Crc32 Then Throw New InvalidDataException("zip の項目が壊れています（CRC が目録と合いません）: " & _entry.Name)
+                        _verified = True
+                    End If
+                    Return 0
+                End If
+                _total += received
+                If _total > _entry.UncompressedSize Then
+                    Throw New InvalidDataException("zip の項目が、目録の大きさより大きく展開されます（壊れているか、細工された zip です）: " & _entry.Name)
+                End If
+                _crc.Append(buffer, offset, received)
+                Return received
+            End Function
+
+            Public Overrides Sub Flush()
+            End Sub
+
+            Public Overrides Function Seek(offset As Long, origin As SeekOrigin) As Long
+                Throw New NotSupportedException()
+            End Function
+
+            Public Overrides Sub SetLength(value As Long)
+                Throw New NotSupportedException()
+            End Sub
+
+            Public Overrides Sub Write(buffer As Byte(), offset As Integer, count As Integer)
+                Throw New NotSupportedException()
+            End Sub
+
+            Protected Overrides Sub Dispose(disposing As Boolean)
+                If disposing Then _source.Dispose()
+                MyBase.Dispose(disposing)
             End Sub
 
         End Class
