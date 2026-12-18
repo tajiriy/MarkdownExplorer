@@ -399,6 +399,187 @@ namespace MdxAppCheck
 '@
 }
 
+# 本物のマウス・キー（08 §1。M4-253）。押す・離すは、位置を含めた 1 回の SendInput で送る（利用者の入力が間に入らない）。別の型にする
+if (-not ('MdxAppCheck.RealInput' -as [type])) {
+    Add-Type -Language CSharp -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+namespace MdxAppCheck
+{
+    // 本物のマウスで押す位置。SendInput の正規化した絶対座標（NX・NY）と、そこで実際にカーソルが乗る画面の座標（X・Y）
+    public class InputPoint
+    {
+        public int NX; public int NY; public int X; public int Y;
+        public override string ToString() { return "(" + X + ", " + Y + ")"; }
+    }
+
+    public static class RealInput
+    {
+        [StructLayout(LayoutKind.Sequential)]
+        private struct MOUSEINPUT { public int dx; public int dy; public uint mouseData; public uint dwFlags; public uint time; public IntPtr dwExtraInfo; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct KEYBDINPUT { public ushort wVk; public ushort wScan; public uint dwFlags; public uint time; public IntPtr dwExtraInfo; }
+
+        [StructLayout(LayoutKind.Explicit)]
+        private struct INPUTDATA { [FieldOffset(0)] public MOUSEINPUT mi; [FieldOffset(0)] public KEYBDINPUT ki; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct INPUT { public uint type; public INPUTDATA data; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct POINT { public int X; public int Y; }
+
+        [DllImport("user32.dll", SetLastError = true)] private static extern uint SendInput(uint count, INPUT[] inputs, int size);
+        [DllImport("user32.dll")] private static extern int GetSystemMetrics(int index);
+        [DllImport("user32.dll")] private static extern bool GetCursorPos(out POINT pt);
+
+        public const uint LeftDown = 0x0002, LeftUp = 0x0004, RightDown = 0x0008, RightUp = 0x0010;
+        private const uint MouseMove = 0x0001, MouseVirtualDesk = 0x4000, MouseAbsolute = 0x8000;
+        private const uint KeyExtended = 0x0001, KeyUp = 0x0002;
+
+        // 乗った位置と求めた位置の差として許す画素（この PC では、PerMonitorV2 でどの画素にもちょうど置けた。置けない構成への備え）
+        public static int Tolerance = 2;
+
+        private static INPUT MouseAt(int nx, int ny, uint buttons)
+        {
+            INPUT input = new INPUT();
+            input.type = 0;
+            input.data.mi.dx = nx;
+            input.data.mi.dy = ny;
+            input.data.mi.dwFlags = MouseMove | MouseVirtualDesk | MouseAbsolute | buttons;
+            return input;
+        }
+
+        private static INPUT KeyInput(ushort vk, uint flags)
+        {
+            INPUT input = new INPUT();
+            input.type = 1;
+            input.data.ki.wVk = vk;
+            input.data.ki.dwFlags = flags;
+            return input;
+        }
+
+        // 受け付けた数を返す（ふつうは全部か 0。0 は画面のロック中か、権限の高い窓が前にあるとき）
+        private static uint SendCount(INPUT[] inputs)
+        {
+            return SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(INPUT)));
+        }
+
+        private static InvalidOperationException Refused(uint sent, int count)
+        {
+            return new InvalidOperationException("SendInput が入力を " + sent + "/" + count + " しか受け付けなかった（エラー " +
+                                                 Marshal.GetLastWin32Error() + "。画面のロック中か、権限の高い窓が前にある）");
+        }
+
+        private static void Send(INPUT[] inputs)
+        {
+            uint sent = SendCount(inputs);
+            if (sent != inputs.Length) throw Refused(sent, inputs.Length);
+        }
+
+        private static POINT Probe(int nx, int ny)
+        {
+            Send(new INPUT[] { MouseAt(nx, ny, 0) });
+            POINT pt;
+            GetCursorPos(out pt);
+            return pt;
+        }
+
+        private static int Clamp(long n) { return (int)Math.Max(0, Math.Min(65535, n)); }
+
+        // 画面の (x, y) に乗る正規化した絶対座標を探す（カーソルを動かして、乗った位置を測る）。線形に換算すると丸めで 1 px ずれることがある
+        // （2026-12-18 に測った）ので、遠ければ寄せてから、近くを二分探索する。乗る位置を 2 度測って違えば（利用者がマウスを動かしている）、
+        // Tolerance を超えてずれれば、例外
+        public static InputPoint Locate(int x, int y)
+        {
+            int left = GetSystemMetrics(76), top = GetSystemMetrics(77), width = GetSystemMetrics(78), height = GetSystemMetrics(79);
+            if (width <= 0 || height <= 0) throw new InvalidOperationException("仮想画面の大きさを読めない");
+            int nx = Clamp(((long)(x - left) * 65536 + width / 2) / width);
+            int ny = Clamp(((long)(y - top) * 65536 + height / 2) / height);
+            POINT pt = Probe(nx, ny);
+            for (int i = 0; i < 4 && (Math.Abs(pt.X - x) > 8 || Math.Abs(pt.Y - y) > 8); i++)
+            {
+                nx = Clamp(nx + (long)Math.Round((x - pt.X) * 65536.0 / width));
+                ny = Clamp(ny + (long)Math.Round((y - pt.Y) * 65536.0 / height));
+                pt = Probe(nx, ny);
+            }
+            // 乗る位置が x（y）以上になる、最小の nx（ny）。寄せた後の差（8 px まで）を含むよう、幅は画素で決める（正規化した値の 1 は、
+            // 仮想画面の幅・高さによって 0.03〜0.1 px ほど）
+            int marginX = (int)Math.Ceiling(12.0 * 65536 / width) + 8, marginY = (int)Math.Ceiling(12.0 * 65536 / height) + 8;
+            int loX = Clamp((long)nx - marginX), hiX = Clamp((long)nx + marginX), loY = Clamp((long)ny - marginY), hiY = Clamp((long)ny + marginY);
+            while (loX < hiX || loY < hiY)
+            {
+                int mx = loX + (hiX - loX) / 2, my = loY + (hiY - loY) / 2;
+                pt = Probe(mx, my);
+                if (loX < hiX) { if (pt.X >= x) hiX = mx; else loX = mx + 1; }
+                if (loY < hiY) { if (pt.Y >= y) hiY = my; else loY = my + 1; }
+            }
+            POINT first = Probe(loX, loY);
+            POINT second = Probe(loX, loY);
+            if (first.X != second.X || first.Y != second.Y)
+                throw new InvalidOperationException("カーソルを (" + x + ", " + y + ") に置く間にマウスが動いた（利用者が使っている）");
+            if (Math.Abs(first.X - x) > Tolerance || Math.Abs(first.Y - y) > Tolerance)
+                throw new InvalidOperationException("カーソルを (" + x + ", " + y + ") に置けなかった（乗ったのは (" + first.X + ", " + first.Y +
+                                                    ")。利用者がマウスを動かしたか、モニターの境）");
+            InputPoint at = new InputPoint();
+            at.NX = loX; at.NY = loY; at.X = first.X; at.Y = first.Y;
+            return at;
+        }
+
+        // 押して離す（位置を含めた 1 回の SendInput。利用者のマウスの動きが間に入らない）
+        public static void Click(InputPoint at, uint down, uint up)
+        {
+            uint sent = SendCount(new INPUT[] { MouseAt(at.NX, at.NY, down), MouseAt(at.NX, at.NY, up) });
+            if (sent == 2) return;
+            // 押すだけが入ったら、押したまま残さない
+            if (sent == 1) SendCount(new INPUT[] { MouseAt(at.NX, at.NY, up) });
+            throw Refused(sent, 2);
+        }
+
+        // 位置を含めて、ボタンを押すか離す（ドラッグの始めと終わり）
+        public static void Button(InputPoint at, uint buttons)
+        {
+            Send(new INPUT[] { MouseAt(at.NX, at.NY, buttons) });
+        }
+
+        // 位置を含めずにボタンを離す（後始末）
+        public static void Release(uint buttons)
+        {
+            INPUT input = new INPUT();
+            input.type = 0;
+            input.data.mi.dwFlags = buttons;
+            Send(new INPUT[] { input });
+        }
+
+        // 1 つのキーの組み合わせ（修飾キーを押す → キーを押して離す → 修飾キーを逆の順に離す）を 1 回の SendInput で送る
+        public static void KeyCombo(ushort[] modifiers, ushort key, bool extended)
+        {
+            INPUT[] inputs = new INPUT[modifiers.Length * 2 + 2];
+            int n = 0;
+            foreach (ushort modifier in modifiers) inputs[n++] = KeyInput(modifier, 0);
+            uint flags = extended ? KeyExtended : 0;
+            inputs[n++] = KeyInput(key, flags);
+            inputs[n++] = KeyInput(key, flags | KeyUp);
+            for (int i = modifiers.Length - 1; i >= 0; i--) inputs[n++] = KeyInput(modifiers[i], KeyUp);
+            uint sent = SendCount(inputs);
+            if (sent == inputs.Length) return;
+            if (sent > 0)
+            {
+                // 途中まで入ったら、押したまま残さない（キーと修飾キーを離す）
+                INPUT[] ups = new INPUT[modifiers.Length + 1];
+                int m = 0;
+                ups[m++] = KeyInput(key, flags | KeyUp);
+                for (int i = modifiers.Length - 1; i >= 0; i--) ups[m++] = KeyInput(modifiers[i], KeyUp);
+                SendCount(ups);
+            }
+            throw Refused(sent, inputs.Length);
+        }
+    }
+}
+'@
+}
+
 [void][MdxAppCheck.Win32]::UsePerMonitorDpi()
 
 function Initialize-Msaa {
@@ -1425,34 +1606,61 @@ function Send-PostedClickAtScreen {
     Send-PostedClick -Handle $hwnd -X $pt.X -Y $pt.Y -Button $Button
 }
 
+function Get-RealInputPoint {
+    # 本物のマウスで押す位置を決める: カーソルを (X, Y) へ動かして乗った位置を測り（ちょうどに置けなければ 2 px まで許す）、
+    # そこがアプリの窓（プレビューの WebView2 も）かを確かめる（M4-253）
+    param([Parameter(Mandatory)]$Session, [int]$X, [int]$Y)
+    $at = [MdxAppCheck.RealInput]::Locate($X, $Y)
+    [void](Assert-AppWindowAt -Session $Session -X $at.X -Y $at.Y)
+    return $at
+}
+
+function Restore-CursorIfUnmoved {
+    # カーソルが、確かめが置いた位置（X, Y）の近くにあれば、元の位置へ戻す。離れていれば、利用者が動かしたのでそのままにする（M4-253）
+    param([Parameter(Mandatory)]$Saved, [int]$X, [int]$Y)
+    $now = New-Object MdxAppCheck.Win32+POINT
+    [void][MdxAppCheck.Win32]::GetCursorPos([ref]$now)
+    $near = [MdxAppCheck.RealInput]::Tolerance + 1
+    if ([Math]::Abs($now.X - $X) -le $near -and [Math]::Abs($now.Y - $Y) -le $near) {
+        [void][MdxAppCheck.Win32]::SetCursorPos($Saved.X, $Saved.Y)
+    }
+}
+
 function Send-RealClick {
     <#
     .SYNOPSIS
-        本物のマウスでクリックする（SetCursorPos + mouse_event。終わったらカーソルを戻す）。ツリーの行の文字や、ハンドラで窓を開くボタンに使う。
-        位置の窓がアプリのもの（プレビューの WebView2 も）でなければ押さない。前面にはしないので、先に Test-RealInputReady で確かめる。
+        本物のマウスでクリックする。ツリーの行の文字や、ハンドラで窓を開くボタンに使う。前面にはしないので、先に Test-RealInputReady で確かめる。
+        カーソルを (X, Y) へ動かして乗った位置を測り（ちょうどに置けなければ 2 px まで許す）、そこがアプリの窓（プレビューの WebView2 も）で
+        なければ押さない。押す・離すは、位置を含めた 1 回の SendInput で送る（間に利用者がマウスを動かしても、測った位置で押す。08 §1。M4-253）。
+        終わったらカーソルを戻す（利用者が動かしていたら戻さない）。
+    .PARAMETER HoldMs
+        押した後、カーソルを戻すまで待つミリ秒。編集モードの右クリックのメニューは、ホストが後に回して、そのときのカーソルの位置に出すので、
+        メニューの窓が出るまで（700 ほど）待つ（08 §3）。
     #>
     param([Parameter(Mandatory)]$Session, [Parameter(Mandatory)][int]$X, [Parameter(Mandatory)][int]$Y,
-          [ValidateSet('Left', 'Right', 'Double')][string]$Button = 'Left')
+          [ValidateSet('Left', 'Right', 'Double')][string]$Button = 'Left', [int]$HoldMs = 0)
     [void](Assert-AppWindowAt -Session $Session -X $X -Y $Y)
     $saved = New-Object MdxAppCheck.Win32+POINT
     [void][MdxAppCheck.Win32]::GetCursorPos([ref]$saved)
+    $at = $null
     try {
-        [void][MdxAppCheck.Win32]::SetCursorPos($X, $Y)
+        $at = Get-RealInputPoint -Session $Session -X $X -Y $Y
         Start-Sleep -Milliseconds 50
+        $down = [MdxAppCheck.RealInput]::LeftDown
+        $up = [MdxAppCheck.RealInput]::LeftUp
+        if ($Button -eq 'Right') {
+            $down = [MdxAppCheck.RealInput]::RightDown
+            $up = [MdxAppCheck.RealInput]::RightUp
+        }
         $times = 1
         if ($Button -eq 'Double') { $times = 2 }
         for ($i = 0; $i -lt $times; $i++) {
-            if ($Button -eq 'Right') {
-                [MdxAppCheck.Win32]::mouse_event(0x0008, 0, 0, 0, [UIntPtr]::Zero)
-                [MdxAppCheck.Win32]::mouse_event(0x0010, 0, 0, 0, [UIntPtr]::Zero)
-            } else {
-                [MdxAppCheck.Win32]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
-                [MdxAppCheck.Win32]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
-            }
+            [MdxAppCheck.RealInput]::Click($at, $down, $up)
             Start-Sleep -Milliseconds 40
         }
+        if ($HoldMs -gt 0) { Start-Sleep -Milliseconds $HoldMs }
     } finally {
-        [void][MdxAppCheck.Win32]::SetCursorPos($saved.X, $saved.Y)
+        if ($null -ne $at) { Restore-CursorIfUnmoved -Saved $saved -X $at.X -Y $at.Y } else { Restore-CursorIfUnmoved -Saved $saved -X $X -Y $Y }
     }
 }
 
@@ -1460,9 +1668,10 @@ function Send-RealDrag {
     <#
     .SYNOPSIS
         本物のマウスでドラッグする（OLE のドラッグ・アンド・ドロップ、分割線）。押したまま小さく動かし、落とす前に OnHover を呼ぶ
-        （押している間の見た目は Save-ScreenImage で撮る）。-Cancel で落とさずに Esc で取り消す。最後に必ずボタンを離し、カーソルを戻す。
-        元と先がアプリの窓か、離す直前のカーソルの下がアプリの窓かを確かめる（外なら、元へ戻して Esc で取り消してから離し、止める）。
-        途中の道もほかのアプリの窓の上を通らないように、元と先は同じ窓の中に取る。
+        （押している間の見た目は Save-ScreenImage で撮る）。-Cancel で落とさずに Esc で取り消す。最後に必ずボタンを離し、カーソルを戻す
+        （利用者が動かしていたら戻さない）。元と先がアプリの窓かを確かめる。押す位置と離す位置は、カーソルを置き直して乗った位置を測り、
+        アプリの窓かを確かめてから、位置を含めた SendInput で押す・離す（途中で利用者がマウスを動かしても、ほかのアプリに落とさない。M4-253）。
+        外なら、元へ戻して Esc で取り消してから離し、止める。途中の道もほかのアプリの窓の上を通らないように、元と先は同じ窓の中に取る。
     #>
     param([Parameter(Mandatory)]$Session, [Parameter(Mandatory)][int[]]$From, [Parameter(Mandatory)][int[]]$To,
           [int]$Steps = 12, [int]$StepMs = 25, [int]$HoverMs = 300, [scriptblock]$OnHover, [switch]$Cancel)
@@ -1472,16 +1681,17 @@ function Send-RealDrag {
     $saved = New-Object MdxAppCheck.Win32+POINT
     [void][MdxAppCheck.Win32]::GetCursorPos([ref]$saved)
     $down = $false
+    $last = @($From[0], $From[1])
     $sendEsc = {
         Assert-AppForeground -Session $Session
-        [MdxAppCheck.Win32]::keybd_event(0x1B, 0, 0, [UIntPtr]::Zero)
-        [MdxAppCheck.Win32]::keybd_event(0x1B, 0, 2, [UIntPtr]::Zero)
+        [MdxAppCheck.RealInput]::KeyCombo([uint16[]]@(), [uint16]0x1B, $false)
         Start-Sleep -Milliseconds 100
     }
     try {
-        [void][MdxAppCheck.Win32]::SetCursorPos($From[0], $From[1])
+        $start = Get-RealInputPoint -Session $Session -X $From[0] -Y $From[1]
+        $last = @($start.X, $start.Y)
         Start-Sleep -Milliseconds 60
-        [MdxAppCheck.Win32]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
+        [MdxAppCheck.RealInput]::Button($start, [MdxAppCheck.RealInput]::LeftDown)
         $down = $true
         Start-Sleep -Milliseconds 60
         # 先に、ドラッグを始める距離を少し越える
@@ -1491,27 +1701,34 @@ function Send-RealDrag {
             $x = [int]($From[0] + ($To[0] - $From[0]) * $i / $Steps)
             $y = [int]($From[1] + ($To[1] - $From[1]) * $i / $Steps)
             [void][MdxAppCheck.Win32]::SetCursorPos($x, $y)
+            $last = @($x, $y)
             Start-Sleep -Milliseconds $StepMs
         }
         Start-Sleep -Milliseconds $HoverMs
         if ($OnHover) { & $OnHover }
         if ($Cancel) { & $sendEsc }
-        # 離す直前に、カーソルの下がまだアプリの窓かを確かめる（ほかのアプリに落とさない）
-        $now = New-Object MdxAppCheck.Win32+POINT
-        [void][MdxAppCheck.Win32]::GetCursorPos([ref]$now)
-        [void](Assert-AppWindowAt -Session $Session -X $now.X -Y $now.Y)
-        [MdxAppCheck.Win32]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
+        # 離す位置にカーソルを置き直して測り、アプリの窓かを確かめてから、位置を含めて離す（ほかのアプリに落とさない）
+        $end = Get-RealInputPoint -Session $Session -X $To[0] -Y $To[1]
+        $last = @($end.X, $end.Y)
+        [MdxAppCheck.RealInput]::Button($end, [MdxAppCheck.RealInput]::LeftUp)
         $down = $false
         Start-Sleep -Milliseconds 100
     } finally {
         if ($down) {
-            # 途中で失敗したら、ドラッグの元へ戻し、Esc で取り消してから離す
+            # 途中で失敗したら、ドラッグの元へ戻し、Esc で取り消してから、元の位置で離す。元に置けなければ（利用者がマウスを動かしている）、
+            # 元へ置き直した直後に位置なしで離す（Esc が効かなかったときも、利用者の窓に落とさないように）
             [void][MdxAppCheck.Win32]::SetCursorPos($From[0], $From[1])
+            $last = @($From[0], $From[1])
             Start-Sleep -Milliseconds 100
-            try { & $sendEsc } catch { Write-Warning "Esc を送れなかった: $($_.Exception.Message)" }
-            [MdxAppCheck.Win32]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
+            try { & $sendEsc } catch { Write-Warning "Esc を送れなかった（取り消せていない。元の位置で離す）: $($_.Exception.Message)" }
+            try {
+                [MdxAppCheck.RealInput]::Button([MdxAppCheck.RealInput]::Locate($From[0], $From[1]), [MdxAppCheck.RealInput]::LeftUp)
+            } catch {
+                [void][MdxAppCheck.Win32]::SetCursorPos($From[0], $From[1])
+                [MdxAppCheck.RealInput]::Release([MdxAppCheck.RealInput]::LeftUp)
+            }
         }
-        [void][MdxAppCheck.Win32]::SetCursorPos($saved.X, $saved.Y)
+        Restore-CursorIfUnmoved -Saved $saved -X $last[0] -Y $last[1]
     }
 }
 
@@ -1561,30 +1778,29 @@ function Assert-AppForeground {
 function Send-Keys {
     <#
     .SYNOPSIS
-        本物のキー（keybd_event）を送る。例: Send-Keys -Session $s -Keys 'Ctrl+B', 'Down', 'Enter'
-        送る前に、前面の窓がアプリのものかを確かめる（ほかのアプリに打たない）。メッセージで送る WM_KEYDOWN では Ctrl などが効かない。
+        本物のキーを送る。例: Send-Keys -Session $s -Keys 'Ctrl+B', 'Down', 'Enter'
+        送る直前に、前面の窓がアプリのものかを確かめる（ほかのアプリに打たない）。1 つの組み合わせ（修飾キーを押す → キー → 修飾キーを離す）は
+        1 回の SendInput で送るので、間に利用者のキー・クリックが入らない（M4-253）。メッセージで送る WM_KEYDOWN では Ctrl などが効かない。
     #>
     param([Parameter(Mandatory)]$Session, [Parameter(Mandatory)][string[]]$Keys, [int]$DelayMs = 80)
     foreach ($combo in $Keys) {
-        Assert-AppForeground -Session $Session
         $parts = @($combo -split '\+')
-        $mods = @()
+        $mods = New-Object 'System.Collections.Generic.List[uint16]'
         if ($parts.Count -gt 1) {
             foreach ($part in $parts[0..($parts.Count - 2)]) {
                 if (-not $script:Modifiers.ContainsKey($part)) { throw "知らない修飾キー: $part（Ctrl・Shift・Alt）" }
-                $mods += [byte]$script:Modifiers[$part]
+                $mods.Add([uint16]$script:Modifiers[$part])
             }
         }
         $vk = Get-VirtualKey $parts[-1]
-        $flags = 0
-        if ($script:ExtendedKeys -contains [int]$vk) { $flags = 1 }
+        $extended = $script:ExtendedKeys -contains [int]$vk
+        Assert-AppForeground -Session $Session
         try {
-            foreach ($m in $mods) { [MdxAppCheck.Win32]::keybd_event($m, 0, 0, [UIntPtr]::Zero) }
-            [MdxAppCheck.Win32]::keybd_event($vk, 0, $flags, [UIntPtr]::Zero)
-            [MdxAppCheck.Win32]::keybd_event($vk, 0, ($flags -bor 2), [UIntPtr]::Zero)
-        } finally {
-            [array]::Reverse($mods)
-            foreach ($m in $mods) { [MdxAppCheck.Win32]::keybd_event($m, 0, 2, [UIntPtr]::Zero) }
+            [MdxAppCheck.RealInput]::KeyCombo($mods.ToArray(), [uint16]$vk, $extended)
+        } catch {
+            # 一部だけ入っていたら、修飾キーが押したまま残りうる
+            Reset-InputState
+            throw
         }
         Start-Sleep -Milliseconds $DelayMs
     }
@@ -1640,7 +1856,7 @@ function Send-WebViewChars {
 }
 
 function Reset-InputState {
-    <# .SYNOPSIS 押したままの左ボタンと修飾キーを離す（Invoke-AppCheck の後始末）。 #>
+    <# .SYNOPSIS 押したままの修飾キーを離す（Invoke-AppCheck の後始末。マウスのボタンは Send-RealClick・Send-RealDrag が自分で離す）。 #>
     foreach ($m in @(0x11, 0x10, 0x12)) { [MdxAppCheck.Win32]::keybd_event([byte]$m, 0, 2, [UIntPtr]::Zero) }
 }
 
