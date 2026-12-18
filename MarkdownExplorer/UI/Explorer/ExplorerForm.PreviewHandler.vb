@@ -1,4 +1,5 @@
-﻿Imports MarkdownExplorer.Core.Documents
+﻿Imports System.Threading
+Imports MarkdownExplorer.Core.Documents
 Imports MarkdownExplorer.Core.FileSystem
 Imports MarkdownExplorer.Core.Logging
 Imports MarkdownExplorer.Core.Preview
@@ -34,8 +35,12 @@ Partial Class ExplorerForm
 
     ''' <summary>
     ''' ハンドラの表示を終え、パネルを隠す（ほかのものを出す・プレビューを隠すとき）。ハンドラの中にフォーカスがあれば、一覧へ移す（隠したパネルに残さない）。
+    ''' 作っている Excel の倍率の写しを取り消し、倍率の帯を隠し（keepZoomBar なら残す。表示できなかったとき）、渡した写しを消す（M4-249）。
     ''' </summary>
-    Private Sub HideHandlerPreview()
+    Private Sub HideHandlerPreview(Optional keepZoomBar As Boolean = False)
+        CancelSheetZoom()
+        _sheetZoomCurrent = Nothing
+        If Not keepZoomBar Then HideSheetZoomBar()
         _handlerVersion = 0
         _handlerTarget = Nothing
         _handlerFocusReturn = Nothing
@@ -46,13 +51,15 @@ Partial Class ExplorerForm
             If hadFocus Then ActivePane.List.Focus()
         End If
         If _handlerHost IsNot Nothing Then _handlerHost.Clear()
+        DeleteSheetZoomCopies()
     End Sub
 
     ''' <summary>
     ''' OS のプレビューハンドラで出す（02 §6.2）。クラウドのみなら「表示する（ダウンロードされます）」を出す。ファイル情報に「表示の準備をしています…」を出し、
     ''' 選んでから 0.5 秒たつまで待ってから、プレビューの関所を通して属性と「インターネットから来た」印を読み直し（場所の確かめとクラウドのみの見直し。
     ''' 「表示する」を押されたら、読み切ってから。UI スレッドの外で）、ハンドラに頼む。readPath は渡すファイル（zip の中のファイルは、取り出したファイル。
-    ''' Nothing なら target のパス）。
+    ''' Nothing なら target のパス）。OOXML のブックを Excel のハンドラで出すときは倍率の帯を出し、倍率を選んでいれば、同じ関所の 1 回で確かめに続けて
+    ''' 写しを作り、写しを渡す（02 §6.2・04 §8。M4-249）。
     ''' </summary>
     Private Async Sub ShowHandlerPreview(target As PreviewTarget, version As Integer, Optional readPath As String = Nothing)
         Dim path As String = If(readPath, target.Path)
@@ -69,6 +76,9 @@ Partial Class ExplorerForm
                 ShowFileInfo(target, version, HandlerPreview.FailedNote(HandlerPreviewFailure.CreateFailed), canOpen:=True)
                 Return
             End If
+            ' Excel のブックなら、表示の準備中から倍率の帯を出す（M4-249）
+            Dim zoomTarget As Boolean = SheetZoom.IsTarget(path, clsid.Value)
+            If zoomTarget Then ShowSheetZoomBar("")
             ShowFileInfo(target, version, HandlerPreview.PreparingNote, canOpen:=True)
             ' ↑↓ で通り過ぎるだけの項目で、Office のアプリを起動しない（07 §1 の 389）
             Dim extra As TimeSpan = HandlerPreview.ExtraDelay(_previewScheduler.Delay)
@@ -76,19 +86,50 @@ Partial Class ExplorerForm
                 Await Task.Delay(extra)
                 If IsDisposed OrElse version <> _previewVersion Then Return
             End If
-            Dim work As Func(Of HandlerFileCheck) = Function() PreviewHandlerFiles.Check(path, download)
-            Dim result As GateResult(Of HandlerFileCheck) =
+            ' 倍率を選んでいれば、確かめに続けて写しを作る（選択が替わった・倍率を替えた・隠した・閉じたら取り消す）
+            Dim percent As Integer = If(zoomTarget, AppServices.Settings.Preview.SheetZoomPercent, SheetZoom.AsSaved)
+            Dim zoomCancel As CancellationTokenSource = If(percent = SheetZoom.AsSaved, Nothing, StartSheetZoom())
+            Dim zoomToken As CancellationToken = If(zoomCancel Is Nothing, CancellationToken.None, zoomCancel.Token)
+            Dim zoomFolder As String = AppServices.SheetZoomFolder
+            Dim preparation As New HandlerPreparation()
+            Dim work As Func(Of HandlerPreparation) = Function() PrepareHandlerFile(path, download, percent, zoomFolder, zoomToken, preparation)
+            Dim result As GateResult(Of HandlerPreparation) =
                 Await If(download, AppServices.PreviewReads.RunLongAsync(path, work, ReadGate.LongReadTimeout), AppServices.PreviewReads.RunAsync(path, work))
-            If IsDisposed OrElse version <> _previewVersion Then Return
+            If IsDisposed OrElse version <> _previewVersion Then
+                AbandonPreparation(preparation)
+                Return
+            End If
+            Dim prepared As HandlerPreparation = Nothing
+            Dim zoomNote As String = ""
             Select Case result.Outcome
+                Case GateOutcome.Completed
+                    prepared = result.Value
                 Case GateOutcome.TimedOut
-                    ShowPreviewNotice(version, "時間内に読めませんでした（ネットワークの場所が応答しません）。", retry:=True)
-                    Return
+                    ' 写しで時間切れになったなら、写しを取り消し、作業がすぐ返れば元のファイルを渡す（返らなければ渡さない。04 §8）
+                    If zoomCancel IsNot Nothing Then
+                        prepared = Await WaitAfterSheetZoomTimeout(preparation, zoomCancel, path, percent)
+                        If IsDisposed OrElse version <> _previewVersion Then
+                            AbandonPreparation(preparation)
+                            Return
+                        End If
+                    End If
+                    If prepared Is Nothing Then
+                        AbandonPreparation(preparation)
+                        EndSheetZoom(zoomCancel)
+                        ShowPreviewNotice(version, "時間内に読めませんでした（ネットワークの場所が応答しません）。", retry:=True)
+                        Return
+                    End If
+                    zoomNote = SheetZoom.ProblemText(SheetZoomProblem.TimedOut)
                 Case GateOutcome.Busy
+                    EndSheetZoom(zoomCancel)
                     ShowPreviewNotice(version, "確認中です（この場所への前の読み込みが、まだ終わっていません）。", retry:=True)
                     Return
             End Select
-            Dim checked As HandlerFileCheck = result.Value
+            EndSheetZoom(zoomCancel)
+            ' 写しができていれば、すぐに覚える（この後で渡せなくても、次に隠す・閉じるときに消す。M4-249）
+            Dim copyPath As String = If(prepared.Zoom Is Nothing, Nothing, prepared.Zoom.CopyPath)
+            UseSheetZoomCopy(copyPath)
+            Dim checked As HandlerFileCheck = prepared.Checked
             If checked.Entry.IsDirectory Then
                 ShowPreviewNotice(version, "ファイルではないので、プレビューしません。")
                 Return
@@ -108,11 +149,14 @@ Partial Class ExplorerForm
                 _handlerHost = New PreviewHandlerHost(PreviewHandlerPanel, AddressOf OnHandlerCompleted) With {
                     .KeepAlive = HandlerPreview.KeepAliveFor(AppServices.Settings.Preview)}
             End If
+            ' 写しができていれば写しを渡し、写せなかったわけを帯に出す（M4-249）
+            If prepared.Zoom IsNot Nothing Then zoomNote = SheetZoom.ProblemText(prepared.Zoom.Problem)
+            If zoomTarget Then ShowSheetZoomBar(zoomNote)
             _handlerVersion = version
             _handlerTarget = target
             _handlerFocusReturn = FocusToReturn()
-            ' パネルは隠してあり、配置に加わらないので、入れ物の大きさで頼む（出したときに大きさが違えば、SizeChanged で合わせる）
-            _handlerHost.Show(path, clsid.Value, New Rectangle(Point.Empty, PreviewPanel.DisplayRectangle.Size), version)
+            ' パネルは隠してあり、配置に加わらないので、入れ物の大きさ（倍率の帯を除く）で頼む（出したときに大きさが違えば、SizeChanged で合わせる）
+            _handlerHost.Show(If(copyPath, path), clsid.Value, New Rectangle(Point.Empty, HandlerAreaSize()), version)
             WaitForHandler(version)
         Catch ex As Exception When LocationChecker.IsExpected(ex)
             ' 見つからない・アクセス拒否・切断・印を読めないなど（想定内）
@@ -147,22 +191,35 @@ Partial Class ExplorerForm
         If result.Failure.HasValue Then
             Dim target As PreviewTarget = _handlerTarget
             Dim wasShown As Boolean = _handlerShown
-            HideHandlerPreview()
+            ' 倍率の帯は残す（倍率を選び直せるように。長いパスのブックは、倍率を選ぶと短いパスの写しで出せる。M4-249）
+            Dim zoomBar As Boolean = _sheetZoomBarShown
+            HideHandlerPreview(keepZoomBar:=True)
             ' 表示していたハンドラのアプリが落ちると、入力のつながりが切れて、前面のままアクティブな窓もフォーカスもなくなる（キーが効かない）ことがある。
             ' 前面なら、アクティブに戻して一覧にフォーカスを置く（M4-134 のアプリでの確認）
             If wasShown AndAlso result.Failure.Value = HandlerPreviewFailure.Ended AndAlso PreviewHandlerHost.IsForeground(Handle) Then
                 Activate()
                 If Not ContainsFocus Then ActivePane.List.Focus()
             End If
-            ' 長いパスで開けなかったなら、そのためかもしれないと添える（Office のアプリは長いパスのファイルを開けない。04 §8）
-            ShowFileInfo(target, result.Version, HandlerPreview.FailedNote(result.Failure.Value, result.Path), canOpen:=True)
+            ' 長いパスで開けなかったなら、そのためかもしれないと添える（Office のアプリは長いパスのファイルを開けない。04 §8）。倍率を選んでいない
+            ' Excel のブックなら、倍率を選ぶと出せるかもしれないと添える（07 §1 の 451）
+            Dim note As String = HandlerPreview.FailedNote(result.Failure.Value, result.Path)
+            If zoomBar AndAlso AppServices.Settings.Preview.SheetZoomPercent = SheetZoom.AsSaved AndAlso IsLongPathFailure(result) Then note &= SheetZoom.LongPathHint
+            ShowFileInfo(target, result.Version, note, canOpen:=True)
             Return
         End If
+        ' 前に渡した写しを消す（今渡しているものは残す。M4-249）
+        DeleteSheetZoomCopies()
         _handlerShown = True
         PreviewHandlerPanel.Visible = True
         PreviewHandlerPanel.BringToFront()
         KeepFocusFromHandler(result.Version)
     End Sub
+
+    ''' <summary>ハンドラが長いパスのファイルを開けなかった（<see cref="HandlerPreview.FailedNote(HandlerPreviewFailure, String)"/> がそう添える）か。</summary>
+    Private Shared Function IsLongPathFailure(result As PreviewHandlerResult) As Boolean
+        Return (result.Failure.Value = HandlerPreviewFailure.InitializeFailed OrElse result.Failure.Value = HandlerPreviewFailure.PreviewFailed) AndAlso
+               result.Path IsNot Nothing AndAlso result.Path.Length > HandlerPreview.LongPathLength
+    End Function
 
     ''' <summary>
     ''' 表示したハンドラがフォーカスを取っていたら（利用者がクリックしていないのに）、頼んだときにフォーカスがあったところへ戻す（表示の直後と 0.5 秒後に見る）。
@@ -210,11 +267,17 @@ Partial Class ExplorerForm
 
     ''' <summary>ウィンドウを閉じるとき: ハンドラの表示を終えて、ハンドラ専用のスレッドを終える（パネルがあるうちに終えるよう、少しだけ待つ）。</summary>
     Private Sub DisposeHandlerHost()
-        If _handlerHost Is Nothing Then Return
-        _handlerVersion = 0
-        _handlerFocusReturn = Nothing
-        _handlerHost.Dispose()
-        _handlerHost = Nothing
+        ' 作っている写しを取り消し、ハンドラを閉じてから（写しを開いたままにしない）、渡した写しを消す（閉じた後は消せなかったものを覚えない。
+        ' 残りは次の起動で消える。M4-249）
+        CancelSheetZoom()
+        _sheetZoomCurrent = Nothing
+        If _handlerHost IsNot Nothing Then
+            _handlerVersion = 0
+            _handlerFocusReturn = Nothing
+            _handlerHost.Dispose()
+            _handlerHost = Nothing
+        End If
+        DeleteSheetZoomCopies()
     End Sub
 
 End Class

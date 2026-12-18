@@ -314,6 +314,78 @@ Public Class SheetZoomTests
         Assert.IsTrue(shortened.Length <= HandlerPreview.LongPathLength)
     End Sub
 
+    ''' <summary>
+    ''' 画面から呼ぶ作り方（Prepare）: 写しは folder の下の乱数のフォルダに置く。写さなかった・例外のときは乱数のフォルダを残さない。大きいブックは覚え、
+    ''' 次からはファイルを読まずにわけを返す。写しのフォルダは中身ごと消せ、開いているものは消せなかったとして返す。
+    ''' </summary>
+    <TestMethod>
+    Public Sub PreparesCopiesAndCleansUp()
+        Dim book As String = CreateWorkbook("book.xlsx")
+        Dim info As New FileInfo(book)
+        Dim folder As String = Path.Combine(_folder, "sheetzoom")
+        Dim prepared As SheetZoomResult = NewZoom().Prepare(book, info.Length, info.LastWriteTimeUtc, folder, 150, CancellationToken.None)
+        Assert.AreEqual(SheetZoomProblem.None, prepared.Problem)
+        Assert.AreEqual(folder, Path.GetDirectoryName(SheetZoom.CopyFolderOf(prepared.CopyPath)))
+        CollectionAssert.AreEqual({SheetZoom.CopyFolderOf(prepared.CopyPath)}, Directory.GetDirectories(folder))
+
+        Dim small As SheetZoom = NewZoom(10)
+        Assert.AreEqual(SheetZoomProblem.TooLarge, small.Prepare(book, info.Length, info.LastWriteTimeUtc, folder, 150, CancellationToken.None).Problem)
+        Dim encryptedBook As String = Path.Combine(_folder, "encrypted.xlsx")
+        File.WriteAllBytes(encryptedBook, New Byte() {&HD0, &HCF, &H11, &HE0})
+        Assert.AreEqual(SheetZoomProblem.NotZip, small.Prepare(encryptedBook, 4, DateTime.UtcNow, folder, 150, CancellationToken.None).Problem)
+        Assert.ThrowsExactly(Of FileNotFoundException)(Sub() small.Prepare(Path.Combine(_folder, "missing.xlsx"), 1, DateTime.UtcNow, folder, 150, CancellationToken.None))
+        CollectionAssert.AreEqual({SheetZoom.CopyFolderOf(prepared.CopyPath)}, Directory.GetDirectories(folder), "写さなかった乱数のフォルダは残さない")
+        ' 覚えたので、ファイルを読まない（消してもわけを返す）
+        File.Copy(book, book & ".bak")
+        File.Delete(book)
+        Assert.AreEqual(SheetZoomProblem.TooLarge, small.Prepare(book, info.Length, info.LastWriteTimeUtc, folder, 150, CancellationToken.None).Problem)
+        Assert.ThrowsExactly(Of FileNotFoundException)(Sub() small.Prepare(book, info.Length, info.LastWriteTimeUtc, folder, 75, CancellationToken.None))
+
+        Dim held As String = Path.Combine(folder, "held0000")
+        Directory.CreateDirectory(held)
+        Dim missing As String = Path.Combine(folder, "gone0000")
+        Using holder As New FileStream(Path.Combine(held, "book.xlsx"), FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None)
+            CollectionAssert.AreEqual({held}, SheetZoom.DeleteCopyFolders({SheetZoom.CopyFolderOf(prepared.CopyPath), held, missing}, NullLog.Instance))
+        End Using
+        Assert.IsFalse(Directory.Exists(SheetZoom.CopyFolderOf(prepared.CopyPath)))
+        Assert.IsTrue(Directory.Exists(held))
+        Assert.AreEqual(0, SheetZoom.DeleteCopyFolders({held}, NullLog.Instance).Count)
+        Assert.IsFalse(Directory.Exists(held))
+    End Sub
+
+    ''' <summary>
+    ''' 取り消し（関所の時間切れ・選択替え・倍率替え）は例外で返し、わけを覚えない。写しを残さなかったとき（どのシートも変えられない）は、作った乱数のフォルダも
+    ''' 消す。
+    ''' </summary>
+    <TestMethod>
+    Public Sub PrepareLeavesNothingWhenCanceledOrUnchanged()
+        Dim book As String = CreateWorkbook("book.xlsx")
+        Dim info As New FileInfo(book)
+        Dim folder As String = Path.Combine(_folder, "sheetzoom")
+        Dim zoom As SheetZoom = NewZoom()
+        Using cancellation As New CancellationTokenSource()
+            cancellation.Cancel()
+            Assert.ThrowsExactly(Of OperationCanceledException)(Sub() zoom.Prepare(book, info.Length, info.LastWriteTimeUtc, folder, 150, cancellation.Token))
+        End Using
+        Assert.IsFalse(Directory.Exists(folder) AndAlso Directory.GetDirectories(folder).Length > 0, "取り消したら乱数のフォルダを残さない")
+        Assert.AreEqual(SheetZoomProblem.None, zoom.RememberedProblem(book, info.Length, info.LastWriteTimeUtc, 150))
+        Dim prepared As SheetZoomResult = zoom.Prepare(book, info.Length, info.LastWriteTimeUtc, folder, 150, CancellationToken.None)
+        Assert.AreEqual(SheetZoomProblem.None, prepared.Problem)
+
+        Dim utf16 As Byte() = Encoding.Unicode.GetPreamble().Concat(Encoding.Unicode.GetBytes(Worksheet("<sheetData/>").Replace("UTF-8", "UTF-16"))).ToArray()
+        Dim none As String = CreateBook("none.xlsx", New Dictionary(Of String, Object) From {
+            {"[Content_Types].xml", ContentTypes()},
+            {"xl/worksheets/sheet2.sheet", utf16}})
+        Dim noneInfo As New FileInfo(none)
+        Dim unchanged As SheetZoomResult = zoom.Prepare(none, noneInfo.Length, noneInfo.LastWriteTimeUtc, folder, 150, CancellationToken.None)
+        Assert.AreEqual(SheetZoomProblem.NoSheetViews, unchanged.Problem)
+        Assert.IsNull(unchanged.CopyPath)
+        CollectionAssert.AreEqual({SheetZoom.CopyFolderOf(prepared.CopyPath)}, Directory.GetDirectories(folder), "写しを残さなかった乱数のフォルダは消す")
+
+        Assert.ThrowsExactly(Of ArgumentException)(Function() SheetZoom.CopyFolderOf(""))
+        Assert.ThrowsExactly(Of ArgumentNullException)(Function() SheetZoom.DeleteCopyFolders(Nothing, NullLog.Instance))
+    End Sub
+
     ''' <summary>大きい・時間切れのわけだけを、パス（大文字小文字は区別しない）・大きさ・更新日時・倍率ごとに覚える。</summary>
     <TestMethod>
     Public Sub RemembersSlowBooks()

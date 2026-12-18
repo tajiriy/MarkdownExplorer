@@ -179,6 +179,28 @@ Friend NotInheritable Class AppServices
         End Function)
 
     ''' <summary>
+    ''' Excel のプレビューの倍率（02 §6.2・04 §8。M4-249）。写せなかったわけ（大きい・時間切れ）を、アプリで 1 つ覚える（ウィンドウをまたいで写しに行かない）。
+    ''' どのスレッドから使ってもよい（写すのは UI スレッドの外で）。
+    ''' </summary>
+    Friend Shared ReadOnly Property SheetZoom As Core.Preview.SheetZoom
+        Get
+            Return SheetZoomHolder.Value
+        End Get
+    End Property
+
+    Private Shared ReadOnly SheetZoomHolder As New Lazy(Of Core.Preview.SheetZoom)(Function() New Core.Preview.SheetZoom(Log, ZipNameEncoding))
+
+    ''' <summary>
+    ''' Excel のプレビューの倍率を書き換えたブックの写しの置き場（起動ごとの一時フォルダの <c>sheetzoom\</c>。04 §11。写すときに作る）。保存先を用意する前は Nothing。
+    ''' </summary>
+    Friend Shared ReadOnly Property SheetZoomFolder As String
+        Get
+            Dim runTemp As String = RunTempFolder
+            Return If(runTemp Is Nothing, Nothing, IO.Path.Combine(runTemp, "sheetzoom"))
+        End Get
+    End Property
+
+    ''' <summary>
     ''' 独自スタイル（02 §7.8・04 §7。M4-74）の一覧と、選んでいる独自スタイルの中身。アプリで 1 つを共有する（ウィンドウごとには読まない）。UI スレッドで使う。
     ''' </summary>
     Friend Shared ReadOnly Property UserStyles As New UserStyleService()

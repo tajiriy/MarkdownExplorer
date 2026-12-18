@@ -194,6 +194,21 @@ Namespace Settings
 
         Private _keepHandlerMinutes As Integer = DefaultKeepHandlerMinutes
 
+        ''' <summary>
+        ''' Excel のプレビューの倍率（02 §6.2・§10。04 §8。M4-249。0 はファイルのまま、ほかは百分率）。プレビューの上の帯で選び、設定のページには出さない
+        ''' （インポートでは変えない）。選べる値（<see cref="Preview.SheetZoom.Choices"/>）以外は、読むときに 0 にする。
+        ''' </summary>
+        Public Property SheetZoomPercent As Integer
+            Get
+                Return _sheetZoomPercent
+            End Get
+            Set(value As Integer)
+                _sheetZoomPercent = Preview.SheetZoom.Normalize(value)
+            End Set
+        End Property
+
+        Private _sheetZoomPercent As Integer = Preview.SheetZoom.AsSaved
+
         ''' <summary>この版が知らない項目（そのまま書き戻す）。</summary>
         <JsonExtensionData>
         Public Property Unknown As IDictionary(Of String, JToken)

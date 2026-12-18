@@ -108,6 +108,17 @@ Partial Class ExplorerForm
         Me.PreviewRuntimeLink = New System.Windows.Forms.LinkLabel()
         Me.PreviewFailedLabel = New System.Windows.Forms.Label()
         Me.PreviewStoppedLabel = New System.Windows.Forms.Label()
+        Me.SheetZoomToolStrip = New System.Windows.Forms.ToolStrip()
+        Me.SheetZoomLabel = New System.Windows.Forms.ToolStripLabel()
+        Me.SheetZoomButton = New System.Windows.Forms.ToolStripDropDownButton()
+        Me.SheetZoomAsSavedItem = New System.Windows.Forms.ToolStripMenuItem()
+        Me.SheetZoom50Item = New System.Windows.Forms.ToolStripMenuItem()
+        Me.SheetZoom75Item = New System.Windows.Forms.ToolStripMenuItem()
+        Me.SheetZoom100Item = New System.Windows.Forms.ToolStripMenuItem()
+        Me.SheetZoom125Item = New System.Windows.Forms.ToolStripMenuItem()
+        Me.SheetZoom150Item = New System.Windows.Forms.ToolStripMenuItem()
+        Me.SheetZoom200Item = New System.Windows.Forms.ToolStripMenuItem()
+        Me.SheetZoomNoteLabel = New System.Windows.Forms.ToolStripLabel()
         Me.StatusBar = New System.Windows.Forms.StatusStrip()
         Me.ItemCountLabel = New System.Windows.Forms.ToolStripStatusLabel()
         Me.SelectionLabel = New System.Windows.Forms.ToolStripStatusLabel()
@@ -192,6 +203,7 @@ Partial Class ExplorerForm
         Me.TabMenu.SuspendLayout()
         Me.PreviewPanel.SuspendLayout()
         Me.PreviewGuidePanel.SuspendLayout()
+        Me.SheetZoomToolStrip.SuspendLayout()
         Me.SuspendLayout()
         '
         'ToolbarPanel
@@ -852,6 +864,7 @@ Partial Class ExplorerForm
         Me.PreviewPanel.Controls.Add(Me.PreviewHandlerPanel)
         Me.PreviewPanel.Controls.Add(Me.PreviewView)
         Me.PreviewPanel.Controls.Add(Me.PreviewGuidePanel)
+        Me.PreviewPanel.Controls.Add(Me.SheetZoomToolStrip)
         Me.PreviewPanel.Dock = System.Windows.Forms.DockStyle.Fill
         Me.PreviewPanel.Location = New System.Drawing.Point(0, 0)
         Me.PreviewPanel.Name = "PreviewPanel"
@@ -934,6 +947,89 @@ Partial Class ExplorerForm
         Me.PreviewStoppedLabel.TabIndex = 3
         Me.PreviewStoppedLabel.Text = "プレビューが止まりました。新しいウィンドウ（Ctrl+N）で開き直すと、また使えます（フォルダの閲覧・検索・クイックアクセスは、このウィンドウでもこのまま使えます）。"
         Me.PreviewStoppedLabel.Visible = False
+        '
+        'SheetZoomToolStrip
+        '
+        Me.SheetZoomToolStrip.AccessibleName = "Excel のプレビューの倍率"
+        Me.SheetZoomToolStrip.GripStyle = System.Windows.Forms.ToolStripGripStyle.Hidden
+        Me.SheetZoomToolStrip.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.SheetZoomLabel, Me.SheetZoomButton, Me.SheetZoomNoteLabel})
+        Me.SheetZoomToolStrip.LayoutStyle = System.Windows.Forms.ToolStripLayoutStyle.Flow
+        Me.SheetZoomToolStrip.Location = New System.Drawing.Point(0, 0)
+        Me.SheetZoomToolStrip.Name = "SheetZoomToolStrip"
+        Me.SheetZoomToolStrip.RenderMode = System.Windows.Forms.ToolStripRenderMode.System
+        Me.SheetZoomToolStrip.Size = New System.Drawing.Size(356, 25)
+        Me.SheetZoomToolStrip.TabIndex = 3
+        Me.SheetZoomToolStrip.Visible = False
+        '
+        'SheetZoomLabel
+        '
+        Me.SheetZoomLabel.Name = "SheetZoomLabel"
+        Me.SheetZoomLabel.Size = New System.Drawing.Size(34, 22)
+        Me.SheetZoomLabel.Text = "倍率:"
+        '
+        'SheetZoomButton
+        '
+        Me.SheetZoomButton.AccessibleName = "倍率"
+        Me.SheetZoomButton.DisplayStyle = System.Windows.Forms.ToolStripItemDisplayStyle.Text
+        Me.SheetZoomButton.DropDownItems.AddRange(New System.Windows.Forms.ToolStripItem() {Me.SheetZoomAsSavedItem, Me.SheetZoom50Item, Me.SheetZoom75Item, Me.SheetZoom100Item, Me.SheetZoom125Item, Me.SheetZoom150Item, Me.SheetZoom200Item})
+        Me.SheetZoomButton.Name = "SheetZoomButton"
+        Me.SheetZoomButton.Size = New System.Drawing.Size(100, 22)
+        Me.SheetZoomButton.Text = "ファイルのまま"
+        Me.SheetZoomButton.ToolTipText = "Excel のプレビューの倍率（すべてのウィンドウと次のブックに効きます）"
+        '
+        'SheetZoomAsSavedItem
+        '
+        Me.SheetZoomAsSavedItem.Name = "SheetZoomAsSavedItem"
+        Me.SheetZoomAsSavedItem.Size = New System.Drawing.Size(180, 22)
+        Me.SheetZoomAsSavedItem.Tag = "0"
+        Me.SheetZoomAsSavedItem.Text = "ファイルのまま"
+        '
+        'SheetZoom50Item
+        '
+        Me.SheetZoom50Item.Name = "SheetZoom50Item"
+        Me.SheetZoom50Item.Size = New System.Drawing.Size(180, 22)
+        Me.SheetZoom50Item.Tag = "50"
+        Me.SheetZoom50Item.Text = "50%"
+        '
+        'SheetZoom75Item
+        '
+        Me.SheetZoom75Item.Name = "SheetZoom75Item"
+        Me.SheetZoom75Item.Size = New System.Drawing.Size(180, 22)
+        Me.SheetZoom75Item.Tag = "75"
+        Me.SheetZoom75Item.Text = "75%"
+        '
+        'SheetZoom100Item
+        '
+        Me.SheetZoom100Item.Name = "SheetZoom100Item"
+        Me.SheetZoom100Item.Size = New System.Drawing.Size(180, 22)
+        Me.SheetZoom100Item.Tag = "100"
+        Me.SheetZoom100Item.Text = "100%"
+        '
+        'SheetZoom125Item
+        '
+        Me.SheetZoom125Item.Name = "SheetZoom125Item"
+        Me.SheetZoom125Item.Size = New System.Drawing.Size(180, 22)
+        Me.SheetZoom125Item.Tag = "125"
+        Me.SheetZoom125Item.Text = "125%"
+        '
+        'SheetZoom150Item
+        '
+        Me.SheetZoom150Item.Name = "SheetZoom150Item"
+        Me.SheetZoom150Item.Size = New System.Drawing.Size(180, 22)
+        Me.SheetZoom150Item.Tag = "150"
+        Me.SheetZoom150Item.Text = "150%"
+        '
+        'SheetZoom200Item
+        '
+        Me.SheetZoom200Item.Name = "SheetZoom200Item"
+        Me.SheetZoom200Item.Size = New System.Drawing.Size(180, 22)
+        Me.SheetZoom200Item.Tag = "200"
+        Me.SheetZoom200Item.Text = "200%"
+        '
+        'SheetZoomNoteLabel
+        '
+        Me.SheetZoomNoteLabel.Name = "SheetZoomNoteLabel"
+        Me.SheetZoomNoteLabel.Size = New System.Drawing.Size(0, 22)
         '
         'StatusBar
         '
@@ -1330,6 +1426,8 @@ Partial Class ExplorerForm
         Me.PreviewPanel.ResumeLayout(False)
         Me.PreviewGuidePanel.ResumeLayout(False)
         Me.PreviewGuidePanel.PerformLayout()
+        Me.SheetZoomToolStrip.ResumeLayout(False)
+        Me.SheetZoomToolStrip.PerformLayout()
         Me.ResumeLayout(False)
         Me.PerformLayout()
 
@@ -1470,4 +1568,15 @@ Partial Class ExplorerForm
     Friend WithEvents SwapPanesItem As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents PaneHeaderToolTip As System.Windows.Forms.ToolTip
     Friend WithEvents ReachabilityTimer As System.Windows.Forms.Timer
+    Friend WithEvents SheetZoomToolStrip As System.Windows.Forms.ToolStrip
+    Friend WithEvents SheetZoomLabel As System.Windows.Forms.ToolStripLabel
+    Friend WithEvents SheetZoomButton As System.Windows.Forms.ToolStripDropDownButton
+    Friend WithEvents SheetZoomAsSavedItem As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents SheetZoom50Item As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents SheetZoom75Item As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents SheetZoom100Item As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents SheetZoom125Item As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents SheetZoom150Item As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents SheetZoom200Item As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents SheetZoomNoteLabel As System.Windows.Forms.ToolStripLabel
 End Class

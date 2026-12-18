@@ -212,6 +212,56 @@ Namespace Preview
             End Using
         End Function
 
+        ''' <summary>
+        ''' 画面から呼ぶ写しの作り方: 覚えたわけ（<see cref="Remember"/>）があれば写さずに返し、なければ folder の下の新しいパス（<see cref="CopyPathOf"/>）に
+        ''' <see cref="MakeCopy"/> で写す（大きいブックは覚える）。size・lastWriteTimeUtc は、ハンドラに渡す前の確かめで読み直した値。写しを残さなかったとき・
+        ''' 例外（取り消し・元のファイルを読めない）のときは、乱数のフォルダも消す。写しを渡したら、乱数のフォルダ（<see cref="CopyFolderOf"/>）を
+        ''' <see cref="DeleteCopyFolders"/> で消す。
+        ''' </summary>
+        Public Function Prepare(sourcePath As String, size As Long, lastWriteTimeUtc As DateTime, folder As String, percent As Integer,
+                                token As CancellationToken) As SheetZoomResult
+            Dim remembered As SheetZoomProblem = RememberedProblem(sourcePath, size, lastWriteTimeUtc, percent)
+            If remembered <> SheetZoomProblem.None Then Return Failed(remembered)
+            Dim destinationPath As String = CopyPathOf(folder, sourcePath)
+            Dim result As SheetZoomResult = Nothing
+            Try
+                result = MakeCopy(sourcePath, destinationPath, percent, token)
+                Remember(sourcePath, size, lastWriteTimeUtc, percent, result.Problem)
+                Return result
+            Finally
+                If result Is Nothing OrElse result.CopyPath Is Nothing Then DeleteCopyFolders({CopyFolderOf(destinationPath)}, _log)
+            End Try
+        End Function
+
+        ''' <summary>写しを置いた乱数のフォルダ（写しのパスの親）。</summary>
+        Public Shared Function CopyFolderOf(copyPath As String) As String
+            If String.IsNullOrEmpty(copyPath) Then Throw New ArgumentException("写しのパスが空です。", NameOf(copyPath))
+            Return Path.GetDirectoryName(copyPath)
+        End Function
+
+        ''' <summary>
+        ''' 写しを置いた乱数のフォルダを、中身ごと消す（ないものは消したことにする）。消せなかったもの（ハンドラがまだ開いている・使用中など。記録する）を返す。
+        ''' UI スレッドの外で呼ぶ。
+        ''' </summary>
+        Public Shared Function DeleteCopyFolders(folders As IEnumerable(Of String), log As ILog) As List(Of String)
+            If folders Is Nothing Then Throw New ArgumentNullException(NameOf(folders))
+            If log Is Nothing Then Throw New ArgumentNullException(NameOf(log))
+            Dim failed As New List(Of String)()
+            For Each folder As String In folders
+                Try
+                    Dim extended As String = LongPath.ToExtended(folder)
+                    If Directory.Exists(extended) Then Directory.Delete(extended, True)
+                Catch ex As Exception When TypeOf ex Is IOException OrElse TypeOf ex Is UnauthorizedAccessException
+                    log.Write(LogLevel.Info, "Excel のプレビューの倍率の写しを、まだ消せなかった（後で試す）: " & folder & "（" & ex.GetType().Name & "）")
+                    failed.Add(folder)
+                End Try
+            Next
+            Return failed
+        End Function
+
+        ''' <summary>長いパスのブックを表示できなかったときに、わけに添える文（04 §8。07 §1 の 451）。</summary>
+        Public Const LongPathHint As String = "上の帯で倍率を選ぶと、短いパスの写しで表示できるかもしれません。"
+
         Private Function WriteZoomedCopy(source As FileStream, destinationPath As String, percent As Integer, token As CancellationToken) As SheetZoomResult
             If source.Length > _maxBytes Then Return Failed(SheetZoomProblem.TooLarge)
             If Not StartsWithZipSignature(source) Then Return Failed(SheetZoomProblem.NotZip)
