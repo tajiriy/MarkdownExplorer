@@ -19,6 +19,7 @@
 | Markdown 以外のファイルを開かない。確認用のフォルダの外のファイルを渡さない | 引数と `Assert-SafeToOpen` で、フォルダと `.md` 以外を断る。ファイルの引数は確認用のフォルダの中のものだけ（ビューワの編集モードで書き換えうる） | 2026-12-03、Enter で開いた readme.md が、ユーザーの VS Code で開いた（アプリのビューワができる前）。今も `.md` 以外はユーザーの既定のアプリで開く |
 | 利用者のクリップボードを黙って上書きしない | `Start-AppCheck` が、起動の前に利用者のクリップボード（テキスト・HTML・RTF・ファイルの一覧と切り取りの印・画像と、中身がバイト列か文字列のほかの形式）を退避する。`Stop-AppCheck` は、確かめの間に変わっていて、最後に書いたのが確認用のアプリか確かめのスクリプトなら元に戻し、`ClipboardRestored` で返す（変わっていなければ `$null`、戻したら `$true`）。最後に書いたのがほかのプロセス（利用者がコピーしたかもしれない）か、分からない（持ち主がない。書いたプロセスがクリップボードを手放した）なら戻さず、`$false` にして知らせる（戻らなかったクリップボードは、確かめで入れた中身のまま残る）。戻せない形式（Office の表の描画など）があれば、`Test-UserClipboardRestorable` が `$false` を返すので、クリップボードを使う確かめ（Ctrl+C・Ctrl+X・パスのコピーなど）は Skip にする | 利用者のアプリが起動したままでも確かめられるようにした（M4-198）。利用者が PC の前にいれば、コピーした中身が確かめで消える |
 | ほかのアプリの窓をクリックしない・キーを送らない・落とさない | クリックの位置の窓、キーを送るときの前面の窓、ハンドルで送るときの窓が、起動したアプリのものかを確かめる。ドラッグは、元・先・離す直前のカーソルの下を確かめ、外なら元へ戻して Esc で取り消す | — |
+| 確かめの窓を、利用者が見ているモニター（主のモニターのディスプレイ 2。Kindle・動画）に出さない | `New-AppCheckWorkspace` が、確かめのモニター（`-Screen`。既定は環境変数 `MDX_APPCHECK_SCREEN`、なければ `DISPLAY1`。`Get-CheckScreen`）の作業領域の左上に、エクスプローラ・ビューワの窓の位置（`Explorer.Window`・`Viewer.Window`。大きさは OS に任せたときと同じ）を settings.json に書く。アプリは最初からそこに開く。持ち主のない窓（設定の窓。`CenterScreen` はマウスのあるモニターに出る）など、ほかの題のある窓は、`Get-AppWindow`（`Wait-AppWindow` も）が初めて見たときに、外にあればそのモニターの中央へ移す（それまでの短い間は、出た所に出ている。一度見た窓は、閉じるまで動かさない。確かめが自分で動かした窓を戻さないように）。そのモニターがなければ（ノート PC だけのときなど）OS に任せる | 2026-12-18 にユーザーが頼んだ（ディスプレイ 2 で Kindle・動画を見ているので、確かめの窓が重なると見えない。それまでは、OS が主のモニターに開いていた）。M4-252 |
 | ファイルのダイアログで、名前の欄を確かめずに OK を押さない | `Set-FileDialogPath` が、確認用のフォルダの中のパスだけを入れ、読み戻して一致したときだけ OK を押す。だめならキャンセルして止める | 2026-12-04、名前の欄が見つからないまま OK を押し、ユーザーの OneDrive のドキュメントに設定のファイルを書いた（すぐ消した） |
 | フォルダの選択で、選んだパスを確かめずに索引を始めない | 同上（フォルダの選択も ID 1148 の欄） | 2026-12-03、初回セットアップの確かめで、ユーザーの OneDrive のドキュメントを索引した（読むだけ） |
 | 一時フォルダの外のファイル・OneDrive の状態・レジストリを変えない | — | 07 §3 に積んで、ユーザーに頼む（06 §1.3） |
@@ -30,7 +31,7 @@
 ```powershell
 Import-Module .\tools\appcheck\AppCheck.psm1 -Force
 
-# 一時フォルダ（data・files・shots）を作り、初回セットアップを済ませた settings.json を置く
+# 一時フォルダ（data・files・shots）を作り、初回セットアップを済ませた settings.json を置く（窓の位置は確かめのモニター。§1）
 $ws = New-AppCheckWorkspace -WithSampleFiles
 # 設定を変えて起動したいとき（最上位の項目ごと。ハッシュテーブルどうしは中の項目を足す）
 # Set-WorkspaceSetting -Workspace $ws -Name General -Value @{ UiFontSize = 10.0 }
@@ -46,6 +47,7 @@ $result.Stop.RealDataUnchanged   # False なら、ユーザーに報告する。
 ```
 
 - 画像は Claude が Read で開いて見る。`Save-WindowImage` は窓が隠れていても撮れる。
+- 確かめのモニターは `$ws.Screen`・`$s.Screen`（DeviceName・WorkingArea・Dpi。`$null` なら OS に任せている）。設定の画面（システム > ディスプレイ）の番号と DeviceName の番号は、この PC では一致する（2026-12-18 に並びと解像度で確かめた）が、PC によっては違う。ほかの PC では `Get-CheckScreen` の警告に出る並び（Bounds）で確かめ、`$env:MDX_APPCHECK_SCREEN`（`DISPLAY2`・`Primary`・`None` など）か `-Screen` で替える（M4-252）。
 - 確かめ終えた一時フォルダは `-RemoveWorkDir` で消す（ログや `app.db` を後で読むなら残す）。
 - 自動更新を確かめるときは `-UpdateUrl http://127.0.0.1:<port>/...`（偽のサーバー）、再起動まで確かめるときは `-CopyBuild`（Debug の出力を一時フォルダに写してから起動する。更新がビルドの出力を置き換えないように。04 §13）。
 - 外部エディタ・VS Code の代わりは `New-FakeEditor`（渡された引数をログに書くだけの exe）。
@@ -129,5 +131,5 @@ $result.Stop.RealDataUnchanged   # False なら、ユーザーに報告する。
 - **PowerShell**: 変数の名前は大文字と小文字を区別しない（`$work` が `$Work` を上書きした）。`Get-Process ... -ErrorAction SilentlyContinue` は、見つからないと終了コード 1 になるので `&&` でつながない。`pwsh -File` は `[string[]]` の引数を分けない（`pwsh -Command "& 'x.ps1' -Only 'a','b'"` にする）。PowerShell 7 で `Add-Type -ReferencedAssemblies Accessibility` は `-IgnoreWarnings` が要る。
 - **Python**: `python -I` は PYTHONIOENCODING を読まないので、日本語を出すときは `python -I -X utf8`。
 - **クリップボードに書くときは `Set-CheckClipboardText`**: PowerShell 7 の `Set-Clipboard` は持ち主の窓なしで書く（持ち主の PID が 0）ので、`Stop-AppCheck` は利用者がコピーしたものと見分けられず、利用者のクリップボードを戻さない。2026-12-14 の確かめ（M4-232）で、利用者のクリップボードが確かめの URL のまま戻らなかった。`Set-CheckClipboardText` は、戻せるときだけ WinForms で書き（持ち主が確かめのプロセスになる）、終わりに戻る。
-- **モニターの DPI は起動ごとに替わりうる**: 同じ日の確かめでも、窓が 150%（DPI 144）のモニターに出るときと 96 DPI のモニターに出るときがあった。決まった px の幅で窓を狭める確かめ（ADDR-01）は 96 DPI で「«」が出ずに落ちたので、`Get-WindowDpi` の比で幅を決める（M4-232）。表示スケールで結果が変わる確かめ（図のラベル・PDF など）は、窓を `[MdxAppCheck.Menus]::SetWindowPos(<ハンドル>, [IntPtr]::Zero, x, y, 0, 0, 0x15)`（SWP_NOSIZE・SWP_NOZORDER・SWP_NOACTIVATE）で決めたモニターへ動かしてから行い、`Get-WindowDpi` を記録する（2026-12-18 は、主のモニター〔左上が 0,0〕が 150%、その右のモニターが 100%。M4-244 の前半は、気づかないまま 100% のモニターで撮っていた）。
+- **モニターの DPI は替わりうる**: M4-252 の前は、窓は OS が選ぶモニターに出て、同じ日の確かめでも 150%（DPI 144）のときと 96 DPI のときがあった。M4-252 からは確かめのモニター（既定はディスプレイ 1。§1）に出るが、ディスプレイ 1 の解像度と拡大率は日によって替わる（2026-12-18 の朝は 2880×1920・150%、昼は 1920×1280・100%。主のモニターのディスプレイ 2 は 3840×2160・150%）。決まった px の幅で窓を狭める確かめ（ADDR-01）は 96 DPI で「«」が出ずに落ちたので、`Get-WindowDpi` の比で幅を決める（M4-232）。表示スケールで結果が変わる確かめ（図のラベル・PDF など）は、`Get-WindowDpi` を記録する。決まった拡大率で確かめるときは、そのモニターを `-Screen` で選ぶか、窓を `[MdxAppCheck.Menus]::SetWindowPos(<ハンドル>, [IntPtr]::Zero, x, y, 0, 0, 0x15)`（SWP_NOSIZE・SWP_NOZORDER・SWP_NOACTIVATE）で動かしてから行う（M4-244 の前半は、気づかないまま 100% のモニターで撮っていた）。利用者が見ているディスプレイ 2 を使うのは、ユーザーに断ってから。
 - **ツリーの項目のヒント**: 本物のカーソルを `[MdxAppCheck.Win32]::SetCursorPos` で行の上に置き、少しずつ動かすと出る（`Get-AppWindow -Class 'tooltips_class32'` の見えている窓）。行の位置は `Get-TreeRowPoint`。先に `Test-RealInputReady` で前面と位置を確かめ、終わったらカーソルを元の位置へ戻す（M4-232）。

@@ -329,6 +329,76 @@ namespace MdxAppCheck
 '@
 }
 
+# 確かめの窓を置くモニター（08 §1。M4-252）。古い型を読み込んだままのセッションでも使えるよう、別の型にする
+if (-not ('MdxAppCheck.Placement' -as [type])) {
+    Add-Type -Language CSharp -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+namespace MdxAppCheck
+{
+    public static class Placement
+    {
+        [StructLayout(LayoutKind.Sequential)]
+        private struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct POINT { public int X; public int Y; }
+
+        [DllImport("user32.dll")] private static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint flags);
+        [DllImport("user32.dll")] private static extern IntPtr MonitorFromPoint(POINT pt, uint flags);
+        [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] private static extern IntPtr GetWindowLongPtr64(IntPtr hwnd, int index);
+        [DllImport("user32.dll", EntryPoint = "GetWindowLongW")] private static extern int GetWindowLong32(IntPtr hwnd, int index);
+        [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hwnd, out RECT rect);
+        [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr hwnd);
+        [DllImport("user32.dll")] private static extern bool IsZoomed(IntPtr hwnd);
+        [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
+        [DllImport("user32.dll")] private static extern bool AdjustWindowRectExForDpi(ref RECT rect, uint style, bool menu, uint exStyle, uint dpi);
+        [DllImport("shcore.dll")] private static extern int GetDpiForMonitor(IntPtr monitor, int type, out uint dpiX, out uint dpiY);
+
+        private const uint MonitorDefaultToNearest = 2;
+
+        private static IntPtr MonitorAt(int x, int y)
+        {
+            POINT pt; pt.X = x; pt.Y = y;
+            return MonitorFromPoint(pt, MonitorDefaultToNearest);
+        }
+
+        // (x, y) を含むモニターの DPI（読めなければ 96）
+        public static uint DpiAt(int x, int y)
+        {
+            uint dpiX, dpiY;
+            return GetDpiForMonitor(MonitorAt(x, y), 0, out dpiX, out dpiY) == 0 ? dpiX : 96;
+        }
+
+        // クライアントの大きさ（その DPI の画素）から、ふつうの窓（WS_OVERLAPPEDWINDOW）の外形の大きさを出す
+        public static int[] OuterSize(int clientWidth, int clientHeight, uint dpi)
+        {
+            RECT rect; rect.Left = 0; rect.Top = 0; rect.Right = clientWidth; rect.Bottom = clientHeight;
+            if (!AdjustWindowRectExForDpi(ref rect, 0x00CF0000, false, 0, dpi)) return new int[] { clientWidth, clientHeight };
+            return new int[] { rect.Right - rect.Left, rect.Bottom - rect.Top };
+        }
+
+        // 題のある窓（WS_CAPTION）が、作業領域（left, top, width, height）のモニターの外にあれば、その作業領域の中央へ動かす
+        // （大きさは変えず、アクティブにしない。最小化・最大化している窓は動かさない）。動かしたら true
+        public static bool MoveOnto(IntPtr hwnd, int left, int top, int width, int height)
+        {
+            // GWL_STYLE（32bit の user32 には GetWindowLongPtrW がない）
+            long style = IntPtr.Size == 8 ? GetWindowLongPtr64(hwnd, -16).ToInt64() : GetWindowLong32(hwnd, -16);
+            if ((style & 0x00C00000L) != 0x00C00000L) return false;
+            if (IsIconic(hwnd) || IsZoomed(hwnd)) return false;
+            if (MonitorFromWindow(hwnd, MonitorDefaultToNearest) == MonitorAt(left + width / 2, top + height / 2)) return false;
+            RECT rect;
+            if (!GetWindowRect(hwnd, out rect)) return false;
+            int x = left + Math.Max(0, (width - (rect.Right - rect.Left)) / 2);
+            int y = top + Math.Max(0, (height - (rect.Bottom - rect.Top)) / 2);
+            // SWP_NOSIZE・SWP_NOZORDER・SWP_NOACTIVATE
+            return SetWindowPos(hwnd, IntPtr.Zero, x, y, 0, 0, 0x0001 | 0x0004 | 0x0010);
+        }
+    }
+}
+'@
+}
+
 [void][MdxAppCheck.Win32]::UsePerMonitorDpi()
 
 function Initialize-Msaa {
@@ -446,22 +516,109 @@ function ConvertTo-Handle([object]$Value) {
 
 #endregion
 
+#region モニター
+
+# 確かめの窓を置くモニター（08 §1。M4-252）。2026-12-18 にユーザーが決めた: 主のモニター（ディスプレイ 2）では利用者が Kindle・動画を
+# 見ているので、確かめの窓はディスプレイ 1 に出す。設定の画面の番号と DeviceName（\\.\DISPLAY1）は、この PC では一致する（並びと解像度で
+# 確かめた）。ほかの PC・並びでは、環境変数 MDX_APPCHECK_SCREEN か New-AppCheckWorkspace の -Screen で替える（Get-CheckScreen）
+$script:DefaultScreen = if ($env:MDX_APPCHECK_SCREEN) { $env:MDX_APPCHECK_SCREEN } else { 'DISPLAY1' }
+
+# 窓の位置を settings.json に書くフォーム（既定の大きさは .Designer.vb の ClientSize から読む）。ビューワは少しずらす（96 DPI での量）
+$script:PlacedForms = @(
+    [pscustomobject]@{ Section = 'Explorer'; Designer = 'MarkdownExplorer\UI\Explorer\ExplorerForm.Designer.vb'; Offset = 0 }
+    [pscustomobject]@{ Section = 'Viewer'; Designer = 'MarkdownExplorer\UI\Viewer\ViewerForm.Designer.vb'; Offset = 32 }
+)
+
+function Get-CheckScreen {
+    <#
+    .SYNOPSIS
+        確かめの窓を置くモニター（DeviceName・Primary・Bounds・WorkingArea・Dpi。座標は実際の画素）。見つからなければ $null（OS に任せる）。
+    .PARAMETER Name
+        DeviceName（'DISPLAY1'・'\\.\DISPLAY1'）か 'Primary'。'None' か空なら $null。既定は環境変数 MDX_APPCHECK_SCREEN、なければ 'DISPLAY1'。
+        設定の画面（システム > ディスプレイ）の番号と DeviceName の番号は、PC によっては違う。並びと解像度（Bounds）で確かめてから使う。
+    #>
+    param([string]$Name = $script:DefaultScreen)
+    if (-not $Name -or $Name -eq 'None') { return $null }
+    Add-Type -AssemblyName System.Windows.Forms
+    $screens = @([System.Windows.Forms.Screen]::AllScreens)
+    $device = if ($Name.StartsWith('\\.\')) { $Name } else { '\\.\' + $Name }
+    $found = @(if ($Name -eq 'Primary') { $screens | Where-Object { $_.Primary } } else { $screens | Where-Object { $_.DeviceName -eq $device } })
+    if ($found.Count -eq 0) {
+        Write-Warning ("確かめの窓を置くモニター '$Name' がない（" + (($screens | ForEach-Object { '{0} {1}' -f $_.DeviceName, $_.Bounds }) -join '、') +
+                       '）。窓の位置は OS に任せる')
+        return $null
+    }
+    $screen = $found[0]
+    $area = $screen.WorkingArea
+    return [pscustomobject]@{
+        DeviceName  = $screen.DeviceName
+        Primary     = $screen.Primary
+        Bounds      = $screen.Bounds
+        WorkingArea = $area
+        Dpi         = [int][MdxAppCheck.Placement]::DpiAt($area.X + [int]($area.Width / 2), $area.Y + [int]($area.Height / 2))
+    }
+}
+
+function Get-DesignerClientSize([string]$RelativePath) {
+    # フォームの既定の大きさ（96 DPI のクライアントの大きさ）。デザイナが書く ClientSize の行から読む。読めなければ $null
+    $path = Join-Path $script:RepoRoot $RelativePath
+    if (-not (Test-Path -LiteralPath $path)) { return $null }
+    $match = [regex]::Match([IO.File]::ReadAllText($path), 'Me\.ClientSize = New System\.Drawing\.Size\((\d+), (\d+)\)')
+    if (-not $match.Success) { return $null }
+    return @([int]$match.Groups[1].Value, [int]$match.Groups[2].Value)
+}
+
+function New-CheckWindowPlacement {
+    # settings.json の Window（WindowPlacement。画面の実際の画素）。大きさは、OS に任せたときと同じ（既定のクライアントの大きさをモニターの
+    # DPI に合わせ、枠を足す）。作業領域の左上から Offset（96 DPI での量）ずらし、はみ出す分は縮める（ほかのモニターにかからないように）
+    param([Parameter(Mandatory)]$Screen, [Parameter(Mandatory)][int[]]$ClientSize, [int]$Offset = 0)
+    $scale = $Screen.Dpi / 96.0
+    $outer = [MdxAppCheck.Placement]::OuterSize([int][Math]::Round($ClientSize[0] * $scale), [int][Math]::Round($ClientSize[1] * $scale), [uint32]$Screen.Dpi)
+    $area = $Screen.WorkingArea
+    $shift = [int][Math]::Round($Offset * $scale)
+    return @{
+        Left      = $area.X + $shift
+        Top       = $area.Y + $shift
+        Width     = [Math]::Min($outer[0], $area.Width - $shift)
+        Height    = [Math]::Min($outer[1], $area.Height - $shift)
+        Maximized = $false
+    }
+}
+
+function Move-NewWindowOntoScreen {
+    # 初めて見た題のある窓が、決めたモニターの外にあれば、その作業領域の中央へ移す（設定の窓など、持ち主がなく、マウスのあるモニターに
+    # 出る窓。M4-252）。一度見た窓は動かさない（確かめが自分で動かした窓を戻さない）
+    param([Parameter(Mandatory)]$Session, [IntPtr]$Handle)
+    if (-not $Session.PSObject.Properties['SeenWindows'] -or $null -eq $Session.Screen) { return }
+    if (-not $Session.SeenWindows.Add($Handle.ToInt64())) { return }
+    $area = $Session.Screen.WorkingArea
+    if ([MdxAppCheck.Placement]::MoveOnto($Handle, $area.X, $area.Y, $area.Width, $area.Height)) {
+        Write-Host ('窓「{0}」を確かめのモニター（{1}）へ移した' -f [MdxAppCheck.Win32]::TitleOf($Handle), $Session.Screen.DeviceName)
+    }
+}
+
+#endregion
+
 #region 準備・起動・後始末
 
 function New-AppCheckWorkspace {
     <#
     .SYNOPSIS
         確認用の一時フォルダ（保存先 data・確かめるファイル files・画像 shots）を作り、初回セットアップを済ませた設定を置く。
+        設定には、エクスプローラ・ビューワの窓の位置（確かめのモニターの作業領域の左上）も書く（アプリは最初からそこに開く。M4-252）。
     .PARAMETER Settings
         settings.json に足す値（最上位の項目ごと。例: @{ ExternalApps = @{ EditorPath = '...' } }）。
     .PARAMETER WithSampleFiles
         files に、Markdown の見本（README.md・docs\guide.md）と空のフォルダを作る。Markdown 以外のファイルは作らない。
+    .PARAMETER Screen
+        確かめの窓を置くモニター（Get-CheckScreen の Name）。既定は環境変数 MDX_APPCHECK_SCREEN、なければ 'DISPLAY1'。'None' で OS に任せる。
     #>
     [CmdletBinding()]
     param(
         [string]$Path,
         [hashtable]$Settings,
-        [switch]$WithSampleFiles
+        [switch]$WithSampleFiles,
+        [string]$Screen = $script:DefaultScreen
     )
     if (-not $Path) {
         $Path = Join-Path ([IO.Path]::GetTempPath()) ('mdx-check-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
@@ -484,11 +641,24 @@ function New-AppCheckWorkspace {
         ShotsDir     = Join-Path $root 'shots'
         SettingsPath = Join-Path $root 'data\settings.json'
         Settings     = @{ Version = 1; Indexing = @{ SetupCompleted = $true } }
+        Screen       = Get-CheckScreen -Name $Screen
     }
     foreach ($dir in @($ws.WorkDir, $ws.DataDir, $ws.FilesDir, $ws.ShotsDir)) {
         [void][IO.Directory]::CreateDirectory($dir)
     }
     [IO.File]::WriteAllText((Join-Path $root $script:WorkspaceMarker), 'AppCheck.psm1 が作った確認用のフォルダ（Stop-AppCheck -RemoveWorkDir で消してよい）')
+    if ($null -ne $ws.Screen) {
+        # アプリは、設定の窓の位置がどれかの画面に見えていれば、そこに開く（WindowPlacement.IsUsable）。読めないフォームは OS に任せ、
+        # 出た後で Move-NewWindowOntoScreen が移す
+        foreach ($form in $script:PlacedForms) {
+            $size = Get-DesignerClientSize $form.Designer
+            if ($null -eq $size) {
+                Write-Warning "$($form.Designer) の ClientSize を読めないので、$($form.Section) の窓の位置は書かない"
+                continue
+            }
+            $ws.Settings[$form.Section] = @{ Window = New-CheckWindowPlacement -Screen $ws.Screen -ClientSize $size -Offset $form.Offset }
+        }
+    }
     if ($Settings) {
         foreach ($key in $Settings.Keys) { Merge-SettingValue -Target $ws.Settings -Name $key -Value $Settings[$key] }
     }
@@ -726,6 +896,9 @@ function Start-AppCheck {
         OtherApps    = $others
         MainWindow   = [IntPtr]::Zero
         Clipboard    = $clipboard
+        # 確かめのモニター（$null なら OS に任せる）と、Get-AppWindow が一度見た窓（Move-NewWindowOntoScreen。M4-252）
+        Screen       = $(if ($Workspace.PSObject.Properties['Screen']) { $Workspace.Screen } else { $null })
+        SeenWindows  = New-Object 'System.Collections.Generic.HashSet[long]'
     }
     try {
         $main = Wait-AppWindow -Session $session -Title '*MarkdownExplorer*' -TimeoutSec $TimeoutSec
@@ -1062,10 +1235,20 @@ function Get-AppWindow {
     .SYNOPSIS
         アプリのトップレベルの窓（見えているもの）。-Title と -Class はワイルドカード（* を書かなければ完全一致）。
         ToolStripDropDown の一覧は、題が空で、クラスが WindowsForms10.Window.20808... のトップレベルの窓になる。
+        見えている題のある窓を初めて見たとき、確かめのモニターの外にあれば移す（Move-NewWindowOntoScreen。M4-252）。
     #>
     param([Parameter(Mandatory)]$Session, [string]$Title = '*', [string]$Class, [switch]$IncludeHidden)
-    foreach ($hwnd in [MdxAppCheck.Win32]::TopLevelWindows($Session.Pid)) {
-        if (-not $IncludeHidden -and -not [MdxAppCheck.Win32]::IsWindowVisible($hwnd)) { continue }
+    $windows = [MdxAppCheck.Win32]::TopLevelWindows($Session.Pid)
+    if ($Session.PSObject.Properties['SeenWindows']) {
+        # 閉じた窓は忘れる（Windows はハンドルの値を使い回すので、開き直した設定の窓を「見た」扱いにしない）
+        $alive = New-Object 'System.Collections.Generic.HashSet[long]'
+        foreach ($hwnd in $windows) { [void]$alive.Add($hwnd.ToInt64()) }
+        $Session.SeenWindows.IntersectWith($alive)
+    }
+    foreach ($hwnd in $windows) {
+        $visible = [MdxAppCheck.Win32]::IsWindowVisible($hwnd)
+        if (-not $IncludeHidden -and -not $visible) { continue }
+        if ($visible) { Move-NewWindowOntoScreen -Session $Session -Handle $hwnd }
         $info = Get-WindowInfo $hwnd
         if ($info.Title -notlike $Title) { continue }
         if ($Class -and $info.Class -notlike $Class) { continue }
@@ -1928,7 +2111,7 @@ static class FakeEditor
 #endregion
 
 Export-ModuleMember -Function @(
-    'New-AppCheckWorkspace', 'Set-WorkspaceSetting', 'Start-AppCheck', 'Stop-AppCheck', 'Invoke-AppCheck', 'Invoke-SecondLaunch', 'Assert-SafeToOpen',
+    'New-AppCheckWorkspace', 'Set-WorkspaceSetting', 'Start-AppCheck', 'Stop-AppCheck', 'Invoke-AppCheck', 'Invoke-SecondLaunch', 'Assert-SafeToOpen', 'Get-CheckScreen',
     'Get-AppWindow', 'Wait-AppWindow', 'Find-ChildWindow', 'Get-FocusedHandle',
     'Save-WindowImage', 'Save-ScreenImage',
     'Send-PostedClick', 'Send-PostedClickAtScreen', 'Send-RealClick', 'Send-RealDrag', 'Test-RealInputReady',
