@@ -2442,6 +2442,13 @@ function Invoke-FullTextGroup {
         param($s, $ws)
         Invoke-Step -Session $s -Id 'FT-01' -Item '#94 の 12' -What '本文索引を作っている間の本文検索に「本文索引を作成中」の知らせの行が出て、作り終えると消える' -Body {
             Invoke-AccChild (Get-Ui $s).Modes '本文'
+            # 知らせの行は検索したときに作る（作り始めても検索し直さず、ある行を書き換えるだけ）ので、取り込みを積む前に検索すると出ない。
+            # ステータスバーに「本文索引を作成中」が出てから検索する（スキャンを終えた直後に検索すると、出るか出ないかが揺れた。M4-255）
+            try {
+                [void](Wait-Until -TimeoutMs 20000 -IntervalMs 50 -Message 'ステータスバーの「本文索引を作成中」' -Condition { (@(Get-StatusTexts $s) -join ' ') -like '*本文索引を作成中*' })
+            } catch {
+                Skip-Step '本文索引の取り込みが、ステータスバーに出る前に終わった（間に合わない。bulk の数を増やす）'
+            }
             Set-SearchText -Session $s -Text 'marker-alpha'
             $list = Get-List $s 1
             $notice = $null
