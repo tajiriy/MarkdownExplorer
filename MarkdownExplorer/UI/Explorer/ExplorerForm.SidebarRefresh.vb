@@ -24,7 +24,7 @@ Partial Public Class ExplorerForm
     ''' <summary>同じフォルダを変更の監視で読み直す間隔の下限（変化が続くフォルダで、画面が何度も待たないように）。</summary>
     Private Shared ReadOnly TreeWatchRefreshInterval As TimeSpan = TimeSpan.FromSeconds(1)
 
-    ''' <summary>開いた、ドライブ／ネットワークの節のフォルダ・ドライブ・共有の項目（ツリーから外れたものは、使うときに除く）。</summary>
+    ''' <summary>開いた、ツリーのフォルダ・ドライブ・共有の項目とフォルダのピン（ツリーから外れたものは、使うときに除く。ピンは M4-257）。</summary>
     Private ReadOnly _expandedTreeNodes As New HashSet(Of TreeNode)()
 
     ''' <summary>読んでいる間に頼まれた読み直し（読み終えたら、もう一度読む）。</summary>
@@ -61,17 +61,22 @@ Partial Public Class ExplorerForm
     ''' <summary>ウィンドウを閉じた（見張りを張らない。閉じてから捨てるまでの間に、張り終えた見張りを残さない）。</summary>
     Private _treeWatchersClosed As Boolean
 
-    ''' <summary>ツリーのフォルダ・ドライブ・共有の項目を開いた・畳んだ。開いているフォルダと見張りを合わせる。</summary>
+    ''' <summary>
+    ''' ツリーのフォルダ・ドライブ・共有の項目とフォルダのピンを開いた・畳んだ。開いているフォルダと見張りを合わせる（ピンの節を作り直している間に、使い回した
+    ''' 項目を WinForms が開き直したときは、下を読み直さない。M4-257）。
+    ''' </summary>
     Private Sub SidebarTree_FolderExpandOrCollapse(sender As Object, e As TreeViewEventArgs) Handles SidebarTree.AfterExpand, SidebarTree.AfterCollapse
-        If DriveTreePath(e.Node) Is Nothing Then Return
+        If TreeFolderPath(e.Node) Is Nothing Then Return
         If e.Node.IsExpanded Then
             _expandedTreeNodes.Add(e.Node)
             ' 畳んでいた間に見えなくなっていた、下の開いたフォルダを読み直す（見えない間は、開いているフォルダとして見張らないため）
-            For Each descendant As TreeNode In OpenSidebarFolders()
-                If descendant IsNot e.Node AndAlso IsDescendantNode(descendant, e.Node) Then
-                    LoadSidebarFolder(descendant, DirectCast(descendant.Tag, String), SidebarFolderReadMode.Watch)
-                End If
-            Next
+            If Not _buildingPins Then
+                For Each descendant As TreeNode In OpenSidebarFolders()
+                    If descendant IsNot e.Node AndAlso IsDescendantNode(descendant, e.Node) Then
+                        LoadSidebarFolder(descendant, SidebarFolderOf(descendant), SidebarFolderReadMode.Watch)
+                    End If
+                Next
+            End If
         Else
             _expandedTreeNodes.Remove(e.Node)
         End If
@@ -89,8 +94,8 @@ Partial Public Class ExplorerForm
     End Function
 
     ''' <summary>
-    ''' 開いているフォルダ・ドライブ・共有の項目（開いていて、ドライブ・共有の項目まで上がどれも開いているもの。節の見出しの開閉は見ない。見出しを畳んで
-    ''' 開き直しても、下の開き方は保つため）。
+    ''' 開いているフォルダ・ドライブ・共有の項目とフォルダのピン（開いていて、ツリーの一番上の項目〔ドライブ・共有・フォルダのピン〕まで上がどれも開いているもの。
+    ''' 節の見出しとピンのグループの開閉は見ない。見出しを畳んで開き直しても、下の開き方は保つため。M4-257）。
     ''' </summary>
     Private Function OpenSidebarFolders() As List(Of TreeNode)
         _expandedTreeNodes.RemoveWhere(Function(node) node.TreeView Is Nothing)
@@ -102,13 +107,13 @@ Partial Public Class ExplorerForm
     End Function
 
     Private Function IsOpenSidebarFolder(node As TreeNode) As Boolean
-        If node.TreeView Is Nothing OrElse TypeOf node.Tag IsNot String OrElse Not node.IsExpanded Then Return False
+        If node.TreeView Is Nothing OrElse Not node.IsExpanded OrElse SidebarFolderOf(node) Is Nothing Then Return False
         Dim current As TreeNode = node.Parent
-        While current IsNot Nothing AndAlso current IsNot _drivesNode
+        While SidebarFolderOf(current) IsNot Nothing
             If Not current.IsExpanded Then Return False
             current = current.Parent
         End While
-        Return current IsNot Nothing
+        Return True
     End Function
 
     ''' <summary>
@@ -118,8 +123,8 @@ Partial Public Class ExplorerForm
     Private Sub RefreshOpenSidebarFolders(Optional root As String = Nothing)
         If IsDisposed OrElse _drivesNode Is Nothing Then Return
         For Each node As TreeNode In OpenSidebarFolders()
-            If root IsNot Nothing AndAlso (IsUnderLink(node) OrElse Not String.Equals(DriveLetterRoot(DriveTreePath(node)), root, StringComparison.OrdinalIgnoreCase)) Then Continue For
-            LoadSidebarFolder(node, DirectCast(node.Tag, String), SidebarFolderReadMode.Refresh)
+            If root IsNot Nothing AndAlso (IsUnderLink(node) OrElse Not String.Equals(DriveLetterRoot(TreeFolderPath(node)), root, StringComparison.OrdinalIgnoreCase)) Then Continue For
+            LoadSidebarFolder(node, SidebarFolderOf(node), SidebarFolderReadMode.Refresh)
         Next
     End Sub
 
@@ -136,15 +141,15 @@ Partial Public Class ExplorerForm
         Next
         If wanted.Count = 0 Then Return
         For Each node As TreeNode In OpenSidebarFolders()
-            Dim path As String = DriveTreePath(node)
-            If path IsNot Nothing AndAlso wanted.Contains(path) Then LoadSidebarFolder(node, DirectCast(node.Tag, String), SidebarFolderReadMode.Refresh)
+            Dim path As String = TreeFolderPath(node)
+            If path IsNot Nothing AndAlso wanted.Contains(path) Then LoadSidebarFolder(node, SidebarFolderOf(node), SidebarFolderReadMode.Refresh)
         Next
     End Sub
 
     ''' <summary>ツリーで開いているフォルダ・ドライブ・共有の項目 node の下を読み直す（開いていなければ何もしない。読めなければ前の並びを残す）。</summary>
     Private Sub RefreshOpenSidebarFolder(node As TreeNode)
         If node Is Nothing OrElse node.TreeView Is Nothing OrElse Not node.IsExpanded Then Return
-        Dim path As String = TryCast(node.Tag, String)
+        Dim path As String = SidebarFolderOf(node)
         If path IsNot Nothing Then LoadSidebarFolder(node, path, SidebarFolderReadMode.Refresh)
     End Sub
 
@@ -160,7 +165,7 @@ Partial Public Class ExplorerForm
         Dim mode As SidebarFolderReadMode
         If Not _pendingFolderReads.TryGetValue(node, mode) Then Return
         _pendingFolderReads.Remove(node)
-        Dim path As String = TryCast(node.Tag, String)
+        Dim path As String = SidebarFolderOf(node)
         If IsDisposed OrElse node.TreeView Is Nothing OrElse Not node.IsExpanded OrElse path Is Nothing Then Return
         LoadSidebarFolder(node, path, mode)
     End Sub
@@ -225,7 +230,7 @@ Partial Public Class ExplorerForm
         Dim roots As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
         For Each node As TreeNode In OpenSidebarFolders()
             If IsUnderLink(node) Then Continue For
-            Dim root As String = DriveLetterRoot(DriveTreePath(node))
+            Dim root As String = DriveLetterRoot(TreeFolderPath(node))
             If root IsNot Nothing Then roots.Add(root)
         Next
         Return roots
@@ -326,24 +331,33 @@ Partial Public Class ExplorerForm
             _treeChangesPosted = False
         End SyncLock
         If IsDisposed OrElse _treeRefreshWaiting.Count = 0 Then Return
-        Dim open As New Dictionary(Of String, TreeNode)(StringComparer.OrdinalIgnoreCase)
+        ' 同じフォルダを、ピンの下とドライブの下の両方で開いていることがある（どちらも読み直す。M4-257）
+        Dim open As New Dictionary(Of String, List(Of TreeNode))(StringComparer.OrdinalIgnoreCase)
         For Each node As TreeNode In OpenSidebarFolders()
-            Dim path As String = DriveTreePath(node)
-            If path IsNot Nothing AndAlso Not IsUnderLink(node) AndAlso Not open.ContainsKey(path) Then open.Add(path, node)
+            Dim path As String = TreeFolderPath(node)
+            If path Is Nothing OrElse IsUnderLink(node) Then Continue For
+            Dim nodes As List(Of TreeNode) = Nothing
+            If Not open.TryGetValue(path, nodes) Then
+                nodes = New List(Of TreeNode)()
+                open.Add(path, nodes)
+            End If
+            nodes.Add(node)
         Next
         Dim now As DateTime = DateTime.UtcNow
         For Each expired As String In _treeRefreshTimes.Where(Function(pair) now - pair.Value >= TreeWatchRefreshInterval OrElse pair.Value > now).Select(Function(pair) pair.Key).ToList()
             _treeRefreshTimes.Remove(expired)
         Next
         For Each folder As String In _treeRefreshWaiting.ToList()
-            Dim node As TreeNode = Nothing
-            If Not open.TryGetValue(folder, node) Then
+            Dim nodes As List(Of TreeNode) = Nothing
+            If Not open.TryGetValue(folder, nodes) Then
                 ' 開いていない（直下の変化は拾わない）
                 _treeRefreshWaiting.Remove(folder)
             ElseIf Not _treeRefreshTimes.ContainsKey(folder) Then
                 _treeRefreshWaiting.Remove(folder)
                 _treeRefreshTimes.Add(folder, now)
-                LoadSidebarFolder(node, DirectCast(node.Tag, String), SidebarFolderReadMode.Watch)
+                For Each node As TreeNode In nodes
+                    LoadSidebarFolder(node, SidebarFolderOf(node), SidebarFolderReadMode.Watch)
+                Next
             End If
         Next
         ' 1 秒以内に読み直したフォルダの変化は、間を置いてから読み直す
