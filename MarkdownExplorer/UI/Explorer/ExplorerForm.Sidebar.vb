@@ -666,7 +666,7 @@ Partial Public Class ExplorerForm
 
     ''' <summary>
     ''' サイドバーのピン・グループをドラッグし始めた（並べ替え・グループ間の移動。02 §4.2、M1-94）。サイドバーの中だけで受ける（ほかのアプリには何も渡さない）。
-    ''' ドライブ／ネットワークの節のフォルダ・ドライブ・共有の項目は、一覧の項目と同じくファイルとして渡す（M4-159。<see cref="DragTreeFolder"/>）。
+    ''' ツリーのフォルダ・ドライブ・共有の項目（ピンの下のフォルダも。M4-258）は、一覧の項目と同じくファイルとして渡す（M4-159。<see cref="DragTreeFolder"/>）。
     ''' </summary>
     Private Sub SidebarTree_ItemDrag(sender As Object, e As ItemDragEventArgs) Handles SidebarTree.ItemDrag
         Dim node As TreeNode = TryCast(e.Item, TreeNode)
@@ -756,9 +756,17 @@ Partial Public Class ExplorerForm
         End Try
     End Sub
 
-    ''' <summary>node が「ピン留め」の節（見出し・グループ・ピン・知らせの行）か。</summary>
+    ''' <summary>
+    ''' node が「ピン留め」の節の見出し・グループ・ピン・知らせの行か（ピンの下のフォルダの項目と仮の行は、ツリーの項目なので含めない。M4-258）。
+    ''' </summary>
     Private Function IsPinDropTarget(node As TreeNode) As Boolean
-        Return IsInSection(node, _pinsNode)
+        If Not IsInSection(node, _pinsNode) Then Return False
+        Dim current As TreeNode = node.Parent
+        While current IsNot Nothing
+            If IsPinNode(current) Then Return False
+            current = current.Parent
+        End While
+        Return True
     End Function
 
     ''' <summary>node が section の節（見出しか、その中の項目）か。</summary>
@@ -789,7 +797,7 @@ Partial Public Class ExplorerForm
 
     ''' <summary>
     ''' サイドバーの右クリックメニューを開く（02 §4.2・§4.3・§4.4、M1-94a・M1-96・M1-96a）。ピン留め・よく使う・最近使ったの節の上だけで開き、押した項目を選ぶ。
-    ''' ドライブ／ネットワークの節のフォルダ・ドライブ・共有の項目では、このメニューの代わりにツリーの右クリックのメニューを出す（M4-160。ExplorerForm.TreeMenu.vb）。
+    ''' ツリーのフォルダ・ドライブ・共有の項目（ピンの下のフォルダも。M4-258）では、このメニューの代わりにツリーの右クリックのメニューを出す（M4-160。ExplorerForm.TreeMenu.vb）。
     ''' ピン留めの節では、グループの見出しなら名前を変える・消す、ピンなら外す、を出す（「新しいグループ」はどこでも）。よく使うの節では、出す種類の切替
     ''' （どこでも）と、項目なら「よく使うから外す」を出す。最近使ったの節では、履歴の消去（どこでも）と、項目なら「履歴から削除」を出す。
     ''' </summary>
@@ -800,7 +808,7 @@ Partial Public Class ExplorerForm
         _menuFromMouse = False
         Dim node As TreeNode = If(pressed, SidebarTree.SelectedNode)
         _menuNode = Nothing
-        ' ドライブ／ネットワークの節のフォルダ・ドライブ・共有の項目は、ツリーの右クリック（このメニューは出さない。選択は動かさない。02 §5.5。M4-160）
+        ' ツリーのフォルダ・ドライブ・共有の項目（ピンの下のフォルダも。M4-258）は、ツリーの右クリック（このメニューは出さない。選択は動かさない。02 §5.5。M4-160）
         Dim treePath As String = DriveTreePath(node)
         If treePath IsNot Nothing Then
             e.Cancel = True

@@ -2,9 +2,9 @@
 Imports MarkdownExplorer.Core.Logging
 Imports MarkdownExplorer.Platform
 
-' エクスプローラウィンドウのサイドバーのフォルダのツリーでのファイル操作（02 §4.1。M4-159）: ドライブ／ネットワークの節のフォルダの項目の Delete・Ctrl+D
+' エクスプローラウィンドウのサイドバーのフォルダのツリーでのファイル操作（02 §4.1。M4-159）: ドライブ／ネットワークの節とピンの下（M4-258）のフォルダの項目の Delete・Ctrl+D
 ' （ごみ箱へ）・Shift+Delete（完全に削除）・F2（その場で名前の変更）・Ctrl+C／Ctrl+X・Ctrl+V（そのフォルダへ貼り付け）・Alt+Enter（プロパティ）と、ドラッグ
-' （一覧の項目と同じく、コピー・移動・リンクを許して渡す）。ドライブ・共有の項目（節の直下）は Ctrl+V・Alt+Enter と、リンクだけのドラッグ。どれも一覧の操作と
+' （一覧の項目と同じく、コピー・移動・リンクを許して渡す）。ドライブ・共有・デスクトップ・ダウンロードの項目（節の直下）は Ctrl+V・Alt+Enter と、リンクだけのドラッグ。どれも一覧の操作と
 ' 同じ処理で、対象がツリーの項目になるだけ。表示中のフォルダかその祖先を変えたときの扱いは ExplorerForm.Relocation.vb。
 ' XML コメントは ExplorerForm.vb の側にだけ書く（部分クラスでは 1 つだけ）。
 Partial Public Class ExplorerForm
@@ -12,10 +12,13 @@ Partial Public Class ExplorerForm
     ''' <summary>その場で名前を編集しているツリーのフォルダの項目（F2 で始めた編集だけを通す。なければ Nothing）。</summary>
     Private _treeRenaming As TreeNode
 
-    ''' <summary>node が、ドライブ／ネットワークの節のフォルダ・ドライブ・共有の項目なら、そのパス（<see cref="FolderPath.Normalize(String)"/> の形。ほかは Nothing）。</summary>
+    ''' <summary>
+    ''' node が、ツリーのフォルダの項目（ドライブ／ネットワークの節のフォルダ・ドライブ・共有と、ピンの下のフォルダ。M4-258）なら、そのパス
+    ''' （<see cref="FolderPath.Normalize(String)"/> の形。ほかは Nothing。ピンの項目そのものは、ピンとして扱うので Nothing）。
+    ''' </summary>
     Private Function DriveTreePath(node As TreeNode) As String
-        If node Is Nothing OrElse _drivesNode Is Nothing OrElse Not IsInSection(node, _drivesNode) Then Return Nothing
-        Return FolderPath.Normalize(TryCast(node.Tag, String))
+        If node Is Nothing OrElse TypeOf node.Tag IsNot String Then Return Nothing
+        Return TreeFolderPath(node)
     End Function
 
     ''' <summary>node が、ドライブ・共有の項目（ドライブ／ネットワークの節の直下）か。</summary>
