@@ -592,7 +592,7 @@ Partial Public Class ExplorerForm
         Next
         Dim folder As String = PaneFolder(ActivePane)
         ' タブを出し直している途中のドライブの一覧（行をまだ作っていない）も、表示中の場所に戻らない
-        If items.Count = 0 AndAlso Not ActivePane.IsShowingResults AndAlso Not String.IsNullOrEmpty(folder) AndAlso Not DriveListLocation.IsPath(folder) Then
+        If items.Count = 0 AndAlso Not ActivePane.IsShowingResults AndAlso Not String.IsNullOrEmpty(folder) AndAlso Not IsDriveListLocation(ActivePane) Then
             items.Add(Tuple.Create(folder, True))
         End If
         Return items
@@ -848,7 +848,7 @@ Partial Public Class ExplorerForm
         PasteSidebarMenuItem.Enabled = pasteHere AndAlso ClipboardCanPaste()
         ' 現在のフォルダのピン留めは、クイックアクセスの節のどこでも。フォルダ（Ctrl+N・Ctrl+T と同じ今のタブのフォルダ）と入れるグループ（右クリックした所）は、
         ' 開いたときに決めておく（開いている間に表示が替わっても、開いたときに見ていたフォルダを入れる。02 §4.2。M4-98）
-        _menuCurrentFolder = If(inPins AndAlso Not DriveListLocation.IsPath(PaneFolder(ActivePane)), PaneFolder(ActivePane), Nothing)
+        _menuCurrentFolder = If(inPins AndAlso Not IsDriveListLocation(ActivePane), PaneFolder(ActivePane), Nothing)
         _menuPinGroup = If(inPins, PinGroupIdOf(node), Nothing)
         PinCurrentFolderMenuItem.Visible = inPins
         ' zip の中の場所は、ピン留めできない（02 §5.6。M4-106）

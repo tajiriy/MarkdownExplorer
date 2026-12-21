@@ -101,6 +101,14 @@ Partial Public Class ExplorerForm
     End Function
 
     ''' <summary>
+    ''' ペイン pane の場所（<see cref="PaneFolder"/>）がドライブの一覧か（02 §5.7。M4-276）。検索結果・候補表示の下の場所と、タブを出し直している途中（行を
+    ''' まだ作っていない）も含む。いま行を出しているかは <see cref="ExplorerPane.IsShowingDrives"/> で見る。
+    ''' </summary>
+    Private Function IsDriveListLocation(pane As ExplorerPane) As Boolean
+        Return DriveListLocation.IsPath(PaneFolder(pane))
+    End Function
+
+    ''' <summary>
     ''' 新しいタブ（Ctrl+T・＋）。今のタブと同じ並べ方で、各ペインに今のタブのそのペインのフォルダを出し、検索ボックスにフォーカスを置く（候補は出さない。
     ''' 02 §5.1）。
     ''' </summary>

@@ -310,8 +310,7 @@ Partial Public Class ExplorerForm
     ''' ないので断る〕。02 §5.7。M4-270）。
     ''' </summary>
     Private Function AddressBaseFolder() As String
-        Dim folder As String = PaneFolder(ActivePane)
-        Return If(DriveListLocation.IsPath(folder), "", folder)
+        Return If(IsDriveListLocation(ActivePane), "", PaneFolder(ActivePane))
     End Function
 
     ''' <summary>テキストの入力をやめて、パンくずに戻す（候補も閉じる）。</summary>

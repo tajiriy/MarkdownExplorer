@@ -1069,7 +1069,7 @@ Partial Public Class ExplorerForm
             End If
         ElseIf paths.Count = 0 Then
             Dim folder As String = PaneFolder(ActivePane)
-            If ActivePane.IsShowingResults OrElse String.IsNullOrEmpty(folder) OrElse DriveListLocation.IsPath(folder) Then Return
+            If ActivePane.IsShowingResults OrElse String.IsNullOrEmpty(folder) OrElse IsDriveListLocation(ActivePane) Then Return
             paths.Add(folder)
         End If
         ' ドライブの直下・共有（親がない）を含む複数も、まとめて出せない
@@ -1190,9 +1190,10 @@ Partial Public Class ExplorerForm
             ' ほかの見えているペインのうち、変更を監視していないフォルダ表示も読み直す（ペインの間のコピー・移動の先など。M4-172）
             If _relocationFollows = 0 Then
                 For Each other As ExplorerPane In VisiblePanes.ToList()
-                    ' 監視している（張っている途中も）ペインは、監視が読み直す
+                    ' 監視している（張っている途中も）ペインは、監視が読み直す。ドライブの一覧は、フォルダではないので読み直さない（空きは、操作した場所の
+                    ' 問い合わせ直しで届く。02 §5.7。M4-276）
                     If other Is pane OrElse other.WatchedPath IsNot Nothing OrElse other.LoadCancellation IsNot Nothing OrElse
-                       String.IsNullOrEmpty(other.Contents.Path) OrElse IsRelocating(other.Contents.Path) Then Continue For
+                       String.IsNullOrEmpty(other.Contents.Path) OrElse IsRelocating(other.Contents.Path) OrElse other.IsShowingDrives Then Continue For
                     If Not other.IsShowingResults Then LoadFolder(other, New FolderLoad(other.Contents.Path) With {.Refresh = True})
                 Next
             End If
@@ -1204,7 +1205,8 @@ Partial Public Class ExplorerForm
                 For Each path As String In gone
                     RemoveResultRows(pane, path)
                 Next
-            ElseIf pane.FolderWatcher Is Nothing AndAlso _relocationFollows = 0 AndAlso Not IsRelocating(pane.Contents.Path) AndAlso Not String.IsNullOrEmpty(pane.Contents.Path) Then
+            ElseIf pane.FolderWatcher Is Nothing AndAlso _relocationFollows = 0 AndAlso Not IsRelocating(pane.Contents.Path) AndAlso Not String.IsNullOrEmpty(pane.Contents.Path) AndAlso
+                   Not pane.IsShowingDrives Then
                 ' 表示中のフォルダかその祖先の名前を変えた・移した・消した後は、表示を移す側が読む（M4-159）
                 LoadFolder(pane, New FolderLoad(pane.Contents.Path) With {.Refresh = True})
             End If

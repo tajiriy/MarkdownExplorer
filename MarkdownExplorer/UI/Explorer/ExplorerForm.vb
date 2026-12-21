@@ -680,7 +680,9 @@ Public Class ExplorerForm
         ' 見えているペインのフォルダ表示を読み直す（アクティブなペインは移動として、ほかは選択を保つ読み直し）。読み込み中のペインは（アクティブなペインも）
         ' 読み直さず、読み終えたときに設定が違えば読み直す（移る途中の読み込みを、前のフォルダの読み直しで取り消さない。LoadFolder。M4-176・M4-183）
         For Each pane As ExplorerPane In VisiblePanes.ToList()
-            If pane.IsShowingResults OrElse Not pane.TabShown OrElse pane.LoadCancellation IsNot Nothing OrElse String.IsNullOrEmpty(pane.Contents.Path) Then Continue For
+            ' ドライブの一覧は、隠しファイルにかかわらない（02 §5.7。M4-276）
+            If pane.IsShowingResults OrElse Not pane.TabShown OrElse pane.LoadCancellation IsNot Nothing OrElse String.IsNullOrEmpty(pane.Contents.Path) OrElse
+               pane.IsShowingDrives Then Continue For
             LoadFolder(pane, New FolderLoad(pane.Contents.Path) With {.Refresh = pane IsNot ActivePane})
         Next
         ' ツリーで開いているフォルダも、隠しフォルダの表示に合わせて読み直す（02 §4.1。M4-161）

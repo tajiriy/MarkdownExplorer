@@ -273,7 +273,7 @@ Partial Public Class ExplorerForm
     Private Function SearchScopePath(pane As ExplorerPane, scope As SearchScope) As String
         Dim folder As String = PaneFolder(pane)
         ' ドライブの一覧の下はすべての場所（02 §5.7。M4-270）
-        If scope = SearchScope.All OrElse String.IsNullOrEmpty(folder) OrElse DriveListLocation.IsPath(folder) Then Return Nothing
+        If scope = SearchScope.All OrElse String.IsNullOrEmpty(folder) OrElse IsDriveListLocation(pane) Then Return Nothing
         Return folder
     End Function
 
@@ -301,7 +301,7 @@ Partial Public Class ExplorerForm
     ''' 02 §5.7。07 §1 の 460。M4-274）。ほかは Nothing。text は入力。
     ''' </summary>
     Private Function DriveListScopeNotice(pane As ExplorerPane, text As String) As String
-        If QueryScope(text) = SearchScope.All OrElse Not DriveListLocation.IsPath(PaneFolder(pane)) Then Return Nothing
+        If QueryScope(text) = SearchScope.All OrElse Not IsDriveListLocation(pane) Then Return Nothing
         Return "ドライブ／ネットワークでは、すべての場所から探します。"
     End Function
 
