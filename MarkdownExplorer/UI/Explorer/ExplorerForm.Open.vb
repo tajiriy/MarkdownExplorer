@@ -253,6 +253,13 @@ Partial Public Class ExplorerForm
             End If
             Return
         End If
+        If ActivePane.IsShowingDrives Then
+            ' ドライブの一覧の行は、そのドライブ・共有を開く（利用は、サイドバーのドライブの項目と同じく数える。02 §5.7。M4-273）
+            If index >= ActivePane.DriveRows.Count Then Return
+            Dim root As String = ActivePane.DriveRows(index).Root
+            If newTab Then OpenFolderInNewTab(root, NavigationSource.Drive) Else OpenNewWindow(root, NavigationSource.Drive)
+            Return
+        End If
         If index >= ActivePane.Contents.Entries.Count Then Return
         Dim entry As FileEntry = ActivePane.Contents.Entries(index)
         OpenEntryElsewhere(IO.Path.Combine(ActivePane.Contents.Path, entry.Name), entry, newTab)

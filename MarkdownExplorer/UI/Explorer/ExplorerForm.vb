@@ -1043,6 +1043,11 @@ Public Class ExplorerForm
             e.Index = TypeAhead.FindIndex(pane.ResultRows, Function(row) If(row.Kind = Core.Search.SearchRowKind.Header, "", row.Name), e.Text, e.StartIndex)
             Return
         End If
+        If pane.IsShowingDrives Then
+            ' ドライブの一覧は、表示名で当てる（02 §5.7。M4-273）
+            e.Index = TypeAhead.FindIndex(pane.DriveRows, Function(row) row.Name, e.Text, e.StartIndex)
+            Return
+        End If
         e.Index = TypeAhead.FindIndex(pane.Contents.Entries, Function(entry) entry.Name, e.Text, e.StartIndex)
     End Sub
 

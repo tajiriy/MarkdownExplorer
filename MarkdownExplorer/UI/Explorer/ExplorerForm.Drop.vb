@@ -144,7 +144,7 @@ Partial Public Class ExplorerForm
     ''' <summary>
     ''' 一覧の point（クライアントの座標）に落とすと入る先（02 §5.4 の表）。row には強調する行を返す（表示中のフォルダに入るときは -1）。名前の編集中・
     ''' ファイル操作の途中・検索結果と候補の表示のフォルダの行の外（見出し・未接続・リンク切れ・zip の中の行を含む）・フォルダを表示していないとき・タブを
-    ''' 出し直している途中（M4-184）は Nothing。
+    ''' 出し直している途中（M4-184）は Nothing。ドライブの一覧では、行の上ならそのドライブ・共有の直下で、何もない所は Nothing（02 §5.7。M4-273）。
     ''' </summary>
     Private Function ListDropPlace(pane As ExplorerPane, point As Point, ByRef row As Integer) As DropPlace
         row = -1
@@ -159,6 +159,13 @@ Partial Public Class ExplorerForm
             If found Is Nothing Then Return Nothing
             row = index
             Return New DropPlace(found, Nothing)
+        End If
+        If pane.IsShowingDrives Then
+            If index < 0 OrElse index >= pane.DriveRows.Count Then Return Nothing
+            Dim root As String = FolderPath.Normalize(pane.DriveRows(index).Root)
+            If root Is Nothing Then Return Nothing
+            row = index
+            Return New DropPlace(root, Nothing)
         End If
         Dim entry As FileEntry = If(index >= 0 AndAlso index < pane.Contents.Entries.Count, pane.Contents.Entries(index), Nothing)
         If InZipView(pane) Then

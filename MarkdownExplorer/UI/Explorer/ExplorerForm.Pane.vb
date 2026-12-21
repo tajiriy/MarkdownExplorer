@@ -109,6 +109,12 @@ Partial Public Class ExplorerForm
         Friend DriveSortDescending As Boolean
 
         ''' <summary>
+        ''' 右クリックメニューを出している、ドライブの一覧の行のドライブ・共有（出していなければ Nothing）。メニューを出している間に行を作り直しても、この行を
+        ''' 強調し続ける（02 §5.7。M4-273）。
+        ''' </summary>
+        Friend DriveMenuRoot As String
+
+        ''' <summary>
         ''' 移動の版（移動のたびと、アクティブでなくなったときに上げる。待っている間に利用者が別の所へ移った・ペインを替えたら、古い結果で移らない。04 §3。M4-172）。
         ''' </summary>
         Friend NavigationVersion As Integer

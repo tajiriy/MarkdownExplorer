@@ -180,6 +180,12 @@ Partial Public Class ExplorerForm
     ''' Markdown は新しいビューワで開く（M3-00h。10MB を超えるものは確かめる）。フォルダへのショートカット・ほかのファイルには何もしない。
     ''' </summary>
     Private Sub OpenFocusedItemInNewTab()
+        ' ドライブの一覧の行は、そのドライブ・共有を新しいタブ（後ろ）で開く（利用は、サイドバーのドライブの項目と同じく数える。02 §5.7。M4-273）
+        If ActivePane.IsShowingDrives Then
+            Dim root As String = FocusedDriveRoot(ActivePane)
+            If root IsNot Nothing Then OpenFolderInNewTab(root, NavigationSource.Drive)
+            Return
+        End If
         Dim focused As ListViewItem = ActivePane.List.FocusedItem
         If focused Is Nothing OrElse Not focused.Selected OrElse focused.Index >= ActivePane.Contents.Entries.Count Then Return
         Dim entry As FileEntry = ActivePane.Contents.Entries(focused.Index)

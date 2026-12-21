@@ -21,6 +21,14 @@ Partial Public Class ExplorerForm
     Private Shared ReadOnly DriveBarBack As Color = Color.FromArgb(230, 230, 230)
     Private Shared ReadOnly DriveBarBorder As Color = Color.FromArgb(188, 188, 188)
 
+    ' ドライブの一覧で効かない操作の知らせ（02 §5.7。M4-273）
+    ''' <summary>ファイル操作のキー（ドライブそのものを変えない）。</summary>
+    Private Const DriveListOperationNotice As String = "ドライブ／ネットワークの一覧では、この操作はできません"
+    ''' <summary>Ctrl+V（貼り付ける先のフォルダがない）。</summary>
+    Private Const DriveListPasteNotice As String = "ドライブを開いてから貼り付けてください"
+    ''' <summary>行に効くキーで、行を選んでいない（表示中の場所には効かせない）。</summary>
+    Private Const DriveListSelectNotice As String = "ドライブを選んでください"
+
     ''' <summary>
     ''' ドライブの一覧の行を作る（サイドバーの順。並べ方〔pane の <see cref="ExplorerPane.DriveSortBy"/>〕で並べる）。名前はサイドバーの項目の文字（表示名。
     ''' 共有はパス。取れるまでは仮の名前）、種類とアイコンは <see cref="_driveKinds"/>、空きは <see cref="_driveSpaces"/> から。場所には触れない。
@@ -81,6 +89,8 @@ Partial Public Class ExplorerForm
         pane.List.SelectedIndices.Clear()
         pane.List.VirtualListSize = pane.RowCount
         pane.RestoreListViewState(state)
+        ' 右クリックメニューを出している行は、並びが替わっても強調し続ける
+        If pane.DriveMenuRoot IsNot Nothing Then SetListDropHighlight(pane, pane.IndexOfRowKey(pane.DriveMenuRoot))
         pane.List.Invalidate()
         ShowCount(pane, String.Format("{0:N0} 個の項目", pane.RowCount))
         If pane Is ActivePane Then ScheduleSelectionUpdate()
@@ -177,6 +187,35 @@ Partial Public Class ExplorerForm
     Private Sub OpenDriveRow(pane As ExplorerPane, index As Integer)
         If index < 0 OrElse index >= pane.DriveRows.Count Then Return
         NavigateTo(pane, pane.DriveRows(index).Root, NavigationSource.Drive)
+    End Sub
+
+    ''' <summary>
+    ''' ドライブの一覧の行 index の右クリックメニュー（サイドバーのドライブ・共有の項目と同じメニュー。shellMenu なら OS 標準のメニュー。02 §5.5・§5.7。M4-273）。
+    ''' 右クリックした 1 行に効くので、ほかの行も選んでいたら、その行だけを選び直す。行のドライブ・共有がサイドバーから外れていれば（抜いた）、出さずに知らせる。
+    ''' position はスクリーン座標。
+    ''' </summary>
+    Private Sub ShowDriveRowMenu(pane As ExplorerPane, index As Integer, position As Point, shellMenu As Boolean)
+        If index < 0 OrElse index >= pane.DriveRows.Count Then Return
+        Dim root As String = pane.DriveRows(index).Root
+        Dim node As TreeNode = DriveSpaceNode(root)
+        If node Is Nothing Then
+            MessageLabel.Text = "右クリックした項目がなくなったので、メニューを出しませんでした"
+            Return
+        End If
+        If pane.List.SelectedIndices.Count <> 1 OrElse Not pane.List.SelectedIndices.Contains(index) Then
+            pane.List.SelectedIndices.Clear()
+            pane.List.SelectedIndices.Add(index)
+        End If
+        pane.List.Items(index).Focused = True
+        ShowTreeContextMenu(node, root, position, shellMenu, fromDriveList:=pane)
+    End Sub
+
+    ''' <summary>
+    ''' ドライブの一覧の、右クリックメニューを出している行を root にする（ドロップ先と同じく強調する。Nothing で外す。02 §5.7。M4-273）。
+    ''' </summary>
+    Private Sub SetDriveMenuHighlight(pane As ExplorerPane, root As String)
+        pane.DriveMenuRoot = root
+        SetListDropHighlight(pane, If(root Is Nothing OrElse Not pane.IsShowingDrives, -1, pane.IndexOfRowKey(root)))
     End Sub
 
     ''' <summary>場所 path のヒント（パス。ドライブの一覧なら「ドライブ／ネットワーク」）。</summary>

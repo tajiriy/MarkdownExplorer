@@ -29,13 +29,25 @@ Partial Public Class ExplorerForm
 
     ''' <summary>
     ''' ツリーのフォルダ・ドライブ・共有の項目 node（パス path）の右クリックメニューを出す（Shift が押されていれば OS 標準のメニュー、そうでなければアプリの
-    ''' メニュー。02 §5.5）。position はスクリーン座標。
+    ''' メニュー。02 §5.5）。position はスクリーン座標。fromDriveList は、ドライブの一覧の行から出すときのそのペイン（強調するのは一覧の行。貼り付けのキーの表示を
+    ''' 外す。02 §5.7。M4-273）。
     ''' </summary>
-    Private Sub ShowTreeContextMenu(node As TreeNode, path As String, position As Point, shellMenu As Boolean)
+    Private Sub ShowTreeContextMenu(node As TreeNode, path As String, position As Point, shellMenu As Boolean, Optional fromDriveList As ExplorerPane = Nothing)
         If shellMenu Then
-            ShowTreeShellMenu(node, path, position, extendedVerbs:=True, fromAppMenu:=False)
+            ShowTreeShellMenu(node, path, position, extendedVerbs:=True, fromAppMenu:=False, fromDriveList:=fromDriveList)
         Else
-            ShowTreeAppMenu(node, path, position)
+            ShowTreeAppMenu(node, path, position, fromDriveList)
+        End If
+    End Sub
+
+    ''' <summary>
+    ''' メニューを出している間の強調を、node（パス path）にする（ドライブの一覧の行から出したなら、その行。Nothing で外す。02 §5.5・§5.7）。
+    ''' </summary>
+    Private Sub SetTreeMenuHighlight(node As TreeNode, path As String, fromDriveList As ExplorerPane)
+        If fromDriveList Is Nothing Then
+            SetSidebarDropHighlight(node)
+        Else
+            SetDriveMenuHighlight(fromDriveList, If(node Is Nothing, Nothing, path))
         End If
     End Sub
 
@@ -91,7 +103,7 @@ Partial Public Class ExplorerForm
     ''' 貼り付けだけ）、3. パスのコピー・ピン留め、4. プロパティ、5. その他のオプションを確認（OS 標準のメニュー。直近に届いていない場所では「場所を確かめて
     ''' います」と薄く出し、裏で確かめ始める）。選ばれたら、項目が今もツリーにあることを確かめてから、キーと同じ処理を呼ぶ。
     ''' </summary>
-    Private Sub ShowTreeAppMenu(node As TreeNode, path As String, position As Point)
+    Private Sub ShowTreeAppMenu(node As TreeNode, path As String, position As Point, Optional fromDriveList As ExplorerPane = Nothing)
         If IsDisposed OrElse IsRenaming() OrElse _editingSidebar OrElse _showingContextMenu Then Return
         Dim root As Boolean = IsDriveTreeRoot(node)
         Dim edit As New List(Of AppMenuItem)()
@@ -99,7 +111,8 @@ Partial Public Class ExplorerForm
             edit.Add(New AppMenuItem("切り取り" & vbTab & "Ctrl+X", Sub() CopyTreeFolder(path, cut:=True)))
             edit.Add(New AppMenuItem("コピー" & vbTab & "Ctrl+C", Sub() CopyTreeFolder(path, cut:=False)))
         End If
-        edit.Add(New AppMenuItem("貼り付け" & vbTab & "Ctrl+V", Sub() PasteIntoTreeFolder(path), ClipboardCanPaste()))
+        ' ドライブの一覧の行では、Ctrl+V は効かないのでキーを出さない（候補表示と同じ。02 §5.5・§5.7）
+        edit.Add(New AppMenuItem(If(fromDriveList Is Nothing, "貼り付け" & vbTab & "Ctrl+V", "貼り付け"), Sub() PasteIntoTreeFolder(path), ClipboardCanPaste()))
         If Not root Then
             edit.Add(New AppMenuItem("削除" & vbTab & "Delete", Sub() DeleteTreeFolder(path, toRecycleBin:=True)))
             ' メニューが閉じて、フォーカスがサイドバーに戻ってから始める
@@ -127,7 +140,7 @@ Partial Public Class ExplorerForm
         Dim command As Integer
         Dim showShellMenu As Boolean = False
         _showingContextMenu = True
-        SetSidebarDropHighlight(node)
+        SetTreeMenuHighlight(node, path, fromDriveList)
         Try
             Using menu As New PopupMenu()
                 For index As Integer = 0 To items.Count - 1
@@ -157,9 +170,9 @@ Partial Public Class ExplorerForm
             If Not IsDisposed Then MessageLabel.Text = "右クリックメニューの項目を実行できませんでした（" & ex.Message & "）"
         Finally
             _showingContextMenu = False
-            If Not IsDisposed Then SetSidebarDropHighlight(Nothing)
+            If Not IsDisposed Then SetTreeMenuHighlight(Nothing, Nothing, fromDriveList)
         End Try
-        If showShellMenu AndAlso Not IsDisposed Then ShowTreeShellMenu(node, path, position, extendedVerbs:=False, fromAppMenu:=True)
+        If showShellMenu AndAlso Not IsDisposed Then ShowTreeShellMenu(node, path, position, extendedVerbs:=False, fromAppMenu:=True, fromDriveList:=fromDriveList)
     End Sub
 
     ''' <summary>
@@ -169,7 +182,8 @@ Partial Public Class ExplorerForm
     ''' ダウンロードも同じだが、削除・切り取り・名前の変更を外す。M4-259）。直近に
     ''' 届いていない場所・長いパスで出せないときは、Shift で来たならアプリのメニューに回し、アプリのメニューから来たなら知らせるだけ。
     ''' </summary>
-    Private Sub ShowTreeShellMenu(node As TreeNode, path As String, position As Point, extendedVerbs As Boolean, fromAppMenu As Boolean)
+    Private Sub ShowTreeShellMenu(node As TreeNode, path As String, position As Point, extendedVerbs As Boolean, fromAppMenu As Boolean,
+                                  Optional fromDriveList As ExplorerPane = Nothing)
         If IsDisposed OrElse IsRenaming() OrElse _editingSidebar OrElse _showingContextMenu Then Return
         If Not TreeNodeStillAt(node, path) Then Return
         Dim root As Boolean = IsDriveTreeRoot(node)
@@ -179,14 +193,14 @@ Partial Public Class ExplorerForm
         If Not IsReachableNow(parent) Then
             MessageLabel.Text = "場所を確かめています（確かめ終えたら、OS のメニューを出せます）"
             CheckReachabilityLater(parent)
-            If Not fromAppMenu Then ShowTreeAppMenu(node, path, position)
+            If Not fromAppMenu Then ShowTreeAppMenu(node, path, position, fromDriveList)
             Return
         End If
         ' アプリの項目は、印を立てる前に組み立てる
         Dim appItems As List(Of AppMenuItem) = TreePinMenuItems(path)
         appItems.AddRange(TreeOpenMenuItems(node, path, forAppMenu:=False))
         _showingContextMenu = True
-        SetSidebarDropHighlight(node)
+        SetTreeMenuHighlight(node, path, fromDriveList)
         Dim menu As ShellContextMenu = Nothing
         Dim command As Integer = 0
         Dim showAppMenuAfter As Boolean = False
@@ -262,9 +276,9 @@ Partial Public Class ExplorerForm
         Finally
             _showingContextMenu = False
             If menu IsNot Nothing Then menu.Dispose()
-            If Not IsDisposed Then SetSidebarDropHighlight(Nothing)
+            If Not IsDisposed Then SetTreeMenuHighlight(Nothing, Nothing, fromDriveList)
         End Try
-        If showAppMenuAfter AndAlso Not IsDisposed Then ShowTreeAppMenu(node, path, position)
+        If showAppMenuAfter AndAlso Not IsDisposed Then ShowTreeAppMenu(node, path, position, fromDriveList)
     End Sub
 
 End Class

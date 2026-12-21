@@ -527,7 +527,12 @@ Partial Public Class ExplorerForm
         End If
         If items.Count = 0 Then
             ' サイドバーのグループ・節の見出しは、ピン留めできない（03 §5。M1-98b）
-            If SidebarCommandActive() Then MessageLabel.Text = "ピン留めする項目を選んでください（見出しはピン留めできません）"
+            If SidebarCommandActive() Then
+                MessageLabel.Text = "ピン留めする項目を選んでください（見出しはピン留めできません）"
+            ElseIf ActivePane.IsShowingDrives Then
+                ' ドライブの一覧で行を選んでいない（表示中の場所には効かせない。02 §5.7。M4-273）
+                MessageLabel.Text = DriveListSelectNotice
+            End If
             Return
         End If
         Dim groupId As Long? = SelectedPinGroup()
