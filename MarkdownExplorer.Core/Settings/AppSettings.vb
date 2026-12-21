@@ -888,6 +888,15 @@ Namespace Settings
         <JsonProperty("RecentKind", NullValueHandling:=NullValueHandling.Ignore)>
         Private Property RecentKindName As String
 
+        ''' <summary>
+        ''' サイドバーに「よく使う」の節を出す（02 §4.1・§10。43 回目の要望。M4-279）。既定は出す。出さなくても、利用の記録・候補表示・クイックオープン・
+        ''' 検索の並びは今までどおり（07 §1 #463）。クイックアクセスのページに出し、設定のエクスポート／インポートで移す。
+        ''' </summary>
+        Public Property ShowFrequentSection As Boolean = True
+
+        ''' <summary>サイドバーに「最近使った」の節を出す（<see cref="ShowFrequentSection"/> と同じ。既定は出す。M4-279）。</summary>
+        Public Property ShowRecentSection As Boolean = True
+
         ''' <summary>設定ファイルの種類の名前を読む（空・知らない名前は「すべて」。大文字小文字は区別しない）。</summary>
         Private Shared Function ParseKind(name As String) As QuickAccess.UsageKind
             If String.IsNullOrWhiteSpace(name) Then Return QuickAccess.UsageKind.All
