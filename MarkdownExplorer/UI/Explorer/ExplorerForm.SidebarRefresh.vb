@@ -408,13 +408,18 @@ Partial Public Class ExplorerForm
     ''' 表示したフォルダ path まで、ドライブ／ネットワークの節のツリーを開き、その項目を選ぶ（設定で ON のとき。選んでもそこへは移らず、利用にも数えない）。節を
     ''' 畳んでいれば開く。途中のフォルダは開いたときと同じく関所を通して UI スレッドの外で読み、読めない・その名前がない（隠しフォルダを出していないなど）・時間内に
     ''' 読めなければそこで止める。止まったときと、節に出ていない場所（索引のルートにしていない共有など）では、ツリーの選択を外す（前のフォルダの項目を選んだまま
-    ''' にしない。M4-219）。
+    ''' にしない。M4-219）。ドライブの一覧なら、節の見出しを選ぶ（02 §5.7。M4-272）。
     ''' </summary>
     Private Async Sub RevealInSidebarTree(path As String)
         CancelSidebarReveal()
         Dim version As Integer = _treeRevealVersion
         Try
             If Not AppServices.Settings.Explorer.ExpandTreeToCurrentFolder OrElse Not CanRevealInSidebarTree() Then Return
+            If DriveListLocation.IsPath(path) Then
+                SidebarTree.SelectedNode = _drivesNode
+                _drivesNode.EnsureVisible()
+                Return
+            End If
             Dim target As String = FolderPath.Normalize(path)
             If target Is Nothing Then Return
             Dim node As TreeNode = Await ExpandSidebarTreeToAsync(target, version)

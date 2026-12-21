@@ -311,7 +311,8 @@ Partial Public Class ExplorerForm
     End Function
 
     ''' <summary>
-    ''' サイドバーの項目のクリック（フォルダはそこへ移り、ファイルは開かずに場所を出して選ぶ。02 §4.1。M4-30。節・グループの見出しは何もしない）。ドライブ／ネットワークの項目は Tag がパス、ピンなどは
+    ''' サイドバーの項目のクリック（フォルダはそこへ移り、ファイルは開かずに場所を出して選ぶ。02 §4.1。M4-30。節・グループの見出しは何もしない。ただし、
+    ''' ドライブ／ネットワークの節の見出しはドライブの一覧を出す。02 §5.7。M4-272）。ドライブ／ネットワークの項目は Tag がパス、ピンなどは
     ''' <see cref="SidebarEntry"/>（移った操作の種類も持つ。M1-91・M1-92）。中クリックは <see cref="SidebarTree_MouseUp"/>。
     ''' </summary>
     Private Sub SidebarTree_NodeMouseClick(sender As Object, e As TreeNodeMouseClickEventArgs) Handles SidebarTree.NodeMouseClick
@@ -321,6 +322,12 @@ Partial Public Class ExplorerForm
         ' 文字の右（と左の空き）のクリックでも、その行を選ぶ。TreeView は文字・アイコンのクリックでしか選択を動かさないが、NodeMouseClick は行のどこでも
         ' 起きるので、選ばないと移った先と選択の色がずれる（03 §4。M4-79）
         If e.Button = MouseButtons.Left AndAlso SidebarTree.SelectedNode IsNot e.Node Then SidebarTree.SelectedNode = e.Node
+        ' ドライブ／ネットワークの節の見出しは、アクティブなペインにドライブの一覧を出す（標準エクスプローラの「PC」と同じ。文字のダブルクリックでは、
+        ' 1 回目で出して、TreeView が開閉もする。02 §4.1・§5.7。M4-272）
+        If e.Node Is _drivesNode Then
+            If e.Button = MouseButtons.Left Then ShowDriveList(ActivePane)
+            Return
+        End If
         Dim entry As SidebarEntry = SidebarEntryOf(e.Node)
         If entry Is Nothing Then Return
         If e.Button = MouseButtons.Left Then PerformSidebarAction(entry, SidebarGesture.Click)
@@ -342,6 +349,11 @@ Partial Public Class ExplorerForm
     Private Sub SidebarTree_MouseUp(sender As Object, e As MouseEventArgs) Handles SidebarTree.MouseUp
         If e.Button <> MouseButtons.Middle Then Return
         Dim node As TreeNode = SidebarTree.GetNodeAt(e.Location)
+        ' ドライブ／ネットワークの節の見出しは、新しいタブ（後ろ）にドライブの一覧を出す（02 §5.7。M4-272）
+        If node IsNot Nothing AndAlso node Is _drivesNode Then
+            OpenFolderInNewTab(DriveListLocation.Path, NavigationSource.None)
+            Return
+        End If
         Dim entry As SidebarEntry = If(node Is Nothing, Nothing, SidebarEntryOf(node))
         If entry IsNot Nothing Then PerformSidebarAction(entry, SidebarGesture.NewTab)
     End Sub
@@ -352,6 +364,12 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private Sub SidebarTree_KeyDown(sender As Object, e As KeyEventArgs) Handles SidebarTree.KeyDown
         If e.KeyCode <> Keys.Enter OrElse e.Control OrElse e.Alt OrElse SidebarTree.SelectedNode Is Nothing Then Return
+        ' ドライブ／ネットワークの節の見出しは、ドライブの一覧を出す（クリックと同じ。02 §5.7。M4-272）
+        If SidebarTree.SelectedNode Is _drivesNode Then
+            e.SuppressKeyPress = True
+            ShowDriveList(ActivePane)
+            Return
+        End If
         Dim entry As SidebarEntry = SidebarEntryOf(SidebarTree.SelectedNode)
         If entry Is Nothing Then Return
         e.SuppressKeyPress = True
@@ -360,10 +378,14 @@ Partial Public Class ExplorerForm
 
     ''' <summary>
     ''' サイドバーで選んでいる項目を、新しいタブ・ビューワで開く（Ctrl+Enter。中クリックと同じ）。フォルダは新しいタブ（後ろ。M4-20）、Markdown は新しい
-    ''' ビューワで開く（M3-00h）。ほかのファイル・見出しには何もしない。
+    ''' ビューワで開く（M3-00h）。ほかのファイル・見出しには何もしない（ドライブ／ネットワークの節の見出しは、新しいタブにドライブの一覧を出す。02 §5.7。M4-272）。
     ''' </summary>
     Private Sub OpenSidebarSelectionInNewTab()
         If SidebarTree.SelectedNode Is Nothing Then Return
+        If SidebarTree.SelectedNode Is _drivesNode Then
+            OpenFolderInNewTab(DriveListLocation.Path, NavigationSource.None)
+            Return
+        End If
         Dim entry As SidebarEntry = SidebarEntryOf(SidebarTree.SelectedNode)
         If entry IsNot Nothing Then PerformSidebarAction(entry, SidebarGesture.NewTab)
     End Sub

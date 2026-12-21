@@ -40,7 +40,7 @@
             New ShortcutEntry("Alt+D／Ctrl+L／F4", "アドレスバーを編集"),
             New ShortcutEntry("Alt+←／Backspace", "戻る（Backspace は一覧にフォーカスがあるとき）"),
             New ShortcutEntry("Alt+→", "進む"),
-            New ShortcutEntry("Alt+↑", "上のフォルダへ"),
+            New ShortcutEntry("Alt+↑", "上のフォルダへ（ドライブ・共有の直下では、ドライブの一覧へ）"),
             New ShortcutEntry("Enter", "開く"),
             New ShortcutEntry("Ctrl+Enter", "場所を開く（検索結果・候補）／新しいタブ（フォルダ）・新しいビューワ（Markdown）で開く（フォルダ表示・サイドバー）"),
             New ShortcutEntry("Shift+Enter", "標準エクスプローラで開く"),

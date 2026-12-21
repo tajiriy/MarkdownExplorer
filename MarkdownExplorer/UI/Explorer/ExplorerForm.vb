@@ -437,8 +437,13 @@ Public Class ExplorerForm
         Dim wasShown As Boolean = pane.TabShown
         ' 上のフォルダ（祖先）へ移るなら、来た道のフォルダの名前（パンくず・アドレスバー・サイドバーなどで移ったときに選ぶ。標準エクスプローラと同じ。
         ' 02 §5.1。M4-59）。フォルダの一覧から移ったときだけ使う（タブの切り替えと、切り替えたタブの表示を出す前は、表示していたのが別のタブの
-        ' フォルダなので使わない。検索結果・候補から開いたのは、来た道を戻ったのではないので使わない）
-        Dim cameFrom As String = If(request.Refresh OrElse request.TabSwitch OrElse Not wasShown OrElse resultsAtStart, Nothing, FolderPath.GetChildToward(request.Path, pane.Contents.Path))
+        ' フォルダなので使わない。検索結果・候補から開いたのは、来た道を戻ったのではないので使わない）。ドライブの一覧へ移るなら、前の場所のあるドライブ・
+        ' 共有の行（02 §5.7。M4-272）
+        Dim cameFrom As String = Nothing
+        If Not (request.Refresh OrElse request.TabSwitch OrElse Not wasShown OrElse resultsAtStart) Then
+            cameFrom = If(DriveListLocation.IsPath(request.Path), DriveListLocation.RowToward(pane.Contents.Path, DriveSpaceRoots()),
+                          FolderPath.GetChildToward(request.Path, pane.Contents.Path))
+        End If
         ' 検索結果を出している間に終わった読み込みのうち、検索の前に始めたもの（起動時の最初のフォルダなど）と読み直しは、
         ' 一覧を検索結果のまま、表示中のフォルダだけを替える（利用者の入力の後に、裏の読み込みで検索結果を消さない。M1-85）
         Dim keepResults As Boolean = pane.IsShowingResults AndAlso (request.Refresh OrElse Not resultsAtStart OrElse resultsGenerationAtStart <> pane.ResultsGeneration)
@@ -564,12 +569,17 @@ Public Class ExplorerForm
         LoadFolder(ActivePane, New FolderLoad(entry.Path) With {.HistoryIndex = position, .SelectName = entry.FocusedName, .RestoreView = entry.SearchView})
     End Sub
 
-    ''' <summary>上のフォルダへ（Alt+↑）。いたフォルダを選んだ状態にする。ドライブの直下と UNC の共有より上には行かない。</summary>
+    ''' <summary>
+    ''' 上のフォルダへ（Alt+↑）。いたフォルダを選んだ状態にする。ドライブの直下と UNC の共有からは、ドライブの一覧へ移り、そのドライブ・共有の行を選ぶ
+    ''' （標準エクスプローラの「PC」と同じ。02 §5.1・§5.7。M4-272）。ドライブの一覧より上には行かない。
+    ''' </summary>
     Private Sub GoUp()
         ' タブを出し直している途中は、履歴の今の項目から数える（M4-184）
         Dim folder As String = PaneFolder(ActivePane)
-        Dim parent As String = FolderPath.GetParent(folder)
-        If parent IsNot Nothing Then LoadFolder(ActivePane, New FolderLoad(parent) With {.SelectName = FolderPath.GetName(folder)})
+        Dim parent As String = DriveListLocation.UpTarget(folder)
+        If parent Is Nothing Then Return
+        ' ドライブの一覧の行は、来た道の行として ShowLoadedFolder が選ぶ
+        LoadFolder(ActivePane, New FolderLoad(parent) With {.SelectName = If(DriveListLocation.IsPath(parent), Nothing, FolderPath.GetName(folder))})
     End Sub
 
     Private Sub UpdateNavigationButtons(pane As ExplorerPane)
@@ -577,7 +587,7 @@ Public Class ExplorerForm
         If pane IsNot ActivePane Then Return
         BackButton.Enabled = PaneTabOf(pane).History.CanGoBack
         ForwardButton.Enabled = PaneTabOf(pane).History.CanGoForward
-        UpButton.Enabled = FolderPath.GetParent(PaneFolder(pane)) IsNot Nothing
+        UpButton.Enabled = DriveListLocation.UpTarget(PaneFolder(pane)) IsNot Nothing
     End Sub
 
     Private Sub BackButton_Click(sender As Object, e As EventArgs) Handles BackButton.Click

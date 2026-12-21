@@ -165,6 +165,14 @@ Partial Public Class ExplorerForm
         Return If(index >= 0 AndAlso index < pane.DriveRows.Count, pane.DriveRows(index).Root, Nothing)
     End Function
 
+    ''' <summary>
+    ''' pane にドライブの一覧を出す（サイドバーの節の見出し「ドライブ／ネットワーク」のクリック・Enter。02 §4.1・§5.7。M4-272）。出しているときは出し直す
+    ''' （同じフォルダを開き直したときと同じく、履歴は足さない）。
+    ''' </summary>
+    Private Sub ShowDriveList(pane As ExplorerPane)
+        LoadFolder(pane, New FolderLoad(DriveListLocation.Path))
+    End Sub
+
     ''' <summary>ドライブの一覧の行 index のドライブ・共有へ移る（Enter・ダブルクリック。利用は、サイドバーのドライブの項目と同じく数える。02 §5.7）。</summary>
     Private Sub OpenDriveRow(pane As ExplorerPane, index As Integer)
         If index < 0 OrElse index >= pane.DriveRows.Count Then Return
