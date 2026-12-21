@@ -66,6 +66,29 @@ Public Class DriveSpaceTests
             End Sub)
     End Sub
 
+    ''' <summary>棒の幅は、使える幅に合わせて 96 DPI で 40〜140px（DPI に合わせて広げる）に収める。</summary>
+    <TestMethod>
+    Public Sub FitsBarWidth()
+        Assert.AreEqual(100, DriveSpace.BarWidth(100, 1.0))
+        Assert.AreEqual(40, DriveSpace.BarWidth(10, 1.0))
+        Assert.AreEqual(40, DriveSpace.BarWidth(-30, 1.0))
+        Assert.AreEqual(140, DriveSpace.BarWidth(500, 1.0))
+        Assert.AreEqual(100, DriveSpace.BarWidth(100, 1.5))
+        Assert.AreEqual(60, DriveSpace.BarWidth(10, 1.5))
+        Assert.AreEqual(210, DriveSpace.BarWidth(500, 1.5))
+        Assert.ThrowsExactly(Of ArgumentOutOfRangeException)(Sub() DriveSpace.BarWidth(100, 0))
+    End Sub
+
+    ''' <summary>棒の中は、使っている割合だけ塗る。</summary>
+    <TestMethod>
+    Public Sub FillsUsedPart()
+        Assert.AreEqual(75, New DriveSpace(25, 100).FilledWidth(100))
+        Assert.AreEqual(0, New DriveSpace(100, 100).FilledWidth(100))
+        Assert.AreEqual(100, New DriveSpace(0, 100).FilledWidth(100))
+        Assert.AreEqual(2, New DriveSpace(50, 100).FilledWidth(3))
+        Assert.AreEqual(0, New DriveSpace(0, 100).FilledWidth(0))
+    End Sub
+
     ''' <summary>空きと合計が同じなら等しい（問い合わせ直して変わらなければ、描き直さない）。</summary>
     <TestMethod>
     Public Sub EqualsBySizes()

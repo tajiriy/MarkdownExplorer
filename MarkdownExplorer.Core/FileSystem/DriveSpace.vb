@@ -51,6 +51,29 @@
             End Get
         End Property
 
+        ''' <summary>2 段目の棒の、96 DPI での最小の幅（px。02 §4.1）。</summary>
+        Public Const MinBarWidth As Integer = 40
+
+        ''' <summary>2 段目の棒の、96 DPI での最大の幅（px。02 §4.1）。</summary>
+        Public Const MaxBarWidth As Integer = 140
+
+        ''' <summary>
+        ''' 2 段目の棒の幅（px。03 §4。M4-261）。room（2 段目のうち、空きの数と間を除いて棒に使える幅）に合わせ、<see cref="MinBarWidth"/>〜
+        ''' <see cref="MaxBarWidth"/> を scale（DPI / 96）倍した範囲に収める（狭ければ最小のまま、数の右が切れる。02 §4.1）。
+        ''' </summary>
+        Public Shared Function BarWidth(room As Integer, scale As Double) As Integer
+            If Not scale > 0 Then Throw New ArgumentOutOfRangeException(NameOf(scale))
+            Dim smallest As Integer = CInt(Math.Round(MinBarWidth * scale))
+            Dim largest As Integer = CInt(Math.Round(MaxBarWidth * scale))
+            Return Math.Max(smallest, Math.Min(largest, room))
+        End Function
+
+        ''' <summary>棒の枠の内側の幅 inner のうち、使っている割合を塗る幅（px。四捨五入。inner が 0 以下なら 0）。</summary>
+        Public Function FilledWidth(inner As Integer) As Integer
+            If inner <= 0 Then Return 0
+            Return CInt(Math.Round(inner * UsedRatio, MidpointRounding.AwayFromZero))
+        End Function
+
         ''' <summary>空きと合計が同じなら等しい（問い合わせ直して変わらなければ、描き直さないため）。</summary>
         Public Overrides Function Equals(obj As Object) As Boolean
             Dim other As DriveSpace = TryCast(obj, DriveSpace)

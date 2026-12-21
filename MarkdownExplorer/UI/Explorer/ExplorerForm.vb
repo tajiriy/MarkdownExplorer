@@ -1044,6 +1044,7 @@ Public Class ExplorerForm
         If _breadcrumbMenuCancellation IsNot Nothing Then _breadcrumbMenuCancellation.Cancel()
         If _fileIconLoader IsNot Nothing Then _fileIconLoader.Dispose()
         If _sidebarTips IsNot Nothing Then _sidebarTips.Dispose()
+        If _driveRows IsNot Nothing Then _driveRows.Dispose()
     End Sub
 
 End Class
