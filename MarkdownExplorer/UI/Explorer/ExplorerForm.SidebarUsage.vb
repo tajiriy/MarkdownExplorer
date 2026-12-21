@@ -4,6 +4,7 @@ Imports MarkdownExplorer.Core.QuickAccess
 
 ' エクスプローラウィンドウのサイドバーの「よく使う」「最近使った」の節（02 §4.3・§4.4、03 §1 の (3)。M1-96・M1-96a）。利用の記録（app.db）から
 ' UI スレッドの外で読み、変わったら読み直す（ほかのウィンドウで使ったときも）。場所の有無の確かめとアイコンは、ピンと同じもの（ExplorerForm.Sidebar.vb）を使う。
+' 節はウィンドウを開いたときは閉じておく（02 §4.1。43 回目の要望。M4-278）。
 Partial Public Class ExplorerForm
 
     ''' <summary>サイドバーの「よく使う」の節。</summary>
@@ -26,9 +27,12 @@ Partial Public Class ExplorerForm
     Private _frequentReloadPending As Boolean
     Private _recentReloadPending As Boolean
 
-    ''' <summary>利用者が「よく使う」「最近使った」の節を閉じている（読み直しても開かない）。</summary>
-    Private _frequentCollapsed As Boolean
-    Private _recentCollapsed As Boolean
+    ''' <summary>
+    ''' 「よく使う」「最近使った」の節を閉じている（読み直しても開かない）。ウィンドウを開いたときは閉じておく（開閉は設定に覚えない。02 §4.1。
+    ''' 07 §1 #462。M4-278）。
+    ''' </summary>
+    Private _frequentCollapsed As Boolean = True
+    Private _recentCollapsed As Boolean = True
 
     ''' <summary>よく使う・最近使ったの節を組み立てている間は True（そのときの開閉は、利用者の操作として覚えない）。</summary>
     Private _buildingUsageSections As Boolean
@@ -455,7 +459,10 @@ Partial Public Class ExplorerForm
         End Try
     End Sub
 
-    ''' <summary>「よく使う」「最近使った」の節を開閉した（利用者の操作のときだけ覚え、読み直しても、その開閉を保つ。ウィンドウを閉じたら忘れる）。</summary>
+    ''' <summary>
+    ''' 「よく使う」「最近使った」の節を開閉した（利用者の操作のときだけ覚え、読み直しても、その開閉を保つ。ウィンドウを閉じたら忘れ、次のウィンドウは
+    ''' 閉じて始める。M4-278）。
+    ''' </summary>
     Private Sub SidebarTree_SectionExpandOrCollapse(sender As Object, e As TreeViewEventArgs) Handles SidebarTree.AfterExpand, SidebarTree.AfterCollapse
         If _buildingUsageSections Then Return
         If e.Node Is _frequentNode Then _frequentCollapsed = Not e.Node.IsExpanded
