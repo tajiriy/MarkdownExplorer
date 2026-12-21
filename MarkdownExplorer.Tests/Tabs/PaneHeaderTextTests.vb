@@ -85,4 +85,13 @@ Public Class PaneHeaderTextTests
         End Try
     End Sub
 
+    ''' <summary>ドライブの一覧の印は「ドライブ／ネットワーク」と出し、パスとしては扱わない（02 §5.7。M4-266）。</summary>
+    <TestMethod>
+    Public Sub ShowsDriveListName()
+        Dim parts As New PaneHeaderText(0, "ドライブ／ネットワーク", DriveListLocation.Path, Nothing)
+        Assert.IsFalse(parts.IsPath)
+        Assert.AreEqual("1: ドライブ／ネットワーク", parts.FullText)
+        Assert.AreEqual("1: ドライブ／ネットワーク", parts.Fit(Function(text) True))
+    End Sub
+
 End Class

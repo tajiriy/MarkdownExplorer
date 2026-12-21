@@ -23,6 +23,13 @@ Public Class BreadcrumbTests
         CollectionAssert.AreEqual({"\\server\share=\\server\share"}, Describe("\\server\share\"))
     End Sub
 
+    ''' <summary>ドライブの一覧の印は「ドライブ／ネットワーク」の 1 階層（02 §5.7。M4-266）。</summary>
+    <TestMethod>
+    Public Sub SplitsDriveListMarker()
+        CollectionAssert.AreEqual({DriveListLocation.DisplayName & "=" & DriveListLocation.Path}, Describe(DriveListLocation.Path))
+        CollectionAssert.AreEqual({DriveListLocation.DisplayName & "=" & DriveListLocation.Path}, Describe(DriveListLocation.Path.ToLowerInvariant()))
+    End Sub
+
     <TestMethod>
     Public Sub NotAbsoluteIsEmpty()
         Assert.AreEqual(0, Breadcrumb.Split(Nothing).Count)

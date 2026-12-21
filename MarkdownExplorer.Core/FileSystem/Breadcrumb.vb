@@ -24,10 +24,15 @@
 
         ''' <summary>
         ''' <c>C:\Users\me</c> → 「C:」「Users」「me」、<c>\\server\share\a</c> → 「\\server\share」「a」。
-        ''' 根元（ドライブの直下・UNC の共有）から順に並べる。絶対パスでなければ空。
+        ''' 根元（ドライブの直下・UNC の共有）から順に並べる。絶対パスでなければ空。ドライブの一覧の印（<see cref="DriveListLocation"/>）は、
+        ''' 「ドライブ／ネットワーク」の 1 階層だけ（02 §5.7。M4-266）。
         ''' </summary>
         Public Shared Function Split(path As String) As List(Of BreadcrumbSegment)
             Dim segments As New List(Of BreadcrumbSegment)()
+            If DriveListLocation.IsPath(path) Then
+                segments.Add(New BreadcrumbSegment(DriveListLocation.DisplayName, DriveListLocation.Path))
+                Return segments
+            End If
             Dim current As String = path
             ' 親をたどって、根元まで集める（FolderPath と同じ規則で、区切りや \\?\ をそろえる）
             While current IsNot Nothing
