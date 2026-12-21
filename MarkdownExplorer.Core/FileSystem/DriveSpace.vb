@@ -47,7 +47,21 @@
         ''' <summary>出す文字（「空き 133 GB / 239 GB」。数は標準エクスプローラと同じく 1024 ごとの単位で 3 桁まで、下の桁は切り捨て。<see cref="SizeText"/>）。</summary>
         Public ReadOnly Property Text As String
             Get
-                Return "空き " & SizeText.FormatTotal(FreeBytes) & " / " & SizeText.FormatTotal(TotalBytes)
+                Return "空き " & FreeText & " / " & TotalText
+            End Get
+        End Property
+
+        ''' <summary>空きの数の文字（「133 GB」。<see cref="Text"/> と同じ書き方。ドライブの一覧の空き領域の列。02 §5.7。M4-267）。</summary>
+        Public ReadOnly Property FreeText As String
+            Get
+                Return SizeText.FormatTotal(FreeBytes)
+            End Get
+        End Property
+
+        ''' <summary>合計の数の文字（「239 GB」。ドライブの一覧の合計サイズの列。02 §5.7。M4-267）。</summary>
+        Public ReadOnly Property TotalText As String
+            Get
+                Return SizeText.FormatTotal(TotalBytes)
             End Get
         End Property
 
