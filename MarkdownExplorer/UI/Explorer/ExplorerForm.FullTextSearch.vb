@@ -45,6 +45,9 @@ Partial Public Class ExplorerForm
 
     ' ---- 列 ----
 
+    ''' <summary>一覧の列を入れ替えている（<see cref="ApplyListColumns"/>。その間の列の幅の通知は、利用者が変えた幅として覚えない）。</summary>
+    Private _applyingListColumns As Boolean
+
     ''' <summary>
     ''' 一覧の列を layout にする（同じなら何もしない）。名前の列のほかはいったん外し、並びの順に足し直す（フォルダの一覧の行は、名前・更新日時・種類・サイズの
     ''' 順で作るので、その順を保つ）。幅はデザイナの並びでの位置に覚えた値で、表示の順は列の組み合わせごとに決める。
@@ -69,20 +72,27 @@ Partial Public Class ExplorerForm
                 order = wanted
         End Select
         pane.List.BeginUpdate()
+        _applyingListColumns = True
         Try
             For i As Integer = pane.List.Columns.Count - 1 To 1 Step -1
                 pane.List.Columns.RemoveAt(i)
             Next
             For Each column As ColumnHeader In wanted.Skip(1)
-                pane.List.Columns.Add(column)
+                ' 幅は足す前に当てる。足した列は、外したときとは別の幅で作られることがあり、足した直後の幅の通知を覚えると、覚えた幅をその幅で
+                ' 上書きしてしまう（場所の列が抜粋の列の幅に、合計サイズの列が空き領域の列の幅になっていた。M4-275a）
                 Dim slot As Integer = Array.IndexOf(pane.DesignerColumns, column)
+                If slot >= 0 AndAlso slot < pane.LogicalColumnWidths.Length Then column.Width = ToDevice(pane.LogicalColumnWidths(slot))
+                pane.List.Columns.Add(column)
+                ' 念のため、足した後にも当てる
                 If slot >= 0 AndAlso slot < pane.LogicalColumnWidths.Length Then column.Width = ToDevice(pane.LogicalColumnWidths(slot))
             Next
             For i As Integer = 0 To order.Length - 1
                 order(i).DisplayIndex = i
             Next
         Finally
+            ' EndUpdate の描き直しで遅れて届く幅の通知も覚えないように、フラグは後で戻す
             pane.List.EndUpdate()
+            _applyingListColumns = False
         End Try
     End Sub
 
