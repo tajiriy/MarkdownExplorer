@@ -296,6 +296,15 @@ Partial Public Class ExplorerForm
         Return If(AppServices.HasNoRoots, "索引のルートがありません。設定（Ctrl+,）で追加してください。", Nothing)
     End Function
 
+    ''' <summary>
+    ''' ドライブの一覧で、範囲が「このフォルダ以下」「直下」（クエリの先頭の <c>./</c> も）の検索をしたときの、結果の上に出す知らせ（すべての場所から探した。
+    ''' 02 §5.7。07 §1 の 460。M4-274）。ほかは Nothing。text は入力。
+    ''' </summary>
+    Private Function DriveListScopeNotice(pane As ExplorerPane, text As String) As String
+        If QueryScope(text) = SearchScope.All OrElse Not DriveListLocation.IsPath(PaneFolder(pane)) Then Return Nothing
+        Return "ドライブ／ネットワークでは、すべての場所から探します。"
+    End Function
+
     ''' <summary>範囲の索引の状況を、結果の上に出す知らせにする（対象なら Nothing。02 §3.3、07 §1 #77）。</summary>
     Private Shared Function ScopeNotice(coverage As ScopeCoverage) As String
         Select Case coverage
@@ -584,7 +593,7 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private Sub ShowResults(pane As ExplorerPane, presentation As SearchPresentation, watch As Stopwatch, query As String, withoutQuickAccess As Boolean, Optional inZip As Boolean = False)
         Dim notices As New List(Of SearchResultRow)()
-        Dim notice As String = If(inZip, Nothing, If(NoRootsNotice(), ScopeNotice(presentation.Coverage)))
+        Dim notice As String = If(inZip, Nothing, If(NoRootsNotice(), If(DriveListScopeNotice(pane, query), ScopeNotice(presentation.Coverage))))
         ' 範囲が索引の対象外・一部だけが対象なら、結果の上に知らせの行を出す（「該当なし」と区別できるように。02 §3.3）
         If notice IsNot Nothing Then notices.Add(SearchResultRow.Header(notice))
         pane.ShownFullTextQuery = Nothing

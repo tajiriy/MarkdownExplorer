@@ -640,7 +640,8 @@ Partial Class ExplorerForm
         Dim serial As Integer = _previewShowSerial
         Try
             ' ファイルに触れないので、ファイルごとにアイコンが違う種類（.exe・.lnk など）も、拡張子のアイコンにする（クラウドのみのファイルと同じ扱い）
-            Dim key As String = IconKey.ForName(If(FolderPath.GetName(target.Path), target.Path), False, isCloudOnly:=True)
+            ' ドライブの一覧の行は、フォルダのアイコン（ドライブに触れない。02 §5.7）
+            Dim key As String = IconKey.ForName(If(FolderPath.GetName(target.Path), target.Path), target.IsDrive, isCloudOnly:=True)
             Dim typeAndIcon As Tuple(Of String, String) = Nothing
             If Not _fileInfoIcons.TryGetValue(key, typeAndIcon) Then
                 typeAndIcon = Await StaWorker.RunAsync("PreviewFileInfo", Function() LoadFileInfoIcon(key))
@@ -856,6 +857,14 @@ Partial Class ExplorerForm
             End If
             Return PreviewTarget.ForItem(row.FullPath, row.IsFolder, row.Size, row.LastWriteTimeUtc, extensions,
                                          isCloudOnly:=(row.Flags And Core.Index.EntryFlags.CloudOnly) <> 0, textExtensions:=textExtensions, hasHandler:=hasHandler)
+        End If
+        If ActivePane.IsShowingDrives Then
+            ' ドライブの一覧の行: 空きを取れた行は直下のプレビュー。ほかは中を読まずに、名前・種類と知らせを出す（メディアのないドライブ・止まった NAS を
+            ' 読みに行かない。02 §5.7。M4-274）
+            If index >= ActivePane.DriveRows.Count Then Return PreviewTarget.None
+            Dim row As DriveListRow = ActivePane.DriveRows(index)
+            If row.CanPreview Then Return PreviewTarget.ForItem(row.Root, True, 0, DateTime.MinValue, extensions, textExtensions:=textExtensions, hasHandler:=hasHandler)
+            Return PreviewTarget.ForDriveNote(row.Root, row.Name, row.TypeText, row.PreviewNote)
         End If
         If ActivePane.Contents Is Nothing OrElse index >= ActivePane.Contents.Entries.Count Then Return PreviewTarget.None
         Dim entry As FileEntry = ActivePane.Contents.Entries(index)

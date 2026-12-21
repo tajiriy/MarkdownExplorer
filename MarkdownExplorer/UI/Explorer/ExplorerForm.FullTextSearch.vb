@@ -253,7 +253,7 @@ Partial Public Class ExplorerForm
         Dim notices As New List(Of SearchResultRow)()
         Dim notice As String = NoRootsNotice()
         If notice Is Nothing AndAlso Not hasFullTextRoots Then notice = "本文索引が ON のルートがありません（設定の索引で、ルートの本文索引を ON にできます）。"
-        If notice Is Nothing Then notice = FullTextScopeNotice(result.Coverage)
+        If notice Is Nothing Then notice = If(DriveListScopeNotice(pane, text), FullTextScopeNotice(result.Coverage))
         If notice IsNot Nothing Then notices.Add(SearchResultRow.Header(notice))
         pane.FullTextProgressRow = Nothing
         If hasFullTextRoots AndAlso progress.IsBusy Then

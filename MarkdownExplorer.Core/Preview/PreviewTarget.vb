@@ -124,10 +124,29 @@ Namespace Preview
         ''' <summary>zip の中の項目なら、その場所（ふだんの項目なら Nothing。M4-108）。</summary>
         Public ReadOnly Property Archive As Archives.ArchivePath
 
+        ''' <summary>名前の代わりに出す表示名（ドライブの一覧の行。<see cref="ForDriveNote"/>。ほかは Nothing〔パスの名前を出す〕）。</summary>
+        Public ReadOnly Property DisplayName As String
+
+        ''' <summary>種類の名前（ドライブの一覧の行。<see cref="ForDriveNote"/>。ほかは Nothing〔OS から取る〕）。</summary>
+        Public ReadOnly Property TypeName As String
+
+        ''' <summary>ドライブ・共有そのもの（ドライブの一覧の行。<see cref="ForDriveNote"/>）。大きさ・場所は出さない。</summary>
+        Public ReadOnly Property IsDrive As Boolean
+
         ''' <summary>読まない項目（未接続のルートの中など）。reason は読まない理由（画面に出す文）。</summary>
         Public Shared Function ForUnreachable(path As String, size As Long, lastWriteTimeUtc As DateTime, reason As String) As PreviewTarget
             If String.IsNullOrEmpty(path) Then Throw New ArgumentException("パスが空です。", NameOf(path))
             Return New PreviewTarget(PreviewKind.Unreachable) With {._Path = path, ._Size = size, ._LastWriteTimeUtc = lastWriteTimeUtc, ._Reason = reason}
+        End Function
+
+        ''' <summary>
+        ''' ドライブの一覧の、中を読まない行（空きを取れていない・CD・DVD。02 §5.7。M4-274）。root はドライブ・共有の根、displayName は行の表示名、typeName は
+        ''' 行の種類の名前、reason は読まない理由。読まない項目（<see cref="PreviewKind.Unreachable"/>）と同じ出し方で、大きさ・更新日時・場所は出さない。
+        ''' </summary>
+        Public Shared Function ForDriveNote(root As String, displayName As String, typeName As String, reason As String) As PreviewTarget
+            If String.IsNullOrEmpty(root) Then Throw New ArgumentException("パスが空です。", NameOf(root))
+            Return New PreviewTarget(PreviewKind.Unreachable) With {._Path = root, ._LastWriteTimeUtc = DateTime.MinValue, ._Reason = reason, ._DisplayName = displayName,
+                                                                    ._TypeName = typeName, ._IsDrive = True}
         End Function
 
         ''' <summary>複数の項目（count は数、totalSize はファイルの大きさの合計、hasFiles はファイルが 1 つでもあるか〔フォルダだけなら大きさは出さない〕）。</summary>
@@ -138,10 +157,18 @@ Namespace Preview
         ''' <summary>複数の項目に、ファイルが 1 つでもあるか（<see cref="PreviewKind.Multiple"/> のとき）。</summary>
         Public ReadOnly Property HasFiles As Boolean
 
-        ''' <summary>同じものを出すか（種類とパスが同じ。パスの大文字小文字は区別しない。複数は数・合計・ファイルの有無が同じ）。</summary>
+        ''' <summary>
+        ''' 同じものを出すか（種類とパスが同じ。パスの大文字小文字は区別しない。複数は数・合計・ファイルの有無が同じ。読まない項目は、理由・表示名・種類の名前も
+        ''' 同じ〔ドライブの一覧の行が「確認中…」から「開けません」に替わったら出し直す。02 §5.7。M4-274〕）。
+        ''' </summary>
         Public Function SameAs(other As PreviewTarget) As Boolean
             If other Is Nothing OrElse other.Kind <> Kind Then Return False
             If Kind = PreviewKind.Multiple Then Return other.Count = Count AndAlso other.Size = Size AndAlso other.HasFiles = HasFiles
+            If Kind = PreviewKind.Unreachable AndAlso Not (String.Equals(other.Reason, Reason, StringComparison.Ordinal) AndAlso
+                                                          String.Equals(other.DisplayName, DisplayName, StringComparison.Ordinal) AndAlso
+                                                          String.Equals(other.TypeName, TypeName, StringComparison.Ordinal)) Then
+                Return False
+            End If
             Return String.Equals(other.Path, Path, StringComparison.OrdinalIgnoreCase)
         End Function
 
@@ -150,9 +177,10 @@ Namespace Preview
         ''' </summary>
         Public Function DescribeUnreachable() As String
             Dim lines As New List(Of String) From {If(Reason, "読み込みません。"), ""}
-            Dim name As String = FolderPath.GetName(Path)
+            Dim name As String = If(DisplayName, FolderPath.GetName(Path))
             lines.Add("名前: " & If(name, Path))
-            Dim location As String = FolderPath.GetParent(Path)
+            If Not String.IsNullOrEmpty(TypeName) Then lines.Add("種類: " & TypeName)
+            Dim location As String = If(IsDrive, Nothing, FolderPath.GetParent(Path))
             If location IsNot Nothing Then lines.Add("場所: " & location)
             If Size > 0 Then lines.Add("大きさ: " & SizeText.FormatTotal(Size))
             If LastWriteTimeUtc > DateTime.MinValue Then
