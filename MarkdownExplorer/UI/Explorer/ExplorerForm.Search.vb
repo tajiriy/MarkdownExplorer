@@ -86,10 +86,13 @@ Partial Public Class ExplorerForm
         End If
         ' 起動時のモード（固定のモードがあればそれ、なければ最後に使ったモード。02 §3.2。M1-84b・M3-35）
         ShowSearchMode(AppServices.Settings.Search.InitialMode)
-        ' 場所の列は検索結果のとき、抜粋の列は本文検索の結果のときだけ出す（列の幅は、デザイナの並びでの位置で覚えておく。M3-08）
+        ' 場所の列は検索結果のとき、抜粋の列は本文検索の結果のとき、合計サイズ・空き領域の列はドライブの一覧のときだけ出す（列の幅は、デザイナの並びでの
+        ' 位置で覚えておく。M3-08。02 §5.7。M4-269）
         For Each pane As ExplorerPane In _panes
             pane.List.Columns.Remove(pane.LocationColumn)
             pane.List.Columns.Remove(pane.SnippetColumn)
+            pane.List.Columns.Remove(pane.TotalColumn)
+            pane.List.Columns.Remove(pane.FreeColumn)
             pane.ShownColumns = ListColumns.Folder
         Next
         RefreshQuickAccessSnapshot()

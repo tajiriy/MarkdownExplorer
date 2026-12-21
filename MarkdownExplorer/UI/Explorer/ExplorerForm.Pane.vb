@@ -21,13 +21,16 @@ Partial Public Class ExplorerForm
             Me.List = list
             Me.Header = header
             Me.Host = host
-            ' 列はデザイナの並び（名前・更新日時・種類・サイズ・場所・抜粋）。表示によって足し外しするので、ここで取っておく（M4-171）
+            ' 列はデザイナの並び（名前・更新日時・種類・サイズ・場所・抜粋・合計サイズ・空き領域）。表示によって足し外しするので、ここで取っておく（M4-171。
+            ' 合計サイズ・空き領域はドライブの一覧の列で、末尾に足した〔前の版で覚えた列の幅の位置を変えないため〕。02 §5.7。M4-269）
             NameColumn = list.Columns(0)
             ModifiedColumn = list.Columns(1)
             TypeColumn = list.Columns(2)
             SizeColumn = list.Columns(3)
             LocationColumn = list.Columns(4)
             SnippetColumn = list.Columns(5)
+            TotalColumn = list.Columns(6)
+            FreeColumn = list.Columns(7)
         End Sub
 
         ''' <summary>このペインの一覧。</summary>
@@ -80,6 +83,8 @@ Partial Public Class ExplorerForm
         Friend ReadOnly Property SizeColumn As ColumnHeader
         Friend ReadOnly Property LocationColumn As ColumnHeader
         Friend ReadOnly Property SnippetColumn As ColumnHeader
+        Friend ReadOnly Property TotalColumn As ColumnHeader
+        Friend ReadOnly Property FreeColumn As ColumnHeader
 
         ''' <summary>表示中の場所の一覧（zip の中も）。</summary>
         Friend Contents As New FolderContents("", New List(Of FileEntry)())

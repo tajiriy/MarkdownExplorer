@@ -20,6 +20,8 @@ Partial Public Class ExplorerForm
         NameResults
         ''' <summary>本文検索の結果: 名前・抜粋・場所・更新日時（03 §1.2。同じ名前の Markdown が多いため場所も残す）。</summary>
         Body
+        ''' <summary>ドライブ／ネットワークの一覧: 名前・種類・合計サイズ・空き領域（02 §5.7。M4-269）。</summary>
+        Drives
     End Enum
 
     ''' <summary>本文検索を走らせるもの（新しい入力で前の検索を取り消す）と、抜粋を作るもの。</summary>
@@ -59,6 +61,9 @@ Partial Public Class ExplorerForm
             Case ListColumns.Body
                 wanted = {pane.NameColumn, pane.ModifiedColumn, pane.LocationColumn, pane.SnippetColumn}
                 order = {pane.NameColumn, pane.SnippetColumn, pane.LocationColumn, pane.ModifiedColumn}
+            Case ListColumns.Drives
+                wanted = {pane.NameColumn, pane.TypeColumn, pane.TotalColumn, pane.FreeColumn}
+                order = wanted
             Case Else
                 wanted = {pane.NameColumn, pane.ModifiedColumn, pane.TypeColumn, pane.SizeColumn}
                 order = wanted

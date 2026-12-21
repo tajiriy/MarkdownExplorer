@@ -78,6 +78,8 @@ Partial Class ExplorerForm
         Me.SizeColumn1 = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
         Me.LocationColumn1 = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
         Me.SnippetColumn1 = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
+        Me.TotalColumn1 = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
+        Me.FreeColumn1 = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
         Me.PaneSplit = New System.Windows.Forms.SplitContainer()
         Me.PaneHost1 = New System.Windows.Forms.Panel()
         Me.PaneHeader1 = New System.Windows.Forms.Label()
@@ -90,6 +92,8 @@ Partial Class ExplorerForm
         Me.SizeColumn2 = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
         Me.LocationColumn2 = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
         Me.SnippetColumn2 = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
+        Me.TotalColumn2 = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
+        Me.FreeColumn2 = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
         Me.PaneHeader2 = New System.Windows.Forms.Label()
         Me.PaneHost3 = New System.Windows.Forms.Panel()
         Me.ItemList3 = New System.Windows.Forms.ListView()
@@ -99,6 +103,8 @@ Partial Class ExplorerForm
         Me.SizeColumn3 = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
         Me.LocationColumn3 = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
         Me.SnippetColumn3 = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
+        Me.TotalColumn3 = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
+        Me.FreeColumn3 = CType(New System.Windows.Forms.ColumnHeader(), System.Windows.Forms.ColumnHeader)
         Me.PaneHeader3 = New System.Windows.Forms.Label()
         Me.PreviewPanel = New System.Windows.Forms.Panel()
         Me.PreviewHandlerPanel = New System.Windows.Forms.Panel()
@@ -715,7 +721,7 @@ Partial Class ExplorerForm
         '
         Me.ItemList1.AllowDrop = True
         Me.ItemList1.BorderStyle = System.Windows.Forms.BorderStyle.None
-        Me.ItemList1.Columns.AddRange(New System.Windows.Forms.ColumnHeader() {Me.NameColumn1, Me.ModifiedColumn1, Me.TypeColumn1, Me.SizeColumn1, Me.LocationColumn1, Me.SnippetColumn1})
+        Me.ItemList1.Columns.AddRange(New System.Windows.Forms.ColumnHeader() {Me.NameColumn1, Me.ModifiedColumn1, Me.TypeColumn1, Me.SizeColumn1, Me.LocationColumn1, Me.SnippetColumn1, Me.TotalColumn1, Me.FreeColumn1})
         Me.ItemList1.Dock = System.Windows.Forms.DockStyle.Fill
         Me.ItemList1.FullRowSelect = True
         Me.ItemList1.HideSelection = False
@@ -760,11 +766,22 @@ Partial Class ExplorerForm
         Me.SnippetColumn1.Text = "抜粋"
         Me.SnippetColumn1.Width = 360
         '
+        'TotalColumn1
+        '
+        Me.TotalColumn1.Text = "合計サイズ"
+        Me.TotalColumn1.TextAlign = System.Windows.Forms.HorizontalAlignment.Right
+        Me.TotalColumn1.Width = 100
+        '
+        'FreeColumn1
+        '
+        Me.FreeColumn1.Text = "空き領域"
+        Me.FreeColumn1.Width = 200
+        '
         'ItemList2
         '
         Me.ItemList2.AllowDrop = True
         Me.ItemList2.BorderStyle = System.Windows.Forms.BorderStyle.None
-        Me.ItemList2.Columns.AddRange(New System.Windows.Forms.ColumnHeader() {Me.NameColumn2, Me.ModifiedColumn2, Me.TypeColumn2, Me.SizeColumn2, Me.LocationColumn2, Me.SnippetColumn2})
+        Me.ItemList2.Columns.AddRange(New System.Windows.Forms.ColumnHeader() {Me.NameColumn2, Me.ModifiedColumn2, Me.TypeColumn2, Me.SizeColumn2, Me.LocationColumn2, Me.SnippetColumn2, Me.TotalColumn2, Me.FreeColumn2})
         Me.ItemList2.Dock = System.Windows.Forms.DockStyle.Fill
         Me.ItemList2.FullRowSelect = True
         Me.ItemList2.HideSelection = False
@@ -809,11 +826,22 @@ Partial Class ExplorerForm
         Me.SnippetColumn2.Text = "抜粋"
         Me.SnippetColumn2.Width = 360
         '
+        'TotalColumn2
+        '
+        Me.TotalColumn2.Text = "合計サイズ"
+        Me.TotalColumn2.TextAlign = System.Windows.Forms.HorizontalAlignment.Right
+        Me.TotalColumn2.Width = 100
+        '
+        'FreeColumn2
+        '
+        Me.FreeColumn2.Text = "空き領域"
+        Me.FreeColumn2.Width = 200
+        '
         'ItemList3
         '
         Me.ItemList3.AllowDrop = True
         Me.ItemList3.BorderStyle = System.Windows.Forms.BorderStyle.None
-        Me.ItemList3.Columns.AddRange(New System.Windows.Forms.ColumnHeader() {Me.NameColumn3, Me.ModifiedColumn3, Me.TypeColumn3, Me.SizeColumn3, Me.LocationColumn3, Me.SnippetColumn3})
+        Me.ItemList3.Columns.AddRange(New System.Windows.Forms.ColumnHeader() {Me.NameColumn3, Me.ModifiedColumn3, Me.TypeColumn3, Me.SizeColumn3, Me.LocationColumn3, Me.SnippetColumn3, Me.TotalColumn3, Me.FreeColumn3})
         Me.ItemList3.Dock = System.Windows.Forms.DockStyle.Fill
         Me.ItemList3.FullRowSelect = True
         Me.ItemList3.HideSelection = False
@@ -857,6 +885,17 @@ Partial Class ExplorerForm
         '
         Me.SnippetColumn3.Text = "抜粋"
         Me.SnippetColumn3.Width = 360
+        '
+        'TotalColumn3
+        '
+        Me.TotalColumn3.Text = "合計サイズ"
+        Me.TotalColumn3.TextAlign = System.Windows.Forms.HorizontalAlignment.Right
+        Me.TotalColumn3.Width = 100
+        '
+        'FreeColumn3
+        '
+        Me.FreeColumn3.Text = "空き領域"
+        Me.FreeColumn3.Width = 200
         '
         'PreviewPanel
         '
@@ -1578,4 +1617,10 @@ Partial Class ExplorerForm
     Friend WithEvents SheetZoom150Item As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents SheetZoom200Item As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents SheetZoomNoteLabel As System.Windows.Forms.ToolStripLabel
+    Friend WithEvents TotalColumn1 As System.Windows.Forms.ColumnHeader
+    Friend WithEvents FreeColumn1 As System.Windows.Forms.ColumnHeader
+    Friend WithEvents TotalColumn2 As System.Windows.Forms.ColumnHeader
+    Friend WithEvents FreeColumn2 As System.Windows.Forms.ColumnHeader
+    Friend WithEvents TotalColumn3 As System.Windows.Forms.ColumnHeader
+    Friend WithEvents FreeColumn3 As System.Windows.Forms.ColumnHeader
 End Class
