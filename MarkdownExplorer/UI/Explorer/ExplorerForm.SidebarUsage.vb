@@ -1,10 +1,11 @@
 ﻿Imports MarkdownExplorer.Core.FileSystem
 Imports MarkdownExplorer.Core.Logging
 Imports MarkdownExplorer.Core.QuickAccess
+Imports MarkdownExplorer.Core.Settings
 
 ' エクスプローラウィンドウのサイドバーの「よく使う」「最近使った」の節（02 §4.3・§4.4、03 §1 の (3)。M1-96・M1-96a）。利用の記録（app.db）から
 ' UI スレッドの外で読み、変わったら読み直す（ほかのウィンドウで使ったときも）。場所の有無の確かめとアイコンは、ピンと同じもの（ExplorerForm.Sidebar.vb）を使う。
-' 節はウィンドウを開いたときは閉じておく（02 §4.1。43 回目の要望。M4-278）。
+' 節はウィンドウを開いたときは閉じておき、設定で出さない節はサイドバーから外す（02 §4.1。43 回目の要望。M4-278・M4-280）。
 Partial Public Class ExplorerForm
 
     ''' <summary>サイドバーの「よく使う」の節。</summary>
@@ -53,16 +54,48 @@ Partial Public Class ExplorerForm
     ''' <summary>よく使う・最近使ったが空のときのヒント。</summary>
     Private Const UsageEmptyTip As String = "フォルダへ移ったり、ファイルを開いたりすると、ここに上がります"
 
-    ''' <summary>サイドバーに「よく使う」「最近使った」の節を足す（ピン留めの節の下）。</summary>
+    ''' <summary>サイドバーに「よく使う」「最近使った」の節を足す（ピン留めの節の下。設定で出さない節は置かない。M4-280）。</summary>
     Private Sub AddUsageSections()
         _frequentNode = New TreeNode(FrequentHeader(AppServices.Settings.Explorer.FrequentKind)) With {.ImageIndex = 0, .SelectedImageIndex = 0}
         _recentNode = New TreeNode(RecentHeader(AppServices.Settings.Explorer.RecentKind)) With {.ImageIndex = 0, .SelectedImageIndex = 0}
-        Dim index As Integer = SidebarTree.Nodes.IndexOf(_pinsNode) + 1
-        SidebarTree.Nodes.Insert(index, _frequentNode)
-        SidebarTree.Nodes.Insert(index + 1, _recentNode)
+        PlaceUsageSections()
         SetSectionIcon(_frequentNode, FrequentShellName)
         SetSectionIcon(_recentNode, RecentShellName())
     End Sub
+
+    ''' <summary>
+    ''' 「よく使う」「最近使った」の節を、設定（サイドバーに出すか。02 §4.1・§10。M4-280）に合わせて、ピン留めの節の下にこの順で置くか、サイドバーから外す。
+    ''' 外した節のノードは捨てずに持ち（中身と開閉も残る）、読み込まない（<see cref="LoadFrequent"/>・<see cref="LoadRecent"/>。場所の有無も確かめない。
+    ''' 07 §1 #463）。置き直した節は、呼び出し側が読み直す。
+    ''' </summary>
+    Private Sub PlaceUsageSections()
+        Dim explorer As ExplorerSettings = AppServices.Settings.Explorer
+        Dim index As Integer = SidebarTree.Nodes.IndexOf(_pinsNode) + 1
+        If PlaceUsageSection(_frequentNode, explorer.ShowFrequentSection, index) Then index += 1
+        PlaceUsageSection(_recentNode, explorer.ShowRecentSection, index)
+        ' 外した節の、読み直し・確かめの途中の結果を捨てる
+        If Not explorer.ShowFrequentSection Then _frequentVersion += 1
+        If Not explorer.ShowRecentSection Then _recentVersion += 1
+    End Sub
+
+    ''' <summary>show なら section をサイドバーの index の位置に置き（置いてあればそのまま）、でなければ外す。置いてあれば True。</summary>
+    Private Function PlaceUsageSection(section As TreeNode, show As Boolean, index As Integer) As Boolean
+        If show Then
+            If section.TreeView Is Nothing Then SidebarTree.Nodes.Insert(index, section)
+            Return True
+        End If
+        If section.TreeView IsNot Nothing Then
+            ' 外す項目のヒントを残さない（M4-225）
+            _sidebarTips?.Hide()
+            section.Remove()
+        End If
+        Return False
+    End Function
+
+    ''' <summary>section（よく使う・最近使ったの節）をサイドバーに置いているか（設定で出さない節は外している。M4-280）。</summary>
+    Private Shared Function IsSectionPlaced(section As TreeNode) As Boolean
+        Return section IsNot Nothing AndAlso section.TreeView IsNot Nothing
+    End Function
 
     ''' <summary>
     ''' app.db を開き終えたら、よく使う・最近使ったを出し、変わったら読み直す（Nothing なら、読み込めなかった旨を出す）。
@@ -112,7 +145,8 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private Async Sub LoadFrequent()
         Dim usage As UsageStore = _watchedUsage
-        If usage Is Nothing OrElse IsDisposed Then Return
+        ' 設定で出さない節は読み込まない（置き直したときに読む。M4-280）
+        If usage Is Nothing OrElse IsDisposed OrElse Not IsSectionPlaced(_frequentNode) Then Return
         If SidebarEditing() Then
             ' 名前を編集している間は作り直さない（編集を終えたら読み直す）
             _frequentReloadPending = True
@@ -148,7 +182,7 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private Async Sub LoadRecent()
         Dim recent As RecentStore = _watchedRecent
-        If recent Is Nothing OrElse IsDisposed Then Return
+        If recent Is Nothing OrElse IsDisposed OrElse Not IsSectionPlaced(_recentNode) Then Return
         If SidebarEditing() Then
             _recentReloadPending = True
             Return
@@ -354,9 +388,11 @@ Partial Public Class ExplorerForm
 
     ''' <summary>
     ''' クイックアクセスの設定（表示件数・半減期。02 §10）を適用した: よく使う・最近使ったの節と、出していれば候補表示を、新しい件数で出し直す（M3-36）。
+    ''' 節をサイドバーに出すかも合わせる（外す・置き直す。M4-280）。
     ''' </summary>
     Friend Sub QuickAccessSettingsChanged()
         If IsDisposed Then Return
+        PlaceUsageSections()
         LoadFrequent()
         LoadRecent()
         If ActivePane.ShowingCandidates AndAlso String.IsNullOrWhiteSpace(SearchBox.Text) Then ShowCandidates(ActivePane, SelectedResultPath(ActivePane))
