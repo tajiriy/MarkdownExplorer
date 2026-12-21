@@ -195,6 +195,10 @@
       <DependentUpon>ExplorerForm.vb</DependentUpon>
       <SubType>Form</SubType>
     </Compile>
+    <Compile Include="UI\Explorer\ExplorerForm.DriveList.vb">
+      <DependentUpon>ExplorerForm.vb</DependentUpon>
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="UI\Explorer\ExplorerForm.Drop.vb">
       <DependentUpon>ExplorerForm.vb</DependentUpon>
       <SubType>Form</SubType>

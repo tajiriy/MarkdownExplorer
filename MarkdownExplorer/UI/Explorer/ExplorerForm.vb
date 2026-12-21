@@ -270,6 +270,8 @@ Public Class ExplorerForm
     ''' zip に入った（enteredZip。ほかの場所から入った）ときだけ、zip ファイルを開いたとしてすぐ数える（02 §5.6。M4-106）。
     ''' </summary>
     Private Sub NoteNavigation(pane As ExplorerPane, path As String, source As NavigationSource, Optional enteredZip As Boolean = True)
+        ' ドライブの一覧はフォルダではないので数えない（02 §5.7。後ろのタブで開いたときもここを通る）
+        If DriveListLocation.IsPath(path) Then Return
         If IsZipVirtual(pane, path.TrimEnd("\"c), isFolder:=True) Then
             If enteredZip AndAlso UsagePolicy.TimingOf(source) <> UsageTiming.Never Then AppServices.RecordUsage(pane.Archive.ZipPath, False)
             Return
@@ -367,8 +369,9 @@ Public Class ExplorerForm
         Try
             Dim location As LoadedLocation = Await LoadLocationAsync(pane, request.Path, showHidden, source.Token, request.AllowArchive, allowDownload:=Not request.Automatic)
             Dim contents As FolderContents = location.Contents
-            ' 読み込めた（届いた）ので記録する（右クリックで OS 標準のメニューを出してよいか。04 §14。M3-28。zip の中なら、zip のあるフォルダ）
-            AppServices.Reachability.Record(If(location.Archive Is Nothing, request.Path, FolderPath.GetParent(location.Archive.ZipPath)))
+            ' 読み込めた（届いた）ので記録する（右クリックで OS 標準のメニューを出してよいか。04 §14。M3-28。zip の中なら、zip のあるフォルダ。ドライブの
+            ' 一覧は場所ではないので記録しない。02 §5.7）
+            If Not DriveListLocation.IsPath(request.Path) Then AppServices.Reachability.Record(If(location.Archive Is Nothing, request.Path, FolderPath.GetParent(location.Archive.ZipPath)))
             If source.IsCancellationRequested Then Return
             ' 読んだ直後は名前の昇順。ほかの順で表示しているなら、その順に並べ替える
             Dim column As SortColumn = pane.SortBy
@@ -460,8 +463,10 @@ Public Class ExplorerForm
             pane.HeaderNote = Nothing
             UpdateTabTitle(pane)
         End If
+        ' ドライブの一覧（印の場所）は、フォルダとして扱わない（右クリックメニューの空打ち・利用の記録・索引の補正・変更の監視をしない。02 §5.7。M4-270）
+        Dim driveList As Boolean = DriveListLocation.IsPath(request.Path)
         ' 最初の右クリックを速くするため、起動後に 1 回だけ、右クリックメニューを裏で作っておく（M3-24。zip の中には OS 標準のメニューを出さない）
-        If pane.Archive Is Nothing Then WarmUpContextMenu(contents)
+        If pane.Archive Is Nothing AndAlso Not driveList Then WarmUpContextMenu(contents)
         If Not request.TabSwitch Then
             If wasShown Then
                 UpdateHistory(pane, request.Path, request.HistoryIndex, leavingName, leavingView, keepResults)
@@ -473,7 +478,7 @@ Public Class ExplorerForm
         ' 作り直すのを待っていた検索結果・候補の表示は、ほかの所へ移ったら捨てる（M4-172 のレビュー）
         If Not request.Refresh Then pane.PendingSearchView = Nothing
         ' 利用として数える（移った操作の種類による。02 §4.3、M1-91。タブの切り替えは数えない）
-        If Not request.Refresh AndAlso Not request.TabSwitch Then NoteNavigation(pane, request.Path, request.Usage, enteredZip)
+        If Not request.Refresh AndAlso Not request.TabSwitch AndAlso Not driveList Then NoteNavigation(pane, request.Path, request.Usage, enteredZip)
         If keepResults Then
             ' 一覧は検索結果のまま。範囲が「このフォルダ以下」の検索結果なら、下のフォルダが替わったので検索し直す（07 §1 #83）
             If Not samePath AndAlso Not pane.ShowingCandidates AndAlso pane.ShownQuery IsNot Nothing AndAlso QueryScope(pane.ShownQuery) <> SearchScope.All Then
@@ -497,14 +502,19 @@ Public Class ExplorerForm
         If Not request.Refresh AndAlso Not keepResults AndAlso request.RestoreView Is Nothing AndAlso pane.Archive Is Nothing AndAlso Not pane.IsShowingResults AndAlso pane Is ActivePane Then RevealInSidebarTree(request.Path)
         ' 表示したフォルダの直下を、索引にも反映する（閲覧時補正。02 §2.5、M1-59。サービスが裏で列挙し直して当てるので、待たない。zip の中は索引の外）
         Dim service As IndexService = AppServices.Index
-        If service IsNot Nothing AndAlso pane.Archive Is Nothing Then
+        If service IsNot Nothing AndAlso pane.Archive Is Nothing AndAlso Not driveList Then
             ' 結果は待たない（補正は例外を投げず、失敗はサービスが記録する）
             Dim ignored As Task = service.CorrectFolderAsync(request.Path)
         End If
-        ' zip の中なら、zip ファイルを見張る（zip のあるフォルダを監視する。02 §5.6）
-        Dim watchTarget As String = If(pane.Archive Is Nothing, request.Path, pane.Archive.ZipPath)
-        If Not String.Equals(watchTarget, pane.WatchedPath, StringComparison.OrdinalIgnoreCase) OrElse (pane.Archive IsNot Nothing) <> pane.WatchedIsZip Then
-            StartWatching(pane, watchTarget, isZip:=pane.Archive IsNot Nothing)
+        If driveList Then
+            ' ドライブの一覧は見張らない（前のフォルダの監視をやめる）
+            StopWatching(pane)
+        Else
+            ' zip の中なら、zip ファイルを見張る（zip のあるフォルダを監視する。02 §5.6）
+            Dim watchTarget As String = If(pane.Archive Is Nothing, request.Path, pane.Archive.ZipPath)
+            If Not String.Equals(watchTarget, pane.WatchedPath, StringComparison.OrdinalIgnoreCase) OrElse (pane.Archive IsNot Nothing) <> pane.WatchedIsZip Then
+                StartWatching(pane, watchTarget, isZip:=pane.Archive IsNot Nothing)
+            End If
         End If
         If pane.PendingNotice IsNot Nothing Then
             ' アクティブでないペインの知らせは、アクティブにしたときに出す（M4-172）
@@ -516,8 +526,8 @@ Public Class ExplorerForm
             ' 一覧に出さない項目があれば、zip に入ったときに知らせる（02 §5.6）
             MessageLabel.Text = String.Format("{0:N0} 個の項目は一覧に出していません（名前が Windows で使えない・重なっている）", pane.ArchiveCatalog.UnlistedCount)
         End If
-        ' 並べ替えている間に列見出しがクリックされていたら、その順に並べ直す
-        If column <> pane.SortBy OrElse descending <> pane.SortDescending Then ResortCurrent(pane)
+        ' 並べ替えている間に列見出しがクリックされていたら、その順に並べ直す（ドライブの一覧は、行を作るときに並べている）
+        If Not driveList AndAlso (column <> pane.SortBy OrElse descending <> pane.SortDescending) Then ResortCurrent(pane)
         ' 01 §7.1 の「フォルダ表示」の測り方（移動の操作 → 一覧に全項目が並ぶ）に合わせて、描き終えるまでを測る
         pane.List.Update()
         AppServices.Log.Write(LogLevel.Debug, String.Format("フォルダを表示した: {0}、{1:N0} 件、{2:F0} ms", request.Path, contents.Entries.Count, watch.Elapsed.TotalMilliseconds))
@@ -732,6 +742,11 @@ Public Class ExplorerForm
         total = 0
         Dim hasFile As Boolean = False
         For Each index As Integer In ActivePane.List.SelectedIndices
+            If ActivePane.IsShowingDrives Then
+                ' ドライブの一覧の行は、数だけを数える（大きさの合計は出さない。02 §5.7）
+                If index < ActivePane.DriveRows.Count Then count += 1
+                Continue For
+            End If
             If ActivePane.IsShowingResults Then
                 ' 欄の見出しの行（候補表示）は項目ではないので数えない
                 If index >= ActivePane.ResultRows.Count OrElse ActivePane.ResultRows(index).Kind = Core.Search.SearchRowKind.Header Then Continue For
@@ -762,7 +777,7 @@ Public Class ExplorerForm
             Return
         End If
         ' 検索結果から開けなかったときは、一覧は検索結果のままなので、件数も検索結果のまま（M1-89a）
-        If Not pane.IsShowingResults Then ItemCountLabel.Text = String.Format("{0:N0} 個の項目", pane.Contents.Entries.Count)
+        If Not pane.IsShowingResults Then ItemCountLabel.Text = String.Format("{0:N0} 個の項目", pane.RowCount)
         MessageLabel.Text = message
     End Sub
 
@@ -827,13 +842,18 @@ Public Class ExplorerForm
             Next
         End If
         pane.Contents = contents
+        ' ドライブの一覧（印の場所）なら、行を作る（02 §5.7。M4-270。検索結果を出したままなら、検索結果をやめたときに作り直す）
+        pane.DriveRows = If(DriveListLocation.IsPath(contents.Path), BuildDriveRows(pane), Nothing)
         ' 題はフォルダの名前（ドライブの直下・共有の根はパス）とアプリの名前・版（03 §4。M4-29）
         If active Then Text = Core.Startup.AppTitle.ForFolder(contents.Path, My.Application.Info.Version)
         UpdateTabTitle(pane)
         If updateList Then
-            pane.List.VirtualListSize = contents.Entries.Count
+            ' 列はフォルダの一覧かドライブの一覧（同じなら替えない）。行の数を替えてから並べ替えの矢印を付け直す
+            ApplyListColumns(pane, If(pane.DriveRows IsNot Nothing, ListColumns.Drives, ListColumns.Folder))
+            pane.List.VirtualListSize = pane.RowCount
             pane.List.Invalidate()
-            ShowCount(pane, String.Format("{0:N0} 個の項目", contents.Entries.Count))
+            pane.UpdateSortArrow()
+            ShowCount(pane, String.Format("{0:N0} 個の項目", pane.RowCount))
         End If
         If Not active Then Return
         _breadcrumbSegments = Breadcrumb.Split(contents.Path)
@@ -852,6 +872,11 @@ Public Class ExplorerForm
     Private Sub RetrieveListItem(pane As ExplorerPane, e As RetrieveVirtualItemEventArgs)
         If pane.IsShowingResults Then
             RetrieveResultItem(pane, e)
+            Return
+        End If
+        If pane.DriveRows IsNot Nothing Then
+            ' ドライブの一覧の行（02 §5.7。M4-270）
+            e.Item = If(e.ItemIndex < pane.DriveRows.Count, DriveListItem(pane.DriveRows(e.ItemIndex)), New ListViewItem(""))
             Return
         End If
         If e.ItemIndex >= pane.Contents.Entries.Count Then
@@ -938,6 +963,8 @@ Public Class ExplorerForm
             SortResultsBy(ActivePane.List.Columns(e.Column))
             Return
         End If
+        ' ドライブの一覧の並べ替えは M4-271（フォルダの一覧の並べ方は替えない）
+        If ActivePane.IsShowingDrives Then Return
         ActivePane.SortByHeader(ActivePane.List.Columns(e.Column))
         ResortCurrent(ActivePane)
     End Sub
@@ -961,8 +988,8 @@ Public Class ExplorerForm
 
     ''' <summary>表示中の中身を、今の並べ替えの順に並べ直す。選択とフォーカスは同じ項目に残す。</summary>
     Private Async Sub ResortCurrent(pane As ExplorerPane)
-        ' 検索結果の列での並べ替えは M1-85a（ここはフォルダの一覧だけ）
-        If pane.IsShowingResults Then Return
+        ' 検索結果の列での並べ替えは M1-85a、ドライブの一覧は行を作るときに並べる（ここはフォルダの一覧だけ）
+        If pane.IsShowingResults OrElse pane.DriveRows IsNot Nothing Then Return
         ' 並べ替えは始めたペインに出す（その間にアクティブなペインを替えても。M4-172）
         pane.SortVersion += 1
         Dim version As Integer = pane.SortVersion
@@ -980,7 +1007,7 @@ Public Class ExplorerForm
             If version = pane.SortVersion Then pane.SortingContents = Nothing
         End Try
         ' 並べ替えている間に、別の並べ替えやフォルダの移動、検索結果への切り替えがあったら捨てる
-        If version <> pane.SortVersion OrElse contents IsNot pane.Contents OrElse pane.IsShowingResults Then Return
+        If version <> pane.SortVersion OrElse contents IsNot pane.Contents OrElse pane.IsShowingResults OrElse pane.DriveRows IsNot Nothing Then Return
         pane.ShowResorted(contents, sorted)
     End Sub
 

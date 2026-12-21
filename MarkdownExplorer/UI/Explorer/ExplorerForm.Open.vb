@@ -30,6 +30,12 @@ Partial Public Class ExplorerForm
             If focusedItem.Index < ActivePane.ResultRows.Count Then OpenResult(ActivePane, ActivePane.ResultRows(focusedItem.Index))
             Return
         End If
+        If ActivePane.IsShowingDrives Then
+            ' ドライブの一覧の行は、そのドライブ・共有へ移る（02 §5.7。M4-270）
+            OpenDriveRow(ActivePane, focusedItem.Index)
+            Return
+        End If
+        If focusedItem.Index >= ActivePane.Contents.Entries.Count Then Return
         OpenEntry(ActivePane.Contents.Entries(focusedItem.Index))
     End Sub
 

@@ -12,6 +12,11 @@ Partial Public Class ExplorerForm
     ''' <summary>このウィンドウのドライブ・共有の項目に出している空き（項目のパス → 空き。取れていない項目は入れない。M4-260）。</summary>
     Private ReadOnly _driveSpaces As New Dictionary(Of String, DriveSpace)(StringComparer.OrdinalIgnoreCase)
 
+    ''' <summary>
+    ''' 空きの問い合わせの答えが一度でも届いた項目のパス（取れなかった答えも。ドライブの一覧の行の「確認中…」と「開けません」を分ける。02 §5.7。M4-270）。
+    ''' </summary>
+    Private ReadOnly _driveSpaceAnswered As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+
     ''' <summary>ウィンドウがアクティブになったときに問い合わせ直す、前の問い合わせからの古さ（02 §4.1）。</summary>
     Private Shared ReadOnly DriveSpaceRefreshAge As TimeSpan = TimeSpan.FromMinutes(1)
 
@@ -51,6 +56,7 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private Sub ForgetDriveSpace(root As String)
         _driveSpaces.Remove(root)
+        _driveSpaceAnswered.Remove(root)
         If _drivesNode Is Nothing Then Return
         For Each node As TreeNode In _drivesNode.Nodes
             If String.Equals(TryCast(node.Tag, String), root, StringComparison.OrdinalIgnoreCase) Then
@@ -90,8 +96,10 @@ Partial Public Class ExplorerForm
         Dim node As TreeNode = DriveSpaceNode(root)
         If node Is Nothing Then
             _driveSpaces.Remove(root)
+            _driveSpaceAnswered.Remove(root)
             Return
         End If
+        _driveSpaceAnswered.Add(root)
         Dim shown As DriveSpace = Nothing
         _driveSpaces.TryGetValue(root, shown)
         If Object.Equals(shown, space) Then Return

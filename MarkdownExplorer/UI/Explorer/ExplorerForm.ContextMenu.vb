@@ -71,6 +71,10 @@ Partial Public Class ExplorerForm
                 Return True
             End If
         End If
+        If ActivePane.IsShowingDrives Then
+            ' ドライブの一覧の右クリック（行のメニューは M4-273。何もない所には何も出さない。02 §5.7）
+            Return True
+        End If
         If InZipView(ActivePane) OrElse ZipResultsSelected Then
             ' zip の中は、zip の中のメニュー（OS 標準のメニューは出さない。Shift でも同じ。02 §5.5。M4-106）。検索結果の zip の中の項目も（M4-112。
             ' 検索結果の空いた所は、上で何も出さずに戻っている）
@@ -305,7 +309,8 @@ Partial Public Class ExplorerForm
         For Each pane As ExplorerPane In VisiblePanes
             If pane.IsShowingResults Then Continue For
             Dim folder As String = If(pane.Archive Is Nothing, pane.Contents.Path, FolderPath.GetParent(pane.Archive.ZipPath))
-            If String.IsNullOrEmpty(folder) OrElse IsOnFixedDrive(folder) Then Continue For
+            ' ドライブの一覧は場所ではない（02 §5.7）
+            If String.IsNullOrEmpty(folder) OrElse DriveListLocation.IsPath(folder) OrElse IsOnFixedDrive(folder) Then Continue For
             folders.Add(folder)
         Next
         For Each folder As String In folders

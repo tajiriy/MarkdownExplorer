@@ -669,7 +669,8 @@ Friend NotInheritable Class AppServices
     ''' データベースを開けなかったときは記録しない。書けなかったら記録して続ける（利用者の操作は止めない）。
     ''' </summary>
     Friend Shared Sub RecordUsage(path As String, isFolder As Boolean)
-        If String.IsNullOrEmpty(path) Then Return
+        ' ドライブの一覧（印の場所。02 §5.7）は場所ではないので記録しない（呼び出し側でも止めている）
+        If String.IsNullOrEmpty(path) OrElse DriveListLocation.IsPath(path) Then Return
         ' 呼んだときの記録しない場所（設定の画面はリストごと入れ替えるので、この写しは変わらない）
         Dim excluded As List(Of String) = Settings.QuickAccess.ExcludedLocations
         Dim tempFolder As String = If(_paths Is Nothing, Nothing, _paths.TempFolder)

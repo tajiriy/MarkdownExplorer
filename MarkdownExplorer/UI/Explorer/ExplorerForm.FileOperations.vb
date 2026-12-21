@@ -66,6 +66,8 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private Function SelectedItemsForOperation() As List(Of String)
         Dim paths As New List(Of String)()
+        ' ドライブの一覧の行は、ファイル操作の対象にしない（ドライブそのものを消したり移したりしない。02 §5.7。M4-270）
+        If ActivePane.IsShowingDrives Then Return paths
         For Each index As Integer In ActivePane.List.SelectedIndices
             If ActivePane.IsShowingResults Then
                 If index >= ActivePane.ResultRows.Count Then Continue For
@@ -909,6 +911,11 @@ Partial Public Class ExplorerForm
             If Not String.Equals(entry.DisplayPath, entry.Path, StringComparison.Ordinal) Then matchingPath = entry.Path
             Return Tuple.Create(entry.DisplayPath, entry.IsFolder)
         End If
+        ' ドライブの一覧では、フォーカスのある行のドライブ・共有（選んでいなければ Nothing。一覧はフォルダではないので、表示中の場所には効かせない。02 §5.7）
+        If ActivePane.IsShowingDrives Then
+            Dim root As String = FocusedDriveRoot(ActivePane)
+            Return If(root Is Nothing, Nothing, Tuple.Create(root, True))
+        End If
         Dim index As Integer = ActivePane.FocusedSelectedIndex()
         If index >= 0 Then
             If ActivePane.IsShowingResults Then
@@ -1024,9 +1031,13 @@ Partial Public Class ExplorerForm
         ' zip の中の項目・場所は、OS のプロパティ画面に渡せない（02 §5.6。M4-106）
         If RefuseInZipView() Then Return
         Dim paths As List(Of String) = SelectedItemsForOperation()
-        If paths.Count = 0 Then
+        If ActivePane.IsShowingDrives Then
+            ' ドライブの一覧では、選んでいる行のドライブ・共有（選んでいなければ出さない。一覧はフォルダではない。02 §5.7。M4-270）
+            paths = SelectedDriveRoots(ActivePane)
+            If paths.Count = 0 Then Return
+        ElseIf paths.Count = 0 Then
             Dim folder As String = PaneFolder(ActivePane)
-            If ActivePane.IsShowingResults OrElse String.IsNullOrEmpty(folder) Then Return
+            If ActivePane.IsShowingResults OrElse String.IsNullOrEmpty(folder) OrElse DriveListLocation.IsPath(folder) Then Return
             paths.Add(folder)
         End If
         ' ドライブの直下・共有（親がない）を含む複数も、まとめて出せない

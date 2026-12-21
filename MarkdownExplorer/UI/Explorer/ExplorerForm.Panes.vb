@@ -299,6 +299,7 @@ Partial Public Class ExplorerForm
         pane.Archive = Nothing
         pane.ArchiveCatalog = Nothing
         pane.Contents = New FolderContents("", New List(Of FileEntry)())
+        pane.DriveRows = Nothing
     End Sub
 
     ''' <summary>タブを出し直している途中のペインの見出しに付ける印（M4-184）。</summary>

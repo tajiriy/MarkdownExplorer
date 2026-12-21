@@ -38,7 +38,10 @@ Partial Public Class ExplorerForm
             Dim groups As New List(Of ToolStripItem())()
             For index As Integer = 0 To _breadcrumbSegments.Count - 1
                 Dim nextName As String = If(index + 1 < _breadcrumbSegments.Count, _breadcrumbSegments(index + 1).Name, Nothing)
-                Dim group As ToolStripItem() = {CreateBreadcrumbButton(_breadcrumbSegments(index)), CreateBreadcrumbSeparator(pane, _breadcrumbSegments(index), nextName)}
+                ' ドライブの一覧の段には ▸ を付けない（中のフォルダはない。02 §5.7。M4-270）
+                Dim group As ToolStripItem() = If(DriveListLocation.IsPath(_breadcrumbSegments(index).Path),
+                                                  New ToolStripItem() {CreateBreadcrumbButton(_breadcrumbSegments(index))},
+                                                  New ToolStripItem() {CreateBreadcrumbButton(_breadcrumbSegments(index)), CreateBreadcrumbSeparator(pane, _breadcrumbSegments(index), nextName)})
                 BreadcrumbToolStrip.Items.AddRange(group)
                 groups.Add(group)
             Next
@@ -176,7 +179,7 @@ Partial Public Class ExplorerForm
             .DisplayStyle = ToolStripItemDisplayStyle.Text,
             .AccessibleName = segment.Name,
             .Tag = segment.Path,
-            .ToolTipText = segment.Path}
+            .ToolTipText = LocationTip(segment.Path)}
         AddHandler button.Click, AddressOf BreadcrumbButton_Click
         AddHandler button.MouseDown, AddressOf BreadcrumbButton_MouseDown
         AddHandler button.MouseMove, AddressOf BreadcrumbButton_MouseMove
@@ -207,8 +210,10 @@ Partial Public Class ExplorerForm
     Private Sub BreadcrumbButton_MouseDown(sender As Object, e As MouseEventArgs)
         _breadcrumbDragged = False
         _breadcrumbDragPath = If(e.Button = MouseButtons.Left, TryCast(DirectCast(sender, ToolStripItem).Tag, String), Nothing)
-        ' zip とその中の階層はドラッグできない（クイックアクセスにピン留めできない。02 §5.6。M4-106）
-        If _breadcrumbDragPath IsNot Nothing AndAlso IsZipVirtual(ActivePane, _breadcrumbDragPath, isFolder:=True) Then _breadcrumbDragPath = Nothing
+        ' zip とその中の階層はドラッグできない（クイックアクセスにピン留めできない。02 §5.6。M4-106）。ドライブの一覧の段も（場所ではない。02 §5.7）
+        If _breadcrumbDragPath IsNot Nothing AndAlso (IsZipVirtual(ActivePane, _breadcrumbDragPath, isFolder:=True) OrElse DriveListLocation.IsPath(_breadcrumbDragPath)) Then
+            _breadcrumbDragPath = Nothing
+        End If
         _breadcrumbDragStart = Control.MousePosition
     End Sub
 
@@ -292,12 +297,22 @@ Partial Public Class ExplorerForm
             AddressTextBox.SelectAll()
             Return
         End If
-        AddressTextBox.Text = PaneFolder(ActivePane)
+        ' ドライブの一覧では空にする（印は見せない。02 §5.7。M4-270）
+        AddressTextBox.Text = AddressBaseFolder()
         BreadcrumbToolStrip.Visible = False
         AddressTextBox.Visible = True
         AddressTextBox.Focus()
         AddressTextBox.SelectAll()
     End Sub
+
+    ''' <summary>
+    ''' アドレスバーの入力の元にするフォルダ（入力を始めたときに入れる・相対の入力を数える。アクティブなペインの場所。ドライブの一覧なら空〔相対の入力は、フォルダが
+    ''' ないので断る〕。02 §5.7。M4-270）。
+    ''' </summary>
+    Private Function AddressBaseFolder() As String
+        Dim folder As String = PaneFolder(ActivePane)
+        Return If(DriveListLocation.IsPath(folder), "", folder)
+    End Function
 
     ''' <summary>テキストの入力をやめて、パンくずに戻す（候補も閉じる）。</summary>
     Private Sub EndAddressEdit(pane As ExplorerPane)
@@ -333,7 +348,7 @@ Partial Public Class ExplorerForm
     Private Sub CommitAddress()
         HideAddressCompletions(ActivePane)
         Dim text As String = AddressTextBox.Text
-        Dim folder As String = PaneFolder(ActivePane)
+        Dim folder As String = AddressBaseFolder()
         Dim path As String = AddressInput.Resolve(text, If(String.IsNullOrEmpty(folder), Nothing, folder))
         If path Is Nothing Then
             MessageLabel.Text = "パスとして読めません: " & text
@@ -435,7 +450,7 @@ Partial Public Class ExplorerForm
         Dim version As Integer = _completionVersion
         Dim service As IndexService = AppServices.Index
         Dim store As IndexStore = If(service Is Nothing, Nothing, service.Store)
-        Dim folder As String = PaneFolder(ActivePane)
+        Dim folder As String = AddressBaseFolder()
         Dim prefix As String = PathCompletion.ToAbsolutePrefix(AddressTextBox.Text, If(String.IsNullOrEmpty(folder), Nothing, folder))
         If store Is Nothing OrElse prefix Is Nothing OrElse Not AddressTextBox.Visible Then
             HideAddressCompletions(ActivePane)

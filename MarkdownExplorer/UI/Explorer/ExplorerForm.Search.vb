@@ -272,7 +272,8 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private Function SearchScopePath(pane As ExplorerPane, scope As SearchScope) As String
         Dim folder As String = PaneFolder(pane)
-        If scope = SearchScope.All OrElse String.IsNullOrEmpty(folder) Then Return Nothing
+        ' ドライブの一覧の下はすべての場所（02 §5.7。M4-270）
+        If scope = SearchScope.All OrElse String.IsNullOrEmpty(folder) OrElse DriveListLocation.IsPath(folder) Then Return Nothing
         Return folder
     End Function
 
@@ -808,9 +809,9 @@ Partial Public Class ExplorerForm
 
     ''' <summary>
     ''' 検索結果をやめて、表示中のフォルダの一覧に戻す（M1-85。候補表示は M1-86）。結果を出している間に表示中のフォルダが変わっていたら読み直す。
-    ''' 検索結果の並べ方は関連度順に戻す（M1-85a）。
+    ''' 検索結果の並べ方は関連度順に戻す（M1-85a）。forFolder は、別の場所へ移るためにやめるとき（下の場所がドライブの一覧でも行を作らない。M4-270）。
     ''' </summary>
-    Private Sub LeaveResults(pane As ExplorerPane)
+    Private Sub LeaveResults(pane As ExplorerPane, Optional forFolder As Boolean = False)
         Dim active As Boolean = pane Is ActivePane
         pane.ResultSortBy = SearchSortColumn.Relevance
         pane.ResultSortDescending = False
@@ -843,14 +844,16 @@ Partial Public Class ExplorerForm
             pane.List.SelectedIndices.Clear()
             pane.List.VirtualListSize = 0
             pane.ResultRows = Nothing
-            ApplyListColumns(pane, ListColumns.Folder)
-            pane.List.VirtualListSize = pane.Contents.Entries.Count
+            ' 下の場所がドライブの一覧なら、その行を作り直して戻る（02 §5.7。M4-270）。別の場所へ移るため（forFolder）なら作らない（移った先で作る）
+            pane.DriveRows = If(Not forFolder AndAlso DriveListLocation.IsPath(pane.Contents.Path), BuildDriveRows(pane), Nothing)
+            ApplyListColumns(pane, If(pane.DriveRows IsNot Nothing, ListColumns.Drives, ListColumns.Folder))
+            pane.List.VirtualListSize = pane.RowCount
         Finally
             pane.List.EndUpdate()
         End Try
         pane.List.Invalidate()
         pane.UpdateSortArrow()
-        ShowCount(pane, String.Format("{0:N0} 個の項目", pane.Contents.Entries.Count))
+        ShowCount(pane, String.Format("{0:N0} 個の項目", pane.RowCount))
         ScheduleSelectionUpdate()
         If pane.FolderRefreshPending Then
             pane.FolderRefreshPending = False
@@ -880,7 +883,7 @@ Partial Public Class ExplorerForm
             If _showingSearchMessage Then ShowSearchMessage("")
         End If
         pane.FolderRefreshPending = False
-        LeaveResults(pane)
+        LeaveResults(pane, forFolder:=True)
         ' 検索ボックスから飛んだなら、移った先のフォルダを続けて見られるよう、一覧へフォーカスを移す（07 §1 #76）
         If active AndAlso SearchBox.Focused Then pane.List.Focus()
     End Sub

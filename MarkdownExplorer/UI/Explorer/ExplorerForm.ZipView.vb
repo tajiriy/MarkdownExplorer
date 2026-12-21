@@ -49,7 +49,9 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Friend ReadOnly Property RestorableFolder As String
         Get
-            Return RestorableFolderAt(CurrentTab.ActiveIndex)
+            ' ドライブの一覧は、起動の引数に渡せない（相対パスとして断られる）ので Nothing（引数なしの起動と同じく、前回のフォルダから出す。02 §5.7。M4-270）
+            Dim folder As String = RestorableFolderAt(CurrentTab.ActiveIndex)
+            Return If(DriveListLocation.IsPath(folder), Nothing, folder)
         End Get
     End Property
 
@@ -107,6 +109,8 @@ Partial Public Class ExplorerForm
     ''' <exception cref="IO.InvalidDataException">zip として読めない。</exception>
     Private Async Function LoadLocationAsync(pane As ExplorerPane, path As String, showHidden As Boolean, token As CancellationToken, allowArchive As Boolean,
                                              allowDownload As Boolean) As Task(Of LoadedLocation)
+        ' ドライブの一覧（印の場所）は読まない（行はフォームが覚えたドライブから作る。02 §5.7。M4-270）
+        If DriveListLocation.IsPath(path) Then Return New LoadedLocation(New FolderContents(DriveListLocation.Path, New List(Of FileEntry)()), Nothing, Nothing)
         If ArchivePath.ZipCandidates(path).Count = 0 Then
             Dim contents As FolderContents = Await Task.Run(Function() FolderContents.Load(_enumerator, path, showHidden, token))
             Return New LoadedLocation(contents, Nothing, Nothing)
