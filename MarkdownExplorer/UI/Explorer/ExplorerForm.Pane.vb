@@ -21,13 +21,16 @@ Partial Public Class ExplorerForm
             Me.List = list
             Me.Header = header
             Me.Host = host
-            ' 列はデザイナの並び（名前・更新日時・種類・サイズ・場所・抜粋）。表示によって足し外しするので、ここで取っておく（M4-171）
+            ' 列はデザイナの並び（名前・更新日時・種類・サイズ・場所・抜粋・合計サイズ・空き領域）。表示によって足し外しするので、ここで取っておく（M4-171。
+            ' 合計サイズ・空き領域はドライブの一覧の列で、末尾に足した〔前の版で覚えた列の幅の位置を変えないため〕。02 §5.7。M4-269）
             NameColumn = list.Columns(0)
             ModifiedColumn = list.Columns(1)
             TypeColumn = list.Columns(2)
             SizeColumn = list.Columns(3)
             LocationColumn = list.Columns(4)
             SnippetColumn = list.Columns(5)
+            TotalColumn = list.Columns(6)
+            FreeColumn = list.Columns(7)
         End Sub
 
         ''' <summary>このペインの一覧。</summary>
@@ -80,9 +83,36 @@ Partial Public Class ExplorerForm
         Friend ReadOnly Property SizeColumn As ColumnHeader
         Friend ReadOnly Property LocationColumn As ColumnHeader
         Friend ReadOnly Property SnippetColumn As ColumnHeader
+        Friend ReadOnly Property TotalColumn As ColumnHeader
+        Friend ReadOnly Property FreeColumn As ColumnHeader
 
-        ''' <summary>表示中の場所の一覧（zip の中も）。</summary>
+        ''' <summary>表示中の場所の一覧（zip の中も。ドライブの一覧では、印の場所の空の一覧）。</summary>
         Friend Contents As New FolderContents("", New List(Of FileEntry)())
+
+        ''' <summary>
+        ''' 表示中の場所がドライブの一覧（<see cref="DriveListLocation"/>）なら、その行（今の並べ方の順。ほかの場所なら Nothing）。一覧の上に検索結果を出して
+        ''' いる間も残す（検索結果をやめたら作り直す）。行はフォルダの中身（<see cref="Contents"/>）に入れない（項目のパスを前提にしたファイル操作が、
+        ''' ドライブそのものに効かないように。02 §5.7。M4-270）。
+        ''' </summary>
+        Friend DriveRows As List(Of DriveListRow)
+
+        ''' <summary>ドライブの一覧を出しているか（検索結果・候補を出している間は False）。</summary>
+        Friend ReadOnly Property IsShowingDrives As Boolean
+            Get
+                Return DriveRows IsNot Nothing AndAlso Not IsShowingResults
+            End Get
+        End Property
+
+        ''' <summary>ドライブの一覧の並べ方（フォルダの一覧の並べ方〔<see cref="SortBy"/>〕と同じ持ち方で、別に持つ。設定には覚えない。02 §5.7）。</summary>
+        Friend DriveSortBy As DriveListColumn = DriveListColumn.Name
+
+        Friend DriveSortDescending As Boolean
+
+        ''' <summary>
+        ''' 右クリックメニューを出している、ドライブの一覧の行のドライブ・共有（出していなければ Nothing）。メニューを出している間に行を作り直しても、この行を
+        ''' 強調し続ける（02 §5.7。M4-273）。
+        ''' </summary>
+        Friend DriveMenuRoot As String
 
         ''' <summary>
         ''' 移動の版（移動のたびと、アクティブでなくなったときに上げる。待っている間に利用者が別の所へ移った・ペインを替えたら、古い結果で移らない。04 §3。M4-172）。
@@ -232,12 +262,38 @@ Partial Public Class ExplorerForm
 
         ' ---- 選択と一覧の位置（M4-204 でフォームから移した） ----
 
-        ''' <summary>フォーカスのある項目の名前（なければ Nothing。検索結果の行は、表示中のフォルダの項目ではないので Nothing）。</summary>
+        ''' <summary>
+        ''' 一覧の行 index の見分け（フォルダの一覧では項目の名前、ドライブの一覧ではドライブ・共有の場所。範囲の外・検索結果なら Nothing）。履歴の
+        ''' フォーカスのあった項目・読み直しの前後の選択は、これで覚える（02 §5.7。M4-270）。
+        ''' </summary>
+        Friend Function RowKeyAt(index As Integer) As String
+            If IsShowingResults OrElse index < 0 Then Return Nothing
+            If DriveRows IsNot Nothing Then Return If(index < DriveRows.Count, DriveRows(index).Root, Nothing)
+            Return If(index < Contents.Entries.Count, Contents.Entries(index).Name, Nothing)
+        End Function
+
+        ''' <summary>見分けが key の行（<see cref="RowKeyAt"/>。なければ -1。大文字小文字を区別しない）。</summary>
+        Friend Function IndexOfRowKey(key As String) As Integer
+            If key Is Nothing OrElse IsShowingResults Then Return -1
+            If DriveRows IsNot Nothing Then Return DriveRows.FindIndex(Function(row) String.Equals(row.Root, key, StringComparison.OrdinalIgnoreCase))
+            Return Contents.IndexOf(key)
+        End Function
+
+        ''' <summary>一覧の行の数（検索結果・候補の行、ドライブの一覧の行、フォルダの項目）。</summary>
+        Friend ReadOnly Property RowCount As Integer
+            Get
+                If IsShowingResults Then Return ResultRows.Count
+                If DriveRows IsNot Nothing Then Return DriveRows.Count
+                Return Contents.Entries.Count
+            End Get
+        End Property
+
+        ''' <summary>フォーカスのある項目の名前（なければ Nothing。検索結果の行は、表示中のフォルダの項目ではないので Nothing。ドライブの一覧では、行の場所）。</summary>
         Friend Function FocusedEntryName() As String
             If IsShowingResults Then Return Nothing
             Dim focusedItem As ListViewItem = List.FocusedItem
-            If focusedItem Is Nothing OrElse focusedItem.Index >= Contents.Entries.Count Then Return Nothing
-            Return Contents.Entries(focusedItem.Index).Name
+            If focusedItem Is Nothing Then Return Nothing
+            Return RowKeyAt(focusedItem.Index)
         End Function
 
         ''' <summary>一覧で選んでいる項目のうち、フォーカスのある項目の行（フォーカスのある項目を選んでいなければ、選んでいる最初の行。選んでいなければ -1）。</summary>
@@ -251,7 +307,7 @@ Partial Public Class ExplorerForm
         ''' <summary>名前の項目を選び、フォーカスを置いて見える位置へ動かす（選んだら True）。ない（消えた）ときは何もしない。</summary>
         Friend Function SelectEntry(name As String) As Boolean
             If name Is Nothing OrElse IsShowingResults Then Return False
-            Dim index As Integer = Contents.IndexOf(name)
+            Dim index As Integer = IndexOfRowKey(name)
             If index < 0 Then Return False
             List.SelectedIndices.Clear()
             List.SelectedIndices.Add(index)
@@ -269,7 +325,7 @@ Partial Public Class ExplorerForm
             If names.Count = 1 Then Return SelectEntry(names(0))
             Dim indexes As New List(Of Integer)()
             For Each name As String In names
-                Dim found As Integer = Contents.IndexOf(name)
+                Dim found As Integer = IndexOfRowKey(name)
                 If found < 0 Then Return False
                 indexes.Add(found)
             Next
@@ -289,10 +345,11 @@ Partial Public Class ExplorerForm
             ' 検索結果の行は、表示中のフォルダの項目ではない
             If IsShowingResults Then Return state
             For Each index As Integer In List.SelectedIndices
-                If index < Contents.Entries.Count Then state.SelectedNames.Add(Contents.Entries(index).Name)
+                Dim key As String = RowKeyAt(index)
+                If key IsNot Nothing Then state.SelectedNames.Add(key)
             Next
-            Dim top As ListViewItem = If(Contents.Entries.Count > 0, List.TopItem, Nothing)
-            If top IsNot Nothing AndAlso top.Index < Contents.Entries.Count Then state.TopName = Contents.Entries(top.Index).Name
+            Dim top As ListViewItem = If(RowCount > 0, List.TopItem, Nothing)
+            If top IsNot Nothing Then state.TopName = RowKeyAt(top.Index)
             Return state
         End Function
 
@@ -303,8 +360,8 @@ Partial Public Class ExplorerForm
             Dim focusedIndex As Integer = -1
             List.BeginUpdate()
             Try
-                For index As Integer = 0 To Contents.Entries.Count - 1
-                    Dim name As String = Contents.Entries(index).Name
+                For index As Integer = 0 To RowCount - 1
+                    Dim name As String = RowKeyAt(index)
                     If state.SelectedNames.Contains(name) Then List.SelectedIndices.Add(index)
                     If String.Equals(name, state.FocusedName, StringComparison.OrdinalIgnoreCase) Then focusedIndex = index
                     If String.Equals(name, state.TopName, StringComparison.OrdinalIgnoreCase) Then topIndex = index
@@ -358,10 +415,49 @@ Partial Public Class ExplorerForm
             UpdateSortArrow()
         End Sub
 
-        ''' <summary>見出しの矢印を、今の並べ替えの列と向きに合わせる。</summary>
-        Friend Sub UpdateSortArrow()
-            ListViewSortArrow.Apply(List, HeaderOf(SortBy), SortDescending)
+        ''' <summary>
+        ''' ドライブの一覧を列の見出し header で並べ替える状態にする（02 §5.7。M4-271）。同じ列なら向きを変え、別の列は昇順から。見出しの矢印も合わせる。
+        ''' 並べ直すのは呼ぶ側。
+        ''' </summary>
+        Friend Sub SortDrivesByHeader(header As ColumnHeader)
+            Dim column As DriveListColumn = DriveColumnOf(header)
+            If column = DriveSortBy Then
+                DriveSortDescending = Not DriveSortDescending
+            Else
+                DriveSortBy = column
+                DriveSortDescending = False
+            End If
+            UpdateSortArrow()
         End Sub
+
+        ''' <summary>見出しの矢印を、今の並べ替えの列と向きに合わせる（ドライブの一覧なら、その並べ方。02 §5.7）。</summary>
+        Friend Sub UpdateSortArrow()
+            If IsShowingDrives Then
+                ListViewSortArrow.Apply(List, DriveHeaderOf(DriveSortBy), DriveSortDescending)
+            Else
+                ListViewSortArrow.Apply(List, HeaderOf(SortBy), SortDescending)
+            End If
+        End Sub
+
+        Private Function DriveHeaderOf(column As DriveListColumn) As ColumnHeader
+            Select Case column
+                Case DriveListColumn.Type
+                    Return TypeColumn
+                Case DriveListColumn.Total
+                    Return TotalColumn
+                Case DriveListColumn.Free
+                    Return FreeColumn
+                Case Else
+                    Return NameColumn
+            End Select
+        End Function
+
+        Private Function DriveColumnOf(header As ColumnHeader) As DriveListColumn
+            If header Is TypeColumn Then Return DriveListColumn.Type
+            If header Is TotalColumn Then Return DriveListColumn.Total
+            If header Is FreeColumn Then Return DriveListColumn.Free
+            Return DriveListColumn.Name
+        End Function
 
         Private Function SortColumnOf(header As ColumnHeader) As SortColumn
             If header Is ModifiedColumn Then Return SortColumn.Modified

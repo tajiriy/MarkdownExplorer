@@ -33,10 +33,11 @@ Namespace Startup
 
         ''' <summary>
         ''' エクスプローラの題（03 §4）。folder が空ならアプリの名前と版、ドライブの直下・UNC の共有の根はパス（共有の名前だけでは、どのサーバーか
-        ''' 分からないため）、それ以外はフォルダの名前。
+        ''' 分からないため）、ドライブの一覧の印なら「ドライブ／ネットワーク」（02 §5.7。M4-266）、それ以外はフォルダの名前。
         ''' </summary>
         Public Shared Function ForFolder(folder As String, version As Version) As String
             If String.IsNullOrEmpty(folder) Then Return Format(Nothing, version)
+            If DriveListLocation.IsPath(folder) Then Return Format(DriveListLocation.DisplayName, version)
             Return Format(If(FolderPath.GetName(folder), folder), version)
         End Function
 

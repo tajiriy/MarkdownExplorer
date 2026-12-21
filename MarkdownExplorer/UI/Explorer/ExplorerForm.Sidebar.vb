@@ -527,7 +527,12 @@ Partial Public Class ExplorerForm
         End If
         If items.Count = 0 Then
             ' サイドバーのグループ・節の見出しは、ピン留めできない（03 §5。M1-98b）
-            If SidebarCommandActive() Then MessageLabel.Text = "ピン留めする項目を選んでください（見出しはピン留めできません）"
+            If SidebarCommandActive() Then
+                MessageLabel.Text = "ピン留めする項目を選んでください（見出しはピン留めできません）"
+            ElseIf ActivePane.IsShowingDrives Then
+                ' ドライブの一覧で行を選んでいない（表示中の場所には効かせない。02 §5.7。M4-273）
+                MessageLabel.Text = DriveListSelectNotice
+            End If
             Return
         End If
         Dim groupId As Long? = SelectedPinGroup()
@@ -573,6 +578,8 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private Function SelectedItemsForPin() As List(Of Tuple(Of String, Boolean))
         Dim items As New List(Of Tuple(Of String, Boolean))()
+        ' ドライブの一覧では、選んでいる行のドライブ・共有（選んでいなければ空。一覧はフォルダではないので、表示中の場所に戻らない。02 §5.7。M4-270）
+        If ActivePane.IsShowingDrives Then Return SelectedDriveRoots(ActivePane).Select(Function(root) Tuple.Create(root, True)).ToList()
         For Each index As Integer In ActivePane.List.SelectedIndices
             If ActivePane.IsShowingResults Then
                 If index < ActivePane.ResultRows.Count AndAlso ActivePane.ResultRows(index).Kind = Core.Search.SearchRowKind.Item Then
@@ -584,7 +591,10 @@ Partial Public Class ExplorerForm
             End If
         Next
         Dim folder As String = PaneFolder(ActivePane)
-        If items.Count = 0 AndAlso Not ActivePane.IsShowingResults AndAlso Not String.IsNullOrEmpty(folder) Then items.Add(Tuple.Create(folder, True))
+        ' タブを出し直している途中のドライブの一覧（行をまだ作っていない）も、表示中の場所に戻らない
+        If items.Count = 0 AndAlso Not ActivePane.IsShowingResults AndAlso Not String.IsNullOrEmpty(folder) AndAlso Not IsDriveListLocation(ActivePane) Then
+            items.Add(Tuple.Create(folder, True))
+        End If
         Return items
     End Function
 
@@ -838,7 +848,7 @@ Partial Public Class ExplorerForm
         PasteSidebarMenuItem.Enabled = pasteHere AndAlso ClipboardCanPaste()
         ' 現在のフォルダのピン留めは、クイックアクセスの節のどこでも。フォルダ（Ctrl+N・Ctrl+T と同じ今のタブのフォルダ）と入れるグループ（右クリックした所）は、
         ' 開いたときに決めておく（開いている間に表示が替わっても、開いたときに見ていたフォルダを入れる。02 §4.2。M4-98）
-        _menuCurrentFolder = If(inPins, PaneFolder(ActivePane), Nothing)
+        _menuCurrentFolder = If(inPins AndAlso Not IsDriveListLocation(ActivePane), PaneFolder(ActivePane), Nothing)
         _menuPinGroup = If(inPins, PinGroupIdOf(node), Nothing)
         PinCurrentFolderMenuItem.Visible = inPins
         ' zip の中の場所は、ピン留めできない（02 §5.6。M4-106）

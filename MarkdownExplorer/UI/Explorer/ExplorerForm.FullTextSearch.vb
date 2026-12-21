@@ -20,6 +20,8 @@ Partial Public Class ExplorerForm
         NameResults
         ''' <summary>本文検索の結果: 名前・抜粋・場所・更新日時（03 §1.2。同じ名前の Markdown が多いため場所も残す）。</summary>
         Body
+        ''' <summary>ドライブ／ネットワークの一覧: 名前・種類・合計サイズ・空き領域（02 §5.7。M4-269）。</summary>
+        Drives
     End Enum
 
     ''' <summary>本文検索を走らせるもの（新しい入力で前の検索を取り消す）と、抜粋を作るもの。</summary>
@@ -43,6 +45,9 @@ Partial Public Class ExplorerForm
 
     ' ---- 列 ----
 
+    ''' <summary>一覧の列を入れ替えている（<see cref="ApplyListColumns"/>。その間の列の幅の通知は、利用者が変えた幅として覚えない）。</summary>
+    Private _applyingListColumns As Boolean
+
     ''' <summary>
     ''' 一覧の列を layout にする（同じなら何もしない）。名前の列のほかはいったん外し、並びの順に足し直す（フォルダの一覧の行は、名前・更新日時・種類・サイズの
     ''' 順で作るので、その順を保つ）。幅はデザイナの並びでの位置に覚えた値で、表示の順は列の組み合わせごとに決める。
@@ -59,25 +64,35 @@ Partial Public Class ExplorerForm
             Case ListColumns.Body
                 wanted = {pane.NameColumn, pane.ModifiedColumn, pane.LocationColumn, pane.SnippetColumn}
                 order = {pane.NameColumn, pane.SnippetColumn, pane.LocationColumn, pane.ModifiedColumn}
+            Case ListColumns.Drives
+                wanted = {pane.NameColumn, pane.TypeColumn, pane.TotalColumn, pane.FreeColumn}
+                order = wanted
             Case Else
                 wanted = {pane.NameColumn, pane.ModifiedColumn, pane.TypeColumn, pane.SizeColumn}
                 order = wanted
         End Select
         pane.List.BeginUpdate()
+        _applyingListColumns = True
         Try
             For i As Integer = pane.List.Columns.Count - 1 To 1 Step -1
                 pane.List.Columns.RemoveAt(i)
             Next
             For Each column As ColumnHeader In wanted.Skip(1)
-                pane.List.Columns.Add(column)
+                ' 幅は足す前に当てる。足した列は、外したときとは別の幅で作られることがあり、足した直後の幅の通知を覚えると、覚えた幅をその幅で
+                ' 上書きしてしまう（場所の列が抜粋の列の幅に、合計サイズの列が空き領域の列の幅になっていた。M4-275a）
                 Dim slot As Integer = Array.IndexOf(pane.DesignerColumns, column)
+                If slot >= 0 AndAlso slot < pane.LogicalColumnWidths.Length Then column.Width = ToDevice(pane.LogicalColumnWidths(slot))
+                pane.List.Columns.Add(column)
+                ' 念のため、足した後にも当てる
                 If slot >= 0 AndAlso slot < pane.LogicalColumnWidths.Length Then column.Width = ToDevice(pane.LogicalColumnWidths(slot))
             Next
             For i As Integer = 0 To order.Length - 1
                 order(i).DisplayIndex = i
             Next
         Finally
+            ' EndUpdate の描き直しで遅れて届く幅の通知も覚えないように、フラグは後で戻す
             pane.List.EndUpdate()
+            _applyingListColumns = False
         End Try
     End Sub
 
@@ -248,7 +263,7 @@ Partial Public Class ExplorerForm
         Dim notices As New List(Of SearchResultRow)()
         Dim notice As String = NoRootsNotice()
         If notice Is Nothing AndAlso Not hasFullTextRoots Then notice = "本文索引が ON のルートがありません（設定の索引で、ルートの本文索引を ON にできます）。"
-        If notice Is Nothing Then notice = FullTextScopeNotice(result.Coverage)
+        If notice Is Nothing Then notice = If(DriveListScopeNotice(pane, text), FullTextScopeNotice(result.Coverage))
         If notice IsNot Nothing Then notices.Add(SearchResultRow.Header(notice))
         pane.FullTextProgressRow = Nothing
         If hasFullTextRoots AndAlso progress.IsBusy Then

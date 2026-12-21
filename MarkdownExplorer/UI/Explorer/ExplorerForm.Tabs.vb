@@ -71,7 +71,7 @@ Partial Public Class ExplorerForm
         Else
             Dim folder As String = PaneFolder(pane)
             title = TabTitles.ForFolder(folder)
-            tip = folder
+            tip = LocationTip(folder)
             shownPath = folder
         End If
         ' ペインの見出し（番号を付ける。ペインが 2 つ以上のときだけ見える。02 §5.1。M4-172）。場所は、フォルダならフルパス（M4-235）、検索結果・候補表示なら
@@ -101,6 +101,14 @@ Partial Public Class ExplorerForm
     End Function
 
     ''' <summary>
+    ''' ペイン pane の場所（<see cref="PaneFolder"/>）がドライブの一覧か（02 §5.7。M4-276）。検索結果・候補表示の下の場所と、タブを出し直している途中（行を
+    ''' まだ作っていない）も含む。いま行を出しているかは <see cref="ExplorerPane.IsShowingDrives"/> で見る。
+    ''' </summary>
+    Private Function IsDriveListLocation(pane As ExplorerPane) As Boolean
+        Return DriveListLocation.IsPath(PaneFolder(pane))
+    End Function
+
+    ''' <summary>
     ''' 新しいタブ（Ctrl+T・＋）。今のタブと同じ並べ方で、各ペインに今のタブのそのペインのフォルダを出し、検索ボックスにフォーカスを置く（候補は出さない。
     ''' 02 §5.1）。
     ''' </summary>
@@ -112,7 +120,7 @@ Partial Public Class ExplorerForm
         Dim tab As ExplorerTab = NewTabLikeCurrent(folders, path)
         tab.ActivePane.LastFocus = TabFocus.SearchBox
         Dim index As Integer = _tabList.InsertAfterCurrent(tab)
-        TabBar.InsertTab(index, New TabStripItem(TabTitles.ForFolder(path), path, tab))
+        TabBar.InsertTab(index, New TabStripItem(TabTitles.ForFolder(path), LocationTip(path), tab))
         ShowTab(tab)
     End Sub
 
@@ -154,7 +162,7 @@ Partial Public Class ExplorerForm
         Dim tab As ExplorerTab = NewTabLikeCurrent(PaneFolders(), path)
         If UsagePolicy.TimingOf(source) <> UsageTiming.Never Then tab.ActivePane.PendingUsage = source
         Dim index As Integer = _tabList.InsertBackground(tab)
-        TabBar.InsertTab(index, New TabStripItem(TabTitles.ForFolder(path), path, tab))
+        TabBar.InsertTab(index, New TabStripItem(TabTitles.ForFolder(path), LocationTip(path), tab))
     End Sub
 
     ''' <summary>次（forward）・前のタブへ（Ctrl+Tab・Ctrl+PageDown／Ctrl+Shift+Tab・Ctrl+PageUp。端では反対の端へ）。</summary>

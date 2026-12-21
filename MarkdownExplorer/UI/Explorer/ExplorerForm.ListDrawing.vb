@@ -29,6 +29,11 @@ Partial Public Class ExplorerForm
     End Sub
 
     Private Sub DrawListSubItem(pane As ExplorerPane, e As DrawListViewSubItemEventArgs)
+        If pane.IsShowingDrives Then
+            ' ドライブの一覧（空き領域の列は棒と数。02 §5.7。M4-270）
+            DrawDriveSubItem(pane, e)
+            Return
+        End If
         If Not pane.IsShowingResults Then
             If e.ColumnIndex = 0 Then DrawEntryName(pane, e) Else DrawPlainSubItem(pane, e)
             Return

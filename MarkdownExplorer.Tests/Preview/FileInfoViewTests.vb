@@ -35,6 +35,19 @@ Public Class FileInfoViewTests
         Assert.ThrowsExactly(Of ArgumentException)(Function() FileInfoView.For(PreviewTarget.None, Nothing, Nothing, Nothing, False))
     End Sub
 
+    ''' <summary>ドライブの一覧の、中を読まない行（02 §5.7。M4-274）: 名前は行の表示名、種類は行の種類（OS から取った種類より先）、大きさと場所は空。</summary>
+    <TestMethod>
+    Public Sub BuildsDriveNote()
+        Dim view As FileInfoView = FileInfoView.For(PreviewTarget.ForDriveNote("D:\", "USB ドライブ (D:)", "リムーバブル ディスク", "確認中…"), "ファイル フォルダー", Nothing, "確認中…", False)
+        Assert.AreEqual("USB ドライブ (D:)", view.Name)
+        Assert.AreEqual("リムーバブル ディスク", view.TypeName)
+        Assert.AreEqual("", view.SizeLabel)
+        Assert.AreEqual("", view.Location)
+        Assert.AreEqual("", view.Modified)
+        Assert.AreEqual("確認中…", view.Note)
+        Assert.IsFalse(view.CanOpen)
+    End Sub
+
     ''' <summary>複数の項目の件数と合計（M2-30b）。フォルダだけのときは大きさを出さない。複数でないものは受け付けない。</summary>
     <TestMethod>
     Public Sub BuildsSelectionSummary()

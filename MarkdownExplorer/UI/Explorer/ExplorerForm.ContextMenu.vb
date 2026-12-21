@@ -52,10 +52,13 @@ Partial Public Class ExplorerForm
         Dim position As Point
         ' 空いた所（項目のない所の右クリック・何も選んでいないときのキー）なら、空いた所のメニュー（Shift でも同じ。02 §5.5。M4-71）
         Dim blank As Boolean = False
+        ' メニューの行（キーボードからはフォーカスのある行、マウスからは右クリックした行。ドライブの一覧で使う）
+        Dim menuIndex As Integer = -1
         If value = -1 OrElse value = &HFFFFFFFFL Then
             ' キーボードから（Shift+F10・アプリケーションキー。03 §5.1。M3-29）。フォーカスのある項目（選んでいる項目の中の）の位置に出す
             position = KeyboardMenuPosition()
             blank = ActivePane.List.SelectedIndices.Count = 0
+            menuIndex = ActivePane.FocusedSelectedIndex()
         Else
             ' 座標は符号付きの 16 ビット（左・上のモニターでは負になる）
             position = New Point(SignedWord(value And &HFFFFL), SignedWord((value >> 16) And &HFFFFL))
@@ -70,6 +73,12 @@ Partial Public Class ExplorerForm
                 ' 選んでいない項目の上（Ctrl+右クリックなど）では出さない（一覧は、ふだんは右クリックした項目を選ぶ）
                 Return True
             End If
+            If hit.Item IsNot Nothing Then menuIndex = hit.Item.Index
+        End If
+        If ActivePane.IsShowingDrives Then
+            ' ドライブの一覧の行は、サイドバーのドライブ・共有の項目と同じメニュー（何もない所には何も出さない。02 §5.7。M4-273）
+            If Not blank Then ShowDriveRowMenu(ActivePane, menuIndex, position, shellMenu)
+            Return True
         End If
         If InZipView(ActivePane) OrElse ZipResultsSelected Then
             ' zip の中は、zip の中のメニュー（OS 標準のメニューは出さない。Shift でも同じ。02 §5.5。M4-106）。検索結果の zip の中の項目も（M4-112。
@@ -305,7 +314,8 @@ Partial Public Class ExplorerForm
         For Each pane As ExplorerPane In VisiblePanes
             If pane.IsShowingResults Then Continue For
             Dim folder As String = If(pane.Archive Is Nothing, pane.Contents.Path, FolderPath.GetParent(pane.Archive.ZipPath))
-            If String.IsNullOrEmpty(folder) OrElse IsOnFixedDrive(folder) Then Continue For
+            ' ドライブの一覧は場所ではない（02 §5.7）
+            If String.IsNullOrEmpty(folder) OrElse DriveListLocation.IsPath(folder) OrElse IsOnFixedDrive(folder) Then Continue For
             folders.Add(folder)
         Next
         For Each folder As String In folders

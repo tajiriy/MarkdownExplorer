@@ -86,10 +86,13 @@ Partial Public Class ExplorerForm
         End If
         ' 起動時のモード（固定のモードがあればそれ、なければ最後に使ったモード。02 §3.2。M1-84b・M3-35）
         ShowSearchMode(AppServices.Settings.Search.InitialMode)
-        ' 場所の列は検索結果のとき、抜粋の列は本文検索の結果のときだけ出す（列の幅は、デザイナの並びでの位置で覚えておく。M3-08）
+        ' 場所の列は検索結果のとき、抜粋の列は本文検索の結果のとき、合計サイズ・空き領域の列はドライブの一覧のときだけ出す（列の幅は、デザイナの並びでの
+        ' 位置で覚えておく。M3-08。02 §5.7。M4-269）
         For Each pane As ExplorerPane In _panes
             pane.List.Columns.Remove(pane.LocationColumn)
             pane.List.Columns.Remove(pane.SnippetColumn)
+            pane.List.Columns.Remove(pane.TotalColumn)
+            pane.List.Columns.Remove(pane.FreeColumn)
             pane.ShownColumns = ListColumns.Folder
         Next
         RefreshQuickAccessSnapshot()
@@ -269,7 +272,8 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private Function SearchScopePath(pane As ExplorerPane, scope As SearchScope) As String
         Dim folder As String = PaneFolder(pane)
-        If scope = SearchScope.All OrElse String.IsNullOrEmpty(folder) Then Return Nothing
+        ' ドライブの一覧の下はすべての場所（02 §5.7。M4-270）
+        If scope = SearchScope.All OrElse String.IsNullOrEmpty(folder) OrElse IsDriveListLocation(pane) Then Return Nothing
         Return folder
     End Function
 
@@ -290,6 +294,15 @@ Partial Public Class ExplorerForm
     ''' <summary>索引のルートがないときの知らせ（02 §2.2、M1-103。ルートがあれば Nothing）。</summary>
     Private Shared Function NoRootsNotice() As String
         Return If(AppServices.HasNoRoots, "索引のルートがありません。設定（Ctrl+,）で追加してください。", Nothing)
+    End Function
+
+    ''' <summary>
+    ''' ドライブの一覧で、範囲が「このフォルダ以下」「直下」（クエリの先頭の <c>./</c> も）の検索をしたときの、結果の上に出す知らせ（すべての場所から探した。
+    ''' 02 §5.7。07 §1 の 460。M4-274）。ほかは Nothing。text は入力。
+    ''' </summary>
+    Private Function DriveListScopeNotice(pane As ExplorerPane, text As String) As String
+        If QueryScope(text) = SearchScope.All OrElse Not IsDriveListLocation(pane) Then Return Nothing
+        Return "ドライブ／ネットワークでは、すべての場所から探します。"
     End Function
 
     ''' <summary>範囲の索引の状況を、結果の上に出す知らせにする（対象なら Nothing。02 §3.3、07 §1 #77）。</summary>
@@ -580,7 +593,7 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private Sub ShowResults(pane As ExplorerPane, presentation As SearchPresentation, watch As Stopwatch, query As String, withoutQuickAccess As Boolean, Optional inZip As Boolean = False)
         Dim notices As New List(Of SearchResultRow)()
-        Dim notice As String = If(inZip, Nothing, If(NoRootsNotice(), ScopeNotice(presentation.Coverage)))
+        Dim notice As String = If(inZip, Nothing, If(NoRootsNotice(), If(DriveListScopeNotice(pane, query), ScopeNotice(presentation.Coverage))))
         ' 範囲が索引の対象外・一部だけが対象なら、結果の上に知らせの行を出す（「該当なし」と区別できるように。02 §3.3）
         If notice IsNot Nothing Then notices.Add(SearchResultRow.Header(notice))
         pane.ShownFullTextQuery = Nothing
@@ -805,9 +818,9 @@ Partial Public Class ExplorerForm
 
     ''' <summary>
     ''' 検索結果をやめて、表示中のフォルダの一覧に戻す（M1-85。候補表示は M1-86）。結果を出している間に表示中のフォルダが変わっていたら読み直す。
-    ''' 検索結果の並べ方は関連度順に戻す（M1-85a）。
+    ''' 検索結果の並べ方は関連度順に戻す（M1-85a）。forFolder は、別の場所へ移るためにやめるとき（下の場所がドライブの一覧でも行を作らない。M4-270）。
     ''' </summary>
-    Private Sub LeaveResults(pane As ExplorerPane)
+    Private Sub LeaveResults(pane As ExplorerPane, Optional forFolder As Boolean = False)
         Dim active As Boolean = pane Is ActivePane
         pane.ResultSortBy = SearchSortColumn.Relevance
         pane.ResultSortDescending = False
@@ -840,14 +853,16 @@ Partial Public Class ExplorerForm
             pane.List.SelectedIndices.Clear()
             pane.List.VirtualListSize = 0
             pane.ResultRows = Nothing
-            ApplyListColumns(pane, ListColumns.Folder)
-            pane.List.VirtualListSize = pane.Contents.Entries.Count
+            ' 下の場所がドライブの一覧なら、その行を作り直して戻る（02 §5.7。M4-270）。別の場所へ移るため（forFolder）なら作らない（移った先で作る）
+            pane.DriveRows = If(Not forFolder AndAlso DriveListLocation.IsPath(pane.Contents.Path), BuildDriveRows(pane), Nothing)
+            ApplyListColumns(pane, If(pane.DriveRows IsNot Nothing, ListColumns.Drives, ListColumns.Folder))
+            pane.List.VirtualListSize = pane.RowCount
         Finally
             pane.List.EndUpdate()
         End Try
         pane.List.Invalidate()
         pane.UpdateSortArrow()
-        ShowCount(pane, String.Format("{0:N0} 個の項目", pane.Contents.Entries.Count))
+        ShowCount(pane, String.Format("{0:N0} 個の項目", pane.RowCount))
         ScheduleSelectionUpdate()
         If pane.FolderRefreshPending Then
             pane.FolderRefreshPending = False
@@ -877,7 +892,7 @@ Partial Public Class ExplorerForm
             If _showingSearchMessage Then ShowSearchMessage("")
         End If
         pane.FolderRefreshPending = False
-        LeaveResults(pane)
+        LeaveResults(pane, forFolder:=True)
         ' 検索ボックスから飛んだなら、移った先のフォルダを続けて見られるよう、一覧へフォーカスを移す（07 §1 #76）
         If active AndAlso SearchBox.Focused Then pane.List.Focus()
     End Sub

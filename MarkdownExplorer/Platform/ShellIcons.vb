@@ -179,13 +179,16 @@ Namespace Platform
         End Function
 
         ''' <summary>
-        ''' ドライブの表示名（「ローカル ディスク (C:)」など）と小さいアイコン（M1-23）。ドライブに問い合わせる（切断したネットワークドライブでは待たされる）ので、
-        ''' UI スレッドから呼ばず、STA スレッドで呼ぶ。取れなければ Nothing。アイコンは呼び出し側が Dispose する。
+        ''' ドライブの表示名（「ローカル ディスク (C:)」など）と小さいアイコン（M1-23）、種類の名前とシステムのイメージリストのアイコンの番号（ドライブの一覧。
+        ''' 02 §5.7。M4-268）。ドライブに問い合わせる（切断したネットワークドライブでは待たされる）ので、UI スレッドから呼ばず、STA スレッドで呼ぶ。
+        ''' 取れなければ Nothing。アイコンは呼び出し側が Dispose する。
         ''' </summary>
         Friend Shared Function ForDrive(root As String) As ShellDriveInfo
             Dim info As New SHFILEINFO()
-            Dim result As IntPtr = SHGetFileInfo(root, 0UI, info, InfoSize, SHGFI_DISPLAYNAME Or SHGFI_ICON Or SHGFI_SMALLICON)
+            ' SHGFI_ICON で、アイコンの番号（システムのイメージリストの）も iIcon に入る
+            Dim result As IntPtr = SHGetFileInfo(root, 0UI, info, InfoSize, SHGFI_DISPLAYNAME Or SHGFI_ICON Or SHGFI_SMALLICON Or SHGFI_TYPENAME)
             If result = IntPtr.Zero Then Return Nothing
+            Dim iconIndex As Integer = If(info.hIcon <> IntPtr.Zero, info.iIcon, -1)
             Dim image As Bitmap = Nothing
             If info.hIcon <> IntPtr.Zero Then
                 Try
@@ -196,7 +199,7 @@ Namespace Platform
                     DestroyIcon(info.hIcon)
                 End Try
             End If
-            Return New ShellDriveInfo(info.szDisplayName, image)
+            Return New ShellDriveInfo(info.szDisplayName, image, info.szTypeName, iconIndex)
         End Function
 
         ''' <summary>ファイルから個別にアイコンの番号を取る（ファイルを読む。UI スレッドから呼ばない）。取れなければ -1。</summary>
@@ -208,16 +211,20 @@ Namespace Platform
 
     End Class
 
-    ''' <summary>ドライブの表示名と小さいアイコン（取れなければ Nothing）。</summary>
+    ''' <summary>ドライブの表示名と小さいアイコン（取れなければ Nothing）、種類の名前（取れなければ空）とアイコンの番号（取れなければ -1）。</summary>
     Friend NotInheritable Class ShellDriveInfo
 
-        Friend Sub New(displayName As String, image As Bitmap)
+        Friend Sub New(displayName As String, image As Bitmap, typeName As String, iconIndex As Integer)
             Me.DisplayName = displayName
             Me.Image = image
+            Me.TypeName = typeName
+            Me.IconIndex = iconIndex
         End Sub
 
         Friend ReadOnly Property DisplayName As String
         Friend ReadOnly Property Image As Bitmap
+        Friend ReadOnly Property TypeName As String
+        Friend ReadOnly Property IconIndex As Integer
 
     End Class
 

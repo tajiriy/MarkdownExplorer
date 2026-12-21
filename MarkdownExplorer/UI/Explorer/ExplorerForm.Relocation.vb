@@ -74,7 +74,8 @@ Partial Public Class ExplorerForm
     Private Sub RewatchPaneAfterRelocation(pane As ExplorerPane)
         If IsDisposed OrElse pane.FolderWatcher IsNot Nothing OrElse pane.WatchedPath IsNot Nothing Then Return
         Dim current As String = pane.Contents.Path
-        If String.IsNullOrEmpty(current) OrElse IsRelocating(current) Then Return
+        ' ドライブの一覧は、監視しないので張り直さない（02 §5.7。M4-276）
+        If String.IsNullOrEmpty(current) OrElse IsRelocating(current) OrElse DriveListLocation.IsPath(current) Then Return
         LoadFolder(pane, New FolderLoad(current) With {.Refresh = True})
     End Sub
 

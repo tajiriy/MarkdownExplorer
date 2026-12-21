@@ -48,6 +48,19 @@ Namespace Platform
             End Try
         End Function
 
+        ''' <summary>
+        ''' CD・DVD のドライブの直下か（ドライブの種類だけを見る。メディアは読まない。ドライブの一覧で空きを問い合わせない行。02 §5.7。M4-268）。
+        ''' 割り当てたネットワークドライブでは止まりうるので、UI スレッドの外で呼ぶ。
+        ''' </summary>
+        Friend Shared Function IsOptical(root As String) As Boolean
+            If root Is Nothing OrElse RootPath.IsUnc(root) OrElse root.Length < 3 Then Return False
+            Try
+                Return New DriveInfo(root.Substring(0, 3)).DriveType = DriveType.CDRom
+            Catch ex As ArgumentException
+                Return False
+            End Try
+        End Function
+
         ''' <summary>ローカルの固定ドライブのパスか（ドライブの種類だけを見る。ネットワークには問い合わせない）。</summary>
         Friend Shared Function IsLocalFixed(normalizedPath As String) As Boolean
             If normalizedPath Is Nothing OrElse RootPath.IsUnc(normalizedPath) OrElse normalizedPath.Length < 3 Then Return False

@@ -14,9 +14,10 @@ Namespace Tabs
         ''' <summary>候補表示の見出し。</summary>
         Public Const Candidates As String = "よく使う・最近使った"
 
-        ''' <summary>フォルダの見出し（空なら空の文字列）。</summary>
+        ''' <summary>フォルダの見出し（空なら空の文字列。ドライブの一覧の印なら「ドライブ／ネットワーク」。02 §5.7。M4-266）。</summary>
         Public Shared Function ForFolder(path As String) As String
             If String.IsNullOrEmpty(path) Then Return ""
+            If DriveListLocation.IsPath(path) Then Return DriveListLocation.DisplayName
             Dim name As String = FolderPath.GetName(path)
             If name IsNot Nothing Then Return name
             ' ドライブの直下（C:\ → C:）と共有の直下（\\server\share → share）

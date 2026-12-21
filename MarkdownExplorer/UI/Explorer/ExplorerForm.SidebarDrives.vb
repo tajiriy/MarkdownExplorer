@@ -17,6 +17,27 @@ Partial Public Class ExplorerForm
     ''' <summary>表示名とアイコンを問い合わせ中のドライブ（同じドライブに重ねて問い合わせないため）。</summary>
     Private ReadOnly _driveQueries As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
 
+    ''' <summary>
+    ''' ドライブ・共有の項目の種類の名前・アイコンの番号・CD・DVD か（項目のパス → 種類。問い合わせの答えが届いた項目だけ。問い合わせ直している間は前の値のまま。
+    ''' ドライブの一覧の行。02 §5.7。M4-268）。
+    ''' </summary>
+    Private ReadOnly _driveKinds As New Dictionary(Of String, DriveKind)(StringComparer.OrdinalIgnoreCase)
+
+    ''' <summary>ドライブ・共有の種類の名前（取れなければ Nothing か空）・システムのイメージリストのアイコンの番号（取れなければ -1）・CD・DVD のドライブか（M4-268）。</summary>
+    Private NotInheritable Class DriveKind
+
+        Friend Sub New(typeName As String, iconIndex As Integer, optical As Boolean)
+            Me.TypeName = typeName
+            Me.IconIndex = iconIndex
+            IsOptical = optical
+        End Sub
+
+        Friend ReadOnly Property TypeName As String
+        Friend ReadOnly Property IconIndex As Integer
+        Friend ReadOnly Property IsOptical As Boolean
+
+    End Class
+
     ''' <summary>ドライブ／ネットワークの節の先頭に置いた、既知のフォルダ（デスクトップ・ダウンロード）の場所（ドライブを並べ直すたびに取り直す。M4-259）。</summary>
     Private ReadOnly _knownFolderPaths As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
 
@@ -42,7 +63,6 @@ Partial Public Class ExplorerForm
         SidebarTree.Indent = LogicalToDeviceUnits(SidebarIndent)
         TreeViewStyle.Apply(SidebarTree)
         _sidebarTips = New TreeToolTipGuard(SidebarTree, Me)
-        _driveRows = New TreeSecondRow(SidebarTree, AddressOf PaintDriveSpaceRow, AddressOf DriveSpaceRowFailed)
         _drivesNode = New TreeNode("ドライブ／ネットワーク") With {.ImageIndex = 0, .SelectedImageIndex = 0}
         SidebarTree.Nodes.Add(_drivesNode)
         SetSectionIcon(_drivesNode, ThisPcShellName)
@@ -59,11 +79,10 @@ Partial Public Class ExplorerForm
     ''' <summary>サイドバーの字下げ（96 DPI での値。03 §4、M4-08）。</summary>
     Private Const SidebarIndent As Integer = 12
 
-    ''' <summary>ハンドルを作り直したら（DPI の変更など）、テーマと、ドライブ・共有の項目の 2 段の高さ（WinForms が項目を作り直した後に。M4-261）を当て直す。</summary>
+    ''' <summary>ハンドルを作り直したら（DPI の変更など）、テーマを当て直す。</summary>
     Private Sub SidebarTree_HandleCreated(sender As Object, e As EventArgs) Handles SidebarTree.HandleCreated
         TreeViewStyle.Apply(SidebarTree)
         TreeViewStyle.SetRowSpacing(SidebarTree, LogicalToDeviceUnits(RowSpacing))
-        SidebarTree.BeginInvoke(New MethodInvoker(AddressOf ApplyDriveRows))
     End Sub
 
     ' 節の見出しのアイコン（シェルの名前。標準エクスプローラと同じ絵を、その Windows から取る。03 §4。M4-37）
@@ -120,9 +139,17 @@ Partial Public Class ExplorerForm
     ''' ドライブの後に、索引のルートにした UNC の場所（<c>\\nas\share</c>。M1-34）を並べる。こちらは表示名を取らず、パスのまま出す
     ''' （シェルの表示名は共有の名前だけで、どのサーバーか分からないため）。ドライブの前に、デスクトップ・ダウンロードを並べる（場所は登録を読むだけで、
     ''' フォルダに触れない。表示名とアイコンは、ドライブと同じく UI スレッドの外で取る。M4-259）。並べ直しても残った項目は作り直さない（開いた
-    ''' フォルダのツリーを保つ。M4-35a）。
+    ''' フォルダのツリーを保つ。M4-35a）。メディアを入れ替えうるドライブのツリーは畳む。
     ''' </summary>
     Private Sub LoadDrives()
+        LoadDrives(keepRemovableTrees:=False)
+    End Sub
+
+    ''' <summary>
+    ''' ドライブの節を並べ直す（<see cref="LoadDrives()"/>）。keepRemovableTrees が True なら、メディアを入れ替えうるドライブの開いたツリーも畳まない（ドライブの
+    ''' 一覧での F5。開いているフォルダは F5 が読み直す。02 §5.7。M4-271）。
+    ''' </summary>
+    Private Sub LoadDrives(keepRemovableTrees As Boolean)
         ' 閉じる途中に、ドライブの抜き差しの知らせから呼ばれたとき
         If IsDisposed Then Return
         Dim drives As List(Of String) = Environment.GetLogicalDrives().Concat(RootLayout.Create(AppServices.Settings.Indexing.Roots).UncPaths()).
@@ -139,10 +166,13 @@ Partial Public Class ExplorerForm
         _sidebarTips?.Hide()
         SidebarTree.BeginUpdate()
         Try
-            ' 外れたドライブ・共有の項目を除く
+            ' 外れたドライブ・共有の項目を除く（種類も忘れる）
             For i As Integer = _drivesNode.Nodes.Count - 1 To 0 Step -1
                 Dim path As String = TryCast(_drivesNode.Nodes(i).Tag, String)
                 If path Is Nothing OrElse Not wanted.Contains(path) Then _drivesNode.Nodes.RemoveAt(i)
+            Next
+            For Each gone As String In _driveKinds.Keys.Where(Function(key) Not wanted.Contains(key)).ToList()
+                _driveKinds.Remove(gone)
             Next
             ' 並べる順にそろえる（残った項目を使い、なければ作る）。表示名とアイコンは、残った項目も取り直す（メディアの出し入れで替わるため）
             For k As Integer = 0 To roots.Count - 1
@@ -164,7 +194,7 @@ Partial Public Class ExplorerForm
                         _drivesNode.Nodes.Insert(k, moved)
                     End If
                     ' メディアを入れ替えうるドライブは、前のメディアのツリーを残さない（畳んで、次に開いたときに読み直す）
-                    If RootKinds.IsRemovableMedia(root) Then ResetSidebarFolder(_drivesNode.Nodes(k))
+                    If Not keepRemovableTrees AndAlso RootKinds.IsRemovableMedia(root) Then ResetSidebarFolder(_drivesNode.Nodes(k))
                     ' UNC の場所へ移したデスクトップ・ダウンロードを共有のルートにした（役割が替わった）ときは、共有の決まりどおりパスに戻す（逆向きは、
                     ' 下の LoadDriveInfo が表示名を入れる。M4-259）
                     If RootPath.IsUnc(root) AndAlso Not _knownFolderPaths.Contains(root) AndAlso Not String.Equals(_drivesNode.Nodes(k).Text, root, StringComparison.Ordinal) Then
@@ -179,9 +209,10 @@ Partial Public Class ExplorerForm
         End Try
         ' ツリーの見張りを、残ったドライブに合わせる（差したドライブも、ローカルの固定ドライブか確かめ直す。M4-161）
         ResetTreeWatchers()
-        ' ドライブ・共有の空きを問い合わせ直す（メディアの出し入れで替わるため。M4-260）。動かした項目は 1 段に戻っているので、2 段を当て直す（M4-261）
+        ' ドライブ・共有の空きを問い合わせ直す（メディアの出し入れで替わるため。M4-260）
         RefreshDriveSpaces(TimeSpan.Zero)
-        ApplyDriveRows()
+        ' 出しているドライブの一覧も並べ直す（選んでいた行・フォーカス・スクロールは、残った行で保つ。02 §5.7。M4-271）
+        RefreshDriveListViews()
     End Sub
 
     ''' <summary>
@@ -202,28 +233,51 @@ Partial Public Class ExplorerForm
     End Function
 
     ''' <summary>
-    ''' ドライブの表示名とアイコンを問い合わせて、その時点で並んでいる同じドライブの項目に入れる。問い合わせ中なら重ねて問い合わせない
-    ''' （切断したネットワークドライブは数十秒返らないことがあり、抜き差しのたびに待つスレッドが増えないように）。
+    ''' ドライブの表示名とアイコン、種類の名前・アイコンの番号・CD・DVD か（ドライブの一覧。M4-268）を問い合わせて、その時点で並んでいる同じドライブの項目に
+    ''' 入れる。問い合わせ中なら重ねて問い合わせない（切断したネットワークドライブは数十秒返らないことがあり、抜き差しのたびに待つスレッドが増えないように）。
     ''' アイコンの大きさはシステムの DPI のもの（モニターを移っても変えない）。
     ''' </summary>
     Private Async Sub LoadDriveInfo(root As String)
         If Not _driveQueries.Add(root) Then Return
         Dim info As ShellDriveInfo
+        Dim optical As Boolean
         Try
-            info = Await StaWorker.RunAsync("DriveInfo", Function() ShellIcons.ForDrive(root))
+            ' 種類を先に見る（後で例外になって、取ったアイコンを捨てそこねないように）
+            Dim answer As Tuple(Of ShellDriveInfo, Boolean) = Await StaWorker.RunAsync("DriveInfo",
+                Function()
+                    Dim isOptical As Boolean = RootKinds.IsOptical(root)
+                    Return Tuple.Create(ShellIcons.ForDrive(root), isOptical)
+                End Function)
+            info = answer.Item1
+            optical = answer.Item2
         Catch ex As Exception
-            ' 表示名とアイコンは飾りなので、取れなければドライブの文字のまま続ける
+            ' 表示名とアイコンは飾りなので、取れなければドライブの文字のまま続ける。初めての問い合わせなら、種類は分からないまま確かめ終えたことにする
+            ' （ドライブの一覧の行を「確認中…」のままにしないため。CD・DVD かも分からないので、そうでないものとして扱う）。前に取れていれば、その値のまま
             AppServices.Log.Write(LogLevel.Warning, "ドライブの表示名とアイコンを取れなかった: " & root, ex)
+            If Not IsDisposed AndAlso Not _driveKinds.ContainsKey(root) AndAlso DriveSidebarNode(root) IsNot Nothing Then
+                _driveKinds(root) = New DriveKind(Nothing, -1, False)
+                RefreshDriveListViews()
+            End If
             Return
         Finally
             _driveQueries.Remove(root)
         End Try
-        If info Is Nothing Then Return
+        If IsDisposed Then
+            If info?.Image IsNot Nothing Then info.Image.Dispose()
+            Return
+        End If
+        ' 待っている間に並べ直したら、今の項目に入れる。ドライブが外されていたら捨てる
+        Dim node As TreeNode = DriveSidebarNode(root)
+        If node Is Nothing Then
+            If info?.Image IsNot Nothing Then info.Image.Dispose()
+            Return
+        End If
+        _driveKinds(root) = New DriveKind(info?.TypeName, If(info Is Nothing, -1, info.IconIndex), optical)
+        If info Is Nothing Then
+            RefreshDriveListViews()
+            Return
+        End If
         Try
-            If IsDisposed Then Return
-            ' 待っている間に並べ直したら、今の項目に入れる。ドライブが外されていたら捨てる
-            Dim node As TreeNode = _drivesNode.Nodes.Cast(Of TreeNode)().FirstOrDefault(Function(candidate) String.Equals(TryCast(candidate.Tag, String), root, StringComparison.OrdinalIgnoreCase))
-            If node Is Nothing Then Return
             If info.Image IsNot Nothing Then
                 Dim at As Integer = SidebarImageList.Images.IndexOfKey(root)
                 If at >= 0 Then
@@ -246,10 +300,19 @@ Partial Public Class ExplorerForm
         Finally
             If info.Image IsNot Nothing Then info.Image.Dispose()
         End Try
+        ' 出しているドライブの一覧に、表示名・アイコン・種類を映す（02 §5.7。M4-271）
+        RefreshDriveListViews()
     End Sub
 
+    ''' <summary>ドライブ／ネットワークの節の直下で、パスが root の項目（デスクトップ・ダウンロードも。なければ Nothing）。</summary>
+    Private Function DriveSidebarNode(root As String) As TreeNode
+        If _drivesNode Is Nothing Then Return Nothing
+        Return _drivesNode.Nodes.Cast(Of TreeNode)().FirstOrDefault(Function(candidate) String.Equals(TryCast(candidate.Tag, String), root, StringComparison.OrdinalIgnoreCase))
+    End Function
+
     ''' <summary>
-    ''' サイドバーの項目のクリック（フォルダはそこへ移り、ファイルは開かずに場所を出して選ぶ。02 §4.1。M4-30。節・グループの見出しは何もしない）。ドライブ／ネットワークの項目は Tag がパス、ピンなどは
+    ''' サイドバーの項目のクリック（フォルダはそこへ移り、ファイルは開かずに場所を出して選ぶ。02 §4.1。M4-30。節・グループの見出しは何もしない。ただし、
+    ''' ドライブ／ネットワークの節の見出しはドライブの一覧を出す。02 §5.7。M4-272）。ドライブ／ネットワークの項目は Tag がパス、ピンなどは
     ''' <see cref="SidebarEntry"/>（移った操作の種類も持つ。M1-91・M1-92）。中クリックは <see cref="SidebarTree_MouseUp"/>。
     ''' </summary>
     Private Sub SidebarTree_NodeMouseClick(sender As Object, e As TreeNodeMouseClickEventArgs) Handles SidebarTree.NodeMouseClick
@@ -259,6 +322,12 @@ Partial Public Class ExplorerForm
         ' 文字の右（と左の空き）のクリックでも、その行を選ぶ。TreeView は文字・アイコンのクリックでしか選択を動かさないが、NodeMouseClick は行のどこでも
         ' 起きるので、選ばないと移った先と選択の色がずれる（03 §4。M4-79）
         If e.Button = MouseButtons.Left AndAlso SidebarTree.SelectedNode IsNot e.Node Then SidebarTree.SelectedNode = e.Node
+        ' ドライブ／ネットワークの節の見出しは、アクティブなペインにドライブの一覧を出す（標準エクスプローラの「PC」と同じ。文字のダブルクリックでは、
+        ' 1 回目で出して、TreeView が開閉もする。02 §4.1・§5.7。M4-272）
+        If e.Node Is _drivesNode Then
+            If e.Button = MouseButtons.Left Then ShowDriveList(ActivePane)
+            Return
+        End If
         Dim entry As SidebarEntry = SidebarEntryOf(e.Node)
         If entry Is Nothing Then Return
         If e.Button = MouseButtons.Left Then PerformSidebarAction(entry, SidebarGesture.Click)
@@ -280,6 +349,11 @@ Partial Public Class ExplorerForm
     Private Sub SidebarTree_MouseUp(sender As Object, e As MouseEventArgs) Handles SidebarTree.MouseUp
         If e.Button <> MouseButtons.Middle Then Return
         Dim node As TreeNode = SidebarTree.GetNodeAt(e.Location)
+        ' ドライブ／ネットワークの節の見出しは、新しいタブ（後ろ）にドライブの一覧を出す（02 §5.7。M4-272）
+        If node IsNot Nothing AndAlso node Is _drivesNode Then
+            OpenFolderInNewTab(DriveListLocation.Path, NavigationSource.None)
+            Return
+        End If
         Dim entry As SidebarEntry = If(node Is Nothing, Nothing, SidebarEntryOf(node))
         If entry IsNot Nothing Then PerformSidebarAction(entry, SidebarGesture.NewTab)
     End Sub
@@ -290,6 +364,12 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private Sub SidebarTree_KeyDown(sender As Object, e As KeyEventArgs) Handles SidebarTree.KeyDown
         If e.KeyCode <> Keys.Enter OrElse e.Control OrElse e.Alt OrElse SidebarTree.SelectedNode Is Nothing Then Return
+        ' ドライブ／ネットワークの節の見出しは、ドライブの一覧を出す（クリックと同じ。02 §5.7。M4-272）
+        If SidebarTree.SelectedNode Is _drivesNode Then
+            e.SuppressKeyPress = True
+            ShowDriveList(ActivePane)
+            Return
+        End If
         Dim entry As SidebarEntry = SidebarEntryOf(SidebarTree.SelectedNode)
         If entry Is Nothing Then Return
         e.SuppressKeyPress = True
@@ -298,10 +378,14 @@ Partial Public Class ExplorerForm
 
     ''' <summary>
     ''' サイドバーで選んでいる項目を、新しいタブ・ビューワで開く（Ctrl+Enter。中クリックと同じ）。フォルダは新しいタブ（後ろ。M4-20）、Markdown は新しい
-    ''' ビューワで開く（M3-00h）。ほかのファイル・見出しには何もしない。
+    ''' ビューワで開く（M3-00h）。ほかのファイル・見出しには何もしない（ドライブ／ネットワークの節の見出しは、新しいタブにドライブの一覧を出す。02 §5.7。M4-272）。
     ''' </summary>
     Private Sub OpenSidebarSelectionInNewTab()
         If SidebarTree.SelectedNode Is Nothing Then Return
+        If SidebarTree.SelectedNode Is _drivesNode Then
+            OpenFolderInNewTab(DriveListLocation.Path, NavigationSource.None)
+            Return
+        End If
         Dim entry As SidebarEntry = SidebarEntryOf(SidebarTree.SelectedNode)
         If entry IsNot Nothing Then PerformSidebarAction(entry, SidebarGesture.NewTab)
     End Sub

@@ -139,4 +139,29 @@ Public Class PreviewTargetTests
         Assert.IsFalse(bare.Any(Function(line) line.StartsWith("大きさ", StringComparison.Ordinal) OrElse line.StartsWith("更新日時", StringComparison.Ordinal)))
     End Sub
 
+    ''' <summary>
+    ''' ドライブの一覧の、中を読まない行（02 §5.7。M4-274）: 理由・表示名・種類を出し、場所・大きさは出さない。理由・表示名が替われば違うもの（出し直す）。
+    ''' 読まない項目も、理由が替われば違うもの。
+    ''' </summary>
+    <TestMethod>
+    Public Sub DescribesDriveNotes()
+        Dim target As PreviewTarget = PreviewTarget.ForDriveNote("E:\", "DVD RW ドライブ (E:)", "CD ドライブ", "CD・DVD は、開くと中を出します")
+        Assert.AreEqual(PreviewKind.Unreachable, target.Kind)
+        Assert.IsTrue(target.IsDrive)
+        Dim lines As String() = target.DescribeUnreachable().Split(ChrW(10))
+        Assert.AreEqual("CD・DVD は、開くと中を出します", lines(0))
+        CollectionAssert.Contains(lines, "名前: DVD RW ドライブ (E:)")
+        CollectionAssert.Contains(lines, "種類: CD ドライブ")
+        Assert.IsFalse(lines.Any(Function(line) line.StartsWith("場所", StringComparison.Ordinal) OrElse line.StartsWith("大きさ", StringComparison.Ordinal)))
+        Assert.IsTrue(target.SameAs(PreviewTarget.ForDriveNote("e:\", "DVD RW ドライブ (E:)", "CD ドライブ", "CD・DVD は、開くと中を出します")))
+        Assert.IsFalse(target.SameAs(PreviewTarget.ForDriveNote("E:\", "DVD RW ドライブ (E:)", "CD ドライブ", "確認中…")), "理由が替われば出し直す")
+        Assert.IsFalse(target.SameAs(PreviewTarget.ForDriveNote("E:\", "E:", "CD ドライブ", "CD・DVD は、開くと中を出します")), "表示名が替われば出し直す")
+        Assert.IsFalse(target.SameAs(PreviewTarget.ForDriveNote("E:\", "DVD RW ドライブ (E:)", "ローカル ディスク", "CD・DVD は、開くと中を出します")), "種類が替われば出し直す")
+        Assert.IsFalse(target.SameAs(PreviewTarget.ForItem("E:\", True, 0, DateTime.MinValue, Extensions)), "空きが取れてフォルダのプレビューになれば出し直す")
+        Assert.IsFalse(PreviewTarget.ForUnreachable("C:\a.md", 0, Modified, "つながらない").SameAs(PreviewTarget.ForUnreachable("C:\a.md", 0, Modified, "見つかりません")),
+                       "読まない理由が替われば出し直す")
+        Assert.IsTrue(PreviewTarget.ForUnreachable("C:\a.md", 0, Modified, "つながらない").SameAs(PreviewTarget.ForUnreachable("c:\A.md", 5, Modified, "つながらない")))
+        Assert.ThrowsExactly(Of ArgumentException)(Function() PreviewTarget.ForDriveNote("", "x", "y", "z"))
+    End Sub
+
 End Class

@@ -104,10 +104,17 @@ Partial Public Class ExplorerForm
 
     ''' <summary>
     ''' F5（03 §5.1）。検索結果なら検索し直し、候補なら作り直す（M1-85・M1-86）。フォルダなら一覧を読み直し、索引にも反映する（読み直した後の閲覧時補正。
-    ''' 02 §2.5、M1-59）。どれでも、サイドバーのツリーで開いているフォルダをすべて読み直す（02 §4.1。M4-161）。
+    ''' 02 §2.5、M1-59）。ドライブの一覧なら、ドライブを並べ直して空きを問い合わせ直す（02 §5.7。M4-271）。どれでも、サイドバーのツリーで開いているフォルダを
+    ''' すべて読み直す（02 §4.1。M4-161）。
     ''' </summary>
     Private Sub Reload()
         RefreshOpenSidebarFolders()
+        ' ドライブの一覧なら、ドライブを並べ直してから、すべての空きを問い合わせ直す（LoadDrives が問い合わせ、出している一覧も作り直す。開いたツリーは、
+        ' 上で読み直したので畳まない。02 §5.7。M4-271）
+        If ActivePane.IsShowingDrives Then
+            LoadDrives(keepRemovableTrees:=True)
+            Return
+        End If
         RefreshDriveSpaces(TimeSpan.Zero)
         If ActivePane.IsShowingResults Then
             RunSearch(ActivePane)
@@ -173,6 +180,12 @@ Partial Public Class ExplorerForm
     ''' Markdown は新しいビューワで開く（M3-00h。10MB を超えるものは確かめる）。フォルダへのショートカット・ほかのファイルには何もしない。
     ''' </summary>
     Private Sub OpenFocusedItemInNewTab()
+        ' ドライブの一覧の行は、そのドライブ・共有を新しいタブ（後ろ）で開く（利用は、サイドバーのドライブの項目と同じく数える。02 §5.7。M4-273）
+        If ActivePane.IsShowingDrives Then
+            Dim root As String = FocusedDriveRoot(ActivePane)
+            If root IsNot Nothing Then OpenFolderInNewTab(root, NavigationSource.Drive)
+            Return
+        End If
         Dim focused As ListViewItem = ActivePane.List.FocusedItem
         If focused Is Nothing OrElse Not focused.Selected OrElse focused.Index >= ActivePane.Contents.Entries.Count Then Return
         Dim entry As FileEntry = ActivePane.Contents.Entries(focused.Index)

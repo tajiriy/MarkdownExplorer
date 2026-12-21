@@ -30,6 +30,12 @@ Partial Public Class ExplorerForm
             If focusedItem.Index < ActivePane.ResultRows.Count Then OpenResult(ActivePane, ActivePane.ResultRows(focusedItem.Index))
             Return
         End If
+        If ActivePane.IsShowingDrives Then
+            ' ドライブの一覧の行は、そのドライブ・共有へ移る（02 §5.7。M4-270）
+            OpenDriveRow(ActivePane, focusedItem.Index)
+            Return
+        End If
+        If focusedItem.Index >= ActivePane.Contents.Entries.Count Then Return
         OpenEntry(ActivePane.Contents.Entries(focusedItem.Index))
     End Sub
 
@@ -245,6 +251,13 @@ Partial Public Class ExplorerForm
             ElseIf IsMarkdownName(row.Name) Then
                 OpenResultInNewViewer(row)
             End If
+            Return
+        End If
+        If ActivePane.IsShowingDrives Then
+            ' ドライブの一覧の行は、そのドライブ・共有を開く（利用は、サイドバーのドライブの項目と同じく数える。02 §5.7。M4-273）
+            If index >= ActivePane.DriveRows.Count Then Return
+            Dim root As String = ActivePane.DriveRows(index).Root
+            If newTab Then OpenFolderInNewTab(root, NavigationSource.Drive) Else OpenNewWindow(root, NavigationSource.Drive)
             Return
         End If
         If index >= ActivePane.Contents.Entries.Count Then Return

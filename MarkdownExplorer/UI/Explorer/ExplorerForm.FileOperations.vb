@@ -37,6 +37,16 @@ Partial Public Class ExplorerForm
                     Return Sub() MessageLabel.Text = CandidateFileKeyNotice
             End Select
         End If
+        ' ドライブの一覧では、ドライブそのものを変えるキーは効かせず、わけを出す。貼り付けは、行き先のフォルダがないので断る（行の右クリックの「貼り付け」は
+        ' そのドライブ・共有の直下へ貼り付ける。02 §5.7。07 §1 の 459。M4-273）
+        If ActivePane.IsShowingDrives Then
+            Select Case keyData
+                Case Keys.Delete, Keys.Control Or Keys.D, Keys.Shift Or Keys.Delete, Keys.F2, Keys.Control Or Keys.X, Keys.Control Or Keys.C
+                    Return Sub() MessageLabel.Text = DriveListOperationNotice
+                Case Keys.Control Or Keys.V
+                    Return Sub() MessageLabel.Text = DriveListPasteNotice
+            End Select
+        End If
         Select Case keyData
             Case Keys.Delete, Keys.Control Or Keys.D
                 ' ごみ箱へ移動（確かめを出すかは OS の設定に従う。02 §5.4、05 §3 の Q16。M3-13）
@@ -66,6 +76,8 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private Function SelectedItemsForOperation() As List(Of String)
         Dim paths As New List(Of String)()
+        ' ドライブの一覧の行は、ファイル操作の対象にしない（ドライブそのものを消したり移したりしない。02 §5.7。M4-270）
+        If ActivePane.IsShowingDrives Then Return paths
         For Each index As Integer In ActivePane.List.SelectedIndices
             If ActivePane.IsShowingResults Then
                 If index >= ActivePane.ResultRows.Count Then Continue For
@@ -449,6 +461,11 @@ Partial Public Class ExplorerForm
         If Not pane.TabShown Then Return
         If pane.IsShowingResults Then
             MessageLabel.Text = "検索結果では、" & label & "を作れません"
+            Return
+        End If
+        ' ドライブの一覧には、作るフォルダがない（02 §5.7。M4-273）
+        If pane.IsShowingDrives Then
+            MessageLabel.Text = DriveListOperationNotice
             Return
         End If
         ' zip の中の新規作成は、仮の項目で名前を決めてから zip を書き直す（02 §5.6。M4-111）
@@ -845,7 +862,12 @@ Partial Public Class ExplorerForm
         End If
         If paths.Count = 0 Then
             ' サイドバーのグループ・節の見出し
-            If SidebarCommandActive() Then MessageLabel.Text = "パスをコピーする項目を選んでください"
+            If SidebarCommandActive() Then
+                MessageLabel.Text = "パスをコピーする項目を選んでください"
+            ElseIf ActivePane.IsShowingDrives Then
+                ' ドライブの一覧で行を選んでいない（02 §5.7。M4-273）
+                MessageLabel.Text = DriveListSelectNotice
+            End If
             Return
         End If
         Dim lines As List(Of String) = paths.Select(Function(path) LongPath.ToNormal(path)).ToList()
@@ -871,6 +893,11 @@ Partial Public Class ExplorerForm
         Dim items As List(Of Tuple(Of String, Boolean)) = SelectedItemsForPin().
             Select(Function(item) If(IsZipVirtual(ActivePane, item.Item1, item.Item2), Tuple.Create(ActivePane.Archive.ZipPath, False), item)).
             GroupBy(Function(item) item.Item1, StringComparer.OrdinalIgnoreCase).Select(Function(group) group.First()).ToList()
+        ' ドライブの一覧で行を選んでいなければ、知らせる（表示中の場所には効かせない。02 §5.7。M4-273）
+        If items.Count = 0 AndAlso ActivePane.IsShowingDrives Then
+            MessageLabel.Text = DriveListSelectNotice
+            Return
+        End If
         Dim targets As List(Of RevealTarget) = ExplorerReveal.Plan(items)
         If targets.Count = 0 Then Return
         If targets.Count > ExplorerReveal.MaxWindows Then
@@ -909,6 +936,11 @@ Partial Public Class ExplorerForm
             If Not String.Equals(entry.DisplayPath, entry.Path, StringComparison.Ordinal) Then matchingPath = entry.Path
             Return Tuple.Create(entry.DisplayPath, entry.IsFolder)
         End If
+        ' ドライブの一覧では、フォーカスのある行のドライブ・共有（選んでいなければ Nothing。一覧はフォルダではないので、表示中の場所には効かせない。02 §5.7）
+        If ActivePane.IsShowingDrives Then
+            Dim root As String = FocusedDriveRoot(ActivePane)
+            Return If(root Is Nothing, Nothing, Tuple.Create(root, True))
+        End If
         Dim index As Integer = ActivePane.FocusedSelectedIndex()
         If index >= 0 Then
             If ActivePane.IsShowingResults Then
@@ -930,7 +962,11 @@ Partial Public Class ExplorerForm
         If _openingTerminal OrElse IsDisposed Then Return
         Dim matchingPath As String = Nothing
         Dim target As Tuple(Of String, Boolean) = TerminalTarget(matchingPath)
-        If target Is Nothing Then Return
+        If target Is Nothing Then
+            ' ドライブの一覧で行を選んでいない（02 §5.7。M4-273）
+            If Not SidebarCommandActive() AndAlso ActivePane.IsShowingDrives Then MessageLabel.Text = DriveListSelectNotice
+            Return
+        End If
         ' zip の中の場所は、ターミナルに渡せない（02 §5.6。M4-106）
         If IsZipVirtual(ActivePane, target.Item1, target.Item2) Then
             MessageLabel.Text = ZipUnavailableNotice
@@ -1024,9 +1060,16 @@ Partial Public Class ExplorerForm
         ' zip の中の項目・場所は、OS のプロパティ画面に渡せない（02 §5.6。M4-106）
         If RefuseInZipView() Then Return
         Dim paths As List(Of String) = SelectedItemsForOperation()
-        If paths.Count = 0 Then
+        If ActivePane.IsShowingDrives Then
+            ' ドライブの一覧では、選んでいる行のドライブ・共有（選んでいなければ出さない。一覧はフォルダではない。02 §5.7。M4-270）
+            paths = SelectedDriveRoots(ActivePane)
+            If paths.Count = 0 Then
+                MessageLabel.Text = DriveListSelectNotice
+                Return
+            End If
+        ElseIf paths.Count = 0 Then
             Dim folder As String = PaneFolder(ActivePane)
-            If ActivePane.IsShowingResults OrElse String.IsNullOrEmpty(folder) Then Return
+            If ActivePane.IsShowingResults OrElse String.IsNullOrEmpty(folder) OrElse IsDriveListLocation(ActivePane) Then Return
             paths.Add(folder)
         End If
         ' ドライブの直下・共有（親がない）を含む複数も、まとめて出せない
@@ -1147,9 +1190,10 @@ Partial Public Class ExplorerForm
             ' ほかの見えているペインのうち、変更を監視していないフォルダ表示も読み直す（ペインの間のコピー・移動の先など。M4-172）
             If _relocationFollows = 0 Then
                 For Each other As ExplorerPane In VisiblePanes.ToList()
-                    ' 監視している（張っている途中も）ペインは、監視が読み直す
+                    ' 監視している（張っている途中も）ペインは、監視が読み直す。ドライブの一覧は、フォルダではないので読み直さない（空きは、操作した場所の
+                    ' 問い合わせ直しで届く。02 §5.7。M4-276）
                     If other Is pane OrElse other.WatchedPath IsNot Nothing OrElse other.LoadCancellation IsNot Nothing OrElse
-                       String.IsNullOrEmpty(other.Contents.Path) OrElse IsRelocating(other.Contents.Path) Then Continue For
+                       String.IsNullOrEmpty(other.Contents.Path) OrElse IsRelocating(other.Contents.Path) OrElse other.IsShowingDrives Then Continue For
                     If Not other.IsShowingResults Then LoadFolder(other, New FolderLoad(other.Contents.Path) With {.Refresh = True})
                 Next
             End If
@@ -1161,7 +1205,8 @@ Partial Public Class ExplorerForm
                 For Each path As String In gone
                     RemoveResultRows(pane, path)
                 Next
-            ElseIf pane.FolderWatcher Is Nothing AndAlso _relocationFollows = 0 AndAlso Not IsRelocating(pane.Contents.Path) AndAlso Not String.IsNullOrEmpty(pane.Contents.Path) Then
+            ElseIf pane.FolderWatcher Is Nothing AndAlso _relocationFollows = 0 AndAlso Not IsRelocating(pane.Contents.Path) AndAlso Not String.IsNullOrEmpty(pane.Contents.Path) AndAlso
+                   Not pane.IsShowingDrives Then
                 ' 表示中のフォルダかその祖先の名前を変えた・移した・消した後は、表示を移す側が読む（M4-159）
                 LoadFolder(pane, New FolderLoad(pane.Contents.Path) With {.Refresh = True})
             End If

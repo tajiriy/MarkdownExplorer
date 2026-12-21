@@ -1,4 +1,5 @@
 ﻿Imports MarkdownExplorer.Core.Startup
+Imports MarkdownExplorer.Core.FileSystem
 Imports Microsoft.VisualStudio.TestTools.UnitTesting
 
 ''' <summary>ウィンドウの題（03 §4。07 §1 #264。M4-29）。</summary>
@@ -37,6 +38,7 @@ Public Class AppTitleTests
         Assert.AreEqual("sub - MarkdownExplorer 0.9.0", AppTitle.ForFolder("\\server\share\sub", version))
         Assert.AreEqual("MarkdownExplorer 0.9.0", AppTitle.ForFolder("", version))
         Assert.AreEqual("MarkdownExplorer 0.9.0", AppTitle.ForFolder(Nothing, version))
+        Assert.AreEqual("ドライブ／ネットワーク - MarkdownExplorer 0.9.0", AppTitle.ForFolder(DriveListLocation.Path, version), "ドライブの一覧（M4-266）")
     End Sub
 
     ''' <summary>本体と Core の版（AssemblyVersion・AssemblyFileVersion）がそろっている（release.ps1 は本体の版だけを確かめるため。07 §1 #264）。</summary>

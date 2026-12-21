@@ -17,7 +17,7 @@
 
     確かめの ID の頭と、07 §3 の項目:
       BASE・NAV・SORT・SRCH・TAB（#94 の 1〜6・10・11・13・14）、ADDR（アドレスバー）、LAY（プレビューの位置・幅の保存。#94 の 1）、
-      DROP・WATCH・DPI（#94 の 7・9・8）、FT（#94 の 12）、P95（#95）、P96（#96）、P97（#97 の 3）。
+      DROP・WATCH・DPI（#94 の 7・9・8）、FT（#94 の 12）、P95（#95）、P96（#96）、P97（#97 の 3）、DRV（ドライブ／ネットワークの一覧。#104 の 1。M4-275）。
     同じ組（頭が同じ ID）の確かめは、前の確かめの状態を使うものがあるので、-Only は 'NAV-*' のように組ごとに選ぶのがよい。
 
     PowerShell 7 と Windows PowerShell 5.1 のどちらでも動く。
@@ -26,7 +26,7 @@
     起動する Debug ビルドの exe（必須。ビルドが終わった後に Debug の出力を一時フォルダへ写し、その exe を渡す。bin\Debug から起動しない。08 §2）。
 
 .PARAMETER Only
-    走らせる確かめの ID（ワイルドカード可。例: 'TAB-*','ADDR-01'）か、組の名前（'@core'・'@p94'・'@p95'・'@p96'・'@p97'・'@hdr'・'@quick'）。
+    走らせる確かめの ID（ワイルドカード可。例: 'TAB-*','ADDR-01'）か、組の名前（'@core'・'@p94'・'@p95'・'@p96'・'@p97'・'@hdr'・'@drv'・'@quick'）。
     省くとすべて。@core は分割の作業が触る所（各コミットの後にくり返す）、@quick はその中の短いもの。
     pwsh -File では配列を渡せないので、-Command で呼ぶ（例を見る）。
 
@@ -67,6 +67,7 @@ $script:Sets = @{
     'p96'   = @('P96-*')
     'p97'   = @('P97-*')
     'hdr'   = @('HDR-*')
+    'drv'   = @('DRV-*')
     'quick' = @('BASE-*', 'NAV-*', 'SORT-*', 'TAB-*', 'LAY-*')
 }
 
@@ -525,6 +526,15 @@ function Click-Header {
     $h = Get-ColumnHeaders $List
     $found = @($h.Columns | Where-Object { $_.Name -eq $Column })
     if ($found.Count -eq 0) { throw "列「$Column」がない（あるもの: $((@($h.Columns) | ForEach-Object { $_.Name }) -join '、')）" }
+    # 列が一覧の見えている所の外なら（窓の中身が 150% のまま開いて一覧が狭いときなど。08 §6）、一覧を横に動かして見せてから押す（LVM_SCROLL）
+    $rect = Get-Rect $List
+    if ($found[0].CenterX -gt ($rect.Right - 20) -or $found[0].CenterX -lt ($rect.Left + 5)) {
+        $dx = $found[0].CenterX - [int](($rect.Left + $rect.Right) / 2)
+        [void][MdxAppCheck.Win32]::SendMessageW([IntPtr]$List, 0x1014, [IntPtr]$dx, [IntPtr]::Zero)
+        Start-Sleep -Milliseconds 200
+        $h = Get-ColumnHeaders $List
+        $found = @($h.Columns | Where-Object { $_.Name -eq $Column })
+    }
     Send-ClickAtScreen -Handle $h.Handle -X $found[0].CenterX -Y $found[0].CenterY
 }
 
@@ -2479,10 +2489,399 @@ function Invoke-FullTextGroup {
 
 #endregion
 
+#region 確かめ: ドライブ／ネットワークの一覧（DRV。42 回目の要望。07 §3 の #104・#106。M4-275）
+
+$script:DriveListPath = '::{20D04FE0-3AEA-1069-A2D8-08002B30309D}'
+$script:DriveListName = 'ドライブ／ネットワーク'
+# 行に出す共有（索引のルートにする）。この PC の中（ループバック）の、ない共有なので、外とは通信せず、空きは取れない。消す・名前を変えるキーを
+# 試す行にもする（断る処理が外れていても、消える物がない）
+$script:NoShare = '\\127.0.0.1\mdx-check-noshare'
+$script:DriveOperationNotice = 'ドライブ／ネットワークの一覧では、この操作はできません'
+$script:DrivePasteNotice = 'ドライブを開いてから貼り付けてください'
+$script:DriveSelectNotice = 'ドライブを選んでください'
+$script:DriveScopeNotice = 'ドライブ／ネットワークでは、すべての場所から探します。'
+
+function Wait-DriveList {
+    # ドライブの一覧を出し終えるまで待つ（Debug のログの「フォルダを表示した: 印、」と題）
+    param($Session, [int]$Skip, [int]$TimeoutMs = 8000)
+    [void](Wait-LogLine -Session $Session -Pattern ('フォルダを表示した: ' + $script:DriveListPath + '、') -Skip $Skip -TimeoutMs $TimeoutMs)
+    [void](Wait-Until -TimeoutMs 3000 -Message "題が「$($script:DriveListName)」" -Condition { (Get-Title $Session).StartsWith($script:DriveListName + ' - ') })
+}
+
+function Wait-DriveRoot {
+    # ドライブ・共有の根（C:\ など）を出し終えるまで待つ（ログの「フォルダを表示した: C:\、」）
+    param($Session, [string]$Root, [int]$Skip, [int]$TimeoutMs = 8000)
+    [void](Wait-LogLine -Session $Session -Pattern ('フォルダを表示した: ' + $Root + '、') -Skip $Skip -TimeoutMs $TimeoutMs)
+}
+
+function Open-DriveListFromSidebar {
+    <#
+    .SYNOPSIS
+        サイドバーの「ドライブ／ネットワーク」の見出しを選び、Enter でアクティブなペインにドライブの一覧を出す。見出しは一番下の節なので、End で最後の行
+        （節の最後の共有）へ行き、← で見出しまで上がる（ツリーの行はメッセージのクリックでは選ぶだけ。08 §2）。
+    #>
+    param($Session)
+    $ui = Get-Ui $Session
+    Send-PostedKey -Handle $ui.Tree -Key End
+    for ($i = 0; $i -lt 8; $i++) {
+        Start-Sleep -Milliseconds 200
+        if ((@(Get-TreeSelected $Session) -join '|') -eq $script:DriveListName) { break }
+        Send-PostedKey -Handle $ui.Tree -Key Left
+    }
+    Assert-Equal $script:DriveListName (@(Get-TreeSelected $Session) -join '|') 'サイドバーで選んだ行'
+    $skip = @(Get-LogLines $Session).Count
+    Send-PostedKey -Handle $ui.Tree -Key Enter
+    Wait-DriveList -Session $Session -Skip $skip
+}
+
+function Get-ExpectedDriveRoots {
+    # 行になるはずの根（サイドバーの順: この PC の論理ドライブ、索引のルートの共有）
+    return @(@([Environment]::GetLogicalDrives()) + @($script:NoShare))
+}
+
+function Get-DriveRowRoot([string]$Name) {
+    # 行の名前（「ローカル ディスク (C:)」・取れるまでは「C:」・共有はパス）から根を読む
+    if ($Name.StartsWith('\\')) { return $Name.TrimEnd('\') }
+    if ($Name -match '([A-Za-z]):') { return ($Matches[1].ToUpperInvariant() + ':\') }
+    return $Name
+}
+
+function Get-DriveRowRoots($List) { return @(Get-ItemNames $List | ForEach-Object { Get-DriveRowRoot $_ }) }
+
+function Find-DriveRowName($List, [string]$Root) {
+    $names = @(Get-ItemNames $List)
+    $found = @($names | Where-Object { (Get-DriveRowRoot $_) -eq $Root.TrimEnd('\') -or (Get-DriveRowRoot $_) -eq $Root })
+    if ($found.Count -eq 0) { throw "ドライブの一覧に「$Root」の行がない（$($names -join '、')）" }
+    return $found[0]
+}
+
+function Restore-DriveNameOrder {
+    # 確かめが途中で落ちても、後の確かめに並べ替えを残さない（名前の昇順〔サイドバーの順〕へ戻す。名前の見出しを 2 回まで押す）
+    param($List, [string[]]$Expected)
+    for ($i = 0; $i -le 2; $i++) {
+        if ((@(Get-DriveRowRoots $List) -join '|') -ceq ($Expected -join '|')) { return }
+        if ($i -eq 2) { break }
+        try { Click-Header $List '名前' } catch { Write-Warning "ドライブの一覧を名前の順に戻せない: $($_.Exception.Message)"; return }
+        Start-Sleep -Milliseconds 800
+    }
+    Write-Warning 'ドライブの一覧を名前の順に戻せなかった'
+}
+
+function Wait-DriveRows {
+    # 一覧の行の根が Expected の順になるまで待つ
+    param($List, [string[]]$Expected, [int]$TimeoutMs = 10000, [string]$What = 'ドライブの一覧の行')
+    try {
+        return Wait-Until -TimeoutMs $TimeoutMs -Message $What -Condition {
+            $roots = @(Get-DriveRowRoots $List)
+            if (($roots -join '|') -ceq ($Expected -join '|')) { return ,$roots }
+            return $null
+        }
+    } catch {
+        throw "${What}: 期待「$($Expected -join '、')」、実際「$((Get-DriveRowRoots $List) -join '、')」"
+    }
+}
+
+function Get-DriveSizeOrder([string]$Property, [switch]$Descending) {
+    # 合計サイズ・空き領域の順（取れるドライブを値の順に〔同じ値ならサイドバーの順〕、取れない行〔CD・DVD・メディアなし・共有〕は向きによらず後ろにサイドバーの順）
+    $expected = @(Get-ExpectedDriveRoots)
+    $known = @{}
+    foreach ($drive in [IO.DriveInfo]::GetDrives()) {
+        if ($drive.DriveType -eq [IO.DriveType]::CDRom) { continue }
+        try { if ($drive.IsReady) { $known[$drive.Name] = [long]$drive.$Property } } catch { }
+    }
+    $rows = for ($i = 0; $i -lt $expected.Count; $i++) { [pscustomobject]@{ Root = $expected[$i]; Order = $i; Known = $known.ContainsKey($expected[$i]); Value = $(if ($known.ContainsKey($expected[$i])) { $known[$expected[$i]] } else { 0L }) } }
+    $withValue = @($rows | Where-Object { $_.Known } | Sort-Object -Property @{ Expression = 'Value'; Descending = [bool]$Descending }, @{ Expression = 'Order'; Descending = $false })
+    $without = @($rows | Where-Object { -not $_.Known } | Sort-Object Order)
+    return @(@($withValue) + @($without) | ForEach-Object { $_.Root })
+}
+
+function Get-StatusMessage($s) { return (@(Get-StatusTexts $s) -join ' / ') }
+
+function Wait-StatusMessage {
+    param($Session, [string]$Text, [int]$TimeoutMs = 3000)
+    [void](Wait-Until -TimeoutMs $TimeoutMs -Message "ステータスバーの「$Text」" -Condition { (Get-StatusMessage $Session).Contains($Text) })
+}
+
+function Set-ListColumnWidth($List, [int]$Column, [int]$Width) {
+    # LVM_SETCOLUMNWIDTH（列の幅を変える。見出しのドラッグと同じく ColumnWidthChanged が起きる）
+    [void][MdxAppCheck.Win32]::SendMessageW([IntPtr]$List, 0x101E, [IntPtr]$Column, [IntPtr]$Width)
+}
+
+function Invoke-DriveListGroup {
+    Invoke-Group -Name 'DRV' -Ids @('DRV-01', 'DRV-02', 'DRV-03', 'DRV-04', 'DRV-05', 'DRV-06', 'DRV-07', 'DRV-08', 'DRV-09', 'DRV-10', 'DRV-11') -Prepare {
+        param($ws)
+        Set-WorkspaceSetting -Workspace $ws -Name Indexing -Value @{
+            Roots = @(@{ Path = $ws.FilesDir; Kind = 'Folder' }, @{ Path = $script:NoShare; Kind = 'Network' }); DisabledPresets = @('profile.temp')
+        }
+    } -PhaseArguments @('<files>', '') -Phases @({
+        param($s, $ws)
+        $files = $ws.FilesDir
+        $expected = @(Get-ExpectedDriveRoots)
+        $system = $env:SystemDrive + '\'
+        Invoke-Step -Session $s -Id 'DRV-01' -Item '#104 の 1' -What 'サイドバーの見出しの Enter で、一覧にドライブと共有の行（サイドバーの順）・4 つの列・件数・題・パンくず。上へは淡い' -Body {
+            Open-DriveListFromSidebar $s
+            $list = Get-List $s 1
+            [void](Wait-DriveRows -List $list -Expected $expected)
+            $h = Get-ColumnHeaders $list
+            Assert-Equal @('名前', '種類', '合計サイズ', '空き領域') @($h.Columns | ForEach-Object { $_.Name }) '列の見出し'
+            Assert-Equal ('{0} 個の項目' -f $expected.Count) (Get-CountText $s) 'ステータスバーの件数'
+            Assert-Equal $script:DriveListName (@(Get-CrumbNames $s)[-1]) 'パンくずの最後'
+            $nav = Get-NavState $s
+            Assert-True (-not $nav.Up) '上へが淡くない'
+            # 表示名・種類・空きが届くまで待ってから撮る（棒）
+            Start-Sleep -Milliseconds 2500
+            [void](Save-Shot -Name 'window')
+            [void](Save-Shot -Name 'list' -Handle $list)
+            $errors = @(Get-ErrorLines $s)
+            Assert-True ($errors.Count -eq 0) ("ログに ERROR: " + ($errors -join ' / '))
+            "題「$(Get-Title $s)」、行「$((Get-ItemNames $list) -join '、')」、$(Get-CountText $s)、上へは淡い"
+        }
+        Invoke-Step -Session $s -Id 'DRV-02' -Item '42 回目の要望' -What '列の見出しのクリックで並べ替え（合計サイズ↑↓・名前↑↓〔サイドバーの順とその逆〕）と矢印、F5 で順が残る' -Body {
+            $list = Get-List $s 1
+            try {
+                Click-Header $list '合計サイズ'
+                [void](Wait-DriveRows -List $list -Expected (Get-DriveSizeOrder 'TotalSize') -What '合計サイズの昇順')
+                Assert-SortArrow $list '合計サイズ' 'up'
+                Click-Header $list '合計サイズ'
+                [void](Wait-DriveRows -List $list -Expected (Get-DriveSizeOrder 'TotalSize' -Descending) -What '合計サイズの降順')
+                Assert-SortArrow $list '合計サイズ' 'down'
+                [void](Save-Shot -Name 'total-desc' -Handle $list)
+                Click-Header $list '名前'
+                [void](Wait-DriveRows -List $list -Expected $expected -What '名前の昇順（サイドバーの順）')
+                Assert-SortArrow $list '名前' 'up'
+                Click-Header $list '名前'
+                $reversed = @($expected[($expected.Count - 1)..0])
+                [void](Wait-DriveRows -List $list -Expected $reversed -What '名前の降順（サイドバーの逆）')
+                Assert-SortArrow $list '名前' 'down'
+                $skip = @(Get-LogLines $s).Count
+                # F5 はドライブを並べ直して空きを問い合わせ直す（フォルダの読み込みではないので、ログの「フォルダを表示した」は出ない）
+                Send-PostedKey -Handle $list -Key F5
+                Start-Sleep -Milliseconds 1500
+                Assert-Equal $reversed @(Get-DriveRowRoots $list) 'F5 の後の順'
+                Assert-SortArrow $list '名前' 'down'
+                Click-Header $list '名前'
+                [void](Wait-DriveRows -List $list -Expected $expected -What '名前の昇順に戻す')
+            } finally {
+                # 落ちたときも、後の確かめ（DRV-04・DRV-07・DRV-09 は名前の順を前提にする）に並べ替えを残さない
+                Restore-DriveNameOrder -List $list -Expected $expected
+            }
+            "合計サイズ↑ $((Get-DriveSizeOrder 'TotalSize') -join ',')（^）→ ↓（v）→ 名前↑ サイドバーの順（^）→ 名前↓ 逆（v）→ F5 でも逆のまま → 名前↑"
+        }
+        Invoke-Step -Session $s -Id 'DRV-03' -Item '42 回目の要望' -What '行の Enter でドライブを開き、上へでドライブの一覧へ戻ってその行を選ぶ。戻る・進むでも、その行を選ぶ' -Body {
+            $list = Get-List $s 1
+            $name = Find-DriveRowName $list $system
+            Select-Row -Session $s -List $list -Name $name
+            $skip = @(Get-LogLines $s).Count
+            Send-PostedKey -Handle $list -Key Enter
+            Wait-DriveRoot -Session $s -Root $system -Skip $skip
+            $nav = Get-NavState $s
+            Assert-True $nav.Up "$system で上へが淡い"
+            $skip = @(Get-LogLines $s).Count
+            Invoke-AccChild (Get-Ui $s).Nav '上へ'
+            Wait-DriveList -Session $s -Skip $skip
+            [void](Wait-Until -Message "上へで「$name」を選ぶ" -Condition { (@(Get-SelectedNames $list) -join '|') -eq $name })
+            $skip = @(Get-LogLines $s).Count
+            Invoke-AccChild (Get-Ui $s).Nav '戻る'
+            Wait-DriveRoot -Session $s -Root $system -Skip $skip
+            $skip = @(Get-LogLines $s).Count
+            Invoke-AccChild (Get-Ui $s).Nav '進む'
+            Wait-DriveList -Session $s -Skip $skip
+            [void](Wait-Until -Message "進むで「$name」を選ぶ" -Condition { (@(Get-SelectedNames $list) -join '|') -eq $name })
+            "「$name」の Enter → $system（上へは使える）→ 上へ: ドライブの一覧で「$name」を選ぶ → 戻る: $system → 進む: 「$name」を選ぶ"
+        }
+        Invoke-Step -Session $s -Id 'DRV-04' -Item '42 回目の要望' -What '行で効かないキー（Delete・F2・Ctrl+C・Ctrl+V）は知らせだけ。行を選んでいない Ctrl+Shift+C は「ドライブを選んでください」' -Body {
+            $list = Get-List $s 1
+            Select-Row -Session $s -List $list -Name (Find-DriveRowName $list $script:NoShare)
+            [void](Wait-Until -Message '一覧にフォーカス' -Condition { (Get-FocusedHandle -Session $s) -eq [IntPtr]$list })
+            Send-PostedKey -Handle $list -Key Delete
+            Wait-StatusMessage $s $script:DriveOperationNotice
+            Set-AppForeground -Session $s
+            Send-Keys -Session $s -Keys 'Ctrl+V'
+            Wait-StatusMessage $s $script:DrivePasteNotice
+            Send-PostedKey -Handle $list -Key F2
+            Wait-StatusMessage $s $script:DriveOperationNotice
+            Start-Sleep -Milliseconds 300
+            Assert-Equal 0 @(Find-ChildWindow -Parent ([IntPtr]$list) -Class 'Edit' -VisibleOnly).Count 'F2 の後の名前の欄'
+            Set-AppForeground -Session $s
+            Send-Keys -Session $s -Keys 'Ctrl+V'
+            Wait-StatusMessage $s $script:DrivePasteNotice
+            Set-AppForeground -Session $s
+            Send-Keys -Session $s -Keys 'Ctrl+C'
+            Wait-StatusMessage $s $script:DriveOperationNotice
+            Assert-Equal $expected @(Get-DriveRowRoots $list) 'キーの後の行'
+            [void](Focus-List $s 1)
+            Assert-Equal 0 @(Get-SelectedNames $list).Count '空いた所のクリックの後の選択'
+            Set-AppForeground -Session $s
+            Send-Keys -Session $s -Keys 'Ctrl+Shift+C'
+            Wait-StatusMessage $s $script:DriveSelectNotice
+            "Delete・F2・Ctrl+C:「$($script:DriveOperationNotice)」、Ctrl+V:「$($script:DrivePasteNotice)」、選んでいない Ctrl+Shift+C:「$($script:DriveSelectNotice)」。名前の欄は出ない"
+        }
+        Invoke-Step -Session $s -Id 'DRV-05' -Item '42 回目の要望' -What '行の右クリックで、そのドライブのメニュー（貼り付けにキーの表示がない）' -Body {
+            $list = Get-List $s 1
+            $name = Find-DriveRowName $list $system
+            Select-Row -Session $s -List $list -Name $name
+            Select-Row -Session $s -List $list -Name $name -Button Right
+            $menu = Wait-Until -Message '右クリックのメニュー' -Condition { @(Get-PopupMenus $s) | Select-Object -First 1 }
+            Start-Sleep -Milliseconds 400
+            $items = @(Get-PopupMenuItems $menu)
+            $texts = @($items | ForEach-Object { $_.Text } | Where-Object { $_ })
+            [void](Save-Shot -Name 'menu')
+            Close-PopupMenus $s
+            $paste = @($texts | Where-Object { ($_ -split "`t")[0] -like '貼り付け*' })
+            Assert-True ($paste.Count -gt 0) "メニューに「貼り付け」がない（$($texts -join '、')）"
+            Assert-True (-not $paste[0].Contains("`t")) "「貼り付け」にキーの表示がある: $($paste[0])"
+            Assert-Equal @($name) @(Get-SelectedNames $list) 'メニューを閉じた後の選択'
+            "項目 $($texts.Count) 個: $(($texts | ForEach-Object { $_ -replace "`t", '［' } | Select-Object -First 14) -join '、')…"
+        }
+        Invoke-Step -Session $s -Id 'DRV-06' -Item '42 回目の要望' -What '打った文字で行へ飛ぶ（表示名の頭）' -Body {
+            $list = Get-List $s 1
+            Select-Row -Session $s -List $list -Name (Find-DriveRowName $list $system)
+            Start-Sleep -Milliseconds 1200
+            Send-PostedChars -Handle ([IntPtr]$list) -Text '\\1'
+            $target = Find-DriveRowName $list $script:NoShare
+            [void](Wait-Until -Message "打った「\\1」で「$target」を選ぶ" -Condition { (@(Get-SelectedNames $list) -join '|') -eq $target })
+            "「\\1」→「$target」"
+        }
+        Invoke-Step -Session $s -Id 'DRV-07' -Item '42 回目の要望' -What '検索は「すべて」から探し、範囲が「このフォルダ以下」・./ なら知らせの行。本文検索も同じ。検索を消すと行に戻る' -Body {
+            $list = Get-List $s 1
+            Set-Scope $s 'このフォルダ以下'
+            Set-SearchText -Session $s -Text 'alpha'
+            [void](Wait-Results -Session $s -Contains @('alpha.md', $script:DriveScopeNotice) -TimeoutMs 30000)
+            [void](Save-Shot -Name 'scope-children')
+            Set-Scope $s '全体'
+            Set-SearchText -Session $s -Text './gamma'
+            [void](Wait-Results -Session $s -Contains @('gamma.md', $script:DriveScopeNotice))
+            Set-SearchText -Session $s -Text 'gamma'
+            [void](Wait-Until -Message '「全体」では知らせの行がない' -Condition { $n = @(Get-ItemNames $list); ($n -contains 'gamma.md') -and ($n -notcontains $script:DriveScopeNotice) })
+            Invoke-AccChild (Get-Ui $s).Modes '本文'
+            Set-Scope $s 'このフォルダ以下'
+            Wait-FullTextReady $s
+            Set-SearchText -Session $s -Text 'marker-alpha'
+            [void](Wait-Results -Session $s -Contains @('alpha.md', $script:DriveScopeNotice) -TimeoutMs 15000)
+            [void](Save-Shot -Name 'fulltext')
+            Invoke-AccChild (Get-Ui $s).Modes 'すべて'
+            Set-Scope $s '全体'
+            $box = Focus-SearchBox $s
+            Send-PostedKey -Handle $box -Key Esc
+            [void](Wait-DriveRows -List $list -Expected $expected -What 'Esc の後の行')
+            Assert-Equal ('{0} 個の項目' -f $expected.Count) (Get-CountText $s) 'Esc の後の件数'
+            "このフォルダ以下「alpha」・全体「./gamma」・本文「marker-alpha」に知らせの行、全体「gamma」にはない。Esc でドライブの行（$(Get-CountText $s)）"
+        }
+        Invoke-Step -Session $s -Id 'DRV-08' -Item '42 回目の要望' -What 'プレビュー: 空きの取れたドライブはフォルダのプレビュー、取れない共有はファイル情報（画像）' -Body {
+            $list = Get-List $s 1
+            Select-Row -Session $s -List $list -Name (Find-DriveRowName $list $system)
+            Start-Sleep -Milliseconds 1500
+            [void](Save-Shot -Name 'drive')
+            Select-Row -Session $s -List $list -Name (Find-DriveRowName $list $script:NoShare)
+            Start-Sleep -Milliseconds 1500
+            [void](Save-Shot -Name 'share')
+            $errors = @(Get-ErrorLines $s)
+            Assert-True ($errors.Count -eq 0) ("ログに ERROR: " + ($errors -join ' / '))
+            '画像を見る（drive・share）'
+        }
+        Invoke-Step -Session $s -Id 'DRV-09' -Item '42 回目の要望' -What '2 つのペインがどちらもドライブの一覧。F5 で両方とも残る。新しいタブ・Ctrl+W・行の Ctrl+Enter と中クリック・Ctrl+N' -Body {
+            Set-PaneLayout $s '2 つ（左右）'
+            Click-PaneHeader $s 2
+            Open-DriveListFromSidebar $s
+            $ui = Get-Ui $s
+            [void](Wait-DriveRows -List (Get-List $s 2 $ui) -Expected $expected -What 'ペイン 2 の行')
+            [void](Wait-DriveRows -List (Get-List $s 1 $ui) -Expected $expected -What 'ペイン 1 の行')
+            $headers = @($ui.Headers | ForEach-Object { $_.Text })
+            [void](Save-Shot -Name 'two-panes')
+            Send-PostedKey -Handle (Get-List $s 2) -Key F5
+            Start-Sleep -Milliseconds 1000
+            [void](Wait-DriveRows -List (Get-List $s 2) -Expected $expected -What 'F5 の後のペイン 2 の行')
+            [void](Wait-DriveRows -List (Get-List $s 1) -Expected $expected -What 'F5 の後のペイン 1 の行')
+            Set-PaneLayout $s '1 つ'
+            Invoke-AccChild (Get-Ui $s).Tabs '新しいタブ'
+            [void](Wait-Until -Message 'タブが 2 つ' -Condition { @(Get-Tabs $s).Count -eq 2 })
+            [void](Wait-DriveRows -List (Get-List $s 1) -Expected $expected -What '新しいタブの行')
+            $tabNames = @(Get-Tabs $s | ForEach-Object { $_.Name })
+            Set-AppForeground -Session $s
+            Send-Keys -Session $s -Keys 'Ctrl+W'
+            [void](Wait-Until -Message 'タブが 1 つ' -Condition { @(Get-Tabs $s).Count -eq 1 })
+            # 行の Ctrl+Enter・中クリックは、そのドライブを後ろの新しいタブに開く（今のタブはドライブの一覧のまま）
+            $list = Get-List $s 1
+            $name = Find-DriveRowName $list $system
+            Select-Row -Session $s -List $list -Name $name
+            Set-AppForeground -Session $s
+            Send-Keys -Session $s -Keys 'Ctrl+Enter'
+            [void](Wait-Until -Message 'Ctrl+Enter でタブが 2 つ' -Condition { @(Get-Tabs $s).Count -eq 2 })
+            Assert-Equal 0 (Get-SelectedTabIndex $s) 'Ctrl+Enter の後に選んでいるタブ'
+            Select-Row -Session $s -List $list -Name $name -Button Middle
+            [void](Wait-Until -Message '中クリックでタブが 3 つ' -Condition { @(Get-Tabs $s).Count -eq 3 })
+            Assert-Equal 0 (Get-SelectedTabIndex $s) '中クリックの後に選んでいるタブ'
+            $opened = @(Get-Tabs $s | ForEach-Object { $_.Name })
+            while (@(Get-Tabs $s).Count -gt 1) {
+                $count = @(Get-Tabs $s).Count
+                Select-Tab $s ($count - 1)
+                Set-AppForeground -Session $s
+                Send-Keys -Session $s -Keys 'Ctrl+W'
+                [void](Wait-Until -Message "タブが $($count - 1) つ" -Condition { @(Get-Tabs $s).Count -eq ($count - 1) })
+            }
+            [void](Wait-Until -Message "題が「$($script:DriveListName)」" -Condition { (Get-Title $s).StartsWith($script:DriveListName + ' - ') })
+            [void](Wait-DriveRows -List (Get-List $s 1) -Expected $expected -What 'タブを閉じた後の行')
+            $before = @(Get-AppWindow -Session $s -Title '*MarkdownExplorer*' | ForEach-Object { $_.Handle })
+            Set-AppForeground -Session $s
+            Send-Keys -Session $s -Keys 'Ctrl+N'
+            $window = Wait-Until -TimeoutMs 10000 -Message '新しいウィンドウ' -Condition { @(Get-AppWindow -Session $s -Title '*MarkdownExplorer*' | Where-Object { $before -notcontains $_.Handle -and $_.Class -notlike '#32770' }) | Select-Object -First 1 }
+            try {
+                $newTitle = Wait-Until -Message '新しいウィンドウの題' -Condition { $t = Get-Title $s $window.Handle; if ($t.StartsWith($script:DriveListName + ' - ')) { $t } else { $null } }
+                $newUi = Wait-Until -Message '新しいウィンドウの一覧' -Condition { $u = Get-Ui $s $window.Handle; if (@($u.Lists).Count -ge 1) { $u } else { $null } }
+                [void](Wait-DriveRows -List (Get-List $s 1 $newUi) -Expected $expected -What '新しいウィンドウの行')
+                [void](Save-Shot -Name 'new-window' -Handle $window.Handle)
+            } finally {
+                [void][MdxAppCheck.Win32]::PostMessageW([IntPtr]$window.Handle, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
+                [void](Wait-Until -Message '新しいウィンドウが閉じる' -Condition { -not [MdxAppCheck.Win32]::IsWindow([IntPtr]$window.Handle) })
+            }
+            "見出し $($headers -join '／')、F5 の後も両方とも行が残る。新しいタブ（$($tabNames -join '・')）も行、Ctrl+W で 1 つ。行の Ctrl+Enter・中クリックで後ろにタブ（$($opened -join '・')）。Ctrl+N の題「$newTitle」"
+        }
+        Invoke-Step -Session $s -Id 'DRV-10' -Item '42 回目の要望' -What '空き領域の列の幅を変えて閉じる（settings.json に 8 つの列の幅と、前回のフォルダに印）' -Body {
+            $list = Get-List $s 1
+            Set-ListColumnWidth $list 3 300
+            Start-Sleep -Milliseconds 400
+            $columns = @((Get-ColumnHeaders $list).Columns)
+            $width = @($columns | Where-Object { $_.Name -eq '空き領域' })[0].Width
+            Assert-True ([math]::Abs($width - 300) -le 2) "空き領域の列の幅 $width（300 のはず）"
+            $script:GroupState.FreeWidth = $width
+            $script:GroupState.NameWidth = @($columns | Where-Object { $_.Name -eq '名前' })[0].Width
+            "空き領域の列を $width px にして閉じる（次の起動で確かめる）"
+        }
+    }, {
+        param($s, $ws)
+        $expected = @(Get-ExpectedDriveRoots)
+        Invoke-Step -Session $s -Id 'DRV-11' -Item '42 回目の要望' -What '引数なしで開き直すと、ドライブの一覧（候補表示から Esc で行）・空き領域の列の幅が残る。入れ替えたほかの列の幅は既定のまま' -Body {
+            $settings = (Get-Settings $ws).Explorer
+            Assert-Equal $script:DriveListPath $settings.LastFolder 'settings.json の LastFolder'
+            Assert-Equal 8 @($settings.ColumnWidths).Count 'settings.json の ColumnWidths の数'
+            # 検索結果・本文検索・ドライブの一覧で列を入れ替えても、ほかの列の幅で上書きしない（場所・抜粋・合計サイズはデザイナの幅のまま。M4-275a）
+            Assert-Equal @(260, 360, 100) @($settings.ColumnWidths[4..6]) 'settings.json の場所・抜粋・合計サイズの列の幅'
+            [void](Wait-Until -Message "題が「$($script:DriveListName)」" -Condition { (Get-Title $s).StartsWith($script:DriveListName + ' - ') })
+            $first = (Get-CountText $s)
+            $box = Focus-SearchBox $s
+            Send-PostedKey -Handle $box -Key Esc
+            $list = Get-List $s 1
+            [void](Wait-DriveRows -List $list -Expected $expected -What '開き直した後の行')
+            # 開き直した窓は、中身が 150% のまま出ることがある（08 §6 の「ディスプレイ 1 に直接開いた窓」）。名前の列（どちらの起動でも同じ幅）との比で比べる
+            $columns = @((Get-ColumnHeaders $list).Columns)
+            $width = @($columns | Where-Object { $_.Name -eq '空き領域' })[0].Width
+            $nameWidth = @($columns | Where-Object { $_.Name -eq '名前' })[0].Width
+            $scale = $nameWidth / $script:GroupState.NameWidth
+            $expectedWidth = [math]::Round($script:GroupState.FreeWidth * $scale)
+            Assert-True ([math]::Abs($width - $expectedWidth) -le 3) "空き領域の列の幅 $width（名前の列 $nameWidth との比で $expectedWidth のはず。閉じる前は $($script:GroupState.FreeWidth)・名前の列 $($script:GroupState.NameWidth)）"
+            [void](Save-Shot -Name 'reopened')
+            $scaleNote = if ([math]::Abs($scale - 1) -gt 0.05) { "（中身の拡大率が閉じる前の $([math]::Round($scale, 2)) 倍。08 §6 の既知の件）" } else { '' }
+            "起動の直後「$first」→ Esc で行（$(Get-CountText $s)）、空き領域の列 $width px$scaleNote。settings.json: LastFolder 印、ColumnWidths $(@($settings.ColumnWidths) -join ',')"
+        }
+    })
+}
+
+#endregion
+
 #region 実行と結果の表
 
 $groups = @(
-    'Invoke-BaseGroup', 'Invoke-NavGroup', 'Invoke-SortGroup', 'Invoke-SearchGroup', 'Invoke-TabGroup', 'Invoke-AddressGroup', 'Invoke-LayoutGroup', 'Invoke-Misc94Group', 'Invoke-FullTextGroup', 'Invoke-Pane95Group', 'Invoke-Pane95TreeGroup', 'Invoke-Pane96Group', 'Invoke-Pane97Group', 'Invoke-PaneHeaderGroup'
+    'Invoke-BaseGroup', 'Invoke-NavGroup', 'Invoke-SortGroup', 'Invoke-SearchGroup', 'Invoke-TabGroup', 'Invoke-AddressGroup', 'Invoke-LayoutGroup', 'Invoke-Misc94Group', 'Invoke-FullTextGroup', 'Invoke-Pane95Group', 'Invoke-Pane95TreeGroup', 'Invoke-Pane96Group', 'Invoke-Pane97Group', 'Invoke-PaneHeaderGroup', 'Invoke-DriveListGroup'
 )
 foreach ($group in $groups) {
     if ($script:StopAll) { break }

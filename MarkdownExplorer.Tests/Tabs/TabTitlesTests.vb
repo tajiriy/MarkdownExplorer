@@ -1,4 +1,5 @@
-﻿Imports MarkdownExplorer.Core.Tabs
+﻿Imports MarkdownExplorer.Core.FileSystem
+Imports MarkdownExplorer.Core.Tabs
 Imports Microsoft.VisualStudio.TestTools.UnitTesting
 
 ''' <summary>タブの見出し（02 §5.1。M4-19）。</summary>
@@ -19,6 +20,7 @@ Public Class TabTitlesTests
         Assert.AreEqual("\\server", TabTitles.ForFolder("\\server"), "共有の名前がない")
         Assert.AreEqual("", TabTitles.ForFolder(""))
         Assert.AreEqual("", TabTitles.ForFolder(Nothing))
+        Assert.AreEqual("ドライブ／ネットワーク", TabTitles.ForFolder(DriveListLocation.Path), "ドライブの一覧（M4-266）")
     End Sub
 
     ''' <summary>検索結果は「検索: クエリ」。</summary>

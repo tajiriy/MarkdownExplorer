@@ -89,7 +89,8 @@ Partial Public Class ExplorerForm
 
     ' 利用者が列の幅や分割の位置を変えたら、96 DPI での値として覚える（DPI が変わったときと、M1-25 で保存するときに使う）
     Private Sub ItemList_ColumnWidthChanged(sender As Object, e As ColumnWidthChangedEventArgs) Handles ItemList1.ColumnWidthChanged, ItemList2.ColumnWidthChanged, ItemList3.ColumnWidthChanged
-        If _applyingDpiLayout OrElse Not _layoutReady Then Return
+        ' 列を入れ替えている間の通知は、利用者が変えた幅ではない（M4-275a）
+        If _applyingDpiLayout OrElse _applyingListColumns OrElse Not _layoutReady Then Return
         ' 列の幅はペインごと（M4-171）
         Dim pane As ExplorerPane = PaneOf(sender)
         If e.ColumnIndex >= pane.List.Columns.Count Then Return

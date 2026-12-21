@@ -13,11 +13,13 @@ Namespace Tabs
         ''' <summary>
         ''' 見出しの文字を作る。position はペインの位置（0 から。番号は 1 から）、title はタブの名前（検索結果・候補表示の場所）、folderPath はフォルダを
         ''' 出しているときのそのパス（検索結果・候補表示・空なら Nothing か空。そのときは title を場所にする）、note は後ろの印（なければ Nothing か空）。
+        ''' folderPath がドライブの一覧の印なら、場所は「ドライブ／ネットワーク」で、縮めない（02 §5.7。M4-266）。
         ''' </summary>
         Public Sub New(position As Integer, title As String, folderPath As String, note As String)
             Prefix = (position + 1).ToString(CultureInfo.InvariantCulture) & ": "
-            IsPath = Not String.IsNullOrEmpty(folderPath)
-            Place = If(IsPath, folderPath, If(title, ""))
+            Dim driveList As Boolean = DriveListLocation.IsPath(folderPath)
+            IsPath = Not String.IsNullOrEmpty(folderPath) AndAlso Not driveList
+            Place = If(driveList, DriveListLocation.DisplayName, If(IsPath, folderPath, If(title, "")))
             Suffix = If(note, "")
         End Sub
 
