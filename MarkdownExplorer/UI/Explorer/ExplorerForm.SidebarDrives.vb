@@ -17,6 +17,27 @@ Partial Public Class ExplorerForm
     ''' <summary>表示名とアイコンを問い合わせ中のドライブ（同じドライブに重ねて問い合わせないため）。</summary>
     Private ReadOnly _driveQueries As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
 
+    ''' <summary>
+    ''' ドライブ・共有の項目の種類の名前・アイコンの番号・CD・DVD か（項目のパス → 種類。問い合わせの答えが届いた項目だけ。問い合わせ直している間は前の値のまま。
+    ''' ドライブの一覧の行。02 §5.7。M4-268）。
+    ''' </summary>
+    Private ReadOnly _driveKinds As New Dictionary(Of String, DriveKind)(StringComparer.OrdinalIgnoreCase)
+
+    ''' <summary>ドライブ・共有の種類の名前（取れなければ Nothing か空）・システムのイメージリストのアイコンの番号（取れなければ -1）・CD・DVD のドライブか（M4-268）。</summary>
+    Private NotInheritable Class DriveKind
+
+        Friend Sub New(typeName As String, iconIndex As Integer, optical As Boolean)
+            Me.TypeName = typeName
+            Me.IconIndex = iconIndex
+            IsOptical = optical
+        End Sub
+
+        Friend ReadOnly Property TypeName As String
+        Friend ReadOnly Property IconIndex As Integer
+        Friend ReadOnly Property IsOptical As Boolean
+
+    End Class
+
     ''' <summary>ドライブ／ネットワークの節の先頭に置いた、既知のフォルダ（デスクトップ・ダウンロード）の場所（ドライブを並べ直すたびに取り直す。M4-259）。</summary>
     Private ReadOnly _knownFolderPaths As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
 
@@ -137,10 +158,13 @@ Partial Public Class ExplorerForm
         _sidebarTips?.Hide()
         SidebarTree.BeginUpdate()
         Try
-            ' 外れたドライブ・共有の項目を除く
+            ' 外れたドライブ・共有の項目を除く（種類も忘れる）
             For i As Integer = _drivesNode.Nodes.Count - 1 To 0 Step -1
                 Dim path As String = TryCast(_drivesNode.Nodes(i).Tag, String)
                 If path Is Nothing OrElse Not wanted.Contains(path) Then _drivesNode.Nodes.RemoveAt(i)
+            Next
+            For Each gone As String In _driveKinds.Keys.Where(Function(key) Not wanted.Contains(key)).ToList()
+                _driveKinds.Remove(gone)
             Next
             ' 並べる順にそろえる（残った項目を使い、なければ作る）。表示名とアイコンは、残った項目も取り直す（メディアの出し入れで替わるため）
             For k As Integer = 0 To roots.Count - 1
@@ -199,28 +223,45 @@ Partial Public Class ExplorerForm
     End Function
 
     ''' <summary>
-    ''' ドライブの表示名とアイコンを問い合わせて、その時点で並んでいる同じドライブの項目に入れる。問い合わせ中なら重ねて問い合わせない
-    ''' （切断したネットワークドライブは数十秒返らないことがあり、抜き差しのたびに待つスレッドが増えないように）。
+    ''' ドライブの表示名とアイコン、種類の名前・アイコンの番号・CD・DVD か（ドライブの一覧。M4-268）を問い合わせて、その時点で並んでいる同じドライブの項目に
+    ''' 入れる。問い合わせ中なら重ねて問い合わせない（切断したネットワークドライブは数十秒返らないことがあり、抜き差しのたびに待つスレッドが増えないように）。
     ''' アイコンの大きさはシステムの DPI のもの（モニターを移っても変えない）。
     ''' </summary>
     Private Async Sub LoadDriveInfo(root As String)
         If Not _driveQueries.Add(root) Then Return
         Dim info As ShellDriveInfo
+        Dim optical As Boolean
         Try
-            info = Await StaWorker.RunAsync("DriveInfo", Function() ShellIcons.ForDrive(root))
+            ' 種類を先に見る（後で例外になって、取ったアイコンを捨てそこねないように）
+            Dim answer As Tuple(Of ShellDriveInfo, Boolean) = Await StaWorker.RunAsync("DriveInfo",
+                Function()
+                    Dim isOptical As Boolean = RootKinds.IsOptical(root)
+                    Return Tuple.Create(ShellIcons.ForDrive(root), isOptical)
+                End Function)
+            info = answer.Item1
+            optical = answer.Item2
         Catch ex As Exception
-            ' 表示名とアイコンは飾りなので、取れなければドライブの文字のまま続ける
+            ' 表示名とアイコンは飾りなので、取れなければドライブの文字のまま続ける。初めての問い合わせなら、種類は分からないまま確かめ終えたことにする
+            ' （ドライブの一覧の行を「確認中…」のままにしないため。CD・DVD かも分からないので、そうでないものとして扱う）。前に取れていれば、その値のまま
             AppServices.Log.Write(LogLevel.Warning, "ドライブの表示名とアイコンを取れなかった: " & root, ex)
+            If Not IsDisposed AndAlso Not _driveKinds.ContainsKey(root) AndAlso DriveSidebarNode(root) IsNot Nothing Then _driveKinds(root) = New DriveKind(Nothing, -1, False)
             Return
         Finally
             _driveQueries.Remove(root)
         End Try
+        If IsDisposed Then
+            If info?.Image IsNot Nothing Then info.Image.Dispose()
+            Return
+        End If
+        ' 待っている間に並べ直したら、今の項目に入れる。ドライブが外されていたら捨てる
+        Dim node As TreeNode = DriveSidebarNode(root)
+        If node Is Nothing Then
+            If info?.Image IsNot Nothing Then info.Image.Dispose()
+            Return
+        End If
+        _driveKinds(root) = New DriveKind(info?.TypeName, If(info Is Nothing, -1, info.IconIndex), optical)
         If info Is Nothing Then Return
         Try
-            If IsDisposed Then Return
-            ' 待っている間に並べ直したら、今の項目に入れる。ドライブが外されていたら捨てる
-            Dim node As TreeNode = _drivesNode.Nodes.Cast(Of TreeNode)().FirstOrDefault(Function(candidate) String.Equals(TryCast(candidate.Tag, String), root, StringComparison.OrdinalIgnoreCase))
-            If node Is Nothing Then Return
             If info.Image IsNot Nothing Then
                 Dim at As Integer = SidebarImageList.Images.IndexOfKey(root)
                 If at >= 0 Then
@@ -244,6 +285,12 @@ Partial Public Class ExplorerForm
             If info.Image IsNot Nothing Then info.Image.Dispose()
         End Try
     End Sub
+
+    ''' <summary>ドライブ／ネットワークの節の直下で、パスが root の項目（デスクトップ・ダウンロードも。なければ Nothing）。</summary>
+    Private Function DriveSidebarNode(root As String) As TreeNode
+        If _drivesNode Is Nothing Then Return Nothing
+        Return _drivesNode.Nodes.Cast(Of TreeNode)().FirstOrDefault(Function(candidate) String.Equals(TryCast(candidate.Tag, String), root, StringComparison.OrdinalIgnoreCase))
+    End Function
 
     ''' <summary>
     ''' サイドバーの項目のクリック（フォルダはそこへ移り、ファイルは開かずに場所を出して選ぶ。02 §4.1。M4-30。節・グループの見出しは何もしない）。ドライブ／ネットワークの項目は Tag がパス、ピンなどは
