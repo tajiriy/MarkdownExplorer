@@ -114,7 +114,7 @@ Namespace Settings
         ''' 索引のルート・除外ルールも今のまま。今のまま残すもの:
         ''' - 端末ごとの値: 起動時のフォルダ、外部エディタ・ターミナル、起動のときに確かめない exe、独自 CSS のパス、記録しない場所、ウィンドウの位置・大きさ・分割・
         '''   列の幅・倍率・パネルの表示、プレビューの位置（M4-81）、OS のプレビューハンドラで表示するか（M4-131）、前回のフォルダ、ペインの並べ方とペイン 2・3 のフォルダ（M4-170）、更新の確認・飛ばした版・取得元・配布フォルダ（02 §11.5。M4-90）
-        ''' - ページに出ない値: 隠しファイルの表示、よく使うの表示の切り替え、前回の検索モード、前回の検索範囲、PDF 出力の設定（02 §7.6）、Excel のプレビューの倍率（02 §6.2。M4-249）、初回セットアップを
+        ''' - ページに出ない値: 隠しファイルの表示、前回の検索モード、前回の検索範囲、PDF 出力の設定（02 §7.6）、Excel のプレビューの倍率（02 §6.2。M4-249）、初回セットアップを
         '''   終えたか、知らない項目
         ''' </summary>
         Public Shared Function Merge(current As AppSettings, imported As AppSettings, includeIndexing As Boolean) As AppSettings
@@ -140,6 +140,9 @@ Namespace Settings
             ' サイドバーのよく使う・最近使ったに出す種類（クイックアクセスのページに出す。M4-60）
             merged.Explorer.FrequentKind = source.Explorer.FrequentKind
             merged.Explorer.RecentKind = source.Explorer.RecentKind
+            ' サイドバーによく使う・最近使ったの節を出すか（クイックアクセスのページに出す。M4-279）
+            merged.Explorer.ShowFrequentSection = source.Explorer.ShowFrequentSection
+            merged.Explorer.ShowRecentSection = source.Explorer.ShowRecentSection
             ' サイドバーのツリーを表示中のフォルダまで開くか（クイックアクセスのページに出す。M4-161a）
             merged.Explorer.ExpandTreeToCurrentFolder = source.Explorer.ExpandTreeToCurrentFolder
             ' プレビュー

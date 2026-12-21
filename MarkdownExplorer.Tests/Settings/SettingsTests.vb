@@ -293,6 +293,31 @@ Public Class SettingsTests
         Assert.IsFalse(SettingsSerializer.Deserialize("{ ""Explorer"": { ""ShowHidden"": true } }").Explorer.ExpandTreeToCurrentFolder)
     End Sub
 
+    ''' <summary>
+    ''' サイドバーに「よく使う」「最近使った」の節を出すか（02 §4.1・§10。M4-279）。既定は出す。それぞれ書いて読み戻せる。項目がなければ（前の版の設定）出す。
+    ''' </summary>
+    <TestMethod>
+    Public Sub UsageSectionsVisibilityRoundTrip()
+        Dim defaults As New AppSettings()
+        Assert.IsTrue(defaults.Explorer.ShowFrequentSection)
+        Assert.IsTrue(defaults.Explorer.ShowRecentSection)
+        Dim settings As New AppSettings()
+        settings.Explorer.ShowFrequentSection = False
+        Dim json As String = SettingsSerializer.Serialize(settings)
+        StringAssert.Contains(json, """ShowFrequentSection"": false")
+        Dim restored As AppSettings = SettingsSerializer.Deserialize(json)
+        Assert.IsFalse(restored.Explorer.ShowFrequentSection)
+        Assert.IsTrue(restored.Explorer.ShowRecentSection, "片方だけを隠せる")
+        settings.Explorer.ShowFrequentSection = True
+        settings.Explorer.ShowRecentSection = False
+        restored = SettingsSerializer.Deserialize(SettingsSerializer.Serialize(settings))
+        Assert.IsTrue(restored.Explorer.ShowFrequentSection)
+        Assert.IsFalse(restored.Explorer.ShowRecentSection)
+        Dim older As AppSettings = SettingsSerializer.Deserialize("{ ""Explorer"": { ""ShowHidden"": true } }")
+        Assert.IsTrue(older.Explorer.ShowFrequentSection)
+        Assert.IsTrue(older.Explorer.ShowRecentSection)
+    End Sub
+
     ''' <summary>サイドバーの表示（02 §4.1。M4-88）。既定は出す。書いて読み戻せる。項目がなければ（前の版の設定）出す。</summary>
     <TestMethod>
     Public Sub ShowSidebarRoundTrip()

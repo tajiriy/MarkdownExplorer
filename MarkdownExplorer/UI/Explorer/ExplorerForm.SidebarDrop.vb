@@ -149,8 +149,9 @@ Partial Public Class ExplorerForm
     End Function
 
     ''' <summary>
-    ''' 外からのドラッグの間、閉じたフォルダの項目（ツリーのフォルダ・ドライブ・共有とフォルダのピン。M4-258）の上で <see cref="SidebarExpandDelay"/> 止めたら
-    ''' 開く（02 §4.1。OLE はマウスを止めていても DragOver を呼び続ける）。
+    ''' 外からのドラッグの間、閉じたフォルダの項目（ツリーのフォルダ・ドライブ・共有とフォルダのピン。M4-258）と、閉じた「よく使う」「最近使った」の節の見出し
+    ''' （ウィンドウを開いたときは閉じている。M4-278）の上で <see cref="SidebarExpandDelay"/> 止めたら開く（02 §4.1。OLE はマウスを止めていても DragOver を
+    ''' 呼び続ける）。節の見出しを開いたら、利用者の開閉として覚える。
     ''' </summary>
     Private Sub ExpandSidebarOnHover(node As TreeNode)
         If node IsNot _dropHoverNode Then
@@ -158,7 +159,8 @@ Partial Public Class ExplorerForm
             _dropHoverSince = DateTime.UtcNow
             Return
         End If
-        If node Is Nothing OrElse node.IsExpanded OrElse node.Nodes.Count = 0 OrElse SidebarFolderOf(node) Is Nothing Then Return
+        If node Is Nothing OrElse node.IsExpanded OrElse node.Nodes.Count = 0 Then Return
+        If SidebarFolderOf(node) Is Nothing AndAlso node IsNot _frequentNode AndAlso node IsNot _recentNode Then Return
         If Math.Abs((DateTime.UtcNow - _dropHoverSince).TotalMilliseconds) >= SidebarExpandDelay Then node.Expand()
     End Sub
 

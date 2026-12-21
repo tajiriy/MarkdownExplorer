@@ -70,6 +70,8 @@ Public Class SettingsTransferTests
         imported.Explorer.FrequentKind = Core.QuickAccess.UsageKind.Files
         imported.Explorer.RecentKind = Core.QuickAccess.UsageKind.Folders
         imported.Explorer.ExpandTreeToCurrentFolder = True
+        imported.Explorer.ShowFrequentSection = False
+        imported.Explorer.ShowRecentSection = False
         imported.General.CheckForUpdates = True
         imported.General.SkippedUpdateVersion = "9.9.9"
         imported.General.UpdateFromFolder = False
@@ -102,6 +104,8 @@ Public Class SettingsTransferTests
         Assert.AreEqual(Core.QuickAccess.UsageKind.Files, merged.Explorer.FrequentKind, "よく使う・最近使ったの種類はクイックアクセスのページに出るので取り込む（M4-60）")
         Assert.AreEqual(Core.QuickAccess.UsageKind.Folders, merged.Explorer.RecentKind)
         Assert.IsTrue(merged.Explorer.ExpandTreeToCurrentFolder, "表示中のフォルダまで開くかはクイックアクセスのページに出るので取り込む（M4-161a）")
+        Assert.IsFalse(merged.Explorer.ShowFrequentSection, "よく使う・最近使ったの節を出すかはクイックアクセスのページに出るので取り込む（M4-279）")
+        Assert.IsFalse(merged.Explorer.ShowRecentSection)
         Assert.AreEqual(2048, merged.Preview.DisplayLimitKilobytes)
         Assert.AreEqual(ViewerTheme.Dark, merged.Viewer.Theme)
         Assert.AreEqual(MarkdownStyle.GitHub, merged.Viewer.Style)
