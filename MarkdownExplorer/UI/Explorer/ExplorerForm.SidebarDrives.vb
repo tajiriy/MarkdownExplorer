@@ -42,7 +42,6 @@ Partial Public Class ExplorerForm
         SidebarTree.Indent = LogicalToDeviceUnits(SidebarIndent)
         TreeViewStyle.Apply(SidebarTree)
         _sidebarTips = New TreeToolTipGuard(SidebarTree, Me)
-        _driveRows = New TreeSecondRow(SidebarTree, AddressOf PaintDriveSpaceRow, AddressOf DriveSpaceRowFailed)
         _drivesNode = New TreeNode("ドライブ／ネットワーク") With {.ImageIndex = 0, .SelectedImageIndex = 0}
         SidebarTree.Nodes.Add(_drivesNode)
         SetSectionIcon(_drivesNode, ThisPcShellName)
@@ -59,11 +58,10 @@ Partial Public Class ExplorerForm
     ''' <summary>サイドバーの字下げ（96 DPI での値。03 §4、M4-08）。</summary>
     Private Const SidebarIndent As Integer = 12
 
-    ''' <summary>ハンドルを作り直したら（DPI の変更など）、テーマと、ドライブ・共有の項目の 2 段の高さ（WinForms が項目を作り直した後に。M4-261）を当て直す。</summary>
+    ''' <summary>ハンドルを作り直したら（DPI の変更など）、テーマを当て直す。</summary>
     Private Sub SidebarTree_HandleCreated(sender As Object, e As EventArgs) Handles SidebarTree.HandleCreated
         TreeViewStyle.Apply(SidebarTree)
         TreeViewStyle.SetRowSpacing(SidebarTree, LogicalToDeviceUnits(RowSpacing))
-        SidebarTree.BeginInvoke(New MethodInvoker(AddressOf ApplyDriveRows))
     End Sub
 
     ' 節の見出しのアイコン（シェルの名前。標準エクスプローラと同じ絵を、その Windows から取る。03 §4。M4-37）
@@ -179,9 +177,8 @@ Partial Public Class ExplorerForm
         End Try
         ' ツリーの見張りを、残ったドライブに合わせる（差したドライブも、ローカルの固定ドライブか確かめ直す。M4-161）
         ResetTreeWatchers()
-        ' ドライブ・共有の空きを問い合わせ直す（メディアの出し入れで替わるため。M4-260）。動かした項目は 1 段に戻っているので、2 段を当て直す（M4-261）
+        ' ドライブ・共有の空きを問い合わせ直す（メディアの出し入れで替わるため。M4-260）
         RefreshDriveSpaces(TimeSpan.Zero)
-        ApplyDriveRows()
     End Sub
 
     ''' <summary>

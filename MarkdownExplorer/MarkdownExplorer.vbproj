@@ -153,7 +153,6 @@
     <Compile Include="Platform\StaWorker.vb" />
     <Compile Include="Platform\StorageVolumes.vb" />
     <Compile Include="Platform\ListRowSpacer.vb" />
-    <Compile Include="Platform\TreeSecondRow.vb" />
     <Compile Include="Platform\TreeViewStyle.vb" />
     <Compile Include="UI\Controls\AppIcons.vb" />
     <Compile Include="UI\Controls\FontChoice.vb" />

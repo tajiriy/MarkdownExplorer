@@ -105,7 +105,7 @@ $result.Stop.RealDataUnchanged   # False なら、ユーザーに報告する。
 - **PDF の中身**: 大きさとページ数は Debug の記録の「PDF 出力: PDF を作った（… バイト、… ページ）」。図が画像になったか・文字が残ったかは、保存した PDF の `/Subtype /Image` の数と大きさ（`/Width`・`/Height`）と、FlateDecode のストリームを zlib で展開した中の文字の命令（`Tj`・`TJ`）の数で見る（Python の標準ライブラリだけで読める。この PC の Python には PDF のライブラリがない）。Chromium は、CSS の `filter`（`drop-shadow` など）の付いた SVG の図形を PDF で画像にする（Mermaid 12 の `neo` の影。文字は残る。M4-244）。
 - **未保存の変更が残る窓**: ビューワの編集モード・スタイルエディタに未保存の変更を残したまま `Invoke-AppCheck` を終えると、閉じるときの確かめが出たままになり、道具は 15 秒待ってアプリを止める（警告が出る。データは一時フォルダなので害はないが、終了の確かめにならない）。確かめの終わりに保存するか、「いいえ」で閉じておく（M4-143）。
 - **色で見る状態**: 並べ替えの矢印・アクティブなペインの見出し（背景が選択の色）・ドロップの先の行の強調は、MSAA に出ないので `Get-WindowPixel`（窓を画像にして 1 点の色を読む。隠れていても読める）か画像で見る（M4-199）。
-- **ツリーの項目の名前・高さ**: `Get-MsaaChildren -Handle <ツリー>` の Name・Height（開いている項目の子まで、上から並ぶ。まだ読んでいない項目の下は「読み込み中…」の行）。行の高さは `Get-TreeViewInfo` の ItemHeight で、2 段の項目（サイドバーのドライブ・共有。M4-261）は Height がその 2 倍になる。2 段目の棒と文字は MSAA に出ないので、画像で見る（M4-262）。
+- **ツリーの項目の名前・高さ**: `Get-MsaaChildren -Handle <ツリー>` の Name・Height（開いている項目の子まで、上から並ぶ。まだ読んでいない項目の下は「読み込み中…」の行）。行の高さは `Get-TreeViewInfo` の ItemHeight（`TVM_SETITEMW` の `iIntegral` で 2 段にした項目は、Height がその 2 倍になる。M4-261 で使い、M4-265 でやめた）。描き足したもの（棒など）は MSAA に出ないので、画像で見る（M4-262）。
 - **UI スレッドの塞がり**: `Get-TreeViewInfo` などの SendMessage が返るまでの時間で測れる。道具の SendMessage は 5 秒で時間切れにして止める（`[MdxAppCheck.Win32]::TimeoutMs` で変えられる）。
 
 ## 5. ユーザーに頼むもの（07 §3）
