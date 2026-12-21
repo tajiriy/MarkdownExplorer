@@ -526,6 +526,15 @@ function Click-Header {
     $h = Get-ColumnHeaders $List
     $found = @($h.Columns | Where-Object { $_.Name -eq $Column })
     if ($found.Count -eq 0) { throw "列「$Column」がない（あるもの: $((@($h.Columns) | ForEach-Object { $_.Name }) -join '、')）" }
+    # 列が一覧の見えている所の外なら（窓の中身が 150% のまま開いて一覧が狭いときなど。08 §6）、一覧を横に動かして見せてから押す（LVM_SCROLL）
+    $rect = Get-Rect $List
+    if ($found[0].CenterX -gt ($rect.Right - 20) -or $found[0].CenterX -lt ($rect.Left + 5)) {
+        $dx = $found[0].CenterX - [int](($rect.Left + $rect.Right) / 2)
+        [void][MdxAppCheck.Win32]::SendMessageW([IntPtr]$List, 0x1014, [IntPtr]$dx, [IntPtr]::Zero)
+        Start-Sleep -Milliseconds 200
+        $h = Get-ColumnHeaders $List
+        $found = @($h.Columns | Where-Object { $_.Name -eq $Column })
+    }
     Send-ClickAtScreen -Handle $h.Handle -X $found[0].CenterX -Y $found[0].CenterY
 }
 
@@ -2546,6 +2555,18 @@ function Find-DriveRowName($List, [string]$Root) {
     return $found[0]
 }
 
+function Restore-DriveNameOrder {
+    # 確かめが途中で落ちても、後の確かめに並べ替えを残さない（名前の昇順〔サイドバーの順〕へ戻す。名前の見出しを 2 回まで押す）
+    param($List, [string[]]$Expected)
+    for ($i = 0; $i -le 2; $i++) {
+        if ((@(Get-DriveRowRoots $List) -join '|') -ceq ($Expected -join '|')) { return }
+        if ($i -eq 2) { break }
+        try { Click-Header $List '名前' } catch { Write-Warning "ドライブの一覧を名前の順に戻せない: $($_.Exception.Message)"; return }
+        Start-Sleep -Milliseconds 800
+    }
+    Write-Warning 'ドライブの一覧を名前の順に戻せなかった'
+}
+
 function Wait-DriveRows {
     # 一覧の行の根が Expected の順になるまで待つ
     param($List, [string[]]$Expected, [int]$TimeoutMs = 10000, [string]$What = 'ドライブの一覧の行')
@@ -2617,28 +2638,33 @@ function Invoke-DriveListGroup {
         }
         Invoke-Step -Session $s -Id 'DRV-02' -Item '42 回目の要望' -What '列の見出しのクリックで並べ替え（合計サイズ↑↓・名前↑↓〔サイドバーの順とその逆〕）と矢印、F5 で順が残る' -Body {
             $list = Get-List $s 1
-            Click-Header $list '合計サイズ'
-            [void](Wait-DriveRows -List $list -Expected (Get-DriveSizeOrder 'TotalSize') -What '合計サイズの昇順')
-            Assert-SortArrow $list '合計サイズ' 'up'
-            Click-Header $list '合計サイズ'
-            [void](Wait-DriveRows -List $list -Expected (Get-DriveSizeOrder 'TotalSize' -Descending) -What '合計サイズの降順')
-            Assert-SortArrow $list '合計サイズ' 'down'
-            [void](Save-Shot -Name 'total-desc' -Handle $list)
-            Click-Header $list '名前'
-            [void](Wait-DriveRows -List $list -Expected $expected -What '名前の昇順（サイドバーの順）')
-            Assert-SortArrow $list '名前' 'up'
-            Click-Header $list '名前'
-            $reversed = @($expected[($expected.Count - 1)..0])
-            [void](Wait-DriveRows -List $list -Expected $reversed -What '名前の降順（サイドバーの逆）')
-            Assert-SortArrow $list '名前' 'down'
-            $skip = @(Get-LogLines $s).Count
-            # F5 はドライブを並べ直して空きを問い合わせ直す（フォルダの読み込みではないので、ログの「フォルダを表示した」は出ない）
-            Send-PostedKey -Handle $list -Key F5
-            Start-Sleep -Milliseconds 1500
-            Assert-Equal $reversed @(Get-DriveRowRoots $list) 'F5 の後の順'
-            Assert-SortArrow $list '名前' 'down'
-            Click-Header $list '名前'
-            [void](Wait-DriveRows -List $list -Expected $expected -What '名前の昇順に戻す')
+            try {
+                Click-Header $list '合計サイズ'
+                [void](Wait-DriveRows -List $list -Expected (Get-DriveSizeOrder 'TotalSize') -What '合計サイズの昇順')
+                Assert-SortArrow $list '合計サイズ' 'up'
+                Click-Header $list '合計サイズ'
+                [void](Wait-DriveRows -List $list -Expected (Get-DriveSizeOrder 'TotalSize' -Descending) -What '合計サイズの降順')
+                Assert-SortArrow $list '合計サイズ' 'down'
+                [void](Save-Shot -Name 'total-desc' -Handle $list)
+                Click-Header $list '名前'
+                [void](Wait-DriveRows -List $list -Expected $expected -What '名前の昇順（サイドバーの順）')
+                Assert-SortArrow $list '名前' 'up'
+                Click-Header $list '名前'
+                $reversed = @($expected[($expected.Count - 1)..0])
+                [void](Wait-DriveRows -List $list -Expected $reversed -What '名前の降順（サイドバーの逆）')
+                Assert-SortArrow $list '名前' 'down'
+                $skip = @(Get-LogLines $s).Count
+                # F5 はドライブを並べ直して空きを問い合わせ直す（フォルダの読み込みではないので、ログの「フォルダを表示した」は出ない）
+                Send-PostedKey -Handle $list -Key F5
+                Start-Sleep -Milliseconds 1500
+                Assert-Equal $reversed @(Get-DriveRowRoots $list) 'F5 の後の順'
+                Assert-SortArrow $list '名前' 'down'
+                Click-Header $list '名前'
+                [void](Wait-DriveRows -List $list -Expected $expected -What '名前の昇順に戻す')
+            } finally {
+                # 落ちたときも、後の確かめ（DRV-04・DRV-07・DRV-09 は名前の順を前提にする）に並べ替えを残さない
+                Restore-DriveNameOrder -List $list -Expected $expected
+            }
             "合計サイズ↑ $((Get-DriveSizeOrder 'TotalSize') -join ',')（^）→ ↓（v）→ 名前↑ サイドバーの順（^）→ 名前↓ 逆（v）→ F5 でも逆のまま → 名前↑"
         }
         Invoke-Step -Session $s -Id 'DRV-03' -Item '42 回目の要望' -What '行の Enter でドライブを開き、上へでドライブの一覧へ戻ってその行を選ぶ。戻る・進むでも、その行を選ぶ' -Body {
@@ -2814,9 +2840,11 @@ function Invoke-DriveListGroup {
             $list = Get-List $s 1
             Set-ListColumnWidth $list 3 300
             Start-Sleep -Milliseconds 400
-            $width = @((Get-ColumnHeaders $list).Columns | Where-Object { $_.Name -eq '空き領域' })[0].Width
+            $columns = @((Get-ColumnHeaders $list).Columns)
+            $width = @($columns | Where-Object { $_.Name -eq '空き領域' })[0].Width
             Assert-True ([math]::Abs($width - 300) -le 2) "空き領域の列の幅 $width（300 のはず）"
             $script:GroupState.FreeWidth = $width
+            $script:GroupState.NameWidth = @($columns | Where-Object { $_.Name -eq '名前' })[0].Width
             "空き領域の列を $width px にして閉じる（次の起動で確かめる）"
         }
     }, {
@@ -2834,10 +2862,16 @@ function Invoke-DriveListGroup {
             Send-PostedKey -Handle $box -Key Esc
             $list = Get-List $s 1
             [void](Wait-DriveRows -List $list -Expected $expected -What '開き直した後の行')
-            $width = @((Get-ColumnHeaders $list).Columns | Where-Object { $_.Name -eq '空き領域' })[0].Width
-            Assert-True ([math]::Abs($width - $script:GroupState.FreeWidth) -le 2) "空き領域の列の幅 $width（$($script:GroupState.FreeWidth) のはず）"
+            # 開き直した窓は、中身が 150% のまま出ることがある（08 §6 の「ディスプレイ 1 に直接開いた窓」）。名前の列（どちらの起動でも同じ幅）との比で比べる
+            $columns = @((Get-ColumnHeaders $list).Columns)
+            $width = @($columns | Where-Object { $_.Name -eq '空き領域' })[0].Width
+            $nameWidth = @($columns | Where-Object { $_.Name -eq '名前' })[0].Width
+            $scale = $nameWidth / $script:GroupState.NameWidth
+            $expectedWidth = [math]::Round($script:GroupState.FreeWidth * $scale)
+            Assert-True ([math]::Abs($width - $expectedWidth) -le 3) "空き領域の列の幅 $width（名前の列 $nameWidth との比で $expectedWidth のはず。閉じる前は $($script:GroupState.FreeWidth)・名前の列 $($script:GroupState.NameWidth)）"
             [void](Save-Shot -Name 'reopened')
-            "起動の直後「$first」→ Esc で行（$(Get-CountText $s)）、空き領域の列 $width px。settings.json: LastFolder 印、ColumnWidths $(@($settings.ColumnWidths) -join ',')"
+            $scaleNote = if ([math]::Abs($scale - 1) -gt 0.05) { "（中身の拡大率が閉じる前の $([math]::Round($scale, 2)) 倍。08 §6 の既知の件）" } else { '' }
+            "起動の直後「$first」→ Esc で行（$(Get-CountText $s)）、空き領域の列 $width px$scaleNote。settings.json: LastFolder 印、ColumnWidths $(@($settings.ColumnWidths) -join ',')"
         }
     })
 }
