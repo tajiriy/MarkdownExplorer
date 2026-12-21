@@ -104,6 +104,29 @@ Friend NotInheritable Class AppServices
         Function() New Core.Archives.ZipCatalogCache(Function(path) Core.Archives.ZipCatalog.Read(path, ZipNameEncoding)))
 
     ''' <summary>
+    ''' サイドバーのドライブ・共有の空きの問い合わせ（02 §4.1。04 §14。M4-260）。アプリで 1 つを共有し、場所ごとに 1 本まで、専用のスレッドで問い合わせる
+    ''' （止まった NAS で、ウィンドウの数だけ待つスレッドを増やさない。結果と問い合わせた時刻も全ウィンドウで分け合う）。取れなければ Nothing を返し、
+    ''' そのエラー番号を記録する。どのスレッドから使ってもよい。
+    ''' </summary>
+    Friend Shared ReadOnly Property DriveSpaces As SingleQueryCache(Of DriveSpace)
+        Get
+            Return DriveSpacesHolder.Value
+        End Get
+    End Property
+
+    Private Shared ReadOnly DriveSpacesHolder As New Lazy(Of SingleQueryCache(Of DriveSpace))(
+        Function() New SingleQueryCache(Of DriveSpace)(AddressOf QueryDriveSpace))
+
+    ''' <summary>ドライブ・共有 root の空きを問い合わせる（<see cref="DriveSpaces"/> の問い合わせ。専用のスレッドで呼ばれる）。</summary>
+    Private Shared Function QueryDriveSpace(root As String) As DriveSpace
+        Dim errorCode As Integer
+        Dim space As DriveSpace = DiskSpace.SpaceOf(root, errorCode)
+        ' 想定内（メディアのないドライブ・切断・アクセス拒否）。1 段のまま出す
+        If errorCode <> 0 Then Log.Write(LogLevel.Info, "ドライブの空きを取れない: " & root & "（エラー " & errorCode.ToString(Globalization.CultureInfo.InvariantCulture) & "）")
+        Return space
+    End Function
+
+    ''' <summary>
     ''' UTF-8 の印のない zip の名前の読み方（OS の OEM コードページ。日本語の Windows では Shift_JIS。02 §5.6。07 §1 の 346）。そのコードページを
     ''' 使えなければ、zip の決まりの IBM437 にする。
     ''' </summary>

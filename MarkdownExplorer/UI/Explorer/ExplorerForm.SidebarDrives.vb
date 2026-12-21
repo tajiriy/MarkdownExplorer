@@ -177,6 +177,8 @@ Partial Public Class ExplorerForm
         End Try
         ' ツリーの見張りを、残ったドライブに合わせる（差したドライブも、ローカルの固定ドライブか確かめ直す。M4-161）
         ResetTreeWatchers()
+        ' ドライブ・共有の空きを問い合わせ直す（メディアの出し入れで替わるため。M4-260）
+        RefreshDriveSpaces(TimeSpan.Zero)
     End Sub
 
     ''' <summary>
