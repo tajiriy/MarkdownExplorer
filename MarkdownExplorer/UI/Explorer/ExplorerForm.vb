@@ -963,8 +963,12 @@ Public Class ExplorerForm
             SortResultsBy(ActivePane.List.Columns(e.Column))
             Return
         End If
-        ' ドライブの一覧の並べ替えは M4-271（フォルダの一覧の並べ方は替えない）
-        If ActivePane.IsShowingDrives Then Return
+        ' ドライブの一覧は、ドライブの一覧の並べ方で並べ直す（フォルダの一覧の並べ方は替えない。02 §5.7。M4-271）
+        If ActivePane.IsShowingDrives Then
+            ActivePane.SortDrivesByHeader(ActivePane.List.Columns(e.Column))
+            RefreshDriveList(ActivePane)
+            Return
+        End If
         ActivePane.SortByHeader(ActivePane.List.Columns(e.Column))
         ResortCurrent(ActivePane)
     End Sub

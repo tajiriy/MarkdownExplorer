@@ -104,10 +104,17 @@ Partial Public Class ExplorerForm
 
     ''' <summary>
     ''' F5（03 §5.1）。検索結果なら検索し直し、候補なら作り直す（M1-85・M1-86）。フォルダなら一覧を読み直し、索引にも反映する（読み直した後の閲覧時補正。
-    ''' 02 §2.5、M1-59）。どれでも、サイドバーのツリーで開いているフォルダをすべて読み直す（02 §4.1。M4-161）。
+    ''' 02 §2.5、M1-59）。ドライブの一覧なら、ドライブを並べ直して空きを問い合わせ直す（02 §5.7。M4-271）。どれでも、サイドバーのツリーで開いているフォルダを
+    ''' すべて読み直す（02 §4.1。M4-161）。
     ''' </summary>
     Private Sub Reload()
         RefreshOpenSidebarFolders()
+        ' ドライブの一覧なら、ドライブを並べ直してから、すべての空きを問い合わせ直す（LoadDrives が問い合わせ、出している一覧も作り直す。開いたツリーは、
+        ' 上で読み直したので畳まない。02 §5.7。M4-271）
+        If ActivePane.IsShowingDrives Then
+            LoadDrives(keepRemovableTrees:=True)
+            Return
+        End If
         RefreshDriveSpaces(TimeSpan.Zero)
         If ActivePane.IsShowingResults Then
             RunSearch(ActivePane)

@@ -43,6 +43,49 @@ Partial Public Class ExplorerForm
         Return DriveListSort.Sort(rows, pane.DriveSortBy, pane.DriveSortDescending)
     End Function
 
+    ''' <summary>出しているドライブの一覧を作り直すのを、予約しているか（<see cref="RefreshDriveListViews"/>）。</summary>
+    Private _driveListRefreshPending As Boolean
+
+    ''' <summary>
+    ''' 出しているドライブの一覧（見えているペインのうち、ドライブの一覧を出しているもの）の行を作り直す（空き・表示名・種類が届いた、ドライブを並べ直した。
+    ''' 02 §5.7。M4-271）。ドライブを並べ直すと、ドライブの数だけ表示名と空きが続けて届くので、作り直しは予約して 1 回にまとめる。検索結果・候補を出している
+    ''' ペインは、検索結果をやめたときに作り直すので飛ばす。
+    ''' </summary>
+    Private Sub RefreshDriveListViews()
+        If _driveListRefreshPending OrElse IsDisposed OrElse Not IsHandleCreated Then Return
+        _driveListRefreshPending = True
+        Try
+            BeginInvoke(New MethodInvoker(AddressOf RefreshDriveListViewsNow))
+        Catch ex As InvalidOperationException
+            ' 閉じる途中でハンドルがなくなった
+            _driveListRefreshPending = False
+        End Try
+    End Sub
+
+    Private Sub RefreshDriveListViewsNow()
+        _driveListRefreshPending = False
+        If IsDisposed Then Return
+        For Each pane As ExplorerPane In VisiblePanes
+            If pane.IsShowingDrives Then RefreshDriveList(pane)
+        Next
+    End Sub
+
+    ''' <summary>
+    ''' pane のドライブの一覧の行を作り直して並べ直す（並べ方を替えた・行の中身が替わった）。選んでいた行・フォーカス・一番上に見えていた行は、ドライブ・共有の
+    ''' 場所で保つ（外れた行は飛ばす）。件数も数え直す（02 §5.7。M4-271）。
+    ''' </summary>
+    Private Sub RefreshDriveList(pane As ExplorerPane)
+        Dim state As ListViewState = pane.CaptureListViewState()
+        pane.DriveRows = BuildDriveRows(pane)
+        ' 仮想リストは、行の数が変わっても選択の番号を残すので、消してから場所で選び直す
+        pane.List.SelectedIndices.Clear()
+        pane.List.VirtualListSize = pane.RowCount
+        pane.RestoreListViewState(state)
+        pane.List.Invalidate()
+        ShowCount(pane, String.Format("{0:N0} 個の項目", pane.RowCount))
+        If pane Is ActivePane Then ScheduleSelectionUpdate()
+    End Sub
+
     ''' <summary>ドライブの一覧の行 row の仮想リストの項目（名前・種類・合計サイズ・空き領域の数。アイコンの番号は Tag に持つ。空き領域の列の棒は描くときに描く）。</summary>
     Private Shared Function DriveListItem(row As DriveListRow) As ListViewItem
         Dim item As New ListViewItem(row.Name) With {.ImageIndex = 0, .Tag = row.IconIndex}

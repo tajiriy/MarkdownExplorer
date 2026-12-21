@@ -409,6 +409,21 @@ Partial Public Class ExplorerForm
             UpdateSortArrow()
         End Sub
 
+        ''' <summary>
+        ''' ドライブの一覧を列の見出し header で並べ替える状態にする（02 §5.7。M4-271）。同じ列なら向きを変え、別の列は昇順から。見出しの矢印も合わせる。
+        ''' 並べ直すのは呼ぶ側。
+        ''' </summary>
+        Friend Sub SortDrivesByHeader(header As ColumnHeader)
+            Dim column As DriveListColumn = DriveColumnOf(header)
+            If column = DriveSortBy Then
+                DriveSortDescending = Not DriveSortDescending
+            Else
+                DriveSortBy = column
+                DriveSortDescending = False
+            End If
+            UpdateSortArrow()
+        End Sub
+
         ''' <summary>見出しの矢印を、今の並べ替えの列と向きに合わせる（ドライブの一覧なら、その並べ方。02 §5.7）。</summary>
         Friend Sub UpdateSortArrow()
             If IsShowingDrives Then
@@ -429,6 +444,13 @@ Partial Public Class ExplorerForm
                 Case Else
                     Return NameColumn
             End Select
+        End Function
+
+        Private Function DriveColumnOf(header As ColumnHeader) As DriveListColumn
+            If header Is TypeColumn Then Return DriveListColumn.Type
+            If header Is TotalColumn Then Return DriveListColumn.Total
+            If header Is FreeColumn Then Return DriveListColumn.Free
+            Return DriveListColumn.Name
         End Function
 
         Private Function SortColumnOf(header As ColumnHeader) As SortColumn

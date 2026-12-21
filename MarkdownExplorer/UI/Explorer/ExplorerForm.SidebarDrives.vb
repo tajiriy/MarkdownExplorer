@@ -139,9 +139,17 @@ Partial Public Class ExplorerForm
     ''' ドライブの後に、索引のルートにした UNC の場所（<c>\\nas\share</c>。M1-34）を並べる。こちらは表示名を取らず、パスのまま出す
     ''' （シェルの表示名は共有の名前だけで、どのサーバーか分からないため）。ドライブの前に、デスクトップ・ダウンロードを並べる（場所は登録を読むだけで、
     ''' フォルダに触れない。表示名とアイコンは、ドライブと同じく UI スレッドの外で取る。M4-259）。並べ直しても残った項目は作り直さない（開いた
-    ''' フォルダのツリーを保つ。M4-35a）。
+    ''' フォルダのツリーを保つ。M4-35a）。メディアを入れ替えうるドライブのツリーは畳む。
     ''' </summary>
     Private Sub LoadDrives()
+        LoadDrives(keepRemovableTrees:=False)
+    End Sub
+
+    ''' <summary>
+    ''' ドライブの節を並べ直す（<see cref="LoadDrives()"/>）。keepRemovableTrees が True なら、メディアを入れ替えうるドライブの開いたツリーも畳まない（ドライブの
+    ''' 一覧での F5。開いているフォルダは F5 が読み直す。02 §5.7。M4-271）。
+    ''' </summary>
+    Private Sub LoadDrives(keepRemovableTrees As Boolean)
         ' 閉じる途中に、ドライブの抜き差しの知らせから呼ばれたとき
         If IsDisposed Then Return
         Dim drives As List(Of String) = Environment.GetLogicalDrives().Concat(RootLayout.Create(AppServices.Settings.Indexing.Roots).UncPaths()).
@@ -186,7 +194,7 @@ Partial Public Class ExplorerForm
                         _drivesNode.Nodes.Insert(k, moved)
                     End If
                     ' メディアを入れ替えうるドライブは、前のメディアのツリーを残さない（畳んで、次に開いたときに読み直す）
-                    If RootKinds.IsRemovableMedia(root) Then ResetSidebarFolder(_drivesNode.Nodes(k))
+                    If Not keepRemovableTrees AndAlso RootKinds.IsRemovableMedia(root) Then ResetSidebarFolder(_drivesNode.Nodes(k))
                     ' UNC の場所へ移したデスクトップ・ダウンロードを共有のルートにした（役割が替わった）ときは、共有の決まりどおりパスに戻す（逆向きは、
                     ' 下の LoadDriveInfo が表示名を入れる。M4-259）
                     If RootPath.IsUnc(root) AndAlso Not _knownFolderPaths.Contains(root) AndAlso Not String.Equals(_drivesNode.Nodes(k).Text, root, StringComparison.Ordinal) Then
@@ -203,6 +211,8 @@ Partial Public Class ExplorerForm
         ResetTreeWatchers()
         ' ドライブ・共有の空きを問い合わせ直す（メディアの出し入れで替わるため。M4-260）
         RefreshDriveSpaces(TimeSpan.Zero)
+        ' 出しているドライブの一覧も並べ直す（選んでいた行・フォーカス・スクロールは、残った行で保つ。02 §5.7。M4-271）
+        RefreshDriveListViews()
     End Sub
 
     ''' <summary>
@@ -244,7 +254,10 @@ Partial Public Class ExplorerForm
             ' 表示名とアイコンは飾りなので、取れなければドライブの文字のまま続ける。初めての問い合わせなら、種類は分からないまま確かめ終えたことにする
             ' （ドライブの一覧の行を「確認中…」のままにしないため。CD・DVD かも分からないので、そうでないものとして扱う）。前に取れていれば、その値のまま
             AppServices.Log.Write(LogLevel.Warning, "ドライブの表示名とアイコンを取れなかった: " & root, ex)
-            If Not IsDisposed AndAlso Not _driveKinds.ContainsKey(root) AndAlso DriveSidebarNode(root) IsNot Nothing Then _driveKinds(root) = New DriveKind(Nothing, -1, False)
+            If Not IsDisposed AndAlso Not _driveKinds.ContainsKey(root) AndAlso DriveSidebarNode(root) IsNot Nothing Then
+                _driveKinds(root) = New DriveKind(Nothing, -1, False)
+                RefreshDriveListViews()
+            End If
             Return
         Finally
             _driveQueries.Remove(root)
@@ -260,7 +273,10 @@ Partial Public Class ExplorerForm
             Return
         End If
         _driveKinds(root) = New DriveKind(info?.TypeName, If(info Is Nothing, -1, info.IconIndex), optical)
-        If info Is Nothing Then Return
+        If info Is Nothing Then
+            RefreshDriveListViews()
+            Return
+        End If
         Try
             If info.Image IsNot Nothing Then
                 Dim at As Integer = SidebarImageList.Images.IndexOfKey(root)
@@ -284,6 +300,8 @@ Partial Public Class ExplorerForm
         Finally
             If info.Image IsNot Nothing Then info.Image.Dispose()
         End Try
+        ' 出しているドライブの一覧に、表示名・アイコン・種類を映す（02 §5.7。M4-271）
+        RefreshDriveListViews()
     End Sub
 
     ''' <summary>ドライブ／ネットワークの節の直下で、パスが root の項目（デスクトップ・ダウンロードも。なければ Nothing）。</summary>

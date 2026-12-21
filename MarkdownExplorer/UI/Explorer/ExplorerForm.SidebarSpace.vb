@@ -99,16 +99,22 @@ Partial Public Class ExplorerForm
             _driveSpaceAnswered.Remove(root)
             Return
         End If
-        _driveSpaceAnswered.Add(root)
+        ' 初めての答えなら、取れなくても（前と同じ Nothing でも）、ドライブの一覧の行を「確認中…」から替える
+        Dim firstAnswer As Boolean = _driveSpaceAnswered.Add(root)
         Dim shown As DriveSpace = Nothing
         _driveSpaces.TryGetValue(root, shown)
-        If Object.Equals(shown, space) Then Return
+        If Object.Equals(shown, space) Then
+            If firstAnswer Then RefreshDriveListViews()
+            Return
+        End If
         If space Is Nothing Then
             _driveSpaces.Remove(root)
         Else
             _driveSpaces(root) = space
         End If
         node.ToolTipText = If(space Is Nothing, root, root & vbCrLf & space.Text)
+        ' 出しているドライブの一覧に書き足す（並べ方が合計サイズ・空き領域なら並べ直す。02 §5.7。M4-271）
+        RefreshDriveListViews()
     End Sub
 
 End Class
