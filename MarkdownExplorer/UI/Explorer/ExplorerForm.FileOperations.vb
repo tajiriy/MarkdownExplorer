@@ -1125,11 +1125,16 @@ Partial Public Class ExplorerForm
                 treeFolders.Add(FolderPath.GetParent(rename.Value))
             Next
         End If
+        ' サイドバーの開いたフォルダと、変えたフォルダのあるドライブ・共有の空き（M4-260）を新しくする
         If IsHandleCreated AndAlso Not InvokeRequired Then
             RefreshSidebarFolders(treeFolders)
+            RefreshDriveSpacesFor(treeFolders)
         Else
             ' ほかのスレッド（OS 標準のメニューの後の、遅れての反映）。閉じていく途中なら捨てる
-            PostToUi(Sub() RefreshSidebarFolders(treeFolders))
+            PostToUi(Sub()
+                         RefreshSidebarFolders(treeFolders)
+                         RefreshDriveSpacesFor(treeFolders)
+                     End Sub)
         End If
     End Sub
 

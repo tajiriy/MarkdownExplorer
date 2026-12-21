@@ -334,8 +334,9 @@ Partial Public Class ExplorerForm
                 If IsDisposed Then Return
                 If _drivesNode IsNot Nothing Then
                     Dim shares As IReadOnlyList(Of String) = RootLayout.Create(AppServices.Settings.Indexing.Roots).UncPaths()
+                    ' デスクトップ・ダウンロード（UNC の場所へ移していることがある。M4-259）は、共有のルートではない
                     Dim shown As List(Of String) = _drivesNode.Nodes.Cast(Of TreeNode)().Select(Function(node) TryCast(node.Tag, String)).
-                        Where(Function(tag) tag IsNot Nothing AndAlso tag.StartsWith("\\", StringComparison.Ordinal)).ToList()
+                        Where(Function(tag) tag IsNot Nothing AndAlso tag.StartsWith("\\", StringComparison.Ordinal) AndAlso Not _knownFolderPaths.Contains(tag)).ToList()
                     If Not shares.SequenceEqual(shown, StringComparer.OrdinalIgnoreCase) Then LoadDrives()
                 End If
                 If Not ActivePane.IsShowingResults Then Return

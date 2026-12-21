@@ -1,10 +1,11 @@
-﻿Imports MarkdownExplorer.Core.Index
+﻿Imports MarkdownExplorer.Core.FileSystem
+Imports MarkdownExplorer.Core.Index
 Imports MarkdownExplorer.Core.Logging
 Imports MarkdownExplorer.Core.QuickAccess
 Imports MarkdownExplorer.Platform
 
 ' エクスプローラウィンドウのサイドバーの組み立てと、ドライブ／ネットワークの節（02 §4.1、03 §1 の (3)・§4。M1-23）: 節の見出しとそのアイコン、字下げと
-' 行の高さ、ドライブ（割り当てたネットワークドライブと、索引のルートの UNC の場所も）の並べ直しと、表示名・アイコンの問い合わせ（UI スレッドの外）、
+' 行の高さ、先頭のデスクトップ・ダウンロード（M4-259）とドライブ（割り当てたネットワークドライブと、索引のルートの UNC の場所も）の並べ直しと、表示名・アイコンの問い合わせ（UI スレッドの外）、
 ' サイドバーの項目のクリック・ダブルクリック・中クリック・Enter。ピンの節は ExplorerForm.Sidebar.vb、よく使う・最近使ったは ExplorerForm.SidebarUsage.vb、
 ' フォルダのツリーの読み直しは ExplorerForm.SidebarRefresh.vb。M4-209 で ExplorerForm.vb から移した。XML コメントは ExplorerForm.vb の側にだけ書く
 ' （部分クラスでは 1 つだけ）。
@@ -15,6 +16,13 @@ Partial Public Class ExplorerForm
 
     ''' <summary>表示名とアイコンを問い合わせ中のドライブ（同じドライブに重ねて問い合わせないため）。</summary>
     Private ReadOnly _driveQueries As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+
+    ''' <summary>ドライブ／ネットワークの節の先頭に置いた、既知のフォルダ（デスクトップ・ダウンロード）の場所（ドライブを並べ直すたびに取り直す。M4-259）。</summary>
+    Private ReadOnly _knownFolderPaths As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+
+    ''' <summary>節の先頭に置く既知のフォルダと、表示名を取れるまでの名前（この順に並べる。02 §4.1。M4-259）。</summary>
+    Private Shared ReadOnly SidebarKnownFolderIds As Guid() = {KnownFolders.Desktop, KnownFolders.Downloads}
+    Private Shared ReadOnly SidebarKnownFolderNames As String() = {"デスクトップ", "ダウンロード"}
 
     ''' <summary>サイドバーの項目のヒント（パス）が消えずに残らないようにする見張り（M4-225）。</summary>
     Private _sidebarTips As TreeToolTipGuard
@@ -34,6 +42,7 @@ Partial Public Class ExplorerForm
         SidebarTree.Indent = LogicalToDeviceUnits(SidebarIndent)
         TreeViewStyle.Apply(SidebarTree)
         _sidebarTips = New TreeToolTipGuard(SidebarTree, Me)
+        _driveRows = New TreeSecondRow(SidebarTree, AddressOf PaintDriveSpaceRow, AddressOf DriveSpaceRowFailed)
         _drivesNode = New TreeNode("ドライブ／ネットワーク") With {.ImageIndex = 0, .SelectedImageIndex = 0}
         SidebarTree.Nodes.Add(_drivesNode)
         SetSectionIcon(_drivesNode, ThisPcShellName)
@@ -50,10 +59,11 @@ Partial Public Class ExplorerForm
     ''' <summary>サイドバーの字下げ（96 DPI での値。03 §4、M4-08）。</summary>
     Private Const SidebarIndent As Integer = 12
 
-    ''' <summary>ハンドルを作り直したら（DPI の変更など）、テーマを当て直す。</summary>
+    ''' <summary>ハンドルを作り直したら（DPI の変更など）、テーマと、ドライブ・共有の項目の 2 段の高さ（WinForms が項目を作り直した後に。M4-261）を当て直す。</summary>
     Private Sub SidebarTree_HandleCreated(sender As Object, e As EventArgs) Handles SidebarTree.HandleCreated
         TreeViewStyle.Apply(SidebarTree)
         TreeViewStyle.SetRowSpacing(SidebarTree, LogicalToDeviceUnits(RowSpacing))
+        SidebarTree.BeginInvoke(New MethodInvoker(AddressOf ApplyDriveRows))
     End Sub
 
     ' 節の見出しのアイコン（シェルの名前。標準エクスプローラと同じ絵を、その Windows から取る。03 §4。M4-37）
@@ -108,14 +118,22 @@ Partial Public Class ExplorerForm
     ''' ドライブの節を並べ直す（M1-23）。割り当てたネットワークドライブもここに並ぶ。ドライブの文字はすぐに並べ（問い合わせない）、
     ''' 表示名とアイコンは、ドライブごとに UI スレッドの外で取って入れ替える（切断したネットワークドライブで画面を止めない）。
     ''' ドライブの後に、索引のルートにした UNC の場所（<c>\\nas\share</c>。M1-34）を並べる。こちらは表示名を取らず、パスのまま出す
-    ''' （シェルの表示名は共有の名前だけで、どのサーバーか分からないため）。並べ直しても残ったドライブ・共有の項目は作り直さない（開いた
+    ''' （シェルの表示名は共有の名前だけで、どのサーバーか分からないため）。ドライブの前に、デスクトップ・ダウンロードを並べる（場所は登録を読むだけで、
+    ''' フォルダに触れない。表示名とアイコンは、ドライブと同じく UI スレッドの外で取る。M4-259）。並べ直しても残った項目は作り直さない（開いた
     ''' フォルダのツリーを保つ。M4-35a）。
     ''' </summary>
     Private Sub LoadDrives()
         ' 閉じる途中に、ドライブの抜き差しの知らせから呼ばれたとき
         If IsDisposed Then Return
-        Dim roots As List(Of String) = Environment.GetLogicalDrives().
-            Concat(RootLayout.Create(AppServices.Settings.Indexing.Roots).UncPaths()).Distinct(StringComparer.OrdinalIgnoreCase).ToList()
+        Dim drives As List(Of String) = Environment.GetLogicalDrives().Concat(RootLayout.Create(AppServices.Settings.Indexing.Roots).UncPaths()).
+            Distinct(StringComparer.OrdinalIgnoreCase).ToList()
+        ' デスクトップ・ダウンロードがドライブ・共有と同じ場所なら、ドライブ・共有の項目だけを出す（空きを出せるため）。2 つが同じ場所なら、デスクトップだけ
+        ' （下の Distinct が先のものを残す）。場所が変わった項目は、パスが替わるので作り直して畳む（02 §4.1。M4-259）
+        Dim driveKeys As New HashSet(Of String)(drives.Select(Function(drive) If(FolderPath.Normalize(drive), drive)), StringComparer.OrdinalIgnoreCase)
+        Dim known As List(Of KeyValuePair(Of String, String)) = SidebarKnownFolders().Where(Function(pair) Not driveKeys.Contains(pair.Key)).ToList()
+        _knownFolderPaths.Clear()
+        _knownFolderPaths.UnionWith(known.Select(Function(pair) pair.Key))
+        Dim roots As List(Of String) = known.Select(Function(pair) pair.Key).Concat(drives).Distinct(StringComparer.OrdinalIgnoreCase).ToList()
         Dim wanted As New HashSet(Of String)(roots, StringComparer.OrdinalIgnoreCase)
         ' 項目を除く前にヒントを消す（M4-225）
         _sidebarTips?.Hide()
@@ -137,7 +155,8 @@ Partial Public Class ExplorerForm
                     End If
                 Next
                 If at < 0 Then
-                    _drivesNode.Nodes.Insert(k, NewSidebarFolderNode(root, If(RootPath.IsUnc(root), root, root.TrimEnd("\"c))))
+                    Dim text As String = known.Where(Function(pair) String.Equals(pair.Key, root, StringComparison.OrdinalIgnoreCase)).Select(Function(pair) pair.Value).FirstOrDefault()
+                    _drivesNode.Nodes.Insert(k, NewSidebarFolderNode(root, If(text, If(RootPath.IsUnc(root), root, root.TrimEnd("\"c)))))
                 Else
                     If at <> k Then
                         Dim moved As TreeNode = _drivesNode.Nodes(at)
@@ -146,6 +165,11 @@ Partial Public Class ExplorerForm
                     End If
                     ' メディアを入れ替えうるドライブは、前のメディアのツリーを残さない（畳んで、次に開いたときに読み直す）
                     If RootKinds.IsRemovableMedia(root) Then ResetSidebarFolder(_drivesNode.Nodes(k))
+                    ' UNC の場所へ移したデスクトップ・ダウンロードを共有のルートにした（役割が替わった）ときは、共有の決まりどおりパスに戻す（逆向きは、
+                    ' 下の LoadDriveInfo が表示名を入れる。M4-259）
+                    If RootPath.IsUnc(root) AndAlso Not _knownFolderPaths.Contains(root) AndAlso Not String.Equals(_drivesNode.Nodes(k).Text, root, StringComparison.Ordinal) Then
+                        _drivesNode.Nodes(k).Text = root
+                    End If
                 End If
                 LoadDriveInfo(root)
             Next
@@ -155,7 +179,27 @@ Partial Public Class ExplorerForm
         End Try
         ' ツリーの見張りを、残ったドライブに合わせる（差したドライブも、ローカルの固定ドライブか確かめ直す。M4-161）
         ResetTreeWatchers()
+        ' ドライブ・共有の空きを問い合わせ直す（メディアの出し入れで替わるため。M4-260）。動かした項目は 1 段に戻っているので、2 段を当て直す（M4-261）
+        RefreshDriveSpaces(TimeSpan.Zero)
+        ApplyDriveRows()
     End Sub
+
+    ''' <summary>
+    ''' 節の先頭に置く既知のフォルダ（デスクトップ・ダウンロード）の、場所（<see cref="FolderPath.Normalize(String)"/> の形）と表示名を取れるまでの名前（この順）。
+    ''' 場所を取れなかったものは除く（02 §4.1。M4-259）。
+    ''' </summary>
+    Private Shared Function SidebarKnownFolders() As List(Of KeyValuePair(Of String, String))
+        Dim result As New List(Of KeyValuePair(Of String, String))()
+        For k As Integer = 0 To SidebarKnownFolderIds.Length - 1
+            Dim path As String = FolderPath.Normalize(KnownFolders.PathOf(SidebarKnownFolderIds(k)))
+            If path Is Nothing Then
+                AppServices.Log.Write(LogLevel.Info, "サイドバーに出す既知のフォルダの場所を取れなかった: " & SidebarKnownFolderNames(k))
+                Continue For
+            End If
+            result.Add(New KeyValuePair(Of String, String)(path, SidebarKnownFolderNames(k)))
+        Next
+        Return result
+    End Function
 
     ''' <summary>
     ''' ドライブの表示名とアイコンを問い合わせて、その時点で並んでいる同じドライブの項目に入れる。問い合わせ中なら重ねて問い合わせない
@@ -194,7 +238,8 @@ Partial Public Class ExplorerForm
                 node.ImageKey = root
                 node.SelectedImageKey = root
             End If
-            If Not String.IsNullOrEmpty(info.DisplayName) AndAlso Not RootPath.IsUnc(root) Then node.Text = info.DisplayName
+            ' 共有は表示名を使わない（どのサーバーか分からないため）。デスクトップ・ダウンロードは、UNC の場所へ移していても表示名にする（M4-259）
+            If Not String.IsNullOrEmpty(info.DisplayName) AndAlso (Not RootPath.IsUnc(root) OrElse _knownFolderPaths.Contains(root)) Then node.Text = info.DisplayName
         Catch ex As Exception
             ' 想定外。飾りなので、記録してドライブの文字のまま続ける
             AppServices.Log.Write(LogLevel.Error, "ドライブの表示名とアイコンを入れる途中で想定外のエラー: " & root, ex)

@@ -282,6 +282,8 @@ Partial Public Class ExplorerForm
     Private Sub ExplorerForm_Activated(sender As Object, e As EventArgs) Handles MyBase.Activated
         RefreshShownFolderReachability()
         ReachabilityTimer.Start()
+        ' ほかのアプリでの空きの変化を映す（前の問い合わせから 1 分より古ければ。02 §4.1。M4-260）
+        RefreshDriveSpaces(DriveSpaceRefreshAge)
     End Sub
 
     Private Sub ExplorerForm_Deactivate(sender As Object, e As EventArgs) Handles MyBase.Deactivate

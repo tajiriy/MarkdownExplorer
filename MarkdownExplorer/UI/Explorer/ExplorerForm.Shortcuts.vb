@@ -108,6 +108,7 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private Sub Reload()
         RefreshOpenSidebarFolders()
+        RefreshDriveSpaces(TimeSpan.Zero)
         If ActivePane.IsShowingResults Then
             RunSearch(ActivePane)
         ElseIf Not ActivePane.TabShown Then

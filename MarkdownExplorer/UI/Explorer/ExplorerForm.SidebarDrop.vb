@@ -1,7 +1,7 @@
 ﻿Imports MarkdownExplorer.Core.FileSystem
 Imports MarkdownExplorer.Platform
 
-' エクスプローラウィンドウのサイドバーへのドロップと貼り付け（02 §4.1・§4.2・§5.4。M4-158）: ドライブ／ネットワークの節のフォルダ・ドライブ・共有、ピン留めした
+' エクスプローラウィンドウのサイドバーへのドロップと貼り付け（02 §4.1・§4.2・§5.4。M4-158）: ドライブ／ネットワークの節とピンの下（M4-258）のフォルダ・ドライブ・共有、ピン留めした
 ' フォルダ、よく使う・最近使ったの節のフォルダの項目に落とすと、そのフォルダへコピー・移動・ショートカットの作成（一覧と同じ決まり。ExplorerForm.Drop.vb）。
 ' クイックアクセスの節の見出し・グループの見出し・「ピンはまだありません」の行と、リンクしか許さないドラッグはピン留め（今までどおり）。閉じたフォルダの上で
 ' 1 秒止めると開き、上下の端ではスクロールする。ピン・よく使う・最近使ったのフォルダの項目では、Ctrl+V と右クリックの「貼り付け」でそのフォルダへ貼り付ける。
@@ -35,9 +35,10 @@ Partial Public Class ExplorerForm
             Dim point As Point = SidebarTree.PointToClient(New Point(e.X, e.Y))
             ScrollAtEdge(SidebarTree, point, 0, SidebarTree.ItemHeight)
             Dim target As TreeNode = SidebarTree.GetNodeAt(point)
-            ExpandSidebarOnHover(target)
-            ' サイドバーの中のピン・グループのドラッグ（並べ替え・グループ間の移動。M1-94）
+            ' サイドバーの中のピン・グループのドラッグ（並べ替え・グループ間の移動。M1-94）。止めても項目を開かない（ピン・フォルダを開いても、その下には
+            ' 落とせないため。開くのは外からのドラッグだけ。02 §4.1。M4-258）
             Dim dragged As TreeNode = DraggedSidebarNode(e.Data)
+            If dragged Is Nothing Then ExpandSidebarOnHover(target)
             If dragged IsNot Nothing Then
                 If _watchedPins Is Nothing Then Return
                 Dim targetGroup As TreeNode = SidebarMoveTarget(dragged, target)
@@ -100,7 +101,7 @@ Partial Public Class ExplorerForm
     ''' 外からのドラッグ（一覧・パンくず・ツリー・ほかのアプリ）を、サイドバーの node に落としたときに入る先（02 §4.1・§4.2）。ピン留めするときは Nothing を返し、
     ''' pinGroup に入るグループの見出し（節の見出し・「ピンはまだありません」の行なら節の見出し）を返す: クイックアクセスの節の見出し・グループの見出し・
     ''' 「ピンはまだありません」の行と、リンクしか許さないドラッグ（パンくずの階層・ドライブ・共有）をピンの上に落としたとき（07 §1 の 415）。フォルダの項目
-    ''' （ドライブ／ネットワークの節のフォルダ・ドライブ・共有、ピン留めしたフォルダ、よく使う・最近使ったのフォルダ）なら、そのフォルダ。ファイル・リンク切れ・
+    ''' （ドライブ／ネットワークの節とピンの下のフォルダ・ドライブ・共有、ピン留めしたフォルダ、よく使う・最近使ったのフォルダ）なら、そのフォルダ。ファイル・リンク切れ・
     ''' 未接続の項目、名前の編集中・ファイル操作の途中は、どちらも Nothing（落とせない）。
     ''' </summary>
     Private Function SidebarDropPlace(node As TreeNode, e As DragEventArgs, ByRef pinGroup As TreeNode) As DropPlace
@@ -120,11 +121,10 @@ Partial Public Class ExplorerForm
         If (_watchedUsage IsNot Nothing AndAlso IsInSection(node, _frequentNode)) OrElse (_watchedRecent IsNot Nothing AndAlso IsInSection(node, _recentNode)) Then
             Return QuickAccessDropPlace(node)
         End If
-        ' ドライブ／ネットワークの節のフォルダ・ドライブ・共有（読み込み中などの仮の行は、パスを持たない）
-        Dim path As String = TryCast(node.Tag, String)
-        If path Is Nothing OrElse Not IsInSection(node, _drivesNode) OrElse IsRenaming() OrElse FileOperationBusy() Then Return Nothing
-        Dim folder As String = FolderPath.Normalize(path)
-        Return If(folder Is Nothing, Nothing, New DropPlace(folder, Nothing))
+        ' ツリーのフォルダ・ドライブ・共有（ピンの下も。M4-258。読み込み中などの仮の行は、パスを持たない）
+        Dim folder As String = DriveTreePath(node)
+        If folder Is Nothing OrElse IsRenaming() OrElse FileOperationBusy() Then Return Nothing
+        Return New DropPlace(folder, Nothing)
     End Function
 
     ''' <summary>
@@ -149,8 +149,8 @@ Partial Public Class ExplorerForm
     End Function
 
     ''' <summary>
-    ''' ドラッグの間、閉じたフォルダの項目（ドライブ／ネットワークの節）の上で <see cref="SidebarExpandDelay"/> 止めたら開く（02 §4.1。OLE はマウスを止めていても
-    ''' DragOver を呼び続ける）。
+    ''' 外からのドラッグの間、閉じたフォルダの項目（ツリーのフォルダ・ドライブ・共有とフォルダのピン。M4-258）の上で <see cref="SidebarExpandDelay"/> 止めたら
+    ''' 開く（02 §4.1。OLE はマウスを止めていても DragOver を呼び続ける）。
     ''' </summary>
     Private Sub ExpandSidebarOnHover(node As TreeNode)
         If node IsNot _dropHoverNode Then
@@ -158,13 +158,13 @@ Partial Public Class ExplorerForm
             _dropHoverSince = DateTime.UtcNow
             Return
         End If
-        If node Is Nothing OrElse node.IsExpanded OrElse node.Nodes.Count = 0 OrElse TypeOf node.Tag IsNot String Then Return
+        If node Is Nothing OrElse node.IsExpanded OrElse node.Nodes.Count = 0 OrElse SidebarFolderOf(node) Is Nothing Then Return
         If Math.Abs((DateTime.UtcNow - _dropHoverSince).TotalMilliseconds) >= SidebarExpandDelay Then node.Expand()
     End Sub
 
     ''' <summary>
     ''' サイドバーにフォーカスがあるときのファイル操作のキー（03 §5）。M4-158: ピン・よく使う・最近使ったのフォルダの項目の Ctrl+V（そのフォルダへ貼り付け。
-    ''' 07 §1 の 416）。M4-159: ドライブ／ネットワークの節のフォルダ・ドライブ・共有の項目のキー（<see cref="TreeFileOperationKeyAction"/>）。当てはまらなければ
+    ''' 07 §1 の 416）。M4-159: ツリーのフォルダ・ドライブ・共有の項目（ピンの下も。M4-258）のキー（<see cref="TreeFileOperationKeyAction"/>）。当てはまらなければ
     ''' Nothing。
     ''' </summary>
     Private Function SidebarFileOperationKeyAction(keyData As Keys) As MethodInvoker
