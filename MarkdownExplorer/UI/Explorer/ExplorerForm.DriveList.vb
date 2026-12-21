@@ -44,8 +44,9 @@ Partial Public Class ExplorerForm
                 Dim space As DriveSpace = Nothing
                 _driveSpaces.TryGetValue(root, space)
                 Dim state As DriveSpaceState = DriveListRow.StateOf(space, _driveSpaceAnswered.Contains(root), kind IsNot Nothing, kind IsNot Nothing AndAlso kind.IsOptical)
+                ' 空きは、取れた行だけが持つ（行が状態で決める。CD・DVD の行には、前に取った値があっても出さない）
                 rows.Add(New DriveListRow(root, node.Text, If(kind Is Nothing, Nothing, kind.TypeName), If(kind Is Nothing, -1, kind.IconIndex),
-                                          If(state = DriveSpaceState.Optical, Nothing, space), state, rows.Count))
+                                          space, state, rows.Count))
             Next
         End If
         Return DriveListSort.Sort(rows, pane.DriveSortBy, pane.DriveSortDescending)

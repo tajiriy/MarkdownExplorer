@@ -55,6 +55,30 @@ Public Class DriveListRowTests
     End Sub
 
     <TestMethod>
+    Public Sub KeepsSpaceOnlyWhenKnown()
+        ' 前に取った空きが残ったまま、取れなかった・CD・DVD と分かった行は、合計と空きを空け、並べ替えでは後ろに置く（M4-276）
+        Dim space As New DriveSpace(10L * GB, 100L * GB)
+        For Each state As DriveSpaceState In {DriveSpaceState.Pending, DriveSpaceState.Unavailable, DriveSpaceState.Optical}
+            Dim row As New DriveListRow("E:\", "E:", Nothing, -1, space, state, 0)
+            Assert.IsNull(row.Space, state.ToString())
+            Assert.AreEqual("", row.TotalText, state.ToString())
+            Assert.AreEqual("", row.FreeText, state.ToString())
+        Next
+        Dim rows As New List(Of DriveListRow) From {
+            New DriveListRow("D:\", "D:", Nothing, -1, space, DriveSpaceState.Optical, 0), Row("C:\", 1, New DriveSpace(50L * GB, 200L * GB))}
+        CollectionAssert.AreEqual({"C:\", "D:\"}, Roots(DriveListSort.Sort(rows, DriveListColumn.Total, False)))
+        CollectionAssert.AreEqual({"C:\", "D:\"}, Roots(DriveListSort.Sort(rows, DriveListColumn.Total, True)))
+    End Sub
+
+    <TestMethod>
+    Public Sub ZeroTotalIsUnavailable()
+        ' 合計が 0 の場所は空きを作らず、答えが届いて種類も分かれば「取れない」行（02 §5.7）
+        Dim space As DriveSpace = DriveSpace.FromQuery(0UL, 0UL)
+        Assert.IsNull(space)
+        Assert.AreEqual(DriveSpaceState.Unavailable, DriveListRow.StateOf(space, True, True, False))
+    End Sub
+
+    <TestMethod>
     Public Sub WritesSpaceTexts()
         Dim space As New DriveSpace(1250L * GB, 1900L * GB)
         Assert.AreEqual("1.22 TB", space.FreeText)

@@ -23,7 +23,7 @@ Namespace FileSystem
         ''' <summary>
         ''' root はドライブ・共有の場所（サイドバーの項目のパス。<c>C:\</c>・<c>\\nas\share</c>）、name は名前の列の文字（サイドバーの項目の文字）、
         ''' typeName はシェルの種類の名前（取れていなければ Nothing か空）、iconIndex はシステムのイメージリストの番号（取れていなければ -1）、
-        ''' space は空き（取れていなければ Nothing）、state は空きの状態、order はサイドバーでの順（0 から）。
+        ''' space は空き（取れていなければ Nothing。state が Known でなければ捨てる）、state は空きの状態、order はサイドバーでの順（0 から）。
         ''' </summary>
         Public Sub New(root As String, name As String, typeName As String, iconIndex As Integer, space As DriveSpace, state As DriveSpaceState, order As Integer)
             If String.IsNullOrEmpty(root) Then Throw New ArgumentException("場所がありません。", NameOf(root))
@@ -31,7 +31,8 @@ Namespace FileSystem
             Me.Name = If(name, "")
             Me.TypeName = typeName
             Me.IconIndex = iconIndex
-            Me.Space = space
+            ' 合計サイズ・空き領域の列と並べ替えは、取れた行だけが値を持つ（前に取った値が残ったまま CD・DVD と分かった行などに、数を出さない。M4-276）
+            Me.Space = If(state = DriveSpaceState.Known, space, Nothing)
             Me.State = state
             Me.Order = order
         End Sub
@@ -48,7 +49,7 @@ Namespace FileSystem
         ''' <summary>システムのイメージリストのアイコンの番号（取れていなければ -1）。</summary>
         Public ReadOnly Property IconIndex As Integer
 
-        ''' <summary>空き（取れていなければ Nothing）。</summary>
+        ''' <summary>空き（取れていなければ Nothing。状態が <see cref="DriveSpaceState.Known"/> の行だけが持つ）。</summary>
         Public ReadOnly Property Space As DriveSpace
 
         ''' <summary>空きの状態。</summary>
