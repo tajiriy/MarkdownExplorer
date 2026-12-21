@@ -165,7 +165,8 @@ Partial Public Class ExplorerForm
     ''' <summary>
     ''' ツリーの項目の OS 標準の右クリックメニュー（Shift+右クリック・Shift+F10・「その他のオプションを確認」。02 §5.5）。項目の右クリックと同じく、先頭にアプリの
     ''' 項目（開く群から「開く」「VS Code で開く」を除いたものと、パスのコピー・ピン留め）を足し、フォルダの項目では、アプリで受け持つ動詞（開く・名前の変更・
-    ''' 削除・切り取り・コピー）をアプリの処理に回す。ドライブ・共有の項目では、項目そのもののメニューを出し、動詞は OS に任せる（07 §1 の 413）。直近に
+    ''' 削除・切り取り・コピー）をアプリの処理に回す。ドライブ・共有の項目では、項目そのもののメニューを出し、動詞は OS に任せる（07 §1 の 413。デスクトップ・
+    ''' ダウンロードも同じだが、削除・切り取り・名前の変更を外す。M4-259）。直近に
     ''' 届いていない場所・長いパスで出せないときは、Shift で来たならアプリのメニューに回し、アプリのメニューから来たなら知らせるだけ。
     ''' </summary>
     Private Sub ShowTreeShellMenu(node As TreeNode, path As String, position As Point, extendedVerbs As Boolean, fromAppMenu As Boolean)
@@ -194,6 +195,12 @@ Partial Public Class ExplorerForm
                 menu = New ShellContextMenu(Handle, paths, canRename:=Not root, extendedVerbs:=extendedVerbs)
                 ' シェルの「パスのコピー」はアプリの項目と重なるので外す（M3-26）
                 menu.RemoveVerb("copyaspath")
+                ' デスクトップ・ダウンロードは、ドライブと同じく動詞を OS に任せるが、フォルダそのものを動かす項目は外す（02 §5.5。M4-259）
+                If root AndAlso _knownFolderPaths.Contains(path) Then
+                    For Each moving As String In {"delete", "cut", "rename"}
+                        menu.RemoveVerb(moving)
+                    Next
+                End If
                 menu.InsertTopItems(appItems.Select(Function(item, order) New KeyValuePair(Of Integer, String)(AppCommandBase + order, item.Text)).ToList())
                 _activeContextMenu = menu
                 command = menu.Track(Handle, position.X, position.Y)

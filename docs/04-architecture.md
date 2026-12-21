@@ -129,7 +129,7 @@ MarkdownExplorer.slnx
   - ペイン・タブと一覧: `Pane`（ペインの状態と、ペインの中で閉じる処理）、`Panes`（並べ方・入れ替え・アクティブなペインの切り替え）、`Tabs`（タブ）、`Layout`（DPI と分割の位置・ウィンドウの状態の復元と保存）、`ListDrawing`（一覧の行の描画。フォルダの一覧・検索結果・欄の見出し・本文検索の抜粋）
   - 移動と開く: `AddressBar`（パンくず・区切りのメニュー・アドレスの入力と補完）、`Open`（ダブルクリック・Enter・新しいタブ／ウィンドウ／ビューワで開く・表示用の表記の確かめ）、`Watch`（表示中のフォルダの監視と、ほかのアプリでの名前の変更を追う）、`Relocation`（表示中のフォルダかその祖先を変える・移す・消すとき）、`Shortcuts`（キーの表）
   - 検索: `Search`（名前検索・候補表示・検索結果の行を開く）、`FullTextSearch`（本文検索と、検索の進みの取り消し〔`CancelSearches`・`StopSearchProgress`。タブ・ペインの切り替えからも呼ぶ〕）、`ZipSearch`（zip の中を名前で探す）
-  - サイドバー: `SidebarDrives`（組み立て・ドライブ／ネットワークの節・項目のクリック）、`Sidebar`（クイックアクセスのピン・サイドバーのメニュー・ツリーのドラッグの開始・ドライブ／ネットワークのフォルダのツリーを開く〔`LoadSidebarFolder`。M4-35〕・サイドバーの表示の切り替え〔Ctrl+B〕）、`SidebarUsage`（よく使う・最近使った）、`SidebarRefresh`（フォルダのツリーの読み直し）、`SidebarOperations`（ツリーでのファイル操作）、`SidebarDrop`（ツリーへのドロップと貼り付け）、`TreeMenu`（ツリーの右クリック）、`PinTransfer`（ピンのエクスポート／インポート）
+  - サイドバー: `SidebarDrives`（組み立て・ドライブ／ネットワークの節〔先頭のデスクトップ・ダウンロード。M4-259〕・項目のクリック）、`Sidebar`（クイックアクセスのピン・サイドバーのメニュー・ツリーのドラッグの開始・ドライブ／ネットワークのフォルダのツリーを開く〔`LoadSidebarFolder`。M4-35〕・サイドバーの表示の切り替え〔Ctrl+B〕）、`SidebarUsage`（よく使う・最近使った）、`SidebarRefresh`（フォルダのツリーの読み直し）、`SidebarOperations`（ツリーでのファイル操作）、`SidebarDrop`（ツリーへのドロップと貼り付け）、`TreeMenu`（ツリーの右クリック）、`PinTransfer`（ピンのエクスポート／インポート）
   - ファイル操作: `FileOperations`（削除・名前の変更・新規作成・コピーと貼り付けなど）、`ClickRename`（名前のクリックで名前の変更）、`ContextMenu`（一覧の右クリック）、`Drop`（一覧・パンくずへのドロップ）、`Receive`（実体のないもの・画像の受け取り）、`ShortcutFiles`（ショートカットの作成）
   - プレビュー: `Preview`（プレビュー領域）、`PreviewHandler`（OS のプレビューハンドラ）
   - zip: `Zip`（UI スレッドの外で行う処理と進み具合の窓）、`ZipView`（中を見る）、`ZipItems`（中のファイルのプレビューと開く）、`ZipExtract`（すべて展開・コピー）、`ZipEdit`（中を変える）

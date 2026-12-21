@@ -429,8 +429,8 @@ Partial Public Class ExplorerForm
     End Sub
 
     ''' <summary>
-    ''' ドライブ／ネットワークの節のツリーを target（正規化したパス）まで開き、その項目を返す（<see cref="RevealInSidebarTree"/>）。節に出ていない・途中で止まった
-    ''' ・ほかへ移ったなら Nothing。
+    ''' ドライブ／ネットワークの節のツリーを target（正規化したパス）まで開き、その項目を返す（<see cref="RevealInSidebarTree"/>）。節の項目を上から順に探すので、
+    ''' デスクトップ・ダウンロードそのものかその下なら、ドライブではなくその項目の下で開く（M4-259）。節に出ていない・途中で止まった・ほかへ移ったなら Nothing。
     ''' </summary>
     Private Async Function ExpandSidebarTreeToAsync(target As String, version As Integer) As Task(Of TreeNode)
         Dim node As TreeNode = Nothing
