@@ -27,7 +27,7 @@ Namespace Platform
         ''' </summary>
         Friend Function AddSubmenu(text As String) As PopupMenu
             Dim child As New PopupMenu()
-            If Not AppendMenu(_menu, MF_POPUP, New UIntPtr(CUInt(child._menu.ToInt64())), text) Then
+            If Not AppendMenu(_menu, MF_POPUP, child._menu, text) Then
                 child.Dispose()
                 Throw New ComponentModel.Win32Exception()
             End If
@@ -39,7 +39,7 @@ Namespace Platform
         ''' <summary>項目を末尾に足す（id は 1 以上。enabled が False なら薄く出して選べなくする）。</summary>
         Friend Sub Add(id As Integer, text As String, Optional enabled As Boolean = True)
             If id <= 0 Then Throw New ArgumentOutOfRangeException(NameOf(id), "番号は 1 以上にします。")
-            If Not AppendMenu(_menu, MF_STRING Or If(enabled, 0UI, MF_GRAYED), New UIntPtr(CUInt(id)), text) Then Throw New ComponentModel.Win32Exception()
+            If Not AppendMenu(_menu, MF_STRING Or If(enabled, 0UI, MF_GRAYED), New IntPtr(id), text) Then Throw New ComponentModel.Win32Exception()
         End Sub
 
         ''' <summary>番号 id の項目を既定（太字）にする（右ボタンのドラッグのメニュー。02 §5.4。M4-156）。</summary>
@@ -49,7 +49,7 @@ Namespace Platform
 
         ''' <summary>区切り線を末尾に足す。</summary>
         Friend Sub AddSeparator()
-            AppendMenu(_menu, MF_SEPARATOR, UIntPtr.Zero, Nothing)
+            AppendMenu(_menu, MF_SEPARATOR, IntPtr.Zero, Nothing)
         End Sub
 
         ''' <summary>メニューを出し、選ばれた番号を返す（取り消しなら 0）。出す前に持ち主のウィンドウを前面に出す（TrackPopupMenu の決まり）。</summary>
@@ -87,7 +87,7 @@ Namespace Platform
         End Function
 
         <DllImport("user32.dll", CharSet:=CharSet.Unicode, EntryPoint:="AppendMenuW", ExactSpelling:=True, SetLastError:=True)>
-        Private Shared Function AppendMenu(hMenu As IntPtr, flags As UInteger, newItem As UIntPtr, text As String) As <MarshalAs(UnmanagedType.Bool)> Boolean
+        Private Shared Function AppendMenu(hMenu As IntPtr, flags As UInteger, newItem As IntPtr, text As String) As <MarshalAs(UnmanagedType.Bool)> Boolean
         End Function
 
         <DllImport("user32.dll", SetLastError:=True)>

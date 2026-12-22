@@ -505,7 +505,9 @@ Namespace Platform
             Try
                 ' 受けたら、元が HGLOBAL を放す
                 com.SetData(format, medium, True)
-            Catch ex As Exception When TypeOf ex Is COMException OrElse TypeOf ex Is NotImplementedException
+            Catch ex As Exception
+                ' 元のアプリの SetData は、COMException・NotImplementedException のほか、いろいろな型の例外で失敗しうる（どれでも、この結果の通知はなくてよい。
+                ' 受け取れなかった HGLOBAL は呼び出し側のものなので放す。B-PF-04。M4-322）
                 GlobalFree(handle)
                 log.Write(LogLevel.Debug, "元のアプリが落とした結果を受けなかった", ex)
             End Try

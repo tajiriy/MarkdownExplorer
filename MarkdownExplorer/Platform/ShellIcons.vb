@@ -288,10 +288,15 @@ Namespace Platform
                     AppServices.Log.Write(Core.Logging.LogLevel.Warning, "アイコンを取れなかった: " & request.Item1, ex)
                 End Try
                 Dim generation As Integer = request.Item2
-                _context.Post(
-                    Sub(state)
-                        If Volatile.Read(_disposed) = 0 AndAlso generation = Volatile.Read(_generation) Then _loaded(request.Item1, index)
-                    End Sub, Nothing)
+                Try
+                    _context.Post(
+                        Sub(state)
+                            If Volatile.Read(_disposed) = 0 AndAlso generation = Volatile.Read(_generation) Then _loaded(request.Item1, index)
+                        End Sub, Nothing)
+                Catch ex As Exception When TypeOf ex Is InvalidOperationException OrElse TypeOf ex Is ObjectDisposedException
+                    ' UI スレッド（のコントロール）が終わった後は、知らせる先がない。このスレッドを終わらせる（未処理の例外で、終了時に異常終了しない。B-PF-05。M4-322）
+                    Exit For
+                End Try
             Next
         End Sub
 

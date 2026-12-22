@@ -383,12 +383,8 @@ Partial Public Class ExplorerForm
 
     ''' <summary>folder が固定ドライブの上か（UNC・ドライブの種類が分からないものは False）。</summary>
     Private Shared Function IsOnFixedDrive(folder As String) As Boolean
-        If folder.StartsWith("\\", StringComparison.Ordinal) Then Return False
-        Try
-            Return New IO.DriveInfo(folder.Substring(0, 1)).DriveType = IO.DriveType.Fixed
-        Catch ex As ArgumentException
-            Return False
-        End Try
+        ' ドライブの種類の判定は 1 か所（RootKinds）に置く（B-PF-08。M4-322）
+        Return RootKinds.IsLocalFixed(folder)
     End Function
 
     ''' <summary>folder に届くかを裏で確かめ、記録するか忘れる（<see cref="RefreshShownFolderReachability"/>。ステータスバーには出さない）。</summary>
@@ -670,7 +666,11 @@ Partial Public Class ExplorerForm
         End If
         If forAppMenu AndAlso one AndAlso target IsNot Nothing AndAlso Not isFolder Then
             Dim file As String = target.Item1
-            items.Add(New AppMenuItem("プログラムから開く...", Sub() OpenWithChosenApp(file)))
+            ' OS が画面のために項目の情報を UI スレッドで読む（つながらない場所で止まりうる）ので、OS のメニューと同じ決まりで、届くと分かるまで薄く出す（B-PF-03。M4-322）
+            Dim parent As String = If(FolderPath.GetParent(file), file)
+            Dim reachable As Boolean = IsReachableNow(parent) AndAlso ShortcutTargetsReachableNow({file})
+            If Not IsReachableNow(parent) Then CheckReachabilityLater(parent)
+            items.Add(New AppMenuItem("プログラムから開く...", Sub() OpenWithChosenApp(file), reachable))
         End If
         If one AndAlso target IsNot Nothing AndAlso Not isFolder Then items.Add(New AppMenuItem("外部エディタで開く" & vbTab & "Ctrl+Shift+E", AddressOf OpenSelectionInEditor))
         If one AndAlso ActivePane.IsShowingResults Then items.Add(New AppMenuItem("場所を開く" & vbTab & "Ctrl+Enter", Sub() OpenSelectedResult(ActivePane, location:=True)))

@@ -21,6 +21,8 @@ Namespace Platform
         Private _contextMenu3 As IContextMenu3
         Private _menu As IntPtr
         Private ReadOnly _pidls As New List(Of IntPtr)()
+        ''' <summary>項目の実行に渡す作業フォルダ（項目のあるフォルダ。長すぎる・求められないときは Nothing。B-PF-06）。</summary>
+        Private ReadOnly _workingDirectory As String
 
         ''' <summary>
         ''' paths（すべて同じフォルダの中の項目。ふだんの形のフルパス）のメニューを作る。canRename なら「名前の変更」も入れる（1 つのときだけ）。
@@ -28,6 +30,7 @@ Namespace Platform
         ''' </summary>
         Friend Sub New(owner As IntPtr, paths As IReadOnlyList(Of String), canRename As Boolean, Optional extendedVerbs As Boolean = False)
             If paths Is Nothing OrElse paths.Count = 0 Then Throw New ArgumentException("パスを 1 つ以上指定してください。", NameOf(paths))
+            _workingDirectory = WorkingDirectoryOf(paths(0))
             Try
                 Dim watch As Stopwatch = Stopwatch.StartNew()
                 _contextMenu = CreateContextMenu(owner, paths, _pidls)
@@ -196,16 +199,38 @@ Namespace Platform
         ''' <summary>シェルの項目を実行する（point はメニューを出した場所。シェル拡張が画面を出す位置に使う）。失敗は例外（利用者の取り消しも含む）。</summary>
         Friend Sub Invoke(owner As IntPtr, commandId As Integer, screenX As Integer, screenY As Integer)
             Dim offset As New IntPtr(commandId - CInt(FirstCommandId))
-            Dim info As New CMINVOKECOMMANDINFOEX With {
-                .cbSize = Marshal.SizeOf(GetType(CMINVOKECOMMANDINFOEX)),
-                .fMask = CMIC_MASK_UNICODE Or CMIC_MASK_PTINVOKE,
-                .hwnd = owner,
-                .lpVerb = offset,
-                .lpVerbW = offset,
-                .nShow = SW_SHOWNORMAL,
-                .ptInvoke = New POINT With {.X = screenX, .Y = screenY}}
-            Marshal.ThrowExceptionForHR(_contextMenu.InvokeCommand(info))
+            ' 作業フォルダ（項目のあるフォルダ。標準エクスプローラと同じ）と、Shift・Ctrl の状態を渡す（シェル拡張が見る。B-PF-06。M4-322）
+            Dim modifiers As Keys = Control.ModifierKeys
+            Dim mask As UInteger = CMIC_MASK_UNICODE Or CMIC_MASK_PTINVOKE
+            If (modifiers And Keys.Shift) <> 0 Then mask = mask Or CMIC_MASK_SHIFT_DOWN
+            If (modifiers And Keys.Control) <> 0 Then mask = mask Or CMIC_MASK_CONTROL_DOWN
+            Dim directory As IntPtr = If(_workingDirectory Is Nothing, IntPtr.Zero, Marshal.StringToCoTaskMemUni(_workingDirectory))
+            Try
+                Dim info As New CMINVOKECOMMANDINFOEX With {
+                    .cbSize = Marshal.SizeOf(GetType(CMINVOKECOMMANDINFOEX)),
+                    .fMask = mask,
+                    .hwnd = owner,
+                    .lpVerb = offset,
+                    .lpVerbW = offset,
+                    .lpDirectoryW = directory,
+                    .nShow = SW_SHOWNORMAL,
+                    .ptInvoke = New POINT With {.X = screenX, .Y = screenY}}
+                Marshal.ThrowExceptionForHR(_contextMenu.InvokeCommand(info))
+            Finally
+                If directory <> IntPtr.Zero Then Marshal.FreeCoTaskMem(directory)
+            End Try
         End Sub
+
+        ''' <summary>項目 path のあるフォルダ（作業フォルダに使う。プロセスの作業フォルダは長いパスにできないので、258 文字以上は Nothing）。</summary>
+        Private Shared Function WorkingDirectoryOf(path As String) As String
+            Try
+                Dim directory As String = IO.Path.GetDirectoryName(Core.FileSystem.LongPath.ToNormal(path))
+                If String.IsNullOrEmpty(directory) OrElse directory.Length >= 258 Then Return Nothing
+                Return directory
+            Catch ex As Exception When TypeOf ex Is ArgumentException OrElse TypeOf ex Is IO.IOException OrElse TypeOf ex Is NotSupportedException
+                Return Nothing
+            End Try
+        End Function
 
         Public Sub Dispose() Implements IDisposable.Dispose
             If _menu <> IntPtr.Zero Then
@@ -236,6 +261,8 @@ Namespace Platform
         Private Const CMF_EXTENDEDVERBS As UInteger = &H100UI
         Private Const CMIC_MASK_UNICODE As UInteger = &H4000UI
         Private Const CMIC_MASK_PTINVOKE As UInteger = &H20000000UI
+        Private Const CMIC_MASK_SHIFT_DOWN As UInteger = &H10000000UI
+        Private Const CMIC_MASK_CONTROL_DOWN As UInteger = &H40000000UI
         Private Const GCS_VERBW As UInteger = &H4UI
         Private Const TPM_RETURNCMD As UInteger = &H100UI
         Private Const TPM_RIGHTBUTTON As UInteger = &H2UI

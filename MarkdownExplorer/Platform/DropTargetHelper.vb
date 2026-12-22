@@ -150,7 +150,9 @@ Namespace Platform
             Try
                 com.SetData(format, medium, True)
                 Return True
-            Catch ex As Exception When TypeOf ex Is COMException OrElse TypeOf ex Is NotImplementedException
+            Catch ex As Exception
+                ' 元のアプリの SetData は、COMException・NotImplementedException のほか、いろいろな型の例外で失敗しうる（どれでも、この結果の通知はなくてよい。
+                ' 受け取れなかった HGLOBAL は呼び出し側のものなので放す。B-PF-04。M4-322）
                 GlobalFree(handle)
                 _log.Write(LogLevel.Debug, "元のアプリがドラッグの添え書きを受けなかった", ex)
                 Return False

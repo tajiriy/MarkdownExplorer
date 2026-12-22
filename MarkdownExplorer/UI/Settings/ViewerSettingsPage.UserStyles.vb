@@ -267,7 +267,10 @@ Partial Class ViewerSettingsPage
     Private Sub BrowseFolderButton_Click(sender As Object, e As EventArgs) Handles BrowseFolderButton.Click
         Dim picked As String
         Try
-            picked = FolderPicker.Pick(FindForm(), "スタイルのフォルダを選ぶ", PageStylesFolder())
+            ' 初期のフォルダは、固定ドライブのときだけ渡す（スタイルのフォルダは NAS に置ける。つながらないと、パスをシェルに解決させる間、画面が止まる。B-PF-03。M4-322）
+            Dim initial As String = PageStylesFolder()
+            If initial IsNot Nothing AndAlso Not RootKinds.IsLocalFixed(initial) Then initial = Nothing
+            picked = FolderPicker.Pick(FindForm(), "スタイルのフォルダを選ぶ", initial)
         Catch ex As Exception When TypeOf ex Is Runtime.InteropServices.COMException OrElse TypeOf ex Is InvalidCastException
             AppServices.Log.Write(LogLevel.Warning, "スタイルのフォルダを選ぶ画面を出せなかった", ex)
             Return
