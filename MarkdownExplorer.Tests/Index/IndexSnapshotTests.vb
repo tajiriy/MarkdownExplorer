@@ -179,6 +179,24 @@ Public Class IndexSnapshotTests
         Assert.AreEqual(SnapshotLoadStatus.Discarded, lost.Status)
     End Sub
 
+    ''' <summary>本体が壊れているときの保存は、壊れた本体を .bak に写さない（良い世代を失わない）。その次の保存からは、前の世代を残す（B-IX-15）。</summary>
+    <TestMethod>
+    Public Sub DoesNotCopyBrokenMainOverGoodBackup()
+        Dim created As New DateTime(2026, 12, 3, 0, 0, 0, DateTimeKind.Utc)
+        IndexSnapshot.Write(CreateIndex(), Roots(), SnapshotPath, created)
+        IndexSnapshot.Write(CreateIndex(), Roots(), SnapshotPath, created)
+        Dim good As Byte() = File.ReadAllBytes(SnapshotPath & ".bak")
+        File.WriteAllBytes(SnapshotPath, New Byte() {9, 9, 9})
+        IndexSnapshot.WriteTemporary(CreateIndex(), Roots(), SnapshotPath, created)
+        IndexSnapshot.Commit(SnapshotPath, keepPreviousGeneration:=False)
+        CollectionAssert.AreEqual(good, File.ReadAllBytes(SnapshotPath & ".bak"), "良い世代は、壊れた本体で上書きしない")
+        Assert.AreEqual(SnapshotLoadStatus.Loaded, IndexSnapshot.Read(SnapshotPath, New TextNormalizer(True)).Status)
+        Dim mainNow As Byte() = File.ReadAllBytes(SnapshotPath)
+        IndexSnapshot.WriteTemporary(CreateIndex(), Roots(), SnapshotPath, created)
+        IndexSnapshot.Commit(SnapshotPath)
+        CollectionAssert.AreEqual(mainNow, File.ReadAllBytes(SnapshotPath & ".bak"), "次からは、前の本体を残す")
+    End Sub
+
     ''' <summary>別のプロセスが開いているなど、一時的に読めないときは、読み直す。ずっと読めなければ Failed のまま（B-IX-15）。</summary>
     <TestMethod>
     Public Sub RetriesWhenSnapshotIsTemporarilyLocked()

@@ -730,6 +730,8 @@ Namespace Index
         Friend Const MaxCorruptionRecoveries As Integer = 3
 
         Private _corruptionRecoveries As Integer
+        ' 読み込んだとき本体を捨てた（壊れていた）か、前の世代から始めたなら、最初の保存では壊れた本体を .bak に写さない（B-IX-15）
+        Private _mainSnapshotBroken As Integer
         ' ルートの直下が空で返ったので、項目を残しているルートのパス（_gate で守る。B-IX-16）
         Private ReadOnly _emptyKept As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
 
@@ -775,6 +777,7 @@ Namespace Index
             SyncLock _gate
                 _snapshotStatus = loaded.Status
             End SyncLock
+            If loaded.FromBackup OrElse loaded.Status = SnapshotLoadStatus.Discarded Then Volatile.Write(_mainSnapshotBroken, 1)
             Select Case loaded.Status
                 Case SnapshotLoadStatus.Loaded
                     _log.Write(LogLevel.Info, String.Format(Globalization.CultureInfo.InvariantCulture, "索引のスナップショットを読んだ{2}: {0} 件、{1:F0} ms",
@@ -1526,13 +1529,14 @@ Namespace Index
                             Return True
                         End Function)
                     locked = watch.Elapsed
-                    IndexSnapshot.Commit(_options.SnapshotPath)
+                    IndexSnapshot.Commit(_options.SnapshotPath, keepPreviousGeneration:=Volatile.Read(_mainSnapshotBroken) = 0)
                 Catch ex As Exception When TypeOf ex Is IOException OrElse TypeOf ex Is UnauthorizedAccessException
                     _log.Write(LogLevel.Error, "索引のスナップショットを書けなかった: " & _options.SnapshotPath, ex)
                     Return False
                 End Try
                 Interlocked.Exchange(_savedVersion, version)
                 Interlocked.Exchange(_savedRootsRevision, rootsRevision)
+                Volatile.Write(_mainSnapshotBroken, 0)
                 _log.Write(LogLevel.Info, String.Format(Globalization.CultureInfo.InvariantCulture, "索引のスナップショットを書いた: {0}（全体 {1:F0} ms、うちロックの中 {2:F0} ms）",
                                                         _options.SnapshotPath, watch.Elapsed.TotalMilliseconds, locked.TotalMilliseconds))
                 Return True

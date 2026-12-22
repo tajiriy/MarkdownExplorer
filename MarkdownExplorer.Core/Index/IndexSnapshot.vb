@@ -152,7 +152,7 @@ Namespace Index
         ''' <see cref="WriteTemporary"/> で書いた一時ファイルをディスクへ書き出し（fsync）、元のファイルと置き換える（途中で落ちても元のファイルが残る）。
         ''' 索引のロックの外で呼んでよい。失敗したら一時ファイルを消して、例外をそのまま投げる。
         ''' </summary>
-        Public Shared Sub Commit(path As String)
+        Public Shared Sub Commit(path As String, Optional keepPreviousGeneration As Boolean = True)
             If String.IsNullOrEmpty(path) Then Throw New ArgumentException("保存先がありません。", NameOf(path))
             Dim temporary As String = TemporaryPathOf(path)
             Try
@@ -161,7 +161,8 @@ Namespace Index
                 End Using
                 If File.Exists(path) Then
                     ' 置き換える前のファイルを 1 世代だけ .bak に残す（本体が読めないとき、前の世代から始められるように。B-IX-15）
-                    File.Replace(temporary, path, BackupPathOf(path), True)
+                    ' 今の本体が壊れている（捨てた）ときは、良い世代の .bak を壊れた本体で上書きしない（keepPreviousGeneration が False）
+                    File.Replace(temporary, path, If(keepPreviousGeneration, BackupPathOf(path), Nothing), True)
                 Else
                     File.Move(temporary, path)
                 End If
