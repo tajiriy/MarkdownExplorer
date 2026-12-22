@@ -332,7 +332,7 @@ Namespace Documents
         ''' <summary>種類が kind の JSON のオブジェクト（違う・崩れているときは Nothing）。</summary>
         Private Shared Function Parse(json As String, kind As String) As JObject
             If PageMessages.KindOf(json) <> kind Then Return Nothing
-            Return DirectCast(JToken.Parse(json), JObject)
+            Return PageMessages.ParseObject(json)
         End Function
 
         ''' <summary>文字列の項目（ない・文字列でない・maxLength より長いときは Nothing）。</summary>

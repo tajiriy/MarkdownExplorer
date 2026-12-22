@@ -437,7 +437,13 @@ Friend NotInheritable Class MarkdownPage
             Case "editrun"
                 ' 簡易編集: ランの今の文字（M4-54a）
                 Dim run As PageEditRun = PageEditMessages.ReadRun(json)
-                If run IsNot Nothing AndAlso EditRunReceived IsNot Nothing Then EditRunReceived.Invoke(run)
+                If run IsNot Nothing Then
+                    If EditRunReceived IsNot Nothing Then EditRunReceived.Invoke(run)
+                Else
+                    ' 読めなかった（形の崩れ・長すぎる文字）。黙って捨てると、表示とソースがずれたままになるので、記録して、今のソースから描き直す（M4-285。B-ED-12）
+                    AppServices.Log.Write(LogLevel.Warning, _name & ": 打った文字のメッセージを読めなかったので、今のソースから描き直す（" & json.Length.ToString(CultureInfo.InvariantCulture) & " 文字）")
+                    If _currentIsEdit AndAlso EditPageReloaded IsNot Nothing Then EditPageReloaded.Invoke()
+                End If
             Case "editstate"
                 ' 簡易編集: 直しているもの（M4-54a）
                 Dim state As PageEditState = PageEditMessages.ReadState(json)

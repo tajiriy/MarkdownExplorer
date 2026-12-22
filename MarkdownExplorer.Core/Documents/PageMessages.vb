@@ -42,7 +42,7 @@ Namespace Documents
         Public Shared Function ReadReport(json As String) As PageReport
             Dim kind As String = KindOf(json)
             If kind <> "painted" AndAlso kind <> "diagrams" AndAlso kind <> "imagefailed" Then Return Nothing
-            Dim message As JObject = DirectCast(JToken.Parse(json), JObject)
+            Dim message As JObject = ParseObject(json)
             Dim sequence As JValue = TryCast(message("sequence"), JValue)
             If sequence Is Nothing OrElse Not TypeOf sequence.Value Is Long Then Return Nothing
             Dim number As Long = DirectCast(sequence.Value, Long)
@@ -185,7 +185,7 @@ Namespace Documents
         ''' </summary>
         Public Shared Function ReadPrintReady(json As String) As Integer?
             If KindOf(json) <> "printready" Then Return Nothing
-            Dim message As JObject = DirectCast(JToken.Parse(json), JObject)
+            Dim message As JObject = ParseObject(json)
             Dim id As JValue = TryCast(message("id"), JValue)
             If id Is Nothing OrElse Not TypeOf id.Value Is Long Then Return Nothing
             Dim number As Long = DirectCast(id.Value, Long)
@@ -228,7 +228,7 @@ Namespace Documents
         ''' </summary>
         Public Shared Function ReadTopLine(json As String) As PageTopLine
             If KindOf(json) <> "topline" Then Return Nothing
-            Dim message As JObject = DirectCast(JToken.Parse(json), JObject)
+            Dim message As JObject = ParseObject(json)
             Dim sequence As JValue = TryCast(message("sequence"), JValue)
             If sequence Is Nothing OrElse Not TypeOf sequence.Value Is Long Then Return Nothing
             Dim number As Long = DirectCast(sequence.Value, Long)
@@ -254,7 +254,7 @@ Namespace Documents
         ''' </summary>
         Public Shared Function ReadFindText(json As String) As PageFindText
             If KindOf(json) <> "findtext" Then Return Nothing
-            Dim message As JObject = DirectCast(JToken.Parse(json), JObject)
+            Dim message As JObject = ParseObject(json)
             Dim sequence As JValue = TryCast(message("sequence"), JValue)
             If sequence Is Nothing OrElse Not TypeOf sequence.Value Is Long Then Return Nothing
             Dim number As Long = DirectCast(sequence.Value, Long)
@@ -273,17 +273,42 @@ Namespace Documents
 
         ''' <summary>ページからのメッセージの種類（<c>type</c>）。JSON のオブジェクトでない・種類がないときは Nothing。</summary>
         Public Shared Function KindOf(json As String) As String
+            Dim message As JObject = ParseObject(json)
+            If message Is Nothing Then Return Nothing
+            Dim kind As JValue = TryCast(message("type"), JValue)
+            If kind Is Nothing OrElse kind.Type <> JTokenType.String Then Return Nothing
+            Return CStr(kind.Value)
+        End Function
+
+        ''' <summary>直前に解析した文字列（同じ文字列の参照）と、その結果（<see cref="ParseObject"/> が使い回す。UI スレッドごと）。</summary>
+        <ThreadStatic>
+        Private Shared _lastJson As String
+
+        <ThreadStatic>
+        Private Shared _lastMessage As JObject
+
+        ''' <summary>
+        ''' ページからのメッセージの JSON を、JSON のオブジェクトとして読む（解析はここ 1 か所。形が崩れている・オブジェクトでないときは Nothing。ページは信頼しない）。
+        ''' 日付の解釈はしない（<c>DateParseHandling.None</c>）。既定では <c>2026-12-23T10:00:05</c> や <c>/Date(…)/</c> の形の文字が日付になり、文字として読めずに
+        ''' 捨てられた（表のセルの日時を直すと表示とソースがずれる。M4-285）。同じ文字列（同じ参照）を続けて読むときは、解析し直さない（種類を見て、
+        ''' 読み取りが続けて呼ぶので。10MB の本文の文字を含む <c>findtext</c> を 3 回解析して画面が止まった。読み取りは中身を変えない）。
+        ''' </summary>
+        Friend Shared Function ParseObject(json As String) As JObject
             If String.IsNullOrWhiteSpace(json) Then Return Nothing
+            If Object.ReferenceEquals(json, _lastJson) Then Return _lastMessage
+            Dim message As JObject = Nothing
             Try
-                Dim message As JObject = TryCast(JToken.Parse(json), JObject)
-                If message Is Nothing Then Return Nothing
-                Dim kind As JValue = TryCast(message("type"), JValue)
-                If kind Is Nothing OrElse kind.Type <> JTokenType.String Then Return Nothing
-                Return CStr(kind.Value)
+                Using reader As New JsonTextReader(New IO.StringReader(json))
+                    reader.DateParseHandling = DateParseHandling.None
+                    message = TryCast(JToken.ReadFrom(reader), JObject)
+                End Using
             Catch ex As JsonException
                 ' 形の崩れたメッセージ（ページは信頼しない。無視する）
-                Return Nothing
+                message = Nothing
             End Try
+            _lastJson = json
+            _lastMessage = message
+            Return message
         End Function
 
         ''' <summary>リンクの URL の長さの上限（これより長いものは、ページが作るリンクではないので受けない）。</summary>
@@ -295,7 +320,7 @@ Namespace Documents
         ''' </summary>
         Public Shared Function ReadLink(json As String) As PageLink
             If KindOf(json) <> "link" Then Return Nothing
-            Dim message As JObject = DirectCast(JToken.Parse(json), JObject)
+            Dim message As JObject = ParseObject(json)
             Dim href As JValue = TryCast(message("href"), JValue)
             If href Is Nothing OrElse href.Type <> JTokenType.String Then Return Nothing
             Dim text As String = CStr(href.Value)
@@ -309,7 +334,7 @@ Namespace Documents
         ''' </summary>
         Public Shared Function ReadNavigate(json As String) As Boolean?
             If KindOf(json) <> "navigate" Then Return Nothing
-            Dim message As JObject = DirectCast(JToken.Parse(json), JObject)
+            Dim message As JObject = ParseObject(json)
             Dim direction As JValue = TryCast(message("direction"), JValue)
             If direction Is Nothing OrElse direction.Type <> JTokenType.String Then Return Nothing
             Select Case CStr(direction.Value)
@@ -328,7 +353,7 @@ Namespace Documents
         ''' </summary>
         Public Shared Function ReadZoom(json As String) As Boolean?
             If KindOf(json) <> "zoom" Then Return Nothing
-            Dim message As JObject = DirectCast(JToken.Parse(json), JObject)
+            Dim message As JObject = ParseObject(json)
             Dim direction As JValue = TryCast(message("direction"), JValue)
             If direction Is Nothing OrElse direction.Type <> JTokenType.String Then Return Nothing
             Select Case CStr(direction.Value)
@@ -350,7 +375,7 @@ Namespace Documents
         ''' </summary>
         Public Shared Function ReadHeading(json As String) As PageHeading
             If KindOf(json) <> "heading" Then Return Nothing
-            Dim message As JObject = DirectCast(JToken.Parse(json), JObject)
+            Dim message As JObject = ParseObject(json)
             Dim sequence As JValue = TryCast(message("sequence"), JValue)
             If sequence Is Nothing OrElse Not TypeOf sequence.Value Is Long Then Return Nothing
             Dim number As Long = DirectCast(sequence.Value, Long)
@@ -371,7 +396,7 @@ Namespace Documents
         ''' </summary>
         Public Shared Function DescribeCspViolation(json As String) As String
             If KindOf(json) <> "csp" Then Return Nothing
-            Dim message As JObject = DirectCast(JToken.Parse(json), JObject)
+            Dim message As JObject = ParseObject(json)
             Dim directive As String = TextField(message, "directive")
             Dim blocked As String = TextField(message, "blocked")
             Dim source As String = TextField(message, "source")
