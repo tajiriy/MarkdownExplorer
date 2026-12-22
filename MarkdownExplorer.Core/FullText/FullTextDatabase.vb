@@ -187,11 +187,29 @@ Namespace FullText
             End Using
         End Sub
 
+        ''' <summary>
+        ''' 表を空にして作り直す（<c>DROP</c> して作る。1 行ずつ <c>DELETE</c> しない。大量の文書では、ファイルを消せないときの再構築が、長いトランザクションになるため。
+        ''' スキーマの版はそのまま。B-FT-07）。接続を開いている検索は、次の実行で作り直した表を読む。
+        ''' </summary>
+        Public Sub ResetTables()
+            Using connection As SqliteConnection = OpenConnection(), transaction As SqliteTransaction = connection.BeginTransaction()
+                Execute(connection, "DROP TABLE IF EXISTS md_fts;", transaction)
+                Execute(connection, "DROP TABLE IF EXISTS md_doc;", transaction)
+                For Each statement As String In SchemaStatements
+                    Execute(connection, statement, transaction)
+                Next
+                transaction.Commit()
+            End Using
+        End Sub
+
         ''' <summary>接続を開く。呼び出し側で閉じる。</summary>
         Public Function OpenConnection() As SqliteConnection
             Dim connection As New SqliteConnection(_connectionString)
             Try
                 connection.Open()
+                ' WAL では NORMAL でもデータベースは壊れない（電源が切れたとき、直前の書き込みが戻るだけ。中身は名前索引とファイルから作り直せる）。
+                ' 書き込みのたびのディスクへの書き出しを減らす（B-FT-13）
+                Execute(connection, "PRAGMA synchronous = NORMAL;")
                 Return connection
             Catch
                 connection.Dispose()

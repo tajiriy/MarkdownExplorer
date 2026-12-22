@@ -164,12 +164,12 @@ Namespace FullText
             Dim seen As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
             ' 短いパスから見て、写したフォルダの配下のパスは飛ばす（スキャン中の移動・追加では、配下のすべてのパスが知らされる。フォルダごとに配下を
             ' なめると、索引の読み取りのロックの中で重くなるため。配下のファイルは、フォルダの写しに入っている）
-            Dim folders As New List(Of String)()
+            Dim folders As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
             Dim rootPaths As List(Of Tuple(Of Integer, String)) = Nothing
             For Each path As String In paths.Select(Function(value) FolderPath.Normalize(value)).Where(Function(value) value IsNot Nothing).
                                              OrderBy(Function(value) value.Length)
                 Dim normalized As String = path
-                If Not seen.Add(normalized) OrElse folders.Any(Function(folder) IsUnder(normalized, folder)) Then Continue For
+                If Not seen.Add(normalized) OrElse FullTextPaths.HasAncestorIn(normalized, folders) Then Continue For
                 Dim item As Integer = index.FindPath(normalized)
                 If item < 0 OrElse index.IsDeleted(item) Then
                     result.Add(FullTextChangeFacts.Missing(normalized))
@@ -339,13 +339,27 @@ Namespace FullText
             Return If(name, String.Empty) & "|" & size.ToString(Globalization.CultureInfo.InvariantCulture) & "|" & lastWriteTime.ToString(Globalization.CultureInfo.InvariantCulture)
         End Function
 
-        ''' <summary>消す・書き換えるを、1 つのトランザクションで当てる（消すのが先。取り込みは当てない）。</summary>
-        Public Shared Sub Apply(connection As SqliteConnection, plan As FullTextPlan)
+        ''' <summary>1 つのトランザクションで消す文書の数の上限（大量の削除を、書き込みのロックを長く持たない・取り消しを見られる単位に分ける。B-FT-07）。</summary>
+        Public Const DeleteChunkSize As Integer = 500
+
+        ''' <summary>
+        ''' 消す・書き換えるを当てる（消すのが先。取り込みは当てない）。消すのは <see cref="DeleteChunkSize"/> 件ごとにコミットし、間で取り消しを見る（途中で
+        ''' 取り消すと、残りは次の突き合わせで拾い直す）。書き換えは 1 つのトランザクション。
+        ''' </summary>
+        Public Shared Sub Apply(connection As SqliteConnection, plan As FullTextPlan, Optional cancellation As Threading.CancellationToken = Nothing)
             If connection Is Nothing Then Throw New ArgumentNullException(NameOf(connection))
             If plan Is Nothing Then Throw New ArgumentNullException(NameOf(plan))
             If plan.Deletions.Count = 0 AndAlso plan.Renames.Count = 0 Then Return
+            For start As Integer = 0 To plan.Deletions.Count - 1 Step DeleteChunkSize
+                cancellation.ThrowIfCancellationRequested()
+                Using transaction As SqliteTransaction = connection.BeginTransaction()
+                    FullTextDocuments.Delete(connection, transaction, plan.Deletions.Skip(start).Take(DeleteChunkSize).Select(Function(document) document.Id))
+                    transaction.Commit()
+                End Using
+            Next
+            If plan.Renames.Count = 0 Then Return
+            cancellation.ThrowIfCancellationRequested()
             Using transaction As SqliteTransaction = connection.BeginTransaction()
-                FullTextDocuments.Delete(connection, transaction, plan.Deletions.Select(Function(document) document.Id))
                 For Each rename As Tuple(Of FullTextDocument, String) In plan.Renames
                     FullTextDocuments.Rename(connection, transaction, rename.Item1.Id, rename.Item2)
                 Next

@@ -408,14 +408,7 @@ Namespace FullText
                 ' 検索・抜粋の最中で、ファイルを開いている。表を空にして作り直しに代える
                 _log.Write(LogLevel.Info, "本文索引: 検索で使っているので fulltext.db を消せなかった。表を空にして作り直す（" & ex.GetType().Name & "）")
                 If Not IO.File.Exists(_database.Path) Then _database.Initialize()
-                Using connection As Microsoft.Data.Sqlite.SqliteConnection = _database.OpenConnection(), transaction As Microsoft.Data.Sqlite.SqliteTransaction = connection.BeginTransaction()
-                    Using command As Microsoft.Data.Sqlite.SqliteCommand = connection.CreateCommand()
-                        command.Transaction = transaction
-                        command.CommandText = "DELETE FROM md_fts; DELETE FROM md_doc;"
-                        command.ExecuteNonQuery()
-                    End Using
-                    transaction.Commit()
-                End Using
+                _database.ResetTables()
             End Try
             _log.Write(LogLevel.Info, If(recreated, "本文索引: fulltext.db を作り直した", "本文索引: 表を空にした") & "。名前索引と突き合わせて取り込み直す")
             RaiseEvent Rebuilt(Me, New FullTextRebuiltEventArgs(recreated))
@@ -447,7 +440,7 @@ Namespace FullText
             Try
                 Using connection As Microsoft.Data.Sqlite.SqliteConnection = _database.OpenConnection()
                     plan = FullTextChangePlanner.Plan(connection, facts, target)
-                    FullTextChangePlanner.Apply(connection, plan)
+                    FullTextChangePlanner.Apply(connection, plan, _cancel.Token)
                 End Using
             Catch ex As Exception When TypeOf ex Is Data.Common.DbException OrElse TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException
                 ' 読めない・書けない（使用中・壊れているなど）。次の依頼で突き合わせ直す。壊れていたら作り直す（M3-51）
@@ -482,9 +475,7 @@ Namespace FullText
             For Each path As String In plan.Excluded
                 Ingests.Remove(path)
             Next
-            For Each folder As String In plan.ExcludedFolders
-                Ingests.RemoveUnder(folder)
-            Next
+            Ingests.RemoveUnderAny(plan.ExcludedFolders)
             Ingests.AddRange(plan.Ingests)
         End Sub
 
@@ -654,7 +645,7 @@ Namespace FullText
             Try
                 Using connection As Microsoft.Data.Sqlite.SqliteConnection = _database.OpenConnection()
                     plan = FullTextChangePlanner.Plan(connection, facts, target)
-                    FullTextChangePlanner.Apply(connection, plan)
+                    FullTextChangePlanner.Apply(connection, plan, _cancel.Token)
                 End Using
             Catch ex As Exception When TypeOf ex Is Data.Common.DbException OrElse TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException
                 ' 読めない・書けない（使用中・壊れているなど）。この知らせは捨てる（次の突き合わせで拾い直す。壊れていたら作り直す。M3-51）
