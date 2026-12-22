@@ -105,4 +105,33 @@ Public Class UpdateCleanUpTests
                       "本体が決める引数のファイルの名前は、更新用の exe が受け付ける形")
     End Sub
 
+    ''' <summary>OnInitialize の知らせ（B-UP-02）: 置き換えの記録があり、印が持たれていなければ知らせて True。記録がない・印が持たれている間は知らせない。</summary>
+    <TestMethod>
+    Public Sub NoticesInterruptedUpdateBeforeCoreIsLoaded()
+        Dim journal As String = Path.Combine(_update, "journal.txt")
+        Dim shown As New List(Of String)()
+        Dim show As Action(Of String) = Sub(text As String) shown.Add(text)
+        Try
+            Assert.IsFalse(MarkdownExplorer.UpdateMark.NoticeInterruptedUpdate(journal, _app, show), "記録がない")
+            Assert.AreEqual(0, shown.Count)
+            File.WriteAllText(journal, "plan")
+            Dim release As Action = HoldMutex(MarkdownExplorer.UpdateMark.MutexName(_app))
+            Try
+                Assert.IsFalse(MarkdownExplorer.UpdateMark.NoticeInterruptedUpdate(journal, _app, show), "更新中（印が持たれている）")
+            Finally
+                release()
+            End Try
+            Assert.AreEqual(0, shown.Count)
+            Assert.IsFalse(MarkdownExplorer.UpdateMark.InterruptedNoticeShown)
+            Assert.IsTrue(MarkdownExplorer.UpdateMark.NoticeInterruptedUpdate(journal, _app, show))
+            Assert.AreEqual(1, shown.Count)
+            StringAssert.Contains(shown(0), "途中で止まりました")
+            StringAssert.Contains(shown(0), _app)
+            Assert.IsTrue(MarkdownExplorer.UpdateMark.InterruptedNoticeShown, "起動後の片付けが、同じ知らせを重ねて出さない")
+            Assert.IsTrue(File.Exists(journal), "記録は替えない（起動後の片付けが名前を替える）")
+        Finally
+            MarkdownExplorer.UpdateMark.InterruptedNoticeShown = False
+        End Try
+    End Sub
+
 End Class

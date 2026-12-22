@@ -27,6 +27,8 @@ Namespace My
             RecordInitialAssemblies()
 #End If
             If UpdateMark.ShouldDefer(commandLineArgs) Then Return False
+            ' 置き換えの途中で止まった後なら、最初に知らせる（新旧の混ざった本体が最初のウィンドウまで起動できなくても届くように。B-UP-02。M4-332）
+            UpdateMark.NoticeInterruptedUpdate()
             Return MyBase.OnInitialize(commandLineArgs)
         End Function
 

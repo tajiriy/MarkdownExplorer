@@ -276,8 +276,8 @@ Friend NotInheritable Class UpdateCoordinator
             ElseIf launch IsNot Nothing AndAlso launch.UpdateFailed Then
                 host.ShowStatusMessage("更新できませんでした（ログを確認してください）")
             End If
-            If interrupted Then
-                ' 取得元が配布フォルダなら、配布フォルダの zip を案内する（02 §11.5）
+            If interrupted AndAlso Not UpdateMark.InterruptedNoticeShown Then
+                ' OnInitialize で知らせていなければ。取得元が配布フォルダなら、配布フォルダの zip を案内する（02 §11.5）
                 Dim source As UpdateSource = UpdateSource.FromSettings()
                 Dim packageFolder As String = If(source.FromFolder, Core.Settings.GeneralSettings.NormalizeUpdateFolder(source.Folder), Nothing)
                 MessageBox.Show(host.LastActiveAppWindow(),

@@ -53,6 +53,60 @@ Friend NotInheritable Class UpdateMark
         Return Path.Combine(Path.GetTempPath(), "MarkdownExplorer.Update." & Key(folder) & ".args")
     End Function
 
+    ' ---- 置き換えの途中で止まった後の知らせ（B-UP-02。M4-332） ----
+
+    ''' <summary>
+    ''' 置き換えの途中で止まったことを知らせた（この起動で。<c>OnInitialize</c> の知らせ）。起動後の片付け（<c>UpdateCoordinator.StartStartupMaintenance</c>）が、
+    ''' 同じ知らせを重ねて出さないために見る。
+    ''' </summary>
+    Friend Shared Property InterruptedNoticeShown As Boolean
+
+    ''' <summary>
+    ''' 置き換えの記録（<c>update\journal.txt</c>。更新用の exe が置き換えの間だけ持つ）の場所。<c>OnInitialize</c> から使うので、Core の保存データの置き場所の型
+    ''' （<c>AppDataPaths</c>）を使わずに、同じ場所を求める（Debug ビルドは、環境変数 <c>MDEXPLORER_DEBUG_DATA_DIR</c> に従う。ApplicationEvents の DataPaths と同じ）。
+    ''' </summary>
+    Friend Shared Function JournalFile() As String
+        Dim root As String = Nothing
+#If DEBUG Then
+        root = Environment.GetEnvironmentVariable("MDEXPLORER_DEBUG_DATA_DIR")
+#End If
+        If String.IsNullOrEmpty(root) Then root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MarkdownExplorer")
+        Return Path.Combine(root, "update", "journal.txt")
+    End Function
+
+    ''' <summary>知らせの文（配布フォルダか、リリースのページの zip を展開し直す案内。取得元の設定は、Core を読む前なので見ない）。</summary>
+    Friend Shared Function InterruptedNoticeText(folder As String) As String
+        Return "前回の更新が途中で止まりました。新しい版と古い版のファイルが混ざり、動かないことがあります。" & vbCrLf & vbCrLf &
+               "動かないときは、配布フォルダかリリースのページの zip を、次のフォルダに展開し直してください。" & vbCrLf &
+               "（置き換える前のファイルは、このフォルダに *.old-update の名前で残っています）" & vbCrLf & vbCrLf & folder
+    End Function
+
+    ''' <summary>
+    ''' 置き換えの記録が残っていれば（更新が途中で止まった）、起動の最初（<c>OnInitialize</c>。更新中の印が持たれていないときだけ）に知らせて、True を返す。
+    ''' Core の型を使わない最小の作り（メッセージボックス）にして、新旧の混ざった本体が最初のウィンドウまで起動できなくても、利用者に届くようにする。
+    ''' 記録の名前替え・一時のファイルの片付けは、起動できたときの片付けが行う。show は知らせを出す関数（単体テストで差し替える）。
+    ''' </summary>
+    Friend Shared Function NoticeInterruptedUpdate(journal As String, folder As String, show As Action(Of String)) As Boolean
+        Try
+            If IsHeld(folder) OrElse Not File.Exists(journal) Then Return False
+            InterruptedNoticeShown = True
+            show(InterruptedNoticeText(folder))
+            Return True
+        Catch ex As Exception When TypeOf ex Is IOException OrElse TypeOf ex Is UnauthorizedAccessException OrElse TypeOf ex Is WaitHandleCannotBeOpenedException OrElse
+                                   TypeOf ex Is ArgumentException OrElse TypeOf ex Is NotSupportedException OrElse TypeOf ex Is Security.SecurityException
+            ' 確かめられない。ふつうに起動する（起動後の片付けが、もう一度確かめる）
+            Return False
+        End Try
+    End Function
+
+    ''' <summary><c>OnInitialize</c> から呼ぶ。置き換えの途中で止まった後の最初の起動なら、メッセージボックスで知らせる。</summary>
+    Friend Shared Sub NoticeInterruptedUpdate()
+        NoticeInterruptedUpdate(JournalFile(), AppFolder(),
+                                Sub(text As String)
+                                    System.Windows.Forms.MessageBox.Show(text, "MarkdownExplorer の更新", System.Windows.Forms.MessageBoxButtons.OK, System.Windows.Forms.MessageBoxIcon.Warning)
+                                End Sub)
+    End Sub
+
     ''' <summary>印が持たれているか（ほかのプロセスが持っていれば True）。</summary>
     Friend Shared Function IsHeld(folder As String) As Boolean
         Dim mark As Mutex = Nothing
