@@ -67,6 +67,13 @@ Namespace Platform
         ''' <summary>実体のないもの（<see cref="DropPayloadKind.Virtual"/> のとき）。ほかは空。</summary>
         Friend ReadOnly Property Entries As IReadOnlyList(Of DroppedEntry)
 
+        ''' <summary>実体のないもの entries を持つ中身を作る（単体テストが、元のアプリの代わりの data で <see cref="WriteVirtual"/> を確かめるため）。</summary>
+        Friend Shared Function ForVirtual(data As IDataObject, entries As IReadOnlyList(Of DroppedEntry)) As DropPayload
+            If data Is Nothing Then Throw New ArgumentNullException(NameOf(data))
+            If entries Is Nothing Then Throw New ArgumentNullException(NameOf(entries))
+            Return New DropPayload(DropPayloadKind.Virtual, data, Array.Empty(Of String)(), entries)
+        End Function
+
         ''' <summary>
         ''' data の中身を調べる（DragEnter・貼り付けで、UI スレッドから。ファイルには触れない。読むのはパスの一覧・実体のないものの名前の一覧と、形があるか
         ''' だけ）。受け取れるものがなければ <see cref="DropPayloadKind.None"/>。元のアプリが応えなければ <see cref="ExternalException"/>。
@@ -137,7 +144,9 @@ Namespace Platform
         ''' 実体のないものを folder（一時フォルダ。なければ作る）へ書き出す（UI スレッドから、DragDrop・貼り付けの中で呼ぶ。02 §5.4。04 §14）。名前は
         ''' <see cref="DroppedNames.ToRelativePath"/> で整え、入る先の外を指す名前の項目は落とさない。1 回の中で同じ名前のファイルが重なれば「 (2)」…を
         ''' 付け、フルパスが 259 文字を超える名前は縮める。「&lt;名前&gt;:Zone.Identifier」の項目は、その項目の「インターネットから来た」印として書く。
-        ''' 想定内の失敗（元のアプリが中身を渡さない・書けない）は項目ごとにログに残して飛ばす。
+        ''' 想定内の失敗（元のアプリが中身を渡さない・書けない）は項目ごとにログに残して飛ばす。書き出す前に、項目の数と、元のアプリが渡した大きさの合計を、
+        ''' 上限と書き出す先の空きに比べ、超えるなら何も書かずに <see cref="IOException"/>（知らせの文が Message。S-24。M4-323）。書きながらも合計を数え、
+        ''' 上限を超える項目は失敗にする。「インターネットから来た」印を書けなかった項目は、印のないまま使わせないよう、書いたファイルを消して失敗にする。
         ''' </summary>
         Friend Function WriteVirtual(folder As String, log As ILog) As VirtualWriteResult
             If Kind <> DropPayloadKind.Virtual Then Throw New InvalidOperationException("実体のないものがない")
@@ -145,6 +154,17 @@ Namespace Platform
             Dim result As New VirtualWriteResult()
             Dim root As String = folder.TrimEnd("\"c)
             Directory.CreateDirectory(LongPath.ToExtended(root))
+            Dim declared As Long = 0
+            For Each entry As DroppedEntry In Entries
+                If entry.Size.HasValue AndAlso entry.Size.Value > 0 Then declared = If(declared > Long.MaxValue - entry.Size.Value, Long.MaxValue, declared + entry.Size.Value)
+            Next
+            Dim problem As VirtualDropProblem = VirtualDropLimits.Check(Entries.Count, declared, FreeSpaceOf(root))
+            If problem <> VirtualDropProblem.None Then
+                log.Write(LogLevel.Warning, "受け取る実体のないものが上限を超えるので書き出さない（" & problem.ToString() & "。" & Entries.Count.ToString(Globalization.CultureInfo.InvariantCulture) &
+                          " 件、" & declared.ToString(Globalization.CultureInfo.InvariantCulture) & " バイト）")
+                Throw New IOException(VirtualDropLimits.Describe(problem))
+            End If
+            Dim totalWritten As Long = 0
             Dim com As ComTypes.IDataObject = DirectCast(_data, ComTypes.IDataObject)
             Dim topLevel As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
             ' 書いた項目 → 書いたファイル（印の項目を付ける先）
@@ -178,7 +198,7 @@ Namespace Platform
                         If name Is Nothing OrElse ItemExists(parent & "\" & name) Then Throw New PathTooLongException("パスが長すぎる: " & target)
                         target = parent & "\" & name
                         relative = target.Substring(root.Length + 1)
-                        WriteContents(com, entry, target, root, log)
+                        totalWritten += WriteContents(com, entry, target, root, log, VirtualDropLimits.MaxTotalBytes - totalWritten)
                         written(entry) = target
                     End If
                 Catch ex As COMException
@@ -207,10 +227,13 @@ Namespace Platform
                 End If
                 Try
                     ZoneIdentifier.WriteMark(owner, ReadSmallContents(com, entry))
-                Catch ex As COMException
-                    log.Write(LogLevel.Warning, "元のアプリが印の中身を渡さなかった: " & entry.Name, ex)
-                Catch ex As Exception When TypeOf ex Is IOException OrElse TypeOf ex Is UnauthorizedAccessException
-                    log.Write(LogLevel.Warning, "受け取った印を書けなかった: " & entry.Name, ex)
+                Catch ex As Exception When TypeOf ex Is COMException OrElse TypeOf ex Is IOException OrElse TypeOf ex Is UnauthorizedAccessException OrElse
+                                           TypeOf ex Is InvalidCastException OrElse TypeOf ex Is ArgumentException OrElse TypeOf ex Is NotImplementedException
+                    ' 印を付けられなかったファイルは、印のないまま使わせない（zip の取り出しと同じ。02 §5.6）。書いたファイルを消して、失敗に入れる
+                    log.Write(LogLevel.Warning, "印を付けられなかったので、受け取ったファイルを使わない: " & owner & "（" & entry.Name & "）", ex)
+                    DeletePartial(owner, log)
+                    result.TopLevel.Remove(owner)
+                    result.Failed.Add(DroppedNames.ZoneIdentifierOwner(entry.Name))
                 End Try
             Next
             Return result
@@ -307,23 +330,26 @@ Namespace Platform
         ''' entry の中身を求めて target に書く（scratch は複合ファイルを作る短いパスのフォルダ）。元のアプリが渡さなければ <see cref="COMException"/>、
         ''' 書けなければ <see cref="IOException"/> など。失敗したら、書きかけの target を消してから投げ直す（失敗した項目を入る先へ写さない）。
         ''' </summary>
-        Private Shared Sub WriteContents(com As ComTypes.IDataObject, entry As DroppedEntry, target As String, scratch As String, log As ILog)
+        Private Shared Function WriteContents(com As ComTypes.IDataObject, entry As DroppedEntry, target As String, scratch As String, log As ILog, budget As Long) As Long
             Dim medium As ComTypes.STGMEDIUM = GetContents(com, entry.Index)
+            Dim total As Long = 0
             Try
                 Select Case medium.tymed
                     Case ComTypes.TYMED.TYMED_HGLOBAL
-                        Dim bytes As Byte() = FromHGlobal(medium.unionmember)
-                        If bytes.Length = 0 AndAlso Not (entry.Size.HasValue AndAlso entry.Size.Value = 0) Then Throw New IOException("中身が空で渡された: " & entry.Name)
-                        ' HGLOBAL はメモリの区切りの分だけ大きいことがある（大きさが分かれば、そこまで）
-                        Dim count As Integer = If(entry.Size.HasValue AndAlso entry.Size.Value < bytes.Length, CInt(entry.Size.Value), bytes.Length)
+                        ' HGLOBAL は、ロックしたまま少しずつ書く（全体をもう 1 つのバイト列に写さない。S-24）。メモリの区切りの分だけ大きいことがあるので、大きさが分かれば、そこまで
+                        Dim size As Long = GlobalSize(medium.unionmember).ToInt64()
+                        If size = 0 AndAlso Not (entry.Size.HasValue AndAlso entry.Size.Value = 0) Then Throw New IOException("中身が空で渡された: " & entry.Name)
+                        Dim count As Long = If(entry.Size.HasValue AndAlso entry.Size.Value < size, entry.Size.Value, size)
+                        If count > budget Then Throw New IOException("中身が大きすぎる: " & entry.Name)
                         Using output As New FileStream(LongPath.ToExtended(target), FileMode.CreateNew, FileAccess.Write)
-                            output.Write(bytes, 0, count)
+                            WriteHGlobal(medium.unionmember, count, output)
                         End Using
+                        total = count
                     Case ComTypes.TYMED.TYMED_ISTREAM
                         Dim stream As ComTypes.IStream = DirectCast(Marshal.GetObjectForIUnknown(medium.unionmember), ComTypes.IStream)
                         Try
                             Using output As New FileStream(LongPath.ToExtended(target), FileMode.CreateNew, FileAccess.Write)
-                                CopyStream(stream, output, Long.MaxValue)
+                                total = CopyStream(stream, output, budget)
                             End Using
                         Finally
                             Marshal.ReleaseComObject(stream)
@@ -335,16 +361,21 @@ Namespace Platform
                         Finally
                             Marshal.ReleaseComObject(storage)
                         End Try
+                        ' 複合ファイルは、書き終えてから大きさを確かめる（超えていれば消して失敗にする）
+                        Dim length As Long = New FileInfo(LongPath.ToExtended(target)).Length
+                        If length > budget Then Throw New IOException("中身が大きすぎる: " & entry.Name)
+                        total = length
                     Case Else
                         Throw New COMException("想定していない媒体: " & medium.tymed.ToString(), DV_E_TYMED)
                 End Select
+                Return total
             Catch
                 DeletePartial(target, log)
                 Throw
             Finally
                 ReleaseStgMedium(medium)
             End Try
-        End Sub
+        End Function
 
         ''' <summary>書きかけのファイル path を消す（なければ何もしない）。消せなければログに残す（一時フォルダは、コピーの後と次の起動で消える）。</summary>
         Private Shared Sub DeletePartial(path As String, log As ILog)
@@ -381,10 +412,10 @@ Namespace Platform
         End Function
 
         ''' <summary>
-        ''' IStream を頭から（頭へ戻せなければ今の位置から）終わりまで output へ写す（元のアプリは、書き終えた位置のまま渡すことがある。T12）。limit
+        ''' IStream を頭から（頭へ戻せなければ今の位置から）終わりまで output へ写し、写した大きさを返す（元のアプリは、書き終えた位置のまま渡すことがある。T12）。limit
         ''' バイトを超えれば <see cref="IOException"/>。
         ''' </summary>
-        Private Shared Sub CopyStream(stream As ComTypes.IStream, output As Stream, limit As Long)
+        Private Shared Function CopyStream(stream As ComTypes.IStream, output As Stream, limit As Long) As Long
             Try
                 stream.Seek(0, 0, IntPtr.Zero)
             Catch ex As COMException
@@ -406,7 +437,8 @@ Namespace Platform
             Finally
                 Marshal.FreeCoTaskMem(readPointer)
             End Try
-        End Sub
+            Return total
+        End Function
 
         Private Const STGM_READWRITE As Integer = 2
         Private Const STGM_SHARE_EXCLUSIVE As Integer = &H10
@@ -524,6 +556,36 @@ Namespace Platform
         Private Shared Function ClipboardFormat(name As String) As Short
             Dim id As Integer = DataFormats.GetFormat(name).Id
             Return If(id > Short.MaxValue, CShort(id - 65536), CShort(id))
+        End Function
+
+        ''' <summary>HGLOBAL の先頭から count バイトを、ロックしたまま少しずつ output へ書く（読めなければ <see cref="IOException"/>）。</summary>
+        Private Shared Sub WriteHGlobal(handle As IntPtr, count As Long, output As Stream)
+            If count <= 0 Then Return
+            Dim pointer As IntPtr = GlobalLock(handle)
+            If pointer = IntPtr.Zero Then Throw New IOException("渡された中身を読めない（GlobalLock）")
+            Try
+                Dim buffer(81919) As Byte
+                Dim offset As Long = 0
+                While offset < count
+                    Dim chunk As Integer = CInt(Math.Min(buffer.Length, count - offset))
+                    Marshal.Copy(New IntPtr(pointer.ToInt64() + offset), buffer, 0, chunk)
+                    output.Write(buffer, 0, chunk)
+                    offset += chunk
+                End While
+            Finally
+                GlobalUnlock(handle)
+            End Try
+        End Sub
+
+        ''' <summary>folder（書き出す先。できていなければ、上の存在するフォルダ）のあるドライブの空き（求められなければ Nothing）。</summary>
+        Private Shared Function FreeSpaceOf(folder As String) As Long?
+            Try
+                Dim root As String = Path.GetPathRoot(folder)
+                If String.IsNullOrEmpty(root) OrElse root.StartsWith("\\", StringComparison.Ordinal) Then Return Nothing
+                Return New DriveInfo(root).AvailableFreeSpace
+            Catch ex As Exception When TypeOf ex Is IOException OrElse TypeOf ex Is ArgumentException OrElse TypeOf ex Is UnauthorizedAccessException
+                Return Nothing
+            End Try
         End Function
 
         ''' <summary>HGLOBAL の中身（大きさ 0 なら空）。大きすぎる・読めなければ <see cref="IOException"/>。</summary>
