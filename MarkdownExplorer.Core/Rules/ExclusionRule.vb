@@ -119,6 +119,7 @@ Namespace Rules
                 If close <= 1 OrElse hasWildcard OrElse text.IndexOf(":"c) >= 0 Then Return RuleTargetKind.Invalid
                 Dim afterClose As Integer = close + 1
                 If afterClose < text.Length AndAlso text(afterClose) <> "\"c AndAlso text(afterClose) <> "/"c Then Return RuleTargetKind.Invalid
+                If HasBadSegment(text, afterClose, True) Then Return RuleTargetKind.Invalid
                 Return RuleTargetKind.EnvironmentPath
             End If
             Dim isDrivePath As Boolean = text.Length >= 3 AndAlso IsAsciiLetter(text(0)) AndAlso text(1) = ":"c AndAlso (text(2) = "\"c OrElse text(2) = "/"c)
@@ -126,10 +127,29 @@ Namespace Rules
             If isDrivePath OrElse isUncPath Then
                 Dim firstColumn As Integer = If(isDrivePath, 2, 0)
                 If hasWildcard OrElse text.IndexOf(":"c, firstColumn) >= 0 Then Return RuleTargetKind.Invalid
+                ' 空の階層（D:\work\\tmp）と「.」「..」は、パスの比べ方では一致しない効かないルールになるので、ルートの検証と同じく受け付けない（B-IX-09）
+                If HasBadSegment(text, If(isDrivePath, 3, 2), False) Then Return RuleTargetKind.Invalid
                 Return RuleTargetKind.Path
             End If
             If text.IndexOfAny({"\"c, "/"c, ":"c}) >= 0 Then Return RuleTargetKind.Invalid
             Return If(hasWildcard, RuleTargetKind.Wildcard, RuleTargetKind.Name)
+        End Function
+
+        ''' <summary>text の start 以降の階層に、空のもの（末尾の区切りは除く）・「.」・「..」があるか（startsAtSeparator: start が区切りの位置）。</summary>
+        Private Shared Function HasBadSegment(text As String, start As Integer, startsAtSeparator As Boolean) As Boolean
+            If start >= text.Length Then Return False
+            Dim segments As String() = text.Substring(start).Split({"\"c, "/"c})
+            For i As Integer = 0 To segments.Length - 1
+                Dim segment As String = segments(i)
+                If segment.Length = 0 Then
+                    If i = segments.Length - 1 Then Continue For
+                    ' 環境変数入りのパスは、閉じた「%」の直後の区切りの手前が空になる（%VAR%\x）。それは階層ではない
+                    If i = 0 AndAlso startsAtSeparator Then Continue For
+                    Return True
+                End If
+                If segment = "." OrElse segment = ".." Then Return True
+            Next
+            Return False
         End Function
 
         Private Shared Function IsAsciiLetter(c As Char) As Boolean

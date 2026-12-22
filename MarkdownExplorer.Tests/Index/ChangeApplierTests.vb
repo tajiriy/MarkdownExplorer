@@ -133,6 +133,7 @@ Public Class ChangeApplierTests
                 Dim result As ChangeApplyResult = applier.Apply(world.Batcher.ProcessPending())
                 Assert.IsTrue(watch.Elapsed < TimeSpan.FromSeconds(3), "止まった読み取りを待ち続けない: " & watch.Elapsed.ToString())
                 Assert.AreEqual(2, result.Unreadable.Count, "同じボリュームのほかの変更も見送る")
+                Assert.AreEqual(2, result.Stalled.Count, "時間切れで見送った変更は、再スキャンで取り直すために知らせる（B-IX-05）")
                 Assert.IsFalse(reads.Contains("C:\data\new.md"), "止まったボリュームの項目は、このまとまりでは読みに行かない")
                 Assert.IsTrue(world.Find("C:\data\new.md") < 0, "確かめられない項目は足さない")
                 ' 止まった読み取りが返るまでは、次のまとまりでも同じボリュームは読みに行かない
@@ -146,6 +147,7 @@ Public Class ChangeApplierTests
                 world.Watcher.RaiseCreated("C:\data\new.md")
                 Dim recovered As ChangeApplyResult = applier.Apply(world.Batcher.ProcessPending())
                 Assert.AreEqual(0, recovered.Unreadable.Count)
+                Assert.AreEqual(0, recovered.Stalled.Count)
                 Assert.IsTrue(world.Find("C:\data\new.md") >= 0)
             Finally
                 world.Tree.OnGetEntry = Nothing

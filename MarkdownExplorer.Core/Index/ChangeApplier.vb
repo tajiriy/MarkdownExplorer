@@ -49,6 +49,9 @@ Namespace Index
         ''' <summary>実物を確かめられなかった変更（アクセス拒否・切断など。索引は変えていない。記録済み）。</summary>
         Public ReadOnly Property Unreadable As New List(Of PendingChange)()
 
+        ''' <summary>実物の確かめが時間切れ（止まった場所の項目も含む）で、索引を変えずに見送った変更。呼び出し側は、そのルートの再スキャンを予約して取り直す（B-IX-05）。<see cref="Unreadable"/> にも入っている。</summary>
+        Public ReadOnly Property Stalled As New List(Of PendingChange)()
+
     End Class
 
     ''' <summary>
@@ -96,6 +99,8 @@ Namespace Index
             Missing
             Exists
             Unknown
+            ''' <summary>時間切れ（応答がない）で確かめられなかった。</summary>
+            Stalled
         End Enum
 
         Private NotInheritable Class Probe
@@ -144,7 +149,7 @@ Namespace Index
                 Dim pending As Task = Nothing
                 If _stalledReads.TryGetValue(volume, pending) AndAlso Not pending.IsCompleted Then stalled.Add(volume)
                 If stalled.Contains(volume) Then
-                    probes.Add(path, New Probe(ProbeState.Unknown, Nothing))
+                    probes.Add(path, New Probe(ProbeState.Stalled, Nothing))
                     Return
                 End If
             End If
@@ -160,7 +165,7 @@ Namespace Index
                         stalled.Add(volume)
                         _stalledReads(volume) = read
                     End If
-                    probes.Add(path, New Probe(ProbeState.Unknown, Nothing))
+                    probes.Add(path, New Probe(ProbeState.Stalled, Nothing))
                     Return
                 End If
                 probe = New Probe(ProbeState.Exists, read.GetAwaiter().GetResult())
@@ -311,6 +316,12 @@ Namespace Index
                 Next
             End Sub
 
+            ''' <summary>確かめられなかった変更を、索引を変えずに見送る（時間切れなら、再スキャンで取り直す印も付ける）。</summary>
+            Private Sub Defer(change As PendingChange, probe As Probe)
+                _result.Unreadable.Add(change)
+                If probe.State = ProbeState.Stalled Then _result.Stalled.Add(change)
+            End Sub
+
             ''' <summary>
             ''' path の合わせ直しを決める。書き換え（属性・サイズ・更新日時、大文字小文字）はここで当て、消すものと足すものは渡されたリストに入れる。
             ''' </summary>
@@ -321,12 +332,12 @@ Namespace Index
                 Dim item As Integer = _index.FindPath(path)
                 ' ルートそのものは消さない（ないなら未接続として扱う。02 §2.7。M1-54・M1-56）
                 If item >= 0 AndAlso _index.GetParent(item) = -1 Then
-                    If probe.State <> ProbeState.Exists Then _result.Unreadable.Add(change)
+                    If probe.State <> ProbeState.Exists Then Defer(change, probe)
                     Return
                 End If
                 Select Case probe.State
-                    Case ProbeState.Unknown
-                        _result.Unreadable.Add(change)
+                    Case ProbeState.Unknown, ProbeState.Stalled
+                        Defer(change, probe)
                         Return
                     Case ProbeState.Missing
                         If item >= 0 Then deletions.Add(item)

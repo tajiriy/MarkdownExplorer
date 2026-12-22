@@ -84,6 +84,9 @@ Namespace Index
         ''' <summary>新しく入ったフォルダ（配下をスキャンに回した）。</summary>
         Public ReadOnly Property NewFolders As New List(Of FolderToScan)()
 
+        ''' <summary>名前・パスが長すぎるなどで、索引に足せずに飛ばした項目の数（記録する）。</summary>
+        Public Property Skipped As Integer
+
     End Class
 
     ''' <summary>
@@ -241,13 +244,19 @@ Namespace Index
         End Function
 
         Private Sub RaiseStatusChanged()
-            Dim handlers As EventHandler = StatusChangedEvent
+            RaiseToEach(StatusChangedEvent, "索引の状態の知らせを受けた側が失敗した")
+        End Sub
+
+        ''' <summary>
+        ''' 知らせを、受け手ごとに例外を分けて起こす（1 つの受け手の失敗で、後ろの受け手に届かなくならないように。記録して続ける。B-IX-10）。
+        ''' </summary>
+        Private Sub RaiseToEach(handlers As EventHandler, failureMessage As String)
             If handlers Is Nothing Then Return
             For Each handler As EventHandler In handlers.GetInvocationList()
                 Try
                     handler(Me, EventArgs.Empty)
                 Catch ex As Exception
-                    _log.Write(LogLevel.Error, "索引の状態の知らせを受けた側が失敗した", ex)
+                    _log.Write(LogLevel.Error, failureMessage, ex)
                 End Try
             Next
         End Sub
@@ -737,14 +746,14 @@ Namespace Index
 
             ' 1. スナップショットを読み込んで、すぐに検索できるようにする
             Dim watch As Diagnostics.Stopwatch = Diagnostics.Stopwatch.StartNew()
-            Dim loaded As SnapshotLoadResult = IndexSnapshot.Read(_options.SnapshotPath, normalizer)
+            Dim loaded As SnapshotLoadResult = IndexSnapshot.ReadWithRecovery(_options.SnapshotPath, normalizer)
             SyncLock _gate
                 _snapshotStatus = loaded.Status
             End SyncLock
             Select Case loaded.Status
                 Case SnapshotLoadStatus.Loaded
-                    _log.Write(LogLevel.Info, String.Format(Globalization.CultureInfo.InvariantCulture, "索引のスナップショットを読んだ: {0} 件、{1:F0} ms",
-                                                            loaded.Index.Count, watch.Elapsed.TotalMilliseconds))
+                    _log.Write(LogLevel.Info, String.Format(Globalization.CultureInfo.InvariantCulture, "索引のスナップショットを読んだ{2}: {0} 件、{1:F0} ms",
+                                                            loaded.Index.Count, watch.Elapsed.TotalMilliseconds, If(loaded.FromBackup, "（本体は読めなかったので、前の世代から）", "")))
                 Case SnapshotLoadStatus.NotFound
                     _log.Write(LogLevel.Info, "索引のスナップショットがないので、空の索引から作る: " & _options.SnapshotPath)
                 Case SnapshotLoadStatus.Discarded
@@ -756,7 +765,8 @@ Namespace Index
             Dim store As New IndexStore(index, _log)
             ' 読み込んだスナップショットのままなら、保存しなくてよい（読めなかった・なかったときは、変わったものとして扱う）
             If loaded.Status = SnapshotLoadStatus.Loaded Then
-                Interlocked.Exchange(_savedVersion, store.Version)
+                ' 前の世代から読んだなら、本体は読めないままなので、変わったものとして扱う（次の保存で書き直す）
+                Interlocked.Exchange(_savedVersion, If(loaded.FromBackup, -1L, store.Version))
                 ' 読み込みで作り直した一時的な配列の分を返す。検索できるようにする前に行う（起動後の検索の空打ちや最初の検索と重ならないように。04 §4.1）
                 CompactHeap("スナップショットの読み込みの後")
             End If
@@ -1050,27 +1060,15 @@ Namespace Index
         End Sub
 
         Private Sub RaiseRootsConfigured()
-            Try
-                RaiseEvent RootsConfigured(Me, EventArgs.Empty)
-            Catch ex As Exception
-                _log.Write(LogLevel.Error, "ルートを決めた知らせを受けた側が失敗した", ex)
-            End Try
+            RaiseToEach(RootsConfiguredEvent, "ルートを決めた知らせを受けた側が失敗した")
         End Sub
 
         Private Sub RaiseRootConnectionChanged()
-            Try
-                RaiseEvent RootConnectionChanged(Me, EventArgs.Empty)
-            Catch ex As Exception
-                _log.Write(LogLevel.Error, "ルートの接続の状態の知らせを受けた側が失敗した", ex)
-            End Try
+            RaiseToEach(RootConnectionChangedEvent, "ルートの接続の状態の知らせを受けた側が失敗した")
         End Sub
 
         Private Sub RaiseConfigurationChanged()
-            Try
-                RaiseEvent ConfigurationChanged(Me, EventArgs.Empty)
-            Catch ex As Exception
-                _log.Write(LogLevel.Error, "索引の設定の差し替えの知らせを受けた側が失敗した", ex)
-            End Try
+            RaiseToEach(ConfigurationChangedEvent, "索引の設定の差し替えの知らせを受けた側が失敗した")
         End Sub
 
         ''' <summary>設定から外した・無効にしたルートの項目を消す（ルートのエントリを、配下ごと）。</summary>
@@ -1145,6 +1143,8 @@ Namespace Index
             Next
             ' アプリ内のファイル操作の取りこぼし（キューのあふれ・反映の失敗）は、監視を作り直さず、そのルートを再スキャンして取り直す（監視しない
             ' ルートでも。監視の再スキャンの予約は、監視しているルートでしか取り出されないため。M3-18）
+            ' 実物の確かめが時間切れで、索引を変えずに見送った変更は、そのルートを再スキャンして取り直す（B-IX-05。つながっていれば）
+            If result.Stalled.Count > 0 Then QueueRescans(result.Stalled.Select(Function(change) change.Root).Distinct().ToList(), ignoreBackoff:=False)
             Dim operationErrors As List(Of PendingChange) = result.Errors.Where(Function(change) ChangeBatcher.IsOperationSource(change.Source)).ToList()
             If operationErrors.Count > 0 Then
                 _log.Write(LogLevel.Info, "アプリ内のファイル操作の反映で取りこぼしがあったので、再スキャンする: " &
@@ -1451,10 +1451,7 @@ Namespace Index
             ' 読み込むだけにしている間も上書きしない（ルートの情報をまだ持っていない。M2-57）
             If Volatile.Read(_rootsWaiting) <> 0 Then Return False
             SyncLock _saveGate
-                Dim roots As List(Of SnapshotRoot)
-                SyncLock _gate
-                    roots = _snapshotRoots.Values.ToList()
-                End SyncLock
+                Dim roots As List(Of SnapshotRoot) = Nothing
                 Dim watch As Diagnostics.Stopwatch = Diagnostics.Stopwatch.StartNew()
                 Dim version As Long
                 Dim locked As TimeSpan
@@ -1463,6 +1460,11 @@ Namespace Index
                         Function(index)
                             ' 版は書き込みのロックの中で進むので、読み取りのロックの中で取れば、書く中身と一致する
                             version = store.Version
+                            ' ルートの情報も、読み取りのロックの中で写す（外で写すと、ロックを待つ間に更新されて、索引の中身と食い違ったスナップショットができる。
+                            ' 食い違うと、次の起動で全体を捨てることになる。B-IX-08）。_gate の中では索引に触れないので、この順で取ってよい
+                            SyncLock _gate
+                                roots = _snapshotRoots.Values.ToList()
+                            End SyncLock
                             IndexSnapshot.WriteTemporary(index, roots, _options.SnapshotPath, _clock.Invoke())
                             Return True
                         End Function)
@@ -1507,11 +1509,7 @@ Namespace Index
         End Sub
 
         Private Sub RaiseLoaded()
-            Try
-                RaiseEvent Loaded(Me, EventArgs.Empty)
-            Catch ex As Exception
-                _log.Write(LogLevel.Error, "索引の読み込みの知らせを受けた側が失敗した", ex)
-            End Try
+            RaiseToEach(LoadedEvent, "索引の読み込みの知らせを受けた側が失敗した")
         End Sub
 
         ''' <summary>

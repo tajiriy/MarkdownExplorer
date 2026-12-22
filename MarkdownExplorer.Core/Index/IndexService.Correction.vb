@@ -278,20 +278,28 @@ Namespace Index
                     End If
                     _correcting.Add(normalized, False)
                 End SyncLock
+                Dim finished As Boolean = False
                 Try
                     Do
                         If monitor.StateOf(root) <> RootConnectionState.Connected Then Return result
                         CorrectOnce(store, layout, rules, root, rootFolder, rootId, normalized, result)
-                        ' 走っている間に、もう一度頼まれていたら繰り返す
+                        ' 走っている間に、もう一度頼まれていたら繰り返す。頼みの確認と、走っている印の取り除きは同じロックの中で行う
+                        ' （間に別の頼みが入ると、「もう一度」の頼みが取りこぼされる。B-IX-07）
                         SyncLock _gate
-                            If Not _correcting(normalized) Then Exit Do
+                            If Not _correcting(normalized) Then
+                                _correcting.Remove(normalized)
+                                finished = True
+                                Exit Do
+                            End If
                             _correcting(normalized) = False
                         End SyncLock
                     Loop
                 Finally
-                    SyncLock _gate
-                        _correcting.Remove(normalized)
-                    End SyncLock
+                    If Not finished Then
+                        SyncLock _gate
+                            _correcting.Remove(normalized)
+                        End SyncLock
+                    End If
                 End Try
             Catch ex As OperationCanceledException
                 ' 終了中
@@ -323,6 +331,7 @@ Namespace Index
             Finally
                 journal.EndSession()
             End Try
+            If pass.Skipped > 0 Then _log.Write(LogLevel.Info, String.Format(Globalization.CultureInfo.InvariantCulture, "名前・パスが長すぎるなどで、索引に足せなかった項目が {0} 件ある: {1}", pass.Skipped, folder))
             For Each newFolder As FolderToScan In pass.NewFolders
                 Dim target As FolderToScan = newFolder
                 Enqueue(New WorkItem(Sub() ScanFolder(target)))

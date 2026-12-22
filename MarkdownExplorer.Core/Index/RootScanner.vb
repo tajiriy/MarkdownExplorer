@@ -208,9 +208,13 @@ Namespace Index
             Dim rescan As Boolean = mode <> ScanMode.Initial
             If mode = ScanMode.Folder OrElse mode = ScanMode.FolderRescan Then
                 ' フォルダが索引になければ（消えた・まだ足していない）、何もしない。ルートの番号はフォルダのエントリのもの
-                Dim folderEntry As Integer = store.Read(Function(index) FindUnderRoot(index, rootFolder, startFolder))
-                If folderEntry < 0 Then Return New RootScanResult(False, New DirectoryNotFoundException("フォルダが索引にありません: " & startFolder), 0, 0, 0, 0, 0, Nothing, DateTime.UtcNow - started)
-                rootId = store.Read(Function(index) index.GetRootId(folderEntry))
+                ' 項目の番号は詰め直しで変わるので、1 回の読み取りの中でルートの番号まで引く（読み取りをまたいで持ち越さない。B-IX-06）
+                Dim folderRootId As Integer = store.Read(Function(index)
+                                                              Dim folderEntry As Integer = FindUnderRoot(index, rootFolder, startFolder)
+                                                              Return If(folderEntry < 0, -1, CInt(index.GetRootId(folderEntry)))
+                                                          End Function)
+                If folderRootId < 0 Then Return New RootScanResult(False, New DirectoryNotFoundException("フォルダが索引にありません: " & startFolder), 0, 0, 0, 0, 0, Nothing, DateTime.UtcNow - started)
+                rootId = CUShort(folderRootId)
             Else
                 startFolder = rootFolder
                 startPolicy = root.TopPolicy()

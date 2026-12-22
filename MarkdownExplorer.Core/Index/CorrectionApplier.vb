@@ -76,7 +76,8 @@ Namespace Index
                     End If
                     index.Add(parent, entry.Name, flags, rootId, entry.Size, time)
                 Catch ex As ArgumentException
-                    ' 名前・パスが長すぎるなど（スキャンと同じく飛ばす）
+                    ' 名前・パスが長すぎるなど（スキャンと同じく飛ばす。数は呼び出し側が記録する。B-IX-10）
+                    result.Skipped += 1
                     Continue For
                 End Try
                 result.Added += 1
