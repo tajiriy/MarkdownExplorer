@@ -117,13 +117,6 @@
         ''' <summary>パスに使えない文字（区切り・ドライブの「:」は別に判定する）。</summary>
         Private Shared ReadOnly InvalidPathChars As Char() = {"<"c, ">"c, """"c, "|"c, "?"c, "*"c, "/"c}
 
-        ''' <summary>予約されたデバイス名（拡張子が付いていても、Win32 はデバイスとして開く。上付きの数字〔¹²³〕のものを含む）。</summary>
-        Private Shared ReadOnly DeviceNames As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase) From {
-            "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$",
-            "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
-            "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
-            "COM" & ChrW(&HB9), "COM" & ChrW(&HB2), "COM" & ChrW(&HB3), "LPT" & ChrW(&HB9), "LPT" & ChrW(&HB2), "LPT" & ChrW(&HB3)}
-
         ''' <summary>
         ''' 受け付けるパスの形か。ドライブの絶対パス（<c>X:\…</c>）と UNC（<c>\\server\share\…</c>）だけ。次は受け付けない（技術検証 T1）:
         ''' デバイスの形（<c>\\?\…</c>・<c>\\.\…</c>。<c>\\?\GLOBALROOT\Device\Mup\…</c> は共有の判定をすり抜けて外部へ接続できる）、
@@ -325,9 +318,8 @@
 
         ''' <summary>デバイス名か（拡張子・末尾の空白を除いた名前で比べる。<c>nul.png</c> もデバイス）。</summary>
         Private Shared Function IsDeviceName(segment As String) As Boolean
-            Dim dot As Integer = segment.IndexOf("."c)
-            Dim baseName As String = If(dot >= 0, segment.Substring(0, dot), segment).TrimEnd(" "c)
-            Return DeviceNames.Contains(baseName)
+            ' 一覧は FileNameRules に 1 つだけ置く（B-ZP-07）
+            Return FileSystem.FileNameRules.IsReservedName(segment)
         End Function
 
         ''' <summary>

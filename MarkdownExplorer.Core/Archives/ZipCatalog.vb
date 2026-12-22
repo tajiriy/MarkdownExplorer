@@ -32,6 +32,13 @@ Namespace Archives
         ''' <summary>読む中央ディレクトリの大きさの上限（バイト）。</summary>
         Friend Const MaxCentralDirectorySize As Long = 256L * 1024 * 1024
 
+        ''' <summary>一覧に出す中のパスの長さの上限（文字）。</summary>
+        Friend Const MaxInnerPathLength As Integer = 32000
+        ''' <summary>一覧に出す中のパスの深さの上限（要素の数）。</summary>
+        Friend Const MaxDepth As Integer = 256
+        ''' <summary>一覧の木の節（フォルダ・ファイル）の数の上限。超える項目は一覧に出さない。</summary>
+        Friend Const MaxNodes As Integer = 4000000
+
         Private ReadOnly _root As Node
 
         Private Sub New(entries As IReadOnlyList(Of ZipEntryInfo), length As Long, centralDirectoryOffset As Long, centralDirectorySize As Long,
@@ -148,7 +155,12 @@ Namespace Archives
             Dim position As Integer = 0
             Dim utf8 As New UTF8Encoding(False, False)
             Dim offsets As New HashSet(Of Long)()
-            For index As Integer = 0 To CInt(totalEntries) - 1
+            ' 件数の欄（16 ビット）より多く書かれた zip（65,536 個以上を zip64 なしで書いたもの・細工したもの）は、中央ディレクトリの終わりまで読む。
+            ' 件数の分だけ読んで止めると、一覧と展開が黙って欠け、中を変えると残りの項目が消える（B-ZP-01）。zip64 の件数は信じるので、余りがあれば断る
+            Dim index As Integer = 0
+            Do While index < totalEntries OrElse (position <= central.Length - 4 AndAlso UInt32At(central, position) = CentralSignature)
+                If index >= totalEntries AndAlso isZip64 Then Throw New InvalidDataException("zip として読めません（目録の件数より多く項目があります）。")
+                If index >= MaxEntries Then Throw New InvalidDataException("zip の項目が多すぎます。")
                 If position > central.Length - CentralFixedSize OrElse UInt32At(central, position) <> CentralSignature Then Throw New InvalidDataException("zip として読めません（目録の項目が壊れています）。")
                 Dim flags As Integer = UInt16At(central, position + 8)
                 Dim method As Integer = UInt16At(central, position + 10)
@@ -175,6 +187,7 @@ Namespace Archives
                 If localOffset < 0 OrElse localOffset > centralOffset - LocalFixedSize OrElse compressedSize < 0 OrElse compressedSize > centralOffset - localOffset OrElse uncompressedSize < 0 Then
                     Throw New InvalidDataException("zip として読めません（項目の位置が違います）。")
                 End If
+                If Not IsPlausibleSize(method, compressedSize, uncompressedSize) Then Throw New InvalidDataException("zip として読めません（項目の大きさがあり得ない値です）。")
                 ' 2 つの項目が同じデータを指す zip（重なった項目による zip 爆弾）は読まない
                 If Not offsets.Add(localOffset) Then Throw New InvalidDataException("zip として読めません（同じ位置を指す項目があります）。")
 
@@ -186,7 +199,8 @@ Namespace Archives
                 entries.Add(New ZipEntryInfo(index, rawName, name, flags, method, crc, compressedSize, uncompressedSize, localOffset,
                                              DosToDateTime(dosTime, dosDate), externalAttributes, record, usesZip64))
                 position += recordLength
-            Next
+                index += 1
+            Loop
             Return New ZipCatalog(entries, length, centralOffset, centralSize, comment, isZip64, ComputeFingerprint(central, endRecords, tail, fingerprintStart))
         End Function
 
@@ -301,12 +315,31 @@ Namespace Archives
             Return result
         End Function
 
-        ''' <summary>中のパスが一覧に出せる形か（zip の外へ出るパスでなく、要素に Windows で使えない文字がない）。</summary>
+        ''' <summary>展開後の大きさの上限（Deflate・Stored 以外の方式。合計があふれないための歯止め。1 TiB）。</summary>
+        Private Const MaxUncompressedSize As Long = 1L << 40
+
+        ''' <summary>
+        ''' 圧縮後の大きさと展開後の大きさの組があり得るか。Deflate は圧縮後の約 1032 倍までしか伸びない（巨大な値の欄で、合計の計算があふれるのを防ぐ。B-ZP-06）。
+        ''' Stored は同じ大きさ。ほかの方式は、方式ごとの比を知らないので 1 TiB までにとどめる。
+        ''' </summary>
+        Friend Shared Function IsPlausibleSize(method As Integer, compressedSize As Long, uncompressedSize As Long) As Boolean
+            If uncompressedSize > MaxUncompressedSize Then Return False
+            If method = 8 Then Return uncompressedSize <= compressedSize * 1032L + 1024L
+            If method = 0 Then Return uncompressedSize <= compressedSize
+            Return True
+        End Function
+
+        ''' <summary>中のパスが一覧に出せる形か（zip の外へ出るパスでなく、要素に Windows で使えない文字がなく、長すぎず深すぎない）。</summary>
         Friend Shared Function IsListable(rawName As String) As Boolean
             Dim text As String = rawName.Replace("\"c, "/"c)
+            ' 深い階層・長い名前を並べた zip で、中を見るだけで大量のメモリを使うのを防ぐ（S-30）
+            If text.Length > MaxInnerPathLength Then Return False
             If text.StartsWith("/", StringComparison.Ordinal) Then Return False
             If text.Length >= 2 AndAlso text(1) = ":"c Then Return False
-            For Each segment As String In text.Split("/"c)
+            Dim parts As String() = text.Split("/"c)
+            If parts.Length > MaxDepth Then Return False
+            For Each segment As String In parts
+                If segment.Length > FileNameRules.MaxLength Then Return False
                 If segment.Length = 0 OrElse segment = "." Then Continue For
                 If segment = ".." Then Return False
                 If FileNameRules.Check(segment) = FileNameProblem.InvalidCharacters Then Return False
@@ -330,6 +363,7 @@ Namespace Archives
         Private Shared Function BuildTree(entries As IReadOnlyList(Of ZipEntryInfo), ByRef unlisted As Integer) As Node
             Dim root As New Node("", True)
             unlisted = 0
+            Dim nodeCount As Integer = 0
             For Each entry As ZipEntryInfo In entries
                 Dim path As String = entry.InnerPath
                 If path.Length = 0 Then Continue For
@@ -338,6 +372,11 @@ Namespace Archives
                     Continue For
                 End If
                 Dim segments As String() = path.Split("/"c)
+                If nodeCount + segments.Length > MaxNodes Then
+                    unlisted += 1
+                    Continue For
+                End If
+                nodeCount += segments.Length
                 Dim parent As Node = root
                 Dim ancestors As New List(Of Node)()
                 Dim blocked As Boolean = False
