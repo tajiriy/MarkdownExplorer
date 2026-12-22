@@ -166,8 +166,14 @@ Friend NotInheritable Class WebViewGuard
         If IsAllowedNavigation(e.Uri) OrElse (ViewNavigationAllowed IsNot Nothing AndAlso ViewNavigationAllowed(e.Uri)) Then Return
         e.Cancel = True
         AppServices.Log.Write(LogLevel.Info, _name & ": 想定外の遷移を取り消した" & If(e.IsUserInitiated, "（利用者の操作。リンクの規則に回す）", "") & ": " & Shorten(e.Uri))
-        If e.IsUserInitiated Then PostLink(e.Uri)
+        ' アプリの仮想ホストの URL（資産の別の URL など）は、リンクの規則に回しても開かない種類なので、記録だけにする（M4-284 のレビュー）
+        If e.IsUserInitiated AndAlso Not IsAppHostUri(e.Uri) Then PostLink(e.Uri)
     End Sub
+
+    ''' <summary>アプリの仮想ホスト（<c>app.mdexplorer.example</c>）の URL か。</summary>
+    Private Shared Function IsAppHostUri(uri As String) As Boolean
+        Return Not String.IsNullOrEmpty(uri) AndAlso uri.StartsWith(VirtualHosts.AppOrigin, StringComparison.OrdinalIgnoreCase)
+    End Function
 
     ''' <summary>
     ''' 読み込みの失敗を記録する（アプリの資産がない・壊れているときの手がかり）。守りが取り消した遷移（取り消しは OnNavigationStarting で記録済み）は
