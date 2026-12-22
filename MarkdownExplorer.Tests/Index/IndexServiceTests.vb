@@ -1244,6 +1244,24 @@ Public Class IndexServiceTests
         End Using
     End Sub
 
+    ''' <summary>保存は、中身が変わったときだけ。変わらなかったまとまりでは、保存し直さない（B-IX-11）。</summary>
+    <TestMethod>
+    Public Sub SavesSnapshotOnlyWhenContentChanged()
+        Using fixture As New Fixture()
+            Dim service As IndexService = fixture.Restart()
+            service.SaveSnapshot()
+            Assert.IsFalse(service.HasUnsavedChanges)
+            Dim store As IndexStore = service.Store
+            Dim entry As Integer = store.Read(Function(index) index.FindPath("C:\data\a.md"))
+            store.Submit(Sub(index) index.Update(entry, index.GetFlags(entry), index.GetSize(entry), index.GetLastWriteTime(entry))).Wait()
+            Assert.IsFalse(service.HasUnsavedChanges, "変わらなかったまとまりでは書かない")
+            store.Submit(Sub(index) index.Update(entry, index.GetFlags(entry), index.GetSize(entry) + 1, index.GetLastWriteTime(entry))).Wait()
+            Assert.IsTrue(service.HasUnsavedChanges)
+            Assert.IsTrue(service.SaveSnapshotIfChanged())
+            Assert.IsFalse(service.SaveSnapshotIfChanged())
+        End Using
+    End Sub
+
     ''' <summary>
     ''' つながっているルートを、未接続にしない（B-IX-04）: 監視を作れないだけなら監視なしで続け、ルートの列挙がアクセス拒否なら、失敗として扱う。
     ''' </summary>

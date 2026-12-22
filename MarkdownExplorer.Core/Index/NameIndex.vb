@@ -158,6 +158,17 @@ Namespace Index
         End Property
 
         Private _structureVersion As Integer
+        Private _contentVersion As Long
+
+        ''' <summary>
+        ''' 項目の中身（足す・消す・書き換える・名前を変える）が変わった回数。詰め直しや、変わらなかった書き換え（同じ値の更新・すでに削除済みの削除）では進めない。
+        ''' スナップショットを書き直すかの判定に使う（保存は、中身が変わったときだけ。B-IX-11）。書き込みのスレッドが進める。
+        ''' </summary>
+        Public ReadOnly Property ContentVersion As Long
+            Get
+                Return _contentVersion
+            End Get
+        End Property
 
         ''' <summary>
         ''' 木の形の版を進める（変える操作の最初に呼ぶ。失敗して何も変わらなくても進める〔求め直すだけで、安全側〕。上限まで行ったら折り返す）。
@@ -212,6 +223,7 @@ Namespace Index
             _count += 1
             InsertIntoLookup(index)
             If parent = -1 Then _roots.Add(index)
+            _contentVersion += 1
             Return index
         End Function
 
@@ -255,6 +267,7 @@ Namespace Index
             _flags(index) = flags
             _size(index) = size
             _lastWriteTime(index) = lastWriteTime
+            _contentVersion += 1
             Return True
         End Function
 
@@ -303,6 +316,7 @@ Namespace Index
                 Next
             End If
             _deletedCount += deleted
+            If deleted > 0 Then _contentVersion += 1
             Return deleted
         End Function
 
@@ -696,6 +710,7 @@ Namespace Index
                 _normalizedNames.Overwrite(_normOffset(index), normalized)
                 If (_flags(index) And EntryFlags.Directory) <> 0 Then RebuildFolderPaths()
             End If
+            _contentVersion += 1
             Return True
         End Function
 
@@ -762,6 +777,7 @@ Namespace Index
             InsertIntoLookup(index)
             _staleSlots += 1
             _staleNames += 1
+            _contentVersion += 1
             Return True
         End Function
 

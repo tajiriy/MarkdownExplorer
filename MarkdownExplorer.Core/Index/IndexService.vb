@@ -148,6 +148,9 @@ Namespace Index
         ' 保存は 1 本ずつ（定期の保存と終了時の保存が、同じ一時ファイルを書かないように）。前に保存した索引の版（-1 はまだ）
         Private ReadOnly _saveGate As New Object()
         Private _savedVersion As Long = -1
+        ' スナップショットに書くルートの情報（最終スキャン日時・設定のハッシュ・件数）を更新した回数と、保存した時点の回数
+        Private _rootsRevision As Long
+        Private _savedRootsRevision As Long
         ' 更新を止めている間に読み込んだスナップショットのルートの情報と状態（止めた状態を外すときに使う。M1-100）
         Private _heldRoots As IReadOnlyList(Of SnapshotRoot)
         Private _heldStatus As SnapshotLoadStatus
@@ -427,7 +430,7 @@ Namespace Index
                     roots.Add(Tuple.Create(key, id, snapshot, If(_skippedFolders.TryGetValue(key, skipped), skipped, CType(Nothing, Integer?)), root.Watch))
                 Next
             End SyncLock
-            Dim counts As Dictionary(Of UShort, Integer()) = If(store Is Nothing, New Dictionary(Of UShort, Integer())(), store.Read(Function(index) IndexStatistics.CountByRoot(index)))
+            Dim counts As Dictionary(Of UShort, Integer()) = If(store Is Nothing, New Dictionary(Of UShort, Integer())(), store.ReadLong(Function(index) IndexStatistics.CountByRoot(index)))
             For Each item As Tuple(Of String, UShort?, SnapshotRoot, Integer?, Boolean) In roots
                 Dim pair As Integer() = Nothing
                 If Not item.Item2.HasValue OrElse Not counts.TryGetValue(item.Item2.Value, pair) Then pair = New Integer(1) {}
@@ -448,7 +451,7 @@ Namespace Index
         Public Function GetTopFolders(count As Integer) As List(Of FolderWeight)
             Dim store As IndexStore = Me.Store
             If store Is Nothing Then Return New List(Of FolderWeight)()
-            Return store.Read(Function(index) IndexStatistics.TopFolders(index, count))
+            Return store.ReadLong(Function(index) IndexStatistics.TopFolders(index, count))
         End Function
 
         ''' <summary>読み込んだスナップショットの状態（読み込むまでは Nothing）。</summary>
@@ -766,7 +769,7 @@ Namespace Index
             ' 読み込んだスナップショットのままなら、保存しなくてよい（読めなかった・なかったときは、変わったものとして扱う）
             If loaded.Status = SnapshotLoadStatus.Loaded Then
                 ' 前の世代から読んだなら、本体は読めないままなので、変わったものとして扱う（次の保存で書き直す）
-                Interlocked.Exchange(_savedVersion, If(loaded.FromBackup, -1L, store.Version))
+                Interlocked.Exchange(_savedVersion, If(loaded.FromBackup, -1L, store.ContentVersion))
                 ' 読み込みで作り直した一時的な配列の分を返す。検索できるようにする前に行う（起動後の検索の空打ちや最初の検索と重ならないように。04 §4.1）
                 CompactHeap("スナップショットの読み込みの後")
             End If
@@ -1344,7 +1347,7 @@ Namespace Index
             _scheduler.MarkScanned(root)
             _monitor.MarkConnected(root)
             Dim rootId As UShort = outcome.Job.RootId
-            Dim count As Integer = Store.Read(Function(index) CountEntries(index, rootId))
+            Dim count As Integer = Store.ReadLong(Function(index) CountEntries(index, rootId))
             SyncLock _gate
                 _failedAt.Remove(key)
                 ' 外したルートの結果は書かない。書く設定のハッシュは、スキャンを始めたときのもの
@@ -1353,6 +1356,7 @@ Namespace Index
                 Dim hash As String = Nothing
                 If Not startHashes.TryGetValue(key, hash) Then hash = String.Empty
                 _snapshotRoots(key) = New SnapshotRoot(rootId, key, hash, _scheduler.LastScan(root).Value, scan.Duration, count)
+                Interlocked.Increment(_rootsRevision)
             End SyncLock
             _log.Write(LogLevel.Info, String.Format(Globalization.CultureInfo.InvariantCulture, "スキャンを終えた: {0}（{1} 件、追加 {2}・更新 {3}・削除 {4}、{5:F1} 秒）",
                                                     key, count, scan.EntryCount, scan.UpdatedCount, scan.RemovedCount, scan.Duration.TotalSeconds))
@@ -1432,7 +1436,8 @@ Namespace Index
         Public ReadOnly Property HasUnsavedChanges As Boolean
             Get
                 Dim store As IndexStore = Me.Store
-                Return store IsNot Nothing AndAlso store.Version <> Interlocked.Read(_savedVersion)
+                ' 中身が変わったときと、ルートの情報（最終スキャン日時・設定のハッシュ）が変わったときだけ書く。変わらなかったまとまり（差分のない再スキャンなど）では書かない（B-IX-11）
+                Return store IsNot Nothing AndAlso (store.ContentVersion <> Interlocked.Read(_savedVersion) OrElse Interlocked.Read(_rootsRevision) <> Interlocked.Read(_savedRootsRevision))
             End Get
         End Property
 
@@ -1454,12 +1459,14 @@ Namespace Index
                 Dim roots As List(Of SnapshotRoot) = Nothing
                 Dim watch As Diagnostics.Stopwatch = Diagnostics.Stopwatch.StartNew()
                 Dim version As Long
+                Dim rootsRevision As Long
                 Dim locked As TimeSpan
                 Try
-                    store.Read(
+                    store.ReadLong(
                         Function(index)
                             ' 版は書き込みのロックの中で進むので、読み取りのロックの中で取れば、書く中身と一致する
-                            version = store.Version
+                            version = store.ContentVersion
+                            rootsRevision = Interlocked.Read(_rootsRevision)
                             ' ルートの情報も、読み取りのロックの中で写す（外で写すと、ロックを待つ間に更新されて、索引の中身と食い違ったスナップショットができる。
                             ' 食い違うと、次の起動で全体を捨てることになる。B-IX-08）。_gate の中では索引に触れないので、この順で取ってよい
                             SyncLock _gate
@@ -1475,6 +1482,7 @@ Namespace Index
                     Return False
                 End Try
                 Interlocked.Exchange(_savedVersion, version)
+                Interlocked.Exchange(_savedRootsRevision, rootsRevision)
                 _log.Write(LogLevel.Info, String.Format(Globalization.CultureInfo.InvariantCulture, "索引のスナップショットを書いた: {0}（全体 {1:F0} ms、うちロックの中 {2:F0} ms）",
                                                         _options.SnapshotPath, watch.Elapsed.TotalMilliseconds, locked.TotalMilliseconds))
                 Return True
