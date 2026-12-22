@@ -6,11 +6,18 @@ Namespace FileSystem
     ''' <summary>場所の確かめの結果（<see cref="LocationProbe"/>）。</summary>
     Public NotInheritable Class LocationProbeResult
 
-        Public Sub New(status As LocationStatus, entry As FileEntry, Optional timedOut As Boolean = False)
+        Public Sub New(status As LocationStatus, entry As FileEntry, Optional timedOut As Boolean = False, Optional placeUnreachable As Boolean = False)
             Me.Status = status
             Me.Entry = entry
             Me.TimedOut = timedOut
+            Me.PlaceUnreachable = placeUnreachable OrElse (timedOut AndAlso status = LocationStatus.Unavailable)
         End Sub
+
+        ''' <summary>
+        ''' 「未接続」の原因が、場所（ドライブ・共有）そのものに届かないこと（時間切れ・切断・ドライブの準備ができていない・ドライブがない）。共有違反など、その項目だけの失敗では
+        ''' False（同じ場所のほかの項目を、まとめて未接続にしない）。
+        ''' </summary>
+        Public ReadOnly Property PlaceUnreachable As Boolean
 
         Public ReadOnly Property Status As LocationStatus
 
@@ -55,7 +62,9 @@ Namespace FileSystem
 
         Private ReadOnly _places As New ConcurrentDictionary(Of String, PlaceState)(StringComparer.OrdinalIgnoreCase)
 
-        Private Shared ReadOnly UnavailableResult As New LocationProbeResult(LocationStatus.Unavailable, Nothing)
+        Private Shared ReadOnly UnavailableResult As New LocationProbeResult(LocationStatus.Unavailable, Nothing, placeUnreachable:=True)
+        ''' <summary>想定外の失敗（その項目だけの失敗。場所に届かないとは言えない）。</summary>
+        Private Shared ReadOnly FailedResult As New LocationProbeResult(LocationStatus.Unavailable, Nothing)
         Private Shared ReadOnly TimedOutResult As New LocationProbeResult(LocationStatus.Unavailable, Nothing, timedOut:=True)
 
         Private ReadOnly _entries As IFileEntryReader
@@ -203,7 +212,7 @@ Namespace FileSystem
                     own = Await ProbeOnDedicatedThread(path).ConfigureAwait(False)
                 Catch ex As Exception
                     _log.Write(LogLevel.Warning, "場所を確かめる途中で想定外のエラー: " & path, ex)
-                    own = UnavailableResult
+                    own = FailedResult
                 End Try
                 SyncLock state.Gate
                     state.Scout = Nothing
@@ -213,7 +222,7 @@ Namespace FileSystem
             End If
             Dim first As LocationProbeResult = Await scout.ConfigureAwait(False)
             ' 先頭が届かなかった場所は、読まずにまとめて未接続にする
-            If first.Status = LocationStatus.Unavailable Then Return UnavailableResult
+            If first.Status = LocationStatus.Unavailable AndAlso first.PlaceUnreachable Then Return UnavailableResult
             Await state.Slots.WaitAsync().ConfigureAwait(False)
             Try
                 Return Await ProbeOnDedicatedThread(path).ConfigureAwait(False)
@@ -231,11 +240,12 @@ Namespace FileSystem
                     ' 見つからない・切断・アクセス拒否・パスの形が不正など。その失敗から見分ける（パスは読み直さない）
                     failure = ex
                 End Try
-                Return New LocationProbeResult(LocationChecker.Classify(_attributes, path, failure), Nothing)
+                Dim status As LocationStatus = LocationChecker.Classify(_attributes, path, failure)
+                Return New LocationProbeResult(status, Nothing, placeUnreachable:=status = LocationStatus.Unavailable AndAlso LocationChecker.IsPlaceUnreachable(failure))
             Catch ex As Exception
                 ' 想定外。記録して「未接続」にする（ほかの場所の確かめは続ける）
                 _log.Write(LogLevel.Warning, "場所を確かめられなかった: " & path, ex)
-                Return UnavailableResult
+                Return FailedResult
             End Try
         End Function
 

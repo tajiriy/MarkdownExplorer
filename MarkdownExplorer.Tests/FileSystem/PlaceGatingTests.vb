@@ -117,9 +117,11 @@ Public Class PlaceGatingTests
             cache.Record("C:\f" & i.ToString())
         Next
         now = now.AddMinutes(5)
-        cache.Record("C:\fresh")
-        Assert.IsTrue(cache.Count <= 2, "古い記録は捨てる。実際: " & cache.Count.ToString())
-        Assert.IsTrue(cache.IsFresh("C:\fresh"))
+        For i As Integer = 0 To 200
+            cache.Record("C:\fresh" & i.ToString())
+        Next
+        Assert.IsTrue(cache.Count <= 201, "上限を超えたら、古い記録を捨てる。実際: " & cache.Count.ToString())
+        Assert.IsTrue(cache.IsFresh("C:\fresh200"))
     End Sub
 
     <TestMethod>
@@ -134,5 +136,88 @@ Public Class PlaceGatingTests
             Next
         Next
     End Sub
+
+    ''' <summary>共有違反（32）など、その項目だけの失敗は、同じ場所のほかの項目をまとめて未接続にしない。切断（53）は、まとめて未接続にする。</summary>
+    <TestMethod>
+    Public Sub ItemOnlyFailureDoesNotMakeWholePlaceUnavailable()
+        Dim sharing As New FailingReader(32)
+        Dim probe As New LocationProbe(sharing, sharing, Nothing)
+        Dim first As Task(Of LocationProbeResult) = probe.Start("D:\a\first.md")
+        Dim others As List(Of Task(Of LocationProbeResult)) = Enumerable.Range(0, 5).Select(Function(i) probe.Start("D:\a\f" & i.ToString() & ".md")).ToList()
+        Task.WaitAll(others.Cast(Of Task)().Concat({first}).ToArray(), TimeSpan.FromSeconds(10))
+        Assert.IsFalse(first.Result.PlaceUnreachable)
+        Assert.IsTrue(sharing.Reads >= 6, "残りも確かめに行く。実際: " & sharing.Reads.ToString())
+
+        Dim network As New FailingReader(53)
+        Dim probe2 As New LocationProbe(network, network, Nothing)
+        Dim first2 As Task(Of LocationProbeResult) = probe2.Start("\\nas\share\first.md")
+        Dim others2 As List(Of Task(Of LocationProbeResult)) = Enumerable.Range(0, 5).Select(Function(i) probe2.Start("\\nas\share\f" & i.ToString() & ".md")).ToList()
+        Task.WaitAll(others2.Cast(Of Task)().Concat({first2}).ToArray(), TimeSpan.FromSeconds(10))
+        Assert.IsTrue(first2.Result.PlaceUnreachable)
+        Assert.IsTrue(others2.All(Function(t) t.Result.Status = LocationStatus.Unavailable))
+        Assert.IsTrue(network.Reads <= 2, "残りは読まない。実際: " & network.Reads.ToString())
+    End Sub
+
+    ''' <summary>名前の形の誤り（123・161）を、見つからないと同じ型で投げる読み取りでは、ルートに届けばリンク切れ（未接続にしない）。</summary>
+    <TestMethod>
+    Public Sub InvalidNameIsMissingNotUnavailable()
+        Dim reader As New InvalidNameReader()
+        Assert.AreEqual(LocationStatus.Missing, LocationChecker.Check(reader, "C:\badname"))
+        Assert.IsFalse(LocationChecker.IsPlaceUnreachable(New IOException("x", New System.ComponentModel.Win32Exception(32))))
+        Assert.IsTrue(LocationChecker.IsPlaceUnreachable(New IOException("x", New System.ComponentModel.Win32Exception(1231))))
+    End Sub
+
+    ''' <summary>30 秒以内に上限を超えて記録しても、古い順に 1 割ずつ捨てて、上限を保つ。</summary>
+    <TestMethod>
+    Public Sub ReachabilityCacheKeepsLimitEvenWhenAllRecordsAreFresh()
+        Dim now As DateTime = New DateTime(2026, 12, 3, 0, 0, 0, DateTimeKind.Utc)
+        Dim cache As New ReachabilityCache(Function() now)
+        For i As Integer = 0 To 1999
+            now = now.AddMilliseconds(1)
+            cache.Record("C:\g" & i.ToString())
+        Next
+        Assert.IsTrue(cache.Count <= 1000, "実際: " & cache.Count.ToString())
+        Assert.IsTrue(cache.IsFresh("C:\g1999"))
+        Assert.IsFalse(cache.IsFresh("C:\g0"))
+    End Sub
+
+    Private NotInheritable Class FailingReader
+        Implements IFileEntryReader, IFileAttributesReader
+
+        Private ReadOnly _code As Integer
+        Private _reads As Integer
+
+        Public Sub New(code As Integer)
+            _code = code
+        End Sub
+
+        Public ReadOnly Property Reads As Integer
+            Get
+                Return Volatile.Read(_reads)
+            End Get
+        End Property
+
+        Public Function GetEntry(path As String) As FileEntry Implements IFileEntryReader.GetEntry
+            Interlocked.Increment(_reads)
+            Thread.Sleep(30)
+            Throw New IOException("失敗", New System.ComponentModel.Win32Exception(_code))
+        End Function
+
+        Public Function GetAttributes(path As String) As FileAttributes Implements IFileAttributesReader.GetAttributes
+            Return GetEntry(path).Attributes
+        End Function
+
+    End Class
+
+    ''' <summary>名前の形の誤りは FileNotFoundException、ドライブの直下は読める。</summary>
+    Private NotInheritable Class InvalidNameReader
+        Implements IFileAttributesReader
+
+        Public Function GetAttributes(path As String) As FileAttributes Implements IFileAttributesReader.GetAttributes
+            If path.Contains("bad") Then Throw New FileNotFoundException("名前の形が正しくない")
+            Return FileAttributes.Directory
+        End Function
+
+    End Class
 
 End Class

@@ -73,8 +73,9 @@ Namespace Platform
                 Case ERROR_ACCESS_DENIED
                     Return New UnauthorizedAccessException(message)
                 Case ERROR_INVALID_NAME, ERROR_BAD_PATHNAME
-                    ' パスの形が正しくない（未接続ではない。LocationChecker はリンク切れとして扱う）
-                    Return New ArgumentException(message)
+                    ' 名前・パスの形が正しくない（その名前のものは存在し得ない）。見つからないと同じ型で投げる（IOException の仲間なので、呼び出し元は
+                    ' 今までどおり。LocationChecker はドライブ・共有に届くなら、リンク切れとして扱う）
+                    Return New FileNotFoundException(message)
                 Case Else
                     ' ネットワークのパス・共有が見つからない（53・67）など。未接続として扱う
                     Return New IOException(message, New Win32Exception(errorCode))

@@ -61,6 +61,14 @@ Namespace FileSystem
             Public LongStalled As Task
         End Class
 
+        ''' <summary>left の後で、read がまだ終わっていなければ、place を止まったとみなす（取り消しのとき。待たずに戻る）。</summary>
+        Private Shared Sub MarkStalledAfter(place As Place, read As Task, left As TimeSpan)
+            Task.Delay(If(left > TimeSpan.Zero, left, TimeSpan.Zero)).ContinueWith(
+                Sub(done)
+                    If Not read.IsCompleted Then Volatile.Write(Of Task)(place.Stalled, read)
+                End Sub, TaskScheduler.Default)
+        End Sub
+
         ''' <summary>
         ''' 利用者が始めた、長くかかりうる読み込み（<see cref="RunLongAsync"/>）の時間の上限（ビューワで開く文書の本文、ダウンロードを許したクラウドのみのファイル）。
         ''' </summary>
@@ -129,11 +137,7 @@ Namespace FileSystem
             ' 取り消しの場合は、元の期限（順番を待った分を引いた残り）を過ぎてから止まった印を付ける（取り消しに応えない読み込みを、すぐ「止まった」と
             ' みなして、元気な場所の次の読み込みを Busy にしないため。B-FS-05）
             If cancellation.IsCancellationRequested Then
-                Dim left As TimeSpan = _timeout - watch.Elapsed
-                Dim mark As Task = Task.Delay(If(left > TimeSpan.Zero, left, TimeSpan.Zero)).ContinueWith(
-                    Sub(done)
-                        If Not read.IsCompleted Then Volatile.Write(Of Task)(place.Stalled, read)
-                    End Sub, TaskScheduler.Default)
+                MarkStalledAfter(place, read, _timeout - watch.Elapsed)
             Else
                 Volatile.Write(Of Task)(place.Stalled, read)
             End If
