@@ -151,7 +151,8 @@ Namespace Startup
                     combined = System.IO.Path.Combine(currentFolder, path)
                 End If
                 ' ..・. を除く（ディスクは見ない）。末尾の区切りは除く（ドライブの直下は C:\ のまま）
-                Dim normalized As String = FolderPath.Normalize(System.IO.Path.GetFullPath(combined))
+                ' 文字の上だけで解く（Path.GetFullPath は、~ を含む UNC へ問い合わせて接続を出す。S-01）
+                Dim normalized As String = FolderPath.Normalize(FolderPath.Canonicalize(combined))
                 If String.IsNullOrEmpty(normalized) Then Return "開けないパスです: " & path
                 full = normalized
                 Return Nothing

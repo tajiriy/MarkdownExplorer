@@ -33,15 +33,10 @@
                 If currentFolder Is Nothing OrElse expanded.StartsWith("\", StringComparison.Ordinal) OrElse expanded.IndexOf(":"c) >= 0 Then Return Nothing
                 combined = currentFolder.TrimEnd("\"c) & "\" & expanded
             End If
-            Dim full As String
-            Try
-                full = IO.Path.GetFullPath(combined)
-            Catch ex As Exception When TypeOf ex Is ArgumentException OrElse TypeOf ex Is NotSupportedException OrElse TypeOf ex Is IO.PathTooLongException
-                ' パスとして使えない形（コロンの位置が不正など）。入力の誤りとして Nothing を返す
-                Return Nothing
-            End Try
-            ' 「..」で UNC の共有より上に出たものは、GetFullPath が「\\server」などにする。上がれないので使わない
-            If FolderPath.GetName(full) Is Nothing AndAlso FolderPath.GetParent(full) Is Nothing AndAlso Not IsRoot(full) Then Return Nothing
+            ' 文字の上だけで解く（Path.GetFullPath は、~ を含む UNC へ問い合わせて接続を出す。S-01）。パスとして使えない形（コロンの位置が不正など）や、
+            ' 「..」で根（ドライブの直下・UNC の共有）より上に出るものは Nothing（入力の誤り）
+            Dim full As String = FolderPath.Canonicalize(combined)
+            If full Is Nothing Then Return Nothing
             Return If(IsRoot(full), full, full.TrimEnd("\"c))
         End Function
 
