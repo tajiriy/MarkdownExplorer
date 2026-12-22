@@ -94,4 +94,64 @@ Public Class TransferFileTests
         Assert.ThrowsExactly(Of ArgumentException)(Sub() TransferFile.WriteBytes("", New Byte() {1}))
     End Sub
 
+    ''' <summary>
+    ''' 置き換えが失敗して置き換える先がなくなったとき（1176・1177）は、書き出した新しい中身を元の名前へ移す（元も新しい中身も失わない）。一時ファイル・
+    ''' 退避先は残さない。B-ED-03。M4-291。
+    ''' </summary>
+    <TestMethod>
+    Public Sub MovesTemporaryToNameWhenReplaceLeavesNoTarget()
+        Dim path As String = IO.Path.Combine(_folder, "doc.md")
+        IO.File.WriteAllText(path, "古い")
+        Dim bytes As Byte() = New UTF8Encoding(False).GetBytes("新しい")
+        ' 失敗は呼び出し側へ知らせる（保存は失敗として扱い、利用者がもう一度保存できる）
+        Assert.ThrowsExactly(Of IO.IOException)(Sub() TransferFile.WriteBytes(path, bytes, Nothing,
+            Sub(temporary As String, target As String, backup As String)
+                ' File.Replace が、元を退避先へ動かした後、一時ファイルを動かせずに失敗した形
+                IO.File.Move(target, backup)
+                Throw New IO.IOException("1176", &H80070498)
+            End Sub))
+        Assert.AreEqual("新しい", IO.File.ReadAllText(path))
+        CollectionAssert.AreEqual({"doc.md"}, IO.Directory.GetFiles(_folder).Select(Function(file) IO.Path.GetFileName(file)).ToArray())
+    End Sub
+
+    ''' <summary>置き換えが失敗して置き換える先がなく、一時ファイルもないときは、退避先の元のファイルを戻す。</summary>
+    <TestMethod>
+    Public Sub RestoresBackupWhenNothingElseLeft()
+        Dim path As String = IO.Path.Combine(_folder, "doc.md")
+        IO.File.WriteAllText(path, "古い")
+        Assert.ThrowsExactly(Of IO.IOException)(Sub() TransferFile.WriteBytes(path, New Byte() {65}, Nothing,
+            Sub(temporary As String, target As String, backup As String)
+                IO.File.Move(target, backup)
+                IO.File.Delete(temporary)
+                Throw New IO.IOException("1177", &H80070499)
+            End Sub))
+        Assert.AreEqual("古い", IO.File.ReadAllText(path))
+        Assert.AreEqual(1, IO.Directory.GetFiles(_folder).Length)
+    End Sub
+
+    ''' <summary>置き換えが、置き換える先を残したまま失敗したら（拒否など）、元は変えず、一時ファイルを残さない。</summary>
+    <TestMethod>
+    Public Sub KeepsOriginalWhenReplaceFailsWithTargetIntact()
+        Dim path As String = IO.Path.Combine(_folder, "doc.md")
+        IO.File.WriteAllText(path, "古い")
+        Assert.ThrowsExactly(Of UnauthorizedAccessException)(Sub() TransferFile.WriteBytes(path, New Byte() {65}, Nothing,
+            Sub(temporary As String, target As String, backup As String)
+                Throw New UnauthorizedAccessException("拒否")
+            End Sub))
+        Assert.AreEqual("古い", IO.File.ReadAllText(path))
+        Assert.AreEqual(1, IO.Directory.GetFiles(_folder).Length)
+    End Sub
+
+    ''' <summary>ほかのアプリが開いているとき（共有違反）は、例外を投げ、元の中身も変えず、一時ファイルも退避先も残さない。</summary>
+    <TestMethod>
+    Public Sub SharingViolationKeepsOriginal()
+        Dim path As String = IO.Path.Combine(_folder, "doc.md")
+        IO.File.WriteAllText(path, "古い")
+        Using holder As New IO.FileStream(path, IO.FileMode.Open, IO.FileAccess.Read, IO.FileShare.Read)
+            Assert.ThrowsExactly(Of IO.IOException)(Sub() TransferFile.WriteBytes(path, New Byte() {65}))
+        End Using
+        Assert.AreEqual("古い", IO.File.ReadAllText(path))
+        CollectionAssert.AreEqual({"doc.md"}, IO.Directory.GetFiles(_folder).Select(Function(file) IO.Path.GetFileName(file)).ToArray())
+    End Sub
+
 End Class
