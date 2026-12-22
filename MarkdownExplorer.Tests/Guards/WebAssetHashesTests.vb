@@ -25,6 +25,7 @@ Public Class WebAssetHashesTests
         Next
 
         Dim problems As New List(Of String)
+        Dim crlfFound As Boolean = False
         For Each relative As String In actual
             Dim expected As String = Nothing
             If Not ledger.TryGetValue(relative, expected) Then
@@ -32,11 +33,19 @@ Public Class WebAssetHashesTests
                 Continue For
             End If
             Dim hash As String = HashOf(Path.Combine(webRoot, relative.Replace("/"c, "\"c)))
-            If Not String.Equals(hash, expected, StringComparison.OrdinalIgnoreCase) Then problems.Add("ハッシュが違う（改行が変わっていないか）: " & relative)
+            If Not String.Equals(hash, expected, StringComparison.OrdinalIgnoreCase) Then
+                Dim crlf As Boolean = HasCrLf(Path.Combine(webRoot, relative.Replace("/"c, "\"c)))
+                If crlf Then crlfFound = True
+                problems.Add("ハッシュが違う" & If(crlf, "（改行が CRLF になっている）", "") & ": " & relative)
+            End If
         Next
         For Each relative As String In ledger.Keys
             If Not actual.Contains(relative) Then problems.Add("台帳にだけある: " & relative)
         Next
+        If crlfFound Then
+            problems.Add(".gitattributes を -text にした後は、同梱の JS・CSS の取り出し直しが要る（改行が CRLF のまま残っている）。" &
+                         "手順は CLAUDE.md の「ファイルのエンコーディングと改行」。")
+        End If
         Assert.AreEqual(0, problems.Count, String.Join(Environment.NewLine, problems))
     End Sub
 
@@ -47,6 +56,15 @@ Public Class WebAssetHashesTests
         StringAssert.Contains(text, "MarkdownExplorer/Assets/web/lib/** -text")
         StringAssert.Contains(text, "MarkdownExplorer/Assets/web/css/github-markdown.css -text")
     End Sub
+
+    ''' <summary>ファイルに CRLF（0x0D 0x0A）がある。</summary>
+    Private Shared Function HasCrLf(path As String) As Boolean
+        Dim bytes As Byte() = File.ReadAllBytes(path)
+        For i As Integer = 0 To bytes.Length - 2
+            If bytes(i) = &HD AndAlso bytes(i + 1) = &HA Then Return True
+        Next
+        Return False
+    End Function
 
     Private Shared Function HashOf(path As String) As String
         Using sha As SHA256 = SHA256.Create()
