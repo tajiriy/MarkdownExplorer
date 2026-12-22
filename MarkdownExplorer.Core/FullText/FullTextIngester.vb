@@ -1,6 +1,7 @@
 ﻿Imports System.Text
 Imports MarkdownExplorer.Core.Documents
 Imports MarkdownExplorer.Core.FileSystem
+Imports MarkdownExplorer.Core.Search
 Imports Microsoft.Data.Sqlite
 
 Namespace FullText
@@ -74,6 +75,9 @@ Namespace FullText
         Private Sub New()
         End Sub
 
+        ''' <summary>NFKC をかけた後の本文の文字数の上限（400 万文字。これを超える文書は取り込まない。S-31）。</summary>
+        Public Const MaxNormalizedChars As Integer = 4000000
+
         ''' <summary>1 つのトランザクションで書く文書の数の上限。</summary>
         Public Const BatchSize As Integer = 50
 
@@ -97,10 +101,12 @@ Namespace FullText
             If read.Kind <> DocumentReadKind.Read Then Return New FullTextPrepared(FullTextIngestOutcome.NotTarget, Nothing)
             Dim name As String = If(FolderPath.GetName(path), path)
             Dim heading As String = FirstHeading(read.Text)
-            Dim title As String = If(heading Is Nothing, name, name & " " & heading).Normalize(NormalizationForm.FormKC)
+            Dim title As String = TextNormalizer.NormalizeNfkc(If(heading Is Nothing, name, name & " " & heading))
             Dim lastWrite As Long = If(read.LastWriteTimeUtc = DateTime.MinValue, 0L, read.LastWriteTimeUtc.ToFileTimeUtc())
-            Return New FullTextPrepared(FullTextIngestOutcome.Ingested,
-                                        New FullTextContent(path, read.Size, lastWrite, read.EncodingName, title, read.Text.Normalize(NormalizationForm.FormKC)))
+            Dim body As String = TextNormalizer.NormalizeNfkc(read.Text)
+            ' 読むバイト数の上限（2MB）だけでは、NFKC で大きく膨らむ文書（U+FDFA の連続など）を防げない。正規化の後の文字数にも上限を付ける（S-31）
+            If body.Length > MaxNormalizedChars Then Return New FullTextPrepared(FullTextIngestOutcome.NotTarget, Nothing)
+            Return New FullTextPrepared(FullTextIngestOutcome.Ingested, New FullTextContent(path, read.Size, lastWrite, read.EncodingName, title, body))
         End Function
 
         ''' <summary>path の親のフォルダがあるか（確かめられないときは False）。</summary>

@@ -23,28 +23,28 @@ Namespace Search
     Public NotInheritable Class QueryTerm
 
         ''' <param name="regexMode">正規表現ボタン（02 §3.4。M3-33）が ON。<c>ext:</c> 以外の語を、<c>re:</c> を付けたのと同じに正規表現の語にする。</param>
-        Public Sub New(text As String, quoted As Boolean, Optional negated As Boolean = False, Optional regexMode As Boolean = False)
+        Public Sub New(text As String, quoted As Boolean, Optional negated As Boolean = False, Optional regexMode As Boolean = False, Optional plain As Boolean = False)
             If text Is Nothing Then Throw New ArgumentNullException(NameOf(text))
             Me.Text = text
             Me.Quoted = quoted
             Me.Negated = negated
-            Classify(regexMode)
+            Classify(regexMode, plain)
         End Sub
 
         ''' <summary>
         ''' 種類を決める。優先順位は <c>re:</c> → <c>ext:</c> → ワイルドカード → パスを含む語 → 名前（<c>re:</c>・<c>ext:</c> は大文字小文字を区別しない。
         ''' 引用した語も同じ。07 §1 #46）。
         ''' </summary>
-        Private Sub Classify(regexMode As Boolean)
+        Private Sub Classify(regexMode As Boolean, plain As Boolean)
             Dim hasSeparator As Boolean = Text.IndexOfAny(SeparatorChars) >= 0
-            If Text.StartsWith(RegexPrefix, StringComparison.OrdinalIgnoreCase) Then
+            If Not plain AndAlso Text.StartsWith(RegexPrefix, StringComparison.OrdinalIgnoreCase) Then
                 Kind = TermKind.Regex
                 Argument = Text.Substring(RegexPrefix.Length)
             ElseIf regexMode AndAlso Not Text.StartsWith(ExtensionPrefix, StringComparison.OrdinalIgnoreCase) Then
                 ' 正規表現ボタンが ON（ext: 以外は正規表現。M3-33）
                 Kind = TermKind.Regex
                 Argument = Text
-            ElseIf Text.StartsWith(ExtensionPrefix, StringComparison.OrdinalIgnoreCase) Then
+            ElseIf Not plain AndAlso Text.StartsWith(ExtensionPrefix, StringComparison.OrdinalIgnoreCase) Then
                 Kind = TermKind.Extension
                 Argument = Text.Substring(ExtensionPrefix.Length)
                 ' 区切りは ; と全角の ；（07 §1 #50）
@@ -232,10 +232,10 @@ Namespace Search
         ''' （<c>re:</c> を付けたのと同じ。<c>|</c> は語を切らずに正規表現の選択になる。<c>ext:</c> の語の後ろの <c>|</c> は OR のまま。空白は語の区切り、
         ''' 語の頭の <c>!</c> は除外のまま）。
         ''' </summary>
-        Public Shared Function Parse(text As String, Optional regexMode As Boolean = False) As SearchQuery
+        Public Shared Function Parse(text As String, Optional regexMode As Boolean = False, Optional plain As Boolean = False) As SearchQuery
             Dim groups As New List(Of QueryGroup)()
             If text Is Nothing Then Return New SearchQuery(groups)
-            Dim builder As New Builder(groups, regexMode)
+            Dim builder As New Builder(groups, regexMode, plain)
             Dim i As Integer = 0
             Dim inQuote As Boolean = False
             While i < text.Length
@@ -318,10 +318,12 @@ Namespace Search
             Private _current As List(Of QueryTerm)
             Private _joinNext As Boolean
             Private ReadOnly _regexMode As Boolean
+            Private ReadOnly _plain As Boolean
 
-            Public Sub New(groups As List(Of QueryGroup), regexMode As Boolean)
+            Public Sub New(groups As List(Of QueryGroup), regexMode As Boolean, plain As Boolean)
                 _groups = groups
                 _regexMode = regexMode
+                _plain = plain
             End Sub
 
             ''' <summary>語をまだ書き始めていない（文字も引用も <c>!</c> もない）。</summary>
@@ -342,7 +344,7 @@ Namespace Search
             ''' <summary>書いている語が正規表現（<c>re:</c> で始まる）。</summary>
             Public ReadOnly Property InRegex As Boolean
                 Get
-                    Return _text.Length >= QueryTerm.RegexPrefix.Length AndAlso String.Equals(_text.ToString(0, QueryTerm.RegexPrefix.Length), QueryTerm.RegexPrefix, StringComparison.OrdinalIgnoreCase)
+                    Return Not _plain AndAlso _text.Length >= QueryTerm.RegexPrefix.Length AndAlso String.Equals(_text.ToString(0, QueryTerm.RegexPrefix.Length), QueryTerm.RegexPrefix, StringComparison.OrdinalIgnoreCase)
                 End Get
             End Property
 
@@ -369,7 +371,7 @@ Namespace Search
             ''' </summary>
             Public Sub EndTerm()
                 If _text.Length > 0 Then
-                    Dim term As New QueryTerm(_text.ToString(), _quoted, _negated, _regexMode)
+                    Dim term As New QueryTerm(_text.ToString(), _quoted, _negated, _regexMode, _plain)
                     If _current Is Nothing OrElse Not _joinNext Then
                         Finish()
                         _current = New List(Of QueryTerm)()

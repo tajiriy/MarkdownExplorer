@@ -293,6 +293,16 @@ Public Class FullTextIngesterTests
         End Using
     End Sub
 
+    ''' <summary>NFKC で大きく膨らむ文書は、読むバイト数が 2MB 以下でも、正規化した後の文字数の上限で取り込まない（S-31）。</summary>
+    <TestMethod>
+    Public Sub RejectsDocumentsThatGrowTooLargeAfterNormalization()
+        ' U+FDFA は NFKC で 18 文字になる（25 万文字 → 450 万文字）
+        Dim bomb As String = Write("bomb.md", New String(ChrW(&HFDFA), 250000))
+        Assert.AreEqual(FullTextIngestOutcome.NotTarget, FullTextIngester.Prepare(bomb, _entries).Outcome)
+        Dim small As String = Write("small.md", New String(ChrW(&HFDFA), 1000))
+        Assert.AreEqual(FullTextIngestOutcome.Ingested, FullTextIngester.Prepare(small, _entries).Outcome)
+    End Sub
+
     ''' <summary>書き込みに失敗しても、待ち行列へ戻す。続けて失敗したら止めて知らせる（B-FT-03。M4-304）。</summary>
     <TestMethod>
     Public Sub ServiceStopsAfterRepeatedWriteFailures()

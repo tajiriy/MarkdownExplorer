@@ -92,6 +92,25 @@ Namespace Search
             End Select
         End Function
 
+        ''' <summary>
+        ''' NFKC だけをかける（小文字化などはしない。本文索引の本文・クエリ用）。対になっていないサロゲートなどでかけられなければ、その部分だけ NFKC を省く
+        ''' （<see cref="Normalize"/> と同じ。例外にしない。B-FT-08）。
+        ''' </summary>
+        Public Shared Function NormalizeNfkc(text As String) As String
+            If text Is Nothing Then Throw New ArgumentNullException(NameOf(text))
+            Dim whole As String = TryNormalizeWhole(text)
+            If whole IsNot Nothing Then Return whole
+            Dim builder As New StringBuilder(text.Length)
+            Dim index As Integer = 0
+            While index < text.Length
+                Dim unitEnd As Integer = NextUnitEnd(text, index)
+                Dim unit As String = text.Substring(index, unitEnd - index)
+                builder.Append(If(TryNormalizeWhole(unit), unit))
+                index = unitEnd
+            End While
+            Return builder.ToString()
+        End Function
+
         ''' <summary>NFKC をかける。不正な UTF-16 を含むなどで、かけられなければ Nothing。</summary>
         Private Shared Function TryNormalizeWhole(text As String) As String
             Try

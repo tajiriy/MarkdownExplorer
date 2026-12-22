@@ -34,7 +34,8 @@ Namespace FullText
     ''' - SQLite を WAL モードで使う（取り込みの書き込みと検索の読み取りが待ち合わずに済む）。スキーマの版は <c>PRAGMA user_version</c> に持つ。
     ''' - 起動時（<see cref="OpenOrRecreate"/>）に、壊れている・版が違う（古い版も新しい版も）・表がそろっていないときは、移行せずに消して作り直す
     '''   （キャッシュなので。作り直した後は、名前索引との突き合わせ〔M3-03a〕で取り込み直す）。
-    ''' - 接続は使うたびに開いて閉じる（接続のプールは使わない。閉じたらファイルを放すので、作り直す〔M3-11〕ときに消せる）。
+    ''' - 書く接続は使うたびに開いて閉じる（接続のプールは使わない。閉じたらファイルを放すので、作り直す〔M3-11〕ときに消せる）。検索で読む接続
+    '''   （<see cref="OpenReadConnection"/>）だけはプールして使い回し、作り直す前に <see cref="ReleaseReadConnections"/> で手放す。
     ''' - UI スレッドから呼ばない（ファイルの I/O。CLAUDE.md）。
     ''' </summary>
     Public NotInheritable Class FullTextDatabase

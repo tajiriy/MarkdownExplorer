@@ -1,4 +1,5 @@
 ﻿Imports MarkdownExplorer.Core.FullText
+Imports MarkdownExplorer.Core.Search
 Imports Microsoft.Data.Sqlite
 Imports Microsoft.VisualStudio.TestTools.UnitTesting
 
@@ -65,6 +66,28 @@ Public Class FullTextSearcherTests
         Assert.AreEqual(0, Search("!仕様書").Count)
         Dim query As FullTextQuery = FullTextQuery.Parse("仕様書|!議事録", False)
         CollectionAssert.AreEqual({"議事録"}, query.DroppedTerms.ToArray(), "OR の中の除外は扱わない")
+    End Sub
+
+    ''' <summary>
+    ''' パスの除外は、名前検索と同じ正規化（NFKC）で当てる（全角のフォルダ名でも、半角で打った除外で除ける。B-FT-06）。語の NFKC できない文字（対になっていない
+    ''' サロゲート）は例外にしない（B-FT-08）。本文検索では <c>re:</c>・<c>ext:</c> も文字で、<c>|</c> で切る（B-FT-09）。
+    ''' </summary>
+    <TestMethod>
+    Public Sub ExcludesPathsByNormalizedFormAndKeepsOddTerms()
+        Using connection As SqliteConnection = _database.OpenConnection()
+            FullTextIngester.Write(connection, {Content("D:\ｄｏｃｓ２\full.md", "full.md", "仕様書の全角のフォルダ")}, Nothing, 0)
+        End Using
+        CollectionAssert.Contains(Paths("仕様書"), "D:\ｄｏｃｓ２\full.md")
+        CollectionAssert.DoesNotContain(Paths("仕様書 !docs2\"), "D:\ｄｏｃｓ２\full.md", "全角のフォルダ名も、半角で打った除外で除ける")
+        CollectionAssert.Contains(Paths("仕様書 !docs3\"), "D:\ｄｏｃｓ２\full.md")
+
+        Dim odd As FullTextQuery = FullTextQuery.Parse("abc" & ChrW(&HD800) & "def 仕様書", False)
+        Assert.AreEqual(2, odd.Groups.Count, "対になっていないサロゲートがあっても、例外にならない")
+        Assert.AreEqual("abc" & ChrW(&HD800) & "def", TextNormalizer.NormalizeNfkc("abc" & ChrW(&HD800) & "def"))
+        Assert.AreEqual("ABC", TextNormalizer.NormalizeNfkc("ＡＢＣ"))
+
+        Dim plain As FullTextQuery = FullTextQuery.Parse("re:abc|ext: ext:md", False)
+        CollectionAssert.AreEqual({"re:abc", "ext:", "ext:md"}, plain.Groups.SelectMany(Function(group) group).ToArray(), "re:・ext: は文字。| で切る")
     End Sub
 
     ''' <summary>1〜2 文字の語を含むまとまり・1〜2 文字の除外は MATCH に入れない（LIKE にする）。強調する語は、除外でない語。</summary>
