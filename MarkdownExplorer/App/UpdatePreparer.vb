@@ -193,11 +193,23 @@ Friend NotInheritable Class UpdatePreparer
         Return packageRoot
     End Function
 
-    ''' <summary>この起動が管理者として昇格しているか（UAC の昇格後の管理者。標準ユーザー・昇格していない管理者は False）。</summary>
+    <Runtime.InteropServices.DllImport("advapi32.dll", SetLastError:=True)>
+    Private Shared Function GetTokenInformation(tokenHandle As IntPtr, tokenInformationClass As Integer, ByRef tokenInformation As Integer,
+                                                tokenInformationLength As Integer, ByRef returnLength As Integer) As Boolean
+    End Function
+
+    ''' <summary>
+    ''' この起動が、UAC の「管理者として実行」で昇格しているか（トークンの昇格の種類が Full のとき）。標準ユーザー・昇格していない管理者・UAC が無効な PC・
+    ''' 組み込みの Administrator（昇格の種類が Default）は False（自動更新を断らない）。調べられなければ False。
+    ''' </summary>
     Friend Shared Function IsElevated() As Boolean
         Try
             Using identity As Security.Principal.WindowsIdentity = Security.Principal.WindowsIdentity.GetCurrent()
-                Return New Security.Principal.WindowsPrincipal(identity).IsInRole(Security.Principal.WindowsBuiltInRole.Administrator)
+                Dim elevationType As Integer
+                Dim returned As Integer
+                ' TokenElevationType = 18。1 = Default、2 = Full（昇格した）、3 = Limited
+                If Not GetTokenInformation(identity.Token, 18, elevationType, 4, returned) Then Return False
+                Return elevationType = 2
             End Using
         Catch ex As Exception When TypeOf ex Is Security.SecurityException OrElse TypeOf ex Is UnauthorizedAccessException
             Return False

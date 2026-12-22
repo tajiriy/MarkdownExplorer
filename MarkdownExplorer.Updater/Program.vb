@@ -106,6 +106,10 @@ Public Module Program
         If target Is Nothing Then Return 2
         Dim log As UpdateLog = If(dataFolder Is Nothing, Nothing, New UpdateLog(dataFolder))
         If log IsNot Nothing Then log.Write("引数を確かめられないので、更新しない: " & problem)
+        ' 終わりかけの元のプロセスが単一インスタンスとして引数を受け取ると、起動が消える。読めるときは、少し終了を待ってから起動する
+        Dim processId As Integer
+        Dim startedTicks As Long
+        If UpdaterArguments.TryFindProcess(args, processId, startedTicks) Then WaitForProcessExit(processId, startedTicks, RefuseWait)
         MessageBox.Show("更新を始められませんでした（" & problem & "）。元の版を起動します。", "MarkdownExplorer の更新", MessageBoxButtons.OK, MessageBoxIcon.Warning)
         Launch(target, "--update-failed", log)
         Return 2
@@ -135,6 +139,23 @@ Public Module Program
             Case Else
                 Return Nothing
         End Select
+    End Function
+
+    ''' <summary>引数を読めなかったときに、元のプロセスの終了を待つ最大の時間。</summary>
+    Private ReadOnly RefuseWait As TimeSpan = TimeSpan.FromSeconds(5)
+
+    ''' <summary>ID と開始時刻が合うプロセスが残っていれば、timeout まで終わるのを待つ。終わった・いない・開始時刻が違う（ID の使い回し）なら True。</summary>
+    Friend Function WaitForProcessExit(processId As Integer, startedTicks As Long, timeout As TimeSpan) As Boolean
+        Dim original As Process = Nothing
+        Try
+            original = Process.GetProcessById(processId)
+            If original.StartTime.ToUniversalTime().Ticks <> startedTicks Then Return True
+            Return original.WaitForExit(CInt(timeout.TotalMilliseconds))
+        Catch ex As Exception When TypeOf ex Is ArgumentException OrElse TypeOf ex Is InvalidOperationException OrElse TypeOf ex Is System.ComponentModel.Win32Exception
+            Return True
+        Finally
+            If original IsNot Nothing Then original.Dispose()
+        End Try
     End Function
 
     ''' <summary>ミューテックスを取る（放棄されたもの〔持っていたプロセスが終わった〕も取れたとみなす）。</summary>

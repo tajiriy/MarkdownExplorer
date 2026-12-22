@@ -140,6 +140,16 @@ Public NotInheritable Class UpdaterArguments
         Return target
     End Function
 
+    ''' <summary>引数から、元のプロセスの ID と開始時刻（UTC の ticks）を読む。どちらかが読めなければ False（引数全体が読めなかったときの、元のプロセスの終了待ちに使う）。</summary>
+    Friend Shared Function TryFindProcess(args As IEnumerable(Of String), ByRef processId As Integer, ByRef startedTicks As Long) As Boolean
+        processId = 0
+        startedTicks = 0
+        If args Is Nothing Then Return False
+        Dim values As Dictionary(Of String, String) = ValuesOf(args)
+        Return Integer.TryParse(ValueOf(values, UpdaterCommandLine.ProcessIdName), NumberStyles.None, CultureInfo.InvariantCulture, processId) AndAlso processId > 0 AndAlso
+               Long.TryParse(ValueOf(values, UpdaterCommandLine.StartedName), NumberStyles.None, CultureInfo.InvariantCulture, startedTicks) AndAlso startedTicks > 0
+    End Function
+
     ''' <summary>引数の <c>--名前=値</c> を、名前（大文字小文字を区別しない）から引ける形にする。知らない引数・形の違う引数は無視する。</summary>
     Private Shared Function ValuesOf(args As IEnumerable(Of String)) As Dictionary(Of String, String)
         Dim values As New Dictionary(Of String, String)(StringComparer.OrdinalIgnoreCase)

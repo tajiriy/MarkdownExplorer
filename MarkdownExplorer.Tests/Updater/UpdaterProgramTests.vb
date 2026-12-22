@@ -90,4 +90,28 @@ Public Class UpdaterProgramTests
         End Try
     End Sub
 
+    ''' <summary>引数を読めなかったときの終了待ち: 引数から ID と開始時刻を読み、プロセスがいない・開始時刻が違えば待たず、動き続けていれば時間切れで False。</summary>
+    <TestMethod>
+    Public Sub WaitsBrieflyForProcessWhenArgumentsAreUnreadable()
+        Dim processId As Integer
+        Dim started As Long
+        Assert.IsFalse(UpdaterArguments.TryFindProcess({"--pid=abc", "--started=1"}, processId, started))
+        Assert.IsFalse(UpdaterArguments.TryFindProcess({"--pid=12"}, processId, started))
+        Assert.IsTrue(UpdaterArguments.TryFindProcess({"--pid=12", "--started=34"}, processId, started))
+        Assert.AreEqual(12, processId)
+        Assert.AreEqual(34L, started)
+        Dim running As Process = Process.Start(New ProcessStartInfo("ping.exe", "-n 30 127.0.0.1") With {.UseShellExecute = False, .CreateNoWindow = True, .RedirectStandardOutput = True})
+        Try
+            Dim ticks As Long = running.StartTime.ToUniversalTime().Ticks
+            Assert.IsTrue(Program.WaitForProcessExit(running.Id, ticks + 999, TimeSpan.FromMilliseconds(300)), "開始時刻が違う（別のプロセス）")
+            Assert.IsFalse(Program.WaitForProcessExit(running.Id, ticks, TimeSpan.FromMilliseconds(300)), "動き続けている")
+            running.Kill()
+            running.WaitForExit()
+            Assert.IsTrue(Program.WaitForProcessExit(running.Id, ticks, TimeSpan.FromMilliseconds(300)), "終わった")
+        Finally
+            If Not running.HasExited Then running.Kill()
+            running.Dispose()
+        End Try
+    End Sub
+
 End Class
