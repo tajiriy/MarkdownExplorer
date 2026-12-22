@@ -676,6 +676,16 @@ Namespace Index
 
         ''' <summary>索引が使えなくなったとき（<see cref="IndexStore.Corrupted"/>。書き込みのスレッド）。作り直しは作業のスレッドに回す。</summary>
         Private Sub OnStoreCorrupted(sender As Object, e As EventArgs)
+            ' 走っているスキャンは、続けても使えない索引に入れるだけなので、止める（作り直しは、作業の列の順番で、そのスキャンが終わってから行う）
+            Dim running As CancellationTokenSource
+            SyncLock _gate
+                running = _rescanCancel
+            End SyncLock
+            Try
+                If running IsNot Nothing Then running.Cancel()
+            Catch ex As ObjectDisposedException
+                ' ちょうど走り終えた
+            End Try
             Enqueue(New WorkItem(Sub() RecoverFromCorruption(DirectCast(sender, IndexStore), _cancel.Token)))
         End Sub
 
@@ -701,6 +711,7 @@ Namespace Index
                     _scheduler.Forget(root)
                     _deferred.Remove(key)
                     _failedAt.Remove(key)
+                    _cancelledByApply.Remove(key)
                     _snapshotRoots(key) = New SnapshotRoot(rootId, key, String.Empty, DateTime.MinValue, TimeSpan.Zero, 0)
                 Next
             End SyncLock

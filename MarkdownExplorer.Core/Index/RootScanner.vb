@@ -286,6 +286,8 @@ Namespace Index
 
                     While folders.Count > 0
                         cancellationToken.ThrowIfCancellationRequested()
+                        ' 索引が使えなくなったら、残りを列挙しない（作り直しを待たせないため。B-IX-02）
+                        If store.IsCorrupted Then Throw New InvalidOperationException("索引が使えなくなったので、スキャンをやめました。")
                         Dim folder As PendingFolder = folders.Pop()
                         ' この時刻より後にほかの経路で変えられた項目は、この列挙の結果で巻き戻さない
                         Dim since As Long = journal.Clock

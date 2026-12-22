@@ -1281,6 +1281,25 @@ Public Class IndexServiceTests
         End Using
     End Sub
 
+    ''' <summary>
+    ''' スキャンの最中に索引が使えなくなっても、スキャンは止まり、作り直しの後で、失敗の間隔を待たずに全ルートがスキャンし直される（B-IX-02）。
+    ''' </summary>
+    <TestMethod>
+    Public Sub RescansImmediatelyAfterCorruptionDuringScan()
+        Using fixture As New Fixture()
+            Dim corrupted As Integer = 0
+            fixture.Tree.OnEnumerate =
+                Sub(path)
+                    If String.Equals(path, "C:\data\docs", StringComparison.OrdinalIgnoreCase) AndAlso Interlocked.Exchange(corrupted, 1) = 0 Then
+                        fixture.Service.Store.Submit(Sub(index) index.MarkCorrupted()).Wait()
+                    End If
+                End Sub
+            fixture.StartOnly()
+            Assert.IsTrue(Fixture.Eventually(Function() Volatile.Read(corrupted) = 1 AndAlso fixture.Service.Store IsNot Nothing AndAlso Not fixture.Service.Store.IsCorrupted AndAlso fixture.Has("C:\data\docs\b.md")), "作り直されない: " & fixture.LogText())
+            Assert.IsTrue(fixture.Has("\\nas\share\c.md"))
+        End Using
+    End Sub
+
     ''' <summary>索引が使えなくなったら、新しい索引に差し替えて、つながっている全ルートをスキャンし直す（04 §4.1。B-IX-02）。</summary>
     <TestMethod>
     Public Sub RebuildsIndexWhenItBecomesCorrupted()
