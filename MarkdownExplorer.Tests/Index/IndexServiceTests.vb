@@ -1220,4 +1220,19 @@ Public Class IndexServiceTests
         End Using
     End Sub
 
+    ''' <summary>索引が使えなくなったら、新しい索引に差し替えて、つながっている全ルートをスキャンし直す（04 §4.1。B-IX-02）。</summary>
+    <TestMethod>
+    Public Sub RebuildsIndexWhenItBecomesCorrupted()
+        Using fixture As New Fixture()
+            Dim service As IndexService = fixture.Restart()
+            Dim store As IndexStore = service.Store
+            Assert.IsTrue(fixture.Has("C:\data\a.md"))
+            Dim versionBefore As Long = store.Version
+            store.Submit(Sub(index) index.MarkCorrupted()).Wait()
+            Assert.IsTrue(Fixture.Eventually(Function() Not store.IsCorrupted AndAlso store.Version > versionBefore), "作り直されない: " & fixture.LogText())
+            Assert.AreSame(store, service.Store, "置き場所は同じまま、中の索引だけを差し替える")
+            Assert.IsTrue(Fixture.Eventually(Function() Not store.IsCorrupted AndAlso fixture.Has("C:\data\docs\b.md") AndAlso fixture.Has("\\nas\share\c.md")), "スキャンし直されない: " & fixture.LogText())
+        End Using
+    End Sub
+
 End Class

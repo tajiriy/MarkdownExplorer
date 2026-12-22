@@ -38,7 +38,7 @@ Namespace Index
         ''' <summary>まとまりの列の上限（M0-11 で測った値）。</summary>
         Public Const QueueCapacity As Integer = 64
 
-        Private ReadOnly _index As NameIndex
+        Private _index As NameIndex
         Private ReadOnly _log As ILog
         ' ロックは破棄しない（破棄すると、読み取りの途中に破棄したときに ExitReadLock が失敗する。持っているのは待ちのイベントだけ）
         Private ReadOnly _lock As New ReaderWriterLockSlim(LockRecursionPolicy.NoRecursion)
@@ -78,6 +78,26 @@ Namespace Index
         ''' 記録する（スキャンが、遅れて届いた列挙の結果で巻き戻さないように）。
         ''' </summary>
         Public ReadOnly Property Journal As New ChangeJournal()
+
+        ''' <summary>
+        ''' 使えなくなった索引を捨てて、空の索引に差し替え、使える状態に戻す（04 §4.1。呼び出し側は、この後で全ルートをスキャンし直す）。
+        ''' 書き込みのロックの中で差し替えるので、読み取りの途中の検索は終わるまで待つ。差し替えで項目の番号がすべて無効になるので、<see cref="Version"/> を進める。
+        ''' 使えなくなっていなければ何もしない（False を返す）。書き込みのスレッドの中（まとまりや <see cref="Compacted"/>・<see cref="Corrupted"/> の処理）から呼ばない。
+        ''' </summary>
+        Public Function ResetCorrupted() As Boolean
+            ThrowIfDisposed()
+            If Thread.CurrentThread Is _writer Then Throw New InvalidOperationException("書き込みのスレッドの中からは、索引を差し替えられません。")
+            _lock.EnterWriteLock()
+            Try
+                If Volatile.Read(_corrupted) = 0 Then Return False
+                _index = New NameIndex(_index.Normalizer)
+                Interlocked.Increment(_version)
+                Volatile.Write(_corrupted, 0)
+                Return True
+            Finally
+                _lock.ExitWriteLock()
+            End Try
+        End Function
 
         ''' <summary>索引が使えなくなったか（<see cref="Corrupted"/>）。</summary>
         Public ReadOnly Property IsCorrupted As Boolean

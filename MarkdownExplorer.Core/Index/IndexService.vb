@@ -659,6 +659,46 @@ Namespace Index
             If targets.Count > 0 Then RunRescans(targets, token)
         End Sub
 
+        ''' <summary>索引が使えなくなったとき（<see cref="IndexStore.Corrupted"/>。書き込みのスレッド）。作り直しは作業のスレッドに回す。</summary>
+        Private Sub OnStoreCorrupted(sender As Object, e As EventArgs)
+            Enqueue(New WorkItem(Sub() RecoverFromCorruption(DirectCast(sender, IndexStore), _cancel.Token)))
+        End Sub
+
+        ''' <summary>
+        ''' 使えなくなった索引を空の索引に差し替え、つながっている全ルートをスキャンし直す（04 §4.1。作業のスレッド）。
+        ''' 保存する設定のハッシュは空にして、途中で終了しても次の起動でスキャンし直す。くり返し壊れるときは、<see cref="MaxCorruptionRecoveries"/> 回でやめる（再起動まで使えない）。
+        ''' </summary>
+        Private Sub RecoverFromCorruption(store As IndexStore, token As CancellationToken)
+            If Not store.IsCorrupted OrElse token.IsCancellationRequested Then Return
+            If Interlocked.Increment(_corruptionRecoveries) > MaxCorruptionRecoveries Then
+                _log.Write(LogLevel.Error, "索引がくり返し使えなくなったので、作り直しをやめた（アプリを再起動してください）")
+                Return
+            End If
+            _log.Write(LogLevel.Warning, "索引が使えなくなったので、空の索引に差し替えて、全ルートをスキャンし直す")
+            If Not store.ResetCorrupted() Then Return
+            Dim roots As List(Of IndexRoot)
+            SyncLock _gate
+                roots = _roots.ToList()
+                For Each root As IndexRoot In roots
+                    Dim key As String = If(_layout Is Nothing, RootPath.Normalize(root.Path), _layout.PathOf(root))
+                    Dim rootId As UShort
+                    If key Is Nothing OrElse Not _rootIds.TryGetValue(key, rootId) Then Continue For
+                    _scheduler.Forget(root)
+                    _deferred.Remove(key)
+                    _failedAt.Remove(key)
+                    _snapshotRoots(key) = New SnapshotRoot(rootId, key, String.Empty, DateTime.MinValue, TimeSpan.Zero, 0)
+                Next
+            End SyncLock
+            Interlocked.Exchange(_savedVersion, -1)
+            RaiseStatusChanged()
+            QueueRescans(roots, ignoreBackoff:=True)
+        End Sub
+
+        ''' <summary>索引が使えなくなったときの作り直しの回数の上限（1 回の起動の間）。</summary>
+        Friend Const MaxCorruptionRecoveries As Integer = 3
+
+        Private _corruptionRecoveries As Integer
+
         Private Sub Enqueue(item As WorkItem)
             Interlocked.Increment(_busy)
             Try
@@ -720,6 +760,7 @@ Namespace Index
                 ' 読み込みで作り直した一時的な配列の分を返す。検索できるようにする前に行う（起動後の検索の空打ちや最初の検索と重ならないように。04 §4.1）
                 CompactHeap("スナップショットの読み込みの後")
             End If
+            AddHandler store.Corrupted, AddressOf OnStoreCorrupted
             Volatile.Write(_store, store)
             RaiseLoaded()
             RaiseStatusChanged()
@@ -1094,6 +1135,8 @@ Namespace Index
         ''' <summary>変更監視のまとまりを反映する（<see cref="ChangeBatcher"/> のスレッド）。</summary>
         Private Sub HandleChanges(batch As IReadOnlyList(Of PendingChange))
             Dim token As CancellationToken = _cancel.Token
+            ' 索引が使えない間は反映しない（反映のたびに失敗をくり返さない。作り直した索引は、全ルートのスキャンで取り直す。B-IX-02）
+            If Store.IsCorrupted Then Return
             Dim result As ChangeApplyResult = _applier.Apply(batch, token)
             If result.Added + result.Updated + result.Removed + result.Moved > 0 Then RaiseStatusChanged()
             For Each folder As FolderToScan In result.NewFolders
@@ -1386,6 +1429,8 @@ Namespace Index
             If store Is Nothing Then Return False
             ' 更新を止めている間は、読み込んだスナップショット（ルートの情報を含む）を上書きしない（M1-99a）
             If HoldReason IsNot Nothing Then Return False
+            ' 使えなくなった索引は書かない（作り直しを待つ。B-IX-02）
+            If store.IsCorrupted Then Return False
             ' 読み込むだけにしている間も上書きしない（ルートの情報をまだ持っていない。M2-57）
             If Volatile.Read(_rootsWaiting) <> 0 Then Return False
             SyncLock _saveGate

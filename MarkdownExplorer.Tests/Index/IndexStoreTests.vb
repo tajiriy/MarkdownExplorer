@@ -219,6 +219,27 @@ Public Class IndexStoreTests
         End Using
     End Function
 
+    ''' <summary>使えなくなった索引は、<see cref="IndexStore.ResetCorrupted"/> で空の索引に差し替えると、また読み書きできる。使えるうちは何もしない。</summary>
+    <TestMethod>
+    Public Async Function ResetCorruptedMakesStoreUsableAgain() As Task
+        Using store As IndexStore = CreateStore()
+            Assert.IsFalse(store.ResetCorrupted(), "使えるうちは差し替えない")
+            Assert.AreEqual(1, store.Read(Function(index) index.Count))
+            Dim notified As New ManualResetEventSlim(False)
+            AddHandler store.Corrupted, Sub(sender, e) notified.Set()
+            Await store.Submit(Sub(index) index.MarkCorrupted())
+            Assert.IsTrue(notified.Wait(Timeout))
+            Dim version As Long = store.Version
+            Assert.IsTrue(store.ResetCorrupted())
+            Assert.IsFalse(store.IsCorrupted)
+            Assert.IsTrue(store.Version > version)
+            Assert.AreEqual(0, store.Read(Function(index) index.Count))
+            Await store.Submit(Sub(index) index.Add(-1, "C:\other", EntryFlags.Directory, 1US, 0, 0))
+            Assert.AreEqual(1, store.Read(Function(index) index.Count))
+            notified.Dispose()
+        End Using
+    End Function
+
     ''' <summary>
     ''' 破棄すると、残っているまとまりを適用し終えてから止まり、以後は受け付けない。読み取りの途中に破棄しても、読み取りはそのまま終わる。
     ''' 書き込みのスレッドの中からの破棄・まとまりの追加は拒む。
