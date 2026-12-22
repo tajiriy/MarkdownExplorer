@@ -180,7 +180,7 @@ Public Class ViewerForm
         CreateReloadWatcher()
         _webViewGuide = New WebViewGuide(ViewerGuidePanel, ViewerView, ViewerRuntimeLabel, ViewerRuntimeLink, ViewerFailedLabel, ViewerStoppedLabel,
                                          Sub(text) MessageLabel.Text = text)
-        _links = New DocumentLinkRouter(Me, "ビューワ", Function() If(_files Is Nothing, Nothing, _files.DocumentPath), Sub(text) MessageLabel.Text = text,
+        _links = New DocumentLinkRouter(Me, "ビューワ", Function() If(_files Is Nothing, Nothing, _files.DocumentPath), Sub(text) MessageLabel.Text = ToolStripText.Escape(text),
                                         AddressOf OpenLink)
         Dim service As IndexService = AppServices.Index
         If service IsNot Nothing Then AddHandler service.Loaded, AddressOf IndexService_Loaded
@@ -206,14 +206,15 @@ Public Class ViewerForm
     ''' <summary>
     ''' 文書を開く（02 §7.3。M2-39）。履歴に積み（今の文書と同じなら積まずに読み直す）、本文に出す。本文の WebView2 を用意する前なら、用意できたときに出す。
     ''' fragment は、描いた後にスクロールする見出し（リンクの # の後。M2-40）。allowArchive が False（起動の引数）なら、zip の中のパスは見つからないパスと
-    ''' 同じに扱う（02 §5.6。M4-108a）。UI スレッドで呼ぶ。
+    ''' 同じに扱う（02 §5.6。M4-108a）。recordUsage が True なら、実際に開くときに利用として数える（編集モードの未保存の確かめでキャンセルしたら数えない。
+    ''' M4-329）。UI スレッドで呼ぶ。
     ''' </summary>
     Friend Sub OpenDocument(path As String, Optional fragment As String = Nothing, Optional highlightTerms As IReadOnlyList(Of String) = Nothing,
-                            Optional allowArchive As Boolean = True)
+                            Optional allowArchive As Boolean = True, Optional recordUsage As Boolean = False)
         If String.IsNullOrEmpty(path) OrElse IsDisposed Then Return
         ' 編集モードなら、未保存の変更を確かめ、編集モードを終えてから開く（02 §7.7）
         If _edit IsNot Nothing Then
-            AfterLeavingEditMode(Sub() OpenDocument(path, fragment, highlightTerms, allowArchive))
+            AfterLeavingEditMode(Sub() OpenDocument(path, fragment, highlightTerms, allowArchive, recordUsage))
             Return
         End If
         If allowArchive Then
@@ -222,6 +223,7 @@ Public Class ViewerForm
             _archiveRefused.Add(path)
         End If
         _history.Navigate(path)
+        If recordUsage Then AppServices.RecordUsage(path, False)
         _pendingFragment = fragment
         ' 本文検索の結果から開いたなら、その語を強調する。ほかの開き方（リンク・ファイルパネル・Ctrl+P）では強調を消す（02 §3.9。M3-09）
         _pendingBodyTerms = highlightTerms
@@ -303,25 +305,37 @@ Public Class ViewerForm
         Dim width As Integer = Math.Max(0, ViewerToolStrip.DisplayRectangle.Width - others - PathLabel.Margin.Horizontal - LogicalToDeviceUnits(2))
         If PathLabel.Width <> width Then PathLabel.Width = width
         Dim path As String = _history.Current
-        PathLabel.Text = If(path Is Nothing, "", FitText(path, width - LogicalToDeviceUnits(8), PathLabel.Font))
+        PathLabel.Text = If(path Is Nothing, "", ToolStripText.Escape(FitText(path, width - LogicalToDeviceUnits(8), PathLabel.Font)))
     End Sub
 
-    ''' <summary>text が width に収まらなければ、先頭を「…」にして、収まるだけの末尾を残す（末尾のファイル名を優先して見せる）。</summary>
+    ''' <summary>
+    ''' text が width に収まらなければ、先頭を「…」にして、収まるだけの末尾を残す（末尾のファイル名を優先して見せる）。幅は、ToolStrip に出すときの
+    ''' アンパサンドの扱い（<see cref="ToolStripText.Escape"/> で 2 つにして、1 つとして描かれる）に合わせて、置き換える前の文字を NoPrefix で測る。
+    ''' サロゲートペアの途中では切らない。返すのは置き換える前の文字で、出すときに <see cref="ToolStripText.Escape"/> を通す。
+    ''' </summary>
     Private Shared Function FitText(text As String, width As Integer, font As Font) As String
         If width <= 0 Then Return ""
-        If TextRenderer.MeasureText(text, font).Width <= width Then Return text
+        Const flags As TextFormatFlags = TextFormatFlags.NoPrefix
+        If TextRenderer.MeasureText(text, font, New Size(Integer.MaxValue, Integer.MaxValue), flags).Width <= width Then Return text
         ' 末尾の何文字を残せるか（残す文字が多いほど幅が広い。二分探索）
         Dim low As Integer = 0
         Dim high As Integer = text.Length
         While low < high
             Dim middle As Integer = (low + high + 1) \ 2
-            If TextRenderer.MeasureText("…" & text.Substring(text.Length - middle), font).Width <= width Then
+            If TextRenderer.MeasureText("…" & TailOf(text, middle), font, New Size(Integer.MaxValue, Integer.MaxValue), flags).Width <= width Then
                 low = middle
             Else
                 high = middle - 1
             End If
         End While
-        Return If(low = 0, "…", "…" & text.Substring(text.Length - low))
+        Return If(low = 0, "…", "…" & TailOf(text, low))
+    End Function
+
+    ''' <summary>text の末尾の count 文字。先頭がサロゲートペアの後半なら、その 1 文字を除く（ペアの途中で切らない。M4-329）。</summary>
+    Private Shared Function TailOf(text As String, count As Integer) As String
+        Dim start As Integer = text.Length - count
+        If start > 0 AndAlso start < text.Length AndAlso Char.IsLowSurrogate(text(start)) Then start += 1
+        Return text.Substring(start)
     End Function
 
     Private Sub ViewerToolStrip_SizeChanged(sender As Object, e As EventArgs) Handles ViewerToolStrip.SizeChanged
@@ -681,7 +695,7 @@ Public Class ViewerForm
             Do
                 Await Task.Delay(RecoverCheckInterval)
                 waited += RecoverCheckInterval
-                If IsDisposed OrElse version <> _loadVersion Then Return
+                If IsDisposed OrElse version <> _loadVersion OrElse Not _viewerReady Then Return
                 If Not AppServices.PreviewReads.IsStalled(path) Then Exit Do
                 If waited >= RecoverWaitLimit Then Return
             Loop
@@ -1038,7 +1052,7 @@ Public Class ViewerForm
     ''' <summary>PDF を書き出した（ステータスバーに知らせる。02 §7.6。M4-46）。</summary>
     Private Sub PdfExport_Saved(path As String)
         If IsDisposed Then Return
-        MessageLabel.Text = "PDF に出力しました: " & If(FolderPath.GetName(path), path)
+        MessageLabel.Text = ToolStripText.Escape("PDF に出力しました: " & If(FolderPath.GetName(path), path))
     End Sub
 
     Private Sub PdfExport_FormClosed(sender As Object, e As FormClosedEventArgs)
@@ -1077,8 +1091,7 @@ Public Class ViewerForm
         If IsDisposed OrElse String.IsNullOrEmpty(path) Then Return
         If Not HostForm.ConfirmLargeDocument(Me, path, size) OrElse IsDisposed Then Return
         Activate()
-        OpenDocument(path)
-        AppServices.RecordUsage(path, False)
+        OpenDocument(path, recordUsage:=True)
         If notice IsNot Nothing Then MessageLabel.Text = notice
     End Sub
 
@@ -1108,14 +1121,15 @@ Public Class ViewerForm
                 toSavedLines = choice.Value
             End If
             Dim line As Integer = 1
-            If _viewerReady AndAlso _page IsNot Nothing AndAlso _showingDocument Then
+            ' 読み込み中は、ページがまだ前の文書を出している。その行は今の文書のものではないので、尋ねない（M4-329）
+            If _viewerReady AndAlso _page IsNot Nothing AndAlso _showingDocument AndAlso String.Equals(_shownPath, path, StringComparison.OrdinalIgnoreCase) Then
                 Dim top As Integer = Await _page.RequestTopLineAsync(500)
                 If top > 0 Then line = top
                 If toSavedLines AndAlso _edit IsNot Nothing Then line = Math.Max(1, _edit.SavedLineOf(line))
             End If
             If IsDisposed Then Return
             Dim problem As String = Await EditorLauncher.OpenAsync(path, line)
-            If problem IsNot Nothing AndAlso Not IsDisposed Then MessageLabel.Text = problem
+            If problem IsNot Nothing AndAlso Not IsDisposed Then MessageLabel.Text = ToolStripText.Escape(problem)
         Catch ex As Exception
             ' 想定外（記録して知らせる。Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Error, "ビューワ: 外部エディタで開けなかった", ex)
@@ -1156,7 +1170,7 @@ Public Class ViewerForm
         If IsDisposed OrElse path Is Nothing Then Return
         Try
             Clipboard.SetDataObject(path, True, 5, 100)
-            MessageLabel.Text = "パスをコピーしました: " & path
+            MessageLabel.Text = ToolStripText.Escape("パスをコピーしました: " & path)
         Catch ex As Runtime.InteropServices.ExternalException
             ' ほかのアプリがクリップボードを開いたまま（想定内）
             AppServices.Log.Write(LogLevel.Warning, "ビューワ: パスをクリップボードに入れられなかった", ex)
@@ -1708,7 +1722,8 @@ Public Class ViewerForm
             RestartEditing()
             Return
         End If
-        LoadDocument(path, keepScroll:=True)
+        ' 読み込み中（ページがまだ前の文書を出している）なら、前の文書の位置を引き継がない（M4-329）
+        LoadDocument(path, keepScroll:=String.Equals(_shownPath, path, StringComparison.OrdinalIgnoreCase))
     End Sub
 
     ''' <summary>
@@ -1778,9 +1793,9 @@ Public Class ViewerForm
                 If link.NewWindow Then
                     host.OpenViewer(link.Path, newWindow:=True, fragment:=link.Fragment)
                 Else
-                    OpenDocument(link.Path, link.Fragment)
+                    OpenDocument(link.Path, link.Fragment, recordUsage:=True)
                 End If
-                AppServices.RecordUsage(link.Path, False)
+                If link.NewWindow Then AppServices.RecordUsage(link.Path, False)
             Case LocalLinkAction.OpenFolder
                 host.ShowInExplorer(link.Path, Nothing, link.NewWindow)
             Case Else
@@ -2312,8 +2327,7 @@ Public Class ViewerForm
                 ' （戻すと、↓ でその先へ進めない。M4-100。07 §1 の 177 を改めた）
                 If Not HostForm.ConfirmLargeDocument(Me, info.Path, info.Size) Then Return
                 If IsDisposed Then Return
-                OpenDocument(info.Path)
-                AppServices.RecordUsage(info.Path, False)
+                OpenDocument(info.Path, recordUsage:=True)
             Case PanelNodeKind.Up
                 ShowFilePanelFolder(info.Path)
         End Select
@@ -2559,8 +2573,8 @@ Public Class ViewerForm
 
     ''' <summary>自動リロードの知らせを、ステータスバーに出す（読み込めたら消す）。</summary>
     Private Sub ShowReloadNotice(text As String)
-        MessageLabel.Text = text
-        _reloadNotice = text
+        MessageLabel.Text = ToolStripText.Escape(text)
+        _reloadNotice = MessageLabel.Text
     End Sub
 
     ''' <summary>自動リロードの知らせを消す（その後にほかの知らせ〔リンクなど〕を出していたら、そちらは残す）。</summary>
@@ -2635,6 +2649,9 @@ Public Class ViewerForm
 
     Private Sub ViewerForm_FormClosed(sender As Object, e As FormClosedEventArgs) Handles MyBase.FormClosed
         _panelBrowse.Cancel()
+        ' 順番を待っている読み込みと、時間切れの後の読み直しをやめる（閉じた後に、クラウドのみの文書のダウンロードが始まらないように。M4-329）
+        _loadVersion += 1
+        If _loadCancellation IsNot Nothing Then _loadCancellation.Cancel()
         SaveWindowState()
         DiscardPrefetch(_prefetch)
         _prefetch = Nothing

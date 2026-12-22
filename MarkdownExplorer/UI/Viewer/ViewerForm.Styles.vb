@@ -197,7 +197,7 @@ Partial Class ViewerForm
         If name Is Nothing Then Return
         Try
             Dim problem As String = Await UserStyleCommands.OpenCssAsync(AppliedStylesFolder(), name)
-            If problem IsNot Nothing AndAlso Not IsDisposed Then MessageLabel.Text = problem
+            If problem IsNot Nothing AndAlso Not IsDisposed Then MessageLabel.Text = ToolStripText.Escape(problem)
         Catch ex As Exception
             ' 想定外（記録して知らせる。Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Error, "ビューワ: 独自スタイルを外部エディタで開けなかった", ex)
@@ -227,7 +227,7 @@ Partial Class ViewerForm
         Try
             Dim folder As String = AppliedStylesFolder()
             Dim problem As String = Await UserStyleCommands.OpenFolderAsync(folder, IsDefaultStylesFolder(folder))
-            If problem IsNot Nothing AndAlso Not IsDisposed Then MessageLabel.Text = problem
+            If problem IsNot Nothing AndAlso Not IsDisposed Then MessageLabel.Text = ToolStripText.Escape(problem)
         Catch ex As Exception
             ' 想定外（記録して知らせる。Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Error, "ビューワ: スタイルのフォルダを開けなかった", ex)
