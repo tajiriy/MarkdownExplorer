@@ -129,8 +129,9 @@ Namespace Platform
         Private Shared Function ParseToPidl(path As String) As IntPtr
             Try
                 Return ShellItemIds.Parse(path)
-            Catch ex As Exception When TypeOf ex Is COMException OrElse TypeOf ex Is IO.IOException
-                ' HRESULT は、ファイルがない・パスがない（FileNotFoundException・DirectoryNotFoundException）などが、型つきの例外で来る。0x8007xxxx は Win32 エラーの HRESULT
+            Catch ex As Exception When Not TypeOf ex Is OutOfMemoryException
+                ' ThrowExceptionForHR は HRESULT によって型の違う例外（FileNotFoundException・UnauthorizedAccessException・ArgumentException・COMException など）にする。
+                ' 型によらず HRESULT から作り直し、呼び出し側が「想定内」とする Win32Exception にそろえる。0x8007xxxx は Win32 エラーの HRESULT
                 If (ex.HResult And &HFFFF0000) = &H80070000 Then Throw New Win32Exception(ex.HResult And &HFFFF)
                 Throw New Win32Exception(0, "開けませんでした（" & ex.Message & "）")
             End Try

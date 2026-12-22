@@ -47,4 +47,15 @@ Public Class ShellLauncherTests
         Assert.IsTrue(ex.NativeErrorCode = 2 OrElse ex.NativeErrorCode = 3, "ファイル・パスが見つからない: " & ex.NativeErrorCode)
     End Sub
 
+    ''' <summary>PIDL を作れない形のパス（使えない文字・長すぎる・相対）も、型によらず Win32Exception になる（呼び出し側が「想定内」として扱う型）。</summary>
+    <TestMethod>
+    Public Sub MalformedPathsThrowWin32Exception()
+        For Each bad As String In {"C:\a<b>c", "C:\" & New String("a"c, 300) & "\x.txt", "relative\none.txt"}
+            Dim path As String = bad
+            Assert.ThrowsExactly(Of Win32Exception)(
+                Sub() StaWorker.RunAsync("ShellLauncherTest",
+                                         Function() ShellLauncher.Execute(path, Nothing, IntPtr.Zero, Nothing, ShellLauncher.SEE_MASK_FLAG_NO_UI)).GetAwaiter().GetResult(), "[" & bad & "]")
+        Next
+    End Sub
+
 End Class
