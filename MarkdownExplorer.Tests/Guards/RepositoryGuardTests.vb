@@ -42,36 +42,57 @@ Public Class RepositoryGuardTests
         Assert.IsTrue(count > 10, "フォームが見つからない（探し方が壊れている）: " & count)
     End Sub
 
-    ''' <summary>環境変数 <c>MDEXPLORER_DEBUG_*</c>（動作確認用）を読む処理は、<c>#If DEBUG</c> の中だけにある（Release の exe は環境変数を読まない。CLAUDE.md）。</summary>
+    ''' <summary>
+    ''' 環境変数を読む処理（<c>GetEnvironmentVariable</c>。名前を定数で渡す読み方も含む）と <c>MDEXPLORER_DEBUG_</c> の名前を持つ定数は、<c>#If DEBUG</c> の中だけにある
+    ''' （動作確認用。Release の exe は環境変数を読まず、名前も持たない。CLAUDE.md）。<c>#Else</c>・<c>#ElseIf</c>・DEBUG 以外の条件の側は、外とみなす（安全な側）。
+    ''' 外にあってよい読み取りは <see cref="AllowedEnvironmentReads"/> に書く。
+    ''' </summary>
     <TestMethod>
     Public Sub DebugEnvironmentVariablesAreReadOnlyInDebugBlocks()
         Dim root As String = RepositoryLocator.Root()
         Dim problems As New List(Of String)
-        Dim found As Integer = 0
+        Dim debugReads As Integer = 0
         For Each folder As String In {"MarkdownExplorer", "MarkdownExplorer.Core", "MarkdownExplorer.Updater"}
             For Each path1 As String In SourceFiles(Path.Combine(root, folder), "*.vb")
-                ' 各行が、#If DEBUG の「真」の側にあるか（#Else の側・Not DEBUG は偽）
+                Dim relative As String = path1.Substring(root.Length).TrimStart("\"c, "/"c).Replace("\"c, "/"c)
+                ' 各行が、#If DEBUG Then の「真」の側にあるか。入れ子は、外側もすべて真のときだけ真とみなす
                 Dim stack As New Stack(Of Boolean)
                 Dim lineNumber As Integer = 0
                 For Each line As String In File.ReadAllLines(path1)
                     lineNumber += 1
                     Dim trimmed As String = line.Trim()
+                    Dim inDebug As Boolean = stack.Count > 0 AndAlso stack.Peek()
                     If trimmed.StartsWith("#If ", StringComparison.OrdinalIgnoreCase) Then
-                        stack.Push(Regex.IsMatch(trimmed, "^#If\s+DEBUG\s+Then", RegexOptions.IgnoreCase))
+                        Dim parent As Boolean = stack.Count = 0 OrElse stack.Peek()
+                        Dim isDebug As Boolean = Regex.IsMatch(trimmed, "^#If\s+DEBUG\s+Then\s*('.*)?$", RegexOptions.IgnoreCase)
+                        stack.Push(parent AndAlso isDebug)
                     ElseIf trimmed.StartsWith("#ElseIf", StringComparison.OrdinalIgnoreCase) OrElse trimmed.StartsWith("#Else", StringComparison.OrdinalIgnoreCase) Then
                         If stack.Count > 0 Then stack.Pop() : stack.Push(False)
                     ElseIf trimmed.StartsWith("#End If", StringComparison.OrdinalIgnoreCase) Then
                         If stack.Count > 0 Then stack.Pop()
-                    ElseIf Not trimmed.StartsWith("'", StringComparison.Ordinal) AndAlso trimmed.Contains("MDEXPLORER_DEBUG_") AndAlso trimmed.Contains("GetEnvironmentVariable") Then
-                        found += 1
-                        If stack.Count = 0 OrElse Not stack.Peek() Then problems.Add(path1.Substring(root.Length) & ":" & lineNumber)
+                    ElseIf Not trimmed.StartsWith("'", StringComparison.Ordinal) Then
+                        Dim read As Match = Regex.Match(trimmed, "GetEnvironmentVariable(\(\s*[^()]*\))?")
+                        Dim names As Boolean = trimmed.Contains("MDEXPLORER_DEBUG_") AndAlso Regex.IsMatch(trimmed, "\bConst\b")
+                        If read.Success AndAlso inDebug Then debugReads += 1
+                        If inDebug Then Continue For
+                        If names Then problems.Add(relative & ":" & lineNumber & "（名前の定数）")
+                        If read.Success AndAlso Not AllowedEnvironmentReads.Contains(relative & ":" & read.Value) Then problems.Add(relative & ":" & lineNumber)
                     End If
                 Next
             Next
         Next
-        Assert.IsTrue(found > 0, "MDEXPLORER_DEBUG_ を読む所が見つからない（探し方が壊れている）")
-        Assert.AreEqual(0, problems.Count, "#If DEBUG の外で MDEXPLORER_DEBUG_ を読んでいる: " & String.Join(", ", problems))
+        Assert.IsTrue(debugReads > 0, "#If DEBUG の中に、環境変数を読む所が見つからない（探し方が壊れている）")
+        Assert.AreEqual(0, problems.Count, "#If DEBUG の外で、環境変数を読む・MDEXPLORER_DEBUG_ の名前を持つ所がある（正当な読み取りなら AllowedEnvironmentReads に書く）: " & String.Join(", ", problems))
     End Sub
+
+    ''' <summary>
+    ''' <c>#If DEBUG</c> の外にあってよい環境変数の読み取り（「パス:GetEnvironmentVariable(引数)」。関数の参照〔AddressOf〕渡しは引数なし）。
+    ''' どれも、Core が決めた名前（PATH・LOCALAPPDATA など）を引くための関数を渡すもので、<c>MDEXPLORER_DEBUG_</c> の名前は渡さない。
+    ''' </summary>
+    Private Shared ReadOnly AllowedEnvironmentReads As New HashSet(Of String)(StringComparer.Ordinal) From {
+        "MarkdownExplorer/App/AppServices.vb:GetEnvironmentVariable(name)",
+        "MarkdownExplorer/Platform/RootKinds.vb:GetEnvironmentVariable(name)",
+        "MarkdownExplorer/UI/Explorer/ExplorerForm.FileOperations.vb:GetEnvironmentVariable"}
 
     ''' <summary>ソースの <c>.vb</c> は BOM 付きの UTF-8 で、改行が CRLF と LF で混ざらない（CLAUDE.md。Git は CRLF に統一する）。</summary>
     <TestMethod>
@@ -101,6 +122,7 @@ Public Class RepositoryGuardTests
     Public Sub ThirdPartyNoticesListEveryBundledComponent()
         Dim root As String = RepositoryLocator.Root()
         Dim notices As String = File.ReadAllText(Path.Combine(root, "THIRDPARTY-NOTICES.txt"))
+        Dim noticeLines As String() = File.ReadAllLines(Path.Combine(root, "THIRDPARTY-NOTICES.txt"))
         Dim missing As New SortedSet(Of String)
         For Each project As String In {"MarkdownExplorer", "MarkdownExplorer.Core", "MarkdownExplorer.Updater"}
             Dim lockFile As String = Path.Combine(root, project, "packages.lock.json")
@@ -116,7 +138,11 @@ Public Class RepositoryGuardTests
                     If package.Name = "Microsoft.NETCore.Platforms" Then Continue For
                     ' SQLitePCLRaw の部品は、まとめて「SQLitePCLRaw」の名前で載せている
                     Dim listed As String = If(package.Name.StartsWith("SQLitePCLRaw.", StringComparison.Ordinal), "SQLitePCLRaw", package.Name)
-                    If Not notices.IndexOf(listed, StringComparison.OrdinalIgnoreCase) >= 0 Then missing.Add(package.Name)
+                    If Not notices.IndexOf(listed, StringComparison.OrdinalIgnoreCase) >= 0 Then
+                        missing.Add(package.Name)
+                    ElseIf Not VersionIsListed(noticeLines, listed, CStr(package.Value("resolved"))) Then
+                        missing.Add(package.Name & " " & CStr(package.Value("resolved")) & "（版が載っていない）")
+                    End If
                 Next
             Next
         Next
@@ -155,6 +181,17 @@ Public Class RepositoryGuardTests
         StringAssert.Contains(js, "trust: false")
         Assert.IsFalse(Regex.IsMatch(js, "trust:\s*true"), "KaTeX の trust を true にしない")
     End Sub
+
+    ''' <summary>部品の名前が出ている行とその次の 2 行のどれかに、ロックファイルで解決された版の文字がある（まとめ書きでもよい。ゆるい照合）。</summary>
+    Private Shared Function VersionIsListed(lines As String(), name As String, version As String) As Boolean
+        For i As Integer = 0 To lines.Length - 1
+            If lines(i).IndexOf(name, StringComparison.OrdinalIgnoreCase) < 0 Then Continue For
+            For j As Integer = i To Math.Min(i + 2, lines.Length - 1)
+                If lines(j).IndexOf(version, StringComparison.Ordinal) >= 0 Then Return True
+            Next
+        Next
+        Return False
+    End Function
 
     Private Shared Function ConstantOf(js As String, name As String) As Integer
         Dim match As Match = Regex.Match(js, "const\s+" & name & "\s*=\s*([0-9 *]+);")

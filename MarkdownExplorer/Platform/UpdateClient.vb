@@ -98,8 +98,10 @@ Friend NotInheritable Class UpdateClient
     ''' <summary>ダウンロードでデータが届かないまま待つ時間（02 §11.3 の 3）。</summary>
     Friend Shared ReadOnly IdleTimeout As TimeSpan = TimeSpan.FromSeconds(30)
 
-    ''' <summary>確かめる先の URL を替える環境変数（Debug ビルドだけ）。</summary>
+#If DEBUG Then
+    ''' <summary>確かめる先の URL を替える環境変数（Debug ビルドだけ。Release には名前も入れない）。</summary>
     Friend Const DebugUrlVariable As String = "MDEXPLORER_DEBUG_UPDATE_URL"
+#End If
 
     Private Const MaxRedirects As Integer = 5
 
