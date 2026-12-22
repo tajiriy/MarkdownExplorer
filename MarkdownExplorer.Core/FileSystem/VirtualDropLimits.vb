@@ -53,13 +53,6 @@
             End Select
         End Function
 
-        ''' <summary>
-        ''' 書き出した合計 written バイトの後に、次の項目（大きさ size バイト）を書けるか。合計の上限を超えるなら False。
-        ''' </summary>
-        Public Shared Function CanWrite(written As Long, size As Long) As Boolean
-            Return size >= 0 AndAlso written >= 0 AndAlso written + size <= MaxTotalBytes
-        End Function
-
     End Class
 
 End Namespace

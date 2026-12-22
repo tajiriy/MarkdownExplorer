@@ -19,12 +19,4 @@ Public Class VirtualDropLimitsTests
         Assert.AreEqual("", VirtualDropLimits.Describe(VirtualDropProblem.None))
     End Sub
 
-    ''' <summary>書きながら数える合計が上限を超える項目は書けない。</summary>
-    <TestMethod>
-    Public Sub CountsRunningTotal()
-        Assert.IsTrue(VirtualDropLimits.CanWrite(0, VirtualDropLimits.MaxTotalBytes))
-        Assert.IsFalse(VirtualDropLimits.CanWrite(1, VirtualDropLimits.MaxTotalBytes))
-        Assert.IsFalse(VirtualDropLimits.CanWrite(0, -1))
-    End Sub
-
 End Class
