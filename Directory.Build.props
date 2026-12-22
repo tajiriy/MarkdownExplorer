@@ -11,4 +11,12 @@
     <NuGetAuditMode>all</NuGetAuditMode>
     <WarningsAsErrors>$(WarningsAsErrors);NU1901;NU1902;NU1903;NU1904</WarningsAsErrors>
   </PropertyGroup>
+
+  <!--
+    配る exe・DLL に、ビルドした PC の絶対パス（pdb のパス）を入れない（09 の S-32）。Release のときだけ、リポジトリの根を /_/ に置き換える
+    （Debug は、デバッガーがソースを見つけられるよう置き換えない）。Configuration は、build.ps1 が -p:Configuration で渡す。
+  -->
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <PathMap>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)'))=/_/</PathMap>
+  </PropertyGroup>
 </Project>

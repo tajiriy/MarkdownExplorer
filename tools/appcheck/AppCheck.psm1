@@ -923,6 +923,77 @@ function Test-WorkspaceRemovable([string]$Path) {
     return (Test-Path -LiteralPath (Join-Path $full $script:WorkspaceMarker) -PathType Leaf)
 }
 
+function Get-WorkspaceAppProcess {
+    <#
+    .SYNOPSIS
+        確認用のフォルダの中の exe から動いている MarkdownExplorer（と更新用の exe）のプロセス。-CopyBuild で写した exe が、自動更新で再起動したとき
+        （更新用の exe が新しい版を起動する）、この道具が起動したのとは別のプロセスになる。パスが確認用のフォルダの中のものだけを返す。
+    #>
+    param([Parameter(Mandatory)][string]$WorkDir, [uint32[]]$ExceptPid = @())
+    $prefix = [IO.Path]::GetFullPath($WorkDir).TrimEnd('\') + '\'
+    $found = foreach ($process in @(Get-Process -Name 'MarkdownExplorer', 'MarkdownExplorer.Updater' -ErrorAction SilentlyContinue)) {
+        if ($ExceptPid -contains [uint32]$process.Id) { continue }
+        $path = $null
+        try { $path = $process.Path } catch { $path = $null }
+        if ($path -and ([IO.Path]::GetFullPath($path)).StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { $process }
+    }
+    return @($found)
+}
+
+function Stop-WorkspaceApp {
+    <#
+    .SYNOPSIS
+        確認用のフォルダの中の exe から動いているアプリ（更新で再起動したもの）を閉じる。窓に WM_CLOSE を送り、終わらなければそのプロセスだけを止める。
+        更新用の exe が新しい版を起動するまでに少し間があるので、見つからない状態が続くまで見張る。止めた数を返す。
+    #>
+    param([Parameter(Mandatory)][string]$WorkDir, [uint32[]]$ExceptPid = @(), [int]$TimeoutSec = 15)
+    $stopped = 0
+    $quiet = 0
+    $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSec * 3)
+    while ($quiet -lt 3 -and [DateTime]::UtcNow -lt $deadline) {
+        $found = @(Get-WorkspaceAppProcess -WorkDir $WorkDir -ExceptPid $ExceptPid)
+        if ($found.Count -eq 0) { $quiet++; Start-Sleep -Milliseconds 500; continue }
+        $quiet = 0
+        foreach ($process in $found) {
+            [void]$script:AppPids.Add([uint32]$process.Id)
+            if (-not $process.HasExited) {
+                foreach ($hwnd in [MdxAppCheck.Win32]::TopLevelWindows([uint32]$process.Id)) {
+                    if ([MdxAppCheck.Win32]::IsWindowVisible($hwnd)) { [void][MdxAppCheck.Win32]::PostMessageW($hwnd, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) }
+                }
+                if (-not $process.WaitForExit($TimeoutSec * 1000)) {
+                    Write-Warning "更新で再起動したアプリ（PID $($process.Id)）が $TimeoutSec 秒で終わらなかったので止めた"
+                    try { $process.Kill(); [void]$process.WaitForExit(5000) } catch { }
+                }
+            }
+            [void]$script:AppPids.Remove([uint32]$process.Id)
+            $stopped++
+        }
+    }
+    return $stopped
+}
+
+function Remove-StaleAppCheckWorkspace {
+    <#
+    .SYNOPSIS
+        一時フォルダに残った古い確認用のフォルダ（mdx-check-* のうち、New-AppCheckWorkspace の印があるもの）を、更新日時が -OlderThanDays より前のものだけ消す。
+        確認用のフォルダの中の exe が動いているもの・今のセッションのものは消さない。-WhatIf で消すものの一覧だけを見られる。消したフォルダの数を返す。
+    #>
+    [CmdletBinding(SupportsShouldProcess)]
+    param([int]$OlderThanDays = 1)
+    $temp = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
+    $limit = (Get-Date).AddDays(-$OlderThanDays)
+    $removed = 0
+    foreach ($dir in @(Get-ChildItem -LiteralPath $temp -Directory -Filter 'mdx-check-*' -Force -ErrorAction SilentlyContinue)) {
+        if (-not (Test-WorkspaceRemovable $dir.FullName)) { continue }
+        if ($dir.LastWriteTime -ge $limit) { continue }
+        if (@(Get-WorkspaceAppProcess -WorkDir $dir.FullName).Count -gt 0) { Write-Warning "動いているアプリがあるので消さない: $($dir.FullName)"; continue }
+        if (-not $PSCmdlet.ShouldProcess($dir.FullName, '古い確認用のフォルダを消す')) { continue }
+        Remove-Item -LiteralPath $dir.FullName -Recurse -Force -ErrorAction SilentlyContinue
+        if (Test-Path -LiteralPath $dir.FullName) { Write-Warning "消せなかった: $($dir.FullName)" } else { $removed++ }
+    }
+    return $removed
+}
+
 function Get-SingleInstanceGuids {
     # 単一インスタンスの見分け（04 §10。M4-197）。Debug ビルドだけ GUID が違うので、利用者の Release と並べて起動できる。
     # GUID は AssemblyInfo.vb（正）から読む（道具に写さない。読めなければ止める）
@@ -1050,9 +1121,14 @@ function Start-AppCheck {
         throw "更新の確かめ先は http://127.0.0.1:<port>/ の偽のサーバーだけにする: $UpdateUrl"
     }
     if ($CopyBuild) {
+        # app がすでにあるとき（2 回目以降の起動）に Copy-Item -Destination app すると、中に入れ子（app\Debug）で写り、前の写しの exe を起動してしまう。
+        # 毎回、まだない名前（app・app2・app3...）へ、出力の中身を写す（-RemoveWorkDir でまとめて消える）
         $appDir = Join-Path $Workspace.WorkDir 'app'
-        Copy-Item -LiteralPath (Split-Path $exe) -Destination $appDir -Recurse -Force
+        for ($n = 2; (Test-Path -LiteralPath $appDir); $n++) { $appDir = Join-Path $Workspace.WorkDir "app$n" }
+        [void][IO.Directory]::CreateDirectory($appDir)
+        Copy-Item -Path (Join-Path (Split-Path $exe) '*') -Destination $appDir -Recurse -Force
         $exe = Join-Path $appDir (Split-Path $exe -Leaf)
+        if (-not (Test-Path -LiteralPath $exe)) { throw "出力を写した先に exe がない: $exe" }
     }
 
     $snapshot = Get-DataDirSnapshot $script:RealDataDir
@@ -1257,6 +1333,11 @@ function Stop-AppCheck {
             $killed = $true
         }
     }
+    # 確認用のフォルダに写した exe（-CopyBuild）が自動更新で再起動していたら、その新しいプロセスも閉じる（残ると、フォルダも消せない）
+    $restartedStopped = 0
+    if (Test-InsideWorkspace -Path $Session.Exe -WorkDir $Session.WorkDir) {
+        $restartedStopped = Stop-WorkspaceApp -WorkDir $Session.WorkDir -ExceptPid @($Session.Pid) -TimeoutSec $TimeoutSec
+    }
     $after = @(Get-DataDirSnapshot $script:RealDataDir)
     $before = @($Session.RealSnapshot)
     $beforeSet = New-Object 'System.Collections.Generic.HashSet[string]'
@@ -1299,6 +1380,7 @@ function Stop-AppCheck {
     return [pscustomobject]@{
         ExitCode          = $(if ($process.HasExited) { $process.ExitCode } else { $null })
         Killed            = $killed
+        RestartedStopped  = $restartedStopped
         RealDataUnchanged = $unchanged
         RealDataChanges   = $changes
         OtherAppRunning   = $otherRunning
@@ -2339,5 +2421,6 @@ Export-ModuleMember -Function @(
     'Get-WindowDpi', 'Set-WindowSize', 'Get-WindowPixel', 'Get-TreeViewInfo', 'Get-TreeRowPoint', 'Get-ListViewInfo',
     'Get-MessageBox', 'Close-MessageBox', 'Set-FileDialogPath', 'Test-UserClipboardRestorable', 'Set-CheckClipboardText',
     'Get-UiaElement', 'Find-UiaElement', 'Get-UiaCenter', 'Select-UiaTab', 'Get-UiaSelectedNames',
-    'Get-AppLog', 'Wait-AppLog', 'Invoke-AppDbQuery', 'New-FakeEditor'
+    'Get-AppLog', 'Wait-AppLog', 'Invoke-AppDbQuery', 'New-FakeEditor',
+    'Remove-StaleAppCheckWorkspace'
 )
