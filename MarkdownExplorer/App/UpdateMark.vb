@@ -77,7 +77,7 @@ Friend NotInheritable Class UpdateMark
     ''' <summary>知らせの文（配布フォルダか、リリースのページの zip を展開し直す案内。取得元の設定は、Core を読む前なので見ない）。</summary>
     Friend Shared Function InterruptedNoticeText(folder As String) As String
         Return "前回の更新が途中で止まりました。新しい版と古い版のファイルが混ざり、動かないことがあります。" & vbCrLf & vbCrLf &
-               "動かないときは、配布フォルダかリリースのページの zip を、次のフォルダに展開し直してください。" & vbCrLf &
+               "動かないときは、配布フォルダ（設定の取得元が配布フォルダのとき）かリリースのページの zip を、次のフォルダに展開し直してください。" & vbCrLf &
                "（置き換える前のファイルは、このフォルダに *.old-update の名前で残っています）" & vbCrLf & vbCrLf & folder
     End Function
 
@@ -99,8 +99,20 @@ Friend NotInheritable Class UpdateMark
         End Try
     End Function
 
-    ''' <summary><c>OnInitialize</c> から呼ぶ。置き換えの途中で止まった後の最初の起動なら、メッセージボックスで知らせる。</summary>
-    Friend Shared Sub NoticeInterruptedUpdate()
+    ''' <summary>
+    ''' 診断のコマンド（先頭の引数が <c>--diag-</c> で始まる起動。画面を出さずに測る前提）か。BCL だけで見る（Core の <c>LaunchArguments</c> は使えない）。
+    ''' </summary>
+    Friend Shared Function IsDiagnosticsLaunch(arguments As IEnumerable(Of String)) As Boolean
+        Dim first As String = If(arguments, Enumerable.Empty(Of String)()).FirstOrDefault()
+        Return first IsNot Nothing AndAlso first.StartsWith("--diag-", StringComparison.OrdinalIgnoreCase)
+    End Function
+
+    ''' <summary>
+    ''' <c>OnInitialize</c> から呼ぶ。置き換えの途中で止まった後の最初の起動なら、メッセージボックスで知らせる。診断のコマンド（<c>--diag-</c>）の起動では出さない
+    ''' （単体テストが起動して待つので、メッセージボックスで止まらないように）。
+    ''' </summary>
+    Friend Shared Sub NoticeInterruptedUpdate(arguments As IEnumerable(Of String))
+        If IsDiagnosticsLaunch(arguments) Then Return
         NoticeInterruptedUpdate(JournalFile(), AppFolder(),
                                 Sub(text As String)
                                     System.Windows.Forms.MessageBox.Show(text, "MarkdownExplorer の更新", System.Windows.Forms.MessageBoxButtons.OK, System.Windows.Forms.MessageBoxIcon.Warning)

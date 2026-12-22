@@ -169,4 +169,14 @@ Public Class UpdateCleanUpTests
         End Try
     End Sub
 
+    ''' <summary>診断のコマンド（先頭の引数が --diag- で始まる）の起動では、途中で止まった知らせを出さない（測る前提で、メッセージボックスで止まらないように）。</summary>
+    <TestMethod>
+    Public Sub DiagnosticsLaunchIsRecognizedByFirstArgument()
+        Assert.IsTrue(MarkdownExplorer.UpdateMark.IsDiagnosticsLaunch({"--diag-scan", "C:\x"}))
+        Assert.IsTrue(MarkdownExplorer.UpdateMark.IsDiagnosticsLaunch({"--DIAG-memory", "c"}))
+        Assert.IsFalse(MarkdownExplorer.UpdateMark.IsDiagnosticsLaunch({"a.md", "--diag-scan"}), "先頭でない")
+        Assert.IsFalse(MarkdownExplorer.UpdateMark.IsDiagnosticsLaunch(New String() {}))
+        Assert.IsFalse(MarkdownExplorer.UpdateMark.IsDiagnosticsLaunch(Nothing))
+    End Sub
+
 End Class

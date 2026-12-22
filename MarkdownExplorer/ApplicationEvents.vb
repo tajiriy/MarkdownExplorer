@@ -23,12 +23,15 @@ Namespace My
         ''' 何も開かずに終わる（02 §11.3 の 9。04 §10.1。M4-66）。このメソッドでは Core の型を使わない（使うと、置き換えの途中の DLL を読んでしまう）。
         ''' </summary>
         Protected Overrides Function OnInitialize(commandLineArgs As ObjectModel.ReadOnlyCollection(Of String)) As Boolean
+            ' 置き換えの途中で止まった後なら、最初に知らせる（新旧の混ざった本体が最初のウィンドウまで起動できなくても届くように、ほかの処理より先に。
+            ' 更新中は印が持たれているので、知らせず、下の見送りになる。診断のコマンドでは出さない）。B-UP-02。M4-332
+            UpdateMark.NoticeInterruptedUpdate(commandLineArgs)
+            Dim deferred As Boolean = UpdateMark.ShouldDefer(commandLineArgs)
 #If DEBUG Then
+            ' 上の 2 つを呼んだ後に記録する（この 2 つが Core を読んでしまう変更を見つけられるように）
             RecordInitialAssemblies()
 #End If
-            If UpdateMark.ShouldDefer(commandLineArgs) Then Return False
-            ' 置き換えの途中で止まった後なら、最初に知らせる（新旧の混ざった本体が最初のウィンドウまで起動できなくても届くように。B-UP-02。M4-332）
-            UpdateMark.NoticeInterruptedUpdate()
+            If deferred Then Return False
             Return MyBase.OnInitialize(commandLineArgs)
         End Function
 
