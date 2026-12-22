@@ -367,6 +367,18 @@ Namespace Index
             _corrupted = True
         End Sub
 
+        ''' <summary>残す項目の名前の位置が、番号の順に増えているか（詰め直しの速い道に入れるか）。配列を作らずに 1 回なめる。</summary>
+        Private Function IsInOffsetOrder(offsets As ChunkedArray(Of Integer)) As Boolean
+            Dim previous As Integer = -1
+            For j As Integer = 0 To _count - 1
+                If (_flags(j) And EntryFlags.Deleted) <> 0 Then Continue For
+                Dim current As Integer = offsets(j)
+                If current < previous Then Return False
+                previous = current
+            Next
+            Return True
+        End Function
+
         Private Function CompactCore() As Integer()
             Dim map As Integer() = New Integer(_count - 1) {}
             Dim kept As Integer = 0
@@ -375,7 +387,9 @@ Namespace Index
             ' （番号の順のまま寄せると、まだ寄せていない名前を上書きする）
             Dim nameOffsets As Integer() = Nothing
             Dim normOffsets As Integer() = Nothing
-            If _staleNames > 0 Then
+            ' 名前の変更の後の詰め直しは番号を変えずに名前だけを位置の順に寄せるので、_staleNames が 0 でも番号の順 = 位置の順とは限らない（B-IX-01）。
+            ' 残す項目を 1 回なめて、位置が番号の順に増えているかを確かめる（増えていなければ位置の順に寄せる）
+            If _staleNames > 0 OrElse Not IsInOffsetOrder(_nameOffset) OrElse Not IsInOffsetOrder(_normOffset) Then
                 nameOffsets = RepackInOffsetOrder(_names, _nameOffset, _nameLength)
                 normOffsets = RepackInOffsetOrder(_normalizedNames, _normOffset, _normLength)
             Else
