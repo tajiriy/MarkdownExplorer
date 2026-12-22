@@ -48,19 +48,19 @@ Namespace FullText
             End Get
         End Property
 
-        ''' <summary>スキャンが走っている（突き合わせは、終わるまで延ばす）。</summary>
+        ''' <summary>まだ 1 度もスキャンし終えていないルートをスキャンしている（突き合わせは、終わるまで延ばす。スキャン済みのルートの再スキャンでは延ばさない。長引いたときの上限は <see cref="FullTextService.MaxReconcileDeferral"/>）。</summary>
         Public ReadOnly Property ScanInProgress As Boolean
 
         ''' <summary>
         ''' ルートごとの状態（<see cref="IndexService.GetRootSummaries"/>）から、名前索引がそろっていないルートのパス（スキャンし終えていない・スキャンしている
-        ''' 途中。<see cref="UnsettledRootPaths"/>）を選ぶ。scanning には、スキャンが走っているか（<see cref="ScanInProgress"/>）を返す。M4-303。
+        ''' 途中。<see cref="UnsettledRootPaths"/>）を選ぶ。scanning には、まだ 1 度もスキャンし終えていないルートをスキャンしているか（<see cref="ScanInProgress"/>）を返す。M4-303。
         ''' </summary>
         Public Shared Function UnsettledRoots(summaries As IDictionary(Of String, RootSummary), ByRef scanning As Boolean) As List(Of String)
             Dim result As New List(Of String)()
             scanning = False
             If summaries Is Nothing Then Return result
             For Each summary As RootSummary In summaries.Values
-                If summary.Scanning Then scanning = True
+                If summary.Scanning AndAlso Not summary.Scanned Then scanning = True
                 If summary.Scanning OrElse Not summary.Scanned Then result.Add(summary.Path)
             Next
             Return result

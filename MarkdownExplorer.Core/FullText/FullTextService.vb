@@ -102,6 +102,9 @@ Namespace FullText
         ''' <summary>突き合わせの依頼から、突き合わせるまでの待ち（スキャンの終わりが続くときに、1 回にまとめる。M3-03a）。</summary>
         Public Shared ReadOnly ReconcileDelay As TimeSpan = TimeSpan.FromSeconds(2)
 
+        ''' <summary>初回のスキャン中に突き合わせを延ばす時間の上限（最初に延ばしてから。超えたら、そろっていないルートの配下を消さない守りだけで突き合わせる。M4-303）。</summary>
+        Public Shared ReadOnly MaxReconcileDeferral As TimeSpan = TimeSpan.FromMinutes(10)
+
         ''' <summary>場所が応答しなかったとき、その場所の取り込みを休む時間（B-FT-02）。</summary>
         Public Shared ReadOnly PlaceRest As TimeSpan = TimeSpan.FromSeconds(30)
 
@@ -128,6 +131,9 @@ Namespace FullText
         Private ReadOnly _reconcileDelay As TimeSpan
         Private ReadOnly _placeRest As TimeSpan
         Private ReadOnly _writeBackoff As TimeSpan
+        Private ReadOnly _reconcileDeferLimit As TimeSpan
+        ''' <summary>突き合わせを延ばし始めた時刻（延ばしていなければ Nothing。作業のスレッドだけが読み書きする）。</summary>
+        Private _reconcileDeferredSince As DateTime?
         ''' <summary>場所ごとの、取り込みを休んでいる時刻（UTC）まで。作業のスレッドだけが読み書きする。</summary>
         Private ReadOnly _restingPlaces As New Dictionary(Of String, DateTime)(StringComparer.OrdinalIgnoreCase)
         ''' <summary>この時刻（UTC）までは、取り込みのまとまりを始めない（作業のスレッドだけが読み書きする）。</summary>
@@ -150,7 +156,8 @@ Namespace FullText
         Public Sub New(database As FullTextDatabase, store As IndexStore, target As Func(Of FullTextTarget), log As ILog,
                        Optional entries As IFileEntryReader = Nothing, Optional reads As ReadGate = Nothing,
                        Optional quietPeriod As TimeSpan? = Nothing, Optional maxDelay As TimeSpan? = Nothing, Optional reconcileDelay As TimeSpan? = Nothing,
-                       Optional placeRest As TimeSpan? = Nothing, Optional writeBackoff As TimeSpan? = Nothing)
+                       Optional placeRest As TimeSpan? = Nothing, Optional writeBackoff As TimeSpan? = Nothing,
+                       Optional reconcileDeferLimit As TimeSpan? = Nothing)
             If database Is Nothing Then Throw New ArgumentNullException(NameOf(database))
             If store Is Nothing Then Throw New ArgumentNullException(NameOf(store))
             If target Is Nothing Then Throw New ArgumentNullException(NameOf(target))
@@ -166,6 +173,7 @@ Namespace FullText
             _reconcileDelay = If(reconcileDelay, FullTextService.ReconcileDelay)
             _placeRest = If(placeRest, FullTextService.PlaceRest)
             _writeBackoff = If(writeBackoff, FullTextService.WriteBackoff)
+            _reconcileDeferLimit = If(reconcileDeferLimit, FullTextService.MaxReconcileDeferral)
             AddHandler _store.Journal.Touched, AddressOf OnTouched
             AddHandler Ingests.Added, AddressOf OnIngestsAdded
             _worker = Task.Run(AddressOf RunAsync)
@@ -241,8 +249,28 @@ Namespace FullText
 
         ''' <summary>書き込みに続けて失敗して止めていた取り込みを、再開できるようにする（突き合わせ・作り直しの依頼で。B-FT-03）。</summary>
         Private Sub ResumeIngest()
-            If Interlocked.Exchange(_ingestStopped, 0) <> 0 Then WakeUp()
+            If Interlocked.Exchange(_ingestStopped, 0) <> 0 Then
+                ' 失敗の回数と間隔は作業のスレッドの持ち物なので、そちらで戻してもらう（戻さないと、再開の次の 1 回の失敗ですぐ止まる）
+                Volatile.Write(_resetIngestState, 1)
+                WakeUp()
+            End If
         End Sub
+
+        ''' <summary>続けて書き込みに失敗した回数（テスト用。書き込みに成功する・再開すると 0 に戻る）。</summary>
+        Friend ReadOnly Property WriteFailureCount As Integer
+            Get
+                Return Volatile.Read(_writeFailures)
+            End Get
+        End Property
+
+        ''' <summary>書き込みの失敗の回数と、取り込みを始めない時刻を戻す（作業のスレッドで）。</summary>
+        Friend Sub ResetIngestState()
+            _writeFailures = 0
+            _ingestPausedUntil = Nothing
+        End Sub
+
+        ''' <summary>止めていた取り込みを再開した（作業のスレッドが、書き込みの失敗の回数と間隔を戻す）。</summary>
+        Private _resetIngestState As Integer
 
         ''' <summary>作り直しを頼まれている（作業のスレッドで行う）。</summary>
         Private _rebuildRequested As Boolean
@@ -340,6 +368,7 @@ Namespace FullText
                     End If
                     ' 3. 取り込む文書があれば、1 まとまり取り込む（知らせが止むのを待つ間も進める）
                     ' （書き込みに続けて失敗して止めているとき・場所を休ませている間は、始めない）
+                    If Interlocked.Exchange(_resetIngestState, 0) <> 0 Then ResetIngestState()
                     Dim ingestWait As TimeSpan? = Nothing
                     If _entries IsNot Nothing AndAlso Ingests.Count > 0 AndAlso Volatile.Read(_ingestStopped) = 0 Then
                         Dim rest As TimeSpan = _ingestPausedUntil - DateTime.UtcNow
@@ -426,14 +455,21 @@ Namespace FullText
                 Return
             End If
             If target.ScanInProgress Then
-                ' スキャンが走っている間は、名前索引が途中なので突き合わせない（空からのスキャンで、文書を消して取り込み直すことになる。B-FT-01。M4-303）。
-                ' スキャンを終えたときの依頼で突き合わせるが、終わる前後の順番に頼らず、少し後でもう一度見る
-                _log.Write(LogLevel.Debug, "本文索引: スキャンが走っているので、名前索引との突き合わせを延ばす")
-                SyncLock _gate
-                    _reconcileDue = DateTime.UtcNow + _reconcileDelay
-                End SyncLock
-                Return
+                ' まだ 1 度もスキャンし終えていないルートをスキャンしている間は、名前索引が途中なので突き合わせない（空からのスキャンで、文書を消して取り込み直す
+                ' ことになる。B-FT-01。M4-303）。スキャンを終えたときの依頼で突き合わせるが、終わる前後の順番に頼らず、少し後でもう一度見る。
+                ' スキャンが長引いても延ばし続けない（最初に延ばしてから上限を過ぎたら、そろっていないルートの配下を消さない守りだけで突き合わせる）
+                Dim now As DateTime = DateTime.UtcNow
+                If Not _reconcileDeferredSince.HasValue Then _reconcileDeferredSince = now
+                If now - _reconcileDeferredSince.Value < _reconcileDeferLimit Then
+                    _log.Write(LogLevel.Debug, "本文索引: スキャンが走っているので、名前索引との突き合わせを延ばす")
+                    SyncLock _gate
+                        _reconcileDue = now + _reconcileDelay
+                    End SyncLock
+                    Return
+                End If
+                _log.Write(LogLevel.Info, "本文索引: スキャンが長引いているので、そろっていないルートの文書を残したまま突き合わせる")
             End If
+            _reconcileDeferredSince = Nothing
             Dim watch As Stopwatch = Stopwatch.StartNew()
             Dim facts As List(Of FullTextChangeFacts) = _store.Read(Function(index) FullTextReconciler.Gather(index, target))
             Dim plan As FullTextPlan
@@ -503,6 +539,21 @@ Namespace FullText
             End Try
         End Function
 
+        ''' <summary>
+        ''' 休ませている場所の印から、期限（now より前）の切れたものを消し、残った印のうち最も早く休みが明ける時刻を返す（残りがなければ Nothing）。
+        ''' 切れた印を混ぜると、休み明けの時刻が過去になり、休みを待たずに待ち行列を回し続けるため。
+        ''' </summary>
+        Friend Shared Function PruneAndNextResume(resting As Dictionary(Of String, DateTime), now As DateTime) As DateTime?
+            Dim earliest As DateTime? = Nothing
+            For Each place As String In resting.Where(Function(pair) pair.Value <= now).Select(Function(pair) pair.Key).ToList()
+                resting.Remove(place)
+            Next
+            For Each expiry As DateTime In resting.Values
+                If Not earliest.HasValue OrElse expiry < earliest.Value Then earliest = expiry
+            Next
+            Return earliest
+        End Function
+
         Private Async Function IngestAsync(batch As List(Of FullTextIngestRequest), token As CancellationToken) As Task
             Dim contents As New List(Of FullTextContent)()
             Dim removed As New List(Of String)()
@@ -530,12 +581,15 @@ Namespace FullText
                     Dim result As GateResult(Of FullTextPrepared) = Await _reads.RunAsync(path, Function() FullTextIngester.Prepare(path, _entries), token).ConfigureAwait(False)
                     If result.Outcome <> GateOutcome.Completed Then
                         ' 場所が応答しない（止まった・時間切れ）。その場所を少し休ませ、文書は待ち行列へ戻す（捨てると、次に変更の知らせが来るまで取り込まれない。B-FT-02）
-                        If place IsNot Nothing Then
-                            If Not _restingPlaces.ContainsKey(place) Then
-                                _log.Write(LogLevel.Info, "本文索引: " & place & " が応答しないので、取り込みを " & CInt(_placeRest.TotalSeconds).ToString(Globalization.CultureInfo.InvariantCulture) & " 秒休む")
-                            End If
-                            _restingPlaces(place) = DateTime.UtcNow + _placeRest
+                        If place Is Nothing Then
+                            ' 場所が分からないパスは休ませる単位がない（戻すと待ち行列を回し続ける）。読めなかったものとして捨てる
+                            failed += 1
+                            Continue For
                         End If
+                        If Not _restingPlaces.ContainsKey(place) Then
+                            _log.Write(LogLevel.Info, "本文索引: " & place & " が応答しないので、取り込みを " & CInt(_placeRest.TotalSeconds).ToString(Globalization.CultureInfo.InvariantCulture) & " 秒休む")
+                        End If
+                        _restingPlaces(place) = DateTime.UtcNow + _placeRest
                         deferred.Add(request)
                         Continue For
                     End If
@@ -581,9 +635,9 @@ Namespace FullText
             If deferred.Count > 0 Then
                 Requeue(deferred)
                 ' 全部が休んでいる場所のものなら、いちばん早く休みが明ける時刻まで始めない（待ち行列を回し続けない）
-                If deferred.Count = batch.Count AndAlso _restingPlaces.Count > 0 Then
-                    _ingestPausedUntil = _restingPlaces.Values.Min()
-                End If
+                ' （期限の切れた印は、その場所の文書に出会うまで残るので、ここで消し、これから先の時刻だけで決める）
+                Dim resumeAt As DateTime? = PruneAndNextResume(_restingPlaces, DateTime.UtcNow)
+                If deferred.Count = batch.Count AndAlso resumeAt.HasValue Then _ingestPausedUntil = resumeAt.Value
             End If
             Dim remaining As Integer = Ingests.Count
             _log.Write(LogLevel.Debug, String.Format(Globalization.CultureInfo.InvariantCulture, "本文索引: 取り込んだ（取り込む {0}、消す {1}、読めない {2}、残り {3}）",

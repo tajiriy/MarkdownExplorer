@@ -303,6 +303,58 @@ Public Class FullTextIngesterTests
         Assert.AreEqual(FullTextIngestOutcome.Ingested, FullTextIngester.Prepare(small, _entries).Outcome)
     End Sub
 
+    ''' <summary>休みの期限が切れた印は、休み明けの時刻に混ぜない（過去の時刻にすると、休みを待たずに待ち行列を回し続ける。M4-304）。</summary>
+    <TestMethod>
+    Public Sub ResumeTimeIgnoresExpiredRestMarks()
+        Dim now As New DateTime(2026, 12, 23, 12, 0, 0, DateTimeKind.Utc)
+        Dim resting As New Dictionary(Of String, DateTime)(StringComparer.OrdinalIgnoreCase) From {
+            {"D:\", now.AddMinutes(-5)}, {"E:\", now.AddSeconds(20)}, {"\\nas\share", now.AddSeconds(5)}, {"F:\", now}}
+        Assert.AreEqual(now.AddSeconds(5), FullTextService.PruneAndNextResume(resting, now).Value)
+        CollectionAssert.AreEquivalent({"E:\", "\\nas\share"}, resting.Keys.ToArray(), "切れた印は消す")
+        resting.Clear()
+        resting("D:\") = now.AddSeconds(-1)
+        Assert.IsFalse(FullTextService.PruneAndNextResume(resting, now).HasValue, "残りがなければ休み明けの時刻はない")
+        Assert.AreEqual(0, resting.Count)
+    End Sub
+
+    ''' <summary>止めた後に再開すると、書き込みの失敗の回数が戻り、表を直せば取り込める（B-FT-03。M4-304）。</summary>
+    <TestMethod>
+    Public Sub ServiceResetsFailureCountWhenResumed()
+        Dim root As String = IO.Path.Combine(_folder, "docs")
+        Dim a As String = Write("a.md", "# 文書 A" & vbLf & "再開する本文です")
+        Dim index As New NameIndex(New TextNormalizer(True))
+        Dim rootEntry As Integer = index.Add(-1, root, EntryFlags.Directory, 1US, 0, 0)
+        Dim info As New FileInfo(a)
+        index.Add(rootEntry, info.Name, EntryFlags.None, 1US, info.Length, info.LastWriteTimeUtc.ToFileTimeUtc())
+        Using connection As SqliteConnection = _database.OpenConnection(), command As SqliteCommand = connection.CreateCommand()
+            command.CommandText = "DROP TABLE md_fts;"
+            command.ExecuteNonQuery()
+        End Using
+        Using store As New IndexStore(index)
+            Using service As New FullTextService(_database, store, Function() New FullTextTarget({".md"}, {1US}), Nothing, _entries, New ReadGate(TimeSpan.FromSeconds(5)),
+                                                 reconcileDelay:=TimeSpan.FromMilliseconds(20), writeBackoff:=TimeSpan.FromMilliseconds(5))
+                service.Ingests.Add(New FullTextIngestRequest(a, info.Length, info.LastWriteTimeUtc.ToFileTimeUtc()))
+                Dim deadline As DateTime = DateTime.UtcNow.AddSeconds(15)
+                While Not service.GetProgress().Stopped AndAlso DateTime.UtcNow < deadline
+                    Thread.Sleep(20)
+                End While
+                Assert.IsTrue(service.GetProgress().Stopped)
+                Assert.AreEqual(FullTextService.MaxWriteFailures, service.WriteFailureCount)
+                ' 表を直して再開する（突き合わせの依頼が再開の合図）
+                _database.ResetTables()
+                service.RequestReconcile()
+                deadline = DateTime.UtcNow.AddSeconds(15)
+                While service.GetProgress().IsBusy AndAlso DateTime.UtcNow < deadline
+                    Thread.Sleep(20)
+                End While
+                Assert.IsFalse(service.GetProgress().IsBusy, "再開して取り込み終える")
+                Assert.IsFalse(service.GetProgress().Stopped)
+                Assert.AreEqual(0, service.WriteFailureCount, "再開で失敗の回数が戻る")
+                Assert.AreEqual(1L, Matches("再開する本文"))
+            End Using
+        End Using
+    End Sub
+
     ''' <summary>書き込みに失敗しても、待ち行列へ戻す。続けて失敗したら止めて知らせる（B-FT-03。M4-304）。</summary>
     <TestMethod>
     Public Sub ServiceStopsAfterRepeatedWriteFailures()

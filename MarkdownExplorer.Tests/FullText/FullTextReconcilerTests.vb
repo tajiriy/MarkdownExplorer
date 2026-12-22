@@ -340,9 +340,41 @@ Public Class FullTextReconcilerTests
             {"D:\c", New RootSummary("D:\c", RootConnectionState.Connected, 5, True, True, False)}}
         Dim scanning As Boolean
         CollectionAssert.AreEquivalent({"D:\b", "D:\c"}, FullTextTarget.UnsettledRoots(summaries, scanning))
-        Assert.IsTrue(scanning)
+        Assert.IsFalse(scanning, "スキャン済みのルートの再スキャン（D:\c）や、走っていない未スキャン（D:\b）では、突き合わせを延ばさない")
+        summaries("D:\d") = New RootSummary("D:\d", RootConnectionState.Connected, 0, False, True, False)
+        CollectionAssert.AreEquivalent({"D:\b", "D:\c", "D:\d"}, FullTextTarget.UnsettledRoots(summaries, scanning))
+        Assert.IsTrue(scanning, "まだ 1 度もスキャンし終えていないルートをスキャンしている")
         FullTextTarget.UnsettledRoots(New Dictionary(Of String, RootSummary)(), scanning)
         Assert.IsFalse(scanning)
+    End Sub
+
+    ''' <summary>
+    ''' 初回のスキャン中は突き合わせを延ばすが、延ばす時間には上限がある（上限を過ぎたら、そろっていないルートの文書を残したまま突き合わせる。M4-303）。
+    ''' </summary>
+    <TestMethod>
+    Public Sub DefersReconcileWhileFirstScanButNotForever()
+        AddDocument("D:\docs\gone.md", 1, 1)
+        Dim scanning As New FullTextTarget({".md"}, {OnRoot, InnerRoot}, Nothing, {"E:\off"}, True)
+        Using store As New IndexStore(NewIndex())
+            ' 上限が長ければ、延ばし続ける
+            Using service As New FullTextService(_database, store, Function() scanning, Nothing, reconcileDelay:=TimeSpan.FromMilliseconds(20),
+                                                 reconcileDeferLimit:=TimeSpan.FromHours(1))
+                Dim reconciled As New ManualResetEventSlim(False)
+                AddHandler service.Reconciled, Sub(sender, e) reconciled.Set()
+                service.RequestReconcile()
+                Assert.IsFalse(reconciled.Wait(TimeSpan.FromMilliseconds(600)), "スキャン中は突き合わせない")
+                CollectionAssert.AreEquivalent({"D:\docs\gone.md"}, DocumentPaths())
+            End Using
+            ' 上限が 0 なら、延ばさずに突き合わせる
+            Using service As New FullTextService(_database, store, Function() scanning, Nothing, reconcileDelay:=TimeSpan.FromMilliseconds(20),
+                                                 reconcileDeferLimit:=TimeSpan.Zero)
+                Dim reconciled As New ManualResetEventSlim(False)
+                AddHandler service.Reconciled, Sub(sender, e) reconciled.Set()
+                service.RequestReconcile()
+                Assert.IsTrue(reconciled.Wait(TimeSpan.FromSeconds(10)), "上限を過ぎたら突き合わせる")
+                CollectionAssert.DoesNotContain(DocumentPaths(), "D:\docs\gone.md")
+            End Using
+        End Using
     End Sub
 
     ''' <summary>大文字小文字だけが違う 2 つの項目があっても、突き合わせは 1 回で収まる（同じ行を取り合わない。B-FT-12）。</summary>
