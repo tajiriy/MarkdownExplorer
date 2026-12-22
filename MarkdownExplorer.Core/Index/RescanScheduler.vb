@@ -26,10 +26,10 @@
         ' この起動でスキャンを終えたルート
         Private ReadOnly _scannedThisSession As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
 
-        ''' <param name="clock">今の日時（UTC）。省略すると <see cref="DateTime.UtcNow"/>。</param>
         ''' <summary>監視を ON にしているのに作れず、監視なしで続けているルートか（<see cref="IsDue"/> が、方針にかかわらず取り直す印にする）。</summary>
         Public Property WatchFailedProbe As Func(Of IndexRoot, Boolean)
 
+        ''' <param name="clock">今の日時（UTC）。省略すると <see cref="DateTime.UtcNow"/>。</param>
         Public Sub New(Optional clock As Func(Of DateTime) = Nothing)
             _clock = If(clock, Function() DateTime.UtcNow)
         End Sub

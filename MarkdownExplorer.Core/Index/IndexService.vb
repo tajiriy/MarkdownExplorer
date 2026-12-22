@@ -441,8 +441,12 @@ Namespace Index
                 Dim scanned As Boolean = snapshot IsNot Nothing AndAlso snapshot.LastScanUtc > DateTime.MinValue
                 Dim summary As RootSummary = Nothing
                 summaries.TryGetValue(item.Item1, summary)
+                Dim emptyKept As Boolean
+                SyncLock _gate
+                    emptyKept = _emptyKept.Contains(item.Item1)
+                End SyncLock
                 result.Add(New RootStatistics(item.Item1, pair(0), pair(1), If(scanned, snapshot.LastScanUtc, CType(Nothing, DateTime?)),
-                                              If(scanned, snapshot.ScanDuration, CType(Nothing, TimeSpan?)), item.Item4, summary, item.Item5))
+                                              If(scanned, snapshot.ScanDuration, CType(Nothing, TimeSpan?)), item.Item4, summary, item.Item5) With {.EmptyKept = emptyKept})
             Next
             Return result
         End Function
@@ -726,6 +730,8 @@ Namespace Index
         Friend Const MaxCorruptionRecoveries As Integer = 3
 
         Private _corruptionRecoveries As Integer
+        ' ルートの直下が空で返ったので、項目を残しているルートのパス（_gate で守る。B-IX-16）
+        Private ReadOnly _emptyKept As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
 
         Private Sub Enqueue(item As WorkItem)
             Interlocked.Increment(_busy)
@@ -1348,6 +1354,17 @@ Namespace Index
             Dim root As IndexRoot = outcome.Job.Root
             Dim key As String = outcome.Job.RootFolder
             Dim scan As RootScanResult = outcome.Result
+            If scan IsNot Nothing AndAlso scan.EmptyRootKept Then
+                Dim firstTime As Boolean
+                SyncLock _gate
+                    firstTime = _emptyKept.Add(key)
+                    _failedAt(key) = _clock.Invoke()
+                End SyncLock
+                ' 警告は、ルートごとに 1 起動 1 回（失敗の間隔ごとに積もらないように）
+                If firstTime Then _log.Write(LogLevel.Warning, "ルートの直下が空で返ったので、項目を消さずに残した（確かめてください）: " & key)
+                RaiseStatusChanged()
+                Return
+            End If
             If outcome.Failure IsNot Nothing OrElse scan Is Nothing OrElse scan.BatchError IsNot Nothing Then
                 ' 失敗は記録済み。期限は来たままなので、しばらく回し直さない
                 SyncLock _gate
@@ -1382,6 +1399,7 @@ Namespace Index
             Dim count As Integer = Store.ReadLong(Function(index) CountEntries(index, rootId))
             SyncLock _gate
                 _failedAt.Remove(key)
+                _emptyKept.Remove(key)
                 ' 外したルートの結果は書かない。書く設定のハッシュは、スキャンを始めたときのもの
                 If Not _rootIds.ContainsKey(key) Then Return
                 _skippedFolders(key) = scan.SkippedFolders

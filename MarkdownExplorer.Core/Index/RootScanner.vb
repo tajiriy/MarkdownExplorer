@@ -13,7 +13,7 @@ Namespace Index
 
         Friend Sub New(rootAvailable As Boolean, rootError As Exception, entryCount As Integer, updatedCount As Integer, removedCount As Integer,
                        folderCount As Integer, skippedFolders As Integer, batchError As Exception, duration As TimeSpan, Optional timedOut As Boolean = False,
-                       Optional unreachableFolders As Integer = 0)
+                       Optional unreachableFolders As Integer = 0, Optional emptyRootKept As Boolean = False)
             Me.RootAvailable = rootAvailable
             Me.RootError = rootError
             Me.EntryCount = entryCount
@@ -25,6 +25,7 @@ Namespace Index
             Me.Duration = duration
             Me.TimedOut = timedOut
             Me.UnreachableFolders = unreachableFolders
+            Me.EmptyRootKept = emptyRootKept
         End Sub
 
         ''' <summary>
@@ -53,6 +54,9 @@ Namespace Index
 
         ''' <summary>飛ばしたフォルダのうち、アクセス拒否ではないもの（切断・時間切れ・途中で消えたなど）の数。多いときは、スキャンの途中でルートが外れた疑いがある（B-IX-03）。</summary>
         Public ReadOnly Property UnreachableFolders As Integer
+
+        ''' <summary>ルートの直下が空で返ったので、何も消さずに終えた（B-IX-16。<see cref="BatchError"/> にも入っている）。</summary>
+        Public ReadOnly Property EmptyRootKept As Boolean
 
         ''' <summary>
         ''' 索引に入れるまとまりが失敗したときの、最初の例外（なければ Nothing）。失敗したら索引は不完全なので、呼び出し側はこのルートを
@@ -250,9 +254,10 @@ Namespace Index
                 If mode = ScanMode.Rescan AndAlso rootListed = 0 Then
                     Dim existing As Integer = store.Read(Function(index) CountLive(index, rootId))
                     If existing >= EmptyRootGuardEntries Then
-                        _log.Write(LogLevel.Warning, String.Format(Globalization.CultureInfo.InvariantCulture, "ルートの直下が空で返った（前は {0} 件）ので、項目を消さずに残した（確かめてください）: {1}", existing, startFolder))
+                        ' 記録（警告）は、サービスがルートごとに 1 起動 1 回だけ書く
+                        _log.Write(LogLevel.Debug, String.Format(Globalization.CultureInfo.InvariantCulture, "ルートの直下が空で返った（前は {0} 件）ので、項目を消さずに残した（確かめてください）: {1}", existing, startFolder))
                         Return New RootScanResult(True, Nothing, 0, 0, 0, 1, 0,
-                                                  New InvalidOperationException("ルートのフォルダが空で返りました。項目は消さずに残しています（フォルダとつなぎ先を確かめて、すべて再構築してください）。"), DateTime.UtcNow - started)
+                                                  New InvalidOperationException("ルートのフォルダが空で返りました。項目は消さずに残しています（フォルダとつなぎ先を確かめて、すべて再構築してください）。"), DateTime.UtcNow - started, emptyRootKept:=True)
                     End If
                 End If
 

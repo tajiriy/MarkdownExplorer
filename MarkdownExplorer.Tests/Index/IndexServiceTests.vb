@@ -1308,6 +1308,42 @@ Public Class IndexServiceTests
         End Using
     End Sub
 
+    ''' <summary>
+    ''' ルートの直下が空で返ったのに前は多かったら、項目を消さず、統計の状態の文に出す。警告は 1 起動 1 回だけ。中身が戻れば、状態は消える（B-IX-16）。
+    ''' </summary>
+    <TestMethod>
+    Public Sub ShowsEmptyRootAsStateAndWarnsOnce()
+        Using fixture As New Fixture()
+            fixture.Data.Rescan = RescanPolicy.OnStartup
+            Dim names As New List(Of String)()
+            For i As Integer = 0 To 24
+                Dim path As String = "C:\data\keep" & i.ToString(Globalization.CultureInfo.InvariantCulture) & ".md"
+                names.Add(path)
+                fixture.Tree.AddFile(path, 1)
+            Next
+            fixture.Restart()
+            Assert.IsTrue(fixture.Has("C:\data\keep3.md"))
+            For Each path As String In names
+                fixture.Tree.Remove(path)
+            Next
+            fixture.Tree.Remove("C:\data\a.md").Remove("C:\data\docs")
+            Dim service As IndexService = fixture.Restart()
+            Assert.IsTrue(fixture.Has("C:\data\keep3.md"), "消さずに残す")
+            Dim statistics As RootStatistics = service.GetRootStatistics().First(Function(item) item.Path = "C:\data")
+            Assert.IsTrue(statistics.EmptyKept)
+            Assert.AreEqual(RootStatistics.EmptyKeptText, statistics.StateText)
+            ' 次の再スキャンでも警告はくり返さない
+            service.RescanNow(fixture.Data)
+            Assert.IsTrue(service.WaitForIdle(TimeSpan.FromSeconds(20)))
+            Assert.AreEqual(1, fixture.Log.Entries.Where(Function(entry) entry.Item2.Contains("ルートの直下が空で返ったので、項目を消さずに残した")).Count())
+            ' 中身が戻れば、状態は消える
+            fixture.Tree.AddFile("C:\data\back.md", 1)
+            service.RescanNow(fixture.Data)
+            Assert.IsTrue(service.WaitForIdle(TimeSpan.FromSeconds(20)))
+            Assert.IsTrue(Fixture.Eventually(Function() Not service.GetRootStatistics().First(Function(item) item.Path = "C:\data").EmptyKept))
+        End Using
+    End Sub
+
     ''' <summary>索引が使えなくなったら、新しい索引に差し替えて、つながっている全ルートをスキャンし直す（04 §4.1。B-IX-02）。</summary>
     <TestMethod>
     Public Sub RebuildsIndexWhenItBecomesCorrupted()
