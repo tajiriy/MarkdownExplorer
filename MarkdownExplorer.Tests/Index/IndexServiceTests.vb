@@ -1295,8 +1295,16 @@ Public Class IndexServiceTests
                     End If
                 End Sub
             fixture.StartOnly()
-            Assert.IsTrue(Fixture.Eventually(Function() Volatile.Read(corrupted) = 1 AndAlso fixture.Service.Store IsNot Nothing AndAlso Not fixture.Service.Store.IsCorrupted AndAlso fixture.Has("C:\data\docs\b.md")), "作り直されない: " & fixture.LogText())
-            Assert.IsTrue(fixture.Has("\\nas\share\c.md"))
+            ' 壊れている間は読めない（例外になる）ので、読めるようになるまで待つ
+            Dim rebuilt As Func(Of Boolean) =
+                Function()
+                    Try
+                        Return Volatile.Read(corrupted) = 1 AndAlso fixture.Has("C:\data\docs\b.md") AndAlso fixture.Has("\\nas\share\c.md")
+                    Catch ex As InvalidOperationException
+                        Return False
+                    End Try
+                End Function
+            Assert.IsTrue(Fixture.Eventually(rebuilt), "作り直されない: " & fixture.LogText())
         End Using
     End Sub
 
