@@ -764,12 +764,12 @@ Public Class ExplorerForm
                 If index >= ActivePane.ResultRows.Count OrElse ActivePane.ResultRows(index).Kind = Core.Search.SearchRowKind.Header Then Continue For
                 count += 1
                 If ActivePane.ResultRows(index).IsFolder Then Continue For
-                total += ActivePane.ResultRows(index).Size
+                total = SizeText.AddSaturating(total, ActivePane.ResultRows(index).Size)
             Else
                 If ActivePane.Contents Is Nothing OrElse index >= ActivePane.Contents.Entries.Count Then Continue For
                 count += 1
                 If ActivePane.Contents.Entries(index).IsDirectory Then Continue For
-                total += ActivePane.Contents.Entries(index).Size
+                total = SizeText.AddSaturating(total, ActivePane.Contents.Entries(index).Size)
             End If
             hasFile = True
         Next

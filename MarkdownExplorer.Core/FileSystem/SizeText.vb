@@ -29,6 +29,12 @@ Namespace FileSystem
             Return truncated.ToString("F" & decimals.ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture) & " " & Units(unit)
         End Function
 
+        ''' <summary>大きさの合計に size を足す。上限（Long の最大）で止め、負の値は 0 とみなす（細工した zip の項目で、選択の合計があふれて例外にならないように。B-FS-02）。</summary>
+        Public Shared Function AddSaturating(total As Long, size As Long) As Long
+            If size <= 0 Then Return total
+            Return If(total > Long.MaxValue - size, Long.MaxValue, total + size)
+        End Function
+
     End Class
 
 End Namespace

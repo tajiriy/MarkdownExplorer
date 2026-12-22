@@ -215,7 +215,7 @@ Public Class StyleEditorForm
     End Sub
 
     Private Function ToDevice(logical As Integer) As Integer
-        Return CInt(Math.Round(logical * DeviceDpi / 96.0))
+        Return SplitLayout.ToDevice(logical, DeviceDpi)
     End Function
 
     Private Shared Sub SetSplitterDistance(split As SplitContainer, distance As Integer)

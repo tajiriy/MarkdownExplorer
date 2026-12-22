@@ -9,14 +9,24 @@
         Private Sub New()
         End Sub
 
-        ''' <summary>96 DPI での値 logical を、dpi の画素にする（Math.Round で丸める。ちょうど半分は偶数へ）。</summary>
+        ''' <summary>覚えておく幅・高さ・列の幅の上限（96 DPI での値。手で書き換えた大きな値で、換算があふれないように。B-QA-01）。</summary>
+        Public Const MaxLogicalSize As Integer = 10000
+
+        ''' <summary>96 DPI での値 logical を、dpi の画素にする（Math.Round で丸める。ちょうど半分は偶数へ）。あふれず、dpi が 0 以下ならそのまま返す。</summary>
         Public Shared Function ToDevice(logical As Integer, dpi As Integer) As Integer
-            Return CInt(Math.Round(logical * dpi / 96.0))
+            If dpi <= 0 Then Return logical
+            Return CInt(Math.Max(Integer.MinValue, Math.Min(Integer.MaxValue, Math.Round(CDbl(logical) * dpi / 96.0))))
         End Function
 
-        ''' <summary>dpi の画素 device を、96 DPI での値にする（Math.Round で丸める）。</summary>
+        ''' <summary>dpi の画素 device を、96 DPI での値にする（Math.Round で丸める）。dpi が 0 以下ならそのまま返す。</summary>
         Public Shared Function ToLogical(device As Integer, dpi As Integer) As Integer
-            Return CInt(Math.Round(device * 96.0 / dpi))
+            If dpi <= 0 Then Return device
+            Return CInt(Math.Round(CDbl(device) * 96.0 / dpi))
+        End Function
+
+        ''' <summary>覚えておく値を 0〜<see cref="MaxLogicalSize"/> に収める。</summary>
+        Public Shared Function ClampLogical(value As Integer) As Integer
+            Return Math.Max(0, Math.Min(MaxLogicalSize, value))
         End Function
 
         ''' <summary>

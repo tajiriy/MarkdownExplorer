@@ -575,6 +575,10 @@ Namespace Settings
         ''' 選んでいる独自スタイルにして、パスを消す（ファイルは動かさない。02 §7.8・07 §1 の 318）。移せないものは残す（空白だけなら消す）。
         ''' </summary>
         Public Sub Normalize()
+            ' 手で書き換えた大きな値・負の値は収める（画面の用意がやり直しになる。B-QA-01）
+            FilePanelWidth = SplitLayout.ClampLogical(FilePanelWidth)
+            TocWidth = SplitLayout.ClampLogical(TocWidth)
+            If Window IsNot Nothing AndAlso (Window.Width > SplitLayout.MaxLogicalSize * 2 OrElse Window.Height > SplitLayout.MaxLogicalSize * 2) Then Window = Nothing
             If String.IsNullOrWhiteSpace(CustomCss) Then
                 CustomCss = Nothing
                 Return
@@ -988,10 +992,12 @@ Namespace Settings
         ''' </summary>
         Public Sub Normalize()
             If Window IsNot Nothing AndAlso (Window.Width < WindowPlacement.MinimumWidth OrElse Window.Height < WindowPlacement.MinimumHeight) Then Window = Nothing
-            If SidebarWidth < 0 Then SidebarWidth = 0
-            If PreviewWidth < 0 Then PreviewWidth = 0
-            If PreviewHeight < 0 Then PreviewHeight = 0
+            If Window IsNot Nothing AndAlso (Window.Width > SplitLayout.MaxLogicalSize * 2 OrElse Window.Height > SplitLayout.MaxLogicalSize * 2) Then Window = Nothing
+            SidebarWidth = SplitLayout.ClampLogical(SidebarWidth)
+            PreviewWidth = SplitLayout.ClampLogical(PreviewWidth)
+            PreviewHeight = SplitLayout.ClampLogical(PreviewHeight)
             If ColumnWidths Is Nothing OrElse ColumnWidths.Any(Function(width) width <= 0) Then ColumnWidths = New List(Of Integer)()
+            ColumnWidths = ColumnWidths.Select(Function(width) Math.Min(width, SplitLayout.MaxLogicalSize)).ToList()
             If String.IsNullOrWhiteSpace(LastFolder) Then LastFolder = Nothing
             ' ペイン 2・3 の 2 つまで。空のものは「なし」
             If PaneFolders Is Nothing Then PaneFolders = New List(Of String)()

@@ -2710,11 +2710,11 @@ Public Class ViewerForm
     End Sub
 
     Private Function ToDevice(logical As Integer) As Integer
-        Return CInt(Math.Round(logical * DeviceDpi / 96.0))
+        Return SplitLayout.ToDevice(logical, DeviceDpi)
     End Function
 
     Private Function ToLogical(device As Integer) As Integer
-        Return CInt(Math.Round(device * 96.0 / DeviceDpi))
+        Return SplitLayout.ToLogical(device, DeviceDpi)
     End Function
 
     ' 利用者が分割の位置を変えたら、96 DPI での値として覚える（DPI が変わったときと、M2-51 で保存するときに使う）

@@ -26,4 +26,15 @@ Public Class SizeTextTests
             End Sub)
     End Sub
 
+    <TestMethod>
+    Public Sub FormatsHugeSizesAndSumsWithoutOverflow()
+        Assert.AreEqual("9,007,199,254,740,992 KB", FolderContents.FormatSize(Long.MaxValue, False))
+        Assert.AreEqual("1 KB", FolderContents.FormatSize(1, False))
+        Assert.AreEqual("1 KB", FolderContents.FormatSize(1024, False))
+        Assert.AreEqual("2 KB", FolderContents.FormatSize(1025, False))
+        Assert.AreEqual(Long.MaxValue, SizeText.AddSaturating(Long.MaxValue - 5, Long.MaxValue))
+        Assert.AreEqual(10L, SizeText.AddSaturating(4, 6))
+        Assert.AreEqual(4L, SizeText.AddSaturating(4, -6))
+    End Sub
+
 End Class
