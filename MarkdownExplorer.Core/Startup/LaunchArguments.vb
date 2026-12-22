@@ -120,6 +120,8 @@ Namespace Startup
             End If
             If target Is Nothing Then Return New LaunchRequest(LaunchTargetKind.None, Nothing, newWindow, Nothing, ignored, False, updatedFrom, updateFailed)
             Dim unquoted As String = target.Trim(""""c).Trim()
+            ' 引用符で囲んだドライブの直下（"C:\"）は、末尾の \" が引用符の印として読まれ、C:" で届く。ドライブの文字と : だけなら、直下として扱う（B-QA-04）
+            If unquoted.Length = 2 AndAlso unquoted(1) = ":"c AndAlso Char.IsLetter(unquoted(0)) AndAlso target.TrimEnd().EndsWith("""", StringComparison.Ordinal) Then unquoted &= "\"
             Dim full As String = Nothing
             Dim problem As String = Resolve(unquoted, currentFolder, full)
             If problem IsNot Nothing Then Return New LaunchRequest(LaunchTargetKind.Rejected, unquoted, newWindow, problem, ignored, False, updatedFrom, updateFailed)

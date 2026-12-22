@@ -24,7 +24,7 @@ Public Class SettingsTransferTests
         Assert.AreEqual(SettingsImportProblem.None, SettingsTransfer.Parse("{""indexing"": {}}").Problem, "大文字小文字は区別しない")
         ' 型・値の形が違うものは、読めないとして扱う（例外を外へ出さない）
         Assert.AreEqual(SettingsImportProblem.Unreadable, SettingsTransfer.Parse("{""General"": 5}").Problem)
-        Assert.AreEqual(SettingsImportProblem.Unreadable, SettingsTransfer.Parse("{""General"": {""LogLevel"": ""Loud""}}").Problem)
+        Assert.AreEqual(SettingsImportProblem.Unreadable, SettingsTransfer.Parse("{""General"": {""ReuseViewerWindow"": ""yes""}}").Problem)
         ' 索引の項目があるか（なければ、索引は比べない）
         Assert.IsFalse(SettingsTransfer.Parse("{""General"": {}}").HasIndexing)
         Assert.IsTrue(result.HasIndexing)

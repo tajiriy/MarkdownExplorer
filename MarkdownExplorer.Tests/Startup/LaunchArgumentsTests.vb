@@ -114,4 +114,12 @@ Public Class LaunchArgumentsTests
         Assert.IsFalse(Parse(Nothing, "C:\a.md").IsDiagnostics)
     End Sub
 
+    ''' <summary>引用符で囲んだドライブの直下は、C:" で届くので、ドライブの直下として開く（B-QA-04）。</summary>
+    <TestMethod>
+    Public Sub QuotedDriveRootArrivesWithTrailingQuote()
+        Dim request As LaunchRequest = Parse(Nothing, "C:""")
+        Assert.AreEqual(LaunchTargetKind.Location, request.Kind)
+        Assert.AreEqual("C:\", request.Path)
+    End Sub
+
 End Class

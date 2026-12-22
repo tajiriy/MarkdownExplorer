@@ -580,6 +580,7 @@ Friend NotInheritable Class AppServices
             Try
                 Dim pruned As Integer = usage.Prune()
                 If pruned > 0 Then Log.Write(LogLevel.Info, "使わなくなった「よく使う」の行を消した: " & pruned.ToString(Globalization.CultureInfo.InvariantCulture) & " 件")
+                If usage.PrunedBySafety Then Log.Write(LogLevel.Warning, "「よく使う」の行の大半が古いので、消さずに残した（時計が大きく進んでいる可能性がある）")
             Catch ex As Data.Common.DbException
                 Log.Write(LogLevel.Warning, "使わなくなった「よく使う」の行を消せなかった", ex)
             End Try

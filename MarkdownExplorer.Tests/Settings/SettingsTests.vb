@@ -757,7 +757,7 @@ Public Class SettingsTests
     <TestMethod>
     Public Sub BrokenJsonThrowsSettingsFormatException()
         ' 列挙は名前だけを受け付ける（数値だと、定義にない値も通ってしまうため）
-        For Each json As String In {"{ ""General"": ", "not json", "", "{ ""General"": { ""LogLevel"": ""Verbose"" } }", "{ ""General"": { ""LogLevel"": 99 } }", "{ ""Version"": ""abc"" }", "{ ""General"": [1, 2] }", "{ ""General"": { ""MarkdownExtensions"": {} } }"}
+        For Each json As String In {"{ ""General"": ", "not json", "", "{ ""General"": { ""ReuseViewerWindow"": ""yes"" } }", "{ ""General"": { ""UiFontSize"": [] } }", "{ ""Version"": ""abc"" }", "{ ""General"": [1, 2] }", "{ ""General"": { ""MarkdownExtensions"": {} } }"}
             Assert.ThrowsExactly(Of SettingsFormatException)(
                 Sub()
                     SettingsSerializer.Deserialize(json)

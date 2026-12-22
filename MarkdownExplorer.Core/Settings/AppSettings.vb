@@ -226,8 +226,28 @@ Namespace Settings
         ''' <summary>Markdown として扱う拡張子（02 §1。小文字、先頭に「.」）。</summary>
         Public Property MarkdownExtensions As New List(Of String) From {".md", ".markdown", ".mdown", ".mkd"}
 
-        ''' <summary>ログの詳細度（04 §12。Info か Debug）。</summary>
-        Public Property LogLevel As LogLevel = LogLevel.Info
+        ''' <summary>
+        ''' ログの詳細度（04 §12。Info か Debug）。設定ファイルには名前で書き、知らない名前は Info として扱う（この 1 項目のために、設定のファイル全体を
+        ''' 「壊れている」にしない。B-QA-05）。
+        ''' </summary>
+        <JsonIgnore>
+        Public Property LogLevel As LogLevel
+            Get
+                If String.IsNullOrWhiteSpace(LogLevelName) Then Return LogLevel.Info
+                For Each candidate As String In [Enum].GetNames(GetType(LogLevel))
+                    If String.Equals(candidate, LogLevelName.Trim(), StringComparison.OrdinalIgnoreCase) Then
+                        Return DirectCast([Enum].Parse(GetType(LogLevel), candidate), LogLevel)
+                    End If
+                Next
+                Return LogLevel.Info
+            End Get
+            Set(value As LogLevel)
+                LogLevelName = value.ToString()
+            End Set
+        End Property
+
+        <JsonProperty("LogLevel", NullValueHandling:=NullValueHandling.Ignore)>
+        Private Property LogLevelName As String = LogLevel.Info.ToString()
 
         ''' <summary>画面のフォントの名前（02 §10、M4-12。既定は Meiryo UI。<see cref="UiFont"/>）。設定のエクスポート・インポートに含める。</summary>
         Public Property UiFontFamily As String = UiFont.DefaultFamily

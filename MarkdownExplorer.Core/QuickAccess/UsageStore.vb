@@ -107,6 +107,15 @@ Namespace QuickAccess
             End Set
         End Property
 
+        ''' <summary>今よりこれだけ先の日時は、時計が進んでいた間の記録とみなす（ミリ秒。1 日）。</summary>
+        Friend Const FutureToleranceMilliseconds As Long = 24L * 60 * 60 * 1000
+
+        ''' <summary>消す行がこの数以上あるときだけ、「大半を消すなら消さない」の確かめをする。</summary>
+        Friend Const PruneSafetyMinimumRows As Integer = 10
+
+        ''' <summary>直前の <see cref="Prune"/> が、消す行が大半になるので何も消さなかった。</summary>
+        Public Property PrunedBySafety As Boolean
+
         ''' <summary>score を、lastUsedAt から now まで（どちらも Unix 時間のミリ秒）減衰させる。時刻が戻っていたら（now が前）減衰させない。</summary>
         Public Shared Function Decay(score As Double, lastUsedAt As Long, now As Long, halfLife As TimeSpan) As Double
             Dim elapsed As Long = Math.Max(0L, now - lastUsedAt)
@@ -149,8 +158,10 @@ Namespace QuickAccess
                         If reader.Read() Then
                             score = Decay(reader.GetDouble(0), reader.GetInt64(1), nowMilliseconds, life)
                             useCount = reader.GetInt32(2)
-                            ' 時刻が戻っていたら、最後に使った日時は戻さない（時計が直った後に、余分に減衰させないため）
-                            lastUsedAt = Math.Max(reader.GetInt64(1), nowMilliseconds)
+                            ' 時刻が戻っていたら、最後に使った日時は戻さない（時計が直った後に、余分に減衰させないため）。ただし、今より 1 日以上先の日時は
+                            ' 時計が進んでいた間の記録なので、今として扱う（いつまでも「いちばん新しい」まま居座らないように。B-QA-02）
+                            Dim recorded As Long = reader.GetInt64(1)
+                            lastUsedAt = If(recorded > nowMilliseconds + FutureToleranceMilliseconds, nowMilliseconds, Math.Max(recorded, nowMilliseconds))
                         End If
                     End Using
                 End Using
@@ -242,19 +253,28 @@ Namespace QuickAccess
         ''' 現在のスコアが <see cref="PruneThreshold"/> 未満の行を消し、消した数を返す（「よく使うから外す」とした行は残す）。起動時などに呼ぶ。
         ''' </summary>
         Public Function Prune() As Integer
+            PrunedBySafety = False
             Dim nowMilliseconds As Long = Now()
             Dim life As TimeSpan = HalfLife
             Dim stale As New List(Of String)()
+            Dim total As Integer = 0
             Using connection As SqliteConnection = _database.OpenConnection(), transaction As SqliteTransaction = connection.BeginTransaction(deferred:=False)
                 Using command As SqliteCommand = connection.CreateCommand()
                     command.Transaction = transaction
                     command.CommandText = "SELECT path_key, score, last_used_at FROM usage WHERE hidden = 0;"
                     Using reader As SqliteDataReader = command.ExecuteReader()
                         While reader.Read()
+                            total += 1
                             If Decay(reader.GetDouble(1), reader.GetInt64(2), nowMilliseconds, life) < PruneThreshold Then stale.Add(reader.GetString(0))
                         End While
                     End Using
                 End Using
+                ' 消す行が大半になるときは、時計が大きく進んでいる（数か月先など）ことが疑われるので、消さずに印を残す（B-QA-02）。時計が直れば
+                ' 次の起動でふつうに消える。本当に長く使っていなかったときも、残すだけで、ランキングは減衰で下がる
+                If total >= PruneSafetyMinimumRows AndAlso stale.Count * 2 > total Then
+                    PrunedBySafety = True
+                    Return 0
+                End If
                 Using command As SqliteCommand = connection.CreateCommand()
                     command.Transaction = transaction
                     command.CommandText = "DELETE FROM usage WHERE path_key = $key;"
