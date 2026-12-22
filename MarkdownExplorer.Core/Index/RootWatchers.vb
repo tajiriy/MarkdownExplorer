@@ -55,7 +55,12 @@ Namespace Index
         Private ReadOnly _rescans As New ConcurrentDictionary(Of String, IndexRoot)(StringComparer.OrdinalIgnoreCase)
         ' ルートのパス → 最後に再スキャンを求められた日時（UTC）。最後の取りこぼしから静けさを置くため
         Private ReadOnly _lastRequested As New ConcurrentDictionary(Of String, DateTime)(StringComparer.OrdinalIgnoreCase)
+        ' 最初に再スキャンを求められた日時（取り出すまで）。静けさを待ち続けて、再スキャンがいつまでも始まらないことのないよう、上限を決める
+        Private ReadOnly _firstRequested As New ConcurrentDictionary(Of String, DateTime)(StringComparer.OrdinalIgnoreCase)
         Private ReadOnly _quietPeriod As TimeSpan
+
+        ''' <summary>取りこぼしが続いても、最初の予約からこの時間がたてば、静けさにかかわらず取り出す。</summary>
+        Public Shared ReadOnly MaxQuietDelay As TimeSpan = TimeSpan.FromMinutes(5)
         Private ReadOnly _clock As Func(Of DateTime)
         Private _disposed As Boolean
         ' 監視を ON にしているのに作れず、監視なしで続けているルートのパス（_gate で守る。B-IX-04）
@@ -181,6 +186,7 @@ Namespace Index
             Dim key As String = KeyOf(root)
             _rescans.AddOrUpdate(key, root, Function(existingKey, existing) root)
             _lastRequested(key) = _clock.Invoke()
+            _firstRequested.TryAdd(key, _lastRequested(key))
         End Sub
 
         ''' <summary>
@@ -195,9 +201,16 @@ Namespace Index
                     If Not (_unwatched.Contains(key) OrElse (_watchers.TryGetValue(key, watcher) AndAlso watcher.IsActive)) Then Continue For
                     ' 取りこぼしが続いている間は、取り出さない（最後の取りこぼしから静けさを置く。B-IX-13。上限は後の変更で足す）
                     Dim last As DateTime
-                    If _quietPeriod > TimeSpan.Zero AndAlso _lastRequested.TryGetValue(key, last) AndAlso _clock.Invoke() - last < _quietPeriod Then Continue For
+                    Dim first As DateTime
+                    Dim now As DateTime = _clock.Invoke()
+                    Dim tooLong As Boolean = _firstRequested.TryGetValue(key, first) AndAlso now - first >= MaxQuietDelay
+                    If Not tooLong AndAlso _quietPeriod > TimeSpan.Zero AndAlso _lastRequested.TryGetValue(key, last) AndAlso now - last < _quietPeriod Then Continue For
                     Dim root As IndexRoot = Nothing
-                    If _rescans.TryRemove(key, root) Then taken.Add(root)
+                    If _rescans.TryRemove(key, root) Then
+                        taken.Add(root)
+                        _lastRequested.TryRemove(key, last)
+                        _firstRequested.TryRemove(key, first)
+                    End If
                 Next
             End SyncLock
             Return taken

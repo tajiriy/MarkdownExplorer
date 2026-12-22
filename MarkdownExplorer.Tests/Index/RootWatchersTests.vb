@@ -104,9 +104,31 @@ Public Class RootWatchersTests
         End Using
     End Sub
 
-    ''' <summary>
-    ''' 監視のエラー（バッファあふれ）で、そのルートの再スキャンを予約する。続けて届いても予約は 1 つ（技術検証 T7）。監視は続いているので作り直さない。
-    ''' </summary>
+    ''' <summary>取りこぼしが続いても、最初の予約から 5 分たてば、静けさにかかわらず再スキャンを取り出す（B-IX-13）。</summary>
+    <TestMethod>
+    Public Sub TakesRescanAfterMaxDelayEvenIfOverflowsContinue()
+        Dim now As New DateTime(2026, 12, 3, 12, 0, 0, DateTimeKind.Utc)
+        Using fixture As New Fixture()
+            Using quiet As New RootWatchers(fixture.Factory, fixture.Queue, fixture.Batcher, New RootConnectionChecker(fixture.Tree, TimeSpan.FromSeconds(5)), Nothing, TimeSpan.FromSeconds(30), Function() now)
+                quiet.Start(fixture.Data, CancellationToken.None)
+                Dim first As DateTime = now
+                Dim taken As Integer = 0
+                While now - first < TimeSpan.FromMinutes(6) AndAlso taken = 0
+                    quiet.RequestRescan(fixture.Data)
+                    taken = quiet.TakeRescanRequests().Count
+                    If taken = 0 Then now = now.AddSeconds(20)
+                End While
+                Assert.AreEqual(1, taken, "取りこぼしが続いても、最初の予約から 5 分で取り出す")
+                Assert.IsTrue(now - first >= RootWatchers.MaxQuietDelay)
+                Assert.IsTrue(now - first < TimeSpan.FromMinutes(6))
+                ' 取り出したら、時刻は消える（次の取りこぼしは、また静けさから）
+                quiet.RequestRescan(fixture.Data)
+                Assert.AreEqual(0, quiet.TakeRescanRequests().Count)
+            End Using
+        End Using
+    End Sub
+
+    ''' <summary>監視を作れなくなったルート（つながっている）は、予約も取り出され、作り直せたら監視ありに戻る（B-IX-04）。</summary>
     <TestMethod>
     Public Sub TakesRescanOfRootThatCannotBeWatchedAnymore()
         Using fixture As New Fixture()
@@ -124,6 +146,9 @@ Public Class RootWatchersTests
         End Using
     End Sub
 
+    ''' <summary>
+    ''' 監視のエラー（バッファあふれ）で、そのルートの再スキャンを予約する。続けて届いても予約は 1 つ（技術検証 T7）。監視は続いているので作り直さない。
+    ''' </summary>
     <TestMethod>
     Public Sub RequestsOneRescanPerRoot()
         Using fixture As New Fixture()
