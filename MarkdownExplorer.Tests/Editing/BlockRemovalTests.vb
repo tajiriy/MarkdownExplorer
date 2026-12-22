@@ -304,4 +304,20 @@ Public Class BlockRemovalTests
         CollectionAssert.AreEqual(New Integer() {1}, TableAlignment.NoWrapColumns(EditRendering.Check(codeAdded, Token).Blocks(0)))
     End Sub
 
+    ''' <summary>見出し・区切り線を空行なしで挟んだ段落の削除は、前後の見出し・区切り線を巻き込まない（T-13。M4-295）。</summary>
+    <TestMethod>
+    Public Sub DeletesParagraphBetweenHeadingAndRuleWithoutBlankLines()
+        Assert.AreEqual(Join("# H", "***", "x"), DeleteBlock(Join("# H", "para", "***", "x"), EditBlockKind.Paragraph, 0))
+        Assert.AreEqual(Join("# H", "# I"), DeleteBlock(Join("# H", "para", "# I"), EditBlockKind.Paragraph, 0))
+        Assert.AreEqual(Join("# H", "", "x"), DeleteBlock(Join("# H", "para", "", "x"), EditBlockKind.Paragraph, 0))
+    End Sub
+
+    ''' <summary>CR だけの改行の文書でも、ブロックの削除は行を取り違えない（T-13。M4-295）。</summary>
+    <TestMethod>
+    Public Sub DeletesBlocksInCrOnlyDocuments()
+        Dim cr As String = vbCr
+        Assert.AreEqual("a" & cr & cr & "c", DeleteBlock("a" & cr & cr & "b" & cr & cr & "c", EditBlockKind.Paragraph, 1))
+        Assert.AreEqual("- a" & cr & "- c", DeleteBlock("- a" & cr & "- b" & cr & "- c", EditBlockKind.ListItem, 1))
+    End Sub
+
 End Class

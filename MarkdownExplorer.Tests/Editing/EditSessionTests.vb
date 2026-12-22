@@ -448,4 +448,34 @@ Public Class EditSessionTests
         CollectionAssert.AreEqual({wide & "abc" & wide}, Reparsed(paragraph))
     End Sub
 
+    ''' <summary>CR だけの改行の文書で、打った文字を書き戻して元に戻せる（T-13。M4-295）。</summary>
+    <TestMethod>
+    Public Sub TypesInCrOnlyDocuments()
+        Dim source As String = "ab" & vbCr & vbCr & "cd"
+        Dim session As EditSession = Start(source)
+        Assert.AreEqual(RunEditOutcome.Applied, Type(session, 1, "cdx").Outcome)
+        Assert.AreEqual("ab" & vbCr & vbCr & "cdx", session.Text)
+        Assert.AreEqual(HistoryOutcome.Applied, session.Undo())
+        Assert.AreEqual(source, session.Text)
+        Assert.IsFalse(session.IsDirty)
+        session.SetMap(EditRendering.Check(session.Text, Token))
+        Assert.IsTrue(session.DeleteBlock(Token, 0))
+        Assert.AreEqual("cd", session.Text)
+    End Sub
+
+    ''' <summary>
+    ''' 外側の項目と同じ行の項目を削除した後も、元に戻すと元のソースになる（行ごとの置き換えでなく文字の範囲なので、保存した中身の行の対応も保つ。T-13。M4-295）。
+    ''' </summary>
+    <TestMethod>
+    Public Sub UndoesDeletionOfItemSharingOuterLine()
+        Dim source As String = "- - a" & vbLf & "  - b"
+        Dim session As EditSession = Start(source)
+        Dim index As Integer = Enumerable.Range(0, session.Map.Blocks.Count).First(Function(i) session.Map.Blocks(i).Kind = EditBlockKind.ListItem AndAlso session.Map.Blocks(i).Parent >= 0 AndAlso session.Map.Blocks(session.Map.Blocks(i).Parent).Parent >= 0)
+        Assert.IsTrue(session.DeleteBlock(Token, index))
+        Assert.AreEqual("- - b", session.Text)
+        Assert.AreEqual(HistoryOutcome.Applied, session.Undo())
+        Assert.AreEqual(source, session.Text)
+        Assert.IsFalse(session.IsDirty)
+    End Sub
+
 End Class
