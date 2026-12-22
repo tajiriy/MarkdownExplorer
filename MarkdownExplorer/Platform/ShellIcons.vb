@@ -282,7 +282,7 @@ Namespace Platform
                 If request.Item2 <> Volatile.Read(_generation) Then Continue For
                 Dim index As Integer = -1
                 Try
-                    index = ShellIcons.IndexForFile(request.Item1)
+                    index = If(UseExtensionIcon(request.Item1), ShellIcons.ForKey(".lnk").Index, ShellIcons.IndexForFile(request.Item1))
                 Catch ex As Exception
                     ' アイコンが取れなくても、拡張子のアイコンのまま続ける（スレッドを終わらせない）
                     AppServices.Log.Write(Core.Logging.LogLevel.Warning, "アイコンを取れなかった: " & request.Item1, ex)
@@ -294,6 +294,21 @@ Namespace Platform
                     End Sub, Nothing)
             Next
         End Sub
+
+        ''' <summary>
+        ''' ショートカット（.lnk）のアイコンを、ファイルから取らず拡張子のアイコンにとどめるか（印がある・アイコンの場所やリンク先が UNC のとき。ファイルから取ると、
+        ''' その共有へつながりうる。S-10。M4-321）。.lnk の読み込みは、このスレッド（UI スレッドの外）で行う。読めないときもとどめる。
+        ''' </summary>
+        Private Shared Function UseExtensionIcon(path As String) As Boolean
+            If Not path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) Then Return False
+            Try
+                Dim inspection As ShortcutInspection = ShellLinkResolver.Inspect(path)
+                Return Core.FileSystem.ShortcutPolicy.UseExtensionIcon(inspection.IsMarked, inspection.IconLocation, inspection.TargetPath)
+            Catch ex As Exception
+                AppServices.Log.Write(Core.Logging.LogLevel.Warning, "ショートカットを確かめられなかったので、拡張子のアイコンにする: " & path, ex)
+                Return True
+            End Try
+        End Function
 
         ''' <summary>待っている要求を捨てて、スレッドを終わらせる（取っている途中の 1 件は終わるまで待たない）。</summary>
         Public Sub Dispose() Implements IDisposable.Dispose

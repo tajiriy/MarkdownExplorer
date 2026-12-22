@@ -132,6 +132,13 @@ Partial Public Class ExplorerForm
             If Not fromAppMenu Then ShowAppMenu(position, Nothing)
             Return
         End If
+        ' .lnk を含む選択は、OS のメニューがリンク先の情報を読むので、リンク先の場所にも届く（固定ドライブか、直近に届いた）ときだけ出す（つながらない
+        ' 場所を指す .lnk で、UI スレッドが待たされないように。B-PF-09。M4-321）。アプリの項目だけを出し、裏で確かめて、届いたら次の右クリックから出す
+        If Not ShortcutTargetsReachableNow(paths) Then
+            MessageLabel.Text = "場所を確かめています（ショートカットのリンク先。確かめ終えたら、OS のメニューを出せます）"
+            If Not fromAppMenu Then ShowAppMenu(position, Nothing)
+            Return
+        End If
         Dim folder As String = ActivePane.Contents.Path
         ' アプリの項目は、印を立てる前に組み立てる（ここで失敗しても、印が残って右クリックが効かなくならないように）
         Dim appItems As List(Of AppMenuItem) = AppMenuItems(paths)
@@ -265,6 +272,57 @@ Partial Public Class ExplorerForm
     Private Shared Function IsReachableNow(folder As String) As Boolean
         Return IsOnFixedDrive(folder) OrElse AppServices.Reachability.IsFresh(folder)
     End Function
+
+    ''' <summary>確かめた .lnk の、リンク先の場所（リンク先のフォルダ。固定ドライブ・ファイルシステムでないものは空）。UI スレッドだけで触る。</summary>
+    Private ReadOnly _shortcutPlaces As New Dictionary(Of String, String)(StringComparer.OrdinalIgnoreCase)
+
+    ''' <summary>
+    ''' paths のうち .lnk のリンク先の場所すべてに、今、UI スレッドから触れても止まらないとみなせるか（<see cref="IsReachableNow"/> と同じ決まりを、記録された
+    ''' リンク先に当てる）。まだ読んでいない .lnk があれば、裏で読み始めて False を返す。届いていない場所は、裏で確かめ始めて False を返す。
+    ''' </summary>
+    Private Function ShortcutTargetsReachableNow(paths As IEnumerable(Of String)) As Boolean
+        Dim reachable As Boolean = True
+        For Each path As String In paths
+            If Not path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) Then Continue For
+            Dim place As String = Nothing
+            If Not _shortcutPlaces.TryGetValue(path, place) Then
+                CheckShortcutTargetLater(path)
+                reachable = False
+            ElseIf place.Length > 0 AndAlso Not IsReachableNow(place) Then
+                CheckReachabilityLater(place)
+                reachable = False
+            End If
+        Next
+        Return reachable
+    End Function
+
+    ''' <summary>
+    ''' linkPath に記録されたリンク先を、解決せずに裏で読み、リンク先の場所（固定ドライブの外なら）に届くかを確かめる（<see cref="ShortcutTargetsReachableNow"/>）。
+    ''' 読めない .lnk は、リンク先なしとして記録する（リンク先へつながらないので、OS のメニューを出してよい）。
+    ''' </summary>
+    Private Async Sub CheckShortcutTargetLater(linkPath As String)
+        Try
+            Dim place As String = ""
+            Try
+                Dim target As String = Await ShellLinkResolver.ReadTargetPathAsync(linkPath)
+                If Not String.IsNullOrEmpty(target) AndAlso Not IsOnFixedDrive(target) Then place = If(FolderPath.GetParent(target), target)
+            Catch ex As Exception
+                ' 壊れている・アクセス拒否・COM の失敗（HRESULT はいろいろな例外になる）。リンク先なしとして扱う
+                AppServices.Log.Write(LogLevel.Info, "ショートカットのリンク先を読めなかった: " & linkPath, ex)
+            End Try
+            If IsDisposed Then Return
+            If _shortcutPlaces.Count >= 256 Then _shortcutPlaces.Clear()
+            _shortcutPlaces(linkPath) = place
+            If place.Length > 0 Then
+                CheckReachabilityLater(place)
+            ElseIf MessageLabel.Text.StartsWith("場所を確かめています", StringComparison.Ordinal) Then
+                MessageLabel.Text = "場所を確かめました（右クリックで OS のメニューを出せます）"
+            End If
+        Catch ex As Exception
+            ' 想定外（記録する。Async Sub の外へ出さない）
+            AppServices.Log.Write(LogLevel.Warning, "ショートカットのリンク先を確かめられなかった: " & linkPath, ex)
+        End Try
+    End Sub
 
     ''' <summary>
     ''' folder に届くかを、場所ごとの関所を通して裏で確かめ、届けば記録する（次の右クリックから OS 標準のメニューを出す。M3-28）。届かなければ記録を忘れる
@@ -986,32 +1044,22 @@ Partial Public Class ExplorerForm
 
     ''' <summary>
     ''' 最初の右クリックは、シェル拡張の読み込みで 0.6〜0.8 秒かかる（2 回目からは 0.15〜0.2 秒。技術検証 T5 の M0-21、M3-24 で測った）。起動して最初に
-    ''' フォルダを出したら、少し待ってから、そのフォルダの最初のファイル（クラウドのみのものは除く。なければフォルダ自身）の右クリックメニューを、呼ぶたびに
-    ''' 作る STA スレッドで作って捨てる（UI スレッドで行うと、その間画面が止まるため）。失敗は記録するだけ。
+    ''' フォルダを出したら、少し待ってから、アプリ自身の無害なファイル（exe の隣の <c>THIRDPARTY-NOTICES.txt</c>。なければ exe 自身）の右クリックメニューを、
+    ''' 呼ぶたびに作る STA スレッドで作って捨てる（UI スレッドで行うと、その間画面が止まるため）。表示中のフォルダのファイルは使わない（利用者の操作なしに、
+    ''' 名前順で先頭の <c>.lnk</c> など、リンク先を持つファイルをシェルに読ませないため。S-25。M4-321）。失敗は記録するだけ。
     ''' </summary>
     Private Sub WarmUpContextMenu(contents As FolderContents)
         If contents Is Nothing OrElse String.IsNullOrEmpty(contents.Path) Then Return
         If Threading.Interlocked.Exchange(_contextMenuWarmedUp, 1) <> 0 Then Return
-        ' 固定ドライブのフォルダだけ（ネットワーク・取り外せるドライブでは、裏のスレッドでも長く待つことがあるので、空打ちしない。次の起動に回す）
-        If contents.Path.StartsWith("\\", StringComparison.Ordinal) Then
-            Threading.Interlocked.Exchange(_contextMenuWarmedUp, 0)
-            Return
-        End If
-        Try
-            If New IO.DriveInfo(contents.Path.Substring(0, 1)).DriveType <> IO.DriveType.Fixed Then
-                Threading.Interlocked.Exchange(_contextMenuWarmedUp, 0)
-                Return
-            End If
-        Catch ex As ArgumentException
-            Return
-        End Try
-        ' 利用者の操作でないので、クラウドのみのファイルは使わない（シェル拡張が中身を読んでダウンロードさせないように。M3-54）
-        Dim file As FileEntry = contents.FirstLocalFile()
-        Dim target As String = If(file Is Nothing, contents.Path, IO.Path.Combine(contents.Path, file.Name))
-        If FolderPath.GetParent(target) Is Nothing Then Return
+        Dim appFolder As String = AppDomain.CurrentDomain.BaseDirectory
+        ' アプリのフォルダが固定ドライブにあるときだけ（ネットワークの場所に置いたときは、裏のスレッドでも長く待つことがあるので、空打ちしない）
+        If Not IsOnFixedDrive(appFolder) Then Return
+        Dim notices As String = IO.Path.Combine(appFolder, "THIRDPARTY-NOTICES.txt")
+        Dim exe As String = Application.ExecutablePath
         Task.Delay(1000).ContinueWith(
             Function(previous) StaWorker.RunAsync("ShellContextMenuWarmUp",
                 Function()
+                    Dim target As String = If(IO.File.Exists(notices), notices, exe)
                     Dim watch As Stopwatch = Stopwatch.StartNew()
                     Using menu As New ShellContextMenu(IntPtr.Zero, {target}, canRename:=False)
                     End Using
@@ -1019,7 +1067,7 @@ Partial Public Class ExplorerForm
                 End Function).ContinueWith(
                     Sub(done)
                         If done.IsFaulted Then
-                            AppServices.Log.Write(LogLevel.Info, "右クリックメニューの空打ちができなかった: " & target, done.Exception.GetBaseException())
+                            AppServices.Log.Write(LogLevel.Info, "右クリックメニューの空打ちができなかった", done.Exception.GetBaseException())
                         Else
                             AppServices.Log.Write(LogLevel.Debug, String.Format(Globalization.CultureInfo.InvariantCulture, "右クリックメニューを空打ちした（{0:F0} ms）", done.Result))
                         End If

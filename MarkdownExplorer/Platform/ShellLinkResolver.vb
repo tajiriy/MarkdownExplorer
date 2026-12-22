@@ -1,4 +1,5 @@
-﻿Imports System.Runtime.InteropServices
+﻿Imports System.IO
+Imports System.Runtime.InteropServices
 Imports System.Runtime.InteropServices.ComTypes
 Imports System.Text
 Imports MarkdownExplorer.Core.FileSystem
@@ -96,6 +97,42 @@ Namespace Platform
         End Function
 
         ''' <summary>
+        ''' linkPath を解決する前の確かめ（S-09・S-10。M4-321）。<c>.lnk</c> 自身の「インターネットから来た」印と、記録されたリンク先・アイコンの場所を、
+        ''' 解決せずに読む（リンク先の確かめも、アイコンを取ることもしない）。UI スレッドの外（STA）で呼ぶ。印を読めない・.lnk を読み込めないときも、
+        ''' 安全な側（<see cref="ShortcutInspection.IsMarked"/> が True、リンク先なし）にして返す。クラウドのみの .lnk には呼ばない（読むとダウンロードされる。04 §9）。
+        ''' </summary>
+        Friend Shared Function Inspect(linkPath As String) As ShortcutInspection
+            Dim marked As Boolean
+            Try
+                marked = Core.Preview.HandlerPreview.IsBlockedZone(ZoneIdentifier.ReadMark(linkPath))
+            Catch ex As IOException
+                marked = True
+            End Try
+            Dim target As String = Nothing
+            Dim iconLocation As String = Nothing
+            Dim link As IShellLinkW = DirectCast(Activator.CreateInstance(Type.GetTypeFromCLSID(CLSID_ShellLink)), IShellLinkW)
+            Try
+                DirectCast(link, IPersistFile).Load(linkPath, STGM_READ)
+                target = TargetPathOf(link)
+                Dim buffer As New StringBuilder(MaxTargetLength)
+                Dim iconIndex As Integer
+                If link.GetIconLocation(buffer, buffer.Capacity, iconIndex) = 0 AndAlso buffer.Length > 0 Then iconLocation = buffer.ToString()
+            Catch ex As Exception When TypeOf ex Is COMException OrElse TypeOf ex Is IOException OrElse TypeOf ex Is UnauthorizedAccessException
+                ' 読めない（壊れている・アクセス拒否）。リンク先なしで返す（呼び出し側は印のあるものと同じに、OS に任せる）
+                marked = True
+            Finally
+                Marshal.ReleaseComObject(link)
+            End Try
+            Return New ShortcutInspection(marked, target, iconLocation)
+        End Function
+
+        ''' <summary><see cref="Inspect"/> を STA スレッドで呼ぶ。</summary>
+        Friend Shared Function InspectAsync(linkPath As String) As Task(Of ShortcutInspection)
+            If String.IsNullOrEmpty(linkPath) Then Throw New ArgumentException("パスが空です。", NameOf(linkPath))
+            Return StaWorker.RunAsync("ShellLinkResolver", Function() Inspect(linkPath))
+        End Function
+
+        ''' <summary>
         ''' リンク先のファイルシステムのパス。GetPath は MAX_PATH までしか返さないので、先に ID リストから長いパスのまま取る
         ''' （SHGetPathFromIDListEx）。ファイルシステムでないもの（コントロールパネルなど）は Nothing。
         ''' </summary>
@@ -130,6 +167,26 @@ Namespace Platform
             End Try
             Return IO.Directory.Exists(extended)
         End Function
+
+    End Class
+
+    ''' <summary><see cref="ShellLinkResolver.Inspect"/> の結果（解決せずに読んだもの）。</summary>
+    Friend NotInheritable Class ShortcutInspection
+
+        Friend Sub New(isMarked As Boolean, targetPath As String, iconLocation As String)
+            Me.IsMarked = isMarked
+            Me.TargetPath = targetPath
+            Me.IconLocation = iconLocation
+        End Sub
+
+        ''' <summary>.lnk 自身に「インターネットから来た」印がある（読めなかったときも True）。</summary>
+        Friend ReadOnly Property IsMarked As Boolean
+
+        ''' <summary>記録されたリンク先（ファイルシステムのパスでなければ Nothing）。</summary>
+        Friend ReadOnly Property TargetPath As String
+
+        ''' <summary>記録されたアイコンの場所（ファイルのパス。なければ Nothing）。</summary>
+        Friend ReadOnly Property IconLocation As String
 
     End Class
 

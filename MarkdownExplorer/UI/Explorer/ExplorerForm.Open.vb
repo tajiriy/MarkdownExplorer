@@ -183,6 +183,25 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private Async Function NavigateToShortcutTargetAsync(pane As ExplorerPane, linkPath As String, source As NavigationSource) As Task(Of Boolean)
         Dim version As Integer = pane.NavigationVersion
+        ' 解決する前に、.lnk 自身の印と、記録されたリンク先を、解決せずに読む（S-09。M4-321）。印があるものは、アプリで解決せず OS に渡す
+        ' （OS が確かめを出す）。リンク先が別の共有の UNC なら、解決する（接続する）前に利用者に確かめる（Markdown のリンクと同じ。04 §7.1）
+        Dim inspection As ShortcutInspection
+        Try
+            inspection = Await ShellLinkResolver.InspectAsync(linkPath)
+        Catch ex As Exception
+            AppServices.Log.Write(LogLevel.Warning, "ショートカットを確かめられなかった: " & linkPath, ex)
+            Return IsDisposed
+        End Try
+        If IsDisposed Then Return True
+        If inspection.IsMarked Then
+            AppServices.Log.Write(LogLevel.Info, "印のある（または読めない）ショートカットなので、解決せずに OS に渡す: " & linkPath)
+            Return False
+        End If
+        If inspection.TargetPath IsNot Nothing AndAlso ShortcutPolicy.NeedsShareConfirmation(linkPath, inspection.TargetPath) Then
+            Dim answer As DialogResult = MessageBox.Show(Me, "このショートカットは、別の共有にある場所を指しています。" & vbCrLf & vbCrLf & inspection.TargetPath & vbCrLf & vbCrLf & "開きますか？",
+                                                         "ショートカットを開く", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2)
+            If answer <> DialogResult.Yes OrElse IsDisposed Then Return True
+        End If
         Dim target As ShortcutTarget
         Try
             target = Await ShellLinkResolver.ResolveAsync(linkPath)

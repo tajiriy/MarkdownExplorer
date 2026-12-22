@@ -19,9 +19,42 @@ Public Class IconKeyTests
     ''' <summary>実行ファイル・ショートカットなどは、ファイルから個別に取る。</summary>
     <TestMethod>
     Public Sub PerFileForExecutablesAndShortcuts()
-        For Each name As String In {"setup.exe", "Tool.LNK", "app.ico", "site.url"}
+        For Each name As String In {"setup.exe", "Tool.LNK", "app.ico"}
             Assert.IsNull(IconKey.ForEntry(Entry(name)), name)
         Next
+    End Sub
+
+    ''' <summary>.url は、いつも拡張子のアイコン（IconFile= が UNC でも、アイコンを取るために共有へつながらない。S-10）。</summary>
+    <TestMethod>
+    Public Sub InternetShortcutsAlwaysUseExtensionIcon()
+        Assert.AreEqual(".url", IconKey.ForEntry(Entry("site.URL")))
+        Assert.AreEqual(".url", IconKey.ForName("site.url", False, False))
+    End Sub
+
+    ''' <summary>.lnk のアイコンは、印がある・アイコンの場所やリンク先が UNC なら拡張子のアイコンにとどめる（S-10）。</summary>
+    <TestMethod>
+    Public Sub ShortcutIconStaysWithExtensionWhenRemoteOrMarked()
+        Assert.IsTrue(ShortcutPolicy.UseExtensionIcon(True, Nothing, "C:\a"))
+        Assert.IsTrue(ShortcutPolicy.UseExtensionIcon(False, "\\evil\share\i.ico", "C:\a"))
+        Assert.IsTrue(ShortcutPolicy.UseExtensionIcon(False, Nothing, "\\evil\share\a.exe"))
+        Assert.IsTrue(ShortcutPolicy.UseExtensionIcon(False, Nothing, "//evil/share/a.exe"))
+        Assert.IsTrue(ShortcutPolicy.UseExtensionIcon(False, Nothing, "\\?\UNC\evil\share\a.exe"))
+        Assert.IsFalse(ShortcutPolicy.UseExtensionIcon(False, "C:\Windows\System32\shell32.dll", "C:\work\a.exe"))
+        Assert.IsFalse(ShortcutPolicy.UseExtensionIcon(False, Nothing, "\\?\C:\work\a.exe"), "ローカルの長いパスの形は共有ではない")
+        Assert.IsFalse(ShortcutPolicy.UseExtensionIcon(False, Nothing, Nothing))
+        Assert.IsFalse(ShortcutPolicy.UseExtensionIcon(False, "", ""))
+    End Sub
+
+    ''' <summary>.lnk を開くとき、リンク先が別の共有の UNC なら確かめる（同じ共有・ローカルは確かめない。S-09）。</summary>
+    <TestMethod>
+    Public Sub ShortcutConfirmsOtherShares()
+        Assert.IsTrue(ShortcutPolicy.NeedsShareConfirmation("C:\docs\a.lnk", "\\evil\share\x"))
+        Assert.IsTrue(ShortcutPolicy.NeedsShareConfirmation("\\nas\share\a.lnk", "\\nas\other\x"))
+        Assert.IsTrue(ShortcutPolicy.NeedsShareConfirmation("\\nas\share\a.lnk", "\\?\UNC\evil\share\x"))
+        Assert.IsFalse(ShortcutPolicy.NeedsShareConfirmation("\\NAS\SHARE\sub\a.lnk", "\\nas\share\x"))
+        Assert.IsFalse(ShortcutPolicy.NeedsShareConfirmation("\\nas\share\a.lnk", "\\?\UNC\nas\share\x"))
+        Assert.IsFalse(ShortcutPolicy.NeedsShareConfirmation("C:\docs\a.lnk", "D:\x"))
+        Assert.IsFalse(ShortcutPolicy.NeedsShareConfirmation("C:\docs\a.lnk", Nothing))
     End Sub
 
     ''' <summary>クラウドのみなら、個別の種類でも拡張子のアイコンにする（ファイルに触れない。04 §9）。</summary>

@@ -15,9 +15,13 @@ Namespace FileSystem
         ''' <summary>フォルダのキー（拡張子と重ならない）。</summary>
         Public Const Folder As String = "<folder>"
 
-        ''' <summary>ファイルごとにアイコンが違う拡張子。</summary>
+        ''' <summary>
+        ''' ファイルごとにアイコンが違う拡張子。<c>.url</c> は含めない（インターネットショートカットの <c>IconFile=</c> が UNC だと、アイコンを取るだけで
+        ''' その共有へつながりうるので、いつも拡張子のアイコンにする。S-10。M4-321）。<c>.lnk</c> は個別に取るが、印がある・アイコンの場所やリンク先が UNC の
+        ''' ものは拡張子のアイコンにとどめる（<see cref="ShortcutPolicy.UseExtensionIcon"/>。取るスレッドで確かめる）。
+        ''' </summary>
         Private Shared ReadOnly PerFileExtensions As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase) From {
-            ".exe", ".lnk", ".ico", ".url", ".cur", ".ani", ".scr", ".msc", ".appref-ms"}
+            ".exe", ".lnk", ".ico", ".cur", ".ani", ".scr", ".msc", ".appref-ms"}
 
         ''' <summary>拡張子ごとのキャッシュのキー（拡張子は小文字。拡張子がなければ空）。個別に取る項目は Nothing。</summary>
         Public Shared Function ForEntry(entry As FileEntry) As String
