@@ -301,10 +301,24 @@ elseif (Get-ChildItem $staging -Recurse -Filter "*.dll" | Where-Object { $_.Name
 }
 
 # 日本語のファイル名が文字化けしないよう、ファイル名を UTF-8 で格納する。zip の中は $baseName のフォルダにまとめる
+Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $fileCount = @(Get-ChildItem $staging -Recurse -File).Count
-[System.IO.Compression.ZipFile]::CreateFromDirectory($staging, $zip,
-    [System.IO.Compression.CompressionLevel]::Optimal, $true, [System.Text.Encoding]::UTF8)
+# ZipFile.CreateFromDirectory は、Windows PowerShell 5.1（.NET Framework）だと、zip の中の区切りを \ にすることがある。
+# 区切りを / にそろえるため、1 つずつ入れる（フォルダ $baseName にまとめる。ファイル名は UTF-8）
+$zipStream = [System.IO.File]::Open($zip, [System.IO.FileMode]::Create)
+try {
+    $archive = New-Object System.IO.Compression.ZipArchive($zipStream, [System.IO.Compression.ZipArchiveMode]::Create, $false, [System.Text.Encoding]::UTF8)
+    try {
+        $stagingFull = (Get-Item $staging).FullName.TrimEnd('\') + '\'
+        foreach ($file in (Get-ChildItem $staging -Recurse -File | Sort-Object FullName)) {
+            $entryName = $baseName + '/' + $file.FullName.Substring($stagingFull.Length).Replace('\', '/')
+            [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $file.FullName, $entryName, [System.IO.Compression.CompressionLevel]::Optimal)
+        }
+    }
+    finally { $archive.Dispose() }
+}
+finally { $zipStream.Dispose() }
 Remove-Item $staging -Recurse -Force
 
 # zip の中身の確かめ: 区切りが / であること（\ だと、ほかの環境で展開したときに 1 つのファイル名になる）、
