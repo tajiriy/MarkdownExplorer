@@ -59,12 +59,12 @@ Public Class FolderPathCanonicalizeTests
     <TestMethod>
     Public Sub UrlRewriterDoesNotLookUpShortNames()
         Dim watch As Diagnostics.Stopwatch = Diagnostics.Stopwatch.StartNew()
-        Dim result As String = UrlRewriter.RewriteUrl("\\192.0.2.1\x\a~1.png", "C:\docs\a.md", isImage:=True)
+        Dim result As String = UrlRewriter.RewriteUrl("\\localhost\mdx-nosuch-share\x\a~1.png", "C:\docs\a.md", isImage:=True)
         watch.Stop()
         Dim path As String = Nothing
         Dim fragment As String = Nothing
         Assert.IsTrue(LocalFileUrl.TryGetPath(result, path, fragment), result)
-        Assert.AreEqual("\\192.0.2.1\x\a~1.png", path)
+        Assert.AreEqual("\\localhost\mdx-nosuch-share\x\a~1.png", path)
         Assert.IsTrue(watch.ElapsedMilliseconds < 2000, watch.ElapsedMilliseconds & " ms")
     End Sub
 
