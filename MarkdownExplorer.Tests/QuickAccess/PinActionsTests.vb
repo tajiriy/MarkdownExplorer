@@ -174,4 +174,22 @@ Public Class PinActionsTests
         Assert.AreEqual(0, Pinned().Length)
     End Sub
 
+    ''' <summary>まとめてピン留め・外すは、変更の知らせが 1 回（バックアップの世代も 1 つ。B-QA-03）。</summary>
+    <TestMethod>
+    Public Sub BulkPinAndUnpinRaiseChangedOnce()
+        Dim changes As Integer = 0
+        AddHandler _pins.Changed, Sub(sender, e) changes += 1
+        Dim list As String() = Enumerable.Range(0, 12).Select(Function(index) "C:\f" & index.ToString()).ToArray()
+        Assert.AreEqual(12, PinActions.Toggle(_pins, Items(list), Nothing).Pinned)
+        Assert.AreEqual(1, changes)
+        changes = 0
+        Assert.AreEqual(12, PinActions.Unpin(_pins, Items(list)).Unpinned)
+        Assert.AreEqual(1, changes)
+        changes = 0
+        Assert.AreEqual(0, PinActions.Unpin(_pins, Items(list)).Unpinned)
+        Assert.AreEqual(0, changes, "何も変わらなければ知らせない")
+        Assert.AreEqual(12, PinActions.Add(_pins, Items(list), Nothing).Pinned)
+        Assert.AreEqual(1, changes)
+    End Sub
+
 End Class

@@ -297,37 +297,96 @@ Namespace QuickAccess
             If String.IsNullOrEmpty(path) Then Throw New ArgumentException("パスが空です。", NameOf(path))
             ' 確かめる・足す・読み直すを、書き込みのロックを取った 1 つのトランザクションで行う（ほかの接続と競り合っても、1 つにして必ず返す）
             Using connection As SqliteConnection = _database.OpenConnection(), transaction As SqliteTransaction = connection.BeginTransaction(deferred:=False)
-                Dim existing As Pin = FindPin(connection, transaction, path)
-                If existing IsNot Nothing Then Return existing
-                Dim target As Long
-                If groupId.HasValue Then
-                    If GroupName(connection, transaction, groupId.Value) Is Nothing Then
-                        Throw New ArgumentException("グループがありません: " & groupId.Value.ToString(Globalization.CultureInfo.InvariantCulture), NameOf(groupId))
-                    End If
-                    target = groupId.Value
-                Else
-                    Dim found As Long? = FindUncategorized(connection, transaction, Nothing)
-                    target = If(found.HasValue, found.Value, InsertGroup(connection, transaction, UncategorizedName))
-                End If
-                Dim createdAt As Long = UsageStore.ToUnixMilliseconds(_clock())
-                Using command As SqliteCommand = connection.CreateCommand()
-                    command.Transaction = transaction
-                    command.CommandText =
-                        "INSERT INTO pin (group_id, path_key, path, display_path, alias, is_folder, sort_order, created_at) " &
-                        "VALUES ($group, $key, $path, $display, NULL, $folder, (SELECT coalesce(max(sort_order), -1) + 1 FROM pin WHERE group_id = $group), $created);"
-                    command.Parameters.AddWithValue("$group", target)
-                    command.Parameters.AddWithValue("$key", AppDatabase.PathKey(path))
-                    command.Parameters.AddWithValue("$path", path)
-                    command.Parameters.AddWithValue("$display", AppDatabase.NullableValue(AppDatabase.StoredDisplayPath(path, displayPath)))
-                    command.Parameters.AddWithValue("$folder", If(isFolder, 1, 0))
-                    command.Parameters.AddWithValue("$created", createdAt)
-                    command.ExecuteNonQuery()
-                End Using
-                Dim added As Pin = FindPin(connection, transaction, path)
+                Dim isNew As Boolean
+                Dim added As Pin = InsertPinIfMissing(connection, transaction, path, isFolder, ResolveTargetGroup(connection, transaction, groupId), displayPath, isNew)
                 transaction.Commit()
-                OnChanged()
+                If isNew Then OnChanged()
                 Return added
             End Using
+        End Function
+
+        ''' <summary>
+        ''' まとめてピン留めする（B-QA-03）。1 つのトランザクションで足し、変更の知らせは 1 回（バックアップの世代も 1 つ）。足す先は groupId（Nothing なら
+        ''' 「未分類」。なければ作る）。ピン留め済みの場所は足さない。items は（照合用の表記、フォルダか、表示用の表記）。新しく足した数を返す。
+        ''' </summary>
+        ''' <exception cref="ArgumentException">パスが空、またはグループがない。</exception>
+        Public Function AddPins(items As IEnumerable(Of Tuple(Of String, Boolean, String)), Optional groupId As Long? = Nothing) As Integer
+            If items Is Nothing Then Throw New ArgumentNullException(NameOf(items))
+            Dim list As List(Of Tuple(Of String, Boolean, String)) = items.ToList()
+            If list.Any(Function(item) String.IsNullOrEmpty(item.Item1)) Then Throw New ArgumentException("パスが空です。", NameOf(items))
+            If list.Count = 0 Then Return 0
+            Dim added As Integer = 0
+            Using connection As SqliteConnection = _database.OpenConnection(), transaction As SqliteTransaction = connection.BeginTransaction(deferred:=False)
+                Dim target As Long = ResolveTargetGroup(connection, transaction, groupId)
+                For Each item As Tuple(Of String, Boolean, String) In list
+                    Dim isNew As Boolean = False
+                    InsertPinIfMissing(connection, transaction, item.Item1, item.Item2, target, item.Item3, isNew)
+                    If isNew Then added += 1
+                Next
+                transaction.Commit()
+            End Using
+            If added > 0 Then OnChanged()
+            Return added
+        End Function
+
+        ''' <summary>まとめてピンを外す（B-QA-03）。1 つのトランザクションで消し、変更の知らせは 1 回。外した数を返す。</summary>
+        Public Function RemovePins(pinIds As IEnumerable(Of Long)) As Integer
+            If pinIds Is Nothing Then Throw New ArgumentNullException(NameOf(pinIds))
+            Dim removed As Integer = 0
+            Using connection As SqliteConnection = _database.OpenConnection(), transaction As SqliteTransaction = connection.BeginTransaction(deferred:=False)
+                Using command As SqliteCommand = connection.CreateCommand()
+                    command.Transaction = transaction
+                    command.CommandText = "DELETE FROM pin WHERE id = $id;"
+                    Dim parameter As SqliteParameter = command.Parameters.Add("$id", SqliteType.Integer)
+                    For Each id As Long In pinIds.Distinct()
+                        parameter.Value = id
+                        If command.ExecuteNonQuery() > 0 Then removed += 1
+                    Next
+                End Using
+                transaction.Commit()
+            End Using
+            If removed > 0 Then OnChanged()
+            Return removed
+        End Function
+
+        ''' <summary>足す先のグループ（指定がなければ「未分類」。なければ作る。指定のグループがなければ例外）。</summary>
+        Private Function ResolveTargetGroup(connection As SqliteConnection, transaction As SqliteTransaction, groupId As Long?) As Long
+            If groupId.HasValue Then
+                If GroupName(connection, transaction, groupId.Value) Is Nothing Then
+                    Throw New ArgumentException("グループがありません: " & groupId.Value.ToString(Globalization.CultureInfo.InvariantCulture), NameOf(groupId))
+                End If
+                Return groupId.Value
+            End If
+            Dim found As Long? = FindUncategorized(connection, transaction, Nothing)
+            Return If(found.HasValue, found.Value, InsertGroup(connection, transaction, UncategorizedName))
+        End Function
+
+        ''' <summary>
+        ''' 同じ場所のピンがなければ、グループ target の最後に足す（あればそれを返す。isNew は足したか）。トランザクションの中で呼ぶ。
+        ''' </summary>
+        Private Function InsertPinIfMissing(connection As SqliteConnection, transaction As SqliteTransaction, path As String, isFolder As Boolean, target As Long,
+                                            displayPath As String, ByRef isNew As Boolean) As Pin
+            Dim existing As Pin = FindPin(connection, transaction, path)
+            If existing IsNot Nothing Then
+                isNew = False
+                Return existing
+            End If
+            Dim createdAt As Long = UsageStore.ToUnixMilliseconds(_clock())
+            Using command As SqliteCommand = connection.CreateCommand()
+                command.Transaction = transaction
+                command.CommandText =
+                    "INSERT INTO pin (group_id, path_key, path, display_path, alias, is_folder, sort_order, created_at) " &
+                    "VALUES ($group, $key, $path, $display, NULL, $folder, (SELECT coalesce(max(sort_order), -1) + 1 FROM pin WHERE group_id = $group), $created);"
+                command.Parameters.AddWithValue("$group", target)
+                command.Parameters.AddWithValue("$key", AppDatabase.PathKey(path))
+                command.Parameters.AddWithValue("$path", path)
+                command.Parameters.AddWithValue("$display", AppDatabase.NullableValue(AppDatabase.StoredDisplayPath(path, displayPath)))
+                command.Parameters.AddWithValue("$folder", If(isFolder, 1, 0))
+                command.Parameters.AddWithValue("$created", createdAt)
+                command.ExecuteNonQuery()
+            End Using
+            isNew = True
+            Return FindPin(connection, transaction, path)
         End Function
 
         ''' <summary>
