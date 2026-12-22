@@ -641,7 +641,10 @@ Partial Public Class ViewerForm
         End If
         ' 頼んだ入力欄のものだけを受ける（目印・ブロックが合わないものは、古いか信頼できない）
         Dim sourceRequest As SourceEditRequest = _sourceRequest
-        If sourceRequest Is Nothing OrElse Not sourceRequest.Matches(source) Then Return
+        If sourceRequest Is Nothing OrElse Not sourceRequest.Matches(source) Then
+            MessageLabel.Text = StaleMenuText
+            Return
+        End If
         _sourceRequest = Nothing
         Dim before As String = session.Text
         If session.ReplaceBlockSource(source.Token, source.Block, source.Text) Then AfterChange(before)
@@ -1311,6 +1314,8 @@ Partial Public Class ViewerForm
             If session Is Nothing OrElse target Is Nothing OrElse target.Block < 0 Then Return
             If Not Await PrepareOperationAsync(session, target.Token) Then Return
             If _page Is Nothing Then Return
+            ' 待つ間に別の入力欄が出たなら出さない（頼んだ入力欄を上書きしない）
+            If _pageEditKind = PageEditStateKind.Source Then Return
             Dim text As String = session.BlockSource(target.Token, target.Block)
             If text Is Nothing Then
                 MessageLabel.Text = StaleMenuText
@@ -1420,9 +1425,9 @@ Partial Public Class ViewerForm
                 Dim reader As IFileEntryReader = New FileAttributesReader()
                 Dim log As ILog = AppServices.Log
                 ' 時間切れにした書き込みは止められない。後で終わったら、その結果を受けて中身の印と保存した位置を替える（B-ED-11）
-                Dim late As New LateSave(point, session, bytes.LongLength, AddressOf PostLateSave)
+                Dim late As New LateSave(point, session, bytes.LongLength, path, log, AddressOf PostLateSave)
                 Dim result As GateResult(Of SaveResult) =
-                    Await AppServices.PreviewReads.RunLongAsync(path, Function() late.Finish(SaveResult.Write(path, bytes, reader, expected, forceNow, log)), ReadGate.LongReadTimeout)
+                    Await AppServices.PreviewReads.RunLongAsync(path, Function() WriteForLateSave(late, path, bytes, reader, expected, forceNow, log), ReadGate.LongReadTimeout)
                 If IsDisposed Then Return False
                 Select Case result.Outcome
                     Case GateOutcome.TimedOut
@@ -1472,6 +1477,17 @@ Partial Public Class ViewerForm
         End Try
     End Function
 
+    ''' <summary>保存の書き込み（関所の中のスレッドで動く）。結果と失敗を <see cref="LateSave"/> に伝える（時間切れの後で終わったときのため）。</summary>
+    Private Shared Function WriteForLateSave(late As LateSave, path As String, bytes As Byte(), reader As IFileEntryReader, expected As Core.Editing.FileStamp,
+                                             force As Boolean, log As ILog) As SaveResult
+        Try
+            Return late.Finish(SaveResult.Write(path, bytes, reader, expected, force, log))
+        Catch ex As Exception
+            late.Fail(ex)
+            Throw
+        End Try
+    End Function
+
     ''' <summary>時間切れにした保存の書き込みが後で終わったので、UI スレッドで受ける（ウィンドウが閉じていれば何もしない）。</summary>
     Private Sub PostLateSave(late As LateSave)
         Try
@@ -1497,9 +1513,15 @@ Partial Public Class ViewerForm
         If written.LastWriteTimeUtc.HasValue Then
             ShowStatus(ViewerStatus.For(New DecodedText(late.Session.Encoding, Nothing).EncodingName, late.Length, written.LastWriteTimeUtc.Value))
         End If
+        ClearReloadNotice()
         MessageLabel.Text = SavedText
         AppServices.Log.Write(LogLevel.Info, "ビューワ: 時間切れの後に保存が終わった: " & _editPath)
         UpdateEditUi()
+        ' 保存の間に見送った自動リロードは、ふつうの保存と同じく、終わってから行う
+        If _reloadAfterSave AndAlso _saveTask Is Nothing Then
+            _reloadAfterSave = False
+            ReloadWhileEditing()
+        End If
     End Sub
 
     ''' <summary>ステータスバーの「保存しています…」を消す（ほかの知らせなら残す）。</summary>
@@ -1744,14 +1766,21 @@ Partial Public Class ViewerForm
     Private NotInheritable Class LateSave
 
         Private ReadOnly _post As Action(Of LateSave)
+        Private ReadOnly _log As ILog
+        Private ReadOnly _path As String
+        ''' <summary>_result・_failure・_abandoned・_posted は _lock の中で読み書きする（終わりと時間切れは別のスレッドで、どちらが先でも 1 回だけ渡す）。</summary>
+        Private ReadOnly _lock As New Object()
         Private _result As SaveResult
-        Private _abandoned As Integer
-        Private _posted As Integer
+        Private _failure As Exception
+        Private _abandoned As Boolean
+        Private _posted As Boolean
 
-        Public Sub New(point As SavePoint, session As EditSession, length As Long, post As Action(Of LateSave))
+        Public Sub New(point As SavePoint, session As EditSession, length As Long, path As String, log As ILog, post As Action(Of LateSave))
             Me.Point = point
             Me.Session = session
             Me.Length = length
+            _path = path
+            _log = log
             _post = post
         End Sub
 
@@ -1763,25 +1792,54 @@ Partial Public Class ViewerForm
 
         Public ReadOnly Property Result As SaveResult
             Get
-                Return Volatile.Read(_result)
+                SyncLock _lock
+                    Return _result
+                End SyncLock
             End Get
         End Property
 
         ''' <summary>書き込みが終わった（関所の中のスレッドから。結果をそのまま返す）。</summary>
         Public Function Finish(result As SaveResult) As SaveResult
-            Volatile.Write(_result, result)
-            If Volatile.Read(_abandoned) = 1 Then PostOnce()
+            Dim post As Boolean = False
+            SyncLock _lock
+                _result = result
+                If _abandoned AndAlso Not _posted Then
+                    _posted = True
+                    post = True
+                End If
+            End SyncLock
+            If post Then _post(Me)
             Return result
         End Function
 
-        ''' <summary>時間切れにした（UI スレッドから）。もう終わっていれば、結果を渡す。</summary>
-        Public Sub Abandon()
-            Volatile.Write(_abandoned, 1)
-            If Volatile.Read(_result) IsNot Nothing Then PostOnce()
+        ''' <summary>書き込みが失敗した（関所の中のスレッドから）。時間切れにした後なら記録する（利用者へは、時間切れを知らせてある）。</summary>
+        Public Sub Fail(ex As Exception)
+            Dim report As Boolean = False
+            SyncLock _lock
+                _failure = ex
+                report = _abandoned
+            End SyncLock
+            If report Then ReportFailure(ex)
         End Sub
 
-        Private Sub PostOnce()
-            If Interlocked.Exchange(_posted, 1) = 0 Then _post(Me)
+        ''' <summary>時間切れにした（UI スレッドから）。もう終わっていれば、結果を渡す（失敗していれば記録する）。</summary>
+        Public Sub Abandon()
+            Dim post As Boolean = False
+            Dim failure As Exception = Nothing
+            SyncLock _lock
+                _abandoned = True
+                failure = _failure
+                If _result IsNot Nothing AndAlso Not _posted Then
+                    _posted = True
+                    post = True
+                End If
+            End SyncLock
+            If failure IsNot Nothing Then ReportFailure(failure)
+            If post Then _post(Me)
+        End Sub
+
+        Private Sub ReportFailure(ex As Exception)
+            _log.Write(LogLevel.Warning, "ビューワ: 時間切れにした保存の書き込みが、後で失敗した: " & _path, ex)
         End Sub
 
     End Class
