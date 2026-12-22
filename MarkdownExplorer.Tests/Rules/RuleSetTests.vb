@@ -24,6 +24,23 @@ Public Class RuleSetTests
         Return decision
     End Function
 
+    ''' <summary>
+    ''' 保存済みの設定に、空の階層・「.」・「..」を含むパスのルールがあっても、設定の読み込みは壊れない。ルールは捨てずに残り（次の保存で消さない）、
+    ''' 判定するとき（Compile）に 1 行ずつ警告を残して飛ばす。ほかのルールは効く（B-IX-09）。
+    ''' </summary>
+    <TestMethod>
+    Public Sub KeepsButSkipsSavedRulesWithBadPathSegments()
+        Dim settings As New MarkdownExplorer.Core.Settings.AppSettings()
+        settings.Indexing.Rules.Add(New ExclusionRule(ExclusionKind.Exclude, "D:\work\\tmp"))
+        settings.Indexing.Rules.Add(New ExclusionRule(ExclusionKind.Exclude, "D:\a\..\b"))
+        settings.Indexing.Rules.Add(New ExclusionRule(ExclusionKind.Exclude, "D:\ok"))
+        Dim loaded As MarkdownExplorer.Core.Settings.AppSettings = MarkdownExplorer.Core.Settings.SettingsSerializer.Deserialize(MarkdownExplorer.Core.Settings.SettingsSerializer.Serialize(settings))
+        Assert.AreEqual(3, loaded.Indexing.Rules.Count, "捨てずに残す")
+        Dim compiled As RuleSet = Compile(loaded.Indexing.Rules.ToArray())
+        Assert.AreEqual(2, compiled.Warnings.Count, "飛ばしたルールごとに 1 行")
+        Assert.IsFalse(Walk(compiled, "D:\", "D:\ok").Included)
+    End Sub
+
     <TestMethod>
     Public Sub ExcludeHidesItemAndDescendants()
         Dim rules As RuleSet = Compile(New ExclusionRule(ExclusionKind.Exclude, "C:\Windows"))
