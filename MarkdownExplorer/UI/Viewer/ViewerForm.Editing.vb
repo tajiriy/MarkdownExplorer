@@ -1,4 +1,5 @@
 ﻿Imports System.Runtime.InteropServices
+Imports System.Threading
 Imports MarkdownExplorer.Core.Documents
 Imports MarkdownExplorer.Core.Editing
 Imports MarkdownExplorer.Core.FileSystem
@@ -89,6 +90,12 @@ Partial Public Class ViewerForm
     ''' 出している図の編集の図（ページに頼んだもの。確定は、目印・ブロックの合うものだけを受ける。出していなければ Nothing。M4-128）。
     ''' </summary>
     Private _diagramRequest As DiagramEditRequest
+
+    ''' <summary>
+    ''' 出している「ソースを編集」の入力欄のブロック（ページに頼んだもの。確定は、目印・ブロックの合うものだけを受ける。出していなければ Nothing。
+    ''' 04 §7.4 の「ページは信頼しない」。M4-294）。
+    ''' </summary>
+    Private _sourceRequest As SourceEditRequest
 
     ''' <summary>題に付けている未保存の印（変わったときだけ題を出し直す）。</summary>
     Private _titleDirty As Boolean
@@ -336,6 +343,7 @@ Partial Public Class ViewerForm
         _insertRequest = Nothing
         _markdownRequest = Nothing
         _diagramRequest = Nothing
+        _sourceRequest = Nothing
         _typedInRun = False
         _reloadSkipped = False
         ShowStatus(ViewerStatus.For(New DecodedText(read.Read.Encoding, Nothing).EncodingName, read.Read.Size, read.LastWriteTimeUtc))
@@ -359,6 +367,7 @@ Partial Public Class ViewerForm
         _insertRequest = Nothing
         _markdownRequest = Nothing
         _diagramRequest = Nothing
+        _sourceRequest = Nothing
         _typedInRun = False
         _reloadAfterSave = False
         _reloadSkipped = False
@@ -404,6 +413,7 @@ Partial Public Class ViewerForm
                 _insertRequest = Nothing
                 _markdownRequest = Nothing
                 _diagramRequest = Nothing
+                _sourceRequest = Nothing
                 _typedInRun = False
                 _files.DocumentPath = path
                 ' 時間の始点は、操作の時点（メニューの項目を押した・編集モードに入り始めた。なければ変換の始め）。読み込みの欄に、変換までの待ち（同期・読み直し）を入れる
@@ -440,6 +450,7 @@ Partial Public Class ViewerForm
                          _insertRequest = Nothing
                          _markdownRequest = Nothing
                          _diagramRequest = Nothing
+                         _sourceRequest = Nothing
                          RenderEdit()
                      Else
                          ReloadDocument()
@@ -489,6 +500,7 @@ Partial Public Class ViewerForm
             _insertRequest = Nothing
             _markdownRequest = Nothing
             _diagramRequest = Nothing
+            _sourceRequest = Nothing
         End If
         If state.Run >= 0 Then
             If session.FinishRun(state.Token, state.Run) Then
@@ -627,6 +639,10 @@ Partial Public Class ViewerForm
             End If
             Return
         End If
+        ' 頼んだ入力欄のものだけを受ける（目印・ブロックが合わないものは、古いか信頼できない）
+        Dim sourceRequest As SourceEditRequest = _sourceRequest
+        If sourceRequest Is Nothing OrElse Not sourceRequest.Matches(source) Then Return
+        _sourceRequest = Nothing
         Dim before As String = session.Text
         If session.ReplaceBlockSource(source.Token, source.Block, source.Text) Then AfterChange(before)
     End Sub
@@ -1300,6 +1316,7 @@ Partial Public Class ViewerForm
                 MessageLabel.Text = StaleMenuText
                 Return
             End If
+            _sourceRequest = New SourceEditRequest(target.Token, target.Block)
             _page.SendEdit(PageEditMessages.EditSource(target.Token, target.Block, text))
         Catch ex As Exception
             ' 想定外（記録して知らせる。Async Sub の外へ出さない）
@@ -1402,12 +1419,15 @@ Partial Public Class ViewerForm
                 Dim forceNow As Boolean = force
                 Dim reader As IFileEntryReader = New FileAttributesReader()
                 Dim log As ILog = AppServices.Log
+                ' 時間切れにした書き込みは止められない。後で終わったら、その結果を受けて中身の印と保存した位置を替える（B-ED-11）
+                Dim late As New LateSave(point, session, bytes.LongLength, AddressOf PostLateSave)
                 Dim result As GateResult(Of SaveResult) =
-                    Await AppServices.PreviewReads.RunLongAsync(path, Function() SaveResult.Write(path, bytes, reader, expected, forceNow, log), ReadGate.LongReadTimeout)
+                    Await AppServices.PreviewReads.RunLongAsync(path, Function() late.Finish(SaveResult.Write(path, bytes, reader, expected, forceNow, log)), ReadGate.LongReadTimeout)
                 If IsDisposed Then Return False
                 Select Case result.Outcome
                     Case GateOutcome.TimedOut
                         AppServices.Log.Write(LogLevel.Warning, "ビューワ: 時間内に保存できなかった: " & path)
+                        late.Abandon()
                         ClearSavingText()
                         AskAboutEdits("時間内に保存できませんでした（ネットワークの場所が応答しないなど）。" & vbCrLf & vbCrLf &
                                       "書き込みは止められないので、後で保存が終わることがあります。変更は残しています。", MessageBoxButtons.OK, MessageBoxIcon.Warning)
@@ -1451,6 +1471,36 @@ Partial Public Class ViewerForm
             Return False
         End Try
     End Function
+
+    ''' <summary>時間切れにした保存の書き込みが後で終わったので、UI スレッドで受ける（ウィンドウが閉じていれば何もしない）。</summary>
+    Private Sub PostLateSave(late As LateSave)
+        Try
+            If IsDisposed OrElse Not IsHandleCreated Then Return
+            BeginInvoke(New Action(Sub() OnLateSaveFinished(late)))
+        Catch ex As Exception When TypeOf ex Is InvalidOperationException OrElse TypeOf ex Is ObjectDisposedException
+            ' ウィンドウを閉じる途中（受けなくてよい）
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' 時間切れにした保存が、後で書き終えた。同じ編集（セッション）なら、書いた中身の印と保存した位置に替える（そのままだと中身の印が古く、次の保存や
+    ''' 自動リロードで「ほかのアプリで変更されました」と出る）。書けていなければ（ほかのアプリで変更されていたなど）何もしない。
+    ''' </summary>
+    Private Sub OnLateSaveFinished(late As LateSave)
+        If IsDisposed OrElse _edit IsNot late.Session Then Return
+        Dim written As SaveResult = late.Result
+        If written Is Nothing OrElse written.Result.Outcome <> EditableWriteOutcome.Saved Then
+            AppServices.Log.Write(LogLevel.Warning, "ビューワ: 時間切れの後に保存の書き込みが終わったが、書けていなかった: " & _editPath)
+            Return
+        End If
+        late.Session.CompleteSave(late.Point, True, written.Result.Stamp)
+        If written.LastWriteTimeUtc.HasValue Then
+            ShowStatus(ViewerStatus.For(New DecodedText(late.Session.Encoding, Nothing).EncodingName, late.Length, written.LastWriteTimeUtc.Value))
+        End If
+        MessageLabel.Text = SavedText
+        AppServices.Log.Write(LogLevel.Info, "ビューワ: 時間切れの後に保存が終わった: " & _editPath)
+        UpdateEditUi()
+    End Sub
 
     ''' <summary>ステータスバーの「保存しています…」を消す（ほかの知らせなら残す）。</summary>
     Private Sub ClearSavingText()
@@ -1687,6 +1737,55 @@ Partial Public Class ViewerForm
 
     End Class
 
+    ''' <summary>
+    ''' 1 回の保存の書き込み（関所の中で動く）の結果を、時間切れにした後でも受ける入れ物（B-ED-11）。書き込みの終わり（<see cref="Finish"/>）と時間切れ
+    ''' （<see cref="Abandon"/>）は別のスレッドで起きるので、どちらが先でも、時間切れの後に終わった結果を 1 回だけ <c>post</c> へ渡す。
+    ''' </summary>
+    Private NotInheritable Class LateSave
+
+        Private ReadOnly _post As Action(Of LateSave)
+        Private _result As SaveResult
+        Private _abandoned As Integer
+        Private _posted As Integer
+
+        Public Sub New(point As SavePoint, session As EditSession, length As Long, post As Action(Of LateSave))
+            Me.Point = point
+            Me.Session = session
+            Me.Length = length
+            _post = post
+        End Sub
+
+        Public ReadOnly Property Point As SavePoint
+        Public ReadOnly Property Session As EditSession
+
+        ''' <summary>書いたバイト列の長さ（ステータスバーに出す）。</summary>
+        Public ReadOnly Property Length As Long
+
+        Public ReadOnly Property Result As SaveResult
+            Get
+                Return Volatile.Read(_result)
+            End Get
+        End Property
+
+        ''' <summary>書き込みが終わった（関所の中のスレッドから。結果をそのまま返す）。</summary>
+        Public Function Finish(result As SaveResult) As SaveResult
+            Volatile.Write(_result, result)
+            If Volatile.Read(_abandoned) = 1 Then PostOnce()
+            Return result
+        End Function
+
+        ''' <summary>時間切れにした（UI スレッドから）。もう終わっていれば、結果を渡す。</summary>
+        Public Sub Abandon()
+            Volatile.Write(_abandoned, 1)
+            If Volatile.Read(_result) IsNot Nothing Then PostOnce()
+        End Sub
+
+        Private Sub PostOnce()
+            If Interlocked.Exchange(_posted, 1) = 0 Then _post(Me)
+        End Sub
+
+    End Class
+
     ''' <summary>保存の結果と、書いた後のファイルの更新日時（読めなければ Nothing）。</summary>
     Private NotInheritable Class SaveResult
 
@@ -1734,6 +1833,25 @@ Partial Public Class ViewerForm
         Public Function Matches(source As PageEditSource) As Boolean
             Return source IsNot Nothing AndAlso source.Insert AndAlso String.Equals(source.Token, Token, StringComparison.Ordinal) AndAlso
                 source.Block = Block AndAlso source.Below = Below
+        End Function
+
+    End Class
+
+    ''' <summary>「ソースを編集」を頼んだブロック（M4-294）。</summary>
+    Private NotInheritable Class SourceEditRequest
+
+        Public Sub New(token As String, block As Integer)
+            Me.Token = token
+            Me.Block = block
+        End Sub
+
+        Public ReadOnly Property Token As String
+
+        Public ReadOnly Property Block As Integer
+
+        ''' <summary>確定（ふつうのソースの編集のもの）が、この入力欄のもの（目印・ブロックが合う）か。</summary>
+        Public Function Matches(source As PageEditSource) As Boolean
+            Return source IsNot Nothing AndAlso Not source.Insert AndAlso String.Equals(source.Token, Token, StringComparison.Ordinal) AndAlso source.Block = Block
         End Function
 
     End Class

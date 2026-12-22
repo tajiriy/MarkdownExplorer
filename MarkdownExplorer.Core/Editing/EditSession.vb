@@ -263,6 +263,23 @@ Namespace Editing
             Return True
         End Function
 
+        ''' <summary>
+        ''' ランを包む記号として消してよい文字だけか（強調・取り消し線・コードの区切りと、リンクの <c>[</c>・<c>](リンク先)</c>。改行は含まない）。リンクの後ろ側
+        ''' （closing）は、記号の後ろに <c>]</c> で始まる 1 行のリンク先が続いてよい。
+        ''' </summary>
+        Private Shared Function IsMarkOnly(text As String, closing As Boolean) As Boolean
+            Dim i As Integer = 0
+            While i < text.Length AndAlso "*_~`[ !".IndexOf(text(i)) >= 0
+                i += 1
+            End While
+            If i = text.Length Then Return True
+            If Not closing OrElse text(i) <> "]"c Then Return False
+            For j As Integer = i To text.Length - 1
+                If text(j) = vbLf OrElse text(j) = vbCr Then Return False
+            Next
+            Return True
+        End Function
+
         ''' <summary>ランの見えている文字 index の、ソースの文字数（\ を付けたものは 2）。</summary>
         Private Shared Function Width(run As EditRun, index As Integer) As Integer
             Return run.Offsets(index + 1) - run.Offsets(index)
@@ -293,6 +310,8 @@ Namespace Editing
             If start < 0 OrElse run.Start + run.RemoveAfter > _text.Length Then Return False
             Dim before As String = _text.Substring(start, run.RemoveBefore)
             Dim after As String = _text.Substring(run.Start, run.RemoveAfter)
+            ' 消す範囲が記号だけでなければ（位置の計算が合わないとき）消さない。確かめの変換で、描き直すかを決める（B-ED-09）
+            If Not IsMarkOnly(before, False) OrElse Not IsMarkOnly(after, True) Then Return False
             Dim edit As TextEdit = New TextEdit(start, before & after, "")
             Dim lastEntry As HistoryEntry = _history.Last
             Dim last As TextEdit = If(lastEntry IsNot Nothing, lastEntry.Edit, Nothing)

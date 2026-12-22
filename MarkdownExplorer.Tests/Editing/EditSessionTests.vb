@@ -430,5 +430,22 @@ Public Class EditSessionTests
         Assert.AreEqual("a | b" & vbLf & "-|-" & vbLf & "1 | 2", session.Text)
     End Sub
 
+    ''' <summary>表のセルの前後の全角空白は、パーサが除くので書かない（打つと「書式が変わりました」にならない）。段落・見出しの全角空白は、打ったとおり残す（B-ED-08。M4-294）。</summary>
+    <TestMethod>
+    Public Sub FullWidthSpaceAtCellEdgesIsNotWritten()
+        Dim wide As String = ChrW(&H3000)
+        Dim table As String = "| a | b |" & vbLf & "|---|---|" & vbLf & "| 1 | 2 |"
+        Dim session As EditSession = Start(table)
+        Type(session, 2, "1" & wide)
+        Assert.AreEqual(table, session.Text)
+        Type(session, 2, wide & "1")
+        Assert.AreEqual(table, session.Text)
+        CollectionAssert.AreEqual({"a", "b", "1", "2"}, Reparsed(session))
+        ' 段落・見出しは、打った全角空白を残す
+        Dim paragraph As EditSession = Start("abc")
+        Type(paragraph, 0, wide & "abc" & wide)
+        Assert.AreEqual(wide & "abc" & wide, paragraph.Text)
+        CollectionAssert.AreEqual({wide & "abc" & wide}, Reparsed(paragraph))
+    End Sub
 
 End Class

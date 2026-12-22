@@ -116,17 +116,17 @@ Namespace Editing
             Dim first As Integer = start
             Dim last As Integer = [end]
             If trimStart AndAlso start = 0 Then
-                While first < last AndAlso IsBlank(text(first)) AndAlso Not (lineBreaks AndAlso text(first) = vbLf)
+                While first < last AndAlso IsBlank(text(first), lineBreaks) AndAlso Not (lineBreaks AndAlso text(first) = vbLf)
                     first += 1
                 End While
             End If
             If trimEnd AndAlso [end] = text.Length Then
-                While last > first AndAlso IsBlank(text(last - 1))
+                While last > first AndAlso IsBlank(text(last - 1), lineBreaks)
                     last -= 1
                 End While
             ElseIf trimEndBreaks AndAlso [end] = text.Length Then
                 Dim blank As Integer = last
-                While blank > first AndAlso IsBlank(text(blank - 1))
+                While blank > first AndAlso IsBlank(text(blank - 1), lineBreaks)
                     blank -= 1
                 End While
                 If text.IndexOf(ChrW(10), blank, last - blank) >= 0 Then last = blank
@@ -158,6 +158,14 @@ Namespace Editing
         ''' <summary>行の始め・終わりで除く空白（空白・タブ・改行・NBSP）。</summary>
         Private Shared Function IsBlank(c As Char) As Boolean
             Return c = " "c OrElse c = vbTab OrElse c = vbCr OrElse c = vbLf OrElse c = ChrW(&HA0)
+        End Function
+
+        ''' <summary>
+        ''' <see cref="IsBlank(Char)"/> に加えて、inTable なら Unicode の空白すべて（全角空白など）。表のセルの前後の空白は、パーサがそれらすべてを除くので、
+        ''' 書いたものが変換し直すと変わらないようにそろえる（段落・見出しでは全角空白は除かれずに残る。B-ED-08）。
+        ''' </summary>
+        Private Shared Function IsBlank(c As Char, inTable As Boolean) As Boolean
+            Return IsBlank(c) OrElse (inTable AndAlso Char.IsWhiteSpace(c))
         End Function
 
         ''' <summary>
