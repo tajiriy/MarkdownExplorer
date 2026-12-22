@@ -22,6 +22,43 @@ Public Class RawHtmlAttributesTests
         Assert.AreEqual("<a title=""a>b"" href=""x"">", RawHtmlAttributes.Clean("<a title=""a>b"" data-line=1 href=""x"">"))
     End Sub
 
+    ''' <summary>
+    ''' 実体参照で書いた予約名・引用符を含む値からの差し込みは、サニタイズの後の HTML にも残らない（M4-287 のレビュー）。
+    ''' </summary>
+    <TestMethod>
+    Public Sub CannotSmuggleReservedClassesOrAttributes()
+        Dim inputs As String() = {
+            "<div class='x""data-line=5 warmup'>t</div>",
+            "<div class=x""data-line=5 warmup>t</div>",
+            "<div class=""&#119;armup"">t</div>",
+            "<div class=""&#x77;armup"">t</div>",
+            "<div class=""edit-&#115;ource-hidden"">t</div>",
+            "<div class=""a&amp;b warmup"">t</div>",
+            "<div class=warmup>t</div>",
+            "<div CLASS='warmup x'>t</div>",
+            "<div class=""x" & vbTab & "warmup" & vbLf & "y"">t</div>",
+            "<div class=""x" & vbCr & "math-pending" & ChrW(12) & "y"">t</div>",
+            "<div DATA-LINE=""7"">t</div>"}
+        For Each input As String In inputs
+            Dim cleaned As String = RawHtmlAttributes.Clean(input)
+            Dim html As String = MarkdownConverter.ToSafeHtml(input, "C:\docs\a.md", False)
+            ' 引用符なしの値の後ろの warmup は、class の値ではなく、値のない属性名（サニタイズで落ちる）なので、整えた直後の文字では見ない
+            For Each text As String In If(input.StartsWith("<div class=x"""), {html}, {cleaned, html})
+                Assert.IsFalse(text.Contains("warmup"), input & " → " & text)
+                Assert.IsFalse(text.Contains("math-pending"), input & " → " & text)
+                Assert.IsFalse(text.Contains("edit-source-hidden"), input & " → " & text)
+                Assert.IsFalse(text.Contains("""data-line=5") OrElse text.Contains(" data-line=5"), input & " → " & text)
+                Assert.IsFalse(text.Contains("data-line=""7"""), input & " → " & text)
+            Next
+        Next
+        ' 残すトークンは符号化されたまま残り、値は必ず二重引用符で包まれる
+        Assert.AreEqual("<div class=""a&amp;b"">t</div>", RawHtmlAttributes.Clean("<div class=""a&amp;b warmup"">t</div>"))
+        Assert.AreEqual("<div class=""x&quot;data-line=5"">t</div>", RawHtmlAttributes.Clean("<div class='x""data-line=5 warmup'>t</div>"))
+        Assert.AreEqual("<div>t</div>", RawHtmlAttributes.Clean("<div class=warmup>t</div>"))
+        Assert.AreEqual("<div class=""x y"">t</div>", RawHtmlAttributes.Clean("<div class=""x" & vbTab & "warmup" & vbLf & "y"">t</div>"))
+        Assert.AreEqual("<div class=""x"">t</div>", RawHtmlAttributes.Clean("<div CLASS='warmup x'>t</div>"))
+    End Sub
+
     <TestMethod>
     Public Sub KeepsEverythingElse()
         For Each html As String In {"", "text", "a < b <3 <", "<div class=""note"" id=x>t</div>", "<!-- <p class=""warmup""> -->", "<br/>", "<img src=""a.png"" alt=""x"">",

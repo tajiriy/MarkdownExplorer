@@ -105,14 +105,16 @@ Namespace Documents
                     If String.Equals(name, SourceLine, StringComparison.OrdinalIgnoreCase) Then
                         change = True
                     ElseIf String.Equals(name, "class", StringComparison.OrdinalIgnoreCase) AndAlso valueStart >= 0 Then
+                        ' 値は属性値の実体参照を解いてから判定する（ブラウザも解く。&#119;armup は warmup）。書き直すときは、残すトークンを符号化して
+                        ' 必ず二重引用符で包む（元が単一引用符・引用符なしでも、値が途中で閉じて属性を差し込めないように）
                         Dim kept As New List(Of String)()
                         Dim reserved As Boolean = False
-                        For Each token As String In html.Substring(valueStart, valueEnd - valueStart).Split({" "c, ChrW(9), ChrW(10), ChrW(13), ChrW(12)}, StringSplitOptions.RemoveEmptyEntries)
+                        For Each token As String In System.Net.WebUtility.HtmlDecode(html.Substring(valueStart, valueEnd - valueStart)).Split({" "c, ChrW(9), ChrW(10), ChrW(13), ChrW(12)}, StringSplitOptions.RemoveEmptyEntries)
                             If IsReservedClass(token) Then reserved = True Else kept.Add(token)
                         Next
                         If reserved Then
                             change = True
-                            If kept.Count > 0 Then replacement = "class=""" & String.Join(" ", kept) & """"
+                            If kept.Count > 0 Then replacement = "class=""" & System.Net.WebUtility.HtmlEncode(String.Join(" ", kept)) & """"
                         End If
                     End If
                     If change Then
