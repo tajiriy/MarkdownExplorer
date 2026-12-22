@@ -457,13 +457,16 @@ Namespace Archives
                     Dim info As New FileInfo(path)
                     If (info.Attributes And FileAttributes.Hidden) = 0 OrElse DateTime.UtcNow - info.LastWriteTimeUtc < AbandonedAge Then Continue For
                     Try
+                        ' このアプリが作ったものだけを消す: 中身が空か、zip の先頭の印（開けないものは消さない）
+                        If Not LooksLikeZipTemporary(path) Then Continue For
                         If (info.Attributes And FileAttributes.ReadOnly) <> 0 Then info.Attributes = info.Attributes And Not FileAttributes.ReadOnly
                         info.Delete()
                     Catch ex As Exception When TypeOf ex Is IOException OrElse TypeOf ex Is UnauthorizedAccessException
                         Continue For ' 開かれている（書いている途中）
                     End Try
                     _log.Write(LogLevel.Info, "前に残ったほかの zip の一時ファイルを消す: " & LongPath.ToNormal(path))
-                    If stem.Length < NameHeadLength Then
+                    ' 名前を押さえた空のファイルは、zip の名前（.zip で終わる。40 文字に切り詰めた名前は元の名前が分からない）のときだけ消す
+                    If stem.Length < NameHeadLength AndAlso stem.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) Then
                         Dim placeholderPath As String = IO.Path.Combine(folder, stem)
                         Dim placeholder As New FileInfo(LongPath.ToExtended(placeholderPath))
                         If placeholder.Exists AndAlso placeholder.Length = 0 AndAlso DateTime.UtcNow - placeholder.LastWriteTimeUtc >= AbandonedAge Then
@@ -480,6 +483,24 @@ Namespace Archives
                 _log.Write(LogLevel.Warning, "前に残ったほかの zip の一時ファイルを確かめられなかった: " & folder, ex)
             End Try
         End Sub
+
+        ''' <summary>
+        ''' path が、このアプリが書いた zip の一時ファイルに見えるか（中身が空か、先頭 4 バイトが zip の印〔ローカルヘッダー PK 03 04・空の zip の終わりの印 PK 05 06〕）。
+        ''' 開けない（書いている途中など）なら例外（呼び出し側は消さない）。ほかのアプリの隠しの一時ファイルを消さないため。
+        ''' </summary>
+        Private Shared Function LooksLikeZipTemporary(path As String) As Boolean
+            Using stream As New FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)
+                If stream.Length = 0 Then Return True
+                Dim head(3) As Byte
+                Dim total As Integer = 0
+                While total < 4
+                    Dim read As Integer = stream.Read(head, total, 4 - total)
+                    If read <= 0 Then Return False
+                    total += read
+                End While
+                Return head(0) = &H50 AndAlso head(1) = &H4B AndAlso ((head(2) = 3 AndAlso head(3) = 4) OrElse (head(2) = 5 AndAlso head(3) = 6))
+            End Using
+        End Function
 
         ''' <summary>name が prefix に続けて 16 進 8 文字と extension（既定は <c>.tmp</c>）だけか（ワイルドカードの短い名前の一致を除く）。</summary>
         Friend Shared Function IsTemporaryName(name As String, prefix As String, Optional extension As String = ".tmp") As Boolean

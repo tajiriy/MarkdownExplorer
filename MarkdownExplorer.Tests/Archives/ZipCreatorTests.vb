@@ -209,6 +209,13 @@ Public Class ZipCreatorTests
         CollectionAssert.AreEquivalent({"a.zip", "b.zip", ".a.zip.notours.tmp"}, LeftoverNames())
     End Sub
 
+    ''' <summary>zip の先頭の印（PK 03 04）で始まる、書きかけの zip に見えるファイル。</summary>
+    Private Function WriteZipLike(relativePath As String) As String
+        Dim path As String = WriteFile(relativePath, "")
+        IO.File.WriteAllBytes(path, New Byte() {&H50, &H4B, 3, 4, 0, 0, 0})
+        Return path
+    End Function
+
     ''' <summary>
     ''' 圧縮の途中でアプリが落ちて残った、ほかの zip の名前の置き去り（隠しの一時ファイルと、名前を押さえた空のファイル）は、次に別の zip を作るときに片付ける。
     ''' 新しいもの（書いている途中かもしれない）・隠しでないもの・開かれているもの・空でない zip は残す（B-ZP-11）。
@@ -217,15 +224,15 @@ Public Class ZipCreatorTests
     Public Sub CleansAbandonedFilesOfOtherZips()
         Dim source As String = WriteFile("a.txt", "hello")
         Dim old As DateTime = DateTime.UtcNow - ZipCreator.AbandonedAge - TimeSpan.FromMinutes(1)
-        Dim crashedTemp As String = WriteFile(".crashed.zip.0123abcd.tmp", "partial")
+        Dim crashedTemp As String = WriteZipLike(".crashed.zip.0123abcd.tmp")
         Dim crashedPlaceholder As String = WriteFile("crashed.zip", "")
-        Dim freshTemp As String = WriteFile(".fresh.zip.0123abce.tmp", "partial")
+        Dim freshTemp As String = WriteZipLike(".fresh.zip.0123abce.tmp")
         Dim freshPlaceholder As String = WriteFile("fresh.zip", "")
         Dim visibleTemp As String = WriteFile(".visible.zip.0123abcf.tmp", "keep")
-        Dim busyTemp As String = WriteFile(".busy.zip.0123abd0.tmp", "partial")
+        Dim busyTemp As String = WriteZipLike(".busy.zip.0123abd0.tmp")
         Dim busyPlaceholder As String = WriteFile("busy.zip", "")
         Dim realZip As String = WriteFile("real.zip", "not empty")
-        Dim realTemp As String = WriteFile(".real.zip.0123abd1.tmp", "partial")
+        Dim realTemp As String = WriteZipLike(".real.zip.0123abd1.tmp")
         For Each path As String In {crashedTemp, crashedPlaceholder, busyTemp, busyPlaceholder, realTemp, visibleTemp}
             IO.File.SetLastWriteTimeUtc(path, old)
         Next
@@ -245,6 +252,46 @@ Public Class ZipCreatorTests
         Assert.IsTrue(IO.File.Exists(busyPlaceholder), "一時ファイルを消せなかったなら、空のファイルも残す")
         Assert.IsFalse(IO.File.Exists(realTemp))
         Assert.IsTrue(IO.File.Exists(realZip), "空でない zip は消さない")
+    End Sub
+
+    ''' <summary>置き去りの片付けは、このアプリが作ったものだけを消す: 中身が zip でない隠しの一時ファイル（ほかのアプリのもの）と、.zip で終わらない名前の空のファイルは残す。</summary>
+    <TestMethod>
+    Public Sub AbandonedCleanupOnlyTouchesFilesLookingLikeOurZips()
+        Dim source As String = WriteFile("a.txt", "hello")
+        Dim old As DateTime = DateTime.UtcNow - ZipCreator.AbandonedAge - TimeSpan.FromMinutes(1)
+        ' (a) 中身が zip でない隠しの一時ファイルと、同じ名前の空のファイル
+        Dim foreignTemp As String = WriteFile(".notes.0123abcd.tmp", "not a zip")
+        Dim notes As String = WriteFile("notes", "")
+        ' (b) 消える組
+        Dim ours As String = WriteZipLike(".a.zip.0123abcd.tmp")
+        Dim oursPlaceholder As String = WriteFile("a.zip", "")
+        ' (c) 一時ファイルは zip だが、名前を押さえたファイルが空でない
+        Dim ours2 As String = WriteZipLike(".c.zip.0123abce.tmp")
+        Dim realC As String = WriteFile("c.zip", "content")
+        ' (d) 5 分以内
+        Dim fresh As String = WriteZipLike(".d.zip.0123abcf.tmp")
+        Dim freshPlaceholder As String = WriteFile("d.zip", "")
+        ' 40 文字に切り詰める長さの名前は、一時ファイルは消すが空のファイルは消さない（.zip で終わらない）
+        Dim longStem As String = New String("x"c, 40)
+        Dim truncatedTemp As String = WriteZipLike("." & longStem & ".0123abd0.tmp")
+        Dim truncatedPlaceholder As String = WriteFile(longStem, "")
+        For Each path As String In {foreignTemp, notes, ours, oursPlaceholder, ours2, realC, truncatedTemp, truncatedPlaceholder}
+            IO.File.SetLastWriteTimeUtc(path, old)
+        Next
+        For Each path As String In {foreignTemp, ours, ours2, fresh, truncatedTemp}
+            IO.File.SetAttributes(path, FileAttributes.Hidden)
+        Next
+        CreateZip("new.zip", source)
+        Assert.IsTrue(IO.File.Exists(foreignTemp), "(a) 中身が zip でないものは消さない")
+        Assert.IsTrue(IO.File.Exists(notes), "(a) 空のファイルは消さない")
+        Assert.IsFalse(IO.File.Exists(ours), "(b)")
+        Assert.IsFalse(IO.File.Exists(oursPlaceholder), "(b)")
+        Assert.IsFalse(IO.File.Exists(ours2))
+        Assert.IsTrue(IO.File.Exists(realC), "(c) 空でない zip は残す")
+        Assert.IsTrue(IO.File.Exists(fresh), "(d)")
+        Assert.IsTrue(IO.File.Exists(freshPlaceholder), "(d)")
+        Assert.IsFalse(IO.File.Exists(truncatedTemp))
+        Assert.IsTrue(IO.File.Exists(truncatedPlaceholder), ".zip で終わらない名前の空のファイルは消さない")
     End Sub
 
     ''' <summary>一時ファイルの名前の形（ワイルドカードの短い名前の一致を除く）と、DOS の日時の範囲。</summary>

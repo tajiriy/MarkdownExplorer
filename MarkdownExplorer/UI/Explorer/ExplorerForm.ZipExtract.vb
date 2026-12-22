@@ -38,8 +38,7 @@ Partial Public Class ExplorerForm
         Try
             Dim token As CancellationToken = job.Cancellation.Token
             ' zip を書き直している間は待つ（04 §15）
-            NoticeZipWait(zipPath, forWrite:=False)
-            Using lease As IDisposable = Await AppServices.ZipLocks.EnterReadAsync(zipPath, token)
+            Using lease As IDisposable = Await EnterZipLockAsync(zipPath, forWrite:=False, token)
                 If Not Await CheckZipLocationAsync(zipPath, token) Then Return
                 Dim zip As FileEntry = Await RunZipWorkAsync(job, Function(workToken, progress) New FileAttributesReader().GetEntry(zipPath))
                 If IsDisposed Then Return
@@ -132,8 +131,7 @@ Partial Public Class ExplorerForm
         BeginZipJob(job)
         Try
             Dim token As CancellationToken = job.Cancellation.Token
-            NoticeZipWait(zipPath, forWrite:=False)
-            Using lease As IDisposable = Await AppServices.ZipLocks.EnterReadAsync(zipPath, token)
+            Using lease As IDisposable = Await EnterZipLockAsync(zipPath, forWrite:=False, token)
                 If Not Await CheckZipLocationAsync(zipPath, token) Then Return
                 Dim copyFolder As String = IO.Path.Combine(runTemp, "copy")
                 Dim prepared As Tuple(Of ZipExpansionPlan, Long?) =

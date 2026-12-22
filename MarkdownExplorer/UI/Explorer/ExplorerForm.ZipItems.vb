@@ -198,8 +198,7 @@ Partial Public Class ExplorerForm
         Try
             Dim token As CancellationToken = job.Cancellation.Token
             ' zip を書き直している間は待つ（04 §15）
-            NoticeZipWait(location.ZipPath, forWrite:=False)
-            Using lease As IDisposable = Await AppServices.ZipLocks.EnterReadAsync(location.ZipPath, token)
+            Using lease As IDisposable = Await EnterZipLockAsync(location.ZipPath, forWrite:=False, token)
                 ' つながらない場所では始めない（04 §15）。確かめている間に閉じようとしたら、確かめを待たずに取り消す
                 Dim status As LocationStatus = (Await WaitOrCancelAsync(AppServices.Locations.CheckAsync(location.ZipPath, LocationProbe.OpenTimeout, readInsideUnavailableRoot:=True),
                                                                         token)).Status

@@ -121,14 +121,22 @@ Partial Public Class ExplorerForm
     End Sub
 
     ''' <summary>
-    ''' zip の待ち合わせ（<see cref="ZipLocks"/>）を取る前に、待たされそうなら（書き直している・書き直しを待っている。書き直すときは、読んでいるものも）
-    ''' ステータスバーに知らせる（待つ間、何も出ないと止まったように見える。B-ZP-12）。待ち終えた後の表示は、続きの処理が書き替える。
+    ''' zip の待ち合わせ（<see cref="ZipLocks"/>）を取る。待たされそうなら（書き直している・書き直しを待っている。書き直すときは、読んでいるものも）、待つ間だけ
+    ''' ステータスバーに知らせる（何も出ないと止まったように見える。B-ZP-12）。取れたとき・取り消したときは、その知らせがまだ出ていれば消す。
     ''' </summary>
-    Private Sub NoticeZipWait(zipPath As String, forWrite As Boolean)
-        If IsDisposed Then Return
-        Dim busy As Boolean = If(forWrite, AppServices.ZipLocks.IsBusy(zipPath), AppServices.ZipLocks.IsWriting(zipPath))
-        If busy Then MessageLabel.Text = "zip の別の処理が終わるのを待っています（" & FolderPath.GetName(zipPath) & "）…"
-    End Sub
+    Private Async Function EnterZipLockAsync(zipPath As String, forWrite As Boolean, token As CancellationToken) As Task(Of IDisposable)
+        Dim notice As String = Nothing
+        If Not IsDisposed AndAlso If(forWrite, AppServices.ZipLocks.IsBusy(zipPath), AppServices.ZipLocks.IsWriting(zipPath)) Then
+            notice = "zip の別の処理が終わるのを待っています（" & FolderPath.GetName(zipPath) & "）…"
+            MessageLabel.Text = notice
+        End If
+        Try
+            If forWrite Then Return Await AppServices.ZipLocks.EnterWriteAsync(zipPath, token)
+            Return Await AppServices.ZipLocks.EnterReadAsync(zipPath, token)
+        Finally
+            If notice IsNot Nothing AndAlso Not IsDisposed AndAlso String.Equals(MessageLabel.Text, notice, StringComparison.Ordinal) Then MessageLabel.Text = ""
+        End Try
+    End Function
 
     ''' <summary>
     ''' work を UI スレッドの外で行い、結果を返す（例外はそのまま投げる。取り消しは <see cref="OperationCanceledException"/>）。処理を始めてから 0.5 秒たっても
