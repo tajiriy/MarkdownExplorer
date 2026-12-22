@@ -99,6 +99,12 @@ Namespace Search
         Public Property Limit As Integer = 1000
 
         ''' <summary>
+        ''' 正規表現の語がある検索の、全体の時間の上限（既定 3 秒。<see cref="Search.RegexPattern.MatchTimeout"/> は照合 1 回ごとの上限で、100 万件では足し合わせて
+        ''' 大きくなるため。B-FT-05・B-FT-14）。超えたら <see cref="System.Text.RegularExpressions.RegexMatchTimeoutException"/>（照合の時間切れと同じ扱い）。
+        ''' </summary>
+        Public Property RegexBudget As TimeSpan = TimeSpan.FromSeconds(3)
+
+        ''' <summary>
         ''' 走査に使うスレッドの数の上限（<see cref="System.Threading.Tasks.ParallelOptions.MaxDegreeOfParallelism"/>）。-1（制限しない）か 1 以上。
         ''' </summary>
         Public Property MaxDegreeOfParallelism As Integer = -1

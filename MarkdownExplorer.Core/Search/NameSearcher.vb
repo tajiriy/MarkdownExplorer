@@ -68,6 +68,22 @@ Namespace Search
         ''' <summary>検索の本体。candidates が Nothing なら全件を、あればその項目だけを照合する。</summary>
         Private Shared Function Run(index As NameIndex, query As SearchQuery, options As SearchOptions, candidates As IReadOnlyList(Of SearchHit),
                                     cancellationToken As CancellationToken) As NameSearchResult
+            ' 正規表現の語があれば、検索全体に時間の上限を付ける（照合 1 回ごとの上限だけでは、100 万件で足し合わせて長くなる。B-FT-05）
+            If query Is Nothing OrElse Not query.Terms.Any(Function(term) term.Kind = TermKind.Regex) Then Return RunCore(index, query, options, candidates, cancellationToken)
+            Dim budgetTime As TimeSpan = If(options Is Nothing, New SearchOptions().RegexBudget, options.RegexBudget)
+            Using budget As CancellationTokenSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken)
+                budget.CancelAfter(budgetTime)
+                Try
+                    Return RunCore(index, query, options, candidates, budget.Token)
+                Catch ex As OperationCanceledException When Not cancellationToken.IsCancellationRequested AndAlso budget.IsCancellationRequested
+                    Throw New System.Text.RegularExpressions.RegexMatchTimeoutException("正規表現の検索が全体の時間の上限を超えました。")
+                End Try
+            End Using
+        End Function
+
+        ''' <summary>検索の本体（時間の上限の外側は <see cref="Run"/>）。</summary>
+        Private Shared Function RunCore(index As NameIndex, query As SearchQuery, options As SearchOptions, candidates As IReadOnlyList(Of SearchHit),
+                                        cancellationToken As CancellationToken) As NameSearchResult
             If index Is Nothing Then Throw New ArgumentNullException(NameOf(index))
             If query Is Nothing Then Throw New ArgumentNullException(NameOf(query))
             If options Is Nothing Then options = New SearchOptions()
@@ -109,7 +125,7 @@ Namespace Search
                 Dim chunkCount As Integer = index.EntryChunkCount - firstChunk
                 If chunkCount <= 0 Then Return New NameSearchResult(hits, New List(Of SearchHit)(), scopeNotIndexed)
                 parts = ScanInParallel(index, chunkCount, parallelOptions,
-                                       Function(i As Integer, cursor As EntryCursor) ScanChunk(index, firstChunk + i, first, cursor, filter, matcher))
+                                       Function(i As Integer, cursor As EntryCursor) ScanChunk(index, firstChunk + i, first, cursor, filter, matcher, cancellationToken))
             Else
                 ' 前回のヒットを、塊ごとの区間に分ける（番号の小さい順に並んでいるので、塊が変わるところで切る）
                 Dim starts As New List(Of Integer)()
@@ -124,7 +140,7 @@ Namespace Search
                 If starts.Count = 0 Then Return New NameSearchResult(hits, New List(Of SearchHit)(), scopeNotIndexed)
                 starts.Add(candidates.Count)
                 parts = ScanInParallel(index, starts.Count - 1, parallelOptions,
-                                       Function(i As Integer, cursor As EntryCursor) ScanCandidates(index, candidates, starts(i), starts(i + 1), cursor, filter, matcher))
+                                       Function(i As Integer, cursor As EntryCursor) ScanCandidates(index, candidates, starts(i), starts(i + 1), cursor, filter, matcher, cancellationToken))
             End If
             cancellationToken.ThrowIfCancellationRequested()
             For Each partHits As List(Of SearchHit) In parts
@@ -184,12 +200,15 @@ Namespace Search
         ''' 前回のヒットのうち candidates の first から last - 1 番目（同じ塊の項目）を照合し直し、一致した項目を返す（なければ Nothing）。
         ''' </summary>
         Private Shared Function ScanCandidates(index As NameIndex, candidates As IReadOnlyList(Of SearchHit), first As Integer, last As Integer,
-                                               cursor As EntryCursor, filter As EntryFilter, matcher As QueryMatcher) As List(Of SearchHit)
+                                               cursor As EntryCursor, filter As EntryFilter, matcher As QueryMatcher, cancellationToken As CancellationToken) As List(Of SearchHit)
             Dim entries As EntryChunk = index.GetEntryChunk(candidates(first).EntryIndex >> ChunkedArray(Of Integer).ChunkShift)
             cursor.SetChunk(entries)
             Dim flags As EntryFlags() = entries.Flags
             Dim hits As List(Of SearchHit) = Nothing
+            ' 正規表現の語があるときだけ、256 件ごとに取り消し・時間の上限を見る（遅い正規表現が塊の終わりまで止まらないように。ふつうの検索は遅くしない。B-FT-05）
+            Dim watchToken As Boolean = matcher.HasRegex
             For i As Integer = first To last - 1
+                If watchToken AndAlso (i And 255) = 0 Then cancellationToken.ThrowIfCancellationRequested()
                 Dim position As Integer = candidates(i).EntryIndex - entries.Start
                 If (flags(position) And EntryFlags.Deleted) <> 0 Then Continue For
                 cursor.MoveTo(position)
@@ -205,12 +224,14 @@ Namespace Search
 
         ''' <summary>塊 1 つを走査し、一致した項目を返す（なければ Nothing）。番号が first より前の項目は見ない。</summary>
         Private Shared Function ScanChunk(index As NameIndex, chunk As Integer, first As Integer, cursor As EntryCursor,
-                                          filter As EntryFilter, matcher As QueryMatcher) As List(Of SearchHit)
+                                          filter As EntryFilter, matcher As QueryMatcher, cancellationToken As CancellationToken) As List(Of SearchHit)
             Dim entries As EntryChunk = index.GetEntryChunk(chunk)
             cursor.SetChunk(entries)
             Dim flags As EntryFlags() = entries.Flags
             Dim hits As List(Of SearchHit) = Nothing
+            Dim watchToken As Boolean = matcher.HasRegex
             For position As Integer = Math.Max(0, first - entries.Start) To entries.Count - 1
+                If watchToken AndAlso (position And 255) = 0 Then cancellationToken.ThrowIfCancellationRequested()
                 If (flags(position) And EntryFlags.Deleted) <> 0 Then Continue For
                 cursor.MoveTo(position)
                 If Not filter.Accepts(cursor) Then Continue For

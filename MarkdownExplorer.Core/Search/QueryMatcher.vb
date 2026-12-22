@@ -51,7 +51,11 @@ Namespace Search
             End If
             _groups = query.Groups.Select(Function(group) group.Alternatives.Select(Function(term) Compile(term, normalizer, aliases, fuzzy, fullPath)).ToArray()).ToArray()
             _fuzzy = _groups.Any(Function(group) group.Any(Function(alternative) alternative.CanMatchFuzzy))
+            HasRegex = query.Terms.Any(Function(term) term.Kind = TermKind.Regex)
         End Sub
+
+        ''' <summary>正規表現の語があるか（あれば、走査の途中でも取り消しと時間の上限を見る。B-FT-05）。</summary>
+        Public ReadOnly Property HasRegex As Boolean
 
         Private Shared Function Compile(term As QueryTerm, normalizer As TextNormalizer, aliases As IReadOnlyList(Of PinAlias), fuzzy As Boolean,
                                         fullPath As Boolean) As TermMatcher

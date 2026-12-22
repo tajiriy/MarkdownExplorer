@@ -50,6 +50,32 @@ Namespace Search
                     _boostBits(entry >> 6) = _boostBits(entry >> 6) Or (1L << (entry And 63))
                 Next
             End If
+            _folderDepths = FolderDepthsOf(index, cancellationToken)
+        End Sub
+
+        ''' <summary>索引ごとの、フォルダの深さの表と、それを求めたときの木の形の版（入力のたびに求め直さない。索引がなくなれば一緒に消える。RF-19）。</summary>
+        Private Shared ReadOnly DepthCache As New Runtime.CompilerServices.ConditionalWeakTable(Of NameIndex, Tuple(Of Integer, Byte()))()
+        Private Shared ReadOnly DepthCacheGate As New Object()
+
+        ''' <summary>
+        ''' フォルダの項目の番号ごとの、パスの深さ（255 で頭打ち）。木の形が変わっていなければ（<see cref="NameIndex.StructureVersion"/>）前に求めたものを使う。
+        ''' 読み取りのロックの中で呼ぶので、その間に木の形は変わらない。返した表は読むだけにする。
+        ''' </summary>
+        Friend Shared Function FolderDepthsOf(index As NameIndex, cancellationToken As CancellationToken) As Byte()
+            Dim version As Integer = index.StructureVersion
+            Dim cached As Tuple(Of Integer, Byte()) = Nothing
+            SyncLock DepthCacheGate
+                If DepthCache.TryGetValue(index, cached) AndAlso cached.Item1 = version Then Return cached.Item2
+            End SyncLock
+            Dim depths As Byte() = ComputeFolderDepths(index, cancellationToken)
+            SyncLock DepthCacheGate
+                DepthCache.Remove(index)
+                DepthCache.Add(index, Tuple.Create(version, depths))
+            End SyncLock
+            Return depths
+        End Function
+
+        Private Shared Function ComputeFolderDepths(index As NameIndex, cancellationToken As CancellationToken) As Byte()
             Dim depths As Byte() = New Byte(index.Count - 1) {}
             ' ルートの深さ: いちばん外側のルート（自分を含む、自分を内側に持つルートのうち、パスがいちばん浅いもの）からの深さ
             Dim roots As List(Of Integer) = index.Roots.Where(Function(root) Not index.IsDeleted(root)).ToList()
@@ -72,8 +98,8 @@ Namespace Search
                 Dim parent As Integer = index.GetParent(entry)
                 If parent >= 0 Then depths(entry) = Clamp(depths(parent) + 1)
             Next
-            _folderDepths = depths
-        End Sub
+            Return depths
+        End Function
 
         ''' <summary>
         ''' グループ 1 に入る項目（利用実績が下限以上か、ピン留めしたもの）を、パスから項目の番号に引く（辞書の件数〔数百から数千〕だけ引くので、

@@ -208,7 +208,8 @@ Namespace Search
     ''' </summary>
     Public NotInheritable Class SearchQuery
 
-        Private Sub New(groups As List(Of QueryGroup))
+        Private Sub New(groups As List(Of QueryGroup), Optional dropped As Integer = 0)
+            Me.DroppedTermCount = dropped
             Me.Groups = groups
             Me.Terms = groups.SelectMany(Function(group) group.Alternatives).ToList()
         End Sub
@@ -265,8 +266,43 @@ Namespace Search
             End While
             builder.EndTerm()
             builder.Finish()
-            Return New SearchQuery(groups)
+            Dim dropped As Integer = 0
+            Return New SearchQuery(Compact(groups, dropped), dropped)
         End Function
+
+        ''' <summary>語の数の上限（同じ語をまとめた後の数。超えた分は捨てる。語ごとに、索引の件数ぶんの表を作ることがあるため。B-FT-10）。</summary>
+        Public Const MaxTerms As Integer = 64
+
+        ''' <summary>
+        ''' 同じ語（書き方まで同じ）をまとめ（まとまりの中の OR の語と、同じまとまりどうし）、語の数が <see cref="MaxTerms"/> を超える分を捨てる。
+        ''' dropped には、捨てた語の数を足す。
+        ''' </summary>
+        Private Shared Function Compact(groups As List(Of QueryGroup), ByRef dropped As Integer) As List(Of QueryGroup)
+            Dim result As New List(Of QueryGroup)()
+            Dim seenGroups As New HashSet(Of String)(StringComparer.Ordinal)
+            Dim total As Integer = 0
+            For Each group As QueryGroup In groups
+                Dim seenTerms As New HashSet(Of String)(StringComparer.Ordinal)
+                Dim terms As New List(Of QueryTerm)()
+                For Each term As QueryTerm In group.Alternatives
+                    If seenTerms.Add(term.ToString()) Then terms.Add(term)
+                Next
+                Dim key As String = String.Join("|", terms.Select(Function(term) term.ToString()))
+                If Not seenGroups.Add(key) Then Continue For
+                Dim room As Integer = MaxTerms - total
+                If terms.Count > room Then
+                    dropped += terms.Count - Math.Max(room, 0)
+                    If room <= 0 Then Continue For
+                    terms = terms.Take(room).ToList()
+                End If
+                total += terms.Count
+                result.Add(If(terms.Count = group.Alternatives.Count, group, New QueryGroup(terms)))
+            Next
+            Return result
+        End Function
+
+        ''' <summary>上限（<see cref="MaxTerms"/>）を超えたので捨てた語の数（0 なら、捨てていない）。</summary>
+        Public ReadOnly Property DroppedTermCount As Integer
 
         Public Overrides Function ToString() As String
             Return String.Join(" ", Groups.Select(Function(group) group.ToString()))
