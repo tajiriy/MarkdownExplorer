@@ -111,6 +111,13 @@
             Return result
         End Function
 
+        ''' <summary>text の末尾 count 文字（サロゲートペアの途中で切らない。途中になるときは 1 文字短くする）。</summary>
+        Private Shared Function TailOf(text As String, count As Integer) As String
+            Dim start As Integer = Math.Max(0, text.Length - count)
+            If start > 0 AndAlso start < text.Length AndAlso Char.IsLowSurrogate(text(start)) Then start += 1
+            Return text.Substring(start)
+        End Function
+
         ''' <summary>
         ''' 表示用に縮めたパス（ステータスバーなど、幅の限られた所に出すとき）。maxLength 文字以下なら、そのまま（区切りをそろえた形）。長ければ、上がれない部分
         ''' （<c>C:\</c>・<c>\\server\share\</c>）と、末尾から入るだけのフォルダ名を残し、間を「…」にする（<c>C:\…\docs\notes</c>）。最後の名前だけでも入らなければ、
@@ -123,14 +130,14 @@
             Dim normalized As String = Normalize(path, rootLength)
             Dim text As String = If(normalized, path)
             If text.Length <= maxLength Then Return text
-            If normalized Is Nothing OrElse rootLength >= normalized.Length Then Return "…" & text.Substring(text.Length - (maxLength - 1))
+            If normalized Is Nothing OrElse rootLength >= normalized.Length Then Return "…" & TailOf(text, maxLength - 1)
             Dim root As String = normalized.Substring(0, rootLength).TrimEnd("\"c) & "\"
             ' 「…\」の 2 文字を除いた、名前を入れられる長さ
             Dim room As Integer = maxLength - root.Length - 2
-            If room < 2 Then Return "…" & text.Substring(text.Length - (maxLength - 1))
+            If room < 2 Then Return "…" & TailOf(text, maxLength - 1)
             Dim names As String() = normalized.Substring(rootLength).TrimStart("\"c).Split("\"c)
             Dim tail As String = names(names.Length - 1)
-            If tail.Length > room Then Return root & "…" & tail.Substring(tail.Length - (room + 1))
+            If tail.Length > room Then Return root & "…" & TailOf(tail, room + 1)
             For index As Integer = names.Length - 2 To 0 Step -1
                 If tail.Length + 1 + names(index).Length > room Then Exit For
                 tail = names(index) & "\" & tail

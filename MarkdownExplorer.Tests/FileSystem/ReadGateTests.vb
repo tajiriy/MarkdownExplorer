@@ -130,10 +130,12 @@ Public Class ReadGateTests
         Assert.AreEqual(GateOutcome.Completed, again.Outcome)
     End Sub
 
-    ''' <summary>取り消すと OperationCanceledException（読み込みは裏で終わるまで、その場所を止まったとみなす）。</summary>
+    ''' <summary>
+    ''' 取り消すと OperationCanceledException。読み込みが裏で終わらない間、その場所は、元の期限を過ぎたら止まったとみなす（それまでは順番を待たせるだけ。B-FS-05）。
+    ''' </summary>
     <TestMethod>
     Public Sub CancelsWaiting()
-        Dim gate As New ReadGate(TimeSpan.FromSeconds(10))
+        Dim gate As New ReadGate(TimeSpan.FromSeconds(1))
         Using release As New ManualResetEventSlim(False), cancel As New CancellationTokenSource()
             Dim waiting As Task(Of GateResult(Of Integer)) = gate.RunAsync("C:\a.png",
                 Function()
@@ -148,7 +150,9 @@ Public Class ReadGateTests
                 thrown = ex
             End Try
             Assert.IsNotNull(thrown)
-            Assert.AreEqual(GateOutcome.Busy, gate.RunAsync("C:\b.png", Function() 2).GetAwaiter().GetResult().Outcome)
+            Assert.AreNotEqual(GateOutcome.Completed, gate.RunAsync("C:\b.png", Function() 2).GetAwaiter().GetResult().Outcome, "終わらない読み込みの間は読めない")
+            ' 元の期限を過ぎた後は、止まったとみなして、順番を待たずに Busy を返す
+            Assert.IsTrue(SpinWait.SpinUntil(Function() gate.RunAsync("C:\c.png", Function() 3).GetAwaiter().GetResult().Outcome = GateOutcome.Busy, TimeSpan.FromSeconds(5)))
             release.Set()
         End Using
     End Sub

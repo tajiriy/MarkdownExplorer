@@ -28,6 +28,9 @@ Namespace FileSystem
     ''' - 未接続のルートの中（呼び出し側が渡す関数で判定する）は、読まずに「未接続」にする。
     ''' - それ以外は、属性・大きさ・更新日時を読み（中身は読まないので、クラウドのみのファイルもダウンロードしない）、読めなければ、その失敗から
     '''   <see cref="LocationChecker.Classify"/> で見分ける（パスは読み直さない）。
+    ''' - 場所（<see cref="ReadGate.PlaceOf"/> と同じ鍵。UNC は共有、ドライブは文字）ごとに、まず 1 本だけ確かめ（先頭の確かめ）、ほかは待つ。先頭の確かめが
+    '''   「未接続」なら、待っていたものは読まずにまとめて「未接続」にする。届いた（ある・見つからない）なら、残りを <see cref="PlaceParallelism"/> 本までで
+    '''   確かめる。止まった共有に項目が何十あっても、塞がれる確かめの I/O は 1 本（B-FS-01）。確かめは専用のスレッド（スレッドプールを使わない）で動かす。
     ''' - 確かめている途中のパスは、重ねて確かめずに前の確かめを待つ（止まった場所で、塞がれるスレッドを積み上げない）。確かめは時間を区切って待ち、
     '''   時間切れは「未接続」（<see cref="LocationProbeResult.TimedOut"/>）にする。時間切れの後も、確かめ自体は裏で終わるまで続く（その間に同じパスを
     '''   確かめれば、それを待つ）。
@@ -39,6 +42,18 @@ Namespace FileSystem
 
         ''' <summary>開く前の確かめで待つ上限（02 §2.7 の接続確認と同じ 5 秒）。</summary>
         Public Shared ReadOnly OpenTimeout As TimeSpan = TimeSpan.FromSeconds(5)
+
+        ''' <summary>届くと分かった場所で、同時に確かめる数の上限。</summary>
+        Public Const PlaceParallelism As Integer = 4
+
+        Private NotInheritable Class PlaceState
+            Public ReadOnly Gate As New Object()
+            ''' <summary>先頭の確かめの結果（確かめている間だけ。終わったら Nothing に戻す）。</summary>
+            Public Scout As Task(Of LocationProbeResult)
+            Public ReadOnly Slots As New Threading.SemaphoreSlim(PlaceParallelism, PlaceParallelism)
+        End Class
+
+        Private ReadOnly _places As New ConcurrentDictionary(Of String, PlaceState)(StringComparer.OrdinalIgnoreCase)
 
         Private Shared ReadOnly UnavailableResult As New LocationProbeResult(LocationStatus.Unavailable, Nothing)
         Private Shared ReadOnly TimedOutResult As New LocationProbeResult(LocationStatus.Unavailable, Nothing, timedOut:=True)
@@ -151,11 +166,60 @@ Namespace FileSystem
             Dim entry As Lazy(Of Task(Of LocationProbeResult)) = Nothing
             entry = New Lazy(Of Task(Of LocationProbeResult))(
                 Function()
-                    Dim check As Task(Of LocationProbeResult) = Task.Run(Function() Probe(path))
+                    ' 場所ごとの絞りは ProbeInPlaceAsync（UI スレッドでは何も読まない）
+                    Dim check As Task(Of LocationProbeResult) = Task.Run(Function() ProbeInPlaceAsync(path))
                     check.ContinueWith(Sub(done) RemovePending(path, entry), TaskScheduler.Default)
                     Return check
                 End Function)
             Return entry
+        End Function
+
+        ''' <summary>専用のスレッドで 1 回確かめる（スレッドプールを塞がない）。</summary>
+        Private Function ProbeOnDedicatedThread(path As String) As Task(Of LocationProbeResult)
+            Return Task.Factory.StartNew(Function() Probe(path), Threading.CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default)
+        End Function
+
+        ''' <summary>
+        ''' 場所ごとの絞りをかけて確かめる。場所の先頭の確かめはすぐ始め、同じ場所のほかの確かめは先頭の結果を待つ（未接続ならまとめて未接続、届くなら残りを
+        ''' <see cref="PlaceParallelism"/> 本までで確かめる）。場所が分からないパス（相対パスなど）は絞らない。
+        ''' </summary>
+        Private Async Function ProbeInPlaceAsync(path As String) As Task(Of LocationProbeResult)
+            Dim key As String = ReadGate.PlaceOf(path)
+            If key Is Nothing Then Return Await ProbeOnDedicatedThread(path).ConfigureAwait(False)
+            Dim state As PlaceState = _places.GetOrAdd(key, Function(k) New PlaceState())
+            Dim source As TaskCompletionSource(Of LocationProbeResult) = Nothing
+            Dim scout As Task(Of LocationProbeResult)
+            SyncLock state.Gate
+                If state.Scout Is Nothing Then
+                    source = New TaskCompletionSource(Of LocationProbeResult)()
+                    state.Scout = source.Task
+                End If
+                scout = state.Scout
+            End SyncLock
+            If source IsNot Nothing Then
+                ' この確かめが、場所の先頭。終わったら、次に来た確かめが新しい先頭になる
+                Dim own As LocationProbeResult
+                Try
+                    own = Await ProbeOnDedicatedThread(path).ConfigureAwait(False)
+                Catch ex As Exception
+                    _log.Write(LogLevel.Warning, "場所を確かめる途中で想定外のエラー: " & path, ex)
+                    own = UnavailableResult
+                End Try
+                SyncLock state.Gate
+                    state.Scout = Nothing
+                End SyncLock
+                source.SetResult(own)
+                Return own
+            End If
+            Dim first As LocationProbeResult = Await scout.ConfigureAwait(False)
+            ' 先頭が届かなかった場所は、読まずにまとめて未接続にする
+            If first.Status = LocationStatus.Unavailable Then Return UnavailableResult
+            Await state.Slots.WaitAsync().ConfigureAwait(False)
+            Try
+                Return Await ProbeOnDedicatedThread(path).ConfigureAwait(False)
+            Finally
+                state.Slots.Release()
+            End Try
         End Function
 
         Private Function Probe(path As String) As LocationProbeResult

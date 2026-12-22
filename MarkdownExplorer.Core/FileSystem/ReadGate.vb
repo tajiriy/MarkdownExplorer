@@ -126,7 +126,17 @@ Namespace FileSystem
                 Return New GateResult(Of T)(GateOutcome.Completed, Await read.ConfigureAwait(False))
             End If
             ' 時間切れ（または取り消し）。返るまでは止まったとみなし、順番も持ったままにする。返ったら、順番を返して止まった印を外す
-            Volatile.Write(Of Task)(place.Stalled, read)
+            ' 取り消しの場合は、元の期限（順番を待った分を引いた残り）を過ぎてから止まった印を付ける（取り消しに応えない読み込みを、すぐ「止まった」と
+            ' みなして、元気な場所の次の読み込みを Busy にしないため。B-FS-05）
+            If cancellation.IsCancellationRequested Then
+                Dim left As TimeSpan = _timeout - watch.Elapsed
+                Dim mark As Task = Task.Delay(If(left > TimeSpan.Zero, left, TimeSpan.Zero)).ContinueWith(
+                    Sub(done)
+                        If Not read.IsCompleted Then Volatile.Write(Of Task)(place.Stalled, read)
+                    End Sub, TaskScheduler.Default)
+            Else
+                Volatile.Write(Of Task)(place.Stalled, read)
+            End If
             ' 続きは待たない（呼び出し側には時間切れを返す）
             Dim reopen As Task = read.ContinueWith(
                 Sub(done)

@@ -25,8 +25,25 @@ Namespace FileSystem
         Public Sub Record(folder As String)
             Dim key As String = FolderPath.Normalize(folder)
             If key Is Nothing Then Return
-            _times(key) = _clock.Invoke()
+            Dim now As DateTime = _clock.Invoke()
+            _times(key) = now
+            ' 古い記録は使われないので、数が増えたら捨てる（開いたフォルダの数だけ増え続けないように。B-FS-06）
+            If _times.Count > MaxEntries Then
+                For Each pair As KeyValuePair(Of String, DateTime) In _times.ToArray()
+                    If now - pair.Value > FreshPeriod Then DirectCast(_times, ICollection(Of KeyValuePair(Of String, DateTime))).Remove(pair)
+                Next
+            End If
         End Sub
+
+        ''' <summary>この数を超えたら、古い記録を捨てる。</summary>
+        Friend Const MaxEntries As Integer = 1000
+
+        ''' <summary>記録している数（テスト用）。</summary>
+        Friend ReadOnly Property Count As Integer
+            Get
+                Return _times.Count
+            End Get
+        End Property
 
         ''' <summary>今の時刻（確かめを始めるときに取り、<see cref="Forget"/> に渡す）。</summary>
         Public Function CurrentTime() As DateTime

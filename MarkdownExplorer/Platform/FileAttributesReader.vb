@@ -18,6 +18,8 @@ Namespace Platform
         Private Const ERROR_PATH_NOT_FOUND As Integer = 3
         Private Const ERROR_ACCESS_DENIED As Integer = 5
         Private Const ERROR_INVALID_DRIVE As Integer = 15
+        Private Const ERROR_INVALID_NAME As Integer = 123
+        Private Const ERROR_BAD_PATHNAME As Integer = 161
         Private Const GetFileExInfoStandard As Integer = 0
 
         ' FILETIME は DWORD 2 つで、4 バイト境界に並ぶ（Long のまま 8 バイト境界にすると、日時とサイズの位置がずれる）
@@ -70,6 +72,9 @@ Namespace Platform
                     Return New DirectoryNotFoundException(message)
                 Case ERROR_ACCESS_DENIED
                     Return New UnauthorizedAccessException(message)
+                Case ERROR_INVALID_NAME, ERROR_BAD_PATHNAME
+                    ' パスの形が正しくない（未接続ではない。LocationChecker はリンク切れとして扱う）
+                    Return New ArgumentException(message)
                 Case Else
                     ' ネットワークのパス・共有が見つからない（53・67）など。未接続として扱う
                     Return New IOException(message, New Win32Exception(errorCode))
