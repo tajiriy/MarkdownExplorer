@@ -134,4 +134,39 @@ Public Class UpdateCleanUpTests
         End Try
     End Sub
 
+    ''' <summary>
+    ''' 更新中の起動の見送り（B-UP-05・S-22）: 印が持たれていれば引数を残して True。相対パスは今のフォルダで解いたフルパスにして残し（<c>--</c> の引数はそのまま）、
+    ''' 更新の引数（<c>--updated-from=</c>・<c>--update-failed</c>）と、印が持たれていないときは見送らない。残すファイルが古ければ、更新が止まっているかもと知らせる。
+    ''' </summary>
+    <TestMethod>
+    Public Sub DefersLaunchWhileUpdatingAndResolvesRelativePaths()
+        Dim argsFile As String = MarkdownExplorer.UpdateMark.ArgsFile(_app)
+        Dim shown As New List(Of String)()
+        Dim show As Action(Of String) = Sub(text As String) shown.Add(text)
+        Dim now As DateTime = DateTime.UtcNow
+        Try
+            Assert.IsFalse(MarkdownExplorer.UpdateMark.ShouldDefer({"a.md"}, _app, _root, now, show), "印が持たれていない")
+            Assert.IsFalse(File.Exists(argsFile))
+            Dim release As Action = HoldMutex(MarkdownExplorer.UpdateMark.MutexName(_app))
+            Try
+                Assert.IsFalse(MarkdownExplorer.UpdateMark.ShouldDefer({"--update-failed"}, _app, _root, now, show), "更新用の exe が起動したもの")
+                Assert.IsFalse(MarkdownExplorer.UpdateMark.ShouldDefer({"--updated-from=0.9.1", "x.md"}, _app, _root, now, show))
+                Assert.IsTrue(MarkdownExplorer.UpdateMark.ShouldDefer({"docs\a b.md", "--new-window", "C:\other\c.md"}, _app, _root, now, show))
+                Assert.AreEqual(0, shown.Count, "新しい引数のファイルなら、知らせない")
+                Dim line As String = File.ReadAllLines(argsFile).Single()
+                Assert.AreEqual("""" & Path.Combine(_root, "docs", "a b.md") & """ --new-window C:\other\c.md", line, "相対パスは今のフォルダで解く")
+                ' 古い引数のファイルが残っていれば、更新が止まっているかもしれない
+                File.SetLastWriteTimeUtc(argsFile, now - MarkdownExplorer.UpdateMark.StaleAfter - TimeSpan.FromMinutes(1))
+                Assert.IsTrue(MarkdownExplorer.UpdateMark.ShouldDefer({"b.md"}, _app, _root, now, show))
+                Assert.AreEqual(1, shown.Count)
+                StringAssert.Contains(shown(0), "MarkdownExplorer.Updater.exe")
+                Assert.AreEqual(2, File.ReadAllLines(argsFile).Length, "引数は足して残す")
+            Finally
+                release()
+            End Try
+        Finally
+            If File.Exists(argsFile) Then File.Delete(argsFile)
+        End Try
+    End Sub
+
 End Class

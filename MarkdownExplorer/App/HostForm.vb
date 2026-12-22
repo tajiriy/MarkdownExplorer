@@ -420,8 +420,11 @@ Public Class HostForm
         Catch ex As Exception When TypeOf ex Is ComponentModel.Win32Exception OrElse TypeOf ex Is IO.IOException OrElse TypeOf ex Is InvalidOperationException
             AppServices.Log.Write(LogLevel.Warning, "更新用の exe を起動できなかった: " & update.Item1, ex)
             HandleNextInstance(If(_updateReopen Is Nothing, New String() {}, New String() {_updateReopen}))
+            ' 取得元が配布フォルダなら、配布フォルダの zip を案内する（02 §11.5。B-UP-06）
+            Dim source As UpdateSource = UpdateSource.FromSettings()
+            Dim packageFolder As String = If(source.FromFolder, Core.Settings.GeneralSettings.NormalizeUpdateFolder(source.Folder), Nothing)
             MessageBox.Show("更新用の exe を起動できなかったので、更新しませんでした（" & ex.Message & "）。" & vbCrLf & vbCrLf &
-                            "リリースのページから zip をダウンロードして、展開し直してください。", "MarkdownExplorer の更新", MessageBoxButtons.OK, MessageBoxIcon.Warning)
+                            UpdatePreparer.ManualInstallText(If(String.IsNullOrEmpty(packageFolder), Nothing, packageFolder)), "MarkdownExplorer の更新", MessageBoxButtons.OK, MessageBoxIcon.Warning)
             Return False
         End Try
     End Function

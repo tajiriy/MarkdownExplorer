@@ -83,6 +83,7 @@ Partial Class UpdateForm
         Me.StatusLabel.Name = "StatusLabel"
         Me.StatusLabel.Size = New System.Drawing.Size(536, 36)
         Me.StatusLabel.TabIndex = 1
+        Me.StatusLabel.UseMnemonic = False
         '
         'DownloadProgressBar
         '
@@ -104,6 +105,7 @@ Partial Class UpdateForm
         Me.CopyToFolderCheckBox.Size = New System.Drawing.Size(536, 24)
         Me.CopyToFolderCheckBox.TabIndex = 2
         Me.CopyToFolderCheckBox.Text = "配布フォルダにもコピーする"
+        Me.CopyToFolderCheckBox.UseMnemonic = False
         Me.CopyToFolderCheckBox.UseVisualStyleBackColor = True
         Me.CopyToFolderCheckBox.Visible = False
         '

@@ -169,7 +169,7 @@ Friend NotInheritable Class UpdateCoordinator
                                               cancellation As CancellationToken) As Task(Of PreparedUpdate)
         Using client As UpdateClient = UpdateClient.Create(CurrentVersion)
             Dim preparer As New UpdatePreparer(client, AppServices.Paths.UpdateFolder, UpdateMark.AppFolder(),
-                                               UpdateFolderClient.Create(), keepPackage AndAlso Not release.IsFromFolder)
+                                               UpdateFolderClient.Create(), keepPackage AndAlso Not release.IsFromFolder, UpdatePreparer.IsElevated())
             Return Await preparer.PrepareAsync(release, progress, cancellation)
         End Using
     End Function

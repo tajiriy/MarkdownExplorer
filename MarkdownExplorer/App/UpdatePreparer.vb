@@ -78,18 +78,20 @@ Friend NotInheritable Class UpdatePreparer
     Private ReadOnly _updateFolder As String
     Private ReadOnly _appFolder As String
     Private ReadOnly _keepPackage As Boolean
+    Private ReadOnly _elevated As Boolean
 
     ''' <summary>
     ''' folderClient は配布フォルダの読み書き（配布フォルダのリリースを準備するときに使う）。keepPackage なら、GitHub からダウンロードした zip を展開の後も
     ''' 消さずに残す（配布フォルダへ写すため。02 §11.5）。
     ''' </summary>
     Friend Sub New(client As UpdateClient, updateFolder As String, appFolder As String, Optional folderClient As UpdateFolderClient = Nothing,
-                   Optional keepPackage As Boolean = False)
+                   Optional keepPackage As Boolean = False, Optional elevated As Boolean = False)
         _client = client
         _folderClient = folderClient
         _updateFolder = updateFolder
         _appFolder = appFolder
         _keepPackage = keepPackage
+        _elevated = elevated
     End Sub
 
     ''' <summary>準備する。できなければ <see cref="UpdatePrepareException"/>（取り消しは OperationCanceledException）。</summary>
@@ -99,6 +101,10 @@ Friend NotInheritable Class UpdatePreparer
         Dim placement As String = UpdaterCommandLine.CheckPlacement(_appFolder, _updateFolder)
         If placement IsNot Nothing Then
             Throw New UpdatePrepareException(placement & ManualInstallText(release.PackageFolder) & vbCrLf & _appFolder)
+        End If
+        ' 管理者として実行しているときは、利用者が書ける場所の exe と引数を、昇格したまま使うことになる。断って、手で展開し直す案内を出す（S-21）
+        If _elevated Then
+            Throw New UpdatePrepareException("管理者として実行しているので、自動では更新できません。" & ManualInstallText(release.PackageFolder) & vbCrLf & _appFolder)
         End If
         Dim writable As Boolean = Await Task.Run(Function() CanWrite(_appFolder)).ConfigureAwait(False)
         If Not writable Then
@@ -185,6 +191,17 @@ Friend NotInheritable Class UpdatePreparer
                                                            If(exeVersion Is Nothing, "読めません", exeVersion.ToString()), UpdateCheck.VersionText(version)))
         End If
         Return packageRoot
+    End Function
+
+    ''' <summary>この起動が管理者として昇格しているか（UAC の昇格後の管理者。標準ユーザー・昇格していない管理者は False）。</summary>
+    Friend Shared Function IsElevated() As Boolean
+        Try
+            Using identity As Security.Principal.WindowsIdentity = Security.Principal.WindowsIdentity.GetCurrent()
+                Return New Security.Principal.WindowsPrincipal(identity).IsInRole(Security.Principal.WindowsBuiltInRole.Administrator)
+            End Using
+        Catch ex As Exception When TypeOf ex Is Security.SecurityException OrElse TypeOf ex Is UnauthorizedAccessException
+            Return False
+        End Try
     End Function
 
     ''' <summary>folder に書き込めるか（試しにファイルを作って消す。02 §11.3 の 1）。UI スレッドから呼ばない。</summary>

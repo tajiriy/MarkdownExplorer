@@ -248,6 +248,82 @@ Public Class UpdateClientTests
         Assert.IsFalse(Directory.Exists(Path.Combine(updateFolder, "v" & UpdateCheck.VersionText(otherVersion))), "展開したものを消す")
     End Sub
 
+    ''' <summary>確かめ（API）の転送（B-UP-04）: 同じ API の置き場への転送は 2 回まで追う。ほかの場所・HTTP・3 回目・Location のない転送は追わずに Malformed。</summary>
+    <TestMethod>
+    Public Sub FollowsApiRedirectsOnlyWithinApiHost()
+        Dim json As Byte() = Text.Encoding.UTF8.GetBytes("{ ""tag_name"": ""v0.9.1"", ""body"": ""x"", ""assets"": [] }")
+        Dim moved As New FakeHandler(Function(r)
+                                         If r.RequestUri.AbsolutePath.EndsWith("/latest", StringComparison.Ordinal) Then Return Reply(HttpStatusCode.MovedPermanently, location:="https://api.example.test/repositories/1/releases/latest2")
+                                         If r.RequestUri.AbsolutePath.EndsWith("/latest2", StringComparison.Ordinal) Then Return Reply(HttpStatusCode.Redirect, location:="https://api.example.test/repositories/1/releases/latest3")
+                                         Return Reply(HttpStatusCode.OK, json)
+                                     End Function)
+        Using target As UpdateClient = Client(moved)
+            Assert.AreEqual(UpdateCheckStatus.Found, target.CheckAsync(CancellationToken.None).Result.Status)
+        End Using
+        Assert.AreEqual(3, moved.Requests.Count, "最初 + 転送 2 回")
+        Dim cases As New Dictionary(Of String, Func(Of HttpRequestMessage, HttpResponseMessage)) From {
+            {"ほかのホスト", Function(r) Reply(HttpStatusCode.Found, location:="https://evil.example.test/x")},
+            {"HTTP", Function(r) Reply(HttpStatusCode.Found, location:="http://api.example.test/x")},
+            {"Location がない", Function(r) Reply(HttpStatusCode.Found)},
+            {"3 回続く転送", Function(r) Reply(HttpStatusCode.Found, location:="https://api.example.test/again/" & Guid.NewGuid().ToString("N"))}}
+        For Each pair As KeyValuePair(Of String, Func(Of HttpRequestMessage, HttpResponseMessage)) In cases
+            Dim handler As New FakeHandler(pair.Value)
+            Using target As UpdateClient = Client(handler)
+                Assert.AreEqual(UpdateCheckStatus.Malformed, target.CheckAsync(CancellationToken.None).Result.Status, pair.Key)
+            End Using
+            Assert.IsTrue(handler.Requests.Count <= 3, pair.Key)
+            Assert.IsFalse(handler.Requests.Any(Function(r) r.RequestUri.Host = "evil.example.test"), pair.Key & "（追わない）")
+        Next
+    End Sub
+
+    ''' <summary>確かめの答えが大きすぎれば（B-UP-03）、メモリに読み込まずに失敗にする（Found にならない）。</summary>
+    <TestMethod>
+    Public Sub RefusesHugeCheckResponse()
+        Dim huge As Byte() = New Byte(UpdateClient.MaxCheckResponseBytes + 1024) {}
+        Using target As UpdateClient = Client(New FakeHandler(Function(r) Reply(HttpStatusCode.OK, huge)))
+            Dim result As UpdateCheckResult = target.CheckAsync(CancellationToken.None).Result
+            Assert.AreNotEqual(UpdateCheckStatus.Found, result.Status)
+        End Using
+    End Sub
+
+    ''' <summary>ダウンロードの転送（T-06）: 6 回続く 302 と、Location のない 302 は UpdateDownloadException（書きかけを残さない）。</summary>
+    <TestMethod>
+    Public Sub StopsEndlessOrBrokenDownloadRedirects()
+        Dim bytes As Byte() = Text.Encoding.UTF8.GetBytes("package bytes")
+        Dim file As String = Path.Combine(_folder, "p.zip")
+        Dim handlers As New List(Of FakeHandler) From {
+            New FakeHandler(Function(r) Reply(HttpStatusCode.Found, location:="https://release-assets.example.test/p.zip?n=" & Guid.NewGuid().ToString("N"))),
+            New FakeHandler(Function(r) Reply(HttpStatusCode.Found))}
+        For Each handler As FakeHandler In handlers
+            Using target As UpdateClient = Client(handler)
+                Dim thrown As AggregateException = Assert.ThrowsExactly(Of AggregateException)(Sub() target.DownloadAsync(Asset("p.zip", bytes), file, Nothing, CancellationToken.None).Wait())
+                Assert.IsInstanceOfType(thrown.InnerException, GetType(UpdateDownloadException))
+            End Using
+            Assert.IsFalse(IO.File.Exists(file))
+            Assert.IsFalse(IO.File.Exists(file & UpdateClient.PartialSuffix))
+        Next
+        Assert.AreEqual(6, handlers(0).Requests.Count, "最初 + 転送 5 回で止める")
+    End Sub
+
+    ''' <summary>管理者として実行しているとき（S-21）と、保存データが exe のフォルダと重なる配置（B-UP-01）は、準備の最初で断る（何もダウンロードしない）。</summary>
+    <TestMethod>
+    Public Sub RefusesElevatedAndOverlappingPlacement()
+        Dim release As ReleaseInfo = ReleaseInfo.Parse("{ ""tag_name"": ""v0.9.1"", ""assets"": [ { ""name"": """ & UpdateCheck.PackageName(New Version(0, 9, 1)) & """, ""size"": 3, ""digest"": ""sha256:" &
+                                                       New String("0"c, 64) & """, ""browser_download_url"": ""https://github.com/o/r/releases/download/v0.9.1/x.zip"" } ] }")
+        Dim appFolder As String = Path.Combine(_folder, "app")
+        Directory.CreateDirectory(appFolder)
+        Dim handler As New FakeHandler(Function(r) Reply(HttpStatusCode.OK, New Byte() {1, 2, 3}))
+        Using target As UpdateClient = Client(handler)
+            Dim elevated As New UpdatePreparer(target, Path.Combine(_folder, "data", "update"), appFolder, elevated:=True)
+            Dim thrown As AggregateException = Assert.ThrowsExactly(Of AggregateException)(Sub() elevated.PrepareAsync(release, Nothing, CancellationToken.None).Wait())
+            StringAssert.Contains(thrown.InnerException.Message, "管理者として実行している")
+            Dim overlapping As New UpdatePreparer(target, Path.Combine(appFolder, "data", "update"), appFolder)
+            thrown = Assert.ThrowsExactly(Of AggregateException)(Sub() overlapping.PrepareAsync(release, Nothing, CancellationToken.None).Wait())
+            StringAssert.Contains(thrown.InnerException.Message, "重なっている")
+        End Using
+        Assert.AreEqual(0, handler.Requests.Count, "ダウンロードを始めない")
+    End Sub
+
     ''' <summary>書き込めるかの確かめ（試しのファイルは残さない）。ないフォルダは書き込めない。</summary>
     <TestMethod>
     Public Sub ChecksWritableFolder()

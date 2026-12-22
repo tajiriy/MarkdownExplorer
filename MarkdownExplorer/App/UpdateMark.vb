@@ -107,6 +107,22 @@ Friend NotInheritable Class UpdateMark
                                 End Sub)
     End Sub
 
+    ''' <summary>更新の印が持たれたまま、引数のファイルがこの時間より更新されていなければ、更新が止まっているとみなして知らせる。</summary>
+    Friend Shared ReadOnly StaleAfter As TimeSpan = TimeSpan.FromMinutes(3)
+
+    ''' <summary>
+    ''' 残す引数 1 つ。<c>--</c> で始まらない（開くパス）ものは、currentDirectory で解いたフルパスにする。解けなければ（パスとして不正）そのまま残す。
+    ''' </summary>
+    Friend Shared Function ResolvePath(item As String, currentDirectory As String) As String
+        If String.IsNullOrEmpty(item) OrElse item.StartsWith("--", StringComparison.Ordinal) Then Return item
+        Try
+            Return Path.GetFullPath(Path.Combine(currentDirectory, item))
+        Catch ex As Exception When TypeOf ex Is ArgumentException OrElse TypeOf ex Is NotSupportedException OrElse TypeOf ex Is PathTooLongException OrElse
+                                   TypeOf ex Is Security.SecurityException
+            Return item
+        End Try
+    End Function
+
     ''' <summary>印が持たれているか（ほかのプロセスが持っていれば True）。</summary>
     Friend Shared Function IsHeld(folder As String) As Boolean
         Dim mark As Mutex = Nothing
@@ -131,13 +147,29 @@ Friend NotInheritable Class UpdateMark
     ''' 印が持たれていれば、起動の引数をファイルに残して True（何も開かずに終わる）。確かめられないとき（想定外）は、ふつうに起動する。
     ''' </summary>
     Friend Shared Function ShouldDefer(arguments As IEnumerable(Of String)) As Boolean
+        Return ShouldDefer(arguments, AppFolder(), Environment.CurrentDirectory, DateTime.UtcNow,
+                           Sub(text As String) System.Windows.Forms.MessageBox.Show(text, "MarkdownExplorer の更新", System.Windows.Forms.MessageBoxButtons.OK, System.Windows.Forms.MessageBoxIcon.Warning))
+    End Function
+
+    ''' <summary>
+    ''' <see cref="ShouldDefer(IEnumerable(Of String))"/> の、フォルダ・今のフォルダ・今の時刻・知らせを渡せる形（単体テストで確かめるため）。
+    ''' 残す引数のうち、<c>--</c> で始まらないもの（開くパス）は、この起動の今のフォルダで解いたフルパスにして残す（更新用の exe が exe のフォルダで起動し直すと、
+    ''' 相対パスの基準がずれるため。B-UP-05）。残す先のファイルが <see cref="StaleAfter"/> より古ければ、更新が止まっているかもしれないと知らせる（S-22）。
+    ''' </summary>
+    Friend Shared Function ShouldDefer(arguments As IEnumerable(Of String), folder As String, currentDirectory As String, utcNow As DateTime,
+                                       show As Action(Of String)) As Boolean
         Dim items As List(Of String) = If(arguments, Enumerable.Empty(Of String)()).ToList()
         If items.Any(Function(item) item IsNot Nothing AndAlso (item.StartsWith("--updated-from=", StringComparison.OrdinalIgnoreCase) OrElse
                                                                  String.Equals(item, "--update-failed", StringComparison.OrdinalIgnoreCase))) Then Return False
         Try
-            Dim folder As String = AppFolder()
             If Not IsHeld(folder) Then Return False
-            File.AppendAllText(ArgsFile(folder), Update.CommandLineText.Join(items) & Environment.NewLine, New UTF8Encoding(False))
+            Dim pendingFile As String = UpdateMark.ArgsFile(folder)
+            Dim stale As Boolean = File.Exists(pendingFile) AndAlso utcNow - File.GetLastWriteTimeUtc(pendingFile) > StaleAfter
+            File.AppendAllText(pendingFile, Update.CommandLineText.Join(items.Select(Function(item) ResolvePath(item, currentDirectory))) & Environment.NewLine, New UTF8Encoding(False))
+            If stale Then
+                show("更新用の exe が、数分たっても終わらないようです（前の起動の引数が、更新の終わりを待っています）。" & vbCrLf & vbCrLf &
+                     "しばらく待っても起動しないときは、タスクマネージャーで MarkdownExplorer.Updater.exe を終了してから、もう一度起動してください。")
+            End If
             Return True
         Catch ex As Exception When TypeOf ex Is IOException OrElse TypeOf ex Is UnauthorizedAccessException OrElse TypeOf ex Is WaitHandleCannotBeOpenedException OrElse
                                    TypeOf ex Is ArgumentException OrElse TypeOf ex Is NotSupportedException OrElse TypeOf ex Is Security.SecurityException

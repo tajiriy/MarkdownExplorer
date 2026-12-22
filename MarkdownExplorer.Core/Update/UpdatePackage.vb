@@ -30,12 +30,15 @@ Namespace Update
             If entryNames Is Nothing Then Throw New ArgumentNullException(NameOf(entryNames))
             If String.IsNullOrEmpty(rootFolder) Then Throw New ArgumentException("根のフォルダの名前が空です。", NameOf(rootFolder))
             Dim files As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+            Dim seen As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
             Dim count As Integer = 0
             For Each entryName As String In entryNames
                 count += 1
                 Dim name As String = If(entryName, "").Replace("\"c, "/"c)
                 Dim problem As String = CheckEntryName(name, rootFolder)
                 If problem IsNot Nothing Then Return problem
+                ' 大文字小文字だけ違う同じ名前の項目は、Windows では同じファイル（どちらを書くかが決まらない）
+                If Not seen.Add(name.TrimEnd("/"c)) Then Return "zip に同じ名前（大文字小文字の違いを除く）の項目があります: " & name
                 If Not name.EndsWith("/", StringComparison.Ordinal) Then files.Add(name.Substring(rootFolder.Length + 1))
             Next
             If count = 0 Then Return "zip が空です"
@@ -53,10 +56,24 @@ Namespace Update
             For Each segment As String In segments
                 If segment.Length = 0 OrElse segment = "." OrElse segment = ".." Then Return "zip に展開先の外へ出るパスの項目があります: " & name
                 If segment.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 Then Return "zip にファイル名に使えない文字の項目があります: " & name
+                ' 末尾の . と空白は Windows が除くので、別の名前に化ける。CON・NUL などの装置の名前は、書くとファイルにならない
+                If segment.EndsWith(".", StringComparison.Ordinal) OrElse segment.EndsWith(" ", StringComparison.Ordinal) Then Return "zip にファイル名の末尾が . か空白の項目があります: " & name
+                If IsReservedDeviceName(segment) Then Return "zip に Windows の装置の名前の項目があります: " & name
             Next
             If Not String.Equals(segments(0), rootFolder, StringComparison.OrdinalIgnoreCase) Then Return "zip の根に " & rootFolder & " 以外の項目があります: " & name
             If segments.Length = 1 AndAlso Not name.EndsWith("/", StringComparison.Ordinal) Then Return "zip の根に " & rootFolder & " という名前のファイルがあります"
             Return Nothing
+        End Function
+
+        ''' <summary>Windows の装置の名前（CON・PRN・AUX・NUL・COM1〜9・LPT1〜9。拡張子があっても同じ装置）か。</summary>
+        Friend Shared Function IsReservedDeviceName(segment As String) As Boolean
+            Dim dot As Integer = segment.IndexOf("."c)
+            Dim stem As String = If(dot >= 0, segment.Substring(0, dot), segment).TrimEnd(" "c).ToUpperInvariant()
+            Select Case stem
+                Case "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"
+                    Return True
+            End Select
+            Return stem.Length = 4 AndAlso (stem.StartsWith("COM", StringComparison.Ordinal) OrElse stem.StartsWith("LPT", StringComparison.Ordinal)) AndAlso stem(3) >= "1"c AndAlso stem(3) <= "9"c
         End Function
 
         ''' <summary>

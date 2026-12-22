@@ -51,7 +51,7 @@ Public Module Program
             Dim pending As String = Nothing
             Try
                 TryDelete(options.ArgsFile, log)
-                If Not WaitForExit(options, log) Then
+                If Not WaitForExit(options, log, ExitTimeout) Then
                     pending = ReadPendingArguments(options.ArgsFile, log)
                     release()
                     ' 元のプロセスがまだ動いている。残った起動の引数があれば、元の版で起動して渡す（動いている元のプロセスへ渡る）
@@ -77,15 +77,14 @@ Public Module Program
                 Return 6
             End Try
             release()
-            Dim target As String = If(pending, If(options.OpenPath Is Nothing, "", CommandLineText.Quote(options.OpenPath)))
             Select Case result
                 Case InstallResult.Succeeded
                     log.Write("新しい版を起動する")
-                    Launch(options.Target, "--updated-from=" & options.FromVersion & " " & target, log)
+                    Launch(options.Target, LaunchArgumentsAfter(result, options, pending), log)
                     Return 0
                 Case InstallResult.Restored
                     log.Write("元の版に戻したので、元の版を起動する")
-                    Launch(options.Target, "--update-failed " & target, log)
+                    Launch(options.Target, LaunchArgumentsAfter(result, options, pending), log)
                     Return 1
                 Case Else
                     log.Write("戻せなかった")
@@ -122,6 +121,22 @@ Public Module Program
         Return "次のページから zip をダウンロードして、展開し直してください。" & vbCrLf & "https://github.com/tajiriy/MarkdownExplorer/releases"
     End Function
 
+    ''' <summary>
+    ''' 置き換えの結果の次に起動する本体の引数（02 §11.3 の 10・11）: 成功なら <c>--updated-from=&lt;元の版&gt;</c>、元に戻したなら <c>--update-failed</c>、に続けて、
+    ''' 更新中に残った起動の引数（あれば）か <c>--open</c>。戻せなかったときは何も起動しないので Nothing。
+    ''' </summary>
+    Friend Function LaunchArgumentsAfter(result As InstallResult, options As UpdaterArguments, pending As String) As String
+        Dim target As String = If(pending, If(options.OpenPath Is Nothing, "", CommandLineText.Quote(options.OpenPath)))
+        Select Case result
+            Case InstallResult.Succeeded
+                Return "--updated-from=" & options.FromVersion & " " & target
+            Case InstallResult.Restored
+                Return "--update-failed " & target
+            Case Else
+                Return Nothing
+        End Select
+    End Function
+
     ''' <summary>ミューテックスを取る（放棄されたもの〔持っていたプロセスが終わった〕も取れたとみなす）。</summary>
     Private Function Acquire(mark As Mutex, timeout As TimeSpan) As Boolean
         Try
@@ -135,10 +150,10 @@ Public Module Program
     ''' 元のプロセスの終了を待つ（04 §10.1）: 保存データのミューテックスが取れるまで（取れたらすぐ放す）、続けて、ID と開始時刻が合うプロセスが残っていれば、
     ''' それが終わるまで。合わせて 60 秒で終わらなければ False。
     ''' </summary>
-    Private Function WaitForExit(options As UpdaterArguments, log As UpdateLog) As Boolean
+    Friend Function WaitForExit(options As UpdaterArguments, log As UpdateLog, exitTimeout As TimeSpan) As Boolean
         Dim watch As Stopwatch = Stopwatch.StartNew()
         Using dataMark As New Mutex(False, options.DataMutex)
-            If Not Acquire(dataMark, ExitTimeout) Then
+            If Not Acquire(dataMark, exitTimeout) Then
                 log.Write("保存データの印が 60 秒で放されなかった")
                 Return False
             End If
@@ -148,7 +163,7 @@ Public Module Program
         Try
             original = Process.GetProcessById(options.ProcessId)
             If original.StartTime.ToUniversalTime().Ticks <> options.ProcessStartedTicks Then Return True
-            Dim remaining As TimeSpan = ExitTimeout - watch.Elapsed
+            Dim remaining As TimeSpan = exitTimeout - watch.Elapsed
             If remaining < TimeSpan.Zero OrElse Not original.WaitForExit(CInt(remaining.TotalMilliseconds)) Then
                 log.Write("元のプロセスが 60 秒で終わらなかった")
                 Return False
