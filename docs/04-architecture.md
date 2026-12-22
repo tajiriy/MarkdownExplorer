@@ -547,7 +547,7 @@ Markdown・テキストのプレビュー、ビューワ、本文索引（§6）
 | 機能 | 実装 |
 |---|---|
 | アイコン | `SHGetFileInfo`。拡張子単位でキャッシュする。`.exe`・`.lnk`・`.ico` などは個別に非同期で取得する |
-| 開く | `ShellExecuteEx`（既定の動詞） |
+| 開く | `ShellExecuteEx`（既定の動詞。ファイル・フォルダは `SHParseDisplayName` の PIDL と `SEE_MASK_INVOKEIDLIST` で渡す。パスの文字列で渡すと、拡張子のないファイルの隣の同名の `.cmd`・`.exe` が走るため。URL だけ文字列。M4-318） |
 | 右クリックメニュー | `IShellFolder.GetUIObjectOf` → `IContextMenu` → `QueryContextMenu` → `TrackPopupMenuEx` → `InvokeCommand`。サブメニューの描画のため `IContextMenu2/3` へウィンドウメッセージを転送する。M4-70 から、右クリックではアプリのメニュー（`Platform.PopupMenu`。Win32 のポップアップメニュー。サブメニューも作れる）をすぐ出し、`IContextMenu` は「その他のオプションを確認」と、`WM_CONTEXTMENU` を受けたときに Shift が押されていたときだけ作る（Shift のときは `CMF_EXTENDEDVERBS` も付ける。02 §5.5。07 §1 の 313） |
 | コピー・移動・削除 | `IFileOperation`（複数ファイルを 1 つの進捗ダイアログで処理。ごみ箱・競合確認は OS 標準）。`Platform.ShellFileOperation.RunAsync`（M3-12）: 呼ぶたびにバックグラウンドの STA スレッド（`StaWorker`）で、`SetOwnerWindow` に呼び出し元のウィンドウを渡し、積んだ操作（コピー・移動・削除・名前の変更・新しいフォルダ・新しいファイル〔`NewItem` に通常のファイルの属性を渡し、空のファイルを作る。M4-71〕）を 1 回の `PerformOperations` で行う。`IFileOperationProgressSink` をつないで項目ごとの結果の HRESULT を受け取り、結果は、終えた・取り消した（`COPYENGINE_E_USER_CANCELLED`・`E_ABORT`・`ERROR_CANCELLED`、または項目の失敗がなく `GetAnyOperationsAborted` が True）・失敗した（項目の結果の取り消しでない失敗〔エラーの画面を出さないとき、全体の結果は成功になることがある〕か、全体の失敗の HRESULT と理由）に分けて返し、ログに残す（取り消しは情報、失敗は警告）。積む途中で項目を作れなければ（見つからないなど）、その例外で終わる |
 | クリップボード | `CF_HDROP` + `Preferred DropEffect`（コピー／切り取りの区別）。標準エクスプローラと相互に使える（入れる形は本体の `Platform.FileClipboard`。貼り付けの段取り〔同じフォルダへのコピーは OS が名前を変え、同じフォルダへの移動は何もしない、自分の中への貼り付けは知らせて止める〕は Core の `PastePlan`。M3-14・M3-15） |
