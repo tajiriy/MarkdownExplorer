@@ -273,8 +273,14 @@ Partial Public Class ExplorerForm
         Return IsOnFixedDrive(folder) OrElse AppServices.Reachability.IsFresh(folder)
     End Function
 
-    ''' <summary>確かめた .lnk の、リンク先の場所（リンク先のフォルダ。固定ドライブ・ファイルシステムでないものは空）。UI スレッドだけで触る。</summary>
-    Private ReadOnly _shortcutPlaces As New Dictionary(Of String, String)(StringComparer.OrdinalIgnoreCase)
+    ''' <summary>
+    ''' 確かめた .lnk の、リンク先の場所（リンク先のフォルダ。固定ドライブ・ファイルシステムでないものは空）と、確かめた時刻。UI スレッドだけで触る。
+    ''' .lnk が書き換えられたかは UI スレッドでは見られないので、直近 30 秒（<see cref="IsReachableNow"/> の「直近」と同じ）の記録だけを使い、古ければ裏で読み直す。
+    ''' </summary>
+    Private ReadOnly _shortcutPlaces As New Dictionary(Of String, Tuple(Of DateTime, String))(StringComparer.OrdinalIgnoreCase)
+
+    ''' <summary>.lnk のリンク先の場所の記録を使う時間。</summary>
+    Private Shared ReadOnly ShortcutPlaceAge As TimeSpan = TimeSpan.FromSeconds(30)
 
     ''' <summary>
     ''' paths のうち .lnk のリンク先の場所すべてに、今、UI スレッドから触れても止まらないとみなせるか（<see cref="IsReachableNow"/> と同じ決まりを、記録された
@@ -284,12 +290,12 @@ Partial Public Class ExplorerForm
         Dim reachable As Boolean = True
         For Each path As String In paths
             If Not path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) Then Continue For
-            Dim place As String = Nothing
-            If Not _shortcutPlaces.TryGetValue(path, place) Then
+            Dim known As Tuple(Of DateTime, String) = Nothing
+            If Not _shortcutPlaces.TryGetValue(path, known) OrElse DateTime.UtcNow - known.Item1 > ShortcutPlaceAge Then
                 CheckShortcutTargetLater(path)
                 reachable = False
-            ElseIf place.Length > 0 AndAlso Not IsReachableNow(place) Then
-                CheckReachabilityLater(place)
+            ElseIf known.Item2.Length > 0 AndAlso Not IsReachableNow(known.Item2) Then
+                CheckReachabilityLater(known.Item2)
                 reachable = False
             End If
         Next
@@ -312,7 +318,7 @@ Partial Public Class ExplorerForm
             End Try
             If IsDisposed Then Return
             If _shortcutPlaces.Count >= 256 Then _shortcutPlaces.Clear()
-            _shortcutPlaces(linkPath) = place
+            _shortcutPlaces(linkPath) = Tuple.Create(DateTime.UtcNow, place)
             If place.Length > 0 Then
                 CheckReachabilityLater(place)
             ElseIf MessageLabel.Text.StartsWith("場所を確かめています", StringComparison.Ordinal) Then

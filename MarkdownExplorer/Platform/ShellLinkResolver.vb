@@ -99,7 +99,7 @@ Namespace Platform
         ''' <summary>
         ''' linkPath を解決する前の確かめ（S-09・S-10。M4-321）。<c>.lnk</c> 自身の「インターネットから来た」印と、記録されたリンク先・アイコンの場所を、
         ''' 解決せずに読む（リンク先の確かめも、アイコンを取ることもしない）。UI スレッドの外（STA）で呼ぶ。印を読めない・.lnk を読み込めないときも、
-        ''' 安全な側（<see cref="ShortcutInspection.IsMarked"/> が True、リンク先なし）にして返す。クラウドのみの .lnk には呼ばない（読むとダウンロードされる。04 §9）。
+        ''' 安全な側（<see cref="ShortcutInspection.IsMarked"/> が True、リンク先なし）にして返す。クラウドのみの .lnk は、読むとダウンロードされるので（04 §9）、一覧のアイコンでは呼ばない（個別に取る対象から外れている）。利用者が開く操作をしたときだけは呼ぶ（解決もするので、同じ）。
         ''' </summary>
         Friend Shared Function Inspect(linkPath As String) As ShortcutInspection
             Dim marked As Boolean
