@@ -1220,6 +1220,30 @@ Public Class IndexServiceTests
         End Using
     End Sub
 
+    ''' <summary>
+    ''' スキャンの途中でルートが外れて、列挙できないフォルダが出たら、完了として記録せず未接続にする。つながっていれば、そのまま完了にする（B-IX-03）。
+    ''' </summary>
+    <TestMethod>
+    Public Sub DoesNotCompleteScanWhenRootDisconnectsMidway()
+        Using fixture As New Fixture()
+            Dim down As Integer = 0
+            ' docs が列挙できず（切断）、そのあとルートの属性も読めない
+            fixture.Tree.FailAt("C:\data\docs", 0, New IOException("切断"))
+            fixture.Tree.OnEnumerate = Sub(path) If String.Equals(path, "C:\data\docs", StringComparison.OrdinalIgnoreCase) Then Volatile.Write(down, 1)
+            fixture.Tree.OnGetAttributes = Sub(path) If Volatile.Read(down) = 1 AndAlso String.Equals(path, "C:\data", StringComparison.OrdinalIgnoreCase) Then Throw New IOException("切断")
+            Dim service As IndexService = fixture.StartOnly()
+            Assert.IsTrue(Fixture.Eventually(Function() service.Connections IsNot Nothing AndAlso service.Connections.StateOf(fixture.Data) <> RootConnectionState.Connected), "未接続にならない: " & fixture.LogText())
+            Assert.IsTrue(fixture.LogText().Contains("スキャンの途中でルートが外れたので、完了にしない"), fixture.LogText())
+        End Using
+        ' つながっているなら、飛ばしたフォルダがあっても完了にする
+        Using fixture As New Fixture()
+            fixture.Tree.FailAt("C:\data\docs", 0, New IOException("読めない"))
+            Dim service As IndexService = fixture.Restart()
+            Assert.AreEqual(RootConnectionState.Connected, service.Connections.StateOf(fixture.Data))
+            Assert.IsFalse(fixture.LogText().Contains("完了にしない"))
+        End Using
+    End Sub
+
     ''' <summary>索引が使えなくなったら、新しい索引に差し替えて、つながっている全ルートをスキャンし直す（04 §4.1。B-IX-02）。</summary>
     <TestMethod>
     Public Sub RebuildsIndexWhenItBecomesCorrupted()

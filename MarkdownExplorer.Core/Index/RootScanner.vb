@@ -12,7 +12,8 @@ Namespace Index
     Public NotInheritable Class RootScanResult
 
         Friend Sub New(rootAvailable As Boolean, rootError As Exception, entryCount As Integer, updatedCount As Integer, removedCount As Integer,
-                       folderCount As Integer, skippedFolders As Integer, batchError As Exception, duration As TimeSpan, Optional timedOut As Boolean = False)
+                       folderCount As Integer, skippedFolders As Integer, batchError As Exception, duration As TimeSpan, Optional timedOut As Boolean = False,
+                       Optional unreachableFolders As Integer = 0)
             Me.RootAvailable = rootAvailable
             Me.RootError = rootError
             Me.EntryCount = entryCount
@@ -23,6 +24,7 @@ Namespace Index
             Me.BatchError = batchError
             Me.Duration = duration
             Me.TimedOut = timedOut
+            Me.UnreachableFolders = unreachableFolders
         End Sub
 
         ''' <summary>
@@ -48,6 +50,9 @@ Namespace Index
 
         ''' <summary>列挙できずに飛ばしたフォルダの数（アクセス拒否・途中で消えた・切断など。記録してある。再スキャンでは、その配下を消さない）。</summary>
         Public ReadOnly Property SkippedFolders As Integer
+
+        ''' <summary>飛ばしたフォルダのうち、アクセス拒否ではないもの（切断・時間切れ・途中で消えたなど）の数。多いときは、スキャンの途中でルートが外れた疑いがある（B-IX-03）。</summary>
+        Public ReadOnly Property UnreachableFolders As Integer
 
         ''' <summary>
         ''' 索引に入れるまとまりが失敗したときの、最初の例外（なければ Nothing）。失敗したら索引は不完全なので、呼び出し側はこのルートを
@@ -177,6 +182,17 @@ Namespace Index
             FolderRescan
         End Enum
 
+        ''' <summary>ルートの直下が空で返ったとき、前の項目がこの数以上あれば、消さずに失敗として返す（B-IX-16）。</summary>
+        Friend Const EmptyRootGuardEntries As Integer = 20
+
+        Private Shared Function CountLive(index As NameIndex, rootId As UShort) As Integer
+            Dim count As Integer = 0
+            For i As Integer = 0 To index.Count - 1
+                If index.GetRootId(i) = rootId AndAlso Not index.IsDeleted(i) Then count += 1
+            Next
+            Return count
+        End Function
+
         Private Function Run(store As IndexStore, root As IndexRoot, rootFolder As String, rootId As UShort, mode As ScanMode, startFolder As String, startPolicy As ChildPolicy,
                              cancellationToken As CancellationToken, progress As Action(Of Integer, Integer)) As RootScanResult
             If store Is Nothing Then Throw New ArgumentNullException(NameOf(store))
@@ -213,9 +229,10 @@ Namespace Index
             Try
                 ' 始めのフォルダ（ルートのフォルダ）を先に列挙する（できなければ、索引は変えない）
                 Dim rootChildren As List(Of PendingEntry)
+                Dim rootListed As Integer
                 Dim folders As New Stack(Of PendingFolder)()
                 Try
-                    rootChildren = ListFolder(root, startFolder, startPolicy, folders, cancellationToken)
+                    rootChildren = ListFolder(root, startFolder, startPolicy, folders, cancellationToken, rootListed)
                 Catch ex As EnumerationTimeoutException
                     _log.Write(LogLevel.Warning, "列挙が応答しないので、未接続としてスキャンしなかった: " & startFolder, ex)
                     Return New RootScanResult(False, ex, 0, 0, 0, 0, 0, Nothing, DateTime.UtcNow - started, timedOut:=True)
@@ -223,6 +240,17 @@ Namespace Index
                     _log.Write(LogLevel.Warning, "列挙できないので、スキャンしなかった: " & startFolder, ex)
                     Return New RootScanResult(False, ex, 0, 0, 0, 0, 0, Nothing, DateTime.UtcNow - started)
                 End Try
+
+                ' ルートの直下が 0 件で返ったのに、前はたくさんあった（マウント先が外れて空のフォルダに見えるなど）。消さずに、失敗として返す（B-IX-16）。
+                ' 除外ルールで絞った結果ではなく、列挙できた数が 0 のときだけ
+                If mode = ScanMode.Rescan AndAlso rootListed = 0 Then
+                    Dim existing As Integer = store.Read(Function(index) CountLive(index, rootId))
+                    If existing >= EmptyRootGuardEntries Then
+                        _log.Write(LogLevel.Warning, String.Format(Globalization.CultureInfo.InvariantCulture, "ルートの直下が空で返った（前は {0} 件）ので、項目を消さずに残した（確かめてください）: {1}", existing, startFolder))
+                        Return New RootScanResult(True, Nothing, 0, 0, 0, 1, 0,
+                                                  New InvalidOperationException("ルートのフォルダが空で返りました。項目は消さずに残しています（フォルダとつなぎ先を確かめて、すべて再構築してください）。"), DateTime.UtcNow - started)
+                    End If
+                End If
 
                 Dim state As New ScanState()
                 Dim session As RescanSession = If(rescan, New RescanSession(), Nothing)
@@ -236,6 +264,7 @@ Namespace Index
                 Dim listed As Integer = rootChildren.Count
                 If progress IsNot Nothing Then progress(folderCount, listed)
                 Dim skipped As Integer = 0
+                Dim unreachable As Integer = 0
                 Dim last As Task = Nothing
                 Dim timedOut As Boolean = False
                 Try
@@ -257,8 +286,9 @@ Namespace Index
                         ' この時刻より後にほかの経路で変えられた項目は、この列挙の結果で巻き戻さない
                         Dim since As Long = journal.Clock
                         Dim children As List(Of PendingEntry)
+                        Dim folderListed As Integer
                         Try
-                            children = ListFolder(root, folder.Path, folder.Children, folders, cancellationToken)
+                            children = ListFolder(root, folder.Path, folder.Children, folders, cancellationToken, folderListed)
                         Catch ex As EnumerationTimeoutException
                             ' 止まった。ルートを未接続として、ここでやめる（最後の削除もしない）
                             _log.Write(LogLevel.Warning, "列挙が応答しないので、ルートを未接続としてスキャンをやめた: " & folder.Path, ex)
@@ -268,6 +298,7 @@ Namespace Index
                             ' 想定内（アクセス拒否・切断など）。数が多くなりやすいので、スタックトレースを付けずに 1 行で記録する（04 §12）
                             _log.Write(LogLevel.Info, "フォルダを列挙できないので飛ばした: " & folder.Path & "（" & ErrorReport.Brief(ex) & "）")
                             skipped += 1
+                            If Not TypeOf ex Is UnauthorizedAccessException Then unreachable += 1
                             If session IsNot Nothing Then
                                 ' その配下は消さない（切断・アクセス拒否で索引を壊さない）
                                 Dim failedPath As String = folder.Path
@@ -312,7 +343,7 @@ Namespace Index
                 End Try
                 Dim updated As Integer = If(session Is Nothing, 0, Volatile.Read(session.Updated))
                 Dim removed As Integer = If(session Is Nothing, 0, Volatile.Read(session.Removed))
-                Return New RootScanResult(True, Nothing, Volatile.Read(state.Added), updated, removed, folderCount, skipped, state.Failure, DateTime.UtcNow - started, timedOut)
+                Return New RootScanResult(True, Nothing, Volatile.Read(state.Added), updated, removed, folderCount, skipped, state.Failure, DateTime.UtcNow - started, timedOut, unreachable)
             Finally
                 journal.EndSession()
             End Try
@@ -321,11 +352,14 @@ Namespace Index
         ''' <summary>
         ''' フォルダ path の直下を列挙し、索引に入れる項目を返す。中を列挙するフォルダは folders に積む。
         ''' policy は、このフォルダの子の扱い（親の判定の <see cref="RuleDecision.Children"/>）。
+        ''' listedCount は、除外ルールで絞る前の、列挙できた項目の数。
         ''' </summary>
-        Private Function ListFolder(root As IndexRoot, path As String, policy As ChildPolicy, folders As Stack(Of PendingFolder), cancellationToken As CancellationToken) As List(Of PendingEntry)
+        Private Function ListFolder(root As IndexRoot, path As String, policy As ChildPolicy, folders As Stack(Of PendingFolder), cancellationToken As CancellationToken, ByRef listedCount As Integer) As List(Of PendingEntry)
             Dim children As New List(Of PendingEntry)()
+            listedCount = 0
             Dim found As New List(Of PendingFolder)()
             For Each entry As FileEntry In _enumerator.Enumerate(path, cancellationToken)
+                listedCount += 1
                 Dim childPath As String = Combine(path, entry.Name)
                 ' 内側のルートは、そのルートのスキャンが受け持つ
                 If entry.IsDirectory AndAlso _layout IsNot Nothing AndAlso _layout.IsOtherRoot(root, childPath) Then Continue For

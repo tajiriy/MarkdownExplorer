@@ -40,6 +40,53 @@ Public Class RootRescanTests
         End Using
     End Function
 
+    ''' <summary>アクセス拒否ではないフォルダの失敗（切断など）は <see cref="RootScanResult.UnreachableFolders"/> に数える。アクセス拒否は数えない（B-IX-03）。</summary>
+    <TestMethod>
+    Public Sub CountsUnreachableFoldersSeparatelyFromDenied()
+        Dim tree As FakeDirectoryEnumerator = CreateTree()
+        Dim root As IndexRoot = IndexRoot.Create(RootFolder, RootKind.Folder)
+        Using store As New IndexStore(New NameIndex(New TextNormalizer(True)))
+            Dim scanner As New RootScanner(tree, CreateRules())
+            tree.FailAt("C:\data\docs", 0, New UnauthorizedAccessException("拒否"))
+            Dim denied As RootScanResult = scanner.Scan(store, root, RootFolder, 3US, CancellationToken.None)
+            Assert.AreEqual(1, denied.SkippedFolders)
+            Assert.AreEqual(0, denied.UnreachableFolders)
+            tree.FailAt("C:\data\docs", 0, New IOException("切断"))
+            Dim lost As RootScanResult = scanner.Rescan(store, root, RootFolder, 3US, CancellationToken.None)
+            Assert.AreEqual(1, lost.SkippedFolders)
+            Assert.AreEqual(1, lost.UnreachableFolders)
+        End Using
+    End Sub
+
+    ''' <summary>ルートの直下が 0 件で返ったのに、前はたくさんあったなら、再スキャンは何も消さずに失敗として返す。少なければ、そのまま消す（B-IX-16）。</summary>
+    <TestMethod>
+    Public Sub KeepsEntriesWhenRootComesBackEmpty()
+        Dim tree As New FakeDirectoryEnumerator()
+        For i As Integer = 0 To RootScanner.EmptyRootGuardEntries + 4
+            tree.AddFile("C:\data\f" & i.ToString(Globalization.CultureInfo.InvariantCulture) & ".md", 1)
+        Next
+        Dim root As IndexRoot = IndexRoot.Create(RootFolder, RootKind.Folder)
+        Using store As New IndexStore(New NameIndex(New TextNormalizer(True)))
+            Dim scanner As New RootScanner(tree, CreateRules())
+            scanner.Scan(store, root, RootFolder, 3US, CancellationToken.None)
+            Dim before As String() = Paths(store)
+            Dim emptied As FakeDirectoryEnumerator = New FakeDirectoryEnumerator().AddFolder(RootFolder)
+            Dim result As RootScanResult = New RootScanner(emptied, CreateRules()).Rescan(store, root, RootFolder, 3US, CancellationToken.None)
+            Assert.IsNotNull(result.BatchError, "失敗として返す")
+            Assert.AreEqual(0, result.RemovedCount)
+            CollectionAssert.AreEqual(before, Paths(store), "消さない")
+        End Using
+        ' 前の項目が少ないなら、本当に空にしたのかもしれないので消す
+        Dim small As FakeDirectoryEnumerator = New FakeDirectoryEnumerator().AddFile("C:\data\a.md", 1).AddFile("C:\data\b.md", 1)
+        Using store As New IndexStore(New NameIndex(New TextNormalizer(True)))
+            Dim scanner As New RootScanner(small, CreateRules())
+            scanner.Scan(store, root, RootFolder, 3US, CancellationToken.None)
+            Dim result As RootScanResult = New RootScanner(New FakeDirectoryEnumerator().AddFolder(RootFolder), CreateRules()).Rescan(store, root, RootFolder, 3US, CancellationToken.None)
+            Assert.IsNull(result.BatchError)
+            Assert.AreEqual(2, result.RemovedCount)
+        End Using
+    End Sub
+
     ''' <summary>
     ''' 再スキャンは、足された・消えた・変わった項目を当て、初めからスキャンしたときと同じ木にする（04 §4.3、M1-45）。
     ''' 変わらない項目の番号はそのまま（書き換えだけ）。大文字小文字だけの変更・ファイルとフォルダの入れ替わりも当てる。

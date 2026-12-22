@@ -1324,6 +1324,16 @@ Namespace Index
                 _monitor.MarkUnavailable(root, RootConnectionState.Disconnected, scan.RootError)
                 Return
             End If
+            ' 途中でルートが外れて、列挙できないフォルダが出ただけかもしれない（アクセス拒否以外で飛ばしたものがあるとき）。つながっていなければ、
+            ' 一部しか入っていない索引を完了扱いにせず（最終スキャン日時と設定のハッシュは書かない）、未接続にする（B-IX-03）
+            If scan.UnreachableFolders > 0 Then
+                Dim connection As RootConnectionResult = _checker.Check(key, _cancel.Token)
+                If connection.State <> RootConnectionState.Connected Then
+                    _log.Write(LogLevel.Warning, String.Format(Globalization.CultureInfo.InvariantCulture, "スキャンの途中でルートが外れたので、完了にしない: {0}（飛ばしたフォルダ {1} 個）", key, scan.UnreachableFolders))
+                    _monitor.MarkUnavailable(root, connection.State, connection.Failure)
+                    Return
+                End If
+            End If
             _scheduler.MarkScanned(root)
             _monitor.MarkConnected(root)
             Dim rootId As UShort = outcome.Job.RootId
