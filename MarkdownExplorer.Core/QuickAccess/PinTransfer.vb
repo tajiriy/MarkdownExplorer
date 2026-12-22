@@ -34,10 +34,14 @@ Namespace QuickAccess
     ''' <summary>足すピンのパスをそろえた結果（<see cref="PinTransfer.Prepare"/>）。</summary>
     Public NotInheritable Class PreparedPinImport
 
-        Public Sub New(export As PinExport, invalidCount As Integer)
+        Public Sub New(export As PinExport, invalidCount As Integer, Optional limitProblem As String = Nothing)
             Me.Export = export
             Me.InvalidCount = invalidCount
+            Me.LimitProblem = limitProblem
         End Sub
+
+        ''' <summary>件数・長さの上限（<see cref="PinTransfer.MaxPins"/> など）を超えていて取り込めないときの、そのわけ。なければ Nothing（そのとき Export は元のまま）。</summary>
+        Public ReadOnly Property LimitProblem As String
 
         ''' <summary>パスをそろえたピン・グループ（使えないパスのピンは除いてある）。</summary>
         Public ReadOnly Property Export As PinExport
@@ -53,6 +57,13 @@ Namespace QuickAccess
 
         Private Sub New()
         End Sub
+
+        ''' <summary>取り込めるピンの数（手で書いたファイルや壊れたファイルで、サイドバーと確かめを重くしないため。S-04）。</summary>
+        Public Const MaxPins As Integer = 2000
+        ''' <summary>取り込めるグループの数。</summary>
+        Public Const MaxGroups As Integer = 200
+        ''' <summary>グループ名と別名の長さ（文字数）の上限。</summary>
+        Public Const MaxNameLength As Integer = 200
 
         ''' <summary>
         ''' 取り込むファイルの JSON を読む。JSON として読めない・壊れているものは <see cref="PinImportProblem.Unreadable"/>、<c>groups</c>（大文字小文字は
@@ -103,6 +114,8 @@ Namespace QuickAccess
                     Dim resolved As String = If(resolvePath Is Nothing, value, resolvePath(value))
                     Return If(String.IsNullOrEmpty(resolved), value, resolved)
                 End Function
+            Dim limitProblem As String = CheckLimits(export)
+            If limitProblem IsNot Nothing Then Return New PreparedPinImport(export, 0, limitProblem)
             Dim invalid As Integer = 0
             Dim groups As New List(Of PinExportGroup)()
             For Each group As PinExportGroup In If(export.Groups, New List(Of PinExportGroup)())
@@ -135,6 +148,23 @@ Namespace QuickAccess
                 groups.Add(New PinExportGroup With {.Name = group.Name, .Collapsed = group.Collapsed, .Pins = pins})
             Next
             Return New PreparedPinImport(New PinExport With {.Version = export.Version, .ExportedAt = export.ExportedAt, .Groups = groups}, invalid)
+        End Function
+
+        ''' <summary>件数・長さの上限を超えていれば、そのわけ（超えていなければ Nothing）。</summary>
+        Private Shared Function CheckLimits(export As PinExport) As String
+            Dim groups As List(Of PinExportGroup) = If(export.Groups, New List(Of PinExportGroup)())
+            If groups.Count > MaxGroups Then Return "グループが多すぎます（" & MaxGroups.ToString(Globalization.CultureInfo.InvariantCulture) & " 個まで）。"
+            Dim pinCount As Integer = 0
+            For Each group As PinExportGroup In groups
+                If group Is Nothing Then Continue For
+                If If(group.Name, "").Length > MaxNameLength Then Return "グループの名前が長すぎます（" & MaxNameLength.ToString(Globalization.CultureInfo.InvariantCulture) & " 文字まで）。"
+                For Each item As PinExportItem In If(group.Pins, New List(Of PinExportItem)())
+                    pinCount += 1
+                    If pinCount > MaxPins Then Return "ピンが多すぎます（" & MaxPins.ToString(Globalization.CultureInfo.InvariantCulture) & " 件まで）。"
+                    If item IsNot Nothing AndAlso If(item.Alias, "").Length > MaxNameLength Then Return "別名が長すぎます（" & MaxNameLength.ToString(Globalization.CultureInfo.InvariantCulture) & " 文字まで）。"
+                Next
+            Next
+            Return Nothing
         End Function
 
     End Class

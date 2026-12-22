@@ -107,21 +107,25 @@ Public Class SetupForm
             Next
             ' 種類を UI スレッドの外で確かめる（ネットワークドライブの問い合わせは止まることがある。5 秒まで）
             AddFolderButton.Enabled = False
-            Dim kind As RootKind?
+            Dim result As RootCandidateResult
             Try
-                Dim check As Task(Of RootKind?) = Task.Run(Function() RootKinds.Classify(path))
-                kind = If(Await Task.WhenAny(check, Task.Delay(TimeSpan.FromSeconds(5))) Is check, check.Result,
-                          If(RootPath.IsUnc(path), RootKind.Network, CType(Nothing, RootKind?)))
+                ' 検査は Core の 1 か所（02 §2.2）。選んだフォルダはあるので、あるかは問い合わせない
+                Dim check As Task(Of RootCandidateResult) = Task.Run(Function() RootCandidateCheck.Check(path, RootCandidateSource.Typed, AddressOf RootKinds.Classify, Function(p) True))
+                result = If(Await Task.WhenAny(check, Task.Delay(TimeSpan.FromSeconds(5))) Is check, check.Result, RootCandidateCheck.OnTimeout(path, RootCandidateSource.Typed))
             Finally
                 If Not IsDisposed Then AddFolderButton.Enabled = True
             End Try
             If IsDisposed OrElse _finished Then Return
-            If Not kind.HasValue Then
+            If result.Problem = RootCandidateProblem.TimedOut Then
+                MessageBox.Show(Me, "応答がありません（5 秒待ちました）。つながる状態になってから、もう一度追加してください: " & path, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning)
+                Return
+            End If
+            If Not result.Kind.HasValue Then
                 MessageBox.Show(Me, "リムーバブルドライブ・光学ドライブ・種類の分からないドライブは、索引の対象外です（閲覧はできます）: " & path, Text,
                                 MessageBoxButtons.OK, MessageBoxIcon.Warning)
                 Return
             End If
-            AddItem(path, kind.Value, True, "追加したフォルダ")
+            AddItem(path, result.Kind.Value, True, "追加したフォルダ")
             Dim added As ListViewItem = CandidateList.Items(CandidateList.Items.Count - 1)
             added.Selected = True
             added.EnsureVisible()

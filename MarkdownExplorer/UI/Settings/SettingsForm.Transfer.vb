@@ -99,8 +99,11 @@ Partial Class SettingsForm
                 Dim duplicates As New List(Of IndexRoot)()
                 Dim rejectedRoots As New List(Of IndexRoot)()
                 Dim rejected As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
-                For Each root As IndexRoot In SettingsTransfer.RootsToCheck(AppServices.Settings.Indexing, imported.Indexing, duplicates)
-                    Dim problem As String = Await IndexSettingsPage.CheckImportedRootAsync(root.Path)
+                Dim toCheck As List(Of IndexRoot) = SettingsTransfer.RootsToCheck(AppServices.Settings.Indexing, imported.Indexing, duplicates)
+                Dim problems As List(Of String) = Await IndexSettingsPage.CheckImportedRootsAsync(toCheck.Select(Function(item) item.Path).ToList())
+                For index As Integer = 0 To toCheck.Count - 1
+                    Dim root As IndexRoot = toCheck(index)
+                    Dim problem As String = problems(index)
                     If problem Is Nothing Then Continue For
                     rejectedRoots.Add(root)
                     skipped.Add(root.Path & "（" & problem & "）")
