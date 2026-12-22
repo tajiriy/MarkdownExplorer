@@ -80,4 +80,19 @@ Public Class TerminalCommandTests
         Assert.AreEqual(0, TerminalCommand.DefaultCandidates(Function(path) False, Function(name) Nothing).Count)
     End Sub
 
+    ''' <summary>{path} を引数に入れるテンプレートは、実行ファイルが .exe（シェルの powershell.exe など）でも、シェルが解釈する文字を含むパスを渡さない（S-23）。</summary>
+    <TestMethod>
+    Public Sub RejectsShellMetaCharactersWhenPathIsInArguments()
+        Dim problem As TerminalProblem
+        Dim ps As String = "C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
+        Dim template As String = "-NoExit -Command ""Set-Location '{path}'"""
+        For Each folder As String In {"C:\x'; calc; '", "C:\a`b", "C:\a$b", "C:\a(b)", "C:\a;b"}
+            Assert.IsNull(TerminalCommand.Prepare(ps, template, folder, problem), folder)
+            Assert.AreEqual(TerminalProblem.UnsafePath, problem, folder)
+        Next
+        Assert.IsNotNull(TerminalCommand.Prepare(ps, template, "C:\work\docs", problem), "ふつうのパスは渡す")
+        Assert.IsNotNull(TerminalCommand.Prepare(ps, "-NoExit", "C:\x'; calc; '", problem), "{path} を使わないテンプレートは、作業フォルダで渡すので開ける")
+        Assert.AreEqual(TerminalProblem.None, problem)
+    End Sub
+
 End Class

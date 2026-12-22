@@ -6,11 +6,18 @@ Namespace FileSystem
     ''' <summary>外部エディタで開くための起動のしかた（実行ファイルと引数）。</summary>
     Public NotInheritable Class EditorLaunch
 
-        Public Sub New(fileName As String, arguments As String, Optional isFallback As Boolean = False)
+        Public Sub New(fileName As String, arguments As String, Optional isFallback As Boolean = False, Optional workingDirectory As String = Nothing)
             Me.FileName = fileName
             Me.Arguments = arguments
             Me.IsFallback = isFallback
+            Me.WorkingDirectory = workingDirectory
         End Sub
+
+        ''' <summary>
+        ''' 起こすときの作業フォルダ（実行ファイルのあるフォルダ。Nothing なら指定しない）。指定しないと、このアプリの今のフォルダ（文書のフォルダだったこともある）
+        ''' が、名前だけで読まれる DLL の探し先になる（S-07）。
+        ''' </summary>
+        Public ReadOnly Property WorkingDirectory As String
 
         Public ReadOnly Property FileName As String
         Public ReadOnly Property Arguments As String
@@ -51,7 +58,25 @@ Namespace FileSystem
             Dim fileName As String = CleanFileName(editorPath)
             If fileName.Length = 0 Then Throw New ArgumentException("エディタの実行ファイルが空です。", NameOf(editorPath))
             If NeedsSafePath(fileName) AndAlso path.IndexOfAny(UnsafeCharacters) >= 0 Then Return Nothing
-            Return New EditorLaunch(fileName, ExpandArguments(template, path, line))
+            Return New EditorLaunch(fileName, ExpandArguments(template, path, line), workingDirectory:=ExecutableDirectory(fileName))
+        End Function
+
+        ''' <summary>作業フォルダの長さの上限（MAX_PATH から、末尾の区切りと終端の分を引いたもの。長いパスは作業フォルダにできない）。</summary>
+        Private Const MaxWorkingDirectoryLength As Integer = 258
+
+        ''' <summary>
+        ''' 実行ファイル（絶対パス）のあるフォルダ。絶対パスでない・長すぎる・使えない文字を含むときは Nothing（作業フォルダを指定しない）。
+        ''' </summary>
+        Public Shared Function ExecutableDirectory(executablePath As String) As String
+            If NormalizeExecutablePath(executablePath) Is Nothing OrElse String.IsNullOrEmpty(CleanFileName(executablePath)) Then Return Nothing
+            Try
+                Dim directory As String = Path.GetDirectoryName(CleanFileName(executablePath))
+                If String.IsNullOrEmpty(directory) OrElse directory.Length >= MaxWorkingDirectoryLength Then Return Nothing
+                Return directory
+            Catch ex As Exception When TypeOf ex Is ArgumentException OrElse TypeOf ex Is IO.IOException OrElse TypeOf ex Is NotSupportedException
+                ' 使えない文字・長すぎるパス（PathTooLongException）は、作業フォルダを指定しない
+                Return Nothing
+            End Try
         End Function
 
         ''' <summary>
@@ -77,6 +102,18 @@ Namespace FileSystem
         Public Shared Function HasUnsafeCharacters(text As String) As Boolean
             Return text IsNot Nothing AndAlso text.IndexOfAny(UnsafeCharacters) >= 0
         End Function
+
+        ''' <summary>
+        ''' text に、シェル（<c>cmd.exe</c>・<c>powershell.exe</c>）が解釈する文字があるか（<see cref="HasUnsafeCharacters"/> の文字と、<c>'</c>・<c>;</c>・<c>`</c>・<c>$</c>・
+        ''' <c>(</c>・<c>)</c>）。実行ファイルがシェルのとき、引数のテンプレートの <c>{path}</c> に入れるパスに当てる（拡張子が <c>.exe</c> でも、シェルは引数を
+        ''' コマンドとして解釈する。S-23）。
+        ''' </summary>
+        Public Shared Function HasShellMetaCharacters(text As String) As Boolean
+            Return text IsNot Nothing AndAlso (text.IndexOfAny(UnsafeCharacters) >= 0 OrElse text.IndexOfAny(ShellOnlyCharacters) >= 0)
+        End Function
+
+        ''' <summary>cmd.exe に加えて、PowerShell などが解釈する文字。</summary>
+        Private Shared ReadOnly ShellOnlyCharacters As Char() = {"'"c, ";"c, "`"c, "$"c, "("c, ")"c}
 
         ''' <summary>
         ''' 設定の画面に入力した実行ファイル（外部エディタ・ターミナル。M3-40）をそろえる。前後の空白と引用符を外す。空なら空の文字列（既定を使う）。

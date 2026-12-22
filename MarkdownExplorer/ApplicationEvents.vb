@@ -76,6 +76,9 @@ Namespace My
             ' 起動の引数（02 §9。M2-56）。相対パスは、この起動の今のフォルダで解く
             Dim launch As LaunchRequest = LaunchArguments.Parse(e.CommandLine, Environment.CurrentDirectory, AppServices.Settings.General.MarkdownExtensions)
             AppServices.StartupLaunch = launch
+            ' 今のフォルダを、引数の解釈が済んだ今、exe のフォルダへ替える。関連付けで起動すると、今のフォルダは文書のフォルダで、使用中になって名前の変更・
+            ' 削除・取り外しが失敗し、名前だけで読まれる DLL の探し先にもなる（S-07。2 つ目の起動の相対パスは元から開かない）
+            LeaveStartupDirectory()
             ' Markdown からビューワだけを開くなら、ビューワを最速で出す。WebView2 の環境をフォームより先に作り始め、名前索引の読み込みは、クイックオープンか
             ' エクスプローラウィンドウを開くまで遅らせる（04 §10、M2-57）
             Dim viewerOnly As Boolean = launch.Kind = LaunchTargetKind.Markdown
@@ -90,6 +93,15 @@ Namespace My
 #If DEBUG Then
             StartDebugFault()
 #End If
+        End Sub
+
+        ''' <summary>プロセスの今のフォルダを exe のフォルダへ替える（替えられなくても起動は続ける）。</summary>
+        Private Shared Sub LeaveStartupDirectory()
+            Try
+                Environment.CurrentDirectory = AppDomain.CurrentDomain.BaseDirectory
+            Catch ex As Exception When TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException OrElse TypeOf ex Is ArgumentException OrElse TypeOf ex Is Security.SecurityException
+                AppServices.Log.Write(LogLevel.Warning, "今のフォルダを exe のフォルダへ替えられなかった", ex)
+            End Try
         End Sub
 
         ''' <summary>

@@ -68,6 +68,11 @@ Namespace FileSystem
                 problem = TerminalProblem.UnsafePath
                 Return Nothing
             End If
+            ' {path} を引数に入れるなら、実行ファイルが何でも（powershell.exe・cmd.exe は .exe でも引数を解釈する）、危ない文字のあるパスは渡さない（S-23）
+            If Not String.IsNullOrEmpty(template) AndAlso template.Contains("{path}") AndAlso ExternalEditor.HasShellMetaCharacters(normal) Then
+                problem = TerminalProblem.UnsafePath
+                Return Nothing
+            End If
             Return New TerminalLaunch(exe, ExpandArguments(template, normal), normal)
         End Function
 

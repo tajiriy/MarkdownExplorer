@@ -1000,6 +1000,12 @@ Partial Public Class ExplorerForm
             Dim configured As Boolean = TerminalCommand.CleanFileName(settings.TerminalPath).Length > 0
             Dim candidates As List(Of TerminalLaunch)
             If configured Then
+                ' 名前だけの実行ファイルは起こさない（このアプリの今のフォルダなどにある同じ名前の exe が動きうる。02 §5.4。S-07）
+                If ExternalEditor.NormalizeExecutablePath(settings.TerminalPath) Is Nothing Then
+                    AppServices.Log.Write(LogLevel.Info, "ターミナルの実行ファイルが絶対パスでないので起こさなかった: " & settings.TerminalPath)
+                    MessageLabel.Text = "ターミナルの実行ファイルは、フォルダから始まるパス（C:\... など）で指定してください"
+                    Return
+                End If
                 candidates = New List(Of TerminalLaunch) From {New TerminalLaunch(settings.TerminalPath, settings.TerminalArguments)}
             Else
                 candidates = Await Task.Run(Function() TerminalCommand.DefaultCandidates(AddressOf IO.File.Exists, AddressOf Environment.GetEnvironmentVariable,
