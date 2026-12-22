@@ -854,6 +854,8 @@ Namespace Index
             _applier = New ChangeApplier(store, _options.EntryReader, _log)
             _batcher = New ChangeBatcher(_queue, layout, rules, AddressOf IndexedFolder, AddressOf HandleChanges, _options.ChangeInterval, _log)
             _watchers = New RootWatchers(_options.WatcherFactory, _queue, _batcher, _checker, _log, _options.OverflowQuietPeriod)
+            Dim createdWatchers As RootWatchers = _watchers
+            _scheduler.WatchFailedProbe = Function(root) createdWatchers.WatchFailed(root)
             Dim monitor As New RootConnectionMonitor(_checker, _watchers, _scheduler, AddressOf OnReconnected, _options.ReconnectInterval, _log)
             AddHandler monitor.StateChanged, Sub(sender, e)
                                                  RaiseStatusChanged()
@@ -1265,6 +1267,17 @@ Namespace Index
             If jobs.Count = 0 Then
                 cancel.Dispose()
                 Return
+            End If
+            ' 監視を作れず、監視なしで続けているルートは、再スキャンの前に、作り直しを 1 回だけ試す（成功したら監視ありに戻る。警告はくり返さない。B-IX-04）
+            Dim currentWatchers As RootWatchers = _watchers
+            If currentWatchers IsNot Nothing Then
+                For Each job As ScanJob In jobs
+                    Try
+                        If job.Root.Watch AndAlso currentWatchers.WatchFailed(job.Root) Then currentWatchers.Start(job.Root, cancel.Token, quietRetry:=True)
+                    Catch ex As Exception When Not TypeOf ex Is OperationCanceledException AndAlso Not TypeOf ex Is ObjectDisposedException
+                        _log.Write(LogLevel.Debug, "変更監視の作り直しを試せなかった: " & job.RootFolder, ex)
+                    End Try
+                Next
             End If
             Try
                 Dim coordinator As New ScanCoordinator(NewScanner(), Store, _options.VolumeOf, _options.ParallelismOf, _log)

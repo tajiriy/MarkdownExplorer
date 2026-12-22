@@ -108,6 +108,23 @@ Public Class RootWatchersTests
     ''' 監視のエラー（バッファあふれ）で、そのルートの再スキャンを予約する。続けて届いても予約は 1 つ（技術検証 T7）。監視は続いているので作り直さない。
     ''' </summary>
     <TestMethod>
+    Public Sub TakesRescanOfRootThatCannotBeWatchedAnymore()
+        Using fixture As New Fixture()
+            fixture.Watchers.Start(fixture.Data, CancellationToken.None)
+            fixture.Current(fixture.Data).RaiseFailure(New IOException("止まった"))
+            fixture.Factory.FailFor("C:\data") = New IOException("作れない")
+            Dim outcome As WatchErrorOutcome = fixture.Watchers.HandleErrors(fixture.Errors(), CancellationToken.None)
+            Assert.AreEqual(0, outcome.Stopped.Count, "つながっているので、未接続にしない")
+            Assert.IsTrue(fixture.Watchers.WatchFailed(fixture.Data))
+            Assert.AreSame(fixture.Data, fixture.Watchers.TakeRescanRequests().Single(), "監視なしのルートの予約も取り出す（B-IX-04）")
+            ' 作り直せたら、監視ありに戻る
+            fixture.Factory.FailFor.Remove("C:\data")
+            Assert.AreEqual(WatchStartResult.Started, fixture.Watchers.Start(fixture.Data, CancellationToken.None, quietRetry:=True))
+            Assert.IsFalse(fixture.Watchers.WatchFailed(fixture.Data))
+        End Using
+    End Sub
+
+    <TestMethod>
     Public Sub RequestsOneRescanPerRoot()
         Using fixture As New Fixture()
             fixture.Watchers.Start(fixture.Data, CancellationToken.None)

@@ -33,6 +33,28 @@ Public Class RescanSchedulerTests
         Assert.IsNull(scheduler.LastScan(manualNew))
     End Sub
 
+    ''' <summary>監視を ON にしたのに作れなかったルートは、方針が手動・起動時でも、この起動で 1 回と、その後は 24 時間ごとに取り直す。監視 OFF のルートは方針のまま（B-IX-04）。</summary>
+    <TestMethod>
+    Public Sub RescansRootsWhoseWatchFailedRegardlessOfPolicy()
+        Dim now As New DateTime(2026, 12, 3, 12, 0, 0, DateTimeKind.Utc)
+        Dim scheduler As New RescanScheduler(Function() now)
+        Dim failed As IndexRoot = Root("C:\a", RescanPolicy.Manual)
+        failed.Watch = True
+        Dim unwatchedOff As IndexRoot = Root("C:\b", RescanPolicy.Manual)
+        unwatchedOff.Watch = False
+        scheduler.WatchFailedProbe = Function(item) True
+        scheduler.Restore(failed, now.AddDays(-30))
+        scheduler.Restore(unwatchedOff, now.AddDays(-30))
+        Assert.IsTrue(scheduler.IsDue(failed), "この起動でまだ取り直していない")
+        Assert.IsFalse(scheduler.IsDue(unwatchedOff), "監視 OFF は方針のまま")
+        scheduler.MarkScanned(failed)
+        Assert.IsFalse(scheduler.IsDue(failed))
+        now = now.AddHours(23)
+        Assert.IsFalse(scheduler.IsDue(failed))
+        now = now.AddHours(2)
+        Assert.IsTrue(scheduler.IsDue(failed), "24 時間たったら取り直す")
+    End Sub
+
     ''' <summary>
     ''' スキャンを終えたら期限が延びる（「起動時」は、この起動ではもう来ない）。時刻が進めば「N 時間ごと」の期限が来る。接続に戻ったときも同じ判定。
     ''' 設定を変えて IndexRoot が作り直されても、パスで同じルートとして扱う。
