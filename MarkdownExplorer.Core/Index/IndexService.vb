@@ -151,7 +151,7 @@ Namespace Index
         ' 保存は 1 本ずつ（定期の保存と終了時の保存が、同じ一時ファイルを書かないように）。前に保存した索引の版（-1 はまだ）
         Private ReadOnly _saveGate As New Object()
         Private _savedVersion As Long = -1
-        ' スナップショットに書くルートの情報（最終スキャン日時・設定のハッシュ・件数）を更新した回数と、保存した時点の回数
+        ' スナップショットに書くルートの情報の台帳（_snapshotRoots）を変えた回数（最終スキャン日時・設定のハッシュ・件数の更新、ルートの追加・外し）と、保存した時点の回数
         Private _rootsRevision As Long
         Private _savedRootsRevision As Long
         ' 更新を止めている間に読み込んだスナップショットのルートの情報と状態（止めた状態を外すときに使う。M1-100）
@@ -653,6 +653,7 @@ Namespace Index
                     Dim before As SnapshotRoot = Nothing
                     If _snapshotRoots.TryGetValue(key, before) Then
                         _snapshotRoots(key) = New SnapshotRoot(rootId, key, String.Empty, before.LastScanUtc, before.ScanDuration, before.EntryCount)
+                        Interlocked.Increment(_rootsRevision)
                     End If
                 Next
             End SyncLock
@@ -713,6 +714,7 @@ Namespace Index
                     _failedAt.Remove(key)
                     _cancelledByApply.Remove(key)
                     _snapshotRoots(key) = New SnapshotRoot(rootId, key, String.Empty, DateTime.MinValue, TimeSpan.Zero, 0)
+                    Interlocked.Increment(_rootsRevision)
                 Next
             End SyncLock
             Interlocked.Exchange(_savedVersion, -1)
@@ -852,6 +854,7 @@ Namespace Index
                         Dim previous As SnapshotRoot = state.Previous
                         _snapshotRoots(key) = New SnapshotRoot(state.RootId, key, String.Empty, If(previous Is Nothing, DateTime.MinValue, previous.LastScanUtc),
                                                                If(previous Is Nothing, TimeSpan.Zero, previous.ScanDuration), If(previous Is Nothing, 0, previous.EntryCount))
+                        Interlocked.Increment(_rootsRevision)
                     End If
                 Next
                 _roots = states.Select(Function(state) state.Root).ToList()
@@ -994,6 +997,7 @@ Namespace Index
                         Dim before As SnapshotRoot = state.Previous
                         _snapshotRoots(key) = New SnapshotRoot(state.RootId, key, String.Empty, If(before Is Nothing, DateTime.MinValue, before.LastScanUtc),
                                                                If(before Is Nothing, TimeSpan.Zero, before.ScanDuration), If(before Is Nothing, 0, before.EntryCount))
+                        Interlocked.Increment(_rootsRevision)
                         ' 設定が変わった・足したルートの飛ばした数は、次にスキャンするまで出さない（統計。M3-43）
                         _skippedFolders.Remove(key)
                     End If
@@ -1003,6 +1007,7 @@ Namespace Index
                     _rootIds.Remove(key)
                     _hashes.Remove(key)
                     _snapshotRoots.Remove(key)
+                    Interlocked.Increment(_rootsRevision)
                     _failedAt.Remove(key)
                     _deferred.Remove(key)
                     _skippedFolders.Remove(key)
