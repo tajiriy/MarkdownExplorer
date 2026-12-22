@@ -675,21 +675,36 @@ Partial Public Class ExplorerForm
     Private Sub OpenWhenReadyIfFinal(pane As ExplorerPane)
         If Not _openWhenReady OrElse Not ResultsAreFinal(pane) Then Return
         _openWhenReady = False
+        ' 結果を待って開く道では、利用者は何が選ばれたかを見ていない。実行できる種類は開かずに選んだままにし、もう一度 Enter で開く（S-08。M4-320）
+        If Not _openLocationWhenReady Then
+            Dim waited As SearchResultRow = SelectedResultRowOf(pane)
+            If waited IsNot Nothing AndAlso waited.Kind = SearchRowKind.Item AndAlso Not waited.IsFolder AndAlso RiskyFileTypes.IsExecutableType(waited.Name) Then
+                ShowSearchMessage("実行ファイルなので、もう一度 Enter で開きます: " & waited.Name)
+                Return
+            End If
+        End If
         OpenSelectedResult(pane, _openLocationWhenReady)
     End Sub
+
+    ''' <summary>検索結果・候補で選んでいる行（フォーカスのある項目。なければ選んだうちの最初）。なければ Nothing。</summary>
+    Private Shared Function SelectedResultRowOf(pane As ExplorerPane) As SearchResultRow
+        If Not pane.IsShowingResults OrElse pane.List.SelectedIndices.Count = 0 Then Return Nothing
+        Dim focusedItem As ListViewItem = pane.List.FocusedItem
+        Dim index As Integer = If(focusedItem IsNot Nothing AndAlso focusedItem.Selected, focusedItem.Index, pane.List.SelectedIndices(0))
+        If index < 0 OrElse index >= pane.ResultRows.Count Then Return Nothing
+        Return pane.ResultRows(index)
+    End Function
 
     ''' <summary>
     ''' 検索結果・候補で選んでいる項目（フォーカスのある項目。なければ選んだうちの最初）を開く。location なら「場所を開く」（M1-89）。見出しの行は開かない。
     ''' </summary>
     Private Sub OpenSelectedResult(pane As ExplorerPane, Optional location As Boolean = False)
-        If Not pane.IsShowingResults OrElse pane.List.SelectedIndices.Count = 0 Then Return
-        Dim focusedItem As ListViewItem = pane.List.FocusedItem
-        Dim index As Integer = If(focusedItem IsNot Nothing AndAlso focusedItem.Selected, focusedItem.Index, pane.List.SelectedIndices(0))
-        If index < 0 OrElse index >= pane.ResultRows.Count Then Return
+        Dim row As SearchResultRow = SelectedResultRowOf(pane)
+        If row Is Nothing Then Return
         If location Then
-            OpenResultLocation(pane, pane.ResultRows(index))
+            OpenResultLocation(pane, row)
         Else
-            OpenResult(pane, pane.ResultRows(index))
+            OpenResult(pane, row)
         End If
     End Sub
 
