@@ -30,6 +30,20 @@
             Return VirtualHosts.AppOrigin & If(allowExternalImages, ExternalImagesName, StrictName) & If(compact, CompactQuery, "")
         End Function
 
+        ''' <summary>
+        ''' uri が、<see cref="UriFor"/> が返す 4 つのテンプレートの URI のどれかと完全に一致するか（大文字小文字は区別しない）。ページの遷移を許すかの判定に使う。
+        ''' アプリの資産の別の URL（図のリンクが指す <c>template-external.html</c>・<c>spec.md</c> など）は、本文の入れ物ではないので許さない（M4-284。S-05）。
+        ''' </summary>
+        Public Shared Function IsTemplateUri(uri As String) As Boolean
+            If String.IsNullOrEmpty(uri) Then Return False
+            For Each external As Boolean In {False, True}
+                For Each compact As Boolean In {False, True}
+                    If String.Equals(uri, UriFor(external, compact), StringComparison.OrdinalIgnoreCase) Then Return True
+                Next
+            Next
+            Return False
+        End Function
+
     End Class
 
 End Namespace

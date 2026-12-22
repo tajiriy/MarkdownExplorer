@@ -65,6 +65,35 @@ Public Class PageTemplatesTests
         Next
     End Sub
 
+    ''' <summary>遷移を許すテンプレートの URI は 4 通りだけ（アプリの資産の別の URL は、図のリンクが指しても許さない。M4-284。S-05）。</summary>
+    <TestMethod>
+    Public Sub RecognizesOnlyTheFourTemplateUris()
+        For Each external As Boolean In {False, True}
+            For Each compact As Boolean In {False, True}
+                Assert.IsTrue(PageTemplates.IsTemplateUri(PageTemplates.UriFor(external, compact)))
+            Next
+        Next
+        For Each uri As String In {Nothing, "", "https://app.mdexplorer.example/", "https://app.mdexplorer.example/spec.md", "https://app.mdexplorer.example/app.js",
+                                   "https://app.mdexplorer.example/template.html#x", "https://app.mdexplorer.example/template.html?compact&x", "https://app.mdexplorer.example/template2.html",
+                                   "https://app.mdexplorer.example/css/../template-external.html/", "https://file.mdexplorer.example/template.html", "about:blank"}
+            Assert.IsFalse(PageTemplates.IsTemplateUri(uri), If(uri, "(Nothing)"))
+        Next
+    End Sub
+
+    ''' <summary>app.js のリンクの横取りは、図（SVG）の a も、xlink:href も読む（a[href] だけでは当たらず、ページが遷移する。M4-284。S-05）。</summary>
+    <TestMethod>
+    Public Sub PageInterceptsSvgLinks()
+        Dim folder As String = AssetsFolder()
+        If folder Is Nothing Then Assert.Fail("リポジトリの MarkdownExplorer\Assets\web が見つからない")
+        Dim script As String = File.ReadAllText(Path.Combine(folder, "app.js"))
+        Dim start As Integer = script.IndexOf("function onLinkClick(", StringComparison.Ordinal)
+        Assert.IsTrue(start > 0)
+        Dim body As String = script.Substring(start, script.IndexOf("addEventListener('click', onLinkClick", start, StringComparison.Ordinal) - start)
+        StringAssert.Contains(body, "closest('a')")
+        StringAssert.Contains(body, "http://www.w3.org/1999/xlink")
+        Assert.IsFalse(body.Contains("closest('a[href]')"))
+    End Sub
+
     Private Shared Function PolicyOf(html As String) As String
         Dim match As Match = Regex.Match(html, "<meta http-equiv=""Content-Security-Policy"" content=""([^""]*)"">")
         Assert.IsTrue(match.Success, "CSP の meta がない")

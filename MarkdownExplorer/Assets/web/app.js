@@ -117,7 +117,7 @@
 
   // 図（Mermaid。M2-23）。約 5.8MB あるので、図のある本文を出すときに初めて読み込む（script 要素を足す。アプリの資産なので CSP の script-src で
   // 許している）。描くのは class="mermaid" の pre・div で、文字は textContent で読む（生の HTML で書いた要素もサニタイズを通るので）。
-  // securityLevel: 'strict'（図の中の HTML のタグ・クリックの動作・リンクのスクリプトを使わせない）のまま描き、結果の SVG（Mermaid が DOMPurify で
+  // securityLevel: 'strict'（図の中の HTML のタグ・リンクのスクリプトを使わせない。図のリンク自体は残るので、クリックはページが横取りして本文のリンクの規則に回す）のまま描き、結果の SVG（Mermaid が DOMPurify で
   // 整えたもの）を入れる。書き間違いの図は、元の文字のまま出す。配色は prefers-color-scheme に合わせる
   const MermaidScript = 'lib/mermaid/mermaid.min.js';
   const darkScheme = window.matchMedia('(prefers-color-scheme: dark)');
@@ -2551,12 +2551,16 @@
     if (event.type === 'auxclick' && event.button !== 1) return;
     const target = event.target;
     if (!target || typeof target.closest !== 'function') return;
-    const anchor = target.closest('a[href]');
+    // 図（SVG）のリンクも横取りする（SVG の a は xlink:href のこともあり、a[href] では当たらない。ページが遷移すると本文が失われる。M4-284）。
+    // 値は生のまま送り、ホストが文書を基準に解いて、本文のリンクと同じ規則にかける
+    const anchor = target.closest('a');
     if (!anchor || !content.contains(anchor)) return;
+    let href = anchor.getAttribute('href');
+    if (href === null) href = anchor.getAttributeNS('http://www.w3.org/1999/xlink', 'href');
+    if (href === null) return;
     event.preventDefault();
     // 編集モードでは、リンクは開かない（リンクの中の文字にカーソルを置けるように。閲覧モードに戻すと開ける。02 §7.7）
     if (editToken) return;
-    const href = anchor.getAttribute('href') || '';
     if (href.charAt(0) === '#') {
       scrollToFragment(href.substring(1));
       return;

@@ -112,10 +112,13 @@ Friend NotInheritable Class WebViewGuard
     ''' </summary>
     Friend Property ViewNavigationAllowed As Func(Of String, Boolean)
 
-    ''' <summary>遷移してよい URI か（アプリの資産と about:blank）。</summary>
+    ''' <summary>
+    ''' 遷移してよい URI か（本文の入れ物のテンプレートの URL と about:blank だけ。アプリの資産の別の URL へは遷移させない。
+    ''' 図のリンクで本文が出なくなる・外部画像の入れ物に替わるのを防ぐ。M4-284）。
+    ''' </summary>
     Friend Shared Function IsAllowedNavigation(uri As String) As Boolean
         If String.IsNullOrEmpty(uri) Then Return False
-        Return uri.StartsWith(VirtualHosts.AppOrigin, StringComparison.OrdinalIgnoreCase) OrElse String.Equals(uri, "about:blank", StringComparison.OrdinalIgnoreCase)
+        Return PageTemplates.IsTemplateUri(uri) OrElse String.Equals(uri, "about:blank", StringComparison.OrdinalIgnoreCase)
     End Function
 
     Private Sub OnNavigationStarting(sender As Object, e As CoreWebView2NavigationStartingEventArgs)
