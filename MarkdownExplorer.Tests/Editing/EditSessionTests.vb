@@ -349,4 +349,69 @@ Public Class EditSessionTests
         Assert.AreEqual(3, session.SavedLineOf(1))
     End Sub
 
+    ''' <summary>
+    ''' 段落を削除した後、打って消して打ち直しても、前の操作（削除）の組とまとめない（1 回の元に戻すで戻るのは、打った分だけ。B-ED-01。M4-290）。
+    ''' </summary>
+    <TestMethod>
+    Public Sub TypingAfterBlockDeleteDoesNotMergeIntoDeletion()
+        Dim source As String = "P1" & vbCrLf & vbCrLf & "P2"
+        Dim session As EditSession = Start(source)
+        Assert.IsTrue(session.DeleteBlock(Token, 0))
+        session.SetMap(EditRendering.Check(session.Text, Token))
+        Assert.AreEqual("P2", session.Text)
+        Type(session, 0, "P2x", group:=1)
+        Type(session, 0, "P2", group:=1)
+        Type(session, 0, "P2y", group:=1)
+        Assert.AreEqual("P2y", session.Text)
+        Assert.AreEqual(HistoryOutcome.Applied, session.Undo())
+        Assert.AreEqual("P2", session.Text)
+        Assert.IsTrue(session.IsDirty)
+        Assert.AreEqual(HistoryOutcome.Applied, session.Undo())
+        Assert.AreEqual(source, session.Text)
+        Assert.IsFalse(session.IsDirty)
+    End Sub
+
+    ''' <summary>でたらめな操作（打つ・消す・ブロックの削除・足す・元に戻す・やり直す）の列を、すべて元に戻すと元のソースになり、未保存の印も消える。</summary>
+    <TestMethod>
+    Public Sub UndoingEverythingRestoresOriginal()
+        Dim source As String = "P1" & vbLf & vbLf & "P2" & vbLf & vbLf & "P3" & vbLf & vbLf & "- a" & vbLf & "- b"
+        Dim random As New Random(12345)
+        For round As Integer = 1 To 200
+            Dim session As EditSession = Start(source)
+            Dim group As Integer = 1
+            For op As Integer = 1 To 30
+                If session.Map Is Nothing Then session.SetMap(EditRendering.Check(session.Text, Token))
+                Dim map As EditMap = session.Map
+                Select Case random.Next(7)
+                    Case 0, 1, 2
+                        If map.Runs.Count > 0 Then
+                            Dim run As Integer = random.Next(map.Runs.Count)
+                            Dim current As String = map.Runs(run).Text
+                            Dim typed As String
+                            If current.Length > 0 AndAlso random.Next(2) = 0 Then
+                                typed = current.Substring(0, current.Length - 1)
+                            Else
+                                typed = current & Chr(97 + random.Next(26))
+                            End If
+                            Type(session, run, typed, group:=group)
+                        End If
+                    Case 3
+                        If map.Blocks.Count > 1 Then session.DeleteBlock(Token, random.Next(map.Blocks.Count))
+                    Case 4
+                        group += 1
+                        session.EndMerge()
+                    Case 5
+                        session.Undo()
+                    Case Else
+                        session.Redo()
+                End Select
+            Next
+            While session.CanUndo
+                Assert.AreEqual(HistoryOutcome.Applied, session.Undo())
+            End While
+            Assert.AreEqual(source, session.Text, "round " & round)
+            Assert.IsFalse(session.IsDirty, "round " & round)
+        Next
+    End Sub
+
 End Class
