@@ -79,7 +79,8 @@ Namespace FileSystem
                 End If
             Catch ex As Exception When TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException
                 If replacing Then
-                    Recover(temporary, target, backup, logger)
+                    ' 新しい中身が元の名前に入ったときは、書き込みは成り立っているので、失敗として伝えない
+                    If Recover(temporary, target, backup, logger, ex) Then Return
                 Else
                     DeleteQuietly(temporary, logger)
                 End If
@@ -87,28 +88,48 @@ Namespace FileSystem
             End Try
         End Sub
 
-        ''' <summary>置き換えに失敗した後の片付け（<see cref="WriteBytes(String, Byte(), ILog, Action(Of String, String, String))"/>）。</summary>
-        Private Shared Sub Recover(temporary As String, target As String, backup As String, log As ILog)
+        ''' <summary>
+        ''' 置き換えに失敗した後の片付け（<see cref="WriteBytes(String, Byte(), ILog, Action(Of String, String, String))"/>）。置き換える先が残っていれば一時ファイルを
+        ''' 消し、False（呼び出し側が元の例外を投げ直す。文書は元のまま）。なくなっていれば、一時ファイル（新しい中身）を元の名前へ移して True（書き込みは
+        ''' 成り立っている。退避先の元の中身は消す）。一時ファイルがなければ、退避先（元の中身）を戻して False。戻せなかったとき（移す操作が失敗した・どれも
+        ''' ない）は、新しい中身と元の中身の残っている場所を文に入れた <see cref="IO.IOException"/>（元の例外を内側に持つ）を投げる。
+        ''' </summary>
+        Private Shared Function Recover(temporary As String, target As String, backup As String, log As ILog, original As Exception) As Boolean
             If IO.File.Exists(target) Then
                 DeleteQuietly(temporary, log)
                 If IO.File.Exists(backup) Then log.Write(LogLevel.Warning, "置き換えに失敗した書き出しの退避先が残った: " & backup)
-                Return
+                Return False
             End If
+            Dim shownTarget As String = Shown(target)
+            Dim shownTemporary As String = Shown(temporary)
+            Dim shownBackup As String = Shown(backup)
             Try
                 If IO.File.Exists(temporary) Then
                     IO.File.Move(temporary, target)
-                    log.Write(LogLevel.Warning, "置き換えに失敗し、置き換える先がないので、書き出した中身を元の名前に移した: " & target)
+                    log.Write(LogLevel.Warning, "置き換えに失敗し、置き換える先がないので、書き出した中身を元の名前に移した: " & shownTarget, original)
                     DeleteQuietly(backup, log)
+                    Return True
                 ElseIf IO.File.Exists(backup) Then
                     IO.File.Move(backup, target)
-                    log.Write(LogLevel.Warning, "置き換えに失敗したので、元のファイルを戻した: " & target)
-                Else
-                    log.Write(LogLevel.Error, "置き換えに失敗し、戻せなかった（置き換える先も一時ファイルも退避先もない）: " & target)
+                    log.Write(LogLevel.Warning, "置き換えに失敗したので、元のファイルを戻した: " & shownTarget)
+                    Return False
                 End If
-            Catch ex As Exception When TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException
-                log.Write(LogLevel.Error, "置き換えに失敗したファイルを戻せなかった（一時ファイル・退避先は残す）: " & target, ex)
+            Catch ex As Exception
+                ' 想定外も含めて、元の例外を失わずに、残っている場所を知らせる
+                log.Write(LogLevel.Error, "置き換えに失敗したファイルを戻せなかった（一時ファイル・退避先は残す）: " & shownTarget, ex)
+                Throw New IO.IOException("文書が元の名前にありません。新しい中身は " & shownTemporary & "、元の中身は " & shownBackup & " に残っています。（" & original.Message & "）", original)
             End Try
-        End Sub
+            log.Write(LogLevel.Error, "置き換えに失敗し、戻せなかった（置き換える先も一時ファイルも退避先もない）: " & shownTarget)
+            Throw New IO.IOException("文書が元の名前になく、戻せませんでした（" & shownTarget & "）。（" & original.Message & "）", original)
+        End Function
+
+        ''' <summary>利用者に見せるパス（長いパスの印を除く）。</summary>
+        Private Shared Function Shown(path As String) As String
+            If path.StartsWith("\\?\UNC\", StringComparison.Ordinal) Then Return "\\" & path.Substring(8)
+            If path.StartsWith("\\?\", StringComparison.Ordinal) Then Return path.Substring(4)
+            Return path
+        End Function
+
 
         ''' <summary>ファイルを消す。消せなければ記録する（元の例外〔書けなかったわけ〕は呼び出し側へ投げ直す）。</summary>
         Private Shared Sub DeleteQuietly(file As String, log As ILog)

@@ -95,23 +95,65 @@ Public Class TransferFileTests
     End Sub
 
     ''' <summary>
-    ''' 置き換えが失敗して置き換える先がなくなったとき（1176・1177）は、書き出した新しい中身を元の名前へ移す（元も新しい中身も失わない）。一時ファイル・
-    ''' 退避先は残さない。B-ED-03。M4-291。
+    ''' 置き換えが失敗して置き換える先がなくなったとき（1177 の形: 元は退避先へ動いた）は、書き出した新しい中身を元の名前へ移す。書き込みは成り立っているので
+    ''' 失敗として伝えず、一時ファイル・退避先は残さない。B-ED-03。M4-291。
     ''' </summary>
     <TestMethod>
     Public Sub MovesTemporaryToNameWhenReplaceLeavesNoTarget()
         Dim path As String = IO.Path.Combine(_folder, "doc.md")
         IO.File.WriteAllText(path, "古い")
         Dim bytes As Byte() = New UTF8Encoding(False).GetBytes("新しい")
-        ' 失敗は呼び出し側へ知らせる（保存は失敗として扱い、利用者がもう一度保存できる）
-        Assert.ThrowsExactly(Of IO.IOException)(Sub() TransferFile.WriteBytes(path, bytes, Nothing,
+        TransferFile.WriteBytes(path, bytes, Nothing,
             Sub(temporary As String, target As String, backup As String)
                 ' File.Replace が、元を退避先へ動かした後、一時ファイルを動かせずに失敗した形
                 IO.File.Move(target, backup)
-                Throw New IO.IOException("1176", &H80070498)
-            End Sub))
+                Throw New IO.IOException("1177", &H80070499)
+            End Sub)
         Assert.AreEqual("新しい", IO.File.ReadAllText(path))
         CollectionAssert.AreEqual({"doc.md"}, IO.Directory.GetFiles(_folder).Select(Function(file) IO.Path.GetFileName(file)).ToArray())
+    End Sub
+
+    ''' <summary>1176 の形（元の名前に元のファイルが残り、退避先はない）: 元のまま、一時ファイルを残さず、失敗を伝える。</summary>
+    <TestMethod>
+    Public Sub KeepsOriginalWhenReplaceFails1176()
+        Dim path As String = IO.Path.Combine(_folder, "doc.md")
+        IO.File.WriteAllText(path, "古い")
+        Dim failure As IO.IOException = Assert.ThrowsExactly(Of IO.IOException)(Sub() TransferFile.WriteBytes(path, New Byte() {65}, Nothing,
+            Sub(temporary As String, target As String, backup As String)
+                Throw New IO.IOException("1176", &H80070498)
+            End Sub))
+        Assert.AreEqual("1176", failure.Message)
+        Assert.AreEqual("古い", IO.File.ReadAllText(path))
+        Assert.AreEqual(1, IO.Directory.GetFiles(_folder).Length)
+    End Sub
+
+    ''' <summary>戻す操作そのものが失敗したら、残っている新しい中身と元の中身の場所を文に入れ、元の例外を内側に持たせる（一時ファイル・退避先は残す）。</summary>
+    <TestMethod>
+    Public Sub ReportsWhereFilesRemainWhenRecoveryFails()
+        Dim path As String = IO.Path.Combine(_folder, "doc.md")
+        IO.File.WriteAllText(path, "古い")
+        Dim original As New IO.IOException("1177", &H80070499)
+        Dim failure As IO.IOException = Assert.ThrowsExactly(Of IO.IOException)(Sub() TransferFile.WriteBytes(path, New Byte() {65}, Nothing,
+            Sub(temporary As String, target As String, backup As String)
+                IO.File.Move(target, backup)
+                ' 元の名前に同名のフォルダがあって、一時ファイルを移せない
+                IO.Directory.CreateDirectory(target)
+                Throw original
+            End Sub))
+        Assert.AreSame(original, failure.InnerException)
+        StringAssert.Contains(failure.Message, "新しい中身は")
+        StringAssert.Contains(failure.Message, ".tmp")
+        StringAssert.Contains(failure.Message, ".bak")
+        Assert.AreEqual(1, IO.Directory.GetFiles(_folder, "*.tmp").Length, "新しい中身を残す")
+        Assert.AreEqual(1, IO.Directory.GetFiles(_folder, "*.bak").Length, "元の中身を残す")
+    End Sub
+
+    ''' <summary>書けなかったとき（フォルダがない）は、例外を伝え、一時ファイルを残さない。</summary>
+    <TestMethod>
+    Public Sub LeavesNothingWhenWriteFails()
+        Dim path As String = IO.Path.Combine(_folder, "none", "doc.md")
+        Assert.ThrowsExactly(Of IO.DirectoryNotFoundException)(Sub() TransferFile.WriteBytes(path, New Byte() {65}))
+        Assert.AreEqual(0, IO.Directory.GetFileSystemEntries(_folder).Length)
     End Sub
 
     ''' <summary>置き換えが失敗して置き換える先がなく、一時ファイルもないときは、退避先の元のファイルを戻す。</summary>
