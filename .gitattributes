@@ -39,3 +39,7 @@
 *.snk         binary
 *.pfx         binary
 *.woff2       binary
+
+# 同梱の第三者の JS・CSS は公式のバイトのまま配る（改行を変換しない。ハッシュの台帳は MarkdownExplorer.Tests/TestData/web-lib-hashes.txt）
+MarkdownExplorer/Assets/web/lib/** -text
+MarkdownExplorer/Assets/web/css/github-markdown.css -text
