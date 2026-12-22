@@ -10,6 +10,8 @@ Namespace Index
     Public Enum WatchStartResult
         ''' <summary>監視を始めた（すでに監視していた場合も含む）。</summary>
         Started
+        ''' <summary>つながっているが、監視を作れなかった（248 文字以上のパス・変更の通知に対応しない共有など）。監視なしで続ける（再スキャンで取り直す。B-IX-04）。</summary>
+        StartedWithoutWatching
         ''' <summary>つながっていない（02 §2.7。索引は保持し、再スキャンと変更監視は止める。5 分ごとの確認は M1-56）。</summary>
         Disconnected
         ''' <summary>ドライブはあるが、ルートのフォルダがない（未接続と同じに扱い、設定画面で知らせる）。</summary>
@@ -95,6 +97,15 @@ Namespace Index
                 watcher = _factory.Watch(key, _queue)
             Catch ex As Exception When TypeOf ex Is IOException OrElse TypeOf ex Is UnauthorizedAccessException
                 ' 確かめた後に切れた・開けない（FileSystemWatcher は理由を区別しない）
+                ' 監視を作れないだけで、つながっているなら、未接続にせず監視なしで続ける（索引と再スキャンは使える。B-IX-04）。確かめ直して、切れていたら未接続
+                Dim again As RootConnectionResult = _checker.Check(key, cancellationToken)
+                Select Case again.State
+                    Case RootConnectionState.Connected
+                        _log.Write(LogLevel.Warning, "変更監視を始められないので、監視なしで続ける: " & key, ex)
+                        Return WatchStartResult.StartedWithoutWatching
+                    Case RootConnectionState.Missing
+                        Return WatchStartResult.Missing
+                End Select
                 _log.Write(LogLevel.Warning, "変更監視を始められないので、未接続として扱う: " & key, ex)
                 Return WatchStartResult.Disconnected
             End Try
@@ -209,7 +220,7 @@ Namespace Index
                 End Try
                 If started = WatchStartResult.Started Then
                     outcome.Restarted.Add(change.Root)
-                Else
+                ElseIf started <> WatchStartResult.StartedWithoutWatching Then
                     outcome.Stopped.Add(change.Root)
                 End If
             Next

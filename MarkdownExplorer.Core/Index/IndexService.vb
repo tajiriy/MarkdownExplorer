@@ -1094,7 +1094,7 @@ Namespace Index
                         Dim state As RootConnectionState
                         If target.Watch Then
                             Select Case _watchers.Start(target, token)
-                                Case WatchStartResult.Started
+                                Case WatchStartResult.Started, WatchStartResult.StartedWithoutWatching
                                     state = RootConnectionState.Connected
                                 Case WatchStartResult.Missing
                                     state = RootConnectionState.Missing
@@ -1315,6 +1315,13 @@ Namespace Index
             Dim scan As RootScanResult = outcome.Result
             If outcome.Failure IsNot Nothing OrElse scan Is Nothing OrElse scan.BatchError IsNot Nothing Then
                 ' 失敗は記録済み。期限は来たままなので、しばらく回し直さない
+                SyncLock _gate
+                    _failedAt(key) = _clock.Invoke()
+                End SyncLock
+                Return
+            End If
+            ' ルートの列挙がアクセス拒否なのは、つながっているけれど読めないということ。未接続にせず、失敗として間隔を置いて取り直す（B-IX-04）
+            If Not scan.TimedOut AndAlso Not scan.RootAvailable AndAlso TypeOf scan.RootError Is UnauthorizedAccessException Then
                 SyncLock _gate
                     _failedAt(key) = _clock.Invoke()
                 End SyncLock

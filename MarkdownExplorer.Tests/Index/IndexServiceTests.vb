@@ -1244,6 +1244,25 @@ Public Class IndexServiceTests
         End Using
     End Sub
 
+    ''' <summary>
+    ''' つながっているルートを、未接続にしない（B-IX-04）: 監視を作れないだけなら監視なしで続け、ルートの列挙がアクセス拒否なら、失敗として扱う。
+    ''' </summary>
+    <TestMethod>
+    Public Sub KeepsConnectedRootsConnected()
+        Using fixture As New Fixture()
+            fixture.Factory.FailFor("C:\data") = New IO.IOException("開けない")
+            Dim service As IndexService = fixture.Restart()
+            Assert.AreEqual(RootConnectionState.Connected, service.Connections.StateOf(fixture.Data), "監視を作れないだけ")
+            Assert.IsNull(fixture.Factory.Find("C:\data"))
+            Assert.IsTrue(fixture.Has("C:\data\a.md"), "監視なしでもスキャンする")
+        End Using
+        Using fixture As New Fixture()
+            fixture.Tree.FailAt("\\nas\share", 0, New UnauthorizedAccessException("拒否"))
+            Dim service As IndexService = fixture.Restart()
+            Assert.AreEqual(RootConnectionState.Connected, service.Connections.StateOf(fixture.Nas), "列挙がアクセス拒否")
+        End Using
+    End Sub
+
     ''' <summary>索引が使えなくなったら、新しい索引に差し替えて、つながっている全ルートをスキャンし直す（04 §4.1。B-IX-02）。</summary>
     <TestMethod>
     Public Sub RebuildsIndexWhenItBecomesCorrupted()

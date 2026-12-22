@@ -193,7 +193,7 @@ Public Class RootConnectionMonitorTests
         End Using
     End Sub
 
-    ''' <summary>フォルダがないと分かったら状態を変える。確かめた直後に監視を始められなければ、未接続のまま。</summary>
+    ''' <summary>フォルダがないと分かったら状態を変える。確かめた直後に監視だけ始められなければ、監視なしで接続に戻す。</summary>
     <TestMethod>
     Public Sub KeepsRootsThatCannotResume()
         Using fixture As New Fixture()
@@ -206,8 +206,10 @@ Public Class RootConnectionMonitorTests
 
             fixture.Monitor.MarkUnavailable(fixture.Share, RootConnectionState.Disconnected)
             fixture.Factory.FailFor("\\nas\share") = New FileNotFoundException("開けない")
-            Assert.AreEqual(0, fixture.Monitor.CheckNow(CancellationToken.None).Count)
-            Assert.AreEqual(RootConnectionState.Disconnected, fixture.Monitor.StateOf(fixture.Share))
+            ' つながっていて、監視だけ作れない: 監視なしで接続に戻す（B-IX-04）
+            Dim resumed As ReconnectedRoot = fixture.Monitor.CheckNow(CancellationToken.None).Single()
+            Assert.IsFalse(resumed.Watching)
+            Assert.AreEqual(RootConnectionState.Connected, fixture.Monitor.StateOf(fixture.Share))
         End Using
     End Sub
 

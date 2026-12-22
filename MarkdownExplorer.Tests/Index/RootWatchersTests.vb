@@ -71,8 +71,14 @@ Public Class RootWatchersTests
             fixture.Tree.FailEntry("\\nas\share", New IOException("ネットワーク パスが見つかりません"))
             Assert.AreEqual(WatchStartResult.Disconnected, fixture.Watchers.Start(fixture.Nas, CancellationToken.None))
             Assert.AreEqual(WatchStartResult.Missing, fixture.Watchers.Start(IndexRoot.Create("C:\gone", RootKind.Folder), CancellationToken.None))
+            ' 監視だけ作れない（つながっている）: 未接続にせず、監視なしで続ける（B-IX-04）
             fixture.Factory.FailFor("C:\data") = New FileNotFoundException("開けない")
+            Assert.AreEqual(WatchStartResult.StartedWithoutWatching, fixture.Watchers.Start(fixture.Data, CancellationToken.None))
+            ' 監視を作れず、確かめ直したら切れていた: 未接続
+            Dim attributeReads As Integer = 0
+            fixture.Tree.OnGetAttributes = Sub(path) If String.Equals(path, "C:\data", StringComparison.OrdinalIgnoreCase) AndAlso Interlocked.Increment(attributeReads) >= 2 Then Throw New IOException("切断")
             Assert.AreEqual(WatchStartResult.Disconnected, fixture.Watchers.Start(fixture.Data, CancellationToken.None))
+            fixture.Tree.OnGetAttributes = Nothing
             Assert.AreEqual(0, fixture.Factory.Watchers.Count)
             Assert.IsFalse(fixture.Watchers.IsWatching(fixture.Data))
         End Using
