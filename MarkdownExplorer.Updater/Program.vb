@@ -15,9 +15,10 @@ Public Module Program
 
     <STAThread>
     Public Function Main(args As String()) As Integer
-        Dim options As UpdaterArguments = UpdaterArguments.Parse(args, Application.ExecutablePath)
-        ' 引数がない・形が違う（利用者がダブルクリックしたなど）なら、何もしない
-        If options Is Nothing Then Return 2
+        Dim problem As String = Nothing
+        Dim options As UpdaterArguments = UpdaterArguments.Parse(args, Application.ExecutablePath, problem)
+        ' 引数がない・形が違う（利用者がダブルクリックしたなど）なら、何もしない。本体が渡した形なら、知らせて元の版を起動する
+        If options Is Nothing Then Return RefuseStart(args, problem)
         Dim log As New UpdateLog(options.DataFolder)
         log.Write(String.Format("始める: {0} → {1}、置き換える先 {2}", options.FromVersion, options.ToVersion, options.Target))
         Dim updateMark As Mutex
@@ -25,7 +26,11 @@ Public Module Program
             updateMark = New Mutex(False, options.UpdateMutex)
         Catch ex As Exception When TypeOf ex Is UnauthorizedAccessException OrElse TypeOf ex Is IOException OrElse TypeOf ex Is ArgumentException OrElse
                                    TypeOf ex Is WaitHandleCannotBeOpenedException
-            log.Write("更新中の印を作れないので、何もしない: " & ex.Message)
+            ' 同じ名前の別の種類のオブジェクトを先に作られたなど。元のプロセスはもう閉じているので、黙って終わらず、知らせて元の版を起動する（S-22）
+            log.Write("更新中の印を作れないので、更新しない: " & ex.Message)
+            MessageBox.Show("更新を始められませんでした（更新中の印を作れません）。元の版を起動します。" & vbCrLf & ex.Message, "MarkdownExplorer の更新",
+                            MessageBoxButtons.OK, MessageBoxIcon.Warning)
+            Launch(options.Target, "--update-failed " & If(options.OpenPath Is Nothing, "", CommandLineText.Quote(options.OpenPath)), log)
             Return 2
         End Try
         Using updateMark
@@ -50,7 +55,7 @@ Public Module Program
                     pending = ReadPendingArguments(options.ArgsFile, log)
                     release()
                     ' 元のプロセスがまだ動いている。残った起動の引数があれば、元の版で起動して渡す（動いている元のプロセスへ渡る）
-                    If pending IsNot Nothing Then Launch(options, pending, log)
+                    If pending IsNot Nothing Then Launch(options.Target, pending, log)
                     MessageBox.Show("MarkdownExplorer が終わらなかったので、更新しませんでした。" & vbCrLf & "MarkdownExplorer を終了してから、もう一度更新してください。",
                                     "MarkdownExplorer の更新", MessageBoxButtons.OK, MessageBoxIcon.Warning)
                     Return 4
@@ -64,7 +69,7 @@ Public Module Program
                 release()
                 If Not File.Exists(journal) Then
                     ' 置き換えていない（元の版のまま）。元の版を起動する
-                    Launch(options, "--update-failed " & If(pending, If(options.OpenPath Is Nothing, "", CommandLineText.Quote(options.OpenPath))), log)
+                    Launch(options.Target, "--update-failed " & If(pending, If(options.OpenPath Is Nothing, "", CommandLineText.Quote(options.OpenPath))), log)
                 Else
                     MessageBox.Show("MarkdownExplorer の更新の途中で、想定外のエラーが起きました（" & ex.Message & "）。" & vbCrLf & vbCrLf &
                                     "記録: " & Path.Combine(options.DataFolder, "logs"), "MarkdownExplorer の更新", MessageBoxButtons.OK, MessageBoxIcon.Error)
@@ -76,11 +81,11 @@ Public Module Program
             Select Case result
                 Case InstallResult.Succeeded
                     log.Write("新しい版を起動する")
-                    Launch(options, "--updated-from=" & options.FromVersion & " " & target, log)
+                    Launch(options.Target, "--updated-from=" & options.FromVersion & " " & target, log)
                     Return 0
                 Case InstallResult.Restored
                     log.Write("元の版に戻したので、元の版を起動する")
-                    Launch(options, "--update-failed " & target, log)
+                    Launch(options.Target, "--update-failed " & target, log)
                     Return 1
                 Case Else
                     log.Write("戻せなかった")
@@ -90,6 +95,21 @@ Public Module Program
                     Return 5
             End Select
         End Using
+    End Function
+
+    ''' <summary>
+    ''' 引数を読めなかったとき（B-UP-01・S-22）。本体が渡した引数の形（<c>--pid</c> と、本体の exe のある <c>--target</c>）なら、元のプロセスはもう閉じているので、
+    ''' 黙って終わらず、記録して知らせ、元の版を起動する（<c>--update-failed</c>）。ほかは何もしない（利用者がダブルクリックしたなど）。
+    ''' </summary>
+    Private Function RefuseStart(args As String(), problem As String) As Integer
+        Dim dataFolder As String = Nothing
+        Dim target As String = UpdaterArguments.FindFallbackTarget(args, dataFolder)
+        If target Is Nothing Then Return 2
+        Dim log As UpdateLog = If(dataFolder Is Nothing, Nothing, New UpdateLog(dataFolder))
+        If log IsNot Nothing Then log.Write("引数を確かめられないので、更新しない: " & problem)
+        MessageBox.Show("更新を始められませんでした（" & problem & "）。元の版を起動します。", "MarkdownExplorer の更新", MessageBoxButtons.OK, MessageBoxIcon.Warning)
+        Launch(target, "--update-failed", log)
+        Return 2
     End Function
 
     ''' <summary>
@@ -165,15 +185,15 @@ Public Module Program
     End Function
 
     ''' <summary>exe のあるフォルダの本体を起動する（環境変数は引き継ぐ）。</summary>
-    Private Sub Launch(options As UpdaterArguments, arguments As String, log As UpdateLog)
-        Dim exe As String = Path.Combine(options.Target, UpdaterArguments.MainExeName)
+    Private Sub Launch(targetFolder As String, arguments As String, log As UpdateLog)
+        Dim exe As String = Path.Combine(targetFolder, UpdaterArguments.MainExeName)
         Try
-            Dim info As New ProcessStartInfo(exe, arguments.Trim()) With {.UseShellExecute = False, .WorkingDirectory = options.Target}
+            Dim info As New ProcessStartInfo(exe, arguments.Trim()) With {.UseShellExecute = False, .WorkingDirectory = targetFolder}
             Using started As Process = Process.Start(info)
             End Using
-            log.Write("起動した: " & exe & " " & arguments.Trim())
+            If log IsNot Nothing Then log.Write("起動した: " & exe & " " & arguments.Trim())
         Catch ex As Exception When TypeOf ex Is System.ComponentModel.Win32Exception OrElse TypeOf ex Is IOException OrElse TypeOf ex Is InvalidOperationException
-            log.Write("起動できなかった: " & exe & "（" & ex.Message & "）")
+            If log IsNot Nothing Then log.Write("起動できなかった: " & exe & "（" & ex.Message & "）")
             MessageBox.Show("MarkdownExplorer を起動できませんでした（" & ex.Message & "）。" & vbCrLf & exe, "MarkdownExplorer の更新", MessageBoxButtons.OK, MessageBoxIcon.Warning)
         End Try
     End Sub

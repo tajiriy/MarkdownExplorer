@@ -32,6 +32,7 @@
   <ItemGroup>
     <!-- 引数の文字列の組み立ては、本体と同じ規則にするため Core のファイルを共有する（Core の DLL には依存しない） -->
     <Compile Include="..\MarkdownExplorer.Core\Update\CommandLineText.vb" Link="CommandLineText.vb" />
+    <Compile Include="..\MarkdownExplorer.Core\Update\UpdaterCommandLine.vb" Link="UpdaterCommandLine.vb" />
   </ItemGroup>
 
   <ItemGroup>

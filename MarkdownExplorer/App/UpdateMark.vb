@@ -14,11 +14,29 @@ Friend NotInheritable Class UpdateMark
     End Sub
 
     ''' <summary>
+    ''' exe のあるフォルダ（置き換える先）。<c>AppDomain.CurrentDomain.BaseDirectory</c> から末尾の <c>\</c> を除く。ドライブの根は <c>D:\</c> のまま返す
+    ''' （<c>D:</c> は「D ドライブの今のフォルダ」になり、更新用の exe が引数を断って、アプリを閉じたきり止まった。B-UP-01）。
+    ''' 更新の段取りでは、exe のフォルダをこの関数で求める（<c>OnInitialize</c> から使うので、Core の型を使わない）。
+    ''' </summary>
+    Friend Shared Function AppFolder() As String
+        Return TrimFolder(AppDomain.CurrentDomain.BaseDirectory)
+    End Function
+
+    ''' <summary>フォルダのフルパスから末尾の <c>\</c> を除く（ドライブの根と UNC の共有の根は <c>\</c> を残す）。Core の同名の関数と同じ規則（Core を読めないので写している）。</summary>
+    Friend Shared Function TrimFolder(folder As String) As String
+        Dim full As String = Path.GetFullPath(folder)
+        Dim root As String = Path.GetPathRoot(full)
+        Dim trimmed As String = full.TrimEnd("\"c)
+        If trimmed.Length <= root.TrimEnd("\"c).Length Then Return root.TrimEnd("\"c) & "\"
+        Return trimmed
+    End Function
+
+    ''' <summary>
     ''' exe のあるフォルダのキー: <c>Path.GetFullPath</c> にし、末尾の <c>\</c> を除き、大文字にそろえた文字列の SHA-256 の先頭 16 文字（16 進の小文字）。
     ''' 更新用の exe には、これで作った名前を引数で渡す（計算し直させない）。
     ''' </summary>
     Friend Shared Function Key(folder As String) As String
-        Dim normal As String = Path.GetFullPath(folder).TrimEnd("\"c).ToUpperInvariant()
+        Dim normal As String = TrimFolder(folder).ToUpperInvariant()
         Using hash As SHA256 = SHA256.Create()
             Dim bytes As Byte() = hash.ComputeHash(Encoding.UTF8.GetBytes(normal))
             Return String.Concat(bytes.Take(8).Select(Function(b) b.ToString("x2", Globalization.CultureInfo.InvariantCulture)))
@@ -63,7 +81,7 @@ Friend NotInheritable Class UpdateMark
         If items.Any(Function(item) item IsNot Nothing AndAlso (item.StartsWith("--updated-from=", StringComparison.OrdinalIgnoreCase) OrElse
                                                                  String.Equals(item, "--update-failed", StringComparison.OrdinalIgnoreCase))) Then Return False
         Try
-            Dim folder As String = AppDomain.CurrentDomain.BaseDirectory
+            Dim folder As String = AppFolder()
             If Not IsHeld(folder) Then Return False
             File.AppendAllText(ArgsFile(folder), Update.CommandLineText.Join(items) & Environment.NewLine, New UTF8Encoding(False))
             Return True

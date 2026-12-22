@@ -168,7 +168,7 @@ Friend NotInheritable Class UpdateCoordinator
     Friend Shared Async Function PrepareAsync(release As ReleaseInfo, keepPackage As Boolean, progress As IProgress(Of UpdateProgress),
                                               cancellation As CancellationToken) As Task(Of PreparedUpdate)
         Using client As UpdateClient = UpdateClient.Create(CurrentVersion)
-            Dim preparer As New UpdatePreparer(client, AppServices.Paths.UpdateFolder, AppDomain.CurrentDomain.BaseDirectory.TrimEnd("\"c),
+            Dim preparer As New UpdatePreparer(client, AppServices.Paths.UpdateFolder, UpdateMark.AppFolder(),
                                                UpdateFolderClient.Create(), keepPackage AndAlso Not release.IsFromFolder)
             Return Await preparer.PrepareAsync(release, progress, cancellation)
         End Using
@@ -236,24 +236,19 @@ Friend NotInheritable Class UpdateCoordinator
         If problem IsNot Nothing Then Return problem
         Dim updater As String = IO.Path.Combine(prepared.PackageRoot, UpdatePackage.UpdaterExeName)
         If Not IO.File.Exists(updater) Then Return "更新用の exe が見つかりません: " & updater
-        Dim folder As String = AppDomain.CurrentDomain.BaseDirectory.TrimEnd("\"c)
+        Dim folder As String = UpdateMark.AppFolder()
         Dim reopen As String = host.LastActiveLocation()
-        Dim arguments As New List(Of String)()
+        Dim startedTicks As Long
+        Dim processId As Integer
         Using current As Process = Process.GetCurrentProcess()
-            arguments.Add("--pid=" & current.Id.ToString(Globalization.CultureInfo.InvariantCulture))
-            arguments.Add("--started=" & current.StartTime.ToUniversalTime().Ticks.ToString(Globalization.CultureInfo.InvariantCulture))
+            processId = current.Id
+            startedTicks = current.StartTime.ToUniversalTime().Ticks
         End Using
-        arguments.Add("--data-mutex=" & AppServices.Paths.DataLockName)
-        arguments.Add("--update-mutex=" & UpdateMark.MutexName(folder))
-        arguments.Add("--args-file=" & UpdateMark.ArgsFile(folder))
-        arguments.Add("--source=" & prepared.PackageRoot)
-        arguments.Add("--target=" & folder)
-        arguments.Add("--data=" & AppServices.Paths.Root)
-        arguments.Add("--from=" & UpdateCheck.VersionText(CurrentVersion))
-        arguments.Add("--to=" & UpdateCheck.VersionText(prepared.Version))
-        If reopen IsNot Nothing Then arguments.Add("--open=" & reopen)
         ' 戻せなかったときの案内に使う（02 §11.5。0.9.5 までの更新用の exe は知らない引数を無視する）
-        If prepared.Release.IsFromFolder Then arguments.Add("--package-from=" & prepared.Release.PackageFolder)
+        Dim arguments As List(Of String) = UpdaterCommandLine.Build(processId, startedTicks, AppServices.Paths.DataLockName, UpdateMark.MutexName(folder),
+                                                                    UpdateMark.ArgsFile(folder), prepared.PackageRoot, folder, AppServices.Paths.Root,
+                                                                    UpdateCheck.VersionText(CurrentVersion), UpdateCheck.VersionText(prepared.Version), reopen,
+                                                                    If(prepared.Release.IsFromFolder, prepared.Release.PackageFolder, Nothing))
         AppServices.Log.Write(LogLevel.Info, "再起動して更新する: " & UpdateCheck.VersionText(CurrentVersion) & " → " & UpdateCheck.VersionText(prepared.Version))
         If Not host.CloseForUpdate(updater, MarkdownExplorer.Update.CommandLineText.Join(arguments), reopen) Then
             Return "閉じられないウィンドウがあったので、更新をやめました。"
@@ -268,7 +263,7 @@ Friend NotInheritable Class UpdateCoordinator
     ''' </summary>
     Friend Shared Async Sub StartStartupMaintenance()
         Try
-            Dim folder As String = AppDomain.CurrentDomain.BaseDirectory.TrimEnd("\"c)
+            Dim folder As String = UpdateMark.AppFolder()
             Dim updateFolder As String = AppServices.Paths.UpdateFolder
             Dim journal As String = AppServices.Paths.UpdateJournalFile
             Dim interrupted As Boolean = Await Task.Run(Function() CleanUpAfterUpdate(folder, updateFolder, journal))
@@ -307,9 +302,9 @@ Friend NotInheritable Class UpdateCoordinator
             interrupted = True
             Try
                 IO.File.Move(journal, kept)
-                AppServices.Log.Write(LogLevel.Warning, "前回の更新が途中で止まっていた（記録を " & kept & " に残した）")
+                UpdatePreparer.AppServicesLog(LogLevel.Warning, "前回の更新が途中で止まっていた（記録を " & kept & " に残した）")
             Catch ex As Exception When TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException
-                AppServices.Log.Write(LogLevel.Warning, "前回の更新の記録の名前を替えられなかった（次の起動でまた試す）: " & journal, ex)
+                UpdatePreparer.AppServicesLog(LogLevel.Warning, "前回の更新の記録の名前を替えられなかった（次の起動でまた試す）: " & journal & "（" & ex.Message & "）")
             End Try
         End If
         Dim hasInterruptedRecord As Boolean = interrupted OrElse (IO.Directory.Exists(updateFolder) AndAlso IO.Directory.EnumerateFiles(updateFolder, "journal-*.txt").Any())
@@ -321,12 +316,12 @@ Friend NotInheritable Class UpdateCoordinator
                         Try
                             IO.File.Delete(leftover)
                         Catch ex As Exception When TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException
-                            AppServices.Log.Write(LogLevel.Warning, "更新の一時のファイルを消せなかった（次の起動で消す）: " & leftover, ex)
+                            UpdatePreparer.AppServicesLog(LogLevel.Warning, "更新の一時のファイルを消せなかった（次の起動で消す）: " & leftover & "（" & ex.Message & "）")
                         End Try
                     Next
                 Next
             Catch ex As Exception When TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException
-                AppServices.Log.Write(LogLevel.Warning, "exe のあるフォルダを読めなかった（更新の一時のファイルを片付けない）: " & folder, ex)
+                UpdatePreparer.AppServicesLog(LogLevel.Warning, "exe のあるフォルダを読めなかった（更新の一時のファイルを片付けない）: " & folder & "（" & ex.Message & "）")
             End Try
         End If
         UpdatePreparer.CleanUpdateFolder(updateFolder)

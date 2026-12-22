@@ -1,0 +1,108 @@
+﻿Imports System.IO
+Imports System.Threading
+Imports MarkdownExplorer.Tests
+Imports Microsoft.VisualStudio.TestTools.UnitTesting
+
+''' <summary>
+''' 本体側の更新の片付け（<c>UpdateCoordinator.CleanUpAfterUpdate</c>。02 §11.4）と、更新中の印（<c>UpdateMark</c>。04 §10.1）。M4-331（T-01）。
+''' 一時フォルダの中だけで確かめる。
+''' </summary>
+<TestClass>
+Public Class UpdateCleanUpTests
+
+    Private _root As String
+    Private _app As String
+    Private _update As String
+
+    <TestInitialize>
+    Public Sub CreateFolders()
+        _root = Path.Combine(Path.GetTempPath(), "mdexplorer-tests-" & Guid.NewGuid().ToString("N"))
+        _app = Path.Combine(_root, "app")
+        _update = Path.Combine(_root, "data", "update")
+        Directory.CreateDirectory(Path.Combine(_app, "sub"))
+        Directory.CreateDirectory(_update)
+    End Sub
+
+    <TestCleanup>
+    Public Sub DeleteFolders()
+        If Directory.Exists(_root) Then Directory.Delete(_root, True)
+    End Sub
+
+    ''' <summary>ミューテックスを別のスレッドで持つ（持ち主のスレッドが同じだと、取れてしまうため）。放すときは返した Action を呼ぶ。</summary>
+    Private Shared Function HoldMutex(name As String) As Action
+        Dim ready As New ManualResetEventSlim(False)
+        Dim release As New ManualResetEventSlim(False)
+        Dim worker As New Thread(Sub()
+                                     Using held As New Mutex(True, name)
+                                         ready.Set()
+                                         release.Wait()
+                                         held.ReleaseMutex()
+                                     End Using
+                                 End Sub)
+        worker.Start()
+        ready.Wait()
+        Return Sub()
+                   release.Set()
+                   worker.Join()
+               End Sub
+    End Function
+
+    ''' <summary>記録がなければ、exe のフォルダの一時のファイル（前の更新の退避・写しかけ）と <c>update\</c> の残りを消し、False を返す。ほかのファイルは消さない。</summary>
+    <TestMethod>
+    Public Sub RemovesLeftoversWhenNothingWasInterrupted()
+        File.WriteAllText(Path.Combine(_app, "MarkdownExplorer.exe"), "x")
+        File.WriteAllText(Path.Combine(_app, "MarkdownExplorer.dll.old-update"), "x")
+        File.WriteAllText(Path.Combine(_app, "sub", "a.dll.new-update"), "x")
+        File.WriteAllText(Path.Combine(_update, "zip.zip"), "x")
+        Assert.IsFalse(MarkdownExplorer.UpdateCoordinator.CleanUpAfterUpdate(_app, _update, Path.Combine(_update, "journal.txt")))
+        Assert.IsTrue(File.Exists(Path.Combine(_app, "MarkdownExplorer.exe")))
+        Assert.IsFalse(File.Exists(Path.Combine(_app, "MarkdownExplorer.dll.old-update")))
+        Assert.IsFalse(File.Exists(Path.Combine(_app, "sub", "a.dll.new-update")))
+        Assert.IsFalse(File.Exists(Path.Combine(_update, "zip.zip")))
+    End Sub
+
+    ''' <summary>置き換えの記録が残っていれば（途中で止まった）、名前を替えて True を返し、退避したファイルは残す。記録（<c>journal-*.txt</c>）は <c>update\</c> の片付けでも消さない。</summary>
+    <TestMethod>
+    Public Sub KeepsLeftoversAndRecordWhenInterrupted()
+        Dim journal As String = Path.Combine(_update, "journal.txt")
+        File.WriteAllText(journal, "plan")
+        File.WriteAllText(Path.Combine(_app, "MarkdownExplorer.dll.old-update"), "x")
+        File.WriteAllText(Path.Combine(_update, "zip.zip"), "x")
+        Assert.IsTrue(MarkdownExplorer.UpdateCoordinator.CleanUpAfterUpdate(_app, _update, journal))
+        Assert.IsFalse(File.Exists(journal))
+        Assert.AreEqual(1, Directory.GetFiles(_update, "journal-*.txt").Length)
+        Assert.IsTrue(File.Exists(Path.Combine(_app, "MarkdownExplorer.dll.old-update")), "案内したファイルを残す")
+        Assert.IsFalse(File.Exists(Path.Combine(_update, "zip.zip")))
+        ' 次の起動: 知らせは出さない（False）が、名前を替えた記録がある間は一時のファイルを残す
+        Assert.IsFalse(MarkdownExplorer.UpdateCoordinator.CleanUpAfterUpdate(_app, _update, journal))
+        Assert.IsTrue(File.Exists(Path.Combine(_app, "MarkdownExplorer.dll.old-update")))
+        Assert.AreEqual(1, Directory.GetFiles(_update, "journal-*.txt").Length)
+    End Sub
+
+    ''' <summary>更新中の印が持たれていれば、何も消さず何も知らせない（更新用の exe が置き換えている最中）。</summary>
+    <TestMethod>
+    Public Sub DoesNothingWhileUpdateMarkIsHeld()
+        File.WriteAllText(Path.Combine(_update, "journal.txt"), "plan")
+        File.WriteAllText(Path.Combine(_app, "MarkdownExplorer.dll.old-update"), "x")
+        Dim release As Action = HoldMutex(MarkdownExplorer.UpdateMark.MutexName(_app))
+        Try
+            Assert.IsTrue(MarkdownExplorer.UpdateMark.IsHeld(_app))
+            Assert.IsFalse(MarkdownExplorer.UpdateCoordinator.CleanUpAfterUpdate(_app, _update, Path.Combine(_update, "journal.txt")))
+        Finally
+            release()
+        End Try
+        Assert.IsTrue(File.Exists(Path.Combine(_update, "journal.txt")))
+        Assert.IsTrue(File.Exists(Path.Combine(_app, "MarkdownExplorer.dll.old-update")))
+        Assert.IsFalse(MarkdownExplorer.UpdateMark.IsHeld(_app), "持ち主がいなくなれば、持たれていない")
+    End Sub
+
+    ''' <summary>印の名前・引数のファイルは、フォルダ（末尾の区切り・大文字小文字の違いを除く）から決まる。</summary>
+    <TestMethod>
+    Public Sub MarkNamesFollowFolder()
+        Assert.AreEqual(MarkdownExplorer.UpdateMark.MutexName(_app), MarkdownExplorer.UpdateMark.MutexName(_app.ToUpperInvariant() & "\"))
+        Assert.AreNotEqual(MarkdownExplorer.UpdateMark.MutexName(_app), MarkdownExplorer.UpdateMark.MutexName(Path.Combine(_root, "other")))
+        Assert.IsTrue(MarkdownExplorer.Updater.UpdaterArguments.IsArgsFileName(Path.GetFileName(MarkdownExplorer.UpdateMark.ArgsFile(_app))),
+                      "本体が決める引数のファイルの名前は、更新用の exe が受け付ける形")
+    End Sub
+
+End Class

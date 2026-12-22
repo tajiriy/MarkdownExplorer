@@ -19,6 +19,8 @@ Public Class UpdaterArgumentsTests
         Directory.CreateDirectory(_source)
         Directory.CreateDirectory(_target)
         File.WriteAllText(Path.Combine(_source, "MarkdownExplorer.exe"), "x")
+        ' 置き換え先は、本体の exe があるフォルダ（S-19）
+        File.WriteAllText(Path.Combine(_target, "MarkdownExplorer.exe"), "old")
         _self = Path.Combine(_source, "MarkdownExplorer.Updater.exe")
     End Sub
 
@@ -30,7 +32,7 @@ Public Class UpdaterArgumentsTests
     Private Function Arguments(Optional skip As String = Nothing, Optional override As String = Nothing) As List(Of String)
         Dim items As New List(Of String) From {
             "--pid=1234", "--started=638700000000000000", "--data-mutex=Local\MarkdownExplorer.Data.abc", "--update-mutex=Local\MarkdownExplorer.Update.def",
-            "--args-file=" & Path.Combine(_folder, "pending.args"), "--source=" & _source, "--target=" & _target & "\", "--data=" & Path.Combine(_folder, "data"),
+            "--args-file=" & Path.Combine(_folder, "MarkdownExplorer.Update.0123456789abcdef.args"), "--source=" & _source, "--target=" & _target & "\", "--data=" & Path.Combine(_folder, "data"),
             "--from=0.9.0", "--to=0.9.1", "--open=C:\docs\a b.md", "--future-option=1"}
         If skip IsNot Nothing Then items.RemoveAll(Function(item) item.StartsWith("--" & skip & "=", StringComparison.Ordinal))
         If override IsNot Nothing Then
@@ -95,6 +97,14 @@ Public Class UpdaterArgumentsTests
         Assert.IsNull(UpdaterArguments.Parse(Arguments(override:="--source=" & _target), _self), "同じフォルダ")
         Assert.IsNull(UpdaterArguments.Parse(Arguments(), Path.Combine(_target, "MarkdownExplorer.Updater.exe")), "自分が置き換え先の中から動いている")
         Assert.IsNull(UpdaterArguments.Parse(Arguments(override:="--target=" & Path.Combine(_folder, "none")), _self), "置き換え先がない")
+        Assert.IsNull(UpdaterArguments.Parse(Arguments(override:="--args-file=" & Path.Combine(_folder, "important.docx")), _self), "起動の引数のファイルの名前の形でない（S-19）")
+        Assert.IsNull(UpdaterArguments.Parse(Arguments(), Path.Combine(_folder, "elsewhere", "MarkdownExplorer.Updater.exe")), "自分が置き換え元のフォルダから動いていない（S-19）")
+        Dim empty As String = Path.Combine(_folder, "empty target")
+        Directory.CreateDirectory(empty)
+        Assert.IsNull(UpdaterArguments.Parse(Arguments(override:="--target=" & empty), _self), "置き換え先に本体の exe がない（S-19）")
+        File.Delete(Path.Combine(_target, "MarkdownExplorer.exe"))
+        Assert.IsNull(UpdaterArguments.Parse(Arguments(), _self), "置き換え先に本体の exe がない")
+        File.WriteAllText(Path.Combine(_target, "MarkdownExplorer.exe"), "old")
         File.Delete(Path.Combine(_source, "MarkdownExplorer.exe"))
         Assert.IsNull(UpdaterArguments.Parse(Arguments(), _self), "展開したフォルダに本体の exe がない")
     End Sub

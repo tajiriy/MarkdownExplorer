@@ -1,5 +1,6 @@
 ﻿Imports System.Globalization
 Imports System.IO
+Imports MarkdownExplorer.Updater.Update
 
 ''' <summary>
 ''' 更新用の exe の引数（04 §10.1。版をまたいで使うので固定。名前付きの 1 語の形 <c>--名前=値</c>。知らない引数は無視する）。
@@ -41,7 +42,106 @@ Public NotInheritable Class UpdaterArguments
     ''' 引数を読む。selfPath は、この exe のパス（置き換え先の中から動いていないかを見る）。必須のものがそろわない・形が違うときは Nothing。
     ''' </summary>
     Public Shared Function Parse(args As IEnumerable(Of String), selfPath As String) As UpdaterArguments
+        Dim problem As String = Nothing
+        Return Parse(args, selfPath, problem)
+    End Function
+
+    ''' <summary>引数を読む。Nothing のとき、problem に、読めなかったわけ（ログと知らせに使う）を返す。</summary>
+    Public Shared Function Parse(args As IEnumerable(Of String), selfPath As String, ByRef problem As String) As UpdaterArguments
+        problem = Nothing
+        Dim result As UpdaterArguments = ParseFields(args, problem)
+        If result Is Nothing Then Return Nothing
+        ' 置き換え元と先が同じか入れ子なら、置き換えない
+        If IsSameOrInside(result.Source, result.Target) OrElse IsSameOrInside(result.Target, result.Source) Then
+            problem = "置き換え元と置き換え先が重なっている"
+            Return Nothing
+        End If
+        ' 自分は、置き換え元（展開した新しい版）のフォルダから動いているはず。置き換え先の中から動いているなら（利用者が exe のあるフォルダの更新用の exe を
+        ' ダブルクリックしたなど）、何もしない（S-19）
+        Dim selfFolder As String = FullPathOf(Path.GetDirectoryName(If(selfPath, "")))
+        If selfFolder Is Nothing OrElse IsSameOrInside(selfFolder, result.Target) OrElse
+           Not String.Equals(selfFolder, result.Source, StringComparison.OrdinalIgnoreCase) Then
+            problem = "更新用の exe が、置き換え元のフォルダから動いていない"
+            Return Nothing
+        End If
+        If Not File.Exists(Path.Combine(result.Source, MainExeName)) Then
+            problem = "置き換え元に " & MainExeName & " がない"
+            Return Nothing
+        End If
+        ' 置き換え先は、本体の exe があるフォルダ（任意のフォルダを置き換えない。S-19）
+        If Not File.Exists(Path.Combine(result.Target, MainExeName)) Then
+            problem = "置き換え先に " & MainExeName & " がない"
+            Return Nothing
+        End If
+        Return result
+    End Function
+
+    ''' <summary>
+    ''' 引数の形だけを読む（ファイルシステムは見ない）。必須のものがそろわない・形が違うときは Nothing（problem にわけ）。
+    ''' </summary>
+    Friend Shared Function ParseFields(args As IEnumerable(Of String), ByRef problem As String) As UpdaterArguments
+        problem = Nothing
         If args Is Nothing Then Return Nothing
+        Dim values As Dictionary(Of String, String) = ValuesOf(args)
+        Dim result As New UpdaterArguments()
+        Dim pid As Integer
+        Dim started As Long
+        If Not Integer.TryParse(ValueOf(values, UpdaterCommandLine.ProcessIdName), NumberStyles.None, CultureInfo.InvariantCulture, pid) OrElse pid <= 0 Then
+            problem = "--pid の形が違う"
+            Return Nothing
+        End If
+        If Not Long.TryParse(ValueOf(values, UpdaterCommandLine.StartedName), NumberStyles.None, CultureInfo.InvariantCulture, started) OrElse started <= 0 Then
+            problem = "--started の形が違う"
+            Return Nothing
+        End If
+        result.ProcessId = pid
+        result.ProcessStartedTicks = started
+        result.DataMutex = ValueOf(values, UpdaterCommandLine.DataMutexName)
+        result.UpdateMutex = ValueOf(values, UpdaterCommandLine.UpdateMutexName)
+        result.FromVersion = ValueOf(values, UpdaterCommandLine.FromName)
+        result.ToVersion = ValueOf(values, UpdaterCommandLine.ToName)
+        If Not IsMutexName(result.DataMutex) OrElse Not IsMutexName(result.UpdateMutex) OrElse
+           Not IsVersion(result.FromVersion) OrElse Not IsVersion(result.ToVersion) Then
+            problem = "ミューテックスの名前か版の形が違う"
+            Return Nothing
+        End If
+        result.ArgsFile = FullPathOf(ValueOf(values, UpdaterCommandLine.ArgsFileName))
+        result.Source = FullPathOf(ValueOf(values, UpdaterCommandLine.SourceName))
+        result.Target = FullPathOf(ValueOf(values, UpdaterCommandLine.TargetName))
+        result.DataFolder = FullPathOf(ValueOf(values, UpdaterCommandLine.DataName))
+        If result.ArgsFile Is Nothing OrElse result.Source Is Nothing OrElse result.Target Is Nothing OrElse result.DataFolder Is Nothing Then
+            problem = "パスの引数が足りないか、形が違う"
+            Return Nothing
+        End If
+        ' 起動の引数のファイルは、本体が決めた名前の形だけ（引数から任意のファイルを消す道具にしない。S-19）
+        If Not IsArgsFileName(Path.GetFileName(result.ArgsFile)) Then
+            problem = "--args-file の名前の形が違う"
+            Return Nothing
+        End If
+        Dim openValue As String = ValueOf(values, UpdaterCommandLine.OpenName)
+        result.OpenPath = If(String.IsNullOrEmpty(openValue), Nothing, openValue)
+        ' 配布フォルダはなくてもよい（0.9.5 までの本体は渡さない）。形が違えば使わない
+        result.PackageFrom = FullPathOf(ValueOf(values, UpdaterCommandLine.PackageFromName))
+        Return result
+    End Function
+
+    ''' <summary>
+    ''' 引数が読めなかったとき、元の版を起動して知らせるための置き換え先（本体の exe のあるフォルダ）。<c>--pid</c> があって（本体が渡した引数の形）、
+    ''' <c>--target</c> が絶対パスで、そこに本体の exe があるときだけ返す。ほかは Nothing（利用者がダブルクリックしたときなどは、何もしない）。
+    ''' </summary>
+    Friend Shared Function FindFallbackTarget(args As IEnumerable(Of String), ByRef dataFolder As String) As String
+        dataFolder = Nothing
+        If args Is Nothing Then Return Nothing
+        Dim values As Dictionary(Of String, String) = ValuesOf(args)
+        dataFolder = FullPathOf(ValueOf(values, UpdaterCommandLine.DataName))
+        If ValueOf(values, UpdaterCommandLine.ProcessIdName) Is Nothing Then Return Nothing
+        Dim target As String = FullPathOf(ValueOf(values, UpdaterCommandLine.TargetName))
+        If target Is Nothing OrElse Not File.Exists(Path.Combine(target, MainExeName)) Then Return Nothing
+        Return target
+    End Function
+
+    ''' <summary>引数の <c>--名前=値</c> を、名前（大文字小文字を区別しない）から引ける形にする。知らない引数・形の違う引数は無視する。</summary>
+    Private Shared Function ValuesOf(args As IEnumerable(Of String)) As Dictionary(Of String, String)
         Dim values As New Dictionary(Of String, String)(StringComparer.OrdinalIgnoreCase)
         For Each arg As String In args
             If arg Is Nothing OrElse Not arg.StartsWith("--", StringComparison.Ordinal) Then Continue For
@@ -49,35 +149,13 @@ Public NotInheritable Class UpdaterArguments
             If separator <= 2 Then Continue For
             values(arg.Substring(2, separator - 2)) = arg.Substring(separator + 1)
         Next
-        Dim result As New UpdaterArguments()
-        Dim pid As Integer
-        Dim started As Long
-        If Not Integer.TryParse(ValueOf(values, "pid"), NumberStyles.None, CultureInfo.InvariantCulture, pid) OrElse pid <= 0 Then Return Nothing
-        If Not Long.TryParse(ValueOf(values, "started"), NumberStyles.None, CultureInfo.InvariantCulture, started) OrElse started <= 0 Then Return Nothing
-        result.ProcessId = pid
-        result.ProcessStartedTicks = started
-        result.DataMutex = ValueOf(values, "data-mutex")
-        result.UpdateMutex = ValueOf(values, "update-mutex")
-        result.FromVersion = ValueOf(values, "from")
-        result.ToVersion = ValueOf(values, "to")
-        If Not IsMutexName(result.DataMutex) OrElse Not IsMutexName(result.UpdateMutex) OrElse
-           Not IsVersion(result.FromVersion) OrElse Not IsVersion(result.ToVersion) Then Return Nothing
-        result.ArgsFile = FullPathOf(ValueOf(values, "args-file"))
-        result.Source = FullPathOf(ValueOf(values, "source"))
-        result.Target = FullPathOf(ValueOf(values, "target"))
-        result.DataFolder = FullPathOf(ValueOf(values, "data"))
-        If result.ArgsFile Is Nothing OrElse result.Source Is Nothing OrElse result.Target Is Nothing OrElse result.DataFolder Is Nothing Then Return Nothing
-        Dim openValue As String = ValueOf(values, "open")
-        result.OpenPath = If(String.IsNullOrEmpty(openValue), Nothing, openValue)
-        ' 配布フォルダはなくてもよい（0.9.5 までの本体は渡さない）。形が違えば使わない
-        result.PackageFrom = FullPathOf(ValueOf(values, "package-from"))
-        ' 置き換え元と先が同じか入れ子なら、置き換えない
-        If IsSameOrInside(result.Source, result.Target) OrElse IsSameOrInside(result.Target, result.Source) Then Return Nothing
-        ' 自分が置き換え先の中から動いているなら、何もしない（利用者が exe のあるフォルダの更新用の exe をダブルクリックしたなど）
-        Dim selfFolder As String = FullPathOf(Path.GetDirectoryName(If(selfPath, "")))
-        If selfFolder Is Nothing OrElse IsSameOrInside(selfFolder, result.Target) Then Return Nothing
-        If Not File.Exists(Path.Combine(result.Source, MainExeName)) OrElse Not Directory.Exists(result.Target) Then Return Nothing
-        Return result
+        Return values
+    End Function
+
+    ''' <summary>本体が決める起動の引数のファイルの名前の形（<c>MarkdownExplorer.Update.&lt;16 桁の 16 進&gt;.args</c>。App\UpdateMark.vb）。</summary>
+    Friend Shared Function IsArgsFileName(name As String) As Boolean
+        Return Not String.IsNullOrEmpty(name) AndAlso
+               System.Text.RegularExpressions.Regex.IsMatch(name, "^MarkdownExplorer\.Update\.[0-9a-f]{16}\.args\z", System.Text.RegularExpressions.RegexOptions.IgnoreCase)
     End Function
 
     Private Shared Function ValueOf(values As Dictionary(Of String, String), name As String) As String
@@ -107,7 +185,7 @@ Public NotInheritable Class UpdaterArguments
         If Not isDrive AndAlso Not isUnc Then Return Nothing
         Try
             Dim full As String = IO.Path.GetFullPath(path)
-            Return If(full.Length > 3, full.TrimEnd("\"c), full)
+            Return UpdaterCommandLine.TrimFolder(full)
         Catch ex As Exception When TypeOf ex Is ArgumentException OrElse TypeOf ex Is NotSupportedException OrElse TypeOf ex Is PathTooLongException OrElse
                                    TypeOf ex Is Security.SecurityException
             Return Nothing
@@ -116,9 +194,7 @@ Public NotInheritable Class UpdaterArguments
 
     ''' <summary>inner が outer と同じか、その中か（大文字小文字は区別しない）。</summary>
     Friend Shared Function IsSameOrInside(inner As String, outer As String) As Boolean
-        If String.Equals(inner, outer, StringComparison.OrdinalIgnoreCase) Then Return True
-        Dim prefix As String = If(outer.EndsWith("\", StringComparison.Ordinal), outer, outer & "\")
-        Return inner.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+        Return UpdaterCommandLine.IsSameOrInside(inner, outer)
     End Function
 
 End Class

@@ -95,6 +95,11 @@ Friend NotInheritable Class UpdatePreparer
     ''' <summary>準備する。できなければ <see cref="UpdatePrepareException"/>（取り消しは OperationCanceledException）。</summary>
     Friend Async Function PrepareAsync(release As ReleaseInfo, progress As IProgress(Of UpdateProgress), cancellation As CancellationToken) As Task(Of PreparedUpdate)
         If release Is Nothing OrElse release.Version Is Nothing Then Throw New ArgumentException("版の形のリリースではありません。", NameOf(release))
+        ' 展開先（保存データの update\）と exe のフォルダが重なる配置は、置き換えられない。準備の最初で断る（B-UP-01）
+        Dim placement As String = UpdaterCommandLine.CheckPlacement(_appFolder, _updateFolder)
+        If placement IsNot Nothing Then
+            Throw New UpdatePrepareException(placement & ManualInstallText(release.PackageFolder) & vbCrLf & _appFolder)
+        End If
         Dim writable As Boolean = Await Task.Run(Function() CanWrite(_appFolder)).ConfigureAwait(False)
         If Not writable Then
             Throw New UpdatePrepareException("このフォルダには書き込めないので、自動では更新できません。" & ManualInstallText(release.PackageFolder) & vbCrLf & _appFolder)
@@ -252,7 +257,7 @@ Friend NotInheritable Class UpdatePreparer
     End Class
 
     ''' <summary>ログに書く（単体テストでは、ログがないこともある）。</summary>
-    Private Shared Sub AppServicesLog(level As LogLevel, message As String)
+    Friend Shared Sub AppServicesLog(level As LogLevel, message As String)
         If AppServices.Log IsNot Nothing Then AppServices.Log.Write(level, message)
     End Sub
 
