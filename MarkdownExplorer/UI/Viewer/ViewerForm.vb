@@ -633,7 +633,7 @@ Public Class ViewerForm
         Dim externalImages As Boolean = _externalImages
         Dim converting As Long = Stopwatch.GetTimestamp()
         Dim text As String = result.Value.Text
-        Dim converted As SafeDocument = Await Task.Run(Function() MarkdownConverter.ToSafeDocument(text, path, allowExternalImages:=externalImages, hardLineBreaks:=hardLineBreaks), token)
+        Dim converted As SafeDocument = Await Task.Run(Function() MarkdownConverter.ToSafeDocument(text, path, allowExternalImages:=externalImages, hardLineBreaks:=hardLineBreaks, cancellation:=token), token)
         Return New PreparedDocument(started, result, readMilliseconds, converted, RenderTiming.Since(converting), archive)
     End Function
 

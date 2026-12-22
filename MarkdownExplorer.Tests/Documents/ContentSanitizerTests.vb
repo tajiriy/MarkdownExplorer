@@ -147,8 +147,11 @@ Public Class ContentSanitizerTests
     ''' </summary>
     <TestMethod>
     Public Sub HandlesDeepNesting()
-        Dim deep As String = String.Concat(Enumerable.Repeat("<div>", 1000)) & "x" & String.Concat(Enumerable.Repeat("</div>", 1000))
+        Dim deep As String = String.Concat(Enumerable.Repeat("<div>", 500)) & "x" & String.Concat(Enumerable.Repeat("</div>", 500))
         StringAssert.Contains(MarkdownConverter.ToSafeHtml(deep, Document, False), "x</div>")
+        ' 開いたタグが MaxHtmlDepth（512 段）を超えるものは、サニタイズに渡さず知らせる（M4-286）
+        Dim tooDeep As String = String.Concat(Enumerable.Repeat("<div>", 1000)) & "x" & String.Concat(Enumerable.Repeat("</div>", 1000))
+        Assert.ThrowsExactly(Of DocumentTooComplexException)(Function() MarkdownConverter.ToSafeHtml(tooDeep, Document, False))
         Dim quotes As String = String.Concat(Enumerable.Repeat("> ", 200)) & "x"
         Assert.ThrowsExactly(Of DocumentTooComplexException)(Function() MarkdownConverter.ToSafeHtml(quotes, Document, False))
         Assert.ThrowsExactly(Of DocumentTooComplexException)(Function() MarkdownConverter.Parse(quotes))

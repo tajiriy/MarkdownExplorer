@@ -403,7 +403,7 @@ WebView2 の構成:
 | `http:` の画像 | 設定にかかわらず読み込まない（ページが https の仮想ホストなので、混在コンテンツになるため） |
 | ローカルファイル配信（`file.mdexplorer.example`） | 画像の MIME 型（PNG、JPEG、GIF、BMP、WebP、SVG、ICO）のファイルだけを返し、それ以外は拒否する（Markdown が参照する資源のための経路。表示中のファイル自体は `view.mdexplorer.example` で返す。§7） |
 
-埋め込み HTML（Markdig の出力全体をサニタイズにかけるため、Markdig が生成する要素も含めて許可する。大きい文書では、トップレベルのブロック 500 個ごとのまとまりでサニタイズしてつなぐ〔AngleSharp で兄弟の要素をたどる時間が 2 乗で増えるため。生の HTML で開いたタグが閉じきっている所だけで区切る。`MarkdownConverter.RenderChunks`。M2-39。07 §1 #140〕）:
+埋め込み HTML（Markdig の出力全体をサニタイズにかけるため、Markdig が生成する要素も含めて許可する。大きい文書では、トップレベルのブロック 500 個ごとのまとまりでサニタイズしてつなぐ〔AngleSharp で兄弟の要素をたどる時間が 2 乗で増えるため。生の HTML で開いたタグが閉じきっている所だけで区切る。`MarkdownConverter.RenderChunks`。M2-39。07 §1 #140〕。開いたタグを数えるのは 1 回の走査〔`RawHtmlTags`。長さに比例する時間〕。描いた HTML の開いたタグの入れ子が 512 段を超えるまとまりは、サニタイズに渡さず `DocumentTooComplexException` にする。変換の中の想定外の例外は `DocumentConversionException` に包む〔ファイルを読めなかった失敗と取り違えず、スタックを記録する〕。変換はまとまりごとに取り消しの印〔`CancellationToken`。ビューワが渡す〕を見る。M4-286）:
 
 | 区分 | 許可するもの |
 |---|---|
