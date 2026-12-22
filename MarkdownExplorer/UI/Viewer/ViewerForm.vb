@@ -1264,10 +1264,19 @@ Public Class ViewerForm
             SetFilePanelVisible(False)
             SetTocPanelVisible(False)
             ViewerToolStrip.Visible = False
-            StatusBar.Visible = False
+            UpdateStatusBarVisible()
         Finally
             ResumeLayout()
         End Try
+    End Sub
+
+    ''' <summary>
+    ''' ステータスバーを出すか隠すか。集中モードでは隠すが、編集モードの間は出す（ほかのアプリの変更・断ったわけ・保存の結果の知らせが、ステータスバーにしか
+    ''' 出ないため。02 §7.4・03 §2。M4-330）。
+    ''' </summary>
+    Private Sub UpdateStatusBarVisible()
+        Dim visible As Boolean = Not _focusMode OrElse _edit IsNot Nothing
+        If StatusBar.Visible <> visible Then StatusBar.Visible = visible
     End Sub
 
     ''' <summary>集中モードを抜ける（Esc・F11）。ツールバー・ステータスバーを出し、パネルを入る前の表示に戻す。</summary>
@@ -1277,7 +1286,7 @@ Public Class ViewerForm
         SuspendLayout()
         Try
             ViewerToolStrip.Visible = True
-            StatusBar.Visible = True
+            UpdateStatusBarVisible()
         Finally
             ResumeLayout()
         End Try

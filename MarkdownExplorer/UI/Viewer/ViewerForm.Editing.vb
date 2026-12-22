@@ -200,6 +200,8 @@ Partial Public Class ViewerForm
         UpdatePdfButton()
         UpdateShutdownBlock()
         UpdateArchiveUi()
+        ' 集中モードでも、編集モードの間はステータスバーを出す（M4-330）
+        UpdateStatusBarVisible()
     End Sub
 
     ''' <summary>
