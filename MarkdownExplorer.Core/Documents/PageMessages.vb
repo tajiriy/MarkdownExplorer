@@ -311,6 +311,12 @@ Namespace Documents
             Return message
         End Function
 
+        ''' <summary>使い回し用に抱えている解析結果を外す（メッセージの処理を終えたときに呼ぶ。大きい <c>findtext</c> を次のメッセージまで持たない）。</summary>
+        Public Shared Sub ReleaseParsed()
+            _lastJson = Nothing
+            _lastMessage = Nothing
+        End Sub
+
         ''' <summary>リンクの URL の長さの上限（これより長いものは、ページが作るリンクではないので受けない）。</summary>
         Private Const MaxLinkLength As Integer = 32768
 

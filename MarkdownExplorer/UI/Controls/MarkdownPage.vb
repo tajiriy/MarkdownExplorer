@@ -81,6 +81,9 @@ Friend NotInheritable Class MarkdownPage
                     OnWebMessageReceived(sender, e)
                 Catch ex As Exception
                     AppServices.Log.Write(LogLevel.Error, _name & ": ページからのメッセージの処理で想定外の例外", ex)
+                Finally
+                    ' 大きいメッセージの解析結果を、次のメッセージまで持たない
+                    PageMessages.ReleaseParsed()
                 End Try
             End Sub
         AddHandler core.NavigationStarting, AddressOf OnNavigationStarting
@@ -444,12 +447,15 @@ Friend NotInheritable Class MarkdownPage
                 If zoomIn.HasValue AndAlso ZoomRequested IsNot Nothing Then ZoomRequested.Invoke(zoomIn.Value)
             Case "editrun"
                 ' 簡易編集: ランの今の文字（M4-54a）
-                Dim run As PageEditRun = PageEditMessages.ReadRun(json)
-                If run IsNot Nothing Then
+                Dim run As PageEditRun = Nothing
+                Dim runResult As RunReadResult = PageEditMessages.TryReadRun(json, run)
+                If runResult = RunReadResult.Read Then
                     If EditRunReceived IsNot Nothing Then EditRunReceived.Invoke(run)
                 Else
-                    ' 読めなかった（形の崩れ・長すぎる文字）。黙って捨てると、表示とソースがずれたままになるので、記録して、今のソースから描き直す（M4-285。B-ED-12）
-                    AppServices.Log.Write(LogLevel.Warning, _name & ": 打った文字のメッセージを読めなかったので、今のソースから描き直す（" & json.Length.ToString(CultureInfo.InvariantCulture) & " 文字）")
+                    ' 読めなかった。黙って捨てると、表示とソースがずれたままになるので、記録して、今のソースから描き直す（M4-285。B-ED-12）。
+                    ' 上限（EditSession.MaxRunText）を超えた分と、形の崩れを分けて書く
+                    Dim why As String = If(runResult = RunReadResult.TooLong, "文字が上限を超えた", "形が崩れていた")
+                    AppServices.Log.Write(LogLevel.Warning, _name & ": 打った文字のメッセージを読めなかった（" & why & "。" & json.Length.ToString(CultureInfo.InvariantCulture) & " 文字）ので、今のソースから描き直す")
                     If _currentIsEdit AndAlso EditPageReloaded IsNot Nothing Then EditPageReloaded.Invoke()
                 End If
             Case "editstate"

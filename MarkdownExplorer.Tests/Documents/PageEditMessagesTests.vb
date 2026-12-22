@@ -61,6 +61,20 @@ Public Class PageEditMessagesTests
         Next
     End Sub
 
+    ''' <summary>読めなかった理由: 上限を超えた文字と、形の崩れと、種類違いを分ける（M4-285 のレビュー）。</summary>
+    <TestMethod>
+    Public Sub ClassifiesUnreadableRuns()
+        Dim run As PageEditRun = Nothing
+        Assert.AreEqual(RunReadResult.Read, PageEditMessages.TryReadRun("{""type"":""editrun"",""token"":""abcd0123"",""run"":1,""text"":""x"",""group"":1}", run))
+        Assert.AreEqual("x", run.Text)
+        Assert.AreEqual(RunReadResult.TooLong, PageEditMessages.TryReadRun("{""type"":""editrun"",""token"":""abcd0123"",""run"":1,""text"":""" & New String("a"c, EditSession.MaxRunText + 1) & """,""group"":1}", run))
+        Assert.IsNull(run)
+        Assert.AreEqual(RunReadResult.Malformed, PageEditMessages.TryReadRun("{""type"":""editrun"",""token"":""abcd0123"",""run"":-1,""text"":""x"",""group"":1}", run))
+        Assert.AreEqual(RunReadResult.Malformed, PageEditMessages.TryReadRun("{""type"":""editrun"",""token"":""abcd0123"",""run"":1,""text"":5,""group"":1}", run))
+        Assert.AreEqual(RunReadResult.NotRun, PageEditMessages.TryReadRun("{""type"":""editstate""}", run))
+        Assert.AreEqual(RunReadResult.NotRun, PageEditMessages.TryReadRun("{", run))
+    End Sub
+
     ''' <summary>同じ文字列を続けて読んでも結果は同じ（解析は使い回す）。違う文字列に替われば読み直す。形の崩れたものは Nothing。</summary>
     <TestMethod>
     Public Sub ReusesParseOnlyForTheSameString()
