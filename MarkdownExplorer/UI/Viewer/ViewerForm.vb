@@ -740,6 +740,11 @@ Public Class ViewerForm
     ''' 目次パネルに、文書の見出し（H1〜H4）を階層で出す（02 §7.2。M2-41。段が飛んでいても、手前の浅い見出しの下に置く）。items が Nothing なら空にする。
     ''' </summary>
     Private Sub ShowOutline(items As IReadOnlyList(Of OutlineItem))
+        ' 件数を切る（先頭 5,000 件と「以下は省略」の行。M4-328）。見出しだけを並べた巨大な文書で、UI スレッドが長く止まらないように
+        Dim omitted As Integer
+        items = OutlineLimits.LimitOutline(items, omitted)
+        ' 前の目次と同じ（段・文字・id）なら作り直さない（自動リロードで、利用者が閉じた節が開き直されない。M4-328）
+        If items IsNot Nothing AndAlso _shownOutline IsNot Nothing AndAlso omitted = _shownOutlineOmitted AndAlso OutlineLimits.SameOutline(items, _shownOutline) Then Return
         ' 項目を作り直す前に、ヒントを消す（ヒントを出していた項目がなくなっても、ヒントの窓は残るため。M4-232a）
         _tocTips?.Hide()
         TocTree.BeginUpdate()
@@ -747,6 +752,8 @@ Public Class ViewerForm
             TocTree.Nodes.Clear()
             _tocNodes.Clear()
             _outlineVersion += 1
+            _shownOutline = items
+            _shownOutlineOmitted = omitted
             If items Is Nothing Then Return
             Dim parents As New List(Of Tuple(Of Integer, TreeNode))()
             For Each item As OutlineItem In items
@@ -763,12 +770,17 @@ Public Class ViewerForm
                 parents.Add(Tuple.Create(item.Level, node))
                 If Not String.IsNullOrEmpty(item.Id) AndAlso Not _tocNodes.ContainsKey(item.Id) Then _tocNodes.Add(item.Id, node)
             Next
+            If omitted > 0 Then TocTree.Nodes.Add(New TreeNode(OutlineLimits.OutlineOmittedText(omitted)) With {.ForeColor = SystemColors.GrayText})
             TocTree.ExpandAll()
             If TocTree.Nodes.Count > 0 Then TocTree.Nodes(0).EnsureVisible()
         Finally
             TocTree.EndUpdate()
         End Try
     End Sub
+
+    ''' <summary>今 TreeView に出している目次（切った後のもの。同じ目次なら作り直さないために覚える。M4-328）と、省略した件数。</summary>
+    Private _shownOutline As IReadOnlyList(Of OutlineItem)
+    Private _shownOutlineOmitted As Integer
 
     ''' <summary>目次の見出しをクリックした（＋・－の所は除く）。本文のその見出しへスクロールする（M2-41）。</summary>
     Private Sub TocTree_NodeMouseClick(sender As Object, e As TreeNodeMouseClickEventArgs) Handles TocTree.NodeMouseClick
@@ -2037,7 +2049,10 @@ Public Class ViewerForm
             FileTree.BeginUpdate()
             Try
                 node.Nodes.Clear()
-                For Each item As FilePanelItem In items
+                ' 1 フォルダの件数を切る（先頭 5,000 件と「ほか n 件」の行。M4-328）
+                Dim omitted As Integer
+                Dim shown As IReadOnlyList(Of FilePanelItem) = OutlineLimits.LimitPanelItems(items, omitted)
+                For Each item As FilePanelItem In shown
                     Dim path As String = IO.Path.Combine(folder, item.Name)
                     If item.IsFolder Then
                         node.Nodes.Add(NewFolderNode(path, item.Name, If(archive Is Nothing, Nothing, archive.Child(item.Name))))
@@ -2045,6 +2060,7 @@ Public Class ViewerForm
                         node.Nodes.Add(New TreeNode(item.Name) With {.Tag = New PanelNode(path, PanelNodeKind.File) With {.Size = item.Size, .IsCloudOnly = item.IsCloudOnly OrElse zipCloudOnly}, .ToolTipText = path})
                     End If
                 Next
+                If omitted > 0 Then node.Nodes.Add(NewPlaceholder(OutlineLimits.PanelOmittedText(omitted)))
                 If items.Count = 0 Then node.Nodes.Add(NewPlaceholder("（Markdown はありません）"))
             Finally
                 FileTree.EndUpdate()
