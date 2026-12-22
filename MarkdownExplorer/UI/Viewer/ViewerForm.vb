@@ -766,8 +766,9 @@ Public Class ViewerForm
             TocTree.Nodes.Clear()
             _tocNodes.Clear()
             _outlineVersion += 1
-            _shownOutline = items
-            _shownOutlineOmitted = omitted
+            ' ノードを作り終えるまでは「同じ目次」として覚えない（作りの途中で例外が出ても、中途半端なツリーを同じ目次と見なさない）
+            _shownOutline = Nothing
+            _shownOutlineOmitted = 0
             If items Is Nothing Then Return
             Dim parents As New List(Of Tuple(Of Integer, TreeNode))()
             For Each item As OutlineItem In items
@@ -785,6 +786,8 @@ Public Class ViewerForm
                 If Not String.IsNullOrEmpty(item.Id) AndAlso Not _tocNodes.ContainsKey(item.Id) Then _tocNodes.Add(item.Id, node)
             Next
             If omitted > 0 Then TocTree.Nodes.Add(New TreeNode(OutlineLimits.OutlineOmittedText(omitted)) With {.ForeColor = SystemColors.GrayText})
+            _shownOutline = items
+            _shownOutlineOmitted = omitted
             TocTree.ExpandAll()
             If TocTree.Nodes.Count > 0 Then TocTree.Nodes(0).EnsureVisible()
         Finally
