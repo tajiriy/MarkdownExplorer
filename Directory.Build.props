@@ -1,0 +1,14 @@
+<Project>
+  <!--
+    全プロジェクト共通の NuGet の設定（M4-336。09 の S-26）。旧形式の本体の vbproj も、Microsoft.Common.props を通じてここを読む。
+    - ロックファイル（各プロジェクトの packages.lock.json）で、推移的な依存を含めた版を固定する。
+      通常のビルドでは、PackageReference を変えたときに更新される。リリースは build.ps1 -LockedRestore（RestoreLockedMode）でロックのとおりに復元する。
+    - 既知の脆弱性の警告（NU1901〜NU1904）はエラーにする。
+  -->
+  <PropertyGroup>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <NuGetAudit>true</NuGetAudit>
+    <NuGetAuditMode>all</NuGetAuditMode>
+    <WarningsAsErrors>$(WarningsAsErrors);NU1901;NU1902;NU1903;NU1904</WarningsAsErrors>
+  </PropertyGroup>
+</Project>

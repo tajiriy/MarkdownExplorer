@@ -10,6 +10,7 @@
 #   .\build.ps1 -SkipTests    # 単体テストを省略
 #   .\build.ps1 -Detailed     # 単体テストの出力を詳しくする（性能テストが測った値を表示する）
 #   .\build.ps1 -SkipPerformanceTests   # 性能テスト（TestCategory が Performance）だけを省略する（PC の状態で時間の目標を測れないとき）
+#   .\build.ps1 Release -LockedRestore   # NuGet の復元を、packages.lock.json のとおりに行う（版が違えば失敗する。release.ps1 が付ける）
 #
 # 終わりに、ビルドの警告の件数と、テストのスキップの件数（最後の行が「スキップ n 件」。release.ps1 が読む）を出す。
 
@@ -18,7 +19,8 @@ param(
     [string]$Config = "Debug",
     [switch]$SkipTests,
     [switch]$SkipPerformanceTests,
-    [switch]$Detailed
+    [switch]$Detailed,
+    [switch]$LockedRestore
 )
 
 $ErrorActionPreference = "Stop"
@@ -73,7 +75,10 @@ Write-Host ""
 # -flp     : 警告だけのログを一時フォルダへ書き、最後に件数を出す（増えたら原因を調べる。CLAUDE.md）
 $warnLog = Join-Path ([IO.Path]::GetTempPath()) ("mdx-msbuild-warn-" + [Guid]::NewGuid().ToString('N') + ".log")
 try {
-    & $msbuild $solution -restore "-p:Configuration=$Config" -m -verbosity:minimal -nologo "-flp:LogFile=$warnLog;WarningsOnly;Verbosity=minimal"
+    $restoreArgs = @()
+    # -LockedRestore: packages.lock.json と違う版・内容になるなら復元を失敗させる（M4-336。09 の S-26）
+    if ($LockedRestore) { $restoreArgs += '-p:RestoreLockedMode=true' }
+    & $msbuild $solution -restore @restoreArgs "-p:Configuration=$Config" -m -verbosity:minimal -nologo "-flp:LogFile=$warnLog;WarningsOnly;Verbosity=minimal"
     $buildExit = $LASTEXITCODE
     # 同じ警告が複数のプロジェクト・復元とビルドの両方に出ることがあるので、同じ行は 1 件に数える
     $warningLines = @()

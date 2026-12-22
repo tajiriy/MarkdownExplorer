@@ -197,7 +197,8 @@ foreach ($dir in @("$appName\bin\Release", "$appName\obj\Release")) {
     if (Test-Path $path) { Remove-Item $path -Recurse -Force }
 }
 
-$buildArgs = @("Release")
+# NuGet の復元は、コミットしたロックファイル（packages.lock.json）のとおりに行う（手元の取得元の状態で版が変わらないように）
+$buildArgs = @("Release", "-LockedRestore")
 if ($SkipTests) { $buildArgs += "-SkipTests" }
 if ($SkipPerformanceTests) { $buildArgs += "-SkipPerformanceTests" }
 $build = Invoke-ChildScript "build.ps1" $buildArgs
