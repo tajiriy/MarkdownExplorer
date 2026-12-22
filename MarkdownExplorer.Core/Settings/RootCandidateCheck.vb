@@ -1,4 +1,6 @@
-﻿Imports MarkdownExplorer.Core.Index
+﻿Imports System.Threading
+Imports MarkdownExplorer.Core.FileSystem
+Imports MarkdownExplorer.Core.Index
 
 Namespace Settings
 
@@ -22,6 +24,10 @@ Namespace Settings
         NotFound
         ''' <summary>ローカルの場所が時間内に応えなかった（種類は分からない）。</summary>
         TimedOut
+        ''' <summary>取り込みのパスが <c>%</c> を含む（環境変数を展開しないので、使えない）。</summary>
+        ContainsPercent
+        ''' <summary>確かめる途中で想定外のエラーになった。</summary>
+        CheckFailed
         ''' <summary>ネットワークの場所につながらない（未接続のまま足すかを、利用者に確かめる）。</summary>
         NetworkUnreachable
     End Enum
@@ -74,7 +80,7 @@ Namespace Settings
                 Return New RootCandidateResult(Nothing, Nothing, RootCandidateProblem.BadForm)
             End If
             If source = RootCandidateSource.Imported AndAlso input.IndexOf("%"c) >= 0 Then
-                Return New RootCandidateResult(Nothing, Nothing, RootCandidateProblem.BadForm)
+                Return New RootCandidateResult(Nothing, Nothing, RootCandidateProblem.ContainsPercent)
             End If
             Dim normalized As String = RootPath.Normalize(input)
             If normalized Is Nothing Then Return New RootCandidateResult(Nothing, Nothing, RootCandidateProblem.BadForm)
@@ -99,6 +105,104 @@ Namespace Settings
             Return New RootCandidateResult(normalizedPath, Nothing, RootCandidateProblem.TimedOut)
         End Function
 
+        ''' <summary>同時に確かめる数の上限（<see cref="CheckImportedAsync"/>）。</summary>
+        Public Const MaxParallelChecks As Integer = 4
+
+        ''' <summary>
+        ''' 取り込むルート paths（元のパス）をまとめて確かめる（S-03）。結果は paths と同じ順。UNC は形だけ（問い合わせない）。ローカルは場所
+        ''' （<see cref="ReadGate.PlaceOf"/> と同じ鍵）ごとに先頭の 1 本を先に確かめ、時間内に応えなければ、その場所の残りは問い合わせずに
+        ''' <see cref="RootCandidateProblem.TimedOut"/> にする。同時に問い合わせるのは <see cref="MaxParallelChecks"/> 本まで。全体で timeout まで待ち、
+        ''' 過ぎた後に順番が来た問い合わせは、行わない。
+        ''' </summary>
+        Public Shared Async Function CheckImportedAsync(paths As IList(Of String), classify As Func(Of String, RootKind?), isFolder As Func(Of String, Boolean),
+                                                       timeout As TimeSpan) As Task(Of List(Of RootCandidateResult))
+            If paths Is Nothing Then Throw New ArgumentNullException(NameOf(paths))
+            Dim results(paths.Count - 1) As RootCandidateResult
+            Dim places As New Dictionary(Of String, List(Of Integer))(StringComparer.OrdinalIgnoreCase)
+            Dim noPlace As New List(Of Integer)()
+            For index As Integer = 0 To paths.Count - 1
+                Dim shape As String = ShapeOf(paths(index), RootCandidateSource.Imported)
+                If shape Is Nothing OrElse RootPath.IsUnc(shape) Then
+                    ' 形だけで決まる（問い合わせない）
+                    results(index) = Check(paths(index), RootCandidateSource.Imported, classify, isFolder)
+                    Continue For
+                End If
+                Dim key As String = ReadGate.PlaceOf(shape)
+                If key Is Nothing Then
+                    noPlace.Add(index)
+                Else
+                    Dim list As List(Of Integer) = Nothing
+                    If Not places.TryGetValue(key, list) Then
+                        list = New List(Of Integer)()
+                        places(key) = list
+                    End If
+                    list.Add(index)
+                End If
+            Next
+            Using cts As New CancellationTokenSource()
+                Dim deadline As Task = Task.Delay(timeout, cts.Token)
+                Dim slots As New SemaphoreSlim(MaxParallelChecks, MaxParallelChecks)
+                Dim jobs As New List(Of Task)()
+                For Each list As List(Of Integer) In places.Values
+                    jobs.Add(CheckPlaceAsync(list, paths, classify, isFolder, slots, deadline, results))
+                Next
+                For Each index As Integer In noPlace
+                    jobs.Add(CheckPlaceAsync(New List(Of Integer) From {index}, paths, classify, isFolder, slots, deadline, results))
+                Next
+                Await Task.WhenAll(jobs).ConfigureAwait(False)
+                cts.Cancel()
+            End Using
+            Return results.ToList()
+        End Function
+
+        ''' <summary>1 つの場所のルートを確かめる（先頭の 1 本 → 応えたら残りを並べて。時間切れなら残りは問い合わせない）。</summary>
+        Private Shared Async Function CheckPlaceAsync(indexes As List(Of Integer), paths As IList(Of String), classify As Func(Of String, RootKind?),
+                                                      isFolder As Func(Of String, Boolean), slots As SemaphoreSlim, deadline As Task,
+                                                      results As RootCandidateResult()) As Task
+            Dim first As Task(Of RootCandidateResult) = RunOneAsync(paths(indexes(0)), classify, isFolder, slots, deadline)
+            If Await Task.WhenAny(first, deadline).ConfigureAwait(False) IsNot first Then
+                For Each index As Integer In indexes
+                    results(index) = TimedOutFor(paths(index))
+                Next
+                Return
+            End If
+            results(indexes(0)) = first.Result
+            If indexes.Count = 1 Then Return
+            Dim rest As New List(Of Task(Of RootCandidateResult))()
+            For position As Integer = 1 To indexes.Count - 1
+                rest.Add(RunOneAsync(paths(indexes(position)), classify, isFolder, slots, deadline))
+            Next
+            Await Task.WhenAny(Task.WhenAll(rest), deadline).ConfigureAwait(False)
+            For position As Integer = 1 To indexes.Count - 1
+                Dim task As Task(Of RootCandidateResult) = rest(position - 1)
+                results(indexes(position)) = If(task.IsCompleted, task.Result, TimedOutFor(paths(indexes(position))))
+            Next
+        End Function
+
+        ''' <summary>順番（同時 <see cref="MaxParallelChecks"/> 本まで）が来て、まだ時間内なら 1 件確かめる。想定外の例外は CheckFailed にする。</summary>
+        Private Shared Async Function RunOneAsync(path As String, classify As Func(Of String, RootKind?), isFolder As Func(Of String, Boolean),
+                                                  slots As SemaphoreSlim, deadline As Task) As Task(Of RootCandidateResult)
+            Await slots.WaitAsync().ConfigureAwait(False)
+            Try
+                If deadline.IsCompleted Then Return TimedOutFor(path)
+                Return Await Task.Run(
+                    Function()
+                        Try
+                            Return Check(path, RootCandidateSource.Imported, classify, isFolder)
+                        Catch ex As Exception
+                            Return New RootCandidateResult(ShapeOf(path, RootCandidateSource.Imported), Nothing, RootCandidateProblem.CheckFailed)
+                        End Try
+                    End Function).ConfigureAwait(False)
+            Finally
+                slots.Release()
+            End Try
+        End Function
+
+        Private Shared Function TimedOutFor(path As String) As RootCandidateResult
+            Dim shape As String = ShapeOf(path, RootCandidateSource.Imported)
+            Return If(shape Is Nothing, New RootCandidateResult(Nothing, Nothing, RootCandidateProblem.BadForm), OnTimeout(shape, RootCandidateSource.Imported))
+        End Function
+
         ''' <summary>
         ''' 形の検査だけをして、そろえたパスを返す（時間切れのときに、どのパスを検査していたかを知るため。形が悪ければ Nothing）。
         ''' </summary>
@@ -115,6 +219,10 @@ Namespace Settings
             Select Case result.Problem
                 Case RootCandidateProblem.BadForm
                     Return "ルートにできないパス"
+                Case RootCandidateProblem.ContainsPercent
+                    Return "% を含むパスは、取り込みでは使えません（環境変数を展開しないため）。設定の画面で追加してください"
+                Case RootCandidateProblem.CheckFailed
+                    Return "確かめられません"
                 Case RootCandidateProblem.UnsupportedKind
                     Return "リムーバブル・光学・種類の分からないドライブ"
                 Case RootCandidateProblem.NotFound

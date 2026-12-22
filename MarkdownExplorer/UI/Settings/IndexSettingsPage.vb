@@ -571,7 +571,7 @@ Public Class IndexSettingsPage
             End If
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Warning, "ルートにするパスを確かめられなかった: " & path, ex)
-            result = RootCandidateCheck.OnTimeout(path, RootCandidateSource.Typed)
+            result = New RootCandidateResult(path, Nothing, RootCandidateProblem.CheckFailed)
         Finally
             If Not IsDisposed Then AddPanel.Enabled = True
         End Try
@@ -588,6 +588,9 @@ Public Class IndexSettingsPage
                 Return
             Case RootCandidateProblem.BadForm
                 ShowError("ルートにできるパスではありません: " & path)
+                Return
+            Case RootCandidateProblem.CheckFailed
+                ShowError("確かめられませんでした（ログを確認してください）: " & path)
                 Return
             Case RootCandidateProblem.NetworkUnreachable
                 If MessageBox.Show(FindForm(), "「" & path & "」につながりません。未接続のまま追加しますか？" & vbCrLf & "（つながったときにスキャンします）", "索引の設定",
@@ -610,30 +613,8 @@ Public Class IndexSettingsPage
     ''' ローカルの確かめは UI スレッドの外で並べて行い、全体で 5 秒まで（応答しなければ、ローカルは拒む）。戻りは、paths と同じ順。
     ''' </summary>
     Friend Shared Async Function CheckImportedRootsAsync(paths As IList(Of String)) As Task(Of List(Of String))
-        Dim tasks As New List(Of Task(Of RootCandidateResult))()
-        For Each path As String In paths
-            Dim captured As String = path
-            tasks.Add(Task.Run(Function() RootCandidateCheck.Check(captured, RootCandidateSource.Imported, AddressOf RootKinds.Classify, AddressOf IsFolder)))
-        Next
-        Dim all As Task = Task.WhenAll(tasks)
-        Dim finished As Boolean = Await Task.WhenAny(all, Task.Delay(TimeSpan.FromSeconds(5))) Is all
-        Dim problems As New List(Of String)()
-        For index As Integer = 0 To tasks.Count - 1
-            Dim task As Task(Of RootCandidateResult) = tasks(index)
-            Dim result As RootCandidateResult
-            If task.IsCompleted AndAlso Not task.IsFaulted AndAlso Not task.IsCanceled Then
-                result = task.Result
-            ElseIf task.IsFaulted Then
-                AppServices.Log.Write(LogLevel.Warning, "取り込むルートを確かめられなかった: " & paths(index), task.Exception)
-                problems.Add("確かめられません")
-                Continue For
-            Else
-                Dim shape As String = RootCandidateCheck.ShapeOf(paths(index), RootCandidateSource.Imported)
-                result = If(shape Is Nothing, New RootCandidateResult(Nothing, Nothing, RootCandidateProblem.BadForm), RootCandidateCheck.OnTimeout(shape, RootCandidateSource.Imported))
-            End If
-            problems.Add(RootCandidateCheck.Describe(result))
-        Next
-        Return problems
+        Dim results As List(Of RootCandidateResult) = Await RootCandidateCheck.CheckImportedAsync(paths, AddressOf RootKinds.Classify, AddressOf IsFolder, TimeSpan.FromSeconds(5))
+        Return results.Select(Function(result) RootCandidateCheck.Describe(result)).ToList()
     End Function
 
     ''' <summary>path がフォルダとしてあるか（属性だけを読む。UI スレッドの外で呼ぶ）。</summary>

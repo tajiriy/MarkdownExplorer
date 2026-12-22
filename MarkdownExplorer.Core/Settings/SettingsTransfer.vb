@@ -13,6 +13,8 @@ Namespace Settings
         Unreadable
         ''' <summary>設定のファイルではない（<c>General</c> も <c>Indexing</c> もない。ピンの書き出しなど）。</summary>
         NotSettings
+        ''' <summary>索引のルートが <see cref="SettingsTransfer.MaxImportedRoots"/> 件を超える（確かめで、数万の問い合わせを投げないため）。</summary>
+        TooManyRoots
     End Enum
 
     ''' <summary>設定のファイルを読んだ結果（M3-45）。</summary>
@@ -99,6 +101,9 @@ Namespace Settings
         Private Sub New()
         End Sub
 
+        ''' <summary>取り込める索引のルートの数の上限（超えるファイルは何も取り込まずに知らせる）。</summary>
+        Public Const MaxImportedRoots As Integer = 200
+
         ''' <summary>書き出す文（適用済みの設定の JSON。設定のファイルと同じ形）。</summary>
         Public Shared Function Export(settings As AppSettings) As String
             If settings Is Nothing Then Throw New ArgumentNullException(NameOf(settings))
@@ -123,7 +128,11 @@ Namespace Settings
             End If
             Dim hasIndexing As Boolean = root.Property("Indexing", StringComparison.OrdinalIgnoreCase) IsNot Nothing
             Try
-                Return New SettingsImportResult(SettingsSerializer.Deserialize(json), SettingsImportProblem.None, hasIndexing)
+                Dim parsed As AppSettings = SettingsSerializer.Deserialize(json)
+                If hasIndexing AndAlso parsed.Indexing IsNot Nothing AndAlso parsed.Indexing.Roots IsNot Nothing AndAlso parsed.Indexing.Roots.Count > MaxImportedRoots Then
+                    Return New SettingsImportResult(Nothing, SettingsImportProblem.TooManyRoots)
+                End If
+                Return New SettingsImportResult(parsed, SettingsImportProblem.None, hasIndexing)
             Catch ex As Exception When TypeOf ex Is JsonException OrElse TypeOf ex Is SettingsFormatException
                 ' 型・値の形が違う（{"General": 5} など。読み込みは SettingsFormatException に包んで投げる）
                 Return New SettingsImportResult(Nothing, SettingsImportProblem.Unreadable)

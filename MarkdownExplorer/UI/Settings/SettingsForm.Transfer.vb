@@ -84,7 +84,9 @@ Partial Class SettingsForm
                 SetApplying(False)
                 MessageBox.Show(Me, If(result.Problem = SettingsImportProblem.NotSettings,
                                        "このファイルは、設定のファイルではありません（ピンの書き出しなど、形式の違うファイルです）。何も変えませんでした。",
-                                       "このファイルを、設定として読めませんでした。何も変えませんでした。") & vbCrLf & path,
+                                       If(result.Problem = SettingsImportProblem.TooManyRoots,
+                                          "索引のルートが多すぎます（" & SettingsTransfer.MaxImportedRoots.ToString(Globalization.CultureInfo.CurrentCulture) & " 件まで）。何も変えませんでした。",
+                                          "このファイルを、設定として読めませんでした。何も変えませんでした。")) & vbCrLf & path,
                                 Text, MessageBoxButtons.OK, MessageBoxIcon.Warning)
                 Return
             End If
