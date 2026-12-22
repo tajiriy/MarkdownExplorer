@@ -42,14 +42,34 @@ Public Class SettingsForm
         ' 全般のページの「エクスポート...」「インポート...」（M3-45）
         HookTransferButtons()
         If Not AppServices.CanSaveSettings Then
-            ' 設定ファイルを読めなかった起動。元のファイルを守るため保存しないので、変えられないようにする（04 §11）
+            ' 設定ファイルを読めなかった起動。元のファイルを守るため保存しないので、設定に書く入力だけを止める。すぐ効く操作（スキャン・関連付けなど）と、
+            ' 表示だけのページ（ショートカットなど）は使える（04 §11。B-ST-01）
             ReadOnlyLabel.Visible = True
             For Each page As Control In _pages
-                If page IsNot Nothing Then page.Enabled = False
+                If page IsNot Nothing Then DisableSettingInputs(page)
             Next
         End If
         PageList.SelectedIndex = Array.IndexOf(_pages, IndexPage)
         UpdateApplyButton()
+    End Sub
+
+    ''' <summary>すぐ効く操作のボタン（設定に書かないので、設定を保存できない起動でも使える）。</summary>
+    Private Shared ReadOnly ImmediateActionButtons As New HashSet(Of String)(StringComparer.Ordinal) From {
+        "RescanRootButton", "RebuildAllButton", "RebuildFullTextButton", "RefreshStatsButton", "RegisterButton", "UnregisterButton", "DefaultAppsButton",
+        "RestoreHiddenButton", "ClearHistoryButton", "OpenFolderButton", "CheckNowButton", "ExportSettingsButton"}
+
+    ''' <summary>
+    ''' ページの、設定に書く入力（入力欄・チェック・選ぶ欄・設定を変えるボタン）を止める。入れ物・ラベル・一覧・すぐ効く操作のボタンは、そのまま使える。
+    ''' </summary>
+    Private Shared Sub DisableSettingInputs(parent As Control)
+        For Each child As Control In parent.Controls
+            If TypeOf child Is TextBoxBase OrElse TypeOf child Is CheckBox OrElse TypeOf child Is RadioButton OrElse TypeOf child Is ComboBox OrElse
+               TypeOf child Is NumericUpDown OrElse (TypeOf child Is Button AndAlso Not ImmediateActionButtons.Contains(child.Name)) Then
+                child.Enabled = False
+            Else
+                DisableSettingInputs(child)
+            End If
+        Next
     End Sub
 
     ''' <summary>
@@ -123,9 +143,13 @@ Public Class SettingsForm
     ''' </summary>
     Private Async Function ApplyAsync() As Task(Of Boolean)
         If _applying Then Return False
-        Dim dirty As List(Of ISettingsPage) = SettingsPages().Where(Function(page) page.IsDirty).ToList()
+        ' 確かめの順: 索引のページは最後にする（「今すぐスキャンしますか？」に答えた後で、後ろのページの入力の誤りで止まらないように。B-ST-03）
+        Dim dirty As List(Of ISettingsPage) = SettingsPages().Where(Function(page) page.IsDirty).OrderBy(Function(page) If(page Is IndexPage, 1, 0)).ToList()
         If dirty.Count = 0 Then Return True
-        If Not AppServices.CanSaveSettings Then Return False
+        If Not AppServices.CanSaveSettings Then
+            MessageBox.Show(Me, "設定のファイルを読めなかった起動なので、変更は保存できません（元のファイルを守るため）。", Text, MessageBoxButtons.OK, MessageBoxIcon.Information)
+            Return False
+        End If
         For Each page As ISettingsPage In dirty
             If Not page.ValidateChanges() Then
                 PageList.SelectedIndex = Array.IndexOf(_pages, DirectCast(page, Control))

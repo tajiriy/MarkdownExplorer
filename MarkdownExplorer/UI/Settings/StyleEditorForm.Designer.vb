@@ -292,6 +292,7 @@ Partial Class StyleEditorForm
         Me.NoticeLabel.Anchor = CType(((System.Windows.Forms.AnchorStyles.Top Or System.Windows.Forms.AnchorStyles.Left) _
             Or System.Windows.Forms.AnchorStyles.Right), System.Windows.Forms.AnchorStyles)
         Me.NoticeLabel.AutoEllipsis = True
+        Me.NoticeLabel.UseMnemonic = False
         Me.NoticeLabel.Location = New System.Drawing.Point(328, 9)
         Me.NoticeLabel.Name = "NoticeLabel"
         Me.NoticeLabel.Size = New System.Drawing.Size(552, 27)

@@ -176,7 +176,7 @@ Partial Class SettingsForm
         Me.ReadOnlyLabel.Name = "ReadOnlyLabel"
         Me.ReadOnlyLabel.Size = New System.Drawing.Size(606, 36)
         Me.ReadOnlyLabel.TabIndex = 1
-        Me.ReadOnlyLabel.Text = "設定ファイルを読めなかったので、変更は保存されません。索引の設定は変えられません。"
+        Me.ReadOnlyLabel.Text = "設定ファイルを読めなかったので、変更は保存されません。設定は変えられません（すぐ効く操作と、表示だけが使えます）。"
         Me.ReadOnlyLabel.Visible = False
         '
         'PageTitleLabel

@@ -721,7 +721,12 @@ Public Class StyleEditorForm
         Select Case Ask("独自スタイル「" & _styleName & "」の変更を保存しますか？" & vbCrLf & vbCrLf & "「いいえ」を選ぶと、変更を捨てます。",
                         MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning)
             Case DialogResult.Yes
-                If Not CanSaveRange Then Return False
+                If Not CanSaveRange Then
+                    ' 保存できない状態では何も言わずに戻らず、わけを出す（B-ST-07）
+                    Ask(If(StyleEditorFile.RangeProblemText(_rangeState), "範囲を保存できません。") & vbCrLf & vbCrLf &
+                        "保存できないので、閉じません。「CSS をエディタで開く」で直すか、変更を捨てるときは「いいえ」を選んでください。", MessageBoxButtons.OK, MessageBoxIcon.Warning)
+                    Return False
+                End If
                 Return Await SaveAsync()
             Case DialogResult.No
                 Return True

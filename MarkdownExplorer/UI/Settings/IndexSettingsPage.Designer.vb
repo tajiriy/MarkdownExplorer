@@ -403,7 +403,7 @@ Partial Class IndexSettingsPage
         Me.HiddenCheckBox.Location = New System.Drawing.Point(14, 122)
         Me.HiddenCheckBox.Name = "HiddenCheckBox"
         Me.HiddenCheckBox.Size = New System.Drawing.Size(180, 19)
-        Me.HiddenCheckBox.TabIndex = 8
+        Me.HiddenCheckBox.TabIndex = 9
         Me.HiddenCheckBox.Text = "隠し・システムの項目を含める"
         Me.HiddenCheckBox.UseVisualStyleBackColor = True
         '
@@ -413,7 +413,7 @@ Partial Class IndexSettingsPage
         Me.FullTextCheckBox.Location = New System.Drawing.Point(300, 92)
         Me.FullTextCheckBox.Name = "FullTextCheckBox"
         Me.FullTextCheckBox.Size = New System.Drawing.Size(210, 19)
-        Me.FullTextCheckBox.TabIndex = 9
+        Me.FullTextCheckBox.TabIndex = 8
         Me.FullTextCheckBox.Text = "Markdown の本文を索引する"
         Me.FullTextCheckBox.UseVisualStyleBackColor = True
         '

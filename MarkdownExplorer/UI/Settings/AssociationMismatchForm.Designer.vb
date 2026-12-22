@@ -62,6 +62,7 @@ Partial Class AssociationMismatchForm
         'RegisteredPathLabel
         '
         Me.RegisteredPathLabel.AutoEllipsis = True
+        Me.RegisteredPathLabel.UseMnemonic = False
         Me.RegisteredPathLabel.Location = New System.Drawing.Point(32, 96)
         Me.RegisteredPathLabel.Name = "RegisteredPathLabel"
         Me.RegisteredPathLabel.Size = New System.Drawing.Size(512, 20)
@@ -79,6 +80,7 @@ Partial Class AssociationMismatchForm
         'CurrentPathLabel
         '
         Me.CurrentPathLabel.AutoEllipsis = True
+        Me.CurrentPathLabel.UseMnemonic = False
         Me.CurrentPathLabel.Location = New System.Drawing.Point(32, 144)
         Me.CurrentPathLabel.Name = "CurrentPathLabel"
         Me.CurrentPathLabel.Size = New System.Drawing.Size(512, 20)

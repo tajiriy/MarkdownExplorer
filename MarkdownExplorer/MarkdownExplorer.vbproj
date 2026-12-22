@@ -346,6 +346,7 @@
     </Compile>
     <Compile Include="UI\Viewer\LinkForm.Designer.vb">
       <DependentUpon>LinkForm.vb</DependentUpon>
+      <SubType>Form</SubType>
     </Compile>
     <Compile Include="UI\Viewer\QuickOpenForm.vb">
       <SubType>Form</SubType>
@@ -414,6 +415,7 @@
     </Compile>
     <Compile Include="UI\Settings\AssociationMismatchForm.Designer.vb">
       <DependentUpon>AssociationMismatchForm.vb</DependentUpon>
+      <SubType>Form</SubType>
     </Compile>
     <Compile Include="UI\Settings\ViewerSettingsPage.UserStyles.vb">
       <DependentUpon>ViewerSettingsPage.vb</DependentUpon>
@@ -424,12 +426,14 @@
     </Compile>
     <Compile Include="UI\Settings\NewUserStyleForm.Designer.vb">
       <DependentUpon>NewUserStyleForm.vb</DependentUpon>
+      <SubType>Form</SubType>
     </Compile>
     <Compile Include="UI\Settings\StyleEditorForm.vb">
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="UI\Settings\StyleEditorForm.Designer.vb">
       <DependentUpon>StyleEditorForm.vb</DependentUpon>
+      <SubType>Form</SubType>
     </Compile>
     <Compile Include="UI\Settings\StyleEditorGrid.vb" />
     <Compile Include="UI\Settings\AssociationSettingsPage.vb">
