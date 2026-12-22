@@ -49,6 +49,14 @@ function Test-NativeCommand([scriptblock]$command) {
     return ($LASTEXITCODE -eq 0)
 }
 
+# gh を実行して、終了コードと出力（標準エラーを含む）を返す。Windows PowerShell 5.1 では、$ErrorActionPreference = "Stop" のまま
+# 標準エラーを受けると例外になるため、この中だけ Continue にする。
+function Invoke-Gh([string[]]$ghArgs) {
+    $ErrorActionPreference = "Continue"
+    $output = & gh @ghArgs 2>&1 | Out-String
+    return [pscustomobject]@{ Code = $LASTEXITCODE; Output = $output }
+}
+
 # build.ps1 は内部で exit を呼ぶため、別プロセスで実行して、このスクリプトが巻き込まれないようにする。
 # 子の出力はコンソールに流しつつログにも残す（失敗したときに原因を追えるように）。
 # Out-Host で受けないと、子の出力が関数の戻り値に混ざる。
@@ -165,7 +173,13 @@ if (git tag --list $tag) {
     $tagCommit = git rev-parse "$tag^{commit}"
     $headCommit = git rev-parse HEAD
     $releaseExists = $true
-    if ($haveGh) { $releaseExists = Test-NativeCommand { gh release view $tag } }
+    if ($haveGh) {
+        # 「リリースなし」と読むのは、gh の出力に release not found があるときだけ。ネットワーク・認証などの失敗は、リリースがあるかどうか分からないので中止する
+        $view = Invoke-Gh @("release", "view", $tag)
+        if ($view.Code -eq 0) { $releaseExists = $true }
+        elseif ($view.Output -match 'release not found') { $releaseExists = $false }
+        else { FailOrWarn "gh release view $tag の失敗の理由が「release not found」ではありません（ネットワーク・認証など）。リリースがあるか分からないので続けません: $($view.Output.Trim())" }
+    }
     if ($tagCommit -eq $headCommit -and $haveGh -and -not $releaseExists) {
         $resume = $true
         Write-Host "タグ $tag は今の HEAD を指していて、リリースはまだありません。前回の続きとして進めます。" -ForegroundColor Yellow
@@ -206,13 +220,17 @@ if ($build.Code -ne 0) {
     Fail ("ビルドまたは単体テストに失敗しました（終了コード $($build.Code)）。出力: $($build.Log)`n" +
         "  ※ MSB3027 / MSB3021（exe のロック）なら、起動中の $appName を終了してから再実行してください。")
 }
-# build.ps1 の最後の行「スキップ n 件」を読む。スキップがあれば（結論の出ない性能テストなど）、
-# -SkipPerformanceTests を付けていない限り中止する。最後の行が読めないときも中止する（見逃さないため）
+# build.ps1 が出す「MDX-SKIPPED=n」の行を読む。スキップがあれば（結論の出ない性能テストなど）、
+# -SkipPerformanceTests を付けていない限り中止する。行が読めないときも中止する（見逃さないため）
 if (-not $SkipTests) {
-    $lastLine = Get-Content $build.Log | Where-Object { $_ -and $_.Trim() } | Select-Object -Last 1
-    $skipMatch = [regex]::Match([string]$lastLine, '^スキップ (\d+) 件\s*$')
-    if (-not $skipMatch.Success) {
-        FailOrWarn "build.ps1 の最後の行から、テストのスキップの件数を読めませんでした（最後の行: $lastLine）。出力: $($build.Log)"
+    # 日本語の行は人向け。機械が読むのは ASCII だけの行 MDX-SKIPPED=n（出力の中から探す。最後の行が何であるかには頼らない）
+    $skipMatch = $null
+    foreach ($logLine in (Get-Content $build.Log)) {
+        $m = [regex]::Match([string]$logLine, '^MDX-SKIPPED=(\d+)\s*$')
+        if ($m.Success) { $skipMatch = $m }
+    }
+    if (-not $skipMatch) {
+        FailOrWarn "build.ps1 の出力から、テストのスキップの件数（MDX-SKIPPED=n の行）を読めませんでした。出力: $($build.Log)"
     }
     elseif ([int]$skipMatch.Groups[1].Value -gt 0 -and -not $SkipPerformanceTests) {
         FailOrWarn ("テストが $($skipMatch.Groups[1].Value) 件スキップされました（テストと同じ見分けの $appName が起動中だと、メモリの性能テストは結論を出しません。Release では利用者のアプリも同じ見分けです）。" +
@@ -371,14 +389,17 @@ if (-not $resume) {
 }
 git push --atomic origin HEAD "refs/tags/$tag"
 if ($LASTEXITCODE -ne 0) {
-    Fail "git push --atomic に失敗しました。原因を取り除いてから、同じコマンドでやり直せます（タグ $tag が今の HEAD を指し、リリースがなければ続きから進みます。ローカルのタグを消すなら git tag -d $tag）"
+    Fail "git push --atomic に失敗しました。リリースはまだ作っていません。原因を取り除いてから、同じコマンドでやり直せます（タグ $tag が今の HEAD を指し、リリースがないので、続きから進みます。ローカルのタグを消すなら git tag -d $tag）"
 }
 
 # --- 9. リリースの作成と、zip・.sha256・.md のアップロード（リリースの URL は gh が表示する） ---
 Write-Host "=== gh release create ===" -ForegroundColor Cyan
 gh release create $tag --title "$appName $tag" --notes-file $NotesFile @assets
 if ($LASTEXITCODE -ne 0) {
-    Fail ("gh release create に失敗しました。タグ $tag は push 済みです。原因を取り除いてから、このスクリプトをもう一度実行するか（続きから進みます）、次のコマンドで作成してください:`n" +
+    Fail ("gh release create に失敗しました。タグ $tag は push 済みです。まず gh release view $tag で、リリースができているかを確かめてください。`n" +
+        "  ・リリースがない: 原因を取り除いてから、このスクリプトをもう一度実行してください（タグが今の HEAD を指し、リリースがないので、続きから進みます）。`n" +
+        "  ・リリースができていて、添付が足りない: 次のコマンドで足してください（gh release upload $tag " + (($assets | ForEach-Object { "`"$_`"" }) -join " ") + " --clobber）。`n" +
+        "  ・または、リリースがないまま手で作るなら:`n" +
         "  gh release create $tag --title `"$appName $tag`" --notes-file `"$NotesFile`" " + (($assets | ForEach-Object { "`"$_`"" }) -join " "))
 }
 
@@ -389,11 +410,13 @@ $remoteAssets = @((($releaseJson -join "`n") | ConvertFrom-Json).assets)
 foreach ($asset in $assets) {
     $name = Split-Path $asset -Leaf
     $remote = $remoteAssets | Where-Object { $_.name -eq $name } | Select-Object -First 1
-    if (-not $remote) { Fail "リリースに添付がありません: $name（gh release upload $tag で足せます）" }
-    if ([int64]$remote.size -ne (Get-Item $asset).Length) { Fail "添付の大きさが手元と違います: $name" }
+    # 添付の照合が合わないとき: リリースはできているので、このスクリプトの再実行では続きから進めない（タグが既にあり、リリースもある）。upload で直す
+    $uploadHint = "リリースはできています。次のコマンドで添付を上げ直してください: gh release upload $tag " + (($assets | ForEach-Object { "`"$_`"" }) -join " ") + " --clobber"
+    if (-not $remote) { Fail "リリースに添付がありません: $name。$uploadHint" }
+    if ([int64]$remote.size -ne (Get-Item $asset).Length) { Fail "添付の大きさが手元と違います: $name。$uploadHint" }
     if ($remote.digest) {
         $localHash = (Get-FileHash -LiteralPath $asset -Algorithm SHA256).Hash.ToLowerInvariant()
-        if ($remote.digest -ne "sha256:$localHash") { Fail "添付の digest が手元と違います: $name" }
+        if ($remote.digest -ne "sha256:$localHash") { Fail "添付の digest が手元と違います: $name。$uploadHint" }
     }
 }
 Write-Host "添付 $($assets.Count) 件を確かめました。" -ForegroundColor Green

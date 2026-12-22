@@ -12,7 +12,7 @@
 #   .\build.ps1 -SkipPerformanceTests   # 性能テスト（TestCategory が Performance）だけを省略する（PC の状態で時間の目標を測れないとき）
 #   .\build.ps1 Release -LockedRestore   # NuGet の復元を、packages.lock.json のとおりに行う（版が違えば失敗する。release.ps1 が付ける）
 #
-# 終わりに、ビルドの警告の件数と、テストのスキップの件数（最後の行が「スキップ n 件」。release.ps1 が読む）を出す。
+# 終わりに、ビルドの警告の件数と、テストのスキップの件数（人向けの「スキップ n 件」と、機械向けの MDX-SKIPPED=n の行。release.ps1 が後者を読む）を出す。
 
 param(
     [ValidateSet("Debug", "Release")]
@@ -166,10 +166,12 @@ try {
 if ($vstestExit -ne 0) { Fail "単体テストに失敗しました（終了コード $vstestExit）" }
 if ($total -lt 1) { Fail "単体テストが 1 件も実行されませんでした（テストのアダプターが読み込めていない可能性があります）" }
 # スキップ（結論を出さなかった性能テストなど）は、ここでは失敗にしないが、見落とさないよう知らせる。
-# 最後の行を「スキップ n 件」の決まった形にする（release.ps1 が読み、スキップがあれば中止する）
+# 人向けの行「スキップ n 件」と、機械が読む行 MDX-SKIPPED=n を出す（release.ps1 が後者を読み、スキップがあれば中止する）
 if ($notExecuted -gt 0) {
     Write-Host ""
     Write-Host "警告: スキップしたテストがあります（テストと同じ見分けの MarkdownExplorer が起動中だと、メモリの性能テストは測りません。Release のテストでは利用者のアプリも同じ見分けです）。" -ForegroundColor Yellow
 }
 Write-Host "スキップ $notExecuted 件"
+# 機械が読む行（ASCII だけ。release.ps1 が出力の中から探す）
+Write-Host "MDX-SKIPPED=$notExecuted"
 exit 0
