@@ -288,6 +288,9 @@ Partial Public Class ExplorerForm
 
     ''' <summary>「本文索引を作成中」の知らせ（02 §3.9）。</summary>
     Private Shared Function ProgressNotice(progress As FullTextProgress) As String
+        If progress.Stopped Then
+            Return String.Format(Globalization.CultureInfo.CurrentCulture, ProgressNoticePrefix & "（書き込みに続けて失敗したので止めています。{0:N0}／{1:N0} 件）。結果は一部です。ディスクの空きを確かめ、設定の索引のページの再構築をしてください。", progress.Done, progress.Total)
+        End If
         Return String.Format(Globalization.CultureInfo.CurrentCulture, ProgressNoticePrefix & "（{0:N0}／{1:N0} 件）。結果は一部です。", progress.Done, progress.Total)
     End Function
 
@@ -430,7 +433,8 @@ Partial Public Class ExplorerForm
         Dim fullText As FullTextService = AppServices.FullText
         Dim progress As FullTextProgress = CurrentFullTextProgress()
         FullTextStatusLabel.Text = If(progress.IsBusy,
-                                      String.Format(Globalization.CultureInfo.CurrentCulture, "本文索引を作成中（{0:N0}／{1:N0} 件）", progress.Done, progress.Total), "")
+                                      String.Format(Globalization.CultureInfo.CurrentCulture, If(progress.Stopped, "本文索引を作成中（書き込みの失敗で停止中。{0:N0}／{1:N0} 件）", "本文索引を作成中（{0:N0}／{1:N0} 件）"),
+                                                    progress.Done, progress.Total), "")
         ' 本文索引の準備を待っていた入力は、検索バーのもの（アクティブなペインで検索する）
         Dim searchNow As Boolean = _searchWaitingForFullText AndAlso (fullText IsNot Nothing OrElse AppServices.FullTextFailed)
         ' 「作成中」の知らせの行は、見えているペインごとに書き直す（アクティブなペインで検索し直すなら、その結果が出すので書かない。M4-172 のレビュー）

@@ -17,8 +17,13 @@ Public Class FullTextIngesterTests
         Public ReadOnly CloudOnly As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
         Public ReadOnly Denied As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
 
+        ''' <summary>このパスの読み込みは、<see cref="Release"/> が True になるまで返らない（止まった場所のまね）。</summary>
+        Public BlockPath As String
+        Public ReadOnly Release As New ManualResetEventSlim(False)
+
         Public Function GetEntry(path As String) As FileEntry Implements IFileEntryReader.GetEntry
             If Denied.Contains(path) Then Throw New UnauthorizedAccessException("拒否: " & path)
+            If BlockPath IsNot Nothing AndAlso String.Equals(path, BlockPath, StringComparison.OrdinalIgnoreCase) Then Release.Wait(TimeSpan.FromSeconds(30))
             If Directory.Exists(path) Then Return New FileEntry(IO.Path.GetFileName(path), FileAttributes.Directory, 0, DateTime.MinValue)
             Dim info As New FileInfo(path)
             If Not info.Exists Then Throw New FileNotFoundException("ない", path)
@@ -257,6 +262,58 @@ Public Class FullTextIngesterTests
                 store.Journal.Touch(a)
                 Assert.IsTrue(applied.Wait(TimeSpan.FromSeconds(10)), "消す")
                 Assert.AreEqual(0L, Matches("取り込む本文"))
+            End Using
+        End Using
+    End Sub
+
+    ''' <summary>
+    ''' 場所が応答しなくても（時間切れ・止まった）、待ち行列の文書を捨てない。その場所を少し休ませて、応答が戻ったら取り込む（B-FT-02。M4-304）。
+    ''' </summary>
+    <TestMethod>
+    Public Sub ServiceKeepsDocumentsWhenPlaceDoesNotRespond()
+        Dim a As String = Write("a.md", "# 文書 A" & vbLf & "止まった場所の本文です")
+        Dim b As String = Write("b.md", "# 文書 B" & vbLf & "後ろの本文です")
+        _entries.BlockPath = a
+        Using store As New IndexStore(New NameIndex(New TextNormalizer(True)))
+            Using service As New FullTextService(_database, store, Function() New FullTextTarget({".md"}, {1US}), Nothing, _entries, New ReadGate(TimeSpan.FromMilliseconds(150)),
+                                                 placeRest:=TimeSpan.FromMilliseconds(100))
+                service.Ingests.AddRange({New FullTextIngestRequest(a, 1, 1), New FullTextIngestRequest(b, 1, 1)})
+                Thread.Sleep(600)
+                Assert.IsTrue(service.GetProgress().IsBusy, "捨てずに待ち行列へ戻している")
+                Assert.AreEqual(0L, Matches("後ろの本文"), "止まった場所の文書は、場所が戻るまで読めない")
+                _entries.Release.Set()
+                Dim deadline As DateTime = DateTime.UtcNow.AddSeconds(15)
+                While service.GetProgress().IsBusy AndAlso DateTime.UtcNow < deadline
+                    Thread.Sleep(50)
+                End While
+                Assert.IsFalse(service.GetProgress().IsBusy, "応答が戻ったら取り込み終える")
+                Assert.AreEqual(1L, Matches("止まった場所の本文"))
+                Assert.AreEqual(1L, Matches("後ろの本文"))
+            End Using
+        End Using
+    End Sub
+
+    ''' <summary>書き込みに失敗しても、待ち行列へ戻す。続けて失敗したら止めて知らせる（B-FT-03。M4-304）。</summary>
+    <TestMethod>
+    Public Sub ServiceStopsAfterRepeatedWriteFailures()
+        Dim path As String = Write("a.md", "# 文書 A" & vbLf & "書けない本文です")
+        ' 全文索引の表を消して、書き込みを失敗させる
+        Using connection As SqliteConnection = _database.OpenConnection(), command As SqliteCommand = connection.CreateCommand()
+            command.CommandText = "DROP TABLE md_fts;"
+            command.ExecuteNonQuery()
+        End Using
+        Using store As New IndexStore(New NameIndex(New TextNormalizer(True)))
+            Using service As New FullTextService(_database, store, Function() New FullTextTarget({".md"}, {1US}), Nothing, _entries, New ReadGate(TimeSpan.FromSeconds(5)),
+                                                 writeBackoff:=TimeSpan.FromMilliseconds(5))
+                service.Ingests.Add(New FullTextIngestRequest(path, 1, 1))
+                Dim deadline As DateTime = DateTime.UtcNow.AddSeconds(15)
+                While Not service.GetProgress().Stopped AndAlso DateTime.UtcNow < deadline
+                    Thread.Sleep(20)
+                End While
+                Dim progress As FullTextProgress = service.GetProgress()
+                Assert.IsTrue(progress.Stopped, "続けて失敗したら止めて知らせる")
+                Assert.IsTrue(progress.IsBusy, "文書は待ち行列に残っている")
+                Assert.AreEqual(1, service.Ingests.Count)
             End Using
         End Using
     End Sub
