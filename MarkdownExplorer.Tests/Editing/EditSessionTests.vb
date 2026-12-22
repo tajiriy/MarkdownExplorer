@@ -430,4 +430,5 @@ Public Class EditSessionTests
         Assert.AreEqual("a | b" & vbLf & "-|-" & vbLf & "1 | 2", session.Text)
     End Sub
 
+
 End Class

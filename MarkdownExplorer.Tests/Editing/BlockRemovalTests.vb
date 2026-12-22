@@ -288,4 +288,20 @@ Public Class BlockRemovalTests
         Assert.AreEqual(Join("[a]: /u", "", "次"), result)
     End Sub
 
+    ''' <summary>列を折り返さない印の位置は構文木の見出しのセルから取る: リストの印と同じ行で始まる表・見出しのコードの中の <c>|</c> でもずれない（B-ED-07。M4-293）。</summary>
+    <TestMethod>
+    Public Sub NoWrapUsesParsedHeaderCells()
+        Dim listed As String = Join("- | a | b |", "  |---|---|", "  | 1 | 2 |")
+        Dim listedTable As EditBlock = EditRendering.Check(listed, Token).Blocks.First(Function(b) b.Kind = EditBlockKind.Table)
+        Dim listedAdded As String = Applied(listed, TableAlignment.SetNoWrap(listed, listedTable, 0, True).Edit)
+        Assert.AreEqual(Join("- | a<!-- nowrap --> | b |", "  |---|---|", "  | 1 | 2 |"), listedAdded)
+        CollectionAssert.AreEqual(New Integer() {0}, TableAlignment.NoWrapColumns(EditRendering.Check(listedAdded, Token).Blocks.First(Function(b) b.Kind = EditBlockKind.Table)))
+
+        Dim code As String = Join("| `x|y` | b |", "|---|---|", "| 1 | 2 |")
+        Dim codeTable As EditBlock = EditRendering.Check(code, Token).Blocks(0)
+        Dim codeAdded As String = Applied(code, TableAlignment.SetNoWrap(code, codeTable, 1, True).Edit)
+        Assert.AreEqual(Join("| `x|y` | b<!-- nowrap --> |", "|---|---|", "| 1 | 2 |"), codeAdded)
+        CollectionAssert.AreEqual(New Integer() {1}, TableAlignment.NoWrapColumns(EditRendering.Check(codeAdded, Token).Blocks(0)))
+    End Sub
+
 End Class

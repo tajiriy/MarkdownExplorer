@@ -36,11 +36,16 @@ Namespace Editing
     ''' <summary>表のソースの行（0 から数える。<see cref="EditBlock.Table"/>）。</summary>
     Public NotInheritable Class EditTable
 
-        Friend Sub New(headerLine As Integer, bodyLines As IReadOnlyList(Of Integer), noWrapMarks As IReadOnlyList(Of IReadOnlyList(Of SourceSpan)))
+        Friend Sub New(headerLine As Integer, bodyLines As IReadOnlyList(Of Integer), noWrapMarks As IReadOnlyList(Of IReadOnlyList(Of SourceSpan)),
+                       headerCells As IReadOnlyList(Of SourceSpan))
             Me.HeaderLine = headerLine
             Me.BodyLines = bodyLines
             Me.NoWrapMarks = noWrapMarks
+            Me.HeaderCells = headerCells
         End Sub
+
+        ''' <summary>見出しの行のセル（構文木の <c>TableCell</c>。行の中の位置の順）のソースの範囲（両端を含む。M4-293）。</summary>
+        Friend ReadOnly Property HeaderCells As IReadOnlyList(Of SourceSpan)
 
         ''' <summary>
         ''' 見出しの行のセル（行の中の位置の順）ごとの、列を折り返さない印（<c>&lt;!-- nowrap --&gt;</c>）のソースの範囲（<see cref="MarkdownConverter.NoWrapMarks"/>。
@@ -908,7 +913,16 @@ Namespace Editing
             For Each column As List(Of HtmlInline) In MarkdownConverter.NoWrapMarks(table)
                 marks.Add(column.Select(Function(mark) mark.Span).ToList())
             Next
-            Return New EditTable(header, body, marks)
+            Dim headerCells As New List(Of SourceSpan)()
+            For Each row As TableRow In table.OfType(Of TableRow)()
+                If row.IsHeader Then
+                    For Each cell As TableCell In row.OfType(Of TableCell)()
+                        headerCells.Add(cell.Span)
+                    Next
+                    Exit For
+                End If
+            Next
+            Return New EditTable(header, body, marks, headerCells)
         End Function
 
         ' ---- ラン ----
