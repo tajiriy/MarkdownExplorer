@@ -29,6 +29,9 @@ Namespace Platform
         Private Const CREATE_ALWAYS As UInteger = 2UI
         Private Const FILE_ATTRIBUTE_NORMAL As UInteger = &H80UI
 
+        ''' <summary>ボリュームの機能: 名前付きストリーム（代替データストリーム）を持てる。</summary>
+        Private Const FILE_NAMED_STREAMS As UInteger = &H40000UI
+
         Private Const ERROR_FILE_NOT_FOUND As Integer = 2
         Private Const ERROR_PATH_NOT_FOUND As Integer = 3
         Private Const ERROR_NOT_SUPPORTED As Integer = 50
@@ -38,6 +41,34 @@ Namespace Platform
         <DllImport("kernel32.dll", CharSet:=CharSet.Unicode, SetLastError:=True)>
         Private Shared Function CreateFileW(fileName As String, desiredAccess As UInteger, shareMode As UInteger, securityAttributes As IntPtr,
                                             creationDisposition As UInteger, flagsAndAttributes As UInteger, templateFile As IntPtr) As SafeFileHandle
+        End Function
+
+        <DllImport("kernel32.dll", CharSet:=CharSet.Unicode, SetLastError:=True, EntryPoint:="GetVolumeInformationW")>
+        Private Shared Function GetVolumeInformation(rootPathName As String, volumeNameBuffer As Text.StringBuilder, volumeNameSize As UInteger, ByRef volumeSerialNumber As UInteger,
+                                                     ByRef maximumComponentLength As UInteger, ByRef fileSystemFlags As UInteger, fileSystemNameBuffer As Text.StringBuilder,
+                                                     fileSystemNameSize As UInteger) As <MarshalAs(UnmanagedType.Bool)> Boolean
+        End Function
+
+        ''' <summary>
+        ''' path のボリュームが、名前付きストリーム（代替データストリーム）を持てるか。持てないと分かったときだけ False（NAS・FAT など。エラー番号を決め打ちして
+        ''' 「印がない」と見分けると、ほかの番号を返す共有で、その共有の zip がすべて失敗する。B-ZP-09）。ボリュームの情報を読めなければ（形の違うパス・切断など）、
+        ''' True として、開いたときのエラーで見分ける。
+        ''' </summary>
+        Friend Shared Function SupportsNamedStreams(path As String) As Boolean
+            Dim root As String
+            Try
+                root = Core.FileSystem.LongPath.ToNormal(path)
+                root = IO.Path.GetPathRoot(root)
+            Catch ex As ArgumentException
+                Return True
+            End Try
+            If String.IsNullOrEmpty(root) Then Return True
+            If Not root.EndsWith("\", StringComparison.Ordinal) Then root &= "\"
+            Dim serial As UInteger
+            Dim maximum As UInteger
+            Dim flags As UInteger
+            If Not GetVolumeInformation(root, Nothing, 0UI, serial, maximum, flags, Nothing, 0UI) Then Return True
+            Return (flags And FILE_NAMED_STREAMS) <> 0
         End Function
 
         ''' <summary>
@@ -53,6 +84,8 @@ Namespace Platform
 
         ''' <summary>path の印の中身（ない・写さないなら Nothing）。</summary>
         Friend Shared Function ReadMark(path As String) As Byte()
+            ' 代替データストリームを持てないボリュームには、印がない（NAS などで、エラー番号の違いに頼らない。B-ZP-09）
+            If Not SupportsNamedStreams(path) Then Return Nothing
             Using handle As SafeFileHandle = CreateFileW(LongPath.ToExtended(path) & StreamSuffix, GENERIC_READ, FILE_SHARE_ALL, IntPtr.Zero, OPEN_EXISTING,
                                                          FILE_ATTRIBUTE_NORMAL, IntPtr.Zero)
                 If handle.IsInvalid Then

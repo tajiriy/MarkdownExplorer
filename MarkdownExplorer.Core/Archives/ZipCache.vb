@@ -91,19 +91,11 @@ Namespace Archives
                     token.ThrowIfCancellationRequested()
                     KeepModifiedCopy(target)
                     WriteSource(folder, zipPath, zipLength, zipLastWriteTimeUtc)
-                    ZipExtractor.Extract(zipPath, entry, target, token, written)
-                    If _afterExtract IsNot Nothing Then
-                        Dim marked As Boolean = False
-                        Try
-                            _afterExtract(zipPath, target)
-                            ' 印（代替データストリーム）を書くと更新日時が変わるので、zip の中のものに戻す（次に使うときの確かめのため）
-                            File.SetLastWriteTimeUtc(LongPath.ToExtended(target), entry.LastWriteTime.ToUniversalTime())
-                            marked = True
-                        Finally
-                            ' 印を付けられなかったファイルは消す（残すと、次は取り出し済みとして、印のないまま使われる）
-                            If Not marked Then DeleteQuietly(target)
-                        End Try
-                    End If
+                    ' 印は、名前を替える前の書きかけ（.partial）に付ける（印のない完成品を見せない。付けられなければ、書きかけを消して失敗にする。B-ZP-08）。
+                    ' 印を書くと更新日時が変わるので、取り出し側が印の後に zip の中の日時にする（次に使うときの確かめのため）
+                    Dim beforePlace As Action(Of String) = Nothing
+                    If _afterExtract IsNot Nothing Then beforePlace = Sub(partialFile) _afterExtract(zipPath, partialFile)
+                    ZipExtractor.Extract(zipPath, entry, target, token, written, beforePlace)
                     If markReadOnly Then AddReadOnlyAttribute(target)
                     Return target
                 Finally
@@ -198,15 +190,6 @@ Namespace Archives
                 Return Nothing
             End Try
         End Function
-
-        ''' <summary>ファイルを消す（消せなくても、元の例外を隠さない）。</summary>
-        Private Shared Sub DeleteQuietly(path As String)
-            Try
-                File.Delete(LongPath.ToExtended(path))
-            Catch ex As Exception When TypeOf ex Is IOException OrElse TypeOf ex Is UnauthorizedAccessException
-                ' 使われているなど（起動ごとの一時フォルダなので、次の起動で消える）
-            End Try
-        End Sub
 
         Private Function EnterFile(target As String) As FileLock
             SyncLock _locksGate

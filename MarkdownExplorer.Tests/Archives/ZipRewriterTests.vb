@@ -414,6 +414,64 @@ Public Class ZipRewriterTests
         Assert.AreEqual(0, HiddenFiles().Length)
     End Sub
 
+    ''' <summary>
+    ''' フォルダの名前を変えるとき、配下に、読んだ文字から元のバイト列に戻らない名前（UTF-8 の印のない名前の壊れた並び）があれば断る（書き直すと文字化けが確定する。
+    ''' B-ZP-05）。戻る名前だけなら変えられる。
+    ''' </summary>
+    <TestMethod>
+    Public Sub RefusesRenamingFoldersWithNamesThatDoNotRoundTrip()
+        Dim brokenName As Byte() = Encoding.ASCII.GetBytes("dir/").Concat({CByte(&H81), CByte(&H20)}).Concat(Encoding.ASCII.GetBytes(".txt")).ToArray()
+        Dim bytes As Byte() = New RawZip().Add("ok/a.txt", "a").AddRaw(brokenName, Encoding.ASCII.GetBytes("b"), 0, ZipEntryInfo.MethodStored).Build()
+        Dim zip As String = WriteBytes("a.zip", bytes)
+        Dim before As Byte() = IO.File.ReadAllBytes(zip)
+
+        Dim refuse As New ZipChanges()
+        refuse.Rename("dir", "dir2")
+        Dim failure As ZipRewriteException = Assert.ThrowsExactly(Of ZipRewriteException)(Sub() Rewrite(zip, refuse))
+        Assert.AreEqual(ZipRewriteProblem.NameNotPreserved, failure.Problem)
+        CollectionAssert.AreEqual(before, IO.File.ReadAllBytes(zip), "断ったときは zip を変えない")
+
+        Dim allowed As New ZipChanges()
+        allowed.Rename("ok", "ok2")
+        Rewrite(zip, allowed)
+        CollectionAssert.Contains(ReadEntries(zip).Keys.ToList(), "ok2/a.txt")
+    End Sub
+
+    ''' <summary>
+    ''' 本物の <c>File.Replace</c> で、退避先（元の zip）が置き換えの後に隠し属性を持つとは限らない（B-ZP-04）。退避先を消せなくても（ここでは、ほかが開いたまま）、
+    ''' 次に書き直すときの片付け（隠しのものだけを消す）の対象になるよう、置き換えの直後に退避先へ隠し属性を付ける。
+    ''' </summary>
+    <TestMethod>
+    Public Sub HidesBackupLeftBehindAfterRealReplace()
+        Dim zip As String = CreateZip("a.zip", True, "a.txt", "b.txt")
+        Dim held As FileStream = Nothing
+        Dim leftBackup As String = Nothing
+        Dim attributesRightAfterReplace As FileAttributes
+        Dim rewriter As New ZipRewriter(NullLog.Instance, ShiftJis,
+                                        Sub(temporary, target, backup)
+                                            IO.File.Replace(temporary, target, backup, True)
+                                            attributesRightAfterReplace = IO.File.GetAttributes(backup)
+                                            leftBackup = backup
+                                            ' 消せないように、削除を許さずに開いたままにする
+                                            held = New FileStream(backup, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)
+                                        End Sub)
+        Dim changes As New ZipChanges()
+        changes.Delete("a.txt")
+        Try
+            Rewrite(zip, changes, rewriter)
+            Assert.IsNotNull(leftBackup)
+            Assert.IsTrue(IO.File.Exists(leftBackup), "削除できないので残る")
+            Assert.AreEqual(FileAttributes.Hidden, IO.File.GetAttributes(leftBackup) And FileAttributes.Hidden, "残った退避先は隠し属性を持つ（片付けの対象）。置き換え直後は " & attributesRightAfterReplace.ToString())
+        Finally
+            If held IsNot Nothing Then held.Dispose()
+        End Try
+        ' 次に同じ zip を書き直すとき、残った退避先を片付ける
+        Dim more As New ZipChanges()
+        more.Delete("b.txt")
+        Rewrite(zip, more)
+        Assert.IsFalse(IO.File.Exists(leftBackup))
+    End Sub
+
     ''' <summary>書き直した zip の属性は元の zip と同じ（一時ファイルの隠し属性が残らない）。古い一時ファイル・退避先は消す。</summary>
     <TestMethod>
     Public Sub KeepsAttributesAndRemovesStaleFiles()

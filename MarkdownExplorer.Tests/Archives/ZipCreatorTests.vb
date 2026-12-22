@@ -209,6 +209,44 @@ Public Class ZipCreatorTests
         CollectionAssert.AreEquivalent({"a.zip", "b.zip", ".a.zip.notours.tmp"}, LeftoverNames())
     End Sub
 
+    ''' <summary>
+    ''' 圧縮の途中でアプリが落ちて残った、ほかの zip の名前の置き去り（隠しの一時ファイルと、名前を押さえた空のファイル）は、次に別の zip を作るときに片付ける。
+    ''' 新しいもの（書いている途中かもしれない）・隠しでないもの・開かれているもの・空でない zip は残す（B-ZP-11）。
+    ''' </summary>
+    <TestMethod>
+    Public Sub CleansAbandonedFilesOfOtherZips()
+        Dim source As String = WriteFile("a.txt", "hello")
+        Dim old As DateTime = DateTime.UtcNow - ZipCreator.AbandonedAge - TimeSpan.FromMinutes(1)
+        Dim crashedTemp As String = WriteFile(".crashed.zip.0123abcd.tmp", "partial")
+        Dim crashedPlaceholder As String = WriteFile("crashed.zip", "")
+        Dim freshTemp As String = WriteFile(".fresh.zip.0123abce.tmp", "partial")
+        Dim freshPlaceholder As String = WriteFile("fresh.zip", "")
+        Dim visibleTemp As String = WriteFile(".visible.zip.0123abcf.tmp", "keep")
+        Dim busyTemp As String = WriteFile(".busy.zip.0123abd0.tmp", "partial")
+        Dim busyPlaceholder As String = WriteFile("busy.zip", "")
+        Dim realZip As String = WriteFile("real.zip", "not empty")
+        Dim realTemp As String = WriteFile(".real.zip.0123abd1.tmp", "partial")
+        For Each path As String In {crashedTemp, crashedPlaceholder, busyTemp, busyPlaceholder, realTemp, visibleTemp}
+            IO.File.SetLastWriteTimeUtc(path, old)
+        Next
+        For Each path As String In {crashedTemp, freshTemp, busyTemp, realTemp}
+            IO.File.SetAttributes(path, FileAttributes.Hidden)
+        Next
+        Using held As New FileStream(busyTemp, FileMode.Open, FileAccess.Read, FileShare.None)
+            Dim zip As String = CreateZip("new.zip", source)
+            Assert.IsTrue(IO.File.Exists(zip))
+        End Using
+        Assert.IsFalse(IO.File.Exists(crashedTemp), "置き去りの一時ファイルは消す")
+        Assert.IsFalse(IO.File.Exists(crashedPlaceholder), "名前を押さえたまま空のファイルも消す")
+        Assert.IsTrue(IO.File.Exists(freshTemp), "新しい一時ファイルは書いている途中かもしれない")
+        Assert.IsTrue(IO.File.Exists(freshPlaceholder))
+        Assert.IsTrue(IO.File.Exists(visibleTemp), "隠しでないものは触らない")
+        Assert.IsTrue(IO.File.Exists(busyTemp), "開かれているものは消せない")
+        Assert.IsTrue(IO.File.Exists(busyPlaceholder), "一時ファイルを消せなかったなら、空のファイルも残す")
+        Assert.IsFalse(IO.File.Exists(realTemp))
+        Assert.IsTrue(IO.File.Exists(realZip), "空でない zip は消さない")
+    End Sub
+
     ''' <summary>一時ファイルの名前の形（ワイルドカードの短い名前の一致を除く）と、DOS の日時の範囲。</summary>
     <TestMethod>
     Public Sub ChecksTemporaryNamesAndDosRange()

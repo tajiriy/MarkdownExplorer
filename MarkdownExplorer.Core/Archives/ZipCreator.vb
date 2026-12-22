@@ -235,6 +235,7 @@ Namespace Archives
             Dim installed As Boolean = False
             Try
                 DeleteStaleTemporaries(folder, zipName)
+                DeleteAbandonedFiles(folder)
                 temporary = IO.Path.Combine(folder, TemporaryName(zipName))
                 ' 書き終えるまで開いたままにする（同じ先頭 40 文字の別の zip を作る処理が、古い一時ファイルとして消さないように）
                 Using stream As New FileStream(LongPath.ToExtended(temporary), FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, BufferSize)
@@ -435,6 +436,48 @@ Namespace Archives
                 Next
             Catch ex As Exception When TypeOf ex Is IOException OrElse TypeOf ex Is UnauthorizedAccessException
                 _log.Write(LogLevel.Warning, "前に残った zip の一時ファイルを確かめられなかった: " & folder, ex)
+            End Try
+        End Sub
+
+        ''' <summary>ほかの zip の名前の、置き去りの一時ファイルとみなすまでの古さ（書いている途中のものは、開いたままで消せない。これは、さらに念のため）。</summary>
+        Friend Shared ReadOnly AbandonedAge As TimeSpan = TimeSpan.FromMinutes(5)
+
+        ''' <summary>
+        ''' folder にある、ほかの zip の名前の置き去りのファイルを片付ける（B-ZP-11）。圧縮の途中でアプリが落ちると、空の zip（名前を押さえたファイル）と隠しの一時ファイルが
+        ''' 残り、同じ名前で作り直すと別の名前（「 (2)」）になるので、同じ名前の片付け（<see cref="DeleteStaleTemporaries"/>）の対象から外れる。隠しで、名前が一時ファイルの形で、
+        ''' 更新から <see cref="AbandonedAge"/> たち、開かれていない（消せる）ものだけを消す。名前が 40 文字に収まる zip なら、押さえたまま空のファイルも消す。
+        ''' </summary>
+        Private Sub DeleteAbandonedFiles(folder As String)
+            Try
+                For Each path As String In Directory.EnumerateFiles(LongPath.ToExtended(folder), ".*.tmp")
+                    Dim name As String = IO.Path.GetFileName(path)
+                    ' 「.<名前の先頭>.<16 進 8 文字>.tmp」の形か
+                    Dim stem As String = If(name.Length > 14, name.Substring(1, name.Length - 14), "")
+                    If stem.Length = 0 OrElse Not IsTemporaryName(name, "." & stem & ".") Then Continue For
+                    Dim info As New FileInfo(path)
+                    If (info.Attributes And FileAttributes.Hidden) = 0 OrElse DateTime.UtcNow - info.LastWriteTimeUtc < AbandonedAge Then Continue For
+                    Try
+                        If (info.Attributes And FileAttributes.ReadOnly) <> 0 Then info.Attributes = info.Attributes And Not FileAttributes.ReadOnly
+                        info.Delete()
+                    Catch ex As Exception When TypeOf ex Is IOException OrElse TypeOf ex Is UnauthorizedAccessException
+                        Continue For ' 開かれている（書いている途中）
+                    End Try
+                    _log.Write(LogLevel.Info, "前に残ったほかの zip の一時ファイルを消す: " & LongPath.ToNormal(path))
+                    If stem.Length < NameHeadLength Then
+                        Dim placeholderPath As String = IO.Path.Combine(folder, stem)
+                        Dim placeholder As New FileInfo(LongPath.ToExtended(placeholderPath))
+                        If placeholder.Exists AndAlso placeholder.Length = 0 AndAlso DateTime.UtcNow - placeholder.LastWriteTimeUtc >= AbandonedAge Then
+                            Try
+                                placeholder.Delete()
+                                _log.Write(LogLevel.Info, "前に残った空の zip（名前を押さえたまま）を消す: " & placeholderPath)
+                            Catch ex As Exception When TypeOf ex Is IOException OrElse TypeOf ex Is UnauthorizedAccessException
+                                _log.Write(LogLevel.Warning, "前に残った空の zip を消せなかった: " & placeholderPath, ex)
+                            End Try
+                        End If
+                    End If
+                Next
+            Catch ex As Exception When TypeOf ex Is IOException OrElse TypeOf ex Is UnauthorizedAccessException
+                _log.Write(LogLevel.Warning, "前に残ったほかの zip の一時ファイルを確かめられなかった: " & folder, ex)
             End Try
         End Sub
 

@@ -101,7 +101,7 @@ Public Class ZipExpanderTests
         Assert.IsTrue(Directory.Exists(Path.Combine(destination, "empty")))
         Assert.AreEqual(New DateTime(2024, 5, 6, 7, 8, 10), IO.File.GetLastWriteTime(Path.Combine(destination, "docs\guide.md")))
         Assert.AreEqual(3, marked.Count)
-        Assert.IsTrue(marked.Contains(Path.Combine(destination, "docs\sub\deep.txt")))
+        Assert.IsTrue(marked.Contains(ZipExtractor.PartialPathOf(Path.Combine(destination, "docs\sub\deep.txt"))), "印は、名前を替える前の書きかけに付ける")
         Assert.AreEqual(plan.TotalBytes, reports.Last().DoneBytes)
         Assert.AreEqual(plan.TotalBytes, reports.Last().TotalBytes)
         Assert.AreEqual(0, Directory.GetFiles(destination, "*.partial", SearchOption.AllDirectories).Length)

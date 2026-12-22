@@ -33,6 +33,7 @@ Partial Public Class ExplorerForm
             attempted = True
             Dim token As CancellationToken = job.Cancellation.Token
             ' 断ったときも、仮の項目を消す読み直しを通るように、途中で Return しない
+            NoticeZipWait(zipPath, forWrite:=True)
             Using lease As IDisposable = Await AppServices.ZipLocks.EnterWriteAsync(zipPath, token)
                 If Await CheckZipLocationAsync(zipPath, token) Then
                     Dim zip As FileEntry = Await RunZipWorkAsync(job, Function(workToken, progress) New FileAttributesReader().GetEntry(zipPath))

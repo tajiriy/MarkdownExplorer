@@ -94,18 +94,21 @@ Namespace Archives
         End Function
 
         ''' <summary>zipPath の zip から entry を取り出して destinationPath に置く（<see cref="Extract(Stream, ZipEntryInfo, String, CancellationToken, Action(Of Long))"/>）。</summary>
-        Public Shared Sub Extract(zipPath As String, entry As ZipEntryInfo, destinationPath As String, token As CancellationToken, Optional written As Action(Of Long) = Nothing)
+        Public Shared Sub Extract(zipPath As String, entry As ZipEntryInfo, destinationPath As String, token As CancellationToken, Optional written As Action(Of Long) = Nothing,
+                                  Optional beforePlace As Action(Of String) = Nothing)
             Using zip As FileStream = OpenZip(zipPath)
-                Extract(zip, entry, destinationPath, token, written)
+                Extract(zip, entry, destinationPath, token, written, beforePlace)
             End Using
         End Sub
 
         ''' <summary>
         ''' zip（位置を変えられるもの）から entry（ファイルの項目）を取り出して destinationPath に置く（フォルダがなければ作る。同じ名前のファイルがあれば
         ''' 書き終えてから置き換える）。written は書いたバイト数（増えた分）を受ける。取り出さない項目は <see cref="ZipExtractException"/>、中身が目録と合わない・
-        ''' 壊れているときは <see cref="InvalidDataException"/>。取り消し・失敗では、書きかけ（<c>.partial</c>）を消す。
+        ''' 壊れているときは <see cref="InvalidDataException"/>。取り消し・失敗では、書きかけ（<c>.partial</c>）を消す。beforePlace は、書き終えた書きかけのパスを
+        ''' 受けて、名前を替える前に呼ぶ（印を付ける口）。
         ''' </summary>
-        Public Shared Sub Extract(zip As Stream, entry As ZipEntryInfo, destinationPath As String, token As CancellationToken, Optional written As Action(Of Long) = Nothing)
+        Public Shared Sub Extract(zip As Stream, entry As ZipEntryInfo, destinationPath As String, token As CancellationToken, Optional written As Action(Of Long) = Nothing,
+                                  Optional beforePlace As Action(Of String) = Nothing)
             If zip Is Nothing Then Throw New ArgumentNullException(NameOf(zip))
             If entry Is Nothing Then Throw New ArgumentNullException(NameOf(entry))
             If String.IsNullOrEmpty(destinationPath) Then Throw New ArgumentException("取り出す先が空です。", NameOf(destinationPath))
@@ -122,6 +125,9 @@ Namespace Archives
                     Using output As New FileStream(LongPath.ToExtended(partialPath), FileMode.Create, FileAccess.Write, FileShare.None, BufferSize)
                         Copy(reader, output, token, written)
                     End Using
+                    ' 印（「インターネットから来た」。代替データストリーム）は、名前を替える前に書きかけのファイルへ付ける（印のない完成品を見せない。B-ZP-08）。
+                    ' 書くと更新日時が変わるので、日時はその後に zip の中のものにする。投げたら失敗として、書きかけを消す
+                    beforePlace?.Invoke(partialPath)
                     File.SetLastWriteTimeUtc(LongPath.ToExtended(partialPath), entry.LastWriteTime.ToUniversalTime())
                     Replace(partialPath, destinationPath)
                     completed = True

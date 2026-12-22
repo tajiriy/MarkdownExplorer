@@ -23,6 +23,8 @@ Namespace Archives
         NotFound
         ''' <summary>名前の変更・足す先に、同じ名前（Windows のパスとして同じ）の項目がある。</summary>
         NameExists
+        ''' <summary>名前を変えるフォルダの配下に、名前を元のバイト列に戻せない項目がある（書き直すと文字化けが確定する。B-ZP-05）。</summary>
+        NameNotPreserved
     End Enum
 
     ''' <summary>zip の中を、わけ（<see cref="Problem"/>）があって書き直さなかった（元の zip は変えていない）。</summary>
@@ -56,6 +58,8 @@ Namespace Archives
                     Return "一覧を出した後に、zip がほかで変わりました"
                 Case ZipRewriteProblem.NotFound
                     Return "項目が見つかりません"
+                Case ZipRewriteProblem.NameNotPreserved
+                    Return "名前を元の文字コードのまま保てない項目があるので、名前を変えられません"
                 Case Else
                     Return "同じ名前の項目があります"
             End Select
@@ -249,7 +253,7 @@ Namespace Archives
                     Dim catalog As ZipCatalog = ZipCatalog.Read(original, _legacyEncoding)
                     If Not String.Equals(catalog.Fingerprint, expectedFingerprint, StringComparison.Ordinal) Then Throw New ZipRewriteException(ZipRewriteProblem.Changed, zipPath)
                     If catalog.IsZip64 OrElse catalog.Entries.Any(Function(entry) entry.UsesZip64) Then Throw New ZipRewriteException(ZipRewriteProblem.Zip64, zipPath)
-                    Dim items As List(Of RewriteItem) = Apply(catalog, changes)
+                    Dim items As List(Of RewriteItem) = Apply(catalog, changes, _legacyEncoding, token)
                     If items.Count > MaxEntries Then Throw New ZipRewriteException(ZipRewriteProblem.NeedsZip64, zipPath)
                     ' (2) 同じフォルダの隠しの一時ファイルに書く
                     DeleteStaleFiles(folder, zipName)
@@ -339,17 +343,19 @@ Namespace Archives
         End Function
 
         ''' <summary>目録の項目に changes を順に当て、書く項目（元の項目は目録の順、足した項目はその後に足した順）を返す。</summary>
-        Private Shared Function Apply(catalog As ZipCatalog, changes As ZipChanges) As List(Of RewriteItem)
+        Private Shared Function Apply(catalog As ZipCatalog, changes As ZipChanges, legacyEncoding As Encoding, token As CancellationToken) As List(Of RewriteItem)
             Dim items As New ItemSet()
             For Each entry As ZipEntryInfo In catalog.Entries
                 items.Add(New RewriteItem(entry, entry.InnerPath, entry.IsDirectory, Nothing))
             Next
             For Each change As ZipChange In changes.Items
+                ' 変更の数 × 項目の数の処理なので、1 つ当てるごとに取り消しを見る（B-ZP-10）
+                token.ThrowIfCancellationRequested()
                 Select Case change.Kind
                     Case ZipChangeKind.Delete
                         If items.RemoveUnder(change.InnerPath) = 0 Then Throw New ZipRewriteException(ZipRewriteProblem.NotFound, change.InnerPath)
                     Case ZipChangeKind.Rename
-                        Rename(items, change.InnerPath, change.NewName)
+                        Rename(items, change.InnerPath, change.NewName, legacyEncoding)
                     Case ZipChangeKind.AddFolder
                         RequireNoFileAbove(items, change.InnerPath)
                         If items.IsFile(change.InnerPath) Then Throw New ZipRewriteException(ZipRewriteProblem.NameExists, change.InnerPath)
@@ -365,7 +371,7 @@ Namespace Archives
         End Function
 
         ''' <summary>innerPath とその配下の項目の名前を、最後の要素を newName にした名前に変える（大文字小文字だけの変更もできる）。</summary>
-        Private Shared Sub Rename(items As ItemSet, innerPath As String, newName As String)
+        Private Shared Sub Rename(items As ItemSet, innerPath As String, newName As String, legacyEncoding As Encoding)
             Dim slash As Integer = innerPath.LastIndexOf("/"c)
             Dim target As String = If(slash < 0, newName, innerPath.Substring(0, slash + 1) & newName)
             Dim affected As List(Of RewriteItem) = items.Under(innerPath)
@@ -373,6 +379,11 @@ Namespace Archives
             If Not String.Equals(target, innerPath, StringComparison.OrdinalIgnoreCase) AndAlso (items.IsFile(target) OrElse items.IsFolder(target)) Then
                 Throw New ZipRewriteException(ZipRewriteProblem.NameExists, target)
             End If
+            ' 名前は読んだ文字から UTF-8 で書き直すので、元のバイト列に戻らない名前（UTF-8 の印のない Mac・Linux 製の zip を別の文字コードで読んだ・壊れた並び）が
+            ' あると、文字化けが確定する。そのときは断る（B-ZP-05）
+            For Each item As RewriteItem In affected
+                If item.Original IsNot Nothing AndAlso Not item.Original.RoundTripsName(legacyEncoding) Then Throw New ZipRewriteException(ZipRewriteProblem.NameNotPreserved, item.Original.InnerPath)
+            Next
             For Each item As RewriteItem In affected
                 item.InnerPath = target & item.InnerPath.Substring(innerPath.Length)
                 item.Renamed = True
@@ -779,7 +790,21 @@ Namespace Archives
                 Throw
             End Try
             SetAttributesQuietly(zipPath, attributes)
+            ' 退避先は元の zip なので、隠し属性を持たない（本物の File.Replace で確かめた。B-ZP-04）。消せずに残ったときに、次の片付け（隠しのものだけを消す）の
+            ' 対象から外れないよう、消す前に隠す
+            HideQuietly(backup)
             DeleteQuietly(backup, "書き直した zip の退避先")
+        End Sub
+
+        ''' <summary>ファイルに隠し属性を足す（できなくても、記録するだけ）。</summary>
+        Private Sub HideQuietly(filePath As String)
+            Try
+                Dim extended As String = LongPath.ToExtended(filePath)
+                If Not File.Exists(extended) Then Return
+                File.SetAttributes(extended, File.GetAttributes(extended) Or FileAttributes.Hidden)
+            Catch ex As Exception When TypeOf ex Is IOException OrElse TypeOf ex Is UnauthorizedAccessException
+                _log.Write(LogLevel.Warning, "書き直した zip の退避先を隠せなかった: " & filePath, ex)
+            End Try
         End Sub
 
         ''' <summary>

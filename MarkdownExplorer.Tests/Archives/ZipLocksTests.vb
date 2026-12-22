@@ -36,6 +36,23 @@ Public Class ZipLocksTests
         Assert.AreEqual(0, locks.Count, "使い終えたら忘れる")
     End Sub
 
+    ''' <summary>使われているか（IsBusy。読んでいる・書き直している・書き直しを待っている）。書き直しを始める前に、待たされるかを知らせるのに使う（B-ZP-12）。</summary>
+    <TestMethod>
+    Public Sub TellsWhetherZipIsBusy()
+        Dim locks As New ZipLocks()
+        Assert.IsFalse(locks.IsBusy("C:\w\a.zip"))
+        Dim reader As IDisposable = WaitFor(locks.EnterReadAsync("C:\w\a.zip", CancellationToken.None))
+        Assert.IsTrue(locks.IsBusy("c:\W\A.ZIP"))
+        Assert.IsFalse(locks.IsWriting("C:\w\a.zip"), "読んでいるだけなら、書き直しではない")
+        Assert.IsFalse(locks.IsBusy("C:\w\b.zip"))
+        reader.Dispose()
+        Assert.IsFalse(locks.IsBusy("C:\w\a.zip"))
+        Dim writer As IDisposable = WaitFor(locks.EnterWriteAsync("C:\w\a.zip", CancellationToken.None))
+        Assert.IsTrue(locks.IsBusy("C:\w\a.zip"))
+        writer.Dispose()
+        Assert.IsFalse(locks.IsBusy("C:\w\a.zip"))
+    End Sub
+
     ''' <summary>書き直しの間・書き直しを待っている間に来た共有は待ち、書き直しの後に、次の書き直しより先に通る。別の zip は待たない。</summary>
     <TestMethod>
     Public Sub ReadersWaitForWriterAndGoBeforeNextWriter()
