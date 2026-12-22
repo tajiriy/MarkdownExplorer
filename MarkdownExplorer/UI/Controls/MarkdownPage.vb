@@ -74,7 +74,15 @@ Friend NotInheritable Class MarkdownPage
         If core Is Nothing Then Throw New ArgumentNullException(NameOf(core))
         _core = core
         _name = name
-        AddHandler core.WebMessageReceived, AddressOf OnWebMessageReceived
+        ' ページからのメッセージの入口は Try で囲む（受けた側の例外が、記録されずに消えないように。M4-287。B-MD-06）
+        AddHandler core.WebMessageReceived,
+            Sub(sender, e)
+                Try
+                    OnWebMessageReceived(sender, e)
+                Catch ex As Exception
+                    AppServices.Log.Write(LogLevel.Error, _name & ": ページからのメッセージの処理で想定外の例外", ex)
+                End Try
+            End Sub
         AddHandler core.NavigationStarting, AddressOf OnNavigationStarting
         AddHandler core.NavigationCompleted, AddressOf OnNavigationCompleted
     End Sub

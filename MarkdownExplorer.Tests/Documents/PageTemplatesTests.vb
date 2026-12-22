@@ -94,6 +94,16 @@ Public Class PageTemplatesTests
         Assert.IsFalse(body.Contains("closest('a[href]')"))
     End Sub
 
+    ''' <summary>2 つのテンプレートとも、Referer を付けない（外部の画像の要求に、アプリの資産の URL を知らせない。M4-287）。</summary>
+    <TestMethod>
+    Public Sub TemplatesSendNoReferrer()
+        Dim folder As String = AssetsFolder()
+        If folder Is Nothing Then Assert.Fail("リポジトリの MarkdownExplorer\Assets\web が見つからない")
+        For Each name As String In {PageTemplates.StrictName, PageTemplates.ExternalImagesName}
+            StringAssert.Contains(File.ReadAllText(Path.Combine(folder, name)), "<meta name=""referrer"" content=""no-referrer"">", name)
+        Next
+    End Sub
+
     Private Shared Function PolicyOf(html As String) As String
         Dim match As Match = Regex.Match(html, "<meta http-equiv=""Content-Security-Policy"" content=""([^""]*)"">")
         Assert.IsTrue(match.Success, "CSP の meta がない")

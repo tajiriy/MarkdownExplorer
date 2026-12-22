@@ -78,7 +78,7 @@ Namespace Editing
             Dim code As CodeInlineRenderer = renderer.ObjectRenderers.FindExact(Of CodeInlineRenderer)()
             If code IsNot Nothing Then renderer.ObjectRenderers.ReplaceOrAdd(Of CodeInlineRenderer)(New RunCodeRenderer(code))
             ' 表のセルの <br> もランに入る（M4-228）
-            Dim html As HtmlInlineRenderer = renderer.ObjectRenderers.FindExact(Of HtmlInlineRenderer)()
+            Dim html As HtmlInlineRenderer = renderer.ObjectRenderers.Find(Of HtmlInlineRenderer)()
             If html IsNot Nothing Then renderer.ObjectRenderers.ReplaceOrAdd(Of HtmlInlineRenderer)(New RunHtmlRenderer(html))
         End Sub
 

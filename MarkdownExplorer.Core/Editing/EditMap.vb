@@ -822,6 +822,8 @@ Namespace Editing
                                 line.ToString(CultureInfo.InvariantCulture) & """></span>"
             Dim point As New HtmlInline(tag)
             point.Span = SourceSpan.Empty
+            ' 文書に書かれた生の HTML ではない印（生の HTML から落とす class の整えを通さない。M4-287）
+            point.SetData(MarkdownConverter.GeneratedHtmlKey, True)
             Return point
         End Function
 

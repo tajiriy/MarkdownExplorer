@@ -196,6 +196,9 @@ Namespace Documents
             If codeRenderer IsNot Nothing Then codeRenderer.BlocksAsDiv.Remove("nomnoml")
             ' フロントマターは、Markdig の既定では何も出さないので、折りたためるメタ情報として出す（02 §7.5）
             renderer.ObjectRenderers.ReplaceOrAdd(Of YamlFrontMatterHtmlRenderer)(New FrontMatterRenderer())
+            ' 生の HTML からは、アプリの class・data-line を落とす（M4-287）
+            renderer.ObjectRenderers.ReplaceOrAdd(Of HtmlBlockRenderer)(New CleanHtmlBlockRenderer())
+            renderer.ObjectRenderers.ReplaceOrAdd(Of HtmlInlineRenderer)(New CleanHtmlInlineRenderer())
             ' 簡易編集の描き方（ランを包む。M4-49a）
             If customize IsNot Nothing Then customize(renderer)
             Return renderer
@@ -399,6 +402,53 @@ Namespace Documents
                 Next
                 Return Nothing
             End Function
+
+        End Class
+
+        ''' <summary>
+        ''' 生の HTML のブロックを描くとき、アプリが意味を持たせている属性・class（<see cref="RawHtmlAttributes"/>）を落とす（M4-287。S-14）。
+        ''' Markdig の描き方をそのまま使い、書いた文字だけを取り出して整える。
+        ''' </summary>
+        Private NotInheritable Class CleanHtmlBlockRenderer
+            Inherits HtmlBlockRenderer
+
+            Protected Overrides Sub Write(renderer As HtmlRenderer, obj As HtmlBlock)
+                Dim original As TextWriter = renderer.Writer
+                Dim capture As New StringWriter(CultureInfo.InvariantCulture)
+                renderer.Writer = capture
+                Try
+                    MyBase.Write(renderer, obj)
+                Finally
+                    renderer.Writer = original
+                End Try
+                renderer.Write(RawHtmlAttributes.Clean(capture.ToString()))
+            End Sub
+
+        End Class
+
+        ''' <summary>アプリが作った <c>HtmlInline</c>（文書に書かれた生の HTML ではないもの）に付ける印のキー（<see cref="CleanHtmlInlineRenderer"/> が整えない）。</summary>
+        Friend Shared ReadOnly GeneratedHtmlKey As New Object()
+
+        ''' <summary>行の中の生の HTML のタグを描くときの、<see cref="CleanHtmlBlockRenderer"/> と同じ整え。</summary>
+        Private NotInheritable Class CleanHtmlInlineRenderer
+            Inherits HtmlInlineRenderer
+
+            Protected Overrides Sub Write(renderer As HtmlRenderer, obj As HtmlInline)
+                ' アプリが作った行の中の要素（簡易編集の行の目印）は、そのまま描く
+                If obj.GetData(GeneratedHtmlKey) IsNot Nothing Then
+                    MyBase.Write(renderer, obj)
+                    Return
+                End If
+                Dim original As TextWriter = renderer.Writer
+                Dim capture As New StringWriter(CultureInfo.InvariantCulture)
+                renderer.Writer = capture
+                Try
+                    MyBase.Write(renderer, obj)
+                Finally
+                    renderer.Writer = original
+                End Try
+                renderer.Write(RawHtmlAttributes.Clean(capture.ToString()))
+            End Sub
 
         End Class
 
