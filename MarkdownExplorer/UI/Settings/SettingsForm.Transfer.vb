@@ -116,7 +116,7 @@ Partial Class SettingsForm
                     Function() If(AppServices.Index Is Nothing, New Dictionary(Of String, RootSummary)(), AppServices.Index.GetRootSummaries()))
                 If IsDisposed Then Return
                 SetApplying(False)
-                includeIndexing = ConfirmIndexingImport(changes, rejected, skipped, counts)
+                includeIndexing = ConfirmIndexingImport(changes, rejected, skipped, counts, AppServices.Settings.Indexing, imported.Indexing)
                 SetApplying(True)
                 If includeIndexing AndAlso rejectedRoots.Count > 0 Then
                     ' 拒んだルート・2 つ目を、取り込む設定から除く（参照で。書き方の同じ別のルートを巻き込まない）
@@ -133,6 +133,14 @@ Partial Class SettingsForm
             SetApplying(False)
             Dim lines As New List(Of String) From {"設定を読み込みました。各ページを見直して、OK・適用を押すと適用します（キャンセルすると、読み込む前に戻ります）。"}
             If includeIndexing AndAlso skipped.Count > 0 Then lines.Add("足せないルートは除きました: " & String.Join("、", skipped))
+            ' 値が変わる項目を「項目: 今 → 取り込む値」で並べる（通信に関わる項目も、知らせなしで入らないように。S-15）
+            Dim itemChanges As List(Of SettingsItemChange) = SettingsTransfer.CompareItems(AppServices.Settings, imported)
+            If itemChanges.Count > 0 Then
+                lines.Add("")
+                lines.Add("変わる項目:")
+                lines.AddRange(itemChanges.Take(20).Select(Function(item) "  " & item.ToString()))
+                If itemChanges.Count > 20 Then lines.Add("  ほか " & (itemChanges.Count - 20).ToString(Globalization.CultureInfo.CurrentCulture) & " 項目")
+            End If
             MessageBox.Show(Me, String.Join(vbCrLf, lines), Text, MessageBoxButtons.OK, MessageBoxIcon.Information)
         Catch ex As Exception
             ' 想定外（記録して知らせる。ページは途中までしか入っていないことがあるので、キャンセルで戻せると書く。Async Sub の外へ出さない）
@@ -163,7 +171,7 @@ Partial Class SettingsForm
     ''' 索引の差分を 1 つの確かめで出す（既定は「いいえ」。外すルートは索引から項目が消えるため）。「はい」なら True。足せないルートは、足さないと書く。
     ''' </summary>
     Private Function ConfirmIndexingImport(changes As IndexingImportChanges, rejected As HashSet(Of String), skipped As List(Of String),
-                                           counts As Dictionary(Of String, RootSummary)) As Boolean
+                                           counts As Dictionary(Of String, RootSummary), currentIndexing As IndexingSettings, importedIndexing As IndexingSettings) As Boolean
         Dim culture As Globalization.CultureInfo = Globalization.CultureInfo.CurrentCulture
         Dim lines As New List(Of String) From {"索引のルート・除外ルールも、読み込んだ設定に合わせますか？", ""}
         Dim added As List(Of String) = changes.AddedRoots.Where(Function(root) Not rejected.Contains(root)).ToList()
@@ -178,7 +186,7 @@ Partial Class SettingsForm
         End If
         If changes.DisabledRoots.Count > 0 Then lines.Add("無効にするルート: " & String.Join("、", changes.DisabledRoots))
         If changes.ChangedRoots.Count > 0 Then lines.Add("設定が変わるルート: " & String.Join("、", changes.ChangedRoots))
-        If changes.RulesChanged Then lines.Add("除外ルールが変わります。")
+        If changes.RulesChanged Then lines.Add("除外ルール: " & SettingsTransfer.RulesSummary(currentIndexing) & " → " & SettingsTransfer.RulesSummary(importedIndexing))
         lines.Add("")
         lines.Add("「いいえ」なら、索引のルート・除外ルールは今のまま残し、ほかの項目だけを読み込みます。")
         Return MessageBox.Show(Me, String.Join(vbCrLf, lines), Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) = DialogResult.Yes

@@ -1,4 +1,5 @@
 ﻿Imports MarkdownExplorer.Core.Index
+Imports MarkdownExplorer.Core.Rules
 Imports Newtonsoft.Json
 Imports Newtonsoft.Json.Linq
 
@@ -66,6 +67,26 @@ Namespace Settings
                 Return AddedRoots.Count = 0 AndAlso RemovedRoots.Count = 0 AndAlso DisabledRoots.Count = 0 AndAlso ChangedRoots.Count = 0 AndAlso Not RulesChanged
             End Get
         End Property
+
+    End Class
+
+    ''' <summary>設定のインポートで値が変わる項目 1 つ（今 → 取り込む値。S-15）。</summary>
+    Public NotInheritable Class SettingsItemChange
+
+        Public Sub New(label As String, before As String, after As String)
+            Me.Label = label
+            Me.Before = before
+            Me.After = after
+        End Sub
+
+        Public ReadOnly Property Label As String
+        Public ReadOnly Property Before As String
+        Public ReadOnly Property After As String
+
+        ''' <summary>「項目: 今 → 取り込む値」。</summary>
+        Public Overrides Function ToString() As String
+            Return Label & ": " & Before & " → " & After
+        End Function
 
     End Class
 
@@ -169,6 +190,70 @@ Namespace Settings
                 merged.Indexing.DisabledPresets = source.Indexing.DisabledPresets
             End If
             Return merged
+        End Function
+
+        ''' <summary>
+        ''' 取り込むと値が変わる項目を、「今 → 取り込む値」で並べる（<see cref="Merge"/> が取り込む項目だけ。索引のルート・除外ルールは含めない。S-15）。
+        ''' 通信に関わる項目（外部の画像の読み込み）も並ぶ。
+        ''' </summary>
+        Public Shared Function CompareItems(current As AppSettings, imported As AppSettings) As List(Of SettingsItemChange)
+            If current Is Nothing Then Throw New ArgumentNullException(NameOf(current))
+            If imported Is Nothing Then Throw New ArgumentNullException(NameOf(imported))
+            Dim merged As AppSettings = Merge(current, imported, includeIndexing:=False)
+            Dim result As New List(Of SettingsItemChange)()
+            Dim add As Action(Of String, Func(Of AppSettings, Object)) =
+                Sub(label, getter)
+                    Dim before As String = Describe(getter(current))
+                    Dim after As String = Describe(getter(merged))
+                    If before <> after Then result.Add(New SettingsItemChange(label, before, after))
+                End Sub
+            add("Markdown の拡張子", Function(x) x.General.MarkdownExtensions)
+            add("ログのレベル", Function(x) x.General.LogLevel)
+            add("ビューワのウィンドウを使い回す", Function(x) x.General.ReuseViewerWindow)
+            add("画面のフォント", Function(x) x.General.UiFontFamily)
+            add("画面のフォントの大きさ", Function(x) x.General.UiFontSize)
+            add("検索の起動時のモード", Function(x) x.Search.StartupMode)
+            add("検索結果の上限", Function(x) x.Search.ResultLimit)
+            add("あいまい検索", Function(x) x.Search.FuzzySearch)
+            add("かなをそろえる", Function(x) x.Search.UnifyKana)
+            add("よく使うの件数", Function(x) x.QuickAccess.FrequentCount)
+            add("最近使ったの件数", Function(x) x.QuickAccess.RecentCount)
+            add("使用実績の半減期（日）", Function(x) x.QuickAccess.HalfLifeDays)
+            add("サイドバーのよく使うの種類", Function(x) x.Explorer.FrequentKind)
+            add("サイドバーの最近使ったの種類", Function(x) x.Explorer.RecentKind)
+            add("サイドバーによく使うの節を出す", Function(x) x.Explorer.ShowFrequentSection)
+            add("サイドバーに最近使ったの節を出す", Function(x) x.Explorer.ShowRecentSection)
+            add("ツリーを表示中のフォルダまで開く", Function(x) x.Explorer.ExpandTreeToCurrentFolder)
+            add("プレビューの表示上限（KB）", Function(x) x.Preview.DisplayLimitKilobytes)
+            add("プレビューの待ち時間（ミリ秒）", Function(x) x.Preview.DelayMilliseconds)
+            add("フォルダの README を出す", Function(x) x.Preview.ShowFolderReadme)
+            add("プレビューで外部の画像を読み込む", Function(x) x.Preview.LoadExternalImages)
+            add("テキストとして出す拡張子", Function(x) x.Preview.TextExtensions)
+            add("ビューワの配色", Function(x) x.Viewer.Theme)
+            add("ビューワのスタイル", Function(x) x.Viewer.Style)
+            add("ビューワのフォント", Function(x) x.Viewer.FontFamily)
+            add("ビューワのフォントの大きさ", Function(x) x.Viewer.FontSize)
+            add("ビューワで改行をそのまま出す", Function(x) x.Viewer.HardLineBreaks)
+            add("ビューワで外部の画像を読み込む", Function(x) x.Viewer.LoadExternalImages)
+            Return result
+        End Function
+
+        ''' <summary>除外ルールを短く言う（「独自のルール n 個、OFF にしたプリセット m 個」。取り込みの確かめで、今と取り込む値を並べる）。</summary>
+        Public Shared Function RulesSummary(settings As IndexingSettings) As String
+            If settings Is Nothing Then Throw New ArgumentNullException(NameOf(settings))
+            Dim culture As Globalization.CultureInfo = Globalization.CultureInfo.CurrentCulture
+            Return String.Format(culture, "独自のルール {0:N0} 個、OFF にしたプリセット {1:N0} 個",
+                                 If(settings.Rules, New List(Of ExclusionRule)()).Count,
+                                 If(settings.DisabledPresets, New List(Of String)()).Count + If(settings.DisabledPresetCategories, New List(Of String)()).Count)
+        End Function
+
+        Private Shared Function Describe(value As Object) As String
+            If value Is Nothing Then Return "（なし）"
+            Dim list As IEnumerable(Of String) = TryCast(value, IEnumerable(Of String))
+            If list IsNot Nothing Then Return If(list.Any(), String.Join(" ", list), "（なし）")
+            If TypeOf value Is Boolean Then Return If(CBool(value), "ON", "OFF")
+            Dim text As String = Convert.ToString(value, Globalization.CultureInfo.CurrentCulture)
+            Return If(String.IsNullOrEmpty(text), "（なし）", text)
         End Function
 
         ''' <summary>
