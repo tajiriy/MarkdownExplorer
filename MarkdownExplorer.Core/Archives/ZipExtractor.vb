@@ -93,7 +93,7 @@ Namespace Archives
             Return New FileStream(LongPath.ToExtended(zipPath), FileMode.Open, FileAccess.Read, FileShare.ReadWrite Or FileShare.Delete, 4096, FileOptions.SequentialScan)
         End Function
 
-        ''' <summary>zipPath の zip から entry を取り出して destinationPath に置く（<see cref="Extract(Stream, ZipEntryInfo, String, CancellationToken, Action(Of Long))"/>）。</summary>
+        ''' <summary>zipPath の zip から entry を取り出して destinationPath に置く（<see cref="Extract(Stream, ZipEntryInfo, String, CancellationToken, Action(Of Long), Action(Of String))"/>）。</summary>
         Public Shared Sub Extract(zipPath As String, entry As ZipEntryInfo, destinationPath As String, token As CancellationToken, Optional written As Action(Of Long) = Nothing,
                                   Optional beforePlace As Action(Of String) = Nothing)
             Using zip As FileStream = OpenZip(zipPath)
