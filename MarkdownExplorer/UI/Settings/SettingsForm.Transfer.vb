@@ -140,8 +140,8 @@ Partial Class SettingsForm
             If itemChanges.Count > 0 Then
                 lines.Add("")
                 lines.Add("変わる項目:")
-                lines.AddRange(itemChanges.Take(20).Select(Function(item) "  " & item.ToString()))
-                If itemChanges.Count > 20 Then lines.Add("  ほか " & (itemChanges.Count - 20).ToString(Globalization.CultureInfo.CurrentCulture) & " 項目")
+                lines.AddRange(itemChanges.Take(40).Select(Function(item) "  " & item.ToString()))
+                If itemChanges.Count > 40 Then lines.Add("  ほか " & (itemChanges.Count - 40).ToString(Globalization.CultureInfo.CurrentCulture) & " 項目")
             End If
             MessageBox.Show(Me, String.Join(vbCrLf, lines), Text, MessageBoxButtons.OK, MessageBoxIcon.Information)
         Catch ex As Exception

@@ -33,4 +33,25 @@ Public Class SettingsImportItemsTests
         Assert.AreEqual(0, SettingsTransfer.CompareItems(current, imported).Count)
     End Sub
 
+    ''' <summary>通信に関わる項目は先頭に並ぶ。値は制御文字・双方向の制御文字を除き、長いものは切る。</summary>
+    <TestMethod>
+    Public Sub PutsExternalImagesFirstAndCleansValues()
+        Dim current As New AppSettings()
+        current.Preview.LoadExternalImages = False
+        Dim imported As New AppSettings()
+        imported.Preview.LoadExternalImages = True
+        imported.Viewer.LoadExternalImages = Not current.Viewer.LoadExternalImages
+        imported.General.UiFontFamily = "A" & vbCrLf & ChrW(&H202E) & "B" & ChrW(&H2066) & String.Concat(Enumerable.Repeat("x", 200))
+        imported.Preview.TextExtensions = Enumerable.Range(0, 30).Select(Function(i) ".e" & i.ToString()).ToList()
+        Dim changes As List(Of SettingsItemChange) = SettingsTransfer.CompareItems(current, imported)
+        Assert.IsTrue(changes(0).Label.Contains("外部の画像"))
+        Assert.IsTrue(changes(1).Label.Contains("外部の画像"))
+        Dim font As SettingsItemChange = changes.Single(Function(item) item.Label = "画面のフォント")
+        Assert.IsFalse(font.After.Any(Function(c) Char.IsControl(c) OrElse c = ChrW(&H202E) OrElse c = ChrW(&H2066)))
+        Assert.IsTrue(font.After.Length <= 81)
+        Assert.IsTrue(font.After.EndsWith("…", StringComparison.Ordinal))
+        Dim extensions As SettingsItemChange = changes.Single(Function(item) item.Label.StartsWith("テキストとして", StringComparison.Ordinal))
+        Assert.IsTrue(extensions.After.Length <= 81)
+    End Sub
+
 End Class

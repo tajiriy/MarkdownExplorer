@@ -216,6 +216,9 @@ Namespace Settings
                     Dim after As String = Describe(getter(merged))
                     If before <> after Then result.Add(New SettingsItemChange(label, before, after))
                 End Sub
+            ' 通信に関わる項目は先頭に並べる（一覧が長くても見落とさないように）
+            add("プレビューで外部の画像を読み込む", Function(x) x.Preview.LoadExternalImages)
+            add("ビューワで外部の画像を読み込む", Function(x) x.Viewer.LoadExternalImages)
             add("Markdown の拡張子", Function(x) x.General.MarkdownExtensions)
             add("ログのレベル", Function(x) x.General.LogLevel)
             add("ビューワのウィンドウを使い回す", Function(x) x.General.ReuseViewerWindow)
@@ -236,14 +239,12 @@ Namespace Settings
             add("プレビューの表示上限（KB）", Function(x) x.Preview.DisplayLimitKilobytes)
             add("プレビューの待ち時間（ミリ秒）", Function(x) x.Preview.DelayMilliseconds)
             add("フォルダの README を出す", Function(x) x.Preview.ShowFolderReadme)
-            add("プレビューで外部の画像を読み込む", Function(x) x.Preview.LoadExternalImages)
             add("テキストとして出す拡張子", Function(x) x.Preview.TextExtensions)
             add("ビューワの配色", Function(x) x.Viewer.Theme)
             add("ビューワのスタイル", Function(x) x.Viewer.Style)
             add("ビューワのフォント", Function(x) x.Viewer.FontFamily)
             add("ビューワのフォントの大きさ", Function(x) x.Viewer.FontSize)
             add("ビューワで改行をそのまま出す", Function(x) x.Viewer.HardLineBreaks)
-            add("ビューワで外部の画像を読み込む", Function(x) x.Viewer.LoadExternalImages)
             Return result
         End Function
 
@@ -256,13 +257,45 @@ Namespace Settings
                                  If(settings.DisabledPresets, New List(Of String)()).Count + If(settings.DisabledPresetCategories, New List(Of String)()).Count)
         End Function
 
+        ''' <summary>1 項目の値の表示の長さの上限（文字数）。</summary>
+        Private Const MaxDisplayLength As Integer = 80
+
+        ''' <summary>一覧の値で、並べる要素の数の上限。</summary>
+        Private Const MaxDisplayItems As Integer = 10
+
         Private Shared Function Describe(value As Object) As String
             If value Is Nothing Then Return "（なし）"
             Dim list As IEnumerable(Of String) = TryCast(value, IEnumerable(Of String))
-            If list IsNot Nothing Then Return If(list.Any(), String.Join(" ", list), "（なし）")
+            If list IsNot Nothing Then
+                Dim items As List(Of String) = list.ToList()
+                If items.Count = 0 Then Return "（なし）"
+                Dim shown As String = String.Join(" ", items.Take(MaxDisplayItems).Select(Function(item) SafeText(item)))
+                If items.Count > MaxDisplayItems Then shown &= " ほか " & (items.Count - MaxDisplayItems).ToString(Globalization.CultureInfo.CurrentCulture) & " 個"
+                Return Shorten(shown)
+            End If
             If TypeOf value Is Boolean Then Return If(CBool(value), "ON", "OFF")
             Dim text As String = Convert.ToString(value, Globalization.CultureInfo.CurrentCulture)
-            Return If(String.IsNullOrEmpty(text), "（なし）", text)
+            Return If(String.IsNullOrEmpty(text), "（なし）", Shorten(SafeText(text)))
+        End Function
+
+        ''' <summary>取り込むファイルの文字を表示するために、改行・制御文字・双方向の制御文字（U+200E・200F・202A〜202E・2066〜2069）を取り除く。</summary>
+        Friend Shared Function SafeText(text As String) As String
+            If text Is Nothing Then Return ""
+            Dim builder As New Text.StringBuilder(text.Length)
+            For Each c As Char In text
+                Dim code As Integer = AscW(c)
+                If Char.IsControl(c) OrElse code = &H200E OrElse code = &H200F OrElse (code >= &H202A AndAlso code <= &H202E) OrElse (code >= &H2066 AndAlso code <= &H2069) Then Continue For
+                builder.Append(c)
+            Next
+            Return builder.ToString()
+        End Function
+
+        ''' <summary>長ければ <see cref="MaxDisplayLength"/> 文字で「…」と切る（サロゲートペアの途中で切らない）。</summary>
+        Private Shared Function Shorten(text As String) As String
+            If text.Length <= MaxDisplayLength Then Return text
+            Dim cut As Integer = MaxDisplayLength
+            If Char.IsHighSurrogate(text(cut - 1)) Then cut -= 1
+            Return text.Substring(0, cut) & "…"
         End Function
 
         ''' <summary>
