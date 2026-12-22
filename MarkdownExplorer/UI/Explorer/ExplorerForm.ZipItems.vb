@@ -167,6 +167,26 @@ Partial Public Class ExplorerForm
         End If
         ' 大きい文書（10MB を超える）は、取り出す前に確かめる（02 §6.1。ほかの開き方と同じ）。確かめている間に始まったファイル操作も見る
         If inViewer AndAlso (Not HostForm.ConfirmLargeDocument(Me, location.FullPath, size) OrElse IsDisposed) Then Return
+        ' 実行できる種類のファイルは、本当の拡張子を示して確かめる（既定は「いいえ」。印のない zip でも。S-06）
+        If Not inViewer AndAlso RiskyFileTypes.IsExecutableType(location.Name) Then
+            Dim answer As DialogResult = MessageBox.Show(Me, RiskyFileTypes.ConfirmOpenText(location.Name), "zip の中のファイルを開く",
+                                                         MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2)
+            If IsDisposed Then Return
+            If answer <> DialogResult.Yes Then
+                MessageLabel.Text = "開くのを取り消しました"
+                Return
+            End If
+        End If
+        ' 1GB 以上は、取り出す前に尋ねる（ビューワで開くものは、上で大きい文書として尋ねている。B-ZP-03）
+        If Not inViewer AndAlso ZipOpenChecks.NeedsSizeConfirmation(size) Then
+            Dim answer As DialogResult = MessageBox.Show(Me, ZipOpenChecks.ConfirmSizeText(location.Name, size), "zip から取り出す",
+                                                         MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2)
+            If IsDisposed Then Return
+            If answer <> DialogResult.Yes Then
+                MessageLabel.Text = "zip から取り出すのを取り消しました"
+                Return
+            End If
+        End If
         If FileOperationBusy() Then
             MessageLabel.Text = "ほかのファイル操作の途中なので、zip から取り出しませんでした"
             Return
@@ -190,7 +210,17 @@ Partial Public Class ExplorerForm
                     MessageLabel.Text = "場所にアクセスできません（未接続）: " & location.ZipPath
                     Return
                 End If
-                Dim fetched As ZipFetchResult = Await RunZipWorkAsync(job, Function(workToken, progress) FetchWithProgress(fetcher, location, size, workToken, progress))
+                ' 取り出す前に、取り出し先の空き容量と展開後の大きさを比べる（B-ZP-03）
+                Dim runTemp As String = AppServices.RunTempFolder
+                Dim free As Long? = Await RunZipWorkAsync(job, Function(workToken, progress) DiskSpace.FreeBytes(runTemp))
+                If IsDisposed Then Return
+                Dim space As String = ZipOpenChecks.SpaceNotice(size, free)
+                If space IsNot Nothing Then
+                    AppServices.Log.Write(LogLevel.Info, "空き容量が足りないので zip から取り出さない: " & location.FullPath & "（" & space & "）")
+                    MessageLabel.Text = "「" & name & "」を取り出しませんでした（" & space & "）"
+                    Return
+                End If
+                Dim fetched As ZipFetchResult = Await RunZipWorkAsync(job, Function(workToken, progress) FetchWithProgress(fetcher, location, size, workToken, progress, markReadOnly:=Not inViewer))
                 If IsDisposed Then Return
                 If fetched.Kind <> ZipFetchKind.Extracted Then
                     MessageLabel.Text = "「" & name & "」は取り出せません（" & ZipExtractor.ReasonOf(fetched.Problem) & "）"
@@ -223,6 +253,8 @@ Partial Public Class ExplorerForm
         End If
         Try
             Await ShellLauncher.OpenAsync(extracted, Handle)
+            ' 取り出した写しを開いたこと（変えても zip には戻らない。読み取り専用）を知らせる（B-ZP-02）
+            If Not IsDisposed Then MessageLabel.Text = ZipOpenChecks.OpenedCopyNotice(name)
         Catch ex As Exception
             ' Win32Exception は想定内（関連付けの失敗など。OS がダイアログを出すこともある）
             If TypeOf ex Is ComponentModel.Win32Exception Then
@@ -236,7 +268,7 @@ Partial Public Class ExplorerForm
 
     ''' <summary>開くための取り出し（作業のスレッドで）。進み具合を、ArchiveProgressStep ごとに知らせる。</summary>
     Private Shared Function FetchWithProgress(fetcher As ZipItemFetcher, location As ArchivePath, total As Long, token As CancellationToken,
-                                              progress As IProgress(Of ZipProgress)) As ZipFetchResult
+                                              progress As IProgress(Of ZipProgress), Optional markReadOnly As Boolean = False) As ZipFetchResult
         Dim done As Long = 0
         Dim reported As Long = 0
         progress.Report(New ZipProgress(location.InnerPath, 0, total))
@@ -247,7 +279,7 @@ Partial Public Class ExplorerForm
                                      reported = done
                                      progress.Report(New ZipProgress(location.InnerPath, done, total))
                                  End If
-                             End Sub)
+                             End Sub, markReadOnly)
     End Function
 
 End Class

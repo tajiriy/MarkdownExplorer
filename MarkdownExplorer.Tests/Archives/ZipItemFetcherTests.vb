@@ -96,6 +96,30 @@ Public Class ZipItemFetcherTests
         Assert.AreEqual(1, _reads, "目録は覚えたものを使う")
     End Sub
 
+    ''' <summary>「開く」の取り出し（markReadOnly）は読み取り専用にする（上書き保存で黙って失わせない）。取り出し直すとき、変えられていた写しは上書きせず隣に残す（B-ZP-02）。</summary>
+    <TestMethod>
+    Public Sub OpenedCopyIsReadOnlyAndModifiedCopyIsKept()
+        Dim zip As String = WriteZip("a.zip", "docs/a.txt", "original")
+        Dim fetcher As ZipItemFetcher = NewFetcher(New MarkdownExplorer.Platform.FileAttributesReader())
+        Dim location As ArchivePath = ArchivePath.Create(zip, "docs/a.txt")
+
+        Dim preview As ZipFetchResult = fetcher.Fetch(location, 1024, allowCloudOnly:=False, CancellationToken.None)
+        Assert.AreEqual(CType(0, FileAttributes), File.GetAttributes(preview.Path) And FileAttributes.ReadOnly, "プレビューの取り出しは読み取り専用にしない")
+        Dim opened As ZipFetchResult = fetcher.Fetch(location, 1024, allowCloudOnly:=False, CancellationToken.None, markReadOnly:=True)
+        Assert.AreEqual(preview.Path, opened.Path)
+        Assert.AreEqual(FileAttributes.ReadOnly, File.GetAttributes(opened.Path) And FileAttributes.ReadOnly, "取り出したままの写しにも付ける")
+
+        ' 開いたアプリで変えた（読み取り専用を外して書いた）ものは、取り出し直しても上書きしない
+        File.SetAttributes(opened.Path, FileAttributes.Normal)
+        File.WriteAllText(opened.Path, "edited by user")
+        Dim again As ZipFetchResult = fetcher.Fetch(location, 1024, allowCloudOnly:=False, CancellationToken.None, markReadOnly:=True)
+        Assert.AreEqual("original", File.ReadAllText(again.Path))
+        Assert.AreEqual(FileAttributes.ReadOnly, File.GetAttributes(again.Path) And FileAttributes.ReadOnly)
+        Dim keptPath As String = Path.Combine(Path.GetDirectoryName(again.Path), "a (変更された写し).txt")
+        Assert.AreEqual("edited by user", File.ReadAllText(keptPath))
+        Assert.AreEqual(CType(0, FileAttributes), File.GetAttributes(keptPath) And FileAttributes.ReadOnly)
+    End Sub
+
     ''' <summary>わけ（パスワード付き）は大きさより先に見る。大きさの上限を超えたら取り出さない。どちらも置き場に何も作らない。</summary>
     <TestMethod>
     Public Sub RefusesBeforeCheckingSizeAndLeavesNothing()

@@ -68,10 +68,12 @@ Namespace Archives
         ''' zip（zipPath。大きさ zipLength・更新日時 zipLastWriteTimeUtc は、目録を読んだときのもの）の entry を取り出したファイルのパス。置き場のファイルが取り出した
         ''' ときのままなら、取り出さずに返す。取り出さない項目は <see cref="ZipExtractException"/>、中身が目録と合わない・壊れているときは
         ''' <see cref="InvalidDataException"/>（目録を読んだ後に zip が変わったときも）。取り消したら <see cref="OperationCanceledException"/>。written は、
-        ''' 取り出すときに書いたバイト数を受ける（進み具合。取り出さないときは呼ばない）。
+        ''' 取り出すときに書いたバイト数を受ける（進み具合。取り出さないときは呼ばない）。markReadOnly なら、返すファイルに読み取り専用を付ける（既定のアプリへ
+        ''' 渡す写しを、上書き保存で黙って失わせないため。B-ZP-02）。取り出し直すときに、置き場のファイルが取り出したときと違っていれば（開いたアプリで変えられた）、
+        ''' 上書きせず、隣に別の名前で残す（<see cref="KeepModifiedCopy"/>）。
         ''' </summary>
         Public Function GetFile(zipPath As String, zipLength As Long, zipLastWriteTimeUtc As DateTime, entry As ZipEntryInfo, token As CancellationToken,
-                                Optional written As Action(Of Long) = Nothing) As String
+                                Optional written As Action(Of Long) = Nothing, Optional markReadOnly As Boolean = False) As String
             If entry Is Nothing Then Throw New ArgumentNullException(NameOf(entry))
             If entry.IsDirectory Then Throw New ArgumentException("フォルダの項目は取り出せません: " & entry.Name, NameOf(entry))
             Dim problem As ZipExtractProblem = ZipExtractor.CheckEntry(entry)
@@ -82,8 +84,12 @@ Namespace Archives
             Try
                 fileLock.Semaphore.Wait(token)
                 Try
-                    If IsCurrent(target, entry) Then Return target
+                    If IsCurrent(target, entry) Then
+                        If markReadOnly Then AddReadOnlyAttribute(target)
+                        Return target
+                    End If
                     token.ThrowIfCancellationRequested()
+                    KeepModifiedCopy(target)
                     WriteSource(folder, zipPath, zipLength, zipLastWriteTimeUtc)
                     ZipExtractor.Extract(zipPath, entry, target, token, written)
                     If _afterExtract IsNot Nothing Then
@@ -98,6 +104,7 @@ Namespace Archives
                             If Not marked Then DeleteQuietly(target)
                         End Try
                     End If
+                    If markReadOnly Then AddReadOnlyAttribute(target)
                     Return target
                 Finally
                     fileLock.Semaphore.Release()
@@ -126,6 +133,39 @@ Namespace Archives
             If zipPath Is Nothing Then Return Nothing
             Return ArchivePath.Combine(zipPath, inner)
         End Function
+
+        ''' <summary>target に読み取り専用の属性を足す（ほかの属性は変えない）。</summary>
+        Private Shared Sub AddReadOnlyAttribute(target As String)
+            Dim extended As String = LongPath.ToExtended(target)
+            Dim attributes As FileAttributes = File.GetAttributes(extended)
+            If (attributes And FileAttributes.ReadOnly) = 0 Then File.SetAttributes(extended, attributes Or FileAttributes.ReadOnly)
+        End Sub
+
+        ''' <summary>
+        ''' 置き場に target がすでにあるとき（取り出したときのままではない = 開いたアプリなどで変えられた）、上書きせずに、同じフォルダの別の名前
+        ''' （<c>名前 (変更された写し).拡張子</c>。重なれば「 (2)」…）へ移す。移せなければ <see cref="IOException"/>（使われているなど）。
+        ''' </summary>
+        Private Shared Sub KeepModifiedCopy(target As String)
+            Dim extended As String = LongPath.ToExtended(target)
+            If Not File.Exists(extended) Then Return
+            Dim folder As String = Path.GetDirectoryName(target)
+            Dim stem As String = Path.GetFileNameWithoutExtension(target)
+            Dim extension As String = Path.GetExtension(target)
+            Dim kept As String = Nothing
+            For number As Integer = 1 To 1000
+                Dim suffix As String = If(number = 1, "", " (" & number.ToString(CultureInfo.InvariantCulture) & ")")
+                Dim candidate As String = Path.Combine(folder, stem & " (変更された写し)" & suffix & extension)
+                If Not File.Exists(LongPath.ToExtended(candidate)) Then
+                    kept = candidate
+                    Exit For
+                End If
+            Next
+            If kept Is Nothing Then Throw New IOException("変更された写しを残す名前が決まりません: " & target)
+            ' 読み取り専用のままだと、利用者が消せない・開いたアプリが保存できないので外す
+            Dim attributes As FileAttributes = File.GetAttributes(extended)
+            If (attributes And FileAttributes.ReadOnly) <> 0 Then File.SetAttributes(extended, attributes And Not FileAttributes.ReadOnly)
+            File.Move(extended, LongPath.ToExtended(kept))
+        End Sub
 
         ''' <summary>target が、entry を取り出したときのまま（大きさと更新日時が同じ）か。</summary>
         Private Shared Function IsCurrent(target As String, entry As ZipEntryInfo) As Boolean
