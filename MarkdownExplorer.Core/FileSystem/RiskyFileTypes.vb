@@ -11,10 +11,13 @@
 
         ''' <summary>実行できる種類の拡張子（小文字。「.」を含む）。</summary>
         Private Shared ReadOnly ExecutableExtensions As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase) From {
-            ".exe", ".com", ".scr", ".msi", ".bat", ".cmd", ".ps1", ".lnk", ".url", ".js", ".jse", ".vbs", ".vbe", ".wsf", ".hta", ".cpl", ".reg", ".jar"}
+            ".exe", ".com", ".scr", ".msi", ".bat", ".cmd", ".ps1", ".lnk", ".url", ".js", ".jse", ".vbs", ".vbe", ".wsf", ".hta", ".cpl", ".reg", ".jar",
+            ".pif", ".msc", ".ws", ".wsc", ".wsh", ".sct", ".scf", ".inf", ".msp", ".mst", ".application", ".appref-ms", ".gadget", ".psm1", ".ps1xml", ".psc1",
+            ".chm", ".library-ms", ".search-ms", ".settingcontent-ms", ".website"}
 
         ''' <summary>
-        ''' name（ファイルの名前。パスでもよい）が、実行できる種類（<c>.exe .com .scr .msi .bat .cmd .ps1 .lnk .url .js .jse .vbs .vbe .wsf .hta .cpl .reg .jar</c>）か。
+        ''' name（ファイルの名前。パスでもよい）が、実行できる種類（<c>.exe .com .scr .msi .bat .cmd .ps1 .lnk .url .js .jse .vbs .vbe .wsf .hta .cpl .reg .jar</c> と、<c>.pif .msc .ws .wsc .wsh .sct .scf .inf .msp .mst .application .appref-ms .gadget .psm1 .ps1xml .psc1 .chm .library-ms .search-ms .settingcontent-ms .website</c>。
+        ''' マクロつきの Office 文書と <c>.dll</c>・<c>.ocx</c> は含めない）か。
         ''' 大文字小文字は区別しない。名前の末尾のピリオド・空白は Windows が無視するので除いて見る（<c>a.exe.</c> も実行できる種類）。
         ''' 名前の中の双方向の制御文字は、表示の並びを偽るだけで、拡張子は名前の最後のピリオドから数える（安全側に、拡張子の中の制御文字は除いて見る）。
         ''' </summary>

@@ -9,7 +9,9 @@ Public Class RiskyFileTypesTests
     ''' <summary>一覧の拡張子は、大文字小文字を区別せず、末尾のピリオド・空白があっても実行できる種類。文書・画像・拡張子なしは違う。</summary>
     <TestMethod>
     Public Sub DetectsExecutableTypes()
-        For Each extension As String In {"exe", "com", "scr", "msi", "bat", "cmd", "ps1", "lnk", "url", "js", "jse", "vbs", "vbe", "wsf", "hta", "cpl", "reg", "jar"}
+        For Each extension As String In {"exe", "com", "scr", "msi", "bat", "cmd", "ps1", "lnk", "url", "js", "jse", "vbs", "vbe", "wsf", "hta", "cpl", "reg", "jar",
+                                      "pif", "msc", "ws", "wsc", "wsh", "sct", "scf", "inf", "msp", "mst", "application", "appref-ms", "gadget", "psm1", "ps1xml", "psc1",
+                                      "chm", "library-ms", "search-ms", "settingcontent-ms", "website"}
             Assert.IsTrue(RiskyFileTypes.IsExecutableType("tool." & extension), extension)
             Assert.IsTrue(RiskyFileTypes.IsExecutableType("TOOL." & extension.ToUpperInvariant()), extension)
         Next
@@ -17,7 +19,7 @@ Public Class RiskyFileTypesTests
         Assert.IsTrue(RiskyFileTypes.IsExecutableType(".exe"), "名前が拡張子だけでも、Windows は拡張子として扱う")
         Assert.IsTrue(RiskyFileTypes.IsExecutableType("a.exe  "))
         Assert.IsTrue(RiskyFileTypes.IsExecutableType("docs\sub/setup.msi"))
-        For Each name As String In {"a.md", "a.txt", "a.png", "exe", "a.exe.txt", "a.executable", "", Nothing}
+        For Each name As String In {"a.md", "a.txt", "a.png", "a.docm", "a.xlsm", "a.dll", "a.ocx", "exe", "a.exe.txt", "a.executable", "", Nothing}
             Assert.IsFalse(RiskyFileTypes.IsExecutableType(name), If(name, "(Nothing)"))
         Next
     End Sub

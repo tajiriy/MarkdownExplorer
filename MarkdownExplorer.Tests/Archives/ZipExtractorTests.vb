@@ -252,7 +252,7 @@ Public Class ZipExtractorTests
         Assert.AreEqual(path1, cache.GetFile(zip, info.Length, info.LastWriteTimeUtc, entry, CancellationToken.None))
         Assert.AreEqual("# 1", IO.File.ReadAllText(path1))
         Assert.AreEqual(2, marks.Count)
-        Assert.AreEqual("# changed by app", IO.File.ReadAllText(Path.Combine(folder, "docs", "a (変更された写し).md")), "変えられていた写しは上書きせず隣に残す")
+        Assert.AreEqual("# changed by app", IO.File.ReadAllText(Path.Combine(folder, "docs", "a (前の写し).md")), "変えられていた写しは上書きせず隣に残す")
 
         ' zip が変わった（大きさ・更新日時が違う）
         Dim changed As String = WriteDeflatedZip("b.zip", "docs/a.md", "# 2 longer", New DateTime(2024, 3, 4, 5, 6, 10, DateTimeKind.Local))

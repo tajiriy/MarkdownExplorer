@@ -115,7 +115,7 @@ Public Class ZipItemFetcherTests
         Dim again As ZipFetchResult = fetcher.Fetch(location, 1024, allowCloudOnly:=False, CancellationToken.None, markReadOnly:=True)
         Assert.AreEqual("original", File.ReadAllText(again.Path))
         Assert.AreEqual(FileAttributes.ReadOnly, File.GetAttributes(again.Path) And FileAttributes.ReadOnly)
-        Dim keptPath As String = Path.Combine(Path.GetDirectoryName(again.Path), "a (変更された写し).txt")
+        Dim keptPath As String = Path.Combine(Path.GetDirectoryName(again.Path), "a (前の写し).txt")
         Assert.AreEqual("edited by user", File.ReadAllText(keptPath))
         Assert.AreEqual(CType(0, FileAttributes), File.GetAttributes(keptPath) And FileAttributes.ReadOnly)
     End Sub

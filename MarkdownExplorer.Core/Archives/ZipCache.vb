@@ -134,8 +134,8 @@ Namespace Archives
         End Sub
 
         ''' <summary>
-        ''' 置き場に target がすでにあるとき（取り出したときのままではない = 開いたアプリなどで変えられた）、上書きせずに、同じフォルダの別の名前
-        ''' （<c>名前 (変更された写し).拡張子</c>。重なれば「 (2)」…）へ移す。移せなければ <see cref="IOException"/>（使われているなど）。
+        ''' 置き場に target がすでにあるとき（取り出したときのままではない = 開いたアプリなどで変えられた、または zip の側が変わって古くなった）、上書きせずに、同じフォルダの別の名前
+        ''' （<c>名前 (前の写し).拡張子</c>。重なれば「 (2)」…。1000 を超えたら時刻〔yyyyMMdd-HHmmss〕を足す）へ移す。移せなければ <see cref="IOException"/>（使われているなど）。
         ''' </summary>
         Private Shared Sub KeepModifiedCopy(target As String)
             Dim extended As String = LongPath.ToExtended(target)
@@ -146,13 +146,14 @@ Namespace Archives
             Dim kept As String = Nothing
             For number As Integer = 1 To 1000
                 Dim suffix As String = If(number = 1, "", " (" & number.ToString(CultureInfo.InvariantCulture) & ")")
-                Dim candidate As String = Path.Combine(folder, stem & " (変更された写し)" & suffix & extension)
+                Dim candidate As String = Path.Combine(folder, stem & " (前の写し)" & suffix & extension)
                 If Not File.Exists(LongPath.ToExtended(candidate)) Then
                     kept = candidate
                     Exit For
                 End If
             Next
-            If kept Is Nothing Then Throw New IOException("変更された写しを残す名前が決まりません: " & target)
+            ' 番号が尽きたら、時刻を足した名前で残す（例外にして、取り出しを止めない）
+            If kept Is Nothing Then kept = Path.Combine(folder, stem & " (前の写し " & DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture) & ")" & extension)
             ' 読み取り専用のままだと、利用者が消せない・開いたアプリが保存できないので外す
             Dim attributes As FileAttributes = File.GetAttributes(extended)
             If (attributes And FileAttributes.ReadOnly) <> 0 Then File.SetAttributes(extended, attributes And Not FileAttributes.ReadOnly)
