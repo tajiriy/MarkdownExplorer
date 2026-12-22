@@ -84,6 +84,62 @@ Public Class FileLogTests
         CollectionAssert.AreEqual({"2026-11-01.txt", "2026-11-26.log", "2026-12-02.log", "notes.log"}, remaining)
     End Sub
 
+    ''' <summary>拡張子がちょうど .log のものだけを消す（検索の「*.log」が当たる「.logx」には触れない。B-IX-14）。</summary>
+    <TestMethod>
+    Public Sub DoesNotDeleteFilesWithLongerExtension()
+        Directory.CreateDirectory(_folder)
+        For Each name As String In {"2026-11-01.log", "2026-11-01.logx", "2026-11-01.log.bak"}
+            File.WriteAllText(Path.Combine(_folder, name), "x")
+        Next
+        Using log As New FileLog(_folder, LogLevel.Info, Function() New DateTime(2026, 12, 2, 9, 0, 0))
+            Assert.AreEqual(1, log.DeleteOldFiles())
+        End Using
+        Dim remaining As String() = Directory.GetFiles(_folder).Select(Function(file) Path.GetFileName(file)).OrderBy(Function(name) name, StringComparer.Ordinal).ToArray()
+        CollectionAssert.AreEqual({"2026-11-01.log.bak", "2026-11-01.logx"}, remaining)
+    End Sub
+
+    ''' <summary>同じ記録が続くときは 1 件目だけを書き、続いた回数を次の違う記録の前に 1 行で書く（B-IX-14）。</summary>
+    <TestMethod>
+    Public Sub CoalescesRepeatedRecords()
+        Dim now As New DateTime(2026, 12, 2, 10, 0, 0)
+        Using log As New FileLog(_folder, LogLevel.Info, Function() now)
+            log.Write(LogLevel.Warning, "同じ記録")
+            log.Write(LogLevel.Warning, "同じ記録")
+            log.Write(LogLevel.Warning, "同じ記録")
+            log.Write(LogLevel.Warning, "同じ記録")
+            log.Write(LogLevel.Info, "別の記録")
+            log.Write(LogLevel.Info, "別の記録")
+            Assert.IsTrue(log.Flush())
+        End Using
+        Dim lines As String() = File.ReadAllLines(Path.Combine(_folder, "2026-12-02.log"))
+        Assert.AreEqual(1, lines.Count(Function(line) line.Contains("同じ記録") AndAlso line.Contains("[WARN ]")))
+        Assert.AreEqual(1, lines.Count(Function(line) line.Contains("さらに 3 回続いた")))
+        Assert.AreEqual(1, lines.Count(Function(line) line.Contains("別の記録")))
+        Assert.AreEqual(1, lines.Count(Function(line) line.Contains("さらに 1 回続いた")), "終了のときも、続いた回数を書く")
+    End Sub
+
+    ''' <summary>1 日のファイルが上限に達したら、旨を 1 行書いて以降を捨てる。エラーは残す。次の日は書ける（B-IX-14）。</summary>
+    <TestMethod>
+    Public Sub StopsWritingAfterDailyLimit()
+        Dim now As New DateTime(2026, 12, 2, 10, 0, 0)
+        Using log As New FileLog(_folder, LogLevel.Info, Function() now, 600)
+            For i As Integer = 0 To 19
+                log.Write(LogLevel.Info, "記録 " & i.ToString(Globalization.CultureInfo.InvariantCulture) & " " & New String("あ"c, 20))
+            Next
+            log.Write(LogLevel.Error, "エラーは残す")
+            Assert.IsTrue(log.Flush())
+            now = now.AddDays(1)
+            log.Write(LogLevel.Info, "次の日")
+            Assert.IsTrue(log.Flush())
+        End Using
+        Dim text As String = File.ReadAllText(Path.Combine(_folder, "2026-12-02.log"))
+        StringAssert.Contains(text, "上限")
+        Assert.IsFalse(text.Contains("記録 19 "), "上限の後は捨てる")
+        StringAssert.Contains(text, "エラーは残す")
+        StringAssert.Contains(File.ReadAllText(Path.Combine(_folder, "2026-12-03.log")), "次の日")
+        Assert.IsTrue(New FileInfo(Path.Combine(_folder, "2026-12-02.log")).Length < 2500)
+    End Sub
+
     ''' <summary>更新用の exe のログ（update-yyyy-MM-dd.log。04 §10.1。M4-62）も、同じ日数で消す。</summary>
     <TestMethod>
     Public Sub DeletesOldUpdateLogsToo()

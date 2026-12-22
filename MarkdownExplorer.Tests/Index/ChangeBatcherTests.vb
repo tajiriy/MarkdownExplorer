@@ -87,6 +87,24 @@ Public Class ChangeBatcherTests
     ''' 入っている）の中の変更も捨てない。
     ''' </summary>
     <TestMethod>
+    Public Sub FallsBackToRescanWhenTooManyRenames()
+        Dim data As IndexRoot = Root("C:\data")
+        Using fixture As New Fixture({data})
+            fixture.Folder("C:\data\old")
+            Dim watcher As FakeFileWatcher = fixture.Watch(data)
+            For i As Integer = 0 To ChangeBatcher.MaxRenamesPerBatch
+                watcher.RaiseRenamed("C:\data\old\a" & i.ToString(Globalization.CultureInfo.InvariantCulture), "C:\data\old\b" & i.ToString(Globalization.CultureInfo.InvariantCulture))
+            Next
+            watcher.RaiseChanged("C:\data\other.md")
+            Dim watch As Diagnostics.Stopwatch = Diagnostics.Stopwatch.StartNew()
+            Dim result As String() = fixture.Process()
+            Assert.IsTrue(watch.Elapsed < TimeSpan.FromSeconds(2), "件数の 2 乗の処理にならない: " & watch.Elapsed.ToString())
+            Assert.AreEqual(1, result.Length, "名前の変更が多すぎるまとまりは、細かく扱わない")
+            StringAssert.StartsWith(result(0), "WatchError")
+        End Using
+    End Sub
+
+    <TestMethod>
     Public Sub KeepsRenamesAndMovesEarlierChanges()
         Dim data As IndexRoot = Root("C:\data")
         Using fixture As New Fixture({data})

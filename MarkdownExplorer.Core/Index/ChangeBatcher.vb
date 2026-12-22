@@ -266,9 +266,23 @@ Namespace Index
             Return root IsNot Nothing AndAlso String.Equals(config.Layout.PathOf(root), rootPath, StringComparison.OrdinalIgnoreCase)
         End Function
 
+        ''' <summary>1 つの監視のまとまりの中で、名前の変更を 1 件ずつ扱う上限。超えたら、そのルートを再スキャンして取り直す。</summary>
+        Friend Const MaxRenamesPerBatch As Integer = 2000
+
         ''' <summary>1 つの監視の変更を、知らされた順に処理して、反映の形にする。</summary>
         Private Sub Resolve(changes As List(Of FileChange), root As IndexRoot, rootPath As String, config As Configuration, result As List(Of PendingChange))
             Dim source As IFileWatcher = changes(0).Source
+            ' 名前の変更が多すぎるまとまりは、1 件ずつ付け替えると処理が件数の 2 乗になる（B-IX-12）。細かく扱わずに、そのルートの再スキャンで取り直す
+            Dim renameCount As Integer = 0
+            For Each change As FileChange In changes
+                If change.Kind = FileChangeKind.Renamed Then renameCount += 1
+            Next
+            If renameCount > MaxRenamesPerBatch Then
+                _log.Write(LogLevel.Info, String.Format(Globalization.CultureInfo.InvariantCulture, "名前の変更が {0} 件と多いので、細かく反映せずに再スキャンで取り直す: {1}", renameCount, rootPath))
+                result.Add(New PendingChange(root, source, ChangeAction.WatchError, rootPath, Nothing, Nothing,
+                                             New InvalidOperationException("名前の変更が多すぎるので、再スキャンで取り直します。"), config.Rules))
+                Return
+            End If
             Dim state As New ResolveState(Me, root, rootPath, config)
             Dim renames As New List(Of PendingChange)()
             Dim dirty As New List(Of String)()

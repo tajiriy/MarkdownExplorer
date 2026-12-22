@@ -49,6 +49,9 @@ Namespace Index
         ''' <summary>スキャンが失敗したルートを、方針の期限で回し直さない時間（確かめるたびに再スキャンしないように）。</summary>
         Public Property FailureBackoff As TimeSpan = TimeSpan.FromHours(1)
 
+        ''' <summary>変更監視の取りこぼし（あふれなど）による再スキャンを始めるまでの、最後の取りこぼしからの静けさ（続けて起きる間は、再スキャンを重ねない。B-IX-13）。</summary>
+        Public Property OverflowQuietPeriod As TimeSpan = RootWatchers.DefaultQuietPeriod
+
         ''' <summary>スナップショットの定期の保存の間隔（変わっていれば保存する。04 §4.5）。</summary>
         Public Property SaveInterval As TimeSpan = TimeSpan.FromMinutes(10)
 
@@ -850,7 +853,7 @@ Namespace Index
             ' 3. 変更監視・接続の確認の部品を組み立て、接続を確かめて監視を始める
             _applier = New ChangeApplier(store, _options.EntryReader, _log)
             _batcher = New ChangeBatcher(_queue, layout, rules, AddressOf IndexedFolder, AddressOf HandleChanges, _options.ChangeInterval, _log)
-            _watchers = New RootWatchers(_options.WatcherFactory, _queue, _batcher, _checker, _log)
+            _watchers = New RootWatchers(_options.WatcherFactory, _queue, _batcher, _checker, _log, _options.OverflowQuietPeriod)
             Dim monitor As New RootConnectionMonitor(_checker, _watchers, _scheduler, AddressOf OnReconnected, _options.ReconnectInterval, _log)
             AddHandler monitor.StateChanged, Sub(sender, e)
                                                  RaiseStatusChanged()

@@ -53,9 +53,21 @@ Namespace Index
         Private ReadOnly _watchers As New Dictionary(Of String, IFileWatcher)(StringComparer.OrdinalIgnoreCase)
         ' ルートのパス → 再スキャンの予約（ルートごとに 1 つ）
         Private ReadOnly _rescans As New ConcurrentDictionary(Of String, IndexRoot)(StringComparer.OrdinalIgnoreCase)
+        ' ルートのパス → 最後に再スキャンを求められた日時（UTC）。最後の取りこぼしから静けさを置くため
+        Private ReadOnly _lastRequested As New ConcurrentDictionary(Of String, DateTime)(StringComparer.OrdinalIgnoreCase)
+        Private ReadOnly _quietPeriod As TimeSpan
+        Private ReadOnly _clock As Func(Of DateTime)
         Private _disposed As Boolean
 
-        Public Sub New(factory As IFileWatcherFactory, queue As FileChangeQueue, batcher As ChangeBatcher, checker As RootConnectionChecker, Optional log As ILog = Nothing)
+        ''' <summary>取りこぼしによる再スキャンの前に置く静けさの既定（最後の取りこぼしから）。B-IX-13。</summary>
+        Public Shared ReadOnly DefaultQuietPeriod As TimeSpan = TimeSpan.FromSeconds(30)
+
+        ''' <param name="quietPeriod">最後の取りこぼし（<see cref="RequestRescan"/>）からこの時間たつまで、再スキャンを取り出させない（続けて起きる間は取り直さない）。省略すると待たない。</param>
+        ''' <param name="clock">今の日時（UTC）。省略すると <see cref="DateTime.UtcNow"/>。</param>
+        Public Sub New(factory As IFileWatcherFactory, queue As FileChangeQueue, batcher As ChangeBatcher, checker As RootConnectionChecker, Optional log As ILog = Nothing,
+                       Optional quietPeriod As TimeSpan? = Nothing, Optional clock As Func(Of DateTime) = Nothing)
+            _quietPeriod = If(quietPeriod, TimeSpan.Zero)
+            _clock = If(clock, Function() DateTime.UtcNow)
             If factory Is Nothing Then Throw New ArgumentNullException(NameOf(factory))
             If queue Is Nothing Then Throw New ArgumentNullException(NameOf(queue))
             If batcher Is Nothing Then Throw New ArgumentNullException(NameOf(batcher))
@@ -145,6 +157,7 @@ Namespace Index
         Public Sub RequestRescan(root As IndexRoot)
             Dim key As String = KeyOf(root)
             _rescans.AddOrUpdate(key, root, Function(existingKey, existing) root)
+            _lastRequested(key) = _clock.Invoke()
         End Sub
 
         ''' <summary>
@@ -156,6 +169,9 @@ Namespace Index
                 For Each key As String In _rescans.Keys.ToList()
                     Dim watcher As IFileWatcher = Nothing
                     If Not _watchers.TryGetValue(key, watcher) OrElse Not watcher.IsActive Then Continue For
+                    ' 取りこぼしが続いている間は、取り出さない（最後の取りこぼしから静けさを置く。B-IX-13）
+                    Dim last As DateTime
+                    If _quietPeriod > TimeSpan.Zero AndAlso _lastRequested.TryGetValue(key, last) AndAlso _clock.Invoke() - last < _quietPeriod Then Continue For
                     Dim root As IndexRoot = Nothing
                     If _rescans.TryRemove(key, root) Then taken.Add(root)
                 Next

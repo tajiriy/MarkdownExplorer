@@ -78,7 +78,7 @@ Public Class IndexServiceTests
                 .SnapshotPath = SnapshotPath, .Clock = Function() Now, .ExpandEnvironment = Function(text) text,
                 .EnumerationTimeout = TimeSpan.FromSeconds(5), .ConnectionTimeout = ConnectionTimeout,
                 .ChangeInterval = TimeSpan.FromMilliseconds(20), .ReconnectInterval = TimeSpan.FromMilliseconds(50),
-                .MaxScheduleWait = TimeSpan.FromMilliseconds(50), .SaveInterval = SaveInterval, .Log = Log,
+                .MaxScheduleWait = TimeSpan.FromMilliseconds(50), .SaveInterval = SaveInterval, .Log = Log, .OverflowQuietPeriod = TimeSpan.Zero,
                 .CompactHeap = Sub()
                                    Interlocked.Increment(Compactions)
                                    If OnCompact IsNot Nothing Then OnCompact.Invoke()

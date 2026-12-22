@@ -45,6 +45,26 @@ Public Class RootWatchersTests
 
     End Class
 
+    ''' <summary>取りこぼしによる再スキャンは、最後の取りこぼしから静けさを置くまで取り出さない。続けて起きたら、そのたびに待ち直す（B-IX-13）。</summary>
+    <TestMethod>
+    Public Sub HoldsRescanUntilQuietAfterLastOverflow()
+        Dim now As New DateTime(2026, 12, 3, 12, 0, 0, DateTimeKind.Utc)
+        Using fixture As New Fixture()
+            Using quiet As New RootWatchers(fixture.Factory, fixture.Queue, fixture.Batcher, New RootConnectionChecker(fixture.Tree, TimeSpan.FromSeconds(5)), Nothing, TimeSpan.FromSeconds(30), Function() now)
+                Assert.AreEqual(WatchStartResult.Started, quiet.Start(fixture.Data, CancellationToken.None))
+                quiet.RequestRescan(fixture.Data)
+                Assert.AreEqual(0, quiet.TakeRescanRequests().Count, "起きた直後は取り出さない")
+                now = now.AddSeconds(20)
+                quiet.RequestRescan(fixture.Data)
+                now = now.AddSeconds(20)
+                Assert.AreEqual(0, quiet.TakeRescanRequests().Count, "最後の取りこぼしから 20 秒なので、まだ")
+                now = now.AddSeconds(11)
+                Assert.AreSame(fixture.Data, quiet.TakeRescanRequests().Single())
+                Assert.AreEqual(0, quiet.TakeRescanRequests().Count)
+            End Using
+        End Using
+    End Sub
+
     ''' <summary>監視を始めると ChangeBatcher に登録し、変更が流れる。2 回始めても監視は 1 つ。やめると登録を外して破棄する。</summary>
     <TestMethod>
     Public Sub StartsAndStopsWatching()
