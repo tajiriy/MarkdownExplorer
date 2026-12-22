@@ -986,6 +986,10 @@ function Remove-StaleAppCheckWorkspace {
     foreach ($dir in @(Get-ChildItem -LiteralPath $temp -Directory -Filter 'mdx-check-*' -Force -ErrorAction SilentlyContinue)) {
         if (-not (Test-WorkspaceRemovable $dir.FullName)) { continue }
         if ($dir.LastWriteTime -ge $limit) { continue }
+        # ジャンクション・シンボリックリンクは、リンクの先を消さないために飛ばす（フォルダ自体が再解析ポイント、または中にある）
+        if ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint) { Write-Warning "飛ばした（再解析ポイント）: $($dir.FullName)"; continue }
+        $links = @(Get-ChildItem -LiteralPath $dir.FullName -Recurse -Force -Attributes ReparsePoint -ErrorAction SilentlyContinue | Select-Object -First 1)
+        if ($links.Count -gt 0) { Write-Warning "飛ばした（中に再解析ポイントがある: $($links[0].FullName)）: $($dir.FullName)"; continue }
         if (@(Get-WorkspaceAppProcess -WorkDir $dir.FullName).Count -gt 0) { Write-Warning "動いているアプリがあるので消さない: $($dir.FullName)"; continue }
         if (-not $PSCmdlet.ShouldProcess($dir.FullName, '古い確認用のフォルダを消す')) { continue }
         Remove-Item -LiteralPath $dir.FullName -Recurse -Force -ErrorAction SilentlyContinue
