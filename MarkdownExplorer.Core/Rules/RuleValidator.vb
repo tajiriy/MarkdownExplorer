@@ -45,17 +45,24 @@
             If expandEnvironment Is Nothing Then Throw New ArgumentNullException(NameOf(expandEnvironment))
             If rule.Kind <> ExclusionKind.Exclude Then Return Nothing
             Dim target As String = If(rule.Target, "").Trim()
-            If rule.TargetKind = RuleTargetKind.Wildcard AndAlso (target = "*" OrElse target = "*.*") Then
+            If rule.TargetKind = RuleTargetKind.Wildcard AndAlso MatchesEverything(target) Then
                 Return "「" & target & "」はすべての名前に当たります。完全に除外すると、何も索引されなくなります。"
             End If
             If rootPaths IsNot Nothing AndAlso (rule.TargetKind = RuleTargetKind.Path OrElse rule.TargetKind = RuleTargetKind.EnvironmentPath) Then
                 Dim resolved As String = RuleSet.ResolvePath(rule, expandEnvironment)
                 Dim key As String = If(resolved Is Nothing, Nothing, Index.RootPath.Normalize(resolved))
-                If key IsNot Nothing AndAlso rootPaths.Any(Function(root) String.Equals(Index.RootPath.Normalize(root), key, StringComparison.OrdinalIgnoreCase)) Then
-                    Return "「" & target & "」は索引のルートそのものです。完全に除外すると、そのルートは何も索引されなくなります。"
+                ' ルートそのものと、ルートを含むフォルダ（ルートの親）の完全除外は、そのルートが何も索引されなくなる
+                If key IsNot Nothing AndAlso rootPaths.Any(Function(root) Index.RootPath.IsSameOrInside(Index.RootPath.Normalize(root), key)) Then
+                    Return "「" & target & "」は索引のルートそのもの、またはルートを含むフォルダです。完全に除外すると、そのルートは何も索引されなくなります。"
                 End If
             End If
             Return Nothing
+        End Function
+
+        ''' <summary>ワイルドカードが、すべての名前に当たるか（<c>*</c>・<c>**</c>・<c>*.*</c>・<c>?*</c> のように、<c>*</c> と <c>?</c> だけ、または <c>*.*</c>）。</summary>
+        Private Shared Function MatchesEverything(target As String) As Boolean
+            If target = "*.*" Then Return True
+            Return target.Length > 0 AndAlso target.Contains("*") AndAlso target.All(Function(c) c = "*"c OrElse c = "?"c)
         End Function
 
         ''' <summary>種類と対象が同じルールか（対象は前後の空白と大文字小文字を区別しない。区切りの「/」は「\」とみなし、末尾の区切りは見ない）。</summary>

@@ -48,6 +48,11 @@ Public Class SettingsForm
             For Each page As Control In _pages
                 If page IsNot Nothing Then DisableSettingInputs(page)
             Next
+            ' 右クリックのメニューで除外ルールの入力欄に入れる項目も止める（コントロールの木には入っていない）。止めきれないものがあっても、
+            ' 保存のときに AppServices.SaveSettingsAsync が断る（設定を保存できない起動では書かない）
+            IndexPage.ExcludeTopFolderMenuItem.Enabled = False
+            IndexPage.ExcludeContentsTopFolderMenuItem.Enabled = False
+            IndexPage.LimitDepthTopFolderMenuItem.Enabled = False
         End If
         PageList.SelectedIndex = Array.IndexOf(_pages, IndexPage)
         UpdateApplyButton()
@@ -59,12 +64,12 @@ Public Class SettingsForm
         "RestoreHiddenButton", "ClearHistoryButton", "OpenFolderButton", "CheckNowButton", "ExportSettingsButton"}
 
     ''' <summary>
-    ''' ページの、設定に書く入力（入力欄・チェック・選ぶ欄・設定を変えるボタン）を止める。入れ物・ラベル・一覧・すぐ効く操作のボタンは、そのまま使える。
+    ''' ページの、設定に書く入力（入力欄・チェック・選ぶ欄・木・設定を変えるボタン）を止める。入れ物・ラベル・一覧・すぐ効く操作のボタンは、そのまま使える。
     ''' </summary>
     Private Shared Sub DisableSettingInputs(parent As Control)
         For Each child As Control In parent.Controls
             If TypeOf child Is TextBoxBase OrElse TypeOf child Is CheckBox OrElse TypeOf child Is RadioButton OrElse TypeOf child Is ComboBox OrElse
-               TypeOf child Is NumericUpDown OrElse (TypeOf child Is Button AndAlso Not ImmediateActionButtons.Contains(child.Name)) Then
+               TypeOf child Is NumericUpDown OrElse TypeOf child Is TreeView OrElse (TypeOf child Is Button AndAlso Not ImmediateActionButtons.Contains(child.Name)) Then
                 child.Enabled = False
             Else
                 DisableSettingInputs(child)
