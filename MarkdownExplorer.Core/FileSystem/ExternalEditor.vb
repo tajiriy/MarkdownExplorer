@@ -105,12 +105,24 @@ Namespace FileSystem
 
         ''' <summary>
         ''' text に、シェル（<c>cmd.exe</c>・<c>powershell.exe</c>）が解釈する文字があるか（<see cref="HasUnsafeCharacters"/> の文字と、<c>'</c>・<c>;</c>・<c>`</c>・<c>$</c>・
-        ''' <c>(</c>・<c>)</c>）。実行ファイルがシェルのとき、引数のテンプレートの <c>{path}</c> に入れるパスに当てる（拡張子が <c>.exe</c> でも、シェルは引数を
-        ''' コマンドとして解釈する。S-23）。
+        ''' <c>(</c>・<c>)</c>）。実行ファイルがシェルのとき、引数のテンプレートの <c>{path}</c> に入れるパスに当てる（実行ファイルが <c>.exe</c> でも、シェルは引数を
+        ''' コマンドとして解釈する。<see cref="IsShellExecutable"/> のときだけ当てる。S-23）。
         ''' </summary>
         Public Shared Function HasShellMetaCharacters(text As String) As Boolean
             Return text IsNot Nothing AndAlso (text.IndexOfAny(UnsafeCharacters) >= 0 OrElse text.IndexOfAny(ShellOnlyCharacters) >= 0)
         End Function
+
+        ''' <summary>
+        ''' 実行ファイルがシェル（引数をコマンドとして解釈する <c>powershell.exe</c>・<c>pwsh.exe</c>・<c>cmd.exe</c>・<c>wsl.exe</c>・<c>bash.exe</c>・<c>sh.exe</c>。
+        ''' 大文字小文字によらない）か。<see cref="HasShellMetaCharacters"/> を当てるのは、これのときだけ。
+        ''' </summary>
+        Public Shared Function IsShellExecutable(executablePath As String) As Boolean
+            Dim name As String = Path.GetFileName(CleanFileName(executablePath).Replace("/"c, "\"c))
+            Return ShellNames.Contains(name)
+        End Function
+
+        Private Shared ReadOnly ShellNames As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase) From {
+            "powershell.exe", "pwsh.exe", "cmd.exe", "wsl.exe", "bash.exe", "sh.exe"}
 
         ''' <summary>cmd.exe に加えて、PowerShell などが解釈する文字。</summary>
         Private Shared ReadOnly ShellOnlyCharacters As Char() = {"'"c, ";"c, "`"c, "$"c, "("c, ")"c}

@@ -95,4 +95,18 @@ Public Class TerminalCommandTests
         Assert.AreEqual(TerminalProblem.None, problem)
     End Sub
 
+    ''' <summary>{path} の確かめは、実行ファイルがシェルのときだけ（wt.exe などには、括弧を含むパスも渡せる。cmd.exe は cmd の文字も断る）。</summary>
+    <TestMethod>
+    Public Sub ChecksShellCharactersOnlyForShells()
+        Dim problem As TerminalProblem
+        Assert.IsNotNull(TerminalCommand.Prepare("C:\Tools\wt.exe", "-d ""{path}""", "C:\Program Files (x86)\a", problem))
+        Assert.IsNotNull(TerminalCommand.Prepare("C:\Tools\wt.exe", "-d ""{path}""", "C:\新しいフォルダー (2)", problem))
+        Assert.IsNull(TerminalCommand.Prepare("C:\Windows\System32\WindowsPowerShell\v1.0\POWERSHELL.EXE", "-Command ""cd '{path}'""", "C:\x'; calc; '", problem))
+        Assert.AreEqual(TerminalProblem.UnsafePath, problem)
+        Assert.IsNull(TerminalCommand.Prepare("C:\Windows\System32\cmd.exe", "/k cd ""{path}""", "C:\a&calc", problem))
+        Assert.AreEqual(TerminalProblem.UnsafePath, problem)
+        Assert.IsTrue(ExternalEditor.IsShellExecutable("""C:\Program Files\PowerShell\7\pwsh.exe"""))
+        Assert.IsFalse(ExternalEditor.IsShellExecutable("C:\Tools\wt.exe"))
+    End Sub
+
 End Class
