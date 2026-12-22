@@ -414,4 +414,20 @@ Public Class EditSessionTests
         Next
     End Sub
 
+    ''' <summary>先頭の <c>|</c> がない表で、行の最初のセルを空にしても、2 列目が 1 列目に移らない（B-ED-04。M4-292）。</summary>
+    <TestMethod>
+    Public Sub EmptyingFirstCellKeepsColumnsInTableWithoutLeadingPipe()
+        Dim session As EditSession = Start("a | b" & vbLf & "-|-" & vbLf & "1 | 2")
+        Dim cell As Integer = Enumerable.Range(0, session.Map.Runs.Count).First(Function(i) session.Map.Runs(i).Text = "1")
+        Assert.AreEqual(RunEditOutcome.Applied, Type(session, cell, "").Outcome)
+        Assert.AreEqual("a | b" & vbLf & "-|-" & vbLf & "|  | 2", session.Text)
+        CollectionAssert.AreEqual({"a", "b", "2"}, Reparsed(session), "2 列目は 2 列目のまま")
+        ' 元に戻すと元のソース、続けて打つとセルに入る（ランの位置がずれない）
+        Type(session, cell, "x")
+        CollectionAssert.AreEqual({"a", "b", "x", "2"}, Reparsed(session))
+        session.Undo()
+        session.Undo()
+        Assert.AreEqual("a | b" & vbLf & "-|-" & vbLf & "1 | 2", session.Text)
+    End Sub
+
 End Class

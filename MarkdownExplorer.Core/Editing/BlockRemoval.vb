@@ -18,7 +18,37 @@
             If text Is Nothing Then Throw New ArgumentNullException(NameOf(text))
             If map Is Nothing Then Throw New ArgumentNullException(NameOf(map))
             Dim target As EditBlock = map.Blocks(map.Blocks(blockIndex).DeleteTarget)
-            Return DeleteLines(text, target.StartLine, target.EndLine)
+            Dim sharing As TextEdit = DeleteItemSharingOuterLine(text, map, target)
+            If sharing IsNot Nothing Then Return sharing
+            Dim firstLine As Integer = target.StartLine
+            ' 段落の始めのリンクの参照の定義は、段落に含まれても消さない（最初の行内の要素の行から消す。B-ED-06）
+            If target.Kind = EditBlockKind.Paragraph AndAlso target.Paragraph IsNot Nothing Then firstLine = Math.Max(firstLine, Math.Min(target.Paragraph.FirstLine, target.EndLine))
+            Return DeleteLines(text, firstLine, target.EndLine)
+        End Function
+
+        ''' <summary>
+        ''' 外側のリストの項目の印と同じ行で始まる項目（<c>- - a</c> の 2 つ目の <c>-</c>。同じ行に外側の印がある）を削除する置き換え。行ごと消すと外側の印も
+        ''' 消えるので、項目の印の位置から次の項目の印の前までを、文字の範囲で消す。そうでなければ Nothing（B-ED-05）。
+        ''' </summary>
+        Private Shared Function DeleteItemSharingOuterLine(text As String, map As EditMap, target As EditBlock) As TextEdit
+            If target.Kind <> EditBlockKind.ListItem OrElse target.ListItem Is Nothing Then Return Nothing
+            Dim markerStart As Integer = target.ListItem.MarkerStart
+            Dim lines As New LineIndex(text)
+            If markerStart < 0 OrElse markerStart > text.Length OrElse target.StartLine >= lines.Count Then Return Nothing
+            Dim lineStart As Integer = lines.StartOf(target.StartLine)
+            If markerStart < lineStart Then Return Nothing
+            Dim sharesLine As Boolean = False
+            For i As Integer = lineStart To markerStart - 1
+                If text(i) <> " "c AndAlso text(i) <> vbTab AndAlso text(i) <> ">"c Then sharesLine = True
+            Next
+            If Not sharesLine Then Return Nothing
+            Dim nextStart As Integer = Integer.MaxValue
+            For Each block As EditBlock In map.Blocks
+                If block.Kind = EditBlockKind.ListItem AndAlso block.Parent = target.Parent AndAlso block.ListItem IsNot Nothing AndAlso
+                    block.ListItem.MarkerStart > markerStart AndAlso block.ListItem.MarkerStart < nextStart Then nextStart = block.ListItem.MarkerStart
+            Next
+            If nextStart = Integer.MaxValue OrElse nextStart > text.Length Then Return Nothing
+            Return New TextEdit(markerStart, text.Substring(markerStart, nextStart - markerStart), "")
         End Function
 
         ''' <summary>行 startLine〜endLine（0 から）を消す置き換え（空行のそろえ方は <see cref="Delete"/> と同じ）。</summary>

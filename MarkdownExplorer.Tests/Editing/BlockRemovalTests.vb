@@ -272,4 +272,20 @@ Public Class BlockRemovalTests
         Assert.IsNull(TableAlignment.RightAlignNumericColumns(words, EditRendering.Check(words, Token).Blocks(0)))
     End Sub
 
+    ''' <summary>外側の項目と同じ行で始まる項目の削除は、外側の印を残す（B-ED-05。M4-292）。</summary>
+    <TestMethod>
+    Public Sub DeletesItemStartingOnOuterItemLine()
+        Assert.AreEqual("- - b", DeleteBlock(Join("- - a", "  - b"), EditBlockKind.ListItem, 1))
+        Assert.AreEqual("- 2. b", DeleteBlock(Join("- 1. a", "  2. b"), EditBlockKind.ListItem, 1))
+        ' 2 つ目の項目は、行ごと消す（外側の印の行ではない）
+        Assert.AreEqual("- - a", DeleteBlock(Join("- - a", "  - b"), EditBlockKind.ListItem, 2))
+    End Sub
+
+    ''' <summary>段落の直前のリンクの参照の定義は、段落を削除しても残す（B-ED-06。M4-292）。</summary>
+    <TestMethod>
+    Public Sub KeepsLinkReferenceDefinitionBeforeParagraph()
+        Dim result As String = DeleteBlock(Join("[a]: /u", "本文", "", "次"), EditBlockKind.Paragraph, 0)
+        Assert.AreEqual(Join("[a]: /u", "", "次"), result)
+    End Sub
+
 End Class

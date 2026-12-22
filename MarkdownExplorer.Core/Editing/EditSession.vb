@@ -234,19 +234,33 @@ Namespace Editing
                 offsets.Add(run.Offsets(i) + delta)
             Next
             Dim runBefore As String = _text.Substring(run.Start, run.Length)
-            _text = _text.Substring(0, sourceStart) & written.Source & _text.Substring(sourceEnd)
+            ' 先頭の | がない表の行の最初のセルを空にすると、残った | が行頭の | に読めて、2 列目が 1 列目に移る。行頭に | を足して列を保つ（B-ED-04）
+            Dim pipe As String = ""
+            If run.InTable AndAlso pageText.Length = 0 AndAlso run.AtContentStart AndAlso run.AtContentEnd AndAlso OnlyBlankBefore(sourceStart) Then pipe = "| "
+            _text = _text.Substring(0, sourceStart) & pipe & written.Source & _text.Substring(sourceEnd)
             Dim runStart As Integer = run.Start
-            run.Update(runStart, run.Length + delta, old.Substring(0, oldStart) & written.Visible & old.Substring(oldEnd), offsets.ToArray())
+            ' 足した | はランの前に置く（ランの始めは | の後ろ）。ほかのランは、足した分もずらす
+            run.Update(runStart + pipe.Length, run.Length + delta, old.Substring(0, oldStart) & written.Visible & old.Substring(oldEnd), offsets.ToArray())
             For Each other As EditRun In _map.Runs
-                If other IsNot run AndAlso other.Start > runStart Then other.Shift(delta)
+                If other IsNot run AndAlso other.Start > runStart Then other.Shift(delta + pipe.Length)
             Next
-            Dim runAfter As String = _text.Substring(runStart, run.Length)
+            Dim runAfter As String = _text.Substring(runStart, run.Length + pipe.Length)
             ' 表示されない空白だけを打ったときなど、ソースが変わらなければ履歴に残さない（未保存にしない。ランの見えている文字はソースから作り直したもの
             ' なので、確かめの比べには響かない）
             If String.Equals(runBefore, runAfter, StringComparison.Ordinal) Then Return New RunEditResult(RunEditOutcome.NoChange)
             Record(New TextEdit(runStart, runBefore, runAfter), runIndex, group)
             _needsCheck = True
             Return New RunEditResult(RunEditOutcome.Applied)
+        End Function
+
+        ''' <summary>ソースの位置 position の前に、その行の中で空白と引用の印（&gt;）だけがあるか（行の最初のセルか。B-ED-04）。</summary>
+        Private Function OnlyBlankBefore(position As Integer) As Boolean
+            For i As Integer = position - 1 To 0 Step -1
+                Dim c As Char = _text(i)
+                If c = vbLf OrElse c = vbCr Then Return True
+                If c <> " "c AndAlso c <> vbTab AndAlso c <> ">"c Then Return False
+            Next
+            Return True
         End Function
 
         ''' <summary>ランの見えている文字 index の、ソースの文字数（\ を付けたものは 2）。</summary>
