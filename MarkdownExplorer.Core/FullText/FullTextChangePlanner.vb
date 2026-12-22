@@ -30,12 +30,20 @@ Namespace FullText
     ''' <summary>変わったパスの、名前索引での今の状態（<see cref="FullTextChangePlanner.Gather"/>）。</summary>
     Public NotInheritable Class FullTextChangeFacts
 
-        Private Sub New(path As String, item As FullTextIndexItem, files As List(Of FullTextIndexItem), Optional everything As Boolean = False)
+        Private Sub New(path As String, item As FullTextIndexItem, files As List(Of FullTextIndexItem), Optional everything As Boolean = False,
+                        Optional keepUnder As IEnumerable(Of String) = Nothing)
             Me.Path = path
             Me.Item = item
             Me.Files = files
             Me.IsEverything = everything
+            Me.KeepUnder = If(keepUnder Is Nothing, New List(Of String)(), keepUnder.ToList())
         End Sub
+
+        ''' <summary>
+        ''' 名前索引がそろっていないルート（スキャンし終えていない）のパス。全体の写しで、写しにない文書のうち、この配下のものは消さない
+        ''' （まだ項目が入っていないだけかもしれない。B-FT-01。M4-303）。
+        ''' </summary>
+        Public ReadOnly Property KeepUnder As List(Of String)
 
         ''' <summary>索引にない（消された・移された）。</summary>
         Public Shared Function Missing(path As String) As FullTextChangeFacts
@@ -56,8 +64,8 @@ Namespace FullText
         ''' 名前索引の全体（突き合わせ。M3-03a。files は、本文索引が ON のルートの、Markdown の拡張子のすべてのファイル）。すべての取り込み済みの文書と比べ、
         ''' files にない文書は消す。
         ''' </summary>
-        Public Shared Function Everything(files As List(Of FullTextIndexItem)) As FullTextChangeFacts
-            Return New FullTextChangeFacts(Nothing, Nothing, files, everything:=True)
+        Public Shared Function Everything(files As List(Of FullTextIndexItem), Optional keepUnder As IEnumerable(Of String) = Nothing) As FullTextChangeFacts
+            Return New FullTextChangeFacts(Nothing, Nothing, files, everything:=True, keepUnder:=keepUnder)
         End Function
 
         ''' <summary>名前索引の全体の写しか（<see cref="Everything"/>）。</summary>
@@ -239,14 +247,19 @@ Namespace FullText
                     For Each under As FullTextDocument In If(fact.IsEverything, FullTextDocuments.FindAll(connection), FullTextDocuments.FindUnder(connection, fact.Path))
                         documents(under.Path) = under
                     Next
+                    ' 大文字小文字だけが違う 2 つの項目は、1 つだけ決める（同じ文書の行を取り合って、突き合わせのたびに入れ替わらないように。B-FT-12）
+                    Dim handled As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
                     For Each file As FullTextIndexItem In fact.Files
+                        If Not handled.Add(file.Path) Then Continue For
                         Dim document As FullTextDocument = Nothing
                         documents.TryGetValue(file.Path, document)
                         If document IsNot Nothing Then documents.Remove(file.Path)
                         Decide(file, document, target, removed, candidates, kept, result)
                     Next
-                    ' 配下にもうない文書（ほかのフォルダへ移した・Markdown の拡張子でなくなった・消した）
+                    ' 配下にもうない文書（ほかのフォルダへ移した・Markdown の拡張子でなくなった・消した）。名前索引がそろっていないルートの配下は、まだ項目が
+                    ' 入っていないだけかもしれないので消さない（B-FT-01）
                     For Each document As FullTextDocument In documents.Values
+                        If fact.KeepUnder.Count > 0 AndAlso fact.KeepUnder.Any(Function(root) IsUnder(document.Path, root)) Then Continue For
                         removed(document.Id) = document
                     Next
                 End If

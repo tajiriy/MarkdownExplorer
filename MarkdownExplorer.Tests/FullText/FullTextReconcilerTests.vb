@@ -313,4 +313,51 @@ Public Class FullTextReconcilerTests
         End Using
     End Sub
 
+    ''' <summary>
+    ''' 名前索引がそろっていないルート（まだスキャンし終えていない）の配下の文書は、写しになくても消さない。ほかのルートの文書は、これまでどおり消す
+    ''' （B-FT-01。M4-303）。
+    ''' </summary>
+    <TestMethod>
+    Public Sub KeepsDocumentsOfUnsettledRoots()
+        AddDocument("E:\off\o.md", 50, 500)          ' 写しにない・そろっていないルートの配下 → 残す
+        AddDocument("D:\docs\gone.md", 1, 1)         ' 写しにない・そろったルート → 消す
+        Dim index As NameIndex = NewIndex()
+        Dim target As New FullTextTarget({".md"}, {OnRoot, InnerRoot}, Nothing, {"E:\off"}, False)
+        Using connection As SqliteConnection = _database.OpenConnection()
+            Dim plan As FullTextPlan = FullTextChangePlanner.Plan(connection, FullTextReconciler.Gather(index, target), target)
+            FullTextChangePlanner.Apply(connection, plan)
+            CollectionAssert.AreEqual({"D:\docs\gone.md"}, plan.Deletions.Select(Function(document) document.Path).ToArray())
+        End Using
+        CollectionAssert.AreEquivalent({"E:\off\o.md"}, DocumentPaths())
+    End Sub
+
+    ''' <summary>ルートの状態から、そろっていないルートとスキャンが走っているかを選ぶ（M4-303）。</summary>
+    <TestMethod>
+    Public Sub SelectsUnsettledRoots()
+        Dim summaries As New Dictionary(Of String, RootSummary) From {
+            {"D:\a", New RootSummary("D:\a", RootConnectionState.Connected, 10, True, False, False)},
+            {"D:\b", New RootSummary("D:\b", RootConnectionState.Connected, 0, False, False, False)},
+            {"D:\c", New RootSummary("D:\c", RootConnectionState.Connected, 5, True, True, False)}}
+        Dim scanning As Boolean
+        CollectionAssert.AreEquivalent({"D:\b", "D:\c"}, FullTextTarget.UnsettledRoots(summaries, scanning))
+        Assert.IsTrue(scanning)
+        FullTextTarget.UnsettledRoots(New Dictionary(Of String, RootSummary)(), scanning)
+        Assert.IsFalse(scanning)
+    End Sub
+
+    ''' <summary>大文字小文字だけが違う 2 つの項目があっても、突き合わせは 1 回で収まる（同じ行を取り合わない。B-FT-12）。</summary>
+    <TestMethod>
+    Public Sub ReconcileSettlesWithCaseOnlyDuplicates()
+        Dim index As New NameIndex(New TextNormalizer(True))
+        Dim docs As Integer = index.Add(-1, "D:\docs", EntryFlags.Directory, OnRoot, 0, 0)
+        index.Add(docs, "A.md", EntryFlags.None, OnRoot, 10, 100)
+        index.Add(docs, "a.md", EntryFlags.None, OnRoot, 10, 100)
+        AddDocument("D:\docs\A.md", 10, 100)
+        Using connection As SqliteConnection = _database.OpenConnection()
+            Dim plan As FullTextPlan = FullTextChangePlanner.Plan(connection, FullTextReconciler.Gather(index, Target()), Target())
+            Assert.AreEqual(0, plan.Ingests.Count, "取り込み直さない")
+            Assert.AreEqual(0, plan.Deletions.Count)
+        End Using
+    End Sub
+
 End Class

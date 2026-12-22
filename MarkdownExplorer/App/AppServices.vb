@@ -435,8 +435,7 @@ Friend NotInheritable Class AppServices
                     ' 取り込みで読むのは、プレビューとは別の関所を通す（取り込みで場所の順番を取って、プレビューを待たせないように。M3-03）。未接続のルートの
                     ' 文書は、取り込みに積まない（M4-180）
                     Dim fullText As New FullTextService(database, store,
-                                                        Function() New FullTextTarget(Settings.General.MarkdownExtensions.ToArray(), service.GetFullTextRootIds(),
-                                                                                      service.GetUnavailableRootIds()), Log,
+                                                        Function() NewFullTextTarget(service), Log,
                                                         New FileAttributesReader(), New ReadGate(TimeSpan.FromSeconds(5)))
                     Threading.Volatile.Write(_fullText, fullText)
                     AddHandler fullText.ProgressChanged, AddressOf OnFullTextProgressChanged
@@ -553,6 +552,13 @@ Friend NotInheritable Class AppServices
     End Sub
 
     Private Shared _quickAccessStarted As Integer
+
+    ''' <summary>本文索引の取り込みの対象の判定を、今の設定・ルートの状態で作る（名前索引がそろっていないルートの印も付ける。M4-303）。</summary>
+    Private Shared Function NewFullTextTarget(service As IndexService) As FullTextTarget
+        Dim scanning As Boolean
+        Dim unsettled As List(Of String) = FullTextTarget.UnsettledRoots(service.GetRootSummaries(), scanning)
+        Return New FullTextTarget(Settings.General.MarkdownExtensions.ToArray(), service.GetFullTextRootIds(), service.GetUnavailableRootIds(), unsettled, scanning)
+    End Function
 
     Private Shared Function OpenAppDatabase(path As String, backupsFolder As String, halfLife As TimeSpan) As QuickAccessStartup
         Try

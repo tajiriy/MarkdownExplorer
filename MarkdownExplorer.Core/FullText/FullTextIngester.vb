@@ -28,6 +28,15 @@ Namespace FullText
         ''' <summary>本文（NFKC 正規化だけをかけたもの。04 §6）。</summary>
         Public ReadOnly Property Body As String
 
+        ''' <summary>
+        ''' 大きさと更新日時を、名前索引の値に置き換えた写し。突き合わせは、文書の値を名前索引の値と比べる。名前索引が実物より古いルート（変更の監視を
+        ''' OFF にしたルート）で、実物の値を書くと、突き合わせのたびに「違う」と見て取り込み直し続ける（B-FT-12）。名前索引の値で書けば、実物が変わったとき、
+        ''' 名前索引が追いついた時点で違いになって取り込み直す。
+        ''' </summary>
+        Public Function WithIndexStamp(size As Long, lastWriteTime As Long) As FullTextContent
+            Return New FullTextContent(Path, size, lastWriteTime, EncodingName, Title, Body)
+        End Function
+
     End Class
 
     ''' <summary>読んだ結果の種類。</summary>

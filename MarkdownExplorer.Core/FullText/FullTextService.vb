@@ -387,6 +387,15 @@ Namespace FullText
                 _log.Write(LogLevel.Debug, "本文索引: ルートがまだ決まっていないので、名前索引との突き合わせを後に回す")
                 Return
             End If
+            If target.ScanInProgress Then
+                ' スキャンが走っている間は、名前索引が途中なので突き合わせない（空からのスキャンで、文書を消して取り込み直すことになる。B-FT-01。M4-303）。
+                ' スキャンを終えたときの依頼で突き合わせるが、終わる前後の順番に頼らず、少し後でもう一度見る
+                _log.Write(LogLevel.Debug, "本文索引: スキャンが走っているので、名前索引との突き合わせを延ばす")
+                SyncLock _gate
+                    _reconcileDue = DateTime.UtcNow + _reconcileDelay
+                End SyncLock
+                Return
+            End If
             Dim watch As Stopwatch = Stopwatch.StartNew()
             Dim facts As List(Of FullTextChangeFacts) = _store.Read(Function(index) FullTextReconciler.Gather(index, target))
             Dim plan As FullTextPlan
@@ -474,7 +483,7 @@ Namespace FullText
                         Continue For
                     End If
                     If result.Value.Outcome = FullTextIngestOutcome.Ingested Then
-                        contents.Add(result.Value.Content)
+                        contents.Add(result.Value.Content.WithIndexStamp(request.Size, request.LastWriteTime))
                         chars += result.Value.Content.Body.Length
                     Else
                         removed.Add(path)
