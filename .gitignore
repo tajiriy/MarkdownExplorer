@@ -105,3 +105,7 @@ $RECYCLE.BIN/
 # 配布用 zip（release.ps1 が作る）とリリースノートの一時ファイル
 dist/
 release-notes-*.md
+
+# Claude Code のローカルの設定と、サブエージェントの作業ツリー
+.claude/settings.local.json
+.claude/worktrees/
