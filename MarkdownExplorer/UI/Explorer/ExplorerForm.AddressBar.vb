@@ -366,8 +366,16 @@ Partial Public Class ExplorerForm
         Dim pane As ExplorerPane = ActivePane
         Dim version As Integer = pane.NavigationVersion
         Dim kind As AddressTarget
+        MessageLabel.Text = "場所を確かめています: " & path
         Try
-            kind = Await Task.Run(Function() PathKind(path))
+            ' 場所の確かめ（時間の上限つき。サイドバー・候補表示と共有する）。応答しない場所で待ち続けない（B-EX-05。M4-325）
+            Dim probe As LocationProbeResult = Await AppServices.Locations.CheckAsync(path, LocationProbe.OpenTimeout)
+            If IsDisposed Then Return
+            If probe.TimedOut Then
+                If version = pane.NavigationVersion Then MessageLabel.Text = "時間内に確かめられませんでした（この場所が応答しません）: " & path
+                Return
+            End If
+            kind = If(probe.Status <> LocationStatus.Available OrElse probe.Entry Is Nothing, AddressTarget.Missing, If(probe.Entry.IsDirectory, AddressTarget.Folder, AddressTarget.File))
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Error, "アドレスを確かめる途中で想定外のエラー: " & path, ex)
             If Not IsDisposed Then MessageLabel.Text = "開けません: " & path & "（" & ex.Message & "）"
@@ -375,6 +383,7 @@ Partial Public Class ExplorerForm
         End Try
         ' 確かめている間に、利用者が別のフォルダへ移った・ペインを替えたら何もしない
         If IsDisposed OrElse version <> pane.NavigationVersion Then Return
+        MessageLabel.Text = ""
         ' 移すのは、確かめ始めたペイン（版を確かめたので、ふだんはアクティブなペインのまま。M4-172 のレビュー）
         OpenCheckedAddress(pane, path, kind)
     End Sub
@@ -405,13 +414,6 @@ Partial Public Class ExplorerForm
         Folder
         File
     End Enum
-
-    Private Shared Function PathKind(path As String) As AddressTarget
-        Dim extended As String = LongPath.ToExtended(path)
-        If IO.Directory.Exists(extended) Then Return AddressTarget.Folder
-        If IO.File.Exists(extended) Then Return AddressTarget.File
-        Return AddressTarget.Missing
-    End Function
 
     ''' <summary>アドレスバーの幅が変わったら、入りきる階層を並べ直す。</summary>
     Private Sub BreadcrumbToolStrip_Resize(sender As Object, e As EventArgs) Handles BreadcrumbToolStrip.Resize

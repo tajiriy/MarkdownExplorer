@@ -175,6 +175,7 @@ Public Class ExplorerForm
         Dim firstFolder As String = If(InitialFolder, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile))
         ' ペインを並べる（起動は最後に選んだ並べ方、新しいウィンドウは開いたウィンドウの今のタブと同じ。02 §5.1。M4-174）
         StartPanes(firstFolder)
+        CurrentTab.ActivePane.StartFolder = firstFolder
         LoadFolder(ActivePane, New FolderLoad(firstFolder) With {.SelectName = If(InitialFolder Is Nothing, Nothing, InitialSelection), .Usage = InitialSource, .AllowArchive = InitialAllowsArchive})
         ' 開いたときのフォーカス（02 §3.1）。検索ボックスなら候補を出す（フォーカスしただけでは出さないので、ここで出す。M4-01）。フォルダは読み込んだ後も、Esc で見られる
         ActiveControl = If(FocusSearchOnStart, DirectCast(SearchBox, Control), ActivePane.List)
@@ -340,6 +341,9 @@ Public Class ExplorerForm
         ''' <summary>変更の監視による読み直し（クラウドのみの zip を読まない）。</summary>
         Friend Property Automatic As Boolean
 
+        ''' <summary>読み直しを、利用者の移動の読み込み中でも始める（F5・読み込みの続きの読み直し。B-EX-06）。</summary>
+        Friend Property Force As Boolean
+
     End Class
 
     ''' <summary>
@@ -355,6 +359,8 @@ Public Class ExplorerForm
             ' 前のフォルダまでツリーを開いている途中なら、やめる（M4-161a）
             If pane Is ActivePane Then CancelSidebarReveal()
         End If
+        ' 読み直しは、利用者の移動の読み込みを取り消さない（F5・読み込みの続きの読み直しを除く。移動した先は新しく読まれる。B-EX-06）
+        If Not RefreshPolicy.MayStart(request.Refresh, request.Force, pane.LoadCancellation IsNot Nothing AndAlso Not pane.LoadIsRefresh) Then Return
         pane.PendingHistoryIndex = request.HistoryIndex
         If pane.LoadCancellation IsNot Nothing Then pane.LoadCancellation.Cancel()
         Dim source As New CancellationTokenSource()
@@ -385,7 +391,7 @@ Public Class ExplorerForm
             ' 読んでいる間に隠し・システムの項目の表示を切り替えていたら、読み直す（切り替えたときに、読み込み中のほかのペインは読み直さない。
             ' 移る途中の読み込みを、前のフォルダの読み直しで消さないように。M4-176）
             If showHidden <> AppServices.Settings.Explorer.ShowHidden AndAlso pane.TabShown AndAlso Not pane.IsShowingResults AndAlso
-               Not String.IsNullOrEmpty(pane.Contents.Path) Then LoadFolder(pane, New FolderLoad(pane.Contents.Path) With {.Refresh = True})
+               Not String.IsNullOrEmpty(pane.Contents.Path) Then LoadFolder(pane, New FolderLoad(pane.Contents.Path) With {.Refresh = True, .Force = True})
         Catch ex As OperationCanceledException
             ' 新しい移動に取って代わられた
         Catch ex As Exception When TypeOf ex Is UnauthorizedAccessException OrElse TypeOf ex Is IO.IOException OrElse TypeOf ex Is ArgumentException OrElse
@@ -407,7 +413,7 @@ Public Class ExplorerForm
             ' 表示中のフォルダが消えた（読み直しで見つからない）ときは、標準エクスプローラと同じく、残っている上のフォルダへ移る
             If request.Refresh AndAlso TypeOf ex Is IO.DirectoryNotFoundException Then NavigateToExistingAncestor(pane, request.Path)
             If reloadShown AndAlso pane.LoadCancellation Is source AndAlso pane.TabShown AndAlso Not pane.IsShowingResults Then
-                LoadFolder(pane, New FolderLoad(pane.Contents.Path) With {.Refresh = True})
+                LoadFolder(pane, New FolderLoad(pane.Contents.Path) With {.Refresh = True, .Force = True})
             End If
         Catch ex As Exception
             ' 想定外。記録して知らせ、「読み込み中」のままにしない（利用者の操作なので、アプリは止めない）
@@ -477,7 +483,9 @@ Public Class ExplorerForm
                 UpdateHistory(pane, request.Path, request.HistoryIndex, leavingName, leavingView, keepResults)
             Else
                 ' タブを切り替えて、そのタブの表示を出す前に移った（一覧は前のタブのもの）。今の項目はそのままにして移る
-                UpdateHistory(pane, request.Path, request.HistoryIndex, PaneTabOf(pane).History.Current.FocusedName, Nothing, keepResults:=True)
+                ' （履歴が空なら、最初のフォルダを読み直した場合。新しい移動として足す。B-EX-02）
+                Dim paneHistory As NavigationHistory(Of HistoryEntry) = PaneTabOf(pane).History
+                UpdateHistory(pane, request.Path, request.HistoryIndex, If(paneHistory.Index >= 0, paneHistory.Current.FocusedName, Nothing), Nothing, keepResults:=True)
             End If
         End If
         ' 作り直すのを待っていた検索結果・候補の表示は、ほかの所へ移ったら捨てる（M4-172 のレビュー）
@@ -500,7 +508,8 @@ Public Class ExplorerForm
         Else
             ' 選ぶ項目を渡されなければ、同じフォルダを開き直したときはフォーカスのあった項目を、上のフォルダへ移ったときは来た道のフォルダを選んで、
             ' 見える位置へ動かす（上へ・戻るは、呼び出し元が名前を渡す）
-            pane.SelectEntry(If(request.SelectName, If(samePath AndAlso Not request.TabSwitch, leavingName, cameFrom)))
+            ' 選ぶ項目がなければ、先頭の行を見える位置にする（前のフォルダのスクロール位置を残さない。B-EX-04）
+            If Not pane.SelectEntry(If(request.SelectName, If(samePath AndAlso Not request.TabSwitch, leavingName, cameFrom))) AndAlso pane.RowCount > 0 Then pane.List.EnsureVisible(0)
         End If
         UpdateNavigationButtons(pane)
         ' サイドバーのツリーを、表示したフォルダまで開く（設定で ON のとき。検索結果・候補・zip の中では開かない。アクティブなペインだけ。02 §4.1。M4-161a）
