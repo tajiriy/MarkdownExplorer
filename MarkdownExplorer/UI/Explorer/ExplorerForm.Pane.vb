@@ -546,8 +546,14 @@ Partial Public Class ExplorerForm
         Friend Sub New(list As ListView)
             _list = list
             _list.BeginUpdate()
-            _list.SelectedIndices.Clear()
-            _list.VirtualListSize = 0
+            Try
+                _list.SelectedIndices.Clear()
+                _list.VirtualListSize = 0
+            Catch
+                ' ここで失敗すると、Using はまだ Dispose を呼べない（値が渡る前）。描画を止めたままにしないよう、ここで戻してから投げ直す
+                _list.EndUpdate()
+                Throw
+            End Try
         End Sub
 
         ''' <summary>新しい行の数にする（行を替えた後で呼ぶ）。</summary>
