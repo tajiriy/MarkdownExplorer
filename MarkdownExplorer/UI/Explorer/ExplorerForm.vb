@@ -67,11 +67,7 @@ Public Class ExplorerForm
 
     ''' <summary>ほかのスレッドから UI スレッドへ処理を渡す。ウィンドウが閉じていく途中なら捨てる。</summary>
     Private Sub PostToUi(action As Action)
-        Try
-            If IsHandleCreated AndAlso Not IsDisposed Then BeginInvoke(action)
-        Catch ex As Exception When TypeOf ex Is InvalidOperationException OrElse TypeOf ex Is ObjectDisposedException
-            ' 閉じる途中でハンドルがなくなった。読み直す必要もない
-        End Try
+        UiPost.Post(Me, action)
     End Sub
 
     ' ---- 起動（03 §1。02 §2.2） ----

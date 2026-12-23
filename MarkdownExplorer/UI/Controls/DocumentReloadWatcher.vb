@@ -314,11 +314,7 @@ Friend NotInheritable Class DocumentReloadWatcher
 
     ''' <summary>ほかのスレッドから UI スレッドへ処理を渡す。閉じていく途中なら捨てる。</summary>
     Private Sub PostToUi(action As Action)
-        Try
-            If _owner.IsHandleCreated AndAlso Not _owner.IsDisposed Then _owner.BeginInvoke(action)
-        Catch ex As Exception When TypeOf ex Is InvalidOperationException OrElse TypeOf ex Is ObjectDisposedException
-            ' 閉じる途中でハンドルがなくなった
-        End Try
+        UiPost.Post(_owner, action)
     End Sub
 
     ''' <summary>監視をやめ、知らせを受けない（閉じるとき。UI スレッド）。</summary>
