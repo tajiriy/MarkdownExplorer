@@ -74,6 +74,7 @@ Public Class IconKeyTests
         Assert.AreEqual("", IconKey.ExtensionOf("dir.d\file"))
         Assert.AreEqual(".md", IconKey.ExtensionOf(".md"))
         Assert.AreEqual("", IconKey.ExtensionOf(Nothing))
+        Assert.AreEqual("", IconKey.ExtensionOf("a.txt:stream"), "「:」を含む名前は、Path.GetExtension と同じく空")
         Assert.AreEqual(".txt", IconKey.ForName("a|b.TXT", False, False))
     End Sub
 

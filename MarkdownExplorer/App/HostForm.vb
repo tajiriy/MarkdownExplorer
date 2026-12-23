@@ -851,38 +851,33 @@ Public Class HostForm
     End Function
 #End If
 
-    ''' <summary>OS のシャットダウン・サインアウトで、設定と索引を同期で保存した（ホストと見えるウィンドウのどちらが先に終了の知らせを受けても、1 回だけ保存する）。</summary>
-    Private _savedForShutdown As Boolean
-
-    ''' <summary>シャットダウン・サインアウトの保存（まだ保存していなければ、同期で。B-FS-03。M4-327）。</summary>
+    ''' <summary>
+    ''' シャットダウン・サインアウトの保存（B-FS-03。M4-327）。開いているエクスプローラの窓の状態を設定へ書いてから、同期で保存する（窓は閉じない。
+    ''' OS の問い合わせの段階でも呼ばれ、シャットダウンが取り消されることがあるため）。何度走ってもよい（取り消しの後の本当の終了でも、また保存する）。
+    ''' ビューワの窓の状態は、その窓が閉じるときに書く。
+    ''' </summary>
     Private Sub SaveForShutdown()
-        If _savedForShutdown Then Return
-        _savedForShutdown = True
-        AppServices.SaveSettings()
-        AppServices.SaveIndex()
+        Dim writers As New List(Of Action)()
+        For Each window As Form In _windows.ToArray()
+            Dim explorer As ExplorerForm = TryCast(window, ExplorerForm)
+            If explorer IsNot Nothing AndAlso Not explorer.IsDisposed Then writers.Add(AddressOf explorer.SaveStateForShutdown)
+        Next
+        ShutdownSave.Run(writers, Sub()
+                                      AppServices.SaveSettings()
+                                      AppServices.SaveIndex()
+                                  End Sub, AppServices.Log)
     End Sub
 
     ''' <summary>
     ''' 外からホストへ直接閉じる要求が届いたとき（タスク マネージャーの「タスクの終了」など）は、見えるウィンドウを先に閉じる
     ''' （各ウィンドウの終了処理を通すため）。閉じるのを取りやめたウィンドウがあれば、ホストも閉じない。
-    ''' ログオフ・シャットダウンでは、まだ保存していなければ、見えるウィンドウを先に閉じてから同期で保存する（ウィンドウが先に受ければ、そちらが保存済み）。
+    ''' ログオフ・シャットダウンでは、窓を閉じずに、状態を書いて同期で保存する（窓が先に受けた保存と重なってもよい）。
     ''' </summary>
     Protected Overrides Sub OnFormClosing(e As FormClosingEventArgs)
-        ' シャットダウン・サインアウトで、隠しのホストが見えるウィンドウより先に終了の知らせを受けたら、見えるウィンドウを先に閉じてから保存する
-        ' （ウィンドウの知らせを受ける順に頼ると、設定と索引が保存されない。B-FS-03）
-        If e.CloseReason = CloseReason.WindowsShutDown AndAlso Not _savedForShutdown Then
-            If _windows.Count > 0 Then
-                _closingWindows = True
-                Try
-                    For Each window As Form In _windows.ToArray()
-                        window.Close()
-                    Next
-                Finally
-                    _closingWindows = False
-                End Try
-            End If
-            SaveForShutdown()
-        End If
+        ' シャットダウン・サインアウトで、隠しのホストが見えるウィンドウより先に終了の知らせを受けたら、窓を閉じずに、状態を書いて保存する
+        ' （ウィンドウの知らせを受ける順に頼ると、設定と索引が保存されない。この知らせは OS の問い合わせの段階でも来て、取り消されることがあるので、
+        ' 窓は閉じない。B-FS-03）
+        If e.CloseReason = CloseReason.WindowsShutDown Then SaveForShutdown()
         ' 終了時の保存を待っている間に外から閉じる要求が届いた（タスク マネージャーの「タスクの終了」など）。保存を途中で打ち切らないよう、終わるのを待つ
         ' （保存のスレッドは UI スレッドを待たないので、ここで待ってよい。失敗は SaveAndClose が記録する）
         Dim saving As Task = _pendingSave

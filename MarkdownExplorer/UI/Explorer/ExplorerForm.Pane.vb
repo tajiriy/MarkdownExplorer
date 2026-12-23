@@ -123,6 +123,12 @@ Partial Public Class ExplorerForm
         Friend RefreshPending As Boolean
 
         ''' <summary>
+        ''' 変更の監視の知らせを UI スレッドへ回してある（まだ処理していない）監視。同じ監視からの続きの知らせは、スレッドプールの側で捨てる（知らせが
+        ''' 多いフォルダで、UI スレッドの待ち行列を埋めない。B-EX-07。M4-327）。スレッドプールと UI スレッドから、Interlocked で読み書きする。
+        ''' </summary>
+        Friend PostedWatcher As Object
+
+        ''' <summary>
         ''' ほかのアプリで表示中のフォルダ（かその上）の名前が変わり、追うのを待っているもの（名前の編集中・右クリックメニューの間・利用者の移動の途中に来た。
         ''' <see cref="WatchRefreshTimer"/> の Tick で追う。なければ Nothing。02 §5.2。M4-219）。
         ''' </summary>
@@ -358,11 +364,14 @@ Partial Public Class ExplorerForm
             If IsShowingResults Then Return
             Dim topIndex As Integer = -1
             Dim focusedIndex As Integer = -1
+            ' すべて選んでいたなら、1 回のメッセージで選び直す（1 件ずつ選ぶと、大きなフォルダで選択の変更の知らせが件数だけ起きる。B-EX-12 (h)。M4-327）
+            Dim allSelected As Boolean = RowCount > 0 AndAlso state.SelectedNames.Count >= RowCount
+            If allSelected Then NativeMethods.SetListViewSelection(List.Handle, -1, True)
             List.BeginUpdate()
             Try
                 For index As Integer = 0 To RowCount - 1
                     Dim name As String = RowKeyAt(index)
-                    If state.SelectedNames.Contains(name) Then List.SelectedIndices.Add(index)
+                    If Not allSelected AndAlso state.SelectedNames.Contains(name) Then List.SelectedIndices.Add(index)
                     If String.Equals(name, state.FocusedName, StringComparison.OrdinalIgnoreCase) Then focusedIndex = index
                     If String.Equals(name, state.TopName, StringComparison.OrdinalIgnoreCase) Then topIndex = index
                 Next

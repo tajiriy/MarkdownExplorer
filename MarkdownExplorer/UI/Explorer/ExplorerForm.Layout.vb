@@ -202,6 +202,12 @@ Partial Public Class ExplorerForm
     ''' <summary>新しいウィンドウを、開いたウィンドウからずらす量（96 DPI での値）。</summary>
     Private Const NewWindowOffset As Integer = 30
 
+    ''' <summary>OS のシャットダウンの前に、閉じずに状態を設定へ書く（HostForm が保存の前に呼ぶ。確かめは出さない。何度呼んでもよい。M4-327）。</summary>
+    Friend Sub SaveStateForShutdown()
+        If IsDisposed OrElse Not _layoutReady Then Return
+        SaveWindowState()
+    End Sub
+
     ''' <summary>閉じるときに、ウィンドウの状態を設定に覚える（最後に閉じたウィンドウのものが残る。保存はホストが終了時に行う）。</summary>
     Private Sub SaveWindowState()
         Dim settings As ExplorerSettings = AppServices.Settings.Explorer

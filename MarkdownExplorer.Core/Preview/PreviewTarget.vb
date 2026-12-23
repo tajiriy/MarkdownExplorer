@@ -133,10 +133,15 @@ Namespace Preview
         ''' <summary>ドライブ・共有そのもの（ドライブの一覧の行。<see cref="ForDriveNote"/>）。大きさ・場所は出さない。</summary>
         Public ReadOnly Property IsDrive As Boolean
 
-        ''' <summary>読まない項目（未接続のルートの中など）。reason は読まない理由（画面に出す文）。</summary>
-        Public Shared Function ForUnreachable(path As String, size As Long, lastWriteTimeUtc As DateTime, reason As String) As PreviewTarget
+        ''' <summary>
+        ''' フォルダの項目（つながらないフォルダの行。<see cref="ForUnreachable"/>）。ファイルとして、大きさ「0 バイト」・ファイルのアイコンを出さない（B-EX-12 (b)。M4-327）。
+        ''' </summary>
+        Public ReadOnly Property IsFolder As Boolean
+
+        ''' <summary>読まない項目（未接続のルートの中など）。reason は読まない理由（画面に出す文）。isFolder はフォルダの項目か。</summary>
+        Public Shared Function ForUnreachable(path As String, size As Long, lastWriteTimeUtc As DateTime, reason As String, Optional isFolder As Boolean = False) As PreviewTarget
             If String.IsNullOrEmpty(path) Then Throw New ArgumentException("パスが空です。", NameOf(path))
-            Return New PreviewTarget(PreviewKind.Unreachable) With {._Path = path, ._Size = size, ._LastWriteTimeUtc = lastWriteTimeUtc, ._Reason = reason}
+            Return New PreviewTarget(PreviewKind.Unreachable) With {._Path = path, ._Size = size, ._LastWriteTimeUtc = lastWriteTimeUtc, ._Reason = reason, ._IsFolder = isFolder}
         End Function
 
         ''' <summary>
@@ -182,7 +187,7 @@ Namespace Preview
             If Not String.IsNullOrEmpty(TypeName) Then lines.Add("種類: " & TypeName)
             Dim location As String = If(IsDrive, Nothing, FolderPath.GetParent(Path))
             If location IsNot Nothing Then lines.Add("場所: " & location)
-            If Size > 0 Then lines.Add("大きさ: " & SizeText.FormatTotal(Size))
+            If Size > 0 AndAlso Not IsFolder Then lines.Add("大きさ: " & SizeText.FormatTotal(Size))
             If LastWriteTimeUtc > DateTime.MinValue Then
                 lines.Add("更新日時: " & DateTime.SpecifyKind(LastWriteTimeUtc, DateTimeKind.Utc).ToLocalTime().ToString("yyyy/MM/dd HH:mm", CultureInfo.InvariantCulture))
             End If

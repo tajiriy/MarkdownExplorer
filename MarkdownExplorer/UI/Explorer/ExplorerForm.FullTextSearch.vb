@@ -465,8 +465,13 @@ Partial Public Class ExplorerForm
         End If
         ' 取り込みが終わった。知らせの行を消す（選んでいた行を選んだまま、見ていた位置も保つ）
         pane.FullTextProgressRow = Nothing
-        Dim selected As SearchResultRow = Nothing
-        If pane.List.SelectedIndices.Count > 0 AndAlso pane.List.SelectedIndices(0) < pane.ResultRows.Count Then selected = pane.ResultRows(pane.List.SelectedIndices(0))
+        ' 選んでいた行は、複数でもすべて選んだまま残す（B-EX-12 (f)。M4-327）
+        Dim selectedRows As New List(Of SearchResultRow)()
+        For Each selectedIndex As Integer In pane.List.SelectedIndices
+            If selectedIndex < pane.ResultRows.Count Then selectedRows.Add(pane.ResultRows(selectedIndex))
+        Next
+        Dim focusedRow As SearchResultRow = Nothing
+        If pane.List.FocusedItem IsNot Nothing AndAlso pane.List.FocusedItem.Index < pane.ResultRows.Count Then focusedRow = pane.ResultRows(pane.List.FocusedItem.Index)
         Dim top As Integer = If(pane.List.VirtualListSize > 0 AndAlso pane.List.TopItem IsNot Nothing, pane.List.TopItem.Index, 0)
         Dim kept As New List(Of SearchResultRow)(pane.ResultRows)
         kept.RemoveAt(position)
@@ -476,11 +481,16 @@ Partial Public Class ExplorerForm
             pane.List.VirtualListSize = 0
             pane.ResultRows = kept
             pane.List.VirtualListSize = kept.Count
-            Dim index As Integer = If(selected Is Nothing, -1, kept.IndexOf(selected))
-            If index >= 0 Then
+            Dim firstIndex As Integer = -1
+            For Each row As SearchResultRow In selectedRows
+                Dim index As Integer = kept.IndexOf(row)
+                If index < 0 Then Continue For
                 pane.List.SelectedIndices.Add(index)
-                pane.List.Items(index).Focused = True
-            End If
+                If firstIndex < 0 Then firstIndex = index
+            Next
+            Dim focusedIndex As Integer = If(focusedRow Is Nothing, -1, kept.IndexOf(focusedRow))
+            If focusedIndex < 0 Then focusedIndex = firstIndex
+            If focusedIndex >= 0 Then pane.List.Items(focusedIndex).Focused = True
             ' 消した行より後ろを見ていたなら、1 行ずれる
             Dim newTop As Integer = Math.Min(If(top > position, top - 1, top), kept.Count - 1)
             If newTop >= 0 Then pane.List.TopItem = pane.List.Items(newTop)

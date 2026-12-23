@@ -84,9 +84,9 @@ Partial Class ExplorerForm
     ''' <summary>プレビューの案内とリンクの振り分けを作る（Load で 1 回）。</summary>
     Private Sub CreatePreviewParts()
         _previewGuide = New WebViewGuide(PreviewGuidePanel, PreviewView, PreviewRuntimeLabel, PreviewRuntimeLink, PreviewFailedLabel, PreviewStoppedLabel,
-                                         Sub(text) MessageLabel.Text = text)
+                                         Sub(text) MessageLabel.PlainText = text)
         _previewLinks = New DocumentLinkRouter(Me, "プレビュー", Function() If(_previewFiles Is Nothing, Nothing, _previewFiles.DocumentPath),
-                                               Sub(text) MessageLabel.Text = text, AddressOf OpenPreviewLink)
+                                               Sub(text) MessageLabel.PlainText = text, AddressOf OpenPreviewLink)
         CreatePreviewReloadWatcher()
     End Sub
 
@@ -452,7 +452,7 @@ Partial Class ExplorerForm
             Dim isFile As Boolean = target.Kind <> PreviewKind.None AndAlso target.Kind <> PreviewKind.Multiple AndAlso target.Kind <> PreviewKind.Folder AndAlso
                                    target.Kind <> PreviewKind.Unreachable
             If IsDisposed OrElse Not isFile OrElse String.IsNullOrEmpty(target.Path) Then
-                MessageLabel.Text = "外部エディタで開くファイルを 1 つ選んでください"
+                MessageLabel.PlainText = "外部エディタで開くファイルを 1 つ選んでください"
                 Return
             End If
             Dim line As Integer = 1
@@ -462,11 +462,11 @@ Partial Class ExplorerForm
             End If
             If IsDisposed Then Return
             Dim problem As String = Await EditorLauncher.OpenAsync(target.Path, line)
-            If problem IsNot Nothing AndAlso Not IsDisposed Then MessageLabel.Text = problem
+            If problem IsNot Nothing AndAlso Not IsDisposed Then MessageLabel.PlainText = problem
         Catch ex As Exception
             ' 想定外（記録して知らせる。Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Error, "外部エディタで開けなかった", ex)
-            If Not IsDisposed Then MessageLabel.Text = "外部エディタで開けませんでした（ログを確認してください）"
+            If Not IsDisposed Then MessageLabel.PlainText = "外部エディタで開けませんでした（ログを確認してください）"
         End Try
     End Sub
 
@@ -677,7 +677,7 @@ Partial Class ExplorerForm
         Try
             ' ファイルに触れないので、ファイルごとにアイコンが違う種類（.exe・.lnk など）も、拡張子のアイコンにする（クラウドのみのファイルと同じ扱い）
             ' ドライブの一覧の行は、フォルダのアイコン（ドライブに触れない。02 §5.7）
-            Dim key As String = IconKey.ForName(If(FolderPath.GetName(target.Path), target.Path), target.IsDrive, isCloudOnly:=True)
+            Dim key As String = IconKey.ForName(If(FolderPath.GetName(target.Path), target.Path), target.IsDrive OrElse target.IsFolder, isCloudOnly:=True)
             Dim typeAndIcon As Tuple(Of String, String) = Nothing
             If Not _fileInfoIcons.TryGetValue(key, typeAndIcon) Then
                 typeAndIcon = Await StaWorker.RunAsync("PreviewFileInfo", Function() LoadFileInfoIcon(key))
@@ -881,11 +881,11 @@ Partial Class ExplorerForm
             If row.Kind = Core.Search.SearchRowKind.Header Then Return PreviewTarget.None
             Select Case row.Status
                 Case Core.Search.SearchRowStatus.RootUnavailable
-                    Return PreviewTarget.ForUnreachable(row.FullPath, row.Size, row.LastWriteTimeUtc, "この場所（索引のルート）は今つながらないので、読み込みません（索引の情報を出しています）。")
+                    Return PreviewTarget.ForUnreachable(row.FullPath, row.Size, row.LastWriteTimeUtc, "この場所（索引のルート）は今つながらないので、読み込みません（索引の情報を出しています）。", isFolder:=row.IsFolder)
                 Case Core.Search.SearchRowStatus.Unavailable
-                    Return PreviewTarget.ForUnreachable(row.FullPath, row.Size, row.LastWriteTimeUtc, "この場所につながらないので、読み込みません。")
+                    Return PreviewTarget.ForUnreachable(row.FullPath, row.Size, row.LastWriteTimeUtc, "この場所につながらないので、読み込みません。", isFolder:=row.IsFolder)
                 Case Core.Search.SearchRowStatus.Missing
-                    Return PreviewTarget.ForUnreachable(row.FullPath, row.Size, row.LastWriteTimeUtc, "見つかりません（移動・削除されたようです）。")
+                    Return PreviewTarget.ForUnreachable(row.FullPath, row.Size, row.LastWriteTimeUtc, "見つかりません（移動・削除されたようです）。", isFolder:=row.IsFolder)
             End Select
             ' zip の中で探した結果の行は、zip の中の項目と同じく取り出してプレビューする（02 §5.6。M4-112）
             If IsZipResultRow(ActivePane, row) Then

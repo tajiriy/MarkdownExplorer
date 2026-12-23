@@ -116,7 +116,7 @@ Partial Public Class ExplorerForm
         ' 同じ扱い）では、アプリの項目だけのメニューを出す（02 §5.5。M3-27）
         If Not CanShowShellMenu(paths, selected) Then
             If fromAppMenu Then
-                MessageLabel.Text = "この選択には、OS の右クリックメニューを出せません（親フォルダの違う項目・未接続の行を含む）"
+                MessageLabel.PlainText = "この選択には、OS の右クリックメニューを出せません（親フォルダの違う項目・未接続の行を含む）"
             Else
                 ShowAppMenu(position, Nothing)
             End If
@@ -127,7 +127,7 @@ Partial Public Class ExplorerForm
         ' 親のない項目（ドライブの直下・共有）は、項目そのものを確かめる
         Dim parent As String = If(FolderPath.GetParent(paths(0)), paths(0))
         If Not IsReachableNow(parent) Then
-            MessageLabel.Text = "場所を確かめています（確かめ終えたら、OS のメニューを出せます）"
+            MessageLabel.PlainText = "場所を確かめています（確かめ終えたら、OS のメニューを出せます）"
             CheckReachabilityLater(parent)
             If Not fromAppMenu Then ShowAppMenu(position, Nothing)
             Return
@@ -135,7 +135,7 @@ Partial Public Class ExplorerForm
         ' .lnk を含む選択は、OS のメニューがリンク先の情報を読むので、リンク先の場所にも届く（固定ドライブか、直近に届いた）ときだけ出す（つながらない
         ' 場所を指す .lnk で、UI スレッドが待たされないように。B-PF-09。M4-321）。アプリの項目だけを出し、裏で確かめて、届いたら次の右クリックから出す
         If Not ShortcutTargetsReachableNow(paths) Then
-            MessageLabel.Text = "場所を確かめています（ショートカットのリンク先。確かめ終えたら、OS のメニューを出せます）"
+            MessageLabel.PlainText = "場所を確かめています（ショートカットのリンク先。確かめ終えたら、OS のメニューを出せます）"
             If Not fromAppMenu Then ShowAppMenu(position, Nothing)
             Return
         End If
@@ -166,10 +166,10 @@ Partial Public Class ExplorerForm
                 Dim longPathReason As String = ShellPathLimit.Describe(ex, paths)
                 If longPathReason IsNot Nothing AndAlso menu Is Nothing Then
                     ' 長いパスで OS 標準のメニューを作れなかった。その旨を知らせて、アプリの項目だけを出す（01 §7.3。M3-29a）
-                    MessageLabel.Text = "OS の右クリックメニューを出せません（" & longPathReason & "）"
+                    MessageLabel.PlainText = "OS の右クリックメニューを出せません（" & longPathReason & "）"
                     showAppOnly = True
                 Else
-                    MessageLabel.Text = "右クリックメニューを出せませんでした（" & If(longPathReason, ex.Message) & "）"
+                    MessageLabel.PlainText = "右クリックメニューを出せませんでした（" & If(longPathReason, ex.Message) & "）"
                     Return
                 End If
             Finally
@@ -191,7 +191,7 @@ Partial Public Class ExplorerForm
                 RunShellMenuCommand(menu, command, position, paths, folder, selectedFolders)
             Catch ex As Exception
                 AppServices.Log.Write(LogLevel.Warning, "右クリックメニューの項目を実行できなかった: " & String.Join(", ", paths), ex)
-                If Not IsDisposed Then MessageLabel.Text = "項目を実行できませんでした（" & If(ShellPathLimit.Describe(ex, paths), ex.Message) & "）"
+                If Not IsDisposed Then MessageLabel.PlainText = "項目を実行できませんでした（" & If(ShellPathLimit.Describe(ex, paths), ex.Message) & "）"
             End Try
         Finally
             _showingContextMenu = False
@@ -321,8 +321,8 @@ Partial Public Class ExplorerForm
             _shortcutPlaces(linkPath) = Tuple.Create(DateTime.UtcNow, place)
             If place.Length > 0 Then
                 CheckReachabilityLater(place)
-            ElseIf MessageLabel.Text.StartsWith("場所を確かめています", StringComparison.Ordinal) Then
-                MessageLabel.Text = "場所を確かめました（右クリックで OS のメニューを出せます）"
+            ElseIf MessageLabel.PlainText.StartsWith("場所を確かめています", StringComparison.Ordinal) Then
+                MessageLabel.PlainText = "場所を確かめました（右クリックで OS のメニューを出せます）"
             End If
         Catch ex As Exception
             ' 想定外（記録する。Async Sub の外へ出さない）
@@ -339,8 +339,8 @@ Partial Public Class ExplorerForm
             Dim started As DateTime = AppServices.Reachability.CurrentTime()
             Dim result As LocationProbeResult = Await AppServices.Locations.CheckAsync(folder, LocationProbe.OpenTimeout, readInsideUnavailableRoot:=True)
             If result.Status = LocationStatus.Available Then AppServices.Reachability.Record(folder) Else AppServices.Reachability.Forget(folder, started)
-            If Not IsDisposed AndAlso MessageLabel.Text.StartsWith("場所を確かめています", StringComparison.Ordinal) Then
-                MessageLabel.Text = If(result.Status = LocationStatus.Available, "場所を確かめました（右クリックで OS のメニューを出せます）", "場所にアクセスできません: " & folder)
+            If Not IsDisposed AndAlso MessageLabel.PlainText.StartsWith("場所を確かめています", StringComparison.Ordinal) Then
+                MessageLabel.PlainText = If(result.Status = LocationStatus.Available, "場所を確かめました（右クリックで OS のメニューを出せます）", "場所にアクセスできません: " & folder)
             End If
         Catch ex As Exception
             ' 想定外（記録する。Async Sub の外へ出さない）
@@ -469,7 +469,7 @@ Partial Public Class ExplorerForm
             Dim current As List(Of String) = SelectedItemsForPin().Select(Function(item) item.Item1).ToList()
             If Not String.Equals(ActivePane.Contents.Path, folder, StringComparison.OrdinalIgnoreCase) OrElse current.Count <> selected.Count OrElse
                current.Except(selected, StringComparer.OrdinalIgnoreCase).Any() Then
-                MessageLabel.Text = "選んでいる項目が替わったので、実行しませんでした"
+                MessageLabel.PlainText = "選んでいる項目が替わったので、実行しませんでした"
                 Return
             End If
             If command = MoreOptionsCommand Then
@@ -480,7 +480,7 @@ Partial Public Class ExplorerForm
             End If
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Warning, "アプリの右クリックメニューを出せなかった・実行できなかった", ex)
-            If Not IsDisposed Then MessageLabel.Text = "右クリックメニューの項目を実行できませんでした（" & ex.Message & "）"
+            If Not IsDisposed Then MessageLabel.PlainText = "右クリックメニューの項目を実行できませんでした（" & ex.Message & "）"
         Finally
             _showingContextMenu = False
         End Try
@@ -539,13 +539,13 @@ Partial Public Class ExplorerForm
             If command <= 0 OrElse IsDisposed OrElse Not actions.ContainsKey(command) Then Return
             ' キーと同じ処理は、何も選んでいないときに表示中のフォルダに効く。替わっていたら実行しない
             If ActivePane.IsShowingResults OrElse Not String.Equals(ActivePane.Contents.Path, folder, StringComparison.OrdinalIgnoreCase) OrElse ActivePane.List.SelectedIndices.Count > 0 Then
-                MessageLabel.Text = "表示中のフォルダか選んでいる項目が替わったので、実行しませんでした"
+                MessageLabel.PlainText = "表示中のフォルダか選んでいる項目が替わったので、実行しませんでした"
                 Return
             End If
             actions(command).Invoke()
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Warning, "空いた所の右クリックメニューを出せなかった・実行できなかった", ex)
-            If Not IsDisposed Then MessageLabel.Text = "右クリックメニューの項目を実行できませんでした（" & ex.Message & "）"
+            If Not IsDisposed Then MessageLabel.PlainText = "右クリックメニューの項目を実行できませんでした（" & ex.Message & "）"
         Finally
             _showingContextMenu = False
         End Try
@@ -575,7 +575,7 @@ Partial Public Class ExplorerForm
         Dim current As List(Of String) = SelectedItemsForOperation()
         If String.Equals(ActivePane.Contents.Path, folder, StringComparison.OrdinalIgnoreCase) AndAlso current.Count = paths.Count AndAlso
            Not current.Except(paths, StringComparer.OrdinalIgnoreCase).Any() Then Return True
-        MessageLabel.Text = "選んでいる項目が替わったので、実行しませんでした"
+        MessageLabel.PlainText = "選んでいる項目が替わったので、実行しませんでした"
         Return False
     End Function
 
@@ -659,7 +659,8 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private Function OpenMenuItems(paths As List(Of String), forAppMenu As Boolean) As List(Of AppMenuItem)
         Dim items As New List(Of AppMenuItem)()
-        Dim one As Boolean = paths.Count = 1
+        ' 「1 つ」は、選んでいる項目の数で決める（操作できる項目だけを数えると、2 つ選んで 1 つが操作できないとき、1 つ選んだことになる。B-EX-12 (a)。M4-327）
+        Dim one As Boolean = paths.Count = 1 AndAlso ActivePane.List.SelectedIndices.Count = 1
         Dim target As Tuple(Of String, Boolean) = If(one, TerminalTarget(), Nothing)
         Dim isFolder As Boolean = target IsNot Nothing AndAlso target.Item2
         Dim isMarkdown As Boolean = target IsNot Nothing AndAlso Not target.Item2 AndAlso IsMarkdownName(IO.Path.GetFileName(target.Item1))
@@ -816,7 +817,7 @@ Partial Public Class ExplorerForm
         Catch ex As Exception When TypeOf ex Is Runtime.InteropServices.COMException OrElse TypeOf ex Is UnauthorizedAccessException OrElse
                                    TypeOf ex Is IO.IOException OrElse TypeOf ex Is ArgumentException
             AppServices.Log.Write(LogLevel.Warning, "「プログラムから開く」で開けなかった: " & path, ex)
-            If Not IsDisposed Then MessageLabel.Text = "開けません: " & IO.Path.GetFileName(path) & "（" & If(ShellPathLimit.Describe(ex, {path}), ex.Message) & "）"
+            If Not IsDisposed Then MessageLabel.PlainText = "開けません: " & IO.Path.GetFileName(path) & "（" & If(ShellPathLimit.Describe(ex, {path}), ex.Message) & "）"
         End Try
     End Sub
 
@@ -848,31 +849,37 @@ Partial Public Class ExplorerForm
             If Not search.IsCompleted Then
                 ' PATH のネットワークの場所などで探すのが長引いているときは、待っていることを出す（終わったら消す）
                 Const SearchingText As String = "VS Code を探しています..."
-                MessageLabel.Text = SearchingText
+                MessageLabel.PlainText = SearchingText
                 Await Task.WhenAny(search, Task.Delay(LocationProbe.OpenTimeout))
                 If IsDisposed Then Return
-                If MessageLabel.Text = SearchingText Then MessageLabel.Text = ""
+                If MessageLabel.PlainText = SearchingText Then MessageLabel.PlainText = ""
                 If Not search.IsCompleted Then
                     ' 探すのは裏で続け、結果を覚える（次に選んだときに使う）
-                    MessageLabel.Text = "VS Code を探しています（しばらくしてから選び直してください）"
+                    MessageLabel.PlainText = "VS Code を探しています（しばらくしてから選び直してください）"
                     Return
                 End If
             End If
             ' 探せなかった（想定外の例外。AppServices が記録した）ときは、見つからないのと同じ
             Dim code As String = If(search.Status = TaskStatus.RanToCompletion, search.Result, Nothing)
             If code Is Nothing Then
-                MessageLabel.Text = "VS Code が見つかりません（設定の外部エディタに Code.exe を指定すると使えます）"
+                MessageLabel.PlainText = "VS Code が見つかりません（設定の外部エディタに Code.exe を指定すると使えます）"
                 Return
             End If
             Dim target As String = Await PrepareFolderToOpenAsync(folder, matchingPath, "VS Code で開く")
             If target Is Nothing OrElse IsDisposed Then Return
             Dim launch As EditorLaunch = ExternalEditor.PrepareVsCodeFolder(code, target)
+            ' 実行ファイルのパスが相対だと、今のフォルダから探すことになる。起こさない（ほかの外部のプログラムと同じく、絶対のパスだけ）
+            If Not IO.Path.IsPathRooted(launch.FileName) Then
+                AppServices.Log.Write(LogLevel.Warning, "VS Code の実行ファイルのパスが絶対のパスでないので、起動しなかった: " & launch.FileName)
+                MessageLabel.PlainText = "VS Code の実行ファイルのパスが絶対のパスでないので、起動しませんでした（設定の外部エディタに Code.exe のフルパスを指定してください）"
+                Return
+            End If
             Try
                 ' 実行ファイルがネットワークの場所にあっても画面を止めないよう、起動は UI スレッドの外で行う
                 Await Task.Run(
                     Sub()
-                        ' 作業フォルダは実行ファイルのフォルダ（今のフォルダに置かれたファイルを読み込ませない。実行ファイルのパスが相対なら System32。M4-327）
-                        Dim workDirectory As String = If(IO.Path.IsPathRooted(launch.FileName), IO.Path.GetDirectoryName(launch.FileName), Environment.SystemDirectory)
+                        ' 作業フォルダは実行ファイルのフォルダ（今のフォルダに置かれたファイルを読み込ませない。M4-327）
+                        Dim workDirectory As String = IO.Path.GetDirectoryName(launch.FileName)
                         Dim info As New ProcessStartInfo(launch.FileName, launch.Arguments) With {.UseShellExecute = False, .WorkingDirectory = workDirectory}
                         Using process As Process = Process.Start(info)
                         End Using
@@ -880,7 +887,7 @@ Partial Public Class ExplorerForm
             Catch ex As Exception When TypeOf ex Is ComponentModel.Win32Exception OrElse TypeOf ex Is IO.IOException OrElse TypeOf ex Is InvalidOperationException
                 ' 実行ファイルがない・起動できない（想定内）
                 AppServices.Log.Write(LogLevel.Warning, "VS Code を起動できなかった: " & launch.FileName, ex)
-                If Not IsDisposed Then MessageLabel.Text = "VS Code を起動できませんでした（" & ex.Message & "）"
+                If Not IsDisposed Then MessageLabel.PlainText = "VS Code を起動できませんでした（" & ex.Message & "）"
                 Return
             End Try
             AppServices.Log.Write(LogLevel.Info, "VS Code で開いた: " & target & "（" & launch.FileName & "）")
@@ -888,7 +895,7 @@ Partial Public Class ExplorerForm
         Catch ex As Exception
             ' 想定外（記録して知らせる。Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Error, "VS Code で開く途中で想定外のエラー: " & folder, ex)
-            If Not IsDisposed Then MessageLabel.Text = "VS Code で開けませんでした（ログを確認してください）"
+            If Not IsDisposed Then MessageLabel.PlainText = "VS Code で開けませんでした（ログを確認してください）"
         Finally
             _openingVsCode = False
         End Try
@@ -914,7 +921,7 @@ Partial Public Class ExplorerForm
         Catch ex As Exception
             ' 想定外（記録して知らせる。Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Error, "ビューワでフォルダを開く途中で想定外のエラー: " & folder, ex)
-            If Not IsDisposed Then MessageLabel.Text = "ビューワで開けませんでした（ログを確認してください）"
+            If Not IsDisposed Then MessageLabel.PlainText = "ビューワで開けませんでした（ログを確認してください）"
         Finally
             _openingViewerFolder = False
         End Try
@@ -945,18 +952,18 @@ Partial Public Class ExplorerForm
         If matchingPath IsNot Nothing AndAlso Not String.Equals(target, matchingPath, StringComparison.Ordinal) Then
             Dim chosen As String = FolderPath.Normalize(Await AppServices.ChooseOpenPathAsync(target, matchingPath))
             If IsDisposed OrElse chosen Is Nothing Then Return Nothing
-            If Not String.Equals(chosen, target, StringComparison.Ordinal) Then MessageLabel.Text = AppServices.DisplayPathFallbackNotice(chosen)
+            If Not String.Equals(chosen, target, StringComparison.Ordinal) Then MessageLabel.PlainText = AppServices.DisplayPathFallbackNotice(chosen)
             target = chosen
         End If
         Dim status As LocationStatus = (Await AppServices.Locations.CheckAsync(target, LocationProbe.OpenTimeout, readInsideUnavailableRoot:=True)).Status
         If IsDisposed Then Return Nothing
         If status = LocationStatus.Missing Then
             AppServices.Log.Write(LogLevel.Info, what & "フォルダが見つからないので開かなかった: " & target)
-            MessageLabel.Text = "フォルダが見つかりません: " & target
+            MessageLabel.PlainText = "フォルダが見つかりません: " & target
             Return Nothing
         ElseIf status = LocationStatus.Unavailable Then
             AppServices.Log.Write(LogLevel.Info, what & "フォルダにアクセスできないので開かなかった: " & target)
-            MessageLabel.Text = "場所にアクセスできません（未接続）: " & target
+            MessageLabel.PlainText = "場所にアクセスできません（未接続）: " & target
             Return Nothing
         End If
         Return target
@@ -973,7 +980,7 @@ Partial Public Class ExplorerForm
         Catch ex As Exception
             ' Win32Exception は想定内（ない・アクセス拒否・関連付けの失敗など）
             AppServices.Log.Write(If(TypeOf ex Is ComponentModel.Win32Exception, LogLevel.Warning, LogLevel.Error), "関連付けられたアプリで開けなかった: " & path, ex)
-            If Not IsDisposed Then MessageLabel.Text = "開けません: " & IO.Path.GetFileName(path) & "（" & If(ShellPathLimit.Describe(ex, {path}), ex.Message) & "）"
+            If Not IsDisposed Then MessageLabel.PlainText = "開けません: " & IO.Path.GetFileName(path) & "（" & If(ShellPathLimit.Describe(ex, {path}), ex.Message) & "）"
         End Try
     End Sub
 
@@ -994,24 +1001,24 @@ Partial Public Class ExplorerForm
     Private Async Sub RescanFolderInIndex(folder As String)
         Dim service As Core.Index.IndexService = AppServices.Index
         If service Is Nothing OrElse IsDisposed Then Return
-        MessageLabel.Text = "このフォルダ以下を再スキャンしています: " & folder
+        MessageLabel.PlainText = "このフォルダ以下を再スキャンしています: " & folder
         Try
             Dim result As Core.Index.FolderRescanResult = Await service.RescanFolderAsync(folder)
             If IsDisposed Then Return
             Select Case result.Outcome
                 Case Core.Index.FolderRescanOutcome.Rescanned
-                    MessageLabel.Text = String.Format(Globalization.CultureInfo.CurrentCulture, "再スキャンしました（追加 {0:N0}・更新 {1:N0}・削除 {2:N0}）: {3}",
+                    MessageLabel.PlainText = String.Format(Globalization.CultureInfo.CurrentCulture, "再スキャンしました（追加 {0:N0}・更新 {1:N0}・削除 {2:N0}）: {3}",
                                                       result.Scan.EntryCount, result.Scan.UpdatedCount, result.Scan.RemovedCount, folder)
                     If result.Scan.EntryCount + result.Scan.UpdatedCount + result.Scan.RemovedCount > 0 AndAlso AppServices.FullText IsNot Nothing Then AppServices.FullText.RequestReconcile()
                 Case Core.Index.FolderRescanOutcome.RootQueued
-                    MessageLabel.Text = "ルートの再スキャンを予約しました: " & folder
+                    MessageLabel.PlainText = "ルートの再スキャンを予約しました: " & folder
                 Case Else
-                    MessageLabel.Text = "再スキャンできませんでした（索引の外・未接続・列挙できないなど）: " & folder
+                    MessageLabel.PlainText = "再スキャンできませんでした（索引の外・未接続・列挙できないなど）: " & folder
             End Select
         Catch ex As Exception
             ' 想定外（記録して知らせる。Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Error, "このフォルダ以下を再スキャンできなかった: " & folder, ex)
-            If Not IsDisposed Then MessageLabel.Text = "再スキャンできませんでした（ログを確認してください）"
+            If Not IsDisposed Then MessageLabel.PlainText = "再スキャンできませんでした（ログを確認してください）"
         End Try
     End Sub
 

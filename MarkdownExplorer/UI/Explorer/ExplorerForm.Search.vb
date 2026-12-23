@@ -44,7 +44,7 @@ Partial Public Class ExplorerForm
     ''' <summary>ステータスバーの知らせが、検索のもの（件数・読み込み中など）か。クエリを消したときに、検索のものだけを消すため。</summary>
     Private _showingSearchMessage As Boolean
 
-    ''' <summary>検索モード（02 §3.2。M1-84a）。本文（全文検索）は M3 で足す。</summary>
+    ''' <summary>検索モード（02 §3.2。M1-84a。本文〔全文検索〕は M3 で足した）。</summary>
     Private _searchMode As SearchMode = SearchMode.All
 
     ''' <summary>検索ボックスの入力をコードで変えている間は True（その変化では検索しない）。</summary>
@@ -197,7 +197,7 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private Sub ToggleFullPathMatch()
         If _searchMode = SearchMode.Body Then
-            MessageLabel.Text = "本文モードでは、フルパス照合は使えません（名前の検索で切り替えられます）"
+            MessageLabel.PlainText = "本文モードでは、フルパス照合は使えません（名前の検索で切り替えられます）"
             Return
         End If
         FullPathButton.Checked = Not FullPathButton.Checked
@@ -649,7 +649,7 @@ Partial Public Class ExplorerForm
         UpdateResultSortArrow(pane)
         pane.List.Invalidate()
         pane.List.Update()
-        ItemCountLabel.Text = String.Format(Globalization.CultureInfo.CurrentCulture, "{0:N0} / {1:N0} 件（{2:N0} ms）{3}",
+        ItemCountLabel.PlainText = String.Format(Globalization.CultureInfo.CurrentCulture, "{0:N0} / {1:N0} 件（{2:N0} ms）{3}",
                                             itemCount, totalCount, watch.Elapsed.TotalMilliseconds, ResultSortText(pane))
         ScheduleSelectionUpdate()
         If withoutQuickAccess AndAlso Volatile.Read(_quickAccessSnapshot) IsNot Nothing Then
@@ -752,7 +752,7 @@ Partial Public Class ExplorerForm
         End Try
         ListViewSortArrow.Apply(pane.List, Nothing, False)
         pane.List.Invalidate()
-        ItemCountLabel.Text = ""
+        ItemCountLabel.PlainText = ""
         ScheduleSelectionUpdate()
     End Sub
 
@@ -1064,7 +1064,7 @@ Partial Public Class ExplorerForm
         Dim scopeIndex As Integer = If(saved Is Nothing, ScopeComboBox.SelectedIndex, CInt(saved.Scope))
         Dim regex As Boolean = If(saved Is Nothing, RegexButton.Checked, saved.Regex)
         Dim fullPath As Boolean = If(saved Is Nothing, FullPathButton.Checked, saved.FullPath)
-        Dim countText As String = If(pane Is ActivePane, ItemCountLabel.Text, If(pane.CountText, ""))
+        Dim countText As String = If(pane Is ActivePane, ItemCountLabel.PlainText, If(pane.CountText, ""))
         Return New SearchView(If(pane.ShowingCandidates, "", pane.ShownQuery), mode, scopeIndex, regex, fullPath, pane.ResultSortBy, pane.ResultSortDescending,
                               pane.ShowingCandidates, pane.ResultRows, If(focusedItem Is Nothing, -1, focusedItem.Index), countText,
                               If(pane.ShowingCandidates, 0, pane.ShownTotalCount))
@@ -1297,7 +1297,7 @@ Partial Public Class ExplorerForm
         ' 確かめている間（最大 5 秒）に、また開こうとしても重ねない（二重に開かない）
         If _checkingReach Then Return False
         Dim path As String = row.FullPath
-        MessageLabel.Text = "つながるか確かめています: " & path
+        MessageLabel.PlainText = "つながるか確かめています: " & path
         Dim status As LocationStatus = LocationStatus.Unavailable
         _checkingReach = True
         Try
@@ -1311,10 +1311,10 @@ Partial Public Class ExplorerForm
         ' 待っている間に、表示が替わった（別の検索・フォルダへ移ったなど）なら開かない
         If pane.ResultRows Is Nothing OrElse Not pane.ResultRows.Contains(row) Then Return False
         If status = LocationStatus.Unavailable Then
-            MessageLabel.Text = "場所にアクセスできません（未接続）: " & path
+            MessageLabel.PlainText = "場所にアクセスできません（未接続）: " & path
             Return False
         End If
-        MessageLabel.Text = ""
+        MessageLabel.PlainText = ""
         Return True
     End Function
 
@@ -1359,11 +1359,11 @@ Partial Public Class ExplorerForm
             AppServices.Log.Write(LogLevel.Info, "検索結果から開けなかった項目を確かめた: " & path & "（" & outcome.ToString() & "）")
             Select Case outcome
                 Case MissingItemOutcome.Removed
-                    MessageLabel.Text = "見つからないので、索引から消しました: " & path
+                    MessageLabel.PlainText = "見つからないので、索引から消しました: " & path
                     Dim shown As ExplorerPane = ShownPaneOr(pane)
                     RemoveResultRows(shown, path)
                 Case MissingItemOutcome.ParentUnavailable
-                    MessageLabel.Text = "場所にアクセスできません（未接続など）: " & path
+                    MessageLabel.PlainText = "場所にアクセスできません（未接続など）: " & path
             End Select
         Catch ex As Exception
             ' 想定外（確かめ直しは例外を投げないので、一覧の更新などで）。記録して、知らせは開けなかったときのまま（Async Sub の例外でアプリを落とさない）
@@ -1531,7 +1531,7 @@ Partial Public Class ExplorerForm
         End Try
         ListViewSortArrow.Apply(pane.List, Nothing, False)
         pane.List.Invalidate()
-        ItemCountLabel.Text = String.Format(Globalization.CultureInfo.CurrentCulture, "候補 {0:N0} 件", rows.Where(Function(row) row.Kind = SearchRowKind.Item).Count())
+        ItemCountLabel.PlainText = String.Format(Globalization.CultureInfo.CurrentCulture, "候補 {0:N0} 件", rows.Where(Function(row) row.Kind = SearchRowKind.Item).Count())
         ScheduleSelectionUpdate()
         ' 場所の有無を確かめ、確かめ終えたら行を直す（一覧は先に出しておく。待つのは 2 秒まで。07 §1 #83）。索引にある場所も確かめる（索引から消えていない
         ' 削除済みの場所も「見つかりません」にする。02 §2.7 の「場所の状態」。M1-98a）。未接続のルートの項目は、確かめずに「未接続」のまま
@@ -1655,17 +1655,17 @@ Partial Public Class ExplorerForm
                 Dim target As Tuple(Of SearchResultRow, Boolean) = targets(0)
                 Dim display As String = If(target.Item1.DisplayPath, target.Item1.FullPath)
                 If target.Item2 Then
-                    MessageLabel.Text = If(done.Item1 > 0, "よく使うから外しました: ", "よく使うに見つからないので、外しませんでした: ") & display
+                    MessageLabel.PlainText = If(done.Item1 > 0, "よく使うから外しました: ", "よく使うに見つからないので、外しませんでした: ") & display
                 Else
-                    MessageLabel.Text = If(done.Item2 > 0, "最近使ったから削除しました: ", "最近使ったに見つからないので、削除しませんでした: ") & display
+                    MessageLabel.PlainText = If(done.Item2 > 0, "最近使ったから削除しました: ", "最近使ったに見つからないので、削除しませんでした: ") & display
                 End If
             Else
-                MessageLabel.Text = String.Format(Globalization.CultureInfo.CurrentCulture, "候補から {0:N0} 件を外しました（よく使うから外す {1:N0} 件・最近使った履歴から削除 {2:N0} 件）",
+                MessageLabel.PlainText = String.Format(Globalization.CultureInfo.CurrentCulture, "候補から {0:N0} 件を外しました（よく使うから外す {1:N0} 件・最近使った履歴から削除 {2:N0} 件）",
                                                   done.Item1 + done.Item2, done.Item1, done.Item2)
             End If
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Warning, "候補から外せなかった", ex)
-            If Not IsDisposed Then MessageLabel.Text = "候補から外せませんでした（" & ex.Message & "）"
+            If Not IsDisposed Then MessageLabel.PlainText = "候補から外せませんでした（" & ex.Message & "）"
         End Try
         ' 外せなかったときも、今の並びに作り直す（ほかのウィンドウで消していたなど）。作っている間に入力が始まっていたら、ShowCandidates が出さない
         If Not IsDisposed AndAlso pane.ShowingCandidates Then ShowCandidates(pane, nextPath)
@@ -1753,7 +1753,7 @@ Partial Public Class ExplorerForm
 
     ''' <summary>ステータスバーに検索の知らせを出す（空なら消す）。</summary>
     Private Sub ShowSearchMessage(message As String)
-        MessageLabel.Text = message
+        MessageLabel.PlainText = message
         _showingSearchMessage = message.Length > 0
     End Sub
 

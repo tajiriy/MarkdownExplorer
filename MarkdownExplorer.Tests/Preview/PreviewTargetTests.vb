@@ -164,4 +164,16 @@ Public Class PreviewTargetTests
         Assert.ThrowsExactly(Of ArgumentException)(Function() PreviewTarget.ForDriveNote("", "x", "y", "z"))
     End Sub
 
+    ''' <summary>つながらないフォルダの行は、ファイルとして大きさを出さない（B-EX-12 (b)。M4-327）。</summary>
+    <TestMethod>
+    Public Sub UnreachableFolderIsNotShownAsFile()
+        Dim folder As PreviewTarget = PreviewTarget.ForUnreachable("\\nas\share\docs", 4096, Modified, "つながらない", isFolder:=True)
+        Assert.IsTrue(folder.IsFolder)
+        Assert.IsFalse(folder.DescribeUnreachable().Contains("大きさ"))
+        Assert.AreEqual("", FileInfoView.For(folder, Nothing, Nothing, Nothing, False).SizeLabel)
+        Dim file As PreviewTarget = PreviewTarget.ForUnreachable("\\nas\share\a.md", 0, DateTime.MinValue, "つながらない")
+        Assert.IsFalse(file.IsFolder)
+        Assert.AreEqual("0 バイト", FileInfoView.For(file, Nothing, Nothing, Nothing, False).SizeLabel)
+    End Sub
+
 End Class

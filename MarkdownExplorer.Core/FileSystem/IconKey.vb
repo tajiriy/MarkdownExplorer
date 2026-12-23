@@ -35,6 +35,8 @@ Namespace FileSystem
         ''' </summary>
         Public Shared Function ExtensionOf(name As String) As String
             If String.IsNullOrEmpty(name) Then Return ""
+            ' 「:」を含む名前（a.txt:stream）は、Path.GetExtension と同じく空
+            If name.IndexOf(":"c) >= 0 Then Return ""
             Dim dot As Integer = name.LastIndexOf("."c)
             Dim separator As Integer = Math.Max(name.LastIndexOf("\"c), name.LastIndexOf("/"c))
             If dot < 0 OrElse dot < separator OrElse dot = name.Length - 1 Then Return ""
