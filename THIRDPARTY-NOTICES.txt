@@ -278,7 +278,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-HtmlSanitizer 11.0.103
+HtmlSanitizer 11.0.88
 https://github.com/mganss/HtmlSanitizer
 ================================================================================
 
@@ -305,7 +305,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-AngleSharp 1.11.3、AngleSharp.Css 1.6.1
+AngleSharp 1.11.1、AngleSharp.Css 1.6.0
 https://github.com/AngleSharp/AngleSharp
 ================================================================================
 
