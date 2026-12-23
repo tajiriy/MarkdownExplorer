@@ -847,8 +847,9 @@ Friend NotInheritable Class AppServices
         Catch ex As Exception When TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException
             Log.Write(LogLevel.Error, "設定のファイルを読めなかった: " & _settingsStore.Path, ex)
             _canSaveSettings = False
-            _saveMode = SettingsSavePolicy.Decide(readFailed:=True, status:=SettingsLoadStatus.Loaded, usedBackup:=False)
-            _indexHoldReason = "索引の更新を止めています（設定を読めなかったため）"
+            Dim failed As SettingsReadFailedPlan = SettingsStartupDecision.OnReadFailed()
+            _saveMode = failed.SaveMode
+            _indexHoldReason = failed.IndexHoldReason
             _settingsUncertain = True
             notify("設定のファイルを読めませんでした。既定の設定で起動します。" & vbCrLf &
                    "元のファイルを守るため、今回の起動では設定を保存しません。" & vbCrLf & vbCrLf & _settingsStore.Path)
@@ -867,8 +868,9 @@ Friend NotInheritable Class AppServices
             Case SettingsLoadStatus.Broken
                 Log.Write(LogLevel.Warning, "設定のファイルが壊れていたので退避した: " & result.BrokenCopyPath, result.Error)
                 ' 既定値で起動するなら、索引の更新を止める（.bak で起動できたら、下で外す）
-                _indexHoldReason = "索引の更新を止めています（設定が壊れていたため）"
-                If result.BackupAvailable AndAlso askUseBackup(result) Then
+                Dim plan As SettingsAfterReadPlan = SettingsStartupDecision.AfterRead(result.Status, result.BackupAvailable)
+                _indexHoldReason = plan.InitialHoldReason
+                If plan.BrokenAction = SettingsBrokenAction.AskUseBackup AndAlso askUseBackup(result) Then
                     Try
                         _settings = _settingsStore.LoadBackup()
                         _indexHoldReason = Nothing
@@ -878,7 +880,7 @@ Friend NotInheritable Class AppServices
                         Log.Write(LogLevel.Error, "前回の設定（.bak）で起動できなかった: " & _settingsStore.BackupPath, ex)
                         notify("前回の設定（.bak）で起動できませんでした。既定の設定で起動します。" & vbCrLf & "この回は、設定ウィンドウで適用するまで、設定を自動では保存しません（前回のよい設定を既定値で上書きしないため）。" & vbCrLf & vbCrLf & ex.Message)
                     End Try
-                ElseIf Not result.BackupAvailable Then
+                ElseIf plan.BrokenAction = SettingsBrokenAction.NotifyNoBackup Then
                     notify("設定のファイルが壊れていたため、既定の設定で起動します。" & vbCrLf & "この回は、設定ウィンドウで適用するまで、設定を自動では保存しません（前回のよい設定を既定値で上書きしないため）。" & vbCrLf &
                            "壊れたファイルは次の名前で残しています。" & vbCrLf & vbCrLf & result.BrokenCopyPath)
                 End If
@@ -888,18 +890,17 @@ Friend NotInheritable Class AppServices
             Log.Write(LogLevel.Warning, "M4 までの独自 CSS を独自スタイルに移せなかったので使わない（.css のファイルでないか、名前に使えない）: " & _settings.Viewer.CustomCss)
         End If
         ' 壊れていて既定値で起動した回は、自動では保存しない（利用者が設定ウィンドウで適用したときだけ。.bak を既定値で上書きしない。M3-00c）
-        _saveMode = SettingsSavePolicy.Decide(readFailed:=False, status:=result.Status, usedBackup:=usedBackup)
+        Dim outcome As SettingsStartupOutcome = SettingsStartupDecision.Finish(result.Status, usedBackup, _indexHoldReason, _settings.Indexing.NeedsSetup)
+        _saveMode = outcome.SaveMode
         If _saveMode = SettingsSaveMode.OnlyByUser Then
             Log.Write(LogLevel.Warning, "設定が壊れていて既定値で起動したので、終了時などの自動の保存はしない（設定ウィンドウで適用したときだけ保存する）")
         End If
         ' 初回セットアップの前（終えた印がなく、ルートが 0 件）なら、残っている索引を消さない（設定が壊れていた起動の後に既定値を保存したときも、
         ' 次の起動でここに当たる。04 §4.6、M1-99a）
-        _settingsUncertain = _indexHoldReason IsNot Nothing
-        If _indexHoldReason Is Nothing AndAlso _settings.Indexing.NeedsSetup Then
-            _indexHoldReason = "索引のルートがまだありません（初回セットアップの前）"
-            ' 初回セットアップは、設定を読めた（ファイルがなかった）ときだけ出す（壊れていた・読めなかった起動では出さない。02 §2.2）
-            _setupPending = True
-        End If
+        ' 初回セットアップは、設定を読めた（ファイルがなかった）ときだけ出す（壊れていた・読めなかった起動では出さない。02 §2.2）
+        _settingsUncertain = outcome.SettingsUncertain
+        _indexHoldReason = outcome.IndexHoldReason
+        If outcome.SetupPending Then _setupPending = True
         If _log IsNot Nothing Then _log.MinimumLevel = _settings.General.LogLevel
     End Sub
 
