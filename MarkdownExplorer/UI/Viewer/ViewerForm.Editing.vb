@@ -1426,12 +1426,8 @@ Partial Public Class ViewerForm
 
     ''' <summary>時間切れにした保存の書き込みが後で終わったので、UI スレッドで受ける（ウィンドウが閉じていれば何もしない）。</summary>
     Private Sub PostLateSave(late As LateSave)
-        Try
-            If IsDisposed OrElse Not IsHandleCreated Then Return
-            BeginInvoke(New Action(Sub() OnLateSaveFinished(late)))
-        Catch ex As Exception When TypeOf ex Is InvalidOperationException OrElse TypeOf ex Is ObjectDisposedException
-            ' ウィンドウを閉じる途中（受けなくてよい）
-        End Try
+        ' ウィンドウを閉じる途中なら受けなくてよい（PostToUi が捨てる）
+        PostToUi(Sub() OnLateSaveFinished(late))
     End Sub
 
     ''' <summary>
