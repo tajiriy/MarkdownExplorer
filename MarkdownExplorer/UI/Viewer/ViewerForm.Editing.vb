@@ -29,11 +29,18 @@ Partial Public Class ViewerForm
     ''' <summary>最後にページへ送った編集の本文の目印（ページからのメッセージの目印と比べる）。</summary>
     Private _editToken As String
 
-    ''' <summary>ページが知らせた、直しているもの（ランの文字・ソースの編集の入力欄・なし）。</summary>
-    Private _pageEditKind As PageEditStateKind = PageEditStateKind.None
+    ''' <summary>
+    ''' ページが知らせた、直しているもの（ランの文字・ソースの編集の入力欄・なし）と、直しているラン（操作の前に、その編集を終える。M4-124）、ページに頼んだ
+    ''' 入力欄（足す入力欄・Markdown を追加・図の編集・ソースの編集。確定は、頼んだものと合うものだけを受ける。04 §7.4。M4-363b）。
+    ''' </summary>
+    Private ReadOnly _pageInputs As New PageEditInputs()
 
-    ''' <summary>ページが知らせた、文字を直しているラン（直していなければ -1。操作の前に、その編集を終える。M4-124）。</summary>
-    Private _editingRun As Integer = -1
+    ''' <summary>ページが知らせた、直しているもの（ViewerForm.vb も読む）。</summary>
+    Private ReadOnly Property _pageEditKind As PageEditStateKind
+        Get
+            Return _pageInputs.Kind
+        End Get
+    End Property
 
     ''' <summary>ランを書き戻してから、文字の編集を終えるまでの間（終えたら、ページ内検索の強調を打った後の本文で照合し直す）。</summary>
     Private _typedInRun As Boolean
@@ -75,28 +82,8 @@ Partial Public Class ViewerForm
     ''' </summary>
     Private _shownMenuId As Integer
 
-    ''' <summary>出している足す入力欄（ページに頼んだもの。確定は、これと番号などの合うものだけを受ける。出していなければ Nothing。M4-125）。</summary>
-    Private _insertRequest As PageEditInsert
-
     ''' <summary>足す入力欄の番号（頼むたびに増やす）。</summary>
     Private _insertId As Integer
-
-    ''' <summary>
-    ''' 出している Markdown を追加の入力欄の足す所（ページに頼んだもの。確定は、目印・ブロック・上か下かの合うものだけを受ける。出していなければ
-    ''' Nothing。M4-127）。
-    ''' </summary>
-    Private _markdownRequest As MarkdownInsertRequest
-
-    ''' <summary>
-    ''' 出している図の編集の図（ページに頼んだもの。確定は、目印・ブロックの合うものだけを受ける。出していなければ Nothing。M4-128）。
-    ''' </summary>
-    Private _diagramRequest As DiagramEditRequest
-
-    ''' <summary>
-    ''' 出している「ソースを編集」の入力欄のブロック（ページに頼んだもの。確定は、目印・ブロックの合うものだけを受ける。出していなければ Nothing。
-    ''' 04 §7.4 の「ページは信頼しない」。M4-294）。
-    ''' </summary>
-    Private _sourceRequest As SourceEditRequest
 
     ''' <summary>題に付けている未保存の印（変わったときだけ題を出し直す）。</summary>
     Private _titleDirty As Boolean
@@ -139,7 +126,7 @@ Partial Public Class ViewerForm
     Friend Function UpdateCloseBlocker() As String
         If IsEditDirty Then Return "保存していない変更があるビューワがあります（" & Text & "）。保存するか変更を捨ててから、もう一度押してください。"
         If _saveTask IsNot Nothing Then Return "保存しているビューワがあります。保存が終わってから、もう一度押してください。"
-        If _pageEditKind = PageEditStateKind.Source Then Return "ソースの編集・図の編集・足す入力欄を出しているビューワがあります。確定するか取り消してから、もう一度押してください。"
+        If _pageInputs.Kind = PageEditStateKind.Source Then Return "ソースの編集・図の編集・足す入力欄を出しているビューワがあります。確定するか取り消してから、もう一度押してください。"
         If _pdfExport IsNot Nothing AndAlso Not _pdfExport.IsDisposed Then Return "「PDF に出力」のウィンドウを開いているビューワがあります。閉じてから、もう一度押してください。"
         Return Nothing
     End Function
@@ -336,12 +323,7 @@ Partial Public Class ViewerForm
         MessageLabel.PlainText = ""
         _edit = New EditSession(read.Read.Text, read.Read.Encoding, read.Read.Stamp)
         _editPath = path
-        _pageEditKind = PageEditStateKind.None
-        _editingRun = -1
-        _insertRequest = Nothing
-        _markdownRequest = Nothing
-        _diagramRequest = Nothing
-        _sourceRequest = Nothing
+        _pageInputs.Reset()
         _typedInRun = False
         _reloadSkipped = False
         ShowStatus(ViewerStatus.For(New DecodedText(read.Read.Encoding, Nothing).EncodingName, read.Read.Size, read.LastWriteTimeUtc))
@@ -360,12 +342,7 @@ Partial Public Class ViewerForm
         _editToken = Nothing
         ' 描いている途中の編集の本文は出さない
         _editRenderVersion += 1
-        _pageEditKind = PageEditStateKind.None
-        _editingRun = -1
-        _insertRequest = Nothing
-        _markdownRequest = Nothing
-        _diagramRequest = Nothing
-        _sourceRequest = Nothing
+        _pageInputs.Reset()
         _typedInRun = False
         _reloadAfterSave = False
         _reloadSkipped = False
@@ -392,7 +369,7 @@ Partial Public Class ViewerForm
         Dim hardLineBreaks As Boolean = AppServices.Settings.Viewer.HardLineBreaks
         Try
             ' ソースの編集の入力欄を出しているなら、描き直す前に確定してもらう（描き直しで、入力欄に打った文字を捨てない。確定で描き直したら、そちらを出す）
-            If _pageEditKind = PageEditStateKind.Source Then
+            If _pageInputs.Kind = PageEditStateKind.Source Then
                 Await SyncPageAsync()
                 If IsDisposed OrElse _edit IsNot session OrElse version <> _editRenderVersion Then Return
             End If
@@ -405,13 +382,8 @@ Partial Public Class ViewerForm
                 If session.Version <> sourceVersion Then Continue Do
                 session.SetMap(view.Map)
                 _editToken = view.Map.Token
-                _pageEditKind = PageEditStateKind.None
-                _editingRun = -1
-                ' 描き直した本文には、足す入力欄・Markdown を追加の入力欄はもうない
-                _insertRequest = Nothing
-                _markdownRequest = Nothing
-                _diagramRequest = Nothing
-                _sourceRequest = Nothing
+                ' 描き直した本文には、足す入力欄・Markdown を追加の入力欄などの頼んだ入力欄はもうない
+                _pageInputs.Reset()
                 _typedInRun = False
                 _files.DocumentPath = path
                 ' 時間の始点は、操作の時点（メニューの項目を押した・編集モードに入り始めた。なければ変換の始め）。読み込みの欄に、変換までの待ち（同期・読み直し）を入れる
@@ -443,12 +415,7 @@ Partial Public Class ViewerForm
                      _shownMenuId = 0
                      If EditMenu.Visible Then EditMenu.Close(ToolStripDropDownCloseReason.AppClicked)
                      If _edit IsNot Nothing Then
-                         _pageEditKind = PageEditStateKind.None
-                         _editingRun = -1
-                         _insertRequest = Nothing
-                         _markdownRequest = Nothing
-                         _diagramRequest = Nothing
-                         _sourceRequest = Nothing
+                         _pageInputs.Reset()
                          RenderEdit()
                      Else
                          ReloadDocument()
@@ -488,18 +455,10 @@ Partial Public Class ViewerForm
     Private Sub OnEditState(state As PageEditState)
         Dim session As EditSession = _edit
         If session Is Nothing OrElse IsDisposed OrElse Not String.Equals(state.Token, _editToken, StringComparison.Ordinal) Then Return
-        Dim previous As PageEditStateKind = _pageEditKind
-        _pageEditKind = state.Kind
-        _editingRun = If(state.Kind = PageEditStateKind.Run, state.Run, -1)
+        Dim previous As PageEditStateKind = _pageInputs.ApplyState(state.Kind, state.Run)
         If state.Kind <> PageEditStateKind.None Then Return
         ' 入力欄を閉じた（確定は editinsertcommit が先に届いている。入力欄を出すときにランから外れた知らせは、source より先に届くので、ここでは
         ' 消さない。M4-125）
-        If previous = PageEditStateKind.Source Then
-            _insertRequest = Nothing
-            _markdownRequest = Nothing
-            _diagramRequest = Nothing
-            _sourceRequest = Nothing
-        End If
         If state.Run >= 0 Then
             If session.FinishRun(state.Token, state.Run) Then
                 ' 強調・リンク・コードの中の文字をすべて消したので、記号も消した
@@ -585,11 +544,11 @@ Partial Public Class ViewerForm
             If session.Map IsNot Nothing Then MessageLabel.PlainText = StaleMenuText
             Return False
         End If
-        If _editingRun >= 0 Then
+        If _pageInputs.EditingRun >= 0 Then
             ' ページはまだランを直している状態のまま。後で届く editstate の none が FinishRun をもう一度呼んでも、記号を消さなければ同じく何もしない
             ' （消したら描き直して目印が替わるので、その知らせは捨てる）
-            Dim run As Integer = _editingRun
-            _editingRun = -1
+            Dim run As Integer = _pageInputs.EditingRun
+            _pageInputs.EditingRun = -1
             If session.FinishRun(token, run) Then
                 ' 強調・リンク・コードの中の文字をすべて消したので、記号も消した
                 RenderEdit(notice:=OperationRedrawnText)
@@ -623,9 +582,9 @@ Partial Public Class ViewerForm
         If session Is Nothing OrElse IsDisposed OrElse Not String.Equals(source.Token, _editToken, StringComparison.Ordinal) Then Return
         If source.Insert Then
             ' Markdown を追加（02 §7.7。M4-127）。頼んだ足す所のものだけを受け、書いたとおりに足して描き直す（空なら何もしない）
-            Dim request As MarkdownInsertRequest = _markdownRequest
+            Dim request As MarkdownInsertRequest = _pageInputs.Markdown
             If request Is Nothing OrElse Not request.Matches(source) Then Return
-            _markdownRequest = Nothing
+            _pageInputs.Markdown = Nothing
             ' 描き直しの時間の始点（確定を受けた時点。01 §7.1）
             Dim started As Long = Stopwatch.GetTimestamp()
             Dim previous As String = session.Text
@@ -638,12 +597,12 @@ Partial Public Class ViewerForm
             Return
         End If
         ' 頼んだ入力欄のものだけを受ける（目印・ブロックが合わないものは、古いか信頼できない）
-        Dim sourceRequest As SourceEditRequest = _sourceRequest
+        Dim sourceRequest As SourceEditRequest = _pageInputs.Source
         If sourceRequest Is Nothing OrElse Not sourceRequest.Matches(source) Then
             MessageLabel.PlainText = StaleMenuText
             Return
         End If
-        _sourceRequest = Nothing
+        _pageInputs.Source = Nothing
         Dim before As String = session.Text
         If session.ReplaceBlockSource(source.Token, source.Block, source.Text) Then AfterChange(before)
     End Sub
@@ -654,9 +613,9 @@ Partial Public Class ViewerForm
     ''' </summary>
     Private Sub OnEditInsertCommitted(commit As PageEditInsertCommit)
         Dim session As EditSession = _edit
-        Dim request As PageEditInsert = _insertRequest
+        Dim request As PageEditInsert = _pageInputs.Insert
         If session Is Nothing OrElse IsDisposed OrElse request Is Nothing OrElse Not request.Matches(commit) Then Return
-        _insertRequest = Nothing
+        _pageInputs.Insert = Nothing
         ' 描き直しの時間の始点（確定を受けた時点。01 §7.1）
         Dim started As Long = Stopwatch.GetTimestamp()
         Dim before As String = session.Text
@@ -680,7 +639,7 @@ Partial Public Class ViewerForm
 
     ''' <summary>足す入力欄の上限を超える分を、ページが止めた（02 §7.7）。</summary>
     Private Sub OnEditInsertLimited()
-        If _edit Is Nothing OrElse _insertRequest Is Nothing OrElse IsDisposed Then Return
+        If _edit Is Nothing OrElse _pageInputs.Insert Is Nothing OrElse IsDisposed Then Return
         MessageLabel.PlainText = "足す入力欄に打てるのは、1 つの入力欄に 1MB まで、入力欄は 1,000 まで（合わせて 10MB まで）です"
     End Sub
 
@@ -696,9 +655,9 @@ Partial Public Class ViewerForm
     ''' </summary>
     Private Sub OnEditDiagramCommitted(diagram As PageEditDiagram)
         Dim session As EditSession = _edit
-        Dim request As DiagramEditRequest = _diagramRequest
+        Dim request As DiagramEditRequest = _pageInputs.Diagram
         If session Is Nothing OrElse IsDisposed OrElse request Is Nothing OrElse Not request.Matches(diagram) Then Return
-        _diagramRequest = Nothing
+        _pageInputs.Diagram = Nothing
         ' 描き直しの時間の始点（確定を受けた時点。01 §7.1）
         Dim started As Long = Stopwatch.GetTimestamp()
         Dim before As String = session.Text
@@ -708,7 +667,7 @@ Partial Public Class ViewerForm
     ''' <summary>図をダブルクリックした（入力欄を出している間は受けない。ページは入力欄へ戻している。M4-128）。</summary>
     Private Sub OnEditDiagramOpened(opened As PageEditDiagram)
         If _edit Is Nothing OrElse IsDisposed OrElse Not String.Equals(opened.Token, _editToken, StringComparison.Ordinal) Then Return
-        If _pageEditKind = PageEditStateKind.Source Then Return
+        If _pageInputs.Kind = PageEditStateKind.Source Then Return
         OpenDiagramEditor(opened.Token, opened.Block)
     End Sub
 
@@ -772,7 +731,7 @@ Partial Public Class ViewerForm
 
     ''' <summary>本文の WebView2 から来たキーの、編集モードの動作（Ctrl+Z・Ctrl+Y・Ctrl+Shift+Z。入力欄を出している間は、入力欄の元に戻す）。</summary>
     Private Function EditKeyAction(keyData As Keys) As MethodInvoker
-        If _edit Is Nothing OrElse _pageEditKind = PageEditStateKind.Source Then Return Nothing
+        If _edit Is Nothing OrElse _pageInputs.Kind = PageEditStateKind.Source Then Return Nothing
         Select Case keyData
             Case Keys.Control Or Keys.Z
                 Return AddressOf UndoEdit
@@ -1007,7 +966,7 @@ Partial Public Class ViewerForm
             Dim session As EditSession = _edit
             If session Is Nothing OrElse selection Is Nothing OrElse IsDisposed OrElse Not String.Equals(token, _editToken, StringComparison.Ordinal) Then Return
             ' 入力欄（ソースの編集・図の編集・足す入力欄）を出している間は、ページが Ctrl+K を送らない。メニューからも、入力欄の確定を待たずには出さない
-            If _pageEditKind = PageEditStateKind.Source Then Return
+            If _pageInputs.Kind = PageEditStateKind.Source Then Return
             If Not Await PrepareOperationAsync(session, token) Then Return
             Dim target As EditLinkTarget = session.LinkTargetOf(token, selection.Run, selection.Start, selection.End, selection.Selecting)
             If target Is Nothing Then
@@ -1152,7 +1111,7 @@ Partial Public Class ViewerForm
                 If attempt.Refusal IsNot Nothing Then MessageLabel.PlainText = attempt.Refusal
                 Return
             End If
-            _insertRequest = request
+            _pageInputs.Insert = request
             _page.SendEdit(PageEditMessages.EditInsert(request))
         Catch ex As Exception
             ' 想定外（記録して知らせる。Async Sub の外へ出さない）
@@ -1178,7 +1137,7 @@ Partial Public Class ViewerForm
                 If attempt.Refusal IsNot Nothing Then MessageLabel.PlainText = attempt.Refusal
                 Return
             End If
-            _markdownRequest = New MarkdownInsertRequest(map.Token, places.Place, below)
+            _pageInputs.Markdown = New MarkdownInsertRequest(map.Token, places.Place, below)
             _page.SendEdit(PageEditMessages.EditInsertSource(map.Token, places.Place, below))
         Catch ex As Exception
             ' 想定外（記録して知らせる。Async Sub の外へ出さない）
@@ -1292,13 +1251,13 @@ Partial Public Class ViewerForm
             If Not Await PrepareOperationAsync(session, target.Token) Then Return
             If _page Is Nothing Then Return
             ' 待つ間に別の入力欄が出たなら出さない（頼んだ入力欄を上書きしない）
-            If _pageEditKind = PageEditStateKind.Source Then Return
+            If _pageInputs.Kind = PageEditStateKind.Source Then Return
             Dim text As String = session.BlockSource(target.Token, target.Block)
             If text Is Nothing Then
                 MessageLabel.PlainText = StaleMenuText
                 Return
             End If
-            _sourceRequest = New SourceEditRequest(target.Token, target.Block)
+            _pageInputs.Source = New SourceEditRequest(target.Token, target.Block)
             _page.SendEdit(PageEditMessages.EditSource(target.Token, target.Block, text))
         Catch ex As Exception
             ' 想定外（記録して知らせる。Async Sub の外へ出さない）
@@ -1317,7 +1276,7 @@ Partial Public Class ViewerForm
             If session Is Nothing OrElse _page Is Nothing OrElse block < 0 Then Return
             If Not Await PrepareOperationAsync(session, token) Then Return
             ' 待つ間に別の入力欄が出た（ダブルクリックとメニューが重なった）なら出さない（頼んだ図を上書きしない。ページもその入力欄へ戻す）
-            If _page Is Nothing OrElse _pageEditKind = PageEditStateKind.Source Then Return
+            If _page Is Nothing OrElse _pageInputs.Kind = PageEditStateKind.Source Then Return
             Dim map As EditMap = session.Map
             If block >= map.Blocks.Count OrElse map.Blocks(block).Kind <> EditBlockKind.Diagram Then Return
             Dim text As String = session.DiagramSource(map.Token, block)
@@ -1325,7 +1284,7 @@ Partial Public Class ViewerForm
                 MessageLabel.PlainText = "この図は「ソースを編集」で直してください"
                 Return
             End If
-            _diagramRequest = New DiagramEditRequest(map.Token, block)
+            _pageInputs.Diagram = New DiagramEditRequest(map.Token, block)
             _page.SendEdit(PageEditMessages.EditDiagram(map.Token, block, text))
         Catch ex As Exception
             ' 想定外（記録して知らせる。Async Sub の外へ出さない）
@@ -1679,7 +1638,7 @@ Partial Public Class ViewerForm
             ClearReloadNotice()
             Return
         End If
-        If session.IsDirty OrElse _pageEditKind = PageEditStateKind.Source Then
+        If session.IsDirty OrElse _pageInputs.Kind = PageEditStateKind.Source Then
             _reloadSkipped = Not session.IsDirty
             ShowReloadNotice("ほかのアプリでファイルが変更されました（保存すると上書きを確かめます。F5 で読み直すと変更を捨てます）。")
             Return
@@ -1844,69 +1803,6 @@ Partial Public Class ViewerForm
                 End Try
             End If
             Return New SaveResult(written, time)
-        End Function
-
-    End Class
-
-    ''' <summary>Markdown を追加の入力欄を頼んだ足す所（M4-127）。</summary>
-    Private NotInheritable Class MarkdownInsertRequest
-
-        Public Sub New(token As String, block As Integer, below As Boolean)
-            Me.Token = token
-            Me.Block = block
-            Me.Below = below
-        End Sub
-
-        Public ReadOnly Property Token As String
-
-        ''' <summary>足す所のブロック（文書の直下のブロック。文書の最後は -1）。</summary>
-        Public ReadOnly Property Block As Integer
-
-        Public ReadOnly Property Below As Boolean
-
-        ''' <summary>確定（Markdown を追加のもの）が、この入力欄のもの（目印・ブロック・上か下かが合う）か。</summary>
-        Public Function Matches(source As PageEditSource) As Boolean
-            Return source IsNot Nothing AndAlso source.Insert AndAlso String.Equals(source.Token, Token, StringComparison.Ordinal) AndAlso
-                source.Block = Block AndAlso source.Below = Below
-        End Function
-
-    End Class
-
-    ''' <summary>「ソースを編集」を頼んだブロック（M4-294）。</summary>
-    Private NotInheritable Class SourceEditRequest
-
-        Public Sub New(token As String, block As Integer)
-            Me.Token = token
-            Me.Block = block
-        End Sub
-
-        Public ReadOnly Property Token As String
-
-        Public ReadOnly Property Block As Integer
-
-        ''' <summary>確定（ふつうのソースの編集のもの）が、この入力欄のもの（目印・ブロックが合う）か。</summary>
-        Public Function Matches(source As PageEditSource) As Boolean
-            Return source IsNot Nothing AndAlso Not source.Insert AndAlso String.Equals(source.Token, Token, StringComparison.Ordinal) AndAlso source.Block = Block
-        End Function
-
-    End Class
-
-    ''' <summary>図の編集を頼んだ図（M4-128）。</summary>
-    Private NotInheritable Class DiagramEditRequest
-
-        Public Sub New(token As String, block As Integer)
-            Me.Token = token
-            Me.Block = block
-        End Sub
-
-        Public ReadOnly Property Token As String
-
-        Public ReadOnly Property Block As Integer
-
-        ''' <summary>確定が、この図のもの（目印・ブロックが合う）か。</summary>
-        Public Function Matches(diagram As PageEditDiagram) As Boolean
-            Return diagram IsNot Nothing AndAlso diagram.Text IsNot Nothing AndAlso String.Equals(diagram.Token, Token, StringComparison.Ordinal) AndAlso
-                diagram.Block = Block
         End Function
 
     End Class
