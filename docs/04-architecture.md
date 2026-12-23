@@ -79,7 +79,7 @@ flowchart TB
 ```text
 MarkdownExplorer.slnx
 ├─ MarkdownExplorer/            VB / WinForms / net48   UI・起動・Windows 連携
-│   ├─ App/                     起動、単一インスタンス、コマンドライン（非表示のホスト `HostForm`、サービスの組み立て `AppServices`、WebView2 の共有の環境 `WebViewEnvironment`、自動更新の段取り〔`UpdateCoordinator`・`UpdatePreparer`・更新中の印 `UpdateMark`。§10.1〕、独自スタイルの一覧と見張り〔`UserStyleService`〕、zip の中の読み込み〔`ZipReads`。§15〕、診断用のコマンド〔`ScanDiagnostics`・`MemoryDiagnostics`・`SyntheticTree`。§13〕）
+│   ├─ App/                     起動、単一インスタンス、コマンドライン（非表示のホスト `HostForm`〔起動の引数の振り分けの判断は Core の `LaunchPlanner`、関連付けの確かめは `AssociationCheck`。M4-357〕、サービスの組み立て `AppServices`〔設定の読み込みのあとの続け方は Core の `SettingsStartupDecision`。`Platform` は記録を `PlatformLog.Current` へ出す〕、WebView2 の共有の環境 `WebViewEnvironment`、自動更新の段取り〔`UpdateCoordinator`・`UpdatePreparer`・更新中の印 `UpdateMark`。§10.1〕、独自スタイルの一覧と見張り〔`UserStyleService`〕、zip の中の読み込み〔`ZipReads`。§15〕、診断用のコマンド〔`ScanDiagnostics`・`MemoryDiagnostics`・`SyntheticTree`。§13〕）
 │   ├─ UI/Explorer/             エクスプローラウィンドウ（`ExplorerForm` は機能ごとの部分クラスのファイルに分ける。下の地図）
 │   ├─ UI/Viewer/               ビューワウィンドウ、クイックオープン（Ctrl+P）、PDF に出力（`PdfExportForm`。M4）
 │   ├─ UI/Update/               更新のダイアログ（`UpdateForm`。M4。§10.1）
