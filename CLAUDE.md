@@ -104,7 +104,7 @@ MarkdownExplorer は、快適なファイルエクスプローラと Markdown �
 | `release.ps1` | GitHub リリースの作成 |
 | `tools/icon/` | アプリのアイコン（`MarkdownExplorer/AppIcon.ico`）と文書のアイコン（`MarkdownExplorer/Assets/MarkdownDocument.ico`）を描くスクリプト（`make-icon.ps1`。M4。ソリューションの外） |
 | `tools/set-version.ps1` | 版を上げるスクリプト（`-Version X.Y.Z`。`AssemblyInfo.vb` と、Core・更新用の exe の vbproj の 7 行をまとめて書き換える。版を渡さなければ、今の値を並べるだけ。M4-362） |
-| `tools/appcheck/` | アプリでの確認の道具（`AppCheck.psm1` が入口。中身は `lib\` の `.ps1` と `lib\cs\` の C#）、見本（`Sample-Check.ps1`）、エクスプローラの主な動きの確かめ（`Check-Explorer.ps1`。ExplorerForm を変えたら `-Only '@core'`、要望の終わりに全部）、拡大率の変わり目の確かめ（`Check-Dpi.ps1`）。使い方は `docs/08-app-checks.md`。ソリューションの外 |
+| `tools/appcheck/` | アプリでの確認の道具（`AppCheck.psm1` が入口。中身は `lib\` の `.ps1` と `lib\cs\` の C#）、見本（`Sample-Check.ps1`）、エクスプローラの主な動きの確かめ（`Check-Explorer.ps1`。ExplorerForm を変えたら `-Only '@core'`、要望の終わりに全部）、拡大率の変わり目の確かめ（`Check-Dpi.ps1`）、起動の流れの確かめ（`Check-Launch.ps1`。診断のコマンドと 2 つ目の起動）。使い方は `docs/08-app-checks.md`。ソリューションの外 |
 
 構成の決まり（04 §3）:
 

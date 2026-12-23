@@ -6,6 +6,7 @@
 - 見本: [`tools/appcheck/Sample-Check.ps1`](../tools/appcheck/Sample-Check.ps1)（エクスプローラとビューワを開いて画像を撮る。道具が動くことの確かめにも使う）
 - 確かめのスクリプト: [`tools/appcheck/Check-Explorer.ps1`](../tools/appcheck/Check-Explorer.ps1)（エクスプローラの主な動き〔一覧・移動・並べ替え・検索・タブ・アドレスバー・レイアウト・監視・ペイン〕と 07 §3 の #94〜#97、ドライブ／ネットワークの一覧〔`'@drv'`。M4-275〕、44 回目の要望で変えた動き〔`'@r44'`〕を、91 の確かめで走らせる。`-Only` で組〔`'@core'`・`'@p95'` など〕か ID〔`'NAV-*'`〕を選ぶ。ビルドの後に写した exe を `-ExePath` で渡す。全部で 4 分ほど。M4-199）。ExplorerForm を変えたら `-Only '@core'` を走らせ、要望の終わりに全部を走らせる
 - 拡大率の確かめ: [`tools/appcheck/Check-Dpi.ps1`](../tools/appcheck/Check-Dpi.ps1)（最初は隠れている部品〔ビューワの検索の帯〕と、右クリックのメニューが、窓の DPI の大きさで出るかを、窓の大きさで確かめる。M4-370）。画面の DPI の扱い・画面のフォント（`UiFonts`）・`DpiHandles` を変えたら走らせる（主のモニターと拡大率の違うモニターで動かして、はじめて意味がある）
+- 起動の流れの確かめ: [`tools/appcheck/Check-Launch.ps1`](../tools/appcheck/Check-Launch.ps1)（アプリを起動したまま、診断のコマンド〔`--diag-…`〕がそのプロセスで測って起動中のアプリへ渡らないこと、ふつうの 2 つ目の起動は今までどおり渡ること、知らない診断のコマンドが何も出さずに終わること、`OnInitialize` の時点で Core を読んでいないことを確かめる。M4-379）。起動の流れ（`ApplicationEvents.vb`・`UpdateMark.vb`・起動の引数）を変えたら走らせる。診断のコマンドを道具から走らせるときは `Invoke-DiagnosticsLaunch`（先頭の引数が `--diag-` のものだけ。確認用の保存先を環境変数で渡すので、ふつうのアプリとして動いてしまっても、本物の保存先を使わない。時間切れなら止める）
 - Windows PowerShell 5.1 と PowerShell 7 のどちらでも動く（2026-12-12 に両方で見本を確かめた。2026-12-14 に、利用者のアプリの代わり〔見分けが Release と同じ古い Debug〕を起動したまま、両方で見本を確かめた。M4-198）
 
 ## 1. 守ること

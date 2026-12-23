@@ -344,6 +344,78 @@ function Invoke-SecondLaunch {
     }
 }
 
+function Invoke-DiagnosticsLaunch {
+    <#
+    .SYNOPSIS
+        診断のコマンド（先頭の引数が --diag- で始まる起動。画面を出さずに測って終わる。04 §13）を、Debug の exe で別のプロセスとして走らせ、
+        終わるのを待つ（M4-379）。アプリが起動中（-Session）でも、起動していなくても（-Workspace）走らせられる（診断のコマンドは、単一インスタンスの
+        判定を通さない。04 §10）。判定を外しそこねて、ふつうのアプリとして動いても、本物の保存先を使わないように、確認用の保存先を環境変数で渡す。
+        時間切れなら止めて、Exited = $false で返す（Exited・ExitCode・Seconds）。
+    .PARAMETER Arguments
+        先頭は --diag- で始まること（ふつうの起動には使えない。ふつうの起動は Invoke-AppCheck・Invoke-SecondLaunch）。
+    .PARAMETER Environment
+        足す環境変数（MDEXPLORER_DEBUG_INIT_ASSEMBLIES など。名前が MDEXPLORER_DEBUG_ で始まるものだけ）。
+    #>
+    [CmdletBinding()]
+    param(
+        $Session,
+        $Workspace,
+        [string]$ExePath = $script:DefaultExe,
+        [Parameter(Mandatory)][string[]]$Arguments,
+        [hashtable]$Environment,
+        [int]$TimeoutSec = 60
+    )
+    if ($Arguments.Count -eq 0 -or -not $Arguments[0] -or -not $Arguments[0].StartsWith('--diag-', [StringComparison]::OrdinalIgnoreCase)) {
+        throw '先頭の引数は --diag- で始める（ふつうの起動は Invoke-AppCheck・Invoke-SecondLaunch を使う）'
+    }
+    if ($Session) {
+        $exe = $Session.Exe
+        $dataDir = $Session.DataDir
+    } else {
+        if (-not $Workspace) { throw '-Session か -Workspace を渡す' }
+        if (-not (Test-Path -LiteralPath $ExePath)) { throw "exe がない（先に .\build.ps1 を実行する）: $ExePath" }
+        $exe = [IO.Path]::GetFullPath($ExePath)
+        # Start-AppCheck と同じ守り: Debug の exe だけ・Debug の見分けだけ・同じ見分けのほかのアプリがいないとき・確認用のフォルダだけ
+        if ((Split-Path $exe -Leaf) -ne 'MarkdownExplorer.exe' -or -not [MdxAppCheck.Win32]::ContainsUtf16($exe, 'MDEXPLORER_DEBUG_DATA_DIR')) {
+            throw "Debug ビルドの MarkdownExplorer.exe だけを使う（Release は本物の保存先を使う）: $exe"
+        }
+        if ((Get-ExeIdentity $exe) -ne 'Debug') { throw "Debug の単一インスタンスの見分け（M4-197）がない exe: $exe" }
+        $blocking = @(Get-OtherAppProcesses | Where-Object { $_.Identity -ne 'Release' })
+        if ($blocking.Count -gt 0) {
+            throw ('同じ見分けの MarkdownExplorer が起動している（' + (($blocking | ForEach-Object { 'PID {0} {1}' -f $_.Pid, $_.Path }) -join '、') + '）。確かめない')
+        }
+        if (-not (Test-WorkspaceRemovable $Workspace.WorkDir)) { throw "New-AppCheckWorkspace で作った確認用のフォルダを渡す: $($Workspace.WorkDir)" }
+        $dataDir = $Workspace.DataDir
+    }
+    $psi = New-Object Diagnostics.ProcessStartInfo($exe)
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $psi.WorkingDirectory = Split-Path $exe
+    $psi.Arguments = ConvertTo-ArgumentString $Arguments
+    $psi.EnvironmentVariables['MDEXPLORER_DEBUG_DATA_DIR'] = $dataDir
+    if ($Environment) {
+        foreach ($name in $Environment.Keys) {
+            if (-not ([string]$name).StartsWith('MDEXPLORER_DEBUG_', [StringComparison]::Ordinal)) { throw "足せる環境変数は MDEXPLORER_DEBUG_ で始まるものだけ: $name" }
+            $psi.EnvironmentVariables[[string]$name] = [string]$Environment[$name]
+        }
+    }
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    $process = [Diagnostics.Process]::Start($psi)
+    [void]$script:AppPids.Add([uint32]$process.Id)
+    try {
+        $exited = $process.WaitForExit($TimeoutSec * 1000)
+        if (-not $exited) {
+            # 終わらない（判定を外しそこねて、ふつうのアプリとして動いているかもしれない）。自分が起こしたものなので止める
+            $process.Kill()
+            [void]$process.WaitForExit(5000)
+        }
+        return [pscustomobject]@{ Exited = $exited; ExitCode = $(if ($exited) { $process.ExitCode } else { $null }); Seconds = [Math]::Round($watch.Elapsed.TotalSeconds, 1) }
+    } finally {
+        [void]$script:AppPids.Remove([uint32]$process.Id)
+        $process.Dispose()
+    }
+}
+
 function Assert-SafeToOpen {
     <#
     .SYNOPSIS
