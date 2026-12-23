@@ -95,7 +95,7 @@ Partial Public Class ExplorerForm
     ''' 選んでいる項目を消す（02 §5.4）。toRecycleBin ならごみ箱へ（確かめを出すかは OS の設定に従う。ごみ箱に入らない項目は、OS が完全に削除する前に
     ''' 確かめる）、そうでなければ完全に削除する（OS の確かめを出す）。終わったら、結果をステータスバーに出し、表示を新しくする（索引への反映は M3-18）。
     ''' </summary>
-    Private Async Sub DeleteSelection(toRecycleBin As Boolean)
+    Private Async Function DeleteSelectionCore(toRecycleBin As Boolean) As Task
         If FileOperationBusy() OrElse IsDisposed Then Return
         ' 終えた後の直しは、始めたペインに当てる（見えていなければアクティブなペイン。04 §3）
         Dim pane As ExplorerPane = ActivePane
@@ -126,6 +126,16 @@ Partial Public Class ExplorerForm
         If result Is Nothing Then Return
         ReflectInIndex(paths.Select(Function(path) FolderPath.GetParent(path)))
         If Not IsDisposed Then AfterFileOperation(ShownPaneOr(pane), paths)
+    End Function
+
+    ''' <summary>削除（想定外の例外は、記録して知らせる。Async Sub の外へ出さない。B-EX-12 (c)。M4-327）。</summary>
+    Private Async Sub DeleteSelection(toRecycleBin As Boolean)
+        Try
+            Await DeleteSelectionCore(toRecycleBin)
+        Catch ex As Exception
+            AppServices.Log.Write(LogLevel.Error, "削除 の途中で想定外のエラー", ex)
+            If Not IsDisposed Then MessageLabel.Text = "削除できませんでした（ログを確認してください）"
+        End Try
     End Sub
 
     ''' <summary>
@@ -484,7 +494,7 @@ Partial Public Class ExplorerForm
     ''' 同じ名前の項目（隠しも）を UI スレッドの外で確かめて決める（ファイルは拡張子の前に「 (2)」…を付ける）。確かめている間にほかのフォルダへ移った・
     ''' ほかのファイル操作を始めたなら作らない。
     ''' </summary>
-    Private Async Sub CreateNewItem(kind As NewItemKind)
+    Private Async Function CreateNewItemCore(kind As NewItemKind) As Task
         Dim isFolder As Boolean = kind = NewItemKind.Folder
         Dim label As String = If(isFolder, "新しいフォルダ", "新しいファイル")
         If FileOperationBusy() OrElse IsDisposed Then Return
@@ -555,6 +565,16 @@ Partial Public Class ExplorerForm
         pane.SelectAfterReload = New ReloadSelection(folder, name, rename:=active)
         If active Then pane.List.Focus()
         LoadFolder(pane, New FolderLoad(folder) With {.Refresh = True})
+    End Function
+
+    ''' <summary>新規作成（想定外の例外は、記録して知らせる。Async Sub の外へ出さない。B-EX-12 (c)。M4-327）。</summary>
+    Private Async Sub CreateNewItem(kind As NewItemKind)
+        Try
+            Await CreateNewItemCore(kind)
+        Catch ex As Exception
+            AppServices.Log.Write(LogLevel.Error, "新規作成 の途中で想定外のエラー", ex)
+            If Not IsDisposed Then MessageLabel.Text = "新規作成できませんでした（ログを確認してください）"
+        End Try
     End Sub
 
     ''' <summary>一覧の行 index の項目のパス（見出しの行・範囲の外なら Nothing）。</summary>
@@ -783,6 +803,10 @@ Partial Public Class ExplorerForm
                 End If
                 AfterFileOperation(applied, New List(Of String)())
             End If
+        Catch ex As Exception
+            ' 想定外（記録して知らせる。Async Sub の外へ出さない。B-EX-12 (c)）
+            AppServices.Log.Write(LogLevel.Error, "名前の変更の途中で想定外のエラー", ex)
+            If Not IsDisposed Then MessageLabel.Text = "名前を変えられませんでした（ログを確認してください）"
         Finally
             EndPendingRename(shown)
         End Try

@@ -64,4 +64,17 @@ Public Class IconKeyTests
         Assert.AreEqual(".exe", IconKey.ForEntry(Entry("setup.exe", cloudOnly)))
     End Sub
 
+    ''' <summary>名前に <c>"</c>・<c>&lt;</c>・<c>&gt;</c>・<c>|</c> を含む項目（Samba などの共有）でも、拡張子を取れる（B-EX-12 (g)。M4-327）。</summary>
+    <TestMethod>
+    Public Sub ExtensionSurvivesInvalidPathCharacters()
+        Assert.AreEqual(".TXT", IconKey.ExtensionOf("a|b<c>"" d.TXT"))
+        Assert.AreEqual(".gz", IconKey.ExtensionOf("x.tar.gz"))
+        Assert.AreEqual("", IconKey.ExtensionOf("noext"))
+        Assert.AreEqual("", IconKey.ExtensionOf("end."))
+        Assert.AreEqual("", IconKey.ExtensionOf("dir.d\file"))
+        Assert.AreEqual(".md", IconKey.ExtensionOf(".md"))
+        Assert.AreEqual("", IconKey.ExtensionOf(Nothing))
+        Assert.AreEqual(".txt", IconKey.ForName("a|b.TXT", False, False))
+    End Sub
+
 End Class

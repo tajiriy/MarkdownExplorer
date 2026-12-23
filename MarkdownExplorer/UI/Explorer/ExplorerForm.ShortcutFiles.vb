@@ -82,7 +82,9 @@ Partial Public Class ExplorerForm
                 If answer <> DialogResult.Yes OrElse IsDisposed OrElse cancellation.IsCancellationRequested Then
                     declined = True
                 Else
-                    target = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory)
+                    ' デスクトップの場所の引き当ては、リダイレクト先を確かめることがあるので、UI スレッドの外で行う（B-EX-12 (e)。M4-327）
+                    target = Await Task.Run(Function() Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory))
+                    If IsDisposed OrElse cancellation.IsCancellationRequested Then Return
                     onDesktop = True
                     If String.IsNullOrEmpty(target) Then
                         MessageLabel.Text = "デスクトップのフォルダが見つかりません"

@@ -596,6 +596,10 @@ Partial Public Class ExplorerForm
         Dim notice As String = If(inZip, Nothing, If(NoRootsNotice(), If(DriveListScopeNotice(pane, query), ScopeNotice(presentation.Coverage))))
         ' 範囲が索引の対象外・一部だけが対象なら、結果の上に知らせの行を出す（「該当なし」と区別できるように。02 §3.3）
         If notice IsNot Nothing Then notices.Add(SearchResultRow.Header(notice))
+        ' 語が多くて使わなかった分があれば知らせる（先頭の MaxTerms 語だけで探した。02 §3.4。M4-306 のレビュー。M4-327）
+        If SearchQuery.Parse(QueryText(query), RegexMode).DroppedTermCount > 0 Then
+            notices.Add(SearchResultRow.Header(String.Format(Globalization.CultureInfo.InvariantCulture, "語が多いため、先頭の {0} 語だけで検索しました", SearchQuery.MaxTerms)))
+        End If
         pane.ShownFullTextQuery = Nothing
         pane.FullTextProgressRow = Nothing
         ShowResultRows(pane, presentation.Rows, notices, presentation.TotalCount, watch, query, withoutQuickAccess, ListColumns.NameResults)
@@ -1263,7 +1267,7 @@ Partial Public Class ExplorerForm
         ' 確かめていない・見つからない・つながらない場所と、クラウドのみの項目は、ファイルに触れずに拡張子のアイコンにする（04 §9）。zip の中の項目も、
         ' 名前から取る（パスが実在しない。M4-112）
         Dim key As String = If(IsZipResultRow(pane, row), IconKey.ForName(row.Name, row.IsFolder, True), row.ShellIconKey)
-        Dim info As ShellIconInfo = IconForKey(If(key, IO.Path.GetExtension(row.Name).ToLowerInvariant()))
+        Dim info As ShellIconInfo = IconForKey(If(key, IconKey.ExtensionOf(row.Name).ToLowerInvariant()))
         typeName = info.TypeName
         If key IsNot Nothing Then Return info.Index
         Return PerFileIconIndex(pane, row.FullPath, info)

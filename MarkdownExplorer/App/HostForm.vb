@@ -39,8 +39,10 @@ Public Class HostForm
     Private Sub OpenFirstWindow()
         Try
             ' 起動の引数で開くものを決める（02 §1・§9。M2-56）。起動時に解釈したもの（相対パスは、この起動の今のフォルダで解いた）
+            ' 起動時に解釈できていないのは想定外（ApplicationEvents が必ず先に解釈する）。今のフォルダは起動時に exe のフォルダへ替えたので、ここで引数を解くと
+            ' 相対パスを exe のフォルダで読んでしまう。引数なしで開く（M4-319 の残り。M4-327）
             Dim request As LaunchRequest = If(AppServices.StartupLaunch,
-                                              LaunchArguments.Parse(Environment.GetCommandLineArgs().Skip(1), Environment.CurrentDirectory,
+                                              LaunchArguments.Parse(Enumerable.Empty(Of String)(), AppDomain.CurrentDomain.BaseDirectory,
                                                                     AppServices.Settings.General.MarkdownExtensions))
             HandleLaunch(request, firstLaunch:=True)
             ' 知らせ（開けないパス）を出している間に、ほかの経路で閉じた
@@ -86,7 +88,14 @@ Public Class HostForm
         End Try
         If backup Is Nothing Then Return
         ' 待っている間に最初のウィンドウが閉じた（アプリが終わりかけている）なら、確かめない
-        Dim owner As Form = _windows.FirstOrDefault()
+        ' ウィンドウを開いている途中（まだ _windows に入っていない）なら、開き終えるのを待つ（捨てると、二度と確かめない。B-FS-04。M4-327）
+        Dim owner As Form = _windows.FirstOrDefault(Function(window) Not window.IsDisposed)
+        Dim waited As Integer = 0
+        While owner Is Nothing AndAlso _launchesInProgress > 0 AndAlso waited < 50 AndAlso Not IsDisposed
+            Await Task.Delay(200)
+            waited += 1
+            owner = _windows.FirstOrDefault(Function(window) Not window.IsDisposed)
+        End While
         If owner Is Nothing OrElse owner.IsDisposed Then
             AppServices.Log.Write(LogLevel.Warning, "ピン・グループを戻すかを確かめる前にウィンドウが閉じた: " & backup.Path)
             Return
@@ -777,8 +786,7 @@ Public Class HostForm
     ''' </summary>
     Private Async Sub SaveAndClose(shuttingDown As Boolean)
         If shuttingDown Then
-            AppServices.SaveSettings()
-            AppServices.SaveIndex()
+            SaveForShutdown()
             If Not IsDisposed Then Close()
             Return
         End If
@@ -843,12 +851,38 @@ Public Class HostForm
     End Function
 #End If
 
+    ''' <summary>OS のシャットダウン・サインアウトで、設定と索引を同期で保存した（ホストと見えるウィンドウのどちらが先に終了の知らせを受けても、1 回だけ保存する）。</summary>
+    Private _savedForShutdown As Boolean
+
+    ''' <summary>シャットダウン・サインアウトの保存（まだ保存していなければ、同期で。B-FS-03。M4-327）。</summary>
+    Private Sub SaveForShutdown()
+        If _savedForShutdown Then Return
+        _savedForShutdown = True
+        AppServices.SaveSettings()
+        AppServices.SaveIndex()
+    End Sub
+
     ''' <summary>
     ''' 外からホストへ直接閉じる要求が届いたとき（タスク マネージャーの「タスクの終了」など）は、見えるウィンドウを先に閉じる
     ''' （各ウィンドウの終了処理を通すため）。閉じるのを取りやめたウィンドウがあれば、ホストも閉じない。
-    ''' ログオフ・シャットダウンでは、各ウィンドウにも OS から閉じる要求が届くので、ここでは閉じない。
+    ''' ログオフ・シャットダウンでは、まだ保存していなければ、見えるウィンドウを先に閉じてから同期で保存する（ウィンドウが先に受ければ、そちらが保存済み）。
     ''' </summary>
     Protected Overrides Sub OnFormClosing(e As FormClosingEventArgs)
+        ' シャットダウン・サインアウトで、隠しのホストが見えるウィンドウより先に終了の知らせを受けたら、見えるウィンドウを先に閉じてから保存する
+        ' （ウィンドウの知らせを受ける順に頼ると、設定と索引が保存されない。B-FS-03）
+        If e.CloseReason = CloseReason.WindowsShutDown AndAlso Not _savedForShutdown Then
+            If _windows.Count > 0 Then
+                _closingWindows = True
+                Try
+                    For Each window As Form In _windows.ToArray()
+                        window.Close()
+                    Next
+                Finally
+                    _closingWindows = False
+                End Try
+            End If
+            SaveForShutdown()
+        End If
         ' 終了時の保存を待っている間に外から閉じる要求が届いた（タスク マネージャーの「タスクの終了」など）。保存を途中で打ち切らないよう、終わるのを待つ
         ' （保存のスレッドは UI スレッドを待たないので、ここで待ってよい。失敗は SaveAndClose が記録する）
         Dim saving As Task = _pendingSave

@@ -915,7 +915,7 @@ Public Class ExplorerForm
         Dim keyInfo As ShellIconInfo = KeyInfoFor(entry, key)
         ' 名前を変えている項目は、新しい名前で出す（変え終えるまで。アイコン・種類は読み直しで直す。M4-102）
         Dim name As String = entry.Name
-        If _pendingRename IsNot Nothing Then name = If(PendingNameFor(IO.Path.Combine(pane.Contents.Path, entry.Name)), entry.Name)
+        If _pendingRename IsNot Nothing Then name = If(PendingNameFor(JoinEntryPath(pane.Contents.Path, entry.Name)), entry.Name)
         ' アイコンは名前の列を描くときに描く（行の高さを決める空白の絵を指し、システムのイメージリストの番号は Tag に持つ。M4-34a）
         Dim item As New ListViewItem(name) With {.ImageIndex = 0, .Tag = If(key IsNot Nothing, keyInfo.Index, PerFileIconIndex(pane, entry, keyInfo))}
         item.SubItems.Add(If(entry.LastWriteTimeUtc = DateTime.MinValue, "", entry.LastWriteTimeUtc.ToLocalTime().ToString("yyyy/MM/dd HH:mm")))
@@ -937,7 +937,7 @@ Public Class ExplorerForm
     ''' 拡張子のものを返す（種類の名前は、ファイルごとに違う種類でも拡張子のものを出す）。
     ''' </summary>
     Private Function KeyInfoFor(entry As FileEntry, key As String) As ShellIconInfo
-        Return IconForKey(If(key, IO.Path.GetExtension(entry.Name).ToLowerInvariant()))
+        Return IconForKey(If(key, IconKey.ExtensionOf(entry.Name).ToLowerInvariant()))
     End Function
 
     ''' <summary>
@@ -957,7 +957,13 @@ Public Class ExplorerForm
     ''' 別のスレッドで取ったら描き直す（04 §9。クラウドのみのファイルは IconKey が拡張子のキーを返すので、ここには来ない）。
     ''' </summary>
     Private Function PerFileIconIndex(pane As ExplorerPane, entry As FileEntry, keyInfo As ShellIconInfo) As Integer
-        Return PerFileIconIndex(pane, IO.Path.Combine(pane.Contents.Path, entry.Name), keyInfo)
+        Return PerFileIconIndex(pane, JoinEntryPath(pane.Contents.Path, entry.Name), keyInfo)
+    End Function
+
+    ''' <summary>フォルダと項目の名前をつなぐ（<see cref="IO.Path.Combine(String, String)"/> は、<c>"</c>・<c>&lt;</c>・<c>&gt;</c>・<c>|</c> を含む名前で例外を出すため。B-EX-12 (g)）。</summary>
+    Private Shared Function JoinEntryPath(folder As String, name As String) As String
+        If String.IsNullOrEmpty(folder) Then Return name
+        Return If(folder.EndsWith("\", StringComparison.Ordinal), folder & name, folder & "\" & name)
     End Function
 
     Private Function PerFileIconIndex(pane As ExplorerPane, fullPath As String, keyInfo As ShellIconInfo) As Integer

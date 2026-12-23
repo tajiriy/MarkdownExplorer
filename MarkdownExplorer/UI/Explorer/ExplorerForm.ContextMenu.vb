@@ -871,7 +871,9 @@ Partial Public Class ExplorerForm
                 ' 実行ファイルがネットワークの場所にあっても画面を止めないよう、起動は UI スレッドの外で行う
                 Await Task.Run(
                     Sub()
-                        Dim info As New ProcessStartInfo(launch.FileName, launch.Arguments) With {.UseShellExecute = False}
+                        ' 作業フォルダは実行ファイルのフォルダ（今のフォルダに置かれたファイルを読み込ませない。実行ファイルのパスが相対なら System32。M4-327）
+                        Dim workDirectory As String = If(IO.Path.IsPathRooted(launch.FileName), IO.Path.GetDirectoryName(launch.FileName), Environment.SystemDirectory)
+                        Dim info As New ProcessStartInfo(launch.FileName, launch.Arguments) With {.UseShellExecute = False, .WorkingDirectory = workDirectory}
                         Using process As Process = Process.Start(info)
                         End Using
                     End Sub)

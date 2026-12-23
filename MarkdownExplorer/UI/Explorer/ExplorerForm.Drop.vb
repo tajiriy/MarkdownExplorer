@@ -226,8 +226,26 @@ Partial Public Class ExplorerForm
     Private Function DropEffectAt(place As DropPlace, e As DragEventArgs) As DragDropEffects
         _dropRightButton = (CType(e.KeyState, DropKeys) And DropKeys.RightButton) <> 0
         If place Is Nothing Then Return DragDropEffects.None
-        Return ChooseDropEffect(CurrentDropPayload(e), place, CType(e.KeyState, DropKeys), e.AllowedEffect)
+        ' 動かすたびに、すべてのパスを整え直さない（payload・落とす先・キー・許す動きが前と同じなら、前の答えを使う。B-EX-12 (d)。M4-327）
+        Dim payload As DropPayload = CurrentDropPayload(e)
+        Dim keys As DropKeys = CType(e.KeyState, DropKeys)
+        If _lastDropEffectPayload Is payload AndAlso _lastDropEffectPlace IsNot Nothing AndAlso _lastDropEffectKeys = keys AndAlso _lastDropEffectAllowed = e.AllowedEffect AndAlso
+           String.Equals(_lastDropEffectPlace.Folder, place.Folder, StringComparison.OrdinalIgnoreCase) AndAlso
+           String.Equals(_lastDropEffectPlace.ZipFolder?.FullPath, place.ZipFolder?.FullPath, StringComparison.Ordinal) Then Return _lastDropEffect
+        Dim effect As DragDropEffects = ChooseDropEffect(payload, place, keys, e.AllowedEffect)
+        _lastDropEffectPayload = payload
+        _lastDropEffectPlace = place
+        _lastDropEffectKeys = keys
+        _lastDropEffectAllowed = e.AllowedEffect
+        _lastDropEffect = effect
+        Return effect
     End Function
+
+    Private _lastDropEffectPayload As DropPayload
+    Private _lastDropEffectPlace As DropPlace
+    Private _lastDropEffectKeys As DropKeys
+    Private _lastDropEffectAllowed As DragDropEffects
+    Private _lastDropEffect As DragDropEffects
 
     ''' <summary>
     ''' payload を place へ落とすときの動き（02 §5.4）。keys はドラッグの間のキー、allowed は元のアプリが許す動き。ファイルは決まり（<see cref="DropRules"/>）で
