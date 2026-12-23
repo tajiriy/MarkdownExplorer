@@ -876,7 +876,25 @@ Partial Class ExplorerForm
     ''' 外部の画像は、設定（プレビュー。既定は読み込まない。05 §3 の Q8。M2-28）のときだけ読み込む。読み込みの途中で選択が変わったら、結果は出さない。
     ''' readPath は読むファイル（zip の中の文書は、取り出したファイル。変換の基準・表示は target のパス〔zip の中のパス〕。M4-108。Nothing なら target のパス）。
     ''' </summary>
-    Private Async Sub LoadPreview(target As PreviewTarget, version As Integer, Optional keepScroll As Boolean = False, Optional readPath As String = Nothing)
+    Private Sub LoadPreview(target As PreviewTarget, version As Integer, Optional keepScroll As Boolean = False, Optional readPath As String = Nothing)
+        LoadDocumentPreview(target, version, keepScroll, readPath, isMarkdown:=True)
+    End Sub
+
+    ''' <summary>
+    ''' テキスト・コードを出す（02 §6.1・§6.2。M2-32）。先頭 1MB までを読み（場所ごとの関所を通して、UI スレッドの外で）、改行をそろえて行を数え（UI スレッドの
+    ''' 外で）、ページに渡す。強調表示の言語は拡張子で決め、256KB を超えたら色を付けない（ページの描画で、次の選択の表示を遅らせないため）。読み込みの途中で
+    ''' 選択が変わったら、結果は出さない。readPath は読むファイル（zip の中のファイルは、取り出したファイル。M4-108。Nothing なら target のパス）。
+    ''' </summary>
+    Private Sub LoadTextPreview(target As PreviewTarget, version As Integer, Optional keepScroll As Boolean = False, Optional readPath As String = Nothing)
+        LoadDocumentPreview(target, version, keepScroll, readPath, isMarkdown:=False)
+    End Sub
+
+    ''' <summary>
+    ''' Markdown とテキスト・コードの読み込みの共通の枠（RF-04。M4-351）: 版を取り、場所ごとの関所を通して読み、古ければ捨て、時間切れ・読めなかった知らせと、
+    ''' 例外の扱い（想定内は記録して知らせ、想定外は記録して知らせる）、読み込み中の印の片付けをする。違い（読むもの・出し方）は isMarkdown で分ける。
+    ''' Markdown だけが、変換の取り消し・入れ子の深すぎる文書の例外を扱う（<c>When isMarkdown</c>。テキストでは、これらは外の例外の扱いに落ちる）。
+    ''' </summary>
+    Private Async Sub LoadDocumentPreview(target As PreviewTarget, version As Integer, keepScroll As Boolean, readPath As String, isMarkdown As Boolean)
         Dim path As String = target.Path
         Dim source As String = If(readPath, path)
         _preview.BeginLoading(version)
@@ -886,9 +904,13 @@ Partial Class ExplorerForm
             Dim reader As New FileAttributesReader()
             ' クラウドのみのファイルは、利用者が「表示する（ダウンロードされます）」を押したときだけ読む（M2-37）
             Dim allowCloud As Boolean = AllowsCloudDownload(target)
-            ' 表示の上限（設定。02 §6.1。M3-38）
+            ' 表示の上限（設定。02 §6.1。M3-38）。テキストは先頭からこの大きさまでを出す
             Dim limit As Long = AppServices.Settings.Preview.DisplayLimitBytes
-            Dim work As Func(Of DocumentRead) = Function() DocumentReader.Read(source, reader, limit, allowCloudDownload:=allowCloud)
+            Dim headLimit As Integer = If(isMarkdown, 0, CInt(limit))
+            Dim work As Func(Of DocumentRead) =
+                If(isMarkdown,
+                   Function() DocumentReader.Read(source, reader, limit, allowCloudDownload:=allowCloud),
+                   Function() DocumentReader.ReadHead(source, reader, headLimit, allowCloudDownload:=allowCloud))
             ' 押して始めたダウンロードは、プレビューの 5 秒で打ち切らず、同じ場所のほかの読み込みも塞がない（M2 のレビュー）
             Dim result As GateResult(Of DocumentRead) =
                 Await If(allowCloud, AppServices.PreviewReads.RunLongAsync(source, work, ReadGate.LongReadTimeout), AppServices.PreviewReads.RunAsync(source, work))
@@ -907,10 +929,11 @@ Partial Class ExplorerForm
             End Select
             Dim read As DocumentRead = result.Value
             ' プレビューしないものは、理由を添えてファイル情報を出す（02 §6.1。クラウドのみなら「表示する〔ダウンロードされます〕」も。M2-37。ビューワで開くボタンは M2-39）
+            If isMarkdown AndAlso read.Kind = DocumentReadKind.TooLarge Then
+                ShowFileInfo(target, version, "大きいので、プレビューしません（" & SizeText.FormatTotal(read.Size) & "。プレビューは " & TextPreview.LimitText(limit) & " まで）。", canOpen:=True, canOpenInViewer:=True)
+                Return
+            End If
             Select Case read.Kind
-                Case DocumentReadKind.TooLarge
-                    ShowFileInfo(target, version, "大きいので、プレビューしません（" & SizeText.FormatTotal(read.Size) & "。プレビューは " & TextPreview.LimitText(limit) & " まで）。", canOpen:=True, canOpenInViewer:=True)
-                    Return
                 Case DocumentReadKind.CloudOnly
                     ShowFileInfo(target, version, FileInfoView.CloudOnlyNote, canOpen:=True, canDownload:=target.CanShowCloudOnly)
                     Return
@@ -921,23 +944,14 @@ Partial Class ExplorerForm
                     ShowPreviewNotice(version, "ファイルではないので、プレビューしません。")
                     Return
             End Select
-            Dim hardLineBreaks As Boolean = AppServices.Settings.Viewer.HardLineBreaks
-            Dim externalImages As Boolean = _previewExternalImages
-            Dim converting As Long = Stopwatch.GetTimestamp()
-            Dim token As Threading.CancellationToken = _preview.BeginConversion()
-            Dim html As String = Await Task.Run(Function() MarkdownConverter.ToSafeHtml(read.Text, path, allowExternalImages:=externalImages, hardLineBreaks:=hardLineBreaks, cancellation:=token), token)
-            Dim convertMilliseconds As Double = RenderTiming.Since(converting)
-            If IsDisposed OrElse version <> _preview.Version Then Return
-            ' 本文が参照する画像の判定（UNC の共有）に使うので、ページに出す前に設定する
-            _previewFiles.DocumentPath = path
-            _previewPage.Show(html, New RenderTiming(path, started, readMilliseconds, convertMilliseconds), keepScroll)
-            _previewStamp = New FileStamp(read.Size, read.LastWriteTimeUtc)
-            ' 本文検索の結果なら、語を強調して最初の一致へ移る（自動リロード・F5 では強調し直してスクロールは保つ。02 §3.9。M3-09a）
-            RequestPreviewHighlight(path, version, scroll:=Not keepScroll)
-            _preview.Complete(version)
-        Catch ex As OperationCanceledException
+            If isMarkdown Then
+                Await ShowMarkdownRead(target, version, keepScroll, read, started, readMilliseconds)
+            Else
+                Await ShowTextRead(target, version, keepScroll, read, started, readMilliseconds, headLimit)
+            End If
+        Catch ex As OperationCanceledException When isMarkdown
             ' 選択が替わって、変換を取り消した（新しい表示が出す）
-        Catch ex As DocumentTooComplexException
+        Catch ex As DocumentTooComplexException When isMarkdown
             ShowPreviewNotice(version, "入れ子が深すぎるので、表示できません。")
         Catch ex As Exception When LocationChecker.IsExpected(ex)
             ' 見つからない・アクセス拒否・切断など（想定内）
@@ -953,78 +967,45 @@ Partial Class ExplorerForm
         End Try
     End Sub
 
-    ''' <summary>
-    ''' テキスト・コードを出す（02 §6.1・§6.2。M2-32）。先頭 1MB までを読み（場所ごとの関所を通して、UI スレッドの外で）、改行をそろえて行を数え（UI スレッドの
-    ''' 外で）、ページに渡す。強調表示の言語は拡張子で決め、256KB を超えたら色を付けない（ページの描画で、次の選択の表示を遅らせないため）。読み込みの途中で
-    ''' 選択が変わったら、結果は出さない。readPath は読むファイル（zip の中のファイルは、取り出したファイル。M4-108。Nothing なら target のパス）。
-    ''' </summary>
-    Private Async Sub LoadTextPreview(target As PreviewTarget, version As Integer, Optional keepScroll As Boolean = False, Optional readPath As String = Nothing)
+    ''' <summary>読めた Markdown を変換し（UI スレッドの外で）、ページに出す（<see cref="LoadDocumentPreview"/> の続き。例外は枠が扱う）。</summary>
+    Private Async Function ShowMarkdownRead(target As PreviewTarget, version As Integer, keepScroll As Boolean, read As DocumentRead, started As Long, readMilliseconds As Double) As Task
         Dim path As String = target.Path
-        Dim source As String = If(readPath, path)
-        _preview.BeginLoading(version)
-        Try
-            Dim started As Long = Stopwatch.GetTimestamp()
-            Dim reader As New FileAttributesReader()
-            Dim allowCloud As Boolean = AllowsCloudDownload(target)
-            ' 表示の上限（設定。02 §6.1。M3-38）。先頭からこの大きさまでを出す
-            Dim limit As Integer = CInt(AppServices.Settings.Preview.DisplayLimitBytes)
-            Dim work As Func(Of DocumentRead) = Function() DocumentReader.ReadHead(source, reader, limit, allowCloudDownload:=allowCloud)
-            ' 押して始めたダウンロードは、プレビューの 5 秒で打ち切らず、同じ場所のほかの読み込みも塞がない（M2 のレビュー）
-            Dim result As GateResult(Of DocumentRead) =
-                Await If(allowCloud, AppServices.PreviewReads.RunLongAsync(source, work, ReadGate.LongReadTimeout), AppServices.PreviewReads.RunAsync(source, work))
-            Dim readMilliseconds As Double = RenderTiming.Since(started)
-            If IsDisposed OrElse version <> _preview.Version Then Return
-            Select Case result.Outcome
-                Case GateOutcome.TimedOut
-                    If KeepPreviewOnReload(version, path, Nothing) Then Return
-                    ShowPreviewNotice(version, "時間内に読めませんでした（ネットワークの場所が応答しません）。", retry:=True)
-                    Return
-                Case GateOutcome.Busy
-                    If KeepPreviewOnReload(version, path, ReloadFailureKind.Retry) Then Return
-                    ShowPreviewNotice(version, "確認中です（この場所への前の読み込みが、まだ終わっていません）。", retry:=True)
-                    Return
-            End Select
-            Dim read As DocumentRead = result.Value
-            Select Case read.Kind
-                Case DocumentReadKind.CloudOnly
-                    ShowFileInfo(target, version, FileInfoView.CloudOnlyNote, canOpen:=True, canDownload:=target.CanShowCloudOnly)
-                    Return
-                Case DocumentReadKind.NotText
-                    ShowFileInfo(target, version, "文字のファイルではないので、プレビューしません。", canOpen:=True)
-                    Return
-                Case DocumentReadKind.NotFile
-                    ShowPreviewNotice(version, "ファイルではないので、プレビューしません。")
-                    Return
-            End Select
-            Dim preparing As Long = Stopwatch.GetTimestamp()
-            Dim prepared As Tuple(Of String, Integer) = Await Task.Run(
-                Function()
-                    Dim normalized As String = TextPreview.NormalizeNewlines(read.Text)
-                    Return Tuple.Create(normalized, TextPreview.CountLines(normalized))
-                End Function)
-            Dim prepareMilliseconds As Double = RenderTiming.Since(preparing)
-            If IsDisposed OrElse version <> _preview.Version Then Return
-            Dim text As String = prepared.Item1
-            Dim language As String = TextPreview.HighlightLanguage(path, text.Length)
-            Dim highlightSkipped As Boolean = language Is Nothing AndAlso TextPreview.LanguageFor(path) IsNot Nothing
-            _previewFiles.DocumentPath = Nothing
-            _previewPage.ShowText(text, language, TextPreview.Describe(read.EncodingName, prepared.Item2), TextPreview.NoteFor(read.Truncated, read.Size, highlightSkipped, limit),
-                                  New RenderTiming(path, started, readMilliseconds, prepareMilliseconds), keepScroll)
-            _previewStamp = New FileStamp(read.Size, read.LastWriteTimeUtc)
-            _preview.Complete(version)
-        Catch ex As Exception When LocationChecker.IsExpected(ex)
-            ' 見つからない・アクセス拒否・切断など（想定内）
-            AppServices.Log.Write(LogLevel.Info, "プレビューで読めなかった: " & path & "（" & ex.GetType().Name & "）")
-            If IsDisposed OrElse KeepPreviewOnReload(version, path, AutoReload.Classify(ex)) Then Return
-            ShowPreviewNotice(version, "読めませんでした。" & DocumentReader.FailureText(ex, path), retry:=True)
-        Catch ex As Exception
-            ' 想定外（記録して知らせる。Async Sub の外へ出さない）
-            AppServices.Log.Write(LogLevel.Error, "プレビューを出せなかった: " & path, ex)
-            ShowPreviewNotice(version, "プレビューを出せませんでした（ログを確認してください）。")
-        Finally
-            _preview.EndLoading(version)
-        End Try
-    End Sub
+        Dim hardLineBreaks As Boolean = AppServices.Settings.Viewer.HardLineBreaks
+        Dim externalImages As Boolean = _previewExternalImages
+        Dim converting As Long = Stopwatch.GetTimestamp()
+        Dim token As Threading.CancellationToken = _preview.BeginConversion()
+        Dim html As String = Await Task.Run(Function() MarkdownConverter.ToSafeHtml(read.Text, path, allowExternalImages:=externalImages, hardLineBreaks:=hardLineBreaks, cancellation:=token), token)
+        Dim convertMilliseconds As Double = RenderTiming.Since(converting)
+        If IsDisposed OrElse version <> _preview.Version Then Return
+        ' 本文が参照する画像の判定（UNC の共有）に使うので、ページに出す前に設定する
+        _previewFiles.DocumentPath = path
+        _previewPage.Show(html, New RenderTiming(path, started, readMilliseconds, convertMilliseconds), keepScroll)
+        _previewStamp = New FileStamp(read.Size, read.LastWriteTimeUtc)
+        ' 本文検索の結果なら、語を強調して最初の一致へ移る（自動リロード・F5 では強調し直してスクロールは保つ。02 §3.9。M3-09a）
+        RequestPreviewHighlight(path, version, scroll:=Not keepScroll)
+        _preview.Complete(version)
+    End Function
+
+    ''' <summary>読めたテキスト・コードの改行をそろえて行を数え（UI スレッドの外で）、ページに出す（<see cref="LoadDocumentPreview"/> の続き。例外は枠が扱う）。</summary>
+    Private Async Function ShowTextRead(target As PreviewTarget, version As Integer, keepScroll As Boolean, read As DocumentRead, started As Long, readMilliseconds As Double, limit As Integer) As Task
+        Dim path As String = target.Path
+        Dim preparing As Long = Stopwatch.GetTimestamp()
+        Dim prepared As Tuple(Of String, Integer) = Await Task.Run(
+            Function()
+                Dim normalized As String = TextPreview.NormalizeNewlines(read.Text)
+                Return Tuple.Create(normalized, TextPreview.CountLines(normalized))
+            End Function)
+        Dim prepareMilliseconds As Double = RenderTiming.Since(preparing)
+        If IsDisposed OrElse version <> _preview.Version Then Return
+        Dim text As String = prepared.Item1
+        Dim language As String = TextPreview.HighlightLanguage(path, text.Length)
+        Dim highlightSkipped As Boolean = language Is Nothing AndAlso TextPreview.LanguageFor(path) IsNot Nothing
+        _previewFiles.DocumentPath = Nothing
+        _previewPage.ShowText(text, language, TextPreview.Describe(read.EncodingName, prepared.Item2), TextPreview.NoteFor(read.Truncated, read.Size, highlightSkipped, limit),
+                              New RenderTiming(path, started, readMilliseconds, prepareMilliseconds), keepScroll)
+        _previewStamp = New FileStamp(read.Size, read.LastWriteTimeUtc)
+        _preview.Complete(version)
+    End Function
 
     ''' <summary>
     ''' フォルダを選んだときのプレビュー（02 §6.1。M2-36）。中身を読み（場所ごとの関所を通して、UI スレッドの外で）、README.md があれば（設定で OFF に
