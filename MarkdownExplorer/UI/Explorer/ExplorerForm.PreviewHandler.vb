@@ -84,7 +84,7 @@ Partial Class ExplorerForm
             Dim extra As TimeSpan = HandlerPreview.ExtraDelay(_previewScheduler.Delay)
             If extra > TimeSpan.Zero Then
                 Await Task.Delay(extra)
-                If IsDisposed OrElse version <> _previewVersion Then Return
+                If IsDisposed OrElse version <> _preview.Version Then Return
             End If
             ' 倍率を選んでいれば、確かめに続けて写しを作る（選択が替わった・倍率を替えた・隠した・閉じたら取り消す）
             Dim percent As Integer = If(zoomTarget, AppServices.Settings.Preview.SheetZoomPercent, SheetZoom.AsSaved)
@@ -95,7 +95,7 @@ Partial Class ExplorerForm
             Dim work As Func(Of HandlerPreparation) = Function() PrepareHandlerFile(path, download, percent, zoomFolder, zoomToken, preparation)
             Dim result As GateResult(Of HandlerPreparation) =
                 Await If(download, AppServices.PreviewReads.RunLongAsync(path, work, ReadGate.LongReadTimeout), AppServices.PreviewReads.RunAsync(path, work))
-            If IsDisposed OrElse version <> _previewVersion Then
+            If IsDisposed OrElse version <> _preview.Version Then
                 AbandonPreparation(preparation)
                 Return
             End If
@@ -108,7 +108,7 @@ Partial Class ExplorerForm
                     ' 写しで時間切れになったなら、写しを取り消し、作業がすぐ返れば元のファイルを渡す（返らなければ渡さない。04 §8）
                     If zoomCancel IsNot Nothing Then
                         prepared = Await WaitAfterSheetZoomTimeout(preparation, zoomCancel, path, percent)
-                        If IsDisposed OrElse version <> _previewVersion Then
+                        If IsDisposed OrElse version <> _preview.Version Then
                             AbandonPreparation(preparation)
                             Return
                         End If
@@ -173,7 +173,7 @@ Partial Class ExplorerForm
     Private Async Sub WaitForHandler(version As Integer)
         Try
             Await Task.Delay(HandlerPreview.Timeout)
-            If IsDisposed OrElse version <> _previewVersion OrElse version <> _handlerVersion OrElse _handlerShown Then Return
+            If IsDisposed OrElse version <> _preview.Version OrElse version <> _handlerVersion OrElse _handlerShown Then Return
             AppServices.Log.Write(LogLevel.Info, "プレビューハンドラが時間内に表示しなかった: " & _handlerTarget.Path)
             ShowFileInfo(_handlerTarget, version, HandlerPreview.TimedOutNote, canOpen:=True)
         Catch ex As Exception
@@ -187,7 +187,7 @@ Partial Class ExplorerForm
     ''' ハンドラのアプリが終わったなら、パネルを隠して、わけを添えたファイル情報を出す。
     ''' </summary>
     Private Sub OnHandlerCompleted(result As PreviewHandlerResult)
-        If IsDisposed OrElse result.Version <> _previewVersion OrElse result.Version <> _handlerVersion Then Return
+        If IsDisposed OrElse result.Version <> _preview.Version OrElse result.Version <> _handlerVersion Then Return
         If result.Failure.HasValue Then
             Dim target As PreviewTarget = _handlerTarget
             Dim wasShown As Boolean = _handlerShown
@@ -212,7 +212,7 @@ Partial Class ExplorerForm
         _handlerShown = True
         PreviewHandlerPanel.Visible = True
         PreviewHandlerPanel.BringToFront()
-        MarkPreviewComplete(result.Version)
+        _preview.Complete(result.Version)
         KeepFocusFromHandler(result.Version)
     End Sub
 
