@@ -25,13 +25,7 @@ Namespace Settings
         <JsonIgnore>
         Public Property LastMode As Search.SearchMode
             Get
-                If String.IsNullOrWhiteSpace(LastModeName) Then Return Search.SearchMode.All
-                For Each candidate As String In [Enum].GetNames(GetType(Search.SearchMode))
-                    If String.Equals(candidate, LastModeName.Trim(), StringComparison.OrdinalIgnoreCase) Then
-                        Return DirectCast([Enum].Parse(GetType(Search.SearchMode), candidate), Search.SearchMode)
-                    End If
-                Next
-                Return Search.SearchMode.All
+                Return EnumNames.ParseName(LastModeName, Search.SearchMode.All)
             End Get
             Set(value As Search.SearchMode)
                 LastModeName = value.ToString()
@@ -48,13 +42,7 @@ Namespace Settings
         <JsonIgnore>
         Public Property LastScope As Search.SearchScope
             Get
-                If String.IsNullOrWhiteSpace(LastScopeName) Then Return Search.SearchScope.All
-                For Each candidate As String In [Enum].GetNames(GetType(Search.SearchScope))
-                    If String.Equals(candidate, LastScopeName.Trim(), StringComparison.OrdinalIgnoreCase) Then
-                        Return DirectCast([Enum].Parse(GetType(Search.SearchScope), candidate), Search.SearchScope)
-                    End If
-                Next
-                Return Search.SearchScope.All
+                Return EnumNames.ParseName(LastScopeName, Search.SearchScope.All)
             End Get
             Set(value As Search.SearchScope)
                 LastScopeName = value.ToString()
@@ -71,12 +59,8 @@ Namespace Settings
         <JsonIgnore>
         Public Property StartupMode As Search.SearchMode?
             Get
-                If String.IsNullOrWhiteSpace(StartupModeName) Then Return Nothing
-                For Each candidate As String In [Enum].GetNames(GetType(Search.SearchMode))
-                    If String.Equals(candidate, StartupModeName.Trim(), StringComparison.OrdinalIgnoreCase) Then
-                        Return DirectCast([Enum].Parse(GetType(Search.SearchMode), candidate), Search.SearchMode)
-                    End If
-                Next
+                Dim mode As Search.SearchMode
+                If EnumNames.TryParseName(StartupModeName, mode) Then Return mode
                 Return Nothing
             End Get
             Set(value As Search.SearchMode?)

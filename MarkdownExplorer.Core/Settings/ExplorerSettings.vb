@@ -62,13 +62,7 @@ Namespace Settings
 
         ''' <summary>設定ファイルの種類の名前を読む（空・知らない名前は「すべて」。大文字小文字は区別しない）。</summary>
         Private Shared Function ParseKind(name As String) As QuickAccess.UsageKind
-            If String.IsNullOrWhiteSpace(name) Then Return QuickAccess.UsageKind.All
-            For Each candidate As String In [Enum].GetNames(GetType(QuickAccess.UsageKind))
-                If String.Equals(candidate, name.Trim(), StringComparison.OrdinalIgnoreCase) Then
-                    Return DirectCast([Enum].Parse(GetType(QuickAccess.UsageKind), candidate), QuickAccess.UsageKind)
-                End If
-            Next
-            Return QuickAccess.UsageKind.All
+            Return EnumNames.ParseName(name, QuickAccess.UsageKind.All)
         End Function
 
         ''' <summary>最後に閉じたウィンドウの位置と大きさ（M1-25。次に最初のウィンドウを開くときに使う）。Nothing なら OS の既定の位置。</summary>
@@ -96,13 +90,7 @@ Namespace Settings
         <JsonIgnore>
         Public Property PreviewPosition As PreviewPosition
             Get
-                If String.IsNullOrWhiteSpace(PreviewPositionName) Then Return PreviewPosition.Right
-                For Each candidate As String In [Enum].GetNames(GetType(PreviewPosition))
-                    If String.Equals(candidate, PreviewPositionName.Trim(), StringComparison.OrdinalIgnoreCase) Then
-                        Return DirectCast([Enum].Parse(GetType(PreviewPosition), candidate), PreviewPosition)
-                    End If
-                Next
-                Return PreviewPosition.Right
+                Return EnumNames.ParseName(PreviewPositionName, PreviewPosition.Right)
             End Get
             Set(value As PreviewPosition)
                 PreviewPositionName = value.ToString()

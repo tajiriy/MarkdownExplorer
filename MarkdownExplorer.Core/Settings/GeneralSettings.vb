@@ -19,13 +19,7 @@ Namespace Settings
         <JsonIgnore>
         Public Property LogLevel As LogLevel
             Get
-                If String.IsNullOrWhiteSpace(LogLevelName) Then Return LogLevel.Info
-                For Each candidate As String In [Enum].GetNames(GetType(LogLevel))
-                    If String.Equals(candidate, LogLevelName.Trim(), StringComparison.OrdinalIgnoreCase) Then
-                        Return DirectCast([Enum].Parse(GetType(LogLevel), candidate), LogLevel)
-                    End If
-                Next
-                Return LogLevel.Info
+                Return EnumNames.ParseName(LogLevelName, LogLevel.Info)
             End Get
             Set(value As LogLevel)
                 LogLevelName = value.ToString()

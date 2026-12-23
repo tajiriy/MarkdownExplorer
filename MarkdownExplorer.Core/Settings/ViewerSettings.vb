@@ -28,13 +28,7 @@ Namespace Settings
         <JsonIgnore>
         Public Property Theme As ViewerTheme
             Get
-                If String.IsNullOrWhiteSpace(ThemeName) Then Return ViewerTheme.System
-                For Each candidate As String In [Enum].GetNames(GetType(ViewerTheme))
-                    If String.Equals(candidate, ThemeName.Trim(), StringComparison.OrdinalIgnoreCase) Then
-                        Return DirectCast([Enum].Parse(GetType(ViewerTheme), candidate), ViewerTheme)
-                    End If
-                Next
-                Return ViewerTheme.System
+                Return EnumNames.ParseName(ThemeName, ViewerTheme.System)
             End Get
             Set(value As ViewerTheme)
                 ThemeName = value.ToString()
@@ -51,13 +45,7 @@ Namespace Settings
         <JsonIgnore>
         Public Property Style As MarkdownStyle
             Get
-                If String.IsNullOrWhiteSpace(StyleName) Then Return MarkdownStyle.Readable
-                For Each candidate As String In [Enum].GetNames(GetType(MarkdownStyle))
-                    If String.Equals(candidate, StyleName.Trim(), StringComparison.OrdinalIgnoreCase) Then
-                        Return DirectCast([Enum].Parse(GetType(MarkdownStyle), candidate), MarkdownStyle)
-                    End If
-                Next
-                Return MarkdownStyle.Readable
+                Return EnumNames.ParseName(StyleName, MarkdownStyle.Readable)
             End Get
             Set(value As MarkdownStyle)
                 StyleName = value.ToString()
