@@ -1053,6 +1053,13 @@
   let editGroup = 0;
   // ランの文字の長さの上限（ホストが受ける上限と同じ。EditSession.MaxRunText）。超える打鍵・貼り付けは止める
   const MaxEditRunText = 1024 * 1024;
+  // 上限に達したことをホストへ知らせる（ホストがステータスバーに出す。M4-367）。ランにフォーカスしている間は 1 回だけ（キーの繰り返しで送り続けない）
+  let runLimitReported = false;
+  function postRunLimit() {
+    if (runLimitReported) return;
+    runLimitReported = true;
+    window.chrome.webview.postMessage({ type: 'editrunlimit' });
+  }
   // 改行・書式・ブラウザの元に戻す・ドロップ・候補の差し替えは止める（ランは 1 行の文字だけ。表のセルの中の改行は、Shift+Enter でページが <br> を
   // 入れる〔M4-229〕。元に戻すはホストが扱う）
   const BlockedEditInputs = /^(insertParagraph|insertLineBreak|format|history|insertFromDrop|deleteByDrag|insertFromYank|insertReplacementText)/;
@@ -1215,21 +1222,32 @@
   content.addEventListener('input', function (event) {
     const run = editRunOf(event.target);
     if (!run || event.isComposing) return;
+    clampEditRun(run);
     postEditRun(run);
   });
   content.addEventListener('compositionend', function (event) {
     const run = editRunOf(event.target);
-    if (run) postEditRun(run);
+    if (!run) return;
+    // IME の変換中の文字は止められないので、確定したときに上限までに切り詰める（M4-367）
+    clampEditRun(run);
+    postEditRun(run);
   });
   content.addEventListener('beforeinput', function (event) {
     const run = editRunOf(event.target);
     if (!run) return;
-    if (BlockedEditInputs.test(event.inputType) ||
-        (typeof event.data === 'string' && runText(run).length + event.data.length > MaxEditRunText)) event.preventDefault();
+    if (BlockedEditInputs.test(event.inputType)) {
+      event.preventDefault();
+      return;
+    }
+    if (typeof event.data === 'string' && runText(run).length + event.data.length > MaxEditRunText) {
+      event.preventDefault();
+      postRunLimit();
+    }
   });
   content.addEventListener('focusin', function (event) {
     const run = editRunOf(event.target);
     if (!run) return;
+    runLimitReported = false;
     editGroup++;
     postEditState('run', run);
   });
@@ -1246,7 +1264,8 @@
     if (!run || event.isComposing || event.keyCode === 229) return;
     if (event.key === 'Enter' && event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey && isCellRun(run)) {
       event.preventDefault();
-      if (runText(run).length < MaxEditRunText && insertCellBreak(run)) postEditRun(run);
+      if (runText(run).length >= MaxEditRunText) postRunLimit();
+      else if (insertCellBreak(run)) postEditRun(run);
       return;
     }
     if (event.key === 'Enter' || event.key === 'Escape') {
@@ -1301,7 +1320,9 @@
     const data = event.clipboardData ? event.clipboardData.getData('text/plain') : '';
     const text = (data || '').replace(/\r\n|\r|\n/g, ' ');
     const run = editRunOf(event.target);
-    if (text && runText(run).length + text.length <= MaxEditRunText) document.execCommand('insertText', false, text);
+    if (!text) return;
+    if (runText(run).length + text.length <= MaxEditRunText) document.execCommand('insertText', false, text);
+    else postRunLimit();
   });
   // ドラッグ・ドロップでは直さない
   content.addEventListener('dragover', function (event) {
@@ -1312,6 +1333,19 @@
   content.addEventListener('drop', function (event) {
     if (editToken) event.preventDefault();
   });
+
+  // ランの文字が上限（MaxEditRunText）を超えていたら、上限までに切り詰めて、ホストへ知らせる（M4-367。打つ前に止められなかった分。切り詰めたら true）
+  function clampEditRun(run) {
+    const text = runText(run);
+    if (text.length <= MaxEditRunText) return false;
+    let end = MaxEditRunText;
+    // 文字の対（サロゲートペア）の途中で切らない
+    const last = text.charCodeAt(end - 1);
+    if (last >= 0xd800 && last <= 0xdbff) end--;
+    revertEditRun(run, text.substring(0, end));
+    postRunLimit();
+    return true;
+  }
 
   // ランを text に戻し、直していればカーソルを終わりへ置く（書けない文字を打ったとき。ホストの editrevert）。表のセルの文字のランは、改行を <br> にする
   function revertEditRun(run, text) {

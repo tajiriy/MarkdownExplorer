@@ -489,6 +489,9 @@ Friend NotInheritable Class MarkdownPage
             Case "editinsertlimit"
                 ' 簡易編集: 足す入力欄の上限を超える分を止めた（M4-125）
                 If EditInsertLimited IsNot Nothing Then EditInsertLimited.Invoke()
+            Case "editrunlimit"
+                ' 簡易編集: 1 か所に打てる文字数の上限（EditSession.MaxRunText）に達して、ページが打つのを止めた（M4-367）
+                If EditRunLimited IsNot Nothing Then EditRunLimited.Invoke()
             Case "editdiagramcommit"
                 ' 簡易編集: 図の編集の確定（M4-128）
                 Dim diagram As PageEditDiagram = PageEditMessages.ReadDiagramCommit(json)
@@ -578,6 +581,9 @@ Friend NotInheritable Class MarkdownPage
 
     ''' <summary>簡易編集: 足す入力欄の上限（1 つの入力欄の文字・入力欄の数・合計）を超える分を止めた（UI スレッドで呼ぶ。M4-125）。</summary>
     Friend Property EditInsertLimited As Action
+
+    ''' <summary>簡易編集: 1 か所に打てる文字数の上限（<c>EditSession.MaxRunText</c>）に達して、ページが打つのを止めた（UI スレッドで呼ぶ。M4-367）。</summary>
+    Friend Property EditRunLimited As Action
 
     ''' <summary>簡易編集: 図の編集で確定した（UI スレッドで呼ぶ。頼んだ図のものかは受け取った側が確かめる。M4-128）。</summary>
     Friend Property EditDiagramCommitted As Action(Of PageEditDiagram)

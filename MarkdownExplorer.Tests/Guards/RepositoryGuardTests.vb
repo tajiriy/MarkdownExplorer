@@ -162,6 +162,18 @@ Public Class RepositoryGuardTests
         Assert.AreEqual(PageEditMessages.MaxInsertTotal, ConstantOf(js, "MaxInsertTotal"))
     End Sub
 
+    ''' <summary>ランの上限（<c>EditSession.MaxRunText</c>）に達したとき、ページが「editrunlimit」を送り、ホストがそれを受けて表示する（M4-367）。片方だけ消えると、打った文字が黙って止まる。</summary>
+    <TestMethod>
+    Public Sub RunLimitNoticeIsWiredBothWays()
+        Dim root As String = RepositoryLocator.Root()
+        Dim js As String = File.ReadAllText(Path.Combine(root, "MarkdownExplorer", "Assets", "web", "app.js"))
+        StringAssert.Contains(js, "type: 'editrunlimit'")
+        Dim page As String = File.ReadAllText(Path.Combine(root, "MarkdownExplorer", "UI", "Controls", "MarkdownPage.vb"))
+        StringAssert.Contains(page, "Case ""editrunlimit""")
+        Dim form As String = File.ReadAllText(Path.Combine(root, "MarkdownExplorer", "UI", "Viewer", "ViewerForm.Editing.vb"))
+        StringAssert.Contains(form, "_page.EditRunLimited = AddressOf OnEditRunLimited")
+    End Sub
+
     ''' <summary>ページ側の守りの設定が緩んでいない: CSP の script-src に unsafe-* がない、Mermaid は strict、KaTeX は trust: false（04 §7）。</summary>
     <TestMethod>
     Public Sub PageSecuritySettingsStayStrict()

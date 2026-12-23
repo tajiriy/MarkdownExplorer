@@ -173,6 +173,7 @@ Partial Public Class ViewerForm
         _page.EditSourceCommitted = AddressOf OnEditSourceCommitted
         _page.EditInsertCommitted = AddressOf OnEditInsertCommitted
         _page.EditInsertLimited = AddressOf OnEditInsertLimited
+        _page.EditRunLimited = AddressOf OnEditRunLimited
         _page.EditDiagramCommitted = AddressOf OnEditDiagramCommitted
         _page.EditDiagramOpened = AddressOf OnEditDiagramOpened
         _page.EditSynced = AddressOf OnEditSynced
@@ -684,6 +685,12 @@ Partial Public Class ViewerForm
     Private Sub OnEditInsertLimited()
         If _edit Is Nothing OrElse _insertRequest Is Nothing OrElse IsDisposed Then Return
         MessageLabel.PlainText = "足す入力欄に打てるのは、1 つの入力欄に 1MB まで、入力欄は 1,000 まで（合わせて 10MB まで）です"
+    End Sub
+
+    ''' <summary>1 か所に打てる文字数の上限に達して、ページが打つのを止めた（02 §7.7。M4-367）。</summary>
+    Private Sub OnEditRunLimited()
+        If _edit Is Nothing OrElse IsDisposed Then Return
+        MessageLabel.Text = "1 か所に打てる文字数の上限（" & EditSession.MaxRunText.ToString("N0", System.Globalization.CultureInfo.InvariantCulture) & " 文字）に達しました"
     End Sub
 
     ''' <summary>
