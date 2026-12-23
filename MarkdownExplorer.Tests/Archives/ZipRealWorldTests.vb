@@ -9,7 +9,7 @@ Imports Microsoft.VisualStudio.TestTools.UnitTesting
 
 ''' <summary>
 ''' 実物のツールが作った形の zip を、目録の読み取り・取り出し・書き直しに通す（04 §13。T-05。M4-339）。手で組んだバイト列だけでなく、
-''' <c>System.IO.Compression</c>（.NET）、Windows PowerShell の <c>Compress-Archive</c>（本物を起動する。区切りが <c>\</c> の古い形）、7-Zip などが書く形
+''' <c>System.IO.Compression</c>（.NET）、Windows PowerShell の <c>Compress-Archive</c> が書く形（区切りが <c>\</c> の古い形）、7-Zip などが書く形
 ''' （UTF-8 の印・データ記述子）で、テストの中で作る。バイナリはリポジトリに足さない。
 ''' </summary>
 <TestClass>
@@ -49,22 +49,20 @@ Public Class ZipRealWorldTests
         Return zip
     End Function
 
-    ''' <summary>本物の Windows PowerShell（Compress-Archive）で、Files と同じ木を圧縮する。</summary>
+    ''' <summary>
+    ''' Windows PowerShell 5.1 の Compress-Archive（と、古い .NET Framework の ZipFile）が書く形: 名前の区切りが <c>\</c>。本物の PowerShell は起動しない
+    ''' （単体テストから外のプロセスを起こさない。実行ポリシーにも触れない）。同じ形を <see cref="ZipArchive"/> で作る。
+    ''' </summary>
     Private Function MakePowerShellZip() As String
-        Dim source As String = _folder.Combine("src")
-        For Each pair As KeyValuePair(Of String, String) In Files
-            _folder.WriteFile("src\" & pair.Key.Replace("/"c, "\"c), pair.Value)
-        Next
         Dim zip As String = _folder.Combine("powershell.zip")
-        Dim start As New ProcessStartInfo("powershell.exe", "-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ""Compress-Archive -Path '" & source & "\*' -DestinationPath '" & zip & "'""") With {
-            .UseShellExecute = False, .CreateNoWindow = True, .RedirectStandardOutput = True, .RedirectStandardError = True}
-        Using process As Process = Process.Start(start)
-            Dim errors As String = process.StandardError.ReadToEnd()
-            process.StandardOutput.ReadToEnd()
-            Assert.IsTrue(process.WaitForExit(120000), "Compress-Archive が終わらなかった")
-            Assert.AreEqual(0, process.ExitCode, "Compress-Archive が失敗した: " & errors)
+        Using stream As New FileStream(zip, FileMode.CreateNew), archive As New ZipArchive(stream, ZipArchiveMode.Create)
+            For Each pair As KeyValuePair(Of String, String) In Files
+                Dim entry As ZipArchiveEntry = archive.CreateEntry(pair.Key.Replace("/"c, "\"c))
+                Using writer As New StreamWriter(entry.Open(), New UTF8Encoding(False))
+                    writer.Write(pair.Value)
+                End Using
+            Next
         End Using
-        Assert.IsTrue(File.Exists(zip))
         Return zip
     End Function
 

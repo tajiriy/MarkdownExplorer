@@ -220,7 +220,7 @@ Public Class SanitizerPropertyTests
             If problems.Count > 0 Then failures.Add("種 " & seed & "（外部の画像: " & external & "）: " & String.Join(" / ", problems.Distinct().Take(3)) & vbLf & "入力:" & vbLf & markdown & vbLf & "出力:" & vbLf & html)
             ' (e) もう一度通しても変わらない
             Dim again As String = ContentSanitizer.Sanitize(html, DocumentPath, external)
-            If again <> html Then failures.Add("種 " & seed & ": (e) べき等でない" & vbLf & "入力:" & vbLf & markdown & vbLf & "1 回目:" & vbLf & html & vbLf & "2 回目:" & vbLf & again)
+            If again <> WithoutSourceLines(html) Then failures.Add("種 " & seed & ": (e) べき等でない" & vbLf & "入力:" & vbLf & markdown & vbLf & "1 回目:" & vbLf & html & vbLf & "2 回目:" & vbLf & again)
         Next
         Assert.AreEqual(0, failures.Count, "性質が破れた入力が " & failures.Count & " 件:" & vbLf & String.Join(vbLf & "-----" & vbLf, failures.Take(3)))
     End Sub
@@ -236,7 +236,7 @@ Public Class SanitizerPropertyTests
                 Dim problems As List(Of String) = Violations(html)
                 If problems.Count > 0 Then failures.Add(String.Join(" / ", problems.Distinct().Take(3)) & vbLf & "入力:" & vbLf & markdown & vbLf & "出力:" & vbLf & html)
                 Dim again As String = ContentSanitizer.Sanitize(html, DocumentPath, True)
-                If again <> html Then failures.Add("(e) べき等でない" & vbLf & "入力:" & vbLf & markdown & vbLf & "1 回目:" & vbLf & html & vbLf & "2 回目:" & vbLf & again)
+                If again <> WithoutSourceLines(html) Then failures.Add("(e) べき等でない" & vbLf & "入力:" & vbLf & markdown & vbLf & "1 回目:" & vbLf & html & vbLf & "2 回目:" & vbLf & again)
             Next
         Next
         Assert.AreEqual(0, failures.Count, "性質が破れた入力が " & failures.Count & " 件:" & vbLf & String.Join(vbLf & "-----" & vbLf, failures.Take(3)))
@@ -266,5 +266,13 @@ Public Class SanitizerPropertyTests
         Next
         Assert.AreEqual(0, failures.Count, "コードの中の断片が文字として残らなかった入力が " & failures.Count & " 件:" & vbLf & String.Join(vbLf & "-----" & vbLf, failures.Take(3)))
     End Sub
+
+    ''' <summary>
+    ''' 行番号（<c>data-line</c>）を除いた HTML。サニタイズを単独で（変換ごとの印なしで）もう一度通すと、行番号は「生の HTML が名乗ったもの」と
+    ''' 見分けられないので除かれる（M4-287）。べき等の確かめでは、行番号のほかが変わらないことを見る。
+    ''' </summary>
+    Private Shared Function WithoutSourceLines(html As String) As String
+        Return System.Text.RegularExpressions.Regex.Replace(html, " data-line=""\d+""", "")
+    End Function
 
 End Class
