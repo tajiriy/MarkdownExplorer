@@ -194,55 +194,36 @@ Partial Public Class ExplorerForm
         Dim name As String = location.Name
         Dim job As New ZipJob("zip から取り出しています（" & name & "）")
         Dim extracted As String = Nothing
-        BeginZipJob(job)
-        Try
-            Dim token As CancellationToken = job.Cancellation.Token
-            ' zip を書き直している間は待つ（04 §15）
-            Using lease As IDisposable = Await EnterZipLockAsync(location.ZipPath, forWrite:=False, token)
-                ' つながらない場所では始めない（04 §15）。確かめている間に閉じようとしたら、確かめを待たずに取り消す
-                Dim status As LocationStatus = (Await WaitOrCancelAsync(AppServices.Locations.CheckAsync(location.ZipPath, LocationProbe.OpenTimeout, readInsideUnavailableRoot:=True),
-                                                                        token)).Status
-                If IsDisposed Then Return
-                If status = LocationStatus.Missing Then
-                    MessageLabel.PlainText = "zip が見つかりません: " & location.ZipPath
-                    Return
-                ElseIf status <> LocationStatus.Available Then
-                    MessageLabel.PlainText = "場所にアクセスできません（未接続）: " & location.ZipPath
-                    Return
-                End If
-                ' 取り出す前に、取り出し先の空き容量と展開後の大きさを比べる（B-ZP-03）
-                Dim runTemp As String = AppServices.RunTempFolder
-                Dim free As Long? = Await RunZipWorkAsync(job, Function(workToken, progress) DiskSpace.FreeBytes(runTemp))
-                If IsDisposed Then Return
-                Dim space As String = ZipOpenChecks.SpaceNotice(size, free)
-                If space IsNot Nothing Then
-                    AppServices.Log.Write(LogLevel.Info, "空き容量が足りないので zip から取り出さない: " & location.FullPath & "（" & space & "）")
-                    MessageLabel.PlainText = "「" & name & "」を取り出しませんでした（" & space & "）"
-                    Return
-                End If
-                Dim fetched As ZipFetchResult = Await RunZipWorkAsync(job, Function(workToken, progress) FetchWithProgress(fetcher, location, size, workToken, progress, markReadOnly:=Not inViewer))
-                If IsDisposed Then Return
-                If fetched.Kind <> ZipFetchKind.Extracted Then
-                    MessageLabel.PlainText = "「" & name & "」は取り出せません（" & ZipExtractor.ReasonOf(fetched.Problem) & "）"
-                    Return
-                End If
-                extracted = fetched.Path
-            End Using
-        Catch ex As OperationCanceledException
-            AppServices.Log.Write(LogLevel.Info, "zip から取り出すのを取り消した: " & location.FullPath)
-            If Not IsDisposed Then MessageLabel.PlainText = "zip から取り出すのを取り消しました"
-        Catch ex As IO.InvalidDataException
-            AppServices.Log.Write(LogLevel.Warning, "zip から取り出せなかった（壊れている）: " & location.FullPath, ex)
-            If Not IsDisposed Then MessageLabel.PlainText = "「" & name & "」を取り出せませんでした（zip が壊れています）"
-        Catch ex As Exception When TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException
-            AppServices.Log.Write(LogLevel.Warning, "zip から取り出せなかった: " & location.FullPath, ex)
-            If Not IsDisposed Then MessageLabel.PlainText = "「" & name & "」を取り出せませんでした（" & ex.Message & "）"
-        Catch ex As Exception
-            AppServices.Log.Write(LogLevel.Error, "zip から取り出す途中で想定外のエラー: " & location.FullPath, ex)
-            If Not IsDisposed Then MessageLabel.PlainText = "「" & name & "」を取り出せませんでした（ログを確認してください）"
-        Finally
-            EndZipJob(job)
-        End Try
+        Dim texts As New ZipFailureTexts With {
+            .CanceledLog = "zip から取り出すのを取り消した: " & location.FullPath, .CanceledNotice = "zip から取り出すのを取り消しました", .FailedNotice = "「" & name & "」を取り出せませんでした",
+            .CorruptLog = "zip から取り出せなかった（壊れている）: " & location.FullPath, .IoLog = "zip から取り出せなかった: " & location.FullPath,
+            .UnexpectedLog = "zip から取り出す途中で想定外のエラー: " & location.FullPath}
+        Await RunZipJobAsync(job, texts,
+            Async Function()
+                Dim token As CancellationToken = job.Cancellation.Token
+                ' zip を書き直している間は待つ（04 §15）
+                Using lease As IDisposable = Await EnterZipLockAsync(location.ZipPath, forWrite:=False, token)
+                    ' つながらない場所では始めない（04 §15）。確かめている間に閉じようとしたら、確かめを待たずに取り消す
+                    If Not Await CheckZipLocationAsync(location.ZipPath, token) Then Return
+                    ' 取り出す前に、取り出し先の空き容量と展開後の大きさを比べる（B-ZP-03）
+                    Dim runTemp As String = AppServices.RunTempFolder
+                    Dim free As Long? = Await RunZipWorkAsync(job, Function(workToken, progress) DiskSpace.FreeBytes(runTemp))
+                    If IsDisposed Then Return
+                    Dim space As String = ZipOpenChecks.SpaceNotice(size, free)
+                    If space IsNot Nothing Then
+                        AppServices.Log.Write(LogLevel.Info, "空き容量が足りないので zip から取り出さない: " & location.FullPath & "（" & space & "）")
+                        MessageLabel.PlainText = "「" & name & "」を取り出しませんでした（" & space & "）"
+                        Return
+                    End If
+                    Dim fetched As ZipFetchResult = Await RunZipWorkAsync(job, Function(workToken, progress) FetchWithProgress(fetcher, location, size, workToken, progress, markReadOnly:=Not inViewer))
+                    If IsDisposed Then Return
+                    If fetched.Kind <> ZipFetchKind.Extracted Then
+                        MessageLabel.PlainText = "「" & name & "」は取り出せません（" & ZipExtractor.ReasonOf(fetched.Problem) & "）"
+                        Return
+                    End If
+                    extracted = fetched.Path
+                End Using
+            End Function)
         ' 取り出している間に閉じようとした（取り消した）なら開かない
         If extracted Is Nothing OrElse IsDisposed OrElse job.Cancellation.IsCancellationRequested Then Return
         If inViewer Then
