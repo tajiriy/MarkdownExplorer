@@ -107,6 +107,7 @@
       <Link>App\CommandLineText.vb</Link>
     </Compile>
     <Compile Include="App\UpdatePreparer.vb" />
+    <Compile Include="App\AssociationCheck.vb" />
     <Compile Include="App\UserStyleService.vb" />
     <Compile Include="App\ZipReads.vb" />
     <Compile Include="UI\Controls\PlainStatusLabel.vb" />
