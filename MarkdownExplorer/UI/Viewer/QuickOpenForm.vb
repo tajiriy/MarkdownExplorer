@@ -65,10 +65,9 @@ Public Class QuickOpenForm
         Icon = AppIcons.Application
     End Sub
 
-
     Private Sub QuickOpenForm_Load(sender As Object, e As EventArgs) Handles MyBase.Load
         ' 窓が最初から拡大率の違うモニターにあれば、DPI の変化の知らせを自分で送って、WinForms に拡大させる（位置の中心は保つ。M4-371）
-        DpiHandles.SyncToMonitor(Me, keepBounds:=False)
+        DpiHandles.SyncToMonitor(Me)
         ' 一覧の列の幅は、WinForms が DPI にも画面のフォントで広げた配置にも合わせないので、ここで合わせる（04 §1）
         NameColumn.Width = UiFonts.LayoutUnits(Me, 200)
         LocationColumn.Width = UiFonts.LayoutUnits(Me, 330)

@@ -31,7 +31,6 @@ Public Class SetupForm
         Next
     End Sub
 
-
     Private Sub ApplyColumnWidths()
         For Each pair As KeyValuePair(Of ColumnHeader, Integer) In _logicalColumnWidths
             pair.Key.Width = UiFonts.LayoutUnits(Me, pair.Value)
@@ -46,7 +45,7 @@ Public Class SetupForm
     ''' <summary>候補を UI スレッドの外で集めて出す（ネットワークドライブの確かめは、長くても数秒で打ち切る）。</summary>
     Private Async Sub SetupForm_Load(sender As Object, e As EventArgs) Handles MyBase.Load
         ' 窓が最初から拡大率の違うモニターにあれば、DPI の変化の知らせを自分で送って、WinForms に拡大させる（位置の中心は保つ。M4-371）
-        DpiHandles.SyncToMonitor(Me, keepBounds:=False)
+        DpiHandles.SyncToMonitor(Me)
         ApplyColumnWidths()
         UseWaitCursor = True
         Try

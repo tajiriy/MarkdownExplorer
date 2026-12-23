@@ -157,7 +157,6 @@ Public Class ViewerForm
         TreeViewStyle.Apply(FileTree)
     End Sub
 
-
     Private Sub ViewerForm_Load(sender As Object, e As EventArgs) Handles MyBase.Load
         _editorToolTip = EditButton.ToolTipText
         _editModeToolTip = EditModeButton.ToolTipText
@@ -170,10 +169,10 @@ Public Class ViewerForm
         ' デザイナの分割の位置は 96 DPI での値。フォームの自動拡大（AutoScaleMode.Dpi）はこれを広げないので、ここで合わせる（ExplorerForm と同じ。04 §1）
         _logicalFilePanelWidth = MainSplit.SplitterDistance
         _logicalTocWidth = ContentSplit.Panel2.Width
-        Dim restored As Boolean = RestoreWindowState()
-        ' 窓が最初から拡大率の違うモニターにあれば（OS は DPI の変化を知らせない）、知らせを自分で送って WinForms に拡大させる。保存した位置を入れたときは、その位置と
-        ' 大きさのまま、入れなかったときは、窓の中心を保って大きさを合わせる（M4-370c）
-        DpiHandles.SyncToMonitor(Me, restored)
+        ' 窓が最初から拡大率の違うモニターにあれば（OS は DPI の変化を知らせない）、知らせを自分で送って WinForms に拡大させる（窓の中心を保って大きさを合わせる）。
+        ' 保存した位置を入れる前に合わせる（入れた位置が別のモニターなら、その後は OS の本物の知らせで替わる。M4-370）
+        DpiHandles.SyncToMonitor(Me)
+        RestoreWindowState()
         _layoutReady = True
         ApplyDpiLayout()
         ' ファイルパネルのツリーを標準エクスプローラの見た目にする（字下げは ApplyDpiLayout で合わせる。03 §4、M4-09）

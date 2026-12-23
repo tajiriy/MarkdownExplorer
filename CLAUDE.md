@@ -104,7 +104,7 @@ MarkdownExplorer は、快適なファイルエクスプローラと Markdown �
 | `release.ps1` | GitHub リリースの作成 |
 | `tools/icon/` | アプリのアイコン（`MarkdownExplorer/AppIcon.ico`）と文書のアイコン（`MarkdownExplorer/Assets/MarkdownDocument.ico`）を描くスクリプト（`make-icon.ps1`。M4。ソリューションの外） |
 | `tools/set-version.ps1` | 版を上げるスクリプト（`-Version X.Y.Z`。`AssemblyInfo.vb` と、Core・更新用の exe の vbproj の 7 行をまとめて書き換える。版を渡さなければ、今の値を並べるだけ。M4-362） |
-| `tools/appcheck/` | アプリでの確認の道具（`AppCheck.psm1` が入口。中身は `lib\` の `.ps1` と `lib\cs\` の C#）、見本（`Sample-Check.ps1`）、エクスプローラの主な動きの確かめ（`Check-Explorer.ps1`。ExplorerForm を変えたら `-Only '@core'`、要望の終わりに全部）。使い方は `docs/08-app-checks.md`。ソリューションの外 |
+| `tools/appcheck/` | アプリでの確認の道具（`AppCheck.psm1` が入口。中身は `lib\` の `.ps1` と `lib\cs\` の C#）、見本（`Sample-Check.ps1`）、エクスプローラの主な動きの確かめ（`Check-Explorer.ps1`。ExplorerForm を変えたら `-Only '@core'`、要望の終わりに全部）、拡大率の変わり目の確かめ（`Check-Dpi.ps1`）。使い方は `docs/08-app-checks.md`。ソリューションの外 |
 
 構成の決まり（04 §3）:
 
@@ -140,7 +140,7 @@ MarkdownExplorer は、快適なファイルエクスプローラと Markdown �
 - 実行時にコントロールを `New` して配置しない（データによって数が変わるものは除く）。
 - `.Designer.vb` を手で編集するときは、デザイナが生成する書き方に合わせる（`Me.` 修飾、`SuspendLayout`/`ResumeLayout`、`Friend WithEvents` のフィールドはクラスの末尾）。ループ・条件分岐・独自メソッドの呼び出しは入れない。
 - `.Designer.vb` の `Dispose` から `.vb` 側のフィールドを参照しない（デザイナが壊れる）。解放は `FormClosed` などで行う。
-- 画面に出すフォームの `AutoScaleMode` は `Dpi`（`AutoScaleDimensions` は 96）にする。`Font` だと、拡大率 150% で起動したときに配置が広がらない。`ListView` の列の幅と `SplitContainer` の分割の位置は WinForms が DPI に合わせないので、起動のときと DPI が変わったとき（`DpiChanged`）にコードで合わせる（96 DPI での値で持つ）。アイコンの大きさなど、システムの DPI で決まる値（`SystemInformation.SmallIconSize` など）は直接使わず、窓の DPI で決める。画素の固定値は使わない（`LogicalToDeviceUnits`）（04 §1。M1-01b・M4-369）。
+- 画面に出すフォームの `AutoScaleMode` は `Dpi`（`AutoScaleDimensions` は 96）にする。`Font` だと、拡大率 150% で起動したときに配置が広がらない。`ListView` の列の幅と `SplitContainer` の分割の位置は WinForms が DPI に合わせないので、起動のときと DPI が変わったとき（`DpiChanged`）にコードで合わせる（96 DPI での値で持つ）。アイコンの大きさなど、システムの DPI で決まる値（`SystemInformation.SmallIconSize` など）は直接使わず、窓の DPI で決める。画素の固定値は使わない（`LogicalToDeviceUnits`）（04 §1。M1-01b・M4-369）。指定したフォント（デザイナやコードで入れたフォント）は「フォームの DPI での大きさ」で持つ。WinForms は、DPI が変わったときに窓のない部品（隠してある部品・まだ開いていないページ）と右クリックのメニューのフォントを替えないので、`DpiHandles` が替える（フォームの `Load` で、窓を動かす前に `DpiHandles.SyncToMonitor(Me)` を呼ぶ。コードで出すメニューは `UiFonts.AddMenu` に入れる）。部品・メニュー・ダイアログを足したら、拡大率の違うモニターで出して確かめる（`tools/appcheck/Check-Dpi.ps1`。08 §6。M4-370）。
 - フォームやユーザーコントロールを追加するときは `.vb`・`.Designer.vb`・`.resx` をそろえ、vbproj の `SubType` と `DependentUpon` を設定する。
 - `My Project/` の `*.Designer.vb` は自動生成なので、手で編集しない。例外として、アプリケーションフレームワークの設定（単一インスタンス、シャットダウン モードなど）は、`Application.myapp` と `Application.Designer.vb` を、Visual Studio のプロジェクトデザイナが生成するのと同じ内容にそろえて編集してよい（05 §3 の Q14）。`Application.myapp` で表せない内容は書かない（プロジェクトのプロパティを開くと生成し直され、消えるため）。
 

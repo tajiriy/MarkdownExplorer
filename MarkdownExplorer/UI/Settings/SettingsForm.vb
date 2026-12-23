@@ -32,10 +32,9 @@ Public Class SettingsForm
         _pageDpi = DeviceDpi
     End Sub
 
-
     Private Sub SettingsForm_Load(sender As Object, e As EventArgs) Handles MyBase.Load
         ' 窓が最初から拡大率の違うモニターにあれば、DPI の変化の知らせを自分で送って、WinForms に拡大させる（位置の中心は保つ。M4-371）
-        DpiHandles.SyncToMonitor(Me, keepBounds:=False)
+        DpiHandles.SyncToMonitor(Me)
         ' 索引の統計と設定の差し替えに使うので、名前索引の読み込みを遅らせていたら始める（04 §10、M2-57）
         AppServices.EnsureIndexStarted()
         ' 一覧の並び（デザイナの Items と同じ順）: 全般・索引・検索・クイックアクセス・プレビュー・ビューワ・外部アプリ・関連付け・ショートカット

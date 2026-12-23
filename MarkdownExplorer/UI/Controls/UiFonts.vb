@@ -81,17 +81,15 @@ Friend NotInheritable Class UiFonts
         ' 自分のフォントを持つコントロールは、親のフォントを替える前に集める（替えた後は、引き継いだものと見分けられない）
         Dim own As New HashSet(Of Control)()
         Dim menus As New HashSet(Of ContextMenuStrip)()
-        Collect(root, own, menus)
-        Dim extra As List(Of ContextMenuStrip) = Nothing
-        If ExtraMenus.TryGetValue(root, extra) Then menus.UnionWith(extra.Where(Function(menu) Not menu.IsDisposed))
+        CollectAll(root, own, menus)
         root.SuspendLayout()
         Try
             root.Font = Scaled(root.Font, name, ratio, uiFamilies)
             For Each control As Control In own
-                control.Font = Scaled(control.Font, name, ratio, uiFamilies)
+                control.Font = Scaled(control.Font, name, ratio * DefaultFontDpiRatio(control, root), uiFamilies)
             Next
             For Each menu As ContextMenuStrip In menus
-                menu.Font = Scaled(menu.Font, name, ratio, uiFamilies)
+                menu.Font = Scaled(menu.Font, name, ratio * DefaultFontDpiRatio(menu, root), uiFamilies)
             Next
             If scaleLayout AndAlso ratio <> 1.0F Then
                 root.Scale(New SizeF(ratio, ratio))
@@ -128,6 +126,45 @@ Friend NotInheritable Class UiFonts
         Dim size As Single = If(AppliedFonts.TryGetValue(root, applied), applied.Size, UiFont.DefaultSize)
         Return root.Font.SizeInPoints / size
     End Function
+
+    ''' <summary>
+    ''' control にフォントを指定してあるか（親や既定のフォントを引き継いでいない。デザイナが Font を書き出すかどうかの判定と同じ）。ToolStrip（ツールバー・
+    ''' ステータスバー・メニュー）は、指定していなくても親と別の既定のフォントを返すので、フォントのオブジェクトの比べでは見分けられない。
+    ''' </summary>
+    Friend Shared Function IsFontSet(control As Control) As Boolean
+        If control Is Nothing OrElse control.IsDisposed Then Return False
+        Dim fontProperty As System.ComponentModel.PropertyDescriptor = System.ComponentModel.TypeDescriptor.GetProperties(control)("Font")
+        Return fontProperty IsNot Nothing AndAlso fontProperty.ShouldSerializeValue(control)
+    End Function
+
+    ''' <summary>
+    ''' root の右クリックのメニュー（コントロールの ContextMenuStrip に結び付けたものと、<see cref="AddMenu"/> で足したもの）。フォームの子ではないので、
+    ''' DPI が変わったときにフォントを合わせる側（<see cref="DpiHandles"/>）が使う。
+    ''' </summary>
+    Friend Shared Function MenusOf(root As Control) As List(Of ContextMenuStrip)
+        Dim menus As New HashSet(Of ContextMenuStrip)()
+        If root IsNot Nothing AndAlso Not root.IsDisposed Then CollectAll(root, New HashSet(Of Control)(), menus)
+        Return menus.Where(Function(menu) Not menu.IsDisposed).ToList()
+    End Function
+
+    ''' <summary>
+    ''' ToolStrip（ツールバー・ステータスバー・メニュー）の、フォントを指定する前の既定のフォントを、root（フォーム）の DPI での大きさに直す比（ほかは 1）。
+    ''' 既定のフォントは、WinForms がその部品の DPI（作ったときはシステムの DPI、窓ができたらその窓のモニターの DPI）に合わせて選ぶので、フォームが覚えている
+    ''' DPI と違うことがある（拡大率の違うモニターに最初から作った窓のツールバー、DPI が変わった後でまだ出していないメニューなど）。当てるフォントは、どの部品も
+    ''' 「フォームの DPI での大きさ」で持つ（DPI の変化では、WinForms と <see cref="DpiHandles"/> が、その大きさに比を掛けて替える。04 §1。M4-370）。
+    ''' </summary>
+    Private Shared Function DefaultFontDpiRatio(control As Control, root As Control) As Single
+        If Not TypeOf control Is ToolStrip OrElse IsFontSet(control) Then Return 1.0F
+        If control.DeviceDpi <= 0 OrElse root.DeviceDpi <= 0 OrElse control.DeviceDpi = root.DeviceDpi Then Return 1.0F
+        Return CSng(root.DeviceDpi) / control.DeviceDpi
+    End Function
+
+    ''' <summary>root の、自分のフォントを持つコントロールと、右クリックのメニュー（<see cref="AddMenu"/> で足したものを含む）を集める。</summary>
+    Private Shared Sub CollectAll(root As Control, own As HashSet(Of Control), menus As HashSet(Of ContextMenuStrip))
+        Collect(root, own, menus)
+        Dim extra As List(Of ContextMenuStrip) = Nothing
+        If ExtraMenus.TryGetValue(root, extra) Then menus.UnionWith(extra.Where(Function(menu) Not menu.IsDisposed))
+    End Sub
 
     ''' <summary>
     ''' parent の子のうち、親と違うフォントを持つもの（デザイナで指定したもの・ツールバー類）と、ToolStrip に載せたコントロール、右クリックのメニューを集める。

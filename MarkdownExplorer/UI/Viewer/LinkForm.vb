@@ -16,10 +16,9 @@ Public Class LinkForm
         Icon = AppIcons.Application
     End Sub
 
-
     ''' <summary>窓が最初から拡大率の違うモニターにあれば、DPI の変化の知らせを自分で送って、WinForms に拡大させる（M4-371）。</summary>
     Private Sub LinkForm_Load(sender As Object, e As EventArgs) Handles MyBase.Load
-        DpiHandles.SyncToMonitor(Me, keepBounds:=False)
+        DpiHandles.SyncToMonitor(Me)
     End Sub
 
     ''' <summary>editing ならリンクを編集（今のリンク先を入れ、空にすると外すと添える）。text はリンクにする文字、url は入力欄の初めの値。</summary>

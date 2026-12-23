@@ -160,7 +160,7 @@ Partial Public Class ExplorerForm
     ''' 開いたウィンドウがあれば、その大きさと最大化を引き継いで少しずらす（M1-24 の新しいウィンドウ）。
     ''' 保存した位置が今の画面に見えない（モニターを外したなど）ときは、OS の既定の位置のままにする。
     ''' </summary>
-    Private Function RestoreWindowState() As Boolean
+    Private Sub RestoreWindowState()
         Dim settings As ExplorerSettings = AppServices.Settings.Explorer
         If settings.SidebarWidth > 0 Then _logicalSidebarWidth = settings.SidebarWidth
         If settings.PreviewWidth > 0 Then _logicalPreviewWidth = settings.PreviewWidth
@@ -190,7 +190,7 @@ Partial Public Class ExplorerForm
         End If
         ' 開いたウィンドウは、この後は使わない（閉じた後まで参照を持ち続けない）
         PlacementSource = Nothing
-        If placement Is Nothing OrElse Not placement.IsUsable(Screen.AllScreens.Select(Function(screen) screen.WorkingArea)) Then Return False
+        If placement Is Nothing OrElse Not placement.IsUsable(Screen.AllScreens.Select(Function(screen) screen.WorkingArea)) Then Return
         ' 大きさを変えると分割の位置が動くが、まだ DPI に合わせる前なので、利用者が変えた幅として覚えない
         _applyingDpiLayout = True
         Try
@@ -205,8 +205,7 @@ Partial Public Class ExplorerForm
         Finally
             _applyingDpiLayout = False
         End Try
-        Return True
-    End Function
+    End Sub
 
     ''' <summary>新しいウィンドウを、開いたウィンドウからずらす量（96 DPI での値）。</summary>
     Private Const NewWindowOffset As Integer = 30

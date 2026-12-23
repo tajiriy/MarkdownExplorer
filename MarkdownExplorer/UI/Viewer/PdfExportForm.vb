@@ -81,7 +81,6 @@ Public Class PdfExportForm
         Icon = AppIcons.Application
     End Sub
 
-
     ''' <summary>文書のファイル名。</summary>
     Private ReadOnly Property DocumentName As String
         Get
@@ -91,7 +90,7 @@ Public Class PdfExportForm
 
     Private Sub PdfExportForm_Load(sender As Object, e As EventArgs) Handles MyBase.Load
         ' 窓が最初から拡大率の違うモニターにあれば、DPI の変化の知らせを自分で送って、WinForms に拡大させる（位置の中心は保つ。M4-371）
-        DpiHandles.SyncToMonitor(Me, keepBounds:=False)
+        DpiHandles.SyncToMonitor(Me)
         Text = "PDF に出力 - " & DocumentName
         PlaceOverOwner()
         _settings = AppServices.Settings.PdfExport.Clone()

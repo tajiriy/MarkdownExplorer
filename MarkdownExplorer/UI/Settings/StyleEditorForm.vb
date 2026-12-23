@@ -102,7 +102,6 @@ Public Class StyleEditorForm
         _unhandled = read.Sheet.Unhandled
     End Sub
 
-
     ''' <summary>開いたウィンドウ（真ん中に出す基準。開く前に設定する。なければ画面の真ん中）。</summary>
     Friend Property Opener As Form
 
@@ -180,7 +179,7 @@ Public Class StyleEditorForm
 
     Private Sub StyleEditorForm_Load(sender As Object, e As EventArgs) Handles MyBase.Load
         ' 窓が最初から拡大率の違うモニターにあれば、DPI の変化の知らせを自分で送って、WinForms に拡大させる（位置の中心は保つ。M4-371）
-        DpiHandles.SyncToMonitor(Me, keepBounds:=False)
+        DpiHandles.SyncToMonitor(Me)
         ShowTitle()
         PlaceOverOpener()
         ' 分割の位置は、WinForms が DPI に合わせないので合わせる（CLAUDE.md の「WinForms」）

@@ -45,10 +45,9 @@ Public Class NewUserStyleForm
         UpdateState()
     End Sub
 
-
     ''' <summary>窓が最初から拡大率の違うモニターにあれば、DPI の変化の知らせを自分で送って、WinForms に拡大させる（M4-371）。</summary>
     Private Sub NewUserStyleForm_Load(sender As Object, e As EventArgs) Handles MyBase.Load
-        DpiHandles.SyncToMonitor(Me, keepBounds:=False)
+        DpiHandles.SyncToMonitor(Me)
     End Sub
 
     ''' <summary>選んでいる、もとにするもの（ドロップダウンの項目の順。1 番目がひな形、2 番目が見本「くっきり」）。</summary>
