@@ -175,12 +175,7 @@ Partial Class ViewerForm
 
     ''' <summary>本文の文字が届いた（ページから。WebView2 のイベントの中なので、後に回す）。</summary>
     Private Sub FindTextLater(text As PageFindText)
-        If IsDisposed OrElse Not IsHandleCreated Then Return
-        Try
-            BeginInvoke(New MethodInvoker(Sub() OnFindText(text)))
-        Catch ex As InvalidOperationException
-            ' 閉じる途中でハンドルがなくなった
-        End Try
+        PostToUi(Sub() OnFindText(text))
     End Sub
 
     ''' <summary>本文の文字を正規化して（UI スレッドの外で）覚え、待っていた照合をやり直す。</summary>

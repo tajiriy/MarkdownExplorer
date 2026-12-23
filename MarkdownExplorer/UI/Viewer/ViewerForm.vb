@@ -639,12 +639,7 @@ Public Class ViewerForm
 
     ''' <summary>本文の上のマウスのサイドボタン（back が True なら戻る）。後で行う（閉じる途中なら何もしない）。</summary>
     Private Sub GoHistoryLater(back As Boolean)
-        If IsDisposed OrElse Not IsHandleCreated Then Return
-        Try
-            BeginInvoke(If(back, New MethodInvoker(AddressOf GoBack), New MethodInvoker(AddressOf GoForward)))
-        Catch ex As InvalidOperationException
-            ' 閉じる途中でハンドルがなくなった
-        End Try
+        PostToUi(If(back, New Action(AddressOf GoBack), New Action(AddressOf GoForward)))
     End Sub
 
     ''' <summary>ウィンドウのどこでも効くキー（03 §5.2。ほかのキーは、それぞれの機能のタスクで足す）。</summary>
@@ -1093,12 +1088,7 @@ Public Class ViewerForm
 
     ''' <summary>Ctrl + ホイール（ページから）。WebView2 のイベントの中では WebView2 の設定を変えず、後に回す（04 §14）。</summary>
     Private Sub ZoomLater(zoomIn As Boolean)
-        If IsDisposed OrElse Not IsHandleCreated Then Return
-        Try
-            BeginInvoke(New MethodInvoker(Sub() ZoomBy(zoomIn)))
-        Catch ex As InvalidOperationException
-            ' 閉じる途中でハンドルがなくなった
-        End Try
+        PostToUi(Sub() ZoomBy(zoomIn))
     End Sub
 
     ''' <summary>100% に戻す（Ctrl+0）。</summary>
