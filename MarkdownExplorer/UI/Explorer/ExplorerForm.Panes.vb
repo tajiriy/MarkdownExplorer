@@ -68,7 +68,7 @@ Partial Public Class ExplorerForm
         ' 見るので、ここで戻す）
         If pane.ShowingCandidates Then LeaveResults(pane)
         ' ステータスバーの件数は、またアクティブにしたときに出す
-        pane.CountText = ItemCountLabel.Text
+        pane.CountText = ItemCountLabel.PlainText
     End Sub
 
     ''' <summary>
@@ -82,8 +82,8 @@ Partial Public Class ExplorerForm
         ApplyTabSearch(saved)
         Dim path As String = PaneFolder(pane)
         ShowPaneLocation(pane)
-        ItemCountLabel.Text = If(pane.CountText, "")
-        FolderWatchLabel.Text = If(pane.WatchNotice, "")
+        ItemCountLabel.PlainText = If(pane.CountText, "")
+        FolderWatchLabel.PlainText = If(pane.WatchNotice, "")
         ' 知らせ: アクティブでない間に開けなかった知らせか、出し終えたときの知らせ（読み込んでいる途中なら、出し終えたときの知らせは出し終えたときに出す）
         Dim notice As String = pane.ErrorNotice
         pane.ErrorNotice = Nothing
@@ -91,7 +91,7 @@ Partial Public Class ExplorerForm
             notice = pane.PendingNotice
             pane.PendingNotice = Nothing
         End If
-        MessageLabel.Text = If(notice, "")
+        MessageLabel.PlainText = If(notice, "")
         _showingSearchMessage = False
         ' 選択の数とプレビューは、このペインで選んでいる項目のもの
         ScheduleSelectionUpdate()
@@ -437,7 +437,9 @@ Partial Public Class ExplorerForm
             paneTab.History.Visit(New HistoryEntry(folder, Nothing))
             paneTab.SavedSearch = NewTabSearch()
         End If
-        Dim entry As HistoryEntry = paneTab.History.Current
+        ' 履歴が空のペイン（最初の読み込みを終える前に離れた）は、最初のフォルダを読み直す。なければ何もしない（B-EX-02）
+        Dim entry As HistoryEntry = paneTab.CurrentEntry()
+        If entry Is Nothing Then Return
         Dim saved As TabSearchState = If(paneTab.SavedSearch, NewTabSearch())
         paneTab.SavedSearch = saved
         Dim searchAgain As Boolean = paneTab.NeedsSearchAgain(saved)

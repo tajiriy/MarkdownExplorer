@@ -350,7 +350,7 @@ Partial Public Class ExplorerForm
         Dim folder As String = AddressBaseFolder()
         Dim path As String = AddressInput.Resolve(text, If(String.IsNullOrEmpty(folder), Nothing, folder))
         If path Is Nothing Then
-            MessageLabel.Text = "パスとして読めません: " & text
+            MessageLabel.PlainText = "パスとして読めません: " & text
             Return
         End If
         EndAddressEdit(ActivePane)
@@ -366,24 +366,34 @@ Partial Public Class ExplorerForm
         Dim pane As ExplorerPane = ActivePane
         Dim version As Integer = pane.NavigationVersion
         Dim kind As AddressTarget
-        MessageLabel.Text = "場所を確かめています: " & path
+        Dim checking As String = "場所を確かめています: " & path
+        MessageLabel.PlainText = checking
         Try
             ' 場所の確かめ（時間の上限つき。サイドバー・候補表示と共有する）。応答しない場所で待ち続けない（B-EX-05。M4-325）
             Dim probe As LocationProbeResult = Await AppServices.Locations.CheckAsync(path, LocationProbe.OpenTimeout)
             If IsDisposed Then Return
             If probe.TimedOut Then
-                If version = pane.NavigationVersion Then MessageLabel.Text = "時間内に確かめられませんでした（この場所が応答しません）: " & path
+                If version = pane.NavigationVersion Then
+                    MessageLabel.PlainText = "時間内に確かめられませんでした（この場所が応答しません）: " & path
+                ElseIf MessageLabel.PlainText = checking Then
+                    MessageLabel.PlainText = ""
+                End If
                 Return
             End If
             kind = If(probe.Status <> LocationStatus.Available OrElse probe.Entry Is Nothing, AddressTarget.Missing, If(probe.Entry.IsDirectory, AddressTarget.Folder, AddressTarget.File))
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Error, "アドレスを確かめる途中で想定外のエラー: " & path, ex)
-            If Not IsDisposed Then MessageLabel.Text = "開けません: " & path & "（" & ex.Message & "）"
+            If Not IsDisposed Then MessageLabel.PlainText = "開けません: " & path & "（" & ex.Message & "）"
             Return
         End Try
         ' 確かめている間に、利用者が別のフォルダへ移った・ペインを替えたら何もしない
-        If IsDisposed OrElse version <> pane.NavigationVersion Then Return
-        MessageLabel.Text = ""
+        If IsDisposed Then Return
+        If version <> pane.NavigationVersion Then
+            ' 別の移動が始まっていた。自分の「確かめています」がまだ出ていれば消す
+            If MessageLabel.PlainText = checking Then MessageLabel.PlainText = ""
+            Return
+        End If
+        MessageLabel.PlainText = ""
         ' 移すのは、確かめ始めたペイン（版を確かめたので、ふだんはアクティブなペインのまま。M4-172 のレビュー）
         OpenCheckedAddress(pane, path, kind)
     End Sub

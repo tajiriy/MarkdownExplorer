@@ -36,4 +36,13 @@ Public Class PaneStartFolderTests
         Assert.IsTrue(pane.NeedsSearchAgain(New TabSearchState("abc", SearchMode.All, SearchScope.All, False, False)), "入力はあるが表示を残していない")
     End Sub
 
+    <TestMethod>
+    Public Sub StartSpecificationIsKeptForFirstLoad()
+        Dim pane As New PaneTab() With {.StartFolder = "C:\first", .StartSelectName = "a.md", .StartUsage = MarkdownExplorer.Core.QuickAccess.NavigationSource.AddressBar, .StartAllowArchive = False}
+        Assert.AreEqual("a.md", pane.CurrentEntry().FocusedName, "起動の引数の「選ぶ項目」を出し直しに渡す")
+        Assert.AreEqual(MarkdownExplorer.Core.QuickAccess.NavigationSource.AddressBar, pane.StartUsage)
+        Assert.IsFalse(pane.StartAllowArchive)
+        Assert.IsTrue(New PaneTab().StartAllowArchive, "既定は zip の中へ入れる")
+    End Sub
+
 End Class

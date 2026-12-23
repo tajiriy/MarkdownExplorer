@@ -1,4 +1,5 @@
 ﻿Imports MarkdownExplorer.Core.FileSystem
+Imports System.Threading
 Imports MarkdownExplorer.Core.Logging
 
 ' エクスプローラウィンドウの、表示中のフォルダの変更の監視（02 §5.2。M1-22）: ペインごとに張り（今のタブの見えているペインだけ。M4-172）、知らせは
@@ -64,7 +65,7 @@ Partial Public Class ExplorerForm
     ''' <summary>pane の監視の知らせを替える（ステータスバーには、アクティブなペインのものを出す。M4-172）。</summary>
     Private Sub SetWatchNotice(pane As ExplorerPane, notice As String)
         pane.WatchNotice = notice
-        If pane Is ActivePane Then FolderWatchLabel.Text = If(notice, "")
+        If pane Is ActivePane Then FolderWatchLabel.PlainText = If(notice, "")
     End Sub
 
     ''' <summary>
@@ -85,7 +86,8 @@ Partial Public Class ExplorerForm
         Try
             Dim handler As IO.FileSystemEventHandler =
                 Sub(sender, e)
-                    ' スレッドプールで動く。例外を出させない（B-EX-07）
+                    ' スレッドプールで動く。例外を出させない（B-EX-07）。閉じた後の知らせは、警告を書かずに捨てる
+                    If IsDisposed Then Return
                     Try
                         Dim renamed As IO.RenamedEventArgs = TryCast(e, IO.RenamedEventArgs)
                         Dim oldPath As String = If(renamed Is Nothing, Nothing, renamed.OldFullPath)
@@ -134,6 +136,7 @@ Partial Public Class ExplorerForm
             ' 名前の変更は、前か後の名前が絞りに合えば来る
             AddHandler watcher.Renamed,
                 Sub(sender, e)
+                    If IsDisposed Then Return
                     Try
                         Dim renamedTo As String = scope.RenamedTo(e.ChangeType, e.FullPath, e.OldFullPath)
                         If renamedTo IsNot Nothing Then PostToUi(Sub() FollowWatchedFolderRename(pane, sender, New WatchedFolderRename(path, scope.Folder, renamedTo)))
@@ -256,7 +259,12 @@ Partial Public Class ExplorerForm
             If IsDisposed Then Return
             ' プレビューに出しているファイルの変更なら、プレビューも読み直す（M2-44a）
             _previewReload.Notify(e)
-            PostToUi(Sub() ScheduleRefresh(pane, sender))
+            ' 同じ監視の知らせを回してあれば、続きは回さない（UI スレッドは、回した 1 つで読み直しを予約する。B-EX-07）
+            If Interlocked.CompareExchange(pane.PostedWatcher, sender, Nothing) IsNot Nothing Then Return
+            PostToUi(Sub()
+                         Interlocked.Exchange(pane.PostedWatcher, Nothing)
+                         ScheduleRefresh(pane, sender)
+                     End Sub)
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Warning, "フォルダの変更の知らせを扱えなかった", ex)
         End Try

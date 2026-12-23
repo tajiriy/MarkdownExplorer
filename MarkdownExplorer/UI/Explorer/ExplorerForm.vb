@@ -175,7 +175,12 @@ Public Class ExplorerForm
         Dim firstFolder As String = If(InitialFolder, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile))
         ' ペインを並べる（起動は最後に選んだ並べ方、新しいウィンドウは開いたウィンドウの今のタブと同じ。02 §5.1。M4-174）
         StartPanes(firstFolder)
-        CurrentTab.ActivePane.StartFolder = firstFolder
+        Dim startPane As PaneTab = CurrentTab.ActivePane
+        startPane.StartFolder = firstFolder
+        ' 最初の読み込みを終える前に離れても、戻ったときに同じ指定で読み直せるように覚える
+        startPane.StartSelectName = If(InitialFolder Is Nothing, Nothing, InitialSelection)
+        startPane.StartUsage = InitialSource
+        startPane.StartAllowArchive = InitialAllowsArchive
         LoadFolder(ActivePane, New FolderLoad(firstFolder) With {.SelectName = If(InitialFolder Is Nothing, Nothing, InitialSelection), .Usage = InitialSource, .AllowArchive = InitialAllowsArchive})
         ' 開いたときのフォーカス（02 §3.1）。検索ボックスなら候補を出す（フォーカスしただけでは出さないので、ここで出す。M4-01）。フォルダは読み込んだ後も、Esc で見られる
         ActiveControl = If(FocusSearchOnStart, DirectCast(SearchBox, Control), ActivePane.List)
@@ -371,7 +376,7 @@ Public Class ExplorerForm
         ' 検索結果を出しているときに始めた移動（検索結果から開いた、戻る・サイドバーなど）か（終わったら検索結果をやめる。M1-85）
         Dim resultsAtStart As Boolean = pane.IsShowingResults
         Dim resultsGenerationAtStart As Integer = pane.ResultsGeneration
-        If Not request.Refresh AndAlso Not resultsAtStart AndAlso pane Is ActivePane Then ItemCountLabel.Text = "読み込み中…"
+        If Not request.Refresh AndAlso Not resultsAtStart AndAlso pane Is ActivePane Then ItemCountLabel.PlainText = "読み込み中…"
         Try
             Dim location As LoadedLocation = Await LoadLocationAsync(pane, request.Path, showHidden, source.Token, request.AllowArchive, allowDownload:=Not request.Automatic)
             Dim contents As FolderContents = location.Contents
@@ -533,12 +538,12 @@ Public Class ExplorerForm
         If pane.PendingNotice IsNot Nothing Then
             ' アクティブでないペインの知らせは、アクティブにしたときに出す（M4-172）
             If pane Is ActivePane Then
-                MessageLabel.Text = pane.PendingNotice
+                MessageLabel.PlainText = pane.PendingNotice
                 pane.PendingNotice = Nothing
             End If
         ElseIf enteredZip AndAlso Not keepResults AndAlso pane.ArchiveCatalog IsNot Nothing AndAlso pane.ArchiveCatalog.UnlistedCount > 0 AndAlso pane Is ActivePane Then
             ' 一覧に出さない項目があれば、zip に入ったときに知らせる（02 §5.6）
-            MessageLabel.Text = String.Format("{0:N0} 個の項目は一覧に出していません（名前が Windows で使えない・重なっている）", pane.ArchiveCatalog.UnlistedCount)
+            MessageLabel.PlainText = String.Format("{0:N0} 個の項目は一覧に出していません（名前が Windows で使えない・重なっている）", pane.ArchiveCatalog.UnlistedCount)
         End If
         ' 並べ替えている間に列見出しがクリックされていたら、その順に並べ直す（ドライブの一覧は、行を作るときに並べている）
         If Not driveList AndAlso (column <> pane.SortBy OrElse descending <> pane.SortDescending) Then ResortCurrent(pane)
@@ -750,13 +755,13 @@ Public Class ExplorerForm
         _selectionUpdatePending = False
         If IsDisposed Then Return
         If ActivePane.List.SelectedIndices.Count = 0 Then
-            SelectionLabel.Text = ""
+            SelectionLabel.PlainText = ""
             Return
         End If
         Dim count As Integer
         Dim total As Long
         Dim hasFile As Boolean = MeasureSelection(count, total)
-        SelectionLabel.Text = If(count = 0, "", String.Format("{0:N0} 個の項目を選択", count) & If(hasFile, "  " & SizeText.FormatTotal(total), ""))
+        SelectionLabel.PlainText = If(count = 0, "", String.Format("{0:N0} 個の項目を選択", count) & If(hasFile, "  " & SizeText.FormatTotal(total), ""))
     End Sub
 
     ''' <summary>
@@ -802,8 +807,8 @@ Public Class ExplorerForm
             Return
         End If
         ' 検索結果から開けなかったときは、一覧は検索結果のままなので、件数も検索結果のまま（M1-89a）
-        If Not pane.IsShowingResults Then ItemCountLabel.Text = String.Format("{0:N0} 個の項目", pane.RowCount)
-        MessageLabel.Text = message
+        If Not pane.IsShowingResults Then ItemCountLabel.PlainText = String.Format("{0:N0} 個の項目", pane.RowCount)
+        MessageLabel.PlainText = message
     End Sub
 
     ''' <summary>
@@ -811,14 +816,14 @@ Public Class ExplorerForm
     ''' 02 §5.1。M4-172 のレビュー）。
     ''' </summary>
     Private Sub ShowCount(pane As ExplorerPane, text As String)
-        If pane Is ActivePane Then ItemCountLabel.Text = text Else pane.CountText = text
+        If pane Is ActivePane Then ItemCountLabel.PlainText = text Else pane.CountText = text
     End Sub
 
     ''' <summary>
     ''' pane の知らせをステータスバーに出す（アクティブでないペインなら、ペインに残してアクティブにしたときに出す。02 §5.1。M4-172 のレビュー）。
     ''' </summary>
     Private Sub ShowPaneNotice(pane As ExplorerPane, text As String)
-        If pane Is ActivePane Then MessageLabel.Text = text Else pane.PendingNotice = text
+        If pane Is ActivePane Then MessageLabel.PlainText = text Else pane.PendingNotice = text
     End Sub
 
     ' ---- 一覧の表示（仮想リスト・行の高さ・アイコン・並べ替え・打って飛ぶ。M1-12〜） ----
@@ -854,7 +859,7 @@ Public Class ExplorerForm
             pane.List.SelectedIndices.Clear()
             ' 同じフォルダの読み直し（変更の監視・F5・ファイル操作の後）では、操作の結果の知らせを残す（M3-13）。移動したとき（検索結果から同じフォルダへ
             ' 戻ったときも）は消す（知らせはアクティブなペインのもの。M4-172）
-            If Not keepMessage AndAlso active Then MessageLabel.Text = ""
+            If Not keepMessage AndAlso active Then MessageLabel.PlainText = ""
         End If
         ' ファイルごとのアイコンは、フォルダを移るたびに取り直す（前のフォルダの要求を捨て、失敗した結果も残さない）。キャッシュはウィンドウに 1 つなので、
         ' アクティブなペインで場所を替えたときだけ消し、ほかのペインの一覧も描き直して取り直させる（M4-172）
