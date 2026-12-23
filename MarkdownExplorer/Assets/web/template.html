@@ -28,6 +28,20 @@
 <script src="lib/highlight/languages/dos.min.js" defer></script>
 <script src="lib/katex/katex.min.js" defer></script>
 <!-- 図（Mermaid。M2-23）の lib/mermaid/mermaid.min.js は大きいので、図のある本文を出すときに app.js が読み込む -->
+<!-- ページのスクリプト（04 §7.6。M4-361）。page.js が共有の入れ物を作り、js/ の各ファイルがそこへ関数・定数・状態を渡し、app.js が最後に読まれて
+     ホストからのメッセージを受ける。どれも defer なので、上の同梱のライブラリの後に、この並びのまま動く（並びは単体テストが見張る） -->
+<script src="page.js" defer></script>
+<script src="js/base.js" defer></script>
+<script src="js/scroll.js" defer></script>
+<script src="js/math.js" defer></script>
+<script src="js/diagrams.js" defer></script>
+<script src="js/views.js" defer></script>
+<script src="js/outline.js" defer></script>
+<script src="js/print.js" defer></script>
+<script src="js/edit-run.js" defer></script>
+<script src="js/edit-menu.js" defer></script>
+<script src="js/edit-source.js" defer></script>
+<script src="js/edit-insert.js" defer></script>
 <script src="app.js" defer></script>
 </head>
 <body>

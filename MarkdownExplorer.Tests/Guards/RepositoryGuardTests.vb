@@ -152,10 +152,10 @@ Public Class RepositoryGuardTests
         Assert.AreEqual(0, missing.Count, "THIRDPARTY-NOTICES.txt に載っていない: " & String.Join(", ", missing))
     End Sub
 
-    ''' <summary>ページ（app.js）の上限と、ホスト側（VB）の上限が同じ。片方だけ変えると、ページが送ったものをホストが黙って捨てる（04 §7）。</summary>
+    ''' <summary>ページ（app.js と js\*.js）の上限と、ホスト側（VB）の上限が同じ。片方だけ変えると、ページが送ったものをホストが黙って捨てる（04 §7）。</summary>
     <TestMethod>
     Public Sub PageLimitsMatchHostLimits()
-        Dim js As String = File.ReadAllText(Path.Combine(RepositoryLocator.Root(), "MarkdownExplorer", "Assets", "web", "app.js"))
+        Dim js As String = PageScriptFiles.ReadAll(Path.Combine(RepositoryLocator.Root(), "MarkdownExplorer", "Assets", "web"))
         Assert.AreEqual(Core.Editing.EditSession.MaxRunText, ConstantOf(js, "MaxEditRunText"))
         Assert.AreEqual(PageEditMessages.MaxInsertText, ConstantOf(js, "MaxInsertText"))
         Assert.AreEqual(PageEditMessages.MaxInsertInputs, ConstantOf(js, "MaxInsertInputs"))
@@ -166,7 +166,7 @@ Public Class RepositoryGuardTests
     <TestMethod>
     Public Sub RunLimitNoticeIsWiredBothWays()
         Dim root As String = RepositoryLocator.Root()
-        Dim js As String = File.ReadAllText(Path.Combine(root, "MarkdownExplorer", "Assets", "web", "app.js"))
+        Dim js As String = PageScriptFiles.ReadAll(Path.Combine(root, "MarkdownExplorer", "Assets", "web"))
         StringAssert.Contains(js, "type: 'editrunlimit'")
         Dim page As String = File.ReadAllText(Path.Combine(root, "MarkdownExplorer", "UI", "Controls", "MarkdownPage.vb"))
         StringAssert.Contains(page, "Case ""editrunlimit""")
@@ -187,7 +187,7 @@ Public Class RepositoryGuardTests
             Assert.IsFalse(scriptSrc.Contains("unsafe-") OrElse scriptSrc.Contains("*") OrElse scriptSrc.Contains("data:") OrElse scriptSrc.Contains("http:"), name & ": " & scriptSrc)
             StringAssert.Contains(csp.Groups(1).Value, "default-src 'none'", name)
         Next
-        Dim js As String = File.ReadAllText(Path.Combine(web, "app.js"))
+        Dim js As String = PageScriptFiles.ReadAll(web)
         StringAssert.Contains(js, "securityLevel: 'strict'")
         Assert.IsFalse(Regex.IsMatch(js, "securityLevel:\s*'(loose|antiscript|sandbox)'"), "Mermaid の securityLevel を緩めない")
         StringAssert.Contains(js, "trust: false")
@@ -207,7 +207,7 @@ Public Class RepositoryGuardTests
 
     Private Shared Function ConstantOf(js As String, name As String) As Integer
         Dim match As Match = Regex.Match(js, "const\s+" & name & "\s*=\s*([0-9 *]+);")
-        Assert.IsTrue(match.Success, "app.js に " & name & " がない")
+        Assert.IsTrue(match.Success, "ページのスクリプトに " & name & " がない")
         Dim product As Integer = 1
         For Each part As String In match.Groups(1).Value.Split("*"c)
             product *= Integer.Parse(part.Trim())

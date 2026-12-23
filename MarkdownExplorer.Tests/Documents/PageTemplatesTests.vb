@@ -80,12 +80,12 @@ Public Class PageTemplatesTests
         Next
     End Sub
 
-    ''' <summary>app.js のリンクの横取りは、図（SVG）の a も、xlink:href も読む（a[href] だけでは当たらず、ページが遷移する。M4-284。S-05）。</summary>
+    ''' <summary>ページのスクリプトのリンクの横取りは、図（SVG）の a も、xlink:href も読む（a[href] だけでは当たらず、ページが遷移する。M4-284。S-05）。</summary>
     <TestMethod>
     Public Sub PageInterceptsSvgLinks()
         Dim folder As String = AssetsFolder()
         If folder Is Nothing Then Assert.Fail("リポジトリの MarkdownExplorer\Assets\web が見つからない")
-        Dim script As String = File.ReadAllText(Path.Combine(folder, "app.js"))
+        Dim script As String = PageScriptFiles.ReadAll(folder)
         Dim start As Integer = script.IndexOf("function onLinkClick(", StringComparison.Ordinal)
         Assert.IsTrue(start > 0)
         Dim body As String = script.Substring(start, script.IndexOf("addEventListener('click', onLinkClick", start, StringComparison.Ordinal) - start)
@@ -94,6 +94,57 @@ Public Class PageTemplatesTests
         Assert.IsFalse(body.Contains("closest('a[href]')"))
     End Sub
 
+    ''' <summary>
+    ''' 2 つのテンプレートは、同梱のライブラリ（lib\）の後に、ページのスクリプトを <see cref="PageScriptFiles.Names"/> の順に（<c>defer</c> で）読み込む（04 §7.6。M4-361）。
+    ''' 並びが違うと、後のファイルが前のファイルの渡すものを受け取れない。js\ にあるのにテンプレートにないファイル・テンプレートにあるのにないファイルもない。
+    ''' </summary>
+    <TestMethod>
+    Public Sub TemplatesLoadPageScriptsInOrderAfterLibraries()
+        Dim folder As String = AssetsFolder()
+        If folder Is Nothing Then Assert.Fail("リポジトリの MarkdownExplorer\Assets\web が見つからない")
+        For Each name As String In {PageTemplates.StrictName, PageTemplates.ExternalImagesName}
+            Dim html As String = File.ReadAllText(Path.Combine(folder, name))
+            Dim sources As List(Of String) = Regex.Matches(html, "<script src=""([^""]+)"" defer></script>").Cast(Of Match)().Select(Function(m) m.Groups(1).Value).ToList()
+            Dim libraries As List(Of String) = sources.Where(Function(s) s.StartsWith("lib/", StringComparison.Ordinal)).ToList()
+            Assert.IsTrue(libraries.Count > 0, name)
+            Assert.IsTrue(sources.Take(libraries.Count).SequenceEqual(libraries), name & ": 同梱のライブラリが先")
+            CollectionAssert.AreEqual(PageScriptFiles.Names, sources.Skip(libraries.Count).ToList(), name)
+            Assert.AreEqual(Regex.Matches(html, "<script\b").Count, sources.Count, name & ": defer でない・src のない script がある")
+        Next
+        Dim onDisk As List(Of String) = Directory.GetFiles(Path.Combine(folder, "js"), "*.js").Select(Function(f) "js/" & Path.GetFileName(f)).OrderBy(Function(f) f, StringComparer.Ordinal).ToList()
+        Dim listed As List(Of String) = PageScriptFiles.Names.Where(Function(f) f.StartsWith("js/", StringComparison.Ordinal)).OrderBy(Function(f) f, StringComparer.Ordinal).ToList()
+        CollectionAssert.AreEqual(listed, onDisk, "js\ のファイルと一覧が合わない")
+    End Sub
+
+    ''' <summary>
+    ''' ページのスクリプトがファイルをまたいで使う名前（<c>page.名前</c>・<c>const { 名前 } = page</c>）は、どこかのファイルが <c>page.名前 = …</c> で渡している。
+    ''' 渡し忘れや名前の変更の取りこぼしは、その操作をしたときに初めて例外になるので、ここで見張る（04 §7.6。M4-361）。
+    ''' </summary>
+    <TestMethod>
+    Public Sub PageScriptsOnlyUseNamesThatSomeFileShares()
+        Dim folder As String = AssetsFolder()
+        If folder Is Nothing Then Assert.Fail("リポジトリの MarkdownExplorer\Assets\web が見つからない")
+        Dim exported As New HashSet(Of String)({"state"})
+        Dim used As New SortedSet(Of String)
+        For Each script As String In PageScriptFiles.Names
+            ' 行コメントの中の言及は数えない
+            Dim code As String = String.Join(vbLf, File.ReadAllLines(Path.Combine(folder, script.Replace("/"c, "\"c))).Where(Function(l) Not l.TrimStart().StartsWith("//", StringComparison.Ordinal)))
+            For Each m As Match In Regex.Matches(code, "^\s*page\.(\w+) = ", RegexOptions.Multiline)
+                exported.Add(m.Groups(1).Value)
+            Next
+            For Each m As Match In Regex.Matches(code, "\bpage\.(\w+)")
+                used.Add(m.Groups(1).Value)
+            Next
+            For Each m As Match In Regex.Matches(code, "^\s*const \{([^}]*)\} = page;", RegexOptions.Multiline)
+                For Each part As String In m.Groups(1).Value.Split(","c)
+                    used.Add(part.Trim())
+                Next
+            Next
+        Next
+        Dim missing As List(Of String) = used.Where(Function(n) Not exported.Contains(n)).ToList()
+        Assert.AreEqual(0, missing.Count, "渡されていない名前: " & String.Join(", ", missing))
+        Assert.IsTrue(used.Count > 20, "page.* の参照が少なすぎる（照合が効いていない）: " & used.Count)
+    End Sub
     ''' <summary>2 つのテンプレートとも、Referer を付けない（外部の画像の要求に、アプリの資産の URL を知らせない。M4-287）。</summary>
     <TestMethod>
     Public Sub TemplatesSendNoReferrer()
