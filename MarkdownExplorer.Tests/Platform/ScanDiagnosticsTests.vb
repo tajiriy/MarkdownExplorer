@@ -4,17 +4,20 @@
 <TestClass>
 Public Class ScanDiagnosticsTests
 
+    Private _isolation As TempIsolation
     Private _folder As String
 
+    ''' <summary>一時フォルダ（TMP）を専用のものに差し替える。本体の固定の名前（mdexplorer-diag-*）が、並べて走らせるほかのテストと取り合わず、数え間違えないように（T-09）。</summary>
     <TestInitialize>
     Public Sub CreateFolder()
-        _folder = IO.Path.Combine(IO.Path.GetTempPath(), "mdexplorer-tests-" & Guid.NewGuid().ToString("N"))
+        _isolation = New TempIsolation()
+        _folder = IO.Path.Combine(_isolation.Path, "work")
         IO.Directory.CreateDirectory(_folder)
     End Sub
 
     <TestCleanup>
     Public Sub DeleteFolder()
-        If IO.Directory.Exists(_folder) Then IO.Directory.Delete(_folder, True)
+        _isolation.Dispose()
     End Sub
 
     Private Shared Function WorkFolders() As Integer

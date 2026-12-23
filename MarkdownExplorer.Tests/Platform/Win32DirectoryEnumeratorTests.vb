@@ -85,5 +85,40 @@ Public Class Win32DirectoryEnumeratorTests
                 End Sub)
         End Using
     End Sub
+    ''' <summary>属性（隠し・システム・読み取り専用）を返す。ジャンクションにはリパースポイントの印が付く（T-10）。</summary>
+    <TestMethod>
+    Public Sub ReportsAttributes()
+        Dim hidden As String = Path.Combine(_root, "h.txt")
+        File.WriteAllText(hidden, "x")
+        File.SetAttributes(hidden, FileAttributes.Hidden Or FileAttributes.System Or FileAttributes.ReadOnly)
+        Dim entry As FileEntry = List(_root).Single(Function(e) e.Name = "h.txt")
+        Assert.IsTrue(entry.IsHidden)
+        Assert.IsTrue(entry.IsSystem)
+        Assert.IsTrue((entry.Attributes And FileAttributes.ReadOnly) <> 0)
+        Assert.IsFalse(entry.IsReparsePoint)
+        Dim link As String = Path.Combine(_root, "link")
+        Using mklink As Diagnostics.Process = Diagnostics.Process.Start(New Diagnostics.ProcessStartInfo("cmd.exe", "/c mklink /J """ & link & """ """ & Path.Combine(_root, "docs") & """") With {
+            .UseShellExecute = False, .CreateNoWindow = True, .RedirectStandardOutput = True})
+            mklink.StandardOutput.ReadToEnd()
+            mklink.WaitForExit()
+        End Using
+        Assert.IsTrue(Directory.Exists(link), "ジャンクションを作れなかった")
+        Dim junction As FileEntry = List(_root).Single(Function(e) e.Name = "link")
+        Assert.IsTrue(junction.IsDirectory)
+        Assert.IsTrue(junction.IsReparsePoint)
+        ' 後始末: リンクだけを消し、読み取り専用を外す
+        Directory.Delete(link, False)
+        File.SetAttributes(hidden, FileAttributes.Normal)
+    End Sub
+
+    ''' <summary>末尾にピリオドや空白がある名前（\\?\ でだけ作れる）を、削らずにそのまま返す（T-10）。</summary>
+    <TestMethod>
+    Public Sub KeepsTrailingPeriodAndSpaceInNames()
+        File.WriteAllText(LongPath.ToExtended(Path.Combine(_root, "dot.")), "x")
+        File.WriteAllText(LongPath.ToExtended(Path.Combine(_root, "space ")), "x")
+        Dim names As List(Of String) = List(_root).Select(Function(e) e.Name).ToList()
+        CollectionAssert.Contains(names, "dot.")
+        CollectionAssert.Contains(names, "space ")
+    End Sub
 
 End Class
