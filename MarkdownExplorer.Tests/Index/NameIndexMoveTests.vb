@@ -170,4 +170,37 @@ Public Class NameIndexMoveTests
         Assert.AreEqual(deep, index.GetParent(index.Add(deep, "ok", EntryFlags.None, 1US, 0, 0)))
     End Sub
 
+    ''' <summary>
+    ''' 名前を変えた項目が残ったまま詰め直しを 2 回しても、索引は使える（B-IX-01）。
+    ''' 1 回目の後は、番号の順と名前の位置の順が食い違ったまま残る。
+    ''' </summary>
+    <TestMethod>
+    Public Sub CompactsTwiceAfterMoveAndDelete()
+        Dim index As New NameIndex(New TextNormalizer(True))
+        Dim root As Integer = index.Add(-1, "C:\data", EntryFlags.Directory, 1US, 0, 0)
+        Dim a As Integer = File(index, root, "a.md")
+        Dim b As Integer = File(index, root, "b.md")
+        Dim c As Integer = File(index, root, "c.md")
+        Assert.IsTrue(index.Move(a, root, "renamed-long-name.md"))
+        index.Delete(c)
+        index.Compact()
+        Assert.IsFalse(index.IsCorrupted)
+        index.Compact()
+        Assert.IsFalse(index.IsCorrupted)
+        Assert.AreEqual(a, index.FindPath("C:\data\renamed-long-name.md"))
+        Assert.AreEqual(b, index.FindPath("C:\data\b.md"))
+        Assert.AreEqual("renamed-long-name.md", index.GetName(a))
+        Assert.AreEqual("b.md", index.GetName(b))
+
+        ' 削除と名前の変更をさらに重ねても、何度でも詰め直せる
+        Dim d As Integer = File(index, root, "d.md")
+        index.Delete(b)
+        Assert.IsTrue(index.Move(d, root, "d-renamed-longer-than-before.md"))
+        Dim map As Integer() = index.Compact()
+        index.Compact()
+        Assert.IsFalse(index.IsCorrupted)
+        Assert.AreEqual(map(a), index.FindPath("C:\data\renamed-long-name.md"))
+        Assert.AreEqual(map(d), index.FindPath("C:\data\d-renamed-longer-than-before.md"))
+    End Sub
+
 End Class

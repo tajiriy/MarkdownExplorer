@@ -2,6 +2,7 @@
 Imports MarkdownExplorer.Core.FileSystem
 Imports MarkdownExplorer.Core.Index
 Imports MarkdownExplorer.Core.Logging
+Imports MarkdownExplorer.Core.Notices
 Imports MarkdownExplorer.Core.QuickAccess
 
 ' エクスプローラウィンドウのアドレスバー（03 §1.1。02 §5.1）: パンくず（M1-17）と階層の後ろの区切りのメニュー（M1-18）・入りきらない階層の「«」、
@@ -60,7 +61,7 @@ Partial Public Class ExplorerForm
             ' 隠した階層は、近いものを上にしてメニューに並べ、ボタンと区切りは捨てる
             For index As Integer = hidden - 1 To 0 Step -1
                 Dim segment As BreadcrumbSegment = _breadcrumbSegments(index)
-                Dim menuItem As New ToolStripMenuItem(segment.Name) With {.Tag = segment.Path, .ToolTipText = segment.Path}
+                Dim menuItem As New ToolStripMenuItem(ToolStripText.Escape(segment.Name)) With {.Tag = segment.Path, .ToolTipText = segment.Path}
                 AddHandler menuItem.Click, AddressOf BreadcrumbItem_Click
                 overflow.DropDownItems.Add(menuItem)
                 For Each item As ToolStripItem In groups(index)
@@ -143,7 +144,7 @@ Partial Public Class ExplorerForm
         Dim items As New List(Of ToolStripItem)()
         For Each folder As FileEntry In folders.Take(MaxBreadcrumbMenuItems)
             Dim folderPath As String = IO.Path.Combine(path, folder.Name)
-            Dim menuItem As New ToolStripMenuItem(folder.Name) With {.Tag = folderPath, .ToolTipText = folderPath}
+            Dim menuItem As New ToolStripMenuItem(ToolStripText.Escape(folder.Name)) With {.Tag = folderPath, .ToolTipText = folderPath}
             ' 表示中のフォルダへ続く階層に印を付ける（標準エクスプローラは太字。フォントを作らずに済む印にした）
             menuItem.Checked = String.Equals(folder.Name, nextName, StringComparison.OrdinalIgnoreCase)
             AddHandler menuItem.Click, AddressOf BreadcrumbItem_Click
@@ -175,7 +176,8 @@ Partial Public Class ExplorerForm
     End Sub
 
     Private Function CreateBreadcrumbButton(segment As BreadcrumbSegment) As ToolStripButton
-        Dim button As New ToolStripButton(segment.Name) With {
+        ' 名前の & は、ToolStrip がアクセスキーの印として消すので、2 つにして出す（「R&D」が「RD」と出ていた。B-EX-13 と同じ。M4-374）
+        Dim button As New ToolStripButton(ToolStripText.Escape(segment.Name)) With {
             .DisplayStyle = ToolStripItemDisplayStyle.Text,
             .AccessibleName = segment.Name,
             .Tag = segment.Path,
@@ -350,7 +352,7 @@ Partial Public Class ExplorerForm
         Dim folder As String = AddressBaseFolder()
         Dim path As String = AddressInput.Resolve(text, If(String.IsNullOrEmpty(folder), Nothing, folder))
         If path Is Nothing Then
-            MessageLabel.Text = "パスとして読めません: " & text
+            MessageLabel.PlainText = "パスとして読めません: " & text
             Return
         End If
         EndAddressEdit(ActivePane)
@@ -366,15 +368,33 @@ Partial Public Class ExplorerForm
         Dim pane As ExplorerPane = ActivePane
         Dim version As Integer = pane.NavigationVersion
         Dim kind As AddressTarget
+        Dim checking As StatusNoticeTag = MessageLabel.ShowOwned("場所を確かめています: " & path, StatusNoticeOwner.LocationCheck)
         Try
-            kind = Await Task.Run(Function() PathKind(path))
+            ' 場所の確かめ（時間の上限つき。サイドバー・候補表示と共有する）。応答しない場所で待ち続けない（B-EX-05。M4-325）
+            Dim probe As LocationProbeResult = Await AppServices.Locations.CheckAsync(path, LocationProbe.OpenTimeout)
+            If IsDisposed Then Return
+            If probe.TimedOut Then
+                If version = pane.NavigationVersion Then
+                    MessageLabel.PlainText = "時間内に確かめられませんでした（この場所が応答しません）: " & path
+                Else
+                    MessageLabel.ClearIfSame(checking)
+                End If
+                Return
+            End If
+            kind = If(probe.Status <> LocationStatus.Available OrElse probe.Entry Is Nothing, AddressTarget.Missing, If(probe.Entry.IsDirectory, AddressTarget.Folder, AddressTarget.File))
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Error, "アドレスを確かめる途中で想定外のエラー: " & path, ex)
-            If Not IsDisposed Then MessageLabel.Text = "開けません: " & path & "（" & ex.Message & "）"
+            If Not IsDisposed Then MessageLabel.PlainText = "開けません: " & path & "（" & ex.Message & "）"
             Return
         End Try
         ' 確かめている間に、利用者が別のフォルダへ移った・ペインを替えたら何もしない
-        If IsDisposed OrElse version <> pane.NavigationVersion Then Return
+        If IsDisposed Then Return
+        If version <> pane.NavigationVersion Then
+            ' 別の移動が始まっていた。自分の「確かめています」がまだ出ていれば消す
+            MessageLabel.ClearIfSame(checking)
+            Return
+        End If
+        MessageLabel.PlainText = ""
         ' 移すのは、確かめ始めたペイン（版を確かめたので、ふだんはアクティブなペインのまま。M4-172 のレビュー）
         OpenCheckedAddress(pane, path, kind)
     End Sub
@@ -405,13 +425,6 @@ Partial Public Class ExplorerForm
         Folder
         File
     End Enum
-
-    Private Shared Function PathKind(path As String) As AddressTarget
-        Dim extended As String = LongPath.ToExtended(path)
-        If IO.Directory.Exists(extended) Then Return AddressTarget.Folder
-        If IO.File.Exists(extended) Then Return AddressTarget.File
-        Return AddressTarget.Missing
-    End Function
 
     ''' <summary>アドレスバーの幅が変わったら、入りきる階層を並べ直す。</summary>
     Private Sub BreadcrumbToolStrip_Resize(sender As Object, e As EventArgs) Handles BreadcrumbToolStrip.Resize

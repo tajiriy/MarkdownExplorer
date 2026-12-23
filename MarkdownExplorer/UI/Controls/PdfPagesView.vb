@@ -393,6 +393,12 @@ Public Class PdfPagesView
                     Try
                         bitmap = Await renderer.RenderAsync(index, width)
                     Catch ex As Exception When TypeOf ex IsNot OutOfMemoryException
+                        ' 描いている間に、新しい PDF が届いて前のものを捨てた（捨てた描き手は、描きかけを失敗で返す）なら、失敗ではない。新しい文書を最初から
+                        ' 描き直す（ここで回を終えると、新しい文書の絵がないまま白くなる。M4-329）
+                        If renderer IsNot _renderer OrElse layout IsNot _layout Then
+                            _renderAgain = Not IsDisposed
+                            Exit For
+                        End If
                         ' WinRT が描けなかった（壊れた PDF など。プレビューが出ないだけで、PDF の保存はできる）。同じ文書では 1 回だけ記録する
                         If Not _failureLogged Then
                             _failureLogged = True
@@ -425,6 +431,9 @@ Public Class PdfPagesView
                     End If
                 End If
             Loop While _renderAgain AndAlso Not IsDisposed
+        Catch ex As Exception When TypeOf ex IsNot OutOfMemoryException
+            ' Async Sub の例外は UI スレッドの未処理になって落ちるので、ここで止める（プレビューが出ないだけで、PDF の保存はできる。M4-329）
+            AppServices.Log.Write(LogLevel.Warning, "PDF 出力: プレビューの描画で例外", ex)
         Finally
             _rendering = False
             DisposeRetired()

@@ -3,6 +3,7 @@ Imports MarkdownExplorer.Core.Archives
 Imports MarkdownExplorer.Core.Documents
 Imports MarkdownExplorer.Core.FileSystem
 Imports MarkdownExplorer.Core.Logging
+Imports MarkdownExplorer.Platform
 Imports Microsoft.Web.WebView2.Core
 
 ''' <summary>
@@ -15,6 +16,9 @@ Imports Microsoft.Web.WebView2.Core
 ''' - <c>https://view.mdexplorer.example/&lt;トークン&gt;/…</c>: 表示中のファイル自体（PDF・画像。M2-07a）。今の表示対象（<see cref="View"/>）の URL
 '''   だけに応える（表示対象を変えると、古い URL には応えない）。MIME 型は拡張子で決める。画像は <c>Image</c> の要求だけ、PDF は内蔵のビューアが
 '''   読む要求すべて（遷移を含む。遷移を許すのは PDF のときだけ。<see cref="IsViewDocument"/>）。
+'''
+''' 本文が自動で読む画像（<c>file.mdexplorer.example</c>）は、文書のフォルダからリンクを通ってほかのネットワークの共有へ出るものを読まない（関所の中で、画像を開く前に
+''' 確かめる。クラウドのみと分かったものには問い合わせない。<see cref="ShareLeaveCheck"/>。04 §7.1。M4-288）。表示中のファイル自体は、利用者が選んだものなので確かめない。
 '''
 ''' どの経路でも必ず応答を設定する（設定しないと要求がネットワークへ流れ、<c>*.mdexplorer.example</c> の名前解決が外へ出る。技術検証 T1）。
 ''' フィルタは <c>All</c> で登録する（<c>Image</c> に絞ると、対象外の要求がネットワークへ流れる）。ファイルは UI スレッドの外で、場所ごとの関所
@@ -41,10 +45,14 @@ Friend NotInheritable Class LocalFileServer
     Private ReadOnly _gate As ReadGate
     Private ReadOnly _entries As IFileEntryReader
     Private ReadOnly _allowCloudDownload As Boolean
+    Private ReadOnly _externalImages As Func(Of Boolean)
+    Private ReadOnly _shareCheck As New ShareLeaveCheck(New ReparseLinkProbe(), AddressOf ReparseLinkProbe.IsNetworkLocation)
 
     ''' <summary>要求に応えるために読むもの（判定を通ったもの）。</summary>
     Private NotInheritable Class ServePlan
-        Public Sub New(path As String, mimeType As String, maxBytes As Long, allowCloudDownload As Boolean, cloudPlaceholder As Boolean)
+        Public Sub New(path As String, mimeType As String, maxBytes As Long, allowCloudDownload As Boolean, cloudPlaceholder As Boolean,
+                       Optional linkBaseFolder As String = Nothing)
+            Me.LinkBaseFolder = linkBaseFolder
             Me.Path = path
             Me.MimeType = mimeType
             Me.MaxBytes = maxBytes
@@ -57,14 +65,18 @@ Friend NotInheritable Class LocalFileServer
         Public ReadOnly Property AllowCloudDownload As Boolean
         ''' <summary>クラウドのみで読まないとき、代わりの画像を返す（参照された画像）。False なら拒否する。</summary>
         Public ReadOnly Property CloudPlaceholder As Boolean
+        ''' <summary>リンクを通るかを確かめるときの、文書のフォルダ（本文が自動で読む画像。Nothing なら確かめない。04 §7.1。M4-288）。</summary>
+        Public ReadOnly Property LinkBaseFolder As String
     End Class
 
     ''' <param name="core">配信する WebView2（UI スレッドで使う）。</param>
     ''' <param name="name">記録に書く名前（「プレビュー」など）。</param>
     ''' <param name="gate">場所ごとの読み込みの関所（アプリで共有する）。</param>
     ''' <param name="entries">読む前に属性・大きさを読む。</param>
+    ''' <param name="externalImages">いま使っているページのテンプレートが外部画像用か（ホストが決めている値。<c>MarkdownPage.TemplateUri</c> から。M4-289）。</param>
     ''' <param name="allowCloudDownload">クラウドのみのファイルも読む（ビューワ。利用者が文書を開いたため。04 §9）。</param>
-    Friend Sub New(core As CoreWebView2, name As String, gate As ReadGate, entries As IFileEntryReader, allowCloudDownload As Boolean)
+    Friend Sub New(core As CoreWebView2, name As String, gate As ReadGate, entries As IFileEntryReader, allowCloudDownload As Boolean,
+                   externalImages As Func(Of Boolean))
         If core Is Nothing Then Throw New ArgumentNullException(NameOf(core))
         If gate Is Nothing Then Throw New ArgumentNullException(NameOf(gate))
         If entries Is Nothing Then Throw New ArgumentNullException(NameOf(entries))
@@ -73,8 +85,9 @@ Friend NotInheritable Class LocalFileServer
         _gate = gate
         _entries = entries
         _allowCloudDownload = allowCloudDownload
-        core.AddWebResourceRequestedFilter(VirtualHosts.FileOrigin & "*", CoreWebView2WebResourceContext.All)
-        core.AddWebResourceRequestedFilter(VirtualHosts.ViewOrigin & "*", CoreWebView2WebResourceContext.All)
+        _externalImages = If(externalImages, Function() False)
+        ' すべての要求を受ける（ファイル・表示中のファイルの仮想ホストには応え、それ以外は外へ出るものを既定で拒む。M4-289。S-12）
+        core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All)
         AddHandler core.WebResourceRequested, AddressOf OnWebResourceRequested
     End Sub
 
@@ -92,12 +105,26 @@ Friend NotInheritable Class LocalFileServer
     ''' 表示中の文書のパス（UNC の画像は、この文書と同じ共有の中だけ返す。04 §7.1）。表示対象を変えたときに、呼び出し側が設定する（M2-19・M2-29）。
     ''' </summary>
     Friend Property DocumentPath As String
+        Get
+            Return _documentPath
+        End Get
+        Set(value As String)
+            ' 「リンクなし」の覚えは、文書ごと（文書が替わる・読み直すたびに捨てる）
+            _shareCheck.Reset()
+            _documentPath = value
+        End Set
+    End Property
+
+    Private _documentPath As String
 
     Private Async Sub OnWebResourceRequested(sender As Object, e As CoreWebView2WebResourceRequestedEventArgs)
         Dim requestUri As String = e.Request.Uri
         Dim isFile As Boolean = requestUri.StartsWith(VirtualHosts.FileOrigin, StringComparison.OrdinalIgnoreCase)
-        ' ほかのフィルタの要求（このクラスが受けるものではない）
-        If Not isFile AndAlso Not requestUri.StartsWith(VirtualHosts.ViewOrigin, StringComparison.OrdinalIgnoreCase) Then Return
+        ' ファイル・表示中のファイルの仮想ホスト以外の要求は、外へ出るものだけを拒む（通すものには応答を入れず、WebView2 の既定の処理に任せる）
+        If Not isFile AndAlso Not requestUri.StartsWith(VirtualHosts.ViewOrigin, StringComparison.OrdinalIgnoreCase) Then
+            DenyOutbound(e, requestUri)
+            Return
+        End If
         Dim deferral As CoreWebView2Deferral = Nothing
         Dim path As String = Nothing
         Try
@@ -154,6 +181,9 @@ Friend NotInheritable Class LocalFileServer
                             Else
                                 Respond(e, 503, "Service Unavailable", "zip の中の画像を今は取り出さない", path)
                             End If
+                        Case ServedFileKind.ToAnotherShare
+                            ' ほかの共有へ出るものは自動では読まない（ページは「読めなかった画像」として扱う）
+                            Respond(e, 403, "Forbidden", "リンクを通ってほかの共有へ出るので読まない", path)
                         Case ServedFileKind.TooLarge
                             Respond(e, 413, "Payload Too Large", "大きすぎる（上限 " & (plan.MaxBytes \ (1024 * 1024)).ToString() & "MB）", path)
                         Case Else
@@ -181,6 +211,30 @@ Friend NotInheritable Class LocalFileServer
         End Try
     End Sub
 
+    ''' <summary>拒んだ URL の記録の上限（同じ URL のくり返しで記録があふれないように、覚えるのはこの数まで）。</summary>
+    Private Const MaxLoggedDenials As Integer = 100
+
+    Private ReadOnly _loggedDenials As New HashSet(Of String)(StringComparer.Ordinal)
+
+    ''' <summary>
+    ''' 仮想ホスト以外の要求を判定し、外へ出るもの（<see cref="OutboundRequestPolicy"/> が拒むもの）には 403 を返す。通すものには何もしない
+    ''' （応答を入れなければ、WebView2 が今までどおり処理する）。外部の画像を読み込むかは、ホストが決めている値（ページのテンプレート。
+    ''' <c>MarkdownPage.TemplateUri</c>。ページの CSP と同じ向き）で決める。
+    ''' </summary>
+    Private Sub DenyOutbound(e As CoreWebView2WebResourceRequestedEventArgs, requestUri As String)
+        Try
+            Dim allowExternal As Boolean = _externalImages()
+            Dim isImage As Boolean = e.ResourceContext = CoreWebView2WebResourceContext.Image
+            If OutboundRequestPolicy.Decide(requestUri, isImage, allowExternal) = OutboundRequestPolicy.Decision.Allow Then Return
+            Dim first As Boolean = _loggedDenials.Count < MaxLoggedDenials AndAlso _loggedDenials.Add(requestUri)
+            Dim shown As String = If(requestUri.Length > 200, requestUri.Substring(0, 200) & "…", requestUri)
+            Respond(e, 403, "Forbidden", If(first, "外への要求を既定で拒否した（" & e.ResourceContext.ToString() & "）", Nothing), shown)
+        Catch ex As Exception When TypeOf ex Is InvalidOperationException OrElse TypeOf ex Is Runtime.InteropServices.COMException OrElse TypeOf ex Is ObjectDisposedException
+            ' WebView2 を閉じた後など。外へ出さないよう、応答が作れなければ要求は WebView2 に任せるしかないので、記録だけにする
+            AppServices.Log.Write(LogLevel.Warning, _name & ": 外への要求の判定ができなかった: " & requestUri, ex)
+        End Try
+    End Sub
+
     ''' <summary>
     ''' plan のファイルを読む（関所の中で呼ぶ）。パスに名前が <c>.zip</c> の要素があり、zip の中（zip 自身は除く）なら、置き場に取り出してから読む（04 §15。
     ''' M4-108。zip の中では allowCloudDownload にかかわらず、クラウドのみの zip は取り出さない）。
@@ -193,7 +247,13 @@ Friend NotInheritable Class LocalFileServer
                 Return ServedFileReader.ReadArchived(location, fetcher, AppServices.ZipLocks, _entries, plan.MaxBytes)
             End If
         End If
-        Return ServedFileReader.Read(plan.Path, _entries, plan.MaxBytes, allowCloudDownload)
+        ' 本文が自動で読む画像は、リンクを通ってほかのネットワークの共有へ出るものを読まない（利用者が押して開くものではないため。04 §7.1。M4-288）
+        Dim linkCheck As Func(Of String, Boolean) = Nothing
+        If plan.LinkBaseFolder IsNot Nothing Then
+            Dim folder As String = plan.LinkBaseFolder
+            linkCheck = Function(target) _shareCheck.LeavesToAnotherShare(folder, target)
+        End If
+        Return ServedFileReader.Read(plan.Path, _entries, plan.MaxBytes, allowCloudDownload, linkCheck)
     End Function
 
     ''' <summary>Markdown が参照する画像（04 §7.1 の規則。UNC は表示中の文書と同じ共有の中だけ）。</summary>
@@ -214,7 +274,16 @@ Friend NotInheritable Class LocalFileServer
             Respond(e, 403, "Forbidden", check.Reason, path)
             Return Nothing
         End If
-        Return New ServePlan(path, check.MimeType, MaxImageBytes, _allowCloudDownload, cloudPlaceholder:=True)
+        Dim documentFolder As String = Nothing
+        If Not String.IsNullOrEmpty(DocumentPath) Then
+            Try
+                documentFolder = IO.Path.GetDirectoryName(DocumentPath)
+            Catch ex As ArgumentException
+                ' 文書のパスが正しい形でない（リンクの確認はしない。読み取りは今までどおり）
+                documentFolder = Nothing
+            End Try
+        End If
+        Return New ServePlan(path, check.MimeType, MaxImageBytes, _allowCloudDownload, cloudPlaceholder:=True, linkBaseFolder:=documentFolder)
     End Function
 
     ''' <summary>

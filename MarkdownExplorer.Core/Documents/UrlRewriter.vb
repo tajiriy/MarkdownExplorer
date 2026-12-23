@@ -123,7 +123,8 @@ Namespace Documents
                     combined = Path.Combine(folder, local)
                 End If
             End If
-            Return Path.GetFullPath(combined)
+            ' 文字の上だけで解く（Path.GetFullPath は、~ を含む UNC へ問い合わせて接続を出す。S-01）。根より上へ出る .. は根で止める（ブラウザの URL と同じ）
+            Return FileSystem.FolderPath.Canonicalize(combined, clampAtRoot:=True)
         End Function
 
     End Class

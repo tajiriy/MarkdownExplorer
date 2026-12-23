@@ -23,6 +23,11 @@ Partial Public Class ExplorerForm
     ''' <summary>よく使う・最近使ったを読み直した回数（読み直している間に、また変わったら、古い結果を出さない）。</summary>
     Private _frequentVersion As Integer
     Private _recentVersion As Integer
+    Private _frequentCheckId As Integer
+    ''' <summary>利用者が畳んだ「クイックアクセス」「ドライブ／ネットワーク」の節（読み直しで開き直さない）。</summary>
+    Private _pinsCollapsed As Boolean
+    Private _drivesCollapsed As Boolean
+    Private _recentCheckId As Integer
 
     ''' <summary>名前の編集の間に、よく使う・最近使ったの読み直しを頼まれた。</summary>
     Private _frequentReloadPending As Boolean
@@ -173,7 +178,10 @@ Partial Public Class ExplorerForm
         Dim rebuilt As Boolean = ShowUsageSection(_frequentNode, _shownFrequent, items, NavigationSource.Frequent, FrequentEmptyText(kind), _frequentCollapsed)
         If Not rebuilt AndAlso DateTime.UtcNow - _frequentCheckedAt < UsageRecheckInterval Then Return
         _frequentCheckedAt = DateTime.UtcNow
-        CheckSidebarLocations(items.Select(Function(item) item.Item1).ToList(), Function() version = _frequentVersion)
+        ' 確かめの有効は、確かめを始めた回で決める（並びの変わらない読み直しで版が進んでも、始めた確かめの結果を捨てない。B-EX-11 (a)。M4-326）
+        _frequentCheckId += 1
+        Dim checkId As Integer = _frequentCheckId
+        CheckSidebarLocations(items.Select(Function(item) item.Item1).ToList(), Function() checkId = _frequentCheckId)
     End Sub
 
     ''' <summary>
@@ -206,7 +214,9 @@ Partial Public Class ExplorerForm
         Dim rebuilt As Boolean = ShowUsageSection(_recentNode, _shownRecent, items, NavigationSource.Recent, RecentEmptyText(kind), _recentCollapsed)
         If Not rebuilt AndAlso DateTime.UtcNow - _recentCheckedAt < UsageRecheckInterval Then Return
         _recentCheckedAt = DateTime.UtcNow
-        CheckSidebarLocations(items.Select(Function(item) item.Item1).ToList(), Function() version = _recentVersion)
+        _recentCheckId += 1
+        Dim checkId As Integer = _recentCheckId
+        CheckSidebarLocations(items.Select(Function(item) item.Item1).ToList(), Function() checkId = _recentCheckId)
     End Sub
 
     ''' <summary>
@@ -439,15 +449,15 @@ Partial Public Class ExplorerForm
             Dim hidden As Boolean = Await Task.Run(Function() usage.SetHidden(entry.Path, True))
             If IsDisposed Then Return
             If hidden Then
-                MessageLabel.Text = "よく使うから外しました: " & entry.DisplayPath
+                MessageLabel.PlainText = "よく使うから外しました: " & entry.DisplayPath
             Else
                 ' ほかのウィンドウで履歴を消していた。今の並びに戻す
-                MessageLabel.Text = "よく使うに見つからないので、外しませんでした: " & entry.DisplayPath
+                MessageLabel.PlainText = "よく使うに見つからないので、外しませんでした: " & entry.DisplayPath
                 LoadFrequent()
             End If
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Warning, "よく使うから外せなかった: " & entry.Path, ex)
-            If Not IsDisposed Then MessageLabel.Text = "よく使うから外せませんでした（" & ex.Message & "）"
+            If Not IsDisposed Then MessageLabel.PlainText = "よく使うから外せませんでした（" & ex.Message & "）"
         End Try
     End Sub
 
@@ -462,15 +472,15 @@ Partial Public Class ExplorerForm
             Dim removed As Boolean = Await Task.Run(Function() recent.Remove(entry.Path))
             If IsDisposed Then Return
             If removed Then
-                MessageLabel.Text = "最近使ったから削除しました: " & entry.DisplayPath
+                MessageLabel.PlainText = "最近使ったから削除しました: " & entry.DisplayPath
             Else
                 ' ほかのウィンドウで消していた。今の並びに戻す
-                MessageLabel.Text = "最近使ったに見つからないので、削除しませんでした: " & entry.DisplayPath
+                MessageLabel.PlainText = "最近使ったに見つからないので、削除しませんでした: " & entry.DisplayPath
                 LoadRecent()
             End If
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Warning, "最近使ったから削除できなかった: " & entry.Path, ex)
-            If Not IsDisposed Then MessageLabel.Text = "最近使ったから削除できませんでした（" & ex.Message & "）"
+            If Not IsDisposed Then MessageLabel.PlainText = "最近使ったから削除できませんでした（" & ex.Message & "）"
         End Try
     End Sub
 
@@ -488,10 +498,10 @@ Partial Public Class ExplorerForm
             Await Task.Run(Sub() recent.Clear())
             ' 起動中の並び（04 §11・07 §1 #256）も捨てる（設定の画面の消去と同じ。M4-24）
             AppServices.QuickAccessOrders.Reset()
-            If Not IsDisposed Then MessageLabel.Text = "最近使った履歴を消去しました"
+            If Not IsDisposed Then MessageLabel.PlainText = "最近使った履歴を消去しました"
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Warning, "最近使った履歴を消去できなかった", ex)
-            If Not IsDisposed Then MessageLabel.Text = "最近使った履歴を消去できませんでした（" & ex.Message & "）"
+            If Not IsDisposed Then MessageLabel.PlainText = "最近使った履歴を消去できませんでした（" & ex.Message & "）"
         End Try
     End Sub
 
@@ -503,6 +513,9 @@ Partial Public Class ExplorerForm
         If _buildingUsageSections Then Return
         If e.Node Is _frequentNode Then _frequentCollapsed = Not e.Node.IsExpanded
         If e.Node Is _recentNode Then _recentCollapsed = Not e.Node.IsExpanded
+        ' クイックアクセス・ドライブ／ネットワークの節も、利用者が畳んだら読み直しで開き直さない（B-EX-11 (e)）
+        If e.Node Is _pinsNode Then _pinsCollapsed = Not e.Node.IsExpanded
+        If e.Node Is _drivesNode Then _drivesCollapsed = Not e.Node.IsExpanded
     End Sub
 
 End Class

@@ -220,7 +220,14 @@ Partial Class IndexSettingsPage
     ''' <summary>ルールを足せるか確かめ、足せなければわけを出して入力欄へ戻る。</summary>
     Private Function CheckRule(rule As ExclusionRule, others As IEnumerable(Of ExclusionRule)) As Boolean
         Dim problem As String = RuleValidator.Validate(rule, others, AddressOf Environment.ExpandEnvironmentVariables)
-        If problem Is Nothing Then Return True
+        If problem Is Nothing Then
+            ' 索引が空になるルールは、足す前に一言確かめる（既定は「いいえ」。B-ST-09）
+            Dim caution As String = RuleValidator.Caution(rule, _edited.Roots.Select(Function(root) root.Path), AddressOf Environment.ExpandEnvironmentVariables)
+            If caution Is Nothing OrElse MessageBox.Show(FindForm(), caution & vbCrLf & vbCrLf & "このまま足しますか？", "除外ルール", MessageBoxButtons.YesNo,
+                                                         MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) = DialogResult.Yes Then Return True
+            If Not IsDisposed AndAlso RuleTargetTextBox.CanFocus Then RuleTargetTextBox.Focus()
+            Return False
+        End If
         MessageBox.Show(FindForm(), problem, "除外ルール", MessageBoxButtons.OK, MessageBoxIcon.Warning)
         If Not IsDisposed AndAlso RuleTargetTextBox.CanFocus Then RuleTargetTextBox.Focus()
         Return False

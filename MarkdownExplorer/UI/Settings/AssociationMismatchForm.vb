@@ -33,6 +33,8 @@ Public Class AssociationMismatchForm
     End Sub
 
     Private Sub AssociationMismatchForm_Load(sender As Object, e As EventArgs) Handles MyBase.Load
+        ' 窓が最初から拡大率の違うモニターにあれば、DPI の変化の知らせを自分で送って、WinForms に拡大させる（位置の中心は保つ。M4-371）
+        DpiHandles.SyncToMonitor(Me)
         ' 確かめるわけの文（別の exe か、前の版のアイコンか）
         MessageLabel.Visible = Reason <> AssociationUpdate.OldIcon
         IconMessageLabel.Visible = Reason = AssociationUpdate.OldIcon

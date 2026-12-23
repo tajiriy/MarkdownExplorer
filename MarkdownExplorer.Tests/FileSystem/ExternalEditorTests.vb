@@ -153,4 +153,26 @@ Public Class ExternalEditorTests
         Assert.ThrowsExactly(Of ArgumentException)(Function() ExternalEditor.PrepareVsCodeFolder("C:\Code\Code.exe", ""))
     End Sub
 
+    ''' <summary>起こすときの作業フォルダは、絶対パスの実行ファイルのあるフォルダ（文書のフォルダにしない）。絶対パスでなければ Nothing（S-07）。</summary>
+    <TestMethod>
+    Public Sub UsesExecutableDirectoryAsWorkingDirectory()
+        Assert.AreEqual("C:\Tools\Editor", ExternalEditor.Prepare(" ""C:\Tools\Editor\ed.exe"" ", ExternalEditor.PlainArguments, "D:\docs\a.md", 1).WorkingDirectory)
+        Assert.IsNull(ExternalEditor.ExecutableDirectory("notepad.exe"), "名前だけ")
+        Assert.IsNull(ExternalEditor.ExecutableDirectory("tools\ed.exe"), "相対パス")
+        Assert.IsNull(ExternalEditor.ExecutableDirectory("\\?\C:\Tools\ed.exe"), "\\?\ の形")
+        Assert.IsNull(ExternalEditor.ExecutableDirectory(Nothing))
+        Assert.IsNull(ExternalEditor.ExecutableDirectory("C:\" & New String("a"c, 300) & "\ed.exe"), "長すぎる")
+        Assert.AreEqual("\\server\share\bin", ExternalEditor.ExecutableDirectory("\\server\share\bin\ed.exe"))
+    End Sub
+
+    ''' <summary>シェルが解釈する文字（' ; ` $ ( ) と、cmd.exe の文字）の判定。</summary>
+    <TestMethod>
+    Public Sub DetectsShellMetaCharacters()
+        For Each text As String In {"a'b", "a;b", "a`b", "a$b", "a(b", "a)b", "a%b", "a&b", "a""b"}
+            Assert.IsTrue(ExternalEditor.HasShellMetaCharacters(text), text)
+        Next
+        Assert.IsFalse(ExternalEditor.HasShellMetaCharacters("C:\work\日本語 フォルダ-1_2.x"))
+        Assert.IsFalse(ExternalEditor.HasShellMetaCharacters(Nothing))
+    End Sub
+
 End Class

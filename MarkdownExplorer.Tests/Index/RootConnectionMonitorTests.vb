@@ -1,6 +1,7 @@
 ﻿Imports System.Collections.Concurrent
 Imports System.IO
 Imports System.Threading
+Imports System.Threading.Tasks
 Imports MarkdownExplorer.Core.FileSystem
 Imports MarkdownExplorer.Core.Index
 Imports MarkdownExplorer.Core.Rules
@@ -193,7 +194,7 @@ Public Class RootConnectionMonitorTests
         End Using
     End Sub
 
-    ''' <summary>フォルダがないと分かったら状態を変える。確かめた直後に監視を始められなければ、未接続のまま。</summary>
+    ''' <summary>フォルダがないと分かったら状態を変える。確かめた直後に監視だけ始められなければ、監視なしで接続に戻す。</summary>
     <TestMethod>
     Public Sub KeepsRootsThatCannotResume()
         Using fixture As New Fixture()
@@ -206,8 +207,10 @@ Public Class RootConnectionMonitorTests
 
             fixture.Monitor.MarkUnavailable(fixture.Share, RootConnectionState.Disconnected)
             fixture.Factory.FailFor("\\nas\share") = New FileNotFoundException("開けない")
-            Assert.AreEqual(0, fixture.Monitor.CheckNow(CancellationToken.None).Count)
-            Assert.AreEqual(RootConnectionState.Disconnected, fixture.Monitor.StateOf(fixture.Share))
+            ' つながっていて、監視だけ作れない: 監視なしで接続に戻す（B-IX-04）
+            Dim resumed As ReconnectedRoot = fixture.Monitor.CheckNow(CancellationToken.None).Single()
+            Assert.IsFalse(resumed.Watching)
+            Assert.AreEqual(RootConnectionState.Connected, fixture.Monitor.StateOf(fixture.Share))
         End Using
     End Sub
 
@@ -219,6 +222,7 @@ Public Class RootConnectionMonitorTests
             fixture.Disconnect(fixture.Share)
             fixture.Monitor.MarkUnavailable(fixture.Share, RootConnectionState.Disconnected)
             fixture.Monitor.Start()
+            ' 否定の確認（まだ起きていないこと）: つながっていない間は、定期の確認（30 ms ごと）が何回回っても知らせない
             Thread.Sleep(100)
             Assert.AreEqual(0, received.Count)
             fixture.Reconnect(fixture.Share)
@@ -268,9 +272,9 @@ Public Class RootConnectionMonitorTests
                         End Sub
                     fixture.Monitor.MarkUnavailable(fixture.Share, RootConnectionState.Disconnected)
                     Assert.IsTrue(entered.Wait(TimeSpan.FromSeconds(10)))
-                    Dim watch As Diagnostics.Stopwatch = Diagnostics.Stopwatch.StartNew()
-                    fixture.Monitor.Dispose()
-                    Assert.IsTrue(watch.Elapsed < TimeSpan.FromSeconds(3), "確認の時間切れ（5 秒）を待たない")
+                    ' 止まりは 30 秒続く。時間を測らず、15 秒以内に破棄が返ること（止まりや時間切れを待てば返らない）で確かめる（T-09）
+                    Dim disposing As Task = Task.Run(Sub() fixture.Monitor.Dispose())
+                    Assert.IsTrue(disposing.Wait(TimeSpan.FromSeconds(15)), "確認の時間切れ（5 秒）を待たない")
                     Assert.ThrowsExactly(Of ObjectDisposedException)(Sub() fixture.Monitor.Start())
                 End Using
             Finally

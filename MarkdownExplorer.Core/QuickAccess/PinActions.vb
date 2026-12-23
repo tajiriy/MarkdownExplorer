@@ -38,19 +38,11 @@
             Dim targets As List(Of PinTarget) = Resolve(pins, items, resolvePath)
             If targets.Count = 0 Then Return New PinActionResult(0, 0, 0)
             If targets.All(Function(target) target.Pin IsNot Nothing) Then
-                Dim unpinned As Integer = 0
-                For Each id As Long In targets.Select(Function(target) target.Pin.Id).Distinct()
-                    If pins.RemovePin(id) Then unpinned += 1
-                Next
-                Return New PinActionResult(0, unpinned, 0)
+                Return New PinActionResult(0, pins.RemovePins(targets.Select(Function(target) target.Pin.Id)), 0)
             End If
-            Dim pinned As Integer = 0
+            ' まとめて 1 つのトランザクション・1 回の変更の知らせで足す（B-QA-03）
             Dim group As Long? = ExistingGroup(pins, groupId)
-            For Each target As PinTarget In targets
-                If target.Pin IsNot Nothing Then Continue For
-                pins.AddPin(target.Path, target.IsFolder, group, target.DisplayPath)
-                pinned += 1
-            Next
+            Dim pinned As Integer = pins.AddPins(targets.Where(Function(target) target.Pin Is Nothing).Select(Function(target) Tuple.Create(target.Path, target.IsFolder, target.DisplayPath)), group)
             Return New PinActionResult(pinned, 0, 0)
         End Function
 
@@ -64,15 +56,19 @@
             Dim moved As Integer = 0
             Dim targets As List(Of PinTarget) = Resolve(pins, items, resolvePath)
             Dim group As Long? = If(targets.Count = 0, groupId, ExistingGroup(pins, groupId))
+            ' まだのものは、並びの順を保ったまま、続くものをまとめて 1 つのトランザクション・1 回の変更の知らせで足す（B-QA-03。グループ間の移動の前で区切る）
+            Dim batch As New List(Of Tuple(Of String, Boolean, String))()
             For Each target As PinTarget In targets
                 If target.Pin Is Nothing Then
-                    pins.AddPin(target.Path, target.IsFolder, group, target.DisplayPath)
-                    pinned += 1
+                    batch.Add(Tuple.Create(target.Path, target.IsFolder, target.DisplayPath))
                 ElseIf group.HasValue AndAlso target.Pin.GroupId <> group.Value Then
+                    pinned += pins.AddPins(batch, group)
+                    batch.Clear()
                     pins.MovePin(target.Pin.Id, group.Value, Integer.MaxValue)
                     moved += 1
                 End If
             Next
+            pinned += pins.AddPins(batch, group)
             Return New PinActionResult(pinned, 0, moved)
         End Function
 
@@ -82,11 +78,7 @@
         ''' </summary>
         Public Shared Function Unpin(pins As PinStore, items As IEnumerable(Of Tuple(Of String, Boolean)),
                                      Optional resolvePath As Func(Of String, String) = Nothing) As PinActionResult
-            Dim unpinned As Integer = 0
-            For Each id As Long In Resolve(pins, items, resolvePath).Where(Function(target) target.Pin IsNot Nothing).Select(Function(target) target.Pin.Id).Distinct()
-                If pins.RemovePin(id) Then unpinned += 1
-            Next
-            Return New PinActionResult(0, unpinned, 0)
+            Return New PinActionResult(0, pins.RemovePins(Resolve(pins, items, resolvePath).Where(Function(target) target.Pin IsNot Nothing).Select(Function(target) target.Pin.Id)), 0)
         End Function
 
         ''' <summary>

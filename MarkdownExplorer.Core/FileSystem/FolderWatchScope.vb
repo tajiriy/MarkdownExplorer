@@ -95,10 +95,7 @@ Namespace FileSystem
 
         ''' <summary>path が、このフォルダ自身か、その上のフォルダか。</summary>
         Private Function IsSelfOrAncestor(path As String) As Boolean
-            Dim normalized As String = FolderPath.Normalize(path)
-            If normalized Is Nothing Then Return False
-            Return String.Equals(normalized, Folder, StringComparison.OrdinalIgnoreCase) OrElse
-                   Folder.StartsWith(normalized.TrimEnd("\"c) & "\", StringComparison.OrdinalIgnoreCase)
+            Return FolderPath.IsSameOrUnder(Folder, path)
         End Function
 
     End Class

@@ -54,7 +54,7 @@ Partial Public Class ExplorerForm
     ''' 開閉の印で開閉し、アイコンを付ける（子が見出しより一段右に下がる。03 §4。M4-37）。
     ''' </summary>
     Private Sub InitializeSidebar()
-        SidebarImageList.ImageSize = SystemInformation.SmallIconSize
+        SidebarImageList.ImageSize = ShellIcons.SmallIconSize(DeviceDpi)
         ' ImageList は絵を写して持つので、渡した絵は捨てる
         Using blank As New Bitmap(SidebarImageList.ImageSize.Width, SidebarImageList.ImageSize.Height)
             SidebarImageList.Images.Add(blank)
@@ -70,6 +70,35 @@ Partial Public Class ExplorerForm
         ' ピン留めの節（M1-92）を一番上に、その下によく使う・最近使った（M1-96・M1-96a）を足す
         StartPins()
         TreeViewStyle.SetRowSpacing(SidebarTree, LogicalToDeviceUnits(RowSpacing))
+    End Sub
+
+    ''' <summary>
+    ''' サイドバーのイメージリストの大きさを、今の DPI の小さいアイコンの大きさに合わせる（DPI が変わったとき。拡大率の違うモニターへ窓を移した後。M4-370）。
+    ''' ImageList は大きさを変えると入っている絵を失うので、絵を取り出して、新しい大きさに合わせて同じ順番・同じキーで入れ直す（番号で絵を持つ項目の
+    ''' 番号を変えないため）。取り直さないので、拡大した絵は少しぼやける（アイコンは飾り。ドライブなどは問い合わせ直したときに新しい絵になる）。
+    ''' </summary>
+    Private Sub FitSidebarImageSize()
+        Dim wanted As Size = ShellIcons.SmallIconSize(DeviceDpi)
+        If SidebarImageList.ImageSize = wanted Then Return
+        Dim keys As New List(Of String)
+        Dim copies As New List(Of Bitmap)
+        Try
+            For i As Integer = 0 To SidebarImageList.Images.Count - 1
+                keys.Add(SidebarImageList.Images.Keys(i))
+                Using original As Image = SidebarImageList.Images(i)
+                    copies.Add(New Bitmap(original, wanted))
+                End Using
+            Next
+            SidebarImageList.Images.Clear()
+            SidebarImageList.ImageSize = wanted
+            For i As Integer = 0 To copies.Count - 1
+                If String.IsNullOrEmpty(keys(i)) Then SidebarImageList.Images.Add(copies(i)) Else SidebarImageList.Images.Add(keys(i), copies(i))
+            Next
+        Finally
+            For Each copy As Bitmap In copies
+                copy.Dispose()
+            Next
+        End Try
     End Sub
 
     Private Sub SidebarTree_FontChanged(sender As Object, e As EventArgs) Handles SidebarTree.FontChanged
@@ -203,7 +232,7 @@ Partial Public Class ExplorerForm
                 End If
                 LoadDriveInfo(root)
             Next
-            _drivesNode.Expand()
+            If Not _drivesCollapsed Then _drivesNode.Expand()
         Finally
             SidebarTree.EndUpdate()
         End Try

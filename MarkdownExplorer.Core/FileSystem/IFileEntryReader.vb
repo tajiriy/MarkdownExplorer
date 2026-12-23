@@ -10,10 +10,10 @@ Namespace FileSystem
     Public Interface IFileEntryReader
 
         ''' <summary>path（通常のパス。長いパスの形への変換は実装が行う）の情報を返す。名前は path の最後の部分。</summary>
-        ''' <exception cref="FileNotFoundException">項目がない。</exception>
+        ''' <exception cref="FileNotFoundException">項目がない。名前・パスの形が正しくない（Win32 の 123・161。その名前のものは存在し得ない）ときも、この型で投げる（呼び出し元は IOException の仲間として扱える）。</exception>
         ''' <exception cref="DirectoryNotFoundException">途中のフォルダ・ドライブがない。</exception>
         ''' <exception cref="UnauthorizedAccessException">アクセスが拒否された。</exception>
-        ''' <exception cref="IOException">そのほかの理由（ネットワークの切断など）。</exception>
+        ''' <exception cref="IOException">そのほかの理由（ネットワークの切断など）。切断などの原因の Win32 のエラーは、<see cref="System.ComponentModel.Win32Exception"/> を内側の例外に付ける（<see cref="LocationChecker.IsPlaceUnreachable"/> が、場所そのものに届かないかを見分ける）。</exception>
         Function GetEntry(path As String) As FileEntry
 
     End Interface

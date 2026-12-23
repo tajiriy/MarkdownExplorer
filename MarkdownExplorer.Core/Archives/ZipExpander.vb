@@ -359,8 +359,8 @@ Namespace Archives
         End Function
 
         ''' <summary>
-        ''' plan のとおりに、zipPath の zip から destination（作ったばかりのフォルダ。なければ作る）へ取り出す。afterExtract は、取り出したファイルごとに
-        ''' 呼ぶ（本体は「インターネットから来た」印を写す。投げたら失敗として扱う）。進み具合は、今の項目（中のパス）と書いたバイト数で知らせる。
+        ''' plan のとおりに、zipPath の zip から destination（作ったばかりのフォルダ。なければ作る）へ取り出す。afterExtract は、取り出したファイルごとに、
+        ''' 名前を替える前の書きかけのパスで呼ぶ（B-ZP-08。本体は「インターネットから来た」印を写す。投げたら失敗として扱う）。進み具合は、今の項目（中のパス）と書いたバイト数で知らせる。
         ''' 取り消し・失敗では destination をまるごと消してから、例外をそのまま投げる（消せなかったら記録する）。
         ''' </summary>
         Public Sub Expand(zipPath As String, plan As ZipExpansionPlan, destination As String, progress As IProgress(Of ZipProgress), token As CancellationToken,
@@ -390,8 +390,7 @@ Namespace Archives
                                                  If progress Is Nothing OrElse watch.ElapsedMilliseconds - last < ReportIntervalMilliseconds Then Return
                                                  last = watch.ElapsedMilliseconds
                                                  progress.Report(New ZipProgress(name, done, total))
-                                             End Sub)
-                        If afterExtract IsNot Nothing Then afterExtract(target)
+                                             End Sub, afterExtract)
                     Next
                 End Using
                 If progress IsNot Nothing Then progress.Report(New ZipProgress("", total, total))

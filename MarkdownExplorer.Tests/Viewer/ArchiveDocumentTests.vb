@@ -16,21 +16,17 @@ Imports Microsoft.VisualStudio.TestTools.UnitTesting
 Public Class ArchiveDocumentTests
 
     Private _folder As String
+    Private _testFolder As TestFolder
 
     <TestInitialize>
     Public Sub CreateFolder()
-        _folder = Path.Combine(Path.GetTempPath(), "mdexplorer-tests-" & Guid.NewGuid().ToString("N"))
-        Directory.CreateDirectory(_folder)
+        _testFolder = New TestFolder()
+        _folder = _testFolder.Path
     End Sub
 
     <TestCleanup>
     Public Sub DeleteFolder()
-        Dim extended As String = LongPath.ToExtended(_folder)
-        If Not Directory.Exists(extended) Then Return
-        For Each item As String In Directory.GetFiles(extended, "*", SearchOption.AllDirectories)
-            File.SetAttributes(item, FileAttributes.Normal)
-        Next
-        Directory.Delete(extended, True)
+        If _testFolder IsNot Nothing Then _testFolder.Dispose()
     End Sub
 
     ''' <summary>ZipArchive で zip を作る（項目の名前と中身の組）。</summary>

@@ -215,7 +215,8 @@ Partial Public Class ExplorerForm
             For k As Integer = 0 To shown.Count - 1
                 If shown(k).Collapsed Then groupNodes(k).Collapse() Else groupNodes(k).Expand()
             Next
-            _pinsNode.Expand()
+            ' 畳んだ節は、読み直しで開き直さない（B-EX-11 (e)）
+            If Not _pinsCollapsed Then _pinsNode.Expand()
             If selectedNode IsNot Nothing AndAlso selectedNode.TreeView IsNot Nothing Then
                 ' 残った項目（使い回した・動かしていない）。動かした項目は選択が外れているので、選び直す
                 If SidebarTree.SelectedNode IsNot selectedNode Then SidebarTree.SelectedNode = selectedNode
@@ -427,7 +428,8 @@ Partial Public Class ExplorerForm
             _sidebarIcons(key) = 0
             Return
         End If
-        If IsDisposed OrElse Disposing OrElse (_watchedPins Is Nothing AndAlso _watchedUsage Is Nothing AndAlso _watchedRecent Is Nothing) Then
+        ' app.db を開けなかった起動でも、ツリーのフォルダのアイコンは付ける（閉じたときだけ捨てる。B-EX-11 (d)）
+        If IsDisposed OrElse Disposing Then
             image.Dispose()
             Return
         End If
@@ -508,7 +510,7 @@ Partial Public Class ExplorerForm
     Private Async Sub TogglePinForSelection()
         Dim pins As PinStore = _watchedPins
         If pins Is Nothing Then
-            MessageLabel.Text = "ピン留めを使えません（app.db を開けませんでした）"
+            MessageLabel.PlainText = "ピン留めを使えません（app.db を開けませんでした）"
             Return
         End If
         ' 確かめている間に、また押されても重ねない（ダイアログが 2 つ出る・外した後に足し直す、を防ぐ）
@@ -528,10 +530,10 @@ Partial Public Class ExplorerForm
         If items.Count = 0 Then
             ' サイドバーのグループ・節の見出しは、ピン留めできない（03 §5。M1-98b）
             If SidebarCommandActive() Then
-                MessageLabel.Text = "ピン留めする項目を選んでください（見出しはピン留めできません）"
+                MessageLabel.PlainText = "ピン留めする項目を選んでください（見出しはピン留めできません）"
             ElseIf ActivePane.IsShowingDrives Then
                 ' ドライブの一覧で行を選んでいない（表示中の場所には効かせない。02 §5.7。M4-273）
-                MessageLabel.Text = DriveListSelectNotice
+                MessageLabel.PlainText = DriveListSelectNotice
             End If
             Return
         End If
@@ -547,7 +549,7 @@ Partial Public Class ExplorerForm
                 aliased = Await Task.Run(Function() PinActions.AliasedPinsToRemove(pins, items, AddressOf AppServices.ResolveNotation))
             Catch ex As Exception
                 AppServices.Log.Write(LogLevel.Warning, "ピン留め・解除の前に、ピンを読めなかった", ex)
-                If Not IsDisposed Then MessageLabel.Text = "ピン留め・解除できませんでした（" & ex.Message & "）"
+                If Not IsDisposed Then MessageLabel.PlainText = "ピン留め・解除できませんでした（" & ex.Message & "）"
                 Return
             End Try
             If IsDisposed Then Return
@@ -577,25 +579,17 @@ Partial Public Class ExplorerForm
     ''' <see cref="PaneFolder"/>）。
     ''' </summary>
     Private Function SelectedItemsForPin() As List(Of Tuple(Of String, Boolean))
-        Dim items As New List(Of Tuple(Of String, Boolean))()
-        ' ドライブの一覧では、選んでいる行のドライブ・共有（選んでいなければ空。一覧はフォルダではないので、表示中の場所に戻らない。02 §5.7。M4-270）
-        If ActivePane.IsShowingDrives Then Return SelectedDriveRoots(ActivePane).Select(Function(root) Tuple.Create(root, True)).ToList()
+        ' 決め方は Core の SelectionTargets（M4-353a）。ドライブの一覧では、選んでいる行のドライブ・共有（選んでいなければ空。一覧はフォルダではないので、
+        ' 表示中の場所に戻らない。02 §5.7。M4-270）
+        If ActivePane.IsShowingDrives Then Return SelectionTargets.PinItems(True, SelectedDriveRoots(ActivePane), Nothing, Nothing)
+        Dim rows As New List(Of SelectionRow)()
         For Each index As Integer In ActivePane.List.SelectedIndices
-            If ActivePane.IsShowingResults Then
-                If index < ActivePane.ResultRows.Count AndAlso ActivePane.ResultRows(index).Kind = Core.Search.SearchRowKind.Item Then
-                    items.Add(Tuple.Create(ActivePane.ResultRows(index).FullPath, ActivePane.ResultRows(index).IsFolder))
-                End If
-            ElseIf index < ActivePane.Contents.Entries.Count Then
-                Dim entry As FileEntry = ActivePane.Contents.Entries(index)
-                items.Add(Tuple.Create(IO.Path.Combine(ActivePane.Contents.Path, entry.Name), entry.IsDirectory))
-            End If
+            rows.Add(SelectionRowAt(ActivePane, index))
         Next
         Dim folder As String = PaneFolder(ActivePane)
-        ' タブを出し直している途中のドライブの一覧（行をまだ作っていない）も、表示中の場所に戻らない
-        If items.Count = 0 AndAlso Not ActivePane.IsShowingResults AndAlso Not String.IsNullOrEmpty(folder) AndAlso Not IsDriveListLocation(ActivePane) Then
-            items.Add(Tuple.Create(folder, True))
-        End If
-        Return items
+        ' タブを出し直している途中のドライブの一覧（行をまだ作っていない）も、表示中の場所に戻らない（結果の表示でも戻らない）
+        If ActivePane.IsShowingResults OrElse IsDriveListLocation(ActivePane) Then folder = Nothing
+        Return SelectionTargets.PinItems(False, Nothing, rows, folder)
     End Function
 
     ''' <summary>サイドバーで選んでいるグループ（グループの見出しか、その中のピン）。なければ Nothing（「未分類」に入れる）。</summary>
@@ -630,18 +624,18 @@ Partial Public Class ExplorerForm
         Catch ex As Exception
             ' データベースに書けなかった（使用中など）・グループが消えていた。記録して知らせる
             AppServices.Log.Write(LogLevel.Warning, "ピン留め・解除できなかった", ex)
-            If Not IsDisposed Then MessageLabel.Text = "ピン留め・解除できませんでした（" & ex.Message & "）"
+            If Not IsDisposed Then MessageLabel.PlainText = "ピン留め・解除できませんでした（" & ex.Message & "）"
             Return
         End Try
         If IsDisposed Then Return
         If result.Pinned > 0 Then
-            MessageLabel.Text = String.Format(Globalization.CultureInfo.CurrentCulture, "ピン留めしました（{0:N0} 件）", result.Pinned)
+            MessageLabel.PlainText = String.Format(Globalization.CultureInfo.CurrentCulture, "ピン留めしました（{0:N0} 件）", result.Pinned)
         ElseIf result.Unpinned > 0 Then
-            MessageLabel.Text = String.Format(Globalization.CultureInfo.CurrentCulture, "ピン留めを外しました（{0:N0} 件）", result.Unpinned)
+            MessageLabel.PlainText = String.Format(Globalization.CultureInfo.CurrentCulture, "ピン留めを外しました（{0:N0} 件）", result.Unpinned)
         ElseIf result.Moved > 0 Then
-            MessageLabel.Text = String.Format(Globalization.CultureInfo.CurrentCulture, "ピンをグループへ動かしました（{0:N0} 件）", result.Moved)
+            MessageLabel.PlainText = String.Format(Globalization.CultureInfo.CurrentCulture, "ピンをグループへ動かしました（{0:N0} 件）", result.Moved)
         Else
-            MessageLabel.Text = "すでにピン留めしています"
+            MessageLabel.PlainText = "すでにピン留めしています"
         End If
     End Sub
 
@@ -761,7 +755,7 @@ Partial Public Class ExplorerForm
         Catch ex As Exception
             ' ほかのウィンドウで消した・データベースに書けない。記録して知らせる（読み直しで今の並びに戻る）
             AppServices.Log.Write(LogLevel.Warning, "ピン・グループを動かせなかった", ex)
-            If Not IsDisposed Then MessageLabel.Text = "ピン・グループを動かせませんでした（" & ex.Message & "）"
+            If Not IsDisposed Then MessageLabel.PlainText = "ピン・グループを動かせませんでした（" & ex.Message & "）"
             LoadPins()
         End Try
     End Sub
@@ -840,6 +834,15 @@ Partial Public Class ExplorerForm
             Return
         End If
         SidebarTree.SelectedNode = node
+        _menuTarget = node
+        _menuTargetKey = PinNodeKey(node)
+        Dim menuEntry As SidebarEntry = TryCast(node.Tag, SidebarEntry)
+        _menuTargetPath = If(menuEntry Is Nothing, Nothing, menuEntry.Path)
+        Dim sectionRoot As TreeNode = node
+        While sectionRoot.Parent IsNot Nothing
+            sectionRoot = sectionRoot.Parent
+        End While
+        _menuTargetSection = sectionRoot
         Dim isGroup As Boolean = TryCast(node.Tag, SidebarGroup) IsNot Nothing
         ' フォルダの項目への貼り付け（ピン・よく使う・最近使ったのフォルダ。リンク切れ・未接続を除く。02 §4.1。M4-158）
         Dim pasteHere As Boolean = QuickAccessFolderEntry(node) IsNot Nothing
@@ -889,7 +892,8 @@ Partial Public Class ExplorerForm
             If group Is Nothing Then Continue For
             If groupNode.Text = PinStore.UncategorizedName Then showsUncategorized = True
             If current IsNot Nothing AndAlso group.GroupId = current.GroupId Then Continue For
-            Dim item As New ToolStripMenuItem(groupNode.Text) With {.Tag = group.GroupId}
+            ' グループ名の「&」は、アクセスキーの印にしない（B-EX-13）
+            Dim item As New ToolStripMenuItem(ToolStripText.Escape(groupNode.Text)) With {.Tag = group.GroupId}
             AddHandler item.Click, AddressOf MoveToGroupItem_Click
             MoveToGroupMenuItem.DropDownItems.Add(item)
         Next
@@ -932,21 +936,71 @@ Partial Public Class ExplorerForm
         Dim pinId As Long = entry.PinId
         Dim tag As Object = DirectCast(sender, ToolStripItem).Tag
         Dim groupId As Long? = If(tag Is Nothing, CType(Nothing, Long?), CLng(tag))
-        Dim name As String = DirectCast(sender, ToolStripItem).Text
+        Dim name As String = DirectCast(sender, ToolStripItem).Text.Replace("&&", "&")
         Try
             Dim moved As Boolean = Await Task.Run(Function() PinActions.MoveToGroup(pins, pinId, groupId))
             If IsDisposed Then Return
-            MessageLabel.Text = If(moved, "ピンを「" & name & "」へ動かしました", "ピンが見つからないので、動かしませんでした")
+            MessageLabel.PlainText = If(moved, "ピンを「" & name & "」へ動かしました", "ピンが見つからないので、動かしませんでした")
             If Not moved Then LoadPins()
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Warning, "ピンをグループへ動かせなかった", ex)
-            If Not IsDisposed Then MessageLabel.Text = "ピンを動かせませんでした（" & ex.Message & "）"
+            If Not IsDisposed Then MessageLabel.PlainText = "ピンを動かせませんでした（" & ex.Message & "）"
             LoadPins()
         End Try
     End Sub
 
     ''' <summary>右ボタンで押したサイドバーの項目（右クリックメニューの対象。開いたら消す）。</summary>
     Private _menuNode As TreeNode
+
+    ''' <summary>メニューを開いた項目（メニューの項目は、押した時点の選択ではなく、この項目に効かせる。B-EX-11 (b)。M4-326）。</summary>
+    Private _menuTarget As TreeNode
+
+    Private _menuTargetKey As String
+    Private _menuTargetPath As String
+    Private _menuTargetSection As TreeNode
+
+    ''' <summary>メニューが閉じた。開いた項目を忘れる（次に開くまで、メニューの項目は効かせる先を持たない）。</summary>
+    Private Sub SidebarMenu_ForgetTarget(sender As Object, e As ToolStripDropDownClosedEventArgs) Handles SidebarMenu.Closed
+        _menuTarget = Nothing
+        _menuTargetKey = Nothing
+        _menuTargetPath = Nothing
+        _menuTargetSection = Nothing
+    End Sub
+
+    ''' <summary>
+    ''' メニューの項目が効かせる項目（メニューを開いた項目）。メニューを出している間にツリーを読み直して項目が外れていたら、同じピン・グループ（ID）、
+    ''' よく使う・最近使ったなら同じ場所の項目を引き直す。見つからなければ、別の項目に当てずに Nothing を返し、知らせる（B-EX-11 (b)）。
+    ''' メニューを開いた項目がなければ（キーボードなど）、選んでいる項目。
+    ''' </summary>
+    Private Function MenuTargetNode() As TreeNode
+        Dim target As TreeNode = _menuTarget
+        If target Is Nothing Then Return SidebarTree.SelectedNode
+        If target.TreeView Is SidebarTree Then Return target
+        Dim section As TreeNode = _menuTargetSection
+        If section IsNot Nothing AndAlso section.TreeView Is SidebarTree Then
+            Dim found As TreeNode = FindMenuTargetUnder(section)
+            If found IsNot Nothing Then
+                _menuTarget = found
+                Return found
+            End If
+        End If
+        MessageLabel.PlainText = "項目が変わったので、もう一度右クリックしてください"
+        Return Nothing
+    End Function
+
+    Private Function FindMenuTargetUnder(parent As TreeNode) As TreeNode
+        For Each child As TreeNode In parent.Nodes
+            If _menuTargetKey IsNot Nothing Then
+                If PinNodeKey(child) = _menuTargetKey Then Return child
+            ElseIf _menuTargetPath IsNot Nothing Then
+                Dim entry As SidebarEntry = TryCast(child.Tag, SidebarEntry)
+                If entry IsNot Nothing AndAlso String.Equals(entry.Path, _menuTargetPath, StringComparison.OrdinalIgnoreCase) Then Return child
+            End If
+            Dim nested As TreeNode = FindMenuTargetUnder(child)
+            If nested IsNot Nothing Then Return nested
+        Next
+        Return Nothing
+    End Function
 
     ''' <summary>右ボタンで押した後か（右クリックメニューをマウスで開いた。キーを押すと消す。M4-160）。</summary>
     Private _menuFromMouse As Boolean
@@ -968,18 +1022,19 @@ Partial Public Class ExplorerForm
     End Sub
 
     Private Sub RenameGroupMenuItem_Click(sender As Object, e As EventArgs) Handles RenameGroupMenuItem.Click
-        Dim node As TreeNode = SidebarTree.SelectedNode
+        Dim node As TreeNode = MenuTargetNode()
         ' メニューが閉じて、フォーカスがサイドバーに戻ってから始める（すぐ確定・取り消しにならないように）
         If node IsNot Nothing Then BeginInvoke(New MethodInvoker(Sub() BeginSidebarEdit(node)))
     End Sub
 
     Private Sub AliasMenuItem_Click(sender As Object, e As EventArgs) Handles AliasMenuItem.Click
-        Dim node As TreeNode = SidebarTree.SelectedNode
+        Dim node As TreeNode = MenuTargetNode()
         If node IsNot Nothing Then BeginInvoke(New MethodInvoker(Sub() BeginSidebarEdit(node)))
     End Sub
 
     Private Sub RelinkMenuItem_Click(sender As Object, e As EventArgs) Handles RelinkMenuItem.Click
-        If SidebarTree.SelectedNode IsNot Nothing Then RelinkPin(SidebarTree.SelectedNode)
+        Dim node As TreeNode = MenuTargetNode()
+        If node IsNot Nothing Then RelinkPin(node)
     End Sub
 
     ''' <summary>
@@ -1006,10 +1061,10 @@ Partial Public Class ExplorerForm
         Dim service As IndexService = AppServices.Index
         Dim store As IndexStore = If(service Is Nothing, Nothing, service.Store)
         If store Is Nothing Then
-            MessageLabel.Text = "索引を読み込んでから付け替えてください"
+            MessageLabel.PlainText = "索引を読み込んでから付け替えてください"
             Return
         End If
-        MessageLabel.Text = "付け替える先を索引から探しています…"
+        MessageLabel.PlainText = "付け替える先を索引から探しています…"
         Dim candidates As List(Of String)
         Dim pinnedCount As Integer = 0
         Try
@@ -1023,15 +1078,15 @@ Partial Public Class ExplorerForm
                 End Function)
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Warning, "ピンの付け替え先を探せなかった: " & entry.Path, ex)
-            If Not IsDisposed Then MessageLabel.Text = "付け替える先を探せませんでした（" & ex.Message & "）"
+            If Not IsDisposed Then MessageLabel.PlainText = "付け替える先を探せませんでした（" & ex.Message & "）"
             Return
         End Try
         If IsDisposed Then Return
         If candidates.Count = 0 Then
-            MessageLabel.Text = If(pinnedCount > 0, "同じ名前の場所は、どれもピン留め済みです: ", "索引に同じ名前の場所が見つかりません: ") & LocationName(entry.DisplayPath)
+            MessageLabel.PlainText = If(pinnedCount > 0, "同じ名前の場所は、どれもピン留め済みです: ", "索引に同じ名前の場所が見つかりません: ") & LocationName(entry.DisplayPath)
             Return
         End If
-        MessageLabel.Text = ""
+        MessageLabel.PlainText = ""
         Dim target As String
         ' 元の場所は、候補（索引の表記）と見比べられるように、照合用の表記で出す（付け替えると表示用の表記は消える。07 §1 #315）
         Using dialog As New RelinkPinForm(entry.Path, candidates)
@@ -1043,57 +1098,76 @@ Partial Public Class ExplorerForm
             Dim changed As Boolean = Await Task.Run(Function() pins.ChangePinPath(entry.PinId, target, entry.IsFolder))
             If IsDisposed Then Return
             If changed Then
-                MessageLabel.Text = "ピンを付け替えました: " & target
+                MessageLabel.PlainText = "ピンを付け替えました: " & target
             Else
                 ' ほかのウィンドウで外していた。今の並びに戻す
-                MessageLabel.Text = "ピンが見つからないので、付け替えませんでした"
+                MessageLabel.PlainText = "ピンが見つからないので、付け替えませんでした"
                 LoadPins()
             End If
         Catch ex As PinAlreadyExistsException
             ' 選んでいる間に、ほかのウィンドウでその場所をピン留めした
-            If Not IsDisposed Then MessageLabel.Text = "その場所は、もうピン留めしています: " & target
+            If Not IsDisposed Then MessageLabel.PlainText = "その場所は、もうピン留めしています: " & target
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Warning, "ピンを付け替えられなかった: " & entry.Path, ex)
-            If Not IsDisposed Then MessageLabel.Text = "ピンを付け替えられませんでした（" & ex.Message & "）"
+            If Not IsDisposed Then MessageLabel.PlainText = "ピンを付け替えられませんでした（" & ex.Message & "）"
         End Try
     End Function
 
     Private Sub DeleteGroupMenuItem_Click(sender As Object, e As EventArgs) Handles DeleteGroupMenuItem.Click
-        If SidebarTree.SelectedNode IsNot Nothing Then DeletePinGroup(SidebarTree.SelectedNode)
+        Dim node As TreeNode = MenuTargetNode()
+        If node IsNot Nothing Then DeletePinGroup(node)
     End Sub
 
     Private Sub UnpinMenuItem_Click(sender As Object, e As EventArgs) Handles UnpinMenuItem.Click
-        If SidebarTree.SelectedNode IsNot Nothing Then UnpinNode(SidebarTree.SelectedNode)
+        Dim node As TreeNode = MenuTargetNode()
+        If node IsNot Nothing Then UnpinNode(node)
     End Sub
 
     ''' <summary>サイドバーの F2（名前を変える）と Delete（グループを消す・ピン留めを外す・よく使うから外す・履歴から削除）。M1-94a・M1-96・M1-96a。</summary>
     Private Sub SidebarTree_PinKeys(sender As Object, e As KeyEventArgs) Handles SidebarTree.KeyDown
         Dim node As TreeNode = SidebarTree.SelectedNode
         If node Is Nothing OrElse e.Modifiers <> Keys.None Then Return
+        ' キーごとの動きは Core の SidebarKeyActions.PinKeyAction（M4-353c）。節ごとに、その置き場所を読めているときだけ（ピンを読めなくても、
+        ' よく使う・最近使ったは扱う）
+        Dim key As SidebarKey
         Select Case e.KeyCode
             Case Keys.F2
-                If _watchedPins IsNot Nothing AndAlso BeginSidebarEdit(node) Then e.Handled = True
+                key = SidebarKey.F2
             Case Keys.Delete
-                ' 節ごとに、その置き場所を読めているときだけ（ピンを読めなくても、よく使う・最近使ったは扱う）
-                If IsFrequentNode(node) Then
-                    ' よく使うの項目は、よく使うから外す（M1-96）
-                    e.Handled = True
-                    HideFrequent(node)
-                ElseIf IsRecentNode(node) Then
-                    ' 最近使ったの項目は、履歴から削除（M1-96a）
-                    e.Handled = True
-                    RemoveRecent(node)
-                ElseIf _watchedPins Is Nothing Then
-                    Return
-                ElseIf TryCast(node.Tag, SidebarGroup) IsNot Nothing Then
-                    e.Handled = True
-                    DeletePinGroup(node)
-                ElseIf IsPinNode(node) Then
-                    e.Handled = True
-                    UnpinNode(node)
-                End If
+                key = SidebarKey.Delete
+            Case Else
+                Return
+        End Select
+        Select Case SidebarKeyActions.PinKeyAction(SidebarKindOf(node), _watchedPins IsNot Nothing, key)
+            Case SidebarKeyAction.RenameInPlace
+                If BeginSidebarEdit(node) Then e.Handled = True
+            Case SidebarKeyAction.HideFrequent
+                ' よく使うの項目は、よく使うから外す（M1-96）
+                e.Handled = True
+                HideFrequent(node)
+            Case SidebarKeyAction.RemoveRecent
+                ' 最近使ったの項目は、履歴から削除（M1-96a）
+                e.Handled = True
+                RemoveRecent(node)
+            Case SidebarKeyAction.DeletePinGroup
+                e.Handled = True
+                DeletePinGroup(node)
+            Case SidebarKeyAction.Unpin
+                e.Handled = True
+                UnpinNode(node)
         End Select
     End Sub
+
+    ''' <summary>node の種類（キーの振り分けの入力。Core の <see cref="SidebarKeyActions"/>。よく使う・最近使ったの項目、グループ、ピン、ツリーのフォルダ・ドライブ・共有の順に見る）。</summary>
+    Private Function SidebarKindOf(node As TreeNode) As SidebarNodeKind
+        If node Is Nothing Then Return SidebarNodeKind.Other
+        If IsFrequentNode(node) Then Return SidebarNodeKind.Frequent
+        If IsRecentNode(node) Then Return SidebarNodeKind.Recent
+        If TryCast(node.Tag, SidebarGroup) IsNot Nothing Then Return SidebarNodeKind.PinGroup
+        If IsPinNode(node) Then Return SidebarNodeKind.Pin
+        If DriveTreePath(node) IsNot Nothing Then Return If(IsDriveTreeRoot(node), SidebarNodeKind.DriveRoot, SidebarNodeKind.TreeFolder)
+        Return SidebarNodeKind.Other
+    End Function
 
     ''' <summary>
     ''' グループの見出しの名前か、ピンの別名（M1-94b）を、その場で編集し始める（どちらでもなければ False）。ピンは、別名があれば別名、なければ名前から編集する
@@ -1159,6 +1233,11 @@ Partial Public Class ExplorerForm
                 SidebarTree.LabelEdit = False
                 RunPendingSidebarReloads()
             End Sub))
+        ' 編集中に項目が外れた（祖先の読み直しなど）と、e.Node は Nothing になる。何もせずに終える（SidebarEditing が編集の印を外す。B-EX-11 (c)）
+        If e.Node Is Nothing Then
+            e.CancelEdit = True
+            Return
+        End If
         If e.Node Is _treeRenaming Then
             ' ツリーのフォルダの名前の変更（M4-159）
             _treeRenaming = Nothing
@@ -1175,26 +1254,26 @@ Partial Public Class ExplorerForm
         Dim name As String = e.Label.Trim()
         If name.Length = 0 Then
             e.CancelEdit = True
-            MessageLabel.Text = "グループの名前が空なので、変えませんでした"
+            MessageLabel.PlainText = "グループの名前が空なので、変えませんでした"
             Return
         End If
         If name = PinStore.UncategorizedName AndAlso e.Node.Text <> PinStore.UncategorizedName Then
             ' 「未分類」はアプリが使う名前（空のときは出さないので、同じ名前のグループが消えて見えなくなる。02 §4.2、M1-98b）
             e.CancelEdit = True
-            MessageLabel.Text = "「" & PinStore.UncategorizedName & "」はアプリが使う名前なので、付けられません"
+            MessageLabel.PlainText = "「" & PinStore.UncategorizedName & "」はアプリが使う名前なので、付けられません"
             Return
         End If
         Try
             Dim renamed As Boolean = Await Task.Run(Function() pins.RenameGroup(group.GroupId, name))
             If Not renamed AndAlso Not IsDisposed Then
                 ' ほかのウィンドウで消していた。今の並びに戻す
-                MessageLabel.Text = "グループが見つからないので、名前を変えませんでした"
+                MessageLabel.PlainText = "グループが見つからないので、名前を変えませんでした"
                 LoadPins()
             End If
         Catch ex As Exception
             ' 長すぎる名前・ほかのウィンドウで消した・データベースに書けない。記録して知らせ、今の名前に戻す
             AppServices.Log.Write(LogLevel.Warning, "グループの名前を変えられなかった", ex)
-            If Not IsDisposed Then MessageLabel.Text = "グループの名前を変えられませんでした（" & ex.Message & "）"
+            If Not IsDisposed Then MessageLabel.PlainText = "グループの名前を変えられませんでした（" & ex.Message & "）"
             LoadPins()
         End Try
     End Sub
@@ -1220,14 +1299,14 @@ Partial Public Class ExplorerForm
             changed = Await Task.Run(Function() pins.SetAlias(entry.PinId, text))
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Warning, "ピンの別名を変えられなかった", ex)
-            If Not IsDisposed Then MessageLabel.Text = "別名を変えられませんでした（" & ex.Message & "）"
+            If Not IsDisposed Then MessageLabel.PlainText = "別名を変えられませんでした（" & ex.Message & "）"
             LoadPins()
             Return
         End Try
         If IsDisposed Then Return
         If Not changed Then
             ' ほかのウィンドウで外していた。今の並びに戻す
-            MessageLabel.Text = "ピンが見つからないので、別名を変えませんでした"
+            MessageLabel.PlainText = "ピンが見つからないので、別名を変えませんでした"
             LoadPins()
             Return
         End If
@@ -1252,11 +1331,11 @@ Partial Public Class ExplorerForm
         End If
         If IsDisposed Then Return
         If text.Length = 0 Then
-            MessageLabel.Text = "別名を外しました: " & entry.DisplayPath
+            MessageLabel.PlainText = "別名を外しました: " & entry.DisplayPath
         ElseIf inIndex Then
-            MessageLabel.Text = "別名を付けました: " & text
+            MessageLabel.PlainText = "別名を付けました: " & text
         Else
-            MessageLabel.Text = "別名を付けました（この場所は索引にないので、別名では検索に出ません）: " & text
+            MessageLabel.PlainText = "別名を付けました（この場所は索引にないので、別名では検索に出ません）: " & text
         End If
     End Sub
 
@@ -1279,7 +1358,7 @@ Partial Public Class ExplorerForm
                 End Function)
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Warning, "ピンのグループを作れなかった", ex)
-            If Not IsDisposed Then MessageLabel.Text = "グループを作れませんでした（" & ex.Message & "）"
+            If Not IsDisposed Then MessageLabel.PlainText = "グループを作れませんでした（" & ex.Message & "）"
             Return
         End Try
         If IsDisposed Then Return
@@ -1323,7 +1402,7 @@ Partial Public Class ExplorerForm
             Await Task.Run(Sub() pins.DeleteGroup(group.GroupId, deletePins))
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Warning, "ピンのグループを消せなかった", ex)
-            If Not IsDisposed Then MessageLabel.Text = "グループを消せませんでした（" & ex.Message & "）"
+            If Not IsDisposed Then MessageLabel.PlainText = "グループを消せませんでした（" & ex.Message & "）"
         End Try
     End Sub
 
@@ -1336,10 +1415,10 @@ Partial Public Class ExplorerForm
         If entry.Alias IsNot Nothing AndAlso Not ConfirmUnpinAliased({entry.Alias}) Then Return
         Try
             Await Task.Run(Function() pins.RemovePin(entry.PinId))
-            If Not IsDisposed Then MessageLabel.Text = "ピン留めを外しました: " & entry.DisplayPath
+            If Not IsDisposed Then MessageLabel.PlainText = "ピン留めを外しました: " & entry.DisplayPath
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Warning, "ピン留めを外せなかった", ex)
-            If Not IsDisposed Then MessageLabel.Text = "ピン留めを外せませんでした（" & ex.Message & "）"
+            If Not IsDisposed Then MessageLabel.PlainText = "ピン留めを外せませんでした（" & ex.Message & "）"
         End Try
     End Sub
 
@@ -1635,7 +1714,6 @@ Partial Public Class ExplorerForm
     Private Sub MergeSidebarFolders(node As TreeNode, folder As String, read As SidebarFolderRead, Optional keepMarks As Boolean = False)
         Dim names As List(Of String) = read.Names
         Dim hasSubfolders As Boolean?() = read.HasSubfolders
-        Dim wanted As New HashSet(Of String)(names, StringComparer.OrdinalIgnoreCase)
         ' 開閉の印を出すか（サブフォルダがある・調べ切れなかった。M4-36）
         Dim expandable As Func(Of Integer, Boolean) = Function(k) Not hasSubfolders(k).HasValue OrElse hasSubfolders(k).Value
         ' フォルダのアイコン（まだ取っていなければ空の絵で並べ、取れたら SetSidebarIcon がツリーのフォルダの項目すべてに付ける）
@@ -1646,13 +1724,16 @@ Partial Public Class ExplorerForm
         _sidebarTips?.Hide()
         SidebarTree.BeginUpdate()
         Try
-            ' なくなったフォルダと仮の行を除く（残った項目は動かさないので、開いた下を保つ）
-            For i As Integer = node.Nodes.Count - 1 To 0 Step -1
+            ' 差分の計算は Core の FolderChildrenDiff（M4-353d）。なくなったフォルダと仮の行を除く（残った項目は動かさないので、開いた下を保つ）
+            Dim current As New List(Of FolderChild)(node.Nodes.Count)
+            For Each child As TreeNode In node.Nodes
+                current.Add(New FolderChild(child.Text, TypeOf child.Tag Is String))
+            Next
+            Dim diff As FolderChildrenDiff = FolderChildrenDiff.Compute(current, names)
+            For Each i As Integer In diff.RemoveIndices
                 Dim child As TreeNode = node.Nodes(i)
-                If TypeOf child.Tag IsNot String OrElse Not wanted.Contains(child.Text) Then
-                    _linkFolderNodes.Remove(child)
-                    node.Nodes.RemoveAt(i)
-                End If
+                _linkFolderNodes.Remove(child)
+                node.Nodes.RemoveAt(i)
             Next
             If node.Nodes.Count = 0 Then
                 ' 残った項目がない（初めて開いた・読めなかった後）: まとめて足す（1 つずつ足すより速い。数万のフォルダのため。M4-35a）
@@ -1665,24 +1746,25 @@ Partial Public Class ExplorerForm
                 If children.Length > 0 Then firstNew = children(0)
                 Return
             End If
-            ' 残った項目を名前で引く（大文字小文字だけ違う名前が 2 つあれば、最初のもの）
-            Dim existing As New Dictionary(Of String, TreeNode)(StringComparer.OrdinalIgnoreCase)
+            ' 残った項目（除いた後の並び。大文字小文字だけ違う名前が 2 つあれば、最初のものが使われる）
+            Dim remaining As New List(Of TreeNode)(node.Nodes.Count)
             For Each child As TreeNode In node.Nodes
-                If Not existing.ContainsKey(child.Text) Then existing.Add(child.Text, child)
+                remaining.Add(child)
             Next
             ' 読んだ順に並べる（残った項目を使い、なければ作る。並びが同じなら動かさない）
             For k As Integer = 0 To names.Count - 1
                 Dim path As String = IO.Path.Combine(folder, names(k))
                 Dim child As TreeNode = Nothing
-                If existing.TryGetValue(names(k), child) Then
-                    existing.Remove(names(k))
-                    If Not String.Equals(child.Text, names(k), StringComparison.Ordinal) Then
+                Dim stepAt As FolderChildStep = diff.Steps(k)
+                If stepAt.ExistingIndex >= 0 Then
+                    child = remaining(stepAt.ExistingIndex)
+                    If stepAt.Rename Then
                         ' 大文字小文字だけ変わった
                         child.Text = names(k)
                         child.Tag = path
                         child.ToolTipText = path
                     End If
-                    If k >= node.Nodes.Count OrElse node.Nodes(k) IsNot child Then
+                    If stepAt.Move Then
                         child.Remove()
                         node.Nodes.Insert(k, child)
                     End If

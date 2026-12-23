@@ -86,6 +86,27 @@ Namespace Tabs
         ''' <summary>戻る／進むの履歴（M1-16）。履歴は移動に成功したときだけ進める。</summary>
         Public ReadOnly Property History As New NavigationHistory(Of HistoryEntry)()
 
+        ''' <summary>
+        ''' 最初のフォルダ（履歴にまだ足していない間の、出し直す場所。起動・新しいウィンドウの最初の読み込みが終わる前にほかのタブへ切り替えても、戻ったときに
+        ''' 最初のフォルダを読み直せるように。B-EX-02。M4-325）。履歴に足したら使わない。
+        ''' </summary>
+        Public Property StartFolder As String
+
+        ''' <summary>最初の読み込みの指定（起動の引数の「選ぶ項目」・利用の記録の種類・zip の中へ入るか）。<see cref="StartFolder"/> と一緒に覚え、出し直すときに渡す。</summary>
+        Public Property StartSelectName As String
+        Public Property StartUsage As NavigationSource = NavigationSource.None
+        Public Property StartAllowArchive As Boolean = True
+
+        ''' <summary>
+        ''' 出し直す項目（切り替えて戻ったときの表示）。履歴の今の項目、履歴が空なら <see cref="StartFolder"/> の項目（フォーカスの項目・検索結果の表示はなし）。
+        ''' どちらもなければ Nothing。履歴が空のときは、新しい移動として読む（履歴の位置は -1）。
+        ''' </summary>
+        Public Function CurrentEntry() As HistoryEntry
+            If History.Index >= 0 Then Return History.Current
+            If String.IsNullOrEmpty(StartFolder) Then Return Nothing
+            Return New HistoryEntry(StartFolder, StartSelectName)
+        End Function
+
         ''' <summary>後ろにある間の検索の条件（今のタブのアクティブなペインなら Nothing）。</summary>
         Public Property SavedSearch As TabSearchState
 
@@ -169,7 +190,7 @@ Namespace Tabs
         Public Function NeedsSearchAgain(saved As TabSearchState) As Boolean
             If saved Is Nothing Then Throw New ArgumentNullException(NameOf(saved))
             If String.IsNullOrWhiteSpace(saved.Query) Then Return False
-            Dim view As SearchView = History.Current.SearchView
+            Dim view As SearchView = If(History.Index >= 0, History.Current.SearchView, Nothing)
             Return SearchAgain OrElse view Is Nothing OrElse saved.DiffersFrom(view)
         End Function
 

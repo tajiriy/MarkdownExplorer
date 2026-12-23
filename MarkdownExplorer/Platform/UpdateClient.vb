@@ -98,13 +98,16 @@ Friend NotInheritable Class UpdateClient
     ''' <summary>ダウンロードでデータが届かないまま待つ時間（02 §11.3 の 3）。</summary>
     Friend Shared ReadOnly IdleTimeout As TimeSpan = TimeSpan.FromSeconds(30)
 
-    ''' <summary>確かめる先の URL を替える環境変数（Debug ビルドだけ）。</summary>
+#If DEBUG Then
+    ''' <summary>確かめる先の URL を替える環境変数（Debug ビルドだけ。Release には名前も入れない）。</summary>
     Friend Const DebugUrlVariable As String = "MDEXPLORER_DEBUG_UPDATE_URL"
+#End If
 
     Private Const MaxRedirects As Integer = 5
 
     Private ReadOnly _client As HttpClient
     Private ReadOnly _apiUrl As String
+    Private ReadOnly _allowedApiPrefix As String
     Private ReadOnly _allowedPrefix As String
     Private ReadOnly _allowLoopbackHttp As Boolean
     Private ReadOnly _idleTimeout As TimeSpan
@@ -115,6 +118,8 @@ Friend NotInheritable Class UpdateClient
         _client = New HttpClient(handler, disposeHandler:=True) With {.Timeout = Timeout.InfiniteTimeSpan}
         _client.DefaultRequestHeaders.UserAgent.ParseAdd("MarkdownExplorer/" & UpdateCheck.VersionText(version))
         _apiUrl = apiUrl
+        _client.MaxResponseContentBufferSize = MaxCheckResponseBytes
+        _allowedApiPrefix = New Uri(apiUrl).GetLeftPart(UriPartial.Authority) & "/"
         _allowedPrefix = allowedPrefix
         _allowLoopbackHttp = allowLoopbackHttp
         _idleTimeout = If(idleTimeout = TimeSpan.Zero, UpdateClient.IdleTimeout, idleTimeout)
@@ -143,23 +148,44 @@ Friend NotInheritable Class UpdateClient
         End Get
     End Property
 
+    ''' <summary>確かめの答えの大きさの上限（B-UP-03。リリースの JSON は数 KB。変な答えをメモリに読み込まない）。</summary>
+    Friend Const MaxCheckResponseBytes As Integer = 2 * 1024 * 1024
+
+    ''' <summary>確かめで追う転送の回数の上限（B-UP-04。リポジトリの名前の変更・移管で、API が転送を返す）。</summary>
+    Friend Const MaxCheckRedirects As Integer = 2
+
     ''' <summary>最新のリリースを確かめる（15 秒で時間切れ）。例外は投げず、結果の種類で返す（取り消しだけは OperationCanceledException）。</summary>
     Friend Async Function CheckAsync(cancellation As CancellationToken) As Task(Of UpdateCheckResult)
         Using timeout As CancellationTokenSource = CancellationTokenSource.CreateLinkedTokenSource(cancellation)
             timeout.CancelAfter(CheckTimeout)
             Try
-                Using request As New HttpRequestMessage(HttpMethod.Get, _apiUrl)
-                    request.Headers.Accept.ParseAdd("application/vnd.github+json")
-                    request.Headers.Add("X-GitHub-Api-Version", "2022-11-28")
-                    Using response As HttpResponseMessage = Await _client.SendAsync(request, HttpCompletionOption.ResponseContentRead, timeout.Token).ConfigureAwait(False)
-                        Dim code As Integer = CInt(response.StatusCode)
-                        If code = 404 Then Return New UpdateCheckResult(UpdateCheckStatus.NotFound, Nothing, "HTTP 404")
-                        If code = 403 OrElse code = 429 Then Return New UpdateCheckResult(UpdateCheckStatus.Limited, Nothing, "HTTP " & code.ToString(Globalization.CultureInfo.InvariantCulture))
-                        If code <> 200 Then Return New UpdateCheckResult(UpdateCheckStatus.Malformed, Nothing, "HTTP " & code.ToString(Globalization.CultureInfo.InvariantCulture))
-                        Dim json As String = Await response.Content.ReadAsStringAsync().ConfigureAwait(False)
-                        Return New UpdateCheckResult(UpdateCheckStatus.Found, ReleaseInfo.Parse(json), "HTTP 200")
+                Dim current As Uri = New Uri(_apiUrl)
+                For hop As Integer = 0 To MaxCheckRedirects
+                    Using request As New HttpRequestMessage(HttpMethod.Get, current)
+                        request.Headers.Accept.ParseAdd("application/vnd.github+json")
+                        request.Headers.Add("X-GitHub-Api-Version", "2022-11-28")
+                        Using response As HttpResponseMessage = Await _client.SendAsync(request, HttpCompletionOption.ResponseContentRead, timeout.Token).ConfigureAwait(False)
+                            Dim code As Integer = CInt(response.StatusCode)
+                            If code = 301 OrElse code = 302 OrElse code = 307 OrElse code = 308 Then
+                                ' 転送先が同じ API の置き場（HTTPS）のときだけ、1〜2 回追う（B-UP-04）。ほかの場所へは行かない
+                                Dim location As Uri = response.Headers.Location
+                                Dim nextUri As Uri = If(location Is Nothing, Nothing, If(location.IsAbsoluteUri, location, New Uri(current, location)))
+                                If nextUri Is Nothing OrElse hop >= MaxCheckRedirects OrElse Not IsAllowedScheme(nextUri) OrElse
+                                   Not nextUri.AbsoluteUri.StartsWith(_allowedApiPrefix, StringComparison.OrdinalIgnoreCase) Then
+                                    Return New UpdateCheckResult(UpdateCheckStatus.Malformed, Nothing, "HTTP " & code.ToString(Globalization.CultureInfo.InvariantCulture) & "（転送先を追えない）")
+                                End If
+                                current = nextUri
+                                Continue For
+                            End If
+                            If code = 404 Then Return New UpdateCheckResult(UpdateCheckStatus.NotFound, Nothing, "HTTP 404")
+                            If code = 403 OrElse code = 429 Then Return New UpdateCheckResult(UpdateCheckStatus.Limited, Nothing, "HTTP " & code.ToString(Globalization.CultureInfo.InvariantCulture))
+                            If code <> 200 Then Return New UpdateCheckResult(UpdateCheckStatus.Malformed, Nothing, "HTTP " & code.ToString(Globalization.CultureInfo.InvariantCulture))
+                            Dim json As String = Await response.Content.ReadAsStringAsync().ConfigureAwait(False)
+                            Return New UpdateCheckResult(UpdateCheckStatus.Found, ReleaseInfo.Parse(json), "HTTP 200")
+                        End Using
                     End Using
-                End Using
+                Next
+                Return New UpdateCheckResult(UpdateCheckStatus.Malformed, Nothing, "転送が多すぎる")
             Catch ex As FormatException
                 Return New UpdateCheckResult(UpdateCheckStatus.Malformed, Nothing, ex.Message)
             Catch ex As OperationCanceledException When Not cancellation.IsCancellationRequested
@@ -282,7 +308,7 @@ Friend NotInheritable Class UpdateClient
         Try
             If IO.File.Exists(partialFile) Then IO.File.Delete(partialFile)
         Catch ex As Exception When TypeOf ex Is IOException OrElse TypeOf ex Is UnauthorizedAccessException
-            If AppServices.Log IsNot Nothing Then AppServices.Log.Write(Core.Logging.LogLevel.Warning, "ダウンロードの書きかけを消せなかった（次の更新・起動で片付ける）: " & partialFile, ex)
+            If Platform.PlatformLog.Current IsNot Nothing Then Platform.PlatformLog.Current.Write(Core.Logging.LogLevel.Warning, "ダウンロードの書きかけを消せなかった（次の更新・起動で片付ける）: " & partialFile, ex)
         End Try
     End Sub
 

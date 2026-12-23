@@ -1,4 +1,5 @@
 ﻿Imports MarkdownExplorer.Core.FileSystem
+Imports System.Threading
 Imports MarkdownExplorer.Core.Logging
 
 ' エクスプローラウィンドウの、表示中のフォルダの変更の監視（02 §5.2。M1-22）: ペインごとに張り（今のタブの見えているペインだけ。M4-172）、知らせは
@@ -64,7 +65,7 @@ Partial Public Class ExplorerForm
     ''' <summary>pane の監視の知らせを替える（ステータスバーには、アクティブなペインのものを出す。M4-172）。</summary>
     Private Sub SetWatchNotice(pane As ExplorerPane, notice As String)
         pane.WatchNotice = notice
-        If pane Is ActivePane Then FolderWatchLabel.Text = If(notice, "")
+        If pane Is ActivePane Then FolderWatchLabel.PlainText = If(notice, "")
     End Sub
 
     ''' <summary>
@@ -85,18 +86,24 @@ Partial Public Class ExplorerForm
         Try
             Dim handler As IO.FileSystemEventHandler =
                 Sub(sender, e)
-                    Dim renamed As IO.RenamedEventArgs = TryCast(e, IO.RenamedEventArgs)
-                    Dim oldPath As String = If(renamed Is Nothing, Nothing, renamed.OldFullPath)
-                    If Not scope.Touches(e.ChangeType, e.FullPath, oldPath) Then Return
-                    ' 祖先に配下ごと張っているときは、フォルダ（zip を出しているなら zip のあるフォルダ。M4-219）自身・その上の名前の変更もこの監視に来る
-                    Dim renamedTo As String = scope.RenamedTo(e.ChangeType, e.FullPath, oldPath)
-                    If renamedTo IsNot Nothing Then
-                        PostToUi(Sub() FollowWatchedFolderRename(pane, sender, New WatchedFolderRename(path, scope.Folder, renamedTo)))
-                        Return
-                    End If
-                    ' zip のあるフォルダのほかの項目の変化では、読み直さない
-                    If isZip AndAlso Not FolderWatchScope.TouchesFile(path, e.FullPath, oldPath) Then Return
-                    FolderWatcher_Changed(pane, sender, e)
+                    ' スレッドプールで動く。例外を出させない（B-EX-07）。閉じた後の知らせは、警告を書かずに捨てる
+                    If IsDisposed Then Return
+                    Try
+                        Dim renamed As IO.RenamedEventArgs = TryCast(e, IO.RenamedEventArgs)
+                        Dim oldPath As String = If(renamed Is Nothing, Nothing, renamed.OldFullPath)
+                        If Not scope.Touches(e.ChangeType, e.FullPath, oldPath) Then Return
+                        ' 祖先に配下ごと張っているときは、フォルダ（zip を出しているなら zip のあるフォルダ。M4-219）自身・その上の名前の変更もこの監視に来る
+                        Dim renamedTo As String = scope.RenamedTo(e.ChangeType, e.FullPath, oldPath)
+                        If renamedTo IsNot Nothing Then
+                            PostToUi(Sub() FollowWatchedFolderRename(pane, sender, New WatchedFolderRename(path, scope.Folder, renamedTo)))
+                            Return
+                        End If
+                        ' zip のあるフォルダのほかの項目の変化では、読み直さない
+                        If isZip AndAlso Not FolderWatchScope.TouchesFile(path, e.FullPath, oldPath) Then Return
+                        FolderWatcher_Changed(pane, sender, e)
+                    Catch ex As Exception
+                        AppServices.Log.Write(LogLevel.Warning, "フォルダの変更の知らせを扱えなかった", ex)
+                    End Try
                 End Sub
             AddHandler watcher.Created, handler
             AddHandler watcher.Deleted, handler
@@ -129,8 +136,13 @@ Partial Public Class ExplorerForm
             ' 名前の変更は、前か後の名前が絞りに合えば来る
             AddHandler watcher.Renamed,
                 Sub(sender, e)
-                    Dim renamedTo As String = scope.RenamedTo(e.ChangeType, e.FullPath, e.OldFullPath)
-                    If renamedTo IsNot Nothing Then PostToUi(Sub() FollowWatchedFolderRename(pane, sender, New WatchedFolderRename(path, scope.Folder, renamedTo)))
+                    If IsDisposed Then Return
+                    Try
+                        Dim renamedTo As String = scope.RenamedTo(e.ChangeType, e.FullPath, e.OldFullPath)
+                        If renamedTo IsNot Nothing Then PostToUi(Sub() FollowWatchedFolderRename(pane, sender, New WatchedFolderRename(path, scope.Folder, renamedTo)))
+                    Catch ex As Exception
+                        AppServices.Log.Write(LogLevel.Warning, "フォルダの名前の変更の知らせを扱えなかった", ex)
+                    End Try
                 End Sub
             ' ほかのフォルダへ移された（ディレクトリをまたぐ名前の変更は、元の親では削除として来る）・消された。読み直して、消えたときと同じく残っている上の
             ' フォルダへ移る（移った先へは追わない。表示中のフォルダの監視は、移ったフォルダを見続けるので、それだけでは気づかない。M4-219）
@@ -242,9 +254,20 @@ Partial Public Class ExplorerForm
 
     ''' <summary>変更を受けた（スレッドプール）。UI スレッドで読み直しを予約する。</summary>
     Private Sub FolderWatcher_Changed(pane As ExplorerPane, sender As Object, e As IO.FileSystemEventArgs)
-        ' プレビューに出しているファイルの変更なら、プレビューも読み直す（M2-44a）
-        _previewReload.Notify(e)
-        PostToUi(Sub() ScheduleRefresh(pane, sender))
+        ' スレッドプールのハンドラから例外を出すとアプリが落ちる（ウィンドウを閉じた後の呼び出しなど）。記録して捨てる（B-EX-07）
+        Try
+            If IsDisposed Then Return
+            ' プレビューに出しているファイルの変更なら、プレビューも読み直す（M2-44a）
+            _previewReload.Notify(e)
+            ' 同じ監視の知らせを回してあれば、続きは回さない（UI スレッドは、回した 1 つで読み直しを予約する。B-EX-07）
+            If Interlocked.CompareExchange(pane.PostedWatcher, sender, Nothing) IsNot Nothing Then Return
+            PostToUi(Sub()
+                         Interlocked.Exchange(pane.PostedWatcher, Nothing)
+                         ScheduleRefresh(pane, sender)
+                     End Sub)
+        Catch ex As Exception
+            AppServices.Log.Write(LogLevel.Warning, "フォルダの変更の知らせを扱えなかった", ex)
+        End Try
     End Sub
 
     ''' <summary>
@@ -331,14 +354,19 @@ Partial Public Class ExplorerForm
 
     ''' <summary>変更の監視の知らせで、ペイン pane を読み直す（M1-22）。</summary>
     Private Sub RefreshPaneFromWatcher(pane As ExplorerPane)
-        ' 検索結果を出している間は読み直さず、フォルダ表示に戻ったときに読み直す（一覧を検索結果から替えないため。M1-85）
-        If pane.IsShowingResults Then
-            pane.FolderRefreshPending = True
-            Return
-        End If
-        ' 利用者の移動で読み込み中なら読み直さない（移動を取り消さないため。移動した先は新しく読まれる）
-        If pane.LoadCancellation IsNot Nothing OrElse String.IsNullOrEmpty(pane.Contents.Path) Then Return
-        LoadFolder(pane, New FolderLoad(pane.Contents.Path) With {.Refresh = True, .Automatic = True})
+        ' 規則は Core の RefreshPolicy（検索結果の間は戻ったときに。利用者の移動の読み込み中は読み直さない。読み直しの最中に届いた知らせは取りこぼさない。
+        ' B-EX-03）
+        Select Case RefreshPolicy.ForWatcher(pane.IsShowingResults, pane.LoadCancellation IsNot Nothing, pane.LoadIsRefresh, Not String.IsNullOrEmpty(pane.Contents.Path))
+            Case WatcherRefreshAction.AfterResults
+                ' 一覧を検索結果から替えないため（M1-85）
+                pane.FolderRefreshPending = True
+            Case WatcherRefreshAction.Again
+                ' 読み直しの最中に届いた知らせ。印を立て直してタイマーを始め直し、終わった後にもう一度読む
+                pane.RefreshPending = True
+                If Not WatchRefreshTimer.Enabled Then WatchRefreshTimer.Start()
+            Case WatcherRefreshAction.Load
+                LoadFolder(pane, New FolderLoad(pane.Contents.Path) With {.Refresh = True, .Automatic = True})
+        End Select
     End Sub
 
 End Class

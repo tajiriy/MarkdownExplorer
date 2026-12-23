@@ -78,16 +78,8 @@ Namespace Editing
 
         Private _text As String
         Private _map As EditMap
-        Private ReadOnly _history As New List(Of HistoryEntry)()
-        ''' <summary>捨てた組の数（上限を超えたとき・履歴を捨てたとき。保存の位置の確かめに使う）。</summary>
-        Private _dropped As Integer
-        ''' <summary>当てている履歴の数（_history の先頭からこの数まで。残りはやり直せるもの）。</summary>
-        Private _position As Integer
-        ''' <summary>保存した（読んだ）ときの _position（たどれなくなったら -1）。</summary>
-        Private _savedPosition As Integer
-        ''' <summary>最後の履歴をまとめてよいランと、ページが付けたフォーカスごとの番号（まとめないときは -1）。</summary>
-        Private _mergeRun As Integer = -1
-        Private _mergeGroup As Integer = -1
+        ''' <summary>元に戻す履歴（組の並びと、当てている位置・保存した位置。M4-290）。</summary>
+        Private ReadOnly _history As New EditHistory(MaxHistory)
         ''' <summary>ソースを替えるたびに進める番号（確かめの変換の結果が古いかを見る）。</summary>
         Private _version As Integer
 
@@ -129,19 +121,19 @@ Namespace Editing
         ''' <summary>未保存の変更があるか。</summary>
         Public ReadOnly Property IsDirty As Boolean
             Get
-                Return _position <> _savedPosition
+                Return _history.IsDirty
             End Get
         End Property
 
         Public ReadOnly Property CanUndo As Boolean
             Get
-                Return _position > 0
+                Return _history.CanUndo
             End Get
         End Property
 
         Public ReadOnly Property CanRedo As Boolean
             Get
-                Return _position < _history.Count
+                Return _history.CanRedo
             End Get
         End Property
 
@@ -162,8 +154,7 @@ Namespace Editing
 
         ''' <summary>続けて打った分をまとめるのをやめる（ランからフォーカスが外れた・ほかの操作をした）。</summary>
         Public Sub EndMerge()
-            _mergeRun = -1
-            _mergeGroup = -1
+            _history.EndMerge()
         End Sub
 
         ''' <summary>
@@ -221,7 +212,7 @@ Namespace Editing
                     End While
                 End If
                 ' 表のセルの文字のランの改行は <br> にする（M4-228）
-                written = InlineEscaper.Write(pageText, regionStart, regionEnd, needs, run.AtContentStart, run.AtContentEnd, lineBreaks:=run.InTable,
+                written = InlineEscaper.Write(pageText, regionStart, regionEnd, needs, run.AtContentStart, run.AtContentEnd, inTableCell:=run.InTable,
                                               trimEndBreaks:=run.InTable AndAlso run.AtCellEnd)
             End If
             Dim oldStart As Integer = regionStart
@@ -243,19 +234,54 @@ Namespace Editing
                 offsets.Add(run.Offsets(i) + delta)
             Next
             Dim runBefore As String = _text.Substring(run.Start, run.Length)
-            _text = _text.Substring(0, sourceStart) & written.Source & _text.Substring(sourceEnd)
+            ' 先頭の | がない表の行の最初のセルを空にすると、残った | が行頭の | に読めて、2 列目が 1 列目に移る。行頭に | を足して列を保つ（B-ED-04）
+            Dim pipe As String = ""
+            ' （中身を空白だけにしたときも、書く文字は空になる。ランの全体が空になるかで決める）
+            If run.InTable AndAlso written.Source.Length = 0 AndAlso oldStart = 0 AndAlso oldEnd = old.Length AndAlso run.AtContentStart AndAlso run.AtContentEnd AndAlso
+                OnlyBlankBefore(sourceStart) Then pipe = "| "
+            _text = _text.Substring(0, sourceStart) & pipe & written.Source & _text.Substring(sourceEnd)
             Dim runStart As Integer = run.Start
-            run.Update(runStart, run.Length + delta, old.Substring(0, oldStart) & written.Visible & old.Substring(oldEnd), offsets.ToArray())
+            ' 足した | はランの前に置く（ランの始めは | の後ろ）。ほかのランは、足した分もずらす
+            run.Update(runStart + pipe.Length, run.Length + delta, old.Substring(0, oldStart) & written.Visible & old.Substring(oldEnd), offsets.ToArray())
             For Each other As EditRun In _map.Runs
-                If other IsNot run AndAlso other.Start > runStart Then other.Shift(delta)
+                If other IsNot run AndAlso other.Start > runStart Then other.Shift(delta + pipe.Length)
             Next
-            Dim runAfter As String = _text.Substring(runStart, run.Length)
+            Dim runAfter As String = _text.Substring(runStart, run.Length + pipe.Length)
             ' 表示されない空白だけを打ったときなど、ソースが変わらなければ履歴に残さない（未保存にしない。ランの見えている文字はソースから作り直したもの
             ' なので、確かめの比べには響かない）
             If String.Equals(runBefore, runAfter, StringComparison.Ordinal) Then Return New RunEditResult(RunEditOutcome.NoChange)
             Record(New TextEdit(runStart, runBefore, runAfter), runIndex, group)
             _needsCheck = True
             Return New RunEditResult(RunEditOutcome.Applied)
+        End Function
+
+        ''' <summary>行頭の、空白・引用の印（<c>&gt;</c>）・リストの印（<c>-</c>・<c>*</c>・<c>+</c>・<c>数字.</c>・<c>数字)</c>。後ろに空白）だけの並び。</summary>
+        Private Shared ReadOnly LinePrefixOnly As New System.Text.RegularExpressions.Regex("^(?:\s|>|[-*+](?=\s)|\d{1,9}[.)](?=\s))*$", System.Text.RegularExpressions.RegexOptions.CultureInvariant)
+
+        ''' <summary>ソースの位置 position の前に、その行の中で空白・引用の印・リストの印だけがあるか（行の最初のセルか。B-ED-04）。</summary>
+        Private Function OnlyBlankBefore(position As Integer) As Boolean
+            Dim lineStart As Integer = position
+            While lineStart > 0 AndAlso _text(lineStart - 1) <> vbLf AndAlso _text(lineStart - 1) <> vbCr
+                lineStart -= 1
+            End While
+            Return LinePrefixOnly.IsMatch(_text.Substring(lineStart, position - lineStart))
+        End Function
+
+        ''' <summary>
+        ''' ランを包む記号として消してよい文字だけか（強調・取り消し線・コードの区切りと、リンクの <c>[</c>・<c>](リンク先)</c>。改行は含まない）。リンクの後ろ側
+        ''' （closing）は、記号の後ろに <c>]</c> で始まる 1 行のリンク先が続いてよい。
+        ''' </summary>
+        Private Shared Function IsMarkOnly(text As String, closing As Boolean) As Boolean
+            Dim i As Integer = 0
+            While i < text.Length AndAlso "*_~`[ !".IndexOf(text(i)) >= 0
+                i += 1
+            End While
+            If i = text.Length Then Return True
+            If Not closing OrElse text(i) <> "]"c Then Return False
+            For j As Integer = i To text.Length - 1
+                If text(j) = vbLf OrElse text(j) = vbCr Then Return False
+            Next
+            Return True
         End Function
 
         ''' <summary>ランの見えている文字 index の、ソースの文字数（\ を付けたものは 2）。</summary>
@@ -279,7 +305,7 @@ Namespace Editing
         ''' 記号を消したら True（対応を外すので、呼び出し側が描き直す）。消した記号は、そのランを打った組とまとめる（1 回の元に戻すで、記号と文字が戻る）。
         ''' </summary>
         Public Function FinishRun(token As String, runIndex As Integer) As Boolean
-            Dim merging As Boolean = runIndex = _mergeRun
+            Dim merging As Boolean = _history.IsMergingRun(runIndex)
             EndMerge()
             If _map Is Nothing OrElse Not String.Equals(token, _map.Token, StringComparison.Ordinal) OrElse runIndex < 0 OrElse runIndex >= _map.Runs.Count Then Return False
             Dim run As EditRun = _map.Runs(runIndex)
@@ -288,16 +314,18 @@ Namespace Editing
             If start < 0 OrElse run.Start + run.RemoveAfter > _text.Length Then Return False
             Dim before As String = _text.Substring(start, run.RemoveBefore)
             Dim after As String = _text.Substring(run.Start, run.RemoveAfter)
+            ' 消す範囲が記号だけでなければ（位置の計算が合わないとき）消さない。確かめの変換で、描き直すかを決める（B-ED-09）
+            If Not IsMarkOnly(before, False) OrElse Not IsMarkOnly(after, True) Then Return False
             Dim edit As TextEdit = New TextEdit(start, before & after, "")
-            Dim last As TextEdit = If(_position > 0, _history(_position - 1).Edit, Nothing)
+            Dim lastEntry As HistoryEntry = _history.Last
+            Dim last As TextEdit = If(lastEntry IsNot Nothing, lastEntry.Edit, Nothing)
             _text = _text.Remove(start, edit.Removed.Length)
-            If merging AndAlso last IsNot Nothing AndAlso _position = _history.Count AndAlso _position <> _savedPosition AndAlso last.Start = run.Start AndAlso
-                last.Inserted.Length = 0 Then
+            If merging AndAlso last IsNot Nothing AndAlso last.Start = run.Start AndAlso last.Inserted.Length = 0 Then
                 ' ランの文字を消した組とまとめる（描き直しの位置のずれも、まとめた置き換えで見る）
                 edit = New TextEdit(start, before & last.Removed & after, "")
-                _history(_position - 1) = New HistoryEntry(edit, Nothing, Nothing)
+                _history.ReplaceLast(New HistoryEntry(edit, Nothing, Nothing))
             Else
-                Push(New HistoryEntry(edit, Nothing, Nothing))
+                _history.Push(New HistoryEntry(edit, Nothing, Nothing))
             End If
             _version += 1
             _LastChange = edit
@@ -505,46 +533,10 @@ Namespace Editing
             Return True
         End Function
 
-        ''' <summary>
-        ''' 履歴に足す。同じランの同じ番号の続きなら、前の組とまとめる（前の組の始め・消した文字のまま、入れた文字を今のランのソースにする。まとめた結果が
-        ''' 元の文字と同じなら、組を捨てる）。保存した位置の直後はまとめない（保存した中身と、未保存の判定を崩さない）。打った文字は改行を含まないので、
-        ''' 行はずれない。
-        ''' </summary>
+        ''' <summary>履歴に足す（まとめ方は <see cref="EditHistory.Record"/>）。</summary>
         Private Sub Record(edit As TextEdit, runIndex As Integer, group As Integer)
             _version += 1
-            If runIndex >= 0 AndAlso runIndex = _mergeRun AndAlso group = _mergeGroup AndAlso _position = _history.Count AndAlso _position > 0 AndAlso
-                _position <> _savedPosition Then
-                Dim last As HistoryEntry = _history(_position - 1)
-                If last.Edit.Start = edit.Start Then
-                    If String.Equals(last.Edit.Removed, edit.Inserted, StringComparison.Ordinal) Then
-                        ' 打って消して、元の文字に戻った
-                        _history.RemoveAt(_position - 1)
-                        _position -= 1
-                    Else
-                        _history(_position - 1) = New HistoryEntry(New TextEdit(last.Edit.Start, last.Edit.Removed, edit.Inserted), Nothing, Nothing)
-                    End If
-                    Return
-                End If
-            End If
-            Push(New HistoryEntry(edit, Nothing, Nothing))
-            _mergeRun = runIndex
-            _mergeGroup = group
-        End Sub
-
-        ''' <summary>履歴に新しい組を足す（やり直せる組は捨てる。上限を超えたら古いものを捨てる）。</summary>
-        Private Sub Push(entry As HistoryEntry)
-            If _position < _history.Count Then
-                _history.RemoveRange(_position, _history.Count - _position)
-                If _savedPosition > _position Then _savedPosition = -1
-            End If
-            _history.Add(entry)
-            _position += 1
-            If _history.Count > MaxHistory Then
-                _history.RemoveAt(0)
-                _dropped += 1
-                _position -= 1
-                _savedPosition = If(_savedPosition > 0, _savedPosition - 1, -1)
-            End If
+            _history.Record(edit, runIndex, group)
         End Sub
 
         ''' <summary>
@@ -561,7 +553,7 @@ Namespace Editing
             If HasBreak(edit.Removed) OrElse HasBreak(edit.Inserted) Then forward = LineShift.For(_text, edit)
             Replace(edit)
             If forward IsNot Nothing Then backward = LineShift.For(_text, edit.Inverse())
-            Push(New HistoryEntry(edit, forward, backward))
+            _history.Push(New HistoryEntry(edit, forward, backward))
             _version += 1
             _LastChange = edit
             ClearMap()
@@ -574,15 +566,15 @@ Namespace Editing
         ''' <summary>元に戻す。当てたら対応を外す（呼び出し側が描き直す）。</summary>
         Public Function Undo() As HistoryOutcome
             EndMerge()
-            If _position = 0 Then Return HistoryOutcome.Empty
-            Dim edit As TextEdit = _history(_position - 1).Edit
+            If Not _history.CanUndo Then Return HistoryOutcome.Empty
+            Dim edit As TextEdit = _history.Last.Edit
             If Not Matches(edit.Start, edit.Inserted) Then
-                ClearHistory()
+                _history.Clear()
                 Return HistoryOutcome.Mismatch
             End If
             Dim inverse As TextEdit = edit.Inverse()
             Replace(inverse)
-            _position -= 1
+            _history.StepBack()
             _version += 1
             _LastChange = inverse
             ClearMap()
@@ -592,14 +584,14 @@ Namespace Editing
         ''' <summary>やり直す。当てたら対応を外す（呼び出し側が描き直す）。</summary>
         Public Function Redo() As HistoryOutcome
             EndMerge()
-            If _position >= _history.Count Then Return HistoryOutcome.Empty
-            Dim edit As TextEdit = _history(_position).Edit
+            If Not _history.CanRedo Then Return HistoryOutcome.Empty
+            Dim edit As TextEdit = _history.Next.Edit
             If Not Matches(edit.Start, edit.Removed) Then
-                ClearHistory()
+                _history.Clear()
                 Return HistoryOutcome.Mismatch
             End If
             Replace(edit)
-            _position += 1
+            _history.StepForward()
             _version += 1
             _LastChange = edit
             ClearMap()
@@ -616,23 +608,12 @@ Namespace Editing
         End Sub
 
         ''' <summary>
-        ''' 履歴を捨てる（中身の合わない履歴を見つけたとき）。未保存の変更があるかは、捨てる前と同じにする（変更があれば、保存するまで未保存のまま）。
-        ''' </summary>
-        Private Sub ClearHistory()
-            Dim dirty As Boolean = IsDirty
-            _history.Clear()
-            _dropped += 1
-            _position = 0
-            _savedPosition = If(dirty, -1, 0)
-        End Sub
-
-        ''' <summary>
         ''' 保存を始める: 書く中身と、その時点の履歴の最後の組を返す（未保存の基準点は、書く中身を取った時点。04 §7.4）。書き終えたら
         ''' <see cref="CompleteSave"/> を呼ぶ。
         ''' </summary>
         Public Function BeginSave() As SavePoint
             EndMerge()
-            Return New SavePoint(_text, If(_position > 0, _history(_position - 1), Nothing), _dropped)
+            Return New SavePoint(_text, _history.Last, _history.Dropped)
         End Function
 
         ''' <summary>
@@ -644,12 +625,7 @@ Namespace Editing
             If point Is Nothing Then Throw New ArgumentNullException(NameOf(point))
             If Not saved Then Return
             Me.Stamp = stamp
-            If point.Last Is Nothing Then
-                _savedPosition = If(point.Dropped = _dropped, 0, -1)
-            Else
-                Dim index As Integer = _history.IndexOf(point.Last)
-                _savedPosition = If(index >= 0, index + 1, -1)
-            End If
+            _history.MarkSaved(point.Last, point.Dropped)
         End Sub
 
         ''' <summary>
@@ -658,41 +634,15 @@ Namespace Editing
         ''' 位置へたどれないときは、そのままの行を返す。
         ''' </summary>
         Public Function SavedLineOf(line As Integer) As Integer
-            If _savedPosition < 0 OrElse _savedPosition = _position Then Return line
-            Dim result As Integer = line
-            If _savedPosition < _position Then
-                For i As Integer = _position - 1 To _savedPosition Step -1
-                    If _history(i).Backward IsNot Nothing Then result = _history(i).Backward.Apply(result)
-                Next
-            Else
-                For i As Integer = _position To _savedPosition - 1
-                    If _history(i).Forward IsNot Nothing Then result = _history(i).Forward.Apply(result)
-                Next
-            End If
-            Return result
+            Return _history.SavedLineOf(line)
         End Function
-
-        ''' <summary>履歴の 1 組（置き換えと、当てたとき・戻したときの行のずれ。行がずれない組は Nothing）。</summary>
-        Friend NotInheritable Class HistoryEntry
-
-            Public Sub New(edit As TextEdit, forward As LineShift, backward As LineShift)
-                Me.Edit = edit
-                Me.Forward = forward
-                Me.Backward = backward
-            End Sub
-
-            Public ReadOnly Property Edit As TextEdit
-            Public ReadOnly Property Forward As LineShift
-            Public ReadOnly Property Backward As LineShift
-
-        End Class
 
     End Class
 
     ''' <summary>保存を始めたときの中身と、履歴の最後の組（<see cref="EditSession.BeginSave"/>）。</summary>
     Public NotInheritable Class SavePoint
 
-        Friend Sub New(text As String, last As EditSession.HistoryEntry, dropped As Integer)
+        Friend Sub New(text As String, last As HistoryEntry, dropped As Integer)
             Me.Text = text
             Me.Last = last
             Me.Dropped = dropped
@@ -702,7 +652,7 @@ Namespace Editing
         Public ReadOnly Property Text As String
 
         ''' <summary>保存を始めたときの履歴の最後の組（なければ Nothing）。</summary>
-        Friend ReadOnly Property Last As EditSession.HistoryEntry
+        Friend ReadOnly Property Last As HistoryEntry
 
         ''' <summary>保存を始めたときまでに捨てた組の数（履歴が空のときの保存位置を確かめる）。</summary>
         Friend ReadOnly Property Dropped As Integer

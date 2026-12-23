@@ -47,6 +47,8 @@ Partial Public Class ExplorerForm
             SetPreviewSize()
             ' サイドバーの字下げ（TreeView.Indent も WinForms が DPI に合わせない。M4-08）
             SidebarTree.Indent = LogicalToDeviceUnits(SidebarIndent)
+            ' サイドバーのアイコンの大きさ（イメージリストも WinForms は DPI に合わせない。M4-370）
+            FitSidebarImageSize()
             ' 行の間（M4-34。文字の高さが変わっていれば測り直す）
             TreeViewStyle.SetRowSpacing(SidebarTree, LogicalToDeviceUnits(RowSpacing))
             For Each pane As ExplorerPane In _panes
@@ -178,7 +180,8 @@ Partial Public Class ExplorerForm
         Next
         Dim placement As WindowPlacement = Nothing
         If PlacementSource IsNot Nothing AndAlso Not PlacementSource.IsDisposed Then
-            Dim offset As Integer = LogicalToDeviceUnits(NewWindowOffset)
+            ' ずらす量は、位置を引き継ぐ窓の DPI で決める（この窓は、作ったときのシステムの DPI のままのことがある。M4-370）
+            Dim offset As Integer = SplitLayout.ToDevice(NewWindowOffset, PlacementSource.DeviceDpi)
             Dim source As Rectangle = If(PlacementSource.WindowState = FormWindowState.Normal, PlacementSource.Bounds, PlacementSource.RestoreBounds)
             source.Offset(offset, offset)
             placement = WindowPlacement.FromRectangle(source, PlacementSource.WindowState = FormWindowState.Maximized)
@@ -192,7 +195,12 @@ Partial Public Class ExplorerForm
         _applyingDpiLayout = True
         Try
             StartPosition = FormStartPosition.Manual
-            Bounds = placement.ToRectangle()
+            Dim target As Rectangle = placement.ToRectangle()
+            Dim dpiBefore As Integer = DeviceDpi
+            Bounds = target
+            ' 拡大率の違うモニターの位置なら、DPI の変化の知らせ（WM_DPICHANGED。この中で同期して届く）で WinForms が OS の勧める大きさへ縮めるので、
+            ' 保存した大きさ（そのモニターでの画素）へ戻す（M4-369）。モニターの間を利用者が引きずって移したときは、勧められた大きさに従う
+            If DeviceDpi <> dpiBefore Then Bounds = target
             If placement.Maximized Then WindowState = FormWindowState.Maximized
         Finally
             _applyingDpiLayout = False
@@ -201,6 +209,12 @@ Partial Public Class ExplorerForm
 
     ''' <summary>新しいウィンドウを、開いたウィンドウからずらす量（96 DPI での値）。</summary>
     Private Const NewWindowOffset As Integer = 30
+
+    ''' <summary>OS のシャットダウンの前に、閉じずに状態を設定へ書く（HostForm が保存の前に呼ぶ。確かめは出さない。何度呼んでもよい。M4-327）。</summary>
+    Friend Sub SaveStateForShutdown()
+        If IsDisposed OrElse Not _layoutReady Then Return
+        SaveWindowState()
+    End Sub
 
     ''' <summary>閉じるときに、ウィンドウの状態を設定に覚える（最後に閉じたウィンドウのものが残る。保存はホストが終了時に行う）。</summary>
     Private Sub SaveWindowState()

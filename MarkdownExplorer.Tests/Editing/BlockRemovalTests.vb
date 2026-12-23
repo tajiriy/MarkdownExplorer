@@ -272,4 +272,59 @@ Public Class BlockRemovalTests
         Assert.IsNull(TableAlignment.RightAlignNumericColumns(words, EditRendering.Check(words, Token).Blocks(0)))
     End Sub
 
+    ''' <summary>外側の項目と同じ行で始まる項目の削除は、外側の印を残す（B-ED-05。M4-292）。</summary>
+    <TestMethod>
+    Public Sub DeletesItemStartingOnOuterItemLine()
+        Assert.AreEqual("- - b", DeleteBlock(Join("- - a", "  - b"), EditBlockKind.ListItem, 1))
+        Assert.AreEqual("- 2. b", DeleteBlock(Join("- 1. a", "  2. b"), EditBlockKind.ListItem, 1))
+        ' 2 つ目の項目は、行ごと消す（外側の印の行ではない）
+        Assert.AreEqual("- - a", DeleteBlock(Join("- - a", "  - b"), EditBlockKind.ListItem, 2))
+    End Sub
+
+    ''' <summary>段落の直前のリンクの参照の定義は、段落を削除しても残す（B-ED-06。M4-292）。</summary>
+    <TestMethod>
+    Public Sub KeepsLinkReferenceDefinitionBeforeParagraph()
+        Dim result As String = DeleteBlock(Join("[a]: /u", "本文", "", "次"), EditBlockKind.Paragraph, 0)
+        Assert.AreEqual(Join("[a]: /u", "", "次"), result)
+    End Sub
+
+    ''' <summary>列を折り返さない印の位置は構文木の見出しのセルから取る: リストの印と同じ行で始まる表・見出しのコードの中の <c>|</c> でもずれない（B-ED-07。M4-293）。</summary>
+    <TestMethod>
+    Public Sub NoWrapUsesParsedHeaderCells()
+        Dim listed As String = Join("- | a | b |", "  |---|---|", "  | 1 | 2 |")
+        Dim listedTable As EditBlock = EditRendering.Check(listed, Token).Blocks.First(Function(b) b.Kind = EditBlockKind.Table)
+        Dim listedAdded As String = Applied(listed, TableAlignment.SetNoWrap(listed, listedTable, 0, True).Edit)
+        Assert.AreEqual(Join("- | a<!-- nowrap --> | b |", "  |---|---|", "  | 1 | 2 |"), listedAdded)
+        CollectionAssert.AreEqual(New Integer() {0}, TableAlignment.NoWrapColumns(EditRendering.Check(listedAdded, Token).Blocks.First(Function(b) b.Kind = EditBlockKind.Table)))
+
+        Dim code As String = Join("| `x|y` | b |", "|---|---|", "| 1 | 2 |")
+        Dim codeTable As EditBlock = EditRendering.Check(code, Token).Blocks(0)
+        Dim codeAdded As String = Applied(code, TableAlignment.SetNoWrap(code, codeTable, 1, True).Edit)
+        Assert.AreEqual(Join("| `x|y` | b<!-- nowrap --> |", "|---|---|", "| 1 | 2 |"), codeAdded)
+        CollectionAssert.AreEqual(New Integer() {1}, TableAlignment.NoWrapColumns(EditRendering.Check(codeAdded, Token).Blocks(0)))
+    End Sub
+
+    ''' <summary>見出し・区切り線を空行なしで挟んだ段落の削除は、前後の見出し・区切り線を巻き込まない（T-13。M4-295）。</summary>
+    <TestMethod>
+    Public Sub DeletesParagraphBetweenHeadingAndRuleWithoutBlankLines()
+        Assert.AreEqual(Join("# H", "***", "x"), DeleteBlock(Join("# H", "para", "***", "x"), EditBlockKind.Paragraph, 0))
+        Assert.AreEqual(Join("# H", "# I"), DeleteBlock(Join("# H", "para", "# I"), EditBlockKind.Paragraph, 0))
+        Assert.AreEqual(Join("# H", "", "x"), DeleteBlock(Join("# H", "para", "", "x"), EditBlockKind.Paragraph, 0))
+    End Sub
+
+    ''' <summary>CR だけの改行の文書でも、ブロックの削除は行を取り違えない（T-13。M4-295）。</summary>
+    <TestMethod>
+    Public Sub DeletesBlocksInCrOnlyDocuments()
+        Dim cr As String = vbCr
+        Assert.AreEqual("a" & cr & cr & "c", DeleteBlock("a" & cr & cr & "b" & cr & cr & "c", EditBlockKind.Paragraph, 1))
+        Assert.AreEqual("- a" & cr & "- c", DeleteBlock("- a" & cr & "- b" & cr & "- c", EditBlockKind.ListItem, 1))
+    End Sub
+
+    ''' <summary>同じ行の項目の削除を、CRLF の文書と引用の中でも（外側の印・引用の印を残す。B-ED-05。M4-292）。</summary>
+    <TestMethod>
+    Public Sub DeletesItemStartingOnOuterItemLineInCrLfAndQuote()
+        Assert.AreEqual("- - b", DeleteBlock("- - a" & vbCrLf & "  - b", EditBlockKind.ListItem, 1))
+        Assert.AreEqual("> - - b", DeleteBlock("> - - a" & vbLf & ">   - b", EditBlockKind.ListItem, 1))
+    End Sub
+
 End Class

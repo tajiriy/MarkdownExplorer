@@ -11,10 +11,12 @@ Imports Microsoft.VisualStudio.TestTools.UnitTesting
 Public Class ShellFileOperationTests
 
     Private _root As String
+    Private _testFolder As TestFolder
 
     <TestInitialize>
     Public Sub CreateFolder()
-        _root = Path.Combine(Path.GetTempPath(), "mdexplorer-tests-" & Guid.NewGuid().ToString("N"))
+        _testFolder = New TestFolder()
+        _root = _testFolder.Path
         Directory.CreateDirectory(Path.Combine(_root, "a"))
         Directory.CreateDirectory(Path.Combine(_root, "b"))
         Directory.CreateDirectory(Path.Combine(_root, "dest"))
@@ -24,7 +26,7 @@ Public Class ShellFileOperationTests
 
     <TestCleanup>
     Public Sub DeleteFolder()
-        If Directory.Exists(_root) Then Directory.Delete(_root, True)
+        If _testFolder IsNot Nothing Then _testFolder.Dispose()
     End Sub
 
     Private Function Run(build As Action(Of ShellFileOperation), Optional owner As IntPtr = Nothing) As FileOperationResult

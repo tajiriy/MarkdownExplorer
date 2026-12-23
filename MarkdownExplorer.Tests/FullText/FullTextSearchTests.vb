@@ -15,12 +15,13 @@ Public Class FullTextSearchTests
     Private Const InnerRoot As UShort = 3US
 
     Private _folder As String
+    Private _testFolder As TestFolder
     Private _database As FullTextDatabase
 
     <TestInitialize>
     Public Sub CreateDatabase()
-        _folder = IO.Path.Combine(IO.Path.GetTempPath(), "mdexplorer-tests-" & Guid.NewGuid().ToString("N"))
-        IO.Directory.CreateDirectory(_folder)
+        _testFolder = New TestFolder()
+        _folder = _testFolder.Path
         _database = New FullTextDatabase(IO.Path.Combine(_folder, "fulltext.db"))
         _database.OpenOrRecreate()
     End Sub
@@ -29,7 +30,7 @@ Public Class FullTextSearchTests
     Public Sub DeleteFolder()
         ' 検索で使い回した読む接続を閉じてから消す（開いたままだと消せない）
         _database.ReleaseReadConnections()
-        If IO.Directory.Exists(_folder) Then IO.Directory.Delete(_folder, True)
+        If _testFolder IsNot Nothing Then _testFolder.Dispose()
     End Sub
 
     Private Shared Function Content(path As String, body As String) As FullTextContent

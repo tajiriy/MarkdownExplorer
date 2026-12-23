@@ -1,4 +1,5 @@
-﻿Imports MarkdownExplorer.Core.Logging
+﻿Imports MarkdownExplorer.Core.Documents
+Imports MarkdownExplorer.Core.Logging
 Imports MarkdownExplorer.Platform
 Imports Microsoft.Web.WebView2.Core
 Imports Microsoft.Web.WebView2.WinForms
@@ -59,9 +60,11 @@ Friend NotInheritable Class DocumentWebView
         End If
         If view.IsDisposed Then Return Nothing
         Dim guard As New WebViewGuard(view, name, linkRequested, unusable)
-        Dim files As New LocalFileServer(view.CoreWebView2, name, AppServices.PreviewReads, New FileAttributesReader(), allowCloudDownload)
-        guard.ViewNavigationAllowed = AddressOf files.IsViewDocument
         Dim page As New MarkdownPage(view.CoreWebView2, name)
+        ' 外部の画像を読み込むかは、ページが使っているテンプレート（呼んだ側が TemplateUri・ChangeTemplate で決める値）に合わせる（M4-289）
+        Dim files As New LocalFileServer(view.CoreWebView2, name, AppServices.PreviewReads, New FileAttributesReader(), allowCloudDownload,
+                                         Function() PageTemplates.IsExternalImagesTemplateUri(page.TemplateUri))
+        guard.ViewNavigationAllowed = AddressOf files.IsViewDocument
         Return New DocumentWebView(environment, guard, files, page)
     End Function
 

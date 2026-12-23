@@ -9,10 +9,12 @@ Imports Microsoft.VisualStudio.TestTools.UnitTesting
 Public Class Win32DirectoryEnumeratorTests
 
     Private _root As String
+    Private _testFolder As TestFolder
 
     <TestInitialize>
     Public Sub CreateTree()
-        _root = Path.Combine(Path.GetTempPath(), "mdexplorer-tests-" & Guid.NewGuid().ToString("N"))
+        _testFolder = New TestFolder()
+        _root = _testFolder.Path
         Directory.CreateDirectory(Path.Combine(_root, "docs"))
         File.WriteAllText(Path.Combine(_root, "README.md"), "# 見出し")
         File.WriteAllBytes(Path.Combine(_root, "data.bin"), New Byte(1233) {})
@@ -20,7 +22,7 @@ Public Class Win32DirectoryEnumeratorTests
 
     <TestCleanup>
     Public Sub DeleteTree()
-        If Directory.Exists(LongPath.ToExtended(_root)) Then Directory.Delete(LongPath.ToExtended(_root), True)
+        If _testFolder IsNot Nothing Then _testFolder.Dispose()
     End Sub
 
     Private Shared Function List(path As String) As List(Of FileEntry)
@@ -84,6 +86,41 @@ Public Class Win32DirectoryEnumeratorTests
                     Dim unused As List(Of FileEntry) = New Win32DirectoryEnumerator().Enumerate(_root, source.Token).ToList()
                 End Sub)
         End Using
+    End Sub
+    ''' <summary>属性（隠し・システム・読み取り専用）を返す。ジャンクションにはリパースポイントの印が付く（T-10）。</summary>
+    <TestMethod>
+    Public Sub ReportsAttributes()
+        Dim hidden As String = Path.Combine(_root, "h.txt")
+        File.WriteAllText(hidden, "x")
+        File.SetAttributes(hidden, FileAttributes.Hidden Or FileAttributes.System Or FileAttributes.ReadOnly)
+        Dim entry As FileEntry = List(_root).Single(Function(e) e.Name = "h.txt")
+        Assert.IsTrue(entry.IsHidden)
+        Assert.IsTrue(entry.IsSystem)
+        Assert.IsTrue((entry.Attributes And FileAttributes.ReadOnly) <> 0)
+        Assert.IsFalse(entry.IsReparsePoint)
+        Dim link As String = Path.Combine(_root, "link")
+        Using mklink As Diagnostics.Process = Diagnostics.Process.Start(New Diagnostics.ProcessStartInfo("cmd.exe", "/c mklink /J """ & link & """ """ & Path.Combine(_root, "docs") & """") With {
+            .UseShellExecute = False, .CreateNoWindow = True, .RedirectStandardOutput = True})
+            mklink.StandardOutput.ReadToEnd()
+            mklink.WaitForExit()
+        End Using
+        Assert.IsTrue(Directory.Exists(link), "ジャンクションを作れなかった")
+        Dim junction As FileEntry = List(_root).Single(Function(e) e.Name = "link")
+        Assert.IsTrue(junction.IsDirectory)
+        Assert.IsTrue(junction.IsReparsePoint)
+        ' 後始末: リンクだけを消し、読み取り専用を外す
+        Directory.Delete(link, False)
+        File.SetAttributes(hidden, FileAttributes.Normal)
+    End Sub
+
+    ''' <summary>末尾にピリオドや空白がある名前（\\?\ でだけ作れる）を、削らずにそのまま返す（T-10）。</summary>
+    <TestMethod>
+    Public Sub KeepsTrailingPeriodAndSpaceInNames()
+        File.WriteAllText(LongPath.ToExtended(Path.Combine(_root, "dot.")), "x")
+        File.WriteAllText(LongPath.ToExtended(Path.Combine(_root, "space ")), "x")
+        Dim names As List(Of String) = List(_root).Select(Function(e) e.Name).ToList()
+        CollectionAssert.Contains(names, "dot.")
+        CollectionAssert.Contains(names, "space ")
     End Sub
 
 End Class

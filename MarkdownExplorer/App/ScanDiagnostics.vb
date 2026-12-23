@@ -12,7 +12,7 @@ Imports MarkdownExplorer.Platform
 ''' - 本体と同じ列挙・スキャンの流れ（<see cref="IndexService"/>。既定の除外ルール、ボリュームごとの並列度）を通す。--no-presets なら推奨の除外ルール
 '''   （プリセット）をすべて OFF にし、--include-hidden なら隠し・システムの項目も含める（技術検証 T2 と同じく、除外なしの件数で比べるため）。
 ''' - 読むだけで、ルートの中は変更しない。スナップショットとログは一時フォルダに書いて、終わったら消す（アプリの保存先は使わない）。
-''' - 結果は --out のファイル（UTF-8。省略すると一時フォルダの <c>mdexplorer-diag-scan.txt</c>）に書く。画面は出さない。
+''' - 結果は --out のファイル（UTF-8。新規作成だけで、すでにあれば測らずに断る。省略すると一時フォルダの <c>mdexplorer-diag-scan.txt</c>）に書く。画面は出さない。
 ''' - アプリが起動中だと、引数が起動中のアプリに渡るだけで測らない（単一インスタンス）。閉じてから使う。測っている間にアプリを起動すると、
 '''   その起動は測っているプロセスに渡るだけで、何も開かない。
 ''' </summary>
@@ -29,8 +29,9 @@ Friend NotInheritable Class ScanDiagnostics
 
     ''' <summary>引数に <see cref="ScanArgument"/> があれば測って True を返す（呼び出し側は起動をやめる）。なければ何もせず False。</summary>
     Public Shared Function TryRun(args As IReadOnlyList(Of String)) As Boolean
-        Dim position As Integer = IndexOfArgument(args, ScanArgument)
-        If position < 0 Then Return False
+        ' 先頭の引数のときだけ受ける（ほかの位置に紛れた引数で、診断が動かないように。S-20）
+        If args.Count = 0 OrElse Not String.Equals(args(0), ScanArgument, StringComparison.OrdinalIgnoreCase) Then Return False
+        Dim position As Integer = 0
         Dim fallback As String = Path.Combine(Path.GetTempPath(), "mdexplorer-diag-scan.txt")
         Dim outPosition As Integer = IndexOfArgument(args, "--out")
         Dim output As String = fallback
@@ -40,6 +41,9 @@ Friend NotInheritable Class ScanDiagnostics
                 lines.Add("エラー: 結果のファイルを指定してください（--out <ファイル>）")
             ElseIf outPosition >= 0 AndAlso Not Directory.Exists(Path.GetDirectoryName(Path.GetFullPath(args(outPosition + 1)))) Then
                 lines.Add("エラー: 結果のファイルのフォルダがありません: " & args(outPosition + 1))
+            ElseIf outPosition >= 0 AndAlso File.Exists(Path.GetFullPath(args(outPosition + 1))) Then
+                ' 結果は新規作成だけ（既存のファイルを上書きしない。S-20）。測る前に断る
+                lines.Add("エラー: 結果のファイルがすでにあります（上書きしません）: " & args(outPosition + 1))
             ElseIf position + 1 >= args.Count OrElse args(position + 1).StartsWith("--", StringComparison.Ordinal) Then
                 If outPosition >= 0 Then output = args(outPosition + 1)
                 lines.Add("エラー: ルートを指定してください（" & ScanArgument & " <ルート>）")
@@ -52,14 +56,24 @@ Friend NotInheritable Class ScanDiagnostics
             lines.Add("エラー: " & ex.ToString())
         End Try
         Try
-            File.WriteAllLines(output, lines, New Text.UTF8Encoding(False))
+            WriteNew(output, lines)
         Catch ex As Exception When TypeOf ex Is IOException OrElse TypeOf ex Is UnauthorizedAccessException OrElse TypeOf ex Is ArgumentException OrElse TypeOf ex Is NotSupportedException
             ' 指定の場所に書けなければ、既定の場所に書く
-            lines.Add("エラー: 結果を " & output & " に書けなかった: " & ex.Message)
+            lines.Add("エラー: 結果を " & output & " に書けなかった（すでにファイルがある場合を含む）: " & ex.Message)
             File.WriteAllLines(fallback, lines, New Text.UTF8Encoding(False))
         End Try
         Return True
     End Function
+
+    ''' <summary>結果のファイルを新規に作って書く（すでにあれば IOException。既存のファイルを上書きしない。S-20）。</summary>
+    Friend Shared Sub WriteNew(path As String, lines As IEnumerable(Of String))
+        Using stream As New FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None),
+              writer As New StreamWriter(stream, New Text.UTF8Encoding(False))
+            For Each line As String In lines
+                writer.WriteLine(line)
+            Next
+        End Using
+    End Sub
 
     Private Shared Function IndexOfArgument(args As IReadOnlyList(Of String), name As String) As Integer
         For i As Integer = 0 To args.Count - 1

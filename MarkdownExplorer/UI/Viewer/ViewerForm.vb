@@ -3,6 +3,7 @@ Imports MarkdownExplorer.Core.Documents
 Imports MarkdownExplorer.Core.FileSystem
 Imports MarkdownExplorer.Core.Index
 Imports MarkdownExplorer.Core.Logging
+Imports MarkdownExplorer.Core.Notices
 Imports MarkdownExplorer.Core.Search
 Imports MarkdownExplorer.Core.Settings
 Imports MarkdownExplorer.Core.Viewer
@@ -168,6 +169,9 @@ Public Class ViewerForm
         ' デザイナの分割の位置は 96 DPI での値。フォームの自動拡大（AutoScaleMode.Dpi）はこれを広げないので、ここで合わせる（ExplorerForm と同じ。04 §1）
         _logicalFilePanelWidth = MainSplit.SplitterDistance
         _logicalTocWidth = ContentSplit.Panel2.Width
+        ' 窓が最初から拡大率の違うモニターにあれば（OS は DPI の変化を知らせない）、知らせを自分で送って WinForms に拡大させる（窓の中心を保って大きさを合わせる）。
+        ' 保存した位置を入れる前に合わせる（入れた位置が別のモニターなら、その後は OS の本物の知らせで替わる。M4-370）
+        DpiHandles.SyncToMonitor(Me)
         RestoreWindowState()
         _layoutReady = True
         ApplyDpiLayout()
@@ -179,8 +183,8 @@ Public Class ViewerForm
         ShowStatus(ViewerStatus.Empty)
         CreateReloadWatcher()
         _webViewGuide = New WebViewGuide(ViewerGuidePanel, ViewerView, ViewerRuntimeLabel, ViewerRuntimeLink, ViewerFailedLabel, ViewerStoppedLabel,
-                                         Sub(text) MessageLabel.Text = text)
-        _links = New DocumentLinkRouter(Me, "ビューワ", Function() If(_files Is Nothing, Nothing, _files.DocumentPath), Sub(text) MessageLabel.Text = text,
+                                         Sub(text) MessageLabel.PlainText = text)
+        _links = New DocumentLinkRouter(Me, "ビューワ", Function() If(_files Is Nothing, Nothing, _files.DocumentPath), Sub(text) MessageLabel.PlainText = text,
                                         AddressOf OpenLink)
         Dim service As IndexService = AppServices.Index
         If service IsNot Nothing Then AddHandler service.Loaded, AddressOf IndexService_Loaded
@@ -206,14 +210,15 @@ Public Class ViewerForm
     ''' <summary>
     ''' 文書を開く（02 §7.3。M2-39）。履歴に積み（今の文書と同じなら積まずに読み直す）、本文に出す。本文の WebView2 を用意する前なら、用意できたときに出す。
     ''' fragment は、描いた後にスクロールする見出し（リンクの # の後。M2-40）。allowArchive が False（起動の引数）なら、zip の中のパスは見つからないパスと
-    ''' 同じに扱う（02 §5.6。M4-108a）。UI スレッドで呼ぶ。
+    ''' 同じに扱う（02 §5.6。M4-108a）。recordUsage が True なら、実際に開くときに利用として数える（編集モードの未保存の確かめでキャンセルしたら数えない。
+    ''' M4-329）。UI スレッドで呼ぶ。
     ''' </summary>
     Friend Sub OpenDocument(path As String, Optional fragment As String = Nothing, Optional highlightTerms As IReadOnlyList(Of String) = Nothing,
-                            Optional allowArchive As Boolean = True)
+                            Optional allowArchive As Boolean = True, Optional recordUsage As Boolean = False)
         If String.IsNullOrEmpty(path) OrElse IsDisposed Then Return
         ' 編集モードなら、未保存の変更を確かめ、編集モードを終えてから開く（02 §7.7）
         If _edit IsNot Nothing Then
-            AfterLeavingEditMode(Sub() OpenDocument(path, fragment, highlightTerms, allowArchive))
+            AfterLeavingEditMode(Sub() OpenDocument(path, fragment, highlightTerms, allowArchive, recordUsage))
             Return
         End If
         If allowArchive Then
@@ -222,6 +227,7 @@ Public Class ViewerForm
             _archiveRefused.Add(path)
         End If
         _history.Navigate(path)
+        If recordUsage Then AppServices.RecordUsage(path, False)
         _pendingFragment = fragment
         ' 本文検索の結果から開いたなら、その語を強調する。ほかの開き方（リンク・ファイルパネル・Ctrl+P）では強調を消す（02 §3.9。M3-09）
         _pendingBodyTerms = highlightTerms
@@ -303,25 +309,37 @@ Public Class ViewerForm
         Dim width As Integer = Math.Max(0, ViewerToolStrip.DisplayRectangle.Width - others - PathLabel.Margin.Horizontal - LogicalToDeviceUnits(2))
         If PathLabel.Width <> width Then PathLabel.Width = width
         Dim path As String = _history.Current
-        PathLabel.Text = If(path Is Nothing, "", FitText(path, width - LogicalToDeviceUnits(8), PathLabel.Font))
+        PathLabel.PlainText = If(path Is Nothing, "", FitText(path, width - LogicalToDeviceUnits(8), PathLabel.Font))
     End Sub
 
-    ''' <summary>text が width に収まらなければ、先頭を「…」にして、収まるだけの末尾を残す（末尾のファイル名を優先して見せる）。</summary>
+    ''' <summary>
+    ''' text が width に収まらなければ、先頭を「…」にして、収まるだけの末尾を残す（末尾のファイル名を優先して見せる）。幅は、ToolStrip に出すときの
+    ''' アンパサンドの扱い（<see cref="PlainToolStripLabel"/> が 2 つにして、1 つとして描かれる）に合わせて、置き換える前の文字を NoPrefix で測る。
+    ''' サロゲートペアの途中では切らない。返すのは置き換える前の文字で、出すときは <see cref="PlainToolStripLabel.PlainText"/> に入れる。
+    ''' </summary>
     Private Shared Function FitText(text As String, width As Integer, font As Font) As String
         If width <= 0 Then Return ""
-        If TextRenderer.MeasureText(text, font).Width <= width Then Return text
+        Const flags As TextFormatFlags = TextFormatFlags.NoPrefix
+        If TextRenderer.MeasureText(text, font, New Size(Integer.MaxValue, Integer.MaxValue), flags).Width <= width Then Return text
         ' 末尾の何文字を残せるか（残す文字が多いほど幅が広い。二分探索）
         Dim low As Integer = 0
         Dim high As Integer = text.Length
         While low < high
             Dim middle As Integer = (low + high + 1) \ 2
-            If TextRenderer.MeasureText("…" & text.Substring(text.Length - middle), font).Width <= width Then
+            If TextRenderer.MeasureText("…" & TailOf(text, middle), font, New Size(Integer.MaxValue, Integer.MaxValue), flags).Width <= width Then
                 low = middle
             Else
                 high = middle - 1
             End If
         End While
-        Return If(low = 0, "…", "…" & text.Substring(text.Length - low))
+        Return If(low = 0, "…", "…" & TailOf(text, low))
+    End Function
+
+    ''' <summary>text の末尾の count 文字。先頭がサロゲートペアの後半なら、その 1 文字を除く（ペアの途中で切らない。M4-329）。</summary>
+    Private Shared Function TailOf(text As String, count As Integer) As String
+        Dim start As Integer = text.Length - count
+        If start > 0 AndAlso start < text.Length AndAlso Char.IsLowSurrogate(text(start)) Then start += 1
+        Return text.Substring(start)
     End Function
 
     Private Sub ViewerToolStrip_SizeChanged(sender As Object, e As EventArgs) Handles ViewerToolStrip.SizeChanged
@@ -385,9 +403,9 @@ Public Class ViewerForm
             _page.SetStyle(_styleCss)
             Dim notice As String = snapshot.Notice
             If notice IsNot Nothing Then
-                MessageLabel.Text = notice
-            ElseIf MessageLabel.Text.StartsWith(UserStyleService.NoticePrefix, StringComparison.Ordinal) Then
-                MessageLabel.Text = ""
+                MessageLabel.ShowOwned(notice, StatusNoticeOwner.UserStyle)
+            Else
+                MessageLabel.ClearIfOwnedBy(StatusNoticeOwner.UserStyle)
             End If
         Catch ex As Exception
             ' 想定外（記録して、独自スタイルなしで続ける。Async Sub の外へ出さない）
@@ -452,294 +470,19 @@ Public Class ViewerForm
         ShowGuide(WebViewGuideKind.Stopped)
     End Sub
 
-    ''' <summary>
-    ''' 文書を読み（場所ごとの関所を通して、UI スレッドの外で）、変換・URL の書き換え・サニタイズ（UI スレッドの外で）をして、本文に出す（04 §7）。
-    ''' ビューワは、利用者が開いたので、クラウドのみの文書も読む（04 §9）。大きさは 256MB まで（10MB を超えるものは、開く前に確かめている）。
-    ''' 読み込みの途中で別の文書を開いたら、結果は出さない。出したら、文書のフォルダの監視を始める（自動リロード。M2-44）。
-    ''' reloading は自動リロードの読み込み（クラウドのみになっていたら読まない。読めなくても前の表示を残す。<see cref="LoadFailed"/>）。
-    ''' </summary>
-    Private Async Sub LoadDocument(path As String, Optional keepScroll As Boolean = False, Optional fragment As String = Nothing, Optional reloading As Boolean = False)
-        _loadVersion += 1
-        Dim version As Integer = _loadVersion
-        ' 利用者の読み込み（開く・F5）の間は、自動リロードを待たせる（F5 でクラウドのみのファイルを読んでいる途中に、読まない読み込みで取り消さないように）
-        If Not reloading Then _userLoadVersion = version
-        ' 前の読み込みの変換は、まだ始めていなければ始めない（読み込み〔関所の中〕は止められないので、終わった後に版を確かめて捨てる）
-        If _loadCancellation IsNot Nothing Then _loadCancellation.Cancel()
-        Dim cancellation As New Threading.CancellationTokenSource()
-        _loadCancellation = cancellation
-        Dim token As Threading.CancellationToken = cancellation.Token
-        Try
-            Dim prepared As PreparedDocument = Await TakePrepared(path, reloading, token)
-            ' 読む間に編集モードに入った（編集の本文を、閲覧モードの本文・知らせで上書きしない。編集を始めるときに版も進める）
-            If IsDisposed OrElse version <> _loadVersion OrElse _edit IsNot Nothing Then Return
-            ' zip の中かが分かったら覚える（ボタン・ファイルパネルが使う。M4-108a）
-            If prepared.Archive IsNot Nothing OrElse prepared.Result.Outcome = GateOutcome.Completed Then
-                _preparedPath = path
-                _preparedArchive = prepared.Archive
-                UpdateEditUi()
-            End If
-            Dim result As GateResult(Of DocumentRead) = prepared.Result
-            Select Case result.Outcome
-                Case GateOutcome.TimedOut
-                    LoadFailed(version, path, reloading, "時間内に読めませんでした（ネットワークの場所が応答しない、ダウンロードに時間がかかっているなど）。F5 で読み直せます。", Nothing)
-                    ' 利用者が開いた文書は、場所が止まっていなくなったら、1 回だけ読み直す（M3-00a。その読み直しも時間切れなら、もう待たない）
-                    If Not reloading AndAlso Not String.Equals(path, _recoveredPath, StringComparison.OrdinalIgnoreCase) Then
-                        ReloadWhenPlaceRecovers(version, path, fragment)
-                    End If
-                    Return
-                Case GateOutcome.Busy
-                    LoadFailed(version, path, reloading, "確認中です（この場所への前の読み込みが、まだ終わっていません）。", ReloadFailureKind.Retry)
-                    Return
-            End Select
-            Dim read As DocumentRead = result.Value
-            token.ThrowIfCancellationRequested()
-            Select Case read.Kind
-                Case DocumentReadKind.TooLarge
-                    LoadFailed(version, path, reloading, ViewerDocument.TooLargeText(read.Size), ReloadFailureKind.Keep)
-                    Return
-                Case DocumentReadKind.NotText
-                    LoadFailed(version, path, reloading, "文字のファイルではないので、表示できません。", ReloadFailureKind.Keep)
-                    Return
-                Case DocumentReadKind.NotFile
-                    LoadFailed(version, path, reloading, "ファイルではないので、表示できません。", ReloadFailureKind.Gone)
-                    Return
-                Case DocumentReadKind.CloudOnly
-                    ' 自動リロードでだけ起きる（利用者が開いたときは、クラウドのみでも読む）。勝手にダウンロードさせない（04 §9）
-                    LoadFailed(version, path, reloading, "クラウドのみのファイルです。F5 で読み込みます。", ReloadFailureKind.Keep)
-                    Return
-            End Select
-            Dim converted As SafeDocument = prepared.Converted
-            ' 本文が参照する画像の判定（UNC の共有）に使うので、ページに出す前に設定する
-            _files.DocumentPath = path
-            _page.Show(converted.Html, New RenderTiming(path, prepared.Started, prepared.ReadMilliseconds, prepared.ConvertMilliseconds), keepScroll, fragment)
-            ' PDF 出力の写しに使う（02 §7.6。M4-45）
-            _shownHtml = converted.Html
-            _shownPath = path
-            _shownArchive = prepared.Archive
-            ShowOutline(converted.Outline)
-            ShowFilePanelFor(path, prepared.Archive)
-            ShowStatus(ViewerStatus.For(read.EncodingName, read.Size, read.LastWriteTimeUtc))
-            ClearReloadNotice()
-            If prepared.Archive Is Nothing Then
-                If AutoReloadLabel.Text = ArchiveDocument.AutoReloadText Then SetStatusLabel(AutoReloadLabel, "")
-                WatchDocument(path)
-            Else
-                ' zip の中の文書は見張らない（F5 で zip から取り出し直す。02 §5.6。M4-108a）
-                StopWatchingDocument()
-                SetStatusLabel(AutoReloadLabel, ArchiveDocument.AutoReloadText)
-            End If
-            _showingDocument = True
-            UpdateEditUi()
-            ' 出せたので、時間切れの後の読み直しの印を外す（次に時間切れになったら、また 1 回読み直す）
-            _recoveredPath = Nothing
-            RefreshFind(reloading OrElse keepScroll)
-            ' 本文検索の語で強調する（開いたときは最初の一致へ。自動リロード・F5 で描き直したときは、同じ語で強調し直してスクロールは保つ。M3-09）
-            RefreshBodyHighlight(scroll:=Not (reloading OrElse keepScroll))
-        Catch ex As OperationCanceledException
-            ' 別の文書を開いた・案内を出した（この読み込みの結果は出さない）
-        Catch ex As DocumentTooComplexException
-            LoadFailed(version, path, reloading, "入れ子が深すぎるので、表示できません。", ReloadFailureKind.Keep)
-        Catch ex As ZipExtractException
-            ' zip の中の取り出さない項目（パスワード付きなど。02 §5.6。M4-108a）
-            AppServices.Log.Write(LogLevel.Info, "ビューワで zip の中の文書を取り出さなかった: " & path & "（" & ZipExtractor.ReasonOf(ex.Problem) & "）")
-            LoadFailed(version, path, reloading, If(Core.Preview.ArchivePreview.RefusedNote(ex.Problem), "zip から取り出せませんでした。"), ReloadFailureKind.Keep)
-        Catch ex As IO.InvalidDataException
-            AppServices.Log.Write(LogLevel.Info, "ビューワで zip の中の文書を取り出せなかった（zip が壊れている）: " & path)
-            LoadFailed(version, path, reloading, "zip から取り出せませんでした（zip が壊れています）。", ReloadFailureKind.Keep)
-        Catch ex As Exception When LocationChecker.IsExpected(ex)
-            ' 見つからない・アクセス拒否・切断など（想定内）
-            AppServices.Log.Write(LogLevel.Info, If(reloading, "ビューワの自動リロードで読めなかった: ", "ビューワで読めなかった: ") & path & "（" & ex.GetType().Name & "）")
-            LoadFailed(version, path, reloading, "読めませんでした。" & DocumentReader.FailureText(ex, path), AutoReload.Classify(ex))
-        Catch ex As Exception
-            ' 想定外（記録して知らせる。Async Sub の外へ出さない）
-            AppServices.Log.Write(LogLevel.Error, "ビューワで表示できなかった: " & path, ex)
-            LoadFailed(version, path, reloading, "表示できませんでした（ログを確認してください）。", ReloadFailureKind.Keep)
-        Finally
-            If _userLoadVersion = version Then _userLoadVersion = 0
-        End Try
-    End Sub
-
-    ''' <summary>文書の読み込みと変換の結果（<see cref="PrepareAsync"/>。M2-57）。</summary>
-    Private NotInheritable Class PreparedDocument
-
-        Friend Sub New(started As Long, result As GateResult(Of DocumentRead), readMilliseconds As Double, converted As SafeDocument, convertMilliseconds As Double,
-                       archive As ArchivePath)
-            Me.Started = started
-            Me.Result = result
-            Me.ReadMilliseconds = readMilliseconds
-            Me.Converted = converted
-            Me.ConvertMilliseconds = convertMilliseconds
-            Me.Archive = archive
-        End Sub
-
-        ''' <summary>読み込みを始めた時刻（Stopwatch の値。表示の時間の始点）。</summary>
-        Friend ReadOnly Property Started As Long
-        Friend ReadOnly Property Result As GateResult(Of DocumentRead)
-        Friend ReadOnly Property ReadMilliseconds As Double
-        ''' <summary>変換した本文（読めて、文字のファイルだったときだけ。それ以外は Nothing）。</summary>
-        Friend ReadOnly Property Converted As SafeDocument
-        Friend ReadOnly Property ConvertMilliseconds As Double
-        ''' <summary>zip の中の文書なら、その場所（zip の中でない・分からなかった〔確かめが時間切れ〕なら Nothing。M4-108a）。</summary>
-        Friend ReadOnly Property Archive As ArchivePath
-
-    End Class
-
-    ''' <summary>
-    ''' path を読み（場所ごとの関所を通して、UI スレッドの外で）、読めたら変換・URL の書き換え・サニタイズをする（UI スレッドの外で）。ページには出さないので、
-    ''' 本文の WebView2 を用意する前に始めてよい（M2-57）。外部の画像の扱いは <see cref="_externalImages"/>（Load で決める）に従う。UI スレッドで呼ぶ。
-    ''' 変換できない（入れ子が深すぎるなど）・読めない（想定内・想定外）ときの例外は、そのまま返す（受け取った <see cref="LoadDocument"/> が扱う）。
-    ''' </summary>
-    Private Async Function PrepareAsync(path As String, reloading As Boolean, token As Threading.CancellationToken) As Task(Of PreparedDocument)
-        Dim started As Long = Stopwatch.GetTimestamp()
-        Dim reader As New FileAttributesReader()
-        Dim archive As ArchivePath = Nothing
-        Dim result As GateResult(Of DocumentRead) = Nothing
-        If ArchiveDocument.MayBeInZip(path) AndAlso Not _archiveRefused.Contains(path) Then
-            ' 途中の .zip がファイルか（zip の中か）を、場所ごとの関所で確かめる。zip の中なら、取り出して読む（02 §5.6。M4-108a。起動の引数で
-            ' 渡されたパスは読まない。ここは最初の Await の前なので、UI スレッドで見る）
-            Dim split As GateResult(Of ArchivePath) =
-                Await AppServices.PreviewReads.RunAsync(path, Function() New ZipBrowser(AppServices.ZipCatalogs, reader).Split(path), token)
-            If split.Outcome <> GateOutcome.Completed Then
-                result = split.WithValue(Of DocumentRead)(Nothing)
-            ElseIf split.Value IsNot Nothing AndAlso Not split.Value.IsRoot Then
-                archive = split.Value
-                result = Await ReadArchiveDocumentAsync(archive, reader, reloading, token)
-            End If
-        End If
-        If result Is Nothing Then
-            result = Await AppServices.PreviewReads.RunLongAsync(path, Function() DocumentReader.Read(path, reader, ViewerDocument.MaxBytes, allowCloudDownload:=Not reloading),
-                                                                 ReadGate.LongReadTimeout, turnCancellation:=token)
-        End If
-        Dim readMilliseconds As Double = RenderTiming.Since(started)
-        If result.Outcome <> GateOutcome.Completed OrElse result.Value.Kind <> DocumentReadKind.Read Then
-            Return New PreparedDocument(started, result, readMilliseconds, Nothing, 0, archive)
-        End If
-        token.ThrowIfCancellationRequested()
-        Dim hardLineBreaks As Boolean = AppServices.Settings.Viewer.HardLineBreaks
-        Dim externalImages As Boolean = _externalImages
-        Dim converting As Long = Stopwatch.GetTimestamp()
-        Dim text As String = result.Value.Text
-        Dim converted As SafeDocument = Await Task.Run(Function() MarkdownConverter.ToSafeDocument(text, path, allowExternalImages:=externalImages, hardLineBreaks:=hardLineBreaks), token)
-        Return New PreparedDocument(started, result, readMilliseconds, converted, RenderTiming.Since(converting), archive)
-    End Function
-
-    ''' <summary>
-    ''' zip の中の文書 location を、zip の共有の待ち合わせを取ってから、場所ごとの関所（長い順番）で取り出して読む（02 §5.6。04 §15。M4-108a）。利用者が開いた
-    ''' 読み込みなので、クラウドのみの zip も読む（自動リロードはしないので、reloading は来ない）。変換の基準は zip の中のパス（呼び出し側）。
-    ''' </summary>
-    Private Shared Function ReadArchiveDocumentAsync(location As ArchivePath, reader As IFileEntryReader, reloading As Boolean,
-                                                     token As Threading.CancellationToken) As Task(Of GateResult(Of DocumentRead))
-        Dim fetcher As ZipItemFetcher = AppServices.ZipItems
-        If fetcher Is Nothing Then Throw New InvalidOperationException("保存先を用意する前に、zip から取り出そうとしました。")
-        Dim zipPath As String = location.ZipPath
-        Dim allowCloud As Boolean = Not reloading
-        Return ZipReads.RunLockedAsync(zipPath, Function() ArchiveDocument.Read(fetcher, location, reader, ViewerDocument.MaxBytes, allowCloud, token),
-                                       Function(work) AppServices.PreviewReads.RunLongAsync(zipPath, work, ReadGate.LongReadTimeout, turnCancellation:=token),
-                                       token)
-    End Function
-
-    ''' <summary>
-    ''' path の読み込みと変換の結果を待つ Task。先に始めておいた最初の文書の読み込み（<see cref="_prefetch"/>）が同じ文書なら、それを使う（自動リロードでは
-    ''' 使わない）。使わなかった先の読み込みは捨てる。
-    ''' </summary>
-    Private Function TakePrepared(path As String, reloading As Boolean, token As Threading.CancellationToken) As Task(Of PreparedDocument)
-        Dim prefetch As Task(Of PreparedDocument) = _prefetch
-        _prefetch = Nothing
-        If prefetch IsNot Nothing Then
-            If Not reloading AndAlso String.Equals(_prefetchPath, path, StringComparison.OrdinalIgnoreCase) Then Return prefetch
-            DiscardPrefetch(prefetch)
-        End If
-        Return PrepareAsync(path, reloading, token)
-    End Function
-
-    ''' <summary>
-    ''' 使わなかった先の読み込みを捨てる（出す前に別の文書を開いた・閉じた）。失敗していたら、Debug の記録だけにする（その文書は出さないので、知らせない。
-    ''' 例外を観測しないまま残さない）。
-    ''' </summary>
-    Private Shared Sub DiscardPrefetch(prefetch As Task(Of PreparedDocument))
-        If prefetch Is Nothing Then Return
-        prefetch.ContinueWith(
-            Sub(done) AppServices.Log.Write(LogLevel.Debug, "ビューワ: 使わなかった先の読み込みが失敗していた", done.Exception),
-            Threading.CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted Or TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default)
-    End Sub
-
     ''' <summary>時間切れの後に、場所が止まっていなくなるのを待つ間（確かめる間隔と、待つ上限）。</summary>
     Private Shared ReadOnly RecoverCheckInterval As TimeSpan = TimeSpan.FromSeconds(2)
     Private Shared ReadOnly RecoverWaitLimit As TimeSpan = TimeSpan.FromMinutes(5)
-
-    ''' <summary>時間切れの後に読み直した文書（その読み直しも時間切れなら、もう読み直さない。出せたら Nothing に戻す）。</summary>
-    Private _recoveredPath As String
-
-    ''' <summary>
-    ''' 利用者が開いた文書の読み込みが時間切れになったら、関所の場所が止まっていなくなる（時間切れの読み込みが返る。順番待ちの時間切れなら、すぐ）のを待ち、
-    ''' 同じ文書を出したままなら 1 回だけ読み直す（M3-00a。ダウンロードが 2 分を超えて終わったときなど）。見出しの位置（fragment）も引き継ぐ。別の文書を開いた・
-    ''' ほかの読み込みが始まった・閉じた・5 分たったら、やめる。
-    ''' </summary>
-    Private Async Sub ReloadWhenPlaceRecovers(version As Integer, path As String, fragment As String)
-        Try
-            Dim waited As TimeSpan = TimeSpan.Zero
-            Do
-                Await Task.Delay(RecoverCheckInterval)
-                waited += RecoverCheckInterval
-                If IsDisposed OrElse version <> _loadVersion Then Return
-                If Not AppServices.PreviewReads.IsStalled(path) Then Exit Do
-                If waited >= RecoverWaitLimit Then Return
-            Loop
-            AppServices.Log.Write(LogLevel.Info, "ビューワ: 時間切れの読み込みが返ったので、読み直す: " & path)
-            _recoveredPath = path
-            LoadDocument(path, keepScroll:=False, fragment:=fragment)
-        Catch ex As Exception
-            ' 想定外（記録する。Async Sub の外へ出さない）
-            AppServices.Log.Write(LogLevel.Error, "ビューワ: 時間切れの後の読み直しの途中で想定外のエラー", ex)
-        End Try
-    End Sub
-
-    ''' <summary>
-    ''' 読み込みに失敗した（今の読み込みのときだけ扱う）。利用者が開いた読み込みなら、本文の代わりに知らせを出し、自動リロードをやめる。自動リロードの読み込みなら、
-    ''' 前の表示を残す（02 §7.4）。kind が Gone（削除・移動された）ならその旨を、Keep ならステータスバーに理由を出し、Retry（共有違反など）なら間を置いてやり直す。
-    ''' Nothing なら何も出さない（応答しない場所。次の保存の知らせで読み直す）。
-    ''' </summary>
-    Private Sub LoadFailed(version As Integer, path As String, reloading As Boolean, text As String, kind As ReloadFailureKind?)
-        If IsDisposed OrElse version <> _loadVersion Then Return
-        If Not reloading Then
-            ShowNotice(version, text)
-            Return
-        End If
-        If Not kind.HasValue Then
-            AppServices.Log.Write(LogLevel.Info, "ビューワの自動リロードで読めなかったので、前の表示を残す: " & path & "（" & text & "）")
-            Return
-        End If
-        Select Case kind.Value
-            Case ReloadFailureKind.Gone
-                AppServices.Log.Write(LogLevel.Info, "ビューワ: 表示中のファイルがなくなった（前の表示を残す）: " & path)
-                ShowReloadNotice("このファイルは削除されたか、移動されました（前の表示のままです）。")
-            Case ReloadFailureKind.Retry
-                RetryAutoReload(version, path)
-            Case Else
-                ShowReloadNotice("更新を表示できませんでした（前の表示のままです）: " & text)
-        End Select
-    End Sub
-
-    ''' <summary>今の読み込みのときだけ、知らせを出す（本文の画像の判定の基準は外す）。自動リロードはやめる（次に文書を出したら始め直す）。</summary>
-    Private Sub ShowNotice(version As Integer, text As String)
-        If IsDisposed OrElse version <> _loadVersion OrElse _page Is Nothing Then Return
-        _files.DocumentPath = Nothing
-        _page.ShowNotice(text)
-        ShowStatus(ViewerStatus.Empty)
-        ShowOutline(Nothing)
-        ClearReloadNotice()
-        StopWatchingDocument()
-        _showingDocument = False
-        _shownHtml = Nothing
-        UpdateEditUi()
-        RefreshFind(False)
-        RefreshBodyHighlight(scroll:=False)
-    End Sub
 
     ''' <summary>
     ''' 目次パネルに、文書の見出し（H1〜H4）を階層で出す（02 §7.2。M2-41。段が飛んでいても、手前の浅い見出しの下に置く）。items が Nothing なら空にする。
     ''' </summary>
     Private Sub ShowOutline(items As IReadOnlyList(Of OutlineItem))
+        ' 件数を切る（先頭 5,000 件と「以下は省略」の行。M4-328）。見出しだけを並べた巨大な文書で、UI スレッドが長く止まらないように
+        Dim omitted As Integer
+        items = OutlineLimits.LimitOutline(items, omitted)
+        ' 前の目次と同じ（段・文字・id）なら作り直さない（自動リロードで、利用者が閉じた節が開き直されない。M4-328）
+        If items IsNot Nothing AndAlso _shownOutline IsNot Nothing AndAlso omitted = _shownOutlineOmitted AndAlso OutlineLimits.SameOutline(items, _shownOutline) Then Return
         ' 項目を作り直す前に、ヒントを消す（ヒントを出していた項目がなくなっても、ヒントの窓は残るため。M4-232a）
         _tocTips?.Hide()
         TocTree.BeginUpdate()
@@ -747,6 +490,9 @@ Public Class ViewerForm
             TocTree.Nodes.Clear()
             _tocNodes.Clear()
             _outlineVersion += 1
+            ' ノードを作り終えるまでは「同じ目次」として覚えない（作りの途中で例外が出ても、中途半端なツリーを同じ目次と見なさない）
+            _shownOutline = Nothing
+            _shownOutlineOmitted = 0
             If items Is Nothing Then Return
             Dim parents As New List(Of Tuple(Of Integer, TreeNode))()
             For Each item As OutlineItem In items
@@ -763,12 +509,19 @@ Public Class ViewerForm
                 parents.Add(Tuple.Create(item.Level, node))
                 If Not String.IsNullOrEmpty(item.Id) AndAlso Not _tocNodes.ContainsKey(item.Id) Then _tocNodes.Add(item.Id, node)
             Next
+            If omitted > 0 Then TocTree.Nodes.Add(New TreeNode(OutlineLimits.OutlineOmittedText(omitted)) With {.ForeColor = SystemColors.GrayText})
+            _shownOutline = items
+            _shownOutlineOmitted = omitted
             TocTree.ExpandAll()
             If TocTree.Nodes.Count > 0 Then TocTree.Nodes(0).EnsureVisible()
         Finally
             TocTree.EndUpdate()
         End Try
     End Sub
+
+    ''' <summary>今 TreeView に出している目次（切った後のもの。同じ目次なら作り直さないために覚える。M4-328）と、省略した件数。</summary>
+    Private _shownOutline As IReadOnlyList(Of OutlineItem)
+    Private _shownOutlineOmitted As Integer
 
     ''' <summary>目次の見出しをクリックした（＋・－の所は除く）。本文のその見出しへスクロールする（M2-41）。</summary>
     Private Sub TocTree_NodeMouseClick(sender As Object, e As TreeNodeMouseClickEventArgs) Handles TocTree.NodeMouseClick
@@ -850,8 +603,8 @@ Public Class ViewerForm
         SetStatusLabel(ModifiedLabel, status.ModifiedText)
     End Sub
 
-    Private Shared Sub SetStatusLabel(label As ToolStripStatusLabel, text As String)
-        label.Text = text
+    Private Shared Sub SetStatusLabel(label As PlainStatusLabel, text As String)
+        label.PlainText = text
         label.Visible = text.Length > 0
     End Sub
 
@@ -890,12 +643,7 @@ Public Class ViewerForm
 
     ''' <summary>本文の上のマウスのサイドボタン（back が True なら戻る）。後で行う（閉じる途中なら何もしない）。</summary>
     Private Sub GoHistoryLater(back As Boolean)
-        If IsDisposed OrElse Not IsHandleCreated Then Return
-        Try
-            BeginInvoke(If(back, New MethodInvoker(AddressOf GoBack), New MethodInvoker(AddressOf GoForward)))
-        Catch ex As InvalidOperationException
-            ' 閉じる途中でハンドルがなくなった
-        End Try
+        PostToUi(If(back, New Action(AddressOf GoBack), New Action(AddressOf GoForward)))
     End Sub
 
     ''' <summary>ウィンドウのどこでも効くキー（03 §5.2。ほかのキーは、それぞれの機能のタスクで足す）。</summary>
@@ -1019,14 +767,14 @@ Public Class ViewerForm
             If form IsNot Nothing Then form.Dispose()
             _pdfExport = Nothing
             UpdatePdfButton()
-            MessageLabel.Text = "PDF に出力のウィンドウを開けませんでした（ログを確認してください）。"
+            MessageLabel.PlainText = "PDF に出力のウィンドウを開けませんでした（ログを確認してください）。"
         End Try
     End Sub
 
     ''' <summary>PDF を書き出した（ステータスバーに知らせる。02 §7.6。M4-46）。</summary>
     Private Sub PdfExport_Saved(path As String)
         If IsDisposed Then Return
-        MessageLabel.Text = "PDF に出力しました: " & If(FolderPath.GetName(path), path)
+        MessageLabel.PlainText = "PDF に出力しました: " & If(FolderPath.GetName(path), path)
     End Sub
 
     Private Sub PdfExport_FormClosed(sender As Object, e As FormClosedEventArgs)
@@ -1065,9 +813,8 @@ Public Class ViewerForm
         If IsDisposed OrElse String.IsNullOrEmpty(path) Then Return
         If Not HostForm.ConfirmLargeDocument(Me, path, size) OrElse IsDisposed Then Return
         Activate()
-        OpenDocument(path)
-        AppServices.RecordUsage(path, False)
-        If notice IsNot Nothing Then MessageLabel.Text = notice
+        OpenDocument(path, recordUsage:=True)
+        If notice IsNot Nothing Then MessageLabel.PlainText = notice
     End Sub
 
     ' ---- 外部エディタで開く（03 §2 の [Edit]・03 §5.2・02 §8。M2-54） ----
@@ -1086,7 +833,7 @@ Public Class ViewerForm
             If IsDisposed OrElse path Is Nothing Then Return
             ' zip の中の文書は、外部エディタで開かない（直しても zip に戻らない。02 §5.6。M4-108a）
             If CurrentInZip Then
-                MessageLabel.Text = ArchiveDocument.ReadOnlyText
+                MessageLabel.PlainText = ArchiveDocument.ReadOnlyText
                 Return
             End If
             Dim toSavedLines As Boolean = False
@@ -1096,18 +843,19 @@ Public Class ViewerForm
                 toSavedLines = choice.Value
             End If
             Dim line As Integer = 1
-            If _viewerReady AndAlso _page IsNot Nothing AndAlso _showingDocument Then
+            ' 読み込み中は、ページがまだ前の文書を出している。その行は今の文書のものではないので、尋ねない（M4-329）
+            If _viewerReady AndAlso _page IsNot Nothing AndAlso _showingDocument AndAlso String.Equals(_shownPath, path, StringComparison.OrdinalIgnoreCase) Then
                 Dim top As Integer = Await _page.RequestTopLineAsync(500)
                 If top > 0 Then line = top
                 If toSavedLines AndAlso _edit IsNot Nothing Then line = Math.Max(1, _edit.SavedLineOf(line))
             End If
             If IsDisposed Then Return
             Dim problem As String = Await EditorLauncher.OpenAsync(path, line)
-            If problem IsNot Nothing AndAlso Not IsDisposed Then MessageLabel.Text = problem
+            If problem IsNot Nothing AndAlso Not IsDisposed Then MessageLabel.PlainText = problem
         Catch ex As Exception
             ' 想定外（記録して知らせる。Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Error, "ビューワ: 外部エディタで開けなかった", ex)
-            If Not IsDisposed Then MessageLabel.Text = "外部エディタで開けませんでした（ログを確認してください）"
+            If Not IsDisposed Then MessageLabel.PlainText = "外部エディタで開けませんでした（ログを確認してください）"
         End Try
     End Sub
 
@@ -1144,11 +892,11 @@ Public Class ViewerForm
         If IsDisposed OrElse path Is Nothing Then Return
         Try
             Clipboard.SetDataObject(path, True, 5, 100)
-            MessageLabel.Text = "パスをコピーしました: " & path
+            MessageLabel.PlainText = "パスをコピーしました: " & path
         Catch ex As Runtime.InteropServices.ExternalException
             ' ほかのアプリがクリップボードを開いたまま（想定内）
             AppServices.Log.Write(LogLevel.Warning, "ビューワ: パスをクリップボードに入れられなかった", ex)
-            MessageLabel.Text = "パスをコピーできませんでした（ほかのアプリがクリップボードを使っています）"
+            MessageLabel.PlainText = "パスをコピーできませんでした（ほかのアプリがクリップボードを使っています）"
         End Try
     End Sub
 
@@ -1238,10 +986,19 @@ Public Class ViewerForm
             SetFilePanelVisible(False)
             SetTocPanelVisible(False)
             ViewerToolStrip.Visible = False
-            StatusBar.Visible = False
+            UpdateStatusBarVisible()
         Finally
             ResumeLayout()
         End Try
+    End Sub
+
+    ''' <summary>
+    ''' ステータスバーを出すか隠すか。集中モードでは隠すが、編集モードの間は出す（ほかのアプリの変更・断ったわけ・保存の結果の知らせが、ステータスバーにしか
+    ''' 出ないため。02 §7.4・03 §2。M4-330）。
+    ''' </summary>
+    Private Sub UpdateStatusBarVisible()
+        Dim visible As Boolean = Not _focusMode OrElse _edit IsNot Nothing
+        If StatusBar.Visible <> visible Then StatusBar.Visible = visible
     End Sub
 
     ''' <summary>集中モードを抜ける（Esc・F11）。ツールバー・ステータスバーを出し、パネルを入る前の表示に戻す。</summary>
@@ -1251,7 +1008,7 @@ Public Class ViewerForm
         SuspendLayout()
         Try
             ViewerToolStrip.Visible = True
-            StatusBar.Visible = True
+            UpdateStatusBarVisible()
         Finally
             ResumeLayout()
         End Try
@@ -1259,339 +1016,13 @@ Public Class ViewerForm
         SetTocPanelVisible(_tocPanelBeforeFocus)
     End Sub
 
-    ' ---- ページ内検索（02 §7.4・03 §5.2。M2-47） ----
-
-    ''' <summary>照合に使う本文の文字（本文ごと。まだ受け取っていなければ Nothing）。</summary>
-    Private _find As PageFind
-
-    ''' <summary>本文の文字を頼んで待っている本文の番号（待っていなければ 0）と、届いたときの照合のしかた。</summary>
-    Private _findWaiting As Integer
-    Private _findPendingScroll As Boolean
-    Private _findPendingKeep As Boolean
-
     ''' <summary>今の一致の範囲と、今の一致の番号（0 から）。</summary>
     Private _findMatches As New List(Of TextRange)()
     Private _findIndex As Integer
 
-    ''' <summary>照合を始めた回数（古い照合の結果は出さない）。</summary>
-    Private _findVersion As Integer
-
-    ''' <summary>本文（Markdown）を出している（知らせを出しているときは False。検索するものがない）。</summary>
-    Private _showingDocument As Boolean
-
-    ''' <summary>検索のバーを出して、検索語を選ぶ（Ctrl+F）。検索語があれば、照合し直す。</summary>
-    Private Sub ShowFind()
-        If IsDisposed OrElse Not _viewerReady Then Return
-        FindStrip.Visible = True
-        FindBox.Focus()
-        FindBox.SelectAll()
-        If FindBox.Text.Trim().Length > 0 Then RunFind(scroll:=True, keepIndex:=False)
-    End Sub
-
-    ''' <summary>検索のバーを閉じ、強調を消して、本文へフォーカスを戻す（Esc・閉じる）。</summary>
-    Private Sub HideFind()
-        If IsDisposed OrElse Not FindStrip.Visible Then Return
-        FindTimer.Stop()
-        _findVersion += 1
-        Dim matched As Boolean = _findMatches.Count > 0
-        _findMatches = New List(Of TextRange)()
-        FindCountLabel.Text = ""
-        FindStrip.Visible = False
-        ' 編集モードでは、今の一致がその場で直せる文字の中なら、そこに文字のカーソルを置く（強調を消す前に送る。02 §7.7）
-        If _page IsNot Nothing AndAlso _edit IsNot Nothing AndAlso _bodyTerms Is Nothing AndAlso matched Then _page.SendEdit(PageEditMessages.EditCaret())
-        ' バーで照合していなければ、本文検索の強調が出ているので残す（M3-09）
-        If _page IsNot Nothing AndAlso _bodyTerms Is Nothing Then _page.ClearFind()
-        If ViewerView.Visible Then ViewerView.Focus()
-    End Sub
-
-    Private Sub FindCloseButton_Click(sender As Object, e As EventArgs) Handles FindCloseButton.Click
-        HideFind()
-    End Sub
-
-    Private Sub FindPrevButton_Click(sender As Object, e As EventArgs) Handles FindPrevButton.Click
-        FindPrevious()
-    End Sub
-
-    Private Sub FindNextButton_Click(sender As Object, e As EventArgs) Handles FindNextButton.Click
-        FindNext()
-    End Sub
-
-    ''' <summary>検索語を打った（少し待ってから照合する。続けて打ったら 1 回だけ）。</summary>
-    Private Sub FindBox_TextChanged(sender As Object, e As EventArgs) Handles FindBox.TextChanged
-        FindTimer.Stop()
-        FindTimer.Start()
-    End Sub
-
-    Private Sub FindTimer_Tick(sender As Object, e As EventArgs) Handles FindTimer.Tick
-        FindTimer.Stop()
-        RunFind(scroll:=True, keepIndex:=False)
-    End Sub
-
-    ''' <summary>検索語の欄のキー（Enter は次、Shift+Enter は前。Esc はウィンドウのキー〔WindowKeyAction〕で閉じる）。</summary>
-    Private Sub FindBox_KeyDown(sender As Object, e As KeyEventArgs) Handles FindBox.KeyDown
-        Select Case e.KeyData
-            Case Keys.Enter
-                FindNext()
-            Case Keys.Shift Or Keys.Enter
-                FindPrevious()
-            Case Else
-                Return
-        End Select
-        e.Handled = True
-        e.SuppressKeyPress = True
-    End Sub
-
-    Private Sub FindNext()
-        MoveFind(True)
-    End Sub
-
-    Private Sub FindPrevious()
-        MoveFind(False)
-    End Sub
-
-    ''' <summary>
-    ''' 次（forward が False なら前）の一致へ移る（F3・Shift+F3・Enter）。検索のバーを出していなければ出す。打った後の待ちの間なら、待たずに照合する（最初の一致へ）。
-    ''' </summary>
-    Private Sub MoveFind(forward As Boolean)
-        If IsDisposed OrElse Not _viewerReady Then Return
-        ' 本文検索の強調があり、検索バーでまだ照合していなければ、バーを出さずに本文検索の一致を巡る（02 §3.9。バーに打って照合を待っている間は、バーの検索。
-        ' 一致がない〔語が見つからない・本文がない〕ときは、いつもどおりバーを出す）
-        If _bodyTerms IsNot Nothing AndAlso _bodyMatches.Count > 0 AndAlso Not (FindStrip.Visible AndAlso FindTimer.Enabled) Then
-            MoveBodyMatch(forward)
-            Return
-        End If
-        If Not FindStrip.Visible Then
-            ShowFind()
-            Return
-        End If
-        If FindTimer.Enabled Then
-            FindTimer.Stop()
-            RunFind(scroll:=True, keepIndex:=False)
-            Return
-        End If
-        Dim count As Integer = _findMatches.Count
-        If count = 0 OrElse _find Is Nothing OrElse _page Is Nothing Then Return
-        _findIndex = (_findIndex + If(forward, 1, -1) + count) Mod count
-        _page.MoveFind(_find.Sequence, _findIndex)
-        FindCountLabel.Text = PageFind.Describe(_findIndex, count)
-    End Sub
-
-    ''' <summary>
-    ''' 検索語で照合して、一致を強調する（02 §7.4）。本文の文字をまだ受け取っていなければ頼み、届いたら照合し直す。照合は UI スレッドの外で行う。
-    ''' scroll は今の一致へスクロールするか、keepIndex は今の一致の番号を保つか（自動リロード・読み直しの後）。
-    ''' </summary>
-    Private Async Sub RunFind(scroll As Boolean, keepIndex As Boolean)
-        _findVersion += 1
-        Dim version As Integer = _findVersion
-        Try
-            If IsDisposed OrElse _page Is Nothing OrElse Not _viewerReady Then Return
-            Dim query As String = FindBox.Text
-            If String.IsNullOrWhiteSpace(query) Then
-                _findMatches = New List(Of TextRange)()
-                ' 空白だけの語は照合しない（本文検索の強調が出ていれば残す）
-                If _bodyTerms Is Nothing Then _page.ClearFind()
-                FindCountLabel.Text = ""
-                Return
-            End If
-            ' バーで 1 文字以上を照合したら、本文検索の強調はやめてバーの検索に替える（02 §3.9）
-            If _bodyTerms IsNot Nothing Then ClearBodyHighlight()
-            If Not _showingDocument Then
-                ' 知らせを出している（本文がない）
-                _findMatches = New List(Of TextRange)()
-                FindCountLabel.Text = PageFind.Describe(0, 0)
-                Return
-            End If
-            Dim find As PageFind = _find
-            If find Is Nothing OrElse find.Sequence <> _page.Sequence Then
-                ' 本文の文字を頼む（届いたら、このしかたで照合し直す）
-                _find = Nothing
-                _findWaiting = _page.Sequence
-                _findPendingScroll = scroll
-                _findPendingKeep = keepIndex
-                _page.RequestFindText()
-                Return
-            End If
-            Dim matches As List(Of TextRange) = Await Task.Run(Function() find.Find(query))
-            If IsDisposed OrElse version <> _findVersion OrElse _find IsNot find OrElse Not FindStrip.Visible Then Return
-            Dim index As Integer = If(keepIndex, Math.Max(0, Math.Min(_findIndex, matches.Count - 1)), 0)
-            _findMatches = matches
-            _findIndex = index
-            _page.ShowFindHits(find.Sequence, find.TextLength, matches, index, scroll)
-            FindCountLabel.Text = PageFind.Describe(index, matches.Count)
-        Catch ex As Exception
-            ' 想定外（記録する。Async Sub の外へ出さない）
-            AppServices.Log.Write(LogLevel.Error, "ビューワ: ページ内検索に失敗した", ex)
-        End Try
-    End Sub
-
-    ''' <summary>本文の文字が届いた（ページから。WebView2 のイベントの中なので、後に回す）。</summary>
-    Private Sub FindTextLater(text As PageFindText)
-        If IsDisposed OrElse Not IsHandleCreated Then Return
-        Try
-            BeginInvoke(New MethodInvoker(Sub() OnFindText(text)))
-        Catch ex As InvalidOperationException
-            ' 閉じる途中でハンドルがなくなった
-        End Try
-    End Sub
-
-    ''' <summary>本文の文字を正規化して（UI スレッドの外で）覚え、待っていた照合をやり直す。</summary>
-    Private Async Sub OnFindText(text As PageFindText)
-        Try
-            If IsDisposed OrElse text.Sequence <> _findWaiting Then Return
-            _findWaiting = 0
-            Dim normalizer As New TextNormalizer(AppServices.Settings.Search.UnifyKana)
-            Dim find As PageFind = Await Task.Run(Function() New PageFind(text.Text, text.Sequence, normalizer))
-            If IsDisposed OrElse _page Is Nothing OrElse find.Sequence <> _page.Sequence Then Return
-            _find = find
-            ' 検索バーに語があれば照合し直す（空のバーで照合し直すと、本文検索の強調を消してしまう）。本文検索の強調を待っていれば付ける（M3-09）
-            If FindStrip.Visible AndAlso FindBox.Text.Trim().Length > 0 Then RunFind(_findPendingScroll, _findPendingKeep)
-            If _bodyPending AndAlso _bodyTerms IsNot Nothing Then ApplyBodyHighlight()
-        Catch ex As Exception
-            ' 想定外（記録する。Async Sub の外へ出さない）
-            AppServices.Log.Write(LogLevel.Error, "ビューワ: ページ内検索の本文を用意できなかった", ex)
-        End Try
-    End Sub
-
-    ''' <summary>
-    ''' 本文を替えた・知らせを出した。覚えた本文の文字を捨て、検索のバーを出していて検索語があれば、新しい本文で照合し直す（スクロールはしない。読み直しなら
-    ''' 今の一致の番号を保つ）。
-    ''' </summary>
-    Private Sub RefreshFind(sameDocument As Boolean)
-        _find = Nothing
-        _findWaiting = 0
-        _findMatches = New List(Of TextRange)()
-        If Not FindStrip.Visible OrElse FindBox.Text.Trim().Length = 0 Then Return
-        FindCountLabel.Text = ""
-        RunFind(scroll:=False, keepIndex:=sameDocument)
-    End Sub
-
-    ' ---- 本文検索から開いたときの強調（02 §3.9 の「開いたとき」。M3-09） ----
-
-    ''' <summary>次に出す文書で強調する本文検索の語（OpenDocument で受け、ShowCurrent で今の語にする）。</summary>
-    Private _pendingBodyTerms As IReadOnlyList(Of String)
-
-    ''' <summary>今の文書で強調している本文検索の語（強調していなければ Nothing）。</summary>
-    Private _bodyTerms As String()
-
     ''' <summary>本文検索の語の一致の範囲（重なる・接するものはまとめた後）と、今の一致の番号（0 から）。</summary>
     Private _bodyMatches As New List(Of TextRange)()
     Private _bodyIndex As Integer
-
-    ''' <summary>本文の文字を待って、本文検索の強調を付けようとしている（届いたら付ける）と、そのときに最初の一致へスクロールするか。</summary>
-    Private _bodyPending As Boolean
-    Private _bodyPendingScroll As Boolean
-
-    ''' <summary>強調を付け始めた回数（古い照合の結果は出さない）。</summary>
-    Private _bodyVersion As Integer
-
-    ''' <summary>ステータスバーの本文検索の知らせの頭（この知らせのときだけ、消すときに消す）。</summary>
-    Private Const BodyNoticePrefix As String = "本文検索の"
-
-    ''' <summary>今の文書で強調する本文検索の語を決める（Nothing・空なら強調しない）。語が替わったら、前の強調の知らせを消す。</summary>
-    Private Sub SetBodyTerms(terms As IReadOnlyList(Of String))
-        Dim cleaned As String() = If(terms Is Nothing, Array.Empty(Of String)(), terms.Where(Function(term) Not String.IsNullOrWhiteSpace(term)).ToArray())
-        _bodyVersion += 1
-        _bodyMatches = New List(Of TextRange)()
-        _bodyIndex = 0
-        _bodyPending = False
-        _bodyTerms = If(cleaned.Length = 0, Nothing, cleaned)
-        If _bodyTerms IsNot Nothing Then
-            ' 本文検索から開いたときは、検索バーを閉じて本文検索の強調にする（02 §3.9）。前に打った語も消す（Ctrl+F でバーを出しただけで、本文検索の
-            ' 強調がバーの検索に替わらないように）
-            If FindStrip.Visible Then
-                _findVersion += 1
-                _findMatches = New List(Of TextRange)()
-                FindCountLabel.Text = ""
-                FindStrip.Visible = False
-            End If
-            FindBox.Text = ""
-            FindTimer.Stop()
-        End If
-        ClearBodyNotice()
-    End Sub
-
-    ''' <summary>
-    ''' 描いた文書に、本文検索の語の強調を付け直す（本文の文字がまだなら頼み、届いたら付ける）。scroll は、最初の一致へスクロールするか（開いたとき）。
-    ''' </summary>
-    Private Sub RefreshBodyHighlight(scroll As Boolean)
-        _bodyMatches = New List(Of TextRange)()
-        If _bodyTerms Is Nothing Then Return
-        If Not _showingDocument Then
-            ' 知らせを出している（本文がない）。語は残し、次に描いたときに付ける（前の一致の知らせは消す）
-            _bodyPending = False
-            ClearBodyNotice()
-            Return
-        End If
-        _bodyPending = True
-        _bodyPendingScroll = scroll
-        ApplyBodyHighlight()
-    End Sub
-
-    ''' <summary>本文検索の語の一致を、UI スレッドの外で集めてまとめ、ページで強調する（一致がなければ知らせる）。</summary>
-    Private Async Sub ApplyBodyHighlight()
-        _bodyVersion += 1
-        Dim version As Integer = _bodyVersion
-        Try
-            If IsDisposed OrElse _page Is Nothing OrElse Not _viewerReady OrElse _bodyTerms Is Nothing Then Return
-            Dim terms As String() = _bodyTerms
-            Dim find As PageFind = _find
-            If find Is Nothing OrElse find.Sequence <> _page.Sequence Then
-                ' 本文の文字を頼む（届いたら OnFindText から付け直す）
-                _find = Nothing
-                _findWaiting = _page.Sequence
-                _page.RequestFindText()
-                Return
-            End If
-            _bodyPending = False
-            Dim scroll As Boolean = _bodyPendingScroll
-            Dim matches As List(Of TextRange) = Await Task.Run(Function() find.FindAll(terms))
-            If IsDisposed OrElse version <> _bodyVersion OrElse _find IsNot find OrElse _bodyTerms IsNot terms Then Return
-            ' 描き直し（scroll しない）なら、今の一致の番号を保つ
-            _bodyIndex = If(scroll, 0, Math.Max(0, Math.Min(_bodyIndex, matches.Count - 1)))
-            _bodyMatches = matches
-            If matches.Count = 0 Then
-                ' 取り込んだ後に書き換わった・表示されない所にだけある（リンクの URL など）。先頭のまま知らせる
-                _page.ClearFind()
-                MessageLabel.Text = BodyNoticePrefix & "語が、表示した文書に見つかりません"
-                Return
-            End If
-            _page.ShowFindHits(find.Sequence, find.TextLength, matches, _bodyIndex, scroll)
-            MessageLabel.Text = BodyMatchText()
-        Catch ex As Exception
-            ' 想定外（記録する。Async Sub の外へ出さない）
-            AppServices.Log.Write(LogLevel.Error, "ビューワ: 本文検索の語を強調できなかった", ex)
-        End Try
-    End Sub
-
-    ''' <summary>本文検索の次（forward が False なら前）の一致へ移る（F3・Shift+F3。最後の次は最初に戻る）。</summary>
-    Private Sub MoveBodyMatch(forward As Boolean)
-        Dim count As Integer = _bodyMatches.Count
-        If count = 0 OrElse _find Is Nothing OrElse _page Is Nothing Then Return
-        _bodyIndex = (_bodyIndex + If(forward, 1, -1) + count) Mod count
-        _page.MoveFind(_find.Sequence, _bodyIndex)
-        MessageLabel.Text = BodyMatchText()
-    End Sub
-
-    ''' <summary>「本文検索の一致: m / n」（5,000 件を超えたら「m / 5000+」）。</summary>
-    Private Function BodyMatchText() As String
-        Return BodyNoticePrefix & "一致: " & PageFind.Describe(_bodyIndex, _bodyMatches.Count)
-    End Function
-
-    ''' <summary>本文検索の強調をやめる（Esc・検索バーで照合したとき）。</summary>
-    Private Sub ClearBodyHighlight()
-        If _bodyTerms Is Nothing Then Return
-        _bodyTerms = Nothing
-        _bodyVersion += 1
-        _bodyMatches = New List(Of TextRange)()
-        _bodyPending = False
-        If _page IsNot Nothing Then _page.ClearFind()
-        ClearBodyNotice()
-    End Sub
-
-    ''' <summary>ステータスバーの知らせが本文検索のものなら消す。</summary>
-    Private Sub ClearBodyNotice()
-        If MessageLabel.Text.StartsWith(BodyNoticePrefix, StringComparison.Ordinal) Then MessageLabel.Text = ""
-    End Sub
 
     ' ---- 配色（03 §2 の [Theme]。M2-46b） ----
 
@@ -1630,14 +1061,14 @@ Public Class ViewerForm
             Dim saved As Boolean = Await AppServices.SaveSettingsAsync()
             If Not saved AndAlso Not IsDisposed Then
                 ' 設定が壊れていた回は、仕様どおり自動では保存しない（M3-00c）。そう伝える
-                MessageLabel.Text = If(AppServices.AutoSaveSuppressed,
+                MessageLabel.PlainText = If(AppServices.AutoSaveSuppressed,
                                        "設定が壊れていたため、この回は配色を保存しません（設定ウィンドウで適用すると保存されます）",
                                        "配色を保存できませんでした（次に起動したときは、元の配色に戻ります）")
             End If
         Catch ex As Exception
             ' 想定外（記録して知らせる。Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Error, "ビューワ: 配色を変えられなかった", ex)
-            If Not IsDisposed Then MessageLabel.Text = "配色を変えられませんでした（ログを確認してください）"
+            If Not IsDisposed Then MessageLabel.PlainText = "配色を変えられませんでした（ログを確認してください）"
         End Try
     End Sub
 
@@ -1661,12 +1092,7 @@ Public Class ViewerForm
 
     ''' <summary>Ctrl + ホイール（ページから）。WebView2 のイベントの中では WebView2 の設定を変えず、後に回す（04 §14）。</summary>
     Private Sub ZoomLater(zoomIn As Boolean)
-        If IsDisposed OrElse Not IsHandleCreated Then Return
-        Try
-            BeginInvoke(New MethodInvoker(Sub() ZoomBy(zoomIn)))
-        Catch ex As InvalidOperationException
-            ' 閉じる途中でハンドルがなくなった
-        End Try
+        PostToUi(Sub() ZoomBy(zoomIn))
     End Sub
 
     ''' <summary>100% に戻す（Ctrl+0）。</summary>
@@ -1696,7 +1122,8 @@ Public Class ViewerForm
             RestartEditing()
             Return
         End If
-        LoadDocument(path, keepScroll:=True)
+        ' 読み込み中（ページがまだ前の文書を出している）なら、前の文書の位置を引き継がない（M4-329）
+        LoadDocument(path, keepScroll:=String.Equals(_shownPath, path, StringComparison.OrdinalIgnoreCase))
     End Sub
 
     ''' <summary>
@@ -1766,9 +1193,9 @@ Public Class ViewerForm
                 If link.NewWindow Then
                     host.OpenViewer(link.Path, newWindow:=True, fragment:=link.Fragment)
                 Else
-                    OpenDocument(link.Path, link.Fragment)
+                    OpenDocument(link.Path, link.Fragment, recordUsage:=True)
                 End If
-                AppServices.RecordUsage(link.Path, False)
+                If link.NewWindow Then AppServices.RecordUsage(link.Path, False)
             Case LocalLinkAction.OpenFolder
                 host.ShowInExplorer(link.Path, Nothing, link.NewWindow)
             Case Else
@@ -1776,683 +1203,17 @@ Public Class ViewerForm
         End Select
     End Sub
 
-    ' ---- ファイルパネル（02 §7.2。M2-43） ----
-
-    ''' <summary>ファイルパネルの節に付ける情報。</summary>
-    Private NotInheritable Class PanelNode
-        Public Sub New(path As String, kind As PanelNodeKind)
-            Me.Path = path
-            Me.Kind = kind
-        End Sub
-        Public ReadOnly Property Path As String
-        Public ReadOnly Property Kind As PanelNodeKind
-        ''' <summary>ファイルの大きさ（バイト。開く前の大きさの確かめに使う。M3-00e）。</summary>
-        Public Property Size As Long
-        ''' <summary>クラウドのみのファイル（パネルを出したときの属性。キーで選んだだけでは開かない。M4-100）。</summary>
-        Public Property IsCloudOnly As Boolean
-        ''' <summary>中身を読み込んだ・読み込んでいる（フォルダ）。</summary>
-        Public Property Loaded As Boolean
-        Public Property Loading As Boolean
-        ''' <summary>zip の中のフォルダ（zip の根を含む）なら、その場所（中身は zip の目録から作る。02 §5.6。M4-108a）。</summary>
-        Public Property Archive As ArchivePath
-    End Class
-
-    Private Enum PanelNodeKind
-        ''' <summary>上のフォルダへ（押すと、パネルをそのフォルダで出し直す）。</summary>
-        Up
-        Folder
-        File
-        ''' <summary>読み込み中・読めなかったことを出す行。</summary>
-        Placeholder
-    End Enum
-
     ''' <summary>ファイルの列挙（フォルダの中身。場所ごとの関所を通して呼ぶ）。</summary>
     Private ReadOnly _enumerator As IDirectoryEnumerator = New Win32DirectoryEnumerator()
 
-    ''' <summary>ファイルパネルが出しているフォルダ（いちばん上の節）。</summary>
-    Private _panelFolder As String
-
-    ''' <summary>ファイルパネルの根が zip（zip の中の文書を出している）なら、その根の場所（そうでなければ Nothing。M4-108a）。</summary>
-    Private _panelArchive As ArchivePath
-
-    ''' <summary>ファイルパネルを出し直した回数（古い読み込みの結果は出さない）。</summary>
-    Private _panelVersion As Integer
-
-    ''' <summary>索引の読み込みを待っているか（読み込み終えたら、サブフォルダを絞り直す）。</summary>
-    Private _panelWaitingForIndex As Boolean
-
-    ''' <summary>
-    ''' 文書を出した後に、ファイルパネルをその文書に合わせる（本文の表示を待たせないように、本文を出した後に読む）。文書のフォルダがツリーの根の配下なら、
-    ''' 根は替えず、その文書までのフォルダを開いて選ぶ。根の外なら、その文書のフォルダを根にする（02 §7.2、M4-10）。
-    ''' </summary>
-    Private Sub ShowFilePanelFor(documentPath As String, archive As ArchivePath)
-        Dim folder As String = FolderPath.GetParent(documentPath)
-        If folder Is Nothing Then Return
-        Dim reloaded As Boolean = String.Equals(documentPath, _panelDocument, StringComparison.OrdinalIgnoreCase)
-        _panelDocument = documentPath
-        ' フォルダを開いてから別の文書を表示し始めていない（前の文書の出し直し〔自動リロード・F5・編集モードの出入り〕・フォルダを開く前に読み始めた文書を
-        ' 読み終えた）: パネルは開いたフォルダのままにする（根を替えず、選択も動かさない。前の文書を出したまま根だけを替えた・遅い場所で読んでいる間に
-        ' フォルダを開いたときに、開いたフォルダのツリーと選んだ文書を戻さない。02 §7.2・§7.3。M4-101）
-        If FolderViewActive Then Return
-        ' zip の中の文書: 根は zip（その上へは移れない）。根がその zip でなければ、zip を根にする（02 §5.6。M4-108a）。根がその zip なら、ほかの文書と同じく
-        ' 根を替えずに文書まで開いて選ぶ
-        If archive IsNot Nothing AndAlso (_panelArchive Is Nothing OrElse Not SameFolder(_panelFolder, archive.ZipPath)) Then
-            ShowFilePanelFolder(archive.ZipPath, ArchivePath.Create(archive.ZipPath, ""))
-            Return
-        End If
-        If FilePanelRoot.Contains(_panelFolder, folder) Then
-            If reloaded Then
-                ' 同じ文書の出し直し（自動リロードなど）: 選ぶだけにする（利用者が閉じたフォルダを開き直さない）
-                SelectPanelDocument()
-                Return
-            End If
-            _revealPending = True
-            RevealPanelDocument()
-            Return
-        End If
-        ShowFilePanelFolder(folder)
-    End Sub
-
-    ''' <summary>ファイルパネルを最後に合わせた文書（同じ文書の出し直しかを見分ける。M4-10）。</summary>
-    Private _panelDocument As String
-
-    ''' <summary>
-    ''' 今の文書まで開いて選ぶ途中か（文書を表示したとき・根を替えたときだけ。利用者がフォルダを開いて読み込んだときは、選びを動かさない。M4-10）。
-    ''' </summary>
-    Private _revealPending As Boolean
-
-    ''' <summary>
-    ''' 今の文書までのフォルダを、根から順に開いて、文書を選ぶ（M4-10）。まだ読んでいないフォルダは開いて読み始め、読み終えたら（LoadPanelFolder から）
-    ''' 続きを開く。途中のフォルダがツリーにない（Markdown を含まないとして絞られた・読めなかった）ときは、その文書のフォルダを根にする。
-    ''' </summary>
-    Private Sub RevealPanelDocument()
-        Dim path As String = _history.Current
-        If path Is Nothing OrElse _panelFolder Is Nothing Then
-            _revealPending = False
-            Return
-        End If
-        Dim folder As String = FolderPath.GetParent(path)
-        Dim chain As List(Of String) = FilePanelRoot.FoldersBetween(_panelFolder, folder)
-        Dim node As TreeNode = If(chain Is Nothing, Nothing, FindPanelFolder(FileTree.Nodes, _panelFolder))
-        If node Is Nothing Then
-            _revealPending = False
-            Return
-        End If
-        For Each target As String In chain
-            Dim info As PanelNode = DirectCast(node.Tag, PanelNode)
-            ' まだ読んでいなければ開いて読む（読み終えたら、ここに戻って続きを開く）
-            If Not info.Loaded Then
-                ContinueRevealAfterLoad(node, info)
-                Return
-            End If
-            If Not node.IsExpanded Then node.Expand()
-            Dim child As TreeNode = FindPanelFolder(node.Nodes, target)
-            If child Is Nothing Then
-                ' ツリーにない（絞られた・読めなかった）。文書のフォルダを根にする（根が zip なら、zip の中のフォルダは根にしない。M4-108a）
-                If _panelArchive IsNot Nothing Then
-                    _revealPending = False
-                    Return
-                End If
-                ShowFilePanelFolder(folder)
-                Return
-            End If
-            node = child
-        Next
-        Dim last As PanelNode = DirectCast(node.Tag, PanelNode)
-        If Not last.Loaded Then
-            ContinueRevealAfterLoad(node, last)
-            Return
-        End If
-        If Not node.IsExpanded Then node.Expand()
-        _revealPending = False
-        SelectPanelDocument()
-    End Sub
-
-    ''' <summary>
-    ''' まだ読んでいないフォルダの節を開いて読む（読み終えたら LoadPanelFolder から続きを開く）。読んでいる途中なら待つ。開いているのに読めていない
-    ''' （読めなかった）なら、開いても読み直さないので、文書まで開くのをやめる（M4-10）。
-    ''' </summary>
-    Private Sub ContinueRevealAfterLoad(node As TreeNode, info As PanelNode)
-        If info.Loading Then Return
-        If node.IsExpanded Then
-            _revealPending = False
-        Else
-            node.Expand()
-        End If
-    End Sub
-
-    ''' <summary>nodes の中の、path のフォルダの節（なければ Nothing）。</summary>
-    Private Shared Function FindPanelFolder(nodes As TreeNodeCollection, path As String) As TreeNode
-        Dim target As String = FolderPath.Normalize(path)
-        For Each node As TreeNode In nodes
-            Dim info As PanelNode = TryCast(node.Tag, PanelNode)
-            If info IsNot Nothing AndAlso info.Kind = PanelNodeKind.Folder AndAlso String.Equals(FolderPath.Normalize(info.Path), target, StringComparison.OrdinalIgnoreCase) Then
-                Return node
-            End If
-        Next
-        Return Nothing
-    End Function
-
-    ''' <summary>
-    ''' ファイルパネルを folder で出し直す（いちばん上に「上のフォルダ」、その下に folder の節を開いて出す）。archive は、folder が zip（zip の中の文書の根）
-    ''' のときの zip の根の場所（「上のフォルダ」は出さない。02 §5.6。M4-108a）。
-    ''' </summary>
-    Private Sub ShowFilePanelFolder(folder As String, Optional archive As ArchivePath = Nothing)
-        ' フォルダを開いて最初の文書を決める前・選ぶだけにした後に、ほかの根へ替えた（上のフォルダなど）なら、もう決めない・選び直さない（同じ根の
-        ' 作り直しなら続ける。02 §7.3。M4-101）
-        If _folderStart IsNot Nothing AndAlso Not SameFolder(folder, _folderStart) Then _folderStart = Nothing
-        If Not SameFolder(folder, _panelFolder) Then _folderPick = Nothing
-        _panelFolder = folder
-        _panelArchive = archive
-        ' 根を替えたら（索引を読み込み終えて絞り直したときも）、今の文書が配下にあれば、そこまで開いて選ぶ（M4-10。利用者が選択を動かしていても、
-        ' ツリーを作り直すので選ぶ。M4-100）。フォルダを開いてから別の文書を表示し始めていなければ、前の文書へは合わせない（開いたフォルダの根を替えず、
-        ' 選んだ文書を動かさない。02 §7.3。M4-101）
-        _revealPending = Not FolderViewActive
-        _panelSyncedMoves = _panelUserMoves
-        _panelVersion += 1
-        ' 項目を作り直す前に、ヒントを消す（M4-232a）
-        _fileTips?.Hide()
-        FileTree.BeginUpdate()
-        Try
-            FileTree.Nodes.Clear()
-            Dim parent As String = If(archive Is Nothing, FolderPath.GetParent(folder), Nothing)
-            If parent IsNot Nothing Then
-                FileTree.Nodes.Add(New TreeNode("..（上のフォルダ）") With {.Tag = New PanelNode(parent, PanelNodeKind.Up), .ToolTipText = parent})
-            End If
-            Dim root As TreeNode = NewFolderNode(folder, If(FolderPath.GetName(folder), folder), archive)
-            FileTree.Nodes.Add(root)
-            root.Expand()
-        Finally
-            FileTree.EndUpdate()
-        End Try
-    End Sub
-
-    ''' <summary>フォルダの節（中身は開いたときに読む。それまでは「読み込み中…」の行を置いて、開けるようにする）。</summary>
-    Private Shared Function NewFolderNode(path As String, text As String, Optional archive As ArchivePath = Nothing) As TreeNode
-        Dim node As New TreeNode(text) With {.Tag = New PanelNode(path, PanelNodeKind.Folder) With {.Archive = archive}, .ToolTipText = path}
-        node.Nodes.Add(NewPlaceholder("読み込み中…"))
-        Return node
-    End Function
-
-    Private Shared Function NewPlaceholder(text As String) As TreeNode
-        Return New TreeNode(text) With {.Tag = New PanelNode(Nothing, PanelNodeKind.Placeholder), .ForeColor = SystemColors.GrayText}
-    End Function
-
-    Private Sub FileTree_BeforeExpand(sender As Object, e As TreeViewCancelEventArgs) Handles FileTree.BeforeExpand
-        Dim info As PanelNode = TryCast(e.Node.Tag, PanelNode)
-        If info IsNot Nothing AndAlso info.Kind = PanelNodeKind.Folder AndAlso Not info.Loaded Then LoadPanelFolder(e.Node)
-    End Sub
-
-    ''' <summary>
-    ''' フォルダの節の中身を読む（02 §7.2。場所ごとの関所を通して、UI スレッドの外で）。サブフォルダは、索引を読み込み済みで、フォルダが索引の対象のときだけ、
-    ''' 配下に Markdown があるものに絞る（それ以外はすべて出す）。Markdown のファイルを出す。読めなかったときは、その旨の行を出す（もう一度開くと読み直す）。
-    ''' </summary>
-    Private Async Sub LoadPanelFolder(node As TreeNode)
-        Dim info As PanelNode = DirectCast(node.Tag, PanelNode)
-        If info.Loading Then Return
-        info.Loading = True
-        Dim version As Integer = _panelVersion
-        Dim folder As String = info.Path
-        Dim archive As ArchivePath = info.Archive
-        Try
-            Dim extensions As List(Of String) = AppServices.Settings.General.MarkdownExtensions
-            Dim items As List(Of FilePanelItem)
-            ' zip がクラウドのみ（zip の中のフォルダ。その中の文書は、キーで選んだだけでは開かない。02 §5.6）
-            Dim zipCloudOnly As Boolean = False
-            If archive IsNot Nothing Then
-                ' zip の中: 目録から、Markdown と、Markdown を含むフォルダを出す（02 §5.6。M4-108a）。目録を初めて読むときは大きい zip・NAS で時間が
-                ' かかるので、エクスプローラの zip の中の一覧と同じく、関所の長い順番で読む
-                Dim reader As New FileAttributesReader()
-                Dim listed As GateResult(Of Tuple(Of List(Of FilePanelItem), Boolean)) =
-                    Await AppServices.PreviewReads.RunLongAsync(archive.ZipPath, Function() ListArchivePanel(archive, reader, extensions), ReadGate.LongReadTimeout)
-                If IsDisposed OrElse version <> _panelVersion Then Return
-                If listed.Outcome <> GateOutcome.Completed Then
-                    ShowPanelPlaceholder(node, "（この場所が応答しません）")
-                    Return
-                End If
-                If listed.Value Is Nothing Then
-                    ShowPanelPlaceholder(node, ArchiveDocument.PanelCloudOnlyText)
-                    Return
-                End If
-                items = listed.Value.Item1
-                zipCloudOnly = listed.Value.Item2
-            Else
-                Dim showHidden As Boolean = AppServices.Settings.Explorer.ShowHidden
-                Dim enumerator As IDirectoryEnumerator = _enumerator
-                Dim result As GateResult(Of FolderContents) =
-                    Await AppServices.PreviewReads.RunAsync(folder, Function() FolderContents.Load(enumerator, folder, showHidden, Threading.CancellationToken.None))
-                If IsDisposed OrElse version <> _panelVersion Then Return
-                If result.Outcome <> GateOutcome.Completed Then
-                    ShowPanelPlaceholder(node, "（この場所が応答しません）")
-                    PanelRootFailed(node)
-                    Return
-                End If
-                ' 索引を読み込む前なら、読み込み終えたときに絞り直す
-                Dim service As IndexService = AppServices.Index
-                If service IsNot Nothing AndAlso service.Store Is Nothing Then _panelWaitingForIndex = True
-                Dim filter As HashSet(Of String) = Await Task.Run(Function() MarkdownFoldersFor(folder, extensions))
-                If IsDisposed OrElse version <> _panelVersion Then Return
-                items = FilePanelListing.Build(result.Value.Entries, extensions, filter)
-            End If
-            FileTree.BeginUpdate()
-            Try
-                node.Nodes.Clear()
-                For Each item As FilePanelItem In items
-                    Dim path As String = IO.Path.Combine(folder, item.Name)
-                    If item.IsFolder Then
-                        node.Nodes.Add(NewFolderNode(path, item.Name, If(archive Is Nothing, Nothing, archive.Child(item.Name))))
-                    Else
-                        node.Nodes.Add(New TreeNode(item.Name) With {.Tag = New PanelNode(path, PanelNodeKind.File) With {.Size = item.Size, .IsCloudOnly = item.IsCloudOnly OrElse zipCloudOnly}, .ToolTipText = path})
-                    End If
-                Next
-                If items.Count = 0 Then node.Nodes.Add(NewPlaceholder("（Markdown はありません）"))
-            Finally
-                FileTree.EndUpdate()
-            End Try
-            info.Loaded = True
-            ' 文書を表示したとき・根を替えたときは、今の文書まで開いて選ぶ（続きのフォルダも開く）。利用者が開いたフォルダなら、選びは動かさない（M4-10）
-            If _revealPending Then RevealPanelDocument()
-            ' 根を読み終えた: フォルダを開いたなら、最初に出す文書を決める・選んだ文書を選び直す（02 §7.3。M4-101）
-            If node.Parent Is Nothing Then AfterPanelRootLoaded(node, items)
-        Catch ex As Exception When LocationChecker.IsExpected(ex) OrElse TypeOf ex Is IO.InvalidDataException
-            ' 見つからない・アクセス拒否・切断・zip として読めないなど（想定内）
-            AppServices.Log.Write(LogLevel.Info, "ビューワのファイルパネルで読めなかった: " & folder & "（" & ex.GetType().Name & "）")
-            If Not IsDisposed AndAlso version = _panelVersion Then
-                ShowPanelPlaceholder(node, "（開けません）")
-                PanelRootFailed(node)
-            End If
-        Catch ex As Exception
-            ' 想定外（記録する。Async Sub の外へ出さない）
-            AppServices.Log.Write(LogLevel.Error, "ビューワのファイルパネルを出せなかった: " & folder, ex)
-            If Not IsDisposed AndAlso version = _panelVersion Then
-                ShowPanelPlaceholder(node, "（開けません）")
-                PanelRootFailed(node)
-            End If
-        Finally
-            info.Loading = False
-        End Try
-    End Sub
-
-    ''' <summary>
-    ''' zip の中のフォルダ location の、ファイルパネルに出すもの（関所の中で呼ぶ。02 §5.6。M4-108a）: Markdown と、配下に Markdown があるフォルダ、zip が
-    ''' クラウドのみか。目録は、覚えたときと zip が同じなら覚えたものを使う。クラウドのみの zip は、目録を覚えていなければ読まずに Nothing（読むと
-    ''' ダウンロードされる。04 §9）。
-    ''' </summary>
-    Private Shared Function ListArchivePanel(location As ArchivePath, reader As IFileEntryReader, extensions As List(Of String)) As Tuple(Of List(Of FilePanelItem), Boolean)
-        Dim zip As FileEntry = reader.GetEntry(location.ZipPath)
-        If zip.IsCloudOnly AndAlso AppServices.ZipCatalogs.TryGet(location.ZipPath, zip.Size, zip.LastWriteTimeUtc) Is Nothing Then Return Nothing
-        Dim listing As ZipFolderListing = New ZipBrowser(AppServices.ZipCatalogs, reader).List(location, Sub() Throw New IO.IOException("zip がクラウドにだけあるので、ファイルパネルでは読みません"))
-        Dim items As List(Of FilePanelItem) = FilePanelListing.Build(listing.Contents.Entries, extensions, listing.Catalog.ChildFoldersContaining(location, extensions))
-        Return Tuple.Create(items, zip.IsCloudOnly)
-    End Function
-
-    ''' <summary>読めなかったことを出す（まだ読み込んでいないことにして、もう一度開くと読み直す）。文書まで開く途中なら、やめる（M4-10）。</summary>
-    Private Sub ShowPanelPlaceholder(node As TreeNode, text As String)
-        _revealPending = False
-        node.Nodes.Clear()
-        node.Nodes.Add(NewPlaceholder(text))
-    End Sub
-
-    ''' <summary>
-    ''' 索引で絞り込めるなら、folder の直下のフォルダのうち、配下に Markdown があるものの名前。絞り込めない（索引を読み込む前・索引の対象外・まだ索引にない）
-    ''' なら Nothing（すべてのサブフォルダを出す）。UI スレッドの外で呼ぶ（索引の読み取りのロックを取る）。
-    ''' </summary>
-    Private Shared Function MarkdownFoldersFor(folder As String, extensions As IEnumerable(Of String)) As HashSet(Of String)
-        Dim service As IndexService = AppServices.Index
-        Dim store As IndexStore = If(service Is Nothing, Nothing, service.Store)
-        If store Is Nothing Then Return Nothing
-        Try
-            Return store.Read(
-                Function(index As NameIndex)
-                    If service.GetScopeCoverage(index, folder) <> ScopeCoverage.Indexed Then Return Nothing
-                    Dim row As Integer = index.FindPath(folder)
-                    If row < 0 Then Return Nothing
-                    Return index.ChildFoldersContaining(row, extensions)
-                End Function)
-        Catch ex As Exception When TypeOf ex Is InvalidOperationException OrElse TypeOf ex Is ObjectDisposedException
-            ' 索引が壊れている・終了中（絞らずに、すべて出す）
-            Return Nothing
-        End Try
-    End Function
-
-    ''' <summary>索引を読み込み終えた（索引の作業のスレッドから）。待っていたなら、ファイルパネルを出し直して、サブフォルダを絞る。</summary>
-    Private Sub IndexService_Loaded(sender As Object, e As EventArgs)
-        If Not _panelWaitingForIndex Then Return
-        PostToUi(
-            Sub()
-                If IsDisposed OrElse Not _panelWaitingForIndex OrElse _panelFolder Is Nothing Then Return
-                _panelWaitingForIndex = False
-                ShowFilePanelFolder(_panelFolder, _panelArchive)
-            End Sub)
-    End Sub
-
-    ''' <summary>
-    ''' ファイルパネルで、今の文書の節を選ぶ（読み込んだ節の中にあれば）。別の文書を表示し始めた・根を替えた後に、利用者が選択を動かしていれば（キー・
-    ''' クリック）、選び直さない（前に開いた文書を読み終えた・自動リロード・F5・編集モードの出入りで、↑↓ で動かした選択を引き戻さない。02 §7.2。M4-100）。
-    ''' </summary>
-    Private Sub SelectPanelDocument()
-        If _panelUserMoves <> _panelSyncedMoves Then Return
-        Dim path As String = _history.Current
-        If path Is Nothing Then Return
-        Dim node As TreeNode = FindPanelNode(FileTree.Nodes, path)
-        If node IsNot Nothing AndAlso FileTree.SelectedNode IsNot node Then FileTree.SelectedNode = node
-    End Sub
-
-    Private Shared Function FindPanelNode(nodes As TreeNodeCollection, path As String) As TreeNode
-        For Each node As TreeNode In nodes
-            Dim info As PanelNode = TryCast(node.Tag, PanelNode)
-            If info Is Nothing Then Continue For
-            If info.Kind = PanelNodeKind.File AndAlso String.Equals(info.Path, path, StringComparison.OrdinalIgnoreCase) Then Return node
-            If info.Kind = PanelNodeKind.Folder AndAlso info.Loaded Then
-                Dim found As TreeNode = FindPanelNode(node.Nodes, path)
-                If found IsNot Nothing Then Return found
-            End If
-        Next
-        Return Nothing
-    End Function
-
-    ''' <summary>ファイルパネルの節をクリックした（＋・－の所は除く）。Markdown はこのビューワで開き、「上のフォルダ」はパネルをそのフォルダで出し直す。</summary>
-    Private Sub FileTree_NodeMouseClick(sender As Object, e As TreeNodeMouseClickEventArgs) Handles FileTree.NodeMouseClick
-        If e.Button <> MouseButtons.Left Then Return
-        If FileTree.HitTest(e.Location).Location = TreeViewHitTestLocations.PlusMinus Then Return
-        ' 文字の右（と左の空き）のクリックでも、その行を選ぶ（サイドバーと同じ。TreeView は文字・アイコンのクリックでしか選択を動かさない。03 §4。M4-79）
-        If FileTree.SelectedNode IsNot e.Node Then
-            FileTree.SelectedNode = e.Node
-            _panelUserMoves += 1
-        End If
-        ActivatePanelNode(e.Node)
-    End Sub
-
-    Private Sub FileTree_KeyDown(sender As Object, e As KeyEventArgs) Handles FileTree.KeyDown
-        If e.KeyCode <> Keys.Enter OrElse FileTree.SelectedNode Is Nothing Then Return
-        e.Handled = True
-        e.SuppressKeyPress = True
-        ActivatePanelNode(FileTree.SelectedNode)
-    End Sub
-
     ''' <summary>ファイルパネルで、キーで選んでから Markdown を開くまでの待ち（02 §7.2。プレビューの既定の待ちと同じ 150ms に固定する。M4-100）。</summary>
     Private ReadOnly _panelBrowse As New Core.Preview.PreviewScheduler(Core.Preview.PreviewScheduler.DefaultDelay)
-
-    ''' <summary>ファイルパネルの選択を、利用者が動かした回数（キー・クリック。M4-100）。</summary>
-    Private _panelUserMoves As Integer
-
-    ''' <summary>
-    ''' パネルの選択を表示中の文書に合わせることにしたときの <see cref="_panelUserMoves"/>（別の文書を表示し始めた・根を替えたときに写す）。違えば、その後に
-    ''' 利用者が選択を動かしたので、文書の読み込み・出し直しで選択を戻さない（M4-100）。
-    ''' </summary>
-    Private _panelSyncedMoves As Integer
-
-    ''' <summary>別の文書を表示し始めた回数（キーで選んで開いた文書を、3 秒表示してから利用として数えるのに使う。M4-100）。</summary>
-    Private _documentShownVersion As Integer
-
-    ''' <summary>キーで選んだだけでは開かない文書の知らせ（02 §7.2。M4-100）。</summary>
-    Private Const PanelLargeText As String = "大きい文書（10MB を超える）は、選んだだけでは開きません。Enter で開きます"
-    Private Const PanelCloudText As String = "クラウドのみの文書は、選んだだけでは開きません。Enter で開きます（ダウンロードします）"
-    Private Const PanelEditingText As String = "編集モードの間は、選んだだけでは開きません。Enter で開きます（編集モードを終えます）"
-
-    ''' <summary>
-    ''' ファイルパネルの選択が替わった。利用者が動かしたら数え（キー・クリック）、キー（↑↓・Home／End・PageUp／PageDown など）で選んだ Markdown は、
-    ''' 少し待ってから開く（M4-100）。
-    ''' </summary>
-    Private Sub FileTree_AfterSelect(sender As Object, e As TreeViewEventArgs) Handles FileTree.AfterSelect
-        If e.Action = TreeViewAction.ByKeyboard OrElse e.Action = TreeViewAction.ByMouse Then _panelUserMoves += 1
-        If e.Action = TreeViewAction.ByKeyboard Then BrowsePanelNode(e.Node)
-    End Sub
-
-    ''' <summary>
-    ''' キーで選んだ Markdown を、待ち（150ms）の後に、このビューワで開く（02 §7.2。2026-12-09 のユーザーの要望。M4-100）。待つ間に次のキーで移った・別の
-    ''' 文書を表示し始めたら開かない。クリックと同じく履歴に積む。利用としては、3 秒表示してから数える（通り道の文書を数えない。02 §4.3）。フォーカスは
-    ''' パネルに残す。フォルダ・上のフォルダは何もしない。編集モードの間・10MB を超える文書・クラウドのみの文書は、開かずに、Enter で開けることを知らせる
-    ''' （開く直前に判定する）。
-    ''' </summary>
-    Private Async Sub BrowsePanelNode(node As TreeNode)
-        Try
-            ClearPanelNotice()
-            Dim info As PanelNode = If(node Is Nothing, Nothing, TryCast(node.Tag, PanelNode))
-            If info Is Nothing OrElse info.Kind <> PanelNodeKind.File Then
-                ' 前に選んだ文書の待ちも取り消す
-                _panelBrowse.Cancel()
-                Return
-            End If
-            If Not Await _panelBrowse.WaitAsync() Then Return
-            ' 待つ間に、閉じた・ツリーを作り直した・選択が替わった
-            If IsDisposed OrElse FileTree.SelectedNode IsNot node Then Return
-            If String.Equals(info.Path, _history.Current, StringComparison.OrdinalIgnoreCase) Then Return
-            If _edit IsNot Nothing Then
-                MessageLabel.Text = PanelEditingText
-                Return
-            End If
-            If ViewerDocument.NeedsConfirmation(info.Size) Then
-                MessageLabel.Text = PanelLargeText
-                Return
-            End If
-            ' 選んで通っただけでダウンロードさせない（04 §9。属性はパネルを出したときのもの）
-            If info.IsCloudOnly Then
-                MessageLabel.Text = PanelCloudText
-                Return
-            End If
-            OpenDocument(info.Path)
-            RecordUsageAfterDwell(info.Path)
-        Catch ex As Exception
-            ' 想定外（記録する。Async Sub の外へ出さない）
-            AppServices.Log.Write(LogLevel.Error, "ビューワのファイルパネルで、キーで選んだ文書を開けなかった", ex)
-        End Try
-    End Sub
-
-    ''' <summary>
-    ''' キーで選んで開いた文書を、別の文書を表示し始めるまでに 3 秒（<see cref="Core.QuickAccess.UsagePolicy.DwellTime"/>）表示し続けたら、利用として数える
-    ''' （一覧からたどったフォルダと同じ。ウィンドウを閉じたら数えない。02 §4.3。M4-100）。
-    ''' </summary>
-    Private Async Sub RecordUsageAfterDwell(path As String)
-        Try
-            Dim version As Integer = _documentShownVersion
-            Await Task.Delay(Core.QuickAccess.UsagePolicy.DwellTime)
-            If IsDisposed OrElse version <> _documentShownVersion OrElse Not String.Equals(path, _history.Current, StringComparison.OrdinalIgnoreCase) Then Return
-            AppServices.RecordUsage(path, False)
-        Catch ex As Exception
-            ' 想定外（記録する。Async Sub の外へ出さない）
-            AppServices.Log.Write(LogLevel.Error, "ビューワ: キーで開いた文書を利用として数えられなかった", ex)
-        End Try
-    End Sub
-
-    ''' <summary>キーで選んだだけでは開かなかった知らせ・フォルダを開いて出す文書がなかった知らせ（M4-101）を消す（次にパネルで選んだ・開いたとき）。</summary>
-    Private Sub ClearPanelNotice()
-        Dim text As String = MessageLabel.Text
-        If text = PanelLargeText OrElse text = PanelCloudText OrElse text = PanelEditingText OrElse text = FolderNoMarkdownStatus OrElse text = FolderUnreadableStatus Then
-            MessageLabel.Text = ""
-        End If
-    End Sub
-
-    ''' <summary>
-    ''' ファイルパネルの中クリック（TreeView の NodeMouseClick は左・右のクリックでしか起きないので、ボタンを離したときに、その位置の節を見る。M2-50）。
-    ''' </summary>
-    Private Sub FileTree_MouseUp(sender As Object, e As MouseEventArgs) Handles FileTree.MouseUp
-        If e.Button <> MouseButtons.Middle Then Return
-        OpenPanelNodeInNewWindow(FileTree.GetNodeAt(e.Location))
-    End Sub
-
-    ''' <summary>ファイルパネルの Markdown の中クリックで、新しいビューワで開く（02 §7.3。M2-50）。フォルダ・上のフォルダには何もしない。</summary>
-    Private Sub OpenPanelNodeInNewWindow(node As TreeNode)
-        Dim info As PanelNode = If(node Is Nothing, Nothing, TryCast(node.Tag, PanelNode))
-        If info Is Nothing OrElse info.Kind <> PanelNodeKind.File Then Return
-        Dim host As HostForm = My.Application.Host
-        If host Is Nothing Then Return
-        ' 大きい文書（10MB を超える）は、開く前に確かめる（02 §6.1。ほかの開き方と同じ。M3-00e）
-        If Not HostForm.ConfirmLargeDocument(Me, info.Path, info.Size) OrElse IsDisposed Then Return
-        host.OpenViewer(info.Path, newWindow:=True)
-        AppServices.RecordUsage(info.Path, False)
-    End Sub
-
-    Private Sub ActivatePanelNode(node As TreeNode)
-        ' クリック・Enter で開くので、キーで選んで待っているものは取り消す（M4-100）
-        _panelBrowse.Cancel()
-        ClearPanelNotice()
-        Dim info As PanelNode = If(node Is Nothing, Nothing, TryCast(node.Tag, PanelNode))
-        If info Is Nothing Then Return
-        Select Case info.Kind
-            Case PanelNodeKind.File
-                If String.Equals(info.Path, _history.Current, StringComparison.OrdinalIgnoreCase) Then Return
-                ' 大きい文書（10MB を超える）は、開く前に確かめる（02 §6.1。ほかの開き方と同じ。M3-00e）。開かなくても、パネルの選択はそのままにする
-                ' （戻すと、↓ でその先へ進めない。M4-100。07 §1 の 177 を改めた）
-                If Not HostForm.ConfirmLargeDocument(Me, info.Path, info.Size) Then Return
-                If IsDisposed Then Return
-                OpenDocument(info.Path)
-                AppServices.RecordUsage(info.Path, False)
-            Case PanelNodeKind.Up
-                ShowFilePanelFolder(info.Path)
-        End Select
-    End Sub
-
-    ' ---- フォルダを開く（エクスプローラの右クリックの「ビューワで開く」。02 §7.3。M4-101） ----
-
-    ''' <summary>フォルダを開いて、最初に出す文書をまだ決めていないフォルダ（パネルの根。決めた・やめたら Nothing）。</summary>
-    Private _folderStart As String
-
-    ''' <summary>文書を出していない間に、本文に出しているフォルダの知らせ（文書を出したら Nothing）。</summary>
-    Private _folderNotice As String
 
     ''' <summary>
     ''' 最後にフォルダを開いたときの <see cref="_documentShownVersion"/>（まだ開いていなければ -1）。同じなら、その後に別の文書を表示し始めていないので、
     ''' 読み終えた文書でパネルの根を替えない（<see cref="ShowFilePanelFor"/>）。
     ''' </summary>
     Private _folderOpenedShown As Integer = -1
-
-    ''' <summary>フォルダを開いて選んだ最初の文書（選ぶだけにした・出している。同じ根を作り直したときに選び直す。根を替えた・別の文書を表示し始めたら Nothing）。</summary>
-    Private _folderPick As String
-
-    ''' <summary>フォルダを開いて出す文書がなかったときの知らせ（本文・ステータスバー。02 §7.3）。</summary>
-    Private Const FolderNoMarkdownText As String = "このフォルダの直下には Markdown がありません。"
-    Private Const FolderChooseInSubfolderText As String = "ファイルパネルのフォルダから文書を選ぶと、ここに表示します。"
-    Private Const FolderNoMarkdownStatus As String = "このフォルダの直下には Markdown がありません"
-    Private Const FolderChooseText As String = "ファイルパネルで文書を選ぶと、ここに表示します。"
-    Private Const FolderUnreadableText As String = "このフォルダを読めませんでした。F5 で読み直せます。"
-    Private Const FolderUnreadableStatus As String = "このフォルダを読めませんでした"
-
-    ''' <summary>フォルダを開いてから、別の文書を表示し始めていない（パネルは開いたフォルダのままにし、前の文書に合わせない。02 §7.3）。</summary>
-    Private ReadOnly Property FolderViewActive As Boolean
-        Get
-            Return _documentShownVersion = _folderOpenedShown
-        End Get
-    End Property
-
-    ''' <summary>a と b が同じフォルダか（大文字小文字・末尾の区切りは問わない。どちらかが Nothing なら False）。</summary>
-    Private Shared Function SameFolder(a As String, b As String) As Boolean
-        Dim left As String = FolderPath.Normalize(a)
-        Return left IsNot Nothing AndAlso String.Equals(left, FolderPath.Normalize(b), StringComparison.OrdinalIgnoreCase)
-    End Function
-
-    ''' <summary>
-    ''' フォルダを開く（使い回すビューワで。02 §7.3。M4-101）。編集モードなら、文書を開くときと同じく、未保存の変更を確かめて編集モードを終え（今の文書は
-    ''' 閲覧モードで出し直す）、それから開く（02 §7.7）。開いたら、そのフォルダを利用として数える（確かめでやめた・確かめている途中で受けなかったら、
-    ''' 数えない。02 §4.3）。UI スレッドで呼ぶ。
-    ''' </summary>
-    Friend Sub OpenFolder(folder As String)
-        If String.IsNullOrEmpty(folder) OrElse IsDisposed Then Return
-        If _edit IsNot Nothing Then
-            Dim path As String = _editPath
-            AfterConfirmingEdits(Sub()
-                                     EndEditing()
-                                     If path IsNot Nothing AndAlso _viewerReady Then LoadDocument(path, keepScroll:=True)
-                                     StartFolder(folder)
-                                     AppServices.RecordUsage(folder, True)
-                                 End Sub)
-            Return
-        End If
-        StartFolder(folder)
-        AppServices.RecordUsage(folder, True)
-    End Sub
-
-    ''' <summary>
-    ''' ファイルパネルの根を folder にし（今の根の配下でも替える）、根の中身を読み終えたら最初に出す文書を決める（<see cref="AfterPanelRootLoaded"/>）。パネルを
-    ''' 隠していたら出してフォーカスを置く（続けて ↑↓ で文書を替えられる。02 §7.2）。集中モードの間は、パネルを出さず、フォーカスも動かさない。
-    ''' </summary>
-    Private Sub StartFolder(folder As String)
-        ' キーで選んで待っているもの・前の知らせはやめる
-        _panelBrowse.Cancel()
-        ClearPanelNotice()
-        _folderStart = folder
-        _folderPick = Nothing
-        ' ここからは、別の文書を表示し始めるまで、パネルを前の文書に合わせない（根を替えたときの前の文書までの展開もしない）
-        _folderOpenedShown = _documentShownVersion
-        If Not _focusMode Then SetFilePanelVisible(True)
-        ShowFilePanelFolder(folder)
-        If Not MainSplit.Panel1Collapsed Then ActiveControl = FileTree
-    End Sub
-
-    ''' <summary>
-    ''' ファイルパネルの根の中身を読み終えた（02 §7.3。M4-101）。フォルダを開いて最初の文書をまだ決めていなければ決める（<see cref="ChooseFolderStart"/>）。
-    ''' 決めた後に同じ根を作り直した（索引を読み込み終えて絞り直した）なら、別の文書を表示し始めるまでは、選んだ文書を選び直す。items は根の中身（節と同じ並び）。
-    ''' </summary>
-    Private Sub AfterPanelRootLoaded(root As TreeNode, items As List(Of FilePanelItem))
-        Dim folder As String = PanelRootPath(root)
-        If folder Is Nothing Then Return
-        If _folderStart IsNot Nothing Then
-            If SameFolder(folder, _folderStart) Then ChooseFolderStart(root, items)
-        ElseIf _folderPick IsNot Nothing AndAlso FolderViewActive Then
-            Dim node As TreeNode = FindPanelNode(root.Nodes, _folderPick)
-            If node IsNot Nothing AndAlso FileTree.SelectedNode IsNot node Then FileTree.SelectedNode = node
-        End If
-    End Sub
-
-    ''' <summary>node がファイルパネルの根（いちばん上のフォルダ）の節なら、そのフォルダ。そうでなければ Nothing。</summary>
-    Private Shared Function PanelRootPath(node As TreeNode) As String
-        Dim info As PanelNode = If(node.Parent Is Nothing, TryCast(node.Tag, PanelNode), Nothing)
-        Return If(info IsNot Nothing AndAlso info.Kind = PanelNodeKind.Folder, info.Path, Nothing)
-    End Function
-
-    ''' <summary>
-    ''' フォルダを開いて根を読み終えた: 最初に出す文書（README.md、なければ先頭の Markdown。<see cref="FilePanelListing.InitialDocument"/>）をパネルで選び、
-    ''' このビューワで開く（履歴に積む。利用は 3 秒表示してから数える。02 §4.3）。キーで選んだときと同じく、編集モードの間（決める前に入り直した）・10MB を
-    ''' 超える文書・クラウドのみの文書は選ぶだけにし、Enter で開けることを知らせる（02 §7.2）。出す文書がなければ知らせる（<see cref="ShowFolderNotice"/>）。
-    ''' </summary>
-    Private Sub ChooseFolderStart(root As TreeNode, items As List(Of FilePanelItem))
-        _folderStart = Nothing
-        Dim first As FilePanelItem = FilePanelListing.InitialDocument(items)
-        If first Is Nothing Then
-            ' 根のフォルダを選ぶ（選びがないと、パネルにフォーカスを置いたときに「..（上のフォルダ）」が選ばれ、Enter で上へ移ってしまう。↓ でサブフォルダへ移れる）
-            If FileTree.SelectedNode IsNot root Then FileTree.SelectedNode = root
-            ' サブフォルダがあれば、そこから選べることを添える（索引で絞られて何もなければ添えない）
-            ShowFolderNotice(FolderNoMarkdownText & If(items.Any(Function(item) item.IsFolder), FolderChooseInSubfolderText, ""), FolderNoMarkdownStatus)
-            Return
-        End If
-        Dim node As TreeNode = root.Nodes(items.IndexOf(first))
-        Dim info As PanelNode = DirectCast(node.Tag, PanelNode)
-        _folderPick = info.Path
-        ' コードで選ぶので、キーで選んだときの待ちは始まらない（利用者が動かした数にも入れない）
-        FileTree.SelectedNode = node
-        If String.Equals(info.Path, _history.Current, StringComparison.OrdinalIgnoreCase) Then Return
-        Dim notice As String = If(_edit IsNot Nothing, PanelEditingText,
-                                  If(ViewerDocument.NeedsConfirmation(info.Size), PanelLargeText, If(info.IsCloudOnly, PanelCloudText, Nothing)))
-        If notice IsNot Nothing Then
-            MessageLabel.Text = notice
-            ShowFolderNotice(FolderChooseText, notice)
-            Return
-        End If
-        OpenDocument(info.Path)
-        RecordUsageAfterDwell(info.Path)
-    End Sub
-
-    ''' <summary>
-    ''' ファイルパネルの根を読めなかった（読めなかった行は呼び出し側が出した）。フォルダを開いて最初の文書を決めていなければ、知らせる（決めるのはやめずに、
-    ''' 根を読み直して〔F5・根を開き直す・索引の読み込み〕読めたときに決める。02 §7.3）。
-    ''' </summary>
-    Private Sub PanelRootFailed(node As TreeNode)
-        If _folderStart Is Nothing OrElse Not SameFolder(PanelRootPath(node), _folderStart) Then Return
-        ShowFolderNotice(FolderUnreadableText, FolderUnreadableStatus)
-    End Sub
-
-    ''' <summary>
-    ''' フォルダを開いて出す文書がなかった: 文書を出していなければ（履歴に今の文書がない）本文に bodyText を出し（本文を用意する前なら、用意したときに出す）、
-    ''' 出していれば（使い回したビューワ）その文書はそのままにして、ステータスバーに statusText を出す（02 §7.3）。
-    ''' </summary>
-    Private Sub ShowFolderNotice(bodyText As String, statusText As String)
-        If _history.Current IsNot Nothing Then
-            MessageLabel.Text = statusText
-            Return
-        End If
-        _folderNotice = bodyText
-        If _viewerReady AndAlso _page IsNot Nothing Then _page.ShowNotice(bodyText)
-    End Sub
 
     ' ---- 自動リロード（02 §7.4、04 §4.4。M2-44。監視と知らせのまとめは DocumentReloadWatcher。M3-00f） ----
 
@@ -2464,7 +1225,7 @@ Public Class ViewerForm
     Private _tocTips As TreeToolTipGuard
 
     ''' <summary>ステータスバーに出している自動リロードの知らせ（削除された・表示できなかった。読み込めたら消す。出していなければ Nothing）。</summary>
-    Private _reloadNotice As String
+    Private _reloadNotice As StatusNoticeTag
 
     ''' <summary>利用者が始めた読み込み（開く・F5）の版（読み込み中でなければ 0。その間は自動リロードを待たせる）。</summary>
     Private _userLoadVersion As Integer
@@ -2543,144 +1304,19 @@ Public Class ViewerForm
 
     ''' <summary>自動リロードの知らせを、ステータスバーに出す（読み込めたら消す）。</summary>
     Private Sub ShowReloadNotice(text As String)
-        MessageLabel.Text = text
-        _reloadNotice = text
+        _reloadNotice = MessageLabel.ShowOwned(text, StatusNoticeOwner.AutoReload)
     End Sub
 
     ''' <summary>自動リロードの知らせを消す（その後にほかの知らせ〔リンクなど〕を出していたら、そちらは残す）。</summary>
     Private Sub ClearReloadNotice()
         If _reloadNotice Is Nothing Then Return
-        If MessageLabel.Text = _reloadNotice Then MessageLabel.Text = ""
+        MessageLabel.ClearIfSame(_reloadNotice)
         _reloadNotice = Nothing
     End Sub
 
     ''' <summary>ほかのスレッドから UI スレッドへ処理を渡す。ウィンドウが閉じていく途中なら捨てる。</summary>
     Private Sub PostToUi(action As Action)
-        Try
-            If IsHandleCreated AndAlso Not IsDisposed Then BeginInvoke(action)
-        Catch ex As Exception When TypeOf ex Is InvalidOperationException OrElse TypeOf ex Is ObjectDisposedException
-            ' 閉じる途中でハンドルがなくなった
-        End Try
-    End Sub
-
-    ' ---- ウィンドウの状態の記憶（02 §7.1・03 §4。M2-51） ----
-
-    ''' <summary>新しいビューワを、開いていたビューワからずらす量（96 DPI での値）。</summary>
-    Private Const NewWindowOffset As Integer = 30
-
-    ''' <summary>
-    ''' 最後に閉じたビューワの状態（位置・大きさ・最大化、パネルの幅と表示、倍率）を戻す（M2-51）。ほかのビューワを開いていれば、その大きさと最大化を
-    ''' 引き継いで少しずらす。保存した位置が今の画面に見えないときは、OS の既定の位置のままにする（エクスプローラと同じ。M1-25）。
-    ''' </summary>
-    Private Sub RestoreWindowState()
-        Dim settings As ViewerSettings = AppServices.Settings.Viewer
-        If settings.FilePanelWidth > 0 Then _logicalFilePanelWidth = settings.FilePanelWidth
-        If settings.TocWidth > 0 Then _logicalTocWidth = settings.TocWidth
-        MainSplit.Panel1Collapsed = Not settings.ShowFilePanel
-        ContentSplit.Panel2Collapsed = Not settings.ShowToc
-        SetZoom(settings.Zoom)
-        Dim placement As WindowPlacement = Nothing
-        If PlacementSource IsNot Nothing AndAlso Not PlacementSource.IsDisposed Then
-            Dim offset As Integer = LogicalToDeviceUnits(NewWindowOffset)
-            Dim source As Rectangle = If(PlacementSource.WindowState = FormWindowState.Normal, PlacementSource.Bounds, PlacementSource.RestoreBounds)
-            source.Offset(offset, offset)
-            placement = WindowPlacement.FromRectangle(source, PlacementSource.WindowState = FormWindowState.Maximized)
-        ElseIf settings.Window IsNot Nothing Then
-            placement = settings.Window
-        End If
-        ' 開いていたビューワは、この後は使わない（閉じた後まで参照を持ち続けない）
-        PlacementSource = Nothing
-        If placement Is Nothing OrElse Not placement.IsUsable(Screen.AllScreens.Select(Function(screen) screen.WorkingArea)) Then Return
-        ' 大きさを変えると分割の位置が動くが、まだ DPI に合わせる前なので、利用者が変えた幅として覚えない
-        _applyingDpiLayout = True
-        Try
-            StartPosition = FormStartPosition.Manual
-            Bounds = placement.ToRectangle()
-            If placement.Maximized Then WindowState = FormWindowState.Maximized
-        Finally
-            _applyingDpiLayout = False
-        End Try
-    End Sub
-
-    ''' <summary>
-    ''' 閉じるときに、ウィンドウの状態を設定に覚える（最後に閉じたビューワのものが残る。保存はホストが終了時に行う）。集中モードのまま閉じたら、入る前のパネルの
-    ''' 表示を覚える（07 §1 #155）。
-    ''' </summary>
-    Private Sub SaveWindowState()
-        Dim settings As ViewerSettings = AppServices.Settings.Viewer
-        Dim normalBounds As Rectangle = If(WindowState = FormWindowState.Normal, Bounds, RestoreBounds)
-        settings.Window = WindowPlacement.FromRectangle(normalBounds, WindowState = FormWindowState.Maximized)
-        settings.FilePanelWidth = _logicalFilePanelWidth
-        settings.TocWidth = _logicalTocWidth
-        settings.ShowFilePanel = If(_focusMode, _filePanelBeforeFocus, Not MainSplit.Panel1Collapsed)
-        settings.ShowToc = If(_focusMode, _tocPanelBeforeFocus, Not ContentSplit.Panel2Collapsed)
-        settings.Zoom = _zoom
-    End Sub
-
-    Private Sub ViewerForm_FormClosed(sender As Object, e As FormClosedEventArgs) Handles MyBase.FormClosed
-        _panelBrowse.Cancel()
-        SaveWindowState()
-        DiscardPrefetch(_prefetch)
-        _prefetch = Nothing
-        Dim service As IndexService = AppServices.Index
-        If service IsNot Nothing Then RemoveHandler service.Loaded, AddressOf IndexService_Loaded
-        If _reload IsNot Nothing Then _reload.Dispose()
-        If _fileTips IsNot Nothing Then _fileTips.Dispose()
-        If _tocTips IsNot Nothing Then _tocTips.Dispose()
-    End Sub
-
-    ''' <summary>DPI が変わった（拡大率の違うモニターへ移った）。WinForms がフォームを拡大した後で、分割の位置を合わせる。</summary>
-    Private Sub ViewerForm_DpiChanged(sender As Object, e As DpiChangedEventArgs) Handles MyBase.DpiChanged
-        If Not _layoutReady Then Return
-        _applyingDpiLayout = True
-        BeginInvoke(New MethodInvoker(AddressOf ApplyDpiLayout))
-    End Sub
-
-    ''' <summary>分割の位置を、今の DPI に合わせる。</summary>
-    Private Sub ApplyDpiLayout()
-        _applyingDpiLayout = True
-        Try
-            ' 隠しているパネルの分割は、出したときに合わせる（M2-48）
-            If Not MainSplit.Panel1Collapsed Then SetSplitterDistance(MainSplit, ToDevice(_logicalFilePanelWidth))
-            If Not ContentSplit.Panel2Collapsed Then SetSplitterDistance(ContentSplit, ContentSplit.Width - ContentSplit.SplitterWidth - ToDevice(_logicalTocWidth))
-            ' ファイルパネルの字下げ（96 DPI で 12px。TreeView.Indent は WinForms が DPI に合わせない。03 §4、M4-09）
-            FileTree.Indent = LogicalToDeviceUnits(FileTreeIndent)
-        Finally
-            _applyingDpiLayout = False
-        End Try
-        ' ツールバーのボタンの幅も DPI に合わせて変わるので、パスの欄の幅を合わせ直す（M3-00m）
-        FitPathLabel()
-    End Sub
-
-    ''' <summary>最初に出した後に、ボタンの幅が決まった状態で、ツールバーのパスの欄の幅を合わせ直す（M3-00m）。</summary>
-    Private Sub ViewerForm_Shown(sender As Object, e As EventArgs) Handles MyBase.Shown
-        FitPathLabel()
-    End Sub
-
-    ''' <summary>分割の位置を、両側の最小の幅に収めて設定する（収まらないほど狭ければ変えない）。</summary>
-    Private Shared Sub SetSplitterDistance(split As SplitContainer, distance As Integer)
-        Dim maximum As Integer = split.Width - split.SplitterWidth - split.Panel2MinSize
-        If maximum < split.Panel1MinSize Then Return
-        split.SplitterDistance = Math.Max(split.Panel1MinSize, Math.Min(distance, maximum))
-    End Sub
-
-    Private Function ToDevice(logical As Integer) As Integer
-        Return CInt(Math.Round(logical * DeviceDpi / 96.0))
-    End Function
-
-    Private Function ToLogical(device As Integer) As Integer
-        Return CInt(Math.Round(device * 96.0 / DeviceDpi))
-    End Function
-
-    ' 利用者が分割の位置を変えたら、96 DPI での値として覚える（DPI が変わったときと、M2-51 で保存するときに使う）
-    Private Sub MainSplit_SplitterMoved(sender As Object, e As SplitterEventArgs) Handles MainSplit.SplitterMoved
-        If _applyingDpiLayout OrElse Not _layoutReady Then Return
-        _logicalFilePanelWidth = ToLogical(MainSplit.SplitterDistance)
-    End Sub
-
-    Private Sub ContentSplit_SplitterMoved(sender As Object, e As SplitterEventArgs) Handles ContentSplit.SplitterMoved
-        If _applyingDpiLayout OrElse Not _layoutReady Then Return
-        _logicalTocWidth = ToLogical(ContentSplit.Panel2.Width)
+        UiPost.Post(Me, action)
     End Sub
 
 End Class

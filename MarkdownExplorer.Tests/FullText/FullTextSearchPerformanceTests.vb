@@ -40,11 +40,6 @@ Public Class FullTextSearchPerformanceTests
     Private Const Hiragana As String = "あいうえおかきくけこさしすせそたちつてとなにぬねのはひふへほまみむめもやゆよらりるれろわん"
     Private Const Katakana As String = "アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワン"
 
-    Private Shared Function IsOptimized() As Boolean
-        Return Not GetType(FullTextSearch).Assembly.GetCustomAttributes(GetType(DebuggableAttribute), False).
-            OfType(Of DebuggableAttribute)().Any(Function(attribute) attribute.IsJITOptimizerDisabled)
-    End Function
-
     ''' <summary>合成の Markdown を 1 つ作る（乱数の種を固定するので、同じ番号なら同じ文書）。</summary>
     Private Shared Function NewDocument(random As Random, number As Integer) As String
         Dim target As Integer = Math.Max(200, AverageBytes + random.Next(-AverageBytes \ 2, AverageBytes \ 2 + 1))
@@ -150,7 +145,7 @@ Public Class FullTextSearchPerformanceTests
             Dim preparing As Stopwatch = Stopwatch.StartNew()
             Dim index As NameIndex = Prepare(database)
             TestContext.WriteLine(String.Format(Globalization.CultureInfo.InvariantCulture, "prepared {0:N0} documents in {1:N0} ms", DocumentCount, preparing.ElapsedMilliseconds))
-            Dim optimized As Boolean = IsOptimized()
+            Dim optimized As Boolean = PerformanceSupport.IsOptimized()
             Dim factor As Double = If(optimized, 1, 5)
             Dim quickAccess As QuickAccessSnapshot = Snapshot()
             Dim failures As New List(Of String)()

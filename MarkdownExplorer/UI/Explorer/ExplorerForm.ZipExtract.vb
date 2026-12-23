@@ -23,7 +23,7 @@ Partial Public Class ExplorerForm
     Private Async Sub ExtractAll(zipPath As String)
         If IsDisposed OrElse String.IsNullOrEmpty(zipPath) Then Return
         If FileOperationBusy() Then
-            MessageLabel.Text = "ほかのファイル操作の途中なので、展開しませんでした"
+            MessageLabel.PlainText = "ほかのファイル操作の途中なので、展開しませんでした"
             Return
         End If
         Dim folder As String = FolderPath.GetParent(zipPath)
@@ -34,68 +34,57 @@ Partial Public Class ExplorerForm
         Dim job As New ZipJob("展開しています（" & zipName & "）")
         Dim created As String = Nothing
         Dim plan As ZipExpansionPlan = Nothing
-        BeginZipJob(job)
-        Try
-            Dim token As CancellationToken = job.Cancellation.Token
-            ' zip を書き直している間は待つ（04 §15）
-            Using lease As IDisposable = Await AppServices.ZipLocks.EnterReadAsync(zipPath, token)
-                If Not Await CheckZipLocationAsync(zipPath, token) Then Return
-                Dim zip As FileEntry = Await RunZipWorkAsync(job, Function(workToken, progress) New FileAttributesReader().GetEntry(zipPath))
-                If IsDisposed Then Return
-                ' クラウドのみの zip は、読むとダウンロードされるので確かめる（04 §9。圧縮のクラウドのみのファイルと同じ）
-                If zip.IsCloudOnly Then
-                    Dim answer As DialogResult = MessageBox.Show(Me, "「" & zipName & "」はクラウドにだけあります。ダウンロードして展開します。続けますか？", "すべて展開",
-                                                                 MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2)
+        Dim texts As New ZipFailureTexts With {
+            .CanceledLog = "展開するのを取り消した: " & zipPath, .CanceledNotice = "展開するのを取り消しました", .FailedNotice = "展開できませんでした",
+            .CorruptLog = "展開できなかった（zip が壊れている）: " & zipPath, .IoLog = "展開できなかった: " & zipPath, .UnexpectedLog = "展開する途中で想定外のエラー: " & zipPath}
+        Await RunZipJobAsync(job, texts,
+            Async Function()
+                Dim token As CancellationToken = job.Cancellation.Token
+                ' zip を書き直している間は待つ（04 §15）
+                Using lease As IDisposable = Await EnterZipLockAsync(zipPath, forWrite:=False, token)
+                    If Not Await CheckZipLocationAsync(zipPath, token) Then Return
+                    Dim zip As FileEntry = Await RunZipWorkAsync(job, Function(workToken, progress) New FileAttributesReader().GetEntry(zipPath))
                     If IsDisposed Then Return
-                    If answer <> DialogResult.Yes Then
-                        MessageLabel.Text = "展開するのを取り消しました"
+                    ' クラウドのみの zip は、読むとダウンロードされるので確かめる（04 §9。圧縮のクラウドのみのファイルと同じ）
+                    If zip.IsCloudOnly Then
+                        Dim answer As DialogResult = MessageBox.Show(Me, "「" & zipName & "」はクラウドにだけあります。ダウンロードして展開します。続けますか？", "すべて展開",
+                                                                     MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2)
+                        If IsDisposed Then Return
+                        If answer <> DialogResult.Yes Then
+                            MessageLabel.PlainText = "展開するのを取り消しました"
+                            Return
+                        End If
+                    End If
+                    Dim prepared As Tuple(Of ZipExpansionPlan, Long?) =
+                        Await RunZipWorkAsync(job, Function(workToken, progress)
+                                                       Dim catalog As ZipCatalog = AppServices.ZipCatalogs.GetOrRead(zipPath, zip.Size, zip.LastWriteTimeUtc)
+                                                       Return Tuple.Create(ZipExpander.PlanAll(catalog), DiskSpace.FreeBytes(folder))
+                                                   End Function)
+                    If IsDisposed Then Return
+                    plan = prepared.Item1
+                    Dim space As String = ZipExpander.SpaceNotice(plan.TotalBytes, prepared.Item2)
+                    If space IsNot Nothing Then
+                        AppServices.Log.Write(LogLevel.Info, "空き容量が足りないので展開しない: " & zipPath & "（" & space & "）")
+                        MessageLabel.PlainText = "展開しませんでした（" & space & "）"
                         Return
                     End If
-                End If
-                Dim prepared As Tuple(Of ZipExpansionPlan, Long?) =
-                    Await RunZipWorkAsync(job, Function(workToken, progress)
-                                                   Dim catalog As ZipCatalog = AppServices.ZipCatalogs.GetOrRead(zipPath, zip.Size, zip.LastWriteTimeUtc)
-                                                   Return Tuple.Create(ZipExpander.PlanAll(catalog), DiskSpace.FreeBytes(folder))
-                                               End Function)
-                If IsDisposed Then Return
-                plan = prepared.Item1
-                Dim space As String = ZipExpander.SpaceNotice(plan.TotalBytes, prepared.Item2)
-                If space IsNot Nothing Then
-                    AppServices.Log.Write(LogLevel.Info, "空き容量が足りないので展開しない: " & zipPath & "（" & space & "）")
-                    MessageLabel.Text = "展開しませんでした（" & space & "）"
-                    Return
-                End If
-                Dim expander As New ZipExpander(AppServices.Log)
-                created = Await RunZipWorkAsync(job, Function(workToken, progress)
-                                                         Dim afterExtract As Action(Of String) = MarkCopier(zipPath)
-                                                         Dim target As String = expander.CreateFolder(folder, ZipExpander.FolderNameFor(zipName))
-                                                         expander.Expand(zipPath, plan, target, progress, workToken, afterExtract)
-                                                         Return target
-                                                     End Function)
-                AppServices.Log.Write(LogLevel.Info, "zip を展開した: " & zipPath & " → " & created & "（" & plan.Files.Count.ToString(Globalization.CultureInfo.InvariantCulture) &
-                                      " 個のファイル。取り出さなかった項目 " & plan.SkippedTotal.ToString(Globalization.CultureInfo.InvariantCulture) & " 個）")
-            End Using
-        Catch ex As OperationCanceledException
-            AppServices.Log.Write(LogLevel.Info, "展開するのを取り消した: " & zipPath)
-            If Not IsDisposed Then MessageLabel.Text = "展開するのを取り消しました"
-        Catch ex As IO.InvalidDataException
-            AppServices.Log.Write(LogLevel.Warning, "展開できなかった（zip が壊れている）: " & zipPath, ex)
-            If Not IsDisposed Then MessageLabel.Text = "展開できませんでした（zip が壊れています）"
-        Catch ex As Exception When TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException
-            AppServices.Log.Write(LogLevel.Warning, "展開できなかった: " & zipPath, ex)
-            If Not IsDisposed Then MessageLabel.Text = "展開できませんでした（" & ex.Message & "）"
-        Catch ex As Exception
-            AppServices.Log.Write(LogLevel.Error, "展開する途中で想定外のエラー: " & zipPath, ex)
-            If Not IsDisposed Then MessageLabel.Text = "展開できませんでした（ログを確認してください）"
-        Finally
-            EndZipJob(job)
-        End Try
+                    Dim expander As New ZipExpander(AppServices.Log)
+                    created = Await RunZipWorkAsync(job, Function(workToken, progress)
+                                                             Dim afterExtract As Action(Of String) = MarkCopier(zipPath)
+                                                             Dim target As String = expander.CreateFolder(folder, ZipExpander.FolderNameFor(zipName))
+                                                             expander.Expand(zipPath, plan, target, progress, workToken, afterExtract)
+                                                             Return target
+                                                         End Function)
+                    AppServices.Log.Write(LogLevel.Info, "zip を展開した: " & zipPath & " → " & created & "（" & plan.Files.Count.ToString(Globalization.CultureInfo.InvariantCulture) &
+                                          " 個のファイル。取り出さなかった項目 " & plan.SkippedTotal.ToString(Globalization.CultureInfo.InvariantCulture) & " 個）")
+                End Using
+            End Function)
         If created Is Nothing Then Return
         ReflectInIndex({folder})
         If IsDisposed Then Return
         Dim name As String = FolderPath.GetName(created)
         Dim notice As String = ZipExpander.SkipNotice(plan)
-        MessageLabel.Text = "「" & name & "」に展開しました" & If(notice Is Nothing, "", "。" & notice)
+        MessageLabel.PlainText = "「" & name & "」に展開しました" & If(notice Is Nothing, "", "。" & notice)
         ' ほかの場所へ移った・検索結果・zip の中を出しているとき、取り消した（閉じようとした）が書き終えていたときは選ばない（02 §5.6）
         Dim shown As ExplorerPane = ShownPaneOr(pane)
         If job.Cancellation.IsCancellationRequested OrElse shown.IsShowingResults OrElse IsInZip(shown) OrElse
@@ -113,7 +102,7 @@ Partial Public Class ExplorerForm
     Private Async Sub CopyZipSelection()
         If IsDisposed OrElse Not (InZipView(ActivePane) OrElse ZipResultsSelected) Then Return
         If FileOperationBusy() Then
-            MessageLabel.Text = "ほかのファイル操作の途中なので、コピーしませんでした"
+            MessageLabel.PlainText = "ほかのファイル操作の途中なので、コピーしませんでした"
             Return
         End If
         Dim location As ArchivePath = ActivePane.Archive
@@ -128,87 +117,77 @@ Partial Public Class ExplorerForm
         Dim plan As ZipExpansionPlan = Nothing
         Dim target As String = Nothing
         Dim copied As List(Of String) = Nothing
-        BeginZipJob(job)
-        Try
-            Dim token As CancellationToken = job.Cancellation.Token
-            Using lease As IDisposable = Await AppServices.ZipLocks.EnterReadAsync(zipPath, token)
-                If Not Await CheckZipLocationAsync(zipPath, token) Then Return
-                Dim copyFolder As String = IO.Path.Combine(runTemp, "copy")
-                Dim prepared As Tuple(Of ZipExpansionPlan, Long?) =
+        Dim texts As New ZipFailureTexts With {
+            .CanceledLog = "zip から取り出すのを取り消した（コピー）: " & location.FullPath, .CanceledNotice = "コピーを取り消しました", .FailedNotice = "コピーできませんでした",
+            .CorruptLog = "zip から取り出せなかった（コピー。zip が壊れている）: " & location.FullPath, .IoLog = "zip から取り出せなかった（コピー）: " & location.FullPath,
+            .UnexpectedLog = "zip から取り出す途中で想定外のエラー（コピー）: " & location.FullPath}
+        Await RunZipJobAsync(job, texts,
+            Async Function()
+                Dim token As CancellationToken = job.Cancellation.Token
+                Using lease As IDisposable = Await EnterZipLockAsync(zipPath, forWrite:=False, token)
+                    If Not Await CheckZipLocationAsync(zipPath, token) Then Return
+                    Dim copyFolder As String = IO.Path.Combine(runTemp, "copy")
+                    Dim prepared As Tuple(Of ZipExpansionPlan, Long?) =
+                        Await RunZipWorkAsync(job, Function(workToken, progress)
+                                                       Dim zip As FileEntry = New FileAttributesReader().GetEntry(zipPath)
+                                                       Dim catalog As ZipCatalog = AppServices.ZipCatalogs.GetOrRead(zipPath, zip.Size, zip.LastWriteTimeUtc)
+                                                       Return Tuple.Create(ZipExpander.PlanPaths(catalog, innerPaths), DiskSpace.FreeBytes(runTemp))
+                                                   End Function)
+                    If IsDisposed Then Return
+                    plan = prepared.Item1
+                    If plan.TopLevel.Count = 0 Then
+                        Dim reason As String = ZipExpander.SkipNotice(plan)
+                        MessageLabel.PlainText = "コピーできる項目がありません" & If(reason Is Nothing, "", "（" & reason & "）")
+                        Return
+                    End If
+                    Dim space As String = ZipExpander.SpaceNotice(plan.TotalBytes, prepared.Item2)
+                    If space IsNot Nothing Then
+                        AppServices.Log.Write(LogLevel.Info, "空き容量が足りないので zip から取り出さない: " & zipPath & "（" & space & "）")
+                        MessageLabel.PlainText = "コピーしませんでした（" & space & "）"
+                        Return
+                    End If
+                    target = IO.Path.Combine(copyFolder, Guid.NewGuid().ToString("N").Substring(0, 8))
+                    Dim expander As New ZipExpander(AppServices.Log)
+                    Dim destination As String = target
                     Await RunZipWorkAsync(job, Function(workToken, progress)
-                                                   Dim zip As FileEntry = New FileAttributesReader().GetEntry(zipPath)
-                                                   Dim catalog As ZipCatalog = AppServices.ZipCatalogs.GetOrRead(zipPath, zip.Size, zip.LastWriteTimeUtc)
-                                                   Return Tuple.Create(ZipExpander.PlanPaths(catalog, innerPaths), DiskSpace.FreeBytes(runTemp))
+                                                   expander.Expand(zipPath, plan, destination, progress, workToken, MarkCopier(zipPath))
+                                                   Return True
                                                End Function)
-                If IsDisposed Then Return
-                plan = prepared.Item1
-                If plan.TopLevel.Count = 0 Then
-                    Dim reason As String = ZipExpander.SkipNotice(plan)
-                    MessageLabel.Text = "コピーできる項目がありません" & If(reason Is Nothing, "", "（" & reason & "）")
-                    Return
-                End If
-                Dim space As String = ZipExpander.SpaceNotice(plan.TotalBytes, prepared.Item2)
-                If space IsNot Nothing Then
-                    AppServices.Log.Write(LogLevel.Info, "空き容量が足りないので zip から取り出さない: " & zipPath & "（" & space & "）")
-                    MessageLabel.Text = "コピーしませんでした（" & space & "）"
-                    Return
-                End If
-                target = IO.Path.Combine(copyFolder, Guid.NewGuid().ToString("N").Substring(0, 8))
-                Dim expander As New ZipExpander(AppServices.Log)
-                Dim destination As String = target
-                Await RunZipWorkAsync(job, Function(workToken, progress)
-                                               expander.Expand(zipPath, plan, destination, progress, workToken, MarkCopier(zipPath))
-                                               Return True
-                                           End Function)
-                copied = plan.TopLevel.Select(Function(name) IO.Path.Combine(destination, name.Replace("/"c, "\"c))).ToList()
-            End Using
-        Catch ex As OperationCanceledException
-            AppServices.Log.Write(LogLevel.Info, "zip から取り出すのを取り消した（コピー）: " & location.FullPath)
-            If Not IsDisposed Then MessageLabel.Text = "コピーを取り消しました"
-        Catch ex As IO.InvalidDataException
-            AppServices.Log.Write(LogLevel.Warning, "zip から取り出せなかった（コピー。zip が壊れている）: " & location.FullPath, ex)
-            If Not IsDisposed Then MessageLabel.Text = "コピーできませんでした（zip が壊れています）"
-        Catch ex As Exception When TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException
-            AppServices.Log.Write(LogLevel.Warning, "zip から取り出せなかった（コピー）: " & location.FullPath, ex)
-            If Not IsDisposed Then MessageLabel.Text = "コピーできませんでした（" & ex.Message & "）"
-        Catch ex As Exception
-            AppServices.Log.Write(LogLevel.Error, "zip から取り出す途中で想定外のエラー（コピー）: " & location.FullPath, ex)
-            If Not IsDisposed Then MessageLabel.Text = "コピーできませんでした（ログを確認してください）"
-        Finally
-            EndZipJob(job)
-        End Try
+                    copied = plan.TopLevel.Select(Function(name) IO.Path.Combine(destination, name.Replace("/"c, "\"c))).ToList()
+                End Using
+            End Function)
         If copied Is Nothing Then Return
         ' 取り出している間に閉じようとした・クリップボードが替わったなら入れない（取り出したものは、ほかで使われないので消す）
         If IsDisposed OrElse job.Cancellation.IsCancellationRequested OrElse FileClipboard.SequenceNumber() <> sequence Then
             DeleteCopyLater(target)
             If Not IsDisposed AndAlso Not job.Cancellation.IsCancellationRequested Then
                 AppServices.Log.Write(LogLevel.Info, "zip から取り出している間にクリップボードが替わったので、入れない: " & location.FullPath)
-                MessageLabel.Text = "取り出している間にクリップボードが替わったので、コピーしませんでした"
+                MessageLabel.PlainText = "取り出している間にクリップボードが替わったので、コピーしませんでした"
             End If
             Return
         End If
         Dim notice As String = ZipExpander.SkipNotice(plan)
         Try
             FileClipboard.SetFiles(copied, cut:=False)
-            MessageLabel.Text = ItemsText(copied) & " をコピーしました" & If(notice Is Nothing, "", "。" & notice)
+            MessageLabel.PlainText = ItemsText(copied) & " をコピーしました" & If(notice Is Nothing, "", "。" & notice)
         Catch ex As Runtime.InteropServices.ExternalException
             ' ほかのアプリがクリップボードを開いたまま（想定内）
             AppServices.Log.Write(LogLevel.Warning, "zip から取り出したファイルをクリップボードに入れられなかった", ex)
-            MessageLabel.Text = "コピーできませんでした（ほかのアプリがクリップボードを使っています）"
+            MessageLabel.PlainText = "コピーできませんでした（ほかのアプリがクリップボードを使っています）"
             DeleteCopyLater(target)
         End Try
     End Sub
 
-    ''' <summary>zipPath の場所を確かめる（つながらなければ知らせて False。04 §15）。確かめている間に取り消されたら、待たずに取り消す。</summary>
-    Private Async Function CheckZipLocationAsync(zipPath As String, token As CancellationToken) As Task(Of Boolean)
+    ''' <summary>zipPath の場所（フォルダのときは missingLabel を「フォルダ」にする）を確かめる（つながらなければ知らせて False。04 §15）。確かめている間に取り消されたら、待たずに取り消す。</summary>
+    Private Async Function CheckZipLocationAsync(zipPath As String, token As CancellationToken, Optional missingLabel As String = "zip") As Task(Of Boolean)
         Dim status As LocationStatus = (Await WaitOrCancelAsync(AppServices.Locations.CheckAsync(zipPath, LocationProbe.OpenTimeout, readInsideUnavailableRoot:=True),
                                                                 token)).Status
         If IsDisposed Then Return False
         If status = LocationStatus.Missing Then
-            MessageLabel.Text = "zip が見つかりません: " & zipPath
+            MessageLabel.PlainText = missingLabel & "が見つかりません: " & zipPath
             Return False
         ElseIf status <> LocationStatus.Available Then
-            MessageLabel.Text = "場所にアクセスできません（未接続）: " & zipPath
+            MessageLabel.PlainText = "場所にアクセスできません（未接続）: " & zipPath
             Return False
         End If
         Return True

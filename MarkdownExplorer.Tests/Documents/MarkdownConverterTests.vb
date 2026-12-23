@@ -428,7 +428,8 @@ Public Class MarkdownConverterTests
         Dim source As String = "<details>" & vbLf & vbLf & "折りたたみ" & vbLf & vbLf & "</details>" & vbLf & vbLf &
             String.Join(vbLf & vbLf, Enumerable.Range(1, MarkdownConverter.BlocksPerChunk * 2 + 100).Select(Function(n) "## 節 " & n.ToString() & vbLf & vbLf & "本文 [リンク](a.md) <script>alert(1)</script>"))
         Dim expected As String = ContentSanitizer.Sanitize(MarkdownConverter.ToHtml(source, path), path, False)
-        Dim actual As String = MarkdownConverter.ToSafeHtml(source, path, allowExternalImages:=False)
+        ' 印を渡さない Sanitize は data-line を除くので、行番号を除いて比べる（行番号の出方は ReservedClassesTests が見る）
+        Dim actual As String = WithoutLines(MarkdownConverter.ToSafeHtml(source, path, allowExternalImages:=False))
         Assert.AreEqual(expected, actual)
         Assert.IsFalse(actual.Contains("<script"), "スクリプトは除く")
     End Sub

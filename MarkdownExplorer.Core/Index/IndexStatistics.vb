@@ -37,11 +37,17 @@
         ''' </summary>
         Public ReadOnly Property SkippedFolders As Integer?
 
+        ''' <summary>ルートが空で返ったので項目を残しているときの、状態の文。</summary>
+        Public Const EmptyKeptText As String = "空で返ったので、項目を残しています（本当に空にしたなら「すべて再構築」）"
+
         ''' <summary>状態（つながり・スキャンの進み。取れなければ Nothing）。</summary>
         Public ReadOnly Property Summary As RootSummary
 
         ''' <summary>変更を監視するルートか（ルートの設定。統計の状態の文に使う）。</summary>
         Public ReadOnly Property Watching As Boolean
+
+        ''' <summary>最後の再スキャンで、ルートの直下が空で返ったので、項目を消さずに残しているか（B-IX-16。<see cref="StateText"/> に出る）。</summary>
+        Public Property EmptyKept As Boolean
 
         ''' <summary>
         ''' 統計の状態の列の文（02 §2.6 の「監視中・未接続など」）: 未接続・フォルダがない・スキャン中・次の起動でスキャン・未スキャン。スキャンを終えてつながっていれば、
@@ -56,6 +62,7 @@
                     Case RootConnectionState.Missing
                         Return "フォルダがない"
                 End Select
+                If EmptyKept Then Return EmptyKeptText
                 If Summary.Scanning Then Return "スキャン中"
                 If Summary.Deferred Then Return "次の起動でスキャン"
                 If Not Summary.Scanned Then Return "未スキャン"

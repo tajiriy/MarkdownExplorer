@@ -158,4 +158,17 @@ Public Class EditFinishTests
         Assert.IsFalse(linked.SameRuns(Nothing))
     End Sub
 
+    ''' <summary>消す範囲が記号だけでなければ（対応の位置が今のソースと合わない）、記号を消さない（文字を巻き込まない。B-ED-09。M4-294）。</summary>
+    <TestMethod>
+    Public Sub KeepsTextWhenWrapRangeIsNotOnlyMarks()
+        Dim session As EditSession = Start("**a** b")
+        Assert.AreEqual(RunEditOutcome.Applied, session.ApplyRunText(Token, 0, "", 1).Outcome)
+        ' 対応が古い・ずれた状態を作る（記号の数を実際より多くしたランの代わりに、ソースを先に書き換える）
+        GetType(EditSession).GetField("_text", Reflection.BindingFlags.NonPublic Or Reflection.BindingFlags.Instance).SetValue(session, "x**** b")
+        Assert.IsFalse(session.FinishRun(Token, 0))
+        Assert.AreEqual("x**** b", session.Text, "記号でない文字を消さない")
+        Assert.IsNotNull(session.Map)
+        Assert.IsTrue(session.NeedsCheck)
+    End Sub
+
 End Class

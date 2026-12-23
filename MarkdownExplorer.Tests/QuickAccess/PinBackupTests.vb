@@ -5,18 +5,19 @@ Imports Microsoft.VisualStudio.TestTools.UnitTesting
 Public Class PinBackupTests
 
     Private _folder As String
+    Private _testFolder As TestFolder
     Private _now As DateTime
 
     <TestInitialize>
     Public Sub CreateFolder()
-        _folder = IO.Path.Combine(IO.Path.GetTempPath(), "mdexplorer-tests-" & Guid.NewGuid().ToString("N"))
-        IO.Directory.CreateDirectory(_folder)
+        _testFolder = New TestFolder()
+        _folder = _testFolder.Path
         _now = New DateTime(2026, 12, 3, 10, 15, 0, DateTimeKind.Utc)
     End Sub
 
     <TestCleanup>
     Public Sub DeleteFolder()
-        If IO.Directory.Exists(_folder) Then IO.Directory.Delete(_folder, True)
+        If _testFolder IsNot Nothing Then _testFolder.Dispose()
     End Sub
 
     Private Function CreateStore(name As String) As PinStore

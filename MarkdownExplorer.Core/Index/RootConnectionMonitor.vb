@@ -231,11 +231,11 @@ Namespace Index
             Dim watching As Boolean = False
             If current.Watch Then
                 Dim started As WatchStartResult = _watchers.Start(current, cancellationToken)
-                If started <> WatchStartResult.Started Then
+                If started <> WatchStartResult.Started AndAlso started <> WatchStartResult.StartedWithoutWatching Then
                     SetUnavailable(current, If(started = WatchStartResult.Missing, RootConnectionState.Missing, RootConnectionState.Disconnected), Nothing, expected:=current)
                     Return Nothing
                 End If
-                watching = True
+                watching = started = WatchStartResult.Started
             End If
             Dim due As Boolean = _scheduler.IsDue(current)
             ' 記録にあるのが確かめたルートのままのときだけ、つながったとする（監視を始めている間に外された・覚え直されたら、始めた監視を止めて、

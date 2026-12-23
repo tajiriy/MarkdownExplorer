@@ -10,13 +10,17 @@
 #   .\build.ps1 -SkipTests    # 単体テストを省略
 #   .\build.ps1 -Detailed     # 単体テストの出力を詳しくする（性能テストが測った値を表示する）
 #   .\build.ps1 -SkipPerformanceTests   # 性能テスト（TestCategory が Performance）だけを省略する（PC の状態で時間の目標を測れないとき）
+#   .\build.ps1 Release -LockedRestore   # NuGet の復元を、packages.lock.json のとおりに行う（版が違えば失敗する。release.ps1 が付ける）
+#
+# 終わりに、ビルドの警告の件数と、テストのスキップの件数（人向けの「スキップ n 件」と、機械向けの MDX-SKIPPED=n の行。release.ps1 が後者を読む）を出す。
 
 param(
     [ValidateSet("Debug", "Release")]
     [string]$Config = "Debug",
     [switch]$SkipTests,
     [switch]$SkipPerformanceTests,
-    [switch]$Detailed
+    [switch]$Detailed,
+    [switch]$LockedRestore
 )
 
 $ErrorActionPreference = "Stop"
@@ -32,7 +36,7 @@ if (-not (Test-Path $solution)) { Fail "ソリューションが見つかりま�
 # --- MSBuild の検出（環境内の最新を使う） ---
 # vswhere は Visual Studio インストーラーに同梱され、固定のパスにある。
 #   -latest      : 最も新しいインストールを選ぶ
-#   -prerelease  : Preview 版も対象に含める
+#   -prerelease  : Preview 版も対象に含める（正式版が見つからないときだけ）
 #   -products *  : Build Tools 単体のインストールも対象に含める
 #   -find        : MSBuild.exe のパスを直接返す
 $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
@@ -40,8 +44,13 @@ if (-not (Test-Path $vswhere)) {
     Fail "vswhere.exe が見つかりません。Visual Studio または Build Tools がインストールされているか確認してください: $vswhere"
 }
 
-$msbuild = & $vswhere -latest -prerelease -products * -requires Microsoft.Component.MSBuild `
+# 正式版を先に探し、なければプレビュー版も対象にする（プレビュー版の MSBuild は、正式版がある環境では選ばない）
+$msbuild = & $vswhere -latest -products * -requires Microsoft.Component.MSBuild `
     -find "MSBuild\**\Bin\MSBuild.exe" | Select-Object -First 1
+if (-not $msbuild -or -not (Test-Path $msbuild)) {
+    $msbuild = & $vswhere -latest -prerelease -products * -requires Microsoft.Component.MSBuild `
+        -find "MSBuild\**\Bin\MSBuild.exe" | Select-Object -First 1
+}
 if (-not $msbuild -or -not (Test-Path $msbuild)) {
     Fail "MSBuild.exe が見つかりません。Visual Studio の「MSBuild」コンポーネントがインストールされているか確認してください。"
 }
@@ -63,8 +72,31 @@ Write-Host ""
 
 # -restore : NuGet パッケージ（PackageReference）を復元してからビルドする
 # -m       : 複数のプロジェクトを並列にビルドする
-& $msbuild $solution -restore "-p:Configuration=$Config" -m -verbosity:minimal -nologo
-if ($LASTEXITCODE -ne 0) { Fail "ビルドに失敗しました（終了コード $LASTEXITCODE）" }
+# -flp     : 警告だけのログを一時フォルダへ書き、最後に件数を出す（増えたら原因を調べる。CLAUDE.md）
+$warnLog = Join-Path ([IO.Path]::GetTempPath()) ("mdx-msbuild-warn-" + [Guid]::NewGuid().ToString('N') + ".log")
+try {
+    $restoreArgs = @()
+    # -LockedRestore: packages.lock.json と違う版・内容になるなら復元を失敗させる（M4-336。09 の S-26）
+    if ($LockedRestore) { $restoreArgs += '-p:RestoreLockedMode=true' }
+    & $msbuild $solution -restore @restoreArgs "-p:Configuration=$Config" -m -verbosity:minimal -nologo "-flp:LogFile=$warnLog;WarningsOnly;Verbosity=minimal"
+    $buildExit = $LASTEXITCODE
+    # 同じ警告が複数のプロジェクト・復元とビルドの両方に出ることがあるので、同じ行は 1 件に数える
+    $warningLines = @()
+    if (Test-Path $warnLog) {
+        $warningLines = @(Get-Content $warnLog -Encoding UTF8 | Where-Object { $_ -match 'warning\s+[A-Za-z]+\d+\s*:' } | Sort-Object -Unique)
+    }
+} finally {
+    if (Test-Path $warnLog) { Remove-Item $warnLog -Force -ErrorAction SilentlyContinue }
+}
+if ($buildExit -ne 0) { Fail "ビルドに失敗しました（終了コード $buildExit）" }
+if ($warningLines.Count -gt 0) {
+    Write-Host ""
+    Write-Host "警告: ビルドの警告が $($warningLines.Count) 件あります。" -ForegroundColor Yellow
+    $warningLines | Select-Object -First 20 | ForEach-Object { Write-Host "  $_" }
+    if ($warningLines.Count -gt 20) { Write-Host "  ...（ほか $($warningLines.Count - 20) 件）" }
+} else {
+    Write-Host "ビルドの警告: 0 件"
+}
 
 # --- 単体テスト ---
 if ($SkipTests) {
@@ -114,20 +146,32 @@ try {
     & $vstest @vstestArgs | Tee-Object -Variable vstestLines | Out-Host
     $vstestExit = $LASTEXITCODE
     $total = 0
+    $notExecuted = 0
     $trx = Join-Path $resultsDir 'results.trx'
     if (Test-Path $trx) {
-        $counters = ([xml](Get-Content $trx -Raw -Encoding UTF8)).TestRun.ResultSummary.Counters
+        $run = ([xml](Get-Content $trx -Raw -Encoding UTF8)).TestRun
+        $counters = $run.ResultSummary.Counters
         if ($counters) { $total = [int]$counters.total }
+        # スキップ（Assert.Inconclusive など）は、結果の outcome が NotExecuted になる。件数は TRX から数える（画面の文字に頼らない）
+        $results = @($run.Results.UnitTestResult)
+        $notExecuted = @($results | Where-Object { $_ -and $_.outcome -eq 'NotExecuted' }).Count
+        if ($counters -and $counters.executed -ne $null) {
+            $byCounters = [Math]::Max(0, [int]$counters.total - [int]$counters.executed)
+            if ($byCounters -gt $notExecuted) { $notExecuted = $byCounters }
+        }
     }
 } finally {
     if (Test-Path $resultsDir) { Remove-Item $resultsDir -Recurse -Force }
 }
 if ($vstestExit -ne 0) { Fail "単体テストに失敗しました（終了コード $vstestExit）" }
 if ($total -lt 1) { Fail "単体テストが 1 件も実行されませんでした（テストのアダプターが読み込めていない可能性があります）" }
-# スキップ（結論を出さなかった性能テストなど）は失敗にしないが、見落とさないよう知らせる
-$skipped = $vstestLines | Where-Object { $_ -match '^\s*(スキップ|Skipped):\s*[1-9]' }
-if ($skipped) {
+# スキップ（結論を出さなかった性能テストなど）は、ここでは失敗にしないが、見落とさないよう知らせる。
+# 人向けの行「スキップ n 件」と、機械が読む行 MDX-SKIPPED=n を出す（release.ps1 が後者を読み、スキップがあれば中止する）
+if ($notExecuted -gt 0) {
     Write-Host ""
     Write-Host "警告: スキップしたテストがあります（テストと同じ見分けの MarkdownExplorer が起動中だと、メモリの性能テストは測りません。Release のテストでは利用者のアプリも同じ見分けです）。" -ForegroundColor Yellow
 }
+Write-Host "スキップ $notExecuted 件"
+# 機械が読む行（ASCII だけ。release.ps1 が出力の中から探す）
+Write-Host "MDX-SKIPPED=$notExecuted"
 exit 0

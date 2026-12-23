@@ -24,6 +24,11 @@ Friend NotInheritable Class EditorLauncher
             Return "外部エディタを探せませんでした（ログを確認してください）"
         End Try
         If String.IsNullOrWhiteSpace(editor.FileName) Then Return "外部エディタが設定されていません"
+        ' 名前だけの実行ファイルは起こさない（このアプリの今のフォルダなどにある同じ名前の exe が動きうる。02 §5.4。S-07）
+        If Not editor.IsFallback AndAlso ExternalEditor.NormalizeExecutablePath(editor.FileName) Is Nothing Then
+            AppServices.Log.Write(LogLevel.Info, "外部エディタの実行ファイルが絶対パスでないので起こさなかった: " & editor.FileName)
+            Return "外部エディタの実行ファイルは、フォルダから始まるパス（C:\... など）で指定してください"
+        End If
         Dim launch As EditorLaunch
         Try
             launch = ExternalEditor.Prepare(editor.FileName, editor.Arguments, path, line)
@@ -37,12 +42,7 @@ Friend NotInheritable Class EditorLauncher
         End If
         Try
             ' 実行ファイルがネットワークの場所にあっても画面を止めないよう、起動は UI スレッドの外で行う
-            Await Task.Run(
-                Sub()
-                    Dim info As New ProcessStartInfo(launch.FileName, launch.Arguments) With {.UseShellExecute = False}
-                    Using process As Process = Process.Start(info)
-                    End Using
-                End Sub)
+            Await Platform.ExternalProgram.StartAsync(launch.FileName, launch.Arguments, launch.WorkingDirectory)
             AppServices.Log.Write(LogLevel.Info, "外部エディタで開いた: " & path & "（" & line & " 行目）")
             Return Nothing
         Catch ex As Exception When TypeOf ex Is Win32Exception OrElse TypeOf ex Is IO.IOException OrElse TypeOf ex Is InvalidOperationException

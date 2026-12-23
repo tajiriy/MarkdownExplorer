@@ -31,10 +31,25 @@
 
         Private Shared ReadOnly InvalidCharacters As Char() = {"\"c, "/"c, ":"c, "*"c, "?"c, """"c, "<"c, ">"c, "|"c}
 
+        ''' <summary>
+        ''' Windows が使う名前（デバイス名）の一覧（<see cref="Check"/> と、リンクの許可規則〔<c>ContentPolicy</c>〕が使う 1 つの一覧。B-ZP-07）。COM0・LPT0、
+        ''' 上付きの数字の COM・LPT、CONIN$・CONOUT$ を含む。
+        ''' </summary>
         Private Shared ReadOnly ReservedNames As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase) From {
-            "CON", "PRN", "AUX", "NUL",
-            "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
-            "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"}
+            "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$",
+            "COM0", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+            "LPT0", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+            "COM" & ChrW(&HB9), "COM" & ChrW(&HB2), "COM" & ChrW(&HB3), "LPT" & ChrW(&HB9), "LPT" & ChrW(&HB2), "LPT" & ChrW(&HB3)}
+
+        ''' <summary>
+        ''' 1 つの要素の名前が、Windows が使う名前（デバイス）か。最初のピリオドの前（末尾の空白を除く）で比べるので、<c>nul.png</c> や <c>CON .md</c> もデバイス。
+        ''' </summary>
+        Public Shared Function IsReservedName(segment As String) As Boolean
+            If String.IsNullOrEmpty(segment) Then Return False
+            Dim dot As Integer = segment.IndexOf("."c)
+            Dim stem As String = If(dot >= 0, segment.Substring(0, dot), segment).TrimEnd(" "c)
+            Return ReservedNames.Contains(stem)
+        End Function
 
         ''' <summary>打った名前を整える（前後の半角の空白と、末尾のピリオド・空白を除く）。Nothing は空にする。</summary>
         Public Shared Function Clean(name As String) As String
@@ -50,9 +65,7 @@
             Next
             If name.Length > MaxLength Then Return FileNameProblem.TooLong
             ' 最初のピリオドの前（「CON.txt」「nul .md」も使えない）
-            Dim dot As Integer = name.IndexOf("."c)
-            Dim stem As String = If(dot >= 0, name.Substring(0, dot), name).TrimEnd(" "c)
-            If ReservedNames.Contains(stem) Then Return FileNameProblem.Reserved
+            If IsReservedName(name) Then Return FileNameProblem.Reserved
             Return FileNameProblem.None
         End Function
 

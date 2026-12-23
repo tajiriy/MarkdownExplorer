@@ -240,14 +240,25 @@ Namespace Platform
             Return item
         End Function
 
+        ''' <summary>行き先のフォルダの IShellItem（パスごとに 1 つ作って使い回す。1 万件のコピーで、同じ行き先を 1 万回解決しない。B-PF-02。M4-322）。</summary>
+        Private ReadOnly _destinations As New Dictionary(Of String, IShellItem)(StringComparer.OrdinalIgnoreCase)
+
+        Private Function DestinationItem(folder As String) As IShellItem
+            Dim item As IShellItem = Nothing
+            If _destinations.TryGetValue(folder, item) Then Return item
+            item = CreateItem(folder)
+            _destinations(folder) = item
+            Return item
+        End Function
+
         ''' <summary>source をフォルダ destinationFolder へコピーする操作を積む（newName があれば、その名前にする）。</summary>
         Friend Sub QueueCopy(source As String, destinationFolder As String, Optional newName As String = Nothing)
-            Marshal.ThrowExceptionForHR(_operation.CopyItem(CreateItem(source), CreateItem(destinationFolder), newName, IntPtr.Zero))
+            Marshal.ThrowExceptionForHR(_operation.CopyItem(CreateItem(source), DestinationItem(destinationFolder), newName, IntPtr.Zero))
         End Sub
 
         ''' <summary>source をフォルダ destinationFolder へ移す操作を積む。</summary>
         Friend Sub QueueMove(source As String, destinationFolder As String, Optional newName As String = Nothing)
-            Marshal.ThrowExceptionForHR(_operation.MoveItem(CreateItem(source), CreateItem(destinationFolder), newName, IntPtr.Zero))
+            Marshal.ThrowExceptionForHR(_operation.MoveItem(CreateItem(source), DestinationItem(destinationFolder), newName, IntPtr.Zero))
         End Sub
 
         ''' <summary>path を消す操作を積む（FOF_ALLOWUNDO ならごみ箱へ）。</summary>
@@ -262,12 +273,12 @@ Namespace Platform
 
         ''' <summary>フォルダ destinationFolder に、新しいフォルダ name を作る操作を積む。</summary>
         Friend Sub QueueNewFolder(destinationFolder As String, name As String)
-            Marshal.ThrowExceptionForHR(_operation.NewItem(CreateItem(destinationFolder), CUInt(IO.FileAttributes.Directory), name, Nothing, IntPtr.Zero))
+            Marshal.ThrowExceptionForHR(_operation.NewItem(DestinationItem(destinationFolder), CUInt(IO.FileAttributes.Directory), name, Nothing, IntPtr.Zero))
         End Sub
 
         ''' <summary>フォルダ destinationFolder に、空の新しいファイル name（0 バイト）を作る操作を積む（右クリックの「新規作成」。M4-71）。</summary>
         Friend Sub QueueNewFile(destinationFolder As String, name As String)
-            Marshal.ThrowExceptionForHR(_operation.NewItem(CreateItem(destinationFolder), CUInt(IO.FileAttributes.Normal), name, Nothing, IntPtr.Zero))
+            Marshal.ThrowExceptionForHR(_operation.NewItem(DestinationItem(destinationFolder), CUInt(IO.FileAttributes.Normal), name, Nothing, IntPtr.Zero))
         End Sub
 
         ''' <summary>積んだ操作をまとめて行う（進捗ダイアログは 1 つ）。</summary>

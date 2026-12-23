@@ -10,7 +10,7 @@ Partial Public Class ExplorerForm
     ''' <summary>
     ''' ウィンドウのどこにフォーカスがあっても効くキー（03 §5 の「上記以外の、表にあるキー」）の処理。当てはまらなければ Nothing。判定はすぐ行い、
     ''' 処理は返したものを呼んで行う（プレビューの WebView2 からは、後に回して呼ぶ。04 §7）。
-    ''' Ctrl+F／Ctrl+E／F3: 検索ボックスへ（文字を全選択）。Ctrl+1〜4: 検索モード。Ctrl+Shift+F: 検索範囲の切替。Ctrl+Shift+L: フルパス照合の切替（M4-192）。
+    ''' Ctrl+F／Ctrl+E／F3: 検索ボックスへ（文字を全選択）。Ctrl+1〜5: 検索モード（すべて・フォルダ・ファイル・Markdown・本文）。Ctrl+Shift+F: 検索範囲の切替。Ctrl+Shift+L: フルパス照合の切替（M4-192）。
     ''' Alt+D／Ctrl+L／F4: アドレスバーを編集。
     ''' Ctrl+W: タブを閉じる（最後のタブならウィンドウを閉じる）。Ctrl+T: 新しいタブ。Ctrl+Tab／Ctrl+PageDown・Ctrl+Shift+Tab／Ctrl+PageUp: 次・前のタブ（M4-19）。Ctrl+A: 一覧ですべて選ぶ（一覧にフォーカスがあるときだけ。テキスト入力・プレビューでは、その場の動作）。Ctrl+,: 設定（M1-99）。
     ''' Alt+←／→／↑: 戻る・進む・上へ。Ctrl+H: 隠しの表示の切替。Ctrl+Shift+P: クイックアクセスにピン留め・外す。Ctrl+N: 新しいウィンドウ。F5: 読み直す。
@@ -125,7 +125,7 @@ Partial Public Class ExplorerForm
         ElseIf Not String.IsNullOrEmpty(ActivePane.Contents.Path) Then
             ' zip の中なら、目録を読み直す（覚えた目録を使わない。02 §5.6。M4-106）
             If ActivePane.Archive IsNot Nothing Then AppServices.ZipCatalogs.Forget(ActivePane.Archive.ZipPath)
-            LoadFolder(ActivePane, New FolderLoad(ActivePane.Contents.Path) With {.Refresh = True})
+            LoadFolder(ActivePane, New FolderLoad(ActivePane.Contents.Path) With {.Refresh = True, .Force = True})
         End If
     End Sub
 

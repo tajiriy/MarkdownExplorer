@@ -7,7 +7,7 @@ Imports MarkdownExplorer.Platform
 
 ''' <summary>
 ''' 診断用のコマンド（隠しのコマンドラインオプション。04 §13、M1-83b）: 合成データの名前索引のメモリを、定常時と再スキャン中で測る。
-''' <c>MarkdownExplorer.exe --diag-memory c|folders [--count &lt;件数&gt;] [--max-depth &lt;深さ&gt;] [--snapshot-out &lt;ファイル&gt;] [--out &lt;結果のファイル&gt;]</c>
+''' <c>MarkdownExplorer.exe --diag-memory c|folders [--count &lt;件数&gt;] [--max-depth &lt;深さ&gt;] [--snapshot-out &lt;ファイル&gt;] [--out &lt;結果のファイル。新規作成だけ&gt;]</c>
 ''' <c>MarkdownExplorer.exe --diag-memory load --snapshot &lt;ファイル&gt; [--out &lt;結果のファイル&gt;]</c>
 ''' - c は C:\ に近い構成（フォルダ 12.5%、名前の平均約 24.5 文字、フォルダのパスの平均約 113 文字）、folders はフォルダの多い構成（フォルダ 29%、
 '''   名前の平均約 21 文字、フォルダのパスの平均約 116 文字）。どちらも技術検証 T2 の実際のドライブ（C:\・D:\）に合わせる。
@@ -28,6 +28,9 @@ Friend NotInheritable Class MemoryDiagnostics
     ''' <summary>このコマンドを表す引数。</summary>
     Friend Const MemoryArgument As String = "--diag-memory"
 
+    ''' <summary>--count の上限（際限のない大きさで、メモリを使い切らないように。S-20）。性能目標の 100 万件の 5 倍。</summary>
+    Friend Const MaxCount As Integer = 5000000
+
     ''' <summary>大きな変化の再スキャンで、消す・足すファイルの数。</summary>
     Friend Const ChangedFiles As Integer = 30000
 
@@ -36,17 +39,27 @@ Friend NotInheritable Class MemoryDiagnostics
 
     ''' <summary>引数に <see cref="MemoryArgument"/> があれば測って True を返す（呼び出し側は起動をやめる）。なければ何もせず False。</summary>
     Public Shared Function TryRun(args As IReadOnlyList(Of String)) As Boolean
-        Dim position As Integer = IndexOfArgument(args, MemoryArgument)
-        If position < 0 Then Return False
+        ' 先頭の引数のときだけ受ける（S-20）
+        If args.Count = 0 OrElse Not String.Equals(args(0), MemoryArgument, StringComparison.OrdinalIgnoreCase) Then Return False
+        Dim position As Integer = 0
         Dim output As String = ValueOf(args, "--out")
-        If output Is Nothing Then output = Path.Combine(Path.GetTempPath(), "mdexplorer-diag-memory.txt")
+        Dim fallback As String = Path.Combine(Path.GetTempPath(), "mdexplorer-diag-memory.txt")
+        If output Is Nothing Then output = fallback
         Dim lines As New List(Of String)()
         Try
             Dim layout As String = If(position + 1 < args.Count, args(position + 1), "")
             Dim countText As String = ValueOf(args, "--count")
             Dim count As Integer = 1000000
-            If countText IsNot Nothing AndAlso Not Integer.TryParse(countText, Globalization.NumberStyles.None, Globalization.CultureInfo.InvariantCulture, count) Then
+            If output <> fallback AndAlso File.Exists(Path.GetFullPath(output)) Then
+                ' 結果は新規作成だけ（S-20）。測る前に断る
+                lines.Add("エラー: 結果のファイルがすでにあります（上書きしません）: " & output)
+                output = fallback
+            ElseIf ValueOf(args, "--snapshot-out") IsNot Nothing AndAlso File.Exists(Path.GetFullPath(ValueOf(args, "--snapshot-out"))) Then
+                lines.Add("エラー: スナップショットのファイルがすでにあります（上書きしません）: " & ValueOf(args, "--snapshot-out"))
+            ElseIf countText IsNot Nothing AndAlso Not Integer.TryParse(countText, Globalization.NumberStyles.None, Globalization.CultureInfo.InvariantCulture, count) Then
                 lines.Add("エラー: 件数が数ではありません: " & countText)
+            ElseIf count > MaxCount Then
+                lines.Add("エラー: 件数が大きすぎます（上限 " & MaxCount.ToString(Globalization.CultureInfo.InvariantCulture) & "）: " & countText)
             ElseIf layout = "load" Then
                 Dim snapshot As String = ValueOf(args, "--snapshot")
                 If snapshot Is Nothing Then
@@ -69,7 +82,13 @@ Friend NotInheritable Class MemoryDiagnostics
             ' 診断用なので、どんな失敗も結果のファイルに書いて終わる（測り終えた行は残す）
             lines.Add("エラー: " & ex.ToString())
         End Try
-        File.WriteAllLines(output, lines, New Text.UTF8Encoding(False))
+        Try
+            ScanDiagnostics.WriteNew(output, lines)
+        Catch ex As Exception When TypeOf ex Is IOException OrElse TypeOf ex Is UnauthorizedAccessException OrElse TypeOf ex Is ArgumentException OrElse TypeOf ex Is NotSupportedException
+            ' 指定の場所に書けなければ（すでにあるときを含む）、既定の場所に書く
+            lines.Add("エラー: 結果を " & output & " に書けなかった（すでにファイルがある場合を含む）: " & ex.Message)
+            File.WriteAllLines(fallback, lines, New Text.UTF8Encoding(False))
+        End Try
         Return True
     End Function
 

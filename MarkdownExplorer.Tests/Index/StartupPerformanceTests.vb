@@ -21,11 +21,6 @@ Public Class StartupPerformanceTests
 
     Public Property TestContext As TestContext
 
-    Private Shared Function IsOptimized() As Boolean
-        Return Not GetType(NameIndex).Assembly.GetCustomAttributes(GetType(DebuggableAttribute), False).
-            OfType(Of DebuggableAttribute)().Any(Function(attribute) attribute.IsJITOptimizerDisabled)
-    End Function
-
     <TestMethod>
     <TestCategory("Performance")>
     Public Sub SnapshotLoadMeetsTarget()
@@ -43,7 +38,7 @@ Public Class StartupPerformanceTests
             data = Nothing
             GC.Collect()
             GC.WaitForPendingFinalizers()
-            Dim optimized As Boolean = IsOptimized()
+            Dim optimized As Boolean = PerformanceSupport.IsOptimized()
             Dim limit As Double = If(optimized, TargetMilliseconds, TargetMilliseconds * 5)
             TestContext.WriteLine(String.Format(Globalization.CultureInfo.InvariantCulture,
                                                 "entries {0:N0}, file {1:N1} MB, build {2:N0} ms, write {3:N0} ms, logical processors {4}, optimized {5}, limit {6} ms",

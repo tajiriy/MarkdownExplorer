@@ -60,7 +60,7 @@ Namespace Preview
             ' ドライブの一覧の行は、行の表示名と種類の名前（OS から取った種類より先）。大きさと場所は出さない（02 §5.7。M4-274）
             view._Name = If(Not String.IsNullOrEmpty(target.DisplayName), target.DisplayName, If(FolderPath.GetName(target.Path), target.Path))
             view._TypeName = If(Not String.IsNullOrEmpty(target.TypeName), target.TypeName, If(typeName, ""))
-            view._SizeLabel = If(target.Kind = PreviewKind.Folder OrElse target.IsDrive, "", SizeText.FormatTotal(Math.Max(0L, target.Size)))
+            view._SizeLabel = If(target.Kind = PreviewKind.Folder OrElse target.IsDrive OrElse target.IsFolder, "", SizeText.FormatTotal(Math.Max(0L, target.Size)))
             view._Modified = If(target.LastWriteTimeUtc > DateTime.MinValue,
                                 DateTime.SpecifyKind(target.LastWriteTimeUtc, DateTimeKind.Utc).ToLocalTime().ToString("yyyy/MM/dd HH:mm", CultureInfo.InvariantCulture), "")
             view._Location = If(target.IsDrive, "", If(FolderPath.GetParent(target.Path), ""))

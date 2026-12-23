@@ -78,23 +78,34 @@ Friend NotInheritable Class UpdatePreparer
     Private ReadOnly _updateFolder As String
     Private ReadOnly _appFolder As String
     Private ReadOnly _keepPackage As Boolean
+    Private ReadOnly _elevated As Boolean
 
     ''' <summary>
     ''' folderClient は配布フォルダの読み書き（配布フォルダのリリースを準備するときに使う）。keepPackage なら、GitHub からダウンロードした zip を展開の後も
     ''' 消さずに残す（配布フォルダへ写すため。02 §11.5）。
     ''' </summary>
     Friend Sub New(client As UpdateClient, updateFolder As String, appFolder As String, Optional folderClient As UpdateFolderClient = Nothing,
-                   Optional keepPackage As Boolean = False)
+                   Optional keepPackage As Boolean = False, Optional elevated As Boolean = False)
         _client = client
         _folderClient = folderClient
         _updateFolder = updateFolder
         _appFolder = appFolder
         _keepPackage = keepPackage
+        _elevated = elevated
     End Sub
 
     ''' <summary>準備する。できなければ <see cref="UpdatePrepareException"/>（取り消しは OperationCanceledException）。</summary>
     Friend Async Function PrepareAsync(release As ReleaseInfo, progress As IProgress(Of UpdateProgress), cancellation As CancellationToken) As Task(Of PreparedUpdate)
         If release Is Nothing OrElse release.Version Is Nothing Then Throw New ArgumentException("版の形のリリースではありません。", NameOf(release))
+        ' 展開先（保存データの update\）と exe のフォルダが重なる配置は、置き換えられない。準備の最初で断る（B-UP-01）
+        Dim placement As String = UpdaterCommandLine.CheckPlacement(_appFolder, _updateFolder)
+        If placement IsNot Nothing Then
+            Throw New UpdatePrepareException(placement & ManualInstallText(release.PackageFolder) & vbCrLf & _appFolder)
+        End If
+        ' 管理者として実行しているときは、利用者が書ける場所の exe と引数を、昇格したまま使うことになる。断って、手で展開し直す案内を出す（S-21）
+        If _elevated Then
+            Throw New UpdatePrepareException("管理者として実行しているので、自動では更新できません。" & ManualInstallText(release.PackageFolder) & vbCrLf & _appFolder)
+        End If
         Dim writable As Boolean = Await Task.Run(Function() CanWrite(_appFolder)).ConfigureAwait(False)
         If Not writable Then
             Throw New UpdatePrepareException("このフォルダには書き込めないので、自動では更新できません。" & ManualInstallText(release.PackageFolder) & vbCrLf & _appFolder)
@@ -182,6 +193,29 @@ Friend NotInheritable Class UpdatePreparer
         Return packageRoot
     End Function
 
+    <Runtime.InteropServices.DllImport("advapi32.dll", SetLastError:=True)>
+    Private Shared Function GetTokenInformation(tokenHandle As IntPtr, tokenInformationClass As Integer, ByRef tokenInformation As Integer,
+                                                tokenInformationLength As Integer, ByRef returnLength As Integer) As Boolean
+    End Function
+
+    ''' <summary>
+    ''' この起動が、UAC の「管理者として実行」で昇格しているか（トークンの昇格の種類が Full のとき）。標準ユーザー・昇格していない管理者・UAC が無効な PC・
+    ''' 組み込みの Administrator（昇格の種類が Default）は False（自動更新を断らない）。調べられなければ False。
+    ''' </summary>
+    Friend Shared Function IsElevated() As Boolean
+        Try
+            Using identity As Security.Principal.WindowsIdentity = Security.Principal.WindowsIdentity.GetCurrent()
+                Dim elevationType As Integer
+                Dim returned As Integer
+                ' TokenElevationType = 18。1 = Default、2 = Full（昇格した）、3 = Limited
+                If Not GetTokenInformation(identity.Token, 18, elevationType, 4, returned) Then Return False
+                Return elevationType = 2
+            End Using
+        Catch ex As Exception When TypeOf ex Is Security.SecurityException OrElse TypeOf ex Is UnauthorizedAccessException
+            Return False
+        End Try
+    End Function
+
     ''' <summary>folder に書き込めるか（試しにファイルを作って消す。02 §11.3 の 1）。UI スレッドから呼ばない。</summary>
     Friend Shared Function CanWrite(folder As String) As Boolean
         Dim probe As String = Path.Combine(folder, ".mdexplorer-write-test-" & Guid.NewGuid().ToString("N") & ".tmp")
@@ -252,7 +286,7 @@ Friend NotInheritable Class UpdatePreparer
     End Class
 
     ''' <summary>ログに書く（単体テストでは、ログがないこともある）。</summary>
-    Private Shared Sub AppServicesLog(level As LogLevel, message As String)
+    Friend Shared Sub AppServicesLog(level As LogLevel, message As String)
         If AppServices.Log IsNot Nothing Then AppServices.Log.Write(level, message)
     End Sub
 

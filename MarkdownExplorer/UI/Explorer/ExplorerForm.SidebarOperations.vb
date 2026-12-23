@@ -1,5 +1,6 @@
 ﻿Imports MarkdownExplorer.Core.FileSystem
 Imports MarkdownExplorer.Core.Logging
+Imports MarkdownExplorer.Core.QuickAccess
 Imports MarkdownExplorer.Platform
 
 ' エクスプローラウィンドウのサイドバーのフォルダのツリーでのファイル操作（02 §4.1。M4-159）: ドライブ／ネットワークの節とピンの下（M4-258）のフォルダの項目の Delete・Ctrl+D
@@ -38,24 +39,57 @@ Partial Public Class ExplorerForm
     ''' Ctrl+V と Alt+Enter だけ（07 §1 の 413）。当てはまらなければ Nothing。
     ''' </summary>
     Private Function TreeFileOperationKeyAction(node As TreeNode, keyData As Keys) As MethodInvoker
-        Dim path As String = DriveTreePath(node)
-        If path Is Nothing Then Return Nothing
+        Dim key As SidebarKey
+        If Not TryGetSidebarKey(keyData, key) Then Return Nothing
+        Return TreeFolderKeyInvoker(node, SidebarKeyActions.FileOperationAction(SidebarKindOf(node), False, key))
+    End Function
+
+    ''' <summary>
+    ''' サイドバーのキー（コマンドキーの段）。Core の <see cref="SidebarKeyActions"/> が扱うキー（Ctrl+V・Alt+Enter・Delete・Ctrl+D・Shift+Delete・Ctrl+C・
+    ''' Ctrl+X・F2）なら True。それ以外のキーは、振り分けに渡さない。
+    ''' </summary>
+    Private Shared Function TryGetSidebarKey(keyData As Keys, ByRef key As SidebarKey) As Boolean
         Select Case keyData
             Case Keys.Control Or Keys.V
-                Return Sub() PasteIntoTreeFolder(path)
+                key = SidebarKey.CtrlV
             Case Keys.Alt Or Keys.Enter
-                Return Sub() ShowShellProperties(New List(Of String) From {path})
-        End Select
-        If IsDriveTreeRoot(node) Then Return Nothing
-        Select Case keyData
-            Case Keys.Delete, Keys.Control Or Keys.D
-                Return Sub() DeleteTreeFolder(path, toRecycleBin:=True)
+                key = SidebarKey.AltEnter
+            Case Keys.Delete
+                key = SidebarKey.Delete
+            Case Keys.Control Or Keys.D
+                key = SidebarKey.CtrlD
             Case Keys.Shift Or Keys.Delete
-                Return Sub() DeleteTreeFolder(path, toRecycleBin:=False)
-            Case Keys.Control Or Keys.C, Keys.Control Or Keys.X
-                Dim cut As Boolean = keyData = (Keys.Control Or Keys.X)
-                Return Sub() CopyTreeFolder(path, cut)
+                key = SidebarKey.ShiftDelete
+            Case Keys.Control Or Keys.C
+                key = SidebarKey.CtrlC
+            Case Keys.Control Or Keys.X
+                key = SidebarKey.CtrlX
             Case Keys.F2
+                key = SidebarKey.F2
+            Case Else
+                Return False
+        End Select
+        Return True
+    End Function
+
+    ''' <summary>ツリーのフォルダ・ドライブ・共有の項目 node への、Core が決めたキーの動きの処理（当てはまらなければ Nothing）。</summary>
+    Private Function TreeFolderKeyInvoker(node As TreeNode, action As SidebarKeyAction) As MethodInvoker
+        Dim path As String = DriveTreePath(node)
+        If path Is Nothing Then Return Nothing
+        Select Case action
+            Case SidebarKeyAction.PasteIntoTreeFolder
+                Return Sub() PasteIntoTreeFolder(path)
+            Case SidebarKeyAction.ShowProperties
+                Return Sub() ShowShellProperties(New List(Of String) From {path})
+            Case SidebarKeyAction.DeleteTreeFolderToRecycleBin
+                Return Sub() DeleteTreeFolder(path, toRecycleBin:=True)
+            Case SidebarKeyAction.DeleteTreeFolderPermanently
+                Return Sub() DeleteTreeFolder(path, toRecycleBin:=False)
+            Case SidebarKeyAction.CopyTreeFolder
+                Return Sub() CopyTreeFolder(path, False)
+            Case SidebarKeyAction.CutTreeFolder
+                Return Sub() CopyTreeFolder(path, True)
+            Case SidebarKeyAction.RenameTreeFolder
                 Return Sub() BeginTreeRename(node)
         End Select
         Return Nothing
@@ -67,11 +101,11 @@ Partial Public Class ExplorerForm
         Dim paths As New List(Of String) From {path}
         Try
             FileClipboard.SetFiles(paths, cut)
-            MessageLabel.Text = ItemsText(paths) & If(cut, " を切り取りました", " をコピーしました")
+            MessageLabel.PlainText = ItemsText(paths) & If(cut, " を切り取りました", " をコピーしました")
         Catch ex As Runtime.InteropServices.ExternalException
             ' ほかのアプリがクリップボードを開いたまま（想定内）
             AppServices.Log.Write(LogLevel.Warning, "フォルダをクリップボードに入れられなかった", ex)
-            MessageLabel.Text = If(cut, "切り取れませんでした", "コピーできませんでした") & "（ほかのアプリがクリップボードを使っています）"
+            MessageLabel.PlainText = If(cut, "切り取れませんでした", "コピーできませんでした") & "（ほかのアプリがクリップボードを使っています）"
         End Try
     End Sub
 
@@ -86,8 +120,23 @@ Partial Public Class ExplorerForm
     ''' その祖先なら、先に一覧の監視を外し、消したら親へ移る。終えたら、親の下を読み直す（消えた項目を除く。索引への反映と一緒に。M4-161）。
     ''' </summary>
     Private Async Sub DeleteTreeFolder(path As String, toRecycleBin As Boolean)
+        Try
+            Await DeleteTreeFolderCore(path, toRecycleBin)
+        Catch ex As Exception
+            ' 想定外（記録して知らせる。Async Sub の外へ出さない。B-EX-12 (c)）
+            AppServices.Log.Write(LogLevel.Error, "ツリーのフォルダの削除の途中で想定外のエラー", ex)
+            If Not IsDisposed Then MessageLabel.PlainText = "削除できませんでした（ログを確認してください）"
+        End Try
+    End Sub
+
+    Private Async Function DeleteTreeFolderCore(path As String, toRecycleBin As Boolean) As Task
         If FileOperationBusy() OrElse IsRenaming() OrElse IsDisposed Then Return
         Dim paths As New List(Of String) From {path}
+        ' 消す項目を選んでいたら、消した後は親を選ぶ（隣の兄弟に選択が移って、続けて消さないように。B-EX-08）。消す前に親のパスを覚え、
+        ' 消した後に、そのパスの項目を引き直す（ツリーが先に読み直されても、項目の参照に頼らない）
+        Dim selectedNode As TreeNode = SidebarTree.SelectedNode
+        Dim wasSelected As Boolean = selectedNode IsNot Nothing AndAlso String.Equals(DriveTreePath(selectedNode), path, StringComparison.OrdinalIgnoreCase)
+        Dim parentPath As String = If(wasSelected, FolderPath.Normalize(FolderPath.GetParent(path)), Nothing)
         Dim held As List(Of String) = BeginRelocation(paths)
         Dim result As FileOperationResult = Await RunFileOperationAsync(
             If(toRecycleBin, "ごみ箱へ移動", "完全に削除"), paths, If(toRecycleBin, ShellFileOperation.FOF_ALLOWUNDO, 0UI),
@@ -95,9 +144,23 @@ Partial Public Class ExplorerForm
             ItemsText(paths) & If(toRecycleBin, " をごみ箱へ移しました", " を完全に削除しました"), "削除を取り消しました", "削除できませんでした")
         FollowRelocation(held, {New KeyValuePair(Of String, String)(path, Nothing)})
         If result Is Nothing Then Return
+        If wasSelected AndAlso Not IsDisposed AndAlso parentPath IsNot Nothing Then SelectTreeFolderByPath(parentPath)
         ReflectInIndex({FolderPath.GetParent(path)})
         If IsDisposed Then Return
         AfterFileOperation(ActivePane, paths)
+    End Function
+
+    ''' <summary>ツリー（ドライブ／ネットワークの節とピンの下）で、<see cref="FolderPath.Normalize(String)"/> の形のパスが path のフォルダの項目を選ぶ（なければ何もしない）。</summary>
+    Private Sub SelectTreeFolderByPath(path As String)
+        For Each section As TreeNode In {_drivesNode, _pinsNode}
+            If section Is Nothing Then Continue For
+            For Each node As TreeNode In SidebarFolderNodes(section)
+                If String.Equals(TreeFolderPath(node), path, StringComparison.OrdinalIgnoreCase) Then
+                    SidebarTree.SelectedNode = node
+                    Return
+                End If
+            Next
+        Next
     End Sub
 
     ''' <summary>
@@ -187,29 +250,29 @@ Partial Public Class ExplorerForm
             If String.Equals(newName, oldName, StringComparison.Ordinal) Then Return
             Dim problem As String = FileNameProblemText(newName)
             If problem IsNot Nothing Then
-                MessageLabel.Text = problem
+                MessageLabel.PlainText = problem
                 Return
             End If
             If FileOperationBusy() Then
-                MessageLabel.Text = "ほかのファイル操作の途中なので、名前を変えませんでした"
+                MessageLabel.PlainText = "ほかのファイル操作の途中なので、名前を変えませんでした"
                 Return
             End If
             newPath = IO.Path.Combine(parent, newName)
             ' 変え終えるまでは、新しい名前で出す（一覧の名前の変更と同じ。M4-102）。確かめている間も、ほかのファイル操作を始めない
             node.Text = newName
             shown = True
-            _fileOperationRunning = True
+            _operations.Begin(OperationKind.Checking)
             holding = True
             ' 同じ名前の項目があれば変えない（大文字小文字だけを変えるときは自分なので見ない。UI スレッドの外で確かめる）
             If Not String.Equals(newName, oldName, StringComparison.OrdinalIgnoreCase) Then
                 Dim exists As Boolean = Await Task.Run(Function() ItemExists(newPath))
                 If IsDisposed Then Return
                 If exists Then
-                    MessageLabel.Text = "「" & newName & "」がもうあるので、名前を変えませんでした"
+                    MessageLabel.PlainText = "「" & newName & "」がもうあるので、名前を変えませんでした"
                     Return
                 End If
             End If
-            _fileOperationRunning = False
+            _operations.Finish(OperationKind.Checking)
             holding = False
             held = BeginRelocation({oldPath})
             Dim result As FileOperationResult = Await RunFileOperationAsync(
@@ -235,9 +298,9 @@ Partial Public Class ExplorerForm
         Catch ex As Exception
             ' 想定外（想定内の失敗は RunFileOperationAsync が知らせる）。記録して知らせる（Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Error, "ツリーのフォルダの名前を変える途中で想定外のエラー: " & oldPath, ex)
-            If Not IsDisposed Then MessageLabel.Text = "名前を変えられませんでした（ログを確認してください）"
+            If Not IsDisposed Then MessageLabel.PlainText = "名前を変えられませんでした（ログを確認してください）"
         Finally
-            If holding Then _fileOperationRunning = False
+            If holding Then _operations.Finish(OperationKind.Checking)
             EndRelocation(held, rewatch:=True)
             If Not IsDisposed AndAlso node.TreeView IsNot Nothing Then
                 If renamed Then

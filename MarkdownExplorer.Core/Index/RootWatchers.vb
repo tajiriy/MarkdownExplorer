@@ -10,6 +10,8 @@ Namespace Index
     Public Enum WatchStartResult
         ''' <summary>監視を始めた（すでに監視していた場合も含む）。</summary>
         Started
+        ''' <summary>つながっているが、監視を作れなかった（248 文字以上のパス・変更の通知に対応しない共有など）。監視なしで続ける（再スキャンで取り直す。B-IX-04）。</summary>
+        StartedWithoutWatching
         ''' <summary>つながっていない（02 §2.7。索引は保持し、再スキャンと変更監視は止める。5 分ごとの確認は M1-56）。</summary>
         Disconnected
         ''' <summary>ドライブはあるが、ルートのフォルダがない（未接続と同じに扱い、設定画面で知らせる）。</summary>
@@ -51,9 +53,28 @@ Namespace Index
         Private ReadOnly _watchers As New Dictionary(Of String, IFileWatcher)(StringComparer.OrdinalIgnoreCase)
         ' ルートのパス → 再スキャンの予約（ルートごとに 1 つ）
         Private ReadOnly _rescans As New ConcurrentDictionary(Of String, IndexRoot)(StringComparer.OrdinalIgnoreCase)
-        Private _disposed As Boolean
+        ' ルートのパス → 最後に再スキャンを求められた日時（UTC）。最後の取りこぼしから静けさを置くため
+        Private ReadOnly _lastRequested As New ConcurrentDictionary(Of String, DateTime)(StringComparer.OrdinalIgnoreCase)
+        ' 最初に再スキャンを求められた日時（取り出すまで）。静けさを待ち続けて、再スキャンがいつまでも始まらないことのないよう、上限を決める
+        Private ReadOnly _firstRequested As New ConcurrentDictionary(Of String, DateTime)(StringComparer.OrdinalIgnoreCase)
+        Private ReadOnly _quietPeriod As TimeSpan
 
-        Public Sub New(factory As IFileWatcherFactory, queue As FileChangeQueue, batcher As ChangeBatcher, checker As RootConnectionChecker, Optional log As ILog = Nothing)
+        ''' <summary>取りこぼしが続いても、最初の予約からこの時間がたてば、静けさにかかわらず取り出す。</summary>
+        Public Shared ReadOnly MaxQuietDelay As TimeSpan = TimeSpan.FromMinutes(5)
+        Private ReadOnly _clock As Func(Of DateTime)
+        Private _disposed As Boolean
+        ' 監視を ON にしているのに作れず、監視なしで続けているルートのパス（_gate で守る。B-IX-04）
+        Private ReadOnly _unwatched As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+
+        ''' <summary>取りこぼしによる再スキャンの前に置く静けさの既定（最後の取りこぼしから）。B-IX-13。</summary>
+        Public Shared ReadOnly DefaultQuietPeriod As TimeSpan = TimeSpan.FromSeconds(30)
+
+        ''' <param name="quietPeriod">最後の取りこぼし（<see cref="RequestRescan"/>）からこの時間たつまで、再スキャンを取り出させない（続けて起きる間は取り直さない）。省略すると待たない。</param>
+        ''' <param name="clock">今の日時（UTC）。省略すると <see cref="DateTime.UtcNow"/>。</param>
+        Public Sub New(factory As IFileWatcherFactory, queue As FileChangeQueue, batcher As ChangeBatcher, checker As RootConnectionChecker, Optional log As ILog = Nothing,
+                       Optional quietPeriod As TimeSpan? = Nothing, Optional clock As Func(Of DateTime) = Nothing)
+            _quietPeriod = If(quietPeriod, TimeSpan.Zero)
+            _clock = If(clock, Function() DateTime.UtcNow)
             If factory Is Nothing Then Throw New ArgumentNullException(NameOf(factory))
             If queue Is Nothing Then Throw New ArgumentNullException(NameOf(queue))
             If batcher Is Nothing Then Throw New ArgumentNullException(NameOf(batcher))
@@ -77,7 +98,27 @@ Namespace Index
         ''' root の監視を始める。先に接続を確かめ（時間を区切る。<see cref="RootConnectionChecker"/>）、つながっていれば監視を作って
         ''' <see cref="ChangeBatcher"/> に登録する。すでに監視していれば何もしない。監視を作れなければ未接続として返す（記録する）。
         ''' </summary>
-        Public Function Start(root As IndexRoot, cancellationToken As CancellationToken) As WatchStartResult
+        Public Function Start(root As IndexRoot, cancellationToken As CancellationToken, Optional quietRetry As Boolean = False) As WatchStartResult
+            Dim result As WatchStartResult = StartCore(root, cancellationToken, quietRetry)
+            Dim unwatchedKey As String = KeyOf(root)
+            SyncLock _gate
+                If result = WatchStartResult.StartedWithoutWatching Then
+                    _unwatched.Add(unwatchedKey)
+                ElseIf result = WatchStartResult.Started Then
+                    _unwatched.Remove(unwatchedKey)
+                End If
+            End SyncLock
+            Return result
+        End Function
+
+        ''' <summary>監視を ON にしているのに作れず、監視なしで続けているか（方針にかかわらず、期限で再スキャンして取り直す。作り直しは <see cref="Start"/> の quietRetry で試す）。</summary>
+        Public Function WatchFailed(root As IndexRoot) As Boolean
+            SyncLock _gate
+                Return _unwatched.Contains(KeyOf(root))
+            End SyncLock
+        End Function
+
+        Private Function StartCore(root As IndexRoot, cancellationToken As CancellationToken, quietRetry As Boolean) As WatchStartResult
             Dim key As String = KeyOf(root)
             SyncLock _gate
                 If _disposed Then Throw New ObjectDisposedException(NameOf(RootWatchers))
@@ -95,6 +136,16 @@ Namespace Index
                 watcher = _factory.Watch(key, _queue)
             Catch ex As Exception When TypeOf ex Is IOException OrElse TypeOf ex Is UnauthorizedAccessException
                 ' 確かめた後に切れた・開けない（FileSystemWatcher は理由を区別しない）
+                ' 監視を作れないだけで、つながっているなら、未接続にせず監視なしで続ける（索引と再スキャンは使える。B-IX-04）。確かめ直して、切れていたら未接続
+                Dim again As RootConnectionResult = _checker.Check(key, cancellationToken)
+                Select Case again.State
+                    Case RootConnectionState.Connected
+                        ' 作り直しの試し（quietRetry）で、また作れなかったときは、警告をくり返さない
+                        _log.Write(If(quietRetry, LogLevel.Debug, LogLevel.Warning), "変更監視を始められないので、監視なしで続ける: " & key, ex)
+                        Return WatchStartResult.StartedWithoutWatching
+                    Case RootConnectionState.Missing
+                        Return WatchStartResult.Missing
+                End Select
                 _log.Write(LogLevel.Warning, "変更監視を始められないので、未接続として扱う: " & key, ex)
                 Return WatchStartResult.Disconnected
             End Try
@@ -134,6 +185,8 @@ Namespace Index
         Public Sub RequestRescan(root As IndexRoot)
             Dim key As String = KeyOf(root)
             _rescans.AddOrUpdate(key, root, Function(existingKey, existing) root)
+            _lastRequested(key) = _clock.Invoke()
+            _firstRequested.TryAdd(key, _lastRequested(key))
         End Sub
 
         ''' <summary>
@@ -144,9 +197,20 @@ Namespace Index
             SyncLock _gate
                 For Each key As String In _rescans.Keys.ToList()
                     Dim watcher As IFileWatcher = Nothing
-                    If Not _watchers.TryGetValue(key, watcher) OrElse Not watcher.IsActive Then Continue For
+                    ' 監視していないルート（未接続）の予約は残す。監視を作れず、監視なしで続けているルートは取り出す（B-IX-04）
+                    If Not (_unwatched.Contains(key) OrElse (_watchers.TryGetValue(key, watcher) AndAlso watcher.IsActive)) Then Continue For
+                    ' 取りこぼしが続いている間は、取り出さない（最後の取りこぼしから静けさを置く。B-IX-13。上限は後の変更で足す）
+                    Dim last As DateTime
+                    Dim first As DateTime
+                    Dim now As DateTime = _clock.Invoke()
+                    Dim tooLong As Boolean = _firstRequested.TryGetValue(key, first) AndAlso now - first >= MaxQuietDelay
+                    If Not tooLong AndAlso _quietPeriod > TimeSpan.Zero AndAlso _lastRequested.TryGetValue(key, last) AndAlso now - last < _quietPeriod Then Continue For
                     Dim root As IndexRoot = Nothing
-                    If _rescans.TryRemove(key, root) Then taken.Add(root)
+                    If _rescans.TryRemove(key, root) Then
+                        taken.Add(root)
+                        _lastRequested.TryRemove(key, last)
+                        _firstRequested.TryRemove(key, first)
+                    End If
                 Next
             End SyncLock
             Return taken
@@ -209,7 +273,7 @@ Namespace Index
                 End Try
                 If started = WatchStartResult.Started Then
                     outcome.Restarted.Add(change.Root)
-                Else
+                ElseIf started <> WatchStartResult.StartedWithoutWatching Then
                     outcome.Stopped.Add(change.Root)
                 End If
             Next

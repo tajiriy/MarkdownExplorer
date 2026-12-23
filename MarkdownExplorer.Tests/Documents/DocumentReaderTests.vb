@@ -8,36 +8,20 @@ Imports Microsoft.VisualStudio.TestTools.UnitTesting
 <TestClass>
 Public Class DocumentReaderTests
 
-    ''' <summary>項目の情報は実際のファイルから読み、指定したパスだけ差し替える（クラウドのみ・大きさの食い違いの再現）。</summary>
-    Private NotInheritable Class EntryReader
-        Implements IFileEntryReader
-
-        Public ReadOnly Replaced As New Dictionary(Of String, FileEntry)(StringComparer.OrdinalIgnoreCase)
-
-        Public Function GetEntry(path As String) As FileEntry Implements IFileEntryReader.GetEntry
-            Dim entry As FileEntry = Nothing
-            If Replaced.TryGetValue(path, entry) Then Return entry
-            If Directory.Exists(path) Then Return New FileEntry(IO.Path.GetFileName(path), FileAttributes.Directory, 0, DateTime.MinValue)
-            Dim info As New FileInfo(path)
-            If Not info.Exists Then Throw New FileNotFoundException("ない", path)
-            Return New FileEntry(info.Name, info.Attributes, info.Length, info.LastWriteTimeUtc)
-        End Function
-
-    End Class
-
     Private _folder As String
-    Private _entries As EntryReader
+    Private _testFolder As TestFolder
+    Private _entries As DiskEntryReader
 
     <TestInitialize>
     Public Sub Initialize()
-        _folder = Path.Combine(Path.GetTempPath(), "mdexplorer-tests-" & Guid.NewGuid().ToString("N"))
-        Directory.CreateDirectory(_folder)
-        _entries = New EntryReader()
+        _testFolder = New TestFolder()
+        _folder = _testFolder.Path
+        _entries = New DiskEntryReader()
     End Sub
 
     <TestCleanup>
     Public Sub Cleanup()
-        If Directory.Exists(_folder) Then Directory.Delete(_folder, True)
+        If _testFolder IsNot Nothing Then _testFolder.Dispose()
     End Sub
 
     Private Function WriteFile(name As String, bytes As Byte()) As String

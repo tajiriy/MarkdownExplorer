@@ -45,7 +45,8 @@ Namespace FullText
                     files.Add(New FullTextIndexItem(path, name, flags, index.GetSize(item), index.GetLastWriteTime(item), rootId))
                 Next
             End If
-            Return New List(Of FullTextChangeFacts) From {FullTextChangeFacts.Everything(files)}
+            ' スキャンし終えていないルートの配下の文書は、写しになくても消さない（B-FT-01）
+            Return New List(Of FullTextChangeFacts) From {FullTextChangeFacts.Everything(files, target.UnsettledRootPaths)}
         End Function
 
     End Class

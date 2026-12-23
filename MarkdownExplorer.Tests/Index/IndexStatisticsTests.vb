@@ -72,18 +72,20 @@ Public Class IndexStatisticsTests
     Public Sub RanksFoldersQuicklyInLargeIndex()
         Dim index As NameIndex = SyntheticIndex.Build(1000000).Index
         IndexStatistics.TopFolders(index, 20)
-        Dim watch As Stopwatch = Stopwatch.StartNew()
-        Dim top As List(Of FolderWeight) = IndexStatistics.TopFolders(index, 20)
-        Dim counts As Dictionary(Of UShort, Integer()) = IndexStatistics.CountByRoot(index)
-        watch.Stop()
+        Dim top As List(Of FolderWeight) = Nothing
+        Dim counts As Dictionary(Of UShort, Integer()) = Nothing
+        ' 5 回測った中央値で判定する（1 回の揺れで落ちも通りもしない。T-08）
+        Dim elapsed As Double = PerformanceSupport.MedianMilliseconds(Sub()
+                                                                          top = IndexStatistics.TopFolders(index, 20)
+                                                                          counts = IndexStatistics.CountByRoot(index)
+                                                                      End Sub)
         Assert.AreEqual(20, top.Count)
         Assert.IsTrue(top(0).DescendantCount >= top(19).DescendantCount)
-        Dim optimized As Boolean = Not GetType(NameIndex).Assembly.GetCustomAttributes(GetType(DebuggableAttribute), False).
-            OfType(Of DebuggableAttribute)().Any(Function(attribute) attribute.IsJITOptimizerDisabled)
+        Dim optimized As Boolean = PerformanceSupport.IsOptimized()
         Dim limit As Double = If(optimized, 1000, 5000)
         Console.WriteLine("件数の多いフォルダ TOP 20 とルートごとの数（100 万件）: {0:F0} ms（目安 {1:F0} ms）。1 位 {2}（{3:N0} 件）",
-                          watch.Elapsed.TotalMilliseconds, limit, top(0).Path, top(0).DescendantCount)
-        Assert.IsTrue(watch.Elapsed.TotalMilliseconds <= limit, String.Format("{0:F0} ms", watch.Elapsed.TotalMilliseconds))
+                          elapsed, limit, top(0).Path, top(0).DescendantCount)
+        Assert.IsTrue(elapsed <= limit, String.Format("{0:F0} ms", elapsed))
     End Sub
 
     ''' <summary>所要時間の文: 1 分未満は秒（小数 1 桁。切り捨て）、1 時間未満は分と秒、それ以上は時間と分。</summary>

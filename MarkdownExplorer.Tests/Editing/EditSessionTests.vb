@@ -349,4 +349,231 @@ Public Class EditSessionTests
         Assert.AreEqual(3, session.SavedLineOf(1))
     End Sub
 
+    ''' <summary>
+    ''' 段落を削除した後、打って消して打ち直しても、前の操作（削除）の組とまとめない（1 回の元に戻すで戻るのは、打った分だけ。B-ED-01。M4-290）。
+    ''' </summary>
+    <TestMethod>
+    Public Sub TypingAfterBlockDeleteDoesNotMergeIntoDeletion()
+        Dim source As String = "P1" & vbCrLf & vbCrLf & "P2"
+        Dim session As EditSession = Start(source)
+        Assert.IsTrue(session.DeleteBlock(Token, 0))
+        session.SetMap(EditRendering.Check(session.Text, Token))
+        Assert.AreEqual("P2", session.Text)
+        Type(session, 0, "P2x", group:=1)
+        Type(session, 0, "P2", group:=1)
+        Type(session, 0, "P2y", group:=1)
+        Assert.AreEqual("P2y", session.Text)
+        Assert.AreEqual(HistoryOutcome.Applied, session.Undo())
+        Assert.AreEqual("P2", session.Text)
+        Assert.IsTrue(session.IsDirty)
+        Assert.AreEqual(HistoryOutcome.Applied, session.Undo())
+        Assert.AreEqual(source, session.Text)
+        Assert.IsFalse(session.IsDirty)
+    End Sub
+
+    ''' <summary>でたらめな操作（打つ・消す・ブロックの削除・足す・元に戻す・やり直す）の列を、すべて元に戻すと元のソースになり、未保存の印も消える。</summary>
+    <TestMethod>
+    Public Sub UndoingEverythingRestoresOriginal()
+        Dim source As String = "P1" & vbLf & vbLf & "P2" & vbLf & vbLf & "P3" & vbLf & vbLf & "- a" & vbLf & "- b"
+        Dim random As New Random(12345)
+        For round As Integer = 1 To 200
+            Dim session As EditSession = Start(source)
+            Dim group As Integer = 1
+            Dim savedText As String = source
+            Dim saved As Boolean = False
+            For op As Integer = 1 To 30
+                If session.Map Is Nothing Then session.SetMap(EditRendering.Check(session.Text, Token))
+                Dim map As EditMap = session.Map
+                Select Case random.Next(8)
+                    Case 0, 1, 2
+                        If map.Runs.Count > 0 Then
+                            Dim run As Integer = random.Next(map.Runs.Count)
+                            Dim current As String = map.Runs(run).Text
+                            Dim typed As String
+                            If current.Length > 0 AndAlso random.Next(2) = 0 Then
+                                typed = current.Substring(0, current.Length - 1)
+                            Else
+                                typed = current & Chr(97 + random.Next(26))
+                            End If
+                            Type(session, run, typed, group:=group)
+                        End If
+                    Case 3
+                        If map.Blocks.Count > 1 Then session.DeleteBlock(Token, random.Next(map.Blocks.Count))
+                    Case 4
+                        group += 1
+                        session.EndMerge()
+                    Case 5
+                        session.Undo()
+                    Case 6
+                        ' 保存（書き込みは省く。保存した中身を覚える）
+                        Dim point As SavePoint = session.BeginSave()
+                        session.CompleteSave(point, True, FileStamp.FromBytes(Text.Encoding.UTF8.GetBytes(point.Text)))
+                        savedText = point.Text
+                        saved = True
+                    Case Else
+                        session.Redo()
+                End Select
+                ' 未保存の印がなければ、保存した（読んだ）中身と同じ
+                If Not session.IsDirty Then Assert.AreEqual(savedText, session.Text, "round " & round & " op " & op)
+            Next
+            ' いちばん先まで進めた中身を覚える（ランダムな操作の最後は、途中まで戻した所のこともある）
+            While session.CanRedo
+                Assert.AreEqual(HistoryOutcome.Applied, session.Redo())
+            End While
+            Dim finalText As String = session.Text
+            While session.CanUndo
+                Assert.AreEqual(HistoryOutcome.Applied, session.Undo())
+            End While
+            Assert.AreEqual(source, session.Text, "round " & round)
+            If Not saved Then Assert.IsFalse(session.IsDirty, "round " & round)
+            If Not session.IsDirty Then Assert.AreEqual(savedText, session.Text, "round " & round)
+            ' やり直しをくり返すと、戻す前のソースになる
+            While session.CanRedo
+                Assert.AreEqual(HistoryOutcome.Applied, session.Redo())
+            End While
+            Assert.AreEqual(finalText, session.Text, "redo round " & round)
+        Next
+    End Sub
+
+    ''' <summary>先頭の <c>|</c> がない表で、行の最初のセルを空にしても、2 列目が 1 列目に移らない（B-ED-04。M4-292）。</summary>
+    <TestMethod>
+    Public Sub EmptyingFirstCellKeepsColumnsInTableWithoutLeadingPipe()
+        Dim session As EditSession = Start("a | b" & vbLf & "-|-" & vbLf & "1 | 2")
+        Dim cell As Integer = Enumerable.Range(0, session.Map.Runs.Count).First(Function(i) session.Map.Runs(i).Text = "1")
+        Assert.AreEqual(RunEditOutcome.Applied, Type(session, cell, "").Outcome)
+        Assert.AreEqual("a | b" & vbLf & "-|-" & vbLf & "|  | 2", session.Text)
+        CollectionAssert.AreEqual({"a", "b", "2"}, Reparsed(session), "2 列目は 2 列目のまま")
+        ' 元に戻すと元のソース、続けて打つとセルに入る（ランの位置がずれない）
+        Type(session, cell, "x")
+        CollectionAssert.AreEqual({"a", "b", "x", "2"}, Reparsed(session))
+        session.Undo()
+        session.Undo()
+        Assert.AreEqual("a | b" & vbLf & "-|-" & vbLf & "1 | 2", session.Text)
+    End Sub
+
+    ''' <summary>表のセルの前後の全角空白は、パーサが除くので書かない（打つと「書式が変わりました」にならない）。段落・見出しの全角空白は、打ったとおり残す（B-ED-08。M4-294）。</summary>
+    <TestMethod>
+    Public Sub FullWidthSpaceAtCellEdgesIsNotWritten()
+        Dim wide As String = ChrW(&H3000)
+        Dim table As String = "| a | b |" & vbLf & "|---|---|" & vbLf & "| 1 | 2 |"
+        Dim session As EditSession = Start(table)
+        Type(session, 2, "1" & wide)
+        Assert.AreEqual(table, session.Text)
+        Type(session, 2, wide & "1")
+        Assert.AreEqual(table, session.Text)
+        CollectionAssert.AreEqual({"a", "b", "1", "2"}, Reparsed(session))
+        ' 段落・見出しは、打った全角空白を残す
+        Dim paragraph As EditSession = Start("abc")
+        Type(paragraph, 0, wide & "abc" & wide)
+        Assert.AreEqual(wide & "abc" & wide, paragraph.Text)
+        CollectionAssert.AreEqual({wide & "abc" & wide}, Reparsed(paragraph))
+    End Sub
+
+    ''' <summary>CR だけの改行の文書で、打った文字を書き戻して元に戻せる（T-13。M4-295）。</summary>
+    <TestMethod>
+    Public Sub TypesInCrOnlyDocuments()
+        Dim source As String = "ab" & vbCr & vbCr & "cd"
+        Dim session As EditSession = Start(source)
+        Assert.AreEqual(RunEditOutcome.Applied, Type(session, 1, "cdx").Outcome)
+        Assert.AreEqual("ab" & vbCr & vbCr & "cdx", session.Text)
+        Assert.AreEqual(HistoryOutcome.Applied, session.Undo())
+        Assert.AreEqual(source, session.Text)
+        Assert.IsFalse(session.IsDirty)
+        session.SetMap(EditRendering.Check(session.Text, Token))
+        Assert.IsTrue(session.DeleteBlock(Token, 0))
+        Assert.AreEqual("cd", session.Text)
+    End Sub
+
+    ''' <summary>
+    ''' 外側の項目と同じ行の項目を削除した後も、元に戻すと元のソースになる（行ごとの置き換えでなく文字の範囲なので、保存した中身の行の対応も保つ。T-13。M4-295）。
+    ''' </summary>
+    <TestMethod>
+    Public Sub UndoesDeletionOfItemSharingOuterLine()
+        Dim source As String = "- - a" & vbLf & "  - b"
+        Dim session As EditSession = Start(source)
+        Dim index As Integer = Enumerable.Range(0, session.Map.Blocks.Count).First(Function(i) session.Map.Blocks(i).Kind = EditBlockKind.ListItem AndAlso session.Map.Blocks(i).Parent >= 0 AndAlso session.Map.Blocks(session.Map.Blocks(i).Parent).Parent >= 0)
+        Assert.IsTrue(session.DeleteBlock(Token, index))
+        Assert.AreEqual("- - b", session.Text)
+        Assert.AreEqual(HistoryOutcome.Applied, session.Undo())
+        Assert.AreEqual(source, session.Text)
+        Assert.IsFalse(session.IsDirty)
+    End Sub
+
+    ''' <summary>
+    ''' 先頭の <c>|</c> がない表の最初のセルを空にするとき: 空白だけにしても、リストの印・引用の中でも、行頭に <c>| </c> を足す（B-ED-04。M4-292）。
+    ''' </summary>
+    <TestMethod>
+    Public Sub EmptyingFirstCellAddsPipeInMoreForms()
+        ' 半角・全角空白だけにした
+        For Each blank As String In {" ", ChrW(&H3000), ChrW(&HA0)}
+            Dim session As EditSession = Start("a | b" & vbLf & "-|-" & vbLf & "1 | 2")
+            Dim cell As Integer = Enumerable.Range(0, session.Map.Runs.Count).First(Function(i) session.Map.Runs(i).Text = "1")
+            Type(session, cell, blank)
+            CollectionAssert.AreEqual({"a", "b", "2"}, Reparsed(session), "blank " & AscW(blank))
+        Next
+        ' リストの印と同じ行で始まる表（見出しと本文の最初のセル）
+        Dim listed As String = "- a | b" & vbLf & "  -|-" & vbLf & "  1 | 2"
+        Dim listSession As EditSession = Start(listed)
+        For Each text As String In {"a", "1"}
+            Dim cell As Integer = Enumerable.Range(0, listSession.Map.Runs.Count).First(Function(i) listSession.Map.Runs(i).Text = text)
+            Assert.AreEqual(RunEditOutcome.Applied, Type(listSession, cell, "").Outcome)
+        Next
+        Assert.IsTrue(listSession.Text.StartsWith("- | ", StringComparison.Ordinal), listSession.Text)
+        CollectionAssert.AreEqual({"b", "2"}, Reparsed(listSession), listSession.Text)
+        ' 引用の中・CRLF
+        Dim quoted As String = "> a | b" & vbCrLf & "> -|-" & vbCrLf & "> 1 | 2"
+        Dim quoteSession As EditSession = Start(quoted)
+        Dim quoteCell As Integer = Enumerable.Range(0, quoteSession.Map.Runs.Count).First(Function(i) quoteSession.Map.Runs(i).Text = "1")
+        Type(quoteSession, quoteCell, "")
+        CollectionAssert.AreEqual({"a", "b", "2"}, Reparsed(quoteSession), quoteSession.Text)
+        ' 末尾のセルを空にしても、行頭には足さない
+        Dim tail As EditSession = Start("a | b" & vbLf & "-|-" & vbLf & "1 | 2")
+        Dim tailCell As Integer = Enumerable.Range(0, tail.Map.Runs.Count).First(Function(i) tail.Map.Runs(i).Text = "2")
+        Type(tail, tailCell, "")
+        Assert.IsTrue(tail.Text.EndsWith("1 | ", StringComparison.Ordinal) OrElse tail.Text.EndsWith("1 |", StringComparison.Ordinal), tail.Text)
+        Assert.IsFalse(tail.Text.Contains("| 1"))
+    End Sub
+
+    ''' <summary>保存した後に同じランへ続けて打っても、保存した組とはまとめず、Ctrl+Z 1 回で保存した状態に戻る（未保存の印も消える。M4-290）。</summary>
+    <TestMethod>
+    Public Sub TypingAfterSaveUndoesToSavedState()
+        Dim session As EditSession = Start("abc")
+        Type(session, 0, "abcd", group:=1)
+        Dim point As SavePoint = session.BeginSave()
+        session.CompleteSave(point, True, FileStamp.FromBytes(Text.Encoding.UTF8.GetBytes(point.Text)))
+        Assert.IsFalse(session.IsDirty)
+        Type(session, 0, "abcde", group:=1)
+        Type(session, 0, "abcdef", group:=1)
+        Assert.IsTrue(session.IsDirty)
+        Assert.AreEqual(HistoryOutcome.Applied, session.Undo())
+        Assert.AreEqual("abcd", session.Text)
+        Assert.IsFalse(session.IsDirty)
+    End Sub
+
+    ''' <summary>履歴の上限（<see cref="EditSession.MaxHistory"/>）を超えて打つ・消すをくり返しても、戻せるだけ戻して落ちず、ソースが壊れない（M4-290）。</summary>
+    <TestMethod>
+    Public Sub UndoesBeyondHistoryLimitWithoutCorruption()
+        Dim session As EditSession = Start("a")
+        Dim group As Integer = 1
+        For i As Integer = 1 To EditSession.MaxHistory + 200
+            session.SetMap(EditRendering.Check(session.Text, Token))
+            session.EndMerge()
+            group += 1
+            Dim current As String = session.Map.Runs(0).Text
+            Type(session, 0, If(i Mod 3 = 0, current.Substring(0, current.Length - 1), current & "x"), group:=group)
+        Next
+        Dim steps As Integer = 0
+        While session.CanUndo
+            Assert.AreEqual(HistoryOutcome.Applied, session.Undo())
+            steps += 1
+        End While
+        Assert.AreEqual(EditSession.MaxHistory, steps)
+        Assert.IsTrue(session.Text.StartsWith("a", StringComparison.Ordinal))
+        Assert.IsTrue(session.IsDirty, "読んだ中身の組は捨てたので、保存した中身へはたどれない")
+        While session.CanRedo
+            Assert.AreEqual(HistoryOutcome.Applied, session.Redo())
+        End While
+        CollectionAssert.AreEqual({session.Text}, Reparsed(session))
+    End Sub
+
 End Class

@@ -15,6 +15,7 @@ Namespace FullText
         Private ReadOnly _extensions As HashSet(Of String)
         Private ReadOnly _rootIds As HashSet(Of UShort)
         Private ReadOnly _pausedRootIds As HashSet(Of UShort)
+        Private ReadOnly _unsettledRootPaths As List(Of String)
 
         ''' <param name="markdownExtensions">Markdown の拡張子（「.md」の形。大文字小文字は区別しない）。</param>
         ''' <param name="rootIds">
@@ -24,13 +25,46 @@ Namespace FullText
         ''' <param name="pausedRootIds">
         ''' 取り込みを止めるルート（未接続のルート。<see cref="IndexService.GetUnavailableRootIds"/>）の番号。Nothing なら止めない。02 §3.9。M4-180。
         ''' </param>
-        Public Sub New(markdownExtensions As IEnumerable(Of String), rootIds As IEnumerable(Of UShort), Optional pausedRootIds As IEnumerable(Of UShort) = Nothing)
+        ''' <param name="unsettledRootPaths">
+        ''' 名前索引がそろっていないルート（まだスキャンし終えていない・スキャンしている途中）のパス。名前索引に項目がまだない文書を「消えた」と見ないため、
+        ''' このルートの配下の文書は、突き合わせで消さない（B-FT-01。M4-303）。Nothing なら、なし。
+        ''' </param>
+        ''' <param name="scanInProgress">スキャンが走っている（突き合わせを、終わるまで延ばす。M4-303）。</param>
+        Public Sub New(markdownExtensions As IEnumerable(Of String), rootIds As IEnumerable(Of UShort), Optional pausedRootIds As IEnumerable(Of UShort) = Nothing,
+                       Optional unsettledRootPaths As IEnumerable(Of String) = Nothing, Optional scanInProgress As Boolean = False)
             If markdownExtensions Is Nothing Then Throw New ArgumentNullException(NameOf(markdownExtensions))
+            _unsettledRootPaths = If(unsettledRootPaths Is Nothing, New List(Of String)(), unsettledRootPaths.Where(Function(path) Not String.IsNullOrEmpty(path)).ToList())
+            Me.ScanInProgress = scanInProgress
             _extensions = New HashSet(Of String)(markdownExtensions.Where(Function(extension) Not String.IsNullOrEmpty(extension)), StringComparer.OrdinalIgnoreCase)
             IsDetermined = rootIds IsNot Nothing
             _rootIds = If(rootIds Is Nothing, New HashSet(Of UShort)(), New HashSet(Of UShort)(rootIds))
             _pausedRootIds = If(pausedRootIds Is Nothing, New HashSet(Of UShort)(), New HashSet(Of UShort)(pausedRootIds))
         End Sub
+
+        ''' <summary>名前索引がそろっていないルートのパス（配下の文書は、突き合わせで消さない。M4-303）。</summary>
+        Public ReadOnly Property UnsettledRootPaths As IReadOnlyList(Of String)
+            Get
+                Return _unsettledRootPaths
+            End Get
+        End Property
+
+        ''' <summary>まだ 1 度もスキャンし終えていないルートをスキャンしている（突き合わせは、終わるまで延ばす。スキャン済みのルートの再スキャンでは延ばさない。長引いたときの上限は <see cref="FullTextService.MaxReconcileDeferral"/>）。</summary>
+        Public ReadOnly Property ScanInProgress As Boolean
+
+        ''' <summary>
+        ''' ルートごとの状態（<see cref="IndexService.GetRootSummaries"/>）から、名前索引がそろっていないルートのパス（スキャンし終えていない・スキャンしている
+        ''' 途中。<see cref="UnsettledRootPaths"/>）を選ぶ。scanning には、まだ 1 度もスキャンし終えていないルートをスキャンしているか（<see cref="ScanInProgress"/>）を返す。M4-303。
+        ''' </summary>
+        Public Shared Function UnsettledRoots(summaries As IDictionary(Of String, RootSummary), ByRef scanning As Boolean) As List(Of String)
+            Dim result As New List(Of String)()
+            scanning = False
+            If summaries Is Nothing Then Return result
+            For Each summary As RootSummary In summaries.Values
+                If summary.Scanning AndAlso Not summary.Scanned Then scanning = True
+                If summary.Scanning OrElse Not summary.Scanned Then result.Add(summary.Path)
+            Next
+            Return result
+        End Function
 
         ''' <summary>
         ''' 本文索引が ON のルートが決まっている（M3-49）。決まっていない間は、名前索引と突き合わせない・変更を当てない（写しが空になり、取り込み済みの

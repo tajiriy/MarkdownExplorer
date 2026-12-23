@@ -68,6 +68,14 @@ Namespace QuickAccess
             Dim key As String = AppDatabase.PathKey(path)
             Using connection As SqliteConnection = _database.OpenConnection(), transaction As SqliteTransaction = connection.BeginTransaction(deferred:=False)
                 Dim usedAt As Long = UsageStore.ToUnixMilliseconds(_clock())
+                ' 今より 1 日以上先の日時（時計が進んでいた間の記録）は今にそろえる（時計が直った後も先頭に居座り、新しい記録が下に出ないように。B-QA-02）
+                Using command As SqliteCommand = connection.CreateCommand()
+                    command.Transaction = transaction
+                    command.CommandText = "UPDATE recent SET used_at = $now WHERE used_at > $limit;"
+                    command.Parameters.AddWithValue("$now", usedAt)
+                    command.Parameters.AddWithValue("$limit", usedAt + UsageStore.FutureToleranceMilliseconds)
+                    command.ExecuteNonQuery()
+                End Using
                 Using command As SqliteCommand = connection.CreateCommand()
                     command.Transaction = transaction
                     command.CommandText = "SELECT max(used_at) FROM recent;"

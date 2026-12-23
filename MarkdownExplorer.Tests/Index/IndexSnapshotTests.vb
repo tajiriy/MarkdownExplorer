@@ -9,15 +9,17 @@ Imports Microsoft.VisualStudio.TestTools.UnitTesting
 Public Class IndexSnapshotTests
 
     Private _folder As String
+    Private _testFolder As TestFolder
 
     <TestInitialize>
     Public Sub Initialize()
-        _folder = Path.Combine(Path.GetTempPath(), "mdexplorer-tests-" & Guid.NewGuid().ToString("N"))
+        _testFolder = New TestFolder()
+        _folder = _testFolder.Path
     End Sub
 
     <TestCleanup>
     Public Sub Cleanup()
-        If Directory.Exists(_folder) Then Directory.Delete(_folder, True)
+        If _testFolder IsNot Nothing Then _testFolder.Dispose()
     End Sub
 
     Private ReadOnly Property SnapshotPath As String
@@ -147,6 +149,80 @@ Public Class IndexSnapshotTests
         Assert.ThrowsExactly(Of InvalidOperationException)(Sub() IndexSnapshot.Write(CreateIndex(), FailingRoots(), SnapshotPath))
         CollectionAssert.AreEqual(original, File.ReadAllBytes(SnapshotPath))
         Assert.IsFalse(File.Exists(SnapshotPath & ".tmp"))
+    End Sub
+
+    ''' <summary>置き換えるときに前の世代を .bak に残し、本体が壊れていれば前の世代から読む。本体が読めるなら本体を読む（B-IX-15）。</summary>
+    <TestMethod>
+    Public Sub KeepsPreviousGenerationAndReadsItWhenMainIsBroken()
+        Dim normalizer As New TextNormalizer(True)
+        IndexSnapshot.Write(CreateIndex(), Roots(), SnapshotPath)
+        Dim first As Byte() = File.ReadAllBytes(SnapshotPath)
+        Assert.IsFalse(File.Exists(SnapshotPath & ".bak"), "初めての書き込みでは前の世代がない")
+        Dim small As New NameIndex(normalizer)
+        small.Add(-1, "D:\", EntryFlags.Directory, 0US, 0, 0)
+        IndexSnapshot.Write(small, {New SnapshotRoot(0US, "D:\", "h", DateTime.UtcNow, TimeSpan.Zero, 1)}, SnapshotPath)
+        CollectionAssert.AreEqual(first, File.ReadAllBytes(SnapshotPath & ".bak"), "前の世代が残る")
+
+        Dim normal As SnapshotLoadResult = IndexSnapshot.ReadWithRecovery(SnapshotPath, normalizer)
+        Assert.AreEqual(SnapshotLoadStatus.Loaded, normal.Status)
+        Assert.IsFalse(normal.FromBackup)
+        Assert.AreEqual(1, normal.Index.Count)
+
+        ' 本体を壊す: 前の世代から始める
+        File.WriteAllBytes(SnapshotPath, New Byte() {1, 2, 3})
+        Dim recovered As SnapshotLoadResult = IndexSnapshot.ReadWithRecovery(SnapshotPath, normalizer)
+        Assert.AreEqual(SnapshotLoadStatus.Loaded, recovered.Status)
+        Assert.IsTrue(recovered.FromBackup)
+        Assert.IsTrue(recovered.Index.Count > 1)
+
+        ' 前の世代もなければ、捨てたまま
+        File.Delete(SnapshotPath & ".bak")
+        Dim lost As SnapshotLoadResult = IndexSnapshot.ReadWithRecovery(SnapshotPath, normalizer)
+        Assert.AreEqual(SnapshotLoadStatus.Discarded, lost.Status)
+    End Sub
+
+    ''' <summary>本体が壊れているときの保存は、壊れた本体を .bak に写さない（良い世代を失わない）。その次の保存からは、前の世代を残す（B-IX-15）。</summary>
+    <TestMethod>
+    Public Sub DoesNotCopyBrokenMainOverGoodBackup()
+        Dim created As New DateTime(2026, 12, 3, 0, 0, 0, DateTimeKind.Utc)
+        IndexSnapshot.Write(CreateIndex(), Roots(), SnapshotPath, created)
+        IndexSnapshot.Write(CreateIndex(), Roots(), SnapshotPath, created)
+        Dim good As Byte() = File.ReadAllBytes(SnapshotPath & ".bak")
+        File.WriteAllBytes(SnapshotPath, New Byte() {9, 9, 9})
+        IndexSnapshot.WriteTemporary(CreateIndex(), Roots(), SnapshotPath, created)
+        IndexSnapshot.Commit(SnapshotPath, keepPreviousGeneration:=False)
+        CollectionAssert.AreEqual(good, File.ReadAllBytes(SnapshotPath & ".bak"), "良い世代は、壊れた本体で上書きしない")
+        Assert.AreEqual(SnapshotLoadStatus.Loaded, IndexSnapshot.Read(SnapshotPath, New TextNormalizer(True)).Status)
+        Dim mainNow As Byte() = File.ReadAllBytes(SnapshotPath)
+        IndexSnapshot.WriteTemporary(CreateIndex(), Roots(), SnapshotPath, created)
+        IndexSnapshot.Commit(SnapshotPath)
+        CollectionAssert.AreEqual(mainNow, File.ReadAllBytes(SnapshotPath & ".bak"), "次からは、前の本体を残す")
+    End Sub
+
+    ''' <summary>別のプロセスが開いているなど、一時的に読めないときは、読み直す。ずっと読めなければ Failed のまま（B-IX-15）。</summary>
+    <TestMethod>
+    Public Sub RetriesWhenSnapshotIsTemporarilyLocked()
+        Dim normalizer As New TextNormalizer(True)
+        IndexSnapshot.Write(CreateIndex(), Roots(), SnapshotPath)
+        Dim locked As New FileStream(SnapshotPath, FileMode.Open, FileAccess.Read, FileShare.None)
+        Try
+            Dim release As Threading.Tasks.Task = Threading.Tasks.Task.Run(Sub()
+                                               Threading.Thread.Sleep(150)
+                                               locked.Dispose()
+                                           End Sub)
+            Dim result As SnapshotLoadResult = IndexSnapshot.ReadWithRecovery(SnapshotPath, normalizer, 5, TimeSpan.FromMilliseconds(100))
+            release.Wait()
+            Assert.AreEqual(SnapshotLoadStatus.Loaded, result.Status)
+        Finally
+            locked.Dispose()
+        End Try
+        Dim held As New FileStream(SnapshotPath, FileMode.Open, FileAccess.Read, FileShare.None)
+        Try
+            Dim stuck As SnapshotLoadResult = IndexSnapshot.ReadWithRecovery(SnapshotPath, normalizer, 2, TimeSpan.FromMilliseconds(10))
+            Assert.AreEqual(SnapshotLoadStatus.Failed, stuck.Status)
+        Finally
+            held.Dispose()
+        End Try
     End Sub
 
     Private Shared Iterator Function FailingRoots() As IEnumerable(Of SnapshotRoot)

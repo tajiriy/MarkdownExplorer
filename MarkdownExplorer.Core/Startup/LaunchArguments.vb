@@ -120,6 +120,8 @@ Namespace Startup
             End If
             If target Is Nothing Then Return New LaunchRequest(LaunchTargetKind.None, Nothing, newWindow, Nothing, ignored, False, updatedFrom, updateFailed)
             Dim unquoted As String = target.Trim(""""c).Trim()
+            ' 引用符で囲んだドライブの直下（"C:\"）は、末尾の \" が引用符の印として読まれ、C:" で届く。ドライブの文字と : だけなら、直下として扱う（B-QA-04）
+            If unquoted.Length = 2 AndAlso unquoted(1) = ":"c AndAlso Char.IsLetter(unquoted(0)) AndAlso target.TrimEnd().EndsWith("""", StringComparison.Ordinal) Then unquoted &= "\"
             Dim full As String = Nothing
             Dim problem As String = Resolve(unquoted, currentFolder, full)
             If problem IsNot Nothing Then Return New LaunchRequest(LaunchTargetKind.Rejected, unquoted, newWindow, problem, ignored, False, updatedFrom, updateFailed)
@@ -149,7 +151,8 @@ Namespace Startup
                     combined = System.IO.Path.Combine(currentFolder, path)
                 End If
                 ' ..・. を除く（ディスクは見ない）。末尾の区切りは除く（ドライブの直下は C:\ のまま）
-                Dim normalized As String = FolderPath.Normalize(System.IO.Path.GetFullPath(combined))
+                ' 文字の上だけで解く（Path.GetFullPath は、~ を含む UNC へ問い合わせて接続を出す。S-01）
+                Dim normalized As String = FolderPath.Normalize(FolderPath.Canonicalize(combined))
                 If String.IsNullOrEmpty(normalized) Then Return "開けないパスです: " & path
                 full = normalized
                 Return Nothing
@@ -170,7 +173,7 @@ Namespace Startup
 
         Private Shared Function IsMarkdown(path As String, extensions As IEnumerable(Of String)) As Boolean
             If extensions Is Nothing Then Return False
-            Return extensions.Any(Function(extension) Not String.IsNullOrEmpty(extension) AndAlso path.EndsWith(extension, StringComparison.OrdinalIgnoreCase))
+            Return MarkdownExtensionRules.EndsWithAny(path, extensions)
         End Function
 
     End Class

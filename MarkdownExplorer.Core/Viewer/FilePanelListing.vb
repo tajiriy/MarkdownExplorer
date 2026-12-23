@@ -48,7 +48,7 @@ Namespace Viewer
             For Each entry As FileEntry In entries
                 If entry.IsDirectory Then
                     If folders Is Nothing OrElse folders.Contains(entry.Name) Then items.Add(New FilePanelItem(entry.Name, True))
-                ElseIf extensions.Any(Function(extension) entry.Name.EndsWith(extension, StringComparison.OrdinalIgnoreCase)) Then
+                ElseIf MarkdownExtensionRules.EndsWithAny(entry.Name, extensions) Then
                     items.Add(New FilePanelItem(entry.Name, False, entry.Size, entry.IsCloudOnly))
                 End If
             Next

@@ -39,8 +39,10 @@ Public Class HostForm
     Private Sub OpenFirstWindow()
         Try
             ' 起動の引数で開くものを決める（02 §1・§9。M2-56）。起動時に解釈したもの（相対パスは、この起動の今のフォルダで解いた）
+            ' 起動時に解釈できていないのは想定外（ApplicationEvents が必ず先に解釈する）。今のフォルダは起動時に exe のフォルダへ替えたので、ここで引数を解くと
+            ' 相対パスを exe のフォルダで読んでしまう。引数なしで開く（M4-319 の残り。M4-327）
             Dim request As LaunchRequest = If(AppServices.StartupLaunch,
-                                              LaunchArguments.Parse(Environment.GetCommandLineArgs().Skip(1), Environment.CurrentDirectory,
+                                              LaunchArguments.Parse(Enumerable.Empty(Of String)(), AppDomain.CurrentDomain.BaseDirectory,
                                                                     AppServices.Settings.General.MarkdownExtensions))
             HandleLaunch(request, firstLaunch:=True)
             ' 知らせ（開けないパス）を出している間に、ほかの経路で閉じた
@@ -86,7 +88,14 @@ Public Class HostForm
         End Try
         If backup Is Nothing Then Return
         ' 待っている間に最初のウィンドウが閉じた（アプリが終わりかけている）なら、確かめない
-        Dim owner As Form = _windows.FirstOrDefault()
+        ' ウィンドウを開いている途中（まだ _windows に入っていない）なら、開き終えるのを待つ（捨てると、二度と確かめない。B-FS-04。M4-327）
+        Dim owner As Form = _windows.FirstOrDefault(Function(window) Not window.IsDisposed)
+        Dim waited As Integer = 0
+        While owner Is Nothing AndAlso _launchesInProgress > 0 AndAlso waited < 50 AndAlso Not IsDisposed
+            Await Task.Delay(200)
+            waited += 1
+            owner = _windows.FirstOrDefault(Function(window) Not window.IsDisposed)
+        End While
         If owner Is Nothing OrElse owner.IsDisposed Then
             AppServices.Log.Write(LogLevel.Warning, "ピン・グループを戻すかを確かめる前にウィンドウが閉じた: " & backup.Path)
             Return
@@ -420,8 +429,11 @@ Public Class HostForm
         Catch ex As Exception When TypeOf ex Is ComponentModel.Win32Exception OrElse TypeOf ex Is IO.IOException OrElse TypeOf ex Is InvalidOperationException
             AppServices.Log.Write(LogLevel.Warning, "更新用の exe を起動できなかった: " & update.Item1, ex)
             HandleNextInstance(If(_updateReopen Is Nothing, New String() {}, New String() {_updateReopen}))
+            ' 取得元が配布フォルダなら、配布フォルダの zip を案内する（02 §11.5。B-UP-06）
+            Dim source As UpdateSource = UpdateSource.FromSettings()
+            Dim packageFolder As String = If(source.FromFolder, Core.Settings.GeneralSettings.NormalizeUpdateFolder(source.Folder), Nothing)
             MessageBox.Show("更新用の exe を起動できなかったので、更新しませんでした（" & ex.Message & "）。" & vbCrLf & vbCrLf &
-                            "リリースのページから zip をダウンロードして、展開し直してください。", "MarkdownExplorer の更新", MessageBoxButtons.OK, MessageBoxIcon.Warning)
+                            UpdatePreparer.ManualInstallText(If(String.IsNullOrEmpty(packageFolder), Nothing, packageFolder)), "MarkdownExplorer の更新", MessageBoxButtons.OK, MessageBoxIcon.Warning)
             Return False
         End Try
     End Function
@@ -436,134 +448,10 @@ Public Class HostForm
     ''' <summary>この起動で、関連付けの exe の違いを確かめ始めた。</summary>
     Private _associationChecked As Boolean
 
-    ''' <summary>最初のウィンドウを開いてから、関連付けを確かめるまでの間（起動の表示を急いでいる間は、レジストリを読まない。M2-57）。</summary>
-    Private Shared ReadOnly AssociationCheckDelay As TimeSpan = TimeSpan.FromSeconds(2)
-
-    ''' <summary>
-    ''' 関連付けに登録されている exe が、実行中の exe と違えば（zip を別の場所に展開し直したときなど）、または同じでもアイコンが前の版のもの（M4-16）なら、
-    ''' 登録し直すかを確かめる（02 §9）。「この exe では
-    ''' 今後確認しない」を選んだら、その exe を設定に覚えてすぐ保存する。レジストリの読み書きは UI スレッドの外で行い、読めなければ記録だけする。
-    ''' </summary>
-    Private Async Sub CheckAssociationLater()
-        Try
-            Await Task.Delay(AssociationCheckDelay)
-            If _closingWindows OrElse IsDisposed Then Return
-            ' 設定ファイルを読めなかった起動では確かめない（「今後確認しない」を覚えられない。設定が壊れている起動で、さらに確かめを出さない）
-            If Not AppServices.CanSaveSettings Then Return
-            Dim exe As String = Application.ExecutablePath
-            Dim registry As IUserRegistry = AssociationRegistry()
-            Dim state As AssociationState
-            Try
-                state = Await Task.Run(Function() FileAssociation.GetState(registry))
-            Catch ex As Exception When TypeOf ex Is UnauthorizedAccessException OrElse TypeOf ex Is Security.SecurityException OrElse TypeOf ex Is IO.IOException
-                AppServices.Log.Write(LogLevel.Warning, "関連付けの状態を読めなかったので、exe の違いを確かめない", ex)
-                Return
-            End Try
-            Dim reason As AssociationUpdate = FileAssociation.UpdateNeeded(state, exe, AppServices.Settings.Association.IgnoredExePaths)
-            If reason = AssociationUpdate.None Then Return
-            Dim owner As Form = LastActive(Of Form)(Function(candidate) True)
-            If owner Is Nothing OrElse _closingWindows OrElse IsDisposed Then Return
-            If reason = AssociationUpdate.OtherExe Then
-                AppServices.Log.Write(LogLevel.Info, "関連付けに別の exe が登録されている: " & state.RegisteredExePath & "（このアプリ: " & exe & "）")
-            Else
-                AppServices.Log.Write(LogLevel.Info, "関連付けのアイコンが前の版のもの: " & If(state.Icon, "（なし）"))
-            End If
-            Dim answer As DialogResult
-            Dim dontAsk As Boolean
-            Using dialog As New AssociationMismatchForm() With {.Reason = reason, .RegisteredExePath = If(state.RegisteredExePath, state.Command), .CurrentExePath = exe}
-                answer = dialog.ShowDialog(owner)
-                dontAsk = dialog.DontAskAgain
-            End Using
-            If answer = DialogResult.Yes Then
-                Await ReregisterAsync(registry, exe, owner)
-            ElseIf dontAsk Then
-                AppServices.Settings.Association.IgnoredExePaths.Add(exe)
-                AppServices.Log.Write(LogLevel.Info, "この exe では、関連付けの違いを今後確かめない: " & exe)
-                Await AppServices.SaveSettingsAsync()
-            End If
-        Catch ex As Exception
-            ' 想定外（記録して続ける。Async Sub の外へ出さない）
-            AppServices.Log.Write(LogLevel.Error, "関連付けの exe の違いを確かめる途中で想定外のエラー", ex)
-        End Try
+    ''' <summary>関連付けの exe の違いを確かめる（実体は <see cref="AssociationCheck"/>。M4-357c）。</summary>
+    Private Sub CheckAssociationLater()
+        AssociationCheck.RunLater(Function() _closingWindows OrElse IsDisposed, Function() LastActive(Of Form)(Function(candidate) True))
     End Sub
-
-    ''' <summary>関連付けを、実行中の exe で登録し直す（できなければ記録して知らせる）。</summary>
-    Private Async Function ReregisterAsync(registry As IUserRegistry, exe As String, owner As Form) As Task
-        Try
-            Await Task.Run(
-                Sub()
-                    FileAssociation.Register(registry, exe)
-                    If TypeOf registry Is UserRegistry Then UserRegistry.NotifyAssociationsChanged()
-                End Sub)
-            AppServices.Log.Write(LogLevel.Info, "関連付けを登録し直した: " & exe)
-        Catch ex As Exception When TypeOf ex Is UnauthorizedAccessException OrElse TypeOf ex Is Security.SecurityException OrElse TypeOf ex Is IO.IOException OrElse
-                                   TypeOf ex Is ArgumentException
-            AppServices.Log.Write(LogLevel.Error, "関連付けを登録し直せなかった: " & exe, ex)
-            ShowReregisterFailure(owner, ex)
-        Catch ex As Exception
-            ' 想定外（シェルへの知らせの失敗など）。記録して知らせる
-            AppServices.Log.Write(LogLevel.Error, "関連付けを登録し直す途中で想定外のエラー: " & exe, ex)
-            ShowReregisterFailure(owner, ex)
-        End Try
-    End Function
-
-    ''' <summary>登録し直せなかったことを知らせる（その間にウィンドウが閉じた〔アプリが終わりかけている〕なら、記録だけにする）。</summary>
-    Private Shared Sub ShowReregisterFailure(owner As Form, ex As Exception)
-        If owner.IsDisposed Then Return
-        MessageBox.Show(owner, "関連付けを登録し直せませんでした。設定の「関連付け」から登録してください。" & vbCrLf & vbCrLf & ex.Message, "MarkdownExplorer",
-                        MessageBoxButtons.OK, MessageBoxIcon.Error)
-    End Sub
-
-    ''' <summary>関連付けの読み書きに使うレジストリ（HKCU）。</summary>
-    Private Shared Function AssociationRegistry() As IUserRegistry
-#If DEBUG Then
-        ' 動作確認用（Debug ビルドだけ）: 環境変数 MDEXPLORER_DEBUG_ASSOCIATED_EXE があれば、その exe が前の版で登録されている（アイコンは exe）ものとして、
-        ' メモリの中だけで読み書きする（実際の HKCU を変えずに、確かめの画面を確かめる。実行中の exe なら前の版のアイコン、ほかの exe なら exe の違い。
-        ' M2-61・M4-16）
-        Dim pretended As String = Environment.GetEnvironmentVariable("MDEXPLORER_DEBUG_ASSOCIATED_EXE")
-        If Not String.IsNullOrEmpty(pretended) Then Return New DebugAssociationRegistry(pretended)
-#End If
-        Return New UserRegistry()
-    End Function
-
-#If DEBUG Then
-    ''' <summary>動作確認用（Debug ビルドだけ）: 開くコマンドと前の版のアイコン（exe）だけを持つ、メモリの中の HKCU（書き込みは捨てる）。</summary>
-    Private NotInheritable Class DebugAssociationRegistry
-        Implements IUserRegistry
-
-        Private ReadOnly _command As String
-        Private ReadOnly _icon As String
-
-        Public Sub New(exePath As String)
-            _command = FileAssociation.CommandFor(exePath)
-            _icon = """" & exePath & """,0"
-        End Sub
-
-        Public Function GetString(key As String, name As String) As String Implements IUserRegistry.GetString
-            If name.Length = 0 AndAlso key.EndsWith("\shell\open\command", StringComparison.OrdinalIgnoreCase) Then Return _command
-            If name.Length = 0 AndAlso key.EndsWith("\DefaultIcon", StringComparison.OrdinalIgnoreCase) Then Return _icon
-            Return Nothing
-        End Function
-
-        Public Function GetValueNames(key As String) As IReadOnlyList(Of String) Implements IUserRegistry.GetValueNames
-            Return Nothing
-        End Function
-
-        Public Function GetSubKeyCount(key As String) As Integer Implements IUserRegistry.GetSubKeyCount
-            Return -1
-        End Function
-
-        Public Sub SetString(key As String, name As String, value As String) Implements IUserRegistry.SetString
-        End Sub
-
-        Public Sub DeleteValue(key As String, name As String) Implements IUserRegistry.DeleteValue
-        End Sub
-
-        Public Sub DeleteKeyTree(key As String) Implements IUserRegistry.DeleteKeyTree
-        End Sub
-
-    End Class
-#End If
 
     ' ---- 起動の引数（02 §1・§9。M2-55・M2-56） ----
 
@@ -588,7 +476,7 @@ Public Class HostForm
     ''' </summary>
     Friend Sub HandleNextInstance(arguments As IEnumerable(Of String))
         Dim request As LaunchRequest = LaunchArguments.Parse(arguments, Nothing, AppServices.Settings.General.MarkdownExtensions)
-        If Not _started Then
+        If LaunchPlanner.ShouldQueue(_started) Then
             _pendingLaunches.Add(request)
             Return
         End If
@@ -602,27 +490,24 @@ Public Class HostForm
     ''' 02 §3.1。M4-151）。開けないパスは、その旨を知らせる。
     ''' </summary>
     Private Sub HandleLaunch(request As LaunchRequest, firstLaunch As Boolean)
-        If request.IgnoredArguments.Count > 0 Then
-            AppServices.Log.Write(LogLevel.Info, If(request.IsDiagnostics, "診断用のコマンドは、起動中のアプリでは使わない: ", "起動の引数のうち使わなかったもの: ") &
-                                                 String.Join(" ", request.IgnoredArguments))
-        End If
-        ' 2 つ目の起動の診断用のコマンドは、記録だけにする（ウィンドウを開かず、前にも出さない。M2-56）
-        If request.IsDiagnostics AndAlso Not firstLaunch Then Return
-        ' 開くものがないとき・開けないときに、代わりに起動時のフォルダのエクスプローラを開くか（見えるウィンドウが 1 つもなくならないように）
-        Dim needsWindow As Boolean = firstLaunch OrElse (_windows.Count = 0 AndAlso _launchesInProgress = 0)
-        Select Case request.Kind
-            Case LaunchTargetKind.Markdown
+        ' 何をするかの判断は Core の LaunchPlanner（M4-357b）。ここは決定のとおりに開くだけ
+        Dim plan As LaunchPlan = LaunchPlanner.Decide(request, firstLaunch, _windows.Count, _launchesInProgress)
+        If plan.LogIgnored IsNot Nothing Then AppServices.Log.Write(LogLevel.Info, plan.LogIgnored)
+        Select Case plan.Action
+            Case LaunchAction.None
+                Return
+            Case LaunchAction.OpenDocument
                 OpenLaunchedDocument(request.Path, request.NewWindow)
-            Case LaunchTargetKind.Location
+            Case LaunchAction.OpenLocation
                 OpenLocation(request.Path, request.NewWindow)
-            Case LaunchTargetKind.Rejected
+            Case LaunchAction.Reject
                 AppServices.Log.Write(LogLevel.Warning, "起動の引数を開かなかった: " & request.Problem)
-                If needsWindow Then OpenStartupExplorer()
+                If plan.OpenStartupExplorer Then OpenStartupExplorer()
                 Dim owner As Form = LastActive(Of Form)(Function(candidate) True)
                 MessageBox.Show(owner, request.Problem, "MarkdownExplorer", MessageBoxButtons.OK, MessageBoxIcon.Information)
             Case Else
                 ' 引数なしの起動は、エクスプローラを使いたいとき。ビューワなどほかのウィンドウだけなら、前に出さずにエクスプローラを開く（07 §1 の 405）
-                Dim explorer As ExplorerForm = If(request.NewWindow, Nothing, LastActive(Of ExplorerForm)(Function(candidate) candidate.CanReuse))
+                Dim explorer As ExplorerForm = If(plan.ReuseExplorer, LastActive(Of ExplorerForm)(Function(candidate) candidate.CanReuse), Nothing)
                 If explorer Is Nothing Then
                     OpenStartupExplorer()
                 Else
@@ -718,8 +603,7 @@ Public Class HostForm
     ''' プロセスを残さない（保存してから終える）。最初の起動の引数を処理し終える前（<see cref="OpenFirstWindow"/> が確かめる）と、ホストが閉じる途中は、何もしない。
     ''' </summary>
     Private Sub CloseIfNothingOpened()
-        If _closingWindows OrElse IsDisposed OrElse Not _started Then Return
-        If _windows.Count = 0 AndAlso _launchesInProgress = 0 Then SaveAndClose(False)
+        If LaunchPlanner.ShouldCloseHost(_closingWindows, IsDisposed, _started, _windows.Count, _launchesInProgress) Then SaveAndClose(False)
     End Sub
 
     ''' <summary>path の大きさ（バイト）。見られなければ Nothing（記録する）。UI スレッドの外で呼ぶ。クラウドのみのファイルもダウンロードさせない（属性だけを見る）。</summary>
@@ -774,8 +658,7 @@ Public Class HostForm
     ''' </summary>
     Private Async Sub SaveAndClose(shuttingDown As Boolean)
         If shuttingDown Then
-            AppServices.SaveSettings()
-            AppServices.SaveIndex()
+            SaveForShutdown()
             If Not IsDisposed Then Close()
             Return
         End If
@@ -841,11 +724,34 @@ Public Class HostForm
 #End If
 
     ''' <summary>
+    ''' シャットダウン・サインアウトの保存（B-FS-03。M4-327）。開いているエクスプローラの窓の状態を設定へ書いてから、同期で保存する（窓は閉じない。
+    ''' OS の問い合わせの段階でも呼ばれ、シャットダウンが取り消されることがあるため）。何度走ってもよい（取り消しの後の本当の終了でも、また保存する）。
+    ''' ビューワの窓の状態（位置・大きさ・パネルの幅など）も同じように書く（M4-366）。
+    ''' </summary>
+    Private Sub SaveForShutdown()
+        Dim writers As New List(Of Action)()
+        For Each window As Form In _windows.ToArray()
+            Dim explorer As ExplorerForm = TryCast(window, ExplorerForm)
+            If explorer IsNot Nothing AndAlso Not explorer.IsDisposed Then writers.Add(AddressOf explorer.SaveStateForShutdown)
+            Dim viewer As ViewerForm = TryCast(window, ViewerForm)
+            If viewer IsNot Nothing AndAlso Not viewer.IsDisposed Then writers.Add(AddressOf viewer.SaveStateForShutdown)
+        Next
+        ShutdownSave.Run(writers, Sub()
+                                      AppServices.SaveSettings()
+                                      AppServices.SaveIndex()
+                                  End Sub, AppServices.Log)
+    End Sub
+
+    ''' <summary>
     ''' 外からホストへ直接閉じる要求が届いたとき（タスク マネージャーの「タスクの終了」など）は、見えるウィンドウを先に閉じる
     ''' （各ウィンドウの終了処理を通すため）。閉じるのを取りやめたウィンドウがあれば、ホストも閉じない。
-    ''' ログオフ・シャットダウンでは、各ウィンドウにも OS から閉じる要求が届くので、ここでは閉じない。
+    ''' ログオフ・シャットダウンでは、窓を閉じずに、状態を書いて同期で保存する（窓が先に受けた保存と重なってもよい）。
     ''' </summary>
     Protected Overrides Sub OnFormClosing(e As FormClosingEventArgs)
+        ' シャットダウン・サインアウトで、隠しのホストが見えるウィンドウより先に終了の知らせを受けたら、窓を閉じずに、状態を書いて保存する
+        ' （ウィンドウの知らせを受ける順に頼ると、設定と索引が保存されない。この知らせは OS の問い合わせの段階でも来て、取り消されることがあるので、
+        ' 窓は閉じない。B-FS-03）
+        If e.CloseReason = CloseReason.WindowsShutDown Then SaveForShutdown()
         ' 終了時の保存を待っている間に外から閉じる要求が届いた（タスク マネージャーの「タスクの終了」など）。保存を途中で打ち切らないよう、終わるのを待つ
         ' （保存のスレッドは UI スレッドを待たないので、ここで待ってよい。失敗は SaveAndClose が記録する）
         Dim saving As Task = _pendingSave

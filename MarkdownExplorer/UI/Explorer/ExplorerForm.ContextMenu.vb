@@ -1,5 +1,6 @@
 ﻿Imports MarkdownExplorer.Core.FileSystem
 Imports MarkdownExplorer.Core.Logging
+Imports MarkdownExplorer.Core.Notices
 Imports MarkdownExplorer.Core.Search
 Imports MarkdownExplorer.Platform
 
@@ -116,7 +117,7 @@ Partial Public Class ExplorerForm
         ' 同じ扱い）では、アプリの項目だけのメニューを出す（02 §5.5。M3-27）
         If Not CanShowShellMenu(paths, selected) Then
             If fromAppMenu Then
-                MessageLabel.Text = "この選択には、OS の右クリックメニューを出せません（親フォルダの違う項目・未接続の行を含む）"
+                MessageLabel.PlainText = "この選択には、OS の右クリックメニューを出せません（親フォルダの違う項目・未接続の行を含む）"
             Else
                 ShowAppMenu(position, Nothing)
             End If
@@ -127,8 +128,15 @@ Partial Public Class ExplorerForm
         ' 親のない項目（ドライブの直下・共有）は、項目そのものを確かめる
         Dim parent As String = If(FolderPath.GetParent(paths(0)), paths(0))
         If Not IsReachableNow(parent) Then
-            MessageLabel.Text = "場所を確かめています（確かめ終えたら、OS のメニューを出せます）"
+            MessageLabel.ShowOwned("場所を確かめています（確かめ終えたら、OS のメニューを出せます）", StatusNoticeOwner.LocationCheck)
             CheckReachabilityLater(parent)
+            If Not fromAppMenu Then ShowAppMenu(position, Nothing)
+            Return
+        End If
+        ' .lnk を含む選択は、OS のメニューがリンク先の情報を読むので、リンク先の場所にも届く（固定ドライブか、直近に届いた）ときだけ出す（つながらない
+        ' 場所を指す .lnk で、UI スレッドが待たされないように。B-PF-09。M4-321）。アプリの項目だけを出し、裏で確かめて、届いたら次の右クリックから出す
+        If Not ShortcutTargetsReachableNow(paths) Then
+            MessageLabel.ShowOwned("場所を確かめています（ショートカットのリンク先。確かめ終えたら、OS のメニューを出せます）", StatusNoticeOwner.LocationCheck)
             If Not fromAppMenu Then ShowAppMenu(position, Nothing)
             Return
         End If
@@ -159,10 +167,10 @@ Partial Public Class ExplorerForm
                 Dim longPathReason As String = ShellPathLimit.Describe(ex, paths)
                 If longPathReason IsNot Nothing AndAlso menu Is Nothing Then
                     ' 長いパスで OS 標準のメニューを作れなかった。その旨を知らせて、アプリの項目だけを出す（01 §7.3。M3-29a）
-                    MessageLabel.Text = "OS の右クリックメニューを出せません（" & longPathReason & "）"
+                    MessageLabel.PlainText = "OS の右クリックメニューを出せません（" & longPathReason & "）"
                     showAppOnly = True
                 Else
-                    MessageLabel.Text = "右クリックメニューを出せませんでした（" & If(longPathReason, ex.Message) & "）"
+                    MessageLabel.PlainText = "右クリックメニューを出せませんでした（" & If(longPathReason, ex.Message) & "）"
                     Return
                 End If
             Finally
@@ -184,7 +192,7 @@ Partial Public Class ExplorerForm
                 RunShellMenuCommand(menu, command, position, paths, folder, selectedFolders)
             Catch ex As Exception
                 AppServices.Log.Write(LogLevel.Warning, "右クリックメニューの項目を実行できなかった: " & String.Join(", ", paths), ex)
-                If Not IsDisposed Then MessageLabel.Text = "項目を実行できませんでした（" & If(ShellPathLimit.Describe(ex, paths), ex.Message) & "）"
+                If Not IsDisposed Then MessageLabel.PlainText = "項目を実行できませんでした（" & If(ShellPathLimit.Describe(ex, paths), ex.Message) & "）"
             End Try
         Finally
             _showingContextMenu = False
@@ -267,6 +275,63 @@ Partial Public Class ExplorerForm
     End Function
 
     ''' <summary>
+    ''' 確かめた .lnk の、リンク先の場所（リンク先のフォルダ。固定ドライブ・ファイルシステムでないものは空）と、確かめた時刻。UI スレッドだけで触る。
+    ''' .lnk が書き換えられたかは UI スレッドでは見られないので、直近 30 秒（<see cref="IsReachableNow"/> の「直近」と同じ）の記録だけを使い、古ければ裏で読み直す。
+    ''' </summary>
+    Private ReadOnly _shortcutPlaces As New Dictionary(Of String, Tuple(Of DateTime, String))(StringComparer.OrdinalIgnoreCase)
+
+    ''' <summary>.lnk のリンク先の場所の記録を使う時間。</summary>
+    Private Shared ReadOnly ShortcutPlaceAge As TimeSpan = TimeSpan.FromSeconds(30)
+
+    ''' <summary>
+    ''' paths のうち .lnk のリンク先の場所すべてに、今、UI スレッドから触れても止まらないとみなせるか（<see cref="IsReachableNow"/> と同じ決まりを、記録された
+    ''' リンク先に当てる）。まだ読んでいない .lnk があれば、裏で読み始めて False を返す。届いていない場所は、裏で確かめ始めて False を返す。
+    ''' </summary>
+    Private Function ShortcutTargetsReachableNow(paths As IEnumerable(Of String)) As Boolean
+        Dim reachable As Boolean = True
+        For Each path As String In paths
+            If Not path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) Then Continue For
+            Dim known As Tuple(Of DateTime, String) = Nothing
+            If Not _shortcutPlaces.TryGetValue(path, known) OrElse DateTime.UtcNow - known.Item1 > ShortcutPlaceAge Then
+                CheckShortcutTargetLater(path)
+                reachable = False
+            ElseIf known.Item2.Length > 0 AndAlso Not IsReachableNow(known.Item2) Then
+                CheckReachabilityLater(known.Item2)
+                reachable = False
+            End If
+        Next
+        Return reachable
+    End Function
+
+    ''' <summary>
+    ''' linkPath に記録されたリンク先を、解決せずに裏で読み、リンク先の場所（固定ドライブの外なら）に届くかを確かめる（<see cref="ShortcutTargetsReachableNow"/>）。
+    ''' 読めない .lnk は、リンク先なしとして記録する（リンク先へつながらないので、OS のメニューを出してよい）。
+    ''' </summary>
+    Private Async Sub CheckShortcutTargetLater(linkPath As String)
+        Try
+            Dim place As String = ""
+            Try
+                Dim target As String = Await ShellLinkResolver.ReadTargetPathAsync(linkPath)
+                If Not String.IsNullOrEmpty(target) AndAlso Not IsOnFixedDrive(target) Then place = If(FolderPath.GetParent(target), target)
+            Catch ex As Exception
+                ' 壊れている・アクセス拒否・COM の失敗（HRESULT はいろいろな例外になる）。リンク先なしとして扱う
+                AppServices.Log.Write(LogLevel.Info, "ショートカットのリンク先を読めなかった: " & linkPath, ex)
+            End Try
+            If IsDisposed Then Return
+            If _shortcutPlaces.Count >= 256 Then _shortcutPlaces.Clear()
+            _shortcutPlaces(linkPath) = Tuple.Create(DateTime.UtcNow, place)
+            If place.Length > 0 Then
+                CheckReachabilityLater(place)
+            ElseIf MessageLabel.IsOwnedBy(StatusNoticeOwner.LocationCheck) Then
+                MessageLabel.PlainText = "場所を確かめました（右クリックで OS のメニューを出せます）"
+            End If
+        Catch ex As Exception
+            ' 想定外（記録する。Async Sub の外へ出さない）
+            AppServices.Log.Write(LogLevel.Warning, "ショートカットのリンク先を確かめられなかった: " & linkPath, ex)
+        End Try
+    End Sub
+
+    ''' <summary>
     ''' folder に届くかを、場所ごとの関所を通して裏で確かめ、届けば記録する（次の右クリックから OS 標準のメニューを出す。M3-28）。届かなければ記録を忘れる
     ''' （M4-191）。
     ''' </summary>
@@ -275,8 +340,8 @@ Partial Public Class ExplorerForm
             Dim started As DateTime = AppServices.Reachability.CurrentTime()
             Dim result As LocationProbeResult = Await AppServices.Locations.CheckAsync(folder, LocationProbe.OpenTimeout, readInsideUnavailableRoot:=True)
             If result.Status = LocationStatus.Available Then AppServices.Reachability.Record(folder) Else AppServices.Reachability.Forget(folder, started)
-            If Not IsDisposed AndAlso MessageLabel.Text.StartsWith("場所を確かめています", StringComparison.Ordinal) Then
-                MessageLabel.Text = If(result.Status = LocationStatus.Available, "場所を確かめました（右クリックで OS のメニューを出せます）", "場所にアクセスできません: " & folder)
+            If Not IsDisposed AndAlso MessageLabel.IsOwnedBy(StatusNoticeOwner.LocationCheck) Then
+                MessageLabel.PlainText = If(result.Status = LocationStatus.Available, "場所を確かめました（右クリックで OS のメニューを出せます）", "場所にアクセスできません: " & folder)
             End If
         Catch ex As Exception
             ' 想定外（記録する。Async Sub の外へ出さない）
@@ -325,12 +390,8 @@ Partial Public Class ExplorerForm
 
     ''' <summary>folder が固定ドライブの上か（UNC・ドライブの種類が分からないものは False）。</summary>
     Private Shared Function IsOnFixedDrive(folder As String) As Boolean
-        If folder.StartsWith("\\", StringComparison.Ordinal) Then Return False
-        Try
-            Return New IO.DriveInfo(folder.Substring(0, 1)).DriveType = IO.DriveType.Fixed
-        Catch ex As ArgumentException
-            Return False
-        End Try
+        ' ドライブの種類の判定は 1 か所（RootKinds）に置く（B-PF-08。M4-322）
+        Return RootKinds.IsLocalFixed(folder)
     End Function
 
     ''' <summary>folder に届くかを裏で確かめ、記録するか忘れる（<see cref="RefreshShownFolderReachability"/>。ステータスバーには出さない）。</summary>
@@ -409,7 +470,7 @@ Partial Public Class ExplorerForm
             Dim current As List(Of String) = SelectedItemsForPin().Select(Function(item) item.Item1).ToList()
             If Not String.Equals(ActivePane.Contents.Path, folder, StringComparison.OrdinalIgnoreCase) OrElse current.Count <> selected.Count OrElse
                current.Except(selected, StringComparer.OrdinalIgnoreCase).Any() Then
-                MessageLabel.Text = "選んでいる項目が替わったので、実行しませんでした"
+                MessageLabel.PlainText = "選んでいる項目が替わったので、実行しませんでした"
                 Return
             End If
             If command = MoreOptionsCommand Then
@@ -420,7 +481,7 @@ Partial Public Class ExplorerForm
             End If
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Warning, "アプリの右クリックメニューを出せなかった・実行できなかった", ex)
-            If Not IsDisposed Then MessageLabel.Text = "右クリックメニューの項目を実行できませんでした（" & ex.Message & "）"
+            If Not IsDisposed Then MessageLabel.PlainText = "右クリックメニューの項目を実行できませんでした（" & ex.Message & "）"
         Finally
             _showingContextMenu = False
         End Try
@@ -479,13 +540,13 @@ Partial Public Class ExplorerForm
             If command <= 0 OrElse IsDisposed OrElse Not actions.ContainsKey(command) Then Return
             ' キーと同じ処理は、何も選んでいないときに表示中のフォルダに効く。替わっていたら実行しない
             If ActivePane.IsShowingResults OrElse Not String.Equals(ActivePane.Contents.Path, folder, StringComparison.OrdinalIgnoreCase) OrElse ActivePane.List.SelectedIndices.Count > 0 Then
-                MessageLabel.Text = "表示中のフォルダか選んでいる項目が替わったので、実行しませんでした"
+                MessageLabel.PlainText = "表示中のフォルダか選んでいる項目が替わったので、実行しませんでした"
                 Return
             End If
             actions(command).Invoke()
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Warning, "空いた所の右クリックメニューを出せなかった・実行できなかった", ex)
-            If Not IsDisposed Then MessageLabel.Text = "右クリックメニューの項目を実行できませんでした（" & ex.Message & "）"
+            If Not IsDisposed Then MessageLabel.PlainText = "右クリックメニューの項目を実行できませんでした（" & ex.Message & "）"
         Finally
             _showingContextMenu = False
         End Try
@@ -515,7 +576,7 @@ Partial Public Class ExplorerForm
         Dim current As List(Of String) = SelectedItemsForOperation()
         If String.Equals(ActivePane.Contents.Path, folder, StringComparison.OrdinalIgnoreCase) AndAlso current.Count = paths.Count AndAlso
            Not current.Except(paths, StringComparer.OrdinalIgnoreCase).Any() Then Return True
-        MessageLabel.Text = "選んでいる項目が替わったので、実行しませんでした"
+        MessageLabel.PlainText = "選んでいる項目が替わったので、実行しませんでした"
         Return False
     End Function
 
@@ -548,124 +609,190 @@ Partial Public Class ExplorerForm
     End Class
 
     ''' <summary>
+    ''' 右クリックメニュー（選んだ項目）の項目を作る入力（M4-353b）: Core の <see cref="ItemMenuPlan"/> に渡す選択の特徴と、項目の処理を作るときに使う値。
+    ''' </summary>
+    Private NotInheritable Class ItemMenuInput
+
+        Friend ReadOnly Context As New ItemMenuContext()
+
+        ''' <summary>ファイル操作の対象。</summary>
+        Friend Paths As List(Of String)
+
+        ''' <summary>1 つだけ選んでいるときの対象（開く群。なければ Nothing）。</summary>
+        Friend OpenTarget As Tuple(Of String, Boolean)
+
+        ''' <summary>OpenTarget が Markdown のファイルか。</summary>
+        Friend OpenIsMarkdown As Boolean
+
+        ''' <summary>索引の群の対象（なければ Nothing）。</summary>
+        Friend IndexTarget As Tuple(Of String, Boolean)
+
+    End Class
+
+    ''' <summary>
+    ''' 選んでいる項目の特徴を集める（paths はファイル操作の対象、selected はピン留め・パスのコピーの対象。forAppMenu はアプリのメニュー〔OS 標準のメニューの
+    ''' 先頭に足す項目では、ZIP の群・編集の群を使わない〕）。どの項目を出すかは Core の <see cref="ItemMenuPlan"/> が決める。
+    ''' </summary>
+    Private Function CollectItemMenuInput(paths As List(Of String), selected As List(Of String), forAppMenu As Boolean) As ItemMenuInput
+        Dim input As New ItemMenuInput()
+        input.Paths = paths
+        Dim context As ItemMenuContext = input.Context
+        context.PathCount = paths.Count
+        context.SelectedRowCount = ActivePane.List.SelectedIndices.Count
+        context.SelectedCount = selected.Count
+        context.ShowingResults = ActivePane.IsShowingResults
+        context.ShowingCandidates = ActivePane.ShowingCandidates
+        context.MayHaveVsCode = AddressOf MayHaveVsCode
+        ' 開く群: 「1 つ」は、選んでいる項目の数で決める（操作できる項目だけを数えると、2 つ選んで 1 つが操作できないとき、1 つ選んだことになる。B-EX-12 (a)。M4-327）
+        If paths.Count = 1 AndAlso ActivePane.List.SelectedIndices.Count = 1 Then
+            Dim target As Tuple(Of String, Boolean) = TerminalTarget()
+            If target IsNot Nothing Then
+                input.OpenTarget = target
+                context.HasTarget = True
+                context.TargetIsFolder = target.Item2
+                input.OpenIsMarkdown = Not target.Item2 AndAlso IsMarkdownName(IO.Path.GetFileName(target.Item1))
+                context.TargetIsMarkdown = input.OpenIsMarkdown
+            End If
+        End If
+        ' 索引の群
+        Dim service As Core.Index.IndexService = AppServices.Index
+        If paths.Count = 1 AndAlso service IsNot Nothing Then
+            Dim target As Tuple(Of String, Boolean) = TerminalTarget()
+            If target IsNot Nothing Then
+                input.IndexTarget = target
+                context.CanRescan = target.Item2 AndAlso service.IsInsideRoot(target.Item1)
+                If AppServices.CanSaveSettings Then
+                    Dim parent As String = FolderPath.GetParent(target.Item1)
+                    context.CanExcludeFromIndex = parent IsNot Nothing AndAlso service.IsInsideRoot(parent)
+                End If
+            End If
+        End If
+        If Not forAppMenu Then Return input
+        context.SameParent = IsSameParentSelection(paths, selected)
+        Dim selectedItems As List(Of Tuple(Of String, Boolean)) = SelectedItemsForPin()
+        context.CanExtractAll = paths.Count = 1 AndAlso CanExtractAll(selectedItems) AndAlso String.Equals(paths(0), selectedItems(0).Item1, StringComparison.OrdinalIgnoreCase)
+        context.HasOtherPane = CurrentTab.Panes.Count >= 2
+        If selected.Count = 1 Then
+            Dim isFolder As Boolean
+            context.CanRename = RenameCandidateAt(ActivePane, ActivePane.FocusedSelectedIndex(), isFolder) IsNot Nothing
+        End If
+        Return input
+    End Function
+
+    ''' <summary>
     ''' OS 標準のメニューの先頭に足すアプリの項目（02 §5.5。M3-26）: 開く群から「開く」「プログラムから開く」を除いたもの（OS の項目と重なる）と、パスのコピー・
-    ''' ピン留めの群、索引の群。区切りは入れない（シェルの項目との間に 1 本入る）。
+    ''' ピン留めの群、索引の群。区切りは入れない（シェルの項目との間に 1 本入る）。どの項目を出すかは <see cref="ItemMenuPlan.ForShellMenuTop"/>。
     ''' </summary>
     Private Function AppMenuItems(paths As List(Of String)) As List(Of AppMenuItem)
-        Dim items As New List(Of AppMenuItem)()
-        items.AddRange(PinMenuItems(paths))
-        items.AddRange(OpenMenuItems(paths, forAppMenu:=False))
-        items.AddRange(IndexMenuItems(paths))
-        Return items
+        Dim input As ItemMenuInput = CollectItemMenuInput(paths, paths, forAppMenu:=False)
+        Return MenuItemsFromPlan(ItemMenuPlan.ForShellMenuTop(input.Context), input, paths)
     End Function
 
     ''' <summary>
     ''' アプリのメニュー（<see cref="ShowAppMenu"/>）の項目を、02 §5.5 の 1〜5 の群の順に並べる（群の間の区切りは Nothing。空の群は飛ばす）。
-    ''' 「その他のオプションを確認」は呼び出し側が足す。
+    ''' 「その他のオプションを確認」は呼び出し側が足す。どの項目を出すかは <see cref="ItemMenuPlan.ForAppMenu"/>。
     ''' </summary>
     Private Function AppMenuGroups(paths As List(Of String), selected As List(Of String)) As List(Of AppMenuItem)
-        ' 3 の群の先頭に「ZIP ファイルに圧縮する」（親フォルダが同じ 1 つ以上。OS 標準のメニューには足さない〔「送る」と重なる〕。02 §5.5・§5.6。M4-105）
-        ' 続けて「すべて展開」（zip ファイル 1 つ。02 §5.5・§5.6。M4-109）
-        Dim zipGroup As New List(Of AppMenuItem)()
-        If IsSameParentSelection(paths, selected) Then zipGroup.Add(New AppMenuItem("ZIP ファイルに圧縮する", AddressOf CompressSelection))
-        Dim selectedItems As List(Of Tuple(Of String, Boolean)) = SelectedItemsForPin()
-        If paths.Count = 1 AndAlso CanExtractAll(selectedItems) AndAlso String.Equals(paths(0), selectedItems(0).Item1, StringComparison.OrdinalIgnoreCase) Then
-            Dim zipPath As String = paths(0)
-            zipGroup.Add(New AppMenuItem("すべて展開", Sub() ExtractAll(zipPath)))
-        End If
-        Dim pinGroup As List(Of AppMenuItem) = PinMenuItems(selected)
-        pinGroup.InsertRange(0, zipGroup)
-        Dim groups As New List(Of List(Of AppMenuItem)) From {
-            OpenMenuItems(paths, forAppMenu:=True),
-            EditMenuItems(paths, selected),
-            pinGroup,
-            IndexMenuItems(paths),
-            New List(Of AppMenuItem) From {New AppMenuItem("プロパティ" & vbTab & "Alt+Enter", AddressOf ShowProperties)}}
+        Dim input As ItemMenuInput = CollectItemMenuInput(paths, selected, forAppMenu:=True)
+        Return MenuItemsFromPlan(ItemMenuPlan.ForAppMenu(input.Context), input, selected)
+    End Function
+
+    ''' <summary>
+    ''' Core が決めた項目の並び（Nothing は区切り）のとおりに、項目の文字と処理を付ける。キーがあるものは、表示の文字の後ろに出す。pinTargets は、ピン留めの
+    ''' 文字（選んだものがすべてピン留め済みかで替える。M4-31）を決めるパス。
+    ''' </summary>
+    Private Function MenuItemsFromPlan(plan As List(Of ItemMenuEntry), input As ItemMenuInput, pinTargets As List(Of String)) As List(Of AppMenuItem)
         Dim items As New List(Of AppMenuItem)()
-        For Each group As List(Of AppMenuItem) In groups
-            If group.Count = 0 Then Continue For
-            If items.Count > 0 Then items.Add(Nothing)
-            items.AddRange(group)
+        For Each entry As ItemMenuEntry In plan
+            If entry Is Nothing Then
+                items.Add(Nothing)
+            Else
+                items.Add(CreateMenuItem(entry, input, pinTargets))
+            End If
         Next
         Return items
     End Function
 
-    ''' <summary>
-    ''' 開く群（02 §5.5 の 1）: 開く（Markdown 以外の 1 つ）、ビューワで開く・関連付けられたアプリで開く（Markdown 1 つ）、プログラムから開く（ファイル 1 つ）、
-    ''' 外部エディタで開く（ファイル 1 つ）、場所を開く（検索結果の 1 つ）、新しいタブで開く（フォルダ 1 つ。M4-20）、新しいウィンドウで開く（フォルダ・
-    ''' Markdown 1 つ）、ビューワで開く（フォルダ 1 つ。M4-101）、VS Code で開く（フォルダ 1 つ。VS Code が見つからなければ出さない。M4-97）、ターミナルで開く。
-    ''' forAppMenu が False（OS 標準のメニューに足す）なら、OS の項目と重なる「開く」「プログラムから開く」「VS Code で開く」を除く。
-    ''' キーがあるものは、表示の文字の後ろに出す。
-    ''' </summary>
-    Private Function OpenMenuItems(paths As List(Of String), forAppMenu As Boolean) As List(Of AppMenuItem)
-        Dim items As New List(Of AppMenuItem)()
-        Dim one As Boolean = paths.Count = 1
-        Dim target As Tuple(Of String, Boolean) = If(one, TerminalTarget(), Nothing)
-        Dim isFolder As Boolean = target IsNot Nothing AndAlso target.Item2
-        Dim isMarkdown As Boolean = target IsNot Nothing AndAlso Not target.Item2 AndAlso IsMarkdownName(IO.Path.GetFileName(target.Item1))
-        If forAppMenu AndAlso one AndAlso target IsNot Nothing AndAlso Not isMarkdown Then items.Add(New AppMenuItem("開く" & vbTab & "Enter", AddressOf OpenFocusedSelection))
-        If one AndAlso isMarkdown Then
-            items.Add(New AppMenuItem("ビューワで開く" & vbTab & "Enter", AddressOf OpenFocusedSelection))
-            ' OS のメニューの「開く」はビューワに回すので、関連付けたアプリで開く項目を別に置く（02 §5.3・§5.5。M3-52）
-            Dim markdown As String = target.Item1
-            items.Add(New AppMenuItem("関連付けられたアプリで開く", Sub() OpenWithAssociatedApp(markdown)))
-        End If
-        If forAppMenu AndAlso one AndAlso target IsNot Nothing AndAlso Not isFolder Then
-            Dim file As String = target.Item1
-            items.Add(New AppMenuItem("プログラムから開く...", Sub() OpenWithChosenApp(file)))
-        End If
-        If one AndAlso target IsNot Nothing AndAlso Not isFolder Then items.Add(New AppMenuItem("外部エディタで開く" & vbTab & "Ctrl+Shift+E", AddressOf OpenSelectionInEditor))
-        If one AndAlso ActivePane.IsShowingResults Then items.Add(New AppMenuItem("場所を開く" & vbTab & "Ctrl+Enter", Sub() OpenSelectedResult(ActivePane, location:=True)))
-        ' 行の番号は、実行するときに引き直す（メニューを出している間に並びが替わっても、選んでいる項目を開く）。フォルダ表示の Ctrl+Enter は、フォルダなら
-        ' 新しいタブ、Markdown なら新しいビューワ
-        Dim newPlaceKey As String = If(ActivePane.IsShowingResults, "", vbTab & "Ctrl+Enter")
-        If one AndAlso isFolder Then items.Add(New AppMenuItem("新しいタブで開く" & newPlaceKey, Sub() OpenIndexElsewhere(ActivePane.FocusedSelectedIndex(), newTab:=True)))
-        If one AndAlso (isFolder OrElse isMarkdown) Then
-            items.Add(New AppMenuItem("新しいウィンドウで開く" & If(isMarkdown, newPlaceKey, ""), Sub() OpenIndexElsewhere(ActivePane.FocusedSelectedIndex(), newTab:=False)))
-        End If
-        ' フォルダをビューワで開く（02 §7.3。M4-101）。OS のメニューに同じ項目はないので、OS 標準のメニューの先頭にも出す
-        If one AndAlso isFolder Then
-            Dim viewerFolder As Tuple(Of String, String) = FolderToOpen(target.Item1)
-            items.Add(New AppMenuItem("ビューワで開く", Sub() OpenFolderInViewer(viewerFolder.Item1, viewerFolder.Item2)))
-        End If
-        ' OS のメニューには、VS Code を入れるときに選べる「Code で開く」が入りうるので、アプリのメニューにだけ出す（M4-97）
-        If forAppMenu AndAlso one AndAlso isFolder AndAlso MayHaveVsCode() Then
-            Dim vsCodeFolder As Tuple(Of String, String) = FolderToOpen(target.Item1)
-            items.Add(New AppMenuItem("VS Code で開く", Sub() OpenFolderInVsCode(vsCodeFolder.Item1, vsCodeFolder.Item2)))
-        End If
-        items.Add(New AppMenuItem("ターミナルで開く" & vbTab & "Ctrl+Shift+T", AddressOf OpenTerminal))
-        Return items
-    End Function
-
-    ''' <summary>
-    ''' 編集の群（02 §5.5 の 2）: 切り取り・コピー・ほかのペインへコピー／移動（ペインが 2 つ以上のとき。M4-175）・削除（操作できる項目がなければ薄く）、
-    ''' ショートカットの作成（親フォルダが同じ 1 つ以上。標準エクスプローラの従来のメニューと同じく、コピーと削除の間。M4-113）、名前の変更（1 つのとき。
-    ''' 変えられない項目では薄く）。キーと同じ処理を呼ぶ。
-    ''' </summary>
-    Private Function EditMenuItems(paths As List(Of String), selected As List(Of String)) As List(Of AppMenuItem)
-        Dim canOperate As Boolean = paths.Count > 0
-        ' 候補表示では、先頭に「候補から外す」を足し、キーの効かない削除・名前の変更・切り取りにはキーを添えない（02 §5.5。07 §1 の 434。M4-190）
+    ''' <summary>メニューの項目 1 つ（種類ごとの文字と処理。行の番号は、実行するときに引き直す。メニューを出している間に並びが替わっても、選んでいる項目に効く）。</summary>
+    Private Function CreateMenuItem(entry As ItemMenuEntry, input As ItemMenuInput, pinTargets As List(Of String)) As AppMenuItem
+        ' 候補表示では、キーの効かない削除・名前の変更・切り取りにはキーを添えない（02 §5.5。07 §1 の 434。M4-190）
         Dim candidates As Boolean = ActivePane.ShowingCandidates
-        Dim items As New List(Of AppMenuItem)()
-        If candidates Then
-            Dim pane As ExplorerPane = ActivePane
-            items.Add(New AppMenuItem("候補から外す" & vbTab & "Delete", Sub() RemoveSelectedCandidates(pane), selected.Count > 0))
-        End If
-        items.Add(New AppMenuItem("切り取り" & If(candidates, "", vbTab & "Ctrl+X"), Sub() CopySelection(cut:=True), canOperate))
-        items.Add(New AppMenuItem("コピー" & vbTab & "Ctrl+C", Sub() CopySelection(cut:=False), canOperate))
-        If CurrentTab.Panes.Count >= 2 Then
-            items.Add(New AppMenuItem("ほかのペインへコピー", OtherPaneMenuItems(paths, move:=False)))
-            items.Add(New AppMenuItem("ほかのペインへ移動", OtherPaneMenuItems(paths, move:=True)))
-        End If
-        If IsSameParentSelection(paths, selected) Then items.Add(New AppMenuItem("ショートカットの作成", AddressOf CreateShortcutsForSelection))
-        items.Add(New AppMenuItem("削除" & If(candidates, "", vbTab & "Delete"), Sub() DeleteSelection(toRecycleBin:=True), canOperate))
-        If selected.Count = 1 Then
-            Dim isFolder As Boolean
-            Dim renamable As Boolean = RenameCandidateAt(ActivePane, ActivePane.FocusedSelectedIndex(), isFolder) IsNot Nothing
-            ' メニューが閉じてから編集を始める
-            items.Add(New AppMenuItem("名前の変更" & If(candidates, "", vbTab & "F2"), Sub() BeginInvoke(New MethodInvoker(Sub() BeginRename(ActivePane))), renamable))
-        End If
-        Return items
+        ' フォルダ表示の Ctrl+Enter は、フォルダなら新しいタブ、Markdown なら新しいビューワ
+        Dim newPlaceKey As String = If(ActivePane.IsShowingResults, "", vbTab & "Ctrl+Enter")
+        Select Case entry.Command
+            Case ItemMenuCommand.CompressZip
+                ' 親フォルダが同じ 1 つ以上（OS 標準のメニューには足さない〔「送る」と重なる〕。02 §5.5・§5.6。M4-105）
+                Return New AppMenuItem("ZIP ファイルに圧縮する", AddressOf CompressSelection)
+            Case ItemMenuCommand.ExtractAll
+                Dim zipPath As String = input.Paths(0)
+                Return New AppMenuItem("すべて展開", Sub() ExtractAll(zipPath))
+            Case ItemMenuCommand.CopyPath
+                Return New AppMenuItem("パスのコピー" & vbTab & "Ctrl+Shift+C", AddressOf CopySelectionPaths)
+            Case ItemMenuCommand.TogglePin
+                Dim pinned As Boolean? = AllPinned(pinTargets)
+                Return New AppMenuItem(If(Not pinned.HasValue, "クイックアクセスにピン留め／外す", If(pinned.Value, "クイックアクセスからピン留めを外す", "クイックアクセスにピン留めする")) & vbTab & "Ctrl+Shift+P", AddressOf TogglePinForSelection)
+            Case ItemMenuCommand.Open
+                Return New AppMenuItem("開く" & vbTab & "Enter", AddressOf OpenFocusedSelection)
+            Case ItemMenuCommand.OpenMarkdownInViewer
+                Return New AppMenuItem("ビューワで開く" & vbTab & "Enter", AddressOf OpenFocusedSelection)
+            Case ItemMenuCommand.OpenWithAssociated
+                ' OS のメニューの「開く」はビューワに回すので、関連付けたアプリで開く項目を別に置く（02 §5.3・§5.5。M3-52）
+                Dim markdown As String = input.OpenTarget.Item1
+                Return New AppMenuItem("関連付けられたアプリで開く", Sub() OpenWithAssociatedApp(markdown))
+            Case ItemMenuCommand.OpenWithChosen
+                Dim file As String = input.OpenTarget.Item1
+                ' OS が画面のために項目の情報を UI スレッドで読む（つながらない場所で止まりうる）ので、OS のメニューと同じ決まりで、届くと分かるまで薄く出す（B-PF-03。M4-322）
+                Dim parent As String = If(FolderPath.GetParent(file), file)
+                Dim reachable As Boolean = IsReachableNow(parent) AndAlso ShortcutTargetsReachableNow({file})
+                If Not IsReachableNow(parent) Then CheckReachabilityLater(parent)
+                Return New AppMenuItem("プログラムから開く...", Sub() OpenWithChosenApp(file), reachable)
+            Case ItemMenuCommand.OpenInEditor
+                Return New AppMenuItem("外部エディタで開く" & vbTab & "Ctrl+Shift+E", AddressOf OpenSelectionInEditor)
+            Case ItemMenuCommand.OpenLocation
+                Return New AppMenuItem("場所を開く" & vbTab & "Ctrl+Enter", Sub() OpenSelectedResult(ActivePane, location:=True))
+            Case ItemMenuCommand.OpenNewTab
+                Return New AppMenuItem("新しいタブで開く" & newPlaceKey, Sub() OpenIndexElsewhere(ActivePane.FocusedSelectedIndex(), newTab:=True))
+            Case ItemMenuCommand.OpenNewWindow
+                Return New AppMenuItem("新しいウィンドウで開く" & If(input.OpenIsMarkdown, newPlaceKey, ""), Sub() OpenIndexElsewhere(ActivePane.FocusedSelectedIndex(), newTab:=False))
+            Case ItemMenuCommand.OpenFolderInViewer
+                ' フォルダをビューワで開く（02 §7.3。M4-101）。OS のメニューに同じ項目はないので、OS 標準のメニューの先頭にも出す
+                Dim viewerFolder As Tuple(Of String, String) = FolderToOpen(input.OpenTarget.Item1)
+                Return New AppMenuItem("ビューワで開く", Sub() OpenFolderInViewer(viewerFolder.Item1, viewerFolder.Item2))
+            Case ItemMenuCommand.OpenFolderInVsCode
+                ' OS のメニューには、VS Code を入れるときに選べる「Code で開く」が入りうるので、アプリのメニューにだけ出す（M4-97）
+                Dim vsCodeFolder As Tuple(Of String, String) = FolderToOpen(input.OpenTarget.Item1)
+                Return New AppMenuItem("VS Code で開く", Sub() OpenFolderInVsCode(vsCodeFolder.Item1, vsCodeFolder.Item2))
+            Case ItemMenuCommand.OpenTerminal
+                Return New AppMenuItem("ターミナルで開く" & vbTab & "Ctrl+Shift+T", AddressOf OpenTerminal)
+            Case ItemMenuCommand.RemoveCandidate
+                Dim pane As ExplorerPane = ActivePane
+                Return New AppMenuItem("候補から外す" & vbTab & "Delete", Sub() RemoveSelectedCandidates(pane), entry.Enabled)
+            Case ItemMenuCommand.Cut
+                Return New AppMenuItem("切り取り" & If(candidates, "", vbTab & "Ctrl+X"), Sub() CopySelection(cut:=True), entry.Enabled)
+            Case ItemMenuCommand.Copy
+                Return New AppMenuItem("コピー" & vbTab & "Ctrl+C", Sub() CopySelection(cut:=False), entry.Enabled)
+            Case ItemMenuCommand.CopyToOtherPane
+                Return New AppMenuItem("ほかのペインへコピー", OtherPaneMenuItems(input.Paths, move:=False))
+            Case ItemMenuCommand.MoveToOtherPane
+                Return New AppMenuItem("ほかのペインへ移動", OtherPaneMenuItems(input.Paths, move:=True))
+            Case ItemMenuCommand.CreateShortcut
+                Return New AppMenuItem("ショートカットの作成", AddressOf CreateShortcutsForSelection)
+            Case ItemMenuCommand.Delete
+                Return New AppMenuItem("削除" & If(candidates, "", vbTab & "Delete"), Sub() DeleteSelection(toRecycleBin:=True), entry.Enabled)
+            Case ItemMenuCommand.Rename
+                ' メニューが閉じてから編集を始める
+                Return New AppMenuItem("名前の変更" & If(candidates, "", vbTab & "F2"), Sub() BeginInvoke(New MethodInvoker(Sub() BeginRename(ActivePane))), entry.Enabled)
+            Case ItemMenuCommand.Rescan
+                Dim folder As String = input.IndexTarget.Item1
+                Return New AppMenuItem("このフォルダ以下を再スキャン", Sub() RescanFolderInIndex(folder))
+            Case ItemMenuCommand.ExcludeFromIndex
+                Dim path As String = input.IndexTarget.Item1
+                Return New AppMenuItem("索引から除外...", Sub() DraftExcludeRule(path))
+            Case ItemMenuCommand.Properties
+                Return New AppMenuItem("プロパティ" & vbTab & "Alt+Enter", AddressOf ShowProperties)
+            Case Else
+                Throw New ArgumentOutOfRangeException(NameOf(entry))
+        End Select
     End Function
 
     ''' <summary>「ほかのペインへコピー」「ほかのペインへ移動」の項目のパスの長さの上限（超えたら縮める。メニューが画面の幅に入るように。02 §5.1。M4-235）。</summary>
@@ -710,38 +837,6 @@ Partial Public Class ExplorerForm
         DropFiles(ActivePane, sources, folder, Nothing, move, what:="選んだ項目")
     End Sub
 
-    ''' <summary>パスのコピー・ピン留めの群（02 §5.5 の 3）。ピン留めの文字は、選んだものがすべてピン留め済みかで替える（M4-31）。</summary>
-    Private Function PinMenuItems(targets As List(Of String)) As List(Of AppMenuItem)
-        Dim pinned As Boolean? = AllPinned(targets)
-        Return New List(Of AppMenuItem) From {
-            New AppMenuItem("パスのコピー" & vbTab & "Ctrl+Shift+C", AddressOf CopySelectionPaths),
-            New AppMenuItem(If(Not pinned.HasValue, "クイックアクセスにピン留め／外す", If(pinned.Value, "クイックアクセスからピン留めを外す", "クイックアクセスにピン留めする")) & vbTab & "Ctrl+Shift+P", AddressOf TogglePinForSelection)}
-    End Function
-
-    ''' <summary>
-    ''' 索引の群（02 §5.5 の 4）: このフォルダ以下を再スキャン（索引のルートの中のフォルダ 1 つ。M3-26a）、索引から除外…（索引のルートの中の項目 1 つ。ルート
-    ''' そのものは除く。ルートは設定の「ルート」で外す。設定を保存できない起動では出さない。M3-26b）。
-    ''' </summary>
-    Private Function IndexMenuItems(paths As List(Of String)) As List(Of AppMenuItem)
-        Dim items As New List(Of AppMenuItem)()
-        Dim service As Core.Index.IndexService = AppServices.Index
-        If paths.Count <> 1 OrElse service Is Nothing Then Return items
-        Dim target As Tuple(Of String, Boolean) = TerminalTarget()
-        If target Is Nothing Then Return items
-        If target.Item2 AndAlso service.IsInsideRoot(target.Item1) Then
-            Dim folder As String = target.Item1
-            items.Add(New AppMenuItem("このフォルダ以下を再スキャン", Sub() RescanFolderInIndex(folder)))
-        End If
-        If AppServices.CanSaveSettings Then
-            Dim parent As String = FolderPath.GetParent(target.Item1)
-            If parent IsNot Nothing AndAlso service.IsInsideRoot(parent) Then
-                Dim path As String = target.Item1
-                items.Add(New AppMenuItem("索引から除外...", Sub() DraftExcludeRule(path)))
-            End If
-        End If
-        Return items
-    End Function
-
     ''' <summary>
     ''' ファイルを、OS の「プログラムから開く」の画面で選んだアプリで開く（右クリックのアプリのメニュー。02 §5.5。M4-70）。開いたら利用として数える。
     ''' 取り消したら何もしない。開けなければ、その旨をステータスバーに出す。
@@ -752,7 +847,7 @@ Partial Public Class ExplorerForm
         Catch ex As Exception When TypeOf ex Is Runtime.InteropServices.COMException OrElse TypeOf ex Is UnauthorizedAccessException OrElse
                                    TypeOf ex Is IO.IOException OrElse TypeOf ex Is ArgumentException
             AppServices.Log.Write(LogLevel.Warning, "「プログラムから開く」で開けなかった: " & path, ex)
-            If Not IsDisposed Then MessageLabel.Text = "開けません: " & IO.Path.GetFileName(path) & "（" & If(ShellPathLimit.Describe(ex, {path}), ex.Message) & "）"
+            If Not IsDisposed Then MessageLabel.PlainText = "開けません: " & IO.Path.GetFileName(path) & "（" & If(ShellPathLimit.Describe(ex, {path}), ex.Message) & "）"
         End Try
     End Sub
 
@@ -783,38 +878,39 @@ Partial Public Class ExplorerForm
             Dim search As Task(Of String) = AppServices.FindVsCodeAsync()
             If Not search.IsCompleted Then
                 ' PATH のネットワークの場所などで探すのが長引いているときは、待っていることを出す（終わったら消す）
-                Const SearchingText As String = "VS Code を探しています..."
-                MessageLabel.Text = SearchingText
+                MessageLabel.ShowOwned("VS Code を探しています...", StatusNoticeOwner.ToolSearch)
                 Await Task.WhenAny(search, Task.Delay(LocationProbe.OpenTimeout))
                 If IsDisposed Then Return
-                If MessageLabel.Text = SearchingText Then MessageLabel.Text = ""
+                MessageLabel.ClearIfOwnedBy(StatusNoticeOwner.ToolSearch)
                 If Not search.IsCompleted Then
                     ' 探すのは裏で続け、結果を覚える（次に選んだときに使う）
-                    MessageLabel.Text = "VS Code を探しています（しばらくしてから選び直してください）"
+                    MessageLabel.PlainText = "VS Code を探しています（しばらくしてから選び直してください）"
                     Return
                 End If
             End If
             ' 探せなかった（想定外の例外。AppServices が記録した）ときは、見つからないのと同じ
             Dim code As String = If(search.Status = TaskStatus.RanToCompletion, search.Result, Nothing)
             If code Is Nothing Then
-                MessageLabel.Text = "VS Code が見つかりません（設定の外部エディタに Code.exe を指定すると使えます）"
+                MessageLabel.PlainText = "VS Code が見つかりません（設定の外部エディタに Code.exe を指定すると使えます）"
                 Return
             End If
             Dim target As String = Await PrepareFolderToOpenAsync(folder, matchingPath, "VS Code で開く")
             If target Is Nothing OrElse IsDisposed Then Return
             Dim launch As EditorLaunch = ExternalEditor.PrepareVsCodeFolder(code, target)
+            ' 実行ファイルのパスが相対だと、今のフォルダから探すことになる。起こさない（ほかの外部のプログラムと同じく、絶対のパスだけ）
+            If Not IO.Path.IsPathRooted(launch.FileName) Then
+                AppServices.Log.Write(LogLevel.Warning, "VS Code の実行ファイルのパスが絶対のパスでないので、起動しなかった: " & launch.FileName)
+                MessageLabel.PlainText = "VS Code の実行ファイルのパスが絶対のパスでないので、起動しませんでした（設定の外部エディタに Code.exe のフルパスを指定してください）"
+                Return
+            End If
             Try
                 ' 実行ファイルがネットワークの場所にあっても画面を止めないよう、起動は UI スレッドの外で行う
-                Await Task.Run(
-                    Sub()
-                        Dim info As New ProcessStartInfo(launch.FileName, launch.Arguments) With {.UseShellExecute = False}
-                        Using process As Process = Process.Start(info)
-                        End Using
-                    End Sub)
+                ' 作業フォルダは実行ファイルのフォルダ（今のフォルダに置かれたファイルを読み込ませない。M4-327）
+                Await Platform.ExternalProgram.StartAsync(launch.FileName, launch.Arguments, IO.Path.GetDirectoryName(launch.FileName))
             Catch ex As Exception When TypeOf ex Is ComponentModel.Win32Exception OrElse TypeOf ex Is IO.IOException OrElse TypeOf ex Is InvalidOperationException
                 ' 実行ファイルがない・起動できない（想定内）
                 AppServices.Log.Write(LogLevel.Warning, "VS Code を起動できなかった: " & launch.FileName, ex)
-                If Not IsDisposed Then MessageLabel.Text = "VS Code を起動できませんでした（" & ex.Message & "）"
+                If Not IsDisposed Then MessageLabel.PlainText = "VS Code を起動できませんでした（" & ex.Message & "）"
                 Return
             End Try
             AppServices.Log.Write(LogLevel.Info, "VS Code で開いた: " & target & "（" & launch.FileName & "）")
@@ -822,7 +918,7 @@ Partial Public Class ExplorerForm
         Catch ex As Exception
             ' 想定外（記録して知らせる。Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Error, "VS Code で開く途中で想定外のエラー: " & folder, ex)
-            If Not IsDisposed Then MessageLabel.Text = "VS Code で開けませんでした（ログを確認してください）"
+            If Not IsDisposed Then MessageLabel.PlainText = "VS Code で開けませんでした（ログを確認してください）"
         Finally
             _openingVsCode = False
         End Try
@@ -848,7 +944,7 @@ Partial Public Class ExplorerForm
         Catch ex As Exception
             ' 想定外（記録して知らせる。Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Error, "ビューワでフォルダを開く途中で想定外のエラー: " & folder, ex)
-            If Not IsDisposed Then MessageLabel.Text = "ビューワで開けませんでした（ログを確認してください）"
+            If Not IsDisposed Then MessageLabel.PlainText = "ビューワで開けませんでした（ログを確認してください）"
         Finally
             _openingViewerFolder = False
         End Try
@@ -879,20 +975,12 @@ Partial Public Class ExplorerForm
         If matchingPath IsNot Nothing AndAlso Not String.Equals(target, matchingPath, StringComparison.Ordinal) Then
             Dim chosen As String = FolderPath.Normalize(Await AppServices.ChooseOpenPathAsync(target, matchingPath))
             If IsDisposed OrElse chosen Is Nothing Then Return Nothing
-            If Not String.Equals(chosen, target, StringComparison.Ordinal) Then MessageLabel.Text = AppServices.DisplayPathFallbackNotice(chosen)
+            If Not String.Equals(chosen, target, StringComparison.Ordinal) Then MessageLabel.PlainText = AppServices.DisplayPathFallbackNotice(chosen)
             target = chosen
         End If
         Dim status As LocationStatus = (Await AppServices.Locations.CheckAsync(target, LocationProbe.OpenTimeout, readInsideUnavailableRoot:=True)).Status
         If IsDisposed Then Return Nothing
-        If status = LocationStatus.Missing Then
-            AppServices.Log.Write(LogLevel.Info, what & "フォルダが見つからないので開かなかった: " & target)
-            MessageLabel.Text = "フォルダが見つかりません: " & target
-            Return Nothing
-        ElseIf status = LocationStatus.Unavailable Then
-            AppServices.Log.Write(LogLevel.Info, what & "フォルダにアクセスできないので開かなかった: " & target)
-            MessageLabel.Text = "場所にアクセスできません（未接続）: " & target
-            Return Nothing
-        End If
+        If Not AllowsFolderStatus(status, target, what) Then Return Nothing
         Return target
     End Function
 
@@ -907,7 +995,7 @@ Partial Public Class ExplorerForm
         Catch ex As Exception
             ' Win32Exception は想定内（ない・アクセス拒否・関連付けの失敗など）
             AppServices.Log.Write(If(TypeOf ex Is ComponentModel.Win32Exception, LogLevel.Warning, LogLevel.Error), "関連付けられたアプリで開けなかった: " & path, ex)
-            If Not IsDisposed Then MessageLabel.Text = "開けません: " & IO.Path.GetFileName(path) & "（" & If(ShellPathLimit.Describe(ex, {path}), ex.Message) & "）"
+            If Not IsDisposed Then MessageLabel.PlainText = "開けません: " & IO.Path.GetFileName(path) & "（" & If(ShellPathLimit.Describe(ex, {path}), ex.Message) & "）"
         End Try
     End Sub
 
@@ -928,24 +1016,24 @@ Partial Public Class ExplorerForm
     Private Async Sub RescanFolderInIndex(folder As String)
         Dim service As Core.Index.IndexService = AppServices.Index
         If service Is Nothing OrElse IsDisposed Then Return
-        MessageLabel.Text = "このフォルダ以下を再スキャンしています: " & folder
+        MessageLabel.PlainText = "このフォルダ以下を再スキャンしています: " & folder
         Try
             Dim result As Core.Index.FolderRescanResult = Await service.RescanFolderAsync(folder)
             If IsDisposed Then Return
             Select Case result.Outcome
                 Case Core.Index.FolderRescanOutcome.Rescanned
-                    MessageLabel.Text = String.Format(Globalization.CultureInfo.CurrentCulture, "再スキャンしました（追加 {0:N0}・更新 {1:N0}・削除 {2:N0}）: {3}",
+                    MessageLabel.PlainText = String.Format(Globalization.CultureInfo.CurrentCulture, "再スキャンしました（追加 {0:N0}・更新 {1:N0}・削除 {2:N0}）: {3}",
                                                       result.Scan.EntryCount, result.Scan.UpdatedCount, result.Scan.RemovedCount, folder)
                     If result.Scan.EntryCount + result.Scan.UpdatedCount + result.Scan.RemovedCount > 0 AndAlso AppServices.FullText IsNot Nothing Then AppServices.FullText.RequestReconcile()
                 Case Core.Index.FolderRescanOutcome.RootQueued
-                    MessageLabel.Text = "ルートの再スキャンを予約しました: " & folder
+                    MessageLabel.PlainText = "ルートの再スキャンを予約しました: " & folder
                 Case Else
-                    MessageLabel.Text = "再スキャンできませんでした（索引の外・未接続・列挙できないなど）: " & folder
+                    MessageLabel.PlainText = "再スキャンできませんでした（索引の外・未接続・列挙できないなど）: " & folder
             End Select
         Catch ex As Exception
             ' 想定外（記録して知らせる。Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Error, "このフォルダ以下を再スキャンできなかった: " & folder, ex)
-            If Not IsDisposed Then MessageLabel.Text = "再スキャンできませんでした（ログを確認してください）"
+            If Not IsDisposed Then MessageLabel.PlainText = "再スキャンできませんでした（ログを確認してください）"
         End Try
     End Sub
 
@@ -986,32 +1074,22 @@ Partial Public Class ExplorerForm
 
     ''' <summary>
     ''' 最初の右クリックは、シェル拡張の読み込みで 0.6〜0.8 秒かかる（2 回目からは 0.15〜0.2 秒。技術検証 T5 の M0-21、M3-24 で測った）。起動して最初に
-    ''' フォルダを出したら、少し待ってから、そのフォルダの最初のファイル（クラウドのみのものは除く。なければフォルダ自身）の右クリックメニューを、呼ぶたびに
-    ''' 作る STA スレッドで作って捨てる（UI スレッドで行うと、その間画面が止まるため）。失敗は記録するだけ。
+    ''' フォルダを出したら、少し待ってから、アプリ自身の無害なファイル（exe の隣の <c>THIRDPARTY-NOTICES.txt</c>。なければ exe 自身）の右クリックメニューを、
+    ''' 呼ぶたびに作る STA スレッドで作って捨てる（UI スレッドで行うと、その間画面が止まるため）。表示中のフォルダのファイルは使わない（利用者の操作なしに、
+    ''' 名前順で先頭の <c>.lnk</c> など、リンク先を持つファイルをシェルに読ませないため。S-25。M4-321）。失敗は記録するだけ。
     ''' </summary>
     Private Sub WarmUpContextMenu(contents As FolderContents)
         If contents Is Nothing OrElse String.IsNullOrEmpty(contents.Path) Then Return
         If Threading.Interlocked.Exchange(_contextMenuWarmedUp, 1) <> 0 Then Return
-        ' 固定ドライブのフォルダだけ（ネットワーク・取り外せるドライブでは、裏のスレッドでも長く待つことがあるので、空打ちしない。次の起動に回す）
-        If contents.Path.StartsWith("\\", StringComparison.Ordinal) Then
-            Threading.Interlocked.Exchange(_contextMenuWarmedUp, 0)
-            Return
-        End If
-        Try
-            If New IO.DriveInfo(contents.Path.Substring(0, 1)).DriveType <> IO.DriveType.Fixed Then
-                Threading.Interlocked.Exchange(_contextMenuWarmedUp, 0)
-                Return
-            End If
-        Catch ex As ArgumentException
-            Return
-        End Try
-        ' 利用者の操作でないので、クラウドのみのファイルは使わない（シェル拡張が中身を読んでダウンロードさせないように。M3-54）
-        Dim file As FileEntry = contents.FirstLocalFile()
-        Dim target As String = If(file Is Nothing, contents.Path, IO.Path.Combine(contents.Path, file.Name))
-        If FolderPath.GetParent(target) Is Nothing Then Return
+        Dim appFolder As String = AppDomain.CurrentDomain.BaseDirectory
+        ' アプリのフォルダが固定ドライブにあるときだけ（ネットワークの場所に置いたときは、裏のスレッドでも長く待つことがあるので、空打ちしない）
+        If Not IsOnFixedDrive(appFolder) Then Return
+        Dim notices As String = IO.Path.Combine(appFolder, "THIRDPARTY-NOTICES.txt")
+        Dim exe As String = Application.ExecutablePath
         Task.Delay(1000).ContinueWith(
             Function(previous) StaWorker.RunAsync("ShellContextMenuWarmUp",
                 Function()
+                    Dim target As String = If(IO.File.Exists(notices), notices, exe)
                     Dim watch As Stopwatch = Stopwatch.StartNew()
                     Using menu As New ShellContextMenu(IntPtr.Zero, {target}, canRename:=False)
                     End Using
@@ -1019,7 +1097,7 @@ Partial Public Class ExplorerForm
                 End Function).ContinueWith(
                     Sub(done)
                         If done.IsFaulted Then
-                            AppServices.Log.Write(LogLevel.Info, "右クリックメニューの空打ちができなかった: " & target, done.Exception.GetBaseException())
+                            AppServices.Log.Write(LogLevel.Info, "右クリックメニューの空打ちができなかった", done.Exception.GetBaseException())
                         Else
                             AppServices.Log.Write(LogLevel.Debug, String.Format(Globalization.CultureInfo.InvariantCulture, "右クリックメニューを空打ちした（{0:F0} ms）", done.Result))
                         End If

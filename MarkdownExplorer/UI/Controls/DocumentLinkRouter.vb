@@ -86,7 +86,10 @@ Friend NotInheritable Class DocumentLinkRouter
     Private Async Sub Follow(href As String, newWindow As Boolean)
         Try
             If _owner.IsDisposed Then Return
-            Dim target As LinkTarget = ContentPolicy.ClassifyLink(href, _documentPath())
+            ' ページが送る生の値（図の SVG のリンクは相対のまま来る）を、本文のリンクと同じ規則で文書を基準に解く（解いてある URL・スキームのある URL は
+            ' そのまま。M4-284）
+            Dim resolved As String = UrlRewriter.RewriteUrl(href, _documentPath(), isImage:=False)
+            Dim target As LinkTarget = ContentPolicy.ClassifyLink(resolved, _documentPath())
             Select Case target.Kind
                 Case LinkKind.Anchor
                     ' 本文の中の見出しは、ページがスクロールする（ここには来ない）

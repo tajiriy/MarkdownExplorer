@@ -35,4 +35,23 @@ Public Class SplitLayoutTests
         Assert.AreEqual(500, SplitLayout.PreviewSize(1001, True, 300, -1, 96))
     End Sub
 
+    <TestMethod>
+    Public Sub HugeValuesDoNotOverflowAndSettingsAreClamped()
+        Assert.AreEqual(Integer.MaxValue, SplitLayout.ToDevice(Integer.MaxValue, 192))
+        Assert.AreEqual(99999999, SplitLayout.ToDevice(99999999, 96))
+        Assert.AreEqual(5, SplitLayout.ToDevice(5, 0))
+        Dim settings As New AppSettings()
+        settings.Explorer.SidebarWidth = 99999999
+        settings.Explorer.PreviewWidth = Integer.MaxValue
+        settings.Explorer.ColumnWidths = New List(Of Integer) From {100, 99999999}
+        settings.Viewer.FilePanelWidth = 99999999
+        settings.Viewer.TocWidth = -5
+        settings.Normalize()
+        Assert.AreEqual(SplitLayout.MaxLogicalSize, settings.Explorer.SidebarWidth)
+        Assert.AreEqual(SplitLayout.MaxLogicalSize, settings.Explorer.PreviewWidth)
+        CollectionAssert.AreEqual({100, SplitLayout.MaxLogicalSize}, settings.Explorer.ColumnWidths)
+        Assert.AreEqual(SplitLayout.MaxLogicalSize, settings.Viewer.FilePanelWidth)
+        Assert.AreEqual(0, settings.Viewer.TocWidth)
+    End Sub
+
 End Class

@@ -2,6 +2,7 @@
 Imports MarkdownExplorer.Core.Archives
 Imports MarkdownExplorer.Core.FileSystem
 Imports MarkdownExplorer.Core.Logging
+Imports MarkdownExplorer.Core.Notices
 Imports MarkdownExplorer.Core.Search
 Imports MarkdownExplorer.Platform
 
@@ -34,6 +35,9 @@ Partial Public Class ExplorerForm
 
     ''' <summary>添え書きを出す前のステータスバーの知らせ（離れたら戻す）。</summary>
     Private _dropSavedMessage As String
+
+    ''' <summary>添え書きを出す前のステータスバーの知らせの持ち主の札（戻すときに一緒に戻す。前の知らせの持ち主が消えないように）。</summary>
+    Private _dropSavedTag As StatusNoticeTag
 
     ''' <summary>端へ寄せて最後に 1 行送った時刻（UTC）。</summary>
     Private _dropScrollTime As DateTime
@@ -226,8 +230,26 @@ Partial Public Class ExplorerForm
     Private Function DropEffectAt(place As DropPlace, e As DragEventArgs) As DragDropEffects
         _dropRightButton = (CType(e.KeyState, DropKeys) And DropKeys.RightButton) <> 0
         If place Is Nothing Then Return DragDropEffects.None
-        Return ChooseDropEffect(CurrentDropPayload(e), place, CType(e.KeyState, DropKeys), e.AllowedEffect)
+        ' 動かすたびに、すべてのパスを整え直さない（payload・落とす先・キー・許す動きが前と同じなら、前の答えを使う。B-EX-12 (d)。M4-327）
+        Dim payload As DropPayload = CurrentDropPayload(e)
+        Dim keys As DropKeys = CType(e.KeyState, DropKeys)
+        If _lastDropEffectPayload Is payload AndAlso _lastDropEffectPlace IsNot Nothing AndAlso _lastDropEffectKeys = keys AndAlso _lastDropEffectAllowed = e.AllowedEffect AndAlso
+           String.Equals(_lastDropEffectPlace.Folder, place.Folder, StringComparison.OrdinalIgnoreCase) AndAlso
+           String.Equals(_lastDropEffectPlace.ZipFolder?.FullPath, place.ZipFolder?.FullPath, StringComparison.Ordinal) Then Return _lastDropEffect
+        Dim effect As DragDropEffects = ChooseDropEffect(payload, place, keys, e.AllowedEffect)
+        _lastDropEffectPayload = payload
+        _lastDropEffectPlace = place
+        _lastDropEffectKeys = keys
+        _lastDropEffectAllowed = e.AllowedEffect
+        _lastDropEffect = effect
+        Return effect
     End Function
+
+    Private _lastDropEffectPayload As DropPayload
+    Private _lastDropEffectPlace As DropPlace
+    Private _lastDropEffectKeys As DropKeys
+    Private _lastDropEffectAllowed As DragDropEffects
+    Private _lastDropEffect As DragDropEffects
 
     ''' <summary>
     ''' payload を place へ落とすときの動き（02 §5.4）。keys はドラッグの間のキー、allowed は元のアプリが許す動き。ファイルは決まり（<see cref="DropRules"/>）で
@@ -302,7 +324,7 @@ Partial Public Class ExplorerForm
             End Select
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Error, "落とした項目を受ける途中で想定外のエラー", ex)
-            If Not IsDisposed Then MessageLabel.Text = "落とした項目を受け取れませんでした（ログを確認してください）"
+            If Not IsDisposed Then MessageLabel.PlainText = "落とした項目を受け取れませんでした（ログを確認してください）"
         End Try
     End Sub
 
@@ -350,30 +372,30 @@ Partial Public Class ExplorerForm
         Try
             If IsDisposed Then Return
             If FileOperationBusy() Then
-                MessageLabel.Text = "ほかのファイル操作の途中なので、" & what & "を" & If(move, "移しませんでした", "コピーしませんでした")
+                MessageLabel.PlainText = "ほかのファイル操作の途中なので、" & what & "を" & If(move, "移しませんでした", "コピーしませんでした")
                 Return
             End If
             ' 確かめている間も、ほかのファイル操作を始めない
-            _fileOperationRunning = True
+            _operations.Begin(OperationKind.Checking)
             holding = True
             target = Await ResolveDropFolderAsync(target, matchPath)
             If Not Await CheckShortcutFolderAsync(target, CancellationToken.None) Then Return
             Dim plan As PastePlan = PastePlan.Create(sources, target, move)
             Select Case plan.Problem
                 Case PasteProblem.NoItems
-                    MessageLabel.Text = what & "を入れられません"
+                    MessageLabel.PlainText = what & "を入れられません"
                     Return
                 Case PasteProblem.AlreadyThere
-                    MessageLabel.Text = "同じフォルダなので移しませんでした"
+                    MessageLabel.PlainText = "同じフォルダなので移しませんでした"
                     Return
                 Case PasteProblem.IntoItself
-                    MessageLabel.Text = "フォルダをその中には入れられません"
+                    MessageLabel.PlainText = "フォルダをその中には入れられません"
                     Return
             End Select
             Dim items As New List(Of String)(plan.Sources)
             Dim flags As UInteger = ShellFileOperation.FOF_ALLOWUNDO Or ShellFileOperation.FOF_NOCONFIRMMKDIR Or
                                     If(plan.RenameOnCollision, ShellFileOperation.FOF_RENAMEONCOLLISION, 0UI)
-            _fileOperationRunning = False
+            _operations.Finish(OperationKind.Checking)
             holding = False
             Dim result As FileOperationResult = Await RunFileOperationAsync(
                 If(move, "移動", "コピー"), items, flags,
@@ -401,9 +423,9 @@ Partial Public Class ExplorerForm
         Catch ex As Exception
             ' 想定外（想定内の失敗は RunFileOperationAsync が知らせる）。記録して知らせる（Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Error, what & "のコピー・移動で想定外のエラー: " & target, ex)
-            If Not IsDisposed Then MessageLabel.Text = what & "を入れられませんでした（ログを確認してください）"
+            If Not IsDisposed Then MessageLabel.PlainText = what & "を入れられませんでした（ログを確認してください）"
         Finally
-            If holding Then _fileOperationRunning = False
+            If holding Then _operations.Finish(OperationKind.Checking)
             ' 移さなかった（確かめで止めた・想定外のエラー）なら、外した監視を張り直す
             EndRelocation(held, rewatch:=True)
         End Try
@@ -421,7 +443,7 @@ Partial Public Class ExplorerForm
             CreateShortcuts(pane, items, folder, offerDesktop:=False)
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Error, "落とした項目のショートカットを作る途中で想定外のエラー: " & target, ex)
-            If Not IsDisposed Then MessageLabel.Text = "ショートカットを作れませんでした（ログを確認してください）"
+            If Not IsDisposed Then MessageLabel.PlainText = "ショートカットを作れませんでした（ログを確認してください）"
         End Try
     End Sub
 
@@ -518,17 +540,22 @@ Partial Public Class ExplorerForm
             RestoreDropMessage()
             Return
         End If
-        If _dropDescription Is Nothing Then _dropSavedMessage = MessageLabel.Text
+        If _dropDescription Is Nothing Then
+            _dropSavedMessage = MessageLabel.PlainText
+            _dropSavedTag = MessageLabel.NoticeTag
+        End If
         _dropDescription = text
-        If MessageLabel.Text <> text Then MessageLabel.Text = text
+        ' 同じ文を入れ直さない（ちらつきを避ける）。ただし、同じ文でも添え書きの持ち主でなければ（別の機能の知らせなら）出し直す
+        If MessageLabel.PlainText <> text OrElse Not MessageLabel.IsOwnedBy(StatusNoticeOwner.DropDescription) Then MessageLabel.ShowOwned(text, StatusNoticeOwner.DropDescription)
     End Sub
 
     ''' <summary>ステータスバーの添え書きを、出す前の知らせに戻す（その間にほかの知らせに変わっていれば、そのまま）。</summary>
     Private Sub RestoreDropMessage()
         If _dropDescription Is Nothing Then Return
-        If Not IsDisposed AndAlso MessageLabel.Text = _dropDescription Then MessageLabel.Text = _dropSavedMessage
+        If Not IsDisposed AndAlso MessageLabel.IsOwnedBy(StatusNoticeOwner.DropDescription) Then MessageLabel.Restore(_dropSavedMessage, _dropSavedTag)
         _dropDescription = Nothing
         _dropSavedMessage = Nothing
+        _dropSavedTag = Nothing
     End Sub
 
     ''' <summary>落とす所を出た・落とした（強調と添え書きを外し、調べた中身を捨てる）。</summary>

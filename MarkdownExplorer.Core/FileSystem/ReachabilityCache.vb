@@ -25,8 +25,36 @@ Namespace FileSystem
         Public Sub Record(folder As String)
             Dim key As String = FolderPath.Normalize(folder)
             If key Is Nothing Then Return
-            _times(key) = _clock.Invoke()
+            Dim now As DateTime = _clock.Invoke()
+            _times(key) = now
+            ' 数が増えたら捨てる（開いたフォルダの数だけ増え続けないように。B-FS-06）。古い記録は使われないので、それを先に。まだ超えているなら、
+            ' 新しくても古い順に 1 割（DropCount 件）まとめて捨てる（30 秒以内に大量に記録されても、走査のたびに全件を調べ続けない）
+            If _times.Count > MaxEntries Then
+                Dim entries As KeyValuePair(Of String, DateTime)() = _times.ToArray()
+                Dim collection As ICollection(Of KeyValuePair(Of String, DateTime)) = _times
+                For Each pair As KeyValuePair(Of String, DateTime) In entries
+                    If now - pair.Value > FreshPeriod Then collection.Remove(pair)
+                Next
+                If _times.Count > MaxEntries Then
+                    For Each pair As KeyValuePair(Of String, DateTime) In _times.ToArray().OrderBy(Function(item) item.Value).Take(DropCount)
+                        collection.Remove(pair)
+                    Next
+                End If
+            End If
         End Sub
+
+        ''' <summary>この数を超えたら、古い記録を捨てる。</summary>
+        Friend Const MaxEntries As Integer = 1000
+
+        ''' <summary>上限を超え、古い記録を捨ててもまだ超えるとき、古い順にまとめて捨てる数。</summary>
+        Friend Const DropCount As Integer = 100
+
+        ''' <summary>記録している数（テスト用）。</summary>
+        Friend ReadOnly Property Count As Integer
+            Get
+                Return _times.Count
+            End Get
+        End Property
 
         ''' <summary>今の時刻（確かめを始めるときに取り、<see cref="Forget"/> に渡す）。</summary>
         Public Function CurrentTime() As DateTime

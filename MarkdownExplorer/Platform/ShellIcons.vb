@@ -58,14 +58,58 @@ Namespace Platform
         ''' <summary>システムのイメージリスト（小さいアイコン。プロセスで共有なので、壊さない）。</summary>
         Private Shared _smallImageList As IntPtr
 
+        <DllImport("user32.dll", ExactSpelling:=True)>
+        Private Shared Function GetSystemMetricsForDpi(nIndex As Integer, dpi As UInteger) As Integer
+        End Function
+
+        <DllImport("comctl32.dll", ExactSpelling:=True)>
+        Private Shared Function ImageList_GetIconSize(himl As IntPtr, ByRef cx As Integer, ByRef cy As Integer) As <MarshalAs(UnmanagedType.Bool)> Boolean
+        End Function
+
+        <DllImport("user32.dll", ExactSpelling:=True)>
+        Private Shared Function DrawIconEx(hdc As IntPtr, xLeft As Integer, yTop As Integer, hIcon As IntPtr, cxWidth As Integer, cyWidth As Integer, istepIfAniCur As UInteger, hbrFlickerFreeDraw As IntPtr, diFlags As UInteger) As <MarshalAs(UnmanagedType.Bool)> Boolean
+        End Function
+
+        Private Const SM_CXSMICON As Integer = 49
+        Private Const SM_CYSMICON As Integer = 50
+        Private Const DI_NORMAL As UInteger = &H3UI
+
         ''' <summary>
-        ''' システムのイメージリストの小さいアイコン index を、graphics の (x, y) に描く（自分で描く一覧の行。M1-85）。selected なら、選んだ行と同じく
-        ''' 色を重ねる。UI スレッドで呼ぶ。
+        ''' 小さいアイコンの大きさ（その DPI での画素。96 DPI で 16、144 DPI で 24）。<c>SystemInformation.SmallIconSize</c> は、システムの DPI（主のモニターの拡大率）の
+        ''' 大きさのままなので、拡大率の違うモニターのウィンドウでは、そのウィンドウの DPI（<c>DeviceDpi</c>）でこちらを使う（M4-370）。
         ''' </summary>
-        Friend Shared Sub DrawSmallIcon(graphics As Graphics, index As Integer, x As Integer, y As Integer, selected As Boolean)
+        Friend Shared Function SmallIconSize(dpi As Integer) As Size
+            If dpi <= 0 Then Return SystemInformation.SmallIconSize
+            Dim width As Integer = GetSystemMetricsForDpi(SM_CXSMICON, CUInt(dpi))
+            Dim height As Integer = GetSystemMetricsForDpi(SM_CYSMICON, CUInt(dpi))
+            If width <= 0 OrElse height <= 0 Then Return SystemInformation.SmallIconSize
+            Return New Size(width, height)
+        End Function
+
+        ''' <summary>
+        ''' システムのイメージリストの小さいアイコン index を、graphics の (x, y) に size の大きさで描く（自分で描く一覧の行。M1-85）。selected なら、選んだ行と同じく
+        ''' 色を重ねる。システムのイメージリストの絵（システムの DPI の大きさ）と size が違うとき（拡大率の違うモニターのウィンドウ。M4-370）は、絵を取り出して
+        ''' size に縮めて描く（色を重ねない）。UI スレッドで呼ぶ。
+        ''' </summary>
+        Friend Shared Sub DrawSmallIcon(graphics As Graphics, index As Integer, x As Integer, y As Integer, selected As Boolean, size As Size)
             If index < 0 Then Return
             Dim list As IntPtr = SmallImageList()
             If list = IntPtr.Zero Then Return
+            Dim nativeWidth As Integer
+            Dim nativeHeight As Integer
+            If ImageList_GetIconSize(list, nativeWidth, nativeHeight) AndAlso nativeWidth > 0 AndAlso (nativeWidth <> size.Width OrElse nativeHeight <> size.Height) Then
+                ' 選んだ行の色の重ねは、絵を取り出すときに付ける（ImageList_GetIcon は、描くときと同じ印を受け付ける）
+                Dim icon As IntPtr = ImageList_GetIcon(list, index, ILD_TRANSPARENT Or If(selected, ILD_SELECTED, 0UI))
+                If icon = IntPtr.Zero Then Return
+                Dim scaledDc As IntPtr = graphics.GetHdc()
+                Try
+                    DrawIconEx(scaledDc, x, y, icon, size.Width, size.Height, 0UI, IntPtr.Zero, DI_NORMAL)
+                Finally
+                    graphics.ReleaseHdc(scaledDc)
+                    DestroyIcon(icon)
+                End Try
+                Return
+            End If
             Dim hdc As IntPtr = graphics.GetHdc()
             Try
                 ImageList_Draw(list, index, hdc, x, y, ILD_TRANSPARENT Or If(selected, ILD_SELECTED, 0UI))
@@ -282,18 +326,38 @@ Namespace Platform
                 If request.Item2 <> Volatile.Read(_generation) Then Continue For
                 Dim index As Integer = -1
                 Try
-                    index = ShellIcons.IndexForFile(request.Item1)
+                    index = If(UseExtensionIcon(request.Item1), ShellIcons.ForKey(".lnk").Index, ShellIcons.IndexForFile(request.Item1))
                 Catch ex As Exception
                     ' アイコンが取れなくても、拡張子のアイコンのまま続ける（スレッドを終わらせない）
-                    AppServices.Log.Write(Core.Logging.LogLevel.Warning, "アイコンを取れなかった: " & request.Item1, ex)
+                    PlatformLog.Current.Write(Core.Logging.LogLevel.Warning, "アイコンを取れなかった: " & request.Item1, ex)
                 End Try
                 Dim generation As Integer = request.Item2
-                _context.Post(
-                    Sub(state)
-                        If Volatile.Read(_disposed) = 0 AndAlso generation = Volatile.Read(_generation) Then _loaded(request.Item1, index)
-                    End Sub, Nothing)
+                Try
+                    _context.Post(
+                        Sub(state)
+                            If Volatile.Read(_disposed) = 0 AndAlso generation = Volatile.Read(_generation) Then _loaded(request.Item1, index)
+                        End Sub, Nothing)
+                Catch ex As Exception When TypeOf ex Is InvalidOperationException OrElse TypeOf ex Is ObjectDisposedException
+                    ' UI スレッド（のコントロール）が終わった後は、知らせる先がない。このスレッドを終わらせる（未処理の例外で、終了時に異常終了しない。B-PF-05。M4-322）
+                    Exit For
+                End Try
             Next
         End Sub
+
+        ''' <summary>
+        ''' ショートカット（.lnk）のアイコンを、ファイルから取らず拡張子のアイコンにとどめるか（印がある・アイコンの場所やリンク先が UNC のとき。ファイルから取ると、
+        ''' その共有へつながりうる。S-10。M4-321）。.lnk の読み込みは、このスレッド（UI スレッドの外）で行う。読めないときもとどめる。
+        ''' </summary>
+        Private Shared Function UseExtensionIcon(path As String) As Boolean
+            If Not path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) Then Return False
+            Try
+                Dim inspection As ShortcutInspection = ShellLinkResolver.Inspect(path)
+                Return Core.FileSystem.ShortcutPolicy.UseExtensionIcon(inspection.IsMarked, inspection.IconLocation, inspection.TargetPath)
+            Catch ex As Exception
+                PlatformLog.Current.Write(Core.Logging.LogLevel.Warning, "ショートカットを確かめられなかったので、拡張子のアイコンにする: " & path, ex)
+                Return True
+            End Try
+        End Function
 
         ''' <summary>待っている要求を捨てて、スレッドを終わらせる（取っている途中の 1 件は終わるまで待たない）。</summary>
         Public Sub Dispose() Implements IDisposable.Dispose

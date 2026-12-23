@@ -41,8 +41,8 @@ Public Class EditRenderingTests
         StringAssert.Contains(view.Html, "<a href=""https://file.mdexplorer.example/")
         ' 画像の alt は包まない
         StringAssert.Contains(view.Html, "alt=""代替""")
-        ' 偽の目印は残るが、目印が違う
-        StringAssert.Contains(view.Html, "data-run=""00000000:0""")
+        ' 生の HTML に書いた偽の目印は、サニタイズの DOM の上で落ちる（token が違う。M4-287）
+        Assert.IsFalse(view.Html.Contains("data-run=""00000000:0"""), view.Html)
         Dim parser As New HtmlParser()
         Dim body As IElement = parser.ParseDocument("<body>" & view.Html & "</body>").Body
         Assert.AreEqual(view.Map.Runs.Count, body.QuerySelectorAll("[data-run^=""" & token & ":""]").Length)

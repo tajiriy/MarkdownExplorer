@@ -107,6 +107,15 @@ Namespace QuickAccess
             End Set
         End Property
 
+        ''' <summary>今よりこれだけ先の日時は、時計が進んでいた間の記録とみなす（ミリ秒。1 日）。</summary>
+        Friend Const FutureToleranceMilliseconds As Long = 24L * 60 * 60 * 1000
+
+        ''' <summary>消す行がこの数以上あるときだけ、「大半を消すなら消さない」の確かめをする。</summary>
+        Friend Const PruneSafetyMinimumRows As Integer = 10
+
+        ''' <summary>直前の <see cref="Prune"/> が、消す行が大半になるので何も消さなかった。</summary>
+        Public Property PrunedBySafety As Boolean
+
         ''' <summary>score を、lastUsedAt から now まで（どちらも Unix 時間のミリ秒）減衰させる。時刻が戻っていたら（now が前）減衰させない。</summary>
         Public Shared Function Decay(score As Double, lastUsedAt As Long, now As Long, halfLife As TimeSpan) As Double
             Dim elapsed As Long = Math.Max(0L, now - lastUsedAt)
@@ -149,8 +158,10 @@ Namespace QuickAccess
                         If reader.Read() Then
                             score = Decay(reader.GetDouble(0), reader.GetInt64(1), nowMilliseconds, life)
                             useCount = reader.GetInt32(2)
-                            ' 時刻が戻っていたら、最後に使った日時は戻さない（時計が直った後に、余分に減衰させないため）
-                            lastUsedAt = Math.Max(reader.GetInt64(1), nowMilliseconds)
+                            ' 時刻が戻っていたら、最後に使った日時は戻さない（時計が直った後に、余分に減衰させないため）。ただし、今より 1 日以上先の日時は
+                            ' 時計が進んでいた間の記録なので、今として扱う（いつまでも「いちばん新しい」まま居座らないように。B-QA-02）
+                            Dim recorded As Long = reader.GetInt64(1)
+                            lastUsedAt = If(recorded > nowMilliseconds + FutureToleranceMilliseconds, nowMilliseconds, Math.Max(recorded, nowMilliseconds))
                         End If
                     End Using
                 End Using
@@ -240,21 +251,46 @@ Namespace QuickAccess
 
         ''' <summary>
         ''' 現在のスコアが <see cref="PruneThreshold"/> 未満の行を消し、消した数を返す（「よく使うから外す」とした行は残す）。起動時などに呼ぶ。
+        ''' 今より 1 日以上先の最後に使った日時（時計が進んでいた間の記録）は、今にそろえる。消す行が大半（10 行以上のとき過半）になるときは、時計が大きく
+        ''' 進んでいることと、長く使わなかったことを区別できないので、2 回に分ける: 最初の起動では消さずに「消す予定の印」（今の日時）を付け
+        ''' （<see cref="PrunedBySafety"/>）、印から 1 日以上たった起動で、まだ大半が古ければ消す。印が今より先なら（時計が戻った）付け直す。
+        ''' 大半でなければ、ふつうに消して印を外す（B-QA-02）。
         ''' </summary>
         Public Function Prune() As Integer
+            PrunedBySafety = False
             Dim nowMilliseconds As Long = Now()
             Dim life As TimeSpan = HalfLife
             Dim stale As New List(Of String)()
+            Dim total As Integer = 0
             Using connection As SqliteConnection = _database.OpenConnection(), transaction As SqliteTransaction = connection.BeginTransaction(deferred:=False)
+                Using command As SqliteCommand = connection.CreateCommand()
+                    command.Transaction = transaction
+                    command.CommandText = "CREATE TABLE IF NOT EXISTS usage_meta (key TEXT PRIMARY KEY, value INTEGER NOT NULL);" &
+                                          "UPDATE usage SET last_used_at = $now WHERE last_used_at > $limit;"
+                    command.Parameters.AddWithValue("$now", nowMilliseconds)
+                    command.Parameters.AddWithValue("$limit", nowMilliseconds + FutureToleranceMilliseconds)
+                    command.ExecuteNonQuery()
+                End Using
                 Using command As SqliteCommand = connection.CreateCommand()
                     command.Transaction = transaction
                     command.CommandText = "SELECT path_key, score, last_used_at FROM usage WHERE hidden = 0;"
                     Using reader As SqliteDataReader = command.ExecuteReader()
                         While reader.Read()
+                            total += 1
                             If Decay(reader.GetDouble(1), reader.GetInt64(2), nowMilliseconds, life) < PruneThreshold Then stale.Add(reader.GetString(0))
                         End While
                     End Using
                 End Using
+                Dim mark As Long? = ReadPruneMark(connection, transaction)
+                If total >= PruneSafetyMinimumRows AndAlso stale.Count * 2 > total Then
+                    ' 大半を消す。印がない・印が今より先（時計が戻った）なら印を付け直し、印から 1 日たつまでは消さない
+                    If Not mark.HasValue OrElse mark.Value > nowMilliseconds OrElse nowMilliseconds - mark.Value < FutureToleranceMilliseconds Then
+                        If Not mark.HasValue OrElse mark.Value > nowMilliseconds Then WritePruneMark(connection, transaction, nowMilliseconds)
+                        transaction.Commit()
+                        PrunedBySafety = True
+                        Return 0
+                    End If
+                End If
                 Using command As SqliteCommand = connection.CreateCommand()
                     command.Transaction = transaction
                     command.CommandText = "DELETE FROM usage WHERE path_key = $key;"
@@ -264,11 +300,38 @@ Namespace QuickAccess
                         command.ExecuteNonQuery()
                     Next
                 End Using
+                If mark.HasValue Then
+                    Using command As SqliteCommand = connection.CreateCommand()
+                        command.Transaction = transaction
+                        command.CommandText = "DELETE FROM usage_meta WHERE key = 'prune_mark';"
+                        command.ExecuteNonQuery()
+                    End Using
+                End If
                 transaction.Commit()
             End Using
             If stale.Count > 0 Then RaiseEvent Changed(Me, EventArgs.Empty)
             Return stale.Count
         End Function
+
+        ''' <summary>「消す予定の印」（Unix 時間のミリ秒）。なければ Nothing。</summary>
+        Private Shared Function ReadPruneMark(connection As SqliteConnection, transaction As SqliteTransaction) As Long?
+            Using command As SqliteCommand = connection.CreateCommand()
+                command.Transaction = transaction
+                command.CommandText = "SELECT value FROM usage_meta WHERE key = 'prune_mark';"
+                Dim value As Object = command.ExecuteScalar()
+                If value Is Nothing OrElse TypeOf value Is DBNull Then Return Nothing
+                Return Convert.ToInt64(value, Globalization.CultureInfo.InvariantCulture)
+            End Using
+        End Function
+
+        Private Shared Sub WritePruneMark(connection As SqliteConnection, transaction As SqliteTransaction, value As Long)
+            Using command As SqliteCommand = connection.CreateCommand()
+                command.Transaction = transaction
+                command.CommandText = "INSERT INTO usage_meta (key, value) VALUES ('prune_mark', $value) ON CONFLICT(key) DO UPDATE SET value = excluded.value;"
+                command.Parameters.AddWithValue("$value", value)
+                command.ExecuteNonQuery()
+            End Using
+        End Sub
 
         ''' <summary>
         ''' 記録しない場所（02 §4.5。M3-37）を足したときに、その場所と配下の行を消す（「よく使うから外す」とした行も）。locations は

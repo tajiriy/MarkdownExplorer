@@ -21,7 +21,7 @@ Namespace Platform
                     Return TypeOf value Is Integer AndAlso CInt(value) = 1
                 End Using
             Catch ex As Exception When TypeOf ex Is Security.SecurityException OrElse TypeOf ex Is UnauthorizedAccessException OrElse TypeOf ex Is IO.IOException
-                AppServices.Log.Write(LogLevel.Warning, "OS の長いパスの設定を読めなかった（無効とみなす）", ex)
+                PlatformLog.Current.Write(LogLevel.Warning, "OS の長いパスの設定を読めなかった（無効とみなす）", ex)
                 Return False
             End Try
         End Function

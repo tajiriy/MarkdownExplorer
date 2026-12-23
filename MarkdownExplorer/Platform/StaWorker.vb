@@ -11,10 +11,13 @@ Namespace Platform
         Private Sub New()
         End Sub
 
-        ''' <summary>work を STA スレッドで呼び、結果（または例外）で終わる Task を返す。</summary>
+        ''' <summary>
+        ''' work を STA スレッドで呼び、結果（または例外）で終わる Task を返す。続きの処理は、このスレッドではなくスレッドプールで走らせる
+        ''' （<c>RunContinuationsAsynchronously</c>。続きを終わりかけの STA スレッドで走らせると、スレッドが終わるまで続きが待たされ、COM の後始末とも絡む。B-PF-07。M4-322）。
+        ''' </summary>
         Friend Shared Function RunAsync(Of T)(name As String, work As Func(Of T)) As Task(Of T)
             If work Is Nothing Then Throw New ArgumentNullException(NameOf(work))
-            Dim completion As New TaskCompletionSource(Of T)()
+            Dim completion As New TaskCompletionSource(Of T)(TaskCreationOptions.RunContinuationsAsynchronously)
             Dim worker As New Thread(
                 Sub()
                     Try

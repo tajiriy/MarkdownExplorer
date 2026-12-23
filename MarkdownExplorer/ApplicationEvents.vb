@@ -11,6 +11,17 @@ Namespace My
     ''' </summary>
     Partial Friend Class MyApplication
 
+        ''' <summary>
+        ''' 視覚スタイルを、VB のアプリケーションフレームワークが最初のコントロールを作る前に有効にする（M4-369。07 §4 の 23。見張り: RepositoryGuardTests）。
+        ''' WinForms（.NET Framework 4.8）は、最初の Control を作るときに「DPI の変化の知らせ（WM_DPICHANGED）を処理するか」の旗を決め、そのとき視覚スタイルが有効なことを条件にする。
+        ''' フレームワークは、コンストラクタの中で（Application.EnableVisualStyles より前に）内部のコントロールを 1 つ作るので、何もしなければ旗は必ず落ちて、
+        ''' 拡大率の違うモニターへ開いた・移した窓の中身が、元のモニターの拡大率のまま出る。この共有コンストラクタは、MyApplication のコンストラクタより前に走る。
+        ''' Application.myapp の EnableVisualStyles は、フレームワークが後で呼ぶだけで、間に合わない。この呼び出しを消さないこと。
+        ''' </summary>
+        Shared Sub New()
+            System.Windows.Forms.Application.EnableVisualStyles()
+        End Sub
+
         ''' <summary>常に非表示のホスト（メインフォーム。04 §10）。見えるウィンドウを開くときに使う（M1-24）。</summary>
         Friend ReadOnly Property Host As HostForm
             Get
@@ -23,10 +34,15 @@ Namespace My
         ''' 何も開かずに終わる（02 §11.3 の 9。04 §10.1。M4-66）。このメソッドでは Core の型を使わない（使うと、置き換えの途中の DLL を読んでしまう）。
         ''' </summary>
         Protected Overrides Function OnInitialize(commandLineArgs As ObjectModel.ReadOnlyCollection(Of String)) As Boolean
+            ' 置き換えの途中で止まった後なら、最初に知らせる（新旧の混ざった本体が最初のウィンドウまで起動できなくても届くように、ほかの処理より先に。
+            ' 更新中は印が持たれているので、知らせず、下の見送りになる。診断のコマンドでは出さない）。B-UP-02。M4-332
+            UpdateMark.NoticeInterruptedUpdate(commandLineArgs)
+            Dim deferred As Boolean = UpdateMark.ShouldDefer(commandLineArgs)
 #If DEBUG Then
+            ' 上の 2 つを呼んだ後に記録する（この 2 つが Core を読んでしまう変更を見つけられるように）
             RecordInitialAssemblies()
 #End If
-            If UpdateMark.ShouldDefer(commandLineArgs) Then Return False
+            If deferred Then Return False
             Return MyBase.OnInitialize(commandLineArgs)
         End Function
 
@@ -76,6 +92,9 @@ Namespace My
             ' 起動の引数（02 §9。M2-56）。相対パスは、この起動の今のフォルダで解く
             Dim launch As LaunchRequest = LaunchArguments.Parse(e.CommandLine, Environment.CurrentDirectory, AppServices.Settings.General.MarkdownExtensions)
             AppServices.StartupLaunch = launch
+            ' 今のフォルダを、引数の解釈が済んだ今、exe のフォルダへ替える。関連付けで起動すると、今のフォルダは文書のフォルダで、使用中になって名前の変更・
+            ' 削除・取り外しが失敗し、名前だけで読まれる DLL の探し先にもなる（S-07。2 つ目の起動の相対パスは元から開かない）
+            LeaveStartupDirectory()
             ' Markdown からビューワだけを開くなら、ビューワを最速で出す。WebView2 の環境をフォームより先に作り始め、名前索引の読み込みは、クイックオープンか
             ' エクスプローラウィンドウを開くまで遅らせる（04 §10、M2-57）
             Dim viewerOnly As Boolean = launch.Kind = LaunchTargetKind.Markdown
@@ -90,6 +109,15 @@ Namespace My
 #If DEBUG Then
             StartDebugFault()
 #End If
+        End Sub
+
+        ''' <summary>プロセスの今のフォルダを exe のフォルダへ替える（替えられなくても起動は続ける）。</summary>
+        Private Shared Sub LeaveStartupDirectory()
+            Try
+                Environment.CurrentDirectory = AppDomain.CurrentDomain.BaseDirectory
+            Catch ex As Exception When TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException OrElse TypeOf ex Is ArgumentException OrElse TypeOf ex Is Security.SecurityException
+                AppServices.Log.Write(LogLevel.Warning, "今のフォルダを exe のフォルダへ替えられなかった", ex)
+            End Try
         End Sub
 
         ''' <summary>

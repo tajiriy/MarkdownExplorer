@@ -1,4 +1,5 @@
 ﻿Imports MarkdownExplorer.Core.FileSystem
+Imports MarkdownExplorer.Core.Index
 Imports MarkdownExplorer.Core.Logging
 Imports MarkdownExplorer.Platform
 
@@ -284,6 +285,9 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private Function CreateTreeWatcher(root As String) As IO.FileSystemWatcher
         If Not RootKinds.IsLocalFixed(root) Then Return Nothing
+        ' USB で接続したディスク（OS が固定ドライブと答える外付けの HDD・SSD）は、見張るとルートを開いたままにして、安全な取り外しを妨げる。見張らない
+        ' （サイドバーのツリーは、開くとき・F5 で読み直す。B-EX-10。M4-326）。UI スレッドの外で呼ばれる
+        If root.Length >= 2 AndAlso StorageVolumes.BusOf(root.Substring(0, 2)) = DriveBus.Usb Then Return Nothing
         Dim watcher As New IO.FileSystemWatcher(root) With {
             .IncludeSubdirectories = True,
             .NotifyFilter = IO.NotifyFilters.DirectoryName,

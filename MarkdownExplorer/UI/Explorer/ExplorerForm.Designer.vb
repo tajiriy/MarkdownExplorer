@@ -126,13 +126,13 @@ Partial Class ExplorerForm
         Me.SheetZoom200Item = New System.Windows.Forms.ToolStripMenuItem()
         Me.SheetZoomNoteLabel = New System.Windows.Forms.ToolStripLabel()
         Me.StatusBar = New System.Windows.Forms.StatusStrip()
-        Me.ItemCountLabel = New System.Windows.Forms.ToolStripStatusLabel()
-        Me.SelectionLabel = New System.Windows.Forms.ToolStripStatusLabel()
+        Me.ItemCountLabel = New MarkdownExplorer.PlainStatusLabel()
+        Me.SelectionLabel = New MarkdownExplorer.PlainStatusLabel()
         Me.PreviewZoomLabel = New System.Windows.Forms.ToolStripStatusLabel()
-        Me.MessageLabel = New System.Windows.Forms.ToolStripStatusLabel()
+        Me.MessageLabel = New MarkdownExplorer.PlainStatusLabel()
         Me.IndexStatusLabel = New System.Windows.Forms.ToolStripStatusLabel()
         Me.WatchStatusLabel = New System.Windows.Forms.ToolStripStatusLabel()
-        Me.FolderWatchLabel = New System.Windows.Forms.ToolStripStatusLabel()
+        Me.FolderWatchLabel = New MarkdownExplorer.PlainStatusLabel()
         Me.ScanStatusLabel = New System.Windows.Forms.ToolStripStatusLabel()
         Me.FullTextStatusLabel = New System.Windows.Forms.ToolStripStatusLabel()
         Me.WatchRefreshTimer = New System.Windows.Forms.Timer(Me.components)
@@ -1520,13 +1520,13 @@ Partial Class ExplorerForm
     Friend WithEvents PreviewFailedLabel As System.Windows.Forms.Label
     Friend WithEvents PreviewStoppedLabel As System.Windows.Forms.Label
     Friend WithEvents StatusBar As System.Windows.Forms.StatusStrip
-    Friend WithEvents ItemCountLabel As System.Windows.Forms.ToolStripStatusLabel
-    Friend WithEvents SelectionLabel As System.Windows.Forms.ToolStripStatusLabel
+    Friend WithEvents ItemCountLabel As MarkdownExplorer.PlainStatusLabel
+    Friend WithEvents SelectionLabel As MarkdownExplorer.PlainStatusLabel
     Friend WithEvents PreviewZoomLabel As System.Windows.Forms.ToolStripStatusLabel
-    Friend WithEvents MessageLabel As System.Windows.Forms.ToolStripStatusLabel
+    Friend WithEvents MessageLabel As MarkdownExplorer.PlainStatusLabel
     Friend WithEvents IndexStatusLabel As System.Windows.Forms.ToolStripStatusLabel
     Friend WithEvents WatchStatusLabel As System.Windows.Forms.ToolStripStatusLabel
-    Friend WithEvents FolderWatchLabel As System.Windows.Forms.ToolStripStatusLabel
+    Friend WithEvents FolderWatchLabel As MarkdownExplorer.PlainStatusLabel
     Friend WithEvents ScanStatusLabel As System.Windows.Forms.ToolStripStatusLabel
     Friend WithEvents FullTextStatusLabel As System.Windows.Forms.ToolStripStatusLabel
     Friend WithEvents WatchRefreshTimer As System.Windows.Forms.Timer

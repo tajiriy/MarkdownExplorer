@@ -52,6 +52,12 @@ Friend NotInheritable Class MarkdownPage
     ''' <summary>ページの準備ができた（ready）ことが、一度でもあったか。</summary>
     Private _readyReceived As Boolean
 
+    ''' <summary>入れ物の読み込みの後、ready を待つ時間（これを過ぎても一度も来なければ記録する。ふだんは 1 秒もかからない。M4-361）。</summary>
+    Private Const ReadyWaitMilliseconds As Integer = 15000
+
+    ''' <summary>ready が来ないことの見張り（<see cref="WatchForReady"/>）を、もう始めたか（最初の読み込みの 1 回だけ見る）。</summary>
+    Private _readyWatched As Boolean
+
     ''' <summary>本文の入れ物（テンプレート）を出している・読み込んでいる（False なら、PDF などの文書へ遷移している。M2-34）。</summary>
     Private _onTemplate As Boolean = True
 
@@ -74,7 +80,18 @@ Friend NotInheritable Class MarkdownPage
         If core Is Nothing Then Throw New ArgumentNullException(NameOf(core))
         _core = core
         _name = name
-        AddHandler core.WebMessageReceived, AddressOf OnWebMessageReceived
+        ' ページからのメッセージの入口は Try で囲む（受けた側の例外が、記録されずに消えないように。M4-287。B-MD-06）
+        AddHandler core.WebMessageReceived,
+            Sub(sender, e)
+                Try
+                    OnWebMessageReceived(sender, e)
+                Catch ex As Exception
+                    AppServices.Log.Write(LogLevel.Error, _name & ": ページからのメッセージの処理で想定外の例外", ex)
+                Finally
+                    ' 大きいメッセージの解析結果を、次のメッセージまで持たない
+                    PageMessages.ReleaseParsed()
+                End Try
+            End Sub
         AddHandler core.NavigationStarting, AddressOf OnNavigationStarting
         AddHandler core.NavigationCompleted, AddressOf OnNavigationCompleted
     End Sub
@@ -340,6 +357,7 @@ Friend NotInheritable Class MarkdownPage
     ''' こちらで別の遷移に置き換えたときは、文書の印（入れ物へ戻る・別の文書）を先に変えているので、ここでは見ない。
     ''' </summary>
     Private Sub OnNavigationCompleted(sender As Object, e As CoreWebView2NavigationCompletedEventArgs)
+        WatchForReady(e.IsSuccess, e.WebErrorStatus)
         If _onTemplate OrElse Not _documentNavigating OrElse e.NavigationId <> _documentNavigationId Then Return
         _documentNavigating = False
         Dim timing As RenderTiming = _documentTiming
@@ -351,6 +369,32 @@ Friend NotInheritable Class MarkdownPage
         ElseIf DocumentFailed IsNot Nothing Then
             DocumentFailed.Invoke()
         End If
+    End Sub
+
+    ''' <summary>
+    ''' 入れ物（テンプレート）の読み込みが終わってから <see cref="ReadyWaitMilliseconds"/> たっても、ページの準備の知らせ（ready）が一度も来なければ、
+    ''' 記録に残す（M4-361）。ページのスクリプトは ES モジュールなので、1 つでも読めないと全体が動かず、本文が出ないままになる（04 §7.6）。画面には
+    ''' 何も出ないので、原因を追えるようにする。最初の読み込みの 1 回だけ見る（記録するだけで、動きは変えない）。
+    ''' </summary>
+    Private Async Sub WatchForReady(succeeded As Boolean, status As CoreWebView2WebErrorStatus)
+        If _readyReceived OrElse _readyWatched OrElse Not _onTemplate Then Return
+        _readyWatched = True
+        Try
+            Await Threading.Tasks.Task.Delay(ReadyWaitMilliseconds)
+            If _readyReceived OrElse Not _onTemplate Then Return
+            Dim source As String
+            Try
+                source = _core.Source
+            Catch ex As Exception When TypeOf ex Is InvalidOperationException OrElse TypeOf ex Is Runtime.InteropServices.COMException OrElse TypeOf ex Is ObjectDisposedException
+                ' 待つ間に WebView2 を閉じた（ウィンドウを閉じた）。記録しない
+                Return
+            End Try
+            AppServices.Log.Write(LogLevel.Warning, String.Format(CultureInfo.InvariantCulture,
+                "{0}: ページの準備の知らせ（ready）が {1} 秒たっても来ない（ページのスクリプトを読み込めていない。入れ物の読み込みは{2}。今の URL: {3}）",
+                _name, ReadyWaitMilliseconds \ 1000, If(succeeded, "成功", "失敗〔" & status.ToString() & "〕"), source))
+        Catch ex As Exception
+            AppServices.Log.Write(LogLevel.Error, _name & ": ready の見張りで想定外の例外", ex)
+        End Try
     End Sub
 
     Private Sub Send(message As String)
@@ -436,8 +480,17 @@ Friend NotInheritable Class MarkdownPage
                 If zoomIn.HasValue AndAlso ZoomRequested IsNot Nothing Then ZoomRequested.Invoke(zoomIn.Value)
             Case "editrun"
                 ' 簡易編集: ランの今の文字（M4-54a）
-                Dim run As PageEditRun = PageEditMessages.ReadRun(json)
-                If run IsNot Nothing AndAlso EditRunReceived IsNot Nothing Then EditRunReceived.Invoke(run)
+                Dim run As PageEditRun = Nothing
+                Dim runResult As RunReadResult = PageEditMessages.TryReadRun(json, run)
+                If runResult = RunReadResult.Read Then
+                    If EditRunReceived IsNot Nothing Then EditRunReceived.Invoke(run)
+                Else
+                    ' 読めなかった。黙って捨てると、表示とソースがずれたままになるので、記録して、今のソースから描き直す（M4-285。B-ED-12）。
+                    ' 上限（EditSession.MaxRunText）を超えた分と、形の崩れを分けて書く
+                    Dim why As String = If(runResult = RunReadResult.TooLong, "文字が上限を超えた", "形が崩れていた")
+                    AppServices.Log.Write(LogLevel.Warning, _name & ": 打った文字のメッセージを読めなかった（" & why & "。" & json.Length.ToString(CultureInfo.InvariantCulture) & " 文字）ので、今のソースから描き直す")
+                    If _currentIsEdit AndAlso EditPageReloaded IsNot Nothing Then EditPageReloaded.Invoke()
+                End If
             Case "editstate"
                 ' 簡易編集: 直しているもの（M4-54a）
                 Dim state As PageEditState = PageEditMessages.ReadState(json)
@@ -469,6 +522,9 @@ Friend NotInheritable Class MarkdownPage
             Case "editinsertlimit"
                 ' 簡易編集: 足す入力欄の上限を超える分を止めた（M4-125）
                 If EditInsertLimited IsNot Nothing Then EditInsertLimited.Invoke()
+            Case "editrunlimit"
+                ' 簡易編集: 1 か所に打てる文字数の上限（EditSession.MaxRunText）に達して、ページが打つのを止めた（M4-367）
+                If EditRunLimited IsNot Nothing Then EditRunLimited.Invoke()
             Case "editdiagramcommit"
                 ' 簡易編集: 図の編集の確定（M4-128）
                 Dim diagram As PageEditDiagram = PageEditMessages.ReadDiagramCommit(json)
@@ -558,6 +614,9 @@ Friend NotInheritable Class MarkdownPage
 
     ''' <summary>簡易編集: 足す入力欄の上限（1 つの入力欄の文字・入力欄の数・合計）を超える分を止めた（UI スレッドで呼ぶ。M4-125）。</summary>
     Friend Property EditInsertLimited As Action
+
+    ''' <summary>簡易編集: 1 か所に打てる文字数の上限（<c>EditSession.MaxRunText</c>）に達して、ページが打つのを止めた（UI スレッドで呼ぶ。M4-367）。</summary>
+    Friend Property EditRunLimited As Action
 
     ''' <summary>簡易編集: 図の編集で確定した（UI スレッドで呼ぶ。頼んだ図のものかは受け取った側が確かめる。M4-128）。</summary>
     Friend Property EditDiagramCommitted As Action(Of PageEditDiagram)

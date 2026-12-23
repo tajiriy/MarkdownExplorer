@@ -80,4 +80,33 @@ Public Class TerminalCommandTests
         Assert.AreEqual(0, TerminalCommand.DefaultCandidates(Function(path) False, Function(name) Nothing).Count)
     End Sub
 
+    ''' <summary>{path} を引数に入れるテンプレートは、実行ファイルが .exe（シェルの powershell.exe など）でも、シェルが解釈する文字を含むパスを渡さない（S-23）。</summary>
+    <TestMethod>
+    Public Sub RejectsShellMetaCharactersWhenPathIsInArguments()
+        Dim problem As TerminalProblem
+        Dim ps As String = "C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
+        Dim template As String = "-NoExit -Command ""Set-Location '{path}'"""
+        For Each folder As String In {"C:\x'; calc; '", "C:\a`b", "C:\a$b", "C:\a(b)", "C:\a;b"}
+            Assert.IsNull(TerminalCommand.Prepare(ps, template, folder, problem), folder)
+            Assert.AreEqual(TerminalProblem.UnsafePath, problem, folder)
+        Next
+        Assert.IsNotNull(TerminalCommand.Prepare(ps, template, "C:\work\docs", problem), "ふつうのパスは渡す")
+        Assert.IsNotNull(TerminalCommand.Prepare(ps, "-NoExit", "C:\x'; calc; '", problem), "{path} を使わないテンプレートは、作業フォルダで渡すので開ける")
+        Assert.AreEqual(TerminalProblem.None, problem)
+    End Sub
+
+    ''' <summary>{path} の確かめは、実行ファイルがシェルのときだけ（wt.exe などには、括弧を含むパスも渡せる。cmd.exe は cmd の文字も断る）。</summary>
+    <TestMethod>
+    Public Sub ChecksShellCharactersOnlyForShells()
+        Dim problem As TerminalProblem
+        Assert.IsNotNull(TerminalCommand.Prepare("C:\Tools\wt.exe", "-d ""{path}""", "C:\Program Files (x86)\a", problem))
+        Assert.IsNotNull(TerminalCommand.Prepare("C:\Tools\wt.exe", "-d ""{path}""", "C:\新しいフォルダー (2)", problem))
+        Assert.IsNull(TerminalCommand.Prepare("C:\Windows\System32\WindowsPowerShell\v1.0\POWERSHELL.EXE", "-Command ""cd '{path}'""", "C:\x'; calc; '", problem))
+        Assert.AreEqual(TerminalProblem.UnsafePath, problem)
+        Assert.IsNull(TerminalCommand.Prepare("C:\Windows\System32\cmd.exe", "/k cd ""{path}""", "C:\a&calc", problem))
+        Assert.AreEqual(TerminalProblem.UnsafePath, problem)
+        Assert.IsTrue(ExternalEditor.IsShellExecutable("""C:\Program Files\PowerShell\7\pwsh.exe"""))
+        Assert.IsFalse(ExternalEditor.IsShellExecutable("C:\Tools\wt.exe"))
+    End Sub
+
 End Class

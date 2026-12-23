@@ -10,8 +10,11 @@ Imports MarkdownExplorer.Platform
 ' 側にだけ書く（部分クラスでは 1 つだけ）。
 Partial Public Class ExplorerForm
 
-    ''' <summary>ファイル操作をしている（終わるまで、次のファイル操作を始めない。進捗ダイアログを重ねないため）。</summary>
-    Private _fileOperationRunning As Boolean
+    ''' <summary>
+    ''' ファイル操作・確かめ・ショートカットの作成をしている旗（種類ごと。何かが立っている間は、次のファイル操作を始めない。進捗ダイアログを重ねないため。
+    ''' M4-360d。それまでは 1 つの Boolean だった）。zip の処理の旗（<see cref="OperationKind.Zip"/>）は、<see cref="BeginZipJob"/>・<see cref="EndZipJob"/> が立て下ろしする。
+    ''' </summary>
+    Private ReadOnly _operations As New OperationFlags()
 
     ''' <summary>
     ''' [再起動して更新] で確かめなしに閉じてよいか（02 §11.3 の 7。M4-67）。ファイル操作はバックグラウンドの STA スレッドで動き、プロセスが終わると途中で止まるので、
@@ -34,7 +37,7 @@ Partial Public Class ExplorerForm
                     Dim pane As ExplorerPane = ActivePane
                     Return Sub() RemoveSelectedCandidates(pane)
                 Case Keys.Control Or Keys.D, Keys.Shift Or Keys.Delete, Keys.F2, Keys.Control Or Keys.X
-                    Return Sub() MessageLabel.Text = CandidateFileKeyNotice
+                    Return Sub() MessageLabel.PlainText = CandidateFileKeyNotice
             End Select
         End If
         ' ドライブの一覧では、ドライブそのものを変えるキーは効かせず、わけを出す。貼り付けは、行き先のフォルダがないので断る（行の右クリックの「貼り付け」は
@@ -42,9 +45,9 @@ Partial Public Class ExplorerForm
         If ActivePane.IsShowingDrives Then
             Select Case keyData
                 Case Keys.Delete, Keys.Control Or Keys.D, Keys.Shift Or Keys.Delete, Keys.F2, Keys.Control Or Keys.X, Keys.Control Or Keys.C
-                    Return Sub() MessageLabel.Text = DriveListOperationNotice
+                    Return Sub() MessageLabel.PlainText = DriveListOperationNotice
                 Case Keys.Control Or Keys.V
-                    Return Sub() MessageLabel.Text = DriveListPasteNotice
+                    Return Sub() MessageLabel.PlainText = DriveListPasteNotice
             End Select
         End If
         Select Case keyData
@@ -75,27 +78,32 @@ Partial Public Class ExplorerForm
     ''' 項目は含めない（つながらないので、操作しても止まるだけ。02 §2.7）。検索結果でフォルダとその中の項目を一緒に選んだときは、フォルダだけにする。
     ''' </summary>
     Private Function SelectedItemsForOperation() As List(Of String)
-        Dim paths As New List(Of String)()
-        ' ドライブの一覧の行は、ファイル操作の対象にしない（ドライブそのものを消したり移したりしない。02 §5.7。M4-270）
-        If ActivePane.IsShowingDrives Then Return paths
-        For Each index As Integer In ActivePane.List.SelectedIndices
-            If ActivePane.IsShowingResults Then
-                If index >= ActivePane.ResultRows.Count Then Continue For
-                Dim row As SearchResultRow = ActivePane.ResultRows(index)
-                If row.Kind <> SearchRowKind.Item OrElse row.Status <> SearchRowStatus.Normal Then Continue For
-                paths.Add(row.FullPath)
-            ElseIf index < ActivePane.Contents.Entries.Count Then
-                paths.Add(IO.Path.Combine(ActivePane.Contents.Path, ActivePane.Contents.Entries(index).Name))
-            End If
-        Next
-        Return FolderPath.RemoveNested(paths)
+        ' 決め方は Core の SelectionTargets（M4-353a）。ドライブの一覧の行は、ファイル操作の対象にしない（02 §5.7。M4-270）
+        Dim rows As New List(Of SelectionRow)()
+        If Not ActivePane.IsShowingDrives Then
+            For Each index As Integer In ActivePane.List.SelectedIndices
+                rows.Add(SelectionRowAt(ActivePane, index))
+            Next
+        End If
+        Return SelectionTargets.OperationPaths(ActivePane.IsShowingDrives, rows)
+    End Function
+
+    ''' <summary>一覧の行 index を、対象を決める入力にする（範囲の外なら Nothing。ドライブの一覧では呼ばない）。</summary>
+    Private Shared Function SelectionRowAt(pane As ExplorerPane, index As Integer) As SelectionRow
+        If pane.IsShowingResults Then
+            If index < 0 OrElse index >= pane.ResultRows.Count Then Return Nothing
+            Return SelectionRow.ForResult(pane.ResultRows(index))
+        End If
+        If index < 0 OrElse index >= pane.Contents.Entries.Count Then Return Nothing
+        Dim entry As FileEntry = pane.Contents.Entries(index)
+        Return SelectionRow.ForEntry(IO.Path.Combine(pane.Contents.Path, entry.Name), entry.IsDirectory)
     End Function
 
     ''' <summary>
     ''' 選んでいる項目を消す（02 §5.4）。toRecycleBin ならごみ箱へ（確かめを出すかは OS の設定に従う。ごみ箱に入らない項目は、OS が完全に削除する前に
     ''' 確かめる）、そうでなければ完全に削除する（OS の確かめを出す）。終わったら、結果をステータスバーに出し、表示を新しくする（索引への反映は M3-18）。
     ''' </summary>
-    Private Async Sub DeleteSelection(toRecycleBin As Boolean)
+    Private Async Function DeleteSelectionCore(toRecycleBin As Boolean) As Task
         If FileOperationBusy() OrElse IsDisposed Then Return
         ' 終えた後の直しは、始めたペインに当てる（見えていなければアクティブなペイン。04 §3）
         Dim pane As ExplorerPane = ActivePane
@@ -106,7 +114,7 @@ Partial Public Class ExplorerForm
             Return
         End If
         If ZipResultsSelected Then
-            MessageLabel.Text = ZipResultEditNotice
+            MessageLabel.PlainText = ZipResultEditNotice
             Return
         End If
         Dim paths As List(Of String) = SelectedItemsForOperation()
@@ -126,6 +134,16 @@ Partial Public Class ExplorerForm
         If result Is Nothing Then Return
         ReflectInIndex(paths.Select(Function(path) FolderPath.GetParent(path)))
         If Not IsDisposed Then AfterFileOperation(ShownPaneOr(pane), paths)
+    End Function
+
+    ''' <summary>削除（想定外の例外は、記録して知らせる。Async Sub の外へ出さない。B-EX-12 (c)。M4-327）。</summary>
+    Private Async Sub DeleteSelection(toRecycleBin As Boolean)
+        Try
+            Await DeleteSelectionCore(toRecycleBin)
+        Catch ex As Exception
+            AppServices.Log.Write(LogLevel.Error, "削除 の途中で想定外のエラー", ex)
+            If Not IsDisposed Then MessageLabel.PlainText = "削除できませんでした（ログを確認してください）"
+        End Try
     End Sub
 
     ''' <summary>
@@ -138,7 +156,7 @@ Partial Public Class ExplorerForm
         ' タブを出し直している途中（一覧は空）は、表示中の場所に書かない（M4-184）
         If FileOperationBusy() OrElse IsDisposed OrElse Not ActivePane.TabShown Then Return
         If ActivePane.IsShowingResults Then
-            MessageLabel.Text = "検索結果には貼り付けられません"
+            MessageLabel.PlainText = "検索結果には貼り付けられません"
             Return
         End If
         ' zip の中への貼り付けは、zip を書き直す（02 §5.6。M4-111）
@@ -149,7 +167,7 @@ Partial Public Class ExplorerForm
         ' 貼り付け先は、ふだんのフォルダだけ（絶対パスでない表示には貼り付けない）
         Dim target As String = ActivePane.Contents.Path
         If FolderPath.Normalize(target) Is Nothing Then
-            MessageLabel.Text = "ここには貼り付けられません"
+            MessageLabel.PlainText = "ここには貼り付けられません"
             Return
         End If
         PasteInto(target, Nothing)
@@ -171,7 +189,7 @@ Partial Public Class ExplorerForm
         Catch ex As Runtime.InteropServices.ExternalException
             ' ほかのアプリがクリップボードを開いたまま・入れたアプリが応えない（想定内）
             AppServices.Log.Write(LogLevel.Warning, "クリップボードのファイルを読めなかった", ex)
-            MessageLabel.Text = "貼り付けられませんでした（クリップボードを読めません）"
+            MessageLabel.PlainText = "貼り付けられませんでした（クリップボードを読めません）"
             Return
         End Try
         If files Is Nothing Then
@@ -184,25 +202,25 @@ Partial Public Class ExplorerForm
         Try
             If matchPath IsNot Nothing Then
                 ' 確かめている間も、ほかのファイル操作を始めない
-                _fileOperationRunning = True
+                _operations.Begin(OperationKind.Checking)
                 Try
                     target = Await ResolveDropFolderAsync(target, matchPath)
                 Finally
-                    _fileOperationRunning = False
+                    _operations.Finish(OperationKind.Checking)
                 End Try
                 If IsDisposed Then Return
             End If
             Dim plan As PastePlan = PastePlan.Create(files.Paths, target, files.Move)
             Select Case plan.Problem
                 Case PasteProblem.NoItems
-                    MessageLabel.Text = "貼り付けるファイルがありません"
+                    MessageLabel.PlainText = "貼り付けるファイルがありません"
                     Return
                 Case PasteProblem.AlreadyThere
                     ' 標準エクスプローラと同じく、何もしない
-                    MessageLabel.Text = "同じフォルダなので移しませんでした"
+                    MessageLabel.PlainText = "同じフォルダなので移しませんでした"
                     Return
                 Case PasteProblem.IntoItself
-                    MessageLabel.Text = "フォルダをその中には貼り付けられません"
+                    MessageLabel.PlainText = "フォルダをその中には貼り付けられません"
                     Return
             End Select
             Dim sources As New List(Of String)(plan.Sources)
@@ -244,7 +262,7 @@ Partial Public Class ExplorerForm
         Catch ex As Exception
             ' 想定外（想定内の失敗は RunFileOperationAsync が知らせる。場所の確かめ・計画・残りの確かめの途中）。記録して知らせる（Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Error, "貼り付けの途中で想定外のエラー: " & target, ex)
-            If Not IsDisposed Then MessageLabel.Text = "貼り付けられませんでした（ログを確認してください）"
+            If Not IsDisposed Then MessageLabel.PlainText = "貼り付けられませんでした（ログを確認してください）"
         Finally
             EndRelocation(held, rewatch:=True)
         End Try
@@ -322,8 +340,41 @@ Partial Public Class ExplorerForm
 
     ''' <summary>ファイル操作をしている・名前を変えている（確定してから変え終えるまで）か。この間は、次のファイル操作・名前の変更を始めない。</summary>
     Private Function FileOperationBusy() As Boolean
-        Return _fileOperationRunning OrElse _pendingRename IsNot Nothing
+        Return _operations.AnyActive OrElse _pendingRename IsNot Nothing
     End Function
+
+    ''' <summary>ファイル操作の途中で閉じようとして、終わるのを待っている（B-EX-09。M4-326）。</summary>
+    Private _closingAfterFileOperation As Boolean
+
+    ''' <summary>
+    ''' コピー・移動・削除などの途中で閉じるとき: プロセスが終わると操作が途中で切れるので、閉じるのをやめて「終わってから閉じます」と出し、終えたら閉じ直す。
+    ''' OS のシャットダウン・ログオフは止めない。zip の処理・ショートカットの作成は、それぞれの処理が受ける（閉じる前に取り消す）のでここでは扱わない。
+    ''' </summary>
+    Private Sub ExplorerForm_FileOperationFormClosing(sender As Object, e As FormClosingEventArgs) Handles MyBase.FormClosing
+        If e.Cancel OrElse Not _operations.AnyActive OrElse _zipJob IsNot Nothing OrElse _shortcutCancellation IsNot Nothing Then Return
+        If e.CloseReason = CloseReason.WindowsShutDown Then Return
+        e.Cancel = True
+        MessageLabel.PlainText = "ファイル操作が終わってから閉じます"
+        AppServices.Log.Write(LogLevel.Info, "ファイル操作の途中で閉じようとしたので、終わってから閉じる")
+        If _closingAfterFileOperation Then Return
+        _closingAfterFileOperation = True
+        CloseWhenFileOperationEnds()
+    End Sub
+
+    ''' <summary>ファイル操作が終わるのを待って、閉じ直す（閉じるのをやめている間だけ。UI スレッドで動く）。</summary>
+    Private Async Sub CloseWhenFileOperationEnds()
+        Try
+            While Not IsDisposed AndAlso _operations.AnyActive
+                Await Task.Delay(300)
+            End While
+            _closingAfterFileOperation = False
+            If Not IsDisposed Then Close()
+        Catch ex As Exception
+            ' 想定外（記録する。Async Sub の外へ出さない）
+            _closingAfterFileOperation = False
+            AppServices.Log.Write(LogLevel.Error, "ファイル操作の終わりを待って閉じる途中で想定外のエラー", ex)
+        End Try
+    End Sub
 
     ''' <summary>path の項目の名前を変えているなら、一覧に出す新しい名前（そうでなければ Nothing）。</summary>
     Private Function PendingNameFor(path As String) As String
@@ -451,7 +502,7 @@ Partial Public Class ExplorerForm
     ''' 同じ名前の項目（隠しも）を UI スレッドの外で確かめて決める（ファイルは拡張子の前に「 (2)」…を付ける）。確かめている間にほかのフォルダへ移った・
     ''' ほかのファイル操作を始めたなら作らない。
     ''' </summary>
-    Private Async Sub CreateNewItem(kind As NewItemKind)
+    Private Async Function CreateNewItemCore(kind As NewItemKind) As Task
         Dim isFolder As Boolean = kind = NewItemKind.Folder
         Dim label As String = If(isFolder, "新しいフォルダ", "新しいファイル")
         If FileOperationBusy() OrElse IsDisposed Then Return
@@ -460,12 +511,12 @@ Partial Public Class ExplorerForm
         ' タブを出し直している途中（一覧は空）は、表示中の場所に書かない（M4-184）
         If Not pane.TabShown Then Return
         If pane.IsShowingResults Then
-            MessageLabel.Text = "検索結果では、" & label & "を作れません"
+            MessageLabel.PlainText = "検索結果では、" & label & "を作れません"
             Return
         End If
         ' ドライブの一覧には、作るフォルダがない（02 §5.7。M4-273）
         If pane.IsShowingDrives Then
-            MessageLabel.Text = DriveListOperationNotice
+            MessageLabel.PlainText = DriveListOperationNotice
             Return
         End If
         ' zip の中の新規作成は、仮の項目で名前を決めてから zip を書き直す（02 §5.6。M4-111）
@@ -475,7 +526,7 @@ Partial Public Class ExplorerForm
         End If
         Dim folder As String = pane.Contents.Path
         If FolderPath.Normalize(folder) Is Nothing Then
-            MessageLabel.Text = "ここには" & label & "を作れません"
+            MessageLabel.PlainText = "ここには" & label & "を作れません"
             Return
         End If
         Dim baseName As String = If(isFolder, NewFolderName, If(kind = NewItemKind.TextDocument, NewTextName, NewMarkdownName))
@@ -491,7 +542,7 @@ Partial Public Class ExplorerForm
         If IsDisposed OrElse FileOperationBusy() OrElse Not VisiblePanes.Contains(pane) OrElse pane.IsShowingResults OrElse
            Not String.Equals(pane.Contents.Path, folder, StringComparison.OrdinalIgnoreCase) Then Return
         If name Is Nothing Then
-            MessageLabel.Text = label & "の名前を決められませんでした"
+            MessageLabel.PlainText = label & "の名前を決められませんでした"
             Return
         End If
         ' OS が作れない長さなら、OS の画面（キャンセルだけ）を出さずに知らせて中止する（01 §7.3。OS の長いパスの設定が有効なら、OS に任せる。M3-29a）
@@ -499,7 +550,7 @@ Partial Public Class ExplorerForm
         Dim tooLong As Boolean = If(isFolder, ShellPathLimit.IsTooLongForNewFolder(newPath, longPathsEnabled), ShellPathLimit.IsTooLongForNewFile(newPath, longPathsEnabled))
         If tooLong Then
             AppServices.Log.Write(LogLevel.Info, "パスが長すぎるので、" & label & "を作らなかった: " & newPath)
-            MessageLabel.Text = label & "を作れません（" & If(isFolder, ShellPathLimit.DescribeNewFolder(newPath), ShellPathLimit.DescribeNewFile(newPath)) & "）"
+            MessageLabel.PlainText = label & "を作れません（" & If(isFolder, ShellPathLimit.DescribeNewFolder(newPath), ShellPathLimit.DescribeNewFile(newPath)) & "）"
             Return
         End If
         Dim result As FileOperationResult = Await RunFileOperationAsync(
@@ -522,17 +573,22 @@ Partial Public Class ExplorerForm
         pane.SelectAfterReload = New ReloadSelection(folder, name, rename:=active)
         If active Then pane.List.Focus()
         LoadFolder(pane, New FolderLoad(folder) With {.Refresh = True})
+    End Function
+
+    ''' <summary>新規作成（想定外の例外は、記録して知らせる。Async Sub の外へ出さない。B-EX-12 (c)。M4-327）。</summary>
+    Private Async Sub CreateNewItem(kind As NewItemKind)
+        Try
+            Await CreateNewItemCore(kind)
+        Catch ex As Exception
+            AppServices.Log.Write(LogLevel.Error, "新規作成 の途中で想定外のエラー", ex)
+            If Not IsDisposed Then MessageLabel.PlainText = "新規作成できませんでした（ログを確認してください）"
+        End Try
     End Sub
 
     ''' <summary>一覧の行 index の項目のパス（見出しの行・範囲の外なら Nothing）。</summary>
     Private Function ItemPathAt(pane As ExplorerPane, index As Integer) As String
         If index < 0 Then Return Nothing
-        If pane.IsShowingResults Then
-            If index >= pane.ResultRows.Count OrElse pane.ResultRows(index).Kind <> SearchRowKind.Item Then Return Nothing
-            Return pane.ResultRows(index).FullPath
-        End If
-        If index >= pane.Contents.Entries.Count Then Return Nothing
-        Return IO.Path.Combine(pane.Contents.Path, pane.Contents.Entries(index).Name)
+        Return SelectionTargets.ItemPath(SelectionRowAt(pane, index))
     End Function
 
     ''' <summary>項目（ファイルかフォルダ）があるか。長いパスでも確かめられるように <c>\\?\</c> を付けて調べる（04 §4.3）。UI スレッドの外で呼ぶ。</summary>
@@ -558,7 +614,7 @@ Partial Public Class ExplorerForm
         Dim index As Integer = pane.FocusedSelectedIndex()
         ' 検索結果の zip の中の項目は、名前を変えない（M4-112。名前のクリックは RenameCandidateAt で始めない）
         If pane.IsShowingResults AndAlso index >= 0 AndAlso index < pane.ResultRows.Count AndAlso IsZipResultRow(pane, pane.ResultRows(index)) Then
-            MessageLabel.Text = ZipResultEditNotice
+            MessageLabel.PlainText = ZipResultEditNotice
             Return
         End If
         Dim isFolder As Boolean
@@ -596,21 +652,11 @@ Partial Public Class ExplorerForm
     Private Function RenameCandidateAt(pane As ExplorerPane, index As Integer, ByRef isFolder As Boolean) As String
         isFolder = False
         If index < 0 Then Return Nothing
-        Dim path As String
-        If pane.IsShowingResults Then
-            If index >= pane.ResultRows.Count Then Return Nothing
-            Dim row As SearchResultRow = pane.ResultRows(index)
-            If row.Kind <> SearchRowKind.Item OrElse row.Status <> SearchRowStatus.Normal OrElse IsZipResultRow(pane, row) Then Return Nothing
-            path = row.FullPath
-            isFolder = row.IsFolder
-        Else
-            If pane.Contents Is Nothing OrElse index >= pane.Contents.Entries.Count Then Return Nothing
-            Dim entry As FileEntry = pane.Contents.Entries(index)
-            path = IO.Path.Combine(pane.Contents.Path, entry.Name)
-            isFolder = entry.IsDirectory
-        End If
-        If FolderPath.GetParent(path) Is Nothing Then Return Nothing
-        Return path
+        If Not pane.IsShowingResults AndAlso pane.Contents Is Nothing Then Return Nothing
+        Dim row As SelectionRow = SelectionRowAt(pane, index)
+        ' 検索結果の zip の中の項目は、名前を変えない（見出しの行は IsZipResultRow を見ずに外れる）
+        Dim isZipResult As Boolean = row IsNot Nothing AndAlso row.FromResults AndAlso Not row.IsHeader AndAlso IsZipResultRow(pane, pane.ResultRows(index))
+        Return SelectionTargets.RenameCandidate(row, isZipResult, isFolder)
     End Function
 
     ''' <summary>F2 で始めた編集だけを通す。名前は、拡張子の前までを選んだ状態にする（標準エクスプローラと同じ。02 §5.4）。</summary>
@@ -702,12 +748,12 @@ Partial Public Class ExplorerForm
             If String.Equals(newName, target.Name, StringComparison.Ordinal) Then Return
             Dim problem As String = FileNameProblemText(newName)
             If problem IsNot Nothing Then
-                MessageLabel.Text = problem
+                MessageLabel.PlainText = problem
                 Return
             End If
-            If shown Is Nothing OrElse _fileOperationRunning Then
+            If shown Is Nothing OrElse _operations.AnyActive Then
                 ' 確定したときに、ほかのファイル操作・名前の変更をしていた（印を付けられなかった）
-                MessageLabel.Text = "ほかのファイル操作の途中なので、名前を変えませんでした"
+                MessageLabel.PlainText = "ほかのファイル操作の途中なので、名前を変えませんでした"
                 Return
             End If
             If FileNameRules.ExtensionChanges(target.Name, newName, target.IsFolder) AndAlso
@@ -723,9 +769,9 @@ Partial Public Class ExplorerForm
             ' 同じ名前の項目があれば変えない（大文字小文字だけを変えるときは自分なので見ない。UI スレッドの外で確かめる）
             If Not String.Equals(newName, target.Name, StringComparison.OrdinalIgnoreCase) Then
                 Dim exists As Boolean = Await Task.Run(Function() ItemExists(newPath))
-                If IsDisposed OrElse _fileOperationRunning Then Return
+                If IsDisposed OrElse _operations.AnyActive Then Return
                 If exists Then
-                    MessageLabel.Text = "「" & newName & "」がもうあるので、名前を変えませんでした"
+                    MessageLabel.PlainText = "「" & newName & "」がもうあるので、名前を変えませんでした"
                     Return
                 End If
             End If
@@ -750,6 +796,10 @@ Partial Public Class ExplorerForm
                 End If
                 AfterFileOperation(applied, New List(Of String)())
             End If
+        Catch ex As Exception
+            ' 想定外（記録して知らせる。Async Sub の外へ出さない。B-EX-12 (c)）
+            AppServices.Log.Write(LogLevel.Error, "名前の変更の途中で想定外のエラー", ex)
+            If Not IsDisposed Then MessageLabel.PlainText = "名前を変えられませんでした（ログを確認してください）"
         Finally
             EndPendingRename(shown)
         End Try
@@ -794,17 +844,17 @@ Partial Public Class ExplorerForm
                                                  Optional created As IEnumerable(Of String) = Nothing) As Task(Of FileOperationResult)
         Dim label As String = name & "（" & paths.Count.ToString(Globalization.CultureInfo.InvariantCulture) & " 件）"
         Dim involved As List(Of String) = paths.Concat(If(created, Enumerable.Empty(Of String)())).ToList()
-        _fileOperationRunning = True
+        _operations.Begin(OperationKind.Transfer)
         Try
             Dim result As FileOperationResult = Await ShellFileOperation.RunAsync(label, Handle, flags, build, AppServices.Log)
             If Not IsDisposed Then
                 Select Case result.Outcome
                     Case FileOperationOutcome.Completed
-                        MessageLabel.Text = done
+                        MessageLabel.PlainText = done
                     Case FileOperationOutcome.Canceled
-                        MessageLabel.Text = canceled
+                        MessageLabel.PlainText = canceled
                     Case Else
-                        MessageLabel.Text = failed & "（" & If(ShellPathLimit.Describe(result.HResult, involved), result.Message) & "）"
+                        MessageLabel.PlainText = failed & "（" & If(ShellPathLimit.Describe(result.HResult, involved), result.Message) & "）"
                 End Select
             End If
             Return result
@@ -812,12 +862,12 @@ Partial Public Class ExplorerForm
                                    TypeOf ex Is Runtime.InteropServices.COMException
             ' 項目が見つからない・アクセスできない・長いパスを扱えないなど（操作を始める前）
             AppServices.Log.Write(LogLevel.Warning, label & "を始められなかった: " & String.Join(", ", paths), ex)
-            If Not IsDisposed Then MessageLabel.Text = failed & "（" & If(ShellPathLimit.Describe(ex, involved), ex.Message) & "）"
+            If Not IsDisposed Then MessageLabel.PlainText = failed & "（" & If(ShellPathLimit.Describe(ex, involved), ex.Message) & "）"
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Error, label & "の途中で想定外のエラー: " & String.Join(", ", paths), ex)
-            If Not IsDisposed Then MessageLabel.Text = failed & "（ログを確認してください）"
+            If Not IsDisposed Then MessageLabel.PlainText = failed & "（ログを確認してください）"
         Finally
-            _fileOperationRunning = False
+            _operations.Finish(OperationKind.Transfer)
         End Try
         Return Nothing
     End Function
@@ -828,7 +878,7 @@ Partial Public Class ExplorerForm
         ' zip の中の項目は切り取れない。コピーは、取り出してからクリップボードに入れる（02 §5.6。M4-109。検索結果の zip の中の項目も。M4-112）
         If InZipView(ActivePane) OrElse ZipResultsSelected Then
             If cut Then
-                MessageLabel.Text = ZipCutNotice
+                MessageLabel.PlainText = ZipCutNotice
             Else
                 CopyZipSelection()
             End If
@@ -838,11 +888,11 @@ Partial Public Class ExplorerForm
         If paths.Count = 0 Then Return
         Try
             FileClipboard.SetFiles(paths, cut)
-            MessageLabel.Text = ItemsText(paths) & If(cut, " を切り取りました", " をコピーしました")
+            MessageLabel.PlainText = ItemsText(paths) & If(cut, " を切り取りました", " をコピーしました")
         Catch ex As Runtime.InteropServices.ExternalException
             ' ほかのアプリがクリップボードを開いたまま（想定内）
             AppServices.Log.Write(LogLevel.Warning, "ファイルをクリップボードに入れられなかった", ex)
-            MessageLabel.Text = If(cut, "切り取れませんでした", "コピーできませんでした") & "（ほかのアプリがクリップボードを使っています）"
+            MessageLabel.PlainText = If(cut, "切り取れませんでした", "コピーできませんでした") & "（ほかのアプリがクリップボードを使っています）"
         End Try
     End Sub
 
@@ -863,22 +913,22 @@ Partial Public Class ExplorerForm
         If paths.Count = 0 Then
             ' サイドバーのグループ・節の見出し
             If SidebarCommandActive() Then
-                MessageLabel.Text = "パスをコピーする項目を選んでください"
+                MessageLabel.PlainText = "パスをコピーする項目を選んでください"
             ElseIf ActivePane.IsShowingDrives Then
                 ' ドライブの一覧で行を選んでいない（02 §5.7。M4-273）
-                MessageLabel.Text = DriveListSelectNotice
+                MessageLabel.PlainText = DriveListSelectNotice
             End If
             Return
         End If
         Dim lines As List(Of String) = paths.Select(Function(path) LongPath.ToNormal(path)).ToList()
         Try
             Clipboard.SetDataObject(String.Join(vbCrLf, lines), True, 5, 100)
-            MessageLabel.Text = If(lines.Count = 1, "パスをコピーしました: " & lines(0),
+            MessageLabel.PlainText = If(lines.Count = 1, "パスをコピーしました: " & lines(0),
                                    lines.Count.ToString("N0", Globalization.CultureInfo.CurrentCulture) & " 個のパスをコピーしました")
         Catch ex As Runtime.InteropServices.ExternalException
             ' ほかのアプリがクリップボードを開いたまま（想定内）
             AppServices.Log.Write(LogLevel.Warning, "パスをクリップボードに入れられなかった", ex)
-            MessageLabel.Text = "パスをコピーできませんでした（ほかのアプリがクリップボードを使っています）"
+            MessageLabel.PlainText = "パスをコピーできませんでした（ほかのアプリがクリップボードを使っています）"
         End Try
     End Sub
 
@@ -895,13 +945,13 @@ Partial Public Class ExplorerForm
             GroupBy(Function(item) item.Item1, StringComparer.OrdinalIgnoreCase).Select(Function(group) group.First()).ToList()
         ' ドライブの一覧で行を選んでいなければ、知らせる（表示中の場所には効かせない。02 §5.7。M4-273）
         If items.Count = 0 AndAlso ActivePane.IsShowingDrives Then
-            MessageLabel.Text = DriveListSelectNotice
+            MessageLabel.PlainText = DriveListSelectNotice
             Return
         End If
         Dim targets As List(Of RevealTarget) = ExplorerReveal.Plan(items)
         If targets.Count = 0 Then Return
         If targets.Count > ExplorerReveal.MaxWindows Then
-            MessageLabel.Text = "開くフォルダが多すぎます（" & ExplorerReveal.MaxWindows.ToString(Globalization.CultureInfo.InvariantCulture) & " か所まで）"
+            MessageLabel.PlainText = "開くフォルダが多すぎます（" & ExplorerReveal.MaxWindows.ToString(Globalization.CultureInfo.InvariantCulture) & " か所まで）"
             Return
         End If
         For Each target As RevealTarget In targets
@@ -913,7 +963,7 @@ Partial Public Class ExplorerForm
                 ' 見つからない・つながらない・長すぎるパス・シェルの名前空間が対応しないなど（HRESULT によって例外の型が変わるので、すべて受ける。
                 ' Async Sub の外へ出さない）
                 AppServices.Log.Write(LogLevel.Warning, "標準エクスプローラで開けなかった: " & target.Folder, ex)
-                If Not IsDisposed Then MessageLabel.Text = "標準エクスプローラで開けませんでした（" & If(ShellPathLimit.Describe(ex, target.Items.Concat({target.Folder})), ex.Message) & "）"
+                If Not IsDisposed Then MessageLabel.PlainText = "標準エクスプローラで開けませんでした（" & If(ShellPathLimit.Describe(ex, target.Items.Concat({target.Folder})), ex.Message) & "）"
                 Return
             End Try
         Next
@@ -964,12 +1014,12 @@ Partial Public Class ExplorerForm
         Dim target As Tuple(Of String, Boolean) = TerminalTarget(matchingPath)
         If target Is Nothing Then
             ' ドライブの一覧で行を選んでいない（02 §5.7。M4-273）
-            If Not SidebarCommandActive() AndAlso ActivePane.IsShowingDrives Then MessageLabel.Text = DriveListSelectNotice
+            If Not SidebarCommandActive() AndAlso ActivePane.IsShowingDrives Then MessageLabel.PlainText = DriveListSelectNotice
             Return
         End If
         ' zip の中の場所は、ターミナルに渡せない（02 §5.6。M4-106）
         If IsZipVirtual(ActivePane, target.Item1, target.Item2) Then
-            MessageLabel.Text = ZipUnavailableNotice
+            MessageLabel.PlainText = ZipUnavailableNotice
             Return
         End If
         Dim folder As String = Nothing
@@ -980,33 +1030,31 @@ Partial Public Class ExplorerForm
                 ' サイドバーのクイックアクセスの項目の表示用の表記が、今も同じ場所を指すかを確かめる（指さなければ照合用の表記で開いて知らせる。07 §1 #315）
                 path = Await AppServices.ChooseOpenPathAsync(path, matchingPath)
                 If IsDisposed Then Return
-                If Not String.Equals(path, target.Item1, StringComparison.Ordinal) Then MessageLabel.Text = AppServices.DisplayPathFallbackNotice(path)
+                If Not String.Equals(path, target.Item1, StringComparison.Ordinal) Then MessageLabel.PlainText = AppServices.DisplayPathFallbackNotice(path)
             End If
             folder = FolderPath.Normalize(If(target.Item2, path, FolderPath.GetParent(path)))
             If folder Is Nothing Then Return
             Dim status As LocationStatus = (Await AppServices.Locations.CheckAsync(folder, LocationProbe.OpenTimeout, readInsideUnavailableRoot:=True)).Status
             If IsDisposed Then Return
-            If status = LocationStatus.Missing Then
-                AppServices.Log.Write(LogLevel.Info, "ターミナルで開くフォルダが見つからないので開かなかった: " & folder)
-                MessageLabel.Text = "フォルダが見つかりません: " & folder
-                Return
-            ElseIf status = LocationStatus.Unavailable Then
-                AppServices.Log.Write(LogLevel.Info, "ターミナルで開くフォルダにアクセスできないので開かなかった: " & folder)
-                MessageLabel.Text = "場所にアクセスできません（未接続）: " & folder
-                Return
-            End If
+            If Not AllowsFolderStatus(status, folder, "ターミナルで開く") Then Return
             Dim settings As Core.Settings.ExternalAppsSettings = AppServices.Settings.ExternalApps
             ' 空白・引用符だけの値は、設定していないものとして既定の候補を使う
             Dim configured As Boolean = TerminalCommand.CleanFileName(settings.TerminalPath).Length > 0
             Dim candidates As List(Of TerminalLaunch)
             If configured Then
+                ' 名前だけの実行ファイルは起こさない（このアプリの今のフォルダなどにある同じ名前の exe が動きうる。02 §5.4。S-07）
+                If ExternalEditor.NormalizeExecutablePath(settings.TerminalPath) Is Nothing Then
+                    AppServices.Log.Write(LogLevel.Info, "ターミナルの実行ファイルが絶対パスでないので起こさなかった: " & settings.TerminalPath)
+                    MessageLabel.PlainText = "ターミナルの実行ファイルは、フォルダから始まるパス（C:\... など）で指定してください"
+                    Return
+                End If
                 candidates = New List(Of TerminalLaunch) From {New TerminalLaunch(settings.TerminalPath, settings.TerminalArguments)}
             Else
                 candidates = Await Task.Run(Function() TerminalCommand.DefaultCandidates(AddressOf IO.File.Exists, AddressOf Environment.GetEnvironmentVariable,
                                                                                          AddressOf Environment.ExpandEnvironmentVariables))
                 If IsDisposed Then Return
                 If candidates.Count = 0 Then
-                    MessageLabel.Text = "ターミナルが見つかりません（設定でターミナルを指定してください）"
+                    MessageLabel.PlainText = "ターミナルが見つかりません（設定でターミナルを指定してください）"
                     Return
                 End If
             End If
@@ -1014,37 +1062,32 @@ Partial Public Class ExplorerForm
                 Dim problem As TerminalProblem
                 Dim launch As TerminalLaunch = TerminalCommand.Prepare(candidate.FileName, candidate.Arguments, folder, problem)
                 If problem = TerminalProblem.TooLong Then
-                    MessageLabel.Text = "パスが長すぎるので、ターミナルで開けません: " & folder
+                    MessageLabel.PlainText = "パスが長すぎるので、ターミナルで開けません: " & folder
                     Return
                 ElseIf problem = TerminalProblem.UnsafePath Then
                     ' .cmd・.bat などには、cmd.exe が解釈する文字を含むパスを安全に渡せない（02 §5.4・§8）
                     AppServices.Log.Write(LogLevel.Info, "ターミナルに渡せないパスなので開かなかった: " & folder)
-                    MessageLabel.Text = "このパスはターミナルに渡せません"
+                    MessageLabel.PlainText = "このパスはターミナルに渡せません"
                     Return
                 End If
                 Try
-                    Await Task.Run(
-                        Sub()
-                            Dim info As New ProcessStartInfo(launch.FileName, launch.Arguments) With {.UseShellExecute = False, .WorkingDirectory = launch.WorkingDirectory}
-                            Using process As Process = Process.Start(info)
-                            End Using
-                        End Sub)
+                    Await Platform.ExternalProgram.StartAsync(launch.FileName, launch.Arguments, launch.WorkingDirectory)
                     AppServices.Log.Write(LogLevel.Info, "ターミナルで開いた: " & folder & "（" & launch.FileName & "）")
                     Return
                 Catch ex As Exception When Not TypeOf ex Is OperationCanceledException
                     ' 実行ファイルがない・起動できない・使えないパス（想定内。型は起動の失敗のしかたで変わる）。既定なら次の候補へ
                     AppServices.Log.Write(LogLevel.Warning, "ターミナルを起動できなかった: " & launch.FileName, ex)
                     If configured Then
-                        If Not IsDisposed Then MessageLabel.Text = "ターミナルを起動できませんでした（設定を確かめてください）"
+                        If Not IsDisposed Then MessageLabel.PlainText = "ターミナルを起動できませんでした（設定を確かめてください）"
                         Return
                     End If
                 End Try
             Next
-            If Not IsDisposed Then MessageLabel.Text = "ターミナルを起動できませんでした"
+            If Not IsDisposed Then MessageLabel.PlainText = "ターミナルを起動できませんでした"
         Catch ex As Exception
             ' 想定外（候補を探せない・場所を確かめられないなど）。記録して知らせる（Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Error, "ターミナルで開く途中で想定外のエラー: " & folder, ex)
-            If Not IsDisposed Then MessageLabel.Text = "ターミナルを開けませんでした（ログを確認してください）"
+            If Not IsDisposed Then MessageLabel.PlainText = "ターミナルを開けませんでした（ログを確認してください）"
         Finally
             _openingTerminal = False
         End Try
@@ -1064,7 +1107,7 @@ Partial Public Class ExplorerForm
             ' ドライブの一覧では、選んでいる行のドライブ・共有（選んでいなければ出さない。一覧はフォルダではない。02 §5.7。M4-270）
             paths = SelectedDriveRoots(ActivePane)
             If paths.Count = 0 Then
-                MessageLabel.Text = DriveListSelectNotice
+                MessageLabel.PlainText = DriveListSelectNotice
                 Return
             End If
         ElseIf paths.Count = 0 Then
@@ -1075,7 +1118,7 @@ Partial Public Class ExplorerForm
         ' ドライブの直下・共有（親がない）を含む複数も、まとめて出せない
         If paths.Count > 1 AndAlso (paths.Any(Function(path) FolderPath.GetParent(path) Is Nothing) OrElse
                                     paths.Select(Function(path) FolderPath.GetParent(path)).Distinct(StringComparer.OrdinalIgnoreCase).Count() > 1) Then
-            MessageLabel.Text = "親フォルダの違う項目のプロパティは、まとめて出せません"
+            MessageLabel.PlainText = "親フォルダの違う項目のプロパティは、まとめて出せません"
             Return
         End If
         ShowShellProperties(paths)
@@ -1088,7 +1131,7 @@ Partial Public Class ExplorerForm
         Catch ex As Exception
             ' 見つからない・つながらない・シェルが対応しないなど（HRESULT によって例外の型が変わるので、すべて受ける。Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Warning, "プロパティを出せなかった: " & String.Join(", ", paths), ex)
-            If Not IsDisposed Then MessageLabel.Text = "プロパティを出せませんでした（" & If(ShellPathLimit.Describe(ex, paths), ex.Message) & "）"
+            If Not IsDisposed Then MessageLabel.PlainText = "プロパティを出せませんでした（" & If(ShellPathLimit.Describe(ex, paths), ex.Message) & "）"
         End Try
     End Sub
 

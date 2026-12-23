@@ -138,15 +138,29 @@ Namespace QuickAccess
             End Try
         End Sub
 
-        ''' <summary>バックアップのファイル（新しい順）。名前の形に合うものだけ。</summary>
+        ''' <summary>
+        ''' バックアップのファイル（新しい順）。名前の形に合うものだけ。今より 1 日以上先の日時の名前（時計が進んでいた間に書いたもの）は、いちばん古いものとして
+        ''' 並べる（いつまでも「最新」として選ばれ、新しい世代を押し出さないように。B-QA-02）。
+        ''' </summary>
         Public Function List() As List(Of String)
             If Not IO.Directory.Exists(_folder) Then Return New List(Of String)()
+            Dim limit As String = (_clock() + FutureTolerance).ToString("yyyyMMdd-HHmmss-fff", Globalization.CultureInfo.InvariantCulture)
             Return IO.Directory.GetFiles(_folder, "pins-*.json").
                 Select(Function(path) New With {.Path = path, .Match = NamePattern.Match(IO.Path.GetFileName(path))}).
                 Where(Function(item) item.Match.Success).
-                OrderByDescending(Function(item) item.Match.Groups(1).Value, StringComparer.Ordinal).
-                ThenByDescending(Function(item) If(item.Match.Groups(2).Success, Integer.Parse(item.Match.Groups(2).Value, Globalization.CultureInfo.InvariantCulture), 0)).
+                OrderByDescending(Function(item) If(String.CompareOrdinal(item.Match.Groups(1).Value, limit) > 0, "", item.Match.Groups(1).Value), StringComparer.Ordinal).
+                ThenByDescending(Function(item) SuffixOf(item.Match)).
                 Select(Function(item) item.Path).ToList()
+        End Function
+
+        ''' <summary>これだけ先の日時の名前は、時計が進んでいたとみなす。</summary>
+        Private Shared ReadOnly FutureTolerance As TimeSpan = TimeSpan.FromDays(1)
+
+        ''' <summary>同じ日時の名前の後ろの番号（なければ 0。あふれる番号は 0。手で置いたファイルでも並べられるように）。</summary>
+        Private Shared Function SuffixOf(match As Match) As Integer
+            Dim number As Integer
+            If match.Groups(2).Success AndAlso Integer.TryParse(match.Groups(2).Value, Globalization.NumberStyles.None, Globalization.CultureInfo.InvariantCulture, number) Then Return number
+            Return 0
         End Function
 
         ''' <summary>読む。</summary>

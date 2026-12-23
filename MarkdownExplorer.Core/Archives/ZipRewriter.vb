@@ -23,6 +23,8 @@ Namespace Archives
         NotFound
         ''' <summary>名前の変更・足す先に、同じ名前（Windows のパスとして同じ）の項目がある。</summary>
         NameExists
+        ''' <summary>名前を変えるフォルダの配下に、名前を元のバイト列に戻せない項目がある（書き直すと文字化けが確定する。B-ZP-05）。</summary>
+        NameNotPreserved
     End Enum
 
     ''' <summary>zip の中を、わけ（<see cref="Problem"/>）があって書き直さなかった（元の zip は変えていない）。</summary>
@@ -56,113 +58,12 @@ Namespace Archives
                     Return "一覧を出した後に、zip がほかで変わりました"
                 Case ZipRewriteProblem.NotFound
                     Return "項目が見つかりません"
+                Case ZipRewriteProblem.NameNotPreserved
+                    Return "名前を元の文字コードのまま保てない項目があるので、名前を変えられません"
                 Case Else
                     Return "同じ名前の項目があります"
             End Select
         End Function
-
-    End Class
-
-    ''' <summary>
-    ''' zip の中の変更の一覧（<see cref="ZipRewriter.Rewrite"/> が、足した順に当てる。02 §5.6。M4-110）。パスは zip の中のパス（区切りは <c>/</c> か <c>\</c>）で、
-    ''' 大文字小文字は区別しない（Windows のパスとして同じになる項目は、まとめて扱う。07 §1 の 348 の (7)）。
-    ''' </summary>
-    Public NotInheritable Class ZipChanges
-
-        Private ReadOnly _items As New List(Of ZipChange)()
-
-        ''' <summary>項目（ファイル・フォルダ。フォルダは配下ごと）を消す。</summary>
-        Public Sub Delete(innerPath As String)
-            _items.Add(New ZipChange(ZipChangeKind.Delete, RequirePath(innerPath), Nothing, Nothing))
-        End Sub
-
-        ''' <summary>項目の名前（最後の要素）を newName にする。フォルダは配下の項目の名前もまとめて変える。名前は UTF-8 で書く。</summary>
-        Public Sub Rename(innerPath As String, newName As String)
-            _items.Add(New ZipChange(ZipChangeKind.Rename, RequirePath(innerPath), RequireName(newName), Nothing))
-        End Sub
-
-        ''' <summary>空のフォルダを足す（同じパスのフォルダがあれば何もしない）。</summary>
-        Public Sub AddFolder(innerPath As String)
-            _items.Add(New ZipChange(ZipChangeKind.AddFolder, RequireNewPath(innerPath), Nothing, Nothing))
-        End Sub
-
-        ''' <summary>sourcePath（ふだんの形のパス）のファイルを、Deflate で圧縮して足す。同じパスのファイルがあれば置き換える。</summary>
-        Public Sub AddFile(innerPath As String, sourcePath As String)
-            If String.IsNullOrEmpty(sourcePath) Then Throw New ArgumentException("足すファイルのパスが空です。", NameOf(sourcePath))
-            _items.Add(New ZipChange(ZipChangeKind.AddFile, RequireNewPath(innerPath), Nothing, sourcePath))
-        End Sub
-
-        ''' <summary>空のファイルを足す。同じパスのファイルがあれば置き換える。</summary>
-        Public Sub AddEmptyFile(innerPath As String)
-            _items.Add(New ZipChange(ZipChangeKind.AddFile, RequireNewPath(innerPath), Nothing, Nothing))
-        End Sub
-
-        ''' <summary>変更の数。</summary>
-        Public ReadOnly Property Count As Integer
-            Get
-                Return _items.Count
-            End Get
-        End Property
-
-        Friend ReadOnly Property Items As IReadOnlyList(Of ZipChange)
-            Get
-                Return _items
-            End Get
-        End Property
-
-        Private Shared Function RequirePath(innerPath As String) As String
-            Dim normalized As String = ArchivePath.NormalizeInner(innerPath)
-            If normalized.Length = 0 Then Throw New ArgumentException("zip の中のパスが空です。", NameOf(innerPath))
-            Return normalized
-        End Function
-
-        ''' <summary>足す項目のパス（どの要素も、名前として付けられるもの。「..」・Windows が使う名前・末尾のピリオドなどを途中にも書かない）。</summary>
-        Private Shared Function RequireNewPath(innerPath As String) As String
-            Dim normalized As String = RequirePath(innerPath)
-            For Each segment As String In normalized.Split("/"c)
-                RequireName(segment)
-            Next
-            Return normalized
-        End Function
-
-        ''' <summary>名前として付けられるか（区切り・使えない文字・Windows が使う名前・前後の空白と末尾のピリオドがない。02 §5.4 の確かめと同じ）。</summary>
-        Private Shared Function RequireName(name As String) As String
-            If name Is Nothing OrElse FileNameRules.Check(name) <> FileNameProblem.None OrElse Not String.Equals(name, FileNameRules.Clean(name), StringComparison.Ordinal) Then
-                Throw New ArgumentException("名前に使えません: " & name, NameOf(name))
-            End If
-            Return name
-        End Function
-
-    End Class
-
-    ''' <summary>zip の中の変更の種類。</summary>
-    Friend Enum ZipChangeKind
-        Delete
-        Rename
-        AddFolder
-        AddFile
-    End Enum
-
-    ''' <summary>zip の中の変更 1 つ（<see cref="ZipChanges"/>）。</summary>
-    Friend NotInheritable Class ZipChange
-
-        Public Sub New(kind As ZipChangeKind, innerPath As String, newName As String, sourcePath As String)
-            Me.Kind = kind
-            Me.InnerPath = innerPath
-            Me.NewName = newName
-            Me.SourcePath = sourcePath
-        End Sub
-
-        Public ReadOnly Property Kind As ZipChangeKind
-
-        ''' <summary>そろえた中のパス（<see cref="ArchivePath.NormalizeInner"/>）。</summary>
-        Public ReadOnly Property InnerPath As String
-
-        ''' <summary>名前の変更の新しい名前。</summary>
-        Public ReadOnly Property NewName As String
-
-        ''' <summary>足すファイル（空のファイル・フォルダは Nothing）。</summary>
-        Public ReadOnly Property SourcePath As String
 
     End Class
 
@@ -249,7 +150,7 @@ Namespace Archives
                     Dim catalog As ZipCatalog = ZipCatalog.Read(original, _legacyEncoding)
                     If Not String.Equals(catalog.Fingerprint, expectedFingerprint, StringComparison.Ordinal) Then Throw New ZipRewriteException(ZipRewriteProblem.Changed, zipPath)
                     If catalog.IsZip64 OrElse catalog.Entries.Any(Function(entry) entry.UsesZip64) Then Throw New ZipRewriteException(ZipRewriteProblem.Zip64, zipPath)
-                    Dim items As List(Of RewriteItem) = Apply(catalog, changes)
+                    Dim items As List(Of RewriteItem) = Apply(catalog, changes, _legacyEncoding, token)
                     If items.Count > MaxEntries Then Throw New ZipRewriteException(ZipRewriteProblem.NeedsZip64, zipPath)
                     ' (2) 同じフォルダの隠しの一時ファイルに書く
                     DeleteStaleFiles(folder, zipName)
@@ -272,7 +173,7 @@ Namespace Archives
                 handedOver = True
                 Install(temporary, zipPath, folder, zipName, attributes)
             Finally
-                If Not handedOver AndAlso temporary IsNot Nothing Then DeleteQuietly(temporary, "zip の一時ファイル")
+                If Not handedOver AndAlso temporary IsNot Nothing Then ZipTemporaryFiles.DeleteQuietly(_log, temporary, "zip の一時ファイル")
             End Try
         End Sub
 
@@ -319,7 +220,7 @@ Namespace Archives
                 Verify(destinationPath, items)
                 completed = True
             Finally
-                If created AndAlso Not completed Then DeleteQuietly(destinationPath, "zip の写しの書きかけ")
+                If created AndAlso Not completed Then ZipTemporaryFiles.DeleteQuietly(_log, destinationPath, "zip の写しの書きかけ")
             End Try
         End Sub
 
@@ -339,17 +240,19 @@ Namespace Archives
         End Function
 
         ''' <summary>目録の項目に changes を順に当て、書く項目（元の項目は目録の順、足した項目はその後に足した順）を返す。</summary>
-        Private Shared Function Apply(catalog As ZipCatalog, changes As ZipChanges) As List(Of RewriteItem)
+        Private Shared Function Apply(catalog As ZipCatalog, changes As ZipChanges, legacyEncoding As Encoding, token As CancellationToken) As List(Of RewriteItem)
             Dim items As New ItemSet()
             For Each entry As ZipEntryInfo In catalog.Entries
                 items.Add(New RewriteItem(entry, entry.InnerPath, entry.IsDirectory, Nothing))
             Next
             For Each change As ZipChange In changes.Items
+                ' 変更の数 × 項目の数の処理なので、1 つ当てるごとに取り消しを見る（B-ZP-10）
+                token.ThrowIfCancellationRequested()
                 Select Case change.Kind
                     Case ZipChangeKind.Delete
                         If items.RemoveUnder(change.InnerPath) = 0 Then Throw New ZipRewriteException(ZipRewriteProblem.NotFound, change.InnerPath)
                     Case ZipChangeKind.Rename
-                        Rename(items, change.InnerPath, change.NewName)
+                        Rename(items, change.InnerPath, change.NewName, legacyEncoding)
                     Case ZipChangeKind.AddFolder
                         RequireNoFileAbove(items, change.InnerPath)
                         If items.IsFile(change.InnerPath) Then Throw New ZipRewriteException(ZipRewriteProblem.NameExists, change.InnerPath)
@@ -365,7 +268,7 @@ Namespace Archives
         End Function
 
         ''' <summary>innerPath とその配下の項目の名前を、最後の要素を newName にした名前に変える（大文字小文字だけの変更もできる）。</summary>
-        Private Shared Sub Rename(items As ItemSet, innerPath As String, newName As String)
+        Private Shared Sub Rename(items As ItemSet, innerPath As String, newName As String, legacyEncoding As Encoding)
             Dim slash As Integer = innerPath.LastIndexOf("/"c)
             Dim target As String = If(slash < 0, newName, innerPath.Substring(0, slash + 1) & newName)
             Dim affected As List(Of RewriteItem) = items.Under(innerPath)
@@ -373,6 +276,11 @@ Namespace Archives
             If Not String.Equals(target, innerPath, StringComparison.OrdinalIgnoreCase) AndAlso (items.IsFile(target) OrElse items.IsFolder(target)) Then
                 Throw New ZipRewriteException(ZipRewriteProblem.NameExists, target)
             End If
+            ' 名前は読んだ文字から UTF-8 で書き直すので、元のバイト列に戻らない名前（UTF-8 の印のない Mac・Linux 製の zip を別の文字コードで読んだ・壊れた並び）が
+            ' あると、文字化けが確定する。そのときは断る（B-ZP-05）
+            For Each item As RewriteItem In affected
+                If item.Original IsNot Nothing AndAlso Not item.Original.RoundTripsName(legacyEncoding) Then Throw New ZipRewriteException(ZipRewriteProblem.NameNotPreserved, item.Original.InnerPath)
+            Next
             For Each item As RewriteItem In affected
                 item.InnerPath = target & item.InnerPath.Substring(innerPath.Length)
                 item.Renamed = True
@@ -765,52 +673,76 @@ Namespace Archives
 
         ''' <summary>
         ''' 一時ファイルを zip の名前に置き換える（退避先〔同じフォルダの隠しの <c>.&lt;名前&gt;.&lt;乱数&gt;.bak</c>〕を付ける。元のファイルの属性・代替データ
-        ''' ストリームを引き継ぐ）。置き換えた後に属性を元の zip のものにそろえ、退避先を消す。置き換えられなければ、zip の名前のファイルを戻してから投げ直す。
+        ''' ストリームを引き継ぐ）。置き換えた後に属性を元の zip のものにそろえ、退避先を消す。置き換えられなければ、zip の名前のファイルを戻してから投げ直す（書き直した zip を zip の名前に移せたときは、成功として扱う。<see cref="Recover"/>）。
         ''' </summary>
         Private Sub Install(temporary As String, zipPath As String, folder As String, zipName As String, attributes As FileAttributes)
             Dim backup As String = Path.Combine(folder, ZipCreator.SideFileName(zipName, BackupExtension))
             Try
                 _replace(LongPath.ToExtended(temporary), LongPath.ToExtended(zipPath), LongPath.ToExtended(backup))
             Catch ex As Exception
-                ' どの例外でも、zip の名前のファイルを戻し、一時ファイルを片付けてから投げ直す
+                ' どの例外でも、zip の名前のファイルを戻し、一時ファイルを片付ける。書き直した zip を zip の名前に移せたときは成功として扱い（名前に入った中身と、
+                ' 知らせる結果を合わせる）、後始末へ進む。それ以外は投げ直す
                 _log.Write(LogLevel.Warning, "zip を置き換えられなかった: " & zipPath, ex)
-                Recover(temporary, zipPath, backup, attributes)
-                If IsSharingViolation(ex) Then Throw New ZipRewriteException(ZipRewriteProblem.InUse, zipPath, ex)
-                Throw
+                If Recover(temporary, zipPath, backup, attributes) Then
+                    _log.Write(LogLevel.Warning, "置き換えは失敗したが、書き直した zip が zip の名前に入ったので、成功として扱う: " & zipPath)
+                Else
+                    If IsSharingViolation(ex) Then Throw New ZipRewriteException(ZipRewriteProblem.InUse, zipPath, ex)
+                    Throw
+                End If
             End Try
             SetAttributesQuietly(zipPath, attributes)
-            DeleteQuietly(backup, "書き直した zip の退避先")
+            ' 退避先は元の zip なので、隠し属性を持たない（本物の File.Replace で確かめた。B-ZP-04）。消せずに残ったときに、次の片付け（隠しのものだけを消す）の
+            ' 対象から外れないよう、消す前に隠す
+            HideQuietly(backup)
+            ZipTemporaryFiles.DeleteQuietly(_log, backup, "書き直した zip の退避先")
+        End Sub
+
+        ''' <summary>ファイルに隠し属性を足す（できなくても、記録するだけ）。</summary>
+        Private Sub HideQuietly(filePath As String)
+            Try
+                Dim extended As String = LongPath.ToExtended(filePath)
+                If Not File.Exists(extended) Then Return
+                File.SetAttributes(extended, File.GetAttributes(extended) Or FileAttributes.Hidden)
+            Catch ex As Exception When TypeOf ex Is IOException OrElse TypeOf ex Is UnauthorizedAccessException
+                _log.Write(LogLevel.Warning, "書き直した zip の退避先を隠せなかった: " & filePath, ex)
+            End Try
         End Sub
 
         ''' <summary>
         ''' 置き換えに失敗した後の片付け。zip の名前のファイルが残っていれば（置き換えていない）一時ファイルを消す。なくなっていれば
         ''' （ERROR_UNABLE_TO_MOVE_REPLACEMENT〔1176〕・ERROR_UNABLE_TO_MOVE_REPLACEMENT_2〔1177〕など）、退避先（元の zip）か、なければ一時ファイルを
         ''' zip の名前に戻す。zip の名前のファイルがない間は、一時ファイルも退避先も消さない。
+        ''' 文書の保存（<c>TransferFile</c>）は新しい中身を先に、zip は元の zip を先に戻す。知らせる結果（成功・失敗）は、どちらも、名前に入った中身と合わせる。
+        ''' 戻り値は、書き直した zip（一時ファイル）を zip の名前に移せたときだけ True（成功として扱う）。元の zip を戻したとき・戻せなかったときは False（失敗として知らせる）。
         ''' </summary>
-        Private Sub Recover(temporary As String, zipPath As String, backup As String, attributes As FileAttributes)
+        Private Function Recover(temporary As String, zipPath As String, backup As String, attributes As FileAttributes) As Boolean
             Dim zip As String = LongPath.ToExtended(zipPath)
             If File.Exists(zip) Then
-                DeleteQuietly(temporary, "zip の一時ファイル")
+                ZipTemporaryFiles.DeleteQuietly(_log, temporary, "zip の一時ファイル")
                 If File.Exists(LongPath.ToExtended(backup)) Then _log.Write(LogLevel.Warning, "置き換えに失敗した zip の退避先が残った（次に書き直すときに消す）: " & backup)
-                Return
+                Return False
             End If
+            Dim installed As Boolean = False
             Try
                 If File.Exists(LongPath.ToExtended(backup)) Then
                     File.Move(LongPath.ToExtended(backup), zip)
                     _log.Write(LogLevel.Warning, "置き換えに失敗したので、元の zip を戻した: " & zipPath)
-                    DeleteQuietly(temporary, "zip の一時ファイル")
+                    ZipTemporaryFiles.DeleteQuietly(_log, temporary, "zip の一時ファイル")
                 ElseIf File.Exists(LongPath.ToExtended(temporary)) Then
                     File.Move(LongPath.ToExtended(temporary), zip)
+                    installed = True
                     _log.Write(LogLevel.Warning, "置き換えに失敗し、元の zip がないので、書き直した zip を zip の名前に移した: " & zipPath)
                 Else
                     _log.Write(LogLevel.Error, "置き換えに失敗し、zip を戻せなかった（元の zip も一時ファイルもない）: " & zipPath)
-                    Return
+                    Return False
                 End If
                 SetAttributesQuietly(zipPath, attributes)
             Catch ex As Exception When TypeOf ex Is IOException OrElse TypeOf ex Is UnauthorizedAccessException
                 _log.Write(LogLevel.Error, "置き換えに失敗した zip を戻せなかった（退避先・一時ファイルは残す）: " & zipPath, ex)
+                Return False
             End Try
-        End Sub
+            Return installed
+        End Function
 
         ''' <summary>zip の属性を、書き直す前の属性にそろえる（一時ファイルの隠し属性を残さない。できなくても zip はできているので、記録するだけ）。</summary>
         Private Sub SetAttributesQuietly(zipPath As String, attributes As FileAttributes)
@@ -826,37 +758,7 @@ Namespace Archives
         ''' （書いている途中のものは開いたままなので、消せずに残る）。
         ''' </summary>
         Private Sub DeleteStaleFiles(folder As String, zipName As String)
-            Dim prefix As String = "." & ZipCreator.NameHead(zipName) & "."
-            Try
-                For Each candidate As String In Directory.EnumerateFiles(LongPath.ToExtended(folder), prefix & "*")
-                    Dim name As String = Path.GetFileName(candidate)
-                    If Not ZipCreator.IsTemporaryName(name, prefix) AndAlso Not ZipCreator.IsTemporaryName(name, prefix, BackupExtension) Then Continue For
-                    ' 1 つを確かめられなくても（ほかが同時に消したなど）、残りの候補は見る
-                    Try
-                        If (File.GetAttributes(candidate) And FileAttributes.Hidden) = 0 Then Continue For
-                    Catch ex As Exception When TypeOf ex Is IOException OrElse TypeOf ex Is UnauthorizedAccessException
-                        _log.Write(LogLevel.Warning, "前に残った zip の一時ファイル・退避先を確かめられなかった: " & LongPath.ToNormal(candidate), ex)
-                        Continue For
-                    End Try
-                    _log.Write(LogLevel.Info, "前に残った zip の一時ファイル・退避先を消す: " & LongPath.ToNormal(candidate))
-                    DeleteQuietly(LongPath.ToNormal(candidate), "前に残った zip の一時ファイル・退避先")
-                Next
-            Catch ex As Exception When TypeOf ex Is IOException OrElse TypeOf ex Is UnauthorizedAccessException
-                _log.Write(LogLevel.Warning, "前に残った zip の一時ファイル・退避先を確かめられなかった: " & folder, ex)
-            End Try
-        End Sub
-
-        ''' <summary>ファイルを消す（消せなければ記録するだけ。消すのを妨げる読み取り専用だけを外す）。</summary>
-        Private Sub DeleteQuietly(filePath As String, what As String)
-            Try
-                Dim extended As String = LongPath.ToExtended(filePath)
-                If Not File.Exists(extended) Then Return
-                Dim attributes As FileAttributes = File.GetAttributes(extended)
-                If (attributes And FileAttributes.ReadOnly) <> 0 Then File.SetAttributes(extended, attributes And Not FileAttributes.ReadOnly)
-                File.Delete(extended)
-            Catch ex As Exception When TypeOf ex Is IOException OrElse TypeOf ex Is UnauthorizedAccessException
-                _log.Write(LogLevel.Warning, what & "を消せなかった: " & filePath, ex)
-            End Try
+            ZipTemporaryFiles.DeleteStale(_log, folder, zipName, True, BackupExtension, "zip の一時ファイル・退避先")
         End Sub
 
         ''' <summary>stream の offset から count バイト（足りなければ <see cref="InvalidDataException"/>）。</summary>

@@ -51,6 +51,7 @@ Partial Class AssociationSettingsPage
         'ExeLabel
         '
         Me.ExeLabel.AutoEllipsis = True
+        Me.ExeLabel.UseMnemonic = False
         Me.ExeLabel.Dock = System.Windows.Forms.DockStyle.Top
         Me.ExeLabel.ForeColor = System.Drawing.SystemColors.GrayText
         Me.ExeLabel.Location = New System.Drawing.Point(0, 44)

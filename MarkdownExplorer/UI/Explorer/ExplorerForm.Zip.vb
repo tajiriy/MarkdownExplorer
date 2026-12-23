@@ -2,6 +2,7 @@
 Imports MarkdownExplorer.Core.Archives
 Imports MarkdownExplorer.Core.FileSystem
 Imports MarkdownExplorer.Core.Logging
+Imports MarkdownExplorer.Core.Notices
 Imports MarkdownExplorer.Platform
 
 ' エクスプローラウィンドウの zip の処理（02 §5.6。04 §15。M4-105〜）。処理は UI スレッドの外で行い、0.5 秒で終わらなければ進み具合の窓（ZipProgressForm）を
@@ -106,19 +107,65 @@ Partial Public Class ExplorerForm
     ''' <summary>zip の処理を始める（ファイル操作をしているのと同じ扱いにする）。</summary>
     Private Sub BeginZipJob(job As ZipJob)
         _zipJob = job
-        _fileOperationRunning = True
+        _operations.Begin(OperationKind.Zip)
     End Sub
 
     ''' <summary>zip の処理を終える（進み具合の窓を閉じる。途中でウィンドウを閉じようとしていたら、閉じ直す）。</summary>
     Private Sub EndZipJob(job As ZipJob)
         job.CloseWindow()
         If _zipJob Is job Then _zipJob = Nothing
-        _fileOperationRunning = False
+        _operations.Finish(OperationKind.Zip)
         If _closeAfterZipJob AndAlso Not IsDisposed Then
             _closeAfterZipJob = False
             BeginInvoke(New MethodInvoker(AddressOf Close))
         End If
     End Sub
+
+    ''' <summary>
+    ''' zip の処理 1 つの枠（RF-14。M4-359d）。処理を始め（<see cref="BeginZipJob"/>）、body を行い、失敗・取り消しは texts の文で記録して知らせ
+    ''' （<see cref="ReportZipFailure"/>）、終える（<see cref="EndZipJob"/>）。body の中身（確かめる・実行する・結果を知らせる）は呼び出し側が持つ。
+    ''' </summary>
+    ''' <returns>終えるときに、閉じようとして待っていたか（<see cref="EndZipJob"/> が閉じ直す。閉じる前に一覧を直しても無駄なので、呼び出し側が見る）。</returns>
+    Private Async Function RunZipJobAsync(job As ZipJob, texts As ZipFailureTexts, body As Func(Of Task)) As Task(Of Boolean)
+        Dim closing As Boolean = False
+        BeginZipJob(job)
+        Try
+            Await body()
+        Catch ex As Exception
+            ReportZipFailure(ex, texts)
+        Finally
+            closing = _closeAfterZipJob
+            EndZipJob(job)
+        End Try
+        Return closing
+    End Function
+
+    ''' <summary>zip の処理の失敗・取り消しを記録し、ウィンドウが残っていれば知らせる（文は <see cref="ZipFailureReport.Describe"/> が決める）。</summary>
+    Private Sub ReportZipFailure(ex As Exception, texts As ZipFailureTexts)
+        Dim failure As ZipFailure = ZipFailureReport.Describe(ex, texts)
+        If failure.Exception Is Nothing Then
+            AppServices.Log.Write(failure.Level, failure.LogMessage)
+        Else
+            AppServices.Log.Write(failure.Level, failure.LogMessage, failure.Exception)
+        End If
+        If Not IsDisposed Then MessageLabel.PlainText = failure.Notice
+    End Sub
+    ''' <summary>
+    ''' zip の待ち合わせ（<see cref="ZipLocks"/>）を取る。待たされそうなら（書き直している・書き直しを待っている。書き直すときは、読んでいるものも）、待つ間だけ
+    ''' ステータスバーに知らせる（何も出ないと止まったように見える。B-ZP-12）。取れたとき・取り消したときは、その知らせがまだ出ていれば消す。
+    ''' </summary>
+    Private Async Function EnterZipLockAsync(zipPath As String, forWrite As Boolean, token As CancellationToken) As Task(Of IDisposable)
+        Dim notice As StatusNoticeTag = Nothing
+        If Not IsDisposed AndAlso If(forWrite, AppServices.ZipLocks.IsBusy(zipPath), AppServices.ZipLocks.IsWriting(zipPath)) Then
+            notice = MessageLabel.ShowOwned("zip の別の処理が終わるのを待っています（" & FolderPath.GetName(zipPath) & "）…", StatusNoticeOwner.ZipLockWait)
+        End If
+        Try
+            If forWrite Then Return Await AppServices.ZipLocks.EnterWriteAsync(zipPath, token)
+            Return Await AppServices.ZipLocks.EnterReadAsync(zipPath, token)
+        Finally
+            If notice IsNot Nothing AndAlso Not IsDisposed Then MessageLabel.ClearIfSame(notice)
+        End Try
+    End Function
 
     ''' <summary>
     ''' work を UI スレッドの外で行い、結果を返す（例外はそのまま投げる。取り消しは <see cref="OperationCanceledException"/>）。処理を始めてから 0.5 秒たっても
@@ -175,7 +222,7 @@ Partial Public Class ExplorerForm
     Private Async Sub CompressSelection()
         If IsDisposed Then Return
         If FileOperationBusy() Then
-            MessageLabel.Text = "ほかのファイル操作の途中なので、zip を作りませんでした"
+            MessageLabel.PlainText = "ほかのファイル操作の途中なので、zip を作りませんでした"
             Return
         End If
         ' 作った zip を選ぶのは、始めたペイン（見えていなければアクティブなペイン。04 §3。M4-186）
@@ -183,7 +230,7 @@ Partial Public Class ExplorerForm
         Dim paths As List(Of String) = SelectedItemsForOperation()
         Dim pinItems As List(Of Tuple(Of String, Boolean)) = If(pane.List.SelectedIndices.Count = 0, New List(Of Tuple(Of String, Boolean))(), SelectedItemsForPin())
         If Not IsSameParentSelection(paths, pinItems.Select(Function(item) item.Item1).ToList()) Then
-            MessageLabel.Text = "ZIP ファイルに圧縮できるのは、同じフォルダの項目だけです"
+            MessageLabel.PlainText = "ZIP ファイルに圧縮できるのは、同じフォルダの項目だけです"
             Return
         End If
         Dim focusedPath As String = ItemPathAt(pane, pane.FocusedSelectedIndex())
@@ -193,57 +240,35 @@ Partial Public Class ExplorerForm
         Dim zipName As String = ZipCreator.ZipNameFor(FolderPath.GetName(focused.Item1), focused.Item2)
         Dim job As New ZipJob("zip を作っています（" & zipName & "）")
         Dim created As String = Nothing
-        BeginZipJob(job)
-        Try
-            ' つながらない場所では始めない（04 §15）。確かめている間に閉じようとしたら、確かめを待たずに取り消す
-            Dim status As LocationStatus = (Await WaitOrCancelAsync(AppServices.Locations.CheckAsync(folder, LocationProbe.OpenTimeout, readInsideUnavailableRoot:=True),
-                                                                    job.Cancellation.Token)).Status
-            If IsDisposed Then Return
-            If status = LocationStatus.Missing Then
-                MessageLabel.Text = "フォルダが見つかりません: " & folder
-                Return
-            ElseIf status <> LocationStatus.Available Then
-                MessageLabel.Text = "場所にアクセスできません（未接続）: " & folder
-                Return
-            End If
-            Dim plan As ZipCreationPlan = Await RunZipWorkAsync(job, Function(token, progress) ZipCreator.Plan(paths, New FileAttributesReader(), New Win32DirectoryEnumerator(), progress, token))
-            If IsDisposed Then Return
-            ' クラウドのみのファイルは、読むとダウンロードされるので確かめる（04 §9）
-            If plan.CloudOnlyCount > 0 Then
-                Dim answer As DialogResult = MessageBox.Show(Me, "クラウドにだけある " & plan.CloudOnlyCount.ToString("N0", Globalization.CultureInfo.CurrentCulture) &
-                                                             " 個のファイルをダウンロードして圧縮します。続けますか？", "ZIP ファイルに圧縮する",
-                                                             MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2)
+        Dim texts As New ZipFailureTexts With {
+            .CanceledLog = "zip を作るのを取り消した: " & IO.Path.Combine(folder, zipName), .CanceledNotice = "zip を作るのを取り消しました", .FailedNotice = "zip を作れませんでした",
+            .HandlesSource = True, .IoLog = "zip を作れなかった: " & IO.Path.Combine(folder, zipName), .UnexpectedLog = "zip を作る途中で想定外のエラー: " & IO.Path.Combine(folder, zipName)}
+        Await RunZipJobAsync(job, texts,
+            Async Function()
+                ' つながらない場所では始めない（04 §15）。確かめている間に閉じようとしたら、確かめを待たずに取り消す
+                If Not Await CheckZipLocationAsync(folder, job.Cancellation.Token, "フォルダ") Then Return
+                Dim plan As ZipCreationPlan = Await RunZipWorkAsync(job, Function(token, progress) ZipCreator.Plan(paths, New FileAttributesReader(), New Win32DirectoryEnumerator(), progress, token))
                 If IsDisposed Then Return
-                If answer <> DialogResult.Yes Then
-                    MessageLabel.Text = "zip を作るのを取り消しました"
-                    Return
+                ' クラウドのみのファイルは、読むとダウンロードされるので確かめる（04 §9）
+                If plan.CloudOnlyCount > 0 Then
+                    Dim answer As DialogResult = MessageBox.Show(Me, "クラウドにだけある " & plan.CloudOnlyCount.ToString("N0", Globalization.CultureInfo.CurrentCulture) &
+                                                                 " 個のファイルをダウンロードして圧縮します。続けますか？", "ZIP ファイルに圧縮する",
+                                                                 MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2)
+                    If IsDisposed Then Return
+                    If answer <> DialogResult.Yes Then
+                        MessageLabel.PlainText = "zip を作るのを取り消しました"
+                        Return
+                    End If
                 End If
-            End If
-            Dim creator As New ZipCreator(AppServices.Log)
-            created = Await RunZipWorkAsync(job, Function(token, progress) creator.Create(plan, folder, zipName, progress, token))
-            AppServices.Log.Write(LogLevel.Info, "zip を作った: " & created & "（" & plan.FileCount.ToString(Globalization.CultureInfo.InvariantCulture) & " 個のファイル）")
-        Catch ex As OperationCanceledException
-            AppServices.Log.Write(LogLevel.Info, "zip を作るのを取り消した: " & IO.Path.Combine(folder, zipName))
-            If Not IsDisposed Then MessageLabel.Text = "zip を作るのを取り消しました"
-        Catch ex As ZipSourceException
-            AppServices.Log.Write(LogLevel.Warning, "zip に入れる項目を読めなかった: " & ex.SourcePath, ex)
-            If Not IsDisposed Then
-                MessageLabel.Text = "zip を作れませんでした（「" & If(FolderPath.GetName(ex.SourcePath), ex.SourcePath) & "」を読めません: " & ex.Message & "）"
-            End If
-        Catch ex As Exception When TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException
-            AppServices.Log.Write(LogLevel.Warning, "zip を作れなかった: " & IO.Path.Combine(folder, zipName), ex)
-            If Not IsDisposed Then MessageLabel.Text = "zip を作れませんでした（" & ex.Message & "）"
-        Catch ex As Exception
-            AppServices.Log.Write(LogLevel.Error, "zip を作る途中で想定外のエラー: " & IO.Path.Combine(folder, zipName), ex)
-            If Not IsDisposed Then MessageLabel.Text = "zip を作れませんでした（ログを確認してください）"
-        Finally
-            EndZipJob(job)
-        End Try
+                Dim creator As New ZipCreator(AppServices.Log)
+                created = Await RunZipWorkAsync(job, Function(token, progress) creator.Create(plan, folder, zipName, progress, token))
+                AppServices.Log.Write(LogLevel.Info, "zip を作った: " & created & "（" & plan.FileCount.ToString(Globalization.CultureInfo.InvariantCulture) & " 個のファイル）")
+            End Function)
         If created Is Nothing Then Return
         ReflectInIndex({folder})
         If IsDisposed Then Return
         Dim name As String = IO.Path.GetFileName(created)
-        MessageLabel.Text = "「" & name & "」を作りました"
+        MessageLabel.PlainText = "「" & name & "」を作りました"
         ' ほかのフォルダへ移った・検索結果のとき、取り消した（閉じようとした）が書き終えていたときは選ばない（02 §5.6）
         Dim shown As ExplorerPane = ShownPaneOr(pane)
         If job.Cancellation.IsCancellationRequested OrElse shown.IsShowingResults OrElse

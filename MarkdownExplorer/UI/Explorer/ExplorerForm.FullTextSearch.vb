@@ -152,7 +152,7 @@ Partial Public Class ExplorerForm
         _searchPending = False
         _searchWaitingForIndex = False
         _searchWaitingForFullText = False
-        _openWhenReady = False
+        _openWait.Cancel(OpenWaitCancelReason.SearchProgressStopped)
         _candidatesVersion += 1
     End Sub
 
@@ -190,7 +190,7 @@ Partial Public Class ExplorerForm
         If store Is Nothing OrElse fullText Is Nothing Then
             _fullTextRunner.Cancel()
             _searchPending = False
-            _openWhenReady = False
+            _openWait.Cancel(OpenWaitCancelReason.FullTextUnavailable)
             Dim message As String
             If service Is Nothing Then
                 message = "名前索引を使えません（ログを確認してください）"
@@ -288,6 +288,9 @@ Partial Public Class ExplorerForm
 
     ''' <summary>「本文索引を作成中」の知らせ（02 §3.9）。</summary>
     Private Shared Function ProgressNotice(progress As FullTextProgress) As String
+        If progress.Stopped Then
+            Return String.Format(Globalization.CultureInfo.CurrentCulture, ProgressNoticePrefix & "（書き込みに続けて失敗したので止めています。{0:N0}／{1:N0} 件）。結果は一部です。ディスクの空きを確かめ、設定の索引のページの再構築をしてください。", progress.Done, progress.Total)
+        End If
         Return String.Format(Globalization.CultureInfo.CurrentCulture, ProgressNoticePrefix & "（{0:N0}／{1:N0} 件）。結果は一部です。", progress.Done, progress.Total)
     End Function
 
@@ -430,7 +433,8 @@ Partial Public Class ExplorerForm
         Dim fullText As FullTextService = AppServices.FullText
         Dim progress As FullTextProgress = CurrentFullTextProgress()
         FullTextStatusLabel.Text = If(progress.IsBusy,
-                                      String.Format(Globalization.CultureInfo.CurrentCulture, "本文索引を作成中（{0:N0}／{1:N0} 件）", progress.Done, progress.Total), "")
+                                      String.Format(Globalization.CultureInfo.CurrentCulture, If(progress.Stopped, "本文索引を作成中（書き込みの失敗で停止中。{0:N0}／{1:N0} 件）", "本文索引を作成中（{0:N0}／{1:N0} 件）"),
+                                                    progress.Done, progress.Total), "")
         ' 本文索引の準備を待っていた入力は、検索バーのもの（アクティブなペインで検索する）
         Dim searchNow As Boolean = _searchWaitingForFullText AndAlso (fullText IsNot Nothing OrElse AppServices.FullTextFailed)
         ' 「作成中」の知らせの行は、見えているペインごとに書き直す（アクティブなペインで検索し直すなら、その結果が出すので書かない。M4-172 のレビュー）
@@ -461,28 +465,33 @@ Partial Public Class ExplorerForm
         End If
         ' 取り込みが終わった。知らせの行を消す（選んでいた行を選んだまま、見ていた位置も保つ）
         pane.FullTextProgressRow = Nothing
-        Dim selected As SearchResultRow = Nothing
-        If pane.List.SelectedIndices.Count > 0 AndAlso pane.List.SelectedIndices(0) < pane.ResultRows.Count Then selected = pane.ResultRows(pane.List.SelectedIndices(0))
+        ' 選んでいた行は、複数でもすべて選んだまま残す（B-EX-12 (f)。M4-327）
+        Dim selectedRows As New List(Of SearchResultRow)()
+        For Each selectedIndex As Integer In pane.List.SelectedIndices
+            If selectedIndex < pane.ResultRows.Count Then selectedRows.Add(pane.ResultRows(selectedIndex))
+        Next
+        Dim focusedRow As SearchResultRow = Nothing
+        If pane.List.FocusedItem IsNot Nothing AndAlso pane.List.FocusedItem.Index < pane.ResultRows.Count Then focusedRow = pane.ResultRows(pane.List.FocusedItem.Index)
         Dim top As Integer = If(pane.List.VirtualListSize > 0 AndAlso pane.List.TopItem IsNot Nothing, pane.List.TopItem.Index, 0)
         Dim kept As New List(Of SearchResultRow)(pane.ResultRows)
         kept.RemoveAt(position)
-        pane.List.BeginUpdate()
-        Try
-            pane.List.SelectedIndices.Clear()
-            pane.List.VirtualListSize = 0
+        Using swap As New ListRowSwap(pane.List)
             pane.ResultRows = kept
-            pane.List.VirtualListSize = kept.Count
-            Dim index As Integer = If(selected Is Nothing, -1, kept.IndexOf(selected))
-            If index >= 0 Then
+            swap.Publish(kept.Count)
+            Dim firstIndex As Integer = -1
+            For Each row As SearchResultRow In selectedRows
+                Dim index As Integer = kept.IndexOf(row)
+                If index < 0 Then Continue For
                 pane.List.SelectedIndices.Add(index)
-                pane.List.Items(index).Focused = True
-            End If
+                If firstIndex < 0 Then firstIndex = index
+            Next
+            Dim focusedIndex As Integer = If(focusedRow Is Nothing, -1, kept.IndexOf(focusedRow))
+            If focusedIndex < 0 Then focusedIndex = firstIndex
+            If focusedIndex >= 0 Then pane.List.Items(focusedIndex).Focused = True
             ' 消した行より後ろを見ていたなら、1 行ずれる
             Dim newTop As Integer = Math.Min(If(top > position, top - 1, top), kept.Count - 1)
             If newTop >= 0 Then pane.List.TopItem = pane.List.Items(newTop)
-        Finally
-            pane.List.EndUpdate()
-        End Try
+        End Using
         pane.List.Invalidate()
     End Sub
 

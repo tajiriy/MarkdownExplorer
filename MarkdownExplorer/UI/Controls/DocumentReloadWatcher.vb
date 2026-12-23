@@ -171,26 +171,10 @@ Friend NotInheritable Class DocumentReloadWatcher
     ''' 張れないため。知らせは文書のパスで絞るので、配下の知らせは捨てられる。04 §4.4）。
     ''' </summary>
     Private Function CreateWatcher(folder As String) As IO.FileSystemWatcher
-        Dim scope As FolderWatchScope = FolderWatchScope.Create(folder)
-        If scope Is Nothing Then Throw New IO.PathTooLongException("パスが長く、監視を張れる短い祖先がドライブの直下・共有しかないので張らない: " & folder)
-        Dim watcher As New IO.FileSystemWatcher(scope.WatchPath) With {
-            .IncludeSubdirectories = scope.IncludeSubdirectories,
-            .NotifyFilter = IO.NotifyFilters.FileName Or IO.NotifyFilters.LastWrite Or IO.NotifyFilters.Size,
-            .InternalBufferSize = 64 * 1024}
-        Try
-            AddHandler watcher.Created, AddressOf Watcher_Changed
-            AddHandler watcher.Deleted, AddressOf Watcher_Changed
-            AddHandler watcher.Changed, AddressOf Watcher_Changed
-            AddHandler watcher.Renamed, AddressOf Watcher_Changed
-            AddHandler watcher.Error, AddressOf Watcher_Error
-            watcher.EnableRaisingEvents = True
-            Return watcher
-        Catch
-            watcher.Dispose()
-            Throw
-        End Try
+        Return FolderChangeWatcher.Create(folder, False, "パスが長く、監視を張れる短い祖先がドライブの直下・共有しかないので張らない: " & folder, Nothing,
+                                          Sub(sender, scope, e) Watcher_Changed(sender, e),
+                                          Sub(sender, e) Watcher_Error(sender, e))
     End Function
-
     ''' <summary>監視をやめる（知らせを受ける文書と、待っている知らせはそのまま）。</summary>
     Friend Sub StopWatching()
         ReleaseWatcher()
@@ -213,11 +197,6 @@ Friend NotInheritable Class DocumentReloadWatcher
     ''' </summary>
     Friend Sub Notify(e As IO.FileSystemEventArgs)
         If Touches(e) Then PostToUi(Sub() Schedule(Nothing))
-    End Sub
-
-    ''' <summary>読み直しを予約する（取りこぼした保存を拾うときなど。UI スレッド）。</summary>
-    Friend Sub ScheduleReload()
-        Schedule(Nothing)
     End Sub
 
     ''' <summary>
@@ -330,11 +309,7 @@ Friend NotInheritable Class DocumentReloadWatcher
 
     ''' <summary>ほかのスレッドから UI スレッドへ処理を渡す。閉じていく途中なら捨てる。</summary>
     Private Sub PostToUi(action As Action)
-        Try
-            If _owner.IsHandleCreated AndAlso Not _owner.IsDisposed Then _owner.BeginInvoke(action)
-        Catch ex As Exception When TypeOf ex Is InvalidOperationException OrElse TypeOf ex Is ObjectDisposedException
-            ' 閉じる途中でハンドルがなくなった
-        End Try
+        UiPost.Post(_owner, action)
     End Sub
 
     ''' <summary>監視をやめ、知らせを受けない（閉じるとき。UI スレッド）。</summary>

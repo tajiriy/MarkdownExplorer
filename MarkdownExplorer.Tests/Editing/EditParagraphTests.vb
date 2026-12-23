@@ -130,7 +130,8 @@ Public Class EditParagraphTests
     <TestMethod>
     Public Sub KeepsBreakAttributeThroughSanitizer()
         Dim view As EditView = EditRendering.Render("a <span class=""edit-break"" data-break=""00000000:0:0""></span>", DocumentPath, allowExternalImages:=False)
-        StringAssert.Contains(view.Html, "data-break=""00000000:0:0""")
+        ' 生の HTML に書いた偽の目印は、この変換の token と違うので、サニタイズの DOM の上で落ちる（M4-287）
+        Assert.IsFalse(view.Html.Contains("00000000"), view.Html)
         StringAssert.Contains(view.Html, "data-break=""" & view.Map.Token & ":0:0""")
     End Sub
 

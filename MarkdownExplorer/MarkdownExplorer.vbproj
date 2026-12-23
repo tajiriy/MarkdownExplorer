@@ -107,8 +107,12 @@
       <Link>App\CommandLineText.vb</Link>
     </Compile>
     <Compile Include="App\UpdatePreparer.vb" />
+    <Compile Include="App\AssociationCheck.vb" />
     <Compile Include="App\UserStyleService.vb" />
     <Compile Include="App\ZipReads.vb" />
+    <Compile Include="UI\Controls\PlainStatusLabel.vb" />
+    <Compile Include="UI\Controls\PlainToolStripLabel.vb" />
+    <Compile Include="UI\Controls\ToolStripText.vb" />
     <Compile Include="UI\Controls\UserStyleCommands.vb" />
     <Compile Include="Platform\UpdateClient.vb" />
     <Compile Include="Platform\UpdateFolderClient.vb" />
@@ -126,6 +130,7 @@
     <Compile Include="Platform\DropTargetHelper.vb" />
     <Compile Include="Platform\EditingNativeMethods.vb" />
     <Compile Include="Platform\FileAttributesReader.vb" />
+    <Compile Include="Platform\ExternalProgram.vb" />
     <Compile Include="Platform\FileClipboard.vb" />
     <Compile Include="Platform\FileWatcherFactory.vb" />
     <Compile Include="Platform\KnownFolders.vb" />
@@ -136,6 +141,7 @@
     <Compile Include="Platform\PdfDocumentRenderer.vb" />
     <Compile Include="Platform\PreviewHandlerContainer.vb" />
     <Compile Include="Platform\PreviewHandlerFiles.vb" />
+    <Compile Include="Platform\PlatformLog.vb" />
     <Compile Include="Platform\PreviewHandlerHost.vb" />
     <Compile Include="Platform\PreviewHandlerInterop.vb" />
     <Compile Include="Platform\PreviewHandlerRegistry.vb" />
@@ -161,6 +167,7 @@
     </Compile>
     <Compile Include="UI\Controls\TreeToolTipGuard.vb" />
     <Compile Include="UI\Controls\UiFonts.vb" />
+    <Compile Include="UI\Controls\UiPost.vb" />
     <Compile Include="Platform\UserRegistry.vb" />
     <Compile Include="Platform\Win32DirectoryEnumerator.vb" />
     <Compile Include="Platform\ZoneIdentifier.vb" />
@@ -345,6 +352,7 @@
     </Compile>
     <Compile Include="UI\Viewer\LinkForm.Designer.vb">
       <DependentUpon>LinkForm.vb</DependentUpon>
+      <SubType>Form</SubType>
     </Compile>
     <Compile Include="UI\Viewer\QuickOpenForm.vb">
       <SubType>Form</SubType>
@@ -364,6 +372,22 @@
       <DependentUpon>ViewerForm.vb</DependentUpon>
       <SubType>Form</SubType>
     </Compile>
+    <Compile Include="UI\Viewer\ViewerForm.WindowState.vb">
+      <DependentUpon>ViewerForm.vb</DependentUpon>
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="UI\Viewer\ViewerForm.Loading.vb">
+      <DependentUpon>ViewerForm.vb</DependentUpon>
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="UI\Viewer\ViewerForm.Find.vb">
+      <DependentUpon>ViewerForm.vb</DependentUpon>
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="UI\Viewer\ViewerForm.FilePanel.vb">
+      <DependentUpon>ViewerForm.vb</DependentUpon>
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="UI\Viewer\ViewerForm.Designer.vb">
       <DependentUpon>ViewerForm.vb</DependentUpon>
       <SubType>Form</SubType>
@@ -375,6 +399,7 @@
       <SubType>Component</SubType>
     </Compile>
     <Compile Include="UI\Controls\DocumentLinkRouter.vb" />
+    <Compile Include="UI\Controls\DpiHandles.vb" />
     <Compile Include="UI\Controls\DocumentReloadWatcher.vb" />
     <Compile Include="UI\Controls\DocumentWebView.vb" />
     <Compile Include="UI\Controls\EditorLauncher.vb" />
@@ -390,7 +415,9 @@
     <Compile Include="UI\Controls\WebViewGuard.vb" />
     <Compile Include="UI\Settings\HeldRootsConfirmation.vb" />
     <Compile Include="UI\Settings\ISettingsPage.vb" />
+    <Compile Include="UI\Settings\SettingBinding.vb" />
     <Compile Include="Platform\FolderPicker.vb" />
+    <Compile Include="Platform\ReparseLinkProbe.vb" />
     <Compile Include="Platform\RootKinds.vb" />
     <Compile Include="Platform\SetupDrives.vb" />
     <Compile Include="UI\Settings\IndexSettingsPage.vb">
@@ -413,6 +440,7 @@
     </Compile>
     <Compile Include="UI\Settings\AssociationMismatchForm.Designer.vb">
       <DependentUpon>AssociationMismatchForm.vb</DependentUpon>
+      <SubType>Form</SubType>
     </Compile>
     <Compile Include="UI\Settings\ViewerSettingsPage.UserStyles.vb">
       <DependentUpon>ViewerSettingsPage.vb</DependentUpon>
@@ -423,12 +451,14 @@
     </Compile>
     <Compile Include="UI\Settings\NewUserStyleForm.Designer.vb">
       <DependentUpon>NewUserStyleForm.vb</DependentUpon>
+      <SubType>Form</SubType>
     </Compile>
     <Compile Include="UI\Settings\StyleEditorForm.vb">
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="UI\Settings\StyleEditorForm.Designer.vb">
       <DependentUpon>StyleEditorForm.vb</DependentUpon>
+      <SubType>Form</SubType>
     </Compile>
     <Compile Include="UI\Settings\StyleEditorGrid.vb" />
     <Compile Include="UI\Settings\AssociationSettingsPage.vb">

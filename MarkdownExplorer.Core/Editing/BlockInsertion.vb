@@ -279,7 +279,7 @@ Namespace Editing
         ''' </summary>
         Private Shared Function WriteCell(value As String) As String
             Dim needs As EscapeNeed() = InlineEscaper.Needs(value, inTable:=True, inHeading:=False, atLineStart:=False, atLineEnd:=False, nextSource:=Nothing)
-            Return InlineEscaper.Write(value, 0, value.Length, needs, trimStart:=True, trimEnd:=True, lineBreaks:=True).Source
+            Return InlineEscaper.Write(value, 0, value.Length, needs, trimStart:=True, trimEnd:=True, inTableCell:=True).Source
         End Function
 
         ''' <summary>文字が行の始めにあると、Markdown の記号として働くか（行の始めの規則で <c>\</c> が要るか）。</summary>

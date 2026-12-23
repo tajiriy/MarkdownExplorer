@@ -68,6 +68,24 @@ Namespace FileSystem
             End Try
         End Function
 
+        ''' <summary>場所そのものに届かないことを示す Win32 のエラー（ドライブの準備ができていない・ネットワークの切断・共有が見つからないなど）。</summary>
+        Private Shared ReadOnly UnreachableErrors As HashSet(Of Integer) = New HashSet(Of Integer) From {21, 51, 53, 55, 59, 64, 67, 121, 1203, 1222, 1231, 1232, 1460}
+
+        ''' <summary>
+        ''' <see cref="Classify"/> が「未接続」にした失敗が、場所（ドライブ・共有）そのものに届かないことを示すか。見つからない失敗（Classify がルートを確かめて未接続にした）と、
+        ''' 届かない Win32 のエラー（<see cref="UnreachableErrors"/>）が当たる。共有違反（32）・使用中（1920）など、その項目だけの失敗は当たらない
+        ''' （同じ場所のほかの項目を、まとめて未接続にしないため）。
+        ''' </summary>
+        Public Shared Function IsPlaceUnreachable(failure As Exception) As Boolean
+            If failure Is Nothing Then Return False
+            If TypeOf failure Is FileNotFoundException OrElse TypeOf failure Is DirectoryNotFoundException Then Return True
+            Dim win32 As System.ComponentModel.Win32Exception = TryCast(failure.InnerException, System.ComponentModel.Win32Exception)
+            If win32 IsNot Nothing Then Return UnreachableErrors.Contains(win32.NativeErrorCode)
+            ' HRESULT（0x8007xxxx = Win32 のエラー）で来る失敗
+            If (failure.HResult And &HFFFF0000) = &H80070000 Then Return UnreachableErrors.Contains(failure.HResult And &HFFFF)
+            Return False
+        End Function
+
         ''' <summary>ドライブの直下（<c>C:\</c>）か共有（<c>\\server\share</c>）。分からなければ Nothing。</summary>
         Private Shared Function VolumeRoot(path As String) As String
             Try

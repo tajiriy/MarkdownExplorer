@@ -10,16 +10,17 @@ Public Class UpdatePackageTests
     Private Const Root As String = "MarkdownExplorer-v0.9.1-win-x64"
 
     Private _folder As String
+    Private _testFolder As TestFolder
 
     <TestInitialize>
     Public Sub CreateFolder()
-        _folder = Path.Combine(Path.GetTempPath(), "mdexplorer-tests-" & Guid.NewGuid().ToString("N"))
-        Directory.CreateDirectory(_folder)
+        _testFolder = New TestFolder()
+        _folder = _testFolder.Path
     End Sub
 
     <TestCleanup>
     Public Sub DeleteFolder()
-        If Directory.Exists(_folder) Then Directory.Delete(_folder, True)
+        If _testFolder IsNot Nothing Then _testFolder.Dispose()
     End Sub
 
     ''' <summary>release.ps1 と同じ形の zip を作る（staging\Root の中に files を置き、根のフォルダごと入れる）。</summary>
@@ -122,6 +123,57 @@ Public Class UpdatePackageTests
         IO.File.WriteAllText(Path.Combine(other, UpdatePackage.MainExeName), "not an assembly")
         Assert.IsNull(UpdatePackage.ReadMainExeVersion(other))
         Assert.IsNull(UpdatePackage.ReadMainExeVersion(Path.Combine(_folder, "none")))
+    End Sub
+
+    ''' <summary>
+    ''' 細工した名前（T-06）: 名前の中のコロン（代替データストリーム）・装置の名前（CON・拡張子つき・COM1・NUL）・末尾の . と空白・
+    ''' 大文字小文字だけ違う同じ名前は、わけを返す。普通の名前（con を含む名前・COM10・COM）は通す。
+    ''' </summary>
+    <TestMethod>
+    Public Sub RefusesDangerousEntryNames()
+        Dim good As String() = {Root & "/" & UpdatePackage.MainExeName, Root & "/" & UpdatePackage.UpdaterExeName}
+        Dim bad As New Dictionary(Of String, String) From {
+            {"代替データストリーム", Root & "/a.dll:evil"}, {"CON", Root & "/CON"}, {"拡張子つきの CON", Root & "/con.txt"}, {"フォルダの中の NUL", Root & "/sub/NUL"},
+            {"COM1", Root & "/COM1"}, {"LPT9", Root & "/lpt9.log"}, {"末尾のドット", Root & "/a."}, {"末尾の空白", Root & "/a "}, {"装置の名前のフォルダ", Root & "/AUX/x.dll"}}
+        For Each pair As KeyValuePair(Of String, String) In bad
+            Assert.IsNotNull(UpdatePackage.Validate(good.Concat({pair.Value}), Root), pair.Key)
+        Next
+        Assert.IsNull(UpdatePackage.Validate(good.Concat({Root & "/console.dll", Root & "/COM10", Root & "/COM", Root & "/a.b.c", Root & "/conx.txt"}), Root), "装置の名前でないものは通す")
+        Assert.IsNotNull(UpdatePackage.Validate(good.Concat({Root & "/Assets/A.css", Root & "/assets/a.CSS"}), Root), "大文字小文字だけ違う 2 つ")
+        Assert.IsNotNull(UpdatePackage.Validate(good.Concat({Root & "/" & UpdatePackage.MainExeName.ToUpperInvariant()}), Root), "本体の exe と大文字小文字だけ違う")
+    End Sub
+
+    ''' <summary>
+    ''' 中央ディレクトリの申告より大きく展開される項目（T-06）は、書き途中で止めて展開先を消す。申告の大きさを小さく書き換えた zip で確かめる。
+    ''' </summary>
+    <TestMethod>
+    Public Sub StopsEntryLargerThanDeclared()
+        Dim zip As String = Path.Combine(_folder, "lying.zip")
+        Using stream As New FileStream(zip, FileMode.CreateNew), archive As New ZipArchive(stream, ZipArchiveMode.Create)
+            For Each name As String In {Root & "/" & UpdatePackage.MainExeName, Root & "/" & UpdatePackage.UpdaterExeName, Root & "/big.bin"}
+                Using writer As New StreamWriter(archive.CreateEntry(name, CompressionLevel.Optimal).Open())
+                    writer.Write(If(name.EndsWith("big.bin", StringComparison.Ordinal), New String("a"c, 5000), name))
+                End Using
+            Next
+        End Using
+        ' 中央ディレクトリの big.bin の「展開後の大きさ」（見出しの先頭から 24 バイト目）を 10 に書き換える
+        Dim bytes As Byte() = IO.File.ReadAllBytes(zip)
+        Dim marker As Byte() = Text.Encoding.ASCII.GetBytes(Root & "/big.bin")
+        Dim patched As Boolean = False
+        For index As Integer = 0 To bytes.Length - 4
+            If bytes(index) = &H50 AndAlso bytes(index + 1) = &H4B AndAlso bytes(index + 2) = 1 AndAlso bytes(index + 3) = 2 Then
+                Dim nameStart As Integer = index + 46
+                If nameStart + marker.Length <= bytes.Length AndAlso marker.Select(Function(b, i) bytes(nameStart + i) = b).All(Function(same) same) Then
+                    BitConverter.GetBytes(10).CopyTo(bytes, index + 24)
+                    patched = True
+                End If
+            End If
+        Next
+        Assert.IsTrue(patched)
+        IO.File.WriteAllBytes(zip, bytes)
+        Dim destination As String = Path.Combine(_folder, "lying-out")
+        Assert.ThrowsExactly(Of InvalidDataException)(Function() UpdatePackage.Extract(zip, destination, Root))
+        Assert.IsFalse(Directory.Exists(destination), "途中の中身を残さない")
     End Sub
 
 End Class

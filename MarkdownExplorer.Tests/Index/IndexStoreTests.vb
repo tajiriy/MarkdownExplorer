@@ -162,6 +162,75 @@ Public Class IndexStoreTests
         End Using
     End Function
 
+    ''' <summary>
+    ''' 長い読み取り（<see cref="IndexStore.ReadLong"/>）の間に書き込みが待っても、後から来た読み取り（検索）は待たされない。
+    ''' 書き込みは、長い読み取りが終わってから進む（B-IX-11）。
+    ''' </summary>
+    <TestMethod>
+    Public Async Function LongReadDoesNotBlockLaterReadersBehindWaitingWriter() As Task
+        Using store As IndexStore = CreateStore()
+            Dim inLong As New ManualResetEventSlim(False)
+            Dim finishLong As New ManualResetEventSlim(False)
+            Dim longRead As Task(Of Integer) = Task.Run(
+                Function()
+                    Return store.ReadLong(
+                        Function(index)
+                            inLong.Set()
+                            finishLong.Wait()
+                            Return index.Count
+                        End Function)
+                End Function)
+            ' 失敗したときも、長い読み取りを終わらせる（Dispose が書き込みのスレッドを待って固まらないように）
+            Try
+                Assert.IsTrue(inLong.Wait(Timeout))
+                Dim write As Task = store.Submit(Sub(index) index.Add(0, "late.md", EntryFlags.None, 0US, 0, 0))
+                ' 否定の確認（まだ起きていないこと）
+                Await Task.Delay(200)
+                Assert.IsFalse(write.IsCompleted, "長い読み取りの間、書き込みは進まない")
+                ' 書き込みが待っていても、ふつうの読み取りはすぐ通る
+                Dim quick As Task(Of Integer) = Task.Run(Function() store.Read(Function(index) index.Count))
+                Assert.IsTrue(quick.Wait(TimeSpan.FromSeconds(5)), "書き込みの後ろで待たされた")
+                Assert.AreEqual(1, quick.Result)
+                finishLong.Set()
+                Assert.AreEqual(1, Await longRead, "長い読み取りは、書き込みの前の索引を見る")
+                Await write
+                Assert.AreEqual(2, store.Read(Function(index) index.Count))
+                ' 失敗しても門は開く
+                Dim failing As Func(Of NameIndex, Integer) =
+                    Function(index)
+                        Throw New InvalidOperationException("失敗")
+                    End Function
+                Assert.ThrowsExactly(Of InvalidOperationException)(Sub() store.ReadLong(failing))
+                Await store.Submit(Sub(index) index.Add(0, "after.md", EntryFlags.None, 0US, 0, 0))
+            Finally
+                finishLong.Set()
+            End Try
+            inLong.Dispose()
+            finishLong.Dispose()
+        End Using
+    End Function
+
+    ''' <summary>中身が変わらなかったまとまり（同じ値の更新・すでに削除済みの削除）では ContentVersion を進めない。足す・消す・書き換えると進む（B-IX-11）。</summary>
+    <TestMethod>
+    Public Async Function ContentVersionCountsOnlyRealChanges() As Task
+        Using store As IndexStore = CreateStore()
+            Dim file As Integer = 0
+            Await store.Submit(Sub(index) file = index.Add(0, "a.md", EntryFlags.None, 0US, 10, 5))
+            Dim afterAdd As Long = store.ContentVersion
+            Dim versionAfterAdd As Long = store.Version
+            Await store.Submit(Sub(index) index.Update(file, EntryFlags.None, 10, 5))
+            Await store.Submit(Sub(index) index.Count.ToString())
+            Assert.AreEqual(afterAdd, store.ContentVersion, "同じ値の更新では進まない")
+            Assert.IsTrue(store.Version > versionAfterAdd, "まとまりの数は進む")
+            Await store.Submit(Sub(index) index.Update(file, EntryFlags.None, 11, 5))
+            Assert.AreEqual(afterAdd + 1, store.ContentVersion)
+            Await store.Submit(Sub(index) index.Delete(file))
+            Assert.AreEqual(afterAdd + 2, store.ContentVersion)
+            Await store.Submit(Sub(index) index.Delete(file))
+            Assert.AreEqual(afterAdd + 2, store.ContentVersion, "すでに削除済みなら進まない")
+        End Using
+    End Function
+
     ''' <summary>列が上限まで満ちると入れる側は待ち、取り消せる。空けば入る。</summary>
     <TestMethod>
     Public Async Function SubmitWaitsWhenQueueIsFull() As Task
@@ -182,6 +251,7 @@ Public Class IndexStoreTests
                 Assert.ThrowsExactly(Of OperationCanceledException)(Sub() store.Submit(Sub(index) index.Count.ToString(), cancel.Token), "満ちているので待ち、取り消された")
             End Using
             Dim waiting As Task = Task.Run(Function() store.Submit(Sub(index) index.Add(0, "late.md", EntryFlags.None, 0US, 0, 0)))
+            ' 否定の確認（まだ起きていないこと）
             Await Task.Delay(100)
             Assert.IsFalse(waiting.IsCompleted, "満ちている間は入れる側が待つ")
             gate.Set()
@@ -215,6 +285,27 @@ Public Class IndexStoreTests
             Assert.ThrowsExactly(Of InvalidOperationException)(Sub() store.Read(Function(index) index.Count))
             Assert.ThrowsExactly(Of InvalidOperationException)(Sub() store.Submit(Sub(index) index.Count.ToString()))
             gate.Dispose()
+            notified.Dispose()
+        End Using
+    End Function
+
+    ''' <summary>使えなくなった索引は、<see cref="IndexStore.ResetCorrupted"/> で空の索引に差し替えると、また読み書きできる。使えるうちは何もしない。</summary>
+    <TestMethod>
+    Public Async Function ResetCorruptedMakesStoreUsableAgain() As Task
+        Using store As IndexStore = CreateStore()
+            Assert.IsFalse(store.ResetCorrupted(), "使えるうちは差し替えない")
+            Assert.AreEqual(1, store.Read(Function(index) index.Count))
+            Dim notified As New ManualResetEventSlim(False)
+            AddHandler store.Corrupted, Sub(sender, e) notified.Set()
+            Await store.Submit(Sub(index) index.MarkCorrupted())
+            Assert.IsTrue(notified.Wait(Timeout))
+            Dim version As Long = store.Version
+            Assert.IsTrue(store.ResetCorrupted())
+            Assert.IsFalse(store.IsCorrupted)
+            Assert.IsTrue(store.Version > version)
+            Assert.AreEqual(0, store.Read(Function(index) index.Count))
+            Await store.Submit(Sub(index) index.Add(-1, "C:\other", EntryFlags.Directory, 1US, 0, 0))
+            Assert.AreEqual(1, store.Read(Function(index) index.Count))
             notified.Dispose()
         End Using
     End Function
@@ -259,6 +350,7 @@ Public Class IndexStoreTests
         Next
         ' 読み取りの途中で破棄を始め、その後で読み取りを終わらせる
         Dim disposing As Task = Task.Run(Sub() store.Dispose())
+        ' 破棄が読み取りの終わりを待ち始めるための余裕（観測できる条件がない。待ちが短くても長くても表明は同じ結果になる）
         Await Task.Delay(50)
         release.Set()
         Assert.AreEqual(42, Await reader)

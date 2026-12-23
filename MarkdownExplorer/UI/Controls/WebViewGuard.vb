@@ -70,12 +70,52 @@ Friend NotInheritable Class WebViewGuard
         settings.HiddenPdfToolbarItems = CoreWebView2PdfToolbarItems.Save Or CoreWebView2PdfToolbarItems.SaveAs
         core.SetVirtualHostNameToFolderMapping(VirtualHosts.AppHostName, AssetsFolder(), CoreWebView2HostResourceAccessKind.DenyCors)
         ApplyTheme(core, AppServices.Settings.Viewer.Theme)
-        AddHandler core.NavigationStarting, AddressOf OnNavigationStarting
-        AddHandler core.NavigationCompleted, AddressOf OnNavigationCompleted
-        AddHandler core.NewWindowRequested, AddressOf OnNewWindowRequested
-        AddHandler core.DownloadStarting, AddressOf OnDownloadStarting
-        AddHandler core.ContextMenuRequested, AddressOf OnContextMenuRequested
-        AddHandler core.ProcessFailed, AddressOf OnProcessFailed
+        ' 本文が呼べるダイアログ（alert・confirm・prompt）は出さない（ページは止まり、利用者にはアプリの操作に見える。M4-287。S-13）
+        settings.AreDefaultScriptDialogsEnabled = False
+        ' イベントの入口は Try で囲む（受けた側の例外が、記録されずに消えないように。B-MD-06）
+        AddHandler core.NavigationStarting, Sub(sender, e) Guarded("遷移の判定", Sub() OnNavigationStarting(sender, e), Sub() e.Cancel = True)
+        AddHandler core.NavigationCompleted, Sub(sender, e) Guarded("読み込みの結果", Sub() OnNavigationCompleted(sender, e), Nothing)
+        AddHandler core.NewWindowRequested, Sub(sender, e) Guarded("新しいウィンドウの要求", Sub() OnNewWindowRequested(sender, e), Sub() e.Handled = True)
+        AddHandler core.DownloadStarting, Sub(sender, e) Guarded("ダウンロードの要求", Sub() OnDownloadStarting(sender, e), Sub() CancelDownload(e))
+        AddHandler core.ContextMenuRequested, Sub(sender, e) Guarded("右クリックメニュー", Sub() OnContextMenuRequested(sender, e), Sub() e.Handled = True)
+        AddHandler core.ProcessFailed, Sub(sender, e) Guarded("プロセスの停止の処理", Sub() OnProcessFailed(sender, e), Nothing)
+        ' 権限の要求（カメラ・マイク・位置情報・通知・クリップボードの読み取りなど）は、すべて拒否する（本文のスクリプトは動かないが、表示中の PDF などの
+        ' 既定の確認のダイアログを出さない）
+        AddHandler core.PermissionRequested, Sub(sender, e) Guarded("権限の要求", Sub() OnPermissionRequested(e), Sub() e.State = CoreWebView2PermissionState.Deny)
+        ' 外部のスキーム（mailto:・ms-settings: など）の起動は、すべて取り消す（開くのは、リンクの規則を通ったものだけ。ホストが ShellExecute で開く）
+        AddHandler core.LaunchingExternalUriScheme, Sub(sender, e) Guarded("外部スキームの起動", Sub() OnLaunchingExternalUriScheme(e), Sub() e.Cancel = True)
+    End Sub
+
+    ''' <summary>イベントの入口。想定外の例外は記録し、onFailure（取り消す・拒否するなど、安全な側へ倒す処理）を行う（イベントの外へは出さない）。</summary>
+    Private Sub Guarded(what As String, work As Action, onFailure As Action)
+        Try
+            work()
+        Catch ex As Exception
+            AppServices.Log.Write(LogLevel.Error, _name & ": " & what & "で想定外の例外", ex)
+            If onFailure Is Nothing Then Return
+            Try
+                onFailure()
+            Catch inner As Exception When TypeOf inner Is InvalidOperationException OrElse TypeOf inner Is Runtime.InteropServices.COMException OrElse TypeOf inner Is ObjectDisposedException
+                ' 閉じる途中（取り消せない）
+                AppServices.Log.Write(LogLevel.Debug, _name & ": " & what & "の後始末ができなかった（" & inner.GetType().Name & "）")
+            End Try
+        End Try
+    End Sub
+
+    Private Shared Sub CancelDownload(e As CoreWebView2DownloadStartingEventArgs)
+        e.Cancel = True
+        e.Handled = True
+    End Sub
+
+    Private Sub OnPermissionRequested(e As CoreWebView2PermissionRequestedEventArgs)
+        e.State = CoreWebView2PermissionState.Deny
+        e.Handled = True
+        AppServices.Log.Write(LogLevel.Info, _name & ": 権限の要求を拒否した（" & e.PermissionKind.ToString() & "）: " & Shorten(e.Uri))
+    End Sub
+
+    Private Sub OnLaunchingExternalUriScheme(e As CoreWebView2LaunchingExternalUriSchemeEventArgs)
+        e.Cancel = True
+        AppServices.Log.Write(LogLevel.Info, _name & ": 外部スキームの起動を取り消した: " & Shorten(e.Uri))
     End Sub
 
     ''' <summary>
@@ -112,10 +152,13 @@ Friend NotInheritable Class WebViewGuard
     ''' </summary>
     Friend Property ViewNavigationAllowed As Func(Of String, Boolean)
 
-    ''' <summary>遷移してよい URI か（アプリの資産と about:blank）。</summary>
+    ''' <summary>
+    ''' 遷移してよい URI か（本文の入れ物のテンプレートの URL と about:blank だけ。アプリの資産の別の URL へは遷移させない。
+    ''' 図のリンクで本文が出なくなる・外部画像の入れ物に替わるのを防ぐ。M4-284）。
+    ''' </summary>
     Friend Shared Function IsAllowedNavigation(uri As String) As Boolean
         If String.IsNullOrEmpty(uri) Then Return False
-        Return uri.StartsWith(VirtualHosts.AppOrigin, StringComparison.OrdinalIgnoreCase) OrElse String.Equals(uri, "about:blank", StringComparison.OrdinalIgnoreCase)
+        Return PageTemplates.IsTemplateUri(uri) OrElse String.Equals(uri, "about:blank", StringComparison.OrdinalIgnoreCase)
     End Function
 
     Private Sub OnNavigationStarting(sender As Object, e As CoreWebView2NavigationStartingEventArgs)
@@ -123,8 +166,14 @@ Friend NotInheritable Class WebViewGuard
         If IsAllowedNavigation(e.Uri) OrElse (ViewNavigationAllowed IsNot Nothing AndAlso ViewNavigationAllowed(e.Uri)) Then Return
         e.Cancel = True
         AppServices.Log.Write(LogLevel.Info, _name & ": 想定外の遷移を取り消した" & If(e.IsUserInitiated, "（利用者の操作。リンクの規則に回す）", "") & ": " & Shorten(e.Uri))
-        If e.IsUserInitiated Then PostLink(e.Uri)
+        ' アプリの仮想ホストの URL（資産の別の URL など）は、リンクの規則に回しても開かない種類なので、記録だけにする（M4-284 のレビュー）
+        If e.IsUserInitiated AndAlso Not IsAppHostUri(e.Uri) Then PostLink(e.Uri)
     End Sub
+
+    ''' <summary>アプリの仮想ホスト（<c>app.mdexplorer.example</c>）の URL か。</summary>
+    Private Shared Function IsAppHostUri(uri As String) As Boolean
+        Return Not String.IsNullOrEmpty(uri) AndAlso uri.StartsWith(VirtualHosts.AppOrigin, StringComparison.OrdinalIgnoreCase)
+    End Function
 
     ''' <summary>
     ''' 読み込みの失敗を記録する（アプリの資産がない・壊れているときの手がかり）。守りが取り消した遷移（取り消しは OnNavigationStarting で記録済み）は

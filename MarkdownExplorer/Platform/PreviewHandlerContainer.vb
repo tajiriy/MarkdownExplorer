@@ -33,10 +33,6 @@ Namespace Platform
         Private Shared Function GetWindow(hWnd As IntPtr, uCmd As UInteger) As IntPtr
         End Function
 
-        <DllImport("user32.dll", SetLastError:=False)>
-        Private Shared Function ShowWindow(hWnd As IntPtr, nCmdShow As Integer) As <MarshalAs(UnmanagedType.Bool)> Boolean
-        End Function
-
         <DllImport("user32.dll", SetLastError:=True)>
         Private Shared Function SetParent(hWndChild As IntPtr, hWndNewParent As IntPtr) As IntPtr
         End Function
@@ -111,7 +107,7 @@ Namespace Platform
         ''' <summary>隠す（返らないスレッドを捨てたとき）。</summary>
         Friend Sub Hide()
             If IsDisposed Then Return
-            ShowWindow(Handle, SW_HIDE)
+            NativeMethods.ShowWindow(Handle, SW_HIDE)
         End Sub
 
         ''' <summary>
@@ -121,7 +117,7 @@ Namespace Platform
         ''' </summary>
         Friend Sub Detach()
             If IsDisposed Then Return
-            ShowWindow(Handle, SW_HIDE)
+            NativeMethods.ShowWindow(Handle, SW_HIDE)
             SetParent(Handle, HWND_MESSAGE)
         End Sub
 

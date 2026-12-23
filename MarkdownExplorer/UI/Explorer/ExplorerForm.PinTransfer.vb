@@ -1,6 +1,8 @@
 ﻿Imports MarkdownExplorer.Core.FileSystem
 Imports MarkdownExplorer.Core.Logging
 Imports MarkdownExplorer.Core.QuickAccess
+Imports MarkdownExplorer.Core.Settings
+Imports MarkdownExplorer.Platform
 
 ' エクスプローラウィンドウの、ピンのエクスポート／インポート（02 §4.2。07 §1 #182・#242。M3-46）。サイドバーのピン留めの節の右クリックから呼ぶ。
 ' インポートは今のピンに足すだけ（足し方は Core の PinImportPlan）。ファイルの読み書き・表記の読み替え・app.db は UI スレッドの外で行い、サイドバーは
@@ -33,7 +35,7 @@ Partial Public Class ExplorerForm
                     Return export.Groups.Sum(Function(group) group.Pins.Count)
                 End Function)
             AppServices.Log.Write(LogLevel.Info, "ピンをエクスポートした（" & count.ToString(Globalization.CultureInfo.InvariantCulture) & " 件）: " & path)
-            If Not IsDisposed Then MessageLabel.Text = String.Format(Globalization.CultureInfo.CurrentCulture, "ピンをエクスポートしました（{0:N0} 件）: {1}", count, path)
+            If Not IsDisposed Then MessageLabel.PlainText = String.Format(Globalization.CultureInfo.CurrentCulture, "ピンをエクスポートしました（{0:N0} 件）: {1}", count, path)
         Catch ex As Exception
             ' 書けない（権限・使用中など）・app.db を読めない。記録して知らせる（Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Warning, "ピンをエクスポートできなかった: " & path, ex)
@@ -61,7 +63,7 @@ Partial Public Class ExplorerForm
         End Using
         _transferringPins = True
         Try
-            Dim preview As Tuple(Of PinImportFile, PreparedPinImport, PinImportPlan) = Await Task.Run(Function() PreviewPinImport(path, pins))
+            Dim preview As Tuple(Of PinImportFile, PreparedPinImport, PinImportPlan, List(Of String)) = Await Task.Run(Function() PreviewPinImport(path, pins))
             If IsDisposed Then Return
             Dim file As PinImportFile = preview.Item1
             If file.Problem <> PinImportProblem.None Then
@@ -73,6 +75,7 @@ Partial Public Class ExplorerForm
             End If
             Dim prepared As PreparedPinImport = preview.Item2
             Dim plan As PinImportPlan = preview.Item3
+            Dim unknownServers As List(Of String) = preview.Item4
             If plan.IsEmpty Then
                 Dim empty As New List(Of String) From {"足すピンはありません" & AlreadyPinnedNote(plan.AlreadyPinnedCount, "もうピン留めしています") & "。"}
                 empty.AddRange(InvalidPinNote(prepared.InvalidCount))
@@ -83,15 +86,23 @@ Partial Public Class ExplorerForm
             Dim lines As New List(Of String) From {
                 PinImportCounts(plan.PinCount, plan.NewGroupCount) & "足します" & AlreadyPinnedNote(plan.AlreadyPinnedCount, "もうピン留めしているので足しません") & "。"}
             lines.AddRange(InvalidPinNote(prepared.InvalidCount))
+            ' 今のルート・ピン・割り当てた共有にないサーバーは、足すと、サイドバーが開くたびに接続しに行く。先に見せ、既定は「キャンセル」にする（S-04）
+            If unknownServers.Count > 0 Then
+                lines.Add("")
+                lines.Add("次のサーバーは、今のルート・ピン・割り当てた共有にありません。足すと、サイドバーがこれらへ接続して場所を確かめます:")
+                lines.AddRange(unknownServers.Take(10).Select(Function(name) "  " & name))
+                If unknownServers.Count > 10 Then lines.Add("  ほか " & (unknownServers.Count - 10).ToString(Globalization.CultureInfo.CurrentCulture) & " 個")
+            End If
             lines.Add("")
             lines.Add("足しますか？")
-            If MessageBox.Show(Me, String.Join(vbCrLf, lines), "ピンをインポート", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) <> DialogResult.OK Then Return
+            If MessageBox.Show(Me, String.Join(vbCrLf, lines), "ピンをインポート", MessageBoxButtons.OKCancel, MessageBoxIcon.Question,
+                               If(unknownServers.Count > 0, MessageBoxDefaultButton.Button2, MessageBoxDefaultButton.Button1)) <> DialogResult.OK Then Return
             ' 確かめている間に、ほかのウィンドウでピン・グループが変わっていても、書き込みのロックを取った後の状態で足し方を決め直す
             Dim done As PinImportPlan = Await Task.Run(Function() pins.Import(prepared.Export, replace:=False))
             AppServices.Log.Write(LogLevel.Info, "ピンをインポートした（ピン " & done.PinCount.ToString(Globalization.CultureInfo.InvariantCulture) & " 件、グループ " &
                                                  done.NewGroupCount.ToString(Globalization.CultureInfo.InvariantCulture) & " 個）: " & path)
             If IsDisposed Then Return
-            MessageLabel.Text = If(done.IsEmpty, "足すピンはありませんでした（ほかのウィンドウでピン留めしていました）", PinImportCounts(done.PinCount, done.NewGroupCount) & "足しました")
+            MessageLabel.PlainText = If(done.IsEmpty, "足すピンはありませんでした（ほかのウィンドウでピン留めしていました）", PinImportCounts(done.PinCount, done.NewGroupCount) & "足しました")
         Catch ex As Exception
             ' app.db に書けなかった（使用中など）・想定外。記録して知らせる（Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Warning, "ピンをインポートできなかった: " & path, ex)
@@ -105,25 +116,64 @@ Partial Public Class ExplorerForm
     ''' 取り込むファイルを読み、足すピンのパスを索引の表記にそろえ、今のピンに足すものを決める（UI スレッドの外で）。読めないときは、そのわけを記録して
     ''' <see cref="PinImportProblem.Unreadable"/> を返す（そのとき、ほかの 2 つは Nothing）。
     ''' </summary>
-    Private Shared Function PreviewPinImport(path As String, pins As PinStore) As Tuple(Of PinImportFile, PreparedPinImport, PinImportPlan)
+    Private Shared Function PreviewPinImport(path As String, pins As PinStore) As Tuple(Of PinImportFile, PreparedPinImport, PinImportPlan, List(Of String))
         Dim json As String
         Try
             json = TransferFile.ReadText(path, TransferFile.DefaultMaxBytes)
         Catch ex As Exception When TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException OrElse TypeOf ex Is Security.SecurityException
             AppServices.Log.Write(LogLevel.Warning, "取り込むピンのファイルを読めなかった: " & path, ex)
-            Return Tuple.Create(New PinImportFile(Nothing, PinImportProblem.Unreadable, ex.Message), CType(Nothing, PreparedPinImport), CType(Nothing, PinImportPlan))
+            Return Tuple.Create(New PinImportFile(Nothing, PinImportProblem.Unreadable, ex.Message), CType(Nothing, PreparedPinImport), CType(Nothing, PinImportPlan), CType(Nothing, List(Of String)))
         End Try
         If json Is Nothing Then
             AppServices.Log.Write(LogLevel.Warning, "取り込むピンのファイルが大きすぎる: " & path)
-            Return Tuple.Create(New PinImportFile(Nothing, PinImportProblem.Unreadable, "ファイルが大きすぎます"), CType(Nothing, PreparedPinImport), CType(Nothing, PinImportPlan))
+            Return Tuple.Create(New PinImportFile(Nothing, PinImportProblem.Unreadable, "ファイルが大きすぎます"), CType(Nothing, PreparedPinImport), CType(Nothing, PinImportPlan), CType(Nothing, List(Of String)))
         End If
         Dim file As PinImportFile = PinTransfer.Parse(json)
         If file.Problem <> PinImportProblem.None Then
             AppServices.Log.Write(LogLevel.Warning, "取り込むピンのファイルの形式が違う（" & file.Problem.ToString() & If(file.Message Is Nothing, "", ": " & file.Message) & "）: " & path)
-            Return Tuple.Create(file, CType(Nothing, PreparedPinImport), CType(Nothing, PinImportPlan))
+            Return Tuple.Create(file, CType(Nothing, PreparedPinImport), CType(Nothing, PinImportPlan), CType(Nothing, List(Of String)))
+        End If
+        ' 件数・長さの上限を超えるファイルは取り込まない（ネットワークを引く読み替えの前に断る）
+        Dim limited As PreparedPinImport = PinTransfer.Prepare(file.Export)
+        If limited.LimitProblem IsNot Nothing Then
+            AppServices.Log.Write(LogLevel.Warning, "取り込むピンのファイルが上限を超えている（" & limited.LimitProblem & "）: " & path)
+            Return Tuple.Create(New PinImportFile(Nothing, PinImportProblem.Unreadable, limited.LimitProblem), CType(Nothing, PreparedPinImport), CType(Nothing, PinImportPlan), CType(Nothing, List(Of String)))
         End If
         Dim prepared As PreparedPinImport = PinTransfer.Prepare(file.Export, AddressOf AppServices.ResolveNotation)
-        Return Tuple.Create(file, prepared, PinImportPlan.Create(pins.GetGroups(), prepared.Export))
+        Dim currentGroups As IReadOnlyList(Of PinGroup) = pins.GetGroups()
+        Return Tuple.Create(file, prepared, PinImportPlan.Create(currentGroups, prepared.Export), FindUnknownServers(prepared.Export, currentGroups))
+    End Function
+
+    ''' <summary>
+    ''' 取り込むピンのサーバー名のうち、今のルート・ピン・割り当てた共有にないものを並べる（<see cref="UnknownServers"/>。UI スレッドの外で。
+    ''' 割り当てたドライブの共有は、覚えている接続の名前だけを読む）。
+    ''' </summary>
+    Private Shared Function FindUnknownServers(export As PinExport, currentGroups As IReadOnlyList(Of PinGroup)) As List(Of String)
+        Dim imported As New List(Of String)()
+        For Each group As PinExportGroup In export.Groups
+            For Each item As PinExportItem In group.Pins
+                imported.Add(item.Path)
+                If Not String.IsNullOrEmpty(item.DisplayPath) Then imported.Add(item.DisplayPath)
+            Next
+        Next
+        Dim known As New List(Of String)()
+        Dim settings As AppSettings = AppServices.Settings
+        If settings IsNot Nothing AndAlso settings.Indexing IsNot Nothing AndAlso settings.Indexing.Roots IsNot Nothing Then
+            known.AddRange(settings.Indexing.Roots.Where(Function(root) root IsNot Nothing).Select(Function(root) root.Path))
+        End If
+        For Each group As PinGroup In currentGroups
+            For Each pin As Pin In group.Pins
+                known.Add(pin.Path)
+                If Not String.IsNullOrEmpty(pin.DisplayPath) Then known.Add(pin.DisplayPath)
+            Next
+        Next
+        For Each drive As IO.DriveInfo In IO.DriveInfo.GetDrives()
+            If drive.DriveType = IO.DriveType.Network Then
+                Dim remote As String = NetworkDriveNotation.RemoteNameOf(drive.Name.Substring(0, 2))
+                If remote IsNot Nothing Then known.Add(remote)
+            End If
+        Next
+        Return UnknownServers.Find(imported, known)
     End Function
 
     ''' <summary>「n 件のピンと m 個のグループを」（0 のほうは書かない）。</summary>

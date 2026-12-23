@@ -1,4 +1,5 @@
 ﻿Imports System.Threading
+Imports MarkdownExplorer.Core.Search
 Imports Microsoft.Data.Sqlite
 
 Namespace FullText
@@ -100,11 +101,9 @@ Namespace FullText
                     ' 直下だけ: 範囲の後ろに区切りがない（文字数は SQLite の length で数える。substr と同じ数え方）
                     If scopeChildrenOnly Then conditions.Add("instr(substr(d.path_key, length($scopeLow) + 1), '\') = 0")
                 End If
-                For Each excluded As String In query.PathExclusions
-                    Dim name As String = nextName("$path")
-                    conditions.Add("instr(d.path_key, " & name & ") = 0")
-                    command.Parameters.AddWithValue(name, PathTerm(excluded))
-                Next
+                ' パスの除外（<c>!docs\</c>）は、SQL の後に Core で落とす。語は NFKC 済みなので、パスにも同じ NFKC をかけて比べる
+                ' （SQL の path_key は元の表記の大文字なので、全角の数字・半角カナ・NFD のフォルダ名では当たらない。名前検索と同じ当たり方にする。B-FT-06）
+                Dim pathExclusions As List(Of String) = query.PathExclusions.Select(AddressOf PathTerm).ToList()
                 Dim rank As String = If(expression IsNot Nothing,
                                         "bm25(md_fts, " & TitleWeight.ToString("0.0", Globalization.CultureInfo.InvariantCulture) & ", 1.0)", "0.0")
                 command.CommandText = "SELECT d.id, d.path, d.size, d.mtime, " & rank & " FROM md_fts JOIN md_doc d ON d.id = md_fts.rowid WHERE " &
@@ -116,6 +115,7 @@ Namespace FullText
                         Using reader As SqliteDataReader = command.ExecuteReader()
                             While reader.Read()
                                 cancellation.ThrowIfCancellationRequested()
+                                If pathExclusions.Count > 0 AndAlso IsPathExcluded(reader.GetString(1), pathExclusions) Then Continue While
                                 result.Add(New FullTextHit(reader.GetInt64(0), reader.GetString(1), reader.GetInt64(2), reader.GetInt64(3), reader.GetDouble(4)))
                             End While
                         End Using
@@ -133,9 +133,18 @@ Namespace FullText
             Return "(md_fts.title LIKE " & name & " ESCAPE '\' OR md_fts.body LIKE " & name & " ESCAPE '\')"
         End Function
 
-        ''' <summary>パスに当てる語を、照合用のキーと同じ形にする（<c>/</c> を <c>\</c> に、大文字に）。</summary>
+        ''' <summary>パスに当てる語を、照合用のキーと同じ形にする（NFKC・<c>/</c> を <c>\</c> に・大文字に）。</summary>
         Private Shared Function PathTerm(term As String) As String
-            Return FullTextDatabase.PathKey(term.Replace("/"c, "\"c))
+            Return FullTextDatabase.PathKey(TextNormalizer.NormalizeNfkc(term).Replace("/"c, "\"c))
+        End Function
+
+        ''' <summary>path（NFKC をかけ、<c>/</c> を <c>\</c> にして大文字にしたもの）が、除外の語のどれかを含むか。</summary>
+        Private Shared Function IsPathExcluded(path As String, terms As List(Of String)) As Boolean
+            Dim key As String = FullTextDatabase.PathKey(TextNormalizer.NormalizeNfkc(path).Replace("/"c, "\"c))
+            For Each term As String In terms
+                If key.IndexOf(term, StringComparison.Ordinal) >= 0 Then Return True
+            Next
+            Return False
         End Function
 
     End Class

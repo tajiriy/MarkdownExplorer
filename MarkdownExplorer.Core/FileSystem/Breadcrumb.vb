@@ -70,18 +70,7 @@
 
         ''' <summary>根元（<c>C:\</c>、<c>\\server\share</c>）の形。根元でない・絶対パスでないときは Nothing。</summary>
         Private Shared Function RootOf(path As String) As String
-            If FolderPath.GetName(path) IsNot Nothing Then Return Nothing
-            Dim normalized As String = LongPath.ToNormal(path).Replace("/"c, "\"c)
-            If normalized.Length >= 2 AndAlso Char.IsLetter(normalized(0)) AndAlso normalized(1) = ":"c Then
-                If normalized.Length > 3 OrElse (normalized.Length = 3 AndAlso normalized(2) <> "\"c) Then Return Nothing
-                Return normalized.Substring(0, 2).ToUpperInvariant() & "\"
-            End If
-            If normalized.StartsWith("\\", StringComparison.Ordinal) AndAlso Not normalized.StartsWith("\\.\", StringComparison.Ordinal) Then
-                Dim trimmed As String = normalized.TrimEnd("\"c)
-                Dim serverEnd As Integer = trimmed.IndexOf("\"c, 2)
-                If serverEnd > 2 AndAlso serverEnd < trimmed.Length - 1 Then Return trimmed
-            End If
-            Return Nothing
+            Return FolderPath.RootOf(path)
         End Function
 
         ''' <summary>移動先として使う形（\\?\ を外し、区切りを「\」にそろえ、末尾の区切りを除く）。</summary>

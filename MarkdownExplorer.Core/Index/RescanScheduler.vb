@@ -26,6 +26,9 @@
         ' この起動でスキャンを終えたルート
         Private ReadOnly _scannedThisSession As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
 
+        ''' <summary>監視を ON にしているのに作れず、監視なしで続けているルートか（<see cref="IsDue"/> が、方針にかかわらず取り直す印にする）。</summary>
+        Public Property WatchFailedProbe As Func(Of IndexRoot, Boolean)
+
         ''' <param name="clock">今の日時（UTC）。省略すると <see cref="DateTime.UtcNow"/>。</param>
         Public Sub New(Optional clock As Func(Of DateTime) = Nothing)
             _clock = If(clock, Function() DateTime.UtcNow)
@@ -77,9 +80,16 @@
         Public Function IsDue(root As IndexRoot) As Boolean
             Dim key As String = KeyOf(root)
             Dim now As DateTime = CurrentTime()
+            Dim probe As Func(Of IndexRoot, Boolean) = WatchFailedProbe
+            Dim watchFailed As Boolean = root.Watch AndAlso probe IsNot Nothing AndAlso probe.Invoke(root)
             SyncLock _gate
                 Dim last As DateTime
                 If Not _lastScan.TryGetValue(key, last) Then Return True
+                If watchFailed AndAlso root.Rescan <> RescanPolicy.Interval Then
+                    ' 監視を ON にしたのに作れなかったルートは、方針にかかわらず、この起動で 1 回と、その後は 24 時間ごとに取り直す（B-IX-04）
+                    If Not _scannedThisSession.Contains(key) Then Return True
+                    Return last > now OrElse now >= last.AddHours(24)
+                End If
                 Select Case root.Rescan
                     Case RescanPolicy.OnStartup
                         Return Not _scannedThisSession.Contains(key)

@@ -142,7 +142,7 @@ Partial Class ViewerForm
         Catch ex As Exception
             ' 想定外（記録して知らせる。Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Error, "ビューワ: スタイルを変えられなかった", ex)
-            If Not IsDisposed Then MessageLabel.Text = "スタイルを変えられませんでした（ログを確認してください）"
+            If Not IsDisposed Then MessageLabel.PlainText = "スタイルを変えられませんでした（ログを確認してください）"
         End Try
     End Sub
 
@@ -164,7 +164,7 @@ Partial Class ViewerForm
         Catch ex As Exception
             ' 想定外（記録して知らせる。Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Error, "ビューワ: 独自スタイルを変えられなかった", ex)
-            If Not IsDisposed Then MessageLabel.Text = "独自スタイルを変えられませんでした（ログを確認してください）"
+            If Not IsDisposed Then MessageLabel.PlainText = "独自スタイルを変えられませんでした（ログを確認してください）"
         End Try
     End Sub
 
@@ -172,7 +172,7 @@ Partial Class ViewerForm
     Private Async Function SaveStyleSettingsAsync(what As String) As Task
         Dim saved As Boolean = Await AppServices.SaveSettingsAsync()
         If Not saved AndAlso Not IsDisposed Then
-            MessageLabel.Text = If(AppServices.AutoSaveSuppressed,
+            MessageLabel.PlainText = If(AppServices.AutoSaveSuppressed,
                                    "設定が壊れていたため、この回は" & what & "を保存しません（設定ウィンドウで適用すると保存されます）",
                                    what & "を保存できませんでした（次に起動したときは、元に戻ります）")
         End If
@@ -187,7 +187,7 @@ Partial Class ViewerForm
         Catch ex As Exception
             ' 想定外（記録して知らせる。Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Error, "ビューワ: 独自スタイルをスタイルエディタで開けなかった", ex)
-            If Not IsDisposed Then MessageLabel.Text = "独自スタイルをスタイルエディタで開けませんでした（ログを確認してください）"
+            If Not IsDisposed Then MessageLabel.PlainText = "独自スタイルをスタイルエディタで開けませんでした（ログを確認してください）"
         End Try
     End Sub
 
@@ -197,11 +197,11 @@ Partial Class ViewerForm
         If name Is Nothing Then Return
         Try
             Dim problem As String = Await UserStyleCommands.OpenCssAsync(AppliedStylesFolder(), name)
-            If problem IsNot Nothing AndAlso Not IsDisposed Then MessageLabel.Text = problem
+            If problem IsNot Nothing AndAlso Not IsDisposed Then MessageLabel.PlainText = problem
         Catch ex As Exception
             ' 想定外（記録して知らせる。Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Error, "ビューワ: 独自スタイルを外部エディタで開けなかった", ex)
-            If Not IsDisposed Then MessageLabel.Text = "独自スタイルを外部エディタで開けませんでした（ログを確認してください）"
+            If Not IsDisposed Then MessageLabel.PlainText = "独自スタイルを外部エディタで開けませんでした（ログを確認してください）"
         End Try
     End Sub
 
@@ -218,7 +218,7 @@ Partial Class ViewerForm
         Catch ex As Exception
             ' 想定外（記録して知らせる。Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Error, "ビューワ: 独自スタイルを追加できなかった", ex)
-            If Not IsDisposed Then MessageLabel.Text = "独自スタイルを追加できませんでした（ログを確認してください）"
+            If Not IsDisposed Then MessageLabel.PlainText = "独自スタイルを追加できませんでした（ログを確認してください）"
         End Try
     End Sub
 
@@ -227,11 +227,11 @@ Partial Class ViewerForm
         Try
             Dim folder As String = AppliedStylesFolder()
             Dim problem As String = Await UserStyleCommands.OpenFolderAsync(folder, IsDefaultStylesFolder(folder))
-            If problem IsNot Nothing AndAlso Not IsDisposed Then MessageLabel.Text = problem
+            If problem IsNot Nothing AndAlso Not IsDisposed Then MessageLabel.PlainText = problem
         Catch ex As Exception
             ' 想定外（記録して知らせる。Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Error, "ビューワ: スタイルのフォルダを開けなかった", ex)
-            If Not IsDisposed Then MessageLabel.Text = "スタイルのフォルダを開けませんでした（ログを確認してください）"
+            If Not IsDisposed Then MessageLabel.PlainText = "スタイルのフォルダを開けませんでした（ログを確認してください）"
         End Try
     End Sub
 

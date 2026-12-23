@@ -41,6 +41,54 @@ Public Class PageEditMessagesTests
         Assert.ThrowsExactly(Of ArgumentException)(Function() PageEditMessages.EditSource("", 0, "x"))
     End Sub
 
+    ''' <summary>日時の形だけの文字（<c>2026-12-23T10:00:05</c>・末尾が Z・<c>/Date(…)/</c>）も、日付にならず文字として読める（M4-285。B-ED-02）。</summary>
+    <TestMethod>
+    Public Sub ReadsDateLikeTextAsText()
+        For Each text As String In {"2026-12-23T10:00:05", "2026-12-23T10:00:05Z", "2026-12-23T10:00:05+09:00", "/Date(1766455205000)/", "2026-12-23 10:00:05", "2026-12-23"}
+            Dim quoted As String = """" & text.Replace("/", "\/") & """"
+            Dim run As PageEditRun = PageEditMessages.ReadRun("{""type"":""editrun"",""token"":""abcd0123"",""run"":3,""text"":" & quoted & ",""group"":5}")
+            Assert.IsNotNull(run, text)
+            Assert.AreEqual(text, run.Text)
+            Dim insert As PageEditInsertCommit = PageEditMessages.ReadInsertCommit("{""type"":""editinsertcommit"",""token"":""abcd0123"",""id"":1,""kind"":""paragraph"",""block"":-1,""texts"":[" & quoted & "]}")
+            Assert.IsNotNull(insert, text)
+            Assert.AreEqual(text, insert.Texts(0))
+            Dim row As PageEditInsertCommit = PageEditMessages.ReadInsertCommit("{""type"":""editinsertcommit"",""token"":""abcd0123"",""id"":1,""kind"":""row"",""block"":2,""rows"":[[" & quoted & "]]}")
+            Assert.IsNotNull(row, text)
+            Assert.AreEqual(text, row.Rows(0)(0))
+            Dim link As PageLink = PageMessages.ReadLink("{""type"":""link"",""href"":" & quoted & "}")
+            Assert.IsNotNull(link, text)
+            Assert.AreEqual(text, link.Href)
+        Next
+    End Sub
+
+    ''' <summary>読めなかった理由: 上限を超えた文字と、形の崩れと、種類違いを分ける（M4-285 のレビュー）。</summary>
+    <TestMethod>
+    Public Sub ClassifiesUnreadableRuns()
+        Dim run As PageEditRun = Nothing
+        Assert.AreEqual(RunReadResult.Read, PageEditMessages.TryReadRun("{""type"":""editrun"",""token"":""abcd0123"",""run"":1,""text"":""x"",""group"":1}", run))
+        Assert.AreEqual("x", run.Text)
+        Assert.AreEqual(RunReadResult.TooLong, PageEditMessages.TryReadRun("{""type"":""editrun"",""token"":""abcd0123"",""run"":1,""text"":""" & New String("a"c, EditSession.MaxRunText + 1) & """,""group"":1}", run))
+        Assert.IsNull(run)
+        Assert.AreEqual(RunReadResult.Malformed, PageEditMessages.TryReadRun("{""type"":""editrun"",""token"":""abcd0123"",""run"":-1,""text"":""x"",""group"":1}", run))
+        Assert.AreEqual(RunReadResult.Malformed, PageEditMessages.TryReadRun("{""type"":""editrun"",""token"":""abcd0123"",""run"":1,""text"":5,""group"":1}", run))
+        Assert.AreEqual(RunReadResult.NotRun, PageEditMessages.TryReadRun("{""type"":""editstate""}", run))
+        Assert.AreEqual(RunReadResult.NotRun, PageEditMessages.TryReadRun("{", run))
+    End Sub
+
+    ''' <summary>同じ文字列を続けて読んでも結果は同じ（解析は使い回す）。違う文字列に替われば読み直す。形の崩れたものは Nothing。</summary>
+    <TestMethod>
+    Public Sub ReusesParseOnlyForTheSameString()
+        Dim json As String = "{""type"":""zoom"",""direction"":""in""}"
+        Assert.AreEqual("zoom", PageMessages.KindOf(json))
+        Assert.IsTrue(PageMessages.ReadZoom(json).Value)
+        Dim other As String = "{""type"":""zoom"",""direction"":""out""}"
+        Assert.IsFalse(PageMessages.ReadZoom(other).Value)
+        Assert.IsTrue(PageMessages.ReadZoom(json).Value)
+        Assert.IsNull(PageMessages.KindOf("{"))
+        Assert.IsNull(PageMessages.KindOf("[1]"))
+        Assert.IsNull(PageMessages.KindOf("null"))
+    End Sub
+
     ''' <summary>ランの文字・直しているもの: 形の崩れたもの・長すぎるもの・負の番号は受けない。</summary>
     <TestMethod>
     Public Sub ReadsRunsAndStates()

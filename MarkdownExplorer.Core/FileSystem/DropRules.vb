@@ -83,14 +83,7 @@
 
         ''' <summary>path のドライブ（<c>C:</c>）か共有（<c>\\server\share</c>）。絶対パスでなければ Nothing。</summary>
         Public Shared Function VolumeOf(path As String) As String
-            Dim normalized As String = FolderPath.Normalize(path)
-            If normalized Is Nothing Then Return Nothing
-            If normalized.Length >= 2 AndAlso normalized(1) = ":"c Then Return normalized.Substring(0, 2)
-            ' \\server\share\...
-            Dim serverEnd As Integer = normalized.IndexOf("\"c, 2)
-            If serverEnd < 0 Then Return Nothing
-            Dim shareEnd As Integer = normalized.IndexOf("\"c, serverEnd + 1)
-            Return If(shareEnd < 0, normalized, normalized.Substring(0, shareEnd))
+            Return FolderPath.VolumeOf(path)
         End Function
 
         ''' <summary>

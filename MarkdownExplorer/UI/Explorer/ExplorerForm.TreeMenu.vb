@@ -1,5 +1,6 @@
 ﻿Imports MarkdownExplorer.Core.FileSystem
 Imports MarkdownExplorer.Core.Logging
+Imports MarkdownExplorer.Core.Notices
 Imports MarkdownExplorer.Core.QuickAccess
 Imports MarkdownExplorer.Platform
 
@@ -156,7 +157,7 @@ Partial Public Class ExplorerForm
             End Using
             If command <= 0 OrElse IsDisposed Then Return
             If Not TreeNodeStillAt(node, path) Then
-                MessageLabel.Text = "右クリックした項目がなくなったので、実行しませんでした"
+                MessageLabel.PlainText = "右クリックした項目がなくなったので、実行しませんでした"
                 Return
             End If
             If command = MoreOptionsCommand Then
@@ -167,7 +168,7 @@ Partial Public Class ExplorerForm
             End If
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Warning, "ツリーの右クリックメニューを出せなかった・実行できなかった: " & path, ex)
-            If Not IsDisposed Then MessageLabel.Text = "右クリックメニューの項目を実行できませんでした（" & ex.Message & "）"
+            If Not IsDisposed Then MessageLabel.PlainText = "右クリックメニューの項目を実行できませんでした（" & ex.Message & "）"
         Finally
             _showingContextMenu = False
             If Not IsDisposed Then SetTreeMenuHighlight(Nothing, Nothing, fromDriveList)
@@ -191,7 +192,7 @@ Partial Public Class ExplorerForm
         ' 親に直近に届いていなければ、OS 標準のメニューは出さない（UI スレッドで作るので、つながらない場所で画面が止まらないように。04 §14。M3-28）
         Dim parent As String = If(FolderPath.GetParent(path), path)
         If Not IsReachableNow(parent) Then
-            MessageLabel.Text = "場所を確かめています（確かめ終えたら、OS のメニューを出せます）"
+            MessageLabel.ShowOwned("場所を確かめています（確かめ終えたら、OS のメニューを出せます）", StatusNoticeOwner.LocationCheck)
             CheckReachabilityLater(parent)
             If Not fromAppMenu Then ShowTreeAppMenu(node, path, position, fromDriveList)
             Return
@@ -224,10 +225,10 @@ Partial Public Class ExplorerForm
                 If IsDisposed Then Return
                 Dim longPathReason As String = ShellPathLimit.Describe(ex, paths)
                 If longPathReason IsNot Nothing AndAlso menu Is Nothing Then
-                    MessageLabel.Text = "OS の右クリックメニューを出せません（" & longPathReason & "）"
+                    MessageLabel.PlainText = "OS の右クリックメニューを出せません（" & longPathReason & "）"
                     showAppMenuAfter = Not fromAppMenu
                 Else
-                    MessageLabel.Text = "右クリックメニューを出せませんでした（" & If(longPathReason, ex.Message) & "）"
+                    MessageLabel.PlainText = "右クリックメニューを出せませんでした（" & If(longPathReason, ex.Message) & "）"
                 End If
                 Return
             Finally
@@ -235,7 +236,7 @@ Partial Public Class ExplorerForm
             End Try
             If command <= 0 OrElse IsDisposed Then Return
             If Not TreeNodeStillAt(node, path) Then
-                MessageLabel.Text = "右クリックした項目がなくなったので、実行しませんでした"
+                MessageLabel.PlainText = "右クリックした項目がなくなったので、実行しませんでした"
                 Return
             End If
             If command >= AppCommandBase Then
@@ -272,7 +273,7 @@ Partial Public Class ExplorerForm
             End Try
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Warning, "ツリーの右クリックメニューの項目を実行できなかった: " & path, ex)
-            If Not IsDisposed Then MessageLabel.Text = "項目を実行できませんでした（" & If(ShellPathLimit.Describe(ex, paths), ex.Message) & "）"
+            If Not IsDisposed Then MessageLabel.PlainText = "項目を実行できませんでした（" & If(ShellPathLimit.Describe(ex, paths), ex.Message) & "）"
         Finally
             _showingContextMenu = False
             If menu IsNot Nothing Then menu.Dispose()

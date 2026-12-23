@@ -38,6 +38,17 @@ Public Class ExclusionRuleTests
         Assert.AreEqual(RuleTargetKind.Invalid, ExclusionRule.ClassifyTarget("\\server\share:x"))
         Assert.AreEqual(RuleTargetKind.Invalid, ExclusionRule.ClassifyTarget("Ｃ:\Windows"))
         Assert.AreEqual(RuleTargetKind.EnvironmentPath, ExclusionRule.ClassifyTarget("%A%/b"))
+        ' 空の階層・「.」・「..」を含むパスは、比べても一致しない効かないルールなので受け付けない（B-IX-09）。末尾の区切りは許す
+        Assert.AreEqual(RuleTargetKind.Invalid, ExclusionRule.ClassifyTarget("D:\work\\tmp"))
+        Assert.AreEqual(RuleTargetKind.Invalid, ExclusionRule.ClassifyTarget("D:\\work"))
+        Assert.AreEqual(RuleTargetKind.Invalid, ExclusionRule.ClassifyTarget("D:\a\..\b"))
+        Assert.AreEqual(RuleTargetKind.Invalid, ExclusionRule.ClassifyTarget("D:\a\.\b"))
+        Assert.AreEqual(RuleTargetKind.Invalid, ExclusionRule.ClassifyTarget("\\nas\\share"))
+        Assert.AreEqual(RuleTargetKind.Invalid, ExclusionRule.ClassifyTarget("%TEMP%\a\..\b"))
+        Assert.AreEqual(RuleTargetKind.Invalid, ExclusionRule.ClassifyTarget("%TEMP%\\a"))
+        Assert.AreEqual(RuleTargetKind.Path, ExclusionRule.ClassifyTarget("D:\archive\"))
+        Assert.AreEqual(RuleTargetKind.Path, ExclusionRule.ClassifyTarget("D:\"))
+        Assert.AreEqual(RuleTargetKind.EnvironmentPath, ExclusionRule.ClassifyTarget("%TEMP%\"))
     End Sub
 
     ''' <summary>例外はパスでだけ指定できる（02 §2.3）。階層制限の深さは 0 以上、Nothing は無制限。</summary>

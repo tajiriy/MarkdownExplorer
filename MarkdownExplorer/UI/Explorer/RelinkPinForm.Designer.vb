@@ -51,6 +51,7 @@ Partial Class RelinkPinForm
         Me.OriginalPathLabel.Padding = New System.Windows.Forms.Padding(0, 0, 0, 6)
         Me.OriginalPathLabel.Size = New System.Drawing.Size(584, 26)
         Me.OriginalPathLabel.TabIndex = 3
+        Me.OriginalPathLabel.UseMnemonic = False
         Me.OriginalPathLabel.Text = "元の場所:"
         '
         'CandidateList

@@ -53,7 +53,7 @@
             Next
             If items.Count = 0 Then Return New PastePlan(items, move, False, PasteProblem.NoItems)
             For Each item As String In items
-                If IsSameOrUnder(target, item) Then Return New PastePlan(items, move, False, PasteProblem.IntoItself)
+                If FolderPath.IsSameOrUnder(target, item) Then Return New PastePlan(items, move, False, PasteProblem.IntoItself)
             Next
             Dim remaining As New List(Of String)()
             Dim fromTarget As Boolean = False
@@ -67,13 +67,6 @@
             Next
             If remaining.Count = 0 Then Return New PastePlan(remaining, move, False, PasteProblem.AlreadyThere)
             Return New PastePlan(remaining, move, Not move AndAlso fromTarget, PasteProblem.None)
-        End Function
-
-        ''' <summary>path が folder そのものか、その配下か（どちらも <see cref="FolderPath.Normalize(String)"/> した形）。</summary>
-        Private Shared Function IsSameOrUnder(path As String, folder As String) As Boolean
-            If String.Equals(path, folder, StringComparison.OrdinalIgnoreCase) Then Return True
-            Dim prefix As String = If(folder.EndsWith("\", StringComparison.Ordinal), folder, folder & "\")
-            Return path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
         End Function
 
     End Class

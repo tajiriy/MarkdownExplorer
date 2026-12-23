@@ -6,12 +6,13 @@ Imports Microsoft.VisualStudio.TestTools.UnitTesting
 Public Class PinActionsTests
 
     Private _folder As String
+    Private _testFolder As TestFolder
     Private _pins As PinStore
 
     <TestInitialize>
     Public Sub CreateStore()
-        _folder = IO.Path.Combine(IO.Path.GetTempPath(), "mdexplorer-tests-" & Guid.NewGuid().ToString("N"))
-        IO.Directory.CreateDirectory(_folder)
+        _testFolder = New TestFolder()
+        _folder = _testFolder.Path
         Dim database As New AppDatabase(IO.Path.Combine(_folder, "app.db"))
         database.Initialize()
         _pins = New PinStore(database)
@@ -20,7 +21,7 @@ Public Class PinActionsTests
     <TestCleanup>
     Public Sub DeleteFolder()
         Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools()
-        If IO.Directory.Exists(_folder) Then IO.Directory.Delete(_folder, True)
+        If _testFolder IsNot Nothing Then _testFolder.Dispose()
     End Sub
 
     Private Shared Function Items(ParamArray paths As String()) As List(Of Tuple(Of String, Boolean))
@@ -172,6 +173,24 @@ Public Class PinActionsTests
         Dim result As PinActionResult = PinActions.Toggle(_pins, Items("Z:\docs", "\\nas\share\docs"), Nothing, resolve)
         Assert.AreEqual(1, result.Unpinned)
         Assert.AreEqual(0, Pinned().Length)
+    End Sub
+
+    ''' <summary>まとめてピン留め・外すは、変更の知らせが 1 回（バックアップの世代も 1 つ。B-QA-03）。</summary>
+    <TestMethod>
+    Public Sub BulkPinAndUnpinRaiseChangedOnce()
+        Dim changes As Integer = 0
+        AddHandler _pins.Changed, Sub(sender, e) changes += 1
+        Dim list As String() = Enumerable.Range(0, 12).Select(Function(index) "C:\f" & index.ToString()).ToArray()
+        Assert.AreEqual(12, PinActions.Toggle(_pins, Items(list), Nothing).Pinned)
+        Assert.AreEqual(1, changes)
+        changes = 0
+        Assert.AreEqual(12, PinActions.Unpin(_pins, Items(list)).Unpinned)
+        Assert.AreEqual(1, changes)
+        changes = 0
+        Assert.AreEqual(0, PinActions.Unpin(_pins, Items(list)).Unpinned)
+        Assert.AreEqual(0, changes, "何も変わらなければ知らせない")
+        Assert.AreEqual(12, PinActions.Add(_pins, Items(list), Nothing).Pinned)
+        Assert.AreEqual(1, changes)
     End Sub
 
 End Class

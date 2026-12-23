@@ -1,6 +1,7 @@
 ﻿Imports System.Text
 Imports MarkdownExplorer.Core.Documents
 Imports MarkdownExplorer.Core.FileSystem
+Imports MarkdownExplorer.Core.Search
 Imports Microsoft.Data.Sqlite
 
 Namespace FullText
@@ -27,6 +28,15 @@ Namespace FullText
         Public ReadOnly Property Title As String
         ''' <summary>本文（NFKC 正規化だけをかけたもの。04 §6）。</summary>
         Public ReadOnly Property Body As String
+
+        ''' <summary>
+        ''' 大きさと更新日時を、名前索引の値に置き換えた写し。突き合わせは、文書の値を名前索引の値と比べる。名前索引が実物より古いルート（変更の監視を
+        ''' OFF にしたルート）で、実物の値を書くと、突き合わせのたびに「違う」と見て取り込み直し続ける（B-FT-12）。名前索引の値で書けば、実物が変わったとき、
+        ''' 名前索引が追いついた時点で違いになって取り込み直す。
+        ''' </summary>
+        Public Function WithIndexStamp(size As Long, lastWriteTime As Long) As FullTextContent
+            Return New FullTextContent(Path, size, lastWriteTime, EncodingName, Title, Body)
+        End Function
 
     End Class
 
@@ -65,6 +75,9 @@ Namespace FullText
         Private Sub New()
         End Sub
 
+        ''' <summary>NFKC をかけた後の本文の文字数の上限（400 万文字。これを超える文書は取り込まない。S-31）。</summary>
+        Public Const MaxNormalizedChars As Integer = 4000000
+
         ''' <summary>1 つのトランザクションで書く文書の数の上限。</summary>
         Public Const BatchSize As Integer = 50
 
@@ -88,10 +101,12 @@ Namespace FullText
             If read.Kind <> DocumentReadKind.Read Then Return New FullTextPrepared(FullTextIngestOutcome.NotTarget, Nothing)
             Dim name As String = If(FolderPath.GetName(path), path)
             Dim heading As String = FirstHeading(read.Text)
-            Dim title As String = If(heading Is Nothing, name, name & " " & heading).Normalize(NormalizationForm.FormKC)
+            Dim title As String = TextNormalizer.NormalizeNfkc(If(heading Is Nothing, name, name & " " & heading))
             Dim lastWrite As Long = If(read.LastWriteTimeUtc = DateTime.MinValue, 0L, read.LastWriteTimeUtc.ToFileTimeUtc())
-            Return New FullTextPrepared(FullTextIngestOutcome.Ingested,
-                                        New FullTextContent(path, read.Size, lastWrite, read.EncodingName, title, read.Text.Normalize(NormalizationForm.FormKC)))
+            Dim body As String = TextNormalizer.NormalizeNfkc(read.Text)
+            ' 読むバイト数の上限（2MB）だけでは、NFKC で大きく膨らむ文書（U+FDFA の連続など）を防げない。正規化の後の文字数にも上限を付ける（S-31）
+            If body.Length > MaxNormalizedChars Then Return New FullTextPrepared(FullTextIngestOutcome.NotTarget, Nothing)
+            Return New FullTextPrepared(FullTextIngestOutcome.Ingested, New FullTextContent(path, read.Size, lastWrite, read.EncodingName, title, body))
         End Function
 
         ''' <summary>path の親のフォルダがあるか（確かめられないときは False）。</summary>

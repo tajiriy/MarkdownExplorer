@@ -39,6 +39,15 @@
         ''' <summary>名前の元のバイト列（書き直しで写す）。</summary>
         Friend ReadOnly Property RawName As Byte()
 
+        ''' <summary>
+        ''' 読んだ名前を、読んだときのエンコーディング（UTF-8 の印があれば UTF-8、なければ legacyEncoding）で書き戻すと、元のバイト列に戻るか（戻らなければ、
+        ''' 読んだ文字から名前を書き直すと文字化けする。名前の変更の確かめ。B-ZP-05）。
+        ''' </summary>
+        Friend Function RoundTripsName(legacyEncoding As System.Text.Encoding) As Boolean
+            Dim encoding As System.Text.Encoding = If((Flags And FlagUtf8) <> 0, New System.Text.UTF8Encoding(False, False), legacyEncoding)
+            Return encoding.GetBytes(encoding.GetString(RawName)).SequenceEqual(RawName)
+        End Function
+
         ''' <summary>読んだ名前（区切りは <c>/</c>。<c>\</c> も <c>/</c> にそろえる。フォルダの項目は末尾が <c>/</c>）。</summary>
         Public ReadOnly Property Name As String
 

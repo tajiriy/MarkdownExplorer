@@ -104,15 +104,14 @@ Public Class PinRelinkTests
             Add(index, synthetic.Folders(random.Next(synthetic.Folders.Count)), "README.md", False)
         Next
         PinRelink.FindCandidates(index, "E:\gone\README.md", False)
-        Dim watch As Stopwatch = Stopwatch.StartNew()
-        Dim candidates As List(Of String) = PinRelink.FindCandidates(index, "E:\gone\README.md", False)
-        watch.Stop()
+        Dim candidates As List(Of String) = Nothing
+        ' 5 回測った中央値で判定する（T-08）
+        Dim elapsed As Double = PerformanceSupport.MedianMilliseconds(Sub() candidates = PinRelink.FindCandidates(index, "E:\gone\README.md", False))
         Assert.AreEqual(PinRelink.DefaultLimit, candidates.Count)
-        Dim optimized As Boolean = Not GetType(NameIndex).Assembly.GetCustomAttributes(GetType(DebuggableAttribute), False).
-            OfType(Of DebuggableAttribute)().Any(Function(attribute) attribute.IsJITOptimizerDisabled)
+        Dim optimized As Boolean = PerformanceSupport.IsOptimized()
         Dim limit As Double = If(optimized, 300, 1500)
-        Console.WriteLine("付け替え先の候補（100 万件、同じ名前 5,000 件）: {0:F0} ms（目標 {1:F0} ms）", watch.Elapsed.TotalMilliseconds, limit)
-        Assert.IsTrue(watch.Elapsed.TotalMilliseconds <= limit, String.Format("{0:F0} ms", watch.Elapsed.TotalMilliseconds))
+        Console.WriteLine("付け替え先の候補（100 万件、同じ名前 5,000 件）: {0:F0} ms（目標 {1:F0} ms）", elapsed, limit)
+        Assert.IsTrue(elapsed <= limit, String.Format("{0:F0} ms", elapsed))
     End Sub
 
 End Class

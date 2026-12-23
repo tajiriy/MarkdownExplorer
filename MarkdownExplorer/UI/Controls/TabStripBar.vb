@@ -560,7 +560,7 @@ Public Class TabStripBar
         Dim textRight As Integer = If(ShowsClose(index), close.Left - Unit(4), bounds.Right - Unit(10))
         Dim textBounds As New Rectangle(bounds.Left + Unit(10), bounds.Top, Math.Max(0, textRight - bounds.Left - Unit(10)), bounds.Height)
         TextRenderer.DrawText(g, _tabs(index).Text, Font, textBounds, If(selected, SystemColors.WindowText, SystemColors.ControlText),
-                              TextFormatFlags.NoPrefix Or TextFormatFlags.SingleLine Or TextFormatFlags.VerticalCenter Or TextFormatFlags.Left Or TextFormatFlags.EndEllipsis)
+                              TextFormatFlags.PreserveGraphicsClipping Or TextFormatFlags.NoPrefix Or TextFormatFlags.SingleLine Or TextFormatFlags.VerticalCenter Or TextFormatFlags.Left Or TextFormatFlags.EndEllipsis)
         If ShowsClose(index) Then
             If _hoverPart = Part.Close AndAlso _hoverIndex = index Then
                 Using fill As New SolidBrush(SystemColors.ControlLight)

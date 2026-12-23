@@ -111,6 +111,13 @@
             Return result
         End Function
 
+        ''' <summary>text の末尾 count 文字（サロゲートペアの途中で切らない。途中になるときは 1 文字短くする）。</summary>
+        Private Shared Function TailOf(text As String, count As Integer) As String
+            Dim start As Integer = Math.Max(0, text.Length - count)
+            If start > 0 AndAlso start < text.Length AndAlso Char.IsLowSurrogate(text(start)) Then start += 1
+            Return text.Substring(start)
+        End Function
+
         ''' <summary>
         ''' 表示用に縮めたパス（ステータスバーなど、幅の限られた所に出すとき）。maxLength 文字以下なら、そのまま（区切りをそろえた形）。長ければ、上がれない部分
         ''' （<c>C:\</c>・<c>\\server\share\</c>）と、末尾から入るだけのフォルダ名を残し、間を「…」にする（<c>C:\…\docs\notes</c>）。最後の名前だけでも入らなければ、
@@ -123,14 +130,14 @@
             Dim normalized As String = Normalize(path, rootLength)
             Dim text As String = If(normalized, path)
             If text.Length <= maxLength Then Return text
-            If normalized Is Nothing OrElse rootLength >= normalized.Length Then Return "…" & text.Substring(text.Length - (maxLength - 1))
+            If normalized Is Nothing OrElse rootLength >= normalized.Length Then Return "…" & TailOf(text, maxLength - 1)
             Dim root As String = normalized.Substring(0, rootLength).TrimEnd("\"c) & "\"
             ' 「…\」の 2 文字を除いた、名前を入れられる長さ
             Dim room As Integer = maxLength - root.Length - 2
-            If room < 2 Then Return "…" & text.Substring(text.Length - (maxLength - 1))
+            If room < 2 Then Return "…" & TailOf(text, maxLength - 1)
             Dim names As String() = normalized.Substring(rootLength).TrimStart("\"c).Split("\"c)
             Dim tail As String = names(names.Length - 1)
-            If tail.Length > room Then Return root & "…" & tail.Substring(tail.Length - (room + 1))
+            If tail.Length > room Then Return root & "…" & TailOf(tail, room + 1)
             For index As Integer = names.Length - 2 To 0 Step -1
                 If tail.Length + 1 + names(index).Length > room Then Exit For
                 tail = names(index) & "\" & tail
@@ -170,7 +177,97 @@
             Return best
         End Function
 
-        ''' <summary>区切りを「\」にそろえ、<c>\\?\</c> と末尾の区切りを除いた形（ドライブの直下は <c>C:\</c>）。絶対パスでなければ Nothing。</summary>
+        ''' <summary>
+        ''' 文字の上だけで <c>.</c>・<c>..</c>・重なった区切りを解いた絶対パス（<c>Path.GetFullPath</c> の代わり。ファイルシステムにも、ネットワークにも触れない）。
+        ''' <c>Path.GetFullPath</c> は、<c>~</c> を含む短い名前があると <c>GetLongPathName</c> で相手に問い合わせるので、文書に書かれた UNC へ接続が出る（M4-283）。
+        ''' ドライブの絶対パス（<c>X:\…</c>）と UNC（<c>\\server\share\…</c>）だけを受ける。区切りは「\」にそろえる。根（<c>X:\</c>・<c>\\server\share</c>）より上へ
+        ''' 出るもの、<c>\\?\</c>・<c>\\.\</c> で始まるもの、相対パス、パスに使えない文字や途中の「:」を含むものは Nothing。入力が区切りで終わるときは、
+        ''' 結果も区切りで終わる（<c>X:\</c> はそのまま）。
+        ''' </summary>
+        Public Shared Function Canonicalize(path As String) As String
+            Return Canonicalize(path, clampAtRoot:=False)
+        End Function
+
+        ''' <summary>
+        ''' <see cref="Canonicalize(String)"/> の、根より上へ出る <c>..</c> の扱いを選べる形。clampAtRoot が True なら、根より上へは出ずに根で止める
+        ''' （ブラウザの URL と同じ。Markdown のリンクの <c>../../x.png</c>）。False なら Nothing。
+        ''' </summary>
+        Public Shared Function Canonicalize(path As String, clampAtRoot As Boolean) As String
+            If String.IsNullOrEmpty(path) OrElse path.IndexOfAny(System.IO.Path.GetInvalidPathChars()) >= 0 Then Return Nothing
+            Dim text As String = path.Replace("/"c, "\"c)
+            Dim root As String
+            Dim restStart As Integer
+            If text.Length >= 3 AndAlso Char.IsLetter(text(0)) AndAlso text(1) = ":"c AndAlso text(2) = "\"c Then
+                root = text.Substring(0, 3)
+                restStart = 3
+            ElseIf text.StartsWith("\\", StringComparison.Ordinal) AndAlso text.Length > 2 AndAlso text(2) <> "\"c AndAlso text(2) <> "?"c AndAlso text(2) <> "."c Then
+                Dim shareStart As Integer = text.IndexOf("\"c, 2) + 1
+                If shareStart = 0 Then Return Nothing
+                Dim shareEnd As Integer = text.IndexOf("\"c, shareStart)
+                If shareEnd < 0 Then shareEnd = text.Length
+                If shareEnd = shareStart Then Return Nothing
+                root = text.Substring(0, shareEnd)
+                restStart = shareEnd
+                If root.IndexOf(":"c) >= 0 Then Return Nothing
+            Else
+                Return Nothing
+            End If
+            Dim names As New List(Of String)()
+            For Each part As String In text.Substring(restStart).Split("\"c)
+                If part.Length = 0 OrElse part = "." Then Continue For
+                If part = ".." Then
+                    If names.Count > 0 Then
+                        names.RemoveAt(names.Count - 1)
+                    ElseIf Not clampAtRoot Then
+                        Return Nothing
+                    End If
+                    Continue For
+                End If
+                ' 名前の末尾の「.」と空白は、Windows のパスの規則どおり落とす（Path.GetFullPath と同じ）
+                part = part.TrimEnd("."c, " "c)
+                If part.Length = 0 Then Continue For
+                ' 途中の「:」（代替データストリームなど）は受けない
+                If part.IndexOf(":"c) >= 0 Then Return Nothing
+                names.Add(part)
+            Next
+            Dim trailing As Boolean = text.EndsWith("\", StringComparison.Ordinal)
+            If names.Count = 0 Then
+                ' 根だけ。ドライブの直下は「C:\」、UNC の共有は入力が区切りで終わるときだけ区切りを付ける
+                Return If(root.Length = 3 AndAlso root(1) = ":"c, root, If(trailing, root & "\", root))
+            End If
+            Dim result As String = root.TrimEnd("\"c) & "\" & String.Join("\", names)
+            Return If(trailing, result & "\", result)
+        End Function
+
+        ''' <summary>path のドライブ（<c>C:</c>）か共有（<c>\\server\share</c>）。絶対パスでなければ Nothing。大文字小文字は path のまま（比べるときは大文字小文字を区別しない）。</summary>
+        Public Shared Function VolumeOf(path As String) As String
+            Dim normalized As String = Normalize(path)
+            If normalized Is Nothing Then Return Nothing
+            If normalized.Length >= 2 AndAlso normalized(1) = ":"c Then Return normalized.Substring(0, 2)
+            ' \\server\share\...
+            Dim serverEnd As Integer = normalized.IndexOf("\"c, 2)
+            If serverEnd < 0 Then Return Nothing
+            Dim shareEnd As Integer = normalized.IndexOf("\"c, serverEnd + 1)
+            Return If(shareEnd < 0, normalized, normalized.Substring(0, shareEnd))
+        End Function
+
+        ''' <summary>
+        ''' path が根（ドライブの直下 <c>C:\</c>、UNC の共有 <c>\\server\share</c>。末尾の区切り・<c>\\?\</c> は問わない）そのものなら、その形
+        ''' （ドライブは大文字の <c>C:\</c>、共有は <c>\\server\share</c>）。根でない・絶対パスでないときは Nothing。
+        ''' </summary>
+        Public Shared Function RootOf(path As String) As String
+            Dim rootLength As Integer
+            Dim normalized As String = Normalize(path, rootLength)
+            If normalized Is Nothing OrElse normalized.Length > rootLength Then Return Nothing
+            Return If(rootLength = 3 AndAlso normalized(1) = ":"c, normalized.Substring(0, 2).ToUpperInvariant() & "\", normalized)
+        End Function
+
+        ''' <summary>path が根（<c>C:\</c>・<c>\\server\share</c>）そのものか。絶対パスでなければ False。</summary>
+        Public Shared Function IsRoot(path As String) As Boolean
+            Return RootOf(path) IsNot Nothing
+        End Function
+
+        ''' <summary>区切りを「\」にそろえ、<c>\\?\</c> と末尾の区切りを除いた形（ドライブの直下は <c>C:\</c>）。絶対パスでなければ Nothing。<c>..</c>・重なった区切りは解かない（解くなら <see cref="Canonicalize(String)"/>）。</summary>
         Public Shared Function Normalize(path As String) As String
             Dim rootLength As Integer
             Return Normalize(path, rootLength)

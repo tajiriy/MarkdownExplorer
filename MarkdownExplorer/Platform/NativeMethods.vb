@@ -102,7 +102,7 @@ Namespace Platform
         Private Const EM_SETSEL As Integer = &HB1
 
         <DllImport("user32.dll", EntryPoint:="SendMessageW")>
-        Private Shared Function SendMessage(hWnd As IntPtr, msg As Integer, wParam As IntPtr, lParam As IntPtr) As IntPtr
+        Friend Shared Function SendMessage(hWnd As IntPtr, msg As Integer, wParam As IntPtr, lParam As IntPtr) As IntPtr
         End Function
 
         Private Const WM_VSCROLL As Integer = &H115
@@ -197,6 +197,57 @@ Namespace Platform
             Dim counters As New PROCESS_MEMORY_COUNTERS_EX With {.cb = Marshal.SizeOf(GetType(PROCESS_MEMORY_COUNTERS_EX))}
             If Not GetProcessMemoryInfo(GetCurrentProcess(), counters, counters.cb) Then Throw New ComponentModel.Win32Exception(Marshal.GetLastWin32Error())
             Return CLng(counters.PrivateUsage.ToUInt64())
+        End Function
+
+        ' ---- 複数のファイルで使う宣言（M4-360a。同じ API の宣言を 1 か所にまとめた） ----
+
+        <DllImport("user32.dll")>
+        Friend Shared Function IsWindowVisible(hWnd As IntPtr) As <MarshalAs(UnmanagedType.Bool)> Boolean
+        End Function
+
+        ''' <summary>ドライブの種類（Win32 の戻りは <c>UINT</c>。5 が CD-ROM、4 がネットワーク）。</summary>
+        <DllImport("kernel32.dll", CharSet:=CharSet.Unicode, EntryPoint:="GetDriveTypeW")>
+        Friend Shared Function GetDriveType(lpRootPathName As String) As UInteger
+        End Function
+
+        <DllImport("kernel32.dll")>
+        Friend Shared Function GlobalAlloc(flags As UInteger, size As UIntPtr) As IntPtr
+        End Function
+
+        <DllImport("kernel32.dll")>
+        Friend Shared Function GlobalLock(handle As IntPtr) As IntPtr
+        End Function
+
+        <DllImport("kernel32.dll")>
+        Friend Shared Function GlobalUnlock(handle As IntPtr) As <MarshalAs(UnmanagedType.Bool)> Boolean
+        End Function
+
+        <DllImport("kernel32.dll")>
+        Friend Shared Function GlobalSize(handle As IntPtr) As IntPtr
+        End Function
+
+        <DllImport("kernel32.dll")>
+        Friend Shared Function GlobalFree(handle As IntPtr) As IntPtr
+        End Function
+
+        <DllImport("user32.dll", SetLastError:=True)>
+        Friend Shared Function CreatePopupMenu() As IntPtr
+        End Function
+
+        <DllImport("user32.dll", SetLastError:=True)>
+        Friend Shared Function DestroyMenu(hMenu As IntPtr) As <MarshalAs(UnmanagedType.Bool)> Boolean
+        End Function
+
+        <DllImport("user32.dll", SetLastError:=True)>
+        Friend Shared Function TrackPopupMenuEx(hMenu As IntPtr, uFlags As UInteger, x As Integer, y As Integer, hwnd As IntPtr, lptpm As IntPtr) As Integer
+        End Function
+
+        <DllImport("user32.dll")>
+        Friend Shared Function SetForegroundWindow(hWnd As IntPtr) As <MarshalAs(UnmanagedType.Bool)> Boolean
+        End Function
+
+        <DllImport("user32.dll")>
+        Friend Shared Function PostMessage(hWnd As IntPtr, msg As Integer, wParam As IntPtr, lParam As IntPtr) As <MarshalAs(UnmanagedType.Bool)> Boolean
         End Function
 
     End Class

@@ -81,20 +81,44 @@ Namespace Documents
         ''' <exception cref="DocumentTooComplexException">入れ子が深すぎる（Markdig の上限）。</exception>
         Public Shared Function Parse(source As String, forEditing As Boolean) As MarkdownDocument
             If source Is Nothing Then Throw New ArgumentNullException(NameOf(source))
-            Dim document As MarkdownDocument
             Try
-                document = Markdig.Markdown.Parse(source, If(forEditing, EditPipeline, Pipeline))
-            Catch ex As ArgumentException
-                ' Markdig は、入れ子が深すぎる入力を ArgumentException で拒む（引数の Nothing は上で除いている）
-                Throw New DocumentTooComplexException("Markdown の入れ子が深すぎるので、表示できません。", ex)
+                Dim document As MarkdownDocument
+                Try
+                    document = Markdig.Markdown.Parse(source, If(forEditing, EditPipeline, Pipeline))
+                Catch ex As ArgumentException
+                    ' Markdig は、入れ子が深すぎる入力を ArgumentException で拒む（引数の Nothing は上で除いている）
+                    Throw New DocumentTooComplexException("Markdown の入れ子が深すぎるので、表示できません。", ex)
+                End Try
+                RestoreUnknownAlerts(document)
+                RemoveEmptyFrontMatter(document, source)
+                AssignHeadingIds(document)
+                AddSourceLines(document)
+                MarkNoWrapColumns(document)
+                Return document
+            Catch ex As Exception When IsConversionFailure(ex)
+                Throw ClassifyFailure(ex)
             End Try
-            RestoreUnknownAlerts(document)
-            RemoveEmptyFrontMatter(document, source)
-            AssignHeadingIds(document)
-            AddSourceLines(document)
-            MarkNoWrapColumns(document)
-            Return document
         End Function
+
+        ''' <summary>
+        ''' 変換の中の例外を、分類し直す対象か（<see cref="DocumentTooComplexException"/>・取り消し・メモリ不足・<see cref="DocumentConversionException"/> は、そのまま通す）。
+        ''' </summary>
+        Private Shared Function IsConversionFailure(ex As Exception) As Boolean
+            Return Not (TypeOf ex Is DocumentTooComplexException OrElse TypeOf ex Is OperationCanceledException OrElse TypeOf ex Is OutOfMemoryException OrElse
+                        TypeOf ex Is DocumentConversionException)
+        End Function
+
+        ''' <summary>
+        ''' 変換の中の想定外の例外を、変換の失敗として包む（B-MD-04）。深さの上限（スタックの余りが足りない）は <see cref="DocumentTooComplexException"/>。
+        ''' ほかは <see cref="DocumentConversionException"/>（呼び出し側が、ファイルを読めなかった失敗〔<c>ArgumentException</c> など〕と取り違えず、スタックを記録できる）。
+        ''' </summary>
+        Private Shared Function ClassifyFailure(ex As Exception) As Exception
+            If TypeOf ex Is InsufficientExecutionStackException Then Return New DocumentTooComplexException("入れ子が深すぎるので、表示できません。", ex)
+            Return New DocumentConversionException("Markdown を変換できませんでした（" & ex.GetType().Name & "）。", ex)
+        End Function
+
+        ''' <summary>描いた HTML の開いたタグの入れ子の深さの上限（サニタイズ〔AngleSharp〕・ページの描画に、深すぎるものを渡さない。B-MD-03）。</summary>
+        Public Const MaxHtmlDepth As Integer = 512
 
         ''' <summary>
         ''' 折り返さない列のセルに付ける class（02 §7.5。見出しのセルの <c>&lt;!-- nowrap --&gt;</c>。07 §1 の 439。M4-226）。<c>app.css</c> が
@@ -207,7 +231,7 @@ Namespace Documents
                     renderer.Write(block)
                     blocks += 1
                     Dim html As HtmlBlock = TryCast(block, HtmlBlock)
-                    If html IsNot Nothing Then openTags = Math.Max(0, openTags + RawTagBalance(html.Lines.ToString()))
+                    If html IsNot Nothing Then openTags = Math.Max(0, openTags + RawHtmlTags.Scan(html.Lines.ToString()).Balance)
                     If blocks >= blocksPerChunk AndAlso openTags = 0 Then
                         writer.Flush()
                         chunks.Add(output.ToString(start, output.Length - start))
@@ -219,28 +243,6 @@ Namespace Documents
                 If output.Length > start OrElse chunks.Count = 0 Then chunks.Add(output.ToString(start, output.Length - start))
             End Using
             Return chunks
-        End Function
-
-        ''' <summary>
-        ''' 開いたままとみなさない要素。中身を持たない要素（閉じタグを書かない）と、閉じタグを省ける要素（<c>p</c>・<c>li</c>・<c>td</c> など。後の要素で
-        ''' 暗黙に閉じるので、閉じずに書いた文書でも、以降を区切れるように）。
-        ''' </summary>
-        Private Shared ReadOnly VoidElements As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase) From {
-            "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr",
-            "p", "li", "dt", "dd", "tr", "td", "th", "thead", "tbody", "tfoot", "option", "optgroup", "colgroup", "rb", "rt", "rp"}
-
-        ''' <summary>タグ（開き・閉じ。コメントは先に除く）。</summary>
-        Private Shared ReadOnly RawTag As New RegularExpressions.Regex("<(/?)([A-Za-z][A-Za-z0-9-]*)\b[^>]*?(/?)>", RegularExpressions.RegexOptions.CultureInvariant)
-        Private Shared ReadOnly RawComment As New RegularExpressions.Regex("<!--.*?-->", RegularExpressions.RegexOptions.Singleline Or RegularExpressions.RegexOptions.CultureInvariant)
-
-        ''' <summary>生の HTML の、開いたタグの数から閉じたタグの数を引いたもの（中身を持たない要素・自分で閉じたタグは数えない。目安で数える）。</summary>
-        Private Shared Function RawTagBalance(html As String) As Integer
-            Dim balance As Integer = 0
-            For Each match As RegularExpressions.Match In RawTag.Matches(RawComment.Replace(html, ""))
-                If VoidElements.Contains(match.Groups(2).Value) OrElse match.Groups(3).Length > 0 Then Continue For
-                balance += If(match.Groups(1).Length > 0, -1, 1)
-            Next
-            Return balance
         End Function
 
         ''' <summary>Markdown を HTML の本文にする（<see cref="Parse"/> と <see cref="Render"/> を続けて行う。リンク・画像の URL は書き換えない）。</summary>
@@ -262,16 +264,22 @@ Namespace Documents
         ''' 表示する Markdown を、表示してよい HTML の本文にする（変換 → URL の書き換え → サニタイズ。04 §7 の流れ）。allowExternalImages は外部の画像
         ''' （<c>https:</c>）を読み込むか、hardLineBreaks は改行をそのまま改行にするか（どちらも設定）。プレビュー・ビューワはこれを使う。
         ''' </summary>
-        Public Shared Function ToSafeHtml(source As String, documentPath As String, allowExternalImages As Boolean, Optional hardLineBreaks As Boolean = False) As String
-            Return ToSafeDocument(source, documentPath, allowExternalImages, hardLineBreaks).Html
+        Public Shared Function ToSafeHtml(source As String, documentPath As String, allowExternalImages As Boolean, Optional hardLineBreaks As Boolean = False,
+                                          Optional cancellation As Threading.CancellationToken = Nothing) As String
+            Return ToSafeDocument(source, documentPath, allowExternalImages, hardLineBreaks, cancellation).Html
         End Function
 
         ''' <summary>
         ''' <see cref="ToSafeHtml"/> と同じく表示してよい HTML の本文にし、目次（<see cref="Outline"/>。H1〜H4）も一緒に返す（ビューワ。M2-41。構文木を 1 回だけ作る）。
         ''' </summary>
-        Public Shared Function ToSafeDocument(source As String, documentPath As String, allowExternalImages As Boolean, Optional hardLineBreaks As Boolean = False) As SafeDocument
+        Public Shared Function ToSafeDocument(source As String, documentPath As String, allowExternalImages As Boolean, Optional hardLineBreaks As Boolean = False,
+                                              Optional cancellation As Threading.CancellationToken = Nothing) As SafeDocument
             Dim document As MarkdownDocument = Parse(source)
-            Return New SafeDocument(SanitizeDocument(document, documentPath, allowExternalImages, hardLineBreaks, Nothing), Outline(document))
+            Try
+                Return New SafeDocument(SanitizeDocument(document, documentPath, allowExternalImages, hardLineBreaks, Nothing, cancellation), Outline(document))
+            Catch ex As Exception When IsConversionFailure(ex)
+                Throw ClassifyFailure(ex)
+            End Try
         End Function
 
         ''' <summary>
@@ -279,15 +287,33 @@ Namespace Documents
         ''' 描き方を足す。M4-49a）。
         ''' </summary>
         Friend Shared Function SanitizeDocument(document As MarkdownDocument, documentPath As String, allowExternalImages As Boolean, hardLineBreaks As Boolean,
-                                                customize As Action(Of HtmlRenderer)) As String
+                                                customize As Action(Of HtmlRenderer), Optional cancellation As Threading.CancellationToken = Nothing,
+                                                Optional editToken As String = Nothing) As String
+            Try
+                Return SanitizeChunks(document, documentPath, allowExternalImages, hardLineBreaks, customize, cancellation, editToken)
+            Catch ex As Exception When IsConversionFailure(ex)
+                Throw ClassifyFailure(ex)
+            End Try
+        End Function
+
+        Private Shared Function SanitizeChunks(document As MarkdownDocument, documentPath As String, allowExternalImages As Boolean, hardLineBreaks As Boolean,
+                                               customize As Action(Of HtmlRenderer), cancellation As Threading.CancellationToken, editToken As String) As String
             UrlRewriter.Rewrite(document, documentPath)
+            Dim lineMark As String = MarkSourceLines(document)
             ' トップレベルのブロックのまとまりごとにサニタイズしてつなぐ（大きい文書で、サニタイズの時間が 2 乗で増えないように。M2-39）。サニタイズした
             ' 断片は、それぞれ閉じた HTML なので、つないでも、前の断片が後の断片の解釈を変えることはない
             Dim chunks As List(Of String) = RenderChunks(document, hardLineBreaks, BlocksPerChunk, customize)
-            If chunks.Count = 1 Then Return ContentSanitizer.Sanitize(chunks(0), documentPath, allowExternalImages)
+            ' 開いたタグが深すぎるものは、サニタイズ（AngleSharp）に渡さない（10 万段の <div> など。B-MD-03）
+            For Each chunk As String In chunks
+                cancellation.ThrowIfCancellationRequested()
+                If RawHtmlTags.Scan(chunk).MaxDepth > MaxHtmlDepth Then Throw New DocumentTooComplexException("HTML の入れ子が深すぎるので、表示できません。", Nothing)
+            Next
+            If chunks.Count = 1 Then Return ContentSanitizer.Sanitize(chunks(0), documentPath, allowExternalImages, lineMark, editToken)
             Dim builder As New StringBuilder()
             For Each chunk As String In chunks
-                builder.Append(ContentSanitizer.Sanitize(chunk, documentPath, allowExternalImages))
+                ' まとまりごとに取り消しを見る（大きい文書の変換を、表示対象が替わったときに止める。B-MD-02）
+                cancellation.ThrowIfCancellationRequested()
+                builder.Append(ContentSanitizer.Sanitize(chunk, documentPath, allowExternalImages, lineMark, editToken))
             Next
             Return builder.ToString()
         End Function
@@ -377,6 +403,42 @@ Namespace Documents
             End Function
 
         End Class
+
+        ''' <summary>構文木に、変換ごとの行の印を覚えておくキー（同じ構文木を 2 度通しても、印を二重に付けない）。</summary>
+        Private Shared ReadOnly LineMarkKey As New Object()
+
+        ''' <summary>
+        ''' 構文木のブロックの <c>data-line</c> の値を「印:行」にする（M4-287。S-14）。印は変換ごとの乱数（16 バイトの 16 進）。文書の生の HTML の
+        ''' <c>data-line</c> は印を知らないので、サニタイズが解析した DOM の上で、印のないものを除ける（<see cref="ContentSanitizer"/>。印のあるものは、
+        ''' 印を外して行だけにする）。サニタイズしない道（<see cref="Render"/>・<see cref="ToHtml(String)"/>）の出力は変えない。印を返す。
+        ''' </summary>
+        Private Shared Function MarkSourceLines(document As MarkdownDocument) As String
+            Dim mark As String = TryCast(document.GetData(LineMarkKey), String)
+            If mark Is Nothing Then
+                Dim bytes(15) As Byte
+                Using generator As Security.Cryptography.RandomNumberGenerator = Security.Cryptography.RandomNumberGenerator.Create()
+                    generator.GetBytes(bytes)
+                End Using
+                Dim text As New StringBuilder(32)
+                For Each value As Byte In bytes
+                    text.Append(value.ToString("x2", CultureInfo.InvariantCulture))
+                Next
+                mark = text.ToString()
+                document.SetData(LineMarkKey, mark)
+            End If
+            Dim prefix As String = mark & ":"
+            For Each block As Block In document.Descendants(Of Block)()
+                Dim attributes As HtmlAttributes = block.TryGetAttributes()
+                If attributes Is Nothing OrElse attributes.Properties Is Nothing Then Continue For
+                For index As Integer = 0 To attributes.Properties.Count - 1
+                    Dim pair As KeyValuePair(Of String, String) = attributes.Properties(index)
+                    If pair.Key = SourceLineAttribute AndAlso Not pair.Value.StartsWith(prefix, StringComparison.Ordinal) Then
+                        attributes.Properties(index) = New KeyValuePair(Of String, String)(pair.Key, prefix & pair.Value)
+                    End If
+                Next
+            Next
+            Return mark
+        End Function
 
         ''' <summary>簡易編集のブロックの目印の属性の名前（04 §7.4。M4-49）。</summary>
         Public Const BlockAttribute As String = "data-block"

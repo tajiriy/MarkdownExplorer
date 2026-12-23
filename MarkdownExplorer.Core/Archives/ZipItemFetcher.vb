@@ -63,7 +63,7 @@ Namespace Archives
         ''' <summary>
         ''' location（zip の中のファイル）を取り出す。zip がクラウドのみで allowCloudOnly が False なら、読まずに <see cref="ZipFetchKind.CloudOnly"/>。取り出さない
         ''' 項目は <see cref="ZipFetchKind.Refused"/>、展開後の大きさが maxBytes を超えるなら <see cref="ZipFetchKind.TooLarge"/>（わけは大きさより先に見る）。
-        ''' written は、取り出すときに書いたバイト数を受ける（進み具合）。
+        ''' written は、取り出すときに書いたバイト数を受ける（進み具合）。markReadOnly は、取り出したファイルを読み取り専用にする（既定のアプリへ渡す写し）。
         ''' </summary>
         ''' <exception cref="FileNotFoundException">zip がない・フォルダ、zip の中にそのファイルがない（フォルダを指す）。</exception>
         ''' <exception cref="InvalidDataException">zip として読めない・項目の中身が壊れている。</exception>
@@ -71,7 +71,7 @@ Namespace Archives
         ''' <exception cref="UnauthorizedAccessException">アクセスが拒否された。</exception>
         ''' <exception cref="OperationCanceledException">token で取り消した。</exception>
         Public Function Fetch(location As ArchivePath, maxBytes As Long, allowCloudOnly As Boolean, token As CancellationToken,
-                              Optional written As Action(Of Long) = Nothing) As ZipFetchResult
+                              Optional written As Action(Of Long) = Nothing, Optional markReadOnly As Boolean = False) As ZipFetchResult
             If location Is Nothing Then Throw New ArgumentNullException(NameOf(location))
             If location.IsRoot Then Throw New ArgumentException("zip の中のファイルではありません: " & location.ZipPath, NameOf(location))
             Dim zip As FileEntry = _reader.GetEntry(location.ZipPath)
@@ -84,7 +84,7 @@ Namespace Archives
             Dim problem As ZipExtractProblem = ZipExtractor.CheckEntry(entry)
             If problem <> ZipExtractProblem.None Then Return New ZipFetchResult(ZipFetchKind.Refused, entry, Nothing, problem)
             If entry.UncompressedSize > maxBytes Then Return New ZipFetchResult(ZipFetchKind.TooLarge, entry, Nothing, ZipExtractProblem.None)
-            Dim path As String = _cache.GetFile(location.ZipPath, zip.Size, zip.LastWriteTimeUtc, entry, token, written)
+            Dim path As String = _cache.GetFile(location.ZipPath, zip.Size, zip.LastWriteTimeUtc, entry, token, written, markReadOnly)
             Return New ZipFetchResult(ZipFetchKind.Extracted, entry, path, ZipExtractProblem.None)
         End Function
 

@@ -25,66 +25,49 @@ Partial Public Class ExplorerForm
         Dim job As New ZipJob(operation & "（" & FolderPath.GetName(zipPath) & "）")
         Dim attempted As Boolean = False
         Dim rewritten As Boolean = False
-        Dim closing As Boolean = False
-        BeginZipJob(job)
-        Try
-            Dim changes As ZipChanges = Await prepare(job)
-            If changes Is Nothing OrElse IsDisposed Then Return False
-            attempted = True
-            Dim token As CancellationToken = job.Cancellation.Token
-            ' 断ったときも、仮の項目を消す読み直しを通るように、途中で Return しない
-            Using lease As IDisposable = Await AppServices.ZipLocks.EnterWriteAsync(zipPath, token)
-                If Await CheckZipLocationAsync(zipPath, token) Then
-                    Dim zip As FileEntry = Await RunZipWorkAsync(job, Function(workToken, progress) New FileAttributesReader().GetEntry(zipPath))
-                    If IsDisposed Then
-                        ' 閉じた（書き直さない）
-                    ElseIf zip.IsCloudOnly Then
-                        ' クラウドのみの zip は、書き直すとダウンロードされるので変えない（04 §9。02 §5.6）
-                        MessageLabel.Text = failed & "（zip がクラウドにだけあります）"
-                    Else
-                        ' 置き換えを始めたら取り消せないので、窓のキャンセルを押せなくする（作業のスレッドから、UI スレッドへ渡す）
-                        Dim replacing As IProgress(Of Boolean) = New Progress(Of Boolean)(Sub(value) job.ShowReplacing())
-                        Dim rewriter As New ZipRewriter(AppServices.Log, AppServices.ZipNameEncoding)
-                        Dim fingerprint As String = catalog.Fingerprint
-                        Await RunZipWorkAsync(job, Function(workToken, progress)
-                                                       rewriter.Rewrite(zipPath, fingerprint, changes, progress, workToken,
-                                                                        Sub()
-                                                                            job.Replacing = True
-                                                                            replacing.Report(True)
-                                                                        End Sub)
-                                                       Return True
-                                                   End Function)
-                        rewritten = True
+        Dim texts As New ZipFailureTexts With {
+            .CanceledLog = "zip の中を変えるのを取り消した（" & operation & "）: " & zipPath, .CanceledNotice = canceled, .FailedNotice = failed,
+            .RewriteLog = "zip の中を変えなかった（" & operation & "）: " & zipPath, .HandlesSource = True,
+            .CorruptLog = "zip の中を変えられなかった（zip が壊れている）: " & zipPath, .IoLog = "zip の中を変えられなかった（" & operation & "）: " & zipPath,
+            .UnexpectedLog = "zip の中を変える途中で想定外のエラー（" & operation & "）: " & zipPath}
+        ' 閉じようとして待っていたか（EndZipJob が閉じ直す。閉じる前に一覧を直しても無駄なので、succeeded と読み直しはしない）
+        Dim closing As Boolean = Await RunZipJobAsync(job, texts,
+            Async Function()
+                Dim changes As ZipChanges = Await prepare(job)
+                If changes Is Nothing OrElse IsDisposed Then Return
+                attempted = True
+                Dim token As CancellationToken = job.Cancellation.Token
+                ' 断ったときも、仮の項目を消す読み直しを通るように、途中で Return しない
+                Using lease As IDisposable = Await EnterZipLockAsync(zipPath, forWrite:=True, token)
+                    If Await CheckZipLocationAsync(zipPath, token) Then
+                        Dim zip As FileEntry = Await RunZipWorkAsync(job, Function(workToken, progress) New FileAttributesReader().GetEntry(zipPath))
+                        If IsDisposed Then
+                            ' 閉じた（書き直さない）
+                        ElseIf zip.IsCloudOnly Then
+                            ' クラウドのみの zip は、書き直すとダウンロードされるので変えない（04 §9。02 §5.6）
+                            MessageLabel.PlainText = failed & "（zip がクラウドにだけあります）"
+                        Else
+                            ' 置き換えを始めたら取り消せないので、窓のキャンセルを押せなくする（作業のスレッドから、UI スレッドへ渡す）
+                            Dim replacing As IProgress(Of Boolean) = New Progress(Of Boolean)(Sub(value) job.ShowReplacing())
+                            Dim rewriter As New ZipRewriter(AppServices.Log, AppServices.ZipNameEncoding)
+                            Dim fingerprint As String = catalog.Fingerprint
+                            Await RunZipWorkAsync(job, Function(workToken, progress)
+                                                           rewriter.Rewrite(zipPath, fingerprint, changes, progress, workToken,
+                                                                            Sub()
+                                                                                job.Replacing = True
+                                                                                replacing.Report(True)
+                                                                            End Sub)
+                                                           Return True
+                                                       End Function)
+                            rewritten = True
+                        End If
                     End If
+                End Using
+                If rewritten Then
+                    AppServices.Log.Write(LogLevel.Info, "zip の中を変えた（" & operation & "）: " & zipPath & "（" &
+                                          changes.Count.ToString(Globalization.CultureInfo.InvariantCulture) & " 件の変更）")
                 End If
-            End Using
-            If rewritten Then
-                AppServices.Log.Write(LogLevel.Info, "zip の中を変えた（" & operation & "）: " & zipPath & "（" &
-                                      changes.Count.ToString(Globalization.CultureInfo.InvariantCulture) & " 件の変更）")
-            End If
-        Catch ex As OperationCanceledException
-            AppServices.Log.Write(LogLevel.Info, "zip の中を変えるのを取り消した（" & operation & "）: " & zipPath)
-            If Not IsDisposed Then MessageLabel.Text = canceled
-        Catch ex As ZipRewriteException
-            AppServices.Log.Write(LogLevel.Info, "zip の中を変えなかった（" & operation & "）: " & zipPath, ex)
-            If Not IsDisposed Then MessageLabel.Text = failed & "（" & ZipEditReason(ex) & "）"
-        Catch ex As ZipSourceException
-            AppServices.Log.Write(LogLevel.Warning, "zip に入れる項目を読めなかった: " & ex.SourcePath, ex)
-            If Not IsDisposed Then MessageLabel.Text = failed & "（「" & If(FolderPath.GetName(ex.SourcePath), ex.SourcePath) & "」を読めません: " & ex.Message & "）"
-        Catch ex As IO.InvalidDataException
-            AppServices.Log.Write(LogLevel.Warning, "zip の中を変えられなかった（zip が壊れている）: " & zipPath, ex)
-            If Not IsDisposed Then MessageLabel.Text = failed & "（zip が壊れています）"
-        Catch ex As Exception When TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException
-            AppServices.Log.Write(LogLevel.Warning, "zip の中を変えられなかった（" & operation & "）: " & zipPath, ex)
-            If Not IsDisposed Then MessageLabel.Text = failed & "（" & ex.Message & "）"
-        Catch ex As Exception
-            AppServices.Log.Write(LogLevel.Error, "zip の中を変える途中で想定外のエラー（" & operation & "）: " & zipPath, ex)
-            If Not IsDisposed Then MessageLabel.Text = failed & "（ログを確認してください）"
-        Finally
-            ' 閉じようとして待っていたか（EndZipJob が閉じ直す。閉じる前に一覧を直しても無駄なので、succeeded と読み直しはしない）
-            closing = _closeAfterZipJob
-            EndZipJob(job)
-        End Try
+            End Function)
         If rewritten Then
             ' zip の大きさ・更新日時を索引に反映する（02 §5.6）
             ReflectInIndex({FolderPath.GetParent(zipPath)})
@@ -94,15 +77,6 @@ Partial Public Class ExplorerForm
         If rewritten AndAlso Not IsDisposed AndAlso Not closing AndAlso succeeded IsNot Nothing Then succeeded(shown)
         If attempted AndAlso Not closing Then ReloadZipFolder(shown, zipPath)
         Return rewritten
-    End Function
-
-    ''' <summary>書き直さなかったわけ（知らせに使う。項目にかかわるわけには、その項目の zip の中のパスを添える）。</summary>
-    Private Shared Function ZipEditReason(ex As ZipRewriteException) As String
-        Dim reason As String = ZipRewriteException.ReasonOf(ex.Problem)
-        If (ex.Problem = ZipRewriteProblem.NotFound OrElse ex.Problem = ZipRewriteProblem.NameExists) AndAlso Not String.IsNullOrEmpty(ex.ItemPath) Then
-            reason &= ": " & ex.ItemPath.Replace("/"c, "\"c)
-        End If
-        Return reason
     End Function
 
     ''' <summary>zipPath の zip の中を表示していれば、一覧を読み直す（変えた後。選択は名前で戻し、読み直しの後に選ぶ項目があれば選ぶ）。</summary>
@@ -133,11 +107,11 @@ Partial Public Class ExplorerForm
         If IsDisposed OrElse answer <> DialogResult.Yes Then Return
         ' 確かめている間に、ほかのファイル操作を始めた・表示中の場所が替わったなら消さない
         If FileOperationBusy() Then
-            MessageLabel.Text = "ほかのファイル操作の途中なので、削除しませんでした"
+            MessageLabel.PlainText = "ほかのファイル操作の途中なので、削除しませんでした"
             Return
         End If
         If Not InZipView(ActivePane) OrElse Not String.Equals(ActivePane.Archive.FullPath, folder.FullPath, StringComparison.OrdinalIgnoreCase) Then
-            MessageLabel.Text = "表示中の場所が替わったので、削除しませんでした"
+            MessageLabel.PlainText = "表示中の場所が替わったので、削除しませんでした"
             Return
         End If
         Await RunZipEditAsync(ActivePane, "削除しています", "削除できませんでした", "削除を取り消しました", folder, catalog,
@@ -148,7 +122,7 @@ Partial Public Class ExplorerForm
                                   Next
                                   Return Task.FromResult(changes)
                               End Function,
-                              Sub(shown) MessageLabel.Text = what & "を zip の中から削除しました")
+                              Sub(shown) MessageLabel.PlainText = what & "を zip の中から削除しました")
     End Sub
 
     ''' <summary>
@@ -161,7 +135,7 @@ Partial Public Class ExplorerForm
         Dim catalog As ZipCatalog = target.Catalog
         ' 同じ名前の項目があれば変えない（大文字小文字だけを変えるときは自分なので見ない）
         If Not String.Equals(newName, target.Name, StringComparison.OrdinalIgnoreCase) AndAlso ZipNameTaken(catalog, folder, newName) Then
-            MessageLabel.Text = "「" & newName & "」がもうあるので、名前を変えませんでした"
+            MessageLabel.PlainText = "「" & newName & "」がもうあるので、名前を変えませんでした"
             Return
         End If
         Dim oldInner As String = folder.Child(target.Name).InnerPath
@@ -172,7 +146,7 @@ Partial Public Class ExplorerForm
                                   Return Task.FromResult(changes)
                               End Function,
                               Sub(shown)
-                                  MessageLabel.Text = "名前を「" & newName & "」に変えました"
+                                  MessageLabel.PlainText = "名前を「" & newName & "」に変えました"
                                   shown.SelectAfterReload = New ReloadSelection(folder.FullPath, newName, rename:=False)
                                   ReplaceRenamedEntry(shown, target.Path, newName)
                               End Sub)
@@ -189,7 +163,7 @@ Partial Public Class ExplorerForm
         Dim folder As ArchivePath = ActivePane.Archive
         Dim catalog As ZipCatalog = ActivePane.ArchiveCatalog
         If folder Is Nothing OrElse catalog Is Nothing Then
-            MessageLabel.Text = "zip の中を読めていないので、" & label & "を作れません"
+            MessageLabel.PlainText = "zip の中を読めていないので、" & label & "を作れません"
             Return
         End If
         If IsRenaming() Then Return
@@ -197,7 +171,7 @@ Partial Public Class ExplorerForm
         Dim taken As Func(Of String, Boolean) = Function(candidate) ZipNameTaken(catalog, folder, candidate)
         Dim name As String = If(isFolder, FileNameRules.UniqueName(baseName, taken), FileNameRules.UniqueFileName(baseName, taken))
         If name Is Nothing Then
-            MessageLabel.Text = label & "の名前を決められませんでした"
+            MessageLabel.PlainText = label & "の名前を決められませんでした"
             Return
         End If
         ' 仮の項目を一覧の終わりに足して選ぶ（読み直すと消える。作ったら読み直して、並びの中で選ぶ）
@@ -222,9 +196,9 @@ Partial Public Class ExplorerForm
         Dim kindText As String = If(target.IsFolder, "フォルダ", "ファイル")
         Try
             If IsDisposed Then Return
-            If shown Is Nothing OrElse _fileOperationRunning Then
+            If shown Is Nothing OrElse _operations.AnyActive Then
                 ' 確定したときに、ほかのファイル操作・名前の変更をしていた（来ないはず）。仮の項目を消す
-                MessageLabel.Text = "ほかのファイル操作の途中なので、" & kindText & "を作りませんでした"
+                MessageLabel.PlainText = "ほかのファイル操作の途中なので、" & kindText & "を作りませんでした"
                 ReloadZipFolder(pane, folder.ZipPath)
                 Return
             End If
@@ -254,7 +228,7 @@ Partial Public Class ExplorerForm
                                       Return Task.FromResult(changes)
                                   End Function,
                                   Sub(applied)
-                                      MessageLabel.Text = kindText & "「" & name & "」を作りました" & If(notice Is Nothing, "", "（" & notice & "。初めの名前にしました）")
+                                      MessageLabel.PlainText = kindText & "「" & name & "」を作りました" & If(notice Is Nothing, "", "（" & notice & "。初めの名前にしました）")
                                       applied.SelectAfterReload = New ReloadSelection(folder.FullPath, name, rename:=False)
                                   End Sub)
         Finally
@@ -285,7 +259,7 @@ Partial Public Class ExplorerForm
     Private Sub PasteIntoZip()
         Dim folder As ArchivePath = ActivePane.Archive
         If folder Is Nothing OrElse ActivePane.ArchiveCatalog Is Nothing Then
-            MessageLabel.Text = "zip の中を読めていないので、貼り付けられません"
+            MessageLabel.PlainText = "zip の中を読めていないので、貼り付けられません"
             Return
         End If
         Dim files As ClipboardFiles
@@ -294,11 +268,11 @@ Partial Public Class ExplorerForm
         Catch ex As Runtime.InteropServices.ExternalException
             ' ほかのアプリがクリップボードを開いたまま・入れたアプリが応えない（想定内）
             AppServices.Log.Write(LogLevel.Warning, "クリップボードのファイルを読めなかった", ex)
-            MessageLabel.Text = "貼り付けられませんでした（クリップボードを読めません）"
+            MessageLabel.PlainText = "貼り付けられませんでした（クリップボードを読めません）"
             Return
         End Try
         If files Is Nothing OrElse files.Paths.Count = 0 Then
-            MessageLabel.Text = "貼り付けるファイルがありません"
+            MessageLabel.PlainText = "貼り付けるファイルがありません"
             Return
         End If
         AddFilesToZip(ActivePane, files.Paths.ToList(), folder, files.Move)
@@ -312,11 +286,11 @@ Partial Public Class ExplorerForm
         Dim catalog As ZipCatalog = pane.ArchiveCatalog
         If folder Is Nothing OrElse catalog Is Nothing OrElse pane.Archive Is Nothing OrElse
            Not String.Equals(folder.ZipPath, pane.Archive.ZipPath, StringComparison.OrdinalIgnoreCase) Then
-            MessageLabel.Text = "zip の中を読めていないので、貼り付けられません"
+            MessageLabel.PlainText = "zip の中を読めていないので、貼り付けられません"
             Return
         End If
         If sources.Any(Function(source) String.IsNullOrEmpty(FolderPath.GetName(source))) Then
-            MessageLabel.Text = "ドライブ・共有そのものは zip に貼り付けられません"
+            MessageLabel.PlainText = "ドライブ・共有そのものは zip に貼り付けられません"
             Return
         End If
         Dim paste As ZipPastePlan = Nothing
@@ -327,15 +301,15 @@ Partial Public Class ExplorerForm
                                   If IsDisposed Then Return Nothing
                                   paste = New ZipPastePlan(catalog, folder, plan)
                                   If paste.Count = 0 Then
-                                      MessageLabel.Text = If(paste.ExcludesZipItself, "表示中の zip は、その中に貼り付けられません", "貼り付けるファイルがありません")
+                                      MessageLabel.PlainText = If(paste.ExcludesZipItself, "表示中の zip は、その中に貼り付けられません", "貼り付けるファイルがありません")
                                       Return Nothing
                                   End If
                                   If paste.InvalidName IsNot Nothing Then
-                                      MessageLabel.Text = "「" & If(FolderPath.GetName(paste.InvalidName), paste.InvalidName) & "」は zip の中の名前に使えないので、貼り付けませんでした"
+                                      MessageLabel.PlainText = "「" & If(FolderPath.GetName(paste.InvalidName), paste.InvalidName) & "」は zip の中の名前に使えないので、貼り付けませんでした"
                                       Return Nothing
                                   End If
                                   If paste.BlockedPath IsNot Nothing Then
-                                      MessageLabel.Text = "zip の中の「" & paste.BlockedPath.Replace("/"c, "\"c) & "」と、ファイルとフォルダの名前がぶつかるので、貼り付けませんでした"
+                                      MessageLabel.PlainText = "zip の中の「" & paste.BlockedPath.Replace("/"c, "\"c) & "」と、ファイルとフォルダの名前がぶつかるので、貼り付けませんでした"
                                       Return Nothing
                                   End If
                                   ' クラウドのみのファイルは、読むとダウンロードされるので確かめる（04 §9。圧縮と同じ）
@@ -345,7 +319,7 @@ Partial Public Class ExplorerForm
                                                                                      MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2)
                                       If IsDisposed Then Return Nothing
                                       If download <> DialogResult.Yes Then
-                                          MessageLabel.Text = "貼り付けをやめました"
+                                          MessageLabel.PlainText = "貼り付けをやめました"
                                           Return Nothing
                                       End If
                                   End If
@@ -361,13 +335,13 @@ Partial Public Class ExplorerForm
                                       ElseIf answer = DialogResult.No Then
                                           mode = ZipPasteMode.Skip
                                       Else
-                                          MessageLabel.Text = "貼り付けをやめました"
+                                          MessageLabel.PlainText = "貼り付けをやめました"
                                           Return Nothing
                                       End If
                                   End If
                                   Dim changes As ZipChanges = paste.Changes(mode)
                                   If changes.Count = 0 Then
-                                      MessageLabel.Text = "貼り付ける項目がありません（同じ名前の項目が、もう zip にあります）"
+                                      MessageLabel.PlainText = "貼り付ける項目がありません（同じ名前の項目が、もう zip にあります）"
                                       Return Nothing
                                   End If
                                   Return changes
@@ -376,7 +350,7 @@ Partial Public Class ExplorerForm
                                   ' 切り取りでも元のファイルは消さない（02 §5.6）
                                   Dim text As String = If(moveRequested, "zip へはコピーしました（元のファイルは残しています）", ItemsText(sources) & " を zip に貼り付けました")
                                   If paste IsNot Nothing AndAlso paste.ExcludesZipItself Then text &= "。表示中の zip は入れませんでした"
-                                  MessageLabel.Text = text
+                                  MessageLabel.PlainText = text
                               End Sub)
     End Sub
 

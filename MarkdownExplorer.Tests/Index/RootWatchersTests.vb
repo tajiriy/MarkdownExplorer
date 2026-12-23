@@ -45,6 +45,26 @@ Public Class RootWatchersTests
 
     End Class
 
+    ''' <summary>取りこぼしによる再スキャンは、最後の取りこぼしから静けさを置くまで取り出さない。続けて起きたら、そのたびに待ち直す（B-IX-13）。</summary>
+    <TestMethod>
+    Public Sub HoldsRescanUntilQuietAfterLastOverflow()
+        Dim now As New DateTime(2026, 12, 3, 12, 0, 0, DateTimeKind.Utc)
+        Using fixture As New Fixture()
+            Using quiet As New RootWatchers(fixture.Factory, fixture.Queue, fixture.Batcher, New RootConnectionChecker(fixture.Tree, TimeSpan.FromSeconds(5)), Nothing, TimeSpan.FromSeconds(30), Function() now)
+                Assert.AreEqual(WatchStartResult.Started, quiet.Start(fixture.Data, CancellationToken.None))
+                quiet.RequestRescan(fixture.Data)
+                Assert.AreEqual(0, quiet.TakeRescanRequests().Count, "起きた直後は取り出さない")
+                now = now.AddSeconds(20)
+                quiet.RequestRescan(fixture.Data)
+                now = now.AddSeconds(20)
+                Assert.AreEqual(0, quiet.TakeRescanRequests().Count, "最後の取りこぼしから 20 秒なので、まだ")
+                now = now.AddSeconds(11)
+                Assert.AreSame(fixture.Data, quiet.TakeRescanRequests().Single())
+                Assert.AreEqual(0, quiet.TakeRescanRequests().Count)
+            End Using
+        End Using
+    End Sub
+
     ''' <summary>監視を始めると ChangeBatcher に登録し、変更が流れる。2 回始めても監視は 1 つ。やめると登録を外して破棄する。</summary>
     <TestMethod>
     Public Sub StartsAndStopsWatching()
@@ -71,10 +91,58 @@ Public Class RootWatchersTests
             fixture.Tree.FailEntry("\\nas\share", New IOException("ネットワーク パスが見つかりません"))
             Assert.AreEqual(WatchStartResult.Disconnected, fixture.Watchers.Start(fixture.Nas, CancellationToken.None))
             Assert.AreEqual(WatchStartResult.Missing, fixture.Watchers.Start(IndexRoot.Create("C:\gone", RootKind.Folder), CancellationToken.None))
+            ' 監視だけ作れない（つながっている）: 未接続にせず、監視なしで続ける（B-IX-04）
             fixture.Factory.FailFor("C:\data") = New FileNotFoundException("開けない")
+            Assert.AreEqual(WatchStartResult.StartedWithoutWatching, fixture.Watchers.Start(fixture.Data, CancellationToken.None))
+            ' 監視を作れず、確かめ直したら切れていた: 未接続
+            Dim attributeReads As Integer = 0
+            fixture.Tree.OnGetAttributes = Sub(path) If String.Equals(path, "C:\data", StringComparison.OrdinalIgnoreCase) AndAlso Interlocked.Increment(attributeReads) >= 2 Then Throw New IOException("切断")
             Assert.AreEqual(WatchStartResult.Disconnected, fixture.Watchers.Start(fixture.Data, CancellationToken.None))
+            fixture.Tree.OnGetAttributes = Nothing
             Assert.AreEqual(0, fixture.Factory.Watchers.Count)
             Assert.IsFalse(fixture.Watchers.IsWatching(fixture.Data))
+        End Using
+    End Sub
+
+    ''' <summary>取りこぼしが続いても、最初の予約から 5 分たてば、静けさにかかわらず再スキャンを取り出す（B-IX-13）。</summary>
+    <TestMethod>
+    Public Sub TakesRescanAfterMaxDelayEvenIfOverflowsContinue()
+        Dim now As New DateTime(2026, 12, 3, 12, 0, 0, DateTimeKind.Utc)
+        Using fixture As New Fixture()
+            Using quiet As New RootWatchers(fixture.Factory, fixture.Queue, fixture.Batcher, New RootConnectionChecker(fixture.Tree, TimeSpan.FromSeconds(5)), Nothing, TimeSpan.FromSeconds(30), Function() now)
+                quiet.Start(fixture.Data, CancellationToken.None)
+                Dim first As DateTime = now
+                Dim taken As Integer = 0
+                While now - first < TimeSpan.FromMinutes(6) AndAlso taken = 0
+                    quiet.RequestRescan(fixture.Data)
+                    taken = quiet.TakeRescanRequests().Count
+                    If taken = 0 Then now = now.AddSeconds(20)
+                End While
+                Assert.AreEqual(1, taken, "取りこぼしが続いても、最初の予約から 5 分で取り出す")
+                Assert.IsTrue(now - first >= RootWatchers.MaxQuietDelay)
+                Assert.IsTrue(now - first < TimeSpan.FromMinutes(6))
+                ' 取り出したら、時刻は消える（次の取りこぼしは、また静けさから）
+                quiet.RequestRescan(fixture.Data)
+                Assert.AreEqual(0, quiet.TakeRescanRequests().Count)
+            End Using
+        End Using
+    End Sub
+
+    ''' <summary>監視を作れなくなったルート（つながっている）は、予約も取り出され、作り直せたら監視ありに戻る（B-IX-04）。</summary>
+    <TestMethod>
+    Public Sub TakesRescanOfRootThatCannotBeWatchedAnymore()
+        Using fixture As New Fixture()
+            fixture.Watchers.Start(fixture.Data, CancellationToken.None)
+            fixture.Current(fixture.Data).RaiseFailure(New IOException("止まった"))
+            fixture.Factory.FailFor("C:\data") = New IOException("作れない")
+            Dim outcome As WatchErrorOutcome = fixture.Watchers.HandleErrors(fixture.Errors(), CancellationToken.None)
+            Assert.AreEqual(0, outcome.Stopped.Count, "つながっているので、未接続にしない")
+            Assert.IsTrue(fixture.Watchers.WatchFailed(fixture.Data))
+            Assert.AreSame(fixture.Data, fixture.Watchers.TakeRescanRequests().Single(), "監視なしのルートの予約も取り出す（B-IX-04）")
+            ' 作り直せたら、監視ありに戻る
+            fixture.Factory.FailFor.Remove("C:\data")
+            Assert.AreEqual(WatchStartResult.Started, fixture.Watchers.Start(fixture.Data, CancellationToken.None, quietRetry:=True))
+            Assert.IsFalse(fixture.Watchers.WatchFailed(fixture.Data))
         End Using
     End Sub
 

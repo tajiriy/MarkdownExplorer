@@ -1,5 +1,6 @@
 ﻿Imports MarkdownExplorer.Core.FileSystem
 Imports MarkdownExplorer.Core.Logging
+Imports MarkdownExplorer.Core.Notices
 Imports MarkdownExplorer.Core.QuickAccess
 Imports MarkdownExplorer.Platform
 
@@ -9,6 +10,15 @@ Imports MarkdownExplorer.Platform
 ' 検索結果の行を開く処理は ExplorerForm.Search.vb、zip の中のファイルを取り出して開く処理は ExplorerForm.ZipItems.vb。M4-210 で ExplorerForm.vb から移した。
 ' XML コメントは ExplorerForm.vb の側にだけ書く（部分クラスでは 1 つだけ）。
 Partial Public Class ExplorerForm
+
+    ' 開く・作る前にフォルダ folder に届くかを確かめた結果 status が、届く以外なら、ステータスバーに知らせを出して False を返す（届くなら True。
+    ' 文は <see cref="FolderStatusNotice"/>）。what があれば、開かなかった記録も残す（「ターミナルで開く」など。Nothing なら記録しない）。M4-360c。
+    Private Function AllowsFolderStatus(status As LocationStatus, folder As String, what As String) As Boolean
+        If status = LocationStatus.Available Then Return True
+        If what IsNot Nothing Then AppServices.Log.Write(LogLevel.Info, FolderStatusNotice.LogText(status, what, folder))
+        MessageLabel.PlainText = FolderStatusNotice.Message(status, folder)
+        Return False
+    End Function
 
     ''' <summary>
     ''' ダブルクリック／Enter で開く（02 §5.3、M1-14）。フォーカスのある項目（選ばれているもの）を 1 つだけ開く
@@ -98,7 +108,7 @@ Partial Public Class ExplorerForm
                 AppServices.Log.Write(LogLevel.Error, "開く途中で想定外のエラー: " & fullPath, ex)
             End If
             ' 長いパスを OS が扱えなかったときは、その旨を出す（01 §7.3。関連付けアプリが開けなかったときは成功が返るので、アプリ側の表示に任せる。M3-29a）
-            If Not IsDisposed Then MessageLabel.Text = "開けません: " & entry.Name & "（" & If(ShellPathLimit.Describe(ex, {fullPath}), ex.Message) & "）"
+            If Not IsDisposed Then MessageLabel.PlainText = "開けません: " & entry.Name & "（" & If(ShellPathLimit.Describe(ex, {fullPath}), ex.Message) & "）"
             If fromSearch AndAlso Not IsDisposed AndAlso TypeOf ex Is ComponentModel.Win32Exception Then HandleSearchOpenFailure(pane, failurePath, ex)
         End Try
     End Sub
@@ -122,12 +132,11 @@ Partial Public Class ExplorerForm
         Dim version As Integer = _displayOpenVersion
         Dim navigation As Integer = pane.NavigationVersion
         ' ネットワークが遅いと確かめに時間がかかるので、その間は知らせる（開いたら消す）
-        Dim checking As String = "場所を確かめています: " & displayPath
-        MessageLabel.Text = checking
+        Dim checking As StatusNoticeTag = MessageLabel.ShowOwned("場所を確かめています: " & displayPath, StatusNoticeOwner.LocationCheck)
         Try
             Dim target As String = Await AppServices.ChooseOpenPathAsync(displayPath, path)
             If IsDisposed Then Return
-            If MessageLabel.Text = checking Then MessageLabel.Text = ""
+            MessageLabel.ClearIfSame(checking)
             If version <> _displayOpenVersion OrElse (movesHere AndAlso navigation <> pane.NavigationVersion) Then Return
             Dim notice As String = Nothing
             If Not String.Equals(target, displayPath, StringComparison.Ordinal) Then
@@ -137,11 +146,11 @@ Partial Public Class ExplorerForm
             ' このウィンドウの表示を替えるもの（movesHere）は、呼び出し元が確かめ始めたペインで開く（版を確かめたので、アクティブなペインのまま。アクティブな
             ' ペインを替えると離れるペインの版を上げる。M4-172 のレビュー）
             open(target, notice)
-            If notice IsNot Nothing AndAlso Not IsDisposed Then MessageLabel.Text = notice
+            If notice IsNot Nothing AndAlso Not IsDisposed Then MessageLabel.PlainText = notice
         Catch ex As Exception
             ' 想定外（開く処理の途中など）。記録して知らせる（Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Error, "表示用の表記で開く途中で想定外のエラー: " & displayPath, ex)
-            If Not IsDisposed Then MessageLabel.Text = "開けませんでした（ログを確認してください）: " & displayPath
+            If Not IsDisposed Then MessageLabel.PlainText = "開けませんでした（ログを確認してください）: " & displayPath
         End Try
     End Sub
 
@@ -183,6 +192,25 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private Async Function NavigateToShortcutTargetAsync(pane As ExplorerPane, linkPath As String, source As NavigationSource) As Task(Of Boolean)
         Dim version As Integer = pane.NavigationVersion
+        ' 解決する前に、.lnk 自身の印と、記録されたリンク先を、解決せずに読む（S-09。M4-321）。印があるものは、アプリで解決せず OS に渡す
+        ' （OS が確かめを出す）。リンク先が別の共有の UNC なら、解決する（接続する）前に利用者に確かめる（Markdown のリンクと同じ。04 §7.1）
+        Dim inspection As ShortcutInspection
+        Try
+            inspection = Await ShellLinkResolver.InspectAsync(linkPath)
+        Catch ex As Exception
+            AppServices.Log.Write(LogLevel.Warning, "ショートカットを確かめられなかった: " & linkPath, ex)
+            Return IsDisposed
+        End Try
+        If IsDisposed Then Return True
+        If inspection.IsMarked Then
+            AppServices.Log.Write(LogLevel.Info, "印のある（または読めない）ショートカットなので、解決せずに OS に渡す: " & linkPath)
+            Return False
+        End If
+        If inspection.TargetPath IsNot Nothing AndAlso ShortcutPolicy.NeedsShareConfirmation(linkPath, inspection.TargetPath) Then
+            Dim answer As DialogResult = MessageBox.Show(Me, "このショートカットは、別の共有にある場所を指しています。" & vbCrLf & vbCrLf & inspection.TargetPath & vbCrLf & vbCrLf & "開きますか？",
+                                                         "ショートカットを開く", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2)
+            If answer <> DialogResult.Yes OrElse IsDisposed Then Return True
+        End If
         Dim target As ShortcutTarget
         Try
             target = Await ShellLinkResolver.ResolveAsync(linkPath)

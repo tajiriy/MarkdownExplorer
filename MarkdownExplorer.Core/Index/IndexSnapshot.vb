@@ -60,6 +60,9 @@ Namespace Index
 
         Public ReadOnly Property Status As SnapshotLoadStatus
 
+        ''' <summary>前の世代（<c>.bak</c>）から読んだ（本体を捨てたとき。B-IX-15）。</summary>
+        Public Property FromBackup As Boolean
+
         ''' <summary>読んだ索引（<see cref="SnapshotLoadStatus.Loaded"/> のときだけ。ほかは Nothing）。</summary>
         Public ReadOnly Property Index As NameIndex
 
@@ -149,7 +152,7 @@ Namespace Index
         ''' <see cref="WriteTemporary"/> で書いた一時ファイルをディスクへ書き出し（fsync）、元のファイルと置き換える（途中で落ちても元のファイルが残る）。
         ''' 索引のロックの外で呼んでよい。失敗したら一時ファイルを消して、例外をそのまま投げる。
         ''' </summary>
-        Public Shared Sub Commit(path As String)
+        Public Shared Sub Commit(path As String, Optional keepPreviousGeneration As Boolean = True)
             If String.IsNullOrEmpty(path) Then Throw New ArgumentException("保存先がありません。", NameOf(path))
             Dim temporary As String = TemporaryPathOf(path)
             Try
@@ -157,7 +160,9 @@ Namespace Index
                     file.Flush(True)
                 End Using
                 If File.Exists(path) Then
-                    File.Replace(temporary, path, Nothing)
+                    ' 置き換える前のファイルを 1 世代だけ .bak に残す（本体が読めないとき、前の世代から始められるように。B-IX-15）
+                    ' 今の本体が壊れている（捨てた）ときは、良い世代の .bak を壊れた本体で上書きしない（keepPreviousGeneration が False）
+                    File.Replace(temporary, path, If(keepPreviousGeneration, BackupPathOf(path), Nothing), True)
                 Else
                     File.Move(temporary, path)
                 End If
@@ -166,6 +171,11 @@ Namespace Index
                 Throw
             End Try
         End Sub
+
+        ''' <summary>前の世代の置き場（<c>path</c> + <c>.bak</c>）。</summary>
+        Friend Shared Function BackupPathOf(path As String) As String
+            Return path & ".bak"
+        End Function
 
         Private Shared Function TemporaryPathOf(path As String) As String
             Return path & ".tmp"
@@ -178,6 +188,31 @@ Namespace Index
                 ' 一時ファイルを消せなくても、元の失敗のほうを投げる（一時ファイルは次に書くときに上書きする）
             End Try
         End Sub
+
+        ''' <summary>
+        ''' <see cref="Read"/> に、2 つの備えを足したもの（B-IX-15）。読めなかった理由が一時的かもしれない（別のプロセスが開いている・ウイルス対策ソフトなど）ので、
+        ''' 読めなかったとき（<see cref="SnapshotLoadStatus.Failed"/>）は、短い間隔で最大 attempts 回まで読み直す。本体を捨てるとき
+        ''' （<see cref="SnapshotLoadStatus.Discarded"/>）は、前の世代（<c>.bak</c>）を読み、読めたらそれを返す（<see cref="SnapshotLoadResult.FromBackup"/>）。
+        ''' </summary>
+        Public Shared Function ReadWithRecovery(path As String, normalizer As TextNormalizer, Optional attempts As Integer = 3, Optional retryDelay As TimeSpan? = Nothing) As SnapshotLoadResult
+            Dim delay As TimeSpan = If(retryDelay, TimeSpan.FromMilliseconds(300))
+            Dim result As SnapshotLoadResult = Read(path, normalizer)
+            Dim attempt As Integer = 1
+            While result.Status = SnapshotLoadStatus.Failed AndAlso attempt < attempts
+                Threading.Thread.Sleep(delay)
+                result = Read(path, normalizer)
+                attempt += 1
+            End While
+            ' 本体を捨てるときだけ、前の世代を使う（読めなかっただけなら、本体は残っている。古い世代で始めて上書きしない）
+            If result.Status = SnapshotLoadStatus.Discarded Then
+                Dim backup As SnapshotLoadResult = Read(BackupPathOf(path), normalizer)
+                If backup.Status = SnapshotLoadStatus.Loaded Then
+                    backup.FromBackup = True
+                    Return backup
+                End If
+            End If
+            Return result
+        End Function
 
         ''' <summary>
         ''' スナップショットを読み、索引を作り直す（M1-41）。先にファイル全体のチェックサムを確かめてから解釈し（壊れたファイルの値を信じない）、

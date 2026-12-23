@@ -38,13 +38,19 @@ Namespace Index
         ''' <summary>まとまりの列の上限（M0-11 で測った値）。</summary>
         Public Const QueueCapacity As Integer = 64
 
-        Private ReadOnly _index As NameIndex
+        Private _index As NameIndex
         Private ReadOnly _log As ILog
         ' ロックは破棄しない（破棄すると、読み取りの途中に破棄したときに ExitReadLock が失敗する。持っているのは待ちのイベントだけ）
         Private ReadOnly _lock As New ReaderWriterLockSlim(LockRecursionPolicy.NoRecursion)
         Private ReadOnly _queue As New BlockingCollection(Of WriteRequest)(QueueCapacity)
         Private ReadOnly _writer As Thread
         Private _version As Long
+        Private _contentVersion As Long
+        ' 長い読み取り（<see cref="ReadLong"/>）の間、書き込みをロックの手前で止める門。開いている（Set）ときだけ書き込みが進む。
+        ' 書き込みを待たせると、ReaderWriterLockSlim は後から来た読み取り（検索）も待たせるため（04 §4.5。B-IX-11）
+        Private ReadOnly _writeGate As New ManualResetEventSlim(True)
+        Private ReadOnly _gateLock As New Object()
+        Private _longReads As Integer
         Private _disposed As Integer
         Private _corrupted As Integer
 
@@ -66,6 +72,16 @@ Namespace Index
         ''' <summary>索引が使えなくなったときに 1 回だけ、書き込みのスレッドで呼ぶ（ロックの外）。ハンドラの例外は記録する。</summary>
         Public Event Corrupted As EventHandler
 
+        ''' <summary>
+        ''' 適用したまとまりのうち、索引の中身が変わった（項目を足した・消した・書き換えた・名前を変えた）ものの数（<see cref="NameIndex.ContentVersion"/> が進んだまとまり）。
+        ''' 変わらなかった再スキャンなどでは進まない。スナップショットを書き直すかの判定に使う（B-IX-11）。索引を差し替えたときも進める。
+        ''' </summary>
+        Public ReadOnly Property ContentVersion As Long
+            Get
+                Return Interlocked.Read(_contentVersion)
+            End Get
+        End Property
+
         ''' <summary>適用したまとまりの数（失敗したものも含む）。読み取りの結果をとっておく側が、索引が変わったかを見るのに使う。</summary>
         Public ReadOnly Property Version As Long
             Get
@@ -78,6 +94,27 @@ Namespace Index
         ''' 記録する（スキャンが、遅れて届いた列挙の結果で巻き戻さないように）。
         ''' </summary>
         Public ReadOnly Property Journal As New ChangeJournal()
+
+        ''' <summary>
+        ''' 使えなくなった索引を捨てて、空の索引に差し替え、使える状態に戻す（04 §4.1。呼び出し側は、この後で全ルートをスキャンし直す）。
+        ''' 書き込みのロックの中で差し替えるので、読み取りの途中の検索は終わるまで待つ。差し替えで項目の番号がすべて無効になるので、<see cref="Version"/> を進める。
+        ''' 使えなくなっていなければ何もしない（False を返す）。書き込みのスレッドの中（まとまりや <see cref="Compacted"/>・<see cref="Corrupted"/> の処理）から呼ばない。
+        ''' </summary>
+        Public Function ResetCorrupted() As Boolean
+            ThrowIfDisposed()
+            If Thread.CurrentThread Is _writer Then Throw New InvalidOperationException("書き込みのスレッドの中からは、索引を差し替えられません。")
+            _lock.EnterWriteLock()
+            Try
+                If Volatile.Read(_corrupted) = 0 Then Return False
+                _index = New NameIndex(_index.Normalizer)
+                Interlocked.Increment(_version)
+                Interlocked.Increment(_contentVersion)
+                Volatile.Write(_corrupted, 0)
+                Return True
+            Finally
+                _lock.ExitWriteLock()
+            End Try
+        End Function
 
         ''' <summary>索引が使えなくなったか（<see cref="Corrupted"/>）。</summary>
         Public ReadOnly Property IsCorrupted As Boolean
@@ -125,6 +162,33 @@ Namespace Index
         End Function
 
         ''' <summary>
+        ''' <see cref="Read"/> と同じだが、時間のかかる読み取り（スナップショットの保存・全項目をなめる統計など。目安は数十 ms 以上）に使う。
+        ''' 読んでいる間は、書き込みのスレッドを、ロックの手前の門で待たせる。ロックの中で書き込みを待たせると、ReaderWriterLockSlim は後から来た読み取り（検索）も
+        ''' 書き込みが終わるまで待たせ、検索が長い読み取りの分だけ止まるため（04 §4.5。B-IX-11）。門を抜けた直後の書き込みとは、まれに重なる（そのときは従来どおり検索が待つ）。
+        ''' 待たせた書き込みは、読み取りが終わったら進む。画面からくり返し呼ばないこと（書き込みが進まなくなる）
+        ''' （書き込みのまとまりの列が満ちると <see cref="Submit"/> が待つのは、これまでと同じ）。
+        ''' query の中で、書き込みを待たないこと（<see cref="Submit"/> の Task を待つと、門が開かず、終わらない）。
+        ''' </summary>
+        ''' <exception cref="ObjectDisposedException">破棄した後。</exception>
+        ''' <exception cref="InvalidOperationException">索引が使えなくなった後。</exception>
+        Public Function ReadLong(Of T)(query As Func(Of NameIndex, T)) As T
+            If query Is Nothing Then Throw New ArgumentNullException(NameOf(query))
+            ThrowIfDisposed()
+            SyncLock _gateLock
+                _longReads += 1
+                _writeGate.Reset()
+            End SyncLock
+            Try
+                Return Read(query)
+            Finally
+                SyncLock _gateLock
+                    _longReads -= 1
+                    If _longReads = 0 Then _writeGate.Set()
+                End SyncLock
+            End Try
+        End Function
+
+        ''' <summary>
         ''' 列を閉じ、残っているまとまりを適用し終えるまで待ってから、書き込みのスレッドを止める。読み取りの途中でも呼んでよい（読み取りはそのまま終わる）。
         ''' 2 回目以降はすぐ戻る（1 回目が待っている途中でも）。
         ''' </summary>
@@ -145,7 +209,11 @@ Namespace Index
                 End If
                 Dim failure As Exception = Nothing
                 Thread.CurrentThread.Priority = ThreadPriority.Normal
+                ' 長い読み取りの間は、ロックの手前で待つ（ロックで待つと、後から来た検索まで待たされる）
+                WaitWriteGate()
                 _lock.EnterWriteLock()
+                Dim contentBefore As Long = _index.ContentVersion
+                Dim writtenIndex As NameIndex = _index
                 Try
                     request.Apply.Invoke(_index)
                     If _index.ShouldCompact Then
@@ -165,6 +233,7 @@ Namespace Index
                         If failure Is Nothing Then failure = ex
                     End Try
                     Interlocked.Increment(_version)
+                    If writtenIndex.ContentVersion <> contentBefore Then Interlocked.Increment(_contentVersion)
                     _lock.ExitWriteLock()
                     Thread.CurrentThread.Priority = ThreadPriority.BelowNormal
                 End Try
@@ -178,6 +247,12 @@ Namespace Index
                 End If
                 If becameCorrupted Then RaiseCorrupted()
             Next
+        End Sub
+
+        ''' <summary>長い読み取りが終わるまで待つ（書き込みのスレッドが、書き込みのロックを取る前に呼ぶ）。</summary>
+        Private Sub WaitWriteGate()
+            ' 門が開くのを待つ。長い読み取りは有限なので、待ち続けて詰まることはない
+            _writeGate.Wait()
         End Sub
 
         Private Sub RaiseCompacted(map As Integer())

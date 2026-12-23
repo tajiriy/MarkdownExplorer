@@ -175,9 +175,9 @@ Friend NotInheritable Class UpdateFolderClient
         Dim succeeded As Boolean = False
         Try
             Dim expected As String = Await ReadSha256SideAsync(release.PackageFolder, release.PackageName, cancellation).ConfigureAwait(False)
-            Directory.CreateDirectory(Path.GetDirectoryName(partialFile))
+            Directory.CreateDirectory(LongPath.ToExtended(Path.GetDirectoryName(partialFile)))
             streams.Input = Await WithIdleTimeoutAsync(Function() _openFolderRead(source), "配布フォルダの zip を開けませんでした", cancellation).ConfigureAwait(False)
-            streams.Output = New FileStream(partialFile, FileMode.Create, FileAccess.Write, FileShare.None, BufferSize, FileOptions.Asynchronous)
+            streams.Output = New FileStream(LongPath.ToExtended(partialFile), FileMode.Create, FileAccess.Write, FileShare.None, BufferSize, FileOptions.Asynchronous)
             Dim actual As String = Await CopyStreamAsync(streams, release.PackageSize, "配布フォルダの zip が、確かめた後に変わりました", progress, cancellation).ConfigureAwait(False)
             Await WithTimeoutAsync(streams.CloseInBackground(), "配布フォルダの zip を閉じられませんでした", cancellation).ConfigureAwait(False)
             If expected Is Nothing Then
@@ -185,14 +185,14 @@ Friend NotInheritable Class UpdateFolderClient
             ElseIf Not String.Equals(expected, actual, StringComparison.Ordinal) Then
                 Throw New UpdateFolderException("配布フォルダの zip が壊れています（SHA-256 が合いません）")
             End If
-            If IO.File.Exists(file) Then IO.File.Delete(file)
-            IO.File.Move(partialFile, file)
+            If IO.File.Exists(LongPath.ToExtended(file)) Then IO.File.Delete(LongPath.ToExtended(file))
+            IO.File.Move(LongPath.ToExtended(partialFile), LongPath.ToExtended(file))
             succeeded = True
         Catch ex As Exception When cancellation.IsCancellationRequested
             Throw New OperationCanceledException("読み込みを取り消しました。", ex, cancellation)
         Catch ex As Exception When TypeOf ex Is IOException OrElse TypeOf ex Is UnauthorizedAccessException OrElse TypeOf ex Is ObjectDisposedException OrElse
                                    TypeOf ex Is ArgumentException OrElse TypeOf ex Is NotSupportedException
-            Throw New UpdateFolderException("配布フォルダの zip を読めませんでした（" & ex.Message & "）", ex)
+            Throw New UpdateFolderException("配布フォルダの zip を読めませんでした（" & PlainMessage(ex) & "）", ex)
         Finally
             If Not succeeded Then
                 ' 流れは裏で閉じ（応えない NAS で待たない）、閉じ終えてから書きかけを消す
@@ -272,8 +272,8 @@ Friend NotInheritable Class UpdateFolderClient
                 Await WithIdleTimeoutAsync(Function() WriteSmallFile(targets(1) & UpdateFolderPackages.PartialSuffix, bytes), "配布フォルダに書けませんでした", cancellation).ConfigureAwait(False)
             End If
             Dim zipPartial As String = targets(targets.Count - 1) & UpdateFolderPackages.PartialSuffix
-            Dim length As Long = New FileInfo(zipFile).Length
-            streams.Input = New FileStream(zipFile, FileMode.Open, FileAccess.Read, FileShare.Read, BufferSize, FileOptions.Asynchronous Or FileOptions.SequentialScan)
+            Dim length As Long = New FileInfo(LongPath.ToExtended(zipFile)).Length
+            streams.Input = New FileStream(LongPath.ToExtended(zipFile), FileMode.Open, FileAccess.Read, FileShare.Read, BufferSize, FileOptions.Asynchronous Or FileOptions.SequentialScan)
             streams.Output = Await WithIdleTimeoutAsync(Function() _openFolderWrite(zipPartial), "配布フォルダに書けませんでした", cancellation).ConfigureAwait(False)
             Dim copied As String = Await CopyStreamAsync(streams, length, "写す zip が途中で変わりました", progress, cancellation).ConfigureAwait(False)
             Await WithTimeoutAsync(streams.Output.FlushAsync(), "配布フォルダに書けませんでした", cancellation).ConfigureAwait(False)
@@ -302,7 +302,7 @@ Friend NotInheritable Class UpdateFolderClient
             Throw New OperationCanceledException("コピーを取り消しました。", ex, cancellation)
         Catch ex As Exception When TypeOf ex Is IOException OrElse TypeOf ex Is UnauthorizedAccessException OrElse TypeOf ex Is ObjectDisposedException OrElse
                                    TypeOf ex Is ArgumentException OrElse TypeOf ex Is NotSupportedException
-            Throw New UpdateFolderException(ex.Message, ex)
+            Throw New UpdateFolderException(PlainMessage(ex), ex)
         Finally
             ' 書きかけ（まだ名前を替えていないもの）を、流れを閉じ終えてから裏で消す（待たない。応えない NAS でダイアログを止めない）
             Dim leftovers As String() = targets.Select(Function(target) target & UpdateFolderPackages.PartialSuffix).ToArray()
@@ -464,17 +464,25 @@ Friend NotInheritable Class UpdateFolderClient
         If done.Exception IsNot Nothing Then Log(Core.Logging.LogLevel.Info, "止めた後に終わった配布フォルダの操作が失敗した: " & done.Exception.GetBaseException().Message)
     End Sub
 
+    ''' <summary>
+    ''' 利用者に見せる文に入れる、例外の文。.NET の例外の文には、ファイル I/O に渡した形のパス（長いパスの印 <c>\\?\</c>・<c>\\?\UNC\</c> 付き）が入ることが
+    ''' あるので、印を除く（M4-376）。
+    ''' </summary>
+    Private Shared Function PlainMessage(ex As Exception) As String
+        Return ex.Message.Replace("\\?\UNC\", "\\").Replace("\\?\", "")
+    End Function
+
     Private Shared Sub TryDelete(path As String)
         Try
-            If IO.File.Exists(path) Then IO.File.Delete(path)
-        Catch ex As Exception When TypeOf ex Is IOException OrElse TypeOf ex Is UnauthorizedAccessException
+            If IO.File.Exists(LongPath.ToExtended(path)) Then IO.File.Delete(LongPath.ToExtended(path))
+        Catch ex As Exception When TypeOf ex Is IOException OrElse TypeOf ex Is UnauthorizedAccessException OrElse TypeOf ex Is ArgumentException
             Log(Core.Logging.LogLevel.Warning, "書きかけのファイルを消せなかった: " & path & "（" & ex.Message & "）")
         End Try
     End Sub
 
     ''' <summary>ログに書く（単体テストでは、ログがないこともある）。</summary>
     Private Shared Sub Log(level As Core.Logging.LogLevel, message As String)
-        If AppServices.Log IsNot Nothing Then AppServices.Log.Write(level, message)
+        If Platform.PlatformLog.Current IsNot Nothing Then Platform.PlatformLog.Current.Write(level, message)
     End Sub
 
 End Class

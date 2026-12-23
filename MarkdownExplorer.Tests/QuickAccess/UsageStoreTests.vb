@@ -5,13 +5,14 @@ Imports Microsoft.VisualStudio.TestTools.UnitTesting
 Public Class UsageStoreTests
 
     Private _folder As String
+    Private _testFolder As TestFolder
     Private _now As DateTime
     Private _store As UsageStore
 
     <TestInitialize>
     Public Sub CreateStore()
-        _folder = IO.Path.Combine(IO.Path.GetTempPath(), "mdexplorer-tests-" & Guid.NewGuid().ToString("N"))
-        IO.Directory.CreateDirectory(_folder)
+        _testFolder = New TestFolder()
+        _folder = _testFolder.Path
         Dim database As New AppDatabase(IO.Path.Combine(_folder, "app.db"))
         database.Initialize()
         _now = New DateTime(2026, 12, 3, 0, 0, 0, DateTimeKind.Utc)
@@ -20,7 +21,7 @@ Public Class UsageStoreTests
 
     <TestCleanup>
     Public Sub DeleteFolder()
-        If IO.Directory.Exists(_folder) Then IO.Directory.Delete(_folder, True)
+        If _testFolder IsNot Nothing Then _testFolder.Dispose()
     End Sub
 
     Private Function ScoreOf(path As String) As Double
@@ -46,15 +47,19 @@ Public Class UsageStoreTests
         Assert.IsTrue(entry.IsFolder)
         _now = _now.AddDays(28)
         Assert.AreEqual(0.375, ScoreOf("d:\docs"), 0.000001, "最後に使った日時から減衰させる")
-        ' 時刻が戻っても、スコアは増えない（減衰させない）
+        ' 時刻が少し（1 日以内）戻っても、スコアは増えない（減衰させない）
         Dim lastUsed As DateTime = _now.AddDays(-28)
-        _now = _now.AddDays(-60)
+        _now = lastUsed.AddHours(-12)
         Assert.AreEqual(1.5, ScoreOf("d:\docs"), 0.000001)
         ' 時刻が戻ったまま使っても、最後に使った日時は戻さない（時計が直った後に余分に減衰させない）
         _store.RecordUse("d:\docs", True)
         Assert.AreEqual(lastUsed, _store.GetAll().Single().LastUsedAt)
         _now = lastUsed
         Assert.AreEqual(2.5, ScoreOf("d:\docs"), 0.000001)
+        ' 今より 1 日以上先の記録（時計が進んでいた間のもの）は、時計が直った後に使ったとき、今として扱う（B-QA-02）
+        _now = lastUsed.AddDays(-30)
+        _store.RecordUse("d:\docs", True)
+        Assert.AreEqual(_now, _store.GetAll().Single().LastUsedAt)
     End Sub
 
     ''' <summary>

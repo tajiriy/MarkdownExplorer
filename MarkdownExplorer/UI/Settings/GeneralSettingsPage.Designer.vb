@@ -575,7 +575,7 @@ Partial Class GeneralSettingsPage
         Me.TransferNoteLabel.Name = "TransferNoteLabel"
         Me.TransferNoteLabel.Size = New System.Drawing.Size(600, 60)
         Me.TransferNoteLabel.TabIndex = 25
-        Me.TransferNoteLabel.Text = "インポートした値は各ページに入るだけで、OK・適用を押すまで適用しません。ピン・利用の記録と、端末ごとの値（起動時のフォルダ・外部アプリ・独自 CSS のパス・記録しない場所・確かめない exe・更新の設定など）は取り込みません。"
+        Me.TransferNoteLabel.Text = "インポートした値は各ページに入るだけで、OK・適用を押すまで適用しません。ピン・利用の記録と、端末ごとの値（起動時のフォルダ・外部アプリ・スタイルのフォルダと選んでいる独自スタイル・記録しない場所・確かめない exe・更新の設定など）は取り込みません。"
         '
         'GeneralSettingsPage
         '

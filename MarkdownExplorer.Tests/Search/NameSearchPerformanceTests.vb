@@ -68,12 +68,6 @@ Public Class NameSearchPerformanceTests
         If _folder IsNot Nothing AndAlso IO.Directory.Exists(_folder) Then IO.Directory.Delete(_folder, True)
     End Sub
 
-    ''' <summary>Core が最適化してビルドされているか（Release）。</summary>
-    Private Shared Function IsOptimized() As Boolean
-        Return Not GetType(NameIndex).Assembly.GetCustomAttributes(GetType(DebuggableAttribute), False).
-            OfType(Of DebuggableAttribute)().Any(Function(attribute) attribute.IsJITOptimizerDisabled)
-    End Function
-
     ''' <summary>目標で確かめる最少の論理コアの数（これより少なければ、値を出すだけにする）。</summary>
     Private Const MinimumProcessors As Integer = 8
 
@@ -112,7 +106,7 @@ Public Class NameSearchPerformanceTests
     <TestMethod>
     <TestCategory("Performance")>
     Public Sub NameSearchMeetsTarget()
-        Dim optimized As Boolean = IsOptimized()
+        Dim optimized As Boolean = PerformanceSupport.IsOptimized()
         Dim limit As Double = If(optimized, TargetMilliseconds, TargetMilliseconds * 5)
         Dim enforced As Boolean = Environment.ProcessorCount >= MinimumProcessors
         TestContext.WriteLine(String.Format(Globalization.CultureInfo.InvariantCulture, "entries {0:N0}, logical processors {1}, optimized {2}, limit {3} ms{4}",

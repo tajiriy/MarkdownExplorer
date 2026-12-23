@@ -27,7 +27,7 @@ Partial Class ViewerForm
         Me.BackButton = New System.Windows.Forms.ToolStripButton()
         Me.ForwardButton = New System.Windows.Forms.ToolStripButton()
         Me.NavigationSeparator = New System.Windows.Forms.ToolStripSeparator()
-        Me.PathLabel = New System.Windows.Forms.ToolStripLabel()
+        Me.PathLabel = New MarkdownExplorer.PlainToolStripLabel()
         Me.PanelsButton = New System.Windows.Forms.ToolStripDropDownButton()
         Me.FilePanelItem = New System.Windows.Forms.ToolStripMenuItem()
         Me.TocPanelItem = New System.Windows.Forms.ToolStripMenuItem()
@@ -68,13 +68,13 @@ Partial Class ViewerForm
         Me.ViewerRuntimeLabel = New System.Windows.Forms.Label()
         Me.TocTree = New System.Windows.Forms.TreeView()
         Me.StatusBar = New System.Windows.Forms.StatusStrip()
-        Me.EditModeLabel = New System.Windows.Forms.ToolStripStatusLabel()
-        Me.EncodingLabel = New System.Windows.Forms.ToolStripStatusLabel()
-        Me.FileSizeLabel = New System.Windows.Forms.ToolStripStatusLabel()
-        Me.ModifiedLabel = New System.Windows.Forms.ToolStripStatusLabel()
-        Me.AutoReloadLabel = New System.Windows.Forms.ToolStripStatusLabel()
-        Me.ZoomLabel = New System.Windows.Forms.ToolStripStatusLabel()
-        Me.MessageLabel = New System.Windows.Forms.ToolStripStatusLabel()
+        Me.EditModeLabel = New MarkdownExplorer.PlainStatusLabel()
+        Me.EncodingLabel = New MarkdownExplorer.PlainStatusLabel()
+        Me.FileSizeLabel = New MarkdownExplorer.PlainStatusLabel()
+        Me.ModifiedLabel = New MarkdownExplorer.PlainStatusLabel()
+        Me.AutoReloadLabel = New MarkdownExplorer.PlainStatusLabel()
+        Me.ZoomLabel = New MarkdownExplorer.PlainStatusLabel()
+        Me.MessageLabel = New MarkdownExplorer.PlainStatusLabel()
         Me.ReloadTimer = New System.Windows.Forms.Timer(Me.components)
         Me.FindTimer = New System.Windows.Forms.Timer(Me.components)
         Me.EditMenu = New System.Windows.Forms.ContextMenuStrip(Me.components)
@@ -899,7 +899,7 @@ Partial Class ViewerForm
     Friend WithEvents BackButton As System.Windows.Forms.ToolStripButton
     Friend WithEvents ForwardButton As System.Windows.Forms.ToolStripButton
     Friend WithEvents NavigationSeparator As System.Windows.Forms.ToolStripSeparator
-    Friend WithEvents PathLabel As System.Windows.Forms.ToolStripLabel
+    Friend WithEvents PathLabel As MarkdownExplorer.PlainToolStripLabel
     Friend WithEvents PanelsButton As System.Windows.Forms.ToolStripDropDownButton
     Friend WithEvents ThemeButton As System.Windows.Forms.ToolStripDropDownButton
     Friend WithEvents LocateButton As System.Windows.Forms.ToolStripButton
@@ -917,12 +917,12 @@ Partial Class ViewerForm
     Friend WithEvents ViewerRuntimeLabel As System.Windows.Forms.Label
     Friend WithEvents TocTree As System.Windows.Forms.TreeView
     Friend WithEvents StatusBar As System.Windows.Forms.StatusStrip
-    Friend WithEvents EncodingLabel As System.Windows.Forms.ToolStripStatusLabel
-    Friend WithEvents FileSizeLabel As System.Windows.Forms.ToolStripStatusLabel
-    Friend WithEvents ModifiedLabel As System.Windows.Forms.ToolStripStatusLabel
-    Friend WithEvents AutoReloadLabel As System.Windows.Forms.ToolStripStatusLabel
-    Friend WithEvents ZoomLabel As System.Windows.Forms.ToolStripStatusLabel
-    Friend WithEvents MessageLabel As System.Windows.Forms.ToolStripStatusLabel
+    Friend WithEvents EncodingLabel As MarkdownExplorer.PlainStatusLabel
+    Friend WithEvents FileSizeLabel As MarkdownExplorer.PlainStatusLabel
+    Friend WithEvents ModifiedLabel As MarkdownExplorer.PlainStatusLabel
+    Friend WithEvents AutoReloadLabel As MarkdownExplorer.PlainStatusLabel
+    Friend WithEvents ZoomLabel As MarkdownExplorer.PlainStatusLabel
+    Friend WithEvents MessageLabel As MarkdownExplorer.PlainStatusLabel
     Friend WithEvents ReloadTimer As System.Windows.Forms.Timer
     Friend WithEvents ThemeSystemItem As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents ThemeLightItem As System.Windows.Forms.ToolStripMenuItem
@@ -948,7 +948,7 @@ Partial Class ViewerForm
     Friend WithEvents TocPanelItem As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents EditModeButton As System.Windows.Forms.ToolStripButton
     Friend WithEvents SaveButton As System.Windows.Forms.ToolStripButton
-    Friend WithEvents EditModeLabel As System.Windows.Forms.ToolStripStatusLabel
+    Friend WithEvents EditModeLabel As MarkdownExplorer.PlainStatusLabel
     Friend WithEvents EditMenu As System.Windows.Forms.ContextMenuStrip
     Friend WithEvents EditUndoItem As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents EditRedoItem As System.Windows.Forms.ToolStripMenuItem

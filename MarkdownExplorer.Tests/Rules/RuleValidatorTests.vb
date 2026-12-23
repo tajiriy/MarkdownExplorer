@@ -53,4 +53,24 @@ Public Class RuleValidatorTests
         Assert.IsFalse(RuleValidator.IsSame(New ExclusionRule(ExclusionKind.Exclude, "bin"), New ExclusionRule(ExclusionKind.Exclude, "obj")))
     End Sub
 
+    ''' <summary>索引が空になるルール（すべてに当たるワイルドカード・ルートそのものの完全除外）は、足す前に確かめる注意を返す（B-ST-09）。</summary>
+    <TestMethod>
+    Public Sub CautionsAboutRulesThatEmptyTheIndex()
+        Dim roots As String() = {"D:\work", "\\nas\share"}
+        Dim expand As Func(Of String, String) = Function(text) text.Replace("%WORK%", "D:\work")
+        Assert.IsNotNull(RuleValidator.Caution(New ExclusionRule(ExclusionKind.Exclude, "*"), roots, expand))
+        Assert.IsNotNull(RuleValidator.Caution(New ExclusionRule(ExclusionKind.Exclude, "*.*"), roots, expand))
+        Assert.IsNotNull(RuleValidator.Caution(New ExclusionRule(ExclusionKind.Exclude, "d:\WORK\"), roots, expand))
+        Assert.IsNotNull(RuleValidator.Caution(New ExclusionRule(ExclusionKind.Exclude, "%WORK%"), roots, expand))
+        Assert.IsNotNull(RuleValidator.Caution(New ExclusionRule(ExclusionKind.Exclude, "\\nas\share"), roots, expand))
+        Assert.IsNotNull(RuleValidator.Caution(New ExclusionRule(ExclusionKind.Exclude, "**"), roots, expand))
+        Assert.IsNotNull(RuleValidator.Caution(New ExclusionRule(ExclusionKind.Exclude, "?*"), roots, expand))
+        Assert.IsNotNull(RuleValidator.Caution(New ExclusionRule(ExclusionKind.Exclude, "D:\"), roots, expand), "ルートを含むドライブ")
+        Assert.IsNull(RuleValidator.Caution(New ExclusionRule(ExclusionKind.Exclude, "D:\other"), roots, expand), "ルートと関係のないフォルダ")
+        Assert.IsNull(RuleValidator.Caution(New ExclusionRule(ExclusionKind.Exclude, "*.tmp"), roots, expand))
+        Assert.IsNull(RuleValidator.Caution(New ExclusionRule(ExclusionKind.Exclude, "D:\work\old"), roots, expand))
+        Assert.IsNull(RuleValidator.Caution(New ExclusionRule(ExclusionKind.ExcludeContents, "D:\work"), roots, expand), "中身だけの除外は、ルート自体は索引する")
+        Assert.IsNull(RuleValidator.Caution(New ExclusionRule(ExclusionKind.Exclude, "D:\work"), Nothing, expand))
+    End Sub
+
 End Class

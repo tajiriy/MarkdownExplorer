@@ -559,43 +559,48 @@ Public Class IndexSettingsPage
             Return
         End If
         AddPanel.Enabled = False
-        Dim kind As RootKind?
-        Dim reachable As Boolean
+        Dim result As RootCandidateResult
         Try
-            Dim check As Task(Of Tuple(Of RootKind?, Boolean)) = Task.Run(Function() Tuple.Create(RootKinds.Classify(path), IsFolder(path)))
+            ' 検査は Core の 1 か所（02 §2.2）。種類とあるかの問い合わせは UI スレッドの外で、5 秒まで
+            Dim check As Task(Of RootCandidateResult) = Task.Run(Function() RootCandidateCheck.Check(path, RootCandidateSource.Typed, AddressOf RootKinds.Classify, AddressOf IsFolder))
             If Await Task.WhenAny(check, Task.Delay(TimeSpan.FromSeconds(5))) Is check Then
-                kind = check.Result.Item1
-                reachable = check.Result.Item2
+                result = check.Result
             Else
                 ' 応答しない（止まったネットワークの場所など）
-                kind = If(RootPath.IsUnc(path), RootKind.Network, CType(Nothing, RootKind?))
-                reachable = False
+                result = RootCandidateCheck.OnTimeout(path, RootCandidateSource.Typed)
             End If
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Warning, "ルートにするパスを確かめられなかった: " & path, ex)
-            kind = Nothing
-            reachable = False
+            result = New RootCandidateResult(path, Nothing, RootCandidateProblem.CheckFailed)
         Finally
             If Not IsDisposed Then AddPanel.Enabled = True
         End Try
         If IsDisposed Then Return
-        If Not kind.HasValue Then
-            ShowError("リムーバブルドライブ・光学ドライブ・種類の分からないドライブは、索引の対象外です（閲覧はできます）: " & path)
-            Return
-        End If
-        If Not reachable Then
-            If kind.Value <> RootKind.Network Then
+        Select Case result.Problem
+            Case RootCandidateProblem.UnsupportedKind
+                ShowError("リムーバブルドライブ・光学ドライブ・種類の分からないドライブは、索引の対象外です（閲覧はできます）: " & path)
+                Return
+            Case RootCandidateProblem.NotFound
                 ShowError("フォルダが見つかりません: " & path)
                 Return
-            End If
-            If MessageBox.Show(FindForm(), "「" & path & "」につながりません。未接続のまま追加しますか？" & vbCrLf & "（つながったときにスキャンします）", "索引の設定",
-                               MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) <> DialogResult.Yes Then
+            Case RootCandidateProblem.TimedOut
+                ShowError("応答がありません（5 秒待ちました）。つながる状態になってから、もう一度追加してください: " & path)
                 Return
-            End If
-        End If
+            Case RootCandidateProblem.BadForm
+                ShowError("ルートにできるパスではありません: " & path)
+                Return
+            Case RootCandidateProblem.CheckFailed
+                ShowError("確かめられませんでした（ログを確認してください）: " & path)
+                Return
+            Case RootCandidateProblem.NetworkUnreachable
+                If MessageBox.Show(FindForm(), "「" & path & "」につながりません。未接続のまま追加しますか？" & vbCrLf & "（つながったときにスキャンします）", "索引の設定",
+                                   MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) <> DialogResult.Yes Then
+                    Return
+                End If
+        End Select
         ' 確かめている間に同じパスを足していたら、重ねない
         If EditedRoots.Any(Function(root) String.Equals(RootPath.Normalize(root.Path), path, StringComparison.OrdinalIgnoreCase)) Then Return
-        Dim added As IndexRoot = IndexRoot.Create(path, kind.Value)
+        Dim added As IndexRoot = IndexRoot.Create(path, result.Kind.Value)
         EditedRoots.Add(added)
         AddPathTextBox.Clear()
         ShowRoots(added)
@@ -603,29 +608,13 @@ Public Class IndexSettingsPage
     End Function
 
     ''' <summary>
-    ''' 設定のインポートで足すルートを確かめる（02 §2.2 の追加の検査。02 §10・M3-45）。足せれば Nothing、足せなければ理由。<c>\\?\</c> の形・ルートに
-    ''' できない形、リムーバブル・光学・種類の分からないドライブ、ローカルで見つからないフォルダは拒む（ネットワークでつながらない場所は、未接続のまま足す）。
-    ''' 種類とあるかは UI スレッドの外で確かめる（5 秒まで。応答しなければ、共有は足し、ローカルは拒む）。
+    ''' 設定のインポートで足すルートを確かめる（02 §2.2 の追加の検査。02 §10・M3-45）。足せれば Nothing、足せなければ理由。検査は Core の
+    ''' <see cref="RootCandidateCheck"/>（取り込みの決まり: 環境変数を展開せず、<c>%</c> を含むパスは拒む。UNC は形だけで通し、接続しない。S-03）。
+    ''' ローカルの確かめは UI スレッドの外で並べて行い、全体で 5 秒まで（応答しなければ、ローカルは拒む）。戻りは、paths と同じ順。
     ''' </summary>
-    Friend Shared Async Function CheckImportedRootAsync(path As String) As Task(Of String)
-        Dim input As String = Environment.ExpandEnvironmentVariables(If(path, "")).Trim()
-        If input.StartsWith("\\?\", StringComparison.Ordinal) OrElse input.StartsWith("\\.\", StringComparison.Ordinal) Then Return "使えない形のパス"
-        Dim normalized As String = RootPath.Normalize(input)
-        If normalized Is Nothing Then Return "ルートにできないパス"
-        Dim check As Task(Of Tuple(Of RootKind?, Boolean)) = Task.Run(Function() Tuple.Create(RootKinds.Classify(normalized), IsFolder(normalized)))
-        If Await Task.WhenAny(check, Task.Delay(TimeSpan.FromSeconds(5))) IsNot check Then
-            Return If(RootPath.IsUnc(normalized), Nothing, "応答しません")
-        End If
-        Dim result As Tuple(Of RootKind?, Boolean)
-        Try
-            result = Await check
-        Catch ex As Exception
-            AppServices.Log.Write(LogLevel.Warning, "取り込むルートを確かめられなかった: " & normalized, ex)
-            Return "確かめられません"
-        End Try
-        If Not result.Item1.HasValue Then Return "リムーバブル・光学・種類の分からないドライブ"
-        If Not result.Item2 AndAlso result.Item1.Value <> RootKind.Network Then Return "フォルダが見つかりません"
-        Return Nothing
+    Friend Shared Async Function CheckImportedRootsAsync(paths As IList(Of String)) As Task(Of List(Of String))
+        Dim results As List(Of RootCandidateResult) = Await RootCandidateCheck.CheckImportedAsync(paths, AddressOf RootKinds.Classify, AddressOf IsFolder, TimeSpan.FromSeconds(5), AppServices.Log)
+        Return results.Select(Function(result) RootCandidateCheck.Describe(result)).ToList()
     End Function
 
     ''' <summary>path がフォルダとしてあるか（属性だけを読む。UI スレッドの外で呼ぶ）。</summary>

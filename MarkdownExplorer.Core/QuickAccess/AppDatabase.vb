@@ -219,7 +219,9 @@ Namespace QuickAccess
         Friend Shared Function GetUserVersion(connection As SqliteConnection) As Integer
             Using command As SqliteCommand = connection.CreateCommand()
                 command.CommandText = "PRAGMA user_version;"
-                Return Convert.ToInt32(command.ExecuteScalar(), Globalization.CultureInfo.InvariantCulture)
+                ' 負・大きすぎる値は読めない版として扱う（手で書き換えた値でクイックアクセスが毎回使えなくならないように。B-QA-05）
+                Dim value As Long = Convert.ToInt64(command.ExecuteScalar(), Globalization.CultureInfo.InvariantCulture)
+                Return CInt(Math.Max(0L, Math.Min(Integer.MaxValue, value)))
             End Using
         End Function
 

@@ -44,6 +44,17 @@ Namespace Archives
             End SyncLock
         End Function
 
+        ''' <summary>
+        ''' zipPath を読んでいる・書き直している・書き直しを待っているか（書き直しを始めるときに、待たされるかを前もって知らせるため。B-ZP-12）。
+        ''' </summary>
+        Public Function IsBusy(zipPath As String) As Boolean
+            Dim key As String = KeyOf(zipPath)
+            SyncLock _gate
+                Dim state As State = Nothing
+                Return _states.TryGetValue(key, state) AndAlso (state.Readers > 0 OrElse state.Writing OrElse state.WaitingWriters.Count > 0)
+            End SyncLock
+        End Function
+
         ''' <summary>覚えている zip の数（使い終えたものは忘れる。テスト用）。</summary>
         Friend ReadOnly Property Count As Integer
             Get

@@ -14,6 +14,10 @@ Public Class QuickOpenForm
     ''' <summary>出す件数の上限。</summary>
     Friend Const MaxResults As Integer = 50
 
+    ''' <summary>一覧の「名前」「場所」の列の幅（96 DPI・既定のフォントでの値）。</summary>
+    Private Const NameColumnWidth As Integer = 200
+    Private Const LocationColumnWidth As Integer = 330
+
     ''' <summary>
     ''' 選んだ文書を開く（パスと大きさと、ステータスバーに出す知らせ〔なければ Nothing。表示用の表記で開けなかったとき。07 §1 #315〕。開く前に呼ぶ側が
     ''' 大きい文書を確かめる）。開く前にビューワが設定する。
@@ -66,20 +70,36 @@ Public Class QuickOpenForm
     End Sub
 
     Private Sub QuickOpenForm_Load(sender As Object, e As EventArgs) Handles MyBase.Load
-        ' 一覧の列の幅は、WinForms が DPI にも画面のフォントで広げた配置にも合わせないので、ここで合わせる（04 §1）
-        NameColumn.Width = UiFonts.LayoutUnits(Me, 200)
-        LocationColumn.Width = UiFonts.LayoutUnits(Me, 330)
-        ' 開いたビューワの本文の上の中ほどに出す
-        If Owner IsNot Nothing Then
-            Dim client As Rectangle = Owner.RectangleToScreen(Owner.ClientRectangle)
-            Location = New Point(client.Left + Math.Max(0, (client.Width - Width) \ 2), client.Top + LogicalToDeviceUnits(32))
-        End If
+        ' 窓が最初から拡大率の違うモニターにあれば、DPI の変化の知らせを自分で送って、WinForms に拡大させる（位置の中心は保つ。M4-371）
+        DpiHandles.SyncToMonitor(Me)
+        ' 開いたビューワの本文の上の中ほどに出す（持ち主が拡大率の違うモニターにあれば、移った後の大きさでもう一度置く）
+        DpiHandles.PlaceAcrossMonitors(Me, AddressOf PlaceOverOwner)
+        ' 一覧の列の幅は、WinForms が DPI にも画面のフォントで広げた配置にも合わせないので、置いた後の DPI で合わせる（04 §1）
+        ApplyColumnWidths()
         Dim service As IndexService = AppServices.Index
         If service IsNot Nothing Then AddHandler service.Loaded, AddressOf IndexService_Loaded
         ' Markdown から起動して名前索引の読み込みを遅らせていたら、スナップショットの読み込みだけを始める（04 §10、M2-57）
         AppServices.EnsureIndexLoaded()
         LoadQuickAccess()
         ShowCandidates()
+    End Sub
+
+    ''' <summary>持ち主（ビューワ）の本文の上の中ほどに置く。字下げは持ち主の DPI で決める（持ち主のモニターでの画素）。</summary>
+    Private Sub PlaceOverOwner()
+        If Owner Is Nothing Then Return
+        Dim client As Rectangle = Owner.RectangleToScreen(Owner.ClientRectangle)
+        Location = New Point(client.Left + Math.Max(0, (client.Width - Width) \ 2), client.Top + Owner.LogicalToDeviceUnits(32))
+    End Sub
+
+    ''' <summary>一覧の列の幅を、今の DPI・画面のフォントに合わせる（WinForms は合わせない。96 DPI・既定のフォントでの値で持つ）。</summary>
+    Private Sub ApplyColumnWidths()
+        NameColumn.Width = UiFonts.LayoutUnits(Me, NameColumnWidth)
+        LocationColumn.Width = UiFonts.LayoutUnits(Me, LocationColumnWidth)
+    End Sub
+
+    ''' <summary>フォームの DPI が変わった。フォームの拡大の後で列の幅を合わせ直す（このイベントは拡大の前に来る）。</summary>
+    Private Sub QuickOpenForm_DpiChanged(sender As Object, e As DpiChangedEventArgs) Handles MyBase.DpiChanged
+        BeginInvoke(New MethodInvoker(Sub() If Not IsDisposed Then ApplyColumnWidths()))
     End Sub
 
     Private Sub QuickOpenForm_FormClosed(sender As Object, e As FormClosedEventArgs) Handles MyBase.FormClosed

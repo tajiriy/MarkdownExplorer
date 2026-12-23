@@ -236,12 +236,50 @@ Namespace Editing
                 Return RemoveNoWrap(text, lineStart, line, marks)
             End If
             If marks IsNot Nothing AndAlso marks.Count > 0 Then Return EditAttempt.None
-            Dim cells As List(Of Cell) = SplitCells(line)
-            If column >= cells.Count Then Return EditAttempt.Refuse(UnreadableHeader)
-            Dim raw As String = line.Substring(cells(column).Start, cells(column).Length)
-            Dim content As String = raw.TrimEnd()
-            Dim inserted As String = If(EndsWithEscape(content), " " & NoWrapMark, NoWrapMark)
-            Return EditAttempt.Done(New TextEdit(lineStart + cells(column).Start + content.Length, "", inserted))
+            ' 見出しのセルの位置は、構文木のセルから取る（行を | で分けると、リストの印と同じ行の表や、見出しのコードの中の | でずれる。B-ED-07）
+            Dim cells As IReadOnlyList(Of SourceSpan) = table.Table.HeaderCells
+            If cells Is Nothing OrElse column >= cells.Count Then Return EditAttempt.Refuse(UnreadableHeader)
+            Dim lineEnd As Integer = lineStart + line.Length
+            Dim cellStart As Integer = HeaderCellStart(text, cells, column, lineStart, lineEnd)
+            If cellStart < 0 Then Return EditAttempt.Refuse(UnreadableHeader)
+            Dim span As SourceSpan = cells(column)
+            ' 空のセルの範囲は空（始めも終わりも使えない）。中身の終わりは、セルの始め
+            Dim contentEnd As Integer = If(span.End < span.Start, cellStart, Math.Min(span.End + 1, lineEnd))
+            While contentEnd > cellStart AndAlso Char.IsWhiteSpace(text(contentEnd - 1))
+                contentEnd -= 1
+            End While
+            Dim inserted As String = If(EndsWithEscape(text.Substring(cellStart, contentEnd - cellStart)), " " & NoWrapMark, NoWrapMark)
+            Return EditAttempt.Done(New TextEdit(contentEnd, "", inserted))
+        End Function
+
+        ''' <summary>
+        ''' 見出しのセル column の始めの位置（ソース。見出しの行の中）。構文木のセルの範囲から取る。空のセル（範囲が空）は、前のセルの後ろの <c>|</c> の次
+        ''' （最初のセルなら、行頭の <c>|</c> の次）。取れないときは -1。
+        ''' </summary>
+        Private Shared Function HeaderCellStart(text As String, cells As IReadOnlyList(Of SourceSpan), column As Integer, lineStart As Integer, lineEnd As Integer) As Integer
+            Dim span As SourceSpan = cells(column)
+            If span.End >= span.Start Then
+                Return If(span.Start >= lineStart AndAlso span.Start <= lineEnd, span.Start, -1)
+            End If
+            Dim from As Integer
+            If column = 0 Then
+                from = lineStart
+            Else
+                Dim before As Integer = HeaderCellStart(text, cells, column - 1, lineStart, lineEnd)
+                If before < 0 Then Return -1
+                Dim previous As SourceSpan = cells(column - 1)
+                from = If(previous.End >= previous.Start, previous.End + 1, before)
+            End If
+            Dim i As Integer = from
+            While i < lineEnd
+                If text(i) = "\"c Then
+                    i += 2
+                    Continue While
+                End If
+                If text(i) = "|"c Then Return i + 1
+                i += 1
+            End While
+            Return -1
         End Function
 
         ''' <summary>見出しの行（line。ソースでは lineStart から）の中の印を、前の空白とともに消す 1 つの置き換え。</summary>

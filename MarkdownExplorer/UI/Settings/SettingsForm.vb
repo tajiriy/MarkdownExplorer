@@ -20,15 +20,21 @@ Public Class SettingsForm
     ''' <summary>確かめずに閉じてよい（OK で適用した後・キャンセル）。</summary>
     Private _closeWithoutAsking As Boolean
 
+    ''' <summary>ページの配置が今決まっている DPI（作ったときのシステムの DPI。DPI が変わったら、ページを今の DPI へ拡大・縮小して更新する）。</summary>
+    Private _pageDpi As Integer
+
     Public Sub New()
         InitializeComponent()
         ' 画面のフォント（02 §10、M4-12。配置が固定の画面なので、配置もフォントの比で広げる。子の Load より前に当てる）
         UiFonts.Apply(Me, scaleLayout:=True)
         ' アプリのアイコン（03 §4、M4-15）
         Icon = AppIcons.Application
+        _pageDpi = DeviceDpi
     End Sub
 
     Private Sub SettingsForm_Load(sender As Object, e As EventArgs) Handles MyBase.Load
+        ' 窓が最初から拡大率の違うモニターにあれば、DPI の変化の知らせを自分で送って、WinForms に拡大させる（位置の中心は保つ。M4-371）
+        DpiHandles.SyncToMonitor(Me)
         ' 索引の統計と設定の差し替えに使うので、名前索引の読み込みを遅らせていたら始める（04 §10、M2-57）
         AppServices.EnsureIndexStarted()
         ' 一覧の並び（デザイナの Items と同じ順）: 全般・索引・検索・クイックアクセス・プレビュー・ビューワ・外部アプリ・関連付け・ショートカット
@@ -42,22 +48,61 @@ Public Class SettingsForm
         ' 全般のページの「エクスポート...」「インポート...」（M3-45）
         HookTransferButtons()
         If Not AppServices.CanSaveSettings Then
-            ' 設定ファイルを読めなかった起動。元のファイルを守るため保存しないので、変えられないようにする（04 §11）
+            ' 設定ファイルを読めなかった起動。元のファイルを守るため保存しないので、設定に書く入力だけを止める。すぐ効く操作（スキャン・関連付けなど）と、
+            ' 表示だけのページ（ショートカットなど）は使える（04 §11。B-ST-01）
             ReadOnlyLabel.Visible = True
             For Each page As Control In _pages
-                If page IsNot Nothing Then page.Enabled = False
+                If page IsNot Nothing Then DisableSettingInputs(page)
             Next
+            ' 右クリックのメニューで除外ルールの入力欄に入れる項目も止める（コントロールの木には入っていない）。止めきれないものがあっても、
+            ' 保存のときに AppServices.SaveSettingsAsync が断る（設定を保存できない起動では書かない）
+            IndexPage.ExcludeTopFolderMenuItem.Enabled = False
+            IndexPage.ExcludeContentsTopFolderMenuItem.Enabled = False
+            IndexPage.LimitDepthTopFolderMenuItem.Enabled = False
         End If
         PageList.SelectedIndex = Array.IndexOf(_pages, IndexPage)
         UpdateApplyButton()
     End Sub
 
+    ''' <summary>すぐ効く操作のボタン（設定に書かないので、設定を保存できない起動でも使える）。</summary>
+    Private Shared ReadOnly ImmediateActionButtons As New HashSet(Of String)(StringComparer.Ordinal) From {
+        "RescanRootButton", "RebuildAllButton", "RebuildFullTextButton", "RefreshStatsButton", "RegisterButton", "UnregisterButton", "DefaultAppsButton",
+        "RestoreHiddenButton", "ClearHistoryButton", "OpenFolderButton", "CheckNowButton", "ExportSettingsButton"}
+
     ''' <summary>
-    ''' DPI が変わった（拡大率の違うモニターへ移った）。フォントは WinForms が拡大するので、その後でオーナー描画の行の高さを合わせ直す
-    ''' （このイベントは拡大の前に来る）。
+    ''' ページの、設定に書く入力（入力欄・チェック・選ぶ欄・木・設定を変えるボタン）を止める。入れ物・ラベル・一覧・すぐ効く操作のボタンは、そのまま使える。
+    ''' </summary>
+    Private Shared Sub DisableSettingInputs(parent As Control)
+        For Each child As Control In parent.Controls
+            If TypeOf child Is TextBoxBase OrElse TypeOf child Is CheckBox OrElse TypeOf child Is RadioButton OrElse TypeOf child Is ComboBox OrElse
+               TypeOf child Is NumericUpDown OrElse TypeOf child Is TreeView OrElse (TypeOf child Is Button AndAlso Not ImmediateActionButtons.Contains(child.Name)) Then
+                child.Enabled = False
+            Else
+                DisableSettingInputs(child)
+            End If
+        Next
+    End Sub
+
+    ''' <summary>
+    ''' DPI が変わった（拡大率の違うモニターへ移った）。フォントは WinForms が拡大するので、その後でページの中身の配置（WinForms が拡大しない）と、
+    ''' オーナー描画の行の高さを合わせ直す（このイベントは拡大の前に来る）。
     ''' </summary>
     Private Sub SettingsForm_DpiChanged(sender As Object, e As DpiChangedEventArgs) Handles MyBase.DpiChanged
-        BeginInvoke(New MethodInvoker(Sub() If Not IsDisposed Then PageList.ItemHeight = PageList.Font.Height + LogicalToDeviceUnits(10)))
+        BeginInvoke(New MethodInvoker(Sub()
+                                           If IsDisposed Then Return
+                                           FitPagesToDpi()
+                                           PageList.ItemHeight = PageList.Font.Height + LogicalToDeviceUnits(10)
+                                       End Sub))
+    End Sub
+
+    ''' <summary>
+    ''' ページ（UserControl。自分で AutoScaleMode を持つ）の中身を、今の DPI に合わせて拡大・縮小する。WinForms の DPI の変化の処理は、自分で自動拡大を持つ入れ物の
+    ''' 中身を拡大しないので、ページの配置は作ったときの DPI のままになる（M4-371）。ページの大きさは Dock で決まるので、中身だけを替える。
+    ''' </summary>
+    Private Sub FitPagesToDpi()
+        If _pageDpi = DeviceDpi Then Return
+        DpiHandles.ScaleLayout(PageHost, _pageDpi, DeviceDpi)
+        _pageDpi = DeviceDpi
     End Sub
 
     ''' <summary>索引のページの「除外ルール」タブに、target を完全除外のルールとして入力した状態にする（右クリックの「索引から除外...」。M3-26b）。</summary>
@@ -123,9 +168,13 @@ Public Class SettingsForm
     ''' </summary>
     Private Async Function ApplyAsync() As Task(Of Boolean)
         If _applying Then Return False
-        Dim dirty As List(Of ISettingsPage) = SettingsPages().Where(Function(page) page.IsDirty).ToList()
+        ' 確かめの順: 索引のページは最後にする（「今すぐスキャンしますか？」に答えた後で、後ろのページの入力の誤りで止まらないように。B-ST-03）
+        Dim dirty As List(Of ISettingsPage) = SettingsPages().Where(Function(page) page.IsDirty).OrderBy(Function(page) If(page Is IndexPage, 1, 0)).ToList()
         If dirty.Count = 0 Then Return True
-        If Not AppServices.CanSaveSettings Then Return False
+        If Not AppServices.CanSaveSettings Then
+            MessageBox.Show(Me, "設定のファイルを読めなかった起動なので、変更は保存できません（元のファイルを守るため）。", Text, MessageBoxButtons.OK, MessageBoxIcon.Information)
+            Return False
+        End If
         For Each page As ISettingsPage In dirty
             If Not page.ValidateChanges() Then
                 PageList.SelectedIndex = Array.IndexOf(_pages, DirectCast(page, Control))

@@ -15,7 +15,7 @@ Namespace Platform
         End Sub
 
         <StructLayout(LayoutKind.Sequential, CharSet:=CharSet.Unicode)>
-        Private Structure SHELLEXECUTEINFO
+        Friend Structure SHELLEXECUTEINFO
             Public cbSize As Integer
             Public fMask As UInteger
             Public hwnd As IntPtr
@@ -34,6 +34,7 @@ Namespace Platform
         End Structure
 
         Private Const SEE_MASK_NOASYNC As UInteger = &H100UI
+        Friend Const SEE_MASK_INVOKEIDLIST As UInteger = &HCUI
         Private Const SW_SHOWNORMAL As Integer = 1
         Private Const ERROR_CANCELLED As Integer = 1223
 
@@ -87,22 +88,71 @@ Namespace Platform
             Return StaWorker.RunAsync("ShellLauncher", Function() Execute(folder, Nothing, owner, "explore"))
         End Function
 
-        ''' <summary>STA スレッドで呼ぶ。target を verb（Nothing なら既定）の動詞で開く。開いたら True、利用者が取り消したら False。</summary>
+        ''' <summary>
+        ''' STA スレッドで呼ぶ。target を verb（Nothing なら既定）の動詞で開く。開いたら True、利用者が取り消したら False。
+        ''' ファイル・フォルダは、パスの文字列ではなく PIDL（<c>SHParseDisplayName</c>）で渡す（<c>SEE_MASK_INVOKEIDLIST</c>）。文字列で渡すと、
+        ''' <c>ShellExecuteEx</c> は拡張子のないパスに <c>.cmd</c>・<c>.exe</c> などを足して探し、隣の同名の実行ファイルを走らせる
+        ''' （<c>gradlew</c> と <c>gradlew.bat</c> など。S-02。M4-318）。URL（http・mailto・ms-settings）は、ファイルではないので文字列で渡す。
+        ''' </summary>
         Private Shared Function Execute(target As String, directory As String, owner As IntPtr, Optional verb As String = Nothing) As Boolean
+            Dim pidl As IntPtr = IntPtr.Zero
+            Try
+                Dim info As SHELLEXECUTEINFO = Prepare(target, directory, owner, verb, pidl)
+                If ShellExecuteEx(info) Then Return True
+                Dim errorCode As Integer = Marshal.GetLastWin32Error()
+                If errorCode = ERROR_CANCELLED Then Return False
+                ' 失敗の一部では GetLastError が設定されず、hInstApp に SE_ERR_*（32 以下）だけが入る
+                If errorCode = 0 Then Throw New Win32Exception(0, String.Format("開けませんでした（ShellExecuteEx のエラー {0}）", info.hInstApp.ToInt64()))
+                Throw New Win32Exception(errorCode)
+            Finally
+                ShellItemIds.Free(pidl)
+            End Try
+        End Function
+
+        ''' <summary>
+        ''' <c>ShellExecuteEx</c> に渡す中身を作る（OS はまだ呼ばない）。ファイル・フォルダは PIDL（pidl に返す。呼び出し側が <see cref="ShellItemIds.Free"/> で解放する）、
+        ''' URL は文字列で入れる。単体テストは、ここまでを確かめる（<c>ShellExecuteEx</c> を呼ぶと、関連付けのないファイルでは OS の「アプリを選ぶ」の窓が
+        ''' 利用者の画面に出る。<c>SEE_MASK_FLAG_NO_UI</c> を付けても出るので、テストからは呼ばない）。
+        ''' </summary>
+        Friend Shared Function Prepare(target As String, directory As String, owner As IntPtr, verb As String, ByRef pidl As IntPtr) As SHELLEXECUTEINFO
             Dim info As New SHELLEXECUTEINFO With {
                 .cbSize = Marshal.SizeOf(GetType(SHELLEXECUTEINFO)),
                 .fMask = SEE_MASK_NOASYNC,
                 .lpVerb = verb,
                 .hwnd = owner,
-                .lpFile = target,
                 .lpDirectory = directory,
                 .nShow = SW_SHOWNORMAL}
-            If ShellExecuteEx(info) Then Return True
-            Dim errorCode As Integer = Marshal.GetLastWin32Error()
-            If errorCode = ERROR_CANCELLED Then Return False
-            ' 失敗の一部では GetLastError が設定されず、hInstApp に SE_ERR_*（32 以下）だけが入る
-            If errorCode = 0 Then Throw New Win32Exception(0, String.Format("開けませんでした（ShellExecuteEx のエラー {0}）", info.hInstApp.ToInt64()))
-            Throw New Win32Exception(errorCode)
+            If IsUrl(target) Then
+                info.lpFile = target
+            Else
+                pidl = ParseToPidl(target)
+                info.lpIDList = pidl
+                info.fMask = info.fMask Or SEE_MASK_INVOKEIDLIST
+            End If
+            Return info
+        End Function
+
+        ''' <summary>path の PIDL。作れなければ、HRESULT に対応する Win32 のエラー（ファイルがないなど）の <see cref="Win32Exception"/>（呼び出し側の「想定内」の扱いに合わせる）。</summary>
+        Private Shared Function ParseToPidl(path As String) As IntPtr
+            Try
+                Return ShellItemIds.Parse(path)
+            Catch ex As Exception When Not TypeOf ex Is OutOfMemoryException
+                ' ThrowExceptionForHR は HRESULT によって型の違う例外（FileNotFoundException・UnauthorizedAccessException・ArgumentException・COMException など）にする。
+                ' 型によらず HRESULT から作り直し、呼び出し側が「想定内」とする Win32Exception にそろえる。0x8007xxxx は Win32 エラーの HRESULT
+                If (ex.HResult And &HFFFF0000) = &H80070000 Then Throw New Win32Exception(ex.HResult And &HFFFF)
+                Throw New Win32Exception(0, "開けませんでした（" & ex.Message & "）")
+            End Try
+        End Function
+
+        ''' <summary>文字列で渡す対象（URL・ms-settings の URI）か。ドライブ文字のパス（<c>C:\</c>）をスキームと取り違えないよう、スキームは 2 文字以上とする。</summary>
+        Private Shared Function IsUrl(target As String) As Boolean
+            Dim colon As Integer = target.IndexOf(":"c)
+            If colon < 2 Then Return False
+            For i As Integer = 0 To colon - 1
+                Dim c As Char = target(i)
+                If Not (Char.IsLetterOrDigit(c) OrElse c = "+"c OrElse c = "-"c OrElse c = "."c) Then Return False
+            Next
+            Return True
         End Function
 
         ''' <summary>

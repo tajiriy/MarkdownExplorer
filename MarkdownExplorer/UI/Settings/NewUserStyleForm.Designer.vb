@@ -77,6 +77,7 @@ Partial Class NewUserStyleForm
         Me.InfoLabel.Anchor = CType(((System.Windows.Forms.AnchorStyles.Top Or System.Windows.Forms.AnchorStyles.Left) _
             Or System.Windows.Forms.AnchorStyles.Right), System.Windows.Forms.AnchorStyles)
         Me.InfoLabel.AutoEllipsis = True
+        Me.InfoLabel.UseMnemonic = False
         Me.InfoLabel.Location = New System.Drawing.Point(16, 120)
         Me.InfoLabel.Name = "InfoLabel"
         Me.InfoLabel.Size = New System.Drawing.Size(448, 36)

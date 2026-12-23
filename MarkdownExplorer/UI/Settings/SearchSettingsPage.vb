@@ -17,40 +17,37 @@ Public Class SearchSettingsPage
     ''' <summary>設定から読み込んでいる途中（変更として数えない）。</summary>
     Private _loading As Boolean
 
-    ''' <summary>読み込んだときの値（変更があるかを比べる）。</summary>
-    Private _loadedMode As SearchMode?
-    Private _loadedLimit As Integer
-    Private _loadedFuzzy As Boolean
-    Private _loadedKana As Boolean
+    ''' <summary>項目ごとの束ね（読み込み・インポート・変更の判定・適用。M4-358b）。</summary>
+    Private ReadOnly _bindings As ISettingBinding()
 
     ''' <summary>適用したときに、同一視を切り替えた（適用の後で、索引を作り直す）。切り替える前の値。</summary>
     Private _kanaBeforeApply As Boolean?
 
     Public Sub New()
         InitializeComponent()
+        ' 起動時のモードは、変えていなければ書かない（設定ファイルの知らないモードの名前〔新しい版のもの〕を、ほかの項目の適用で消さないように）
+        _bindings = {
+            SettingBindings.Choice(Of SearchMode?)(ModeComboBox, ModeChoices, Function(s) s.Search.StartupMode, Sub(s, v) s.Search.StartupMode = v, onlyIfChanged:=True),
+            SettingBindings.Number(LimitUpDown, Function(s) s.Search.ResultLimit, Sub(s, v) s.Search.ResultLimit = v),
+            SettingBindings.CheckBox(FuzzyCheckBox, Function(s) s.Search.FuzzySearch, Sub(s, v) s.Search.FuzzySearch = v),
+            SettingBindings.CheckBox(KanaCheckBox, Function(s) s.Search.UnifyKana, Sub(s, v) s.Search.UnifyKana = v)
+        }
     End Sub
 
     Public Event DirtyChanged As EventHandler Implements ISettingsPage.DirtyChanged
 
     Public ReadOnly Property IsDirty As Boolean Implements ISettingsPage.IsDirty
         Get
-            Return Not Nullable.Equals(SelectedMode(), _loadedMode) OrElse CInt(LimitUpDown.Value) <> _loadedLimit OrElse
-                   FuzzyCheckBox.Checked <> _loadedFuzzy OrElse KanaCheckBox.Checked <> _loadedKana
+            Return _bindings.Any(Function(binding) binding.IsDirty)
         End Get
     End Property
 
     Friend Sub LoadFrom(settings As AppSettings) Implements ISettingsPage.LoadFrom
         _loading = True
         Try
-            Dim search As SearchSettings = settings.Search
-            _loadedMode = search.StartupMode
-            _loadedLimit = search.ResultLimit
-            _loadedFuzzy = search.FuzzySearch
-            _loadedKana = search.UnifyKana
-            ModeComboBox.SelectedIndex = Math.Max(0, Array.IndexOf(ModeChoices, _loadedMode))
-            LimitUpDown.Value = Math.Max(LimitUpDown.Minimum, Math.Min(LimitUpDown.Maximum, _loadedLimit))
-            FuzzyCheckBox.Checked = _loadedFuzzy
-            KanaCheckBox.Checked = _loadedKana
+            For Each binding As ISettingBinding In _bindings
+                binding.Load(settings)
+            Next
         Finally
             _loading = False
         End Try
@@ -64,21 +61,17 @@ Public Class SearchSettingsPage
 
     Friend Sub ApplyTo(settings As AppSettings) Implements ISettingsPage.ApplyTo
         Dim search As SearchSettings = settings.Search
-        ' 変えていなければ書かない（設定ファイルの知らないモードの名前〔新しい版のもの〕を、ほかの項目の適用で消さないように）
-        If Not Nullable.Equals(SelectedMode(), _loadedMode) Then search.StartupMode = SelectedMode()
-        search.ResultLimit = CInt(LimitUpDown.Value)
-        search.FuzzySearch = FuzzyCheckBox.Checked
         _kanaBeforeApply = If(search.UnifyKana <> KanaCheckBox.Checked, search.UnifyKana, CType(Nothing, Boolean?))
-        search.UnifyKana = KanaCheckBox.Checked
+        For Each binding As ISettingBinding In _bindings
+            binding.Apply(settings)
+        Next
     End Sub
 
     ''' <summary>取り込んだ設定の値を、変更として入れる（設定のインポート。M3-45）。</summary>
     Friend Sub ImportFrom(settings As AppSettings) Implements ISettingsPage.ImportFrom
-        Dim search As SearchSettings = settings.Search
-        ModeComboBox.SelectedIndex = Math.Max(0, Array.IndexOf(ModeChoices, search.StartupMode))
-        LimitUpDown.Value = Math.Max(LimitUpDown.Minimum, Math.Min(LimitUpDown.Maximum, search.ResultLimit))
-        FuzzyCheckBox.Checked = search.FuzzySearch
-        KanaCheckBox.Checked = search.UnifyKana
+        For Each binding As ISettingBinding In _bindings
+            binding.Import(settings)
+        Next
         RaiseEvent DirtyChanged(Me, EventArgs.Empty)
     End Sub
 
@@ -116,12 +109,6 @@ Public Class SearchSettingsPage
         End Try
     End Sub
 
-    ''' <summary>一覧で選んでいるモード（前回のモードなら Nothing）。</summary>
-    Private Function SelectedMode() As SearchMode?
-        Dim index As Integer = ModeComboBox.SelectedIndex
-        If index < 0 OrElse index >= ModeChoices.Length Then Return Nothing
-        Return ModeChoices(index)
-    End Function
 
     Private Sub Changed(sender As Object, e As EventArgs) Handles ModeComboBox.SelectedIndexChanged, LimitUpDown.ValueChanged,
                                                                   FuzzyCheckBox.CheckedChanged, KanaCheckBox.CheckedChanged

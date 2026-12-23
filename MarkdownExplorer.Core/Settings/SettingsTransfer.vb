@@ -1,4 +1,5 @@
 ﻿Imports MarkdownExplorer.Core.Index
+Imports MarkdownExplorer.Core.Rules
 Imports Newtonsoft.Json
 Imports Newtonsoft.Json.Linq
 
@@ -12,6 +13,8 @@ Namespace Settings
         Unreadable
         ''' <summary>設定のファイルではない（<c>General</c> も <c>Indexing</c> もない。ピンの書き出しなど）。</summary>
         NotSettings
+        ''' <summary>索引のルートが <see cref="SettingsTransfer.MaxImportedRoots"/> 件を超える（確かめで、数万の問い合わせを投げないため）。</summary>
+        TooManyRoots
     End Enum
 
     ''' <summary>設定のファイルを読んだ結果（M3-45）。</summary>
@@ -69,6 +72,26 @@ Namespace Settings
 
     End Class
 
+    ''' <summary>設定のインポートで値が変わる項目 1 つ（今 → 取り込む値。S-15）。</summary>
+    Public NotInheritable Class SettingsItemChange
+
+        Public Sub New(label As String, before As String, after As String)
+            Me.Label = label
+            Me.Before = before
+            Me.After = after
+        End Sub
+
+        Public ReadOnly Property Label As String
+        Public ReadOnly Property Before As String
+        Public ReadOnly Property After As String
+
+        ''' <summary>「項目: 今 → 取り込む値」。</summary>
+        Public Overrides Function ToString() As String
+            Return Label & ": " & Before & " → " & After
+        End Function
+
+    End Class
+
     ''' <summary>
     ''' 設定のエクスポート／インポート（02 §10。07 §1 #182。M3-45）。書き出すのは適用済みの設定そのもの。取り込むのは、設定ウィンドウのページに出る項目だけで
     ''' （置き換えで取り込み、項目ごとには選ばない）、ページに出ない値・端末ごとの値・ファイルの中の知らない項目は、今の値を残す。
@@ -77,6 +100,9 @@ Namespace Settings
 
         Private Sub New()
         End Sub
+
+        ''' <summary>取り込める索引のルートの数の上限（超えるファイルは何も取り込まずに知らせる）。</summary>
+        Public Const MaxImportedRoots As Integer = 200
 
         ''' <summary>書き出す文（適用済みの設定の JSON。設定のファイルと同じ形）。</summary>
         Public Shared Function Export(settings As AppSettings) As String
@@ -102,7 +128,11 @@ Namespace Settings
             End If
             Dim hasIndexing As Boolean = root.Property("Indexing", StringComparison.OrdinalIgnoreCase) IsNot Nothing
             Try
-                Return New SettingsImportResult(SettingsSerializer.Deserialize(json), SettingsImportProblem.None, hasIndexing)
+                Dim parsed As AppSettings = SettingsSerializer.Deserialize(json)
+                If hasIndexing AndAlso parsed.Indexing IsNot Nothing AndAlso parsed.Indexing.Roots IsNot Nothing AndAlso parsed.Indexing.Roots.Count > MaxImportedRoots Then
+                    Return New SettingsImportResult(Nothing, SettingsImportProblem.TooManyRoots)
+                End If
+                Return New SettingsImportResult(parsed, SettingsImportProblem.None, hasIndexing)
             Catch ex As Exception When TypeOf ex Is JsonException OrElse TypeOf ex Is SettingsFormatException
                 ' 型・値の形が違う（{"General": 5} など。読み込みは SettingsFormatException に包んで投げる）
                 Return New SettingsImportResult(Nothing, SettingsImportProblem.Unreadable)
@@ -169,6 +199,119 @@ Namespace Settings
                 merged.Indexing.DisabledPresets = source.Indexing.DisabledPresets
             End If
             Return merged
+        End Function
+
+        ''' <summary>
+        ''' 取り込むと値が変わる項目を、「今 → 取り込む値」で並べる（<see cref="Merge"/> が取り込む項目だけ。索引のルート・除外ルールは含めない。S-15）。
+        ''' 通信に関わる項目（外部の画像の読み込み）も並ぶ。
+        ''' </summary>
+        Public Shared Function CompareItems(current As AppSettings, imported As AppSettings) As List(Of SettingsItemChange)
+            If current Is Nothing Then Throw New ArgumentNullException(NameOf(current))
+            If imported Is Nothing Then Throw New ArgumentNullException(NameOf(imported))
+            Dim merged As AppSettings = Merge(current, imported, includeIndexing:=False)
+            Dim result As New List(Of SettingsItemChange)()
+            Dim add As Action(Of String, Func(Of AppSettings, Object)) =
+                Sub(label, getter)
+                    ' 変わるかは切る前の値で決める（表示は切るので、11 個目以降・80 文字より後だけの違いが見えなくなる）
+                    Dim valueBefore As Object = getter(current)
+                    Dim valueAfter As Object = getter(merged)
+                    If RawText(valueBefore) = RawText(valueAfter) Then Return
+                    Dim before As String = Describe(valueBefore)
+                    Dim after As String = Describe(valueAfter)
+                    ' 表示が同じになる違い（切った先だけが違う）は、利用者が気づけるように一言足す
+                    If before = after Then after &= SameDisplayNote
+                    result.Add(New SettingsItemChange(label, before, after))
+                End Sub
+            ' 通信に関わる項目は先頭に並べる（一覧が長くても見落とさないように）
+            add("プレビューで外部の画像を読み込む", Function(x) x.Preview.LoadExternalImages)
+            add("ビューワで外部の画像を読み込む", Function(x) x.Viewer.LoadExternalImages)
+            add("Markdown の拡張子", Function(x) x.General.MarkdownExtensions)
+            add("ログのレベル", Function(x) x.General.LogLevel)
+            add("ビューワのウィンドウを使い回す", Function(x) x.General.ReuseViewerWindow)
+            add("画面のフォント", Function(x) x.General.UiFontFamily)
+            add("画面のフォントの大きさ", Function(x) x.General.UiFontSize)
+            add("検索の起動時のモード", Function(x) x.Search.StartupMode)
+            add("検索結果の上限", Function(x) x.Search.ResultLimit)
+            add("あいまい検索", Function(x) x.Search.FuzzySearch)
+            add("かなをそろえる", Function(x) x.Search.UnifyKana)
+            add("よく使うの件数", Function(x) x.QuickAccess.FrequentCount)
+            add("最近使ったの件数", Function(x) x.QuickAccess.RecentCount)
+            add("使用実績の半減期（日）", Function(x) x.QuickAccess.HalfLifeDays)
+            add("サイドバーのよく使うの種類", Function(x) x.Explorer.FrequentKind)
+            add("サイドバーの最近使ったの種類", Function(x) x.Explorer.RecentKind)
+            add("サイドバーによく使うの節を出す", Function(x) x.Explorer.ShowFrequentSection)
+            add("サイドバーに最近使ったの節を出す", Function(x) x.Explorer.ShowRecentSection)
+            add("ツリーを表示中のフォルダまで開く", Function(x) x.Explorer.ExpandTreeToCurrentFolder)
+            add("プレビューの表示上限（KB）", Function(x) x.Preview.DisplayLimitKilobytes)
+            add("プレビューの待ち時間（ミリ秒）", Function(x) x.Preview.DelayMilliseconds)
+            add("フォルダの README を出す", Function(x) x.Preview.ShowFolderReadme)
+            add("テキストとして出す拡張子", Function(x) x.Preview.TextExtensions)
+            add("ビューワの配色", Function(x) x.Viewer.Theme)
+            add("ビューワのスタイル", Function(x) x.Viewer.Style)
+            add("ビューワのフォント", Function(x) x.Viewer.FontFamily)
+            add("ビューワのフォントの大きさ", Function(x) x.Viewer.FontSize)
+            add("ビューワで改行をそのまま出す", Function(x) x.Viewer.HardLineBreaks)
+            Return result
+        End Function
+
+        ''' <summary>除外ルールを短く言う（「独自のルール n 個、OFF にしたプリセット m 個」。取り込みの確かめで、今と取り込む値を並べる）。</summary>
+        Public Shared Function RulesSummary(settings As IndexingSettings) As String
+            If settings Is Nothing Then Throw New ArgumentNullException(NameOf(settings))
+            Dim culture As Globalization.CultureInfo = Globalization.CultureInfo.CurrentCulture
+            Return String.Format(culture, "独自のルール {0:N0} 個、OFF にしたプリセット {1:N0} 個",
+                                 If(settings.Rules, New List(Of ExclusionRule)()).Count,
+                                 If(settings.DisabledPresets, New List(Of String)()).Count + If(settings.DisabledPresetCategories, New List(Of String)()).Count)
+        End Function
+
+        ''' <summary>1 項目の値の表示の長さの上限（文字数）。</summary>
+        Private Const MaxDisplayLength As Integer = 80
+
+        ''' <summary>一覧の値で、並べる要素の数の上限。</summary>
+        Private Const MaxDisplayItems As Integer = 10
+
+        ''' <summary>表示が同じなのに中身が違うときに、取り込む値の後ろに足す一言。</summary>
+        Public Const SameDisplayNote As String = "（中身が違います）"
+
+        ''' <summary>値を比べるための、切る前の文字列（一覧は要素を順のまま並べる。<see cref="Merge"/> は一覧をそのまま入れる）。</summary>
+        Private Shared Function RawText(value As Object) As String
+            If value Is Nothing Then Return ""
+            Dim list As IEnumerable(Of String) = TryCast(value, IEnumerable(Of String))
+            If list IsNot Nothing Then Return String.Join(ChrW(0), list.Select(Function(item) If(item, "")))
+            Return Convert.ToString(value, Globalization.CultureInfo.InvariantCulture)
+        End Function
+
+        Private Shared Function Describe(value As Object) As String
+            If value Is Nothing Then Return "（なし）"
+            Dim list As IEnumerable(Of String) = TryCast(value, IEnumerable(Of String))
+            If list IsNot Nothing Then
+                Dim items As List(Of String) = list.ToList()
+                If items.Count = 0 Then Return "（なし）"
+                Dim shown As String = String.Join(" ", items.Take(MaxDisplayItems).Select(Function(item) SafeText(item)))
+                If items.Count > MaxDisplayItems Then shown &= " ほか " & (items.Count - MaxDisplayItems).ToString(Globalization.CultureInfo.CurrentCulture) & " 個"
+                Return Shorten(shown)
+            End If
+            If TypeOf value Is Boolean Then Return If(CBool(value), "ON", "OFF")
+            Dim text As String = Convert.ToString(value, Globalization.CultureInfo.CurrentCulture)
+            Return If(String.IsNullOrEmpty(text), "（なし）", Shorten(SafeText(text)))
+        End Function
+
+        ''' <summary>取り込むファイルの文字を表示するために、改行・制御文字・双方向の制御文字（U+200E・200F・202A〜202E・2066〜2069）を取り除く。</summary>
+        Friend Shared Function SafeText(text As String) As String
+            If text Is Nothing Then Return ""
+            Dim builder As New Text.StringBuilder(text.Length)
+            For Each c As Char In text
+                If Char.IsControl(c) OrElse MarkdownExplorer.Core.FileSystem.BidiControls.IsBidiControl(c) Then Continue For
+                builder.Append(c)
+            Next
+            Return builder.ToString()
+        End Function
+
+        ''' <summary>長ければ <see cref="MaxDisplayLength"/> 文字で「…」と切る（サロゲートペアの途中で切らない）。</summary>
+        Private Shared Function Shorten(text As String) As String
+            If text.Length <= MaxDisplayLength Then Return text
+            Dim cut As Integer = MaxDisplayLength
+            If Char.IsHighSurrogate(text(cut - 1)) Then cut -= 1
+            Return text.Substring(0, cut) & "…"
         End Function
 
         ''' <summary>

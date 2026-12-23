@@ -265,7 +265,9 @@ Partial Public Class ExplorerForm
         Dim saved As TabSearchState = If(pane.SavedSearch, NewTabSearch())
         pane.SavedSearch = Nothing
         ApplyTabSearch(saved)
-        Dim entry As HistoryEntry = pane.History.Current
+        ' 最初のフォルダを読み終える前に離れたタブは履歴が空。最初のフォルダを新しい移動として読み直す（B-EX-02）
+        Dim entry As HistoryEntry = pane.CurrentEntry()
+        If entry Is Nothing Then Return
         ' 検索の入力はあるが、表示を残していない（結果を待っていた・索引の読み込み中の知らせ）か、表示の後で条件を替えて結果を出す前に離れたか、検索し直しの
         ' 印があれば、フォルダ（表示）を出した後で、残した条件で検索し直す（M4-179）
         Dim searchAgain As Boolean = pane.NeedsSearchAgain(saved)
@@ -275,7 +277,10 @@ Partial Public Class ExplorerForm
         Dim active As ExplorerPane = ActivePane
         ' 出し終えるまで一覧を空にする（07 §1 の 432。M4-184）。フォーカスは、出し終えた後にも戻す
         BlankPane(active)
-        LoadFolder(active, New FolderLoad(entry.Path) With {.HistoryIndex = pane.History.Index, .SelectName = entry.FocusedName, .RestoreView = entry.SearchView, .TabSwitch = True, .Loaded = Sub()
+        ' 履歴が空なら新しい移動として読み、履歴に足す（TabSwitch にしない）
+        Dim firstLoad As Boolean = pane.History.Index < 0
+        LoadFolder(active, New FolderLoad(entry.Path) With {.HistoryIndex = pane.History.Index, .SelectName = entry.FocusedName, .RestoreView = entry.SearchView, .TabSwitch = Not firstLoad,
+                               .Usage = If(firstLoad, pane.StartUsage, NavigationSource.None), .AllowArchive = Not firstLoad OrElse pane.StartAllowArchive, .Loaded = Sub()
                                If tab IsNot CurrentTab Then Return
                                ' 後ろに開いたときの利用は、出して読み込めてから数える（M4-20・M4-25）
                                If pane.PendingUsage <> NavigationSource.None Then

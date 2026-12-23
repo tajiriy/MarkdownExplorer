@@ -11,6 +11,17 @@ Public Class LaunchArgumentsTests
         Return LaunchArguments.Parse(arguments, currentFolder, Extensions)
     End Function
 
+    ''' <summary>長いパスの形（<c>\\?\</c>・<c>\\?\UNC\</c>）の引数は、通常の形に戻して開く（M4-283 のレビュー）。</summary>
+    <TestMethod>
+    Public Sub ParsesExtendedPaths()
+        Dim local As LaunchRequest = Parse(Nothing, "\\?\C:\docs\sub\..\b.md")
+        Assert.AreEqual(LaunchTargetKind.Markdown, local.Kind)
+        Assert.AreEqual("C:\docs\b.md", local.Path)
+        Dim share As LaunchRequest = Parse(Nothing, "\\?\UNC\server\share\d\a.md")
+        Assert.AreEqual(LaunchTargetKind.Markdown, share.Kind)
+        Assert.AreEqual("\\server\share\d\a.md", share.Path)
+    End Sub
+
     ''' <summary>Markdown はビューワ、ほかはエクスプローラ。フルパスにそろえる（..・末尾の区切り・引用符）。--new-window を受ける。</summary>
     <TestMethod>
     Public Sub ParsesTargets()
@@ -112,6 +123,14 @@ Public Class LaunchArgumentsTests
         CollectionAssert.AreEqual({"--diag-scan", "C:\"}, diagnostics.IgnoredArguments.ToArray())
         CollectionAssert.AreEqual({"--x", "C:\a", "--diag-y"}, Parse(Nothing, "--x", "C:\a", "--diag-y").IgnoredArguments.ToArray())
         Assert.IsFalse(Parse(Nothing, "C:\a.md").IsDiagnostics)
+    End Sub
+
+    ''' <summary>引用符で囲んだドライブの直下は、C:" で届くので、ドライブの直下として開く（B-QA-04）。</summary>
+    <TestMethod>
+    Public Sub QuotedDriveRootArrivesWithTrailingQuote()
+        Dim request As LaunchRequest = Parse(Nothing, "C:""")
+        Assert.AreEqual(LaunchTargetKind.Location, request.Kind)
+        Assert.AreEqual("C:\", request.Path)
     End Sub
 
 End Class

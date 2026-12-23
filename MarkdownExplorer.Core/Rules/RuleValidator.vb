@@ -36,6 +36,35 @@
             Return Nothing
         End Function
 
+        ''' <summary>
+        ''' 足せるルールでも、結果が大きいものの注意（足す前に一言確かめる。B-ST-09）。すべてに当たるワイルドカード（<c>*</c>・<c>*.*</c>）の完全除外と、索引のルートそのものの
+        ''' 完全除外は、索引が空になる。注意がなければ Nothing。rootPaths は今の索引のルート（そろえた形）。
+        ''' </summary>
+        Public Shared Function Caution(rule As ExclusionRule, rootPaths As IEnumerable(Of String), expandEnvironment As Func(Of String, String)) As String
+            If rule Is Nothing Then Throw New ArgumentNullException(NameOf(rule))
+            If expandEnvironment Is Nothing Then Throw New ArgumentNullException(NameOf(expandEnvironment))
+            If rule.Kind <> ExclusionKind.Exclude Then Return Nothing
+            Dim target As String = If(rule.Target, "").Trim()
+            If rule.TargetKind = RuleTargetKind.Wildcard AndAlso MatchesEverything(target) Then
+                Return "「" & target & "」はすべての名前に当たります。完全に除外すると、何も索引されなくなります。"
+            End If
+            If rootPaths IsNot Nothing AndAlso (rule.TargetKind = RuleTargetKind.Path OrElse rule.TargetKind = RuleTargetKind.EnvironmentPath) Then
+                Dim resolved As String = RuleSet.ResolvePath(rule, expandEnvironment)
+                Dim key As String = If(resolved Is Nothing, Nothing, Index.RootPath.Normalize(resolved))
+                ' ルートそのものと、ルートを含むフォルダ（ルートの親）の完全除外は、そのルートが何も索引されなくなる
+                If key IsNot Nothing AndAlso rootPaths.Any(Function(root) Index.RootPath.IsSameOrInside(Index.RootPath.Normalize(root), key)) Then
+                    Return "「" & target & "」は索引のルートそのもの、またはルートを含むフォルダです。完全に除外すると、そのルートは何も索引されなくなります。"
+                End If
+            End If
+            Return Nothing
+        End Function
+
+        ''' <summary>ワイルドカードが、すべての名前に当たるか（<c>*</c>・<c>**</c>・<c>*.*</c>・<c>?*</c> のように、<c>*</c> と <c>?</c> だけ、または <c>*.*</c>）。</summary>
+        Private Shared Function MatchesEverything(target As String) As Boolean
+            If target = "*.*" Then Return True
+            Return target.Length > 0 AndAlso target.Contains("*") AndAlso target.All(Function(c) c = "*"c OrElse c = "?"c)
+        End Function
+
         ''' <summary>種類と対象が同じルールか（対象は前後の空白と大文字小文字を区別しない。区切りの「/」は「\」とみなし、末尾の区切りは見ない）。</summary>
         Public Shared Function IsSame(a As ExclusionRule, b As ExclusionRule) As Boolean
             If a Is Nothing OrElse b Is Nothing Then Return False

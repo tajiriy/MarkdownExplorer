@@ -95,6 +95,7 @@ Public Class LocationProbeTests
             Assert.IsTrue(timedOut.TimedOut)
             Assert.AreEqual(LocationStatus.Unavailable, probe.CheckAsync("C:\work\a.md", TimeSpan.FromMilliseconds(100)).Result.Status)
             Assert.IsTrue(SpinWait.SpinUntil(Function() reader.Reads = 1, TimeSpan.FromSeconds(5)))
+            ' 否定の確認（まだ起きていないこと）
             Thread.Sleep(100)
             Assert.AreEqual(1, reader.Reads, "止まっている間は、重ねて読みに行かない")
             reader.Gate.Set()
@@ -141,6 +142,7 @@ Public Class LocationProbeTests
                 Assert.AreEqual(1, callers.Select(Function(c) c.Result).Distinct().Count(), "同じ確かめを共有する")
             End Using
             Assert.IsTrue(SpinWait.SpinUntil(Function() reader.Reads = 1, TimeSpan.FromSeconds(5)))
+            ' 否定の確認（まだ起きていないこと）
             Thread.Sleep(100)
             Assert.AreEqual(1, reader.Reads, "読みに行くのは 1 回")
         Finally

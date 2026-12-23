@@ -12,21 +12,17 @@ Imports Microsoft.VisualStudio.TestTools.UnitTesting
 Public Class ZipExpanderTests
 
     Private _folder As String
+    Private _testFolder As TestFolder
 
     <TestInitialize>
     Public Sub CreateFolder()
-        _folder = Path.Combine(Path.GetTempPath(), "mdexplorer-tests-" & Guid.NewGuid().ToString("N"))
-        Directory.CreateDirectory(_folder)
+        _testFolder = New TestFolder()
+        _folder = _testFolder.Path
     End Sub
 
     <TestCleanup>
     Public Sub DeleteFolder()
-        Dim extended As String = LongPath.ToExtended(_folder)
-        If Not Directory.Exists(extended) Then Return
-        For Each item As String In Directory.GetFiles(extended, "*", SearchOption.AllDirectories)
-            IO.File.SetAttributes(item, FileAttributes.Normal)
-        Next
-        Directory.Delete(extended, True)
+        If _testFolder IsNot Nothing Then _testFolder.Dispose()
     End Sub
 
     Private Function WriteZipBytes(name As String, bytes As Byte()) As String
@@ -101,7 +97,7 @@ Public Class ZipExpanderTests
         Assert.IsTrue(Directory.Exists(Path.Combine(destination, "empty")))
         Assert.AreEqual(New DateTime(2024, 5, 6, 7, 8, 10), IO.File.GetLastWriteTime(Path.Combine(destination, "docs\guide.md")))
         Assert.AreEqual(3, marked.Count)
-        Assert.IsTrue(marked.Contains(Path.Combine(destination, "docs\sub\deep.txt")))
+        Assert.IsTrue(marked.Contains(ZipExtractor.PartialPathOf(Path.Combine(destination, "docs\sub\deep.txt"))), "印は、名前を替える前の書きかけに付ける")
         Assert.AreEqual(plan.TotalBytes, reports.Last().DoneBytes)
         Assert.AreEqual(plan.TotalBytes, reports.Last().TotalBytes)
         Assert.AreEqual(0, Directory.GetFiles(destination, "*.partial", SearchOption.AllDirectories).Length)

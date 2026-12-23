@@ -81,7 +81,8 @@ Namespace FileSystem
         ''' <summary>大きさの表示（<see cref="FormatSize(FileEntry)"/> と同じ。検索結果の行など。M1-85）。</summary>
         Public Shared Function FormatSize(size As Long, isDirectory As Boolean) As String
             If isDirectory Then Return ""
-            Dim kilobytes As Long = (size + 1023) \ 1024
+            ' size + 1023 で Long があふれないように割ってから切り上げる（細工した zip64 の大きな値でも例外にしない。B-FS-02）
+            Dim kilobytes As Long = size \ 1024 + If(size Mod 1024 > 0, 1, 0)
             Return kilobytes.ToString("#,0", CultureInfo.InvariantCulture) & " KB"
         End Function
 

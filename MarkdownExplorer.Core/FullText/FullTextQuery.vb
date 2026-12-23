@@ -98,11 +98,11 @@ Namespace FullText
         ''' <summary>text を本文検索のクエリにする。unifyKana は、ひらがな／カタカナを同一視するか（設定 Search.UnifyKana）。</summary>
         Public Shared Function Parse(text As String, unifyKana As Boolean) As FullTextQuery
             Dim result As New FullTextQuery(unifyKana)
-            Dim query As SearchQuery = SearchQuery.Parse(text)
+            Dim query As SearchQuery = SearchQuery.Parse(text, False, plain:=True)
             For Each group As QueryGroup In query.Groups
                 Dim alternatives As New List(Of String)()
                 For Each term As QueryTerm In group.Alternatives
-                    Dim normalized As String = term.Text.Normalize(NormalizationForm.FormKC)
+                    Dim normalized As String = TextNormalizer.NormalizeNfkc(term.Text)
                     If normalized.Length = 0 Then Continue For
                     If term.Negated Then
                         If group.Alternatives.Count > 1 Then

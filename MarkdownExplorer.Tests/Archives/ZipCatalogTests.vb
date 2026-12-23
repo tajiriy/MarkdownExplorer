@@ -12,16 +12,17 @@ Public Class ZipCatalogTests
     Private Shared ReadOnly ShiftJis As Encoding = Encoding.GetEncoding(932)
 
     Private _folder As String
+    Private _testFolder As TestFolder
 
     <TestInitialize>
     Public Sub CreateFolder()
-        _folder = Path.Combine(Path.GetTempPath(), "mdexplorer-tests-" & Guid.NewGuid().ToString("N"))
-        Directory.CreateDirectory(_folder)
+        _testFolder = New TestFolder()
+        _folder = _testFolder.Path
     End Sub
 
     <TestCleanup>
     Public Sub DeleteFolder()
-        If Directory.Exists(_folder) Then Directory.Delete(_folder, True)
+        If _testFolder IsNot Nothing Then _testFolder.Dispose()
     End Sub
 
     ''' <summary>ZipArchive で zip を作る（names の末尾が / ならフォルダ。中身は名前の文字）。nameEncoding が Nothing なら .NET の既定〔ASCII でない名前は UTF-8 の印〕。</summary>
@@ -240,6 +241,56 @@ Public Class ZipCatalogTests
         For Each bytes As Byte() In cases
             Assert.ThrowsExactly(Of InvalidDataException)(Sub() ReadBytes(bytes))
         Next
+    End Sub
+
+    ''' <summary>終わりの印の件数の欄より多く項目がある zip（zip64 なしで 65,536 個以上を書いたもの・細工したもの）は、残りの項目も読む（B-ZP-01）。zip64 は件数を信じて、余りがあれば断る。</summary>
+    <TestMethod>
+    Public Sub ReadsEntriesBeyondDeclaredCount()
+        Dim good As Byte() = New RawZip().Add("a.txt", "hello").Add("b.txt", "world").Add("c.txt", "!").Build()
+        Dim endOffset As Integer = good.Length - 22
+        ' 件数の欄を 1 にする（ディスク上・全体の 2 か所）。中央ディレクトリの大きさは変えない
+        Dim catalog As ZipCatalog = ReadBytes(Patched(good, endOffset + 8, 1, 0, 1, 0))
+        Assert.AreEqual(3, catalog.Entries.Count)
+        CollectionAssert.AreEqual({"a.txt", "b.txt", "c.txt"}, Names(catalog.ListFolder(Root("C:\x\a.zip"))))
+
+        Dim zip64 As Byte() = New RawZip() With {.Zip64 = True}.Add("a.txt", "hello").Add("b.txt", "world").Build()
+        Dim locator As Integer = zip64.Length - 22 - 20
+        Dim zip64End As Integer = CInt(ZipCatalog.Int64At(zip64, locator + 8))
+        Dim shortened As Byte() = Patched(Patched(zip64, zip64End + 24, 1), zip64End + 32, 1)
+        Assert.ThrowsExactly(Of InvalidDataException)(Sub() ReadBytes(shortened))
+    End Sub
+
+    ''' <summary>展開後の大きさがあり得ない値の項目（Deflate で圧縮後の 1032 倍超・Stored で圧縮後より大きい）は、壊れた zip として断る（B-ZP-06）。</summary>
+    <TestMethod>
+    Public Sub RejectsImplausibleSizes()
+        Dim good As Byte() = New RawZip().Add("a.txt", "hello").Build()
+        Dim endOffset As Integer = good.Length - 22
+        Dim centralOffset As Integer = CInt(ZipCatalog.UInt32At(good, endOffset + 16))
+        Dim huge As Byte() = Patched(good, centralOffset + 24, &HFF, &HFF, &HFF, &H7F)
+        Assert.ThrowsExactly(Of InvalidDataException)(Sub() ReadBytes(huge)) ' Stored なのに圧縮後より大きい
+        Dim deflated As Byte() = Patched(huge, centralOffset + 10, 8, 0)
+        Assert.ThrowsExactly(Of InvalidDataException)(Sub() ReadBytes(deflated))
+        Assert.IsTrue(ZipCatalog.IsPlausibleSize(8, 100, 100000))
+        Assert.IsFalse(ZipCatalog.IsPlausibleSize(8, 100, 1000000))
+        Assert.IsFalse(ZipCatalog.IsPlausibleSize(99, 1, Long.MaxValue))
+        Assert.IsTrue(ZipCatalog.IsPlausibleSize(99, 1, 1L << 30))
+    End Sub
+
+    ''' <summary>長すぎる・深すぎる・要素が長すぎるパスは一覧に出さない（S-30）。ふつうの深さは出す。</summary>
+    <TestMethod>
+    Public Sub LeavesTooLongOrTooDeepPathsUnlisted()
+        Dim deep As String = String.Join("/", Enumerable.Repeat("d", ZipCatalog.MaxDepth)) & "/f.txt"
+        Dim fine As String = String.Join("/", Enumerable.Repeat("d", 20)) & "/f.txt"
+        Dim longSegment As String = New String("x"c, 256) & "/f.txt"
+        Dim longPath As String = String.Join("/", Enumerable.Repeat(New String("y"c, 200), 170)) & "/f.txt"
+        Dim bytes As Byte() = New RawZip().Add(fine).Add(deep).Add(longSegment).Add(longPath).Add("ok.txt").Build()
+        Dim catalog As ZipCatalog = ReadBytes(bytes)
+        Assert.AreEqual(5, catalog.Entries.Count)
+        Assert.AreEqual(3, catalog.UnlistedCount)
+        Assert.IsNotNull(catalog.FindFile(fine))
+        Assert.IsNotNull(catalog.FindFile("ok.txt"))
+        Assert.IsNull(catalog.FindFile(deep))
+        Assert.IsFalse(catalog.FolderExists(New String("x"c, 256)))
     End Sub
 
     ''' <summary>目録の指紋は、同じ zip では同じで、目録・コメントが変わると変わる（中身のデータだけでは変わらない）。</summary>

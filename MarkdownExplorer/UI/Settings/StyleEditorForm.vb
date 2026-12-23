@@ -178,8 +178,10 @@ Public Class StyleEditorForm
     End Function
 
     Private Sub StyleEditorForm_Load(sender As Object, e As EventArgs) Handles MyBase.Load
+        ' 窓が最初から拡大率の違うモニターにあれば、DPI の変化の知らせを自分で送って、WinForms に拡大させる（位置の中心は保つ。M4-371）
+        DpiHandles.SyncToMonitor(Me)
         ShowTitle()
-        PlaceOverOpener()
+        DpiHandles.PlaceAcrossMonitors(Me, AddressOf PlaceOverOpener)
         ' 分割の位置は、WinForms が DPI に合わせないので合わせる（CLAUDE.md の「WinForms」）
         SetSplitterDistance(MainSplit, ToDevice(150))
         SetSplitterDistance(EditSplit, ToDevice(420))
@@ -201,6 +203,15 @@ Public Class StyleEditorForm
         InitializeSample()
     End Sub
 
+    ''' <summary>フォームの DPI が変わった。フォームの拡大の後で、分割の位置を新しい DPI で合わせ直す（このイベントは拡大の前に来る）。</summary>
+    Private Sub StyleEditorForm_DpiChanged(sender As Object, e As DpiChangedEventArgs) Handles MyBase.DpiChanged
+        BeginInvoke(New MethodInvoker(Sub()
+                                          If IsDisposed Then Return
+                                          SetSplitterDistance(MainSplit, ToDevice(150))
+                                          SetSplitterDistance(EditSplit, ToDevice(420))
+                                      End Sub))
+    End Sub
+
     ''' <summary>開いたウィンドウの真ん中に置き、画面の作業領域に収める（モードレスなので、CenterParent は効かない）。</summary>
     Private Sub PlaceOverOpener()
         Dim area As Rectangle = If(Opener Is Nothing, Screen.FromPoint(Cursor.Position).WorkingArea, Screen.FromControl(Opener).WorkingArea)
@@ -215,7 +226,7 @@ Public Class StyleEditorForm
     End Sub
 
     Private Function ToDevice(logical As Integer) As Integer
-        Return CInt(Math.Round(logical * DeviceDpi / 96.0))
+        Return SplitLayout.ToDevice(logical, DeviceDpi)
     End Function
 
     Private Shared Sub SetSplitterDistance(split As SplitContainer, distance As Integer)
@@ -721,7 +732,12 @@ Public Class StyleEditorForm
         Select Case Ask("独自スタイル「" & _styleName & "」の変更を保存しますか？" & vbCrLf & vbCrLf & "「いいえ」を選ぶと、変更を捨てます。",
                         MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning)
             Case DialogResult.Yes
-                If Not CanSaveRange Then Return False
+                If Not CanSaveRange Then
+                    ' 保存できない状態では何も言わずに戻らず、わけを出す（B-ST-07）
+                    Ask(If(StyleEditorFile.RangeProblemText(_rangeState), "範囲を保存できません。") & vbCrLf & vbCrLf &
+                        "保存できないので、閉じません。「CSS をエディタで開く」で直すか、変更を捨てるときは「いいえ」を選んでください。", MessageBoxButtons.OK, MessageBoxIcon.Warning)
+                    Return False
+                End If
                 Return Await SaveAsync()
             Case DialogResult.No
                 Return True

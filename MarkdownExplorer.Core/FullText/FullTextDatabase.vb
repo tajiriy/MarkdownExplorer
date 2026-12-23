@@ -34,7 +34,8 @@ Namespace FullText
     ''' - SQLite を WAL モードで使う（取り込みの書き込みと検索の読み取りが待ち合わずに済む）。スキーマの版は <c>PRAGMA user_version</c> に持つ。
     ''' - 起動時（<see cref="OpenOrRecreate"/>）に、壊れている・版が違う（古い版も新しい版も）・表がそろっていないときは、移行せずに消して作り直す
     '''   （キャッシュなので。作り直した後は、名前索引との突き合わせ〔M3-03a〕で取り込み直す）。
-    ''' - 接続は使うたびに開いて閉じる（接続のプールは使わない。閉じたらファイルを放すので、作り直す〔M3-11〕ときに消せる）。
+    ''' - 書く接続は使うたびに開いて閉じる（接続のプールは使わない。閉じたらファイルを放すので、作り直す〔M3-11〕ときに消せる）。検索で読む接続
+    '''   （<see cref="OpenReadConnection"/>）だけはプールして使い回し、作り直す前に <see cref="ReleaseReadConnections"/> で手放す。
     ''' - UI スレッドから呼ばない（ファイルの I/O。CLAUDE.md）。
     ''' </summary>
     Public NotInheritable Class FullTextDatabase
@@ -187,11 +188,29 @@ Namespace FullText
             End Using
         End Sub
 
+        ''' <summary>
+        ''' 表を空にして作り直す（<c>DROP</c> して作る。1 行ずつ <c>DELETE</c> しない。大量の文書では、ファイルを消せないときの再構築が、長いトランザクションになるため。
+        ''' スキーマの版はそのまま。B-FT-07）。接続を開いている検索は、次の実行で作り直した表を読む。
+        ''' </summary>
+        Public Sub ResetTables()
+            Using connection As SqliteConnection = OpenConnection(), transaction As SqliteTransaction = connection.BeginTransaction()
+                Execute(connection, "DROP TABLE IF EXISTS md_fts;", transaction)
+                Execute(connection, "DROP TABLE IF EXISTS md_doc;", transaction)
+                For Each statement As String In SchemaStatements
+                    Execute(connection, statement, transaction)
+                Next
+                transaction.Commit()
+            End Using
+        End Sub
+
         ''' <summary>接続を開く。呼び出し側で閉じる。</summary>
         Public Function OpenConnection() As SqliteConnection
             Dim connection As New SqliteConnection(_connectionString)
             Try
                 connection.Open()
+                ' WAL では NORMAL でもデータベースは壊れない（電源が切れたとき、直前の書き込みが戻るだけ。中身は名前索引とファイルから作り直せる）。
+                ' 書き込みのたびのディスクへの書き出しを減らす（B-FT-13）
+                Execute(connection, "PRAGMA synchronous = NORMAL;")
                 Return connection
             Catch
                 connection.Dispose()

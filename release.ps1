@@ -49,6 +49,14 @@ function Test-NativeCommand([scriptblock]$command) {
     return ($LASTEXITCODE -eq 0)
 }
 
+# gh を実行して、終了コードと出力（標準エラーを含む）を返す。Windows PowerShell 5.1 では、$ErrorActionPreference = "Stop" のまま
+# 標準エラーを受けると例外になるため、この中だけ Continue にする。
+function Invoke-Gh([string[]]$ghArgs) {
+    $ErrorActionPreference = "Continue"
+    $output = & gh @ghArgs 2>&1 | Out-String
+    return [pscustomobject]@{ Code = $LASTEXITCODE; Output = $output }
+}
+
 # build.ps1 は内部で exit を呼ぶため、別プロセスで実行して、このスクリプトが巻き込まれないようにする。
 # 子の出力はコンソールに流しつつログにも残す（失敗したときに原因を追えるように）。
 # Out-Host で受けないと、子の出力が関数の戻り値に混ざる。
@@ -56,7 +64,8 @@ function Test-NativeCommand([scriptblock]$command) {
 function Invoke-ChildScript([string]$script, [string[]]$childArgs) {
     $ErrorActionPreference = "Continue"
     $name = [System.IO.Path]::GetFileNameWithoutExtension($script)
-    $log = Join-Path $env:TEMP "$appName-release-$name.log"
+    # 別の作業ツリーのリリースと同時に動いても混ざらないよう、プロセスごとの名前にする
+    $log = Join-Path $env:TEMP "$appName-release-$name-$PID.log"
     $shell = (Get-Process -Id $PID).Path   # 今のシェル（pwsh / powershell）と同じものを使う
     & $shell -NoProfile -File (Join-Path $scriptDir $script) @childArgs 2>&1 | Tee-Object -FilePath $log | Out-Host
     return [pscustomobject]@{ Code = $LASTEXITCODE; Log = $log }
@@ -113,6 +122,7 @@ if (-not (Test-Path $NotesFile -PathType Leaf)) { Fail "リリースノートが
 $NotesFile = (Resolve-Path $NotesFile).Path
 if ((Get-Item $NotesFile).Length -eq 0) { Fail "リリースノートが空です: $NotesFile" }
 Set-Location $scriptDir
+$notesLeaf = Split-Path $NotesFile -Leaf
 
 # --- 2. バージョン（My Project\AssemblyInfo.vb が正） ---
 $assemblyInfo = Join-Path $scriptDir "$appName\My Project\AssemblyInfo.vb"
@@ -135,11 +145,49 @@ if (-not [System.Version]::TryParse($fileVersion, [ref]$parsed) -or $parsed.Revi
     Fail "バージョンは X.Y.Z.0 の形式にしてください（タグは vX.Y.Z になります）: $fileVersion"
 }
 $tag = "v{0}.{1}.{2}" -f $parsed.Major, $parsed.Minor, $parsed.Build
+$shortVersion = "{0}.{1}.{2}" -f $parsed.Major, $parsed.Minor, $parsed.Build
+
+# リリースノートの取り違えを防ぐ（ルートに古い release-notes-v*.md が残っている）。
+# ファイル名に版があれば、その版が今のタグと同じこと。なければ、本文に今の版が出てくること
+$nameVersion = [regex]::Match($notesLeaf, 'v?(\d+\.\d+\.\d+)')
+if ($nameVersion.Success) {
+    if ($nameVersion.Groups[1].Value -ne $shortVersion) {
+        FailOrWarn "リリースノートのファイル名の版（$($nameVersion.Groups[1].Value)）が、今の版（$shortVersion）と違います: $notesLeaf"
+    }
+}
+elseif ((Get-Content -Raw -Encoding UTF8 $NotesFile) -notmatch [regex]::Escape($shortVersion)) {
+    FailOrWarn "リリースノートの本文に、今の版（$shortVersion）が出てきません。別のリリースのノートではありませんか: $notesLeaf"
+}
 Write-Host "=== リリース $tag ===" -ForegroundColor Cyan
 if ($DryRun) { Write-Host "（DryRun: push とリリースの作成はしません）" -ForegroundColor Yellow }
 
 # --- 3. 事前チェック ---
-if (git tag --list $tag) { FailOrWarn "タグ $tag はすでにあります（バージョンを上げてください）" }
+# git と gh は、タグを push した後で見つからないと中途半端に止まるので、先に確かめる
+if (-not (Get-Command git -ErrorAction SilentlyContinue)) { Fail "git が見つかりません" }
+$haveGh = [bool](Get-Command gh -ErrorAction SilentlyContinue)
+if (-not $haveGh) { FailOrWarn "gh（GitHub CLI）が見つかりません" }
+
+# 前回の途中で止まったあとのやり直し: タグが今の HEAD を指していて、リリースがまだなければ続ける
+$resume = $false
+if (git tag --list $tag) {
+    $tagCommit = git rev-parse "$tag^{commit}"
+    $headCommit = git rev-parse HEAD
+    $releaseExists = $true
+    if ($haveGh) {
+        # 「リリースなし」と読むのは、gh の出力に release not found があるときだけ。ネットワーク・認証などの失敗は、リリースがあるかどうか分からないので中止する
+        $view = Invoke-Gh @("release", "view", $tag)
+        if ($view.Code -eq 0) { $releaseExists = $true }
+        elseif ($view.Output -match 'release not found') { $releaseExists = $false }
+        else { FailOrWarn "gh release view $tag の失敗の理由が「release not found」ではありません（ネットワーク・認証など）。リリースがあるか分からないので続けません: $($view.Output.Trim())" }
+    }
+    if ($tagCommit -eq $headCommit -and $haveGh -and -not $releaseExists) {
+        $resume = $true
+        Write-Host "タグ $tag は今の HEAD を指していて、リリースはまだありません。前回の続きとして進めます。" -ForegroundColor Yellow
+    }
+    else {
+        FailOrWarn "タグ $tag はすでにあります（バージョンを上げてください。途中で止まったやり直しは、タグが今の HEAD を指し、リリースがないときだけ続けられます）"
+    }
+}
 
 $branch = git rev-parse --abbrev-ref HEAD
 if ($branch -ne "main") { FailOrWarn "main ブランチではありません（現在: $branch）" }
@@ -150,7 +198,7 @@ if ($dirty) { FailOrWarn "作業ツリーに未コミットの変更がありま
 if (-not (Test-NativeCommand { git remote get-url origin })) {
     FailOrWarn "リモート origin が設定されていません（git remote add origin <URL>）"
 }
-if (-not (Test-NativeCommand { gh auth status })) {
+if ($haveGh -and -not (Test-NativeCommand { gh auth status })) {
     FailOrWarn "gh にログインしていません（gh auth login）"
 }
 
@@ -163,13 +211,31 @@ foreach ($dir in @("$appName\bin\Release", "$appName\obj\Release")) {
     if (Test-Path $path) { Remove-Item $path -Recurse -Force }
 }
 
-$buildArgs = @("Release")
+# NuGet の復元は、コミットしたロックファイル（packages.lock.json）のとおりに行う（手元の取得元の状態で版が変わらないように）
+$buildArgs = @("Release", "-LockedRestore")
 if ($SkipTests) { $buildArgs += "-SkipTests" }
 if ($SkipPerformanceTests) { $buildArgs += "-SkipPerformanceTests" }
 $build = Invoke-ChildScript "build.ps1" $buildArgs
 if ($build.Code -ne 0) {
     Fail ("ビルドまたは単体テストに失敗しました（終了コード $($build.Code)）。出力: $($build.Log)`n" +
         "  ※ MSB3027 / MSB3021（exe のロック）なら、起動中の $appName を終了してから再実行してください。")
+}
+# build.ps1 が出す「MDX-SKIPPED=n」の行を読む。スキップがあれば（結論の出ない性能テストなど）、
+# -SkipPerformanceTests を付けていない限り中止する。行が読めないときも中止する（見逃さないため）
+if (-not $SkipTests) {
+    # 日本語の行は人向け。機械が読むのは ASCII だけの行 MDX-SKIPPED=n（出力の中から探す。最後の行が何であるかには頼らない）
+    $skipMatch = $null
+    foreach ($logLine in (Get-Content $build.Log)) {
+        $m = [regex]::Match([string]$logLine, '^MDX-SKIPPED=(\d+)\s*$')
+        if ($m.Success) { $skipMatch = $m }
+    }
+    if (-not $skipMatch) {
+        FailOrWarn "build.ps1 の出力から、テストのスキップの件数（MDX-SKIPPED=n の行）を読めませんでした。出力: $($build.Log)"
+    }
+    elseif ([int]$skipMatch.Groups[1].Value -gt 0 -and -not $SkipPerformanceTests) {
+        FailOrWarn ("テストが $($skipMatch.Groups[1].Value) 件スキップされました（テストと同じ見分けの $appName が起動中だと、メモリの性能テストは結論を出しません。Release では利用者のアプリも同じ見分けです）。" +
+            "アプリを閉じてやり直してください。性能テストを省くと決めたときだけ -SkipPerformanceTests を付けます。出力: $($build.Log)")
+    }
 }
 
 # --- 5. 出来上がった exe の確認 ---
@@ -221,6 +287,21 @@ $files = Get-ChildItem $binDir -Recurse -File | Where-Object {
     }
     return $true
 }
+# Content の指定（Assets\web\**\*）は、Git が無視するファイル（作業中のメモなど）も出力に写す。
+# 出力の Assets\web が、Git で追跡しているファイルだけであることを確かめる
+$trackedWeb = @{}
+foreach ($t in (git ls-files -- "$appName/Assets/web")) {
+    $trackedWeb[($t.Substring("$appName/Assets/web/".Length) -replace '/', '\').ToLowerInvariant()] = $true
+}
+$webRoot = Join-Path $binDir "Assets\web"
+$untracked = @()
+if (Test-Path $webRoot) {
+    $untracked = @(Get-ChildItem $webRoot -Recurse -File | ForEach-Object { $_.FullName.Substring($webRoot.Length).TrimStart('\') } |
+        Where-Object { -not $trackedWeb.ContainsKey($_.ToLowerInvariant()) })
+}
+if ($untracked.Count -gt 0) {
+    FailOrWarn "出力の Assets\web に、Git で追跡していないファイルがあります（配布物に入ります）: $($untracked -join ', ')"
+}
 foreach ($file in $files) {
     $relative = $file.FullName.Substring($binDir.Length).TrimStart('\')
     $dest = Join-Path $staging $relative
@@ -238,11 +319,46 @@ elseif (Get-ChildItem $staging -Recurse -Filter "*.dll" | Where-Object { $_.Name
 }
 
 # 日本語のファイル名が文字化けしないよう、ファイル名を UTF-8 で格納する。zip の中は $baseName のフォルダにまとめる
+Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $fileCount = @(Get-ChildItem $staging -Recurse -File).Count
-[System.IO.Compression.ZipFile]::CreateFromDirectory($staging, $zip,
-    [System.IO.Compression.CompressionLevel]::Optimal, $true, [System.Text.Encoding]::UTF8)
+# ZipFile.CreateFromDirectory は、Windows PowerShell 5.1（.NET Framework）だと、zip の中の区切りを \ にすることがある。
+# 区切りを / にそろえるため、1 つずつ入れる（フォルダ $baseName にまとめる。ファイル名は UTF-8）
+$zipStream = [System.IO.File]::Open($zip, [System.IO.FileMode]::Create)
+try {
+    $archive = New-Object System.IO.Compression.ZipArchive($zipStream, [System.IO.Compression.ZipArchiveMode]::Create, $false, [System.Text.Encoding]::UTF8)
+    try {
+        $stagingFull = (Get-Item $staging).FullName.TrimEnd('\') + '\'
+        foreach ($file in (Get-ChildItem $staging -Recurse -File | Sort-Object FullName)) {
+            $entryName = $baseName + '/' + $file.FullName.Substring($stagingFull.Length).Replace('\', '/')
+            [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $file.FullName, $entryName, [System.IO.Compression.CompressionLevel]::Optimal)
+        }
+    }
+    finally { $archive.Dispose() }
+}
+finally { $zipStream.Dispose() }
 Remove-Item $staging -Recurse -Force
+
+# zip の中身の確かめ: 区切りが / であること（\ だと、ほかの環境で展開したときに 1 つのファイル名になる）、
+# 必須のファイルがあること。一覧（フォルダごとの件数）も出す
+$zipArchive = [System.IO.Compression.ZipFile]::OpenRead($zip)
+try {
+    $entryNames = @($zipArchive.Entries | ForEach-Object { $_.FullName })
+}
+finally { $zipArchive.Dispose() }
+if ($entryNames | Where-Object { $_ -like '*\*' }) { Fail "zip の中のパスの区切りが \ になっています（/ にしてください）" }
+$prefix = "$baseName/"
+$required = @("$appName.exe", "$appName.exe.config", "$appName.Updater.exe", "THIRDPARTY-NOTICES.txt",
+    "Assets/web/template.html", "Assets/web/app.js", "Assets/web/lib/mermaid/mermaid.min.js", "Assets/web/lib/highlight/highlight.min.js")
+foreach ($r in $required) {
+    if ($entryNames -notcontains ($prefix + $r)) { FailOrWarn "配布 zip に必須のファイルがありません: $r" }
+}
+if ($entryNames | Where-Object { $_ -match '\.(pdb|user)$' }) { FailOrWarn "配布 zip に pdb などの不要なファイルが入っています" }
+Write-Host "配布 zip の中身（フォルダごとの件数）:"
+$entryNames | Where-Object { -not $_.EndsWith('/') } | ForEach-Object {
+    $rest = $_.Substring($prefix.Length)
+    if ($rest.Contains('/')) { $rest.Substring(0, $rest.IndexOf('/')) + '/' } else { '(直下)' }
+} | Group-Object | Sort-Object Name | ForEach-Object { Write-Host ("  {0,-14} {1} ファイル" -f $_.Name, $_.Count) }
 
 $zipMB = [math]::Round((Get-Item $zip).Length / 1MB, 1)
 Write-Host "zip を作成しました: $zipName（$fileCount ファイル、$zipMB MB）" -ForegroundColor Green
@@ -265,21 +381,45 @@ if ($DryRun) {
 }
 
 # --- 8. push とタグ ---
+# main とタグは --atomic で一緒に push する（片方だけ届いて、やり直せなくなるのを避ける）
 Write-Host "=== push と tag ===" -ForegroundColor Cyan
-git push origin HEAD
-if ($LASTEXITCODE -ne 0) { Fail "git push origin HEAD に失敗しました" }
-git tag $tag
-if ($LASTEXITCODE -ne 0) { Fail "git tag $tag に失敗しました" }
-git push origin $tag
-if ($LASTEXITCODE -ne 0) { Fail "タグ $tag の push に失敗しました（ローカルのタグは git tag -d $tag で消せます）" }
+if (-not $resume) {
+    git tag $tag
+    if ($LASTEXITCODE -ne 0) { Fail "git tag $tag に失敗しました" }
+}
+git push --atomic origin HEAD "refs/tags/$tag"
+if ($LASTEXITCODE -ne 0) {
+    Fail "git push --atomic に失敗しました。リリースはまだ作っていません。原因を取り除いてから、同じコマンドでやり直せます（タグ $tag が今の HEAD を指し、リリースがないので、続きから進みます。ローカルのタグを消すなら git tag -d $tag）"
+}
 
 # --- 9. リリースの作成と、zip・.sha256・.md のアップロード（リリースの URL は gh が表示する） ---
 Write-Host "=== gh release create ===" -ForegroundColor Cyan
 gh release create $tag --title "$appName $tag" --notes-file $NotesFile @assets
 if ($LASTEXITCODE -ne 0) {
-    Fail ("gh release create に失敗しました。タグ $tag は push 済みです。原因を取り除いてから、次のコマンドで作成してください:`n" +
+    Fail ("gh release create に失敗しました。タグ $tag は push 済みです。まず gh release view $tag で、リリースができているかを確かめてください。`n" +
+        "  ・リリースがない: 原因を取り除いてから、このスクリプトをもう一度実行してください（タグが今の HEAD を指し、リリースがないので、続きから進みます）。`n" +
+        "  ・リリースができていて、添付が足りない: 次のコマンドで足してください（gh release upload $tag " + (($assets | ForEach-Object { "`"$_`"" }) -join " ") + " --clobber）。`n" +
+        "  ・または、リリースがないまま手で作るなら:`n" +
         "  gh release create $tag --title `"$appName $tag`" --notes-file `"$NotesFile`" " + (($assets | ForEach-Object { "`"$_`"" }) -join " "))
 }
+
+# 作成の後に、添付の 3 つがそろい、大きさ（と、gh が返せば digest）が手元と同じことを確かめる
+$releaseJson = gh release view $tag --json assets 2>&1
+if ($LASTEXITCODE -ne 0) { Fail "リリースの確認（gh release view）に失敗しました: $releaseJson" }
+$remoteAssets = @((($releaseJson -join "`n") | ConvertFrom-Json).assets)
+foreach ($asset in $assets) {
+    $name = Split-Path $asset -Leaf
+    $remote = $remoteAssets | Where-Object { $_.name -eq $name } | Select-Object -First 1
+    # 添付の照合が合わないとき: リリースはできているので、このスクリプトの再実行では続きから進めない（タグが既にあり、リリースもある）。upload で直す
+    $uploadHint = "リリースはできています。次のコマンドで添付を上げ直してください: gh release upload $tag " + (($assets | ForEach-Object { "`"$_`"" }) -join " ") + " --clobber"
+    if (-not $remote) { Fail "リリースに添付がありません: $name。$uploadHint" }
+    if ([int64]$remote.size -ne (Get-Item $asset).Length) { Fail "添付の大きさが手元と違います: $name。$uploadHint" }
+    if ($remote.digest) {
+        $localHash = (Get-FileHash -LiteralPath $asset -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($remote.digest -ne "sha256:$localHash") { Fail "添付の digest が手元と違います: $name。$uploadHint" }
+    }
+}
+Write-Host "添付 $($assets.Count) 件を確かめました。" -ForegroundColor Green
 
 # --- 10. 後始末 ---
 foreach ($asset in $assets) { Remove-Item $asset -Force }

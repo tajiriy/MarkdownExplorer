@@ -94,14 +94,16 @@ Namespace FullText
 
         ''' <summary>文書を消す（全文索引の行も）。</summary>
         Public Shared Sub Delete(connection As SqliteConnection, transaction As SqliteTransaction, ids As IEnumerable(Of Long))
-            For Each id As Long In ids
-                Using command As SqliteCommand = connection.CreateCommand()
-                    command.Transaction = transaction
-                    command.CommandText = "DELETE FROM md_fts WHERE rowid = $id; DELETE FROM md_doc WHERE id = $id;"
-                    command.Parameters.AddWithValue("$id", id)
+            ' 命令は 1 つを使い回す（1 件ごとに作り直さない。B-FT-07）
+            Using command As SqliteCommand = connection.CreateCommand()
+                command.Transaction = transaction
+                command.CommandText = "DELETE FROM md_fts WHERE rowid = $id; DELETE FROM md_doc WHERE id = $id;"
+                Dim parameter As SqliteParameter = command.Parameters.Add("$id", SqliteType.Integer)
+                For Each id As Long In ids
+                    parameter.Value = id
                     command.ExecuteNonQuery()
-                End Using
-            Next
+                Next
+            End Using
         End Sub
 
         ''' <summary>文書のパスを書き換える（フォルダの名前の変更・移動で、ファイルの名前と中身が変わらないとき。全文索引はそのまま）。</summary>

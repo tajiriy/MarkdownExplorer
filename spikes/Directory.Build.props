@@ -1,0 +1,10 @@
+<Project>
+  <!--
+    spikes/ は本体と別扱い（技術検証のコード。CLAUDE.md）。リポジトリの根の Directory.Build.props（ロックファイル・脆弱性の警告をエラー・PathMap）は引き継がない。
+    根のファイルを import しないので、ここで NuGet の固定と監査を切る（packages.lock.json を作らない。古い部品の勧告で検証用のビルドを止めない）。
+  -->
+  <PropertyGroup>
+    <RestorePackagesWithLockFile>false</RestorePackagesWithLockFile>
+    <NuGetAudit>false</NuGetAudit>
+  </PropertyGroup>
+</Project>

@@ -34,6 +34,17 @@ Public Class FileNameRulesTests
         Assert.AreEqual(FileNameProblem.TooLong, FileNameRules.Check(New String("a"c, 256)))
     End Sub
 
+    ''' <summary>COM0・LPT0・上付き数字の COM・LPT・CONIN$・CONOUT$ も Windows が使う名前（B-ZP-07）。リンクの許可規則と同じ一覧を使う。</summary>
+    <TestMethod>
+    Public Sub ChecksExtendedReservedNames()
+        For Each name As String In {"COM0", "lpt0.txt", "COM" & ChrW(&HB9), "LPT" & ChrW(&HB3) & ".md", "CONIN$", "conout$.log"}
+            Assert.AreEqual(FileNameProblem.Reserved, FileNameRules.Check(name), name)
+            Assert.IsTrue(FileNameRules.IsReservedName(name), name)
+        Next
+        Assert.IsFalse(FileNameRules.IsReservedName("COM10"))
+        Assert.IsFalse(FileNameRules.IsReservedName(""))
+    End Sub
+
     ''' <summary>初めに選ぶのは、ファイルなら拡張子の前まで。フォルダ・拡張子なし・「.」で始まるだけのものは全体。</summary>
     <TestMethod>
     Public Sub SelectsStem()

@@ -12,21 +12,17 @@ Imports Microsoft.VisualStudio.TestTools.UnitTesting
 Public Class ZipExtractorTests
 
     Private _folder As String
+    Private _testFolder As TestFolder
 
     <TestInitialize>
     Public Sub CreateFolder()
-        _folder = Path.Combine(Path.GetTempPath(), "mdexplorer-tests-" & Guid.NewGuid().ToString("N"))
-        Directory.CreateDirectory(_folder)
+        _testFolder = New TestFolder()
+        _folder = _testFolder.Path
     End Sub
 
     <TestCleanup>
     Public Sub DeleteFolder()
-        Dim extended As String = LongPath.ToExtended(_folder)
-        If Not Directory.Exists(extended) Then Return
-        For Each file As String In Directory.GetFiles(extended, "*", SearchOption.AllDirectories)
-            IO.File.SetAttributes(file, FileAttributes.Normal)
-        Next
-        Directory.Delete(extended, True)
+        If _testFolder IsNot Nothing Then _testFolder.Dispose()
     End Sub
 
     Private Function WriteZipBytes(name As String, bytes As Byte()) As String
@@ -238,7 +234,7 @@ Public Class ZipExtractorTests
         Dim folder As String = cache.FolderOf(zip, info.Length, info.LastWriteTimeUtc)
         Assert.AreEqual(Path.Combine(folder, "docs", "a.md"), path1)
         Assert.AreEqual("# 1", IO.File.ReadAllText(path1))
-        CollectionAssert.AreEqual({zip & "|" & path1}, marks)
+        CollectionAssert.AreEqual({zip & "|" & ZipExtractor.PartialPathOf(path1)}, marks, "印は、名前を替える前の書きかけに付ける")
         Assert.AreEqual(entry.LastWriteTime.ToUniversalTime(), IO.File.GetLastWriteTimeUtc(path1), "印で変わった更新日時を戻す")
         Assert.AreEqual(folder & ".txt", ZipCache.SourcePathOf(folder))
         Dim source As String() = IO.File.ReadAllLines(ZipCache.SourcePathOf(folder))
@@ -252,6 +248,7 @@ Public Class ZipExtractorTests
         Assert.AreEqual(path1, cache.GetFile(zip, info.Length, info.LastWriteTimeUtc, entry, CancellationToken.None))
         Assert.AreEqual("# 1", IO.File.ReadAllText(path1))
         Assert.AreEqual(2, marks.Count)
+        Assert.AreEqual("# changed by app", IO.File.ReadAllText(Path.Combine(folder, "docs", "a (前の写し).md")), "変えられていた写しは上書きせず隣に残す")
 
         ' zip が変わった（大きさ・更新日時が違う）
         Dim changed As String = WriteDeflatedZip("b.zip", "docs/a.md", "# 2 longer", New DateTime(2024, 3, 4, 5, 6, 10, DateTimeKind.Local))
@@ -303,6 +300,36 @@ Public Class ZipExtractorTests
         Assert.AreEqual(0, cache.LockCount)
     End Sub
 
+    ''' <summary>
+    ''' 印を付ける口（beforePlace）は、名前を替える前の書きかけに対して呼ぶ（印のない完成品が見える間がない。B-ZP-08）。呼んだ後に更新日時を zip の中のものにする。
+    ''' 口が投げたら、完成品も書きかけも残らない。
+    ''' </summary>
+    <TestMethod>
+    Public Sub MarksPartialFileBeforeItTakesItsName()
+        Dim time As New DateTime(2024, 3, 4, 5, 6, 8, DateTimeKind.Local)
+        Dim zip As String = WriteDeflatedZip("a.zip", "a.md", "# a", time)
+        Dim entry As ZipEntryInfo = EntryOf(zip, "a.md")
+        Dim target As String = Path.Combine(_folder, "out", "a.md")
+        Dim seen As String = Nothing
+        Dim finalExisted As Boolean = True
+        ZipExtractor.Extract(zip, entry, target, CancellationToken.None, Nothing,
+                             Sub(partialFile)
+                                 seen = partialFile
+                                 finalExisted = IO.File.Exists(target)
+                                 Assert.AreEqual("# a", IO.File.ReadAllText(partialFile))
+                                 ' 印を書くと更新日時が変わる、の代わり
+                                 IO.File.SetLastWriteTimeUtc(partialFile, DateTime.UtcNow)
+                             End Sub)
+        Assert.AreEqual(ZipExtractor.PartialPathOf(target), seen)
+        Assert.IsFalse(finalExisted, "名前を替える前は、完成品がまだない")
+        Assert.AreEqual(time.ToUniversalTime(), IO.File.GetLastWriteTimeUtc(target), "印の後に、日時を zip の中のものにする")
+
+        Dim other As String = Path.Combine(_folder, "out", "b.md")
+        Assert.ThrowsExactly(Of IOException)(Sub() ZipExtractor.Extract(zip, entry, other, CancellationToken.None, Nothing, Sub(partialFile) Throw New IOException("印を書けない")))
+        Assert.IsFalse(IO.File.Exists(other))
+        Assert.IsFalse(IO.File.Exists(ZipExtractor.PartialPathOf(other)))
+    End Sub
+
     ''' <summary>取り出さない項目は、置き場にフォルダも作らずにわけを返す。フォルダの項目は受け付けない。</summary>
     <TestMethod>
     Public Sub CacheRefusesEntriesWithoutTouchingFolder()
@@ -333,6 +360,7 @@ Public Class ZipExtractorTests
             Dim first As Task(Of String) = Task.Run(Function() cache.GetFile(zip, info.Length, info.LastWriteTimeUtc, entry, CancellationToken.None))
             Assert.IsTrue(entered.Wait(TimeSpan.FromSeconds(10)))
             Dim second As Task(Of String) = Task.Run(Function() cache.GetFile(zip, info.Length, info.LastWriteTimeUtc, entry, CancellationToken.None))
+            ' 否定の確認（まだ起きていないこと）: 取り出している間、後から来たものは終わらない
             Thread.Sleep(300)
             Assert.IsFalse(second.IsCompleted, "取り出している間は待つ")
             release.Set()
@@ -358,6 +386,7 @@ Public Class ZipExtractorTests
             Dim first As Task(Of String) = Task.Run(Function() cache.GetFile(zip, info.Length, info.LastWriteTimeUtc, entry, CancellationToken.None))
             Assert.IsTrue(entered.Wait(TimeSpan.FromSeconds(10)))
             Dim second As Task(Of String) = Task.Run(Function() cache.GetFile(zip, info.Length, info.LastWriteTimeUtc, entry, source.Token))
+            ' 否定の確認（まだ起きていないこと）: 待っている状態にしてから取り消す（待ち始めの前に取り消しても、同じ結果になる）
             Thread.Sleep(200)
             source.Cancel()
             Dim canceled As AggregateException = Assert.ThrowsExactly(Of AggregateException)(Sub() second.Wait(TimeSpan.FromSeconds(10)))

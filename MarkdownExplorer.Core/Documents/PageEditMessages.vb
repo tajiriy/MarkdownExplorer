@@ -129,14 +129,28 @@ Namespace Documents
 
         ''' <summary>ページが送ったランの今の文字（<c>editrun</c>）を読む。形が崩れている・文字が長すぎるときは Nothing。</summary>
         Public Shared Function ReadRun(json As String) As PageEditRun
+            Dim result As PageEditRun = Nothing
+            TryReadRun(json, result)
+            Return result
+        End Function
+
+        ''' <summary>
+        ''' <see cref="ReadRun"/> と同じに読み、結果の種類を返す（記録に、上限を超えた分と形の崩れを分けて書くため。M4-285 のレビュー）。
+        ''' 種類が <c>editrun</c> でないときは <see cref="RunReadResult.NotRun"/>。
+        ''' </summary>
+        Public Shared Function TryReadRun(json As String, ByRef run As PageEditRun) As RunReadResult
+            run = Nothing
             Dim message As JObject = Parse(json, "editrun")
-            If message Is Nothing Then Return Nothing
+            If message Is Nothing Then Return RunReadResult.NotRun
+            Dim textValue As JValue = TryCast(message("text"), JValue)
+            If textValue IsNot Nothing AndAlso textValue.Type = JTokenType.String AndAlso CStr(textValue.Value).Length > EditSession.MaxRunText Then Return RunReadResult.TooLong
             Dim token As String = Text(message, "token", MaxToken)
-            Dim run As Integer? = Index(message, "run")
+            Dim runIndex As Integer? = Index(message, "run")
             Dim value As String = Text(message, "text", EditSession.MaxRunText)
             Dim group As Integer? = Index(message, "group")
-            If token Is Nothing OrElse Not run.HasValue OrElse value Is Nothing OrElse Not group.HasValue Then Return Nothing
-            Return New PageEditRun(token, run.Value, value, group.Value)
+            If token Is Nothing OrElse Not runIndex.HasValue OrElse value Is Nothing OrElse Not group.HasValue Then Return RunReadResult.Malformed
+            run = New PageEditRun(token, runIndex.Value, value, group.Value)
+            Return RunReadResult.Read
         End Function
 
         ''' <summary>
@@ -332,7 +346,7 @@ Namespace Documents
         ''' <summary>種類が kind の JSON のオブジェクト（違う・崩れているときは Nothing）。</summary>
         Private Shared Function Parse(json As String, kind As String) As JObject
             If PageMessages.KindOf(json) <> kind Then Return Nothing
-            Return DirectCast(JToken.Parse(json), JObject)
+            Return PageMessages.ParseObject(json)
         End Function
 
         ''' <summary>文字列の項目（ない・文字列でない・maxLength より長いときは Nothing）。</summary>
@@ -447,6 +461,18 @@ Namespace Documents
         End Function
 
     End Class
+
+    ''' <summary><see cref="PageEditMessages.TryReadRun"/> の結果。</summary>
+    Public Enum RunReadResult
+        ''' <summary>読めた。</summary>
+        Read
+        ''' <summary>種類が <c>editrun</c> ではない（形の崩れた JSON も含む）。</summary>
+        NotRun
+        ''' <summary>文字が <see cref="EditSession.MaxRunText"/> を超えている。</summary>
+        TooLong
+        ''' <summary>形が崩れている（目印・番号・文字が正しくない）。</summary>
+        Malformed
+    End Enum
 
     ''' <summary>ページが送ったランの今の文字（<see cref="PageEditMessages.ReadRun"/>）。</summary>
     Public NotInheritable Class PageEditRun

@@ -4,130 +4,6 @@ Imports Microsoft.Data.Sqlite
 
 Namespace FullText
 
-    ''' <summary>名前索引のファイルの項目（本文索引の判定に使う値だけを写したもの。索引のロックの外へ持ち出す）。</summary>
-    Public NotInheritable Class FullTextIndexItem
-
-        Public Sub New(path As String, name As String, flags As EntryFlags, size As Long, lastWriteTime As Long, rootId As UShort)
-            Me.Path = path
-            Me.Name = name
-            Me.Flags = flags
-            Me.Size = size
-            Me.LastWriteTime = lastWriteTime
-            Me.RootId = rootId
-        End Sub
-
-        ''' <summary>パス（名前索引の表記）。</summary>
-        Public ReadOnly Property Path As String
-        Public ReadOnly Property Name As String
-        Public ReadOnly Property Flags As EntryFlags
-        Public ReadOnly Property Size As Long
-        ''' <summary>更新日時（FILETIME）。</summary>
-        Public ReadOnly Property LastWriteTime As Long
-        Public ReadOnly Property RootId As UShort
-
-    End Class
-
-    ''' <summary>変わったパスの、名前索引での今の状態（<see cref="FullTextChangePlanner.Gather"/>）。</summary>
-    Public NotInheritable Class FullTextChangeFacts
-
-        Private Sub New(path As String, item As FullTextIndexItem, files As List(Of FullTextIndexItem), Optional everything As Boolean = False)
-            Me.Path = path
-            Me.Item = item
-            Me.Files = files
-            Me.IsEverything = everything
-        End Sub
-
-        ''' <summary>索引にない（消された・移された）。</summary>
-        Public Shared Function Missing(path As String) As FullTextChangeFacts
-            Return New FullTextChangeFacts(path, Nothing, Nothing)
-        End Function
-
-        ''' <summary>ファイル。</summary>
-        Public Shared Function File(item As FullTextIndexItem) As FullTextChangeFacts
-            Return New FullTextChangeFacts(item.Path, item, Nothing)
-        End Function
-
-        ''' <summary>フォルダ（files は配下の、Markdown の拡張子のファイル）。</summary>
-        Public Shared Function Folder(path As String, files As List(Of FullTextIndexItem)) As FullTextChangeFacts
-            Return New FullTextChangeFacts(path, Nothing, files)
-        End Function
-
-        ''' <summary>
-        ''' 名前索引の全体（突き合わせ。M3-03a。files は、本文索引が ON のルートの、Markdown の拡張子のすべてのファイル）。すべての取り込み済みの文書と比べ、
-        ''' files にない文書は消す。
-        ''' </summary>
-        Public Shared Function Everything(files As List(Of FullTextIndexItem)) As FullTextChangeFacts
-            Return New FullTextChangeFacts(Nothing, Nothing, files, everything:=True)
-        End Function
-
-        ''' <summary>名前索引の全体の写しか（<see cref="Everything"/>）。</summary>
-        Public ReadOnly Property IsEverything As Boolean
-
-        ''' <summary>パス（索引にあれば索引の表記、なければ知らされた表記。全体の写しでは Nothing）。</summary>
-        Public ReadOnly Property Path As String
-
-        ''' <summary>ファイルなら、その項目（ほかは Nothing）。</summary>
-        Public ReadOnly Property Item As FullTextIndexItem
-
-        ''' <summary>フォルダなら、配下の Markdown の拡張子のファイル（ほかは Nothing）。</summary>
-        Public ReadOnly Property Files As List(Of FullTextIndexItem)
-
-        Public ReadOnly Property IsMissing As Boolean
-            Get
-                Return Item Is Nothing AndAlso Files Is Nothing
-            End Get
-        End Property
-
-    End Class
-
-    ''' <summary>取り込む文書（M3-03 の取り込みのキューに入れる）。</summary>
-    Public NotInheritable Class FullTextIngestRequest
-
-        Public Sub New(path As String, size As Long, lastWriteTime As Long)
-            Me.Path = path
-            Me.Size = size
-            Me.LastWriteTime = lastWriteTime
-        End Sub
-
-        ''' <summary>パス（名前索引の表記）。</summary>
-        Public ReadOnly Property Path As String
-
-        ''' <summary>名前索引での大きさ（取り込むときに、読んだ大きさと比べる）。</summary>
-        Public ReadOnly Property Size As Long
-
-        ''' <summary>名前索引での更新日時（FILETIME）。</summary>
-        Public ReadOnly Property LastWriteTime As Long
-
-    End Class
-
-    ''' <summary>変わったパスから決めた、本文索引への当て方（<see cref="FullTextChangePlanner.Plan"/>）。</summary>
-    Public NotInheritable Class FullTextPlan
-
-        ''' <summary>消す文書（索引にない・取り込む対象でなくなった）。</summary>
-        Public ReadOnly Property Deletions As New List(Of FullTextDocument)()
-
-        ''' <summary>パスを書き換える文書と、新しいパス（フォルダの名前の変更・移動。ファイルの名前・大きさ・更新日時が同じ）。</summary>
-        Public ReadOnly Property Renames As New List(Of Tuple(Of FullTextDocument, String))()
-
-        ''' <summary>取り込む（取り込み直す）文書。</summary>
-        Public ReadOnly Property Ingests As New List(Of FullTextIngestRequest)()
-
-        ''' <summary>
-        ''' 取り込む対象から外れたファイルのパス（索引にない・対象でなくなった。まだ取り込んでいない文書も含む。取り込みの待ち行列から外すのに使う）。
-        ''' </summary>
-        Public ReadOnly Property Excluded As New List(Of String)()
-
-        ''' <summary>索引にない（消された・移された）フォルダのパス（配下を、取り込みの待ち行列から外すのに使う）。</summary>
-        Public ReadOnly Property ExcludedFolders As New List(Of String)()
-
-        Public ReadOnly Property IsEmpty As Boolean
-            Get
-                Return Deletions.Count = 0 AndAlso Renames.Count = 0 AndAlso Ingests.Count = 0
-            End Get
-        End Property
-
-    End Class
-
     ''' <summary>
     ''' 名前索引の変更を、本文索引への当て方にする（02 §3.9、04 §6。M3-02）。名前索引で変わったパス（<see cref="ChangeJournal.Touched"/>）について、
     '''
@@ -156,12 +32,12 @@ Namespace FullText
             Dim seen As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
             ' 短いパスから見て、写したフォルダの配下のパスは飛ばす（スキャン中の移動・追加では、配下のすべてのパスが知らされる。フォルダごとに配下を
             ' なめると、索引の読み取りのロックの中で重くなるため。配下のファイルは、フォルダの写しに入っている）
-            Dim folders As New List(Of String)()
+            Dim folders As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
             Dim rootPaths As List(Of Tuple(Of Integer, String)) = Nothing
             For Each path As String In paths.Select(Function(value) FolderPath.Normalize(value)).Where(Function(value) value IsNot Nothing).
                                              OrderBy(Function(value) value.Length)
                 Dim normalized As String = path
-                If Not seen.Add(normalized) OrElse folders.Any(Function(folder) IsUnder(normalized, folder)) Then Continue For
+                If Not seen.Add(normalized) OrElse FullTextPaths.HasAncestorIn(normalized, folders) Then Continue For
                 Dim item As Integer = index.FindPath(normalized)
                 If item < 0 OrElse index.IsDeleted(item) Then
                     result.Add(FullTextChangeFacts.Missing(normalized))
@@ -239,14 +115,19 @@ Namespace FullText
                     For Each under As FullTextDocument In If(fact.IsEverything, FullTextDocuments.FindAll(connection), FullTextDocuments.FindUnder(connection, fact.Path))
                         documents(under.Path) = under
                     Next
+                    ' 大文字小文字だけが違う 2 つの項目は、1 つだけ決める（同じ文書の行を取り合って、突き合わせのたびに入れ替わらないように。B-FT-12）
+                    Dim handled As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
                     For Each file As FullTextIndexItem In fact.Files
+                        If Not handled.Add(file.Path) Then Continue For
                         Dim document As FullTextDocument = Nothing
                         documents.TryGetValue(file.Path, document)
                         If document IsNot Nothing Then documents.Remove(file.Path)
                         Decide(file, document, target, removed, candidates, kept, result)
                     Next
-                    ' 配下にもうない文書（ほかのフォルダへ移した・Markdown の拡張子でなくなった・消した）
+                    ' 配下にもうない文書（ほかのフォルダへ移した・Markdown の拡張子でなくなった・消した）。名前索引がそろっていないルートの配下は、まだ項目が
+                    ' 入っていないだけかもしれないので消さない（B-FT-01）
                     For Each document As FullTextDocument In documents.Values
+                        If fact.KeepUnder.Count > 0 AndAlso fact.KeepUnder.Any(Function(root) IsUnder(document.Path, root)) Then Continue For
                         removed(document.Id) = document
                     Next
                 End If
@@ -326,13 +207,27 @@ Namespace FullText
             Return If(name, String.Empty) & "|" & size.ToString(Globalization.CultureInfo.InvariantCulture) & "|" & lastWriteTime.ToString(Globalization.CultureInfo.InvariantCulture)
         End Function
 
-        ''' <summary>消す・書き換えるを、1 つのトランザクションで当てる（消すのが先。取り込みは当てない）。</summary>
-        Public Shared Sub Apply(connection As SqliteConnection, plan As FullTextPlan)
+        ''' <summary>1 つのトランザクションで消す文書の数の上限（大量の削除を、書き込みのロックを長く持たない・取り消しを見られる単位に分ける。B-FT-07）。</summary>
+        Public Const DeleteChunkSize As Integer = 500
+
+        ''' <summary>
+        ''' 消す・書き換えるを当てる（消すのが先。取り込みは当てない）。消すのは <see cref="DeleteChunkSize"/> 件ごとにコミットし、間で取り消しを見る（途中で
+        ''' 取り消すと、残りは次の突き合わせで拾い直す）。書き換えは 1 つのトランザクション。
+        ''' </summary>
+        Public Shared Sub Apply(connection As SqliteConnection, plan As FullTextPlan, Optional cancellation As Threading.CancellationToken = Nothing)
             If connection Is Nothing Then Throw New ArgumentNullException(NameOf(connection))
             If plan Is Nothing Then Throw New ArgumentNullException(NameOf(plan))
             If plan.Deletions.Count = 0 AndAlso plan.Renames.Count = 0 Then Return
+            For start As Integer = 0 To plan.Deletions.Count - 1 Step DeleteChunkSize
+                cancellation.ThrowIfCancellationRequested()
+                Using transaction As SqliteTransaction = connection.BeginTransaction()
+                    FullTextDocuments.Delete(connection, transaction, plan.Deletions.Skip(start).Take(DeleteChunkSize).Select(Function(document) document.Id))
+                    transaction.Commit()
+                End Using
+            Next
+            If plan.Renames.Count = 0 Then Return
+            cancellation.ThrowIfCancellationRequested()
             Using transaction As SqliteTransaction = connection.BeginTransaction()
-                FullTextDocuments.Delete(connection, transaction, plan.Deletions.Select(Function(document) document.Id))
                 For Each rename As Tuple(Of FullTextDocument, String) In plan.Renames
                     FullTextDocuments.Rename(connection, transaction, rename.Item1.Id, rename.Item2)
                 Next

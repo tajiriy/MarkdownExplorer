@@ -107,17 +107,19 @@ Public Class PathCompletionTests
         Dim busiest As Integer = counts.OrderByDescending(Function(pair) pair.Value).First().Key
         Dim folder As String = index.GetFullPath(busiest).TrimEnd("\"c) & "\"
         PathCompletion.Complete(index, folder, False)
-        Dim watch As Stopwatch = Stopwatch.StartNew()
-        Dim items As List(Of PathCompletionItem) = PathCompletion.Complete(index, folder, False)
-        Dim prefixed As List(Of PathCompletionItem) = PathCompletion.Complete(index, folder & "a", False)
-        watch.Stop()
+        Dim items As List(Of PathCompletionItem) = Nothing
+        Dim prefixed As List(Of PathCompletionItem) = Nothing
+        ' 5 回測った中央値で判定する（T-08）
+        Dim elapsed As Double = PerformanceSupport.MedianMilliseconds(Sub()
+                                                                          items = PathCompletion.Complete(index, folder, False)
+                                                                          prefixed = PathCompletion.Complete(index, folder & "a", False)
+                                                                      End Sub)
         Assert.AreEqual(PathCompletion.DefaultLimit, items.Count)
-        Dim optimized As Boolean = Not GetType(NameIndex).Assembly.GetCustomAttributes(GetType(DebuggableAttribute), False).
-            OfType(Of DebuggableAttribute)().Any(Function(attribute) attribute.IsJITOptimizerDisabled)
+        Dim optimized As Boolean = PerformanceSupport.IsOptimized()
         Dim limit As Double = If(optimized, 50, 250)
         Console.WriteLine("アドレスバーの補完（100 万件、直下 {0:N0} 件のフォルダで 2 回、うち名前の先頭 a は {1} 件）: {2:F0} ms（目標 {3:F0} ms）",
-                          counts(busiest), prefixed.Count, watch.Elapsed.TotalMilliseconds, limit)
-        Assert.IsTrue(watch.Elapsed.TotalMilliseconds <= limit, String.Format("{0:F0} ms", watch.Elapsed.TotalMilliseconds))
+                          counts(busiest), prefixed.Count, elapsed, limit)
+        Assert.IsTrue(elapsed <= limit, String.Format("{0:F0} ms", elapsed))
 
         ' 直下が 5 万件のフォルダ（ダウンロードのフォルダなど）で、名前の先頭が空
         Dim wide As Integer = index.Add(0, "wide", EntryFlags.Directory, 0US, 0, 0)
@@ -126,20 +128,19 @@ Public Class PathCompletionTests
         Next
         Dim widePath As String = index.GetFullPath(wide) & "\"
         PathCompletion.Complete(index, widePath, False)
-        watch.Restart()
-        Dim matches As PathCompletionMatches = PathCompletion.Collect(index, widePath, False)
-        Dim collected As Double = watch.Elapsed.TotalMilliseconds
-        Dim ordered As List(Of PathCompletionItem) = matches.Order()
-        watch.Stop()
+        Dim matches As PathCompletionMatches = Nothing
+        Dim ordered As List(Of PathCompletionItem) = Nothing
+        Dim collected As Double = PerformanceSupport.MedianMilliseconds(Sub() matches = PathCompletion.Collect(index, widePath, False))
+        Dim total As Double = PerformanceSupport.MedianMilliseconds(Sub() ordered = PathCompletion.Collect(index, widePath, False).Order())
         Assert.AreEqual(50000, matches.Count)
         Assert.AreEqual(widePath & "file1.txt", ordered(0).Path)
         Assert.AreEqual(widePath & "file30.txt", ordered(PathCompletion.DefaultLimit - 1).Path, "数字は数として並べる")
         Dim collectLimit As Double = If(optimized, 50, 250)
         Dim totalLimit As Double = If(optimized, 150, 750)
         Console.WriteLine("アドレスバーの補完（直下 5 万件、名前の先頭が空）: 集める {0:F0} ms（目標 {1:F0} ms）、並べ替えまで {2:F0} ms（目標 {3:F0} ms）",
-                          collected, collectLimit, watch.Elapsed.TotalMilliseconds, totalLimit)
+                          collected, collectLimit, total, totalLimit)
         Assert.IsTrue(collected <= collectLimit, String.Format("集める {0:F0} ms", collected))
-        Assert.IsTrue(watch.Elapsed.TotalMilliseconds <= totalLimit, String.Format("並べ替えまで {0:F0} ms", watch.Elapsed.TotalMilliseconds))
+        Assert.IsTrue(total <= totalLimit, String.Format("並べ替えまで {0:F0} ms", total))
     End Sub
 
 End Class

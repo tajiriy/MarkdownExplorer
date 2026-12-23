@@ -123,6 +123,12 @@ Partial Public Class ExplorerForm
         Friend RefreshPending As Boolean
 
         ''' <summary>
+        ''' 変更の監視の知らせを UI スレッドへ回してある（まだ処理していない）監視。同じ監視からの続きの知らせは、スレッドプールの側で捨てる（知らせが
+        ''' 多いフォルダで、UI スレッドの待ち行列を埋めない。B-EX-07。M4-327）。スレッドプールと UI スレッドから、Interlocked で読み書きする。
+        ''' </summary>
+        Friend PostedWatcher As Object
+
+        ''' <summary>
         ''' ほかのアプリで表示中のフォルダ（かその上）の名前が変わり、追うのを待っているもの（名前の編集中・右クリックメニューの間・利用者の移動の途中に来た。
         ''' <see cref="WatchRefreshTimer"/> の Tick で追う。なければ Nothing。02 §5.2。M4-219）。
         ''' </summary>
@@ -358,11 +364,14 @@ Partial Public Class ExplorerForm
             If IsShowingResults Then Return
             Dim topIndex As Integer = -1
             Dim focusedIndex As Integer = -1
+            ' すべて選んでいたなら、1 回のメッセージで選び直す（1 件ずつ選ぶと、大きなフォルダで選択の変更の知らせが件数だけ起きる。B-EX-12 (h)。M4-327）
+            Dim allSelected As Boolean = RowCount > 0 AndAlso state.SelectedNames.Count >= RowCount
+            If allSelected Then NativeMethods.SetListViewSelection(List.Handle, -1, True)
             List.BeginUpdate()
             Try
                 For index As Integer = 0 To RowCount - 1
                     Dim name As String = RowKeyAt(index)
-                    If state.SelectedNames.Contains(name) Then List.SelectedIndices.Add(index)
+                    If Not allSelected AndAlso state.SelectedNames.Contains(name) Then List.SelectedIndices.Add(index)
                     If String.Equals(name, state.FocusedName, StringComparison.OrdinalIgnoreCase) Then focusedIndex = index
                     If String.Equals(name, state.TopName, StringComparison.OrdinalIgnoreCase) Then topIndex = index
                 Next
@@ -384,7 +393,8 @@ Partial Public Class ExplorerForm
         ''' </summary>
         Friend Sub ApplyRowSpacing(spacing As Integer)
             If ListRows Is Nothing Then ListRows = New ListRowSpacer(List.SmallImageList)
-            Dim iconSize As Size = SystemInformation.SmallIconSize
+            ' ウィンドウの DPI の大きさ（システムの DPI のままだと、拡大率の違うモニターで行が高くなる。M4-370）
+            Dim iconSize As Size = ShellIcons.SmallIconSize(List.DeviceDpi)
             Dim key As String = iconSize.ToString() & "/" & List.Font.Height.ToString(Globalization.CultureInfo.InvariantCulture)
             If key = ListIconKey Then Return
             ListIconKey = key
@@ -522,5 +532,46 @@ Partial Public Class ExplorerForm
         Friend Property FocusedName As String
         Friend Property TopName As String
     End Class
+
+    ''' <summary>
+    ''' 仮想リストの行を入れ替える間の、決まった前後の処理（検索結果・候補・知らせの 1 行・フォルダの一覧へ替えるとき）。<c>Using</c> で囲むと、描画を止め
+    ''' （BeginUpdate）、選択を消し、行の数を 0 にする（前の行の数のまま新しい行を引かれて、範囲の外を読まないように）。行を替えたら <see cref="Publish"/> で
+    ''' 新しい行の数を伝え、終わりに描画を戻す（EndUpdate）。何を選び・どこを見せるか（選ばない・先頭を選ぶ・複数を戻す・位置を保つ）は、所ごとに違うので、
+    ''' 呼び出し側が書く（<see cref="SelectAndFocus"/> は、1 つを選んでフォーカスを置く所だけ）。値型なので、割り当てを足さない。
+    ''' </summary>
+    Private Structure ListRowSwap
+        Implements IDisposable
+
+        Private ReadOnly _list As ListView
+
+        Friend Sub New(list As ListView)
+            _list = list
+            _list.BeginUpdate()
+            Try
+                _list.SelectedIndices.Clear()
+                _list.VirtualListSize = 0
+            Catch
+                ' ここで失敗すると、Using はまだ Dispose を呼べない（値が渡る前）。描画を止めたままにしないよう、ここで戻してから投げ直す
+                _list.EndUpdate()
+                Throw
+            End Try
+        End Sub
+
+        ''' <summary>新しい行の数にする（行を替えた後で呼ぶ）。</summary>
+        Friend Sub Publish(count As Integer)
+            _list.VirtualListSize = count
+        End Sub
+
+        ''' <summary>index の行を選び、フォーカスを置く（見える位置へ動かすかは、呼び出し側が決める）。</summary>
+        Friend Sub SelectAndFocus(index As Integer)
+            _list.SelectedIndices.Add(index)
+            _list.Items(index).Focused = True
+        End Sub
+
+        Public Sub Dispose() Implements IDisposable.Dispose
+            _list.EndUpdate()
+        End Sub
+
+    End Structure
 
 End Class

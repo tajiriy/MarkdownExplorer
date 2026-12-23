@@ -125,13 +125,13 @@ Namespace Index
             Dim root As IndexRoot
             Dim rootFolder As String
             SyncLock _gate
-                layout = _layout
-                rules = _rules
+                layout = _registry.Layout
+                rules = _registry.Rules
                 If layout Is Nothing Then Return FolderRescanResult.NotRescanned
                 root = layout.OwnerOf(normalized)
                 If root Is Nothing Then Return FolderRescanResult.NotRescanned
                 rootFolder = layout.PathOf(root)
-                If Not _rootIds.ContainsKey(rootFolder) Then Return FolderRescanResult.NotRescanned
+                If Not _registry.HasRootId(rootFolder) Then Return FolderRescanResult.NotRescanned
             End SyncLock
             If monitor.StateOf(root) <> RootConnectionState.Connected Then Return FolderRescanResult.NotRescanned
             If String.Equals(rootFolder, normalized, StringComparison.OrdinalIgnoreCase) Then
@@ -264,13 +264,13 @@ Namespace Index
                 Dim rootFolder As String
                 Dim rootId As UShort
                 SyncLock _gate
-                    layout = _layout
-                    rules = _rules
+                    layout = _registry.Layout
+                    rules = _registry.Rules
                     If layout Is Nothing Then Return result
                     root = layout.OwnerOf(normalized)
                     If root Is Nothing Then Return result
                     rootFolder = layout.PathOf(root)
-                    If Not _rootIds.TryGetValue(rootFolder, rootId) Then Return result
+                    If Not _registry.TryGetRootId(rootFolder, rootId) Then Return result
                     If _correcting.ContainsKey(normalized) Then
                         ' 走っている補正が終わった後に、もう一度行う
                         _correcting(normalized) = True
@@ -278,20 +278,28 @@ Namespace Index
                     End If
                     _correcting.Add(normalized, False)
                 End SyncLock
+                Dim finished As Boolean = False
                 Try
                     Do
                         If monitor.StateOf(root) <> RootConnectionState.Connected Then Return result
                         CorrectOnce(store, layout, rules, root, rootFolder, rootId, normalized, result)
-                        ' 走っている間に、もう一度頼まれていたら繰り返す
+                        ' 走っている間に、もう一度頼まれていたら繰り返す。頼みの確認と、走っている印の取り除きは同じロックの中で行う
+                        ' （間に別の頼みが入ると、「もう一度」の頼みが取りこぼされる。B-IX-07）
                         SyncLock _gate
-                            If Not _correcting(normalized) Then Exit Do
+                            If Not _correcting(normalized) Then
+                                _correcting.Remove(normalized)
+                                finished = True
+                                Exit Do
+                            End If
                             _correcting(normalized) = False
                         End SyncLock
                     Loop
                 Finally
-                    SyncLock _gate
-                        _correcting.Remove(normalized)
-                    End SyncLock
+                    If Not finished Then
+                        SyncLock _gate
+                            _correcting.Remove(normalized)
+                        End SyncLock
+                    End If
                 End Try
             Catch ex As OperationCanceledException
                 ' 終了中
@@ -323,6 +331,7 @@ Namespace Index
             Finally
                 journal.EndSession()
             End Try
+            If pass.Skipped > 0 Then _log.Write(LogLevel.Info, String.Format(Globalization.CultureInfo.InvariantCulture, "名前・パスが長すぎるなどで、索引に足せなかった項目が {0} 件ある: {1}", pass.Skipped, folder))
             For Each newFolder As FolderToScan In pass.NewFolders
                 Dim target As FolderToScan = newFolder
                 Enqueue(New WorkItem(Sub() ScanFolder(target)))

@@ -12,6 +12,7 @@ Imports Microsoft.VisualStudio.TestTools.UnitTesting
 Public Class FuzzySearchTests
 
     Private _folder As String
+    Private _testFolder As TestFolder
     Private _usage As UsageStore
     Private _pins As PinStore
     Private _ranking As QuickAccessRanking
@@ -19,8 +20,8 @@ Public Class FuzzySearchTests
 
     <TestInitialize>
     Public Sub CreateStores()
-        _folder = IO.Path.Combine(IO.Path.GetTempPath(), "mdexplorer-tests-" & Guid.NewGuid().ToString("N"))
-        IO.Directory.CreateDirectory(_folder)
+        _testFolder = New TestFolder()
+        _folder = _testFolder.Path
         Dim database As New AppDatabase(IO.Path.Combine(_folder, "app.db"))
         database.Initialize()
         Dim now As New DateTime(2026, 12, 4, 0, 0, 0, DateTimeKind.Utc)
@@ -39,7 +40,7 @@ Public Class FuzzySearchTests
     <TestCleanup>
     Public Sub DeleteFolder()
         _store.Dispose()
-        If IO.Directory.Exists(_folder) Then IO.Directory.Delete(_folder, True)
+        If _testFolder IsNot Nothing Then _testFolder.Dispose()
     End Sub
 
     Private Function Options(Optional fuzzy As Boolean = True, Optional quickAccess As Boolean = False) As SearchOptions

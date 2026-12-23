@@ -75,6 +75,16 @@
         End Function
 
         ''' <summary>
+        ''' folders のどれかの配下を、待ち行列から外す（1 回なめるだけ。フォルダごとになめると、フォルダの数 × 待っている数になる。B-FT-04）。外した数を返す。
+        ''' </summary>
+        Public Function RemoveUnderAny(folders As IEnumerable(Of String)) As Integer
+            If folders Is Nothing Then Throw New ArgumentNullException(NameOf(folders))
+            Dim folderSet As New HashSet(Of String)(folders.Where(Function(folder) Not String.IsNullOrEmpty(folder)), StringComparer.OrdinalIgnoreCase)
+            If folderSet.Count = 0 Then Return 0
+            Return RemoveWhere(Function(path) FullTextPaths.HasAncestorIn(path, folderSet))
+        End Function
+
+        ''' <summary>
         ''' keep にないパス（大文字小文字は区別しない比べ方の集合を渡す）を、待ち行列からすべて外す（突き合わせで、取り込む対象でなくなったもの〔本文索引を
         ''' OFF にした・ルートを外した〕を、まだ取り込んでいなくても外すため。M3-03a）。外した数を返す。
         ''' </summary>

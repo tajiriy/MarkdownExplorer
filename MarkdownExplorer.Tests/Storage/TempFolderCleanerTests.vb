@@ -92,5 +92,35 @@ Public Class TempFolderCleanerTests
         Assert.IsFalse(Directory.Exists(Path.Combine(_temp, "run-old")))
         Assert.IsTrue(IO.File.Exists(kept), "リンク先の中身を消さない")
     End Sub
+    ''' <summary>
+    ''' run-* そのものがジャンクションのとき、リンクだけを消し、リンク先の中身には降りない（T-10）。
+    ''' </summary>
+    <TestMethod>
+    Public Sub RunFolderThatIsItselfAJunctionIsRemovedWithoutFollowing()
+        Dim target As String = Path.Combine(Path.GetDirectoryName(_temp), "outside2")
+        Directory.CreateDirectory(target)
+        Dim kept As String = Path.Combine(target, "keep.txt")
+        IO.File.WriteAllText(kept, "x")
+        Dim link As String = Path.Combine(_temp, "run-link")
+        Using mklink As Diagnostics.Process = Diagnostics.Process.Start(New Diagnostics.ProcessStartInfo("cmd.exe", "/c mklink /J """ & link & """ """ & target & """") With {
+            .UseShellExecute = False, .CreateNoWindow = True, .RedirectStandardOutput = True})
+            mklink.StandardOutput.ReadToEnd()
+            mklink.WaitForExit()
+        End Using
+        Assert.IsTrue(Directory.Exists(link), "ジャンクションを作れなかった")
+        Dim result As TempCleanupResult = TempFolderCleaner.CleanUp(_temp, Nothing, NullLog.Instance, CancellationToken.None)
+        Assert.AreEqual(1, result.DeletedFolders)
+        Assert.IsFalse(Directory.Exists(link), "リンクを消した")
+        Assert.IsTrue(IO.File.Exists(kept), "リンク先の中身を消さない")
+    End Sub
+
+    ''' <summary>run- で始まるファイル（フォルダでないもの）は、フォルダとして扱わず、そのまま残す（T-10）。</summary>
+    <TestMethod>
+    Public Sub RunPrefixedFileIsLeftAlone()
+        Dim file As String = WriteFile("run-file")
+        Dim result As TempCleanupResult = TempFolderCleaner.CleanUp(_temp, Nothing, NullLog.Instance, CancellationToken.None)
+        Assert.AreEqual(0, result.DeletedFolders)
+        Assert.IsTrue(IO.File.Exists(file))
+    End Sub
 
 End Class

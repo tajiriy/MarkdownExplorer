@@ -104,6 +104,27 @@ Public Class QuickAccessSettingsPage
         LoadHidden()
     End Sub
 
+    ''' <summary>
+    ''' ページを出したとき、開いている間にサイドバーの右クリックで替えた種類に合わせる（この設定ウィンドウで触っていない欄だけ。触った欄は、その入力を残す。B-ST-06）。
+    ''' </summary>
+    Private Sub QuickAccessSettingsPage_VisibleChanged(sender As Object, e As EventArgs) Handles Me.VisibleChanged
+        If Not Visible OrElse _loading OrElse AppServices.Settings Is Nothing Then Return
+        Dim current As ExplorerSettings = AppServices.Settings.Explorer
+        _loading = True
+        Try
+            If SelectedKind(FrequentKindComboBox) = _loadedFrequentKind AndAlso current.FrequentKind <> _loadedFrequentKind Then
+                _loadedFrequentKind = current.FrequentKind
+                FrequentKindComboBox.SelectedIndex = KindIndex(_loadedFrequentKind)
+            End If
+            If SelectedKind(RecentKindComboBox) = _loadedRecentKind AndAlso current.RecentKind <> _loadedRecentKind Then
+                _loadedRecentKind = current.RecentKind
+                RecentKindComboBox.SelectedIndex = KindIndex(_loadedRecentKind)
+            End If
+        Finally
+            _loading = False
+        End Try
+    End Sub
+
     Friend Function ValidateChanges() As Boolean Implements ISettingsPage.ValidateChanges
         ' 範囲の中の値だけなので、誤りはない
         Return True
