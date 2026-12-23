@@ -21,7 +21,7 @@ Partial Class ViewerForm
     ''' 最後に閉じたビューワの状態（位置・大きさ・最大化、パネルの幅と表示、倍率）を戻す（M2-51）。ほかのビューワを開いていれば、その大きさと最大化を
     ''' 引き継いで少しずらす。保存した位置が今の画面に見えないときは、OS の既定の位置のままにする（エクスプローラと同じ。M1-25）。
     ''' </summary>
-    Private Sub RestoreWindowState()
+    Private Function RestoreWindowState() As Boolean
         Dim settings As ViewerSettings = AppServices.Settings.Viewer
         If settings.FilePanelWidth > 0 Then _logicalFilePanelWidth = settings.FilePanelWidth
         If settings.TocWidth > 0 Then _logicalTocWidth = settings.TocWidth
@@ -40,7 +40,7 @@ Partial Class ViewerForm
         End If
         ' 開いていたビューワは、この後は使わない（閉じた後まで参照を持ち続けない）
         PlacementSource = Nothing
-        If placement Is Nothing OrElse Not placement.IsUsable(Screen.AllScreens.Select(Function(screen) screen.WorkingArea)) Then Return
+        If placement Is Nothing OrElse Not placement.IsUsable(Screen.AllScreens.Select(Function(screen) screen.WorkingArea)) Then Return False
         ' 大きさを変えると分割の位置が動くが、まだ DPI に合わせる前なので、利用者が変えた幅として覚えない
         _applyingDpiLayout = True
         Try
@@ -54,7 +54,8 @@ Partial Class ViewerForm
         Finally
             _applyingDpiLayout = False
         End Try
-    End Sub
+        Return True
+    End Function
 
     ''' <summary>
     ''' 閉じるときに、ウィンドウの状態を設定に覚える（最後に閉じたビューワのものが残る。保存はホストが終了時に行う）。集中モードのまま閉じたら、入る前のパネルの

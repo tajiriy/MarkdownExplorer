@@ -135,10 +135,6 @@ Public Class ExplorerForm
         End If
     End Sub
 
-    ''' <summary>窓を最初から拡大率の違うモニターに作ったときの手当て（子のハンドルを作る前に、システムの DPI のモニターへ置く。M4-371）。</summary>
-    Private Sub ExplorerForm_HandleCreated(sender As Object, e As EventArgs) Handles MyBase.HandleCreated
-        DpiHandles.MoveToSystemDpiMonitor(Me)
-    End Sub
 
     Private Sub ExplorerForm_Load(sender As Object, e As EventArgs) Handles MyBase.Load
         ' 画面のフォント（02 §10、M4-12）
@@ -167,7 +163,10 @@ Public Class ExplorerForm
         _logicalPreviewWidth = ContentSplit.Panel2.Width
         _layoutReady = True
         CreatePreviewParts()
-        RestoreWindowState()
+        Dim restored As Boolean = RestoreWindowState()
+        ' 窓が最初から拡大率の違うモニターにあれば（OS は DPI の変化を知らせない）、知らせを自分で送って WinForms に拡大させる。保存した位置を入れたときは、その位置と
+        ' 大きさのまま、入れなかったときは、窓の中心を保って大きさを合わせる（M4-370c）
+        DpiHandles.SyncToMonitor(Me, restored)
         ' プレビューの位置（右・下。M4-81）に分割の向きを合わせる（大きさは次で DPI に合わせて戻す）
         ApplyPreviewPosition()
         ApplyDpiLayout()
