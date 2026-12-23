@@ -7,6 +7,7 @@ Imports Microsoft.VisualStudio.TestTools.UnitTesting
 Public Class UpdateInstallerTests
 
     Private _folder As String
+    Private _testFolder As TestFolder
     Private _source As String
     Private _target As String
     Private _journal As String
@@ -14,7 +15,8 @@ Public Class UpdateInstallerTests
 
     <TestInitialize>
     Public Sub CreateFolders()
-        _folder = Path.Combine(Path.GetTempPath(), "mdexplorer-tests-" & Guid.NewGuid().ToString("N"))
+        _testFolder = New TestFolder()
+        _folder = _testFolder.Path
         _source = Path.Combine(_folder, "update", "v0.9.1", "MarkdownExplorer-v0.9.1-win-x64")
         _target = Path.Combine(_folder, "app")
         _journal = Path.Combine(_folder, "data", "update", "journal.txt")
@@ -24,7 +26,7 @@ Public Class UpdateInstallerTests
 
     <TestCleanup>
     Public Sub DeleteFolder()
-        If Directory.Exists(_folder) Then Directory.Delete(_folder, True)
+        If _testFolder IsNot Nothing Then _testFolder.Dispose()
     End Sub
 
     Private Shared Sub Put(folder As String, relative As String, text As String)

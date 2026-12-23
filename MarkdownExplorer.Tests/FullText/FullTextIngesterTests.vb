@@ -35,12 +35,14 @@ Public Class FullTextIngesterTests
     End Class
 
     Private _folder As String
+    Private _testFolder As TestFolder
     Private _database As FullTextDatabase
     Private ReadOnly _entries As New EntryReader()
 
     <TestInitialize>
     Public Sub CreateFolder()
-        _folder = IO.Path.Combine(IO.Path.GetTempPath(), "mdexplorer-tests-" & Guid.NewGuid().ToString("N"))
+        _testFolder = New TestFolder()
+        _folder = _testFolder.Path
         Directory.CreateDirectory(IO.Path.Combine(_folder, "docs"))
         _database = New FullTextDatabase(IO.Path.Combine(_folder, "fulltext.db"))
         _database.OpenOrRecreate()
@@ -48,7 +50,7 @@ Public Class FullTextIngesterTests
 
     <TestCleanup>
     Public Sub DeleteFolder()
-        If Directory.Exists(_folder) Then Directory.Delete(_folder, True)
+        If _testFolder IsNot Nothing Then _testFolder.Dispose()
     End Sub
 
     Private Function DocsPath(name As String) As String

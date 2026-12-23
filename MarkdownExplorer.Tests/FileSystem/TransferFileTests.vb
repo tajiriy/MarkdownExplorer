@@ -7,17 +7,17 @@ Imports Microsoft.VisualStudio.TestTools.UnitTesting
 Public Class TransferFileTests
 
     Private _folder As String
+    Private _testFolder As TestFolder
 
     <TestInitialize>
     Public Sub CreateFolder()
-        _folder = IO.Path.Combine(IO.Path.GetTempPath(), "mdexplorer-tests-" & Guid.NewGuid().ToString("N"))
-        IO.Directory.CreateDirectory(_folder)
+        _testFolder = New TestFolder()
+        _folder = _testFolder.Path
     End Sub
 
     <TestCleanup>
     Public Sub DeleteFolder()
-        Dim extended As String = LongPath.ToExtended(_folder)
-        If IO.Directory.Exists(extended) Then IO.Directory.Delete(extended, True)
+        If _testFolder IsNot Nothing Then _testFolder.Dispose()
     End Sub
 
     ''' <summary>

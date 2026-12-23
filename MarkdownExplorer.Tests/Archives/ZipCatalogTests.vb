@@ -12,16 +12,17 @@ Public Class ZipCatalogTests
     Private Shared ReadOnly ShiftJis As Encoding = Encoding.GetEncoding(932)
 
     Private _folder As String
+    Private _testFolder As TestFolder
 
     <TestInitialize>
     Public Sub CreateFolder()
-        _folder = Path.Combine(Path.GetTempPath(), "mdexplorer-tests-" & Guid.NewGuid().ToString("N"))
-        Directory.CreateDirectory(_folder)
+        _testFolder = New TestFolder()
+        _folder = _testFolder.Path
     End Sub
 
     <TestCleanup>
     Public Sub DeleteFolder()
-        If Directory.Exists(_folder) Then Directory.Delete(_folder, True)
+        If _testFolder IsNot Nothing Then _testFolder.Dispose()
     End Sub
 
     ''' <summary>ZipArchive で zip を作る（names の末尾が / ならフォルダ。中身は名前の文字）。nameEncoding が Nothing なら .NET の既定〔ASCII でない名前は UTF-8 の印〕。</summary>

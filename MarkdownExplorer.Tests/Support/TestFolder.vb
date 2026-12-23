@@ -32,13 +32,15 @@ Friend NotInheritable Class TestFolder
     End Function
 
     Public Sub Dispose() Implements IDisposable.Dispose
-        If Not Directory.Exists(Path) Then Return
+        ' 260 文字を超える長いパスの項目も消せるように、\\?\ を付けた形で消す
+        Dim root As String = MarkdownExplorer.Core.FileSystem.LongPath.ToExtended(Path)
+        If Not Directory.Exists(root) Then Return
         Try
-            For Each entry As String In Directory.GetFiles(Path, "*", SearchOption.AllDirectories)
+            For Each entry As String In Directory.GetFiles(root, "*", SearchOption.AllDirectories)
                 Dim attributes As FileAttributes = File.GetAttributes(entry)
                 If (attributes And FileAttributes.ReadOnly) <> 0 Then File.SetAttributes(entry, attributes And Not FileAttributes.ReadOnly)
             Next
-            Directory.Delete(Path, True)
+            Directory.Delete(root, True)
         Catch ex As Exception When TypeOf ex Is IOException OrElse TypeOf ex Is UnauthorizedAccessException
             ' 後始末の失敗でテストを落とさない（ほかのプロセスが一時的に掴んでいる場合）
         End Try

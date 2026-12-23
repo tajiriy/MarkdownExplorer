@@ -5,13 +5,14 @@ Imports Microsoft.VisualStudio.TestTools.UnitTesting
 Public Class PinStoreTests
 
     Private _folder As String
+    Private _testFolder As TestFolder
     Private _database As AppDatabase
     Private _store As PinStore
 
     <TestInitialize>
     Public Sub CreateStore()
-        _folder = IO.Path.Combine(IO.Path.GetTempPath(), "mdexplorer-tests-" & Guid.NewGuid().ToString("N"))
-        IO.Directory.CreateDirectory(_folder)
+        _testFolder = New TestFolder()
+        _folder = _testFolder.Path
         _database = New AppDatabase(IO.Path.Combine(_folder, "app.db"))
         _database.Initialize()
         _store = New PinStore(_database, Function() New DateTime(2026, 12, 3, 0, 0, 0, DateTimeKind.Utc))
@@ -19,7 +20,7 @@ Public Class PinStoreTests
 
     <TestCleanup>
     Public Sub DeleteFolder()
-        If IO.Directory.Exists(_folder) Then IO.Directory.Delete(_folder, True)
+        If _testFolder IsNot Nothing Then _testFolder.Dispose()
     End Sub
 
     ''' <summary>グループの名前とピン（「名前:別名か、パス」）を並べた順に。</summary>

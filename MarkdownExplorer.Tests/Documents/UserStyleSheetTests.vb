@@ -8,30 +8,18 @@ Imports Microsoft.VisualStudio.TestTools.UnitTesting
 <TestClass>
 Public Class UserStyleSheetTests
 
-    ''' <summary>項目の情報は実際のファイルから読む。</summary>
-    Private NotInheritable Class EntryReader
-        Implements IFileEntryReader
-
-        Public Function GetEntry(path As String) As FileEntry Implements IFileEntryReader.GetEntry
-            If Directory.Exists(path) Then Return New FileEntry(IO.Path.GetFileName(path), FileAttributes.Directory, 0, DateTime.MinValue)
-            Dim info As New FileInfo(path)
-            If Not info.Exists Then Throw New FileNotFoundException("ない", path)
-            Return New FileEntry(info.Name, info.Attributes, info.Length, info.LastWriteTimeUtc)
-        End Function
-
-    End Class
-
     Private _folder As String
+    Private _testFolder As TestFolder
 
     <TestInitialize>
     Public Sub Initialize()
-        _folder = Path.Combine(Path.GetTempPath(), "mdexplorer-tests-" & Guid.NewGuid().ToString("N"))
-        Directory.CreateDirectory(_folder)
+        _testFolder = New TestFolder()
+        _folder = _testFolder.Path
     End Sub
 
     <TestCleanup>
     Public Sub Cleanup()
-        If Directory.Exists(_folder) Then Directory.Delete(_folder, True)
+        If _testFolder IsNot Nothing Then _testFolder.Dispose()
     End Sub
 
     ''' <summary>文字コードを判定して読む。前後の空白は無視する。</summary>
@@ -39,17 +27,17 @@ Public Class UserStyleSheetTests
     Public Sub ReadsStyleSheet()
         Dim path As String = IO.Path.Combine(_folder, "user.css")
         File.WriteAllBytes(path, Encoding.GetEncoding(932).GetBytes("h1 { color: red; } /* 見出し */"))
-        Dim read As UserStyleRead = UserStyleSheet.Read("  " & path & " ", New EntryReader())
+        Dim read As UserStyleRead = UserStyleSheet.Read("  " & path & " ", New DiskEntryReader())
         Assert.AreEqual("h1 { color: red; } /* 見出し */", read.Css)
         Assert.IsNull(read.Problem)
         ' 区切りが / の絶対パスも使える
-        Assert.AreEqual("h1 { color: red; } /* 見出し */", UserStyleSheet.Read(path.Replace("\", "/"), New EntryReader()).Css)
+        Assert.AreEqual("h1 { color: red; } /* 見出し */", UserStyleSheet.Read(path.Replace("\", "/"), New DiskEntryReader()).Css)
     End Sub
 
     ''' <summary>絶対パスでない・大きすぎる・文字でない・フォルダは、理由を返す。見つからなければ例外。</summary>
     <TestMethod>
     Public Sub ReportsProblems()
-        Dim entries As New EntryReader()
+        Dim entries As New DiskEntryReader()
         For Each relative As String In {"user.css", "styles\user.css", "\user.css", "C:user.css"}
             StringAssert.StartsWith(UserStyleSheet.Read(relative, entries).Problem, "絶対パスで指定してください", relative)
         Next

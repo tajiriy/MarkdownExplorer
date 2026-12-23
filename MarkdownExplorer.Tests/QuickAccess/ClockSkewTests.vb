@@ -6,13 +6,14 @@ Imports Microsoft.VisualStudio.TestTools.UnitTesting
 Public Class ClockSkewTests
 
     Private _folder As String
+    Private _testFolder As TestFolder
     Private _now As DateTime
     Private _database As AppDatabase
 
     <TestInitialize>
     Public Sub CreateFolder()
-        _folder = IO.Path.Combine(IO.Path.GetTempPath(), "mdexplorer-tests-" & Guid.NewGuid().ToString("N"))
-        IO.Directory.CreateDirectory(_folder)
+        _testFolder = New TestFolder()
+        _folder = _testFolder.Path
         _database = New AppDatabase(IO.Path.Combine(_folder, "app.db"))
         _database.Initialize()
         _now = New DateTime(2026, 12, 3, 0, 0, 0, DateTimeKind.Utc)
@@ -21,7 +22,7 @@ Public Class ClockSkewTests
     <TestCleanup>
     Public Sub DeleteFolder()
         Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools()
-        If IO.Directory.Exists(_folder) Then IO.Directory.Delete(_folder, True)
+        If _testFolder IsNot Nothing Then _testFolder.Dispose()
     End Sub
 
     ''' <summary>時計が数か月先の起動で、よく使うの大半が消えない。時計が戻れば、ふつうに消える。</summary>

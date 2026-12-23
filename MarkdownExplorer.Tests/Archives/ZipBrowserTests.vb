@@ -10,16 +10,17 @@ Imports Microsoft.VisualStudio.TestTools.UnitTesting
 Public Class ZipBrowserTests
 
     Private _folder As String
+    Private _testFolder As TestFolder
 
     <TestInitialize>
     Public Sub CreateFolder()
-        _folder = Path.Combine(Path.GetTempPath(), "mdexplorer-tests-" & Guid.NewGuid().ToString("N"))
-        Directory.CreateDirectory(_folder)
+        _testFolder = New TestFolder()
+        _folder = _testFolder.Path
     End Sub
 
     <TestCleanup>
     Public Sub DeleteFolder()
-        If Directory.Exists(_folder) Then Directory.Delete(_folder, True)
+        If _testFolder IsNot Nothing Then _testFolder.Dispose()
     End Sub
 
     ''' <summary>ZipArchive で zip を作る（names の末尾が / ならフォルダ。中身は名前の文字）。</summary>
@@ -52,22 +53,6 @@ Public Class ZipBrowserTests
     Private Shared Function Names(contents As FolderContents) As String()
         Return contents.Entries.Select(Function(entry) entry.Name).ToArray()
     End Function
-
-    ''' <summary>本物の属性を読み、cloudPath だけをクラウドのみにして返す読み手（読んだ回数を数える）。</summary>
-    Private NotInheritable Class CloudReader
-        Implements IFileEntryReader
-
-        Private ReadOnly _inner As IFileEntryReader = New MarkdownExplorer.Platform.FileAttributesReader()
-
-        Public Property CloudPath As String
-
-        Public Function GetEntry(path As String) As FileEntry Implements IFileEntryReader.GetEntry
-            Dim entry As FileEntry = _inner.GetEntry(path)
-            If Not String.Equals(path, CloudPath, StringComparison.OrdinalIgnoreCase) Then Return entry
-            Return New FileEntry(entry.Name, entry.Attributes Or CType(&H400000, FileAttributes), entry.Size, entry.LastWriteTimeUtc)
-        End Function
-
-    End Class
 
     ''' <summary>大きさと更新日時が同じ間は読み直さない。どちらかが変われば読み直す。パスの大文字小文字は区別しない。</summary>
     <TestMethod>
@@ -176,7 +161,7 @@ Public Class ZipBrowserTests
     Public Sub NotifiesBeforeDownloadingCloudOnlyZip()
         Dim zip As String = Path.Combine(_folder, "cloud.zip")
         WriteZip(zip, "a.md")
-        Dim browser As New ZipBrowser(New ZipCatalogCache(Function(p) ZipCatalog.Read(p, Encoding.UTF8)), New CloudReader() With {.CloudPath = zip})
+        Dim browser As New ZipBrowser(New ZipCatalogCache(Function(p) ZipCatalog.Read(p, Encoding.UTF8)), New CloudEntryReader() With {.CloudPath = zip})
         Dim notices As Integer = 0
         browser.List(ArchivePath.Create(zip, ""), Sub() notices += 1)
         browser.List(ArchivePath.Create(zip, ""), Sub() notices += 1)
@@ -205,7 +190,7 @@ Public Class ZipBrowserTests
                                              reads += 1
                                              Return ZipCatalog.Read(p, Encoding.UTF8)
                                          End Function)
-        Dim browser As New ZipBrowser(cache, New CloudReader() With {.CloudPath = zip})
+        Dim browser As New ZipBrowser(cache, New CloudEntryReader() With {.CloudPath = zip})
         Assert.IsNull(browser.FindExistingFolder(ArchivePath.Create(zip, "a/gone")))
         Assert.AreEqual(0, reads, "クラウドのみの zip を読まない")
         browser.List(ArchivePath.Create(zip, ""), Sub()

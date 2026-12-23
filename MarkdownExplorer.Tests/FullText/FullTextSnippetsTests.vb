@@ -9,6 +9,7 @@ Imports Microsoft.VisualStudio.TestTools.UnitTesting
 Public Class FullTextSnippetsTests
 
     Private _folder As String
+    Private _testFolder As TestFolder
     Private _database As FullTextDatabase
     Private ReadOnly _ids As New Dictionary(Of String, Long)(StringComparer.Ordinal)
 
@@ -16,8 +17,8 @@ Public Class FullTextSnippetsTests
 
     <TestInitialize>
     Public Sub CreateDatabase()
-        _folder = IO.Path.Combine(IO.Path.GetTempPath(), "mdexplorer-tests-" & Guid.NewGuid().ToString("N"))
-        IO.Directory.CreateDirectory(_folder)
+        _testFolder = New TestFolder()
+        _folder = _testFolder.Path
         _database = New FullTextDatabase(IO.Path.Combine(_folder, "fulltext.db"))
         _database.OpenOrRecreate()
         Dim documents As New List(Of FullTextContent) From {
@@ -36,7 +37,7 @@ Public Class FullTextSnippetsTests
 
     <TestCleanup>
     Public Sub DeleteFolder()
-        If IO.Directory.Exists(_folder) Then IO.Directory.Delete(_folder, True)
+        If _testFolder IsNot Nothing Then _testFolder.Dispose()
     End Sub
 
     Private Shared Function Content(path As String, title As String, body As String) As FullTextContent

@@ -9,10 +9,12 @@ Imports Microsoft.VisualStudio.TestTools.UnitTesting
 Public Class Win32DirectoryEnumeratorTests
 
     Private _root As String
+    Private _testFolder As TestFolder
 
     <TestInitialize>
     Public Sub CreateTree()
-        _root = Path.Combine(Path.GetTempPath(), "mdexplorer-tests-" & Guid.NewGuid().ToString("N"))
+        _testFolder = New TestFolder()
+        _root = _testFolder.Path
         Directory.CreateDirectory(Path.Combine(_root, "docs"))
         File.WriteAllText(Path.Combine(_root, "README.md"), "# 見出し")
         File.WriteAllBytes(Path.Combine(_root, "data.bin"), New Byte(1233) {})
@@ -20,7 +22,7 @@ Public Class Win32DirectoryEnumeratorTests
 
     <TestCleanup>
     Public Sub DeleteTree()
-        If Directory.Exists(LongPath.ToExtended(_root)) Then Directory.Delete(LongPath.ToExtended(_root), True)
+        If _testFolder IsNot Nothing Then _testFolder.Dispose()
     End Sub
 
     Private Shared Function List(path As String) As List(Of FileEntry)

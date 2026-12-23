@@ -11,12 +11,14 @@ Imports Microsoft.VisualStudio.TestTools.UnitTesting
 Public Class UpdateCleanUpTests
 
     Private _root As String
+    Private _testFolder As TestFolder
     Private _app As String
     Private _update As String
 
     <TestInitialize>
     Public Sub CreateFolders()
-        _root = Path.Combine(Path.GetTempPath(), "mdexplorer-tests-" & Guid.NewGuid().ToString("N"))
+        _testFolder = New TestFolder()
+        _root = _testFolder.Path
         _app = Path.Combine(_root, "app")
         _update = Path.Combine(_root, "data", "update")
         Directory.CreateDirectory(Path.Combine(_app, "sub"))
@@ -25,7 +27,7 @@ Public Class UpdateCleanUpTests
 
     <TestCleanup>
     Public Sub DeleteFolders()
-        If Directory.Exists(_root) Then Directory.Delete(_root, True)
+        If _testFolder IsNot Nothing Then _testFolder.Dispose()
     End Sub
 
     ''' <summary>ミューテックスを別のスレッドで持つ（持ち主のスレッドが同じだと、取れてしまうため）。放すときは返した Action を呼ぶ。</summary>

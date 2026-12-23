@@ -16,21 +16,17 @@ Imports Microsoft.VisualStudio.TestTools.UnitTesting
 Public Class ZipItemFetcherTests
 
     Private _folder As String
+    Private _testFolder As TestFolder
 
     <TestInitialize>
     Public Sub CreateFolder()
-        _folder = Path.Combine(Path.GetTempPath(), "mdexplorer-tests-" & Guid.NewGuid().ToString("N"))
-        Directory.CreateDirectory(_folder)
+        _testFolder = New TestFolder()
+        _folder = _testFolder.Path
     End Sub
 
     <TestCleanup>
     Public Sub DeleteFolder()
-        Dim extended As String = LongPath.ToExtended(_folder)
-        If Not Directory.Exists(extended) Then Return
-        For Each file As String In Directory.GetFiles(extended, "*", SearchOption.AllDirectories)
-            IO.File.SetAttributes(file, FileAttributes.Normal)
-        Next
-        Directory.Delete(extended, True)
+        If _testFolder IsNot Nothing Then _testFolder.Dispose()
     End Sub
 
     ''' <summary>ZipArchive で zip を作る（項目の名前と中身の組）。</summary>
@@ -46,22 +42,6 @@ Public Class ZipItemFetcherTests
         End Using
         Return zip
     End Function
-
-    ''' <summary>本物の属性を読み、CloudPath だけをクラウドのみにして返す読み手。</summary>
-    Private NotInheritable Class CloudReader
-        Implements IFileEntryReader
-
-        Private ReadOnly _inner As IFileEntryReader = New MarkdownExplorer.Platform.FileAttributesReader()
-
-        Public Property CloudPath As String
-
-        Public Function GetEntry(path As String) As FileEntry Implements IFileEntryReader.GetEntry
-            Dim entry As FileEntry = _inner.GetEntry(path)
-            If Not String.Equals(path, CloudPath, StringComparison.OrdinalIgnoreCase) Then Return entry
-            Return New FileEntry(entry.Name, entry.Attributes Or CType(&H400000, FileAttributes), entry.Size, entry.LastWriteTimeUtc)
-        End Function
-
-    End Class
 
     ''' <summary>最後に <see cref="NewFetcher"/> で作ったものが、目録を読んだ回数。</summary>
     Private _reads As Integer
@@ -143,7 +123,7 @@ Public Class ZipItemFetcherTests
     Public Sub ReadsCloudOnlyZipOnlyWhenAllowed()
         Dim zip As String = WriteZip("c.zip", "a.md", "# a")
 
-        Dim fetcher As ZipItemFetcher = NewFetcher(New CloudReader() With {.CloudPath = zip})
+        Dim fetcher As ZipItemFetcher = NewFetcher(New CloudEntryReader() With {.CloudPath = zip})
         Dim skipped As ZipFetchResult = fetcher.Fetch(ArchivePath.Create(zip, "a.md"), 1024, allowCloudOnly:=False, CancellationToken.None)
         Assert.AreEqual(ZipFetchKind.CloudOnly, skipped.Kind)
         Assert.IsNull(skipped.Entry)
@@ -187,7 +167,7 @@ Public Class ZipItemFetcherTests
             Assert.AreEqual(ServedFileKind.Unavailable, busy.Kind)
             Assert.AreEqual(ServedFileReader.ArchiveBusyPlaceholder, busy.Placeholder)
         End Using
-        Dim cloudFetcher As ZipItemFetcher = NewFetcher(New CloudReader() With {.CloudPath = zip})
+        Dim cloudFetcher As ZipItemFetcher = NewFetcher(New CloudEntryReader() With {.CloudPath = zip})
         Dim cloud As ServedFile = ServedFileReader.ReadArchived(image, cloudFetcher, locks, reader, 1024)
         Assert.AreEqual(ServedFileKind.Unavailable, cloud.Kind)
         Assert.AreEqual(ServedFileReader.ArchiveCloudOnlyPlaceholder, cloud.Placeholder)

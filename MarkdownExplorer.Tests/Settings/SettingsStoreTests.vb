@@ -8,18 +8,19 @@ Imports Microsoft.VisualStudio.TestTools.UnitTesting
 Public Class SettingsStoreTests
 
     Private _folder As String
+    Private _testFolder As TestFolder
     Private _store As SettingsStore
 
     <TestInitialize>
     Public Sub CreateFolder()
-        _folder = Path.Combine(Path.GetTempPath(), "mdexplorer-tests-" & Guid.NewGuid().ToString("N"))
-        Directory.CreateDirectory(_folder)
+        _testFolder = New TestFolder()
+        _folder = _testFolder.Path
         _store = New SettingsStore(Path.Combine(_folder, "settings.json"), Function() New DateTime(2026, 12, 2, 9, 30, 15))
     End Sub
 
     <TestCleanup>
     Public Sub DeleteFolder()
-        If Directory.Exists(_folder) Then Directory.Delete(_folder, True)
+        If _testFolder IsNot Nothing Then _testFolder.Dispose()
     End Sub
 
     Private Shared Function DebugSettings() As AppSettings

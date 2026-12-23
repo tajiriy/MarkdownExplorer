@@ -5,13 +5,14 @@ Imports Microsoft.VisualStudio.TestTools.UnitTesting
 Public Class UsageStoreTests
 
     Private _folder As String
+    Private _testFolder As TestFolder
     Private _now As DateTime
     Private _store As UsageStore
 
     <TestInitialize>
     Public Sub CreateStore()
-        _folder = IO.Path.Combine(IO.Path.GetTempPath(), "mdexplorer-tests-" & Guid.NewGuid().ToString("N"))
-        IO.Directory.CreateDirectory(_folder)
+        _testFolder = New TestFolder()
+        _folder = _testFolder.Path
         Dim database As New AppDatabase(IO.Path.Combine(_folder, "app.db"))
         database.Initialize()
         _now = New DateTime(2026, 12, 3, 0, 0, 0, DateTimeKind.Utc)
@@ -20,7 +21,7 @@ Public Class UsageStoreTests
 
     <TestCleanup>
     Public Sub DeleteFolder()
-        If IO.Directory.Exists(_folder) Then IO.Directory.Delete(_folder, True)
+        If _testFolder IsNot Nothing Then _testFolder.Dispose()
     End Sub
 
     Private Function ScoreOf(path As String) As Double

@@ -8,23 +8,17 @@ Imports Microsoft.VisualStudio.TestTools.UnitTesting
 Public Class UserStyleFileTests
 
     Private _root As String
+    Private _testFolder As TestFolder
 
     <TestInitialize>
     Public Sub Initialize()
-        _root = Path.Combine(Path.GetTempPath(), "mdexplorer-tests-" & Guid.NewGuid().ToString("N"))
-        Directory.CreateDirectory(_root)
+        _testFolder = New TestFolder()
+        _root = _testFolder.Path
     End Sub
 
     <TestCleanup>
     Public Sub Cleanup()
-        ' 長いパスの項目も消せるように、長いパスの形で消す
-        Dim root As String = Core.FileSystem.LongPath.ToExtended(_root)
-        If Directory.Exists(root) Then
-            For Each file As String In Directory.GetFiles(root, "*", SearchOption.AllDirectories)
-                IO.File.SetAttributes(file, FileAttributes.Normal)
-            Next
-            Directory.Delete(root, True)
-        End If
+        If _testFolder IsNot Nothing Then _testFolder.Dispose()
     End Sub
 
     ''' <summary>ひな形を UTF-8（BOM 付き）で書く。読み戻すと、ひな形と同じ文字。</summary>

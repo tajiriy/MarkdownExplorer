@@ -12,21 +12,17 @@ Imports Microsoft.VisualStudio.TestTools.UnitTesting
 Public Class ZipExtractorTests
 
     Private _folder As String
+    Private _testFolder As TestFolder
 
     <TestInitialize>
     Public Sub CreateFolder()
-        _folder = Path.Combine(Path.GetTempPath(), "mdexplorer-tests-" & Guid.NewGuid().ToString("N"))
-        Directory.CreateDirectory(_folder)
+        _testFolder = New TestFolder()
+        _folder = _testFolder.Path
     End Sub
 
     <TestCleanup>
     Public Sub DeleteFolder()
-        Dim extended As String = LongPath.ToExtended(_folder)
-        If Not Directory.Exists(extended) Then Return
-        For Each file As String In Directory.GetFiles(extended, "*", SearchOption.AllDirectories)
-            IO.File.SetAttributes(file, FileAttributes.Normal)
-        Next
-        Directory.Delete(extended, True)
+        If _testFolder IsNot Nothing Then _testFolder.Dispose()
     End Sub
 
     Private Function WriteZipBytes(name As String, bytes As Byte()) As String

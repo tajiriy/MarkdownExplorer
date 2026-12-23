@@ -16,20 +16,17 @@ Public Class ZipRewriterTests
     Private Shared ReadOnly ShiftJis As Encoding = Encoding.GetEncoding(932)
 
     Private _folder As String
+    Private _testFolder As TestFolder
 
     <TestInitialize>
     Public Sub CreateFolder()
-        _folder = Path.Combine(Path.GetTempPath(), "mdexplorer-tests-" & Guid.NewGuid().ToString("N"))
-        Directory.CreateDirectory(_folder)
+        _testFolder = New TestFolder()
+        _folder = _testFolder.Path
     End Sub
 
     <TestCleanup>
     Public Sub DeleteFolder()
-        If Not Directory.Exists(_folder) Then Return
-        For Each file As String In Directory.GetFiles(_folder, "*", SearchOption.AllDirectories)
-            IO.File.SetAttributes(file, FileAttributes.Normal)
-        Next
-        Directory.Delete(_folder, True)
+        If _testFolder IsNot Nothing Then _testFolder.Dispose()
     End Sub
 
     Private Function WriteBytes(name As String, bytes As Byte()) As String
