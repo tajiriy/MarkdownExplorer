@@ -1,5 +1,6 @@
 ﻿Imports MarkdownExplorer.Core.FileSystem
 Imports MarkdownExplorer.Core.Logging
+Imports MarkdownExplorer.Core.Notices
 Imports MarkdownExplorer.Core.QuickAccess
 Imports MarkdownExplorer.Platform
 
@@ -191,7 +192,7 @@ Partial Public Class ExplorerForm
         ' 親に直近に届いていなければ、OS 標準のメニューは出さない（UI スレッドで作るので、つながらない場所で画面が止まらないように。04 §14。M3-28）
         Dim parent As String = If(FolderPath.GetParent(path), path)
         If Not IsReachableNow(parent) Then
-            MessageLabel.PlainText = "場所を確かめています（確かめ終えたら、OS のメニューを出せます）"
+            MessageLabel.ShowOwned("場所を確かめています（確かめ終えたら、OS のメニューを出せます）", StatusNoticeOwner.LocationCheck)
             CheckReachabilityLater(parent)
             If Not fromAppMenu Then ShowTreeAppMenu(node, path, position, fromDriveList)
             Return

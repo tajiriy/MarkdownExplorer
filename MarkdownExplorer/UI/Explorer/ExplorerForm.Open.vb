@@ -1,5 +1,6 @@
 ﻿Imports MarkdownExplorer.Core.FileSystem
 Imports MarkdownExplorer.Core.Logging
+Imports MarkdownExplorer.Core.Notices
 Imports MarkdownExplorer.Core.QuickAccess
 Imports MarkdownExplorer.Platform
 
@@ -131,12 +132,11 @@ Partial Public Class ExplorerForm
         Dim version As Integer = _displayOpenVersion
         Dim navigation As Integer = pane.NavigationVersion
         ' ネットワークが遅いと確かめに時間がかかるので、その間は知らせる（開いたら消す）
-        Dim checking As String = "場所を確かめています: " & displayPath
-        MessageLabel.PlainText = checking
+        Dim checking As StatusNoticeTag = MessageLabel.ShowOwned("場所を確かめています: " & displayPath, StatusNoticeOwner.LocationCheck)
         Try
             Dim target As String = Await AppServices.ChooseOpenPathAsync(displayPath, path)
             If IsDisposed Then Return
-            If MessageLabel.PlainText = checking Then MessageLabel.PlainText = ""
+            MessageLabel.ClearIfSame(checking)
             If version <> _displayOpenVersion OrElse (movesHere AndAlso navigation <> pane.NavigationVersion) Then Return
             Dim notice As String = Nothing
             If Not String.Equals(target, displayPath, StringComparison.Ordinal) Then

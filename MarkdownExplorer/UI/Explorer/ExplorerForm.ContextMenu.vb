@@ -1,5 +1,6 @@
 ﻿Imports MarkdownExplorer.Core.FileSystem
 Imports MarkdownExplorer.Core.Logging
+Imports MarkdownExplorer.Core.Notices
 Imports MarkdownExplorer.Core.Search
 Imports MarkdownExplorer.Platform
 
@@ -127,7 +128,7 @@ Partial Public Class ExplorerForm
         ' 親のない項目（ドライブの直下・共有）は、項目そのものを確かめる
         Dim parent As String = If(FolderPath.GetParent(paths(0)), paths(0))
         If Not IsReachableNow(parent) Then
-            MessageLabel.PlainText = "場所を確かめています（確かめ終えたら、OS のメニューを出せます）"
+            MessageLabel.ShowOwned("場所を確かめています（確かめ終えたら、OS のメニューを出せます）", StatusNoticeOwner.LocationCheck)
             CheckReachabilityLater(parent)
             If Not fromAppMenu Then ShowAppMenu(position, Nothing)
             Return
@@ -135,7 +136,7 @@ Partial Public Class ExplorerForm
         ' .lnk を含む選択は、OS のメニューがリンク先の情報を読むので、リンク先の場所にも届く（固定ドライブか、直近に届いた）ときだけ出す（つながらない
         ' 場所を指す .lnk で、UI スレッドが待たされないように。B-PF-09。M4-321）。アプリの項目だけを出し、裏で確かめて、届いたら次の右クリックから出す
         If Not ShortcutTargetsReachableNow(paths) Then
-            MessageLabel.PlainText = "場所を確かめています（ショートカットのリンク先。確かめ終えたら、OS のメニューを出せます）"
+            MessageLabel.ShowOwned("場所を確かめています（ショートカットのリンク先。確かめ終えたら、OS のメニューを出せます）", StatusNoticeOwner.LocationCheck)
             If Not fromAppMenu Then ShowAppMenu(position, Nothing)
             Return
         End If
@@ -321,7 +322,7 @@ Partial Public Class ExplorerForm
             _shortcutPlaces(linkPath) = Tuple.Create(DateTime.UtcNow, place)
             If place.Length > 0 Then
                 CheckReachabilityLater(place)
-            ElseIf MessageLabel.PlainText.StartsWith("場所を確かめています", StringComparison.Ordinal) Then
+            ElseIf MessageLabel.IsOwnedBy(StatusNoticeOwner.LocationCheck) Then
                 MessageLabel.PlainText = "場所を確かめました（右クリックで OS のメニューを出せます）"
             End If
         Catch ex As Exception
@@ -339,7 +340,7 @@ Partial Public Class ExplorerForm
             Dim started As DateTime = AppServices.Reachability.CurrentTime()
             Dim result As LocationProbeResult = Await AppServices.Locations.CheckAsync(folder, LocationProbe.OpenTimeout, readInsideUnavailableRoot:=True)
             If result.Status = LocationStatus.Available Then AppServices.Reachability.Record(folder) Else AppServices.Reachability.Forget(folder, started)
-            If Not IsDisposed AndAlso MessageLabel.PlainText.StartsWith("場所を確かめています", StringComparison.Ordinal) Then
+            If Not IsDisposed AndAlso MessageLabel.IsOwnedBy(StatusNoticeOwner.LocationCheck) Then
                 MessageLabel.PlainText = If(result.Status = LocationStatus.Available, "場所を確かめました（右クリックで OS のメニューを出せます）", "場所にアクセスできません: " & folder)
             End If
         Catch ex As Exception
@@ -877,11 +878,10 @@ Partial Public Class ExplorerForm
             Dim search As Task(Of String) = AppServices.FindVsCodeAsync()
             If Not search.IsCompleted Then
                 ' PATH のネットワークの場所などで探すのが長引いているときは、待っていることを出す（終わったら消す）
-                Const SearchingText As String = "VS Code を探しています..."
-                MessageLabel.PlainText = SearchingText
+                MessageLabel.ShowOwned("VS Code を探しています...", StatusNoticeOwner.ToolSearch)
                 Await Task.WhenAny(search, Task.Delay(LocationProbe.OpenTimeout))
                 If IsDisposed Then Return
-                If MessageLabel.PlainText = SearchingText Then MessageLabel.PlainText = ""
+                MessageLabel.ClearIfOwnedBy(StatusNoticeOwner.ToolSearch)
                 If Not search.IsCompleted Then
                     ' 探すのは裏で続け、結果を覚える（次に選んだときに使う）
                     MessageLabel.PlainText = "VS Code を探しています（しばらくしてから選び直してください）"

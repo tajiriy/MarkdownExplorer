@@ -2,6 +2,7 @@
 Imports MarkdownExplorer.Core.FileSystem
 Imports MarkdownExplorer.Core.Index
 Imports MarkdownExplorer.Core.Logging
+Imports MarkdownExplorer.Core.Notices
 Imports MarkdownExplorer.Core.QuickAccess
 
 ' エクスプローラウィンドウのアドレスバー（03 §1.1。02 §5.1）: パンくず（M1-17）と階層の後ろの区切りのメニュー（M1-18）・入りきらない階層の「«」、
@@ -366,8 +367,7 @@ Partial Public Class ExplorerForm
         Dim pane As ExplorerPane = ActivePane
         Dim version As Integer = pane.NavigationVersion
         Dim kind As AddressTarget
-        Dim checking As String = "場所を確かめています: " & path
-        MessageLabel.PlainText = checking
+        Dim checking As StatusNoticeTag = MessageLabel.ShowOwned("場所を確かめています: " & path, StatusNoticeOwner.LocationCheck)
         Try
             ' 場所の確かめ（時間の上限つき。サイドバー・候補表示と共有する）。応答しない場所で待ち続けない（B-EX-05。M4-325）
             Dim probe As LocationProbeResult = Await AppServices.Locations.CheckAsync(path, LocationProbe.OpenTimeout)
@@ -375,8 +375,8 @@ Partial Public Class ExplorerForm
             If probe.TimedOut Then
                 If version = pane.NavigationVersion Then
                     MessageLabel.PlainText = "時間内に確かめられませんでした（この場所が応答しません）: " & path
-                ElseIf MessageLabel.PlainText = checking Then
-                    MessageLabel.PlainText = ""
+                Else
+                    MessageLabel.ClearIfSame(checking)
                 End If
                 Return
             End If
@@ -390,7 +390,7 @@ Partial Public Class ExplorerForm
         If IsDisposed Then Return
         If version <> pane.NavigationVersion Then
             ' 別の移動が始まっていた。自分の「確かめています」がまだ出ていれば消す
-            If MessageLabel.PlainText = checking Then MessageLabel.PlainText = ""
+            MessageLabel.ClearIfSame(checking)
             Return
         End If
         MessageLabel.PlainText = ""

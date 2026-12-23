@@ -2,6 +2,7 @@
 Imports MarkdownExplorer.Core.Archives
 Imports MarkdownExplorer.Core.FileSystem
 Imports MarkdownExplorer.Core.Logging
+Imports MarkdownExplorer.Core.Notices
 Imports MarkdownExplorer.Platform
 
 ' エクスプローラウィンドウの zip の処理（02 §5.6。04 §15。M4-105〜）。処理は UI スレッドの外で行い、0.5 秒で終わらなければ進み具合の窓（ZipProgressForm）を
@@ -154,16 +155,15 @@ Partial Public Class ExplorerForm
     ''' ステータスバーに知らせる（何も出ないと止まったように見える。B-ZP-12）。取れたとき・取り消したときは、その知らせがまだ出ていれば消す。
     ''' </summary>
     Private Async Function EnterZipLockAsync(zipPath As String, forWrite As Boolean, token As CancellationToken) As Task(Of IDisposable)
-        Dim notice As String = Nothing
+        Dim notice As StatusNoticeTag = Nothing
         If Not IsDisposed AndAlso If(forWrite, AppServices.ZipLocks.IsBusy(zipPath), AppServices.ZipLocks.IsWriting(zipPath)) Then
-            notice = "zip の別の処理が終わるのを待っています（" & FolderPath.GetName(zipPath) & "）…"
-            MessageLabel.PlainText = notice
+            notice = MessageLabel.ShowOwned("zip の別の処理が終わるのを待っています（" & FolderPath.GetName(zipPath) & "）…", StatusNoticeOwner.ZipLockWait)
         End If
         Try
             If forWrite Then Return Await AppServices.ZipLocks.EnterWriteAsync(zipPath, token)
             Return Await AppServices.ZipLocks.EnterReadAsync(zipPath, token)
         Finally
-            If notice IsNot Nothing AndAlso Not IsDisposed AndAlso String.Equals(MessageLabel.PlainText, notice, StringComparison.Ordinal) Then MessageLabel.PlainText = ""
+            If notice IsNot Nothing AndAlso Not IsDisposed Then MessageLabel.ClearIfSame(notice)
         End Try
     End Function
 

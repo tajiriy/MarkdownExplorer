@@ -2,6 +2,7 @@
 Imports MarkdownExplorer.Core.Archives
 Imports MarkdownExplorer.Core.FileSystem
 Imports MarkdownExplorer.Core.Logging
+Imports MarkdownExplorer.Core.Notices
 Imports MarkdownExplorer.Core.Search
 Imports MarkdownExplorer.Platform
 
@@ -34,6 +35,9 @@ Partial Public Class ExplorerForm
 
     ''' <summary>添え書きを出す前のステータスバーの知らせ（離れたら戻す）。</summary>
     Private _dropSavedMessage As String
+
+    ''' <summary>添え書きを出す前のステータスバーの知らせの持ち主の札（戻すときに一緒に戻す。前の知らせの持ち主が消えないように）。</summary>
+    Private _dropSavedTag As StatusNoticeTag
 
     ''' <summary>端へ寄せて最後に 1 行送った時刻（UTC）。</summary>
     Private _dropScrollTime As DateTime
@@ -536,17 +540,22 @@ Partial Public Class ExplorerForm
             RestoreDropMessage()
             Return
         End If
-        If _dropDescription Is Nothing Then _dropSavedMessage = MessageLabel.PlainText
+        If _dropDescription Is Nothing Then
+            _dropSavedMessage = MessageLabel.PlainText
+            _dropSavedTag = MessageLabel.NoticeTag
+        End If
         _dropDescription = text
-        If MessageLabel.PlainText <> text Then MessageLabel.PlainText = text
+        ' 同じ文を入れ直さない（ちらつきを避ける）。ただし、同じ文でも添え書きの持ち主でなければ（別の機能の知らせなら）出し直す
+        If MessageLabel.PlainText <> text OrElse Not MessageLabel.IsOwnedBy(StatusNoticeOwner.DropDescription) Then MessageLabel.ShowOwned(text, StatusNoticeOwner.DropDescription)
     End Sub
 
     ''' <summary>ステータスバーの添え書きを、出す前の知らせに戻す（その間にほかの知らせに変わっていれば、そのまま）。</summary>
     Private Sub RestoreDropMessage()
         If _dropDescription Is Nothing Then Return
-        If Not IsDisposed AndAlso MessageLabel.PlainText = _dropDescription Then MessageLabel.PlainText = _dropSavedMessage
+        If Not IsDisposed AndAlso MessageLabel.IsOwnedBy(StatusNoticeOwner.DropDescription) Then MessageLabel.Restore(_dropSavedMessage, _dropSavedTag)
         _dropDescription = Nothing
         _dropSavedMessage = Nothing
+        _dropSavedTag = Nothing
     End Sub
 
     ''' <summary>落とす所を出た・落とした（強調と添え書きを外し、調べた中身を捨てる）。</summary>
