@@ -9,10 +9,10 @@
         Private Sub New()
         End Sub
 
-        ''' <summary>双方向の制御文字（U+200E・U+200F・U+202A〜U+202E・U+2066〜U+2069）か。</summary>
+        ''' <summary>双方向の制御文字（U+061C・U+200E・U+200F・U+202A〜U+202E・U+2066〜U+2069）か。</summary>
         Public Shared Function IsBidiControl(c As Char) As Boolean
             Dim code As Integer = AscW(c)
-            Return code = &H200E OrElse code = &H200F OrElse (code >= &H202A AndAlso code <= &H202E) OrElse (code >= &H2066 AndAlso code <= &H2069)
+            Return code = &H61C OrElse code = &H200E OrElse code = &H200F OrElse (code >= &H202A AndAlso code <= &H202E) OrElse (code >= &H2066 AndAlso code <= &H2069)
         End Function
 
     End Class
