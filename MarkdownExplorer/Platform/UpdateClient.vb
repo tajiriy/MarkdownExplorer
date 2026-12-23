@@ -308,7 +308,7 @@ Friend NotInheritable Class UpdateClient
         Try
             If IO.File.Exists(partialFile) Then IO.File.Delete(partialFile)
         Catch ex As Exception When TypeOf ex Is IOException OrElse TypeOf ex Is UnauthorizedAccessException
-            If AppServices.Log IsNot Nothing Then AppServices.Log.Write(Core.Logging.LogLevel.Warning, "ダウンロードの書きかけを消せなかった（次の更新・起動で片付ける）: " & partialFile, ex)
+            If Platform.PlatformLog.Current IsNot Nothing Then Platform.PlatformLog.Current.Write(Core.Logging.LogLevel.Warning, "ダウンロードの書きかけを消せなかった（次の更新・起動で片付ける）: " & partialFile, ex)
         End Try
     End Sub
 

@@ -474,7 +474,7 @@ Friend NotInheritable Class UpdateFolderClient
 
     ''' <summary>ログに書く（単体テストでは、ログがないこともある）。</summary>
     Private Shared Sub Log(level As Core.Logging.LogLevel, message As String)
-        If AppServices.Log IsNot Nothing Then AppServices.Log.Write(level, message)
+        If Platform.PlatformLog.Current IsNot Nothing Then Platform.PlatformLog.Current.Write(level, message)
     End Sub
 
 End Class

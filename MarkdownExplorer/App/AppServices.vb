@@ -822,6 +822,7 @@ Friend NotInheritable Class AppServices
     Friend Shared Sub Initialize(paths As AppDataPaths)
         _paths = paths
         _log = New FileLog(paths.LogsFolder, LogLevel.Info)
+        Platform.PlatformLog.Current = _log
         Dim log As FileLog = _log
         Task.Run(
             Sub()

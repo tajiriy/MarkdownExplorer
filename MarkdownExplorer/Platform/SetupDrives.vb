@@ -25,7 +25,7 @@ Namespace Platform
                 seen.Add(root)
                 Select Case drive.DriveType
                     Case DriveType.Fixed
-                        result.Add(New SetupDrive(root, DriveType.Fixed, StorageVolumes.BusOf(root.Substring(0, 2), AppServices.Log), IsReady(drive)))
+                        result.Add(New SetupDrive(root, DriveType.Fixed, StorageVolumes.BusOf(root.Substring(0, 2), PlatformLog.Current), IsReady(drive)))
                     Case DriveType.Network
                         network.Add(root)
                     Case Else
@@ -42,7 +42,7 @@ Namespace Platform
                 Task.WaitAll(checks.Values.Cast(Of Task)().Concat({remembered}).ToArray(), NetworkCheckTimeout)
             Catch ex As AggregateException
                 ' 確かめに失敗したドライブは、未接続とみなす（下で Status を見る）
-                AppServices.Log.Write(LogLevel.Debug, "初回セットアップで、ネットワークドライブを確かめられなかった", ex)
+                PlatformLog.Current.Write(LogLevel.Debug, "初回セットアップで、ネットワークドライブを確かめられなかった", ex)
             End Try
             For Each pair As KeyValuePair(Of String, Task(Of Boolean)) In checks
                 Dim available As Boolean = pair.Value.Status = TaskStatus.RanToCompletion AndAlso pair.Value.Result

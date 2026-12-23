@@ -285,7 +285,7 @@ Namespace Platform
                     index = If(UseExtensionIcon(request.Item1), ShellIcons.ForKey(".lnk").Index, ShellIcons.IndexForFile(request.Item1))
                 Catch ex As Exception
                     ' アイコンが取れなくても、拡張子のアイコンのまま続ける（スレッドを終わらせない）
-                    AppServices.Log.Write(Core.Logging.LogLevel.Warning, "アイコンを取れなかった: " & request.Item1, ex)
+                    PlatformLog.Current.Write(Core.Logging.LogLevel.Warning, "アイコンを取れなかった: " & request.Item1, ex)
                 End Try
                 Dim generation As Integer = request.Item2
                 Try
@@ -310,7 +310,7 @@ Namespace Platform
                 Dim inspection As ShortcutInspection = ShellLinkResolver.Inspect(path)
                 Return Core.FileSystem.ShortcutPolicy.UseExtensionIcon(inspection.IsMarked, inspection.IconLocation, inspection.TargetPath)
             Catch ex As Exception
-                AppServices.Log.Write(Core.Logging.LogLevel.Warning, "ショートカットを確かめられなかったので、拡張子のアイコンにする: " & path, ex)
+                PlatformLog.Current.Write(Core.Logging.LogLevel.Warning, "ショートカットを確かめられなかったので、拡張子のアイコンにする: " & path, ex)
                 Return True
             End Try
         End Function

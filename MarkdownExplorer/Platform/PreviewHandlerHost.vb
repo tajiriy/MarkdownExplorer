@@ -121,19 +121,19 @@ Namespace Platform
             ForgetShown()
             If _worker IsNot Nothing AndAlso _worker.Container.IsDisposed Then
                 ' 入れ物のウィンドウが、パネルのハンドルの作り直しなどで消えていた（そのスレッドには出す先がない）。終えて、作り直す
-                AppServices.Log.Write(LogLevel.Info, "プレビューハンドラの入れ物がなくなっていたので、スレッドを作り直す")
+                PlatformLog.Current.Write(LogLevel.Info, "プレビューハンドラの入れ物がなくなっていたので、スレッドを作り直す")
                 _worker.Abandon()
                 _worker = Nothing
             End If
             If _worker IsNot Nothing AndAlso _worker.BusyLongerThan(HandlerPreview.Timeout) Then
                 If _abandoned.Count < MaxAbandoned Then
-                    AppServices.Log.Write(LogLevel.Info, "プレビューハンドラのスレッドが返らないので、捨てて新しいスレッドで作る")
+                    PlatformLog.Current.Write(LogLevel.Info, "プレビューハンドラのスレッドが返らないので、捨てて新しいスレッドで作る")
                     _worker.Abandon()
                     _worker.Container.Hide()
                     _abandoned.Add(_worker)
                     _worker = Nothing
                 Else
-                    AppServices.Log.Write(LogLevel.Info, "プレビューハンドラのスレッドが返らないが、前に捨てたスレッドも返らないので、今のスレッドに頼む")
+                    PlatformLog.Current.Write(LogLevel.Info, "プレビューハンドラのスレッドが返らないが、前に捨てたスレッドも返らないので、今のスレッドに頼む")
                 End If
             End If
             If _worker Is Nothing Then _worker = CreateWorker(bounds.Size)
@@ -195,7 +195,7 @@ Namespace Platform
                 _worker.Abandon()
                 ' UI スレッドの待ち（CLR の STA の待ち）は、ハンドラのウィンドウの破棄で送られるメッセージを処理しながら待つ
                 If Not _worker.Join(CloseWait) Then
-                    AppServices.Log.Write(LogLevel.Info, "プレビューハンドラのスレッドが、閉じるまでに終わらなかった（入れ物を切り離して残す）")
+                    PlatformLog.Current.Write(LogLevel.Info, "プレビューハンドラのスレッドが、閉じるまでに終わらなかった（入れ物を切り離して残す）")
                     _worker.Container.Detach()
                 End If
                 _worker = Nothing
@@ -234,7 +234,7 @@ Namespace Platform
             End If
             If Not _sawChild Then Return
             Dim result As New PreviewHandlerResult(_shownVersion, _shownPath, HandlerPreviewFailure.Ended, 0)
-            AppServices.Log.Write(LogLevel.Info, "プレビューハンドラのウィンドウがなくなった（表示していたアプリが終わった）: " & _shownPath)
+            PlatformLog.Current.Write(LogLevel.Info, "プレビューハンドラのウィンドウがなくなった（表示していたアプリが終わった）: " & _shownPath)
             ForgetShown()
             _worker.Request(Nothing, Rectangle.Empty)
             Deliver(_worker, result)
@@ -275,7 +275,7 @@ Namespace Platform
                 _completed(result)
             Catch ex As Exception
                 ' 想定外（記録する。UI スレッドのメッセージの処理の外へ出さない）
-                AppServices.Log.Write(LogLevel.Error, "プレビューハンドラの結果を出せなかった: " & result.Path, ex)
+                PlatformLog.Current.Write(LogLevel.Error, "プレビューハンドラの結果を出せなかった: " & result.Path, ex)
             End Try
         End Sub
 
@@ -440,17 +440,17 @@ Namespace Platform
                     Loop
                 Catch ex As Exception
                     ' 想定外（記録する。スレッドの外へ出すとアプリが落ちる）
-                    AppServices.Log.Write(LogLevel.Error, "プレビューハンドラのスレッドが止まった", ex)
+                    PlatformLog.Current.Write(LogLevel.Error, "プレビューハンドラのスレッドが止まった", ex)
                 Finally
                     Try
                         UnloadCurrent(keep:=False)
                     Catch ex As Exception
-                        AppServices.Log.Write(LogLevel.Error, "プレビューハンドラのスレッドの後始末に失敗した", ex)
+                        PlatformLog.Current.Write(LogLevel.Error, "プレビューハンドラのスレッドの後始末に失敗した", ex)
                     End Try
                     Try
                         ReleaseIdle(expiredOnly:=False)
                     Catch ex As Exception
-                        AppServices.Log.Write(LogLevel.Error, "残したプレビューハンドラの後始末に失敗した", ex)
+                        PlatformLog.Current.Write(LogLevel.Error, "残したプレビューハンドラの後始末に失敗した", ex)
                     End Try
                     _exited(Me)
                 End Try
@@ -488,13 +488,13 @@ Namespace Platform
                     Dim idle As IdleHandler = _idle(clsid)
                     If expiredOnly AndAlso idle.Elapsed(now) < keepAlive Then Continue For
                     _idle.Remove(clsid)
-                    AppServices.Log.Write(LogLevel.Info, String.Format("表示の後に残したプレビューハンドラを解放した（{0}。{1:F0} 秒残した）",
+                    PlatformLog.Current.Write(LogLevel.Info, String.Format("表示の後に残したプレビューハンドラを解放した（{0}。{1:F0} 秒残した）",
                                                                       clsid.ToString("B"), idle.Elapsed(now).TotalSeconds))
                     Dim marked As Boolean = MarkBusyUnlessBusy()
                     Try
                         Marshal.FinalReleaseComObject(idle.Handler)
                     Catch ex As Exception When TypeOf ex Is COMException OrElse TypeOf ex Is InvalidComObjectException
-                        AppServices.Log.Write(LogLevel.Info, "残したプレビューハンドラを解放できなかった（" & ex.GetType().Name & "）")
+                        PlatformLog.Current.Write(LogLevel.Info, "残したプレビューハンドラを解放できなかった（" & ex.GetType().Name & "）")
                     Finally
                         If marked Then MarkBusy(False)
                     End Try
@@ -600,7 +600,7 @@ Namespace Platform
                         End Try
                         If hr < 0 Then
                             ' 残している間にアプリが終わった（切断）・初期化し直しを受け付けない・ファイルが原因など。解放して新しく作る（04 §8）
-                            AppServices.Log.Write(LogLevel.Info, "残したプレビューハンドラを初期化し直せなかったので、新しく作る（0x" & hr.ToString("X8") & "）: " & request.Path)
+                            PlatformLog.Current.Write(LogLevel.Info, "残したプレビューハンドラを初期化し直せなかったので、新しく作る（0x" & hr.ToString("X8") & "）: " & request.Path)
                             _handlerReusable = False
                             UnloadCurrent(keep:=False)
                             refused = HandlerPreview.RefusesReinitialize(hr)
@@ -641,7 +641,7 @@ Namespace Platform
                         End If
                         If refused Then
                             ' 新しく作ったものは初期化できた。初期化し直しを受け付けないハンドラとみて、このスレッドでは使い回さない
-                            AppServices.Log.Write(LogLevel.Info, "初期化し直しを受け付けないプレビューハンドラなので、使い回さない（" & clsid.ToString("B") & "）")
+                            PlatformLog.Current.Write(LogLevel.Info, "初期化し直しを受け付けないプレビューハンドラなので、使い回さない（" & clsid.ToString("B") & "）")
                             _noReuse.Add(clsid)
                         End If
                     End If
@@ -660,7 +660,7 @@ Namespace Platform
                     _shownBounds = bounds
                     If Superseded(serial) Then Return
                     _shown = request
-                    AppServices.Log.Write(LogLevel.Info, String.Format("プレビューハンドラで表示した（{0}作成 {1} ms・初期化まで {2} ms・表示まで {3} ms）: {4}",
+                    PlatformLog.Current.Write(LogLevel.Info, String.Format("プレビューハンドラで表示した（{0}作成 {1} ms・初期化まで {2} ms・表示まで {3} ms）: {4}",
                                                                       If(reused, "使い回し・", ""), createdAt, initializedAt, watch.ElapsedMilliseconds, request.Path))
                     _report(Me, New PreviewHandlerResult(request.Version, request.Path, Nothing, 0))
                 Catch ex As Exception When TypeOf ex Is COMException OrElse TypeOf ex Is InvalidComObjectException OrElse TypeOf ex Is InvalidCastException
@@ -670,7 +670,7 @@ Namespace Platform
                     Fail(request, stage, ex.HResult)
                 Catch ex As Exception
                     ' 想定外（記録して、表示できなかったと知らせる。スレッドは続ける）
-                    AppServices.Log.Write(LogLevel.Error, "プレビューハンドラで表示する途中で、想定外の失敗をした: " & request.Path, ex)
+                    PlatformLog.Current.Write(LogLevel.Error, "プレビューハンドラで表示する途中で、想定外の失敗をした: " & request.Path, ex)
                     _handlerReusable = False
                     UnloadCurrent(keep:=False)
                     Fail(request, stage, ex.HResult)
@@ -722,7 +722,7 @@ Namespace Platform
                     hr = ex.HResult
                 Catch ex As Exception
                     ' 想定外（記録して、表示をやめたと知らせる。スレッドは続ける）
-                    AppServices.Log.Write(LogLevel.Error, "プレビューハンドラの大きさを変える途中で、想定外の失敗をした", ex)
+                    PlatformLog.Current.Write(LogLevel.Error, "プレビューハンドラの大きさを変える途中で、想定外の失敗をした", ex)
                     hr = ex.HResult
                     unexpected = True
                 Finally
@@ -736,7 +736,7 @@ Namespace Platform
                     Return
                 End If
                 If hr >= 0 Then Return
-                AppServices.Log.Write(LogLevel.Info, "プレビューハンドラの大きさを変えられなかった（0x" & hr.ToString("X8") & "）")
+                PlatformLog.Current.Write(LogLevel.Info, "プレビューハンドラの大きさを変えられなかった（0x" & hr.ToString("X8") & "）")
                 If HandlerPreview.IsDisconnected(hr) Then
                     Dim shown As HandlerRequest = _shown
                     _handlerReusable = False
@@ -774,7 +774,7 @@ Namespace Platform
                             End If
                             kept = keepIt
                         Catch ex As Exception When TypeOf ex Is COMException OrElse TypeOf ex Is InvalidComObjectException
-                            AppServices.Log.Write(LogLevel.Info, "プレビューハンドラの表示を終えられなかった（" & ex.GetType().Name & "）")
+                            PlatformLog.Current.Write(LogLevel.Info, "プレビューハンドラの表示を終えられなかった（" & ex.GetType().Name & "）")
                         Finally
                             If kept Then
                                 _idle(clsid) = New IdleHandler(handler)
@@ -803,7 +803,7 @@ Namespace Platform
             End Sub
 
             Private Sub Fail(request As HandlerRequest, failure As HandlerPreviewFailure, hr As Integer)
-                AppServices.Log.Write(LogLevel.Info, "プレビューハンドラで表示できなかった（" & failure.ToString() & "、0x" & hr.ToString("X8") & "）: " & request.Path)
+                PlatformLog.Current.Write(LogLevel.Info, "プレビューハンドラで表示できなかった（" & failure.ToString() & "、0x" & hr.ToString("X8") & "）: " & request.Path)
                 _report(Me, New PreviewHandlerResult(request.Version, request.Path, failure, hr))
             End Sub
 
