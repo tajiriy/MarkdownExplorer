@@ -103,7 +103,7 @@ MarkdownExplorer.slnx
 │   ├─ FullText/                本文索引（SQLite FTS5）
 │   ├─ QuickAccess/             ピン、履歴、frecency、サイドバーの項目の種類と操作から何をするか（`SidebarActions`。M4-30）
 │   ├─ Documents/               文字コード判定、Markdig のパイプライン・HTML 生成、リンク・資源の許可規則、仮想 URL（M2-06〜M2-09。Markdig の `Markdown` クラスとぶつからないように、名前空間を `Markdown` にしない）
-│   ├─ Preview/                 プレビューに出すものの種類の振り分け（`PreviewTarget`）、選択後の待ち（`PreviewScheduler`。M2-29）、Excel のプレビューの倍率（`SheetZoom`。M4。§8）
+│   ├─ Preview/                 プレビューに出すものの種類の振り分け（`PreviewTarget`）、選択後の待ち（`PreviewScheduler`。M2-29）、プレビューの版と状態（`PreviewState`。読み込みの版・今出している項目と出した項目・渡した版と出し終えた版・読み直しの印・変換の取り消し。エクスプローラの `Preview`・`PreviewHandler` の部分クラスが 1 つ持つ。M4-351）、Excel のプレビューの倍率（`SheetZoom`。M4。§8）
 │   ├─ Viewer/                  ビューワの文書の履歴（`DocumentHistory`）、開く前の大きさの確かめ（`ViewerDocument`。M2-39）、ファイルパネル（`FilePanelListing`）、zip の中の文書の読み込み（`ArchiveDocument`。M4-108a）、自動リロード（`AutoReload`）、倍率（`ZoomLevels`）、フォント（`ViewerFont`）、ページ内検索（`PageFind`）、クイックオープンの候補（`QuickOpenCandidates`）
 │   ├─ Startup/                 起動の引数の解釈（`LaunchArguments`。M2-56）、.md の関連付け（`FileAssociation`。HKCU の読み書きは `IUserRegistry`。M2-59）、ウィンドウの題（`AppTitle`。版を添える。M4-29）
 │   ├─ Export/                  PDF 出力（M4）: 設定から作る PDF 用の CSS と WebView2 に渡す用紙・余白（`PdfPrintStyle`）、用紙の大きさ（`PaperSizes`）、プレビューのページの配置（`PdfPreviewLayout`）
