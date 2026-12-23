@@ -17,7 +17,7 @@
 
     確かめの ID の頭と、07 §3 の項目:
       BASE・NAV・SORT・SRCH・TAB（#94 の 1〜6・10・11・13・14）、ADDR（アドレスバー）、LAY（プレビューの位置・幅の保存。#94 の 1）、
-      DROP・WATCH・DPI（#94 の 7・9・8）、FT（#94 の 12）、P95（#95）、P96（#96）、P97（#97 の 3）、DRV（ドライブ／ネットワークの一覧。#104 の 1。M4-275）。
+      DROP・WATCH・DPI（#94 の 7・9・8）、FT（#94 の 12）、P95（#95）、P96（#96）、P97（#97 の 3）、DRV（ドライブ／ネットワークの一覧。#104 の 1。M4-275）、R44（44 回目の要望で変えた動き。#108・#125・#126）。
     同じ組（頭が同じ ID）の確かめは、前の確かめの状態を使うものがあるので、-Only は 'NAV-*' のように組ごとに選ぶのがよい。
 
     PowerShell 7 と Windows PowerShell 5.1 のどちらでも動く。
@@ -26,7 +26,7 @@
     起動する Debug ビルドの exe（必須。ビルドが終わった後に Debug の出力を一時フォルダへ写し、その exe を渡す。bin\Debug から起動しない。08 §2）。
 
 .PARAMETER Only
-    走らせる確かめの ID（ワイルドカード可。例: 'TAB-*','ADDR-01'）か、組の名前（'@core'・'@p94'・'@p95'・'@p96'・'@p97'・'@hdr'・'@drv'・'@quick'）。
+    走らせる確かめの ID（ワイルドカード可。例: 'TAB-*','ADDR-01'）か、組の名前（'@core'・'@p94'・'@p95'・'@p96'・'@p97'・'@hdr'・'@drv'・'@r44'・'@quick'）。
     省くとすべて。@core は分割の作業が触る所（各コミットの後にくり返す）、@quick はその中の短いもの。
     pwsh -File では配列を渡せないので、-Command で呼ぶ（例を見る）。
 
@@ -68,6 +68,7 @@ $script:Sets = @{
     'p97'   = @('P97-*')
     'hdr'   = @('HDR-*')
     'drv'   = @('DRV-*')
+    'r44'   = @('R44-*')
     'quick' = @('BASE-*', 'NAV-*', 'SORT-*', 'TAB-*', 'LAY-*')
 }
 
@@ -2878,10 +2879,128 @@ function Invoke-DriveListGroup {
 
 #endregion
 
+#region 確かめ: 44 回目の要望（全体レビューの指摘の修正）で変えた動き（R44。07 §3 の #108・#125・#126）
+
+function Invoke-Review44Group {
+    Invoke-Group -Name 'R44' -Ids @('R44-01', 'R44-02', 'R44-03', 'R44-04') -Prepare {
+        param($ws)
+        $f = $ws.FilesDir
+        $base = Get-Date '2026-01-01 09:00'
+        # & を含む名前（ステータスバーのラベル。M4-326）
+        Write-TextFile (Join-Path $f 'A&B\x&y.md') "# amp`r`n`r`n本文。`r`n" $base
+        # 実行できる種類を含む zip（開く前の確かめ。M4-316）。走ると印のファイルを作る
+        Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+        $zipSource = Join-Path $ws.WorkDir 'zip-exec'
+        Write-TextFile (Join-Path $zipSource 'run.bat') ("@echo ran> `"" + (Join-Path $ws.WorkDir 'ran-from-zip.txt') + "`"`r`n") $base
+        Write-TextFile (Join-Path $zipSource 'note.md') "# note`r`n" $base
+        [IO.Compression.ZipFile]::CreateFromDirectory($zipSource, (Join-Path $f 'exec.zip'))
+        Remove-Item -LiteralPath $zipSource -Recurse -Force
+        # ジャンクションの先の画像（同じ PC の中のリンクは読む。M4-288）と、ふつうの画像
+        Add-Type -AssemblyName System.Drawing
+        $real = Join-Path $f 'pics\real'
+        [void][IO.Directory]::CreateDirectory($real)
+        foreach ($pair in @(@('red.png', 'Red'), @('blue.png', 'Blue'))) {
+            $bitmap = New-Object System.Drawing.Bitmap 120, 60
+            $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+            $graphics.Clear([System.Drawing.Color]::FromName($pair[1]))
+            $graphics.Dispose()
+            $bitmap.Save((Join-Path $real $pair[0]), [System.Drawing.Imaging.ImageFormat]::Png)
+            $bitmap.Dispose()
+        }
+        & cmd.exe /c mklink /J (Join-Path $f 'pics\imgj') $real | Out-Null
+        if (-not (Test-Path -LiteralPath (Join-Path $f 'pics\imgj\blue.png'))) { throw 'ジャンクションを作れなかった' }
+        Write-TextFile (Join-Path $f 'pics\doc.md') "# pics`r`n`r`nふつうの画像:`r`n`r`n![red](real/red.png)`r`n`r`nジャンクションの先の画像:`r`n`r`n![blue](imgj/blue.png)`r`n`r`n終わり。`r`n" $base
+    } -Phases @({
+        param($s, $ws)
+        Invoke-Step -Session $s -Id 'R44-01' -Item '#126 の 4' -What 'ステータスバーの知らせに、名前の & がそのまま出る（下線にならない）' -Body {
+            Open-Address -Session $s -Path (Get-FixturePath $ws 'A&B')
+            $list = Get-List $s
+            [void](Wait-ListNames -List $list -Expected @('x&y.md'))
+            # ない場所（名前に & を含む）へ移ろうとして、知らせを出させる
+            Open-Address -Session $s -Path (Get-FixturePath $ws 'A&B\no&such') -NoWait
+            $said = Wait-Until -TimeoutMs 9000 -Message 'ない場所の知らせ' -Condition {
+                $t = @(Get-StatusTexts $s | Where-Object { $_ -match 'such' })
+                if ($t.Count -gt 0) { return ($t -join ' ｜ ') }
+                return $null
+            }
+            [void](Save-Shot -Name 'amp')
+            # MSAA の名前は、ニーモニックの & を除いたもの。& が 1 つのまま入っていれば「nosuch」に、2 つにしてあれば「no&such」になる
+            Assert-True ($said -like '*A&B\no&such*') "知らせの & が消えている: $said"
+            "知らせ「$said」"
+        }
+        Invoke-Step -Session $s -Id 'R44-02' -Item '#126 の 2' -What 'アドレスバーに、ない場所を打つと、移らずに知らせる' -Body {
+            $before = Get-Title $s
+            $missing = Get-FixturePath $ws 'no-such-folder-r44'
+            Open-Address -Session $s -Path $missing -NoWait
+            $said = Wait-Until -TimeoutMs 9000 -Message 'ない場所の知らせ' -Condition {
+                $t = @(Get-StatusTexts $s | Where-Object { $_ -match '見つかりません|開けません|ありません|確かめられません|応答' })
+                if ($t.Count -gt 0) { return ($t -join ' ｜ ') }
+                return $null
+            }
+            Assert-Equal $before (Get-Title $s) '題（移っていない）'
+            "知らせ「$said」"
+        }
+        Invoke-Step -Session $s -Id 'R44-04' -Item '#125 の 1・2' -What 'プレビューに、ふつうの画像とジャンクションの先の画像が出る（外への要求の既定拒否・リンクの確かめの後も）' -Body {
+            Open-Address -Session $s -Path (Get-FixturePath $ws 'pics')
+            $list = Get-List $s
+            [void](Wait-ListNames -List $list -Expected @('doc.md') -Contains)
+            $skip = @(Get-LogLines $s).Count
+            Select-Row -Session $s -List $list -Name 'doc.md'
+            [void](Wait-LogLine -Session $s -Pattern 'プレビュー: 表示した（' -Skip $skip -TimeoutMs 15000)
+            Start-Sleep -Milliseconds 1500
+            $shot = Save-Shot -Name 'pics-preview'
+            $new = @(Get-NewLogLines $s $skip)
+            $denied = @($new | Where-Object { $_ -match '外への要求を既定で拒否|ほかの共有へ出る|画像を読めな' })
+            Assert-True ($denied.Count -eq 0) "拒んだ・読めなかった記録がある: $($denied -join ' ｜ ')"
+            # 画像が出たかは、撮った窓の画像の中の色で見る（赤と青の矩形。プレビューの領域だけを数える）
+            $ui = Get-Ui $s
+            $rect = Get-Rect $ui.Web
+            $window = Get-Rect $s.MainWindow
+            $reds = 0; $blues = 0
+            $bitmap = New-Object System.Drawing.Bitmap($shot)
+            try {
+                $left = [math]::Max(0, $rect.Left - $window.Left); $right = [math]::Min($bitmap.Width - 1, $rect.Right - $window.Left)
+                $top = [math]::Max(0, $rect.Top - $window.Top); $bottom = [math]::Min($bitmap.Height - 1, $rect.Bottom - $window.Top)
+                for ($y = $top; $y -lt $bottom; $y += 4) {
+                    for ($x = $left; $x -lt $right; $x += 4) {
+                        $c = $bitmap.GetPixel($x, $y)
+                        if ($c.R -gt 230 -and $c.G -lt 30 -and $c.B -lt 30) { $reds++ }
+                        if ($c.B -gt 230 -and $c.R -lt 30 -and $c.G -lt 30) { $blues++ }
+                    }
+                }
+            } finally { $bitmap.Dispose() }
+            Assert-True ($reds -gt 3) "ふつうの画像（赤）が見えない（赤の点 $reds）"
+            Assert-True ($blues -gt 3) "ジャンクションの先の画像（青）が見えない（青の点 $blues）"
+            "赤の点 $reds、青の点 $blues"
+        }
+        Invoke-Step -Session $s -Id 'R44-03' -Item '#108 の 2' -What 'zip の中の実行できる種類は、開く前に確かめる（既定は「いいえ」。「いいえ」で何も走らない）' -Body {
+            $zip = Get-FixturePath $ws 'exec.zip'
+            Open-Address -Session $s -Path $zip
+            $list = Get-List $s
+            [void](Wait-ListNames -List $list -Expected @('run.bat') -Contains)
+            Select-Row -Session $s -List $list -Name 'run.bat'
+            Send-PostedKey -Handle $list -Key Enter
+            $box = Wait-Until -TimeoutMs 8000 -Message '開く前の確かめの窓' -Condition { @(Get-MessageBox -Session $s) | Select-Object -First 1 }
+            [void](Save-Shot -Name 'exec-confirm')
+            $text = $box.Text
+            $buttons = $box.Buttons
+            Close-MessageBox -Session $s -ButtonId 7
+            Start-Sleep -Milliseconds 1500
+            Assert-True ($text -like '*.bat*') "確かめの文に本当の拡張子がない: $text"
+            Assert-True (-not (Test-Path -LiteralPath (Join-Path $ws.WorkDir 'ran-from-zip.txt'))) 'run.bat が走った'
+            "確かめ「$text」、ボタン $buttons"
+        }
+        # ジャンクションは、確認用のフォルダを消す前に外す（リンクだけを消す。先の中身は確認用のフォルダの中）
+        try { [IO.Directory]::Delete((Get-FixturePath $ws 'pics\imgj'), $false) } catch { Write-Warning "ジャンクションを外せなかった: $($_.Exception.Message)" }
+    })
+}
+
+#endregion
+
 #region 実行と結果の表
 
 $groups = @(
-    'Invoke-BaseGroup', 'Invoke-NavGroup', 'Invoke-SortGroup', 'Invoke-SearchGroup', 'Invoke-TabGroup', 'Invoke-AddressGroup', 'Invoke-LayoutGroup', 'Invoke-Misc94Group', 'Invoke-FullTextGroup', 'Invoke-Pane95Group', 'Invoke-Pane95TreeGroup', 'Invoke-Pane96Group', 'Invoke-Pane97Group', 'Invoke-PaneHeaderGroup', 'Invoke-DriveListGroup'
+    'Invoke-BaseGroup', 'Invoke-NavGroup', 'Invoke-SortGroup', 'Invoke-SearchGroup', 'Invoke-TabGroup', 'Invoke-AddressGroup', 'Invoke-LayoutGroup', 'Invoke-Misc94Group', 'Invoke-FullTextGroup', 'Invoke-Pane95Group', 'Invoke-Pane95TreeGroup', 'Invoke-Pane96Group', 'Invoke-Pane97Group', 'Invoke-PaneHeaderGroup', 'Invoke-DriveListGroup', 'Invoke-Review44Group'
 )
 foreach ($group in $groups) {
     if ($script:StopAll) { break }
