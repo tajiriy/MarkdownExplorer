@@ -199,13 +199,13 @@ Partial Public Class ExplorerForm
         End Try
     End Sub
 
-    ''' <summary>zipPath の場所を確かめる（つながらなければ知らせて False。04 §15）。確かめている間に取り消されたら、待たずに取り消す。</summary>
-    Private Async Function CheckZipLocationAsync(zipPath As String, token As CancellationToken) As Task(Of Boolean)
+    ''' <summary>zipPath の場所（フォルダのときは missingLabel を「フォルダ」にする）を確かめる（つながらなければ知らせて False。04 §15）。確かめている間に取り消されたら、待たずに取り消す。</summary>
+    Private Async Function CheckZipLocationAsync(zipPath As String, token As CancellationToken, Optional missingLabel As String = "zip") As Task(Of Boolean)
         Dim status As LocationStatus = (Await WaitOrCancelAsync(AppServices.Locations.CheckAsync(zipPath, LocationProbe.OpenTimeout, readInsideUnavailableRoot:=True),
                                                                 token)).Status
         If IsDisposed Then Return False
         If status = LocationStatus.Missing Then
-            MessageLabel.PlainText = "zip が見つかりません: " & zipPath
+            MessageLabel.PlainText = missingLabel & "が見つかりません: " & zipPath
             Return False
         ElseIf status <> LocationStatus.Available Then
             MessageLabel.PlainText = "場所にアクセスできません（未接続）: " & zipPath

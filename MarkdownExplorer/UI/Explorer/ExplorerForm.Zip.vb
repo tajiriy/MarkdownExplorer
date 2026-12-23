@@ -240,52 +240,30 @@ Partial Public Class ExplorerForm
         Dim zipName As String = ZipCreator.ZipNameFor(FolderPath.GetName(focused.Item1), focused.Item2)
         Dim job As New ZipJob("zip を作っています（" & zipName & "）")
         Dim created As String = Nothing
-        BeginZipJob(job)
-        Try
-            ' つながらない場所では始めない（04 §15）。確かめている間に閉じようとしたら、確かめを待たずに取り消す
-            Dim status As LocationStatus = (Await WaitOrCancelAsync(AppServices.Locations.CheckAsync(folder, LocationProbe.OpenTimeout, readInsideUnavailableRoot:=True),
-                                                                    job.Cancellation.Token)).Status
-            If IsDisposed Then Return
-            If status = LocationStatus.Missing Then
-                MessageLabel.PlainText = "フォルダが見つかりません: " & folder
-                Return
-            ElseIf status <> LocationStatus.Available Then
-                MessageLabel.PlainText = "場所にアクセスできません（未接続）: " & folder
-                Return
-            End If
-            Dim plan As ZipCreationPlan = Await RunZipWorkAsync(job, Function(token, progress) ZipCreator.Plan(paths, New FileAttributesReader(), New Win32DirectoryEnumerator(), progress, token))
-            If IsDisposed Then Return
-            ' クラウドのみのファイルは、読むとダウンロードされるので確かめる（04 §9）
-            If plan.CloudOnlyCount > 0 Then
-                Dim answer As DialogResult = MessageBox.Show(Me, "クラウドにだけある " & plan.CloudOnlyCount.ToString("N0", Globalization.CultureInfo.CurrentCulture) &
-                                                             " 個のファイルをダウンロードして圧縮します。続けますか？", "ZIP ファイルに圧縮する",
-                                                             MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2)
+        Dim texts As New ZipFailureTexts With {
+            .CanceledLog = "zip を作るのを取り消した: " & IO.Path.Combine(folder, zipName), .CanceledNotice = "zip を作るのを取り消しました", .FailedNotice = "zip を作れませんでした",
+            .HandlesSource = True, .IoLog = "zip を作れなかった: " & IO.Path.Combine(folder, zipName), .UnexpectedLog = "zip を作る途中で想定外のエラー: " & IO.Path.Combine(folder, zipName)}
+        Await RunZipJobAsync(job, texts,
+            Async Function()
+                ' つながらない場所では始めない（04 §15）。確かめている間に閉じようとしたら、確かめを待たずに取り消す
+                If Not Await CheckZipLocationAsync(folder, job.Cancellation.Token, "フォルダ") Then Return
+                Dim plan As ZipCreationPlan = Await RunZipWorkAsync(job, Function(token, progress) ZipCreator.Plan(paths, New FileAttributesReader(), New Win32DirectoryEnumerator(), progress, token))
                 If IsDisposed Then Return
-                If answer <> DialogResult.Yes Then
-                    MessageLabel.PlainText = "zip を作るのを取り消しました"
-                    Return
+                ' クラウドのみのファイルは、読むとダウンロードされるので確かめる（04 §9）
+                If plan.CloudOnlyCount > 0 Then
+                    Dim answer As DialogResult = MessageBox.Show(Me, "クラウドにだけある " & plan.CloudOnlyCount.ToString("N0", Globalization.CultureInfo.CurrentCulture) &
+                                                                 " 個のファイルをダウンロードして圧縮します。続けますか？", "ZIP ファイルに圧縮する",
+                                                                 MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2)
+                    If IsDisposed Then Return
+                    If answer <> DialogResult.Yes Then
+                        MessageLabel.PlainText = "zip を作るのを取り消しました"
+                        Return
+                    End If
                 End If
-            End If
-            Dim creator As New ZipCreator(AppServices.Log)
-            created = Await RunZipWorkAsync(job, Function(token, progress) creator.Create(plan, folder, zipName, progress, token))
-            AppServices.Log.Write(LogLevel.Info, "zip を作った: " & created & "（" & plan.FileCount.ToString(Globalization.CultureInfo.InvariantCulture) & " 個のファイル）")
-        Catch ex As OperationCanceledException
-            AppServices.Log.Write(LogLevel.Info, "zip を作るのを取り消した: " & IO.Path.Combine(folder, zipName))
-            If Not IsDisposed Then MessageLabel.PlainText = "zip を作るのを取り消しました"
-        Catch ex As ZipSourceException
-            AppServices.Log.Write(LogLevel.Warning, "zip に入れる項目を読めなかった: " & ex.SourcePath, ex)
-            If Not IsDisposed Then
-                MessageLabel.PlainText = "zip を作れませんでした（「" & If(FolderPath.GetName(ex.SourcePath), ex.SourcePath) & "」を読めません: " & ex.Message & "）"
-            End If
-        Catch ex As Exception When TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException
-            AppServices.Log.Write(LogLevel.Warning, "zip を作れなかった: " & IO.Path.Combine(folder, zipName), ex)
-            If Not IsDisposed Then MessageLabel.PlainText = "zip を作れませんでした（" & ex.Message & "）"
-        Catch ex As Exception
-            AppServices.Log.Write(LogLevel.Error, "zip を作る途中で想定外のエラー: " & IO.Path.Combine(folder, zipName), ex)
-            If Not IsDisposed Then MessageLabel.PlainText = "zip を作れませんでした（ログを確認してください）"
-        Finally
-            EndZipJob(job)
-        End Try
+                Dim creator As New ZipCreator(AppServices.Log)
+                created = Await RunZipWorkAsync(job, Function(token, progress) creator.Create(plan, folder, zipName, progress, token))
+                AppServices.Log.Write(LogLevel.Info, "zip を作った: " & created & "（" & plan.FileCount.ToString(Globalization.CultureInfo.InvariantCulture) & " 個のファイル）")
+            End Function)
         If created Is Nothing Then Return
         ReflectInIndex({folder})
         If IsDisposed Then Return
