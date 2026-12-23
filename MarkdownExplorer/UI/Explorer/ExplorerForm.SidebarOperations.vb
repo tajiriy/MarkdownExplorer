@@ -88,6 +88,9 @@ Partial Public Class ExplorerForm
     Private Async Sub DeleteTreeFolder(path As String, toRecycleBin As Boolean)
         If FileOperationBusy() OrElse IsRenaming() OrElse IsDisposed Then Return
         Dim paths As New List(Of String) From {path}
+        ' 消す項目を選んでいたら、消した後は親を選ぶ（隣の兄弟に選択が移って、続けて消さないように。B-EX-08）
+        Dim deleted As TreeNode = SidebarTree.SelectedNode
+        Dim wasSelected As Boolean = deleted IsNot Nothing AndAlso String.Equals(DriveTreePath(deleted), path, StringComparison.OrdinalIgnoreCase)
         Dim held As List(Of String) = BeginRelocation(paths)
         Dim result As FileOperationResult = Await RunFileOperationAsync(
             If(toRecycleBin, "ごみ箱へ移動", "完全に削除"), paths, If(toRecycleBin, ShellFileOperation.FOF_ALLOWUNDO, 0UI),
@@ -95,6 +98,7 @@ Partial Public Class ExplorerForm
             ItemsText(paths) & If(toRecycleBin, " をごみ箱へ移しました", " を完全に削除しました"), "削除を取り消しました", "削除できませんでした")
         FollowRelocation(held, {New KeyValuePair(Of String, String)(path, Nothing)})
         If result Is Nothing Then Return
+        If wasSelected AndAlso Not IsDisposed AndAlso deleted.TreeView Is SidebarTree AndAlso deleted.Parent IsNot Nothing AndAlso SidebarTree.SelectedNode Is deleted Then SidebarTree.SelectedNode = deleted.Parent
         ReflectInIndex({FolderPath.GetParent(path)})
         If IsDisposed Then Return
         AfterFileOperation(ActivePane, paths)

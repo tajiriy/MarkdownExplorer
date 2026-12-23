@@ -215,7 +215,8 @@ Partial Public Class ExplorerForm
             For k As Integer = 0 To shown.Count - 1
                 If shown(k).Collapsed Then groupNodes(k).Collapse() Else groupNodes(k).Expand()
             Next
-            _pinsNode.Expand()
+            ' 畳んだ節は、読み直しで開き直さない（B-EX-11 (e)）
+            If Not _pinsCollapsed Then _pinsNode.Expand()
             If selectedNode IsNot Nothing AndAlso selectedNode.TreeView IsNot Nothing Then
                 ' 残った項目（使い回した・動かしていない）。動かした項目は選択が外れているので、選び直す
                 If SidebarTree.SelectedNode IsNot selectedNode Then SidebarTree.SelectedNode = selectedNode
@@ -427,7 +428,8 @@ Partial Public Class ExplorerForm
             _sidebarIcons(key) = 0
             Return
         End If
-        If IsDisposed OrElse Disposing OrElse (_watchedPins Is Nothing AndAlso _watchedUsage Is Nothing AndAlso _watchedRecent Is Nothing) Then
+        ' app.db を開けなかった起動でも、ツリーのフォルダのアイコンは付ける（閉じたときだけ捨てる。B-EX-11 (d)）
+        If IsDisposed OrElse Disposing Then
             image.Dispose()
             Return
         End If
@@ -840,6 +842,7 @@ Partial Public Class ExplorerForm
             Return
         End If
         SidebarTree.SelectedNode = node
+        _menuTarget = node
         Dim isGroup As Boolean = TryCast(node.Tag, SidebarGroup) IsNot Nothing
         ' フォルダの項目への貼り付け（ピン・よく使う・最近使ったのフォルダ。リンク切れ・未接続を除く。02 §4.1。M4-158）
         Dim pasteHere As Boolean = QuickAccessFolderEntry(node) IsNot Nothing
@@ -889,7 +892,8 @@ Partial Public Class ExplorerForm
             If group Is Nothing Then Continue For
             If groupNode.Text = PinStore.UncategorizedName Then showsUncategorized = True
             If current IsNot Nothing AndAlso group.GroupId = current.GroupId Then Continue For
-            Dim item As New ToolStripMenuItem(groupNode.Text) With {.Tag = group.GroupId}
+            ' グループ名の「&」は、アクセスキーの印にしない（B-EX-13）
+            Dim item As New ToolStripMenuItem(ToolStripText.Escape(groupNode.Text)) With {.Tag = group.GroupId}
             AddHandler item.Click, AddressOf MoveToGroupItem_Click
             MoveToGroupMenuItem.DropDownItems.Add(item)
         Next
@@ -932,7 +936,7 @@ Partial Public Class ExplorerForm
         Dim pinId As Long = entry.PinId
         Dim tag As Object = DirectCast(sender, ToolStripItem).Tag
         Dim groupId As Long? = If(tag Is Nothing, CType(Nothing, Long?), CLng(tag))
-        Dim name As String = DirectCast(sender, ToolStripItem).Text
+        Dim name As String = DirectCast(sender, ToolStripItem).Text.Replace("&&", "&")
         Try
             Dim moved As Boolean = Await Task.Run(Function() PinActions.MoveToGroup(pins, pinId, groupId))
             If IsDisposed Then Return
@@ -947,6 +951,16 @@ Partial Public Class ExplorerForm
 
     ''' <summary>右ボタンで押したサイドバーの項目（右クリックメニューの対象。開いたら消す）。</summary>
     Private _menuNode As TreeNode
+
+    ''' <summary>メニューを開いた項目（メニューの項目は、押した時点の選択ではなく、この項目に効かせる。B-EX-11 (b)。M4-326）。</summary>
+    Private _menuTarget As TreeNode
+
+    ''' <summary>メニューの項目が効かせる項目（メニューを開いた項目。ツリーから外れていれば、選んでいる項目）。</summary>
+    Private Function MenuTargetNode() As TreeNode
+        Dim target As TreeNode = _menuTarget
+        If target IsNot Nothing AndAlso target.TreeView Is SidebarTree Then Return target
+        Return SidebarTree.SelectedNode
+    End Function
 
     ''' <summary>右ボタンで押した後か（右クリックメニューをマウスで開いた。キーを押すと消す。M4-160）。</summary>
     Private _menuFromMouse As Boolean
@@ -968,18 +982,19 @@ Partial Public Class ExplorerForm
     End Sub
 
     Private Sub RenameGroupMenuItem_Click(sender As Object, e As EventArgs) Handles RenameGroupMenuItem.Click
-        Dim node As TreeNode = SidebarTree.SelectedNode
+        Dim node As TreeNode = MenuTargetNode()
         ' メニューが閉じて、フォーカスがサイドバーに戻ってから始める（すぐ確定・取り消しにならないように）
         If node IsNot Nothing Then BeginInvoke(New MethodInvoker(Sub() BeginSidebarEdit(node)))
     End Sub
 
     Private Sub AliasMenuItem_Click(sender As Object, e As EventArgs) Handles AliasMenuItem.Click
-        Dim node As TreeNode = SidebarTree.SelectedNode
+        Dim node As TreeNode = MenuTargetNode()
         If node IsNot Nothing Then BeginInvoke(New MethodInvoker(Sub() BeginSidebarEdit(node)))
     End Sub
 
     Private Sub RelinkMenuItem_Click(sender As Object, e As EventArgs) Handles RelinkMenuItem.Click
-        If SidebarTree.SelectedNode IsNot Nothing Then RelinkPin(SidebarTree.SelectedNode)
+        Dim node As TreeNode = MenuTargetNode()
+        If node IsNot Nothing Then RelinkPin(node)
     End Sub
 
     ''' <summary>
@@ -1059,11 +1074,13 @@ Partial Public Class ExplorerForm
     End Function
 
     Private Sub DeleteGroupMenuItem_Click(sender As Object, e As EventArgs) Handles DeleteGroupMenuItem.Click
-        If SidebarTree.SelectedNode IsNot Nothing Then DeletePinGroup(SidebarTree.SelectedNode)
+        Dim node As TreeNode = MenuTargetNode()
+        If node IsNot Nothing Then DeletePinGroup(node)
     End Sub
 
     Private Sub UnpinMenuItem_Click(sender As Object, e As EventArgs) Handles UnpinMenuItem.Click
-        If SidebarTree.SelectedNode IsNot Nothing Then UnpinNode(SidebarTree.SelectedNode)
+        Dim node As TreeNode = MenuTargetNode()
+        If node IsNot Nothing Then UnpinNode(node)
     End Sub
 
     ''' <summary>サイドバーの F2（名前を変える）と Delete（グループを消す・ピン留めを外す・よく使うから外す・履歴から削除）。M1-94a・M1-96・M1-96a。</summary>
@@ -1159,6 +1176,11 @@ Partial Public Class ExplorerForm
                 SidebarTree.LabelEdit = False
                 RunPendingSidebarReloads()
             End Sub))
+        ' 編集中に項目が外れた（祖先の読み直しなど）と、e.Node は Nothing になる。何もせずに終える（SidebarEditing が編集の印を外す。B-EX-11 (c)）
+        If e.Node Is Nothing Then
+            e.CancelEdit = True
+            Return
+        End If
         If e.Node Is _treeRenaming Then
             ' ツリーのフォルダの名前の変更（M4-159）
             _treeRenaming = Nothing

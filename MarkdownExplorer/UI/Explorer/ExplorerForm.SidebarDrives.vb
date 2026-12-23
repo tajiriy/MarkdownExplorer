@@ -203,7 +203,7 @@ Partial Public Class ExplorerForm
                 End If
                 LoadDriveInfo(root)
             Next
-            _drivesNode.Expand()
+            If Not _drivesCollapsed Then _drivesNode.Expand()
         Finally
             SidebarTree.EndUpdate()
         End Try

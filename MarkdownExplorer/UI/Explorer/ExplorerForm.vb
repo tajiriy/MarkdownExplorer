@@ -112,7 +112,7 @@ Public Class ExplorerForm
     ''' </summary>
     Friend ReadOnly Property CanReuse As Boolean
         Get
-            Return Not IsDisposed AndAlso Not _closeAfterShortcuts AndAlso Not _closeAfterZipJob
+            Return Not IsDisposed AndAlso Not _closeAfterShortcuts AndAlso Not _closeAfterZipJob AndAlso Not _closingAfterFileOperation
         End Get
     End Property
 
@@ -637,6 +637,10 @@ Public Class ExplorerForm
             GoBack()
             Return True
         End If
+        ' ツリーの削除のキー（Delete・Ctrl+D・Shift+Delete）の押し続け（キーのリピート）は捨てる。続けて消えて、兄弟・親のフォルダまで消えないように（B-EX-08）。
+        ' リピートは、WM_KEYDOWN の lParam のビット 30（前に押されていた）で分かる
+        If (msg.LParam.ToInt64() And &H40000000L) <> 0 AndAlso SidebarTree.Focused AndAlso
+           (keyData = Keys.Delete OrElse keyData = (Keys.Control Or Keys.D) OrElse keyData = (Keys.Shift Or Keys.Delete)) Then Return True
         ' ファイル操作のキー（一覧と、サイドバーのフォルダの項目にフォーカスがあるときだけ。03 §5。M3-13〜・M4-158）
         Dim fileAction As MethodInvoker = If(ListFileOperationKeyAction(keyData), SidebarFileOperationKeyAction(keyData))
         If fileAction IsNot Nothing Then

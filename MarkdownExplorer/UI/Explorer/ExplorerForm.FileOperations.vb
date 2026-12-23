@@ -325,6 +325,39 @@ Partial Public Class ExplorerForm
         Return _fileOperationRunning OrElse _pendingRename IsNot Nothing
     End Function
 
+    ''' <summary>ファイル操作の途中で閉じようとして、終わるのを待っている（B-EX-09。M4-326）。</summary>
+    Private _closingAfterFileOperation As Boolean
+
+    ''' <summary>
+    ''' コピー・移動・削除などの途中で閉じるとき: プロセスが終わると操作が途中で切れるので、閉じるのをやめて「終わってから閉じます」と出し、終えたら閉じ直す。
+    ''' OS のシャットダウン・ログオフは止めない。zip の処理・ショートカットの作成は、それぞれの処理が受ける（閉じる前に取り消す）のでここでは扱わない。
+    ''' </summary>
+    Private Sub ExplorerForm_FileOperationFormClosing(sender As Object, e As FormClosingEventArgs) Handles MyBase.FormClosing
+        If e.Cancel OrElse Not _fileOperationRunning OrElse _zipJob IsNot Nothing OrElse _shortcutCancellation IsNot Nothing Then Return
+        If e.CloseReason = CloseReason.WindowsShutDown Then Return
+        e.Cancel = True
+        MessageLabel.Text = "ファイル操作が終わってから閉じます"
+        AppServices.Log.Write(LogLevel.Info, "ファイル操作の途中で閉じようとしたので、終わってから閉じる")
+        If _closingAfterFileOperation Then Return
+        _closingAfterFileOperation = True
+        CloseWhenFileOperationEnds()
+    End Sub
+
+    ''' <summary>ファイル操作が終わるのを待って、閉じ直す（閉じるのをやめている間だけ。UI スレッドで動く）。</summary>
+    Private Async Sub CloseWhenFileOperationEnds()
+        Try
+            While Not IsDisposed AndAlso _fileOperationRunning
+                Await Task.Delay(300)
+            End While
+            _closingAfterFileOperation = False
+            If Not IsDisposed Then Close()
+        Catch ex As Exception
+            ' 想定外（記録する。Async Sub の外へ出さない）
+            _closingAfterFileOperation = False
+            AppServices.Log.Write(LogLevel.Error, "ファイル操作の終わりを待って閉じる途中で想定外のエラー", ex)
+        End Try
+    End Sub
+
     ''' <summary>path の項目の名前を変えているなら、一覧に出す新しい名前（そうでなければ Nothing）。</summary>
     Private Function PendingNameFor(path As String) As String
         Dim pending As PendingRename = _pendingRename
