@@ -478,4 +478,39 @@ Public Class EditSessionTests
         Assert.IsFalse(session.IsDirty)
     End Sub
 
+    ''' <summary>
+    ''' 先頭の <c>|</c> がない表の最初のセルを空にするとき: 空白だけにしても、リストの印・引用の中でも、行頭に <c>| </c> を足す（B-ED-04。M4-292）。
+    ''' </summary>
+    <TestMethod>
+    Public Sub EmptyingFirstCellAddsPipeInMoreForms()
+        ' 半角・全角空白だけにした
+        For Each blank As String In {" ", ChrW(&H3000), ChrW(&HA0)}
+            Dim session As EditSession = Start("a | b" & vbLf & "-|-" & vbLf & "1 | 2")
+            Dim cell As Integer = Enumerable.Range(0, session.Map.Runs.Count).First(Function(i) session.Map.Runs(i).Text = "1")
+            Type(session, cell, blank)
+            CollectionAssert.AreEqual({"a", "b", "2"}, Reparsed(session), "blank " & AscW(blank))
+        Next
+        ' リストの印と同じ行で始まる表（見出しと本文の最初のセル）
+        Dim listed As String = "- a | b" & vbLf & "  -|-" & vbLf & "  1 | 2"
+        Dim listSession As EditSession = Start(listed)
+        For Each text As String In {"a", "1"}
+            Dim cell As Integer = Enumerable.Range(0, listSession.Map.Runs.Count).First(Function(i) listSession.Map.Runs(i).Text = text)
+            Assert.AreEqual(RunEditOutcome.Applied, Type(listSession, cell, "").Outcome)
+        Next
+        Assert.IsTrue(listSession.Text.StartsWith("- | ", StringComparison.Ordinal), listSession.Text)
+        CollectionAssert.AreEqual({"b", "2"}, Reparsed(listSession), listSession.Text)
+        ' 引用の中・CRLF
+        Dim quoted As String = "> a | b" & vbCrLf & "> -|-" & vbCrLf & "> 1 | 2"
+        Dim quoteSession As EditSession = Start(quoted)
+        Dim quoteCell As Integer = Enumerable.Range(0, quoteSession.Map.Runs.Count).First(Function(i) quoteSession.Map.Runs(i).Text = "1")
+        Type(quoteSession, quoteCell, "")
+        CollectionAssert.AreEqual({"a", "b", "2"}, Reparsed(quoteSession), quoteSession.Text)
+        ' 末尾のセルを空にしても、行頭には足さない
+        Dim tail As EditSession = Start("a | b" & vbLf & "-|-" & vbLf & "1 | 2")
+        Dim tailCell As Integer = Enumerable.Range(0, tail.Map.Runs.Count).First(Function(i) tail.Map.Runs(i).Text = "2")
+        Type(tail, tailCell, "")
+        Assert.IsTrue(tail.Text.EndsWith("1 | ", StringComparison.Ordinal) OrElse tail.Text.EndsWith("1 |", StringComparison.Ordinal), tail.Text)
+        Assert.IsFalse(tail.Text.Contains("| 1"))
+    End Sub
+
 End Class

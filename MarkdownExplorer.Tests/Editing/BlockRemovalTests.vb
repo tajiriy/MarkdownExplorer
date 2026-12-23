@@ -320,4 +320,11 @@ Public Class BlockRemovalTests
         Assert.AreEqual("- a" & cr & "- c", DeleteBlock("- a" & cr & "- b" & cr & "- c", EditBlockKind.ListItem, 1))
     End Sub
 
+    ''' <summary>同じ行の項目の削除を、CRLF の文書と引用の中でも（外側の印・引用の印を残す。B-ED-05。M4-292）。</summary>
+    <TestMethod>
+    Public Sub DeletesItemStartingOnOuterItemLineInCrLfAndQuote()
+        Assert.AreEqual("- - b", DeleteBlock("- - a" & vbCrLf & "  - b", EditBlockKind.ListItem, 1))
+        Assert.AreEqual("> - - b", DeleteBlock("> - - a" & vbLf & ">   - b", EditBlockKind.ListItem, 1))
+    End Sub
+
 End Class

@@ -236,7 +236,9 @@ Namespace Editing
             Dim runBefore As String = _text.Substring(run.Start, run.Length)
             ' 先頭の | がない表の行の最初のセルを空にすると、残った | が行頭の | に読めて、2 列目が 1 列目に移る。行頭に | を足して列を保つ（B-ED-04）
             Dim pipe As String = ""
-            If run.InTable AndAlso pageText.Length = 0 AndAlso run.AtContentStart AndAlso run.AtContentEnd AndAlso OnlyBlankBefore(sourceStart) Then pipe = "| "
+            ' （中身を空白だけにしたときも、書く文字は空になる。ランの全体が空になるかで決める）
+            If run.InTable AndAlso written.Source.Length = 0 AndAlso oldStart = 0 AndAlso oldEnd = old.Length AndAlso run.AtContentStart AndAlso run.AtContentEnd AndAlso
+                OnlyBlankBefore(sourceStart) Then pipe = "| "
             _text = _text.Substring(0, sourceStart) & pipe & written.Source & _text.Substring(sourceEnd)
             Dim runStart As Integer = run.Start
             ' 足した | はランの前に置く（ランの始めは | の後ろ）。ほかのランは、足した分もずらす
@@ -253,14 +255,16 @@ Namespace Editing
             Return New RunEditResult(RunEditOutcome.Applied)
         End Function
 
-        ''' <summary>ソースの位置 position の前に、その行の中で空白と引用の印（&gt;）だけがあるか（行の最初のセルか。B-ED-04）。</summary>
+        ''' <summary>行頭の、空白・引用の印（<c>&gt;</c>）・リストの印（<c>-</c>・<c>*</c>・<c>+</c>・<c>数字.</c>・<c>数字)</c>。後ろに空白）だけの並び。</summary>
+        Private Shared ReadOnly LinePrefixOnly As New System.Text.RegularExpressions.Regex("^(?:\s|>|[-*+](?=\s)|\d{1,9}[.)](?=\s))*$", System.Text.RegularExpressions.RegexOptions.CultureInvariant)
+
+        ''' <summary>ソースの位置 position の前に、その行の中で空白・引用の印・リストの印だけがあるか（行の最初のセルか。B-ED-04）。</summary>
         Private Function OnlyBlankBefore(position As Integer) As Boolean
-            For i As Integer = position - 1 To 0 Step -1
-                Dim c As Char = _text(i)
-                If c = vbLf OrElse c = vbCr Then Return True
-                If c <> " "c AndAlso c <> vbTab AndAlso c <> ">"c Then Return False
-            Next
-            Return True
+            Dim lineStart As Integer = position
+            While lineStart > 0 AndAlso _text(lineStart - 1) <> vbLf AndAlso _text(lineStart - 1) <> vbCr
+                lineStart -= 1
+            End While
+            Return LinePrefixOnly.IsMatch(_text.Substring(lineStart, position - lineStart))
         End Function
 
         ''' <summary>
