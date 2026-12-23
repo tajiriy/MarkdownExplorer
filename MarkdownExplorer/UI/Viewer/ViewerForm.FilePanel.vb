@@ -3,6 +3,7 @@ Imports MarkdownExplorer.Core.Documents
 Imports MarkdownExplorer.Core.FileSystem
 Imports MarkdownExplorer.Core.Index
 Imports MarkdownExplorer.Core.Logging
+Imports MarkdownExplorer.Core.Notices
 Imports MarkdownExplorer.Core.Search
 Imports MarkdownExplorer.Core.Settings
 Imports MarkdownExplorer.Core.Viewer
@@ -453,16 +454,16 @@ Partial Class ViewerForm
             If IsDisposed OrElse FileTree.SelectedNode IsNot node Then Return
             If String.Equals(info.Path, _history.Current, StringComparison.OrdinalIgnoreCase) Then Return
             If _edit IsNot Nothing Then
-                MessageLabel.PlainText = PanelEditingText
+                MessageLabel.ShowOwned(PanelEditingText, StatusNoticeOwner.FilePanel)
                 Return
             End If
             If ViewerDocument.NeedsConfirmation(info.Size) Then
-                MessageLabel.PlainText = PanelLargeText
+                MessageLabel.ShowOwned(PanelLargeText, StatusNoticeOwner.FilePanel)
                 Return
             End If
             ' 選んで通っただけでダウンロードさせない（04 §9。属性はパネルを出したときのもの）
             If info.IsCloudOnly Then
-                MessageLabel.PlainText = PanelCloudText
+                MessageLabel.ShowOwned(PanelCloudText, StatusNoticeOwner.FilePanel)
                 Return
             End If
             OpenDocument(info.Path)
@@ -491,10 +492,7 @@ Partial Class ViewerForm
 
     ''' <summary>キーで選んだだけでは開かなかった知らせ・フォルダを開いて出す文書がなかった知らせ（M4-101）を消す（次にパネルで選んだ・開いたとき）。</summary>
     Private Sub ClearPanelNotice()
-        Dim text As String = MessageLabel.PlainText
-        If text = PanelLargeText OrElse text = PanelCloudText OrElse text = PanelEditingText OrElse text = FolderNoMarkdownStatus OrElse text = FolderUnreadableStatus Then
-            MessageLabel.PlainText = ""
-        End If
+        MessageLabel.ClearIfOwnedBy(StatusNoticeOwner.FilePanel)
     End Sub
 
     ''' <summary>
@@ -651,7 +649,7 @@ Partial Class ViewerForm
         Dim notice As String = If(_edit IsNot Nothing, PanelEditingText,
                                   If(ViewerDocument.NeedsConfirmation(info.Size), PanelLargeText, If(info.IsCloudOnly, PanelCloudText, Nothing)))
         If notice IsNot Nothing Then
-            MessageLabel.PlainText = notice
+            MessageLabel.ShowOwned(notice, StatusNoticeOwner.FilePanel)
             ShowFolderNotice(FolderChooseText, notice)
             Return
         End If
@@ -674,7 +672,7 @@ Partial Class ViewerForm
     ''' </summary>
     Private Sub ShowFolderNotice(bodyText As String, statusText As String)
         If _history.Current IsNot Nothing Then
-            MessageLabel.PlainText = statusText
+            MessageLabel.ShowOwned(statusText, StatusNoticeOwner.FilePanel)
             Return
         End If
         _folderNotice = bodyText

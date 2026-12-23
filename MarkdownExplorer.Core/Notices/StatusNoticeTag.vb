@@ -25,6 +25,8 @@
         UserStyle
         ''' <summary>ビューワの自動リロードの知らせ（削除された・表示できなかったなど）。</summary>
         AutoReload
+        ''' <summary>ビューワのファイルパネルの知らせ（選んだだけでは開かない・フォルダに Markdown がない・フォルダを読めない。次にパネルで選んだ・開いたときに消す。M4-363d）。</summary>
+        FilePanel
     End Enum
 
     ''' <summary>
