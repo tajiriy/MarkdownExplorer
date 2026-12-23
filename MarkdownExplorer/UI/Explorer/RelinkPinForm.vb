@@ -13,14 +13,10 @@ Public Class RelinkPinForm
         Icon = AppIcons.Application
     End Sub
 
-    ''' <summary>窓を最初から拡大率の違うモニターに作ったときの手当て（子のハンドルを作る前に、システムの DPI のモニターへ置く。M4-371）。</summary>
-    Private Sub RelinkPinForm_HandleCreated(sender As Object, e As EventArgs) Handles MyBase.HandleCreated
-        DpiHandles.MoveToSystemDpiMonitor(Me)
-    End Sub
 
-    ''' <summary>隠した部品（開いていないページ・タブなど）にも、DPI の変化の知らせが届くように、ハンドルを作っておく（M4-371）。</summary>
+    ''' <summary>窓が最初から拡大率の違うモニターにあれば、DPI の変化の知らせを自分で送って、WinForms に拡大させる（M4-371）。</summary>
     Private Sub RelinkPinForm_Load(sender As Object, e As EventArgs) Handles MyBase.Load
-        DpiHandles.EnsureCreated(Me)
+        DpiHandles.SyncToMonitor(Me, keepBounds:=False)
     End Sub
 
     ''' <summary>pinPath のピンの付け替え先の候補 candidates（近い順）を出す。</summary>

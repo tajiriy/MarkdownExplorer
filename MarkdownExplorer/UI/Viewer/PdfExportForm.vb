@@ -81,10 +81,6 @@ Public Class PdfExportForm
         Icon = AppIcons.Application
     End Sub
 
-    ''' <summary>窓を最初から拡大率の違うモニターに作ったときの手当て（子のハンドルを作る前に、システムの DPI のモニターへ置く。M4-371）。</summary>
-    Private Sub PdfExportForm_HandleCreated(sender As Object, e As EventArgs) Handles MyBase.HandleCreated
-        DpiHandles.MoveToSystemDpiMonitor(Me)
-    End Sub
 
     ''' <summary>文書のファイル名。</summary>
     Private ReadOnly Property DocumentName As String
@@ -94,8 +90,8 @@ Public Class PdfExportForm
     End Property
 
     Private Sub PdfExportForm_Load(sender As Object, e As EventArgs) Handles MyBase.Load
-        ' 隠した部品（開いていないページ・タブなど）にも、DPI の変化の知らせが届くように、ハンドルを作っておく（M4-371）
-        DpiHandles.EnsureCreated(Me)
+        ' 窓が最初から拡大率の違うモニターにあれば、DPI の変化の知らせを自分で送って、WinForms に拡大させる（位置の中心は保つ。M4-371）
+        DpiHandles.SyncToMonitor(Me, keepBounds:=False)
         Text = "PDF に出力 - " & DocumentName
         PlaceOverOwner()
         _settings = AppServices.Settings.PdfExport.Clone()
