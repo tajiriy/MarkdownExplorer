@@ -103,6 +103,18 @@ Friend NotInheritable Class DpiHandles
     End Function
 
     ''' <summary>
+    ''' place（窓を置く処理。Location・Bounds を入れる）を行い、その中でフォームの DPI が変わったら（拡大率の違うモニターへ移り、OS の知らせで WinForms が
+    ''' 大きさを替えた。知らせは左上を保って大きさだけを替える）、替わった後の大きさでもう一度行う。持ち主の中央など、自分の大きさで位置を決める窓を、
+    ''' フォームの Load で置くときに使う（<see cref="SyncToMonitor"/> の後）。DPI が変わらなければ、place は 1 回だけ。
+    ''' </summary>
+    Friend Shared Sub PlaceAcrossMonitors(form As Form, place As Action)
+        If form Is Nothing OrElse place Is Nothing Then Return
+        Dim before As Integer = form.DeviceDpi
+        place()
+        If form.DeviceDpi <> before Then place()
+    End Sub
+
+    ''' <summary>
     ''' フォームの DPI が変わった（OS の本物の知らせでも、<see cref="SyncToMonitor"/> の知らせでも来る。WinForms がフォームを拡大する前）。窓のない子は知らせを
     ''' 受けないので、指定したフォントを自分で拡大する（窓のある子は、WinForms が子への知らせで拡大している）。右クリックのメニューは、フォームの子では
     ''' ないので、<see cref="UiFonts"/> が当てたフォントを同じ比で拡大する。
