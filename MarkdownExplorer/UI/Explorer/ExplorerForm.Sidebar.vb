@@ -510,7 +510,7 @@ Partial Public Class ExplorerForm
     Private Async Sub TogglePinForSelection()
         Dim pins As PinStore = _watchedPins
         If pins Is Nothing Then
-            MessageLabel.Text = "ピン留めを使えません（app.db を開けませんでした）"
+            MessageLabel.PlainText = "ピン留めを使えません（app.db を開けませんでした）"
             Return
         End If
         ' 確かめている間に、また押されても重ねない（ダイアログが 2 つ出る・外した後に足し直す、を防ぐ）
@@ -530,10 +530,10 @@ Partial Public Class ExplorerForm
         If items.Count = 0 Then
             ' サイドバーのグループ・節の見出しは、ピン留めできない（03 §5。M1-98b）
             If SidebarCommandActive() Then
-                MessageLabel.Text = "ピン留めする項目を選んでください（見出しはピン留めできません）"
+                MessageLabel.PlainText = "ピン留めする項目を選んでください（見出しはピン留めできません）"
             ElseIf ActivePane.IsShowingDrives Then
                 ' ドライブの一覧で行を選んでいない（表示中の場所には効かせない。02 §5.7。M4-273）
-                MessageLabel.Text = DriveListSelectNotice
+                MessageLabel.PlainText = DriveListSelectNotice
             End If
             Return
         End If
@@ -549,7 +549,7 @@ Partial Public Class ExplorerForm
                 aliased = Await Task.Run(Function() PinActions.AliasedPinsToRemove(pins, items, AddressOf AppServices.ResolveNotation))
             Catch ex As Exception
                 AppServices.Log.Write(LogLevel.Warning, "ピン留め・解除の前に、ピンを読めなかった", ex)
-                If Not IsDisposed Then MessageLabel.Text = "ピン留め・解除できませんでした（" & ex.Message & "）"
+                If Not IsDisposed Then MessageLabel.PlainText = "ピン留め・解除できませんでした（" & ex.Message & "）"
                 Return
             End Try
             If IsDisposed Then Return
@@ -632,18 +632,18 @@ Partial Public Class ExplorerForm
         Catch ex As Exception
             ' データベースに書けなかった（使用中など）・グループが消えていた。記録して知らせる
             AppServices.Log.Write(LogLevel.Warning, "ピン留め・解除できなかった", ex)
-            If Not IsDisposed Then MessageLabel.Text = "ピン留め・解除できませんでした（" & ex.Message & "）"
+            If Not IsDisposed Then MessageLabel.PlainText = "ピン留め・解除できませんでした（" & ex.Message & "）"
             Return
         End Try
         If IsDisposed Then Return
         If result.Pinned > 0 Then
-            MessageLabel.Text = String.Format(Globalization.CultureInfo.CurrentCulture, "ピン留めしました（{0:N0} 件）", result.Pinned)
+            MessageLabel.PlainText = String.Format(Globalization.CultureInfo.CurrentCulture, "ピン留めしました（{0:N0} 件）", result.Pinned)
         ElseIf result.Unpinned > 0 Then
-            MessageLabel.Text = String.Format(Globalization.CultureInfo.CurrentCulture, "ピン留めを外しました（{0:N0} 件）", result.Unpinned)
+            MessageLabel.PlainText = String.Format(Globalization.CultureInfo.CurrentCulture, "ピン留めを外しました（{0:N0} 件）", result.Unpinned)
         ElseIf result.Moved > 0 Then
-            MessageLabel.Text = String.Format(Globalization.CultureInfo.CurrentCulture, "ピンをグループへ動かしました（{0:N0} 件）", result.Moved)
+            MessageLabel.PlainText = String.Format(Globalization.CultureInfo.CurrentCulture, "ピンをグループへ動かしました（{0:N0} 件）", result.Moved)
         Else
-            MessageLabel.Text = "すでにピン留めしています"
+            MessageLabel.PlainText = "すでにピン留めしています"
         End If
     End Sub
 
@@ -763,7 +763,7 @@ Partial Public Class ExplorerForm
         Catch ex As Exception
             ' ほかのウィンドウで消した・データベースに書けない。記録して知らせる（読み直しで今の並びに戻る）
             AppServices.Log.Write(LogLevel.Warning, "ピン・グループを動かせなかった", ex)
-            If Not IsDisposed Then MessageLabel.Text = "ピン・グループを動かせませんでした（" & ex.Message & "）"
+            If Not IsDisposed Then MessageLabel.PlainText = "ピン・グループを動かせませんでした（" & ex.Message & "）"
             LoadPins()
         End Try
     End Sub
@@ -843,6 +843,14 @@ Partial Public Class ExplorerForm
         End If
         SidebarTree.SelectedNode = node
         _menuTarget = node
+        _menuTargetKey = PinNodeKey(node)
+        Dim menuEntry As SidebarEntry = TryCast(node.Tag, SidebarEntry)
+        _menuTargetPath = If(menuEntry Is Nothing, Nothing, menuEntry.Path)
+        Dim sectionRoot As TreeNode = node
+        While sectionRoot.Parent IsNot Nothing
+            sectionRoot = sectionRoot.Parent
+        End While
+        _menuTargetSection = sectionRoot
         Dim isGroup As Boolean = TryCast(node.Tag, SidebarGroup) IsNot Nothing
         ' フォルダの項目への貼り付け（ピン・よく使う・最近使ったのフォルダ。リンク切れ・未接続を除く。02 §4.1。M4-158）
         Dim pasteHere As Boolean = QuickAccessFolderEntry(node) IsNot Nothing
@@ -940,11 +948,11 @@ Partial Public Class ExplorerForm
         Try
             Dim moved As Boolean = Await Task.Run(Function() PinActions.MoveToGroup(pins, pinId, groupId))
             If IsDisposed Then Return
-            MessageLabel.Text = If(moved, "ピンを「" & name & "」へ動かしました", "ピンが見つからないので、動かしませんでした")
+            MessageLabel.PlainText = If(moved, "ピンを「" & name & "」へ動かしました", "ピンが見つからないので、動かしませんでした")
             If Not moved Then LoadPins()
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Warning, "ピンをグループへ動かせなかった", ex)
-            If Not IsDisposed Then MessageLabel.Text = "ピンを動かせませんでした（" & ex.Message & "）"
+            If Not IsDisposed Then MessageLabel.PlainText = "ピンを動かせませんでした（" & ex.Message & "）"
             LoadPins()
         End Try
     End Sub
@@ -955,11 +963,51 @@ Partial Public Class ExplorerForm
     ''' <summary>メニューを開いた項目（メニューの項目は、押した時点の選択ではなく、この項目に効かせる。B-EX-11 (b)。M4-326）。</summary>
     Private _menuTarget As TreeNode
 
-    ''' <summary>メニューの項目が効かせる項目（メニューを開いた項目。ツリーから外れていれば、選んでいる項目）。</summary>
+    Private _menuTargetKey As String
+    Private _menuTargetPath As String
+    Private _menuTargetSection As TreeNode
+
+    ''' <summary>メニューが閉じた。開いた項目を忘れる（次に開くまで、メニューの項目は効かせる先を持たない）。</summary>
+    Private Sub SidebarMenu_ForgetTarget(sender As Object, e As ToolStripDropDownClosedEventArgs) Handles SidebarMenu.Closed
+        _menuTarget = Nothing
+        _menuTargetKey = Nothing
+        _menuTargetPath = Nothing
+        _menuTargetSection = Nothing
+    End Sub
+
+    ''' <summary>
+    ''' メニューの項目が効かせる項目（メニューを開いた項目）。メニューを出している間にツリーを読み直して項目が外れていたら、同じピン・グループ（ID）、
+    ''' よく使う・最近使ったなら同じ場所の項目を引き直す。見つからなければ、別の項目に当てずに Nothing を返し、知らせる（B-EX-11 (b)）。
+    ''' メニューを開いた項目がなければ（キーボードなど）、選んでいる項目。
+    ''' </summary>
     Private Function MenuTargetNode() As TreeNode
         Dim target As TreeNode = _menuTarget
-        If target IsNot Nothing AndAlso target.TreeView Is SidebarTree Then Return target
-        Return SidebarTree.SelectedNode
+        If target Is Nothing Then Return SidebarTree.SelectedNode
+        If target.TreeView Is SidebarTree Then Return target
+        Dim section As TreeNode = _menuTargetSection
+        If section IsNot Nothing AndAlso section.TreeView Is SidebarTree Then
+            Dim found As TreeNode = FindMenuTargetUnder(section)
+            If found IsNot Nothing Then
+                _menuTarget = found
+                Return found
+            End If
+        End If
+        MessageLabel.PlainText = "項目が変わったので、もう一度右クリックしてください"
+        Return Nothing
+    End Function
+
+    Private Function FindMenuTargetUnder(parent As TreeNode) As TreeNode
+        For Each child As TreeNode In parent.Nodes
+            If _menuTargetKey IsNot Nothing Then
+                If PinNodeKey(child) = _menuTargetKey Then Return child
+            ElseIf _menuTargetPath IsNot Nothing Then
+                Dim entry As SidebarEntry = TryCast(child.Tag, SidebarEntry)
+                If entry IsNot Nothing AndAlso String.Equals(entry.Path, _menuTargetPath, StringComparison.OrdinalIgnoreCase) Then Return child
+            End If
+            Dim nested As TreeNode = FindMenuTargetUnder(child)
+            If nested IsNot Nothing Then Return nested
+        Next
+        Return Nothing
     End Function
 
     ''' <summary>右ボタンで押した後か（右クリックメニューをマウスで開いた。キーを押すと消す。M4-160）。</summary>
@@ -1021,10 +1069,10 @@ Partial Public Class ExplorerForm
         Dim service As IndexService = AppServices.Index
         Dim store As IndexStore = If(service Is Nothing, Nothing, service.Store)
         If store Is Nothing Then
-            MessageLabel.Text = "索引を読み込んでから付け替えてください"
+            MessageLabel.PlainText = "索引を読み込んでから付け替えてください"
             Return
         End If
-        MessageLabel.Text = "付け替える先を索引から探しています…"
+        MessageLabel.PlainText = "付け替える先を索引から探しています…"
         Dim candidates As List(Of String)
         Dim pinnedCount As Integer = 0
         Try
@@ -1038,15 +1086,15 @@ Partial Public Class ExplorerForm
                 End Function)
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Warning, "ピンの付け替え先を探せなかった: " & entry.Path, ex)
-            If Not IsDisposed Then MessageLabel.Text = "付け替える先を探せませんでした（" & ex.Message & "）"
+            If Not IsDisposed Then MessageLabel.PlainText = "付け替える先を探せませんでした（" & ex.Message & "）"
             Return
         End Try
         If IsDisposed Then Return
         If candidates.Count = 0 Then
-            MessageLabel.Text = If(pinnedCount > 0, "同じ名前の場所は、どれもピン留め済みです: ", "索引に同じ名前の場所が見つかりません: ") & LocationName(entry.DisplayPath)
+            MessageLabel.PlainText = If(pinnedCount > 0, "同じ名前の場所は、どれもピン留め済みです: ", "索引に同じ名前の場所が見つかりません: ") & LocationName(entry.DisplayPath)
             Return
         End If
-        MessageLabel.Text = ""
+        MessageLabel.PlainText = ""
         Dim target As String
         ' 元の場所は、候補（索引の表記）と見比べられるように、照合用の表記で出す（付け替えると表示用の表記は消える。07 §1 #315）
         Using dialog As New RelinkPinForm(entry.Path, candidates)
@@ -1058,18 +1106,18 @@ Partial Public Class ExplorerForm
             Dim changed As Boolean = Await Task.Run(Function() pins.ChangePinPath(entry.PinId, target, entry.IsFolder))
             If IsDisposed Then Return
             If changed Then
-                MessageLabel.Text = "ピンを付け替えました: " & target
+                MessageLabel.PlainText = "ピンを付け替えました: " & target
             Else
                 ' ほかのウィンドウで外していた。今の並びに戻す
-                MessageLabel.Text = "ピンが見つからないので、付け替えませんでした"
+                MessageLabel.PlainText = "ピンが見つからないので、付け替えませんでした"
                 LoadPins()
             End If
         Catch ex As PinAlreadyExistsException
             ' 選んでいる間に、ほかのウィンドウでその場所をピン留めした
-            If Not IsDisposed Then MessageLabel.Text = "その場所は、もうピン留めしています: " & target
+            If Not IsDisposed Then MessageLabel.PlainText = "その場所は、もうピン留めしています: " & target
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Warning, "ピンを付け替えられなかった: " & entry.Path, ex)
-            If Not IsDisposed Then MessageLabel.Text = "ピンを付け替えられませんでした（" & ex.Message & "）"
+            If Not IsDisposed Then MessageLabel.PlainText = "ピンを付け替えられませんでした（" & ex.Message & "）"
         End Try
     End Function
 
@@ -1197,26 +1245,26 @@ Partial Public Class ExplorerForm
         Dim name As String = e.Label.Trim()
         If name.Length = 0 Then
             e.CancelEdit = True
-            MessageLabel.Text = "グループの名前が空なので、変えませんでした"
+            MessageLabel.PlainText = "グループの名前が空なので、変えませんでした"
             Return
         End If
         If name = PinStore.UncategorizedName AndAlso e.Node.Text <> PinStore.UncategorizedName Then
             ' 「未分類」はアプリが使う名前（空のときは出さないので、同じ名前のグループが消えて見えなくなる。02 §4.2、M1-98b）
             e.CancelEdit = True
-            MessageLabel.Text = "「" & PinStore.UncategorizedName & "」はアプリが使う名前なので、付けられません"
+            MessageLabel.PlainText = "「" & PinStore.UncategorizedName & "」はアプリが使う名前なので、付けられません"
             Return
         End If
         Try
             Dim renamed As Boolean = Await Task.Run(Function() pins.RenameGroup(group.GroupId, name))
             If Not renamed AndAlso Not IsDisposed Then
                 ' ほかのウィンドウで消していた。今の並びに戻す
-                MessageLabel.Text = "グループが見つからないので、名前を変えませんでした"
+                MessageLabel.PlainText = "グループが見つからないので、名前を変えませんでした"
                 LoadPins()
             End If
         Catch ex As Exception
             ' 長すぎる名前・ほかのウィンドウで消した・データベースに書けない。記録して知らせ、今の名前に戻す
             AppServices.Log.Write(LogLevel.Warning, "グループの名前を変えられなかった", ex)
-            If Not IsDisposed Then MessageLabel.Text = "グループの名前を変えられませんでした（" & ex.Message & "）"
+            If Not IsDisposed Then MessageLabel.PlainText = "グループの名前を変えられませんでした（" & ex.Message & "）"
             LoadPins()
         End Try
     End Sub
@@ -1242,14 +1290,14 @@ Partial Public Class ExplorerForm
             changed = Await Task.Run(Function() pins.SetAlias(entry.PinId, text))
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Warning, "ピンの別名を変えられなかった", ex)
-            If Not IsDisposed Then MessageLabel.Text = "別名を変えられませんでした（" & ex.Message & "）"
+            If Not IsDisposed Then MessageLabel.PlainText = "別名を変えられませんでした（" & ex.Message & "）"
             LoadPins()
             Return
         End Try
         If IsDisposed Then Return
         If Not changed Then
             ' ほかのウィンドウで外していた。今の並びに戻す
-            MessageLabel.Text = "ピンが見つからないので、別名を変えませんでした"
+            MessageLabel.PlainText = "ピンが見つからないので、別名を変えませんでした"
             LoadPins()
             Return
         End If
@@ -1274,11 +1322,11 @@ Partial Public Class ExplorerForm
         End If
         If IsDisposed Then Return
         If text.Length = 0 Then
-            MessageLabel.Text = "別名を外しました: " & entry.DisplayPath
+            MessageLabel.PlainText = "別名を外しました: " & entry.DisplayPath
         ElseIf inIndex Then
-            MessageLabel.Text = "別名を付けました: " & text
+            MessageLabel.PlainText = "別名を付けました: " & text
         Else
-            MessageLabel.Text = "別名を付けました（この場所は索引にないので、別名では検索に出ません）: " & text
+            MessageLabel.PlainText = "別名を付けました（この場所は索引にないので、別名では検索に出ません）: " & text
         End If
     End Sub
 
@@ -1301,7 +1349,7 @@ Partial Public Class ExplorerForm
                 End Function)
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Warning, "ピンのグループを作れなかった", ex)
-            If Not IsDisposed Then MessageLabel.Text = "グループを作れませんでした（" & ex.Message & "）"
+            If Not IsDisposed Then MessageLabel.PlainText = "グループを作れませんでした（" & ex.Message & "）"
             Return
         End Try
         If IsDisposed Then Return
@@ -1345,7 +1393,7 @@ Partial Public Class ExplorerForm
             Await Task.Run(Sub() pins.DeleteGroup(group.GroupId, deletePins))
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Warning, "ピンのグループを消せなかった", ex)
-            If Not IsDisposed Then MessageLabel.Text = "グループを消せませんでした（" & ex.Message & "）"
+            If Not IsDisposed Then MessageLabel.PlainText = "グループを消せませんでした（" & ex.Message & "）"
         End Try
     End Sub
 
@@ -1358,10 +1406,10 @@ Partial Public Class ExplorerForm
         If entry.Alias IsNot Nothing AndAlso Not ConfirmUnpinAliased({entry.Alias}) Then Return
         Try
             Await Task.Run(Function() pins.RemovePin(entry.PinId))
-            If Not IsDisposed Then MessageLabel.Text = "ピン留めを外しました: " & entry.DisplayPath
+            If Not IsDisposed Then MessageLabel.PlainText = "ピン留めを外しました: " & entry.DisplayPath
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Warning, "ピン留めを外せなかった", ex)
-            If Not IsDisposed Then MessageLabel.Text = "ピン留めを外せませんでした（" & ex.Message & "）"
+            If Not IsDisposed Then MessageLabel.PlainText = "ピン留めを外せませんでした（" & ex.Message & "）"
         End Try
     End Sub
 

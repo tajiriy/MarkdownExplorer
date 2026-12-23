@@ -98,7 +98,7 @@ Partial Public Class ExplorerForm
                 AppServices.Log.Write(LogLevel.Error, "開く途中で想定外のエラー: " & fullPath, ex)
             End If
             ' 長いパスを OS が扱えなかったときは、その旨を出す（01 §7.3。関連付けアプリが開けなかったときは成功が返るので、アプリ側の表示に任せる。M3-29a）
-            If Not IsDisposed Then MessageLabel.Text = "開けません: " & entry.Name & "（" & If(ShellPathLimit.Describe(ex, {fullPath}), ex.Message) & "）"
+            If Not IsDisposed Then MessageLabel.PlainText = "開けません: " & entry.Name & "（" & If(ShellPathLimit.Describe(ex, {fullPath}), ex.Message) & "）"
             If fromSearch AndAlso Not IsDisposed AndAlso TypeOf ex Is ComponentModel.Win32Exception Then HandleSearchOpenFailure(pane, failurePath, ex)
         End Try
     End Sub
@@ -123,11 +123,11 @@ Partial Public Class ExplorerForm
         Dim navigation As Integer = pane.NavigationVersion
         ' ネットワークが遅いと確かめに時間がかかるので、その間は知らせる（開いたら消す）
         Dim checking As String = "場所を確かめています: " & displayPath
-        MessageLabel.Text = checking
+        MessageLabel.PlainText = checking
         Try
             Dim target As String = Await AppServices.ChooseOpenPathAsync(displayPath, path)
             If IsDisposed Then Return
-            If MessageLabel.Text = checking Then MessageLabel.Text = ""
+            If MessageLabel.PlainText = checking Then MessageLabel.PlainText = ""
             If version <> _displayOpenVersion OrElse (movesHere AndAlso navigation <> pane.NavigationVersion) Then Return
             Dim notice As String = Nothing
             If Not String.Equals(target, displayPath, StringComparison.Ordinal) Then
@@ -137,11 +137,11 @@ Partial Public Class ExplorerForm
             ' このウィンドウの表示を替えるもの（movesHere）は、呼び出し元が確かめ始めたペインで開く（版を確かめたので、アクティブなペインのまま。アクティブな
             ' ペインを替えると離れるペインの版を上げる。M4-172 のレビュー）
             open(target, notice)
-            If notice IsNot Nothing AndAlso Not IsDisposed Then MessageLabel.Text = notice
+            If notice IsNot Nothing AndAlso Not IsDisposed Then MessageLabel.PlainText = notice
         Catch ex As Exception
             ' 想定外（開く処理の途中など）。記録して知らせる（Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Error, "表示用の表記で開く途中で想定外のエラー: " & displayPath, ex)
-            If Not IsDisposed Then MessageLabel.Text = "開けませんでした（ログを確認してください）: " & displayPath
+            If Not IsDisposed Then MessageLabel.PlainText = "開けませんでした（ログを確認してください）: " & displayPath
         End Try
     End Sub
 

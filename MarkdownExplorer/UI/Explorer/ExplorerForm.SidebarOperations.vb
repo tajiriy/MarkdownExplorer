@@ -67,11 +67,11 @@ Partial Public Class ExplorerForm
         Dim paths As New List(Of String) From {path}
         Try
             FileClipboard.SetFiles(paths, cut)
-            MessageLabel.Text = ItemsText(paths) & If(cut, " を切り取りました", " をコピーしました")
+            MessageLabel.PlainText = ItemsText(paths) & If(cut, " を切り取りました", " をコピーしました")
         Catch ex As Runtime.InteropServices.ExternalException
             ' ほかのアプリがクリップボードを開いたまま（想定内）
             AppServices.Log.Write(LogLevel.Warning, "フォルダをクリップボードに入れられなかった", ex)
-            MessageLabel.Text = If(cut, "切り取れませんでした", "コピーできませんでした") & "（ほかのアプリがクリップボードを使っています）"
+            MessageLabel.PlainText = If(cut, "切り取れませんでした", "コピーできませんでした") & "（ほかのアプリがクリップボードを使っています）"
         End Try
     End Sub
 
@@ -86,11 +86,23 @@ Partial Public Class ExplorerForm
     ''' その祖先なら、先に一覧の監視を外し、消したら親へ移る。終えたら、親の下を読み直す（消えた項目を除く。索引への反映と一緒に。M4-161）。
     ''' </summary>
     Private Async Sub DeleteTreeFolder(path As String, toRecycleBin As Boolean)
+        Try
+            Await DeleteTreeFolderCore(path, toRecycleBin)
+        Catch ex As Exception
+            ' 想定外（記録して知らせる。Async Sub の外へ出さない。B-EX-12 (c)）
+            AppServices.Log.Write(LogLevel.Error, "ツリーのフォルダの削除の途中で想定外のエラー", ex)
+            If Not IsDisposed Then MessageLabel.PlainText = "削除できませんでした（ログを確認してください）"
+        End Try
+    End Sub
+
+    Private Async Function DeleteTreeFolderCore(path As String, toRecycleBin As Boolean) As Task
         If FileOperationBusy() OrElse IsRenaming() OrElse IsDisposed Then Return
         Dim paths As New List(Of String) From {path}
-        ' 消す項目を選んでいたら、消した後は親を選ぶ（隣の兄弟に選択が移って、続けて消さないように。B-EX-08）
-        Dim deleted As TreeNode = SidebarTree.SelectedNode
-        Dim wasSelected As Boolean = deleted IsNot Nothing AndAlso String.Equals(DriveTreePath(deleted), path, StringComparison.OrdinalIgnoreCase)
+        ' 消す項目を選んでいたら、消した後は親を選ぶ（隣の兄弟に選択が移って、続けて消さないように。B-EX-08）。消す前に親のパスを覚え、
+        ' 消した後に、そのパスの項目を引き直す（ツリーが先に読み直されても、項目の参照に頼らない）
+        Dim selectedNode As TreeNode = SidebarTree.SelectedNode
+        Dim wasSelected As Boolean = selectedNode IsNot Nothing AndAlso String.Equals(DriveTreePath(selectedNode), path, StringComparison.OrdinalIgnoreCase)
+        Dim parentPath As String = If(wasSelected, FolderPath.Normalize(FolderPath.GetParent(path)), Nothing)
         Dim held As List(Of String) = BeginRelocation(paths)
         Dim result As FileOperationResult = Await RunFileOperationAsync(
             If(toRecycleBin, "ごみ箱へ移動", "完全に削除"), paths, If(toRecycleBin, ShellFileOperation.FOF_ALLOWUNDO, 0UI),
@@ -98,10 +110,23 @@ Partial Public Class ExplorerForm
             ItemsText(paths) & If(toRecycleBin, " をごみ箱へ移しました", " を完全に削除しました"), "削除を取り消しました", "削除できませんでした")
         FollowRelocation(held, {New KeyValuePair(Of String, String)(path, Nothing)})
         If result Is Nothing Then Return
-        If wasSelected AndAlso Not IsDisposed AndAlso deleted.TreeView Is SidebarTree AndAlso deleted.Parent IsNot Nothing AndAlso SidebarTree.SelectedNode Is deleted Then SidebarTree.SelectedNode = deleted.Parent
+        If wasSelected AndAlso Not IsDisposed AndAlso parentPath IsNot Nothing Then SelectTreeFolderByPath(parentPath)
         ReflectInIndex({FolderPath.GetParent(path)})
         If IsDisposed Then Return
         AfterFileOperation(ActivePane, paths)
+    End Function
+
+    ''' <summary>ツリー（ドライブ／ネットワークの節とピンの下）で、<see cref="FolderPath.Normalize(String)"/> の形のパスが path のフォルダの項目を選ぶ（なければ何もしない）。</summary>
+    Private Sub SelectTreeFolderByPath(path As String)
+        For Each section As TreeNode In {_drivesNode, _pinsNode}
+            If section Is Nothing Then Continue For
+            For Each node As TreeNode In SidebarFolderNodes(section)
+                If String.Equals(TreeFolderPath(node), path, StringComparison.OrdinalIgnoreCase) Then
+                    SidebarTree.SelectedNode = node
+                    Return
+                End If
+            Next
+        Next
     End Sub
 
     ''' <summary>
@@ -191,11 +216,11 @@ Partial Public Class ExplorerForm
             If String.Equals(newName, oldName, StringComparison.Ordinal) Then Return
             Dim problem As String = FileNameProblemText(newName)
             If problem IsNot Nothing Then
-                MessageLabel.Text = problem
+                MessageLabel.PlainText = problem
                 Return
             End If
             If FileOperationBusy() Then
-                MessageLabel.Text = "ほかのファイル操作の途中なので、名前を変えませんでした"
+                MessageLabel.PlainText = "ほかのファイル操作の途中なので、名前を変えませんでした"
                 Return
             End If
             newPath = IO.Path.Combine(parent, newName)
@@ -209,7 +234,7 @@ Partial Public Class ExplorerForm
                 Dim exists As Boolean = Await Task.Run(Function() ItemExists(newPath))
                 If IsDisposed Then Return
                 If exists Then
-                    MessageLabel.Text = "「" & newName & "」がもうあるので、名前を変えませんでした"
+                    MessageLabel.PlainText = "「" & newName & "」がもうあるので、名前を変えませんでした"
                     Return
                 End If
             End If
@@ -239,7 +264,7 @@ Partial Public Class ExplorerForm
         Catch ex As Exception
             ' 想定外（想定内の失敗は RunFileOperationAsync が知らせる）。記録して知らせる（Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Error, "ツリーのフォルダの名前を変える途中で想定外のエラー: " & oldPath, ex)
-            If Not IsDisposed Then MessageLabel.Text = "名前を変えられませんでした（ログを確認してください）"
+            If Not IsDisposed Then MessageLabel.PlainText = "名前を変えられませんでした（ログを確認してください）"
         Finally
             If holding Then _fileOperationRunning = False
             EndRelocation(held, rewatch:=True)

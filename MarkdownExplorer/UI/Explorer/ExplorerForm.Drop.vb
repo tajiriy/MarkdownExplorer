@@ -320,7 +320,7 @@ Partial Public Class ExplorerForm
             End Select
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Error, "落とした項目を受ける途中で想定外のエラー", ex)
-            If Not IsDisposed Then MessageLabel.Text = "落とした項目を受け取れませんでした（ログを確認してください）"
+            If Not IsDisposed Then MessageLabel.PlainText = "落とした項目を受け取れませんでした（ログを確認してください）"
         End Try
     End Sub
 
@@ -368,7 +368,7 @@ Partial Public Class ExplorerForm
         Try
             If IsDisposed Then Return
             If FileOperationBusy() Then
-                MessageLabel.Text = "ほかのファイル操作の途中なので、" & what & "を" & If(move, "移しませんでした", "コピーしませんでした")
+                MessageLabel.PlainText = "ほかのファイル操作の途中なので、" & what & "を" & If(move, "移しませんでした", "コピーしませんでした")
                 Return
             End If
             ' 確かめている間も、ほかのファイル操作を始めない
@@ -379,13 +379,13 @@ Partial Public Class ExplorerForm
             Dim plan As PastePlan = PastePlan.Create(sources, target, move)
             Select Case plan.Problem
                 Case PasteProblem.NoItems
-                    MessageLabel.Text = what & "を入れられません"
+                    MessageLabel.PlainText = what & "を入れられません"
                     Return
                 Case PasteProblem.AlreadyThere
-                    MessageLabel.Text = "同じフォルダなので移しませんでした"
+                    MessageLabel.PlainText = "同じフォルダなので移しませんでした"
                     Return
                 Case PasteProblem.IntoItself
-                    MessageLabel.Text = "フォルダをその中には入れられません"
+                    MessageLabel.PlainText = "フォルダをその中には入れられません"
                     Return
             End Select
             Dim items As New List(Of String)(plan.Sources)
@@ -419,7 +419,7 @@ Partial Public Class ExplorerForm
         Catch ex As Exception
             ' 想定外（想定内の失敗は RunFileOperationAsync が知らせる）。記録して知らせる（Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Error, what & "のコピー・移動で想定外のエラー: " & target, ex)
-            If Not IsDisposed Then MessageLabel.Text = what & "を入れられませんでした（ログを確認してください）"
+            If Not IsDisposed Then MessageLabel.PlainText = what & "を入れられませんでした（ログを確認してください）"
         Finally
             If holding Then _fileOperationRunning = False
             ' 移さなかった（確かめで止めた・想定外のエラー）なら、外した監視を張り直す
@@ -439,7 +439,7 @@ Partial Public Class ExplorerForm
             CreateShortcuts(pane, items, folder, offerDesktop:=False)
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Error, "落とした項目のショートカットを作る途中で想定外のエラー: " & target, ex)
-            If Not IsDisposed Then MessageLabel.Text = "ショートカットを作れませんでした（ログを確認してください）"
+            If Not IsDisposed Then MessageLabel.PlainText = "ショートカットを作れませんでした（ログを確認してください）"
         End Try
     End Sub
 
@@ -536,15 +536,15 @@ Partial Public Class ExplorerForm
             RestoreDropMessage()
             Return
         End If
-        If _dropDescription Is Nothing Then _dropSavedMessage = MessageLabel.Text
+        If _dropDescription Is Nothing Then _dropSavedMessage = MessageLabel.PlainText
         _dropDescription = text
-        If MessageLabel.Text <> text Then MessageLabel.Text = text
+        If MessageLabel.PlainText <> text Then MessageLabel.PlainText = text
     End Sub
 
     ''' <summary>ステータスバーの添え書きを、出す前の知らせに戻す（その間にほかの知らせに変わっていれば、そのまま）。</summary>
     Private Sub RestoreDropMessage()
         If _dropDescription Is Nothing Then Return
-        If Not IsDisposed AndAlso MessageLabel.Text = _dropDescription Then MessageLabel.Text = _dropSavedMessage
+        If Not IsDisposed AndAlso MessageLabel.PlainText = _dropDescription Then MessageLabel.PlainText = _dropSavedMessage
         _dropDescription = Nothing
         _dropSavedMessage = Nothing
     End Sub

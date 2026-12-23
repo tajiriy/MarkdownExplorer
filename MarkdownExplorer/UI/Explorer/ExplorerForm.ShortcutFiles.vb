@@ -26,13 +26,13 @@ Partial Public Class ExplorerForm
     Private Sub CreateShortcutsForSelection()
         If IsDisposed Then Return
         If InZipView(ActivePane) OrElse ZipResultsSelected Then
-            MessageLabel.Text = ZipUnavailableNotice
+            MessageLabel.PlainText = ZipUnavailableNotice
             Return
         End If
         Dim paths As List(Of String) = SelectedItemsForOperation()
         Dim items As List(Of Tuple(Of String, Boolean)) = If(ActivePane.List.SelectedIndices.Count = 0, New List(Of Tuple(Of String, Boolean))(), SelectedItemsForPin())
         If Not IsSameParentSelection(paths, items.Select(Function(item) item.Item1).ToList()) Then
-            MessageLabel.Text = "ショートカットを作れるのは、同じフォルダの項目だけです"
+            MessageLabel.PlainText = "ショートカットを作れるのは、同じフォルダの項目だけです"
             Return
         End If
         CreateShortcuts(ActivePane, items.Select(Function(item) New ShortcutSource(item.Item1, item.Item2)).ToList(), FolderPath.GetParent(paths(0)), offerDesktop:=True)
@@ -49,7 +49,7 @@ Partial Public Class ExplorerForm
     Private Async Sub CreateShortcuts(pane As ExplorerPane, sources As List(Of ShortcutSource), folder As String, offerDesktop As Boolean)
         If IsDisposed OrElse sources.Count = 0 Then Return
         If FileOperationBusy() Then
-            MessageLabel.Text = "ほかのファイル操作の途中なので、ショートカットを作りませんでした"
+            MessageLabel.PlainText = "ほかのファイル操作の途中なので、ショートカットを作りませんでした"
             Return
         End If
         Dim target As String = folder
@@ -60,7 +60,7 @@ Partial Public Class ExplorerForm
         Dim cancellation As New CancellationTokenSource()
         _shortcutCancellation = cancellation
         _fileOperationRunning = True
-        MessageLabel.Text = "ショートカットを作っています…"
+        MessageLabel.PlainText = "ショートカットを作っています…"
         Try
             If Not Await CheckShortcutFolderAsync(folder, cancellation.Token) Then Return
             ' OS の長いパスの設定（作れない長さかの判断。01 §7.3）は、レジストリを読むので UI スレッドの外で
@@ -70,7 +70,7 @@ Partial Public Class ExplorerForm
                 ' リンクとして落とした。デスクトップには回さずに知らせる（07 §1 の 360）
                 AppServices.Log.Write(LogLevel.Info, "ショートカットを作れないフォルダに落とされた: " & folder, result.Failure)
                 If Not IsDisposed AndAlso Not cancellation.IsCancellationRequested Then
-                    MessageLabel.Text = "ここにはショートカットを作れません（" &
+                    MessageLabel.PlainText = "ここにはショートカットを作れません（" &
                                         If(TypeOf result.Failure Is UnauthorizedAccessException, "アクセスが拒否されました", "書き込みが禁止されています") & "）"
                 End If
                 result = Nothing
@@ -87,11 +87,11 @@ Partial Public Class ExplorerForm
                     If IsDisposed OrElse cancellation.IsCancellationRequested Then Return
                     onDesktop = True
                     If String.IsNullOrEmpty(target) Then
-                        MessageLabel.Text = "デスクトップのフォルダが見つかりません"
+                        MessageLabel.PlainText = "デスクトップのフォルダが見つかりません"
                         result = Nothing
                         Return
                     End If
-                    MessageLabel.Text = "ショートカットを作っています…"
+                    MessageLabel.PlainText = "ショートカットを作っています…"
                     ' デスクトップも、フォルダのリダイレクトで共有にあることがあるので確かめる
                     If Not Await CheckShortcutFolderAsync(target, cancellation.Token) Then
                         result = Nothing
@@ -106,7 +106,7 @@ Partial Public Class ExplorerForm
         Catch ex As Exception
             ' 想定外（想定内の失敗は結果に入る）。記録して知らせる（Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Error, "ショートカットを作る途中で想定外のエラー: " & folder, ex)
-            If Not IsDisposed Then MessageLabel.Text = "ショートカットを作れませんでした（ログを確認してください）"
+            If Not IsDisposed Then MessageLabel.PlainText = "ショートカットを作れませんでした（ログを確認してください）"
         Finally
             closing = cancellation.IsCancellationRequested
             _shortcutCancellation = Nothing
@@ -123,7 +123,7 @@ Partial Public Class ExplorerForm
         Catch ex As Exception
             ' 知らせ・読み直しの失敗（作ったものはディスクにある。記録して知らせる。Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Error, "ショートカットを作った後の知らせ・読み直しで想定外のエラー: " & target, ex)
-            If Not IsDisposed Then MessageLabel.Text = "ショートカットを作った後に一覧を新しくできませんでした（ログを確認してください）"
+            If Not IsDisposed Then MessageLabel.PlainText = "ショートカットを作った後に一覧を新しくできませんでした（ログを確認してください）"
         End Try
     End Sub
 
@@ -135,10 +135,10 @@ Partial Public Class ExplorerForm
         Dim status As LocationStatus = (Await WaitOrCancelAsync(AppServices.Locations.CheckAsync(folder, LocationProbe.OpenTimeout, readInsideUnavailableRoot:=True), token)).Status
         If IsDisposed Then Return False
         If status = LocationStatus.Missing Then
-            MessageLabel.Text = "フォルダが見つかりません: " & folder
+            MessageLabel.PlainText = "フォルダが見つかりません: " & folder
             Return False
         ElseIf status <> LocationStatus.Available Then
-            MessageLabel.Text = "場所にアクセスできません（未接続）: " & folder
+            MessageLabel.PlainText = "場所にアクセスできません（未接続）: " & folder
             Return False
         End If
         Return True
@@ -174,7 +174,7 @@ Partial Public Class ExplorerForm
         If IsDisposed OrElse closing Then Return
         Dim place As String = If(onDesktop, "デスクトップに", "")
         If declined Then
-            MessageLabel.Text = "ショートカットを作りませんでした"
+            MessageLabel.PlainText = "ショートカットを作りませんでした"
             Return
         ElseIf result.Failure IsNot Nothing Then
             Dim source As String = result.FailedSource.Path
@@ -188,9 +188,9 @@ Partial Public Class ExplorerForm
                 reason = If(ShellPathLimit.Describe(result.Failure, {source, target}), result.Failure.Message)
             End If
             Dim done As String = If(result.Created.Count = 0, "", "。" & result.Created.Count.ToString("N0", Globalization.CultureInfo.CurrentCulture) & " 個は作りました")
-            MessageLabel.Text = "「" & ItemsText(New List(Of String) From {source}) & "」のショートカットを" & place & "作れませんでした（" & reason & "）" & done
+            MessageLabel.PlainText = "「" & ItemsText(New List(Of String) From {source}) & "」のショートカットを" & place & "作れませんでした（" & reason & "）" & done
         ElseIf result.Created.Count > 0 Then
-            MessageLabel.Text = place & If(result.Created.Count = 1, "「" & IO.Path.GetFileName(result.Created(0)) & "」",
+            MessageLabel.PlainText = place & If(result.Created.Count = 1, "「" & IO.Path.GetFileName(result.Created(0)) & "」",
                                            result.Created.Count.ToString("N0", Globalization.CultureInfo.CurrentCulture) & " 個のショートカット") & "を作りました"
         End If
         ' 同じフォルダを表示していれば、読み直して選ぶ（名前の編集は始めない。監視していても、知らせを待たずに読み直す）
@@ -210,7 +210,7 @@ Partial Public Class ExplorerForm
     Private Async Sub CreateShortcutWithWizard()
         If IsDisposed Then Return
         If FileOperationBusy() Then
-            MessageLabel.Text = "ほかのファイル操作の途中なので、ショートカットを作りませんでした"
+            MessageLabel.PlainText = "ほかのファイル操作の途中なので、ショートカットを作りませんでした"
             Return
         End If
         ' 置いたファイルを出すのは、始めたペイン（見えていなければアクティブなペイン。04 §3）
@@ -218,7 +218,7 @@ Partial Public Class ExplorerForm
         Dim folder As String = FolderPath.Normalize(pane.Contents.Path)
         If Not pane.TabShown Then Return
         If pane.IsShowingResults OrElse InZipView(pane) OrElse folder Is Nothing Then
-            MessageLabel.Text = "ここにはショートカットを作れません"
+            MessageLabel.PlainText = "ここにはショートカットを作れません"
             Return
         End If
         Dim wizard As ShortcutWizard = Nothing
@@ -227,10 +227,10 @@ Partial Public Class ExplorerForm
             Dim status As LocationStatus = (Await AppServices.Locations.CheckAsync(folder, LocationProbe.OpenTimeout, readInsideUnavailableRoot:=True)).Status
             If IsDisposed Then Return
             If status = LocationStatus.Missing Then
-                MessageLabel.Text = "フォルダが見つかりません: " & folder
+                MessageLabel.PlainText = "フォルダが見つかりません: " & folder
                 Return
             ElseIf status <> LocationStatus.Available Then
-                MessageLabel.Text = "場所にアクセスできません（未接続）: " & folder
+                MessageLabel.PlainText = "場所にアクセスできません（未接続）: " & folder
                 Return
             End If
             wizard = Await ShortcutCreator.StartWizardAsync(folder, AppServices.Log)
@@ -238,12 +238,12 @@ Partial Public Class ExplorerForm
                                    TypeOf ex Is InvalidOperationException
             ' 置けない（読み取り専用・アクセス拒否・未接続・名前を決められない）・ウィザードを起こせない（デスクトップには回さない。02 §5.4）
             AppServices.Log.Write(LogLevel.Warning, "ショートカットのウィザードを出せなかった: " & folder, ex)
-            If Not IsDisposed Then MessageLabel.Text = "ショートカットのウィザードを出せませんでした（" & If(ShellPathLimit.Describe(ex, {folder}), ex.Message) & "）"
+            If Not IsDisposed Then MessageLabel.PlainText = "ショートカットのウィザードを出せませんでした（" & If(ShellPathLimit.Describe(ex, {folder}), ex.Message) & "）"
             Return
         Catch ex As Exception
             ' 想定外。記録して知らせる（Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Error, "ショートカットのウィザードを出す途中で想定外のエラー: " & folder, ex)
-            If Not IsDisposed Then MessageLabel.Text = "ショートカットのウィザードを出せませんでした（ログを確認してください）"
+            If Not IsDisposed Then MessageLabel.PlainText = "ショートカットのウィザードを出せませんでした（ログを確認してください）"
             Return
         Finally
             _fileOperationRunning = False
@@ -251,12 +251,12 @@ Partial Public Class ExplorerForm
         If wizard Is Nothing Then Return
         If wizard.TooLongPath IsNot Nothing Then
             AppServices.Log.Write(LogLevel.Info, "パスが長いので、ショートカットのウィザードを出さなかった: " & wizard.TooLongPath)
-            If Not IsDisposed Then MessageLabel.Text = "パスが長いので、ショートカットのウィザードを使えません"
+            If Not IsDisposed Then MessageLabel.PlainText = "パスが長いので、ショートカットのウィザードを使えません"
             Return
         End If
         AppServices.Log.Write(LogLevel.Info, "ショートカットのウィザードを出した: " & wizard.PlaceholderPath)
         If Not IsDisposed Then
-            MessageLabel.Text = "ショートカットの作成ウィザードを出しました"
+            MessageLabel.PlainText = "ショートカットの作成ウィザードを出しました"
             ' 置いたファイルを一覧に出す（監視していれば、知らせで出る）
             AfterFileOperation(ShownPaneOr(pane), New List(Of String) From {wizard.PlaceholderPath})
         End If

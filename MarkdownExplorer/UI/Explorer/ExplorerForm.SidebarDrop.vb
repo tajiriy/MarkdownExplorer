@@ -186,7 +186,7 @@ Partial Public Class ExplorerForm
         If entry Is Nothing OrElse FileOperationBusy() OrElse IsDisposed Then Return
         Dim folder As String = FolderPath.Normalize(entry.DisplayPath)
         If folder Is Nothing Then
-            MessageLabel.Text = "ここには貼り付けられません"
+            MessageLabel.PlainText = "ここには貼り付けられません"
             Return
         End If
         PasteInto(folder, entry.Path)

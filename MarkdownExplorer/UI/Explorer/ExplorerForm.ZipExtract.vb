@@ -23,7 +23,7 @@ Partial Public Class ExplorerForm
     Private Async Sub ExtractAll(zipPath As String)
         If IsDisposed OrElse String.IsNullOrEmpty(zipPath) Then Return
         If FileOperationBusy() Then
-            MessageLabel.Text = "ほかのファイル操作の途中なので、展開しませんでした"
+            MessageLabel.PlainText = "ほかのファイル操作の途中なので、展開しませんでした"
             Return
         End If
         Dim folder As String = FolderPath.GetParent(zipPath)
@@ -48,7 +48,7 @@ Partial Public Class ExplorerForm
                                                                  MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2)
                     If IsDisposed Then Return
                     If answer <> DialogResult.Yes Then
-                        MessageLabel.Text = "展開するのを取り消しました"
+                        MessageLabel.PlainText = "展開するのを取り消しました"
                         Return
                     End If
                 End If
@@ -62,7 +62,7 @@ Partial Public Class ExplorerForm
                 Dim space As String = ZipExpander.SpaceNotice(plan.TotalBytes, prepared.Item2)
                 If space IsNot Nothing Then
                     AppServices.Log.Write(LogLevel.Info, "空き容量が足りないので展開しない: " & zipPath & "（" & space & "）")
-                    MessageLabel.Text = "展開しませんでした（" & space & "）"
+                    MessageLabel.PlainText = "展開しませんでした（" & space & "）"
                     Return
                 End If
                 Dim expander As New ZipExpander(AppServices.Log)
@@ -77,16 +77,16 @@ Partial Public Class ExplorerForm
             End Using
         Catch ex As OperationCanceledException
             AppServices.Log.Write(LogLevel.Info, "展開するのを取り消した: " & zipPath)
-            If Not IsDisposed Then MessageLabel.Text = "展開するのを取り消しました"
+            If Not IsDisposed Then MessageLabel.PlainText = "展開するのを取り消しました"
         Catch ex As IO.InvalidDataException
             AppServices.Log.Write(LogLevel.Warning, "展開できなかった（zip が壊れている）: " & zipPath, ex)
-            If Not IsDisposed Then MessageLabel.Text = "展開できませんでした（zip が壊れています）"
+            If Not IsDisposed Then MessageLabel.PlainText = "展開できませんでした（zip が壊れています）"
         Catch ex As Exception When TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException
             AppServices.Log.Write(LogLevel.Warning, "展開できなかった: " & zipPath, ex)
-            If Not IsDisposed Then MessageLabel.Text = "展開できませんでした（" & ex.Message & "）"
+            If Not IsDisposed Then MessageLabel.PlainText = "展開できませんでした（" & ex.Message & "）"
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Error, "展開する途中で想定外のエラー: " & zipPath, ex)
-            If Not IsDisposed Then MessageLabel.Text = "展開できませんでした（ログを確認してください）"
+            If Not IsDisposed Then MessageLabel.PlainText = "展開できませんでした（ログを確認してください）"
         Finally
             EndZipJob(job)
         End Try
@@ -95,7 +95,7 @@ Partial Public Class ExplorerForm
         If IsDisposed Then Return
         Dim name As String = FolderPath.GetName(created)
         Dim notice As String = ZipExpander.SkipNotice(plan)
-        MessageLabel.Text = "「" & name & "」に展開しました" & If(notice Is Nothing, "", "。" & notice)
+        MessageLabel.PlainText = "「" & name & "」に展開しました" & If(notice Is Nothing, "", "。" & notice)
         ' ほかの場所へ移った・検索結果・zip の中を出しているとき、取り消した（閉じようとした）が書き終えていたときは選ばない（02 §5.6）
         Dim shown As ExplorerPane = ShownPaneOr(pane)
         If job.Cancellation.IsCancellationRequested OrElse shown.IsShowingResults OrElse IsInZip(shown) OrElse
@@ -113,7 +113,7 @@ Partial Public Class ExplorerForm
     Private Async Sub CopyZipSelection()
         If IsDisposed OrElse Not (InZipView(ActivePane) OrElse ZipResultsSelected) Then Return
         If FileOperationBusy() Then
-            MessageLabel.Text = "ほかのファイル操作の途中なので、コピーしませんでした"
+            MessageLabel.PlainText = "ほかのファイル操作の途中なので、コピーしませんでした"
             Return
         End If
         Dim location As ArchivePath = ActivePane.Archive
@@ -144,13 +144,13 @@ Partial Public Class ExplorerForm
                 plan = prepared.Item1
                 If plan.TopLevel.Count = 0 Then
                     Dim reason As String = ZipExpander.SkipNotice(plan)
-                    MessageLabel.Text = "コピーできる項目がありません" & If(reason Is Nothing, "", "（" & reason & "）")
+                    MessageLabel.PlainText = "コピーできる項目がありません" & If(reason Is Nothing, "", "（" & reason & "）")
                     Return
                 End If
                 Dim space As String = ZipExpander.SpaceNotice(plan.TotalBytes, prepared.Item2)
                 If space IsNot Nothing Then
                     AppServices.Log.Write(LogLevel.Info, "空き容量が足りないので zip から取り出さない: " & zipPath & "（" & space & "）")
-                    MessageLabel.Text = "コピーしませんでした（" & space & "）"
+                    MessageLabel.PlainText = "コピーしませんでした（" & space & "）"
                     Return
                 End If
                 target = IO.Path.Combine(copyFolder, Guid.NewGuid().ToString("N").Substring(0, 8))
@@ -164,16 +164,16 @@ Partial Public Class ExplorerForm
             End Using
         Catch ex As OperationCanceledException
             AppServices.Log.Write(LogLevel.Info, "zip から取り出すのを取り消した（コピー）: " & location.FullPath)
-            If Not IsDisposed Then MessageLabel.Text = "コピーを取り消しました"
+            If Not IsDisposed Then MessageLabel.PlainText = "コピーを取り消しました"
         Catch ex As IO.InvalidDataException
             AppServices.Log.Write(LogLevel.Warning, "zip から取り出せなかった（コピー。zip が壊れている）: " & location.FullPath, ex)
-            If Not IsDisposed Then MessageLabel.Text = "コピーできませんでした（zip が壊れています）"
+            If Not IsDisposed Then MessageLabel.PlainText = "コピーできませんでした（zip が壊れています）"
         Catch ex As Exception When TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException
             AppServices.Log.Write(LogLevel.Warning, "zip から取り出せなかった（コピー）: " & location.FullPath, ex)
-            If Not IsDisposed Then MessageLabel.Text = "コピーできませんでした（" & ex.Message & "）"
+            If Not IsDisposed Then MessageLabel.PlainText = "コピーできませんでした（" & ex.Message & "）"
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Error, "zip から取り出す途中で想定外のエラー（コピー）: " & location.FullPath, ex)
-            If Not IsDisposed Then MessageLabel.Text = "コピーできませんでした（ログを確認してください）"
+            If Not IsDisposed Then MessageLabel.PlainText = "コピーできませんでした（ログを確認してください）"
         Finally
             EndZipJob(job)
         End Try
@@ -183,18 +183,18 @@ Partial Public Class ExplorerForm
             DeleteCopyLater(target)
             If Not IsDisposed AndAlso Not job.Cancellation.IsCancellationRequested Then
                 AppServices.Log.Write(LogLevel.Info, "zip から取り出している間にクリップボードが替わったので、入れない: " & location.FullPath)
-                MessageLabel.Text = "取り出している間にクリップボードが替わったので、コピーしませんでした"
+                MessageLabel.PlainText = "取り出している間にクリップボードが替わったので、コピーしませんでした"
             End If
             Return
         End If
         Dim notice As String = ZipExpander.SkipNotice(plan)
         Try
             FileClipboard.SetFiles(copied, cut:=False)
-            MessageLabel.Text = ItemsText(copied) & " をコピーしました" & If(notice Is Nothing, "", "。" & notice)
+            MessageLabel.PlainText = ItemsText(copied) & " をコピーしました" & If(notice Is Nothing, "", "。" & notice)
         Catch ex As Runtime.InteropServices.ExternalException
             ' ほかのアプリがクリップボードを開いたまま（想定内）
             AppServices.Log.Write(LogLevel.Warning, "zip から取り出したファイルをクリップボードに入れられなかった", ex)
-            MessageLabel.Text = "コピーできませんでした（ほかのアプリがクリップボードを使っています）"
+            MessageLabel.PlainText = "コピーできませんでした（ほかのアプリがクリップボードを使っています）"
             DeleteCopyLater(target)
         End Try
     End Sub
@@ -205,10 +205,10 @@ Partial Public Class ExplorerForm
                                                                 token)).Status
         If IsDisposed Then Return False
         If status = LocationStatus.Missing Then
-            MessageLabel.Text = "zip が見つかりません: " & zipPath
+            MessageLabel.PlainText = "zip が見つかりません: " & zipPath
             Return False
         ElseIf status <> LocationStatus.Available Then
-            MessageLabel.Text = "場所にアクセスできません（未接続）: " & zipPath
+            MessageLabel.PlainText = "場所にアクセスできません（未接続）: " & zipPath
             Return False
         End If
         Return True

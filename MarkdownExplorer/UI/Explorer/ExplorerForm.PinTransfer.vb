@@ -35,7 +35,7 @@ Partial Public Class ExplorerForm
                     Return export.Groups.Sum(Function(group) group.Pins.Count)
                 End Function)
             AppServices.Log.Write(LogLevel.Info, "ピンをエクスポートした（" & count.ToString(Globalization.CultureInfo.InvariantCulture) & " 件）: " & path)
-            If Not IsDisposed Then MessageLabel.Text = String.Format(Globalization.CultureInfo.CurrentCulture, "ピンをエクスポートしました（{0:N0} 件）: {1}", count, path)
+            If Not IsDisposed Then MessageLabel.PlainText = String.Format(Globalization.CultureInfo.CurrentCulture, "ピンをエクスポートしました（{0:N0} 件）: {1}", count, path)
         Catch ex As Exception
             ' 書けない（権限・使用中など）・app.db を読めない。記録して知らせる（Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Warning, "ピンをエクスポートできなかった: " & path, ex)
@@ -102,7 +102,7 @@ Partial Public Class ExplorerForm
             AppServices.Log.Write(LogLevel.Info, "ピンをインポートした（ピン " & done.PinCount.ToString(Globalization.CultureInfo.InvariantCulture) & " 件、グループ " &
                                                  done.NewGroupCount.ToString(Globalization.CultureInfo.InvariantCulture) & " 個）: " & path)
             If IsDisposed Then Return
-            MessageLabel.Text = If(done.IsEmpty, "足すピンはありませんでした（ほかのウィンドウでピン留めしていました）", PinImportCounts(done.PinCount, done.NewGroupCount) & "足しました")
+            MessageLabel.PlainText = If(done.IsEmpty, "足すピンはありませんでした（ほかのウィンドウでピン留めしていました）", PinImportCounts(done.PinCount, done.NewGroupCount) & "足しました")
         Catch ex As Exception
             ' app.db に書けなかった（使用中など）・想定外。記録して知らせる（Async Sub の外へ出さない）
             AppServices.Log.Write(LogLevel.Warning, "ピンをインポートできなかった: " & path, ex)

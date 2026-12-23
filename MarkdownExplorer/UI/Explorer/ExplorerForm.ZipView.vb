@@ -76,7 +76,7 @@ Partial Public Class ExplorerForm
     ''' </summary>
     Private Function RefuseInZipView(Optional notice As String = ZipUnavailableNotice) As Boolean
         If Not InZipView(ActivePane) AndAlso Not ZipResultsSelected Then Return False
-        MessageLabel.Text = notice
+        MessageLabel.PlainText = notice
         Return True
     End Function
 
@@ -231,13 +231,13 @@ Partial Public Class ExplorerForm
             End Using
             If command <= 0 OrElse IsDisposed OrElse Not actions.ContainsKey(command) Then Return
             If Not InZipView(ActivePane) OrElse Not String.Equals(ActivePane.Contents.Path, folder, StringComparison.OrdinalIgnoreCase) OrElse ActivePane.List.SelectedIndices.Count > 0 Then
-                MessageLabel.Text = "表示中の場所か選んでいる項目が替わったので、実行しませんでした"
+                MessageLabel.PlainText = "表示中の場所か選んでいる項目が替わったので、実行しませんでした"
                 Return
             End If
             actions(command).Invoke()
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Warning, "zip の中の空いた所の右クリックメニューを出せなかった・実行できなかった", ex)
-            If Not IsDisposed Then MessageLabel.Text = "右クリックメニューの項目を実行できませんでした（" & ex.Message & "）"
+            If Not IsDisposed Then MessageLabel.PlainText = "右クリックメニューの項目を実行できませんでした（" & ex.Message & "）"
         Finally
             _showingContextMenu = False
         End Try
@@ -264,13 +264,13 @@ Partial Public Class ExplorerForm
             End Using
             If command <= 0 OrElse IsDisposed OrElse items(command - 1) Is Nothing Then Return
             If Not unchanged() Then
-                MessageLabel.Text = "表示中の場所か選んでいる項目が替わったので、実行しませんでした"
+                MessageLabel.PlainText = "表示中の場所か選んでいる項目が替わったので、実行しませんでした"
                 Return
             End If
             items(command - 1).Action.Invoke()
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Warning, "zip の中の右クリックメニューを出せなかった・実行できなかった", ex)
-            If Not IsDisposed Then MessageLabel.Text = "右クリックメニューの項目を実行できませんでした（" & ex.Message & "）"
+            If Not IsDisposed Then MessageLabel.PlainText = "右クリックメニューの項目を実行できませんでした（" & ex.Message & "）"
         Finally
             _showingContextMenu = False
         End Try

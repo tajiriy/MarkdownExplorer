@@ -28,7 +28,7 @@ Partial Public Class ExplorerForm
     Private Sub PasteReceived(data As IDataObject, target As String, matchPath As String)
         Dim folder As String = FolderPath.Normalize(target)
         If folder Is Nothing Then
-            MessageLabel.Text = "ここには貼り付けられません"
+            MessageLabel.PlainText = "ここには貼り付けられません"
             Return
         End If
         ' クリップボードの中身は、入れたアプリの作りしだい。想定外の例外は記録して知らせる（貼り付けの Async Sub の外へ出さない）
@@ -39,11 +39,11 @@ Partial Public Class ExplorerForm
             ElseIf payload.Kind = DropPayloadKind.Image AndAlso Not payload.HasText Then
                 ReceiveImage(ActivePane, payload, folder, matchPath, fromClipboard:=True)
             Else
-                MessageLabel.Text = "貼り付けるファイルがありません"
+                MessageLabel.PlainText = "貼り付けるファイルがありません"
             End If
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Error, "クリップボードの中身を貼り付ける途中で想定外のエラー: " & folder, ex)
-            If Not IsDisposed Then MessageLabel.Text = "貼り付けられませんでした（ログを確認してください）"
+            If Not IsDisposed Then MessageLabel.PlainText = "貼り付けられませんでした（ログを確認してください）"
         End Try
     End Sub
 
@@ -66,13 +66,13 @@ Partial Public Class ExplorerForm
         Catch ex As Exception When TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException
             ' 一時フォルダを作れない（項目ごとの失敗は結果に入る）
             AppServices.Log.Write(LogLevel.Warning, "受け取った中身を書き出す一時フォルダを作れなかった: " & temp, ex)
-            MessageLabel.Text = what & "を受け取れませんでした（" & ex.Message & "）"
+            MessageLabel.PlainText = what & "を受け取れませんでした（" & ex.Message & "）"
             DropPayload.DeleteTempLater(temp, AppServices.Log)
             Return
         Catch ex As Exception
             ' 想定外（元のアプリの応えが壊れているなど）。書き出した分を消してから、記録して知らせる
             AppServices.Log.Write(LogLevel.Error, "受け取った中身を書き出す途中で想定外のエラー: " & temp, ex)
-            MessageLabel.Text = what & "を受け取れませんでした（ログを確認してください）"
+            MessageLabel.PlainText = what & "を受け取れませんでした（ログを確認してください）"
             DropPayload.DeleteTempLater(temp, AppServices.Log)
             Return
         Finally
@@ -81,11 +81,11 @@ Partial Public Class ExplorerForm
         Dim skipped As Integer = written.Refused.Count + written.Failed.Count
         If written.TopLevel.Count = 0 Then
             If written.Failed.Count = 0 Then
-                MessageLabel.Text = what & "を受け取れませんでした（入る先の外を指す名前です）"
+                MessageLabel.PlainText = what & "を受け取れませんでした（入る先の外を指す名前です）"
             ElseIf fromClipboard Then
-                MessageLabel.Text = "クリップボードの中身を読めませんでした"
+                MessageLabel.PlainText = "クリップボードの中身を読めませんでした"
             Else
-                MessageLabel.Text = what & "を受け取れませんでした（元のアプリが中身を渡しませんでした。ログを確認してください）"
+                MessageLabel.PlainText = what & "を受け取れませんでした（元のアプリが中身を渡しませんでした。ログを確認してください）"
             End If
             DropPayload.DeleteTempLater(temp, AppServices.Log)
             Return
@@ -114,18 +114,18 @@ Partial Public Class ExplorerForm
             image = payload.ReadImage()
         Catch ex As Runtime.InteropServices.ExternalException
             AppServices.Log.Write(LogLevel.Warning, "受け取った画像を読めなかった", ex)
-            MessageLabel.Text = failed
+            MessageLabel.PlainText = failed
             Return
         Catch ex As Exception When TypeOf ex Is IO.IOException OrElse TypeOf ex Is ArgumentException OrElse TypeOf ex Is InvalidCastException OrElse
                                    TypeOf ex Is OutOfMemoryException
             ' 元のアプリの渡した中身が壊れている・大きすぎる（想定内。記録して知らせる）
             AppServices.Log.Write(LogLevel.Warning, "受け取った画像の中身を読めなかった", ex)
-            MessageLabel.Text = failed
+            MessageLabel.PlainText = failed
             Return
         End Try
         If image Is Nothing Then
             AppServices.Log.Write(LogLevel.Warning, "受け取った画像が読める形でなかった")
-            MessageLabel.Text = failed
+            MessageLabel.PlainText = failed
             Return
         End If
         BeginInvoke(New MethodInvoker(Sub() SaveReceivedImage(pane, image, target, matchPath, time)))
@@ -142,7 +142,7 @@ Partial Public Class ExplorerForm
         Dim holding As Boolean = False
         Try
             If FileOperationBusy() Then
-                MessageLabel.Text = "ほかのファイル操作の途中なので、画像を作りませんでした"
+                MessageLabel.PlainText = "ほかのファイル操作の途中なので、画像を作りませんでした"
                 Return
             End If
             _fileOperationRunning = True
@@ -160,7 +160,7 @@ Partial Public Class ExplorerForm
                 End Function)
             If IsDisposed Then Return
             If file Is Nothing Then
-                MessageLabel.Text = "同じ名前の画像が多すぎるので、作りませんでした"
+                MessageLabel.PlainText = "同じ名前の画像が多すぎるので、作りませんでした"
                 Return
             End If
             _fileOperationRunning = False
@@ -169,10 +169,10 @@ Partial Public Class ExplorerForm
         Catch ex As Exception When TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException
             ' PNG にできない・一時フォルダに書けない
             AppServices.Log.Write(LogLevel.Warning, "受け取った画像を書き出せなかった: " & temp, ex)
-            If Not IsDisposed Then MessageLabel.Text = "画像を作れませんでした（" & ex.Message & "）"
+            If Not IsDisposed Then MessageLabel.PlainText = "画像を作れませんでした（" & ex.Message & "）"
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Error, "受け取った画像を作る途中で想定外のエラー: " & target, ex)
-            If Not IsDisposed Then MessageLabel.Text = "画像を作れませんでした（ログを確認してください）"
+            If Not IsDisposed Then MessageLabel.PlainText = "画像を作れませんでした（ログを確認してください）"
         Finally
             If holding Then _fileOperationRunning = False
             DropPayload.DeleteTempLater(temp, AppServices.Log)
@@ -188,7 +188,7 @@ Partial Public Class ExplorerForm
         Try
             If IsDisposed Then Return
             If FileOperationBusy() Then
-                MessageLabel.Text = "ほかのファイル操作の途中なので、受け取った項目を作りませんでした"
+                MessageLabel.PlainText = "ほかのファイル操作の途中なので、受け取った項目を作りませんでした"
                 Return
             End If
             _fileOperationRunning = True
@@ -200,7 +200,7 @@ Partial Public Class ExplorerForm
             Await CopyFromTempAsync(pane, items, target, skipped)
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Error, "受け取った項目をコピーする途中で想定外のエラー: " & target, ex)
-            If Not IsDisposed Then MessageLabel.Text = "受け取った項目を作れませんでした（ログを確認してください）"
+            If Not IsDisposed Then MessageLabel.PlainText = "受け取った項目を作れませんでした（ログを確認してください）"
         Finally
             If holding Then _fileOperationRunning = False
             DropPayload.DeleteTempLater(temp, AppServices.Log)

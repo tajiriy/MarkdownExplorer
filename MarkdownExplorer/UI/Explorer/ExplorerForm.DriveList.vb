@@ -200,7 +200,7 @@ Partial Public Class ExplorerForm
         Dim root As String = pane.DriveRows(index).Root
         Dim node As TreeNode = DriveSpaceNode(root)
         If node Is Nothing Then
-            MessageLabel.Text = "右クリックした項目がなくなったので、メニューを出しませんでした"
+            MessageLabel.PlainText = "右クリックした項目がなくなったので、メニューを出しませんでした"
             Return
         End If
         If pane.List.SelectedIndices.Count <> 1 OrElse Not pane.List.SelectedIndices.Contains(index) Then

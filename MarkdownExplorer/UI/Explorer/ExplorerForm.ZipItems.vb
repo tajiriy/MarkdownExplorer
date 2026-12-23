@@ -162,7 +162,7 @@ Partial Public Class ExplorerForm
         Dim fetcher As ZipItemFetcher = AppServices.ZipItems
         If fetcher Is Nothing Then Return
         If FileOperationBusy() Then
-            MessageLabel.Text = "ほかのファイル操作の途中なので、zip から取り出しませんでした"
+            MessageLabel.PlainText = "ほかのファイル操作の途中なので、zip から取り出しませんでした"
             Return
         End If
         ' 大きい文書（10MB を超える）は、取り出す前に確かめる（02 §6.1。ほかの開き方と同じ）。確かめている間に始まったファイル操作も見る
@@ -173,7 +173,7 @@ Partial Public Class ExplorerForm
                                                          MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2)
             If IsDisposed Then Return
             If answer <> DialogResult.Yes Then
-                MessageLabel.Text = "開くのを取り消しました"
+                MessageLabel.PlainText = "開くのを取り消しました"
                 Return
             End If
         End If
@@ -183,12 +183,12 @@ Partial Public Class ExplorerForm
                                                          MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2)
             If IsDisposed Then Return
             If answer <> DialogResult.Yes Then
-                MessageLabel.Text = "zip から取り出すのを取り消しました"
+                MessageLabel.PlainText = "zip から取り出すのを取り消しました"
                 Return
             End If
         End If
         If FileOperationBusy() Then
-            MessageLabel.Text = "ほかのファイル操作の途中なので、zip から取り出しませんでした"
+            MessageLabel.PlainText = "ほかのファイル操作の途中なので、zip から取り出しませんでした"
             Return
         End If
         Dim name As String = location.Name
@@ -204,10 +204,10 @@ Partial Public Class ExplorerForm
                                                                         token)).Status
                 If IsDisposed Then Return
                 If status = LocationStatus.Missing Then
-                    MessageLabel.Text = "zip が見つかりません: " & location.ZipPath
+                    MessageLabel.PlainText = "zip が見つかりません: " & location.ZipPath
                     Return
                 ElseIf status <> LocationStatus.Available Then
-                    MessageLabel.Text = "場所にアクセスできません（未接続）: " & location.ZipPath
+                    MessageLabel.PlainText = "場所にアクセスできません（未接続）: " & location.ZipPath
                     Return
                 End If
                 ' 取り出す前に、取り出し先の空き容量と展開後の大きさを比べる（B-ZP-03）
@@ -217,29 +217,29 @@ Partial Public Class ExplorerForm
                 Dim space As String = ZipOpenChecks.SpaceNotice(size, free)
                 If space IsNot Nothing Then
                     AppServices.Log.Write(LogLevel.Info, "空き容量が足りないので zip から取り出さない: " & location.FullPath & "（" & space & "）")
-                    MessageLabel.Text = "「" & name & "」を取り出しませんでした（" & space & "）"
+                    MessageLabel.PlainText = "「" & name & "」を取り出しませんでした（" & space & "）"
                     Return
                 End If
                 Dim fetched As ZipFetchResult = Await RunZipWorkAsync(job, Function(workToken, progress) FetchWithProgress(fetcher, location, size, workToken, progress, markReadOnly:=Not inViewer))
                 If IsDisposed Then Return
                 If fetched.Kind <> ZipFetchKind.Extracted Then
-                    MessageLabel.Text = "「" & name & "」は取り出せません（" & ZipExtractor.ReasonOf(fetched.Problem) & "）"
+                    MessageLabel.PlainText = "「" & name & "」は取り出せません（" & ZipExtractor.ReasonOf(fetched.Problem) & "）"
                     Return
                 End If
                 extracted = fetched.Path
             End Using
         Catch ex As OperationCanceledException
             AppServices.Log.Write(LogLevel.Info, "zip から取り出すのを取り消した: " & location.FullPath)
-            If Not IsDisposed Then MessageLabel.Text = "zip から取り出すのを取り消しました"
+            If Not IsDisposed Then MessageLabel.PlainText = "zip から取り出すのを取り消しました"
         Catch ex As IO.InvalidDataException
             AppServices.Log.Write(LogLevel.Warning, "zip から取り出せなかった（壊れている）: " & location.FullPath, ex)
-            If Not IsDisposed Then MessageLabel.Text = "「" & name & "」を取り出せませんでした（zip が壊れています）"
+            If Not IsDisposed Then MessageLabel.PlainText = "「" & name & "」を取り出せませんでした（zip が壊れています）"
         Catch ex As Exception When TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException
             AppServices.Log.Write(LogLevel.Warning, "zip から取り出せなかった: " & location.FullPath, ex)
-            If Not IsDisposed Then MessageLabel.Text = "「" & name & "」を取り出せませんでした（" & ex.Message & "）"
+            If Not IsDisposed Then MessageLabel.PlainText = "「" & name & "」を取り出せませんでした（" & ex.Message & "）"
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Error, "zip から取り出す途中で想定外のエラー: " & location.FullPath, ex)
-            If Not IsDisposed Then MessageLabel.Text = "「" & name & "」を取り出せませんでした（ログを確認してください）"
+            If Not IsDisposed Then MessageLabel.PlainText = "「" & name & "」を取り出せませんでした（ログを確認してください）"
         Finally
             EndZipJob(job)
         End Try
@@ -254,7 +254,7 @@ Partial Public Class ExplorerForm
         Try
             Await ShellLauncher.OpenAsync(extracted, Handle)
             ' 取り出した写しを開いたこと（変えても zip には戻らない。読み取り専用）を知らせる（B-ZP-02）
-            If Not IsDisposed Then MessageLabel.Text = ZipOpenChecks.OpenedCopyNotice(name)
+            If Not IsDisposed Then MessageLabel.PlainText = ZipOpenChecks.OpenedCopyNotice(name)
         Catch ex As Exception
             ' Win32Exception は想定内（関連付けの失敗など。OS がダイアログを出すこともある）
             If TypeOf ex Is ComponentModel.Win32Exception Then
@@ -262,7 +262,7 @@ Partial Public Class ExplorerForm
             Else
                 AppServices.Log.Write(LogLevel.Error, "zip から取り出したファイルを開く途中で想定外のエラー: " & extracted, ex)
             End If
-            If Not IsDisposed Then MessageLabel.Text = "開けません: " & name & "（" & If(ShellPathLimit.Describe(ex, {extracted}), ex.Message) & "）"
+            If Not IsDisposed Then MessageLabel.PlainText = "開けません: " & name & "（" & If(ShellPathLimit.Describe(ex, {extracted}), ex.Message) & "）"
         End Try
     End Sub
 

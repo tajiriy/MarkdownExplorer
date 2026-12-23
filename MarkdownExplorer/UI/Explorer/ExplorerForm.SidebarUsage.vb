@@ -449,15 +449,15 @@ Partial Public Class ExplorerForm
             Dim hidden As Boolean = Await Task.Run(Function() usage.SetHidden(entry.Path, True))
             If IsDisposed Then Return
             If hidden Then
-                MessageLabel.Text = "よく使うから外しました: " & entry.DisplayPath
+                MessageLabel.PlainText = "よく使うから外しました: " & entry.DisplayPath
             Else
                 ' ほかのウィンドウで履歴を消していた。今の並びに戻す
-                MessageLabel.Text = "よく使うに見つからないので、外しませんでした: " & entry.DisplayPath
+                MessageLabel.PlainText = "よく使うに見つからないので、外しませんでした: " & entry.DisplayPath
                 LoadFrequent()
             End If
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Warning, "よく使うから外せなかった: " & entry.Path, ex)
-            If Not IsDisposed Then MessageLabel.Text = "よく使うから外せませんでした（" & ex.Message & "）"
+            If Not IsDisposed Then MessageLabel.PlainText = "よく使うから外せませんでした（" & ex.Message & "）"
         End Try
     End Sub
 
@@ -472,15 +472,15 @@ Partial Public Class ExplorerForm
             Dim removed As Boolean = Await Task.Run(Function() recent.Remove(entry.Path))
             If IsDisposed Then Return
             If removed Then
-                MessageLabel.Text = "最近使ったから削除しました: " & entry.DisplayPath
+                MessageLabel.PlainText = "最近使ったから削除しました: " & entry.DisplayPath
             Else
                 ' ほかのウィンドウで消していた。今の並びに戻す
-                MessageLabel.Text = "最近使ったに見つからないので、削除しませんでした: " & entry.DisplayPath
+                MessageLabel.PlainText = "最近使ったに見つからないので、削除しませんでした: " & entry.DisplayPath
                 LoadRecent()
             End If
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Warning, "最近使ったから削除できなかった: " & entry.Path, ex)
-            If Not IsDisposed Then MessageLabel.Text = "最近使ったから削除できませんでした（" & ex.Message & "）"
+            If Not IsDisposed Then MessageLabel.PlainText = "最近使ったから削除できませんでした（" & ex.Message & "）"
         End Try
     End Sub
 
@@ -498,10 +498,10 @@ Partial Public Class ExplorerForm
             Await Task.Run(Sub() recent.Clear())
             ' 起動中の並び（04 §11・07 §1 #256）も捨てる（設定の画面の消去と同じ。M4-24）
             AppServices.QuickAccessOrders.Reset()
-            If Not IsDisposed Then MessageLabel.Text = "最近使った履歴を消去しました"
+            If Not IsDisposed Then MessageLabel.PlainText = "最近使った履歴を消去しました"
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Warning, "最近使った履歴を消去できなかった", ex)
-            If Not IsDisposed Then MessageLabel.Text = "最近使った履歴を消去できませんでした（" & ex.Message & "）"
+            If Not IsDisposed Then MessageLabel.PlainText = "最近使った履歴を消去できませんでした（" & ex.Message & "）"
         End Try
     End Sub
 

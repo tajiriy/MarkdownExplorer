@@ -128,13 +128,13 @@ Partial Public Class ExplorerForm
         Dim notice As String = Nothing
         If Not IsDisposed AndAlso If(forWrite, AppServices.ZipLocks.IsBusy(zipPath), AppServices.ZipLocks.IsWriting(zipPath)) Then
             notice = "zip の別の処理が終わるのを待っています（" & FolderPath.GetName(zipPath) & "）…"
-            MessageLabel.Text = notice
+            MessageLabel.PlainText = notice
         End If
         Try
             If forWrite Then Return Await AppServices.ZipLocks.EnterWriteAsync(zipPath, token)
             Return Await AppServices.ZipLocks.EnterReadAsync(zipPath, token)
         Finally
-            If notice IsNot Nothing AndAlso Not IsDisposed AndAlso String.Equals(MessageLabel.Text, notice, StringComparison.Ordinal) Then MessageLabel.Text = ""
+            If notice IsNot Nothing AndAlso Not IsDisposed AndAlso String.Equals(MessageLabel.PlainText, notice, StringComparison.Ordinal) Then MessageLabel.PlainText = ""
         End Try
     End Function
 
@@ -193,7 +193,7 @@ Partial Public Class ExplorerForm
     Private Async Sub CompressSelection()
         If IsDisposed Then Return
         If FileOperationBusy() Then
-            MessageLabel.Text = "ほかのファイル操作の途中なので、zip を作りませんでした"
+            MessageLabel.PlainText = "ほかのファイル操作の途中なので、zip を作りませんでした"
             Return
         End If
         ' 作った zip を選ぶのは、始めたペイン（見えていなければアクティブなペイン。04 §3。M4-186）
@@ -201,7 +201,7 @@ Partial Public Class ExplorerForm
         Dim paths As List(Of String) = SelectedItemsForOperation()
         Dim pinItems As List(Of Tuple(Of String, Boolean)) = If(pane.List.SelectedIndices.Count = 0, New List(Of Tuple(Of String, Boolean))(), SelectedItemsForPin())
         If Not IsSameParentSelection(paths, pinItems.Select(Function(item) item.Item1).ToList()) Then
-            MessageLabel.Text = "ZIP ファイルに圧縮できるのは、同じフォルダの項目だけです"
+            MessageLabel.PlainText = "ZIP ファイルに圧縮できるのは、同じフォルダの項目だけです"
             Return
         End If
         Dim focusedPath As String = ItemPathAt(pane, pane.FocusedSelectedIndex())
@@ -218,10 +218,10 @@ Partial Public Class ExplorerForm
                                                                     job.Cancellation.Token)).Status
             If IsDisposed Then Return
             If status = LocationStatus.Missing Then
-                MessageLabel.Text = "フォルダが見つかりません: " & folder
+                MessageLabel.PlainText = "フォルダが見つかりません: " & folder
                 Return
             ElseIf status <> LocationStatus.Available Then
-                MessageLabel.Text = "場所にアクセスできません（未接続）: " & folder
+                MessageLabel.PlainText = "場所にアクセスできません（未接続）: " & folder
                 Return
             End If
             Dim plan As ZipCreationPlan = Await RunZipWorkAsync(job, Function(token, progress) ZipCreator.Plan(paths, New FileAttributesReader(), New Win32DirectoryEnumerator(), progress, token))
@@ -233,7 +233,7 @@ Partial Public Class ExplorerForm
                                                              MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2)
                 If IsDisposed Then Return
                 If answer <> DialogResult.Yes Then
-                    MessageLabel.Text = "zip を作るのを取り消しました"
+                    MessageLabel.PlainText = "zip を作るのを取り消しました"
                     Return
                 End If
             End If
@@ -242,18 +242,18 @@ Partial Public Class ExplorerForm
             AppServices.Log.Write(LogLevel.Info, "zip を作った: " & created & "（" & plan.FileCount.ToString(Globalization.CultureInfo.InvariantCulture) & " 個のファイル）")
         Catch ex As OperationCanceledException
             AppServices.Log.Write(LogLevel.Info, "zip を作るのを取り消した: " & IO.Path.Combine(folder, zipName))
-            If Not IsDisposed Then MessageLabel.Text = "zip を作るのを取り消しました"
+            If Not IsDisposed Then MessageLabel.PlainText = "zip を作るのを取り消しました"
         Catch ex As ZipSourceException
             AppServices.Log.Write(LogLevel.Warning, "zip に入れる項目を読めなかった: " & ex.SourcePath, ex)
             If Not IsDisposed Then
-                MessageLabel.Text = "zip を作れませんでした（「" & If(FolderPath.GetName(ex.SourcePath), ex.SourcePath) & "」を読めません: " & ex.Message & "）"
+                MessageLabel.PlainText = "zip を作れませんでした（「" & If(FolderPath.GetName(ex.SourcePath), ex.SourcePath) & "」を読めません: " & ex.Message & "）"
             End If
         Catch ex As Exception When TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException
             AppServices.Log.Write(LogLevel.Warning, "zip を作れなかった: " & IO.Path.Combine(folder, zipName), ex)
-            If Not IsDisposed Then MessageLabel.Text = "zip を作れませんでした（" & ex.Message & "）"
+            If Not IsDisposed Then MessageLabel.PlainText = "zip を作れませんでした（" & ex.Message & "）"
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Error, "zip を作る途中で想定外のエラー: " & IO.Path.Combine(folder, zipName), ex)
-            If Not IsDisposed Then MessageLabel.Text = "zip を作れませんでした（ログを確認してください）"
+            If Not IsDisposed Then MessageLabel.PlainText = "zip を作れませんでした（ログを確認してください）"
         Finally
             EndZipJob(job)
         End Try
@@ -261,7 +261,7 @@ Partial Public Class ExplorerForm
         ReflectInIndex({folder})
         If IsDisposed Then Return
         Dim name As String = IO.Path.GetFileName(created)
-        MessageLabel.Text = "「" & name & "」を作りました"
+        MessageLabel.PlainText = "「" & name & "」を作りました"
         ' ほかのフォルダへ移った・検索結果のとき、取り消した（閉じようとした）が書き終えていたときは選ばない（02 §5.6）
         Dim shown As ExplorerPane = ShownPaneOr(pane)
         If job.Cancellation.IsCancellationRequested OrElse shown.IsShowingResults OrElse
