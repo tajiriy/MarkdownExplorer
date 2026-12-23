@@ -121,6 +121,35 @@ Partial Public Class ExplorerForm
     End Sub
 
     ''' <summary>
+    ''' zip の処理 1 つの枠（RF-14。M4-359d）。処理を始め（<see cref="BeginZipJob"/>）、body を行い、失敗・取り消しは texts の文で記録して知らせ
+    ''' （<see cref="ReportZipFailure"/>）、終える（<see cref="EndZipJob"/>）。body の中身（確かめる・実行する・結果を知らせる）は呼び出し側が持つ。
+    ''' </summary>
+    ''' <returns>終えるときに、閉じようとして待っていたか（<see cref="EndZipJob"/> が閉じ直す。閉じる前に一覧を直しても無駄なので、呼び出し側が見る）。</returns>
+    Private Async Function RunZipJobAsync(job As ZipJob, texts As ZipFailureTexts, body As Func(Of Task)) As Task(Of Boolean)
+        Dim closing As Boolean = False
+        BeginZipJob(job)
+        Try
+            Await body()
+        Catch ex As Exception
+            ReportZipFailure(ex, texts)
+        Finally
+            closing = _closeAfterZipJob
+            EndZipJob(job)
+        End Try
+        Return closing
+    End Function
+
+    ''' <summary>zip の処理の失敗・取り消しを記録し、ウィンドウが残っていれば知らせる（文は <see cref="ZipFailureReport.Describe"/> が決める）。</summary>
+    Private Sub ReportZipFailure(ex As Exception, texts As ZipFailureTexts)
+        Dim failure As ZipFailure = ZipFailureReport.Describe(ex, texts)
+        If failure.Exception Is Nothing Then
+            AppServices.Log.Write(failure.Level, failure.LogMessage)
+        Else
+            AppServices.Log.Write(failure.Level, failure.LogMessage, failure.Exception)
+        End If
+        If Not IsDisposed Then MessageLabel.PlainText = failure.Notice
+    End Sub
+    ''' <summary>
     ''' zip の待ち合わせ（<see cref="ZipLocks"/>）を取る。待たされそうなら（書き直している・書き直しを待っている。書き直すときは、読んでいるものも）、待つ間だけ
     ''' ステータスバーに知らせる（何も出ないと止まったように見える。B-ZP-12）。取れたとき・取り消したときは、その知らせがまだ出ていれば消す。
     ''' </summary>
