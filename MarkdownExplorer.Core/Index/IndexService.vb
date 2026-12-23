@@ -121,6 +121,7 @@ Namespace Index
         Private ReadOnly _cancel As New CancellationTokenSource()
         Private ReadOnly _work As New BlockingCollection(Of WorkItem)()
         Private ReadOnly _gate As New Object()
+        Private ReadOnly _progressTracker As ScanProgressTracker
         ' 作業の列に入れて、まだ始めていない再スキャン（ルートごとに 1 つ）と、走っている再スキャン
         Private ReadOnly _pendingRescans As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
         Private ReadOnly _runningRescans As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
@@ -184,6 +185,7 @@ Namespace Index
             _enumerator = New WatchedDirectoryEnumerator(options.Enumerator, options.EnumerationTimeout)
             _checker = New RootConnectionChecker(options.AttributesReader, options.ConnectionTimeout)
             _scheduler = New RescanScheduler(_clock)
+            _progressTracker = New ScanProgressTracker(_gate)
         End Sub
 
         ''' <summary>スナップショットを読み込んで、検索できるようになった（作業のスレッドから起こす）。</summary>
@@ -222,11 +224,6 @@ Namespace Index
         ''' </summary>
         Public Event RootConnectionChanged As EventHandler
 
-        ' 走っているスキャンの最新の進捗（ルートのパス → 進捗）と、最後に終わったスキャン
-        Private ReadOnly _progress As New Dictionary(Of String, ScanProgressEventArgs)(StringComparer.OrdinalIgnoreCase)
-        Private ReadOnly _progressOrder As New List(Of String)()
-        Private _lastScan As ScanProgressEventArgs
-
         ''' <summary>
         ''' 今の状態の写し（ステータスバー。M1-61）。件数は索引の読み取りのロックの中で取るので、UI スレッドからは呼ばない（書き込みが長く続くと待つ）。
         ''' </summary>
@@ -240,8 +237,8 @@ Namespace Index
             Dim last As ScanProgressEventArgs
             SyncLock _gate
                 roots = _roots.ToList()
-                scans = _progressOrder.Select(Function(key) _progress(key)).ToList()
-                last = _lastScan
+                scans = _progressTracker.Running()
+                last = _progressTracker.LastCompleted()
             End SyncLock
             Dim watchers As RootWatchers = _watchers
             Dim watching As Integer = If(watchers Is Nothing, 0, roots.Where(Function(root) watchers.IsWatching(root)).Count())
@@ -1333,17 +1330,7 @@ Namespace Index
         End Sub
 
         Private Sub OnProgress(sender As Object, e As ScanProgressEventArgs)
-            Dim key As String = e.Job.RootFolder
-            SyncLock _gate
-                If e.IsCompleted Then
-                    _progress.Remove(key)
-                    _progressOrder.Remove(key)
-                    _lastScan = e
-                Else
-                    If Not _progress.ContainsKey(key) Then _progressOrder.Add(key)
-                    _progress(key) = e
-                End If
-            End SyncLock
+            _progressTracker.Record(e)
             Try
                 RaiseEvent Progress(Me, e)
             Catch ex As Exception
