@@ -374,7 +374,7 @@ Public Class ZipRewriterTests
         CollectionAssert.AreEquivalent({"b.txt"}, ReadEntries(zip).Keys.ToArray())
     End Sub
 
-    ''' <summary>置き換えが zip を退避先へ移した後に失敗する（ERROR_UNABLE_TO_MOVE_REPLACEMENT_2 の形）と、元の zip を戻す。退避先もないときは一時ファイルを移す。</summary>
+    ''' <summary>置き換えが zip を退避先へ移した後に失敗する（ERROR_UNABLE_TO_MOVE_REPLACEMENT_2 の形）と、元の zip を戻して失敗として知らせる。退避先もないときは一時ファイルを移して成功として扱う。</summary>
     <TestMethod>
     Public Sub RestoresZipWhenReplaceFails()
         Dim zip As String = CreateZip("a.zip", True, "a.txt", "b.txt")
@@ -396,7 +396,8 @@ Public Class ZipRewriterTests
                                            IO.File.Delete(target)
                                            Throw New IOException("置き換えられませんでした。", &H80070498)
                                        End Sub)
-        Assert.ThrowsExactly(Of IOException)(Sub() Rewrite(zip, changes, deleted))
+        ' zip の名前のファイルも退避先もなく、一時ファイル（書き直した zip）だけがあるときは、それを zip の名前に移して成功として扱う（例外を出さない）
+        Rewrite(zip, changes, deleted)
         CollectionAssert.AreEquivalent({"b.txt"}, ReadEntries(zip).Keys.ToArray())
         Assert.AreEqual(0, HiddenFiles().Length)
         Assert.AreEqual(FileAttributes.Archive, IO.File.GetAttributes(zip))
@@ -409,6 +410,23 @@ Public Class ZipRewriterTests
         Assert.ThrowsExactly(Of NotSupportedException)(Sub() Rewrite(zip, more, unexpected))
         CollectionAssert.AreEqual(afterDelete, IO.File.ReadAllBytes(zip))
         Assert.AreEqual(0, HiddenFiles().Length)
+    End Sub
+
+    ''' <summary>置き換えが失敗し、zip の名前のファイルも退避先もなく、一時ファイルだけがあるとき、書き直した zip を名前に移して成功として扱う。</summary>
+    <TestMethod>
+    Public Sub TreatsAsSuccessWhenRewrittenZipIsMovedToNameAfterReplaceFails()
+        Dim zip As String = CreateZip("a.zip", True, "a.txt", "b.txt")
+        Dim lost As New ZipRewriter(NullLog.Instance, ShiftJis,
+                                    Sub(temporary, target, backup)
+                                        IO.File.Delete(target)
+                                        Throw New IOException("置き換えられませんでした。", &H80070498)
+                                    End Sub)
+        Dim changes As New ZipChanges()
+        changes.Delete("a.txt")
+        Rewrite(zip, changes, lost)
+        CollectionAssert.AreEquivalent({"b.txt"}, ReadEntries(zip).Keys.ToArray())
+        Assert.AreEqual(0, HiddenFiles().Length)
+        Assert.AreEqual(FileAttributes.Archive, IO.File.GetAttributes(zip))
     End Sub
 
     ''' <summary>

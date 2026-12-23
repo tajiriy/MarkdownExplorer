@@ -673,18 +673,22 @@ Namespace Archives
 
         ''' <summary>
         ''' 一時ファイルを zip の名前に置き換える（退避先〔同じフォルダの隠しの <c>.&lt;名前&gt;.&lt;乱数&gt;.bak</c>〕を付ける。元のファイルの属性・代替データ
-        ''' ストリームを引き継ぐ）。置き換えた後に属性を元の zip のものにそろえ、退避先を消す。置き換えられなければ、zip の名前のファイルを戻してから投げ直す。
+        ''' ストリームを引き継ぐ）。置き換えた後に属性を元の zip のものにそろえ、退避先を消す。置き換えられなければ、zip の名前のファイルを戻してから投げ直す（書き直した zip を zip の名前に移せたときは、成功として扱う。<see cref="Recover"/>）。
         ''' </summary>
         Private Sub Install(temporary As String, zipPath As String, folder As String, zipName As String, attributes As FileAttributes)
             Dim backup As String = Path.Combine(folder, ZipCreator.SideFileName(zipName, BackupExtension))
             Try
                 _replace(LongPath.ToExtended(temporary), LongPath.ToExtended(zipPath), LongPath.ToExtended(backup))
             Catch ex As Exception
-                ' どの例外でも、zip の名前のファイルを戻し、一時ファイルを片付けてから投げ直す
+                ' どの例外でも、zip の名前のファイルを戻し、一時ファイルを片付ける。書き直した zip を zip の名前に移せたときは成功として扱い（名前に入った中身と、
+                ' 知らせる結果を合わせる）、後始末へ進む。それ以外は投げ直す
                 _log.Write(LogLevel.Warning, "zip を置き換えられなかった: " & zipPath, ex)
-                Recover(temporary, zipPath, backup, attributes)
-                If IsSharingViolation(ex) Then Throw New ZipRewriteException(ZipRewriteProblem.InUse, zipPath, ex)
-                Throw
+                If Recover(temporary, zipPath, backup, attributes) Then
+                    _log.Write(LogLevel.Warning, "置き換えは失敗したが、書き直した zip が zip の名前に入ったので、成功として扱う: " & zipPath)
+                Else
+                    If IsSharingViolation(ex) Then Throw New ZipRewriteException(ZipRewriteProblem.InUse, zipPath, ex)
+                    Throw
+                End If
             End Try
             SetAttributesQuietly(zipPath, attributes)
             ' 退避先は元の zip なので、隠し属性を持たない（本物の File.Replace で確かめた。B-ZP-04）。消せずに残ったときに、次の片付け（隠しのものだけを消す）の
@@ -708,14 +712,17 @@ Namespace Archives
         ''' 置き換えに失敗した後の片付け。zip の名前のファイルが残っていれば（置き換えていない）一時ファイルを消す。なくなっていれば
         ''' （ERROR_UNABLE_TO_MOVE_REPLACEMENT〔1176〕・ERROR_UNABLE_TO_MOVE_REPLACEMENT_2〔1177〕など）、退避先（元の zip）か、なければ一時ファイルを
         ''' zip の名前に戻す。zip の名前のファイルがない間は、一時ファイルも退避先も消さない。
+        ''' 文書の保存（<c>TransferFile</c>）は新しい中身を先に、zip は元の zip を先に戻す。知らせる結果（成功・失敗）は、どちらも、名前に入った中身と合わせる。
+        ''' 戻り値は、書き直した zip（一時ファイル）を zip の名前に移せたときだけ True（成功として扱う）。元の zip を戻したとき・戻せなかったときは False（失敗として知らせる）。
         ''' </summary>
-        Private Sub Recover(temporary As String, zipPath As String, backup As String, attributes As FileAttributes)
+        Private Function Recover(temporary As String, zipPath As String, backup As String, attributes As FileAttributes) As Boolean
             Dim zip As String = LongPath.ToExtended(zipPath)
             If File.Exists(zip) Then
                 ZipTemporaryFiles.DeleteQuietly(_log, temporary, "zip の一時ファイル")
                 If File.Exists(LongPath.ToExtended(backup)) Then _log.Write(LogLevel.Warning, "置き換えに失敗した zip の退避先が残った（次に書き直すときに消す）: " & backup)
-                Return
+                Return False
             End If
+            Dim installed As Boolean = False
             Try
                 If File.Exists(LongPath.ToExtended(backup)) Then
                     File.Move(LongPath.ToExtended(backup), zip)
@@ -723,16 +730,19 @@ Namespace Archives
                     ZipTemporaryFiles.DeleteQuietly(_log, temporary, "zip の一時ファイル")
                 ElseIf File.Exists(LongPath.ToExtended(temporary)) Then
                     File.Move(LongPath.ToExtended(temporary), zip)
+                    installed = True
                     _log.Write(LogLevel.Warning, "置き換えに失敗し、元の zip がないので、書き直した zip を zip の名前に移した: " & zipPath)
                 Else
                     _log.Write(LogLevel.Error, "置き換えに失敗し、zip を戻せなかった（元の zip も一時ファイルもない）: " & zipPath)
-                    Return
+                    Return False
                 End If
                 SetAttributesQuietly(zipPath, attributes)
             Catch ex As Exception When TypeOf ex Is IOException OrElse TypeOf ex Is UnauthorizedAccessException
                 _log.Write(LogLevel.Error, "置き換えに失敗した zip を戻せなかった（退避先・一時ファイルは残す）: " & zipPath, ex)
+                Return False
             End Try
-        End Sub
+            Return installed
+        End Function
 
         ''' <summary>zip の属性を、書き直す前の属性にそろえる（一時ファイルの隠し属性を残さない。できなくても zip はできているので、記録するだけ）。</summary>
         Private Sub SetAttributesQuietly(zipPath As String, attributes As FileAttributes)
