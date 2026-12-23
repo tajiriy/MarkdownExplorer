@@ -37,20 +37,12 @@
             ' 「..」で根（ドライブの直下・UNC の共有）より上に出るものは Nothing（入力の誤り）
             Dim full As String = FolderPath.Canonicalize(combined)
             If full Is Nothing Then Return Nothing
-            Return If(IsRoot(full), full, full.TrimEnd("\"c))
+            Return If(FolderPath.IsRoot(full), full, full.TrimEnd("\"c))
         End Function
 
         Private Shared Function IsAbsolute(path As String) As Boolean
             If path.Length >= 3 AndAlso Char.IsLetter(path(0)) AndAlso path(1) = ":"c AndAlso path(2) = "\"c Then Return True
             Return path.StartsWith("\\", StringComparison.Ordinal)
-        End Function
-
-        ''' <summary>ドライブの直下（C:\）か、UNC の共有（\\server\share）。</summary>
-        Private Shared Function IsRoot(path As String) As Boolean
-            If path.Length = 3 AndAlso Char.IsLetter(path(0)) AndAlso path(1) = ":"c AndAlso path(2) = "\"c Then Return True
-            If Not path.StartsWith("\\", StringComparison.Ordinal) Then Return False
-            Dim parts As String() = path.Substring(2).TrimEnd("\"c).Split("\"c)
-            Return parts.Length = 2 AndAlso parts(0).Length > 0 AndAlso parts(1).Length > 0
         End Function
 
     End Class

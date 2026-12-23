@@ -239,7 +239,35 @@
             Return If(trailing, result & "\", result)
         End Function
 
-        ''' <summary>区切りを「\」にそろえ、<c>\\?\</c> と末尾の区切りを除いた形（ドライブの直下は <c>C:\</c>）。絶対パスでなければ Nothing。</summary>
+        ''' <summary>path のドライブ（<c>C:</c>）か共有（<c>\\server\share</c>）。絶対パスでなければ Nothing。大文字小文字は path のまま（比べるときは大文字小文字を区別しない）。</summary>
+        Public Shared Function VolumeOf(path As String) As String
+            Dim normalized As String = Normalize(path)
+            If normalized Is Nothing Then Return Nothing
+            If normalized.Length >= 2 AndAlso normalized(1) = ":"c Then Return normalized.Substring(0, 2)
+            ' \\server\share\...
+            Dim serverEnd As Integer = normalized.IndexOf("\"c, 2)
+            If serverEnd < 0 Then Return Nothing
+            Dim shareEnd As Integer = normalized.IndexOf("\"c, serverEnd + 1)
+            Return If(shareEnd < 0, normalized, normalized.Substring(0, shareEnd))
+        End Function
+
+        ''' <summary>
+        ''' path が根（ドライブの直下 <c>C:\</c>、UNC の共有 <c>\\server\share</c>。末尾の区切り・<c>\\?\</c> は問わない）そのものなら、その形
+        ''' （ドライブは大文字の <c>C:\</c>、共有は <c>\\server\share</c>）。根でない・絶対パスでないときは Nothing。
+        ''' </summary>
+        Public Shared Function RootOf(path As String) As String
+            Dim rootLength As Integer
+            Dim normalized As String = Normalize(path, rootLength)
+            If normalized Is Nothing OrElse normalized.Length > rootLength Then Return Nothing
+            Return If(rootLength = 3 AndAlso normalized(1) = ":"c, normalized.Substring(0, 2).ToUpperInvariant() & "\", normalized)
+        End Function
+
+        ''' <summary>path が根（<c>C:\</c>・<c>\\server\share</c>）そのものか。絶対パスでなければ False。</summary>
+        Public Shared Function IsRoot(path As String) As Boolean
+            Return RootOf(path) IsNot Nothing
+        End Function
+
+        ''' <summary>区切りを「\」にそろえ、<c>\\?\</c> と末尾の区切りを除いた形（ドライブの直下は <c>C:\</c>）。絶対パスでなければ Nothing。<c>..</c>・重なった区切りは解かない（解くなら <see cref="Canonicalize(String)"/>）。</summary>
         Public Shared Function Normalize(path As String) As String
             Dim rootLength As Integer
             Return Normalize(path, rootLength)
