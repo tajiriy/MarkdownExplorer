@@ -32,11 +32,6 @@
             _active.Remove(kind)
         End Sub
 
-        ''' <summary>kind の旗を、value のとおりに立てる・下ろす。</summary>
-        Public Sub SetActive(kind As OperationKind, value As Boolean)
-            If value Then Begin(kind) Else Finish(kind)
-        End Sub
-
         ''' <summary>kind の操作をしているか。</summary>
         Public Function IsActive(kind As OperationKind) As Boolean
             Return _active.Contains(kind)

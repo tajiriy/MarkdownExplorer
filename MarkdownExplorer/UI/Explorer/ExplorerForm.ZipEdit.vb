@@ -196,7 +196,7 @@ Partial Public Class ExplorerForm
         Dim kindText As String = If(target.IsFolder, "フォルダ", "ファイル")
         Try
             If IsDisposed Then Return
-            If shown Is Nothing OrElse _fileOperationRunning Then
+            If shown Is Nothing OrElse _operations.AnyActive Then
                 ' 確定したときに、ほかのファイル操作・名前の変更をしていた（来ないはず）。仮の項目を消す
                 MessageLabel.PlainText = "ほかのファイル操作の途中なので、" & kindText & "を作りませんでした"
                 ReloadZipFolder(pane, folder.ZipPath)

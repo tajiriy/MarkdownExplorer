@@ -54,13 +54,4 @@ Public Class OperationFlagsTests
         Assert.IsFalse(flags.AnyActive)
     End Sub
 
-    <TestMethod>
-    Public Sub SetActiveFollowsTheValue()
-        Dim flags As New OperationFlags()
-        flags.SetActive(OperationKind.Zip, True)
-        Assert.IsTrue(flags.IsActive(OperationKind.Zip))
-        flags.SetActive(OperationKind.Zip, False)
-        Assert.IsFalse(flags.AnyActive)
-    End Sub
-
 End Class

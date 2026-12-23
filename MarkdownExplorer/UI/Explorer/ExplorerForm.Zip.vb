@@ -106,14 +106,14 @@ Partial Public Class ExplorerForm
     ''' <summary>zip の処理を始める（ファイル操作をしているのと同じ扱いにする）。</summary>
     Private Sub BeginZipJob(job As ZipJob)
         _zipJob = job
-        _fileOperationRunning = True
+        _operations.Begin(OperationKind.Zip)
     End Sub
 
     ''' <summary>zip の処理を終える（進み具合の窓を閉じる。途中でウィンドウを閉じようとしていたら、閉じ直す）。</summary>
     Private Sub EndZipJob(job As ZipJob)
         job.CloseWindow()
         If _zipJob Is job Then _zipJob = Nothing
-        _fileOperationRunning = False
+        _operations.Finish(OperationKind.Zip)
         If _closeAfterZipJob AndAlso Not IsDisposed Then
             _closeAfterZipJob = False
             BeginInvoke(New MethodInvoker(AddressOf Close))

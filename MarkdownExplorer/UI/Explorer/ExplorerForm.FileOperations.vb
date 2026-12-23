@@ -12,22 +12,9 @@ Partial Public Class ExplorerForm
 
     ''' <summary>
     ''' ファイル操作・確かめ・ショートカットの作成をしている旗（種類ごと。何かが立っている間は、次のファイル操作を始めない。進捗ダイアログを重ねないため。
-    ''' M4-360d。それまでは 1 つの Boolean だった）。zip の処理の旗は、<see cref="_fileOperationRunning"/> から入る。
+    ''' M4-360d。それまでは 1 つの Boolean だった）。zip の処理の旗（<see cref="OperationKind.Zip"/>）は、<see cref="BeginZipJob"/>・<see cref="EndZipJob"/> が立て下ろしする。
     ''' </summary>
     Private ReadOnly _operations As New OperationFlags()
-
-    ''' <summary>
-    ''' zip の画面（ExplorerForm.Zip*.vb）が、今も以前の名前で読み書きする旗。書くと zip の旗（<see cref="OperationKind.Zip"/>）を立てる・下ろし、
-    ''' 読むと「何かの操作中か」を返す。zip の画面の段取りの整理が済んだら、この橋を外して <see cref="_operations"/> を直接使う。
-    ''' </summary>
-    Private Property _fileOperationRunning As Boolean
-        Get
-            Return _operations.AnyActive
-        End Get
-        Set(value As Boolean)
-            _operations.SetActive(OperationKind.Zip, value)
-        End Set
-    End Property
 
     ''' <summary>
     ''' [再起動して更新] で確かめなしに閉じてよいか（02 §11.3 の 7。M4-67）。ファイル操作はバックグラウンドの STA スレッドで動き、プロセスが終わると途中で止まるので、
