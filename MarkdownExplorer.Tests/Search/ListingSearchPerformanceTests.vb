@@ -45,16 +45,10 @@ Public Class ListingSearchPerformanceTests
         Return New FolderContents("F:\usb\big", entries)
     End Function
 
-    ''' <summary>Core が最適化してビルドされているか（Release）。</summary>
-    Private Shared Function IsOptimized() As Boolean
-        Return Not GetType(NameIndex).Assembly.GetCustomAttributes(GetType(DebuggableAttribute), False).
-            OfType(Of DebuggableAttribute)().Any(Function(attribute) attribute.IsJITOptimizerDisabled)
-    End Function
-
     <TestMethod>
     <TestCategory("Performance")>
     Public Sub ListingSearchMeetsTarget()
-        Dim optimized As Boolean = IsOptimized()
+        Dim optimized As Boolean = PerformanceSupport.IsOptimized()
         Dim limit As Double = If(optimized, TargetMilliseconds, TargetMilliseconds * 5)
         Dim contents As FolderContents = Listing()
         Dim normalizer As New TextNormalizer(True)

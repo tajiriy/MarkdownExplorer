@@ -30,6 +30,8 @@ Friend NotInheritable Class SyntheticIndex
         Dim index As New NameIndex(New TextNormalizer(True))
         Dim root As Integer = index.Add(-1, "E:\", EntryFlags.Directory, 0US, 0, 0)
         Dim random As New Random(seed)
+        ' 大きさと更新日時は別の乱数で散らす（全件同じにしない。T-08）。木の形と名前は、これまでと同じ種から同じになる
+        Dim attributes As New Random(seed + 1)
         Dim folders As New List(Of Integer) From {root}
         Dim files As New List(Of Integer)()
         For i As Integer = 1 To count - 1
@@ -38,7 +40,7 @@ Friend NotInheritable Class SyntheticIndex
             If random.Next(folderOneIn) = 0 Then
                 folders.Add(index.Add(parent, name, EntryFlags.Directory, 0US, 0, 0))
             Else
-                files.Add(index.Add(parent, name & Extensions(random.Next(Extensions.Length)), EntryFlags.None, 0US, 1, 1))
+                files.Add(index.Add(parent, name & Extensions(random.Next(Extensions.Length)), EntryFlags.None, 0US, attributes.Next(1, 50000000), 130000000000000000L + attributes.Next(0, 1000000000) * 10000L))
             End If
         Next
         Return New SyntheticIndex(index, folders, files)

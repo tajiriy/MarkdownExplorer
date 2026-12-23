@@ -14,11 +14,6 @@ Public Class FullTextReconcilePerformanceTests
     ''' <summary>上限（Release）。合成データ 100 万件・Markdown 約 14 万件で、ロックを持つ時間をこれより短くする。</summary>
     Private Const LimitMilliseconds As Double = 1000
 
-    Private Shared Function IsOptimized() As Boolean
-        Return Not GetType(NameIndex).Assembly.GetCustomAttributes(GetType(DebuggableAttribute), False).
-            OfType(Of DebuggableAttribute)().Any(Function(attribute) attribute.IsJITOptimizerDisabled)
-    End Function
-
     <TestMethod>
     <TestCategory("Performance")>
     Public Sub GatherMeetsLimit()
@@ -34,7 +29,7 @@ Public Class FullTextReconcilePerformanceTests
         Next
         times.Sort()
         Dim median As Double = times(times.Count \ 2)
-        Dim limit As Double = If(IsOptimized(), LimitMilliseconds, LimitMilliseconds * 5)
+        Dim limit As Double = If(PerformanceSupport.IsOptimized(), LimitMilliseconds, LimitMilliseconds * 5)
         TestContext.WriteLine(String.Format(Globalization.CultureInfo.InvariantCulture, "entries {0:N0}, markdown {1:N0}, median {2:N1} ms, max {3:N1} ms, limit {4} ms",
                                             data.Index.Count, files, median, times(times.Count - 1), limit))
         Assert.IsTrue(files > 100000, "合成データの Markdown が少ない（" & files.ToString(Globalization.CultureInfo.InvariantCulture) & " 件）")
