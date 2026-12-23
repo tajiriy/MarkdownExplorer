@@ -227,7 +227,7 @@ Partial Public Class ExplorerForm
             ' 変え終えるまでは、新しい名前で出す（一覧の名前の変更と同じ。M4-102）。確かめている間も、ほかのファイル操作を始めない
             node.Text = newName
             shown = True
-            _fileOperationRunning = True
+            _operations.Begin(OperationKind.Checking)
             holding = True
             ' 同じ名前の項目があれば変えない（大文字小文字だけを変えるときは自分なので見ない。UI スレッドの外で確かめる）
             If Not String.Equals(newName, oldName, StringComparison.OrdinalIgnoreCase) Then
@@ -238,7 +238,7 @@ Partial Public Class ExplorerForm
                     Return
                 End If
             End If
-            _fileOperationRunning = False
+            _operations.Finish(OperationKind.Checking)
             holding = False
             held = BeginRelocation({oldPath})
             Dim result As FileOperationResult = Await RunFileOperationAsync(
@@ -266,7 +266,7 @@ Partial Public Class ExplorerForm
             AppServices.Log.Write(LogLevel.Error, "ツリーのフォルダの名前を変える途中で想定外のエラー: " & oldPath, ex)
             If Not IsDisposed Then MessageLabel.PlainText = "名前を変えられませんでした（ログを確認してください）"
         Finally
-            If holding Then _fileOperationRunning = False
+            If holding Then _operations.Finish(OperationKind.Checking)
             EndRelocation(held, rewatch:=True)
             If Not IsDisposed AndAlso node.TreeView IsNot Nothing Then
                 If renamed Then

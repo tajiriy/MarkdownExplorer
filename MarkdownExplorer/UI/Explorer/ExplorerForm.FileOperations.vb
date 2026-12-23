@@ -10,8 +10,24 @@ Imports MarkdownExplorer.Platform
 ' 側にだけ書く（部分クラスでは 1 つだけ）。
 Partial Public Class ExplorerForm
 
-    ''' <summary>ファイル操作をしている（終わるまで、次のファイル操作を始めない。進捗ダイアログを重ねないため）。</summary>
-    Private _fileOperationRunning As Boolean
+    ''' <summary>
+    ''' ファイル操作・確かめ・ショートカットの作成をしている旗（種類ごと。何かが立っている間は、次のファイル操作を始めない。進捗ダイアログを重ねないため。
+    ''' M4-360d。それまでは 1 つの Boolean だった）。zip の処理の旗は、<see cref="_fileOperationRunning"/> から入る。
+    ''' </summary>
+    Private ReadOnly _operations As New OperationFlags()
+
+    ''' <summary>
+    ''' zip の画面（ExplorerForm.Zip*.vb）が、今も以前の名前で読み書きする旗。書くと zip の旗（<see cref="OperationKind.Zip"/>）を立てる・下ろし、
+    ''' 読むと「何かの操作中か」を返す。zip の画面の段取りの整理が済んだら、この橋を外して <see cref="_operations"/> を直接使う。
+    ''' </summary>
+    Private Property _fileOperationRunning As Boolean
+        Get
+            Return _operations.AnyActive
+        End Get
+        Set(value As Boolean)
+            _operations.SetActive(OperationKind.Zip, value)
+        End Set
+    End Property
 
     ''' <summary>
     ''' [再起動して更新] で確かめなしに閉じてよいか（02 §11.3 の 7。M4-67）。ファイル操作はバックグラウンドの STA スレッドで動き、プロセスが終わると途中で止まるので、
@@ -194,11 +210,11 @@ Partial Public Class ExplorerForm
         Try
             If matchPath IsNot Nothing Then
                 ' 確かめている間も、ほかのファイル操作を始めない
-                _fileOperationRunning = True
+                _operations.Begin(OperationKind.Checking)
                 Try
                     target = Await ResolveDropFolderAsync(target, matchPath)
                 Finally
-                    _fileOperationRunning = False
+                    _operations.Finish(OperationKind.Checking)
                 End Try
                 If IsDisposed Then Return
             End If
@@ -332,7 +348,7 @@ Partial Public Class ExplorerForm
 
     ''' <summary>ファイル操作をしている・名前を変えている（確定してから変え終えるまで）か。この間は、次のファイル操作・名前の変更を始めない。</summary>
     Private Function FileOperationBusy() As Boolean
-        Return _fileOperationRunning OrElse _pendingRename IsNot Nothing
+        Return _operations.AnyActive OrElse _pendingRename IsNot Nothing
     End Function
 
     ''' <summary>ファイル操作の途中で閉じようとして、終わるのを待っている（B-EX-09。M4-326）。</summary>
@@ -343,7 +359,7 @@ Partial Public Class ExplorerForm
     ''' OS のシャットダウン・ログオフは止めない。zip の処理・ショートカットの作成は、それぞれの処理が受ける（閉じる前に取り消す）のでここでは扱わない。
     ''' </summary>
     Private Sub ExplorerForm_FileOperationFormClosing(sender As Object, e As FormClosingEventArgs) Handles MyBase.FormClosing
-        If e.Cancel OrElse Not _fileOperationRunning OrElse _zipJob IsNot Nothing OrElse _shortcutCancellation IsNot Nothing Then Return
+        If e.Cancel OrElse Not _operations.AnyActive OrElse _zipJob IsNot Nothing OrElse _shortcutCancellation IsNot Nothing Then Return
         If e.CloseReason = CloseReason.WindowsShutDown Then Return
         e.Cancel = True
         MessageLabel.PlainText = "ファイル操作が終わってから閉じます"
@@ -356,7 +372,7 @@ Partial Public Class ExplorerForm
     ''' <summary>ファイル操作が終わるのを待って、閉じ直す（閉じるのをやめている間だけ。UI スレッドで動く）。</summary>
     Private Async Sub CloseWhenFileOperationEnds()
         Try
-            While Not IsDisposed AndAlso _fileOperationRunning
+            While Not IsDisposed AndAlso _operations.AnyActive
                 Await Task.Delay(300)
             End While
             _closingAfterFileOperation = False
@@ -758,7 +774,7 @@ Partial Public Class ExplorerForm
                 MessageLabel.PlainText = problem
                 Return
             End If
-            If shown Is Nothing OrElse _fileOperationRunning Then
+            If shown Is Nothing OrElse _operations.AnyActive Then
                 ' 確定したときに、ほかのファイル操作・名前の変更をしていた（印を付けられなかった）
                 MessageLabel.PlainText = "ほかのファイル操作の途中なので、名前を変えませんでした"
                 Return
@@ -776,7 +792,7 @@ Partial Public Class ExplorerForm
             ' 同じ名前の項目があれば変えない（大文字小文字だけを変えるときは自分なので見ない。UI スレッドの外で確かめる）
             If Not String.Equals(newName, target.Name, StringComparison.OrdinalIgnoreCase) Then
                 Dim exists As Boolean = Await Task.Run(Function() ItemExists(newPath))
-                If IsDisposed OrElse _fileOperationRunning Then Return
+                If IsDisposed OrElse _operations.AnyActive Then Return
                 If exists Then
                     MessageLabel.PlainText = "「" & newName & "」がもうあるので、名前を変えませんでした"
                     Return
@@ -851,7 +867,7 @@ Partial Public Class ExplorerForm
                                                  Optional created As IEnumerable(Of String) = Nothing) As Task(Of FileOperationResult)
         Dim label As String = name & "（" & paths.Count.ToString(Globalization.CultureInfo.InvariantCulture) & " 件）"
         Dim involved As List(Of String) = paths.Concat(If(created, Enumerable.Empty(Of String)())).ToList()
-        _fileOperationRunning = True
+        _operations.Begin(OperationKind.Transfer)
         Try
             Dim result As FileOperationResult = Await ShellFileOperation.RunAsync(label, Handle, flags, build, AppServices.Log)
             If Not IsDisposed Then
@@ -874,7 +890,7 @@ Partial Public Class ExplorerForm
             AppServices.Log.Write(LogLevel.Error, label & "の途中で想定外のエラー: " & String.Join(", ", paths), ex)
             If Not IsDisposed Then MessageLabel.PlainText = failed & "（ログを確認してください）"
         Finally
-            _fileOperationRunning = False
+            _operations.Finish(OperationKind.Transfer)
         End Try
         Return Nothing
     End Function

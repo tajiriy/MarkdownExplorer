@@ -59,7 +59,7 @@ Partial Public Class ExplorerForm
         Dim result As ShortcutCreation = Nothing
         Dim cancellation As New CancellationTokenSource()
         _shortcutCancellation = cancellation
-        _fileOperationRunning = True
+        _operations.Begin(OperationKind.Shortcut)
         MessageLabel.PlainText = "ショートカットを作っています…"
         Try
             If Not Await CheckShortcutFolderAsync(folder, cancellation.Token) Then Return
@@ -111,7 +111,7 @@ Partial Public Class ExplorerForm
             closing = cancellation.IsCancellationRequested
             _shortcutCancellation = Nothing
             cancellation.Dispose()
-            _fileOperationRunning = False
+            _operations.Finish(OperationKind.Shortcut)
             If _closeAfterShortcuts AndAlso Not IsDisposed Then
                 _closeAfterShortcuts = False
                 BeginInvoke(New MethodInvoker(AddressOf Close))
@@ -215,7 +215,7 @@ Partial Public Class ExplorerForm
             Return
         End If
         Dim wizard As ShortcutWizard = Nothing
-        _fileOperationRunning = True
+        _operations.Begin(OperationKind.Shortcut)
         Try
             Dim status As LocationStatus = (Await AppServices.Locations.CheckAsync(folder, LocationProbe.OpenTimeout, readInsideUnavailableRoot:=True)).Status
             If IsDisposed Then Return
@@ -233,7 +233,7 @@ Partial Public Class ExplorerForm
             If Not IsDisposed Then MessageLabel.PlainText = "ショートカットのウィザードを出せませんでした（ログを確認してください）"
             Return
         Finally
-            _fileOperationRunning = False
+            _operations.Finish(OperationKind.Shortcut)
         End Try
         If wizard Is Nothing Then Return
         If wizard.TooLongPath IsNot Nothing Then

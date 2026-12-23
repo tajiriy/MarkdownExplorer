@@ -145,7 +145,7 @@ Partial Public Class ExplorerForm
                 MessageLabel.PlainText = "ほかのファイル操作の途中なので、画像を作りませんでした"
                 Return
             End If
-            _fileOperationRunning = True
+            _operations.Begin(OperationKind.Checking)
             holding = True
             target = Await ResolveDropFolderAsync(target, matchPath)
             If Not Await CheckShortcutFolderAsync(target, CancellationToken.None) Then Return
@@ -163,7 +163,7 @@ Partial Public Class ExplorerForm
                 MessageLabel.PlainText = "同じ名前の画像が多すぎるので、作りませんでした"
                 Return
             End If
-            _fileOperationRunning = False
+            _operations.Finish(OperationKind.Checking)
             holding = False
             Await CopyFromTempAsync(pane, New List(Of String) From {file}, target, 0)
         Catch ex As Exception When TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException
@@ -174,7 +174,7 @@ Partial Public Class ExplorerForm
             AppServices.Log.Write(LogLevel.Error, "受け取った画像を作る途中で想定外のエラー: " & target, ex)
             If Not IsDisposed Then MessageLabel.PlainText = "画像を作れませんでした（ログを確認してください）"
         Finally
-            If holding Then _fileOperationRunning = False
+            If holding Then _operations.Finish(OperationKind.Checking)
             DropPayload.DeleteTempLater(temp, AppServices.Log)
         End Try
     End Sub
@@ -191,18 +191,18 @@ Partial Public Class ExplorerForm
                 MessageLabel.PlainText = "ほかのファイル操作の途中なので、受け取った項目を作りませんでした"
                 Return
             End If
-            _fileOperationRunning = True
+            _operations.Begin(OperationKind.Checking)
             holding = True
             target = Await ResolveDropFolderAsync(target, matchPath)
             If Not Await CheckShortcutFolderAsync(target, CancellationToken.None) Then Return
-            _fileOperationRunning = False
+            _operations.Finish(OperationKind.Checking)
             holding = False
             Await CopyFromTempAsync(pane, items, target, skipped)
         Catch ex As Exception
             AppServices.Log.Write(LogLevel.Error, "受け取った項目をコピーする途中で想定外のエラー: " & target, ex)
             If Not IsDisposed Then MessageLabel.PlainText = "受け取った項目を作れませんでした（ログを確認してください）"
         Finally
-            If holding Then _fileOperationRunning = False
+            If holding Then _operations.Finish(OperationKind.Checking)
             DropPayload.DeleteTempLater(temp, AppServices.Log)
         End Try
     End Sub

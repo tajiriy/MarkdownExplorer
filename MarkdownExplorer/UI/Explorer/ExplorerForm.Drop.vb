@@ -372,7 +372,7 @@ Partial Public Class ExplorerForm
                 Return
             End If
             ' 確かめている間も、ほかのファイル操作を始めない
-            _fileOperationRunning = True
+            _operations.Begin(OperationKind.Checking)
             holding = True
             target = Await ResolveDropFolderAsync(target, matchPath)
             If Not Await CheckShortcutFolderAsync(target, CancellationToken.None) Then Return
@@ -391,7 +391,7 @@ Partial Public Class ExplorerForm
             Dim items As New List(Of String)(plan.Sources)
             Dim flags As UInteger = ShellFileOperation.FOF_ALLOWUNDO Or ShellFileOperation.FOF_NOCONFIRMMKDIR Or
                                     If(plan.RenameOnCollision, ShellFileOperation.FOF_RENAMEONCOLLISION, 0UI)
-            _fileOperationRunning = False
+            _operations.Finish(OperationKind.Checking)
             holding = False
             Dim result As FileOperationResult = Await RunFileOperationAsync(
                 If(move, "移動", "コピー"), items, flags,
@@ -421,7 +421,7 @@ Partial Public Class ExplorerForm
             AppServices.Log.Write(LogLevel.Error, what & "のコピー・移動で想定外のエラー: " & target, ex)
             If Not IsDisposed Then MessageLabel.PlainText = what & "を入れられませんでした（ログを確認してください）"
         Finally
-            If holding Then _fileOperationRunning = False
+            If holding Then _operations.Finish(OperationKind.Checking)
             ' 移さなかった（確かめで止めた・想定外のエラー）なら、外した監視を張り直す
             EndRelocation(held, rewatch:=True)
         End Try
