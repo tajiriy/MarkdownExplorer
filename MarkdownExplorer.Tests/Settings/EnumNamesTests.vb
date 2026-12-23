@@ -21,6 +21,11 @@ Public Class EnumNamesTests
         Assert.AreEqual(SearchMode.All, EnumNames.ParseName("   ", SearchMode.All))
         Assert.AreEqual(SearchMode.All, EnumNames.ParseName("NoSuchMode", SearchMode.All))
         Assert.AreEqual(SearchMode.All, EnumNames.ParseName("1", SearchMode.All))
+        ' [Enum].Parse なら受け付ける形（数字・負の数・定義のない数・カンマでの組み合わせ）も、名前ではないので既定値になる
+        ' （既定値を 0 でない値にして、数字として読んだ値と見分ける）
+        For Each text As String In {"0", "-1", "999", "0,1", "Files, Folders", "Files,Folders"}
+            Assert.AreEqual(SearchMode.Folders, EnumNames.ParseName(text, SearchMode.Folders), text)
+        Next
     End Sub
 
     ''' <summary>TryParseName は、読めたかどうかを返す。読めないときの結果は既定値。</summary>
