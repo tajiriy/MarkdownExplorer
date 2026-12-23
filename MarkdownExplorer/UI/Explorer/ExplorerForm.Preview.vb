@@ -1092,7 +1092,15 @@ Partial Class ExplorerForm
             Else
                 Dim showHidden As Boolean = AppServices.Settings.Explorer.ShowHidden
                 Dim enumerator As IDirectoryEnumerator = _enumerator
-                listing = Await AppServices.PreviewReads.RunAsync(path, Function() FolderContents.Load(enumerator, path, showHidden, token), token)
+                ' 列挙の前に、選んだフォルダがほかの共有へのリンクでないか確かめる（04 §7.1。M4-365）。出るなら列挙せず（Nothing）、下で知らせる
+                Dim shareCheck As New ShareLeaveCheck(New ReparseLinkProbe(), AddressOf ReparseLinkProbe.IsNetworkLocation)
+                listing = Await AppServices.PreviewReads.RunAsync(path, Function() If(FolderLinkGuard.LeavesToAnotherShare(shareCheck, path), Nothing,
+                    FolderContents.Load(enumerator, path, showHidden, token)), token)
+                If listing.Outcome = GateOutcome.Completed AndAlso listing.Value Is Nothing Then
+                    If IsDisposed OrElse version <> _previewVersion Then Return
+                    ShowPreviewNotice(version, "このフォルダは、ほかの共有へのリンクです。自動では表示しません（開くには、フォルダへ移動してください）。")
+                    Return
+                End If
             End If
             If IsDisposed OrElse version <> _previewVersion Then Return
             Select Case listing.Outcome
