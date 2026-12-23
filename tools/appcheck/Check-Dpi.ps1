@@ -53,7 +53,7 @@ $viewer = Invoke-AppCheck -Workspace $ws -Arguments @($readme) @launch -Body {
 }
 
 # DPI-02: サイドバーの右クリックのメニュー（選んだ行で、キーボード式に出す）
-$explorer = Invoke-AppCheck -Workspace $ws -Arguments @($ws.FilesDir) @launch -RemoveWorkDir:(-not $KeepWorkDir) -Body {
+$explorer = Invoke-AppCheck -Workspace $ws -Arguments @($ws.FilesDir) @launch -Body {
     param($s)
     $win = Wait-AppWindow -Session $s -Title '* - MarkdownExplorer*'
     Start-Sleep -Milliseconds 2500
@@ -88,7 +88,27 @@ $explorer = Invoke-AppCheck -Workspace $ws -Arguments @($ws.FilesDir) @launch -R
 
 $results | Format-Table -AutoSize -Wrap | Out-String -Width 200 | Write-Host
 $failed = @($results | Where-Object { $_.Result -ne 'Pass' }).Count
-Write-Host ("通った {0} 件、落ちた {1} 件。画像: {2}" -f ($results.Count - $failed), $failed, $ws.ShotsDir)
-# True: 変わっていない。False: 変わった（ユーザーに報告する）。$null: 利用者のアプリが起動していて比べられない
-Write-Host ("本物の保存先は変わっていない: {0}" -f $explorer.Stop.RealDataUnchanged)
-if ($failed -gt 0) { exit 1 }
+Write-Host ("通った {0} 件、落ちた {1} 件" -f ($results.Count - $failed), $failed)
+# True: 変わっていない。False: 変わった（ユーザーに報告する）。空: 利用者のアプリが起動していて比べられない
+$realChanged = ($viewer.Stop.RealDataUnchanged -eq $false) -or ($explorer.Stop.RealDataUnchanged -eq $false)
+Write-Host ("本物の保存先は変わっていない: ビューワ {0}、エクスプローラ {1}" -f $viewer.Stop.RealDataUnchanged, $explorer.Stop.RealDataUnchanged)
+if ($realChanged) { Write-Host '本物の保存先が変わった（RealDataUnchanged = False）。ユーザーに報告する' -ForegroundColor Red }
+
+# 落ちたときは、調べられるように確認用のフォルダ（画像・ログ）を残す
+if ($KeepWorkDir -or $failed -gt 0 -or $realChanged) {
+    Write-Host "確認用のフォルダを残した（画像は shots）: $($ws.WorkDir)"
+} else {
+    # 一時フォルダの直下の mdx-check-* で、New-AppCheckWorkspace の印があるものだけを消す（WebView2 が少し遅れて手放すので、何度か試す。Check-Explorer.ps1 と同じ）
+    $full = [IO.Path]::GetFullPath($ws.WorkDir).TrimEnd('\')
+    $temp = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
+    if ((Split-Path $full) -ne $temp -or -not (Split-Path $full -Leaf).StartsWith('mdx-check-') -or -not (Test-Path -LiteralPath (Join-Path $full '.appcheck-workspace'))) {
+        Write-Warning "確認用のフォルダではないので消さない: $full"
+    } else {
+        for ($i = 0; $i -lt 20 -and (Test-Path -LiteralPath $full); $i++) {
+            Remove-Item -LiteralPath $full -Recurse -Force -ErrorAction SilentlyContinue
+            if (Test-Path -LiteralPath $full) { Start-Sleep -Milliseconds 500 }
+        }
+        if (Test-Path -LiteralPath $full) { Write-Warning "確認用のフォルダを消せなかった: $full" }
+    }
+}
+if ($failed -gt 0 -or $realChanged) { exit 1 }
