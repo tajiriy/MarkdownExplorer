@@ -83,6 +83,12 @@ Public Class ZipProgressForm
     Private Sub ZipProgressForm_Load(sender As Object, e As EventArgs) Handles MyBase.Load
         ' 窓が最初から拡大率の違うモニターにあれば、DPI の変化の知らせを自分で送って、WinForms に拡大させる（位置の中心は保つ。M4-371）
         DpiHandles.SyncToMonitor(Me)
+        ' 持ち主が拡大率の違うモニターにあれば、移った後の大きさでもう一度置く
+        DpiHandles.PlaceAcrossMonitors(Me, AddressOf PlaceOverOwner)
+    End Sub
+
+    ''' <summary>持ち主の中央に置く（今の大きさで決める。画面の外に出さない）。</summary>
+    Private Sub PlaceOverOwner()
         If Owner Is Nothing Then Return
         Dim area As Rectangle = If(Owner.WindowState = FormWindowState.Normal, Owner.Bounds, Owner.RestoreBounds)
         If Owner.WindowState = FormWindowState.Maximized Then area = Screen.FromControl(Owner).WorkingArea

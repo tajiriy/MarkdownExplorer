@@ -181,7 +181,7 @@ Public Class StyleEditorForm
         ' 窓が最初から拡大率の違うモニターにあれば、DPI の変化の知らせを自分で送って、WinForms に拡大させる（位置の中心は保つ。M4-371）
         DpiHandles.SyncToMonitor(Me)
         ShowTitle()
-        PlaceOverOpener()
+        DpiHandles.PlaceAcrossMonitors(Me, AddressOf PlaceOverOpener)
         ' 分割の位置は、WinForms が DPI に合わせないので合わせる（CLAUDE.md の「WinForms」）
         SetSplitterDistance(MainSplit, ToDevice(150))
         SetSplitterDistance(EditSplit, ToDevice(420))
@@ -201,6 +201,15 @@ Public Class StyleEditorForm
         AppServices.Log.Write(LogLevel.Info, "スタイルエディタを開いた: " & _path & "（範囲: " & _rangeState.ToString() & "、扱えない記述: " &
                               _unhandled.ToString(Globalization.CultureInfo.InvariantCulture) & "）")
         InitializeSample()
+    End Sub
+
+    ''' <summary>フォームの DPI が変わった。フォームの拡大の後で、分割の位置を新しい DPI で合わせ直す（このイベントは拡大の前に来る）。</summary>
+    Private Sub StyleEditorForm_DpiChanged(sender As Object, e As DpiChangedEventArgs) Handles MyBase.DpiChanged
+        BeginInvoke(New MethodInvoker(Sub()
+                                          If IsDisposed Then Return
+                                          SetSplitterDistance(MainSplit, ToDevice(150))
+                                          SetSplitterDistance(EditSplit, ToDevice(420))
+                                      End Sub))
     End Sub
 
     ''' <summary>開いたウィンドウの真ん中に置き、画面の作業領域に収める（モードレスなので、CenterParent は効かない）。</summary>

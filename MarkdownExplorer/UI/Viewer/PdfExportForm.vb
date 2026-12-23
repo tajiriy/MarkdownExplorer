@@ -92,7 +92,7 @@ Public Class PdfExportForm
         ' 窓が最初から拡大率の違うモニターにあれば、DPI の変化の知らせを自分で送って、WinForms に拡大させる（位置の中心は保つ。M4-371）
         DpiHandles.SyncToMonitor(Me)
         Text = "PDF に出力 - " & DocumentName
-        PlaceOverOwner()
+        DpiHandles.PlaceAcrossMonitors(Me, AddressOf PlaceOverOwner)
         _settings = AppServices.Settings.PdfExport.Clone()
         For Each kind As PaperKind In PaperSizes.Kinds
             PaperComboBox.Items.Add(PaperSizes.DisplayName(kind))
